@@ -27,18 +27,10 @@ fn check(t: &TestDir, source: &str, libraries: &[&str], expected: &str, other_co
         for style in ["sysv", "gnu", "both"] {
             for threads in ["1", "8"] {
                 for reference in [true, false] {
-                    let mut cc = if reference {
-                        Command::new("cc")
-                    } else {
-                        with_bald("cc", t)
-                    };
+                    let mut cc = if reference { Command::new("cc") } else { with_bald("cc", t) };
                     cc.current_dir(t.dir.path())
                         .env("BALD_CACHE", "off")
-                        .args(if pie {
-                            ["-fPIE", "-pie"]
-                        } else {
-                            ["-fno-pie", "-no-pie"]
-                        })
+                        .args(if pie { ["-fPIE", "-pie"] } else { ["-fno-pie", "-no-pie"] })
                         .arg(format!("-Wl,--hash-style={style}"))
                         .args(["main.c", "-L.", "-Wl,-rpath-link,."])
                         .args(libraries)
@@ -52,10 +44,7 @@ fn check(t: &TestDir, source: &str, libraries: &[&str], expected: &str, other_co
                     assert_eq!(String::from_utf8_lossy(&out.stdout), expected);
                     if !reference {
                         let symbols = readelf_stdout(&["--dyn-syms", "-W"], &t.path("out"));
-                        let other: Vec<_> = symbols
-                            .lines()
-                            .filter(|line| line.ends_with(" other"))
-                            .collect();
+                        let other: Vec<_> = symbols.lines().filter(|line| line.ends_with(" other")).collect();
                         assert_eq!(other.len(), other_count, "{symbols}");
                     }
                 }
@@ -104,12 +93,7 @@ fn a_copy_does_not_export_its_protected_alias() {
          int read_other(void) { return other; }\n",
         &[],
     );
-    library(
-        &t,
-        "reader",
-        "extern int other;\nint read_external(void) { return other; }\n",
-        &["-lprovider"],
-    );
+    library(&t, "reader", "extern int other;\nint read_external(void) { return other; }\n", &["-lprovider"]);
     check(
         &t,
         "#include <stdio.h>\nextern int original;\n\
@@ -142,16 +126,7 @@ fn a_copy_alias_uses_the_first_retained_provider() {
         );
     }
     library(&t, "dropped", "int other = 99;\n", &[]);
-    for libraries in [
-        &["-la", "-lb"][..],
-        &[
-            "-Wl,--as-needed",
-            "-ldropped",
-            "-Wl,--no-as-needed",
-            "-la",
-            "-lb",
-        ][..],
-    ] {
+    for libraries in [&["-la", "-lb"][..], &["-Wl,--as-needed", "-ldropped", "-Wl,--no-as-needed", "-la", "-lb"][..]] {
         check(
             &t,
             "#include <stdio.h>\nextern int first, second;\n\

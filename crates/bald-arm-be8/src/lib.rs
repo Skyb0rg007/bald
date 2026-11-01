@@ -41,11 +41,7 @@ fn kind(name: &[u8]) -> Option<Kind> {
 
 /// Byte ranges of one object's code in the output file, each with the
 /// width of the units to reverse.
-fn code_ranges(
-    obj: &FileRef,
-    placements: &[Placement],
-    outsecs: &[OutputSection],
-) -> Vec<(usize, usize, usize)> {
+fn code_ranges(obj: &FileRef, placements: &[Placement], outsecs: &[OutputSection]) -> Vec<(usize, usize, usize)> {
     // (section, value, kind), in symbol-table order for a stable sort.
     let mut marks: Vec<(usize, u64, Kind)> = obj.symbols[..obj.first_global]
         .iter()
@@ -68,22 +64,14 @@ fn code_ranges(
             Kind::Data => continue,
         };
         let size = obj.section_geometry(section).0;
-        let end = marks
-            .get(i + 1)
-            .filter(|next| next.0 == section)
-            .map_or(size, |next| next.1)
-            .min(size);
+        let end = marks.get(i + 1).filter(|next| next.0 == section).map_or(size, |next| next.1).min(size);
         let placement = placements[section];
         let Some(output) = placement.out_sec.output_section() else {
             continue;
         };
         let base = outsecs[output].offset + placement.offset;
         if value < end {
-            ranges.push((
-                (base + value).get() as usize,
-                (base + end).get() as usize,
-                width,
-            ));
+            ranges.push(((base + value).get() as usize, (base + end).get() as usize, width));
         }
     }
     ranges
@@ -91,12 +79,7 @@ fn code_ranges(
 
 /// Turn every input section's code in `out` (the image, indexed by file
 /// offset) little-endian.
-pub fn swap_code(
-    out: &mut [u8],
-    files: &[FileRef],
-    placements: &[&mut [Placement]],
-    outsecs: &[OutputSection],
-) {
+pub fn swap_code(out: &mut [u8], files: &[FileRef], placements: &[&mut [Placement]], outsecs: &[OutputSection]) {
     let mut ranges: Vec<(usize, usize, usize)> = files
         .par_iter()
         .zip(placements)

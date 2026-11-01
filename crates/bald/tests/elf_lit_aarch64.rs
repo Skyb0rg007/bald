@@ -8,22 +8,11 @@ use std::path::Path;
 use std::process::{Command, Output};
 
 fn link(linker: &Path, image: &Path, objects: &[&Path], flags: &[&str]) -> Output {
-    Command::new(linker)
-        .env("BALD_CACHE", "0")
-        .args(flags)
-        .args(objects)
-        .arg("-o")
-        .arg(image)
-        .output()
-        .unwrap()
+    Command::new(linker).env("BALD_CACHE", "0").args(flags).args(objects).arg("-o").arg(image).output().unwrap()
 }
 
 fn success(out: Output) {
-    assert!(
-        out.status.success(),
-        "{}",
-        String::from_utf8_lossy(&out.stderr)
-    );
+    assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
 }
 
 fn plt_address(image: &Path) -> Option<u64> {
@@ -51,19 +40,10 @@ fn plt32_words_use_local_and_loader_selected_function_addresses() {
                 for linker in [bald_executable(), reference_lld_path(Flavor::LdLld)] {
                     for threads in ["--threads=1", "--threads=4"] {
                         let image = t.path("image");
-                        success(link(
-                            &linker,
-                            &image,
-                            &[&object],
-                            &[mode, threads, "--emit-relocs", "-e", "foo"],
-                        ));
+                        success(link(&linker, &image, &[&object], &[mode, threads, "--emit-relocs", "-e", "foo"]));
                         let place = sym_addr(&image, "field");
                         let bytes: [u8; 4] = read_at_va(&image, place, 4).try_into().unwrap();
-                        let delta = if big {
-                            i32::from_be_bytes(bytes)
-                        } else {
-                            i32::from_le_bytes(bytes)
-                        };
+                        let delta = if big { i32::from_be_bytes(bytes) } else { i32::from_le_bytes(bytes) };
                         let target = place.wrapping_add_signed(delta as i64 - 4);
                         assert_eq!(
                             target,
@@ -94,15 +74,8 @@ fn plt32_words_use_local_and_loader_selected_function_addresses() {
                 success(link(&linker, &image, &[&weak], &[mode]));
                 let place = sym_addr(&image, "field");
                 let bytes = read_at_va(&image, place, 4).try_into().unwrap();
-                let delta = if big {
-                    i32::from_be_bytes(bytes)
-                } else {
-                    i32::from_le_bytes(bytes)
-                };
-                assert_eq!(
-                    place.wrapping_add_signed(delta as i64 - 7),
-                    plt_address(&image).unwrap_or(place)
-                );
+                let delta = if big { i32::from_be_bytes(bytes) } else { i32::from_le_bytes(bytes) };
+                assert_eq!(place.wrapping_add_signed(delta as i64 - 7), plt_address(&image).unwrap_or(place));
             }
         }
     }
@@ -127,9 +100,7 @@ fn low_page_fields_refuse_preemption_but_keep_local_pic_and_copy_bindings() {
         ] {
             let object = clang_object(
                 &t.path("low.s"),
-                &format!(
-                    ".text\n.globl _start\n_start: {instruction}\nret\n.globl dat\n{definition}\n"
-                ),
+                &format!(".text\n.globl _start\n_start: {instruction}\nret\n.globl dat\n{definition}\n"),
                 &["--target=aarch64-linux-gnu"],
             );
             for mode in ["-shared", "-pie", "-static"] {
@@ -167,26 +138,15 @@ fn imported_plt32_words_keep_noncanonical_dynamic_symbol_values() {
             );
             for linker in [bald_executable(), reference_lld_path(Flavor::LdLld)] {
                 let library = t.path("provider.so");
-                success(link(
-                    &linker,
-                    &library,
-                    &[&provider],
-                    &["-shared", "--soname=provider.so"],
-                ));
+                success(link(&linker, &library, &[&provider], &["-shared", "--soname=provider.so"]));
                 for mode in ["-no-pie", "-pie", "-shared"] {
                     let image = t.path("image");
                     success(link(&linker, &image, &[&consumer, &library], &[mode]));
                     let place = sym_addr(&image, "field");
                     let bytes = read_at_va(&image, place, 4).try_into().unwrap();
-                    let delta = if target.contains("_be") {
-                        i32::from_be_bytes(bytes)
-                    } else {
-                        i32::from_le_bytes(bytes)
-                    };
-                    assert_eq!(
-                        place.wrapping_add_signed(delta as i64),
-                        plt_address(&image).unwrap()
-                    );
+                    let delta =
+                        if target.contains("_be") { i32::from_be_bytes(bytes) } else { i32::from_le_bytes(bytes) };
+                    assert_eq!(place.wrapping_add_signed(delta as i64), plt_address(&image).unwrap());
                     let symbols = readelf_stdout(&["--dyn-syms", "-W"], &image);
                     let row: Vec<_> = symbols
                         .lines()

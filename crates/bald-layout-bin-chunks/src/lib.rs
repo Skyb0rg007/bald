@@ -66,10 +66,7 @@ impl PackedClass {
             2 => SecClass::EhFrame,
             3 => SecClass::Property,
             4 => SecClass::RiscvAttrs,
-            code => SecClass::Normal {
-                chunk: ChunkId::from_u32(code - Self::NORMAL),
-                rel: self.rel,
-            },
+            code => SecClass::Normal { chunk: ChunkId::from_u32(code - Self::NORMAL), rel: self.rel },
         }
     }
 }

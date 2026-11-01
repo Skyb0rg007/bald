@@ -63,17 +63,11 @@ impl VeneerRoutes {
             for &(site, veneer) in parts.iter().flat_map(|part| part.as_ref()) {
                 shards[shard_of(site)].insert(site, veneer);
             }
-            return Self {
-                shards,
-                aliased: FxHashMap::default(),
-            };
+            return Self { shards, aliased: FxHashMap::default() };
         }
         // Bucket fixed-size chunks by shard, then fill each shard from the
         // chunks in order.
-        let chunks: Vec<&[(u64, u64)]> = parts
-            .iter()
-            .flat_map(|part| part.as_ref().chunks(PARALLEL_MIN))
-            .collect();
+        let chunks: Vec<&[(u64, u64)]> = parts.iter().flat_map(|part| part.as_ref().chunks(PARALLEL_MIN)).collect();
         let buckets: Vec<Vec<Vec<(u64, u64)>>> = chunks
             .par_iter()
             .map(|chunk| {
@@ -95,20 +89,14 @@ impl VeneerRoutes {
                 map
             })
             .collect();
-        Self {
-            shards,
-            aliased: FxHashMap::default(),
-        }
+        Self { shards, aliased: FxHashMap::default() }
     }
 
     /// These routes, with (file offset, veneer) routes of sites whose
     /// address OVERLAY members share (their addresses map to `ALIASED`).
     #[must_use]
     pub fn with_aliased(self, aliased: impl IntoIterator<Item = (u64, u64)>) -> Self {
-        Self {
-            aliased: aliased.into_iter().collect(),
-            ..self
-        }
+        Self { aliased: aliased.into_iter().collect(), ..self }
     }
 
     /// The route of the site at address `site`, whose file offset `offset`
@@ -139,9 +127,7 @@ impl VeneerRoutes {
 
     /// Every (site, value) pair, in no particular order.
     pub fn iter(&self) -> impl Iterator<Item = (u64, u64)> + '_ {
-        self.shards
-            .iter()
-            .flat_map(|shard| shard.iter().map(|(&site, &value)| (site, value)))
+        self.shards.iter().flat_map(|shard| shard.iter().map(|(&site, &value)| (site, value)))
     }
 
     /// Each site's value replaced by `f(site, value)`, dropping the sites it
@@ -153,12 +139,7 @@ impl VeneerRoutes {
             shards: self
                 .shards
                 .par_iter()
-                .map(|shard| {
-                    shard
-                        .iter()
-                        .filter_map(|(&site, &value)| Some((site, f(site, value)?)))
-                        .collect()
-                })
+                .map(|shard| shard.iter().filter_map(|(&site, &value)| Some((site, f(site, value)?))).collect())
                 .collect(),
         }
     }
@@ -184,10 +165,7 @@ pub fn first_use_targets(parts: &[Vec<(u64, u64)>]) -> Vec<u64> {
             firsts.entry(target).or_insert((part, offset));
         }
     }
-    let mut by_first: Vec<((usize, usize), u64)> = firsts
-        .into_iter()
-        .map(|(target, first)| (first, target))
-        .collect();
+    let mut by_first: Vec<((usize, usize), u64)> = firsts.into_iter().map(|(target, first)| (first, target)).collect();
     by_first.sort_unstable();
     by_first.into_iter().map(|(_, target)| target).collect()
 }
@@ -196,16 +174,11 @@ pub fn first_use_targets(parts: &[Vec<(u64, u64)>]) -> Vec<u64> {
 /// Thunk groups have few distinct targets among many calls, so merging
 /// per-chunk sets is far faster than sorting.
 pub fn merge_keys<K: Copy + Eq + std::hash::Hash + Send>(sets: Vec<FxHashSet<K>>) -> FxHashSet<K> {
-    sets.into_par_iter()
-        .reduce(FxHashSet::default, |left, right| {
-            let (mut larger, smaller) = if left.len() < right.len() {
-                (right, left)
-            } else {
-                (left, right)
-            };
-            larger.extend(smaller);
-            larger
-        })
+    sets.into_par_iter().reduce(FxHashSet::default, |left, right| {
+        let (mut larger, smaller) = if left.len() < right.len() { (right, left) } else { (left, right) };
+        larger.extend(smaller);
+        larger
+    })
 }
 
 #[cfg(test)]
@@ -215,9 +188,7 @@ mod tests {
     #[test]
     fn matches_sequential_insertion() {
         for len in [0usize, 5, 70_000, 200_003] {
-            let pairs: Vec<(u64, u64)> = (0..len as u64)
-                .map(|i| (0x40_0000 + (i % 150_000) * 4, i))
-                .collect();
+            let pairs: Vec<(u64, u64)> = (0..len as u64).map(|i| (0x40_0000 + (i % 150_000) * 4, i)).collect();
             let routes = VeneerRoutes::from_pairs(&pairs);
             let mut expected = std::collections::HashMap::new();
             for &(site, veneer) in &pairs {

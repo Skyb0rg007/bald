@@ -50,9 +50,7 @@ fn main() {
     let iterations: usize = args[2].parse().unwrap();
     let mut ids = Vec::new();
     append_identities(&mut ids, b"persistence-bench", count);
-    let edges: Vec<Vec<usize>> = (0..count)
-        .map(|i| (1..=width).map(|j| (i + j) % count).collect())
-        .collect();
+    let edges: Vec<Vec<usize>> = (0..count).map(|i| (1..=width).map(|j| (i + j) % count).collect()).collect();
     let roots: Vec<_> = (0..count).map(|i| i.is_multiple_of(64)).collect();
     let directory = tempfile::tempdir().unwrap();
     let storage = LinkStorage::new();
@@ -80,13 +78,8 @@ fn main() {
         REQUESTS.store(0, Relaxed);
         ENABLED.store(true, Relaxed);
         let start = Instant::now();
-        let result = solve(
-            Some(black_box(&session)),
-            "persistence",
-            black_box(&ids),
-            black_box(&edges),
-            black_box(&roots),
-        );
+        let result =
+            solve(Some(black_box(&session)), "persistence", black_box(&ids), black_box(&edges), black_box(&roots));
         elapsed += start.elapsed().as_nanos();
         ENABLED.store(false, Relaxed);
         assert_eq!(result.reused, 0);

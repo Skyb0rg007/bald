@@ -12,10 +12,7 @@ fn mapping_retains_the_opened_generation_only_for_uncached_loads() {
     let storage = LinkStorage::new();
     let mut inputs = Inputs::new(None);
     let (file, metadata) = inputs.inspect(&path).unwrap();
-    assert_eq!(
-        inputs.header(&path, &file, metadata, &storage).unwrap(),
-        [42; 20]
-    );
+    assert_eq!(inputs.header(&path, &file, metadata, &storage).unwrap(), [42; 20]);
     let retained = inputs.read_cold(&path, None, false).unwrap();
     let replacement = dir.path().join("new.o");
     fs::write(&replacement, [7; 64]).unwrap();
@@ -40,10 +37,7 @@ fn renaming_after_inspection_keeps_metadata_and_bytes_of_the_same_generation() {
     let replacement = dir.path().join("new.o");
     fs::write(&replacement, [2; 64]).unwrap();
     fs::rename(&replacement, &path).unwrap();
-    assert_eq!(
-        inputs.header(&path, &file, metadata, &storage).unwrap(),
-        [1; 20]
-    );
+    assert_eq!(inputs.header(&path, &file, metadata, &storage).unwrap(), [1; 20]);
     assert_eq!(inputs.read_cold(&path, None, false).unwrap().data, [1; 64]);
 }
 
@@ -65,10 +59,7 @@ fn byte_and_item_caps_leave_the_normal_loader_in_charge() {
     file.set_len((4 << 20) + 1).unwrap();
     let mut inputs = Inputs::new(None);
     let (file, metadata) = inputs.inspect(&large).unwrap();
-    assert_eq!(
-        inputs.header(&large, &file, metadata, &storage).unwrap(),
-        [0; 20]
-    );
+    assert_eq!(inputs.header(&large, &file, metadata, &storage).unwrap(), [0; 20]);
     assert!(inputs.read_cold(&large, None, false).is_none());
 }
 
@@ -88,10 +79,7 @@ fn mapping_cannot_admit_private_cache_names_or_aliases() {
     let inputs = Inputs::new(policy.as_ref());
     for path in [&cache, &private, &hard, &sym] {
         let error = inputs.inspect(path).err().unwrap();
-        assert!(
-            bald_cache_path_policy::conflict::is(error.as_ref()),
-            "{error:#}"
-        );
+        assert!(bald_cache_path_policy::conflict::is(error.as_ref()), "{error:#}");
         assert!(inputs.read_cold(path, policy.as_ref(), false).is_none());
     }
 }

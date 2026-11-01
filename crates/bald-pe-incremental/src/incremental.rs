@@ -5,8 +5,8 @@ use bald_cache_codec::{Cursor, write_blob as blob, write_usize as put};
 use bald_coff::CoffObject;
 use bald_coff_archive::ShortImport;
 use bald_coff_types::{
-    IMAGE_COMDAT_SELECT_ANY, IMAGE_COMDAT_SELECT_NODUPLICATES, IMAGE_SCN_CNT_CODE,
-    IMAGE_SCN_CNT_UNINITIALIZED_DATA, IMAGE_SCN_MEM_DISCARDABLE,
+    IMAGE_COMDAT_SELECT_ANY, IMAGE_COMDAT_SELECT_NODUPLICATES, IMAGE_SCN_CNT_CODE, IMAGE_SCN_CNT_UNINITIALIZED_DATA,
+    IMAGE_SCN_MEM_DISCARDABLE,
 };
 use bald_pe_guid::{GuidHash, GuidImports};
 use bald_pe_incremental_debug as advanced;
@@ -35,9 +35,7 @@ fn report_geometry(object: &CoffObject<'_>) -> [u8; 16] {
     let mut proof = Vec::new();
     for (i, section) in object.sections.iter().enumerate() {
         let name = object.section_name_at(i);
-        if matches!(name, b".debug$S" | b".debug$T")
-            && section.characteristics & IMAGE_SCN_MEM_DISCARDABLE != 0
-        {
+        if matches!(name, b".debug$S" | b".debug$T") && section.characteristics & IMAGE_SCN_MEM_DISCARDABLE != 0 {
             continue;
         }
         blob(&mut proof, name);
@@ -62,20 +60,14 @@ pub fn archive_digest(data: &[u8]) -> Option<[u8; 16]> {
 
 /// `archive_digest` of an archive already parsed.
 pub fn archive_digest_of(archive: &bald_coff_archive::Archive<'_>) -> Option<[u8; 16]> {
-    let has_objects = archive
-        .members
-        .iter()
-        .any(|(_, member)| matches!(member, bald_coff_archive::Member::Coff(_)));
+    let has_objects = archive.members.iter().any(|(_, member)| matches!(member, bald_coff_archive::Member::Coff(_)));
     if archive.index.is_empty() && has_objects {
         return None;
     }
     let mut proof = Vec::new();
     for &(symbol, offset) in &archive.index {
         blob(&mut proof, symbol);
-        let at = archive
-            .members
-            .binary_search_by_key(&offset, |(offset, _)| *offset)
-            .ok()?;
+        let at = archive.members.binary_search_by_key(&offset, |(offset, _)| *offset).ok()?;
         match archive.names[at].as_ref() {
             // Members sharing a name are known only by their offset.
             "" => {
@@ -110,10 +102,7 @@ pub fn record(
     image: &[u8],
     protected: Option<usize>,
     debug_ranges: &[Vec<bald_pdb_model::C13Patch>],
-    inputs: (
-        Option<&rustc_hash::FxHashSet<String>>,
-        Option<&rustc_hash::FxHashSet<String>>,
-    ),
+    inputs: (Option<&rustc_hash::FxHashSet<String>>, Option<&rustc_hash::FxHashSet<String>>),
     archives: &[(String, [u8; 16])],
     symbols: &crate::symbols::Symbols<'_>,
     imports_at: &crate::symbols::ImportAddresses,
@@ -138,9 +127,7 @@ pub fn record(
     } else {
         out.extend_from_slice(&[0; 16]);
     }
-    out.extend_from_slice(
-        &image_digest.unwrap_or_else(|| bald_pe_incr_image::image::digest(image)),
-    );
+    out.extend_from_slice(&image_digest.unwrap_or_else(|| bald_pe_incr_image::image::digest(image)));
     out.extend_from_slice(&options.incremental_generation);
     // A GUID `--build-id` fixed stays as it is across relinks, in the image
     // and the PDB.
@@ -206,10 +193,7 @@ fn record_object(
     image: &[u8],
     protected: Option<usize>,
     debug_ranges: &[Vec<bald_pdb_model::C13Patch>],
-    inputs: (
-        Option<&rustc_hash::FxHashSet<String>>,
-        Option<&rustc_hash::FxHashSet<String>>,
-    ),
+    inputs: (Option<&rustc_hash::FxHashSet<String>>, Option<&rustc_hash::FxHashSet<String>>),
     symbols: &crate::symbols::Symbols<'_>,
     imports_at: &crate::symbols::ImportAddresses,
     numbers: &[u16],
@@ -219,18 +203,10 @@ fn record_object(
     digest: Option<[u8; 16]>,
 ) {
     blob(out, object.name.as_bytes());
-    let digest = digest.or_else(|| {
-        prepared
-            .debug_plan
-            .as_ref()
-            .and_then(|plan| plan.object_digests.get(oi).copied())
-    });
+    let digest = digest.or_else(|| prepared.debug_plan.as_ref().and_then(|plan| plan.object_digests.get(oi).copied()));
     out.extend_from_slice(&digest.unwrap_or_else(|| coff_content_digest(object)));
     out.extend_from_slice(&report_geometry(object));
-    if inputs
-        .0
-        .is_some_and(|inputs| !inputs.contains(&object.name))
-    {
+    if inputs.0.is_some_and(|inputs| !inputs.contains(&object.name)) {
         // Keep its GUID digest, but no contribution proof: no changed input
         // can name this object.
         out.extend_from_slice(&[0; 16]);
@@ -240,8 +216,7 @@ fn record_object(
         return;
     }
     let mut slots = Vec::new();
-    let unique =
-        object.header.machine == bald_coff_types::IMAGE_FILE_MACHINE_I386 && image.len() <= 1 << 20;
+    let unique = object.header.machine == bald_coff_types::IMAGE_FILE_MACHINE_I386 && image.len() <= 1 << 20;
     for (si, sh) in object.sections.iter().enumerate() {
         let placement = prepared.placements[oi][si];
         if matches!(prepared.comdats[oi][si], Some(bald_pe_comdat::Comdat::Leader { selection, .. }) if selection != IMAGE_COMDAT_SELECT_ANY && !(unique && selection == IMAGE_COMDAT_SELECT_NODUPLICATES))
@@ -251,12 +226,7 @@ fn record_object(
         let name = object.section_name_at(si);
         let editable = [b".text".as_slice(), b".data", b".rdata"]
             .iter()
-            .any(|prefix| {
-                name == *prefix
-                    || name
-                        .strip_prefix(*prefix)
-                        .is_some_and(|tail| tail.starts_with(b"$"))
-            });
+            .any(|prefix| name == *prefix || name.strip_prefix(*prefix).is_some_and(|tail| tail.starts_with(b"$")));
         if !editable
             || placement.dropped
             || placement.folded
@@ -270,12 +240,7 @@ fn record_object(
             .relocs(si)
             .map(|r| {
                 let at = r.virtual_address as usize;
-                bald_pe_relocation_routing::relocation_window(
-                    object.header.machine,
-                    r.rtype,
-                    at,
-                    len,
-                )
+                bald_pe_relocation_routing::relocation_window(object.header.machine, r.rtype, at, len)
             })
             .collect();
         let output = (prepared.outsecs[placement.out.index()].file_off + placement.off) as usize;
@@ -288,10 +253,7 @@ fn record_object(
                 windows.push((at.saturating_sub(output), end.min(output + len) - output));
             }
         }
-        let (crc, crc_at) = crcs
-            .iter()
-            .find(|c| c.0 == si)
-            .map_or((0, [0; 2]), |&(_, crc, at)| (crc, at));
+        let (crc, crc_at) = crcs.iter().find(|c| c.0 == si).map_or((0, [0; 2]), |&(_, crc, at)| (crc, at));
         slots.push(Slot {
             crc,
             crc_at,
@@ -315,10 +277,7 @@ fn record_object(
         .flatten()
         .map(|range| {
             let data = object.section_data(&object.sections[range.section]);
-            DebugSlot {
-                range: range.clone(),
-                digest: hash(&data[range.input..range.input + range.len]).to_le_bytes(),
-            }
+            DebugSlot { range: range.clone(), digest: hash(&data[range.input..range.input + range.len]).to_le_bytes() }
         })
         .collect();
     let fingerprint = shape(object, &slots, &debug).unwrap_or([0; 16]);
@@ -385,11 +344,7 @@ pub struct Miss {
 
 impl From<String> for Miss {
     fn from(reason: String) -> Self {
-        Miss {
-            kind: bald_relink_reason::Kind::Proof,
-            reason,
-            changed: Vec::new(),
-        }
+        Miss { kind: bald_relink_reason::Kind::Proof, reason, changed: Vec::new() }
     }
 }
 
@@ -405,11 +360,7 @@ impl Plan {
         self.advanced.is_empty()
     }
 }
-pub fn prepare<D: AsRef<[u8]>>(
-    encoded: &[u8],
-    changed: &BTreeMap<String, D>,
-    image: &[u8],
-) -> Result<Plan, Miss> {
+pub fn prepare<D: AsRef<[u8]>>(encoded: &[u8], changed: &BTreeMap<String, D>, image: &[u8]) -> Result<Plan, Miss> {
     prepare_impl(encoded, changed, image, false)
 }
 
@@ -445,11 +396,7 @@ fn prepare_recorded<D: AsRef<[u8]>>(
 ) -> Result<Plan, String> {
     const CORRUPT: &str = "the patch snapshot is unreadable";
     if encoded.get(..8) != Some(MAGIC)
-        || encoded.get(8..24)
-            != encoded
-                .get(24..)
-                .map(|b| hash(b).to_le_bytes().to_vec())
-                .as_deref()
+        || encoded.get(8..24) != encoded.get(24..).map(|b| hash(b).to_le_bytes().to_vec()).as_deref()
     {
         return Err(CORRUPT.into());
     }
@@ -457,10 +404,7 @@ fn prepare_recorded<D: AsRef<[u8]>>(
     let guid_offset = cur.num().ok_or(CORRUPT)?;
     let old_guid = cur.array::<16>().ok_or(CORRUPT)?;
     if guid_offset != usize::MAX
-        && guid_offset
-            .checked_add(16)
-            .and_then(|end| image.get(guid_offset..end))
-            != Some(&old_guid[..])
+        && guid_offset.checked_add(16).and_then(|end| image.get(guid_offset..end)) != Some(&old_guid[..])
     {
         return Err("the output's debug GUID differs from the snapshot".into());
     }
@@ -484,10 +428,7 @@ fn prepare_recorded<D: AsRef<[u8]>>(
     let mut objects: BTreeMap<String, &[u8]> = BTreeMap::new();
     let mut rebuilt = Vec::new();
     for _ in 0..archive_count {
-        let path = cur
-            .blob()
-            .and_then(|b| std::str::from_utf8(b).ok())
-            .ok_or(CORRUPT)?;
+        let path = cur.blob().and_then(|b| std::str::from_utf8(b).ok()).ok_or(CORRUPT)?;
         let digest = cur.array::<16>().ok_or(CORRUPT)?;
         blob(&mut snapshot, path.as_bytes());
         snapshot.extend_from_slice(&digest);
@@ -527,10 +468,7 @@ fn prepare_recorded<D: AsRef<[u8]>>(
     // module: object `oi`'s is the PDB's object module `oi - hidden`.
     let mut hidden = 0;
     for oi in 0..count {
-        let name = cur
-            .blob()
-            .and_then(|b| std::str::from_utf8(b).ok())
-            .ok_or(CORRUPT)?;
+        let name = cur.blob().and_then(|b| std::str::from_utf8(b).ok()).ok_or(CORRUPT)?;
         seen.insert(name);
         if hidden == oi && bald_pe_write_types::pdb_hidden_objects([name]) == 1 {
             hidden += 1;
@@ -546,34 +484,17 @@ fn prepare_recorded<D: AsRef<[u8]>>(
             let output = cur.num().ok_or(CORRUPT)?;
             let len = cur.num().ok_or(CORRUPT)?;
             let capacity = cur.num().ok_or(CORRUPT)?;
-            let fill = cur
-                .num()
-                .and_then(|n| u32::try_from(n).ok())
-                .ok_or(CORRUPT)?;
+            let fill = cur.num().and_then(|n| u32::try_from(n).ok()).ok_or(CORRUPT)?;
             if len > capacity
                 || !matches!(fill, 0 | 0xcccc_cccc | 0xd420_0020)
-                || output
-                    .checked_add(capacity)
-                    .is_none_or(|end| end > image.len())
+                || output.checked_add(capacity).is_none_or(|end| end > image.len())
             {
                 return Err(CORRUPT.into());
             }
             let windows = cur.ranges(len).ok_or(CORRUPT)?;
-            let crc = cur
-                .num()
-                .and_then(|n| u32::try_from(n).ok())
-                .ok_or(CORRUPT)?;
+            let crc = cur.num().and_then(|n| u32::try_from(n).ok()).ok_or(CORRUPT)?;
             let crc_at = [cur.num().ok_or(CORRUPT)?, cur.num().ok_or(CORRUPT)?];
-            slots.push(Slot {
-                section,
-                output,
-                len,
-                capacity,
-                fill,
-                windows,
-                crc,
-                crc_at,
-            });
+            slots.push(Slot { section, output, len, capacity, fill, windows, crc, crc_at });
         }
         let nd = cur.count(48).ok_or(CORRUPT)?;
         let mut debug = Vec::with_capacity(nd);
@@ -587,29 +508,19 @@ fn prepare_recorded<D: AsRef<[u8]>>(
             if range.len == 0 || range.len.checked_add(4).is_none_or(|n| range.c13 < n) {
                 return Err(CORRUPT.into());
             }
-            debug.push(DebugSlot {
-                range,
-                digest: cur.array::<16>().ok_or(CORRUPT)?,
-            });
+            debug.push(DebugSlot { range, digest: cur.array::<16>().ok_or(CORRUPT)? });
         }
         let mut broad = cur.blob().ok_or(CORRUPT)?.to_vec();
-        let member_of = rebuilt.iter().find(|archive| {
-            name.strip_prefix(**archive)
-                .is_some_and(|member| member.starts_with('('))
-        });
+        let member_of =
+            rebuilt.iter().find(|archive| name.strip_prefix(**archive).is_some_and(|member| member.starts_with('(')));
         let data = objects.get(name);
         if let Some(archive) = member_of
             && data.is_none()
         {
-            return Err(format!(
-                "{name} is no longer a uniquely named member of {archive}"
-            ));
+            return Err(format!("{name} is no longer a uniquely named member of {archive}"));
         }
         let object = data
-            .map(|data| {
-                CoffObject::parse(name, data)
-                    .map_err(|_| format!("{name} no longer parses as a COFF object"))
-            })
+            .map(|data| CoffObject::parse(name, data).map_err(|_| format!("{name} no longer parses as a COFF object")))
             .transpose()?
             .filter(|object| coff_content_digest(object) != digest);
         if let Some(object) = object {
@@ -620,9 +531,7 @@ fn prepare_recorded<D: AsRef<[u8]>>(
             touched.push(name.to_owned());
             let next_geometry = report_geometry(&object);
             if fixed_geometry && next_geometry != geometry {
-                return Err(format!(
-                    "{name}: a map or base file needs unchanged contribution geometry"
-                ));
+                return Err(format!("{name}: a map or base file needs unchanged contribution geometry"));
             }
             geometry = next_geometry;
             if fingerprint == [0; 16] && broad.is_empty() {
@@ -630,15 +539,12 @@ fn prepare_recorded<D: AsRef<[u8]>>(
             } else if fingerprint == [0; 16]
                 || shape(&object, &slots, &debug) != Some(fingerprint)
                 || (guid_offset != usize::MAX
-                    && slots.iter().any(|s| {
-                        object
-                            .sections
-                            .get(s.section)
-                            .is_none_or(|h| h.size_of_raw_data as usize != s.len)
-                    }))
+                    && slots
+                        .iter()
+                        .any(|s| object.sections.get(s.section).is_none_or(|h| h.size_of_raw_data as usize != s.len)))
             {
-                let patch = advanced::prepare(module, &object, &broad, image)
-                    .map_err(|why| format!("{name}: {why}"))?;
+                let patch =
+                    advanced::prepare(module, &object, &broad, image).map_err(|why| format!("{name}: {why}"))?;
                 writes.extend(patch.writes);
                 broad = patch.encoded;
                 advanced.push(patch.change);
@@ -648,8 +554,7 @@ fn prepare_recorded<D: AsRef<[u8]>>(
                 let unreadable = || format!("{name}: a recorded section is out of range");
                 for slot in &mut debug {
                     let range = &slot.range;
-                    let data = object
-                        .section_data(object.sections.get(range.section).ok_or_else(unreadable)?);
+                    let data = object.section_data(object.sections.get(range.section).ok_or_else(unreadable)?);
                     let bytes = range
                         .input
                         .checked_add(range.len)
@@ -667,9 +572,8 @@ fn prepare_recorded<D: AsRef<[u8]>>(
                     }
                 }
                 for slot in &mut slots {
-                    let mut bytes = object
-                        .section_data(object.sections.get(slot.section).ok_or_else(unreadable)?)
-                        .to_vec();
+                    let mut bytes =
+                        object.section_data(object.sections.get(slot.section).ok_or_else(unreadable)?).to_vec();
                     if guid_offset != usize::MAX && bytes.len() != slot.len {
                         return Err(format!("{name}: a section changed size"));
                     }
@@ -690,11 +594,8 @@ fn prepare_recorded<D: AsRef<[u8]>>(
                     // The section's contribution keeps its bytes' CRC.
                     if slot.crc_at != [0; 2] {
                         let header = &object.sections[slot.section];
-                        let crc = bald_pdb_model::data_crc(
-                            object.data,
-                            header.pointer_to_raw_data,
-                            header.size_of_raw_data,
-                        );
+                        let crc =
+                            bald_pdb_model::data_crc(object.data, header.pointer_to_raw_data, header.size_of_raw_data);
                         if crc != slot.crc {
                             for &from_end in slot.crc_at.iter().filter(|&&at| at != 0) {
                                 pdb_patches.push(PdbPatch {
@@ -726,17 +627,10 @@ fn prepare_recorded<D: AsRef<[u8]>>(
         blob(&mut snapshot, &broad);
     }
     if let Some(name) = cold {
-        return Err(format!(
-            "{name} has no patch record yet; this link records it"
-        ));
+        return Err(format!("{name} has no patch record yet; this link records it"));
     }
-    if let Some(path) = changed
-        .keys()
-        .find(|path| !seen.contains(path.as_str()) && !rebuilt.contains(&path.as_str()))
-    {
-        return Err(format!(
-            "{path} is not an object or archive of the last link"
-        ));
+    if let Some(path) = changed.keys().find(|path| !seen.contains(path.as_str()) && !rebuilt.contains(&path.as_str())) {
+        return Err(format!("{path} is not an object or archive of the last link"));
     }
     let count = cur.count(8).ok_or(CORRUPT)?;
     put(&mut snapshot, count);
@@ -762,15 +656,7 @@ fn prepare_recorded<D: AsRef<[u8]>>(
         snapshot[32..48].copy_from_slice(&guid);
     }
     sort_disjoint(&mut writes).ok_or("two patched contributions overlap")?;
-    Ok(Plan {
-        writes,
-        pdb_patches,
-        advanced,
-        state_ranges,
-        old_guid,
-        guid,
-        snapshot: seal(snapshot),
-    })
+    Ok(Plan { writes, pdb_patches, advanced, state_ranges, old_guid, guid, snapshot: seal(snapshot) })
 }
 
 /// Sort `writes` by offset, rejecting any that overlap.
@@ -834,13 +720,7 @@ fn prepare_pdb_recorded(
         let mut consumed = 0usize;
         for (offset, len) in ranges {
             before.extend_from_slice(bytes.get(offset..offset.checked_add(len)?)?);
-            writes.push((
-                offset,
-                patch
-                    .bytes
-                    .get(consumed..consumed.checked_add(len)?)?
-                    .to_vec(),
-            ));
+            writes.push((offset, patch.bytes.get(consumed..consumed.checked_add(len)?)?.to_vec()));
             consumed += len;
         }
         if hash(&before).to_le_bytes() != patch.before {
@@ -855,22 +735,14 @@ fn prepare_pdb_recorded(
         } else {
             modified = bytes.to_vec();
             for (at, bytes) in &writes {
-                modified
-                    .get_mut(*at..at.checked_add(bytes.len())?)?
-                    .copy_from_slice(bytes);
+                modified.get_mut(*at..at.checked_add(bytes.len())?)?.copy_from_slice(bytes);
             }
             &modified
         };
         let selected: Vec<_> = plan.advanced.iter().filter(|c| c.has_pdb()).collect();
-        let objects: Vec<_> = selected
-            .iter()
-            .map(|c| Some(vec![CoffObject::parse(&c.name, &c.object).ok()?]))
-            .collect::<Option<_>>()?;
-        let changes: Vec<_> = selected
-            .iter()
-            .zip(&objects)
-            .map(|(c, o)| c.module(o))
-            .collect::<Option<_>>()?;
+        let objects: Vec<_> =
+            selected.iter().map(|c| Some(vec![CoffObject::parse(&c.name, &c.object).ok()?])).collect::<Option<_>>()?;
+        let changes: Vec<_> = selected.iter().zip(&objects).map(|(c, o)| c.module(o)).collect::<Option<_>>()?;
         let mut update = bald_pdb_incremental::incremental::prepare(
             old,
             plan.guid,
@@ -914,23 +786,13 @@ fn prepare_pdb_recorded(
             // ahead of a header switch, which stays last.
             update.writes.splice(0..0, writes);
         }
-        return Some(PdbPlan {
-            len: update.len,
-            writes: update.writes,
-        });
+        return Some(PdbPlan { len: update.len, writes: update.writes });
     }
-    Some(PdbPlan {
-        writes,
-        len: bytes.len(),
-    })
+    Some(PdbPlan { writes, len: bytes.len() })
 }
 
 impl From<bald_relink_reason::Decline> for Miss {
     fn from(reason: bald_relink_reason::Decline) -> Self {
-        Self {
-            kind: reason.kind,
-            reason: reason.detail,
-            changed: Vec::new(),
-        }
+        Self { kind: reason.kind, reason: reason.detail, changed: Vec::new() }
     }
 }

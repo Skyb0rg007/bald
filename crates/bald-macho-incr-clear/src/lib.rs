@@ -28,9 +28,8 @@ pub fn fill(
     );
     // An atom another object's identical code was folded into keeps its
     // bytes unless something new starts there.
-    let starts: FxHashSet<u64> = (mini.placed.iter().map(|(_, _, atom)| atom.addr))
-        .chain(mini.thunks.iter().map(|thunk| thunk.at))
-        .collect();
+    let starts: FxHashSet<u64> =
+        (mini.placed.iter().map(|(_, _, atom)| atom.addr)).chain(mini.thunks.iter().map(|thunk| thunk.at)).collect();
     // Code, and plain data in the sections whose atoms a patch may move:
     // not literals, which a new copy may share, nor the sections the
     // runtime reads as arrays.
@@ -42,11 +41,7 @@ pub fn fill(
             let data = kind == bald_macho_types::S_REGULAR
                 && section.offset != 0
                 && section.sectname != "__eh_frame"
-                && bald_macho_core::incremental_section(
-                    &section.segname,
-                    &section.sectname,
-                    section.flags,
-                );
+                && bald_macho_core::incremental_section(&section.segname, &section.sectname, section.flags);
             (code || data) && (section.addr..section.addr + section.size).contains(&address)
         })
     };
@@ -55,9 +50,7 @@ pub fn fill(
             if (atom.shared && !starts.contains(&atom.addr)) || !cleared(atom.addr) {
                 continue;
             }
-            let at = image
-                .file_offset(atom.addr)
-                .ok_or("a freed atom lies outside the file")?;
+            let at = image.file_offset(atom.addr).ok_or("a freed atom lies outside the file")?;
             let value = if image.arch == bald_macho_core::Arch::X86_64
                 && image.sections.iter().any(|s| {
                     s.flags & bald_macho_types::S_ATTR_PURE_INSTRUCTIONS != 0
@@ -67,13 +60,8 @@ pub fn fill(
             } else {
                 0
             };
-            for (from, to) in covered.gaps(
-                at,
-                at.checked_add(atom.slot).ok_or("an old slot overflows")?,
-            ) {
-                overlay
-                    .fill(from, to - from, value)
-                    .ok_or("a freed atom cannot be cleared")?;
+            for (from, to) in covered.gaps(at, at.checked_add(atom.slot).ok_or("an old slot overflows")?) {
+                overlay.fill(from, to - from, value).ok_or("a freed atom cannot be cleared")?;
             }
         }
     }

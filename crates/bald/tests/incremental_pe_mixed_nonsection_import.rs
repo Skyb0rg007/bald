@@ -11,23 +11,9 @@ fn mixed_nonsection_providers_coalesce_select_retire_and_restore_imports() {
         return;
     }
     for (target, machine, dll_machine, base, pointer, width) in [
-        (
-            "x86_64-w64-windows-gnu",
-            "x64",
-            "i386:x86-64",
-            "values",
-            ".quad",
-            8usize,
-        ),
+        ("x86_64-w64-windows-gnu", "x64", "i386:x86-64", "values", ".quad", 8usize),
         ("i686-w64-windows-gnu", "x86", "i386", "_values", ".long", 4),
-        (
-            "aarch64-pc-windows-msvc",
-            "arm64",
-            "arm64",
-            "values",
-            ".quad",
-            8,
-        ),
+        ("aarch64-pc-windows-msvc", "arm64", "arm64", "values", ".quad", 8),
     ] {
         for (derived, pdb) in [(false, false), (true, false), (false, true), (true, true)] {
             for merged in [None::<&str>] {
@@ -37,11 +23,7 @@ fn mixed_nonsection_providers_coalesce_select_retire_and_restore_imports() {
                             continue;
                         }
                         let t = P::new();
-                        std::fs::write(
-                            t.path("provider.def"),
-                            "LIBRARY provider.dll\nEXPORTS\nvalues DATA\n",
-                        )
-                        .unwrap();
+                        std::fs::write(t.path("provider.def"), "LIBRARY provider.dll\nEXPORTS\nvalues DATA\n").unwrap();
                         run(Command::new("llvm-dlltool")
                             .args(["-m", dll_machine, "-d"])
                             .arg(t.path("provider.def"))
@@ -63,10 +45,9 @@ fn mixed_nonsection_providers_coalesce_select_retire_and_restore_imports() {
                             ),
                         );
                         compile(
-                        "unchanged",
-                        ".data\n.globl sentinel\nsentinel: .quad 0x123456789abcdef0\n.zero 65536\n"
-                            .into(),
-                    );
+                            "unchanged",
+                            ".data\n.globl sentinel\nsentinel: .quad 0x123456789abcdef0\n.zero 65536\n".into(),
+                        );
                         let link = |fresh: bool| {
                             let prefix = if fresh { "fresh" } else { "warm" };
                             if fresh {
@@ -88,10 +69,7 @@ fn mixed_nonsection_providers_coalesce_select_retire_and_restore_imports() {
                                     "/safeseh:no",
                                 ])
                                 .arg(format!("/machine:{machine}"))
-                                .arg(format!(
-                                    "/out:{}",
-                                    t.path(&format!("{prefix}.exe")).display()
-                                ))
+                                .arg(format!("/out:{}", t.path(&format!("{prefix}.exe")).display()))
                                 .arg(t.path("consumer.obj"));
                             if absolute_first {
                                 command.arg(t.path("absolute.obj"));
@@ -113,10 +91,9 @@ fn mixed_nonsection_providers_coalesce_select_retire_and_restore_imports() {
                                 command.arg(format!("/alternatename:alias={base}"));
                             }
                             if pdb {
-                                command.arg("/debug:full").arg(format!(
-                                    "/pdb:{}",
-                                    t.path(&format!("{prefix}.pdb")).display()
-                                ));
+                                command
+                                    .arg("/debug:full")
+                                    .arg(format!("/pdb:{}", t.path(&format!("{prefix}.pdb")).display()));
                             }
                             let output = command.output().unwrap();
                             assert!(
@@ -150,9 +127,8 @@ fn mixed_nonsection_providers_coalesce_select_retire_and_restore_imports() {
                             });
                                 compile(name, format!(".data\n.long {generation}\n{common}"));
                             }
-                            let binding = absolute.map_or_else(String::new, |value| {
-                                format!(".globl {base}\n.set {base},{value}\n")
-                            });
+                            let binding = absolute
+                                .map_or_else(String::new, |value| format!(".globl {base}\n.set {base},{value}\n"));
                             compile("absolute", format!(".data\n.long {generation}\n{binding}"));
                             let log = link(false);
                             assert!(
@@ -166,27 +142,13 @@ fn mixed_nonsection_providers_coalesce_select_retire_and_restore_imports() {
                             let fresh_state = State::decode(&fresh_bytes).unwrap();
                             let size = one.into_iter().chain(two).max();
                             let view = View::parse(state.pseudo.as_deref().unwrap()).unwrap();
-                            assert_eq!(
-                                view.table.used,
-                                u32::from(size.is_none() && absolute.is_none())
-                            );
+                            assert_eq!(view.table.used, u32::from(size.is_none() && absolute.is_none()));
                             for (prefix, selected) in [("warm", &state), ("fresh", &fresh_state)] {
-                                let expected = match (
-                                    selected.resolve(source.as_bytes()),
-                                    size,
-                                    absolute,
-                                ) {
+                                let expected = match (selected.resolve(source.as_bytes()), size, absolute) {
                                     (Some(Resolved::Defined { rva, out }), Some(size), _) => {
                                         let output = &selected.outputs[out as usize];
-                                        assert!(
-                                            rva >= output.rva
-                                                && rva + size <= output.rva + output.size
-                                        );
-                                        assert!(
-                                            rva.is_multiple_of(
-                                                size.next_power_of_two().clamp(1, 16)
-                                            )
-                                        );
+                                        assert!(rva >= output.rva && rva + size <= output.rva + output.size);
+                                        assert!(rva.is_multiple_of(size.next_power_of_two().clamp(1, 16)));
                                         assert!(
                                             rva.is_multiple_of(alignment),
                                             "{target} {prefix} generation={generation} derived={derived} pdb={pdb} merged={merged:?} start_common={start_common}: selected RVA {rva:#x} /ALIGNCOMM {alignment} is stale"
@@ -198,11 +160,7 @@ fn mixed_nonsection_providers_coalesce_select_retire_and_restore_imports() {
                                         );
                                         if merged.is_some() {
                                             assert_eq!(
-                                                read_at_rva(
-                                                    &t.path(&format!("{prefix}.exe")),
-                                                    rva,
-                                                    size as usize
-                                                ),
+                                                read_at_rva(&t.path(&format!("{prefix}.exe")), rva, size as usize),
                                                 vec![0; size as usize],
                                                 "{prefix}: newly exposed COMMON bytes must be zero"
                                             );
@@ -218,14 +176,9 @@ fn mixed_nonsection_providers_coalesce_select_retire_and_restore_imports() {
                                         let text = String::from_utf8_lossy(&imports.stdout);
                                         let iat = text
                                             .lines()
-                                            .find_map(|line| {
-                                                line.trim().strip_prefix("ImportAddressTableRVA:")
-                                            })
+                                            .find_map(|line| line.trim().strip_prefix("ImportAddressTableRVA:"))
                                             .map(str::trim)
-                                            .and_then(|s| {
-                                                u64::from_str_radix(s.trim_start_matches("0x"), 16)
-                                                    .ok()
-                                            })
+                                            .and_then(|s| u64::from_str_radix(s.trim_start_matches("0x"), 16).ok())
                                             .unwrap();
                                         assert_eq!(rva, iat);
                                         selected.image_base + rva + 12
@@ -236,9 +189,7 @@ fn mixed_nonsection_providers_coalesce_select_retire_and_restore_imports() {
                                     }
                                     other => panic!("{prefix} COMMON binding class {other:?}"),
                                 };
-                                let Some(Resolved::Defined { rva, .. }) =
-                                    selected.resolve(b"pointer")
-                                else {
+                                let Some(Resolved::Defined { rva, .. }) = selected.resolve(b"pointer") else {
                                     panic!("missing consumer");
                                 };
                                 assert_eq!(
@@ -247,54 +198,38 @@ fn mixed_nonsection_providers_coalesce_select_retire_and_restore_imports() {
                                 );
                             }
                             for (prefix, selected) in [("warm", &state), ("fresh", &fresh_state)] {
-                                let Some(Resolved::Defined { rva, .. }) =
-                                    selected.resolve(b"sentinel")
-                                else {
+                                let Some(Resolved::Defined { rva, .. }) = selected.resolve(b"sentinel") else {
                                     panic!("missing sentinel");
                                 };
                                 assert_eq!(
                                     read_at_rva(&t.path(&format!("{prefix}.exe")), rva, 8),
                                     0x123456789abcdef0u64.to_le_bytes()
                                 );
-                                let Some(Resolved::Defined { rva, .. }) =
-                                    selected.resolve(b"entry")
-                                else {
+                                let Some(Resolved::Defined { rva, .. }) = selected.resolve(b"entry") else {
                                     panic!("missing entry");
                                 };
-                                let expected: &[u8] = if machine == "arm64" {
-                                    &[0xc0, 0x03, 0x5f, 0xd6]
-                                } else {
-                                    &[0xc3]
-                                };
+                                let expected: &[u8] =
+                                    if machine == "arm64" { &[0xc0, 0x03, 0x5f, 0xd6] } else { &[0xc3] };
                                 assert_eq!(
-                                    read_at_rva(
-                                        &t.path(&format!("{prefix}.exe")),
-                                        rva,
-                                        expected.len()
-                                    ),
+                                    read_at_rva(&t.path(&format!("{prefix}.exe")), rva, expected.len()),
                                     expected
                                 );
                             }
                             let span = match (state.resolve(base.as_bytes()), size) {
-                                (Some(Resolved::Defined { rva, .. }), Some(size)) => {
-                                    Some((rva, size))
-                                }
+                                (Some(Resolved::Defined { rva, .. }), Some(size)) => Some((rva, size)),
                                 _ => None,
                             };
                             if pdb {
                                 let actual = pdb_publics(&t.path("warm.pdb"), &t.path("warm.exe"));
-                                let expected =
-                                    pdb_publics(&t.path("fresh.pdb"), &t.path("fresh.exe"));
+                                let expected = pdb_publics(&t.path("fresh.pdb"), &t.path("fresh.exe"));
                                 assert_eq!(
                                     actual.keys().collect::<Vec<_>>(),
                                     expected.keys().collect::<Vec<_>>(),
                                     "{target} generation={generation}: PDB public membership"
                                 );
                                 for (name, (rva, flags)) in &actual {
-                                    if let Some(
-                                        Resolved::Defined { rva: target, .. }
-                                        | Resolved::Address(target),
-                                    ) = state.resolve(name.as_bytes())
+                                    if let Some(Resolved::Defined { rva: target, .. } | Resolved::Address(target)) =
+                                        state.resolve(name.as_bytes())
                                     {
                                         assert_eq!(*rva, target, "{name}: stale COMMON public");
                                     }
@@ -303,8 +238,7 @@ fn mixed_nonsection_providers_coalesce_select_retire_and_restore_imports() {
                                         "{target} generation={generation} derived={derived} merged={merged:?} start_common={start_common}: {name} PDB public flags"
                                     );
                                 }
-                                let contributions =
-                                    pdb_contributions(&t.path("warm.pdb"), &t.path("warm.exe"));
+                                let contributions = pdb_contributions(&t.path("warm.pdb"), &t.path("warm.exe"));
                                 if let Some(span) = span {
                                     assert!(
                                         contributions.contains(&span),
@@ -347,21 +281,13 @@ fn pdb_contributions(pdb: &std::path::Path, image: &std::path::Path) -> Vec<(u64
         .map(|row| {
             let number = word16(row, 0);
             let base = word32(&image, sections + (usize::from(number) - 1) * 40 + 12);
-            (
-                u64::from(base) + u64::from(word32(row, 4)),
-                u64::from(word32(row, 8)),
-            )
+            (u64::from(base) + u64::from(word32(row, 4)), u64::from(word32(row, 8)))
         })
         .collect()
 }
 
-fn pdb_publics(
-    pdb: &std::path::Path,
-    image: &std::path::Path,
-) -> std::collections::BTreeMap<String, (u64, u32)> {
-    run(Command::new("llvm-pdbutil")
-        .args(["dump", "-summary", "-publics"])
-        .arg(pdb));
+fn pdb_publics(pdb: &std::path::Path, image: &std::path::Path) -> std::collections::BTreeMap<String, (u64, u32)> {
+    run(Command::new("llvm-pdbutil").args(["dump", "-summary", "-publics"]).arg(pdb));
     let bytes = std::fs::read(pdb).unwrap();
     let reader = bald_pdb_msf::msf::Reader::new(&bytes).unwrap();
     let info = reader.stream(1).unwrap().unwrap();
@@ -377,29 +303,13 @@ fn pdb_publics(
     let sections = optional + usize::from(word16(&image_bytes, pe + 20));
     let section_count = word16(&image_bytes, pe + 6);
     let debug = optional + if pe32 { 96 } else { 112 } + 6 * 8;
-    let directory = read_at_rva(
-        image,
-        u64::from(word32(&image_bytes, debug)),
-        word32(&image_bytes, debug + 4) as usize,
-    );
-    let codeview = directory
-        .as_chunks::<28>()
-        .0
-        .iter()
-        .find(|row| word32(*row, 12) == 2)
-        .unwrap();
+    let directory =
+        read_at_rva(image, u64::from(word32(&image_bytes, debug)), word32(&image_bytes, debug + 4) as usize);
+    let codeview = directory.as_chunks::<28>().0.iter().find(|row| word32(*row, 12) == 2).unwrap();
     let rsds = word32(codeview, 24) as usize;
     assert_eq!(&image_bytes[rsds..rsds + 4], b"RSDS");
-    assert_eq!(
-        &image_bytes[rsds + 4..rsds + 20],
-        &info[12..28],
-        "image/PDB GUID mismatch"
-    );
-    assert_eq!(
-        &image_bytes[rsds + 20..rsds + 24],
-        &info[8..12],
-        "image/PDB age mismatch"
-    );
+    assert_eq!(&image_bytes[rsds + 4..rsds + 20], &info[12..28], "image/PDB GUID mismatch");
+    assert_eq!(&image_bytes[rsds + 20..rsds + 24], &info[8..12], "image/PDB age mismatch");
     let start = 28 + word32(&publics, 0) as usize;
     let map = &publics[start..start + word32(&publics, 4) as usize];
     let mut result = std::collections::BTreeMap::new();
@@ -409,29 +319,10 @@ fn pdb_publics(
         assert_eq!(word16(record, 2), 0x110e);
         let section = word16(record, 12);
         assert!(section <= section_count);
-        let base = if section == 0 {
-            0
-        } else {
-            word32(
-                &image_bytes,
-                sections + (usize::from(section) - 1) * 40 + 12,
-            )
-        };
+        let base = if section == 0 { 0 } else { word32(&image_bytes, sections + (usize::from(section) - 1) * 40 + 12) };
         let name = &record[14..];
-        let name = std::str::from_utf8(&name[..name.iter().position(|&b| b == 0).unwrap()])
-            .unwrap()
-            .to_owned();
-        assert!(
-            result
-                .insert(
-                    name,
-                    (
-                        u64::from(base) + u64::from(word32(record, 8)),
-                        word32(record, 4)
-                    )
-                )
-                .is_none()
-        );
+        let name = std::str::from_utf8(&name[..name.iter().position(|&b| b == 0).unwrap()]).unwrap().to_owned();
+        assert!(result.insert(name, (u64::from(base) + u64::from(word32(record, 8)), word32(record, 4))).is_none());
     }
     result
 }

@@ -15,11 +15,7 @@ fn check_pairs(text: &str) -> usize {
     for line in text.lines() {
         let (input, expected) = line.split_once('\t').unwrap();
         let actual = demangle(input.as_bytes());
-        assert_eq!(
-            actual.as_deref().unwrap_or(input.as_bytes()),
-            expected.as_bytes(),
-            "{input}"
-        );
+        assert_eq!(actual.as_deref().unwrap_or(input.as_bytes()), expected.as_bytes(), "{input}");
         let mut out = b"prefix\0".to_vec();
         let success = state.demangle(input.as_bytes(), &mut out);
         if success {
@@ -88,11 +84,7 @@ fn final_output_limit_applies_to_every_success() {
     check_arbitrary(&mut state, input.as_bytes());
     let huge = "a".repeat(8190);
     for prefix in ["??_7", "??_R1A@?0A@EA@", "??_R2", "??_R3", "??_R4"] {
-        let suffix = if matches!(prefix, "??_7" | "??_R4") {
-            "6B@"
-        } else {
-            "8"
-        };
+        let suffix = if matches!(prefix, "??_7" | "??_R4") { "6B@" } else { "8" };
         let input = format!("{prefix}{huge}@{}@{suffix}", "0".repeat(7));
         if let Some(output) = demangle(input.as_bytes()) {
             assert!(output.len() <= 65536);
@@ -159,11 +151,7 @@ fn mutations_truncations_and_arbitrary_bytes() {
     check_arbitrary(&mut state, &deep);
     // Every byte value occurs in a string escape; this previously caught arithmetic overflow.
     for byte in 0u8..=255 {
-        let input = format!(
-            "??_C@_01A@?${}{}@",
-            (b'A' + byte / 16) as char,
-            (b'A' + byte % 16) as char
-        );
+        let input = format!("??_C@_01A@?${}{}@", (b'A' + byte / 16) as char, (b'A' + byte % 16) as char);
         check_arbitrary(&mut state, input.as_bytes());
     }
 }
@@ -201,28 +189,17 @@ fn scratch_state_does_not_retain_mutable_input_or_old_indices() {
         input.fill(255);
         drop(input);
         let saved = output.clone();
-        for bad in [
-            b"?".as_slice(),
-            b"?partial@?$bad@",
-            b"?f@@YAXPEaX@Z",
-            b"\xff",
-        ] {
+        for bad in [b"?".as_slice(), b"?partial@?$bad@", b"?f@@YAXPEaX@Z", b"\xff"] {
             let before = output.clone();
             assert!(!state.demangle(bad, &mut output));
             assert_eq!(output, before);
         }
         assert_eq!(output, saved);
-        assert_eq!(
-            demangle(format!("?fn{index}@@YAHH@Z").as_bytes()).unwrap(),
-            expected
-        );
+        assert_eq!(demangle(format!("?fn{index}@@YAHH@Z").as_bytes()).unwrap(), expected);
         previous_outputs.push(output);
     }
     for (index, output) in previous_outputs.iter().enumerate() {
-        assert_eq!(
-            &output[7..],
-            format!("int __cdecl fn{index}(int)").as_bytes()
-        );
+        assert_eq!(&output[7..], format!("int __cdecl fn{index}(int)").as_bytes());
     }
     // Alternate complex name/reference contexts with failed parses and the small
     // mutable inputs above, so earlier arena indices cannot affect later calls.

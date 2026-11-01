@@ -10,55 +10,41 @@ pub fn parse<'a>(
     diagnostics: Option<&Diagnostics>,
 ) -> Result<(String, &'a str, Option<&'static str>)> {
     use bald_script_parse_state::{Parser, State};
-    let mut state = State {
-        lld,
-        ..State::default()
-    };
-    let mut parser = Parser {
-        src: text.as_bytes(),
-        pos: 0,
-        st: &mut state,
-        load: None,
-        include_eof: false,
-        output_address: false,
-    };
+    let mut state = State { lld, ..State::default() };
+    let mut parser =
+        Parser { src: text.as_bytes(), pos: 0, st: &mut state, load: None, include_eof: false, output_address: false };
     if !lld {
         skip_gnu_invalid(&mut parser, diagnostics);
     }
     parser.skip_ws();
-    let name = if !lld && parser.src.get(parser.pos) != Some(&b'"') {
-        let start = parser.pos;
-        while parser.src.get(parser.pos).is_some_and(|&b| {
-            b.is_ascii_alphanumeric()
-                || matches!(b, b'_' | b'.' | b'$' | b'-' | b'/' | b'~' | b'\\')
-        }) {
-            parser.pos += 1;
-        }
-        if parser.pos > start
-            && parser.src[parser.pos - 1] == b'-'
-            && parser.src.get(parser.pos) == Some(&b'=')
-        {
-            parser.pos -= 1;
-        }
-        if parser.pos == start || parser.src[start].is_ascii_digit() || parser.src[start] == b'-' {
-            return Err(literal("--defsym expects an assignment name"));
-        }
-        text[start..parser.pos].to_owned()
-    } else {
-        String::from_utf8(
-            parser
-                .optional_statement_name()?
-                .ok_or_else(|| literal("--defsym expects an assignment name"))?
-                .into_bytes(),
-        )?
-    };
+    let name =
+        if !lld && parser.src.get(parser.pos) != Some(&b'"') {
+            let start = parser.pos;
+            while parser.src.get(parser.pos).is_some_and(|&b| {
+                b.is_ascii_alphanumeric() || matches!(b, b'_' | b'.' | b'$' | b'-' | b'/' | b'~' | b'\\')
+            }) {
+                parser.pos += 1;
+            }
+            if parser.pos > start && parser.src[parser.pos - 1] == b'-' && parser.src.get(parser.pos) == Some(&b'=') {
+                parser.pos -= 1;
+            }
+            if parser.pos == start || parser.src[start].is_ascii_digit() || parser.src[start] == b'-' {
+                return Err(literal("--defsym expects an assignment name"));
+            }
+            text[start..parser.pos].to_owned()
+        } else {
+            String::from_utf8(
+                parser
+                    .optional_statement_name()?
+                    .ok_or_else(|| literal("--defsym expects an assignment name"))?
+                    .into_bytes(),
+            )?
+        };
     if !lld {
         skip_gnu_invalid(&mut parser, diagnostics);
     }
     let op = if !lld {
-        ["<<", ">>", "+", "-", "*", "/", "&", "|", "^"]
-            .into_iter()
-            .find(|op| parser.eat(&format!("{op}=")))
+        ["<<", ">>", "+", "-", "*", "/", "&", "|", "^"].into_iter().find(|op| parser.eat(&format!("{op}=")))
     } else {
         None
     };
@@ -69,10 +55,7 @@ pub fn parse<'a>(
 }
 
 #[cold]
-fn skip_gnu_invalid(
-    parser: &mut bald_script_parse_state::Parser<'_>,
-    diagnostics: Option<&Diagnostics>,
-) {
+fn skip_gnu_invalid(parser: &mut bald_script_parse_state::Parser<'_>, diagnostics: Option<&Diagnostics>) {
     loop {
         parser.skip_ws();
         let Some(&byte) = parser.src.get(parser.pos) else {
@@ -82,9 +65,7 @@ fn skip_gnu_invalid(
             return;
         }
         if let Some(diagnostics) = diagnostics {
-            diagnostics.warn(format_args!(
-                "--defsym: ignoring invalid character 0x{byte:02x} in expression"
-            ));
+            diagnostics.warn(format_args!("--defsym: ignoring invalid character 0x{byte:02x} in expression"));
         }
         parser.pos += 1;
     }
@@ -95,10 +76,7 @@ pub fn wrapper(text: &str, lld: bool) -> Result<Option<bald_script_expr::Assign>
     let text = text.trim_ascii();
     let kind = ["HIDDEN", "PROVIDE", "PROVIDE_HIDDEN"]
         .into_iter()
-        .find(|kind| {
-            text.strip_prefix(kind)
-                .is_some_and(|tail| tail.trim_ascii_start().starts_with('('))
-        });
+        .find(|kind| text.strip_prefix(kind).is_some_and(|tail| tail.trim_ascii_start().starts_with('(')));
     let Some(kind) = kind.filter(|_| !lld) else {
         return Ok(None);
     };
@@ -122,19 +100,12 @@ pub fn wrapper(text: &str, lld: bool) -> Result<Option<bald_script_expr::Assign>
     // Rewind its '=' so the shared assignment parser retains PROVIDE demand.
     parser.pos = text.len() - remaining.len() - 1;
     let mut assign = parser
-        .assign_rest(
-            name.into_bytes().into(),
-            kind != "HIDDEN",
-            kind != "PROVIDE",
-        )?
+        .assign_rest(name.into_bytes().into(), kind != "HIDDEN", kind != "PROVIDE")?
         .ok_or_else(|| message(format!("{kind} requires an assignment")))?;
     parser.expect(")")?;
     parser.eat(";");
     parser.skip_ws();
-    anyhow::ensure!(
-        parser.pos == parser.src.len(),
-        "--defsym expects one assignment"
-    );
+    anyhow::ensure!(parser.pos == parser.src.len(), "--defsym expects one assignment");
     assign.expr = command_line(assign.expr, lld);
     Ok(Some(assign))
 }

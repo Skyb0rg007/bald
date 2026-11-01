@@ -50,10 +50,7 @@ pub struct View<'a, 'data> {
 }
 impl<'a, 'data> View<'a, 'data> {
     pub fn new(raw: &'a SymtabInputs<'data>) -> Self {
-        Self {
-            raw,
-            policy: IndexedVisibility::new(raw.exported, raw.unexported, raw.local_symbols),
-        }
+        Self { raw, policy: IndexedVisibility::new(raw.exported, raw.unexported, raw.local_symbols) }
     }
 }
 impl<'data> std::ops::Deref for View<'_, 'data> {

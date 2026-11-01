@@ -20,11 +20,7 @@ impl Ledger {
     }
 
     fn state(&self) -> Option<MutexGuard<'_, State>> {
-        self.0.as_ref().map(|state| {
-            state
-                .lock()
-                .unwrap_or_else(|poisoned| poisoned.into_inner())
-        })
+        self.0.as_ref().map(|state| state.lock().unwrap_or_else(|poisoned| poisoned.into_inner()))
     }
 
     pub fn record(&self, path: &Path) {
@@ -48,11 +44,7 @@ impl Ledger {
             let sequence = state.groups.entry(group).or_default();
             let position = (group.0, group.1, *sequence);
             *sequence += 1;
-            state
-                .positions
-                .entry(path.to_path_buf())
-                .and_modify(|old| *old = (*old).min(position))
-                .or_insert(position);
+            state.positions.entry(path.to_path_buf()).and_modify(|old| *old = (*old).min(position)).or_insert(position);
         }
     }
 
@@ -75,10 +67,7 @@ impl Ledger {
             let batch = state.next_batch;
             state.next_batch += 1;
             for (sequence, path) in paths.enumerate() {
-                state
-                    .positions
-                    .entry(path.clone())
-                    .or_insert((batch, 0, sequence));
+                state.positions.entry(path.clone()).or_insert((batch, 0, sequence));
                 state.paths.push(path);
             }
         }
@@ -116,11 +105,7 @@ impl Ledger {
             .into_iter()
             .chain(unique)
             .map(|path| {
-                let position = state.positions.get(path).copied().unwrap_or((
-                    usize::MAX,
-                    usize::MAX,
-                    usize::MAX,
-                ));
+                let position = state.positions.get(path).copied().unwrap_or((usize::MAX, usize::MAX, usize::MAX));
                 (position, path)
             })
             .collect();

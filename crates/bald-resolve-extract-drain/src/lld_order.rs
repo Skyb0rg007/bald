@@ -12,12 +12,7 @@ use bald_resolve_lazy_table::{LazyTable, raise_definition_state};
 #[inline(never)]
 pub(crate) fn settle<'a, 'link, 'table, M, R, E>(
     (lazy, chosen, members, rename): (&'table LazyTable, &mut Chosen<'link>, &M, &R),
-    (queue, causes, live, head): (
-        &mut Vec<QueueEntry<'table>>,
-        &mut Vec<Cause<'link>>,
-        &mut [bool],
-        &mut usize,
-    ),
+    (queue, causes, live, head): (&mut Vec<QueueEntry<'table>>, &mut Vec<Cause<'link>>, &mut [bool], &mut usize),
     read_definitions: &[ReadDefinition<'table>],
     on_extract: &mut E,
 ) -> Result<()>
@@ -69,10 +64,7 @@ where
                 && regular_bindings.contains_key(&key)
                 && reference_order.get(file.index(), entry.entry.state(lazy)) == 0
             {
-                eager_strong
-                    .entry(key)
-                    .and_modify(|at| *at = (*at).min(file.index()))
-                    .or_insert(file.index());
+                eager_strong.entry(key).and_modify(|at| *at = (*at).min(file.index())).or_insert(file.index());
             }
         }
     }
@@ -119,18 +111,12 @@ where
             let dso = reference_order.get(file.index(), entry.state(lazy)) != 0;
             if dso
                 && file.index() < lazy.order().archive_start(queue[position].target())
-                && eager_strong
-                    .get(&(std::ptr::from_ref(entry.state(lazy)) as usize))
-                    .is_none_or(|at| *at > now)
-                && regular_bindings.get(&(std::ptr::from_ref(entry.state(lazy)) as usize))
-                    == Some(&Some(false))
+                && eager_strong.get(&(std::ptr::from_ref(entry.state(lazy)) as usize)).is_none_or(|at| *at > now)
+                && regular_bindings.get(&(std::ptr::from_ref(entry.state(lazy)) as usize)) == Some(&Some(false))
             {
                 continue;
             }
-            if !dso
-                && let Some(binding) =
-                    regular_bindings.get_mut(&(std::ptr::from_ref(entry.state(lazy)) as usize))
-            {
+            if !dso && let Some(binding) = regular_bindings.get_mut(&(std::ptr::from_ref(entry.state(lazy)) as usize)) {
                 *binding = Some(true);
             }
         }
@@ -165,15 +151,15 @@ where
                 if let Some(entry) = entry {
                     match symbol {
                         bald_input_types::LazySym::WeakUndef(_) => {
-                            if let Some(binding) = regular_bindings
-                                .get_mut(&(std::ptr::from_ref(entry.state(lazy)) as usize))
+                            if let Some(binding) =
+                                regular_bindings.get_mut(&(std::ptr::from_ref(entry.state(lazy)) as usize))
                             {
                                 binding.get_or_insert(false);
                             }
                         }
                         bald_input_types::LazySym::StrongUndef(_) => {
-                            if let Some(binding) = regular_bindings
-                                .get_mut(&(std::ptr::from_ref(entry.state(lazy)) as usize))
+                            if let Some(binding) =
+                                regular_bindings.get_mut(&(std::ptr::from_ref(entry.state(lazy)) as usize))
                             {
                                 *binding = Some(true);
                             }
@@ -188,11 +174,7 @@ where
         if let Some(frontiers) = &mut chosen.lld_frontiers {
             frontiers[member] = now;
         }
-        let at = if now < live.len() {
-            lazy.order().archive_start(now)
-        } else {
-            now
-        };
+        let at = if now < live.len() { lazy.order().archive_start(now) } else { now };
         if at > lazy.order().archive_start(member) {
             chosen.load_at.push((member, at));
         }

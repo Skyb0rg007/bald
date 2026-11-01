@@ -55,9 +55,7 @@ impl ThreadPool {
         Self::build(configuration.into_builder()).map_err(Box::from)
     }
 
-    pub(super) fn build<S>(
-        builder: ThreadPoolBuilder<S>,
-    ) -> Result<ThreadPool, ThreadPoolBuildError>
+    pub(super) fn build<S>(builder: ThreadPoolBuilder<S>) -> Result<ThreadPool, ThreadPoolBuildError>
     where
         S: ThreadSpawn,
     {

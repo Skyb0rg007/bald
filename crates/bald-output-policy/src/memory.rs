@@ -47,24 +47,13 @@ pub enum CompactPrepopulateRoute {
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum ModerateGcProbe {
-    Head {
-        inputs: usize,
-        min_bytes: u64,
-    },
-    Tail {
-        inputs: usize,
-        min_bytes: u64,
-        max_bytes: u64,
-    },
+    Head { inputs: usize, min_bytes: u64 },
+    Tail { inputs: usize, min_bytes: u64, max_bytes: u64 },
 }
 
 impl MemoryPolicy {
     #[inline]
-    pub fn compact_prepopulate(
-        self,
-        inputs: usize,
-        gc_sections: bool,
-    ) -> Option<CompactPrepopulateRoute> {
+    pub fn compact_prepopulate(self, inputs: usize, gc_sections: bool) -> Option<CompactPrepopulateRoute> {
         if inputs > self.compact_general_max_inputs {
             None
         } else if gc_sections && inputs <= self.compact_gc_max_inputs {
@@ -81,48 +70,25 @@ impl MemoryPolicy {
     #[inline]
     pub fn moderate_gc_probe(self, inputs: usize) -> Option<ModerateGcProbe> {
         if (self.compact_gc_max_inputs + 1..200).contains(&inputs) {
-            Some(ModerateGcProbe::Head {
-                inputs: 64,
-                min_bytes: 96 << 20,
-            })
+            Some(ModerateGcProbe::Head { inputs: 64, min_bytes: 96 << 20 })
         } else if (300..=self.moderate_gc_max_inputs).contains(&inputs) {
-            Some(ModerateGcProbe::Tail {
-                inputs: 96,
-                min_bytes: 112 << 20,
-                max_bytes: 128 << 20,
-            })
+            Some(ModerateGcProbe::Tail { inputs: 96, min_bytes: 112 << 20, max_bytes: 128 << 20 })
         } else {
             None
         }
     }
 
     #[inline]
-    pub fn compact_wide_arena(
-        self,
-        input_count: usize,
-        small_link: bool,
-        expansion_workers: usize,
-    ) -> bool {
+    pub fn compact_wide_arena(self, input_count: usize, small_link: bool, expansion_workers: usize) -> bool {
         expansion_workers > 32 && input_count <= 64 && small_link
     }
 
-    pub fn compact_gc_prepopulate_mib(
-        self,
-        inputs: usize,
-        total_input_bytes: u64,
-    ) -> Option<usize> {
+    pub fn compact_gc_prepopulate_mib(self, inputs: usize, total_input_bytes: u64) -> Option<usize> {
         if inputs > self.compact_gc_max_inputs || total_input_bytes < self.compact_gc_min_bytes {
             return None;
         }
-        let headroom = if total_input_bytes < 96 << 20 {
-            8 << 20
-        } else {
-            16 << 20
-        };
-        let predicted_mib = total_input_bytes
-            .saturating_div(4)
-            .saturating_add(headroom)
-            .div_ceil(1 << 20);
+        let headroom = if total_input_bytes < 96 << 20 { 8 << 20 } else { 16 << 20 };
+        let predicted_mib = total_input_bytes.saturating_div(4).saturating_add(headroom).div_ceil(1 << 20);
         Some(predicted_mib.next_multiple_of(16).clamp(32, 192) as usize)
     }
 
@@ -137,15 +103,8 @@ impl MemoryPolicy {
         {
             return None;
         }
-        let headroom = if head_input_bytes <= 8 << 20 {
-            8 << 20
-        } else {
-            24 << 20
-        };
-        let predicted_mib = total_input_bytes
-            .saturating_div(4)
-            .saturating_add(headroom)
-            .div_ceil(1 << 20);
+        let headroom = if head_input_bytes <= 8 << 20 { 8 << 20 } else { 24 << 20 };
+        let predicted_mib = total_input_bytes.saturating_div(4).saturating_add(headroom).div_ceil(1 << 20);
         Some(predicted_mib.next_multiple_of(16).clamp(112, 192) as usize)
     }
 
@@ -153,10 +112,7 @@ impl MemoryPolicy {
         if archive_bytes < self.compact_archive_min_bytes {
             return None;
         }
-        let predicted_mib = archive_bytes
-            .saturating_div(4)
-            .saturating_add(48 << 20)
-            .div_ceil(1 << 20);
+        let predicted_mib = archive_bytes.saturating_div(4).saturating_add(48 << 20).div_ceil(1 << 20);
         Some(predicted_mib.next_multiple_of(16).clamp(80, 192) as usize)
     }
 
@@ -166,10 +122,7 @@ impl MemoryPolicy {
     /// debug build (4.4 GB of archives) keeps its own route.
     pub fn compact_archive_wide_prepopulate_mib(self, archive_bytes: u64) -> Option<usize> {
         let mib = self.compact_archive_prepopulate_mib(archive_bytes)?;
-        let unclamped = archive_bytes
-            .saturating_div(4)
-            .saturating_add(48 << 20)
-            .div_ceil(1 << 20);
+        let unclamped = archive_bytes.saturating_div(4).saturating_add(48 << 20).div_ceil(1 << 20);
         (unclamped <= mib as u64).then_some(mib)
     }
 
@@ -177,10 +130,7 @@ impl MemoryPolicy {
     /// debug link, 4.4 GB): reserve the prediction, but prepare only the cap
     /// until COMDAT dedup prices the live input. (reserved MiB, held MiB).
     pub fn held_archive_wide_prepopulate_mib(self, archive_bytes: u64) -> Option<(usize, usize)> {
-        let unclamped = archive_bytes
-            .saturating_div(4)
-            .saturating_add(48 << 20)
-            .div_ceil(1 << 20);
+        let unclamped = archive_bytes.saturating_div(4).saturating_add(48 << 20).div_ceil(1 << 20);
         (unclamped > 192).then(|| (unclamped.next_multiple_of(64).min(2_048) as usize, 192))
     }
 
@@ -226,15 +176,11 @@ impl MemoryPolicy {
             return None;
         }
         let tail_start = inputs - self.giant_endpoint_inputs;
-        let tail_bytes = (tail_start..inputs).fold(0u64, |bytes, index| {
-            bytes.saturating_add(price_input(index))
-        });
+        let tail_bytes = (tail_start..inputs).fold(0u64, |bytes, index| bytes.saturating_add(price_input(index)));
         if tail_bytes < self.giant_min_tail_bytes {
             return None;
         }
-        let total_bytes = (0..tail_start).fold(tail_bytes, |bytes, index| {
-            bytes.saturating_add(price_input(index))
-        });
+        let total_bytes = (0..tail_start).fold(tail_bytes, |bytes, index| bytes.saturating_add(price_input(index)));
         (total_bytes >= self.giant_min_total_bytes).then_some(total_bytes)
     }
 
@@ -255,16 +201,9 @@ impl MemoryPolicy {
         let bucketed = if predicted_mib < 448 {
             predicted_mib.div_ceil(64).saturating_mul(64).max(256)
         } else {
-            predicted_mib
-                .div_ceil(256)
-                .saturating_mul(256)
-                .clamp(512, 2_048)
+            predicted_mib.div_ceil(256).saturating_mul(256).clamp(512, 2_048)
         };
-        if bucketed == 1_280 {
-            1_024
-        } else {
-            bucketed as usize
-        }
+        if bucketed == 1_280 { 1_024 } else { bucketed as usize }
     }
 
     pub fn layout_prepopulate_mib_for_shape(
@@ -274,11 +213,7 @@ impl MemoryPolicy {
         head_input_bytes: u64,
     ) -> usize {
         if (300..500).contains(&inputs) && head_input_bytes <= 1 << 20 {
-            total_input_bytes
-                .div_ceil(8 << 20)
-                .saturating_add(2)
-                .next_multiple_of(2)
-                .clamp(80, 128) as usize
+            total_input_bytes.div_ceil(8 << 20).saturating_add(2).next_multiple_of(2).clamp(80, 128) as usize
         } else {
             self.layout_prepopulate_mib(total_input_bytes)
         }
@@ -353,10 +288,7 @@ impl MemoryPolicy {
         siblings: usize,
         performance: Option<usize>,
     ) -> bool {
-        (1..=16).contains(&cpus)
-            && siblings == 1
-            && performance.is_none()
-            && inputs >= cpus.saturating_mul(1024)
+        (1..=16).contains(&cpus) && siblings == 1 && performance.is_none() && inputs >= cpus.saturating_mul(1024)
     }
 
     /// Where a GC link's larger, sub-giant reservation pauses until GC prices
@@ -369,8 +301,7 @@ impl MemoryPolicy {
     /// gains nothing from the pause.
     #[inline]
     pub fn fast_prepopulate_hold(self, len: usize, gc_sections: bool) -> Option<(usize, usize)> {
-        (gc_sections && (512 << 20..2 << 30).contains(&len))
-            .then_some((len / 20 * 9, 4_000_000_000))
+        (gc_sections && (512 << 20..2 << 30).contains(&len)).then_some((len / 20 * 9, 4_000_000_000))
     }
 
     /// How far preparation may continue once GC has fixed the live input.
@@ -378,9 +309,7 @@ impl MemoryPolicy {
     /// merge deduplication; the margin covers the tables.
     #[inline]
     pub fn prepopulate_after_gc(self, live_bytes: u64) -> usize {
-        live_bytes
-            .saturating_add(live_bytes / 4)
-            .saturating_add(16 << 20) as usize
+        live_bytes.saturating_add(live_bytes / 4).saturating_add(16 << 20) as usize
     }
 
     /// Limit shared-file dirty-page contention while a full SMT host links.
@@ -474,12 +403,7 @@ mod smt_preparation_tests {
             for foreground in [0, 1, 4, 8, 15, 17, 24, 32] {
                 assert_eq!(budget(workers, foreground, 2 << 30, host, true), workers);
             }
-            for host in [
-                (16, 2, None),
-                (32, 1, None),
-                (64, 2, None),
-                (32, 2, Some(16)),
-            ] {
+            for host in [(16, 2, None), (32, 1, None), (64, 2, None), (32, 2, Some(16))] {
                 assert_eq!(budget(workers, 16, 2 << 30, host, true), workers);
             }
         }

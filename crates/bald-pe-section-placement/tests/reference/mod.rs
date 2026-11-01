@@ -1,9 +1,7 @@
 //! Merge ordinary output sections while retaining input symbol/relocation sites.
 use anyhow::{Context, Result, ensure};
 use bald_coff::CoffObject;
-use bald_coff_types::{
-    IMAGE_SCN_CNT_CODE, IMAGE_SCN_CNT_INITIALIZED_DATA, IMAGE_SCN_CNT_UNINITIALIZED_DATA,
-};
+use bald_coff_types::{IMAGE_SCN_CNT_CODE, IMAGE_SCN_CNT_INITIALIZED_DATA, IMAGE_SCN_CNT_UNINITIALIZED_DATA};
 use bald_pe_section_plan::SectionPlan;
 use bald_pe_write_plan::OutSec;
 use bald_pe_write_types::OutputSectionId;
@@ -17,10 +15,7 @@ pub(super) fn apply<'a>(objects: &'a [CoffObject<'a>], plan: &mut SectionPlan<'a
                 continue;
             }
             let value = value.context("/MERGE requires source=destination")?;
-            let at = value
-                .iter()
-                .position(|&c| c == b'=')
-                .context("/MERGE requires source=destination")?;
+            let at = value.iter().position(|&c| c == b'=').context("/MERGE requires source=destination")?;
             let (from, to) = (&value[..at], &value[at + 1..]);
             ensure!(
                 !from.is_empty()
@@ -63,10 +58,7 @@ pub(super) fn apply<'a>(objects: &'a [CoffObject<'a>], plan: &mut SectionPlan<'a
         }
         resolved.push((from, target));
     }
-    if resolved
-        .iter()
-        .any(|(from, to)| directory(from) || directory(to))
-    {
+    if resolved.iter().any(|(from, to)| directory(from) || directory(to)) {
         plan.deferred_merges = resolved;
         return Ok(());
     }
@@ -94,22 +86,12 @@ pub(super) fn apply<'a>(objects: &'a [CoffObject<'a>], plan: &mut SectionPlan<'a
             id
         };
         ensure!(source != destination, "cyclic /MERGE output sections");
-        let &OutSec {
-            align: source_align,
-            size: source_size,
-            chars: source_chars,
-            has_raw: source_raw,
-            ..
-        } = &plan.outsecs[source.index()];
+        let &OutSec { align: source_align, size: source_size, chars: source_chars, has_raw: source_raw, .. } =
+            &plan.outsecs[source.index()];
         let target = &mut plan.outsecs[destination.index()];
-        let offset = target
-            .size
-            .checked_add(source_align - 1)
-            .context("merged section offset overflow")?
-            & !(source_align - 1);
-        target.size = offset
-            .checked_add(source_size)
-            .context("merged section size overflow")?;
+        let offset =
+            target.size.checked_add(source_align - 1).context("merged section offset overflow")? & !(source_align - 1);
+        target.size = offset.checked_add(source_size).context("merged section size overflow")?;
         target.align = target.align.max(source_align);
         target.has_raw |= source_raw;
         // Destination memory permissions win, matching link.exe and LLD.
@@ -121,10 +103,7 @@ pub(super) fn apply<'a>(objects: &'a [CoffObject<'a>], plan: &mut SectionPlan<'a
             for placement in placements {
                 if !placement.dropped && placement.out == source {
                     placement.out = destination;
-                    placement.off = placement
-                        .off
-                        .checked_add(offset)
-                        .context("merged contribution offset overflow")?;
+                    placement.off = placement.off.checked_add(offset).context("merged contribution offset overflow")?;
                 }
             }
         }
@@ -142,14 +121,6 @@ pub(super) fn apply<'a>(objects: &'a [CoffObject<'a>], plan: &mut SectionPlan<'a
 fn directory(name: &[u8]) -> bool {
     matches!(
         name,
-        b".rsrc"
-            | b".reloc"
-            | b".pdata"
-            | b".idata"
-            | b".didat"
-            | b".edata"
-            | b".tls"
-            | b".ctors"
-            | b".dtors"
+        b".rsrc" | b".reloc" | b".pdata" | b".idata" | b".didat" | b".edata" | b".tls" | b".ctors" | b".dtors"
     )
 }

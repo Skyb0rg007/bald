@@ -9,25 +9,15 @@ use std::borrow::Cow;
 
 /// `/names` with the `wanted` strings it lacks added, its hash rebuilt as
 /// Bald's writer builds it; `None` if it has them all.
-pub fn extend_names<'a>(
-    stream: &[u8],
-    wanted: impl IntoIterator<Item = &'a str>,
-) -> Result<Option<Vec<u8>>> {
-    ensure!(
-        u32_at(stream, 0)? == 0xeffe_effe && u32_at(stream, 4)? == 1,
-        "unsupported names stream"
-    );
+pub fn extend_names<'a>(stream: &[u8], wanted: impl IntoIterator<Item = &'a str>) -> Result<Option<Vec<u8>>> {
+    ensure!(u32_at(stream, 0)? == 0xeffe_effe && u32_at(stream, 4)? == 1, "unsupported names stream");
     let len = u32_at(stream, 8)? as usize;
     let original = stream.get(12..12 + len).context("truncated names")?;
     let mut buffer = Cow::Borrowed(original);
     let mut ids: FxHashMap<&[u8], u32> = FxHashMap::default();
     let mut at = 1;
     while at < original.len() {
-        let end = at
-            + original[at..]
-                .iter()
-                .position(|&b| b == 0)
-                .context("unterminated name")?;
+        let end = at + original[at..].iter().position(|&b| b == 0).context("unterminated name")?;
         ids.entry(&original[at..end]).or_insert(at as u32);
         at = end + 1;
     }
@@ -36,8 +26,7 @@ pub fn extend_names<'a>(
         if name.is_empty() || ids.contains_key(name.as_bytes()) {
             continue;
         }
-        let id = u32::try_from(buffer.len())
-            .map_err(|e| int_context(e, "PDB name table exceeds 4 GiB"))?;
+        let id = u32::try_from(buffer.len()).map_err(|e| int_context(e, "PDB name table exceeds 4 GiB"))?;
         ids.insert(name.as_bytes(), id);
         let bytes = buffer.to_mut();
         bytes.extend_from_slice(name.as_bytes());
@@ -115,21 +104,14 @@ struct FileInfo {
 
 impl FileInfo {
     fn read(dbi: &[u8]) -> Result<Self> {
-        let start =
-            64 + u32_at(dbi, 24)? as usize + u32_at(dbi, 28)? as usize + u32_at(dbi, 32)? as usize;
+        let start = 64 + u32_at(dbi, 24)? as usize + u32_at(dbi, 28)? as usize + u32_at(dbi, 32)? as usize;
         let len = u32_at(dbi, 36)? as usize;
-        let info = dbi
-            .get(start..start + len)
-            .context("truncated DBI file info")?;
+        let info = dbi.get(start..start + len).context("truncated DBI file info")?;
         let modules = usize::from(u16_at(info, 0)?);
-        let counts: Vec<u16> = (0..modules)
-            .map(|i| u16_at(info, 4 + modules * 2 + i * 2))
-            .collect::<Result<_>>()?;
+        let counts: Vec<u16> = (0..modules).map(|i| u16_at(info, 4 + modules * 2 + i * 2)).collect::<Result<_>>()?;
         let total: usize = counts.iter().map(|&c| usize::from(c)).sum();
         let offsets_at = 4 + modules * 4;
-        let offsets: Vec<u32> = (0..total)
-            .map(|i| u32_at(info, offsets_at + i * 4))
-            .collect::<Result<_>>()?;
+        let offsets: Vec<u32> = (0..total).map(|i| u32_at(info, offsets_at + i * 4)).collect::<Result<_>>()?;
         let names_at = offsets_at + total * 4;
         let names = info.get(names_at..).context("truncated DBI file names")?;
         // The names buffer ends after its last name; padding follows.
@@ -137,22 +119,11 @@ impl FileInfo {
         let mut ids = FileNames::default();
         for &offset in &offsets {
             let at = offset as usize;
-            let end = at
-                + names
-                    .get(at..)
-                    .and_then(|n| n.iter().position(|&b| b == 0))
-                    .context("bad file name")?;
+            let end = at + names.get(at..).and_then(|n| n.iter().position(|&b| b == 0)).context("bad file name")?;
             index_file_name(&mut ids, &names[at..end], offset);
             buffer_len = buffer_len.max(end + 1);
         }
-        Ok(Self {
-            start,
-            len,
-            counts,
-            offsets,
-            buffer: names[..buffer_len].to_vec(),
-            ids,
-        })
+        Ok(Self { start, len, counts, offsets, buffer: names[..buffer_len].to_vec(), ids })
     }
 
     /// `source`'s name offset, its name added if new.
@@ -169,11 +140,7 @@ impl FileInfo {
 
     fn write(self, dbi: &mut Vec<u8>) -> Result<()> {
         let mut out = Vec::new();
-        push16(
-            &mut out,
-            u16::try_from(self.counts.len())
-                .map_err(|e| int_context(e, "PDB module count exceeds u16"))?,
-        );
+        push16(&mut out, u16::try_from(self.counts.len()).map_err(|e| int_context(e, "PDB module count exceeds u16"))?);
         push16(&mut out, self.ids.len().min(usize::from(u16::MAX)) as u16);
         for index in 0..self.counts.len() {
             push16(&mut out, index as u16);
@@ -196,9 +163,7 @@ impl FileInfo {
 // Isolate hashing so its length arithmetic stays out of the NUL-scanning loop.
 #[inline(never)]
 fn index_file_name(ids: &mut FileNames, name: &[u8], offset: u32) {
-    ids.entry_ref(name)
-        .and_modify(|old| *old = offset)
-        .or_insert(offset);
+    ids.entry_ref(name).and_modify(|old| *old = offset).or_insert(offset);
 }
 
 /// Append new modules' source files to the DBI file-info substream, the
@@ -208,9 +173,7 @@ pub fn add_file_info(dbi: &mut Vec<u8>, sources: &[&[String]], before_last: bool
     let mut info = FileInfo::read(dbi)?;
     let last = before_last.then(|| info.counts.pop()).flatten();
     for module in sources {
-        info.counts.push(
-            u16::try_from(module.len()).map_err(|e| int_context(e, "too many source files"))?,
-        );
+        info.counts.push(u16::try_from(module.len()).map_err(|e| int_context(e, "too many source files"))?);
         for source in module.iter() {
             let offset = info.name(source)?;
             info.offsets.push(offset);
@@ -226,11 +189,8 @@ pub fn add_file_info(dbi: &mut Vec<u8>, sources: &[&[String]], before_last: bool
 /// module's files are as they were.
 pub fn replace_file_info(dbi: &mut Vec<u8>, changed: &[(usize, &[String])]) -> Result<()> {
     // Most patches keep every module's files: compare them in place.
-    let start =
-        64 + u32_at(dbi, 24)? as usize + u32_at(dbi, 28)? as usize + u32_at(dbi, 32)? as usize;
-    let info = dbi
-        .get(start..start + u32_at(dbi, 36)? as usize)
-        .context("truncated DBI file info")?;
+    let start = 64 + u32_at(dbi, 24)? as usize + u32_at(dbi, 28)? as usize + u32_at(dbi, 32)? as usize;
+    let info = dbi.get(start..start + u32_at(dbi, 36)? as usize).context("truncated DBI file info")?;
     let modules = usize::from(u16_at(info, 0)?);
     let mut firsts = Vec::with_capacity(modules);
     let mut total = 0;
@@ -239,9 +199,7 @@ pub fn replace_file_info(dbi: &mut Vec<u8>, changed: &[(usize, &[String])]) -> R
         total += usize::from(u16_at(info, 4 + modules * 2 + i * 2)?);
     }
     let offsets_at = 4 + modules * 4;
-    let names = info
-        .get(offsets_at + total * 4..)
-        .context("truncated DBI file names")?;
+    let names = info.get(offsets_at + total * 4..).context("truncated DBI file names")?;
     let same = |module: usize, sources: &[String]| -> Result<bool> {
         ensure!(module < modules, "no such DBI module");
         if usize::from(u16_at(info, 4 + modules * 2 + module * 2)?) != sources.len() {
@@ -269,8 +227,7 @@ pub fn replace_file_info(dbi: &mut Vec<u8>, changed: &[(usize, &[String])]) -> R
     // Later modules first, so earlier modules' first files stay put.
     edits.sort_unstable_by_key(|&(module, _)| std::cmp::Reverse(module));
     for (module, sources) in edits {
-        let count =
-            u16::try_from(sources.len()).map_err(|e| int_context(e, "too many source files"))?;
+        let count = u16::try_from(sources.len()).map_err(|e| int_context(e, "too many source files"))?;
         let mut files = Vec::with_capacity(sources.len());
         for source in sources {
             files.push(info.name(source)?);
@@ -280,9 +237,7 @@ pub fn replace_file_info(dbi: &mut Vec<u8>, changed: &[(usize, &[String])]) -> R
         info.offsets.splice(first..first + old, files);
         info.counts[module] = count;
         let at = crate::edits::module_record(dbi, module)?;
-        dbi.get_mut(at + 48..at + 50)
-            .context("truncated DBI module")?
-            .copy_from_slice(&count.to_le_bytes());
+        dbi.get_mut(at + 48..at + 50).context("truncated DBI module")?.copy_from_slice(&count.to_le_bytes());
     }
     info.write(dbi)
 }
@@ -312,9 +267,8 @@ mod tests {
 
     fn files(dbi: &[u8]) -> Vec<Vec<String>> {
         let info = FileInfo::read(dbi).unwrap();
-        let names: FxHashMap<u32, String> = (info.ids.iter())
-            .map(|(name, &id)| (id, String::from_utf8(name.clone()).unwrap()))
-            .collect();
+        let names: FxHashMap<u32, String> =
+            (info.ids.iter()).map(|(name, &id)| (id, String::from_utf8(name.clone()).unwrap())).collect();
         let mut at = 0;
         (info.counts.iter())
             .map(|&count| {

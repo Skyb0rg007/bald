@@ -4,11 +4,7 @@ use bald_pe_auto_export::filter::AutoExportFilter;
 fn raw_def_exclusions_are_used_before_export_and_gc_root_selection() {
     let excluded = [vec![b'f', 0xff]];
     for i386 in [false, true] {
-        let filter = AutoExportFilter {
-            excluded_bytes: &excluded,
-            i386,
-            ..Default::default()
-        };
+        let filter = AutoExportFilter { excluded_bytes: &excluded, i386, ..Default::default() };
         assert!(!filter.is_empty());
         assert!(!filter.allows("object.o", if i386 { b"_f\xff" } else { b"f\xff" }));
         assert!(filter.allows("object.o", if i386 { b"_other" } else { b"other" }));
@@ -17,17 +13,8 @@ fn raw_def_exclusions_are_used_before_export_and_gc_root_selection() {
 
 #[test]
 fn current_runtime_archive_exclusions() {
-    let filter = AutoExportFilter {
-        lld: true,
-        ..Default::default()
-    };
-    for library in [
-        "libpthread",
-        "libwinpthread",
-        "libcygwin",
-        "libmsys-2.0",
-        "libflang_rt.runtime",
-    ] {
+    let filter = AutoExportFilter { lld: true, ..Default::default() };
+    for library in ["libpthread", "libwinpthread", "libcygwin", "libmsys-2.0", "libflang_rt.runtime"] {
         assert!(!filter.allows(&format!("dir/{library}.a(member.o)"), b"user"));
     }
     for library in ["libFortran_main", "libFortranRuntime", "libFortranDecimal"] {

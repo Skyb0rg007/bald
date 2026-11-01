@@ -6,11 +6,7 @@ use std::process::Command;
 fn stage(dir: &Path, variant: &str, archive: bool) {
     std::fs::copy(dir.join(format!("{variant}.o")), dir.join("input.o")).unwrap();
     if archive {
-        checked(
-            Command::new("llvm-ar")
-                .current_dir(dir)
-                .args(["rcs", "input.a", "input.o"]),
-        );
+        checked(Command::new("llvm-ar").current_dir(dir).args(["rcs", "input.a", "input.o"]));
     }
 }
 
@@ -27,11 +23,7 @@ fn mapped_loose_archived_and_transcoded_edits_agree_with_cold_links() {
         for incremental in [false, true] {
             let temp = tempfile::tempdir().unwrap();
             let dir = temp.path();
-            for (name, size, value) in [
-                ("base", 6 << 20, 1),
-                ("body", 6 << 20, 2),
-                ("resize", (6 << 20) + 16, 3),
-            ] {
+            for (name, size, value) in [("base", 6 << 20, 1), ("body", 6 << 20, 2), ("resize", (6 << 20) + 16, 3)] {
                 compile_asm(
                     dir,
                     triple,
@@ -43,9 +35,7 @@ fn mapped_loose_archived_and_transcoded_edits_agree_with_cold_links() {
             }
             let link = |cold: bool| {
                 let mut command = Command::new(env!("CARGO_BIN_EXE_bald"));
-                command
-                    .current_dir(dir)
-                    .env("BALD_CACHE", if cold { "0" } else { "cache" });
+                command.current_dir(dir).env("BALD_CACHE", if cold { "0" } else { "cache" });
                 if incremental {
                     command.arg("--incremental");
                 }
@@ -65,10 +55,7 @@ fn mapped_loose_archived_and_transcoded_edits_agree_with_cold_links() {
             link(false);
             stage(dir, "body", archive);
             let log = link(false);
-            assert!(
-                log.contains("patch-link"),
-                "{triple}, archive={archive}, incremental={incremental}: {log}"
-            );
+            assert!(log.contains("patch-link"), "{triple}, archive={archive}, incremental={incremental}: {log}");
             let patched = std::fs::read(dir.join("out")).unwrap();
             // Same bytes with a new identity must still prove a null repair.
             stage(dir, "body", archive);

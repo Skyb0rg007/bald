@@ -8,9 +8,7 @@ pub fn merge(rows: &mut Vec<Reference>, mut additions: Vec<Reference>) -> Option
         return Some(());
     }
     additions.sort_unstable_by_key(key);
-    if rows.windows(2).any(|r| key(&r[0]) >= key(&r[1]))
-        || additions.windows(2).any(|r| key(&r[0]) == key(&r[1]))
-    {
+    if rows.windows(2).any(|r| key(&r[0]) >= key(&r[1])) || additions.windows(2).any(|r| key(&r[0]) == key(&r[1])) {
         return None;
     }
     let mut result = Vec::with_capacity(rows.len().checked_add(additions.len())?);

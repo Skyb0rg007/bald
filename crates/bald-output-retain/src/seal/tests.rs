@@ -26,19 +26,9 @@ fn cargo_uplifts_retain_exact_bytes_but_same_mtime_edits_cannot() {
         let mut changed_id = bytes.clone();
         changed_id[at] ^= 1;
         std::fs::write(&id_only, changed_id).unwrap();
-        assert!(!verifies(
-            &before,
-            &std::fs::metadata(&source).unwrap(),
-            &File::open(id_only).unwrap(),
-            Some(seal)
-        ));
+        assert!(!verifies(&before, &std::fs::metadata(&source).unwrap(), &File::open(id_only).unwrap(), Some(seal)));
         let kept = File::open(crate::path_beside(&cache)).unwrap();
-        assert!(verifies(
-            &before,
-            &std::fs::metadata(&source).unwrap(),
-            &kept,
-            Some(seal)
-        ));
+        assert!(verifies(&before, &std::fs::metadata(&source).unwrap(), &kept, Some(seal)));
 
         // The descriptor stays intact and the mtime is restored: checking
         // only these facts would incorrectly certify changed executable code.
@@ -47,12 +37,7 @@ fn cargo_uplifts_retain_exact_bytes_but_same_mtime_edits_cannot() {
         writer.set_modified(mtime).unwrap();
         let corrupt = dir.path().join(format!("corrupt-{len}"));
         std::fs::copy(&source, &corrupt).unwrap();
-        assert!(!verifies(
-            &before,
-            &writer.metadata().unwrap(),
-            &File::open(&corrupt).unwrap(),
-            Some(seal)
-        ));
+        assert!(!verifies(&before, &writer.metadata().unwrap(), &File::open(&corrupt).unwrap(), Some(seal)));
         let rejected = dir.path().join(format!("rejected-{len}"));
         crate::retain(&source, &rejected);
         assert!(!crate::path_beside(&rejected).exists());

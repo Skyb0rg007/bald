@@ -50,10 +50,7 @@ pub trait ParallelSlice<T: Sync> {
     where
         P: Fn(&T) -> bool + Sync + Send,
     {
-        Split {
-            slice: self.as_parallel_slice(),
-            separator,
-        }
+        Split { slice: self.as_parallel_slice(), separator }
     }
 
     /// Returns a parallel iterator over subslices separated by elements that
@@ -73,10 +70,7 @@ pub trait ParallelSlice<T: Sync> {
     where
         P: Fn(&T) -> bool + Sync + Send,
     {
-        SplitInclusive {
-            slice: self.as_parallel_slice(),
-            separator,
-        }
+        SplitInclusive { slice: self.as_parallel_slice(), separator }
     }
 
     /// Returns a parallel iterator over all contiguous windows of length
@@ -240,10 +234,7 @@ pub trait ParallelSliceMut<T: Send> {
     where
         P: Fn(&T) -> bool + Sync + Send,
     {
-        SplitMut {
-            slice: self.as_parallel_slice_mut(),
-            separator,
-        }
+        SplitMut { slice: self.as_parallel_slice_mut(), separator }
     }
 
     /// Returns a parallel iterator over mutable subslices separated by elements
@@ -262,10 +253,7 @@ pub trait ParallelSliceMut<T: Send> {
     where
         P: Fn(&T) -> bool + Sync + Send,
     {
-        SplitInclusiveMut {
-            slice: self.as_parallel_slice_mut(),
-            separator,
-        }
+        SplitInclusiveMut { slice: self.as_parallel_slice_mut(), separator }
     }
 
     /// Returns a parallel iterator over at most `chunk_size` elements of
@@ -454,9 +442,7 @@ pub trait ParallelSliceMut<T: Send> {
     where
         F: Fn(&T, &T) -> Ordering + Sync,
     {
-        par_mergesort(self.as_parallel_slice_mut(), |a, b| {
-            compare(a, b) == Ordering::Less
-        });
+        par_mergesort(self.as_parallel_slice_mut(), |a, b| compare(a, b) == Ordering::Less);
     }
 
     /// Sorts the slice in parallel with a key extraction function.
@@ -559,11 +545,7 @@ pub trait ParallelSliceMut<T: Send> {
         // Helper macro for indexing our vector by the smallest possible type, to reduce allocation.
         macro_rules! sort_by_key {
             ($t:ty) => {{
-                let mut indices: Vec<_> = slice
-                    .par_iter_mut()
-                    .enumerate()
-                    .map(|(i, x)| (f(&*x), i as $t))
-                    .collect();
+                let mut indices: Vec<_> = slice.par_iter_mut().enumerate().map(|(i, x)| (f(&*x), i as $t)).collect();
                 // The elements of `indices` are unique, as they are indexed, so any sort will be
                 // stable with respect to the original slice. We use `sort_unstable` here because
                 // it requires less memory allocation.
@@ -693,9 +675,7 @@ pub trait ParallelSliceMut<T: Send> {
     where
         F: Fn(&T, &T) -> Ordering + Sync,
     {
-        par_quicksort(self.as_parallel_slice_mut(), |a, b| {
-            compare(a, b) == Ordering::Less
-        });
+        par_quicksort(self.as_parallel_slice_mut(), |a, b| compare(a, b) == Ordering::Less);
     }
 
     /// Sorts the slice in parallel with a key extraction function, but might not preserve the order
@@ -929,10 +909,7 @@ impl<'data, T: 'data + Send> Producer for IterMutProducer<'data, T> {
 
     fn split_at(self, index: usize) -> (Self, Self) {
         let (left, right) = self.slice.split_at_mut(index);
-        (
-            IterMutProducer { slice: left },
-            IterMutProducer { slice: right },
-        )
+        (IterMutProducer { slice: left }, IterMutProducer { slice: right })
     }
 }
 
@@ -944,10 +921,7 @@ pub struct Split<'data, T, P> {
 
 impl<T, P: Clone> Clone for Split<'_, T, P> {
     fn clone(&self) -> Self {
-        Split {
-            separator: self.separator.clone(),
-            ..*self
-        }
+        Split { separator: self.separator.clone(), ..*self }
     }
 }
 
@@ -982,18 +956,13 @@ pub struct SplitInclusive<'data, T, P> {
 
 impl<T, P: Clone> Clone for SplitInclusive<'_, T, P> {
     fn clone(&self) -> Self {
-        SplitInclusive {
-            separator: self.separator.clone(),
-            ..*self
-        }
+        SplitInclusive { separator: self.separator.clone(), ..*self }
     }
 }
 
 impl<T: Debug, P> Debug for SplitInclusive<'_, T, P> {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.debug_struct("SplitInclusive")
-            .field("slice", &self.slice)
-            .finish()
+        f.debug_struct("SplitInclusive").field("slice", &self.slice).finish()
     }
 }
 
@@ -1070,9 +1039,7 @@ pub struct SplitMut<'data, T, P> {
 
 impl<T: Debug, P> Debug for SplitMut<'_, T, P> {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.debug_struct("SplitMut")
-            .field("slice", &self.slice)
-            .finish()
+        f.debug_struct("SplitMut").field("slice", &self.slice).finish()
     }
 }
 
@@ -1101,9 +1068,7 @@ pub struct SplitInclusiveMut<'data, T, P> {
 
 impl<T: Debug, P> Debug for SplitInclusiveMut<'_, T, P> {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.debug_struct("SplitInclusiveMut")
-            .field("slice", &self.slice)
-            .finish()
+        f.debug_struct("SplitInclusiveMut").field("slice", &self.slice).finish()
     }
 }
 

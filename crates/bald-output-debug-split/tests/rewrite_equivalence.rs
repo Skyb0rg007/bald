@@ -14,18 +14,10 @@ fn outcome<T>(result: Result<T>) -> Result<T, String> {
 }
 
 fn compare(input: &[u8]) {
-    assert_eq!(
-        outcome(split(input, b"program.dbg")),
-        outcome(reference::split(input, b"program.dbg"))
-    );
+    assert_eq!(outcome(split(input, b"program.dbg")), outcome(reference::split(input, b"program.dbg")));
     assert_eq!(
         outcome(add_section(input, &[b".debug_info"], b".audit", b"audit")),
-        outcome(reference::add_section(
-            input,
-            &[b".debug_info"],
-            b".audit",
-            b"audit"
-        ))
+        outcome(reference::add_section(input, &[b".debug_info"], b".audit", b"audit"))
     );
 }
 
@@ -65,46 +57,27 @@ fn relocation_types_offsets_and_addends_survive_symbol_renumbering() {
                     let info = ((symbol as u64) << shift) | (mask - i as u64 % 256);
                     let at = start + i * entry;
                     input[at..at + word].copy_from_slice(&format.word_bytes(i as u64 * 4).unwrap());
-                    input[at + word..at + word * 2]
-                        .copy_from_slice(&format.word_bytes(info).unwrap());
+                    input[at + word..at + word * 2].copy_from_slice(&format.word_bytes(info).unwrap());
                     if rela {
                         input[at + word * 2..at + word * 3].copy_from_slice(
-                            &format
-                                .word_bytes(
-                                    (if is64 { u64::MAX } else { u64::from(u32::MAX) }) - i as u64,
-                                )
-                                .unwrap(),
+                            &format.word_bytes((if is64 { u64::MAX } else { u64::from(u32::MAX) }) - i as u64).unwrap(),
                         );
                     }
                 }
                 compare(&input);
                 let output = add_section(&input, &[b".debug_info"], b".audit", b"audit").unwrap();
                 let rewritten = parse(&output).unwrap();
-                let reloc = rewritten
-                    .shdrs
-                    .iter()
-                    .find(|sh| sh.name == header.name)
-                    .unwrap();
+                let reloc = rewritten.shdrs.iter().find(|sh| sh.name == header.name).unwrap();
                 for i in 0..1024 {
                     let old_at = start + i * entry;
                     let at = reloc.sh_offset as usize + i * entry;
                     let old_info = format.word(&input, old_at + word).unwrap();
                     let old_symbol = old_info >> shift;
-                    let new_symbol = if old_symbol < 513 && old_symbol.is_multiple_of(2) {
-                        old_symbol / 2
-                    } else {
-                        0
-                    };
-                    assert_eq!(
-                        format.word(&output, at + word).unwrap(),
-                        (new_symbol << shift) | (old_info & mask)
-                    );
+                    let new_symbol = if old_symbol < 513 && old_symbol.is_multiple_of(2) { old_symbol / 2 } else { 0 };
+                    assert_eq!(format.word(&output, at + word).unwrap(), (new_symbol << shift) | (old_info & mask));
                     assert_eq!(&output[at..at + word], &input[old_at..old_at + word]);
                     if rela {
-                        assert_eq!(
-                            &output[at + word * 2..at + entry],
-                            &input[old_at + word * 2..old_at + entry]
-                        );
+                        assert_eq!(&output[at + word * 2..at + entry], &input[old_at + word * 2..old_at + entry]);
                     }
                 }
             }
@@ -129,24 +102,12 @@ fn truncated_and_modified_images_retain_outputs_and_errors() {
                     // size, flags, offset, link and entry size: exercise partial
                     // records, pinned symbols, skipped tables and invalid ranges.
                     let base = shoff + index * format.shdr_size();
-                    let fields = if is64 {
-                        [32, 8, 24, 40, 56]
-                    } else {
-                        [20, 8, 16, 24, 36]
-                    };
-                    for (field, value) in fields.into_iter().zip([
-                        image.shdrs[index].sh_size - 1,
-                        2,
-                        u32::MAX as u64,
-                        0,
-                        0,
-                    ]) {
+                    let fields = if is64 { [32, 8, 24, 40, 56] } else { [20, 8, 16, 24, 36] };
+                    for (field, value) in
+                        fields.into_iter().zip([image.shdrs[index].sh_size - 1, 2, u32::MAX as u64, 0, 0])
+                    {
                         let mut changed = input.clone();
-                        let width = if field == (if is64 { 40 } else { 24 }) {
-                            4
-                        } else {
-                            word
-                        };
+                        let width = if field == (if is64 { 40 } else { 24 }) { 4 } else { word };
                         let bytes = if width == 4 {
                             endian.bytes32(value as u32).to_vec()
                         } else {

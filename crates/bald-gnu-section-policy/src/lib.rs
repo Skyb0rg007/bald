@@ -1,6 +1,4 @@
-use bald_elf_types::{
-    SHF_ALLOC, SHF_EXECINSTR, SHF_TLS, SHF_WRITE, SHT_FINI_ARRAY, SHT_INIT_ARRAY, SHT_PREINIT_ARRAY,
-};
+use bald_elf_types::{SHF_ALLOC, SHF_EXECINSTR, SHF_TLS, SHF_WRITE, SHT_FINI_ARRAY, SHT_INIT_ARRAY, SHT_PREINIT_ARRAY};
 
 /// The flags BFD's special-section table (`_bfd_elf_special_sections`, and
 /// x86-64's own entries) gives an output section of this name that no input
@@ -52,11 +50,7 @@ pub fn name_flags(name: &[u8], lld: bool, x86_64: bool) -> u64 {
     };
     // BFD searches the backend's table before the generic one.
     let backend = if x86_64 { X86_64 } else { &[] };
-    backend
-        .iter()
-        .find(matches)
-        .or_else(|| GENERIC.iter().find(matches))
-        .map_or(0, |&(_, _, flags)| flags)
+    backend.iter().find(matches).or_else(|| GENERIC.iter().find(matches)).map_or(0, |&(_, _, flags)| flags)
 }
 
 pub fn array_type(name: &[u8], sh_type: u32) -> u32 {

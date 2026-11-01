@@ -10,10 +10,7 @@ use bald_subprocess as subprocess;
 
 /// Write side reports and the dependency file, publish every output, then
 /// release the waiting parent. Any error leaves the generation abandoned.
-#[expect(
-    clippy::too_many_arguments,
-    reason = "completion consumes independent reporting and transaction capabilities"
-)]
+#[expect(clippy::too_many_arguments, reason = "completion consumes independent reporting and transaction capabilities")]
 pub fn complete_link(
     cache_commit: bald_input_cache_state::CacheCommit<'_>,
     diagnostics: &Diagnostics,
@@ -29,18 +26,9 @@ pub fn complete_link(
 ) -> bald_error::Result<()> {
     use bald_error::ResultExt as _;
 
-    bald_input_cache_state::validate_recording(cache_commit)
-        .with_kind(ErrorKind::InternalInvariant)?;
-    bald_driver_reports::write_side_reports(
-        diagnostics,
-        output_transaction,
-        args,
-        argv,
-        dependencies,
-        phases,
-        elf,
-    )
-    .with_kind(ErrorKind::Environment)?;
+    bald_input_cache_state::validate_recording(cache_commit).with_kind(ErrorKind::InternalInvariant)?;
+    bald_driver_reports::write_side_reports(diagnostics, output_transaction, args, argv, dependencies, phases, elf)
+        .with_kind(ErrorKind::Environment)?;
     // Written before the caller is released so the build sees it on completion.
     if let Some(path) = &args.common.dependency_file {
         bald_driver_reports::write_dependency_file(
@@ -61,24 +49,18 @@ pub fn complete_link(
     }
     // Rename the finished outputs into place before anything reads them by
     // name, and before the build system is told the link is done.
-    output_transaction
-        .publish()
-        .with_kind(ErrorKind::Environment)?;
+    output_transaction.publish().with_kind(ErrorKind::Environment)?;
     if let Some(redirect) = redirect {
-        redirect
-            .finish(!args.common.relocatable)
-            .with_kind(ErrorKind::Environment)?;
+        redirect.finish(!args.common.relocatable).with_kind(ErrorKind::Environment)?;
     }
     bald_input_cache_store::settle_output_before_release(cache_commit, done_fd.is_some());
     if elf
-        && bald_output_retain::driven_by_rustc(args.common.inputs.iter().filter_map(
-            |input| match (&input.kind, input.direct) {
-                (bald_args_common::InputKind::File(std::borrow::Cow::Borrowed(path)), true) => {
-                    Some(*path)
-                }
+        && bald_output_retain::driven_by_rustc(args.common.inputs.iter().filter_map(|input| {
+            match (&input.kind, input.direct) {
+                (bald_args_common::InputKind::File(std::borrow::Cow::Borrowed(path)), true) => Some(*path),
                 _ => None,
-            },
-        ))
+            }
+        }))
     {
         bald_output_retain::published(cache_commit);
     }
@@ -102,11 +84,7 @@ pub fn rollback_output_reporting(
         redirect.discard();
     }
     if let Err(error) = transaction.rollback() {
-        report_boundary_error(
-            color,
-            ErrorKind::Environment,
-            error.context("cannot clean up failed output"),
-        );
+        report_boundary_error(color, ErrorKind::Environment, error.context("cannot clean up failed output"));
     }
 }
 
@@ -118,14 +96,8 @@ pub fn disown_failed_commit(cache: bald_input_cache_state::CacheCommit<'_>) {
     }
 }
 
-pub fn report_boundary_error(
-    color: bool,
-    default_kind: ErrorKind,
-    error: impl Into<anyhow::Error>,
-) {
-    CliFailure::categorized(default_kind, error, 1)
-        .with_color(color)
-        .report();
+pub fn report_boundary_error(color: bool, default_kind: ErrorKind, error: impl Into<anyhow::Error>) {
+    CliFailure::categorized(default_kind, error, 1).with_color(color).report();
 }
 
 /// Successful forked links reach this point after stdout/stderr and the

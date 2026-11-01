@@ -32,9 +32,7 @@ pub fn arena_array_size<T>(len: usize) -> usize {
 
 #[inline(always)]
 pub fn checked_arena_add(left: usize, right: usize) -> usize {
-    left.checked_add(right)
-        .filter(|&size| size <= MAX_ARENA_BYTES)
-        .unwrap_or_else(|| arena_capacity_overflow())
+    left.checked_add(right).filter(|&size| size <= MAX_ARENA_BYTES).unwrap_or_else(|| arena_capacity_overflow())
 }
 
 #[inline(always)]
@@ -144,12 +142,7 @@ impl StorageOwner {
         let mut head = self.inner.mappings.load(Ordering::Relaxed);
         loop {
             mapping.next.store(head, Ordering::Relaxed);
-            match self.inner.mappings.compare_exchange_weak(
-                head,
-                pointer,
-                Ordering::Release,
-                Ordering::Relaxed,
-            ) {
+            match self.inner.mappings.compare_exchange_weak(head, pointer, Ordering::Release, Ordering::Relaxed) {
                 Ok(_) => return mapping,
                 Err(actual) => head = actual,
             }
@@ -174,19 +167,14 @@ impl StorageOwner {
     ) -> ! {
         assert!(self.is_one_shot());
         let mut chunks = read_only.to_vec();
-        let mut bytes = read_only
-            .iter()
-            .fold(0usize, |n, &(_, len)| n.saturating_add(len));
+        let mut bytes = read_only.iter().fold(0usize, |n, &(_, len)| n.saturating_add(len));
         let mut next = self.inner.mappings.load(Ordering::Acquire);
         while !next.is_null() {
             // SAFETY: this owner's retained mapping records are stable and live.
             let mapping = unsafe { &*next };
             bytes = bytes.saturating_add(mapping.size);
             for offset in (0..mapping.size).step_by(128 << 20) {
-                chunks.push((
-                    mapping.address() as usize + offset,
-                    (mapping.size - offset).min(128 << 20),
-                ));
+                chunks.push((mapping.address() as usize + offset, (mapping.size - offset).min(128 << 20)));
             }
             next = mapping.next.load(Ordering::Relaxed);
         }
@@ -213,10 +201,7 @@ impl StorageOwner {
         }
 
         let node = Box::into_raw(Box::new(Owned {
-            header: OwnedHeader {
-                next: std::ptr::null_mut(),
-                drop: drop_owned::<T>,
-            },
+            header: OwnedHeader { next: std::ptr::null_mut(), drop: drop_owned::<T> },
             value,
         }));
         // SAFETY: `node` is exclusively owned until its header is published.
@@ -226,12 +211,7 @@ impl StorageOwner {
             // SAFETY: no other thread can reach `header` before the successful
             // compare-exchange publishes it.
             unsafe { (*header).next = head };
-            match self.inner.owned.compare_exchange_weak(
-                head,
-                header,
-                Ordering::Release,
-                Ordering::Relaxed,
-            ) {
+            match self.inner.owned.compare_exchange_weak(head, header, Ordering::Release, Ordering::Relaxed) {
                 Ok(_) => break,
                 Err(actual) => head = actual,
             }
@@ -350,10 +330,7 @@ impl AlignArena {
     /// is exactly `len` bytes; any padding up to the 8-byte bump boundary stays
     /// within the block and zeroed.
     #[inline]
-    #[expect(
-        clippy::mut_from_ref,
-        reason = "the thread-local monotonic bump pointer returns a fresh disjoint range"
-    )]
+    #[expect(clippy::mut_from_ref, reason = "the thread-local monotonic bump pointer returns a fresh disjoint range")]
     pub fn alloc<'link>(&self, storage: &'link StorageOwner, len: usize) -> &'link mut [u8] {
         let len = validate_arena_size(len);
         self.select(storage);
@@ -377,16 +354,8 @@ impl AlignArena {
     /// Start a fresh block and serve `len` from it. Any tail left in the old
     /// block is abandoned (at most a probe's worth — see `mmap_input`).
     #[cold]
-    #[expect(
-        clippy::mut_from_ref,
-        reason = "a newly retained arena block provides a fresh disjoint range"
-    )]
-    fn alloc_slow<'link>(
-        &self,
-        storage: &'link StorageOwner,
-        len: usize,
-        need: usize,
-    ) -> &'link mut [u8] {
+    #[expect(clippy::mut_from_ref, reason = "a newly retained arena block provides a fresh disjoint range")]
+    fn alloc_slow<'link>(&self, storage: &'link StorageOwner, len: usize, need: usize) -> &'link mut [u8] {
         // Each block costs mmap/munmap/madvise calls under the process-wide
         // mmap_lock, so a busy arena doubles its block size up to 32 MiB.
         // Untouched tails cost no memory.
@@ -410,12 +379,7 @@ impl AlignArena {
     /// # Safety
     /// The aligned, zeroed block and drop head must belong to storage and
     /// remain exclusively assigned to this arena until storage is dropped.
-    pub unsafe fn install_compact_block(
-        &self,
-        storage: &StorageOwner,
-        block: &mut [u8],
-        drops: &DropHead,
-    ) {
+    pub unsafe fn install_compact_block(&self, storage: &StorageOwner, block: &mut [u8], drops: &DropHead) {
         self.select(storage);
         let dangling = std::ptr::dangling_mut::<u64>().cast::<u8>();
         if !std::ptr::eq(self.cur.get(), dangling) || !std::ptr::eq(self.end.get(), dangling) {
@@ -450,21 +414,13 @@ impl AlignArena {
     /// # Safety
     /// `buf` must be the whole latest allocation from this arena, with no
     /// outstanding tail borrows. Every byte past `dirtied` must be zero.
-    pub unsafe fn shrink_last<'link>(
-        &self,
-        buf: &'link mut [u8],
-        used: usize,
-        dirtied: usize,
-    ) -> &'link mut [u8] {
+    pub unsafe fn shrink_last<'link>(&self, buf: &'link mut [u8], used: usize, dirtied: usize) -> &'link mut [u8] {
         assert!(dirtied <= buf.len() && used <= dirtied);
         let need_old = rounded_valid_arena_size(buf.len());
         let need_new = rounded_valid_arena_size(used);
         unsafe {
             let end = buf.as_mut_ptr().add(need_old);
-            assert!(
-                std::ptr::eq(end, self.cur.get()),
-                "shrink_last: not the latest allocation"
-            );
+            assert!(std::ptr::eq(end, self.cur.get()), "shrink_last: not the latest allocation");
             // Scrub from `used`: `grow_last` hands the kept padding out again.
             if dirtied > used {
                 std::ptr::write_bytes(buf.as_mut_ptr().add(used), 0, dirtied - used);
@@ -535,11 +491,7 @@ impl AlignArena {
     fn map_block<'link>(storage: &'link StorageOwner, bytes: usize) -> ArenaBlock<'link> {
         const HUGE: usize = 2 * 1024 * 1024;
         // Darwin has no advice to withhold, so only its alignment matters.
-        let small_pages = if cfg!(target_os = "linux") {
-            Self::huge_advice_min()
-        } else {
-            HUGE
-        };
+        let small_pages = if cfg!(target_os = "linux") { Self::huge_advice_min() } else { HUGE };
         // Small-page blocks skip the alignment dance: THP will not back
         // them, and the trims cost two syscalls.
         if bytes < small_pages {
@@ -563,9 +515,7 @@ impl AlignArena {
                 drops: &block.drop_head,
             };
         }
-        let size = bytes
-            .checked_next_multiple_of(HUGE)
-            .unwrap_or_else(|| arena_capacity_overflow());
+        let size = bytes.checked_next_multiple_of(HUGE).unwrap_or_else(|| arena_capacity_overflow());
         let mapping_size = checked_arena_add(size, HUGE);
         unsafe {
             let Some(raw) = map_anonymous(mapping_size) else {
@@ -573,16 +523,11 @@ impl AlignArena {
                 let mut block = storage.retain_ptr(HeapBlock::new(size));
                 // SAFETY: retain_ptr returned a new node not exposed elsewhere.
                 let block = block.as_mut();
-                return ArenaBlock {
-                    bytes: bytemuck::cast_slice_mut(&mut block.words),
-                    drops: &block.drop_head,
-                };
+                return ArenaBlock { bytes: bytemuck::cast_slice_mut(&mut block.words), drops: &block.drop_head };
             };
             let raw_addr = raw as usize;
             let trimmed = raw_addr.checked_next_multiple_of(HUGE).and_then(|addr| {
-                let tail = raw_addr
-                    .checked_add(mapping_size)?
-                    .checked_sub(addr.checked_add(size)?)?;
+                let tail = raw_addr.checked_add(mapping_size)?.checked_sub(addr.checked_add(size)?)?;
                 Some((addr, tail))
             });
             let Some((addr, tail)) = trimmed else {
@@ -610,21 +555,10 @@ impl AlignArena {
     /// for `vec![0; size]` before the parser writes into the block.
     #[cfg(windows)]
     fn map_block<'link>(storage: &'link StorageOwner, bytes: usize) -> ArenaBlock<'link> {
-        use windows_sys::Win32::System::Memory::{
-            MEM_COMMIT, MEM_RESERVE, PAGE_READWRITE, VirtualAlloc,
-        };
+        use windows_sys::Win32::System::Memory::{MEM_COMMIT, MEM_RESERVE, PAGE_READWRITE, VirtualAlloc};
 
-        let size = bytes
-            .checked_next_multiple_of(64 * 1024)
-            .unwrap_or_else(|| arena_capacity_overflow());
-        let raw = unsafe {
-            VirtualAlloc(
-                std::ptr::null_mut(),
-                size,
-                MEM_RESERVE | MEM_COMMIT,
-                PAGE_READWRITE,
-            )
-        };
+        let size = bytes.checked_next_multiple_of(64 * 1024).unwrap_or_else(|| arena_capacity_overflow());
+        let raw = unsafe { VirtualAlloc(std::ptr::null_mut(), size, MEM_RESERVE | MEM_COMMIT, PAGE_READWRITE) };
         if raw.is_null() {
             let mut block = storage.retain_ptr(HeapBlock::new(size));
             // SAFETY: retain_ptr returned a new node not exposed elsewhere.
@@ -691,10 +625,7 @@ pub struct HeapBlock {
 impl HeapBlock {
     fn new(bytes: usize) -> Self {
         debug_assert!(bytes <= MAX_ARENA_BYTES && bytes.is_multiple_of(8));
-        Self {
-            drop_head: DropHead::new(),
-            words: vec![0u64; bytes / 8],
-        }
+        Self { drop_head: DropHead::new(), words: vec![0u64; bytes / 8] }
     }
 }
 
@@ -794,7 +725,6 @@ impl Default for AlignArena {
 fn thp_always() -> bool {
     static ALWAYS: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
     *ALWAYS.get_or_init(|| {
-        std::fs::read("/sys/kernel/mm/transparent_hugepage/enabled")
-            .map_or(true, |mode| mode.starts_with(b"[always]"))
+        std::fs::read("/sys/kernel/mm/transparent_hugepage/enabled").map_or(true, |mode| mode.starts_with(b"[always]"))
     })
 }

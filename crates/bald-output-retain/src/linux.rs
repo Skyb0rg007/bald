@@ -14,10 +14,7 @@ pub(super) fn copy(from: &Path, to: &Path) -> io::Result<()> {
     if expected.is_none() && (before.len() < SPARSE_ABOVE || !before.is_file()) {
         std::fs::copy(from, to)?;
         verify(&source, &File::open(to)?, &before, expected)?;
-        File::options()
-            .write(true)
-            .open(to)?
-            .set_modified(modified)?;
+        File::options().write(true).open(to)?.set_modified(modified)?;
         return Ok(());
     }
     let len = before.len();
@@ -25,17 +22,13 @@ pub(super) fn copy(from: &Path, to: &Path) -> io::Result<()> {
     if expected.is_none() && extents.as_slice() == [(0, len)] {
         std::fs::copy(from, to)?;
         verify(&source, &File::open(to)?, &before, expected)?;
-        File::options()
-            .write(true)
-            .open(to)?
-            .set_modified(modified)?;
+        File::options().write(true).open(to)?.set_modified(modified)?;
         return Ok(());
     }
     let result = bald_atomic_write::replace_with(to, |destination| {
         // Preserve cheap extent sharing on file systems with reflinks.
         // SAFETY: FICLONE takes two valid file descriptors and no pointers.
-        let cloned =
-            unsafe { libc::ioctl(destination.as_raw_fd(), libc::FICLONE, source.as_raw_fd()) == 0 };
+        let cloned = unsafe { libc::ioctl(destination.as_raw_fd(), libc::FICLONE, source.as_raw_fd()) == 0 };
         if !cloned {
             for &(start, end) in &extents {
                 copy_extent(&source, destination, start, end)?;
@@ -49,10 +42,7 @@ pub(super) fn copy(from: &Path, to: &Path) -> io::Result<()> {
         destination.set_modified(modified)
     });
     if result.as_ref().is_err_and(|error| {
-        matches!(
-            error.raw_os_error(),
-            Some(libc::EINVAL | libc::EXDEV | libc::ENOSYS | libc::EOPNOTSUPP)
-        )
+        matches!(error.raw_os_error(), Some(libc::EINVAL | libc::EXDEV | libc::ENOSYS | libc::EOPNOTSUPP))
     }) {
         // Some kernels/file systems lack copy_file_range. Keep the ordinary
         // copy backend, whose own fallback can still retain this output.
@@ -136,10 +126,7 @@ fn copy_extent(source: &File, destination: &File, start: u64, end: u64) -> io::R
             return Err(error);
         }
         if copied == 0 {
-            return Err(io::Error::new(
-                io::ErrorKind::UnexpectedEof,
-                "retained output was truncated",
-            ));
+            return Err(io::Error::new(io::ErrorKind::UnexpectedEof, "retained output was truncated"));
         }
         remaining -= copied as u64;
     }
@@ -162,21 +149,16 @@ mod tests {
         let len = 24 << 20;
         file.set_len(len).unwrap();
         for offset in [123, (8 << 20) - 3, 12 << 20, (20 << 20) + 5] {
-            file.write_all_at(b"nonzero bytes crossing page boundaries", offset)
-                .unwrap();
+            file.write_all_at(b"nonzero bytes crossing page boundaries", offset).unwrap();
         }
-        file.set_permissions(std::fs::Permissions::from_mode(0o751))
-            .unwrap();
+        file.set_permissions(std::fs::Permissions::from_mode(0o751)).unwrap();
         let modified = UNIX_EPOCH + Duration::new(1_700_000_000, 123_456_789);
         file.set_modified(modified).unwrap();
         let peer = directory.path().join("cargo-peer");
         std::fs::hard_link(&source, &peer).unwrap();
         copy(&source, &destination).unwrap();
         let kept = std::fs::metadata(&destination).unwrap();
-        assert_eq!(
-            std::fs::read(&source).unwrap(),
-            std::fs::read(&destination).unwrap()
-        );
+        assert_eq!(std::fs::read(&source).unwrap(), std::fs::read(&destination).unwrap());
         assert_eq!(kept.len(), len);
         assert_eq!(kept.permissions().mode() & 0o777, 0o751);
         assert_eq!(kept.modified().unwrap(), modified);
@@ -188,15 +170,9 @@ mod tests {
         // Writing either generation cannot write through Cargo's hard link.
         file.write_all_at(b"next", 123).unwrap();
         let mut bytes = [0; 4];
-        File::open(&destination)
-            .unwrap()
-            .read_exact_at(&mut bytes, 123)
-            .unwrap();
+        File::open(&destination).unwrap().read_exact_at(&mut bytes, 123).unwrap();
         assert_eq!(&bytes, b"nonz");
-        assert_eq!(
-            std::fs::read(&source).unwrap(),
-            std::fs::read(&peer).unwrap()
-        );
+        assert_eq!(std::fs::read(&source).unwrap(), std::fs::read(&peer).unwrap());
     }
 
     #[test]
@@ -206,10 +182,7 @@ mod tests {
         let destination = directory.path().join("kept");
         File::create(&source).unwrap().set_len(20 << 20).unwrap();
         copy(&source, &destination).unwrap();
-        assert_eq!(
-            std::fs::read(&source).unwrap(),
-            std::fs::read(&destination).unwrap()
-        );
+        assert_eq!(std::fs::read(&source).unwrap(), std::fs::read(&destination).unwrap());
     }
 
     #[test]
@@ -228,22 +201,11 @@ mod tests {
             std::fs::remove_file(&output).unwrap();
             assert!(crate::restore(&output, &cache, expected));
             let mut bytes = [0; 8];
-            File::open(&output)
-                .unwrap()
-                .read_exact_at(&mut bytes, 123)
-                .unwrap();
+            File::open(&output).unwrap().read_exact_at(&mut bytes, 123).unwrap();
             assert_eq!(&bytes, body);
-            File::open(&peer)
-                .unwrap()
-                .read_exact_at(&mut bytes, 123)
-                .unwrap();
+            File::open(&peer).unwrap().read_exact_at(&mut bytes, 123).unwrap();
             assert_eq!(&bytes, b"previous");
-            File::options()
-                .write(true)
-                .open(&output)
-                .unwrap()
-                .write_all_at(b"current!", 123)
-                .unwrap();
+            File::options().write(true).open(&output).unwrap().write_all_at(b"current!", 123).unwrap();
         }
     }
 

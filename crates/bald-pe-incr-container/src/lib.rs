@@ -49,10 +49,7 @@ impl<'a> View<'a> {
         let sizes = [number(bytes, 24)?, number(bytes, 32)?];
         let capacities = [number(bytes, 40)?, number(bytes, 48)?];
         let flags = number(bytes, 56)?;
-        let end = HEADER
-            .checked_add(snapshot_len)?
-            .checked_add(capacities[0])?
-            .checked_add(capacities[1])?;
+        let end = HEADER.checked_add(snapshot_len)?.checked_add(capacities[0])?.checked_add(capacities[1])?;
         if flags > 3
             || state_at != end
             || end > bytes.len()
@@ -60,14 +57,7 @@ impl<'a> View<'a> {
         {
             return None;
         }
-        Some(Self {
-            bytes,
-            state_at,
-            snapshot_len,
-            sizes,
-            capacities,
-            flags,
-        })
+        Some(Self { bytes, state_at, snapshot_len, sizes, capacities, flags })
     }
     pub fn snapshot(&self) -> Option<&'a [u8]> {
         (self.flags & 1 != 0).then(|| &self.bytes[HEADER..HEADER + self.snapshot_len])
@@ -88,11 +78,7 @@ impl<'a> View<'a> {
 
     /// Prefix edits, and full tables to publish separately if either outgrows
     /// its prefix capacity. The ordinary state tail follows the fixed prefix.
-    pub fn update(
-        &self,
-        snapshot: Option<&[u8]>,
-        counts: Option<&[FileWrites; 2]>,
-    ) -> Option<Updates> {
+    pub fn update(&self, snapshot: Option<&[u8]>, counts: Option<&[FileWrites; 2]>) -> Option<Updates> {
         let mut flags = self.flags & 2;
         let mut writes = Vec::new();
         if let Some(snapshot) = snapshot {
@@ -109,11 +95,7 @@ impl<'a> View<'a> {
             let mut header = self.bytes[..HEADER].to_vec();
             let at = HEADER + self.snapshot_len;
             let offsets = [at, at + self.capacities[0]];
-            if counts
-                .iter()
-                .zip(self.capacities)
-                .all(|(c, cap)| c.1 <= cap as u64)
-            {
+            if counts.iter().zip(self.capacities).all(|(c, cap)| c.1 <= cap as u64) {
                 for (i, (edits, len)) in counts.iter().enumerate() {
                     put(&mut header, 24 + i * 8, *len as usize);
                     for (offset, bytes) in edits {
@@ -136,9 +118,7 @@ impl<'a> View<'a> {
                     tables[i].resize(len, 0);
                     for (offset, bytes) in edits {
                         let offset = usize::try_from(*offset).ok()?;
-                        tables[i]
-                            .get_mut(offset..offset.checked_add(bytes.len())?)?
-                            .copy_from_slice(bytes);
+                        tables[i].get_mut(offset..offset.checked_add(bytes.len())?)?.copy_from_slice(bytes);
                     }
                 }
                 spill = Some(tables);
@@ -172,12 +152,7 @@ pub fn payload(bytes: &[u8]) -> Option<(&[u8], usize)> {
 
 /// Bound packing to small metadata. Existing large-image stores retain their
 /// independently mapped tables, so a patch never copies them to grow a prefix.
-pub fn pack(
-    state: &[u8],
-    snapshot: &[u8],
-    counts: Option<&[Vec<u8>; 2]>,
-    churn: u64,
-) -> Option<Vec<u8>> {
+pub fn pack(state: &[u8], snapshot: &[u8], counts: Option<&[Vec<u8>; 2]>, churn: u64) -> Option<Vec<u8>> {
     let machine_at = 16usize.checked_add(number(state, 8)?)?;
     if has_pseudo(state).is_none()
         || number(state, machine_at)? != 0x14c
@@ -188,13 +163,7 @@ pub fn pack(
         return None;
     }
     let sizes = counts.map_or([0, 0], |c| [c[0].len(), c[1].len()]);
-    let caps = sizes.map(|len| {
-        if len == 0 {
-            0
-        } else {
-            len.next_multiple_of(4096)
-        }
-    });
+    let caps = sizes.map(|len| if len == 0 { 0 } else { len.next_multiple_of(4096) });
     let start = HEADER + snapshot.len() + caps[0] + caps[1];
     let mut bytes = vec![0; start];
     bytes[..8].copy_from_slice(MAGIC);

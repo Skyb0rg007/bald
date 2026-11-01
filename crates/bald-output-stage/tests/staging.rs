@@ -13,10 +13,7 @@ fn working_claims_resolve_aliases_but_keep_the_callers_path_spelling() {
     let working = staging.working_path(&path).unwrap();
     assert_eq!(working.parent(), Some(alias.as_path()));
     assert_eq!(staging.working_path(&path).unwrap(), working);
-    assert_eq!(
-        staging.claimed_path(&path).unwrap(),
-        std::fs::canonicalize(directory.path()).unwrap().join("out")
-    );
+    assert_eq!(staging.claimed_path(&path).unwrap(), std::fs::canonicalize(directory.path()).unwrap().join("out"));
     drop(staging);
     let next = Staging::default();
     assert_eq!(next.working_path(&path).unwrap(), working);
@@ -57,11 +54,7 @@ fn barrier_claims_survive_aliases_failed_claimants_and_clones() {
         let handles: Vec<_> = (0..8)
             .map(|i| {
                 let barrier = &barrier;
-                let parent = if i % 2 == 0 {
-                    directory.path().to_owned()
-                } else {
-                    alias.clone()
-                };
+                let parent = if i % 2 == 0 { directory.path().to_owned() } else { alias.clone() };
                 scope.spawn(move || {
                     let staging = Staging::default();
                     let path = parent.join("out");

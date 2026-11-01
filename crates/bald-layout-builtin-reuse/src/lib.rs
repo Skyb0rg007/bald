@@ -6,18 +6,7 @@ use bald_layout_placement::Segment;
 use bald_relink_reuse::{Key, Session};
 type State = (Vec<[u64; 4]>, Vec<[u64; 10]>, [u64; 4], Option<u64>);
 fn segment(s: &Segment) -> [u64; 10] {
-    [
-        s.flags as u64,
-        s.first as u64,
-        s.last as u64,
-        s.vaddr,
-        s.paddr,
-        s.offset,
-        s.filesz,
-        s.memsz,
-        s.align,
-        0,
-    ]
+    [s.flags as u64, s.first as u64, s.last as u64, s.vaddr, s.paddr, s.offset, s.filesz, s.memsz, s.align, 0]
 }
 fn proof(i: &BuiltinLayout<'_, '_>) -> [u8; 16] {
     let mut k = Key::default();
@@ -56,8 +45,7 @@ fn proof(i: &BuiltinLayout<'_, '_>) -> [u8; 16] {
     if let Some(script) = i.gnu_insert {
         k.bytes(b"gnu-insert-statements-v2");
         for section in i.outsecs.iter() {
-            let (rank, after) =
-                bald_layout_builtin_segments::insert_position(script, section, i.outsecs);
+            let (rank, after) = bald_layout_builtin_segments::insert_position(script, section, i.outsecs);
             k.word((u64::from(rank) << 1) | u64::from(after));
         }
     }
@@ -74,15 +62,7 @@ fn proof(i: &BuiltinLayout<'_, '_>) -> [u8; 16] {
     k.word(i.outsecs.len() as u64);
     for s in i.outsecs.iter() {
         k.bytes(&s.name);
-        for n in [
-            s.flags,
-            s.sh_type as u64,
-            s.align,
-            s.size,
-            s.addr,
-            s.lma.get(),
-            s.offset.get(),
-        ] {
+        for n in [s.flags, s.sh_type as u64, s.align, s.size, s.addr, s.lma.get(), s.offset.get()] {
             k.word(n);
         }
     }
@@ -90,10 +70,7 @@ fn proof(i: &BuiltinLayout<'_, '_>) -> [u8; 16] {
 }
 fn snapshot(i: &BuiltinLayout<'_, '_>) -> State {
     (
-        i.outsecs
-            .iter()
-            .map(|s| [s.addr, s.lma.get(), s.offset.get(), s.size])
-            .collect(),
+        i.outsecs.iter().map(|s| [s.addr, s.lma.get(), s.offset.get(), s.size]).collect(),
         i.segments.iter().map(segment).collect(),
         [*i.base, *i.vaddr, *i.off, *i.relro_end],
         *i.relro_start,
@@ -254,14 +231,7 @@ pub fn positional_snapshot(
     let apart = magic == bald_args_elf::Magic::Normal
         && !headerless
         && control.headers_off_code(arch)
-        && headers_apart(
-            &segments,
-            outsecs,
-            order,
-            (section_start, control, rosegment, true),
-            base,
-            page,
-        );
+        && headers_apart(&segments, outsecs, order, (section_start, control, rosegment, true), base, page);
     let relro_enabled = relro && (dynamic || !headerless);
     let ordinary_relro = relro_enabled
         && order.iter().any(|id| {
@@ -270,18 +240,16 @@ pub fn positional_snapshot(
                 && section.size != 0
                 && bald_layout_builtin_segments::in_relro_for(section, now, control.ld_lld)
         });
-    let count = segments.len() as u64 + extra_phdrs - u64::from(relro_phdr)
-        + u64::from(ordinary_relro)
-        + u64::from(apart);
+    let count =
+        segments.len() as u64 + extra_phdrs - u64::from(relro_phdr) + u64::from(ordinary_relro) + u64::from(apart);
     bald_layout_segments::validate_elf_program_header_count(count)?;
     let headers_size = (ehdr_size(arch) + count * phdr_size(arch)).max(minimum_headers);
     let (mut vaddr, mut off) = if headerless {
         (base, bald_arithmetic::align_up_pow2(headers_size, page))
     } else {
         (
-            base.checked_add(headers_size).ok_or_else(|| {
-                anyhow::anyhow!("image base plus ELF headers overflows the address space")
-            })?,
+            base.checked_add(headers_size)
+                .ok_or_else(|| anyhow::anyhow!("image base plus ELF headers overflows the address space"))?,
             headers_size,
         )
     };
@@ -291,20 +259,10 @@ pub fn positional_snapshot(
             section.flags & bald_elf_types::SHF_ALLOC != 0
                 && section.size != 0
                 && (in_ld_relro(section, now)
-                    || matches!(
-                        &section.name[..],
-                        b".eh_frame" | b".gcc_except_table" | b".exception_ranges"
-                    ))
+                    || matches!(&section.name[..], b".eh_frame" | b".gcc_except_table" | b".exception_ranges"))
         });
     let separate = match (headerless, control.separate_code) {
-        (true, None)
-            if matches!(
-                arch,
-                bald_elf_types::Arch::X86_64 | bald_elf_types::Arch::X86
-            ) =>
-        {
-            SeparateCode::Code
-        }
+        (true, None) if matches!(arch, bald_elf_types::Arch::X86_64 | bald_elf_types::Arch::X86) => SeparateCode::Code,
         (true, None) => SeparateCode::Off,
         _ => control.builtin_separate_code(arch, execute_only),
     };
@@ -344,8 +302,6 @@ pub fn positional_snapshot(
     )?;
     Ok(AddressSnapshot {
         headers_size,
-        relro: relro_start
-            .filter(|&start| start < relro_end)
-            .map(|start| (start, relro_end)),
+        relro: relro_start.filter(|&start| start < relro_end).map(|start| (start, relro_end)),
     })
 }

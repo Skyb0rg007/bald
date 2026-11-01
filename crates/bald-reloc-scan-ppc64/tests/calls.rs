@@ -5,33 +5,14 @@ const THUNK_PCREL: u64 = 1;
 const THUNK_SAVE_R2: u64 = 2;
 const THUNK_FORCED: u64 = 2;
 fn thunk_slots(at: u64, key: u64) -> u64 {
-    bald_reloc_scan_ppc64::calls::thunk_slots(
-        at,
-        key,
-        ThunkPolicy {
-            toc: 0,
-            power10: true,
-        },
-    )
+    bald_reloc_scan_ppc64::calls::thunk_slots(at, key, ThunkPolicy { toc: 0, power10: true })
 }
 fn thunk_slots_bound(at: u64, key: u64) -> u64 {
-    bald_reloc_scan_ppc64::calls::thunk_slots_bound(
-        at,
-        key,
-        ThunkPolicy {
-            toc: 0,
-            power10: true,
-        },
-    )
+    bald_reloc_scan_ppc64::calls::thunk_slots_bound(at, key, ThunkPolicy { toc: 0, power10: true })
 }
 
 fn site(notoc: bool, st_other: u8, stubs: Option<(u64, u64)>) -> CallSite {
-    CallSite {
-        notoc,
-        value: 0x1000,
-        st_other,
-        stubs,
-    }
+    CallSite { notoc, value: 0x1000, st_other, stubs }
 }
 
 #[test]
@@ -69,10 +50,7 @@ fn long_or_misaligned_thunks_take_two_slots() {
 fn each_caller_and_callee_pair_gets_its_route() {
     // TOC -> TOC: local entry, nothing else.
     let plan = plan_call(site(false, 3 << 5, None)).unwrap();
-    assert_eq!(
-        (plan.target, plan.restore_r2, plan.forced),
-        (0x1008, false, None)
-    );
+    assert_eq!((plan.target, plan.restore_r2, plan.forced), (0x1008, false, None));
     // Stubs: the caller's kind picks one, and only TOC callers reload r2.
     let stubs = Some((0x2000, 0x3000));
     assert_eq!(plan_call(site(false, 0, stubs)).unwrap().target, 0x2000);
@@ -91,10 +69,7 @@ fn each_caller_and_callee_pair_gets_its_route() {
     assert_eq!(plan.thunk_key(true), 0x1001);
     assert!(plan_call(site(false, 7 << 5, None)).is_none());
     // A hostile addend can leave the value anywhere: no overflow panic.
-    let far = CallSite {
-        value: u64::MAX - 3,
-        ..site(false, 3 << 5, None)
-    };
+    let far = CallSite { value: u64::MAX - 3, ..site(false, 3 << 5, None) };
     assert_eq!(plan_call(far).unwrap().target, 4);
 }
 
@@ -110,8 +85,7 @@ fn exact_slots_cover_emitted_code_for_toc_overflow_and_both_stub_isas() {
                     for kind in [0, 1, 2] {
                         let key = target | kind;
                         let exact = bald_reloc_scan_ppc64::calls::thunk_slots(addr, key, policy);
-                        let bound =
-                            bald_reloc_scan_ppc64::calls::thunk_slots_bound(addr, key, policy);
+                        let bound = bald_reloc_scan_ppc64::calls::thunk_slots_bound(addr, key, policy);
                         let (_, len) = thunk_code_with_policy_in::<V2>(addr, target, kind, policy);
                         assert_eq!(
                             exact * 16,
@@ -130,11 +104,7 @@ fn exact_slots_cover_emitted_code_for_toc_overflow_and_both_stub_isas() {
 fn target_bits_do_not_change_thunk_kind() {
     for target in [0x1001, 0x1002, 0xffff_ffff_ffff_fffa] {
         for (notoc, other, expected_kind) in [(false, 0, 0), (true, 0, 1), (false, 32, 2)] {
-            let plan = plan_call(CallSite {
-                value: target,
-                ..site(notoc, other, None)
-            })
-            .unwrap();
+            let plan = plan_call(CallSite { value: target, ..site(notoc, other, None) }).unwrap();
             let (address, kind) = thunk_parts(plan.thunk_key(notoc));
             assert_eq!(address, target & !3);
             assert_eq!(kind, expected_kind);

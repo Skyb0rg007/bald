@@ -4,8 +4,7 @@ use std::os::unix::fs::PermissionsExt as _;
 
 fn expected(path: &Path, at: usize, digest: [u8; 20]) -> CacheOutputIdentity {
     let md = std::fs::metadata(path).unwrap();
-    CacheOutputIdentity::of(&md, metadata_identity(&md))
-        .with_digest(Some(OutputDigest::new(Some(at as u64), digest)))
+    CacheOutputIdentity::of(&md, metadata_identity(&md)).with_digest(Some(OutputDigest::new(Some(at as u64), digest)))
 }
 fn fixture() -> Option<(tempfile::TempDir, CacheOutputIdentity)> {
     let dir = tempfile::tempdir().unwrap();
@@ -25,30 +24,17 @@ fn fixture() -> Option<(tempfile::TempDir, CacheOutputIdentity)> {
     std::fs::set_permissions(&kept, std::fs::Permissions::from_mode(0o600)).unwrap();
     let old = std::time::SystemTime::now() - std::time::Duration::from_secs(20);
     File::open(&kept).unwrap().set_modified(old).unwrap();
-    std::fs::write(
-        side(&kept, ".stamp"),
-        cookie(&std::fs::metadata(&kept).unwrap()),
-    )
-    .unwrap();
+    std::fs::write(side(&kept, ".stamp"), cookie(&std::fs::metadata(&kept).unwrap())).unwrap();
     let identity = expected(&output, at, digest);
     remember(&output, &kept, identity);
     assert_eq!(read::<36>(&side(&kept, ".digest")), record(identity));
     Some((dir, identity))
 }
 fn edit(path: &Path, at: u64, bytes: &[u8]) {
-    File::options()
-        .write(true)
-        .open(path)
-        .unwrap()
-        .write_all_at(bytes, at)
-        .unwrap();
+    File::options().write(true).open(path).unwrap().write_all_at(bytes, at).unwrap();
 }
 fn restamp(path: &Path) {
-    std::fs::write(
-        side(path, ".stamp"),
-        cookie(&std::fs::metadata(path).unwrap()),
-    )
-    .unwrap();
+    std::fs::write(side(path, ".stamp"), cookie(&std::fs::metadata(path).unwrap())).unwrap();
 }
 #[test]
 fn complete_proof_reuses_a_pinned_snapshot_with_a_chunk_crossing_descriptor() {
@@ -60,11 +46,7 @@ fn complete_proof_reuses_a_pinned_snapshot_with_a_chunk_crossing_descriptor() {
     let peer = dir.path().join("cargo");
     std::fs::hard_link(&out, &peer).unwrap();
     // Creating the Cargo peer changes source ctime, so capture its current identity.
-    let id = expected(
-        &out,
-        id.digest().unwrap().build_id_at().unwrap() as usize,
-        id.digest().unwrap().bytes(),
-    );
+    let id = expected(&out, id.digest().unwrap().build_id_at().unwrap() as usize, id.digest().unwrap().bytes());
     let peer_before = cookie(&std::fs::metadata(&peer).unwrap());
     assert!(refresh(&out, &kept, id));
     let after = std::fs::metadata(&kept).unwrap();
@@ -72,10 +54,7 @@ fn complete_proof_reuses_a_pinned_snapshot_with_a_chunk_crossing_descriptor() {
     assert_eq!(before.ino(), pinned.metadata().unwrap().ino());
     assert_ne!(after.ino(), std::fs::metadata(&out).unwrap().ino());
     assert_eq!(after.mode() & 0o777, 0o755);
-    assert_eq!(
-        after.modified().unwrap(),
-        std::fs::metadata(&out).unwrap().modified().unwrap()
-    );
+    assert_eq!(after.modified().unwrap(), std::fs::metadata(&out).unwrap().modified().unwrap());
     assert_eq!(read::<40>(&side(&kept, ".stamp")), Some(cookie(&after)));
     assert_eq!(cookie(&std::fs::metadata(&peer).unwrap()), peer_before);
     assert_eq!(std::fs::read(&out).unwrap(), std::fs::read(&kept).unwrap());
@@ -87,10 +66,7 @@ fn a_different_emission_digest_rejects_without_metadata_writes() {
     let kept = dir.path().join("kept");
     let before = cookie(&std::fs::metadata(&kept).unwrap());
     let stamp = std::fs::read(side(&kept, ".stamp")).unwrap();
-    let wrong = id.with_digest(Some(OutputDigest::new(
-        id.digest().unwrap().build_id_at(),
-        [0; 20],
-    )));
+    let wrong = id.with_digest(Some(OutputDigest::new(id.digest().unwrap().build_id_at(), [0; 20])));
     assert!(!refresh(&out, &kept, wrong));
     assert_eq!(cookie(&std::fs::metadata(&kept).unwrap()), before);
     assert_eq!(std::fs::read(side(&kept, ".stamp")).unwrap(), stamp);
@@ -126,36 +102,21 @@ fn posthash_edit_restored_mtime_truncation_and_path_replacement_cannot_be_sealed
         let kept = dir.path().join("kept");
         let source = File::open(dir.path().join("out")).unwrap();
         let snapshot = File::open(&kept).unwrap();
-        snapshot
-            .set_permissions(source.metadata().unwrap().permissions())
-            .unwrap();
-        snapshot
-            .set_modified(source.metadata().unwrap().modified().unwrap())
-            .unwrap();
+        snapshot.set_permissions(source.metadata().unwrap().permissions()).unwrap();
+        snapshot.set_modified(source.metadata().unwrap().modified().unwrap()).unwrap();
         let stable = cookie(&snapshot.metadata().unwrap());
-        assert_eq!(
-            hash(&snapshot, MIN_SIZE, id.digest().unwrap()),
-            Some(id.digest().unwrap().bytes())
-        );
+        assert_eq!(hash(&snapshot, MIN_SIZE, id.digest().unwrap()), Some(id.digest().unwrap().bytes()));
         let mtime = snapshot.metadata().unwrap().modified().unwrap();
         match action {
             0 => {
                 edit(&kept, MIN_SIZE / 2, b"x");
                 snapshot.set_modified(mtime).unwrap();
             }
-            1 => File::options()
-                .write(true)
-                .open(&kept)
-                .unwrap()
-                .set_len(1)
-                .unwrap(),
+            1 => File::options().write(true).open(&kept).unwrap().set_len(1).unwrap(),
             _ => {
                 let replacement = dir.path().join("other");
                 std::fs::copy(&kept, &replacement).unwrap();
-                File::open(&replacement)
-                    .unwrap()
-                    .set_modified(mtime)
-                    .unwrap();
+                File::open(&replacement).unwrap().set_modified(mtime).unwrap();
                 std::fs::rename(replacement, &kept).unwrap();
             }
         }
@@ -184,11 +145,7 @@ fn changed_source_truncated_hint_and_shared_or_symlinked_snapshot_decline() {
             }
         }
         let checked = if action == 4 {
-            expected(
-                &out,
-                id.digest().unwrap().build_id_at().unwrap() as usize,
-                id.digest().unwrap().bytes(),
-            )
+            expected(&out, id.digest().unwrap().build_id_at().unwrap() as usize, id.digest().unwrap().bytes())
         } else {
             id
         };

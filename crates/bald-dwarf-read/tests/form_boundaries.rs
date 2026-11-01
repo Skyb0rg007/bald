@@ -28,11 +28,7 @@ fn supported_form_matrix_consumes_exactly_its_owned_bytes() {
                         }
                     }
                     let reference_width = if version == 2 { address } else { offset };
-                    cases.push((
-                        0x10,
-                        integer(37, reference_width as usize, endian),
-                        Value::Num(37),
-                    ));
+                    cases.push((0x10, integer(37, reference_width as usize, endian), Value::Num(37)));
                     cases.push((1, integer(37, address as usize, endian), Value::Addr(37)));
                     for (form, width) in [(0x29, 1), (0x2a, 2), (0x2b, 3), (0x2c, 4)] {
                         cases.push((form, integer(37, width, endian), Value::AddrIndex(37)));
@@ -61,17 +57,12 @@ fn supported_form_matrix_consumes_exactly_its_owned_bytes() {
                             bytes.extend([0xa5, 0x5a]);
                             let selected = if depth == 0 { form } else { 0x16 };
                             let mut reader = Reader::new(&bytes).with_endian(endian);
-                            assert!(
-                                read_form(&mut reader, selected, 0, address, offset, version)
-                                    .unwrap()
-                                    == expected
-                            );
+                            assert!(read_form(&mut reader, selected, 0, address, offset, version).unwrap() == expected);
                             assert_eq!(reader.left(), 2, "form {form:#x} v{version}");
                             for end in 0..owned {
                                 let mut reader = Reader::new(&bytes[..end]).with_endian(endian);
                                 assert!(
-                                    read_form(&mut reader, selected, 0, address, offset, version)
-                                        .is_err(),
+                                    read_form(&mut reader, selected, 0, address, offset, version).is_err(),
                                     "form {form:#x} depth {depth} cut {end}/{owned}"
                                 );
                             }

@@ -19,11 +19,7 @@ fn geometry(oi: usize, object: &CoffObject<'_>, keys: &[Vec<u8>]) -> Owner {
             groups |= 1 << id;
             bald_cache_codec::write_blob(&mut bytes[id], name);
             bald_cache_codec::write_blob(&mut bytes[id], &keys[si]);
-            for value in [
-                header.size_of_raw_data,
-                header.virtual_size,
-                header.characteristics,
-            ] {
+            for value in [header.size_of_raw_data, header.virtual_size, header.characteristics] {
                 bytes[id].extend_from_slice(&value.to_le_bytes());
             }
         }
@@ -31,42 +27,25 @@ fn geometry(oi: usize, object: &CoffObject<'_>, keys: &[Vec<u8>]) -> Owner {
     Owner {
         id: oi as u32,
         groups,
-        shapes: bytes.map(|b| {
-            if b.is_empty() {
-                [0; 16]
-            } else {
-                twox_hash::XxHash3_128::oneshot(&b).to_le_bytes()
-            }
-        }),
+        shapes: bytes.map(|b| if b.is_empty() { [0; 16] } else { twox_hash::XxHash3_128::oneshot(&b).to_le_bytes() }),
     }
 }
 
 /// Request all unchanged contributors before attempting a changed group. The
 /// driver reads them through its existing digest-proved source loader.
-pub fn affected(
-    state: &mut State,
-    objects: &[(usize, CoffObject<'_>)],
-) -> Result<Vec<u32>, Decline> {
+pub fn affected(state: &mut State, objects: &[(usize, CoffObject<'_>)]) -> Result<Vec<u32>, Decline> {
     if state.ordered.is_none() {
-        if !objects
-            .iter()
-            .any(|(_, o)| (0..o.sections.len()).any(|si| group(o.section_name_at(si)).is_some()))
-        {
+        if !objects.iter().any(|(_, o)| (0..o.sections.len()).any(|si| group(o.section_name_at(si)).is_some())) {
             return Ok(Vec::new());
         }
-        state.ordered = Some(Box::new(bald_pe_incr_ordered_state::Groups::new(
-            bald_pe_incr_ordered_state::Proof::default(),
-        )));
+        state.ordered =
+            Some(Box::new(bald_pe_incr_ordered_state::Groups::new(bald_pe_incr_ordered_state::Proof::default())));
     }
     let groups = state.ordered.as_ref().unwrap();
     let mut active = 0;
     for (oi, object) in objects {
-        let old = groups
-            .owner(*oi as u32)
-            .ok_or("ordered owner proof is unreadable")?;
-        if old.is_none()
-            && !(0..object.sections.len()).any(|si| group(object.section_name_at(si)).is_some())
-        {
+        let old = groups.owner(*oi as u32).ok_or("ordered owner proof is unreadable")?;
+        if old.is_none() && !(0..object.sections.len()).any(|si| group(object.section_name_at(si)).is_some()) {
             continue;
         }
         let roles = bald_pe_comdat::comdat_info(object).map_err(|e| e.to_string())?;
@@ -77,40 +56,27 @@ pub fn affected(
             }
         }
     }
-    let cold_ordered = objects.iter().any(|(oi, _)| {
-        state.objects[*oi].detail.is_none() && groups.owner(*oi as u32).flatten().is_some()
-    });
+    let cold_ordered = objects
+        .iter()
+        .any(|(oi, _)| state.objects[*oi].detail.is_none() && groups.owner(*oi as u32).flatten().is_some());
     if active == 0 && !cold_ordered {
         return Ok(Vec::new());
     }
-    let participants = groups
-        .participants(active, state.objects.len())
-        .ok_or("ordered participant proof is unreadable")?;
-    let missing: Vec<_> = participants
-        .into_iter()
-        .filter(|oi| !state.in_patch.contains(&(*oi as usize)))
-        .collect();
+    let participants =
+        groups.participants(active, state.objects.len()).ok_or("ordered participant proof is unreadable")?;
+    let missing: Vec<_> = participants.into_iter().filter(|oi| !state.in_patch.contains(&(*oi as usize))).collect();
     if !missing.is_empty() {
         return Ok(missing);
     }
     let mut previous = Vec::new();
     for id in 0..2 {
         let mut rows = if active & (1 << id) != 0 {
-            groups
-                .proof
-                .rows(id)
-                .ok_or("ordered placement proof is unreadable")?
+            groups.proof.rows(id).ok_or("ordered placement proof is unreadable")?
         } else {
             let mut rows = Vec::new();
-            for (oi, _) in objects
-                .iter()
-                .filter(|(oi, _)| state.objects[*oi].detail.is_none())
-            {
+            for (oi, _) in objects.iter().filter(|(oi, _)| state.objects[*oi].detail.is_none()) {
                 rows.extend(
-                    groups
-                        .proof
-                        .owner_rows(*oi as u32, id)
-                        .ok_or("ordered owner placement proof is unreadable")?,
+                    groups.proof.owner_rows(*oi as u32, id).ok_or("ordered owner placement proof is unreadable")?,
                 );
             }
             rows
@@ -119,21 +85,15 @@ pub fn affected(
         for rows_by_group in groups.changed_rows.values() {
             rows.extend(rows_by_group[id].iter().cloned());
         }
-        if rows.iter().any(|r| {
-            r.owner as usize >= state.objects.len() || r.output as usize >= state.outputs.len()
-        }) {
+        if rows.iter().any(|r| r.owner as usize >= state.objects.len() || r.output as usize >= state.outputs.len()) {
             return Err("ordered contribution has invalid ownership".into());
         }
         rows.retain(|row| {
             active & (1 << id) != 0
-                || state.in_patch.contains(&(row.owner as usize))
-                    && state.objects[row.owner as usize].detail.is_none()
+                || state.in_patch.contains(&(row.owner as usize)) && state.objects[row.owner as usize].detail.is_none()
         });
         for row in &mut rows {
-            let object = state
-                .objects
-                .get(row.owner as usize)
-                .ok_or("ordered contributor is missing")?;
+            let object = state.objects.get(row.owner as usize).ok_or("ordered contributor is missing")?;
             if let Some(detail) = &object.detail {
                 let slot = detail
                     .sections
@@ -170,24 +130,12 @@ pub fn project(
     for (oi, object) in objects {
         let roles = bald_pe_comdat::comdat_info(object).map_err(|e| e.to_string())?;
         let keys = section_keys(object, &roles);
-        let detail = state.objects[*oi]
-            .detail
-            .as_ref()
-            .ok_or("ordered source has no placement record")?;
-        let old: FxHashMap<&[u8], &SectionState> = detail
-            .sections
-            .iter()
-            .map(|s| (s.key.as_slice(), s))
-            .collect();
+        let detail = state.objects[*oi].detail.as_ref().ok_or("ordered source has no placement record")?;
+        let old: FxHashMap<&[u8], &SectionState> = detail.sections.iter().map(|s| (s.key.as_slice(), s)).collect();
         let own: FxHashSet<_> = detail.pinned.iter().map(|p| p.key).collect();
         let keep = bald_pe_incr_select::selection(object, &roles, &keys, &old, &own, state)?;
         let shape = geometry(*oi, object, &keys);
-        if shape.groups != 0
-            || groups
-                .owner(*oi as u32)
-                .ok_or("ordered owner is unreadable")?
-                .is_some()
-        {
+        if shape.groups != 0 || groups.owner(*oi as u32).ok_or("ordered owner is unreadable")?.is_some() {
             shapes.push(shape);
         }
         let mut targets = vec![None; object.sections.len()];
@@ -222,10 +170,9 @@ pub fn project(
                 && symbol.section_number > 0
                 && let Some((id, at)) = targets[symbol.section_number as usize - 1]
             {
-                rows[id][at].definitions.push((
-                    bald_pe_incr_ordered_state::symbol_key(object.symbol_name(symbol)),
-                    symbol.value,
-                ));
+                rows[id][at]
+                    .definitions
+                    .push((bald_pe_incr_ordered_state::symbol_key(object.symbol_name(symbol)), symbol.value));
             }
         }
     }
@@ -239,11 +186,7 @@ pub fn project(
         if active & (1 << id) == 0 {
             continue;
         }
-        let old: Vec<_> = groups
-            .previous
-            .iter()
-            .filter(|r| group(&r.name) == Some(id))
-            .collect();
+        let old: Vec<_> = groups.previous.iter().filter(|r| group(&r.name) == Some(id)).collect();
         let output = match old.first() {
             Some(row) => row.output,
             None => bald_pe_incr_model::output_named(
@@ -256,19 +199,13 @@ pub fn project(
         if old.iter().any(|r| r.output != output) {
             return Err("ordered group spans output sections".into());
         }
-        let (barrier, pure) = if id == TLS {
-            bounds::limit(state, output, &old)
-        } else {
-            (u64::MAX, false)
-        };
+        let (barrier, pure) = if id == TLS { bounds::limit(state, output, &old) } else { (u64::MAX, false) };
         if old.iter().any(|r| r.offset.saturating_add(r.len) > barrier) {
             return Err("ordered group has an overlapping foreign contribution".into());
         }
         let out = &mut state.outputs[output as usize];
         let (start, old_end) = match extents[id] {
-            Some((saved_output, start, capacity)) if saved_output == output => {
-                (start, start + capacity)
-            }
+            Some((saved_output, start, capacity)) if saved_output == output => (start, start + capacity),
             Some(_) => return Err("ordered storage changed output section".into()),
             None => (
                 old.iter().map(|r| r.offset).min().unwrap_or(0),
@@ -308,10 +245,7 @@ pub fn project(
         }
         if id == TLS {
             if end > barrier {
-                return Err(Decline::new(
-                    Kind::Capacity,
-                    "ordered TLS exceeds its contiguous owned extent",
-                ));
+                return Err(Decline::new(Kind::Capacity, "ordered TLS exceeds its contiguous owned extent"));
             }
             let (number, _) = headers
                 .sections
@@ -339,22 +273,12 @@ pub fn project(
                 .map(|h| u64::from(h.rva - header.rva))
                 .min()
                 .unwrap_or(u64::MAX);
-            let capacity = if initialized {
-                u64::from(header.raw_size).min(mapped).min(next)
-            } else {
-                mapped.min(next)
-            };
+            let capacity =
+                if initialized { u64::from(header.raw_size).min(mapped).min(next) } else { mapped.min(next) };
             if end > capacity || out.file_off != u64::from(header.raw_offset) {
-                return Err(Decline::new(
-                    Kind::Capacity,
-                    "ordered TLS exceeds its mapped output capacity",
-                ));
+                return Err(Decline::new(Kind::Capacity, "ordered TLS exceeds its mapped output capacity"));
             }
-            let virtual_size = if pure && out.reserve.1 == 0 {
-                end
-            } else {
-                out.size.max(end)
-            };
+            let virtual_size = if pure && out.reserve.1 == 0 { end } else { out.size.max(end) };
             if virtual_size != out.size {
                 out.size = virtual_size;
                 image.write(header.at + 8, &(virtual_size as u32).to_le_bytes())?;
@@ -366,9 +290,7 @@ pub fn project(
             if out.reserve.1 != 0 {
                 let at = out.cursor;
                 end = place(&mut rows[id], at);
-                let capacity = (end - at)
-                    .saturating_add((end - at).max(32))
-                    .min(out.reserve.1.saturating_sub(at));
+                let capacity = (end - at).saturating_add((end - at).max(32)).min(out.reserve.1.saturating_sub(at));
                 if end > out.reserve.1 {
                     // Worded so the next full link grows this reserve.
                     return Err(Decline::new(
@@ -402,10 +324,7 @@ pub fn project(
                     .unwrap_or(u64::MAX);
                 let capacity = u64::from(header.raw_size).min(mapped).min(next);
                 if end > capacity || out.file_off != u64::from(header.raw_offset) {
-                    return Err(Decline::new(
-                        Kind::Capacity,
-                        "ordered callbacks exceed their mapped output capacity",
-                    ));
+                    return Err(Decline::new(Kind::Capacity, "ordered callbacks exceed their mapped output capacity"));
                 }
                 extents[id] = Some((output, at, capacity - at));
                 out.size = end;
@@ -432,32 +351,19 @@ pub fn project(
     let groups = state.ordered.as_mut().unwrap();
     // Only owners whose source geometry changed need a metadata overlay.
     for shape in shapes {
-        let old = groups
-            .owner(shape.id)
-            .ok_or("ordered owner proof is unreadable")?;
+        let old = groups.owner(shape.id).ok_or("ordered owner proof is unreadable")?;
         if old != Some(shape) {
-            groups
-                .note(shape)
-                .ok_or("ordered owner proof is unreadable")?;
+            groups.note(shape).ok_or("ordered owner proof is unreadable")?;
             if groups.updates.contains_key(&shape.id) {
-                let owner_rows = std::array::from_fn(|id| {
-                    rows[id]
-                        .iter()
-                        .filter(|r| r.owner == shape.id)
-                        .cloned()
-                        .collect()
-                });
+                let owner_rows =
+                    std::array::from_fn(|id| rows[id].iter().filter(|r| r.owner == shape.id).cloned().collect());
                 groups.changed_rows.insert(shape.id, owner_rows);
             }
         }
     }
     groups.extents = extents;
-    groups.projected = rows
-        .into_iter()
-        .enumerate()
-        .filter(|(id, _)| active & (1 << id) != 0)
-        .flat_map(|(_, rows)| rows)
-        .collect();
+    groups.projected =
+        rows.into_iter().enumerate().filter(|(id, _)| active & (1 << id) != 0).flat_map(|(_, rows)| rows).collect();
     Ok(updated)
 }
 
@@ -487,12 +393,7 @@ pub fn clear(
                 .find(|h| u64::from(h.rva) == out.rva)
                 .ok_or("ordered output header is missing")?;
             let start = selected.iter().map(|r| r.offset).min().unwrap();
-            let end = selected
-                .iter()
-                .map(|r| r.offset + r.len)
-                .max()
-                .unwrap()
-                .min(u64::from(header.raw_size));
+            let end = selected.iter().map(|r| r.offset + r.len).max().unwrap().min(u64::from(header.raw_size));
             if header.raw_offset != 0 && start < end {
                 image.fill((out.file_off + start) as usize, (end - start) as usize, 0)?;
             }

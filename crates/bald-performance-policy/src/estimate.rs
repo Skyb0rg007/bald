@@ -68,12 +68,7 @@ impl EstimatePolicy {
     }
 
     #[inline]
-    pub fn archive_rescue_candidate(
-        self,
-        inputs: usize,
-        head_bytes: u64,
-        head_inputs: usize,
-    ) -> bool {
+    pub fn archive_rescue_candidate(self, inputs: usize, head_bytes: u64, head_inputs: usize) -> bool {
         inputs >= self.min_archive_rescue_inputs
             && head_inputs > 0
             && head_bytes >= (head_inputs as u64).saturating_mul(self.min_head_mean_bytes)

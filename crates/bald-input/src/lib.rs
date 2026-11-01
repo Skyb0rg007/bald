@@ -25,19 +25,9 @@ pub fn expand_inputs<'arg: 'link, 'link>(
     preceding: &mut [RawInput<'link>],
 ) -> bald_error::Result<Vec<RawInput<'link>>> {
     let base = bald_input_rank::rank_after(preceding);
-    expand_inputs_mode(
-        input_context,
-        inputs,
-        lib_dirs,
-        static_mode,
-        false,
-        Some(base),
-        &[],
-    )
-    .map(|expanded| {
-        bald_input_dedup::without_preceding_dsos(expanded.units, preceding, input_context.lld())
-    })
-    .with_kind(ErrorKind::MalformedInput)
+    expand_inputs_mode(input_context, inputs, lib_dirs, static_mode, false, Some(base), &[])
+        .map(|expanded| bald_input_dedup::without_preceding_dsos(expanded.units, preceding, input_context.lld()))
+        .with_kind(ErrorKind::MalformedInput)
 }
 pub fn expand_inputs_with_stats<'arg: 'link, 'link>(
     input_context: &InputContext<'link>,
@@ -45,16 +35,8 @@ pub fn expand_inputs_with_stats<'arg: 'link, 'link>(
     lib_dirs: &[PathBuf],
     static_mode: bool,
 ) -> bald_error::Result<ExpandedInputs<'link>> {
-    expand_inputs_mode(
-        input_context,
-        inputs,
-        lib_dirs,
-        static_mode,
-        false,
-        None,
-        &[],
-    )
-    .with_kind(ErrorKind::MalformedInput)
+    expand_inputs_mode(input_context, inputs, lib_dirs, static_mode, false, None, &[])
+        .with_kind(ErrorKind::MalformedInput)
 }
 pub fn expand_inputs_known_lengths_with_stats<'arg: 'link, 'link>(
     input_context: &InputContext<'link>,
@@ -62,16 +44,8 @@ pub fn expand_inputs_known_lengths_with_stats<'arg: 'link, 'link>(
     lib_dirs: &[PathBuf],
     static_mode: bool,
 ) -> bald_error::Result<ExpandedInputs<'link>> {
-    expand_inputs_mode(
-        input_context,
-        inputs,
-        lib_dirs,
-        static_mode,
-        true,
-        None,
-        &[],
-    )
-    .with_kind(ErrorKind::MalformedInput)
+    expand_inputs_mode(input_context, inputs, lib_dirs, static_mode, true, None, &[])
+        .with_kind(ErrorKind::MalformedInput)
 }
 pub fn expand_inputs_with_format_events<'arg: 'link, 'link>(
     input_context: &InputContext<'link>,
@@ -81,16 +55,8 @@ pub fn expand_inputs_with_format_events<'arg: 'link, 'link>(
     known_lengths: bool,
     events: &[bald_script_types::OutputFormatEvent],
 ) -> bald_error::Result<ExpandedInputs<'link>> {
-    expand_inputs_mode(
-        input_context,
-        inputs,
-        lib_dirs,
-        static_mode,
-        known_lengths,
-        None,
-        events,
-    )
-    .with_kind(ErrorKind::MalformedInput)
+    expand_inputs_mode(input_context, inputs, lib_dirs, static_mode, known_lengths, None, events)
+        .with_kind(ErrorKind::MalformedInput)
 }
 #[derive(Clone, Copy)]
 struct ExpansionPath<'link> {
@@ -143,10 +109,7 @@ fn expand_inputs_mode<'arg: 'link, 'link>(
         deep_stack: false,
         source_inputs: inputs,
         format_fallback: &format_fallback,
-        trailing: inputs
-            .last()
-            .zip(ranks.last())
-            .map(|(input, &rank)| (input, rank)),
+        trailing: inputs.last().zip(ranks.last()).map(|(input, &rank)| (input, rank)),
         deferred_floor: &deferred_floor,
         input: input_context,
         libraries: &libraries,
@@ -155,17 +118,10 @@ fn expand_inputs_mode<'arg: 'link, 'link>(
         dependency_group: (input_context.begin_dependency_batch(), 0),
         remap_position: 0,
         after_default: false,
-        memory: input_context
-            .script_memory()
-            .and_then(|order| order.initial.as_ref()),
+        memory: input_context.script_memory().and_then(|order| order.initial.as_ref()),
     };
     let resolve = |(input, rank), libraries: &LibrarySearch<'_>, position| {
-        resolve_input(
-            input_context,
-            static_mode,
-            (input, rank, position),
-            libraries,
-        )
+        resolve_input(input_context, static_mode, (input, rank, position), libraries)
     };
     let _prefetch = (inputs.len() >= bald_input_prefetch::MIN_INPUTS).then(|| {
         bald_input_prefetch::start(
@@ -217,21 +173,19 @@ fn expand_inputs_mode<'arg: 'link, 'link>(
             }
             if let Some(binary) = target.filter(|&binary| binary != inputs[index].binary) {
                 input_context.forget_search_dirs(index);
-                *group = resolve((&inputs[index], &ranks[index]), &libraries, index).and_then(
-                    |mut input| {
-                        input.binary = binary;
-                        expand_path(
-                            input,
-                            &ExpansionContext {
-                                remap_position: index,
-                                dependency_group: (context.dependency_group.0, index),
-                                ..context
-                            },
-                            0,
-                            &mut { input.rank },
-                        )
-                    },
-                );
+                *group = resolve((&inputs[index], &ranks[index]), &libraries, index).and_then(|mut input| {
+                    input.binary = binary;
+                    expand_path(
+                        input,
+                        &ExpansionContext {
+                            remap_position: index,
+                            dependency_group: (context.dependency_group.0, index),
+                            ..context
+                        },
+                        0,
+                        &mut { input.rank },
+                    )
+                });
                 script_dirs = input_context.script_search_dirs();
             }
             if let Ok(group) = &group {
@@ -239,9 +193,7 @@ fn expand_inputs_mode<'arg: 'link, 'link>(
             }
         }
         if let Some(order) = input_context.script_memory() {
-            order
-                .advance(&mut memory_cursor, index, &mut memory)
-                .map_err(anyhow::Error::msg)?;
+            order.advance(&mut memory_cursor, index, &mut memory).map_err(anyhow::Error::msg)?;
         }
         if (group.is_ok() && !matches!(group, Ok(RawGroup::Script(..))))
             || matches!(&inputs[index].kind, InputKind::ScriptFile(file) if file.producer)
@@ -251,9 +203,7 @@ fn expand_inputs_mode<'arg: 'link, 'link>(
         let limit = script_dirs.partition_point(|&(position, _)| position < index);
         if memory.is_none()
             && (limit == 0
-                || group.as_ref().is_ok_and(|g| {
-                    g.search_dirs_redundant(libraries.dirs(), &script_dirs[..limit])
-                }))
+                || group.as_ref().is_ok_and(|g| g.search_dirs_redundant(libraries.dirs(), &script_dirs[..limit])))
         {
             if let Ok(group) = group {
                 group.observe_memory(&mut memory);
@@ -279,21 +229,13 @@ fn expand_inputs_mode<'arg: 'link, 'link>(
         script_dirs = input_context.script_search_dirs();
     }
     if let Some(order) = input_context.script_memory() {
-        order
-            .advance(&mut memory_cursor, inputs.len(), &mut memory)
-            .map_err(anyhow::Error::msg)?;
+        order.advance(&mut memory_cursor, inputs.len(), &mut memory).map_err(anyhow::Error::msg)?;
     }
     let mut literal_bindings = None;
     if let Some(mut registry) = Registry::new(&mut groups, inputs) {
-        let (positions, script_dirs): (Vec<_>, Vec<_>) =
-            input_context.script_search_dirs().into_iter().unzip();
+        let (positions, script_dirs): (Vec<_>, Vec<_>) = input_context.script_search_dirs().into_iter().unzip();
         let base_dirs = libraries.dirs().len();
-        let all_dirs: Vec<_> = libraries
-            .dirs()
-            .iter()
-            .cloned()
-            .chain(script_dirs)
-            .collect();
+        let all_dirs: Vec<_> = libraries.dirs().iter().cloned().chain(script_dirs).collect();
         for (index, group) in groups.iter_mut().enumerate() {
             let Ok(group) = group else {
                 continue;
@@ -317,8 +259,7 @@ fn expand_inputs_mode<'arg: 'link, 'link>(
                     .find_map(|candidate| probe(input_context, candidate).ok())
                     .unwrap_or(pending.path);
                 let mode = pending.mode;
-                input_context
-                    .check_not_output(&pending.registration.to_string_lossy(), &resolved)?;
+                input_context.check_not_output(&pending.registration.to_string_lossy(), &resolved)?;
                 expand_path(
                     ExpansionPath {
                         path: retain_file_path(input_context.storage(), resolved),
@@ -343,14 +284,9 @@ fn expand_inputs_mode<'arg: 'link, 'link>(
         }
         literal_bindings = Some(registry.finish(&mut groups));
     }
-    let cap = groups
-        .iter()
-        .map(|g| g.as_ref().map_or(0, RawGroup::len))
-        .sum();
+    let cap = groups.iter().map(|g| g.as_ref().map_or(0, RawGroup::len)).sum();
     let object_bytes = if collect_stats {
-        groups.iter().fold(0u64, |bytes, group| {
-            bytes.saturating_add(group.as_ref().map_or(0, RawGroup::object_bytes))
-        })
+        groups.iter().fold(0u64, |bytes, group| bytes.saturating_add(group.as_ref().map_or(0, RawGroup::object_bytes)))
     } else {
         0
     };
@@ -376,51 +312,24 @@ fn expand_inputs_mode<'arg: 'link, 'link>(
             deferred.push((index, g));
             continue;
         }
-        g.place(
-            storage,
-            &mut ranks[index],
-            &mut renumber,
-            &mut out,
-            &mut scripts,
-        )?;
+        g.place(storage, &mut ranks[index], &mut renumber, &mut out, &mut scripts)?;
         group_ends.after(inputs[index].group, before, out.len());
     }
     for (index, g) in deferred {
         let before = out.len();
-        g.place(
-            storage,
-            &mut ranks[index],
-            &mut renumber,
-            &mut out,
-            &mut scripts,
-        )?;
+        g.place(storage, &mut ranks[index], &mut renumber, &mut out, &mut scripts)?;
         group_ends.after(inputs[index].group, before, out.len());
     }
     if !format_events.is_empty() {
         bald_input_script::push_format_events(&mut formats, inputs.len(), true, &mut scripts);
-        anyhow::ensure!(
-            formats.peek().is_none(),
-            "script format event exceeds input list"
-        );
+        anyhow::ensure!(formats.peek().is_none(), "script format event exceeds input list");
     }
     group_ends.assign(inputs, &mut scripts);
-    let dedup_bytes = if literal_bindings.is_some() {
-        0
-    } else {
-        object_bytes
-    };
-    let removed = bald_input_expansion_group::deduplicate(
-        input_context.lld(),
-        &mut out,
-        dedup_bytes,
-        &mut ranks,
-        &mut scripts,
-    );
+    let dedup_bytes = if literal_bindings.is_some() { 0 } else { object_bytes };
+    let removed =
+        bald_input_expansion_group::deduplicate(input_context.lld(), &mut out, dedup_bytes, &mut ranks, &mut scripts);
     if let Some(bindings) = literal_bindings {
-        scripts.push(ImplicitScript {
-            bindings: Some(bindings),
-            ..Default::default()
-        });
+        scripts.push(ImplicitScript { bindings: Some(bindings), ..Default::default() });
     }
     Ok(ExpandedInputs {
         input_positions: ranks,
@@ -438,14 +347,8 @@ fn resolve_input<'arg: 'link, 'link>(
 ) -> Result<ExpansionPath<'link>> {
     let (p, dso_name): (FilePath<'link>, Option<&'link str>) = match &input.kind {
         InputKind::File(Cow::Borrowed(p)) => (FilePath::Text(p), None),
-        InputKind::NativeFile(path) => (
-            FilePath::Native(input_context.storage().retain(path.clone())),
-            None,
-        ),
-        InputKind::File(Cow::Owned(p)) => (
-            FilePath::Text(input_context.storage().retain(p.clone()).as_str()),
-            None,
-        ),
+        InputKind::NativeFile(path) => (FilePath::Native(input_context.storage().retain(path.clone())), None),
+        InputKind::File(Cow::Owned(p)) => (FilePath::Text(input_context.storage().retain(p.clone()).as_str()), None),
         InputKind::Lib(name) => {
             let mapped = if input_context.lld() {
                 Cow::Borrowed(Path::new(name.as_str()))
@@ -470,17 +373,11 @@ fn resolve_input<'arg: 'link, 'link>(
                     remapped: true,
                 });
             }
-            let resolved = libraries.find(
-                input_context,
-                &name,
-                input.link_static || (static_mode && input_context.lld()),
-            )?;
+            let resolved =
+                libraries.find(input_context, &name, input.link_static || (static_mode && input_context.lld()))?;
             searched_library(input_context.storage(), &name, resolved)
         }
-        InputKind::ScriptFile(file) => (
-            retain_file_path(input_context.storage(), file.path.clone()),
-            None,
-        ),
+        InputKind::ScriptFile(file) => (retain_file_path(input_context.storage(), file.path.clone()), None),
         InputKind::Framework(name) => {
             bail!("-framework {name} is a Mach-O option, but this is an ELF link")
         }
@@ -508,43 +405,25 @@ fn expand_input_script<'link>(
     depth: u32,
     cursor: &mut u32,
 ) -> Result<RawGroup<'link>> {
-    let ExpansionPath {
-        path,
-        as_needed,
-        whole_archive,
-        link_static,
-        mut rank,
-        grouped,
-        lazy,
-        checks_entries,
-        ..
-    } = input;
+    let ExpansionPath { path, as_needed, whole_archive, link_static, mut rank, grouped, lazy, checks_entries, .. } =
+        input;
     let parent = bald_script_text::script_parent(path.as_path());
-    let input_parent =
-        if !input.script_applied && !context.input.lld() && parent.as_os_str().is_empty() {
-            Path::new(".")
-        } else if input.script_applied && !context.input.lld() {
-            Path::new("")
-        } else {
-            parent
-        };
+    let input_parent = if !input.script_applied && !context.input.lld() && parent.as_os_str().is_empty() {
+        Path::new(".")
+    } else if input.script_applied && !context.input.lld() {
+        Path::new("")
+    } else {
+        parent
+    };
     let parsed_dirs = std::rc::Rc::new(std::cell::RefCell::new(Vec::<PathBuf>::new()));
     let included = std::cell::RefCell::new(std::collections::BTreeMap::new());
     let load = |name: &Path| -> bald_error::Result<Vec<u8>> {
         let found = std::iter::once(name.to_path_buf())
-            .chain(
-                context
-                    .libraries
-                    .all_dirs(context.input)
-                    .map(|dir| dir.join(name)),
-            )
+            .chain(context.libraries.all_dirs(context.input).map(|dir| dir.join(name)))
             .chain(parsed_dirs.borrow().iter().map(|dir| dir.join(name)))
             .find_map(|candidate| probe(context.input, candidate).ok())
             .unwrap_or_else(|| PathBuf::from(name));
-        included.borrow_mut().insert(
-            name.as_os_str().to_owned(),
-            std::sync::Arc::<Path>::from(found.as_path()),
-        );
+        included.borrow_mut().insert(name.as_os_str().to_owned(), std::sync::Arc::<Path>::from(found.as_path()));
         let text = mmap_input(context.input, &found)
             .map(|data| data.to_vec())
             .with_context(|| format!("cannot read INCLUDEd script {}", found.display()))
@@ -556,11 +435,7 @@ fn expand_input_script<'link>(
         Some(&load),
         context.input.lld(),
         context.input.script_pages(),
-        if input.script_applied {
-            None
-        } else {
-            context.memory
-        },
+        if input.script_applied { None } else { context.memory },
         Some(parsed_dirs.clone()),
     )
     .with_context(|| format!("{}: invalid linker script", path.as_path().display()))?
@@ -584,16 +459,11 @@ fn expand_input_script<'link>(
     let mut output = context.input.lld().then(|| script.output.take()).flatten();
     let output_after = script.output_after_inputs;
     let input_count = script.inputs.len();
-    let formats = if context.input.lld() {
-        std::mem::take(&mut script.output_formats)
-    } else {
-        Vec::new()
-    };
+    let formats = if context.input.lld() { std::mem::take(&mut script.output_formats) } else { Vec::new() };
     let mut formats = formats.into_iter().peekable();
-    let mut next_directive =
-        bald_input_script::next_directive(&mut formats, output.is_some(), output_after);
-    let mut memory = bald_script_types::memory::Memory::capture(script.sections.as_ref())
-        .or_else(|| context.memory.cloned());
+    let mut next_directive = bald_input_script::next_directive(&mut formats, output.is_some(), output_after);
+    let mut memory =
+        bald_script_types::memory::Memory::capture(script.sections.as_ref()).or_else(|| context.memory.cloned());
     let (mut scripts, command_order) = bald_input_script::ordered_directives(
         path.name(context.input.storage()),
         &mut script,
@@ -601,18 +471,10 @@ fn expand_input_script<'link>(
         context.input.lld(),
         context.dependency_group.1,
     )?;
-    let after_default = bald_input_script::opening::inherit(
-        &mut scripts,
-        context.after_default,
-        context.input.lld(),
-    );
+    let after_default = bald_input_script::opening::inherit(&mut scripts, context.after_default, context.input.lld());
     let context = &ExpansionContext {
         after_default,
-        remap_position: if !input.script_applied && !context.input.lld() {
-            usize::MAX
-        } else {
-            context.remap_position
-        },
+        remap_position: if !input.script_applied && !context.input.lld() { usize::MAX } else { context.remap_position },
         ..*context
     };
     let mut rank_bias = 0;
@@ -641,25 +503,15 @@ fn expand_input_script<'link>(
     let mut object_bytes = 0u64;
     let mut nested_scripts = false;
     let (dirs, libraries, searched);
-    context
-        .input
-        .note_search_dirs(rank, context.dependency_group.1, &script.search_dirs);
+    context.input.note_search_dirs(rank, context.dependency_group.1, &script.search_dirs);
     let context = match script.search_dirs.is_empty() {
         true => context,
         false => {
             dirs = (context.libraries.dirs().iter().cloned())
-                .chain(
-                    script
-                        .search_dirs
-                        .iter()
-                        .map(|dir| context.input.expand_search_dir(dir)),
-                )
+                .chain(script.search_dirs.iter().map(|dir| context.input.expand_search_dir(dir)))
                 .collect::<Vec<_>>();
             libraries = LibrarySearch::new(&dirs).with_target(context.libraries.target());
-            searched = ExpansionContext {
-                libraries: &libraries,
-                ..*context
-            };
+            searched = ExpansionContext { libraries: &libraries, ..*context };
             &searched
         }
     };
@@ -671,17 +523,14 @@ fn expand_input_script<'link>(
         opened: None,
         at: 0,
         mode: bald_input_script::registration::Mode::final_flags(
-            context
-                .input
-                .literal_input_mode()
-                .unwrap_or(bald_args_common::NamedFilePosition {
-                    index: 0,
-                    as_needed: false,
-                    whole_archive: false,
-                    lazy: false,
-                    binary: false,
-                    link_static: false,
-                }),
+            context.input.literal_input_mode().unwrap_or(bald_args_common::NamedFilePosition {
+                index: 0,
+                as_needed: false,
+                whole_archive: false,
+                lazy: false,
+                binary: false,
+                link_static: false,
+            }),
             rank,
             depth,
         ),
@@ -693,9 +542,7 @@ fn expand_input_script<'link>(
     for (index, mut entry) in script.inputs.into_iter().enumerate() {
         if !context.input.lld()
             && (entry.quoted || !entry.path.as_os_str().as_encoded_bytes().starts_with(b"-l"))
-            && let Cow::Owned(mapped) = context
-                .input
-                .remap_path_at(&entry.path, context.remap_position)
+            && let Cow::Owned(mapped) = context.input.remap_path_at(&entry.path, context.remap_position)
         {
             if mapped == Path::new("NUL") {
                 continue;
@@ -707,14 +554,8 @@ fn expand_input_script<'link>(
             if index == output_after {
                 bald_input_script::push_output_directive(&mut scripts, &mut output);
             }
-            bald_input_script::push_format_events(
-                &mut formats,
-                index,
-                input.script_applied,
-                &mut scripts,
-            );
-            next_directive =
-                bald_input_script::next_directive(&mut formats, output.is_some(), output_after);
+            bald_input_script::push_format_events(&mut formats, index, input.script_applied, &mut scripts);
+            next_directive = bald_input_script::next_directive(&mut formats, output.is_some(), output_after);
         }
         let previous = std::mem::replace(&mut last, entry.group);
         if !grouped && (entry.group == 0 || entry.group != previous) {
@@ -723,22 +564,14 @@ fn expand_input_script<'link>(
         let at = if grouped { rank } else { *cursor };
         let storage = context.input.storage();
         let (resolved, dso_name) = if let Some(lib) = (context.input.lld() || !entry.quoted)
-            .then(|| {
-                entry
-                    .path
-                    .as_os_str()
-                    .as_encoded_bytes()
-                    .strip_prefix(b"-l")
-            })
+            .then(|| entry.path.as_os_str().as_encoded_bytes().strip_prefix(b"-l"))
             .flatten()
         {
             let lib = <std::ffi::OsStr as std::os::unix::ffi::OsStrExt>::from_bytes(lib);
             let mapped = if context.input.lld() {
                 Cow::Borrowed(Path::new(lib))
             } else {
-                context
-                    .input
-                    .remap_path_at(Path::new(lib), context.remap_position)
+                context.input.remap_path_at(Path::new(lib), context.remap_position)
             };
             if matches!(mapped, Cow::Owned(_)) && mapped == Path::new("NUL") {
                 continue;
@@ -775,22 +608,18 @@ fn expand_input_script<'link>(
                 } else {
                     parent.join(&entry.path)
                 };
-                probe(context.input, local)
-                    .or_else(|_| probe(context.input, direct.clone()))
-                    .unwrap_or_else(|_| {
-                        searched = true;
-                        context
-                            .libraries
-                            .all_dirs(context.input)
-                            .map(|dir| dir.join(&entry.path))
-                            .find_map(|candidate| probe(context.input, candidate).ok())
-                            .unwrap_or(direct)
-                    })
+                probe(context.input, local).or_else(|_| probe(context.input, direct.clone())).unwrap_or_else(|_| {
+                    searched = true;
+                    context
+                        .libraries
+                        .all_dirs(context.input)
+                        .map(|dir| dir.join(&entry.path))
+                        .find_map(|candidate| probe(context.input, candidate).ok())
+                        .unwrap_or(direct)
+                })
             };
             if checks_entries {
-                context
-                    .input
-                    .check_not_output(&entry.path.to_string_lossy(), &resolved)?;
+                context.input.check_not_output(&entry.path.to_string_lossy(), &resolved)?;
             }
             if searched && context.input.lld() {
                 searched_library(storage, "", resolved)
@@ -798,10 +627,7 @@ fn expand_input_script<'link>(
                 (retain_file_path(storage, resolved), None)
             }
         };
-        let nested = ExpansionContext {
-            memory: memory.as_ref(),
-            ..*context
-        };
+        let nested = ExpansionContext { memory: memory.as_ref(), ..*context };
         let group = expand_path(
             ExpansionPath {
                 path: resolved,
@@ -827,25 +653,14 @@ fn expand_input_script<'link>(
         if let Some(plan) = &mut registrations {
             plan.inputs.push(bald_input_script::registration::Entry {
                 path: entry.path,
-                units: units.len()
-                    ..units.len()
-                        + if matches!(group, RawGroup::Script(..)) {
-                            0
-                        } else {
-                            group.len()
-                        },
+                units: units.len()..units.len() + if matches!(group, RawGroup::Script(..)) { 0 } else { group.len() },
             });
         }
         object_bytes = object_bytes.saturating_add(group.object_bytes());
         group.push_into(&mut units, &mut scripts);
         if command_order.is_some() {
             bald_input_script::CommandOrder::push_after(&command_order, index, &mut scripts);
-            bald_input_script::CommandOrder::load_after(
-                &command_order,
-                index,
-                units.len(),
-                &mut scripts,
-            );
+            bald_input_script::CommandOrder::load_after(&command_order, index, units.len(), &mut scripts);
         }
     }
     if let Some(mut plan) = registrations {
@@ -854,12 +669,7 @@ fn expand_input_script<'link>(
     }
     groups.finish(units.len(), &mut scripts);
     bald_input_script::push_output_directive(&mut scripts, &mut output);
-    bald_input_script::push_format_events(
-        &mut formats,
-        input_count,
-        input.script_applied,
-        &mut scripts,
-    );
+    bald_input_script::push_format_events(&mut formats, input_count, input.script_applied, &mut scripts);
     if depth == 0
         && !input.script_applied
         && !nested_scripts
@@ -877,35 +687,16 @@ fn expand_path<'link>(
     cursor: &mut u32,
 ) -> Result<RawGroup<'link>> {
     if depth == 8 && !context.deep_stack {
-        let context = ExpansionContext {
-            deep_stack: true,
-            ..*context
-        };
-        return bald_stack_work::run(64 * 1024 * 1024, || {
-            expand_path(input, &context, depth, cursor)
-        })
-        .context("cannot allocate implicit-script expansion stack")?;
+        let context = ExpansionContext { deep_stack: true, ..*context };
+        return bald_stack_work::run(64 * 1024 * 1024, || expand_path(input, &context, depth, cursor))
+            .context("cannot allocate implicit-script expansion stack")?;
     }
-    context
-        .input
-        .note_dependency_order(input.path.as_path(), context.dependency_group);
+    context.input.note_dependency_order(input.path.as_path(), context.dependency_group);
     let ExpansionPath {
-        path,
-        dso_name,
-        as_needed,
-        copy_needed,
-        whole_archive,
-        grouped,
-        link_static,
-        lazy,
-        rank,
-        ..
+        path, dso_name, as_needed, copy_needed, whole_archive, grouped, link_static, lazy, rank, ..
     } = input;
     if depth > 8192 {
-        bail!(
-            "{}: linker scripts nested too deeply",
-            path.as_path().display()
-        );
+        bail!("{}: linker scripts nested too deeply", path.as_path().display());
     }
     let gnu_remap = !context.input.lld() && !input.remapped;
     let Some(mapped) = bald_input_expansion_group::path::opening_path(
@@ -923,32 +714,16 @@ fn expand_path<'link>(
     if gnu_remap {
         bald_input_expansion_group::path::note_remap(context.input, path.as_path(), &mapped);
     }
-    let load = if input.remapped || gnu_remap {
-        bald_input_load::mmap_resolved_input
-    } else {
-        mmap_input_meta_mode
-    };
-    let (data, time) = load(
-        context.input,
-        &mapped,
-        context.prefer_known_len,
-        named,
-        context.remap_position,
-    )?;
+    let load = if input.remapped || gnu_remap { bald_input_load::mmap_resolved_input } else { mmap_input_meta_mode };
+    let (data, time) = load(context.input, &mapped, context.prefer_known_len, named, context.remap_position)?;
     let file_path = path;
     let path = path.name(context.input.storage());
     if file_path.native() {
-        context.input.storage().note_native_name(
-            path,
-            file_path.as_path().as_os_str().as_encoded_bytes().to_vec(),
-            0,
-        );
+        context.input.storage().note_native_name(path, file_path.as_path().as_os_str().as_encoded_bytes().to_vec(), 0);
     }
     let kind = detect_kind(data);
     match kind {
-        Kind::Object | Kind::Bitcode if lazy => {
-            lazy_object(context.input.storage(), path, data, rank)
-        }
+        Kind::Object | Kind::Bitcode if lazy => lazy_object(context.input.storage(), path, data, rank),
         Kind::Object => expand_object(context.input, path, data, time, rank, !file_path.native()),
         Kind::Archive | Kind::ThinArchive => bald_input_expansion_units::archive::expand(
             context.input,
@@ -962,11 +737,7 @@ fn expand_path<'link>(
         Kind::SharedObject => expand_shared_object(
             context.input,
             (path, file_path.native().then_some(file_path.as_path())),
-            Some(
-                dso_name
-                    .map(str::as_bytes)
-                    .unwrap_or_else(|| file_path.as_path().as_os_str().as_encoded_bytes()),
-            ),
+            Some(dso_name.map(str::as_bytes).unwrap_or_else(|| file_path.as_path().as_os_str().as_encoded_bytes())),
             (as_needed, copy_needed),
             data,
             context.static_mode || link_static,
@@ -975,22 +746,14 @@ fn expand_path<'link>(
         Kind::Bitcode => {
             let storage = context.input.storage();
             let scan = scan_member_retained(storage, path, data)?;
-            Ok(RawGroup::One(
-                lto_unit(storage, path, data, scan, false, (0, rank)),
-                data.len() as u64,
-            ))
+            Ok(RawGroup::One(lto_unit(storage, path, data, scan, false, (0, rank)), data.len() as u64))
         }
         Kind::Unknown => {
             let active = bald_input_script_depth::Active::default();
             let active = context.active.unwrap_or(&active);
-            let mapped = context
-                .input
-                .remap_path_at(file_path.as_path(), context.remap_position);
+            let mapped = context.input.remap_path_at(file_path.as_path(), context.remap_position);
             let _guard = active.enter(&context.input.resolve(&mapped))?;
-            let context = ExpansionContext {
-                active: Some(active),
-                ..*context
-            };
+            let context = ExpansionContext { active: Some(active), ..*context };
             expand_input_script(input, data, &context, depth, cursor)
         }
     }

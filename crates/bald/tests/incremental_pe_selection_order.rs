@@ -49,22 +49,14 @@ fn ordered_archive_references_refresh_selection_and_hashed_guid() {
                     "/safeseh:no",
                     "/machine:x64",
                 ])
-                .args(if auto_import {
-                    &["--enable-auto-import"][..]
-                } else {
-                    &[][..]
-                })
+                .args(if auto_import { &["--enable-auto-import"][..] } else { &[][..] })
                 .arg(format!("/out:{}", t.path(&format!("{tag}.exe")).display()))
                 .arg(t.path("consumer.obj"))
                 .arg(t.path("members.lib"))
                 .env("BALD_CACHE", t.path(&format!("{tag}.cache")))
                 .output()
                 .unwrap();
-            assert!(
-                output.status.success(),
-                "{}",
-                String::from_utf8_lossy(&output.stderr)
-            );
+            assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
             String::from_utf8(output.stderr).unwrap()
         };
         let mut generation = None;
@@ -72,9 +64,7 @@ fn ordered_archive_references_refresh_selection_and_hashed_guid() {
         for (step, one) in ["one", "two", "one"].into_iter().enumerate() {
             compile(
                 "consumer",
-                format!(
-                    ".text\n.globl entry\nentry: ret\n.data\n.globl pointer\npointer: .quad provider_{one}\n"
-                ),
+                format!(".text\n.globl entry\nentry: ret\n.data\n.globl pointer\npointer: .quad provider_{one}\n"),
             );
             let log = link("warm");
             let fresh = format!("fresh{step}");
@@ -91,11 +81,7 @@ fn ordered_archive_references_refresh_selection_and_hashed_guid() {
                 .collect();
             assert_eq!(order.len(), 2);
             if step > 0 {
-                assert_ne!(
-                    previous_order.as_ref(),
-                    Some(&order),
-                    "fixture must change extraction order"
-                );
+                assert_ne!(previous_order.as_ref(), Some(&order), "fixture must change extraction order");
                 assert!(log.contains("patch-link:"), "{log}");
                 assert_eq!(generation, Some(state.generation));
             }
@@ -132,14 +118,8 @@ fn new_codegen_units_keep_native_patching_with_archive_dependency_tracking() {
                             .arg("-o")
                             .arg(t.path(name)));
                     };
-                    compile(
-                        one,
-                        ".data\n.globl provider_one\nprovider_one: .long 11\n".into(),
-                    );
-                    compile(
-                        two,
-                        ".data\n.globl provider_two\nprovider_two: .long 22\n".into(),
-                    );
+                    compile(one, ".data\n.globl provider_one\nprovider_one: .long 11\n".into());
+                    compile(two, ".data\n.globl provider_two\nprovider_two: .long 22\n".into());
                     let archive = || {
                         run(Command::new("llvm-ar").current_dir(t.path("")).args([
                             if thin { "crsDT" } else { "crsD" },
@@ -149,7 +129,10 @@ fn new_codegen_units_keep_native_patching_with_archive_dependency_tracking() {
                         ]))
                     };
                     archive();
-                    compile("crate.0.rcgu.o", ".text\n.globl entry\nentry: ret\n.data\n.globl pointer\npointer: .quad provider_one\n".into());
+                    compile(
+                        "crate.0.rcgu.o",
+                        ".text\n.globl entry\nentry: ret\n.data\n.globl pointer\npointer: .quad provider_one\n".into(),
+                    );
                     let link = |tag: &str, units: usize| {
                         let mut c = Command::new(bald_executable());
                         c.args([
@@ -168,8 +151,7 @@ fn new_codegen_units_keep_native_patching_with_archive_dependency_tracking() {
                             c.arg("--enable-auto-import");
                         }
                         if pdb {
-                            c.arg("/debug:full")
-                                .arg(format!("/pdb:{}", t.path(&format!("{tag}.pdb")).display()));
+                            c.arg("/debug:full").arg(format!("/pdb:{}", t.path(&format!("{tag}.pdb")).display()));
                         }
                         c.arg(format!("/out:{}", t.path(&format!("{tag}.exe")).display()));
                         for n in 0..=units {
@@ -180,33 +162,16 @@ fn new_codegen_units_keep_native_patching_with_archive_dependency_tracking() {
                             .env("BALD_CACHE", t.path(&format!("{tag}.cache")))
                             .output()
                             .unwrap();
-                        assert!(
-                            output.status.success(),
-                            "{}",
-                            String::from_utf8_lossy(&output.stderr)
-                        );
+                        assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
                         String::from_utf8(output.stderr).unwrap()
                     };
-                    let steps: &[usize] = if birth_member {
-                        &[0, 0, 1, 1, 2, 2, 1]
-                    } else {
-                        &[0, 1, 1, 2, 2, 1, 0, 1]
-                    };
+                    let steps: &[usize] = if birth_member { &[0, 0, 1, 1, 2, 2, 1] } else { &[0, 1, 1, 2, 2, 1, 0, 1] };
                     let mut generation = None;
                     for (step, &units) in steps.iter().enumerate() {
-                        let provider = if birth_member {
-                            "provider_two"
-                        } else {
-                            "provider_one"
-                        };
+                        let provider = if birth_member { "provider_two" } else { "provider_one" };
                         let value = if birth_member { 22 + step } else { 11 };
                         if birth_member && step > 0 {
-                            compile(
-                                two,
-                                format!(
-                                    ".data\n.globl provider_two\nprovider_two: .long {value}\n"
-                                ),
-                            );
+                            compile(two, format!(".data\n.globl provider_two\nprovider_two: .long {value}\n"));
                             // The thin container and its index deliberately stay unchanged.
                             if !thin {
                                 archive();
@@ -237,31 +202,21 @@ fn new_codegen_units_keep_native_patching_with_archive_dependency_tracking() {
                         }
                         generation = Some(state.generation);
                         for tag in ["warm", fresh.as_str()] {
-                            let bytes =
-                                std::fs::read(t.path(&format!("{tag}.cache.pe-incr"))).unwrap();
+                            let bytes = std::fs::read(t.path(&format!("{tag}.cache.pe-incr"))).unwrap();
                             let state = State::decode(&bytes).unwrap();
                             let image = std::fs::read(t.path(&format!("{tag}.exe"))).unwrap();
                             for n in 1..=units {
                                 let suffix = format!("crate.{n}.rcgu.o");
-                                let owner = state
-                                    .objects
-                                    .iter()
-                                    .find(|o| o.name.ends_with(&suffix))
-                                    .unwrap();
+                                let owner = state.objects.iter().find(|o| o.name.ends_with(&suffix)).unwrap();
                                 let (out, off) = if let Some(detail) = &owner.detail {
-                                    let data = detail
-                                        .sections
-                                        .iter()
-                                        .find(|s| s.key.starts_with(b".data"))
-                                        .unwrap();
+                                    let data = detail.sections.iter().find(|s| s.key.starts_with(b".data")).unwrap();
                                     (data.out, data.off)
                                 } else {
                                     let &(out, off, _) = owner
                                         .ranges
                                         .iter()
                                         .find(|(out, _, len)| {
-                                            *len >= 12
-                                                && state.outputs[*out as usize].name == b".data"
+                                            *len >= 12 && state.outputs[*out as usize].name == b".data"
                                         })
                                         .unwrap();
                                     (out, off)
@@ -271,25 +226,18 @@ fn new_codegen_units_keep_native_patching_with_archive_dependency_tracking() {
                                     u32::from_le_bytes(image[at..at + 4].try_into().unwrap()),
                                     (100 * n + step) as u32
                                 );
-                                let Some(Resolved::Defined { rva, .. }) =
-                                    state.resolve(provider.as_bytes())
-                                else {
+                                let Some(Resolved::Defined { rva, .. }) = state.resolve(provider.as_bytes()) else {
                                     panic!("missing input provider");
                                 };
                                 assert_eq!(
                                     u64::from_le_bytes(image[at + 4..at + 12].try_into().unwrap()),
                                     state.image_base + rva
                                 );
-                                let data = state
-                                    .outputs
-                                    .iter()
-                                    .find(|s| s.rva <= rva && rva + 4 <= s.rva + s.size)
-                                    .unwrap();
+                                let data =
+                                    state.outputs.iter().find(|s| s.rva <= rva && rva + 4 <= s.rva + s.size).unwrap();
                                 let offset = (data.file_off + rva - data.rva) as usize;
                                 assert_eq!(
-                                    u32::from_le_bytes(
-                                        image[offset..offset + 4].try_into().unwrap()
-                                    ),
+                                    u32::from_le_bytes(image[offset..offset + 4].try_into().unwrap()),
                                     value as u32
                                 );
                             }

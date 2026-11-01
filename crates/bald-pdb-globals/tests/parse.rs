@@ -5,22 +5,15 @@ const GSI_BUCKETS: usize = 4096;
 
 fn reference(gsi: &[u8]) -> Result<Vec<Vec<u32>>> {
     ensure!(u32_at(gsi, 0)? == u32::MAX, "unsupported globals hash");
-    ensure!(
-        u32_at(gsi, 4)? == 0xeffe0000u32 + 19990810,
-        "unsupported globals hash version"
-    );
+    ensure!(u32_at(gsi, 4)? == 0xeffe0000u32 + 19990810, "unsupported globals hash version");
     let size = u32_at(gsi, 8)? as usize;
     ensure!(size.is_multiple_of(8), "partial globals hash record");
     let bucket_size = u32_at(gsi, 12)? as usize;
     ensure!(
-        (516..=516 + GSI_BUCKETS * 4).contains(&bucket_size)
-            && (bucket_size - 516).is_multiple_of(4),
+        (516..=516 + GSI_BUCKETS * 4).contains(&bucket_size) && (bucket_size - 516).is_multiple_of(4),
         "invalid globals bucket size"
     );
-    ensure!(
-        gsi.len().checked_sub(16 + bucket_size) == Some(size),
-        "globals hash size mismatch"
-    );
+    ensure!(gsi.len().checked_sub(16 + bucket_size) == Some(size), "globals hash size mismatch");
     let records = gsi.get(16..16 + size).context("truncated globals hash")?;
     let record_count = records.len() / 8;
     let bitmap = 16 + size;
@@ -29,12 +22,7 @@ fn reference(gsi: &[u8]) -> Result<Vec<Vec<u32>>> {
     // Visit occupied bits instead of testing every bucket. The outer
     // stream-size check already bounds this complete fixed bitmap.
     let mut present = Vec::with_capacity((bucket_size - 516) / 4);
-    for (word, bytes) in gsi[bitmap..bitmap + 512]
-        .as_chunks::<4>()
-        .0
-        .iter()
-        .enumerate()
-    {
+    for (word, bytes) in gsi[bitmap..bitmap + 512].as_chunks::<4>().0.iter().enumerate() {
         let mut bits = u32::from_le_bytes(*bytes);
         while bits != 0 {
             let b = word * 32 + bits.trailing_zeros() as usize;
@@ -45,21 +33,13 @@ fn reference(gsi: &[u8]) -> Result<Vec<Vec<u32>>> {
             bits &= bits - 1;
         }
     }
-    ensure!(
-        u32_at(gsi, bitmap + 512)? == 0,
-        "reserved globals bucket is occupied"
-    );
+    ensure!(u32_at(gsi, bitmap + 512)? == 0, "reserved globals bucket is occupied");
     ensure!(starts == gsi.len(), "globals bitmap/count mismatch");
-    ensure!(
-        present.first().map_or(records.is_empty(), |p| p.1 == 0),
-        "unreachable globals hash records"
-    );
+    ensure!(present.first().map_or(records.is_empty(), |p| p.1 == 0), "unreachable globals hash records");
     for (i, &(b, first)) in present.iter().enumerate() {
         let last = present.get(i + 1).map_or(record_count, |next| next.1);
         ensure!(first < last, "empty or reversed globals bucket");
-        let source = records
-            .get(first * 8..last * 8)
-            .context("invalid globals hash bucket")?;
+        let source = records.get(first * 8..last * 8).context("invalid globals hash bucket")?;
         // Decode directly into the final bucket. Avoid a temporary flat
         // offset vector and copying every offset a second time.
         let mut offsets = Vec::with_capacity(last - first);
@@ -77,12 +57,8 @@ fn reference(gsi: &[u8]) -> Result<Vec<Vec<u32>>> {
 
 fn wire(records: &[u32], present: &[(usize, u32)], tail: usize) -> Vec<u8> {
     let mut out = Vec::new();
-    for word in [
-        u32::MAX,
-        0xeffe0000u32 + 19990810,
-        (records.len() * 8 + tail) as u32,
-        516 + present.len() as u32 * 4,
-    ] {
+    for word in [u32::MAX, 0xeffe0000u32 + 19990810, (records.len() * 8 + tail) as u32, 516 + present.len() as u32 * 4]
+    {
         out.extend_from_slice(&word.to_le_bytes());
     }
     for &offset in records {
@@ -103,9 +79,7 @@ fn wire(records: &[u32], present: &[(usize, u32)], tail: usize) -> Vec<u8> {
     out
 }
 fn check(input: &[u8]) {
-    let actual = GlobalsHash::parse(input)
-        .map(|hash| hash.encode().unwrap())
-        .map_err(|e| e.to_string());
+    let actual = GlobalsHash::parse(input).map(|hash| hash.encode().unwrap()).map_err(|e| e.to_string());
     let expected = reference(input)
         .map(|buckets| {
             let mut records = Vec::new();
@@ -124,16 +98,11 @@ fn check(input: &[u8]) {
 #[test]
 fn bitmap_scan_preserves_results_at_field_and_alignment_boundaries() {
     for count in [0, 1, 8, 256, 4096, 16384] {
-        let records: Vec<_> = (0..count)
-            .map(|i| if i % 11 == 0 { u32::MAX } else { i as u32 + 1 })
-            .collect();
+        let records: Vec<_> = (0..count).map(|i| if i % 11 == 0 { u32::MAX } else { i as u32 + 1 }).collect();
         for tail in 0..8 {
-            for present in [
-                vec![],
-                vec![(0, 0)],
-                vec![(31, 0), (32, (count / 2 * 12) as u32)],
-                vec![(4095, (count * 12) as u32)],
-            ] {
+            for present in
+                [vec![], vec![(0, 0)], vec![(31, 0), (32, (count / 2 * 12) as u32)], vec![(4095, (count * 12) as u32)]]
+            {
                 let bytes = wire(&records, &present, tail);
                 check(&bytes);
                 let mut shifted = vec![0x5a; 7];
@@ -145,15 +114,10 @@ fn bitmap_scan_preserves_results_at_field_and_alignment_boundaries() {
 }
 #[test]
 fn full_bitmap_words_and_invalid_empty_ranges_match_reference() {
-    let present: Vec<_> = (0..GSI_BUCKETS)
-        .map(|bucket| (bucket, (bucket * 12) as u32))
-        .collect();
+    let present: Vec<_> = (0..GSI_BUCKETS).map(|bucket| (bucket, (bucket * 12) as u32)).collect();
     let records: Vec<_> = (1..=GSI_BUCKETS as u32).collect();
     check(&wire(&records, &present, 0));
-    for bytes in [
-        wire(&[], &[(0, 0)], 0),
-        wire(&[1, 2, 3], &[(0, 0), (1, 0)], 0),
-    ] {
+    for bytes in [wire(&[], &[(0, 0)], 0), wire(&[1, 2, 3], &[(0, 0), (1, 0)], 0)] {
         check(&bytes);
         assert!(GlobalsHash::parse(&bytes).is_err());
     }

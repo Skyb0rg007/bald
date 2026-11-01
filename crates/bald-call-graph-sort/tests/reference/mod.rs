@@ -35,12 +35,7 @@ fn density(weight: u64, size: u64) -> f64 {
 
 /// Sort `nodes` densest cluster first, ties by node index.
 fn sort_densest_first(clusters: &[Cluster], nodes: &mut [NodeId]) {
-    nodes.sort_by(|&a, &b| {
-        clusters[b.index()]
-            .density()
-            .total_cmp(&clusters[a.index()].density())
-            .then(a.cmp(&b))
-    });
+    nodes.sort_by(|&a, &b| clusters[b.index()].density().total_cmp(&clusters[a.index()].density()).then(a.cmp(&b)));
 }
 
 /// Order `sizes.len()` nodes by the call graph. Returns the node indices of
@@ -53,14 +48,7 @@ pub fn sort(sizes: &[u64], edges: &[Edge]) -> Vec<NodeId> {
     debug_assert!(u32::try_from(sizes.len()).is_ok());
     let mut clusters: Vec<Cluster> = sizes
         .iter()
-        .map(|&size| Cluster {
-            members: Vec::new(),
-            size,
-            weight: 0,
-            best_pred: None,
-            initial_weight: 0,
-            merged: true,
-        })
+        .map(|&size| Cluster { members: Vec::new(), size, weight: 0, best_pred: None, initial_weight: 0, merged: true })
         .collect();
     // Only the nodes the graph mentions take part.
     for edge in edges {
@@ -90,9 +78,7 @@ pub fn sort(sizes: &[u64], edges: &[Edge]) -> Vec<NodeId> {
 
     // Union-find over cluster leaders: a merged cluster's members move, and
     // every later edge into one of them means the cluster it joined.
-    let mut leader: Vec<NodeId> = (0..clusters.len())
-        .map(NodeId::from_usize_unchecked)
-        .collect();
+    let mut leader: Vec<NodeId> = (0..clusters.len()).map(NodeId::from_usize_unchecked).collect();
     fn find(leader: &mut [NodeId], mut node: NodeId) -> NodeId {
         while leader[node.index()] != node {
             leader[node.index()] = leader[leader[node.index()].index()];
@@ -103,10 +89,8 @@ pub fn sort(sizes: &[u64], edges: &[Edge]) -> Vec<NodeId> {
 
     // Densest first, so a hot callee gets to pick its caller before a cold
     // one drags it away.
-    let mut order: Vec<NodeId> = (0..clusters.len())
-        .map(NodeId::from_usize_unchecked)
-        .filter(|&node| !clusters[node.index()].merged)
-        .collect();
+    let mut order: Vec<NodeId> =
+        (0..clusters.len()).map(NodeId::from_usize_unchecked).filter(|&node| !clusters[node.index()].merged).collect();
     sort_densest_first(&clusters, &mut order);
 
     for &node in &order {
@@ -124,12 +108,8 @@ pub fn sort(sizes: &[u64], edges: &[Edge]) -> Vec<NodeId> {
             continue;
         }
         let (size, weight_sum) = (
-            clusters[pred.index()]
-                .size
-                .saturating_add(clusters[this.index()].size),
-            clusters[pred.index()]
-                .weight
-                .saturating_add(clusters[this.index()].weight),
+            clusters[pred.index()].size.saturating_add(clusters[this.index()].size),
+            clusters[pred.index()].weight.saturating_add(clusters[this.index()].weight),
         );
         if size > MAX_CLUSTER_SIZE {
             continue;

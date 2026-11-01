@@ -2,12 +2,7 @@ use bald_args_spelling::numbers::strtoul;
 
 #[test]
 fn strtoul_saturates_overflow_before_applying_a_sign() {
-    for text in [
-        "18446744073709551616",
-        "-18446744073709551616",
-        "-0x10000000000000000",
-        "+18446744073709551616",
-    ] {
+    for text in ["18446744073709551616", "-18446744073709551616", "-0x10000000000000000", "+18446744073709551616"] {
         assert_eq!(strtoul(text), (Some(u64::MAX), ""));
     }
     assert_eq!(strtoul("-18446744073709551615"), (Some(1), ""));
@@ -18,14 +13,7 @@ fn strtoul_saturates_overflow_before_applying_a_sign() {
 #[test]
 fn llvm_readers_preserve_sign_radix_and_overflow_boundaries() {
     use bald_args_spelling::numbers::{gnu_unsigned, llvm_signed, llvm_unsigned};
-    for (text, value) in [
-        ("010", 8),
-        ("0b11", 3),
-        ("0B11", 3),
-        ("0xF", 15),
-        ("0o17", 15),
-        ("0", 0),
-    ] {
+    for (text, value) in [("010", 8), ("0b11", 3), ("0B11", 3), ("0xF", 15), ("0o17", 15), ("0", 0)] {
         assert_eq!(llvm_unsigned(text, 0), Some(value));
     }
     for text in ["0O17", "0o", "+1", "-1", " 1", "1 ", "18446744073709551616"] {

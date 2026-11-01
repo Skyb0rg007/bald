@@ -45,10 +45,7 @@ fn run() -> Result<()> {
                     .arg(bindir)
                     .status()
                     .context("cannot run the helper verification process")?;
-                ensure!(
-                    status.success(),
-                    "LLVM helper verification failed ({status})"
-                );
+                ensure!(status.success(), "LLVM helper verification failed ({status})");
                 Ok(())
             };
             let output = if let Some(root) = &options.bundle_dir {
@@ -56,11 +53,7 @@ fn run() -> Result<()> {
             } else {
                 build::helper(&options, check)?
             };
-            println!(
-                "{}: LLVM {} shared helper",
-                output.path.display(),
-                output.version
-            );
+            println!("{}: LLVM {} shared helper", output.path.display(), output.version);
         }
     }
     Ok(())

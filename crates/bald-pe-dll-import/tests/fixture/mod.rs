@@ -15,10 +15,7 @@ pub fn dll(names: &[&str], functions: &[u32]) -> Vec<u8> {
     image[optional + 112..optional + 116].copy_from_slice(&0x3000u32.to_le_bytes());
     image[optional + 116..optional + 120].copy_from_slice(&0x200u32.to_le_bytes());
     let table = optional + 240;
-    for (i, (name, address)) in [(".text", 0x1000u32), (".data", 0x2000), (".edata", 0x3000)]
-        .iter()
-        .enumerate()
-    {
+    for (i, (name, address)) in [(".text", 0x1000u32), (".data", 0x2000), (".edata", 0x3000)].iter().enumerate() {
         let at = table + 40 * i;
         image[at..at + name.len()].copy_from_slice(name.as_bytes());
         image[at + 8..at + 12].copy_from_slice(&0x200u32.to_le_bytes());

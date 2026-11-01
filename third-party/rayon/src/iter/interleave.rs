@@ -61,13 +61,7 @@ where
         CB: ProducerCallback<Self::Item>,
     {
         let (i_len, j_len) = (self.i.len(), self.j.len());
-        return self.i.with_producer(CallbackI {
-            callback,
-            i_len,
-            j_len,
-            i_next: false,
-            j: self.j,
-        });
+        return self.i.with_producer(CallbackI { callback, i_len, j_len, i_next: false, j: self.j });
 
         struct CallbackI<CB, J> {
             callback: CB,
@@ -117,13 +111,8 @@ where
             where
                 J: Producer<Item = I::Item>,
             {
-                let producer = InterleaveProducer::new(
-                    self.i_producer,
-                    j_producer,
-                    self.i_len,
-                    self.j_len,
-                    self.i_next,
-                );
+                let producer =
+                    InterleaveProducer::new(self.i_producer, j_producer, self.i_len, self.j_len, self.i_next);
                 self.callback.callback(producer)
             }
         }
@@ -148,13 +137,7 @@ where
     J: Producer<Item = I::Item>,
 {
     fn new(i: I, j: J, i_len: usize, j_len: usize, i_next: bool) -> InterleaveProducer<I, J> {
-        InterleaveProducer {
-            i,
-            j,
-            i_len,
-            j_len,
-            i_next,
-        }
+        InterleaveProducer { i, j, i_len, j_len, i_next }
     }
 }
 
@@ -167,11 +150,7 @@ where
     type IntoIter = InterleaveSeq<I::IntoIter, J::IntoIter>;
 
     fn into_iter(self) -> Self::IntoIter {
-        InterleaveSeq {
-            i: self.i.into_iter().fuse(),
-            j: self.j.into_iter().fuse(),
-            i_next: self.i_next,
-        }
+        InterleaveSeq { i: self.i.into_iter().fuse(), j: self.j.into_iter().fuse(), i_next: self.i_next }
     }
 
     fn min_len(&self) -> usize {
@@ -204,10 +183,7 @@ where
         let idx = index >> 1;
 
         // desired split
-        let (i_idx, j_idx) = (
-            idx + odd_offset(even || self.i_next),
-            idx + odd_offset(even || !self.i_next),
-        );
+        let (i_idx, j_idx) = (idx + odd_offset(even || self.i_next), idx + odd_offset(even || !self.i_next));
 
         let (i_split, j_split) = if self.i_len >= i_idx && self.j_len >= j_idx {
             (i_idx, j_idx)
@@ -225,13 +201,7 @@ where
 
         (
             InterleaveProducer::new(i_left, j_left, i_split, j_split, self.i_next),
-            InterleaveProducer::new(
-                i_right,
-                j_right,
-                self.i_len - i_split,
-                self.j_len - j_split,
-                trailing_i_next,
-            ),
+            InterleaveProducer::new(i_right, j_right, self.i_len - i_split, self.j_len - j_split, trailing_i_next),
         )
     }
 }

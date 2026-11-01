@@ -11,10 +11,8 @@ fn grouped_order_check_finds_every_break_and_tail() {
             assert_eq!(first_break(&values), (at != 0).then_some(at));
             if at != 0 {
                 values[at] = values[at - 1].wrapping_sub(1);
-                let expected = values
-                    .windows(2)
-                    .position(|p| p[1].rotate_left(8) <= p[0].rotate_left(8))
-                    .map(|i| i + 1);
+                let expected =
+                    values.windows(2).position(|p| p[1].rotate_left(8) <= p[0].rotate_left(8)).map(|i| i + 1);
                 assert_eq!(first_break(&values), expected);
             }
         }
@@ -24,10 +22,7 @@ fn grouped_order_check_finds_every_break_and_tail() {
 #[test]
 #[cfg(target_pointer_width = "64")]
 fn short_vector_occupies_only_three_words() {
-    assert_eq!(
-        std::mem::size_of::<CuVector>(),
-        3 * std::mem::size_of::<usize>()
-    );
+    assert_eq!(std::mem::size_of::<CuVector>(), 3 * std::mem::size_of::<usize>());
 }
 
 #[test]
@@ -57,13 +52,7 @@ fn increasing_runs_are_checked_for_shared_values() {
         (run(0..40, 0x30).collect::<Vec<_>>(), 40),
         (run(0..40, 0x30).chain(run(0..40, 0x90)).collect(), 80),
         (run(0..40, 0x30).chain(run(30..50, 0x30)).collect(), 50),
-        (
-            run(0..40, 0x30)
-                .chain(run(0..5, 0x10))
-                .chain(run(0..5, 0x10))
-                .collect(),
-            45,
-        ),
+        (run(0..40, 0x30).chain(run(0..5, 0x10)).chain(run(0..5, 0x10)).collect(), 45),
     ] {
         let mut expected = Vec::new();
         for &value in &vector {
@@ -90,11 +79,7 @@ fn overlapping_runs_preserve_exact_first_occurrence_order() {
                     random ^= random << 13;
                     random ^= random >> 7;
                     random ^= random << 17;
-                    let cu = if seed % 2 == 0 {
-                        random as u32 % 128
-                    } else {
-                        0xffffff - random as u32 % 128
-                    };
+                    let cu = if seed % 2 == 0 { random as u32 % 128 } else { 0xffffff - random as u32 % 128 };
                     let flags = ((random >> 32) as u32 % 4) * 0x55;
                     cu | flags << 24
                 })
@@ -107,11 +92,7 @@ fn overlapping_runs_preserve_exact_first_occurrence_order() {
         for count in 1..=3 {
             let input: Vec<_> = runs[..count].iter().flatten().copied().collect();
             let mut ordered = BTreeSet::new();
-            let expected: Vec<_> = input
-                .iter()
-                .copied()
-                .filter(|&v| ordered.insert(v))
-                .collect();
+            let expected: Vec<_> = input.iter().copied().filter(|&v| ordered.insert(v)).collect();
             let mut actual = input;
             let mut seen = FxHashSet::default();
             dedup_cu_vector(&mut actual, &mut seen);

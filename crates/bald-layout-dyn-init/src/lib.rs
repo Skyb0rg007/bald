@@ -4,8 +4,8 @@
 pub mod table;
 
 use bald_elf_types::{
-    DF_1_INITFIRST, DF_1_NODELETE, DF_1_NOOPEN, DF_1_NOW, DF_1_PIE, DF_BIND_NOW, DF_STATIC_TLS,
-    DF_SYMBOLIC, SHF_ALLOC, SHT_PROGBITS,
+    DF_1_INITFIRST, DF_1_NODELETE, DF_1_NOOPEN, DF_1_NOW, DF_1_PIE, DF_BIND_NOW, DF_STATIC_TLS, DF_SYMBOLIC, SHF_ALLOC,
+    SHT_PROGBITS,
 };
 use bald_got_types::{GotEntry, GotTable};
 use bald_input_types::GlobalId;
@@ -92,12 +92,7 @@ pub fn configure_dynamic_flags(
     if symbolic {
         flags |= DF_SYMBOLIC;
     }
-    if shared
-        && got
-            .entries
-            .iter()
-            .any(|(entry, _)| matches!(entry, GotEntry::TpOff(_) | GotEntry::NegTpOff(_)))
-    {
+    if shared && got.entries.iter().any(|(entry, _)| matches!(entry, GotEntry::TpOff(_) | GotEntry::NegTpOff(_))) {
         flags |= DF_STATIC_TLS;
     }
     // `-z initfirst`, `-z nodelete` and `-z nodlopen` describe a library
@@ -107,9 +102,8 @@ pub fn configure_dynamic_flags(
         true => dt_flags_1,
         false => dt_flags_1 & !(DF_1_INITFIRST | DF_1_NODELETE | DF_1_NOOPEN),
     };
-    let flags_1 = (u64::from(pie && !shared) * DF_1_PIE)
-        | (u64::from(flags & DF_BIND_NOW != 0) * DF_1_NOW)
-        | dt_flags_1;
+    let flags_1 =
+        (u64::from(pie && !shared) * DF_1_PIE) | (u64::from(flags & DF_BIND_NOW != 0) * DF_1_NOW) | dt_flags_1;
     (flags | dt_flags, flags_1)
 }
 

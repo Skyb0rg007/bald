@@ -20,8 +20,7 @@ pub(super) fn preferred<P: AsRef<[(u64, u64)]> + Sync>(parts: &[P]) -> bool {
         ) {
             return false;
         }
-        bald_pool_topology::cache::shared_last_level_bytes()
-            .is_some_and(|cache| large_payload(len, cache))
+        bald_pool_topology::cache::shared_last_level_bytes().is_some_and(|cache| large_payload(len, cache))
     }
     #[cfg(not(all(target_os = "linux", target_arch = "x86_64")))]
     {
@@ -31,13 +30,7 @@ pub(super) fn preferred<P: AsRef<[(u64, u64)]> + Sync>(parts: &[P]) -> bool {
 }
 
 #[cfg(any(test, all(target_os = "linux", target_arch = "x86_64")))]
-fn full_compact(
-    workers: usize,
-    available: usize,
-    inherited: usize,
-    siblings: usize,
-    hybrid: bool,
-) -> bool {
+fn full_compact(workers: usize, available: usize, inherited: usize, siblings: usize, hybrid: bool) -> bool {
     available > 0
         && available <= inherited
         && (1..=16).contains(&inherited)
@@ -51,10 +44,7 @@ fn large_payload(pairs: usize, cache: usize) -> bool {
     // The original maps reserve at least the key/value payload (16 bytes
     // per supplied pair). At four cache capacities it cannot remain mostly
     // resident. Smaller tables keep their cheaper existing construction.
-    pairs
-        .checked_mul(16)
-        .zip(cache.checked_mul(4))
-        .is_some_and(|(payload, limit)| cache != 0 && payload >= limit)
+    pairs.checked_mul(16).zip(cache.checked_mul(4)).is_some_and(|(payload, limit)| cache != 0 && payload >= limit)
 }
 
 #[cfg(test)]

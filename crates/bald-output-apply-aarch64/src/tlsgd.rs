@@ -24,8 +24,8 @@ use anyhow::{Error, Result};
 use bald_aarch64_encoding::patch_adr;
 use bald_binary_write::write_u32_le as write32;
 use bald_elf_types::{
-    R_AARCH64_TLSGD_ADD_LO12_NC, R_AARCH64_TLSGD_ADR_PAGE21, R_AARCH64_TLSGD_ADR_PREL21,
-    R_AARCH64_TLSGD_MOVW_G0_NC, R_AARCH64_TLSGD_MOVW_G1,
+    R_AARCH64_TLSGD_ADD_LO12_NC, R_AARCH64_TLSGD_ADR_PAGE21, R_AARCH64_TLSGD_ADR_PREL21, R_AARCH64_TLSGD_MOVW_G0_NC,
+    R_AARCH64_TLSGD_MOVW_G1,
 };
 use bald_output_apply_util::read32;
 
@@ -68,33 +68,20 @@ fn imm16(v: i64) -> u32 {
 #[inline(never)]
 pub fn apply(dst: &mut [u8], input: ApplyInput, err: &dyn Fn(&str) -> Error) -> Result<bool> {
     let ApplyInput {
-        offset: off,
-        rtype,
-        symbol,
-        addend,
-        place: p,
-        thread_pointer: tp,
-        shared,
-        got_slot,
-        got_addr,
-        ..
+        offset: off, rtype, symbol, addend, place: p, thread_pointer: tp, shared, got_slot, got_addr, ..
     } = input;
     let pg = |x: i64| x & !0xfff;
     let tprel = symbol.wrapping_add(addend).wrapping_sub(tp);
     // The pair (or the TP-offset slot) relative to the GOT base, for the
     // large model's `add x0, gp, x0`.
     let got_offset = |slot: u64| slot.wrapping_sub(got_addr) as i64;
-    let call = call_distance(rtype)
-        .filter(|_| !shared)
-        .map(|d| off + d as usize);
+    let call = call_distance(rtype).filter(|_| !shared).map(|d| off + d as usize);
     if call.is_some_and(|call| call + 8 > dst.len()) {
         return Err(err("TLSGD sequence runs off the section"));
     }
     match (rtype, got_slot) {
         (_, None) if shared => {
-            return Err(bald_error::internal(
-                err("internal error: kept TLSGD without a GOT slot").to_string(),
-            ));
+            return Err(bald_error::internal(err("internal error: kept TLSGD without a GOT slot").to_string()));
         }
         (R_AARCH64_TLSGD_ADR_PAGE21, Some(slot)) => {
             let v = pg(slot as i64).wrapping_sub(pg(p)) >> 12;
@@ -136,11 +123,7 @@ pub fn apply(dst: &mut [u8], input: ApplyInput, err: &dyn Fn(&str) -> Error) -> 
                 return Err(err("TLS offset out of 24-bit range"));
             }
             write32(dst, off, MRS_X1_TPIDR_EL0);
-            write32(
-                dst,
-                off + 4,
-                ADD_X0_X1_HI12 | (((tprel >> 12) & 0xfff) as u32) << 10,
-            );
+            write32(dst, off + 4, ADD_X0_X1_HI12 | (((tprel >> 12) & 0xfff) as u32) << 10);
             write32(dst, off + 8, ADD_X0_X0_IMM | ((tprel & 0xfff) as u32) << 10);
             return Ok(true);
         }
@@ -181,9 +164,7 @@ pub fn apply(dst: &mut [u8], input: ApplyInput, err: &dyn Fn(&str) -> Error) -> 
             write32(dst, off, MOVK_X0_LSL16 | imm16(tprel >> 16));
         }
         _ => {
-            return Err(bald_error::internal(
-                err("internal error: not a TLSGD relocation").to_string(),
-            ));
+            return Err(bald_error::internal(err("internal error: not a TLSGD relocation").to_string()));
         }
     }
     if let Some(call) = call {

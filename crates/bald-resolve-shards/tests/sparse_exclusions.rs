@@ -17,11 +17,7 @@ fn object(source: &str) -> Vec<u8> {
         .arg(&output)
         .output()
         .unwrap();
-    assert!(
-        status.status.success(),
-        "{}",
-        String::from_utf8_lossy(&status.stderr)
-    );
+    assert!(status.status.success(), "{}", String::from_utf8_lossy(&status.stderr));
     std::fs::read(output).unwrap()
 }
 
@@ -29,15 +25,10 @@ fn object(source: &str) -> Vec<u8> {
 fn empty_file_shards_preserve_dense_symbol_targets() {
     let storage = LinkStorage::new();
     let names: Vec<_> = (0..24).map(|i| format!("sparse-{i}.o")).collect();
-    let bytes: Vec<_> = (0..24)
-        .map(|i| object(&format!(".text\n.globl sparse_{i}\nsparse_{i}: ret\n")))
-        .collect();
+    let bytes: Vec<_> = (0..24).map(|i| object(&format!(".text\n.globl sparse_{i}\nsparse_{i}: ret\n"))).collect();
     let empty = object(".data\n.byte 1\n");
-    let mut files: Vec<FileRef<'_>> = names
-        .iter()
-        .zip(&bytes)
-        .map(|(name, data)| &*parse_object(&storage, name, data).unwrap())
-        .collect();
+    let mut files: Vec<FileRef<'_>> =
+        names.iter().zip(&bytes).map(|(name, data)| &*parse_object(&storage, name, data).unwrap()).collect();
     files.insert(7, parse_object(&storage, "no-globals.o", &empty).unwrap());
     let phase = resolve_phase1(&storage, &files, &[], false).unwrap();
     let mid = resolve_mid(
@@ -61,10 +52,7 @@ fn empty_file_shards_preserve_dense_symbol_targets() {
         };
         assert_eq!(symbol.file.index(), i + usize::from(i >= 7));
         let file = files[symbol.file.index()];
-        assert_eq!(
-            file.sym_name(&file.symbols[symbol.sym.index()]),
-            name.as_bytes()
-        );
+        assert_eq!(file.sym_name(&file.symbols[symbol.sym.index()]), name.as_bytes());
     }
 }
 
@@ -78,11 +66,7 @@ fn excluded_definitions_keep_frontend_and_partial_policy() {
                 let storage = LinkStorage::new();
                 let regular = &*parse_object(&storage, "ordinary.o", &ordinary).unwrap();
                 let omitted = &*parse_object(&storage, "excluded.o", &excluded).unwrap();
-                let files = if excluded_first {
-                    [omitted, regular]
-                } else {
-                    [regular, omitted]
-                };
+                let files = if excluded_first { [omitted, regular] } else { [regular, omitted] };
                 let phase = resolve_phase1(&storage, &files, &[], false).unwrap();
                 let mid = resolve_mid(
                     &storage,
@@ -97,10 +81,7 @@ fn excluded_definitions_keep_frontend_and_partial_policy() {
                         demangle: false,
                     },
                 );
-                assert_eq!(
-                    mid.shard_out.iter().any(|shard| !shard.errors.is_empty()),
-                    partial
-                );
+                assert_eq!(mid.shard_out.iter().any(|shard| !shard.errors.is_empty()), partial);
                 if !partial {
                     let Definition::Section(symbol) = mid.lookup_def(b"foo").unwrap() else {
                         panic!("lost ordinary foo");
@@ -114,8 +95,7 @@ fn excluded_definitions_keep_frontend_and_partial_policy() {
 
 #[test]
 fn excluded_only_definition_retains_strong_discarded_demand() {
-    let bytes =
-        object(".data\n.quad foo\n.section .excluded,\"ae\",@progbits\n.globl foo\nfoo:.quad 7\n");
+    let bytes = object(".data\n.quad foo\n.section .excluded,\"ae\",@progbits\n.globl foo\nfoo:.quad 7\n");
     for lld in [false, true] {
         let storage = LinkStorage::new();
         let files = [parse_object(&storage, "excluded.o", &bytes).unwrap() as FileRef<'_>];
@@ -133,12 +113,8 @@ fn excluded_only_definition_retains_strong_discarded_demand() {
                 demangle: false,
             },
         );
-        let global = mid
-            .shard_out
-            .iter()
-            .flat_map(|shard| &shard.globals)
-            .find(|global| global.name == b"foo")
-            .unwrap();
+        let global =
+            mid.shard_out.iter().flat_map(|shard| &shard.globals).find(|global| global.name == b"foo").unwrap();
         assert!(global.lost_copy == bald_resolve_types::LostCopy::Strong);
         assert!(global.strong_reference().is_some());
         assert!(matches!(global.def, Definition::WeakUndef));

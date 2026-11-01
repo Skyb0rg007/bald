@@ -19,12 +19,7 @@ fn host() -> bool {
 
 fn link(linker: &Path, output: &Path, inputs: &[PathBuf], flags: &[&str]) {
     output_ok(
-        Command::new(linker)
-            .env("BALD_CACHE", "off")
-            .args(flags)
-            .arg("-o")
-            .arg(output)
-            .args(inputs),
+        Command::new(linker).env("BALD_CACHE", "off").args(flags).arg("-o").arg(output).args(inputs),
         "cold definition-metadata link",
     );
 }
@@ -65,11 +60,9 @@ fn executable_exports_explicit_definitions_needed_by_a_dso() {
     let executable = t.path("out");
     let lld = t.path("ld.lld");
     make_file_link(bald_executable(), &lld).unwrap();
-    for (definition, command_line, expected) in [
-        ("alias = target + 0;", None, 1),
-        ("alias = 7;", None, 0),
-        ("unused = 0;", Some("--defsym=alias=7"), 0),
-    ] {
+    for (definition, command_line, expected) in
+        [("alias = target + 0;", None, 1), ("alias = 7;", None, 0), ("unused = 0;", Some("--defsym=alias=7"), 0)]
+    {
         std::fs::write(&script, definition).unwrap();
         for linker in [PathBuf::from("ld"), bald_executable(), lld.clone()] {
             for gc in [false, true] {
@@ -80,18 +73,9 @@ fn executable_exports_explicit_definitions_needed_by_a_dso() {
                 if let Some(option) = command_line {
                     flags.push(option);
                 }
-                link(
-                    &linker,
-                    &executable,
-                    &[main.clone(), library.clone(), script.clone()],
-                    &flags,
-                );
+                link(&linker, &executable, &[main.clone(), library.clone(), script.clone()], &flags);
                 let result = Command::new(&executable).output().unwrap();
-                assert_eq!(
-                    result.status.code(),
-                    Some(expected),
-                    "{linker:?}, {definition}, gc={gc}: {result:?}"
-                );
+                assert_eq!(result.status.code(), Some(expected), "{linker:?}, {definition}, gc={gc}: {result:?}");
                 assert_eq!(symbol_count(&executable, "alias"), 1);
             }
         }
@@ -119,13 +103,7 @@ fn tls_fixture(t: &mut TestDir) -> (PathBuf, PathBuf) {
     )
     .unwrap();
     let loader = t.path("loader");
-    output_ok(
-        Command::new("cc")
-            .arg(source)
-            .args(["-ldl", "-o"])
-            .arg(&loader),
-        "compile TLS alias loader",
-    );
+    output_ok(Command::new("cc").arg(source).args(["-ldl", "-o"]).arg(&loader), "compile TLS alias loader");
     (object, loader)
 }
 
@@ -142,17 +120,11 @@ fn command_line_aliases_of_script_tls_symbols_keep_their_type() {
     let lld = t.path("ld.lld");
     make_file_link(bald_executable(), &lld).unwrap();
     for linker in [PathBuf::from("ld"), bald_executable(), lld] {
-        for chain in [
-            vec!["--defsym=alias=typed"],
-            vec!["--defsym=alias=middle", "--defsym=middle=typed"],
-        ] {
+        for chain in [vec!["--defsym=alias=typed"], vec!["--defsym=alias=middle", "--defsym=middle=typed"]] {
             let mut flags = vec!["-shared", "--gc-sections"];
             flags.extend(chain);
             link(&linker, &library, &[object.clone(), script.clone()], &flags);
-            output_ok(
-                Command::new(&loader).arg(&library),
-                "load typed alias chain",
-            );
+            output_ok(Command::new(&loader).arg(&library), "load typed alias chain");
             assert_eq!(symbol_count(&library, "alias"), 1);
         }
     }
@@ -184,12 +156,7 @@ fn conditional_tls_types_ignore_condition_symbols_and_use_assignment_history() {
     for assignments in &cases {
         std::fs::write(&script, assignments).unwrap();
         for linker in [PathBuf::from("ld"), bald_executable()] {
-            link(
-                &linker,
-                &library,
-                &[object.clone(), script.clone()],
-                &["-shared"],
-            );
+            link(&linker, &library, &[object.clone(), script.clone()], &["-shared"]);
             output_ok(Command::new(&loader).arg(&library), assignments);
         }
     }
@@ -223,13 +190,7 @@ fn resolved_defsym_references_do_not_reenter_dynsym_as_naked_imports() {
     )
     .unwrap();
     let loader = t.path("loader");
-    output_ok(
-        Command::new("cc")
-            .arg(source)
-            .args(["-ldl", "-o"])
-            .arg(&loader),
-        "compile private alias loader",
-    );
+    output_ok(Command::new("cc").arg(source).args(["-ldl", "-o"]).arg(&loader), "compile private alias loader");
     for private in [false, true] {
         for hash in ["--hash-style=sysv", "--hash-style=gnu", "--hash-style=both"] {
             let library = t.path("aliases.so");
@@ -237,21 +198,10 @@ fn resolved_defsym_references_do_not_reenter_dynsym_as_naked_imports() {
             if private {
                 flags.push(&version_option);
             }
-            link(
-                &bald_executable(),
-                &library,
-                std::slice::from_ref(&object),
-                &flags,
-            );
-            assert_eq!(
-                symbol_count(&library, "alias"),
-                usize::from(!private),
-                "{hash}"
-            );
+            link(&bald_executable(), &library, std::slice::from_ref(&object), &flags);
+            assert_eq!(symbol_count(&library, "alias"), usize::from(!private), "{hash}");
             output_ok(
-                Command::new(&loader)
-                    .arg(&library)
-                    .arg(if private { "0" } else { "1" }),
+                Command::new(&loader).arg(&library).arg(if private { "0" } else { "1" }),
                 "look up a public/private alias",
             );
         }
@@ -285,27 +235,17 @@ fn command_line_aliases_of_script_ifuncs_call_the_implementation() {
     )
     .unwrap();
     let loader = t.path("loader");
-    output_ok(
-        Command::new("cc")
-            .arg(source)
-            .args(["-ldl", "-o"])
-            .arg(&loader),
-        "compile IFUNC alias loader",
-    );
-    for (assignments, options) in [
-        ("typed = value;", vec!["--defsym=alias=typed"]),
-        ("flag = 1; alias = flag ? value : 0;", vec![]),
-    ] {
+    output_ok(Command::new("cc").arg(source).args(["-ldl", "-o"]).arg(&loader), "compile IFUNC alias loader");
+    for (assignments, options) in
+        [("typed = value;", vec!["--defsym=alias=typed"]), ("flag = 1; alias = flag ? value : 0;", vec![])]
+    {
         std::fs::write(&script, assignments).unwrap();
         for linker in [PathBuf::from("ld"), bald_executable()] {
             let library = t.path("ifunc.so");
             let mut flags = vec!["-shared", "-Bsymbolic", "--gc-sections"];
             flags.extend(&options);
             link(&linker, &library, &[object.clone(), script.clone()], &flags);
-            output_ok(
-                Command::new(&loader).arg(&library),
-                "call script IFUNC alias",
-            );
+            output_ok(Command::new(&loader).arg(&library), "call script IFUNC alias");
         }
     }
 }

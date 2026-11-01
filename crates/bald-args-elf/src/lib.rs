@@ -692,26 +692,21 @@ impl OptimizationArgs {
             .iter()
             .filter(|(from, _, _)| from.iter().any(|b| matches!(b, b'?' | b'*' | b'[')))
             .map(|(from, to, before)| {
-                let pattern = std::str::from_utf8(from)
-                    .map(bald_symbol_pattern::Pattern::parse)
-                    .map_err(|_| from.clone());
+                let pattern =
+                    std::str::from_utf8(from).map(bald_symbol_pattern::Pattern::parse).map_err(|_| from.clone());
                 (pattern, to.clone(), *before)
             })
             .collect();
         let mut exact = std::collections::HashMap::<Vec<u8>, Vec<(PathBuf, usize)>>::new();
         for (name, to, before) in remap_inputs {
             if !name.iter().any(|b| matches!(b, b'?' | b'*' | b'[')) {
-                exact
-                    .entry(name.clone())
-                    .or_default()
-                    .push((to.clone(), *before));
+                exact.entry(name.clone()).or_default().push((to.clone(), *before));
             }
         }
         Some(Box::new(move |path: &Path, position: usize| {
             let name = path.as_os_str().as_encoded_bytes();
-            if let Some((to, _)) = exact
-                .get(name)
-                .and_then(|rules| rules.iter().rev().find(|(_, before)| *before <= position))
+            if let Some((to, _)) =
+                exact.get(name).and_then(|rules| rules.iter().rev().find(|(_, before)| *before <= position))
             {
                 return Some(to.clone());
             }
@@ -796,15 +791,13 @@ impl ArmOptions {
         match rtype {
             R_ARM_TARGET1 if self.target1_rel => R_ARM_REL32,
             R_ARM_TARGET1 => R_ARM_ABS32,
-            R_ARM_TARGET2 => match self.target2.unwrap_or(if self.bare_metal {
-                ArmTarget2::Rel
-            } else {
-                ArmTarget2::GotRel
-            }) {
-                ArmTarget2::Rel => R_ARM_REL32,
-                ArmTarget2::Abs => R_ARM_ABS32,
-                ArmTarget2::GotRel => R_ARM_GOT_PREL,
-            },
+            R_ARM_TARGET2 => {
+                match self.target2.unwrap_or(if self.bare_metal { ArmTarget2::Rel } else { ArmTarget2::GotRel }) {
+                    ArmTarget2::Rel => R_ARM_REL32,
+                    ArmTarget2::Abs => R_ARM_ABS32,
+                    ArmTarget2::GotRel => R_ARM_GOT_PREL,
+                }
+            }
             R_ARM_PC24 => R_ARM_JUMP24,
             other => other,
         }
@@ -840,10 +833,7 @@ pub struct CallNop {
 
 impl Default for CallNop {
     fn default() -> Self {
-        Self {
-            suffix: false,
-            byte: 0x67,
-        }
+        Self { suffix: false, byte: 0x67 }
     }
 }
 
@@ -983,12 +973,7 @@ pub struct ZFlags {
 impl DynamicArgs {
     /// Export-only lists do not replace LLD's function-only data exemption.
     pub fn lld_binding_defaults(&mut self) {
-        if !self.dynamic_list_symbolic
-            && matches!(
-                self.bsymbolic,
-                Bsymbolic::Functions | Bsymbolic::NonWeakFunctions
-            )
-        {
+        if !self.dynamic_list_symbolic && matches!(self.bsymbolic, Bsymbolic::Functions | Bsymbolic::NonWeakFunctions) {
             self.dynamic_data = true;
         }
     }

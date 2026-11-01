@@ -21,9 +21,7 @@ use crate::{ApplyInput, patch_at};
 use anyhow::{Error, Result};
 use bald_aarch64_encoding::patch_adr;
 use bald_binary_write::write_u32_le as write32;
-use bald_elf_types::{
-    R_AARCH64_TLSLD_ADD_LO12_NC, R_AARCH64_TLSLD_ADR_PAGE21, R_AARCH64_TLSLD_ADR_PREL21,
-};
+use bald_elf_types::{R_AARCH64_TLSLD_ADD_LO12_NC, R_AARCH64_TLSLD_ADR_PAGE21, R_AARCH64_TLSLD_ADR_PREL21};
 use bald_output_apply_util::read32;
 
 const MRS_X0_TPIDR_EL0: u32 = 0xd53b_d040;
@@ -37,15 +35,7 @@ const NOP: u32 = 0xd503_201f;
 #[cold]
 #[inline(never)]
 pub fn apply(dst: &mut [u8], input: ApplyInput, err: &dyn Fn(&str) -> Error) -> Result<bool> {
-    let ApplyInput {
-        offset: off,
-        rtype,
-        symbol,
-        place: p,
-        thread_pointer: tp,
-        got_slot,
-        ..
-    } = input;
+    let ApplyInput { offset: off, rtype, symbol, place: p, thread_pointer: tp, got_slot, .. } = input;
     let Some(slot) = got_slot else {
         let block = symbol.wrapping_sub(tp);
         if !(0..(1i64 << 12)).contains(&block) {
@@ -89,9 +79,7 @@ pub fn apply(dst: &mut [u8], input: ApplyInput, err: &dyn Fn(&str) -> Error) -> 
             write32(dst, off, patch_adr(read32(dst, off), v));
         }
         _ => {
-            return Err(bald_error::internal(
-                err("internal error: not a TLSLD relocation").to_string(),
-            ));
+            return Err(bald_error::internal(err("internal error: not a TLSLD relocation").to_string()));
         }
     }
     Ok(false)

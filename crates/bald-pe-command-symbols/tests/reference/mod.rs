@@ -26,23 +26,11 @@ const IMAGE_SCN_MEM_DISCARDABLE: u32 = 0x0200_0000;
 pub fn redirect_definitions(data: &[u8], wrapped: &FxHashMap<Vec<u8>, Vec<u8>>) -> Option<Vec<u8>> {
     let bigobj = data.get(..4)? == [0, 0, 0xff, 0xff];
     let (sections, table, count, size, headers) = if bigobj {
-        (
-            u32_at(data, 44)?,
-            u32_at(data, 48)?,
-            u32_at(data, 52)?,
-            20,
-            56,
-        )
+        (u32_at(data, 44)?, u32_at(data, 48)?, u32_at(data, 52)?, 20, 56)
     } else {
         let optional = usize::from(u16::from_le_bytes(data.get(16..18)?.try_into().ok()?));
         let sections = u32::from(u16::from_le_bytes(data.get(2..4)?.try_into().ok()?));
-        (
-            sections,
-            u32_at(data, 8)?,
-            u32_at(data, 12)?,
-            18,
-            20 + optional,
-        )
+        (sections, u32_at(data, 8)?, u32_at(data, 12)?, 18, 20 + optional)
     };
     let table = table as usize;
     let strings = table.checked_add((count as usize).checked_mul(size)?)?;
@@ -56,17 +44,12 @@ pub fn redirect_definitions(data: &[u8], wrapped: &FxHashMap<Vec<u8>, Vec<u8>>) 
     let mut index = 0;
     while index < count as usize {
         let record = data.get(table + index * size..table + (index + 1) * size)?;
-        let section = if bigobj {
-            u32_at(record, 12)? as i32
-        } else {
-            i32::from(i16::from_le_bytes([record[12], record[13]]))
-        };
+        let section =
+            if bigobj { u32_at(record, 12)? as i32 } else { i32::from(i16::from_le_bytes([record[12], record[13]])) };
         // LTO turns a definition it must keep replaceable (as the wrapped
         // ones are) into a weak external, which names its definition.
         let class = record[size - 2];
-        if (section > 0 && class == IMAGE_SYM_CLASS_EXTERNAL)
-            || class == IMAGE_SYM_CLASS_WEAK_EXTERNAL
-        {
+        if (section > 0 && class == IMAGE_SYM_CLASS_EXTERNAL) || class == IMAGE_SYM_CLASS_WEAK_EXTERNAL {
             let name = if record[..4] == [0; 4] {
                 let rest = data.get(strings + u32_at(record, 4)? as usize..strings_end)?;
                 &rest[..rest.iter().position(|&byte| byte == 0)?]
@@ -93,11 +76,8 @@ pub fn redirect_definitions(data: &[u8], wrapped: &FxHashMap<Vec<u8>, Vec<u8>>) 
     added.dedup();
     let new_index = |name: &[u8]| count + added.iter().position(|n| *n == name).unwrap() as u32;
     let mut out = data[..strings].to_vec();
-    let mut string_table = if strings_size == 0 {
-        4u32.to_le_bytes().to_vec()
-    } else {
-        data[strings..strings_end].to_vec()
-    };
+    let mut string_table =
+        if strings_size == 0 { 4u32.to_le_bytes().to_vec() } else { data[strings..strings_end].to_vec() };
     for name in &added {
         let mut record = vec![0u8; size];
         if name.len() <= 8 {

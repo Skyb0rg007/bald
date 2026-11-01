@@ -6,10 +6,7 @@ fn temporary_resources_are_unique_and_clean_up_on_drop() {
     let root = tempfile::tempdir().unwrap();
     let first_path;
     {
-        let file = tempfile::Builder::new()
-            .prefix("control-")
-            .tempfile_in(root.path())
-            .unwrap();
+        let file = tempfile::Builder::new().prefix("control-").tempfile_in(root.path()).unwrap();
         first_path = file.path().to_owned();
         assert!(first_path.is_file());
     }
@@ -17,10 +14,7 @@ fn temporary_resources_are_unique_and_clean_up_on_drop() {
 
     let directory_path;
     {
-        let directory = tempfile::Builder::new()
-            .prefix("objects-")
-            .tempdir_in(root.path())
-            .unwrap();
+        let directory = tempfile::Builder::new().prefix("objects-").tempdir_in(root.path()).unwrap();
         directory_path = directory.path().to_owned();
         std::fs::write(directory.path().join("member.o"), b"object").unwrap();
     }

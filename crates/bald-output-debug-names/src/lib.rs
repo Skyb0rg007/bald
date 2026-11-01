@@ -47,13 +47,8 @@ pub fn merge(names: &[u8], strings: &[u8], endian: Endian) -> Result<Vec<u8>> {
         if position != 0 && names[position..].iter().all(|&byte| byte == 0) {
             break;
         }
-        let length = endian
-            .read32(names, position)
-            .context("truncated .debug_names length")?;
-        ensure!(
-            length < 0xffff_fff0,
-            "--debug-names: DWARF64 and reserved index lengths are unsupported"
-        );
+        let length = endian.read32(names, position).context("truncated .debug_names length")?;
+        ensure!(length < 0xffff_fff0, "--debug-names: DWARF64 and reserved index lengths are unsupported");
         let end = position
             .checked_add(4)
             .and_then(|start| start.checked_add(length as usize))

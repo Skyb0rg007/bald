@@ -13,11 +13,7 @@ fn reference(ordinal: u32) -> Reference {
 #[test]
 fn interleaved_references_preserve_each_site_without_repeated_vector_insertion() {
     let mut rows: Vec<_> = (0..20_000).filter(|i| i % 2 != 0).map(reference).collect();
-    let added = (0..20_000)
-        .rev()
-        .filter(|i| i % 2 == 0)
-        .map(reference)
-        .collect();
+    let added = (0..20_000).rev().filter(|i| i % 2 == 0).map(reference).collect();
     merge(&mut rows, added).unwrap();
     assert_eq!(rows, (0..20_000).map(reference).collect::<Vec<_>>());
 }

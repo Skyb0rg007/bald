@@ -201,9 +201,7 @@ pub use self::{
     take_any_while::TakeAnyWhile,
     try_fold::{TryFold, TryFoldWith},
     update::Update,
-    walk_tree::{
-        walk_tree, walk_tree_postfix, walk_tree_prefix, WalkTree, WalkTreePostfix, WalkTreePrefix,
-    },
+    walk_tree::{walk_tree, walk_tree_postfix, walk_tree_prefix, WalkTree, WalkTreePostfix, WalkTreePrefix},
     while_some::WhileSome,
     zip::Zip,
     zip_eq::ZipEq,
@@ -1033,8 +1031,7 @@ pub trait ParallelIterator: Sized + Send {
             }
         }
 
-        self.fold(<_>::default, opt_fold(&op))
-            .reduce(<_>::default, opt_reduce(&op))
+        self.fold(<_>::default, opt_fold(&op)).reduce(<_>::default, opt_reduce(&op))
     }
 
     /// Reduces the items in the iterator into one item using a fallible `op`.
@@ -2604,11 +2601,7 @@ pub trait IndexedParallelIterator: ParallelIterator {
         Z: IntoParallelIterator<Iter: IndexedParallelIterator>,
     {
         let zip_op_iter = zip_op.into_par_iter();
-        assert_eq!(
-            self.len(),
-            zip_op_iter.len(),
-            "iterators must have the same length"
-        );
+        assert_eq!(self.len(), zip_op_iter.len(), "iterators must have the same length");
         ZipEq::new(self, zip_op_iter)
     }
 
@@ -2710,12 +2703,7 @@ pub trait IndexedParallelIterator: ParallelIterator {
     /// assert_eq!(chunk_sums, vec![3, 7, 11, 15, 19]);
     /// ```
     #[track_caller]
-    fn fold_chunks<T, ID, F>(
-        self,
-        chunk_size: usize,
-        identity: ID,
-        fold_op: F,
-    ) -> FoldChunks<Self, ID, F>
+    fn fold_chunks<T, ID, F>(self, chunk_size: usize, identity: ID, fold_op: F) -> FoldChunks<Self, ID, F>
     where
         ID: Fn() -> T + Send + Sync,
         F: Fn(T, Self::Item) -> T + Send + Sync,
@@ -2748,12 +2736,7 @@ pub trait IndexedParallelIterator: ParallelIterator {
     /// assert_eq!(chunk_sums, vec![3, 7, 11, 15, 19]);
     /// ```
     #[track_caller]
-    fn fold_chunks_with<T, F>(
-        self,
-        chunk_size: usize,
-        init: T,
-        fold_op: F,
-    ) -> FoldChunksWith<Self, T, F>
+    fn fold_chunks_with<T, F>(self, chunk_size: usize, init: T, fold_op: F) -> FoldChunksWith<Self, T, F>
     where
         T: Send + Clone,
         F: Fn(T, Self::Item) -> T + Send + Sync,
@@ -2793,10 +2776,7 @@ pub trait IndexedParallelIterator: ParallelIterator {
 
         let other = other.into_par_iter();
         let ord_len = self.len().cmp(&other.len());
-        self.zip(other)
-            .map(ordering)
-            .find_first(inequal)
-            .unwrap_or(ord_len)
+        self.zip(other).map(ordering).find_first(inequal).unwrap_or(ord_len)
     }
 
     /// Lexicographically compares the elements of this `ParallelIterator` with those of
@@ -2831,10 +2811,7 @@ pub trait IndexedParallelIterator: ParallelIterator {
 
         let other = other.into_par_iter();
         let ord_len = self.len().cmp(&other.len());
-        self.zip(other)
-            .map(ordering)
-            .find_first(inequal)
-            .unwrap_or(Some(ord_len))
+        self.zip(other).map(ordering).find_first(inequal).unwrap_or(Some(ord_len))
     }
 
     /// Determines if the elements of this `ParallelIterator`
@@ -3085,10 +3062,8 @@ pub trait IndexedParallelIterator: ParallelIterator {
     }
 
     #[doc(hidden)]
-    #[deprecated(
-        note = "parallel `position` does not search in order -- use `position_any`, \\
-                `position_first`, or `position_last`"
-    )]
+    #[deprecated(note = "parallel `position` does not search in order -- use `position_any`, \\
+                `position_first`, or `position_last`")]
     fn position<P>(self, predicate: P) -> Option<usize>
     where
         P: Fn(Self::Item) -> bool + Sync + Send,

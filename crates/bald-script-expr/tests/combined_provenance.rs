@@ -77,20 +77,12 @@ impl BaseEnv for Combined {
 #[test]
 fn default_adapter_preserves_legacy_answers_and_skips_origin_for_absolute_values() {
     for relative in [false, true] {
-        let env = Legacy {
-            relative,
-            sections: Cell::new(0),
-            origins: Cell::new(0),
-        };
+        let env = Legacy { relative, sections: Cell::new(0), origins: Cell::new(0) };
         assert_eq!(
             env.symbol_provenance(b"alias"),
             (
                 relative.then_some(SectionRef::Output(0)),
-                if relative {
-                    SymbolOrigin::Dot
-                } else {
-                    SymbolOrigin::Ordinary
-                }
+                if relative { SymbolOrigin::Dot } else { SymbolOrigin::Ordinary }
             )
         );
         assert_eq!(env.sections.get(), 1);
@@ -101,11 +93,7 @@ fn default_adapter_preserves_legacy_answers_and_skips_origin_for_absolute_values
 fn lld_reads_combined_provenance_once_while_gnu_keeps_its_legacy_query() {
     for lld in [false, true] {
         let env = Combined {
-            legacy: Legacy {
-                relative: true,
-                sections: Cell::new(0),
-                origins: Cell::new(0),
-            },
+            legacy: Legacy { relative: true, sections: Cell::new(0), origins: Cell::new(0) },
             lld,
             reads: Cell::new(0),
         };

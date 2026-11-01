@@ -35,23 +35,11 @@ pub fn section<'a>(data: &'a [u8], wanted: &[u8]) -> Option<(&'a [u8], u64, bool
     let header = |index: usize| -> Option<(u64, u64, u64, u64)> {
         let at = shoff.checked_add(index.checked_mul(entsize)?)?;
         let field = |offset32: usize, offset64: usize, len: usize| {
-            bytes(
-                at.checked_add(if elf32 { offset32 } else { offset64 })?,
-                len,
-            )
+            bytes(at.checked_add(if elf32 { offset32 } else { offset64 })?, len)
         };
-        Some((
-            field(0, 0, 4)?,
-            field(0x10, 0x18, word)?,
-            field(0x14, 0x20, word)?,
-            field(0x20, 0x30, word)?,
-        ))
+        Some((field(0, 0, 4)?, field(0x10, 0x18, word)?, field(0x14, 0x20, word)?, field(0x20, 0x30, word)?))
     };
-    let count = if count == 0 {
-        usize::try_from(header(0)?.2).ok()?
-    } else {
-        count
-    };
+    let count = if count == 0 { usize::try_from(header(0)?.2).ok()? } else { count };
     let names = if names == 0xffff {
         usize::try_from(bytes(shoff.checked_add(if elf32 { 24 } else { 40 })?, 4)?).ok()?
     } else {
@@ -80,8 +68,5 @@ pub fn section<'a>(data: &'a [u8], wanted: &[u8]) -> Option<(&'a [u8], u64, bool
 
 /// GNU permits foreign-format symbol donors; their property namespace differs.
 pub fn is_aarch64(data: &[u8]) -> bool {
-    matches!(
-        (data.get(5), data.get(18..20)),
-        (Some(1), Some([183, 0])) | (Some(2), Some([0, 183]))
-    )
+    matches!((data.get(5), data.get(18..20)), (Some(1), Some([183, 0])) | (Some(2), Some([0, 183])))
 }

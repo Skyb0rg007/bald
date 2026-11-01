@@ -39,15 +39,8 @@ fn structural_changes_are_rejected_and_applied_fields_are_never_copied() {
     window[at - 1] ^= 1;
     assert_eq!(old.hash, build(&window, &jobs).unwrap().hash);
     let view = Elf64View::parse(&data).unwrap();
-    for (name, offset) in [
-        (b".text".as_slice(), 0),
-        (b".rela.data", 16),
-        (b".symtab", 8),
-    ] {
-        let section = view
-            .sections()
-            .find(|s| view.section_name(*s) == Some(name))
-            .unwrap();
+    for (name, offset) in [(b".text".as_slice(), 0), (b".rela.data", 16), (b".symtab", 8)] {
+        let section = view.sections().find(|s| view.section_name(*s) == Some(name)).unwrap();
         let mut changed = data.clone();
         changed[section.file_range(data.len()).unwrap().start + offset] ^= 1;
         assert_ne!(old.hash, build(&changed, &jobs).unwrap().hash);
@@ -64,10 +57,7 @@ fn duplicate_placements_and_out_of_bounds_relocations_cannot_create_a_patch() {
     assert!(build(&data, &jobs).is_none());
     jobs.pop();
     let view = Elf64View::parse(&data).unwrap();
-    let section = view
-        .sections()
-        .find(|s| view.section_name(*s) == Some(b".rela.data"))
-        .unwrap();
+    let section = view.sections().find(|s| view.section_name(*s) == Some(b".rela.data")).unwrap();
     let mut changed = data.clone();
     let at = section.file_range(data.len()).unwrap().start;
     changed[at..at + 8].copy_from_slice(&u64::MAX.to_le_bytes());
@@ -90,12 +80,10 @@ fn data_aliasing_tables_and_compressed_data_are_not_eligible() {
     alias[header + 24..header + 32].copy_from_slice(&(symtab.start as u64).to_le_bytes());
     assert!(build(&alias, &jobs).is_none());
     let mut headers = original.clone();
-    headers[header + 24..header + 32]
-        .copy_from_slice(&(view.section_table_offset() as u64).to_le_bytes());
+    headers[header + 24..header + 32].copy_from_slice(&(view.section_table_offset() as u64).to_le_bytes());
     assert!(build(&headers, &jobs).is_none());
     let mut compressed = original.clone();
-    let flags =
-        view.section(jobs[0].section.index()).unwrap().flags() | bald_elf_types::SHF_COMPRESSED;
+    let flags = view.section(jobs[0].section.index()).unwrap().flags() | bald_elf_types::SHF_COMPRESSED;
     compressed[header + 8..header + 16].copy_from_slice(&flags.to_le_bytes());
     assert!(build(&compressed, &jobs).unwrap().copies.is_empty());
 }
@@ -109,23 +97,12 @@ fn identical_sources_with_different_copied_sections_have_distinct_fingerprints()
     let mut expected = Vec::new();
     for (index, section) in view.sections().enumerate() {
         if matches!(view.section_name(section), Some(b".data" | b".data.other")) {
-            let jobs = vec![SectionCopyRecord::new(
-                SectionId::from_usize_unchecked(index),
-                4096,
-                section.size(),
-            )];
+            let jobs = vec![SectionCopyRecord::new(SectionId::from_usize_unchecked(index), 4096, section.size())];
             expected.push(build(&data, &jobs).unwrap().hash);
-            capture.record(Pending {
-                path: "input.o",
-                data: &data,
-                jobs,
-            });
+            capture.record(Pending { path: "input.o", data: &data, jobs });
         }
     }
     assert_eq!(expected.len(), 2);
     assert_ne!(expected[0], expected[1]);
-    assert_eq!(
-        capture.take().iter().map(|r| r.hash).collect::<Vec<_>>(),
-        expected
-    );
+    assert_eq!(capture.take().iter().map(|r| r.hash).collect::<Vec<_>>(), expected);
 }

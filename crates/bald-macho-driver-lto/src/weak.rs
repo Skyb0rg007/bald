@@ -11,10 +11,7 @@ pub fn select(state: &mut LoadedState<'_>, session: &Session) -> Result<()> {
     };
     let mut weak = FxHashMap::default();
     for input in &state.bitcode {
-        let position = order
-            .get(&(input.bytes().as_ptr() as usize))
-            .copied()
-            .unwrap_or((usize::MAX, 0));
+        let position = order.get(&(input.bytes().as_ptr() as usize)).copied().unwrap_or((usize::MAX, 0));
         for (name, flags) in &input.metadata(session)?.symbols {
             if flags & 0x700 == 0x300 {
                 weak.entry(name.as_slice())
@@ -24,10 +21,7 @@ pub fn select(state: &mut LoadedState<'_>, session: &Session) -> Result<()> {
         }
     }
     for object in &mut state.objects {
-        let position = order
-            .get(&(object.data.as_ptr() as usize))
-            .copied()
-            .unwrap_or((usize::MAX, 0));
+        let position = order.get(&(object.data.as_ptr() as usize)).copied().unwrap_or((usize::MAX, 0));
         let losers: Vec<_> = object
             .symbols
             .iter()
@@ -35,9 +29,7 @@ pub fn select(state: &mut LoadedState<'_>, session: &Session) -> Result<()> {
             .filter_map(|(index, symbol)| {
                 (symbol.is_ext()
                     && symbol.is_weak_def()
-                    && weak
-                        .get(object.sym_name(symbol))
-                        .is_some_and(|&ir| ir < position))
+                    && weak.get(object.sym_name(symbol)).is_some_and(|&ir| ir < position))
                 .then_some(index)
             })
             .collect();

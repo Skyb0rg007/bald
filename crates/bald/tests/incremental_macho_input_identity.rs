@@ -26,16 +26,9 @@ fn exercise(policy_change: bool, incremental: bool) {
         t.cc_for(
             "arm64-apple-macos11",
             "value.s",
-            &format!(
-                ".text\n.globl _value\n_value: mov w0,#{value}\nret\n.subsections_via_symbols\n"
-            ),
+            &format!(".text\n.globl _value\n_value: mov w0,#{value}\nret\n.subsections_via_symbols\n"),
         );
-        let output = llvm_tool("llvm-ar")
-            .arg("rcs")
-            .arg(t.path(name))
-            .arg(t.path("value.o"))
-            .output()
-            .unwrap();
+        let output = llvm_tool("llvm-ar").arg("rcs").arg(t.path(name)).arg(t.path("value.o")).output().unwrap();
         assert_success(&output, "archive");
     };
     let link = |reversed: bool, fresh: bool| {
@@ -62,27 +55,12 @@ fn exercise(policy_change: bool, incremental: bool) {
         if incremental {
             command.arg("--incremental");
         }
-        command.arg(if reversed && policy_change {
-            "--icf=all"
-        } else {
-            "-no_deduplicate"
-        });
-        let archives = if reversed {
-            ["Y.a", "X.a"]
-        } else {
-            ["X.a", "Y.a"]
-        };
+        command.arg(if reversed && policy_change { "--icf=all" } else { "-no_deduplicate" });
+        let archives = if reversed { ["Y.a", "X.a"] } else { ["X.a", "Y.a"] };
         let output = command
             .arg(t.path("entry.o"))
             .args(archives.map(|name| t.path(name)))
-            .env(
-                "BALD_CACHE",
-                if fresh {
-                    "0".into()
-                } else {
-                    t.path("cache").into_os_string()
-                },
-            )
+            .env("BALD_CACHE", if fresh { "0".into() } else { t.path("cache").into_os_string() })
             .output()
             .unwrap();
         assert_success(&output, "input identity link");
@@ -90,10 +68,7 @@ fn exercise(policy_change: bool, incremental: bool) {
     };
     let verify = |value: u32, log: &str| {
         let image = std::fs::read(t.path("out")).unwrap();
-        let symbol = symbol_table(&image)
-            .into_iter()
-            .find(|s| s.name == "_value")
-            .unwrap();
+        let symbol = symbol_table(&image).into_iter().find(|s| s.name == "_value").unwrap();
         assert_eq!(
             read_at_vmaddr(&image, symbol.n_value, 4).unwrap(),
             (0x5280_0000 | value << 5).to_le_bytes(),
@@ -135,9 +110,6 @@ fn exercise(policy_change: bool, incremental: bool) {
     link(true, true);
     verify(42, "fresh link");
     if !incremental {
-        assert!(
-            cached == std::fs::read(t.path("out")).unwrap(),
-            "same-size patch differs from a fresh link: {log}"
-        );
+        assert!(cached == std::fs::read(t.path("out")).unwrap(), "same-size patch differs from a fresh link: {log}");
     }
 }

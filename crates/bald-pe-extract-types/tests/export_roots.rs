@@ -22,29 +22,14 @@ fn roots_match_original_delimiter_rules_for_arbitrary_bytes() {
                 *byte = ALPHABET[bits % ALPHABET.len()];
                 bits /= ALPHABET.len();
             }
-            assert_eq!(
-                coff_local_export_target(&input),
-                reference(&input),
-                "{input:?}"
-            );
+            assert_eq!(coff_local_export_target(&input), reference(&input), "{input:?}");
         }
     }
     for length in [15, 16, 31, 32, 63, 64, 127, 128, 255, 256, 1023] {
         let name = "n".repeat(length);
-        for suffix in [
-            "",
-            ",DATA",
-            "=local",
-            "=module.target",
-            "==other",
-            "=,DATA",
-            ",=other",
-        ] {
+        for suffix in ["", ",DATA", "=local", "=module.target", "==other", "=,DATA", ",=other"] {
             let input = format!("{name}{suffix}");
-            assert_eq!(
-                coff_local_export_target(input.as_bytes()),
-                reference(input.as_bytes())
-            );
+            assert_eq!(coff_local_export_target(input.as_bytes()), reference(input.as_bytes()));
         }
     }
 }

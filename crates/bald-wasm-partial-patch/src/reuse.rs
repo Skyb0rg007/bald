@@ -40,19 +40,12 @@ impl Patcher<'_, '_> {
                     let section = self.objects[target.0].symbols[target.1].index as usize;
                     key.optional(self.section_offsets.get(&(target.0, section)).copied());
                 }
-                7 | 13 => key.optional(
-                    self.got
-                        .get(&target)
-                        .or_else(|| self.values.get(&target))
-                        .copied()
-                        .map(u64::from),
-                ),
+                7 | 13 => {
+                    key.optional(self.got.get(&target).or_else(|| self.values.get(&target)).copied().map(u64::from))
+                }
                 1 | 2 | 12 | 18 | 19 | 24 => {
                     key.optional(
-                        self.values
-                            .get(&target)
-                            .and_then(|&value| self.table_indices.get(u64::from(value)))
-                            .copied(),
+                        self.values.get(&target).and_then(|&value| self.table_indices.get(u64::from(value))).copied(),
                     );
                 }
                 0 | 10 | 20 | 26 => key.optional(self.values.get(&target).copied().map(u64::from)),
@@ -104,10 +97,7 @@ impl Patcher<'_, '_> {
                     if let Some(location) = location {
                         key.word(
                             self.code_starts
-                                .get(&(
-                                    target.0,
-                                    (symbol.index as usize).saturating_sub(object.imports.len()),
-                                ))
+                                .get(&(target.0, (symbol.index as usize).saturating_sub(object.imports.len())))
                                 .copied()
                                 .unwrap_or(0),
                         );
@@ -142,10 +132,7 @@ pub(super) fn decode(bytes: &[u8]) -> Option<(Vec<u8>, Vec<Reloc>)> {
     let len = usize::try_from(u64::from_le_bytes(bytes.get(..8)?.try_into().ok()?)).ok()?;
     let end = 8usize.checked_add(len)?;
     let body = bytes.get(8..end)?.to_vec();
-    let count = usize::try_from(u64::from_le_bytes(
-        bytes.get(end..end.checked_add(8)?)?.try_into().ok()?,
-    ))
-    .ok()?;
+    let count = usize::try_from(u64::from_le_bytes(bytes.get(end..end.checked_add(8)?)?.try_into().ok()?)).ok()?;
     let records = bytes.get(end + 8..)?;
     if records.len() / 21 != count || records.len() % 21 != 0 {
         return None;

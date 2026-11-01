@@ -6,27 +6,14 @@ fn serial<'a>(
     types: &FxHashMap<u64, u32>,
 ) -> Vec<(&'a [u8], CuVector)> {
     let mut grouper = Grouper::new(0);
-    entries(units, 0..units.len(), cus, types, |_, entry| {
-        grouper.add(0, entry.into(), &[entry.value])
-    })
-    .unwrap();
-    grouper
-        .symbols
-        .into_iter()
-        .map(|(_, n, v)| (n, v))
-        .collect()
+    entries(units, 0..units.len(), cus, types, |_, entry| grouper.add(0, entry.into(), &[entry.value])).unwrap();
+    grouper.symbols.into_iter().map(|(_, n, v)| (n, v)).collect()
 }
 
 #[test]
 fn colliding_hashes_still_compare_complete_names() {
-    let pubs: Vec<_> = [b"one".as_slice(), b"two", b"one"]
-        .into_iter()
-        .map(|name| Pub {
-            name,
-            flags: 0x10,
-            unit_offset: 0,
-        })
-        .collect();
+    let pubs: Vec<_> =
+        [b"one".as_slice(), b"two", b"one"].into_iter().map(|name| Pub { name, flags: 0x10, unit_offset: 0 }).collect();
     let all: Vec<_> = pubs
         .iter()
         .enumerate()
@@ -73,58 +60,27 @@ fn parallel_grouping_preserves_names_units_flags_and_stale_entries() {
     let types = (50..90).map(|i| (i, i as u32 + 200)).collect();
     let expected = serial(&units, &cus, &types);
     for threads in [1, 4] {
-        let pool = rayon::ThreadPoolBuilder::new()
-            .num_threads(threads)
-            .build()
-            .unwrap();
-        assert_eq!(
-            pool.install(|| collect(units.as_slice(), &cus, &types))
-                .unwrap(),
-            expected
-        );
+        let pool = rayon::ThreadPoolBuilder::new().num_threads(threads).build().unwrap();
+        assert_eq!(pool.install(|| collect(units.as_slice(), &cus, &types)).unwrap(), expected);
     }
 }
 
 #[test]
 fn oversized_unit_index_is_rejected() {
-    let units = vec![vec![Pub {
-        name: b"x",
-        flags: 0,
-        unit_offset: 3,
-    }]];
+    let units = vec![vec![Pub { name: b"x", flags: 0, unit_offset: 3 }]];
     let cus = [(3, 0x0100_0000)].into_iter().collect();
     assert!(collect(units.as_slice(), &cus, &FxHashMap::default()).is_err());
 }
 
 #[test]
 fn reused_batches_clear_old_names_values_and_offsets() {
-    let entry = |name: &'static [u8], value, local| Entry {
-        name,
-        value,
-        local,
-        hash: u32::from(name[0]),
-        shard: name[0],
-    };
+    let entry =
+        |name: &'static [u8], value, local| Entry { name, value, local, hash: u32::from(name[0]), shard: name[0] };
     let mut batch = Batch::empty();
-    batch.refill(vec![
-        entry(b"a", 1, 0),
-        entry(b"b", 3, 1),
-        entry(b"a", 2, 2),
-    ]);
-    let pointers = (
-        batch.entries.as_ptr(),
-        batch.starts.as_ptr(),
-        batch.values.as_ptr(),
-    );
+    batch.refill(vec![entry(b"a", 1, 0), entry(b"b", 3, 1), entry(b"a", 2, 2)]);
+    let pointers = (batch.entries.as_ptr(), batch.starts.as_ptr(), batch.values.as_ptr());
     batch.refill(vec![entry(b"x", 7, 0), entry(b"x", 8, 1)]);
-    assert_eq!(
-        (
-            batch.entries.as_ptr(),
-            batch.starts.as_ptr(),
-            batch.values.as_ptr()
-        ),
-        pointers
-    );
+    assert_eq!((batch.entries.as_ptr(), batch.starts.as_ptr(), batch.values.as_ptr()), pointers);
     assert_eq!(batch.entries.len(), 1);
     assert_eq!(batch.entries[0].name, b"x");
     assert_eq!(batch.values(0), [7, 8]);
@@ -135,22 +91,12 @@ fn reused_batches_clear_old_names_values_and_offsets() {
     assert!(batch.shards.iter().all(|&start| start == 0));
     for (len, keys) in [(0, 3), (1, 1), (17, 3), (16384, 3), (1024, 3)] {
         batch.refill(
-            (0..len)
-                .map(|i| {
-                    entry(
-                        &[b"a", b"b", b"c"][i % keys][..],
-                        i as u32 ^ 0x1234_5678,
-                        i as u32,
-                    )
-                })
-                .collect(),
+            (0..len).map(|i| entry(&[b"a", b"b", b"c"][i % keys][..], i as u32 ^ 0x1234_5678, i as u32)).collect(),
         );
         assert_eq!(batch.starts.last().copied(), Some(len as u32));
         for (index, entry) in batch.entries.iter().enumerate() {
-            let expected: Vec<_> = (0..len)
-                .filter(|i| b"abc"[i % keys] == entry.name[0])
-                .map(|i| i as u32 ^ 0x1234_5678)
-                .collect();
+            let expected: Vec<_> =
+                (0..len).filter(|i| b"abc"[i % keys] == entry.name[0]).map(|i| i as u32 ^ 0x1234_5678).collect();
             assert_eq!(batch.values(index), expected);
         }
     }

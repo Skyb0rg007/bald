@@ -51,11 +51,7 @@ pub fn rank(name: &[u8], machine: u16) -> Option<usize> {
     use std::sync::OnceLock;
     static PE: OnceLock<FxHashMap<&'static [u8], usize>> = OnceLock::new();
     static PEP: OnceLock<FxHashMap<&'static [u8], usize>> = OnceLock::new();
-    let (cache, source) = if machine == 0x14c {
-        (&PE, include_str!("pe.sc"))
-    } else {
-        (&PEP, include_str!("pep.sc"))
-    };
+    let (cache, source) = if machine == 0x14c { (&PE, include_str!("pe.sc")) } else { (&PEP, include_str!("pep.sc")) };
     cache
         .get_or_init(|| {
             source
@@ -79,10 +75,7 @@ pub fn rank(name: &[u8], machine: u16) -> Option<usize> {
 mod tests {
     #[test]
     fn all_template_descriptions_are_valid_anchors() {
-        for (machine, source) in [
-            (0x14c, include_str!("pe.sc")),
-            (0x8664, include_str!("pep.sc")),
-        ] {
+        for (machine, source) in [(0x14c, include_str!("pe.sc")), (0x8664, include_str!("pep.sc"))] {
             for line in source.lines().filter_map(|line| line.strip_prefix("  .")) {
                 let name = format!(".{}", line.split_whitespace().next().unwrap());
                 assert!(super::rank(name.as_bytes(), machine).is_some(), "{name}");

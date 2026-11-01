@@ -5,7 +5,9 @@ use rustc_hash::FxHashSet;
 pub struct Definitions(Option<Box<FxHashSet<Vec<u8>>>>, Option<Box<[usize]>>, Option<Box<FxHashSet<usize>>>);
 
 impl Definitions {
-    pub fn command(&mut self, index: usize) { self.2.get_or_insert_with(Default::default).insert(index); }
+    pub fn command(&mut self, index: usize) {
+        self.2.get_or_insert_with(Default::default).insert(index);
+    }
     pub fn commands(&mut self, range: std::ops::Range<usize>) {
         self.2.get_or_insert_with(Default::default).extend(range);
     }
@@ -13,23 +15,28 @@ impl Definitions {
     pub fn move_commands_first<T>(&mut self, commands: &mut Vec<T>) {
         let Some(indices) = &mut self.2 else { return };
         let count = indices.len();
-        if (0..count).all(|index| indices.contains(&index)) { return; }
+        if (0..count).all(|index| indices.contains(&index)) {
+            return;
+        }
         let mut leading = Vec::with_capacity(commands.len());
         let mut trailing = Vec::new();
         for (index, command) in commands.drain(..).enumerate() {
-            if indices.contains(&index) { leading.push(command); }
-            else { trailing.push(command); }
+            if indices.contains(&index) {
+                leading.push(command);
+            } else {
+                trailing.push(command);
+            }
         }
         leading.append(&mut trailing);
         *commands = leading;
         indices.clear();
         indices.extend(0..count);
     }
-    pub fn is_command(&self, index: usize) -> bool { self.2.as_ref().is_some_and(|s| s.contains(&index)) }
+    pub fn is_command(&self, index: usize) -> bool {
+        self.2.as_ref().is_some_and(|s| s.contains(&index))
+    }
     pub fn insert(&mut self, name: &[u8]) {
-        self.0
-            .get_or_insert_with(Default::default)
-            .insert(name.to_vec());
+        self.0.get_or_insert_with(Default::default).insert(name.to_vec());
     }
 
     pub fn set_positions(&mut self, positions: Vec<usize>) {

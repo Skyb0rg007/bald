@@ -40,10 +40,14 @@ _start:
 "#,
     );
     for (name, target) in [("f", "q1"), ("g", "q2"), ("h", "q1")] {
-        source.push_str(&format!(".section .text.{name},\"ax\",@progbits\n.globl {name}\n{name}: call {target}\nret\n.fill 58,1,0x90\n"));
+        source.push_str(&format!(
+            ".section .text.{name},\"ax\",@progbits\n.globl {name}\n{name}: call {target}\nret\n.fill 58,1,0x90\n"
+        ));
     }
     for (name, value) in [("q1", 42), ("q2", 43)] {
-        source.push_str(&format!(".section .text.{name},\"ax\",@progbits\n.globl {name}\n{name}: mov ${value},%eax\nret\n.fill 58,1,0x90\n"));
+        source.push_str(&format!(
+            ".section .text.{name},\"ax\",@progbits\n.globl {name}\n{name}: mov ${value},%eax\nret\n.fill 58,1,0x90\n"
+        ));
     }
     // These spans have identical sampled ends but differ in their middle.
     // All three survive the coarse filter; exact comparison must separate
@@ -53,9 +57,8 @@ _start:
     }
     // The real production threshold is exercised; no test-only policy exists.
     for i in 0..65_536 {
-        source.push_str(&format!(
-            ".section .text.unique{i},\"ax\",@progbits\n.byte 0xc3\n.long {i}\n.fill 59,1,0x90\n"
-        ));
+        source
+            .push_str(&format!(".section .text.unique{i},\"ax\",@progbits\n.byte 0xc3\n.long {i}\n.fill 59,1,0x90\n"));
     }
     source.push_str(".data\n.globl probes\nprobes: .quad f,g,h,q1,q2,plus,minus,plus_twin\n.section .note.GNU-stack,\"\",@progbits\n");
     let object = t.compile("large.s", &source, &[]);
@@ -78,20 +81,11 @@ _start:
         output_ok(&mut command, "link large ICF prefilter regression");
         assert_eq!(run(&image).status.code(), Some(0), "{name}");
         let pointers = read_at_va(&image, sym_addr(&image, "probes"), 64);
-        let pointers: Vec<_> = pointers
-            .as_chunks::<8>()
-            .0
-            .iter()
-            .map(|bytes| u64::from_le_bytes(*bytes))
-            .collect();
+        let pointers: Vec<_> = pointers.as_chunks::<8>().0.iter().map(|bytes| u64::from_le_bytes(*bytes)).collect();
         assert_ne!(pointers[0], pointers[1], "distinct unique callees: {name}");
         assert_ne!(pointers[3], pointers[4], "unique functions: {name}");
         assert_ne!(pointers[5], pointers[6], "sample collision: {name}");
         assert_eq!(pointers[5] == pointers[7], folding, "sampled twins: {name}");
-        assert_eq!(
-            pointers[0] == pointers[2],
-            folding,
-            "equivalent callers: {name}"
-        );
+        assert_eq!(pointers[0] == pointers[2], folding, "equivalent callers: {name}");
     }
 }

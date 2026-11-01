@@ -106,13 +106,8 @@ fn empty_search_receives_broadcasts_and_drains_new_local_jobs() {
                     let send = send.clone();
                     pool.spawn(move || send.send(value).unwrap());
                 }
-                let mut values: Vec<_> = (0..width * 2)
-                    .map(|_| {
-                        receive
-                            .recv_timeout(std::time::Duration::from_secs(5))
-                            .unwrap()
-                    })
-                    .collect();
+                let mut values: Vec<_> =
+                    (0..width * 2).map(|_| receive.recv_timeout(std::time::Duration::from_secs(5)).unwrap()).collect();
                 values.sort_unstable();
                 assert_eq!(values, (0..width * 2).collect::<Vec<_>>());
             }

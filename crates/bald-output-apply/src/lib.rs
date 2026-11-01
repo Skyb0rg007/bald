@@ -20,23 +20,15 @@ pub fn apply_relocations<'link>(
     layout: &RelocationLayout<'_, 'link>,
     src: &'link [u8],
 ) -> Result<()> {
-    let filtered = match layout
-        .dynamic
-        .as_ref()
-        .and_then(|dynamic| dynamic.recovered_direct)
-    {
+    let filtered = match layout.dynamic.as_ref().and_then(|dynamic| dynamic.recovered_direct) {
         Some(sites) => bald_reloc_recovery::filter::object(obj, job.section, sites)?,
         None => None,
     };
     let obj = filtered.as_ref().unwrap_or(obj);
     apply_section(job, dst, obj, resolution, layout, src)?;
     match layout.unapplied {
-        Some(unapplied)
-            if !unapplied.apply_relative || layout.arch != bald_elf_types::Arch::X86_64 =>
-        {
-            bald_output_apply_routing::unapplied::clear_dynamic_places(
-                job, dst, obj, resolution, layout, unapplied,
-            )
+        Some(unapplied) if !unapplied.apply_relative || layout.arch != bald_elf_types::Arch::X86_64 => {
+            bald_output_apply_routing::unapplied::clear_dynamic_places(job, dst, obj, resolution, layout, unapplied)
         }
         Some(_) | None => Ok(()),
     }
@@ -58,9 +50,7 @@ fn apply_section<'link>(
         // SAFETY: architecture appliers request only validated merge symbols, in this fixed context.
         let merged = |sym, addend| unsafe {
             state
-                .get_or_init(|| {
-                    std::cell::RefCell::new(MergeState::<false>::new(job, obj, &merge_layout))
-                })
+                .get_or_init(|| std::cell::RefCell::new(MergeState::<false>::new(job, obj, &merge_layout)))
                 .borrow_mut()
                 .resolve(job, obj, &merge_layout, sym, addend)
         };
@@ -130,23 +120,9 @@ fn apply_section<'link>(
         };
     }
     if layout.arch == Arch::Aarch64 {
-        layout.veneer_route.visit(Aarch64Section::<false> {
-            job,
-            dst,
-            obj,
-            resolution,
-            layout,
-            src,
-        })
+        layout.veneer_route.visit(Aarch64Section::<false> { job, dst, obj, resolution, layout, src })
     } else if layout.arch == Arch::Aarch64Be {
-        layout.veneer_route.visit(Aarch64Section::<true> {
-            job,
-            dst,
-            obj,
-            resolution,
-            layout,
-            src,
-        })
+        layout.veneer_route.visit(Aarch64Section::<true> { job, dst, obj, resolution, layout, src })
     } else if layout.arch == Arch::Sh4 {
         apply_arch!(Sh4)
     } else if layout.arch == Arch::Sh4Be {
@@ -187,9 +163,7 @@ impl<const BE: bool> Visitor for Aarch64Section<'_, '_, '_, BE> {
     type Output = Result<()>;
     fn apply(self, backend: impl Backend) -> Self::Output {
         if backend.compact_absolute()
-            && self.obj.sections[self.job.section.section().index()].sh_flags
-                & bald_elf_types::SHF_ALLOC
-                == 0
+            && self.obj.sections[self.job.section.section().index()].sh_flags & bald_elf_types::SHF_ALLOC == 0
         {
             self.run(bald_veneer_routes::calls::Absolute(backend))
         } else {
@@ -229,15 +203,7 @@ fn apply_relocations_arch<
     src: &'link [u8],
     backend: impl Backend,
 ) -> Result<()> {
-    if !A64
-        && !X86
-        && !ARM
-        && !SH4
-        && !S390
-        && !M68K
-        && layout.arch == Arch::X86_64
-        && layout.report_errors.is_some()
-    {
+    if !A64 && !X86 && !ARM && !SH4 && !S390 && !M68K && layout.arch == Arch::X86_64 && layout.report_errors.is_some() {
         return if layout.lld {
             apply_relocations_loop::<A64, MERGE_FIRST, X86, ARM, SH4, S390, M68K, BE, true, true>(
                 job, dst, obj, resolution, layout, src, backend,
@@ -279,9 +245,9 @@ fn apply_relocations_loop<
     src: &'link [u8],
     backend: impl Backend,
 ) -> Result<()> {
-    let routes = backend.prepare(layout.veneer_route).ok_or_else(|| {
-        anyhow::anyhow!("internal error: call-route backend changed during writing")
-    })?;
+    let routes = backend
+        .prepare(layout.veneer_route)
+        .ok_or_else(|| anyhow::anyhow!("internal error: call-route backend changed during writing"))?;
     let shndx = job.section.section().index();
     let relas = obj.relas_scratch(shndx)?;
     let relas = &relas.view();
@@ -292,21 +258,11 @@ fn apply_relocations_loop<
     let symbol_flags = &layout.symbol_flags[job.section.file().index()][..values.len()];
     let tp = layout.tp_addr as i64;
     let shared_dyn = layout.dynamic.as_ref().filter(|dynamic| dynamic.shared);
-    let scalar_pc32 = !A64
-        && !X86
-        && !ARM
-        && !SH4
-        && !S390
-        && !M68K
-        && layout.arch == Arch::X86_64
-        && shared_dyn.is_none();
+    let scalar_pc32 =
+        !A64 && !X86 && !ARM && !SH4 && !S390 && !M68K && layout.arch == Arch::X86_64 && shared_dyn.is_none();
     let weak_calls = layout.dynamic.is_some()
         && obj.sections[shndx].sh_flags
-            & if ARM || A64 {
-                bald_elf_types::SHF_ALLOC
-            } else {
-                bald_elf_types::SHF_EXECINSTR
-            }
+            & if ARM || A64 { bald_elf_types::SHF_ALLOC } else { bald_elf_types::SHF_EXECINSTR }
             != 0;
     let branch_routes = layout
         .branch_routes
@@ -326,11 +282,7 @@ fn apply_relocations_loop<
         None
     };
     let tls_offsets = LLD_DEBUG && unallocated && layout.lld;
-    let debug_tombstones = if LLD_DEBUG {
-        bald_output_debug_relocs::Tombstones::new(obj, layout, job)
-    } else {
-        None
-    };
+    let debug_tombstones = if LLD_DEBUG { bald_output_debug_relocs::Tombstones::new(obj, layout, job) } else { None };
     let dtp_relocs = tls::DtpRelocations::new(layout.arch);
     let mut twins = bald_output_apply_routing::KeptTwinCache::new(obj, layout, job);
     let mut i = 0;
@@ -344,17 +296,13 @@ fn apply_relocations_loop<
         }
         let rewritten;
         if let Some(flip) = jump_flip.filter(|f| f.offset == rela.r_offset) {
-            rewritten = bald_elf_abi::Rela {
-                r_offset: rela.r_offset,
-                r_info: flip.target_info,
-                r_addend: flip.target_addend,
-            };
+            rewritten =
+                bald_elf_abi::Rela { r_offset: rela.r_offset, r_info: flip.target_info, r_addend: flip.target_addend };
             rela = &rewritten;
             let opcode = usize::try_from(flip.offset)?
                 .checked_sub(1)
                 .ok_or_else(|| anyhow::anyhow!("invalid branch flip offset"))?;
-            *dst.get_mut(opcode)
-                .ok_or_else(|| anyhow::anyhow!("branch flip outside section"))? ^= 1;
+            *dst.get_mut(opcode).ok_or_else(|| anyhow::anyhow!("branch flip outside section"))? ^= 1;
         }
         let off = rela.r_offset as usize;
         let rtype = rela.rtype();
@@ -368,12 +316,7 @@ fn apply_relocations_loop<
         }
         if rtype == R_X86_64_NONE {
             if !layout.lld {
-                bald_reloc_recovery::preflight::none(
-                    obj,
-                    job,
-                    layout,
-                    (rela.sym() as usize, rela.r_offset),
-                )?;
+                bald_reloc_recovery::preflight::none(obj, job, layout, (rela.sym() as usize, rela.r_offset))?;
             }
             continue;
         }
@@ -382,10 +325,7 @@ fn apply_relocations_loop<
         }
         let sym_idx = bald_input_types::SymbolId::from_u32(rela.sym()).index();
         if sym_idx >= values.len() {
-            bail!(
-                "{}: relocation references bad symbol index {sym_idx}",
-                obj.name
-            );
+            bail!("{}: relocation references bad symbol index {sym_idx}", obj.name);
         }
         if let Some(debug) = &debug_tombstones
             && let Some(value) = debug.value(obj, layout, resolution, job, sym_idx)
@@ -455,9 +395,7 @@ fn apply_relocations_loop<
                         a = 0;
                     }
                 }
-            } else if bald_output_apply_routing::forced_import_field(
-                obj, resolution, layout, job, sym_idx, rtype,
-            ) {
+            } else if bald_output_apply_routing::forced_import_field(obj, resolution, layout, job, sym_idx, rtype) {
                 continue;
             }
         }
@@ -469,9 +407,8 @@ fn apply_relocations_loop<
         if weak_calls
             && s == 0
             && !is_merge
-            && let Some(address) = bald_output_apply_routing::weak_call_plt(
-                obj, resolution, layout, job, sym_idx, rtype,
-            )
+            && let Some(address) =
+                bald_output_apply_routing::weak_call_plt(obj, resolution, layout, job, sym_idx, rtype)
         {
             s = address;
         }
@@ -514,10 +451,7 @@ fn apply_relocations_loop<
         }
         if A64
             && backend.absolute_fields()
-            && matches!(
-                rtype,
-                bald_elf_types::R_AARCH64_ABS32 | bald_elf_types::R_AARCH64_ABS64
-            )
+            && matches!(rtype, bald_elf_types::R_AARCH64_ABS32 | bald_elf_types::R_AARCH64_ABS64)
         {
             bald_output_apply_aarch64::apply::<BE>(
                 dst,
@@ -546,8 +480,7 @@ fn apply_relocations_loop<
                 .and_then(|tail| tail.get_mut(..4))
                 .ok_or_else(|| reloc_err(obj, rtype, sym_idx, "has out-of-bounds offset"))?;
             let value = if !INSPECT {
-                pc32_value(s, a, p)
-                    .map_err(|_| reloc_err(obj, rtype, sym_idx, "out of range (target too far)"))?
+                pc32_value(s, a, p).map_err(|_| reloc_err(obj, rtype, sym_idx, "out of range (target too far)"))?
             } else {
                 match pc32_value(s, a, p) {
                     Ok(value) => value,
@@ -575,46 +508,26 @@ fn apply_relocations_loop<
                     | bald_elf_types::R_AARCH64_CONDBR19
                     | bald_elf_types::R_AARCH64_TSTBR14
             )
-            && let Some(address) = bald_output_apply_routing::aarch64_call_plt(
-                obj,
-                resolution,
-                layout,
-                job,
-                sym_idx,
-                &mut aarch64_plt,
-            )
+            && let Some(address) =
+                bald_output_apply_routing::aarch64_call_plt(obj, resolution, layout, job, sym_idx, &mut aarch64_plt)
         {
             s = address;
         }
         // Short branches need neither GOT/TLS selection nor veneer routing.
-        if A64
-            && matches!(
-                rtype,
-                bald_elf_types::R_AARCH64_CONDBR19 | bald_elf_types::R_AARCH64_TSTBR14
-            )
-        {
+        if A64 && matches!(rtype, bald_elf_types::R_AARCH64_CONDBR19 | bald_elf_types::R_AARCH64_TSTBR14) {
             // Like B/BL, an unresolved weak branch falls through when no
             // PLT entry can bind it. This matches lld's P+4 treatment.
             let unresolved = (s == 0 && sym_idx >= obj.first_global)
                 .then(|| {
-                    let g = resolution.file_globals[job.section.file().index()]
-                        [sym_idx - obj.first_global];
+                    let g = resolution.file_globals[job.section.file().index()][sym_idx - obj.first_global];
                     &resolution.globals[g.index()]
                 })
                 .filter(|g| g.is_undefined_weak());
             if !layout.lld && unresolved.is_some_and(|g| !g.is_unbound_weak()) {
-                return Err(reloc_err(
-                    obj,
-                    rtype,
-                    sym_idx,
-                    "conditional branch to undefined symbol not allowed",
-                ));
+                return Err(reloc_err(obj, rtype, sym_idx, "conditional branch to undefined symbol not allowed"));
             }
-            let displacement = if unresolved.is_some() {
-                if layout.lld { 4 } else { 0 }
-            } else {
-                s.wrapping_add(a).wrapping_sub(p)
-            };
+            let displacement =
+                if unresolved.is_some() { if layout.lld { 4 } else { 0 } } else { s.wrapping_add(a).wrapping_sub(p) };
             aarch64::short_branch(
                 dst,
                 off,
@@ -653,13 +566,8 @@ fn apply_relocations_loop<
             };
             let err = |what: &str| reloc_err(obj, rtype, sym_idx, what);
             // A rewritten general-dynamic call's relocation is consumed.
-            i += usize::from(bald_output_apply_aarch64_site::apply_site::<BE>(
-                dst,
-                site,
-                &err,
-                routes,
-                (relas, i - 1),
-            )?);
+            i +=
+                usize::from(bald_output_apply_aarch64_site::apply_site::<BE>(dst, site, &err, routes, (relas, i - 1))?);
             continue;
         }
         if S390 {
@@ -729,15 +637,8 @@ fn apply_relocations_loop<
         if X86
             && (rtype == bald_elf_types::R_386_TLS_GD || rtype == bald_elf_types::R_386_TLS_LDM)
             && !layout.shared
-            && let Some((call, ie_slot, weak)) = bald_output_apply_routing::i386_relaxed_tls(
-                obj,
-                resolution,
-                layout,
-                job,
-                relas,
-                i - 1,
-                src,
-            )?
+            && let Some((call, ie_slot, weak)) =
+                bald_output_apply_routing::i386_relaxed_tls(obj, resolution, layout, job, relas, i - 1, src)?
         {
             // As the scan decided; the call's relocation is consumed here.
             if let Some(slot) = ie_slot {
@@ -799,9 +700,5 @@ fn narrow_tombstone(arch: Arch, rtype: u32, tombstone: i64) -> i64 {
         || arch == Arch::X86_64 && rtype == R_X86_64_32
         || arch.is_aarch64() && rtype == bald_elf_types::R_AARCH64_ABS32
         || arch.is_riscv() && rtype == bald_elf_types::R_RISCV_32;
-    if word {
-        i64::from(tombstone as u32)
-    } else {
-        tombstone
-    }
+    if word { i64::from(tombstone as u32) } else { tombstone }
 }

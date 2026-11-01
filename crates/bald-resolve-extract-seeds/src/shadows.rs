@@ -38,7 +38,8 @@ where
                 }
                 let member = entry.as_match(lazy).member.index();
                 !*aliases[member].get_or_insert_with(|| {
-                    !files[member].extraction_queries_complete() || matches!(files[member].extraction_view(),
+                    !files[member].extraction_queries_complete()
+                        || matches!(files[member].extraction_view(),
                         bald_resolve_extract_types::ExtractionView::Summary { meta, .. }
                         if meta.iter().any(|meta| meta.flags & bald_input_types::GsymMeta::DEFAULT_VERSION != 0))
                 })
@@ -48,9 +49,7 @@ where
         // GNU rolls back unused as-needed definitions before the plugin rescan.
         // They may activate again in input order, after earlier archives.
         if lazy.order().is_lld() && !lto_objects.is_empty() {
-            shadows
-                .codegen
-                .extend(file.codegen_shadows.iter().map(|entry| entry.key()));
+            shadows.codegen.extend(file.codegen_shadows.iter().map(|entry| entry.key()));
         }
     }
     if (shadows.first.is_empty() && shadows.needed.is_empty()) || lto_objects.is_empty() {

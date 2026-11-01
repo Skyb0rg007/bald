@@ -5,8 +5,7 @@ use std::path::{Path, PathBuf};
 use bald_gcc_lto_policy::{PRODUCTION as POLICY, Workload};
 
 #[doc(hidden)]
-pub const GCC_LTO_ROUTE_GLIBC_TUNABLES: &str =
-    "glibc.malloc.hugetlb=1:glibc.malloc.mmap_threshold=67108864";
+pub const GCC_LTO_ROUTE_GLIBC_TUNABLES: &str = "glibc.malloc.hugetlb=1:glibc.malloc.mmap_threshold=67108864";
 #[cfg(target_os = "linux")]
 const CPU_SET_CAPACITY: usize = libc::CPU_SETSIZE as usize;
 #[cfg(unix)]
@@ -17,17 +16,8 @@ const LTRANS_ROUTE_NAME: &str = "ltrans-route";
 /// Limit concurrent memory-heavy LTRANS workers without changing GCC's
 /// partition sizes or optimization parameters. Explicit compiler choices win.
 #[doc(hidden)]
-pub fn route_gcc_lto_options(
-    options: &str,
-    cpus: usize,
-    claimed_units: usize,
-    claimed_bytes: usize,
-) -> Option<String> {
-    let workers = POLICY.worker_limit(Workload {
-        cpus,
-        claimed_units,
-        claimed_bytes,
-    })?;
+pub fn route_gcc_lto_options(options: &str, cpus: usize, claimed_units: usize, claimed_bytes: usize) -> Option<String> {
+    let workers = POLICY.worker_limit(Workload { cpus, claimed_units, claimed_bytes })?;
     let lto_mode = options
         .split_ascii_whitespace()
         .map(|option| option.trim_matches('\''))
@@ -49,10 +39,7 @@ pub fn route_gcc_lto_options(
 /// Keep small LTO links on glibc's defaults, where huge-page setup costs more
 /// than it saves, and never second-guess an allocator policy set by the user.
 #[doc(hidden)]
-pub fn route_gcc_lto_tunables(
-    current: Option<&std::ffi::OsStr>,
-    claimed_bytes: usize,
-) -> Option<String> {
+pub fn route_gcc_lto_tunables(current: Option<&std::ffi::OsStr>, claimed_bytes: usize) -> Option<String> {
     if !cfg!(target_os = "linux") || !POLICY.uses_large_allocations(claimed_bytes) {
         return None;
     }
@@ -61,8 +48,7 @@ pub fn route_gcc_lto_tunables(
         None => "",
     };
     if current.split(':').any(|tunable| {
-        tunable.starts_with("glibc.malloc.hugetlb=")
-            || tunable.starts_with("glibc.malloc.mmap_threshold=")
+        tunable.starts_with("glibc.malloc.hugetlb=") || tunable.starts_with("glibc.malloc.mmap_threshold=")
     }) {
         return None;
     }
@@ -110,10 +96,8 @@ impl GccLtoWrapper {
             let mut directory = None;
             for _ in 0..64 {
                 let sequence = NEXT_DIRECTORY.fetch_add(1, Ordering::Relaxed);
-                let candidate = std::env::temp_dir().join(format!(
-                    "bald-gcc-lto-wrapper-{}-{sequence}",
-                    std::process::id()
-                ));
+                let candidate =
+                    std::env::temp_dir().join(format!("bald-gcc-lto-wrapper-{}-{sequence}", std::process::id()));
                 let mut builder = std::fs::DirBuilder::new();
                 builder.mode(0o700);
                 match builder.create(&candidate) {
@@ -186,18 +170,12 @@ impl GccLtoWrapper {
         claimed_units: usize,
         claimed_bytes: usize,
     ) -> std::io::Result<()> {
-        let Some((critical_cpus, other_cpus)) = gcc_ltrans_route(
-            options_routed,
-            final_executable,
-            claimed_units,
-            claimed_bytes,
-        ) else {
+        let Some((critical_cpus, other_cpus)) =
+            gcc_ltrans_route(options_routed, final_executable, claimed_units, claimed_bytes)
+        else {
             return Ok(());
         };
-        std::fs::write(
-            self.directory.join(LTRANS_ROUTE_NAME),
-            format!("{critical_cpus}\n{other_cpus}\n"),
-        )?;
+        std::fs::write(self.directory.join(LTRANS_ROUTE_NAME), format!("{critical_cpus}\n{other_cpus}\n"))?;
         self.ltrans_route = true;
         self.write_script()
     }
@@ -229,7 +207,9 @@ impl GccLtoWrapper {
             output.push(b'\n');
         }
 
-        let mut script = b"#!/bin/sh\nif [ \"${COLLECT_GCC+x}\" != x ]; then\n  COLLECT_GCC=gcc\n  export COLLECT_GCC\nfi\n".to_vec();
+        let mut script =
+            b"#!/bin/sh\nif [ \"${COLLECT_GCC+x}\" != x ]; then\n  COLLECT_GCC=gcc\n  export COLLECT_GCC\nfi\n"
+                .to_vec();
         if let Some(options) = &self.collect_gcc_options {
             assign(&mut script, "COLLECT_GCC_OPTIONS", OsStr::new(options));
         }
@@ -237,11 +217,7 @@ impl GccLtoWrapper {
             assign(&mut script, "GLIBC_TUNABLES", OsStr::new(tunables));
         }
         if self.ltrans_route {
-            assign(
-                &mut script,
-                MAKE_ROUTE_ENV,
-                self.directory.join(LTRANS_ROUTE_NAME).as_os_str(),
-            );
+            assign(&mut script, MAKE_ROUTE_ENV, self.directory.join(LTRANS_ROUTE_NAME).as_os_str());
             assign(&mut script, "MAKE", self.bald_executable.as_os_str());
         }
         script.extend_from_slice(b"exec ");
@@ -262,10 +238,7 @@ impl GccLtoWrapper {
 
     #[cfg(not(unix))]
     fn write_script(&self) -> std::io::Result<()> {
-        Err(std::io::Error::new(
-            std::io::ErrorKind::Unsupported,
-            "GCC LTO wrapper scripts require Unix",
-        ))
+        Err(std::io::Error::new(std::io::ErrorKind::Unsupported, "GCC LTO wrapper scripts require Unix"))
     }
 }
 
@@ -295,11 +268,7 @@ fn gcc_ltrans_route(
         return None;
     }
     let cpus = std::thread::available_parallelism().map_or(1, usize::from);
-    if !POLICY.heavy_ltrans(Workload {
-        cpus,
-        claimed_units,
-        claimed_bytes,
-    }) {
+    if !POLICY.heavy_ltrans(Workload { cpus, claimed_units, claimed_bytes }) {
         return None;
     }
     if std::env::var_os("MAKE").is_some()
@@ -317,34 +286,24 @@ fn gcc_ltrans_cpu_sets() -> Option<(String, String)> {
         Some(cpus) => cpus.to_vec(),
         None => {
             let mut allowed: libc::cpu_set_t = unsafe { std::mem::zeroed() };
-            if unsafe { libc::sched_getaffinity(0, std::mem::size_of_val(&allowed), &mut allowed) }
-                != 0
-            {
+            if unsafe { libc::sched_getaffinity(0, std::mem::size_of_val(&allowed), &mut allowed) } != 0 {
                 return None;
             }
-            (0..CPU_SET_CAPACITY)
-                .filter(|&cpu| unsafe { libc::CPU_ISSET(cpu, &allowed) })
-                .collect()
+            (0..CPU_SET_CAPACITY).filter(|&cpu| unsafe { libc::CPU_ISSET(cpu, &allowed) }).collect()
         }
     };
     let &first = allowed_cpus.first()?;
     let cache_root = format!("/sys/devices/system/cpu/cpu{first}/cache");
     let mut shared = None;
     for entry in std::fs::read_dir(cache_root).ok()?.flatten() {
-        if std::fs::read_to_string(entry.path().join("level"))
-            .ok()
-            .is_some_and(|level| level.trim() == "3")
-        {
+        if std::fs::read_to_string(entry.path().join("level")).ok().is_some_and(|level| level.trim() == "3") {
             shared = std::fs::read_to_string(entry.path().join("shared_cpu_list")).ok();
             break;
         }
     }
     let mut llc = parse_cpu_list(shared?.trim())?;
     llc.retain(|cpu| allowed_cpus.binary_search(cpu).is_ok());
-    let others: Vec<usize> = allowed_cpus
-        .into_iter()
-        .filter(|cpu| llc.binary_search(cpu).is_err())
-        .collect();
+    let others: Vec<usize> = allowed_cpus.into_iter().filter(|cpu| llc.binary_search(cpu).is_err()).collect();
     // Do not apply the policy to a single-LLC or narrowly constrained job.
     if llc.len() < 2 || others.len() < 2 * llc.len() {
         return None;
@@ -376,10 +335,7 @@ fn parse_cpu_list(list: &str) -> Option<Vec<usize>> {
 
 #[cfg(target_os = "linux")]
 fn format_cpu_list(cpus: &[usize]) -> String {
-    cpus.iter()
-        .map(usize::to_string)
-        .collect::<Vec<_>>()
-        .join(",")
+    cpus.iter().map(usize::to_string).collect::<Vec<_>>().join(",")
 }
 
 /// Dispatch the optional GCC MAKE helper before argument parsing or pool
@@ -395,14 +351,8 @@ pub fn maybe_run_gcc_make_wrapper() -> Result<(), GccWrapperError> {
 #[derive(Debug)]
 pub enum GccWrapperError {
     MissingRealMake,
-    ReadConfig {
-        path: PathBuf,
-        source: std::io::Error,
-    },
-    Exec {
-        executable: PathBuf,
-        source: std::io::Error,
-    },
+    ReadConfig { path: PathBuf, source: std::io::Error },
+    Exec { executable: PathBuf, source: std::io::Error },
 }
 
 impl GccWrapperError {
@@ -419,11 +369,7 @@ impl std::fmt::Display for GccWrapperError {
         match self {
             Self::MissingRealMake => formatter.write_str("missing internal make path"),
             Self::ReadConfig { path, source } => {
-                write!(
-                    formatter,
-                    "cannot read GCC LTO wrapper configuration {}: {source}",
-                    path.display()
-                )
+                write!(formatter, "cannot read GCC LTO wrapper configuration {}: {source}", path.display())
             }
             Self::Exec { executable, source } => {
                 write!(formatter, "cannot exec {executable:?}: {source}")
@@ -453,10 +399,7 @@ fn exec(command: &mut std::process::Command, executable: PathBuf) -> Result<(), 
 fn exec(_command: &mut std::process::Command, executable: PathBuf) -> Result<(), GccWrapperError> {
     Err(GccWrapperError::Exec {
         executable,
-        source: std::io::Error::new(
-            std::io::ErrorKind::Unsupported,
-            "GCC wrapper exec requires Unix",
-        ),
+        source: std::io::Error::new(std::io::ErrorKind::Unsupported, "GCC wrapper exec requires Unix"),
     })
 }
 
@@ -464,19 +407,13 @@ fn run_gcc_make_wrapper(route_path: &Path) -> Result<(), GccWrapperError> {
     let argv: Vec<std::ffi::OsString> = std::env::args_os().skip(1).collect();
     #[cfg(target_os = "linux")]
     {
-        let route =
-            std::fs::read_to_string(route_path).map_err(|source| GccWrapperError::ReadConfig {
-                path: route_path.to_owned(),
-                source,
-            })?;
+        let route = std::fs::read_to_string(route_path)
+            .map_err(|source| GccWrapperError::ReadConfig { path: route_path.to_owned(), source })?;
         let cpu_sets = {
             let mut lines = route.lines();
             lines.next().zip(lines.next())
         };
-        if let Some(makefile) = argv
-            .windows(2)
-            .find(|pair| pair[0] == "-f")
-            .map(|pair| PathBuf::from(&pair[1]))
+        if let Some(makefile) = argv.windows(2).find(|pair| pair[0] == "-f").map(|pair| PathBuf::from(&pair[1]))
             && let Ok(contents) = std::fs::read_to_string(&makefile)
             && let Some((critical, others)) = cpu_sets
             && gcc_ltrans_makefile_has_cache_pressure(&contents)
@@ -500,10 +437,7 @@ fn run_gcc_make_wrapper(route_path: &Path) -> Result<(), GccWrapperError> {
         return Err(GccWrapperError::MissingRealMake);
     }
     let mut command = std::process::Command::new(&real);
-    command
-        .args(argv)
-        .env("MAKE", &real)
-        .env_remove(MAKE_ROUTE_ENV);
+    command.args(argv).env("MAKE", &real).env_remove(MAKE_ROUTE_ENV);
     exec(&mut command, real)
 }
 
@@ -562,9 +496,7 @@ pub fn gcc_ltrans_elf_has_cache_pressure(data: &[u8]) -> bool {
         if shentsize != 64 || shnum == 0 || shstrndx >= shnum {
             return None;
         }
-        let sh_bytes = shnum
-            .checked_mul(shentsize)
-            .and_then(|bytes| shoff.checked_add(bytes))?;
+        let sh_bytes = shnum.checked_mul(shentsize).and_then(|bytes| shoff.checked_add(bytes))?;
         if sh_bytes > data.len() {
             return None;
         }
@@ -586,9 +518,7 @@ pub fn gcc_ltrans_elf_has_cache_pressure(data: &[u8]) -> bool {
             let name_end = name_tail.iter().position(|&byte| byte == 0)?;
             let name = &name_tail[..name_end];
             let size = usize::try_from(read_u64(header, 32)?).ok()?;
-            if name.starts_with(b".gnu.lto_")
-                && !name.starts_with(b".gnu.lto_.")
-                && POLICY.cache_pressure_section(size)
+            if name.starts_with(b".gnu.lto_") && !name.starts_with(b".gnu.lto_.") && POLICY.cache_pressure_section(size)
             {
                 large_payloads += 1;
                 if POLICY.enough_cache_pressure_sections(large_payloads) {
@@ -606,10 +536,7 @@ fn replace_makefile_atomically(path: &Path, contents: &[u8]) -> std::io::Result<
     use std::io::Write;
 
     let temporary = path.with_extension(format!("bald-route-{}", std::process::id()));
-    let mut file = std::fs::OpenOptions::new()
-        .write(true)
-        .create_new(true)
-        .open(&temporary)?;
+    let mut file = std::fs::OpenOptions::new().write(true).create_new(true).open(&temporary)?;
     let result = file.write_all(contents);
     drop(file);
     let result = result.and_then(|()| std::fs::rename(&temporary, path));
@@ -619,10 +546,7 @@ fn replace_makefile_atomically(path: &Path, contents: &[u8]) -> std::io::Result<
             Err(cleanup) if cleanup.kind() == std::io::ErrorKind::NotFound => Err(error),
             Err(cleanup) => Err(std::io::Error::new(
                 error.kind(),
-                format!(
-                    "{error}; additionally failed to remove {}: {cleanup}",
-                    temporary.display()
-                ),
+                format!("{error}; additionally failed to remove {}: {cleanup}", temporary.display()),
             )),
         };
     }
@@ -643,11 +567,7 @@ pub fn route_gcc_ltrans_makefile(contents: &str, critical: &str, others: &str) -
         if let Some(recipe) = line.strip_prefix("\t@")
             && recipe.contains("'-fltrans'")
         {
-            let cpus = if target == critical_target {
-                critical
-            } else {
-                others
-            };
+            let cpus = if target == critical_target { critical } else { others };
             out.push_str("\t@/usr/bin/taskset -c ");
             out.push_str(cpus);
             out.push(' ');
@@ -671,10 +591,7 @@ pub fn route_gcc_relocatable_options(options: &str, has_regular: bool) -> Option
     if options.contains("-flinker-output=") {
         return None;
     }
-    Some(format!(
-        "{options} '-flinker-output={}'",
-        if has_regular { "nolto-rel" } else { "rel" }
-    ))
+    Some(format!("{options} '-flinker-output={}'", if has_regular { "nolto-rel" } else { "rel" }))
 }
 
 #[cfg(test)]
@@ -703,11 +620,7 @@ mod tests {
         let first_name = names.len() as u32;
         names.extend_from_slice(b".gnu.lto_large_function\0");
         let second_name = names.len() as u32;
-        names.extend_from_slice(if second_payload {
-            b".gnu.lto_large_table\0"
-        } else {
-            b".gnu.lto_.decls\0"
-        });
+        names.extend_from_slice(if second_payload { b".gnu.lto_large_table\0" } else { b".gnu.lto_.decls\0" });
 
         let section_offset = 64usize;
         let string_offset = section_offset + 4 * 64;
@@ -764,26 +677,13 @@ mod tests {
     #[test]
     #[cfg(target_os = "linux")]
     fn routes_large_lto_malloc_without_overriding_the_user() {
+        assert_eq!(route_gcc_lto_tunables(None, 22_253_392).as_deref(), Some(GCC_LTO_ROUTE_GLIBC_TUNABLES));
         assert_eq!(
-            route_gcc_lto_tunables(None, 22_253_392).as_deref(),
-            Some(GCC_LTO_ROUTE_GLIBC_TUNABLES)
-        );
-        assert_eq!(
-            route_gcc_lto_tunables(
-                Some(std::ffi::OsStr::new("glibc.cpu.hwcaps=-AVX512F")),
-                22_253_392,
-            )
-            .as_deref(),
-            Some(concat!(
-                "glibc.cpu.hwcaps=-AVX512F:",
-                "glibc.malloc.hugetlb=1:glibc.malloc.mmap_threshold=67108864"
-            ))
+            route_gcc_lto_tunables(Some(std::ffi::OsStr::new("glibc.cpu.hwcaps=-AVX512F")), 22_253_392,).as_deref(),
+            Some(concat!("glibc.cpu.hwcaps=-AVX512F:", "glibc.malloc.hugetlb=1:glibc.malloc.mmap_threshold=67108864"))
         );
         assert_eq!(route_gcc_lto_tunables(None, (16 << 20) - 1), None);
-        for existing in [
-            "glibc.malloc.hugetlb=0",
-            "glibc.malloc.mmap_threshold=131072",
-        ] {
+        for existing in ["glibc.malloc.hugetlb=0", "glibc.malloc.mmap_threshold=131072"] {
             assert_eq!(
                 route_gcc_lto_tunables(Some(std::ffi::OsStr::new(existing)), 22_253_392),
                 None,
@@ -791,10 +691,7 @@ mod tests {
             );
         }
         use std::os::unix::ffi::OsStrExt;
-        assert_eq!(
-            route_gcc_lto_tunables(Some(std::ffi::OsStr::from_bytes(b"other=\xff")), 22_253_392),
-            None
-        );
+        assert_eq!(route_gcc_lto_tunables(Some(std::ffi::OsStr::from_bytes(b"other=\xff")), 22_253_392), None);
     }
 
     #[test]
@@ -804,18 +701,9 @@ mod tests {
             route_gcc_lto_options(options, 96, 168, 145_108_448).as_deref(),
             Some("'-O3' '-flto=auto' '-flto=48'")
         );
-        assert_eq!(
-            route_gcc_lto_options(options, 48, 168, 145_108_448).as_deref(),
-            None
-        );
-        assert_eq!(
-            route_gcc_lto_options(options, 96, 127, 145_108_448).as_deref(),
-            None
-        );
-        assert_eq!(
-            route_gcc_lto_options(options, 96, 168, (128 << 20) - 1).as_deref(),
-            None
-        );
+        assert_eq!(route_gcc_lto_options(options, 48, 168, 145_108_448).as_deref(), None);
+        assert_eq!(route_gcc_lto_options(options, 96, 127, 145_108_448).as_deref(), None);
+        assert_eq!(route_gcc_lto_options(options, 96, 168, (128 << 20) - 1).as_deref(), None);
     }
 
     #[test]
@@ -826,20 +714,13 @@ mod tests {
             "'-flto=auto' '--param=lto-partitions=64'",
             "'-flto=8'",
         ] {
-            assert_eq!(
-                route_gcc_lto_options(options, 96, 168, 145_108_448),
-                None,
-                "unexpected route for {options}"
-            );
+            assert_eq!(route_gcc_lto_options(options, 96, 168, 145_108_448), None, "unexpected route for {options}");
         }
     }
 
     #[test]
     fn honors_the_effective_lto_mode() {
-        assert_eq!(
-            route_gcc_lto_options("'-flto=auto' '-flto=8'", 96, 168, 145_108_448),
-            None
-        );
+        assert_eq!(route_gcc_lto_options("'-flto=auto' '-flto=8'", 96, 168, 145_108_448), None);
         assert!(route_gcc_lto_options("'-flto=8' '-flto=auto'", 96, 168, 145_108_448).is_some());
     }
 
@@ -849,14 +730,8 @@ mod tests {
             route_gcc_relocatable_options("'-O2' '-flto'", true).as_deref(),
             Some("'-O2' '-flto' '-flinker-output=nolto-rel'")
         );
-        assert_eq!(
-            route_gcc_relocatable_options("'-flto'", false).as_deref(),
-            Some("'-flto' '-flinker-output=rel'")
-        );
-        assert_eq!(
-            route_gcc_relocatable_options("'-flto' '-flinker-output=rel'", true),
-            None
-        );
+        assert_eq!(route_gcc_relocatable_options("'-flto'", false).as_deref(), Some("'-flto' '-flinker-output=rel'"));
+        assert_eq!(route_gcc_relocatable_options("'-flto' '-flinker-output=rel'", true), None);
     }
 
     #[test]
@@ -873,9 +748,7 @@ mod tests {
         let mut wrapper = GccLtoWrapper::create(std::path::Path::new("/usr/bin/env")).unwrap();
         let options = "'-flto=auto' 'define=a'\\''b' '$HOME' `literal`";
         let tunables = "glibc.cpu.hwcaps=-AVX512F:quoted='yes'";
-        wrapper
-            .set_collect_gcc_options(options.to_string())
-            .unwrap();
+        wrapper.set_collect_gcc_options(options.to_string()).unwrap();
         wrapper.set_glibc_tunables(tunables.to_string()).unwrap();
         let directory = wrapper.directory.clone();
         let output = std::process::Command::new(wrapper.plugin_path())
@@ -887,16 +760,8 @@ mod tests {
         assert!(output.status.success());
         let environment = String::from_utf8(output.stdout).unwrap();
         assert!(environment.lines().any(|line| line == "COLLECT_GCC=gcc"));
-        assert!(
-            environment
-                .lines()
-                .any(|line| line == format!("COLLECT_GCC_OPTIONS={options}"))
-        );
-        assert!(
-            environment
-                .lines()
-                .any(|line| line == format!("GLIBC_TUNABLES={tunables}"))
-        );
+        assert!(environment.lines().any(|line| line == format!("COLLECT_GCC_OPTIONS={options}")));
+        assert!(environment.lines().any(|line| line == format!("GLIBC_TUNABLES={tunables}")));
         drop(wrapper);
         assert!(!directory.exists());
     }

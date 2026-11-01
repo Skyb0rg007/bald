@@ -23,9 +23,7 @@ pub fn parse_llvm(name: &[u8]) -> Option<(Tree<'_>, Id)> {
 fn parse_mode(name: &[u8], llvm: bool) -> Option<(Tree<'_>, Id)> {
     match parse_attempt(name, llvm, false) {
         Ok(parsed) => Some(parsed),
-        Err(-2) => bald_stack_work::run(16 * 1024 * 1024, || parse_attempt(name, llvm, true))
-            .ok()?
-            .ok(),
+        Err(-2) => bald_stack_work::run(16 * 1024 * 1024, || parse_attempt(name, llvm, true)).ok()?.ok(),
         Err(_) => None,
     }
 }
@@ -38,12 +36,7 @@ fn parse_attempt(name: &[u8], llvm: bool, deep: bool) -> Result<(Tree<'_>, Id), 
 }
 
 /// One attempt; a failure reports whether `sr`'s new spelling was tried.
-fn parse_with(
-    name: &[u8],
-    unresolved_state: i8,
-    llvm: bool,
-    deep: bool,
-) -> Result<(Tree<'_>, Id), i8> {
+fn parse_with(name: &[u8], unresolved_state: i8, llvm: bool, deep: bool) -> Result<(Tree<'_>, Id), i8> {
     let hooks = Hooks {
         expression,
         expr_primary,
@@ -61,11 +54,7 @@ fn parse_with(
     let root = root(&mut p);
     match root {
         Some(root) if p.pos == name.len() => Ok((p.tree, root)),
-        _ => Err(if p.budget.exhausted() {
-            -2
-        } else {
-            p.unresolved_state
-        }),
+        _ => Err(if p.budget.exhausted() { -2 } else { p.unresolved_state }),
     }
 }
 
@@ -82,11 +71,7 @@ fn root(p: &mut Parser<'_>) -> R<Id> {
     {
         return None;
     }
-    let kind = if name[9] == b'I' {
-        Kind::GlobalConstructors
-    } else {
-        Kind::GlobalDestructors
-    };
+    let kind = if name[9] == b'I' { Kind::GlobalConstructors } else { Kind::GlobalDestructors };
     p.pos = 11;
     let inner = if p.rest().starts_with(b"_Z") {
         mangled_name(p, false)?
@@ -115,9 +100,7 @@ pub(crate) fn mangled_name(p: &mut Parser<'_>, top_level: bool) -> R<Id> {
             return Some(clone_suffix(p, encoding));
         }
         while p.peek() == b'.'
-            && (p.peek_next().is_ascii_lowercase()
-                || p.peek_next() == b'_'
-                || p.peek_next().is_ascii_digit())
+            && (p.peek_next().is_ascii_lowercase() || p.peek_next() == b'_' || p.peek_next().is_ascii_digit())
         {
             encoding = clone_suffix(p, encoding);
         }
@@ -135,9 +118,7 @@ fn clone_suffix(p: &mut Parser<'_>, encoding: Id) -> Id {
     }
     let mut end = start;
     let at = |i: usize| input.get(i).copied().unwrap_or(0);
-    if at(end) == b'.'
-        && (at(end + 1).is_ascii_lowercase() || at(end + 1).is_ascii_digit() || at(end + 1) == b'_')
-    {
+    if at(end) == b'.' && (at(end + 1).is_ascii_lowercase() || at(end + 1).is_ascii_digit() || at(end + 1) == b'_') {
         end += 2;
         while at(end).is_ascii_lowercase() || at(end).is_ascii_digit() || at(end) == b'_' {
             end += 1;
@@ -205,8 +186,7 @@ fn local_name_with(p: &mut Parser<'_>, llvm: bool) -> R<Id> {
 
 fn special_name(p: &mut Parser<'_>) -> R<Id> {
     let (kind, c) = (p.bump(), p.bump());
-    let unary =
-        |p: &mut Parser<'_>, kind: Kind, operand: R<Id>| Some(p.add(kind, Some(operand?), None));
+    let unary = |p: &mut Parser<'_>, kind: Kind, operand: R<Id>| Some(p.add(kind, Some(operand?), None));
     match (kind, c) {
         (b'T', b'V') => {
             let t = p.ty();
@@ -299,11 +279,7 @@ fn special_name(p: &mut Parser<'_>) -> R<Id> {
             unary(p, Kind::HiddenAlias, e)
         }
         (b'G', b'T') => {
-            let kind = if p.bump() == b'n' {
-                Kind::NonTransactionClone
-            } else {
-                Kind::TransactionClone
-            };
+            let kind = if p.bump() == b'n' { Kind::NonTransactionClone } else { Kind::TransactionClone };
             let e = p.encoding(false);
             unary(p, kind, e)
         }

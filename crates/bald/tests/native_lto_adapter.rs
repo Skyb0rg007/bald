@@ -20,16 +20,9 @@ fn mixed_native_resolution_keeps_winners_and_restores_optimization() {
     };
     let (bin, library) = llvm_toolchain();
     let sdk = cfg!(target_os = "macos").then(|| {
-        String::from_utf8(success(Command::new("xcrun").arg("--show-sdk-path")).stdout)
-            .unwrap()
-            .trim()
-            .to_owned()
+        String::from_utf8(success(Command::new("xcrun").arg("--show-sdk-path")).stdout).unwrap().trim().to_owned()
     });
-    for target in [
-        "arm64-apple-macos11",
-        "aarch64-pc-windows-msvc",
-        "x86_64-pc-windows-msvc",
-    ] {
+    for target in ["arm64-apple-macos11", "aarch64-pc-windows-msvc", "x86_64-pc-windows-msvc"] {
         let t = tempfile::tempdir().unwrap();
         let path = |name: &str| t.path().join(name);
         let worker_name = HELPER_FILE_NAME;
@@ -47,26 +40,23 @@ fn mixed_native_resolution_keeps_winners_and_restores_optimization() {
         // libLTO's libraries without one.
         let library_dir = library.parent().unwrap();
         let is_helper = |name: &std::ffi::OsStr| name.to_string_lossy().contains("bald-lto");
-        let (bare_library, bare_path) = if std::fs::read_dir(library_dir)
-            .unwrap()
-            .flatten()
-            .any(|entry| is_helper(&entry.file_name()))
-        {
-            let mirror = path("bare-lto");
-            std::fs::create_dir(&mirror).unwrap();
-            for entry in std::fs::read_dir(library_dir).unwrap().flatten() {
-                let name = entry.file_name();
-                if entry.path().extension() == library.extension() && !is_helper(&name) {
-                    let target = mirror.join(&name);
-                    if std::fs::hard_link(entry.path(), &target).is_err() {
-                        std::fs::copy(entry.path(), &target).unwrap();
+        let (bare_library, bare_path) =
+            if std::fs::read_dir(library_dir).unwrap().flatten().any(|entry| is_helper(&entry.file_name())) {
+                let mirror = path("bare-lto");
+                std::fs::create_dir(&mirror).unwrap();
+                for entry in std::fs::read_dir(library_dir).unwrap().flatten() {
+                    let name = entry.file_name();
+                    if entry.path().extension() == library.extension() && !is_helper(&name) {
+                        let target = mirror.join(&name);
+                        if std::fs::hard_link(entry.path(), &target).is_err() {
+                            std::fs::copy(entry.path(), &target).unwrap();
+                        }
                     }
                 }
-            }
-            (mirror.join(library.file_name().unwrap()), mirror)
-        } else {
-            (library.clone(), bin.clone())
-        };
+                (mirror.join(library.file_name().unwrap()), mirror)
+            } else {
+                (library.clone(), bin.clone())
+            };
         let compile = |name: &str, source: &str, mode: &str| {
             let src = path(&format!("{name}.c"));
             let obj = path(&format!("{name}.o"));
@@ -80,23 +70,20 @@ fn mixed_native_resolution_keeps_winners_and_restores_optimization() {
             );
             obj
         };
-        let main = compile(
-            "main",
-            "int a(void),b(void),c(void); int main(void){return a()+b()+c();}",
-            "-fno-lto",
-        );
+        let main = compile("main", "int a(void),b(void),c(void); int main(void){return a()+b()+c();}", "-fno-lto");
         let mut ir = Vec::new();
-        for (name, mode, value) in [
-            ("a", "-flto=thin", 7),
-            ("b", "-flto", 11),
-            ("c", "-flto", 42),
-        ] {
-            ir.push(compile(name, &format!("__attribute__((weak)) int choose(void){{return {value};}} int {name}(void){{return choose();}}"), mode));
+        for (name, mode, value) in [("a", "-flto=thin", 7), ("b", "-flto", 11), ("c", "-flto", 42)] {
+            ir.push(compile(
+                name,
+                &format!(
+                    "__attribute__((weak)) int choose(void){{return {value};}} int {name}(void){{return choose();}}"
+                ),
+                mode,
+            ));
         }
         let macho = target.contains("apple");
         let command = |inputs: &[&Path], output: &Path, modern: bool| {
-            let mut c =
-                Command::new(if modern { &modern_bin } else { &bare_bin }.join(executable_name));
+            let mut c = Command::new(if modern { &modern_bin } else { &bare_bin }.join(executable_name));
             c.env_remove("BALD_LTO_ADAPTER");
             c.env("PATH", if modern { &bin } else { &bare_path });
             c.env("BALD_CACHE", path("link-cache"));
@@ -105,16 +92,9 @@ fn mixed_native_resolution_keeps_winners_and_restores_optimization() {
                 c.args(["-platform_version", "macos", "13", "13"]);
                 c.arg("-lto_library");
             } else {
-                c.args([
-                    "/entry:main",
-                    "/nodefaultlib",
-                    "/subsystem:console",
-                    "/incremental",
-                    "--lto-library",
-                ]);
+                c.args(["/entry:main", "/nodefaultlib", "/subsystem:console", "/incremental", "--lto-library"]);
             }
-            c.arg(if modern { &library } else { &bare_library })
-                .args(inputs);
+            c.arg(if modern { &library } else { &bare_library }).args(inputs);
             if macho {
                 match &sdk {
                     Some(sdk) => c.args(["-syslibroot", sdk, "-lSystem"]),
@@ -124,33 +104,21 @@ fn mixed_native_resolution_keeps_winners_and_restores_optimization() {
                 };
             }
             if modern {
-                c.arg(if macho {
-                    "-cache_path_lto"
-                } else {
-                    "--lto-cache-dir"
-                })
-                .arg(path("cache"));
+                c.arg(if macho { "-cache_path_lto" } else { "--lto-cache-dir" }).arg(path("cache"));
             }
             if target == "aarch64-pc-windows-msvc" {
                 c.arg("/align:16384");
             }
             c
         };
-        let link = |inputs: &[&Path], output: &Path, modern: bool| {
-            success(&mut command(inputs, output, modern))
-        };
+        let link = |inputs: &[&Path], output: &Path, modern: bool| success(&mut command(inputs, output, modern));
         let execute = |output: &Path, expected| {
             if cfg!(all(target_os = "macos", target_arch = "aarch64")) && macho {
-                assert_eq!(
-                    Command::new(output).status().unwrap().code(),
-                    Some(expected)
-                );
+                assert_eq!(Command::new(output).status().unwrap().code(), Some(expected));
             }
             if target == "aarch64-pc-windows-msvc" {
                 let loader = bald_test_support_pe::pe::P::new();
-                if let Some(code) =
-                    bald_test_support_pe::pe::run_arm64_pe_payload_on_macos(&loader, output)
-                {
+                if let Some(code) = bald_test_support_pe::pe::run_arm64_pe_payload_on_macos(&loader, output) {
                     assert_eq!(code, expected);
                 }
             }
@@ -161,11 +129,7 @@ fn mixed_native_resolution_keeps_winners_and_restores_optimization() {
             link(&inputs, &out, true);
             execute(&out, [21, 33, 126][n]);
         }
-        let unused = compile(
-            "unused",
-            "int missing(void); int unused(void){return missing();}",
-            "-flto=thin",
-        );
+        let unused = compile("unused", "int missing(void); int unused(void){return missing();}", "-flto=thin");
         for thin in [false, true] {
             let archive = path(if thin { "thin.a" } else { "regular.a" });
             success(
@@ -187,11 +151,8 @@ fn mixed_native_resolution_keeps_winners_and_restores_optimization() {
         link(&[&main, &ir[0], &ir[1], &ir[2], &strong_ir], &out, true);
         execute(&out, 30);
         // Unequal tentative definitions must reserve the largest allocation.
-        let small = compile(
-            "small",
-            "__attribute__((common)) char area[1]; int set(void){area[0]=7;return 0;}",
-            "-flto",
-        );
+        let small =
+            compile("small", "__attribute__((common)) char area[1]; int set(void){area[0]=7;return 0;}", "-flto");
         let large = compile(
             "large",
             "__attribute__((common)) char area[32]; int set(void); int main(void){set();area[31]=35;return area[0]+area[31];}",
@@ -201,11 +162,8 @@ fn mixed_native_resolution_keeps_winners_and_restores_optimization() {
         link(&[&small, &large], &out, true);
         execute(&out, 42);
         if !macho {
-            let first = compile(
-                "comdat1",
-                "__declspec(selectany) int shared=7; int get(void){return shared;}",
-                "-flto=thin",
-            );
+            let first =
+                compile("comdat1", "__declspec(selectany) int shared=7; int get(void){return shared;}", "-flto=thin");
             let second = compile(
                 "comdat2",
                 "__declspec(selectany) int shared=11; int get(void); int main(void){return get()+shared;}",
@@ -228,8 +186,7 @@ fn mixed_native_resolution_keeps_winners_and_restores_optimization() {
                     );
                     let text = std::fs::read_to_string(&llvm_ir).unwrap();
                     assert!(text.contains("comdat any"));
-                    std::fs::write(&llvm_ir, text.replace("comdat any", "comdat samesize"))
-                        .unwrap();
+                    std::fs::write(&llvm_ir, text.replace("comdat any", "comdat samesize")).unwrap();
                     let object = path(&format!("{name}-samesize.o"));
                     success(
                         Command::new(bin.join("clang"))
@@ -246,9 +203,7 @@ fn mixed_native_resolution_keeps_winners_and_restores_optimization() {
             execute(&out, 14);
             // Isolated COMDAT codegen must respect optimization settings.
             for level in [0, 2] {
-                success(
-                    command(&[&special[0], &special[1]], &out, true).arg(format!("--lto-O{level}")),
-                );
+                success(command(&[&special[0], &special[1]], &out, true).arg(format!("--lto-O{level}")));
                 execute(&out, 14);
             }
             let first = compile(
@@ -272,11 +227,7 @@ fn mixed_native_resolution_keeps_winners_and_restores_optimization() {
         }
         // Full-LTO modules sharing a weak definition.
         let helper = compile("helper", "int helper(int n){return n+1;}", "-flto");
-        let caller = compile(
-            "caller",
-            "int helper(int); int main(void){return helper(41);}",
-            "-flto",
-        );
+        let caller = compile("caller", "int helper(int); int main(void){return helper(41);}", "-flto");
         let inputs = [&*caller, &*helper, &*ir[0], &*ir[1]];
         let modern = path("modern");
         // With no helper installed, the one embedded in Bald serves the
@@ -287,12 +238,7 @@ fn mixed_native_resolution_keeps_winners_and_restores_optimization() {
         execute(&modern, 42);
         let disassemble = |file: &Path| {
             String::from_utf8(
-                success(
-                    Command::new(bin.join("llvm-objdump"))
-                        .args(["-d", "--no-show-raw-insn"])
-                        .arg(file),
-                )
-                .stdout,
+                success(Command::new(bin.join("llvm-objdump")).args(["-d", "--no-show-raw-insn"]).arg(file)).stdout,
             )
             .unwrap()
         };
@@ -300,9 +246,7 @@ fn mixed_native_resolution_keeps_winners_and_restores_optimization() {
         let calls = |text: &str| {
             text.lines()
                 .filter(|line| {
-                    line.split_whitespace()
-                        .nth(1)
-                        .is_some_and(|op| matches!(op, "b" | "bl" | "callq" | "call" | "jmp"))
+                    line.split_whitespace().nth(1).is_some_and(|op| matches!(op, "b" | "bl" | "callq" | "call" | "jmp"))
                 })
                 .count()
         };
@@ -310,28 +254,15 @@ fn mixed_native_resolution_keeps_winners_and_restores_optimization() {
         success(command(&inputs, &unoptimized, true).arg("--lto-O0"));
         execute(&unoptimized, 42);
         let unoptimized = disassemble(&unoptimized);
-        assert!(
-            calls(&unoptimized) > calls(&new),
-            "{target}: worker ignored optimization level\n{unoptimized}"
-        );
+        assert!(calls(&unoptimized) > calls(&new), "{target}: worker ignored optimization level\n{unoptimized}");
         // Re-establish the proof after the differently configured O0 link.
         link(&inputs, &modern, true);
         let warm = link(&inputs, &modern, true);
-        assert!(
-            String::from_utf8_lossy(&warm.stderr).contains("null-link"),
-            "{warm:?}"
-        );
+        assert!(String::from_utf8_lossy(&warm.stderr).contains("null-link"), "{warm:?}");
         let duplicate = compile("duplicate", "int helper(int n){return n+2;}", "-flto=thin");
-        let failed = command(
-            &[&caller, &helper, &duplicate],
-            &path("duplicate-out"),
-            true,
-        )
-        .output()
-        .unwrap();
+        let failed = command(&[&caller, &helper, &duplicate], &path("duplicate-out"), true).output().unwrap();
         assert!(
-            !failed.status.success()
-                && String::from_utf8_lossy(&failed.stderr).contains("duplicate LLVM symbol"),
+            !failed.status.success() && String::from_utf8_lossy(&failed.stderr).contains("duplicate LLVM symbol"),
             "{failed:?}"
         );
         #[cfg(unix)]
@@ -341,40 +272,24 @@ fn mixed_native_resolution_keeps_winners_and_restores_optimization() {
             // and --verbose says why. The worker is a cache dependency, not
             // just a command-line path, so the link is not reused.
             std::fs::write(&installed_worker, b"invalid shared library").unwrap();
-            let skipped = command(&inputs, &modern, true)
-                .arg("--verbose")
-                .output()
-                .unwrap();
+            let skipped = command(&inputs, &modern, true).arg("--verbose").output().unwrap();
             let stderr = String::from_utf8_lossy(&skipped.stderr);
             assert!(
                 skipped.status.success()
                     && !stderr.contains("null-link")
-                    && stderr.contains(&format!(
-                        "skipping LTO helper {}: ",
-                        installed_worker.display()
-                    )),
+                    && stderr.contains(&format!("skipping LTO helper {}: ", installed_worker.display())),
                 "{target}: {skipped:?}"
             );
             execute(&modern, 42);
             assert_eq!(calls(&disassemble(&modern)), calls(&new));
-            let failed = command(&inputs, &modern, true)
-                .arg("--lto-adapter")
-                .arg(&installed_worker)
-                .output()
-                .unwrap();
+            let failed = command(&inputs, &modern, true).arg("--lto-adapter").arg(&installed_worker).output().unwrap();
             assert!(
-                !failed.status.success()
-                    && String::from_utf8_lossy(&failed.stderr).contains("cannot load"),
+                !failed.status.success() && String::from_utf8_lossy(&failed.stderr).contains("cannot load"),
                 "{failed:?}"
             );
             std::fs::copy(&worker, &installed_worker).unwrap();
             let restored = link(&inputs, &modern, true);
-            assert_eq!(
-                calls(&disassemble(&modern)),
-                calls(&new),
-                "{target}: {restored:?}\n{}",
-                disassemble(&modern)
-            );
+            assert_eq!(calls(&disassemble(&modern)), calls(&new), "{target}: {restored:?}\n{}", disassemble(&modern));
             // Without an installed helper the embedded one compiles, and the
             // link may not reuse the installed helper's previous link.
             let without_helper = |out: std::process::Output| {
@@ -427,42 +342,20 @@ fn bitcode_from_a_newer_llvm_selects_that_llvms_liblto_and_builds_its_helper() {
         "int lib(int); __attribute__((export_name(\"run\"))) int run(void){ return lib(40); }\nint main(void){ return run(); }\n",
     )
     .unwrap();
-    let library = std::fs::canonicalize(
-        llvm.root
-            .join(format!("lib/libLTO{}", std::env::consts::DLL_SUFFIX)),
-    )
-    .unwrap();
+    let library = std::fs::canonicalize(llvm.root.join(format!("lib/libLTO{}", std::env::consts::DLL_SUFFIX))).unwrap();
     // bald builds a helper only with that LLVM's development files.
-    let buildable = ["bin/llvm-config", "bin/clang++", "include/llvm/LTO/LTO.h"]
-        .iter()
-        .all(|file| llvm.root.join(file).is_file());
+    let buildable =
+        ["bin/llvm-config", "bin/clang++", "include/llvm/LTO/LTO.h"].iter().all(|file| llvm.root.join(file).is_file());
     let mut built = false;
     for (target, flags) in [
         ("wasm32", &["--wasm", "--no-entry"][..]),
         (
             "x86_64-pc-windows-msvc",
-            &[
-                "--no-fork",
-                "/machine:x64",
-                "/entry:main",
-                "/nodefaultlib",
-                "/subsystem:console",
-            ][..],
+            &["--no-fork", "/machine:x64", "/entry:main", "/nodefaultlib", "/subsystem:console"][..],
         ),
         (
             "arm64-apple-macos11",
-            &[
-                "--no-fork",
-                "-arch",
-                "arm64",
-                "-platform_version",
-                "macos",
-                "11.0",
-                "11.0",
-                "-static",
-                "-e",
-                "_main",
-            ][..],
+            &["--no-fork", "-arch", "arm64", "-platform_version", "macos", "11.0", "11.0", "-static", "-e", "_main"][..],
         ),
     ] {
         for mode in ["-flto=full", "-flto=thin"] {
@@ -501,11 +394,7 @@ fn bitcode_from_a_newer_llvm_selects_that_llvms_liblto_and_builds_its_helper() {
                 if target == "wasm32" {
                     let script = "const m = new WebAssembly.Module(require('fs').readFileSync(process.argv[1]));\
                         console.log(new WebAssembly.Instance(m, {}).exports.run())";
-                    if let Ok(out) = Command::new("node")
-                        .args(["-e", script])
-                        .arg(&output)
-                        .output()
-                    {
+                    if let Ok(out) = Command::new("node").args(["-e", script]).arg(&output).output() {
                         assert_eq!(String::from_utf8_lossy(&out.stdout).trim(), "42");
                     }
                 } else if !target.contains("apple")
@@ -517,9 +406,7 @@ fn bitcode_from_a_newer_llvm_selects_that_llvms_liblto_and_builds_its_helper() {
             // The first link builds the helper for that libLTO into the
             // cache, once, however many links race for it.
             let results: Vec<_> = std::thread::scope(|scope| {
-                let links: Vec<_> = (0..if built { 1 } else { 3 })
-                    .map(|_| scope.spawn(|| link(&search)))
-                    .collect();
+                let links: Vec<_> = (0..if built { 1 } else { 3 }).map(|_| scope.spawn(|| link(&search))).collect();
                 links.into_iter().map(|l| l.join().unwrap()).collect()
             });
             let builds = results
@@ -547,12 +434,7 @@ fn bitcode_from_a_newer_llvm_selects_that_llvms_liblto_and_builds_its_helper() {
                             .arg(&older),
                     );
                     let archive = path(&format!("l-{target}{mode}.a"));
-                    success(
-                        Command::new(llvm.tool("llvm-ar"))
-                            .arg("crs")
-                            .arg(&archive)
-                            .arg(&objects[1]),
-                    );
+                    success(Command::new(llvm.tool("llvm-ar")).arg("crs").arg(&archive).arg(&objects[1]));
                     for mixed in [
                         vec![older.clone(), objects[1].clone()],
                         vec![objects[1].clone(), older.clone()],
@@ -568,19 +450,14 @@ fn bitcode_from_a_newer_llvm_selects_that_llvms_liblto_and_builds_its_helper() {
                 // built, and the error says how to get one.
                 assert!(!result.status.success(), "{target}: {stderr}");
                 assert!(
-                    stderr.contains(&format!(
-                        "LTO requires a shared helper matching libLTO {}",
-                        library.display()
-                    )) && stderr.contains("bald cannot build one itself"),
+                    stderr.contains(&format!("LTO requires a shared helper matching libLTO {}", library.display()))
+                        && stderr.contains("bald cannot build one itself"),
                     "{target}: {stderr}"
                 );
             }
             assert!(
                 stderr.contains(&format!("using libLTO {}", llvm.root.join("lib").display()))
-                    || stderr.contains(&format!(
-                        "using libLTO {}",
-                        library.parent().unwrap().display()
-                    )),
+                    || stderr.contains(&format!("using libLTO {}", library.parent().unwrap().display())),
                 "{target}: {stderr}"
             );
             // Where nothing that new is installed, the error says what to do.
@@ -649,15 +526,7 @@ fn macho_lld_lto_options_reach_the_helper() {
         let mut command = Command::new(env!("CARGO_BIN_EXE_bald"));
         command
             .env("BALD_CACHE", "0")
-            .args([
-                "--no-fork",
-                "-arch",
-                "arm64",
-                "-platform_version",
-                "macos",
-                "11.0",
-                "11.0",
-            ])
+            .args(["--no-fork", "-arch", "arm64", "-platform_version", "macos", "11.0", "11.0"])
             .arg("-lto_library")
             .arg(&library)
             .arg("--lto-adapter")
@@ -687,9 +556,7 @@ fn macho_lld_lto_options_reach_the_helper() {
         let result = link(output, flags);
         assert!(result.status.success(), "{flags:?}: {result:?}");
         let image = std::fs::read(path(output)).unwrap();
-        bald_test_support_macho::image::section(&image, "__text")
-            .unwrap()
-            .size
+        bald_test_support_macho::image::section(&image, "__text").unwrap().size
     };
     assert!(text("cgo0", &["--lto-CGO0"]) > text("cgo3", &["--lto-CGO3"]));
     // A one-file cache keeps one of the two modules' objects.
@@ -719,10 +586,7 @@ fn macho_lld_lto_options_reach_the_helper() {
     ] {
         let output = link("refused", &[flag]);
         let stderr = String::from_utf8_lossy(&output.stderr);
-        assert!(
-            !output.status.success() && stderr.contains(why),
-            "{flag}: {stderr}"
-        );
+        assert!(!output.status.success() && stderr.contains(why), "{flag}: {stderr}");
     }
 }
 
@@ -756,12 +620,7 @@ fn lto_emit_writes_bitcode_or_assembly_as_lld_does() {
     let sum_source = "__attribute__((noinline)) int sum(int n) { return n * 3; }";
     // The functions a bitcode file defines.
     let defined = |file: &Path| -> Vec<String> {
-        let output = success(
-            Command::new(bin.join("llvm-dis"))
-                .arg(file)
-                .arg("-o")
-                .arg("-"),
-        );
+        let output = success(Command::new(bin.join("llvm-dis")).arg(file).arg("-o").arg("-"));
         let text = String::from_utf8_lossy(&output.stdout).into_owned();
         let mut names: Vec<String> = (text.lines())
             .filter(|line| line.starts_with("define "))
@@ -775,21 +634,11 @@ fn lto_emit_writes_bitcode_or_assembly_as_lld_does() {
         bytes.starts_with(b"BC\xc0\xde") || bytes.starts_with(&[0xde, 0xc0, 0x17, 0x0b])
     };
     let lto = |command: &mut Command| {
-        command
-            .env("BALD_CACHE", "0")
-            .arg("--lto-library")
-            .arg(&library)
-            .arg("--lto-adapter")
-            .arg(&worker);
+        command.env("BALD_CACHE", "0").arg("--lto-library").arg(&library).arg("--lto-adapter").arg(&worker);
     };
     // Mach-O, full LTO: one module. (`--lto-library` would select PE.)
     let lto_macho = |command: &mut Command| {
-        command
-            .env("BALD_CACHE", "0")
-            .arg("-lto_library")
-            .arg(&library)
-            .arg("--lto-adapter")
-            .arg(&worker);
+        command.env("BALD_CACHE", "0").arg("-lto_library").arg(&library).arg("--lto-adapter").arg(&worker);
     };
     let stub = path("libSystem.tbd");
     std::fs::write(
@@ -801,22 +650,10 @@ fn lto_emit_writes_bitcode_or_assembly_as_lld_does() {
     .unwrap();
     let main = compile("arm64-apple-macos11", "-flto=full", "mmain", main_source);
     let sum = compile("arm64-apple-macos11", "-flto=full", "msum", sum_source);
-    let macho = [
-        "-arch",
-        "arm64",
-        "-platform_version",
-        "macos",
-        "11.0",
-        "11.0",
-    ];
+    let macho = ["-arch", "arm64", "-platform_version", "macos", "11.0", "11.0"];
     let mut command = Command::new(env!("CARGO_BIN_EXE_bald"));
     lto_macho(&mut command);
-    command
-        .args(macho)
-        .args([&main, &sum, &stub])
-        .arg("--lto-emit-llvm")
-        .arg("-o")
-        .arg(path("m.bc"));
+    command.args(macho).args([&main, &sum, &stub]).arg("--lto-emit-llvm").arg("-o").arg(path("m.bc"));
     success(&mut command);
     let reference = path("m-lld.bc");
     success(
@@ -883,17 +720,13 @@ fn lto_emit_writes_bitcode_or_assembly_as_lld_does() {
             names
         };
         assert_eq!(listing("pe-bald"), listing("pe-lld"), "{mode}");
-        assert!(
-            !listing("pe-bald").contains(&"app.exe".to_owned()),
-            "{mode}"
-        );
+        assert!(!listing("pe-bald").contains(&"app.exe".to_owned()), "{mode}");
         let bitcode = path(&format!("pe-bald{mode}/app.bc"));
         assert!(is_bitcode(&bitcode), "{mode}");
         if mode == "-flto=full" {
             assert!(is_bitcode(&path(&format!("pe-lld{mode}/app.bc"))));
             assert_eq!(defined(&bitcode), ["main", "sum"]);
-            let assembly =
-                std::fs::read_to_string(path(&format!("pe-bald{mode}/app.exe.lto.s"))).unwrap();
+            let assembly = std::fs::read_to_string(path(&format!("pe-bald{mode}/app.exe.lto.s"))).unwrap();
             assert!(assembly.contains("main:"), "{assembly}");
         }
     }
@@ -902,10 +735,7 @@ fn lto_emit_writes_bitcode_or_assembly_as_lld_does() {
     let sum = compile("x86_64-w64-windows-gnu", "-flto=thin", "gsum", sum_source);
     let mut command = Command::new(env!("CARGO_BIN_EXE_bald"));
     lto(&mut command);
-    command
-        .args(["-m", "i386pep", "--entry", "main", "--lto-emit-asm", "-o"])
-        .arg(path("g.exe"))
-        .args([&main, &sum]);
+    command.args(["-m", "i386pep", "--entry", "main", "--lto-emit-asm", "-o"]).arg(path("g.exe")).args([&main, &sum]);
     success(&mut command);
     for module in ["gmain", "gsum"] {
         assert!(path(&format!("g.exe.lto.{module}.s")).is_file(), "{module}");
@@ -922,23 +752,12 @@ fn pe_lto_places_split_dwarf_in_the_requested_directory() {
     let (bin, library) = llvm_toolchain();
     let t = tempfile::tempdir().unwrap();
     let source = t.path().join("entry.c");
-    std::fs::write(
-        &source,
-        "int entry(int n) { int local = n * 3; return local + 1; }\n",
-    )
-    .unwrap();
+    std::fs::write(&source, "int entry(int n) { int local = n * 3; return local + 1; }\n").unwrap();
     for mode in ["full", "thin"] {
         let object = t.path().join(format!("{mode}.obj"));
         success(
             Command::new(bin.join("clang"))
-                .args([
-                    "--target=x86_64-pc-windows-msvc",
-                    "-O1",
-                    "-g",
-                    "-gdwarf-5",
-                    "-gsplit-dwarf",
-                    "-c",
-                ])
+                .args(["--target=x86_64-pc-windows-msvc", "-O1", "-g", "-gdwarf-5", "-gsplit-dwarf", "-c"])
                 .arg(format!("-flto={mode}"))
                 .arg(&source)
                 .arg("-o")
@@ -953,72 +772,36 @@ fn pe_lto_places_split_dwarf_in_the_requested_directory() {
                 reference_lld(Flavor::LldLink)
             } else {
                 let mut command = Command::new(env!("CARGO_BIN_EXE_bald"));
-                command
-                    .arg("--no-fork")
-                    .arg("--lto-library")
-                    .arg(&library)
-                    .arg("--lto-adapter")
-                    .arg(&worker);
+                command.arg("--no-fork").arg("--lto-library").arg(&library).arg("--lto-adapter").arg(&worker);
                 command
             };
             success(
                 command
-                    .args([
-                        "/entry:entry",
-                        "/nodefaultlib",
-                        "/subsystem:console",
-                        "/debug:dwarf",
-                    ])
+                    .args(["/entry:entry", "/nodefaultlib", "/subsystem:console", "/debug:dwarf"])
                     .arg(&object)
                     .arg(format!("/dwodir:{}", directory.display()))
                     .arg(format!("/out:{}", image.display())),
             );
-            let mut files: Vec<_> = std::fs::read_dir(&directory)
-                .unwrap()
-                .map(|entry| entry.unwrap().path())
-                .collect();
+            let mut files: Vec<_> = std::fs::read_dir(&directory).unwrap().map(|entry| entry.unwrap().path()).collect();
             files.sort();
             assert_eq!(files.len(), 1, "{stem}: {files:?}");
             for file in &files {
-                success(
-                    Command::new(bin.join("llvm-dwarfdump"))
-                        .arg("--verify")
-                        .arg(file),
-                );
-                let info = success(
-                    Command::new(bin.join("llvm-dwarfdump"))
-                        .arg("--debug-info")
-                        .arg(file),
-                );
+                success(Command::new(bin.join("llvm-dwarfdump")).arg("--verify").arg(file));
+                let info = success(Command::new(bin.join("llvm-dwarfdump")).arg("--debug-info").arg(file));
                 assert!(String::from_utf8_lossy(&info.stdout).contains("entry"));
             }
-            let skeleton = success(
-                Command::new(bin.join("llvm-dwarfdump"))
-                    .arg("--debug-info")
-                    .arg(&image),
-            );
+            let skeleton = success(Command::new(bin.join("llvm-dwarfdump")).arg("--debug-info").arg(&image));
             let skeleton = String::from_utf8_lossy(&skeleton.stdout);
             assert!(skeleton.contains("DW_AT_dwo_name"), "{skeleton}");
-            assert!(
-                skeleton.contains(&directory.to_string_lossy().to_string()),
-                "{skeleton}"
-            );
+            assert!(skeleton.contains(&directory.to_string_lossy().to_string()), "{skeleton}");
             if !reference {
                 for file in &files {
                     std::fs::remove_file(file).unwrap();
                 }
                 success(&mut command);
-                assert!(
-                    files.iter().all(|file| file.is_file()),
-                    "a cached image must not suppress split DWARF output"
-                );
+                assert!(files.iter().all(|file| file.is_file()), "a cached image must not suppress split DWARF output");
             }
-            names.push(
-                files
-                    .iter()
-                    .map(|file| file.file_name().unwrap().to_owned())
-                    .collect::<Vec<_>>(),
-            );
+            names.push(files.iter().map(|file| file.file_name().unwrap().to_owned()).collect::<Vec<_>>());
         }
         assert_eq!(names[0], names[1], "{mode}");
     }
@@ -1062,11 +845,7 @@ fn pe_lto_saves_selected_stages_and_native_objects_as_lld_link_does() {
             vec!["/lldsavetemps", "/opt:lldltopartitions=2"],
             vec!["/lldsavetemps:preopt"],
             vec!["/lldsavetemps:prelink"],
-            vec![
-                "/lldsavetemps:resolution",
-                "/lldsavetemps:opt",
-                "/lldsavetemps:opt",
-            ],
+            vec!["/lldsavetemps:resolution", "/lldsavetemps:opt", "/lldsavetemps:opt"],
             vec!["/lldsavetemps:combinedindex"],
         ] {
             let mut snapshots = Vec::new();
@@ -1077,14 +856,8 @@ fn pe_lto_saves_selected_stages_and_native_objects_as_lld_link_does() {
                 std::fs::create_dir(&source_dir).unwrap();
                 let mut objects = Vec::new();
                 for (name, source) in [
-                    (
-                        "helper",
-                        "__declspec(noinline) int helper(int x) { return x + 2; }\n",
-                    ),
-                    (
-                        "entry",
-                        "int helper(int); int entry(void) { return helper(40) - 42; }\n",
-                    ),
+                    ("helper", "__declspec(noinline) int helper(int x) { return x + 2; }\n"),
+                    ("entry", "int helper(int); int entry(void) { return helper(40) - 42; }\n"),
                 ] {
                     let src = source_dir.join(format!("{name}.c"));
                     let obj = source_dir.join(format!("{name}.obj"));
@@ -1103,10 +876,7 @@ fn pe_lto_saves_selected_stages_and_native_objects_as_lld_link_does() {
                     reference_lld(Flavor::LldLink)
                 } else {
                     let mut link = Command::new(env!("CARGO_BIN_EXE_bald"));
-                    link.args(["--no-fork", "--lto-library"])
-                        .arg(&library)
-                        .arg("--lto-adapter")
-                        .arg(&worker);
+                    link.args(["--no-fork", "--lto-library"]).arg(&library).arg("--lto-adapter").arg(&worker);
                     link
                 };
                 link.current_dir(root)
@@ -1121,44 +891,22 @@ fn pe_lto_saves_selected_stages_and_native_objects_as_lld_link_does() {
                     .args(&options);
                 success(&mut link);
                 let files = saved(root);
-                assert!(
-                    !files.is_empty() || options == ["/lldsavetemps:combinedindex"],
-                    "{mode}: {options:?}"
-                );
+                assert!(!files.is_empty() || options == ["/lldsavetemps:combinedindex"], "{mode}: {options:?}");
                 if !reference {
                     for file in &files {
                         let absolute = root.join(file);
                         if file.to_string_lossy().ends_with(".obj") {
-                            success(
-                                Command::new(bin.join("llvm-readobj"))
-                                    .arg("--file-headers")
-                                    .arg(&absolute),
-                            );
-                        } else if [
-                            "preopt",
-                            "promote",
-                            "internalize",
-                            "import",
-                            "opt",
-                            "precodegen",
-                        ]
-                        .iter()
-                        .any(|stage| file.to_string_lossy().ends_with(&format!(".{stage}.bc")))
+                            success(Command::new(bin.join("llvm-readobj")).arg("--file-headers").arg(&absolute));
+                        } else if ["preopt", "promote", "internalize", "import", "opt", "precodegen"]
+                            .iter()
+                            .any(|stage| file.to_string_lossy().ends_with(&format!(".{stage}.bc")))
                         {
-                            success(
-                                Command::new(bin.join("llvm-dis"))
-                                    .arg(&absolute)
-                                    .args(["-o", "-"]),
-                            );
+                            success(Command::new(bin.join("llvm-dis")).arg(&absolute).args(["-o", "-"]));
                         }
                         std::fs::remove_file(absolute).unwrap();
                     }
                     success(&mut link);
-                    assert_eq!(
-                        saved(root),
-                        files,
-                        "missing regenerated {mode} stages: {options:?}"
-                    );
+                    assert_eq!(saved(root), files, "missing regenerated {mode} stages: {options:?}");
                 }
                 snapshots.push(files);
             }

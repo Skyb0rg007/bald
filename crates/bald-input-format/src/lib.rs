@@ -145,16 +145,12 @@ fn archive_input_format<'input>(
         Default::default(),
         false,
         false,
-        remap.map(|f| {
-            Box::new(move |path: &Path, _| f(path, position)) as bald_input_load::Remap<'_>
-        }),
+        remap.map(|f| Box::new(move |path: &Path, _| f(path, position)) as bald_input_load::Remap<'_>),
     )
     .with_chroot(root)
     .with_lld(lld);
     let mut saw_bitcode = false;
-    if let Ok(members) =
-        archive::parse_archive_for_detection(&input_context, archive_path, data, thin)
-    {
+    if let Ok(members) = archive::parse_archive_for_detection(&input_context, archive_path, data, thin) {
         for member in members {
             match header_evidence(member.data) {
                 HeaderEvidence::Recognized(format) => {
@@ -172,24 +168,15 @@ fn archive_input_format<'input>(
     // object. Regular import libraries can consist entirely of these records.
     if !thin
         && let Ok(archive) = coff_archive::Archive::parse(data)
-        && archive
-            .members
-            .iter()
-            .any(|(_, member)| matches!(member, coff_archive::Member::Import(_)))
+        && archive.members.iter().any(|(_, member)| matches!(member, coff_archive::Member::Import(_)))
     {
         return Detection::Recognized(InputFormat::Coff);
     }
-    if saw_bitcode {
-        Detection::AmbiguousBitcode { path }
-    } else {
-        Detection::Unknown { path: Some(path) }
-    }
+    if saw_bitcode { Detection::AmbiguousBitcode { path } } else { Detection::Unknown { path: Some(path) } }
 }
 
 fn is_module_definition_path(path: &Path) -> bool {
-    path.extension()
-        .and_then(std::ffi::OsStr::to_str)
-        .is_some_and(|extension| extension.eq_ignore_ascii_case("def"))
+    path.extension().and_then(std::ffi::OsStr::to_str).is_some_and(|extension| extension.eq_ignore_ascii_case("def"))
 }
 
 pub fn is_module_definition_input(definitions: &[PathBuf], path: &Path) -> bool {
@@ -235,15 +222,7 @@ pub fn detect_with_remap<'input>(
 ) -> (Detection<'input>, Option<ElfArch>, bool) {
     let mut elf_arch = None;
     let mut elf_dense = false;
-    let detection = detect_inner(
-        root,
-        inputs,
-        pe_definitions,
-        &mut elf_arch,
-        &mut elf_dense,
-        remap,
-        lld,
-    );
+    let detection = detect_inner(root, inputs, pe_definitions, &mut elf_arch, &mut elf_dense, remap, lld);
     (detection, elf_arch, elf_dense)
 }
 
@@ -293,9 +272,7 @@ fn detect_inner<'input>(
             if later.is_empty() {
                 later = read_headers(root, &inputs[SERIAL..], pe_definitions, remap, SERIAL);
             }
-            later[index - SERIAL]
-                .take()
-                .expect("every later file input has a header result")
+            later[index - SERIAL].take().expect("every later file input has a header result")
         };
         let (header, n) = match read {
             Ok(header) => header,
@@ -338,9 +315,7 @@ fn detect_inner<'input>(
     // Missing producers stay deferred to the ELF registration walk.
     if first_unknown.is_none()
         && !saw_module_definition
-        && inputs
-            .iter()
-            .all(|input| matches!(&input.kind, InputKind::ScriptFile(file) if file.producer))
+        && inputs.iter().all(|input| matches!(&input.kind, InputKind::ScriptFile(file) if file.producer))
     {
         for (position, input) in inputs.iter().enumerate() {
             let InputKind::ScriptFile(file) = &input.kind else {
@@ -357,16 +332,8 @@ fn detect_inner<'input>(
                 *elf_dense = elf_header_dense(&header[..n]);
                 return Detection::Recognized(format);
             }
-            if header.starts_with(bald_ar::ARCHIVE_MAGIC) || header.starts_with(bald_ar::THIN_MAGIC)
-            {
-                let found = archive_input_format(
-                    root,
-                    &file.path,
-                    elf_arch,
-                    elf_dense,
-                    remap,
-                    (lld, position),
-                );
+            if header.starts_with(bald_ar::ARCHIVE_MAGIC) || header.starts_with(bald_ar::THIN_MAGIC) {
+                let found = archive_input_format(root, &file.path, elf_arch, elf_dense, remap, (lld, position));
                 if matches!(found, Detection::Recognized(_)) {
                     return found;
                 }
@@ -378,9 +345,7 @@ fn detect_inner<'input>(
     } else if let Some(path) = first_bitcode {
         Detection::AmbiguousBitcode { path }
     } else {
-        Detection::Unknown {
-            path: first_unknown,
-        }
+        Detection::Unknown { path: first_unknown }
     }
 }
 
@@ -423,9 +388,7 @@ fn read_headers(
     base: usize,
 ) -> Vec<Option<std::io::Result<Header>>> {
     let read = |(index, input): (usize, &Input<'_>)| match &input.kind {
-        InputKind::NativeFile(path) if !input.binary => {
-            Some(read_remapped_header(root, path, remap, base + index))
-        }
+        InputKind::NativeFile(path) if !input.binary => Some(read_remapped_header(root, path, remap, base + index)),
         InputKind::ScriptFile(file) if !input.binary && !file.producer => {
             Some(read_remapped_header(root, &file.path, remap, base + index))
         }
@@ -448,11 +411,7 @@ fn read_headers(
     let mut headers: Vec<Option<std::io::Result<Header>>> =
         std::iter::repeat_with(|| None).take(inputs.len()).collect();
     bald_execution::threads::scope(|scope| {
-        for (part, (out, inputs)) in headers
-            .chunks_mut(chunk)
-            .zip(inputs.chunks(chunk))
-            .enumerate()
-        {
+        for (part, (out, inputs)) in headers.chunks_mut(chunk).zip(inputs.chunks(chunk)).enumerate() {
             scope.spawn(move || {
                 for (index, (out, input)) in out.iter_mut().zip(inputs).enumerate() {
                     *out = read((part * chunk + index, input));
@@ -476,13 +435,8 @@ mod input_format_tests {
                 header[4] = class;
                 header[5] = order;
                 let at = if class == 1 { 48 } else { 60 };
-                for (count, dense) in [(0u16, false), (8_191, false), (8_192, true), (65_535, true)]
-                {
-                    let pair = if order == 1 {
-                        count.to_le_bytes()
-                    } else {
-                        count.to_be_bytes()
-                    };
+                for (count, dense) in [(0u16, false), (8_191, false), (8_192, true), (65_535, true)] {
+                    let pair = if order == 1 { count.to_le_bytes() } else { count.to_be_bytes() };
                     header[at..at + 2].copy_from_slice(&pair);
                     assert_eq!(elf_header_dense(&header), dense);
                 }
@@ -491,10 +445,7 @@ mod input_format_tests {
                 }
                 header[at..at + 2].fill(0);
                 header[if class == 1 { 32 } else { 40 }] = 1;
-                assert!(
-                    elf_header_dense(&header),
-                    "extended count is conservatively dense"
-                );
+                assert!(elf_header_dense(&header), "extended count is conservatively dense");
                 header[0] = 0;
                 assert!(!elf_header_dense(&header));
             }
@@ -535,17 +486,10 @@ mod input_format_tests {
         header[18..20].copy_from_slice(&bald_elf_types::EM_RISCV.to_le_bytes());
         for archived in [false, true] {
             let path = dir.path().join(if archived { "only.a" } else { "input.o" });
-            let data = if archived {
-                ar_with_member(&header)
-            } else {
-                header.to_vec()
-            };
+            let data = if archived { ar_with_member(&header) } else { header.to_vec() };
             std::fs::write(&path, data).unwrap();
             let path_arg = path.display().to_string();
-            let args = bald_args::parse([path_arg.as_str()].into_iter())
-                .unwrap()
-                .continue_value()
-                .unwrap();
+            let args = bald_args::parse([path_arg.as_str()].into_iter()).unwrap().continue_value().unwrap();
             let (detection, arch) = detect_with_elf_arch(None, &args.common.inputs, &[]);
             assert!(matches!(detection, Detection::Recognized(InputFormat::Elf)));
             assert_eq!(arch, Some(ElfArch::Riscv64));
@@ -558,40 +502,21 @@ mod input_format_tests {
         let raw = dir.path().join("blob");
         std::fs::write(&raw, macho::MH_MAGIC_64.to_le_bytes()).unwrap();
         let name = raw.to_str().unwrap();
-        let args = bald_args::parse(["-b", "binary", name].into_iter())
-            .unwrap()
-            .continue_value()
-            .unwrap();
-        assert!(matches!(
-            detect(&args.common.inputs, &[]),
-            Detection::Unknown { path: None }
-        ));
+        let args = bald_args::parse(["-b", "binary", name].into_iter()).unwrap().continue_value().unwrap();
+        assert!(matches!(detect(&args.common.inputs, &[]), Detection::Unknown { path: None }));
         // Include the parallel-header tail: the unreadable logical name may
         // be valid after the loader applies a remap during reproduction.
         let mut inputs = vec![args.common.inputs[0].clone(); 256];
         for input in &mut inputs {
             input.kind = InputKind::File("missing-but-remapped".into());
         }
-        assert!(matches!(
-            detect(&inputs, &[]),
-            Detection::Unknown { path: None }
-        ));
-        assert!(
-            read_headers(None, &inputs, &[], None, 0)
-                .iter()
-                .all(Option::is_none)
-        );
+        assert!(matches!(detect(&inputs, &[]), Detection::Unknown { path: None }));
+        assert!(read_headers(None, &inputs, &[], None, 0).iter().all(Option::is_none));
         let native = dir.path().join("native.o");
         std::fs::write(&native, bald_elf_types::ELF_MAGIC).unwrap();
-        let args = bald_args::parse([native.to_str().unwrap()].into_iter())
-            .unwrap()
-            .continue_value()
-            .unwrap();
+        let args = bald_args::parse([native.to_str().unwrap()].into_iter()).unwrap().continue_value().unwrap();
         inputs.extend(args.common.inputs);
-        assert!(matches!(
-            detect(&inputs, &[]),
-            Detection::Recognized(InputFormat::Elf)
-        ));
+        assert!(matches!(detect(&inputs, &[]), Detection::Recognized(InputFormat::Elf)));
     }
 
     fn ar_with_member(body: &[u8]) -> Vec<u8> {
@@ -624,18 +549,9 @@ mod input_format_tests {
     fn recognizes_supported_object_headers() {
         let mut coff_header = [0u8; 20];
         coff_header[..2].copy_from_slice(&bald_coff_types::IMAGE_FILE_MACHINE_AMD64.to_le_bytes());
-        assert_eq!(
-            header_evidence(&bald_elf_types::ELF_MAGIC),
-            HeaderEvidence::Recognized(InputFormat::Elf)
-        );
-        assert_eq!(
-            header_evidence(&macho::MH_MAGIC_64.to_le_bytes()),
-            HeaderEvidence::Recognized(InputFormat::Macho)
-        );
-        assert_eq!(
-            header_evidence(&coff_header),
-            HeaderEvidence::Recognized(InputFormat::Coff)
-        );
+        assert_eq!(header_evidence(&bald_elf_types::ELF_MAGIC), HeaderEvidence::Recognized(InputFormat::Elf));
+        assert_eq!(header_evidence(&macho::MH_MAGIC_64.to_le_bytes()), HeaderEvidence::Recognized(InputFormat::Macho));
+        assert_eq!(header_evidence(&coff_header), HeaderEvidence::Recognized(InputFormat::Coff));
         assert_eq!(header_evidence(b"not an object"), HeaderEvidence::Unknown);
         assert_eq!(header_evidence(&[0; 64]), HeaderEvidence::Unknown);
         assert_eq!(header_evidence(b"BC\xc0\xde"), HeaderEvidence::Bitcode);
@@ -645,14 +561,8 @@ mod input_format_tests {
     fn archive_only_links_use_their_members_format() {
         let mut coff_header = [0u8; 20];
         coff_header[..2].copy_from_slice(&bald_coff_types::IMAGE_FILE_MACHINE_AMD64.to_le_bytes());
-        assert_eq!(
-            archived_format(&bald_elf_types::ELF_MAGIC),
-            InputFormat::Elf
-        );
-        assert_eq!(
-            archived_format(&macho::MH_MAGIC_64.to_le_bytes()),
-            InputFormat::Macho
-        );
+        assert_eq!(archived_format(&bald_elf_types::ELF_MAGIC), InputFormat::Elf);
+        assert_eq!(archived_format(&macho::MH_MAGIC_64.to_le_bytes()), InputFormat::Macho);
         assert_eq!(archived_format(&coff_header), InputFormat::Coff);
     }
 
@@ -661,8 +571,7 @@ mod input_format_tests {
         let names = b"symbol\0fixture.dll\0";
         let mut short_import = vec![0u8; 20 + names.len()];
         short_import[2..4].copy_from_slice(&0xffffu16.to_le_bytes());
-        short_import[6..8]
-            .copy_from_slice(&bald_coff_types::IMAGE_FILE_MACHINE_AMD64.to_le_bytes());
+        short_import[6..8].copy_from_slice(&bald_coff_types::IMAGE_FILE_MACHINE_AMD64.to_le_bytes());
         short_import[12..16].copy_from_slice(&(names.len() as u32).to_le_bytes());
         short_import[18..20].copy_from_slice(&(coff_archive::IMPORT_NAME_NAME << 2).to_le_bytes());
         short_import[20..].copy_from_slice(names);
@@ -675,28 +584,17 @@ mod input_format_tests {
         let definition = dir.path().join("exports.DEF");
         std::fs::write(&definition, "EXPORTS forwarded=KERNEL32.Sleep\n").unwrap();
         let def_arg = definition.display().to_string();
-        let args = bald_args::parse([def_arg.as_str()].into_iter())
-            .unwrap()
-            .continue_value()
-            .unwrap();
-        assert!(matches!(
-            detect(&args.common.inputs, &args.pe.definitions),
-            Detection::Recognized(InputFormat::Coff)
-        ));
+        let args = bald_args::parse([def_arg.as_str()].into_iter()).unwrap().continue_value().unwrap();
+        assert!(matches!(detect(&args.common.inputs, &args.pe.definitions), Detection::Recognized(InputFormat::Coff)));
 
         let object = dir.path().join("input.obj");
         let mut coff_header = [0u8; 20];
         coff_header[..2].copy_from_slice(&bald_coff_types::IMAGE_FILE_MACHINE_AMD64.to_le_bytes());
         std::fs::write(&object, coff_header).unwrap();
         let object_arg = object.display().to_string();
-        let args = bald_args::parse([def_arg.as_str(), object_arg.as_str()].into_iter())
-            .unwrap()
-            .continue_value()
-            .unwrap();
-        assert!(matches!(
-            detect(&args.common.inputs, &args.pe.definitions),
-            Detection::Recognized(InputFormat::Coff)
-        ));
+        let args =
+            bald_args::parse([def_arg.as_str(), object_arg.as_str()].into_iter()).unwrap().continue_value().unwrap();
+        assert!(matches!(detect(&args.common.inputs, &args.pe.definitions), Detection::Recognized(InputFormat::Coff)));
     }
 
     #[test]
@@ -705,10 +603,7 @@ mod input_format_tests {
         let unknown = dir.path().join("script.ld");
         std::fs::write(&unknown, "SECTIONS {}\n").unwrap();
         let unknown_arg = unknown.display().to_string();
-        let args = bald_args::parse([unknown_arg.as_str()].into_iter())
-            .unwrap()
-            .continue_value()
-            .unwrap();
+        let args = bald_args::parse([unknown_arg.as_str()].into_iter()).unwrap().continue_value().unwrap();
         assert!(matches!(
             detect(&args.common.inputs, &[]),
             Detection::Unknown { path: Some(path) } if path == unknown
@@ -717,10 +612,7 @@ mod input_format_tests {
         let bitcode = dir.path().join("input.bc");
         std::fs::write(&bitcode, b"BC\xc0\xde").unwrap();
         let bitcode_arg = bitcode.display().to_string();
-        let args = bald_args::parse([bitcode_arg.as_str()].into_iter())
-            .unwrap()
-            .continue_value()
-            .unwrap();
+        let args = bald_args::parse([bitcode_arg.as_str()].into_iter()).unwrap().continue_value().unwrap();
         assert!(matches!(
             detect(&args.common.inputs, &[]),
             Detection::AmbiguousBitcode { path } if path == bitcode
@@ -728,10 +620,7 @@ mod input_format_tests {
 
         let missing = dir.path().join("missing.o");
         let missing_arg = missing.display().to_string();
-        let args = bald_args::parse([missing_arg.as_str()].into_iter())
-            .unwrap()
-            .continue_value()
-            .unwrap();
+        let args = bald_args::parse([missing_arg.as_str()].into_iter()).unwrap().continue_value().unwrap();
         assert!(matches!(
             detect(&args.common.inputs, &[]),
             Detection::Unreadable(error) if error.path() == missing

@@ -1,9 +1,7 @@
 //! The GOT and the IFUNC sections (`.iplt`, `.igot`, `.rela.iplt`), and
 //! where a target's loader wants its `IRELATIVE` records.
 
-use bald_elf_types::{
-    Arch, SHF_ALLOC, SHF_EXECINSTR, SHF_WRITE, SHT_NOBITS, SHT_PROGBITS, SHT_REL, SHT_RELA,
-};
+use bald_elf_types::{Arch, SHF_ALLOC, SHF_EXECINSTR, SHF_WRITE, SHT_NOBITS, SHT_PROGBITS, SHT_REL, SHT_RELA};
 use bald_got_types::{GotEntry, GotTable, GotTarget};
 use bald_layout_merge_types::OutputSectionId;
 use bald_layout_script_types::OutSecs;
@@ -21,13 +19,7 @@ impl IfuncRouting {
     /// `has_plt`: the image has PLT entries, and so the `.got.plt` that
     /// DT_JMPREL comes with; without them the records go in `.rel[a].dyn`,
     /// which a loader always reads.
-    pub fn new(
-        has_dynamic_info: bool,
-        shared: bool,
-        has_dsos: bool,
-        has_plt: bool,
-        arch: Arch,
-    ) -> Self {
+    pub fn new(has_dynamic_info: bool, shared: bool, has_dsos: bool, has_plt: bool, arch: Arch) -> Self {
         // ARM's loader resolves nothing but JUMP_SLOT and TLS_DESC lazily,
         // glibc's LoongArch loader accepts only JUMP_SLOT in the lazily bound
         // table ("unexpected PLT reloc type 0x0c"), and its PowerPC ones bind
@@ -41,10 +33,7 @@ impl IfuncRouting {
             && !matches!(arch, Arch::Arm | Arch::ArmBe | Arch::Sparc64 | Arch::Ppc32)
             && !arch.is_ppc64()
             && !arch.is_loongarch();
-        Self {
-            in_jmprel: jmprel,
-            in_rela_dyn: has_dynamic_info && !jmprel,
-        }
+        Self { in_jmprel: jmprel, in_rela_dyn: has_dynamic_info && !jmprel }
     }
 }
 
@@ -76,9 +65,7 @@ pub fn configure_ifunc_sections(
         Arch::Ppc32 => count * bald_elf_ppc32::PLT_ENTRY_SIZE,
         Arch::Aarch64 | Arch::Aarch64Be if pac => count * 24,
         // `-z retpolineplt`: the stubs jump to a thunk after them.
-        Arch::X86_64 | Arch::X86 if retpoline => {
-            count * IPLT_ENTRY_SIZE + bald_x86_retpoline::IPLT_THUNK_SIZE
-        }
+        Arch::X86_64 | Arch::X86 if retpoline => count * IPLT_ENTRY_SIZE + bald_x86_retpoline::IPLT_THUNK_SIZE,
         _ => count * IPLT_ENTRY_SIZE,
     };
 
@@ -96,11 +83,8 @@ pub fn configure_ifunc_sections(
     let rela_iplt = if routing.in_jmprel || routing.in_rela_dyn {
         None
     } else {
-        let (name, section_type) = if arch.uses_rela() {
-            (b".rela.iplt".as_slice(), SHT_RELA)
-        } else {
-            (b".rel.iplt".as_slice(), SHT_REL)
-        };
+        let (name, section_type) =
+            if arch.uses_rela() { (b".rela.iplt".as_slice(), SHT_RELA) } else { (b".rel.iplt".as_slice(), SHT_REL) };
         let section_index = outsecs.get_sec(name, SHF_ALLOC, section_type);
 
         outsecs.secs[section_index].size = count * rel_bytes;
@@ -128,18 +112,10 @@ pub fn configure_got_section(
     // TOC-relative references reach from there, so a link with either has a
     // GOT, writable to sit with `.toc`.
     let toc = toc_base || resolution.lookup(b".TOC.").is_some();
-    if got.entries.is_empty()
-        && resolution.lookup(b"_GLOBAL_OFFSET_TABLE_").is_none()
-        && !toc
-        && !force
-    {
+    if got.entries.is_empty() && resolution.lookup(b"_GLOBAL_OFFSET_TABLE_").is_none() && !toc && !force {
         return None;
     }
-    let flags = if dynamic || toc {
-        SHF_ALLOC | SHF_WRITE
-    } else {
-        SHF_ALLOC
-    };
+    let flags = if dynamic || toc { SHF_ALLOC | SHF_WRITE } else { SHF_ALLOC };
     let index = outsecs.get_payload_sec(b".got", flags, SHT_PROGBITS);
     let section = &mut outsecs.secs[index];
     section.flags |= flags;
@@ -177,17 +153,14 @@ pub fn count_tls_relocations(
     got.entries
         .iter()
         .map(|&(entry, _)| match entry {
-            GotEntry::TpOff(target) | GotEntry::NegTpOff(target) => {
-                u64::from(uses_dynsym(target) || shared)
-            }
+            GotEntry::TpOff(target) | GotEntry::NegTpOff(target) => u64::from(uses_dynsym(target) || shared),
             GotEntry::TpOffAt(..) => {
                 let target = got.tpoff_entry(entry).expect("interned TP offset").0;
                 u64::from(shared || uses_dynsym(target))
             }
-            GotEntry::DtpOff(_) | GotEntry::DtpOffAt(..) => u64::from(
-                got.dtpoff_entry(entry)
-                    .is_some_and(|(target, _)| uses_dynsym(target)),
-            ),
+            GotEntry::DtpOff(_) | GotEntry::DtpOffAt(..) => {
+                u64::from(got.dtpoff_entry(entry).is_some_and(|(target, _)| uses_dynsym(target)))
+            }
             // A symbolic tls_index always needs both module and offset, even without PT_INTERP (the loader can be invoked directly).
             GotEntry::TlsIndex(target) if uses_dynsym(target) => 2,
             GotEntry::TlsIndex(_) => u64::from(loader),

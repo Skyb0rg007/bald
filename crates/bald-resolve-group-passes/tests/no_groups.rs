@@ -32,18 +32,9 @@ impl<'link> ExtractionInput<'link> for Input {
 #[test]
 fn an_archive_can_repeat_its_map_without_group_tracking() {
     let files = [
-        Input {
-            name: "main.o",
-            rank: 2,
-        },
-        Input {
-            name: "liba.a(a.o)",
-            rank: 4,
-        },
-        Input {
-            name: "liba.a(b.o)",
-            rank: 4,
-        },
+        Input { name: "main.o", rank: 2 },
+        Input { name: "liba.a(a.o)", rank: 4 },
+        Input { name: "liba.a(b.o)", rank: 4 },
     ];
     let keys = NameHashContext::default();
     let lazy = build_lazy_table(keys.keys(), &files, &[(&[][..], 0); 3]);
@@ -61,14 +52,7 @@ fn an_archive_can_repeat_its_map_without_group_tracking() {
             assert!(tracker.allows(visit));
         }
     }
-    tracker.extracted(
-        &lazy,
-        (1, visit),
-        &[LazySym::StrongUndef(b"need")],
-        &[],
-        &[None],
-        &rename,
-    );
+    tracker.extracted(&lazy, (1, visit), &[LazySym::StrongUndef(b"need")], &[], &[None], &rename);
 }
 
 #[test]
@@ -76,18 +60,9 @@ fn group_ranks_and_ambiguous_rank_order_keep_tracking() {
     let keys = NameHashContext::default();
     for ranks in [[2, 4, 4], [2, 6, 4]] {
         let files = [
-            Input {
-                name: "main.o",
-                rank: ranks[0],
-            },
-            Input {
-                name: "liba.a(a.o)",
-                rank: ranks[1],
-            },
-            Input {
-                name: "libb.a(b.o)",
-                rank: ranks[2],
-            },
+            Input { name: "main.o", rank: ranks[0] },
+            Input { name: "liba.a(a.o)", rank: ranks[1] },
+            Input { name: "libb.a(b.o)", rank: ranks[2] },
         ];
         let lazy = build_lazy_table(keys.keys(), &files, &[(&[][..], 0); 3]);
         assert!(lazy.order().needs_group_tracking());

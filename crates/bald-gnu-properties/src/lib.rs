@@ -10,15 +10,15 @@ use rustc_hash::FxHashMap;
 use std::sync::atomic::{AtomicBool, Ordering};
 
 use bald_aarch64_encoding::{
-    GNU_PROPERTY_AARCH64_FEATURE_1_AND, GNU_PROPERTY_AARCH64_FEATURE_1_BTI,
-    GNU_PROPERTY_AARCH64_FEATURE_1_GCS, GNU_PROPERTY_AARCH64_FEATURE_1_PAC,
+    GNU_PROPERTY_AARCH64_FEATURE_1_AND, GNU_PROPERTY_AARCH64_FEATURE_1_BTI, GNU_PROPERTY_AARCH64_FEATURE_1_GCS,
+    GNU_PROPERTY_AARCH64_FEATURE_1_PAC,
 };
 use bald_args_elf::{CetOptions, CetReport};
 use bald_elf_types::{
     GNU_PROPERTY_1_NEEDED, GNU_PROPERTY_1_NEEDED_INDIRECT_EXTERN_ACCESS, GNU_PROPERTY_LOPROC,
-    GNU_PROPERTY_X86_FEATURE_1_AND, GNU_PROPERTY_X86_FEATURE_1_IBT,
-    GNU_PROPERTY_X86_FEATURE_1_LAM_U48, GNU_PROPERTY_X86_FEATURE_1_LAM_U57,
-    GNU_PROPERTY_X86_FEATURE_1_SHSTK, GNU_PROPERTY_X86_ISA_1_NEEDED, GNU_PROPERTY_X86_ISA_1_USED,
+    GNU_PROPERTY_X86_FEATURE_1_AND, GNU_PROPERTY_X86_FEATURE_1_IBT, GNU_PROPERTY_X86_FEATURE_1_LAM_U48,
+    GNU_PROPERTY_X86_FEATURE_1_LAM_U57, GNU_PROPERTY_X86_FEATURE_1_SHSTK, GNU_PROPERTY_X86_ISA_1_NEEDED,
+    GNU_PROPERTY_X86_ISA_1_USED,
 };
 use bald_input_types::{FileRef, InputSectionId};
 use bald_layout_bin_attrs::{is_and_property, is_or_and_property, is_or_property};
@@ -42,40 +42,26 @@ pub fn merge(
     target: Target,
 ) -> Result<Vec<GnuProperty>> {
     let Target { x86, aarch64, lld } = target;
-    anyhow::ensure!(
-        aarch64 || cet.pauth_report == CetReport::None,
-        "-z pauth-report only supported on AArch64"
-    );
-    let riscv = files
-        .iter()
-        .any(|file| file.e_machine == bald_elf_types::EM_RISCV);
+    anyhow::ensure!(aarch64 || cet.pauth_report == CetReport::None, "-z pauth-report only supported on AArch64");
+    let riscv = files.iter().any(|file| file.e_machine == bald_elf_types::EM_RISCV);
     let mut merged = Merged::default();
     // Virtual COMMON blocks, appended after the objects, carry no notes.
-    let virtual_files = (files.iter().rev())
-        .take_while(|file| file.common_storage.is_some())
-        .count();
+    let virtual_files = (files.iter().rev()).take_while(|file| file.common_storage.is_some()).count();
     let files = &files[..files.len() - virtual_files];
     // A `-b binary` blob (EM_NONE, unlike the IR COMDAT holder Bald makes
     // no groups) holds no code and is never reported as lacking a property.
     // GNU ld still merges it as an input without properties, which clears
     // every AND and OR_AND property; ld.lld merges ELF objects only.
-    let has_code =
-        |file: &FileRef<'_>| file.e_machine != 0 && !file.section_features.just_symbols();
+    let has_code = |file: &FileRef<'_>| file.e_machine != 0 && !file.section_features.just_symbols();
     let blob = |file: &FileRef<'_>| {
-        file.e_machine == 0
-            && file.comdat_groups.is_empty()
-            && !file.section_features.just_symbols()
+        file.e_machine == 0 && file.comdat_groups.is_empty() && !file.section_features.just_symbols()
     };
     let member = |file: &&FileRef<'_>| has_code(file) || (!lld && blob(file));
     let code_files = files.iter().filter(member).count();
     // Per-file feature bits, only when a report asks who lacks them.
     let (feature, reports) = feature_reports(cet, x86, aarch64, lld);
     let report = !reports.is_empty();
-    let mut feature_bits = if report {
-        vec![0u32; files.len()]
-    } else {
-        Vec::new()
-    };
+    let mut feature_bits = if report { vec![0u32; files.len()] } else { Vec::new() };
     // Every object's note is cold: read and parse them in parallel (Chrome
     // arm64: 10 ms on one thread), then merge in input order.
     // Payloads of other sizes in the properties merged as 4-byte words make a
@@ -94,33 +80,21 @@ pub fn merge(
     let code_files = code_files + just_symbols.len();
     let parsed = property_inputs
         .par_iter()
-        .map(
-            |&section| -> Result<(Vec<(u32, u32)>, metadata::Metadata)> {
-                let file = &files[section.file().index()];
-                let index = section.section().index();
-                let data = file.section_bytes(index)?;
-                let align = file.sections.get(index).map_or(0, |shdr| shdr.sh_addralign);
-                // As GNU ld does, warn and ignore the file's properties.
-                Ok(
-                    match metadata::read(
-                        data,
-                        file.big_endian,
-                        file.elf32,
-                        align,
-                        lld,
-                        four_byte,
-                        aarch64,
-                    ) {
-                        Ok(metadata) => metadata,
-                        Err(corrupt) if corrupt.fatal => bail!("{}: {corrupt}", file.name),
-                        Err(corrupt) => {
-                            diagnostics.warn(format_args!("{}: {corrupt}", file.name));
-                            Default::default()
-                        }
-                    },
-                )
-            },
-        )
+        .map(|&section| -> Result<(Vec<(u32, u32)>, metadata::Metadata)> {
+            let file = &files[section.file().index()];
+            let index = section.section().index();
+            let data = file.section_bytes(index)?;
+            let align = file.sections.get(index).map_or(0, |shdr| shdr.sh_addralign);
+            // As GNU ld does, warn and ignore the file's properties.
+            Ok(match metadata::read(data, file.big_endian, file.elf32, align, lld, four_byte, aarch64) {
+                Ok(metadata) => metadata,
+                Err(corrupt) if corrupt.fatal => bail!("{}: {corrupt}", file.name),
+                Err(corrupt) => {
+                    diagnostics.warn(format_args!("{}: {corrupt}", file.name));
+                    Default::default()
+                }
+            })
+        })
         .collect::<Vec<_>>();
     // Each AArch64 object's GNU_PROPERTY_AARCH64_FEATURE_1_AND, `None` for
     // one with neither a property nor build attributes giving it. An object
@@ -144,15 +118,12 @@ pub fn merge(
     let mut metadata = metadata::Metadata::default();
     let mut pauth_inputs: Vec<Option<CoreInfo>> = Vec::new();
     // No extra per-object storage when no note marks this link for PAuth.
-    let mut pauth_note_bits = if aarch64
-        && parsed
-            .iter()
-            .any(|input| matches!(input, Ok((_, metadata)) if metadata.pauth.is_some()))
-    {
-        vec![0u32; files.len()]
-    } else {
-        Vec::new()
-    };
+    let mut pauth_note_bits =
+        if aarch64 && parsed.iter().any(|input| matches!(input, Ok((_, metadata)) if metadata.pauth.is_some())) {
+            vec![0u32; files.len()]
+        } else {
+            Vec::new()
+        };
     for (&section, properties) in property_inputs.iter().zip(parsed) {
         debug_assert!(section.file().get() < u32::MAX);
         // SAFETY: finish_link_expanded bounds the finalized file count to
@@ -173,12 +144,7 @@ pub fn merge(
         metadata.merge(input_metadata);
         for (kind, value) in properties {
             if x86 {
-                report_isa_level(
-                    cet.isa_level_report,
-                    files[section.file().index()].name,
-                    kind,
-                    value,
-                );
+                report_isa_level(cet.isa_level_report, files[section.file().index()].name, kind, value);
             }
             if riscv && kind == 0xc000_0000 && value & 5 == 5 {
                 bail!("incompatible RISC-V CFI landing-pad properties: UNLABELED and FUNC_SIG");
@@ -215,21 +181,17 @@ pub fn merge(
                 };
                 let note = pauth_inputs.get(index).copied().flatten();
                 if note.is_some()
-                    && let Some(bits) =
-                        attribute_features(data, file.big_endian).filter(|&bits| bits != 0)
+                    && let Some(bits) = attribute_features(data, file.big_endian).filter(|&bits| bits != 0)
                     && pauth_note_bits[index] != bits
                 {
-                    bail!(
-                        "{} GNU properties and build attributes have conflicting AArch64 PAuth data",
-                        file.name
-                    );
+                    bail!("{} GNU properties and build attributes have conflicting AArch64 PAuth data", file.name);
                 }
                 if note.is_some() || attributes.is_some() {
                     if pauth_inputs.is_empty() {
                         pauth_inputs.resize(files.len(), None);
                     }
-                    pauth_inputs[index] = pauth::reconcile(note, attributes)
-                        .map_err(|error| anyhow::anyhow!("{} {error}", file.name))?;
+                    pauth_inputs[index] =
+                        pauth::reconcile(note, attributes).map_err(|error| anyhow::anyhow!("{} {error}", file.name))?;
                 }
             }
         }
@@ -249,8 +211,7 @@ pub fn merge(
     };
     for (index, donor) in just_symbols.iter().enumerate() {
         let properties = &donor.properties;
-        let fi = std::num::NonZeroU32::new(u32::try_from(files.len() + index + 1)?)
-            .expect("one more than an index");
+        let fi = std::num::NonZeroU32::new(u32::try_from(files.len() + index + 1)?).expect("one more than an index");
         let (mut aarch64_value, mut feature_value) = (None, 0);
         for &(kind, value) in properties {
             match merged.add(fi, kind, value, (x86, aarch64, riscv)) {
@@ -268,11 +229,7 @@ pub fn merge(
             feature_bits.push(feature_value);
         }
     }
-    let Merged {
-        and_props,
-        or_and_props,
-        or_props,
-    } = merged;
+    let Merged { and_props, or_and_props, or_props } = merged;
     let mut props: FxHashMap<u32, u32> = and_props
         .into_iter()
         .map(|(kind, (all, count, file, current))| (kind, (all & current, count, file)))
@@ -311,8 +268,7 @@ pub fn merge(
     }
     match cet.indirect_extern_access {
         Some(true) => {
-            *props.entry(GNU_PROPERTY_1_NEEDED).or_default() |=
-                GNU_PROPERTY_1_NEEDED_INDIRECT_EXTERN_ACCESS;
+            *props.entry(GNU_PROPERTY_1_NEEDED).or_default() |= GNU_PROPERTY_1_NEEDED_INDIRECT_EXTERN_ACCESS;
         }
         Some(false) => {
             if let Some(value) = props.get_mut(&GNU_PROPERTY_1_NEEDED) {
@@ -335,8 +291,7 @@ pub fn merge(
     if report {
         let names = files.iter().map(|file| (file.name, has_code(file)));
         let names = names.chain(just_symbols.iter().map(|donor| (donor.name, true)));
-        let inputs = (names.zip(feature_bits))
-            .filter_map(|((name, code), bits)| code.then_some((name, bits)));
+        let inputs = (names.zip(feature_bits)).filter_map(|((name, code), bits)| code.then_some((name, bits)));
         report_missing(diagnostics, inputs, &reports)?;
     }
     let mut props: Vec<GnuProperty> = props
@@ -344,13 +299,7 @@ pub fn merge(
         .filter(|&(kind, value)| value != 0 || x86 && is_or_and_property(kind))
         .map(|(kind, value)| GnuProperty::new(kind, value))
         .collect();
-    metadata.append(
-        &mut props,
-        files
-            .iter()
-            .find(|file| has_code(file))
-            .is_some_and(|file| file.elf32),
-    );
+    metadata.append(&mut props, files.iter().find(|file| has_code(file)).is_some_and(|file| file.elf32));
     // ld.lld writes only the x86 feature word.
     if lld && x86 {
         props.retain(|property| property.kind == GNU_PROPERTY_X86_FEATURE_1_AND);
@@ -471,11 +420,8 @@ fn attribute_features(data: &[u8], big: bool) -> Option<u32> {
             (data, blob) = (&data[1..], None);
             continue;
         }
-        let length = if big {
-            bald_binary_read::read_u32_be(data, 0)?
-        } else {
-            bald_binary_read::read_u32_le(data, 0)?
-        } as usize;
+        let length = if big { bald_binary_read::read_u32_be(data, 0)? } else { bald_binary_read::read_u32_le(data, 0)? }
+            as usize;
         if !(4..=data.len()).contains(&length) {
             return None;
         }
@@ -516,12 +462,7 @@ pub fn aarch64_pauth(properties: &[GnuProperty]) -> Option<(u64, u64)> {
     properties
         .iter()
         .find(|property| property.kind == pauth::PROPERTY && property.size == 16)
-        .map(|property| {
-            (
-                u64::from(property.value) | u64::from(property.upper) << 32,
-                property.tail,
-            )
-        })
+        .map(|property| (u64::from(property.value) | u64::from(property.upper) << 32, property.tail))
 }
 
 /// The merged AArch64 build attributes: BTI, PAC and GCS feature bits.
@@ -530,11 +471,7 @@ pub fn aarch64_attributes(properties: &[GnuProperty], big: bool) -> Vec<u8> {
     let name = b"aeabi_feature_and_bits\0";
     let length = (4 + name.len() + 2 + 6) as u32;
     let mut out = vec![b'A'];
-    out.extend_from_slice(&if big {
-        length.to_be_bytes()
-    } else {
-        length.to_le_bytes()
-    });
+    out.extend_from_slice(&if big { length.to_be_bytes() } else { length.to_le_bytes() });
     out.extend_from_slice(name);
     // Optional, ULEB128 values, then Tag_Feature_BTI, _PAC and _GCS.
     out.extend_from_slice(&[1, 0]);
@@ -558,12 +495,7 @@ type FeatureReport = (u32, &'static str, &'static str, CetReport);
 /// gcs=always`, `-z gcs-report` on AArch64. GNU ld does not report a bit
 /// that `-z ibt`, `-z shstk` or `-z lam-u48`/`-z lam-u57` sets in the
 /// output; lld checks the inputs whatever it forces.
-fn feature_reports(
-    cet: CetOptions,
-    x86: bool,
-    aarch64: bool,
-    lld: bool,
-) -> (u32, Vec<FeatureReport>) {
+fn feature_reports(cet: CetOptions, x86: bool, aarch64: bool, lld: bool) -> (u32, Vec<FeatureReport>) {
     let mut reports = Vec::new();
     if x86 {
         let forced = |set: bool| set && !lld;
@@ -628,12 +560,7 @@ fn feature_reports(
         if gcs != CetReport::None {
             let report = gcs;
             let name = "GNU_PROPERTY_AARCH64_FEATURE_1_GCS";
-            reports.push((
-                GNU_PROPERTY_AARCH64_FEATURE_1_GCS,
-                name,
-                "gcs-report",
-                report,
-            ));
+            reports.push((GNU_PROPERTY_AARCH64_FEATURE_1_GCS, name, "gcs-report", report));
         }
     }
     (GNU_PROPERTY_AARCH64_FEATURE_1_AND, reports)
@@ -660,11 +587,7 @@ pub fn report_dynamic<'a>(
     }
     let name = "GNU_PROPERTY_AARCH64_FEATURE_1_GCS";
     let option = "gcs-report-dynamic";
-    report_missing(
-        diagnostics,
-        dsos,
-        &[(GNU_PROPERTY_AARCH64_FEATURE_1_GCS, name, option, report)],
-    )
+    report_missing(diagnostics, dsos, &[(GNU_PROPERTY_AARCH64_FEATURE_1_GCS, name, option, report)])
 }
 
 /// Name each input that lacks a reported feature bit, in input order.
@@ -734,8 +657,8 @@ mod tests {
     use bald_aarch64_encoding::GNU_PROPERTY_AARCH64_FEATURE_1_AND;
     use bald_args_elf::{CetOptions, CetReport};
     use bald_elf_types::{
-        GNU_PROPERTY_X86_FEATURE_1_IBT, GNU_PROPERTY_X86_FEATURE_1_LAM_U48,
-        GNU_PROPERTY_X86_FEATURE_1_LAM_U57, GNU_PROPERTY_X86_FEATURE_1_SHSTK,
+        GNU_PROPERTY_X86_FEATURE_1_IBT, GNU_PROPERTY_X86_FEATURE_1_LAM_U48, GNU_PROPERTY_X86_FEATURE_1_LAM_U57,
+        GNU_PROPERTY_X86_FEATURE_1_SHSTK,
     };
 
     fn reported(cet: CetOptions, lld: bool) -> Vec<u32> {
@@ -758,34 +681,17 @@ mod tests {
             GNU_PROPERTY_X86_FEATURE_1_SHSTK,
         ];
         assert_eq!(reported(report, false), all);
-        let ibt = CetOptions {
-            ibt: true,
-            ..report
-        };
+        let ibt = CetOptions { ibt: true, ..report };
         assert_eq!(reported(ibt, false), [all[0], all[1], all[3]]);
-        let shstk = CetOptions {
-            shstk: true,
-            ..report
-        };
+        let shstk = CetOptions { shstk: true, ..report };
         assert_eq!(reported(shstk, false), [all[0], all[1], all[2]]);
         // `-z lam-u48` sets U57 too.
-        let u48 = CetOptions {
-            lam_u48: true,
-            lam_u57: true,
-            ..report
-        };
+        let u48 = CetOptions { lam_u48: true, lam_u57: true, ..report };
         assert_eq!(reported(u48, false), [all[2], all[3]]);
-        let u57 = CetOptions {
-            lam_u57: true,
-            ..report
-        };
+        let u57 = CetOptions { lam_u57: true, ..report };
         assert_eq!(reported(u57, false), [all[0], all[2], all[3]]);
         // `-z force-ibt` reports as lld does, and lld reports what it forces.
-        let force = CetOptions {
-            ibt: true,
-            force_ibt: true,
-            ..report
-        };
+        let force = CetOptions { ibt: true, force_ibt: true, ..report };
         assert_eq!(reported(force, false), all);
         let forced_all = CetOptions { shstk: true, ..u48 };
         assert_eq!(reported(forced_all, true), all);
@@ -799,10 +705,7 @@ mod tests {
     #[test]
     fn concatenated_attribute_blobs_and_their_bits() {
         assert_eq!(attribute_features(&blob(7), false), Some(7));
-        assert_eq!(
-            attribute_features(&[blob(7), blob(5)].concat(), false),
-            Some(5)
-        );
+        assert_eq!(attribute_features(&[blob(7), blob(5)].concat(), false), Some(5));
         // A blob without the subsection describes code with none of them.
         let pauth = b"A\x19\0\0\0aeabi_pauthabi\0\0\0\x01\0\x02\0";
         assert_eq!(attribute_features(pauth, false), None);

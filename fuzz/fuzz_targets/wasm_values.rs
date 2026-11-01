@@ -7,11 +7,7 @@ fn compare(bytes: &[u8]) {
     for global in [false, true] {
         let mut old = Reader::new(bytes);
         let mut new = Reader::new(bytes);
-        let expected = if global {
-            previous::read_global(&mut old)
-        } else {
-            previous::read_value(&mut old)
-        };
+        let expected = if global { previous::read_global(&mut old) } else { previous::read_value(&mut old) };
         let actual = if global {
             bald_wasm_value_types::read_global(&mut new)
         } else {

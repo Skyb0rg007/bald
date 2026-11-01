@@ -111,19 +111,8 @@ fn compare(count: usize, seed: usize, retain_every: usize, flags: impl IntoItera
         .filter(|(i, _)| retain_every != 0 && i % retain_every == 0)
         .map(|(_, name)| name.clone())
         .collect();
-    let placements = [vec![Placement {
-        out: first,
-        ..Placement::default()
-    }]];
-    let local_rvas = [(0..count)
-        .map(|i| {
-            if i % 7 == 0 {
-                u64::MAX
-            } else {
-                0x1000 + i as u64
-            }
-        })
-        .collect()];
+    let placements = [vec![Placement { out: first, ..Placement::default() }]];
+    let local_rvas = [(0..count).map(|i| if i % 7 == 0 { u64::MAX } else { 0x1000 + i as u64 }).collect()];
     for flags in flags {
         let inputs = Inputs {
             objects: &objects,
@@ -161,46 +150,34 @@ fn compare(count: usize, seed: usize, retain_every: usize, flags: impl IntoItera
 #[test]
 fn all_symbol_and_section_filters_match_original_bytes() {
     for workers in [1, 4] {
-        rayon::ThreadPoolBuilder::new()
-            .num_threads(workers)
-            .build()
-            .unwrap()
-            .install(|| {
-                for count in [0, 1, 2, 17, 64] {
-                    for seed in 0..4 {
-                        compare(count, seed, 2, 0..256);
-                    }
+        rayon::ThreadPoolBuilder::new().num_threads(workers).build().unwrap().install(|| {
+            for count in [0, 1, 2, 17, 64] {
+                for seed in 0..4 {
+                    compare(count, seed, 2, 0..256);
                 }
-            });
+            }
+        });
     }
 }
 
 #[test]
 fn sharded_definitions_match_original_bytes() {
     for workers in [1, 4] {
-        rayon::ThreadPoolBuilder::new()
-            .num_threads(workers)
-            .build()
-            .unwrap()
-            .install(|| {
-                compare(17000, 7, 2, [1, 3, 65, 67, 129, 131]);
-            });
+        rayon::ThreadPoolBuilder::new().num_threads(workers).build().unwrap().install(|| {
+            compare(17000, 7, 2, [1, 3, 65, 67, 129, 131]);
+        });
     }
 }
 
 #[test]
 fn sparse_empty_and_complete_retention_preserve_duplicate_survivors() {
     for workers in [1, 4] {
-        rayon::ThreadPoolBuilder::new()
-            .num_threads(workers)
-            .build()
-            .unwrap()
-            .install(|| {
-                for count in [17, 257, 17000] {
-                    for retain_every in [0, 1, 3, 4, 5, 97] {
-                        compare(count, 11, retain_every, [65, 67, 193, 195]);
-                    }
+        rayon::ThreadPoolBuilder::new().num_threads(workers).build().unwrap().install(|| {
+            for count in [17, 257, 17000] {
+                for retain_every in [0, 1, 3, 4, 5, 97] {
+                    compare(count, 11, retain_every, [65, 67, 193, 195]);
                 }
-            });
+            }
+        });
     }
 }

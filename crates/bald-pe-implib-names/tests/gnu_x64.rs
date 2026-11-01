@@ -14,10 +14,7 @@ fn fixup_bound_x64_import_offers_decorated_symbol_even_when_exported_too() {
         private: false,
         is_constant: false,
         forwarder: None,
-        renames: Some(Box::new(ExportRenames {
-            mangled_from: Some("sf".into()),
-            ..Default::default()
-        })),
+        renames: Some(Box::new(ExportRenames { mangled_from: Some("sf".into()), ..Default::default() })),
     };
     let names = HashSet::from([b"sf".as_slice(), b"sf@8".as_slice()]);
     let (symbol, kind) = import_symbol(bald_coff_types::IMAGE_FILE_MACHINE_AMD64, &export, &names);
@@ -38,16 +35,9 @@ fn renamed_exports_offer_the_export_name() {
             private: false,
             is_constant: false,
             forwarder: None,
-            renames: Some(Box::new(ExportRenames {
-                killed,
-                ..Default::default()
-            })),
+            renames: Some(Box::new(ExportRenames { killed, ..Default::default() })),
         };
-        let (symbol, kind) = import_symbol(
-            bald_coff_types::IMAGE_FILE_MACHINE_AMD64,
-            &export,
-            &HashSet::new(),
-        );
+        let (symbol, kind) = import_symbol(bald_coff_types::IMAGE_FILE_MACHINE_AMD64, &export, &HashSet::new());
         assert_eq!(symbol, "sf");
         assert_eq!(kind, bald_coff_archive::IMPORT_NAME_NAME);
     }

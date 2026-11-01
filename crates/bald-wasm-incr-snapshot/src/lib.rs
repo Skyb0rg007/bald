@@ -201,9 +201,7 @@ impl Snapshot {
                 let name = input.string()?;
                 let content = input.word()?;
                 let kind = match input.word()? {
-                    0 => MemberKind::Unlinked {
-                        definitions: input.word()?,
-                    },
+                    0 => MemberKind::Unlinked { definitions: input.word()? },
                     1 => {
                         let structure = input.word()?;
                         let bindings = input.list(24, |input| {
@@ -213,43 +211,21 @@ impl Snapshot {
                                 u32::try_from(input.word()?).ok()?,
                             ))
                         })?;
-                        if !bindings
-                            .windows(2)
-                            .all(|w| (w[0].0, w[0].1) < (w[1].0, w[1].1))
-                        {
+                        if !bindings.windows(2).all(|w| (w[0].0, w[0].1) < (w[1].0, w[1].1)) {
                             return None;
                         }
                         let segments = bald_wasm_incr_state::segments::Plan(bindings);
                         let code = read_code(input)?;
                         let data = input.list(16, read_chunk)?;
-                        MemberKind::Linked(ObjectRecord {
-                            structure,
-                            segments,
-                            code,
-                            data,
-                        })
+                        MemberKind::Linked(ObjectRecord { structure, segments, code, data })
                     }
                     _ => return None,
                 };
-                Some(MemberRecord {
-                    name,
-                    content,
-                    kind,
-                })
+                Some(MemberRecord { name, content, kind })
             })?;
-            Some(FileRecord {
-                path,
-                kind,
-                members,
-            })
+            Some(FileRecord { path, kind, members })
         })?;
-        input.is_done().then_some(Self {
-            output,
-            code_offsets,
-            offsets,
-            customs,
-            files,
-        })
+        input.is_done().then_some(Self { output, code_offsets, offsets, customs, files })
     }
 
     /// Replace the snapshot at `path` atomically.
@@ -327,10 +303,7 @@ fn read_code(input: &mut Cursor<'_>) -> Option<Vec<CodeRecord>> {
             .map(|bytes| u32::try_from(u64::from_le_bytes(*bytes)).ok())
             .collect::<Option<Vec<_>>>()?;
         result.push(CodeRecord {
-            chunk: ChunkRecord {
-                content: word(0),
-                place,
-            },
+            chunk: ChunkRecord { content: word(0), place },
             span: word(16),
             relocations: word(24),
             offsets,

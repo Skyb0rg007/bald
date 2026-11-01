@@ -50,10 +50,7 @@ impl DefaultCursor {
                     EntryCommand::Output {
                         zero: leading || output.addr.is_some(),
                         unobserved: output.addr.is_none()
-                            && output
-                                .body
-                                .iter()
-                                .all(|c| matches!(c, SecCommand::Input(_))),
+                            && output.body.iter().all(|c| matches!(c, SecCommand::Input(_))),
                     }
                 }
                 Command::Assign(_) if script.cli_defined.is_command(index) => EntryCommand::Cli,
@@ -70,10 +67,7 @@ impl DefaultCursor {
     }
     /// Resolve an empty body's owner without scanning descriptions or outputs.
     pub fn empty_owner(&self, command: usize, previous: Option<usize>) -> Option<usize> {
-        self.entry
-            .owners
-            .as_ref()
-            .map_or(previous, |owners| owners.owner(command, previous))
+        self.entry.owners.as_ref().map_or(previous, |owners| owners.owner(command, previous))
     }
     /// Enter appended commands using a plan prepared once for the whole pass.
     pub fn enter(
@@ -91,7 +85,9 @@ impl DefaultCursor {
             dots.previous = None;
             return (index == 0).then_some(0);
         }
-        if !*pending { return None; }
+        if !*pending {
+            return None;
+        }
         if !self.entry.has_output {
             *pending = false;
             return Some(0);
@@ -99,8 +95,7 @@ impl DefaultCursor {
         dots.previous = self.tail.owner.map(OutputSectionId::index);
         Some(match self.entry.commands[index] {
             EntryCommand::Output { zero, unobserved } => {
-                *pending =
-                    unobserved && !matches!(event, bald_layout_script_state::Event::Section(..));
+                *pending = unobserved && !matches!(event, bald_layout_script_state::Event::Section(..));
                 if zero { 0 } else { self.tail.value }
             }
             EntryCommand::Dot => {
@@ -118,14 +113,10 @@ pub fn for_pass(
     outputs: &mut [OutputSection],
     arch: bald_elf_types::Arch,
 ) -> Option<DefaultCursor> {
-    if inputs.relocatable || !inputs.layout.sections.default_precedes || inputs.layout.sections.lld
-    {
+    if inputs.relocatable || !inputs.layout.sections.default_precedes || inputs.layout.sections.lld {
         return None;
     }
-    if matches!(
-        arch,
-        bald_elf_types::Arch::X86 | bald_elf_types::Arch::X86_64
-    ) {
+    if matches!(arch, bald_elf_types::Arch::X86 | bald_elf_types::Arch::X86_64) {
         for output in outputs.iter_mut().filter(|output| {
             output.name.as_ref() == b".bss"
                 && output.script_index().is_none()
@@ -133,28 +124,20 @@ pub fn for_pass(
                 && output.is_nobits()
                 && output.flags & bald_elf_types::SHF_ALLOC != 0
         }) {
-            if let Some(end) = output
-                .addr
-                .checked_add(output.size)
-                .and_then(|end| end.checked_add(arch.word_size() - 1))
+            if let Some(end) =
+                output.addr.checked_add(output.size).and_then(|end| end.checked_add(arch.word_size() - 1))
             {
                 output.size = (end & !(arch.word_size() - 1)) - output.addr;
             }
         }
     }
     let layout = &inputs.layout;
-    let mut cursor = positional(
-        layout.sections,
-        outputs,
-        layout.order,
-        (arch, layout.page, layout.segments.separate_code),
-    );
+    let mut cursor =
+        positional(layout.sections, outputs, layout.order, (arch, layout.page, layout.segments.separate_code));
     if let Some(cursor) = cursor.as_mut() {
-        cursor.queries = bald_script_early::defaults::Queries::new(
-            layout.sections,
-            layout.early_defined,
-            |id| layout.provided_symbols.contains(&id),
-        );
+        cursor.queries = bald_script_early::defaults::Queries::new(layout.sections, layout.early_defined, |id| {
+            layout.provided_symbols.contains(&id)
+        });
         cursor.entry.owners = owners::BodyOwners::prepare(inputs, outputs);
     }
     cursor
@@ -169,8 +152,7 @@ pub fn positional(
     (script.default_precedes && !script.lld).then(|| {
         let mut cursor = cursor(outputs, order, options);
         if !script.overrides().sections.is_empty() {
-            cursor.tail.value =
-                overridden_tail(script, outputs, (options.0, options.1), cursor.image.value);
+            cursor.tail.value = overridden_tail(script, outputs, (options.0, options.1), cursor.image.value);
         }
         cursor.prepare(script);
         cursor
@@ -184,27 +166,11 @@ fn overridden_tail(
     (arch, page): (bald_elf_types::Arch, u64),
     mut dot: u64,
 ) -> u64 {
-    let names = [
-        b".data".as_slice(),
-        b".bss",
-        b".lbss",
-        b".lrodata",
-        b".ldata",
-    ];
-    let names = &names[..if arch == bald_elf_types::Arch::X86_64 {
-        5
-    } else {
-        2
-    }];
-    let present = |name: &[u8]| {
-        outputs
-            .iter()
-            .any(|o| o.name.as_ref() == name && o.size != 0 && o.script_index().is_none())
-    };
-    let first = names
-        .iter()
-        .rposition(|name| present(name))
-        .map_or(0, |at| at + 1);
+    let names = [b".data".as_slice(), b".bss", b".lbss", b".lrodata", b".ldata"];
+    let names = &names[..if arch == bald_elf_types::Arch::X86_64 { 5 } else { 2 }];
+    let present =
+        |name: &[u8]| outputs.iter().any(|o| o.name.as_ref() == name && o.size != 0 && o.script_index().is_none());
+    let first = names.iter().rposition(|name| present(name)).map_or(0, |at| at + 1);
     for (stage, name) in names.iter().enumerate().skip(first) {
         if let Some(address) = script.overrides().section(name) {
             dot = address;
@@ -234,93 +200,56 @@ pub fn cursor(
         })
         .collect();
     let end = |id: OutputSectionId| outputs[id.index()].addr + outputs[id.index()].size;
-    let mut file = builtins
-        .iter()
-        .copied()
-        .filter(|id| !outputs[id.index()].is_nobits());
-    let has_data = file.clone().any(|id| {
-        outputs[id.index()].size != 0 && outputs[id.index()].flags & bald_elf_types::SHF_WRITE != 0
-    });
+    let mut file = builtins.iter().copied().filter(|id| !outputs[id.index()].is_nobits());
+    let has_data = file
+        .clone()
+        .any(|id| outputs[id.index()].size != 0 && outputs[id.index()].flags & bald_elf_types::SHF_WRITE != 0);
     let mut file_value = file.clone().map(end).next_back().unwrap_or(0);
     let mut file_owner = file.rfind(|id| outputs[id.index()].size != 0);
-    let bss = builtins
-        .iter()
-        .copied()
-        .find(|id| outputs[id.index()].name.as_ref() == b".bss");
+    let bss = builtins.iter().copied().find(|id| outputs[id.index()].name.as_ref() == b".bss");
     if !has_data {
         // DATA_SEGMENT_ALIGN still advances dot when .data has no inputs.
         // With separate code the RO/RW boundary starts a fresh page; without
         // it the shared file page retains the read-only end's page offset.
-        file_value =
-            bald_arithmetic::align_up_pow2(file_value, page).wrapping_add(if separate_code {
-                0
-            } else {
-                file_value & (page - 1)
-            });
-        file_owner = bss
-            .filter(|id| outputs[id.index()].size != 0)
-            .or(file_owner);
+        file_value = bald_arithmetic::align_up_pow2(file_value, page).wrapping_add(if separate_code {
+            0
+        } else {
+            file_value & (page - 1)
+        });
+        file_owner = bss.filter(|id| outputs[id.index()].size != 0).or(file_owner);
     }
     let image_value = bald_arithmetic::align_up_pow2(
-        builtins
-            .last()
-            .copied()
-            .map(end)
-            .unwrap_or(0)
-            .max(file_value),
+        builtins.last().copied().map(end).unwrap_or(0).max(file_value),
         arch.word_size(),
     );
-    let image_owner = builtins
-        .iter()
-        .copied()
-        .rfind(|id| outputs[id.index()].size != 0);
+    let image_owner = builtins.iter().copied().rfind(|id| outputs[id.index()].size != 0);
     let mut tail = image_value;
     if arch == bald_elf_types::Arch::X86_64 {
         // An empty output's explicit address participates in the early sizing
         // walk, although relaxation later removes it from the final bounds.
         let large = builtins.iter().rposition(|id| {
-            matches!(outputs[id.index()].name.as_ref(), b".lrodata" | b".ldata")
-                && outputs[id.index()].size != 0
+            matches!(outputs[id.index()].name.as_ref(), b".lrodata" | b".ldata") && outputs[id.index()].size != 0
         });
-        let remaining = large.map_or(2, |at| {
-            usize::from(outputs[builtins[at].index()].name.as_ref() == b".lrodata")
-        });
+        let remaining = large.map_or(2, |at| usize::from(outputs[builtins[at].index()].name.as_ref() == b".lrodata"));
         for _ in 0..remaining {
             tail = bald_arithmetic::align_up_pow2(tail, page).wrapping_add(tail & (page - 1));
         }
     }
-    let exec = builtins.iter().copied().rfind(|id| {
-        outputs[id.index()].flags & bald_elf_types::SHF_EXECINSTR != 0
-            && outputs[id.index()].size != 0
-    });
+    let exec = builtins
+        .iter()
+        .copied()
+        .rfind(|id| outputs[id.index()].flags & bald_elf_types::SHF_EXECINSTR != 0 && outputs[id.index()].size != 0);
     DefaultCursor {
         entry: EntryPlan::default(),
         queries: Default::default(),
-        exec: Binding {
-            value: exec.map_or(0, end),
-            owner: exec,
-        },
-        file: Binding {
-            value: file_value,
-            owner: file_owner,
-        },
+        exec: Binding { value: exec.map_or(0, end), owner: exec },
+        file: Binding { value: file_value, owner: file_owner },
         bss: Binding {
-            value: bald_arithmetic::align_up_pow2(
-                file_value,
-                bss.map_or(1, |id| outputs[id.index()].align),
-            ),
-            owner: bss
-                .filter(|id| outputs[id.index()].size != 0)
-                .or(file_owner),
+            value: bald_arithmetic::align_up_pow2(file_value, bss.map_or(1, |id| outputs[id.index()].align)),
+            owner: bss.filter(|id| outputs[id.index()].size != 0).or(file_owner),
         },
-        image: Binding {
-            value: image_value,
-            owner: image_owner,
-        },
-        tail: Binding {
-            value: tail,
-            owner: image_owner,
-        },
+        image: Binding { value: image_value, owner: image_owner },
+        tail: Binding { value: tail, owner: image_owner },
     }
 }
 
@@ -336,9 +265,8 @@ pub fn empty_body(
     if inputs.layout.sections.default_precedes && !inputs.lld {
         let body = matches!(&section, SymbolSection::BodyDot(reference) | SymbolSection::Section(reference) if reference == context);
         if body {
-            section = previous.map_or(SymbolSection::Absolute, |index| {
-                SymbolSection::BodyDot(SectionRef::Output(index as u32))
-            });
+            section = previous
+                .map_or(SymbolSection::Absolute, |index| SymbolSection::BodyDot(SectionRef::Output(index as u32)));
         }
     }
     (value, section)
@@ -358,10 +286,7 @@ pub fn apply(
     if !script.default_precedes || script.lld {
         return;
     }
-    if !bald_script_early::defaults::NAMES
-        .iter()
-        .any(|name| pass.symbols.contains_key(*name))
-    {
+    if !bald_script_early::defaults::NAMES.iter().any(|name| pass.symbols.contains_key(*name)) {
         return;
     }
     let fallback;
@@ -377,9 +302,7 @@ pub fn apply(
         if !pass.symbols.contains_key(name) {
             continue;
         }
-        if !script.default_overrides(name)
-            && (queries.explicit(name) || queries.user(name) || queries.input(name))
-        {
+        if !script.default_overrides(name) && (queries.explicit(name) || queries.user(name) || queries.input(name)) {
             continue;
         }
         if let Some(slot) = pass.symbols.get_mut(name) {
@@ -420,7 +343,13 @@ pub fn insert_bounds(
     values: &mut rustc_hash::FxHashMap<Vec<u8>, u64>,
 ) {
     bald_layout_insert_contract::bounds::replay_assignments(
-        inputs.layout.sections, outputs, inputs.layout.order, arch, command, dot,
-        (inputs.layout.page, !inputs.layout.segments.separate_code), values,
+        inputs.layout.sections,
+        outputs,
+        inputs.layout.order,
+        arch,
+        command,
+        dot,
+        (inputs.layout.page, !inputs.layout.segments.separate_code),
+        values,
     );
 }

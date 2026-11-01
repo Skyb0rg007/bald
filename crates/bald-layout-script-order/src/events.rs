@@ -17,9 +17,7 @@ pub fn events(
     placements: &[&mut [bald_layout_placement::Placement]],
 ) -> Vec<Event> {
     let commands = &sections.commands();
-    let empty = if commands
-        .iter()
-        .any(|command| matches!(command, Command::Output(output) if output.overwrite_orphan))
+    let empty = if commands.iter().any(|command| matches!(command, Command::Output(output) if output.overwrite_orphan))
     {
         bald_layout_script_orphans::empty_overwrite_positions(
             arch,
@@ -31,8 +29,7 @@ pub fn events(
         Vec::new()
     };
     let output_command = |output: &OutputSection| output.script_index();
-    let overwrite_orphan =
-        |ci: usize| matches!(&commands[ci], Command::Output(o) if o.overwrite_orphan);
+    let overwrite_orphan = |ci: usize| matches!(&commands[ci], Command::Output(o) if o.overwrite_orphan);
     let present_orphans: Vec<usize> = order
         .iter()
         .filter_map(|section| output_command(&outsecs[*section]).filter(|&ci| overwrite_orphan(ci)))
@@ -43,15 +40,11 @@ pub fn events(
     } else {
         std::iter::once(0..commands.len()).collect()
     };
-    let prefix = sections
-        .inserts
-        .first()
-        .filter(|insert| insert.start != 0)
-        .map(|insert| {
-            let group = groups.len();
-            groups.push(0..insert.start);
-            group
-        });
+    let prefix = sections.inserts.first().filter(|insert| insert.start != 0).map(|insert| {
+        let group = groups.len();
+        groups.push(0..insert.start);
+        group
+    });
     let trailing = sections.insert_trailing();
     let leading = (!trailing.is_empty()).then(|| {
         let group = groups.len();
@@ -107,12 +100,8 @@ pub fn events(
             events.push(match &commands[command] {
                 Command::Output(_) => nonallocated
                     .remove(&command)
-                    .map_or(Event::Command(command), |section| {
-                        Event::Section(section, Some(command))
-                    }),
-                Command::Assign(_) | Command::Discard(_) | Command::Assert(..) => {
-                    Event::Command(command)
-                }
+                    .map_or(Event::Command(command), |section| Event::Section(section, Some(command))),
+                Command::Assign(_) | Command::Discard(_) | Command::Assert(..) => Event::Command(command),
             });
             cursors[group] += 1;
         }
@@ -130,9 +119,7 @@ pub fn events(
         }
         let section = section.index();
         if outsecs[section].flags & SHF_ALLOC == 0 {
-            if let Some(command) =
-                output_command(&outsecs[section]).filter(|&ci| overwrite_orphan(ci))
-            {
+            if let Some(command) = output_command(&outsecs[section]).filter(|&ci| overwrite_orphan(ci)) {
                 late_orphans.push(Event::Section(section, Some(command)));
             }
             continue;
@@ -156,10 +143,7 @@ pub fn events(
             None => {
                 if !sections.lld
                     && sections.insert().is_none()
-                    && sections
-                        .overrides()
-                        .section(&outsecs[section].name)
-                        .is_some()
+                    && sections.overrides().section(&outsecs[section].name).is_some()
                 {
                     late_orphans.push(Event::Section(section, None));
                     continue;
@@ -179,24 +163,14 @@ pub fn events(
     }
     events.extend(late_orphans);
     let mut result = Vec::with_capacity(events.len() + empty.len());
-    result.extend(
-        empty
-            .iter()
-            .filter(|(_, after)| after.is_none())
-            .map(|&(ci, _)| Event::Command(ci)),
-    );
+    result.extend(empty.iter().filter(|(_, after)| after.is_none()).map(|&(ci, _)| Event::Command(ci)));
     for event in events {
         let anchor = match &event {
             Event::Section(oi, _) => OrphanAnchor::Section(*oi),
             Event::Command(ci) => OrphanAnchor::Command(*ci),
         };
         result.push(event);
-        result.extend(
-            empty
-                .iter()
-                .filter(|(_, after)| *after == Some(anchor))
-                .map(|&(ci, _)| Event::Command(ci)),
-        );
+        result.extend(empty.iter().filter(|(_, after)| *after == Some(anchor)).map(|&(ci, _)| Event::Command(ci)));
     }
     // Without a replacing SECTIONS block, LLD prepends the complete orphan
     // layout (including INSERT outputs) to its top-level assignment program.
@@ -236,11 +210,8 @@ pub fn events(
 
 /// Section events with their position in the interleaved command stream.
 pub fn section_events(events: &[Event]) -> impl Iterator<Item = (usize, usize)> + '_ {
-    events
-        .iter()
-        .enumerate()
-        .filter_map(|(at, event)| match event {
-            Event::Section(index, _) => Some((at, *index)),
-            Event::Command(_) => None,
-        })
+    events.iter().enumerate().filter_map(|(at, event)| match event {
+        Event::Section(index, _) => Some((at, *index)),
+        Event::Command(_) => None,
+    })
 }

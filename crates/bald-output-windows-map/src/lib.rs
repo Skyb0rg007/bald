@@ -12,20 +12,13 @@ pub fn image_mapping_supported() -> bool {
     static SUPPORTED: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
     *SUPPORTED.get_or_init(|| {
         use windows_sys::{
-            Wdk::System::SystemServices::RtlGetVersion,
-            Win32::System::SystemInformation::OSVERSIONINFOW,
+            Wdk::System::SystemServices::RtlGetVersion, Win32::System::SystemInformation::OSVERSIONINFOW,
         };
-        let mut version = OSVERSIONINFOW {
-            dwOSVersionInfoSize: std::mem::size_of::<OSVERSIONINFOW>() as u32,
-            ..Default::default()
-        };
+        let mut version =
+            OSVERSIONINFOW { dwOSVersionInfoSize: std::mem::size_of::<OSVERSIONINFOW>() as u32, ..Default::default() };
         // SAFETY: the writable version structure has the required size field.
         (unsafe { RtlGetVersion(&mut version) == 0 })
-            && (
-                version.dwMajorVersion,
-                version.dwMinorVersion,
-                version.dwBuildNumber,
-            ) >= (10, 0, 17763)
+            && (version.dwMajorVersion, version.dwMinorVersion, version.dwBuildNumber) >= (10, 0, 17763)
     })
 }
 
@@ -36,9 +29,7 @@ pub fn image_mapping_supported() -> bool {
 #[cfg(windows)]
 pub fn local_mapping(path: &std::path::Path, file: &std::fs::File) -> bool {
     use std::os::windows::{ffi::OsStrExt, io::AsRawHandle};
-    use windows_sys::Win32::Storage::FileSystem::{
-        GetDriveTypeW, GetVolumeInformationByHandleW, GetVolumePathNameW,
-    };
+    use windows_sys::Win32::Storage::FileSystem::{GetDriveTypeW, GetVolumeInformationByHandleW, GetVolumePathNameW};
     let Ok(path) = std::fs::canonicalize(path) else {
         return false;
     };
@@ -57,10 +48,7 @@ pub fn local_mapping(path: &std::path::Path, file: &std::fs::File) -> bool {
             return false;
         }
     }
-    let end = filesystem
-        .iter()
-        .position(|&c| c == 0)
-        .unwrap_or(filesystem.len());
+    let end = filesystem.iter().position(|&c| c == 0).unwrap_or(filesystem.len());
     let filesystem = String::from_utf16_lossy(&filesystem[..end]);
     filesystem.eq_ignore_ascii_case("NTFS") || filesystem.eq_ignore_ascii_case("ReFS")
 }

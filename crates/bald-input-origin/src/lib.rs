@@ -14,22 +14,10 @@ pub struct Origin {
 impl Origin {
     #[inline]
     pub fn extraction_order(self) -> u32 {
-        if self.extraction_order & 0x8000_0000 != 0 {
-            self.load_order()
-        } else {
-            0
-        }
+        if self.extraction_order & 0x8000_0000 != 0 { self.load_order() } else { 0 }
     }
     pub fn with_extraction_order(self, extraction_order: u32) -> Self {
-        Self {
-            extraction_order: extraction_order
-                | if extraction_order != 0 {
-                    0x8000_0000
-                } else {
-                    0
-                },
-            ..self
-        }
+        Self { extraction_order: extraction_order | if extraction_order != 0 { 0x8000_0000 } else { 0 }, ..self }
     }
 
     /// Exact native load rank when the extraction shape needs it.
@@ -39,10 +27,7 @@ impl Origin {
     }
     pub fn with_load_order(self, order: u32, extracted: bool) -> Self {
         debug_assert!(order < 0x8000_0000);
-        Self {
-            extraction_order: order | if extracted { 0x8000_0000 } else { 0 },
-            ..self
-        }
+        Self { extraction_order: order | if extracted { 0x8000_0000 } else { 0 }, ..self }
     }
     pub fn loaded_before(self, other: Self) -> bool {
         self.load_order() != 0 && other.load_order() != 0 && self.load_order() < other.load_order()
@@ -55,16 +40,12 @@ impl Origin {
     #[inline]
     pub fn with_archive_name_len(self, archive_name_len: u32) -> Self {
         assert!(archive_name_len < 0x8000_0000, "archive name too long");
-        Self {
-            archive_name_len: archive_name_len | (self.archive_name_len & 0x8000_0000),
-            ..self
-        }
+        Self { archive_name_len: archive_name_len | (self.archive_name_len & 0x8000_0000), ..self }
     }
 
     /// Native paths use a cold side table without growing hot source records.
     pub fn with_native(mut self, native: bool) -> Self {
-        self.archive_name_len =
-            (self.archive_name_len & 0x7fff_ffff) | if native { 0x8000_0000 } else { 0 };
+        self.archive_name_len = (self.archive_name_len & 0x7fff_ffff) | if native { 0x8000_0000 } else { 0 };
         self
     }
     #[inline]
@@ -128,10 +109,7 @@ impl<'a> Source<'a> {
     /// by display punctuation. UTF-8 names borrow; only native ones decode.
     pub fn native_parts(self) -> (Cow<'a, [u8]>, Option<Cow<'a, [u8]>>) {
         let (archive, member) = self.origin.file_names(self.name);
-        (
-            bald_input_file_name::decode(archive),
-            member.map(bald_input_file_name::decode),
-        )
+        (bald_input_file_name::decode(archive), member.map(bald_input_file_name::decode))
     }
 
     /// The bytes GNU ld and LLD print for this input, `archive(member)` for
@@ -160,10 +138,7 @@ impl Source<'_> {
     }
     /// This source kept beyond the input it borrows from.
     pub fn to_owned_source(self) -> OwnedSource {
-        OwnedSource {
-            name: self.name.to_owned(),
-            origin: self.origin,
-        }
+        OwnedSource { name: self.name.to_owned(), origin: self.origin }
     }
     /// The identity of the exact name buffer this source borrows, for
     /// registries that recorded that buffer.
@@ -196,20 +171,14 @@ impl<'a> From<&'a str> for Source<'a> {
 /// `libfoo.a` or, as GNU ld's `check_excluded_libs` also matches it, `libfoo`.
 /// ld.lld (`lld`) compares the basename exactly.
 #[inline]
-pub fn archive_member_is_excluded(
-    name: &str,
-    archive_name_len: u32,
-    libs: &[String],
-    lld: bool,
-) -> bool {
+pub fn archive_member_is_excluded(name: &str, archive_name_len: u32, libs: &[String], lld: bool) -> bool {
     if libs.is_empty() || archive_name_len == 0 {
         return false;
     }
     let archive = &name[..archive_name_len as usize];
     let base = archive.rsplit('/').next().unwrap_or(archive);
     let stem = base.strip_suffix(".a").filter(|_| !lld);
-    libs.iter()
-        .any(|entry| entry == "ALL" || entry == base || stem == Some(entry.as_str()))
+    libs.iter().any(|entry| entry == "ALL" || entry == base || stem == Some(entry.as_str()))
 }
 
 const _: [(); 12] = [(); std::mem::size_of::<Origin>()];
@@ -232,8 +201,7 @@ mod tests {
     fn excluded_library_matches_basename_or_its_stem() {
         let name = "dir/libfoo.a(foo.o)";
         let len = "dir/libfoo.a".len() as u32;
-        let excluded =
-            |entry: &str| archive_member_is_excluded(name, len, &[entry.to_string()], false);
+        let excluded = |entry: &str| archive_member_is_excluded(name, len, &[entry.to_string()], false);
         assert!(excluded("libfoo.a"));
         assert!(excluded("libfoo"));
         assert!(excluded("ALL"));
@@ -259,32 +227,19 @@ mod tests {
         use super::Origin;
         let object = Origin::default().source("x(y)");
         assert_eq!(object.native_parts(), (b"x(y)".as_slice().into(), None));
-        let member = Origin::default()
-            .with_archive_name_len(5)
-            .source("lib.a(a(b).o)");
+        let member = Origin::default().with_archive_name_len(5).source("lib.a(a(b).o)");
         let (archive, name) = member.native_parts();
-        assert_eq!(
-            (&*archive, name.as_deref()),
-            (&b"lib.a"[..], Some(&b"a(b).o"[..]))
-        );
-        assert!(matches!(
-            member.display_bytes(),
-            std::borrow::Cow::Borrowed(_)
-        ));
+        assert_eq!((&*archive, name.as_deref()), (&b"lib.a"[..], Some(&b"a(b).o"[..])));
+        assert!(matches!(member.display_bytes(), std::borrow::Cow::Borrowed(_)));
         let raw = bald_input_file_name::encode(b"c\xff.o");
         let decoy = "lib.a(c\u{fffd}.o)";
         let joined = format!("lib.a({raw})");
         let source = |name| Origin::default().with_archive_name_len(5).source(name);
         assert_eq!(&*source(&joined).display_bytes(), b"lib.a(c\xff.o)");
-        assert_ne!(
-            source(&joined).display_bytes(),
-            source(decoy).display_bytes()
-        );
+        assert_ne!(source(&joined).display_bytes(), source(decoy).display_bytes());
         let archive = bald_input_file_name::encode(b"l\xff.a");
         let joined = format!("{archive}(m.o)");
-        let source = Origin::default()
-            .with_archive_name_len(archive.len() as u32)
-            .source(&joined);
+        let source = Origin::default().with_archive_name_len(archive.len() as u32).source(&joined);
         assert_eq!(&*source.display_bytes(), b"l\xff.a(m.o)");
     }
 }

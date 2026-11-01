@@ -58,11 +58,7 @@ where
         CB: ProducerCallback<Self::Item>,
     {
         let len = self.i.len();
-        return self.i.with_producer(Callback {
-            size: self.size,
-            len,
-            callback,
-        });
+        return self.i.with_producer(Callback { size: self.size, len, callback });
 
         struct Callback<CB> {
             size: usize,
@@ -96,12 +92,7 @@ pub(super) struct ChunkProducer<P, F> {
 
 impl<P, F> ChunkProducer<P, F> {
     pub(super) fn new(chunk_size: usize, len: usize, base: P, map: F) -> Self {
-        Self {
-            chunk_size,
-            len,
-            base,
-            map,
-        }
+        Self { chunk_size, len, base, map }
     }
 }
 
@@ -126,18 +117,8 @@ where
         let elem_index = Ord::min(index * self.chunk_size, self.len);
         let (left, right) = self.base.split_at(elem_index);
         (
-            ChunkProducer {
-                chunk_size: self.chunk_size,
-                len: elem_index,
-                base: left,
-                map: self.map.clone(),
-            },
-            ChunkProducer {
-                chunk_size: self.chunk_size,
-                len: self.len - elem_index,
-                base: right,
-                map: self.map,
-            },
+            ChunkProducer { chunk_size: self.chunk_size, len: elem_index, base: left, map: self.map.clone() },
+            ChunkProducer { chunk_size: self.chunk_size, len: self.len - elem_index, base: right, map: self.map },
         )
     }
 

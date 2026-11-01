@@ -24,8 +24,7 @@ use bald_args_diagnostics::Diagnostics;
 use bald_elf_types::Arch;
 use bald_error::implementation::integer_context as int_context;
 use bald_icf_candidates::{
-    AddressSignificance, CandidateContext, GlobalTargets, RelocationContext, build_candidate,
-    collect_candidates,
+    AddressSignificance, CandidateContext, GlobalTargets, RelocationContext, build_candidate, collect_candidates,
 };
 use bald_icf_refine::refine_classes_reusing;
 use bald_icf_types::target_record::TargetContext;
@@ -66,9 +65,7 @@ pub fn compute(
     if mode == IcfMode::None {
         return Ok(Vec::new());
     }
-    let candidate_bound = files
-        .iter()
-        .try_fold(0usize, |total, file| total.checked_add(file.sections.len()));
+    let candidate_bound = files.iter().try_fold(0usize, |total, file| total.checked_add(file.sections.len()));
     let candidate_bound = candidate_bound.context("ICF candidate bound overflows usize")?;
     validate_candidate_capacity(candidate_bound)?;
     // `--icf=all --ignore-data-address-equality` lets every address be
@@ -86,14 +83,7 @@ pub fn compute(
             ));
         }
     }
-    let locations = collect_candidates(
-        files,
-        discarded,
-        mode,
-        arch,
-        policy.keep_unique,
-        significant.as_ref(),
-    );
+    let locations = collect_candidates(files, discarded, mode, arch, policy.keep_unique, significant.as_ref());
     if locations.order.len() < 2 {
         return Ok(Vec::new());
     }
@@ -107,9 +97,7 @@ pub fn compute(
                 return None;
             }
             fde_index(obj, eh_frames, count, |section| {
-                locations
-                    .ids
-                    .contains(InputSectionId::from_usize_unchecked(file, section.index()))
+                locations.ids.contains(InputSectionId::from_usize_unchecked(file, section.index()))
             })
         })
         .collect();
@@ -131,13 +119,9 @@ pub fn compute(
         fde_indexes: &fde_indexes,
         lsda_indexes: &locations.lsda_indexes,
     };
-    let proof = policy.reuse.map(|_| {
-        bald_icf_reuse::Proof::new(
-            &context,
-            locations.order.len(),
-            !locations.fingerprints.is_empty(),
-        )
-    });
+    let proof = policy
+        .reuse
+        .map(|_| bald_icf_reuse::Proof::new(&context, locations.order.len(), !locations.fingerprints.is_empty()));
     let mut candidates: Vec<Option<Cand>> = locations
         .order
         .par_iter()
@@ -156,14 +140,7 @@ pub fn compute(
             candidate
         })
         .collect();
-    let mut classes = refine_classes_reusing(
-        files,
-        &fde_indexes,
-        &candidates,
-        arch,
-        policy.reuse,
-        &target_context,
-    );
+    let mut classes = refine_classes_reusing(files, &fde_indexes, &candidates, arch, policy.reuse, &target_context);
     if let Some(script) = policy.script {
         separate_outputs(
             files,
@@ -171,16 +148,7 @@ pub fn compute(
             policy.prescan,
             (&locations.order, &locations.counts),
             (&mut candidates, &mut classes),
-            |candidates| {
-                refine_classes_reusing(
-                    files,
-                    &fde_indexes,
-                    candidates,
-                    arch,
-                    policy.reuse,
-                    &target_context,
-                )
-            },
+            |candidates| refine_classes_reusing(files, &fde_indexes, candidates, arch, policy.reuse, &target_context),
         );
     }
     // Millions of candidate records own small vectors; free them in parallel.
@@ -192,11 +160,7 @@ pub fn compute(
         files[section.file().index()].sections[section.section().index()].sh_addralign
     };
     let mut leaders = rustc_hash::FxHashMap::default();
-    for (i, &class) in classes
-        .iter()
-        .enumerate()
-        .filter(|&(i, &class)| i != class as usize)
-    {
+    for (i, &class) in classes.iter().enumerate().filter(|&(i, &class)| i != class as usize) {
         if alignment(i) > alignment(class as usize) {
             let leader = leaders.entry(class).or_insert(class as usize);
             if alignment(i) > alignment(*leader) {
@@ -209,9 +173,7 @@ pub fn compute(
         .par_iter()
         .enumerate()
         .filter(|&(i, &representative)| i != leader(representative))
-        .map(|(i, &representative)| {
-            SectionFold::new(locations.order[i], locations.order[leader(representative)])
-        })
+        .map(|(i, &representative)| SectionFold::new(locations.order[i], locations.order[leader(representative)]))
         .collect())
 }
 
@@ -325,11 +287,7 @@ fn output_owners(
 ) -> Vec<u64> {
     use bald_layout_bin_classify::ActiveSet;
     use bald_script_sections::Place;
-    let key = |name: &[u8]| {
-        name.iter().fold(name.len() as u64, |key, &byte| {
-            bald_icf_types::h(key, byte as u64)
-        })
-    };
+    let key = |name: &[u8]| name.iter().fold(name.len() as u64, |key, &byte| bald_icf_types::h(key, byte as u64));
     let place = |section: InputSectionId| {
         let file = &files[section.file().index()];
         let header = &file.sections[section.section().index()];
@@ -393,11 +351,7 @@ fn output_owners(
 /// stream that compares one-byte name slots (names only when slots
 /// differ). Any doubt (a wide stream, an overflowed slot, a missing record,
 /// candidates out of section order) answers false.
-fn single_output(
-    prescan: &bald_layout_bin_classify::PreClass<'_>,
-    order: &[InputSectionId],
-    counts: &[usize],
-) -> bool {
+fn single_output(prescan: &bald_layout_bin_classify::PreClass<'_>, order: &[InputSectionId], counts: &[usize]) -> bool {
     use bald_layout_bin_classify::ActiveSet;
     let mut output: Option<&[u8]> = None;
     let mut rest = order;

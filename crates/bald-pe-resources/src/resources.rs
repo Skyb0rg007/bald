@@ -21,25 +21,16 @@ pub fn build(
     cache: bald_input_cache_state::CacheRecorder<'_>,
     warnings: &mut Vec<String>,
 ) -> Result<Option<Vec<u8>>> {
-    ensure!(
-        opts.manifest_embed || opts.manifest_inputs.is_empty(),
-        "/MANIFESTINPUT requires /MANIFEST:EMBED"
-    );
+    ensure!(opts.manifest_embed || opts.manifest_inputs.is_empty(), "/MANIFESTINPUT requires /MANIFEST:EMBED");
     let resource_objects = objects.iter().filter(|o| tree::has_resources(o)).count();
     // A lone resource object links as it is; several, or one with `.res`
     // inputs or a manifest, merge into one tree as lld's MinGW mode does.
-    let merge = resource_objects > 1
-        || (resource_objects == 1 && (!files.is_empty() || opts.manifest_embed));
+    let merge = resource_objects > 1 || (resource_objects == 1 && (!files.is_empty() || opts.manifest_embed));
     if merge && opts.lld_link && !opts.lld_mingw {
         // lld-link outside MinGW mode refuses the merge.
-        let mut names = objects
-            .iter()
-            .filter(|o| tree::has_resources(o))
-            .map(|o| o.name.as_str());
+        let mut names = objects.iter().filter(|o| tree::has_resources(o)).map(|o| o.name.as_str());
         let first = names.next().unwrap_or_default();
-        let second = names
-            .next()
-            .unwrap_or("internal .obj file created from .res files");
+        let second = names.next().unwrap_or("internal .obj file created from .res files");
         anyhow::bail!("{second}: more than one resource obj file not allowed, already got {first}");
     }
     if files.is_empty() && !opts.manifest_embed && !merge {
@@ -57,16 +48,9 @@ pub fn build(
         let id = opts.manifest_id.unwrap_or(if dll { 2 } else { 1 });
         let xml = default_manifest(objects, opts)?;
         if files.is_empty() && opts.manifest_inputs.is_empty() && !merge {
-            return Ok(Some(manifest_object(
-                xml.as_bytes(),
-                id,
-                machine,
-                opts.timestamp,
-            )?));
+            return Ok(Some(manifest_object(xml.as_bytes(), id, machine, opts.timestamp)?));
         }
-        let temp = temp
-            .as_ref()
-            .expect("resource conversion needs a directory");
+        let temp = temp.as_ref().expect("resource conversion needs a directory");
         let default = temp.path().join("default.manifest");
         let merged = temp.path().join("merged.manifest");
         std::fs::write(&default, &xml)?;
@@ -75,21 +59,13 @@ pub fn build(
             manifest = merge_manifests(&manifest, &default, &merged, opts, cache)?;
         }
         if files.is_empty() && !merge {
-            return Ok(Some(manifest_object(
-                &manifest,
-                id,
-                machine,
-                opts.timestamp,
-            )?));
+            return Ok(Some(manifest_object(&manifest, id, machine, opts.timestamp)?));
         }
         let path = temp.path().join("manifest.res");
         std::fs::write(&path, manifest_resource(&manifest, id)?)?;
         inputs.push(path);
     }
-    let resource_inputs = inputs
-        .iter()
-        .map(std::fs::read)
-        .collect::<std::io::Result<Vec<_>>>()?;
+    let resource_inputs = inputs.iter().map(std::fs::read).collect::<std::io::Result<Vec<_>>>()?;
     let mut precompiled = Vec::new();
     if merge {
         for object in objects.iter_mut() {
@@ -106,10 +82,7 @@ pub fn build(
         precompiled,
         machine,
         opts.timestamp,
-        (
-            lld_mingw || opts.lld_mingw,
-            !lld_mingw && !opts.lld_mingw && !opts.lld_link,
-        ),
+        (lld_mingw || opts.lld_mingw, !lld_mingw && !opts.lld_mingw && !opts.lld_link),
         &mut duplicates,
     );
     // lld-link's diagnostic; `/FORCE:MULTIPLERES` keeps the first and warns.
@@ -122,20 +95,9 @@ pub fn build(
     if let Some(object) = object {
         return Ok(Some(object));
     }
-    ensure!(
-        !merge,
-        "cannot merge precompiled COFF resources with .res inputs that need cvtres"
-    );
-    let output = temp
-        .as_ref()
-        .expect("resource files need a conversion directory")
-        .path()
-        .join("resources.obj");
-    let mut command = Command::new(if cfg!(windows) {
-        "cvtres.exe"
-    } else {
-        "llvm-cvtres"
-    });
+    ensure!(!merge, "cannot merge precompiled COFF resources with .res inputs that need cvtres");
+    let output = temp.as_ref().expect("resource files need a conversion directory").path().join("resources.obj");
+    let mut command = Command::new(if cfg!(windows) { "cvtres.exe" } else { "llvm-cvtres" });
     command
         .arg(format!(
             "/MACHINE:{}",
@@ -152,10 +114,7 @@ pub fn build(
     let mut object = std::fs::read(&output)?;
     // MSVC cvtres has no /TIMESTAMP switch. Normalize its COFF timestamp;
     // resource directory timestamps come from the .res records (normally zero).
-    ensure!(
-        object.len() >= 20,
-        "resource converter produced a truncated COFF object"
-    );
+    ensure!(object.len() >= 20, "resource converter produced a truncated COFF object");
     object[4..8].copy_from_slice(&opts.timestamp.to_le_bytes());
     strip_converter_debug(&mut object)?;
     Ok(Some(object))
@@ -177,14 +136,12 @@ fn merge_manifests(
     key.extend_from_slice(&(generated.len() as u64).to_le_bytes());
     key.extend_from_slice(generated);
     for input in &opts.manifest_inputs {
-        let bytes = std::fs::read(input)
-            .with_context(|| format!("cannot read manifest {}", input.display()))?;
+        let bytes = std::fs::read(input).with_context(|| format!("cannot read manifest {}", input.display()))?;
         key.extend_from_slice(&(bytes.len() as u64).to_le_bytes());
         key.extend_from_slice(&bytes);
     }
     let digest = twox_hash::XxHash3_128::oneshot(&key).to_le_bytes();
-    let memo =
-        (cache.read().cache_path()).map(|path| bald_input_cache_io::side_file(path, ".manifest"));
+    let memo = (cache.read().cache_path()).map(|path| bald_input_cache_io::side_file(path, ".manifest"));
     if let Some(saved) = memo.as_ref().and_then(|path| std::fs::read(path).ok())
         && let Some(manifest) = saved.strip_prefix(digest.as_slice())
     {
@@ -222,11 +179,7 @@ pub fn default_manifest(objects: &[CoffObject<'_>], opts: &PeArgs) -> Result<Str
         &opts.manifest_ui_access,
         "/></requestedPrivileges></security></trustInfo>",
     ];
-    let trust_len = if opts.manifest_uac {
-        trust.iter().map(|part| part.len()).sum()
-    } else {
-        0
-    };
+    let trust_len = if opts.manifest_uac { trust.iter().map(|part| part.len()).sum() } else { 0 };
     let mut xml = String::with_capacity(header.len() + trust_len + "</assembly>".len());
     xml.push_str(header);
     if opts.manifest_uac {
@@ -234,19 +187,15 @@ pub fn default_manifest(objects: &[CoffObject<'_>], opts: &PeArgs) -> Result<Str
             xml.push_str(part);
         }
     }
-    let directives = objects
-        .iter()
-        .flat_map(|object| object.directive_values(b"manifestdependency"));
+    let directives = objects.iter().flat_map(|object| object.directive_values(b"manifestdependency"));
     // Each dependency once, as link.exe and lld-link write them: every
     // object of a program can carry the same directive.
     let mut seen = Vec::new();
-    for dependency in
-        opts.manifest_dependencies
-            .iter()
-            .map(|value| Ok(value.as_str()))
-            .chain(directives.map(|value| {
-                std::str::from_utf8(value).context("manifest dependency is not UTF-8")
-            }))
+    for dependency in opts
+        .manifest_dependencies
+        .iter()
+        .map(|value| Ok(value.as_str()))
+        .chain(directives.map(|value| std::str::from_utf8(value).context("manifest dependency is not UTF-8")))
     {
         let dependency = dependency?;
         if seen.contains(&dependency) {
@@ -266,30 +215,18 @@ pub fn default_manifest(objects: &[CoffObject<'_>], opts: &PeArgs) -> Result<Str
 /// locals or lines. Omit this converter-only provenance, as an in-process
 /// resource conversion would, without touching debug data from input objects.
 fn strip_converter_debug(bytes: &mut Vec<u8>) -> Result<()> {
-    let parsed = CoffObject::parse("<converted resources>", bytes)
-        .map_err(bald_error::Error::into_anyhow)?;
-    let Some((index, section)) = parsed
-        .sections
-        .iter()
-        .enumerate()
-        .find(|(i, _)| parsed.section_name_at(*i) == b".debug$S")
+    let parsed = CoffObject::parse("<converted resources>", bytes).map_err(bald_error::Error::into_anyhow)?;
+    let Some((index, section)) =
+        parsed.sections.iter().enumerate().find(|(i, _)| parsed.section_name_at(*i) == b".debug$S")
     else {
         return Ok(());
     };
-    ensure!(
-        parsed.relocs(index).next().is_none(),
-        "resource converter debug section has relocations"
-    );
+    ensure!(parsed.relocs(index).next().is_none(), "resource converter debug section has relocations");
     let count = parsed.sections.len();
     let start = section.pointer_to_raw_data as usize;
     let size = section.size_of_raw_data as usize;
-    let end = start
-        .checked_add(size)
-        .context("resource debug range overflow")?;
-    ensure!(
-        start >= 20 + count * 40 && end <= bytes.len(),
-        "invalid converter debug range"
-    );
+    let end = start.checked_add(size).context("resource debug range overflow")?;
+    ensure!(start >= 20 + count * 40 && end <= bytes.len(), "invalid converter debug range");
     let read32 = |data: &[u8], at| u32::from_le_bytes(data[at..at + 4].try_into().unwrap());
     let symbols = read32(bytes, 8) as usize;
     let symbol_count = read32(bytes, 12) as usize;
@@ -308,29 +245,22 @@ fn strip_converter_debug(bytes: &mut Vec<u8>) -> Result<()> {
     let header = 20 + index * 40;
     bytes[header + 8..header + 12].fill(0);
     bytes[header + 16..header + 36].fill(0);
-    for at in std::iter::once(8)
-        .chain((0..count).flat_map(|i| [20 + i * 40 + 20, 20 + i * 40 + 24, 20 + i * 40 + 28]))
+    for at in std::iter::once(8).chain((0..count).flat_map(|i| [20 + i * 40 + 20, 20 + i * 40 + 24, 20 + i * 40 + 28]))
     {
         let offset = read32(bytes, at) as usize;
         if offset >= end {
             bytes[at..at + 4].copy_from_slice(&u32::try_from(offset - size)?.to_le_bytes());
         } else {
-            ensure!(
-                offset == 0 || offset < start,
-                "converter file offset points inside debug data"
-            );
+            ensure!(offset == 0 || offset < start, "converter file offset points inside debug data");
         }
     }
     bytes.drain(start..end);
     Ok(())
 }
 fn run(command: &mut Command) -> Result<()> {
-    let output = command.output().with_context(|| {
-        format!(
-            "cannot run resource tool {}",
-            command.get_program().to_string_lossy()
-        )
-    })?;
+    let output = command
+        .output()
+        .with_context(|| format!("cannot run resource tool {}", command.get_program().to_string_lossy()))?;
     ensure!(
         output.status.success(),
         "resource tool {} failed: {}{}",
@@ -342,10 +272,7 @@ fn run(command: &mut Command) -> Result<()> {
 }
 fn manifest_resource(manifest: &[u8], id: u16) -> Result<Vec<u8>> {
     let mut out = Vec::new();
-    for (size, typ, name, flags, language) in [
-        (0, 0, 0, 0, 0),
-        (u32::try_from(manifest.len())?, 24, id, 0x30, 0x409),
-    ] {
+    for (size, typ, name, flags, language) in [(0, 0, 0, 0, 0), (u32::try_from(manifest.len())?, 24, id, 0x30, 0x409)] {
         out.extend_from_slice(&size.to_le_bytes());
         out.extend_from_slice(&32u32.to_le_bytes());
         for word in [0xffffu16, typ, 0xffff, name] {
@@ -370,19 +297,10 @@ fn manifest_object(manifest: &[u8], id: u16, machine: u16, timestamp: u32) -> Re
         let at = level * 24;
         coff::put16(&mut resource, at + 14, 1);
         coff::put32(&mut resource, at + 16, name);
-        coff::put32(
-            &mut resource,
-            at + 20,
-            if level == 2 {
-                72
-            } else {
-                0x8000_0000 | ((level as u32 + 1) * 24)
-            },
-        );
+        coff::put32(&mut resource, at + 20, if level == 2 { 72 } else { 0x8000_0000 | ((level as u32 + 1) * 24) });
     }
     coff::put32(&mut resource, 72, payload as u32);
     coff::put32(&mut resource, 76, u32::try_from(manifest.len())?);
     resource.extend_from_slice(manifest);
-    bald_pe_resource_values::object::wrap(&resource, &[72], machine, timestamp)
-        .context("manifest COFF size overflow")
+    bald_pe_resource_values::object::wrap(&resource, &[72], machine, timestamp).context("manifest COFF size overflow")
 }

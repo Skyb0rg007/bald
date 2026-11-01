@@ -15,11 +15,7 @@ fn length_scan_agrees_with_record_framing() {
                             u64::from(size).to_le_bytes()
                         });
                     } else {
-                        bytes.extend_from_slice(&if big {
-                            size.to_be_bytes()
-                        } else {
-                            size.to_le_bytes()
-                        });
+                        bytes.extend_from_slice(&if big { size.to_be_bytes() } else { size.to_le_bytes() });
                     }
                     bytes.resize(bytes.len() + size as usize, 0);
                 }
@@ -38,13 +34,7 @@ fn length_scan_agrees_with_record_framing() {
 }
 #[test]
 fn malformed_frames_are_preserved() {
-    for bytes in [
-        &[1, 0, 0, 0][..],
-        &[16, 0, 0, 0][..],
-        &[255; 4][..],
-        &[240, 255, 255, 255][..],
-        &[0, 0][..],
-    ] {
+    for bytes in [&[1, 0, 0, 0][..], &[16, 0, 0, 0][..], &[255; 4][..], &[240, 255, 255, 255][..], &[0, 0][..]] {
         assert_eq!(terminator_offset(bytes, false), None);
     }
 }

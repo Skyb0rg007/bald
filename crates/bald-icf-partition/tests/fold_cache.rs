@@ -20,13 +20,7 @@ fn compact_and_legacy_fold_maps_reuse_and_bad_records_rebuild() {
     )
     .unwrap();
     let read = CacheHandles::new(Some(&cache)).commit().read();
-    let rows = [
-        [0, 0, 0, 1],
-        [0, 2, 0, 3],
-        [0, 4, 0, 5],
-        [0, 6, 0, 7],
-        [0, 8, 0, 9],
-    ];
+    let rows = [[0, 0, 0, 1], [0, 2, 0, 3], [0, 4, 0, 5], [0, 6, 0, 7], [0, 8, 0, 9]];
     let expected: FxHashMap<_, _> = rows.iter().map(|&[a, b, c, d]| ((a, b), (c, d))).collect();
     let binary = indices::encode(&rows).unwrap();
     let mut legacy = b" \n".to_vec();
@@ -38,14 +32,7 @@ fn compact_and_legacy_fold_maps_reuse_and_bad_records_rebuild() {
     impossible[8..16].fill(0xff);
     let invalid = indices::encode(&[[0usize, 0, 0, 10]; 4]).unwrap();
     let wrong_width = indices::encode(&[[0usize, 0, 0]; 4]).unwrap();
-    let snapshots = [
-        legacy,
-        binary.clone(),
-        truncated,
-        impossible,
-        invalid,
-        wrong_width,
-    ];
+    let snapshots = [legacy, binary.clone(), truncated, impossible, invalid, wrong_width];
     let session = Session::open_proven(read, "fold-codec-test").unwrap();
     for (i, bytes) in snapshots.iter().enumerate() {
         session.record([i as u8; 16], bytes);

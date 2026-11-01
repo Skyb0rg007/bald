@@ -1,7 +1,5 @@
 //! Refresh content classifications only for the coordinated ordered outputs.
-use bald_coff_types::{
-    IMAGE_SCN_CNT_CODE, IMAGE_SCN_CNT_INITIALIZED_DATA, IMAGE_SCN_CNT_UNINITIALIZED_DATA,
-};
+use bald_coff_types::{IMAGE_SCN_CNT_CODE, IMAGE_SCN_CNT_INITIALIZED_DATA, IMAGE_SCN_CNT_UNINITIALIZED_DATA};
 use bald_pe_incr_image::image::Image;
 use bald_pe_incr_state::state::State;
 use bald_pe_incr_tables::headers::Headers;
@@ -31,10 +29,7 @@ pub fn repair(
         if (old ^ now) & !content != 0 || !groups.projected.iter().any(|r| r.output == out) {
             return Ok(false);
         }
-        let output = state
-            .outputs
-            .get(out as usize)
-            .ok_or("ordered content has no output")?;
+        let output = state.outputs.get(out as usize).ok_or("ordered content has no output")?;
         // These are image-wide input summaries, including foreign contributions
         // merged into this output. Their current content classes are therefore
         // sufficient even when the ordered group's namespace is not the output
@@ -54,10 +49,7 @@ pub fn repair(
     }
     for (output, at, chars) in changes {
         state.outputs[output].chars = chars;
-        image.write(
-            at,
-            &bald_pe_write_headers::section_characteristics(chars).to_le_bytes(),
-        )?;
+        image.write(at, &bald_pe_write_headers::section_characteristics(chars).to_le_bytes())?;
     }
     Ok(true)
 }
@@ -83,15 +75,12 @@ pub fn aggregate(state: &State, headers: &Headers, image: &mut Image<'_>) -> Res
             1
         };
         let size = if chars & IMAGE_SCN_CNT_UNINITIALIZED_DATA != 0 {
-            u64::from(header.virtual_size)
-                .next_multiple_of(u64::from(headers.file_alignment.max(1)))
+            u64::from(header.virtual_size).next_multiple_of(u64::from(headers.file_alignment.max(1)))
         } else {
             u64::from(header.raw_size)
         };
         sizes[index] = sizes[index]
-            .checked_add(
-                u32::try_from(size).map_err(|_| "ordered aggregate size exceeds PE limits")?,
-            )
+            .checked_add(u32::try_from(size).map_err(|_| "ordered aggregate size exceeds PE limits")?)
             .ok_or("ordered aggregate size exceeds PE limits")?;
     }
     for (index, size) in sizes.into_iter().enumerate() {

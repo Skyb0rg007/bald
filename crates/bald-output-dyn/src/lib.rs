@@ -54,10 +54,8 @@ pub fn write_dynamic<'link>(
 ) -> Result<bald_output_plt::RelAddends> {
     let addends = bald_output_plt::RelAddends::default();
     let Some(dynamic) = layout.dynamic else {
-        if let Some(section) = layout
-            .interp_sec
-            .map(|id| &layout.outsecs[id])
-            .filter(|section| section.backend_metadata.produced())
+        if let Some(section) =
+            layout.interp_sec.map(|id| &layout.outsecs[id]).filter(|section| section.backend_metadata.produced())
         {
             bald_output_dyn_symbols::write_static_interpreter(out, section, interp_path)?;
         }
@@ -138,11 +136,7 @@ pub fn write_dynamic<'link>(
             },
             mark_plt: layout.mark_plt,
             ppc64_power10_stubs: layout.ppc64_power10_stubs,
-            canonical_plts: metadata
-                .canonical_plts
-                .iter()
-                .next()
-                .map(|_| &metadata.canonical_plts),
+            canonical_plts: metadata.canonical_plts.iter().next().map(|_| &metadata.canonical_plts),
         },
     )?;
     let relocation_layout = bald_output_dyn_records::context::RelocationLayout {
@@ -174,10 +168,7 @@ pub fn write_dynamic<'link>(
         deletions: layout.deletions,
     };
     let relocation_info = bald_output_dyn_records::context::RelocationInfo {
-        auth_relr: sections
-            .auth_relr
-            .as_ref()
-            .is_some_and(|state| state.section.is_some() && !state.fallback),
+        auth_relr: sections.auth_relr.as_ref().is_some_and(|state| state.section.is_some() && !state.fallback),
         rela_dyn_sec: sections.rela_dyn_sec,
         relr_dyn_sec: sections.relr_dyn_sec,
         rela_plt_sec: sections.rela_plt_sec,
@@ -192,14 +183,7 @@ pub fn write_dynamic<'link>(
     };
     relocs::write_iplt(out, relocation_layout, relocation_info)?;
     if let Some(groups) = &sections.input_relocations {
-        bald_layout_dyn_claims::write::emit(
-            out,
-            files,
-            resolution,
-            relocation_layout,
-            relocation_info,
-            groups,
-        )?;
+        bald_layout_dyn_claims::write::emit(out, files, resolution, relocation_layout, relocation_info, groups)?;
     } else {
         relocs::write_dynamic(out, files, resolution, relocation_layout, relocation_info)?;
     }
@@ -221,9 +205,8 @@ pub fn write_dynamic<'link>(
             sections
                 .input_relocations
                 .as_ref()
-                .map_or(section.size, |groups| {
-                    groups.pool_count() * layout.arch.reloc_entry_size()
-                }) as usize
+                .map_or(section.size, |groups| groups.pool_count() * layout.arch.reloc_entry_size())
+                as usize
         };
         bald_output_reloc_order::sort(
             &mut out[start..start + size],
@@ -252,9 +235,7 @@ pub fn write_dynamic<'link>(
     }
     relocs::write_relr(out, relocation_layout, relocation_info, layout.relr)?;
     let packed_size = if sections.android_reloc_count > 0
-        && sections
-            .rela_dyn_sec
-            .is_some_and(|id| !layout.outsecs[id].is_nobits())
+        && sections.rela_dyn_sec.is_some_and(|id| !layout.outsecs[id].is_nobits())
     {
         let section = &layout.outsecs[sections.rela_dyn_sec.unwrap()];
         Some(bald_android_relocs::pack_into(
@@ -289,13 +270,8 @@ pub fn write_dynamic<'link>(
         layout.android_relr_tags,
         table::TableLayout {
             sparc_registers: &metadata.sparc_registers,
-            variant_cc: matches!(
-                layout.arch.e_machine(),
-                bald_elf_types::EM_AARCH64 | bald_elf_types::EM_RISCV
-            ) && metadata
-                .plt_syms
-                .iter()
-                .any(|id| resolution.globals[id.index()].variant_cc),
+            variant_cc: matches!(layout.arch.e_machine(), bald_elf_types::EM_AARCH64 | bald_elf_types::EM_RISCV)
+                && metadata.plt_syms.iter().any(|id| resolution.globals[id.index()].variant_cc),
             sections: table::TableSections {
                 dynsym: sections.dynsym_sec,
                 dynstr: sections.dynstr_sec,
@@ -326,10 +302,7 @@ pub fn write_dynamic<'link>(
                 audit: metadata.audit_off,
                 depaudit: metadata.depaudit_off,
             },
-            lifecycle: table::Lifecycle {
-                init_symbol: sections.init_symbol,
-                fini_symbol: sections.fini_symbol,
-            },
+            lifecycle: table::Lifecycle { init_symbol: sections.init_symbol, fini_symbol: sections.fini_symbol },
             packed_size,
             relocation_range: sections.input_relocations.as_ref().map(|groups| {
                 bald_layout_dyn_claims::write::range(
@@ -340,16 +313,9 @@ pub fn write_dynamic<'link>(
                 )
             }),
             dynstr_len: metadata.dynstr.len(),
-            relacount: sections
-                .input_relocations
-                .as_ref()
-                .map_or(sections.relacount, |groups| {
-                    bald_layout_dyn_claims::write::relative_prefix(
-                        groups,
-                        layout.outsecs,
-                        sections.relacount,
-                    )
-                }),
+            relacount: sections.input_relocations.as_ref().map_or(sections.relacount, |groups| {
+                bald_layout_dyn_claims::write::relative_prefix(groups, layout.outsecs, sections.relacount)
+            }),
             verneed_count: metadata.verneeds.len(),
             verdef_count: metadata.verdefs.len(),
             dt_flags: sections.dt_flags,
@@ -358,21 +324,12 @@ pub fn write_dynamic<'link>(
             dyn_count: sections.dyn_count,
             ppc64_multi_toc: metadata.ppc64_multi_toc,
             mark_plt: layout.mark_plt,
-            plt_protection: sections
-                .plt
-                .entries()
-                .map_or((false, false), |plt| (plt.ibt, plt.pac)),
+            plt_protection: sections.plt.entries().map_or((false, false), |plt| (plt.ibt, plt.pac)),
             memtag: sections.memtag,
         },
     )?;
     if layout.arch.big_endian() {
-        swap_tables(
-            out,
-            layout.arch,
-            layout.outsecs,
-            sections,
-            metadata.plt_syms.len() as u64,
-        );
+        swap_tables(out, layout.arch, layout.outsecs, sections, metadata.plt_syms.len() as u64);
     }
     Ok(addends)
 }
@@ -384,15 +341,9 @@ fn swap_tables(
     sections: &bald_layout_types::DynamicLayout,
     plt_count: u64,
 ) {
-    use bald_elf_byteorder::{
-        Class, swap_gnu_hash, swap_records, swap_verdef, swap_verneed, swap_words,
-    };
+    use bald_elf_byteorder::{Class, swap_gnu_hash, swap_records, swap_verdef, swap_verneed, swap_words};
     let class = Class::of(arch.is_32bit());
-    let relocation = if arch.uses_rela() {
-        class.rela
-    } else {
-        class.rel
-    };
+    let relocation = if arch.uses_rela() { class.rela } else { class.rel };
     let mut bytes = |section: Option<OutputSectionId>, swap: &dyn Fn(&mut [u8])| {
         if let Some(id) = section.filter(|&id| !outsecs[id].is_nobits()) {
             let section = &outsecs[id];
@@ -401,9 +352,7 @@ fn swap_tables(
                 .input_relocations
                 .as_ref()
                 .filter(|groups| groups.pool == id)
-                .map_or(section.size, |groups| {
-                    groups.pool_count() * arch.reloc_entry_size()
-                });
+                .map_or(section.size, |groups| groups.pool_count() * arch.reloc_entry_size());
             swap(&mut out[start..start + size as usize]);
         }
     };
@@ -412,21 +361,11 @@ fn swap_tables(
     bytes(sections.hash_sec, &|b| swap_words(b, hash_word));
     bytes(sections.gnu_hash_sec, &|b| swap_gnu_hash(b, class, false));
     // SPARC's `.got.plt` is its `.plt`, written in its order already.
-    bytes(
-        sections
-            .plt
-            .entries()
-            .filter(|plt| plt.got != plt.code)
-            .map(|plt| plt.got),
-        &|b| {
-            let size = if arch.is_arm() {
-                ((arch.got_plt_reserved() + plt_count) * arch.word_size()) as usize
-            } else {
-                b.len()
-            };
-            swap_words(&mut b[..size], class.word);
-        },
-    );
+    bytes(sections.plt.entries().filter(|plt| plt.got != plt.code).map(|plt| plt.got), &|b| {
+        let size =
+            if arch.is_arm() { ((arch.got_plt_reserved() + plt_count) * arch.word_size()) as usize } else { b.len() };
+        swap_words(&mut b[..size], class.word);
+    });
     bytes(sections.rela_plt_sec, &|b| swap_records(b, relocation));
     if sections.android_reloc_count == 0 {
         bytes(sections.rela_dyn_sec, &|b| swap_records(b, relocation));

@@ -15,10 +15,7 @@ use bald_test_support_codecs::fixtures::archive_member as append;
 
 #[test]
 fn selected_members_skip_indexes_and_support_both_long_name_dialects() {
-    for long_name in [
-        b"long-member-name.obj\0".as_slice(),
-        b"long-member-name.obj/\n",
-    ] {
+    for long_name in [b"long-member-name.obj\0".as_slice(), b"long-member-name.obj/\n"] {
         let mut bytes = bald_ar::ARCHIVE_MAGIC.to_vec();
         // Deliberately unreadable index: locating a retained object needs no
         // index decoding or payload validation of unrelated members.
@@ -26,10 +23,7 @@ fn selected_members_skip_indexes_and_support_both_long_name_dialects() {
         append(&mut bytes, "//", long_name);
         append(&mut bytes, "other.obj/", &[0xfe; 31]);
         append(&mut bytes, "/0", b"wanted");
-        assert!(matches!(
-            member(&bytes, "long-member-name.obj"),
-            Some(Member::Body(b"wanted"))
-        ));
+        assert!(matches!(member(&bytes, "long-member-name.obj"), Some(Member::Body(b"wanted"))));
         append(&mut bytes, "/0", b"other");
         assert!(member(&bytes, "long-member-name.obj").is_none());
     }
@@ -43,14 +37,9 @@ fn malformed_extents_and_external_members_have_checked_boundaries() {
     assert!(member(&bytes, "wanted.obj").is_none());
     let mut bytes = bald_ar::THIN_MAGIC.to_vec();
     append(&mut bytes, "//", b"dir/wanted.obj/\n");
-    let header = format!(
-        "{:<16}{:<12}{:<6}{:<6}{:<8}{:<10}`\n",
-        "/0", 0, 0, 0, 0, 12_345
-    );
+    let header = format!("{:<16}{:<12}{:<6}{:<6}{:<8}{:<10}`\n", "/0", 0, 0, 0, 0, 12_345);
     bytes.extend_from_slice(header.as_bytes());
-    assert!(
-        matches!(member(&bytes, "dir/wanted.obj"), Some(Member::Thin(path)) if path == "dir/wanted.obj")
-    );
+    assert!(matches!(member(&bytes, "dir/wanted.obj"), Some(Member::Thin(path)) if path == "dir/wanted.obj"));
 }
 
 #[test]
@@ -60,19 +49,9 @@ fn digest_proof_survives_renaming_and_rejects_changed_sources() {
     object[8..12].copy_from_slice(&20u32.to_le_bytes());
     object.extend_from_slice(&4u32.to_le_bytes());
     let digest = bald_pe_write_plan::coff_bytes_digest(&object).unwrap();
-    let input = Input {
-        name: "recorded.obj".into(),
-        digest,
-        archive: None,
-    };
-    let unique = std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .unwrap()
-        .as_nanos();
-    let path = std::env::temp_dir().join(format!(
-        "bald-live-user-{}-{unique}.obj",
-        std::process::id()
-    ));
+    let input = Input { name: "recorded.obj".into(), digest, archive: None };
+    let unique = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos();
+    let path = std::env::temp_dir().join(format!("bald-live-user-{}-{unique}.obj", std::process::id()));
     std::fs::write(&path, &object).unwrap();
     let resolve = |name: &str| {
         assert_eq!(name, "recorded.obj");

@@ -20,9 +20,7 @@ pub enum PathOption {
 }
 
 fn marker(text: &str) -> Option<&str> {
-    [FILE, LITERAL, RPATH, RPATH_LINK, DEFAULTLIB, OSO_PREFIX]
-        .into_iter()
-        .find_map(|prefix| text.strip_prefix(prefix))
+    [FILE, LITERAL, RPATH, RPATH_LINK, DEFAULTLIB, OSO_PREFIX].into_iter().find_map(|prefix| text.strip_prefix(prefix))
 }
 fn encode(prefix: &str, bytes: &[u8]) -> String {
     let mut text = String::with_capacity(prefix.len() + bytes.len() * 2);
@@ -40,13 +38,7 @@ pub fn text_arguments(arguments: Vec<OsString>) -> Result<(Vec<String>, bool), S
     if arguments.iter().any(|arg| arg.to_str().is_none()) {
         transport(arguments).map(|text| (text, true))
     } else {
-        Ok((
-            arguments
-                .into_iter()
-                .map(|arg| arg.into_string().unwrap())
-                .collect(),
-            false,
-        ))
+        Ok((arguments.into_iter().map(|arg| arg.into_string().unwrap()).collect(), false))
     }
 }
 
@@ -59,10 +51,8 @@ pub fn transport(arguments: Vec<OsString>) -> Result<Vec<String>, String> {
     for argument in arguments {
         match argument.into_string() {
             Ok(text) => {
-                path_value = matches!(
-                    text.as_str(),
-                    "-rpath" | "--rpath" | "-rpath-link" | "--rpath-link" | "-oso_prefix"
-                );
+                path_value =
+                    matches!(text.as_str(), "-rpath" | "--rpath" | "-rpath-link" | "--rpath-link" | "-oso_prefix");
                 if marker(&text).is_some() {
                     result.push(format!("{LITERAL}{text}"));
                 } else {
@@ -92,11 +82,7 @@ pub fn transport(arguments: Vec<OsString>) -> Result<Vec<String>, String> {
                     b"-defaultlib:",
                 ]
                 .into_iter()
-                .find(|prefix| {
-                    bytes
-                        .get(..prefix.len())
-                        .is_some_and(|head| head.eq_ignore_ascii_case(prefix))
-                });
+                .find(|prefix| bytes.get(..prefix.len()).is_some_and(|head| head.eq_ignore_ascii_case(prefix)));
                 if !literal && let Some(prefix) = option {
                     let option = if prefix.ends_with(b"rpath-link=") {
                         RPATH_LINK
@@ -158,12 +144,7 @@ impl Parse {
                 options.push((text.as_ptr() as usize, text.len()));
             }
         }
-        Self {
-            active: true,
-            tokens,
-            options,
-            consumed: 0,
-        }
+        Self { active: true, tokens, options, consumed: 0 }
     }
 
     #[inline]
@@ -177,9 +158,7 @@ impl Parse {
         if !self.tokens.contains(&(text.as_ptr() as usize, text.len())) {
             return Ok(None);
         }
-        let payload = text
-            .strip_prefix(FILE)
-            .ok_or("invalid native input token")?;
+        let payload = text.strip_prefix(FILE).ok_or("invalid native input token")?;
         let bytes = payload_bytes(payload)?;
         #[cfg(unix)]
         let path = {
@@ -187,10 +166,8 @@ impl Parse {
             PathBuf::from(OsString::from_vec(bytes))
         };
         #[cfg(not(unix))]
-        let path = PathBuf::from(
-            String::from_utf8(bytes)
-                .map_err(|_| "native path is not representable on this host")?,
-        );
+        let path =
+            PathBuf::from(String::from_utf8(bytes).map_err(|_| "native path is not representable on this host")?);
         self.consumed += 1;
         Ok(Some(path))
     }
@@ -209,17 +186,11 @@ impl Parse {
         .ok_or("invalid native path option")?;
         let bytes = payload_bytes(payload)?;
         self.consumed += 1;
-        Ok(Some((
-            kind,
-            bald_input_file_name::encode(&bytes).into_owned(),
-        )))
+        Ok(Some((kind, bald_input_file_name::encode(&bytes).into_owned())))
     }
     pub fn finish(&self) -> Result<(), String> {
         if self.tokens.len() + self.options.len() != self.consumed {
-            return Err(
-                "a non-UTF-8 argument was used as an option operand, rather than an input file"
-                    .into(),
-            );
+            return Err("a non-UTF-8 argument was used as an option operand, rather than an input file".into());
         }
         Ok(())
     }

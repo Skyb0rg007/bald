@@ -15,8 +15,8 @@
 use anyhow::Result;
 use bald_elf_abi::{Ehdr, Shdr, Sym};
 use bald_elf_types::{
-    EI_TRANSCODED_MSB, ELF_MAGIC, ELFCLASS64, ELFDATA2LSB, ELFDATA2MSB, ET_REL, EV_CURRENT,
-    SHF_ALLOC, SHF_EXECINSTR, SHT_PROGBITS, SHT_STRTAB, SHT_SYMTAB, STB_GLOBAL, STT_FUNC,
+    EI_TRANSCODED_MSB, ELF_MAGIC, ELFCLASS64, ELFDATA2LSB, ELFDATA2MSB, ET_REL, EV_CURRENT, SHF_ALLOC, SHF_EXECINSTR,
+    SHT_PROGBITS, SHT_STRTAB, SHT_SYMTAB, STB_GLOBAL, STT_FUNC,
 };
 use bald_input_storage::LinkStorage;
 use bald_input_types::{MemberUnit, RawInput};
@@ -355,11 +355,7 @@ fn object(big_endian: bool) -> Vec<u8> {
     for (index, &(start, len, insn)) in ROUTINES.iter().enumerate() {
         let start = usize::from(start);
         let label = &NAMES[start..start + usize::from(len)];
-        code.extend_from_slice(&if big_endian {
-            insn.to_be_bytes()
-        } else {
-            insn.to_le_bytes()
-        });
+        code.extend_from_slice(&if big_endian { insn.to_be_bytes() } else { insn.to_le_bytes() });
         if label.is_empty() {
             continue;
         }
@@ -463,10 +459,7 @@ fn machine(data: &[u8]) -> Option<(u16, bool)> {
 
 /// Offer the routines to a ppc64 link as a trailing archive member. A link
 /// for any other machine is left alone.
-pub fn append_member<'link>(
-    storage: &'link LinkStorage,
-    raw: &mut Vec<RawInput<'link>>,
-) -> Result<()> {
+pub fn append_member<'link>(storage: &'link LinkStorage, raw: &mut Vec<RawInput<'link>>) -> Result<()> {
     let first = raw.iter().find_map(|input| match input {
         RawInput::Object(object) => Some((object.e_machine, object.big_endian)),
         RawInput::Member(member) => machine(member.data),
@@ -518,20 +511,14 @@ mod tests {
     #[test]
     fn the_object_parses_as_ppc64_elfv2() {
         let data = super::object(false);
-        assert_eq!(
-            super::machine(&data),
-            Some((bald_elf_types::EM_PPC64, false))
-        );
+        assert_eq!(super::machine(&data), Some((bald_elf_types::EM_PPC64, false)));
         assert_eq!(&data[..4], b"\x7fELF");
     }
 
     #[test]
     fn the_big_endian_object_is_abi_neutral_with_big_endian_code() {
         let data = super::object(true);
-        assert_eq!(
-            data[bald_elf_types::EI_TRANSCODED_MSB],
-            bald_elf_types::ELFDATA2MSB
-        );
+        assert_eq!(data[bald_elf_types::EI_TRANSCODED_MSB], bald_elf_types::ELFDATA2MSB);
         assert_eq!(u32::from_le_bytes(data[48..52].try_into().unwrap()), 0);
         // `.text` starts right after the header: `std r14,-144(r1)`.
         assert_eq!(&data[64..68], &0xf9c1_ff70u32.to_be_bytes());

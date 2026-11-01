@@ -13,10 +13,7 @@ fn reads_library_ranges_and_rejects_invalid_ranges() {
         table[84..88].copy_from_slice(&3u32.to_le_bytes());
         table[88..92].copy_from_slice(&5u32.to_le_bytes());
         let data = bitcode_with_symtab(&table, b"fooother");
-        assert_eq!(
-            dependent_libraries(&data).unwrap(),
-            [b"foo".as_slice(), b"other"]
-        );
+        assert_eq!(dependent_libraries(&data).unwrap(), [b"foo".as_slice(), b"other"]);
         table[88..92].copy_from_slice(&100u32.to_le_bytes());
         assert!(dependent_libraries(&bitcode_with_symtab(&table, b"fooother")).is_none());
     }

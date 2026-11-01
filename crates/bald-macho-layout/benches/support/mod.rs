@@ -4,29 +4,16 @@ use bald_input_cache_state::{CacheHandles, open_for_output};
 use bald_input_storage::LinkStorage;
 use bald_macho_core::{Arch, HeaderOptions, OutSec, OutputMode};
 use bald_macho_layout::{ImageLayout, LayoutOptions, LayoutRequest, layout_reusing};
-use bald_macho_types::{
-    S_ATTR_PURE_INSTRUCTIONS, S_THREAD_LOCAL_REGULAR, S_THREAD_LOCAL_ZEROFILL, S_ZEROFILL,
-};
+use bald_macho_types::{S_ATTR_PURE_INSTRUCTIONS, S_THREAD_LOCAL_REGULAR, S_THREAD_LOCAL_ZEROFILL, S_ZEROFILL};
 use bald_relink_reuse::Session;
 use std::{hint::black_box, path::Path, sync::Arc, time::Instant};
 
 fn session(path: &Path) -> Arc<Session> {
     let storage = LinkStorage::new();
-    let cache = open_for_output(
-        &storage,
-        &CacheMode::Path(path.to_owned()),
-        &path.with_extension("out"),
-        1,
-        1,
-        0,
-        true,
-    )
-    .unwrap();
-    Session::open_proven(
-        CacheHandles::new(Some(&cache)).commit().read(),
-        "macho-sort-bench",
-    )
-    .unwrap()
+    let cache =
+        open_for_output(&storage, &CacheMode::Path(path.to_owned()), &path.with_extension("out"), 1, 1, 0, true)
+            .unwrap();
+    Session::open_proven(CacheHandles::new(Some(&cache)).commit().read(), "macho-sort-bench").unwrap()
 }
 fn snapshot(result: &Result<(ImageLayout, Vec<OutSec>), String>) -> Vec<u8> {
     let value = match result {
@@ -68,11 +55,7 @@ pub fn run() {
                 flags: if i % 4 == 0 {
                     S_ATTR_PURE_INSTRUCTIONS
                 } else if tls {
-                    if zerofill {
-                        S_THREAD_LOCAL_ZEROFILL
-                    } else {
-                        S_THREAD_LOCAL_REGULAR
-                    }
+                    if zerofill { S_THREAD_LOCAL_ZEROFILL } else { S_THREAD_LOCAL_REGULAR }
                 } else if zerofill {
                     S_ZEROFILL
                 } else {
@@ -91,10 +74,7 @@ pub fn run() {
         .collect();
     let mut sections = sections;
     // Start with the actual public layout order, then vary input discovery order.
-    let header = HeaderOptions {
-        incremental: parts[2] == "incr",
-        ..HeaderOptions::default()
-    };
+    let header = HeaderOptions { incremental: parts[2] == "incr", ..HeaderOptions::default() };
     let layout = |mut current: Vec<OutSec>, reuse: Option<&Session>| {
         let result = layout_reusing(
             LayoutRequest {
@@ -122,16 +102,11 @@ pub fn run() {
             },
             black_box(reuse),
         );
-        result
-            .map(|plan| (plan, current))
-            .map_err(|e| e.to_string())
+        result.map(|plan| (plan, current)).map_err(|e| e.to_string())
     };
     let order = layout(sections.clone(), None).unwrap().0;
     let ids: Vec<_> = order.text_out.into_iter().chain(order.data_out).collect();
-    sections = ids
-        .into_iter()
-        .map(|id| sections[id.index()].clone())
-        .collect();
+    sections = ids.into_iter().map(|id| sections[id.index()].clone()).collect();
     match parts[1] {
         "reverse" => sections.reverse(),
         "shuffle" => {
@@ -168,9 +143,7 @@ pub fn run() {
     }
     let ns = begin.elapsed().as_nanos();
     assert_eq!(snapshot(&operation()), expected);
-    let hash = expected
-        .iter()
-        .fold(0u64, |h, b| h.wrapping_mul(31).wrapping_add(u64::from(*b)));
+    let hash = expected.iter().fold(0u64, |h, b| h.wrapping_mul(31).wrapping_add(u64::from(*b)));
     println!(
         "{{\"case\":\"{case}\",\"iterations\":{iterations},\"ns\":{ns},\"fingerprint\":{hash},\"length\":{}}}",
         expected.len()

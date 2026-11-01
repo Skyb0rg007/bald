@@ -29,30 +29,17 @@ pub(super) fn append<'link>(
             let register_value = symbol.st_value;
             let register = usize::try_from(register_value).unwrap_or(usize::MAX);
             if !matches!(register, 2 | 3 | 6 | 7) {
-                bail!(
-                    "{}: invalid SPARC register symbol {}",
-                    object.name,
-                    register_value
-                );
+                bail!("{}: invalid SPARC register symbol {}", object.name, register_value);
             }
             let name = object.sym_name(symbol);
             if let Some(previous) = registers[register] {
                 if previous != name {
-                    bail!(
-                        "{}: conflicting SPARC register reservations for %g{register}",
-                        object.name
-                    );
+                    bail!("{}: conflicting SPARC register reservations for %g{register}", object.name);
                 }
                 continue;
             }
             registers[register] = Some(name);
-            records.push((
-                Sym {
-                    st_name: 0,
-                    ..*symbol
-                },
-                name,
-            ));
+            records.push((Sym { st_name: 0, ..*symbol }, name));
             if record_origins {
                 origins.push(Some(InputSymbolId::new(
                     FileId::from_usize_unchecked(file),

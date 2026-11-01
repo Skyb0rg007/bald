@@ -10,10 +10,7 @@ use std::{
 fn expression(shape: &str) -> Expr {
     match shape {
         "flat" => bald_script::parse_expression(
-            &(0..32)
-                .map(|i| if i % 2 == 0 { "foo" } else { "__real_foo" })
-                .collect::<Vec<_>>()
-                .join("+"),
+            &(0..32).map(|i| if i % 2 == 0 { "foo" } else { "__real_foo" }).collect::<Vec<_>>().join("+"),
         )
         .unwrap(),
         "num" => Expr::Num(42),
@@ -31,10 +28,7 @@ fn expression(shape: &str) -> Expr {
 }
 fn main() {
     let args: Vec<_> = std::env::args().filter(|a| a != "--bench").collect();
-    let case = args
-        .get(1)
-        .map(String::as_str)
-        .unwrap_or("explicit-miss-4096");
+    let case = args.get(1).map(String::as_str).unwrap_or("explicit-miss-4096");
     let mut parts = case.split('-');
     let mode = parts.next().unwrap();
     let shape = parts.next().unwrap();
@@ -64,11 +58,7 @@ fn main() {
             })
         });
     }
-    let wrap = if shape == "off" {
-        vec![]
-    } else {
-        vec!["foo".into()]
-    };
+    let wrap = if shape == "off" { vec![] } else { vec!["foo".into()] };
     let mut elapsed = Duration::ZERO;
     let mut fingerprint = 0;
     for _ in 0..iterations {
@@ -110,8 +100,5 @@ fn main() {
         }
         black_box((script, implicit));
     }
-    println!(
-        "{{\"ns\":{},\"fingerprint\":{fingerprint}}}",
-        elapsed.as_nanos()
-    );
+    println!("{{\"ns\":{},\"fingerprint\":{fingerprint}}}", elapsed.as_nanos());
 }

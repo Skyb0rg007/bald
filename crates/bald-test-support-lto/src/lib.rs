@@ -20,22 +20,12 @@ pub fn cache_snapshot(path: &Path) -> BTreeMap<OsString, (SystemTime, Vec<u8>)> 
     for entry in std::fs::read_dir(path).unwrap().map(Result::unwrap) {
         if entry.file_type().unwrap().is_dir() {
             for (name, value) in cache_snapshot(&entry.path()) {
-                result.insert(
-                    Path::new(&entry.file_name()).join(name).into_os_string(),
-                    value,
-                );
+                result.insert(Path::new(&entry.file_name()).join(name).into_os_string(), value);
             }
-        } else if entry
-            .file_name()
-            .to_string_lossy()
-            .starts_with("llvmcache-")
-        {
+        } else if entry.file_name().to_string_lossy().starts_with("llvmcache-") {
             result.insert(
                 entry.file_name(),
-                (
-                    entry.metadata().unwrap().modified().unwrap(),
-                    std::fs::read(entry.path()).unwrap(),
-                ),
+                (entry.metadata().unwrap().modified().unwrap(), std::fs::read(entry.path()).unwrap()),
             );
         }
     }
@@ -55,11 +45,7 @@ pub const HELPER_FILE_NAME: &str = if cfg!(windows) {
 pub fn llvm_config(arg: &str) -> String {
     let program = llvm_config_program().expect("no llvm-config on PATH");
     let output = Command::new(program).arg(arg).output().unwrap();
-    assert!(
-        output.status.success(),
-        "llvm-config {arg}: {}",
-        String::from_utf8_lossy(&output.stderr)
-    );
+    assert!(output.status.success(), "llvm-config {arg}: {}", String::from_utf8_lossy(&output.stderr));
     String::from_utf8(output.stdout).unwrap().trim().to_owned()
 }
 
@@ -87,27 +73,17 @@ pub fn llvm_toolchain() -> (PathBuf, PathBuf) {
 /// standard keg-only LLVM locations on macOS.
 pub fn llvm_config_program() -> Option<OsString> {
     let runs = |program: &OsString| {
-        Command::new(program)
-            .arg("--version")
-            .output()
-            .is_ok_and(|output| output.status.success())
+        Command::new(program).arg("--version").output().is_ok_and(|output| output.status.success())
     };
     std::env::var_os("LLVM_CONFIG")
         .into_iter()
         .chain(std::iter::once("llvm-config".into()))
+        .chain((14..=30).rev().map(|major| format!("llvm-config-{major}").into()))
         .chain(
-            (14..=30)
-                .rev()
-                .map(|major| format!("llvm-config-{major}").into()),
-        )
-        .chain(
-            [
-                "/opt/homebrew/opt/llvm/bin/llvm-config",
-                "/usr/local/opt/llvm/bin/llvm-config",
-            ]
-            .into_iter()
-            .filter(|_| cfg!(target_os = "macos"))
-            .map(OsString::from),
+            ["/opt/homebrew/opt/llvm/bin/llvm-config", "/usr/local/opt/llvm/bin/llvm-config"]
+                .into_iter()
+                .filter(|_| cfg!(target_os = "macos"))
+                .map(OsString::from),
         )
         .find(runs)
 }

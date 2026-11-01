@@ -12,11 +12,7 @@ fn note_graph_candidates_preserve_alloc_group_and_exclude_policy() {
                     | (u64::from(grouped) * SHF_GROUP)
                     | (u64::from(excluded) * SHF_EXCLUDE);
                 for kind in [SHT_NOTE, SHT_PROGBITS] {
-                    let header = Shdr {
-                        sh_type: kind,
-                        sh_flags: flags,
-                        ..Shdr::zeroed()
-                    };
+                    let header = Shdr { sh_type: kind, sh_flags: flags, ..Shdr::zeroed() };
                     let note = kind == SHT_NOTE && !grouped;
                     let class = SectionClass::of(&header);
                     assert_eq!(class.alloc(), alloc);
@@ -30,10 +26,7 @@ fn note_graph_candidates_preserve_alloc_group_and_exclude_policy() {
                         assert_eq!(named.gc_source(), alloc || note);
                     }
                     for lld in [false, true] {
-                        assert_eq!(
-                            is_pinned_for(b".custom", &header, lld),
-                            note && !excluded && (!lld || alloc)
-                        );
+                        assert_eq!(is_pinned_for(b".custom", &header, lld), note && !excluded && (!lld || alloc));
                     }
                 }
             }

@@ -41,11 +41,7 @@ struct GroupedEntry<'a> {
 
 impl<'a> From<Entry<'a>> for GroupedEntry<'a> {
     fn from(entry: Entry<'a>) -> Self {
-        Self {
-            name: entry.name,
-            hash: entry.hash,
-            local: entry.local,
-        }
+        Self { name: entry.name, hash: entry.hash, local: entry.local }
     }
 }
 
@@ -79,10 +75,7 @@ fn entries<'a, U: Units<'a> + ?Sized>(
             let cu = match cached {
                 Some((unit_offset, cu)) if unit_offset == entry.unit_offset => cu,
                 _ => {
-                    let cu = cus
-                        .get(&entry.unit_offset)
-                        .or_else(|| types.get(&entry.unit_offset))
-                        .copied();
+                    let cu = cus.get(&entry.unit_offset).or_else(|| types.get(&entry.unit_offset)).copied();
                     cached = Some((entry.unit_offset, cu));
                     cu
                 }
@@ -120,10 +113,7 @@ struct Grouper<'a> {
 
 impl<'a> Grouper<'a> {
     fn new(expected: usize) -> Self {
-        Self {
-            symbols: Vec::with_capacity(expected),
-            by_name: HashTable::with_capacity(expected),
-        }
+        Self { symbols: Vec::with_capacity(expected), by_name: HashTable::with_capacity(expected) }
     }
 
     #[inline(always)]
@@ -161,12 +151,7 @@ struct Batch<'a> {
 
 impl<'a> Batch<'a> {
     fn empty() -> Self {
-        Self {
-            entries: Vec::new(),
-            starts: Vec::new(),
-            values: Vec::new(),
-            shards: [0; SHARDS + 1],
-        }
+        Self { entries: Vec::new(), starts: Vec::new(), values: Vec::new(), shards: [0; SHARDS + 1] }
     }
 
     fn refill(&mut self, occurrences: Vec<Entry<'a>>) {
@@ -202,11 +187,7 @@ impl<'a> Batch<'a> {
             shards[i + 1] += shards[i];
         }
         let mut next = shards;
-        let empty = GroupedEntry {
-            name: &[],
-            hash: 0,
-            local: 0,
-        };
+        let empty = GroupedEntry { name: &[], hash: 0, local: 0 };
         let mut ordered = std::mem::take(&mut self.entries);
         ordered.resize(entries.len(), empty);
         let mut positions = vec![0u32; entries.len()];
@@ -239,10 +220,7 @@ impl<'a> Batch<'a> {
     }
 
     fn trim(&mut self, limit: usize) {
-        if self.entries.capacity() > limit
-            || self.values.capacity() > limit
-            || self.starts.capacity() > limit + 1
-        {
+        if self.entries.capacity() > limit || self.values.capacity() > limit || self.starts.capacity() > limit + 1 {
             *self = Self::empty();
         }
     }
@@ -290,11 +268,7 @@ pub fn collect<'a, U: Units<'a> + ?Sized>(
         entries(units, 0..count, cus, types, |_, entry| {
             grouper.add(0, entry.into(), &[entry.value]);
         })?;
-        return Ok(grouper
-            .symbols
-            .into_iter()
-            .map(|(_, n, v)| (n, v))
-            .collect());
+        return Ok(grouper.symbols.into_iter().map(|(_, n, v)| (n, v)).collect());
     }
     let wave = rayon::current_num_threads().saturating_mul(8).max(8);
     // Larger local tables collapse more duplicates on large links, but must
@@ -314,9 +288,7 @@ pub fn collect<'a, U: Units<'a> + ?Sized>(
     // Keep only a few batches per worker alive. Materializing every batch
     // retained hundreds of MiB and evicted the names before the shard pass.
     // Waves preserve batch order and the global first-occurrence ordinals.
-    let mut groupers: Vec<_> = (0..SHARDS)
-        .map(|_| Grouper::new(weight / SHARDS / (EXPECTED_SHARE * 4)))
-        .collect();
+    let mut groupers: Vec<_> = (0..SHARDS).map(|_| Grouper::new(weight / SHARDS / (EXPECTED_SHARE * 4))).collect();
     // Retain the payload buffers across waves. Dropping and reallocating
     // them stranded medium buffers in worker-local allocator lists and
     // repeatedly zeroed pages that the next batch immediately overwrote.
@@ -344,43 +316,28 @@ pub fn collect<'a, U: Units<'a> + ?Sized>(
             bases.push(total);
             total += count;
         }
-        groupers
-            .par_iter_mut()
-            .enumerate()
-            .for_each(|(shard, grouper)| {
-                for ((batch, _), &base) in active.iter().zip(&bases) {
-                    let end = batch.shards[shard + 1];
-                    for index in batch.shards[shard]..end {
-                        if index + 8 < end {
-                            prefetch_read(batch.entries[index + 8].name);
-                        }
-                        grouper.add(base, batch.entries[index], batch.values(index));
+        groupers.par_iter_mut().enumerate().for_each(|(shard, grouper)| {
+            for ((batch, _), &base) in active.iter().zip(&bases) {
+                let end = batch.shards[shard + 1];
+                for index in batch.shards[shard]..end {
+                    if index + 8 < end {
+                        prefetch_read(batch.entries[index + 8].name);
                     }
+                    grouper.add(base, batch.entries[index], batch.values(index));
                 }
-            });
+            }
+        });
         // An oversized DWARF unit must not enlarge a slot's retained
         // buffers for every later wave. Normal batches fit this bound even
         // when short names make the byte-based occurrence estimate low.
-        active
-            .par_iter_mut()
-            .for_each(|(batch, _)| batch.trim(8 * chunk));
+        active.par_iter_mut().for_each(|(batch, _)| batch.trim(8 * chunk));
     }
     buckets.into_par_iter().for_each(drop);
-    let grouped = groupers
-        .into_iter()
-        .map(|grouper| grouper.symbols)
-        .collect();
+    let grouped = groupers.into_iter().map(|grouper| grouper.symbols).collect();
     // Both first-name order and each name's CU order survive the shards.
     // SAFETY: each name's ordinal is its first occurrence's index below
     // `total`, and a name is grouped in exactly one shard.
-    Ok(unsafe {
-        in_ordinal_order(
-            grouped,
-            total,
-            |symbol| symbol.0,
-            |(_, name, values)| (name, values),
-        )
-    })
+    Ok(unsafe { in_ordinal_order(grouped, total, |symbol| symbol.0, |(_, name, values)| (name, values)) })
 }
 
 #[cfg(test)]

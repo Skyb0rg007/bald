@@ -4,9 +4,7 @@ use super::{arm64, relocation_sites, x86};
 fn local_calls_expose_return_addresses_beyond_an_immediate_pop() {
     for bytes in [
         // CALL next; MOV (%rsp),%rax; ADD $8,%rsp; RET.
-        &[
-            0xe8, 0, 0, 0, 0, 0x48, 0x8b, 0x04, 0x24, 0x48, 0x83, 0xc4, 8, 0xc3,
-        ][..],
+        &[0xe8, 0, 0, 0, 0, 0x48, 0x8b, 0x04, 0x24, 0x48, 0x83, 0xc4, 8, 0xc3][..],
         // A landing pad can precede the instruction that reads the return PC.
         &[0xe8, 0, 0, 0, 0, 0xf3, 0x0f, 0x1e, 0xfa, 0x58, 0xc3],
         // i386 CALL next; MOV (%esp),%eax; ADD $4,%esp; RET.

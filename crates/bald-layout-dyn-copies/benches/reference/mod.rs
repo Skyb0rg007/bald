@@ -36,36 +36,32 @@ pub fn allocate(
                 global_index.get()
             ))
         })?;
-        let dso = metadata.source.dso().ok_or_else(|| {
-            bald_error::internal("internal error: COPY relocation provider is not a shared object")
-        })?;
-        let source = dsos.get(dso.index()).ok_or_else(|| {
-            bald_error::internal("internal error: COPY relocation source DSO is out of range")
-        })?;
+        let dso = metadata
+            .source
+            .dso()
+            .ok_or_else(|| bald_error::internal("internal error: COPY relocation provider is not a shared object"))?;
+        let source = dsos
+            .get(dso.index())
+            .ok_or_else(|| bald_error::internal("internal error: COPY relocation source DSO is out of range"))?;
         let global = resolution
             .globals
             .get(global_index.index())
-            .ok_or_else(|| {
-                bald_error::internal("internal error: COPY relocation global is out of range")
-            })?;
-        let (source_value, alignment) = source.defs.get(global.name).map_or((0, 1), |symbol| {
-            (symbol.value, source.copy_alignment(symbol))
-        });
+            .ok_or_else(|| bald_error::internal("internal error: COPY relocation global is out of range"))?;
+        let (source_value, alignment) =
+            source.defs.get(global.name).map_or((0, 1), |symbol| (symbol.value, source.copy_alignment(symbol)));
         copy.weak = source.defs.get(global.name).is_some_and(|s| s.weak);
         copy.readonly = source.defs.get(global.name).is_some_and(|s| s.readonly);
         let solitary = displaced.contains(&global_index).then_some(index);
-        let slot = *by_source
-            .entry((dso, source_value, solitary))
-            .or_insert_with(|| {
-                slots.push(Slot {
-                    lead: index,
-                    largest: Largest::Copy(index),
-                    size: metadata.size,
-                    alignment,
-                    readonly: copy.readonly,
-                });
-                slots.len() - 1
+        let slot = *by_source.entry((dso, source_value, solitary)).or_insert_with(|| {
+            slots.push(Slot {
+                lead: index,
+                largest: Largest::Copy(index),
+                size: metadata.size,
+                alignment,
+                readonly: copy.readonly,
             });
+            slots.len() - 1
+        });
         slot_of_copy.push(slot);
         let slot = &mut slots[slot];
         if metadata.size > slot.size {
@@ -73,9 +69,7 @@ pub fn allocate(
         }
     }
     // Aliases hang off their address's leading copy.
-    let slot_of: FxHashMap<usize, usize> = (slots.iter().enumerate())
-        .map(|(slot, s)| (s.lead, slot))
-        .collect();
+    let slot_of: FxHashMap<usize, usize> = (slots.iter().enumerate()).map(|(slot, s)| (s.lead, slot)).collect();
     for (index, alias) in aliases.iter().enumerate() {
         if let Some(&slot) = slot_of.get(&alias.copy.index()) {
             let slot = &mut slots[slot];
@@ -87,11 +81,8 @@ pub fn allocate(
 
     let mut addresses = Vec::with_capacity(slots.len());
     for slot in &slots {
-        let (name, ty): (&[u8], u32) = if slot.readonly {
-            (b".data.rel.ro", bald_elf_types::SHT_PROGBITS)
-        } else {
-            (b".bss", SHT_NOBITS)
-        };
+        let (name, ty): (&[u8], u32) =
+            if slot.readonly { (b".data.rel.ro", bald_elf_types::SHT_PROGBITS) } else { (b".bss", SHT_NOBITS) };
         let id = outsecs.get_sec(name, SHF_ALLOC | SHF_WRITE, ty);
         let section = &mut outsecs.secs[id];
         section.align = section.align.max(slot.alignment);

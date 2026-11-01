@@ -5,9 +5,7 @@ use anyhow::{Context, Result, ensure};
 use bald_error::implementation::integer_context as int_context;
 use rayon::prelude::*;
 
-use bald_pdb_msf_write::write::{
-    BLOCK_SIZES, SIGNATURE, allocate_blocks, choose_block_size, write_msf,
-};
+use bald_pdb_msf_write::write::{BLOCK_SIZES, SIGNATURE, allocate_blocks, choose_block_size, write_msf};
 
 /// Checked MSF reader for compiler type-server PDBs. A stream is gathered only
 /// when requested; absent streams remain distinct from present empty streams.
@@ -68,13 +66,8 @@ fn owned_pages<'p>(
 ) -> Vec<bool> {
     // Reader::new accepts only power-of-two block sizes.
     debug_assert!(bs.is_power_of_two());
-    let mut owned: Vec<bool> = (0..blocks)
-        .map(|page| page == 0 || matches!(page & (bs - 1), 1 | 2))
-        .collect();
-    for page in std::iter::once(map)
-        .chain(directory.iter().copied())
-        .chain(streams.copied())
-    {
+    let mut owned: Vec<bool> = (0..blocks).map(|page| page == 0 || matches!(page & (bs - 1), 1 | 2)).collect();
+    for page in std::iter::once(map).chain(directory.iter().copied()).chain(streams.copied()) {
         if let Some(used) = owned.get_mut(page as usize) {
             *used = true;
         }
@@ -93,49 +86,23 @@ impl<'a> Reader<'a> {
         kept: &Kept,
     ) -> Result<WriteBack> {
         if let Some(patch) = self.patch_streams_kept(&updates, requested, kept)? {
-            return Ok(WriteBack {
-                writes: patch.writes,
-                len: self.bytes.len(),
-                repacked: false,
-                how: "pages",
-            });
+            return Ok(WriteBack { writes: patch.writes, len: self.bytes.len(), repacked: false, how: "pages" });
         }
         if grow && let Some((patch, len)) = self.grow_streams_kept(&updates, requested, kept)? {
-            return Ok(WriteBack {
-                writes: patch.writes,
-                len,
-                repacked: false,
-                how: "grow",
-            });
+            return Ok(WriteBack { writes: patch.writes, len, repacked: false, how: "grow" });
         }
         let all = self.replace_streams(updates)?;
         let mut output = Vec::new();
-        write_msf(
-            &all,
-            requested.map(|n| n as usize),
-            &mut |size, populate| {
-                output.resize(size, 0);
-                populate(&mut output)
-            },
-        )?;
-        Ok(WriteBack {
-            len: output.len(),
-            writes: vec![(0, output)],
-            repacked: true,
-            how: "repack",
-        })
+        write_msf(&all, requested.map(|n| n as usize), &mut |size, populate| {
+            output.resize(size, 0);
+            populate(&mut output)
+        })?;
+        Ok(WriteBack { len: output.len(), writes: vec![(0, output)], repacked: true, how: "repack" })
     }
 
-    pub fn replace_streams(
-        &self,
-        mut updates: std::collections::BTreeMap<usize, Vec<u8>>,
-    ) -> Result<Vec<Vec<u8>>> {
+    pub fn replace_streams(&self, mut updates: std::collections::BTreeMap<usize, Vec<u8>>) -> Result<Vec<Vec<u8>>> {
         // Updates past the last stream add streams; any gap is empty.
-        let count = updates
-            .keys()
-            .next_back()
-            .map_or(0, |&last| last + 1)
-            .max(self.streams.len());
+        let count = updates.keys().next_back().map_or(0, |&last| last + 1).max(self.streams.len());
         (0..count)
             .map(|i| {
                 if i >= self.streams.len() {
@@ -181,11 +148,7 @@ impl<'a> Reader<'a> {
             }
             *old = data.len();
         }
-        let chosen = if let Some(size) = requested {
-            size as usize
-        } else {
-            choose_block_size(&sizes)?
-        };
+        let chosen = if let Some(size) = requested { size as usize } else { choose_block_size(&sizes)? };
         if chosen != self.block_size {
             return Ok(None);
         }
@@ -255,8 +218,7 @@ impl<'a> Reader<'a> {
             return Ok(None);
         }
         let old_blocks = self.bytes.len() / bs;
-        let mut next =
-            u32::try_from(old_blocks).map_err(|e| int_context(e, "PDB block count exceeds u32"))?;
+        let mut next = u32::try_from(old_blocks).map_err(|e| int_context(e, "PDB block count exceeds u32"))?;
         // The pages the old directory leaves unused, lowest first. They are
         // reused, not the pages it uses: an interrupted write leaves the old
         // directory and what it names intact.
@@ -266,16 +228,12 @@ impl<'a> Reader<'a> {
             .collect::<Result<Vec<u32>>>()?;
         let old_streams = self.streams.iter().flatten().flat_map(|(_, list)| list);
         let old_owned = owned_pages(old_blocks, bs, old_map, &old_directory, old_streams);
-        let mut spare: Vec<u32> = (0..old_blocks as u32)
-            .rev()
-            .filter(|&page| !old_owned[page as usize])
-            .collect();
+        let mut spare: Vec<u32> = (0..old_blocks as u32).rev().filter(|&page| !old_owned[page as usize]).collect();
         let mut take = |next: &mut u32, count: usize| -> Result<Vec<u32>> {
             let reused = count.min(spare.len());
             let mut pages = spare.split_off(spare.len() - reused);
             pages.reverse();
-            let rest = u32::try_from(count - reused)
-                .map_err(|e| int_context(e, "PDB stream too large"))?;
+            let rest = u32::try_from(count - reused).map_err(|e| int_context(e, "PDB stream too large"))?;
             pages.extend(allocate_blocks(next, rest, bs)?);
             Ok(pages)
         };
@@ -284,11 +242,7 @@ impl<'a> Reader<'a> {
         let mut streams: Vec<_> = self
             .streams
             .iter()
-            .map(|stream| {
-                stream
-                    .as_ref()
-                    .map(|(size, pages)| (*size, std::borrow::Cow::Borrowed(pages.as_slice())))
-            })
+            .map(|stream| stream.as_ref().map(|(size, pages)| (*size, std::borrow::Cow::Borrowed(pages.as_slice()))))
             .collect();
         // Updates past the last stream add streams; any gap is empty.
         if let Some(&last) = updates.keys().next_back()
@@ -296,13 +250,9 @@ impl<'a> Reader<'a> {
         {
             streams.resize(last + 1, Some((0, std::borrow::Cow::Borrowed(&[]))));
         }
-        let mut pages: std::collections::BTreeMap<usize, Vec<u8>> =
-            std::collections::BTreeMap::new();
+        let mut pages: std::collections::BTreeMap<usize, Vec<u8>> = std::collections::BTreeMap::new();
         for (&i, data) in updates {
-            let (size, list) = streams
-                .get_mut(i)
-                .and_then(Option::as_mut)
-                .context("missing replacement stream")?;
+            let (size, list) = streams.get_mut(i).and_then(Option::as_mut).context("missing replacement stream")?;
             let list = list.to_mut();
             let count = data.len().div_ceil(bs);
             if count > list.len() {
@@ -317,9 +267,7 @@ impl<'a> Reader<'a> {
                 }
                 let at = page as usize * bs;
                 let old = self.bytes.get(at..at + bs);
-                if old.is_some_and(|old| {
-                    old[..chunk.len()] == *chunk && old[chunk.len()..].iter().all(|&b| b == 0)
-                }) {
+                if old.is_some_and(|old| old[..chunk.len()] == *chunk && old[chunk.len()..].iter().all(|&b| b == 0)) {
                     continue;
                 }
                 let mut page_bytes = vec![0; bs];
@@ -330,12 +278,7 @@ impl<'a> Reader<'a> {
         let mut directory = Vec::new();
         push32(&mut directory, u32::try_from(streams.len())?);
         for stream in &streams {
-            push32(
-                &mut directory,
-                stream
-                    .as_ref()
-                    .map_or(Ok(u32::MAX), |s| u32::try_from(s.0))?,
-            );
+            push32(&mut directory, stream.as_ref().map_or(Ok(u32::MAX), |s| u32::try_from(s.0))?);
         }
         for (_, list) in streams.iter().flatten() {
             for &page in list.iter() {
@@ -343,18 +286,11 @@ impl<'a> Reader<'a> {
             }
         }
         let directory_count = directory.len().div_ceil(bs);
-        ensure!(
-            directory_count <= bs / 4,
-            "PDB stream directory is too large for one block map"
-        );
+        ensure!(directory_count <= bs / 4, "PDB stream directory is too large for one block map");
         let directory_blocks = take(&mut next, directory_count)?;
         let map = take(&mut next, 1)?[0];
         let mut map_bytes = vec![0; bs];
-        for (i, (&block, chunk)) in directory_blocks
-            .iter()
-            .zip(directory.chunks(bs))
-            .enumerate()
-        {
+        for (i, (&block, chunk)) in directory_blocks.iter().zip(directory.chunks(bs)).enumerate() {
             let mut page_bytes = vec![0; bs];
             page_bytes[..chunk.len()].copy_from_slice(chunk);
             pages.insert(block as usize, page_bytes);
@@ -368,11 +304,7 @@ impl<'a> Reader<'a> {
         // page in use is marked used and every other page free.
         let fpm = |page: usize, pages: &mut std::collections::BTreeMap<usize, Vec<u8>>| {
             pages.entry(page).or_insert_with(|| {
-                if page < old_blocks {
-                    self.bytes[page * bs..(page + 1) * bs].to_vec()
-                } else {
-                    vec![0xff; bs]
-                }
+                if page < old_blocks { self.bytes[page * bs..(page + 1) * bs].to_vec() } else { vec![0xff; bs] }
             });
         };
         for interval in (0..blocks).step_by(bs).filter(|&i| i + 2 >= old_blocks) {
@@ -387,18 +319,13 @@ impl<'a> Reader<'a> {
             let at = index % bs;
             for slot in [1, 2] {
                 let map_block = index / bs * bs + slot;
-                let old = if map_block < old_blocks {
-                    self.bytes[map_block * bs + at]
-                } else {
-                    0xff
-                };
-                let new = eight.iter().enumerate().fold(old, |byte, (bit, &used)| {
-                    if used {
-                        byte & !(1 << bit)
-                    } else {
-                        byte | 1 << bit
-                    }
-                });
+                let old = if map_block < old_blocks { self.bytes[map_block * bs + at] } else { 0xff };
+                let new = eight.iter().enumerate().fold(
+                    old,
+                    |byte, (bit, &used)| {
+                        if used { byte & !(1 << bit) } else { byte | 1 << bit }
+                    },
+                );
                 if new != old || map_block >= old_blocks {
                     fpm(map_block, &mut pages);
                     pages.get_mut(&map_block).unwrap()[at] = new;
@@ -426,23 +353,14 @@ impl<'a> Reader<'a> {
     }
 
     pub fn new(bytes: &'a [u8]) -> Result<Self> {
-        ensure!(
-            bytes.get(..32) == Some(SIGNATURE),
-            "unsupported type-server MSF signature"
-        );
+        ensure!(bytes.get(..32) == Some(SIGNATURE), "unsupported type-server MSF signature");
         let block_size = u32_at(bytes, 32)? as usize;
         ensure!(BLOCK_SIZES.contains(&block_size), "invalid MSF block size");
         let blocks = u32_at(bytes, 40)? as usize;
-        ensure!(
-            blocks.checked_mul(block_size) == Some(bytes.len()),
-            "MSF file size does not match block count"
-        );
+        ensure!(blocks.checked_mul(block_size) == Some(bytes.len()), "MSF file size does not match block count");
         let size = u32_at(bytes, 44)? as usize;
         let count = size.div_ceil(block_size);
-        ensure!(
-            count <= block_size / 4,
-            "MSF directory block map exceeds one block"
-        );
+        ensure!(count <= block_size / 4, "MSF directory block map exceeds one block");
         let map = u32_at(bytes, 52)? as usize;
         ensure!(map < blocks, "MSF directory map block is out of range");
         let mut directory = Vec::with_capacity(size);
@@ -453,10 +371,7 @@ impl<'a> Reader<'a> {
             directory.extend_from_slice(&bytes[block * block_size..block * block_size + length]);
         }
         let streams_count = u32_at(&directory, 0)? as usize;
-        ensure!(
-            streams_count <= directory.len().saturating_sub(4) / 4,
-            "truncated MSF stream sizes"
-        );
+        ensure!(streams_count <= directory.len().saturating_sub(4) / 4, "truncated MSF stream sizes");
         let mut at = 4 + streams_count * 4;
         let mut streams = Vec::with_capacity(streams_count);
         for i in 0..streams_count {
@@ -466,31 +381,18 @@ impl<'a> Reader<'a> {
                 continue;
             }
             let count = (size as usize).div_ceil(block_size);
-            ensure!(
-                count <= directory.len().saturating_sub(at) / 4,
-                "truncated MSF stream block list"
-            );
+            ensure!(count <= directory.len().saturating_sub(at) / 4, "truncated MSF stream block list");
             let mut pages = Vec::with_capacity(count);
             for _ in 0..count {
                 let block = u32_at(&directory, at)?;
-                ensure!(
-                    (block as usize) < blocks,
-                    "MSF stream block is out of range"
-                );
+                ensure!((block as usize) < blocks, "MSF stream block is out of range");
                 pages.push(block);
                 at += 4;
             }
             streams.push(Some((size as usize, pages)));
         }
-        ensure!(
-            at == directory.len(),
-            "unexpected MSF directory trailing bytes"
-        );
-        Ok(Self {
-            bytes,
-            block_size,
-            streams,
-        })
+        ensure!(at == directory.len(), "unexpected MSF directory trailing bytes");
+        Ok(Self { bytes, block_size, streams })
     }
 
     /// How many streams the file has.
@@ -506,12 +408,7 @@ impl<'a> Reader<'a> {
         Some(*pages.first()? as usize * self.block_size + 12)
     }
 
-    pub fn ranges_from_end(
-        &self,
-        stream: usize,
-        from_end: usize,
-        len: usize,
-    ) -> Option<Vec<(usize, usize)>> {
+    pub fn ranges_from_end(&self, stream: usize, from_end: usize, len: usize) -> Option<Vec<(usize, usize)>> {
         let (size, pages) = self.streams.get(stream)?.as_ref()?;
         let mut at = size.checked_sub(from_end)?;
         if at.checked_add(len)? > *size {
@@ -650,28 +547,13 @@ mod tests {
     fn benchmark_owned_pages() {
         use std::{hint::black_box, time::Instant};
         for size in [512, 4096, 32768] {
-            for (blocks, iterations) in [
-                (0, 10000),
-                (1, 10000),
-                (16, 5000),
-                (4096, 100),
-                (65536, 20),
-                (1048576, 5),
-            ] {
+            for (blocks, iterations) in [(0, 10000), (1, 10000), (16, 5000), (4096, 100), (65536, 20), (1048576, 5)] {
                 for dense in [false, true] {
-                    let pages: Vec<_> = if dense {
-                        (0..blocks as u32).collect()
-                    } else {
-                        Vec::new()
-                    };
+                    let pages: Vec<_> = if dense { (0..blocks as u32).collect() } else { Vec::new() };
                     let expected = reference_owned(blocks, size, &pages);
-                    assert_eq!(
-                        owned_pages(blocks, size, 3, &[4, 6, 8], pages.iter()),
-                        expected
-                    );
-                    let fingerprint = expected.iter().fold(0u64, |h, &used| {
-                        h.wrapping_mul(31).wrapping_add(used.into())
-                    });
+                    assert_eq!(owned_pages(blocks, size, 3, &[4, 6, 8], pages.iter()), expected);
+                    let fingerprint =
+                        expected.iter().fold(0u64, |h, &used| h.wrapping_mul(31).wrapping_add(used.into()));
                     let start = Instant::now();
                     for _ in 0..iterations {
                         black_box(owned_pages(
@@ -693,18 +575,13 @@ mod tests {
 
     #[test]
     fn grown_streams_read_back_and_keep_the_others() {
-        let streams: Vec<Vec<u8>> = (0..6u8)
-            .map(|i| vec![i; 3000 + usize::from(i) * 700])
-            .collect();
+        let streams: Vec<Vec<u8>> = (0..6u8).map(|i| vec![i; 3000 + usize::from(i) * 700]).collect();
         let mut file = bald_pdb_msf_write::write::build_msf_with_block_size(&streams, 512).unwrap();
         for round in 0..3u8 {
             let reader = super::Reader::new(&file).unwrap();
             let mut updates = std::collections::BTreeMap::new();
             // Grow one stream across many pages and an FPM interval, shrink another.
-            updates.insert(
-                2usize,
-                vec![0x40 + round; 300_000 + usize::from(round) * 50_000],
-            );
+            updates.insert(2usize, vec![0x40 + round; 300_000 + usize::from(round) * 50_000]);
             updates.insert(4usize, vec![0x60 + round; 100]);
             let (patch, len) = reader.grow_streams(&updates, None).unwrap().unwrap();
             let mut next = file.clone();
@@ -716,11 +593,7 @@ mod tests {
             let reader = super::Reader::new(&next).unwrap();
             for (i, stream) in streams.iter().enumerate().take(6) {
                 let expected = updates.get(&i).unwrap_or(stream).clone();
-                assert_eq!(
-                    reader.stream(i).unwrap().unwrap(),
-                    expected,
-                    "round {round} stream {i}"
-                );
+                assert_eq!(reader.stream(i).unwrap().unwrap(), expected, "round {round} stream {i}");
             }
             file = next;
         }
@@ -786,11 +659,7 @@ mod tests {
             for (page, &used) in owned.iter().enumerate() {
                 for slot in [1, 2] {
                     let byte = file[(page / 4096 * 512 + slot) * 512 + page % 4096 / 8];
-                    assert_eq!(
-                        byte >> (page % 8) & 1 == 0,
-                        used,
-                        "round {round} page {page}"
-                    );
+                    assert_eq!(byte >> (page % 8) & 1 == 0, used, "round {round} page {page}");
                 }
             }
             lens.push(len);
@@ -808,14 +677,10 @@ mod tests {
             let mut streams = vec![vec![7; block + 19]; 140];
             let mut pdb = build_msf_with_block_size(&streams, block).unwrap();
             for len in [block + 300, block + 1, block + 19] {
-                let updates =
-                    std::collections::BTreeMap::from([(0, vec![3; len]), (139, vec![5; len])]);
+                let updates = std::collections::BTreeMap::from([(0, vec![3; len]), (139, vec![5; len])]);
                 let reader = Reader::new(&pdb).unwrap();
                 reader.unaliased().unwrap();
-                let patch = reader
-                    .patch_streams(&updates, Some(block as u32))
-                    .unwrap()
-                    .unwrap();
+                let patch = reader.patch_streams(&updates, Some(block as u32)).unwrap().unwrap();
                 for (at, data) in patch.writes {
                     pdb[at..at + data.len()].copy_from_slice(&data);
                 }
@@ -825,13 +690,7 @@ mod tests {
                 assert_eq!(pdb, build_msf_with_block_size(&streams, block).unwrap());
             }
             let update = std::collections::BTreeMap::from([(0, vec![0; block * 3])]);
-            assert!(
-                Reader::new(&pdb)
-                    .unwrap()
-                    .patch_streams(&update, Some(block as u32))
-                    .unwrap()
-                    .is_none()
-            );
+            assert!(Reader::new(&pdb).unwrap().patch_streams(&update, Some(block as u32)).unwrap().is_none());
             if block == 4096 {
                 assert!(
                     Reader::new(&pdb)
@@ -853,10 +712,7 @@ mod tests {
             let updates = std::collections::BTreeMap::from([(0, after[0].clone())]);
             let reader = Reader::new(&pdb).unwrap();
             reader.unaliased().unwrap();
-            let patch = reader
-                .patch_streams(&updates, Some(block as u32))
-                .unwrap()
-                .unwrap();
+            let patch = reader.patch_streams(&updates, Some(block as u32)).unwrap().unwrap();
             assert!(patch.writes.len() < 32);
             assert!(patch.writes.iter().all(|(_, b)| b.len() <= 1 << 20));
             for (at, bytes) in patch.writes {
@@ -873,14 +729,9 @@ mod tests {
             let mut pdb = build_msf_with_block_size(&[vec![], payload.clone()], block).unwrap();
             let reader = Reader::new(&pdb).unwrap();
             assert!(reader.unaliased().is_some());
-            let ranges = reader
-                .ranges_from_end(1, payload.len() - block + 7, block + 19)
-                .unwrap();
+            let ranges = reader.ranges_from_end(1, payload.len() - block + 7, block + 19).unwrap();
             assert!(ranges.len() >= 2);
-            let copied: Vec<_> = ranges
-                .iter()
-                .flat_map(|&(at, len)| pdb[at..at + len].iter().copied())
-                .collect();
+            let copied: Vec<_> = ranges.iter().flat_map(|&(at, len)| pdb[at..at + len].iter().copied()).collect();
             assert_eq!(copied, payload[block - 7..block * 2 + 12]);
             assert!(reader.ranges_from_end(1, payload.len() + 1, 1).is_none());
             assert!(reader.ranges_from_end(1, 4, 5).is_none());
@@ -899,9 +750,7 @@ mod tests {
             Vec::new(),
             vec![7],
             vec![3; 117],
-            (0..64 * 1024 * 1024 + 8197)
-                .map(|i| (i as u8).wrapping_mul(37))
-                .collect(),
+            (0..64 * 1024 * 1024 + 8197).map(|i| (i as u8).wrapping_mul(37)).collect(),
         ];
         let serial = rayon::ThreadPoolBuilder::new()
             .num_threads(1)
@@ -918,19 +767,12 @@ mod tests {
         for (i, stream) in streams.iter().enumerate() {
             assert_eq!(reader.stream(i).unwrap().unwrap(), *stream);
         }
-        assert!(
-            write_msf(&streams, Some(4096), &mut |_, populate| {
-                populate(&mut [])
-            })
-            .is_err()
-        );
+        assert!(write_msf(&streams, Some(4096), &mut |_, populate| { populate(&mut []) }).is_err());
     }
 
     #[test]
     fn growing_adds_streams_past_the_last() {
-        let streams: Vec<Vec<u8>> = (0..3u8)
-            .map(|i| vec![i + 1; 700 * usize::from(i + 1)])
-            .collect();
+        let streams: Vec<Vec<u8>> = (0..3u8).map(|i| vec![i + 1; 700 * usize::from(i + 1)]).collect();
         let file = bald_pdb_msf_write::write::build_msf_with_block_size(&streams, 512).unwrap();
         let reader = super::Reader::new(&file).unwrap();
         let mut updates = std::collections::BTreeMap::new();
@@ -948,10 +790,7 @@ mod tests {
         assert_eq!(reader.stream(3).unwrap().unwrap(), Vec::<u8>::new());
         assert_eq!(reader.stream(4).unwrap().unwrap(), vec![9; 1500]);
         // The repacking path adds them too.
-        let all = super::Reader::new(&file)
-            .unwrap()
-            .replace_streams(updates)
-            .unwrap();
+        let all = super::Reader::new(&file).unwrap().replace_streams(updates).unwrap();
         assert_eq!(all.len(), 5);
     }
 }

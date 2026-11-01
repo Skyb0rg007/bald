@@ -58,24 +58,14 @@ fn broad_edits_rebuild_then_null_and_local_edits_still_patch() {
         assert!(churn.contains("null-link"), "{churn}");
         stage("body.o");
         let rebuild = link(false);
-        let strategy = if size == 16384 {
-            "full rebuild"
-        } else {
-            "structural replan"
-        };
-        assert!(
-            rebuild.contains(&format!("relink strategy: {strategy}")),
-            "{rebuild}"
-        );
+        let strategy = if size == 16384 { "full rebuild" } else { "structural replan" };
+        assert!(rebuild.contains(&format!("relink strategy: {strategy}")), "{rebuild}");
         assert!(rebuild.contains("performance policy:"), "{rebuild}");
         assert!(!rebuild.contains("patch-link") && !rebuild.contains("null-link"));
         if size == 16384 {
             assert!(!rebuild.contains("incremental replan:"), "{rebuild}");
         } else {
-            assert!(
-                rebuild.contains("incremental compression: reused 1 groups, rebuilt 0 groups"),
-                "{rebuild}"
-            );
+            assert!(rebuild.contains("incremental compression: reused 1 groups, rebuilt 0 groups"), "{rebuild}");
         }
         let rebuilt = std::fs::read(dir.join("out")).unwrap();
         assert!(link(false).contains("null-link"));
@@ -99,32 +89,13 @@ fn broad_edits_rebuild_then_null_and_local_edits_still_patch() {
 fn direct_word_rebuilds_still_report_relocation_overflow() {
     let temp = tempfile::tempdir().unwrap();
     let dir = temp.path();
-    compile_asm(
-        dir,
-        "x86_64-linux-gnu",
-        "entry",
-        ".text\n.globl entry\nentry: ret\n",
-    );
-    compile_asm(
-        dir,
-        "x86_64-linux-gnu",
-        "input",
-        ".data\n.long entry+4294967295\n.fill 8192,1,0\n",
-    );
+    compile_asm(dir, "x86_64-linux-gnu", "entry", ".text\n.globl entry\nentry: ret\n");
+    compile_asm(dir, "x86_64-linux-gnu", "input", ".data\n.long entry+4294967295\n.fill 8192,1,0\n");
     for cache in ["cache", "0"] {
         let result = Command::new(env!("CARGO_BIN_EXE_bald"))
             .current_dir(dir)
             .env("BALD_CACHE", cache)
-            .args([
-                "--no-fork",
-                "--threads=1",
-                "-e",
-                "entry",
-                "entry.o",
-                "input.o",
-                "-o",
-                "out",
-            ])
+            .args(["--no-fork", "--threads=1", "-e", "entry", "entry.o", "input.o", "-o", "out"])
             .output()
             .unwrap();
         assert!(!result.status.success());

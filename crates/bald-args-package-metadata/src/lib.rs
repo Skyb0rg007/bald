@@ -26,15 +26,11 @@ pub fn parse_package_metadata(
         return Ok(Some(text.to_string()));
     }
     if check_package_metadata(text).is_err() {
-        diagnostics.warn(format_args!(
-            "--package-metadata is not valid JSON; ignoring"
-        ));
+        diagnostics.warn(format_args!("--package-metadata is not valid JSON; ignoring"));
         return Ok(None);
     }
     if !text.trim_ascii_start().starts_with(['{', '[']) {
-        diagnostics.warn(format_args!(
-            "--package-metadata needs an object/array; ignoring"
-        ));
+        diagnostics.warn(format_args!("--package-metadata needs an object/array; ignoring"));
         Ok(None)
     } else {
         Ok(Some(text.to_string()))
@@ -42,10 +38,7 @@ pub fn parse_package_metadata(
 }
 
 fn json_whitespace(b: &[u8], at: &mut usize) {
-    while b
-        .get(*at)
-        .is_some_and(|byte| matches!(byte, b' ' | b'\t' | b'\r' | b'\n'))
-    {
+    while b.get(*at).is_some_and(|byte| matches!(byte, b' ' | b'\t' | b'\r' | b'\n')) {
         *at += 1;
     }
 }
@@ -62,11 +55,7 @@ fn json_value(b: &[u8], at: &mut usize, depth: u32) -> Option<()> {
     let byte = *b.get(*at)?;
     match byte {
         b'{' | b'[' => {
-            let (close, is_object) = if byte == b'{' {
-                (b'}', true)
-            } else {
-                (b']', false)
-            };
+            let (close, is_object) = if byte == b'{' { (b'}', true) } else { (b']', false) };
             *at += 1;
             json_whitespace(b, at);
             if *b.get(*at)? == close {
@@ -214,15 +203,8 @@ fn percent_bytes(text: &str, mut emit: impl FnMut(u8)) -> Result<()> {
     let mut at = 0;
     while let Some(&byte) = bytes.get(at) {
         if byte == b'%' {
-            let digit = |offset| {
-                bytes
-                    .get(offset)
-                    .and_then(|byte| (*byte as char).to_digit(16))
-            };
-            let Some(value) = digit(at + 1)
-                .zip(digit(at + 2))
-                .map(|(hi, lo)| (hi * 16 + lo) as u8)
-            else {
+            let digit = |offset| bytes.get(offset).and_then(|byte| (*byte as char).to_digit(16));
+            let Some(value) = digit(at + 1).zip(digit(at + 2)).map(|(hi, lo)| (hi * 16 + lo) as u8) else {
                 bail!("--package-metadata: invalid percent escape at byte {at}");
             };
             emit(value);

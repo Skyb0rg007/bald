@@ -27,11 +27,7 @@ impl<'c, T: Send + 'c> CollectConsumer<'c, T> {
     /// The target memory is considered uninitialized, and will be
     /// overwritten without reading or dropping existing values.
     unsafe fn new(start: *mut T, len: usize) -> Self {
-        CollectConsumer {
-            start: SendPtr(start),
-            len,
-            marker: PhantomData,
-        }
+        CollectConsumer { start: SendPtr(start), len, marker: PhantomData }
     }
 }
 
@@ -74,10 +70,7 @@ impl<'c, T> Drop for CollectResult<'c, T> {
         // Drop the first `self.initialized_len` elements, which have been recorded
         // to be initialized by the folder.
         unsafe {
-            ptr::drop_in_place(ptr::slice_from_raw_parts_mut(
-                self.start.0,
-                self.initialized_len,
-            ));
+            ptr::drop_in_place(ptr::slice_from_raw_parts_mut(self.start.0, self.initialized_len));
         }
     }
 }
@@ -105,12 +98,7 @@ impl<'c, T: Send + 'c> Consumer<T> for CollectConsumer<'c, T> {
     fn into_folder(self) -> Self::Folder {
         // Create a result/folder that consumes values and writes them
         // into the region after start. The initial result has length 0.
-        CollectResult {
-            start: self.start,
-            total_len: self.len,
-            initialized_len: 0,
-            invariant_lifetime: PhantomData,
-        }
+        CollectResult { start: self.start, total_len: self.len, initialized_len: 0, invariant_lifetime: PhantomData }
     }
 
     fn full(&self) -> bool {
@@ -122,10 +110,7 @@ impl<'c, T: Send + 'c> Folder<T> for CollectResult<'c, T> {
     type Result = Self;
 
     fn consume(mut self, item: T) -> Self {
-        assert!(
-            self.initialized_len < self.total_len,
-            "too many values pushed to consumer"
-        );
+        assert!(self.initialized_len < self.total_len, "too many values pushed to consumer");
 
         // SAFETY: The assert above is a bounds check for this write, and we
         // avoid assignment here so we do not drop an uninitialized T.
@@ -165,11 +150,7 @@ impl<'c, T: Send + 'c> UnindexedConsumer<T> for CollectConsumer<'c, T> {
 pub(super) struct CollectReducer;
 
 impl<'c, T> Reducer<CollectResult<'c, T>> for CollectReducer {
-    fn reduce(
-        self,
-        mut left: CollectResult<'c, T>,
-        right: CollectResult<'c, T>,
-    ) -> CollectResult<'c, T> {
+    fn reduce(self, mut left: CollectResult<'c, T>, right: CollectResult<'c, T>) -> CollectResult<'c, T> {
         // Merge if the CollectResults are adjacent and in left to right order
         // else: drop the right piece now and total length will end up short in the end,
         // when the correctness of the collected result is asserted.

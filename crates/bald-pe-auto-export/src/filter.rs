@@ -27,31 +27,17 @@ impl AutoExportFilter<'_> {
             && self.version_script.is_none()
     }
     pub fn allows(self, object: &str, symbol: &[u8]) -> bool {
-        let c_name = if self.i386 {
-            symbol.strip_prefix(b"_").unwrap_or(symbol)
-        } else {
-            symbol
-        };
+        let c_name = if self.i386 { symbol.strip_prefix(b"_").unwrap_or(symbol) } else { symbol };
         let excluded = !(self.lld && self.i386 && !symbol.starts_with(b"_"))
             && (self.symbols.iter().any(|name| name.as_bytes() == c_name)
-                || self
-                    .excluded_bytes
-                    .iter()
-                    .any(|name| name.as_slice() == c_name));
-        if excluded
-            || symbol.starts_with(b"__imp_")
-            || self
-                .raw_symbols
-                .is_some_and(|symbols| symbols.contains(symbol))
+                || self.excluded_bytes.iter().any(|name| name.as_slice() == c_name));
+        if excluded || symbol.starts_with(b"__imp_") || self.raw_symbols.is_some_and(|symbols| symbols.contains(symbol))
         {
             return false;
         }
         if !self.no_default_excludes && !crate::default_allows(object, symbol, self.i386) {
-            let eager = self.lld
-                && object.ends_with(')')
-                && self
-                    .eager_members
-                    .is_some_and(|members| members.contains(object));
+            let eager =
+                self.lld && object.ends_with(')') && self.eager_members.is_some_and(|members| members.contains(object));
             if !eager || !crate::default_allows_for(object, symbol, self.i386, true) {
                 return false;
             }
@@ -61,11 +47,7 @@ impl AutoExportFilter<'_> {
             && let Some((archive, _)) = object.rsplit_once('(')
         {
             let basename = archive.rsplit(['/', '\\']).next().unwrap_or(archive);
-            if self
-                .libraries
-                .iter()
-                .any(|name| name == "ALL" || name == basename || self.lld && name == archive)
-            {
+            if self.libraries.iter().any(|name| name == "ALL" || name == basename || self.lld && name == archive) {
                 return false;
             }
         }
@@ -84,9 +66,7 @@ impl AutoExportFilter<'_> {
 
     /// Whether `object` is one of the modules.
     pub fn module(self, object: &str) -> bool {
-        let member = object
-            .strip_suffix(')')
-            .and_then(|inner| inner.rsplit_once('(').map(|(_, member)| member));
+        let member = object.strip_suffix(')').and_then(|inner| inner.rsplit_once('(').map(|(_, member)| member));
         (self.modules.iter()).any(|name| name == object || Some(name.as_str()) == member)
     }
 }
@@ -110,25 +90,10 @@ mod tests {
     #[test]
     fn gnu_excluded_libraries_compare_only_basenames() {
         let libraries = vec!["./libapi.a".to_owned()];
-        let filter = AutoExportFilter {
-            libraries: &libraries,
-            ..Default::default()
-        };
+        let filter = AutoExportFilter { libraries: &libraries, ..Default::default() };
         assert!(filter.allows("./libapi.a(api.o)", b"api"));
-        assert!(
-            !AutoExportFilter {
-                lld: true,
-                ..filter
-            }
-            .allows("./libapi.a(api.o)", b"api")
-        );
+        assert!(!AutoExportFilter { lld: true, ..filter }.allows("./libapi.a(api.o)", b"api"));
         let libraries = vec!["libapi.a".to_owned()];
-        assert!(
-            !AutoExportFilter {
-                libraries: &libraries,
-                ..filter
-            }
-            .allows("./libapi.a(api.o)", b"api")
-        );
+        assert!(!AutoExportFilter { libraries: &libraries, ..filter }.allows("./libapi.a(api.o)", b"api"));
     }
 }

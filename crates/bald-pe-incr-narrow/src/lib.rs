@@ -40,11 +40,7 @@ pub fn patch<D: AsRef<[u8]>>(
     }
     let at = pe.checked_add(24 + 96 + 9 * 8)?;
     let metadata = output.get(at..at.checked_add(16)?)? != [0; 16];
-    let headers = if metadata {
-        Some(bald_pe_incr_tables::headers::Headers::parse(output)?)
-    } else {
-        None
-    };
+    let headers = if metadata { Some(bald_pe_incr_tables::headers::Headers::parse(output)?) } else { None };
     if let Some(headers) = &headers {
         // CFG table bindings need general replacement when their owner changes.
         if bald_pe_incr_guard::enabled(&state) {
@@ -52,11 +48,7 @@ pub fn patch<D: AsRef<[u8]>>(
             if rva != 0 && size != 0 {
                 let start = usize::try_from(headers.file_offset(u64::from(rva))?).ok()?;
                 let end = start.checked_add(size as usize)?;
-                if plan
-                    .writes
-                    .iter()
-                    .any(|(at, bytes)| *at < end && start < at.saturating_add(bytes.len()))
-                {
+                if plan.writes.iter().any(|(at, bytes)| *at < end && start < at.saturating_add(bytes.len())) {
                     return None;
                 }
             }
@@ -83,8 +75,7 @@ pub fn patch<D: AsRef<[u8]>>(
             let old_guid = pdb.bytes.get(at..at + 16)?;
             let [types, globals] = pdb.uses?;
             let mut uses = bald_pdb_uses::uses::Uses::decode(types, globals, old_guid)?;
-            let writes =
-                incremental::prepare_pdb(&mut plan, pdb.bytes, pdb.page_size, phase).ok()?;
+            let writes = incremental::prepare_pdb(&mut plan, pdb.bytes, pdb.page_size, phase).ok()?;
             Some(PdbWrites {
                 writes: writes.writes,
                 len: writes.len,
@@ -98,8 +89,7 @@ pub fn patch<D: AsRef<[u8]>>(
         image.write(*at, bytes).ok()?;
     }
     if let Some(headers) = &headers {
-        plan.writes
-            .extend(bald_pe_incr_metadata::fixed::repair(&mut state, headers, &mut image).ok()?);
+        plan.writes.extend(bald_pe_incr_metadata::fixed::repair(&mut state, headers, &mut image).ok()?);
     }
     image.discard_unchanged_pages();
     if let Some(write) = image.refresh_pe_checksum().ok()? {

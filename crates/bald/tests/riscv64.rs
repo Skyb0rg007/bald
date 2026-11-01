@@ -23,10 +23,7 @@ use bald_test_support_elf::elf_debug::{RELR_SHIFT_ASM, relr_places};
 
 /// The riscv64 GNU cross compiler and a qemu to run its output.
 fn cross() -> Option<(&'static str, &'static str)> {
-    gnu_and_qemu(
-        "riscv64-linux-gnu-gcc",
-        &["qemu-riscv64-static", "qemu-riscv64"],
-    )
+    gnu_and_qemu("riscv64-linux-gnu-gcc", &["qemu-riscv64-static", "qemu-riscv64"])
 }
 
 fn tools() -> bool {
@@ -44,12 +41,8 @@ fn tools() -> bool {
             .stdin(std::process::Stdio::null())
             .output()
             .is_ok_and(|output| output.status.success());
-        let available = |tool: &str| {
-            Command::new(tool)
-                .arg("--version")
-                .output()
-                .is_ok_and(|output| output.status.success())
-        };
+        let available =
+            |tool: &str| Command::new(tool).arg("--version").output().is_ok_and(|output| output.status.success());
         clang && available("llvm-objdump") && available("llvm-nm") && available(readelf())
     })
 }
@@ -60,9 +53,7 @@ struct R {
 
 impl R {
     fn new() -> Self {
-        R {
-            dir: tempfile::tempdir().unwrap(),
-        }
+        R { dir: tempfile::tempdir().unwrap() }
     }
     fn path(&self, n: &str) -> PathBuf {
         self.dir.path().join(n)
@@ -81,28 +72,13 @@ impl R {
             .arg(&o)
             .output()
             .unwrap();
-        assert!(
-            out.status.success(),
-            "clang: {}",
-            String::from_utf8_lossy(&out.stderr)
-        );
+        assert!(out.status.success(), "clang: {}", String::from_utf8_lossy(&out.stderr));
         o
     }
     /// Compile a rv64gc object. `model` is the code model (medlow/medany).
     fn cc(&self, name: &str, src: &str, model: &str) -> PathBuf {
         let model = format!("-mcmodel={model}");
-        self.clang(
-            name,
-            src,
-            &[
-                "-march=rv64gc",
-                &model,
-                "-O1",
-                "-fno-pic",
-                FREESTANDING[0],
-                FREESTANDING[1],
-            ],
-        )
+        self.clang(name, src, &["-march=rv64gc", &model, "-O1", "-fno-pic", FREESTANDING[0], FREESTANDING[1]])
     }
     fn cc_abi(&self, name: &str, src: &str, march: &str, abi: &str) -> PathBuf {
         let (march, abi) = (format!("-march={march}"), format!("-mabi={abi}"));
@@ -122,23 +98,13 @@ impl R {
     }
     fn bald_ok(&self, out: &str, args: &[&str], objs: &[&Path]) -> PathBuf {
         let (exe, o) = self.bald(out, args, objs);
-        assert!(
-            o.status.success(),
-            "bald {args:?} -o {out}:\n{}",
-            String::from_utf8_lossy(&o.stderr)
-        );
+        assert!(o.status.success(), "bald {args:?} -o {out}:\n{}", String::from_utf8_lossy(&o.stderr));
         exe
     }
     fn link(&self, out: &str, entry: &str, objs: &[&Path]) -> (PathBuf, Output) {
         self.link_with(out, entry, objs, &[])
     }
-    fn link_with(
-        &self,
-        out: &str,
-        entry: &str,
-        objs: &[&Path],
-        flags: &[&str],
-    ) -> (PathBuf, Output) {
+    fn link_with(&self, out: &str, entry: &str, objs: &[&Path], flags: &[&str]) -> (PathBuf, Output) {
         self.bald(out, &[&["-e", entry], flags].concat(), objs)
     }
     fn link_ok(&self, out: &str, entry: &str, objs: &[&Path], flags: &[&str]) -> PathBuf {
@@ -182,11 +148,7 @@ fn uleb_relocations_preserve_reserved_width_and_reject_malformed_fields() {
         ("padded", ".byte 0x80,0x80,0x80,0x80,0", None),
         ("truncated", ".byte 0x80", Some("truncated value")),
         ("long", ".fill 10,1,0x80", Some("value is too long")),
-        (
-            "overflow",
-            ".fill 9,1,0x80\n.byte 2",
-            Some("value overflows u64"),
-        ),
+        ("overflow", ".fill 9,1,0x80\n.byte 2", Some("value overflows u64")),
     ] {
         // Put the field last so decoding cannot consume unrelated data after
         // a missing terminator. The SET/SUB pair should resolve to 129.
@@ -219,24 +181,9 @@ fn elf_flags_and_arch_attributes_merge_for_final_and_partial_links() {
         return;
     }
     let t = R::new();
-    let base = t.cc_abi(
-        "base.c",
-        "void _start(void) { for (;;) {} }",
-        "rv64imafd",
-        "lp64d",
-    );
-    let zba = t.cc_abi(
-        "zba.c",
-        "int zba(void) { return 1; }",
-        "rv64gc_zba",
-        "lp64d",
-    );
-    let zbb = t.cc_abi(
-        "zbb.c",
-        "int zbb(void) { return 2; }",
-        "rv64gc_zbb",
-        "lp64d",
-    );
+    let base = t.cc_abi("base.c", "void _start(void) { for (;;) {} }", "rv64imafd", "lp64d");
+    let zba = t.cc_abi("zba.c", "int zba(void) { return 1; }", "rv64gc_zba", "lp64d");
+    let zbb = t.cc_abi("zbb.c", "int zbb(void) { return 2; }", "rv64gc_zbb", "lp64d");
 
     for (name, flags) in [("final", &[][..]), ("partial.o", &["-r"][..])] {
         let output = t.link_ok(name, "_start", &[&base, &zba, &zbb], flags);
@@ -244,11 +191,7 @@ fn elf_flags_and_arch_attributes_merge_for_final_and_partial_links() {
         assert!(header.contains("RVC"), "{header}");
         assert!(header.contains("double-float ABI"), "{header}");
 
-        let attributes = Command::new(readelf())
-            .arg("-A")
-            .arg(&output)
-            .output()
-            .unwrap();
+        let attributes = Command::new(readelf()).arg("-A").arg(&output).output().unwrap();
         assert!(attributes.status.success());
         let attributes = String::from_utf8_lossy(&attributes.stdout);
         assert!(attributes.contains("zba"), "{attributes}");
@@ -345,21 +288,11 @@ fn static_executable_is_valid_riscv64_elf() {
     assert!(text.contains("EXEC"), "not ET_EXEC:\n{text}");
     assert!(text.contains("LOAD"), "no LOAD segments:\n{text}");
     // The float-ABI / RVC header flags are carried over from the inputs.
-    assert!(
-        text.contains("0x5") || text.to_lowercase().contains("double-float"),
-        "e_flags not propagated:\n{text}"
-    );
-    assert!(
-        !text.contains("Error") && !text.contains("Warning"),
-        "readelf complained:\n{text}"
-    );
+    assert!(text.contains("0x5") || text.to_lowercase().contains("double-float"), "e_flags not propagated:\n{text}");
+    assert!(!text.contains("Error") && !text.contains("Warning"), "readelf complained:\n{text}");
     // objdump parses the whole image (would fail if .riscv.attributes were the
     // invalid concatenation of both inputs).
-    let od = Command::new("llvm-objdump")
-        .arg("-d")
-        .arg(&exe)
-        .output()
-        .unwrap();
+    let od = Command::new("llvm-objdump").arg("-d").arg(&exe).output().unwrap();
     assert!(
         od.status.success() && String::from_utf8_lossy(&od.stderr).is_empty(),
         "objdump failed: {}",
@@ -383,10 +316,7 @@ fn medlow_relocations_resolve() {
     let dis = objdump(&exe, "use");
     // CALL_PLT: llvm-objdump resolves the jalr's target from the auipc+jalr
     // bytes and names add3.
-    assert!(
-        dis.lines().any(|l| l.contains("<add3>")),
-        "CALL_PLT did not resolve to add3:\n{dis}"
-    );
+    assert!(dis.lines().any(|l| l.contains("<add3>")), "CALL_PLT did not resolve to add3:\n{dis}");
 
     // HI20 + LO12 to tbl. The compiler may fold the LO12 into a load (when it
     // is 0) and the loop also derives an end pointer from the same base
@@ -394,30 +324,18 @@ fn medlow_relocations_resolve() {
     // instruction. Verify robustly: the lui's HI20 must select tbl's page (with
     // the standard +0x800 rounding for a sign-extended LO12), and some later
     // I-type instruction must combine that page with an LO12 that reaches tbl.
-    let lui_addr = dis
-        .lines()
-        .find_map(|l| l.contains("\tlui\t").then(|| line_addr(l)))
-        .flatten()
-        .expect("no lui in use()");
+    let lui_addr =
+        dis.lines().find_map(|l| l.contains("\tlui\t").then(|| line_addr(l))).flatten().expect("no lui in use()");
     let hi = hi_part(insn_at(&exe, lui_addr));
     let tbl = sym_addr(&exe, "tbl") as i64;
     assert_eq!(hi, (tbl + 0x800) & !0xfff, "HI20 mis-resolved tbl page");
-    let reaches_tbl = dis
-        .lines()
-        .filter_map(|l| line_addr(l).filter(|&a| a > lui_addr))
-        .any(|a| hi + lo_i(insn_at(&exe, a)) == tbl);
-    assert!(
-        reaches_tbl,
-        "no HI20/LO12 pair resolves to tbl (hi={hi:#x}, tbl={tbl:#x})"
-    );
+    let reaches_tbl =
+        dis.lines().filter_map(|l| line_addr(l).filter(|&a| a > lui_addr)).any(|a| hi + lo_i(insn_at(&exe, a)) == tbl);
+    assert!(reaches_tbl, "no HI20/LO12 pair resolves to tbl (hi={hi:#x}, tbl={tbl:#x})");
 
     // R_RISCV_64: fnptr's 8 stored bytes equal add3's address.
     let bytes = read_at_va(&exe, sym_addr(&exe, "fnptr"), 8);
-    assert_eq!(
-        u64::from_le_bytes(bytes.try_into().unwrap()),
-        sym_addr(&exe, "add3"),
-        "R_RISCV_64 fnptr != add3"
-    );
+    assert_eq!(u64::from_le_bytes(bytes.try_into().unwrap()), sym_addr(&exe, "add3"), "R_RISCV_64 fnptr != add3");
 }
 
 #[test]
@@ -436,21 +354,10 @@ fn medany_pcrel_pair_resolves() {
 
     let dis = objdump(&exe, "use");
     // The first auipc/addi pair addresses tbl: target = auipc_pc + hi + lo.
-    let auipc_line = dis
-        .lines()
-        .find(|l| l.contains("\tauipc\t"))
-        .expect("no auipc in use()");
+    let auipc_line = dis.lines().find(|l| l.contains("\tauipc\t")).expect("no auipc in use()");
     let auipc_addr = line_addr(auipc_line).expect("auipc line has no address");
     // Destination register of the auipc, e.g. "auipc\ta2, 0x1" -> "a2".
-    let reg = auipc_line
-        .split("\tauipc\t")
-        .nth(1)
-        .unwrap()
-        .split(',')
-        .next()
-        .unwrap()
-        .trim()
-        .to_string();
+    let reg = auipc_line.split("\tauipc\t").nth(1).unwrap().split(',').next().unwrap().trim().to_string();
     let hi = hi_part(insn_at(&exe, auipc_addr));
     // The %pcrel_lo12 addi pairs with the auipc by register, not by adjacency:
     // the scheduler may put other (possibly 2-byte compressed) instructions
@@ -467,17 +374,10 @@ fn medany_pcrel_pair_resolves() {
         })
         .expect("no addi paired with the auipc's register");
     let lo = lo_i(insn_at(&exe, addi_addr));
-    assert_eq!(
-        (auipc_addr as i64 + hi + lo) as u64,
-        sym_addr(&exe, "tbl"),
-        "PCREL_HI20/LO12 mis-resolved tbl"
-    );
+    assert_eq!((auipc_addr as i64 + hi + lo) as u64, sym_addr(&exe, "tbl"), "PCREL_HI20/LO12 mis-resolved tbl");
 
     // The call still resolves to add3.
-    assert!(
-        dis.lines().any(|l| l.contains("<add3>")),
-        "call did not resolve to add3:\n{dis}"
-    );
+    assert!(dis.lines().any(|l| l.contains("<add3>")), "call did not resolve to add3:\n{dis}");
 }
 
 /// The instruction address at the start of an llvm-objdump line ("  1234: ..").
@@ -490,18 +390,7 @@ fn line_addr(l: &str) -> Option<u64> {
 /// Compile with an explicit TLS model.
 fn cc_tls(t: &R, name: &str, src: &str, model: &str, pic: &str) -> PathBuf {
     let model = format!("-ftls-model={model}");
-    t.clang(
-        name,
-        src,
-        &[
-            "-march=rv64gc",
-            pic,
-            &model,
-            "-O1",
-            FREESTANDING[0],
-            FREESTANDING[1],
-        ],
-    )
+    t.clang(name, src, &["-march=rv64gc", pic, &model, "-O1", FREESTANDING[0], FREESTANDING[1]])
 }
 
 const TLS_SRC: &str = r"
@@ -531,25 +420,14 @@ fn tls_local_exec_resolves() {
 
     for (func, sym) in [("get_a", "a"), ("get_b", "b")] {
         let dis = objdump(&exe, func);
-        assert!(
-            !dis.contains("\tlui\t"),
-            "TLS-LE in {func} did not relax:\n{dis}"
-        );
+        assert!(!dis.contains("\tlui\t"), "TLS-LE in {func} did not relax:\n{dis}");
         let ld = dis
             .lines()
-            .find_map(|l| {
-                (l.contains("\tlw\t") || l.contains("\tld\t"))
-                    .then(|| line_addr(l))
-                    .flatten()
-            })
+            .find_map(|l| (l.contains("\tlw\t") || l.contains("\tld\t")).then(|| line_addr(l)).flatten())
             .expect("load in TLS-LE");
         let insn = insn_at(&exe, ld);
         assert_eq!((insn >> 15) & 0x1f, 4, "relaxed TLS access is not off tp");
-        assert_eq!(
-            lo_i(insn) as u64,
-            sym_addr(&exe, sym),
-            "wrong TP offset for {sym}"
-        );
+        assert_eq!(lo_i(insn) as u64, sym_addr(&exe, sym), "wrong TP offset for {sym}");
     }
 }
 
@@ -584,10 +462,8 @@ void _start(void){ pad[0]=1; far+=get_far(); for(;;); }
         .lines()
         .find_map(|l| l.contains("\tlui\t").then(|| line_addr(l)).flatten())
         .unwrap_or_else(|| panic!("no lui in far TLS-LE:\n{dis}"));
-    let ld = dis
-        .lines()
-        .find_map(|l| l.contains("\tlw\t").then(|| line_addr(l)).flatten())
-        .expect("load in far TLS-LE");
+    let ld =
+        dis.lines().find_map(|l| l.contains("\tlw\t").then(|| line_addr(l)).flatten()).expect("load in far TLS-LE");
     let tprel = hi_part(insn_at(&exe, lui)) + lo_i(insn_at(&exe, ld));
     assert_eq!(tprel as u64, off, "wrong TP offset");
 }
@@ -655,11 +531,7 @@ fn relaxed_functions_symbol_sizes_shrink() {
                     .map(|line| line.split_whitespace().collect::<Vec<_>>())
                     .find(|fields| fields.len() == 8 && fields[7] == *name)
                     .unwrap_or_else(|| panic!("no symbol {name}:\n{syms}"));
-                (
-                    name.to_string(),
-                    u64::from_str_radix(fields[1], 16).unwrap(),
-                    fields[2].parse().unwrap(),
-                )
+                (name.to_string(), u64::from_str_radix(fields[1], 16).unwrap(), fields[2].parse().unwrap())
             })
             .collect()
     };
@@ -671,12 +543,7 @@ fn relaxed_functions_symbol_sizes_shrink() {
         let sizes = sizes(exe);
         for pair in sizes.windows(2) {
             let ((name, addr, size), (_, next, _)) = (&pair[0], &pair[1]);
-            assert_eq!(
-                *size,
-                next - addr,
-                "{name} keeps its unrelaxed size in {}: {sizes:?}",
-                exe.display()
-            );
+            assert_eq!(*size, next - addr, "{name} keeps its unrelaxed size in {}: {sizes:?}", exe.display());
         }
     }
 }
@@ -709,10 +576,7 @@ fn a_relaxed_exports_dynamic_symbol_size_shrinks() {
     let input = size(&o, "-s");
     let so = t.bald_ok("rs.so", &["-shared"], &[&o]);
     let (dynamic, symtab) = (size(&so, "--dyn-syms"), size(&so, "-s"));
-    assert!(
-        symtab < input,
-        "nothing relaxed in glob: {input} -> {symtab}"
-    );
+    assert!(symtab < input, "nothing relaxed in glob: {input} -> {symtab}");
     assert_eq!(dynamic, symtab, ".dynsym keeps the unrelaxed size");
     let gnu = t.path("rs-gnu.so");
     if Command::new("riscv64-linux-gnu-ld")
@@ -766,35 +630,21 @@ void _start(void){ set2(get1()); for(;;); }
             let dis = objdump(&exe, func);
             let access = dis
                 .lines()
-                .find_map(|l| {
-                    (l.contains("\tlw\t") || l.contains("\tsw\t"))
-                        .then(|| line_addr(l))
-                        .flatten()
-                })
+                .find_map(|l| (l.contains("\tlw\t") || l.contains("\tsw\t")).then(|| line_addr(l)).flatten())
                 .unwrap_or_else(|| panic!("no access in {func}:\n{dis}"));
             let base = (insn_at(&exe, access) >> 15) & 0x1f;
             if want_gp {
-                assert!(
-                    !dis.contains("\tauipc\t"),
-                    "{func} did not relax to gp:\n{dis}"
-                );
+                assert!(!dis.contains("\tauipc\t"), "{func} did not relax to gp:\n{dis}");
                 assert_eq!(base, 3, "{func} access is not off gp:\n{dis}");
                 // gp is `__global_pointer$`, and the offset must land on the
                 // variable it came from.
                 let sym = if func == "get1" { "g1" } else { "g2" };
                 let insn = insn_at(&exe, access);
-                let lo = if func == "get1" {
-                    lo_i(insn)
-                } else {
-                    lo_s(insn)
-                };
+                let lo = if func == "get1" { lo_i(insn) } else { lo_s(insn) };
                 let target = (sym_addr(&exe, "__global_pointer$") as i64 + lo) as u64;
                 assert_eq!(target, sym_addr(&exe, sym), "gp offset misses {sym}");
             } else {
-                assert!(
-                    dis.contains("\tauipc\t"),
-                    "{func} relaxed to gp with no __global_pointer$:\n{dis}"
-                );
+                assert!(dis.contains("\tauipc\t"), "{func} relaxed to gp with no __global_pointer$:\n{dis}");
                 assert_ne!(base, 3, "{func} names gp with no definition:\n{dis}");
             }
         }
@@ -811,11 +661,7 @@ fn gp_relaxation_follows_a_scripts_global_pointer() {
         return;
     }
     let t = R::new();
-    let d = t.cc(
-        "sgd.c",
-        "int g1 = 1;\nint get1(void){ return g1; }\n",
-        "medany",
-    );
+    let d = t.cc("sgd.c", "int g1 = 1;\nint get1(void){ return g1; }\n", "medany");
     let m = t.cc(
         "sgm.c",
         r#"
@@ -853,12 +699,7 @@ void _start(void){
     {
         let path = t.path(&format!("gp{i}.ld"));
         std::fs::write(&path, script).unwrap();
-        let exe = t.link_ok(
-            &format!("sgp{i}.elf"),
-            "_start",
-            &[&d, &m],
-            &["-T", path.to_str().unwrap()],
-        );
+        let exe = t.link_ok(&format!("sgp{i}.elf"), "_start", &[&d, &m], &["-T", path.to_str().unwrap()]);
         let gp = sym_addr(&exe, "__global_pointer$");
         let dis = objdump(&exe, "get1");
         let access = dis
@@ -869,11 +710,7 @@ void _start(void){
         let relaxed = (insn >> 15) & 0x1f == 3;
         assert!(relaxed || !relax, "get1 did not relax to gp:\n{dis}");
         if relaxed {
-            assert_eq!(
-                (gp as i64 + lo_i(insn)) as u64,
-                sym_addr(&exe, "g1"),
-                "{script}:\n{dis}"
-            );
+            assert_eq!((gp as i64 + lo_i(insn)) as u64, sym_addr(&exe, "g1"), "{script}:\n{dis}");
         }
     }
 }
@@ -893,26 +730,17 @@ fn tls_initial_exec_got_slot() {
     let exe = t.link_ok("ie.elf", "_start", &[&o], &[]);
 
     let dis = objdump(&exe, "get_a");
-    let auipc = dis
-        .lines()
-        .find_map(|l| l.contains("\tauipc\t").then(|| line_addr(l)))
-        .flatten()
-        .expect("auipc in TLS-IE");
+    let auipc =
+        dis.lines().find_map(|l| l.contains("\tauipc\t").then(|| line_addr(l))).flatten().expect("auipc in TLS-IE");
     let ld = dis
         .lines()
         .find_map(|l| {
-            (l.contains("\tld\t") && line_addr(l).is_some_and(|a| a == auipc + 4))
-                .then(|| line_addr(l))
-                .flatten()
+            (l.contains("\tld\t") && line_addr(l).is_some_and(|a| a == auipc + 4)).then(|| line_addr(l)).flatten()
         })
         .expect("ld after auipc");
     let slot_va = (auipc as i64 + hi_part(insn_at(&exe, auipc)) + lo_i(insn_at(&exe, ld))) as u64;
     let slot = u64::from_le_bytes(read_at_va(&exe, slot_va, 8).try_into().unwrap());
-    assert_eq!(
-        slot,
-        sym_addr(&exe, "a"),
-        "GOT TP-offset slot != a's block offset"
-    );
+    assert_eq!(slot, sym_addr(&exe, "a"), "GOT TP-offset slot != a's block offset");
 }
 
 #[test]
@@ -931,16 +759,9 @@ fn tls_global_dynamic_kept_in_shared_library() {
     let so = t.bald_ok("gd.so", &["-shared", "-soname", "gd.so"], &[&o]);
 
     let rtext = readelf_stdout(&["-rW"], &so);
-    assert_eq!(
-        rtext.matches("R_RISCV_TLS_DTPMOD64").count(),
-        2,
-        "expected two tls_index modules:\n{rtext}"
-    );
+    assert_eq!(rtext.matches("R_RISCV_TLS_DTPMOD64").count(), 2, "expected two tls_index modules:\n{rtext}");
     let d = Command::new("llvm-nm").arg("-D").arg(&so).output().unwrap();
-    assert!(
-        String::from_utf8_lossy(&d.stdout).contains("__tls_get_addr"),
-        "no __tls_get_addr import"
-    );
+    assert!(String::from_utf8_lossy(&d.stdout).contains("__tls_get_addr"), "no __tls_get_addr import");
 }
 
 // Definition and uses must live in SEPARATE translation units: within one TU
@@ -973,16 +794,9 @@ fn ifunc_iplt_and_irelative() {
     let exe = t.link_ok("if.elf", "_start", &[&def, &usr], &[]);
 
     let rtext = readelf_stdout(&["-rW"], &exe);
-    let irel = rtext
-        .lines()
-        .find(|l| l.contains("R_RISCV_IRELATIVE"))
-        .expect("no IRELATIVE");
+    let irel = rtext.lines().find(|l| l.contains("R_RISCV_IRELATIVE")).expect("no IRELATIVE");
     let addend = u64::from_str_radix(irel.split_whitespace().last().unwrap(), 16).unwrap();
-    assert_eq!(
-        addend,
-        sym_addr(&exe, "resolve"),
-        "IRELATIVE addend != resolver"
-    );
+    assert_eq!(addend, sym_addr(&exe, "resolve"), "IRELATIVE addend != resolver");
 
     // &myfn (the ifunc's address) is its canonical .iplt stub, the one
     // stub at the start of .iplt. The IFUNC's own .symtab record names its
@@ -995,39 +809,18 @@ fn ifunc_iplt_and_irelative() {
             u64::from_str_radix(words.get(at + 2)?, 16).ok()
         })
         .expect("no .iplt section");
-    let fp = u64::from_le_bytes(
-        read_at_va(&exe, sym_addr(&exe, "fp"), 8)
-            .try_into()
-            .unwrap(),
-    );
+    let fp = u64::from_le_bytes(read_at_va(&exe, sym_addr(&exe, "fp"), 8).try_into().unwrap());
     assert_eq!(fp, stub_addr, "fp does not hold the canonical ifunc stub");
-    assert_eq!(
-        sym_addr(&exe, "myfn"),
-        sym_addr(&exe, "resolve"),
-        "the IFUNC's record does not name its resolver"
-    );
+    assert_eq!(sym_addr(&exe, "myfn"), sym_addr(&exe, "resolve"), "the IFUNC's record does not name its resolver");
     // The stub decodes as auipc/ld/jalr loading the .igot slot the IRELATIVE
     // fills.
     let stub = objdump(&exe, ".iplt");
-    assert!(
-        stub.contains("auipc\tt3") && stub.contains("jalr\tt1"),
-        "malformed .iplt stub:\n{stub}"
-    );
+    assert!(stub.contains("auipc\tt3") && stub.contains("jalr\tt1"), "malformed .iplt stub:\n{stub}");
 }
 
 /// Compile a -fpic rv64gc object (GOT-relative + CALL_PLT).
 fn cc_pic(t: &R, name: &str, src: &str) -> PathBuf {
-    t.clang(
-        name,
-        src,
-        &[
-            "-march=rv64gc",
-            "-O1",
-            "-fpic",
-            FREESTANDING[0],
-            FREESTANDING[1],
-        ],
-    )
+    t.clang(name, src, &["-march=rv64gc", "-O1", "-fpic", FREESTANDING[0], FREESTANDING[1]])
 }
 
 #[test]
@@ -1059,28 +852,16 @@ int call_it(int x){ return gptr(x) + (int)*arrptr; }
     );
     let exe = t.link_ok("pie.elf", "_start", &[&a, &b], &["-pie"]);
 
-    assert!(
-        readelf_stdout(&["-h"], &exe).contains("DYN"),
-        "PIE must be ET_DYN"
-    );
+    assert!(readelf_stdout(&["-h"], &exe).contains("DYN"), "PIE must be ET_DYN");
     let rtext = readelf_stdout(&["-rW"], &exe);
-    assert!(
-        rtext.contains("R_RISCV_RELATIVE"),
-        "no RELATIVE records:\n{rtext}"
-    );
+    assert!(rtext.contains("R_RISCV_RELATIVE"), "no RELATIVE records:\n{rtext}");
     let addends: Vec<u64> = rtext
         .lines()
         .filter(|l| l.contains("R_RISCV_RELATIVE"))
         .filter_map(|l| u64::from_str_radix(l.split_whitespace().last().unwrap(), 16).ok())
         .collect();
-    assert!(
-        addends.contains(&sym_addr(&exe, "target")),
-        "no RELATIVE addend for target: {addends:?}"
-    );
-    assert!(
-        addends.contains(&sym_addr(&exe, "arr")),
-        "no RELATIVE addend for arr: {addends:?}"
-    );
+    assert!(addends.contains(&sym_addr(&exe, "target")), "no RELATIVE addend for target: {addends:?}");
+    assert!(addends.contains(&sym_addr(&exe, "arr")), "no RELATIVE addend for arr: {addends:?}");
 }
 
 /// `.relr.dyn` sized from a layout without it needs another word once its
@@ -1095,12 +876,7 @@ fn relr_resizes_when_its_growth_changes_the_encoding() {
     let t = R::new();
     let obj = t.clang("shift.s", RELR_SHIFT_ASM, &[]);
     let flags = ["-pie", "-z", "norelro", "-z", "noseparate-code"];
-    let exe = t.link_ok(
-        "shift",
-        "f",
-        &[&obj],
-        &[&flags[..], &["-z", "pack-relative-relocs"]].concat(),
-    );
+    let exe = t.link_ok("shift", "f", &[&obj], &[&flags[..], &["-z", "pack-relative-relocs"]].concat());
     let (a, b) = (sym_addr(&exe, "a"), sym_addr(&exe, "b"));
     assert_eq!(relr_places(&exe), [a, b, b + 8]);
 }
@@ -1118,11 +894,7 @@ fn dynamic_link_against_shared_library() {
     }
     let t = R::new();
     // Build the DSO with lld (bald building rv64 .so is exercised separately).
-    let libo = cc_pic(
-        &t,
-        "lib.c",
-        "int foo(int x){ return x*7; }\nint foo_data = 123;\n",
-    );
+    let libo = cc_pic(&t, "lib.c", "int foo(int x){ return x*7; }\nint foo_data = 123;\n");
     let so = t.lld_shared("libfoo.so", &libo);
     let cli = cc_pic(
         &t,
@@ -1131,27 +903,15 @@ fn dynamic_link_against_shared_library() {
     );
     let exe = t.link_ok("client.elf", "_start", &[&cli, &so], &["-pie"]);
 
-    assert!(
-        readelf_stdout(&["-dW"], &exe).contains("libfoo.so"),
-        "no DT_NEEDED"
-    );
+    assert!(readelf_stdout(&["-dW"], &exe).contains("libfoo.so"), "no DT_NEEDED");
 
     let rtext = readelf_stdout(&["-rW"], &exe);
-    assert!(
-        rtext.contains("R_RISCV_JUMP_SLOT") && rtext.contains("foo"),
-        "no JUMP_SLOT:\n{rtext}"
-    );
-    assert!(
-        rtext.contains("R_RISCV_64") && rtext.contains("foo_data"),
-        "no symbolic GOT reloc:\n{rtext}"
-    );
+    assert!(rtext.contains("R_RISCV_JUMP_SLOT") && rtext.contains("foo"), "no JUMP_SLOT:\n{rtext}");
+    assert!(rtext.contains("R_RISCV_64") && rtext.contains("foo_data"), "no symbolic GOT reloc:\n{rtext}");
 
     // PLT0 begins with `auipc t2, …` and ends with `jr t3`.
     let plt = objdump(&exe, ".plt");
-    assert!(
-        plt.contains("auipc\tt2") && plt.contains("jr\tt3"),
-        "malformed PLT0:\n{plt}"
-    );
+    assert!(plt.contains("auipc\tt2") && plt.contains("jr\tt3"), "malformed PLT0:\n{plt}");
 
     // run() calls foo through its PLT entry — relaxation turns the auipc+jalr
     // into a single `jal` to the stub, so accept either form. The symbolizer
@@ -1159,19 +919,14 @@ fn dynamic_link_against_shared_library() {
     let run = objdump(&exe, "run");
     assert!(
         run.lines()
-            .any(|l| (l.contains("jal\t") || l.contains("jalr"))
-                && (l.contains("<.plt") || l.contains("@plt>"))),
+            .any(|l| (l.contains("jal\t") || l.contains("jalr")) && (l.contains("<.plt") || l.contains("@plt>"))),
         "run does not call foo@plt:\n{run}"
     );
 
     // A PIE's call-only import gets an ordinary PLT entry: its dynamic
     // symbol's value stays 0, as GNU ld and lld leave it, so a library
     // binding foo locally (-Bsymbolic) agrees with everyone on its address.
-    assert_eq!(
-        jump_slot_value(&rtext),
-        0,
-        "PIE call-only foo published:\n{rtext}"
-    );
+    assert_eq!(jump_slot_value(&rtext), 0, "PIE call-only foo published:\n{rtext}");
 
     // GNU ld's RISC-V backend publishes a non-PIE executable's every PLT
     // entry, a call-only one too: the value is foo's entry, inside .plt
@@ -1225,13 +980,7 @@ fn a_relaxed_shared_librarys_ifunc_stays_an_ifunc() {
         output_ok(cmd.args(flags).arg(&c).args(libs).arg("-o").arg(&exe), out);
         exe
     };
-    let ext = gcc_ok(
-        "libext.so",
-        &["-shared", "-fPIC"],
-        "int ext(int x) { return x + 1; }\n",
-        false,
-        &[],
-    );
+    let ext = gcc_ok("libext.so", &["-shared", "-fPIC"], "int ext(int x) { return x + 1; }\n", false, &[]);
     let lib = r#"
 extern int ext(int);
 int get(int x) { return ext(x); }
@@ -1264,11 +1013,7 @@ fn shared_library_output() {
     );
     let so = t.bald_ok("mylib.so", &["-shared", "-soname", "mylib.so"], &[&o]);
 
-    bald_test_support_elf::elf_metadata::assert_dso_exports(
-        &so,
-        "mylib.so",
-        &["bump", "get_counter"],
-    );
+    bald_test_support_elf::elf_metadata::assert_dso_exports(&so, "mylib.so", &["bump", "get_counter"]);
 }
 
 #[test]
@@ -1281,11 +1026,7 @@ fn non_pic_reference_to_an_import_gets_a_plt_entry_and_a_copy() {
         return;
     }
     let t = R::new();
-    let libo = cc_pic(
-        &t,
-        "lib.c",
-        "int f(void){ return 5; }\nint shared_data = 7;\n",
-    );
+    let libo = cc_pic(&t, "lib.c", "int f(void){ return 5; }\nint shared_data = 7;\n");
     let so = t.lld_shared("libimp.so", &libo);
     let cli = t.cc(
         "client.c",
@@ -1305,10 +1046,7 @@ fn non_pic_reference_to_an_import_gets_a_plt_entry_and_a_copy() {
         let f: Vec<&str> = line.split_whitespace().collect();
         f.len() >= 8 && f[7] == "f" && !f[1].trim_start_matches('0').is_empty()
     });
-    assert!(
-        canonical,
-        "an address-taken import needs a canonical PLT the library can find:\n{dynsyms}"
-    );
+    assert!(canonical, "an address-taken import needs a canonical PLT the library can find:\n{dynsyms}");
 }
 
 #[test]
@@ -1345,11 +1083,7 @@ fn dynamic_tls_index_carries_the_dtv_bias() {
         .arg("-lpthread")
         .output()
         .unwrap();
-    assert!(
-        out.status.success(),
-        "{}",
-        String::from_utf8_lossy(&out.stderr)
-    );
+    assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
     let text = readelf_stdout(&["-x", ".got", "-W"], &exe);
     assert!(
         text.contains("00f8ffff ffffffff") || text.contains("00f8ffffffffffff"),
@@ -1408,36 +1142,21 @@ int main(int argc, char **argv) {
     // relaxation) and the same number of tp-relative accesses (local-exec
     // relaxation) as ld's link of the same objects.
     let ld_exe = t.path("qemu_static_ld");
-    let ld = Command::new(gcc)
-        .args(["-static", "-O2"])
-        .arg(&c)
-        .arg("-o")
-        .arg(&ld_exe)
-        .output()
-        .unwrap();
+    let ld = Command::new(gcc).args(["-static", "-O2"]).arg(&c).arg("-o").arg(&ld_exe).output().unwrap();
     if ld.status.success() {
         // The GNU cross objdump, not llvm-objdump: the LLVM one takes over
         // a minute on a statically linked glibc here.
         let count = |p: &Path, pat: &str| -> usize {
-            let out = Command::new("riscv64-linux-gnu-objdump")
-                .arg("-d")
-                .arg(p)
-                .output();
+            let out = Command::new("riscv64-linux-gnu-objdump").arg("-d").arg(p).output();
             let Ok(out) = out else { return 0 };
-            String::from_utf8_lossy(&out.stdout)
-                .lines()
-                .filter(|l| l.contains(pat))
-                .count()
+            String::from_utf8_lossy(&out.stdout).lines().filter(|l| l.contains(pat)).count()
         };
         for pat in ["(tp)", "\tjal\t"] {
             let (a, b) = (count(&exe, pat), count(&ld_exe, pat));
             if a == 0 && b == 0 {
                 continue; // no llvm-objdump on this host
             }
-            assert!(
-                a as f64 >= b as f64 * 0.98,
-                "bald relaxed fewer `{pat}` than ld: {a} vs {b}"
-            );
+            assert!(a as f64 >= b as f64 * 0.98, "bald relaxed fewer `{pat}` than ld: {a} vs {b}");
         }
     }
 
@@ -1477,27 +1196,17 @@ void _start(void){
     let t = R::new();
     let d = t.cc("nrd.c", data, "medany");
     let m = t.cc("nrm.c", main, "medany");
-    for (flags, want_gp, want_jal) in [
-        (&[][..], true, true),
-        (&["--no-relax-gp"][..], false, true),
-        (&["--no-relax"][..], false, false),
-    ] {
+    for (flags, want_gp, want_jal) in
+        [(&[][..], true, true), (&["--no-relax-gp"][..], false, true), (&["--no-relax"][..], false, false)]
+    {
         let name = format!("nr{}.elf", flags.len() + usize::from(want_gp));
         let exe = t.link_ok(&name, "_start", &[&d, &m], flags);
         let get1 = objdump(&exe, "get1");
-        assert_eq!(
-            !get1.contains("\tauipc\t"),
-            want_gp,
-            "gp relaxation with {flags:?} is wrong:\n{get1}"
-        );
+        assert_eq!(!get1.contains("\tauipc\t"), want_gp, "gp relaxation with {flags:?} is wrong:\n{get1}");
         // The call to get1 is the other relaxation: `jal` when it fired,
         // `auipc`+`jalr` when it did not.
         let start = objdump(&exe, "_start");
-        assert_eq!(
-            !start.contains("\tjalr\t"),
-            want_jal,
-            "call relaxation with {flags:?} is wrong:\n{start}"
-        );
+        assert_eq!(!start.contains("\tjalr\t"), want_jal, "call relaxation with {flags:?} is wrong:\n{start}");
     }
 }
 
@@ -1535,15 +1244,9 @@ void setup(void){
     assert!(reference_dis.contains("\tauipc\t"), "{reference_dis}");
     assert!(!reference_dis.contains("(gp)"), "{reference_dis}");
     let dis = objdump(&so, "get1");
-    assert!(
-        dis.contains("\tauipc\t"),
-        "shared library relaxed an access to gp:\n{dis}"
-    );
+    assert!(dis.contains("\tauipc\t"), "shared library relaxed an access to gp:\n{dis}");
     for line in dis.lines() {
-        assert!(
-            !line.contains("(gp)"),
-            "shared library access reads from gp:\n{dis}"
-        );
+        assert!(!line.contains("(gp)"), "shared library access reads from gp:\n{dis}");
     }
 }
 
@@ -1592,42 +1295,25 @@ void _start(void){
     let dump = readelf_stdout(&["-r", "-W"], &exe);
     let calls = dump.matches("R_RISCV_CALL").count();
     assert_eq!(calls, 0, "a relaxed call kept its pair relocation:\n{dump}");
-    assert!(
-        dump.contains("R_RISCV_JAL"),
-        "no relaxed call was described as a jal:\n{dump}"
-    );
+    assert!(dump.contains("R_RISCV_JAL"), "no relaxed call was described as a jal:\n{dump}");
     // The tp-relative access relaxed: its high part is gone, and its low
     // part's record describes an access off tp (x4).
     assert!(
         !dump.contains("R_RISCV_TPREL_HI20") && !dump.contains("R_RISCV_TPREL_ADD"),
         "a deleted high part survived relaxation in --emit-relocs:\n{dump}"
     );
-    let lows: Vec<&str> = dump
-        .lines()
-        .filter(|l| l.contains("R_RISCV_TPREL_LO12"))
-        .collect();
-    assert!(
-        !lows.is_empty(),
-        "the rebased %tprel_lo lost its record:\n{dump}"
-    );
+    let lows: Vec<&str> = dump.lines().filter(|l| l.contains("R_RISCV_TPREL_LO12")).collect();
+    assert!(!lows.is_empty(), "the rebased %tprel_lo lost its record:\n{dump}");
     for line in lows {
         let at = u64::from_str_radix(line.split_whitespace().next().unwrap(), 16).unwrap();
         let insn = insn_at(&exe, at);
-        assert_eq!(
-            (insn >> 15) & 0x1f,
-            4,
-            "record at {at:#x} is not off tp: {insn:#010x}"
-        );
+        assert_eq!((insn >> 15) & 0x1f, 4, "record at {at:#x} is not off tp: {insn:#010x}");
     }
     // And the JAL records point at real `jal` instructions.
     for line in dump.lines().filter(|l| l.contains("R_RISCV_JAL")) {
         let at = u64::from_str_radix(line.split_whitespace().next().unwrap(), 16).unwrap();
         let insn = insn_at(&exe, at);
-        assert_eq!(
-            insn & 0x7f,
-            0x6f,
-            "record at {at:#x} is not a jal: {insn:#010x}"
-        );
+        assert_eq!(insn & 0x7f, 0x6f, "record at {at:#x} is not a jal: {insn:#010x}");
     }
 }
 
@@ -1643,9 +1329,7 @@ fn large_local_symbol_tables_preserve_relaxed_aliases_and_backtracks() {
     );
     for index in 0..4100 {
         let target = ["after", "_start", "datum"][index % 3];
-        source.push_str(&format!(
-            ".local alias_{index}\n.set alias_{index}, {target}\n"
-        ));
+        source.push_str(&format!(".local alias_{index}\n.set alias_{index}, {target}\n"));
     }
     let object = t.cc("local-aliases.s", &source, "medany");
     for emit_relocs in [false, true] {
@@ -1661,10 +1345,7 @@ fn large_local_symbol_tables_preserve_relaxed_aliases_and_backtracks() {
             let datum = sym_addr(&exe, "datum");
             assert_eq!(after - start, 4, "the call must actually relax");
             for index in [0, 1, 2, 3, 4095, 4096, 4097, 4099] {
-                assert_eq!(
-                    sym_addr(&exe, &format!("alias_{index}")),
-                    [after, start, datum][index % 3]
-                );
+                assert_eq!(sym_addr(&exe, &format!("alias_{index}")), [after, start, datum][index % 3]);
             }
             let bytes = std::fs::read(&exe).unwrap();
             if let Some(previous) = previous {
@@ -1720,11 +1401,11 @@ mv s0,ra
         "mv ra,s0\nret\nshrink_end:\nleaf: ret\n.section .text.check,\"ax\"\n.globl check, check_end\ncheck:\n",
     );
     for i in 0..3 {
-        source.push_str(&format!(
-            ".Lfar{i}: auipc a{i}, %pcrel_hi(far_datum)\nld a{i}, %pcrel_lo(.Lfar{i})(a{i})\n"
-        ));
+        source.push_str(&format!(".Lfar{i}: auipc a{i}, %pcrel_hi(far_datum)\nld a{i}, %pcrel_lo(.Lfar{i})(a{i})\n"));
     }
-    source.push_str("add a0,a0,a1\nadd a0,a0,a2\nret\ncheck_end:\n.section .rodata,\"a\"\n.globl far_datum\nfar_datum: .quad 7\n");
+    source.push_str(
+        "add a0,a0,a1\nadd a0,a0,a2\nret\ncheck_end:\n.section .rodata,\"a\"\n.globl far_datum\nfar_datum: .quad 7\n",
+    );
     let object = t.cc("gp-retry.s", &source, "medany");
     let script = t.path("gp-retry.ld");
     std::fs::write(
@@ -1740,35 +1421,19 @@ SECTIONS {
     )
     .unwrap();
     let script = script.to_str().unwrap();
-    let original = t.link_ok(
-        "unrelaxed.elf",
-        "_start",
-        &[&object],
-        &["--threads=1", "--no-relax", "-T", script],
-    );
+    let original = t.link_ok("unrelaxed.elf", "_start", &[&object], &["--threads=1", "--no-relax", "-T", script]);
     assert!(sym_addr(&original, "far_datum") - sym_addr(&original, "__global_pointer$") > 2048);
     let mut previous = None;
     for threads in ["--threads=1", "--threads=8"] {
-        let image = t.link_ok(
-            "relaxed.elf",
-            "_start",
-            &[&object],
-            &[threads, "-T", script],
-        );
+        let image = t.link_ok("relaxed.elf", "_start", &[&object], &[threads, "-T", script]);
         assert!(sym_addr(&image, "far_datum") - sym_addr(&image, "__global_pointer$") < 2048);
-        assert_eq!(
-            sym_addr(&image, "shrink_end") - sym_addr(&image, "shrink"),
-            2412
-        );
+        assert_eq!(sym_addr(&image, "shrink_end") - sym_addr(&image, "shrink"), 2412);
         assert_eq!(
             sym_addr(&image, "check_end") - sym_addr(&image, "check"),
             36,
             "a target out of reach on the unrelaxed layout is not replanned"
         );
-        assert_eq!(
-            Command::new(qemu).arg(&image).status().unwrap().code(),
-            Some(21)
-        );
+        assert_eq!(Command::new(qemu).arg(&image).status().unwrap().code(), Some(21));
         let bytes = std::fs::read(&image).unwrap();
         if let Some(previous) = previous {
             assert_eq!(bytes, previous);
@@ -1813,11 +1478,7 @@ fn shared_library_call_relaxation_measures_the_plt_entry() {
             "the relaxed call lands at {target:#x}, outside .plt {plt_start:#x}..{plt_end:#x}"
         );
     } else {
-        assert_eq!(
-            insn & 0x7f,
-            0x17,
-            "caller starts with neither jal nor auipc"
-        );
+        assert_eq!(insn & 0x7f, 0x17, "caller starts with neither jal nor auipc");
     }
 }
 
@@ -1859,10 +1520,7 @@ fn relaxation_is_planned_once_on_the_unrelaxed_layout() {
         source.push_str("call leaf\n");
     }
     source.push_str("calls_end:\nmv a0,s0\nli a7,93\necall\nleaf:\naddi s0,s0,1\nret\n");
-    source.push_str(&format!(
-        ".space {}\nfar:\nli s0,5\nret\n",
-        (1 << 20) + 4 - (8 + 600 * 8 + 12 + 8)
-    ));
+    source.push_str(&format!(".space {}\nfar:\nli s0,5\nret\n", (1 << 20) + 4 - (8 + 600 * 8 + 12 + 8)));
     let object = t.cc("once.s", &source, "medany");
     let mut previous = None;
     for threads in ["--threads=1", "--threads=8"] {
@@ -1878,10 +1536,7 @@ fn relaxation_is_planned_once_on_the_unrelaxed_layout() {
             "a call out of reach on the unrelaxed layout is not replanned"
         );
         assert!(sym_addr(&image, "far") - sym_addr(&image, "far_call") < 1 << 20);
-        assert_eq!(
-            Command::new(qemu).arg(&image).status().unwrap().code(),
-            Some((5 + 600) & 0xff)
-        );
+        assert_eq!(Command::new(qemu).arg(&image).status().unwrap().code(), Some((5 + 600) & 0xff));
         let bytes = std::fs::read(&image).unwrap();
         if let Some(previous) = previous {
             assert_eq!(bytes, previous);
@@ -1906,8 +1561,7 @@ fn backward_call_is_measured_on_the_unrelaxed_layout() {
         return;
     };
     let t = R::new();
-    let mut source =
-        String::from(".option norvc\n.text\n.globl _start, back, back_end\n_start:\nli s0,0\n");
+    let mut source = String::from(".option norvc\n.text\n.globl _start, back, back_end\n_start:\nli s0,0\n");
     for _ in 0..600 {
         source.push_str("call leaf\n");
     }
@@ -1919,10 +1573,7 @@ fn backward_call_is_measured_on_the_unrelaxed_layout() {
     let object = t.cc("back.s", &source, "medany");
     let image = t.link_ok("back.elf", "_start", &[&object], &[]);
     assert_eq!(sym_addr(&image, "back_end") - sym_addr(&image, "back"), 8);
-    assert_eq!(
-        Command::new(qemu).arg(&image).status().unwrap().code(),
-        Some((600 + 5) & 0xff)
-    );
+    assert_eq!(Command::new(qemu).arg(&image).status().unwrap().code(), Some((600 + 5) & 0xff));
 }
 
 /// The single plan holds back what a distance can drift by, but a script can
@@ -1937,8 +1588,7 @@ fn relaxed_call_pushed_out_of_reach_by_a_script_is_refused() {
         return;
     }
     let t = R::new();
-    let mut source =
-        String::from(".option norvc\n.section .text.a,\"ax\"\n.globl _start\n_start:\nnop\n");
+    let mut source = String::from(".option norvc\n.section .text.a,\"ax\"\n.globl _start\n_start:\nnop\n");
     for _ in 0..2000 {
         source.push_str("call leaf\n");
     }
@@ -1953,25 +1603,15 @@ fn relaxed_call_pushed_out_of_reach_by_a_script_is_refused() {
     let script = t.path("pushed.ld");
     std::fs::write(
         &script,
-        format!(
-            "SECTIONS {{ . = {start:#x}; .text : {{ *(.text.a) . = ALIGN(0x100000); *(.text.b) }} }}\n"
-        ),
+        format!("SECTIONS {{ . = {start:#x}; .text : {{ *(.text.a) . = ALIGN(0x100000); *(.text.b) }} }}\n"),
     )
     .unwrap();
     let script = script.to_str().unwrap();
     let (_, output) = t.link_with("pushed.elf", "_start", &[&object], &["-T", script]);
     assert!(!output.status.success());
     let stderr = String::from_utf8_lossy(&output.stderr);
-    assert!(
-        stderr.contains("cannot reach its target in the final layout"),
-        "{stderr}"
-    );
-    let _ = t.link_ok(
-        "pushed-norelax.elf",
-        "_start",
-        &[&object],
-        &["-T", script, "--no-relax"],
-    );
+    assert!(stderr.contains("cannot reach its target in the final layout"), "{stderr}");
+    let _ = t.link_ok("pushed-norelax.elf", "_start", &[&object], &["-T", script, "--no-relax"]);
 }
 
 #[test]
@@ -1992,18 +1632,10 @@ fn icf_and_relaxation_share_folded_symbol_offsets() {
         if !relax {
             flags.push("--no-relax");
         }
-        let image = t.link_ok(
-            if relax { "relaxed" } else { "unrelaxed" },
-            "_start",
-            &[&object],
-            &flags,
-        );
+        let image = t.link_ok(if relax { "relaxed" } else { "unrelaxed" }, "_start", &[&object], &flags);
         assert_eq!(sym_addr(&image, "a"), sym_addr(&image, "b"));
         assert_eq!(sym_addr(&image, "a_after"), sym_addr(&image, "b_after"));
-        assert_eq!(
-            sym_addr(&image, "a_after") - sym_addr(&image, "a"),
-            if relax { 12 } else { 16 }
-        );
+        assert_eq!(sym_addr(&image, "a_after") - sym_addr(&image, "a"), if relax { 12 } else { 16 });
         for qemu in ["qemu-riscv64-static", "qemu-riscv64"] {
             if let Ok(status) = Command::new(qemu).arg(&image).status() {
                 assert_eq!(status.code(), Some(42));
@@ -2048,16 +1680,9 @@ fn icf_folded_low_parts_keep_their_high_parts() {
          .section .text.f2cold,\"ax\",@progbits\nf2cold:\nlw a0, %lo(X)(a5)\nret\n",
         &flags,
     );
-    let image = t.bald_ok(
-        "icf-relax",
-        &["-m", "elf64lriscv", "-static", "--icf=all"],
-        &[&main, &kept, &folded],
-    );
+    let image = t.bald_ok("icf-relax", &["-m", "elf64lriscv", "-static", "--icf=all"], &[&main, &kept, &folded]);
     let dis = objdump(&image, "f2");
-    assert!(
-        dis.contains("lui"),
-        "f2 lost the lui its folded cold part needs:\n{dis}"
-    );
+    assert!(dis.contains("lui"), "f2 lost the lui its folded cold part needs:\n{dis}");
     for qemu in ["qemu-riscv64-static", "qemu-riscv64"] {
         if let Ok(status) = Command::new(qemu).arg(&image).status() {
             assert_eq!(status.code(), Some(42));
@@ -2099,14 +1724,7 @@ int main(void) {
     .unwrap();
     let object = t.path("tlsdesc.o");
     let compiled = Command::new("clang")
-        .args([
-            "--target=riscv64-linux-gnu",
-            "-march=rv64gc",
-            "-O1",
-            "-fPIC",
-            "-mtls-dialect=desc",
-            "-c",
-        ])
+        .args(["--target=riscv64-linux-gnu", "-march=rv64gc", "-O1", "-fPIC", "-mtls-dialect=desc", "-c"])
         .arg(&source)
         .arg("-o")
         .arg(&object)
@@ -2127,16 +1745,8 @@ int main(void) {
             .arg(&object)
             .output()
             .unwrap();
-        assert!(
-            link.status.success(),
-            "{mode}: {}",
-            String::from_utf8_lossy(&link.stderr)
-        );
-        let run = Command::new(qemu)
-            .env("QEMU_LD_PREFIX", "/usr/riscv64-linux-gnu")
-            .arg(&exe)
-            .output()
-            .unwrap();
+        assert!(link.status.success(), "{mode}: {}", String::from_utf8_lossy(&link.stderr));
+        let run = Command::new(qemu).env("QEMU_LD_PREFIX", "/usr/riscv64-linux-gnu").arg(&exe).output().unwrap();
         assert_eq!(run.status.code(), Some(0), "{mode}: {run:?}");
         assert_eq!(String::from_utf8_lossy(&run.stdout), "5 9 1\n");
     }
@@ -2155,10 +1765,7 @@ int main(void) {
     assert!(
         text.lines().any(|line| {
             line.contains("R_RISCV_TLSDESC")
-                || line
-                    .split_whitespace()
-                    .nth(1)
-                    .is_some_and(|info| info.ends_with("0000000c"))
+                || line.split_whitespace().nth(1).is_some_and(|info| info.ends_with("0000000c"))
         }),
         "{text}"
     );
@@ -2180,10 +1787,7 @@ fn alignment_padding_refuses_malformed_runs() {
             ("odd-padding", ".reloc 0,R_RISCV_ALIGN,3"),
             ("odd-offset", ".reloc 1,R_RISCV_ALIGN,2"),
             ("short", ".reloc 2,R_RISCV_ALIGN,4"),
-            (
-                "overlap",
-                ".reloc 0,R_RISCV_ALIGN,14\n.reloc 2,R_RISCV_ALIGN,6",
-            ),
+            ("overlap", ".reloc 0,R_RISCV_ALIGN,14\n.reloc 2,R_RISCV_ALIGN,6"),
         ] {
             let stem = format!("{target}-{name}");
             let source = format!(
@@ -2194,20 +1798,13 @@ fn alignment_padding_refuses_malformed_runs() {
             let (partial, produced) = t.bald(&format!("{stem}.partial"), &["-r"], &[&object]);
             if !produced.status.success() {
                 let error = String::from_utf8_lossy(&produced.stderr);
-                assert!(
-                    name == "bad-offset" && error.contains("relocation offset"),
-                    "{error}"
-                );
+                assert!(name == "bad-offset" && error.contains("relocation offset"), "{error}");
             }
             for (stage, input) in [("direct", &object), ("partial", &partial)] {
                 if stage == "partial" && !produced.status.success() {
                     continue;
                 }
-                let (_, result) = t.bald(
-                    &format!("{stem}.{stage}.out"),
-                    &["--relax", "-e", "_start"],
-                    &[input],
-                );
+                let (_, result) = t.bald(&format!("{stem}.{stage}.out"), &["--relax", "-e", "_start"], &[input]);
                 let error = String::from_utf8_lossy(&result.stderr);
                 assert!(
                     !result.status.success()
@@ -2232,9 +1829,7 @@ fn alignment_padding_refuses_malformed_runs() {
             let (_, result) = t.bald("debug.elf", &["--relax", "-e", "_start"], &[input]);
             let error = String::from_utf8_lossy(&result.stderr);
             assert!(
-                !result.status.success()
-                    && error.contains("R_RISCV_ALIGN")
-                    && !error.contains("panicked"),
+                !result.status.success() && error.contains("R_RISCV_ALIGN") && !error.contains("panicked"),
                 "{target}: {error}"
             );
         }
@@ -2267,17 +1862,9 @@ fn branch_displacements_preserve_halfword_alignment() {
                 let object = t.clang(&format!("{stem}.s"), &source, &["-target", target]);
                 let partial = t.bald_ok(&format!("{stem}.partial"), &["-r"], &[&object]);
                 for (stage, input) in [("direct", &object), ("partial", &partial)] {
-                    let (_, result) = t.bald(
-                        &format!("{stem}.{stage}.out"),
-                        &["--no-relax", "-e", "_start"],
-                        &[input],
-                    );
+                    let (_, result) = t.bald(&format!("{stem}.{stage}.out"), &["--no-relax", "-e", "_start"], &[input]);
                     if addend == 0 && offset == 2 {
-                        assert!(
-                            result.status.success(),
-                            "{stem}.{stage}: {}",
-                            String::from_utf8_lossy(&result.stderr)
-                        );
+                        assert!(result.status.success(), "{stem}.{stage}: {}", String::from_utf8_lossy(&result.stderr));
                     } else {
                         let error = String::from_utf8_lossy(&result.stderr);
                         assert!(
@@ -2307,14 +1894,8 @@ fn thirty_two_bit_fields_refuse_values_that_do_not_fit() {
         );
         t.cc(name, &src, "medany")
     };
-    let place = [
-        "--section-start=.fartext=0x300000000",
-        "--section-start=.fardata=0x380000000",
-    ];
-    let near = [
-        "--section-start=.fartext=0x7fff0000",
-        "--section-start=.fardata=0x7fff8000",
-    ];
+    let place = ["--section-start=.fartext=0x300000000", "--section-start=.fardata=0x380000000"];
+    let near = ["--section-start=.fartext=0x7fff0000", "--section-start=.fardata=0x7fff8000"];
     for (name, body, rtype) in [
         ("call.s", " call farf", 19),
         ("lla.s", " lla t0, farv", 23),
@@ -2341,22 +1922,13 @@ fn thirty_two_bit_fields_refuse_values_that_do_not_fit() {
         ("reference", reference_lld(Flavor::LdLld)),
     ] {
         let image = t.path(&format!("word-{name}"));
-        output_ok(
-            linker.args(place).arg(&object).arg("-o").arg(&image),
-            "link truncating R_RISCV_32",
-        );
-        assert_eq!(
-            read_at_va(&image, sym_addr(&image, "word"), 4),
-            (sym_addr(&image, "farv") as u32).to_le_bytes()
-        );
+        output_ok(linker.args(place).arg(&object).arg("-o").arg(&image), "link truncating R_RISCV_32");
+        assert_eq!(read_at_va(&image, sym_addr(&image, "word"), 4), (sym_addr(&image, "farv") as u32).to_le_bytes());
     }
 
     // Debug data keeps truncating, as GNU ld, lld and mold do: a DWARF32
     // R_RISCV_32 naming code above 4 GiB must not fail the link.
-    let object = far(
-        "debug.s",
-        " .section .debug_info,\"\",@progbits\n .word farf",
-    );
+    let object = far("debug.s", " .section .debug_info,\"\",@progbits\n .word farf");
     t.link_ok("debug.far", "_start", &[&object], &place);
 
     // lui's %hi of 0x7ffff800 rounds up to 0x80000, which RV64 sign-extends
@@ -2366,36 +1938,13 @@ fn thirty_two_bit_fields_refuse_values_that_do_not_fit() {
         " .text\n .globl _start\n_start:\n lui t0, %hi(absym)\n addi t0, t0, %lo(absym)\n ret\n",
         "medlow",
     );
-    let (_, out) = t.link_with(
-        "lui.far",
-        "_start",
-        &[&object],
-        &["--defsym=absym=0x7ffff800"],
-    );
+    let (_, out) = t.link_with("lui.far", "_start", &[&object], &["--defsym=absym=0x7ffff800"]);
     let stderr = String::from_utf8_lossy(&out.stderr);
-    assert!(
-        !out.status.success() && stderr.contains("does not fit a 32-bit %hi/%lo pair"),
-        "{stderr}"
-    );
-    for (value, expected) in [
-        ("absym=0x7ffff7ff", 0x7fff_f7ff),
-        ("absym=0xffffffff80000000", -0x8000_0000),
-    ] {
-        let exe = t.link_ok(
-            "lui.near",
-            "_start",
-            &[&object],
-            &[&format!("--defsym={value}")],
-        );
-        let (lui, addi) = (
-            insn_at(&exe, sym_addr(&exe, "_start")),
-            insn_at(&exe, sym_addr(&exe, "_start") + 4),
-        );
-        assert_eq!(
-            sext(lui & 0xffff_f000, 32) + lo_i(addi),
-            expected,
-            "{value}"
-        );
+    assert!(!out.status.success() && stderr.contains("does not fit a 32-bit %hi/%lo pair"), "{stderr}");
+    for (value, expected) in [("absym=0x7ffff7ff", 0x7fff_f7ff), ("absym=0xffffffff80000000", -0x8000_0000)] {
+        let exe = t.link_ok("lui.near", "_start", &[&object], &[&format!("--defsym={value}")]);
+        let (lui, addi) = (insn_at(&exe, sym_addr(&exe, "_start")), insn_at(&exe, sym_addr(&exe, "_start") + 4));
+        assert_eq!(sext(lui & 0xffff_f000, 32) + lo_i(addi), expected, "{value}");
     }
 }
 
@@ -2412,11 +1961,7 @@ fn position_independent_outputs_refuse_what_no_dynamic_relocation_can_fix() {
     }
     let t = R::new();
     // Defined apart, or the assembler folds the fixed value in.
-    let ext = t.cc(
-        "ext.s",
-        " .data\n .globl ext\next: .long 0\n .globl abs1\n abs1 = 0x5000\n",
-        "medany",
-    );
+    let ext = t.cc("ext.s", " .data\n .globl ext\next: .long 0\n .globl abs1\n abs1 = 0x5000\n", "medany");
     for (name, src, mode, error) in [
         (
             "hi.s",
@@ -2442,21 +1987,13 @@ fn position_independent_outputs_refuse_what_no_dynamic_relocation_can_fix() {
             "-shared",
             "R_RISCV_TPREL_HI20 against `tv` cannot be used in a shared library",
         ),
-        (
-            "abs.s",
-            " lla a0, abs1\n ret\n",
-            "-pie",
-            "R_RISCV_PCREL_HI20 cannot refer to absolute symbol `abs1`",
-        ),
+        ("abs.s", " lla a0, abs1\n ret\n", "-pie", "R_RISCV_PCREL_HI20 cannot refer to absolute symbol `abs1`"),
     ] {
         let src = format!(".option norelax\n .text\n .globl f\nf:\n{src}");
         let object = t.cc(name, &src, "medany");
         let (_, out) = t.bald(&format!("{name}.out"), &[mode], &[&object, &ext]);
         let stderr = String::from_utf8_lossy(&out.stderr);
-        assert!(
-            !out.status.success() && stderr.contains(error),
-            "{name} {mode}: {stderr}"
-        );
+        assert!(!out.status.success() && stderr.contains(error), "{name} {mode}: {stderr}");
         t.link_ok(&format!("{name}.exe"), "f", &[&object, &ext], &[]);
     }
 
@@ -2470,18 +2007,10 @@ fn position_independent_outputs_refuse_what_no_dynamic_relocation_can_fix() {
     t.bald_ok("preempt-gnu.so", &["-shared"], &[&object]);
     let lld = t.path("ld.lld");
     make_file_link(env!("CARGO_BIN_EXE_bald"), &lld).unwrap();
-    let output = Command::new(&lld)
-        .arg("-shared")
-        .arg(&object)
-        .arg("-o")
-        .arg(t.path("preempt-lld.so"))
-        .output()
-        .unwrap();
+    let output =
+        Command::new(&lld).arg("-shared").arg(&object).arg("-o").arg(t.path("preempt-lld.so")).output().unwrap();
     assert!(!output.status.success());
-    assert!(
-        String::from_utf8_lossy(&output.stderr).contains("cannot bind to a preemptible symbol"),
-        "{output:?}"
-    );
+    assert!(String::from_utf8_lossy(&output.stderr).contains("cannot bind to a preemptible symbol"), "{output:?}");
 
     // What a PIC image can carry out: a fixed value in a 32-bit word or
     // through the GOT, and auipc to a symbol the library binds itself.
@@ -2494,9 +2023,7 @@ fn position_independent_outputs_refuse_what_no_dynamic_relocation_can_fix() {
         let image = t.bald_ok(&format!("fine{mode}"), &[mode, "-e", "f"], &[&fine, &ext]);
         let relocs = readelf_stdout(&["-rW"], &image);
         assert!(
-            !relocs
-                .lines()
-                .any(|l| l.contains("RELATIVE") && l.ends_with("5000")),
+            !relocs.lines().any(|l| l.contains("RELATIVE") && l.ends_with("5000")),
             "abs1's GOT slot must not move with the image:\n{relocs}"
         );
     }
@@ -2520,27 +2047,15 @@ fn undefined_weak_references_from_high_code_resolve_to_zero() {
         "medany",
     );
     for relax in ["--relax", "--no-relax"] {
-        let image = t.link_ok(
-            "weak.elf",
-            "_start",
-            &[&object],
-            &["-static", "-Ttext=0x90000000", relax],
-        );
-        let code = String::from_utf8_lossy(
-            &Command::new("llvm-objdump")
-                .arg("-d")
-                .arg(&image)
-                .output()
-                .unwrap()
-                .stdout,
-        )
-        .into_owned();
+        let image = t.link_ok("weak.elf", "_start", &[&object], &["-static", "-Ttext=0x90000000", relax]);
+        let code =
+            String::from_utf8_lossy(&Command::new("llvm-objdump").arg("-d").arg(&image).output().unwrap().stdout)
+                .into_owned();
         assert!(code.contains("lui\ta0, 0x0"), "{code}");
         // LLVM 22 prints RISC-V raw instructions as words rather than bytes.
         assert!(
             code.lines().any(|line| {
-                line.contains("jalr\tzero")
-                    && (line.contains("e7 00 00 00") || line.contains("000000e7"))
+                line.contains("jalr\tzero") && (line.contains("e7 00 00 00") || line.contains("000000e7"))
             }),
             "{code}"
         );
@@ -2724,10 +2239,7 @@ fn a_missing_stack_alignment_attribute_imposes_none() {
     for (name, other, want) in [("eight", &eight, "8-bytes"), ("wide", &wide, "32-bytes")] {
         let exe = t.link_ok(name, "plain", &[&plain, other], &[]);
         let found = stack_align(&exe);
-        assert!(
-            found.as_ref().is_some_and(|line| line.contains(want)),
-            "{name}: {found:?}"
-        );
+        assert!(found.as_ref().is_some_and(|line| line.contains(want)), "{name}: {found:?}");
     }
     let partial = t.link_ok("partial.o", "plain", &[&plain], &["-r"]);
     assert_eq!(stack_align(&partial), None);
@@ -2771,10 +2283,7 @@ fn default_separate_code_follows_gnu_ld_per_target() {
     t.cc(&["-O1", "-c", "m.c", "-o", "m.o"]);
     for (extra, want) in [
         (&["-static"][..], &["RE", "RW"][..]),
-        (
-            &["-static", "-Wl,-z,separate-code"],
-            &["R", "RE", "R", "RW"],
-        ),
+        (&["-static", "-Wl,-z,separate-code"], &["R", "RE", "R", "RW"]),
         (&["-static", "-Wl,-z,noseparate-code"], &["RE", "RW"]),
         (&[], &["RE", "RW"]),
     ] {
@@ -2793,12 +2302,7 @@ fn numeric_defsym_does_not_freeze_relaxed_alias() {
     }
     let t = R::new();
     let object = t.cc("alias.s", ".text\n.globl _start,w_target\n_start: call foo\ncall foo\ncall ds_fn\nli a7,93\necall\nfoo: ret\nw_target: li a0,42\nret\n", "medany");
-    let image = t.link_ok(
-        "alias",
-        "_start",
-        &[&object],
-        &["--defsym=ds_abs=0x1234", "--defsym=ds_fn=w_target"],
-    );
+    let image = t.link_ok("alias", "_start", &[&object], &["--defsym=ds_abs=0x1234", "--defsym=ds_fn=w_target"]);
     assert_eq!(sym_addr(&image, "ds_fn"), sym_addr(&image, "w_target"));
 }
 
@@ -2809,17 +2313,8 @@ fn gnu_symbolic_functions_binds_got_only_ifunc() {
     }
     let t = R::new();
     let object = t.clang("ifunc_got.s", ".text\n.globl get,ifn\n.type ifn,@gnu_indirect_function\nifn: ret\nget: auipc a0,%got_pcrel_hi(ifn)\nld a0,%pcrel_lo(get)(a0)\nret\n", &["-fPIC"]);
-    let image = t.bald_ok(
-        "ifunc_got.so",
-        &["-shared", "-Bsymbolic-functions"],
-        &[&object],
-    );
+    let image = t.bald_ok("ifunc_got.so", &["-shared", "-Bsymbolic-functions"], &[&object]);
     let relocs = readelf_stdout(&["-rW"], &image);
     assert!(relocs.contains("R_RISCV_IRELATIVE"), "{relocs}");
-    assert!(
-        !relocs
-            .lines()
-            .any(|line| line.contains("R_RISCV_64") && line.contains("ifn")),
-        "{relocs}"
-    );
+    assert!(!relocs.lines().any(|line| line.contains("R_RISCV_64") && line.contains("ifn")), "{relocs}");
 }

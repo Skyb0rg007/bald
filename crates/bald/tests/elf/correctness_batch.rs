@@ -8,11 +8,8 @@ fn gnu_positional_sections_preserve_defaults_with_defsyms() {
         return;
     }
     let mut t = TestDir::new();
-    let obj = t.compile(
-        "a.s",
-        ".globl _start\n_start: ret\n.data\n.quad __ehdr_start\n.section .tag,\"aw\"\n.quad 7\n",
-        &[],
-    );
+    let obj =
+        t.compile("a.s", ".globl _start\n_start: ret\n.data\n.quad __ehdr_start\n.section .tag,\"aw\"\n.quad 7\n", &[]);
     for section in [".mine", ".data", ".rodata", ".init_array"] {
         let script = write_file(
             &t,
@@ -35,13 +32,7 @@ fn gnu_positional_sections_preserve_defaults_with_defsyms() {
             assert_eq!(sym(&image, "__ehdr_start"), 0x400000);
             if section == ".data" {
                 let sections = readelf_ok(&["-SW"], &image);
-                assert_eq!(
-                    sections
-                        .lines()
-                        .filter(|l| l.split_whitespace().any(|w| w == ".data"))
-                        .count(),
-                    2
-                );
+                assert_eq!(sections.lines().filter(|l| l.split_whitespace().any(|w| w == ".data")).count(), 2);
             }
         }
     }
@@ -79,7 +70,9 @@ fn gnu_provide_observes_statement_and_input_order() {
 
 #[test]
 fn gnu_appended_default_names_preserve_runtime_data_and_constructors() {
-    if !x86_64_host() { return; }
+    if !x86_64_host() {
+        return;
+    }
     let mut t = TestDir::new();
     let obj = t.compile("runtime.c", "extern char _end[], _edata[]; long data = 11; __attribute__((section(\".tag\"),used)) long tag = 7; int constructed; __attribute__((constructor)) static void init(void) { constructed = 1; } int main(void) { return data != 11 || tag != 7 || !constructed || _edata > _end; }", &[]);
     for section in [".data", ".rodata", ".init_array"] {
@@ -94,11 +87,19 @@ fn gnu_appended_default_names_preserve_runtime_data_and_constructors() {
 
 #[test]
 fn gnu_positional_script_loads_headers_without_readonly_inputs() {
-    if !x86_64_host() { return; }
+    if !x86_64_host() {
+        return;
+    }
     let mut t = TestDir::new();
-    let obj = t.compile("headers.s", ".globl _start\n_start: ret\n.data\n.quad __ehdr_start\n.section .tag,\"aw\"\n.quad 7\n", &[]);
+    let obj = t.compile(
+        "headers.s",
+        ".globl _start\n_start: ret\n.data\n.quad __ehdr_start\n.section .tag,\"aw\"\n.quad 7\n",
+        &[],
+    );
     let script = write_file(&t, "headers.ld", "SECTIONS { .mine : { *(.tag) } }");
     let image = t.path("headers");
-    assert_success(&Command::new(bald_as_ld(&t).join("ld")).arg(obj).arg(script).arg("-o").arg(&image).output().unwrap());
+    assert_success(
+        &Command::new(bald_as_ld(&t).join("ld")).arg(obj).arg(script).arg("-o").arg(&image).output().unwrap(),
+    );
     assert_eq!(sym(&image, "__ehdr_start"), 0x400000);
 }

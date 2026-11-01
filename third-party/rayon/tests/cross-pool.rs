@@ -13,10 +13,7 @@ fn cross_pool_busy() {
         // parallel iterator in the meantime. There's a chance that pool1 will still be awake to
         // see the latch set without being tickled, and then it will drop that stack job. The latch
         // internals must not assume that the job will still be alive after it's set!
-        (1..=n)
-            .into_par_iter()
-            .map(|i| pool2.install(move || i))
-            .sum()
+        (1..=n).into_par_iter().map(|i| pool2.install(move || i)).sum()
     });
     assert_eq!(sum, n * (n + 1) / 2);
 }

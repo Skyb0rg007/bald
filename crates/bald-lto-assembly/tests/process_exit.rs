@@ -9,16 +9,9 @@ fn exit_hook_child() {
     };
     let root = PathBuf::from(root);
     let case = std::env::var("BALD_ASM_TEST_CASE").unwrap();
-    let files = vec![
-        (root.join("staging/new.s"), root.join("old.s")),
-        (root.join("staging/second.s"), root.join("second.s")),
-    ];
-    let completion = register(Publication {
-        directory: root.join("staging"),
-        files,
-    })
-    .unwrap()
-    .unwrap();
+    let files =
+        vec![(root.join("staging/new.s"), root.join("old.s")), (root.join("staging/second.s"), root.join("second.s"))];
+    let completion = register(Publication { directory: root.join("staging"), files }).unwrap().unwrap();
     if case == "cancel" {
         drop(completion);
     }
@@ -57,10 +50,7 @@ fn status_aware_publication_preserves_outputs_on_every_failure() {
             }),
             "{case}"
         );
-        assert_eq!(
-            std::fs::read(root.path().join("old.s")).unwrap(),
-            if case == "success" { b"new" } else { b"old" }
-        );
+        assert_eq!(std::fs::read(root.path().join("old.s")).unwrap(), if case == "success" { b"new" } else { b"old" });
         if case != "invalid-target" {
             assert_eq!(
                 std::fs::read(root.path().join("second.s")).unwrap(),

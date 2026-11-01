@@ -9,11 +9,7 @@ pub fn add_search_paths(pending: &Pending, state: &mut ParseState<'_>) {
     let vc = match (&pending.win_sysroot, &pending.vc_tools_dir) {
         (Some(root), _) => {
             let tools = Path::new(root).join("VC").join("Tools").join("MSVC");
-            let version = pending
-                .vc_tools_version
-                .clone()
-                .or_else(|| highest_version(&tools))
-                .unwrap_or_default();
+            let version = pending.vc_tools_version.clone().or_else(|| highest_version(&tools)).unwrap_or_default();
             tools.join(version)
         }
         (None, Some(dir)) => PathBuf::from(dir),
@@ -40,8 +36,7 @@ pub fn add_search_paths(pending: &Pending, state: &mut ParseState<'_>) {
         paths.push(dia.join("lib").join(legacy_arch));
     }
     let lib_env = std::env::var_os("LIB").is_some();
-    if pe.ignore_env || !lib_env || pending.vc_tools_dir.is_some() || pending.win_sysroot.is_some()
-    {
+    if pe.ignore_env || !lib_env || pending.vc_tools_dir.is_some() || pending.win_sysroot.is_some() {
         paths.push(vc.join("lib").join(vc_arch));
         paths.push(vc.join("atlmfc").join("lib").join(vc_arch));
     }
@@ -59,9 +54,7 @@ pub fn add_search_paths(pending: &Pending, state: &mut ParseState<'_>) {
     for path in &paths {
         state.common.aux_hash = state.common.aux_hash.rotate_left(3)
             ^ (path.as_os_str().as_encoded_bytes().iter())
-                .fold(0xcbf2_9ce4_8422_2325u64, |hash, &byte| {
-                    (hash ^ u64::from(byte)).wrapping_mul(0x100_0000_01b3)
-                });
+                .fold(0xcbf2_9ce4_8422_2325u64, |hash, &byte| (hash ^ u64::from(byte)).wrapping_mul(0x100_0000_01b3));
     }
     if state.pe.machine.is_none() {
         state.pe.provisional_sysroot_dirs = paths.clone();
@@ -93,9 +86,7 @@ fn highest_version(dir: &Path) -> Option<String> {
         .filter_map(|entry| entry.ok()?.file_name().into_string().ok())
         .filter_map(|name| {
             let parts: Option<Vec<u64>> = name.split('.').map(|part| part.parse().ok()).collect();
-            parts
-                .filter(|parts| parts.len() <= 4)
-                .map(|parts| (parts, name))
+            parts.filter(|parts| parts.len() <= 4).map(|parts| (parts, name))
         })
         .max()
         .map(|(_, name)| name)

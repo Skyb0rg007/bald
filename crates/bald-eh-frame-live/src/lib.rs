@@ -28,12 +28,9 @@ pub fn dead_fde_ranges(
     let mut dead = dead_ranges(object, section, relas, discarded);
     if let Ok(bytes) = object.section_bytes(section) {
         dead.retain(|range| {
-            records_in(
-                &bytes[range.start as usize..range.end as usize],
-                object.big_endian,
-            )
-            .next()
-            .is_some_and(|entry| matches!(entry, Ok(Entry::Record(record)) if record.is_fde()))
+            records_in(&bytes[range.start as usize..range.end as usize], object.big_endian)
+                .next()
+                .is_some_and(|entry| matches!(entry, Ok(Entry::Record(record)) if record.is_fde()))
         });
     }
     dead
@@ -60,10 +57,7 @@ fn target_ranges(
         return Vec::new();
     };
     ranges(bytes, object.big_endian, relas, |symbol, none| {
-        object
-            .symbols
-            .get(symbol)
-            .is_some_and(|sym| (neutral && none && sym.is_undef()) || discarded(symbol))
+        object.symbols.get(symbol).is_some_and(|sym| (neutral && none && sym.is_undef()) || discarded(symbol))
     })
 }
 
@@ -134,10 +128,7 @@ pub fn all_records_dead(bytes: &[u8], dead: &[Range<u64>]) -> bool {
         end = range.end;
     }
     !dead.is_empty()
-        && usize::try_from(end)
-            .ok()
-            .and_then(|end| bytes.get(end..))
-            .is_some_and(|tail| tail.iter().all(|&b| b == 0))
+        && usize::try_from(end).ok().and_then(|end| bytes.get(end..)).is_some_and(|tail| tail.iter().all(|&b| b == 0))
 }
 
 #[cfg(test)]
@@ -156,11 +147,7 @@ mod tests {
             bytes.extend_from_slice(&12u32.to_le_bytes());
             bytes.extend_from_slice(&((at + 4 - cie) as u32).to_le_bytes());
             bytes.extend_from_slice(&[0; 8]);
-            relas.push(Rela {
-                r_offset: (at + 8) as u64,
-                r_info: function << 32 | 2,
-                r_addend: 0,
-            });
+            relas.push(Rela { r_offset: (at + 8) as u64, r_info: function << 32 | 2, r_addend: 0 });
         }
         (bytes, relas)
     }
@@ -169,10 +156,7 @@ mod tests {
     fn dead_cie_ranges_and_unknown_targets_remain_conservative() {
         let (bytes, relas) = frames();
         let view = Relocations::Full(&relas);
-        assert_eq!(
-            ranges(&bytes, false, &view, |sym, _| sym == 1),
-            vec![0..8, 8..24]
-        );
+        assert_eq!(ranges(&bytes, false, &view, |sym, _| sym == 1), vec![0..8, 8..24]);
         assert!(ranges(&bytes, false, &view, |_, _| false).is_empty());
         let mut malformed = bytes.clone();
         malformed[28..32].copy_from_slice(&999u32.to_le_bytes());
@@ -185,10 +169,7 @@ mod tests {
         let (mut bytes, mut relas) = frames();
         bytes[36..40].copy_from_slice(&36u32.to_le_bytes());
         relas.reverse();
-        assert_eq!(
-            ranges(&bytes, false, &Relocations::Full(&relas), |sym, _| sym == 1),
-            vec![8..24, 24..32]
-        );
+        assert_eq!(ranges(&bytes, false, &Relocations::Full(&relas), |sym, _| sym == 1), vec![8..24, 24..32]);
     }
 
     #[test]
@@ -208,10 +189,7 @@ mod tests {
         assert!(all_records_dead(&bytes, &dead));
         bytes.extend_from_slice(&[0; 4]);
         assert!(all_records_dead(&bytes, &dead));
-        assert!(!all_records_dead(
-            &bytes,
-            &ranges(&bytes, false, &view, |sym, _| sym == 1)
-        ));
+        assert!(!all_records_dead(&bytes, &ranges(&bytes, false, &view, |sym, _| sym == 1)));
         bytes.push(1);
         assert!(!all_records_dead(&bytes, &dead));
     }

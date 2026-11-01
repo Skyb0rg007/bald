@@ -23,11 +23,8 @@ fn setup() -> Option<Cross> {
 
 /// Dynamic relocations as sorted `type symbol` pairs, without versions.
 fn relocations(t: &Cross, name: &str) -> Vec<String> {
-    let mut out: Vec<String> = t
-        .dynamic_relocations(name, "R_390_")
-        .iter()
-        .map(|r| r.split('@').next().unwrap_or("").to_string())
-        .collect();
+    let mut out: Vec<String> =
+        t.dynamic_relocations(name, "R_390_").iter().map(|r| r.split('@').next().unwrap_or("").to_string()).collect();
     out.sort();
     out
 }
@@ -42,12 +39,7 @@ fn static_dynamic_and_position_independent_programs_run() {
         return;
     };
     t.write("hello.c", &hello());
-    for (exe, mode) in [
-        ("static", "-static"),
-        ("static-pie", "-static-pie"),
-        ("nopie", "-no-pie"),
-        ("pie", "-pie"),
-    ] {
+    for (exe, mode) in [("static", "-static"), ("static-pie", "-static-pie"), ("nopie", "-no-pie"), ("pie", "-pie")] {
         t.cc(&[mode, "-O2", "hello.c", "-o", exe]);
         t.expect(exe, "s390x ok 41 1\n");
     }
@@ -75,9 +67,7 @@ fn shared_libraries_bind_eagerly_and_lazily_and_match_gnu_ld() {
     assert_eq!((out.as_str(), code), (MAIN_OUT, Some(0)));
     // s390x's SysV hash table has eight-byte words, and says so.
     assert!(
-        t.readelf(&["-S"], "sysv")
-            .lines()
-            .any(|line| line.contains(" .hash ") && line.contains(" 08 ")),
+        t.readelf(&["-S"], "sysv").lines().any(|line| line.contains(" .hash ") && line.contains(" 08 ")),
         "{}",
         t.readelf(&["-S"], "sysv")
     );
@@ -102,17 +92,8 @@ fn every_tls_model_links_statically_dynamically_and_in_a_library() {
         return;
     };
     bald_test_support_elf::cross_cases::prepare_tls(&t, TLS, TLS_MAIN);
-    for model in [
-        "global-dynamic",
-        "local-dynamic",
-        "initial-exec",
-        "local-exec",
-    ] {
-        let pic = if model == "local-exec" {
-            "-fPIE"
-        } else {
-            "-fPIC"
-        };
+    for model in ["global-dynamic", "local-dynamic", "initial-exec", "local-exec"] {
+        let pic = if model == "local-exec" { "-fPIE" } else { "-fPIC" };
         let object = format!("{model}.o");
         let flag = format!("-ftls-model={model}");
         t.cc(&["-O2", pic, &flag, "-c", "tls.c", "-o", &object]);
@@ -141,14 +122,8 @@ fn every_tls_model_links_statically_dynamically_and_in_a_library() {
         }
     }
     let relocs = relocations(&t, "libglobaldynamic.so");
-    assert!(
-        relocs.iter().any(|r| r.starts_with("R_390_TLS_DTPMOD")),
-        "{relocs:?}"
-    );
-    assert!(
-        relocs.iter().any(|r| r.starts_with("R_390_TLS_DTPOFF ext")),
-        "{relocs:?}"
-    );
+    assert!(relocs.iter().any(|r| r.starts_with("R_390_TLS_DTPMOD")), "{relocs:?}");
+    assert!(relocs.iter().any(|r| r.starts_with("R_390_TLS_DTPOFF ext")), "{relocs:?}");
 }
 
 const THROWER: &str = r#"
@@ -180,24 +155,10 @@ fn cxx_exceptions_unwind_across_a_library_and_through_gc_icf_and_relocatable_lin
     };
     t.write("thrower.cc", THROWER);
     t.write("catcher.cc", CATCHER);
-    t.cxx(&[
-        "-fPIC",
-        "-shared",
-        "-O2",
-        "thrower.cc",
-        "-o",
-        "libthrower.so",
-    ]);
+    t.cxx(&["-fPIC", "-shared", "-O2", "thrower.cc", "-o", "libthrower.so"]);
     t.cxx(&["-O2", "catcher.cc", "-L.", "-lthrower", "-o", "dso"]);
     t.expect("dso", "caught boom 41\n");
-    t.cxx(&[
-        "-g",
-        "-O2",
-        "-ffunction-sections",
-        "-c",
-        "thrower.cc",
-        "catcher.cc",
-    ]);
+    t.cxx(&["-g", "-O2", "-ffunction-sections", "-c", "thrower.cc", "catcher.cc"]);
     t.cxx(&["-static", "thrower.o", "catcher.o", "-o", "static"]);
     t.expect("static", "caught boom 41\n");
     t.cxx(&[
@@ -248,16 +209,12 @@ fn pc_relative_reference_to_absolute_symbol_is_refused_in_pie() {
     let Some(t) = setup() else {
         return;
     };
-    t.write(
-        "abs.s",
-        ".text\n.globl f\nf: larl %r2, abs1\nbr %r14\n.globl abs1\nabs1 = 0x5000\n",
-    );
+    t.write("abs.s", ".text\n.globl f\nf: larl %r2, abs1\nbr %r14\n.globl abs1\nabs1 = 0x5000\n");
     t.tool("as", &["abs.s", "-o", "abs.o"]);
     let refused = t.bald(&["-pie", "-e", "f", "abs.o", "-o", "pie"]);
     let stderr = String::from_utf8_lossy(&refused.stderr);
     assert!(
-        !refused.status.success()
-            && stderr.contains("R_390_PC32DBL cannot refer to absolute symbol `abs1`"),
+        !refused.status.success() && stderr.contains("R_390_PC32DBL cannot refer to absolute symbol `abs1`"),
         "{stderr}"
     );
     t.bald_ok(&["-e", "f", "abs.o", "-o", "nopie"]);
@@ -274,10 +231,7 @@ fn function_addresses_and_plt_relative_fields_reach_the_import() {
     let Some(t) = setup() else {
         return;
     };
-    t.write(
-        "lib.c",
-        "int f(void) { return 7; }\nvoid *lib_addr(void) { return (void *)f; }\n",
-    );
+    t.write("lib.c", "int f(void) { return 7; }\nvoid *lib_addr(void) { return (void *)f; }\n");
     t.write(
         "main.c",
         r#"#include <stdio.h>
@@ -298,16 +252,7 @@ int main(void) {
     t.cc(&["-fPIC", "-shared", "-O2", "lib.c", "-o", "libl.so"]);
     for mode in ["-no-pie", "-pie"] {
         let exe = format!("main{mode}");
-        t.cc(&[
-            "-march=zEC12",
-            "-O2",
-            mode,
-            "main.c",
-            "-L.",
-            "-ll",
-            "-o",
-            &exe,
-        ]);
+        t.cc(&["-march=zEC12", "-O2", mode, "main.c", "-L.", "-ll", "-o", &exe]);
         t.expect(&exe, "1 7 7 7 1\n");
     }
 }
@@ -327,17 +272,7 @@ fn non_pic_personality_pointers_reach_imported_routines() {
     t.cxx(&["-O2", "-fno-pie", "-no-pie", "throw.cc", "-o", "throw"]);
     t.expect("throw", "caught x\nint 5\n");
     t.write("unwind.c", FORCED_UNWIND);
-    t.cc(&[
-        "-O2",
-        "-fno-pie",
-        "-no-pie",
-        "-fexceptions",
-        "-shared-libgcc",
-        "unwind.c",
-        "-o",
-        "unwind",
-        "-lgcc_s",
-    ]);
+    t.cc(&["-O2", "-fno-pie", "-no-pie", "-fexceptions", "-shared-libgcc", "unwind.c", "-o", "unwind", "-lgcc_s"]);
     t.expect("unwind", "cleanup 7\nend of stack\n");
 }
 
@@ -371,25 +306,14 @@ fn relaxed_tls_calls_need_no_tls_get_offset() {
     let path = |name: &str| dir.path().join(name);
     std::fs::write(path("free.c"), FREESTANDING_TLS).unwrap();
     let compiled = std::process::Command::new("clang")
-        .args([
-            "--target=s390x-linux-gnu",
-            "-O2",
-            "-fPIC",
-            "-ffreestanding",
-            "-c",
-        ])
+        .args(["--target=s390x-linux-gnu", "-O2", "-fPIC", "-ffreestanding", "-c"])
         .arg(path("free.c"))
         .arg("-o")
         .arg(path("free.o"))
         .output();
     let Some(qemu) = ["qemu-s390x-static", "qemu-s390x"]
         .into_iter()
-        .find(|qemu| {
-            std::process::Command::new(qemu)
-                .arg("--version")
-                .output()
-                .is_ok_and(|out| out.status.success())
-        })
+        .find(|qemu| std::process::Command::new(qemu).arg("--version").output().is_ok_and(|out| out.status.success()))
     else {
         eprintln!("skipping: no qemu-s390x");
         return;
@@ -406,10 +330,7 @@ fn relaxed_tls_calls_need_no_tls_get_offset() {
         .output()
         .unwrap();
     assert!(linked.status.success(), "{linked:?}");
-    let ran = std::process::Command::new(qemu)
-        .arg(path("free"))
-        .output()
-        .unwrap();
+    let ran = std::process::Command::new(qemu).arg(path("free")).output().unwrap();
     // v and w fill the block's last eight bytes, below the thread pointer.
     assert_eq!(ran.status.code(), Some(24), "{ran:?}");
 }
@@ -425,8 +346,5 @@ fn local_dynamic_offset_of_another_modules_thread_local_is_refused() {
     let Some(t) = setup() else {
         return;
     };
-    bald_test_support_dynamic::elf_cross_dynamic::local_dynamic_external_refused(
-        &t,
-        "R_390_TLS_LDO64",
-    );
+    bald_test_support_dynamic::elf_cross_dynamic::local_dynamic_external_refused(&t, "R_390_TLS_LDO64");
 }

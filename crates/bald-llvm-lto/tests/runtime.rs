@@ -8,14 +8,7 @@ use std::path::Path;
 use std::process::Command;
 
 fn clang(clang: &Path, args: &[&str], source: &Path, output: &Path) {
-    assert!(Command::new(clang)
-        .args(args)
-        .arg(source)
-        .arg("-o")
-        .arg(output)
-        .status()
-        .unwrap()
-        .success());
+    assert!(Command::new(clang).args(args).arg(source).arg("-o").arg(output).status().unwrap().success());
 }
 
 #[test]
@@ -35,10 +28,7 @@ fn shared_runtime_sessions_are_stable_and_mismatches_fail() {
         return;
     }
     assert!(Command::new(std::env::current_exe().unwrap())
-        .args([
-            "--exact",
-            "shared_runtime_sessions_are_stable_and_mismatches_fail",
-        ])
+        .args(["--exact", "shared_runtime_sessions_are_stable_and_mismatches_fail",])
         .env("BALD_TEST_CONFIGURED_RUNTIME_CHILD", "1")
         .status()
         .unwrap()
@@ -49,12 +39,7 @@ fn shared_runtime_sessions_are_stable_and_mismatches_fail() {
     let source = temp.path().join("answer.c");
     let bitcode = temp.path().join("answer.bc");
     std::fs::write(&source, "int answer(void) { return 42; }").unwrap();
-    clang(
-        &clang_path,
-        &["--target=x86_64-pc-windows-msvc", "-flto=thin", "-c"],
-        &source,
-        &bitcode,
-    );
+    clang(&clang_path, &["--target=x86_64-pc-windows-msvc", "-flto=thin", "-c"], &source, &bitcode);
     {
         let session = Session::open(&library).unwrap();
         Compiler::open(&adapter, session.runtime()).unwrap();
@@ -63,29 +48,20 @@ fn shared_runtime_sessions_are_stable_and_mismatches_fail() {
         let error = Session::open_with_options(&library, &["-inline-threshold=7".into()])
             .err()
             .expect("conflicting options must fail");
-        assert!(
-            error.to_string().contains("already configured"),
-            "{error:#}"
-        );
+        assert!(error.to_string().contains("already configured"), "{error:#}");
         // A same-version library with its own static identity is not the runtime.
         if cfg!(unix) {
             let fake = temp.path().join("fake.c");
             let shared = temp.path().join("fake.so");
             std::fs::write(
                 &fake,
-                format!(
-                    "const char *bald_lto_runtime_identity(void) {{ return \"{}\"; }}",
-                    session.version().unwrap()
-                ),
+                format!("const char *bald_lto_runtime_identity(void) {{ return \"{}\"; }}", session.version().unwrap()),
             )
             .unwrap();
             clang(&clang_path, &["-shared", "-fPIC"], &fake, &shared);
             let handle = bald_dynamic_library::library::DynamicLibrary::open(&shared).unwrap();
             let error = session.runtime().check_helper(&handle).unwrap_err();
-            assert!(
-                error.to_string().contains("different loaded runtimes"),
-                "{error:#}"
-            );
+            assert!(error.to_string().contains("different loaded runtimes"), "{error:#}");
         }
     }
     let bytes = std::fs::read(bitcode).unwrap();
@@ -101,31 +77,17 @@ fn shared_runtime_sessions_are_stable_and_mismatches_fail() {
                 let backend = vec![format!("-O{level}")];
                 let session = Session::open_with_options(library, &backend).unwrap();
                 let input = NativeInput::new(bytes);
-                assert!(input
-                    .metadata(&session)
-                    .unwrap()
-                    .symbols
-                    .iter()
-                    .any(|(name, _)| name == b"answer"));
+                assert!(input.metadata(&session).unwrap().symbols.iter().any(|(name, _)| name == b"answer"));
                 let inputs = [&input];
                 let mut link = session.native_link(
                     &inputs,
-                    CompileOptions {
-                        threads: level + 1,
-                        cache_dir: None,
-                        backend: &backend,
-                        tuning: None,
-                    },
+                    CompileOptions { threads: level + 1, cache_dir: None, backend: &backend, tuning: None },
                 );
                 let visible = ["answer".to_owned()];
                 let objects = link
                     .compile_adapter(
                         adapter,
-                        NativeSymbols {
-                            linker_redefined: false,
-                            visible: &visible,
-                            ..Default::default()
-                        },
+                        NativeSymbols { linker_redefined: false, visible: &visible, ..Default::default() },
                         false,
                     )
                     .unwrap();

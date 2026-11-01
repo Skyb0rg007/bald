@@ -53,23 +53,11 @@ fn compression(triple: &str) {
                     .output()
                     .unwrap();
                 let sections = String::from_utf8(sections.stdout).unwrap();
-                let blob = sections
-                    .lines()
-                    .find(|line| line.contains(" .debug_blob "))
-                    .unwrap();
-                assert_eq!(
-                    blob.split_whitespace().rev().nth(3),
-                    Some("C"),
-                    "{sections}"
-                );
+                let blob = sections.lines().find(|line| line.contains(" .debug_blob ")).unwrap();
+                assert_eq!(blob.split_whitespace().rev().nth(3), Some("C"), "{sections}");
                 if step > 0 {
-                    let phase = log
-                        .lines()
-                        .find(|line| line.contains("incremental compression: reused "));
-                    assert!(
-                        phase.is_some(),
-                        "triple={triple} partial={partial} scheme={scheme} step={step}: {log}"
-                    );
+                    let phase = log.lines().find(|line| line.contains("incremental compression: reused "));
+                    assert!(phase.is_some(), "triple={triple} partial={partial} scheme={scheme} step={step}: {log}");
                     let reused = phase
                         .unwrap()
                         .split("reused ")
@@ -119,22 +107,9 @@ fn relocated_debug_and_custom_sections_reuse_only_unchanged_shards() {
         let dir = temp.path();
         std::fs::write(dir.join("payload"), vec![7; (3 << 20) + 113]).unwrap();
         let section = if custom { ".payload" } else { ".debug_blob" };
-        let flag = if custom {
-            "--compress-sections=.payload=zstd"
-        } else {
-            "--compress-debug-sections=zlib"
-        };
-        let args = [
-            "--no-fork",
-            "--threads=1",
-            "--incremental",
-            "--stats",
-            "--build-id=none",
-            "-e",
-            "entry",
-            flag,
-            "entry.o",
-        ];
+        let flag = if custom { "--compress-sections=.payload=zstd" } else { "--compress-debug-sections=zlib" };
+        let args =
+            ["--no-fork", "--threads=1", "--incremental", "--stats", "--build-id=none", "-e", "entry", flag, "entry.o"];
         for step in 0..4 {
             compile(
                 dir,
@@ -150,10 +125,7 @@ fn relocated_debug_and_custom_sections_reuse_only_unchanged_shards() {
             let log = link(dir, &args, false);
             if step == 1 {
                 // Only the relocated address in the first shard changes.
-                assert!(
-                    log.contains("compression: reused 3 groups, rebuilt 1 groups"),
-                    "{log}"
-                );
+                assert!(log.contains("compression: reused 3 groups, rebuilt 1 groups"), "{log}");
             }
             fresh_equal(dir, &args);
         }
@@ -253,11 +225,7 @@ fn compressed_debug_observes_symbol_size_only_edits_in_another_object() {
                     .args(["-z", "-x", ".debug_blob", "out"])
                     .output()
                     .unwrap();
-                assert!(
-                    dump.status.success(),
-                    "{}",
-                    String::from_utf8_lossy(&dump.stderr)
-                );
+                assert!(dump.status.success(), "{}", String::from_utf8_lossy(&dump.stderr));
                 let dump = String::from_utf8(dump.stdout).unwrap();
                 let word = dump
                     .lines()

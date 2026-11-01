@@ -18,10 +18,7 @@ pub struct Patch {
 }
 
 #[inline]
-pub fn prepare(
-    cache: CacheRead<'_>,
-    args: &LinkArgs<'_, '_>,
-) -> Option<Result<Proved, FastRelinkMiss>> {
+pub fn prepare(cache: CacheRead<'_>, args: &LinkArgs<'_, '_>) -> Option<Result<Proved, FastRelinkMiss>> {
     if !cache.recovery()?.lazy {
         return None;
     }
@@ -38,12 +35,9 @@ fn prove(cache: CacheRead<'_>, args: &LinkArgs<'_, '_>) -> Result<Proved, FastRe
         return Err(reject);
     }
     let loaded = cache.loaded().ok_or(reject)?;
-    let blueprint = bald_relink_lazy_layout::codec::load(
-        cache.cache_path().ok_or(reject)?,
-        loaded.generation,
-        loaded.args_hash,
-    )
-    .ok_or(reject)?;
+    let blueprint =
+        bald_relink_lazy_layout::codec::load(cache.cache_path().ok_or(reject)?, loaded.generation, loaded.args_hash)
+            .ok_or(reject)?;
     let mut changes = match bald_fast_relink_cache::foreign_relink(
         cache,
         &|| bald_fast_relink_probe::direct_input_paths(&args.common.inputs).collect(),
@@ -80,11 +74,7 @@ fn prove(cache: CacheRead<'_>, args: &LinkArgs<'_, '_>) -> Result<Proved, FastRe
         copies.push(shape.copies);
         inputs.push(data);
     }
-    Ok(Proved::Patch(Box::new(Patch {
-        changes,
-        inputs,
-        copies,
-    })))
+    Ok(Proved::Patch(Box::new(Patch { changes, inputs, copies })))
 }
 
 impl Patch {
@@ -108,16 +98,10 @@ impl Patch {
                 );
             }
         }
-        let file = std::fs::OpenOptions::new()
-            .read(true)
-            .write(true)
-            .open(output)?;
+        let file = std::fs::OpenOptions::new().read(true).write(true).open(output)?;
         // SAFETY: as for the normal patcher, this is the proved linker output.
         let mut image = unsafe { memmap2::MmapMut::map_mut(&file)? };
-        anyhow::ensure!(
-            static_image(&image),
-            "lazy patch needs a static x86-64 output"
-        );
+        anyhow::ensure!(static_image(&image), "lazy patch needs a static x86-64 output");
         let view = bald_elf64_view::Elf64View::parse(&image)?;
         let allowed: Vec<Range<usize>> = (0..view.section_count())
             .filter_map(|i| bald_relink_lazy_layout::shape::isolated_data(view, &image, i))
@@ -125,14 +109,10 @@ impl Patch {
         let mut dirty = Vec::new();
         for (data, copies) in self.inputs.iter().zip(&self.copies) {
             for copy in copies {
-                anyhow::ensure!(
-                    data.get(copy.source.clone()).is_some(),
-                    "lazy input copy outside source"
-                );
+                anyhow::ensure!(data.get(copy.source.clone()).is_some(), "lazy input copy outside source");
                 let start = usize::try_from(copy.output)?;
-                let end = start
-                    .checked_add(copy.source.len())
-                    .ok_or_else(|| anyhow::anyhow!("lazy output overflow"))?;
+                let end =
+                    start.checked_add(copy.source.len()).ok_or_else(|| anyhow::anyhow!("lazy output overflow"))?;
                 anyhow::ensure!(
                     allowed.iter().any(|r| start >= r.start && end <= r.end),
                     "lazy copy outside writable output data"
@@ -141,16 +121,8 @@ impl Patch {
             }
         }
         dirty.sort_unstable_by_key(|r| r.start);
-        anyhow::ensure!(
-            dirty.windows(2).all(|r| r[0].end <= r[1].start),
-            "overlapping lazy writes"
-        );
-        bald_output_io::stage_for_patch(
-            output,
-            &file,
-            transaction,
-            bald_output_io::OutputMode::Executable,
-        )?;
+        anyhow::ensure!(dirty.windows(2).all(|r| r[0].end <= r[1].start), "overlapping lazy writes");
+        bald_output_io::stage_for_patch(output, &file, transaction, bald_output_io::OutputMode::Executable)?;
         for (data, copies) in self.inputs.iter().zip(&self.copies) {
             for copy in copies {
                 let start = usize::try_from(copy.output)?;

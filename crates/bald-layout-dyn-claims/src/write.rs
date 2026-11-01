@@ -20,32 +20,17 @@ fn subset(
             sites
                 .iter()
                 .copied()
-                .filter(|s| {
-                    selected(InputSectionId::from_usize_unchecked(
-                        file,
-                        s.section().index(),
-                    ))
-                })
+                .filter(|s| selected(InputSectionId::from_usize_unchecked(file, s.section().index())))
                 .collect()
         })
         .collect()
 }
-fn auth_subset(
-    sites: Option<&AuthDataSites>,
-    selected: impl Fn(InputSectionId) -> bool,
-) -> Option<AuthDataSites> {
+fn auth_subset(sites: Option<&AuthDataSites>, selected: impl Fn(InputSectionId) -> bool) -> Option<AuthDataSites> {
     sites.map(|sites| {
         sites
             .iter()
             .map(|(file, sites)| {
-                (
-                    *file,
-                    sites
-                        .iter()
-                        .copied()
-                        .filter(|s| selected(InputSectionId::new(*file, s.section())))
-                        .collect(),
-                )
+                (*file, sites.iter().copied().filter(|s| selected(InputSectionId::new(*file, s.section()))).collect())
             })
             .collect()
     })
@@ -67,20 +52,13 @@ pub fn emit<'link>(
         out,
         files,
         resolution,
-        RelocationLayout {
-            abs64_sites: &sites,
-            auth_data_sites: auth.as_ref(),
-            ..layout
-        },
+        RelocationLayout { abs64_sites: &sites, auth_data_sites: auth.as_ref(), ..layout },
         dynamic,
     )?;
     let mut shadow = layout.outsecs.to_vec();
     shadow[groups.pool].offset = FileOffset::new(0);
-    shadow[groups.pool].sh_type = if layout.arch.uses_rela() {
-        bald_elf_types::SHT_RELA
-    } else {
-        bald_elf_types::SHT_REL
-    };
+    shadow[groups.pool].sh_type =
+        if layout.arch.uses_rela() { bald_elf_types::SHT_RELA } else { bald_elf_types::SHT_REL };
     for group in &groups.groups {
         let Some(id) = group.section.filter(|&id| !layout.outsecs[id].is_nobits()) else {
             continue;
@@ -101,11 +79,7 @@ pub fn emit<'link>(
                 cet: None,
                 ..layout
             },
-            RelocationInfo {
-                rela_dyn_sec: Some(groups.pool),
-                relacount: group.relative,
-                ..dynamic
-            },
+            RelocationInfo { rela_dyn_sec: Some(groups.pool), relacount: group.relative, ..dynamic },
         )?;
         let at = usize::try_from(layout.outsecs[id].offset.get())?;
         out.get_mut(at..at + scratch.len())
@@ -119,11 +93,7 @@ pub fn emit<'link>(
 /// script put outside the default pool. Counts exclude discarded inputs.
 pub fn range(groups: &Groups, outsecs: &[OutputSection], pooled: bool, stride: u64) -> (u64, u64) {
     let pool_count = groups.pool_count();
-    let mut first = if pooled && pool_count != 0 {
-        outsecs[groups.pool].addr
-    } else {
-        u64::MAX
-    };
+    let mut first = if pooled && pool_count != 0 { outsecs[groups.pool].addr } else { u64::MAX };
     let mut count = if pooled { pool_count } else { 0 };
     for group in &groups.groups {
         if let Some(id) = group.section.filter(|&id| !outsecs[id].is_nobits()) {
@@ -140,17 +110,11 @@ pub fn relative_prefix(groups: &Groups, outsecs: &[OutputSection], pooled: u64) 
     let own = groups
         .groups
         .iter()
-        .filter(|g| {
-            g.section
-                .is_some_and(|id| outsecs[id].name == outsecs[groups.pool].name)
-        })
+        .filter(|g| g.section.is_some_and(|id| outsecs[id].name == outsecs[groups.pool].name))
         .map(|g| g.relative)
         .sum::<u64>();
-    let first = groups
-        .groups
-        .iter()
-        .filter_map(|g| Some((outsecs[g.section?].addr, g.relative)))
-        .min_by_key(|(at, _)| *at);
+    let first =
+        groups.groups.iter().filter_map(|g| Some((outsecs[g.section?].addr, g.relative))).min_by_key(|(at, _)| *at);
     first
         .filter(|(at, _)| groups.pool_count() == 0 || *at < outsecs[groups.pool].addr)
         .map_or(pooled, |(_, relative)| (pooled + own).min(relative))

@@ -269,11 +269,7 @@ fn binary_names_match_md5_at_every_padding_boundary_and_alignment() {
         for offset in 0..16 {
             let mut bytes = vec![0xa5; offset];
             bytes.extend_from_slice(&name);
-            assert_eq!(
-                super::hash(&bytes[offset..]),
-                expected,
-                "length {length}, offset {offset}"
-            );
+            assert_eq!(super::hash(&bytes[offset..]), expected, "length {length}, offset {offset}");
         }
     }
 }

@@ -47,10 +47,7 @@ pub fn update_kind(
     kind: usize,
 ) -> Result<Delta, String> {
     let mut delta = Delta::default();
-    let initial = guard
-        .proof
-        .table(kind)
-        .ok_or("guard contributor directory is malformed")?;
+    let initial = guard.proof.table(kind).ok_or("guard contributor directory is malformed")?;
     let mut changes = BTreeMap::new();
     for (((oi, object), layout), rows) in objects.iter().zip(layouts).zip(metadata) {
         let mut values = if guard.active & (1 << kind) != 0 {
@@ -67,16 +64,12 @@ pub fn update_kind(
         }
         values.sort_unstable();
         let new = Rows::sorted(&values);
-        let original = initial
-            .owner(*oi as u32)
-            .ok_or("guard contributor extent is malformed")?;
+        let original = initial.owner(*oi as u32).ok_or("guard contributor extent is malformed")?;
         let old = guard.owners[kind].get(&(*oi as u32)).unwrap_or(&original);
         if old.same(&new) {
             continue;
         }
-        let old = old
-            .values()
-            .ok_or("guard contributor rows failed their committed identity")?;
+        let old = old.values().ok_or("guard contributor rows failed their committed identity")?;
         difference(&old, &values, &mut changes);
         if new.same(&original) {
             guard.owners[kind].remove(&(*oi as u32));
@@ -90,15 +83,11 @@ pub fn update_kind(
     {
         let mut values = Vec::new();
         for root in roots.all() {
-            if !matches!(
-                root.action,
-                bald_pe_incr_roots::Action::Entry | bald_pe_incr_roots::Action::Export(_)
-            ) {
+            if !matches!(root.action, bald_pe_incr_roots::Action::Entry | bald_pe_incr_roots::Action::Export(_)) {
                 continue;
             }
-            let executable = |out: &bald_pe_incr_model::OutputState| {
-                out.chars & bald_coff_types::IMAGE_SCN_MEM_EXECUTE != 0
-            };
+            let executable =
+                |out: &bald_pe_incr_model::OutputState| out.chars & bald_coff_types::IMAGE_SCN_MEM_EXECUTE != 0;
             let rva = match state.resolve_key(root.key) {
                 Some(bald_pe_incr_model::Resolved::Defined { rva, out })
                     if state.outputs.get(out as usize).is_some_and(executable) =>
@@ -106,9 +95,10 @@ pub fn update_kind(
                     Some(rva)
                 }
                 Some(bald_pe_incr_model::Resolved::Address(rva))
-                    if state.outputs.iter().any(|out| {
-                        executable(out) && rva >= out.rva && rva < out.rva.saturating_add(out.size)
-                    }) =>
+                    if state
+                        .outputs
+                        .iter()
+                        .any(|out| executable(out) && rva >= out.rva && rva < out.rva.saturating_add(out.size)) =>
                 {
                     Some(rva)
                 }
@@ -120,9 +110,7 @@ pub fn update_kind(
         }
         values.sort_unstable();
         let new = Rows::sorted(&values);
-        let original = initial
-            .owner(u32::MAX)
-            .ok_or("guard root extent is malformed")?;
+        let original = initial.owner(u32::MAX).ok_or("guard root extent is malformed")?;
         let old = guard.owners[kind].get(&u32::MAX).unwrap_or(&original);
         if !old.same(&new) {
             let old = old.values().ok_or("guard root identity failed")?;
@@ -136,13 +124,10 @@ pub fn update_kind(
     }
     changes.retain(|_, count| *count != 0);
     let keys: Vec<u32> = changes.keys().copied().collect();
-    let counts = initial
-        .counts(&keys)
-        .ok_or("guard target-count index is malformed")?;
+    let counts = initial.counts(&keys).ok_or("guard target-count index is malformed")?;
     for ((rva, change), initial) in changes.into_iter().zip(counts) {
         let old = guard.counts[kind].get(&rva).copied().unwrap_or(initial);
-        let new = u32::try_from(i64::from(old) + change)
-            .map_err(|_| "guard contributor count is inconsistent")?;
+        let new = u32::try_from(i64::from(old) + change).map_err(|_| "guard contributor count is inconsistent")?;
         if new == initial {
             guard.counts[kind].remove(&rva);
         } else {

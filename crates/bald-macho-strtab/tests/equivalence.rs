@@ -3,21 +3,10 @@ use bald_macho_strtab::{InternedNames, Pending, commit_pending, intern_deferred,
 
 #[test]
 fn direct_and_deferred_offsets_and_bytes_match_the_frozen_implementation() {
-    let inputs: Vec<_> = (0..600)
-        .map(|i| format!("symbol_{}", i * 7919 % 317).into_bytes())
-        .collect();
-    for (collision, reserve) in [
-        (false, 0),
-        (false, inputs.len()),
-        (true, 0),
-        (true, inputs.len()),
-    ] {
+    let inputs: Vec<_> = (0..600).map(|i| format!("symbol_{}", i * 7919 % 317).into_bytes()).collect();
+    for (collision, reserve) in [(false, 0), (false, inputs.len()), (true, 0), (true, inputs.len())] {
         let hash = |bytes: &[u8]| {
-            if collision {
-                7
-            } else {
-                bald_name_table::hash_bytes(bytes)
-            }
+            if collision { 7 } else { bald_name_table::hash_bytes(bytes) }
         };
         let (mut bytes, mut old_bytes) = (vec![0], vec![0]);
         let mut names = InternedNames::default();
@@ -37,17 +26,9 @@ fn direct_and_deferred_offsets_and_bytes_match_the_frozen_implementation() {
             for (i, name) in chunk.iter().enumerate() {
                 let record = i % 3 != 0;
                 assert_eq!(
-                    intern_deferred(&bytes, &mut names, &mut pending, name, hash(name), record)
-                        .unwrap(),
-                    reference::intern_deferred(
-                        &old_bytes,
-                        &mut old_names,
-                        &mut old_pending,
-                        name,
-                        hash(name),
-                        record
-                    )
-                    .unwrap()
+                    intern_deferred(&bytes, &mut names, &mut pending, name, hash(name), record).unwrap(),
+                    reference::intern_deferred(&old_bytes, &mut old_names, &mut old_pending, name, hash(name), record)
+                        .unwrap()
                 );
             }
             commit_pending(&mut bytes, pending);

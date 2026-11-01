@@ -23,10 +23,8 @@ pub fn local_ifuncs(
         lld: opts.lld_exports,
         excluded_lto_symbols: opts.excluded_lto_symbols,
     };
-    let mut local: FxHashSet<GlobalId> = preemptible
-        .iter()
-        .filter(|&id| !binding.preemptible_export(files, resolution, id, false))
-        .collect();
+    let mut local: FxHashSet<GlobalId> =
+        preemptible.iter().filter(|&id| !binding.preemptible_export(files, resolution, id, false)).collect();
     for demand in demands {
         for &(id, kind) in &demand.imports {
             if matches!(kind, ImportKind::PltCall) {

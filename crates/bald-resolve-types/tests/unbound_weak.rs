@@ -8,12 +8,7 @@ fn waived_strong_references_never_take_weak_branch_semantics() {
     symbol.strong_ref = Some(StrongReference::Forced);
     assert!(symbol.is_undefined_weak());
     assert!(!symbol.is_unbound_weak());
-    symbol.def = Definition::Dynamic {
-        source: DynamicSource::UNRESOLVED,
-        sym_type: 2,
-        size: 0,
-        weak: true,
-    };
+    symbol.def = Definition::Dynamic { source: DynamicSource::UNRESOLVED, sym_type: 2, size: 0, weak: true };
     assert!(!symbol.is_unbound_weak());
     symbol.strong_ref = None;
     assert!(symbol.is_unbound_weak());

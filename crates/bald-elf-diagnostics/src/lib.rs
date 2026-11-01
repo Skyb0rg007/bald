@@ -21,16 +21,9 @@ pub struct ScriptWarningFlush<'a> {
     source: Option<&'a bald_script_decls::LazyWarnings>,
     diagnostics: &'a Diagnostics,
 }
-pub fn script_warnings<'a>(
-    elf: &'a bald_args_elf::ElfArgs,
-    diagnostics: &'a Diagnostics,
-) -> ScriptWarningFlush<'a> {
+pub fn script_warnings<'a>(elf: &'a bald_args_elf::ElfArgs, diagnostics: &'a Diagnostics) -> ScriptWarningFlush<'a> {
     ScriptWarningFlush {
-        source: elf
-            .script
-            .script_sections
-            .as_deref()
-            .map(|script| &script.lazy_warnings),
+        source: elf.script.script_sections.as_deref().map(|script| &script.lazy_warnings),
         diagnostics,
     }
 }
@@ -88,14 +81,12 @@ impl<'a> SharedObjectOptions<'a> {
             check_undefined: elf.checks_shlib_undefined(),
             ignore_regular: matches!(
                 elf.linking.unresolved,
-                bald_args_elf::Unresolved::IgnoreAll
-                    | bald_args_elf::Unresolved::IgnoreInObjectFiles
+                bald_args_elf::Unresolved::IgnoreAll | bald_args_elf::Unresolved::IgnoreInObjectFiles
             ) || (elf.output_kind.is_shared()
                 && !elf.linking.no_undefined
                 && !matches!(
                     elf.linking.unresolved,
-                    bald_args_elf::Unresolved::ReportAll
-                        | bald_args_elf::Unresolved::IgnoreInSharedLibs
+                    bald_args_elf::Unresolved::ReportAll | bald_args_elf::Unresolved::IgnoreInSharedLibs
                 )),
             dynamic_linker: interp,
             gc_sections: elf.layout.gc_sections,
@@ -106,8 +97,7 @@ impl<'a> SharedObjectOptions<'a> {
                 && !elf.output_kind.is_relocatable()
                 && !matches!(
                     elf.linking.unresolved,
-                    bald_args_elf::Unresolved::IgnoreAll
-                        | bald_args_elf::Unresolved::IgnoreInObjectFiles
+                    bald_args_elf::Unresolved::IgnoreAll | bald_args_elf::Unresolved::IgnoreInObjectFiles
                 ))
             .then_some(elf),
         }
@@ -157,25 +147,12 @@ pub struct PostLayoutView<'a, 'link> {
     pub map: MapLayout<'a, 'link>,
 }
 
-pub fn check<'link>(
-    checks: PostLayoutChecks<'_, 'link>,
-    layout: PostLayoutView<'_, 'link>,
-) -> Result<()> {
-    let PostLayoutChecks {
-        diagnostics,
-        output_transaction,
-        post_layout,
-        files,
-        dsos,
-        needed,
-        resolution,
-    } = checks;
+pub fn check<'link>(checks: PostLayoutChecks<'_, 'link>, layout: PostLayoutView<'_, 'link>) -> Result<()> {
+    let PostLayoutChecks { diagnostics, output_transaction, post_layout, files, dsos, needed, resolution } = checks;
     if post_layout.shared_objects.ld_lld
-        && layout.script_phdrs.is_some_and(|headers| {
-            !headers
-                .iter()
-                .any(|header| header.p_type == bald_elf_types::PT_TLS)
-        })
+        && layout
+            .script_phdrs
+            .is_some_and(|headers| !headers.iter().any(|header| header.p_type == bald_elf_types::PT_TLS))
     {
         check_tls_symbols(layout.symtab, layout.dynamic, files, resolution)?;
     }
@@ -188,21 +165,14 @@ pub fn check<'link>(
         post_layout.shared_objects.ld_lld,
     );
     print_memory_usage(layout.script_regions, post_layout.print_memory_usage);
-    check_exec_stack(
-        files,
-        layout.stack_exec,
-        post_layout.exec_stack,
-        diagnostics,
-    )?;
+    check_exec_stack(files, layout.stack_exec, post_layout.exec_stack, diagnostics)?;
     // The LOADs the image declares: a script's PHDRS replaces the table.
     let loads: Vec<(u32, u64)> = match layout.script_phdrs {
         Some(phdrs) => (phdrs.iter())
             .filter(|phdr| phdr.p_type == bald_elf_types::PT_LOAD)
             .map(|phdr| (phdr.p_flags, phdr.p_vaddr))
             .collect(),
-        None => (layout.segments.iter())
-            .map(|segment| (segment.flags, segment.vaddr))
-            .collect(),
+        None => (layout.segments.iter()).map(|segment| (segment.flags, segment.vaddr)).collect(),
     };
     check_rwx_segments(&loads, post_layout.rwx_segments, diagnostics)?;
     if let Some(phdrs) = layout.script_phdrs {
@@ -214,9 +184,7 @@ pub fn check<'link>(
         );
     }
     if post_layout.warn_textrel
-        && layout
-            .dynamic
-            .is_some_and(|info| info.layout.dt_flags & bald_elf_types::DF_TEXTREL != 0)
+        && layout.dynamic.is_some_and(|info| info.layout.dt_flags & bald_elf_types::DF_TEXTREL != 0)
     {
         diagnostics.warn(format_args!("creating a DT_TEXTREL in an output file"));
     }
@@ -247,14 +215,7 @@ pub fn check<'link>(
         post_layout.no_cross_refs,
         layout.segments.first().map_or(0, |segment| segment.vaddr),
     )?;
-    write_map(
-        files,
-        resolution,
-        layout.map,
-        post_layout.map,
-        output_transaction,
-        &cross_reference,
-    )
+    write_map(files, resolution, layout.map, post_layout.map, output_transaction, &cross_reference)
 }
 
 /// Only an explicit PHDRS table can suppress an otherwise present TLS segment.
@@ -277,9 +238,7 @@ fn check_tls_symbols(
         .any(|(symbol, _)| is_tls(symbol));
     let dynamic_tls = dynamic.is_some_and(|info| {
         info.metadata.dynsyms.iter().any(|&index| {
-            if let bald_resolve_types::Definition::Section(origin) =
-                resolution.globals[index.index()].def
-            {
+            if let bald_resolve_types::Definition::Section(origin) = resolution.globals[index.index()].def {
                 is_tls(&files[origin.file.index()].symbols[origin.sym.index()])
             } else {
                 false
@@ -312,11 +271,8 @@ fn report_requested_symbol_uses(
             })
         })
         .collect();
-    let kept = closure(
-        dsos,
-        |index| !dsos[index].as_needed || retained.contains(dsos[index].soname.as_slice()),
-        needed,
-    );
+    let kept =
+        closure(dsos, |index| !dsos[index].as_needed || retained.contains(dsos[index].soname.as_slice()), needed);
     let libraries = kept.libraries(dsos, needed);
     let output = bald_elf_cross_reference::render(
         files,
@@ -348,10 +304,7 @@ fn print_memory_usage(regions: &[MemoryRegionUsage], requested: bool) {
         let pct = if region.length == 0 {
             String::new()
         } else {
-            format!(
-                " {:>9.2}%",
-                region.used as f64 * 100.0 / region.length as f64
-            )
+            format!(" {:>9.2}%", region.used as f64 * 100.0 / region.length as f64)
         };
         println!(
             "{:>17} {:>13} {:>12}{pct}",
@@ -384,17 +337,12 @@ fn check_exec_stack(
         .iter()
         .filter(|obj| {
             obj.sections.iter().any(|section| {
-                section.sh_flags & bald_elf_types::SHF_EXECINSTR != 0
-                    && obj.section_name(section) == b".note.GNU-stack"
+                section.sh_flags & bald_elf_types::SHF_EXECINSTR != 0 && obj.section_name(section) == b".note.GNU-stack"
             })
         })
         .map(|obj| obj.name)
         .collect();
-    let who = if culprits.is_empty() {
-        "an input".to_string()
-    } else {
-        culprits.join(", ")
-    };
+    let who = if culprits.is_empty() { "an input".to_string() } else { culprits.join(", ") };
     let what = if options.requested == Some(true) {
         "enabling an executable stack because of -z execstack".to_owned()
     } else if let (true, Some(missing)) = (culprits.is_empty(), options.missing) {
@@ -406,9 +354,7 @@ fn check_exec_stack(
         }
         format!("{missing}: missing .note.GNU-stack section implies executable stack")
     } else {
-        format!(
-            "{who}: requires executable stack (because the .note.GNU-stack section is executable)"
-        )
+        format!("{who}: requires executable stack (because the .note.GNU-stack section is executable)")
     };
     if options.error {
         anyhow::bail!("{what}");
@@ -417,25 +363,15 @@ fn check_exec_stack(
     Ok(())
 }
 
-fn check_rwx_segments(
-    loads: &[(u32, u64)],
-    options: RwxSegmentOptions<'_>,
-    diagnostics: &Diagnostics,
-) -> Result<()> {
+fn check_rwx_segments(loads: &[(u32, u64)], options: RwxSegmentOptions<'_>, diagnostics: &Diagnostics) -> Result<()> {
     if !options.warn {
         return Ok(());
     }
     for &(flags, vaddr) in loads {
-        if flags & (bald_elf_types::PF_W | bald_elf_types::PF_X)
-            != bald_elf_types::PF_W | bald_elf_types::PF_X
-        {
+        if flags & (bald_elf_types::PF_W | bald_elf_types::PF_X) != bald_elf_types::PF_W | bald_elf_types::PF_X {
             continue;
         }
-        let what = format!(
-            "{}: LOAD segment at {:#x} has RWX permissions",
-            options.output.display(),
-            vaddr
-        );
+        let what = format!("{}: LOAD segment at {:#x} has RWX permissions", options.output.display(), vaddr);
         if options.error {
             anyhow::bail!("{what}");
         }
@@ -450,10 +386,7 @@ fn check_rwx_segments(
 /// bytes to lose, and ld says nothing of it.
 fn warn_unloaded_sections(
     phdrs: &[bald_elf_abi::Phdr],
-    (order, outsecs): (
-        &[bald_layout_merge_types::OutputSectionId],
-        &[OutputSection],
-    ),
+    (order, outsecs): (&[bald_layout_merge_types::OutputSectionId], &[OutputSection]),
     output: &Path,
     diagnostics: &Diagnostics,
 ) {
@@ -487,27 +420,14 @@ pub fn partial_warnings(
     diagnostics: &Diagnostics,
 ) -> Result<()> {
     if !args.elf.linking.ld_lld {
-        let entry = if args.common.entry_explicit || args.common.entry_from_script {
-            args.common.entry_name()
-        } else {
-            &[]
-        };
-        report_link_warnings(
-            files,
-            warnings,
-            resolution,
-            entry,
-            args.elf.layout.gc_sections,
-            diagnostics,
-        )?;
+        let entry =
+            if args.common.entry_explicit || args.common.entry_from_script { args.common.entry_name() } else { &[] };
+        report_link_warnings(files, warnings, resolution, entry, args.elf.layout.gc_sections, diagnostics)?;
     }
     if args.common.fatal_warnings && diagnostics.warnings() > 0 {
         return Err(bald_error::message(
             bald_error::ErrorKind::MalformedInput,
-            format!(
-                "{} warning(s) treated as errors (--fatal-warnings)",
-                diagnostics.warnings()
-            ),
+            format!("{} warning(s) treated as errors (--fatal-warnings)", diagnostics.warnings()),
         )
         .into());
     }
@@ -523,18 +443,11 @@ fn report_link_warnings(
     diagnostics: &Diagnostics,
 ) -> Result<()> {
     for object in files.iter().filter(|o| o.name_flags.gnu_warnings()) {
-        if let Some((index, _)) = object
-            .sections
-            .iter()
-            .enumerate()
-            .find(|(_, h)| object.section_name(h) == b".gnu.warning")
+        if let Some((index, _)) =
+            object.sections.iter().enumerate().find(|(_, h)| object.section_name(h) == b".gnu.warning")
         {
             let text = String::from_utf8_lossy(object.section_bytes(index)?);
-            diagnostics.warn(format_args!(
-                "{}: warning: {}",
-                object.name,
-                text.trim_end_matches('\0')
-            ));
+            diagnostics.warn(format_args!("{}: warning: {}", object.name, text.trim_end_matches('\0')));
         }
     }
     let all_warnings;
@@ -552,19 +465,17 @@ fn report_link_warnings(
     for warning in warnings {
         let symbol = warning.symbol;
         let referenced = symbol == entry
-            || resolution.lookup(symbol).is_some_and(|global| {
-                global.strong_reference() == Some(bald_resolve_types::StrongReference::Forced)
-            })
+            || resolution
+                .lookup(symbol)
+                .is_some_and(|global| global.strong_reference() == Some(bald_resolve_types::StrongReference::Forced))
             || files.par_iter().any(|object| {
-                object.symbols[object.first_global.min(object.symbols.len())..]
-                    .iter()
-                    .any(|candidate| {
-                        let tail = object.sym_name_tail(candidate);
-                        candidate.is_undef()
-                            && candidate.binding() != bald_elf_types::STB_WEAK
-                            && tail.starts_with(symbol)
-                            && tail.get(symbol.len()) == Some(&0)
-                    })
+                object.symbols[object.first_global.min(object.symbols.len())..].iter().any(|candidate| {
+                    let tail = object.sym_name_tail(candidate);
+                    candidate.is_undef()
+                        && candidate.binding() != bald_elf_types::STB_WEAK
+                        && tail.starts_with(symbol)
+                        && tail.get(symbol.len()) == Some(&0)
+                })
             });
         if referenced {
             let text = String::from_utf8_lossy(warning.text);
@@ -585,21 +496,14 @@ fn collect_link_warnings<'link>(files: &[FileRef<'link>]) -> Result<Vec<LinkWarn
             if !bald_layout_bin_names::name_irrelevant_type(header.sh_type)
                 && let Some(symbol) = object.section_name(header).strip_prefix(b".gnu.warning.")
             {
-                warnings.push(LinkWarning {
-                    symbol,
-                    text: object.section_bytes(index)?,
-                });
+                warnings.push(LinkWarning { symbol, text: object.section_bytes(index)? });
             }
         }
     }
     Ok(warnings)
 }
 
-fn report_dso_link_warnings(
-    dsos: &[SharedObject<'_>],
-    resolution: &Resolution<'_>,
-    diagnostics: &Diagnostics,
-) {
+fn report_dso_link_warnings(dsos: &[SharedObject<'_>], resolution: &Resolution<'_>, diagnostics: &Diagnostics) {
     for (index, dso) in dsos.iter().enumerate() {
         for &(symbol, text) in dso.link_warnings() {
             let Some(global) = resolution.lookup(symbol) else {
@@ -611,10 +515,7 @@ fn report_dso_link_warnings(
                 && matches!(global.def, Definition::Dynamic { source, .. }
                     if source.dso().is_some_and(|id| id.index() == index))
             {
-                diagnostics.warn(format_args!(
-                    "{}",
-                    String::from_utf8_lossy(text).trim_end_matches('\0')
-                ));
+                diagnostics.warn(format_args!("{}", String::from_utf8_lossy(text).trim_end_matches('\0')));
             }
         }
     }
@@ -623,21 +524,14 @@ fn report_dso_link_warnings(
 fn check_shared_objects<'link>(
     diagnostics: &Diagnostics,
     options: SharedObjectOptions<'_>,
-    (files, dsos, needed): (
-        &[FileRef<'link>],
-        &[SharedObject<'link>],
-        &NeededLibraries<'link>,
-    ),
+    (files, dsos, needed): (&[FileRef<'link>], &[SharedObject<'link>], &NeededLibraries<'link>),
     resolution: &Resolution<'link>,
     (dynamic, map): (Option<&DynInfo>, MapLayout<'_, 'link>),
 ) -> Result<()> {
     if dsos.is_empty() {
         return Ok(());
     }
-    let weak = options
-        .regular_weak
-        .map(|elf| weak_objects::candidates(resolution, elf))
-        .unwrap_or_default();
+    let weak = options.regular_weak.map(|elf| weak_objects::candidates(resolution, elf)).unwrap_or_default();
     if !options.check_undefined && weak.is_empty() {
         return Ok(());
     }
@@ -648,20 +542,10 @@ fn check_shared_objects<'link>(
     // dependency it has not seen may rely on that for anything.
     let kept: Vec<&SharedObject<'link>> = if options.ld_lld {
         let kept: Vec<_> = (dsos.iter())
-            .filter(|dso| {
-                (dso.needed.iter())
-                    .all(|needed| dsos.iter().any(|other| other.soname.as_slice() == *needed))
-            })
+            .filter(|dso| (dso.needed.iter()).all(|needed| dsos.iter().any(|other| other.soname.as_slice() == *needed)))
             .collect();
         if let Some(dynamic) = dynamic {
-            check_non_exported(
-                diagnostics,
-                files,
-                (dsos, &kept),
-                resolution,
-                dynamic,
-                options.warn,
-            )?;
+            check_non_exported(diagnostics, files, (dsos, &kept), resolution, dynamic, options.warn)?;
         }
         kept
     } else {
@@ -670,19 +554,12 @@ fn check_shared_objects<'link>(
             .flat_map(|dynamic| {
                 dynamic.metadata.needed_off.iter().filter_map(|&offset| {
                     let tail = dynamic.metadata.dynstr.get(offset.index()..)?;
-                    let end = tail
-                        .iter()
-                        .position(|&byte| byte == 0)
-                        .unwrap_or(tail.len());
+                    let end = tail.iter().position(|&byte| byte == 0).unwrap_or(tail.len());
                     tail.get(..end)
                 })
             })
             .collect();
-        let kept = closure(
-            dsos,
-            |index| retained.contains(dsos[index].soname.as_slice()),
-            needed,
-        );
+        let kept = closure(dsos, |index| retained.contains(dsos[index].soname.as_slice()), needed);
         kept.libraries(dsos, needed)
     };
     if let Some(elf) = options.regular_weak {
@@ -725,22 +602,17 @@ fn check_non_exported(
         for reference in &dso.refs {
             if reference.kind != bald_dynamic::DsoRefKind::Strong
                 || reference.versioned
-                || dsos
-                    .iter()
-                    .any(|other| other.defs.contains_key(reference.name))
+                || dsos.iter().any(|other| other.defs.contains_key(reference.name))
             {
                 continue;
             }
             let Some(gidx) = resolution.lookup_idx(reference.name) else {
                 continue;
             };
-            if exports.contains(&bald_layout_dyn_common::export_versions::exported_spelling(
-                files, resolution, gidx,
-            )) {
+            if exports.contains(&bald_layout_dyn_common::export_versions::exported_spelling(files, resolution, gidx)) {
                 continue;
             }
-            let Some(file) = bald_layout_dyn_common::definition_file(files, resolution, gidx)
-            else {
+            let Some(file) = bald_layout_dyn_common::definition_file(files, resolution, gidx) else {
                 continue;
             };
             // A `.symver` default exports another spelling of the name.
@@ -802,12 +674,7 @@ fn write_map(
         }
         return Ok(());
     }
-    let map = [
-        options.archive_members,
-        &render_map(files, resolution, layout),
-        cross_reference,
-    ]
-    .concat();
+    let map = [options.archive_members, &render_map(files, resolution, layout), cross_reference].concat();
     if let Some(path) = options.path {
         bald_output_io::write_artifact(path, &map, output_transaction)
             .with_context(|| format!("cannot write map file {}", path.display()))?;
@@ -831,16 +698,10 @@ mod lazy_warning_tests {
         let diagnostics = Diagnostics::default();
         diagnostics.retain_warnings();
         {
-            let _flush = ScriptWarningFlush {
-                source: Some(&warnings),
-                diagnostics: &diagnostics,
-            };
+            let _flush = ScriptWarningFlush { source: Some(&warnings), diagnostics: &diagnostics };
         }
         assert_eq!(diagnostics.warnings(), 1);
-        assert_eq!(
-            diagnostics.take_retained_warnings(),
-            ["lazy missing-region diagnostic"]
-        );
+        assert_eq!(diagnostics.take_retained_warnings(), ["lazy missing-region diagnostic"]);
         assert!(warnings.take().is_empty());
     }
 
@@ -854,20 +715,14 @@ mod lazy_warning_tests {
             if silenced {
                 diagnostics.silence();
             }
-            let flush = ScriptWarningFlush {
-                source: Some(&warnings),
-                diagnostics: &diagnostics,
-            };
+            let flush = ScriptWarningFlush { source: Some(&warnings), diagnostics: &diagnostics };
             flush.flush();
             flush.flush();
             assert_eq!(diagnostics.warnings(), u64::from(!silenced));
             assert!(warnings.take().is_empty());
             drop(flush);
             assert_eq!(diagnostics.warnings(), u64::from(!silenced));
-            assert_eq!(
-                diagnostics.take_retained_warnings().len(),
-                usize::from(!silenced)
-            );
+            assert_eq!(diagnostics.take_retained_warnings().len(), usize::from(!silenced));
         }
     }
 
@@ -879,10 +734,7 @@ mod lazy_warning_tests {
         diagnostics.retain_warnings();
         diagnostics.silence();
         {
-            let _flush = ScriptWarningFlush {
-                source: Some(&warnings),
-                diagnostics: &diagnostics,
-            };
+            let _flush = ScriptWarningFlush { source: Some(&warnings), diagnostics: &diagnostics };
         }
         assert_eq!(diagnostics.warnings(), 0);
         assert!(diagnostics.take_retained_warnings().is_empty());

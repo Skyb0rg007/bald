@@ -10,10 +10,7 @@ fn put32(bytes: &mut [u8], at: usize, value: usize) {
 
 pub fn run() {
     let args: Vec<_> = std::env::args().filter(|arg| arg != "--bench").collect();
-    let case = args
-        .get(1)
-        .map(String::as_str)
-        .unwrap_or("normal-256-4096-8");
+    let case = args.get(1).map(String::as_str).unwrap_or("normal-256-4096-8");
     let iterations: usize = args.get(2).map(|s| s.parse().unwrap()).unwrap_or(20);
     let parts: Vec<_> = case.split('-').collect();
     let shape = parts[0];
@@ -37,11 +34,7 @@ pub fn run() {
             if shape == "cold" {
                 key.push(b'?');
             }
-            let target = if shape == "aliases" {
-                &names[i / 4]
-            } else {
-                name
-            };
+            let target = if shape == "aliases" { &names[i / 4] } else { name };
             let mut value = b"__wrap_".to_vec();
             value.extend_from_slice(target);
             (key, value)
@@ -58,8 +51,7 @@ pub fn run() {
     if big {
         bytes[..8].copy_from_slice(&[0, 0, 255, 255, 2, 0, 100, 134]);
         bytes[12..28].copy_from_slice(&[
-            0xc7, 0xa1, 0xba, 0xd1, 0xee, 0xba, 0xa9, 0x4b, 0xaf, 0x20, 0xfa, 0xf6, 0x6a, 0xa4,
-            0xdc, 0xb8,
+            0xc7, 0xa1, 0xba, 0xd1, 0xee, 0xba, 0xa9, 0x4b, 0xaf, 0x20, 0xfa, 0xf6, 0x6a, 0xa4, 0xdc, 0xb8,
         ]);
         put32(&mut bytes, 44, 1);
         put32(&mut bytes, 48, table);
@@ -75,11 +67,7 @@ pub fn run() {
     put32(&mut bytes, header + 24, relocs);
     let count_field = if overflow { 65535 } else { relocations as u16 };
     bytes[header + 32..header + 34].copy_from_slice(&count_field.to_le_bytes());
-    put32(
-        &mut bytes,
-        header + 36,
-        0x60000020 | if overflow { 0x01000000 } else { 0 },
-    );
+    put32(&mut bytes, header + 36, 0x60000020 | if overflow { 0x01000000 } else { 0 });
     if overflow {
         put32(&mut bytes, relocs, relocations + 1);
     }
@@ -122,17 +110,11 @@ pub fn run() {
     for (i, relocation) in object.relocs(0).enumerate() {
         let original = &names[target(i)];
         let expected = wrapped.get(original).unwrap_or(original);
-        assert_eq!(
-            object.symbol_name(&object.symbols[relocation.symbol.index()]),
-            expected
-        );
+        assert_eq!(object.symbol_name(&object.symbols[relocation.symbol.index()]), expected);
     }
     let size = output.as_ref().map_or(0, Vec::len);
-    let fingerprint = output
-        .as_deref()
-        .unwrap_or(&[])
-        .iter()
-        .fold(0u64, |h, &b| h.wrapping_mul(31).wrapping_add(u64::from(b)));
+    let fingerprint =
+        output.as_deref().unwrap_or(&[]).iter().fold(0u64, |h, &b| h.wrapping_mul(31).wrapping_add(u64::from(b)));
     drop(object);
     drop(output);
     for _ in 0..3 {

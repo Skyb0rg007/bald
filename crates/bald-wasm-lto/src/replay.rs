@@ -38,26 +38,10 @@ impl Round {
             opts,
             width,
             Resolution {
-                native_comdats: &self
-                    .native_comdats
-                    .iter()
-                    .map(|(n, &v)| (n.clone(), v))
-                    .collect(),
-                native: &self
-                    .native
-                    .iter()
-                    .map(|(n, v)| (n.clone(), v.clone()))
-                    .collect(),
-                input_order: &self
-                    .input_order
-                    .iter()
-                    .map(|(n, v)| (n.clone(), *v))
-                    .collect(),
-                first_met: &self
-                    .first_met
-                    .iter()
-                    .map(|(n, v)| (n.clone(), *v))
-                    .collect(),
+                native_comdats: &self.native_comdats.iter().map(|(n, &v)| (n.clone(), v)).collect(),
+                native: &self.native.iter().map(|(n, v)| (n.clone(), v.clone())).collect(),
+                input_order: &self.input_order.iter().map(|(n, v)| (n.clone(), *v)).collect(),
+                first_met: &self.first_met.iter().map(|(n, v)| (n.clone(), *v)).collect(),
                 visible: &self.visible.iter().cloned().collect(),
             },
             &self.skipped,

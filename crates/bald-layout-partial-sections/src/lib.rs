@@ -9,13 +9,7 @@ pub struct Sections {
     variants: FxHashMap<(OutputSectionId, u32, u64), OutputSectionId>,
 }
 impl Sections {
-    pub fn section(
-        &mut self,
-        outputs: &mut OutSecs,
-        name: &[u8],
-        flags: u64,
-        kind: u32,
-    ) -> OutputSectionId {
+    pub fn section(&mut self, outputs: &mut OutSecs, name: &[u8], flags: u64, kind: u32) -> OutputSectionId {
         let primary = outputs.get_default_sec(name, flags, kind);
         let first = &outputs.secs[primary];
         // The ordinary name/class lookup already separates allocation and
@@ -24,9 +18,6 @@ impl Sections {
         if !first.inputs.any() || (first.flags ^ flags) & private == 0 {
             return primary;
         }
-        *self
-            .variants
-            .entry((primary, kind, flags & private))
-            .or_insert_with(|| outputs.add_another(name, flags, kind))
+        *self.variants.entry((primary, kind, flags & private)).or_insert_with(|| outputs.add_another(name, flags, kind))
     }
 }

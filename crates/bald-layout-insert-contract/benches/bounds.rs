@@ -10,16 +10,9 @@ fn main() {
     let mut outputs = OutSecs::default();
     let mut order = Vec::new();
     for i in 0..count {
-        let name = if i == count - 1 {
-            ".insert".to_owned()
-        } else {
-            format!(".data.{i}")
-        };
-        let id = outputs.add_unique(
-            name.as_bytes(),
-            SHF_ALLOC | if i == count - 1 { 0 } else { SHF_WRITE },
-            SHT_PROGBITS,
-        );
+        let name = if i == count - 1 { ".insert".to_owned() } else { format!(".data.{i}") };
+        let id =
+            outputs.add_unique(name.as_bytes(), SHF_ALLOC | if i == count - 1 { 0 } else { SHF_WRITE }, SHT_PROGBITS);
         outputs.secs[id].addr = 0x400000 + i as u64 * 16;
         outputs.secs[id].size = 16;
         outputs.secs[id].align = 8;
@@ -31,12 +24,7 @@ fn main() {
     let script = Sections::from_parsed(
         vec![Command::Discard(vec![])],
         vec![],
-        vec![Insert {
-            start: 0,
-            end: 1,
-            after: true,
-            section: ".data".into(),
-        }],
+        vec![Insert { start: 0, end: 1, after: true, section: ".data".into() }],
         vec![],
         vec![],
         vec![],

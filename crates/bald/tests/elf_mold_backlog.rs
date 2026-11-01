@@ -154,10 +154,7 @@ int main(void) {
         &["-O2"],
     );
     for lld in [false, true] {
-        output_ok(
-            &mut Command::new(link(&t, lld, &[&a, &b], &[])),
-            "run wide strings",
-        );
+        output_ok(&mut Command::new(link(&t, lld, &[&a, &b], &[])), "run wide strings");
     }
 }
 
@@ -196,20 +193,14 @@ two: .string "xyz"
         let image = link(&t, lld, &[&object], &["-nostdlib"]);
         let symbols = readelf_stdout(&["-sW"], &image);
         let value = |name: &str| {
-            let line = symbols
-                .lines()
-                .find(|line| line.split_whitespace().last() == Some(name))
-                .unwrap();
+            let line = symbols.lines().find(|line| line.split_whitespace().last() == Some(name)).unwrap();
             u64::from_str_radix(line.split_whitespace().nth(1).unwrap(), 16).unwrap()
         };
         let foo = section(&t, &image, ".foo");
         let bar = section(&t, &image, ".bar");
         for (i, name, bytes) in [(0, "one", b"abc\0"), (1, "two", b"xyz\0")] {
             let offset = value(name);
-            assert_eq!(
-                u64::from_le_bytes(foo[i * 8..i * 8 + 8].try_into().unwrap()),
-                offset.wrapping_sub(1)
-            );
+            assert_eq!(u64::from_le_bytes(foo[i * 8..i * 8 + 8].try_into().unwrap()), offset.wrapping_sub(1));
             assert_eq!(&bar[offset as usize..offset as usize + 4], bytes);
         }
     }
@@ -225,48 +216,28 @@ fn copied_relro_data_stays_protected_after_input_transcoding() {
             "armeb-linux-gnueabi",
             ".syntax unified\n.arch armv7-a\n.arm\nmovw r0,:lower16:ro\nmovt r0,:upper16:ro\nldr r1,[r0]\nbx lr",
         ),
-        (
-            "aarch64_be-linux-gnu",
-            "adrp x0,ro\nldr x0,[x0,:lo12:ro]\nret",
-        ),
+        ("aarch64_be-linux-gnu", "adrp x0,ro\nldr x0,[x0,:lo12:ro]\nret"),
     ] {
         let source = t.path("provider.s");
         std::fs::write(&source, ".section .data.rel.ro,\"aw\",%progbits\n.p2align 3\n.globl ro\n.type ro,%object\nro: .quad 42\n.size ro,8\n").unwrap();
         let object = t.path("provider.o");
         output_ok(
-            Command::new("clang")
-                .arg(format!("--target={target}"))
-                .arg("-c")
-                .arg(&source)
-                .arg("-o")
-                .arg(&object),
+            Command::new("clang").arg(format!("--target={target}")).arg("-c").arg(&source).arg("-o").arg(&object),
             "assemble cross provider",
         );
         let library = t.path("provider.so");
         output_ok(
-            Command::new(reference_lld_path(Flavor::LdLld))
-                .args(["-shared", "-o"])
-                .arg(&library)
-                .arg(&object),
+            Command::new(reference_lld_path(Flavor::LdLld)).args(["-shared", "-o"]).arg(&library).arg(&object),
             "link reference RELRO provider",
         );
         std::fs::write(&source, format!(".text\n.globl _start\n_start:\n{code}\n")).unwrap();
         output_ok(
-            Command::new("clang")
-                .arg(format!("--target={target}"))
-                .arg("-c")
-                .arg(&source)
-                .arg("-o")
-                .arg(&object),
+            Command::new("clang").arg(format!("--target={target}")).arg("-c").arg(&source).arg("-o").arg(&object),
             "assemble cross consumer",
         );
         for lld in [false, true] {
             let image = t.path("cross-image");
-            let flags: &[&str] = if target.starts_with("armeb") {
-                &["--be8"]
-            } else {
-                &[]
-            };
+            let flags: &[&str] = if target.starts_with("armeb") { &["--be8"] } else { &[] };
             output_ok(
                 Command::new(driver(&t, lld).join("ld"))
                     .args(flags)
@@ -279,28 +250,21 @@ fn copied_relro_data_stays_protected_after_input_transcoding() {
             );
             let relocations = readelf_stdout(&["-rW"], &image);
             assert!(
-                relocations.lines().any(|line| line.contains("COPY")
-                    && line.split_whitespace().any(|word| word == "ro")),
+                relocations
+                    .lines()
+                    .any(|line| line.contains("COPY") && line.split_whitespace().any(|word| word == "ro")),
                 "{target}: {relocations}"
             );
             let symbols = readelf_stdout(&["-sW"], &image);
-            let line = symbols
-                .lines()
-                .find(|line| line.split_whitespace().last() == Some("ro"))
-                .unwrap();
+            let line = symbols.lines().find(|line| line.split_whitespace().last() == Some("ro")).unwrap();
             let address = u64::from_str_radix(line.split_whitespace().nth(1).unwrap(), 16).unwrap();
             let segments = readelf_stdout(&["-lW"], &image);
             assert!(
-                segments
-                    .lines()
-                    .filter(|line| line.trim_start().starts_with("GNU_RELRO"))
-                    .any(|line| {
-                        let fields: Vec<_> = line.split_whitespace().collect();
-                        let read = |i: usize| {
-                            u64::from_str_radix(fields[i].trim_start_matches("0x"), 16).unwrap()
-                        };
-                        address >= read(2) && address + 8 <= read(2) + read(5)
-                    }),
+                segments.lines().filter(|line| line.trim_start().starts_with("GNU_RELRO")).any(|line| {
+                    let fields: Vec<_> = line.split_whitespace().collect();
+                    let read = |i: usize| u64::from_str_radix(fields[i].trim_start_matches("0x"), 16).unwrap();
+                    address >= read(2) && address + 8 <= read(2) + read(5)
+                }),
                 "{target}: copy {address:#x} outside RELRO:\n{segments}"
             );
         }
@@ -310,46 +274,23 @@ fn copied_relro_data_stays_protected_after_input_transcoding() {
 #[test]
 fn mixed_nonallocated_merge_kinds_do_not_advertise_a_uniform_record_format() {
     let mut t = TestDir::new();
-    let strings = t.obj(
-        "strings.s",
-        ".text\n.globl _start\n_start: ret\n.section .wide,\"MS\",@progbits,2\n.short 65,0\n",
-        &[],
-    );
-    let constants = t.obj(
-        "constants.s",
-        ".section .wide,\"M\",@progbits,2\n.short 66\n",
-        &[],
-    );
+    let strings =
+        t.obj("strings.s", ".text\n.globl _start\n_start: ret\n.section .wide,\"MS\",@progbits,2\n.short 65,0\n", &[]);
+    let constants = t.obj("constants.s", ".section .wide,\"M\",@progbits,2\n.short 66\n", &[]);
     for lld in [false, true] {
         let image = link(&t, lld, &[&strings, &constants], &["-nostdlib"]);
         let headers = readelf_stdout(&["-SW"], &image);
-        let line = headers
-            .lines()
-            .find(|line| line.contains(".wide "))
-            .unwrap();
-        assert!(
-            !line
-                .split_whitespace()
-                .any(|word| matches!(word, "M" | "MS" | "S")),
-            "{line}"
-        );
+        let line = headers.lines().find(|line| line.contains(".wide ")).unwrap();
+        assert!(!line.split_whitespace().any(|word| matches!(word, "M" | "MS" | "S")), "{line}");
     }
 }
 
 #[test]
 fn warnings_do_not_prevent_a_shared_librarys_undefined_data_binding_at_runtime() {
     let mut t = TestDir::new();
-    let object = t.obj(
-        "warn.c",
-        "extern int hook; int get(void) { return hook; }\n",
-        &["-fPIC"],
-    );
+    let object = t.obj("warn.c", "extern int hook; int get(void) { return hook; }\n", &["-fPIC"]);
     let source = t.path("warn-main.c");
-    std::fs::write(
-        &source,
-        "int hook=42; int get(void); int main(void) { return get()!=42; }\n",
-    )
-    .unwrap();
+    std::fs::write(&source, "int hook=42; int get(void); int main(void) { return get()!=42; }\n").unwrap();
     for lld in [false, true] {
         let library = t.path("libwarn.so");
         let output = output_ok(
@@ -363,18 +304,11 @@ fn warnings_do_not_prevent_a_shared_librarys_undefined_data_binding_at_runtime()
         );
         assert!(String::from_utf8_lossy(&output.stderr).contains("undefined symbol: hook"));
         assert!(
-            readelf_stdout(&["-rW"], &library)
-                .lines()
-                .any(|line| line.contains("GLOB_DAT") && line.contains("hook"))
+            readelf_stdout(&["-rW"], &library).lines().any(|line| line.contains("GLOB_DAT") && line.contains("hook"))
         );
         let image = t.path("warn-main");
         output_ok(
-            Command::new("cc")
-                .arg(&source)
-                .arg(&library)
-                .arg("-rdynamic")
-                .arg("-o")
-                .arg(&image),
+            Command::new("cc").arg(&source).arg(&library).arg("-rdynamic").arg("-o").arg(&image),
             "link shared reference provider",
         );
         output_ok(&mut Command::new(image), "run warned shared reference");

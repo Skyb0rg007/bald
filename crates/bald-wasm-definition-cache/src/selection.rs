@@ -15,10 +15,7 @@ impl Proof {
         Some((object, *self.symbols.get(object)?.get(ordinal)?))
     }
     fn ordinal(&self, (object, symbol): Ref) -> Option<Ref> {
-        Some((
-            object,
-            self.symbols.get(object)?.binary_search(&symbol).ok()?,
-        ))
+        Some((object, self.symbols.get(object)?.binary_search(&symbol).ok()?))
     }
 }
 pub fn proof(
@@ -33,11 +30,7 @@ pub fn proof(
     }
     let mut key = Key::with_capacity(192);
     key.bytes(b"wasm-definition-winners-v2");
-    for flag in [
-        opts.allow_multiple_definition,
-        opts.no_inhibit_exec,
-        opts.relocatable,
-    ] {
+    for flag in [opts.allow_multiple_definition, opts.no_inhibit_exec, opts.relocatable] {
         key.word(flag as u64);
     }
     key.word(generated.len() as u64);
@@ -58,9 +51,7 @@ pub fn proof(
             .symbols
             .iter()
             .enumerate()
-            .filter(|(_, s)| {
-                active && !s.undefined() && !s.local() && s.kind != 3 && !object.discarded(s)
-            })
+            .filter(|(_, s)| active && !s.undefined() && !s.local() && s.kind != 3 && !object.discarded(s))
             .map(|(index, _)| index)
             .collect();
         key.word(selected.len() as u64);
@@ -71,16 +62,9 @@ pub fn proof(
         }
         symbols.push(selected);
     }
-    Some(Proof {
-        key: key.finish(),
-        symbols,
-    })
+    Some(Proof { key: key.finish(), symbols })
 }
-pub fn load<'a>(
-    session: &Session,
-    proof: &Proof,
-    objects: &[Object<'a>],
-) -> Option<Definitions<'a>> {
+pub fn load<'a>(session: &Session, proof: &Proof, objects: &[Object<'a>]) -> Option<Definitions<'a>> {
     let bytes = session.probe_plan("definitions", proof.key)?;
     let (winners, comparisons): Rows = serde_json::from_slice(&bytes).ok()?;
     // A successful ordinary selection compared only colliding function names.

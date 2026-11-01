@@ -32,9 +32,7 @@ impl Drop for Ready {
     fn drop(&mut self) {
         if let Some(file) = &self.file {
             let identity = |metadata: io::Result<std::fs::Metadata>| {
-                metadata
-                    .ok()
-                    .and_then(|md| bald_output_stage::file_identity(file, &md))
+                metadata.ok().and_then(|md| bald_output_stage::file_identity(file, &md))
             };
             if identity(file.metadata()).is_some()
                 && identity(file.metadata()) == identity(std::fs::symlink_metadata(&self.path))
@@ -70,11 +68,7 @@ pub fn copy(source: &File, path: &Path, executable: bool) -> io::Result<Option<R
                 .mode(bald_output_stage::output_mode(executable))
                 .open(path)?;
             bald_output_stage::cleanup::remember(path);
-            let ready = Ready {
-                file: Some(file),
-                path: path.to_owned(),
-                _staging: None,
-            };
+            let ready = Ready { file: Some(file), path: path.to_owned(), _staging: None };
             let mut bytes = vec![0; len as usize];
             source.read_exact_at(&mut bytes, 0)?;
             ready.file().write_all(&bytes)?;
@@ -82,8 +76,7 @@ pub fn copy(source: &File, path: &Path, executable: bool) -> io::Result<Option<R
             return Ok(Some(ready));
         }
         // SAFETY: an owned source descriptor and a NUL-terminated destination.
-        if unsafe { libc::fclonefileat(source.as_raw_fd(), libc::AT_FDCWD, name.as_ptr(), 0) } != 0
-        {
+        if unsafe { libc::fclonefileat(source.as_raw_fd(), libc::AT_FDCWD, name.as_ptr(), 0) } != 0 {
             return Ok(None);
         }
         let opened = File::options().read(true).write(true).open(path);
@@ -96,16 +89,10 @@ pub fn copy(source: &File, path: &Path, executable: bool) -> io::Result<Option<R
         };
         bald_output_stage::cleanup::remember(path);
         drop(change);
-        let ready = Ready {
-            file: Some(file),
-            path: path.to_owned(),
-            _staging: None,
-        };
+        let ready = Ready { file: Some(file), path: path.to_owned(), _staging: None };
         let mode = bald_output_stage::output_mode(executable);
         if ready.file().metadata()?.permissions().mode() & 0o7777 != mode {
-            ready
-                .file()
-                .set_permissions(std::fs::Permissions::from_mode(mode))?;
+            ready.file().set_permissions(std::fs::Permissions::from_mode(mode))?;
         }
         Ok(Some(ready))
     }
@@ -129,11 +116,7 @@ fn fresh(path: &Path, executable: bool) -> io::Result<Ready> {
     let _ = executable;
     let file = options.open(path)?;
     bald_output_stage::cleanup::remember(path);
-    let ready = Ready {
-        file: Some(file),
-        path: path.to_owned(),
-        _staging: None,
-    };
+    let ready = Ready { file: Some(file), path: path.to_owned(), _staging: None };
     drop(change);
     Ok(ready)
 }
@@ -181,9 +164,7 @@ impl Drop for Pending {
     }
 }
 
-fn wait(
-    receive: std::sync::mpsc::Receiver<io::Result<Option<Ready>>>,
-) -> io::Result<Option<Ready>> {
+fn wait(receive: std::sync::mpsc::Receiver<io::Result<Option<Ready>>>) -> io::Result<Option<Ready>> {
     loop {
         match receive.try_recv() {
             Ok(result) => return result,
@@ -210,14 +191,8 @@ pub fn write(file: &File, source: &File, writes: &[(u64, &[u8])], len: u64) -> i
     use std::os::unix::fs::FileExt as _;
     let size = usize::try_from(source.metadata()?.len()).map_err(io::Error::other)?;
     for &(at, bytes) in writes {
-        if at
-            .checked_add(bytes.len() as u64)
-            .is_none_or(|end| end > len)
-        {
-            return Err(io::Error::new(
-                io::ErrorKind::InvalidInput,
-                "signed patch write exceeds the image",
-            ));
+        if at.checked_add(bytes.len() as u64).is_none_or(|end| end > len) {
+            return Err(io::Error::new(io::ErrorKind::InvalidInput, "signed patch write exceeds the image"));
         }
     }
     if file.metadata()?.len() != len {
@@ -226,9 +201,7 @@ pub fn write(file: &File, source: &File, writes: &[(u64, &[u8])], len: u64) -> i
     // Split references and order each page's fragments by original write
     // order, preserving last-write-wins with only two page-sized buffers.
     // SAFETY: sysconf has no pointer arguments; invalid results use 4 KiB.
-    let page = u64::try_from(unsafe { libc::sysconf(libc::_SC_PAGESIZE) })
-        .unwrap_or(4096)
-        .max(4096);
+    let page = u64::try_from(unsafe { libc::sysconf(libc::_SC_PAGESIZE) }).unwrap_or(4096).max(4096);
     let mut pieces = Vec::new();
     for (order, &(mut at, mut bytes)) in writes.iter().enumerate() {
         while !bytes.is_empty() {
@@ -269,11 +242,7 @@ pub fn write(file: &File, source: &File, writes: &[(u64, &[u8])], len: u64) -> i
             patched[start..start + bytes.len()].copy_from_slice(bytes);
         }
         let mut run = None;
-        for (index, (before, after)) in original
-            .chunks(page as usize)
-            .zip(patched.chunks(page as usize))
-            .enumerate()
-        {
+        for (index, (before, after)) in original.chunks(page as usize).zip(patched.chunks(page as usize)).enumerate() {
             let at = index * page as usize;
             if before != after {
                 run.get_or_insert(at);
@@ -304,10 +273,7 @@ pub fn write_pages<'a>(
 ) -> io::Result<Vec<std::ops::Range<usize>>> {
     #[cfg(target_os = "macos")]
     if fresh && zeros.iter().any(|&(_, end)| end > signed) {
-        return Err(io::Error::new(
-            io::ErrorKind::InvalidInput,
-            "zero range exceeds signed body",
-        ));
+        return Err(io::Error::new(io::ErrorKind::InvalidInput, "zero range exceeds signed body"));
     }
     #[cfg(target_os = "macos")]
     {
@@ -315,28 +281,13 @@ pub fn write_pages<'a>(
         // Overlay pages can straddle the signature. Its complete final
         // bytes follow separately; truncate body pages at the code limit.
         let writes: Vec<_> = pages
-            .map(|(at, bytes)| {
-                (
-                    at,
-                    &bytes[..bytes.len().min(signed.saturating_sub(at) as usize)],
-                )
-            })
+            .map(|(at, bytes)| (at, &bytes[..bytes.len().min(signed.saturating_sub(at) as usize)]))
             .filter(|(_, bytes)| !bytes.is_empty())
             .chain(std::iter::once((signed, signature)))
             .collect();
-        dirty.extend(
-            writes
-                .iter()
-                .map(|(at, bytes)| *at as usize..*at as usize + bytes.len()),
-        );
+        dirty.extend(writes.iter().map(|(at, bytes)| *at as usize..*at as usize + bytes.len()));
         if fresh {
-            rewrite_with_zeros(
-                file,
-                source,
-                &writes,
-                signed + signature.len() as u64,
-                zeros,
-            )?;
+            rewrite_with_zeros(file, source, &writes, signed + signature.len() as u64, zeros)?;
         } else {
             write(file, source, &writes, signed + signature.len() as u64)?;
         }
@@ -374,14 +325,8 @@ pub fn rewrite_with_zeros(
     const BATCH: u64 = 1 << 20;
     let mut pieces = Vec::new();
     for (order, &(mut at, mut bytes)) in writes.iter().enumerate() {
-        if at
-            .checked_add(bytes.len() as u64)
-            .is_none_or(|end| end > len)
-        {
-            return Err(io::Error::new(
-                io::ErrorKind::InvalidInput,
-                "patch exceeds image",
-            ));
+        if at.checked_add(bytes.len() as u64).is_none_or(|end| end > len) {
+            return Err(io::Error::new(io::ErrorKind::InvalidInput, "patch exceeds image"));
         }
         while !bytes.is_empty() {
             let base = at / BATCH * BATCH;
@@ -395,37 +340,25 @@ pub fn rewrite_with_zeros(
     let mut last = 0;
     for &(from, to) in zeros {
         if from > to || from < last || to > len {
-            return Err(io::Error::new(
-                io::ErrorKind::InvalidInput,
-                "invalid verified zero range",
-            ));
+            return Err(io::Error::new(io::ErrorKind::InvalidInput, "invalid verified zero range"));
         }
         last = to;
     }
     let source_len = source.metadata()?.len();
     // SAFETY: the predecessor inode is read-only for this fresh rewrite and
     // remains open until every write has finished.
-    let mapped = (source_len >= BATCH)
-        .then(|| unsafe { memmap2::Mmap::map(source) }.ok())
-        .flatten();
+    let mapped = (source_len >= BATCH).then(|| unsafe { memmap2::Mmap::map(source) }.ok()).flatten();
     let mut cursor = 0;
     let mut bytes = vec![0; BATCH.min(len) as usize];
     let zero = vec![0; bytes.len()];
     let mut zero_cursor = 0;
     for base in (0..len).step_by(BATCH as usize) {
         bytes.resize(BATCH.min(len - base) as usize, 0);
-        let stop = cursor
-            + pieces[cursor..]
-                .iter()
-                .take_while(|piece| piece.0 == base)
-                .count();
+        let stop = cursor + pieces[cursor..].iter().take_while(|piece| piece.0 == base).count();
         while zero_cursor < zeros.len() && zeros[zero_cursor].1 <= base {
             zero_cursor += 1;
         }
-        if zeros
-            .get(zero_cursor)
-            .is_some_and(|&(from, to)| from <= base && base + bytes.len() as u64 <= to)
-        {
+        if zeros.get(zero_cursor).is_some_and(|&(from, to)| from <= base && base + bytes.len() as u64 <= to) {
             cursor = stop;
             continue;
         }
@@ -455,8 +388,7 @@ pub fn rewrite_with_zeros(
         if covered < bytes.len() {
             if let Some(mapped) = &mapped {
                 if present != 0 {
-                    bytes[..present]
-                        .copy_from_slice(&mapped[base as usize..base as usize + present]);
+                    bytes[..present].copy_from_slice(&mapped[base as usize..base as usize + present]);
                 }
             } else {
                 source.read_exact_at(&mut bytes[..present], base)?;

@@ -11,10 +11,7 @@ fn align(value: u64, to: u64) -> u64 {
 }
 
 fn section_size(image: &Image<'_>, name: &[u8]) -> u64 {
-    image
-        .elf
-        .find(name)
-        .map_or(0, |i| image.elf.sections[i].size)
+    image.elf.find(name).map_or(0, |i| image.elf.sections[i].size)
 }
 
 /// The next free address and file offset.
@@ -23,12 +20,7 @@ struct At(u64, u64);
 impl At {
     fn take(&mut self, capacity: u64, align_to: u64) -> Area {
         let capacity = align(capacity, align_to);
-        let area = Area {
-            vaddr: self.0,
-            offset: self.1,
-            used: 0,
-            capacity,
-        };
+        let area = Area { vaddr: self.0, offset: self.1, used: 0, capacity };
         self.0 += capacity;
         self.1 += capacity;
         area
@@ -38,19 +30,9 @@ impl At {
 /// A fresh state: three segments above the image, each with room for the
 /// image's own share of what they hold to grow by a quarter.
 pub fn first(image: &Image<'_>, generation: [u8; 16], file_len: u64) -> State {
-    let page = image
-        .elf
-        .segments
-        .iter()
-        .filter(|s| s.kind == PT_LOAD)
-        .map(|s| s.align)
-        .max()
-        .unwrap_or(0x1000)
-        .max(0x1000);
-    let mut at = At(
-        align(image.loaded_end(), page) + page,
-        align(file_len, page),
-    );
+    let page =
+        image.elf.segments.iter().filter(|s| s.kind == PT_LOAD).map(|s| s.align).max().unwrap_or(0x1000).max(0x1000);
+    let mut at = At(align(image.loaded_end(), page) + page, align(file_len, page));
     let text = section_size(image, b".text");
     // An object without function sections moves its whole text.
     let code = at.take((text / 2).max(2 * MIB), page);
@@ -68,12 +50,7 @@ pub fn first(image: &Image<'_>, generation: [u8; 16], file_len: u64) -> State {
         output_size: file_len,
         code,
         // Constants follow the tables: their space counts as used.
-        rodata: Area {
-            vaddr: start.0,
-            offset: start.1,
-            used: constants.vaddr - start.0,
-            capacity: read_only,
-        },
+        rodata: Area { vaddr: start.0, offset: start.1, used: constants.vaddr - start.0, capacity: read_only },
         data,
         eh_frame,
         eh_frame_hdr,
@@ -91,16 +68,6 @@ fn original_symbols(image: &Image<'_>) -> [u64; 5] {
         return [0; 5];
     };
     let symtab = image.elf.sections[table];
-    let strtab = usize::try_from(symtab.link)
-        .ok()
-        .and_then(|i| image.elf.sections.get(i))
-        .copied()
-        .unwrap_or_default();
-    [
-        symtab.offset,
-        symtab.size,
-        u64::from(symtab.info),
-        strtab.offset,
-        strtab.size,
-    ]
+    let strtab = usize::try_from(symtab.link).ok().and_then(|i| image.elf.sections.get(i)).copied().unwrap_or_default();
+    [symtab.offset, symtab.size, u64::from(symtab.info), strtab.offset, strtab.size]
 }

@@ -13,11 +13,7 @@ pub fn run() {
     let base = "f".repeat(length);
     let i386 = !matches!(kind, "cpp64" | "miss64" | "off");
     let gnu = matches!(kind, "gnufast" | "missgnu" | "off");
-    let query = if i386 && kind != "invalid" {
-        format!("_{base}")
-    } else {
-        base.clone()
-    };
+    let query = if i386 && kind != "invalid" { format!("_{base}") } else { base.clone() };
     let target = match kind {
         "std" | "early" => Some(format!("_{base}@8")),
         "fast" | "gnufast" => Some(format!("@{base}@8")),
@@ -43,24 +39,14 @@ pub fn run() {
         None
     };
     let defined: Vec<_> = names.iter().map(Vec::as_slice).collect();
-    let run = || {
-        find_mangle(
-            black_box(&query),
-            black_box(i386),
-            black_box(gnu),
-            black_box(&defined).iter().copied(),
-        )
-    };
+    let run = || find_mangle(black_box(&query), black_box(i386), black_box(gnu), black_box(&defined).iter().copied());
     let result = run();
     assert_eq!(result, expected.map(|i| defined[i]));
     if let Some(i) = expected {
         assert!(std::ptr::eq(result.unwrap(), defined[i]));
     }
     let bytes = result.map_or(0, <[u8]>::len);
-    let fingerprint = result
-        .unwrap_or(&[])
-        .iter()
-        .fold(0u64, |h, &b| h.wrapping_mul(31).wrapping_add(u64::from(b)));
+    let fingerprint = result.unwrap_or(&[]).iter().fold(0u64, |h, &b| h.wrapping_mul(31).wrapping_add(u64::from(b)));
     for _ in 0..3 {
         black_box(run());
     }

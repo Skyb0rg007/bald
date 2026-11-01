@@ -94,10 +94,7 @@ fn gc_dynamic_hook(hook: &str, name: &str) {
     .unwrap();
     let exe = t.path("main");
     output_ok(
-        Command::new("cc")
-            .arg(t.path("main.c"))
-            .args(["-Wl,--export-dynamic", "-ldl", "-o"])
-            .arg(&exe),
+        Command::new("cc").arg(t.path("main.c")).args(["-Wl,--export-dynamic", "-ldl", "-o"]).arg(&exe),
         "compile dynamic loader",
     );
     for threads in ["--threads=1", "--threads=8"] {
@@ -108,11 +105,7 @@ fn gc_dynamic_hook(hook: &str, name: &str) {
         }
         cold_link(&t, &library, &flags);
         let result = Command::new(&exe).arg(&library).output().unwrap();
-        assert_eq!(
-            result.status.code(),
-            Some(42),
-            "{hook} lost its function during GC: {result:?}"
-        );
+        assert_eq!(result.status.code(), Some(42), "{hook} lost its function during GC: {result:?}");
     }
 }
 
@@ -148,10 +141,7 @@ fn default_hook_tags_use_symbol_addresses_inside_sections() {
     let symbols = readelf_stdout(&["-sW"], &library);
     let dynamic = readelf_stdout(&["-dW"], &library);
     for (name, tag) in [("_init", "(INIT)"), ("_fini", "(FINI)")] {
-        let symbol = symbols
-            .lines()
-            .find(|line| line.split_whitespace().last() == Some(name))
-            .unwrap();
+        let symbol = symbols.lines().find(|line| line.split_whitespace().last() == Some(name)).unwrap();
         let address = u64::from_str_radix(symbol.split_whitespace().nth(1).unwrap(), 16).unwrap();
         let tag_line = dynamic.lines().find(|line| line.contains(tag)).unwrap();
         let value = tag_line.split_whitespace().last().unwrap();
@@ -170,11 +160,7 @@ fn conventional_sections_without_hook_symbols_do_not_emit_tags() {
         return;
     }
     let mut t = TestDir::new();
-    t.compile(
-        "sections.s",
-        ".section .init,\"ax\"\n ret\n.section .fini,\"ax\"\n ret\n",
-        &[],
-    );
+    t.compile("sections.s", ".section .init,\"ax\"\n ret\n.section .fini,\"ax\"\n ret\n", &[]);
     let library = t.path("sections.so");
     cold_link(&t, &library, &["-shared", "--gc-sections"]);
     let dynamic = readelf_stdout(&["-dW"], &library);
@@ -207,11 +193,7 @@ fn script_defined_hooks_receive_their_layout_addresses() {
          _init = ADDR(.init) + 2; _fini = ADDR(.fini) + 2; }\n",
     )
     .unwrap();
-    for flags in [
-        &[][..],
-        &["-init", "_init", "-fini", "_fini"],
-        &["-z", "rewrite-endbr"],
-    ] {
+    for flags in [&[][..], &["-init", "_init", "-fini", "_fini"], &["-z", "rewrite-endbr"]] {
         let library = t.path("script-hooks.so");
         let mut options = vec!["-shared", "--gc-sections", "-T", script.to_str().unwrap()];
         options.extend_from_slice(flags);
@@ -231,12 +213,8 @@ fn script_defined_hooks_receive_their_layout_addresses() {
                 .unwrap()
         };
         for (name, tag) in [("_init", "(INIT)"), ("_fini", "(FINI)")] {
-            let symbol = symbols
-                .lines()
-                .find(|line| line.split_whitespace().last() == Some(name))
-                .unwrap();
-            let address =
-                u64::from_str_radix(symbol.split_whitespace().nth(1).unwrap(), 16).unwrap();
+            let symbol = symbols.lines().find(|line| line.split_whitespace().last() == Some(name)).unwrap();
+            let address = u64::from_str_radix(symbol.split_whitespace().nth(1).unwrap(), 16).unwrap();
             let tag_line = dynamic
                 .lines()
                 .find(|line| line.contains(tag))
@@ -264,11 +242,7 @@ fn symbolic_functions_and_dynamic_data_keep_tls_interposable() {
         return;
     }
     let mut t = TestDir::new();
-    t.compile(
-        "tls.c",
-        "__thread int value = 1; int read_value(void) { return value; }\n",
-        &["-fPIC"],
-    );
+    t.compile("tls.c", "__thread int value = 1; int read_value(void) { return value; }\n", &["-fPIC"]);
     std::fs::write(
         t.path("main.c"),
         "__thread int padding = 17; __thread int value = 42; int read_value(void);\n\
@@ -282,10 +256,7 @@ fn symbolic_functions_and_dynamic_data_keep_tls_interposable() {
         &["-Bsymbolic-functions"][..],
         &["-Bsymbolic-non-weak-functions"],
         &["-Bsymbolic-functions", "--export-dynamic-symbol=absent"],
-        &[
-            "-Bsymbolic-non-weak-functions",
-            "--export-dynamic-symbol=absent",
-        ],
+        &["-Bsymbolic-non-weak-functions", "--export-dynamic-symbol=absent"],
         &["-Bsymbolic-functions", list_option.as_str()],
         &["-Bsymbolic", "--dynamic-list-data"],
         // Full symbolic binding still deliberately keeps TLS local.
@@ -296,14 +267,7 @@ fn symbolic_functions_and_dynamic_data_keep_tls_interposable() {
         flags.extend_from_slice(options);
         cold_link(&t, &library, &flags);
         let exe = t.path("tls-main");
-        output_ok(
-            Command::new("cc")
-                .arg(t.path("main.c"))
-                .arg(&library)
-                .arg("-o")
-                .arg(&exe),
-            "compile TLS consumer",
-        );
+        output_ok(Command::new("cc").arg(t.path("main.c")).arg(&library).arg("-o").arg(&exe), "compile TLS consumer");
         assert_eq!(
             run(&exe).status.code(),
             Some(if options == ["-Bsymbolic"] { 1 } else { 42 }),

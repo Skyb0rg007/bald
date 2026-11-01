@@ -2,23 +2,15 @@ use bald_wasm_incr_reframe::{Bodies, Fields, Layout, Section, rebuild};
 use bald_wasm_options::Options;
 
 fn linear(layout: &Layout, at: u64) -> Option<u64> {
-    let section = layout
-        .sections
-        .iter()
-        .find(|s| s.old_start <= at && at < s.old_end)?;
+    let section = layout.sections.iter().find(|s| s.old_start <= at && at < s.old_end)?;
     if at == section.old_start {
         return Some(section.new_start);
     }
     if !section.code {
-        return section
-            .new_payload
-            .checked_add(at.checked_sub(section.old_payload)?);
+        return section.new_payload.checked_add(at.checked_sub(section.old_payload)?);
     }
     if let Some(&(body, relative)) = layout.fields.get(&at) {
-        return layout
-            .code_base
-            .checked_add(layout.bodies.get(&body)?.0)?
-            .checked_add(relative);
+        return layout.code_base.checked_add(layout.bodies.get(&body)?.0)?.checked_add(relative);
     }
     let (&body, &(relative, _, old_span)) = layout.bodies.range(..=at).next_back()?;
     (at - body < old_span).then(|| layout.code_base + relative + at - body)
@@ -27,12 +19,8 @@ fn linear(layout: &Layout, at: u64) -> Option<u64> {
 #[test]
 fn offset_search_preserves_headers_gaps_bodies_fields_and_half_open_bounds() {
     for count in [0, 1, 8, 16, 17, 32, 33, 64, 257, 1024] {
-        let mut layout = Layout {
-            sections: Vec::new(),
-            bodies: Bodies::new(),
-            fields: Fields::new(),
-            code_base: 1 << 24,
-        };
+        let mut layout =
+            Layout { sections: Vec::new(), bodies: Bodies::new(), fields: Fields::new(), code_base: 1 << 24 };
         let mut start = 64;
         let mut queries = vec![0, 1, 63, u64::MAX];
         for i in 0..count {
@@ -50,9 +38,7 @@ fn offset_search_preserves_headers_gaps_bodies_fields_and_half_open_bounds() {
             });
             if code {
                 layout.bodies.insert(payload, (i as u64 * 100, 10, 8));
-                layout
-                    .bodies
-                    .insert(payload + 24, (i as u64 * 100 + 40, 10, 8));
+                layout.bodies.insert(payload + 24, (i as u64 * 100 + 40, 10, 8));
                 layout.fields.insert(payload + 2, (payload, 5));
                 layout.fields.insert(payload + 18, (u64::MAX, 0));
             }
@@ -60,11 +46,7 @@ fn offset_search_preserves_headers_gaps_bodies_fields_and_half_open_bounds() {
             start += size + i as u64 % 3;
         }
         for at in queries {
-            assert_eq!(
-                layout.offset(at),
-                linear(&layout, at),
-                "count={count} at={at}"
-            );
+            assert_eq!(layout.offset(at), linear(&layout, at), "count={count} at={at}");
         }
     }
 }
@@ -82,23 +64,10 @@ fn rebuilding_many_custom_sections_keeps_the_search_order_invariant() {
         custom.extend([0xff, 0, i]);
         section(&mut image, 0, &custom);
     }
-    let (output, layout) = rebuild(
-        &image,
-        &[0],
-        Bodies::new(),
-        Fields::new(),
-        &Options::default(),
-        &[],
-    )
-    .unwrap();
+    let (output, layout) = rebuild(&image, &[0], Bodies::new(), Fields::new(), &Options::default(), &[]).unwrap();
     assert_eq!(output, image);
     assert_eq!(layout.sections.len(), 66);
-    assert!(
-        layout
-            .sections
-            .windows(2)
-            .all(|s| s[0].old_end <= s[1].old_start)
-    );
+    assert!(layout.sections.windows(2).all(|s| s[0].old_end <= s[1].old_start));
     for at in 0..=image.len() as u64 {
         assert_eq!(layout.offset(at), linear(&layout, at), "at={at}");
     }

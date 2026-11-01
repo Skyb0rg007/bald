@@ -205,10 +205,7 @@ fn check_enumerate() {
     let a: Vec<usize> = (0..1024).rev().collect();
 
     let mut b = vec![];
-    a.par_iter()
-        .enumerate()
-        .map(|(i, &x)| i + x)
-        .collect_into_vec(&mut b);
+    a.par_iter().enumerate().map(|(i, &x)| i + x).collect_into_vec(&mut b);
     assert!(b.iter().all(|&x| x == a.len() - 1));
 }
 
@@ -217,11 +214,7 @@ fn check_enumerate_rev() {
     let a: Vec<usize> = (0..1024).rev().collect();
 
     let mut b = vec![];
-    a.par_iter()
-        .enumerate()
-        .rev()
-        .map(|(i, &x)| i + x)
-        .collect_into_vec(&mut b);
+    a.par_iter().enumerate().rev().map(|(i, &x)| i + x).collect_into_vec(&mut b);
     assert!(b.iter().all(|&x| x == a.len() - 1));
 }
 
@@ -282,10 +275,7 @@ fn check_skip() {
     // Check that the skipped elements side effects are executed
     use std::sync::atomic::{AtomicUsize, Ordering};
     let num = AtomicUsize::new(0);
-    a.par_iter()
-        .map(|&n| num.fetch_add(n, Ordering::Relaxed))
-        .skip(512)
-        .count();
+    a.par_iter().map(|&n| num.fetch_add(n, Ordering::Relaxed)).skip(512).count();
     assert_eq!(num.load(Ordering::Relaxed), a.iter().sum::<usize>());
 }
 
@@ -409,10 +399,7 @@ fn check_cmp_direct() {
 
 #[test]
 fn check_cmp_to_seq() {
-    assert_eq!(
-        (0..1024).into_par_iter().cmp(0..1024),
-        (0..1024).cmp(0..1024)
-    );
+    assert_eq!((0..1024).into_par_iter().cmp(0..1024), (0..1024).cmp(0..1024));
 }
 
 #[test]
@@ -441,10 +428,7 @@ fn check_cmp_lt_direct() {
 
 #[test]
 fn check_cmp_lt_to_seq() {
-    assert_eq!(
-        (0..1024).into_par_iter().cmp(1..1024),
-        (0..1024).cmp(1..1024)
-    )
+    assert_eq!((0..1024).into_par_iter().cmp(1..1024), (0..1024).cmp(1..1024))
 }
 
 #[test]
@@ -459,10 +443,7 @@ fn check_cmp_gt_direct() {
 
 #[test]
 fn check_cmp_gt_to_seq() {
-    assert_eq!(
-        (1..1024).into_par_iter().cmp(0..1024),
-        (1..1024).cmp(0..1024)
-    )
+    assert_eq!((1..1024).into_par_iter().cmp(0..1024), (1..1024).cmp(0..1024))
 }
 
 #[test]
@@ -833,9 +814,7 @@ fn check_zip_into_mut_par_iter() {
 fn check_zip_range() {
     let mut a: Vec<usize> = (0..1024).rev().collect();
 
-    a.par_iter_mut()
-        .zip(0usize..1024)
-        .for_each(|(a, b)| *a += b);
+    a.par_iter_mut().zip(0usize..1024).for_each(|(a, b)| *a += b);
 
     assert!(a.iter().all(|&x| x == a.len() - 1));
 }
@@ -876,9 +855,7 @@ fn check_zip_eq_into_mut_par_iter() {
 fn check_zip_eq_range() {
     let mut a: Vec<usize> = (0..1024).rev().collect();
 
-    a.par_iter_mut()
-        .zip_eq(0usize..1024)
-        .for_each(|(a, b)| *a += b);
+    a.par_iter_mut().zip_eq(0usize..1024).for_each(|(a, b)| *a += b);
 
     assert!(a.iter().all(|&x| x == a.len() - 1));
 }
@@ -894,14 +871,8 @@ fn check_sum_filtered_ints() {
 #[test]
 fn check_sum_filtermap_ints() {
     let a: Vec<i32> = vec![1, 2, 3, 4, 5, 6, 7, 8, 9, 10];
-    let par_sum_evens: u32 = a
-        .par_iter()
-        .filter_map(|&x| if (x & 1) == 0 { Some(x as u32) } else { None })
-        .sum();
-    let seq_sum_evens = a
-        .iter()
-        .filter_map(|&x| if (x & 1) == 0 { Some(x as u32) } else { None })
-        .sum();
+    let par_sum_evens: u32 = a.par_iter().filter_map(|&x| if (x & 1) == 0 { Some(x as u32) } else { None }).sum();
+    let seq_sum_evens = a.iter().filter_map(|&x| if (x & 1) == 0 { Some(x as u32) } else { None }).sum();
     assert_eq!(par_sum_evens, seq_sum_evens);
 }
 
@@ -915,10 +886,7 @@ fn check_flat_map_nested_ranges() {
         .map(|(i, j)| i * j)
         .sum();
 
-    let w = (0_i32..10)
-        .flat_map(|i| (0_i32..10).map(move |j| (i, j)))
-        .map(|(i, j)| i * j)
-        .sum();
+    let w = (0_i32..10).flat_map(|i| (0_i32..10).map(move |j| (i, j))).map(|(i, j)| i * j).sum();
 
     assert_eq!(v, w);
 }
@@ -1030,11 +998,10 @@ fn check_slice_split_inclusive_mut() {
 
     // same as std::slice::split_inclusive_mut() example
     let mut v = [10, 40, 30, 20, 60, 50];
-    v.par_split_inclusive_mut(|num| num % 3 == 0)
-        .for_each(|group| {
-            let terminator_idx = group.len() - 1;
-            group[terminator_idx] = 1;
-        });
+    v.par_split_inclusive_mut(|num| num % 3 == 0).for_each(|group| {
+        let terminator_idx = group.len() - 1;
+        group[terminator_idx] = 1;
+    });
     assert_eq!(v, [10, 40, 1, 20, 1, 1]);
 }
 
@@ -1084,16 +1051,8 @@ fn check_windows() {
     let seq: Vec<_> = a.windows(1_000_000).collect();
     assert_eq!(par, seq);
 
-    let par: Vec<_> = a
-        .par_windows(2)
-        .chain(a.par_windows(1_000_000))
-        .zip(a.par_windows(2))
-        .collect();
-    let seq: Vec<_> = a
-        .windows(2)
-        .chain(a.windows(1_000_000))
-        .zip(a.windows(2))
-        .collect();
+    let par: Vec<_> = a.par_windows(2).chain(a.par_windows(1_000_000)).zip(a.par_windows(2)).collect();
+    let seq: Vec<_> = a.windows(2).chain(a.windows(1_000_000)).zip(a.windows(2)).collect();
     assert_eq!(par, seq);
 }
 
@@ -1104,9 +1063,7 @@ fn check_options() {
     assert_eq!(7, a.par_iter().flat_map(|opt| opt).sum::<i32>());
     assert_eq!(7, a.par_iter().flat_map(|opt| opt).sum::<i32>());
 
-    a.par_iter_mut()
-        .flat_map(|opt| opt)
-        .for_each(|x| *x = *x * *x);
+    a.par_iter_mut().flat_map(|opt| opt).for_each(|x| *x = *x * *x);
 
     assert_eq!(21, a.into_par_iter().flat_map(|opt| opt).sum::<i32>());
 }
@@ -1123,9 +1080,7 @@ fn check_results() {
     assert_eq!(Err::<i32, ()>(()), a.par_iter().cloned().product());
     assert_eq!(Ok(8), a.par_iter().cloned().filter(Result::is_ok).product());
 
-    a.par_iter_mut()
-        .flat_map(|res| res)
-        .for_each(|x| *x = *x * *x);
+    a.par_iter_mut().flat_map(|res| res).for_each(|x| *x = *x * *x);
 
     assert_eq!(21, a.into_par_iter().flat_map(|res| res).sum::<i32>());
 }
@@ -1277,10 +1232,7 @@ fn check_chain() {
 #[test]
 fn check_count() {
     let c0 = (0_u32..24 * 1024).filter(|i| i % 2 == 0).count();
-    let c1 = (0_u32..24 * 1024)
-        .into_par_iter()
-        .filter(|i| i % 2 == 0)
-        .count();
+    let c1 = (0_u32..24 * 1024).into_par_iter().filter(|i| i % 2 == 0).count();
     assert_eq!(c0, c1);
 }
 
@@ -1289,17 +1241,11 @@ fn find_any() {
     let a: Vec<i32> = (0..1024).collect();
 
     assert!(a.par_iter().find_any(|&&x| x % 42 == 41).is_some());
-    assert_eq!(
-        a.par_iter().find_any(|&&x| x % 19 == 1 && x % 53 == 0),
-        Some(&742_i32)
-    );
+    assert_eq!(a.par_iter().find_any(|&&x| x % 19 == 1 && x % 53 == 0), Some(&742_i32));
     assert_eq!(a.par_iter().find_any(|&&x| x < 0), None);
 
     assert!(a.par_iter().position_any(|&x| x % 42 == 41).is_some());
-    assert_eq!(
-        a.par_iter().position_any(|&x| x % 19 == 1 && x % 53 == 0),
-        Some(742_usize)
-    );
+    assert_eq!(a.par_iter().position_any(|&x| x % 19 == 1 && x % 53 == 0), Some(742_usize));
     assert_eq!(a.par_iter().position_any(|&x| x < 0), None);
 
     assert!(a.par_iter().any(|&x| x > 1000));
@@ -1314,37 +1260,19 @@ fn find_first_or_last() {
     let a: Vec<i32> = (0..1024).collect();
 
     assert_eq!(a.par_iter().find_first(|&&x| x % 42 == 41), Some(&41_i32));
-    assert_eq!(
-        a.par_iter().find_first(|&&x| x % 19 == 1 && x % 53 == 0),
-        Some(&742_i32)
-    );
+    assert_eq!(a.par_iter().find_first(|&&x| x % 19 == 1 && x % 53 == 0), Some(&742_i32));
     assert_eq!(a.par_iter().find_first(|&&x| x < 0), None);
 
-    assert_eq!(
-        a.par_iter().position_first(|&x| x % 42 == 41),
-        Some(41_usize)
-    );
-    assert_eq!(
-        a.par_iter().position_first(|&x| x % 19 == 1 && x % 53 == 0),
-        Some(742_usize)
-    );
+    assert_eq!(a.par_iter().position_first(|&x| x % 42 == 41), Some(41_usize));
+    assert_eq!(a.par_iter().position_first(|&x| x % 19 == 1 && x % 53 == 0), Some(742_usize));
     assert_eq!(a.par_iter().position_first(|&x| x < 0), None);
 
     assert_eq!(a.par_iter().find_last(|&&x| x % 42 == 41), Some(&1007_i32));
-    assert_eq!(
-        a.par_iter().find_last(|&&x| x % 19 == 1 && x % 53 == 0),
-        Some(&742_i32)
-    );
+    assert_eq!(a.par_iter().find_last(|&&x| x % 19 == 1 && x % 53 == 0), Some(&742_i32));
     assert_eq!(a.par_iter().find_last(|&&x| x < 0), None);
 
-    assert_eq!(
-        a.par_iter().position_last(|&x| x % 42 == 41),
-        Some(1007_usize)
-    );
-    assert_eq!(
-        a.par_iter().position_last(|&x| x % 19 == 1 && x % 53 == 0),
-        Some(742_usize)
-    );
+    assert_eq!(a.par_iter().position_last(|&x| x % 42 == 41), Some(1007_usize));
+    assert_eq!(a.par_iter().position_last(|&x| x % 19 == 1 && x % 53 == 0), Some(742_usize));
     assert_eq!(a.par_iter().position_last(|&x| x < 0), None);
 }
 
@@ -1363,10 +1291,7 @@ fn find_map_first_or_last_or_any() {
     assert!(a.par_iter().find_map_last(half_if_positive).is_none());
 
     assert!(a.par_iter().find_map_any(half_if_negative).is_some());
-    assert_eq!(
-        a.par_iter().find_map_first(half_if_negative),
-        Some(-512_i32)
-    );
+    assert_eq!(a.par_iter().find_map_first(half_if_negative), Some(-512_i32));
     assert_eq!(a.par_iter().find_map_last(half_if_negative), Some(-2_i32));
 
     a.append(&mut (2..1025).collect());
@@ -1443,10 +1368,7 @@ fn par_iter_collect_option() {
     let b: Option<Vec<_>> = (0_i32..2048).into_par_iter().map(Some).collect();
     assert_eq!(a, b);
 
-    let c: Option<Vec<_>> = (0_i32..2048)
-        .into_par_iter()
-        .map(|x| if x == 1234 { None } else { Some(x) })
-        .collect();
+    let c: Option<Vec<_>> = (0_i32..2048).into_par_iter().map(|x| if x == 1234 { None } else { Some(x) }).collect();
     assert_eq!(c, None);
 }
 
@@ -1456,16 +1378,11 @@ fn par_iter_collect_result() {
     let b: Result<Vec<_>, ()> = (0_i32..2048).into_par_iter().map(Ok).collect();
     assert_eq!(a, b);
 
-    let c: Result<Vec<_>, _> = (0_i32..2048)
-        .into_par_iter()
-        .map(|x| if x == 1234 { Err(x) } else { Ok(x) })
-        .collect();
+    let c: Result<Vec<_>, _> = (0_i32..2048).into_par_iter().map(|x| if x == 1234 { Err(x) } else { Ok(x) }).collect();
     assert_eq!(c, Err(1234));
 
-    let d: Result<Vec<_>, _> = (0_i32..2048)
-        .into_par_iter()
-        .map(|x| if x % 100 == 99 { Err(x) } else { Ok(x) })
-        .collect();
+    let d: Result<Vec<_>, _> =
+        (0_i32..2048).into_par_iter().map(|x| if x % 100 == 99 { Err(x) } else { Ok(x) }).collect();
     assert_eq!(d.map_err(|x| x % 100), Err(99));
 }
 
@@ -1537,15 +1454,8 @@ fn par_iter_collect_linked_list() {
 
 #[test]
 fn par_iter_collect_linked_list_flat_map_filter() {
-    let b: LinkedList<i32> = (0_i32..1024)
-        .into_par_iter()
-        .flat_map(|i| 0..i)
-        .filter(|&i| i % 2 == 0)
-        .collect();
-    let c: LinkedList<i32> = (0_i32..1024)
-        .flat_map(|i| 0..i)
-        .filter(|&i| i % 2 == 0)
-        .collect();
+    let b: LinkedList<i32> = (0_i32..1024).into_par_iter().flat_map(|i| 0..i).filter(|&i| i % 2 == 0).collect();
+    let c: LinkedList<i32> = (0_i32..1024).flat_map(|i| 0..i).filter(|&i| i % 2 == 0).collect();
     assert_eq!(b, c);
 }
 
@@ -1616,14 +1526,8 @@ fn min_max_by() {
     let a: Vec<(i32, u16)> = r.iter().chain(&r).cloned().zip(0..).collect();
     for i in 0..=a.len() {
         let slice = &a[..i];
-        assert_eq!(
-            slice.par_iter().min_by(|x, y| x.0.cmp(&y.0)),
-            slice.iter().min_by(|x, y| x.0.cmp(&y.0))
-        );
-        assert_eq!(
-            slice.par_iter().max_by(|x, y| x.0.cmp(&y.0)),
-            slice.iter().max_by(|x, y| x.0.cmp(&y.0))
-        );
+        assert_eq!(slice.par_iter().min_by(|x, y| x.0.cmp(&y.0)), slice.iter().min_by(|x, y| x.0.cmp(&y.0)));
+        assert_eq!(slice.par_iter().max_by(|x, y| x.0.cmp(&y.0)), slice.iter().max_by(|x, y| x.0.cmp(&y.0)));
     }
 }
 
@@ -1635,14 +1539,8 @@ fn min_max_by_key() {
     let a: Vec<(i32, u16)> = r.iter().chain(&r).cloned().zip(0..).collect();
     for i in 0..=a.len() {
         let slice = &a[..i];
-        assert_eq!(
-            slice.par_iter().min_by_key(|x| x.0),
-            slice.iter().min_by_key(|x| x.0)
-        );
-        assert_eq!(
-            slice.par_iter().max_by_key(|x| x.0),
-            slice.iter().max_by_key(|x| x.0)
-        );
+        assert_eq!(slice.par_iter().min_by_key(|x| x.0), slice.iter().min_by_key(|x| x.0));
+        assert_eq!(slice.par_iter().max_by_key(|x| x.0), slice.iter().max_by_key(|x| x.0));
     }
 }
 
@@ -1734,10 +1632,7 @@ fn check_map_with() {
     let (sender, receiver) = mpsc::channel();
     let a: HashSet<_> = (0..1024).collect();
 
-    a.par_iter()
-        .cloned()
-        .map_with(sender, |s, i| s.send(i).unwrap())
-        .count();
+    a.par_iter().cloned().map_with(sender, |s, i| s.send(i).unwrap()).count();
 
     let b: HashSet<_> = receiver.iter().collect();
     assert_eq!(a, b);
@@ -1765,9 +1660,7 @@ fn check_for_each_with() {
     let (sender, receiver) = mpsc::channel();
     let a: HashSet<_> = (0..1024).collect();
 
-    a.par_iter()
-        .cloned()
-        .for_each_with(sender, |s, i| s.send(i).unwrap());
+    a.par_iter().cloned().for_each_with(sender, |s, i| s.send(i).unwrap());
 
     let b: HashSet<_> = receiver.iter().collect();
     assert_eq!(a, b);
@@ -1816,10 +1709,7 @@ fn check_extend_heap() {
     let v: Vec<_> = (0..128).collect();
     serial.extend(&v);
     parallel.par_extend(&v);
-    assert_eq!(
-        serial.clone().into_sorted_vec(),
-        parallel.clone().into_sorted_vec()
-    );
+    assert_eq!(serial.clone().into_sorted_vec(), parallel.clone().into_sorted_vec());
 
     // extend with values
     serial.extend(-128..0);
@@ -1863,11 +1753,7 @@ fn check_extend_pairs() {
 fn check_unzip_into_vecs() {
     let mut a = vec![];
     let mut b = vec![];
-    (0..1024)
-        .into_par_iter()
-        .map(|i| i * i)
-        .enumerate()
-        .unzip_into_vecs(&mut a, &mut b);
+    (0..1024).into_par_iter().map(|i| i * i).enumerate().unzip_into_vecs(&mut a, &mut b);
 
     let (c, d): (Vec<_>, Vec<_>) = (0..1024).map(|i| i * i).enumerate().unzip();
     assert_eq!(a, c);
@@ -1895,10 +1781,7 @@ fn check_unzip() {
     assert_eq!(b, d);
 
     // unindexed producer
-    let (a, b): (Vec<_>, Vec<_>) = (0..1024)
-        .into_par_iter()
-        .filter_map(|i| Some((i, i * i)))
-        .unzip();
+    let (a, b): (Vec<_>, Vec<_>) = (0..1024).into_par_iter().filter_map(|i| Some((i, i * i))).unzip();
     let (c, d): (Vec<_>, Vec<_>) = (0..1024).map(|i| (i, i * i)).unzip();
     assert_eq!(a, c);
     assert_eq!(b, d);
@@ -1915,13 +1798,10 @@ fn check_partition() {
 #[test]
 fn check_partition_map() {
     let input = "a b c 1 2 3 x y z";
-    let (a, b): (Vec<_>, String) =
-        input
-            .par_split_whitespace()
-            .partition_map(|s| match s.parse::<i32>() {
-                Ok(n) => Either::Left(n),
-                Err(_) => Either::Right(s),
-            });
+    let (a, b): (Vec<_>, String) = input.par_split_whitespace().partition_map(|s| match s.parse::<i32>() {
+        Ok(n) => Either::Left(n),
+        Err(_) => Either::Right(s),
+    });
     assert_eq!(a, vec![1, 2, 3]);
     assert_eq!(b, "abcxyz");
 }
@@ -1969,70 +1849,35 @@ fn check_interleave_eq() {
     let ys: Vec<usize> = (10..20).collect();
 
     let mut actual = vec![];
-    xs.par_iter()
-        .interleave(&ys)
-        .map(|&i| i)
-        .collect_into_vec(&mut actual);
+    xs.par_iter().interleave(&ys).map(|&i| i).collect_into_vec(&mut actual);
 
-    let expected: Vec<usize> = (0..10)
-        .zip(10..20)
-        .flat_map(|(i, j)| vec![i, j].into_iter())
-        .collect();
+    let expected: Vec<usize> = (0..10).zip(10..20).flat_map(|(i, j)| vec![i, j].into_iter()).collect();
     assert_eq!(expected, actual);
 }
 
 #[test]
 fn check_interleave_uneven() {
     let cases: Vec<(Vec<usize>, Vec<usize>, Vec<usize>)> = vec![
-        (
-            (0..9).collect(),
-            vec![10],
-            vec![0, 10, 1, 2, 3, 4, 5, 6, 7, 8],
-        ),
-        (
-            vec![10],
-            (0..9).collect(),
-            vec![10, 0, 1, 2, 3, 4, 5, 6, 7, 8],
-        ),
-        (
-            (0..5).collect(),
-            (5..10).collect(),
-            (0..5)
-                .zip(5..10)
-                .flat_map(|(i, j)| vec![i, j].into_iter())
-                .collect(),
-        ),
+        ((0..9).collect(), vec![10], vec![0, 10, 1, 2, 3, 4, 5, 6, 7, 8]),
+        (vec![10], (0..9).collect(), vec![10, 0, 1, 2, 3, 4, 5, 6, 7, 8]),
+        ((0..5).collect(), (5..10).collect(), (0..5).zip(5..10).flat_map(|(i, j)| vec![i, j].into_iter()).collect()),
         (vec![], (0..9).collect(), (0..9).collect()),
         ((0..9).collect(), vec![], (0..9).collect()),
         (
             (0..50).collect(),
             (50..100).collect(),
-            (0..50)
-                .zip(50..100)
-                .flat_map(|(i, j)| vec![i, j].into_iter())
-                .collect(),
+            (0..50).zip(50..100).flat_map(|(i, j)| vec![i, j].into_iter()).collect(),
         ),
     ];
 
     for (i, (xs, ys, expected)) in cases.into_iter().enumerate() {
         let mut res = vec![];
-        xs.par_iter()
-            .interleave(&ys)
-            .map(|&i| i)
-            .collect_into_vec(&mut res);
+        xs.par_iter().interleave(&ys).map(|&i| i).collect_into_vec(&mut res);
         assert_eq!(expected, res, "Case {i} failed");
 
         res.truncate(0);
-        xs.par_iter()
-            .interleave(&ys)
-            .rev()
-            .map(|&i| i)
-            .collect_into_vec(&mut res);
-        assert_eq!(
-            expected.into_iter().rev().collect::<Vec<usize>>(),
-            res,
-            "Case {i} reversed failed"
-        );
+        xs.par_iter().interleave(&ys).rev().map(|&i| i).collect_into_vec(&mut res);
+        assert_eq!(expected.into_iter().rev().collect::<Vec<usize>>(), res, "Case {i} reversed failed");
     }
 }
 
@@ -2041,45 +1886,24 @@ fn check_interleave_shortest() {
     let cases: Vec<(Vec<usize>, Vec<usize>, Vec<usize>)> = vec![
         ((0..9).collect(), vec![10], vec![0, 10, 1]),
         (vec![10], (0..9).collect(), vec![10, 0]),
-        (
-            (0..5).collect(),
-            (5..10).collect(),
-            (0..5)
-                .zip(5..10)
-                .flat_map(|(i, j)| vec![i, j].into_iter())
-                .collect(),
-        ),
+        ((0..5).collect(), (5..10).collect(), (0..5).zip(5..10).flat_map(|(i, j)| vec![i, j].into_iter()).collect()),
         (vec![], (0..9).collect(), vec![]),
         ((0..9).collect(), vec![], vec![0]),
         (
             (0..50).collect(),
             (50..100).collect(),
-            (0..50)
-                .zip(50..100)
-                .flat_map(|(i, j)| vec![i, j].into_iter())
-                .collect(),
+            (0..50).zip(50..100).flat_map(|(i, j)| vec![i, j].into_iter()).collect(),
         ),
     ];
 
     for (i, (xs, ys, expected)) in cases.into_iter().enumerate() {
         let mut res = vec![];
-        xs.par_iter()
-            .interleave_shortest(&ys)
-            .map(|&i| i)
-            .collect_into_vec(&mut res);
+        xs.par_iter().interleave_shortest(&ys).map(|&i| i).collect_into_vec(&mut res);
         assert_eq!(expected, res, "Case {i} failed");
 
         res.truncate(0);
-        xs.par_iter()
-            .interleave_shortest(&ys)
-            .rev()
-            .map(|&i| i)
-            .collect_into_vec(&mut res);
-        assert_eq!(
-            expected.into_iter().rev().collect::<Vec<usize>>(),
-            res,
-            "Case {i} reversed failed"
-        );
+        xs.par_iter().interleave_shortest(&ys).rev().map(|&i| i).collect_into_vec(&mut res);
+        assert_eq!(expected.into_iter().rev().collect::<Vec<usize>>(), res, "Case {i} reversed failed");
     }
 }
 
@@ -2101,10 +1925,7 @@ fn check_chunks_even_size() {
 fn check_chunks_empty() {
     let v: Vec<i32> = vec![];
     let expected: Vec<Vec<i32>> = vec![];
-    assert_eq!(
-        expected,
-        v.into_par_iter().chunks(2).collect::<Vec<Vec<i32>>>()
-    );
+    assert_eq!(expected, v.into_par_iter().chunks(2).collect::<Vec<Vec<i32>>>());
 }
 
 #[test]
@@ -2126,19 +1947,12 @@ fn check_chunks_uneven() {
 
     for (i, (v, n, expected)) in cases.into_iter().enumerate() {
         let mut res: Vec<Vec<u32>> = vec![];
-        v.par_iter()
-            .chunks(n)
-            .map(|v| v.into_iter().cloned().collect())
-            .collect_into_vec(&mut res);
+        v.par_iter().chunks(n).map(|v| v.into_iter().cloned().collect()).collect_into_vec(&mut res);
         assert_eq!(expected, res, "Case {i} failed");
 
         res.truncate(0);
         v.into_par_iter().chunks(n).rev().collect_into_vec(&mut res);
-        assert_eq!(
-            expected.into_iter().rev().collect::<Vec<Vec<u32>>>(),
-            res,
-            "Case {i} reversed failed"
-        );
+        assert_eq!(expected.into_iter().rev().collect::<Vec<Vec<u32>>>(), res, "Case {i} reversed failed");
     }
 }
 
@@ -2305,9 +2119,7 @@ fn walk_tree_prefix() {
         // root is smallest
         let mid = (r.start + 1 + r.end) / 2;
         // small indices to the left, large to the right
-        std::iter::once((r.start + 1)..mid)
-            .chain(std::iter::once(mid..r.end))
-            .filter(|r| !r.is_empty())
+        std::iter::once((r.start + 1)..mid).chain(std::iter::once(mid..r.end)).filter(|r| !r.is_empty())
     })
     .map(|r| r.start)
     .collect();
@@ -2320,9 +2132,7 @@ fn walk_tree_postfix() {
         // root is largest
         let mid = (r.start + r.end - 1) / 2;
         // small indices to the left, large to the right
-        std::iter::once(r.start..mid)
-            .chain(std::iter::once(mid..(r.end - 1)))
-            .filter(|r| !r.is_empty())
+        std::iter::once(r.start..mid).chain(std::iter::once(mid..(r.end - 1))).filter(|r| !r.is_empty())
     })
     .map(|r| r.end - 1)
     .collect();
@@ -2331,15 +2141,13 @@ fn walk_tree_postfix() {
 
 #[test]
 fn walk_flat_tree_prefix() {
-    let v: Vec<_> =
-        crate::iter::walk_tree_prefix(0, |&e| if e < 99 { Some(e + 1) } else { None }).collect();
+    let v: Vec<_> = crate::iter::walk_tree_prefix(0, |&e| if e < 99 { Some(e + 1) } else { None }).collect();
     assert!(v.into_iter().eq(0..100));
 }
 
 #[test]
 fn walk_flat_tree_postfix() {
-    let v: Vec<_> =
-        crate::iter::walk_tree_postfix(99, |&e| if e > 0 { Some(e - 1) } else { None }).collect();
+    let v: Vec<_> = crate::iter::walk_tree_postfix(99, |&e| if e > 0 { Some(e - 1) } else { None }).collect();
     assert!(v.into_iter().eq(0..100));
 }
 
@@ -2378,15 +2186,9 @@ fn walk_tree_postfix_degree5() {
 #[test]
 fn blocks() {
     let count = AtomicUsize::new(0);
-    let v: Vec<usize> = (0..1000)
-        .into_par_iter()
-        .map(|_| count.fetch_add(1, Ordering::Relaxed))
-        .by_uniform_blocks(100)
-        .collect();
-    let m = v
-        .chunks(100)
-        .map(|c| c.iter().max().copied().unwrap())
-        .collect::<Vec<usize>>();
+    let v: Vec<usize> =
+        (0..1000).into_par_iter().map(|_| count.fetch_add(1, Ordering::Relaxed)).by_uniform_blocks(100).collect();
+    let m = v.chunks(100).map(|c| c.iter().max().copied().unwrap()).collect::<Vec<usize>>();
     assert!(m.windows(2).all(|w| w[0].lt(&w[1])));
     assert_eq!(v.len(), 1000);
 }

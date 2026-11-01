@@ -33,11 +33,7 @@ fn raw_assignment_and_expression_names_retain_exact_bytes() {
     for lld in [false, true] {
         for (name, value) in [(b"name_\xff".as_slice(), 17), (b"name_\xc3", 19)] {
             for body in [false, true] {
-                let mut text = if body {
-                    b"SECTIONS { .text : { ".to_vec()
-                } else {
-                    Vec::new()
-                };
+                let mut text = if body { b"SECTIONS { .text : { ".to_vec() } else { Vec::new() };
                 text.extend(b"\"");
                 text.extend(name);
                 text.extend(b"\" = 7; chosen = \"");
@@ -60,24 +56,16 @@ fn raw_assignment_and_expression_names_retain_exact_bytes() {
                             .iter()
                             .filter_map(|command| match command {
                                 SecCommand::Assign(a) => Some(a),
-                                SecCommand::Input(_)
-                                | SecCommand::Data(_)
-                                | SecCommand::Fill(_) => None,
+                                SecCommand::Input(_) | SecCommand::Data(_) | SecCommand::Fill(_) => None,
                             })
                             .collect(),
                         Command::Discard(_) | Command::Assert(..) => Vec::new(),
                     })
                     .collect();
                 assert_eq!(assignments[0].name.as_bytes(), name);
-                assert_eq!(
-                    bald_script_expr::eval(&assignments[1].expr, &Symbols).unwrap(),
-                    value
-                );
+                assert_eq!(bald_script_expr::eval(&assignments[1].expr, &Symbols).unwrap(), value);
                 assert!(matches!(&assignments[2].expr, Expr::Defined(n) if n.as_bytes() == name));
-                assert_eq!(
-                    bald_script_expr::eval(&assignments[2].expr, &Symbols).unwrap(),
-                    1
-                );
+                assert_eq!(bald_script_expr::eval(&assignments[2].expr, &Symbols).unwrap(), 1);
             }
         }
     }
@@ -95,11 +83,7 @@ fn raw_entry_and_archive_root_requests_preserve_bytes() {
         .unwrap();
         assert_eq!(script.entry.as_deref(), Some(b"name_\xff".as_slice()));
         assert_eq!(
-            script
-                .externs
-                .iter()
-                .map(|name| name.as_bytes())
-                .collect::<Vec<_>>(),
+            script.externs.iter().map(|name| name.as_bytes()).collect::<Vec<_>>(),
             [b"name_\xc3".as_slice(), b"name_\xff"]
         );
     }

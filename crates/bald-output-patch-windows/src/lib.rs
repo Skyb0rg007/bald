@@ -5,10 +5,7 @@ use rayon::prelude::*;
 
 #[inline]
 fn copy_gap(output: &mut [u8], input: &[u8]) {
-    if let (Ok(output), Ok(input)) = (
-        <&mut [u8; 8]>::try_from(&mut *output),
-        <&[u8; 8]>::try_from(input),
-    ) {
+    if let (Ok(output), Ok(input)) = (<&mut [u8; 8]>::try_from(&mut *output), <&[u8; 8]>::try_from(input)) {
         *output = *input;
     } else {
         bald_output_bytes::copy_streaming(output, input);
@@ -37,10 +34,7 @@ pub fn copy_window(output: &mut [u8], patch: &ValidatedWindowPatch<'_>) {
 /// writing. Call only after full validation and output transaction staging.
 /// Mixed operations and slack fills retain their established execution order.
 pub fn parallel_windows(output: &mut [u8], operations: &[ValidatedPatchOperation<'_>]) -> bool {
-    if operations.len() < 32
-        || rayon::current_thread_index().is_none()
-        || rayon::current_num_threads() < 2
-    {
+    if operations.len() < 32 || rayon::current_thread_index().is_none() || rayon::current_num_threads() < 2 {
         return false;
     }
     let mut patches = Vec::with_capacity(operations.len());
@@ -56,11 +50,7 @@ pub fn parallel_windows(output: &mut [u8], operations: &[ValidatedPatchOperation
         if patch.slot().end() != patch.output().end() || patch.output().end() > output.len() {
             return false;
         }
-        let protected = patch
-            .relative_windows()
-            .iter()
-            .map(|w| w.end - w.start)
-            .sum::<usize>();
+        let protected = patch.relative_windows().iter().map(|w| w.end - w.start).sum::<usize>();
         copied = copied.saturating_add(patch.output().len().saturating_sub(protected));
         if !patch.output().is_empty() {
             patches.push(patch);
@@ -70,10 +60,7 @@ pub fn parallel_windows(output: &mut [u8], operations: &[ValidatedPatchOperation
         return false;
     }
     patches.sort_unstable_by_key(|p| p.output().as_range().start);
-    if patches
-        .windows(2)
-        .any(|p| p[0].output().end() > p[1].output().as_range().start)
-    {
+    if patches.windows(2).any(|p| p[0].output().end() > p[1].output().as_range().start) {
         return false;
     }
     let mut pieces = Vec::with_capacity(patches.len());
@@ -87,8 +74,6 @@ pub fn parallel_windows(output: &mut [u8], operations: &[ValidatedPatchOperation
         remaining = tail;
         previous = range.end;
     }
-    pieces
-        .into_par_iter()
-        .for_each(|(out, patch)| copy_window(out, patch));
+    pieces.into_par_iter().for_each(|(out, patch)| copy_window(out, patch));
     true
 }

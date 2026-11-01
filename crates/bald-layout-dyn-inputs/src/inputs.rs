@@ -43,10 +43,8 @@ pub fn collect(
     let pre = match pre {
         Some(pre) => pre,
         None => {
-            let views: Vec<(usize, usize)> = placements
-                .iter()
-                .map(|placement| (placement.as_ptr() as usize, placement.len()))
-                .collect();
+            let views: Vec<(usize, usize)> =
+                placements.iter().map(|placement| (placement.as_ptr() as usize, placement.len())).collect();
             let flags: Vec<u64> = outsecs.secs.iter().map(|section| section.flags).collect();
             scan_pre(files, dsos, resolution, &views, &flags, scan_options, None)?
         }
@@ -84,10 +82,7 @@ pub fn collect(
             for &target in targets.iter() {
                 direct_ifuncs.insert(target);
                 if !scan_options.prepare.lld_exports {
-                    if scan_options.arch.is_aarch64()
-                        && !scan_options.pie
-                        && !scan_options.prepare.shared
-                    {
+                    if scan_options.arch.is_aarch64() && !scan_options.pie && !scan_options.prepare.shared {
                         iplt.canonical.insert(target);
                     }
                     continue;
@@ -105,11 +100,7 @@ pub fn collect(
             {
                 let object = &files[reference.file.index()];
                 let symbol = &object.symbols[reference.sym.index()];
-                let identity = (
-                    reference.file,
-                    object.sym_real_section(reference.sym.index()),
-                    symbol.st_value,
-                );
+                let identity = (reference.file, object.sym_real_section(reference.sym.index()), symbol.st_value);
                 if let Some(&slot) = ifunc_aliases.get(&identity) {
                     iplt.slots.insert(target, slot);
                     continue;
@@ -128,8 +119,8 @@ pub fn collect(
     if largest_got.len() >= 64 {
         got.reserve(largest_got, resolution.globals.len());
     }
-    let (import_flags, mut import_order) = dense_imports(&per_file_got, resolution.globals.len())
-        .unwrap_or_else(|| {
+    let (import_flags, mut import_order) =
+        dense_imports(&per_file_got, resolution.globals.len()).unwrap_or_else(|| {
             let mut flags: FxHashMap<GlobalId, RefFlags> = FxHashMap::default();
             let mut order = Vec::new();
             for scan in &per_file_got {
@@ -151,9 +142,7 @@ pub fn collect(
     );
     if let Some(ranks) = &symbol_order {
         import_order.sort_by_key(|id| ranks[id.index()]);
-    } else if scan_options.prepare.shared
-        && (scan_options.arch.is_aarch64() || scan_options.arch.is_riscv())
-    {
+    } else if scan_options.prepare.shared && (scan_options.arch.is_aarch64() || scan_options.arch.is_riscv()) {
         bald_layout_import_flags::order::gnu_ifuncs_last(files, resolution, &mut import_order);
     }
     let mut abs64_sites = Vec::with_capacity(files.len());
@@ -161,14 +150,8 @@ pub fn collect(
     let mut notoc_plt = false;
     let mut toc_base = false;
     let mut relaxed_imports = Vec::new();
-    let folded = bald_folded_sections::FoldedSections::new(
-        folds,
-        files.iter().map(|object| object.sections.len()),
-    );
-    let excluded = files.iter().any(|file| {
-        file.section_features
-            .has_excluded(scan_options.prepare.lld_exports)
-    });
+    let folded = bald_folded_sections::FoldedSections::new(folds, files.iter().map(|object| object.sections.len()));
+    let excluded = files.iter().any(|file| file.section_features.has_excluded(scan_options.prepare.lld_exports));
     if let Some(ranks) = &symbol_order {
         bald_layout_import_flags::order::iplt(&mut iplt, ranks);
     }
@@ -198,21 +181,16 @@ pub fn collect(
             let mut authenticated = Vec::new();
             let obj = &files[file];
             scan.absolute_sites.retain(|site| {
-                let auth = obj
-                    .relas_for(site.section().index())
-                    .unwrap()
-                    .at(site.relocation().index())
-                    .rtype()
+                let auth = obj.relas_for(site.section().index()).unwrap().at(site.relocation().index()).rtype()
                     == bald_aarch64_pauth::R_AARCH64_AUTH_ABS64;
                 if auth {
                     authenticated.push(*site);
                 }
                 !auth
             });
-            auth_data_sites.get_or_insert_with(Default::default).push((
-                bald_input_types::FileId::from_usize_unchecked(file),
-                authenticated,
-            ));
+            auth_data_sites
+                .get_or_insert_with(Default::default)
+                .push((bald_input_types::FileId::from_usize_unchecked(file), authenticated));
         }
         relaxed_imports.extend(scan.relaxed_imports);
         abs64_sites.push(scan.absolute_sites);
@@ -236,9 +214,7 @@ pub fn collect(
             | bald_got_types::GotEntry::TpOffAt(file, site) = key
             {
                 let object = &files[file.index()];
-                let relocation = object
-                    .relas_for(site.section().index())?
-                    .at(site.relocation().index());
+                let relocation = object.relas_for(site.section().index())?.at(site.relocation().index());
                 let symbol = bald_input_types::SymbolId::from_u32(relocation.sym());
                 let target = if symbol.index() < object.first_global {
                     bald_got_types::GotTarget::Local(file, symbol)
@@ -277,7 +253,8 @@ pub fn collect(
             let global = &resolution.globals[id.index()];
             global.strong_ref == Some(bald_resolve_types::StrongReference::Forced)
                 && matches!(global.def, Definition::Dynamic { source, .. } if source.dso().is_some())
-                && !import_flags.contains_key(id) && seen.insert(*id)
+                && !import_flags.contains_key(id)
+                && seen.insert(*id)
         }));
     }
     if !scan_options.prepare.lld_exports && scan_options.prepare.shared {
@@ -298,31 +275,19 @@ pub fn collect(
                 .copied()
                 .filter(|id| forced.contains(id))
                 .collect();
-            let dso_refs: rustc_hash::FxHashSet<_> = dsos
-                .iter()
-                .flat_map(|dso| &dso.refs)
-                .map(|reference| reference.name)
-                .collect();
+            let dso_refs: rustc_hash::FxHashSet<_> =
+                dsos.iter().flat_map(|dso| &dso.refs).map(|reference| reference.name).collect();
             naked_dynamic_imports.retain(|id| {
-                !forced.contains(id)
-                    || regular.contains(id)
-                    || dso_refs.contains(resolution.globals[id.index()].name)
+                !forced.contains(id) || regular.contains(id) || dso_refs.contains(resolution.globals[id.index()].name)
             });
         }
     }
     // A --defsym reference that became regular is no longer a naked import.
     if !resolution.defsym_aliases.is_empty() {
-        naked_dynamic_imports.retain(|id| {
-            matches!(
-                resolution.globals[id.index()].def,
-                Definition::Dynamic { .. }
-            )
-        });
+        naked_dynamic_imports.retain(|id| matches!(resolution.globals[id.index()].def, Definition::Dynamic { .. }));
     }
-    if matches!(
-        scan_options.arch,
-        bald_elf_types::Arch::X86_64 | bald_elf_types::Arch::X86
-    ) && !scan_options.prepare.shared
+    if matches!(scan_options.arch, bald_elf_types::Arch::X86_64 | bald_elf_types::Arch::X86)
+        && !scan_options.prepare.shared
         && !scan_options.prepare.lld_exports
     {
         crate::weak::direct_zero(

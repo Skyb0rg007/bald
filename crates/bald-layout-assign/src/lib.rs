@@ -59,27 +59,11 @@ pub fn assign_addresses<'link>(
     bin: Bin<'link>,
     shape: DynShape,
 ) -> Result<Layout<'link>> {
-    let AssignInputs {
-        cache,
-        storage,
-        diagnostics,
-        files,
-        options,
-        deletions,
-        folds,
-        incremental_recording,
-    } = inputs;
+    let AssignInputs { cache, storage, diagnostics, files, options, deletions, folds, incremental_recording } = inputs;
     let script_merge = bin.script_merge.clone();
-    let icf_folded = bald_folded_sections::FoldedSections::new(
-        folds,
-        files.iter().map(|file| file.sections.len()),
-    );
+    let icf_folded = bald_folded_sections::FoldedSections::new(folds, files.iter().map(|file| file.sections.len()));
     let reuse = bald_relink_reuse::Session::open_derived(cache, "elf-layout");
-    let Prepared {
-        mut layout,
-        mut symbols,
-        emit_reloc_secs,
-    } = prepare(
+    let Prepared { mut layout, mut symbols, emit_reloc_secs } = prepare(
         (reuse.as_deref(), diagnostics),
         storage,
         files,
@@ -107,10 +91,7 @@ pub fn assign_addresses<'link>(
                 symbols.script_syms.entry(alias.to_vec()).or_insert(value);
             }
             if let Some(section) = symbols.script_sym_sections.get(target).cloned() {
-                symbols
-                    .script_sym_sections
-                    .entry(alias.to_vec())
-                    .or_insert(section);
+                symbols.script_sym_sections.entry(alias.to_vec()).or_insert(section);
             }
         }
         if let Some(script) = options.sections.script {
@@ -128,10 +109,7 @@ pub fn assign_addresses<'link>(
             (options.sections.arch, options.sections.lld),
         )?;
     }
-    if let (Some(script), Some(choices)) = (
-        options.sections.script,
-        layout.script.type_choices.as_deref(),
-    ) {
+    if let (Some(script), Some(choices)) = (options.sections.script, layout.script.type_choices.as_deref()) {
         bald_script_symbol_types::apply_choices(script, files, resolution, choices);
     }
     if options.no_cross_refs {
@@ -175,60 +153,55 @@ pub fn assign_addresses<'link>(
         &mut sections.merge,
         &mut sections.merge_writes,
     )?;
-    let prep =
-        prepare_globals(GlobalPrepRequest {
-            crossrefs: options.no_cross_refs,
-            script: options.sections.script,
-            vaddr: symbols.vaddr,
-            base: layout.image.base,
-            outsecs: &layout.sections.outsecs,
-            by_name: &symbols.by_name,
-            arch: options.sections.arch,
-            relax_gp: options.relax_gp && !options.sections.pie,
-            shared: options.sections.shared,
-            strip_all: options.strip_all,
-            emit_relocs: options.emit_relocs,
-            resolution,
-            dyn_info: &mut layout.synthetic.dyn_info,
-            common_sec: symbols.common_sec,
-            tls_common_sec: symbols.tls_common_sec,
-            common_sec_base: symbols.block_bases.commons,
-            common_offsets: &symbols.common_offsets,
-            order: &layout.sections.order,
-            tls: layout.synthetic.tls,
-            script_gp: (symbols.script_syms)
-                .get(b"__global_pointer$".as_slice())
-                .copied(),
-            incremental_recording,
-            pac_iplt: layout
-                .synthetic
-                .ifunc_sections
-                .is_some_and(|sections| sections.pac),
-            lld: options.sections.lld,
-            ldata_segment: options.sections.control.ldata_segment,
-            bss_placed: options.sections.section_start.iter().any(|(name, _)| {
-                name == ".bss" || name == ".sbss" && options.sections.arch.is_riscv()
-            }),
-            relro_range: (
-                layout.image.relro_addr,
-                layout.image.relro_addr + layout.image.relro_size,
-            ),
-            empty_data_cursor: bald_layout_user_placement::empty_data::Cursor::new(options.sections.arch, options.sections.magic,
-                options.sections.control, options.sections.page_size, options.sections.common_page_size),
-            empty_data_skew: options.sections.magic == Default::default()
-                && options
-                    .sections
-                    .control
-                    .builtin_separate_code(options.sections.arch, false)
-                    == bald_layout_control::SeparateCode::Off,
-            empty_data_alignment: if options.sections.magic == Default::default()
-                || options.sections.magic == bald_args_elf::Magic::NMagic
-            {
-                options.sections.page_size
-            } else {
-                1
-            },
-        });
+    let prep = prepare_globals(GlobalPrepRequest {
+        crossrefs: options.no_cross_refs,
+        script: options.sections.script,
+        vaddr: symbols.vaddr,
+        base: layout.image.base,
+        outsecs: &layout.sections.outsecs,
+        by_name: &symbols.by_name,
+        arch: options.sections.arch,
+        relax_gp: options.relax_gp && !options.sections.pie,
+        shared: options.sections.shared,
+        strip_all: options.strip_all,
+        emit_relocs: options.emit_relocs,
+        resolution,
+        dyn_info: &mut layout.synthetic.dyn_info,
+        common_sec: symbols.common_sec,
+        tls_common_sec: symbols.tls_common_sec,
+        common_sec_base: symbols.block_bases.commons,
+        common_offsets: &symbols.common_offsets,
+        order: &layout.sections.order,
+        tls: layout.synthetic.tls,
+        script_gp: (symbols.script_syms).get(b"__global_pointer$".as_slice()).copied(),
+        incremental_recording,
+        pac_iplt: layout.synthetic.ifunc_sections.is_some_and(|sections| sections.pac),
+        lld: options.sections.lld,
+        ldata_segment: options.sections.control.ldata_segment,
+        bss_placed: options
+            .sections
+            .section_start
+            .iter()
+            .any(|(name, _)| name == ".bss" || name == ".sbss" && options.sections.arch.is_riscv()),
+        relro_range: (layout.image.relro_addr, layout.image.relro_addr + layout.image.relro_size),
+        empty_data_cursor: bald_layout_user_placement::empty_data::Cursor::new(
+            options.sections.arch,
+            options.sections.magic,
+            options.sections.control,
+            options.sections.page_size,
+            options.sections.common_page_size,
+        ),
+        empty_data_skew: options.sections.magic == Default::default()
+            && options.sections.control.builtin_separate_code(options.sections.arch, false)
+                == bald_layout_control::SeparateCode::Off,
+        empty_data_alignment: if options.sections.magic == Default::default()
+            || options.sections.magic == bald_args_elf::Magic::NMagic
+        {
+            options.sections.page_size
+        } else {
+            1
+        },
+    });
     let bulk_copies = layout.synthetic.dyn_info.as_mut().and_then(|dynamic| {
         bald_performance_policy::symbols::PRODUCTION
             .bulk_copy_assignment(dynamic.metadata.copies.len())
@@ -241,13 +214,9 @@ pub fn assign_addresses<'link>(
             .filter_map(|(name, section)| {
                 matches!(
                     section,
-                    bald_script_expr::eval::SymbolSection::Section(
-                        bald_script_env::SectionRef::Undefined
-                    ) | bald_script_expr::eval::SymbolSection::Input(
-                        bald_script_env::SectionRef::Undefined
-                    ) | bald_script_expr::eval::SymbolSection::BodyDot(
-                        bald_script_env::SectionRef::Undefined
-                    )
+                    bald_script_expr::eval::SymbolSection::Section(bald_script_env::SectionRef::Undefined)
+                        | bald_script_expr::eval::SymbolSection::Input(bald_script_env::SectionRef::Undefined)
+                        | bald_script_expr::eval::SymbolSection::BodyDot(bald_script_env::SectionRef::Undefined)
                 )
                 .then(|| resolution.lookup_idx(name))
                 .flatten()
@@ -256,18 +225,15 @@ pub fn assign_addresses<'link>(
         resolution.undefined_assigned.sort_unstable();
     }
     let gc_undefined = options.sections.gc_sections
-        && resolution
-            .undefined
-            .iter()
-            .any(|id| match resolution.globals[id.index()].def {
-                Definition::WeakUndef | Definition::DeferredUndef => true,
-                Definition::Dynamic { source, .. } => source.dso().is_none(),
-                Definition::Section(_)
-                | Definition::Common { .. }
-                | Definition::LinkerDefined
-                | Definition::Absolute { .. }
-                | Definition::DiscardedCommon { .. } => false,
-            });
+        && resolution.undefined.iter().any(|id| match resolution.globals[id.index()].def {
+            Definition::WeakUndef | Definition::DeferredUndef => true,
+            Definition::Dynamic { source, .. } => source.dso().is_none(),
+            Definition::Section(_)
+            | Definition::Common { .. }
+            | Definition::LinkerDefined
+            | Definition::Absolute { .. }
+            | Definition::DiscardedCommon { .. } => false,
+        });
     let header_index = resolution.lookup_idx(b"__ehdr_start");
     let headers = header_index
         .map(|_| {
@@ -282,10 +248,7 @@ pub fn assign_addresses<'link>(
                     declared: layout.script.script_phdrs.as_deref(),
                 },
                 symbols.script_syms.contains_key(b"__ehdr_start".as_slice())
-                    || resolution
-                        .linker_aliases
-                        .iter()
-                        .any(|(alias, _)| *alias == b"__ehdr_start"),
+                    || resolution.linker_aliases.iter().any(|(alias, _)| *alias == b"__ehdr_start"),
                 options.noinhibit_exec,
             )
         })
@@ -293,34 +256,22 @@ pub fn assign_addresses<'link>(
     let missing_header = headers.address.is_none()
         && header_index.is_some_and(|id| {
             let g = &resolution.globals[id.index()];
-            headers.auto(g.name)
-                && matches!(g.def, Definition::LinkerDefined | Definition::WeakUndef)
+            headers.auto(g.name) && matches!(g.def, Definition::LinkerDefined | Definition::WeakUndef)
         });
     let all_relocation_needed = missing_header
-        || (options.emit_relocs
-            && (!resolution.rejected_symbols.is_empty() || options.retain_symbols.is_some()))
-        || resolution.undefined.iter().any(|id| {
-            resolution.globals[id.index()].lost_copy != bald_resolve_types::LostCopy::None
-        });
+        || (options.emit_relocs && (!resolution.rejected_symbols.is_empty() || options.retain_symbols.is_some()))
+        || resolution
+            .undefined
+            .iter()
+            .any(|id| resolution.globals[id.index()].lost_copy != bald_resolve_types::LostCopy::None);
     let relocation_needed = if gc_undefined || all_relocation_needed {
-        let candidates =
-            (!all_relocation_needed && resolution.undefined_assigned.is_empty()).then(|| {
-                gc_relocation_candidates(
-                    resolution,
-                    layout
-                        .synthetic
-                        .dyn_info
-                        .as_ref()
-                        .map(|info| &info.metadata.dynsym_map),
-                )
-            });
-        relocation_globals(
-            files,
-            &layout.sections.placements,
-            resolution,
-            &layout.synthetic.eh,
-            candidates,
-        )?
+        let candidates = (!all_relocation_needed && resolution.undefined_assigned.is_empty()).then(|| {
+            gc_relocation_candidates(
+                resolution,
+                layout.synthetic.dyn_info.as_ref().map(|info| &info.metadata.dynsym_map),
+            )
+        });
+        relocation_globals(files, &layout.sections.placements, resolution, &layout.synthetic.eh, candidates)?
     } else {
         Vec::new()
     };
@@ -331,11 +282,7 @@ pub fn assign_addresses<'link>(
         &prep,
         GlobalResolvePolicy {
             headers,
-            script_metadata: bald_script_rejected::metadata::redefined(
-                files,
-                resolution,
-                options.sections.lld,
-            ),
+            script_metadata: bald_script_rejected::metadata::redefined(files, resolution, options.sections.lld),
             rejected: &resolution.rejected_symbols,
             shared: options.sections.shared,
             lld: options.sections.lld,
@@ -356,35 +303,24 @@ pub fn assign_addresses<'link>(
     let fast_regular_globals = prep.emit_symtab
         && !prep.record_origins
         && (relaxing
-            || (bald_performance_policy::symbols::PRODUCTION
-                .fast_global_records(resolution.globals.len())
+            || (bald_performance_policy::symbols::PRODUCTION.fast_global_records(resolution.globals.len())
                 && deletions.is_empty()));
     // Resolving a small run of RISC-V or LoongArch globals is cheaper than
     // scheduling a separate task for each subdivision, especially after GC
     // discards most definitions and relaxation repeats this pass.
     let symbols_per_task =
-        if relaxing && resolution.globals.len() / rayon::current_num_threads() >= 128 {
-            128
-        } else {
-            1
-        };
+        if relaxing && resolution.globals.len() / rayon::current_num_threads() >= 128 { 128 } else { 1 };
     // ICF-folded sections stay out of `.symtab` unless --emit-relocs needs them.
-    let folded =
-        (prep.emit_symtab && !options.emit_relocs && !icf_folded.is_empty()).then_some(&icf_folded);
+    let folded = (prep.emit_symtab && !options.emit_relocs && !icf_folded.is_empty()).then_some(&icf_folded);
     // Records are dropped as each global resolves (see `defined_in_folded`).
     let aliases: FxHashSet<usize> = if folded.is_some() {
-        resolution
-            .defsym_aliases
-            .iter()
-            .map(|id| id.index())
-            .collect()
+        resolution.defsym_aliases.iter().map(|id| id.index()).collect()
     } else {
         FxHashSet::default()
     };
     let keep_record = |index, global: &bald_resolve_types::Global<'link>| {
         folded.is_none_or(|folded| {
-            !defined_in_folded(files, global, folded)
-                || (!aliases.is_empty() && aliases.contains(&index))
+            !defined_in_folded(files, global, folded) || (!aliases.is_empty() && aliases.contains(&index))
         })
     };
     let mut global_records = if prep.emit_symtab {
@@ -417,21 +353,12 @@ pub fn assign_addresses<'link>(
         // The only failure is malformed input. Keep Result off Rayon's
         // per-item plumbing and publish the rare error through one slot.
         let val_err = std::sync::Mutex::new(None);
-        resolution
-            .globals
-            .par_iter_mut()
-            .with_min_len(symbols_per_task)
-            .enumerate()
-            .for_each(|(index, global)| {
-                if let Err(error) = resolve_context.resolve_general(index, global) {
-                    *val_err
-                        .lock()
-                        .unwrap_or_else(|poisoned| poisoned.into_inner()) = Some(error);
-                }
-            });
-        let validation_error = val_err
-            .into_inner()
-            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        resolution.globals.par_iter_mut().with_min_len(symbols_per_task).enumerate().for_each(|(index, global)| {
+            if let Err(error) = resolve_context.resolve_general(index, global) {
+                *val_err.lock().unwrap_or_else(|poisoned| poisoned.into_inner()) = Some(error);
+            }
+        });
+        let validation_error = val_err.into_inner().unwrap_or_else(|poisoned| poisoned.into_inner());
         if let Some(error) = validation_error {
             return Err(error);
         }
@@ -471,11 +398,8 @@ pub fn assign_addresses<'link>(
                     SectionRef::Undefined => return None,
                 };
                 let global = resolution.lookup_idx(name)?;
-                (matches!(
-                    resolution.globals[global.index()].def,
-                    bald_resolve_types::Definition::LinkerDefined
-                ))
-                .then_some((global, index as u32))
+                (matches!(resolution.globals[global.index()].def, bald_resolve_types::Definition::LinkerDefined))
+                    .then_some((global, index as u32))
             })
             .collect();
         if !indices.is_empty() {
@@ -489,23 +413,23 @@ pub fn assign_addresses<'link>(
             b"end",
             b"_edata",
             b"edata",
-            b"__bss_start", b"__data_start", b"__bss_start__", b"__bss_end__", b"_bss_end__", b"__end__", b"__DATA_BEGIN__", b"__SDATA_BEGIN__", b"__BSS_END__",
+            b"__bss_start",
+            b"__data_start",
+            b"__bss_start__",
+            b"__bss_end__",
+            b"_bss_end__",
+            b"__end__",
+            b"__DATA_BEGIN__",
+            b"__SDATA_BEGIN__",
+            b"__BSS_END__",
         ] {
             if !symbols.script_syms.contains_key(name)
                 && let Some(global) = resolution.lookup_idx(name)
-                && matches!(
-                    resolution.globals[global.index()].def,
-                    Definition::LinkerDefined
-                )
-                && let Some(owner) = prep.empty_bound_owner(
-                    name,
-                    resolution.globals[global.index()].value.resolved_value(),
-                )
+                && matches!(resolution.globals[global.index()].def, Definition::LinkerDefined)
+                && let Some(owner) =
+                    prep.empty_bound_owner(name, resolution.globals[global.index()].value.resolved_value())
             {
-                resolution
-                    .script_sections
-                    .get_or_insert_with(Default::default)
-                    .insert(global, owner.index() as u32);
+                resolution.script_sections.get_or_insert_with(Default::default).insert(global, owner.index() as u32);
             }
         }
     }
@@ -513,17 +437,13 @@ pub fn assign_addresses<'link>(
     if options.no_cross_refs {
         let mut owners = resolution.cross_ref_sections.take().unwrap_or_default();
         for (index, global) in resolution.globals.iter().enumerate() {
-            if !matches!(global.def, Definition::LinkerDefined)
-                || symbols.script_syms.contains_key(global.name)
-            {
+            if !matches!(global.def, Definition::LinkerDefined) || symbols.script_syms.contains_key(global.name) {
                 continue;
             }
             let name = match global.name {
                 b"__init_array_start" | b"__init_array_end" => Some(b".init_array".as_slice()),
                 b"__fini_array_start" | b"__fini_array_end" => Some(b".fini_array".as_slice()),
-                b"__preinit_array_start" | b"__preinit_array_end" => {
-                    Some(b".preinit_array".as_slice())
-                }
+                b"__preinit_array_start" | b"__preinit_array_end" => Some(b".preinit_array".as_slice()),
                 b"_DYNAMIC" => Some(b".dynamic".as_slice()),
                 _ => global
                     .name
@@ -532,10 +452,7 @@ pub fn assign_addresses<'link>(
                     .map(|suffix| resolution.start_stop_section(suffix)),
             };
             if options.sections.lld
-                && matches!(
-                    global.name,
-                    b"__ehdr_start" | b"__executable_start" | b"_TLS_MODULE_BASE_"
-                )
+                && matches!(global.name, b"__ehdr_start" | b"__executable_start" | b"_TLS_MODULE_BASE_")
             {
                 owners.symbols.insert(
                     bald_input_types::GlobalId::from_usize_unchecked(index),
@@ -565,35 +482,20 @@ pub fn assign_addresses<'link>(
                     .synthetic
                     .dyn_info
                     .as_ref()
-                    .and_then(|d| {
-                        d.layout
-                            .plt
-                            .entries()
-                            .map(|p| p.got)
-                            .or(d.layout.plt.reserved())
-                    })
+                    .and_then(|d| d.layout.plt.entries().map(|p| p.got).or(d.layout.plt.reserved()))
                     .filter(|_| {
-                        matches!(
-                            options.sections.arch,
-                            bald_elf_types::Arch::X86 | bald_elf_types::Arch::X86_64
-                        )
+                        matches!(options.sections.arch, bald_elf_types::Arch::X86 | bald_elf_types::Arch::X86_64)
                     })
                     .or_else(|| {
-                        matches!(
-                            options.sections.arch,
-                            bald_elf_types::Arch::X86 | bald_elf_types::Arch::X86_64
-                        )
-                        .then(|| symbols.by_name.get(b".got.plt".as_slice()).copied())
-                        .flatten()
+                        matches!(options.sections.arch, bald_elf_types::Arch::X86 | bald_elf_types::Arch::X86_64)
+                            .then(|| symbols.by_name.get(b".got.plt".as_slice()).copied())
+                            .flatten()
                     })
                     .or(layout.synthetic.got_sec),
                 _ => name.and_then(|name| symbols.by_name.get(name)).copied(),
             };
             if let Some(section) = section {
-                owners.symbols.insert(
-                    bald_input_types::GlobalId::from_usize_unchecked(index),
-                    section.index() as u32,
-                );
+                owners.symbols.insert(bald_input_types::GlobalId::from_usize_unchecked(index), section.index() as u32);
             }
         }
         let present = !owners.symbols.is_empty()
@@ -607,9 +509,8 @@ pub fn assign_addresses<'link>(
     }
     alias_records(&mut global_records, resolution, options.sections.lld);
     // --retain-symbols-file: the file lists the only names `.symtab` keeps.
-    let retain_set: Option<FxHashSet<&[u8]>> = options
-        .retain_symbols
-        .map(|names| names.iter().map(Vec::as_slice).collect());
+    let retain_set: Option<FxHashSet<&[u8]>> =
+        options.retain_symbols.map(|names| names.iter().map(Vec::as_slice).collect());
     if let Some(retain) = &retain_set {
         filter_global_records(&mut global_records, retain, &relocation_needed);
     }
@@ -646,12 +547,7 @@ pub fn assign_addresses<'link>(
                     records,
                     prep.record_origins,
                     |record| is_local_record(&record.symbol, record.name),
-                    |record, is_local| {
-                        (
-                            symtab_record(record.symbol, record.name, is_local, versions),
-                            record.origin,
-                        )
-                    },
+                    |record, is_local| (symtab_record(record.symbol, record.name, is_local, versions), record.origin),
                 ),
                 GlobalRecords::Fast(records) => compact_global_records(
                     records,
@@ -666,8 +562,7 @@ pub fn assign_addresses<'link>(
     prep.check_local_tls(|file| files[file].name)?;
     let mut values = Vec::with_capacity(per_file.len());
     let mut symbol_flags = Vec::with_capacity(per_file.len());
-    let mut local_chunks: Vec<SymChunk<'link>> =
-        Vec::with_capacity(if prep.emit_symtab { per_file.len() } else { 0 });
+    let mut local_chunks: Vec<SymChunk<'link>> = Vec::with_capacity(if prep.emit_symtab { per_file.len() } else { 0 });
     let mut local_idxs = Vec::with_capacity(if prep.emit_symtab { per_file.len() } else { 0 });
     for file in per_file {
         values.push(file.values);
@@ -682,25 +577,12 @@ pub fn assign_addresses<'link>(
     }
     let mut global_syms = global_syms;
     if prep.emit_symtab && options.sections.arch == bald_elf_types::Arch::Sparc64 {
-        registers::append(
-            files,
-            &mut global_syms,
-            &mut global_origins,
-            prep.record_origins,
-        )?;
+        registers::append(files, &mut global_syms, &mut global_origins, prep.record_origins)?;
     }
     if prep.emit_symtab
-        && let Some(file) = files
-            .iter()
-            .position(|file| file.name == bald_arm_cmse::OBJECT_NAME)
+        && let Some(file) = files.iter().position(|file| file.name == bald_arm_cmse::OBJECT_NAME)
     {
-        claim_veneers(
-            storage,
-            &mut global_syms,
-            &mut local_chunks[file],
-            &mut local_idxs[file],
-            options.emit_relocs,
-        );
+        claim_veneers(storage, &mut global_syms, &mut local_chunks[file], &mut local_idxs[file], options.emit_relocs);
     }
     // End the last FILE scope before demoted globals.
     if local_globals != 0 {
@@ -722,17 +604,14 @@ pub fn assign_addresses<'link>(
     let present = |symbol: &Sym, name: &[u8]| 1 + u8::from(is_local_record(symbol, name));
     let global_present: Vec<u8> = match &global_records {
         _ if emit_reloc_secs.is_empty() || !prep.emit_symtab => Vec::new(),
-        GlobalRecords::General(records) => (records.iter())
-            .map(|r| r.as_ref().map_or(0, |r| present(&r.symbol, r.name)))
-            .collect(),
-        GlobalRecords::Fast(records) => (records.iter())
-            .map(|r| r.as_ref().map_or(0, |r| present(&r.symbol, r.name)))
-            .collect(),
+        GlobalRecords::General(records) => {
+            (records.iter()).map(|r| r.as_ref().map_or(0, |r| present(&r.symbol, r.name))).collect()
+        }
+        GlobalRecords::Fast(records) => {
+            (records.iter()).map(|r| r.as_ref().map_or(0, |r| present(&r.symbol, r.name))).collect()
+        }
     };
-    let EmitRelocOutput {
-        emit_relocs,
-        section_syms,
-    } = build_emit_relocs(EmitRelocInputs {
+    let EmitRelocOutput { emit_relocs, section_syms } = build_emit_relocs(EmitRelocInputs {
         storage,
         files,
         resolution,
@@ -752,13 +631,7 @@ pub fn assign_addresses<'link>(
         values: &values,
         symbol_flags: &symbol_flags,
         global_flags: &layout.synthetic.global_flags,
-        iplt: (
-            &layout.synthetic.iplt,
-            layout
-                .synthetic
-                .ifunc_sections
-                .map(|sections| sections.iplt),
-        ),
+        iplt: (&layout.synthetic.iplt, layout.synthetic.ifunc_sections.map(|sections| sections.iplt)),
         x86_relax: options.finish.x86_relax,
         lld: options.sections.lld,
         pic: options.finish.pie || options.finish.shared,
@@ -815,16 +688,7 @@ fn number_locals<'link>(storage: &'link LinkStorage, chunks: &mut [SymChunk<'lin
         let renamed: Vec<_> = chunk
             .iter()
             .zip(names)
-            .map(|(&(sym, name), numbered)| {
-                (
-                    sym,
-                    if numbered.is_empty() {
-                        name
-                    } else {
-                        &numbered[..]
-                    },
-                )
-            })
+            .map(|(&(sym, name), numbered)| (sym, if numbered.is_empty() { name } else { &numbered[..] }))
             .collect();
         // SAFETY: metadata teardown drops owned containers without reading borrowed input.
         *chunk = unsafe { storage.retain_borrowed(renamed) }.as_slice();
@@ -855,39 +719,23 @@ fn claim_veneers<'link>(
     if emit_relocs || claimed.is_empty() {
         return;
     }
-    let keep: Vec<bool> = locals
-        .iter()
-        .map(|(_, name)| !claimed.contains(name))
-        .collect();
-    let kept: Vec<(Sym, &'link [u8])> = locals
-        .iter()
-        .zip(&keep)
-        .filter_map(|(local, &keep)| keep.then_some(*local))
-        .collect();
+    let keep: Vec<bool> = locals.iter().map(|(_, name)| !claimed.contains(name)).collect();
+    let kept: Vec<(Sym, &'link [u8])> =
+        locals.iter().zip(&keep).filter_map(|(local, &keep)| keep.then_some(*local)).collect();
     // SAFETY: metadata teardown drops owned containers without reading borrowed input.
     *locals = unsafe { storage.retain_borrowed(kept) }.as_slice();
     if !indices.is_empty() {
-        let kept: Vec<u32> = indices
-            .iter()
-            .zip(&keep)
-            .filter_map(|(&index, &keep)| keep.then_some(index))
-            .collect();
+        let kept: Vec<u32> = indices.iter().zip(&keep).filter_map(|(&index, &keep)| keep.then_some(index)).collect();
         *indices = storage.retain(kept).as_slice();
     }
 }
 #[inline(never)]
-fn assign_bulk_copies(
-    layout: &mut PreparedLayout<'_>,
-    resolution: &mut Resolution<'_>,
-    copies: Vec<CopyRelocation>,
-) {
+fn assign_bulk_copies(layout: &mut PreparedLayout<'_>, resolution: &mut Resolution<'_>, copies: Vec<CopyRelocation>) {
     let dynamic = layout.synthetic.dyn_info.as_mut().unwrap();
     for copy in copies.iter().rev() {
         if let Some(global) = resolution.globals.get_mut(copy.global.index())
             && matches!(global.def, Definition::Dynamic { .. })
-            && dynamic
-                .plt_addr(&layout.sections.outsecs, copy.global)
-                .is_none()
+            && dynamic.plt_addr(&layout.sections.outsecs, copy.global).is_none()
         {
             global.value = SymbolValue::resolved(copy.address);
         }
@@ -923,10 +771,7 @@ fn moved_from_removed_sections(
             *section = match section {
                 SymbolSection::BodyDot(_) => SymbolSection::BodyDot(SectionRef::Output(kept.get())),
                 SymbolSection::Input(_) => SymbolSection::Input(SectionRef::Output(kept.get())),
-                SymbolSection::Absolute
-                | SymbolSection::Dot
-                | SymbolSection::DotIn(_)
-                | SymbolSection::Section(_) => {
+                SymbolSection::Absolute | SymbolSection::Dot | SymbolSection::DotIn(_) | SymbolSection::Section(_) => {
                     SymbolSection::Section(SectionRef::Output(kept.get()))
                 }
             };

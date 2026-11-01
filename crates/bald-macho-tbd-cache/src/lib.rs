@@ -9,12 +9,7 @@ use std::path::{Path, PathBuf};
 
 const MAX: usize = 16 << 20;
 
-fn raw(
-    path: &Path,
-    data: &[u8],
-    arch: Option<&str>,
-    metadata: bool,
-) -> bald_error::Result<MachoDylib> {
+fn raw(path: &Path, data: &[u8], arch: Option<&str>, metadata: bool) -> bald_error::Result<MachoDylib> {
     if metadata {
         bald_macho_dylib::parse_tbd_metadata_bytes(path, data, arch)
     } else {

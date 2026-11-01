@@ -6,8 +6,8 @@ use bald_elf_replace_image::{Image, Import};
 use bald_elf_replace_object::Object;
 use bald_elf_replace_reloc::{Context, Target, needs_got};
 use bald_elf_types::{
-    R_X86_64_PC32, R_X86_64_PLT32, SHF_EXECINSTR, SHN_ABS, SHN_COMMON, SHN_UNDEF, STB_LOCAL,
-    STB_WEAK, STT_GNU_IFUNC, STT_SECTION,
+    R_X86_64_PC32, R_X86_64_PLT32, SHF_EXECINSTR, SHN_ABS, SHN_COMMON, SHN_UNDEF, STB_LOCAL, STB_WEAK, STT_GNU_IFUNC,
+    STT_SECTION,
 };
 use rustc_hash::FxHashMap;
 pub fn resolve(
@@ -19,23 +19,18 @@ pub fn resolve(
     options: &Options,
     plan: &mut Plan,
 ) -> Result<(), String> {
-    let context = Context {
-        pie: options.pie,
-        relax: options.relax,
-        lld: options.lld,
-        tls_end: image.tls.map(|tls| tls.end),
-    };
+    let context =
+        Context { pie: options.pie, relax: options.relax, lld: options.lld, tls_end: image.tls.map(|tls| tls.end) };
     // Shared across objects: one stub and one slot per import or name.
     let mut stubs: FxHashMap<Vec<u8>, u64> = FxHashMap::default();
     let mut slots: FxHashMap<Vec<u8>, u64> = FxHashMap::default();
     for (k, (object, _)) in objects.iter().enumerate() {
         let mut targets: Vec<Option<Target>> = vec![None; object.symbols.len()];
         let laid = &plan.objects[k];
-        let mut used: Vec<(usize, Vec<bald_elf_replace_elf::Rela>)> =
-            (0..object.elf.sections.len())
-                .filter(|&i| laid.live[i])
-                .map(|i| (i, object.applied_relocations_of(i)))
-                .collect();
+        let mut used: Vec<(usize, Vec<bald_elf_replace_elf::Rela>)> = (0..object.elf.sections.len())
+            .filter(|&i| laid.live[i])
+            .map(|i| (i, object.applied_relocations_of(i)))
+            .collect();
         if let (Some(eh), Some(section)) = (&laid.eh, laid.eh_section) {
             used.push((section, eh.relocations.clone()));
         }
@@ -46,9 +41,7 @@ pub fn resolve(
                     continue;
                 }
                 let target = symbol_target(k, index, objects, plan, image_globals, imports)?;
-                *targets
-                    .get_mut(index)
-                    .ok_or("a relocation names no symbol")? = Some(target);
+                *targets.get_mut(index).ok_or("a relocation names no symbol")? = Some(target);
             }
         }
         // Direct calls to imports go through stubs; unrelaxable GOT loads
@@ -74,9 +67,7 @@ pub fn resolve(
                                 .and_then(|at| bytes.get(at as usize))
                                 .is_some_and(|opcode| matches!(*opcode, 0xe8 | 0xe9)))
                     {
-                        return Err(
-                            "a non-call PC-relative import reference needs a full link".into()
-                        );
+                        return Err("a non-call PC-relative import reference needs a full link".into());
                     }
                     if let Some(address) = import.plt {
                         target.address = address;
@@ -87,13 +78,7 @@ pub fn resolve(
                         None => {
                             let slot = match import.plt_got.or(import.got) {
                                 Some(slot) => slot,
-                                None => slot_for(
-                                    &mut slots,
-                                    &name,
-                                    areas,
-                                    plan,
-                                    Slot::Import(import.index),
-                                )?,
+                                None => slot_for(&mut slots, &name, areas, plan, Slot::Import(import.index))?,
                             };
                             let at = areas.code.take(8, 8)?;
                             plan.stubs.push((at, slot));
@@ -105,15 +90,7 @@ pub fn resolve(
                     continue;
                 }
                 if target.got.is_none()
-                    && needs_got(
-                        rela.kind,
-                        bytes,
-                        rela.offset,
-                        rela.addend,
-                        target,
-                        executable,
-                        &context,
-                    )
+                    && needs_got(rela.kind, bytes, rela.offset, rela.addend, target, executable, &context)
                 {
                     let value = match import {
                         Some(import) => Slot::Import(import.index),
@@ -159,10 +136,7 @@ fn symbol_target(
 ) -> Result<Target, String> {
     let object = objects[k].0;
     let laid = &plan.objects[k];
-    let symbol = *object
-        .symbols
-        .get(index)
-        .ok_or("a relocation names no symbol")?;
+    let symbol = *object.symbols.get(index).ok_or("a relocation names no symbol")?;
     let name = object.symbol_name(index);
     let defined = |address: u64, size: u64| Target {
         address,
@@ -171,10 +145,7 @@ fn symbol_target(
         ..Target::default()
     };
     if symbol.shndx == u32::from(SHN_ABS) {
-        return Ok(Target {
-            absolute: true,
-            ..defined(symbol.value, symbol.size)
-        });
+        return Ok(Target { absolute: true, ..defined(symbol.value, symbol.size) });
     }
     if symbol.shndx == u32::from(SHN_COMMON) {
         return Err("a changed object has common symbols".into());
@@ -184,17 +155,9 @@ fn symbol_target(
     }
     if symbol.binding() == STB_LOCAL || symbol.kind() == STT_SECTION {
         let section = symbol.shndx as usize;
-        let address = laid
-            .address
-            .get(section)
-            .copied()
-            .flatten()
-            .ok_or_else(|| {
-                format!(
-                    "a live reference to {} is to a section the patch drops",
-                    String::from_utf8_lossy(name)
-                )
-            })?;
+        let address = laid.address.get(section).copied().flatten().ok_or_else(|| {
+            format!("a live reference to {} is to a section the patch drops", String::from_utf8_lossy(name))
+        })?;
         return Ok(defined(address + symbol.value, symbol.size));
     }
     // A global: the changed objects' own definitions first, then the image's.
@@ -207,10 +170,7 @@ fn symbol_target(
         if global.kind() == STT_GNU_IFUNC {
             return Err("an image indirect function needs a full link".into());
         }
-        return Ok(Target {
-            absolute: global.shndx == u32::from(SHN_ABS),
-            ..defined(global.value, global.size)
-        });
+        return Ok(Target { absolute: global.shndx == u32::from(SHN_ABS), ..defined(global.value, global.size) });
     }
     if let Some(import) = imports.get(name) {
         return Ok(Target {
@@ -227,13 +187,7 @@ fn symbol_target(
         && !name.starts_with(b"__start_")
         && !name.starts_with(b"__stop_")
     {
-        return Ok(Target {
-            weak_undefined: true,
-            ..Target::default()
-        });
+        return Ok(Target { weak_undefined: true, ..Target::default() });
     }
-    Err(format!(
-        "{} would need a new definition or import",
-        String::from_utf8_lossy(name)
-    ))
+    Err(format!("{} would need a new definition or import", String::from_utf8_lossy(name)))
 }

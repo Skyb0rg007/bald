@@ -8,8 +8,5 @@ fn apple_arm64_bitcode_requires_the_apple_backend() {
     let bytes = include_bytes!("fixtures/apple-arm64-probe-stack.bc");
     assert!(apple_producer(bytes));
     assert_eq!(producer_major(bytes), None);
-    assert_eq!(
-        target_triple(bytes),
-        Some(b"arm64-apple-macosx26.0.0".as_slice())
-    );
+    assert_eq!(target_triple(bytes), Some(b"arm64-apple-macosx26.0.0".as_slice()));
 }

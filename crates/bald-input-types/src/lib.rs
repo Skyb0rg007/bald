@@ -2,9 +2,7 @@ pub mod symbol_features;
 use anyhow::{Context, Result, bail};
 use bald_elf_abi::{Shdr, Sym};
 use bald_elf_types::{Arch, SHN_LORESERVE, SHN_UNDEF, SHN_XINDEX, SHT_NOBITS, SHT_NULL};
-use bald_error::implementation::{
-    anyhow_context_message as context_error, integer_context as integer,
-};
+use bald_error::implementation::{anyhow_context_message as context_error, integer_context as integer};
 use bald_input_name::{NameHashKeys, c_str, c_str_hash2};
 use bald_input_relocations::lazy::{LazyRelocations, ScratchRelocations};
 use bald_input_storage::LinkStorage;
@@ -19,18 +17,7 @@ macro_rules! index_type {
     ($name:ident, $description:literal) => {
         #[doc = $description]
         #[repr(transparent)]
-        #[derive(
-            Clone,
-            Copy,
-            Debug,
-            PartialEq,
-            Eq,
-            PartialOrd,
-            Ord,
-            Hash,
-            bytemuck::Pod,
-            bytemuck::Zeroable,
-        )]
+        #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, bytemuck::Pod, bytemuck::Zeroable)]
         pub struct $name(u32);
         impl $name {
             #[inline]
@@ -65,24 +52,12 @@ macro_rules! index_type {
 index_type!(FileId, "Index of a regular input file within one link.");
 index_type!(DsoId, "Index of a shared-object input within one link.");
 index_type!(SectionId, "Index of a section within one input file.");
-index_type!(
-    ComdatGroupId,
-    "Index of a decoded COMDAT group within one input file."
-);
+index_type!(ComdatGroupId, "Index of a decoded COMDAT group within one input file.");
 index_type!(SymbolId, "Index of a symbol within one input file.");
-index_type!(
-    RelocationId,
-    "Index of a relocation within one input section."
-);
+index_type!(RelocationId, "Index of a relocation within one input section.");
 index_type!(GlobalId, "Index of a symbol in the resolved global table.");
-index_type!(
-    SymbolTableId,
-    "Index of an entry in the output ELF .symtab."
-);
-index_type!(
-    DynamicSymbolId,
-    "Index of a symbol in the output dynamic-symbol table."
-);
+index_type!(SymbolTableId, "Index of an entry in the output ELF .symtab.");
+index_type!(DynamicSymbolId, "Index of a symbol in the output dynamic-symbol table.");
 
 /// A symbol's complete 64-bit link-time value. Per-symbol flags carry undefined state.
 #[repr(transparent)]
@@ -96,11 +71,7 @@ impl SymbolValue {
     }
     #[inline]
     pub const fn get(self, flags: u8) -> Option<u64> {
-        if flags & symbol_flags::DEFERRED != 0 {
-            None
-        } else {
-            Some(self.0)
-        }
+        if flags & symbol_flags::DEFERRED != 0 { None } else { Some(self.0) }
     }
     #[inline]
     pub const fn resolved_value(self) -> u64 {
@@ -129,10 +100,7 @@ impl InputSymbolId {
 
     #[inline]
     pub const fn from_usize_unchecked(file: usize, sym: usize) -> Self {
-        Self::new(
-            FileId::from_usize_unchecked(file),
-            SymbolId::from_usize_unchecked(sym),
-        )
+        Self::new(FileId::from_usize_unchecked(file), SymbolId::from_usize_unchecked(sym))
     }
 }
 
@@ -164,10 +132,7 @@ impl InputSectionId {
 
     #[inline]
     pub const fn from_usize_unchecked(file: usize, section: usize) -> Self {
-        Self::new(
-            FileId::from_usize_unchecked(file),
-            SectionId::from_usize_unchecked(section),
-        )
+        Self::new(FileId::from_usize_unchecked(file), SectionId::from_usize_unchecked(section))
     }
 
     #[inline]
@@ -205,18 +170,12 @@ pub struct SectionRelocationId {
 impl SectionRelocationId {
     #[inline]
     const fn new(section: SectionId, relocation: RelocationId) -> Self {
-        Self {
-            section,
-            relocation,
-        }
+        Self { section, relocation }
     }
 
     #[inline]
     pub const fn from_usize_unchecked(section: usize, relocation: usize) -> Self {
-        Self::new(
-            SectionId::from_usize_unchecked(section),
-            RelocationId::from_usize_unchecked(relocation),
-        )
+        Self::new(SectionId::from_usize_unchecked(section), RelocationId::from_usize_unchecked(relocation))
     }
 
     #[inline]
@@ -247,10 +206,7 @@ pub struct SectionFold {
 impl SectionFold {
     #[inline]
     pub const fn new(removed: InputSectionId, representative: InputSectionId) -> Self {
-        Self {
-            removed,
-            representative,
-        }
+        Self { removed, representative }
     }
 
     #[inline]
@@ -264,8 +220,7 @@ impl SectionFold {
     }
 }
 
-const _: [(); std::mem::size_of::<((u32, u32), (u32, u32))>()] =
-    [(); std::mem::size_of::<SectionFold>()];
+const _: [(); std::mem::size_of::<((u32, u32), (u32, u32))>()] = [(); std::mem::size_of::<SectionFold>()];
 
 // RISC-V ELF header flags. RVC and TSO describe capabilities and merge by
 // union; the remaining public ABI fields must agree across every input.
@@ -286,9 +241,7 @@ pub fn merge_riscv_eflags(arch: Arch, flags: impl IntoIterator<Item = u32>) -> R
     // RV64ILP32 names 64-bit code with 32-bit pointers; on an ELFCLASS32
     // object it describes a machine the file is not for.
     if matches!(arch, Arch::Riscv32 | Arch::Riscv32Be)
-        && flags
-            .peek()
-            .is_some_and(|first| first & EF_RISCV_RV64ILP32 != 0)
+        && flags.peek().is_some_and(|first| first & EF_RISCV_RV64ILP32 != 0)
     {
         bail!("RV32 input claims the RV64ILP32 ABI");
     }
@@ -427,11 +380,7 @@ impl SectionNameLength {
 
     #[inline]
     pub const fn get(self) -> Option<usize> {
-        if self.0 == 0 {
-            None
-        } else {
-            Some((self.0 - 1) as usize)
-        }
+        if self.0 == 0 { None } else { Some((self.0 - 1) as usize) }
     }
 }
 
@@ -606,8 +555,7 @@ pub fn aligned_slice<'link, T: bytemuck::Pod>(
     what: &str,
 ) -> Result<&'link [T]> {
     let offset = usize::try_from(offset).map_err(|e| integer(e, "file offset is too large"))?;
-    let Some(end) = bald_binary_read::array_end(data, offset, count, std::mem::size_of::<T>())
-    else {
+    let Some(end) = bald_binary_read::array_end(data, offset, count, std::mem::size_of::<T>()) else {
         bail!(
             "{what} out of bounds (offset {offset}, count {count}, entry size {}, file size {})",
             std::mem::size_of::<T>(),
@@ -618,9 +566,7 @@ pub fn aligned_slice<'link, T: bytemuck::Pod>(
     match bytemuck::try_cast_slice(bytes) {
         Ok(s) => Ok(s),
         // Misaligned: copy this range into an aligned buffer and cast that.
-        Err(_) => Ok(bytemuck::cast_slice(
-            storage.with_arena(|arena| arena.aligned_copy(bytes)),
-        )),
+        Err(_) => Ok(bytemuck::cast_slice(storage.with_arena(|arena| arena.aligned_copy(bytes)))),
     }
 }
 
@@ -634,11 +580,7 @@ impl<'link> ObjectFile<'link> {
     #[inline]
     pub fn sym_shndx(&self, i: usize) -> u32 {
         let raw = self.symbols[i].st_shndx;
-        if raw == SHN_XINDEX {
-            self.shndx_ext[i]
-        } else {
-            raw as u32
-        }
+        if raw == SHN_XINDEX { self.shndx_ext[i] } else { raw as u32 }
     }
 
     /// The section symbol `i` is defined in, or None when it has no real
@@ -671,9 +613,7 @@ impl<'link> ObjectFile<'link> {
             // In bounds by construction for an eagerly measured length. A
             // lazy entry deliberately takes the cold bounded fallback below.
             if let Some(len) = len
-                && start
-                    .checked_add(len)
-                    .is_some_and(|end| end <= self.shstrtab.len())
+                && start.checked_add(len).is_some_and(|end| end <= self.shstrtab.len())
             {
                 return &self.shstrtab[start..start + len];
             }
@@ -691,9 +631,7 @@ impl<'link> ObjectFile<'link> {
     #[cold]
     pub fn sym_display_name(&self, si: usize) -> std::borrow::Cow<'link, str> {
         let name = self.sym_name(&self.symbols[si]);
-        let section = self
-            .sym_real_section(si)
-            .and_then(|s| self.sections.get(s.index()));
+        let section = self.sym_real_section(si).and_then(|s| self.sections.get(s.index()));
         String::from_utf8_lossy(match section {
             Some(section) if name.is_empty() => self.section_name(section),
             _ => name,
@@ -722,14 +660,9 @@ impl<'link> ObjectFile<'link> {
 
     /// Name + routing sample + keyed identity hash (see `name_confirm`).
     #[inline(always)]
-    pub fn sym_name_hashed2_at(
-        &self,
-        name_hash_keys: &NameHashKeys,
-        sym_idx: usize,
-    ) -> (&'link [u8], u64, u64) {
+    pub fn sym_name_hashed2_at(&self, name_hash_keys: &NameHashKeys, sym_idx: usize) -> (&'link [u8], u64, u64) {
         if sym_idx >= self.first_global
-            && let Some(&GsymMeta { len, h, c, .. }) =
-                self.gsym_meta.get(sym_idx - self.first_global)
+            && let Some(&GsymMeta { len, h, c, .. }) = self.gsym_meta.get(sym_idx - self.first_global)
         {
             let start = self.symbols[sym_idx].st_name as usize;
             if start < self.strtab.len() {
@@ -788,33 +721,18 @@ impl<'link> ObjectFile<'link> {
     }
 
     /// Validated contents of a `SHT_GROUP` section.
-    pub fn group_content(
-        &self,
-        storage: &'link LinkStorage,
-        idx: usize,
-    ) -> Result<GroupContent<'link>> {
+    pub fn group_content(&self, storage: &'link LinkStorage, idx: usize) -> Result<GroupContent<'link>> {
         let shdr = &self.sections[idx];
         let count = (shdr.sh_size / 4) as usize;
-        let content =
-            aligned_slice::<u32>(storage, self.data, shdr.sh_offset, count, "section group")
-                .map_err(|e| context_error(e, format!("{}: bad section group", self.name)))?;
-        let (&flags, members) = content
-            .split_first()
-            .with_context(|| format!("{}: empty section group", self.name))?;
-        if let Some(member) = members
-            .iter()
-            .copied()
-            .find(|&member| member.wrapping_sub(1) as usize >= self.sections.len() - 1)
+        let content = aligned_slice::<u32>(storage, self.data, shdr.sh_offset, count, "section group")
+            .map_err(|e| context_error(e, format!("{}: bad section group", self.name)))?;
+        let (&flags, members) = content.split_first().with_context(|| format!("{}: empty section group", self.name))?;
+        if let Some(member) =
+            members.iter().copied().find(|&member| member.wrapping_sub(1) as usize >= self.sections.len() - 1)
         {
-            bail!(
-                "{}: section group references missing section {member}",
-                self.name
-            );
+            bail!("{}: section group references missing section {member}", self.name);
         }
-        Ok(GroupContent {
-            flags,
-            members: bytemuck::cast_slice(members),
-        })
+        Ok(GroupContent { flags, members: bytemuck::cast_slice(members) })
     }
 
     /// Relocations targeting section `idx`, if any. Precomputed at parse, so
@@ -823,9 +741,9 @@ impl<'link> ObjectFile<'link> {
     pub fn relas_for(&self, idx: usize) -> Result<&'link Relocations<'link>> {
         let relas = self.relas.get(idx);
         match self.lazy_relas_for(idx) {
-            Some(lazy) if relas.is_empty() => lazy
-                .decoded(self.storage)
-                .map_err(|e| context_error(e, format!("{}: section {idx}", self.name))),
+            Some(lazy) if relas.is_empty() => {
+                lazy.decoded(self.storage).map_err(|e| context_error(e, format!("{}: section {idx}", self.name)))
+            }
             _ => Ok(relas),
         }
     }
@@ -835,9 +753,9 @@ impl<'link> ObjectFile<'link> {
     pub fn relas_scratch(&self, idx: usize) -> Result<ScratchRelocations<'link>> {
         let relas = self.relas.get(idx);
         match self.lazy_relas_for(idx) {
-            Some(lazy) if relas.is_empty() => lazy
-                .scratch()
-                .map_err(|e| context_error(e, format!("{}: section {idx}", self.name))),
+            Some(lazy) if relas.is_empty() => {
+                lazy.scratch().map_err(|e| context_error(e, format!("{}: section {idx}", self.name)))
+            }
             _ => Ok(ScratchRelocations::Kept(relas)),
         }
     }

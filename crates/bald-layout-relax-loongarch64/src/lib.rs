@@ -39,20 +39,16 @@ use rayon::prelude::*;
 
 use bald_elf_loongarch::{
     R_LARCH_ALIGN, R_LARCH_CALL36, R_LARCH_GOT_PC_HI20, R_LARCH_PCALA_HI20, R_LARCH_TLS_DESC_LD,
-    R_LARCH_TLS_DESC_PC_HI20, R_LARCH_TLS_DESC_PC_LO12, R_LARCH_TLS_LE_ADD_R,
-    R_LARCH_TLS_LE_HI20_R, rd,
+    R_LARCH_TLS_DESC_PC_HI20, R_LARCH_TLS_DESC_PC_LO12, R_LARCH_TLS_LE_ADD_R, R_LARCH_TLS_LE_HI20_R, rd,
 };
 use bald_elf_types::{SHF_ALLOC, SHF_EXECINSTR};
-use bald_input_types::{
-    FileId, FileRef, GlobalId, InputSectionId, InputSymbolId, SymbolId, SymbolValue,
-};
+use bald_input_types::{FileId, FileRef, GlobalId, InputSectionId, InputSymbolId, SymbolId, SymbolValue};
 use bald_layout_merge_types::OutputSection;
 use bald_layout_placement::{DROPPED, Deletions, EH_FRAME_SEC, MERGE_SEC, Placement, SectionDels};
 use bald_layout_relax_drift::{Drift, reaches};
 use bald_layout_types::{GlobalSet, Layout};
 use bald_reloc_scan_loongarch64::{
-    REBASE_GOT_TO_ADDI, TlsDescForm, pcrel_linktime_const, relaxable, relaxable_got_load,
-    relaxable_pcala, tlsdesc_form,
+    REBASE_GOT_TO_ADDI, TlsDescForm, pcrel_linktime_const, relaxable, relaxable_got_load, relaxable_pcala, tlsdesc_form,
 };
 use bald_resolve_types::{Definition, Resolution};
 
@@ -91,11 +87,7 @@ impl<'a, 'link> RelaxInputs<'a, 'link> {
         Self {
             files,
             resolution,
-            preemptible: layout
-                .dynamic
-                .info
-                .as_ref()
-                .map(|info| &info.metadata.preemptible),
+            preemptible: layout.dynamic.info.as_ref().map(|info| &info.metadata.preemptible),
             shared: layout.dynamic.shared,
             relax,
             outsecs: &layout.sections.outsecs,
@@ -132,16 +124,13 @@ impl Section<'_, '_, '_> {
     }
 
     fn global(&self, sym: usize) -> Option<Definition> {
-        self.global_id(sym)
-            .map(|g| self.inputs.resolution.globals[g.index()].def)
+        self.global_id(sym).map(|g| self.inputs.resolution.globals[g.index()].def)
     }
 
     fn interposable(&self, sym: usize) -> bool {
         self.global_id(sym).is_some_and(|g| {
-            matches!(
-                self.inputs.resolution.globals[g.index()].def,
-                Definition::Dynamic { .. }
-            ) || self.inputs.preemptible.is_some_and(|p| p.contains(&g))
+            matches!(self.inputs.resolution.globals[g.index()].def, Definition::Dynamic { .. })
+                || self.inputs.preemptible.is_some_and(|p| p.contains(&g))
         })
     }
 
@@ -152,11 +141,7 @@ impl Section<'_, '_, '_> {
     /// the layout finalizes after this plan.
     fn address(&self, sym: usize) -> Option<u64> {
         let s = self.obj.symbols.get(sym)?;
-        if self
-            .symbol_flags
-            .get(sym)
-            .is_none_or(|flags| flags & bald_input_types::symbol_flags::MERGE != 0)
-        {
+        if self.symbol_flags.get(sym).is_none_or(|flags| flags & bald_input_types::symbol_flags::MERGE != 0) {
             return None;
         }
         // A section symbol's offset into code moves as that code shrinks;
@@ -172,9 +157,7 @@ impl Section<'_, '_, '_> {
         }
         let placed = match self.global(sym) {
             None => !s.is_undef() && !s.is_abs(),
-            Some(Definition::Section(r)) => {
-                !self.inputs.files[r.file.index()].symbols[r.sym.index()].is_abs()
-            }
+            Some(Definition::Section(r)) => !self.inputs.files[r.file.index()].symbols[r.sym.index()].is_abs(),
             Some(Definition::Common { .. }) => true,
             Some(Definition::Dynamic { .. }) => !self.inputs.shared,
             Some(_) => false,
@@ -187,10 +170,7 @@ impl Section<'_, '_, '_> {
 
     fn tp_offset(&self, sym: usize, addend: i64) -> Option<i64> {
         let v = self.values.get(sym)?.get(self.symbol_flags[sym])?;
-        Some(
-            v.wrapping_add_signed(addend)
-                .wrapping_sub(self.inputs.tp_addr) as i64,
-        )
+        Some(v.wrapping_add_signed(addend).wrapping_sub(self.inputs.tp_addr) as i64)
     }
 }
 
@@ -205,13 +185,12 @@ fn plan_section(
 ) -> Result<Option<SectionDels>> {
     let inputs = cx.inputs;
     let mut sorted = Vec::new();
-    let relas = &if cx.obj.section_features.relocations_are_ordered()
-        && cx.obj.sections[shndx].sh_flags & SHF_ALLOC != 0
-    {
-        *relas
-    } else {
-        relas.in_offset_order(&mut sorted)
-    };
+    let relas =
+        &if cx.obj.section_features.relocations_are_ordered() && cx.obj.sections[shndx].sh_flags & SHF_ALLOC != 0 {
+            *relas
+        } else {
+            relas.in_offset_order(&mut sorted)
+        };
     let mut dels: Vec<(u32, u32)> = Vec::new();
     let mut rebase: Vec<(u32, u8)> = Vec::new();
     let mut deleted = 0u64;
@@ -229,28 +208,17 @@ fn plan_section(
             // alignment and the rest the most padding to keep (0: no limit;
             // past it, none is kept, as in lld); without one it is the
             // padding, 2^n - 4 bytes.
-            let max_skip = if r.sym() != 0 {
-                (addend as u64) >> 8
-            } else {
-                0
-            };
+            let max_skip = if r.sym() != 0 { (addend as u64) >> 8 } else { 0 };
             let alignment = if r.sym() != 0 {
                 let addend = addend & 0xff;
                 if !(2..64).contains(&addend) {
-                    bail!(
-                        "{}: section {shndx}: R_LARCH_ALIGN with invalid alignment 2^{addend}",
-                        cx.obj.name
-                    );
+                    bail!("{}: section {shndx}: R_LARCH_ALIGN with invalid alignment 2^{addend}", cx.obj.name);
                 }
                 1u64 << addend
             } else {
                 let a = (addend as u64).wrapping_add(4);
                 if !a.is_power_of_two() || a < 4 {
-                    bail!(
-                        "{}: section {shndx}: R_LARCH_ALIGN with invalid padding {:#x}",
-                        cx.obj.name,
-                        addend
-                    );
+                    bail!("{}: section {shndx}: R_LARCH_ALIGN with invalid padding {:#x}", cx.obj.name, addend);
                 }
                 a
             };
@@ -273,10 +241,7 @@ fn plan_section(
             let desired = p.next_multiple_of(alignment);
             let actual = p + alignment - 4;
             if desired > actual {
-                bail!(
-                    "{}: section {shndx}: misaligned R_LARCH_ALIGN padding",
-                    cx.obj.name
-                );
+                bail!("{}: section {shndx}: misaligned R_LARCH_ALIGN padding", cx.obj.name);
             }
             if max_skip != 0 && desired - p > max_skip {
                 remove(alignment - 4, &mut deleted);
@@ -307,41 +272,27 @@ fn plan_section(
             }
             R_LARCH_PCALA_HI20
                 if relaxable_pcala(relas, i, bytes)
-                    && dist(cx)
-                        .is_some_and(|(d, m)| d & 3 == 0 && reaches(d, m, -(1 << 21), 1 << 21)) =>
+                    && dist(cx).is_some_and(|(d, m)| d & 3 == 0 && reaches(d, m, -(1 << 21), 1 << 21)) =>
             {
                 remove(4, &mut deleted);
             }
             R_LARCH_CALL36 => {
-                let jirl = bytes
-                    .get(off as usize + 4..off as usize + 8)
-                    .map(|b| u32::from_le_bytes(b.try_into().unwrap()));
-                if jirl.is_some_and(|j| rd(j) <= 1)
-                    && dist(cx).is_some_and(|(d, m)| reaches(d, m, -(1 << 27), 1 << 27))
+                let jirl =
+                    bytes.get(off as usize + 4..off as usize + 8).map(|b| u32::from_le_bytes(b.try_into().unwrap()));
+                if jirl.is_some_and(|j| rd(j) <= 1) && dist(cx).is_some_and(|(d, m)| reaches(d, m, -(1 << 27), 1 << 27))
                 {
                     remove(4, &mut deleted);
                 }
             }
             R_LARCH_GOT_PC_HI20 => {
                 if relaxable_got_load(relas, i, bytes)
-                    && pcrel_linktime_const(
-                        inputs.files,
-                        cx.obj,
-                        cx.file,
-                        inputs.resolution,
-                        inputs.preemptible,
-                        sym,
-                    )
+                    && pcrel_linktime_const(inputs.files, cx.obj, cx.file, inputs.resolution, inputs.preemptible, sym)
                     && let Some(target) = cx.address(sym)
                 {
                     let distance = measure(target.wrapping_add_signed(addend));
-                    if distance
-                        .is_some_and(|(d, m)| d & 3 == 0 && reaches(d, m, -(1 << 21), 1 << 21))
-                    {
+                    if distance.is_some_and(|(d, m)| d & 3 == 0 && reaches(d, m, -(1 << 21), 1 << 21)) {
                         remove(4, &mut deleted);
-                    } else if distance
-                        .is_none_or(|(d, m)| reaches(d, m, PCALA_REACH.0, PCALA_REACH.1))
-                    {
+                    } else if distance.is_none_or(|(d, m)| reaches(d, m, PCALA_REACH.0, PCALA_REACH.1)) {
                         rebase.push((off as u32, REBASE_GOT_TO_ADDI));
                     }
                 }
@@ -368,9 +319,7 @@ fn plan_section(
             }
             R_LARCH_TLS_DESC_LD
                 if tlsdesc_form(inputs.shared, cx.interposable(sym)) == TlsDescForm::LocalExec
-                    && cx
-                        .tp_offset(sym, addend)
-                        .is_some_and(|v| (0..0x1000).contains(&v)) =>
+                    && cx.tp_offset(sym, addend).is_some_and(|v| (0..0x1000).contains(&v)) =>
             {
                 remove(4, &mut deleted);
             }
@@ -380,21 +329,12 @@ fn plan_section(
     if dels.is_empty() && rebase.is_empty() {
         return Ok(None);
     }
-    if dels
-        .iter()
-        .any(|&(off, size)| u64::from(off) + u64::from(size) > bytes.len() as u64)
-    {
-        bail!(
-            "{}: section {shndx}: relaxation deletion exceeds section size",
-            cx.obj.name
-        );
+    if dels.iter().any(|&(off, size)| u64::from(off) + u64::from(size) > bytes.len() as u64) {
+        bail!("{}: section {shndx}: relaxation deletion exceeds section size", cx.obj.name);
     }
     match sorted_plan(dels, rebase) {
         Some(dels) => Ok(Some(dels)),
-        None => bail!(
-            "{}: section {shndx}: overlapping or overflowing relaxation deletions",
-            cx.obj.name
-        ),
+        None => bail!("{}: section {shndx}: overlapping or overflowing relaxation deletions", cx.obj.name),
     }
 }
 
@@ -417,9 +357,7 @@ pub fn plan_layout<'link>(
     pinned: bool,
 ) -> Result<Deletions> {
     let drift = Drift::of(layout, pinned);
-    plan(RelaxInputs::from_layout(
-        files, resolution, layout, relax, &drift,
-    ))
+    plan(RelaxInputs::from_layout(files, resolution, layout, relax, &drift))
 }
 
 /// Plan every executable section of the link, once, on the unrelaxed layout.
@@ -439,10 +377,7 @@ fn plan(inputs: RelaxInputs<'_, '_>) -> Result<Deletions> {
             };
             let mut out = Vec::new();
             for (shndx, placement) in inputs.placements[fi].iter().enumerate() {
-                if placement.out_sec == DROPPED
-                    || placement.out_sec == MERGE_SEC
-                    || placement.out_sec == EH_FRAME_SEC
-                {
+                if placement.out_sec == DROPPED || placement.out_sec == MERGE_SEC || placement.out_sec == EH_FRAME_SEC {
                     continue;
                 }
                 let osec = &inputs.outsecs[placement.out_sec.output_index()];
@@ -454,10 +389,7 @@ fn plan(inputs: RelaxInputs<'_, '_>) -> Result<Deletions> {
                     continue;
                 }
                 let bytes = obj.section_bytes(shndx)?;
-                let at = (
-                    placement.out_sec.output_index(),
-                    osec.addr + placement.offset,
-                );
+                let at = (placement.out_sec.output_index(), osec.addr + placement.offset);
                 if let Some(d) = plan_section(&cx, shndx, relas, bytes, at)? {
                     out.push((InputSectionId::from_usize_unchecked(fi, shndx), d));
                 }

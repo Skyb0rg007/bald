@@ -44,11 +44,7 @@ pub struct Exports<'a> {
 /// through its trie.
 pub fn collect<'a>(input: &ExportInputs<'a, '_>) -> Exports<'a> {
     if !input.mode.has_dyld() {
-        return Exports {
-            exports: Vec::new(),
-            strong_overrides: Vec::new(),
-            weak_defines: false,
-        };
+        return Exports { exports: Vec::new(), strong_overrides: Vec::new(), weak_defines: false };
     }
     let mut exports = collect_exports(input);
     if !input.mode.is_dylib_like() {
@@ -65,9 +61,7 @@ pub fn collect<'a>(input: &ExportInputs<'a, '_>) -> Exports<'a> {
     // Names a dylib exports weak are few; only those defined here can be
     // overridden, so the exports are scanned only if one is.
     let overridden: FxHashSet<&[u8]> = (input.dylib_weak_exports.iter().copied())
-        .filter(|name| {
-            (input.names.find(name)).is_some_and(|name| input.globals.contains_key(&name))
-        })
+        .filter(|name| (input.names.find(name)).is_some_and(|name| input.globals.contains_key(&name)))
         .collect();
     let strong_overrides: Vec<_> = if overridden.is_empty() {
         Vec::new()
@@ -79,11 +73,7 @@ pub fn collect<'a>(input: &ExportInputs<'a, '_>) -> Exports<'a> {
             .collect()
     };
     let weak_defines = exports.iter().any(|export| export.weak) || !strong_overrides.is_empty();
-    Exports {
-        strong_overrides,
-        exports,
-        weak_defines,
-    }
+    Exports { strong_overrides, exports, weak_defines }
 }
 
 fn collect_exports<'a>(input: &ExportInputs<'a, '_>) -> Vec<Export<'a>> {
@@ -107,10 +97,7 @@ fn collect_exports<'a>(input: &ExportInputs<'a, '_>) -> Vec<Export<'a>> {
         .enumerate()
         .flat_map_iter(|(object_index, object)| {
             (object.symbols.iter().enumerate()).filter_map(move |(symbol_index, symbol)| {
-                if symbol.is_stab()
-                    || !symbol.is_ext()
-                    || (symbol.is_private_ext() && !symbol.is_weak_def())
-                {
+                if symbol.is_stab() || !symbol.is_ext() || (symbol.is_private_ext() && !symbol.is_weak_def()) {
                     return None;
                 }
                 // LLD exports absolutes less the image base. Apple's ld64
@@ -132,10 +119,7 @@ fn collect_exports<'a>(input: &ExportInputs<'a, '_>) -> Vec<Export<'a>> {
                 // Only the copy resolution chose exports a weak definition,
                 // and only if the merged visibility is not hidden.
                 if symbol.is_weak_def() {
-                    let name = object_names.get(InputSymbolId::from_indices_unchecked(
-                        object_index,
-                        symbol_index,
-                    ));
+                    let name = object_names.get(InputSymbolId::from_indices_unchecked(object_index, symbol_index));
                     let chosen = matches!(
                         globals.get(&name),
                         Some(&Def::Section { obj, sect, value })
@@ -148,8 +132,7 @@ fn collect_exports<'a>(input: &ExportInputs<'a, '_>) -> Vec<Export<'a>> {
                     }
                 }
                 let section_index = section.index();
-                let placement =
-                    placements.get(AtomId::from_indices_unchecked(object_index, section_index))?;
+                let placement = placements.get(AtomId::from_indices_unchecked(object_index, section_index))?;
                 let input_section = &object.sections[section_index];
                 // A malformed value outside its section gets no export.
                 let address = sections[placement.out_sec.index()]
@@ -160,8 +143,7 @@ fn collect_exports<'a>(input: &ExportInputs<'a, '_>) -> Vec<Export<'a>> {
                     name: object.sym_name(symbol),
                     addr: address.checked_sub(base)?,
                     weak: symbol.is_weak_def(),
-                    thread_local: sections[placement.out_sec.index()].flags & SECTION_TYPE
-                        == S_THREAD_LOCAL_VARIABLES,
+                    thread_local: sections[placement.out_sec.index()].flags & SECTION_TYPE == S_THREAD_LOCAL_VARIABLES,
                     absolute: false,
                     reexport: None,
                 })
@@ -181,15 +163,9 @@ fn collect_exports<'a>(input: &ExportInputs<'a, '_>) -> Vec<Export<'a>> {
     // Aliases inherit the chosen target's kind, weakness and visibility,
     // before export lists filter either name. Resolve chains in either order.
     if !aliases.is_empty() {
-        let hidden =
-            bald_macho_link_synthetics::common::hidden_aliases(common_symbols, names, aliases);
-        let capacity = if aliases.len() == 1 {
-            2
-        } else {
-            exports.len() + aliases.len()
-        };
-        let mut by_name: FxHashMap<&[u8], usize> =
-            FxHashMap::with_capacity_and_hasher(capacity, Default::default());
+        let hidden = bald_macho_link_synthetics::common::hidden_aliases(common_symbols, names, aliases);
+        let capacity = if aliases.len() == 1 { 2 } else { exports.len() + aliases.len() };
+        let mut by_name: FxHashMap<&[u8], usize> = FxHashMap::with_capacity_and_hasher(capacity, Default::default());
         for (index, export) in exports.iter().enumerate() {
             if let [(real, alias)] = aliases
                 && export.name != real.as_bytes()
@@ -207,13 +183,9 @@ fn collect_exports<'a>(input: &ExportInputs<'a, '_>) -> Vec<Export<'a>> {
                     continue;
                 }
                 let export = if let Some(&index) = by_name.get(real.as_bytes()) {
-                    Export {
-                        name: alias.as_bytes(),
-                        ..exports[index]
-                    }
-                } else if let Some(&Def::Common { addr }) = names
-                    .find(real.as_bytes())
-                    .and_then(|name| globals.get(&name))
+                    Export { name: alias.as_bytes(), ..exports[index] }
+                } else if let Some(&Def::Common { addr }) =
+                    names.find(real.as_bytes()).and_then(|name| globals.get(&name))
                 {
                     // Synthetic header/DSO-handle definitions have no input export.
                     let Some(addr) = addr.checked_sub(base) else {
@@ -241,11 +213,7 @@ fn collect_exports<'a>(input: &ExportInputs<'a, '_>) -> Vec<Export<'a>> {
     exports
 }
 
-fn filter_exports(
-    exports: &mut Vec<Export<'_>>,
-    exported: Option<&[BytePattern]>,
-    unexported: Option<&[BytePattern]>,
-) {
+fn filter_exports(exports: &mut Vec<Export<'_>>, exported: Option<&[BytePattern]>, unexported: Option<&[BytePattern]>) {
     if let Some(patterns) = exported {
         let patterns = PatternSet::new(patterns);
         exports.retain(|export| patterns.matches(export.name));
@@ -276,12 +244,7 @@ pub struct WeakDefinitionInputs<'a> {
 /// definitions count; an executable only competes with the weak exports of
 /// the dylibs it links.
 pub fn weak_definitions(input: &WeakDefinitionInputs<'_>) -> FxHashSet<NameId> {
-    if !input.mode.has_dyld()
-        || !input
-            .objects
-            .iter()
-            .any(|object| object.has_weak_definitions)
-    {
+    if !input.mode.has_dyld() || !input.objects.iter().any(|object| object.has_weak_definitions) {
         return FxHashSet::default();
     }
     use rayon::prelude::*;
@@ -292,19 +255,10 @@ pub fn weak_definitions(input: &WeakDefinitionInputs<'_>) -> FxHashSet<NameId> {
         .filter(|(_, object)| object.has_weak_definitions)
         .flat_map_iter(|(object_index, object)| {
             (object.symbols.iter().enumerate()).filter_map(move |(symbol_index, symbol)| {
-                if symbol.is_stab()
-                    || !symbol.is_ext()
-                    || !symbol.is_defined_sect()
-                    || !symbol.is_weak_def()
-                {
+                if symbol.is_stab() || !symbol.is_ext() || !symbol.is_defined_sect() || !symbol.is_weak_def() {
                     return None;
                 }
-                let name = input
-                    .object_names
-                    .get(InputSymbolId::from_indices_unchecked(
-                        object_index,
-                        symbol_index,
-                    ));
+                let name = input.object_names.get(InputSymbolId::from_indices_unchecked(object_index, symbol_index));
                 // Only the copy resolution chose is the definition.
                 let chosen = matches!(
                     input.globals.get(&name),
@@ -337,12 +291,8 @@ pub fn weak_definitions(input: &WeakDefinitionInputs<'_>) -> FxHashSet<NameId> {
     let unexported = input.unexported.map(PatternSet::new);
     let export_kept = |name: &NameId| {
         let bytes = &input.names[*name];
-        exported
-            .as_ref()
-            .is_none_or(|patterns| patterns.matches(bytes))
-            && unexported
-                .as_ref()
-                .is_none_or(|patterns| !patterns.matches(bytes))
+        exported.as_ref().is_none_or(|patterns| patterns.matches(bytes))
+            && unexported.as_ref().is_none_or(|patterns| !patterns.matches(bytes))
     };
     weak.retain(export_kept);
     weak
@@ -367,10 +317,7 @@ pub fn interposable_definitions(input: &WeakDefinitionInputs<'_>) -> FxHashSet<N
             {
                 continue;
             }
-            let name = (input.object_names).get(InputSymbolId::from_indices_unchecked(
-                object_index,
-                symbol_index,
-            ));
+            let name = (input.object_names).get(InputSymbolId::from_indices_unchecked(object_index, symbol_index));
             names.insert(name);
         }
     }
@@ -391,11 +338,7 @@ pub fn interposable_definitions(input: &WeakDefinitionInputs<'_>) -> FxHashSet<N
         }
     }
     if input.exported.is_some() || input.unexported.is_some() {
-        let policy = bald_macho_link_synthetics::common::IndexedVisibility::new(
-            input.exported,
-            input.unexported,
-            None,
-        );
+        let policy = bald_macho_link_synthetics::common::IndexedVisibility::new(input.exported, input.unexported, None);
         names.retain(|&name| policy.is_exported(&input.names[name]));
     }
     names

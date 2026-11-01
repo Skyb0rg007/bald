@@ -43,9 +43,9 @@ pub fn permission_routing_changed(outputs: &[OutputState], before: &[u64], after
             return true;
         };
         after.iter().any(|new| {
-            outputs.get((new >> 32) as usize).is_some_and(|target| {
-                source.name == target.name && (*old as u32 ^ *new as u32) & permissions != 0
-            })
+            outputs
+                .get((new >> 32) as usize)
+                .is_some_and(|target| source.name == target.name && (*old as u32 ^ *new as u32) & permissions != 0)
         })
     })
 }
@@ -107,24 +107,15 @@ pub fn tail_hint(objects: &[ObjectState]) -> usize {
         .map(|object| {
             128 + object.name.len()
                 + object.section_flags.as_slice().len() * 8
-                + object
-                    .detail
-                    .as_ref()
-                    .map_or(object.ranges.len() * 24, |detail| {
-                        detail.sections.len() * 64
-                            + detail.pinned.len() * 32
-                            + detail.pdb_state.len()
-                    })
+                + object.detail.as_ref().map_or(object.ranges.len() * 24, |detail| {
+                    detail.sections.len() * 64 + detail.pinned.len() * 32 + detail.pdb_state.len()
+                })
         })
         .sum::<usize>()
 }
 
 /// Resolve an input section's `$` base through the recorded output merges.
-pub fn output_named(
-    outputs: &[OutputState],
-    merges: &[(Vec<u8>, u32)],
-    name: &[u8],
-) -> Option<u32> {
+pub fn output_named(outputs: &[OutputState], merges: &[(Vec<u8>, u32)], name: &[u8]) -> Option<u32> {
     let base = name.split(|&b| b == b'$').next().unwrap_or(name);
     if let Some((_, out)) = merges.iter().find(|(merged, _)| merged == base) {
         return Some(*out);
@@ -135,17 +126,9 @@ pub fn output_named(
 /// Resolve a contribution among same-named output sections using its content
 /// and memory characteristics. A unique GNU output or explicit merge retains
 /// the full link's existing name mapping and destination permissions.
-pub fn output_for(
-    outputs: &[OutputState],
-    merges: &[(Vec<u8>, u32)],
-    name: &[u8],
-    chars: u32,
-) -> Option<u32> {
+pub fn output_for(outputs: &[OutputState], merges: &[(Vec<u8>, u32)], name: &[u8], chars: u32) -> Option<u32> {
     let base = name.split(|&b| b == b'$').next().unwrap_or(name);
-    let mut named = outputs
-        .iter()
-        .enumerate()
-        .filter(|(_, out)| out.name == base);
+    let mut named = outputs.iter().enumerate().filter(|(_, out)| out.name == base);
     let first = named.next()?;
     if named.next().is_none() {
         return output_named(outputs, merges, name);
@@ -156,15 +139,6 @@ pub fn output_for(
         .enumerate()
         .find(|(_, out)| out.name == base && out.rva != 0 && out.chars & mask == chars & mask)
         .and_then(|(index, _)| u32::try_from(index).ok())
-        .or_else(|| {
-            merges
-                .iter()
-                .find(|(merged, _)| merged == base)
-                .map(|(_, out)| *out)
-        })
-        .or_else(|| {
-            (first.1.chars & mask == chars & mask)
-                .then(|| u32::try_from(first.0).ok())
-                .flatten()
-        })
+        .or_else(|| merges.iter().find(|(merged, _)| merged == base).map(|(_, out)| *out))
+        .or_else(|| (first.1.chars & mask == chars & mask).then(|| u32::try_from(first.0).ok()).flatten())
 }

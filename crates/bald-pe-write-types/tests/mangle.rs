@@ -36,8 +36,7 @@ fn scratch_prefixes_keep_priority_and_first_match_at_all_boundaries() {
                         if mask & 1 != 0 {
                             defined.reverse();
                         }
-                        let expected =
-                            reference::find_mangle(&query, i386, gnu, defined.iter().copied());
+                        let expected = reference::find_mangle(&query, i386, gnu, defined.iter().copied());
                         let actual = find_mangle(&query, i386, gnu, defined.iter().copied());
                         assert_eq!(actual, expected);
                         assert_eq!(actual.map(|s| s.as_ptr()), expected.map(|s| s.as_ptr()));
@@ -50,9 +49,7 @@ fn scratch_prefixes_keep_priority_and_first_match_at_all_boundaries() {
 
 #[test]
 fn unusual_utf8_names_and_non_utf8_symbol_tails_keep_literal_matching() {
-    for query in [
-        "", "_", "__", "_a@b", "?x", "_x\0y", "_🦀", "_{}%\\", "漢字",
-    ] {
+    for query in ["", "_", "__", "_a@b", "?x", "_x\0y", "_🦀", "_{}%\\", "漢字"] {
         let plain = query.strip_prefix('_').unwrap_or(query);
         let mut names = vec![
             format!("{query}@").into_bytes(),
@@ -67,12 +64,7 @@ fn unusual_utf8_names_and_non_utf8_symbol_tails_keep_literal_matching() {
             for skip in 0..5 {
                 let defined: Vec<_> = names.iter().skip(skip).map(Vec::as_slice).collect();
                 let a = find_mangle(query, mode & 1 != 0, mode & 2 != 0, defined.iter().copied());
-                let b = reference::find_mangle(
-                    query,
-                    mode & 1 != 0,
-                    mode & 2 != 0,
-                    defined.iter().copied(),
-                );
+                let b = reference::find_mangle(query, mode & 1 != 0, mode & 2 != 0, defined.iter().copied());
                 assert_eq!(a, b);
                 assert_eq!(a.map(|s| s.as_ptr()), b.map(|s| s.as_ptr()));
             }

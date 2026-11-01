@@ -10,8 +10,7 @@ use crate::fs::make_file_link;
 pub const MUSL_DIR: &str = "/usr/lib/x86_64-linux-musl";
 
 pub fn musl_available() -> bool {
-    Path::new(MUSL_DIR).join("libc.a").exists()
-        && Command::new("musl-gcc").arg("--version").output().is_ok()
+    Path::new(MUSL_DIR).join("libc.a").exists() && Command::new("musl-gcc").arg("--version").output().is_ok()
 }
 
 pub fn link_with_musl(t: &TestDir, objs: &[&Path]) -> PathBuf {
@@ -32,13 +31,7 @@ pub fn compile_musl(t: &TestDir, name: &str, source: &str) -> PathBuf {
     let src = t.path(name);
     std::fs::write(&src, source).unwrap();
     let obj = src.with_extension("o");
-    output_ok(
-        Command::new("musl-gcc")
-            .args(["-c", "-o"])
-            .arg(&obj)
-            .arg(&src),
-        "musl-gcc",
-    );
+    output_ok(Command::new("musl-gcc").args(["-c", "-o"]).arg(&obj).arg(&src), "musl-gcc");
     obj
 }
 
@@ -62,10 +55,7 @@ pub fn gcc_dir() -> Option<&'static Path> {
     static DIRECTORY: std::sync::OnceLock<Option<PathBuf>> = std::sync::OnceLock::new();
     DIRECTORY
         .get_or_init(|| {
-            let output = Command::new("gcc")
-                .arg("-print-file-name=crtbeginT.o")
-                .output()
-                .ok()?;
+            let output = Command::new("gcc").arg("-print-file-name=crtbeginT.o").output().ok()?;
             if !output.status.success() {
                 return None;
             }
@@ -153,19 +143,14 @@ pub fn dynamic_list_probe(t: &TestDir, library_flags: &[&str]) -> Option<i32> {
     let exe = t.path("dlmain.out");
     let dir = t.dir.path().to_str().unwrap().to_string();
     output_ok(
-        Command::new("gcc")
-            .args(["-O1", "-Wl,--export-dynamic", "-o"])
-            .arg(&exe)
-            .arg(&mainsrc)
-            .args(["-L", &dir, "-ldl_probe"]),
+        Command::new("gcc").args(["-O1", "-Wl,--export-dynamic", "-o"]).arg(&exe).arg(&mainsrc).args([
+            "-L",
+            &dir,
+            "-ldl_probe",
+        ]),
         "gcc",
     );
-    Command::new(&exe)
-        .env("LD_LIBRARY_PATH", &dir)
-        .output()
-        .unwrap()
-        .status
-        .code()
+    Command::new(&exe).env("LD_LIBRARY_PATH", &dir).output().unwrap().status.code()
 }
 
 pub fn ctor_dtor_program() -> &'static str {
@@ -187,12 +172,7 @@ pub fn link_via_gcc(t: &TestDir, src_name: &str, source: &str, flags: &[&str]) -
     let exe = t.path("out");
     let bdir = bald_as_ld(t);
     output_ok(
-        Command::new("gcc")
-            .arg(format!("-B{}", bdir.display()))
-            .args(flags)
-            .arg("-o")
-            .arg(&exe)
-            .arg(&src),
+        Command::new("gcc").arg(format!("-B{}", bdir.display())).args(flags).arg("-o").arg(&exe).arg(&src),
         "gcc/bald",
     );
     exe
@@ -202,10 +182,7 @@ pub fn gnu_stack_flags(exe: &Path) -> String {
     readelf_stdout(&["-l", "-W"], exe)
         .lines()
         .find(|l| l.contains("GNU_STACK"))
-        .and_then(|l| {
-            l.split_whitespace()
-                .find(|f| matches!(*f, "RW" | "RWE" | "RWX" | "R"))
-        })
+        .and_then(|l| l.split_whitespace().find(|f| matches!(*f, "RW" | "RWE" | "RWX" | "R")))
         .unwrap_or("<none>")
         .to_string()
 }

@@ -76,11 +76,7 @@ impl Renumber {
 /// `unit` with its rank, if known, `shift` later: a copy, as units are
 /// shared. `None` when ranks run out.
 #[cold]
-pub fn shifted<'link>(
-    storage: &'link LinkStorage,
-    unit: RawInput<'link>,
-    shift: u32,
-) -> Option<RawInput<'link>> {
+pub fn shifted<'link>(storage: &'link LinkStorage, unit: RawInput<'link>, shift: u32) -> Option<RawInput<'link>> {
     let rank = unit_rank(&unit);
     if rank == 0 {
         return Some(unit);
@@ -89,18 +85,12 @@ pub fn shifted<'link>(
     Some(storage.with_arena(|arena| match unit {
         // SAFETY: metadata teardown drops owned containers without reading borrowed input.
         RawInput::Object(object) => RawInput::Object(unsafe {
-            arena.boxed_borrowed(ObjectFile {
-                origin: object.origin.with_rank(rank),
-                ..*object
-            })
+            arena.boxed_borrowed(ObjectFile { origin: object.origin.with_rank(rank), ..*object })
         }),
         // SAFETY: metadata teardown drops owned containers without reading borrowed input.
         RawInput::Lto(unit) => RawInput::Lto(unsafe {
             arena.boxed_borrowed(LtoUnit {
-                grouped: unit
-                    .grouped
-                    .load(std::sync::atomic::Ordering::Relaxed)
-                    .into(),
+                grouped: unit.grouped.load(std::sync::atomic::Ordering::Relaxed).into(),
                 rank,
                 ..*unit
             })
@@ -108,16 +98,9 @@ pub fn shifted<'link>(
         // SAFETY: metadata teardown drops owned containers without reading borrowed input.
         RawInput::Member(unit) => RawInput::Member(unsafe {
             arena.boxed_borrowed(MemberUnit {
-                grouped: unit
-                    .grouped
-                    .load(std::sync::atomic::Ordering::Relaxed)
-                    .into(),
+                grouped: unit.grouped.load(std::sync::atomic::Ordering::Relaxed).into(),
                 rank,
-                read_until: unit
-                    .read_until
-                    .load(Ordering::Relaxed)
-                    .saturating_add(shift)
-                    .into(),
+                read_until: unit.read_until.load(Ordering::Relaxed).saturating_add(shift).into(),
                 ..*unit
             })
         }),
@@ -158,11 +141,7 @@ mod tests {
 
     #[test]
     fn prepared_deferred_entries_retain_exact_original_rank_history() {
-        for prefix in [
-            vec![(2048, 0)],
-            vec![(1024, 5000), (3072, 0)],
-            vec![(2048, 4000), (4096, 0)],
-        ] {
+        for prefix in [vec![(2048, 0)], vec![(1024, 5000), (3072, 0)], vec![(2048, 4000), (4096, 0)]] {
             let mut original = Renumber::default();
             let mut prepared = Renumber::default();
             for &(rank, last) in &prefix {
@@ -183,9 +162,7 @@ mod tests {
         let mut renumber = Renumber::default();
         // A short script, then a long one, a group of two, and an input.
         let places = [(1024, 1030), (2048, 4000), (3072, 0), (3072, 0), (4096, 0)];
-        let shifts: Vec<_> = (places.iter())
-            .map(|&(rank, last)| renumber.place(rank, last))
-            .collect();
+        let shifts: Vec<_> = (places.iter()).map(|&(rank, last)| renumber.place(rank, last)).collect();
         assert_eq!(shifts, [Some(0), Some(0), Some(930), Some(930), Some(930)]);
         assert_eq!(Renumber::default().place(u32::MAX, 0), None);
     }

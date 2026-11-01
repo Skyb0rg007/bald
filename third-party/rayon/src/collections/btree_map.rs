@@ -33,9 +33,7 @@ pub struct Iter<'a, K, V> {
 
 impl<K, V> Clone for Iter<'_, K, V> {
     fn clone(&self) -> Self {
-        Iter {
-            inner: self.inner.clone(),
-        }
+        Iter { inner: self.inner.clone() }
     }
 }
 

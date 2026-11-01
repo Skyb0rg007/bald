@@ -1,9 +1,7 @@
 //! LLVM byte-glob validation and normalization for the shared GNU matcher.
 //! A name without wildcard syntax is exact, including any backslashes.
 pub fn has_wildcards(pattern: &[u8]) -> bool {
-    pattern
-        .iter()
-        .any(|byte| matches!(byte, b'*' | b'?' | b'['))
+    pattern.iter().any(|byte| matches!(byte, b'*' | b'?' | b'['))
 }
 
 /// Validate LLVM glob grammar. Only allocate when class members need escaping
@@ -29,12 +27,9 @@ pub fn normalize(pattern: &[u8]) -> Result<Option<Vec<u8>>, &'static str> {
             at = index + 2;
             continue;
         }
-        let end =
-            class_len(&pattern[index..])?.ok_or("invalid glob pattern: unmatched '['")? + index;
+        let end = class_len(&pattern[index..])?.ok_or("invalid glob pattern: unmatched '['")? + index;
         if matches!(&pattern[index..end], b"[!]" | b"[^]") {
-            output
-                .get_or_insert_with(|| pattern[..index].to_vec())
-                .push(b'?');
+            output.get_or_insert_with(|| pattern[..index].to_vec()).push(b'?');
             at = end;
             continue;
         }

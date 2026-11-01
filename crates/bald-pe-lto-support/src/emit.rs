@@ -12,12 +12,7 @@ pub type Files = Vec<(PathBuf, Vec<u8>)>;
 /// `<its directory>/<output's name>.lto.<its stem>.s`.
 pub fn files(output: &Path, emitted: Vec<Vec<u8>>, asm: bool) -> Vec<(PathBuf, Vec<u8>)> {
     if !asm {
-        return emitted
-            .into_iter()
-            .last()
-            .map(|bitcode| (output.to_owned(), bitcode))
-            .into_iter()
-            .collect();
+        return emitted.into_iter().last().map(|bitcode| (output.to_owned(), bitcode)).into_iter().collect();
     }
     let mut partitions = 0;
     emitted
@@ -32,10 +27,7 @@ pub fn files(output: &Path, emitted: Vec<Vec<u8>>, asm: bool) -> Vec<(PathBuf, V
             } else {
                 0
             };
-            (
-                bald_llvm_lto_types::temporary_path(output, module, task, "s"),
-                text.to_vec(),
-            )
+            (bald_llvm_lto_types::temporary_path(output, module, task, "s"), text.to_vec())
         })
         .collect()
 }
@@ -49,24 +41,9 @@ mod tests {
     fn emitted_files_are_named_as_lld_link_names_them() {
         let out = Path::new("dir/app.exe");
         let named = |name: &str, text: &str| [name.as_bytes(), b"\0", text.as_bytes()].concat();
-        let emitted = vec![
-            named("ld-temp.o", "a"),
-            named("ld-temp.o", "b"),
-            named("objs/./x.obj", "c"),
-        ];
-        let paths: Vec<PathBuf> = files(out, emitted, true)
-            .into_iter()
-            .map(|(path, _)| path)
-            .collect();
-        assert_eq!(
-            paths,
-            [
-                "dir/app.exe.lto.s",
-                "dir/app.exe.lto.1.s",
-                "objs/app.exe.lto.x.s"
-            ]
-            .map(PathBuf::from)
-        );
+        let emitted = vec![named("ld-temp.o", "a"), named("ld-temp.o", "b"), named("objs/./x.obj", "c")];
+        let paths: Vec<PathBuf> = files(out, emitted, true).into_iter().map(|(path, _)| path).collect();
+        assert_eq!(paths, ["dir/app.exe.lto.s", "dir/app.exe.lto.1.s", "objs/app.exe.lto.x.s"].map(PathBuf::from));
         let bitcode = files(out, vec![b"first".to_vec(), b"last".to_vec()], false);
         assert_eq!(bitcode, [(out.to_owned(), b"last".to_vec())]);
     }

@@ -41,91 +41,46 @@ fn segment(default: Expr) -> Expr {
 
 #[test]
 fn lld_preserves_the_default_expression_base() {
-    let env = Context {
-        lld: true,
-        start: None,
-    };
+    let env = Context { lld: true, start: None };
     let section = SymbolSection::BodyDot(env.section_identity(b".data"));
-    assert_eq!(
-        eval_in(&segment(Expr::Dot), &env, Some(".data")).unwrap(),
-        (0x20000, section)
-    );
-    for (expr, value) in [
-        (Expr::Num(0x70000), 0x70000),
-        (Expr::Absolute(Box::new(Expr::Dot)), 0x20000),
-    ] {
-        assert_eq!(
-            eval_in(&segment(expr), &env, Some(".data")).unwrap(),
-            (value, SymbolSection::Absolute)
-        );
+    assert_eq!(eval_in(&segment(Expr::Dot), &env, Some(".data")).unwrap(), (0x20000, section));
+    for (expr, value) in [(Expr::Num(0x70000), 0x70000), (Expr::Absolute(Box::new(Expr::Dot)), 0x20000)] {
+        assert_eq!(eval_in(&segment(expr), &env, Some(".data")).unwrap(), (value, SymbolSection::Absolute));
     }
-    assert_eq!(
-        eval_in(&Expr::Origin("RAM".into()), &env, Some(".data")).unwrap(),
-        (0x1000, SymbolSection::Absolute)
-    );
+    assert_eq!(eval_in(&Expr::Origin("RAM".into()), &env, Some(".data")).unwrap(), (0x1000, SymbolSection::Absolute));
 }
 #[test]
 fn lld_ignores_the_explicit_segment_base_and_evaluates_the_default() {
-    let env = Context {
-        lld: true,
-        start: Some(0x90000),
-    };
-    assert_eq!(
-        eval_in(&segment(Expr::Num(0x70000)), &env, Some(".data")).unwrap(),
-        (0x70000, SymbolSection::Absolute)
-    );
+    let env = Context { lld: true, start: Some(0x90000) };
+    assert_eq!(eval_in(&segment(Expr::Num(0x70000)), &env, Some(".data")).unwrap(), (0x70000, SymbolSection::Absolute));
     assert!(eval_in(&segment(Expr::Sym("undefined".into())), &env, Some(".data")).is_err());
 }
 #[test]
 fn gnu_explicit_segment_base_skips_the_unused_default() {
-    let env = Context {
-        lld: false,
-        start: Some(0x90000),
-    };
+    let env = Context { lld: false, start: Some(0x90000) };
     assert_eq!(
         eval_in(&segment(Expr::Sym("undefined".into())), &env, Some(".data")).unwrap(),
-        (
-            0x90000,
-            SymbolSection::Section(env.section_identity(b".data"))
-        )
+        (0x90000, SymbolSection::Section(env.section_identity(b".data")))
     );
 }
 #[test]
 fn gnu_retains_its_section_relative_builtin_policy() {
-    let env = Context {
-        lld: false,
-        start: None,
-    };
+    let env = Context { lld: false, start: None };
     let section = SymbolSection::Section(env.section_identity(b".data"));
-    for (expr, value) in [
-        (Expr::Origin("RAM".into()), 0x1000),
-        (segment(Expr::Num(0x70000)), 0x70000),
-        (segment(Expr::Dot), 0),
-    ] {
-        assert_eq!(
-            eval_in(&expr, &env, Some(".data")).unwrap(),
-            (value, section.clone())
-        );
+    for (expr, value) in
+        [(Expr::Origin("RAM".into()), 0x1000), (segment(Expr::Num(0x70000)), 0x70000), (segment(Expr::Dot), 0)]
+    {
+        assert_eq!(eval_in(&expr, &env, Some(".data")).unwrap(), (value, section.clone()));
     }
 }
 
 #[test]
 fn lld_loadaddr_discards_condition_dot_provenance() {
-    let env = Context {
-        lld: true,
-        start: None,
-    };
+    let env = Context { lld: true, start: None };
     for condition in [Expr::Dot, Expr::Num(1)] {
-        let expr = Expr::Cond(
-            Box::new(condition),
-            Box::new(Expr::LoadAddr(".data".into())),
-            Box::new(Expr::Num(0)),
-        );
+        let expr = Expr::Cond(Box::new(condition), Box::new(Expr::LoadAddr(".data".into())), Box::new(Expr::Num(0)));
         for section in [None, Some(".data")] {
-            assert_eq!(
-                eval_in(&expr, &env, section).unwrap(),
-                (0x20000, SymbolSection::Absolute)
-            );
+            assert_eq!(eval_in(&expr, &env, section).unwrap(), (0x20000, SymbolSection::Absolute));
         }
     }
 }

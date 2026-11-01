@@ -21,9 +21,7 @@ pub type Selection = ([u8; 16], Vec<(u64, u64)>);
 /// members' symbols changed is all a patch needs to know. Members sharing
 /// a name have no key and make the index unusable. Thin member bodies remain
 /// independently guarded by their recorded source inputs.
-pub fn digest_and_selection(
-    archive: &bald_coff_archive::Archive<'_>,
-) -> (Option<[u8; 16]>, Option<Selection>) {
+pub fn digest_and_selection(archive: &bald_coff_archive::Archive<'_>) -> (Option<[u8; 16]>, Option<Selection>) {
     prove::<true>(archive)
 }
 
@@ -33,20 +31,12 @@ pub fn digest(archive: &bald_coff_archive::Archive<'_>) -> Option<[u8; 16]> {
     prove::<false>(archive).0
 }
 
-fn prove<const SELECT: bool>(
-    archive: &bald_coff_archive::Archive<'_>,
-) -> (Option<[u8; 16]>, Option<Selection>) {
+fn prove<const SELECT: bool>(archive: &bald_coff_archive::Archive<'_>) -> (Option<[u8; 16]>, Option<Selection>) {
     use bald_coff_archive::Member;
     use twox_hash::XxHash3_128;
-    let has_objects = archive
-        .members
-        .iter()
-        .any(|(_, member)| matches!(member, Member::Coff(_)));
+    let has_objects = archive.members.iter().any(|(_, member)| matches!(member, Member::Coff(_)));
     let mut digest = (!(archive.index.is_empty() && has_objects)).then(XxHash3_128::new);
-    let thin = archive
-        .members
-        .iter()
-        .any(|(_, member)| matches!(member, Member::Thin(_)));
+    let thin = archive.members.iter().any(|(_, member)| matches!(member, Member::Thin(_)));
     let mut by_member: Option<Vec<Option<XxHash3_128>>> =
         SELECT.then(|| (0..archive.members.len()).map(|_| None).collect());
     let length = |len: usize| (len as u64).to_le_bytes();
@@ -130,20 +120,12 @@ fn prove<const SELECT: bool>(
         let mut members: Vec<(u64, u64)> = by_member
             .iter()
             .enumerate()
-            .filter_map(|(at, names)| {
-                Some((
-                    member_key(&archive.names[at]),
-                    names.as_ref()?.finish_128() as u64,
-                ))
-            })
+            .filter_map(|(at, names)| Some((member_key(&archive.names[at]), names.as_ref()?.finish_128() as u64)))
             .collect();
         selection::prepend_order(&mut members, order.finish_128(), thin);
         (rest.finish_128().to_le_bytes(), members)
     });
-    (
-        digest.map(|digest| digest.finish_128().to_le_bytes()),
-        selection,
-    )
+    (digest.map(|digest| digest.finish_128().to_le_bytes()), selection)
 }
 
 /// What a full incremental link records about its archives, each parsed
@@ -160,27 +142,16 @@ pub fn record(
         .par_iter()
         .zip(datas)
         .filter(|(_, data)| bald_coff_archive::is_archive(data))
-        .map(|(path, data)| {
-            (
-                path.display().to_string(),
-                bald_coff_archive::Archive::parse(data).ok(),
-            )
-        })
+        .map(|(path, data)| (path.display().to_string(), bald_coff_archive::Archive::parse(data).ok()))
         .collect();
     let (digests, indexes): (Vec<_>, Vec<_>) = parsed
         .par_iter()
         .map(|(path, archive)| {
             let (digest, selection) = archive.as_ref().map_or((None, None), digest_and_selection);
-            (
-                (path.clone(), digest.unwrap_or([0; 16])),
-                selection.map(|(rest, index)| (path.clone(), rest, index)),
-            )
+            ((path.clone(), digest.unwrap_or([0; 16])), selection.map(|(rest, index)| (path.clone(), rest, index)))
         })
         .unzip();
-    let archives: Vec<_> = parsed
-        .into_iter()
-        .filter_map(|(path, archive)| Some((path, archive?)))
-        .collect();
+    let archives: Vec<_> = parsed.into_iter().filter_map(|(path, archive)| Some((path, archive?))).collect();
     let (importable, auto_imports) = import_candidates(&archives, delay_load, auto_import);
     bald_pe_write_plan::ArchiveRecord {
         auto_imports,
@@ -191,15 +162,12 @@ pub fn record(
 }
 
 fn import_at<'a>(archive: &bald_coff_archive::Archive<'a>, offset: u64) -> Option<&'a [u8]> {
-    let at = archive
-        .members
-        .binary_search_by_key(&offset, |(offset, _)| *offset)
-        .ok()?;
+    let at = archive.members.binary_search_by_key(&offset, |(offset, _)| *offset).ok()?;
     match archive.members[at].1 {
         bald_coff_archive::Member::Import(body) => Some(body),
-        bald_coff_archive::Member::Coff(_)
-        | bald_coff_archive::Member::Thin(_)
-        | bald_coff_archive::Member::Meta => None,
+        bald_coff_archive::Member::Coff(_) | bald_coff_archive::Member::Thin(_) | bald_coff_archive::Member::Meta => {
+            None
+        }
     }
 }
 
@@ -224,10 +192,7 @@ fn import_candidates(
         .collect();
     let mut offered: rustc_hash::FxHashSet<&[u8]> = offers.into_iter().flatten().collect();
     if auto_import {
-        let bare: Vec<_> = offered
-            .iter()
-            .filter_map(|name| name.strip_prefix(b"__imp_"))
-            .collect();
+        let bare: Vec<_> = offered.iter().filter_map(|name| name.strip_prefix(b"__imp_")).collect();
         offered.extend(bare);
     }
     // Per archive: (name, its import member's body if it is one).
@@ -239,12 +204,7 @@ fn import_candidates(
                 .index
                 .iter()
                 .filter(|(name, _)| offered.contains(name))
-                .map(|&(name, offset)| {
-                    (
-                        name,
-                        import_at(archive, offset).map(|body| (body, path.as_str())),
-                    )
-                })
+                .map(|&(name, offset)| (name, import_at(archive, offset).map(|body| (body, path.as_str()))))
                 .collect()
         })
         .collect();
@@ -265,18 +225,14 @@ fn import_candidates(
                 continue;
             };
             if import.import_type != bald_coff_archive::IMPORT_TYPE_DATA
-                || delay_load
-                    .iter()
-                    .any(|dll| dll.as_bytes().eq_ignore_ascii_case(&import.dll))
+                || delay_load.iter().any(|dll| dll.as_bytes().eq_ignore_ascii_case(&import.dll))
             {
                 continue;
             }
             // A native bare provider keeps this candidate dormant. Retain the
             // data IAT's provenance so retiring that provider can activate it.
             // A different import's bare definition still wins in archive order.
-            if first.get(bare).is_some_and(|provider| {
-                provider.is_some_and(|(other, _)| !std::ptr::eq(other, body))
-            }) {
+            if first.get(bare).is_some_and(|provider| provider.is_some_and(|(other, _)| !std::ptr::eq(other, body))) {
                 continue;
             }
             auto_imports.push((name_key(bare), name_key(name), name.to_vec()));
@@ -286,14 +242,12 @@ fn import_candidates(
     let mut out = bald_pe_write_plan::Importable::default();
     let mut specs: FxHashMap<bald_pe_write_plan::ImportSpec, u32> = FxHashMap::default();
     for (name, body) in first {
-        let Some((import, library)) = body.and_then(|(b, library)| {
-            Some((bald_coff_archive::parse_short_import(b).ok()?, library))
-        }) else {
+        let Some((import, library)) =
+            body.and_then(|(b, library)| Some((bald_coff_archive::parse_short_import(b).ok()?, library)))
+        else {
             continue;
         };
-        let delayed = delay_load
-            .iter()
-            .any(|dll| dll.as_bytes().eq_ignore_ascii_case(&import.dll));
+        let delayed = delay_load.iter().any(|dll| dll.as_bytes().eq_ignore_ascii_case(&import.dll));
         // A CODE export can itself begin with __imp_. The short import's
         // exact advertised names determine the role, not its spelling prefix.
         let slot = if name == import.name.as_slice() {
@@ -312,8 +266,7 @@ fn import_candidates(
         }
         let spec = bald_pe_write_plan::ImportSpec {
             dll: import.dll,
-            name: (import.name_type != bald_coff_archive::IMPORT_NAME_ORDINAL)
-                .then_some(import.import_name),
+            name: (import.name_type != bald_coff_archive::IMPORT_NAME_ORDINAL).then_some(import.import_name),
             hint: import.ordinal_or_hint,
             library: library.to_owned(),
         };
@@ -322,8 +275,7 @@ fn import_candidates(
             out.specs.push(spec);
             next
         });
-        out.names
-            .push((name_key(name), index << 1 | u32::from(!slot)));
+        out.names.push((name_key(name), index << 1 | u32::from(!slot)));
     }
     out.names.sort_unstable();
     (out, auto_imports)
@@ -343,10 +295,7 @@ mod tests {
             let first = archive.index[..i].iter().find(|&&(name, _)| name == symbol);
             if let Some(&(_, previous)) = first {
                 let name_at = |offset| {
-                    let at = archive
-                        .members
-                        .binary_search_by_key(&offset, |m| m.0)
-                        .unwrap();
+                    let at = archive.members.binary_search_by_key(&offset, |m| m.0).unwrap();
                     archive.names[at].as_bytes()
                 };
                 if name_at(previous) != name_at(offset) {
@@ -361,12 +310,10 @@ mod tests {
         for (_, member) in &archive.members {
             let body = match member {
                 bald_coff_archive::Member::Import(body) => body,
-                bald_coff_archive::Member::Coff(body) => {
-                    match bald_coff_types::sections::lto_bitcode(body) {
-                        Some(bitcode) => bitcode,
-                        None => continue,
-                    }
-                }
+                bald_coff_archive::Member::Coff(body) => match bald_coff_types::sections::lto_bitcode(body) {
+                    Some(bitcode) => bitcode,
+                    None => continue,
+                },
                 bald_coff_archive::Member::Thin(_) => continue,
                 bald_coff_archive::Member::Meta => continue,
             };
@@ -377,10 +324,7 @@ mod tests {
         // Each member's names, in index order, hashed together.
         let mut entries: Vec<(usize, &[u8])> = Vec::with_capacity(archive.index.len());
         for &(symbol, offset) in &archive.index {
-            let at = archive
-                .members
-                .binary_search_by_key(&offset, |(offset, _)| *offset)
-                .ok()?;
+            let at = archive.members.binary_search_by_key(&offset, |(offset, _)| *offset).ok()?;
             if archive.names.get(at)?.is_empty() {
                 return None;
             }
@@ -395,24 +339,15 @@ mod tests {
                     names.extend_from_slice(name);
                     names.push(0);
                 }
-                (
-                    member_key(&archive.names[group[0].0]),
-                    twox_hash::XxHash3_128::oneshot(&names) as u64,
-                )
+                (member_key(&archive.names[group[0].0]), twox_hash::XxHash3_128::oneshot(&names) as u64)
             })
             .collect();
         super::selection::prepend_order(
             &mut members,
             twox_hash::XxHash3_128::oneshot(&order),
-            archive
-                .members
-                .iter()
-                .any(|(_, member)| matches!(member, bald_coff_archive::Member::Thin(_))),
+            archive.members.iter().any(|(_, member)| matches!(member, bald_coff_archive::Member::Thin(_))),
         );
-        Some((
-            twox_hash::XxHash3_128::oneshot(&rest).to_le_bytes(),
-            members,
-        ))
+        Some((twox_hash::XxHash3_128::oneshot(&rest).to_le_bytes(), members))
     }
 
     #[test]
@@ -431,12 +366,9 @@ mod tests {
                 renames: None,
             })
             .collect();
-        let mut data = bald_pe_implib::import_library(
-            bald_coff_types::IMAGE_FILE_MACHINE_AMD64,
-            b"example.dll",
-            &exports,
-        )
-        .unwrap();
+        let mut data =
+            bald_pe_implib::import_library(bald_coff_types::IMAGE_FILE_MACHINE_AMD64, b"example.dll", &exports)
+                .unwrap();
         // Its members all share the DLL's name, as lld-link's do; name
         // each for itself so the index has keys.
         let mut at = 8;
@@ -444,11 +376,7 @@ mod tests {
             if at >= data.len() {
                 break;
             }
-            let size: usize = std::str::from_utf8(&data[at + 48..at + 58])
-                .unwrap()
-                .trim()
-                .parse()
-                .unwrap();
+            let size: usize = std::str::from_utf8(&data[at + 48..at + 58]).unwrap().trim().parse().unwrap();
             if i > 0 {
                 let name = format!("m{i}/{:<16}", "");
                 data[at..at + 16].copy_from_slice(&name.as_bytes()[..16]);
@@ -459,10 +387,7 @@ mod tests {
         assert!(!archive.index.is_empty());
         let (digest, selection) = digest_and_selection(&archive);
         assert_eq!(super::digest(&archive), digest);
-        assert_eq!(
-            digest,
-            bald_pe_incremental::incremental::archive_digest_of(&archive)
-        );
+        assert_eq!(digest, bald_pe_incremental::incremental::archive_digest_of(&archive));
         assert!(digest.is_some());
         assert_eq!(selection, selection_of(&archive));
         assert!(selection.is_some_and(|s| !s.1.is_empty()));
@@ -488,10 +413,7 @@ mod tests {
             };
             let proof = digest_and_selection(&archive);
             assert_eq!(proof.0, digest(&archive));
-            assert_eq!(
-                proof.0,
-                bald_pe_incremental::incremental::archive_digest_of(&archive)
-            );
+            assert_eq!(proof.0, bald_pe_incremental::incremental::archive_digest_of(&archive));
             assert_eq!(proof.1, selection_of(&archive));
             proof
         };
@@ -539,8 +461,7 @@ mod tests {
             .iter()
             .find_map(|(_, member)| match member {
                 Member::Import(body)
-                    if bald_coff_archive::parse_short_import(body)
-                        .is_ok_and(|import| import.name == "value") =>
+                    if bald_coff_archive::parse_short_import(body).is_ok_and(|import| import.name == "value") =>
                 {
                     Some(*body)
                 }
@@ -559,24 +480,9 @@ mod tests {
             index: vec![(name, 1)],
             sorted_index: false,
         };
-        let expected = vec![(
-            super::name_key(b"value"),
-            super::name_key(b"__imp_value"),
-            b"__imp_value".to_vec(),
-        )];
-        assert_eq!(
-            super::import_candidates(&[("import".into(), import())], &[], true).1,
-            expected
-        );
-        assert!(
-            super::import_candidates(
-                &[("import".into(), import())],
-                &["PROVIDER.DLL".into()],
-                true
-            )
-            .1
-            .is_empty()
-        );
+        let expected = vec![(super::name_key(b"value"), super::name_key(b"__imp_value"), b"__imp_value".to_vec())];
+        assert_eq!(super::import_candidates(&[("import".into(), import())], &[], true).1, expected);
+        assert!(super::import_candidates(&[("import".into(), import())], &["PROVIDER.DLL".into()], true).1.is_empty());
         for archives in [
             vec![("real".into(), real(b"value")), ("import".into(), import())],
             vec![("import".into(), import()), ("real".into(), real(b"value"))],
@@ -584,21 +490,10 @@ mod tests {
             assert_eq!(super::import_candidates(&archives, &[], true).1, expected);
         }
         assert!(
-            super::import_candidates(
-                &[
-                    ("real".into(), real(b"__imp_value")),
-                    ("import".into(), import())
-                ],
-                &[],
-                true
-            )
-            .1
-            .is_empty()
-        );
-        assert!(
-            super::import_candidates(&[("import".into(), import())], &[], false)
+            super::import_candidates(&[("real".into(), real(b"__imp_value")), ("import".into(), import())], &[], true)
                 .1
                 .is_empty()
         );
+        assert!(super::import_candidates(&[("import".into(), import())], &[], false).1.is_empty());
     }
 }

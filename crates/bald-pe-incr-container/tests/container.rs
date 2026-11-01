@@ -1,6 +1,4 @@
-use bald_pe_incr_container::{
-    FileWrites, PSEUDO_STATE_MAGIC, STATE_MAGIC, View, pack, payload, recorded_pseudo,
-};
+use bald_pe_incr_container::{FileWrites, PSEUDO_STATE_MAGIC, STATE_MAGIC, View, pack, payload, recorded_pseudo};
 fn state() -> Vec<u8> {
     let mut state = STATE_MAGIC.to_vec();
     state.extend_from_slice(&0u64.to_le_bytes());
@@ -21,10 +19,7 @@ fn narrow_and_general_edits_preserve_the_state_and_count_extents() {
     let view = View::parse(&bytes).unwrap();
     assert_eq!(payload(&bytes), Some((state.as_slice(), view.state_at)));
     assert_eq!(view.churn(), 19u64.to_le_bytes());
-    let count_changes: [FileWrites; 2] = [
-        (vec![(8, vec![9; 16]), (40, vec![7; 2])], 42),
-        (vec![(8, vec![9; 16])], 48),
-    ];
+    let count_changes: [FileWrites; 2] = [(vec![(8, vec![9; 16]), (40, vec![7; 2])], 42), (vec![(8, vec![9; 16])], 48)];
     let updates = view.update(Some(b"new"), Some(&count_changes)).unwrap();
     assert!(updates.spill.is_none());
     apply(&mut bytes, updates.writes);
@@ -44,10 +39,7 @@ fn narrow_and_general_edits_preserve_the_state_and_count_extents() {
 fn growing_counts_spill_without_moving_or_copying_the_state() {
     let mut bytes = pack(&state(), b"old", Some(&[vec![2; 40], vec![3; 48]]), 0).unwrap();
     let view = View::parse(&bytes).unwrap();
-    let changes = [
-        (vec![(4500, vec![7; 4])], 5000),
-        (vec![(8, vec![9; 16])], 48),
-    ];
+    let changes = [(vec![(4500, vec![7; 4])], 5000), (vec![(8, vec![9; 16])], 48)];
     let update = view.update(None, Some(&changes)).unwrap();
     let tables = update.spill.unwrap();
     assert_eq!(&tables[0][..40], &[2; 40]);

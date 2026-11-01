@@ -23,15 +23,8 @@ pub fn lld_type(
         .filter_map(|(index, dso)| {
             dso.refs
                 .iter()
-                .find(|reference| {
-                    reference.kind != DsoRefKind::Needed && reference.name == symbol.name
-                })
-                .map(|reference| {
-                    (
-                        dso_positions.get(index).copied().unwrap_or(index),
-                        reference.sym_type,
-                    )
-                })
+                .find(|reference| reference.kind != DsoRefKind::Needed && reference.name == symbol.name)
+                .map(|reference| (dso_positions.get(index).copied().unwrap_or(index), reference.sym_type))
         })
         .min_by_key(|&(position, _)| position);
     let Some((position, sym_type)) = declaration else {

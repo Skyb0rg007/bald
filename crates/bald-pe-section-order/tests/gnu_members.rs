@@ -25,53 +25,26 @@ fn header_references_without_idata7_group_members_before_tail() {
             .arg(&obj)
             .output()
             .unwrap();
-        assert!(
-            output.status.success(),
-            "{}",
-            String::from_utf8_lossy(&output.stderr)
-        );
+        assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
         data.push(std::fs::read(obj).unwrap());
     }
-    let objects: Vec<_> = data
-        .iter()
-        .enumerate()
-        .map(|(i, b)| CoffObject::parse(format!("{i}.o"), b).unwrap())
-        .collect();
+    let objects: Vec<_> =
+        data.iter().enumerate().map(|(i, b)| CoffObject::parse(format!("{i}.o"), b).unwrap()).collect();
     let out = OutputSectionId::from_usize_unchecked(0);
-    let placements: Vec<_> = objects
-        .iter()
-        .map(|o| {
-            vec![
-                Placement {
-                    out,
-                    ..Default::default()
-                };
-                o.sections.len()
-            ]
-        })
-        .collect();
+    let placements: Vec<_> =
+        objects.iter().map(|o| vec![Placement { out, ..Default::default() }; o.sections.len()]).collect();
     let mut contributions = Vec::new();
     for (oi, object) in objects.iter().enumerate() {
         for si in 0..object.sections.len() {
             let name = object.section_name_at(si);
             if matches!(name, b".idata$4" | b".idata$5") {
-                contributions.push((
-                    InputSectionRef::from_indices_unchecked(oi, si),
-                    out,
-                    name_key(name),
-                ));
+                contributions.push((InputSectionRef::from_indices_unchecked(oi, si), out, name_key(name)));
             }
         }
     }
-    let sorted = order(
-        &objects,
-        &placements,
-        &Default::default(),
-        contributions,
-        CallGraphOptions::default(),
-        &mut |_| {},
-    )
-    .unwrap();
+    let sorted =
+        order(&objects, &placements, &Default::default(), contributions, CallGraphOptions::default(), &mut |_| {})
+            .unwrap();
     let owners: Vec<_> = sorted.iter().map(|c| c.0.object().index()).collect();
     assert_eq!(owners, [1, 0, 2, 1, 0, 2]);
     std::fs::remove_dir_all(dir).unwrap();

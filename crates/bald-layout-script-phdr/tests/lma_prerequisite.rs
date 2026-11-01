@@ -13,9 +13,7 @@ fn script(phdrs: &str, body: &str) -> Sections {
 }
 
 fn output(script: &Sections, command: usize) -> OutputSection {
-    let Command::Output(description) = &script.commands()[command] else {
-        panic!()
-    };
+    let Command::Output(description) = &script.commands()[command] else { panic!() };
     OutputSection {
         mbind_node: 0,
         name: description.name.as_bytes().into(),
@@ -44,40 +42,21 @@ fn header_at_and_inactive_output_at_do_not_build_section_lma_policy() {
     );
     let outputs = [output(&script, 0), output(&script, 1)];
     // The AT description has no materialized output in this walk.
+    assert!(LldLoadLmas::new(&script, &outputs, &[OutputSectionId::from_u32(0)], false).unwrap().is_none());
     assert!(
-        LldLoadLmas::new(&script, &outputs, &[OutputSectionId::from_u32(0)], false)
+        LldLoadLmas::new(&script, &outputs, &[OutputSectionId::from_u32(0), OutputSectionId::from_u32(1)], false)
             .unwrap()
-            .is_none()
-    );
-    assert!(
-        LldLoadLmas::new(
-            &script,
-            &outputs,
-            &[OutputSectionId::from_u32(0), OutputSectionId::from_u32(1)],
-            false
-        )
-        .unwrap()
-        .is_some()
+            .is_some()
     );
 }
 
 #[test]
 fn output_command_identity_controls_duplicate_name_prerequisites() {
-    let script = script(
-        "PHDRS { text PT_LOAD FLAGS(5); }",
-        ".same : { BYTE(1) } :text .same : AT(0x700000) { BYTE(2) } :text",
-    );
+    let script =
+        script("PHDRS { text PT_LOAD FLAGS(5); }", ".same : { BYTE(1) } :text .same : AT(0x700000) { BYTE(2) } :text");
     let order = [OutputSectionId::from_u32(0)];
-    assert!(
-        LldLoadLmas::new(&script, &[output(&script, 0)], &order, false)
-            .unwrap()
-            .is_none()
-    );
-    assert!(
-        LldLoadLmas::new(&script, &[output(&script, 1)], &order, false)
-            .unwrap()
-            .is_some()
-    );
+    assert!(LldLoadLmas::new(&script, &[output(&script, 0)], &order, false).unwrap().is_none());
+    assert!(LldLoadLmas::new(&script, &[output(&script, 1)], &order, false).unwrap().is_some());
 }
 
 #[test]
@@ -87,14 +66,10 @@ fn section_at_keeps_first_load_anchor_independent_of_header_at() {
         ".text : AT(0x700000) { BYTE(1) } :text .probe : AT(0x900000) { BYTE(2) } :text",
     );
     let outputs = [output(&script, 0), output(&script, 1)];
-    let mut policy = LldLoadLmas::new(
-        &script,
-        &outputs,
-        &[OutputSectionId::from_u32(0), OutputSectionId::from_u32(1)],
-        false,
-    )
-    .unwrap()
-    .unwrap();
+    let mut policy =
+        LldLoadLmas::new(&script, &outputs, &[OutputSectionId::from_u32(0), OutputSectionId::from_u32(1)], false)
+            .unwrap()
+            .unwrap();
     assert_eq!(policy.place(0, 0x400000, 0x700000), 0x700000);
     assert_eq!(policy.place(1, 0x500000, 0x900000), 0x800000);
 }
@@ -104,9 +79,5 @@ fn load_regions_without_declared_phdrs_need_no_lma_override_policy() {
     let script = script("", ".probe : { BYTE(1) } AT>rom");
     let outputs = [output(&script, 0)];
     let order = [OutputSectionId::from_u32(0)];
-    assert!(
-        LldLoadLmas::new(&script, &outputs, &order, false)
-            .unwrap()
-            .is_none()
-    );
+    assert!(LldLoadLmas::new(&script, &outputs, &order, false).unwrap().is_none());
 }

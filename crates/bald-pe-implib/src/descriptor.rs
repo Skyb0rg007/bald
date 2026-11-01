@@ -6,9 +6,9 @@
 
 use anyhow::Result;
 use bald_coff_types::{
-    IMAGE_FILE_MACHINE_AMD64, IMAGE_FILE_MACHINE_ARM64, IMAGE_REL_AMD64_ADDR32NB,
-    IMAGE_REL_ARM64_ADDR32NB, IMAGE_REL_I386_DIR32NB, IMAGE_SCN_CNT_INITIALIZED_DATA,
-    IMAGE_SCN_MEM_READ, IMAGE_SCN_MEM_WRITE, IMAGE_SYM_CLASS_EXTERNAL, IMAGE_SYM_CLASS_STATIC,
+    IMAGE_FILE_MACHINE_AMD64, IMAGE_FILE_MACHINE_ARM64, IMAGE_REL_AMD64_ADDR32NB, IMAGE_REL_ARM64_ADDR32NB,
+    IMAGE_REL_I386_DIR32NB, IMAGE_SCN_CNT_INITIALIZED_DATA, IMAGE_SCN_MEM_READ, IMAGE_SCN_MEM_WRITE,
+    IMAGE_SYM_CLASS_EXTERNAL, IMAGE_SYM_CLASS_STATIC,
 };
 use bald_error::implementation::integer_context as int_context;
 use bstr::ByteSlice;
@@ -33,15 +33,9 @@ type Symbol<'a> = (&'a [u8], i16, u8);
 /// The three members and the symbols each defines, in archive order.
 pub(crate) fn members(machine: u16, dll_name: &[u8], gnu: bool) -> Result<Vec<(Vec<u8>, Vec<u8>)>> {
     // llvm's sys::path::stem: `nd.dll` is `nd`.
-    let library = dll_name
-        .rfind_byte(b'.')
-        .map_or(dll_name, |at| &dll_name[..at]);
+    let library = dll_name.rfind_byte(b'.').map_or(dll_name, |at| &dll_name[..at]);
     let descriptor = descriptor_name(library, gnu);
-    let null_descriptor = if gnu {
-        b"_head_bald_null_iname".to_vec()
-    } else {
-        b"__NULL_IMPORT_DESCRIPTOR".to_vec()
-    };
+    let null_descriptor = if gnu { b"_head_bald_null_iname".to_vec() } else { b"__NULL_IMPORT_DESCRIPTOR".to_vec() };
     let null_thunk = if gnu {
         bstr::concat([library, b"_iname".as_slice()])
     } else {
@@ -71,12 +65,7 @@ pub(crate) fn members(machine: u16, dll_name: &[u8], gnu: bool) -> Result<Vec<(V
                 relocations: vec![(12, 2, rva), (0, 3, rva), (16, 4, rva)],
                 characteristics: ALIGN_4 | DATA,
             },
-            Section {
-                name: b".idata$6",
-                data: name,
-                relocations: Vec::new(),
-                characteristics: ALIGN_2 | DATA,
-            },
+            Section { name: b".idata$6", data: name, relocations: Vec::new(), characteristics: ALIGN_2 | DATA },
             anchor(b".idata$4"),
             anchor(b".idata$5"),
         ],
@@ -92,12 +81,7 @@ pub(crate) fn members(machine: u16, dll_name: &[u8], gnu: bool) -> Result<Vec<(V
     )?;
     let terminator = object(
         machine,
-        &[Section {
-            name: b".idata$3",
-            data: vec![0; 20],
-            relocations: Vec::new(),
-            characteristics: ALIGN_4 | DATA,
-        }],
+        &[Section { name: b".idata$3", data: vec![0; 20], relocations: Vec::new(), characteristics: ALIGN_4 | DATA }],
         &[(&null_descriptor, 1, IMAGE_SYM_CLASS_EXTERNAL)],
     )?;
     let slot = |name| Section {
@@ -106,28 +90,16 @@ pub(crate) fn members(machine: u16, dll_name: &[u8], gnu: bool) -> Result<Vec<(V
         relocations: Vec::new(),
         characteristics: if wide { ALIGN_8 } else { ALIGN_4 } | DATA,
     };
-    let thunk = object(
-        machine,
-        &[slot(b".idata$5"), slot(b".idata$4")],
-        &[(&null_thunk, 1, IMAGE_SYM_CLASS_EXTERNAL)],
-    )?;
-    Ok(vec![
-        (head, descriptor),
-        (terminator, null_descriptor),
-        (thunk, null_thunk),
-    ])
+    let thunk =
+        object(machine, &[slot(b".idata$5"), slot(b".idata$4")], &[(&null_thunk, 1, IMAGE_SYM_CLASS_EXTERNAL)])?;
+    Ok(vec![(head, descriptor), (terminator, null_descriptor), (thunk, null_thunk)])
 }
 
 /// A COFF object: header, section headers, each section's data and
 /// relocations, the symbol table and the string table.
-pub(crate) fn object(
-    machine: u16,
-    sections: &[Section<'_>],
-    symbols: &[Symbol<'_>],
-) -> Result<Vec<u8>> {
+pub(crate) fn object(machine: u16, sections: &[Section<'_>], symbols: &[Symbol<'_>]) -> Result<Vec<u8>> {
     let wide = matches!(machine, IMAGE_FILE_MACHINE_AMD64 | IMAGE_FILE_MACHINE_ARM64);
-    let u32_of =
-        |n: usize| u32::try_from(n).map_err(|e| int_context(e, "import descriptor exceeds u32"));
+    let u32_of = |n: usize| u32::try_from(n).map_err(|e| int_context(e, "import descriptor exceeds u32"));
     let mut offset = 20 + 40 * sections.len();
     let mut placed = Vec::with_capacity(sections.len());
     for section in sections {
@@ -151,11 +123,7 @@ pub(crate) fn object(
         out.extend_from_slice(&[0; 8]);
         out.extend_from_slice(&u32_of(section.data.len())?.to_le_bytes());
         out.extend_from_slice(&u32_of(data)?.to_le_bytes());
-        let relocations = if section.relocations.is_empty() {
-            0
-        } else {
-            relocations
-        };
+        let relocations = if section.relocations.is_empty() { 0 } else { relocations };
         out.extend_from_slice(&u32_of(relocations)?.to_le_bytes());
         out.extend_from_slice(&0u32.to_le_bytes());
         out.extend_from_slice(&u16::try_from(section.relocations.len())?.to_le_bytes());
@@ -202,16 +170,8 @@ pub(crate) fn object(
 
 pub(crate) fn descriptor_name(library: &[u8], gnu: bool) -> Vec<u8> {
     bstr::concat([
-        if gnu {
-            b"_head_".as_slice()
-        } else {
-            b"__IMPORT_DESCRIPTOR_".as_slice()
-        },
+        if gnu { b"_head_".as_slice() } else { b"__IMPORT_DESCRIPTOR_".as_slice() },
         library,
-        if gnu {
-            b"_iname".as_slice()
-        } else {
-            b"".as_slice()
-        },
+        if gnu { b"_iname".as_slice() } else { b"".as_slice() },
     ])
 }

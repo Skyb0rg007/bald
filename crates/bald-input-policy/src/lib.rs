@@ -32,10 +32,7 @@ pub fn symbol(name: &str, symbol: &Sym) -> Result<()> {
 }
 
 pub fn missing_symtab(name: &str, sections: &[bald_elf_abi::Shdr]) -> Result<()> {
-    if sections
-        .iter()
-        .any(|s| s.sh_type == bald_elf_types::SHT_GNU_VERSYM)
-    {
+    if sections.iter().any(|s| s.sh_type == bald_elf_types::SHT_GNU_VERSYM) {
         bail!("{name}: version symbol section has no symbol table");
     }
     Ok(())
@@ -44,12 +41,7 @@ pub fn missing_symtab(name: &str, sections: &[bald_elf_abi::Shdr]) -> Result<()>
 /// Whether `symbol` is defined in an allocated SHF_MERGE section under a
 /// name the output keeps: neither an empty nor a `.L` local.
 #[inline]
-pub fn names_merge_bytes(
-    sections: &[bald_elf_abi::Shdr],
-    symbol: &Sym,
-    ext: Option<&u32>,
-    strtab: &[u8],
-) -> bool {
+pub fn names_merge_bytes(sections: &[bald_elf_abi::Shdr], symbol: &Sym, ext: Option<&u32>, strtab: &[u8]) -> bool {
     let st_shndx = symbol.st_shndx;
     let shndx = match st_shndx {
         SHN_XINDEX => ext.map_or(usize::MAX, |&index| index as usize),
@@ -58,10 +50,7 @@ pub fn names_merge_bytes(
         index => index as usize,
     };
     let merge = bald_elf_types::SHF_MERGE | bald_elf_types::SHF_ALLOC;
-    if sections
-        .get(shndx)
-        .is_none_or(|section| section.sh_flags & merge != merge)
-    {
+    if sections.get(shndx).is_none_or(|section| section.sh_flags & merge != merge) {
         return false;
     }
     let name = &strtab[symbol.st_name as usize..];

@@ -328,9 +328,7 @@ impl<T: Send> Consumer<T> for ListConsumer {
     }
 
     fn into_folder(self) -> Self::Folder {
-        ListFolder {
-            list: LinkedList::new(),
-        }
+        ListFolder { list: LinkedList::new() }
     }
 
     fn full(&self) -> bool {
@@ -450,9 +448,7 @@ impl Consumer<char> for ListStringConsumer {
     }
 
     fn into_folder(self) -> Self::Folder {
-        ListStringFolder {
-            string: String::new(),
-        }
+        ListStringFolder { string: String::new() }
     }
 
     fn full(&self) -> bool {

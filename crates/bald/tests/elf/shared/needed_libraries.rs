@@ -23,10 +23,7 @@ enum Linker {
 type Env = Vec<(&'static str, String)>;
 
 fn installed(tool: &str) -> bool {
-    Command::new(tool)
-        .arg("--version")
-        .output()
-        .is_ok_and(|out| out.status.success())
+    Command::new(tool).arg("--version").output().is_ok_and(|out| out.status.success())
 }
 
 /// The linkers to compare: bald, and GNU ld when it is installed.
@@ -85,12 +82,7 @@ fn library(t: &TestDir, dir: &str, name: &str, source: &str, extra: &[&str]) -> 
     std::fs::write(&src, source).unwrap();
     let out = t.path(&format!("{dir}/lib{name}.so"));
     checked(
-        Command::new("gcc")
-            .current_dir(t.dir.path())
-            .args(["-shared", "-fPIC", "-o"])
-            .arg(&out)
-            .arg(&src)
-            .args(extra),
+        Command::new("gcc").current_dir(t.dir.path()).args(["-shared", "-fPIC", "-o"]).arg(&out).arg(&src).args(extra),
     );
     out
 }
@@ -115,10 +107,7 @@ fn stderr(out: &Output) -> String {
 
 /// A diagnostic without the reporting linker's name and bald's category.
 fn diagnostic_lines(out: &Output, marker: &str) -> Vec<String> {
-    stderr(out)
-        .lines()
-        .filter_map(|line| line.find(marker).map(|at| line[at..].to_string()))
-        .collect()
+    stderr(out).lines().filter_map(|line| line.find(marker).map(|at| line[at..].to_string())).collect()
 }
 
 const LIBL: &str = "extern int cb(void);\nint lfun(void) { return cb(); }\n";
@@ -156,32 +145,19 @@ fn a_needed_librarys_reference_is_exported_and_binds_at_run_time() {
     for linker in gnu_linkers() {
         let out = link(&t, linker, &args, &[]);
         assert!(out.status.success(), "{linker:?}: {}", stderr(&out));
-        assert!(
-            exported(&t.path("out")).contains(&"cb".to_string()),
-            "{linker:?}"
-        );
+        assert!(exported(&t.path("out")).contains(&"cb".to_string()), "{linker:?}");
         let ran = run_with_library_path(&t.path("out"), t.path("dep"));
         assert_eq!(ran.status.code(), Some(42), "{linker:?}: {}", stderr(&ran));
         let needed = readelf_stdout(&["-d", "-W"], &t.path("out"));
-        assert!(
-            !needed.contains("[libl.so]"),
-            "{linker:?} added libl.so: {needed}"
-        );
+        assert!(!needed.contains("[libl.so]"), "{linker:?} added libl.so: {needed}");
     }
     for linker in [Linker::BaldLld, Linker::Lld] {
         let out = link(&t, linker, &args, &[]);
         assert!(out.status.success(), "{linker:?}: {}", stderr(&out));
-        assert!(
-            !exported(&t.path("out")).contains(&"cb".to_string()),
-            "{linker:?}"
-        );
+        assert!(!exported(&t.path("out")).contains(&"cb".to_string()), "{linker:?}");
         let ran = run_with_library_path(&t.path("out"), t.path("dep"));
         assert_ne!(ran.status.code(), Some(42), "{linker:?}");
-        assert!(
-            stderr(&ran).contains("undefined symbol: cb"),
-            "{}",
-            stderr(&ran)
-        );
+        assert!(stderr(&ran).contains("undefined symbol: cb"), "{}", stderr(&ran));
     }
 }
 
@@ -215,35 +191,20 @@ fn copy_dt_needed_entries_binds_to_needed_libraries() {
             let ran = run_with_library_path(&t.path("out"), t.path("dep"));
             assert_eq!(ran.status.code(), Some(42), "{linker:?}: {}", stderr(&ran));
         }
-        let unused = [
-            "main.c",
-            "-o",
-            "out",
-            "-Ldep",
-            "-Wl,--add-needed",
-            "-la",
-            rpath_link,
-        ];
+        let unused = ["main.c", "-o", "out", "-Ldep", "-Wl,--add-needed", "-la", rpath_link];
         let out = link(&t, linker, &unused, &[]);
         assert!(out.status.success(), "{linker:?}: {}", stderr(&out));
         let needed = readelf_stdout(&["-d", "-W"], &t.path("out"));
         assert!(!needed.contains("[libl.so]"), "{linker:?}: {needed}");
         for order in [
             &["-la", "-Wl,--copy-dt-needed-entries"][..],
-            &[
-                "-Wl,--copy-dt-needed-entries,--no-copy-dt-needed-entries",
-                "-la",
-            ][..],
+            &["-Wl,--copy-dt-needed-entries,--no-copy-dt-needed-entries", "-la"][..],
         ] {
             let mut args = vec!["direct.c", "-o", "out", "-Ldep", rpath_link];
             args.extend(order);
             let out = link(&t, linker, &args, &[]);
             assert!(!out.status.success(), "{linker:?} {order:?}");
-            assert!(
-                stderr(&out).contains("lfun"),
-                "{linker:?}: {}",
-                stderr(&out)
-            );
+            assert!(stderr(&out).contains("lfun"), "{linker:?}: {}", stderr(&out));
         }
     }
 }
@@ -258,16 +219,7 @@ fn an_lto_definition_a_needed_library_references_stays_exported() {
     }
     let t = TestDir::new();
     callback_chain(&t);
-    let args = [
-        "-flto",
-        "-O2",
-        "main.c",
-        "-o",
-        "out",
-        "-Ldep",
-        "-la",
-        "-Wl,-rpath-link,dep",
-    ];
+    let args = ["-flto", "-O2", "main.c", "-o", "out", "-Ldep", "-la", "-Wl,-rpath-link,dep"];
     let out = link(&t, Linker::Bald, &args, &[]);
     assert!(out.status.success(), "{}", stderr(&out));
     assert!(exported(&t.path("out")).contains(&"cb".to_string()));
@@ -286,9 +238,7 @@ fn the_dt_needed_search_order_is_gnu_lds() {
     }
     let t = TestDir::new();
     for variant in ["a", "b", "c", "d"] {
-        let source = format!(
-            "extern int cb_{variant}(void);\nint lfun(void) {{ return cb_{variant}(); }}\n"
-        );
+        let source = format!("extern int cb_{variant}(void);\nint lfun(void) {{ return cb_{variant}(); }}\n");
         library(&t, &format!("var_{variant}"), "l", &source, &[]);
     }
     library(&t, "plain", "a", LIBA, &["-Lvar_a", "-ll"]);
@@ -310,29 +260,13 @@ fn the_dt_needed_search_order_is_gnu_lds() {
     // (link flags, environment, the callback exported; None: libl.so is
     // not found, and liba.so's reference to lfun is an error)
     let cases: Vec<(Vec<&str>, Env, Option<&str>)> = vec![
-        (
-            vec!["-Lplain", "-Wl,-rpath-link,var_a", &rpath_b],
-            vec![],
-            Some("cb_a"),
-        ),
+        (vec!["-Lplain", "-Wl,-rpath-link,var_a", &rpath_b], vec![], Some("cb_a")),
         (vec!["-Lplain", &rpath_b], vec![], Some("cb_b")),
         (vec!["-Lrp/sub", &rpath_b], vec![], Some("cb_b")),
         (vec!["-Lrp/sub"], vec![], Some("cb_c")),
-        (
-            vec!["-Lrp/sub"],
-            vec![("LD_LIBRARY_PATH", dir("var_d"))],
-            Some("cb_d"),
-        ),
-        (
-            vec!["-Lplain"],
-            vec![("LD_RUN_PATH", dir("var_d"))],
-            Some("cb_d"),
-        ),
-        (
-            vec!["-Lplain", "-Wl,-rpath-link,empty"],
-            vec![("LD_RUN_PATH", dir("var_d"))],
-            None,
-        ),
+        (vec!["-Lrp/sub"], vec![("LD_LIBRARY_PATH", dir("var_d"))], Some("cb_d")),
+        (vec!["-Lplain"], vec![("LD_RUN_PATH", dir("var_d"))], Some("cb_d")),
+        (vec!["-Lplain", "-Wl,-rpath-link,empty"], vec![("LD_RUN_PATH", dir("var_d"))], None),
         (vec!["-Lplain", "-Lvar_a"], vec![], None),
     ];
     for (flags, env, want) in &cases {
@@ -348,12 +282,7 @@ fn the_dt_needed_search_order_is_gnu_lds() {
                     .collect::<Vec<_>>()
                     .join(" ")
             });
-            assert_eq!(
-                got.as_deref(),
-                *want,
-                "{linker:?} {flags:?} {env:?}: {}",
-                stderr(&out)
-            );
+            assert_eq!(got.as_deref(), *want, "{linker:?} {flags:?} {env:?}: {}", stderr(&out));
         }
     }
 }
@@ -369,32 +298,14 @@ fn a_needed_librarys_reference_to_an_excluded_definition_is_refused() {
     let t = TestDir::new();
     callback_chain(&t);
     std::fs::write(t.path("cb.c"), "int cb(void) { return 42; }\n").unwrap();
-    checked(
-        Command::new("gcc")
-            .current_dir(t.dir.path())
-            .args(["-c", "-fPIC", "cb.c"]),
-    );
-    checked(
-        Command::new("ar")
-            .current_dir(t.dir.path())
-            .args(["rcs", "libcb.a", "cb.o"]),
-    );
+    checked(Command::new("gcc").current_dir(t.dir.path()).args(["-c", "-fPIC", "cb.c"]));
+    checked(Command::new("ar").current_dir(t.dir.path()).args(["rcs", "libcb.a", "cb.o"]));
     std::fs::write(
         t.path("main3.c"),
         "extern int afun(void), cb(void);\nint main(void) { return afun() + cb() - 42; }\n",
     )
     .unwrap();
-    let base = [
-        "main3.c",
-        "-o",
-        "out",
-        "-Ldep",
-        "-la",
-        "-L.",
-        "-lcb",
-        "-Wl,-rpath-link,dep",
-        "-Wl,--exclude-libs,ALL",
-    ];
+    let base = ["main3.c", "-o", "out", "-Ldep", "-la", "-L.", "-lcb", "-Wl,-rpath-link,dep", "-Wl,--exclude-libs,ALL"];
     for linker in gnu_linkers() {
         let out = link(&t, linker, &base, &[]);
         assert!(!out.status.success(), "{linker:?} linked");
@@ -420,13 +331,7 @@ fn a_needed_librarys_undefined_reference_is_reported() {
         return;
     }
     let t = TestDir::new();
-    library(
-        &t,
-        "dep",
-        "l",
-        "extern int nowhere(void);\nint lfun(void) { return nowhere(); }\n",
-        &[],
-    );
+    library(&t, "dep", "l", "extern int nowhere(void);\nint lfun(void) { return nowhere(); }\n", &[]);
     library(&t, "dep", "a", LIBA, &["-Ldep", "-ll"]);
     std::fs::write(t.path("main.c"), MAIN).unwrap();
     let args = ["main.c", "-o", "out", "-Ldep", "-la", "-Wl,-rpath-link,dep"];
@@ -476,11 +381,7 @@ fn a_needed_library_nowhere_to_be_found_is_warned_of() {
         std::fs::write(t.path("lone.c"), "int main(void) { return 0; }\n").unwrap();
         let out = link(&t, linker, &["lone.c", "-o", "out", "-Ldep", "-la"], &[]);
         assert!(out.status.success(), "{linker:?}: {}", stderr(&out));
-        assert!(
-            !stderr(&out).contains("needed by"),
-            "{linker:?}: {}",
-            stderr(&out)
-        );
+        assert!(!stderr(&out).contains("needed by"), "{linker:?}: {}", stderr(&out));
     }
     for linker in [Linker::BaldLld, Linker::Lld] {
         let out = link(&t, linker, &args, &[]);
@@ -508,80 +409,34 @@ fn a_referrer_with_unseen_dependencies_keeps_an_as_needed_library() {
     library(&t, "stub", "bx", "int b(void) { return 0; }\n", &[]);
     library(&t, "alt", "b", "int b(void) { return 0; }\n", &[]);
     let liba = "extern int b(void);\nint afun(void) { return b(); }\n";
-    library(
-        &t,
-        "dep",
-        "a",
-        liba,
-        &["-Wl,--no-as-needed", "-Lstub", "-lbx"],
-    );
-    library(
-        &t,
-        "alt-dep",
-        "a",
-        liba,
-        &[
-            "-Wl,--no-as-needed",
-            "-Lalt",
-            "-lb",
-            "-Wl,-rpath,$ORIGIN/../alt",
-        ],
-    );
+    library(&t, "dep", "a", liba, &["-Wl,--no-as-needed", "-Lstub", "-lbx"]);
+    library(&t, "alt-dep", "a", liba, &["-Wl,--no-as-needed", "-Lalt", "-lb", "-Wl,-rpath,$ORIGIN/../alt"]);
     std::fs::create_dir_all(t.path("z")).unwrap();
     std::fs::write(t.path("z/z.c"), "int z(void) { return 41; }\n").unwrap();
-    checked(
-        Command::new("gcc")
-            .current_dir(t.dir.path())
-            .args(["-c", "-fPIC", "z/z.c", "-o", "z/z.o"]),
-    );
-    checked(
-        Command::new("ar")
-            .current_dir(t.dir.path())
-            .args(["rcs", "z/libz.a", "z/z.o"]),
-    );
-    std::fs::write(
-        t.path("main.c"),
-        "extern int afun(void);\nint main(void) { return afun(); }\n",
-    )
-    .unwrap();
+    checked(Command::new("gcc").current_dir(t.dir.path()).args(["-c", "-fPIC", "z/z.c", "-o", "z/z.o"]));
+    checked(Command::new("ar").current_dir(t.dir.path()).args(["rcs", "z/libz.a", "z/z.o"]));
+    std::fs::write(t.path("main.c"), "extern int afun(void);\nint main(void) { return afun(); }\n").unwrap();
     library(&t, "plain-dep", "a", liba, &[]);
     // (where liba.so is, the warning GNU ld gives)
-    let cases = [
-        ("dep", Some("libbx.so, needed by dep/liba.so, not found")),
-        ("alt-dep", None),
-        ("plain-dep", None),
-    ];
+    let cases = [("dep", Some("libbx.so, needed by dep/liba.so, not found")), ("alt-dep", None), ("plain-dep", None)];
     for (dir, warning) in cases {
         let ldir = format!("-L{dir}");
-        let args = [
-            "main.c", "-o", "out", &ldir, "-la", "-Lsub", "-lb", "z/libz.a",
-        ];
+        let args = ["main.c", "-o", "out", &ldir, "-la", "-Lsub", "-lb", "z/libz.a"];
         for linker in gnu_linkers() {
             let out = link(&t, linker, &args, &[]);
             assert!(out.status.success(), "{linker:?} {dir}: {}", stderr(&out));
-            assert_eq!(
-                stderr(&out).contains("needed by"),
-                warning.is_some(),
-                "{linker:?} {dir}: {}",
-                stderr(&out)
-            );
+            assert_eq!(stderr(&out).contains("needed by"), warning.is_some(), "{linker:?} {dir}: {}", stderr(&out));
             if let Some(warning) = warning {
                 assert!(stderr(&out).contains(warning), "{linker:?}");
             }
             let dynamic = readelf_stdout(&["-d", "-W"], &t.path("out"));
-            assert!(
-                dynamic.contains("[liba.so]") && dynamic.contains("[libb.so.1]"),
-                "{linker:?} {dir}: {dynamic}"
-            );
+            assert!(dynamic.contains("[liba.so]") && dynamic.contains("[libb.so.1]"), "{linker:?} {dir}: {dynamic}");
         }
         for linker in [Linker::BaldLld, Linker::Lld] {
             let out = link(&t, linker, &args, &[]);
             assert!(out.status.success(), "{linker:?} {dir}: {}", stderr(&out));
             let dynamic = readelf_stdout(&["-d", "-W"], &t.path("out"));
-            assert!(
-                dynamic.contains("[liba.so]") && !dynamic.contains("[libb.so.1]"),
-                "{linker:?} {dir}: {dynamic}"
-            );
+            assert!(dynamic.contains("[liba.so]") && !dynamic.contains("[libb.so.1]"), "{linker:?} {dir}: {dynamic}");
         }
     }
 }
@@ -598,13 +453,7 @@ fn a_missing_needed_library_is_warned_of_first_and_on_every_link() {
     let t = TestDir::new();
     library(&t, "stub", "gone", "int g(void) { return 0; }\n", &[]);
     let libn = "extern int cb(void);\nint nfun(void) { return cb(); }\n";
-    library(
-        &t,
-        "dep",
-        "n",
-        libn,
-        &["-Wl,--no-as-needed", "-Lstub", "-lgone"],
-    );
+    library(&t, "dep", "n", libn, &["-Wl,--no-as-needed", "-Lstub", "-lgone"]);
     let main = |visibility: &str, value: u32| {
         format!(
             "extern int nfun(void);\n__attribute__((visibility(\"{visibility}\"))) \
@@ -618,20 +467,11 @@ fn a_missing_needed_library_is_warned_of_first_and_on_every_link() {
         assert!(!out.status.success(), "{linker:?} linked");
         let text = stderr(&out);
         let (warned, refused) = (text.find(warning), text.find("hidden symbol `cb'"));
-        assert!(
-            warned
-                .zip(refused)
-                .is_some_and(|(warned, refused)| warned < refused),
-            "{linker:?}: {text}"
-        );
+        assert!(warned.zip(refused).is_some_and(|(warned, refused)| warned < refused), "{linker:?}: {text}");
         // Linked, linked again unchanged, and with main.o rebuilt.
         for (value, relink) in [(1, "full"), (1, "null"), (2, "patch")] {
             std::fs::write(t.path("main.c"), main("default", value)).unwrap();
-            checked(
-                Command::new("gcc")
-                    .current_dir(t.dir.path())
-                    .args(["-c", "main.c", "-o", "main.o"]),
-            );
+            checked(Command::new("gcc").current_dir(t.dir.path()).args(["-c", "main.c", "-o", "main.o"]));
             let mut args = vec!["main.o", "-o", "out", "-Ldep", "-ln"];
             if linker == Linker::Bald {
                 args.extend(["-Wl,--stats", "-Wl,--no-fork"]);
@@ -639,18 +479,11 @@ fn a_missing_needed_library_is_warned_of_first_and_on_every_link() {
             let out = link(&t, linker, &args, &[]);
             if linker == Linker::Bald {
                 let text = stderr(&out);
-                let verdict = ["null", "patch"]
-                    .into_iter()
-                    .find(|verdict| text.contains(&format!("{verdict}-link:")));
+                let verdict = ["null", "patch"].into_iter().find(|verdict| text.contains(&format!("{verdict}-link:")));
                 assert_eq!(verdict.unwrap_or("full"), relink, "{value}: {text}");
             }
             assert!(out.status.success(), "{linker:?}: {}", stderr(&out));
-            assert_eq!(
-                diagnostic_lines(&out, "libgone.so"),
-                [warning],
-                "{linker:?} {value}: {}",
-                stderr(&out)
-            );
+            assert_eq!(diagnostic_lines(&out, "libgone.so"), [warning], "{linker:?} {value}: {}", stderr(&out));
         }
     }
 }
@@ -689,19 +522,10 @@ fn a_collected_hidden_definition_is_not_referenced_by_a_library() {
     ]));
     for linker in gnu_linkers() {
         let base = ["main.o", "-o", "out", "-Wl,--as-needed", "-Ldep", "-ln"];
-        let out = link(
-            &t,
-            linker,
-            &[&base[..], &["-Wl,--gc-sections"]].concat(),
-            &[],
-        );
+        let out = link(&t, linker, &[&base[..], &["-Wl,--gc-sections"]].concat(), &[]);
         assert!(out.status.success(), "{linker:?}: {}", stderr(&out));
         let out = link(&t, linker, &base, &[]);
-        assert!(
-            !out.status.success() && stderr(&out).contains("hidden symbol `cb'"),
-            "{linker:?}: {}",
-            stderr(&out)
-        );
+        assert!(!out.status.success() && stderr(&out).contains("hidden symbol `cb'"), "{linker:?}: {}", stderr(&out));
     }
 }
 
@@ -730,11 +554,7 @@ fn a_failed_link_with_ld_lld_options_suggests_ld_lld() {
          int main(void) { return nfun() + cb; }\n",
     )
     .unwrap();
-    std::fs::write(
-        t.path("ok.c"),
-        "extern int nfun(void);\nint main(void) { return nfun(); }\n",
-    )
-    .unwrap();
+    std::fs::write(t.path("ok.c"), "extern int nfun(void);\nint main(void) { return nfun(); }\n").unwrap();
     for source in ["main", "ok"] {
         checked(Command::new("gcc").current_dir(t.dir.path()).args([
             "-c",
@@ -747,28 +567,13 @@ fn a_failed_link_with_ld_lld_options_suggests_ld_lld() {
     let note = "looks written for ld.lld";
     let lld_options = ["-Wl,-mllvm,-x86-asm-syntax=att", "-Wl,--lto-O2"];
     let base = ["-o", "out", "-Wl,--as-needed", "-Ldep", "-ln", "-Lstub"];
-    let failed = link(
-        &t,
-        Linker::Bald,
-        &[&["main.o"][..], &base, &lld_options].concat(),
-        &[],
-    );
+    let failed = link(&t, Linker::Bald, &[&["main.o"][..], &base, &lld_options].concat(), &[]);
     assert!(!failed.status.success());
-    assert_eq!(
-        stderr(&failed).matches(note).count(),
-        1,
-        "{}",
-        stderr(&failed)
-    );
+    assert_eq!(stderr(&failed).matches(note).count(), 1, "{}", stderr(&failed));
     let plain = link(&t, Linker::Bald, &[&["main.o"][..], &base].concat(), &[]);
     assert!(!plain.status.success());
     assert!(!stderr(&plain).contains(note), "{}", stderr(&plain));
-    let linked = link(
-        &t,
-        Linker::Bald,
-        &[&["ok.o", "-Wl,-rpath-link,stub"][..], &base, &lld_options].concat(),
-        &[],
-    );
+    let linked = link(&t, Linker::Bald, &[&["ok.o", "-Wl,-rpath-link,stub"][..], &base, &lld_options].concat(), &[]);
     assert!(linked.status.success(), "{}", stderr(&linked));
     assert!(!stderr(&linked).contains("note"), "{}", stderr(&linked));
 }
@@ -782,23 +587,9 @@ fn no_warnings_keeps_a_relink_from_repeating_the_missing_library_warning() {
     }
     let t = TestDir::new();
     library(&t, "stub", "gone", "int g(void) { return 0; }\n", &[]);
-    library(
-        &t,
-        "dep",
-        "n",
-        "int nfun(void) { return 0; }\n",
-        &["-Wl,--no-as-needed", "-Lstub", "-lgone"],
-    );
-    std::fs::write(
-        t.path("main.c"),
-        "extern int nfun(void);\nint main(void) { return nfun(); }\n",
-    )
-    .unwrap();
-    checked(
-        Command::new("gcc")
-            .current_dir(t.dir.path())
-            .args(["-c", "main.c", "-o", "main.o"]),
-    );
+    library(&t, "dep", "n", "int nfun(void) { return 0; }\n", &["-Wl,--no-as-needed", "-Lstub", "-lgone"]);
+    std::fs::write(t.path("main.c"), "extern int nfun(void);\nint main(void) { return nfun(); }\n").unwrap();
+    checked(Command::new("gcc").current_dir(t.dir.path()).args(["-c", "main.c", "-o", "main.o"]));
     for linker in gnu_linkers() {
         for relink in ["full", "null"] {
             let mut args = vec!["main.o", "-o", "out", "-Ldep", "-ln", "-Wl,-w"];
@@ -812,11 +603,7 @@ fn no_warnings_keeps_a_relink_from_repeating_the_missing_library_warning() {
                 let verdict = text.contains("null-link:").then_some("null");
                 assert_eq!(verdict.unwrap_or("full"), relink, "{text}");
             }
-            assert!(
-                diagnostic_lines(&out, "libgone.so").is_empty(),
-                "{linker:?} {relink}: {}",
-                stderr(&out)
-            );
+            assert!(diagnostic_lines(&out, "libgone.so").is_empty(), "{linker:?} {relink}: {}", stderr(&out));
         }
     }
 }
@@ -866,23 +653,10 @@ fn a_relaxed_tls_call_keeps_its_import_under_gc_sections() {
             if linker == Linker::Bfd && !installed("ld.bfd") {
                 continue;
             }
-            let args = [
-                bits,
-                "-fPIC",
-                "-O2",
-                "tls.c",
-                "-pie",
-                "-Wl,--gc-sections",
-                "-o",
-                "out",
-            ];
+            let args = [bits, "-fPIC", "-O2", "tls.c", "-pie", "-Wl,--gc-sections", "-o", "out"];
             let out = link(&t, linker, &args, &[]);
             assert!(out.status.success(), "{linker:?} {bits}: {}", stderr(&out));
-            assert_eq!(
-                dynamic_names(&t.path("out"), |symbol| symbol == name),
-                [name],
-                "{linker:?} {bits}"
-            );
+            assert_eq!(dynamic_names(&t.path("out"), |symbol| symbol == name), [name], "{linker:?} {bits}");
         }
     }
 }
@@ -907,40 +681,20 @@ fn standard_bounds_a_library_names_are_defined_and_exported() {
          .text\n.globl libfn\nlibfn: ret\n.section .note.GNU-stack,\"\",@progbits\n",
     )
     .unwrap();
-    checked(Command::new("gcc").current_dir(t.dir.path()).args([
-        "-shared",
-        "old.s",
-        "-o",
-        "dep/libold.so",
-    ]));
-    std::fs::write(
-        t.path("main.c"),
-        "extern void libfn(void);\nint main(void) { libfn(); return 0; }\n",
-    )
-    .unwrap();
+    checked(Command::new("gcc").current_dir(t.dir.path()).args(["-shared", "old.s", "-o", "dep/libold.so"]));
+    std::fs::write(t.path("main.c"), "extern void libfn(void);\nint main(void) { libfn(); return 0; }\n").unwrap();
     std::fs::write(
         t.path("refs.c"),
         "extern char _edata[], end[], etext[], __bss_start[];\n\
          void *f(int i) { return i == 0 ? _edata : i == 1 ? end : i == 2 ? etext : __bss_start; }\n",
     )
     .unwrap();
-    std::fs::write(
-        t.path("v.map"),
-        "{ global: main; _edata; _end; __bss_start; local: *; };\n",
-    )
-    .unwrap();
-    let bounds =
-        |name: &str| ["_edata", "_end", "__bss_start", "end", "edata", "etext"].contains(&name);
+    std::fs::write(t.path("v.map"), "{ global: main; _edata; _end; __bss_start; local: *; };\n").unwrap();
+    let bounds = |name: &str| ["_edata", "_end", "__bss_start", "end", "edata", "etext"].contains(&name);
     let cases: [&[&str]; 4] = [
         &["main.c", "-pie", "-Ldep", "-lold"],
         &["main.c", "-no-pie", "-Ldep", "-lold"],
-        &[
-            "main.c",
-            "-pie",
-            "-Ldep",
-            "-lold",
-            "-Wl,--version-script=v.map",
-        ],
+        &["main.c", "-pie", "-Ldep", "-lold", "-Wl,--version-script=v.map"],
         &["-shared", "-fPIC", "refs.c"],
     ];
     for flags in cases {
@@ -948,11 +702,7 @@ fn standard_bounds_a_library_names_are_defined_and_exported() {
         args.extend(["-o", "out"]);
         let names = |linker: Linker| {
             let out = link(&t, linker, &args, &[]);
-            assert!(
-                out.status.success(),
-                "{linker:?} {flags:?}: {}",
-                stderr(&out)
-            );
+            assert!(out.status.success(), "{linker:?} {flags:?}: {}", stderr(&out));
             dynamic_names(&t.path("out"), bounds)
         };
         let lld = names(Linker::Lld);
@@ -983,12 +733,7 @@ fn an_unresolved_weak_imports_type_follows_the_linker() {
          .section .note.GNU-stack,\"\",@progbits\n",
     )
     .unwrap();
-    checked(Command::new("gcc").current_dir(t.dir.path()).args([
-        "-shared",
-        "ur.s",
-        "-o",
-        "dep/libur.so",
-    ]));
+    checked(Command::new("gcc").current_dir(t.dir.path()).args(["-shared", "ur.s", "-o", "dep/libur.so"]));
     std::fs::write(
         t.path("main.c"),
         "extern int nosuch(void) __attribute__((weak));\nextern int useit(void);\n\
@@ -1017,10 +762,7 @@ fn an_unresolved_weak_imports_type_follows_the_linker() {
 #[test]
 fn a_cross_link_loads_needed_libraries_like_a_cross_gnu_ld() {
     let mut ran = 0;
-    for (triple, qemu) in [
-        ("aarch64-linux-gnu", "qemu-aarch64-static"),
-        ("riscv64-linux-gnu", "qemu-riscv64-static"),
-    ] {
+    for (triple, qemu) in [("aarch64-linux-gnu", "qemu-aarch64-static"), ("riscv64-linux-gnu", "qemu-riscv64-static")] {
         let gcc = format!("{triple}-gcc");
         let sysroot = format!("/usr/{triple}");
         if !installed(&gcc) || !installed(qemu) || !Path::new(&sysroot).is_dir() {
@@ -1047,13 +789,7 @@ fn a_cross_link_loads_needed_libraries_like_a_cross_gnu_ld() {
         for (name, source) in [("l", LIBL), ("a", LIBA), ("main", MAIN)] {
             std::fs::write(t.path(&format!("{name}.c")), source).unwrap();
         }
-        checked(Command::new(&gcc).current_dir(t.dir.path()).args([
-            "-shared",
-            "-fPIC",
-            "l.c",
-            "-o",
-            "dep/libl.so",
-        ]));
+        checked(Command::new(&gcc).current_dir(t.dir.path()).args(["-shared", "-fPIC", "l.c", "-o", "dep/libl.so"]));
         checked(Command::new(&gcc).current_dir(t.dir.path()).args([
             "-shared",
             "-fPIC",
@@ -1075,18 +811,11 @@ fn a_cross_link_loads_needed_libraries_like_a_cross_gnu_ld() {
             args.extend(flags.iter().copied());
             for bald in [true, false] {
                 let out = cross(&args, bald, env);
-                assert_eq!(
-                    out.status.success(),
-                    *links,
-                    "{triple} bald={bald} {flags:?} {env:?}: {}",
-                    stderr(&out)
-                );
+                assert_eq!(out.status.success(), *links, "{triple} bald={bald} {flags:?} {env:?}: {}", stderr(&out));
                 if !links {
                     assert_eq!(
                         diagnostic_lines(&out, "libl.so, needed by"),
-                        [
-                            "libl.so, needed by dep/liba.so, not found (try using -rpath or -rpath-link)"
-                        ],
+                        ["libl.so, needed by dep/liba.so, not found (try using -rpath or -rpath-link)"],
                         "{triple} bald={bald}"
                     );
                     continue;
@@ -1094,21 +823,10 @@ fn a_cross_link_loads_needed_libraries_like_a_cross_gnu_ld() {
                 assert!(exported(&t.path("out")).contains(&"cb".to_string()));
                 let run = Command::new(qemu)
                     .current_dir(t.dir.path())
-                    .args([
-                        "-L",
-                        &sysroot,
-                        "-E",
-                        &format!("LD_LIBRARY_PATH={dep}"),
-                        "./out",
-                    ])
+                    .args(["-L", &sysroot, "-E", &format!("LD_LIBRARY_PATH={dep}"), "./out"])
                     .output()
                     .unwrap();
-                assert_eq!(
-                    run.status.code(),
-                    Some(42),
-                    "{triple} bald={bald}: {}",
-                    stderr(&run)
-                );
+                assert_eq!(run.status.code(), Some(42), "{triple} bald={bald}: {}", stderr(&run));
             }
         }
     }
@@ -1153,23 +871,10 @@ fn an_explicit_no_allow_shlib_undefined_checks_a_shared_output() {
     ];
     for (source, flags, reported) in cases {
         for linker in gnu_linkers() {
-            let mut args = vec![
-                "-shared",
-                "-fPIC",
-                source,
-                "-o",
-                "libout.so",
-                "-Ldep",
-                "-la",
-            ];
+            let mut args = vec!["-shared", "-fPIC", source, "-o", "libout.so", "-Ldep", "-la"];
             args.extend(flags);
             let out = link(&t, linker, &args, &[]);
-            assert_eq!(
-                out.status.success(),
-                reported.is_empty(),
-                "{linker:?} {source} {flags:?}: {}",
-                stderr(&out)
-            );
+            assert_eq!(out.status.success(), reported.is_empty(), "{linker:?} {source} {flags:?}: {}", stderr(&out));
             assert_eq!(
                 diagnostic_lines(&out, "dep/libl.so: undefined reference"),
                 reported,
@@ -1179,16 +884,7 @@ fn an_explicit_no_allow_shlib_undefined_checks_a_shared_output() {
     }
     // Asked for, a library nowhere to be found is warned of too.
     for linker in gnu_linkers() {
-        let args = [
-            "-shared",
-            "-fPIC",
-            "y.c",
-            "-o",
-            "libout.so",
-            "-Ldep",
-            "-la",
-            no_allow,
-        ];
+        let args = ["-shared", "-fPIC", "y.c", "-o", "libout.so", "-Ldep", "-la", no_allow];
         let out = link(&t, linker, &args, &[]);
         assert!(!out.status.success(), "{linker:?}");
         assert_eq!(
@@ -1241,27 +937,13 @@ fn a_dropped_librarys_entries_do_not_decide_a_kept_ones() {
     }
     let t = TestDir::new();
     for variant in ["a", "d"] {
-        let source = format!(
-            "extern int cb_{variant}(void);\nint lfun(void) {{ return cb_{variant}(); }}\n"
-        );
+        let source = format!("extern int cb_{variant}(void);\nint lfun(void) {{ return cb_{variant}(); }}\n");
         library(&t, &format!("var_{variant}"), "l", &source, &[]);
     }
     let xfun = "extern int lfun(void);\nint xfun(void) { return lfun(); }\n";
-    library(
-        &t,
-        "x",
-        "x",
-        xfun,
-        &["-Lvar_a", "-ll", "-Wl,-rpath,$ORIGIN/../var_a"],
-    );
+    library(&t, "x", "x", xfun, &["-Lvar_a", "-ll", "-Wl,-rpath,$ORIGIN/../var_a"]);
     library(&t, "y", "x", xfun, &["-Lvar_a", "-ll"]);
-    library(
-        &t,
-        "a",
-        "a",
-        LIBA,
-        &["-Lvar_a", "-ll", "-Wl,-rpath,$ORIGIN/../var_d"],
-    );
+    library(&t, "a", "a", LIBA, &["-Lvar_a", "-ll", "-Wl,-rpath,$ORIGIN/../var_d"]);
     std::fs::write(
         t.path("main.c"),
         "extern int afun(void);\n\
@@ -1271,26 +953,11 @@ fn a_dropped_librarys_entries_do_not_decide_a_kept_ones() {
     .unwrap();
     for linker in gnu_linkers() {
         for dropped in ["-Lx", "-Ly"] {
-            let args = [
-                "main.c",
-                "-o",
-                "out",
-                "-Wl,--as-needed",
-                dropped,
-                "-lx",
-                "-La",
-                "-la",
-            ];
+            let args = ["main.c", "-o", "out", "-Wl,--as-needed", dropped, "-lx", "-La", "-la"];
             let out = link(&t, linker, &args, &[]);
-            assert!(
-                out.status.success(),
-                "{linker:?} {dropped}: {}",
-                stderr(&out)
-            );
-            let callbacks: Vec<String> = exported(&t.path("out"))
-                .into_iter()
-                .filter(|name| name.starts_with("cb_"))
-                .collect();
+            assert!(out.status.success(), "{linker:?} {dropped}: {}", stderr(&out));
+            let callbacks: Vec<String> =
+                exported(&t.path("out")).into_iter().filter(|name| name.starts_with("cb_")).collect();
             assert_eq!(callbacks, ["cb_d"], "{linker:?} {dropped}");
             let ran = run_with_library_path(&t.path("out"), t.path("a"));
             assert_eq!(ran.status.code(), Some(4), "{linker:?}: {}", stderr(&ran));
@@ -1316,21 +983,11 @@ fn a_versioned_reference_needs_a_definition_of_its_version() {
         let map = t.path(&format!("{dir}.map"));
         std::fs::write(&map, format!("{version} {{ global: lfun; local: *; }};\n")).unwrap();
         let script = format!("-Wl,--version-script,{}", map.display());
-        library(
-            &t,
-            dir,
-            "l",
-            lfun,
-            &[script.as_str(), "-Wl,-soname,libl.so"],
-        );
+        library(&t, dir, "l", lfun, &[script.as_str(), "-Wl,-soname,libl.so"]);
     }
     library(&t, "plain", "l", lfun, &["-Wl,-soname,libl.so"]);
     library(&t, "dep", "a", LIBA, &["-Lv2", "-ll"]);
-    std::fs::write(
-        t.path("main.c"),
-        "extern int afun(void);\nint main(void) { return afun(); }\n",
-    )
-    .unwrap();
+    std::fs::write(t.path("main.c"), "extern int afun(void);\nint main(void) { return afun(); }\n").unwrap();
     std::fs::write(
         t.path("own.c"),
         "extern int afun(void);\nint lfun(void) { return 9; }\nint main(void) { return afun(); }\n",
@@ -1360,12 +1017,7 @@ fn a_versioned_reference_needs_a_definition_of_its_version() {
             let mut args = vec![source, "-o", "out", "-Ldep", "-la"];
             args.extend(flags);
             let out = link(&t, linker, &args, &[]);
-            assert_eq!(
-                out.status.success(),
-                links,
-                "{linker:?} {source} {flags:?}: {}",
-                stderr(&out)
-            );
+            assert_eq!(out.status.success(), links, "{linker:?} {source} {flags:?}: {}", stderr(&out));
         }
     }
     for linker in gnu_linkers() {
@@ -1373,12 +1025,7 @@ fn a_versioned_reference_needs_a_definition_of_its_version() {
             let mut args = vec![source, "-o", "out", "-Ldep", "-la"];
             args.extend(flags);
             let out = link(&t, linker, &args, &[]);
-            assert_eq!(
-                out.status.success(),
-                links,
-                "{linker:?} {source} {flags:?}: {}",
-                stderr(&out)
-            );
+            assert_eq!(out.status.success(), links, "{linker:?} {source} {flags:?}: {}", stderr(&out));
             if !links {
                 assert_eq!(
                     diagnostic_lines(&out, "dep/liba.so: undefined reference"),
@@ -1426,66 +1073,25 @@ fn a_hidden_definition_a_library_references_is_refused() {
     // (link flags, whether GNU ld refuses, whether LLD does)
     let cases: [(&[&str], bool, bool); 8] = [
         (&["hidden.c", "-Ldep", "-ll"], true, true),
-        (
-            &["hidden.c", "-Ldep", "-ll", "-Wl,--allow-shlib-undefined"],
-            true,
-            false,
-        ),
-        (
-            &["hidden.c", "-Ldep", "-ll", "-Wl,--warn-unresolved-symbols"],
-            true,
-            false,
-        ),
-        (
-            &["chain.c", "-Ldep", "-la", "-Wl,-rpath-link,dep"],
-            true,
-            false,
-        ),
-        (
-            &["unused.c", "-Wl,--as-needed", "-Ldep", "-ll"],
-            false,
-            true,
-        ),
-        (
-            &["unused.c", "-Wl,--no-as-needed", "-Ldep", "-ll"],
-            true,
-            true,
-        ),
-        (
-            &["-shared", "-fPIC", "hidden.c", "-Ldep", "-ll"],
-            false,
-            false,
-        ),
-        (
-            &[
-                "-shared",
-                "-fPIC",
-                "hidden.c",
-                "-Ldep",
-                "-ll",
-                "-Wl,--no-allow-shlib-undefined",
-            ],
-            false,
-            true,
-        ),
+        (&["hidden.c", "-Ldep", "-ll", "-Wl,--allow-shlib-undefined"], true, false),
+        (&["hidden.c", "-Ldep", "-ll", "-Wl,--warn-unresolved-symbols"], true, false),
+        (&["chain.c", "-Ldep", "-la", "-Wl,-rpath-link,dep"], true, false),
+        (&["unused.c", "-Wl,--as-needed", "-Ldep", "-ll"], false, true),
+        (&["unused.c", "-Wl,--no-as-needed", "-Ldep", "-ll"], true, true),
+        (&["-shared", "-fPIC", "hidden.c", "-Ldep", "-ll"], false, false),
+        (&["-shared", "-fPIC", "hidden.c", "-Ldep", "-ll", "-Wl,--no-allow-shlib-undefined"], false, true),
     ];
     for linker in gnu_linkers() {
         for (flags, refused, _) in cases {
             let mut args = flags.to_vec();
             args.extend(["-o", "out"]);
             let out = link(&t, linker, &args, &[]);
-            assert_eq!(
-                !out.status.success(),
-                refused,
-                "{linker:?} {flags:?}: {}",
-                stderr(&out)
-            );
+            assert_eq!(!out.status.success(), refused, "{linker:?} {flags:?}: {}", stderr(&out));
             if refused {
                 let lines = diagnostic_lines(&out, "hidden symbol");
                 assert_eq!(lines.len(), 1, "{linker:?} {flags:?}: {}", stderr(&out));
                 assert!(
-                    lines[0].starts_with("hidden symbol `cb' in ")
-                        && lines[0].ends_with(" is referenced by DSO"),
+                    lines[0].starts_with("hidden symbol `cb' in ") && lines[0].ends_with(" is referenced by DSO"),
                     "{linker:?} {flags:?}: {}",
                     lines[0]
                 );
@@ -1498,24 +1104,13 @@ fn a_hidden_definition_a_library_references_is_refused() {
             let mut args = flags.to_vec();
             args.extend(["-o", "out"]);
             let out = link(&t, linker, &args, &[]);
-            assert_eq!(
-                !out.status.success(),
-                refused,
-                "{linker:?} {flags:?}: {}",
-                stderr(&out)
-            );
+            assert_eq!(!out.status.success(), refused, "{linker:?} {flags:?}: {}", stderr(&out));
             let lines = diagnostic_lines(&out, "non-exported symbol");
             let warned = flags.contains(&"-Wl,--warn-unresolved-symbols");
-            assert_eq!(
-                lines.len(),
-                usize::from(refused || warned),
-                "{linker:?} {flags:?}"
-            );
+            assert_eq!(lines.len(), usize::from(refused || warned), "{linker:?} {flags:?}");
             assert!(
-                lines
-                    .iter()
-                    .all(|line| line.starts_with("non-exported symbol 'cb' in '")
-                        && line.ends_with("' is referenced by DSO 'dep/libl.so'")),
+                lines.iter().all(|line| line.starts_with("non-exported symbol 'cb' in '")
+                    && line.ends_with("' is referenced by DSO 'dep/libl.so'")),
                 "{linker:?} {flags:?}: {lines:?}"
             );
         }
@@ -1536,13 +1131,7 @@ fn lld_checks_a_library_only_when_its_needed_entries_are_on_the_line() {
     let t = TestDir::new();
     callback_chain(&t);
     let libb = "extern int cb(void), zz(void);\nint bfun(void) { return cb() + zz(); }\n";
-    library(
-        &t,
-        "dep",
-        "b",
-        libb,
-        &["-Wl,--no-as-needed", "-Ldep", "-ll"],
-    );
+    library(&t, "dep", "b", libb, &["-Wl,--no-as-needed", "-Ldep", "-ll"]);
     let dynamic = readelf_stdout(&["-d", "-W"], &t.path("dep/libb.so"));
     assert!(dynamic.contains("[libl.so]"), "{dynamic}");
     std::fs::write(
@@ -1560,10 +1149,7 @@ fn lld_checks_a_library_only_when_its_needed_entries_are_on_the_line() {
     let cases: [(&[&str], Option<&str>); 6] = [
         (&["hidden.c", "-Ldep", "-lb"], None),
         (&["hidden.c", "-Ldep", "-lb", "-Wl,-rpath-link,dep"], None),
-        (
-            &["hidden.c", "-Ldep", "-lb", "-ll"],
-            Some("non-exported symbol 'cb'"),
-        ),
+        (&["hidden.c", "-Ldep", "-lb", "-ll"], Some("non-exported symbol 'cb'")),
         (&["nozz.c", "-Ldep", "-lb"], None),
         (&["nozz.c", "-Ldep", "-lb", "-Wl,-rpath-link,dep"], None),
         (&["nozz.c", "-Ldep", "-lb", "-ll"], Some("zz")),
@@ -1574,16 +1160,9 @@ fn lld_checks_a_library_only_when_its_needed_entries_are_on_the_line() {
             args.extend(["-o", "out"]);
             let out = link(&t, linker, &args, &[]);
             let text = stderr(&out);
-            assert_eq!(
-                !out.status.success(),
-                refused.is_some(),
-                "{linker:?} {flags:?}: {text}"
-            );
+            assert_eq!(!out.status.success(), refused.is_some(), "{linker:?} {flags:?}: {text}");
             if let Some(marker) = refused {
-                assert!(
-                    text.contains(marker) && text.contains("dep/libb.so"),
-                    "{linker:?} {flags:?}: {text}"
-                );
+                assert!(text.contains(marker) && text.contains("dep/libb.so"), "{linker:?} {flags:?}: {text}");
             }
         }
     }

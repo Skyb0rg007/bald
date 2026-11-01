@@ -73,17 +73,9 @@ pub fn copied<'link>(
     kept: &[bool],
 ) -> Result<Vec<SharedObject<'link>>> {
     let retained = |dso: &SharedObject<'link>| {
-        dsos.iter()
-            .position(|other| std::ptr::eq(*other, dso))
-            .is_some_and(|index| kept[index])
+        dsos.iter().position(|other| std::ptr::eq(*other, dso)).is_some_and(|index| kept[index])
     };
-    let found = search(
-        input_context,
-        args,
-        dsos,
-        |dso| dso.copy_needed && retained(dso),
-        retained,
-    )?;
+    let found = search(input_context, args, dsos, |dso| dso.copy_needed && retained(dso), retained)?;
     let mut libraries = found.libraries;
     for library in &mut libraries {
         library.as_needed = true;
@@ -125,11 +117,8 @@ fn search<'link>(
             }
         }
     }
-    let default_dirs = if args.elf.script.replaces_default_script {
-        Vec::new()
-    } else {
-        paths::default_dirs(arch, &sysroot)
-    };
+    let default_dirs =
+        if args.elf.script.replaces_default_script { Vec::new() } else { paths::default_dirs(arch, &sysroot) };
     let mut search = Search {
         input_context,
         line: dsos,
@@ -152,14 +141,8 @@ fn search<'link>(
     // for each directory affecting the search, including the library's directory
     // ($ORIGIN) and DT_RUNPATH. `closure` then walks only what GNU ld does.
     let speculative = dsos.iter().any(|dso| dso.as_needed);
-    let mut out = NeededLibraries {
-        speculative,
-        ..NeededLibraries::default()
-    };
-    let mut line_found: Vec<Vec<Found>> = dsos
-        .iter()
-        .map(|dso| Vec::with_capacity(dso.needed.len()))
-        .collect();
+    let mut out = NeededLibraries { speculative, ..NeededLibraries::default() };
+    let mut line_found: Vec<Vec<Found>> = dsos.iter().map(|dso| Vec::with_capacity(dso.needed.len())).collect();
     let mut queue: VecDeque<(&'link [u8], By)> = (dsos.iter().enumerate())
         .filter(|(_, dso)| seed(dso))
         .flat_map(|(index, dso)| dso.needed.iter().map(move |&name| (name, By::Line(index))))
@@ -171,27 +154,19 @@ fn search<'link>(
             By::Line(index) => dsos[index],
             By::Loaded(index) => &out.libraries[index],
         };
-        let native_parent = input_context
-            .native_sources()
-            .get(parent.source_identity(), &parent.name);
+        let native_parent = input_context.native_sources().get(parent.source_identity(), &parent.name);
         let parent_path = match by {
             By::Line(_) => native_parent.as_deref().unwrap_or(Path::new(&parent.name)),
             By::Loaded(index) => &loaded_paths[index],
         };
         let runpath = parent.runpath.join(&b':');
-        let place = speculative.then(|| {
-            (
-                parent_path.parent().unwrap_or(Path::new("")).to_path_buf(),
-                runpath.clone(),
-            )
-        });
+        let place = speculative.then(|| (parent_path.parent().unwrap_or(Path::new("")).to_path_buf(), runpath.clone()));
         let found = match seen.get(&(name, place.clone())) {
             Some(&found) => found,
             // One a library on the line answers to (by soname, or by the
             // name it was given) is not looked for.
-            None if (dsos.iter()).any(|dso| {
-                retained(dso) && (dso.soname.as_slice() == name || dso.name.as_bytes() == name)
-            }) =>
+            None if (dsos.iter())
+                .any(|dso| retained(dso) && (dso.soname.as_slice() == name || dso.name.as_bytes() == name)) =>
             {
                 Found::Line
             }
@@ -266,13 +241,7 @@ impl<'link> Search<'_, 'link> {
     /// `ldelf_search_needed`: each directory of a colon-separated list, an
     /// empty one meaning the name as it is; an absolute name is tried as it
     /// is whatever the list.
-    fn search_list(
-        &mut self,
-        list: &[PathBuf],
-        name: &Path,
-        by: &Path,
-        force: bool,
-    ) -> Result<Option<Hit<'link>>> {
+    fn search_list(&mut self, list: &[PathBuf], name: &Path, by: &Path, force: bool) -> Result<Option<Hit<'link>>> {
         if name.as_os_str().as_encoded_bytes().first() == Some(&b'/') {
             return self.try_in(Path::new(""), name, force);
         }
@@ -286,21 +255,12 @@ impl<'link> Search<'_, 'link> {
         }
         Ok(None)
     }
-    fn search_dir(
-        &mut self,
-        dir: &Path,
-        name: &Path,
-        by: &Path,
-        force: bool,
-    ) -> Result<Option<Hit<'link>>> {
+    fn search_dir(&mut self, dir: &Path, name: &Path, by: &Path, force: bool) -> Result<Option<Hit<'link>>> {
         let file = paths::expand_native(
             dir.join(name),
             || {
-                let path = if by.is_absolute() {
-                    by.to_owned()
-                } else {
-                    std::env::current_dir().unwrap_or_default().join(by)
-                };
+                let path =
+                    if by.is_absolute() { by.to_owned() } else { std::env::current_dir().unwrap_or_default().join(by) };
                 path.parent().unwrap_or(Path::new("")).to_owned()
             },
             self.lib,
@@ -316,16 +276,11 @@ impl<'link> Search<'_, 'link> {
                 return Ok(None);
             }
             Some(Probe::Loaded(index, compatible)) => {
-                self.probes
-                    .insert(file.to_owned(), Probe::Loaded(index, compatible));
+                self.probes.insert(file.to_owned(), Probe::Loaded(index, compatible));
                 return Ok((force || compatible).then_some(Hit::Loaded(index)));
             }
             Some(Probe::Deferred(library)) if force => {
-                return Ok(Some(Hit::New(
-                    self.accept(library, file),
-                    false,
-                    file.to_owned(),
-                )));
+                return Ok(Some(Hit::New(self.accept(library, file), false, file.to_owned())));
             }
             Some(deferred) => {
                 self.probes.insert(file.to_owned(), deferred);
@@ -361,13 +316,7 @@ impl<'link> Search<'_, 'link> {
         };
         let label = file.to_string_lossy();
         let basename = file.file_name().unwrap_or_default().to_string_lossy();
-        let parsed = SharedObject::parse(
-            context.storage(),
-            label.into_owned(),
-            &basename,
-            data,
-            false,
-        );
+        let parsed = SharedObject::parse(context.storage(), label.into_owned(), &basename, data, false);
         let Ok(mut library) = parsed else {
             return Ok(self.unusable(file));
         };
@@ -387,37 +336,22 @@ impl<'link> Search<'_, 'link> {
             return Ok(self.unusable(file));
         }
         if file.to_str().is_none() {
-            context
-                .native_sources()
-                .note(library.source_identity(), &library.name, file);
+            context.native_sources().note(library.source_identity(), &library.name, file);
         }
         let compatible = self.compatible(&library);
         if !force && !compatible {
-            self.probes
-                .insert(file.to_owned(), Probe::Deferred(Box::new(library)));
+            self.probes.insert(file.to_owned(), Probe::Deferred(Box::new(library)));
             return Ok(None);
         }
-        Ok(Some(Hit::New(
-            self.accept(Box::new(library), file),
-            compatible,
-            file.to_owned(),
-        )))
+        Ok(Some(Hit::New(self.accept(Box::new(library), file), compatible, file.to_owned())))
     }
     fn unusable(&mut self, file: &Path) -> Option<Hit<'link>> {
         self.probes.insert(file.to_owned(), Probe::Unusable);
         None
     }
     /// GNU ld names a library it loads for DT_NEEDED by the file it found.
-    fn accept(
-        &self,
-        mut library: Box<SharedObject<'link>>,
-        file: &Path,
-    ) -> Box<SharedObject<'link>> {
-        library.soname = file
-            .file_name()
-            .unwrap_or_default()
-            .as_encoded_bytes()
-            .to_vec();
+    fn accept(&self, mut library: Box<SharedObject<'link>>, file: &Path) -> Box<SharedObject<'link>> {
+        library.soname = file.file_name().unwrap_or_default().as_encoded_bytes().to_vec();
         library
     }
     /// `ldelf_vercheck` and its Linux rule: a library that needs
@@ -427,11 +361,7 @@ impl<'link> Search<'_, 'link> {
         if library.needed.is_empty() {
             return true;
         }
-        if !library
-            .needed
-            .iter()
-            .any(|name| name.starts_with(b"libc.so"))
-        {
+        if !library.needed.iter().any(|name| name.starts_with(b"libc.so")) {
             return false;
         }
         !library.needed.iter().any(|&name| {
@@ -467,9 +397,7 @@ pub fn bind_weak<'link>(
                     .defs
                     .keys()
                     .map(|name| name.len())
-                    .fold((usize::MAX, 0), |(min, max), len| {
-                        (min.min(len), max.max(len))
-                    })
+                    .fold((usize::MAX, 0), |(min, max), len| (min.min(len), max.max(len)))
             } else {
                 (0, usize::MAX)
             }
@@ -482,15 +410,13 @@ pub fn bind_weak<'link>(
                 let name = file
                     .gsym_meta
                     .get(index)
-                    .and_then(|meta| {
-                        file.strtab
-                            .get(symbol.st_name as usize..)?
-                            .get(..meta.len as usize)
-                    })
+                    .and_then(|meta| file.strtab.get(symbol.st_name as usize..)?.get(..meta.len as usize))
                     .unwrap_or_else(|| file.sym_name(symbol));
-                if libraries.iter().zip(&bounds).any(|(library, &(min, max))| {
-                    (min..=max).contains(&name.len()) && library.defs.contains_key(name)
-                }) {
+                if libraries
+                    .iter()
+                    .zip(&bounds)
+                    .any(|(library, &(min, max))| (min..=max).contains(&name.len()) && library.defs.contains_key(name))
+                {
                     weak.insert(name);
                 }
             }

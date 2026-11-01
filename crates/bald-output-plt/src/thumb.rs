@@ -7,10 +7,7 @@ use bald_layout_merge_types::OutputSection;
 /// The 16-byte Thumb stub keeps the GOT address in ip for lazy binding.
 pub fn write_entry(out: &mut [u8], offset: usize, address: u64, slot: u64) {
     let delta = slot.wrapping_sub(address + 12) as u32;
-    for (at, opcode, value) in [
-        (0, 0x0c00_f240, delta & 0xffff),
-        (4, 0x0c00_f2c0, delta >> 16),
-    ] {
+    for (at, opcode, value) in [(0, 0x0c00_f240, delta & 0xffff), (4, 0x0c00_f2c0, delta >> 16)] {
         let word = bald_elf_arm::encode::write(bald_elf_arm::Field::ThumbMov, opcode, value);
         write_u32_le(out, offset + at, word);
     }
@@ -25,9 +22,7 @@ pub fn write(
 ) -> anyhow::Result<()> {
     let start = plt.offset.get() as usize;
     out[start..start + 32].fill(0xd4);
-    out[start..start + 12].copy_from_slice(&[
-        0x00, 0xb5, 0xdf, 0xf8, 0x08, 0xe0, 0xfe, 0x44, 0x5e, 0xf8, 0x08, 0xff,
-    ]);
+    out[start..start + 12].copy_from_slice(&[0x00, 0xb5, 0xdf, 0xf8, 0x08, 0xe0, 0xfe, 0x44, 0x5e, 0xf8, 0x08, 0xff]);
     // ADD at +6 reads PC at +10; LR must end at GOTPLT before LDR +8.
     let delta = gp.addr.wrapping_sub(plt.addr + 10);
     bald_elf_byteorder::write(out, start + 12, 4, big, delta & 0xffff_ffff);
@@ -36,21 +31,9 @@ pub fn write(
         let at = 32 + index as u64 * 16;
         let slot = gp.addr + (3 + index as u64) * 4;
         write_entry(out, start + at as usize, plt.addr + at, slot);
-        bald_elf_byteorder::write(
-            out,
-            (gp.offset + (3 + index as u64) * 4).get() as usize,
-            4,
-            big,
-            plt.addr | 1,
-        );
+        bald_elf_byteorder::write(out, (gp.offset + (3 + index as u64) * 4).get() as usize, 4, big, plt.addr | 1);
         let mut at = (rp.offset + index as u64 * 8).get() as usize;
-        put_reloc(
-            out,
-            arch,
-            None,
-            &mut at,
-            symbols.jump_slot(arch, global, slot, 0),
-        )?;
+        put_reloc(out, arch, None, &mut at, symbols.jump_slot(arch, global, slot, 0))?;
     }
     Ok(())
 }

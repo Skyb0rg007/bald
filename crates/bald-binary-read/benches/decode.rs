@@ -27,25 +27,13 @@ fn main() {
         };
         let bits = (width * 7).min(64);
         let mask = u64::MAX >> (64 - bits);
-        let value = if shape == "padded" {
-            state & 63
-        } else {
-            state & mask
-        };
-        let value = if signed && bits < 64 {
-            ((value << (64 - bits)) as i64 >> (64 - bits)) as u64
-        } else {
-            value
-        };
+        let value = if shape == "padded" { state & 63 } else { state & mask };
+        let value = if signed && bits < 64 { ((value << (64 - bits)) as i64 >> (64 - bits)) as u64 } else { value };
         expected = expected.wrapping_add(value);
         let mut value = value;
         for i in 0..width {
             bytes.push((value as u8 & 127) | if i + 1 == width { 0 } else { 128 });
-            value = if signed {
-                ((value as i64) >> 7) as u64
-            } else {
-                value >> 7
-            };
+            value = if signed { ((value as i64) >> 7) as u64 } else { value >> 7 };
         }
     }
     let run: fn(&[u8]) -> (u64, usize) = if signed { read_signed } else { read_unsigned };

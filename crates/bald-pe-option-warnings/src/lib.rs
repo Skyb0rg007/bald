@@ -9,10 +9,7 @@ pub fn collect(objects: &[CoffObject<'_>], pe: &PeArgs, ld_lld: bool, warnings: 
     if let Some(map) = &pe.map
         && pe.map == pe.lld_map
     {
-        warnings.push(format!(
-            "/lldmap and /map have the same output file '{}'",
-            map.display()
-        ));
+        warnings.push(format!("/lldmap and /map have the same output file '{}'", map.display()));
     }
     if pe.pdb.is_some()
         && let Some(path) = &pe.pdb_alt_path
@@ -25,9 +22,7 @@ pub fn collect(objects: &[CoffObject<'_>], pe: &PeArgs, ld_lld: bool, warnings: 
             };
             let name = &rest[..end];
             if !matches!(name, "_PDB" | "_EXT") {
-                warnings.push(format!(
-                    "only %_PDB% and %_EXT% supported in /pdbaltpath:, keeping %{name}% as literal"
-                ));
+                warnings.push(format!("only %_PDB% and %_EXT% supported in /pdbaltpath:, keeping %{name}% as literal"));
             }
             rest = &rest[end + 1..];
         }
@@ -42,20 +37,16 @@ pub fn collect(objects: &[CoffObject<'_>], pe: &PeArgs, ld_lld: bool, warnings: 
         let Some(value) = directive.strip_prefix("/aligncomm:") else {
             continue;
         };
-        let Some((name, _)) = bald_pe_write_symbols::symbols::common_alignment(value.as_bytes())
-        else {
+        let Some((name, _)) = bald_pe_write_symbols::symbols::common_alignment(value.as_bytes()) else {
             continue;
         };
         if !objects.iter().any(|object| {
-            object.symbols.iter().any(|symbol| {
-                object.symbol_name(symbol) == name
-                    && (symbol.section_number != 0 || symbol.value != 0)
-            })
+            object
+                .symbols
+                .iter()
+                .any(|symbol| object.symbol_name(symbol) == name && (symbol.section_number != 0 || symbol.value != 0))
         }) {
-            warnings.push(format!(
-                "/aligncomm symbol {} not found",
-                String::from_utf8_lossy(name)
-            ));
+            warnings.push(format!("/aligncomm symbol {} not found", String::from_utf8_lossy(name)));
         }
     }
 }

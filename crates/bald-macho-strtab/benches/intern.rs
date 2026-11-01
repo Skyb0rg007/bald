@@ -13,22 +13,14 @@ fn batch(case: &str, inputs: &[(Vec<u8>, u64)]) -> (Vec<u8>, u64) {
         let mut pending = Pending::new(bytes.len());
         for (name, hash) in inputs {
             offsets = offsets.wrapping_add(
-                intern_deferred(
-                    &bytes,
-                    &mut names,
-                    &mut pending,
-                    name,
-                    *hash,
-                    case != "deferred_unrecorded",
-                )
-                .unwrap() as u64,
+                intern_deferred(&bytes, &mut names, &mut pending, name, *hash, case != "deferred_unrecorded").unwrap()
+                    as u64,
             );
         }
         commit_pending(&mut bytes, pending);
     } else {
         for (name, hash) in inputs {
-            offsets = offsets
-                .wrapping_add(intern_hashed(&mut bytes, &mut names, name, *hash).unwrap() as u64);
+            offsets = offsets.wrapping_add(intern_hashed(&mut bytes, &mut names, name, *hash).unwrap() as u64);
         }
     }
     (bytes, offsets)
@@ -56,20 +48,13 @@ fn main() {
             } else {
                 i
             };
-            let name =
-                format!("_ZN12SymbolModule21function_with_context17h{id:016x}E").into_bytes();
-            let hash = if case.ends_with("collision") {
-                7
-            } else {
-                bald_name_table::hash_bytes(&name)
-            };
+            let name = format!("_ZN12SymbolModule21function_with_context17h{id:016x}E").into_bytes();
+            let hash = if case.ends_with("collision") { 7 } else { bald_name_table::hash_bytes(&name) };
             (name, hash)
         })
         .collect();
     let (bytes, offsets) = batch(case, &inputs);
-    let fingerprint = bytes.iter().fold(offsets, |h, &b| {
-        h.wrapping_mul(0x100000001b3).wrapping_add(u64::from(b))
-    });
+    let fingerprint = bytes.iter().fold(offsets, |h, &b| h.wrapping_mul(0x100000001b3).wrapping_add(u64::from(b)));
     let length = bytes.len();
     drop(bytes);
     let start = Instant::now();

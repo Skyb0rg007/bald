@@ -13,11 +13,7 @@ fn partial_data_loadaddr_observes_zeroed_lld_sections_but_gnu_and_final_use_lma(
     let command = DataCommandId::from_u32(0);
     let declaration = bald_script_sections::OutputSection {
         name: ".data".into(),
-        body: vec![SecCommand::Data(DataCommand {
-            id: command,
-            size: 8,
-            expr: Expr::LoadAddr(".data".into()),
-        })],
+        body: vec![SecCommand::Data(DataCommand { id: command, size: 8, expr: Expr::LoadAddr(".data".into()) })],
         ..Default::default()
     };
     let output = OutputSection {
@@ -39,16 +35,8 @@ fn partial_data_loadaddr_observes_zeroed_lld_sections_but_gnu_and_final_use_lma(
         script_input_policy: bald_output_section_bits::ScriptInputPolicy::NONE,
     };
     let outputs = [output];
-    let sites = [ScriptDataSite::new(
-        command,
-        OutputSectionId::from_u32(0),
-        0,
-        8,
-    )];
-    let symbols = ScriptSymbols {
-        values: &Default::default(),
-        sections: &Default::default(),
-    };
+    let sites = [ScriptDataSite::new(command, OutputSectionId::from_u32(0), 0, 8)];
+    let symbols = ScriptSymbols { values: &Default::default(), sections: &Default::default() };
     for lld in [false, true] {
         let mut sc = Sections::from_parsed(
             vec![Command::Output(Box::new(declaration.clone()))],
@@ -59,15 +47,9 @@ fn partial_data_loadaddr_observes_zeroed_lld_sections_but_gnu_and_final_use_lma(
             vec![],
         );
         sc.lld = lld;
-        let final_writes = data_writes(
-            &sc,
-            &outputs,
-            symbols,
-            &Default::default(),
-            &sites,
-            (4096, 64, &EmptySections::default()),
-        )
-        .unwrap();
+        let final_writes =
+            data_writes(&sc, &outputs, symbols, &Default::default(), &sites, (4096, 64, &EmptySections::default()))
+                .unwrap();
         assert_eq!(final_writes[0].pattern, 0x800000_u64.to_le_bytes());
         let mut bytes = [0; 8];
         write_relocatable_bytes(

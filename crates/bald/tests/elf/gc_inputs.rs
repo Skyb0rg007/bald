@@ -105,14 +105,8 @@ fn gc_sections_drops_unused_code() {
 
     assert_eq!(run(&kept).status.code(), Some(42));
     assert_eq!(run(&gcd).status.code(), Some(42));
-    let (k, g) = (
-        std::fs::metadata(&kept).unwrap().len(),
-        std::fs::metadata(&gcd).unwrap().len(),
-    );
-    assert!(
-        g + 4096 <= k,
-        "gc-sections did not shrink the output ({k} -> {g})"
-    );
+    let (k, g) = (std::fs::metadata(&kept).unwrap().len(), std::fs::metadata(&gcd).unwrap().len());
+    assert!(g + 4096 <= k, "gc-sections did not shrink the output ({k} -> {g})");
 }
 
 #[test]
@@ -155,10 +149,7 @@ _start:
     kept.compile("merge.s", SOURCE, &[]);
     kept.compile("nonalloc.s", NONALLOC, &[]);
     let kept_exe = kept.link_ok(&[]);
-    assert!(contains(
-        &std::fs::read(kept_exe).unwrap(),
-        b"MERGE_UNIQUE_MUST_DIE"
-    ));
+    assert!(contains(&std::fs::read(kept_exe).unwrap(), b"MERGE_UNIQUE_MUST_DIE"));
 
     let mut gcd = TestDir::new();
     gcd.compile("merge.s", SOURCE, &[]);
@@ -168,10 +159,7 @@ _start:
     let gcd_bytes = std::fs::read(gcd_exe).unwrap();
     assert!(contains(&gcd_bytes, b"MERGE_DUPLICATE_LIVES"));
     assert!(!contains(&gcd_bytes, b"MERGE_UNIQUE_MUST_DIE"));
-    for expected in [
-        b"DEBUG_MERGE_ONE_MUST_LIVE".as_slice(),
-        b"DEBUG_MERGE_TWO_MUST_LIVE".as_slice(),
-    ] {
+    for expected in [b"DEBUG_MERGE_ONE_MUST_LIVE".as_slice(), b"DEBUG_MERGE_TWO_MUST_LIVE".as_slice()] {
         assert!(
             contains(&gcd_bytes, expected),
             "GC dropped non-allocated merge fragment {}",
@@ -188,11 +176,7 @@ fn merge_gc_retained_runs_preserve_neighbors_across_bitmap_words() {
     for retained in [0, 1, 63, 64, 65, 129, 1025] {
         let mut t = TestDir::new();
         let mut expected = Vec::new();
-        for (side, count, keep) in [
-            ("left", 33, false),
-            ("kept", retained, true),
-            ("right", 65, false),
-        ] {
+        for (side, count, keep) in [("left", 33, false), ("kept", retained, true), ("right", 65, false)] {
             let flags = if keep { "aMSR" } else { "aMS" };
             let mut source = format!(".section .rodata.str1.1,\"{flags}\",@progbits,1\n");
             for i in 0..count {
@@ -209,11 +193,7 @@ fn merge_gc_retained_runs_preserve_neighbors_across_bitmap_words() {
             t.compile(&format!("{side}.s"), &source, &[]);
         }
         for threads in [1, 4] {
-            let exe = t.link_ok(&[
-                "--gc-sections",
-                "--build-id=none",
-                &format!("--threads={threads}"),
-            ]);
+            let exe = t.link_ok(&["--gc-sections", "--build-id=none", &format!("--threads={threads}")]);
             assert_eq!(run(&exe).status.code(), Some(b'M' as i32));
             let bytes = std::fs::read(&exe).unwrap();
             for (text, keep) in &expected {
@@ -269,19 +249,9 @@ fn gc_sections_glibc_static_still_runs() {
         return;
     }
     let t = TestDir::new();
-    let src = write_file(
-        &t,
-        "g.c",
-        "#include <stdio.h>\nint main(void){puts(\"gc ok\");return 4;}\n",
-    );
+    let src = write_file(&t, "g.c", "#include <stdio.h>\nint main(void){puts(\"gc ok\");return 4;}\n");
     let exe = t.path("g.out");
-    output_ok(
-        driver(&t, "gcc")
-            .args(["-static", "-Wl,--gc-sections", "-o"])
-            .arg(&exe)
-            .arg(&src),
-        "gcc/bald",
-    );
+    output_ok(driver(&t, "gcc").args(["-static", "-Wl,--gc-sections", "-o"]).arg(&exe).arg(&src), "gcc/bald");
     let res = run(&exe);
     assert_eq!(String::from_utf8_lossy(&res.stdout), "gc ok\n");
     assert_eq!(res.status.code(), Some(4));
@@ -291,10 +261,8 @@ fn gc_sections_glibc_static_still_runs() {
 fn rodata_gets_its_own_readonly_segment_after_text() {
     // .rodata in the leading metadata segment is legal, but valgrind and gdb
     // reject that mapping; it gets its own read-only PT_LOAD after .text.
-    if !bald_test_support_dynamic::prerequisites::runtime_host(
-        glibc_static_available,
-        "skipping: glibc not installed",
-    ) {
+    if !bald_test_support_dynamic::prerequisites::runtime_host(glibc_static_available, "skipping: glibc not installed")
+    {
         return;
     }
     let t = TestDir::new();
@@ -304,13 +272,7 @@ fn rodata_gets_its_own_readonly_segment_after_text() {
         "#include <stdio.h>\nconst char m[]=\"in-rodata\";\nint main(void){puts(m);return 0;}\n",
     );
     let exe = t.path("ro.out");
-    output_ok(
-        driver(&t, "gcc")
-            .args(["-no-pie", "-o"])
-            .arg(&exe)
-            .arg(&src),
-        "gcc/bald",
-    );
+    output_ok(driver(&t, "gcc").args(["-no-pie", "-o"]).arg(&exe).arg(&src), "gcc/bald");
     assert_eq!(run(&exe).status.code(), Some(0));
 
     let txt = readelf_stdout(&["-lW"], &exe);
@@ -326,34 +288,16 @@ fn rodata_gets_its_own_readonly_segment_after_text() {
     let rodata_seg = seg_of(".rodata").expect("no .rodata in any segment");
     let text_seg = seg_of(".text").expect("no .text in any segment");
     // .rodata must be its own segment, distinct from and after .text's.
-    assert!(
-        rodata_seg > text_seg,
-        ".rodata segment ({rodata_seg}) must come after .text ({text_seg})"
-    );
+    assert!(rodata_seg > text_seg, ".rodata segment ({rodata_seg}) must come after .text ({text_seg})");
     // Nor does it share one with writable data or the dynamic metadata.
-    assert_ne!(
-        seg_of(".data"),
-        Some(rodata_seg),
-        ".rodata must not share a segment with writable .data"
-    );
-    assert_ne!(
-        seg_of(".dynsym"),
-        Some(rodata_seg),
-        ".rodata must not share the metadata segment"
-    );
+    assert_ne!(seg_of(".data"), Some(rodata_seg), ".rodata must not share a segment with writable .data");
+    assert_ne!(seg_of(".dynsym"), Some(rodata_seg), ".rodata must not share the metadata segment");
 
     // If valgrind is present, it must accept the section mapping cleanly.
     if available("valgrind") {
-        let v = Command::new("valgrind")
-            .args(["--quiet"])
-            .arg(&exe)
-            .output()
-            .unwrap();
+        let v = Command::new("valgrind").args(["--quiet"]).arg(&exe).output().unwrap();
         let err = String::from_utf8_lossy(&v.stderr);
-        assert!(
-            !err.contains("section mapping"),
-            "valgrind rejected the layout:\n{err}"
-        );
+        assert!(!err.contains("section mapping"), "valgrind rejected the layout:\n{err}");
     }
 }
 
@@ -361,10 +305,8 @@ fn rodata_gets_its_own_readonly_segment_after_text() {
 fn dynamic_link_against_libc_so() {
     // PT_INTERP, DT_NEEDED, lazy PLT, COPY relocations (with glibc's
     // environ/__environ aliases), GLOB_DAT and canonical PLT identity.
-    if !bald_test_support_dynamic::prerequisites::runtime_host(
-        glibc_static_available,
-        "skipping: glibc not installed",
-    ) {
+    if !bald_test_support_dynamic::prerequisites::runtime_host(glibc_static_available, "skipping: glibc not installed")
+    {
         return;
     }
     let t = TestDir::new();
@@ -390,18 +332,9 @@ int main(void) {
 "#,
     );
     let exe = t.path("dyn.out");
-    output_ok(
-        driver(&t, "gcc")
-            .args(["-no-pie", "-o"])
-            .arg(&exe)
-            .arg(&src),
-        "gcc/bald",
-    );
+    output_ok(driver(&t, "gcc").args(["-no-pie", "-o"]).arg(&exe).arg(&src), "gcc/bald");
     let res = run(&exe);
-    assert_eq!(
-        String::from_utf8_lossy(&res.stdout),
-        "malloc+snprintf: 42\nvia function pointer\n"
-    );
+    assert_eq!(String::from_utf8_lossy(&res.stdout), "malloc+snprintf: 42\nvia function pointer\n");
     assert_eq!(String::from_utf8_lossy(&res.stderr), "stderr works\n");
     assert_eq!(res.status.code(), Some(33));
 }
@@ -433,18 +366,9 @@ int main() {
 "#,
     );
     let exe = t.path("dexc.out");
-    output_ok(
-        driver(&t, "g++")
-            .args(["-no-pie", "-fno-pic", "-o"])
-            .arg(&exe)
-            .arg(&src),
-        "g++/bald",
-    );
+    output_ok(driver(&t, "g++").args(["-no-pie", "-fno-pic", "-o"]).arg(&exe).arg(&src), "g++/bald");
     let res = run(&exe);
-    assert_eq!(
-        String::from_utf8_lossy(&res.stdout),
-        "caught: boom\ncaught=1\n"
-    );
+    assert_eq!(String::from_utf8_lossy(&res.stdout), "caught: boom\ncaught=1\n");
     assert_eq!(res.status.code(), Some(44));
 }
 
@@ -473,13 +397,7 @@ int plugin_run(void) {
 "#,
     );
     let plugin_so = t.path("plugin.so");
-    output_ok(
-        Command::new("gcc")
-            .args(["-shared", "-fpic", "-o"])
-            .arg(&plugin_so)
-            .arg(&plugin_src),
-        "gcc",
-    );
+    output_ok(Command::new("gcc").args(["-shared", "-fpic", "-o"]).arg(&plugin_so).arg(&plugin_src), "gcc");
 
     let host_src = write_file(
         &t,
@@ -504,19 +422,9 @@ int main(void) {{
         ),
     );
     let exe = t.path("host.out");
-    output_ok(
-        driver(&t, "gcc")
-            .args(["-Wl,-E", "-o"])
-            .arg(&exe)
-            .arg(&host_src)
-            .arg("-ldl"),
-        "gcc/bald",
-    );
+    output_ok(driver(&t, "gcc").args(["-Wl,-E", "-o"]).arg(&exe).arg(&host_src).arg("-ldl"), "gcc/bald");
     let res = run(&exe);
-    assert_eq!(
-        String::from_utf8_lossy(&res.stdout),
-        "plugin: host_value(20)=420\nhost: got 420\n"
-    );
+    assert_eq!(String::from_utf8_lossy(&res.stdout), "plugin: host_value(20)=420\nhost: got 420\n");
     assert_eq!(res.status.code(), Some(42));
 }
 
@@ -542,10 +450,7 @@ fn cyclic_response_files_are_rejected_without_crashing() {
         String::from_utf8_lossy(&out.stderr)
     );
     let stderr = String::from_utf8_lossy(&out.stderr);
-    assert!(
-        stderr.contains("response-file nesting exceeds 64 levels"),
-        "unexpected diagnostic: {stderr}"
-    );
+    assert!(stderr.contains("response-file nesting exceeds 64 levels"), "unexpected diagnostic: {stderr}");
 }
 
 #[test]
@@ -554,11 +459,7 @@ fn nested_response_files_honor_mid_token_escapes() {
         return;
     }
     let mut t = TestDir::new();
-    let obj = t.compile(
-        "response.s",
-        ".text\n.globl _start\n_start:\n mov $60,%eax\n mov $42,%edi\n syscall\n",
-        &[],
-    );
+    let obj = t.compile("response.s", ".text\n.globl _start\n_start:\n mov $60,%eax\n mov $42,%edi\n syscall\n", &[]);
     let spaced_obj = t.path("object with spaces.o");
     std::fs::rename(obj, &spaced_obj).unwrap();
     let leaf = t.path("leaf response.rsp");
@@ -575,11 +476,7 @@ fn nested_response_files_honor_mid_token_escapes() {
         .arg(format!("@{}", top.display()))
         .output()
         .expect("run bald");
-    assert!(
-        out.status.success(),
-        "nested response link failed:\n{}",
-        String::from_utf8_lossy(&out.stderr)
-    );
+    assert!(out.status.success(), "nested response link failed:\n{}", String::from_utf8_lossy(&out.stderr));
     assert_eq!(run(&exe).status.code(), Some(42));
 }
 
@@ -589,11 +486,8 @@ fn response_files_honor_mid_token_quotes_and_gnu_whitespace() {
         return;
     }
     let mut t = TestDir::new();
-    let obj = t.compile(
-        "response-grammar.s",
-        ".text\n.globl _start\n_start:\n mov $60,%eax\n mov $42,%edi\n syscall\n",
-        &[],
-    );
+    let obj =
+        t.compile("response-grammar.s", ".text\n.globl _start\n_start:\n mov $60,%eax\n mov $42,%edi\n syscall\n", &[]);
     let spaced_obj = t.path("quoted 'single' \"double\" \\ object with spaces.o");
     std::fs::rename(obj, &spaced_obj).unwrap();
     let leaf = t.path("quoted leaf response.rsp");
@@ -602,33 +496,14 @@ fn response_files_honor_mid_token_quotes_and_gnu_whitespace() {
         let text = path.display().to_string();
         let first = text.find(' ').expect("test path contains spaces");
         let last = text.rfind(' ').unwrap();
-        format!(
-            "{}\"{}\"{}",
-            &text[..first],
-            &text[first..=last],
-            &text[last + 1..]
-        )
+        format!("{}\"{}\"{}", &text[..first], &text[first..=last], &text[last + 1..])
     };
-    let quote_with_escapes = |path: &Path| {
-        format!(
-            "'{}'",
-            path.display()
-                .to_string()
-                .replace('\\', "\\\\")
-                .replace('\'', "\\'")
-        )
-    };
+    let quote_with_escapes =
+        |path: &Path| format!("'{}'", path.display().to_string().replace('\\', "\\\\").replace('\'', "\\'"));
     // GNU's response grammar permits escapes of ordinary bytes and quote
     // spans concatenated with bare text. Vertical tab is C `isspace`, even
     // though Rust intentionally omits it from `is_ascii_whitespace`.
-    std::fs::write(
-        &leaf,
-        format!(
-            "-\\e\x0b_st'art'\x0c{}\r\n",
-            quote_with_escapes(&spaced_obj)
-        ),
-    )
-    .unwrap();
+    std::fs::write(&leaf, format!("-\\e\x0b_st'art'\x0c{}\r\n", quote_with_escapes(&spaced_obj))).unwrap();
     std::fs::write(&top, format!("@{}\n", quote_middle(&leaf))).unwrap();
 
     let exe = t.path("response-grammar.out");
@@ -639,11 +514,7 @@ fn response_files_honor_mid_token_quotes_and_gnu_whitespace() {
         .arg(format!("@{}", top.display()))
         .output()
         .expect("run bald");
-    assert!(
-        out.status.success(),
-        "GNU response grammar link failed:\n{}",
-        String::from_utf8_lossy(&out.stderr)
-    );
+    assert!(out.status.success(), "GNU response grammar link failed:\n{}", String::from_utf8_lossy(&out.stderr));
     assert_eq!(run(&exe).status.code(), Some(42));
 }
 
@@ -664,21 +535,12 @@ fn malformed_objects_are_rejected_without_crashing() {
     assert_eq!(&good[..4], b"\x7fELF");
 
     let mut variants: Vec<Vec<u8>> = Vec::new();
-    for cut in [
-        64usize,
-        128,
-        200,
-        good.len() / 2,
-        good.len().saturating_sub(8),
-    ] {
+    for cut in [64usize, 128, 200, good.len() / 2, good.len().saturating_sub(8)] {
         if cut < good.len() {
             variants.push(good[..cut].to_vec());
         }
     }
-    variants.extend(smashed_section_headers(
-        &good,
-        &[(0x18, 8), (0x20, 8), (0x28, 4), (0x2c, 4), (0x38, 8)],
-    ));
+    variants.extend(smashed_section_headers(&good, &[(0x18, 8), (0x20, 8), (0x28, 4), (0x2c, 4), (0x38, 8)]));
 
     for (i, v) in variants.iter().enumerate() {
         let p = t.path(&format!("m{i}.o"));
@@ -694,10 +556,7 @@ fn malformed_objects_are_rejected_without_crashing() {
                 .output()
                 .expect("run bald");
             // A valid-enough variant may also link.
-            assert_no_crash(
-                &out,
-                &format!("malformed input variant {i} (args {extra:?})"),
-            );
+            assert_no_crash(&out, &format!("malformed input variant {i} (args {extra:?})"));
         }
     }
 }
@@ -744,11 +603,7 @@ fn bad_relocation_offsets_targets_and_alignments_are_rejected() {
             .unwrap()
     };
     let baseline = link(&obj, "good.so");
-    assert!(
-        baseline.status.success(),
-        "{}",
-        String::from_utf8_lossy(&baseline.stderr)
-    );
+    assert!(baseline.status.success(), "{}", String::from_utf8_lossy(&baseline.stderr));
     let rela_text = section_header_at(&good, ".rela.text");
     let rela_debug = section_header_at(&good, ".rela.debug_info");
     let data = section_header_at(&good, ".bss");
@@ -756,41 +611,11 @@ fn bad_relocation_offsets_targets_and_alignments_are_rejected() {
     let rela_text_index = (rela_text - u64_at(&good, 0x28) as usize) / 64;
     // (what, file offset, value, value width, expected diagnostic)
     let cases = [
-        (
-            "text offset",
-            entries(rela_text),
-            u64::MAX,
-            8,
-            "is outside its",
-        ),
-        (
-            "text offset past the end",
-            entries(rela_text),
-            1 << 20,
-            8,
-            "is outside its",
-        ),
-        (
-            "debug offset",
-            entries(rela_debug),
-            u64::MAX,
-            8,
-            "is outside its",
-        ),
-        (
-            "missing target",
-            rela_text + 0x2c,
-            500,
-            4,
-            "invalid target section",
-        ),
-        (
-            "self target",
-            rela_text + 0x2c,
-            rela_text_index as u64,
-            4,
-            "invalid target section",
-        ),
+        ("text offset", entries(rela_text), u64::MAX, 8, "is outside its"),
+        ("text offset past the end", entries(rela_text), 1 << 20, 8, "is outside its"),
+        ("debug offset", entries(rela_debug), u64::MAX, 8, "is outside its"),
+        ("missing target", rela_text + 0x2c, 500, 4, "invalid target section"),
+        ("self target", rela_text + 0x2c, rela_text_index as u64, 4, "invalid target section"),
         ("huge alignment", data + 0x30, 1 << 40, 8, "is too large"),
     ];
     for (i, &(label, at, value, width, diagnostic)) in cases.iter().enumerate() {
@@ -818,10 +643,7 @@ fn huge_section_size_is_rejected_without_crashing() {
         return;
     }
     // A fuzzer's object with a PROGBITS sh_size of 0xffff_ffff_ffff_ffff.
-    let obj = concat!(
-        env!("CARGO_MANIFEST_DIR"),
-        "/tests/fixtures/malformed_huge_section.o"
-    );
+    let obj = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fixtures/malformed_huge_section.o");
     let t = TestDir::new();
     for extra in [&[][..], &["-shared"][..]] {
         let out = Command::new(env!("CARGO_BIN_EXE_bald"))
@@ -846,11 +668,7 @@ fn malformed_shared_object_is_rejected_without_crashing() {
         return;
     }
     let t = TestDir::new();
-    let libsrc = write_file(
-        &t,
-        "vd.c",
-        "int pub(int x){return x+1;}\nint priv(int x){return x*2;}\n",
-    );
+    let libsrc = write_file(&t, "vd.c", "int pub(int x){return x+1;}\nint priv(int x){return x*2;}\n");
     let script = write_file(&t, "vd.map", "V_1 {\n global: pub;\n local: *;\n};\n");
     let so = t.path("libvd.so");
     // Build a versioned DSO (verdef / .gnu.version_d) with the system linker.
@@ -866,24 +684,12 @@ fn malformed_shared_object_is_rejected_without_crashing() {
     let good = std::fs::read(&so).unwrap();
 
     // A user object that references the DSO, so the DSO is actually parsed.
-    let usrc = write_file(
-        &t,
-        "u.c",
-        "extern int pub(int);\nint main(void){return pub(1);}\n",
-    );
+    let usrc = write_file(&t, "u.c", "extern int pub(int);\nint main(void){return pub(1);}\n");
     let uobj = t.path("u.o");
-    Command::new("cc")
-        .args(["-c", "-fpic", "-o"])
-        .arg(&uobj)
-        .arg(&usrc)
-        .output()
-        .unwrap();
+    Command::new("cc").args(["-c", "-fpic", "-o"]).arg(&uobj).arg(&usrc).output().unwrap();
 
     let mut variants = vec![good[..good.len() / 2].to_vec()];
-    variants.extend(smashed_section_headers(
-        &good,
-        &[(0x18, 8), (0x20, 8), (0x28, 4)],
-    ));
+    variants.extend(smashed_section_headers(&good, &[(0x18, 8), (0x20, 8), (0x28, 4)]));
     for (i, v) in variants.iter().enumerate() {
         let p = t.path(&format!("bad{i}.so"));
         std::fs::write(&p, v).unwrap();
@@ -910,11 +716,7 @@ fn elf_table_contract_violations_are_rejected() {
         ".text\n.globl _start\n_start:\n call probe@PLT\n mov %eax,%edi\n mov $60,%eax\n syscall\n",
         &[],
     );
-    let source = write_file(
-        &t,
-        "table-contract-provider.c",
-        "int probe(void) { return 7; }\n",
-    );
+    let source = write_file(&t, "table-contract-provider.c", "int probe(void) { return 7; }\n");
     let shared = t.path("libtable-contract.so");
     output_ok(
         Command::new("cc")
@@ -933,12 +735,8 @@ fn elf_table_contract_violations_are_rejected() {
     let shnum = u16_at(&good, 0x3c) as usize;
     assert_eq!(shentsize, 64);
     let shdr = |index: usize| shoff + index * shentsize;
-    let dynsym_index = (0..shnum)
-        .find(|&index| u32_at(&good, shdr(index) + 4) == 11)
-        .expect("SHT_DYNSYM");
-    let dynamic_index = (0..shnum)
-        .find(|&index| u32_at(&good, shdr(index) + 4) == 6)
-        .expect("SHT_DYNAMIC");
+    let dynsym_index = (0..shnum).find(|&index| u32_at(&good, shdr(index) + 4) == 11).expect("SHT_DYNSYM");
+    let dynamic_index = (0..shnum).find(|&index| u32_at(&good, shdr(index) + 4) == 6).expect("SHT_DYNAMIC");
     let dynsym = shdr(dynsym_index);
     let dynamic = shdr(dynamic_index);
     let dynstr_index = u32_at(&good, dynsym + 40) as usize;
@@ -980,11 +778,7 @@ fn elf_table_contract_violations_are_rejected() {
 
     let mut bad = good.clone();
     bad[dynstr_offset + dynstr_size as usize - 1] = b'x';
-    variants.push((
-        "unterminated dynstr",
-        bad,
-        ".dynstr must begin and end with a NUL byte",
-    ));
+    variants.push(("unterminated dynstr", bad, ".dynstr must begin and end with a NUL byte"));
 
     let mut bad = good.clone();
     put_u64(&mut bad, soname + 8, dynstr_size);
@@ -996,11 +790,7 @@ fn elf_table_contract_violations_are_rejected() {
     variants.push(("DT_NEEDED offset", bad, "DT_NEEDED string offset"));
 
     let mut bad = good;
-    put_u32(
-        &mut bad,
-        dynsym_offset + first_global * 24,
-        dynstr_size as u32,
-    );
+    put_u32(&mut bad, dynsym_offset + first_global * 24, dynstr_size as u32);
     variants.push(("dynsym name offset", bad, "dynsym name offset"));
 
     output_ok(
@@ -1038,10 +828,8 @@ fn elf_table_contract_violations_are_rejected() {
     let object_shstr = object_shdr(object_shstr_index);
     let object_shstr_offset = u64_at(&object_good, object_shstr + 24) as usize;
     let object_shstr_size = u64_at(&object_good, object_shstr + 32) as usize;
-    let object_symtab = (0..object_shnum)
-        .map(object_shdr)
-        .find(|&at| u32_at(&object_good, at + 4) == 2)
-        .expect("object SHT_SYMTAB");
+    let object_symtab =
+        (0..object_shnum).map(object_shdr).find(|&at| u32_at(&object_good, at + 4) == 2).expect("object SHT_SYMTAB");
     let object_strtab = object_shdr(u32_at(&object_good, object_symtab + 40) as usize);
     let object_strtab_offset = u64_at(&object_good, object_strtab + 24) as usize;
     let object_strtab_size = u64_at(&object_good, object_strtab + 32) as usize;
@@ -1050,19 +838,11 @@ fn elf_table_contract_violations_are_rejected() {
     let mut object_variants: Vec<(&str, Vec<u8>, &str)> = Vec::new();
 
     let mut bad = object_good.clone();
-    put_u32(
-        &mut bad,
-        object_shdr(1),
-        u32::try_from(object_shstr_size).unwrap(),
-    );
+    put_u32(&mut bad, object_shdr(1), u32::try_from(object_shstr_size).unwrap());
     object_variants.push(("object section name", bad, "section 1 name offset"));
 
     let mut bad = object_good.clone();
-    put_u32(
-        &mut bad,
-        object_symtab_offset + object_first_global * 24,
-        u32::try_from(object_strtab_size).unwrap(),
-    );
+    put_u32(&mut bad, object_symtab_offset + object_first_global * 24, u32::try_from(object_strtab_size).unwrap());
     object_variants.push(("object symbol name", bad, "name offset"));
 
     let mut bad = object_good.clone();
@@ -1075,21 +855,11 @@ fn elf_table_contract_violations_are_rejected() {
 
     let mut bad = object_good;
     bad[object_strtab_offset + object_strtab_size - 1] = b'x';
-    object_variants.push((
-        "object unterminated strtab",
-        bad,
-        "symbol string table must begin and end with a NUL byte",
-    ));
+    object_variants.push(("object unterminated strtab", bad, "symbol string table must begin and end with a NUL byte"));
 
     for (index, (label, bytes, diagnostic)) in object_variants.iter().enumerate() {
         let path = write_file(&t, &format!("bad-object-string-{index}.o"), bytes);
-        assert_rejected(
-            &t,
-            label,
-            &format!("bad-object-string-{index}.out"),
-            &[&path],
-            diagnostic,
-        );
+        assert_rejected(&t, label, &format!("bad-object-string-{index}.out"), &[&path], diagnostic);
     }
 
     // Archive members take a bytewise summary path before full parsing. Keep
@@ -1106,10 +876,7 @@ fn elf_table_contract_violations_are_rejected() {
     );
     let archive = t.archive("libtable-contract.a", &[&archive_member], "rcs");
     let mut archive_bytes = std::fs::read(&archive).unwrap();
-    let member_start = archive_bytes
-        .windows(4)
-        .position(|bytes| bytes == b"\x7fELF")
-        .expect("ELF archive member");
+    let member_start = archive_bytes.windows(4).position(|bytes| bytes == b"\x7fELF").expect("ELF archive member");
     put_u16(&mut archive_bytes, member_start + 0x3a, 0);
     let bad_archive = write_file(&t, "libtable-contract-bad.a", archive_bytes);
     assert_rejected(
@@ -1133,16 +900,8 @@ fn elf_version_graph_contract_violations_are_rejected() {
         ".text\n.globl _start\n_start:\n call version_probe@PLT\n mov %eax,%edi\n mov $60,%eax\n syscall\n",
         &[],
     );
-    let provider = write_file(
-        &t,
-        "version-graph-provider.c",
-        "int version_probe(void) { return 11; }\n",
-    );
-    let map = write_file(
-        &t,
-        "version-graph.map",
-        "VERSION_1 { global: version_probe; local: *; };\n",
-    );
+    let provider = write_file(&t, "version-graph-provider.c", "int version_probe(void) { return 11; }\n");
+    let map = write_file(&t, "version-graph.map", "VERSION_1 { global: version_probe; local: *; };\n");
     let shared = t.path("libversion-graph.so");
     output_ok(
         Command::new("cc")
@@ -1160,12 +919,7 @@ fn elf_version_graph_contract_violations_are_rejected() {
     let shentsize = u16_at(&good, 0x3a) as usize;
     let shnum = u16_at(&good, 0x3c) as usize;
     let shdr = |index: usize| shoff + index * shentsize;
-    let section = |sh_type| {
-        (0..shnum)
-            .map(shdr)
-            .find(|&at| u32_at(&good, at + 4) == sh_type)
-            .unwrap()
-    };
+    let section = |sh_type| (0..shnum).map(shdr).find(|&at| u32_at(&good, at + 4) == sh_type).unwrap();
     let dynsym = section(11);
     let versym = section(0x6fff_ffff);
     let verdef = section(0x6fff_fffd);
@@ -1211,11 +965,7 @@ fn elf_version_graph_contract_violations_are_rejected() {
     variants.push(("out-of-section vd_aux", bad, "vd_aux offset"));
 
     let mut bad = good.clone();
-    put_u32(
-        &mut bad,
-        verdef_offset + first_aux_offset as usize,
-        verdef_strtab_size,
-    );
+    put_u32(&mut bad, verdef_offset + first_aux_offset as usize, verdef_strtab_size);
     variants.push(("out-of-range version name", bad, "verdef name offset"));
 
     output_ok(
@@ -1282,8 +1032,7 @@ local_merge_root: .asciz "{local}"
         let exe = t.link_ok(&["--gc-sections", "--build-id=none"]);
         assert_eq!(run(&exe).status.code(), Some(b'A' as i32));
         let bytes = std::fs::read(&exe).unwrap();
-        let occurrences =
-            |needle: &[u8]| bytes.windows(needle.len()).filter(|w| *w == needle).count();
+        let occurrences = |needle: &[u8]| bytes.windows(needle.len()).filter(|w| *w == needle).count();
         assert_eq!(occurrences(live.as_bytes()), 1);
         assert_eq!(occurrences(dead.as_bytes()), 0);
         assert_eq!(occurrences(named.as_bytes()), 1);
@@ -1296,13 +1045,7 @@ local_merge_root: .asciz "{local}"
         // is used for GC. Remove each output to require materialization.
         output_ok(
             Command::new(env!("CARGO_BIN_EXE_bald"))
-                .args([
-                    "--no-fork",
-                    "--incremental",
-                    "--stats",
-                    "--build-id=none",
-                    "--gc-sections",
-                ])
+                .args(["--no-fork", "--incremental", "--stats", "--build-id=none", "--gc-sections"])
                 .args(&t.objects)
                 .arg("-o")
                 .arg(&exe)
@@ -1401,15 +1144,9 @@ fn dynamic_list_exports_are_gc_roots_in_an_executable() {
                 .lines()
                 .find(|line| line.split_whitespace().last() == Some(*name))
                 .unwrap_or_else(|| panic!("{option}: {name} not exported:\n{dynsyms}"));
-            assert!(
-                !line.contains(" ABS "),
-                "{option}: {name} lost its section: {line}"
-            );
+            assert!(!line.contains(" ABS "), "{option}: {name} lost its section: {line}");
         }
-        assert!(
-            !dynsyms.contains(" drop"),
-            "{option}: drop exported:\n{dynsyms}"
-        );
+        assert!(!dynsyms.contains(" drop"), "{option}: drop exported:\n{dynsyms}");
     }
 }
 
@@ -1445,20 +1182,9 @@ fn dynamic_list_cpp_entries_export_from_an_executable() {
     assert!(!dynsyms.contains(" drop"), "drop exported:\n{dynsyms}");
 }
 
-fn assert_rejected_variants(
-    t: &TestDir,
-    stem: &str,
-    consumer: &Path,
-    variants: &[(&str, Vec<u8>, &str)],
-) {
+fn assert_rejected_variants(t: &TestDir, stem: &str, consumer: &Path, variants: &[(&str, Vec<u8>, &str)]) {
     for (index, (label, bytes, diagnostic)) in variants.iter().enumerate() {
         let path = write_file(t, &format!("{stem}-{index}.so"), bytes);
-        assert_rejected(
-            t,
-            label,
-            &format!("{stem}-{index}.out"),
-            &[consumer, &path],
-            diagnostic,
-        );
+        assert_rejected(t, label, &format!("{stem}-{index}.out"), &[consumer, &path], diagnostic);
     }
 }

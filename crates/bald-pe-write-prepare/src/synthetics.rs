@@ -4,8 +4,8 @@ use bald_arithmetic::align_up_pow2 as align_up;
 use bald_coff::CoffObject;
 use bald_coff_archive::ShortImport;
 use bald_coff_types::{
-    IMAGE_FILE_MACHINE_ARM64, IMAGE_SCN_CNT_CODE, IMAGE_SCN_CNT_INITIALIZED_DATA,
-    IMAGE_SCN_MEM_EXECUTE, IMAGE_SCN_MEM_READ, IMAGE_SCN_MEM_WRITE,
+    IMAGE_FILE_MACHINE_ARM64, IMAGE_SCN_CNT_CODE, IMAGE_SCN_CNT_INITIALIZED_DATA, IMAGE_SCN_MEM_EXECUTE,
+    IMAGE_SCN_MEM_READ, IMAGE_SCN_MEM_WRITE,
 };
 use bald_pe_range_thunks::RangeThunks;
 use bald_pe_section_plan::SectionPlan;
@@ -94,26 +94,10 @@ pub(super) fn plan(
                     4,
                     imports.delay.dlls.len() as u64 * if imports.delay.arm64 { 8 } else { 12 },
                 ),
-                reserve(
-                    sections,
-                    b".xdata",
-                    IMAGE_SCN_CNT_INITIALIZED_DATA | IMAGE_SCN_MEM_READ,
-                    4,
-                    8,
-                ),
+                reserve(sections, b".xdata", IMAGE_SCN_CNT_INITIALIZED_DATA | IMAGE_SCN_MEM_READ, 4, 8),
             )
         };
-        Some(crate::DelayLayout {
-            data,
-            writable,
-            writable_off,
-            text,
-            text_off,
-            pdata,
-            pdata_off,
-            xdata,
-            xdata_off,
-        })
+        Some(crate::DelayLayout { data, writable, writable_off, text, text_off, pdata, pdata_off, xdata, xdata_off })
     };
     let mut order = output_order(&sections.outsecs);
     // lld-link's layoutSections: the listed sections first, in the file's
@@ -121,9 +105,7 @@ pub(super) fn plan(
     if !opts.section_layout.is_empty() {
         let rank = |id: &OutputSectionId| {
             let name = &sections.outsecs[id.index()].name;
-            (opts.section_layout.iter())
-                .position(|listed| listed == name)
-                .unwrap_or(usize::MAX)
+            (opts.section_layout.iter()).position(|listed| listed == name).unwrap_or(usize::MAX)
         };
         order.sort_by_key(rank);
     }
@@ -163,10 +145,7 @@ fn reserve_import_thunks(
     sections.outsecs[index.index()].initialized_size = None;
     (base, text_idx)
 }
-fn add_idata_section(
-    sections: &mut SectionPlan<'_>,
-    imports: &ImportPlan<'_>,
-) -> Option<IdataSection> {
+fn add_idata_section(sections: &mut SectionPlan<'_>, imports: &ImportPlan<'_>) -> Option<IdataSection> {
     if let Some(out) = imports.mixed_out {
         return Some(IdataSection::Mixed(out));
     }
@@ -181,10 +160,7 @@ fn add_idata_section(
         ))
     })
 }
-fn add_edata_section(
-    sections: &mut SectionPlan<'_>,
-    exports: &ExportPlan,
-) -> Option<OutputSectionId> {
+fn add_edata_section(sections: &mut SectionPlan<'_>, exports: &ExportPlan) -> Option<OutputSectionId> {
     exports.edata.as_ref().map(|edata| {
         add_output_section(
             sections,
@@ -222,14 +198,7 @@ fn add_debug_section(
     };
     let index = match sections.out_index.get(name) {
         Some(&index) => index,
-        None => add_output_section(
-            sections,
-            name,
-            IMAGE_SCN_CNT_INITIALIZED_DATA | IMAGE_SCN_MEM_READ,
-            4,
-            0,
-            true,
-        ),
+        None => add_output_section(sections, name, IMAGE_SCN_CNT_INITIALIZED_DATA | IMAGE_SCN_MEM_READ, 4, 0, true),
     };
     let directory_off = align_up(sections.outsecs[index.index()].size, 4);
     let has_record = opts.pdb_path.is_some() || build_id_only;
@@ -399,8 +368,5 @@ fn dwarf_rank(name: &[u8]) -> usize {
         b".debug_sup",
         b".debug_gdb_scripts",
     ];
-    ORDER
-        .iter()
-        .position(|&known| known == name)
-        .unwrap_or(ORDER.len())
+    ORDER.iter().position(|&known| known == name).unwrap_or(ORDER.len())
 }

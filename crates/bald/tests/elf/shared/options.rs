@@ -22,11 +22,7 @@ void _start(void) { exit(7); }
         PLAIN,
     );
     let member = t.obj("feature.c", "int feature_init(void) { return 9; }", PLAIN);
-    let wrapper = t.obj(
-        "feature-wrap.c",
-        "int __wrap_feature_init(void) { return 10; }",
-        PLAIN,
-    );
+    let wrapper = t.obj("feature-wrap.c", "int __wrap_feature_init(void) { return 10; }", PLAIN);
     t.archive("libfeature.a", &[&member, &wrapper], "rcs");
 
     // Nothing references the member: without -u it stays out of the link.
@@ -70,11 +66,7 @@ fn z_defs_rejects_undefined_in_shared_libraries() {
         return;
     }
     let mut t = TestDir::new();
-    t.compile(
-        "lib.c",
-        "extern int missing(void); int call(void) { return missing(); }",
-        &["-ffreestanding", "-fpic"],
-    );
+    t.compile("lib.c", "extern int missing(void); int call(void) { return missing(); }", &["-ffreestanding", "-fpic"]);
     // Undefined symbols are normally fine in a shared library...
     let (_, out) = t.link(&["-shared"]);
     assert_success(&out);
@@ -91,33 +83,19 @@ fn exclude_libs_hides_archive_symbols_from_exports() {
         return;
     }
     let mut t = TestDir::new();
-    t.compile(
-        "api.c",
-        "extern int helper(void); int api(void) { return helper(); }",
-        &["-ffreestanding", "-fpic"],
-    );
-    let member = t.obj(
-        "helper.c",
-        "int helper(void) { return 1; }",
-        &["-ffreestanding", "-fpic"],
-    );
+    t.compile("api.c", "extern int helper(void); int api(void) { return helper(); }", &["-ffreestanding", "-fpic"]);
+    let member = t.obj("helper.c", "int helper(void) { return 1; }", &["-ffreestanding", "-fpic"]);
     t.archive("libhelper.a", &[&member], "rcs");
 
     let dynsyms = |exe: &Path| readelf_stdout(&["--dyn-syms", "-W"], exe);
     let (so, out) = t.link(&["-shared"]);
     assert_success(&out);
-    assert!(
-        dynsyms(&so).contains("helper"),
-        "baseline should export helper"
-    );
+    assert!(dynsyms(&so).contains("helper"), "baseline should export helper");
 
     let (so, out) = t.link(&["-shared", "--exclude-libs", "libhelper.a"]);
     assert_success(&out);
     let syms = dynsyms(&so);
-    assert!(
-        !syms.contains("helper"),
-        "--exclude-libs must hide helper:\n{syms}"
-    );
+    assert!(!syms.contains("helper"), "--exclude-libs must hide helper:\n{syms}");
     assert!(syms.contains("api"), "api must stay exported:\n{syms}");
 
     let (so, out) = t.link(&["-shared", "--exclude-libs", "ALL"]);
@@ -135,11 +113,7 @@ fn exclude_libs_matches_the_stem_only_for_gnu_ld() {
     }
     let mut t = TestDir::new();
     let flags = &["-ffreestanding", "-fpic"];
-    t.compile(
-        "api.c",
-        "extern int helper(void); int api(void) { return helper(); }",
-        flags,
-    );
+    t.compile("api.c", "extern int helper(void); int api(void) { return helper(); }", flags);
     let member = t.obj("helper.c", "int helper(void) { return 1; }", flags);
     t.archive("libhelper.a", &[&member], "rcs");
     let bald_lld = t.path("ld.lld");
@@ -159,11 +133,7 @@ fn exclude_libs_matches_the_stem_only_for_gnu_ld() {
     assert!(!exports_helper(&bald_executable(), "libhelper"));
     for linker in [reference_lld_path(Flavor::LdLld), bald_lld] {
         assert!(exports_helper(&linker, "libhelper"), "{}", linker.display());
-        assert!(
-            !exports_helper(&linker, "libhelper.a"),
-            "{}",
-            linker.display()
-        );
+        assert!(!exports_helper(&linker, "libhelper.a"), "{}", linker.display());
     }
 }
 
@@ -186,26 +156,14 @@ int get_state(void) { return state; }
     let (so, out) = t.link(&["-shared", "-init", "my_setup"]);
     assert_success(&out);
     let dt = readelf_stdout(&["-d", "-W"], &so);
-    let init_val = dt
-        .lines()
-        .find(|l| l.contains("(INIT)"))
-        .expect("no DT_INIT");
+    let init_val = dt.lines().find(|l| l.contains("(INIT)")).expect("no DT_INIT");
     let nm = Command::new("nm").args(["-D"]).arg(&so).output().unwrap();
     let addr = String::from_utf8_lossy(&nm.stdout)
         .lines()
         .find(|l| l.ends_with(" T my_setup"))
-        .map(|l| {
-            l.split_whitespace()
-                .next()
-                .unwrap()
-                .trim_start_matches('0')
-                .to_string()
-        })
+        .map(|l| l.split_whitespace().next().unwrap().trim_start_matches('0').to_string())
         .expect("my_setup exported");
-    assert!(
-        init_val.contains(&format!("0x{addr}")),
-        "DT_INIT {init_val} should be my_setup at 0x{addr}"
-    );
+    assert!(init_val.contains(&format!("0x{addr}")), "DT_INIT {init_val} should be my_setup at 0x{addr}");
 }
 
 #[test]
@@ -251,10 +209,7 @@ void _start(void) { exit(9); }
     let exe = t.link_ok(&["-z", "max-page-size=0x200000"]);
     assert_eq!(run(&exe).status.code(), Some(9));
     let text = readelf_stdout(&["-l", "-W"], &exe);
-    let load = text
-        .lines()
-        .find(|l| l.trim_start().starts_with("LOAD"))
-        .expect("no LOAD");
+    let load = text.lines().find(|l| l.trim_start().starts_with("LOAD")).expect("no LOAD");
     assert!(load.contains("0x200000"), "LOAD alignment wrong: {load}");
 }
 
@@ -262,10 +217,8 @@ void _start(void) { exit(9); }
 fn bstatic_bdynamic_selects_archive_vs_shared() {
     // -l finds lib<name>.a inside a -Bstatic region and lib<name>.so outside
     // it, without making the whole link static.
-    if !bald_test_support_dynamic::prerequisites::runtime_host(
-        glibc_static_available,
-        "skipping: glibc not installed",
-    ) {
+    if !bald_test_support_dynamic::prerequisites::runtime_host(glibc_static_available, "skipping: glibc not installed")
+    {
         return;
     }
     let t = TestDir::new();
@@ -276,21 +229,8 @@ fn bstatic_bdynamic_selects_archive_vs_shared() {
     let bd_c = t.path("bd.c");
     std::fs::write(&bd_c, "int bd_value(void){ return 42; }\n").unwrap();
     let bd_o = t.path("bd.o");
-    output_ok(
-        Command::new("cc")
-            .args(["-O2", "-fpic", "-c"])
-            .arg(&bd_c)
-            .arg("-o")
-            .arg(&bd_o),
-        "cc",
-    );
-    output_ok(
-        Command::new("ar")
-            .arg("rcs")
-            .arg(libdir.join("libbd.a"))
-            .arg(&bd_o),
-        "ar",
-    );
+    output_ok(Command::new("cc").args(["-O2", "-fpic", "-c"]).arg(&bd_c).arg("-o").arg(&bd_o), "cc");
+    output_ok(Command::new("ar").arg("rcs").arg(libdir.join("libbd.a")).arg(&bd_o), "ar");
     output_ok(
         Command::new("cc")
             .args(["-shared", "-fpic", "-o"])
@@ -301,11 +241,7 @@ fn bstatic_bdynamic_selects_archive_vs_shared() {
     );
 
     let main_c = t.path("bdmain.c");
-    std::fs::write(
-        &main_c,
-        "extern int bd_value(void);\nint main(void){ return bd_value() - 42; }\n",
-    )
-    .unwrap();
+    std::fs::write(&main_c, "extern int bd_value(void);\nint main(void){ return bd_value() - 42; }\n").unwrap();
 
     let link = |extra: &[&str], exe: &Path, what: &str| {
         output_ok(
@@ -323,19 +259,13 @@ fn bstatic_bdynamic_selects_archive_vs_shared() {
     let stat_exe = t.path("bd_static.out");
     link(&["-Wl,-Bstatic,-lbd,-Bdynamic"], &stat_exe, "-Bstatic link");
     assert_eq!(run(&stat_exe).status.code(), Some(0));
-    assert!(
-        !needs_libbd(&stat_exe),
-        "-Bstatic -lbd should pull the archive, not DT_NEEDED libbd.so"
-    );
+    assert!(!needs_libbd(&stat_exe), "-Bstatic -lbd should pull the archive, not DT_NEEDED libbd.so");
 
     let dyn_exe = t.path("bd_dyn.out");
     let rpath = format!("-Wl,-rpath,{}", libdir.display());
     link(&[&rpath, "-lbd"], &dyn_exe, "dynamic link");
     assert_eq!(run(&dyn_exe).status.code(), Some(0));
-    assert!(
-        needs_libbd(&dyn_exe),
-        "default -lbd should bind the shared library (DT_NEEDED libbd.so)"
-    );
+    assert!(needs_libbd(&dyn_exe), "default -lbd should bind the shared library (DT_NEEDED libbd.so)");
 }
 
 #[test]
@@ -356,24 +286,14 @@ __asm__(".symver version_impl,version_api@@V1");
         &["-O2", "-fPIC", "-ffunction-sections"],
     );
     let script = t.path("exports.map");
-    std::fs::write(
-        &script,
-        "V1 { global: public_api; version_api; local: *; };\n",
-    )
-    .unwrap();
+    std::fs::write(&script, "V1 { global: public_api; version_api; local: *; };\n").unwrap();
     for late in [false, true] {
-        let mut args = vec![
-            "-shared",
-            "--gc-sections",
-            "--version-script",
-            script.to_str().unwrap(),
-        ];
+        let mut args = vec!["-shared", "--gc-sections", "--version-script", script.to_str().unwrap()];
         if late {
             args.push("--defsym=export_alias=public_api");
         }
         let so = t.link_ok(&args);
-        let names = String::from_utf8_lossy(&output_ok(Command::new("nm").arg(&so), "nm").stdout)
-            .into_owned();
+        let names = String::from_utf8_lossy(&output_ok(Command::new("nm").arg(&so), "nm").stdout).into_owned();
         assert!(!names.contains("unused_local"), "{names}");
         assert!(names.contains("live_local"), "{names}");
         let result = bald_test_support_base::python::command().args(["-c",

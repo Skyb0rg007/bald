@@ -13,8 +13,7 @@ use bald_test_support_base::elf_tools;
 use bald_test_support_base::elf_tools::sym_addr;
 use bald_test_support_dynamic::elf_cross_dynamic::EXC_CPP as EXCEPTIONS;
 use bald_test_support_dynamic::elf_cross_dynamic::{
-    cross_cxx_exceptions, cross_dso_polymorphism, interpose_intra_dso_call,
-    nopie_dynamic_lazy_binding,
+    cross_cxx_exceptions, cross_dso_polymorphism, interpose_intra_dso_call, nopie_dynamic_lazy_binding,
 };
 use bald_test_support_dynamic::preemption::{Reference, Target, check_preemptible_references};
 use std::path::{Path, PathBuf};
@@ -30,8 +29,7 @@ fn setup() -> Option<Cross> {
     )
 }
 
-const HELLO: &str =
-    "#include <stdio.h>\nint main(void){ printf(\"arm ok %d\\n\", 42); return 0; }\n";
+const HELLO: &str = "#include <stdio.h>\nint main(void){ printf(\"arm ok %d\\n\", 42); return 0; }\n";
 
 #[test]
 fn glibc_c_programs_run_static_dynamic_and_pie() {
@@ -57,10 +55,7 @@ fn glibc_c_programs_run_static_dynamic_and_pie() {
     assert!(header.contains("EXIDX"), "{header}");
     assert!(header.contains("DYN (Position-Independent"), "{header}");
     let fixed = t.readelf(&["-l"], "nopie");
-    assert!(
-        fixed.contains("0x00010000"),
-        "ld's ARM image base:\n{fixed}"
-    );
+    assert!(fixed.contains("0x00010000"), "ld's ARM image base:\n{fixed}");
     // A static glibc still finds the table through __exidx_start/__exidx_end.
     let exidx = sym_addr(&t.path("static"), "__exidx_start");
     let sections = t.readelf(&["-S"], "static");
@@ -83,10 +78,7 @@ fn cxx_exceptions_unwind_through_exidx() {
         // Unreferenced unwind entries go with their code, and the ones kept
         // keep their `.ARM.extab` records.
         ("gc", &["-ffunction-sections", "-Wl,--gc-sections"][..]),
-        (
-            "gc_static",
-            &["-static", "-ffunction-sections", "-Wl,--gc-sections"][..],
-        ),
+        ("gc_static", &["-static", "-ffunction-sections", "-Wl,--gc-sections"][..]),
         ("icf", &["-ffunction-sections", "-Wl,--icf=all"][..]),
     ] {
         let mut args = vec!["-O2", "-o", exe, "exc.cpp"];
@@ -166,10 +158,7 @@ fn tls_models_across_a_shared_library() {
     let relocs = t.readelf(&["-r"], "libtlsdesc.so");
     assert!(relocs.contains("R_ARM_TLS_DESC"), "{relocs}");
     let relocs = t.readelf(&["-r"], "libtls.so");
-    assert!(
-        relocs.contains("R_ARM_TLS_DTPMOD32") && relocs.contains("R_ARM_TLS_DTPOFF32"),
-        "{relocs}"
-    );
+    assert!(relocs.contains("R_ARM_TLS_DTPMOD32") && relocs.contains("R_ARM_TLS_DTPOFF32"), "{relocs}");
 }
 
 #[test]
@@ -219,24 +208,8 @@ fn arm_and_thumb_code_call_and_tail_call_each_other() {
     t.write("mix_thumb.c", MIX_THUMB);
     t.cc(&["-O2", "-marm", "-c", "mix_arm.c"]);
     t.cc(&["-O2", "-mthumb", "-c", "mix_thumb.c"]);
-    t.cc(&[
-        "-O2",
-        "-marm",
-        "-fPIC",
-        "-c",
-        "mix_arm.c",
-        "-o",
-        "mix_arm_pic.o",
-    ]);
-    t.cc(&[
-        "-O2",
-        "-mthumb",
-        "-fPIC",
-        "-c",
-        "mix_thumb.c",
-        "-o",
-        "mix_thumb_pic.o",
-    ]);
+    t.cc(&["-O2", "-marm", "-fPIC", "-c", "mix_arm.c", "-o", "mix_arm_pic.o"]);
+    t.cc(&["-O2", "-mthumb", "-fPIC", "-c", "mix_thumb.c", "-o", "mix_thumb_pic.o"]);
     for (exe, flag) in [("pie", "-pie"), ("static", "-static"), ("nopie", "-no-pie")] {
         t.cc(&["-o", exe, flag, "mix_arm.o", "mix_thumb.o"]);
         t.expect(exe, "mix 320\n");
@@ -250,20 +223,11 @@ fn arm_and_thumb_code_call_and_tail_call_each_other() {
     // function goes through a state-changing thunk.
     let dis = t.view("objdump", &["-d", "--no-show-raw-insn"], "nopie");
     let arm_call = dis.split("<arm_call>:").nth(1).unwrap_or("");
-    assert!(
-        arm_call.lines().take(4).any(|l| l.contains("blx")),
-        "{arm_call}"
-    );
+    assert!(arm_call.lines().take(4).any(|l| l.contains("blx")), "{arm_call}");
     let arm_tail = dis.split("<arm_tail>:").nth(1).unwrap_or("");
-    let branch = arm_tail
-        .lines()
-        .find(|l| l.contains("\tb\t"))
-        .unwrap_or_default();
+    let branch = arm_tail.lines().find(|l| l.contains("\tb\t")).unwrap_or_default();
     let thumb_leaf = sym_addr(&t.path("nopie"), "thumb_leaf") & !1;
-    assert!(
-        !branch.contains(&format!("{thumb_leaf:x}")),
-        "an ARM b cannot enter Thumb code directly: {branch}"
-    );
+    assert!(!branch.contains(&format!("{thumb_leaf:x}")), "an ARM b cannot enter Thumb code directly: {branch}");
 }
 
 #[test]
@@ -303,10 +267,7 @@ fn range_extension_thunks_bridge_forty_megabytes() {
     // each in its state.
     let code = t.view("objdump", &["-d"], "pie");
     assert!(!code.contains("UNDEFINED"), "{code}");
-    assert!(
-        code.contains("bx\tpc") && code.contains("add\tpc, ip, pc") && code.contains(".word"),
-        "{code}"
-    );
+    assert!(code.contains("bx\tpc") && code.contains("add\tpc, ip, pc") && code.contains(".word"), "{code}");
     let plt = t
         .readelf(&["-SW"], "pie")
         .lines()
@@ -319,9 +280,7 @@ fn range_extension_thunks_bridge_forty_megabytes() {
     for (offset, name) in [(0, "$a"), (16, "$d"), (20, "$t"), (24, "$a")] {
         let at = format!("{:08x}", plt + offset);
         assert!(
-            t.readelf(&["-sW"], "pie")
-                .lines()
-                .any(|line| line.contains(&at) && line.ends_with(&format!(" {name}"))),
+            t.readelf(&["-sW"], "pie").lines().any(|line| line.contains(&at) && line.ends_with(&format!(" {name}"))),
             "no {name} at {at}"
         );
     }
@@ -343,14 +302,8 @@ fn shared_library_calls_reach_distant_plt_entries() {
         "int lib_counter = 5;\nint lib_callee(int);\n\
          __attribute__((noinline)) int lib_caller(int x) { return lib_callee(x) + lib_counter; }\n",
     );
-    t.write(
-        "filler.s",
-        "\t.section .text.filler,\"ax\",%progbits\n\t.space 40*1024*1024\n",
-    );
-    t.write(
-        "callee.c",
-        "__attribute__((noinline)) int lib_callee(int x) { return x + 7; }\n",
-    );
+    t.write("filler.s", "\t.section .text.filler,\"ax\",%progbits\n\t.space 40*1024*1024\n");
+    t.write("callee.c", "__attribute__((noinline)) int lib_callee(int x) { return x + 7; }\n");
     t.write(
         "main.c",
         "#include <stdio.h>\nint lib_caller(int);\n\
@@ -358,10 +311,7 @@ fn shared_library_calls_reach_distant_plt_entries() {
          int main(void) { printf(\"far plt %d\\n\", lib_caller(1)); return 0; }\n",
     );
     for mode in ["-mthumb", "-marm"] {
-        for order in [
-            ["filler.s", "caller.c", "callee.c"],
-            ["caller.c", "filler.s", "callee.c"],
-        ] {
+        for order in [["filler.s", "caller.c", "callee.c"], ["caller.c", "filler.s", "callee.c"]] {
             let mut args = vec!["-O2", "-g", mode, "-fPIC", "-shared", "-o", "libfar.so"];
             args.extend(order);
             t.cc(&args);
@@ -388,14 +338,7 @@ fn relocatable_output_and_emit_relocs_keep_rel_addends() {
     t.cc(&["-O2", "-mthumb", "-c", "mix_thumb.c"]);
     // The merged object's REL addends are instruction immediates written
     // back into the branches and MOVW/MOVT pairs they came from.
-    t.cc(&[
-        "-r",
-        "-nostdlib",
-        "-o",
-        "merged.o",
-        "mix_arm.o",
-        "mix_thumb.o",
-    ]);
+    t.cc(&["-r", "-nostdlib", "-o", "merged.o", "mix_arm.o", "mix_thumb.o"]);
     t.cc(&["-o", "from_r", "merged.o"]);
     t.expect("from_r", "mix 320\n");
     t.gnu(&["-o", "gnu_from_r", "merged.o"]);
@@ -409,13 +352,7 @@ fn relocatable_output_and_emit_relocs_keep_rel_addends() {
     t.expect("exc_r", "score=3\n");
     t.ok("g++", Ld::Gnu, &["-o", "exc_r_gnu", "exc_r.o"]);
     t.expect("exc_r_gnu", "score=3\n");
-    t.cc(&[
-        "-Wl,--emit-relocs",
-        "-o",
-        "emit",
-        "mix_arm.o",
-        "mix_thumb.o",
-    ]);
+    t.cc(&["-Wl,--emit-relocs", "-o", "emit", "mix_arm.o", "mix_thumb.o"]);
     t.expect("emit", "mix 320\n");
     let relocs = t.readelf(&["-r"], "emit");
     assert!(relocs.contains(".rel.text"), "{relocs}");
@@ -435,10 +372,7 @@ fn build_attributes_merge_and_float_abis_do_not_mix() {
     // softfp passes floats in core registers; it cannot call hard-float code.
     t.write("f.c", "double half(double x) { return x / 2; }\n");
     t.cc(&["-O2", "-mfloat-abi=softfp", "-c", "f.c"]);
-    t.write(
-        "m.c",
-        "double half(double); int main(void) { return half(4.0) == 2.0 ? 0 : 1; }\n",
-    );
+    t.write("m.c", "double half(double); int main(void) { return half(4.0) == 2.0 ? 0 : 1; }\n");
     t.cc(&["-O2", "-c", "m.c"]);
     let err = t.fails(&["-o", "mixed", "m.o", "f.o"]);
     assert!(err.contains("VFP register arguments"), "{err}");
@@ -458,11 +392,7 @@ fn shared_library_matches_gnu_ld_dynamic_relocations() {
          void do_throw(){ throw std::runtime_error(\"from-lib\"); }\n",
     );
     t.cxx(&["-O2", "-fPIC", "-shared", "-o", "libbald.so", "lib.cpp"]);
-    t.ok(
-        "g++",
-        Ld::Gnu,
-        &["-O2", "-fPIC", "-shared", "-o", "libgnu.so", "lib.cpp"],
-    );
+    t.ok("g++", Ld::Gnu, &["-O2", "-fPIC", "-shared", "-o", "libgnu.so", "lib.cpp"]);
     let types = |lib: &str| {
         let mut relocations = t.dynamic_relocations(lib, "R_ARM_");
         relocations.retain(|r| !r.contains("__gmon_start__"));
@@ -599,15 +529,7 @@ fn every_instruction_field_resolves() {
     t.write("main.c", RELOCS_MAIN);
     t.cc(&["-c", "relocs.s"]);
     for (exe, flag) in [("nopie", "-no-pie"), ("static", "-static")] {
-        t.cc(&[
-            "-O2",
-            flag,
-            "-o",
-            exe,
-            "main.c",
-            "relocs.o",
-            "-Wl,-z,noexecstack",
-        ]);
+        t.cc(&["-O2", flag, "-o", exe, "main.c", "relocs.o", "-Wl,-z,noexecstack"]);
         t.expect(exe, "relocs ok\n");
     }
 }
@@ -639,10 +561,7 @@ fn text_word(t: &Cross, name: &str, addr: u64) -> u32 {
             let rest = line.trim_start().strip_prefix('[')?.split_once(']')?.1;
             let fields: Vec<&str> = rest.split_whitespace().collect();
             (*fields.first()? == ".text").then_some(())?;
-            Some((
-                u64::from_str_radix(fields.get(2)?, 16).ok()?,
-                u64::from_str_radix(fields.get(3)?, 16).ok()?,
-            ))
+            Some((u64::from_str_radix(fields.get(2)?, 16).ok()?, u64::from_str_radix(fields.get(3)?, 16).ok()?))
         })
         .unwrap();
     let bytes = std::fs::read(t.path(name)).unwrap();
@@ -697,10 +616,7 @@ fn thumb_entry_v4bx_and_long_plt() {
     t.cc(&["-c", "thumb.s"]);
     t.bald_ok(&["--no-fork", "--thumb-entry=begin", "-o", "thumb", "thumb.o"]);
     let begin = t.symbol("thumb", "begin").unwrap();
-    assert!(
-        t.readelf(&["-h"], "thumb")
-            .contains(&format!("0x{:x}", begin | 1))
-    );
+    assert!(t.readelf(&["-h"], "thumb").contains(&format!("0x{:x}", begin | 1)));
     assert_eq!(t.run("thumb", &[]).1, Some(42));
     // --fix-v4bx turns a marked `bx lr` into `mov pc, lr`.
     t.write(
@@ -802,14 +718,7 @@ fn a_relink_over_an_old_image_matches_a_fresh_link() {
     t.write("v6t.s", ARMV6_THUMB);
     t.tool("as", &["v6a.s", "-o", "v6a.o"]);
     t.tool("as", &["v6t.s", "-o", "v6t.o"]);
-    t.bald_ok(&[
-        "--no-fork",
-        "--no-fix-arm1176",
-        "-o",
-        "v6",
-        "v6a.o",
-        "v6t.o",
-    ]);
+    t.bald_ok(&["--no-fork", "--no-fix-arm1176", "-o", "v6", "v6a.o", "v6t.o"]);
     t.bald_ok(&["--no-fork", "-o", "v6", "v6a.o", "v6t.o"]);
     t.bald_ok(&["--no-fork", "-o", "fresh", "v6a.o", "v6t.o"]);
     let read = |name| std::fs::read(t.path(name)).unwrap();
@@ -839,13 +748,7 @@ fn cortex_a8_erratum_branches_go_through_stubs_on_armv7a() {
         t.bald_ok(&args);
         let start = t.symbol("a8", "_start").unwrap() & !1;
         let code = t.view("objdump", &["-d"], "a8");
-        let site = code
-            .lines()
-            .find(|line| {
-                line.trim_start()
-                    .starts_with(&format!("{:x}:", start + 0xffe))
-            })
-            .unwrap();
+        let site = code.lines().find(|line| line.trim_start().starts_with(&format!("{:x}:", start + 0xffe))).unwrap();
         let direct = site.contains(&format!("{:x}", start + 0x800));
         assert_eq!(!direct, fixed, "{flags:?}: {site}");
         assert_eq!(t.run("a8", &[]).1, Some(42), "{flags:?}");
@@ -876,36 +779,16 @@ fn cortex_a8_stubs_between_scripted_inputs_keep_their_room() {
          tail:\tmovs r0, #42\n\tmovs r7, #1\n\tsvc #0\n\
          \t.section .text.fill,\"ax\"\n\t.space 0x1400000\n",
     );
-    t.write(
-        "a8s.ld",
-        "SECTIONS { . = 0x10000; .text : { *(.text.a) *(.text.b) *(.text.fill) } }\n",
-    );
+    t.write("a8s.ld", "SECTIONS { . = 0x10000; .text : { *(.text.a) *(.text.b) *(.text.fill) } }\n");
     t.tool("as", &["a8s.s", "-o", "a8s.o"]);
-    t.bald_ok(&[
-        "--no-fork",
-        "-static",
-        "-e",
-        "_start",
-        "-T",
-        "a8s.ld",
-        "-o",
-        "a8s",
-        "a8s.o",
-    ]);
+    t.bald_ok(&["--no-fork", "-static", "-e", "_start", "-T", "a8s.ld", "-o", "a8s", "a8s.o"]);
     let start = t.symbol("a8s", "_start").unwrap() & !1;
     let code = t.view("objdump", &["-d"], "a8s");
-    let site = (code.lines())
-        .find(|line| {
-            line.trim_start()
-                .starts_with(&format!("{:x}:", start + 0xffe))
-        })
-        .unwrap();
+    let site = (code.lines()).find(|line| line.trim_start().starts_with(&format!("{:x}:", start + 0xffe))).unwrap();
     assert!(!site.contains(&format!("{:x}", start + 0x800)), "{site}");
     // `tail` keeps its own code: `movs r0, #42`.
     let tail = t.symbol("a8s", "tail").unwrap() & !1;
-    let first = (code.lines())
-        .find(|line| line.trim_start().starts_with(&format!("{tail:x}:")))
-        .unwrap();
+    let first = (code.lines()).find(|line| line.trim_start().starts_with(&format!("{tail:x}:"))).unwrap();
     assert!(first.contains("202a"), "{first}");
     assert_eq!(t.run("a8s", &[]).1, Some(42));
 }
@@ -968,11 +851,7 @@ fn vfp11_and_stm32l4xx_fixes_move_their_sites_to_veneers() {
         (&["--vfp11-denorm-fix=scalar"][..], true, false),
         (&["--vfp11-denorm-fix=vector"][..], true, false),
         (&["--fix-stm32l4xx-629360"][..], false, true),
-        (
-            &["--fix-stm32l4xx-629360=all", "--vfp11-denorm-fix=scalar"][..],
-            true,
-            true,
-        ),
+        (&["--fix-stm32l4xx-629360=all", "--vfp11-denorm-fix=scalar"][..], true, true),
     ] {
         let mut args = vec!["--no-fork", "-o", "fix", "fix.o"];
         args.extend_from_slice(flags);
@@ -1009,10 +888,7 @@ fn vfp11_and_stm32l4xx_fixes_move_their_sites_to_veneers() {
     t.tool("as", &["-mimplicit-it=always", "it.s", "-o", "it.o"]);
     let out = t.bald(&["--no-fork", "--fix-stm32l4xx-629360", "-o", "it", "it.o"]);
     let err = String::from_utf8_lossy(&out.stderr);
-    assert!(
-        !out.status.success() && err.contains("non-last IT block"),
-        "{err}"
-    );
+    assert!(!out.status.success() && err.contains("non-last IT block"), "{err}");
 }
 
 /// An ARMv8-M secure image's entry functions: `foo` and `bar` (and `baz`
@@ -1040,12 +916,7 @@ fn implib_symbols(t: &Cross, name: &str) -> Vec<String> {
         .readelf(&["-sW"], name)
         .lines()
         .filter(|line| line.contains(" GLOBAL "))
-        .map(|line| {
-            line.split_whitespace()
-                .skip(1)
-                .collect::<Vec<_>>()
-                .join(" ")
-        })
+        .map(|line| line.split_whitespace().skip(1).collect::<Vec<_>>().join(" "))
         .collect();
     symbols.sort();
     symbols
@@ -1060,51 +931,28 @@ fn cmse_entry_functions_get_secure_gateway_veneers_and_import_libraries() {
     t.write("s2.s", &cmse_source(true));
     t.tool("as", &["s.s", "-o", "s.o"]);
     t.tool("as", &["s2.s", "-o", "s2.o"]);
-    let layout = [
-        "--section-start",
-        ".gnu.sgstubs=0x20000",
-        "-Ttext=0x10000",
-        "-e",
-        "plain",
-    ];
+    let layout = ["--section-start", ".gnu.sgstubs=0x20000", "-Ttext=0x10000", "-e", "plain"];
     let link = |extra: &[&str]| {
         let mut args = vec!["--no-fork", "--cmse-implib"];
         args.extend_from_slice(&layout);
         args.extend_from_slice(extra);
         t.bald(&args)
     };
-    assert!(
-        link(&["--out-implib=lib.o", "s.o", "-o", "s"])
-            .status
-            .success()
-    );
+    assert!(link(&["--out-implib=lib.o", "s.o", "-o", "s"]).status.success());
     // `foo` names its veneer, `sg; b.w __acle_se_foo`; calls inside the
     // image still go to the function.
     let foo = t.symbol("s", "foo").unwrap();
     assert_eq!(foo, 0x20001);
     assert_eq!(text_word(&t, "s", 0x10008) & 0xffff, 0xf7ff);
     let code = t.view("objdump", &["-d"], "s");
-    assert!(
-        code.contains("sg") && code.contains("b.w\t10000 <__acle_se_foo>"),
-        "{code}"
-    );
+    assert!(code.contains("sg") && code.contains("b.w\t10000 <__acle_se_foo>"), "{code}");
     assert_eq!(
         implib_symbols(&t, "lib.o"),
-        [
-            "00020001 8 FUNC GLOBAL DEFAULT ABS foo",
-            "00020009 8 FUNC GLOBAL DEFAULT ABS bar"
-        ]
+        ["00020001 8 FUNC GLOBAL DEFAULT ABS foo", "00020009 8 FUNC GLOBAL DEFAULT ABS bar"]
     );
     // The library comes from the layout, not the image's symbol table.
-    assert!(
-        link(&["--out-implib=stripped.o", "-s", "s.o", "-o", "s.s"])
-            .status
-            .success()
-    );
-    assert_eq!(
-        implib_symbols(&t, "stripped.o"),
-        implib_symbols(&t, "lib.o")
-    );
+    assert!(link(&["--out-implib=stripped.o", "-s", "s.o", "-o", "s.s"]).status.success());
+    assert_eq!(implib_symbols(&t, "stripped.o"), implib_symbols(&t, "lib.o"));
     // A weak `foo` earlier does not hide the strong one its special symbol
     // pairs with, and a weak `__acle_se_foo` beside it gets no veneer.
     t.write(
@@ -1126,27 +974,13 @@ foo:
 ",
     );
     t.tool("as", &["weak.s", "-o", "weak.o"]);
-    assert!(
-        link(&["--out-implib=weak.lib", "weak.o", "s.o", "-o", "weak"])
-            .status
-            .success()
-    );
+    assert!(link(&["--out-implib=weak.lib", "weak.o", "s.o", "-o", "weak"]).status.success());
     assert_eq!(implib_symbols(&t, "weak.lib"), implib_symbols(&t, "lib.o"));
     let code = t.view("objdump", &["-d"], "weak");
     assert_eq!(code.matches("\tsg").count(), 2, "{code}");
     // A later link keeps the old veneers where they were and adds `baz`
     // after them; a different start address is refused.
-    assert!(
-        link(&[
-            "--in-implib=lib.o",
-            "--out-implib=new.o",
-            "s2.o",
-            "-o",
-            "s2"
-        ])
-        .status
-        .success()
-    );
+    assert!(link(&["--in-implib=lib.o", "--out-implib=new.o", "s2.o", "-o", "s2"]).status.success());
     let mut expected = implib_symbols(&t, "lib.o");
     expected.push("00020011 8 FUNC GLOBAL DEFAULT ABS baz".into());
     expected.sort();
@@ -1154,11 +988,7 @@ foo:
     // Entry functions an extracted archive member defines get veneers too,
     // as in GNU ld: `-e plain` pulls the member in.
     t.tool("ar", &["rcs", "libs.a", "s.o"]);
-    assert!(
-        link(&["--out-implib=ar.lib", "libs.a", "-o", "ar"])
-            .status
-            .success()
-    );
+    assert!(link(&["--out-implib=ar.lib", "libs.a", "-o", "ar"]).status.success());
     assert_eq!(t.symbol("ar", "foo"), Some(0x20001));
     assert_eq!(implib_symbols(&t, "ar.lib"), implib_symbols(&t, "lib.o"));
     let moved = t.bald(&[
@@ -1177,22 +1007,8 @@ foo:
     assert!(!moved.status.success());
     // GNU ld writes the same libraries.
     for (args, theirs, ours) in [
-        (
-            &["--out-implib=ld.o", "s.o", "-o", "s.ld"][..],
-            "ld.o",
-            "lib.o",
-        ),
-        (
-            &[
-                "--in-implib=lib.o",
-                "--out-implib=ld2.o",
-                "s2.o",
-                "-o",
-                "s2.ld",
-            ][..],
-            "ld2.o",
-            "new.o",
-        ),
+        (&["--out-implib=ld.o", "s.o", "-o", "s.ld"][..], "ld.o", "lib.o"),
+        (&["--in-implib=lib.o", "--out-implib=ld2.o", "s2.o", "-o", "s2.ld"][..], "ld2.o", "new.o"),
     ] {
         let mut ld = vec!["--cmse-implib"];
         ld.extend_from_slice(&layout);
@@ -1235,11 +1051,7 @@ fn thumb1_address_bytes_and_narrow_data_words() {
         args.extend_from_slice(&layout);
         args.extend_from_slice(inputs);
         let result = t.bald(&args);
-        assert!(
-            result.status.success(),
-            "{}",
-            String::from_utf8_lossy(&result.stderr)
-        );
+        assert!(result.status.success(), "{}", String::from_utf8_lossy(&result.stderr));
     };
     link("xo", &["xo.o", "values.o"]);
     assert_eq!(t.run("xo", &[]).1, Some(42));
@@ -1247,20 +1059,10 @@ fn thumb1_address_bytes_and_narrow_data_words() {
     ld.extend_from_slice(&layout);
     ld.extend_from_slice(&["xo.o", "values.o"]);
     t.tool("ld", &ld);
-    let text = |exe: &str| {
-        t.view("objdump", &["-d"], exe)
-            .lines()
-            .skip(2)
-            .collect::<Vec<_>>()
-            .join("\n")
-    };
+    let text = |exe: &str| t.view("objdump", &["-d"], exe).lines().skip(2).collect::<Vec<_>>().join("\n");
     assert_eq!(text("xo"), text("xo.ld"));
     // The addends survive `-r`.
-    assert!(
-        t.bald(&["--no-fork", "-r", "-o", "xo.r.o", "xo.o"])
-            .status
-            .success()
-    );
+    assert!(t.bald(&["--no-fork", "-r", "-o", "xo.r.o", "xo.o"]).status.success());
     link("xo.r", &["xo.r.o", "values.o"]);
     assert_eq!(t.run("xo.r", &[]).1, Some(42));
     // A byte holds -128..255.
@@ -1278,10 +1080,7 @@ fn thumb1_address_bytes_and_narrow_data_words() {
 /// when the host has no emulator for it.
 fn run_be(t: &Cross, exe: &str) -> Option<Option<i32>> {
     ["qemu-armeb-static", "qemu-armeb"].iter().find_map(|qemu| {
-        let out = std::process::Command::new(qemu)
-            .arg(t.path(exe))
-            .output()
-            .ok()?;
+        let out = std::process::Command::new(qemu).arg(t.path(exe)).output().ok()?;
         Some(out.status.code())
     })
 }
@@ -1290,8 +1089,7 @@ fn run_be(t: &Cross, exe: &str) -> Option<Option<i32>> {
 fn arm_branch_target(t: &Cross, name: &str, site: u64) -> u64 {
     let insn = text_word(t, name, site);
     assert_eq!(insn & 0x0f00_0000, 0x0a00_0000, "{insn:#x} at {site:#x}");
-    site.wrapping_add(8)
-        .wrapping_add_signed(i64::from((insn << 8) as i32 >> 6))
+    site.wrapping_add(8).wrapping_add_signed(i64::from((insn << 8) as i32 >> 6))
 }
 
 /// ARM code multiplying and then overwriting an input (the VFP11 hazard) at
@@ -1337,12 +1135,7 @@ fn erratum_stubs_after_a_thumb_halfword_start_word_aligned() {
     }
     t.tool("as", &["--fix-v4bx", "v4.s", "-o", "v4.o"]);
     for (exe, flag, objs, site) in [
-        (
-            "vf",
-            "--vfp11-denorm-fix=scalar",
-            ["vfa.o", "vft.o"],
-            "vmul",
-        ),
+        ("vf", "--vfp11-denorm-fix=scalar", ["vfa.o", "vft.o"], "vmul"),
         ("v4", "--fix-v4bx-interworking", ["v4.o", "v4t.o"], "_start"),
     ] {
         t.bald_ok(&["--no-fork", flag, "-o", exe, objs[0], objs[1]]);
@@ -1379,20 +1172,12 @@ fn erratum_fixes_patch_be8_code_in_its_final_byte_order() {
     t.write("vd.s", VLDMDB);
     t.write("a8.s", A8);
     for name in ["vfa", "vft", "vd", "a8"] {
-        t.tool(
-            "as",
-            &["-EB", &format!("{name}.s"), "-o", &format!("{name}.o")],
-        );
+        t.tool("as", &["-EB", &format!("{name}.s"), "-o", &format!("{name}.o")]);
     }
     t.tool("as", &["-EB", "--fix-v4bx", "v4.s", "-o", "v4.o"]);
     let bw = |site: u32| site & 0xd000_f800 == 0x9000_f000;
     for (exe, flags, objs, site) in [
-        (
-            "vf",
-            &["--vfp11-denorm-fix=scalar"][..],
-            &["vfa.o", "vft.o"][..],
-            "vmul",
-        ),
+        ("vf", &["--vfp11-denorm-fix=scalar"][..], &["vfa.o", "vft.o"][..], "vmul"),
         ("v4", &["--fix-v4bx-interworking"], &["v4.o"], "_start"),
         ("vd", &["--fix-stm32l4xx-629360"], &["vd.o"], "vldm"),
         ("a8", &[], &["a8.o"], "_start"),
@@ -1408,13 +1193,8 @@ fn erratum_fixes_patch_be8_code_in_its_final_byte_order() {
             "vd" => assert!(bw(text_word(&t, exe, site)), "{exe}"),
             _ => {
                 let code = t.view("objdump", &["-d"], exe);
-                let line = code
-                    .lines()
-                    .find(|line| {
-                        line.trim_start()
-                            .starts_with(&format!("{:x}:", site + 0xffe))
-                    })
-                    .unwrap();
+                let line =
+                    code.lines().find(|line| line.trim_start().starts_with(&format!("{:x}:", site + 0xffe))).unwrap();
                 assert!(!line.contains(&format!("{:x}", site + 0x800)), "{line}");
             }
         }
@@ -1436,11 +1216,7 @@ fn a_long_vldmdb_veneer_loads_each_register_from_its_own_word() {
     for flag in ["--fix-stm32l4xx-629360", "--fix-stm32l4xx-629360=all"] {
         t.bald_ok(&["--no-fork", flag, "-o", "vd", "vd.o"]);
         let site = t.symbol("vd", "vldm").unwrap() & !1;
-        assert_eq!(
-            text_word(&t, "vd", site) & 0xd000_f800,
-            0x9000_f000,
-            "{flag}"
-        );
+        assert_eq!(text_word(&t, "vd", site) & 0xd000_f800, 0x9000_f000, "{flag}");
         assert_eq!(t.run("vd", &[]).1, Some(42), "{flag}");
     }
 }
@@ -1502,8 +1278,7 @@ fn cortex_a8_scan_follows_calls_through_the_plt() {
             let start = u64::from_str_radix(fields.get(2)?, 16).ok()?;
             Some(start..start + u64::from_str_radix(fields.get(4)?, 16).ok()?)
         });
-        let direct = target == t.symbol("a8r", "g").unwrap() & !1
-            || plt.is_some_and(|plt| plt.contains(&target));
+        let direct = target == t.symbol("a8r", "g").unwrap() & !1 || plt.is_some_and(|plt| plt.contains(&target));
         assert_eq!(!direct, stub, "{flags:?}: {insn:#x} to {target:#x}");
     }
 }
@@ -1514,11 +1289,7 @@ fn thumb_call_target(word: u32, at: u64) -> u64 {
     let s = (first >> 10) & 1;
     let (i1, i2) = (!((second >> 13) & 1 ^ s) & 1, !((second >> 11) & 1 ^ s) & 1);
     let raw = s << 24 | i1 << 23 | i2 << 22 | (first & 0x3ff) << 12 | (second & 0x7ff) << 1;
-    let pc = if second & 0x1000 == 0 {
-        (at + 4) & !3
-    } else {
-        at + 4
-    };
+    let pc = if second & 0x1000 == 0 { (at + 4) & !3 } else { at + 4 };
     pc.wrapping_add_signed(i64::from((raw << 7) as i32 >> 7))
 }
 
@@ -1533,10 +1304,7 @@ fn an_erratum_stub_out_of_branch_range_is_an_error() {
     t.tool("as", &["far.s", "-o", "far.o"]);
     let out = t.bald(&["--no-fork", "-o", "far", "far.o"]);
     let err = String::from_utf8_lossy(&out.stderr);
-    assert!(
-        !out.status.success() && err.contains("out of branch range"),
-        "{err}"
-    );
+    assert!(!out.status.success() && err.contains("out of branch range"), "{err}");
 }
 
 /// A PC-relative reference, a call or a GOT-relative offset bound to an
@@ -1571,20 +1339,9 @@ fn pc_relative_references_to_absolute_symbols_are_refused_in_pic_output() {
     }
     source("got", ".word abs1(GOT_PREL)");
     t.bald_ok(&["-pie", "-e", "f", "got.o", "-o", "got"]);
-    t.write(
-        "defsym.s",
-        ".syntax unified\n.text\n.globl f\nf:\nmovw r0, #:lower16:dabs - .\nbl dabs\nbx lr\n",
-    );
+    t.write("defsym.s", ".syntax unified\n.text\n.globl f\nf:\nmovw r0, #:lower16:dabs - .\nbl dabs\nbx lr\n");
     t.tool("as", &["defsym.s", "-o", "defsym.o"]);
-    t.bald_ok(&[
-        "-pie",
-        "-e",
-        "f",
-        "--defsym=dabs=0x5000",
-        "defsym.o",
-        "-o",
-        "defsym",
-    ]);
+    t.bald_ok(&["-pie", "-e", "f", "--defsym=dabs=0x5000", "defsym.o", "-o", "defsym"]);
 }
 
 /// In a shared library a PC-relative reference or an offset from the GOT
@@ -1598,21 +1355,12 @@ fn pc_relative_references_to_preemptible_symbols_are_refused_in_shared_libraries
         return;
     };
     let assemble = |src: &Path| bald_test_support_elf::cross_cases::assemble(&t, src);
-    let target = Target {
-        header: ".syntax unified",
-        ret: "bx lr",
-        call: "bl fn",
-        assemble: &assemble,
-    };
+    let target = Target { header: ".syntax unified", ret: "bx lr", call: "bl fn", assemble: &assemble };
     check_preemptible_references(
         t.dir.path(),
         &target,
         &[
-            Reference {
-                name: "rel32",
-                body: ".word SYM - .",
-                rtype: "R_ARM_REL32",
-            },
+            Reference { name: "rel32", body: ".word SYM - .", rtype: "R_ARM_REL32" },
             Reference {
                 name: "movw",
                 body: "movw r0, #:lower16:SYM - .\nmovt r0, #:upper16:SYM - .",
@@ -1623,11 +1371,7 @@ fn pc_relative_references_to_preemptible_symbols_are_refused_in_shared_libraries
                 body: ".thumb\nmovw r0, #:lower16:SYM - .\n.arm",
                 rtype: "R_ARM_THM_MOVW_PREL_NC",
             },
-            Reference {
-                name: "gotoff",
-                body: ".word SYM(GOTOFF)",
-                rtype: "R_ARM_GOTOFF32",
-            },
+            Reference { name: "gotoff", body: ".word SYM(GOTOFF)", rtype: "R_ARM_GOTOFF32" },
         ],
     );
     for (branch, rtype) in [("b.n", "R_ARM_THM_JUMP11"), ("beq.n", "R_ARM_THM_JUMP8")] {
@@ -1644,9 +1388,7 @@ fn pc_relative_references_to_preemptible_symbols_are_refused_in_shared_libraries
         let stderr = String::from_utf8_lossy(&refused.stderr);
         assert!(
             !refused.status.success()
-                && stderr.contains(&format!(
-                    "{rtype} against `tf` cannot bind to a preemptible symbol"
-                )),
+                && stderr.contains(&format!("{rtype} against `tf` cannot bind to a preemptible symbol")),
             "{branch}: {stderr}"
         );
         t.bald_ok(&["-shared", "-Bsymbolic", "branch.o", "-o", "branch.so"]);
@@ -1661,19 +1403,15 @@ fn code_padding_is_zero_as_in_gnu_ld() {
     // A 2-byte Thumb function, then ARM code aligned to 8: GNU ld pads with
     // zeros. An ARM no-op there sat after Thumb code, and in a relocatable
     // armeb object it was byte-reversed from the gap's start.
-    t.write(
-        "ta.s",
-        "\t.syntax unified\n\t.text\n\t.thumb\n\t.globl ta\n\t.type ta,%function\nta:\tnop\n",
-    );
+    t.write("ta.s", "\t.syntax unified\n\t.text\n\t.thumb\n\t.globl ta\n\t.type ta,%function\nta:\tnop\n");
     t.write(
         "ab.s",
         "\t.syntax unified\n\t.text\n\t.arm\n\t.p2align 3\n\t.globl ab\n\
          \t.type ab,%function\nab:\tbx lr\n",
     );
-    for (suffix, endian, emulation) in [
-        ("le", "-mlittle-endian", "armelf_linux_eabi"),
-        ("be", "-mbig-endian", "armelfb_linux_eabi"),
-    ] {
+    for (suffix, endian, emulation) in
+        [("le", "-mlittle-endian", "armelf_linux_eabi"), ("be", "-mbig-endian", "armelfb_linux_eabi")]
+    {
         let (ta, ab) = (format!("ta{suffix}.o"), format!("ab{suffix}.o"));
         t.tool("as", &[endian, "ta.s", "-o", &ta]);
         t.tool("as", &[endian, "ab.s", "-o", &ab]);
@@ -1701,11 +1439,7 @@ fn bare_object(dir: &Path, cpu: &str, name: &str, source: &str, unwind: bool) ->
         return None;
     }
     let target = format!("--target={cpu}-none-eabi");
-    let tables = if unwind {
-        "-funwind-tables"
-    } else {
-        "-fno-unwind-tables"
-    };
+    let tables = if unwind { "-funwind-tables" } else { "-fno-unwind-tables" };
     let flags = [&target, "-O2", "-ffreestanding", tables];
     let src = dir.join(format!("{name}.{cpu}.c"));
     Some(elf_tools::clang_object(&src, source, &flags))
@@ -1743,29 +1477,18 @@ fn exidx_entries(image: &Path, name: &str) -> Vec<(u64, bool)> {
 /// to the one before.
 fn assert_searchable(image: &Path, name: &str, functions: &[&str]) {
     let entries = exidx_entries(image, name);
-    assert!(
-        entries.windows(2).all(|pair| pair[0].0 <= pair[1].0),
-        "{name} unsorted: {entries:#x?}"
-    );
-    assert!(
-        entries.last().unwrap().1,
-        "{name} unterminated: {entries:#x?}"
-    );
+    assert!(entries.windows(2).all(|pair| pair[0].0 <= pair[1].0), "{name} unsorted: {entries:#x?}");
+    assert!(entries.last().unwrap().1, "{name} unterminated: {entries:#x?}");
     for function in functions {
         let addr = sym_addr(image, function) & !1;
         let found = entries.iter().rev().find(|&&(at, _)| at <= addr);
-        assert!(
-            found.is_some_and(|&(_, cant)| !cant),
-            "{function} at {addr:#x} found {found:#x?}: {entries:#x?}"
-        );
+        assert!(found.is_some_and(|&(_, cant)| !cant), "{function} at {addr:#x} found {found:#x?}: {entries:#x?}");
     }
 }
 
 /// Where the first Thumb BL or B.W in `code` at `addr` goes.
 fn thumb_branch_target(addr: u64, code: &[u8]) -> u64 {
-    let halves: Vec<u64> = (code.as_chunks::<2>().0.iter())
-        .map(|&half| u64::from(u16::from_le_bytes(half)))
-        .collect();
+    let halves: Vec<u64> = (code.as_chunks::<2>().0.iter()).map(|&half| u64::from(u16::from_le_bytes(half))).collect();
     let at = (halves.windows(2))
         .position(|pair| pair[0] & 0xf800 == 0xf000 && pair[1] & 0x9000 == 0x9000)
         .expect("a BL or B.W");
@@ -1774,8 +1497,7 @@ fn thumb_branch_target(addr: u64, code: &[u8]) -> u64 {
     let (i1, i2) = (1 ^ ((lo >> 13) & 1) ^ s, 1 ^ ((lo >> 11) & 1) ^ s);
     let imm = (s << 24) | (i1 << 23) | (i2 << 22) | ((hi & 0x3ff) << 12) | ((lo & 0x7ff) << 1);
     let site = addr + at as u64 * 2;
-    site.wrapping_add(4)
-        .wrapping_add_signed(((imm << 39) as i64) >> 39)
+    site.wrapping_add(4).wrapping_add_signed(((imm << 39) as i64) >> 39)
 }
 
 /// A Cortex-M core has no ARM state, so a thunk that switches to it faults:
@@ -1786,23 +1508,14 @@ fn cortex_m_range_thunks_stay_in_thumb_state() {
     let source = "__attribute__((section(\".ramfunc\"),noinline)) int fast(int x){ return x*3; }\n\
                   int _start(void){ return fast(2); }\n";
     let script = dir.path().join("l.ld");
-    std::fs::write(
-        &script,
-        "SECTIONS { .text 0x08000000 : { *(.text*) } .ramfunc 0x20000000 : { *(.ramfunc) } }\n",
-    )
-    .unwrap();
+    std::fs::write(&script, "SECTIONS { .text 0x08000000 : { *(.text*) } .ramfunc 0x20000000 : { *(.ramfunc) } }\n")
+        .unwrap();
     let movw = |opcode: u64, imm: u64| {
         let hi = opcode | ((imm >> 11) & 1) << 10 | (imm >> 12) & 0xf;
         let lo = ((imm >> 8) & 7) << 12 | 0x0c00 | (imm & 0xff);
         [hi as u16, lo as u16].map(u16::to_le_bytes).concat()
     };
-    for cpu in [
-        "thumbv7m",
-        "thumbv7em",
-        "thumbv8m.main",
-        "thumbv8m.base",
-        "thumbv6m",
-    ] {
+    for cpu in ["thumbv7m", "thumbv7em", "thumbv8m.main", "thumbv8m.base", "thumbv6m"] {
         let Some(object) = bare_object(dir.path(), cpu, "far", source, false) else {
             return;
         };
@@ -1821,12 +1534,7 @@ fn cortex_m_range_thunks_stay_in_thumb_state() {
                 .collect()
         } else {
             // movw ip, #:lower16:fast; movt ip, #:upper16:fast; bx ip
-            [
-                movw(0xf240, fast & 0xffff),
-                movw(0xf2c0, fast >> 16),
-                vec![0x60, 0x47],
-            ]
-            .concat()
+            [movw(0xf240, fast & 0xffff), movw(0xf2c0, fast >> 16), vec![0x60, 0x47]].concat()
         };
         let code = elf_tools::read_at_va(&image, thunk, expected.len());
         assert_eq!(code, expected, "{cpu}: thunk at {thunk:#x}");
@@ -1844,18 +1552,11 @@ fn architecture_profiles_merge_or_conflict_as_in_gnu_ld() {
     let far = "__attribute__((section(\".ramfunc\"),noinline)) int fast(int x){ return x*3; }\n";
     let start = "int fast(int);\nint _start(void){ return fast(2); }\n";
     let script = dir.path().join("l.ld");
-    std::fs::write(
-        &script,
-        "SECTIONS { .text 0x08000000 : { *(.text*) } .ramfunc 0x20000000 : { *(.ramfunc) } }\n",
-    )
-    .unwrap();
+    std::fs::write(&script, "SECTIONS { .text 0x08000000 : { *(.text*) } .ramfunc 0x20000000 : { *(.ramfunc) } }\n")
+        .unwrap();
     let script = script.to_str().unwrap();
     let objects = ["thumbv7m", "thumbv6m", "armv7a"].map(|cpu| {
-        let (name, source) = if cpu == "thumbv7m" {
-            ("start", start)
-        } else {
-            ("far", far)
-        };
+        let (name, source) = if cpu == "thumbv7m" { ("start", start) } else { ("far", far) };
         bare_object(dir.path(), cpu, name, source, false)
     });
     let [Some(caller), Some(v6m), Some(v7a)] = objects else {
@@ -1880,10 +1581,7 @@ fn architecture_profiles_merge_or_conflict_as_in_gnu_ld() {
             .unwrap();
         let stderr = String::from_utf8_lossy(&output.stderr);
         assert!(!output.status.success(), "linked A and M code");
-        assert!(
-            stderr.contains("conflicting architecture profiles"),
-            "{stderr}"
-        );
+        assert!(stderr.contains("conflicting architecture profiles"), "{stderr}");
     }
 }
 
@@ -1957,11 +1655,7 @@ fn thunks_sit_among_a_scripts_input_sections() {
         elf_tools::bald_ok(&image, &["-T", path.to_str().unwrap()], inputs);
         let start = sym_addr(&image, "_start") & !1;
         let thunk = thumb_branch_target(start, &elf_tools::read_at_va(&image, start, 16));
-        assert_eq!(
-            elf_tools::read_at_va(&image, thunk + 8, 2),
-            [0x60, 0x47],
-            "{name}: no bx ip at {thunk:#x}"
-        );
+        assert_eq!(elf_tools::read_at_va(&image, thunk + 8, 2), [0x60, 0x47], "{name}: no bx ip at {thunk:#x}");
         (image, thunk)
     };
     let (image, thunk) = link(
@@ -1978,10 +1672,7 @@ fn thunks_sit_among_a_scripts_input_sections() {
     );
     let filler = sym_addr(&image, "filler");
     assert!(thunk + 10 <= filler, "{thunk:#x} {filler:#x}");
-    assert_eq!(
-        elf_tools::read_at_va(&image, filler, 4),
-        0xdead_beefu32.to_le_bytes()
-    );
+    assert_eq!(elf_tools::read_at_va(&image, filler, 4), 0xdead_beefu32.to_le_bytes());
 }
 
 /// The unwind table is sized for exactly the entries it gets: it outgrew
@@ -2021,18 +1712,14 @@ fn unwind_tables_keep_room_for_what_they_hold() {
                   void __aeabi_unwind_cpp_pr0(void){}\n";
     let object = bare_object(dir.path(), "armv7a", "veneer", source, true).unwrap();
     let script = dir.path().join("v.ld");
-    std::fs::write(
-        &script,
-        "SECTIONS { . = 0x10000; .text : { *(.text*) } . = 0x8000000; .far : { *(.far) } }\n",
-    )
-    .unwrap();
+    std::fs::write(&script, "SECTIONS { . = 0x10000; .text : { *(.text*) } . = 0x8000000; .far : { *(.far) } }\n")
+        .unwrap();
     let image = dir.path().join("veneer.elf");
     elf_tools::bald_ok(&image, &["-T", script.to_str().unwrap()], &[&object]);
     assert_searchable(&image, ".ARM.exidx", &["_start", "far"]);
     let start = sym_addr(&image, "_start");
     assert!(
-        (exidx_entries(&image, ".ARM.exidx").iter())
-            .any(|&(at, cant)| cant && start < at && at < 0x800_0000),
+        (exidx_entries(&image, ".ARM.exidx").iter()).any(|&(at, cant)| cant && start < at && at < 0x800_0000),
         "{:#x?}",
         exidx_entries(&image, ".ARM.exidx")
     );
@@ -2056,19 +1743,13 @@ fn unwind_tables_of_undotted_sections_join_the_index() {
     };
     let sections = elf_tools::readelf_stdout(&["-S", "-W"], &object);
     assert!(sections.contains(".ARM.exidxfarcode"), "{sections}");
-    for flags in [
-        &["-static"][..],
-        &["-static", "--section-start=farcode=0x400000"],
-    ] {
+    for flags in [&["-static"][..], &["-static", "--section-start=farcode=0x400000"]] {
         let image = dir.path().join("undotted.elf");
         elf_tools::bald_ok(&image, flags, &[&object]);
         let sections = elf_tools::readelf_stdout(&["-S", "-W"], &image);
         assert!(!sections.contains(".ARM.exidxfarcode"), "{sections}");
         assert_searchable(&image, ".ARM.exidx", &["_start", "far"]);
-        let (start, end) = (
-            sym_addr(&image, "__exidx_start"),
-            sym_addr(&image, "__exidx_end"),
-        );
+        let (start, end) = (sym_addr(&image, "__exidx_start"), sym_addr(&image, "__exidx_end"));
         let entries = exidx_entries(&image, ".ARM.exidx");
         assert_eq!(end - start, entries.len() as u64 * 8, "{sections}");
     }
@@ -2079,10 +1760,7 @@ fn thumb_conditional_target(image: &Path, addr: u64) -> u64 {
     let code = elf_tools::read_at_va(image, addr, 4);
     let hi = u64::from(u16::from_le_bytes([code[0], code[1]]));
     let lo = u64::from(u16::from_le_bytes([code[2], code[3]]));
-    assert!(
-        hi & 0xf800 == 0xf000 && lo & 0xd000 == 0x8000,
-        "{hi:#x} {lo:#x}"
-    );
+    assert!(hi & 0xf800 == 0xf000 && lo & 0xd000 == 0x8000, "{hi:#x} {lo:#x}");
     let s = (hi >> 10) & 1;
     let (j1, j2) = ((lo >> 13) & 1, (lo >> 11) & 1);
     let imm = (s << 20) | (j2 << 19) | (j1 << 18) | ((hi & 0x3f) << 12) | ((lo & 0x7ff) << 1);
@@ -2111,10 +1789,8 @@ fn a_conditional_thumb_branch_in_range_keeps_bl_groups_apart() {
         ".text\n.arm\n.globl _start\n.type _start,%function\n_start:\nbl far_a\nblx tcond\n\
          mov r7,#1\nsvc 0\n.space 0x300000\n",
     );
-    let small = assemble(
-        "small",
-        ".text\n.arm\n.globl _start\n.type _start,%function\n_start:\nblx tcond\nmov r7,#1\nsvc 0\n",
-    );
+    let small =
+        assemble("small", ".text\n.arm\n.globl _start\n.type _start,%function\n_start:\nblx tcond\nmov r7,#1\nsvc 0\n");
     let cond = |name: &str, target: &str| {
         let text = format!(
             ".text\n.thumb\n.globl tcond\n.type tcond,%function\ntcond:\ncmp r0,#0\n\
@@ -2136,10 +1812,7 @@ fn a_conditional_thumb_branch_in_range_keeps_bl_groups_apart() {
     let word = u32::from_le_bytes(word.try_into().unwrap());
     assert_eq!(word >> 24, 0xeb, "bl: {word:#x}");
     let thunk = (start + 8).wrapping_add_signed(i64::from(((word << 8) as i32) >> 6));
-    assert!(
-        start + 0x30_0000 < thunk && thunk < 0x400_0000,
-        "{thunk:#x}"
-    );
+    assert!(start + 0x30_0000 < thunk && thunk < 0x400_0000, "{thunk:#x}");
     let tcond = sym_addr(&image, "tcond") & !1;
     let near_t = sym_addr(&image, "near_t") & !1;
     assert_eq!(thumb_conditional_target(&image, tcond + 2), near_t);
@@ -2217,11 +1890,8 @@ fn assert_bracketed_tables(test: &str, scripts: &[(&str, &str)]) {
         return;
     }
     let dir = tempfile::tempdir().unwrap();
-    let object = elf_tools::clang_object(
-        &dir.path().join(format!("{test}.s")),
-        UNWOUND_CALLS,
-        &["--target=armv7a-none-eabi"],
-    );
+    let object =
+        elf_tools::clang_object(&dir.path().join(format!("{test}.s")), UNWOUND_CALLS, &["--target=armv7a-none-eabi"]);
     for (i, (name, script)) in scripts.iter().enumerate() {
         let path = dir.path().join(format!("{test}{i}.ld"));
         std::fs::write(&path, script).unwrap();
@@ -2230,14 +1900,8 @@ fn assert_bracketed_tables(test: &str, scripts: &[(&str, &str)]) {
         assert_searchable(&image, name, &["_start", "far", "far2"]);
         let entries = exidx_entries(&image, name);
         let terminator = sym_addr(&image, "far2") + 8;
-        assert!(
-            entries.contains(&(terminator, true)),
-            "{script}: no CANTUNWIND at {terminator:#x}: {entries:#x?}"
-        );
-        let (start, end) = (
-            sym_addr(&image, "__exidx_start"),
-            sym_addr(&image, "__exidx_end"),
-        );
+        assert!(entries.contains(&(terminator, true)), "{script}: no CANTUNWIND at {terminator:#x}: {entries:#x?}");
+        let (start, end) = (sym_addr(&image, "__exidx_start"), sym_addr(&image, "__exidx_end"));
         assert_eq!(end - start, entries.len() as u64 * 8, "{script}");
     }
 }
@@ -2249,8 +1913,7 @@ fn assert_bracketed_tables(test: &str, scripts: &[(&str, &str)]) {
 /// its reservation".
 #[test]
 fn a_scripted_unwind_table_keeps_room_for_added_entries() {
-    let text =
-        "SECTIONS { .text 0x08000000 : { *(.text.start) *(.text.p) *(.text.c) *(.text.d) }\n";
+    let text = "SECTIONS { .text 0x08000000 : { *(.text.start) *(.text.p) *(.text.c) *(.text.d) }\n";
     let bracket = "{ __exidx_start = .; *(.ARM.exidx*) __exidx_end = .; }";
     assert_bracketed_tables(
         "added",
@@ -2303,11 +1966,7 @@ fn a_thunk_after_undescribed_code_takes_no_unwind_room() {
         .fnstart\npush {r4, r5, lr}\n.save {r4, r5, lr}\npop {r4, r5, pc}\n.fnend\n\
         .section .text.p,\"ax\"\n.globl __aeabi_unwind_cpp_pr0\n\
         .type __aeabi_unwind_cpp_pr0,%function\n__aeabi_unwind_cpp_pr0:\nbx lr\n";
-    let object = elf_tools::clang_object(
-        &dir.path().join("plain.s"),
-        source,
-        &["--target=armv7a-none-eabi"],
-    );
+    let object = elf_tools::clang_object(&dir.path().join("plain.s"), source, &["--target=armv7a-none-eabi"]);
     let script = dir.path().join("plain.ld");
     std::fs::write(
         &script,
@@ -2319,36 +1978,16 @@ fn a_thunk_after_undescribed_code_takes_no_unwind_room() {
     let image = dir.path().join("plain.elf");
     elf_tools::bald_ok(&image, &["-T", script.to_str().unwrap()], &[&object]);
     let gnu = dir.path().join("plain-gnu.elf");
-    let out = Command::new(ld)
-        .arg("-T")
-        .arg(&script)
-        .arg(&object)
-        .arg("-o")
-        .arg(&gnu)
-        .output()
-        .unwrap();
-    assert!(
-        out.status.success(),
-        "{}",
-        String::from_utf8_lossy(&out.stderr)
-    );
+    let out = Command::new(ld).arg("-T").arg(&script).arg(&object).arg("-o").arg(&gnu).output().unwrap();
+    assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
     // `plain` reaches `far` only through a thunk.
     let site = sym_addr(&image, "plain") + 4;
     let word = u32::from_le_bytes(elf_tools::read_at_va(&image, site, 4).try_into().unwrap());
     let to = (site + 8).wrapping_add_signed(i64::from(((word << 8) as i32) >> 6));
-    assert_ne!(
-        to,
-        sym_addr(&image, "far"),
-        "no thunk for the call at {site:#x}"
-    );
+    assert_ne!(to, sym_addr(&image, "far"), "no thunk for the call at {site:#x}");
     let span = |image: &Path| sym_addr(image, "__exidx_end") - sym_addr(image, "__exidx_start");
     assert_searchable(&image, ".ARM", &["_start", "far"]);
-    assert_eq!(
-        span(&image),
-        span(&gnu),
-        "{:#x?}",
-        exidx_entries(&image, ".ARM")
-    );
+    assert_eq!(span(&image), span(&gnu), "{:#x?}", exidx_entries(&image, ".ARM"));
 }
 
 /// Thumb sections are only 2-byte aligned, so every input boundary in
@@ -2394,10 +2033,7 @@ fn thunks_open_at_boundaries_off_a_word() {
     t.tool("as", &["far.s", "-o", "far.o"]);
     let out = t.bald(&["--no-fork", "-o", "far", "far.o"]);
     let err = String::from_utf8_lossy(&out.stderr);
-    assert!(
-        !out.status.success() && err.contains("ARM branch at"),
-        "{err}"
-    );
+    assert!(!out.status.success() && err.contains("ARM branch at"), "{err}");
 }
 
 /// An ARM-state `bl` reaches ±32 MiB, twice as far as a Thumb one: bald
@@ -2429,25 +2065,13 @@ fn arm_state_calls_reach_thirty_two_megabytes() {
             "SECTIONS { .text 0x10000 : { *(.text.start) *(.text.plain) *(.text.big) \
              *(.text.c) } }\n",
         );
-        t.bald_ok(&[
-            "--no-fork",
-            "-T",
-            "big.ld",
-            "-o",
-            name,
-            &format!("{name}.o"),
-        ]);
+        t.bald_ok(&["--no-fork", "-T", "big.ld", "-o", name, &format!("{name}.o")]);
         assert_eq!(t.run(name, &[]).1, Some(42), "{name}");
         let plain = t.symbol(name, "plain").unwrap();
         let far = t.symbol(name, "far").unwrap();
         let word = text_word(&t, name, plain + 4);
         let to = (plain + 4 + 8).wrapping_add_signed(i64::from(((word << 8) as i32) >> 6));
-        assert_eq!(
-            to == far,
-            direct,
-            "{name}: bl at {:#x} goes to {to:#x}",
-            plain + 4
-        );
+        assert_eq!(to == far, direct, "{name}: bl at {:#x} goes to {to:#x}", plain + 4);
     }
 }
 
@@ -2470,43 +2094,25 @@ fn thunked_branches_with_addends_enter_their_thunks() {
     let src = dir.path().join("addend.s");
     let object = elf_tools::clang_object(&src, source, &["--target=armv7a-none-eabi"]);
     let script = dir.path().join("l.ld");
-    std::fs::write(
-        &script,
-        "SECTIONS { .text 0x10000 : { *(.text) } .far 0x8000000 : { *(.far) } }\n",
-    )
-    .unwrap();
+    std::fs::write(&script, "SECTIONS { .text 0x10000 : { *(.text) } .far 0x8000000 : { *(.far) } }\n").unwrap();
     let image = dir.path().join("addend.elf");
     elf_tools::bald_ok(&image, &["-T", script.to_str().unwrap()], &[&object]);
     let far = sym_addr(&image, "far");
-    let word =
-        |addr: u64| u32::from_le_bytes(elf_tools::read_at_va(&image, addr, 4).try_into().unwrap());
+    let word = |addr: u64| u32::from_le_bytes(elf_tools::read_at_va(&image, addr, 4).try_into().unwrap());
     // The Interworking thunk: `bx pc; nop` (Thumb), then `ldr ip, [pc];
     // add pc, ip, pc` and `.word target - (thunk + 16)`.
-    let thunk_target =
-        |thunk: u64| (thunk + 16).wrapping_add_signed(i64::from(word(thunk + 12) as i32));
+    let thunk_target = |thunk: u64| (thunk + 16).wrapping_add_signed(i64::from(word(thunk + 12) as i32));
     let start = sym_addr(&image, "_start");
     for (site, offset) in [(start, 8), (start + 4, 4)] {
         let insn = word(site);
         let entry = (site + 8).wrapping_add_signed(i64::from(((insn << 8) as i32) >> 6));
-        assert_eq!(
-            word(entry),
-            0xe59f_c000,
-            "ARM branch at {site:#x} enters {entry:#x}"
-        );
-        assert_eq!(
-            thunk_target(entry - 4) & 0xffff_ffff,
-            far + offset,
-            "{site:#x}"
-        );
+        assert_eq!(word(entry), 0xe59f_c000, "ARM branch at {site:#x} enters {entry:#x}");
+        assert_eq!(thunk_target(entry - 4) & 0xffff_ffff, far + offset, "{site:#x}");
     }
     let tcall = sym_addr(&image, "tcall") & !1;
     for (site, offset) in [(tcall, 8), (tcall + 4, 4)] {
         let entry = thumb_branch_target(site, &elf_tools::read_at_va(&image, site, 4));
-        assert_eq!(
-            word(entry) & 0xffff,
-            0x4778,
-            "Thumb branch at {site:#x} enters {entry:#x}"
-        );
+        assert_eq!(word(entry) & 0xffff, 0x4778, "Thumb branch at {site:#x} enters {entry:#x}");
         assert_eq!(thunk_target(entry) & 0xffff_ffff, far + offset, "{site:#x}");
     }
 }
@@ -2529,10 +2135,7 @@ fn conditional_thumb_branch_to_an_unbound_weak_symbol_falls_through() {
     elf_tools::bald_ok(&image, &[], &[&object]);
     let start = sym_addr(&image, "_start") & !1;
     // nop.w
-    assert_eq!(
-        elf_tools::read_at_va(&image, start, 4),
-        [0xaf, 0xf3, 0x00, 0x80]
-    );
+    assert_eq!(elf_tools::read_at_va(&image, start, 4), [0xaf, 0xf3, 0x00, 0x80]);
 }
 
 /// `-r` gathers every file's unwind table that describes one output section
@@ -2542,14 +2145,8 @@ fn conditional_thumb_branch_to_an_unbound_weak_symbol_falls_through() {
 fn relocatable_unwind_tables_merge_in_code_order() {
     let dir = tempfile::tempdir().unwrap();
     let sources = [
-        (
-            "u1",
-            "extern int ext(int*);\nint fa(int x){ int v[4]={x}; return ext(v)+1; }\n",
-        ),
-        (
-            "u2",
-            "extern int ext(int*);\nint fb(int x){ int v[30]={x}; return ext(v)*2; }\n",
-        ),
+        ("u1", "extern int ext(int*);\nint fa(int x){ int v[4]={x}; return ext(v)+1; }\n"),
+        ("u2", "extern int ext(int*);\nint fb(int x){ int v[30]={x}; return ext(v)*2; }\n"),
     ];
     let mut objects = Vec::new();
     for (name, source) in sources {
@@ -2560,23 +2157,12 @@ fn relocatable_unwind_tables_merge_in_code_order() {
     }
     let objects: Vec<&Path> = objects.iter().map(PathBuf::as_path).collect();
     let script = dir.path().join("rev.ld");
-    std::fs::write(
-        &script,
-        "SECTIONS { .text : { *u2.armv7a.o(.text) *u1.armv7a.o(.text) } }\n",
-    )
-    .unwrap();
-    for (name, args) in [
-        ("plain.o", &["-r"][..]),
-        ("reversed.o", &["-r", "-T", script.to_str().unwrap()]),
-    ] {
+    std::fs::write(&script, "SECTIONS { .text : { *u2.armv7a.o(.text) *u1.armv7a.o(.text) } }\n").unwrap();
+    for (name, args) in [("plain.o", &["-r"][..]), ("reversed.o", &["-r", "-T", script.to_str().unwrap()])] {
         let partial = dir.path().join(name);
         elf_tools::bald_ok(&partial, args, &objects);
         let headers = elf_tools::readelf_stdout(&["-SW"], &partial);
-        assert_eq!(
-            headers.matches(" .ARM.exidx ").count(),
-            1,
-            "{name}: {headers}"
-        );
+        assert_eq!(headers.matches(" .ARM.exidx ").count(), 1, "{name}: {headers}");
         // Each entry's PREL31 addend is its function's offset in `.text`.
         let addends: Vec<u64> = (exidx_entries(&partial, ".ARM.exidx").iter().enumerate())
             .map(|(i, &(at, _))| at.wrapping_sub(i as u64 * 8) & 0x7fff_ffff)
@@ -2601,16 +2187,9 @@ fn growing_thumb_islands_do_not_overwrite_next_section() {
     let image = dir.path().join("phase");
     elf_tools::bald_ok(
         &image,
-        &[
-            "--section-start=.far=0x100000",
-            "--section-start=.text=0x8000000",
-            "-static",
-        ],
+        &["--section-start=.far=0x100000", "--section-start=.text=0x8000000", "-static"],
         &[&object],
     );
     let address = sym_addr(&image, "fz") & !1;
-    assert_eq!(
-        elf_tools::read_at_va(&image, address, 4),
-        [0x2a, 0x20, 0x70, 0x47]
-    );
+    assert_eq!(elf_tools::read_at_va(&image, address, 4), [0x2a, 0x20, 0x70, 0x47]);
 }

@@ -4,11 +4,7 @@ use bald_test_support_incremental::{compile, fixture, fresh_equal, link, relocat
 fn moved_site(arm: bool, kind: &str) {
     let temp = fixture();
     let dir = temp.path();
-    let (triple, arch) = if arm {
-        ("arm64-apple-macos11", "arm64")
-    } else {
-        ("x86_64-apple-macos11", "x86_64")
-    };
+    let (triple, arch) = if arm { ("arm64-apple-macos11", "arm64") } else { ("x86_64-apple-macos11", "x86_64") };
     let section = if matches!(kind, "pageoff" | "branch" | "page") {
         ".section __TEXT,__site,regular,pure_instructions"
     } else {
@@ -57,23 +53,10 @@ fn moved_site(arm: bool, kind: &str) {
     for step in 0..4 {
         // Keep the page-offset fixture on layouts with the same target
         // low bits; a changed low offset must still invalidate the atom.
-        let prefix_size = if kind == "pageoff" {
-            [0, 4096, 8192, 16384][step]
-        } else {
-            step * 4096
-        };
-        compile(
-            dir,
-            triple,
-            "prefix",
-            &format!("{section}\n.space {}\n", prefix_size),
-            false,
-        );
-        let target_section = if kind == "difference" {
-            ".section __TEXT,__target,regular,pure_instructions"
-        } else {
-            ""
-        };
+        let prefix_size = if kind == "pageoff" { [0, 4096, 8192, 16384][step] } else { step * 4096 };
+        compile(dir, triple, "prefix", &format!("{section}\n.space {}\n", prefix_size), false);
+        let target_section =
+            if kind == "difference" { ".section __TEXT,__target,regular,pure_instructions" } else { "" };
         compile(
             dir,
             triple,
@@ -86,13 +69,7 @@ fn moved_site(arm: bool, kind: &str) {
         );
         if kind == "dylib" && step == 2 {
             let source = std::fs::read_to_string(dir.join("edit.s")).unwrap();
-            compile(
-                dir,
-                triple,
-                "edit",
-                &source.replace("_undefined_target", "_other_import"),
-                false,
-            );
+            compile(dir, triple, "edit", &source.replace("_undefined_target", "_other_import"), false);
         }
         let log = link(dir, &args, false);
         // Mach-O applies relocations directly: nothing is replayed, and every

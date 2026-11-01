@@ -3,9 +3,7 @@ use bald_pe_export_request::{ExportRequest, parse_export};
 use std::{hint::black_box, time::Instant};
 
 fn fingerprint(request: &ExportRequest) -> u64 {
-    format!("{request:?}")
-        .bytes()
-        .fold(0u64, |h, b| h.wrapping_mul(31).wrapping_add(u64::from(b)))
+    format!("{request:?}").bytes().fold(0u64, |h, b| h.wrapping_mul(31).wrapping_add(u64::from(b)))
 }
 
 fn main() {

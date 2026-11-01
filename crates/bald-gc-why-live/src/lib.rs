@@ -46,10 +46,7 @@ pub fn why_live(
     let mut referrers: FxHashMap<InputSectionId, Vec<InputSectionId>> = FxHashMap::default();
     let target_of = |fi: usize, obj: &FileRef, sym: usize| -> Option<InputSectionId> {
         let r = if sym >= obj.first_global {
-            let gidx = *resolution
-                .file_globals
-                .get(fi)?
-                .get(sym - obj.first_global)?;
+            let gidx = *resolution.file_globals.get(fi)?.get(sym - obj.first_global)?;
             match resolution.globals.get(gidx.index())?.def {
                 Definition::Section(r) => r,
                 Definition::Common { .. }
@@ -73,8 +70,7 @@ pub fn why_live(
                 continue;
             }
             for rela in obj.relas_for(si)? {
-                let Some(target) = target_of(fi, obj, SymbolId::from_u32(rela.sym()).index())
-                else {
+                let Some(target) = target_of(fi, obj, SymbolId::from_u32(rela.sym()).index()) else {
                     continue;
                 };
                 if target == source || !live(target) {
@@ -89,9 +85,9 @@ pub fn why_live(
     }
 
     let entry_section = resolution.lookup(entry).and_then(|g| match g.def {
-        Definition::Section(r) => files[r.file.index()]
-            .sym_real_section(r.sym.index())
-            .map(|s| InputSectionId::new(r.file, s)),
+        Definition::Section(r) => {
+            files[r.file.index()].sym_real_section(r.sym.index()).map(|s| InputSectionId::new(r.file, s))
+        }
         Definition::Common { .. }
         | Definition::LinkerDefined
         | Definition::Absolute { .. }
@@ -158,12 +154,7 @@ pub fn why_live(
         } else {
             "a root of the link"
         };
-        out.push(LiveChain {
-            symbol: global.name.to_vec(),
-            section,
-            referrers: chain_referrers,
-            root_reason,
-        });
+        out.push(LiveChain { symbol: global.name.to_vec(), section, referrers: chain_referrers, root_reason });
     }
     out.sort_by(|a, b| a.symbol.cmp(&b.symbol));
     Ok(out)

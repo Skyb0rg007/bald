@@ -43,9 +43,9 @@ impl Bound {
                 Some(section) => outsecs[section].addr,
                 None => Self::FileBackedEnd.value(outsecs),
             },
-            Self::FileBackedEnd | Self::ExecEnd | Self::ImageEnd => self
-                .last(outsecs)
-                .map_or(0, |section| outsecs[section].addr + outsecs[section].size),
+            Self::FileBackedEnd | Self::ExecEnd | Self::ImageEnd => {
+                self.last(outsecs).map_or(0, |section| outsecs[section].addr + outsecs[section].size)
+            }
         }
     }
 
@@ -58,9 +58,7 @@ impl Bound {
             Self::Base(_) => allocated(outsecs)
                 .min_by_key(|&(index, section)| (section.addr, index))
                 .map(|(index, _)| OutputSectionId::from_usize_unchecked(index)),
-            Self::BssStart => {
-                named(outsecs, b".bss").or_else(|| Self::FileBackedEnd.section(outsecs))
-            }
+            Self::BssStart => named(outsecs, b".bss").or_else(|| Self::FileBackedEnd.section(outsecs)),
             Self::FileBackedEnd | Self::ExecEnd | Self::ImageEnd => self.last(outsecs),
         }
     }
@@ -74,11 +72,7 @@ impl Bound {
             .filter(|(_, section)| match self {
                 Self::FileBackedEnd => !section.is_nobits(),
                 Self::ExecEnd => section.flags & SHF_EXECINSTR != 0,
-                Self::Base(_)
-                | Self::BssStart
-                | Self::ImageEnd
-                | Self::Start(_)
-                | Self::Stop(_) => true,
+                Self::Base(_) | Self::BssStart | Self::ImageEnd | Self::Start(_) | Self::Stop(_) => true,
             })
             .max_by_key(|&(index, section)| (section.addr + section.size, section.size != 0, index))
             .map(|(index, _)| OutputSectionId::from_usize_unchecked(index))
@@ -86,10 +80,7 @@ impl Bound {
 }
 
 fn allocated(outsecs: &[OutputSection]) -> impl Iterator<Item = (usize, &OutputSection)> {
-    outsecs
-        .iter()
-        .enumerate()
-        .filter(|(_, section)| section.flags & SHF_ALLOC != 0)
+    outsecs.iter().enumerate().filter(|(_, section)| section.flags & SHF_ALLOC != 0)
 }
 
 fn named(outsecs: &[OutputSection], name: &[u8]) -> Option<OutputSectionId> {
@@ -165,9 +156,12 @@ pub fn for_script(
         let data1 = bald_layout_insert_contract::default_order(b".data1", 0, 0);
         rank > data1 || rank == data1 && after
     };
-    if original != Bound::FileBackedEnd || script.lld
+    if original != Bound::FileBackedEnd
+        || script.lld
         || !script.insert_groups().any(|(insert, _)| follows_edata(insert.section.as_bytes(), insert.after))
-    { return Some(original); }
+    {
+        return Some(original);
+    }
     Some(
         allocated(outputs)
             .filter(|(_, output)| {
@@ -178,8 +172,6 @@ pub fn for_script(
                     })
             })
             .max_by_key(|(i, output)| (output.addr + output.size, *i))
-            .map_or(Bound::Base(base), |(i, _)| {
-                Bound::Stop(OutputSectionId::from_usize_unchecked(i))
-            }),
+            .map_or(Bound::Base(base), |(i, _)| Bound::Stop(OutputSectionId::from_usize_unchecked(i))),
     )
 }

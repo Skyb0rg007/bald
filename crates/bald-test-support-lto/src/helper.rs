@@ -24,11 +24,7 @@ use std::{
 /// one instead. `None` after printing why the test skips.
 pub fn native_helper(binary: &Path) -> Option<PathBuf> {
     if let Some(path) = std::env::var_os("BALD_TEST_LTO_ADAPTER").map(PathBuf::from) {
-        assert!(
-            path.is_file(),
-            "BALD_TEST_LTO_ADAPTER names a missing helper: {}",
-            path.display()
-        );
+        assert!(path.is_file(), "BALD_TEST_LTO_ADAPTER names a missing helper: {}", path.display());
         return Some(path);
     }
     let Some(program) = llvm_config_program() else {
@@ -81,10 +77,7 @@ fn skip(why: &str) -> Option<PathBuf> {
 
 fn config(program: &OsStr, args: &[&str]) -> Option<String> {
     let output = Command::new(program).args(args).output().ok()?;
-    output
-        .status
-        .success()
-        .then(|| String::from_utf8_lossy(&output.stdout).trim().to_owned())
+    output.status.success().then(|| String::from_utf8_lossy(&output.stdout).trim().to_owned())
 }
 
 /// Build (or reuse) `<profile>/<lib>bald-lto-<major><ext>` for `program`.
@@ -94,9 +87,7 @@ fn build(binary: &Path, program: &OsStr) -> Option<PathBuf> {
         return skip(&format!("{shown} --version failed"));
     };
     if config(program, &["--shared-mode", "lto", "all-targets"]).as_deref() != Some("shared") {
-        return skip(&format!(
-            "{shown} (LLVM {version}) is not a shared LLVM SDK, which the helper needs"
-        ));
+        return skip(&format!("{shown} (LLVM {version}) is not a shared LLVM SDK, which the helper needs"));
     }
     let major = version.split('.').next().unwrap_or(&version);
     let (prefix, suffix) = if cfg!(windows) {
@@ -117,10 +108,7 @@ fn build(binary: &Path, program: &OsStr) -> Option<PathBuf> {
     if helper.is_file() && std::fs::read_to_string(&stamp_path).is_ok_and(|s| s == stamp) {
         return Some(helper);
     }
-    eprintln!(
-        "building the native LTO helper {} with {shown} (LLVM {version})",
-        helper.display()
-    );
+    eprintln!("building the native LTO helper {} with {shown} (LLVM {version})", helper.display());
     let cargo = std::env::var_os("CARGO").unwrap_or_else(|| "cargo".into());
     let output = Command::new(cargo)
         .args(["run", "--quiet", "--locked", "--manifest-path"])
@@ -152,16 +140,8 @@ fn stamp(root: &Path, program: &OsStr, version: &str) -> String {
         root.join("crates/bald-lto-build/Cargo.toml"),
         root.join("crates/bald-lto-build-lib/Cargo.toml"),
     ];
-    for directory in [
-        "crates/bald-lto-build/src",
-        "crates/bald-lto-build-lib/src",
-        "crates/bald-llvm-lto/adapter",
-    ] {
-        files.extend(
-            std::fs::read_dir(root.join(directory))
-                .unwrap()
-                .map(|entry| entry.unwrap().path()),
-        );
+    for directory in ["crates/bald-lto-build/src", "crates/bald-lto-build-lib/src", "crates/bald-llvm-lto/adapter"] {
+        files.extend(std::fs::read_dir(root.join(directory)).unwrap().map(|entry| entry.unwrap().path()));
     }
     files.sort();
     for file in files {

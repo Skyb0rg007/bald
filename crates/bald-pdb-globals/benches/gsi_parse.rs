@@ -19,12 +19,7 @@ fn fixture(count: usize, shape: &str) -> Vec<u8> {
         .collect();
     let buckets = indices.len();
     let mut out = Vec::new();
-    for word in [
-        u32::MAX,
-        0xeffe0000u32 + 19990810,
-        (count * 8) as u32,
-        516 + (buckets * 4) as u32,
-    ] {
+    for word in [u32::MAX, 0xeffe0000u32 + 19990810, (count * 8) as u32, 516 + (buckets * 4) as u32] {
         out.extend_from_slice(&word.to_le_bytes());
     }
     for i in 0..count {
@@ -69,9 +64,7 @@ fn main() {
             (error.to_string().into_bytes(), "error")
         }
     };
-    let fingerprint = encoded
-        .iter()
-        .fold(0u64, |h, &b| h.wrapping_mul(31).wrapping_add(u64::from(b)));
+    let fingerprint = encoded.iter().fold(0u64, |h, &b| h.wrapping_mul(31).wrapping_add(u64::from(b)));
     let start = Instant::now();
     for _ in 0..iterations {
         drop(black_box(GlobalsHash::parse(black_box(&input))));

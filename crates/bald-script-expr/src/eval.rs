@@ -37,7 +37,8 @@ struct Evaluator<'a> {
     from_dot: bool,
     data: bool,
     dot_assignment: bool,
-    command_line: bool, invalid: bool,
+    command_line: bool,
+    invalid: bool,
 }
 impl<'a> Evaluator<'a> {
     fn new(env: &'a dyn Env, section: Option<&'a SectionRef>) -> Self {
@@ -49,15 +50,13 @@ impl<'a> Evaluator<'a> {
             from_dot: false,
             data: false,
             dot_assignment: false,
-            command_line: false, invalid: false,
+            command_line: false,
+            invalid: false,
         }
     }
     fn command_line_zero(&self) -> Val {
         let section = SectionRef::Output(0);
-        Val {
-            value: 0u64.wrapping_sub(vma(self.env, &section)),
-            base: Base::Section(section),
-        }
+        Val { value: 0u64.wrapping_sub(vma(self.env, &section)), base: Base::Section(section) }
     }
     fn absolute(&self, v: &Val) -> u64 {
         if self.lld {
@@ -112,23 +111,17 @@ impl<'a> Evaluator<'a> {
             | Base::Input(_)
             | Base::ForcedInput(_) => v.value,
         };
-        Val {
-            value,
-            base: Base::Absolute,
-        }
+        Val { value, base: Base::Absolute }
     }
     #[inline(always)]
     fn rel_from_abs(&mut self, value: u64) -> Val {
         self.from_dot = true;
         if self.lld {
-            let (section, offset) = self
-                .section
-                .map_or_else(|| self.env.dot_provenance(), |s| (Some(s.clone()), false));
+            let (section, offset) =
+                self.section.map_or_else(|| self.env.dot_provenance(), |s| (Some(s.clone()), false));
             let value = if offset {
                 if value == u64::MAX {
-                    section
-                        .as_ref()
-                        .map_or(0, |s| offset_end(self.env, self.section, s))
+                    section.as_ref().map_or(0, |s| offset_end(self.env, self.section, s))
                 } else {
                     value
                 }
@@ -144,31 +137,21 @@ impl<'a> Evaluator<'a> {
             return Val { value, base };
         }
         match self.section {
-            Some(section) => Val {
-                value: value.wrapping_sub(vma(self.env, section)),
-                base: Base::Section(section.clone()),
-            },
-            None => Val {
-                value,
-                base: Base::Absolute,
-            },
+            Some(section) => {
+                Val { value: value.wrapping_sub(vma(self.env, section)), base: Base::Section(section.clone()) }
+            }
+            None => Val { value, base: Base::Absolute },
         }
     }
     fn end_offset(&mut self, value: u64, base: &Base) -> u64 {
         match base {
-            Base::Offset(s) | Base::ForcedOffset(s) if value == u64::MAX => {
-                offset_end(self.env, self.section, s)
-            }
+            Base::Offset(s) | Base::ForcedOffset(s) if value == u64::MAX => offset_end(self.env, self.section, s),
             Base::Section(s) | Base::DotSection(s) | Base::ForcedAbsolute(s) => self
                 .env
                 .section_ref(s)
                 .filter(|(address, _)| value == address.wrapping_sub(1))
-                .map_or(value, |(address, _)| {
-                    address.wrapping_add(offset_end(self.env, self.section, s))
-                }),
-            Base::Input(_) | Base::ForcedInput(_) | Base::Offset(_) | Base::ForcedOffset(_) => {
-                value
-            }
+                .map_or(value, |(address, _)| address.wrapping_add(offset_end(self.env, self.section, s))),
+            Base::Input(_) | Base::ForcedInput(_) | Base::Offset(_) | Base::ForcedOffset(_) => value,
             Base::Number | Base::Absolute => {
                 self.from_dot = false;
                 value
@@ -179,21 +162,14 @@ impl<'a> Evaluator<'a> {
         if self.lld {
             self.from_dot = false;
         }
-        let base = if self.lld || (self.section.is_none() && !self.sane) {
-            Base::Absolute
-        } else {
-            Base::Number
-        };
+        let base = if self.lld || (self.section.is_none() && !self.sane) { Base::Absolute } else { Base::Number };
         Val { value, base }
     }
     fn plain(&mut self, value: u64) -> Val {
         if self.lld {
             return self.number(value);
         }
-        Val {
-            value,
-            base: Base::Number,
-        }
+        Val { value, base: Base::Number }
     }
     fn unify(&mut self, mut l: Val, mut r: Val) -> (Val, Val) {
         if l.base != r.base {
@@ -214,11 +190,7 @@ impl<'a> Evaluator<'a> {
                 BinOp::OrOr => l.value != 0,
                 _ => false,
             };
-        let r = if skip {
-            self.number(u64::from(op == BinOp::OrOr))
-        } else {
-            self.eval(rhs)?
-        };
+        let r = if skip { self.number(u64::from(op == BinOp::OrOr)) } else { self.eval(rhs)? };
         self.binary(op, l, r)
     }
     #[expect(clippy::wildcard_enum_match_arm)]
@@ -227,27 +199,18 @@ impl<'a> Evaluator<'a> {
             let (l, mut r) = self.unify(l, r);
             let value = bald_script_operators::eval(op, l.value, r.value, false)?;
             if op.is_comparison() {
-                return Ok(Val {
-                    value,
-                    base: Base::Number,
-                });
+                return Ok(Val { value, base: Base::Number });
             }
             if l.base == r.base {
                 r.base = self.number(0).base;
             }
-            return Ok(Val {
-                value,
-                base: r.base,
-            });
+            return Ok(Val { value, base: r.base });
         }
         let value = bald_script_operators::eval(op, l.value, r.value, true)?;
         let base = match op {
             BinOp::Add | BinOp::And | BinOp::Or | BinOp::Xor => match (l.base, r.base) {
                 (
-                    left @ (Base::Section(_)
-                    | Base::Input(_)
-                    | Base::DotSection(_)
-                    | Base::Offset(_)),
+                    left @ (Base::Section(_) | Base::Input(_) | Base::DotSection(_) | Base::Offset(_)),
                     Base::Section(_) | Base::Input(_) | Base::DotSection(_) | Base::Offset(_),
                 ) => {
                     if !self.data {
@@ -255,32 +218,10 @@ impl<'a> Evaluator<'a> {
                     }
                     left
                 }
-                (
-                    section @ (Base::Section(_)
-                    | Base::Input(_)
-                    | Base::DotSection(_)
-                    | Base::Offset(_)),
-                    _,
-                )
-                | (
-                    _,
-                    section @ (Base::Section(_)
-                    | Base::Input(_)
-                    | Base::DotSection(_)
-                    | Base::Offset(_)),
-                ) => section,
-                (
-                    forced @ (Base::ForcedAbsolute(_)
-                    | Base::ForcedInput(_)
-                    | Base::ForcedOffset(_)),
-                    _,
-                )
-                | (
-                    _,
-                    forced @ (Base::ForcedAbsolute(_)
-                    | Base::ForcedInput(_)
-                    | Base::ForcedOffset(_)),
-                ) => forced,
+                (section @ (Base::Section(_) | Base::Input(_) | Base::DotSection(_) | Base::Offset(_)), _)
+                | (_, section @ (Base::Section(_) | Base::Input(_) | Base::DotSection(_) | Base::Offset(_))) => section,
+                (forced @ (Base::ForcedAbsolute(_) | Base::ForcedInput(_) | Base::ForcedOffset(_)), _)
+                | (_, forced @ (Base::ForcedAbsolute(_) | Base::ForcedInput(_) | Base::ForcedOffset(_))) => forced,
                 _ => Base::Absolute,
             },
             BinOp::Sub => match l.base {
@@ -305,26 +246,21 @@ impl<'a> Evaluator<'a> {
     #[expect(clippy::wildcard_enum_match_arm)]
     fn leaf(&mut self, e: &Expr) -> Result<Val, Error> {
         let env = self.env;
-        if let Expr::Addr(name) | Expr::LoadAddr(name) | Expr::SizeOf(name) | Expr::AlignOf(name) =
-            e
+        if let Expr::Addr(name) | Expr::LoadAddr(name) | Expr::SizeOf(name) | Expr::AlignOf(name) = e
             && !env.section_exists(name)
-            && !(name == "NEXT_SECTION"
-                && !env.lld()
-                && matches!(e, Expr::AlignOf(_) | Expr::SizeOf(_)))
+            && !(name == "NEXT_SECTION" && !env.lld() && matches!(e, Expr::AlignOf(_) | Expr::SizeOf(_)))
         {
             if matches!(e, Expr::SizeOf(_)) && env.lld() && name != "NEXT_SECTION" {
                 return Ok(self.number(0));
             }
-            return Err(format!(
-                "undefined section `{name}' referenced in expression: no output section of that name"
-            )
-            .into());
+            return Err(
+                format!("undefined section `{name}' referenced in expression: no output section of that name").into()
+            );
         }
         if self.dot_assignment
             && !self.lld
             && let Expr::Addr(name) | Expr::LoadAddr(name) = e
-            && (!env.section_vma_processed(name)
-                || self.section == Some(&env.section_identity(name)))
+            && (!env.section_vma_processed(name) || self.section == Some(&env.section_identity(name)))
         {
             return Err("invalid assignment to location counter".into());
         }
@@ -353,11 +289,7 @@ impl<'a> Evaluator<'a> {
                 } {
                     (Some(section), origin) => Val {
                         value: if origin == SymbolOrigin::Offset {
-                            if value == u64::MAX {
-                                offset_end(self.env, self.section, &section)
-                            } else {
-                                value
-                            }
+                            if value == u64::MAX { offset_end(self.env, self.section, &section) } else { value }
                         } else if self.lld {
                             value
                         } else {
@@ -382,10 +314,7 @@ impl<'a> Evaluator<'a> {
                     return Err(format!("ADDR({name}): no such output section (yet)").into());
                 }
                 let section = env.section_identity(name);
-                Val {
-                    value: if self.lld { vma(self.env, &section) } else { 0 },
-                    base: Base::Section(section),
-                }
+                Val { value: if self.lld { vma(self.env, &section) } else { 0 }, base: Base::Section(section) }
             }
             Expr::LoadAddr(name) => {
                 if self.lld || env.section_has_at(name) {
@@ -402,15 +331,10 @@ impl<'a> Evaluator<'a> {
                 let origin = env
                     .region_origin(name.as_bytes())
                     .ok_or_else(|| format!("ORIGIN({name}): no such memory region"))?;
-                if self.lld {
-                    self.number(origin)
-                } else {
-                    self.rel_from_abs(origin)
-                }
+                if self.lld { self.number(origin) } else { self.rel_from_abs(origin) }
             }
             Expr::Length(name) => self.plain(
-                env.region_length(name.as_bytes())
-                    .ok_or_else(|| format!("LENGTH({name}): no such memory region"))?,
+                env.region_length(name.as_bytes()).ok_or_else(|| format!("LENGTH({name}): no such memory region"))?,
             ),
             Expr::SizeOf(name) => {
                 let size = match self.section {
@@ -422,14 +346,16 @@ impl<'a> Evaluator<'a> {
                 self.plain(size)
             }
             Expr::AlignOf(name) => self.plain(env.section_align(name).unwrap_or(0)),
-            Expr::SizeOfHeaders => { env.note_headers_read(); self.plain(env.headers_size()) },
+            Expr::SizeOfHeaders => {
+                env.note_headers_read();
+                self.plain(env.headers_size())
+            }
             Expr::Defined(name) => self.plain(env.defined(name).into()),
             Expr::Constant(ConstantKind::MaxPageSize) => self.plain(env.max_page_size()),
             Expr::Constant(ConstantKind::CommonPageSize) => self.plain(env.common_page_size()),
-            Expr::DataSegmentAlign(..) | Expr::DataSegmentRelroEnd(..) => Val {
-                value: crate::eval_segment(e, env)?,
-                base: Base::Absolute,
-            },
+            Expr::DataSegmentAlign(..) | Expr::DataSegmentRelroEnd(..) => {
+                Val { value: crate::eval_segment(e, env)?, base: Base::Absolute }
+            }
             _ => unreachable!("not a leaf: {e:?}"),
         })
     }
@@ -439,10 +365,18 @@ impl<'a> Evaluator<'a> {
     #[expect(clippy::wildcard_enum_match_arm)]
     fn eval_pending(&mut self, e: &Expr, discard_alignment: bool) -> Result<Val, Error> {
         let env = self.env;
-        if !self.lld && self.section.is_some() && matches!(e, Expr::DataSegmentAlign(..) | Expr::DataSegmentRelroEnd(..) | Expr::DataSegmentEnd(..)) {
+        if !self.lld
+            && self.section.is_some()
+            && matches!(e, Expr::DataSegmentAlign(..) | Expr::DataSegmentRelroEnd(..) | Expr::DataSegmentEnd(..))
+        {
             match e {
-                Expr::DataSegmentAlign(a, b) | Expr::DataSegmentRelroEnd(a, b) => { self.eval(a)?; self.eval(b)?; }
-                Expr::DataSegmentEnd(a) => { self.eval(a)?; }
+                Expr::DataSegmentAlign(a, b) | Expr::DataSegmentRelroEnd(a, b) => {
+                    self.eval(a)?;
+                    self.eval(b)?;
+                }
+                Expr::DataSegmentEnd(a) => {
+                    self.eval(a)?;
+                }
                 _ => unreachable!(),
             }
             self.invalid = true;
@@ -452,26 +386,17 @@ impl<'a> Evaluator<'a> {
             Expr::Neg(a) => {
                 let v = self.eval(a)?;
                 let v = if self.lld { self.make_abs(v) } else { v };
-                Val {
-                    value: v.value.wrapping_neg(),
-                    ..v
-                }
+                Val { value: v.value.wrapping_neg(), ..v }
             }
             Expr::Not(a) => {
                 let v = self.eval(a)?;
                 let v = if self.lld { self.make_abs(v) } else { v };
-                Val {
-                    value: !v.value,
-                    ..v
-                }
+                Val { value: !v.value, ..v }
             }
             Expr::LogicalNot(a) => {
                 let v = self.eval(a)?;
                 let v = if self.lld { self.make_abs(v) } else { v };
-                Val {
-                    value: (v.value == 0).into(),
-                    ..v
-                }
+                Val { value: (v.value == 0).into(), ..v }
             }
             Expr::Bin(op, a, b) => {
                 let l = self.eval(a)?;
@@ -495,54 +420,25 @@ impl<'a> Evaluator<'a> {
             Expr::Align(None, a) => {
                 let a = self.eval(a)?;
                 let value = align_n(env.dot(), alignment(a.value, self.lld)?);
-                if self.lld {
-                    self.number(value)
-                } else {
-                    self.rel_from_abs(value)
-                }
+                if self.lld { self.number(value) } else { self.rel_from_abs(value) }
             }
             Expr::Align(Some(v), a) => {
                 let (v, a) = (self.eval_pending(v, self.lld)?, self.eval(a)?);
                 if self.lld {
                     let align = alignment(a.value, true)?;
-                    let value = if discard_alignment {
-                        v.value
-                    } else {
-                        align_n(v.value, align)
-                    };
-                    let value = if discard_alignment {
-                        value
-                    } else {
-                        self.end_offset(value, &v.base)
-                    };
-                    Val {
-                        value,
-                        base: v.base,
-                    }
+                    let value = if discard_alignment { v.value } else { align_n(v.value, align) };
+                    let value = if discard_alignment { value } else { self.end_offset(value, &v.base) };
+                    Val { value, base: v.base }
                 } else {
                     let (v, a) = self.unify(v, a);
-                    Val {
-                        value: align_n(v.value, a.value),
-                        base: a.base,
-                    }
+                    Val { value: align_n(v.value, a.value), base: a.base }
                 }
             }
             Expr::Max(a, b) | Expr::Min(a, b) => {
                 let (l, r) = (self.eval(a)?, self.eval(b)?);
-                let (l, r) = if self.lld {
-                    (self.make_abs(l), self.make_abs(r))
-                } else {
-                    self.unify(l, r)
-                };
-                let value = if matches!(e, Expr::Max(..)) {
-                    l.value.max(r.value)
-                } else {
-                    l.value.min(r.value)
-                };
-                Val {
-                    value,
-                    base: r.base,
-                }
+                let (l, r) = if self.lld { (self.make_abs(l), self.make_abs(r)) } else { self.unify(l, r) };
+                let value = if matches!(e, Expr::Max(..)) { l.value.max(r.value) } else { l.value.min(r.value) };
+                Val { value, base: r.base }
             }
             Expr::Absolute(a) => {
                 let v = self.eval_pending(a, self.lld && discard_alignment)?;
@@ -553,9 +449,7 @@ impl<'a> Evaluator<'a> {
                         base: match v.base {
                             Base::Offset(s) | Base::ForcedOffset(s) => Base::ForcedOffset(s),
                             Base::Input(s) | Base::ForcedInput(s) => Base::ForcedInput(s),
-                            Base::Section(s) | Base::DotSection(s) | Base::ForcedAbsolute(s) => {
-                                Base::ForcedAbsolute(s)
-                            }
+                            Base::Section(s) | Base::DotSection(s) | Base::ForcedAbsolute(s) => Base::ForcedAbsolute(s),
                             Base::Number | Base::Absolute => Base::Absolute,
                         },
                     }
@@ -590,12 +484,9 @@ impl<'a> Evaluator<'a> {
             Expr::Assert(cond, msg) => {
                 let v = self.eval(cond)?;
                 if v.value == 0 && env.note_assert(msg) {
-                    return Err(bald_error::message_bytes(
-                        bald_error::ErrorKind::MalformedInput,
-                        "",
-                        msg.as_bytes(),
-                    )
-                    .into());
+                    return Err(
+                        bald_error::message_bytes(bald_error::ErrorKind::MalformedInput, "", msg.as_bytes()).into()
+                    );
                 }
                 if self.lld { self.number(env.dot()) } else { v }
             }
@@ -603,11 +494,7 @@ impl<'a> Evaluator<'a> {
         })
     }
 }
-fn evaluate(
-    e: &Expr,
-    env: &dyn Env,
-    section: Option<&SectionRef>,
-) -> Result<(u64, SymbolSection), Error> {
+fn evaluate(e: &Expr, env: &dyn Env, section: Option<&SectionRef>) -> Result<(u64, SymbolSection), Error> {
     evaluate_with(e, env, section, false)
 }
 fn evaluate_with(
@@ -620,8 +507,13 @@ fn evaluate_with(
     evaluator.dot_assignment = dot;
     let v = evaluator.eval(e)?;
     if evaluator.invalid {
-        let Some(name) = env.assignment_name() else { return Ok((0, SymbolSection::Absolute)); };
-        return Ok((env.symbol(name).unwrap_or(0), env.symbol_section(name).map_or(SymbolSection::Absolute, SymbolSection::Section)));
+        let Some(name) = env.assignment_name() else {
+            return Ok((0, SymbolSection::Absolute));
+        };
+        return Ok((
+            env.symbol(name).unwrap_or(0),
+            env.symbol_section(name).map_or(SymbolSection::Absolute, SymbolSection::Section),
+        ));
     }
     let value = evaluator.absolute(&v);
     let symbol_section = match (v.base, section) {
@@ -635,27 +527,16 @@ fn evaluate_with(
     };
     Ok((value, symbol_section))
 }
-pub fn eval_in(
-    e: &Expr,
-    env: &dyn Env,
-    section: Option<&str>,
-) -> bald_error::Result<(u64, SymbolSection)> {
-    eval_in_section(
-        e,
-        env,
-        section
-            .map(|name| env.section_identity(name.as_bytes()))
-            .as_ref(),
-    )
+pub fn eval_in(e: &Expr, env: &dyn Env, section: Option<&str>) -> bald_error::Result<(u64, SymbolSection)> {
+    eval_in_section(e, env, section.map(|name| env.section_identity(name.as_bytes())).as_ref())
 }
 pub fn eval_in_section(
     e: &Expr,
     env: &dyn Env,
     section: Option<&SectionRef>,
 ) -> bald_error::Result<(u64, SymbolSection)> {
-    evaluate(e, env, section).map_err(|diagnostic| {
-        bald_error::categorize(bald_error::ErrorKind::MalformedInput, diagnostic)
-    })
+    evaluate(e, env, section)
+        .map_err(|diagnostic| bald_error::categorize(bald_error::ErrorKind::MalformedInput, diagnostic))
 }
 pub(crate) fn eval_absolute(e: &Expr, env: &dyn Env) -> Result<u64, Error> {
     let mut evaluator = Evaluator::new(env, None);
@@ -665,16 +546,9 @@ pub(crate) fn eval_absolute(e: &Expr, env: &dyn Env) -> Result<u64, Error> {
 pub fn eval_data(e: &Expr, env: &dyn Env) -> bald_error::Result<u64> {
     let mut evaluator = Evaluator::new(env, None);
     evaluator.data = true;
-    let v = evaluator
-        .eval(e)
-        .map_err(|d| bald_error::categorize(bald_error::ErrorKind::MalformedInput, d))?;
+    let v = evaluator.eval(e).map_err(|d| bald_error::categorize(bald_error::ErrorKind::MalformedInput, d))?;
     Ok(evaluator.absolute(&v))
 }
-pub fn eval_dot(
-    e: &Expr,
-    env: &dyn Env,
-    section: Option<&SectionRef>,
-) -> bald_error::Result<(u64, SymbolSection)> {
-    evaluate_with(e, env, section, true)
-        .map_err(|d| bald_error::categorize(bald_error::ErrorKind::MalformedInput, d))
+pub fn eval_dot(e: &Expr, env: &dyn Env, section: Option<&SectionRef>) -> bald_error::Result<(u64, SymbolSection)> {
+    evaluate_with(e, env, section, true).map_err(|d| bald_error::categorize(bald_error::ErrorKind::MalformedInput, d))
 }

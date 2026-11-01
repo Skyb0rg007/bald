@@ -15,16 +15,10 @@ pub struct Inputs<'a> {
 }
 impl Compiler {
     /// Descriptors are borrowed during creation; bitcode stays borrowed by Inputs.
-    pub(super) fn inputs<'a>(
-        &'a self,
-        modules: impl IntoIterator<Item = (&'a [u8], &'a [u8])>,
-    ) -> Result<Inputs<'a>> {
+    pub(super) fn inputs<'a>(&'a self, modules: impl IntoIterator<Item = (&'a [u8], &'a [u8])>) -> Result<Inputs<'a>> {
         let modules: Vec<_> = modules
             .into_iter()
-            .map(|(identifier, bytes)| abi::ModuleInput {
-                identifier: identifier.into(),
-                bytes: bytes.into(),
-            })
+            .map(|(identifier, bytes)| abi::ModuleInput { identifier: identifier.into(), bytes: bytes.into() })
             .collect();
         let mut output = Output::default();
         // SAFETY: descriptors live through the call; Inputs retains the library
@@ -47,20 +41,14 @@ impl Inputs<'_> {
     fn refresh(&mut self) -> Result<()> {
         let mut output = Output::default();
         // SAFETY: the live handle has not been consumed; callback copies metadata.
-        let status =
-            unsafe { (self.compiler.inspect)(self.raw.as_ptr(), output.context(), abi::snapshot) };
+        let status = unsafe { (self.compiler.inspect)(self.raw.as_ptr(), output.context(), abi::snapshot) };
         output.check(status)?;
         self.files = output.files;
         self.policy.annotate(&mut self.files);
         Ok(())
     }
     pub fn discard(&mut self, rejected: &[(usize, Vec<u8>)]) -> Result<()> {
-        ensure!(
-            rejected
-                .iter()
-                .all(|(module, _)| *module < self.files.len()),
-            "invalid COMDAT module"
-        );
+        ensure!(rejected.iter().all(|(module, _)| *module < self.files.len()), "invalid COMDAT module");
         self.policy.add(rejected);
         for module in self.policy.modules() {
             let mut output = Output::default();
@@ -82,34 +70,20 @@ impl Inputs<'_> {
     }
     pub fn compile(self, request: &Request<'_>, resolutions: &[Vec<u8>]) -> Result<Vec<Vec<u8>>> {
         // All resolution lookup and validation happen in Rust before this call.
-        ensure!(
-            resolutions.len() == self.files.len(),
-            "LTO resolution module count mismatch"
-        );
+        ensure!(resolutions.len() == self.files.len(), "LTO resolution module count mismatch");
         ensure!(
             resolutions
                 .iter()
                 .zip(&self.files)
-                .all(|(bits, file)| bits.len() == file.symbols.len()
-                    && bits.iter().all(|&b| b <= 31)),
+                .all(|(bits, file)| bits.len() == file.symbols.len() && bits.iter().all(|&b| b <= 31)),
             "invalid LTO ordered resolutions"
         );
         let storage = abi::RequestStorage::new(request, resolutions);
-        let mut output = Output {
-            linked: super::outputs::linked_file(request.strings[1])?,
-            ..Default::default()
-        };
+        let mut output = Output { linked: super::outputs::linked_file(request.strings[1])?, ..Default::default() };
         // SAFETY: request descriptors and buffers remain live for the call; self
         // is consumed so partially moved LLVM inputs cannot be inspected/reused.
-        let status = unsafe {
-            (self.compiler.run)(
-                &storage.raw,
-                self.raw.as_ptr(),
-                output.context(),
-                emit,
-                super::emit_object,
-            )
-        };
+        let status =
+            unsafe { (self.compiler.run)(&storage.raw, self.raw.as_ptr(), output.context(), emit, super::emit_object) };
         output.check(status)?;
         super::outputs::save_macho_objects(request, &output.tasks)?;
         super::outputs::save_prelink(request, &output.tasks, &output.names)?;
@@ -150,20 +124,12 @@ impl Compiler {
     /// Read complete COMDAT membership, including strong group members.
     pub fn comdats(&self, modules: &[(&str, &[u8])]) -> Result<Vec<Vec<Comdat>>> {
         let _operation = bald_llvm_lto_core::runtime::operation()?;
-        let inputs = self.inputs(
-            modules
-                .iter()
-                .map(|(name, bytes)| (name.as_bytes(), *bytes)),
-        )?;
+        let inputs = self.inputs(modules.iter().map(|(name, bytes)| (name.as_bytes(), *bytes)))?;
         Ok(inputs
             .files
             .iter()
             .map(|file| {
-                let mut groups: Vec<_> = file
-                    .groups
-                    .iter()
-                    .map(|group| (group.name.to_vec(), vec![]))
-                    .collect();
+                let mut groups: Vec<_> = file.groups.iter().map(|group| (group.name.to_vec(), vec![])).collect();
                 for symbol in &file.symbols {
                     if symbol.comdat >= 0
                         && let Some((_, members)) = groups.get_mut(symbol.comdat as usize)

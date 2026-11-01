@@ -18,11 +18,7 @@ fn malformed_relocation_values_return_errors() {
         (&[0][..], usize::MAX, "truncated value"),
         (&[0x80][..], 0, "truncated value"),
         (&[0x80; 10][..], 0, "value is too long"),
-        (
-            &[0x80, 0x80, 0x80, 0x80, 0x80, 0x80, 0x80, 0x80, 0x80, 2][..],
-            0,
-            "value overflows u64",
-        ),
+        (&[0x80, 0x80, 0x80, 0x80, 0x80, 0x80, 0x80, 0x80, 0x80, 2][..], 0, "value overflows u64"),
     ] {
         assert_eq!(
             read_uleb128(bytes, offset).unwrap_err().to_string(),

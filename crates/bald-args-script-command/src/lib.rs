@@ -1,9 +1,7 @@
 //! Apply explicit scripts now, and the default script after all options.
 use anyhow::Result;
 use bald_args_script::{LinkerScriptState, ScriptInputMode, apply_linker_script};
-use bald_args_state::{
-    CommonState, ElfDynamicState, ElfLinkState, InputState, ParseState, ScriptState,
-};
+use bald_args_state::{CommonState, ElfDynamicState, ElfLinkState, InputState, ParseState, ScriptState};
 
 pub struct State<'state, 'arg> {
     pub input: &'state mut InputState<'arg>,
@@ -52,33 +50,21 @@ pub fn finish_default(state: &mut ParseState<'_>) -> Result<()> {
 }
 
 fn apply_now(state: &mut State<'_, '_>, path: &str, default: bool) -> Result<()> {
-    let position = if default {
-        usize::MAX
-    } else {
-        state.input.inputs.len()
-    };
+    let position = if default { usize::MAX } else { state.input.inputs.len() };
     bald_args_defsym_order::implicit::before_script(state.elf_dynamic);
     let group = state.input.group();
     let first_assignment = state
         .script
         .script_sections
         .as_ref()
-        .and_then(|script| {
-            script
-                .symbol_assignments()
-                .map(|assign| assign.id.get())
-                .max()
-        })
+        .and_then(|script| script.symbol_assignments().map(|assign| assign.id.get()).max())
         .map_or(0, |id| id + 1);
 
     apply_linker_script(
         path,
         LinkerScriptState {
             file_remap: state.script.file_remap.as_ref(),
-            pages: (
-                state.elf_link.z.max_page_size,
-                state.elf_link.z.flags.common_page_size,
-            ),
+            pages: (state.elf_link.z.max_page_size, state.elf_link.z.flags.common_page_size),
             default_max_page_size: 0x1000,
             lld: state.common.lld,
             cli_script_order: &mut state.elf_dynamic.cli_script_order,
@@ -135,18 +121,10 @@ fn apply_now(state: &mut State<'_, '_>, path: &str, default: bool) -> Result<()>
             script
                 .symbol_assignments()
                 .filter(|assign| assign.id.get() >= first_assignment)
-                .map(|assign| {
-                    (
-                        assign.name.as_bytes().to_vec(),
-                        position,
-                        assign.provide,
-                        group,
-                    )
-                }),
+                .map(|assign| (assign.name.as_bytes().to_vec(), position, assign.provide, group)),
         );
     }
-    if !default && state.script.script_position.is_none() && state.script.script_sections.is_some()
-    {
+    if !default && state.script.script_position.is_none() && state.script.script_sections.is_some() {
         state.script.script_position = Some(state.input.inputs.len());
         state.script.script_group = group;
     }

@@ -44,38 +44,21 @@ fn narrow_absolute_fields_in_pic_follow_the_selected_driver() {
                 &t.path("field.s"),
                 &format!(
                     ".text\n.globl _start\n_start: ret\n{}\n.data\n.globl field\nfield:\n.reloc field,{kind},value\n.zero {width}\n",
-                    if local {
-                        ".local value\n.set value,17"
-                    } else {
-                        ".hidden value"
-                    }
+                    if local { ".local value\n.set value,17" } else { ".hidden value" }
                 ),
                 &[],
             );
-            let inputs: Vec<&Path> = if local {
-                vec![&object]
-            } else {
-                vec![&object, &absolute]
-            };
+            let inputs: Vec<&Path> = if local { vec![&object] } else { vec![&object, &absolute] };
             for mode in ["-pie", "-shared", "-no-pie", "-r"] {
-                for (driver, reference, is_lld) in [
-                    (bald.as_path(), Path::new(gnu), false),
-                    (lld.as_path(), reference_lld.as_path(), true),
-                ] {
+                for (driver, reference, is_lld) in
+                    [(bald.as_path(), Path::new(gnu), false), (lld.as_path(), reference_lld.as_path(), true)]
+                {
                     let expected = is_lld || matches!(mode, "-no-pie" | "-r");
                     let oracle = link(reference, &t.path("reference"), &inputs, &[mode]);
-                    assert_eq!(
-                        oracle.status.success(),
-                        expected,
-                        "{kind}/{mode}: {oracle:?}"
-                    );
+                    assert_eq!(oracle.status.success(), expected, "{kind}/{mode}: {oracle:?}");
                     let image = t.path("image");
                     let result = link(driver, &image, &inputs, &[mode]);
-                    assert_eq!(
-                        result.status.success(),
-                        expected,
-                        "{kind}/{mode}/lld={is_lld}: {result:?}"
-                    );
+                    assert_eq!(result.status.success(), expected, "{kind}/{mode}/lld={is_lld}: {result:?}");
                     if expected && mode != "-r" {
                         let bytes = read_at_va(&image, sym_addr(&image, "field"), width);
                         assert_eq!(bytes[0], 17);
@@ -93,11 +76,7 @@ fn narrow_absolute_fields_in_pic_follow_the_selected_driver() {
 fn lld_interpreter_alone_does_not_bind_undefined_weak_references() {
     let t = TestDir::new();
     let lld = lld_driver(&t);
-    let provider = clang_object(
-        &t.path("dummy.s"),
-        ".data\n.globl dummy\ndummy: .quad 7\n",
-        &[],
-    );
+    let provider = clang_object(&t.path("dummy.s"), ".data\n.globl dummy\ndummy: .quad 7\n", &[]);
     let library = t.path("dummy.so");
     let reference = reference_lld_path(Flavor::LdLld);
     let result = link(&reference, &library, &[&provider], &["-shared"]);
@@ -115,41 +94,21 @@ fn lld_interpreter_alone_does_not_bind_undefined_weak_references() {
             &[],
         );
         for offered in [false, true] {
-            let inputs: Vec<&Path> = if offered {
-                vec![&object, &library]
-            } else {
-                vec![&object]
-            };
+            let inputs: Vec<&Path> = if offered { vec![&object, &library] } else { vec![&object] };
             for mode in ["-pie", "-shared"] {
-                let flags = [
-                    mode,
-                    "--as-needed",
-                    "--dynamic-linker=/lib64/ld-linux-x86-64.so.2",
-                ];
+                let flags = [mode, "--as-needed", "--dynamic-linker=/lib64/ld-linux-x86-64.so.2"];
                 let bound = offered || mode == "-shared";
                 for driver in [lld.as_path(), reference.as_path()] {
                     let image = t.path("image");
                     let result = link(driver, &image, &inputs, &flags);
-                    assert_eq!(
-                        result.status.success(),
-                        !(immediate && bound),
-                        "{name}/{mode}/{offered}: {result:?}"
-                    );
+                    assert_eq!(result.status.success(), !(immediate && bound), "{name}/{mode}/{offered}: {result:?}");
                     if !result.status.success() {
                         continue;
                     }
                     let symbols = readelf_stdout(&["--dyn-syms", "-W"], &image);
-                    assert_eq!(
-                        symbols.lines().any(|line| line.trim_end().ends_with(" w")),
-                        bound,
-                        "{symbols}"
-                    );
+                    assert_eq!(symbols.lines().any(|line| line.trim_end().ends_with(" w")), bound, "{symbols}");
                     let relocations = readelf_stdout(&["-rW"], &image);
-                    assert_eq!(
-                        relocations.lines().any(|line| line.contains(" w ")),
-                        bound,
-                        "{relocations}"
-                    );
+                    assert_eq!(relocations.lines().any(|line| line.contains(" w ")), bound, "{relocations}");
                     if !bound && Path::new("/lib64/ld-linux-x86-64.so.2").exists() {
                         assert!(Command::new(&image).status().unwrap().success(), "{name}");
                     }
@@ -163,36 +122,21 @@ fn lld_interpreter_alone_does_not_bind_undefined_weak_references() {
 fn explicit_weak_binding_policy_still_overrides_the_lld_default() {
     let t = TestDir::new();
     let driver = lld_driver(&t);
-    let object = clang_object(
-        &t.path("weak.s"),
-        ".text\n.globl _start\n.weak w\n_start: mov w@GOTPCREL(%rip),%rax\nret\n",
-        &[],
-    );
-    for (policy, bound) in [
-        ("dynamic-undefined-weak", true),
-        ("nodynamic-undefined-weak", false),
-    ] {
+    let object =
+        clang_object(&t.path("weak.s"), ".text\n.globl _start\n.weak w\n_start: mov w@GOTPCREL(%rip),%rax\nret\n", &[]);
+    for (policy, bound) in [("dynamic-undefined-weak", true), ("nodynamic-undefined-weak", false)] {
         let image = t.path("image");
         output_ok(
             Command::new(&driver)
                 .env("BALD_CACHE", "off")
-                .args([
-                    "-pie",
-                    "--dynamic-linker=/lib64/ld-linux-x86-64.so.2",
-                    "-z",
-                    policy,
-                ])
+                .args(["-pie", "--dynamic-linker=/lib64/ld-linux-x86-64.so.2", "-z", policy])
                 .arg(&object)
                 .arg("-o")
                 .arg(&image),
             "link explicit weak policy",
         );
         let symbols = readelf_stdout(&["--dyn-syms", "-W"], &image);
-        assert_eq!(
-            symbols.lines().any(|line| line.trim_end().ends_with(" w")),
-            bound,
-            "{symbols}"
-        );
+        assert_eq!(symbols.lines().any(|line| line.trim_end().ends_with(" w")), bound, "{symbols}");
     }
 }
 
@@ -212,30 +156,17 @@ fn interpreter_only_weak_words_match_lld_across_elf_targets() {
     ] {
         let object = clang_object(
             &t.path("weak.s"),
-            &format!(
-                ".text\n.globl _start\n_start: .byte 0\n.data\n.globl word\nword: {directive} w+7\n.weak w\n"
-            ),
+            &format!(".text\n.globl _start\n_start: .byte 0\n.data\n.globl word\nword: {directive} w+7\n.weak w\n"),
             &[&format!("--target={target}")],
         );
         for linker in [&driver, &reference] {
             let image = t.path("image");
-            let result = link(
-                linker,
-                &image,
-                &[&object],
-                &["-pie", "--dynamic-linker=/runtime/loader"],
-            );
+            let result = link(linker, &image, &[&object], &["-pie", "--dynamic-linker=/runtime/loader"]);
             assert!(result.status.success(), "{target}: {result:?}");
             let symbols = readelf_stdout(&["--dyn-syms", "-W"], &image);
-            assert!(
-                !symbols.lines().any(|line| line.trim_end().ends_with(" w")),
-                "{target}: {symbols}"
-            );
+            assert!(!symbols.lines().any(|line| line.trim_end().ends_with(" w")), "{target}: {symbols}");
             let relocations = readelf_stdout(&["-rW"], &image);
-            assert!(
-                !relocations.lines().any(|line| line.contains(" w ")),
-                "{target}: {relocations}"
-            );
+            assert!(!relocations.lines().any(|line| line.contains(" w ")), "{target}: {relocations}");
             let bytes = read_at_va(&image, sym_addr(&image, "word"), width);
             assert_eq!(bytes[0], 7, "{target}");
             assert!(bytes[1..].iter().all(|&byte| byte == 0), "{target}");
@@ -247,10 +178,9 @@ fn interpreter_only_weak_words_match_lld_across_elf_targets() {
 fn riscv_preemptible_ifunc_label_fields_are_refused_in_both_modes() {
     let t = TestDir::new();
     let lld = lld_driver(&t);
-    for kind in [
-        "ADD8", "SUB8", "ADD16", "SUB16", "ADD32", "SUB32", "ADD64", "SUB64", "SET6", "SUB6",
-        "SET8", "SET16", "SET32",
-    ] {
+    for kind in
+        ["ADD8", "SUB8", "ADD16", "SUB16", "ADD32", "SUB32", "ADD64", "SUB64", "SET6", "SUB6", "SET8", "SET16", "SET32"]
+    {
         let object = clang_object(
             &t.path("ifunc.s"),
             &format!(
@@ -263,12 +193,7 @@ fn riscv_preemptible_ifunc_label_fields_are_refused_in_both_modes() {
             assert!(!result.status.success(), "{kind}: {result:?}");
             let message = String::from_utf8_lossy(&result.stderr);
             assert!(message.contains(&format!("R_RISCV_{kind}")), "{message}");
-            let bound = link(
-                &driver,
-                &t.path("library.so"),
-                &[&object],
-                &["-shared", "-Bsymbolic"],
-            );
+            let bound = link(&driver, &t.path("library.so"), &[&object], &["-shared", "-Bsymbolic"]);
             assert!(bound.status.success(), "{kind}: {bound:?}");
         }
     }

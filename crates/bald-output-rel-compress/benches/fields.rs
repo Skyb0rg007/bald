@@ -18,15 +18,7 @@ fn fixture(count: usize, wide: bool, big: bool, shape: &str) -> Vec<u8> {
     let payload = ehdr + names.len();
     let shoff = (payload + count.saturating_sub(2) * 256).next_multiple_of(word);
     let mut bytes = vec![0; shoff + count * entsize];
-    bytes[..7].copy_from_slice(&[
-        0x7f,
-        b'E',
-        b'L',
-        b'F',
-        if wide { 2 } else { 1 },
-        if big { 2 } else { 1 },
-        1,
-    ]);
+    bytes[..7].copy_from_slice(&[0x7f, b'E', b'L', b'F', if wide { 2 } else { 1 }, if big { 2 } else { 1 }, 1]);
     put(&mut bytes, 16, 2, 1, big);
     put(
         &mut bytes,
@@ -44,13 +36,7 @@ fn fixture(count: usize, wide: bool, big: bool, shape: &str) -> Vec<u8> {
     put(&mut bytes, 20, 4, 1, big);
     put(&mut bytes, shoff_at, word, shoff as u64, big);
     put(&mut bytes, entsize_at, 2, entsize as u64, big);
-    put(
-        &mut bytes,
-        entsize_at + 2,
-        2,
-        if count >= 65535 { 0 } else { count as u64 },
-        big,
-    );
+    put(&mut bytes, entsize_at + 2, 2, if count >= 65535 { 0 } else { count as u64 }, big);
     put(
         &mut bytes,
         entsize_at + 4,
@@ -74,27 +60,11 @@ fn fixture(count: usize, wide: bool, big: bool, shape: &str) -> Vec<u8> {
         let (kind, offset, size) = if i == 1 {
             (3, ehdr, names.len())
         } else {
-            (
-                if shape == "nobits" { 8 } else { 1 },
-                payload + (i - 2) * 256,
-                if shape == "empty" { 0 } else { 256 },
-            )
+            (if shape == "nobits" { 8 } else { 1 }, payload + (i - 2) * 256, if shape == "empty" { 0 } else { 256 })
         };
-        put(
-            &mut bytes,
-            at + fields[0],
-            4,
-            if i == 1 { 0 } else { 1 },
-            big,
-        );
+        put(&mut bytes, at + fields[0], 4, if i == 1 { 0 } else { 1 }, big);
         put(&mut bytes, at + fields[1], 4, kind, big);
-        put(
-            &mut bytes,
-            at + fields[2],
-            word,
-            if shape == "allocated" && i > 1 { 2 } else { 0 },
-            big,
-        );
+        put(&mut bytes, at + fields[2], word, if shape == "allocated" && i > 1 { 2 } else { 0 }, big);
         put(&mut bytes, at + fields[3], word, offset as u64, big);
         put(&mut bytes, at + fields[4], word, size as u64, big);
         put(&mut bytes, at + fields[6], word, 1 << (i % 4), big);
@@ -112,36 +82,21 @@ fn main() {
     let format = fields[1];
     let shape = fields[2];
     let iterations: usize = args[2].parse().unwrap();
-    rayon::ThreadPoolBuilder::new()
-        .num_threads(1)
-        .build_global()
-        .unwrap();
-    let image = fixture(
-        count,
-        format.starts_with("64"),
-        format.ends_with("be"),
-        shape,
-    );
+    rayon::ThreadPoolBuilder::new().num_threads(1).build_global().unwrap();
+    let image = fixture(count, format.starts_with("64"), format.ends_with("be"), shape);
     let scheme = |_: &[u8]| match shape {
         "zlib" => Some(1),
         "zstd" => Some(2),
         _ => None,
     };
     let run = || {
-        cached(
-            black_box(&image),
-            black_box(&scheme),
-            (CacheHandles::new(None).commit().read(), false, false),
-        )
-        .unwrap()
+        cached(black_box(&image), black_box(&scheme), (CacheHandles::new(None).commit().read(), false, false)).unwrap()
     };
     let result = run();
     let length = result.as_ref().map_or(0, Vec::len);
-    let fingerprint = result.as_ref().map_or(0, |bytes| {
-        bytes
-            .iter()
-            .fold(0u64, |h, &b| h.wrapping_mul(31).wrapping_add(u64::from(b)))
-    });
+    let fingerprint = result
+        .as_ref()
+        .map_or(0, |bytes| bytes.iter().fold(0u64, |h, &b| h.wrapping_mul(31).wrapping_add(u64::from(b))));
     drop(result);
     let start = Instant::now();
     for _ in 0..iterations {

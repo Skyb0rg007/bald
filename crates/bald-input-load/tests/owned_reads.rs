@@ -21,18 +21,10 @@ fn private_reads_certify_immutable_generations_on_linux_and_darwin() {
         let notes = context.cache_read().recorded_inputs();
         assert_eq!(notes.len(), 1);
         let note = &notes[0];
-        assert_eq!(
-            note.stable,
-            cfg!(any(target_os = "linux", target_os = "macos")) && size <= 262144
-        );
+        assert_eq!(note.stable, cfg!(any(target_os = "linux", target_os = "macos")) && size <= 262144);
         assert_eq!(note.content_hash.is_some(), note.racy && !note.stable);
         assert_eq!(note.data.as_ptr(), data.as_ptr());
-        std::fs::File::options()
-            .write(true)
-            .open(&input)
-            .unwrap()
-            .write_all_at(&[9], 0)
-            .unwrap();
+        std::fs::File::options().write(true).open(&input).unwrap().write_all_at(&[9], 0).unwrap();
         assert_eq!(data[0], if size <= 262144 { 7 } else { 9 });
     }
 }

@@ -26,17 +26,9 @@ fn library_bodies_are_not_linker_inputs() {
         &[0, 0xff, 0x0b],           // unknown opcode
     ] {
         let code = [vec![1, body.len() as u8], body.to_vec()].concat();
-        let bytes = module(&[
-            (1, &[1, 0x60, 0, 1, 0x7f]),
-            (3, &[1, 0]),
-            (7, &[1, 1, b'f', 0, 0]),
-            (10, &code),
-        ]);
+        let bytes = module(&[(1, &[1, 0x60, 0, 1, 0x7f]), (3, &[1, 0]), (7, &[1, 1, b'f', 0, 0]), (10, &code)]);
         assert!(parse(&bytes).unwrap().unwrap().exports.contains_key("f"));
-        assert_eq!(
-            wasmparser::Validator::new().validate_all(&bytes).is_ok(),
-            body[1] == 0x41
-        );
+        assert_eq!(wasmparser::Validator::new().validate_all(&bytes).is_ok(), body[1] == 0x41);
     }
 }
 

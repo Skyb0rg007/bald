@@ -9,20 +9,11 @@ use bald_resolve_types::{Definition, DynamicSource, Resolution};
 
 /// Prove a dynamic-string subphase's final table length once. Callers then
 /// construct compact offsets without repeating this branch for every append.
-pub fn validate_dynstr_growth(
-    current: usize,
-    lengths: impl IntoIterator<Item = usize>,
-    phase: &str,
-) -> Result<()> {
-    let final_size = lengths.into_iter().try_fold(current, |total, length| {
-        total.checked_add(length)?.checked_add(1)
-    });
+pub fn validate_dynstr_growth(current: usize, lengths: impl IntoIterator<Item = usize>, phase: &str) -> Result<()> {
+    let final_size = lengths.into_iter().try_fold(current, |total, length| total.checked_add(length)?.checked_add(1));
     let final_size = final_size.with_context(|| format!("{phase} string table overflows usize"))?;
     u32::try_from(final_size).map_err(|conversion_error| {
-        int_context_message(
-            conversion_error,
-            format!("{phase} string table exceeds 4 GiB"),
-        )
+        int_context_message(conversion_error, format!("{phase} string table exceeds 4 GiB"))
     })?;
     Ok(())
 }
@@ -43,16 +34,7 @@ pub fn dynamic_metadata(
     effective.get(&global_index).copied().or_else(|| {
         let global = &resolution.globals[global_index.index()];
         match global.def {
-            Definition::Dynamic {
-                source,
-                sym_type,
-                size,
-                ..
-            } => Some(EffectiveDynamic {
-                source,
-                sym_type,
-                size,
-            }),
+            Definition::Dynamic { source, sym_type, size, .. } => Some(EffectiveDynamic { source, sym_type, size }),
             Definition::WeakUndef | Definition::DeferredUndef => Some(EffectiveDynamic {
                 source: DynamicSource::UNRESOLVED,
                 sym_type: global.unresolved_type(),
@@ -75,10 +57,9 @@ pub fn undef_overrides(
     for (&global_index, metadata) in effective {
         let original = match resolution.globals[global_index.index()].def {
             Definition::Dynamic { sym_type, size, .. } => (sym_type, size),
-            Definition::WeakUndef | Definition::DeferredUndef => (
-                resolution.globals[global_index.index()].unresolved_type(),
-                0,
-            ),
+            Definition::WeakUndef | Definition::DeferredUndef => {
+                (resolution.globals[global_index.index()].unresolved_type(), 0)
+            }
             Definition::Section(_)
             | Definition::Common { .. }
             | Definition::LinkerDefined

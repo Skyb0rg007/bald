@@ -10,13 +10,7 @@ use std::num::NonZeroU32;
 fn empty_backend_after_overlay_keeps_aligned_history_for_overlapping_data() {
     // GNU ld oracle: data ending at/before the aligned empty anchor resets
     // its LMA; overlapping it retains the normally aligned overlay history.
-    for (data_size, expected) in [
-        (1, 0x20005),
-        (3, 0x20005),
-        (4, 0x110d),
-        (8, 0x110d),
-        (16, 0x110d),
-    ] {
+    for (data_size, expected) in [(1, 0x20005), (3, 0x20005), (4, 0x110d), (8, 0x110d), (16, 0x110d)] {
         let script = bald_script_parse::parse_linking_for(
                 "SECTIONS { . = 0x1000; .text : { *(.text) } OVERLAY 0x20000 : AT(0x1100) { .o1 { *(.ov1) } .o2 { *(.ov2) } } .data : { *(.data) } }",
                 None, false, false).unwrap().sections.unwrap();
@@ -30,8 +24,10 @@ fn empty_backend_after_overlay_keeps_aligned_history_for_overlapping_data() {
         ]
         .into_iter()
         .map(|(name, size, flags, sh_type, align)| {
-            let command = script.commands().iter().position(|command|
-                    matches!(command, Command::Output(output) if output.name.as_bytes() == name));
+            let command = script
+                .commands()
+                .iter()
+                .position(|command| matches!(command, Command::Output(output) if output.name.as_bytes() == name));
             OutputSection {
                 mbind_node: 0,
                 name: name.into(),

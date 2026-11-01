@@ -37,11 +37,7 @@ pub struct Security {
 }
 const SAFE_SEH: usize = 4;
 
-pub fn reserve(
-    objects: &[CoffObject<'_>],
-    prepared: &mut Prepared<'_>,
-    opts: &PeOptions,
-) -> Result<Security> {
+pub fn reserve(objects: &[CoffObject<'_>], prepared: &mut Prepared<'_>, opts: &PeOptions) -> Result<Security> {
     let mut tables: [Table; 5] = std::array::from_fn(|_| Table {
         entries: Vec::new(),
         out: None,
@@ -62,11 +58,7 @@ pub fn reserve(
                 .fold(0, |features, s| features | s.value);
             let (cf, ehcont) = (features & 0x800 != 0, features & 0x4000 != 0);
             if opts.safe_seh {
-                ensure!(
-                    features & 1 != 0,
-                    "/safeseh: {} is not compatible with SEH",
-                    object.name
-                );
+                ensure!(features & 1 != 0, "/safeseh: {} is not compatible with SEH", object.name);
                 for (si, section) in object.sections.iter().enumerate() {
                     if object.section_name_at(si) == b".sxdata" {
                         let data = object.section_data(section);
@@ -87,11 +79,7 @@ pub fn reserve(
                                 "{}: SafeSEH metadata references an auxiliary symbol",
                                 object.name
                             );
-                            entries[SAFE_SEH].push(Target::Input(
-                                oi,
-                                SymbolId::from_u32(index),
-                                true,
-                            ));
+                            entries[SAFE_SEH].push(Target::Input(oi, SymbolId::from_u32(index), true));
                         }
                     }
                 }
@@ -121,21 +109,11 @@ pub fn reserve(
                         continue;
                     }
                     let data = object.section_data(section);
-                    ensure!(
-                        data.len().is_multiple_of(4),
-                        "{}: malformed CFG symbol-index section",
-                        object.name
-                    );
+                    ensure!(data.len().is_multiple_of(4), "{}: malformed CFG symbol-index section", object.name);
                     for bytes in data.as_chunks::<4>().0 {
                         let index = u32::from_le_bytes(*bytes);
-                        let symbol = object
-                            .symbols
-                            .get(index as usize)
-                            .context("CFG symbol index is out of range")?;
-                        ensure!(
-                            symbol.storage_class != 0,
-                            "CFG metadata references an auxiliary symbol"
-                        );
+                        let symbol = object.symbols.get(index as usize).context("CFG symbol index is out of range")?;
+                        ensure!(symbol.storage_class != 0, "CFG metadata references an auxiliary symbol");
                         entries[kind].push(Target::Input(oi, SymbolId::from_u32(index), true));
                         if kind == 1 {
                             let name = object
@@ -188,23 +166,17 @@ pub fn reserve(
         tables[SAFE_SEH].offset = offset;
     }
     if opts.guard_cf {
-        tables[0]
-            .entries
-            .push(Target::Named(opts.entry.as_bytes().to_vec()));
+        tables[0].entries.push(Target::Named(opts.entry.as_bytes().to_vec()));
         for export in &prepared.export_requests {
             if !export.forwarder {
-                tables[0]
-                    .entries
-                    .push(Target::Named(export.target.as_slice().to_vec()));
+                tables[0].entries.push(Target::Named(export.target.as_slice().to_vec()));
             }
         }
         for table in &mut tables[..SAFE_SEH] {
             if table.entries.is_empty() {
                 continue;
             }
-            let size = u64::try_from(table.entries.len())?
-                .checked_mul(4)
-                .context("CFG table size overflows u64")?;
+            let size = u64::try_from(table.entries.len())?.checked_mul(4).context("CFG table size overflows u64")?;
             let (index, offset) = bald_pe_write_prepare::reserve_rdata(prepared, size)?;
             table.out = Some(index);
             table.offset = offset;
@@ -219,9 +191,7 @@ pub fn reserve(
         origins: [None; 5],
         tables,
         flags: if opts.guard_cf {
-            0x500
-                | if opts.guard_longjmp { 0x10000 } else { 0 }
-                | if opts.guard_ehcont { 0x400000 } else { 0 }
+            0x500 | if opts.guard_longjmp { 0x10000 } else { 0 } | if opts.guard_ehcont { 0x400000 } else { 0 }
         } else if instrumented {
             0x100
         } else {
@@ -240,13 +210,9 @@ impl Security {
     ) -> Result<()> {
         if self.recording {
             for (i, &name) in TABLE_NAMES.iter().enumerate() {
-                self.origins[i] = symbols
-                    .definitions
-                    .get(mangle(name, prepared.i386))
-                    .and_then(|def| {
-                        def.source_object()
-                            .map(|owner| (owner as u32, def.rva as u32, def.out.index() as u32))
-                    });
+                self.origins[i] = symbols.definitions.get(mangle(name, prepared.i386)).and_then(|def| {
+                    def.source_object().map(|owner| (owner as u32, def.rva as u32, def.out.index() as u32))
+                });
             }
         }
         for (kind, table) in self.tables.iter_mut().enumerate() {
@@ -262,26 +228,19 @@ impl Security {
                         let symbol = &objects[*oi].symbols[id.index()];
                         let name = objects[*oi].symbol_name(symbol);
                         if symbols.local_rvas[*oi][id.index()] != NO_RVA {
-                            let placement =
-                                prepared.placements[*oi][symbol.section_number as usize - 1];
-                            let executable = prepared.outsecs[placement.out.index()].chars
-                                & IMAGE_SCN_MEM_EXECUTE
-                                != 0;
-                            (*explicit
-                                || kind != 0
-                                || (executable && symbol.sym_type & 0x30 == 0x20))
+                            let placement = prepared.placements[*oi][symbol.section_number as usize - 1];
+                            let executable = prepared.outsecs[placement.out.index()].chars & IMAGE_SCN_MEM_EXECUTE != 0;
+                            (*explicit || kind != 0 || (executable && symbol.sym_type & 0x30 == 0x20))
                                 .then_some(symbols.local_rvas[*oi][id.index()])
                         } else {
                             let typed = kind == 0 && !*explicit;
                             named(name, kind, typed, objects, prepared, symbols, imports)
                         }
                     }
-                    Target::Named(name) => {
-                        named(name, kind, kind == 0, objects, prepared, symbols, imports)
-                    }
-                    Target::Delay(_, offset) => prepared.delay_layout.map(|layout| {
-                        prepared.outsecs[layout.text.index()].rva + layout.text_off + offset
-                    }),
+                    Target::Named(name) => named(name, kind, kind == 0, objects, prepared, symbols, imports),
+                    Target::Delay(_, offset) => prepared
+                        .delay_layout
+                        .map(|layout| prepared.outsecs[layout.text.index()].rva + layout.text_off + offset),
                 };
                 if let Some(rva) = resolved {
                     let rva = u32::try_from(rva)?;
@@ -297,12 +256,8 @@ impl Security {
                     && let Target::Input(oi, id, true) = entry
                     && objects[*oi].symbols[id.index()].section_number == 0
                 {
-                    self.pending.push((
-                        objects[*oi]
-                            .symbol_name(&objects[*oi].symbols[id.index()])
-                            .to_vec(),
-                        *oi as u32,
-                    ));
+                    self.pending
+                        .push((objects[*oi].symbol_name(&objects[*oi].symbols[id.index()]).to_vec(), *oi as u32));
                 }
             }
             table.values.sort_unstable();
@@ -316,14 +271,9 @@ impl Security {
                 }
             }
             table.values.dedup();
-            symbols.absolutes.insert(
-                mangle(COUNT_NAMES[kind], prepared.i386),
-                table.values.len() as u64,
-            );
+            symbols.absolutes.insert(mangle(COUNT_NAMES[kind], prepared.i386), table.values.len() as u64);
             if table.values.is_empty() {
-                symbols
-                    .absolutes
-                    .insert(mangle(TABLE_NAMES[kind], prepared.i386), 0);
+                symbols.absolutes.insert(mangle(TABLE_NAMES[kind], prepared.i386), 0);
             } else {
                 let out = table.out.context("CFG table has no output section")?;
                 symbols.replace_definition(
@@ -340,21 +290,12 @@ impl Security {
                 symbols.absolutes.insert(TABLE_NAMES[SAFE_SEH], 0);
                 symbols.absolutes.insert(COUNT_NAMES[SAFE_SEH], 0);
             } else {
-                symbols
-                    .absolutes
-                    .remove(mangle(TABLE_NAMES[SAFE_SEH], false));
-                symbols
-                    .absolutes
-                    .remove(mangle(COUNT_NAMES[SAFE_SEH], false));
+                symbols.absolutes.remove(mangle(TABLE_NAMES[SAFE_SEH], false));
+                symbols.absolutes.remove(mangle(COUNT_NAMES[SAFE_SEH], false));
             }
         }
-        symbols
-            .absolutes
-            .entry(mangle(b"___enclave_config", prepared.i386))
-            .or_insert(0);
-        symbols
-            .absolutes
-            .insert(mangle(FLAGS_NAME, prepared.i386), self.flags);
+        symbols.absolutes.entry(mangle(b"___enclave_config", prepared.i386)).or_insert(0);
+        symbols.absolutes.insert(mangle(FLAGS_NAME, prepared.i386), self.flags);
         Ok(())
     }
     pub fn pending(&self) -> &[(Vec<u8>, u32)] {
@@ -370,8 +311,7 @@ impl Security {
         let cf = self.flags & 0x400 != 0;
         let mut facts = Guard {
             active: if cf {
-                3 | if self.flags & 0x10000 != 0 { 4 } else { 0 }
-                    | if self.flags & 0x400000 != 0 { 8 } else { 0 }
+                3 | if self.flags & 0x10000 != 0 { 4 } else { 0 } | if self.flags & 0x400000 != 0 { 8 } else { 0 }
             } else {
                 0
             } | if self.safe_seh { 16 } else { 0 },
@@ -387,14 +327,10 @@ impl Security {
             facts.active |= 32;
         }
         for (i, table) in self.tables.iter().enumerate() {
-            let rva = table
-                .out
-                .map_or(0, |out| prepared.outsecs[out.index()].rva + table.offset);
+            let rva = table.out.map_or(0, |out| prepared.outsecs[out.index()].rva + table.offset);
             facts.tables[i].rva = u32::try_from(rva).expect("checked full PE table RVA");
-            facts.tables[i].count =
-                u32::try_from(table.values.len()).expect("checked full PE table count");
-            facts.tables[i].capacity =
-                u32::try_from(table.entries.len()).expect("checked full PE table capacity");
+            facts.tables[i].count = u32::try_from(table.values.len()).expect("checked full PE table count");
+            facts.tables[i].capacity = u32::try_from(table.entries.len()).expect("checked full PE table capacity");
             let binding = if table.values.is_empty() { 0 } else { rva };
             let name = mangle(TABLE_NAMES[i], prepared.i386);
             let owned = symbols.definitions.get(name).map_or_else(
@@ -412,9 +348,7 @@ impl Security {
             }
         }
         let name = mangle(FLAGS_NAME, prepared.i386);
-        if !symbols.definitions.contains_key(name)
-            && symbols.absolutes.get(name) == Some(&self.flags)
-        {
+        if !symbols.definitions.contains_key(name) && symbols.absolutes.get(name) == Some(&self.flags) {
             facts.owned |= FLAGS_OWNED;
         }
         let width = if prepared.i386 { 4 } else { 8 };
@@ -423,12 +357,7 @@ impl Security {
             .values()
             .map(|&rva| {
                 let start = u32::try_from(rva).expect("checked import slot RVA");
-                (
-                    start,
-                    start
-                        .checked_add(width)
-                        .expect("checked import slot extent"),
-                )
+                (start, start.checked_add(width).expect("checked import slot extent"))
             })
             .collect();
         facts.merge_slots();
@@ -437,10 +366,8 @@ impl Security {
                 if let Some(&iat) = imports.slots.get(name) {
                     facts.delay.push((
                         u32::try_from(iat).expect("checked IAT RVA"),
-                        u32::try_from(
-                            prepared.outsecs[layout.text.index()].rva + layout.text_off + offset,
-                        )
-                        .expect("checked delay thunk RVA"),
+                        u32::try_from(prepared.outsecs[layout.text.index()].rva + layout.text_off + offset)
+                            .expect("checked delay thunk RVA"),
                     ));
                 }
             }
@@ -461,9 +388,8 @@ impl Security {
                 continue;
             };
             let offset = usize::try_from(prepared.outsecs[out.index()].file_off + table.offset)?;
-            let bytes = file
-                .get_mut(offset..offset + table.values.len() * 4)
-                .context("CFG table extends past image")?;
+            let bytes =
+                file.get_mut(offset..offset + table.values.len() * 4).context("CFG table extends past image")?;
             for (dst, rva) in bytes.as_chunks_mut::<4>().0.iter_mut().zip(&table.values) {
                 *dst = rva.to_le_bytes();
             }
@@ -489,14 +415,12 @@ fn named(
         let function = || {
             def.source().is_some_and(|(object, symbol)| {
                 (objects.get(object)).is_some_and(|object| {
-                    (object.symbols.get(symbol))
-                        .is_some_and(|symbol| symbol.sym_type & 0x30 == 0x20)
+                    (object.symbols.get(symbol)).is_some_and(|symbol| symbol.sym_type & 0x30 == 0x20)
                 })
             })
         };
         return (kind != 0
-            || prepared.outsecs[def.out.index()].chars & IMAGE_SCN_MEM_EXECUTE != 0
-                && (!typed || function()))
+            || prepared.outsecs[def.out.index()].chars & IMAGE_SCN_MEM_EXECUTE != 0 && (!typed || function()))
         .then_some(def.rva);
     }
     if kind == 1 {
@@ -516,16 +440,8 @@ impl Security {
 
 /// Loader configuration requires the ABI name's actual definition. A weak
 /// external fallback resolves ordinary relocations but does not define this root.
-pub fn config_definition<'a>(
-    objects: &[CoffObject<'_>],
-    i386: bool,
-    symbols: &'a Symbols<'_>,
-) -> Option<&'a Def> {
-    let name: &[u8] = if i386 {
-        b"__load_config_used"
-    } else {
-        b"_load_config_used"
-    };
+pub fn config_definition<'a>(objects: &[CoffObject<'_>], i386: bool, symbols: &'a Symbols<'_>) -> Option<&'a Def> {
+    let name: &[u8] = if i386 { b"__load_config_used" } else { b"_load_config_used" };
     let def = symbols.definitions.get(name)?;
     if let Some((object, symbol)) = def.source() {
         let object = objects.get(object)?;
@@ -546,20 +462,12 @@ pub fn load_config(
         return Ok([0, 0]);
     };
     let section = &prepared.outsecs[def.out.index()];
-    ensure!(
-        section.has_raw,
-        "_load_config_used points to uninitialized data"
-    );
-    ensure!(
-        section.size.saturating_sub(def.rva - section.rva) >= 4,
-        "_load_config_used section chunk is too small"
-    );
+    ensure!(section.has_raw, "_load_config_used points to uninitialized data");
+    ensure!(section.size.saturating_sub(def.rva - section.rva) >= 4, "_load_config_used section chunk is too small");
     let chunk_bytes = def.source().and_then(|(object, symbol)| {
         let object = objects.get(object)?;
         let symbol = object.symbols.get(symbol)?;
-        let section = object
-            .sections
-            .get(usize::try_from(symbol.section_number - 1).ok()?)?;
+        let section = object.sections.get(usize::try_from(symbol.section_number - 1).ok()?)?;
         Some(if section.pointer_to_raw_data == 0 {
             0
         } else {
@@ -571,16 +479,9 @@ pub fn load_config(
         "_load_config_used section chunk is too small or uninitialized"
     );
     let offset = usize::try_from(section.file_off + def.rva - section.rva)?;
-    let size = u32::from_le_bytes(
-        file.get(offset..offset + 4)
-            .context("truncated load configuration")?
-            .try_into()
-            .unwrap(),
-    );
-    ensure!(
-        u64::from(size) <= section.size - (def.rva - section.rva),
-        "load configuration extends past its section"
-    );
+    let size =
+        u32::from_le_bytes(file.get(offset..offset + 4).context("truncated load configuration")?.try_into().unwrap());
+    ensure!(u64::from(size) <= section.size - (def.rva - section.rva), "load configuration extends past its section");
     // As lld-link: the structure must also fit the input section holding it,
     // or the loader would read whatever the layout put after it.
     if let Some(bytes) = chunk_bytes {
@@ -593,12 +494,7 @@ pub fn load_config(
 }
 
 /// The first CFG field the load configuration is too small to contain, as LLD warns.
-pub fn config_warning(
-    file: &[u8],
-    opts: &PeOptions,
-    prepared: &Prepared<'_>,
-    config: Option<&Def>,
-) -> Option<String> {
+pub fn config_warning(file: &[u8], opts: &PeOptions, prepared: &Prepared<'_>, config: Option<&Def>) -> Option<String> {
     if !opts.guard_cf {
         return None;
     }
@@ -619,13 +515,8 @@ pub fn config_warning(
             (opts.guard_ehcont, 0x118, "GuardEHContinuationCount"),
         ]
     };
-    if let Some((_, _, field)) = fields
-        .iter()
-        .find(|&&(enabled, end, _)| enabled && size < end)
-    {
-        return Some(format!(
-            "'_load_config_used' structure too small to include {field}"
-        ));
+    if let Some((_, _, field)) = fields.iter().find(|&&(enabled, end, _)| enabled && size < end) {
+        return Some(format!("'_load_config_used' structure too small to include {field}"));
     }
     None
 }

@@ -2,12 +2,7 @@ use bald_elf_ppc64::field::{read32, write_ds, write32};
 use bald_elf_ppc64::{Abi, V1, V2};
 
 fn check<A: Abi>(offset: usize) {
-    for word in [
-        (61 << 26) | 9,
-        (61 << 26) | 13,
-        (56 << 26) | 3,
-        (58 << 26) | 2,
-    ] {
+    for word in [(61 << 26) | 9, (61 << 26) | 13, (56 << 26) | 3, (58 << 26) | 2] {
         let mut bytes = [0u8; 4];
         write32::<A>(&mut bytes, 0, word);
         write_ds::<A>(&mut bytes, offset, 0x1230);

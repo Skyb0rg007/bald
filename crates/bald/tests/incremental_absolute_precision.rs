@@ -18,13 +18,7 @@ fn absolute_fields(triple: &str, relative: bool) {
     for step in 0..4 {
         let base = 0x10000000_u64 + step * 0x10000;
         let target = base + 0x2000 + if step == 2 { 16 } else { 0 };
-        compile(
-            dir,
-            triple,
-            "target",
-            &format!(".globl target\n.set target,{target}\n"),
-            false,
-        );
+        compile(dir, triple, "target", &format!(".globl target\n.set target,{target}\n"), false);
         let base_arg = format!("/base:{base}");
         let args = [
             "--no-fork",

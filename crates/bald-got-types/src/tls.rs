@@ -27,9 +27,9 @@ impl GotTable {
         match policy {
             Addend::Address => Ok(self.offset_of(kind(target))?.wrapping_add_signed(addend)),
             Addend::ThreadOffset => self.tpoff_offset(target, addend),
-            Addend::Reject => Err(bald_error::unsupported(
-                "TLS GOT relocation with a nonzero symbol addend is not supported",
-            )),
+            Addend::Reject => {
+                Err(bald_error::unsupported("TLS GOT relocation with a nonzero symbol addend is not supported"))
+            }
             Addend::Ignore => unreachable!(),
         }
     }

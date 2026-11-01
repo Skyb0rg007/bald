@@ -29,12 +29,7 @@ pub fn object<'link>(
         })
         .collect();
     let mut filtered = object.clone();
-    filtered.relas = RelaTables::section(
-        object.storage,
-        object.sections.len(),
-        section.section().index(),
-        &rows,
-    );
+    filtered.relas = RelaTables::section(object.storage, object.sections.len(), section.section().index(), &rows);
     filtered.lazy_relas = &[];
     Ok(Some(filtered))
 }

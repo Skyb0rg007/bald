@@ -29,20 +29,13 @@ fn table(obj: &MachoObject) -> Option<Vec<SymbolId>> {
 }
 
 /// The global names some object marks significant.
-pub(crate) fn significant_names(
-    objects: &[MachoObject],
-    object_names: &ObjectNames,
-) -> FxHashSet<NameId> {
+pub(crate) fn significant_names(objects: &[MachoObject], object_names: &ObjectNames) -> FxHashSet<NameId> {
     let mut names = FxHashSet::default();
     for (oi, obj) in objects.iter().enumerate() {
         let oi = ObjectId::from_usize_unchecked(oi);
         let name = |id: SymbolId| object_names.get(InputSymbolId::new(oi, id));
         match table(obj) {
-            Some(listed) => names.extend(
-                (listed.into_iter())
-                    .filter(|&id| obj.symbols[id.index()].is_ext())
-                    .map(name),
-            ),
+            Some(listed) => names.extend((listed.into_iter()).filter(|&id| obj.symbols[id.index()].is_ext()).map(name)),
             None => names.extend(
                 (obj.symbols.iter().enumerate())
                     .filter(|(_, symbol)| symbol.is_ext() && !symbol.is_stab())
@@ -69,8 +62,7 @@ pub(crate) fn insignificant_atoms(
         if symbol.is_stab() || !symbol.is_defined_sect() {
             continue;
         }
-        let Some(slot) = (obj.sym_sect.get(index)).and_then(|atom| state.get_mut(atom.index()))
-        else {
+        let Some(slot) = (obj.sym_sect.get(index)).and_then(|atom| state.get_mut(atom.index())) else {
             continue;
         };
         let observed = if symbol.is_ext() {

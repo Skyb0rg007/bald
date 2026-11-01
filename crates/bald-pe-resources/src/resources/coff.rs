@@ -69,11 +69,9 @@ fn describe_id(id: u16, typ: bool) -> String {
 fn describe(name: &Name, typ: bool) -> String {
     match name {
         Name::Id(id) => describe_id(*id, typ),
-        Name::String(chars) => format!(
-            "\"{}\"",
-            String::from_utf16(chars)
-                .unwrap_or_else(|_| "(failed conversion from UTF16)".to_owned())
-        ),
+        Name::String(chars) => {
+            format!("\"{}\"", String::from_utf16(chars).unwrap_or_else(|_| "(failed conversion from UTF16)".to_owned()))
+        }
     }
 }
 
@@ -127,10 +125,7 @@ fn entry(out: &mut [u8], at: usize, id: u16, offset: usize, child: bool) -> Opti
 fn res_resources(bytes: &[u8]) -> Option<Vec<Resource<'_>>> {
     // The canonical null resource header distinguishes .res from COFF.
     if bytes.get(..32)?
-        != [
-            0, 0, 0, 0, 32, 0, 0, 0, 255, 255, 0, 0, 255, 255, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
-            0, 0, 0, 0, 0, 0,
-        ]
+        != [0, 0, 0, 0, 32, 0, 0, 0, 255, 255, 0, 0, 255, 255, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]
     {
         return None;
     }
@@ -151,13 +146,7 @@ fn res_resources(bytes: &[u8]) -> Option<Vec<Resource<'_>>> {
         let language = u16_at(header, pos + 6)?;
         let end = start.checked_add(size)?;
         let data = bytes.get(start..end)?;
-        resources.push(Resource {
-            typ,
-            name,
-            language,
-            data,
-            codepage: 0,
-        });
+        resources.push(Resource { typ, name, language, data, codepage: 0 });
         at = align4(end)?;
         if at > bytes.len() && end != bytes.len() {
             return None;
@@ -181,9 +170,7 @@ pub(super) fn object<'a>(
 ) -> Option<Vec<u8>> {
     let mut sources = precompiled;
     for (input, bytes) in inputs.iter().enumerate() {
-        let name = names
-            .get(input)
-            .map_or_else(String::new, |path| path.display().to_string());
+        let name = names.get(input).map_or_else(String::new, |path| path.display().to_string());
         sources.push((name, res_resources(bytes)?));
     }
     let mut types: BTreeMap<Name, Names<'_>> = BTreeMap::new();
@@ -196,16 +183,10 @@ pub(super) fn object<'a>(
                 describe(&resource.name, false),
                 resource.language
             );
-            let default_manifest = gnu
-                && resource.typ == Name::Id(24)
-                && resource.name == Name::Id(1)
-                && resource.language == 0;
+            let default_manifest =
+                gnu && resource.typ == Name::Id(24) && resource.name == Name::Id(1) && resource.language == 0;
             let string_table = gnu && resource.typ == Name::Id(6);
-            let languages = types
-                .entry(resource.typ)
-                .or_default()
-                .entry(resource.name)
-                .or_default();
+            let languages = types.entry(resource.typ).or_default().entry(resource.name).or_default();
             match languages.entry(resource.language) {
                 std::collections::btree_map::Entry::Vacant(slot) => {
                     slot.insert((Cow::Borrowed(resource.data), resource.codepage));
@@ -216,17 +197,12 @@ pub(super) fn object<'a>(
                         continue;
                     }
                     if string_table
-                        && let Some(merged) = bald_pe_resource_values::strings::merge_strings(
-                            &slot.get().0,
-                            resource.data,
-                        )
+                        && let Some(merged) =
+                            bald_pe_resource_values::strings::merge_strings(&slot.get().0, resource.data)
                     {
                         slot.get_mut().0 = Cow::Owned(merged);
                     } else {
-                        duplicates.push(format!(
-                            "duplicate resource: {key}, in {} and in {source}",
-                            owners[&key],
-                        ));
+                        duplicates.push(format!("duplicate resource: {key}, in {} and in {source}", owners[&key],));
                     }
                 }
             }
@@ -240,9 +216,7 @@ pub(super) fn object<'a>(
         }
     }
     if gnu
-        && let Some(languages) = types
-            .get_mut(&Name::Id(24))
-            .and_then(|names| names.get_mut(&Name::Id(1)))
+        && let Some(languages) = types.get_mut(&Name::Id(24)).and_then(|names| names.get_mut(&Name::Id(1)))
         && languages.len() == 2
     {
         languages.remove(&0);
@@ -251,41 +225,16 @@ pub(super) fn object<'a>(
         return None;
     }
     let mut resource = Vec::new();
-    let root = directory(
-        &mut resource,
-        types.len(),
-        types
-            .keys()
-            .filter(|k| matches!(k, Name::String(_)))
-            .count(),
-    )?;
+    let root = directory(&mut resource, types.len(), types.keys().filter(|k| matches!(k, Name::String(_))).count())?;
     let mut strings = Vec::new();
     let mut leaves = Vec::new();
     for (ti, (typ, names)) in types.iter().enumerate() {
-        let type_dir = directory(
-            &mut resource,
-            names.len(),
-            names
-                .keys()
-                .filter(|k| matches!(k, Name::String(_)))
-                .count(),
-        )?;
-        named_entry(
-            &mut resource,
-            &mut strings,
-            root + 16 + ti * 8,
-            typ,
-            type_dir,
-        )?;
+        let type_dir =
+            directory(&mut resource, names.len(), names.keys().filter(|k| matches!(k, Name::String(_))).count())?;
+        named_entry(&mut resource, &mut strings, root + 16 + ti * 8, typ, type_dir)?;
         for (ni, (name, languages)) in names.iter().enumerate() {
             let name_dir = directory(&mut resource, languages.len(), 0)?;
-            named_entry(
-                &mut resource,
-                &mut strings,
-                type_dir + 16 + ni * 8,
-                name,
-                name_dir,
-            )?;
+            named_entry(&mut resource, &mut strings, type_dir + 16 + ni * 8, name, name_dir)?;
             for (li, (&language, (data, codepage))) in languages.iter().enumerate() {
                 leaves.push((name_dir + 16 + li * 8, language, data.as_ref(), *codepage));
             }
@@ -351,9 +300,7 @@ mod tests {
         assert_ne!(name & 0x8000_0000, 0);
         let name = (name & 0x7fff_ffff) as usize;
         let length = u16_at(data, name).unwrap() as usize;
-        let actual: Vec<_> = (0..length)
-            .map(|i| u16_at(data, name + 2 + i * 2).unwrap())
-            .collect();
+        let actual: Vec<_> = (0..length).map(|i| u16_at(data, name + 2 + i * 2).unwrap()).collect();
         assert_eq!(actual, expected);
         assert_eq!(parsed.relocs(0).count(), 2);
     }
@@ -361,15 +308,7 @@ mod tests {
     /// `super::object` for unnamed inputs, `None` on a duplicate resource.
     fn object(inputs: &[Vec<u8>], machine: u16, timestamp: u32) -> Option<Vec<u8>> {
         let mut duplicates = Vec::new();
-        let object = super::object(
-            inputs,
-            &[],
-            Vec::new(),
-            machine,
-            timestamp,
-            (false, false),
-            &mut duplicates,
-        );
+        let object = super::object(inputs, &[], Vec::new(), machine, timestamp, (false, false), &mut duplicates);
         object.filter(|_| duplicates.is_empty())
     }
 
@@ -377,13 +316,7 @@ mod tests {
     #[test]
     fn duplicate_resources_are_described_as_lld_link_does() {
         let name = |text: &str| Name::String(text.encode_utf16().collect());
-        let resource = |typ, name| Resource {
-            typ,
-            name,
-            language: 1033,
-            data: b"x",
-            codepage: 0,
-        };
+        let resource = |typ, name| Resource { typ, name, language: 1033, data: b"x", codepage: 0 };
         let inputs = || {
             vec![
                 resource(Name::Id(16), Name::Id(1)),
@@ -392,20 +325,8 @@ mod tests {
             ]
         };
         let mut duplicates = Vec::new();
-        let sources = vec![
-            ("t.res".to_owned(), inputs()),
-            ("u.res".to_owned(), inputs()),
-        ];
-        super::object(
-            &[],
-            &[],
-            sources,
-            0x8664,
-            0,
-            (false, false),
-            &mut duplicates,
-        )
-        .unwrap();
+        let sources = vec![("t.res".to_owned(), inputs()), ("u.res".to_owned(), inputs())];
+        super::object(&[], &[], sources, 0x8664, 0, (false, false), &mut duplicates).unwrap();
         assert_eq!(
             duplicates,
             [

@@ -40,38 +40,14 @@ fn implemented_hex_sizes_reject_plus_padding_and_overflow() {
 fn section_alignment_is_a_nonzero_unsigned_32_bit_power_of_two() {
     for section in ["__text", "__absent"] {
         for value in ["1", "10", "0x10", "0X10", "80000000"] {
-            assert!(
-                accepts(&["-sectalign", "__TEXT", section, value]),
-                "{value}"
-            );
+            assert!(accepts(&["-sectalign", "__TEXT", section, value]), "{value}");
         }
-        for value in [
-            "+10",
-            "0x+10",
-            "-10",
-            "0",
-            "3",
-            "ffffffff",
-            "100000000",
-            "10000000000",
-        ] {
-            assert!(
-                !accepts(&["-sectalign", "__TEXT", section, value]),
-                "{value}"
-            );
+        for value in ["+10", "0x+10", "-10", "0", "3", "ffffffff", "100000000", "10000000000"] {
+            assert!(!accepts(&["-sectalign", "__TEXT", section, value]), "{value}");
         }
     }
     // Invalid earlier requests are diagnosed even when followed by valid ones.
-    assert!(!accepts(&[
-        "-sectalign",
-        "__TEXT",
-        "__absent",
-        "100000000",
-        "-sectalign",
-        "__TEXT",
-        "__absent",
-        "10"
-    ]));
+    assert!(!accepts(&["-sectalign", "__TEXT", "__absent", "100000000", "-sectalign", "__TEXT", "__absent", "10"]));
 }
 
 #[test]

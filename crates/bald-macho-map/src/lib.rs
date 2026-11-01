@@ -74,11 +74,7 @@ pub fn render_map(inputs: &MapInputs<'_>) -> String {
         if s.size == 0 {
             continue;
         }
-        let _ = writeln!(
-            m,
-            "{:#011x}\t{:#010x}\t{}\t{}",
-            s.addr, s.size, s.segname, s.sectname
-        );
+        let _ = writeln!(m, "{:#011x}\t{:#010x}\t{}\t{}", s.addr, s.size, s.segname, s.sectname);
     }
 
     // Map records carry explicit extents: a linker-created slot and a literal
@@ -116,9 +112,7 @@ pub fn render_map(inputs: &MapInputs<'_>) -> String {
             let name = String::from_utf8_lossy(name).into_owned();
             match placements.get(AtomId::from_indices_unchecked(oi, isect)) {
                 Some(pl) => syms.push((
-                    out_secs[pl.out_sec.index()].addr
-                        + pl.offset
-                        + sym.n_value.wrapping_sub(sec.addr),
+                    out_secs[pl.out_sec.index()].addr + pl.offset + sym.n_value.wrapping_sub(sec.addr),
                     size,
                     oi + 1,
                     name,
@@ -136,10 +130,7 @@ pub fn render_map(inputs: &MapInputs<'_>) -> String {
             let mut at = 0;
             while at < bytes.len() {
                 let size = if kind == 2 {
-                    bytes[at..]
-                        .iter()
-                        .position(|&byte| byte == 0)
-                        .map_or(bytes.len() - at, |n| n + 1)
+                    bytes[at..].iter().position(|&byte| byte == 0).map_or(bytes.len() - at, |n| n + 1)
                 } else {
                     match kind {
                         3 => 4,
@@ -152,17 +143,13 @@ pub fn render_map(inputs: &MapInputs<'_>) -> String {
                 let label = if kind == 2 {
                     format!(
                         "literal string: {}",
-                        String::from_utf8_lossy(&bytes[at..at + size.saturating_sub(1)])
-                            .escape_debug()
+                        String::from_utf8_lossy(&bytes[at..at + size.saturating_sub(1)]).escape_debug()
                     )
                 } else {
                     format!(
                         "literal {}: {}",
                         size,
-                        bytes[at..at + size]
-                            .iter()
-                            .map(|b| format!("{b:02x}"))
-                            .collect::<String>()
+                        bytes[at..at + size].iter().map(|b| format!("{b:02x}")).collect::<String>()
                     )
                 };
                 match place {
@@ -178,16 +165,11 @@ pub fn render_map(inputs: &MapInputs<'_>) -> String {
             }
         }
     }
-    let common_end = out_secs
-        .iter()
-        .find(|s| s.sectname == "__common")
-        .map_or(0, |s| s.addr + s.size);
+    let common_end = out_secs.iter().find(|s| s.sectname == "__common").map_or(0, |s| s.addr + s.size);
     let mut common_order: Vec<_> = common_syms.iter().collect();
     common_order.sort_unstable_by_key(|symbol| symbol.address);
     for (index, symbol) in common_order.iter().enumerate() {
-        let end = common_order
-            .get(index + 1)
-            .map_or(common_end, |next| next.address);
+        let end = common_order.get(index + 1).map_or(common_end, |next| next.address);
         syms.push((
             symbol.address,
             end.saturating_sub(symbol.address),
@@ -198,21 +180,13 @@ pub fn render_map(inputs: &MapInputs<'_>) -> String {
     let owner = |name: NameId| {
         dylibs
             .iter()
-            .position(|d| {
-                d.exports
-                    .iter()
-                    .any(|symbol| symbol.as_slice() == &names[name])
-            })
+            .position(|d| d.exports.iter().any(|symbol| symbol.as_slice() == &names[name]))
             .map_or(0, |index| objects.len() + index + 1)
     };
     for section in out_secs {
         let (slots, prefix, width): (Vec<NameId>, &str, u64) = match section.sectname.as_str() {
             "__stubs" => (stub_names.to_vec(), "", u64::from(section.reserved2).max(1)),
-            "__got" => (
-                got_names.iter().chain(local_got_names).copied().collect(),
-                "non-lazy-pointer-to-local: ",
-                8,
-            ),
+            "__got" => (got_names.iter().chain(local_got_names).copied().collect(), "non-lazy-pointer-to-local: ", 8),
             "__thread_ptrs" => (tlvp_names.to_vec(), "thread-local-pointer: ", 8),
             "__unwind_info" if section.size != 0 => {
                 syms.push((section.addr, section.size, 0, "compact unwind info".into()));
@@ -240,10 +214,7 @@ pub fn render_map(inputs: &MapInputs<'_>) -> String {
         let _ = writeln!(m, "{address:#011x}\t{size:#010x}\t[{file:3}] {name}");
     }
     if dead_strip {
-        let _ = writeln!(
-            m,
-            "# Dead Stripped Symbols:\n#         Size    \tFile  Name"
-        );
+        let _ = writeln!(m, "# Dead Stripped Symbols:\n#         Size    \tFile  Name");
         for (size, file, name) in dead {
             let _ = writeln!(m, "<<dead>> \t{size:#010x}\t[{file:3}] {name}");
         }

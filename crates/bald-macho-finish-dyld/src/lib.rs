@@ -11,9 +11,7 @@ use bald_macho_link_util::{
     DataPointers, DirectBindInputs, NamedBind, RebaseInputs, collect_direct_binds, collect_rebases,
 };
 use bald_macho_names::{NameId, NameTable, ObjectNames};
-use bald_macho_types::{
-    BIND_SPECIAL_DYLIB_FLAT_LOOKUP, BIND_SPECIAL_DYLIB_WEAK_LOOKUP, S_ATTR_PURE_INSTRUCTIONS,
-};
+use bald_macho_types::{BIND_SPECIAL_DYLIB_FLAT_LOOKUP, BIND_SPECIAL_DYLIB_WEAK_LOOKUP, S_ATTR_PURE_INSTRUCTIONS};
 use rustc_hash::{FxHashMap, FxHashSet};
 
 pub struct DyldContext<'a> {
@@ -120,46 +118,17 @@ pub fn plan(input: DyldInput<'_>) -> Result<DyldPlan<'_>> {
                 strong_overrides,
                 interposable,
             },
-        image:
-            DyldImage {
-                sections,
-                data_segments,
-                base,
-                page,
-                text_vmsize,
-                data_fileoff,
-                data_vmaddr,
-                data_vmsize,
-            },
-        fixups:
-            DyldFixups {
-                imports,
-                local_got_rebases,
-                tlvp_rebases,
-                tlvp_imports,
-                got_names,
-                got_addr,
-                tlvp_addr,
-            },
-        mode:
-            DyldMode {
-                output: output_mode,
-                chained,
-                arm64e,
-                no_pie,
-            },
+        image: DyldImage { sections, data_segments, base, page, text_vmsize, data_fileoff, data_vmaddr, data_vmsize },
+        fixups: DyldFixups { imports, local_got_rebases, tlvp_rebases, tlvp_imports, got_names, got_addr, tlvp_addr },
+        mode: DyldMode { output: output_mode, chained, arm64e, no_pie },
     } = input;
     let dylib = output_mode.is_dylib_like();
 
-    let text_segment =
-        OutputSegmentId::from_usize_unchecked(if dylib || base == 0 { 0 } else { 1 });
+    let text_segment = OutputSegmentId::from_usize_unchecked(if dylib || base == 0 { 0 } else { 1 });
     let segment_of = |address: u64| -> (OutputSegmentId, u64) {
         for (index, segment) in data_segments.iter().enumerate() {
             if address >= segment.vmaddr && address < segment.vmaddr + segment.vmsize {
-                return (
-                    OutputSegmentId::from_usize_unchecked(text_segment.index() + 1 + index),
-                    segment.vmaddr,
-                );
+                return (OutputSegmentId::from_usize_unchecked(text_segment.index() + 1 + index), segment.vmaddr);
             }
         }
         (text_segment, base)
@@ -173,9 +142,7 @@ pub fn plan(input: DyldInput<'_>) -> Result<DyldPlan<'_>> {
                 import_ordinals
                     .get(name)
                     .copied()
-                    .unwrap_or(DylibOrdinal::from_raw(i64::from(
-                        BIND_SPECIAL_DYLIB_FLAT_LOOKUP,
-                    ))),
+                    .unwrap_or(DylibOrdinal::from_raw(i64::from(BIND_SPECIAL_DYLIB_FLAT_LOOKUP))),
             )
         })
         .collect();
@@ -191,10 +158,7 @@ pub fn plan(input: DyldInput<'_>) -> Result<DyldPlan<'_>> {
     let mut seen_imports: FxHashSet<NameId> = FxHashSet::default();
 
     if output_mode.has_dyld() {
-        let DataPointers {
-            mut rebases,
-            mut weak_binds,
-        } = collect_rebases(&RebaseInputs {
+        let DataPointers { mut rebases, mut weak_binds } = collect_rebases(&RebaseInputs {
             out_sections: sections,
             placements,
             objects,
@@ -234,19 +198,12 @@ pub fn plan(input: DyldInput<'_>) -> Result<DyldPlan<'_>> {
             .filter(|_| !no_pie);
         for slot_address in slot_rebases {
             let (segment, segment_base) = segment_of(slot_address);
-            rebases.push(Rebase {
-                seg: segment,
-                seg_off: slot_address - segment_base,
-                auth: None,
-            });
+            rebases.push(Rebase { seg: segment, seg_off: slot_address - segment_base, auth: None });
         }
         let mut binds = Vec::new();
         let slot_binds = (got_names.iter().enumerate())
             .map(|(index, name)| (name, got_addr + (index * 8) as u64))
-            .chain(
-                (tlvp_imports.iter())
-                    .map(|(index, name)| (name, tlvp_addr + (index.index() * 8) as u64)),
-            );
+            .chain((tlvp_imports.iter()).map(|(index, name)| (name, tlvp_addr + (index.index() * 8) as u64)));
         for (name, address) in slot_binds {
             push_import(*name, &mut import_symbols, &mut seen_imports);
             let (segment, segment_base) = segment_of(address);
@@ -277,12 +234,9 @@ pub fn plan(input: DyldInput<'_>) -> Result<DyldPlan<'_>> {
         // A flat-namespace dylib's own strong exports are bound by name,
         // not coalesced.
         if !interposable.is_empty() {
-            let (flat, weak): (Vec<WeakBind>, Vec<WeakBind>) =
-                weak_binds.into_iter().partition(|bind| {
-                    names
-                        .find(&bind.name)
-                        .is_some_and(|n| interposable.contains(&n))
-                });
+            let (flat, weak): (Vec<WeakBind>, Vec<WeakBind>) = weak_binds
+                .into_iter()
+                .partition(|bind| names.find(&bind.name).is_some_and(|n| interposable.contains(&n)));
             weak_binds = weak;
             binds.extend(flat.into_iter().map(|bind| Bind {
                 seg: bind.seg,
@@ -310,31 +264,22 @@ pub fn plan(input: DyldInput<'_>) -> Result<DyldPlan<'_>> {
         }
         // Classic dyld keeps the provider bind and additionally coalesces
         // each weak location, without rebasing its initial zero.
-        let imported_weak = |bind: &Bind| {
-            names
-                .find(&bind.name)
-                .is_some_and(|name| imported_weak_defs.contains(&name))
-        };
-        binds_to_weak = !weak_binds.is_empty()
-            || (!imported_weak_defs.is_empty() && binds.iter().any(imported_weak));
+        let imported_weak = |bind: &Bind| names.find(&bind.name).is_some_and(|name| imported_weak_defs.contains(&name));
+        binds_to_weak = !weak_binds.is_empty() || (!imported_weak_defs.is_empty() && binds.iter().any(imported_weak));
         if !chained && !imported_weak_defs.is_empty() {
-            weak_binds.extend(binds.iter().filter(|bind| imported_weak(bind)).map(|bind| {
-                WeakBind {
-                    seg: bind.seg,
-                    seg_off: bind.seg_off,
-                    name: bind.name.clone(),
-                    addend: bind.addend,
-                    auth: bind.auth,
-                }
+            weak_binds.extend(binds.iter().filter(|bind| imported_weak(bind)).map(|bind| WeakBind {
+                seg: bind.seg,
+                seg_off: bind.seg_off,
+                name: bind.name.clone(),
+                addend: bind.addend,
+                auth: bind.auth,
             }));
         }
         if chained && !imported_weak_defs.is_empty() {
             for bind in binds.iter_mut().filter(|bind| {
-                imported_weak(bind)
-                    && bind.dylib_ordinal.raw() != i64::from(BIND_SPECIAL_DYLIB_FLAT_LOOKUP)
+                imported_weak(bind) && bind.dylib_ordinal.raw() != i64::from(BIND_SPECIAL_DYLIB_FLAT_LOOKUP)
             }) {
-                bind.dylib_ordinal =
-                    DylibOrdinal::from_raw(i64::from(BIND_SPECIAL_DYLIB_WEAK_LOOKUP));
+                bind.dylib_ordinal = DylibOrdinal::from_raw(i64::from(BIND_SPECIAL_DYLIB_WEAK_LOOKUP));
             }
         }
         if chained {
@@ -403,8 +348,7 @@ fn build_function_starts(
                     return None;
                 }
                 let section_index = object.sym_sect[symbol_index].index();
-                let placement =
-                    placements.get(AtomId::from_indices_unchecked(object_index, section_index))?;
+                let placement = placements.get(AtomId::from_indices_unchecked(object_index, section_index))?;
                 let input_section = &object.sections[section_index];
                 // An empty atom (a section-start label of an empty `__text`)
                 // starts no function; a patch may place it in the reserve.
@@ -469,31 +413,21 @@ fn build_chained(output: &mut [u8], input: ChainedInput<'_>) -> Result<Vec<u8>> 
     let mut fixups = Vec::new();
     let segment_address = |segment: OutputSegmentId| -> (u64, u64) {
         let index = segment.index().saturating_sub(text_segment.index() + 1);
-        data_segments
-            .get(index)
-            .map(|segment| (segment.vmaddr, segment.fileoff))
-            .unwrap_or((data_vmaddr, data_fileoff))
+        data_segments.get(index).map(|segment| (segment.vmaddr, segment.fileoff)).unwrap_or((data_vmaddr, data_fileoff))
     };
     for bind in &binds {
         let import = match import_indices.entry(bind.name.clone()) {
             Entry::Occupied(entry) => *entry.get(),
             Entry::Vacant(entry) => {
                 let import = ImportId::new(u32::try_from(imports.len())?);
-                imports.push(Import {
-                    name: bind.name.clone(),
-                    lib_ordinal: bind.dylib_ordinal,
-                    weak: bind.weak,
-                });
+                imports.push(Import { name: bind.name.clone(), lib_ordinal: bind.dylib_ordinal, weak: bind.weak });
                 entry.insert(import);
                 import
             }
         };
         fixups.push(Fixup {
             offset: segment_address(bind.seg).0 + bind.seg_off - base,
-            kind: FixupKind::Bind {
-                import,
-                addend: bind.addend,
-            },
+            kind: FixupKind::Bind { import, addend: bind.addend },
             auth: bind.auth,
         });
     }
@@ -501,9 +435,7 @@ fn build_chained(output: &mut [u8], input: ChainedInput<'_>) -> Result<Vec<u8>> 
         let (segment_vmaddr, segment_fileoff) = segment_address(rebase.seg);
         let file_offset = (segment_fileoff + rebase.seg_off) as usize;
         let target = bald_output_field::Field::<8>::at(output, file_offset)
-            .with_context(|| {
-                format!("Mach-O rebase field at {file_offset:#x} is outside the output")
-            })?
+            .with_context(|| format!("Mach-O rebase field at {file_offset:#x} is outside the output"))?
             .read_le();
         fixups.push(Fixup {
             offset: segment_vmaddr + rebase.seg_off - base,
@@ -518,17 +450,9 @@ fn build_chained(output: &mut [u8], input: ChainedInput<'_>) -> Result<Vec<u8>> 
 
     let mut spans = Vec::new();
     if !dylib && base != 0 {
-        spans.push(SegmentSpan {
-            offset: 0,
-            size: 0,
-            file_offset: 0,
-        });
+        spans.push(SegmentSpan { offset: 0, size: 0, file_offset: 0 });
     }
-    spans.push(SegmentSpan {
-        offset: 0,
-        size: text_vmsize,
-        file_offset: 0,
-    });
+    spans.push(SegmentSpan { offset: 0, size: text_vmsize, file_offset: 0 });
     spans.extend(data_segments.iter().map(|segment| SegmentSpan {
         offset: segment.vmaddr - base,
         size: segment.vmsize,
@@ -537,9 +461,7 @@ fn build_chained(output: &mut [u8], input: ChainedInput<'_>) -> Result<Vec<u8>> 
     spans.push(SegmentSpan {
         offset: data_vmaddr - base + data_vmsize,
         size: 0,
-        file_offset: (data_segments.last())
-            .map_or(data_fileoff, |segment| segment.fileoff + segment.filesize),
+        file_offset: (data_segments.last()).map_or(data_fileoff, |segment| segment.fileoff + segment.filesize),
     });
-    bald_macho_chained::build(output, &spans, &mut fixups, &imports, page, arm64e)
-        .map_err(anyhow::Error::msg)
+    bald_macho_chained::build(output, &spans, &mut fixups, &imports, page, arm64e).map_err(anyhow::Error::msg)
 }

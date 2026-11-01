@@ -36,16 +36,11 @@ pub struct NamedCallGraphEdge {
 
 impl NamedCallGraphEdge {
     pub fn new(caller: impl Into<SymbolName>, callee: impl Into<SymbolName>, weight: u64) -> Self {
-        Self {
-            caller: caller.into(),
-            callee: callee.into(),
-            weight,
-        }
+        Self { caller: caller.into(), callee: callee.into(), weight }
     }
 }
 
-const _: [(); std::mem::size_of::<(String, String, u64)>()] =
-    [(); std::mem::size_of::<NamedCallGraphEdge>()];
+const _: [(); std::mem::size_of::<(String, String, u64)>()] = [(); std::mem::size_of::<NamedCallGraphEdge>()];
 
 /// `--call-graph-profile-sort=`: how to order sections by the call graph.
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]

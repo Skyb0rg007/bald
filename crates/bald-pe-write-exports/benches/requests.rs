@@ -38,10 +38,7 @@ fn fingerprint(plan: &ExportPlan) -> u64 {
 
 fn main() {
     let args: Vec<_> = std::env::args().filter(|arg| arg != "--bench").collect();
-    let case = args
-        .get(1)
-        .map(String::as_str)
-        .unwrap_or("plan-gnu-unique-16384-192");
+    let case = args.get(1).map(String::as_str).unwrap_or("plan-gnu-unique-16384-192");
     let iterations: usize = args.get(2).map(|arg| arg.parse().unwrap()).unwrap_or(2);
     let parts: Vec<_> = case.split('-').collect();
     let count: usize = parts[3].parse().unwrap();
@@ -63,10 +60,7 @@ fn main() {
         all_symbols: false,
         filter: Default::default(),
         dll_name: b"audit.dll",
-        stdcall: StdcallExports {
-            msvc: parts[1] == "msvc",
-            ..Default::default()
-        },
+        stdcall: StdcallExports { msvc: parts[1] == "msvc", ..Default::default() },
     };
     let run = |input| plan(&[], &[], &commons, opts, false, input, parts[0] == "merge").unwrap();
     let result = run(input.clone());

@@ -18,11 +18,8 @@ fn regular_references_and_archive_members_affect_as_needed_at_their_position() {
         &["-fpic"],
     );
     let main = fixture.t.path("missing-late.c");
-    std::fs::write(
-        &main,
-        "extern int late_reference(void); int main(void){ return late_reference()==43 ? 0 : 1; }\n",
-    )
-    .unwrap();
+    std::fs::write(&main, "extern int late_reference(void); int main(void){ return late_reference()==43 ? 0 : 1; }\n")
+        .unwrap();
     let missing = fixture
         .gcc()
         .arg("-o")
@@ -41,10 +38,7 @@ fn regular_references_and_archive_members_affect_as_needed_at_their_position() {
         .arg("-o")
         .arg(fixture.t.path("ignored-late.out"))
         .arg(&main)
-        .args([
-            "-Wl,--unresolved-symbols=ignore-in-object-files",
-            "-Wl,--as-needed",
-        ])
+        .args(["-Wl,--unresolved-symbols=ignore-in-object-files", "-Wl,--as-needed"])
         .arg(&provider)
         .arg(&reference)
         .output()
@@ -64,18 +58,11 @@ fn regular_references_and_archive_members_affect_as_needed_at_their_position() {
     fixture.assert_runs(&late);
 
     let archive = fixture.t.path("liblate-reference.a");
-    output_ok(
-        Command::new("ar").arg("rcs").arg(&archive).arg(&reference),
-        "ar",
-    );
+    output_ok(Command::new("ar").arg("rcs").arg(&archive).arg(&reference), "ar");
     let late_archive = fixture.link(
         "late-archive",
         "extern int late_reference(void); int main(void){ return late_reference()==43 ? 0 : 1; }\n",
-        &[
-            ("--as-needed", provider.as_path()),
-            ("--as-needed", archive.as_path()),
-            ("--as-needed", provider.as_path()),
-        ],
+        &[("--as-needed", provider.as_path()), ("--as-needed", archive.as_path()), ("--as-needed", provider.as_path())],
     );
     fixture.assert_runs(&late_archive);
 }
@@ -86,11 +73,7 @@ fn definitions_do_not_retroactively_change_as_needed_history() {
         return;
     };
     let (provider, requester, _) = fixture.base_dsos();
-    let definition = fixture.compile(
-        "local-definition.c",
-        "int leaf(void){ return 40; }\n",
-        &["-fpic"],
-    );
+    let definition = fixture.compile("local-definition.c", "int leaf(void){ return 40; }\n", &["-fpic"]);
     let source = "extern int request(void); int main(void){ return request()==41 ? 0 : 1; }\n";
     let late = fixture.link(
         "late-definition",
@@ -123,16 +106,8 @@ fn weak_definitions_and_early_references_preserve_positional_history() {
         return;
     };
     let (provider, requester, _) = fixture.base_dsos();
-    let strong = fixture.compile(
-        "strong-definition.c",
-        "int leaf(void){ return 40; }\n",
-        &["-fpic"],
-    );
-    let weak = fixture.compile(
-        "weak-definition.c",
-        "__attribute__((weak)) int leaf(void){ return 40; }\n",
-        &["-fpic"],
-    );
+    let strong = fixture.compile("strong-definition.c", "int leaf(void){ return 40; }\n", &["-fpic"]);
+    let weak = fixture.compile("weak-definition.c", "__attribute__((weak)) int leaf(void){ return 40; }\n", &["-fpic"]);
     let weak_then_strong = fixture.link(
         "weak-then-strong",
         "extern int request(void); int main(void){ return request()==41 ? 0 : 1; }\n",
@@ -143,11 +118,7 @@ fn weak_definitions_and_early_references_preserve_positional_history() {
             ("--as-needed", strong.as_path()),
         ],
     );
-    assert!(
-        !fixture
-            .dynamic(&weak_then_strong)
-            .contains("libprovider.so")
-    );
+    assert!(!fixture.dynamic(&weak_then_strong).contains("libprovider.so"));
     fixture.assert_runs(&weak_then_strong);
 
     let reference = fixture.compile(
@@ -158,16 +129,8 @@ fn weak_definitions_and_early_references_preserve_positional_history() {
     let reference_then_strong = fixture.link(
         "reference-then-strong",
         "extern int early_reference(void); int main(void){ return early_reference()==40 ? 0 : 1; }\n",
-        &[
-            ("--as-needed", reference.as_path()),
-            ("--as-needed", provider.as_path()),
-            ("--as-needed", strong.as_path()),
-        ],
+        &[("--as-needed", reference.as_path()), ("--as-needed", provider.as_path()), ("--as-needed", strong.as_path())],
     );
-    assert!(
-        fixture
-            .dynamic(&reference_then_strong)
-            .contains("libprovider.so")
-    );
+    assert!(fixture.dynamic(&reference_then_strong).contains("libprovider.so"));
     fixture.assert_runs(&reference_then_strong);
 }

@@ -16,19 +16,15 @@ pub fn prepare<'a>(
     }
     let machine = machine
         .or_else(|| {
-            datas.iter().zip(modes).find_map(|(data, mode)| {
-                (!mode.binary)
-                    .then(|| crate::machine::library_data_machine(data))
-                    .flatten()
-            })
+            datas
+                .iter()
+                .zip(modes)
+                .find_map(|(data, mode)| (!mode.binary).then(|| crate::machine::library_data_machine(data)).flatten())
         })
         .unwrap_or(bald_coff_types::IMAGE_FILE_MACHINE_AMD64);
     for ((path, data), mode) in paths.iter().zip(datas).zip(modes) {
         if mode.binary {
-            *data = context
-                .storage()
-                .retain(bald_pe_binary_input::object(machine, path, data)?)
-                .as_slice();
+            *data = context.storage().retain(bald_pe_binary_input::object(machine, path, data)?).as_slice();
         }
     }
     Ok(())

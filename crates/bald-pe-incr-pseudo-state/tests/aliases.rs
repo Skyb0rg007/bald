@@ -2,47 +2,18 @@ use bald_pe_incr_pseudo_state::aliases::Alias;
 use bald_pe_incr_pseudo_state::{Site, Table, View, record_with_aliases};
 use std::collections::BTreeMap;
 fn base(source: u128, import: u128) -> Alias {
-    Alias {
-        source,
-        base: source,
-        import,
-        owned: true,
-        pinned: false,
-    }
+    Alias { source, base: source, import, owned: true, pinned: false }
 }
 fn fixture() -> Vec<u8> {
     record_with_aliases(
-        Table {
-            output: 0,
-            rva: 0x2000,
-            used: 1,
-            capacity: 3,
-        },
+        Table { output: 0, rva: 0x2000, used: 1, capacity: 3 },
         [4, 5],
         127,
         &BTreeMap::from([(
             1,
-            vec![Site {
-                import: 17,
-                source: 11,
-                section: 3,
-                offset: 0,
-                bits: 64,
-                rva: 0x1000,
-                ordinal: 0,
-            }],
+            vec![Site { import: 17, source: 11, section: 3, offset: 0, bits: 64, rva: 0x1000, ordinal: 0 }],
         )]),
-        &[
-            Alias {
-                source: 12,
-                base: 11,
-                import: 17,
-                owned: true,
-                pinned: false,
-            },
-            base(19, 23),
-            base(11, 17),
-        ],
+        &[Alias { source: 12, base: 11, import: 17, owned: true, pinned: false }, base(19, 23), base(11, 17)],
     )
     .unwrap()
 }
@@ -51,24 +22,9 @@ fn source_spelling_and_terminal_iat_do_not_erase_base_provenance() {
     let bytes = fixture();
     let view = View::parse(&bytes).unwrap();
     let aliases = view.aliases();
-    assert_eq!(
-        aliases.rows().map(|alias| alias.source).collect::<Vec<_>>(),
-        [11, 12, 19]
-    );
-    assert_eq!(
-        aliases
-            .for_base(11)
-            .map(|alias| alias.source)
-            .collect::<Vec<_>>(),
-        [11, 12]
-    );
-    assert_eq!(
-        aliases
-            .for_base(19)
-            .map(|alias| alias.source)
-            .collect::<Vec<_>>(),
-        [19]
-    );
+    assert_eq!(aliases.rows().map(|alias| alias.source).collect::<Vec<_>>(), [11, 12, 19]);
+    assert_eq!(aliases.for_base(11).map(|alias| alias.source).collect::<Vec<_>>(), [11, 12]);
+    assert_eq!(aliases.for_base(19).map(|alias| alias.source).collect::<Vec<_>>(), [19]);
     assert!(aliases.get(17).is_none());
     assert!(aliases.for_base(999).next().is_none());
     assert_eq!(aliases.get(12).unwrap().base, 11);
@@ -87,15 +43,7 @@ fn real_definition_overrides_survive_rebinding_and_runtime_row_replacement() {
     assert!(!view.aliases().get(11).unwrap().owned);
     assert!(view.aliases().get(12).unwrap().owned);
     assert_eq!(view.sites(1).unwrap()[0].source, 11);
-    let replaced = view
-        .replace(
-            Table {
-                used: 0,
-                ..view.table
-            },
-            &BTreeMap::from([(1, vec![])]),
-        )
-        .unwrap();
+    let replaced = view.replace(Table { used: 0, ..view.table }, &BTreeMap::from([(1, vec![])])).unwrap();
     let view = View::parse(&replaced).unwrap();
     assert!(!view.aliases().get(11).unwrap().owned);
     assert_eq!(view.aliases().for_base(11).count(), 2);
@@ -120,29 +68,10 @@ fn unneeded_owner_payloads_are_not_decoded_to_update_a_generator() {
 fn missing_bases_duplicates_and_conflicting_iat_provenance_are_rejected() {
     let view_bytes = fixture();
     let view = View::parse(&view_bytes).unwrap();
-    assert!(
-        view.rebind(&[Alias {
-            source: 12,
-            base: 11,
-            import: 17,
-            owned: true,
-            pinned: false,
-        }])
-        .is_none()
-    );
+    assert!(view.rebind(&[Alias { source: 12, base: 11, import: 17, owned: true, pinned: false }]).is_none());
     assert!(view.rebind(&[base(11, 17), base(11, 17)]).is_none());
     assert!(
-        view.rebind(&[
-            base(11, 17),
-            Alias {
-                source: 12,
-                base: 11,
-                import: 23,
-                owned: true,
-                pinned: false,
-            }
-        ])
-        .is_none()
+        view.rebind(&[base(11, 17), Alias { source: 12, base: 11, import: 23, owned: true, pinned: false }]).is_none()
     );
     let bytes = fixture();
     // Header96 + owner directory40, then three alias rows and three
@@ -150,10 +79,7 @@ fn missing_bases_duplicates_and_conflicting_iat_provenance_are_rejected() {
     for at in 136..136 + 3 * 76 {
         let mut bad = bytes.clone();
         bad[at] ^= 1;
-        assert!(
-            View::parse(&bad).is_none(),
-            "accepted alias metadata byte {at}"
-        );
+        assert!(View::parse(&bad).is_none(), "accepted alias metadata byte {at}");
     }
 }
 

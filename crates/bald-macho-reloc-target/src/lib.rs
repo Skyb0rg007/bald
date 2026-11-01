@@ -13,12 +13,7 @@ use std::sync::{Arc, Mutex, OnceLock};
 type AddressRanges = Arc<Vec<OnceLock<Vec<(u64, u64, usize)>>>>;
 type AddressQueries = Arc<Mutex<Vec<(ObjectId, u64)>>>;
 
-pub fn final_addr(
-    out_secs: &[OutSec],
-    placements: &MachoPlacements,
-    objects: &[MachoObject],
-    def: Def,
-) -> u64 {
+pub fn final_addr(out_secs: &[OutSec], placements: &MachoPlacements, objects: &[MachoObject], def: Def) -> u64 {
     match def {
         Def::Section { obj, sect, value } => {
             let Some(pl) = placements.get(AtomId::new(obj, sect)) else {
@@ -56,23 +51,16 @@ pub struct SectionIndex<'a> {
 impl<'a> SectionIndex<'a> {
     /// A job-local query ledger sharing the immutable interval index.
     pub fn tracking(&self) -> Self {
-        Self {
-            queries: Some(std::sync::Arc::default()),
-            ..self.clone()
-        }
+        Self { queries: Some(std::sync::Arc::default()), ..self.clone() }
     }
     pub fn queries(&self) -> Vec<(ObjectId, u64)> {
-        self.queries.as_ref().map_or_else(Vec::new, |q| {
-            q.lock().unwrap_or_else(|e| e.into_inner()).clone()
-        })
+        self.queries.as_ref().map_or_else(Vec::new, |q| q.lock().unwrap_or_else(|e| e.into_inner()).clone())
     }
 
     pub fn new(objects: &'a [MachoObject<'a>]) -> Self {
         Self {
             objects,
-            ranges: std::sync::Arc::new(
-                objects.iter().map(|_| std::sync::OnceLock::new()).collect(),
-            ),
+            ranges: std::sync::Arc::new(objects.iter().map(|_| std::sync::OnceLock::new()).collect()),
             queries: None,
         }
     }
@@ -109,10 +97,7 @@ impl<'a> SectionIndex<'a> {
         input: Option<InputSectionId>,
     ) -> Option<u64> {
         if let Some(queries) = &self.queries {
-            queries
-                .lock()
-                .unwrap_or_else(|e| e.into_inner())
-                .push((oi, value));
+            queries.lock().unwrap_or_else(|e| e.into_inner()).push((oi, value));
         }
         let ranges = self.ranges.get(oi.index())?.get_or_init(|| {
             let object = &self.objects[oi.index()];
@@ -123,14 +108,9 @@ impl<'a> SectionIndex<'a> {
             ranges.sort_unstable();
             ranges
         });
-        let at = ranges
-            .partition_point(|&(start, _, _)| start <= value)
-            .checked_sub(1)?;
+        let at = ranges.partition_point(|&(start, _, _)| start <= value).checked_sub(1)?;
         let (start, end, si) = ranges[at];
-        if value >= end
-            || input
-                .is_some_and(|input| self.objects[oi.index()].sections[si].input_section != input)
-        {
+        if value >= end || input.is_some_and(|input| self.objects[oi.index()].sections[si].input_section != input) {
             return None;
         }
         let pl = placements.get(AtomId::new(oi, InputSectionId::from_usize_unchecked(si)))?;
@@ -145,10 +125,7 @@ pub fn section_in_addr(objects: &[MachoObject], oi: ObjectId, r: RelocationInfo)
     let Some(section_id) = InputSectionId::from_macho_ordinal(r.symbolnum()) else {
         return 0;
     };
-    objects[oi.index()]
-        .sections
-        .get(section_id.index())
-        .map_or(0, |s| s.addr)
+    objects[oi.index()].sections.get(section_id.index()).map_or(0, |s| s.addr)
 }
 
 /// A section-based relocation into a literal section (C strings or
@@ -156,12 +133,7 @@ pub fn section_in_addr(objects: &[MachoObject], oi: ObjectId, r: RelocationInfo)
 /// being the in-object address it means: those sections are cut into
 /// pieces by content, and one outside names no piece. ld64.lld refuses
 /// it the same way.
-pub fn check_literal_target(
-    objects: &[MachoObject],
-    oi: ObjectId,
-    r: RelocationInfo,
-    target: i128,
-) -> Result<()> {
+pub fn check_literal_target(objects: &[MachoObject], oi: ObjectId, r: RelocationInfo, target: i128) -> Result<()> {
     const LITERALS: [u32; 4] = [0x2, 0x3, 0x4, 0xe]; // C strings, 4, 8, 16 bytes
     let object = &objects[oi.index()];
     let section = InputSectionId::from_macho_ordinal(r.symbolnum())
@@ -171,11 +143,7 @@ pub fn check_literal_target(
     if let Some(section) = section {
         let start = i128::from(section.addr);
         if !(start..start + i128::from(section.size)).contains(&target) {
-            bail!(
-                "{}:({}): offset is outside the section",
-                object.name,
-                section.sectname
-            );
+            bail!("{}:({}): offset is outside the section", object.name, section.sectname);
         }
     }
     Ok(())
@@ -191,19 +159,8 @@ pub struct RelocTargetContext<'a> {
     pub demangle: bool,
 }
 
-pub fn reloc_target(
-    context: &RelocTargetContext<'_>,
-    oi: ObjectId,
-    r: RelocationInfo,
-) -> Result<u64> {
-    let RelocTargetContext {
-        out_secs,
-        placements,
-        objects,
-        object_names,
-        globals,
-        demangle,
-    } = context;
+pub fn reloc_target(context: &RelocTargetContext<'_>, oi: ObjectId, r: RelocationInfo) -> Result<u64> {
+    let RelocTargetContext { out_secs, placements, objects, object_names, globals, demangle } = context;
     let obj = &objects[oi.index()];
     if r.is_extern() {
         let symbol_id = SymbolId::from_raw(r.symbolnum());
@@ -214,26 +171,17 @@ pub fn reloc_target(
         if sym.is_defined_sect() {
             if sym.is_weak_def()
                 && sym.is_ext()
-                && let Some(&def) =
-                    globals.get(&object_names.get(InputSymbolId::new(oi, symbol_id)))
+                && let Some(&def) = globals.get(&object_names.get(InputSymbolId::new(oi, symbol_id)))
             {
                 return Ok(final_addr(out_secs, placements, objects, def));
             }
-            let def = Def::Section {
-                obj: oi,
-                sect: obj.sym_sect[symbol_id.index()],
-                value: sym.n_value,
-            };
+            let def = Def::Section { obj: oi, sect: obj.sym_sect[symbol_id.index()], value: sym.n_value };
             return Ok(final_addr(out_secs, placements, objects, def));
         }
         let name = object_names.get(InputSymbolId::new(oi, symbol_id));
         match globals.get(&name) {
             Some(&def) => Ok(final_addr(out_secs, placements, objects, def)),
-            None => bail!(
-                "{}: undefined symbol {}",
-                obj.name,
-                diagnostic_symbol(obj.sym_name(sym), *demangle)
-            ),
+            None => bail!("{}: undefined symbol {}", obj.name, diagnostic_symbol(obj.sym_name(sym), *demangle)),
         }
     } else {
         let sect = InputSectionId::from_macho_ordinal(r.symbolnum())
@@ -248,27 +196,14 @@ pub fn reloc_target(
 /// weak definition. An `__eh_frame` FDE describes the code beside it: with
 /// several copies of a weak function placed, each copy's FDE must name that
 /// copy, or its compact-unwind entry finds no FDE at its address.
-pub fn own_reloc_target(
-    context: &RelocTargetContext<'_>,
-    oi: ObjectId,
-    r: RelocationInfo,
-) -> Result<u64> {
+pub fn own_reloc_target(context: &RelocTargetContext<'_>, oi: ObjectId, r: RelocationInfo) -> Result<u64> {
     let obj = &context.objects[oi.index()];
     if r.is_extern() {
         let symbol_id = SymbolId::from_raw(r.symbolnum());
         let sym = &obj.symbols[symbol_id.index()];
         if sym.is_defined_sect() {
-            let def = Def::Section {
-                obj: oi,
-                sect: obj.sym_sect[symbol_id.index()],
-                value: sym.n_value,
-            };
-            return Ok(final_addr(
-                context.out_secs,
-                context.placements,
-                context.objects,
-                def,
-            ));
+            let def = Def::Section { obj: oi, sect: obj.sym_sect[symbol_id.index()], value: sym.n_value };
+            return Ok(final_addr(context.out_secs, context.placements, context.objects, def));
         }
     }
     reloc_target(context, oi, r)

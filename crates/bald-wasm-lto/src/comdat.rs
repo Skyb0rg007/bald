@@ -20,22 +20,13 @@ impl Selection {
         }
     }
     pub fn lost(&self, module: usize, name: &[u8]) -> bool {
-        self.symbols[module]
-            .get(name)
-            .is_some_and(|group| self.rejected[module].contains(group))
+        self.symbols[module].get(name).is_some_and(|group| self.rejected[module].contains(group))
     }
 }
-pub fn select(
-    compiler: &Compiler,
-    modules: &[(&str, &[u8])],
-    resolution: &Resolution<'_>,
-) -> Result<Selection> {
+pub fn select(compiler: &Compiler, modules: &[(&str, &[u8])], resolution: &Resolution<'_>) -> Result<Selection> {
     let groups = compiler.comdats(modules)?;
-    let mut owners: HashMap<Vec<u8>, (usize, Option<usize>)> = resolution
-        .native_comdats
-        .iter()
-        .map(|(name, &order)| (name.as_bytes().to_vec(), (order, None)))
-        .collect();
+    let mut owners: HashMap<Vec<u8>, (usize, Option<usize>)> =
+        resolution.native_comdats.iter().map(|(name, &order)| (name.as_bytes().to_vec(), (order, None))).collect();
     for (module, groups) in groups.iter().enumerate() {
         let order = resolution.input_order[modules[module].0];
         for (name, _) in groups {
@@ -59,10 +50,7 @@ pub fn select(
             if owners[&name].1 != Some(module) {
                 selected.rejected[module].insert(name.clone());
                 selected.discarded.push((module, name));
-            } else if resolution
-                .native_comdats
-                .contains_key(std::str::from_utf8(&name)?)
-            {
+            } else if resolution.native_comdats.contains_key(std::str::from_utf8(&name)?) {
                 selected.won.insert(String::from_utf8(name)?);
             }
         }

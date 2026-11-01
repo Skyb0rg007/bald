@@ -6,12 +6,13 @@ fn large_dynamic_tables_preserve_bytes_and_runtime_across_threads() {
         return;
     }
     let mut t = TestDir::new();
-    let mut asm = String::from(
-        ".text\n.globl probe\n.type probe,@function\nprobe: mov $42,%eax; ret\n.size probe,.-probe\n",
-    );
+    let mut asm =
+        String::from(".text\n.globl probe\n.type probe,@function\nprobe: mov $42,%eax; ret\n.size probe,.-probe\n");
     for i in 0..131073 {
         let binding = if i % 17 == 0 { ".weak" } else { ".globl" };
-        asm.push_str(&format!("{binding} exported_symbol_with_a_long_name_{i}\n.set exported_symbol_with_a_long_name_{i},probe\n"));
+        asm.push_str(&format!(
+            "{binding} exported_symbol_with_a_long_name_{i}\n.set exported_symbol_with_a_long_name_{i},probe\n"
+        ));
     }
     asm.push_str(".section .tdata,\"awT\",@progbits\n.globl exported_tls\n.type exported_tls,@tls_object\nexported_tls: .long 7\n.size exported_tls,4\n.comm exported_common,16,16\n.globl exported_absolute\n.set exported_absolute,0x1234\n.section .note.GNU-stack,\"\",@progbits\n");
     let object = t.compile("exports.s", &asm, &["-fPIC"]);
@@ -54,11 +55,6 @@ int main(int argc, char **argv) {
     )
     .unwrap();
     let loader = t.path("loader");
-    checked(
-        Command::new("gcc")
-            .arg(&source)
-            .args(["-ldl", "-o"])
-            .arg(&loader),
-    );
+    checked(Command::new("gcc").arg(&source).args(["-ldl", "-o"]).arg(&loader));
     checked(Command::new(loader).arg(&output));
 }

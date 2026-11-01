@@ -14,9 +14,7 @@ fn parse<'a>(program: &str, flags: &[&'a str]) -> Args<'a> {
         Some(OsStr::new(program)),
     )
     .unwrap();
-    let ControlFlow::Continue(args) = parsed else {
-        panic!("unexpected help")
-    };
+    let ControlFlow::Continue(args) = parsed else { panic!("unexpected help") };
     args
 }
 
@@ -28,16 +26,8 @@ fn explicit_a_out_survives_and_derived_pe_names_follow_the_driver() {
     assert!(args.common.output_explicit);
     assert_eq!(parse("lld-link", &[]).common.output, Path::new("input.exe"));
     for program in ["x86_64-w64-mingw32-ld", "ld.lld"] {
-        assert_eq!(
-            parse(program, &["-m", "i386pep"]).common.output,
-            Path::new("a.exe")
-        );
-        assert_eq!(
-            parse(program, &["-m", "i386pep", "-o", "a.out"])
-                .common
-                .output,
-            Path::new("a.out")
-        );
+        assert_eq!(parse(program, &["-m", "i386pep"]).common.output, Path::new("a.exe"));
+        assert_eq!(parse(program, &["-m", "i386pep", "-o", "a.out"]).common.output, Path::new("a.out"));
     }
 }
 
@@ -58,18 +48,11 @@ fn mingw_strip_and_empty_entry_policies_are_independent_of_order() {
         assert!(!args.common.strip_all);
         assert!(args.common.strip_debug);
     }
-    assert!(
-        parse("x86_64-w64-mingw32-ld", &["-S", "-s"])
-            .common
-            .strip_all
-    );
+    assert!(parse("x86_64-w64-mingw32-ld", &["-S", "-s"]).common.strip_all);
     let args = parse("ld.lld", &["-m", "i386pep", "-shared", "--entry="]);
     assert!(args.pe.no_entry);
     assert!(args.common.entry.is_empty());
-    let args = parse(
-        "ld.lld",
-        &["-m", "i386pep", "--entry=", "-e", "mainCRTStartup"],
-    );
+    let args = parse("ld.lld", &["-m", "i386pep", "--entry=", "-e", "mainCRTStartup"]);
     assert!(!args.pe.no_entry);
     assert_eq!(args.common.entry, "mainCRTStartup");
 }
@@ -77,34 +60,10 @@ fn mingw_strip_and_empty_entry_policies_are_independent_of_order() {
 #[test]
 fn mingw_numeric_version_presence_preserves_its_positional_history() {
     for (flags, want) in [
-        (
-            vec!["--subsystem=console:6.1", "--subsystem=windows"],
-            (6, 0),
-        ),
-        (
-            vec![
-                "--subsystem=console:6.1",
-                "--subsystem=windows",
-                "--major-subsystem-version=7",
-            ],
-            (7, 1),
-        ),
-        (
-            vec![
-                "--subsystem=console:6.1",
-                "--major-subsystem-version=7",
-                "--subsystem=windows",
-            ],
-            (7, 1),
-        ),
-        (
-            vec![
-                "--minor-subsystem-version=3",
-                "--subsystem=console:6.1",
-                "--subsystem=windows",
-            ],
-            (6, 1),
-        ),
+        (vec!["--subsystem=console:6.1", "--subsystem=windows"], (6, 0)),
+        (vec!["--subsystem=console:6.1", "--subsystem=windows", "--major-subsystem-version=7"], (7, 1)),
+        (vec!["--subsystem=console:6.1", "--major-subsystem-version=7", "--subsystem=windows"], (7, 1)),
+        (vec!["--minor-subsystem-version=3", "--subsystem=console:6.1", "--subsystem=windows"], (6, 1)),
     ] {
         let mut options = vec!["-m", "i386pep"];
         options.extend(flags);

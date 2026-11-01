@@ -20,18 +20,12 @@ fn exercise_data_digests(bytes: usize) {
         for discarded in [false, true] {
             let temp = tempfile::tempdir().unwrap();
             let dir = temp.path();
-            let reference = if archive && !discarded {
-                ".data\n.quad payload\n"
-            } else {
-                ""
-            };
+            let reference = if archive && !discarded { ".data\n.quad payload\n" } else { "" };
             compile_asm(
                 dir,
                 "x86_64-linux-gnu",
                 "entry",
-                &format!(
-                    ".text\n.globl entry\nentry: ret\n{reference}.section .note.GNU-stack,\"\",@progbits\n"
-                ),
+                &format!(".text\n.globl entry\nentry: ret\n{reference}.section .note.GNU-stack,\"\",@progbits\n"),
             );
             for (name, size, value) in [("base", bytes, 1), ("grown", bytes + 16, 2)] {
                 compile_asm(
@@ -44,24 +38,17 @@ fn exercise_data_digests(bytes: usize) {
                 );
                 if archive {
                     std::fs::copy(dir.join(format!("{name}.o")), dir.join("member.o")).unwrap();
-                    checked(Command::new("llvm-ar").current_dir(dir).args([
-                        "rcs",
-                        &format!("{name}.a"),
-                        "member.o",
-                    ]));
+                    checked(Command::new("llvm-ar").current_dir(dir).args(["rcs", &format!("{name}.a"), "member.o"]));
                 }
             }
             let extension = if archive { "a" } else { "o" };
             let input = format!("input.{extension}");
             let stage = |variant| {
-                std::fs::copy(dir.join(format!("{variant}.{extension}")), dir.join(&input))
-                    .unwrap();
+                std::fs::copy(dir.join(format!("{variant}.{extension}")), dir.join(&input)).unwrap();
             };
             let link = |cold| {
                 let mut command = Command::new(env!("CARGO_BIN_EXE_bald"));
-                command
-                    .current_dir(dir)
-                    .env("BALD_CACHE", if cold { "0" } else { "cache" });
+                command.current_dir(dir).env("BALD_CACHE", if cold { "0" } else { "cache" });
                 if discarded {
                     command.arg("--gc-sections");
                 }
@@ -89,10 +76,7 @@ fn exercise_data_digests(bytes: usize) {
             // A settled large read may omit a digest. Every recorded digest
             // must retain its raw-file meaning, including an uncopied archive.
             if note.content_hash != 0 {
-                assert_eq!(
-                    note.content_hash,
-                    probe_hash(&std::fs::read(dir.join(&input)).unwrap())
-                );
+                assert_eq!(note.content_hash, probe_hash(&std::fs::read(dir.join(&input)).unwrap()));
             }
             let expected = std::fs::read(dir.join("out")).unwrap();
             stage("grown");
@@ -111,12 +95,7 @@ fn exercise_data_digests(bytes: usize) {
 fn unchanged_small_fingerprints_follow_shifted_jobs_and_symbol_tables() {
     let temp = tempfile::tempdir().unwrap();
     let dir = temp.path();
-    compile_asm(
-        dir,
-        "x86_64-linux-gnu",
-        "entry",
-        ".text\n.globl entry\nentry: ret\n",
-    );
+    compile_asm(dir, "x86_64-linux-gnu", "entry", ".text\n.globl entry\nentry: ret\n");
     for (name, symbol, size, value, symbol_size) in [
         ("base", 0, 4096, 1, 4096),
         ("grown", 0, 8192, 1, 8192),
@@ -163,11 +142,7 @@ fn unchanged_small_fingerprints_follow_shifted_jobs_and_symbol_tables() {
     stage("third", "input2.o");
     std::thread::sleep(std::time::Duration::from_millis(50));
     link(false);
-    for (name, input) in [
-        ("grown", "input0.o"),
-        ("body", "input1.o"),
-        ("size", "input2.o"),
-    ] {
+    for (name, input) in [("grown", "input0.o"), ("body", "input1.o"), ("size", "input2.o")] {
         stage(name, input);
         link(false);
         let expected = std::fs::read(dir.join("out")).unwrap();

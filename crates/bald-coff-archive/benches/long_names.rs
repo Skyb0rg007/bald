@@ -5,10 +5,7 @@ use std::{hint::black_box, time::Instant};
 
 fn main() {
     let args: Vec<_> = std::env::args().filter(|arg| arg != "--bench").collect();
-    let case = args
-        .get(1)
-        .map(String::as_str)
-        .unwrap_or("parse-gnu-2048-128");
+    let case = args.get(1).map(String::as_str).unwrap_or("parse-gnu-2048-128");
     let iterations: usize = args.get(2).map(|arg| arg.parse().unwrap()).unwrap_or(1);
     let fields: Vec<_> = case.split('-').collect();
     let count: usize = fields[2].parse().unwrap();
@@ -45,9 +42,7 @@ fn main() {
         .names
         .iter()
         .flat_map(|name| name.bytes())
-        .fold(0u64, |hash, byte| {
-            hash.wrapping_mul(31).wrapping_add(u64::from(byte))
-        });
+        .fold(0u64, |hash, byte| hash.wrapping_mul(31).wrapping_add(u64::from(byte)));
     drop(parsed);
     let start = Instant::now();
     for _ in 0..iterations {

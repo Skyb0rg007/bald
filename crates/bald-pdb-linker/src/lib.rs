@@ -5,8 +5,7 @@
 //! modules of import thunks.
 use anyhow::{Context, Result};
 use bald_pdb_model::{
-    CoffGroup, ImportModule, begin_symbol_record, finish_symbol_record, hash_string_v1, push16,
-    push32,
+    CoffGroup, ImportModule, begin_symbol_record, finish_symbol_record, hash_string_v1, push16, push32,
 };
 
 /// The module's name, as lld-link and link.exe write it.
@@ -37,12 +36,7 @@ fn compile_record(out: &mut Vec<u8>, machine: u16) -> Result<()> {
 /// The module's symbols after its `S_OBJNAME`: `S_COMPILE3`, `S_ENVBLOCK`
 /// and the image's sections (`image` may be empty, for none), each with
 /// those of `groups` in it, in their order.
-pub fn symbols(
-    machine: u16,
-    environment: &Environment<'_>,
-    image: &[u8],
-    groups: &[CoffGroup],
-) -> Result<Vec<u8>> {
+pub fn symbols(machine: u16, environment: &Environment<'_>, image: &[u8], groups: &[CoffGroup]) -> Result<Vec<u8>> {
     let mut out = Vec::new();
     compile_record(&mut out, machine)?;
     // S_ENVBLOCK: a reserved byte, then name/value strings and an empty one.
@@ -68,14 +62,7 @@ pub fn symbols(
     }
     let record = begin_symbol_record(&mut out, 0x113d);
     out.push(0);
-    for field in [
-        "cwd",
-        environment.cwd,
-        "exe",
-        environment.exe,
-        "pdb",
-        environment.pdb,
-    ] {
+    for field in ["cwd", environment.cwd, "exe", environment.exe, "pdb", environment.pdb] {
         out.extend_from_slice(&bald_input_file_name::restore(field.as_bytes()));
         out.push(0);
     }
@@ -84,14 +71,7 @@ pub fn symbols(
     out.extend_from_slice(&[0, 0]);
     finish_symbol_record(&mut out, record)?;
     for section in sections(image)? {
-        section_record(
-            &mut out,
-            section.number,
-            section.rva,
-            section.length,
-            section.characteristics,
-            &section.name,
-        )?;
+        section_record(&mut out, section.number, section.rva, section.length, section.characteristics, &section.name)?;
         for group in groups.iter().filter(|g| g.section == section.number) {
             group_record(&mut out, group)?;
         }
@@ -143,12 +123,7 @@ pub fn import_symbols(machine: u16, module: &ImportModule) -> Result<Vec<u8>> {
 }
 
 /// One thunk's four records of an `Import:<dll>` module.
-pub fn thunk_symbols(
-    out: &mut Vec<u8>,
-    machine: u16,
-    dll: &str,
-    thunk: &bald_pdb_model::ImportThunk,
-) -> Result<()> {
+pub fn thunk_symbols(out: &mut Vec<u8>, machine: u16, dll: &str, thunk: &bald_pdb_model::ImportThunk) -> Result<()> {
     let record = begin_symbol_record(out, 0x1101);
     push32(out, 0);
     out.extend_from_slice(dll.as_bytes());
@@ -218,20 +193,10 @@ fn sections(image: &[u8]) -> Result<Vec<Section>> {
         return Ok(Vec::new());
     }
     let u16_at = |at: usize| -> Result<u16> {
-        Ok(u16::from_le_bytes(
-            image
-                .get(at..at + 2)
-                .context("truncated image")?
-                .try_into()?,
-        ))
+        Ok(u16::from_le_bytes(image.get(at..at + 2).context("truncated image")?.try_into()?))
     };
     let u32_at = |at: usize| -> Result<u32> {
-        Ok(u32::from_le_bytes(
-            image
-                .get(at..at + 4)
-                .context("truncated image")?
-                .try_into()?,
-        ))
+        Ok(u32::from_le_bytes(image.get(at..at + 4).context("truncated image")?.try_into()?))
     };
     let pe = u32_at(0x3c)? as usize;
     let count = usize::from(u16_at(pe + 6)?);
@@ -296,20 +261,12 @@ mod tests {
 
     #[test]
     fn command_lines_quote_as_lld_does() {
-        assert_eq!(
-            command_line(&["/out:a b.exe", "x\"y", "c.obj"]),
-            "\"/out:a b.exe\" \"x\"\"y\" c.obj"
-        );
+        assert_eq!(command_line(&["/out:a b.exe", "x\"y", "c.obj"]), "\"/out:a b.exe\" \"x\"\"y\" c.obj");
     }
 
     #[test]
     fn records_are_aligned_and_well_formed() {
-        let environment = Environment {
-            cwd: "/w",
-            exe: "/bin/lld-link",
-            pdb: "/w/a.pdb",
-            command: "a.obj",
-        };
+        let environment = Environment { cwd: "/w", exe: "/bin/lld-link", pdb: "/w/a.pdb", command: "a.obj" };
         let bytes = symbols(0x8664, &environment, &[], &[]).unwrap();
         let mut at = 0;
         let mut kinds = Vec::new();
@@ -325,10 +282,7 @@ mod tests {
         assert_eq!(u16::from_le_bytes([i386[8], i386[9]]), 0x03);
         // A command line past the record limit is cut to fill it exactly.
         let command = "/x".repeat(40_000);
-        let long = Environment {
-            command: &command,
-            ..environment
-        };
+        let long = Environment { command: &command, ..environment };
         let bytes = symbols(0x8664, &long, &[], &[]).unwrap();
         let at = usize::from(u16::from_le_bytes([bytes[0], bytes[1]])) + 2;
         assert_eq!(u16::from_le_bytes([bytes[at], bytes[at + 1]]), 0xfefe);

@@ -10,10 +10,7 @@ fn object<'a>(bytes: &'a [u8], rows: Vec<Reloc>) -> Object<'a> {
         relocations: Wide::finish(rows),
         data: vec![Chunk::new(&[], 0)],
         runtime_data_segments: vec![true],
-        elements: vec![Some(Element {
-            ty: 0x70,
-            values: Vec::new(),
-        })],
+        elements: vec![Some(Element { ty: 0x70, values: Vec::new() })],
         ..Object::default()
     }
 }
@@ -45,9 +42,7 @@ fn bounded_queries_match_linear_scans_for_all_widths_and_orders() {
             for start in 0..count * 16 + 16 {
                 for len in [0, 1, 2, 5, 17] {
                     let end = start + len;
-                    let expected = rows
-                        .iter()
-                        .any(|r| r.offset < end && start < r.offset + r.width());
+                    let expected = rows.iter().any(|r| r.offset < end && start < r.offset + r.width());
                     assert_eq!(
                         overlaps(rows, &indexed, start, end),
                         expected,
@@ -67,12 +62,7 @@ fn segment_checks_preserve_boundaries_diagnostics_and_publication() {
     let mut rows = Vec::new();
     for _ in 0..129 {
         bytes.push(0x41);
-        rows.push(Reloc {
-            kind: 4,
-            offset: bytes.len(),
-            index: 0,
-            addend: 0,
-        });
+        rows.push(Reloc { kind: 4, offset: bytes.len(), index: 0, addend: 0 });
         bytes.extend_from_slice(&[0x80, 0x80, 0x80, 0x80, 0]);
     }
     bytes.extend_from_slice(&[0xfc, 9]); // data.drop with a padded zero index.
@@ -84,27 +74,13 @@ fn segment_checks_preserve_boundaries_diagnostics_and_publication() {
         let label = if element { "element" } else { "data" };
         for kind in 0..28 {
             let width = Reloc::width_for(kind);
-            for offset in [
-                start - width,
-                start - width + 1,
-                start,
-                start + 4,
-                start + 5,
-            ] {
+            for offset in [start - width, start - width + 1, start, start + 4, start + 5] {
                 let mut rows = rows.clone();
-                rows.push(Reloc {
-                    kind,
-                    offset,
-                    index: 0,
-                    addend: 0,
-                });
+                rows.push(Reloc { kind, offset, index: 0, addend: 0 });
                 let mut object = object(&bytes, rows);
                 let result = check_code_relocations(&mut object);
                 if offset < start + 5 && offset + width > start {
-                    assert_eq!(
-                        result.unwrap_err().to_string(),
-                        format!("runtime {label} index overlaps a relocation")
-                    );
+                    assert_eq!(result.unwrap_err().to_string(), format!("runtime {label} index overlaps a relocation"));
                     assert!(object.code_data_refs.is_empty());
                     assert!(object.code_element_refs.is_empty());
                     // Segment validity errors must still precede overlap errors.
@@ -128,11 +104,7 @@ fn segment_checks_preserve_boundaries_diagnostics_and_publication() {
                     );
                 } else {
                     result.unwrap();
-                    let refs = if element {
-                        &object.code_element_refs
-                    } else {
-                        &object.code_data_refs
-                    };
+                    let refs = if element { &object.code_element_refs } else { &object.code_data_refs };
                     assert_eq!(refs, &[vec![(start, 0)]]);
                 }
             }

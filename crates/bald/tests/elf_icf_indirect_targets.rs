@@ -43,11 +43,7 @@ implementation:
  ret
 .section .note.GNU-stack,"",@progbits
 "#,
-            if local {
-                ""
-            } else {
-                ".globl resolver,indirect"
-            }
+            if local { "" } else { ".globl resolver,indirect" }
         );
         let mut objects = vec!["functions.o"];
         if local {
@@ -57,18 +53,18 @@ implementation:
             // the resolved definition's IFUNC type in another object.
             let (wrappers, definition) = source.split_once(".section .text.resolve").unwrap();
             t.compile("functions.s", wrappers, &[]);
-            t.compile(
-                "definition.s",
-                &format!(".section .text.resolve{definition}"),
-                &[],
-            );
+            t.compile("definition.s", &format!(".section .text.resolve{definition}"), &[]);
             objects.push("definition.o");
         }
         for revision in [1, 2] {
-            t.compile("main.c", &format!(
-                "#include <stdint.h>\nextern uintptr_t f(void),g(void),h(void);\n\
+            t.compile(
+                "main.c",
+                &format!(
+                    "#include <stdint.h>\nextern uintptr_t f(void),g(void),h(void);\n\
                  int revision={revision};\nint main(void){{return f()!=42 || g()==42 || h()!=42;}}\n"
-            ), &[]);
+                ),
+                &[],
+            );
             for (tag, flags) in [("plain", "--icf=none"), ("folded", "--icf=all")] {
                 if revision == 2 {
                     // Retain parsed/derived caches while requiring a full write.
@@ -224,11 +220,7 @@ probes: .quad f,g,h
                 let address = sym_addr(&image, "probes");
                 let values = read_at_va(&image, address, 24);
                 assert_ne!(&values[..8], &values[8..16], "distinct slot users folded");
-                assert_eq!(
-                    values[..8] == values[16..24],
-                    mode == "all",
-                    "true clones must still fold"
-                );
+                assert_eq!(values[..8] == values[16..24], mode == "all", "true clones must still fold");
             }
         }
     }

@@ -11,12 +11,7 @@ use rustc_hash::FxHashMap;
 
 const UNSELECTED: usize = usize::MAX - 1;
 
-pub type Inputs<'a, 'link> = (
-    &'a InputContext<'link>,
-    &'a Snapshot,
-    &'a ForeignChanges,
-    &'a [(String, String)],
-);
+pub type Inputs<'a, 'link> = (&'a InputContext<'link>, &'a Snapshot, &'a ForeignChanges, &'a [(String, String)]);
 
 pub fn retained(
     state: &StateView<'_>,
@@ -25,25 +20,17 @@ pub fn retained(
 ) -> Option<()> {
     // Membership alone cannot certify the winning copy if extraction order
     // could change which of several weak definitions is first.
-    if (0..state.global_count()).any(|index| {
-        state.global_at(index).flags & GlobalState::WEAK != 0 && state.weak_copy_counts(index).0 > 1
-    }) {
+    if (0..state.global_count())
+        .any(|index| state.global_at(index).flags & GlobalState::WEAK != 0 && state.weak_copy_counts(index).0 > 1)
+    {
         return None;
     }
-    let indices: FxHashMap<_, _> = (0..state.object_count())
-        .map(|index| (state.object_name(index), index))
-        .collect();
+    let indices: FxHashMap<_, _> = (0..state.object_count()).map(|index| (state.object_name(index), index)).collect();
     if indices.len() != state.object_count() {
         return None;
     }
-    let current: FxHashMap<_, _> = renamed
-        .iter()
-        .map(|(old, new)| (old.as_str(), new.as_str()))
-        .collect();
-    let previous: FxHashMap<_, _> = renamed
-        .iter()
-        .map(|(old, new)| (new.as_str(), old.as_str()))
-        .collect();
+    let current: FxHashMap<_, _> = renamed.iter().map(|(old, new)| (old.as_str(), new.as_str())).collect();
+    let previous: FxHashMap<_, _> = renamed.iter().map(|(old, new)| (new.as_str(), old.as_str())).collect();
     let mut graph = Graph {
         providers: FxHashMap::default(),
         refs: vec![Vec::new(); state.object_count()],
@@ -51,10 +38,7 @@ pub fn retained(
         roots: Vec::new(),
     };
     for file in &snapshot.files {
-        let path = current
-            .get(file.path.as_str())
-            .copied()
-            .unwrap_or(&file.path);
+        let path = current.get(file.path.as_str()).copied().unwrap_or(&file.path);
         let data = match changes.files.iter().find(|file| file.path == path) {
             Some(file) => file.data,
             None => bald_input_load::mmap_input(context, std::path::Path::new(path)).ok()?,
@@ -82,12 +66,7 @@ pub fn retained(
     // An ambiguous reference might select a previously unused member before
     // a retained member supplies the same name. Membership of old members
     // alone cannot certify the absence of that extra extraction (or error).
-    if graph
-        .refs
-        .iter()
-        .flatten()
-        .any(|name| graph.providers.get(name) == Some(&UNSELECTED))
-    {
+    if graph.refs.iter().flatten().any(|name| graph.providers.get(name) == Some(&UNSELECTED)) {
         return None;
     }
     for (&name, &provider) in &graph.providers {
@@ -135,11 +114,7 @@ impl<'a> Graph<'a> {
             self.providers
                 .entry(name)
                 .and_modify(|provider| {
-                    *provider = if *provider == UNSELECTED || index.is_none() {
-                        UNSELECTED
-                    } else {
-                        usize::MAX
-                    };
+                    *provider = if *provider == UNSELECTED || index.is_none() { UNSELECTED } else { usize::MAX };
                 })
                 .or_insert(index.unwrap_or(UNSELECTED));
         }

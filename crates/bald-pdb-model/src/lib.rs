@@ -34,10 +34,7 @@ pub fn data_crc(file: &[u8], pointer_to_raw_data: u32, size_of_raw_data: u32) ->
         return u32::MAX;
     }
     let start = pointer_to_raw_data as usize;
-    let raw = start
-        .checked_add(size_of_raw_data as usize)
-        .and_then(|end| file.get(start..end))
-        .unwrap_or_default();
+    let raw = start.checked_add(size_of_raw_data as usize).and_then(|end| file.get(start..end)).unwrap_or_default();
     let mut hasher = crc32fast::Hasher::new_with_initial(u32::MAX);
     hasher.update(raw);
     !hasher.finalize()
@@ -65,9 +62,7 @@ pub fn record_crc(bytes: &[u8]) -> u32 {
         }
         table
     };
-    bytes.iter().fold(0, |crc, &byte| {
-        (crc >> 8) ^ TABLE[((crc ^ u32::from(byte)) & 255) as usize]
-    })
+    bytes.iter().fold(0, |crc, &byte| (crc >> 8) ^ TABLE[((crc ^ u32::from(byte)) & 255) as usize])
 }
 
 /// lld-link's `S_COFFGROUP`: the span its input sections of one name and
@@ -176,8 +171,7 @@ pub struct ModuleStream {
 
 /// Allocate an exactly sized, zero-initialized output, run its population
 /// callback synchronously, and release/commit any mapping before returning.
-pub type OutputWriter<'a> =
-    dyn FnMut(usize, &mut dyn FnMut(&mut [u8]) -> Result<()>) -> Result<()> + 'a;
+pub type OutputWriter<'a> = dyn FnMut(usize, &mut dyn FnMut(&mut [u8]) -> Result<()>) -> Result<()> + 'a;
 
 pub fn info_stream(guid: [u8; 16], named: &[(String, u32)]) -> Result<Vec<u8>> {
     injected::info_stream(guid, named)
@@ -194,8 +188,8 @@ pub fn finish_symbol_record(out: &mut Vec<u8>, start: usize) -> Result<()> {
     while !(out.len() - start).is_multiple_of(4) {
         out.push(0);
     }
-    let len = u16::try_from(out.len() - start - 2)
-        .map_err(|e| int_context(e, "CodeView symbol record is too large"))?;
+    let len =
+        u16::try_from(out.len() - start - 2).map_err(|e| int_context(e, "CodeView symbol record is too large"))?;
     out[start..start + 2].copy_from_slice(&len.to_le_bytes());
     Ok(())
 }

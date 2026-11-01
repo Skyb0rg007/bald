@@ -2,11 +2,7 @@ use bald_cache_codec::Cursor;
 use bald_pe_incr_ordered_state::{Groups, Owner, Proof};
 use std::collections::BTreeMap;
 fn owner(id: u32, groups: u8) -> Owner {
-    Owner {
-        id,
-        groups,
-        shapes: [[id as u8; 16], [0xa5; 16]],
-    }
+    Owner { id, groups, shapes: [[id as u8; 16], [0xa5; 16]] }
 }
 // The original tree-based algorithm, retained as a malformed-input oracle too.
 fn reference(groups: &Groups<'_>, mask: u8, count: usize) -> Option<Vec<u32>> {
@@ -22,39 +18,17 @@ fn reference(groups: &Groups<'_>, mask: u8, count: usize) -> Option<Vec<u32>> {
         }
     }
     owners.extend(groups.updates.iter().map(|(&id, &o)| (id, o)));
-    Some(
-        owners
-            .into_values()
-            .filter(|o| o.groups & mask != 0)
-            .map(|o| o.id)
-            .collect(),
-    )
+    Some(owners.into_values().filter(|o| o.groups & mask != 0).map(|o| o.id).collect())
 }
 #[test]
 fn replacements_retirements_and_new_owners_preserve_sorted_selection() {
-    let proof = Proof::record(
-        [&[], &[]],
-        &[owner(0, 1), owner(2, 2), owner(4, 3), owner(6, 1)],
-    );
+    let proof = Proof::record([&[], &[]], &[owner(0, 1), owner(2, 2), owner(4, 3), owner(6, 1)]);
     let mut groups = Groups::new(proof);
-    for o in [
-        owner(0, 0),
-        owner(1, 2),
-        owner(2, 1),
-        owner(4, 0),
-        owner(5, 3),
-        owner(6, 2),
-        owner(9, 1),
-    ] {
+    for o in [owner(0, 0), owner(1, 2), owner(2, 1), owner(4, 0), owner(5, 3), owner(6, 2), owner(9, 1)] {
         groups.updates.insert(o.id, o);
     }
-    for (mask, expected) in [
-        (0, vec![]),
-        (1, vec![2, 5, 9]),
-        (2, vec![1, 5, 6]),
-        (3, vec![1, 2, 5, 6, 9]),
-        (4, vec![]),
-    ] {
+    for (mask, expected) in [(0, vec![]), (1, vec![2, 5, 9]), (2, vec![1, 5, 6]), (3, vec![1, 2, 5, 6, 9]), (4, vec![])]
+    {
         assert_eq!(groups.participants(mask, 10), Some(expected));
     }
     // Updates are a public map: merge by map key, return the stored Owner.id.
@@ -69,25 +43,14 @@ fn participant_merge_matches_original_across_sparse_and_dense_histories() {
         (random >> 32) as u32
     };
     for n in 0..64u32 {
-        let owners: Vec<_> = (0..n)
-            .map(|i| owner(i * 3 + 1, 1 + (next() % 3) as u8))
-            .collect();
+        let owners: Vec<_> = (0..n).map(|i| owner(i * 3 + 1, 1 + (next() % 3) as u8)).collect();
         let mut groups = Groups::new(Proof::record([&[], &[]], &owners));
         for _ in 0..128 {
             let id = next() % 200;
-            groups.updates.insert(
-                id,
-                owner(
-                    if next() % 7 == 0 { id + 1000 } else { id },
-                    (next() % 4) as u8,
-                ),
-            );
+            groups.updates.insert(id, owner(if next() % 7 == 0 { id + 1000 } else { id }, (next() % 4) as u8));
             for mask in [0, 1, 2, 3, 4, 255] {
                 for count in [0, n as usize, n as usize * 3 + 3] {
-                    assert_eq!(
-                        groups.participants(mask, count),
-                        reference(&groups, mask, count)
-                    );
+                    assert_eq!(groups.participants(mask, count), reference(&groups, mask, count));
                 }
             }
         }

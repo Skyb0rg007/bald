@@ -13,28 +13,13 @@ fn leb(out: &mut Vec<u8>, mut value: u64) {
     }
 }
 
-fn input(
-    count: usize,
-    shapes: usize,
-    rich: bool,
-    endian: Endian,
-    spelling: &str,
-) -> (Vec<u8>, Vec<u8>) {
+fn input(count: usize, shapes: usize, rich: bool, endian: Endian, spelling: &str) -> (Vec<u8>, Vec<u8>) {
     let mut abbreviations = Vec::new();
     for shape in 0..shapes {
         leb(&mut abbreviations, shape as u64 + 1);
         leb(&mut abbreviations, 0x2e + shape as u64);
         for (index, form) in [(3, 0x13), (1, 0x0b)].into_iter().chain(
-            rich.then_some([
-                (5, 0x07),
-                (6, 0x06),
-                (7, 0x05),
-                (8, 0x0b),
-                (9, 0x0f),
-                (10, 0x19),
-            ])
-            .into_iter()
-            .flatten(),
+            rich.then_some([(5, 0x07), (6, 0x06), (7, 0x05), (8, 0x0b), (9, 0x0f), (10, 0x19)]).into_iter().flatten(),
         ) {
             leb(&mut abbreviations, index);
             leb(&mut abbreviations, form);
@@ -78,16 +63,7 @@ fn input(
     bytes.extend_from_slice(&endian.bytes16(5));
     bytes.extend_from_slice(&[0, 0]);
     let bucket_count = u32::from(spelling == "nonascii");
-    for word in [
-        1,
-        0,
-        0,
-        bucket_count,
-        count as u32,
-        abbreviations.len() as u32,
-        0,
-        0,
-    ] {
+    for word in [1, 0, 0, bucket_count, count as u32, abbreviations.len() as u32, 0, 0] {
         bytes.extend_from_slice(&endian.bytes32(word));
     }
     if bucket_count != 0 {
@@ -127,11 +103,7 @@ pub fn run() {
         "big" => (16384, 16, true, Endian::Big),
         _ => panic!("unknown case: {case}"),
     };
-    let spelling = if case == "nonascii-big" {
-        "nonascii"
-    } else {
-        case
-    };
+    let spelling = if case == "nonascii-big" { "nonascii" } else { case };
     let (mut bytes, mut strings) = input(count, shapes, rich, endian, spelling);
     if case == "units" {
         bytes = bytes.repeat(256);
@@ -142,9 +114,7 @@ pub fn run() {
     }
     let output = merge(&bytes, &strings, endian).unwrap();
     let size = output.len();
-    let fingerprint = output.iter().fold(0u64, |hash, &byte| {
-        hash.wrapping_mul(31).wrapping_add(u64::from(byte))
-    });
+    let fingerprint = output.iter().fold(0u64, |hash, &byte| hash.wrapping_mul(31).wrapping_add(u64::from(byte)));
     // Re-read the generated tables; abbreviation codes may be reassigned
     // when the name order changes, so a second merge need not be identical.
     assert!(!merge(&output, &strings, endian).unwrap().is_empty());

@@ -39,11 +39,7 @@ pub enum Branch {
 /// The Thumb halfword at `at`, big-endian under `big`.
 pub fn halfword(bytes: &[u8], at: usize, big: bool) -> u32 {
     let pair = [bytes[at], bytes[at + 1]];
-    u32::from(if big {
-        u16::from_be_bytes(pair)
-    } else {
-        u16::from_le_bytes(pair)
-    })
+    u32::from(if big { u16::from_be_bytes(pair) } else { u16::from_le_bytes(pair) })
 }
 
 /// The 32-bit Thumb instruction at `at`, first halfword high.
@@ -54,20 +50,12 @@ pub fn thumb32(bytes: &[u8], at: usize, big: bool) -> u32 {
 /// The ARM instruction at `at`, big-endian under `big`.
 pub fn word(bytes: &[u8], at: usize, big: bool) -> u32 {
     let word = bytes[at..at + 4].try_into().unwrap();
-    if big {
-        u32::from_be_bytes(word)
-    } else {
-        u32::from_le_bytes(word)
-    }
+    if big { u32::from_be_bytes(word) } else { u32::from_le_bytes(word) }
 }
 
 /// Store the ARM instruction `insn` at `at`, big-endian under `big`.
 pub fn put_word(out: &mut [u8], at: usize, insn: u32, big: bool) {
-    out[at..at + 4].copy_from_slice(&if big {
-        insn.to_be_bytes()
-    } else {
-        insn.to_le_bytes()
-    });
+    out[at..at + 4].copy_from_slice(&if big { insn.to_be_bytes() } else { insn.to_le_bytes() });
 }
 
 fn is_32bit(first: u32) -> bool {
@@ -91,13 +79,7 @@ pub fn branch(insn: u32) -> Option<Branch> {
 /// Visit the offset of every branch in the Thumb code `start..end` of
 /// `bytes` (first byte at `address`; big-endian under `big`) that meets the
 /// erratum's conditions but the target's.
-pub fn scan(
-    bytes: &[u8],
-    address: u64,
-    (start, end): (usize, usize),
-    big: bool,
-    mut f: impl FnMut(usize),
-) {
+pub fn scan(bytes: &[u8], address: u64, (start, end): (usize, usize), big: bool, mut f: impl FnMut(usize)) {
     let end = end.min(bytes.len());
     if (address + start as u64) & !0xfff == (address + end as u64) & !0xfff {
         return;
@@ -107,9 +89,7 @@ pub fn scan(
     while at + 2 <= end {
         let first = halfword(bytes, at, big);
         let wide = is_32bit(first) && at + 4 <= end;
-        let kind = wide
-            .then(|| branch(first << 16 | halfword(bytes, at + 2, big)))
-            .flatten();
+        let kind = wide.then(|| branch(first << 16 | halfword(bytes, at + 2, big))).flatten();
         if (address + at as u64) & 0xfff == 0xffe && kind.is_some() && last_32bit && !last_branch {
             f(at);
         }
@@ -136,22 +116,14 @@ pub fn decode(insn: u32, at: u64) -> Option<(Branch, u64)> {
             ((raw << 7) as i32 >> 7) as i64
         }
     };
-    let pc = if kind == Branch::Blx {
-        (at + 4) & !3
-    } else {
-        at + 4
-    };
+    let pc = if kind == Branch::Blx { (at + 4) & !3 } else { at + 4 };
     Some((kind, pc.wrapping_add_signed(offset)))
 }
 
 /// `kind` at `at` to `target`, as (first, second) halfwords; `None` out of
 /// range.
 pub fn encode(kind: Branch, at: u64, target: u64) -> Option<(u16, u16)> {
-    let pc = if kind == Branch::Blx {
-        (at + 4) & !3
-    } else {
-        at + 4
-    };
+    let pc = if kind == Branch::Blx { (at + 4) & !3 } else { at + 4 };
     let offset = target.wrapping_sub(pc) as i64;
     if let Branch::Bcc(cond) = kind {
         if !(-(1 << 20)..1 << 20).contains(&offset) {
@@ -182,11 +154,7 @@ pub fn encode(kind: Branch, at: u64, target: u64) -> Option<(u16, u16)> {
 /// Store a 32-bit Thumb instruction, big-endian under `big`.
 pub fn put(out: &mut [u8], at: usize, (first, second): (u16, u16), big: bool) {
     let order = |half: u16| {
-        if big {
-            half.to_be_bytes()
-        } else {
-            half.to_le_bytes()
-        }
+        if big { half.to_be_bytes() } else { half.to_le_bytes() }
     };
     out[at..at + 2].copy_from_slice(&order(first));
     out[at + 2..at + 4].copy_from_slice(&order(second));
@@ -231,10 +199,7 @@ pub fn write(
                 false
             }
         }
-        Branch::B => match (
-            encode(Branch::B, stub_address, target),
-            encode(Branch::B, stub_address + 4, back),
-        ) {
+        Branch::B => match (encode(Branch::B, stub_address, target), encode(Branch::B, stub_address + 4, back)) {
             (Some(branch), Some(back)) => {
                 put(&mut code, 0, branch, false);
                 put(&mut code, 4, back, false);
@@ -295,11 +260,7 @@ pub fn write_v4bx(
         return false;
     }
     let register = insn & 0xf;
-    let glue = [
-        0xe310_0001 | register << 16,
-        0x01a0_f000 | register,
-        0xe12f_ff10 | register,
-    ];
+    let glue = [0xe310_0001 | register << 16, 0x01a0_f000 | register, 0xe12f_ff10 | register];
     for (i, &word) in glue.iter().enumerate() {
         put_word(out, stub + i * 4, word, false);
     }
@@ -323,34 +284,19 @@ mod tests {
         // bl 0x1800 at 0x1ffe, stub at 0x3000: the site calls the stub,
         // which goes on to the target, so LR stays in the caller.
         let mut out = [0u8; 0x1010];
-        put(
-            &mut out,
-            0xffe,
-            encode(Branch::Bl, 0x1ffe, 0x1800).unwrap(),
-            false,
-        );
+        put(&mut out, 0xffe, encode(Branch::Bl, 0x1ffe, 0x1800).unwrap(), false);
         assert!(write(&mut out, (0xffe, 0x1ffe), (0x1004, 0x3000), false));
         let site = thumb32(&out, 0xffe, false);
         assert_eq!(decode(site, 0x1ffe), Some((Branch::Bl, 0x3000)));
         let stub = thumb32(&out, 0x1004, false);
         assert_eq!(decode(stub, 0x3000), Some((Branch::B, 0x1800)));
         // A BLX to ARM code at 0x1800: the stub interworks by `bx ip`.
-        put(
-            &mut out,
-            0xffe,
-            encode(Branch::Blx, 0x1ffe, 0x1800).unwrap(),
-            false,
-        );
+        put(&mut out, 0xffe, encode(Branch::Blx, 0x1ffe, 0x1800).unwrap(), false);
         assert!(write(&mut out, (0xffe, 0x1ffe), (0x1004, 0x3000), false));
         let site = thumb32(&out, 0xffe, false);
         assert_eq!(decode(site, 0x1ffe), Some((Branch::Bl, 0x3000)));
         // movw ip, #0xe7f4; movt ip, #0xffff; add ip, pc; bx ip
-        assert_eq!(
-            out[0x1004..0x1010],
-            [
-                0x4e, 0xf2, 0xf4, 0x7c, 0xcf, 0xf6, 0xff, 0x7c, 0xfc, 0x44, 0x60, 0x47
-            ]
-        );
+        assert_eq!(out[0x1004..0x1010], [0x4e, 0xf2, 0xf4, 0x7c, 0xcf, 0xf6, 0xff, 0x7c, 0xfc, 0x44, 0x60, 0x47]);
     }
 
     #[test]
@@ -359,11 +305,7 @@ mod tests {
             for target in [0x1_0000u64, 0x8ffe, 0x2_0004] {
                 let (first, second) = encode(kind, 0x8ffe, target).unwrap();
                 let insn = u32::from(first) << 16 | u32::from(second);
-                assert_eq!(
-                    decode(insn, 0x8ffe),
-                    Some((kind, target)),
-                    "{kind:?} {target:#x}"
-                );
+                assert_eq!(decode(insn, 0x8ffe), Some((kind, target)), "{kind:?} {target:#x}");
             }
         }
         let (first, second) = encode(Branch::Blx, 0x8ffe, 0x2_0000).unwrap();
@@ -374,13 +316,7 @@ mod tests {
     #[test]
     fn miscellaneous_control_is_no_branch() {
         // nop.w, dmb ish, mrs r0, apsr, eret, msr apsr_nzcvq, r0.
-        for insn in [
-            0xf3af_8000,
-            0xf3bf_8f5b,
-            0xf3ef_8000,
-            0xf3de_8f00,
-            0xf380_8800,
-        ] {
+        for insn in [0xf3af_8000, 0xf3bf_8f5b, 0xf3ef_8000, 0xf3de_8f00, 0xf380_8800] {
             assert_eq!(super::branch(insn), None, "{insn:#x}");
         }
         assert_eq!(super::branch(0xf040_8000), Some(Branch::Bcc(1)));

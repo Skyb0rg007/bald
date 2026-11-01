@@ -25,27 +25,14 @@ pub fn compiler(program: &OsStr) -> Result<Vec<OsString>> {
             "-Xlinker".into(),
             "/nodefaultlib:libcmt".into(),
         ];
-        for name in
-            query(&["--libnames", "--link-shared", "lto", "all-targets"])?.split_whitespace()
-        {
+        for name in query(&["--libnames", "--link-shared", "lto", "all-targets"])?.split_whitespace() {
             flags.push(libdir.join(Path::new(name).with_extension("lib")).into());
         }
-        flags.extend(
-            query(&["--system-libs"])?
-                .split_whitespace()
-                .map(Into::into),
-        );
+        flags.extend(query(&["--system-libs"])?.split_whitespace().map(Into::into));
         return Ok(flags);
     }
-    let mut arguments = vec![
-        "--cxxflags",
-        "--ldflags",
-        "--system-libs",
-        "--libs",
-        "--link-shared",
-        "lto",
-        "all-targets",
-    ];
+    let mut arguments =
+        vec!["--cxxflags", "--ldflags", "--system-libs", "--libs", "--link-shared", "lto", "all-targets"];
     if windows && query(&["--quote-paths", "--version"]).is_ok() {
         arguments.insert(0, "--quote-paths");
     }
@@ -58,12 +45,7 @@ pub fn compiler(program: &OsStr) -> Result<Vec<OsString>> {
     // ELF/Mach-O helpers can locate their shared LLVM without PATH. The
     // Windows loader uses the selected SDK's bin directory instead.
     if !windows {
-        flags.extend([
-            "-Xlinker".into(),
-            "-rpath".into(),
-            "-Xlinker".into(),
-            query(&["--libdir"])?.into(),
-        ]);
+        flags.extend(["-Xlinker".into(), "-rpath".into(), "-Xlinker".into(), query(&["--libdir"])?.into()]);
         if host.contains("apple") {
             flags.push("-Wl,-headerpad_max_install_names".into());
         }
@@ -81,12 +63,8 @@ pub(crate) fn path(path: &Path) -> PathBuf {
         let mut parts = path.components();
         if let Some(Component::Prefix(prefix)) = parts.next() {
             let root = match prefix.kind() {
-                Prefix::VerbatimDisk(drive) => {
-                    Some(PathBuf::from(format!("{}:\\", char::from(drive))))
-                }
-                Prefix::VerbatimUNC(server, share) => {
-                    Some(Path::new(r"\\").join(server).join(share))
-                }
+                Prefix::VerbatimDisk(drive) => Some(PathBuf::from(format!("{}:\\", char::from(drive)))),
+                Prefix::VerbatimUNC(server, share) => Some(Path::new(r"\\").join(server).join(share)),
                 _ => None,
             };
             if let Some(mut root) = root {
@@ -105,19 +83,10 @@ mod tests {
     #[test]
     fn compiler_paths_support_drive_and_network_prefixes() {
         for (input, expected) in [
-            (
-                r"\\?\C:\SDK with spaces\adapter\main.cpp",
-                r"C:\SDK with spaces\adapter\main.cpp",
-            ),
-            (
-                r"\\?\UNC\server\SDK share\main.cpp",
-                r"\\server\SDK share\main.cpp",
-            ),
+            (r"\\?\C:\SDK with spaces\adapter\main.cpp", r"C:\SDK with spaces\adapter\main.cpp"),
+            (r"\\?\UNC\server\SDK share\main.cpp", r"\\server\SDK share\main.cpp"),
         ] {
-            assert_eq!(
-                super::path(std::path::Path::new(input)),
-                std::path::Path::new(expected)
-            );
+            assert_eq!(super::path(std::path::Path::new(input)), std::path::Path::new(expected));
         }
     }
 }

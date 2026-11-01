@@ -7,11 +7,7 @@ use std::process::Command;
 
 fn checked(command: &mut Command) -> String {
     let output = command.output().unwrap();
-    assert!(
-        output.status.success(),
-        "{}",
-        String::from_utf8_lossy(&output.stderr)
-    );
+    assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
     String::from_utf8(output.stderr).unwrap()
 }
 fn compile(dir: &Path, output: &Path, source: &str) {
@@ -46,35 +42,16 @@ fn link(dir: &Path, objects: &[&Path], flags: &[String], fresh: bool) -> String 
         ])
         .args(flags)
         .args(objects)
-        .env(
-            "BALD_CACHE",
-            if fresh {
-                "0".into()
-            } else {
-                dir.join("cache").into_os_string()
-            },
-        );
+        .env("BALD_CACHE", if fresh { "0".into() } else { dir.join("cache").into_os_string() });
     checked(&mut command)
 }
 fn instruction(image: &Path, name: &str) -> u32 {
     let bytes = std::fs::read(image).unwrap();
-    let symbol = symbol_table(&bytes)
-        .into_iter()
-        .find(|s| s.name == name)
-        .unwrap();
-    u32::from_le_bytes(
-        read_at_vmaddr(&bytes, symbol.n_value, 4)
-            .unwrap()
-            .try_into()
-            .unwrap(),
-    )
+    let symbol = symbol_table(&bytes).into_iter().find(|s| s.name == name).unwrap();
+    u32::from_le_bytes(read_at_vmaddr(&bytes, symbol.n_value, 4).unwrap().try_into().unwrap())
 }
 fn archive(dir: &Path) {
-    checked(
-        Command::new("llvm-ar")
-            .current_dir(dir)
-            .args(["rcs", "libvalue.a", "value.o"]),
-    );
+    checked(Command::new("llvm-ar").current_dir(dir).args(["rcs", "libvalue.a", "value.o"]));
 }
 fn value(value: u32) -> String {
     format!(".text\n.globl _value\n_value: mov w0,#{value}\nret\n")
@@ -88,11 +65,7 @@ fn a_stale_archive_snapshot_cannot_skip_a_reverted_member() {
     let temp = tempfile::tempdir().unwrap();
     let dir = temp.path();
     std::fs::create_dir(dir.join("fresh")).unwrap();
-    compile(
-        dir,
-        Path::new("entry.o"),
-        ".text\n.globl _entry\n_entry: b _value\n",
-    );
+    compile(dir, Path::new("entry.o"), ".text\n.globl _entry\n_entry: b _value\n");
     compile(dir, Path::new("value.o"), &value(42));
     archive(dir);
     let objects = [Path::new("entry.o"), Path::new("libvalue.a")];
@@ -109,25 +82,15 @@ fn a_stale_archive_snapshot_cannot_skip_a_reverted_member() {
     archive(dir);
     let log = link(dir, &objects, &[], false);
     link(dir, &objects, &[], true);
-    assert_eq!(
-        instruction(&dir.join("out"), "_value"),
-        instruction(&dir.join("fresh/out"), "_value"),
-        "{log}"
-    );
-    assert!(
-        log.contains("patch snapshot describes another image"),
-        "{log}"
-    );
+    assert_eq!(instruction(&dir.join("out"), "_value"), instruction(&dir.join("fresh/out"), "_value"), "{log}");
+    assert!(log.contains("patch snapshot describes another image"), "{log}");
     // Freshly published generations must still support consecutive patches.
     for n in [44, 45] {
         compile(dir, Path::new("value.o"), &value(n));
         archive(dir);
         let log = link(dir, &objects, &[], false);
         assert!(log.contains("patch-link:"), "{log}");
-        assert_eq!(
-            instruction(&dir.join("out"), "_value"),
-            0x5280_0000 | (n << 5)
-        );
+        assert_eq!(instruction(&dir.join("out"), "_value"), 0x5280_0000 | (n << 5));
     }
 }
 #[test]
@@ -145,48 +108,24 @@ fn revived_objects_and_archive_members_are_read_through_chroot() {
         let host = dir.join("helper.o");
         let rooted = root.join(host.strip_prefix("/").unwrap());
         std::fs::create_dir_all(rooted.parent().unwrap()).unwrap();
-        let helper = |n| {
-            format!(".text\n.globl _needed\n.private_extern _needed\n_needed: mov w0,#{n}\nret\n")
-        };
+        let helper = |n| format!(".text\n.globl _needed\n.private_extern _needed\n_needed: mov w0,#{n}\nret\n");
         compile(dir, &host, &helper(99));
         compile(dir, &rooted, &helper(42));
         let input = if archived {
             // Whole-archive loading records the stripped definer for later revival.
             let archive = dir.join("helper.a");
-            checked(
-                Command::new("llvm-ar")
-                    .args(["rcs"])
-                    .arg(&archive)
-                    .arg(&host),
-            );
+            checked(Command::new("llvm-ar").args(["rcs"]).arg(&archive).arg(&host));
             let rooted_archive = root.join(archive.strip_prefix("/").unwrap());
-            checked(
-                Command::new("llvm-ar")
-                    .args(["rcs"])
-                    .arg(&rooted_archive)
-                    .arg(&rooted),
-            );
+            checked(Command::new("llvm-ar").args(["rcs"]).arg(&rooted_archive).arg(&rooted));
             archive
         } else {
             host
         };
-        let flags = vec![
-            format!("--chroot={}", root.display()),
-            "-dead_strip".into(),
-            "-all_load".into(),
-        ];
+        let flags = vec![format!("--chroot={}", root.display()), "-dead_strip".into(), "-all_load".into()];
         let objects = [Path::new("/entry.o"), input.as_path()];
-        compile(
-            dir,
-            &root.join("entry.o"),
-            ".text\n.globl _entry\n_entry: mov w0,#1\nret\n",
-        );
+        compile(dir, &root.join("entry.o"), ".text\n.globl _entry\n_entry: mov w0,#1\nret\n");
         link(dir, &objects, &flags, false);
-        compile(
-            dir,
-            &root.join("entry.o"),
-            ".text\n.globl _entry\n_entry: b _needed\n",
-        );
+        compile(dir, &root.join("entry.o"), ".text\n.globl _entry\n_entry: b _needed\n");
         let log = link(dir, &objects, &flags, false);
         assert!(log.contains("patch-link:"), "{log}");
         link(dir, &objects, &flags, true);

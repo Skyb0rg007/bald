@@ -9,12 +9,7 @@ fn an_oversized_candidate_rebuilds_without_bypassing_the_byte_limit() {
     assert_eq!(PRODUCTION.max_rehash_bytes(), 64 << 20);
     let temp = tempfile::tempdir().unwrap();
     let dir = temp.path();
-    compile_asm(
-        dir,
-        "x86_64-linux-gnu",
-        "entry",
-        ".text\n.globl entry\nentry: ret\n",
-    );
+    compile_asm(dir, "x86_64-linux-gnu", "entry", ".text\n.globl entry\nentry: ret\n");
     for (name, value) in [("base", 1), ("body", 2)] {
         // The large stripped section keeps this a large-input, small-output
         // test. The allocated payload still changes the resulting bytes.

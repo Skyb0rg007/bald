@@ -35,9 +35,7 @@ fn branch_range_and_alignment_checks_precede_writes() {
                         let result = match (lld, big_endian) {
                             (false, false) => apply::<false>(&mut bytes, input, &err),
                             (false, true) => apply::<true>(&mut bytes, input, &err),
-                            (true, false) => {
-                                apply_with_mode::<false>(&mut bytes, input, true, &err)
-                            }
+                            (true, false) => apply_with_mode::<false>(&mut bytes, input, true, &err),
                             (true, true) => apply_with_mode::<true>(&mut bytes, input, true, &err),
                         };
                         // Both references truncate B/BL/TBZ; GNU also truncates B.cond.
@@ -58,9 +56,8 @@ fn branch_range_and_alignment_checks_precede_writes() {
                         let word = u32::from_le_bytes(bytes[1..5].try_into().unwrap());
                         let modulus = 1u32 << bits;
                         let field = (word >> lsb) % modulus;
-                        let signed = (i64::from(field) + i64::from(modulus / 2))
-                            % i64::from(modulus)
-                            - i64::from(modulus / 2);
+                        let signed =
+                            (i64::from(field) + i64::from(modulus / 2)) % i64::from(modulus) - i64::from(modulus / 2);
                         assert_eq!(signed * 4, displacement & !3);
                         for bit in 0..32 {
                             if !(lsb..lsb + bits).contains(&bit) {

@@ -1,9 +1,7 @@
 //! Input roots from GNU PE's built-in script; associative COMDATs keep owners.
 pub(super) fn keep(name: &[u8], replacement: bool) -> bool {
     if replacement {
-        return [b".ctors".as_slice(), b".dtors", b".vectors"]
-            .iter()
-            .any(|prefix| name.starts_with(prefix));
+        return [b".ctors".as_slice(), b".dtors", b".vectors"].iter().any(|prefix| name.starts_with(prefix));
     }
     if name.starts_with(b".text") {
         return false;
@@ -42,24 +40,12 @@ mod tests {
     use super::keep;
     #[test]
     fn script_roots_do_not_root_ordinary_code_data_or_ident() {
-        for name in [
-            b".data$x".as_slice(),
-            b".rdata$x",
-            b".rdata$zzz",
-            b".text$unused",
-            b".bss$x",
-        ] {
+        for name in [b".data$x".as_slice(), b".rdata$x", b".rdata$zzz", b".text$unused", b".bss$x"] {
             assert!(!keep(name, false));
         }
-        for name in [
-            b".CRT$XCU".as_slice(),
-            b".idata$5",
-            b".tls$AAA",
-            b".ctors.10",
-            b".rsrc$01",
-            b".pdata$f",
-            b".xdata$f",
-        ] {
+        for name in
+            [b".CRT$XCU".as_slice(), b".idata$5", b".tls$AAA", b".ctors.10", b".rsrc$01", b".pdata$f", b".xdata$f"]
+        {
             assert!(keep(name, false));
         }
     }
@@ -69,13 +55,7 @@ mod tests {
 mod replacement_tests {
     #[test]
     fn replacement_script_owns_keep_policy() {
-        for name in [
-            b".CRT$XIU".as_slice(),
-            b".tls$AAA",
-            b".eh_frame",
-            b".pdata",
-            b".idata$5",
-        ] {
+        for name in [b".CRT$XIU".as_slice(), b".tls$AAA", b".eh_frame", b".pdata", b".idata$5"] {
             assert!(super::keep(name, false));
             assert!(!super::keep(name, true));
         }

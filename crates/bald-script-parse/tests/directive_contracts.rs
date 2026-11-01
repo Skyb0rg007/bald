@@ -7,37 +7,17 @@ fn parse_for(text: &str, lld: bool) -> bald_script_types::Script {
 #[test]
 fn output_format_requires_one_or_three_comma_separated_names() {
     for lld in [false, true] {
-        for args in [
-            "",
-            "\"elf64-x86-64\",",
-            "\"a\",\"b\"",
-            "a b",
-            "\"a\",,\"b\"",
-            "\"a\",\"b\",\"c\",\"d\"",
-        ] {
-            assert!(
-                parse_linking_for(&format!("OUTPUT_FORMAT({args})"), None, false, lld).is_err(),
-                "{args}"
-            );
+        for args in ["", "\"elf64-x86-64\",", "\"a\",\"b\"", "a b", "\"a\",,\"b\"", "\"a\",\"b\",\"c\",\"d\""] {
+            assert!(parse_linking_for(&format!("OUTPUT_FORMAT({args})"), None, false, lld).is_err(), "{args}");
         }
-        assert_eq!(
-            parse_for("OUTPUT_FORMAT(a , b , c)", lld).target_constraints,
-            ["a,b,c"]
-        );
+        assert_eq!(parse_for("OUTPUT_FORMAT(a , b , c)", lld).target_constraints, ["a,b,c"]);
     }
 }
 
 #[test]
 fn frontend_specific_top_level_directives_are_gated() {
-    for text in [
-        "FORCE_COMMON_ALLOCATION",
-        "FORCE_GROUP_ALLOCATION",
-        "LD_FEATURE(\"SANE_EXPR\")",
-    ] {
-        assert!(
-            parse_linking_for(text, None, false, true).is_err(),
-            "{text}"
-        );
+    for text in ["FORCE_COMMON_ALLOCATION", "FORCE_GROUP_ALLOCATION", "LD_FEATURE(\"SANE_EXPR\")"] {
+        assert!(parse_linking_for(text, None, false, true).is_err(), "{text}");
         assert!(parse(text).is_ok(), "{text}");
     }
     let text = "OVERWRITE_SECTIONS { .extra : { BYTE(1) } }";
@@ -48,24 +28,12 @@ fn frontend_specific_top_level_directives_are_gated() {
 #[test]
 fn target_validation_preserves_frontend_and_application_policy() {
     for name in ["elf", "elfgarbage", "elf_i386", "elf64-x86-64-typo"] {
-        assert_eq!(
-            parse_for(&format!("TARGET({name})"), false)
-                .invalid_target
-                .as_deref(),
-            Some(name)
-        );
-        assert!(
-            parse_for(&format!("TARGET({name})"), true)
-                .invalid_target
-                .is_none()
-        );
+        assert_eq!(parse_for(&format!("TARGET({name})"), false).invalid_target.as_deref(), Some(name));
+        assert!(parse_for(&format!("TARGET({name})"), true).invalid_target.is_none());
     }
     assert!(parse_for("TARGET(default)", false).invalid_target.is_none());
     assert!(parse_linking_for("TARGET(default)", None, false, true).is_err());
-    let script = parse_for(
-        "TARGET(binary) INPUT(blob) TARGET(elf64-x86-64) INPUT(object)",
-        false,
-    );
+    let script = parse_for("TARGET(binary) INPUT(blob) TARGET(elf64-x86-64) INPUT(object)", false);
     assert!(script.inputs[0].binary);
     assert!(!script.inputs[1].binary);
 }
@@ -90,15 +58,10 @@ fn gnu_phdr_types_accept_expressions_with_script_mode_radix() {
         ("0x100000001", 1),
         ("-1", u32::MAX),
     ] {
-        let script = parse(&format!(
-            "PHDRS {{ text {expression} FLAGS(5); }} SECTIONS {{ .text : {{ *(.text) }} :text }}"
-        ))
-        .unwrap();
-        assert_eq!(
-            script.sections.unwrap().phdrs()[0].p_type,
-            expected,
-            "{expression}"
-        );
+        let script =
+            parse(&format!("PHDRS {{ text {expression} FLAGS(5); }} SECTIONS {{ .text : {{ *(.text) }} :text }}"))
+                .unwrap();
+        assert_eq!(script.sections.unwrap().phdrs()[0].p_type, expected, "{expression}");
     }
     for expression in [
         "foo",
@@ -112,10 +75,7 @@ fn gnu_phdr_types_accept_expressions_with_script_mode_radix() {
         "ALIGN(1)",
         "ALIGNOF(.absent)",
     ] {
-        assert!(
-            parse(&format!("foo = 1; PHDRS {{ text {expression}; }}")).is_err(),
-            "{expression}"
-        );
+        assert!(parse(&format!("foo = 1; PHDRS {{ text {expression}; }}")).is_err(), "{expression}");
     }
     // Leading-zero PHDR literals share the GNU expression octal conversion.
     let expr = bald_script_parse::parse_expression("010").unwrap();
@@ -132,31 +92,20 @@ fn output_format_unquoted_commas_follow_frontend_lexing() {
         assert!(parse(source).unwrap().invalid_output_format.is_some());
     }
     assert!(parse("OUTPUT_FORMAT(elf64-x86-64, elf64-x86-64, elf64-x86-64)").is_err());
-    assert!(
-        parse_linking_for(
-            "OUTPUT_FORMAT(elf64-x86-64,elf64-x86-64,elf64-x86-64)",
-            None,
-            false,
-            true
-        )
-        .is_ok()
-    );
+    assert!(parse_linking_for("OUTPUT_FORMAT(elf64-x86-64,elf64-x86-64,elf64-x86-64)", None, false, true).is_ok());
     assert!(parse("OUTPUT_FORMAT(elf64-x86-64 , elf64-x86-64 , elf64-x86-64)").is_ok());
 }
 
 #[test]
 fn output_format_skips_noise_before_quoted_names() {
-    assert!(parse("OUTPUT_FORMAT( /* first */ \"elf64-x86-64\", /* second */ \"elf64-x86-64\", \"elf64-x86-64\")").is_ok());
+    assert!(
+        parse("OUTPUT_FORMAT( /* first */ \"elf64-x86-64\", /* second */ \"elf64-x86-64\", \"elf64-x86-64\")").is_ok()
+    );
 }
 
 #[test]
 fn gnu_unknown_non_elf_targets_defer_validation_to_explicit_application() {
-    assert_eq!(
-        parse_for("TARGET(garbage)", false)
-            .invalid_target
-            .as_deref(),
-        Some("garbage")
-    );
+    assert_eq!(parse_for("TARGET(garbage)", false).invalid_target.as_deref(), Some("garbage"));
     assert!(parse_linking_for("TARGET(garbage)", None, false, true).is_err());
 }
 

@@ -47,34 +47,17 @@ fn reference(
         let narrow_a: Vec<Rela32>;
         let class = Class::of(arch.is_32bit());
         let bytes = if arch.is_32bit() && arch.uses_rela() {
-            narrow_a = rel
-                .entries
-                .iter()
-                .map(Rela32::try_from)
-                .collect::<Result<_, _>>()
-                .unwrap();
+            narrow_a = rel.entries.iter().map(Rela32::try_from).collect::<Result<_, _>>().unwrap();
             bytemuck::cast_slice(&narrow_a)
         } else if arch.is_32bit() {
-            narrow = rel
-                .entries
-                .iter()
-                .map(Rel32::try_from)
-                .collect::<Result<_, _>>()
-                .unwrap();
+            narrow = rel.entries.iter().map(Rel32::try_from).collect::<Result<_, _>>().unwrap();
             bytemuck::cast_slice(&narrow)
         } else {
             bytemuck::cast_slice(&rel.entries)
         };
         out[start..start + bytes.len()].copy_from_slice(bytes);
         if arch.big_endian() {
-            swap_records(
-                &mut out[start..start + bytes.len()],
-                if arch.uses_rela() {
-                    class.rela
-                } else {
-                    class.rel
-                },
-            );
+            swap_records(&mut out[start..start + bytes.len()], if arch.uses_rela() { class.rela } else { class.rel });
         }
     }
     for write in writes {
@@ -116,23 +99,13 @@ fn main() {
     let mut sections = vec![section(13, shape == "nobits"), section(0, false)];
     let mut writes = Vec::new();
     for i in 0..sites {
-        let size = if shape == "scalar" {
-            1 << (i % 4)
-        } else {
-            length
-        };
+        let size = if shape == "scalar" { 1 << (i % 4) } else { length };
         let pattern_len = if shape == "scalar" { size } else { width };
         writes.push(ScriptWrite {
             out_sec: OutputSectionId::from_u32(0),
-            offset: if shape == "overlap" {
-                i as u64
-            } else {
-                (i * (length + 3)) as u64
-            },
+            offset: if shape == "overlap" { i as u64 } else { (i * (length + 3)) as u64 },
             len: size as u64,
-            pattern: (0..pattern_len)
-                .map(|j| (j as u8).wrapping_mul(37).wrapping_add(i as u8))
-                .collect(),
+            pattern: (0..pattern_len).map(|j| (j as u8).wrapping_mul(37).wrapping_add(i as u8)).collect(),
         });
     }
     let mut output = vec![0xa5; (sites * (length + 3) + 32).max(2048)];
@@ -144,11 +117,7 @@ fn main() {
             section: OutputSectionId::from_u32(1),
             target: OutputSectionId::from_u32(0),
             entries: (0..32)
-                .map(|i| Rela {
-                    r_offset: i * 8,
-                    r_info: ((i % 7) << 32) | 1,
-                    r_addend: i as i64 - 5,
-                })
+                .map(|i| Rela { r_offset: i * 8, r_info: ((i % 7) << 32) | 1, r_addend: i as i64 - 5 })
                 .collect(),
         }]
     } else {
@@ -178,9 +147,7 @@ fn main() {
         black_box(&output);
     }
     assert_eq!(output, expected);
-    let fingerprint = output
-        .iter()
-        .fold(0u64, |h, &b| h.wrapping_mul(31).wrapping_add(u64::from(b)));
+    let fingerprint = output.iter().fold(0u64, |h, &b| h.wrapping_mul(31).wrapping_add(u64::from(b)));
     println!(
         "{{\"case\":\"{case}\",\"iterations\":{iterations},\"ns\":{},\"bytes\":{},\"sites\":{sites},\"fingerprint\":{fingerprint}}}",
         elapsed.as_nanos(),

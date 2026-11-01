@@ -185,10 +185,7 @@ pub fn notify_parent(fd: i32) -> std::io::Result<()> {
             break Err(if written < 0 {
                 std::io::Error::last_os_error()
             } else {
-                std::io::Error::new(
-                    std::io::ErrorKind::WriteZero,
-                    "failed to signal linker completion",
-                )
+                std::io::Error::new(std::io::ErrorKind::WriteZero, "failed to signal linker completion")
             });
         }
     })();
@@ -239,11 +236,7 @@ mod tests {
         }
         let mut command = std::process::Command::new(std::env::current_exe().unwrap());
         command
-            .args([
-                "--exact",
-                "tests::failed_link_fails_when_sigchld_is_ignored",
-                "--test-threads=1",
-            ])
+            .args(["--exact", "tests::failed_link_fails_when_sigchld_is_ignored", "--test-threads=1"])
             .env(CHILD, "1");
         // SAFETY: signal is async-signal-safe.
         unsafe {

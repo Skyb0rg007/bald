@@ -40,11 +40,7 @@ fn generic_machine_header_preserves_relocation_architecture_shape() {
             assert_eq!(bytes[5], if arch.big_endian() { 2 } else { 1 });
             let machine = [bytes[18], bytes[19]];
             assert_eq!(
-                if arch.big_endian() {
-                    u16::from_be_bytes(machine)
-                } else {
-                    u16::from_le_bytes(machine)
-                },
+                if arch.big_endian() { u16::from_be_bytes(machine) } else { u16::from_le_bytes(machine) },
                 output_machine
             );
             assert_eq!(layout.arch, arch);

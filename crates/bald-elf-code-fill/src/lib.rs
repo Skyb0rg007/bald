@@ -59,12 +59,7 @@ pub fn code_fill_for(arch: Arch, lld: bool, dst: &mut [u8], at: u64) {
         Arch::Riscv64 | Arch::Riscv32 | Arch::Riscv64Be | Arch::Riscv32Be => dst.fill(0),
         // Fixed-width instructions: a whole number of no-ops, and anything
         // left over is zeroed: the output may be an old image's mapping.
-        Arch::LoongArch64
-        | Arch::LoongArch32
-        | Arch::Ppc64
-        | Arch::Ppc64Be
-        | Arch::Ppc64V1
-        | Arch::Ppc32 => {
+        Arch::LoongArch64 | Arch::LoongArch32 | Arch::Ppc64 | Arch::Ppc64Be | Arch::Ppc64V1 | Arch::Ppc32 => {
             let nop: [u8; 4] = match arch {
                 Arch::LoongArch64 | Arch::LoongArch32 => la::NOP.to_le_bytes(),
                 Arch::Ppc64 => bald_elf_ppc64::NOP.to_le_bytes(),
@@ -115,12 +110,7 @@ fn unaligned_lead(dst: &mut [u8], at: u64, width: u64) -> (&mut [u8], &mut [u8])
 /// output. `contents` are (output section, start, end) within the section,
 /// in any order (an input may be placed before one copied earlier);
 /// `offsets` are the sections' file offsets. `None` if a gap is out of range.
-pub fn fill_gaps(
-    arch: Arch,
-    out: &mut [u8],
-    contents: Vec<(usize, u64, u64)>,
-    offsets: &[u64],
-) -> Option<()> {
+pub fn fill_gaps(arch: Arch, out: &mut [u8], contents: Vec<(usize, u64, u64)>, offsets: &[u64]) -> Option<()> {
     fill_gaps_for(arch, false, out, contents, offsets)
 }
 
@@ -181,10 +171,7 @@ mod tests {
     fn relocatable_gaps_are_found_whatever_order_inputs_were_copied_in() {
         // The second input is copied first: no-ops must not start from 0.
         let mut out = [0xaa; 16];
-        assert_eq!(
-            fill_gaps(Arch::Aarch64, &mut out, vec![(0, 8, 12), (0, 0, 2)], &[0]),
-            Some(())
-        );
+        assert_eq!(fill_gaps(Arch::Aarch64, &mut out, vec![(0, 8, 12), (0, 0, 2)], &[0]), Some(()));
         assert_eq!(out[..8], [0xaa, 0xaa, 0, 0, 0, 0, 0, 0]);
         assert_eq!(out[8..], [0xaa; 8]);
     }

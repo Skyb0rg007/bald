@@ -3,9 +3,7 @@ use bald_macho_ids::InputSectionId;
 use bald_macho_input::{MachoSection, parse_bytes};
 use bald_macho_live::{compute, compute_with_edges, unwind_edges};
 use bald_macho_live_state::index::names as index_names;
-use bald_macho_types::{
-    CPU_TYPE_ARM64, MH_MAGIC_64, MH_OBJECT, N_EXT, N_SECT, Nlist64, RelocationInfo,
-};
+use bald_macho_types::{CPU_TYPE_ARM64, MH_MAGIC_64, MH_OBJECT, N_EXT, N_SECT, Nlist64, RelocationInfo};
 
 #[test]
 fn reached_names_expand_once_without_consuming_unreached_names() {
@@ -43,17 +41,9 @@ fn reached_names_expand_once_without_consuming_unreached_names() {
             n_value: 0,
         })
         .collect();
-    object.sym_sect = [0, 3, 2, 1, 5]
-        .map(InputSectionId::from_usize_unchecked)
-        .to_vec();
-    let named = |symbol: u32| RelocationInfo {
-        r_address: 0,
-        r_info: (1 << 27) | symbol,
-    };
-    let local = |ordinal| RelocationInfo {
-        r_address: 0,
-        r_info: ordinal,
-    };
+    object.sym_sect = [0, 3, 2, 1, 5].map(InputSectionId::from_usize_unchecked).to_vec();
+    let named = |symbol: u32| RelocationInfo { r_address: 0, r_info: (1 << 27) | symbol };
+    let local = |ordinal| RelocationInfo { r_address: 0, r_info: ordinal };
     // The first section is dead. Its references must neither keep their
     // targets alive nor consume the shared name before a live reference.
     object.sections[0].relocs = vec![named(0), named(4)];
@@ -90,25 +80,12 @@ fn reached_names_expand_once_without_consuming_unreached_names() {
     // such as dylib exports. They must not introduce any roots.
     names.intern_unchecked(b"imported_only");
     for root in [b"entry".as_slice(), b"shared".as_slice()] {
-        let live = compute_with_edges(
-            &objects,
-            &[root],
-            false,
-            (&names, &object_names),
-            unwind_edges(&objects),
-            false,
-        );
+        let live = compute_with_edges(&objects, &[root], false, (&names, &object_names), unwind_edges(&objects), false);
         // "shared" is defined in sections 3 and 2 here and once in the
         // other object; only the definition resolution chooses, the
         // first (section 3), is reached through the name.
-        for (section, expected) in [false, true, false, true, true, false]
-            .into_iter()
-            .enumerate()
-        {
-            assert_eq!(
-                live.get(AtomId::from_indices_unchecked(0, section)),
-                Some(expected)
-            );
+        for (section, expected) in [false, true, false, true, true, false].into_iter().enumerate() {
+            assert_eq!(live.get(AtomId::from_indices_unchecked(0, section)), Some(expected));
         }
         let taken_name = |name: &[u8]| live.name_is_referenced(names.find(name).unwrap().index());
         assert!(taken_name(b"shared"));

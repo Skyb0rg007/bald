@@ -6,15 +6,11 @@ use std::io::Read;
 fn corpus_matches_wasm_ld_23() {
     let compressed: &[u8] = include_bytes!("data/wasm-ld-23.tsv.zst");
     let mut text = String::new();
-    ruzstd::decoding::StreamingDecoder::new(compressed)
-        .unwrap()
-        .read_to_string(&mut text)
-        .unwrap();
+    ruzstd::decoding::StreamingDecoder::new(compressed).unwrap().read_to_string(&mut text).unwrap();
     let mut count = 0;
     for line in text.lines() {
         let (symbol, expected) = line.split_once('\t').unwrap();
-        let actual = bald_itanium_demangle::demangle_llvm(symbol.as_bytes())
-            .unwrap_or_else(|| symbol.to_owned());
+        let actual = bald_itanium_demangle::demangle_llvm(symbol.as_bytes()).unwrap_or_else(|| symbol.to_owned());
         assert_eq!(actual, expected, "{symbol}");
         count += 1;
     }
@@ -24,19 +20,13 @@ fn corpus_matches_wasm_ld_23() {
 #[test]
 fn llvm_special_names_and_template_spacing() {
     for (symbol, expected) in [
-        (
-            "_Z1fIJiiEEvDTsZT_E",
-            "void f<int, int>(decltype(sizeof...(int, int)))",
-        ),
+        ("_Z1fIJiiEEvDTsZT_E", "void f<int, int>(decltype(sizeof...(int, int)))"),
         ("_Z1fIXsPiLi1ELi2EEEEvv", "void f<sizeof... (int, 1, 2)>()"),
         ("_ZN3BoxIS_IiEE1fEv", "Box<Box<int>>::f()"),
         ("_ZTH1x", "thread-local initialization routine for x"),
         ("_ZTW1x", "thread-local wrapper routine for x"),
         ("_ZZ1fvENKUlvE_clEv", "f()::'lambda'()::operator()() const"),
-        (
-            "_ZZ1fvENKUlvE0_clEv",
-            "f()::'lambda0'()::operator()() const",
-        ),
+        ("_ZZ1fvENKUlvE0_clEv", "f()::'lambda0'()::operator()() const"),
         ("_ZZ1fvEUt_", "f()::'unnamed'"),
         ("_ZTT1D", "VTT for D"),
         ("_ZTC1D0_1B", "construction vtable for B-in-D"),
@@ -54,20 +44,10 @@ fn llvm_special_names_and_template_spacing() {
         ("_ZN1a1bE.cold", "a::b (.cold)"),
         // Parameters keep their mangled spelling; `decltype` takes no space.
         ("_Z1fIiEvT_PDTclfp_EE", "void f<int>(int, decltype(fp())*)"),
-        (
-            "_Z1fIiEvT_PDTclfL0p0_EE",
-            "void f<int>(int, decltype(fp0())*)",
-        ),
-        (
-            "_Z1fIiEvT_PDTclfL0pK_EE",
-            "void f<int>(int, decltype(fp())*)",
-        ),
+        ("_Z1fIiEvT_PDTclfL0p0_EE", "void f<int>(int, decltype(fp0())*)"),
+        ("_Z1fIiEvT_PDTclfL0pK_EE", "void f<int>(int, decltype(fp())*)"),
     ] {
-        assert_eq!(
-            bald_itanium_demangle::demangle_llvm(symbol.as_bytes()).as_deref(),
-            Some(expected),
-            "{symbol}"
-        );
+        assert_eq!(bald_itanium_demangle::demangle_llvm(symbol.as_bytes()).as_deref(), Some(expected), "{symbol}");
     }
 }
 
@@ -82,8 +62,7 @@ fn expression_types_keep_llvm_substitution_numbers() {
         Some("decltype(sizeof (fp) + alignof (int)) sz<int>(int)")
     );
     assert_eq!(
-        bald_itanium_demangle::demangle_llvm(b"_Z7newexprIiEDTcmcmnw_T_Ena_A2_S0_EcvPS0_LDnEES0_")
-            .as_deref(),
+        bald_itanium_demangle::demangle_llvm(b"_Z7newexprIiEDTcmcmnw_T_Ena_A2_S0_EcvPS0_LDnEES0_").as_deref(),
         Some("decltype(new int, new[] int [2], (int*)(nullptr)) newexpr<int>(int)")
     );
 }

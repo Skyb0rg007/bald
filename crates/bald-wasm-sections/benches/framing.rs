@@ -18,9 +18,7 @@ fn previous(mut bytes: &[u8]) -> usize {
     let mut parser = Parser::new(0);
     let mut sum = 0;
     loop {
-        let Chunk::Parsed { payload, consumed } = parser.parse(bytes, true).unwrap() else {
-            panic!()
-        };
+        let Chunk::Parsed { payload, consumed } = parser.parse(bytes, true).unwrap() else { panic!() };
         bytes = &bytes[consumed..];
         if let Some((id, range)) = payload.as_section() {
             sum += id as usize + range.end as usize;

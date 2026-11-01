@@ -60,16 +60,12 @@ fn visit<'link>(
     for (index, unit) in raw.iter().enumerate() {
         let original = positions[index];
         let loaded = live.map(|rows| rows[original]);
-        let position = Place {
-            index: original,
-            extracted: extracted.map_or(0, |rows| rows[original]),
-        };
+        let position = Place { index: original, extracted: extracted.map_or(0, |rows| rows[original]) };
         match unit {
             RawInput::Object(object) => emit(Candidate::Object(object, position))?,
-            RawInput::Member(member) if loaded == Some(true) => emit(Candidate::Object(
-                parse_object(storage, member.name, member.data)?,
-                position,
-            ))?,
+            RawInput::Member(member) if loaded == Some(true) => {
+                emit(Candidate::Object(parse_object(storage, member.name, member.data)?, position))?
+            }
             RawInput::Member(member) if loaded.is_none() => {
                 emit(Candidate::Member(member.syms, member.name, position))?
             }
@@ -106,10 +102,7 @@ pub fn select<'link: 'names, 'names, 'keys>(
     let tiny = claimed.len() == 1 && claimed[0].symbols.len() <= 8;
     let mut preserve = |name: &[u8]| {
         if tiny {
-            return claimed[0]
-                .symbols
-                .iter()
-                .any(|symbol| defined(symbol.kind) && symbol.name == name);
+            return claimed[0].symbols.iter().any(|symbol| defined(symbol.kind) && symbol.name == name);
         }
         ir_names
             .get_or_insert_with(|| {
@@ -122,14 +115,8 @@ pub fn select<'link: 'names, 'names, 'keys>(
             })
             .contains(name)
     };
-    if !claimed
-        .iter()
-        .flat_map(|file| &file.symbols)
-        .any(|symbol| symbol.has_comdat)
-    {
-        visit(storage, raw, order, false, |candidate| {
-            candidate.record(native, None, &mut preserve)
-        })?;
+    if !claimed.iter().flat_map(|file| &file.symbols).any(|symbol| symbol.has_comdat) {
+        visit(storage, raw, order, false, |candidate| candidate.record(native, None, &mut preserve))?;
         return Ok(None);
     }
     let mut candidates = Vec::new();
@@ -140,45 +127,27 @@ pub fn select<'link: 'names, 'names, 'keys>(
     let objects: Vec<_> = candidates
         .iter()
         .filter_map(|candidate| match candidate {
-            Candidate::Object(object, position) => Some(NativeInput {
-                object,
-                position: *position,
-            }),
+            Candidate::Object(object, position) => Some(NativeInput { object, position: *position }),
             Candidate::Member(..) | Candidate::Summary(..) => None,
         })
         .collect();
     // A single IR file cannot lose to another IR group. For ordinary weak
     // groups keyed by their sole global, symbol resolution already selects
     // the same owner. Neither case needs a second table without native groups.
-    let simple = !objects
-        .iter()
-        .any(|file| file.object.comdat_groups.iter().any(|group| group.comdat))
+    let simple = !objects.iter().any(|file| file.object.comdat_groups.iter().any(|group| group.comdat))
         && (claimed.len() == 1
             || claimed.iter().all(|file| {
                 keys(file).is_empty()
-                    && file
-                        .symbols
-                        .iter()
-                        .filter(|symbol| symbol.has_comdat)
-                        .all(|symbol| symbol.kind == LDPK_WEAKDEF)
+                    && file.symbols.iter().filter(|symbol| symbol.has_comdat).all(|symbol| symbol.kind == LDPK_WEAKDEF)
             }));
     let selected = if simple {
         None
     } else {
         let ir: Vec<_> = claimed
             .iter()
-            .map(|file| IrInput {
-                position: file.position,
-                symbols: &file.symbols,
-                keys: keys(file),
-            })
+            .map(|file| IrInput { position: file.position, symbols: &file.symbols, keys: keys(file) })
             .collect();
-        Some(Selection::new(
-            storage.name_hash().keys(),
-            &objects,
-            &ir,
-            native.lld,
-        )?)
+        Some(Selection::new(storage.name_hash().keys(), &objects, &ir, native.lld)?)
     };
     for candidate in candidates {
         candidate.record(native, selected.as_ref(), &mut preserve)?;
@@ -214,12 +183,7 @@ pub fn preserve<'link, 'keys>(
         let origin = object.origin;
         *unit = storage.with_arena(|arena| {
             // SAFETY: both parsed metadata and original origin are link-owned.
-            RawInput::Object(unsafe {
-                arena.boxed_borrowed(bald_input_types::ObjectFile {
-                    origin,
-                    ..parsed.clone()
-                })
-            })
+            RawInput::Object(unsafe { arena.boxed_borrowed(bald_input_types::ObjectFile { origin, ..parsed.clone() }) })
         });
     }
     let objects: Vec<_> = raw[generated.clone()]
@@ -231,11 +195,7 @@ pub fn preserve<'link, 'keys>(
         .collect();
     let ir: Vec<_> = claimed
         .iter()
-        .map(|file| IrInput {
-            position: file.position,
-            symbols: &file.symbols,
-            keys: keys(file),
-        })
+        .map(|file| IrInput { position: file.position, symbols: &file.symbols, keys: keys(file) })
         .collect();
     let missing = selection.missing(&objects, &ir);
     if missing.is_empty() {

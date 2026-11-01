@@ -39,23 +39,13 @@ const WRITER: [&str; 7] = [
 ];
 
 impl<'a> ExportOrder<'a> {
-    pub fn new(
-        opts: &Options,
-        objects: &[Object<'a>],
-        active: &[bool],
-        needs_input_order: bool,
-    ) -> Self {
+    pub fn new(opts: &Options, objects: &[Object<'a>], active: &[bool], needs_input_order: bool) -> Self {
         let mut early = vec!["__wasm_call_ctors"];
         if !opts.pic() {
             early.push(opts.stack_pointer_name());
         }
         if opts.multithreaded() {
-            early.extend([
-                opts.tls_base_name(),
-                "__tls_size",
-                "__tls_align",
-                "__wasm_init_tls",
-            ]);
+            early.extend([opts.tls_base_name(), "__tls_size", "__tls_align", "__wasm_init_tls"]);
         }
         let mut first_seen = HashMap::new();
         // One non-memory export has no relative symbol order to recover.
@@ -67,15 +57,8 @@ impl<'a> ExportOrder<'a> {
             if !active[oi] || object.name.starts_with("<linker-") {
                 continue;
             }
-            for (si, s) in object
-                .symbols
-                .iter()
-                .enumerate()
-                .filter(|(_, s)| !s.local())
-            {
-                first_seen
-                    .entry(bald_wasm_wrap::wrap::output_name(opts, s.name))
-                    .or_insert((oi, si));
+            for (si, s) in object.symbols.iter().enumerate().filter(|(_, s)| !s.local()) {
+                first_seen.entry(bald_wasm_wrap::wrap::output_name(opts, s.name)).or_insert((oi, si));
             }
         }
         Self { early, first_seen }

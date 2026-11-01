@@ -30,10 +30,7 @@ mod tests {
             for length in [0, 1, 7, 15, 16, 31, 32, 63, 64, 127, 128, 255, 1024, 4096] {
                 let slice = &bytes[padding..padding + length];
                 for needle in 0..=255 {
-                    assert_eq!(
-                        super::find(needle, slice),
-                        slice.iter().position(|&b| b == needle)
-                    );
+                    assert_eq!(super::find(needle, slice), slice.iter().position(|&b| b == needle));
                 }
             }
         }
@@ -64,10 +61,7 @@ mod tests {
             }
             let _mapping = Mapping(mapping, page * 3);
             let middle = mapping.cast::<u8>().add(page);
-            assert_eq!(
-                libc::mprotect(middle.cast(), page, libc::PROT_READ | libc::PROT_WRITE),
-                0
-            );
+            assert_eq!(libc::mprotect(middle.cast(), page, libc::PROT_READ | libc::PROT_WRITE), 0);
             let bytes = std::slice::from_raw_parts_mut(middle, page);
             for length in 0..=page {
                 for start in [0, page - length] {

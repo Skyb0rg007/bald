@@ -42,14 +42,7 @@ fn resolution<'a>(keys: &'a NameHashKeys, globals: Vec<Global<'a>>) -> Resolutio
     }
 }
 
-fn section(
-    name: &[u8],
-    flags: u64,
-    sh_type: u32,
-    size: u64,
-    align: u64,
-    addr: u64,
-) -> OutputSection {
+fn section(name: &[u8], flags: u64, sh_type: u32, size: u64, align: u64, addr: u64) -> OutputSection {
     OutputSection {
         mbind_node: 0,
         name: name.into(),
@@ -76,9 +69,7 @@ fn script_ownership_is_typed_not_inferred_from_numeric_ranges() {
     let keys = context.keys();
     let mut resolution = resolution(keys, Vec::new());
     let storage = bald_input_storage::LinkStorage::new();
-    resolution.shards = (0..NSHARDS)
-        .map(|_| Shard::new_in(bald_input_storage::ArenaAlloc::new(&storage)))
-        .collect();
+    resolution.shards = (0..NSHARDS).map(|_| Shard::new_in(bald_input_storage::ArenaAlloc::new(&storage))).collect();
     let names: [&[u8]; 4] = [b"relative", b"absolute", b"dot", b"__start_foo"];
     let ids: Vec<_> = names
         .iter()
@@ -88,10 +79,7 @@ fn script_ownership_is_typed_not_inferred_from_numeric_ranges() {
             id
         })
         .collect();
-    let outsecs = vec![
-        section(b".text", 2, 1, 32, 8, 0x400000),
-        section(b"foo", 2, 1, 32, 8, 0x500000),
-    ];
+    let outsecs = vec![section(b".text", 2, 1, 32, 8, 0x400000), section(b"foo", 2, 1, 32, 8, 0x500000)];
     // The relative value is outside its owner; the absolute value is inside
     // it. Both references must retain their evaluated kind rather than use
     // an address-range guess. LLD intentionally ignores dot ownership here.
@@ -104,28 +92,17 @@ fn script_ownership_is_typed_not_inferred_from_numeric_ranges() {
     .into_iter()
     .collect();
     let sections = [
-        (
-            b"relative".to_vec(),
-            SymbolSection::Section(SectionRef::Name("foo".into())),
-        ),
+        (b"relative".to_vec(), SymbolSection::Section(SectionRef::Name("foo".into()))),
         (b"absolute".to_vec(), SymbolSection::Absolute),
-        (
-            b"dot".to_vec(),
-            SymbolSection::Section(SectionRef::Output(1)),
-        ),
+        (b"dot".to_vec(), SymbolSection::Section(SectionRef::Output(1))),
         (b"__start_foo".to_vec(), SymbolSection::Absolute),
     ]
     .into_iter()
     .collect();
-    let script = bald_script_parse::parse_linking_for(
-        "SECTIONS { foo : { dot = .; BYTE(1); } }",
-        None,
-        false,
-        true,
-    )
-    .unwrap()
-    .sections
-    .unwrap();
+    let script = bald_script_parse::parse_linking_for("SECTIONS { foo : { dot = .; BYTE(1); } }", None, false, true)
+        .unwrap()
+        .sections
+        .unwrap();
     for lld in [false, true] {
         record(
             &mut resolution,
@@ -135,10 +112,7 @@ fn script_ownership_is_typed_not_inferred_from_numeric_ranges() {
                 script: Some(&script),
                 page: 0x1000,
                 header_size: 64,
-                symbols: Some(bald_layout_script_state::ScriptSymbols {
-                    values: &values,
-                    sections: &sections,
-                }),
+                symbols: Some(bald_layout_script_state::ScriptSymbols { values: &values, sections: &sections }),
                 sections: &outsecs,
                 commons: &[],
                 common: None,
@@ -149,54 +123,16 @@ fn script_ownership_is_typed_not_inferred_from_numeric_ranges() {
         )
         .unwrap();
         assert_eq!(
-            target_section(
-                &[],
-                &resolution,
-                &[],
-                &outsecs,
-                0,
-                BoundPolicy::Final,
-                ids[0]
-            ),
+            target_section(&[], &resolution, &[], &outsecs, 0, BoundPolicy::Final, ids[0]),
             Some(TargetSection::Output(OutputSectionId::from_u32(1)))
         );
+        assert_eq!(target_section(&[], &resolution, &[], &outsecs, 0, BoundPolicy::Final, ids[1]), None);
         assert_eq!(
-            target_section(
-                &[],
-                &resolution,
-                &[],
-                &outsecs,
-                0,
-                BoundPolicy::Final,
-                ids[1]
-            ),
-            None
-        );
-        assert_eq!(
-            target_section(
-                &[],
-                &resolution,
-                &[],
-                &outsecs,
-                0,
-                BoundPolicy::Final,
-                ids[2]
-            ),
+            target_section(&[], &resolution, &[], &outsecs, 0, BoundPolicy::Final, ids[2]),
             (!lld).then_some(TargetSection::Output(OutputSectionId::from_u32(1)))
         );
         // Explicit ABSOLUTE also overrides a same-spelled synthetic bound.
-        assert_eq!(
-            target_section(
-                &[],
-                &resolution,
-                &[],
-                &outsecs,
-                0,
-                BoundPolicy::Final,
-                ids[3]
-            ),
-            None
-        );
+        assert_eq!(target_section(&[], &resolution, &[], &outsecs, 0, BoundPolicy::Final, ids[3]), None);
     }
 }
 
@@ -204,13 +140,7 @@ fn script_ownership_is_typed_not_inferred_from_numeric_ranges() {
 fn allocated_common_and_linker_bounds_have_explicit_owners() {
     let context = NameHashContext::default();
     let keys = context.keys();
-    let mut resolution = resolution(
-        keys,
-        vec![
-            Global::undefined(b"common"),
-            Global::undefined(b"__stop_foo"),
-        ],
-    );
+    let mut resolution = resolution(keys, vec![Global::undefined(b"common"), Global::undefined(b"__stop_foo")]);
     resolution.globals[0].def = Definition::Common { size: 8, align: 8 };
     resolution.globals[1].def = Definition::LinkerDefined;
     let outsecs = vec![section(b"foo", 2, 8, 16, 8, 0x500000)];
@@ -233,40 +163,13 @@ fn allocated_common_and_linker_bounds_have_explicit_owners() {
     )
     .unwrap();
     assert_eq!(
-        target_section(
-            &[],
-            &resolution,
-            &[],
-            &outsecs,
-            0,
-            BoundPolicy::Deferred,
-            GlobalId::from_u32(0)
-        ),
+        target_section(&[], &resolution, &[], &outsecs, 0, BoundPolicy::Deferred, GlobalId::from_u32(0)),
         Some(TargetSection::Output(OutputSectionId::from_u32(0)))
     );
-    assert_eq!(
-        target_section(
-            &[],
-            &resolution,
-            &[],
-            &outsecs,
-            0,
-            BoundPolicy::Deferred,
-            GlobalId::from_u32(1)
-        ),
-        None
-    );
+    assert_eq!(target_section(&[], &resolution, &[], &outsecs, 0, BoundPolicy::Deferred, GlobalId::from_u32(1)), None);
     for id in [0, 1] {
         assert_eq!(
-            target_section(
-                &[],
-                &resolution,
-                &[],
-                &outsecs,
-                0,
-                BoundPolicy::Final,
-                GlobalId::from_u32(id)
-            ),
+            target_section(&[], &resolution, &[], &outsecs, 0, BoundPolicy::Final, GlobalId::from_u32(id)),
             Some(TargetSection::Output(OutputSectionId::from_u32(0)))
         );
     }
@@ -278,9 +181,7 @@ fn lld_early_conditional_aliases_and_reassignments_preserve_typed_owners() {
     let keys = context.keys();
     let storage = bald_input_storage::LinkStorage::new();
     let mut resolution = resolution(keys, Vec::new());
-    resolution.shards = (0..NSHARDS)
-        .map(|_| Shard::new_in(bald_input_storage::ArenaAlloc::new(&storage)))
-        .collect();
+    resolution.shards = (0..NSHARDS).map(|_| Shard::new_in(bald_input_storage::ArenaAlloc::new(&storage))).collect();
     let names: [&[u8]; 10] = [
         b"dot",
         b"plus",
@@ -305,16 +206,10 @@ fn lld_early_conditional_aliases_and_reassignments_preserve_typed_owners() {
         "SECTIONS { foo : { dot = .; plus = . + 0; alias = plus; direct = ADDR(foo); choose_dot = . ? direct : dot; choose_section = . == 0 ? direct : ABSOLUTE(direct); forward = later; later = ADDR(foo); earlier = later; later = .; sentinel = (ABSOLUTE(.) - 1) == 0 ? direct : ABSOLUTE(direct); BYTE(1); } }",
         None, false, true,
     ).unwrap().sections.unwrap();
-    let values = names
-        .iter()
-        .map(|&name| (name.to_vec(), 0xdeadbeef))
-        .collect();
+    let values = names.iter().map(|&name| (name.to_vec(), 0xdeadbeef)).collect();
     // Final evaluation gives all these test inputs real sections. Early
     // diagnostic ownership must derive independently from the AST/order.
-    let sections = names
-        .iter()
-        .map(|&name| (name.to_vec(), SymbolSection::Section(SectionRef::Output(0))))
-        .collect();
+    let sections = names.iter().map(|&name| (name.to_vec(), SymbolSection::Section(SectionRef::Output(0)))).collect();
     let outputs = [section(b"foo", 2, 1, 16, 8, 0x500000)];
     record(
         &mut resolution,
@@ -324,10 +219,7 @@ fn lld_early_conditional_aliases_and_reassignments_preserve_typed_owners() {
             script: Some(&script),
             page: 0x1000,
             header_size: 64,
-            symbols: Some(bald_layout_script_state::ScriptSymbols {
-                values: &values,
-                sections: &sections,
-            }),
+            symbols: Some(bald_layout_script_state::ScriptSymbols { values: &values, sections: &sections }),
             sections: &outputs,
             commons: &[],
             common: None,
@@ -338,8 +230,7 @@ fn lld_early_conditional_aliases_and_reassignments_preserve_typed_owners() {
     )
     .unwrap();
     for (index, id) in ids.into_iter().enumerate() {
-        let expected = matches!(index, 3 | 5 | 8 | 9)
-            .then_some(TargetSection::Output(OutputSectionId::from_u32(0)));
+        let expected = matches!(index, 3 | 5 | 8 | 9).then_some(TargetSection::Output(OutputSectionId::from_u32(0)));
         assert_eq!(
             target_section(&[], &resolution, &[], &outputs, 0, BoundPolicy::Final, id),
             expected,
@@ -357,23 +248,12 @@ fn unallocated_common_uses_logical_owner_without_changing_symbol_values() {
             let keys = context.keys();
             let storage = bald_input_storage::LinkStorage::new();
             let mut resolution = resolution(keys, Vec::new());
-            resolution.shards = (0..NSHARDS)
-                .map(|_| Shard::new_in(bald_input_storage::ArenaAlloc::new(&storage)))
-                .collect();
-            let obj = intern_extra(
-                &mut resolution.shards,
-                &mut resolution.globals,
-                keys,
-                b"obj",
-            );
+            resolution.shards =
+                (0..NSHARDS).map(|_| Shard::new_in(bald_input_storage::ArenaAlloc::new(&storage))).collect();
+            let obj = intern_extra(&mut resolution.shards, &mut resolution.globals, keys, b"obj");
             resolution.globals[obj.index()].def = Definition::Common { size: 8, align: 8 };
             resolution.has_common = true;
-            let alias = intern_extra(
-                &mut resolution.shards,
-                &mut resolution.globals,
-                keys,
-                b"target",
-            );
+            let alias = intern_extra(&mut resolution.shards, &mut resolution.globals, keys, b"target");
             resolution.globals[alias.index()].def = Definition::LinkerDefined;
             let expression = if absolute { "ABSOLUTE(obj)" } else { "obj" };
             let script = bald_script_parse::parse_linking_for(
@@ -390,9 +270,7 @@ fn unallocated_common_uses_logical_owner_without_changing_symbol_values() {
                 outputs.push(section(b".to", 3, 1, 0, 8, 0x800000));
             }
             let values = [(b"target".to_vec(), 0)].into_iter().collect();
-            let sections = [(b"target".to_vec(), SymbolSection::Absolute)]
-                .into_iter()
-                .collect();
+            let sections = [(b"target".to_vec(), SymbolSection::Absolute)].into_iter().collect();
             record(
                 &mut resolution,
                 OwnerInputs {
@@ -401,10 +279,7 @@ fn unallocated_common_uses_logical_owner_without_changing_symbol_values() {
                     script: Some(&script),
                     page: 0x1000,
                     header_size: 0,
-                    symbols: Some(bald_layout_script_state::ScriptSymbols {
-                        values: &values,
-                        sections: &sections,
-                    }),
+                    symbols: Some(bald_layout_script_state::ScriptSymbols { values: &values, sections: &sections }),
                     sections: &outputs,
                     commons: &[],
                     common: None,
@@ -419,27 +294,8 @@ fn unallocated_common_uses_logical_owner_without_changing_symbol_values() {
             } else {
                 TargetSection::Named(b".to")
             };
-            assert_eq!(
-                target_section(
-                    &[],
-                    &resolution,
-                    &[],
-                    &outputs,
-                    0,
-                    BoundPolicy::Deferred,
-                    obj
-                ),
-                Some(expected)
-            );
-            let actual = target_section(
-                &[],
-                &resolution,
-                &[],
-                &outputs,
-                0,
-                BoundPolicy::Deferred,
-                alias,
-            );
+            assert_eq!(target_section(&[], &resolution, &[], &outputs, 0, BoundPolicy::Deferred, obj), Some(expected));
+            let actual = target_section(&[], &resolution, &[], &outputs, 0, BoundPolicy::Deferred, alias);
             if absolute {
                 assert_eq!(actual, None);
             } else {
@@ -463,9 +319,7 @@ fn named_and_indexed_owners_keep_distinct_raw_identities() {
     let keys = context.keys();
     let mut resolution = resolution(keys, Vec::new());
     let storage = bald_input_storage::LinkStorage::new();
-    resolution.shards = (0..NSHARDS)
-        .map(|_| Shard::new_in(bald_input_storage::ArenaAlloc::new(&storage)))
-        .collect();
+    resolution.shards = (0..NSHARDS).map(|_| Shard::new_in(bald_input_storage::ArenaAlloc::new(&storage))).collect();
     let names: [&[u8]; 4] = [b"indexed", b"named", b"unmaterialized", b"absolute"];
     let ids: Vec<_> = names
         .iter()
@@ -481,26 +335,14 @@ fn named_and_indexed_owners_keep_distinct_raw_identities() {
         section(b"raw\xff", 2, 1, 8, 1, 0x500000),
     ];
     let sections = [
-        (
-            b"indexed".to_vec(),
-            SymbolSection::Section(SectionRef::Output(0)),
-        ),
-        (
-            b"named".to_vec(),
-            SymbolSection::Section(SectionRef::Name(b"raw\xff".as_slice().into())),
-        ),
-        (
-            b"unmaterialized".to_vec(),
-            SymbolSection::Section(SectionRef::Name(b"empty\xff".as_slice().into())),
-        ),
+        (b"indexed".to_vec(), SymbolSection::Section(SectionRef::Output(0))),
+        (b"named".to_vec(), SymbolSection::Section(SectionRef::Name(b"raw\xff".as_slice().into()))),
+        (b"unmaterialized".to_vec(), SymbolSection::Section(SectionRef::Name(b"empty\xff".as_slice().into()))),
         (b"absolute".to_vec(), SymbolSection::Absolute),
     ]
     .into_iter()
     .collect();
-    let values = names
-        .into_iter()
-        .map(|name| (name.to_vec(), 0x400000))
-        .collect();
+    let values = names.into_iter().map(|name| (name.to_vec(), 0x400000)).collect();
     for lld in [false, true] {
         record(
             &mut resolution,
@@ -510,10 +352,7 @@ fn named_and_indexed_owners_keep_distinct_raw_identities() {
                 script: None,
                 page: 0x1000,
                 header_size: 0,
-                symbols: Some(bald_layout_script_state::ScriptSymbols {
-                    values: &values,
-                    sections: &sections,
-                }),
+                symbols: Some(bald_layout_script_state::ScriptSymbols { values: &values, sections: &sections }),
                 sections: &outputs,
                 commons: &[],
                 common: None,
@@ -523,10 +362,8 @@ fn named_and_indexed_owners_keep_distinct_raw_identities() {
             },
         )
         .unwrap();
-        let owners: Vec<_> = ids
-            .iter()
-            .map(|&id| target_section(&[], &resolution, &[], &outputs, 0, BoundPolicy::Final, id))
-            .collect();
+        let owners: Vec<_> =
+            ids.iter().map(|&id| target_section(&[], &resolution, &[], &outputs, 0, BoundPolicy::Final, id)).collect();
         // An explicit index remains exact. Name lookup preserves the previous
         // last matching output, with raw bytes distinct from Unicode repair.
         assert_eq!(

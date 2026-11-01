@@ -27,10 +27,7 @@ pub struct Record {
 }
 
 fn record_path(cache: CacheRead<'_>) -> Option<std::path::PathBuf> {
-    Some(bald_input_cache_io::side_file(
-        cache.cache_path()?,
-        ".elf-churn",
-    ))
+    Some(bald_input_cache_io::side_file(cache.cache_path()?, ".elf-churn"))
 }
 
 /// The record the previous link of this output left, after leaving this
@@ -41,23 +38,15 @@ pub fn exchange(cache: CacheRead<'_>) -> Option<Record> {
     let previous = std::fs::read(&path).ok().and_then(|bytes| {
         let bytes: [u8; 16] = bytes.try_into().ok()?;
         let word = |at: usize| bytes[at..at + 8].try_into().map(u64::from_le_bytes);
-        Some(Record {
-            strict: word(0).ok()?,
-            churn: word(8).ok()?,
-        })
+        Some(Record { strict: word(0).ok()?, churn: word(8).ok()? })
     });
-    let current = args_identity(cache).map(|args| Record {
-        strict: args.args_hash(),
-        churn: args.churn_args_hash(),
-    });
+    let current = args_identity(cache).map(|args| Record { strict: args.args_hash(), churn: args.churn_args_hash() });
     match current.filter(|record| record.churn != 0) {
         Some(record) if previous != Some(record) => {
             let mut bytes = record.strict.to_le_bytes().to_vec();
             bytes.extend(record.churn.to_le_bytes());
             let temporary = bald_input_cache_io::side_file(&path, ".tmp");
-            if std::fs::write(&temporary, bytes).is_err()
-                || std::fs::rename(&temporary, &path).is_err()
-            {
+            if std::fs::write(&temporary, bytes).is_err() || std::fs::rename(&temporary, &path).is_err() {
                 let _ = std::fs::remove_file(&path);
             }
         }
@@ -72,11 +61,7 @@ pub fn exchange(cache: CacheRead<'_>) -> Option<Record> {
 
 /// What changed since the cached link, whose record `previous` is, when
 /// its command line differs from this link's only in codegen units.
-pub fn churned(
-    cache: CacheRead<'_>,
-    previous: Option<Record>,
-    inputs: &[Input<'_>],
-) -> Result<ForeignChanges, String> {
+pub fn churned(cache: CacheRead<'_>, previous: Option<Record>, inputs: &[Input<'_>]) -> Result<ForeignChanges, String> {
     let loaded = cache.loaded().ok_or(CACHE)?;
     let args = args_identity(cache).ok_or(CACHE)?;
     let previous = previous.ok_or("no record of the cached link's arguments")?;
@@ -150,26 +135,17 @@ pub fn churned(
     let by_name = |paths: &[&str]| -> Result<FxHashMap<String, String>, String> {
         let mut named = FxHashMap::default();
         for path in paths {
-            if named
-                .insert(stable_input_name(path).into_owned(), (*path).to_owned())
-                .is_some()
-            {
+            if named.insert(stable_input_name(path).into_owned(), (*path).to_owned()).is_some() {
                 return Err("two direct inputs have one name".to_owned());
             }
         }
         Ok(named)
     };
     let (was, now) = (by_name(&old)?, by_name(&current)?);
-    let retained_old: Vec<_> = old
-        .iter()
-        .map(|p| stable_input_name(p))
-        .filter(|p| now.contains_key(p.as_ref()))
-        .collect();
-    let retained_now: Vec<_> = current
-        .iter()
-        .map(|p| stable_input_name(p))
-        .filter(|p| was.contains_key(p.as_ref()))
-        .collect();
+    let retained_old: Vec<_> =
+        old.iter().map(|p| stable_input_name(p)).filter(|p| now.contains_key(p.as_ref())).collect();
+    let retained_now: Vec<_> =
+        current.iter().map(|p| stable_input_name(p)).filter(|p| was.contains_key(p.as_ref())).collect();
     if retained_old != retained_now {
         return Err("retained direct inputs changed order".into());
     }
@@ -205,11 +181,7 @@ pub fn churned(
                 return Err("a renamed input's cache record cannot follow it".into());
             }
             rename.writes.push((entry.path_off, new.to_owned()));
-            rename.key_checks.push(
-                loaded
-                    .renamed_key_check(entry, old.as_bytes(), new.as_bytes())
-                    .ok_or(CACHE)?,
-            );
+            rename.key_checks.push(loaded.renamed_key_check(entry, old.as_bytes(), new.as_bytes()).ok_or(CACHE)?);
         }
     }
     let gone: FxHashSet<&str> = removed.iter().map(String::as_str).collect();
@@ -221,17 +193,12 @@ pub fn churned(
             file.renamed = true;
         }
     }
-    let manifest = InputManifest {
-        files,
-        misses,
-        warnings,
-        rename: Some(rename),
-    };
-    let (plan, mut files) = bald_fast_relink_cache::foreign_relink_manifest(cache, manifest)
-        .map_err(|miss| format!("{miss:?}"))?;
+    let manifest = InputManifest { files, misses, warnings, rename: Some(rename) };
+    let (plan, mut files) =
+        bald_fast_relink_cache::foreign_relink_manifest(cache, manifest).map_err(|miss| format!("{miss:?}"))?;
     for path in &added {
-        let source = bald_input_cache_manifest::read(path)
-            .ok_or_else(|| format!("{path} changed while it was read"))?;
+        let source =
+            bald_input_cache_manifest::read(path).ok_or_else(|| format!("{path} changed while it was read"))?;
         let (time, content_hash) = (source.note.time, source.note.content_hash);
         // The patch borrows its objects' bytes for the rest of the process.
         let source: &'static bald_input_cache_manifest::Source = Box::leak(Box::new(source));
@@ -250,11 +217,7 @@ pub fn churned(
     Ok(ForeignChanges {
         cache: plan,
         files,
-        churn: Some(Churn {
-            direct: current.iter().map(|&path| path.to_owned()).collect(),
-            removed,
-            added,
-        }),
+        churn: Some(Churn { direct: current.iter().map(|&path| path.to_owned()).collect(), removed, added }),
     })
 }
 
@@ -262,25 +225,14 @@ pub fn churned(
 /// input manifest is rebuilt for this link's inputs, and its records follow
 /// the inputs rustc moved. A torn commit leaves a cache the next link
 /// rejects.
-pub fn commit(
-    cache: CacheCommit<'_>,
-    changes: &ForeignChanges,
-    churn: &Churn,
-    dirty: &[std::ops::Range<usize>],
-) {
+pub fn commit(cache: CacheCommit<'_>, changes: &ForeignChanges, churn: &Churn, dirty: &[std::ops::Range<usize>]) {
     bald_input_cache_state::mark_fast_relink_committed(cache);
     let (Some(out), Some(rename)) = (cache.output_path(), &changes.cache.rename) else {
         return;
     };
     let added: FxHashSet<&str> = churn.added.iter().map(String::as_str).collect();
     let time = |at: usize, time: NoteTime| {
-        [
-            (at, time.mtime_ns.to_le_bytes().to_vec()),
-            (
-                note_stamp_field_offset(at),
-                time.stamp.to_le_bytes().to_vec(),
-            ),
-        ]
+        [(at, time.mtime_ns.to_le_bytes().to_vec()), (note_stamp_field_offset(at), time.stamp.to_le_bytes().to_vec())]
     };
     let mut notes = Vec::new();
     let mut extra = Vec::new();
@@ -299,10 +251,7 @@ pub fn commit(
             continue;
         }
         notes.push((input.note_size_off, size.to_le_bytes().to_vec()));
-        notes.push((
-            input.note_chash_off,
-            input.content_hash.to_le_bytes().to_vec(),
-        ));
+        notes.push((input.note_chash_off, input.content_hash.to_le_bytes().to_vec()));
         if let Some(verified) = input.verified_time {
             notes.extend(time(input.note_mtime_off, verified));
         }
@@ -320,12 +269,8 @@ pub fn commit(
         }
     }
     let direct: Vec<&str> = churn.direct.iter().map(String::as_str).collect();
-    let removed: Vec<String> = (churn.removed.iter())
-        .map(|path| stable_input_name(path).into_owned())
-        .collect();
-    let Some(manifest) =
-        bald_input_cache_manifest::prepare(cache.read(), &notes, &direct, &removed, &extra)
-    else {
+    let removed: Vec<String> = (churn.removed.iter()).map(|path| stable_input_name(path).into_owned()).collect();
+    let Some(manifest) = bald_input_cache_manifest::prepare(cache.read(), &notes, &direct, &removed, &extra) else {
         return;
     };
     let Some(mut tx) = Transaction::open(cache) else {
@@ -339,9 +284,7 @@ pub fn commit(
     let mut valid = (rename.writes.iter()).all(|(at, path)| tx.write(*at, path.as_bytes()));
     valid &= (rename.key_checks.iter()).all(|&(at, check)| tx.write(at, &check.to_le_bytes()));
     valid &= entries.iter().all(|(at, bytes)| tx.write(*at, bytes));
-    valid &= tx.write_header(&CacheHeader::rename_args_hash_patch(
-        rename.rename_args_hash,
-    ));
+    valid &= tx.write_header(&CacheHeader::rename_args_hash_patch(rename.rename_args_hash));
     valid &= tx.write_header(&CacheHeader::args_hash_patch(rename.args_hash));
     if !valid {
         return;

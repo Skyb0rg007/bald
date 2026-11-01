@@ -35,11 +35,7 @@ fn main() {
             }
         }
     }
-    let repeats = if op == "tokens" {
-        if len >= 65536 { 8 } else { 64 }
-    } else {
-        1
-    };
+    let repeats = if op == "tokens" { if len >= 65536 { 8 } else { 64 } } else { 1 };
     let mut input = Vec::new();
     for _ in 0..repeats {
         input.extend_from_slice(&prefix);
@@ -80,8 +76,5 @@ fn main() {
         }
         black_box((words, state));
     }
-    println!(
-        "{{\"ns\":{},\"fingerprint\":{fingerprint}}}",
-        elapsed.as_nanos()
-    );
+    println!("{{\"ns\":{},\"fingerprint\":{fingerprint}}}", elapsed.as_nanos());
 }

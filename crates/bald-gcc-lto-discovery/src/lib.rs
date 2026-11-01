@@ -6,10 +6,7 @@ use std::path::{Path, PathBuf};
 /// `libexec/gcc`, so each path must be queried independently.
 fn compiler_artifact(argument: &str) -> Option<PathBuf> {
     ["gcc", "cc"].into_iter().find_map(|driver| {
-        let output = std::process::Command::new(driver)
-            .arg(argument)
-            .output()
-            .ok()?;
+        let output = std::process::Command::new(driver).arg(argument).output().ok()?;
         if !output.status.success() {
             return None;
         }
@@ -50,9 +47,7 @@ pub fn default_llvm_plugin<'a>(
     };
     let producer = producer.unwrap_or(required);
     let mut selection = Selection::new(Some(required));
-    let found_major = found
-        .as_deref()
-        .and_then(|path| bald_llvm_locate::major_of_file(Path::new(path)));
+    let found_major = found.as_deref().and_then(|path| bald_llvm_locate::major_of_file(Path::new(path)));
     if let Some(path) = found.as_deref()
         && selection.accepts(Path::new(path), found_major)
     {
@@ -63,11 +58,7 @@ pub fn default_llvm_plugin<'a>(
     }
     if let Some(newer) = selection.fallback(&["lib/LLVMgold.so"]) {
         if verbose {
-            eprintln!(
-                "bald: LLVM {producer} bitcode: using LLVM {}'s {}",
-                newer.major,
-                newer.path.display()
-            );
+            eprintln!("bald: LLVM {producer} bitcode: using LLVM {}'s {}", newer.major, newer.path.display());
         }
         return Ok(Some(newer.path.display().to_string()));
     }
@@ -89,10 +80,7 @@ pub fn default_llvm_plugin<'a>(
 
 fn installed_llvm_plugin() -> Option<String> {
     let from_clang = ["clang", "cc"].into_iter().find_map(|driver| {
-        let output = std::process::Command::new(driver)
-            .arg("-print-file-name=LLVMgold.so")
-            .output()
-            .ok()?;
+        let output = std::process::Command::new(driver).arg("-print-file-name=LLVMgold.so").output().ok()?;
         let reported = std::str::from_utf8(&output.stdout).ok()?.trim().to_owned();
         Path::new(&reported).is_file().then_some(reported)
     });

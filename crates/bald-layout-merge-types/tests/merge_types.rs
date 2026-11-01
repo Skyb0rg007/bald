@@ -1,7 +1,5 @@
 use bald_input_storage::LinkStorage;
-use bald_layout_merge_types::{
-    FragMap, LazyFrags, MergeFrag, MergeWrite, MergeWritePlanBuilder, OutputSectionId,
-};
+use bald_layout_merge_types::{FragMap, LazyFrags, MergeFrag, MergeWrite, MergeWritePlanBuilder, OutputSectionId};
 
 static BYTES: [u8; 8] = [0; 8];
 
@@ -50,12 +48,8 @@ fn merge_write_coalescing_preserves_input_boundaries_and_gaps() {
 fn merge_write_plan_proves_disjoint_ranges() {
     let section = OutputSectionId::from_u32(0);
     let mut builder = MergeWritePlanBuilder::new(1);
-    builder
-        .push_rebased(section, vec![MergeWrite::new(&BYTES[..2], 0)], 1, 8)
-        .unwrap();
-    builder
-        .push(section, vec![MergeWrite::new(&BYTES[2..4], 3)], 8)
-        .unwrap();
+    builder.push_rebased(section, vec![MergeWrite::new(&BYTES[..2], 0)], 1, 8).unwrap();
+    builder.push(section, vec![MergeWrite::new(&BYTES[2..4], 3)], 8).unwrap();
     assert_eq!(builder.finish().groups().len(), 2);
 }
 
@@ -66,18 +60,12 @@ fn merge_write_coverage_excludes_alignment_holes() {
         builder
             .push_rebased(
                 OutputSectionId::from_u32(0),
-                vec![
-                    MergeWrite::new(&BYTES[..2], 0),
-                    MergeWrite::new(&BYTES[2..4], 2 + gap),
-                ],
+                vec![MergeWrite::new(&BYTES[..2], 0), MergeWrite::new(&BYTES[2..4], 2 + gap)],
                 3,
                 64,
             )
             .unwrap();
-        assert_eq!(
-            builder.finish().groups()[0].contiguous_range(),
-            (gap == 0).then_some((3, 7))
-        );
+        assert_eq!(builder.finish().groups()[0].contiguous_range(), (gap == 0).then_some((3, 7)));
     }
 }
 
@@ -85,25 +73,15 @@ fn merge_write_coverage_excludes_alignment_holes() {
 fn merge_write_plan_rejects_overlapping_groups() {
     let section = OutputSectionId::from_u32(0);
     let mut builder = MergeWritePlanBuilder::new(1);
-    builder
-        .push(section, vec![MergeWrite::new(&BYTES[..4], 1)], 8)
-        .unwrap();
-    let error = builder
-        .push(section, vec![MergeWrite::new(&BYTES[4..6], 4)], 8)
-        .unwrap_err();
+    builder.push(section, vec![MergeWrite::new(&BYTES[..4], 1)], 8).unwrap();
+    let error = builder.push(section, vec![MergeWrite::new(&BYTES[4..6], 4)], 8).unwrap_err();
     assert!(error.to_string().contains("overlap"));
 }
 
 #[test]
 fn merge_write_plan_rejects_section_overflow() {
     let mut builder = MergeWritePlanBuilder::new(1);
-    let error = builder
-        .push(
-            OutputSectionId::from_u32(0),
-            vec![MergeWrite::new(&BYTES[..4], 5)],
-            8,
-        )
-        .unwrap_err();
+    let error = builder.push(OutputSectionId::from_u32(0), vec![MergeWrite::new(&BYTES[..4], 5)], 8).unwrap_err();
     assert!(error.to_string().contains("exceed"));
 }
 
@@ -115,37 +93,20 @@ fn parallel_fragment_index_matches_serial() {
     let mut at = 0u32;
     for i in 0..120_000u32 {
         let len = 1 + (i * 7919) % 61;
-        frags.push(MergeFrag {
-            discarded: false,
-            in_off: at,
-            out_off: i.wrapping_mul(5),
-            len,
-            owned: true,
-            shard: 0,
-        });
+        frags.push(MergeFrag { discarded: false, in_off: at, out_off: i.wrapping_mul(5), len, owned: true, shard: 0 });
         at += len + if i % 11 == 0 { 9 } else { 0 };
     }
     let end = u64::from(at);
     let lookups = |compact: bool, threads: usize| -> Vec<Option<u64>> {
         let storage = LinkStorage::new();
         let frags = storage.retain(frags.clone()).as_slice();
-        rayon::ThreadPoolBuilder::new()
-            .num_threads(threads)
-            .build()
-            .unwrap()
-            .install(|| {
-                let map = FragMap::new(&storage, OutputSectionId::from_u32(0), frags, compact);
-                (0..end + 8)
-                    .step_by(3)
-                    .map(|at| map.map_offset(at).ok())
-                    .collect()
-            })
+        rayon::ThreadPoolBuilder::new().num_threads(threads).build().unwrap().install(|| {
+            let map = FragMap::new(&storage, OutputSectionId::from_u32(0), frags, compact);
+            (0..end + 8).step_by(3).map(|at| map.map_offset(at).ok()).collect()
+        })
     };
     for compact in [false, true] {
-        assert!(
-            lookups(compact, 1) == lookups(compact, 4),
-            "compact {compact}"
-        );
+        assert!(lookups(compact, 1) == lookups(compact, 4), "compact {compact}");
     }
 }
 
@@ -155,14 +116,7 @@ fn compact_fragment_radix_matches_wide_across_blocks() {
     // Crossing 65,536 fragments also proves that a compact block's u16
     // delta is combined with, rather than truncating, its u32 base.
     let frags: Vec<MergeFrag> = (0..70_000u32)
-        .map(|i| MergeFrag {
-            discarded: false,
-            in_off: i,
-            out_off: i.wrapping_mul(3),
-            len: 1,
-            owned: true,
-            shard: 0,
-        })
+        .map(|i| MergeFrag { discarded: false, in_off: i, out_off: i.wrapping_mul(3), len: 1, owned: true, shard: 0 })
         .collect();
     let storage = LinkStorage::new();
     let wide_frags = storage.retain(frags.clone()).as_slice();
@@ -171,11 +125,7 @@ fn compact_fragment_radix_matches_wide_across_blocks() {
     let compact = FragMap::new(&storage, OutputSectionId::from_u32(0), compact_frags, true);
 
     for offset in 0..70_000u64 {
-        assert_eq!(
-            compact.map_offset(offset).unwrap(),
-            wide.map_offset(offset).unwrap(),
-            "offset {offset}",
-        );
+        assert_eq!(compact.map_offset(offset).unwrap(), wide.map_offset(offset).unwrap(), "offset {offset}",);
     }
     assert_eq!(compact.map_offset(70_000).unwrap(), 69_999 * 3 + 1);
     assert_eq!(wide.map_offset(70_000).unwrap(), 69_999 * 3 + 1);
@@ -187,51 +137,25 @@ fn compact_fragment_radix_matches_wide_across_blocks() {
 fn script_merge_groups_join_and_move_without_overlapping() {
     let section = OutputSectionId::from_u32(0);
     let mut builder = MergeWritePlanBuilder::new(1);
-    builder
-        .push(section, vec![MergeWrite::new(&BYTES[..4], 0)], 32)
-        .unwrap();
+    builder.push(section, vec![MergeWrite::new(&BYTES[..4], 0)], 32).unwrap();
     let mut plan = builder.finish();
-    let writes = vec![
-        MergeWrite::new(&BYTES[..2], 8),
-        MergeWrite::new(&BYTES[..2], 12),
-    ];
+    let writes = vec![MergeWrite::new(&BYTES[..2], 8), MergeWrite::new(&BYTES[..2], 12)];
     let group = plan.push_group(section, writes, 32).unwrap();
     plan.move_group(group, 20, 32).unwrap();
-    let moved: Vec<u32> = plan.groups()[group]
-        .writes()
-        .iter()
-        .map(|w| w.out_off)
-        .collect();
+    let moved: Vec<u32> = plan.groups()[group].writes().iter().map(|w| w.out_off).collect();
     assert_eq!(moved, [20, 24]);
     // Onto the first group, or past the section's end, is refused.
     assert!(plan.move_group(group, 2, 32).is_err());
     assert!(plan.move_group(group, 30, 32).is_err());
-    assert!(
-        plan.push_group(section, vec![MergeWrite::new(&BYTES[..4], 22)], 32)
-            .is_err()
-    );
+    assert!(plan.push_group(section, vec![MergeWrite::new(&BYTES[..4], 22)], 32).is_err());
 }
 
 #[test]
 fn end_offset_names_the_last_fragment_end_without_accepting_gaps() {
     let storage = LinkStorage::new();
     let fragments = storage.retain(vec![
-        MergeFrag {
-            discarded: false,
-            in_off: 0,
-            out_off: 40,
-            len: 4,
-            owned: true,
-            shard: 0,
-        },
-        MergeFrag {
-            discarded: false,
-            in_off: 8,
-            out_off: 20,
-            len: 3,
-            owned: true,
-            shard: 0,
-        },
+        MergeFrag { discarded: false, in_off: 0, out_off: 40, len: 4, owned: true, shard: 0 },
+        MergeFrag { discarded: false, in_off: 8, out_off: 20, len: 3, owned: true, shard: 0 },
     ]);
     for compact in [false, true] {
         let map = FragMap::new(&storage, OutputSectionId::from_u32(0), fragments, compact);
@@ -318,30 +242,9 @@ fn failed_fragment_publication_is_fail_closed_through_prepared_and_ordinary_acce
 fn discarded_fragments_keep_their_input_extent_but_have_no_output_address() {
     let storage = LinkStorage::new();
     let fragments = storage.retain(vec![
-        MergeFrag {
-            discarded: false,
-            in_off: 0,
-            out_off: 10,
-            len: 4,
-            owned: true,
-            shard: 0,
-        },
-        MergeFrag {
-            discarded: true,
-            in_off: 4,
-            out_off: 0,
-            len: 4,
-            owned: false,
-            shard: 0,
-        },
-        MergeFrag {
-            discarded: false,
-            in_off: 8,
-            out_off: 20,
-            len: 4,
-            owned: true,
-            shard: 0,
-        },
+        MergeFrag { discarded: false, in_off: 0, out_off: 10, len: 4, owned: true, shard: 0 },
+        MergeFrag { discarded: true, in_off: 4, out_off: 0, len: 4, owned: false, shard: 0 },
+        MergeFrag { discarded: false, in_off: 8, out_off: 20, len: 4, owned: true, shard: 0 },
     ]);
     for compact in [false, true] {
         let map = FragMap::new(&storage, OutputSectionId::from_u32(0), fragments, compact);

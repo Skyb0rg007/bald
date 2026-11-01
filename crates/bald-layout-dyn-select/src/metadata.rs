@@ -17,20 +17,13 @@ pub(super) fn effective_dynamic(
             continue;
         }
         let global = &resolution.globals[global_index.index()];
-        if !matches!(
-            global.def,
-            Definition::Dynamic { .. } | Definition::WeakUndef | Definition::DeferredUndef
-        ) {
+        if !matches!(global.def, Definition::Dynamic { .. } | Definition::WeakUndef | Definition::DeferredUndef) {
             continue;
         }
         let original = original_metadata(global);
         let (source, sym_type, size) =
             bald_dso_selection_policy::selected_metadata(dsos, global, retained_dsos, options.lld);
-        let mut selected = EffectiveDynamic {
-            source,
-            sym_type,
-            size,
-        };
+        let mut selected = EffectiveDynamic { source, sym_type, size };
         if options.lld && selected.source.dso().is_none() {
             selected.sym_type = bald_layout_dyn_common::undefined::lld_type(
                 files,
@@ -50,21 +43,10 @@ pub(super) fn effective_dynamic(
 #[expect(clippy::wildcard_enum_match_arm)]
 fn original_metadata(global: &Global) -> EffectiveDynamic {
     match global.def {
-        Definition::Dynamic {
-            source,
-            sym_type,
-            size,
-            ..
-        } => EffectiveDynamic {
-            source,
-            sym_type,
-            size,
-        },
-        Definition::WeakUndef | Definition::DeferredUndef => EffectiveDynamic {
-            source: DynamicSource::UNRESOLVED,
-            sym_type: global.unresolved_type(),
-            size: 0,
-        },
+        Definition::Dynamic { source, sym_type, size, .. } => EffectiveDynamic { source, sym_type, size },
+        Definition::WeakUndef | Definition::DeferredUndef => {
+            EffectiveDynamic { source: DynamicSource::UNRESOLVED, sym_type: global.unresolved_type(), size: 0 }
+        }
         _ => unreachable!(),
     }
 }

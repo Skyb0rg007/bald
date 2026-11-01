@@ -2,12 +2,8 @@ use bald_input_cache_notes::environment::{matches_probe, snapshot, valid_notes};
 use bald_input_cache_notes::{CacheNoteRecord, cache_notes_encoded_len, encode_cache_notes};
 
 fn encode(record: &str) -> Vec<u8> {
-    let length = cache_notes_encoded_len(
-        std::iter::empty::<&str>(),
-        [record].into_iter(),
-        std::iter::empty::<&str>(),
-    )
-    .unwrap();
+    let length =
+        cache_notes_encoded_len(std::iter::empty::<&str>(), [record].into_iter(), std::iter::empty::<&str>()).unwrap();
     let mut bytes = vec![0; length];
     encode_cache_notes(
         std::iter::empty::<CacheNoteRecord<'_>>(),

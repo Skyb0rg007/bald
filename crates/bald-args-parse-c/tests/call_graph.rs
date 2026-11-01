@@ -7,11 +7,8 @@ fn profile_records_preserve_bytes_and_match_llvm_count_grammar() {
         std::fs::write(&path, bytes).unwrap();
         let mut common = CommonState::default();
         let mut optimization = OptimizationState::default();
-        let result = bald_args_parse_c::optimization::call_graph_file(
-            path.to_str().unwrap(),
-            &mut common,
-            &mut optimization,
-        );
+        let result =
+            bald_args_parse_c::optimization::call_graph_file(path.to_str().unwrap(), &mut common, &mut optimization);
         result.map(|()| optimization.call_graph_order)
     };
     for (count, expected) in [
@@ -48,13 +45,8 @@ fn profile_records_preserve_bytes_and_match_llvm_count_grammar() {
     ] {
         assert!(parse(record.as_bytes()).is_err(), "{record:?}");
     }
-    for space in [
-        "\u{a0}", "\u{2003}", "\u{3000}", "\u{85}", "\t", "\u{b}", "\u{c}",
-    ] {
-        for (from, to) in [
-            (format!("a{space}"), "b".into()),
-            ("a".into(), format!("{space}b")),
-        ] {
+    for space in ["\u{a0}", "\u{2003}", "\u{3000}", "\u{85}", "\t", "\u{b}", "\u{c}"] {
+        for (from, to) in [(format!("a{space}"), "b".into()), ("a".into(), format!("{space}b"))] {
             let edges = parse(format!("{from} {to} 1\n").as_bytes()).unwrap();
             assert_eq!(edges[0].caller.as_bytes(), from.as_bytes());
             assert_eq!(edges[0].callee.as_bytes(), to.as_bytes());

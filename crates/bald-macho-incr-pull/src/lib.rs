@@ -20,8 +20,7 @@ pub fn load_objects(
         let file = std::fs::File::open(context.resolve(std::path::Path::new(path)))
             .map_err(|_| format!("{path} cannot be read"))?;
         // SAFETY: a read-only view of an input, as every link takes.
-        let map =
-            unsafe { memmap2::Mmap::map(&file) }.map_err(|_| format!("{path} cannot be read"))?;
+        let map = unsafe { memmap2::Mmap::map(&file) }.map_err(|_| format!("{path} cannot be read"))?;
         Ok(&Box::leak(Box::new(map))[..])
     };
     let mut archives: rustc_hash::FxHashMap<String, rustc_hash::FxHashMap<String, &'static [u8]>> =
@@ -29,17 +28,11 @@ pub fn load_objects(
     let mut loaded = Vec::with_capacity(indices.len());
     for &index in indices {
         let recorded = state.object_name(index);
-        let name = (renamed.iter())
-            .find(|(old, _)| old == recorded)
-            .map_or(recorded, |(_, new)| new.as_str())
-            .to_owned();
+        let name =
+            (renamed.iter()).find(|(old, _)| old == recorded).map_or(recorded, |(_, new)| new.as_str()).to_owned();
         let member = name.strip_suffix(')').and_then(|rest| rest.split_once('('));
         let Some((archive, _)) = member else {
-            loaded.push(Changed {
-                index,
-                data: map(&name)?,
-                name,
-            });
+            loaded.push(Changed { index, data: map(&name)?, name });
             continue;
         };
         if !archives.contains_key(archive) {
@@ -50,19 +43,13 @@ pub fn load_objects(
             // Each member's bytes, as a slice of the mapping, which lives on.
             let by_name = (members.iter())
                 .filter_map(|member| {
-                    let start =
-                        (member.data.as_ptr() as usize).checked_sub(data.as_ptr() as usize)?;
-                    Some((
-                        member.name.to_owned(),
-                        data.get(start..start + member.data.len())?,
-                    ))
+                    let start = (member.data.as_ptr() as usize).checked_sub(data.as_ptr() as usize)?;
+                    Some((member.name.to_owned(), data.get(start..start + member.data.len())?))
                 })
                 .collect();
             archives.insert(archive.to_owned(), by_name);
         }
-        let data = *archives[archive]
-            .get(&name)
-            .ok_or_else(|| format!("{name} is no longer in its archive"))?;
+        let data = *archives[archive].get(&name).ok_or_else(|| format!("{name} is no longer in its archive"))?;
         loaded.push(Changed { index, name, data });
     }
     Ok(loaded)
@@ -81,9 +68,8 @@ pub fn dropped_definers(
     use rayon::prelude::*;
     // The changed objects, and those an archive lost: what a lost one
     // defined comes from the members that replaced it, or nowhere.
-    let mut present: rustc_hash::FxHashSet<usize> = (changed.iter().map(|object| object.index))
-        .chain(removed.iter().copied())
-        .collect();
+    let mut present: rustc_hash::FxHashSet<usize> =
+        (changed.iter().map(|object| object.index)).chain(removed.iter().copied()).collect();
     let found: Vec<usize> = (parsed.par_iter())
         .flat_map_iter(|parsed| {
             let mut definers = Vec::new();
@@ -92,9 +78,8 @@ pub fn dropped_definers(
                     if symbol.is_stab() || !symbol.is_ext() || symbol.is_defined_sect() {
                         continue;
                     }
-                    if let Some(global) = state
-                        .global_index_bytes(parsed.sym_name(symbol))
-                        .map(|index| state.global_at(index))
+                    if let Some(global) =
+                        state.global_index_bytes(parsed.sym_name(symbol)).map(|index| state.global_at(index))
                         && global.addr == 0
                         && global.flags & bald_macho_incr_state::GlobalState::ABSOLUTE == 0
                         && let Some(definer) = global.definer
@@ -115,10 +100,7 @@ pub fn dependency_closure(
     roots: Vec<usize>,
     present: &mut rustc_hash::FxHashSet<usize>,
 ) -> Vec<usize> {
-    let mut queue: Vec<usize> = roots
-        .into_iter()
-        .filter(|&index| present.insert(index))
-        .collect();
+    let mut queue: Vec<usize> = roots.into_iter().filter(|&index| present.insert(index)).collect();
     let mut pulled = Vec::new();
     while let Some(index) = queue.pop() {
         pulled.push(index);

@@ -8,23 +8,12 @@ use std::path::Path;
 use std::process::{Command, Output};
 
 fn success(output: Output) {
-    assert!(
-        output.status.success(),
-        "{}",
-        String::from_utf8_lossy(&output.stderr)
-    );
+    assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
 }
 
 fn link(linker: &Path, image: &Path, objects: &[&Path], flags: &[&str]) {
     success(
-        Command::new(linker)
-            .env("BALD_CACHE", "0")
-            .args(flags)
-            .args(objects)
-            .arg("-o")
-            .arg(image)
-            .output()
-            .unwrap(),
+        Command::new(linker).env("BALD_CACHE", "0").args(flags).args(objects).arg("-o").arg(image).output().unwrap(),
     );
 }
 
@@ -40,23 +29,13 @@ fn elf32_defsym_wraps_before_symbol_emission_and_relocation() {
         let directive = if mask == u64::MAX { ".quad" } else { ".long" };
         let object = clang_object(
             &t.path("start.s"),
-            &format!(
-                ".text\n.globl _start\n_start: .byte 0\n.data\n.globl pointer\npointer: {directive} bar\n"
-            ),
+            &format!(".text\n.globl _start\n_start: .byte 0\n.data\n.globl pointer\npointer: {directive} bar\n"),
             &[&format!("--target={target}")],
         );
         for linker in [bald_executable(), reference_lld_path(Flavor::LdLld)] {
             let image = t.path("image");
-            link(
-                &linker,
-                &image,
-                &[&object],
-                &["--defsym=bar=_start+8-0x80000800", "--defsym=alias=bar"],
-            );
-            let expected = sym_addr(&image, "_start")
-                .wrapping_add(8)
-                .wrapping_sub(0x80000800)
-                & mask;
+            link(&linker, &image, &[&object], &["--defsym=bar=_start+8-0x80000800", "--defsym=alias=bar"]);
+            let expected = sym_addr(&image, "_start").wrapping_add(8).wrapping_sub(0x80000800) & mask;
             assert_eq!(sym_addr(&image, "bar"), expected, "{target} {linker:?}");
             assert_eq!(sym_addr(&image, "alias"), expected, "{target} {linker:?}");
         }
@@ -80,32 +59,15 @@ fn lld_keeps_empty_input_sections_and_their_symbol_identity() {
             let sections = readelf_stdout(&["-SW"], &image);
             let symbols = readelf_stdout(&["-Ws"], &image);
             for (symbol, section) in [("f", ".text"), ("g", ".empty")] {
-                let row = sections
-                    .lines()
-                    .find(|line| line.split_whitespace().any(|s| s == section))
-                    .unwrap();
-                let index: u32 = row
-                    .trim()
-                    .strip_prefix('[')
-                    .unwrap()
-                    .split(']')
-                    .next()
-                    .unwrap()
-                    .trim()
-                    .parse()
-                    .unwrap();
-                let rows: Vec<_> = symbols
-                    .lines()
-                    .filter(|line| line.split_whitespace().last() == Some(symbol))
-                    .collect();
+                let row = sections.lines().find(|line| line.split_whitespace().any(|s| s == section)).unwrap();
+                let index: u32 =
+                    row.trim().strip_prefix('[').unwrap().split(']').next().unwrap().trim().parse().unwrap();
+                let rows: Vec<_> =
+                    symbols.lines().filter(|line| line.split_whitespace().last() == Some(symbol)).collect();
                 assert!(!rows.is_empty(), "{symbols}");
                 for row in rows {
                     assert_eq!(
-                        row.split_whitespace()
-                            .nth(6)
-                            .unwrap()
-                            .parse::<u32>()
-                            .unwrap(),
+                        row.split_whitespace().nth(6).unwrap().parse::<u32>().unwrap(),
                         index,
                         "{mode}: {symbols}"
                     );
@@ -130,30 +92,15 @@ fn partial_script_groups_share_their_replayed_output_storage() {
     let bald_lld = t.path("ld.lld");
     std::os::unix::fs::symlink(bald_executable(), &bald_lld).unwrap();
     let gnu = t.path("gnu.o");
-    link(
-        &bald_executable(),
-        &gnu,
-        &[&object, &object],
-        &["-r", "-T", script.to_str().unwrap()],
-    );
+    link(&bald_executable(), &gnu, &[&object, &object], &["-r", "-T", script.to_str().unwrap()]);
     let sections = readelf_stdout(&["-SW"], &gnu);
     for name in [".text.foo", ".text.bar"] {
-        assert!(
-            sections
-                .lines()
-                .any(|line| line.contains(name) && line.contains("AXG")),
-            "{sections}"
-        );
+        assert!(sections.lines().any(|line| line.contains(name) && line.contains("AXG")), "{sections}");
     }
     let mut reference = None;
     for linker in [reference_lld_path(Flavor::LdLld), bald_lld] {
         let image = t.path("partial.o");
-        link(
-            &linker,
-            &image,
-            &[&object, &object],
-            &["-r", "-T", script.to_str().unwrap()],
-        );
+        link(&linker, &image, &[&object, &object], &["-r", "-T", script.to_str().unwrap()]);
         let sections = readelf_stdout(&["-SW"], &image);
         let mut text: Vec<_> = sections
             .lines()
@@ -185,12 +132,7 @@ fn bald_lld_link(t: &TestDir, source: &str, script: &str) -> std::path::PathBuf 
     let script_path = t.path("script.ld");
     std::fs::write(&script_path, script).unwrap();
     let image = t.path("image");
-    link(
-        &linker,
-        &image,
-        &[&object],
-        &["-T", script_path.to_str().unwrap()],
-    );
+    link(&linker, &image, &[&object], &["-T", script_path.to_str().unwrap()]);
     image
 }
 
@@ -205,12 +147,7 @@ fn lld_kept_empty_descriptions_take_their_script_position() {
          .data : { *(.data) }\n .empty3 : { s3 = .; }\n .bss : { *(.bss) }\n}\n",
     );
     // ld.lld 18: the kept empty sections sit where the script puts them.
-    for (symbol, value) in [
-        ("s_empty", 0x10040),
-        ("e_empty", 0x10040),
-        ("after", 0x10040),
-        ("s3", 0x10048),
-    ] {
+    for (symbol, value) in [("s_empty", 0x10040), ("e_empty", 0x10040), ("after", 0x10040), ("s3", 0x10048)] {
         assert_eq!(sym_addr(&image, symbol), value, "{symbol}");
     }
 }

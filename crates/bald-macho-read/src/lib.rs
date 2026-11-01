@@ -76,9 +76,8 @@ pub fn command_iter<'a>(
 /// offset would silently stamp the UUID over something else.
 pub fn uuid_field(image: &[u8]) -> Option<usize> {
     let header: MachHeader64 = read_at(image, 0, "Mach-O header").ok()?;
-    let (at, _, command) = command_iter(image, &header)
-        .ok()?
-        .find(|(_, command, _)| command.cmd == bald_macho_types::LC_UUID)?;
+    let (at, _, command) =
+        command_iter(image, &header).ok()?.find(|(_, command, _)| command.cmd == bald_macho_types::LC_UUID)?;
     (command.len() >= 24).then_some(at + 8)
 }
 
@@ -87,20 +86,13 @@ pub fn uuid_field(image: &[u8]) -> Option<usize> {
 /// file goes through here rather than a raw `data[off..off+N]` slice (which
 /// would panic on out-of-range input instead of erroring).
 pub fn read_at<T: bytemuck::Pod>(data: &[u8], off: usize, what: &str) -> Result<T> {
-    bald_binary_read::pod(data, off)
-        .with_context(|| format!("{what}: read past end of Mach-O object"))
+    bald_binary_read::pod(data, off).with_context(|| format!("{what}: read past end of Mach-O object"))
 }
 
 /// Validate that `count` records of `size` bytes starting at `off` fit in the
 /// file, returning the exclusive end offset. Guards both out-of-range reads and
 /// the `Vec::with_capacity` that would otherwise abort on a huge count.
-pub fn array_bounds(
-    data: &[u8],
-    off: usize,
-    count: usize,
-    size: usize,
-    what: &str,
-) -> Result<usize> {
+pub fn array_bounds(data: &[u8], off: usize, count: usize, size: usize, what: &str) -> Result<usize> {
     bald_binary_read::array_end(data, off, count, size)
         .with_context(|| format!("{what}: array out of range in Mach-O object"))
 }

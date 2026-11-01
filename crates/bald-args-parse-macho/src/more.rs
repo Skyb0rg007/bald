@@ -29,18 +29,14 @@ pub(crate) fn handle<'arg, I: Iterator<Item = &'arg str>>(
         if arg == "-y" {
             bald_args_values::required_value(argv, arg)?;
         }
-        state
-            .macho
-            .warnings
-            .push("option -y is obsolete; ignored".into());
+        state.macho.warnings.push("option -y is obsolete; ignored".into());
         return Ok(true);
     }
     if already(arg) {
         return Ok(true);
     }
     if let Some((count, why)) = ignored(arg).or_else(|| {
-        bald_args_macho::obsolete::ignored(arg, state.macho.ld64_syntax)
-            .map(|count| (count, "ignored by ld64.lld"))
+        bald_args_macho::obsolete::ignored(arg, state.macho.ld64_syntax).map(|count| (count, "ignored by ld64.lld"))
     }) {
         if arg == "-preload" {
             state.macho.preload = true;
@@ -62,18 +58,13 @@ pub(crate) fn handle<'arg, I: Iterator<Item = &'arg str>>(
         // Branch-thunk tuning does not change Bald's placement policy.
         "--slop_scale" if joined.is_some() => {
             let count = joined.unwrap();
-            if bald_args_spelling::numbers::llvm_unsigned(count, 0)
-                .and_then(|v| u32::try_from(v).ok())
-                .is_none()
-            {
+            if bald_args_spelling::numbers::llvm_unsigned(count, 0).and_then(|v| u32::try_from(v).ok()).is_none() {
                 bail!("--slop_scale=: expected a non-negative integer, but got '{count}'");
             }
         }
         "--icf" if joined == Some("safe_thunks") => {
             state.common.icf = bald_args_common::IcfArg::Safe;
-            macho
-                .warnings
-                .push("--icf=safe_thunks uses safe ICF without address-taken thunks".into());
+            macho.warnings.push("--icf=safe_thunks uses safe ICF without address-taken thunks".into());
         }
         "--separate-cstring-literal-sections" => macho.separate_cstring_literals = true,
         "--no-separate-cstring-literal-sections" => macho.separate_cstring_literals = false,
@@ -105,10 +96,7 @@ pub(crate) fn handle<'arg, I: Iterator<Item = &'arg str>>(
         "-export_dynamic" => macho.export_dynamic = true,
         "-dyld_env" => {
             let entry = value(name)?;
-            if !entry
-                .split_once('=')
-                .is_some_and(|(var, _)| !var.is_empty())
-            {
+            if !entry.split_once('=').is_some_and(|(var, _)| !var.is_empty()) {
                 bail!("-dyld_env {entry}: expected <ENV_VAR>=<VALUE>");
             }
             macho.dyld_env.push(entry);
@@ -140,20 +128,10 @@ pub(crate) fn handle<'arg, I: Iterator<Item = &'arg str>>(
             state.common.discard_locals = false;
             let keep = name == "-non_global_symbols_no_strip_list";
             let patterns = crate::read_pattern_list(state.common, name, &value(name)?, 19)?;
-            if macho
-                .local_symbols
-                .as_ref()
-                .is_some_and(|(k, _)| *k != keep)
-            {
-                bail!(
-                    "-non_global_symbols_strip_list and -non_global_symbols_no_strip_list cannot both be given"
-                );
+            if macho.local_symbols.as_ref().is_some_and(|(k, _)| *k != keep) {
+                bail!("-non_global_symbols_strip_list and -non_global_symbols_no_strip_list cannot both be given");
             }
-            (macho
-                .local_symbols
-                .get_or_insert_with(|| (keep, Vec::new()))
-                .1)
-                .extend(patterns);
+            (macho.local_symbols.get_or_insert_with(|| (keep, Vec::new())).1).extend(patterns);
         }
         "-arch_errors_fatal" => macho.arch_errors_fatal = true,
         "-no_implicit_dylibs" => macho.no_implicit_dylibs = true,
@@ -167,21 +145,16 @@ pub(crate) fn handle<'arg, I: Iterator<Item = &'arg str>>(
         "-init_offsets" => macho.init_offsets = true,
         "-mcpu" => {
             let cpu = value(name)?;
-            macho
-                .lld_lto
-                .push((format!("{name} {cpu}"), vec![format!("-mcpu={cpu}")]));
+            macho.lld_lto.push((format!("{name} {cpu}"), vec![format!("-mcpu={cpu}")]));
         }
         "-save-temps" if macho.ld64_syntax => {
-            macho
-                .lld_lto
-                .push((name.to_owned(), vec!["save-temps".into()]));
+            macho.lld_lto.push((name.to_owned(), vec!["save-temps".into()]));
         }
         // The preferred load address, which ld64 drops for a PIE or with
         // chained fixups; see the Mach-O driver.
         "-image_base" | "-seg1addr" => {
             let address = value(name)?;
-            let digits =
-                (address.strip_prefix("0x").or(address.strip_prefix("0X"))).unwrap_or(&address);
+            let digits = (address.strip_prefix("0x").or(address.strip_prefix("0X"))).unwrap_or(&address);
             let base = u64::from_str_radix(digits, 16)
                 .map_err(|_| anyhow::anyhow!("{name} {address}: not a hexadecimal address"))?;
             macho.image_base = Some(base);
@@ -212,9 +185,8 @@ pub(crate) fn handle<'arg, I: Iterator<Item = &'arg str>>(
                 _ => format!("cache_size={given}%"),
             };
             let policy = format!("--thinlto-cache-policy={policy}");
-            let options =
-                bald_lld_lto_options::plugin_options(&policy, &mut || bail!("missing value"))
-                    .map_err(|error| anyhow::anyhow!("{name} {given}: {error}"))?;
+            let options = bald_lld_lto_options::plugin_options(&policy, &mut || bail!("missing value"))
+                .map_err(|error| anyhow::anyhow!("{name} {given}: {error}"))?;
             (macho.lld_lto).push((format!("{name} {given}"), options.unwrap_or_default()));
         }
         "-ignore_auto_link" => macho.ignore_auto_link = true,
@@ -232,10 +204,7 @@ pub(crate) fn handle<'arg, I: Iterator<Item = &'arg str>>(
         // maps them on demand, so only the count is checked.
         "--read-workers" => {
             let count = value(name)?;
-            if bald_args_spelling::numbers::llvm_unsigned(&count, 0)
-                .and_then(|v| usize::try_from(v).ok())
-                .is_none()
-            {
+            if bald_args_spelling::numbers::llvm_unsigned(&count, 0).and_then(|v| usize::try_from(v).ok()).is_none() {
                 bail!("--read-workers: expected a count, got {count}");
             }
         }
@@ -256,10 +225,7 @@ pub(crate) fn reject_misread_prefix(arg: &str, ld64_syntax: bool) -> Result<()> 
     if ld64_syntax
         && bytes.len() > 2
         && bytes[0] == b'-'
-        && matches!(
-            bytes[1],
-            b'b' | b'm' | b'o' | b'e' | b'h' | b'z' | b'I' | b'u' | b'f' | b'R' | b'P' | b'y'
-        )
+        && matches!(bytes[1], b'b' | b'm' | b'o' | b'e' | b'h' | b'z' | b'I' | b'u' | b'f' | b'R' | b'P' | b'y')
         && !matches!(arg, "-framework" | "-filelist" | "-force_load" | "-fork")
         && !KNOWN.iter().any(|known| arg.starts_with(known))
         && !arg.starts_with("-hash-style=")

@@ -22,11 +22,7 @@ fn dynamic_relocations_use_the_output_sections_write_permission() {
         &[],
     );
     let script = t.path("merged.ld");
-    std::fs::write(
-        &script,
-        "SECTIONS { .merged : { *(.rodata) *(.data) } } INSERT AFTER .text;",
-    )
-    .unwrap();
+    std::fs::write(&script, "SECTIONS { .merged : { *(.rodata) *(.data) } } INSERT AFTER .text;").unwrap();
     let loader = t.path("loader");
     let source = t.path("loader.c");
     std::fs::write(
@@ -36,13 +32,7 @@ fn dynamic_relocations_use_the_output_sections_write_permission() {
          int (*get)(void) = dlsym(h, \"get\"); return !get || get() != 42; }\n",
     )
     .unwrap();
-    output_ok(
-        Command::new("cc")
-            .arg(&source)
-            .args(["-ldl", "-o"])
-            .arg(&loader),
-        "compile loader",
-    );
+    output_ok(Command::new("cc").arg(&source).args(["-ldl", "-o"]).arg(&loader), "compile loader");
     for linker in [Path::new("ld").to_path_buf(), bald_executable()] {
         for threads in ["--threads=1", "--threads=4"] {
             for text in ["text", "notext"] {
@@ -53,20 +43,12 @@ fn dynamic_relocations_use_the_output_sections_write_permission() {
                     command.args(["--no-fork", threads]);
                 }
                 output_ok(
-                    command
-                        .args(["-z", text, "-T"])
-                        .arg(&script)
-                        .arg(&object)
-                        .arg("-o")
-                        .arg(&library),
+                    command.args(["-z", text, "-T"]).arg(&script).arg(&object).arg("-o").arg(&library),
                     "link writable output containing read-only input relocations",
                 );
                 let dynamic = readelf_stdout(&["-dW"], &library);
                 assert!(!dynamic.contains("TEXTREL"), "{dynamic}");
-                output_ok(
-                    Command::new(&loader).arg(&library),
-                    "run relocated merged output",
-                );
+                output_ok(Command::new(&loader).arg(&library), "run relocated merged output");
             }
         }
     }

@@ -19,14 +19,10 @@ fn lld_exact_and_glob_version_spellings() {
 
 #[test]
 fn executable_full_spelling_does_not_select_the_symver_node() {
-    let script = bald_version_script::VersionScript::parse(
-        "VE1 { global: api; }; VE2 { local: *; };",
-    ).unwrap();
+    let script = bald_version_script::VersionScript::parse("VE1 { global: api; }; VE2 { local: *; };").unwrap();
     assert!(script.classify_full(b"api@VE1").is_none());
     assert!(script.classify_full(b"api@@VE2").is_none());
-    let script = bald_version_script::VersionScript::parse(
-        "VE1 { global: api?*; }; VE2 { local: *; };",
-    ).unwrap();
+    let script = bald_version_script::VersionScript::parse("VE1 { global: api?*; }; VE2 { local: *; };").unwrap();
     assert!(script.classify_full(b"api@VE1").is_some());
     assert!(script.classify_full(b"api@@VE2").is_some());
 }

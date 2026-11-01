@@ -98,31 +98,21 @@ pub fn closure<'a>(
         };
         (0..count).map(move |entry| (by, entry))
     };
-    let mut queue: VecDeque<(By, usize)> = (0..dsos.len())
-        .filter(|&index| kept.line[index])
-        .flat_map(|index| entries(By::Line(index)))
-        .collect();
+    let mut queue: VecDeque<(By, usize)> =
+        (0..dsos.len()).filter(|&index| kept.line[index]).flat_map(|index| entries(By::Line(index))).collect();
     let mut seen: FxHashSet<&[u8]> = FxHashSet::default();
     while let Some((by, entry)) = queue.pop_front() {
         let (library, found) = match by {
-            By::Line(index) => (
-                &dsos[index],
-                (needed.line.get(&dsos[index].name)).and_then(|found| found.get(entry)),
-            ),
+            By::Line(index) => (&dsos[index], (needed.line.get(&dsos[index].name)).and_then(|found| found.get(entry))),
             By::Loaded(index) => (&needed.libraries[index], needed.loaded[index].get(entry)),
         };
         let name = library.needed[entry];
         if !seen.insert(name) {
             continue;
         }
-        let answers = |dso: &&SharedObject| {
-            !dso.indirect && (dso.soname.as_slice() == name || dso.name.as_bytes() == name)
-        };
-        if dsos
-            .iter()
-            .enumerate()
-            .any(|(index, dso)| answers(&dso) && kept.line[index])
-        {
+        let answers =
+            |dso: &&SharedObject| !dso.indirect && (dso.soname.as_slice() == name || dso.name.as_bytes() == name);
+        if dsos.iter().enumerate().any(|(index, dso)| answers(&dso) && kept.line[index]) {
             continue;
         }
         match found {
@@ -145,9 +135,7 @@ pub fn kept_by_selection<'a>(
     used_dsos: &FxHashSet<DsoId>,
     needed: &'a NeededLibraries<'_>,
 ) -> Option<Kept<'a>> {
-    let kept_at = |index: usize| {
-        !dsos[index].as_needed || used_dsos.contains(&DsoId::from_usize_unchecked(index))
-    };
+    let kept_at = |index: usize| !dsos[index].as_needed || used_dsos.contains(&DsoId::from_usize_unchecked(index));
     if (0..dsos.len()).all(kept_at) && !needed.speculative {
         return None;
     }

@@ -26,28 +26,15 @@ fn main() {
             stream.extend_from_slice(&0x1201u16.to_le_bytes());
             stream.extend_from_slice(&(refs as u32).to_le_bytes());
             for r in 0..refs {
-                let value = if r % 2 == 0 {
-                    primitive
-                } else {
-                    FIRST + i as u32
-                };
+                let value = if r % 2 == 0 { primitive } else { FIRST + i as u32 };
                 stream.extend_from_slice(&value.to_le_bytes());
             }
         }
     }
     let map = Map::embedded(
-        (0..count)
-            .map(|i| Index {
-                space: Space::Type,
-                value: FIRST + (count - i - 1) as u32,
-            })
-            .collect(),
+        (0..count).map(|i| Index { space: Space::Type, value: FIRST + (count - i - 1) as u32 }).collect(),
     );
-    let new = if case.starts_with("shared-") {
-        &old
-    } else {
-        &new
-    };
+    let new = if case.starts_with("shared-") { &old } else { &new };
     let run = || stable_graph_records(black_box(&old), black_box(new), black_box(&map)).unwrap();
     let output = run();
     let fingerprint = output
@@ -59,8 +46,5 @@ fn main() {
     for _ in 0..iterations {
         black_box(run());
     }
-    println!(
-        "{{\"ns\":{},\"fingerprint\":{fingerprint}}}",
-        start.elapsed().as_nanos()
-    );
+    println!("{{\"ns\":{},\"fingerprint\":{fingerprint}}}", start.elapsed().as_nanos());
 }

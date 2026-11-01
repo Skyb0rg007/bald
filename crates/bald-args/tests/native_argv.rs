@@ -18,10 +18,7 @@ fn native_positional_files_preserve_modes_order_and_valid_decoys() {
         OsString::from_vec(b"-raw\xc3.o".to_vec()),
     ])
     .unwrap();
-    let ControlFlow::Continue(args) = bald_args::parse(argv.iter().map(String::as_str)).unwrap()
-    else {
-        panic!()
-    };
+    let ControlFlow::Continue(args) = bald_args::parse(argv.iter().map(String::as_str)).unwrap() else { panic!() };
     assert_eq!(args.common.inputs.len(), 4);
     assert!(args.common.inputs[0].whole_archive);
     assert!(!args.common.inputs[1].whole_archive);
@@ -35,38 +32,20 @@ fn native_positional_files_preserve_modes_order_and_valid_decoys() {
             InputKind::ScriptFile(_) | InputKind::Lib(_) | InputKind::Framework(_) => panic!(),
         })
         .collect();
-    assert_eq!(
-        names,
-        [
-            b"raw\xff.o".as_slice(),
-            "raw�.o".as_bytes(),
-            decoy.as_bytes(),
-            b"-raw\xc3.o"
-        ]
-    );
+    assert_eq!(names, [b"raw\xff.o".as_slice(), "raw�.o".as_bytes(), decoy.as_bytes(), b"-raw\xc3.o"]);
 }
 
 #[test]
 fn native_option_operands_reject_before_linking() {
     for option in ["-o", "-L", "-e", "--library"] {
-        let argv = transport(vec![
-            option.into(),
-            OsString::from_vec(b"raw\xff".to_vec()),
-            "entry.o".into(),
-        ])
-        .unwrap();
-        assert!(
-            bald_args::parse(argv.iter().map(String::as_str)).is_err(),
-            "{option}"
-        );
+        let argv = transport(vec![option.into(), OsString::from_vec(b"raw\xff".to_vec()), "entry.o".into()]).unwrap();
+        assert!(bald_args::parse(argv.iter().map(String::as_str)).is_err(), "{option}");
     }
 }
 
 #[test]
 fn normal_utf8_literal_transport_lookalike_is_an_ordinary_file_after_separator() {
     let decoy = "--bald-internal-native-file=ff";
-    let ControlFlow::Continue(args) = bald_args::parse(["--", decoy].into_iter()).unwrap() else {
-        panic!()
-    };
+    let ControlFlow::Continue(args) = bald_args::parse(["--", decoy].into_iter()).unwrap() else { panic!() };
     assert!(matches!(&args.common.inputs[0].kind, InputKind::File(path) if path == decoy));
 }

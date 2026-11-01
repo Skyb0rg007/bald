@@ -42,11 +42,7 @@ impl BaseEnv for Text {
 }
 
 fn below(delta: u64) -> Expr {
-    Expr::Bin(
-        BinOp::Sub,
-        Box::new(Expr::Addr(".text".into())),
-        Box::new(Expr::Num(delta)),
-    )
+    Expr::Bin(BinOp::Sub, Box::new(Expr::Addr(".text".into())), Box::new(Expr::Num(delta)))
 }
 
 /// LLD resolves a section-relative offset of -1 to the section's end
@@ -55,10 +51,7 @@ fn below(delta: u64) -> Expr {
 #[test]
 fn lld_section_end_sentinel_is_an_offset_not_an_address() {
     for address in [0, 0x10000, u64::MAX - 0xff] {
-        let env = Text {
-            address,
-            size: 0x20,
-        };
+        let env = Text { address, size: 0x20 };
         let (value, _) = eval_in_section(&below(1), &env, None).unwrap();
         assert_eq!(value, address.wrapping_add(0x20), "{address:#x}");
         let (value, _) = eval_in_section(&below(2), &env, None).unwrap();
@@ -68,10 +61,7 @@ fn lld_section_end_sentinel_is_an_offset_not_an_address() {
 
 #[test]
 fn lld_aligned_section_end_sentinel() {
-    let env = Text {
-        address: 0x401009,
-        size: 0x28,
-    };
+    let env = Text { address: 0x401009, size: 0x28 };
     for (delta, expected) in [(2, 0x401031), (10, 0x401000)] {
         let expr = Expr::Align(Some(Box::new(below(delta))), Box::new(Expr::Num(8)));
         assert_eq!(eval_in_section(&expr, &env, None).unwrap().0, expected);
@@ -112,15 +102,9 @@ impl BaseEnv for RestoredDot {
 #[test]
 fn restored_dot_reads_the_section_end_but_align_uses_the_raw_counter() {
     // LLD retains .tbss as the relocation base after restoring the process dot.
-    assert_eq!(
-        eval_in_section(&Expr::Dot, &RestoredDot, None).unwrap().0,
-        0x1000c
-    );
+    assert_eq!(eval_in_section(&Expr::Dot, &RestoredDot, None).unwrap().0, 0x1000c);
     for (alignment, expected) in [(2, 0x10004), (8, 0x10008)] {
         let expr = Expr::Align(None, Box::new(Expr::Num(alignment)));
-        assert_eq!(
-            eval_in_section(&expr, &RestoredDot, None).unwrap().0,
-            expected
-        );
+        assert_eq!(eval_in_section(&expr, &RestoredDot, None).unwrap().0, expected);
     }
 }

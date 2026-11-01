@@ -9,11 +9,7 @@ use std::process::{Command, Output};
 struct Project(tempfile::TempDir);
 
 fn success(output: Output) -> Output {
-    assert!(
-        output.status.success(),
-        "{}",
-        String::from_utf8_lossy(&output.stderr)
-    );
+    assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
     output
 }
 
@@ -48,11 +44,7 @@ impl Project {
 
     fn archive(&self) {
         success(
-            Command::new("llvm-ar")
-                .current_dir(self.path())
-                .args(["rcs", "libunused.a", "unused.o"])
-                .output()
-                .unwrap(),
+            Command::new("llvm-ar").current_dir(self.path()).args(["rcs", "libunused.a", "unused.o"]).output().unwrap(),
         );
     }
 
@@ -61,21 +53,14 @@ impl Project {
     }
 
     fn link(&self, args: &[&str], incremental: bool, fresh: bool) -> Output {
-        bald_test_support_incremental::macho_library(
-            self.path(),
-            "/test/selection.dylib",
-            args,
-            incremental,
-            fresh,
-        )
+        bald_test_support_incremental::macho_library(self.path(), "/test/selection.dylib", args, incremental, fresh)
     }
 
     fn agrees(&self, args: &[&str], incremental: bool) -> String {
         let output = success(self.link(args, incremental, false));
         success(self.link(args, incremental, true));
         assert!(
-            std::fs::read(self.path().join("out")).unwrap()
-                == std::fs::read(self.path().join("fresh/out")).unwrap(),
+            std::fs::read(self.path().join("out")).unwrap() == std::fs::read(self.path().join("fresh/out")).unwrap(),
             "cached output differs from a scratch link: {}",
             String::from_utf8_lossy(&output.stderr)
         );
@@ -92,11 +77,7 @@ fn unused_archive_members_can_become_objc_roots() {
         let t = Project::new();
         t.compile("anchor", "arm64", ".text\n.globl _anchor\n_anchor: ret\n");
         for section in ["__data", "__objc_classlist", "__data"] {
-            t.compile(
-                "unused",
-                "arm64",
-                &format!(".section __DATA,{section}\n.globl _unused\n_unused: .quad 42\n"),
-            );
+            t.compile("unused", "arm64", &format!(".section __DATA,{section}\n.globl _unused\n_unused: .quad 42\n"));
             t.archive();
             t.agrees(&["anchor.o", "libunused.a", "-ObjC"], incremental);
         }
@@ -110,18 +91,10 @@ fn unused_archive_members_can_change_autolink_libraries() {
     }
     for incremental in [false, true] {
         let t = Project::new();
-        t.compile(
-            "anchor",
-            "arm64",
-            ".text\n.globl _anchor\n_anchor: b _value\n",
-        );
+        t.compile("anchor", "arm64", ".text\n.globl _anchor\n_anchor: b _value\n");
         t.compile("provider", "arm64", ".text\n.globl _value\n_value: ret\n");
         for library in ["old", "new"] {
-            t.dylib(
-                "provider.o",
-                &format!("lib{library}.dylib"),
-                &format!("/test/{library}.dylib"),
-            );
+            t.dylib("provider.o", &format!("lib{library}.dylib"), &format!("/test/{library}.dylib"));
         }
         for library in ["old", "new", "old"] {
             t.compile(
@@ -158,11 +131,7 @@ fn linked_objects_can_change_autolink_libraries() {
     let t = Project::new();
     t.compile("provider", "arm64", ".text\n.globl _value\n_value: ret\n");
     for library in ["old", "new"] {
-        t.dylib(
-            "provider.o",
-            &format!("lib{library}.dylib"),
-            &format!("/test/{library}.dylib"),
-        );
+        t.dylib("provider.o", &format!("lib{library}.dylib"), &format!("/test/{library}.dylib"));
     }
     for library in ["old", "new", "old"] {
         t.compile(
@@ -181,21 +150,9 @@ fn new_calls_prefer_unchanged_archive_members_over_dylibs() {
     }
     for kind in ["regular", "thin", "autolink"] {
         let t = Project::new();
-        t.compile(
-            "provider",
-            "arm64",
-            ".text\n.globl _value,_keep\n_value: ret\n_keep: ret\n",
-        );
-        t.dylib(
-            "provider.o",
-            "libprovider.dylib",
-            t.path().join("libprovider.dylib").to_str().unwrap(),
-        );
-        t.compile(
-            "unused",
-            "arm64",
-            ".text\n.globl _value\n_value: mov w0, #42\nret\n",
-        );
+        t.compile("provider", "arm64", ".text\n.globl _value,_keep\n_value: ret\n_keep: ret\n");
+        t.dylib("provider.o", "libprovider.dylib", t.path().join("libprovider.dylib").to_str().unwrap());
+        t.compile("unused", "arm64", ".text\n.globl _value\n_value: mov w0, #42\nret\n");
         if kind == "thin" {
             success(
                 Command::new("llvm-ar")
@@ -208,21 +165,9 @@ fn new_calls_prefer_unchanged_archive_members_over_dylibs() {
             t.archive();
         }
         for call in ["nop", "bl _value"] {
-            let autolink = if kind == "autolink" {
-                ".linker_option \"-lunused\"\n"
-            } else {
-                ""
-            };
-            t.compile(
-                "anchor",
-                "arm64",
-                &format!(".text\n.globl _anchor\n_anchor: bl _keep\n{call}\nret\n{autolink}"),
-            );
-            let archive = if kind == "autolink" {
-                "-L."
-            } else {
-                "libunused.a"
-            };
+            let autolink = if kind == "autolink" { ".linker_option \"-lunused\"\n" } else { "" };
+            t.compile("anchor", "arm64", &format!(".text\n.globl _anchor\n_anchor: bl _keep\n{call}\nret\n{autolink}"));
+            let archive = if kind == "autolink" { "-L." } else { "libunused.a" };
             t.agrees(&["anchor.o", archive, "libprovider.dylib"], true);
         }
     }
@@ -238,18 +183,8 @@ fn added_cfstring_archive_members_are_forced_roots() {
     t.compile("unused", "arm64", ".text\n.globl _unused\n_unused: ret\n");
     t.archive();
     t.agrees(&["anchor.o", "libunused.a", "-ObjC"], true);
-    t.compile(
-        "extra",
-        "arm64",
-        ".section __DATA,__cfstring\n.globl _constant\n_constant: .quad 0,0,0,0\n",
-    );
-    success(
-        Command::new("llvm-ar")
-            .current_dir(t.path())
-            .args(["rcs", "libunused.a", "extra.o"])
-            .output()
-            .unwrap(),
-    );
+    t.compile("extra", "arm64", ".section __DATA,__cfstring\n.globl _constant\n_constant: .quad 0,0,0,0\n");
+    success(Command::new("llvm-ar").current_dir(t.path()).args(["rcs", "libunused.a", "extra.o"]).output().unwrap());
     t.agrees(&["anchor.o", "libunused.a", "-ObjC"], true);
 }
 
@@ -260,42 +195,15 @@ fn removing_an_unused_autolink_member_does_not_keep_its_library() {
     }
     let t = Project::new();
     t.compile("provider", "arm64", ".text\n.globl _value\n_value: ret\n");
-    success(t.link(
-        &[
-            "provider.o",
-            "-install_name",
-            "/test/old.dylib",
-            "-o",
-            "libold.dylib",
-        ],
-        false,
-        true,
-    ));
-    t.compile(
-        "anchor",
-        "arm64",
-        ".text\n.globl _anchor\n_anchor: b _value\n",
-    );
-    t.compile(
-        "unused",
-        "arm64",
-        ".text\n.globl _unused\n_unused: ret\n.linker_option \"-lold\"\n",
-    );
+    success(t.link(&["provider.o", "-install_name", "/test/old.dylib", "-o", "libold.dylib"], false, true));
+    t.compile("anchor", "arm64", ".text\n.globl _anchor\n_anchor: b _value\n");
+    t.compile("unused", "arm64", ".text\n.globl _unused\n_unused: ret\n.linker_option \"-lold\"\n");
     t.archive();
     t.agrees(&["anchor.o", "libunused.a", "-L."], true);
-    success(
-        Command::new("llvm-ar")
-            .current_dir(t.path())
-            .args(["d", "libunused.a", "unused.o"])
-            .output()
-            .unwrap(),
-    );
+    success(Command::new("llvm-ar").current_dir(t.path()).args(["d", "libunused.a", "unused.o"]).output().unwrap());
     for fresh in [false, true] {
         let output = t.link(&["anchor.o", "libunused.a", "-L."], true, fresh);
-        assert!(
-            !output.status.success(),
-            "a removed autolink still supplied _value"
-        );
+        assert!(!output.status.success(), "a removed autolink still supplied _value");
         assert!(String::from_utf8_lossy(&output.stderr).contains("_value"));
     }
 }
@@ -308,16 +216,8 @@ fn body_edits_with_unchanged_loading_facts_keep_fast_paths() {
     for incremental in [false, true] {
         let t = Project::new();
         for value in [42, 43, 44] {
-            t.compile(
-                "anchor",
-                "arm64",
-                &format!(".text\n.globl _anchor\n_anchor: mov w0, #{value}\nret\n"),
-            );
-            t.compile(
-                "unused",
-                "arm64",
-                &format!(".text\n.globl _unused\n_unused: mov w0, #{value}\nret\n"),
-            );
+            t.compile("anchor", "arm64", &format!(".text\n.globl _anchor\n_anchor: mov w0, #{value}\nret\n"));
+            t.compile("unused", "arm64", &format!(".text\n.globl _unused\n_unused: mov w0, #{value}\nret\n"));
             t.archive();
             let output = success(t.link(&["anchor.o", "libunused.a"], incremental, false));
             success(t.link(&["anchor.o", "libunused.a"], incremental, true));
@@ -345,11 +245,7 @@ fn moving_a_thin_archive_rechecks_its_relative_members() {
     }
     for incremental in [false, true] {
         let t = Project::new();
-        t.compile(
-            "anchor",
-            "arm64",
-            ".text\n.globl _anchor\n_anchor: b _value\n",
-        );
+        t.compile("anchor", "arm64", ".text\n.globl _anchor\n_anchor: b _value\n");
         for (dir, value) in [("old", 42), ("new", 43)] {
             std::fs::create_dir(t.path().join(dir)).unwrap();
             t.compile(
@@ -381,29 +277,14 @@ fn unused_member_proofs_follow_each_accepted_generation() {
         return;
     }
     let t = Project::new();
-    t.compile(
-        "provider",
-        "arm64",
-        ".text\n.globl _value,_keep\n_value: ret\n_keep: ret\n",
-    );
+    t.compile("provider", "arm64", ".text\n.globl _value,_keep\n_value: ret\n_keep: ret\n");
     t.dylib("provider.o", "libprovider.dylib", "/test/provider.dylib");
     let args = ["anchor.o", "libunused.a", "libprovider.dylib"];
-    for (step, name, call) in [
-        (0, "_value", "nop"),
-        (1, "_unused", "nop"),
-        (2, "_unused", "bl _value"),
-        (3, "_value", "bl _value"),
-    ] {
-        t.compile(
-            "anchor",
-            "arm64",
-            &format!(".text\n.globl _anchor\n_anchor: bl _keep\n{call}\nret\n.space 32768\n"),
-        );
-        t.compile(
-            "unused",
-            "arm64",
-            &format!(".text\n.globl {name}\n{name}: mov w0,#42\nret\n"),
-        );
+    for (step, name, call) in
+        [(0, "_value", "nop"), (1, "_unused", "nop"), (2, "_unused", "bl _value"), (3, "_value", "bl _value")]
+    {
+        t.compile("anchor", "arm64", &format!(".text\n.globl _anchor\n_anchor: bl _keep\n{call}\nret\n.space 32768\n"));
+        t.compile("unused", "arm64", &format!(".text\n.globl {name}\n{name}: mov w0,#42\nret\n"));
         t.archive();
         let output = success(t.link(&args, true, false));
         let log = String::from_utf8_lossy(&output.stderr);
@@ -414,11 +295,7 @@ fn unused_member_proofs_follow_each_accepted_generation() {
             success(t.link(&args, true, true));
             for image in ["fresh/out", "out"] {
                 let symbols = success(
-                    Command::new("llvm-nm")
-                        .current_dir(t.path())
-                        .args(["--defined-only", image])
-                        .output()
-                        .unwrap(),
+                    Command::new("llvm-nm").current_dir(t.path()).args(["--defined-only", image]).output().unwrap(),
                 );
                 assert!(
                     String::from_utf8_lossy(&symbols.stdout).contains(" _value"),

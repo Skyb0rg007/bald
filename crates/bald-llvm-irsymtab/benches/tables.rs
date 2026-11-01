@@ -52,9 +52,7 @@ fn main() {
     let (fingerprint, elapsed) = if symbols {
         let symbols = linker_symbols(&bytes).unwrap();
         let fingerprint = symbols.iter().fold(0u64, |h, (name, kind)| {
-            name.iter().fold(h.wrapping_add(*kind as u64), |h, &b| {
-                h.wrapping_mul(31).wrapping_add(u64::from(b))
-            })
+            name.iter().fold(h.wrapping_add(*kind as u64), |h, &b| h.wrapping_mul(31).wrapping_add(u64::from(b)))
         });
         let start = Instant::now();
         for _ in 0..iterations {
@@ -67,18 +65,12 @@ fn main() {
             .symbols
             .iter()
             .chain(tables.strings)
-            .fold(tables.modules as u64, |h, &b| {
-                h.wrapping_mul(31).wrapping_add(u64::from(b))
-            });
+            .fold(tables.modules as u64, |h, &b| h.wrapping_mul(31).wrapping_add(u64::from(b)));
         let start = Instant::now();
         for _ in 0..iterations {
             black_box(extract(black_box(&bytes)).unwrap());
         }
         (fingerprint, start.elapsed())
     };
-    println!(
-        "{{\"ns\":{},\"bytes\":{},\"fingerprint\":{fingerprint}}}",
-        elapsed.as_nanos(),
-        bytes.len()
-    );
+    println!("{{\"ns\":{},\"bytes\":{},\"fingerprint\":{fingerprint}}}", elapsed.as_nanos(), bytes.len());
 }

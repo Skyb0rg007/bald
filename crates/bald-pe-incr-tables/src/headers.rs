@@ -77,8 +77,7 @@ impl Headers {
             .max()
             .unwrap_or(0)
             .max(u64::from(read_u32_le(image, self.optional + 60)?));
-        (pointer != 0 && u64::try_from(pointer).ok()? == end && pointer <= image.len())
-            .then_some(pointer)
+        (pointer != 0 && u64::try_from(pointer).ok()? == end && pointer <= image.len()).then_some(pointer)
     }
 
     /// File offset of data directory `index`'s [rva, size].
@@ -99,8 +98,7 @@ impl Headers {
     pub fn file_offset(&self, rva: u64) -> Option<u64> {
         self.sections.iter().find_map(|s| {
             let start = u64::from(s.rva);
-            (rva >= start && rva < start + u64::from(s.raw_size))
-                .then(|| u64::from(s.raw_offset) + rva - start)
+            (rva >= start && rva < start + u64::from(s.raw_size)).then(|| u64::from(s.raw_offset) + rva - start)
         })
     }
 }

@@ -11,17 +11,9 @@ fn parsed<'a>(options: &'a [&'a str]) -> Args<'a> {
 
 #[test]
 fn octal_definitions_use_the_same_values_as_script_expressions() {
-    for (text, value) in [
-        ("020", 16),
-        ("+020", 16),
-        ("000777", 511),
-        ("01777777777777777777777", u64::MAX),
-    ] {
+    for (text, value) in [("020", 16), ("+020", 16), ("000777", 511), ("01777777777777777777777", u64::MAX)] {
         let option = format!("--defsym=result={text}");
-        assert_eq!(
-            parsed(&[&option, "a.o"]).elf.dynamic.defsyms,
-            [("result".to_string(), value)]
-        );
+        assert_eq!(parsed(&[&option, "a.o"]).elf.dynamic.defsyms, [("result".to_string(), value)]);
     }
 }
 
@@ -38,10 +30,7 @@ fn assignment_names_obey_script_token_boundaries() {
     use bald_args::parse_with_diagnostics_and_program;
     use bald_args_diagnostics::Diagnostics;
     use std::ffi::OsStr;
-    fn parse_one<'a>(
-        program: &str,
-        text: &'a str,
-    ) -> anyhow::Result<ControlFlow<String, Args<'a>>> {
+    fn parse_one<'a>(program: &str, text: &'a str) -> anyhow::Result<ControlFlow<String, Args<'a>>> {
         Ok(parse_with_diagnostics_and_program(
             &Diagnostics::default(),
             ["--defsym", text, "a.o"].into_iter(),
@@ -49,14 +38,8 @@ fn assignment_names_obey_script_token_boundaries() {
         )?)
     }
     for program in ["ld", "ld.lld"] {
-        for text in [
-            "foo /* comment */ =42",
-            "foo# comment\n=42",
-            "foo\n/* comment */=42",
-        ] {
-            let ControlFlow::Continue(args) = parse_one(program, text).unwrap() else {
-                panic!()
-            };
+        for text in ["foo /* comment */ =42", "foo# comment\n=42", "foo\n/* comment */=42"] {
+            let ControlFlow::Continue(args) = parse_one(program, text).unwrap() else { panic!() };
             assert_eq!(args.elf.dynamic.defsyms, [("foo".to_owned(), 42)]);
         }
         for text in ["foo bar=42", "foo;bar=42", "foo\tbar=42"] {
@@ -64,11 +47,7 @@ fn assignment_names_obey_script_token_boundaries() {
         }
         for op in ["+", "-", "*", " /", "&", "|", "<<", ">>", "^"] {
             let text = format!("foo{op}=3");
-            assert_eq!(
-                parse_one(program, &text).is_ok(),
-                program == "ld",
-                "{program}: {text}"
-            );
+            assert_eq!(parse_one(program, &text).is_ok(), program == "ld", "{program}: {text}");
         }
     }
 }

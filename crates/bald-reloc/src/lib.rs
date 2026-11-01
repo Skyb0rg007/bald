@@ -5,20 +5,19 @@
 //! and output crates so the counting and apply passes agree exactly.
 use anyhow::{Result, bail};
 use bald_elf_types::{
-    Arch, R_386_PC32, R_386_SIZE32, R_AARCH64_JUMP26, R_X86_64_PC32, R_X86_64_PLT32,
-    R_X86_64_SIZE32, R_X86_64_SIZE64, SHF_EXECINSTR, SHF_WRITE, STT_GNU_IFUNC, STT_SECTION,
+    Arch, R_386_PC32, R_386_SIZE32, R_AARCH64_JUMP26, R_X86_64_PC32, R_X86_64_PLT32, R_X86_64_SIZE32, R_X86_64_SIZE64,
+    SHF_EXECINSTR, SHF_WRITE, STT_GNU_IFUNC, STT_SECTION,
 };
 use bald_got_types::{GotEntry, GotTable, GotTarget};
 use bald_input_types::{
-    DynamicSymbolId, FileId, FileRef, GlobalId, InputSectionId, InputSymbolId, ObjectFile,
-    SectionRelocationId, SymbolId, SymbolValue,
+    DynamicSymbolId, FileId, FileRef, GlobalId, InputSectionId, InputSymbolId, ObjectFile, SectionRelocationId,
+    SymbolId, SymbolValue,
 };
 use bald_layout_merge_types::OutputSection;
 use bald_layout_placement::{Deletions, Placement};
 use bald_layout_types::{CopyRelocation, DynamicMetadata, DynsymMap, GlobalSet, PltSlotId};
 use bald_reloc_scan::{
-    GF_BASE_REL, GF_DYNAMIC, GF_IFUNC, GF_INTERPOSABLE, GF_NOTEXT_WORD, GF_RELAXABLE,
-    GF_UNDEFINED_WEAK, target_of,
+    GF_BASE_REL, GF_DYNAMIC, GF_IFUNC, GF_INTERPOSABLE, GF_NOTEXT_WORD, GF_RELAXABLE, GF_UNDEFINED_WEAK, target_of,
 };
 use bald_resolve_types::{Definition, Resolution};
 use rayon::prelude::*;
@@ -30,10 +29,7 @@ pub struct BaseRelativeDynamic<'a> {
     pub plt_map: &'a FxHashMap<GlobalId, PltSlotId>,
     pub copies: &'a [CopyRelocation],
 }
-pub fn canonical_plts(
-    arch: Arch,
-    metadata: Option<&DynamicMetadata>,
-) -> FxHashMap<GlobalId, PltSlotId> {
+pub fn canonical_plts(arch: Arch, metadata: Option<&DynamicMetadata>) -> FxHashMap<GlobalId, PltSlotId> {
     match metadata {
         Some(info) if plain_plts(arch) => (info.plt_map.iter())
             .filter(|(global, _)| info.canonical_plts.contains(global))
@@ -45,14 +41,7 @@ pub fn canonical_plts(
 pub fn plain_plts(arch: Arch) -> bool {
     matches!(
         arch,
-        Arch::Ppc32
-            | Arch::Ppc64
-            | Arch::Ppc64Be
-            | Arch::X86_64
-            | Arch::X86
-            | Arch::S390x
-            | Arch::Sparc64
-            | Arch::M68k
+        Arch::Ppc32 | Arch::Ppc64 | Arch::Ppc64Be | Arch::X86_64 | Arch::X86 | Arch::S390x | Arch::Sparc64 | Arch::M68k
     ) || arch.is_aarch64()
         || arch.is_loongarch()
         || arch.is_riscv()
@@ -111,20 +100,15 @@ pub fn build_global_flags(
             }
             Definition::WeakUndef
                 if loader_weak != 0
-                    && !(glob.lost_copy == bald_resolve_types::LostCopy::Strong
-                        && glob.strong_ref.is_none())
-                    && !(local_weak_tls
-                        && !preempt
-                        && glob.tls & bald_resolve_types::TLS_REFERENCE != 0)
+                    && !(glob.lost_copy == bald_resolve_types::LostCopy::Strong && glob.strong_ref.is_none())
+                    && !(local_weak_tls && !preempt && glob.tls & bald_resolve_types::TLS_REFERENCE != 0)
                     && glob.visibility() == 0
                     && (loader_strong_undefs || glob.strong_ref.is_none()) =>
             {
                 f |= loader_weak
             }
             Definition::WeakUndef => f |= GF_UNDEFINED_WEAK,
-            Definition::Absolute { .. }
-            | Definition::DeferredUndef
-            | Definition::DiscardedCommon { .. } => {}
+            Definition::Absolute { .. } | Definition::DeferredUndef | Definition::DiscardedCommon { .. } => {}
         }
         if f & GF_DYNAMIC != 0 || preempt {
             f |= GF_INTERPOSABLE;
@@ -182,8 +166,7 @@ pub fn base_relative_global(
     let protected_object = global.visibility() == 3
         && match global.def {
             Definition::Section(r) => {
-                files[r.file.index()].symbols[r.sym.index()].sym_type()
-                    == bald_elf_types::STT_OBJECT
+                files[r.file.index()].symbols[r.sym.index()].sym_type() == bald_elf_types::STT_OBJECT
             }
             Definition::Common { .. }
             | Definition::LinkerDefined
@@ -200,24 +183,17 @@ pub fn base_relative_global(
         Definition::Section(r) => !files[r.file.index()].symbols[r.sym.index()].is_abs(),
         Definition::LinkerDefined => {
             !absolute_assigned(resolution, gidx.index())
-                || resolution
-                    .moving_absolute_assigned
-                    .binary_search(&gidx)
-                    .is_ok()
+                || resolution.moving_absolute_assigned.binary_search(&gidx).is_ok()
         }
         Definition::Common { .. } => true,
         Definition::Absolute { .. } => absolute_assigned(resolution, gidx.index()),
-        Definition::WeakUndef | Definition::DeferredUndef | Definition::DiscardedCommon { .. } => {
-            false
-        }
+        Definition::WeakUndef | Definition::DeferredUndef | Definition::DiscardedCommon { .. } => false,
         // Canonical PLT and COPY addresses are image-relative; GLOB_DAT
         // slots are loader-filled instead. In a shared library an import is
         // never baked in as a canonical address — a 64-bit reference becomes a
         // symbolic dynamic relocation so pointer equality holds process-wide.
         Definition::Dynamic { .. } => dynamic.is_some_and(|d| {
-            !d.shared
-                && (d.plt_map.contains_key(&gidx)
-                    || d.copies.iter().any(|copy| copy.global == gidx))
+            !d.shared && (d.plt_map.contains_key(&gidx) || d.copies.iter().any(|copy| copy.global == gidx))
         }),
     }
 }
@@ -262,15 +238,11 @@ pub fn base_relative_site(
         return false;
     }
     let resolver_word = addend == 0
-        && (arch.is_aarch64()
-            || arch.is_riscv()
-            || matches!(arch, Arch::X86 | Arch::X86_64 | Arch::Ppc64V1));
+        && (arch.is_aarch64() || arch.is_riscv() || matches!(arch, Arch::X86 | Arch::X86_64 | Arch::Ppc64V1));
     let relative = if i >= obj.first_global {
         let gidx = resolution.file_globals[target.file.index()][i - obj.first_global];
         let flags = global_flags[gidx.index()];
-        if resolver_word
-            && flags & (GF_IFUNC | GF_BASE_REL | GF_INTERPOSABLE) == (GF_IFUNC | GF_BASE_REL)
-        {
+        if resolver_word && flags & (GF_IFUNC | GF_BASE_REL | GF_INTERPOSABLE) == (GF_IFUNC | GF_BASE_REL) {
             return false;
         }
         flags & GF_BASE_REL != 0
@@ -283,8 +255,7 @@ pub fn base_relative_site(
         let sym = &obj.symbols[i];
         if resolver_word
             && sym.sym_type() == STT_GNU_IFUNC
-            && !canonical
-                .is_some_and(|set| set.contains(&GotTarget::local(target.file, target.sym)))
+            && !canonical.is_some_and(|set| set.contains(&GotTarget::local(target.file, target.sym)))
         {
             return false;
         }
@@ -296,11 +267,7 @@ pub fn base_relative_site(
 #[inline]
 pub fn got_address_site(arch: Arch, rtype: u32) -> bool {
     (arch == Arch::X86 && rtype == bald_elf_types::R_386_TLS_IE)
-        || arch == Arch::S390x
-            && matches!(
-                rtype,
-                bald_elf_s390x::R_390_TLS_IE32 | bald_elf_s390x::R_390_TLS_IE64
-            )
+        || arch == Arch::S390x && matches!(rtype, bald_elf_s390x::R_390_TLS_IE32 | bald_elf_s390x::R_390_TLS_IE64)
 }
 /// This image's own IFUNC: a PIC x86 address word takes the resolver's
 /// answer from an IRELATIVE record, and a GOT reference reuses its `.igot`
@@ -322,36 +289,25 @@ pub fn irelative_site(
     } else {
         (sym.sym_type() == STT_GNU_IFUNC
             && !sym.is_undef()
-            && !canonical
-                .is_some_and(|set| set.contains(&GotTarget::local(target.file, target.sym))))
+            && !canonical.is_some_and(|set| set.contains(&GotTarget::local(target.file, target.sym))))
         .then(|| GotTarget::local(target.file, target.sym))
     }
 }
 /// An ELFv1 address slot must hold the descriptor returned by its IFUNC.
 pub fn ifunc_got_target(files: &[FileRef<'_>], flags: &[u8], target: GotTarget) -> bool {
     match target {
-        GotTarget::Global(id) => {
-            flags[id.index()] & (GF_IFUNC | GF_BASE_REL) == (GF_IFUNC | GF_BASE_REL)
-        }
-        GotTarget::Local(file, symbol) => {
-            files[file.index()].symbols[symbol.index()].sym_type() == STT_GNU_IFUNC
-        }
+        GotTarget::Global(id) => flags[id.index()] & (GF_IFUNC | GF_BASE_REL) == (GF_IFUNC | GF_BASE_REL),
+        GotTarget::Local(file, symbol) => files[file.index()].symbols[symbol.index()].sym_type() == STT_GNU_IFUNC,
     }
 }
-pub fn ppc64_ifunc_got_count(
-    arch: Arch,
-    files: &[FileRef<'_>],
-    flags: &[u8],
-    got: &GotTable,
-) -> u64 {
+pub fn ppc64_ifunc_got_count(arch: Arch, files: &[FileRef<'_>], flags: &[u8], got: &GotTable) -> u64 {
     if arch != Arch::Ppc64V1 {
         return 0;
     }
     got.entries
         .iter()
         .filter(|&&(entry, _)| {
-            got.address_entry(entry)
-                .is_some_and(|(target, a)| a == 0 && ifunc_got_target(files, flags, target))
+            got.address_entry(entry).is_some_and(|(target, a)| a == 0 && ifunc_got_target(files, flags, target))
         })
         .count() as u64
 }
@@ -359,10 +315,7 @@ pub fn ppc64_ifunc_got_count(
 /// lives in a DSO, or it is a preemptible export of this shared library?
 #[inline]
 fn is_interposable(resolution: &Resolution, preemptible: &GlobalSet, gidx: GlobalId) -> bool {
-    matches!(
-        resolution.globals[gidx.index()].def,
-        Definition::Dynamic { .. }
-    ) || preemptible.contains(&gidx)
+    matches!(resolution.globals[gidx.index()].def, Definition::Dynamic { .. }) || preemptible.contains(&gidx)
 }
 /// The global a relocation target names if references to it must stay
 /// loader-mediated (PLT / GLOB_DAT / symbolic reloc).
@@ -402,13 +355,11 @@ pub fn symbolic_word_gidx(
     let gidx = resolution.file_globals[target.file.index()][i - obj.first_global];
     (global_flags[gidx.index()] & GF_DYNAMIC != 0
         || preemptible.contains(&gidx)
-        || global_flags[gidx.index()] & (GF_IFUNC | GF_INTERPOSABLE)
-            == (GF_IFUNC | GF_INTERPOSABLE)
+        || global_flags[gidx.index()] & (GF_IFUNC | GF_INTERPOSABLE) == (GF_IFUNC | GF_INTERPOSABLE)
         || weak_words
             && matches!(resolution.globals[gidx.index()].def, Definition::WeakUndef)
             && global_flags[gidx.index()] & GF_INTERPOSABLE != 0
-            && (obj.sections[section].sh_flags & SHF_WRITE != 0
-                || global_flags[gidx.index()] & GF_NOTEXT_WORD != 0))
+            && (obj.sections[section].sh_flags & SHF_WRITE != 0 || global_flags[gidx.index()] & GF_NOTEXT_WORD != 0))
         .then_some(gidx)
 }
 /// The size a SIZE relocation reads (`Z`): the definition's `st_size`,
@@ -424,16 +375,13 @@ pub fn symbol_size(
 ) -> u64 {
     let section_size = |object: &ObjectFile, origin: InputSymbolId| {
         let symbol = &object.symbols[origin.sym.index()];
-        match deletions.filter(|d| !d.is_empty()).and_then(|d| {
-            object
-                .sym_real_section(origin.sym.index())
-                .map(|section| (d, section))
-        }) {
-            Some((d, section)) => d.remap_size(
-                InputSectionId::new(origin.file, section),
-                symbol.st_value,
-                symbol.st_size,
-            ),
+        match deletions
+            .filter(|d| !d.is_empty())
+            .and_then(|d| object.sym_real_section(origin.sym.index()).map(|section| (d, section)))
+        {
+            Some((d, section)) => {
+                d.remap_size(InputSectionId::new(origin.file, section), symbol.st_value, symbol.st_size)
+            }
             None => symbol.st_size,
         }
     };
@@ -462,12 +410,7 @@ pub fn symbol_size(
 /// S has already moved with relaxed code. A section symbol's A still names
 /// an input offset, so move S+A together; other symbols retain arithmetic A.
 #[inline]
-pub fn relaxed_addend(
-    object: &ObjectFile,
-    deletions: &Deletions,
-    target: InputSymbolId,
-    addend: i64,
-) -> i64 {
+pub fn relaxed_addend(object: &ObjectFile, deletions: &Deletions, target: InputSymbolId, addend: i64) -> i64 {
     if !deletions.is_empty()
         && object.symbols[target.sym.index()].sym_type() == STT_SECTION
         && let Some(section) = object.sym_real_section(target.sym.index())
@@ -501,15 +444,11 @@ pub fn size_site(arch: Arch, rtype: u32) -> bool {
 pub fn loader_type_site(arch: Arch, rtype: u32) -> bool {
     size_site(arch, rtype)
         || arch == Arch::X86_64
-            && matches!(
-                rtype,
-                bald_elf_types::R_X86_64_32 | R_X86_64_PC32 | bald_elf_types::R_X86_64_PC64
-            )
+            && matches!(rtype, bald_elf_types::R_X86_64_32 | R_X86_64_PC32 | bald_elf_types::R_X86_64_PC64)
         || arch == Arch::Ppc32
             && matches!(
                 rtype,
-                bald_elf_ppc32::R_PPC_ADDR16
-                    ..=bald_elf_ppc32::R_PPC_ADDR16_HA | bald_elf_ppc32::R_PPC_UADDR16
+                bald_elf_ppc32::R_PPC_ADDR16..=bald_elf_ppc32::R_PPC_ADDR16_HA | bald_elf_ppc32::R_PPC_UADDR16
             )
         || arch == Arch::X86 && rtype == R_386_PC32
         || arch == Arch::S390x && rtype == bald_elf_s390x::R_390_PC64
@@ -530,9 +469,7 @@ pub fn size_in_place(
     target: InputSymbolId,
 ) -> Option<u64> {
     let loader_bound = alloc
-        && preemptible.is_some_and(|preemptible| {
-            interposable_gidx(obj, resolution, preemptible, target).is_some()
-        });
+        && preemptible.is_some_and(|preemptible| interposable_gidx(obj, resolution, preemptible, target).is_some());
     (!loader_bound).then(|| symbol_size(files, obj, resolution, target, Some(deletions)))
 }
 /// An unconditional jump instruction starts at `start`: x86-64 `jmp rel32`
@@ -558,26 +495,16 @@ fn is_jump(arch: Arch, rtype: u32, offset: u64, bytes: &[u8]) -> bool {
         return false;
     };
     match arch {
-        Arch::X86_64 => {
-            matches!(rtype, R_X86_64_PC32 | R_X86_64_PLT32)
-                && off > 0
-                && jump_opcode(arch, bytes, off - 1)
-        }
-        Arch::Aarch64 | Arch::Aarch64Be => {
-            rtype == R_AARCH64_JUMP26 && jump_opcode(arch, bytes, off)
-        }
+        Arch::X86_64 => matches!(rtype, R_X86_64_PC32 | R_X86_64_PLT32) && off > 0 && jump_opcode(arch, bytes, off - 1),
+        Arch::Aarch64 | Arch::Aarch64Be => rtype == R_AARCH64_JUMP26 && jump_opcode(arch, bytes, off),
         _ => false,
     }
 }
 
 /// Placed, non-writable executable sections: the only code chaining reads.
 fn chained_section(obj: &ObjectFile, placements: &[Placement], si: usize) -> bool {
-    obj.sections
-        .get(si)
-        .is_some_and(|section| section.sh_flags & (SHF_EXECINSTR | SHF_WRITE) == SHF_EXECINSTR)
-        && placements
-            .get(si)
-            .is_some_and(|placement| placement.out_sec.output_section().is_some())
+    obj.sections.get(si).is_some_and(|section| section.sh_flags & (SHF_EXECINSTR | SHF_WRITE) == SHF_EXECINSTR)
+        && placements.get(si).is_some_and(|placement| placement.out_sec.output_section().is_some())
 }
 
 /// Whether some jump in this file could be the destination of another jump.
@@ -600,18 +527,14 @@ pub fn has_jump_target(arch: Arch, obj: &ObjectFile, placements: &[Placement]) -
             continue;
         };
         if symbol.sym_type() == STT_SECTION
-            && obj
-                .sections
-                .get(si)
-                .is_none_or(|section| section.sh_size > TRAMPOLINE_MAX)
+            && obj.sections.get(si).is_none_or(|section| section.sh_size > TRAMPOLINE_MAX)
         {
             continue;
         }
         let Ok(start) = usize::try_from(symbol.st_value) else {
             continue;
         };
-        if chained_section(obj, placements, si) && jump_opcode(arch, obj.section_bytes(si)?, start)
-        {
+        if chained_section(obj, placements, si) && jump_opcode(arch, obj.section_bytes(si)?, start) {
             return Ok(true);
         }
     }
@@ -621,11 +544,7 @@ pub fn has_jump_target(arch: Arch, obj: &ObjectFile, placements: &[Placement]) -
 /// Relocated jumps in one file's placed, non-writable executable sections,
 /// for branch chaining. Nothing here depends on addresses, so layout finds
 /// these while the pool is otherwise idle and chaining later reads only them.
-pub fn jump_sites(
-    arch: Arch,
-    obj: &ObjectFile,
-    placements: &[Placement],
-) -> Result<Vec<SectionRelocationId>> {
+pub fn jump_sites(arch: Arch, obj: &ObjectFile, placements: &[Placement]) -> Result<Vec<SectionRelocationId>> {
     let mut sites = Vec::new();
     if !matches!(arch, Arch::X86_64 | Arch::Aarch64 | Arch::Aarch64Be) {
         return Ok(sites);
@@ -644,18 +563,13 @@ pub fn jump_sites(
     Ok(sites)
 }
 
-pub fn got_target(
-    obj: &ObjectFile,
-    resolution: &Resolution,
-    target: InputSymbolId,
-) -> Result<GotTarget> {
+pub fn got_target(obj: &ObjectFile, resolution: &Resolution, target: InputSymbolId) -> Result<GotTarget> {
     let i = target.sym.index();
     if i >= obj.symbols.len() {
         bail!("{}: relocation references bad symbol index {i}", obj.name);
     }
     Ok(target_of(
-        (i >= obj.first_global)
-            .then(|| resolution.file_globals[target.file.index()][i - obj.first_global]),
+        (i >= obj.first_global).then(|| resolution.file_globals[target.file.index()][i - obj.first_global]),
         target,
     ))
 }
@@ -720,14 +634,9 @@ pub fn relr_packability_changed(
             let Some(deleted) = deletions.section(id) else {
                 continue;
             };
-            let offset = object
-                .relas_for(section.index())?
-                .at(site.relocation().index())
-                .r_offset;
+            let offset = object.relas_for(section.index())?.at(site.relocation().index()).r_offset;
             let align = object.sections[section.index()].sh_addralign;
-            if relr_packable(align, offset, word)
-                != relr_packable(align, deleted.remap(offset), word)
-            {
+            if relr_packable(align, offset, word) != relr_packable(align, deleted.remap(offset), word) {
                 return Ok(true);
             }
         }
@@ -802,46 +711,33 @@ fn relr_input_addresses<const RELAXED: bool, const CAPPED: bool>(
                 let osec = &layout.outsecs[pl.out_sec.output_index()];
                 let relas = obj.relas_for(shndx)?;
                 let align = obj.sections[shndx].sh_addralign;
-                let align = if CAPPED {
-                    relr_input_alignment(osec, align)
-                } else {
-                    align
-                };
+                let align = if CAPPED { relr_input_alignment(osec, align) } else { align };
                 let legacy = if matches!(osec.name.as_ref(), b".init_array" | b".fini_array") {
                     bald_layout_placement::legacy::Array::for_section(obj, shndx, &osec.name)?
                 } else {
                     None
                 };
                 let deleted = if RELAXED {
-                    layout.deletions.section(InputSectionId::new(
-                        FileId::from_usize_unchecked(fi),
-                        section,
-                    ))
+                    layout.deletions.section(InputSectionId::new(FileId::from_usize_unchecked(fi), section))
                 } else {
                     None
                 };
                 let base = osec.addr + pl.offset;
                 for site in run {
                     let rela = &relas.at(site.relocation().index());
-                    let offset =
-                        deleted.map_or(rela.r_offset, |deleted| deleted.remap(rela.r_offset));
+                    let offset = deleted.map_or(rela.r_offset, |deleted| deleted.remap(rela.r_offset));
                     if relr_word_site(layout.arch, rela.rtype())
                         && relr_packable(align, offset, layout.word)
                         && base_relative_site(
                             obj,
                             resolution,
                             (layout.global_flags, Some(&layout.synthetic.iplt.canonical)),
-                            InputSymbolId::new(
-                                FileId::from_usize_unchecked(fi),
-                                SymbolId::from_u32(rela.sym()),
-                            ),
+                            InputSymbolId::new(FileId::from_usize_unchecked(fi), SymbolId::from_u32(rela.sym())),
                             layout.arch,
                             (rela.rtype(), rela.r_addend),
                         )
                     {
-                        addrs.push(
-                            base + legacy.as_ref().map_or(offset, |array| array.offset(offset)),
-                        );
+                        addrs.push(base + legacy.as_ref().map_or(offset, |array| array.offset(offset)));
                     }
                 }
             }
@@ -868,16 +764,9 @@ fn relr_sparse_addresses<const RELAXED: bool, const CAPPED: bool>(
         let output = &layout.outsecs[pl.out_sec.output_index()];
         let rela = &obj.relas_for(shndx)?.at(site.relocation().index());
         let align = obj.sections[shndx].sh_addralign;
-        let align = if CAPPED {
-            relr_input_alignment(output, align)
-        } else {
-            align
-        };
+        let align = if CAPPED { relr_input_alignment(output, align) } else { align };
         let offset = if RELAXED {
-            layout.deletions.remap(
-                InputSectionId::new(FileId::from_usize_unchecked(fi), section),
-                rela.r_offset,
-            )
+            layout.deletions.remap(InputSectionId::new(FileId::from_usize_unchecked(fi), section), rela.r_offset)
         } else {
             rela.r_offset
         };
@@ -887,10 +776,7 @@ fn relr_sparse_addresses<const RELAXED: bool, const CAPPED: bool>(
                 obj,
                 resolution,
                 (layout.global_flags, Some(&layout.synthetic.iplt.canonical)),
-                InputSymbolId::new(
-                    FileId::from_usize_unchecked(fi),
-                    SymbolId::from_u32(rela.sym()),
-                ),
+                InputSymbolId::new(FileId::from_usize_unchecked(fi), SymbolId::from_u32(rela.sym())),
                 layout.arch,
                 (rela.rtype(), rela.r_addend),
             )
@@ -910,18 +796,11 @@ fn relr_sparse_addresses<const RELAXED: bool, const CAPPED: bool>(
 /// one function so they cannot disagree. It mirrors the RELATIVE walks in
 /// `write_dynamic`, keeping only the site address: apply already wrote S+A in
 /// place, and the loader adds the bias.
-pub fn relr_addresses(
-    files: &[FileRef],
-    resolution: &Resolution,
-    layout: RelrLayout<'_, '_>,
-) -> Result<Vec<u64>> {
+pub fn relr_addresses(files: &[FileRef], resolution: &Resolution, layout: RelrLayout<'_, '_>) -> Result<Vec<u64>> {
     let mut addrs = if !layout.pie {
         Vec::new()
     } else {
-        let capped = layout
-            .outsecs
-            .iter()
-            .any(|section| section.script_input_policy.subalign().is_some());
+        let capped = layout.outsecs.iter().any(|section| section.script_input_policy.subalign().is_some());
         match (layout.deletions.is_empty(), capped) {
             (true, false) => relr_input_addresses::<false, false>(files, resolution, layout)?,
             (true, true) => relr_input_addresses::<false, true>(files, resolution, layout)?,
@@ -940,9 +819,7 @@ pub fn relr_addresses(
         let slot_at = layout.synthetic.got_addr + goff;
         match target {
             GotTarget::Global(gidx) => {
-                if !layout.glob_dat.contains(&gidx)
-                    && layout.global_flags[gidx.index()] & GF_BASE_REL != 0
-                {
+                if !layout.glob_dat.contains(&gidx) && layout.global_flags[gidx.index()] & GF_BASE_REL != 0 {
                     addrs.push(slot_at);
                 }
             }
@@ -960,36 +837,21 @@ pub fn relr_addresses(
 /// The dynamic symbol a GOT slot's record names: the target's, when the
 /// loader binds it (an import, a preemptible export or a loader-bound weak
 /// reference). Use the scan's flags so sizing, relaxation and emission agree.
-pub fn got_target_dynsym(
-    target: GotTarget,
-    global_flags: &[u8],
-    dynsym_map: &DynsymMap,
-) -> Option<DynamicSymbolId> {
+pub fn got_target_dynsym(target: GotTarget, global_flags: &[u8], dynsym_map: &DynsymMap) -> Option<DynamicSymbolId> {
     let GotTarget::Global(global_index) = target else {
         return None;
     };
     let loader_bound = global_flags[global_index.index()] & GF_INTERPOSABLE != 0;
     loader_bound.then(|| dynsym_map.index(global_index))
 }
-pub fn got_target_value(
-    target: GotTarget,
-    resolution: &Resolution,
-    values: &[&[SymbolValue]],
-) -> u64 {
+pub fn got_target_value(target: GotTarget, resolution: &Resolution, values: &[&[SymbolValue]]) -> u64 {
     match target {
-        GotTarget::Global(global_index) => resolution.globals[global_index.index()]
-            .value
-            .resolved_value(),
+        GotTarget::Global(global_index) => resolution.globals[global_index.index()].value.resolved_value(),
         GotTarget::Local(file, symbol) => values[file.index()][symbol.index()].resolved_value(),
     }
 }
 /// GNU imports ignored strong undefineds on RISC-V when a loader runs.
-pub fn imports_ignored_strong(
-    files: &[FileRef<'_>],
-    shared: bool,
-    lld: bool,
-    loader: bool,
-) -> bool {
+pub fn imports_ignored_strong(files: &[FileRef<'_>], shared: bool, lld: bool, loader: bool) -> bool {
     shared
         || lld
         || loader

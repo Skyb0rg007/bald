@@ -6,9 +6,7 @@ use bald_elf_types::Arch as ElfArch;
 use bald_error::ErrorKind;
 use bald_fast_relink_probe::direct_input_paths;
 use bald_input_format::{Detection, InputFormat, detect_with_remap};
-use bald_native_types::{
-    CliFailure, Completion, Invocation, LinkExecution, LinkRequest, LinkRuntime, NativeBackend,
-};
+use bald_native_types::{CliFailure, Completion, Invocation, LinkExecution, LinkRequest, LinkRuntime, NativeBackend};
 use bald_output_io::OutputTransaction;
 use bald_pool as pool;
 use bald_process_lifetime::LinkLifetime;
@@ -57,11 +55,7 @@ fn run(
     let timing_start = invocation.start();
     let diagnostics = Diagnostics::default();
     let parsed = match invocation.program() {
-        Some(program) => args::parse_with_diagnostics_and_program(
-            &diagnostics,
-            argv.iter().copied(),
-            Some(program),
-        ),
+        Some(program) => args::parse_with_diagnostics_and_program(&diagnostics, argv.iter().copied(), Some(program)),
         None => args::parse_with_diagnostics(&diagnostics, argv.iter().copied()),
     };
     let mut parsed = match parsed {
@@ -80,16 +74,9 @@ fn run(
         }
         Err(error) => return Err(error.into()),
     };
-    if invocation
-        .program()
-        .is_some_and(bald_args_spelling::names_ld_lld)
-    {
+    if invocation.program().is_some_and(bald_args_spelling::names_ld_lld) {
         if let Some(error) = parsed.elf.linking.lld_bracket_error {
-            return Err(CliFailure::categorized(
-                ErrorKind::InvalidInvocation,
-                anyhow::anyhow!("{error}"),
-                1,
-            ));
+            return Err(CliFailure::categorized(ErrorKind::InvalidInvocation, anyhow::anyhow!("{error}"), 1));
         }
         parsed.elf.linking.ld_lld = true;
         parsed.elf.layout.control.ld_lld = true;
@@ -105,31 +92,18 @@ fn run(
             let hash = &mut parsed.elf.dynamic.aux_hash;
             *hash = hash.rotate_left(17) ^ value.as_deref().map_or(0, bald_args_values::fnv1a);
             if name == "LD_RUN_PATH" {
-                parsed.elf.dynamic.run_path =
-                    value.map(|value| bald_input_file_name::encode(&value).into_owned());
+                parsed.elf.dynamic.run_path = value.map(|value| bald_input_file_name::encode(&value).into_owned());
             }
         }
         // Exact/prefix/star-only policies need no locale environment reads.
-        if parsed
-            .elf
-            .dynamic
-            .version_script
-            .as_ref()
-            .is_some_and(|script| script.needs_locale())
-            || parsed
-                .elf
-                .dynamic
-                .dynamic_list
-                .as_ref()
-                .is_some_and(|list| list.needs_locale())
+        if parsed.elf.dynamic.version_script.as_ref().is_some_and(|script| script.needs_locale())
+            || parsed.elf.dynamic.dynamic_list.as_ref().is_some_and(|list| list.needs_locale())
         {
             for name in ["LC_ALL", "LC_CTYPE", "LANG", "LOCPATH"] {
                 let value = std::env::var_os(name);
                 let hash = &mut parsed.elf.dynamic.aux_hash;
                 *hash = hash.rotate_left(17)
-                    ^ value
-                        .as_ref()
-                        .map_or(0, |value| bald_args_values::fnv1a(value.as_encoded_bytes()));
+                    ^ value.as_ref().map_or(0, |value| bald_args_values::fnv1a(value.as_encoded_bytes()));
             }
         }
         // lld's dynamic relocation format, which GNU ld knows nothing of.
@@ -149,12 +123,9 @@ fn run(
     // ld.lld, lld-link and ld64.lld 23 link an input that is the output:
     // they read their inputs before replacing the output's name.
     let lld = parsed.pe.lld_link || parsed.elf.linking.ld_lld || parsed.macho.ld64_syntax;
-    let existing_output = (!lld)
-        .then(|| bald_special_output::OutputFile::existing(&parsed.common.output))
-        .flatten();
-    if let Some(input) = existing_output
-        .as_ref()
-        .and_then(|output| bald_cache_path_policy::input_named_as_output(&parsed, output))
+    let existing_output = (!lld).then(|| bald_special_output::OutputFile::existing(&parsed.common.output)).flatten();
+    if let Some(input) =
+        existing_output.as_ref().and_then(|output| bald_cache_path_policy::input_named_as_output(&parsed, output))
     {
         return Err(CliFailure::categorized(
             ErrorKind::InvalidInvocation,
@@ -178,8 +149,7 @@ fn run(
     // --dependency-file: the linker is the only one who knows which archive
     // a -l resolved to, so the recording starts before any input is opened.
     // --reproduce needs the same list, for the same reason.
-    let record_dependencies =
-        parsed.common.dependency_file.is_some() || parsed.common.reproduce.is_some();
+    let record_dependencies = parsed.common.dependency_file.is_some() || parsed.common.reproduce.is_some();
     // Install --remap-inputs before the first open it rewrites.
     let input_remap = parsed.elf.optimization.input_remap();
     // The argument hashes key only the relink cache, and hashing a large
@@ -188,9 +158,7 @@ fn run(
     let mut cache_mode = bald_env::cache(redirect.is_some());
     // An output reached through a symbolic link keeps its cache beside the
     // name the build uses, not beside wherever the link points today.
-    if matches!(cache_mode, bald_env::CacheMode::Default)
-        && parsed.common.output != parsed.common.output_name
-    {
+    if matches!(cache_mode, bald_env::CacheMode::Default) && parsed.common.output != parsed.common.output_name {
         cache_mode = bald_env::default_cache_path(&parsed.common.output_name)
             .map_or(bald_env::CacheMode::Disabled, bald_env::CacheMode::Path);
     }
@@ -201,9 +169,7 @@ fn run(
         &cache_mode,
     );
     let hash_arguments = !matches!(cache_mode, bald_env::CacheMode::Disabled);
-    let exe_arg_identity = hash_arguments
-        .then(bald_relink_args::exe_identity)
-        .flatten();
+    let exe_arg_identity = hash_arguments.then(bald_relink_args::exe_identity).flatten();
     // RUSAGE_SELF resets in a forked child while the phase wall clock starts
     // at process entry, so capture pre-fork usage for the first phase.
     let capture_resources = parsed.common.stats || parsed.common.time_trace.is_some();
@@ -212,15 +178,10 @@ fn run(
     #[cfg(windows)]
     let pre_fork_usage: Option<bald_timing::Usage> = None;
 
-    let arena_counter =
-        capture_resources.then(|| std::sync::Arc::new(bald_arena_counter::ArenaCounter::new()));
+    let arena_counter = capture_resources.then(|| std::sync::Arc::new(bald_arena_counter::ArenaCounter::new()));
     // Fork before any threads exist: the parent returns to the build system
     // the moment the output is written; teardown happens in the child.
-    let done_fd = if parsed.common.fork {
-        subprocess::fork_early_exit(&parsed.common.output)
-    } else {
-        None
-    };
+    let done_fd = if parsed.common.fork { subprocess::fork_early_exit(&parsed.common.output) } else { None };
     if done_fd.is_some() {
         bald_input_cache_io::output_digest::note_forked();
     }
@@ -235,8 +196,8 @@ fn run(
     // Build pools after fork; defer small pools until fast-relink checks.
     // Stay below the proof's parallel threshold so the serial check cannot
     // start Rayon's lazy global pool first.
-    let defer_pool = bald_performance_policy::fast_relink::PRODUCTION
-        .defer_pool_before_check(parsed.common.inputs.len());
+    let defer_pool =
+        bald_performance_policy::fast_relink::PRODUCTION.defer_pool_before_check(parsed.common.inputs.len());
     // /MACHINE is an explicit PE target whose library inputs may need
     // /LIBPATH lookup before any object is available to inspect.
     let (detection, elf_arch, elf_dense) = if parsed.pe.machine.is_some()
@@ -261,11 +222,9 @@ fn run(
     let input_format = match detection {
         Detection::Recognized(format) => format,
         // The ELF input layer recognizes GNU linker scripts.
-        Detection::Unknown { .. } => target.unwrap_or(if parsed.macho.arch.is_some() {
-            InputFormat::Macho
-        } else {
-            InputFormat::Elf
-        }),
+        Detection::Unknown { .. } => {
+            target.unwrap_or(if parsed.macho.arch.is_some() { InputFormat::Macho } else { InputFormat::Elf })
+        }
         // lld-link searches /LIBPATH and LIB for a name the working
         // directory lacks (and tries `NAME.obj`); its loader reports it.
         Detection::Unreadable(_) if parsed.pe.lld_link => InputFormat::Coff,
@@ -279,10 +238,8 @@ fn run(
                 ));
             }
             let (path, source) = error.into_parts();
-            let source = anyhow::Error::new(source).context(format!(
-                "cannot read input {} while detecting its format",
-                path.display()
-            ));
+            let source = anyhow::Error::new(source)
+                .context(format!("cannot read input {} while detecting its format", path.display()));
             return Err(CliFailure::categorized(ErrorKind::Environment, source, 1));
         }
         Detection::AmbiguousBitcode { path } => {
@@ -339,20 +296,12 @@ fn run(
     let lld_hint = elf_input && !parsed.elf.linking.ld_lld && parsed.elf.linking.lld_options;
     let linked = (move || -> Result<Completion, CliFailure> {
         let pe_route = (cfg!(windows) && input_format == InputFormat::Coff)
-            .then(|| {
-                pool::pe_route(
-                    worker_environment,
-                    parsed.common.threads,
-                    parsed.common.inputs.len(),
-                )
-            })
+            .then(|| pool::pe_route(worker_environment, parsed.common.threads, parsed.common.inputs.len()))
             .flatten();
         let defer_pool = defer_pool && pe_route.is_none();
         let layout_tuning = if elf_input {
             let environment = bald_env::layout();
-            bald_layout_options::Tuning {
-                aarch64_branch_range: environment.aarch64_branch_range,
-            }
+            bald_layout_options::Tuning { aarch64_branch_range: environment.aarch64_branch_range }
         } else {
             bald_layout_options::Tuning::default()
         };
@@ -365,26 +314,18 @@ fn run(
         let input_estimate = if defer_pool || fixed_macho_pool || pe_route.is_some() {
             None
         } else {
-            Some(bald_elf_estimate::input_bytes_estimate(
-                &parsed.common.inputs,
-                allow_automatic_route,
-            ))
+            Some(bald_elf_estimate::input_bytes_estimate(&parsed.common.inputs, allow_automatic_route))
         };
         // Large links retain enough metadata to repay huge-page backing; small
         // links stay on ordinary magazines.
         let mut full_input_bytes = None;
-        if one_shot
-            && input_estimate
-                .is_some_and(|estimate| estimate.bytes.is_none_or(|bytes| bytes >= 16 << 20))
-        {
+        if one_shot && input_estimate.is_some_and(|estimate| estimate.bytes.is_none_or(|bytes| bytes >= 16 << 20)) {
             bald_memory_advice::process_heap::advise();
         }
         let mut primed_sizes = None;
         if elf_input
             && parsed.common.inputs.len() >= 64
-            && input_estimate
-                .and_then(|estimate| estimate.bytes)
-                .is_some_and(|bytes| bytes >= 16 << 20)
+            && input_estimate.and_then(|estimate| estimate.bytes).is_some_and(|bytes| bytes >= 16 << 20)
         {
             // The sampled estimate above stats at most 64 inputs; price them all.
             primed_sizes = bald_elf_estimate::prime_input_sizes(&parsed.common.inputs);
@@ -397,19 +338,13 @@ fn run(
             full_input_bytes = Some(input_bytes);
             // Only one-shot links set process placement, memory and allocator policy.
             if allow_automatic_route && one_shot {
-                pool::prefer_output_placement(
-                    input_bytes,
-                    parsed.common.inputs.len(),
-                    &parsed.common.output,
-                );
+                pool::prefer_output_placement(input_bytes, parsed.common.inputs.len(), &parsed.common.output);
             }
             if one_shot {
                 bald_memory_advice::configure(input_bytes);
                 bald_memory_advice::process_heap::advise();
                 // On x86-64, small metadata sets waste partially used huge magazines.
-                if !cfg!(all(target_os = "linux", target_arch = "x86_64"))
-                    || input_bytes >= 256 << 20
-                {
+                if !cfg!(all(target_os = "linux", target_arch = "x86_64")) || input_bytes >= 256 << 20 {
                     bald_bumpalloc::prefer_huge_pages();
                 }
             }
@@ -465,8 +400,7 @@ fn run(
             pool::build(worker_environment, Some(route.bootstrap_workers)).map(Some)
         } else if fixed_macho_pool && !defer_pool {
             if one_shot && pool::threads(worker_environment, parsed.common.threads) == 1 {
-                pool::build_for_link(rayon::ThreadPoolBuilder::new().num_threads(1), true, None)
-                    .map(Some)
+                pool::build_for_link(rayon::ThreadPoolBuilder::new().num_threads(1), true, None).map(Some)
             } else {
                 pool::build(worker_environment, parsed.common.threads).map(Some)
             }
@@ -480,14 +414,8 @@ fn run(
                 estimate.small_dynamic_link,
             );
             let short_search = riscv64_input
-                && pool::short_direct_search(
-                    estimate.two_direct_files,
-                    estimate.bytes,
-                    builder.get_num_threads(),
-                );
-            let builder = builder
-                .short_idle_search(short_search)
-                .skip_empty_stealers(riscv64_input);
+                && pool::short_direct_search(estimate.two_direct_files, estimate.bytes, builder.get_num_threads());
+            let builder = builder.short_idle_search(short_search).skip_empty_stealers(riscv64_input);
             if riscv64_input {
                 let seed = bald_input_arena_seed::riscv_arena_seed(
                     link_storage,
@@ -495,8 +423,7 @@ fn run(
                     estimate,
                     builder.get_num_threads(),
                 );
-                let startup_wait =
-                    pool::direct_startup_wait(short_search, builder.get_num_threads());
+                let startup_wait = pool::direct_startup_wait(short_search, builder.get_num_threads());
                 pool::build_seeded(builder, seed, one_shot, startup_wait).map(Some)
             } else {
                 #[cfg(all(target_os = "linux", target_arch = "aarch64"))]
@@ -559,30 +486,25 @@ fn run(
             [hashes.strict, hashes.strict, 0]
         } else {
             // An --incremental re-place adds and drops rustc's codegen units.
-            let churn = if parsed.elf.linking.incremental {
-                hashes.churn
-            } else {
-                0
-            };
+            let churn = if parsed.elf.linking.incremental { hashes.churn } else { 0 };
             [hashes.strict, hashes.rename, churn]
         };
-        let mut cache_session =
-            if input_format != InputFormat::Coff || parsed.elf.linking.incremental {
-                bald_input_cache_state::open_for_output(
-                    link_storage,
-                    &cache_mode,
-                    &parsed.common.output,
-                    args_hash,
-                    rename_args_hash,
-                    churn_args_hash,
-                    input_format == InputFormat::Elf
-                        && parsed.elf.linking.incremental
-                        && !parsed.common.relocatable
-                        && parsed.common.icf == Default::default(),
-                )
-            } else {
-                None
-            };
+        let mut cache_session = if input_format != InputFormat::Coff || parsed.elf.linking.incremental {
+            bald_input_cache_state::open_for_output(
+                link_storage,
+                &cache_mode,
+                &parsed.common.output,
+                args_hash,
+                rename_args_hash,
+                churn_args_hash,
+                input_format == InputFormat::Elf
+                    && parsed.elf.linking.incremental
+                    && !parsed.common.relocatable
+                    && parsed.common.icf == Default::default(),
+            )
+        } else {
+            None
+        };
         let continuation = bald_relink_strategy::continuation::select(
             link_storage,
             &mut cache_session,
@@ -613,10 +535,7 @@ fn run(
         )
         .with_opened(strategy.take_opened())
         .with_script_memory(
-            bald_script_types::memory::Memory::capture(
-                parsed.elf.script.script_sections.as_deref(),
-            )
-            .map(|memory| {
+            bald_script_types::memory::Memory::capture(parsed.elf.script.script_sections.as_deref()).map(|memory| {
                 if parsed.elf.linking.ld_lld {
                     bald_script_types::memory::Order {
                         initial: None,
@@ -628,20 +547,14 @@ fn run(
                             .map_or_else(Vec::new, |order| order.memory.clone()),
                     }
                 } else {
-                    bald_script_types::memory::Order {
-                        initial: Some(memory),
-                        events: Vec::new(),
-                    }
+                    bald_script_types::memory::Order { initial: Some(memory), events: Vec::new() }
                 }
             }),
         )
         .with_lld(parsed.elf.linking.ld_lld)
         .with_wrap(&parsed.elf.dynamic.wrap)
         .with_literal_input_mode(parsed.elf.script.literal_input_mode)
-        .with_script_pages((
-            parsed.elf.layout.max_page_size,
-            parsed.elf.linking.z_flags.common_page_size,
-        ))
+        .with_script_pages((parsed.elf.layout.max_page_size, parsed.elf.linking.z_flags.common_page_size))
         .with_default_library_dirs(
             elf_input && parsed.elf.linking.standard_library_dirs,
             parsed.elf.optimization.emulation,
@@ -650,12 +563,7 @@ fn run(
         .with_chroot(parsed.common.chroot.as_deref())
         .with_output(existing_output)
         .with_cache_paths(cache_paths)
-        .with_read_cutoff(
-            full_input_bytes,
-            initial_pool
-                .as_ref()
-                .map(rayon::ThreadPool::current_num_threads),
-        );
+        .with_read_cutoff(full_input_bytes, initial_pool.as_ref().map(rayon::ThreadPool::current_num_threads));
         let output_transaction = OutputTransaction::default();
         let execution = LinkExecution {
             runtime: LinkRuntime {
@@ -735,11 +643,7 @@ fn run(
                 let committed = match committed {
                     Ok(committed) => committed,
                     Err((error, transaction)) => {
-                        bald_link_outcome::rollback_output_reporting(
-                            color,
-                            transaction,
-                            redirect.as_ref(),
-                        );
+                        bald_link_outcome::rollback_output_reporting(color, transaction, redirect.as_ref());
                         bald_link_outcome::disown_failed_commit(cache_handles.commit());
                         return Err(error.into());
                     }
@@ -759,9 +663,7 @@ fn run(
                 // Retain after the cache records the output for rustc's next link.
                 if elf_input
                     && let Some(cache) = cache_handles.commit().cache_path()
-                    && bald_output_retain::driven_by_rustc(direct_input_paths(
-                        &parsed.common.inputs,
-                    ))
+                    && bald_output_retain::driven_by_rustc(direct_input_paths(&parsed.common.inputs))
                 {
                     let (output, cache) = (parsed.common.output.to_path_buf(), cache.to_owned());
                     input_context.defer(move |context| {
@@ -775,11 +677,7 @@ fn run(
                     dependencies,
                     done_fd.is_none(),
                 ) {
-                    bald_link_outcome::report_boundary_error(
-                        color,
-                        ErrorKind::InternalInvariant,
-                        error,
-                    );
+                    bald_link_outcome::report_boundary_error(color, ErrorKind::InternalInvariant, error);
                 }
                 if elf_input {
                     let workers = pool::threads(worker_environment, parsed.common.threads);
@@ -787,11 +685,7 @@ fn run(
                     // arenas: one parallel pass instead of two in a row.
                     #[cfg(target_os = "linux")]
                     if parsed.common.quick_exit {
-                        handoff.quick_exit = Some((
-                            link_storage.clone(),
-                            workers,
-                            input_context.exit_input_chunks(),
-                        ));
+                        handoff.quick_exit = Some((link_storage.clone(), workers, input_context.exit_input_chunks()));
                     }
                     #[cfg(target_os = "linux")]
                     let handed_off = handoff.quick_exit.is_some();
@@ -803,11 +697,7 @@ fn run(
                 }
             }
             Err(error) => {
-                bald_link_outcome::rollback_output_reporting(
-                    color,
-                    output_transaction,
-                    redirect.as_ref(),
-                );
+                bald_link_outcome::rollback_output_reporting(color, output_transaction, redirect.as_ref());
                 bald_link_outcome::disown_failed_commit(cache_handles.commit());
                 // Write side reports for failed links too.
                 let dependencies = input_context.dependencies();
@@ -826,11 +716,9 @@ fn run(
                 } else {
                     match report_transaction.commit() {
                         // The dropped transaction rolls back.
-                        Err(failure) => bald_link_outcome::report_boundary_error(
-                            color,
-                            ErrorKind::Environment,
-                            failure.error,
-                        ),
+                        Err(failure) => {
+                            bald_link_outcome::report_boundary_error(color, ErrorKind::Environment, failure.error)
+                        }
                         Ok(committed) => {
                             for path in committed.take_superseded() {
                                 bald_link_outcome::remove_file_after_success(&path);
@@ -843,16 +731,9 @@ fn run(
         }
         Ok(handoff)
     })();
-    if linked.is_ok()
-        || linked
-            .as_ref()
-            .is_err_and(|failure| bald_special_output::input_is_output(failure.error()))
-    {
+    if linked.is_ok() || linked.as_ref().is_err_and(|failure| bald_special_output::input_is_output(failure.error())) {
         failure_cleanup.commit();
-    } else if linked
-        .as_ref()
-        .is_err_and(|failure| bald_cache_path_policy::conflict::is(failure.error()))
-    {
+    } else if linked.as_ref().is_err_and(|failure| bald_cache_path_policy::conflict::is(failure.error())) {
         failure_cleanup.preserve_cache();
     }
     linked.map_err(|failure| match lld_hint {
@@ -888,9 +769,7 @@ fn validate_format_options(args: &Args<'_>, input_format: InputFormat) -> bald_e
             "an ELF -m emulation cannot convert COFF inputs to ELF; use ELF objects for this emulation",
         ));
     }
-    if !args.elf.script.script_targets.is_empty()
-        && !matches!(input_format, InputFormat::Elf | InputFormat::Coff)
-    {
+    if !args.elf.script.script_targets.is_empty() && !matches!(input_format, InputFormat::Elf | InputFormat::Coff) {
         return Err(bald_error::message(
             ErrorKind::UnsupportedFeature,
             format!(
@@ -934,18 +813,13 @@ fn arm_seeded_builder(
         return builder;
     }
     let groups: Option<Vec<_>> = (0..workers / 8)
-        .map(|_| {
-            bald_input_storage::CompactArenaSeed::reserve_with_block(storage.clone(), 8, 8 << 20)
-        })
+        .map(|_| bald_input_storage::CompactArenaSeed::reserve_with_block(storage.clone(), 8, 8 << 20))
         .collect();
     let Some(groups) = groups else {
         return builder;
     };
     // Validate every region before consuming any of the shared advice quota.
-    if groups
-        .iter()
-        .any(|seed| !(seed.mapping_range().0 as usize).is_multiple_of(2 << 20))
-    {
+    if groups.iter().any(|seed| !(seed.mapping_range().0 as usize).is_multiple_of(2 << 20)) {
         return builder;
     }
     for seed in &groups {
@@ -973,24 +847,15 @@ mod tests {
     fn help_names_each_executable_and_keeps_libtools_targets_line() {
         let help = format!("{}\n", bald_args_values::HELP);
         for (target, title) in [
-            (
-                None,
-                "bald — a fast linker for ELF, Mach-O, PE/COFF and WebAssembly\n",
-            ),
+            (None, "bald — a fast linker for ELF, Mach-O, PE/COFF and WebAssembly\n"),
             (Some(InputFormat::Elf), "bald-elf — a fast ELF linker\n"),
-            (
-                Some(InputFormat::Macho),
-                "bald-macho — a fast Mach-O linker\n",
-            ),
+            (Some(InputFormat::Macho), "bald-macho — a fast Mach-O linker\n"),
             (Some(InputFormat::Coff), "bald-pe — a fast PE/COFF linker\n"),
         ] {
             let text = help_for(help.clone(), target);
             assert!(text.starts_with(title), "{text}");
             let name = title.split(' ').next().unwrap();
-            assert!(
-                text.contains(&format!("\nUSAGE: {name} [OPTIONS]")),
-                "{text}"
-            );
+            assert!(text.contains(&format!("\nUSAGE: {name} [OPTIONS]")), "{text}");
             assert!(text.contains(": supported targets: elf64-x86-64"), "{text}");
         }
         // Other informational output is left alone.

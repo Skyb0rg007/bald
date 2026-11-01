@@ -10,9 +10,7 @@ pub struct Tuning {
 
 impl Default for Tuning {
     fn default() -> Self {
-        Self {
-            aarch64_branch_range: 1 << 27,
-        }
+        Self { aarch64_branch_range: 1 << 27 }
     }
 }
 

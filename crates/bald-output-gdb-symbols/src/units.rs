@@ -50,16 +50,10 @@ fn read_unit<'a>(
     if unit_length == 0 {
         return Ok(());
     }
-    let unit_length = usize::try_from(unit_length)
-        .map_err(|e| int_context(e, "DWARF pubnames unit length exceeds usize"))?;
-    let end = r
-        .bytes
-        .position()
-        .checked_add(unit_length)
-        .ok_or_else(short)?;
-    let bounded = section
-        .get(..end)
-        .context("malformed DWARF: pubnames unit extends past the end of its section")?;
+    let unit_length =
+        usize::try_from(unit_length).map_err(|e| int_context(e, "DWARF pubnames unit length exceeds usize"))?;
+    let end = r.bytes.position().checked_add(unit_length).ok_or_else(short)?;
+    let bounded = section.get(..end).context("malformed DWARF: pubnames unit extends past the end of its section")?;
     r = Reader::at(bounded, r.bytes.position())?.with_endian(endian);
     let _version = r.u16()?;
     let unit_offset = relocated.unwrap_or(r.offset(offset_size)?);
@@ -77,11 +71,7 @@ fn read_unit<'a>(
         let flags = r.u8()?;
         let name = r.cstr()?;
         if !name.is_empty() {
-            emit(Pub {
-                name,
-                flags,
-                unit_offset,
-            });
+            emit(Pub { name, flags, unit_offset });
         }
     }
     if !terminated {

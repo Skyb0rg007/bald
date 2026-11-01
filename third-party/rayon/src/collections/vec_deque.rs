@@ -42,9 +42,7 @@ pub struct Iter<'a, T> {
 
 impl<T> Clone for Iter<'_, T> {
     fn clone(&self) -> Self {
-        Iter {
-            inner: self.inner.clone(),
-        }
+        Iter { inner: self.inner.clone() }
     }
 }
 
@@ -54,9 +52,7 @@ impl<'a, T: Sync> IntoParallelIterator for &'a VecDeque<T> {
 
     fn into_par_iter(self) -> Self::Iter {
         let (a, b) = self.as_slices();
-        Iter {
-            inner: a.into_par_iter().chain(b),
-        }
+        Iter { inner: a.into_par_iter().chain(b) }
     }
 }
 
@@ -77,9 +73,7 @@ impl<'a, T: Send> IntoParallelIterator for &'a mut VecDeque<T> {
 
     fn into_par_iter(self) -> Self::Iter {
         let (a, b) = self.as_mut_slices();
-        IterMut {
-            inner: a.into_par_iter().chain(b),
-        }
+        IterMut { inner: a.into_par_iter().chain(b) }
     }
 }
 
@@ -102,11 +96,7 @@ impl<'a, T: Send> ParallelDrainRange<usize> for &'a mut VecDeque<T> {
     type Item = T;
 
     fn par_drain<R: RangeBounds<usize>>(self, range: R) -> Self::Iter {
-        Drain {
-            orig_len: self.len(),
-            range: simplify_range(range, self.len()),
-            deque: self,
-        }
+        Drain { orig_len: self.len(), range: simplify_range(range, self.len()), deque: self }
     }
 }
 
@@ -142,9 +132,7 @@ impl<T: Send> IndexedParallelIterator for Drain<'_, T> {
         CB: ProducerCallback<Self::Item>,
     {
         // NOTE: requires data movement if the deque doesn't start at offset 0.
-        super::DrainGuard::new(self.deque)
-            .par_drain(self.range.clone())
-            .with_producer(callback)
+        super::DrainGuard::new(self.deque).par_drain(self.range.clone()).with_producer(callback)
     }
 }
 

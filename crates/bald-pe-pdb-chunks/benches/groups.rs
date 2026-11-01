@@ -16,17 +16,7 @@ fn main() {
         _ => count.max(1),
     };
     let names: Vec<_> = (0..distinct)
-        .map(|i| {
-            format!(
-                ".{}text$group{i:08}",
-                if long {
-                    "long".repeat(64)
-                } else {
-                    String::new()
-                }
-            )
-            .into_bytes()
-        })
+        .map(|i| format!(".{}text$group{i:08}", if long { "long".repeat(64) } else { String::new() }).into_bytes())
         .collect();
     let members: Vec<Member<'_>> = (0..count)
         .map(|i| {
@@ -41,9 +31,7 @@ fn main() {
     let fingerprint = groups(members.iter().copied()).iter().fold(0u64, |h, g| {
         g.name
             .iter()
-            .fold(h ^ u64::from(g.offset) ^ u64::from(g.size), |h, &b| {
-                h.wrapping_mul(31).wrapping_add(u64::from(b))
-            })
+            .fold(h ^ u64::from(g.offset) ^ u64::from(g.size), |h, &b| h.wrapping_mul(31).wrapping_add(u64::from(b)))
     });
     let start = Instant::now();
     for _ in 0..iterations {

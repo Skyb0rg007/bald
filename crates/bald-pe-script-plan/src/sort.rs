@@ -6,10 +6,7 @@ pub fn statement(objects: &[CoffObject<'_>], inputs: &mut [(usize, usize)], spec
     inputs.sort_by_key(|&(oi, si)| (objects[oi].origin.rank(), oi, si));
     if spec.file_sort == FileSort::None
         && spec.sort == bald_script_sort_kind::SortKind::None
-        && spec
-            .pattern_sorts
-            .iter()
-            .all(|&(kind, _)| kind == bald_script_sort_kind::SortKind::None)
+        && spec.pattern_sorts.iter().all(|&(kind, _)| kind == bald_script_sort_kind::SortKind::None)
     {
         return;
     }
@@ -19,10 +16,7 @@ pub fn statement(objects: &[CoffObject<'_>], inputs: &mut [(usize, usize)], spec
         spec.file_sort != FileSort::None,
         |index| {
             let (oi, si) = inputs[index];
-            (
-                objects[oi].origin.source(&objects[oi].name),
-                objects[oi].section_name_at(si),
-            )
+            (objects[oi].origin.source(&objects[oi].name), objects[oi].section_name_at(si))
         },
         |kind, a, b| {
             let (oa, sa) = inputs[a];
@@ -37,15 +31,11 @@ pub fn statement(objects: &[CoffObject<'_>], inputs: &mut [(usize, usize)], spec
                     kind,
                     (
                         objects[oa].section_name_at(sa),
-                        bald_coff_types::align_of_characteristics(
-                            objects[oa].sections[sa].characteristics,
-                        ),
+                        bald_coff_types::align_of_characteristics(objects[oa].sections[sa].characteristics),
                     ),
                     (
                         objects[ob].section_name_at(sb),
-                        bald_coff_types::align_of_characteristics(
-                            objects[ob].sections[sb].characteristics,
-                        ),
+                        bald_coff_types::align_of_characteristics(objects[ob].sections[sb].characteristics),
                     ),
                 )
             })
@@ -68,19 +58,11 @@ mod tests {
             let a = format!("{prefix}.65434");
             let b = format!("{prefix}.65335");
             assert_eq!(
-                compare_sections(
-                    SortKind::ByInitPriority,
-                    (a.as_bytes(), 1),
-                    (b.as_bytes(), 1)
-                ),
+                compare_sections(SortKind::ByInitPriority, (a.as_bytes(), 1), (b.as_bytes(), 1)),
                 Ordering::Less
             );
             assert_eq!(
-                compare_sections(
-                    SortKind::ByInitPriorityReverse,
-                    (a.as_bytes(), 1),
-                    (b.as_bytes(), 1)
-                ),
+                compare_sections(SortKind::ByInitPriorityReverse, (a.as_bytes(), 1), (b.as_bytes(), 1)),
                 Ordering::Greater
             );
         }

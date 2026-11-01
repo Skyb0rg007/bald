@@ -1,9 +1,7 @@
 //! Symbol-free ownership anchors for groups whose IR members disappeared.
 use anyhow::{Context, Result, ensure};
 use bald_elf_abi::{Ehdr, Shdr, Sym};
-use bald_elf_types::{
-    SHN_LORESERVE, SHN_UNDEF, SHN_XINDEX, SHT_GROUP, SHT_PROGBITS, SHT_STRTAB, SHT_SYMTAB,
-};
+use bald_elf_types::{SHN_LORESERVE, SHN_UNDEF, SHN_XINDEX, SHT_GROUP, SHT_PROGBITS, SHT_STRTAB, SHT_SYMTAB};
 use bald_error::implementation::integer_context as int_context;
 use bald_input_parse::parse_object;
 use bald_input_storage::LinkStorage;
@@ -11,12 +9,8 @@ use bald_input_types::FileRef;
 use bytemuck::Zeroable;
 
 pub fn bytes(keys: &[&[u8]]) -> Result<Vec<u8>> {
-    let count = keys
-        .len()
-        .checked_add(5)
-        .context("LTO group-owner section count overflow")?;
-    let count32 = u32::try_from(count)
-        .map_err(|e| int_context(e, "LTO group-owner section count exceeds u32"))?;
+    let count = keys.len().checked_add(5).context("LTO group-owner section count overflow")?;
+    let count32 = u32::try_from(count).map_err(|e| int_context(e, "LTO group-owner section count exceeds u32"))?;
     let (strings_index, symbols_index, names_index) = (count32 - 3, count32 - 2, count32 - 1);
     let mut data = vec![0; 64];
     for _ in keys {
@@ -27,8 +21,7 @@ pub fn bytes(keys: &[&[u8]]) -> Result<Vec<u8>> {
     let mut symbols = vec![Sym::zeroed()];
     for key in keys {
         ensure!(!key.contains(&0), "LTO COMDAT key contains NUL");
-        let name = u32::try_from(data.len() - strings_at)
-            .map_err(|e| int_context(e, "LTO group names exceed u32"))?;
+        let name = u32::try_from(data.len() - strings_at).map_err(|e| int_context(e, "LTO group names exceed u32"))?;
         data.extend_from_slice(key);
         data.push(0);
         // Local undefined signatures create no references or final symbol records.
@@ -50,12 +43,7 @@ pub fn bytes(keys: &[&[u8]]) -> Result<Vec<u8>> {
     data.extend_from_slice(names);
     data.resize(data.len().next_multiple_of(8), 0);
     let headers_at = data.len();
-    let name = |needle: &[u8]| {
-        names
-            .windows(needle.len())
-            .position(|part| part == needle)
-            .unwrap() as u32
-    };
+    let name = |needle: &[u8]| names.windows(needle.len()).position(|part| part == needle).unwrap() as u32;
     let section = |label: &[u8], kind: u32, offset: usize, size: usize| Shdr {
         sh_name: name(label).to_le(),
         sh_type: kind.to_le(),
@@ -112,11 +100,7 @@ pub fn bytes(keys: &[&[u8]]) -> Result<Vec<u8>> {
         e_phentsize: 0,
         e_phnum: 0,
         e_shentsize: 64u16.to_le(),
-        e_shnum: if count >= SHN_LORESERVE as usize {
-            0
-        } else {
-            (count as u16).to_le()
-        },
+        e_shnum: if count >= SHN_LORESERVE as usize { 0 } else { (count as u16).to_le() },
         e_shstrndx: if names_index >= u32::from(SHN_LORESERVE) {
             SHN_XINDEX.to_le()
         } else {
@@ -129,9 +113,5 @@ pub fn bytes(keys: &[&[u8]]) -> Result<Vec<u8>> {
 
 pub fn holder<'link>(storage: &'link LinkStorage, keys: &[&[u8]]) -> Result<FileRef<'link>> {
     let data = storage.retain(bytes(keys)?);
-    Ok(parse_object(
-        storage,
-        "<bald IR COMDAT owners>",
-        data.as_slice(),
-    )?)
+    Ok(parse_object(storage, "<bald IR COMDAT owners>", data.as_slice())?)
 }

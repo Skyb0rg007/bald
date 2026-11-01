@@ -2,11 +2,7 @@ mod reference;
 use bald_pdb_linker::command_line;
 
 fn check(args: &[&str]) {
-    assert_eq!(
-        command_line(args),
-        reference::command_line(args),
-        "{args:?}"
-    );
+    assert_eq!(command_line(args), reference::command_line(args), "{args:?}");
 }
 
 #[test]

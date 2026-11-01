@@ -2,10 +2,10 @@
 //! Unsupported forms decline the patch rather than approximate one.
 
 use bald_elf_types::{
-    R_X86_64_32, R_X86_64_32S, R_X86_64_64, R_X86_64_DTPOFF32, R_X86_64_DTPOFF64,
-    R_X86_64_GOTPCREL, R_X86_64_GOTPCRELX, R_X86_64_GOTTPOFF, R_X86_64_NONE, R_X86_64_PC32,
-    R_X86_64_PC64, R_X86_64_PLT32, R_X86_64_REX_GOTPCRELX, R_X86_64_SIZE32, R_X86_64_SIZE64,
-    R_X86_64_TLSGD, R_X86_64_TLSLD, R_X86_64_TPOFF32, R_X86_64_TPOFF64,
+    R_X86_64_32, R_X86_64_32S, R_X86_64_64, R_X86_64_DTPOFF32, R_X86_64_DTPOFF64, R_X86_64_GOTPCREL,
+    R_X86_64_GOTPCRELX, R_X86_64_GOTTPOFF, R_X86_64_NONE, R_X86_64_PC32, R_X86_64_PC64, R_X86_64_PLT32,
+    R_X86_64_REX_GOTPCRELX, R_X86_64_SIZE32, R_X86_64_SIZE64, R_X86_64_TLSGD, R_X86_64_TLSLD, R_X86_64_TPOFF32,
+    R_X86_64_TPOFF64,
 };
 use bald_x86_got_relax::{GotUse, classify_gotpcrel_for};
 
@@ -49,32 +49,18 @@ pub struct Context {
 
 /// A thread-local access's offset from the thread pointer.
 fn tpoff(context: &Context, value: i64) -> Result<i64, String> {
-    let end = context
-        .tls_end
-        .ok_or("a thread-local access in an image without TLS")?;
+    let end = context.tls_end.ok_or("a thread-local access in an image without TLS")?;
     Ok(value.wrapping_sub(end as i64))
 }
 
 fn tpoff32(value: i64) -> Result<u32, String> {
-    i32::try_from(value)
-        .map(|v| v as u32)
-        .map_err(|_| "a thread-local offset is out of range".into())
+    i32::try_from(value).map(|v| v as u32).map_err(|_| "a thread-local offset is out of range".into())
 }
 
 /// Rewrite `bytes[at - before..]` to `with`, if it held `was` there.
-fn rewrite(
-    section: &mut [u8],
-    at: usize,
-    before: usize,
-    was: &[u8],
-    with: &[u8],
-) -> Result<(), String> {
-    let start = at
-        .checked_sub(before)
-        .ok_or("a TLS access is outside its section")?;
-    let field = section
-        .get_mut(start..start + with.len())
-        .ok_or("a TLS access is outside its section")?;
+fn rewrite(section: &mut [u8], at: usize, before: usize, was: &[u8], with: &[u8]) -> Result<(), String> {
+    let start = at.checked_sub(before).ok_or("a TLS access is outside its section")?;
+    let field = section.get_mut(start..start + with.len()).ok_or("a TLS access is outside its section")?;
     if !field.starts_with(was) {
         return Err("a thread-local access has an unknown code sequence".into());
     }
@@ -92,15 +78,11 @@ pub fn needs_got(
     executable: bool,
     context: &Context,
 ) -> bool {
-    is_got_load(kind)
-        && relaxed(kind, section, offset, addend, target, executable, context) == GotUse::Slot
+    is_got_load(kind) && relaxed(kind, section, offset, addend, target, executable, context) == GotUse::Slot
 }
 
 fn is_got_load(kind: u32) -> bool {
-    matches!(
-        kind,
-        R_X86_64_GOTPCREL | R_X86_64_GOTPCRELX | R_X86_64_REX_GOTPCRELX
-    )
+    matches!(kind, R_X86_64_GOTPCREL | R_X86_64_GOTPCRELX | R_X86_64_REX_GOTPCRELX)
 }
 
 fn relaxed(
@@ -122,13 +104,8 @@ fn relaxed(
     }
     let form = classify_gotpcrel_for(kind, section, offset, addend, executable, context.lld);
     if form == GotUse::RelaxAluToImmediate
-        && bald_x86_got_relax::gotpcrel_reach(
-            form,
-            context.pie,
-            target.absolute,
-            (target.address as i64, addend, 0),
-            0,
-        ) != bald_x86_got_relax::GotReach::Immediate
+        && bald_x86_got_relax::gotpcrel_reach(form, context.pie, target.absolute, (target.address as i64, addend, 0), 0)
+            != bald_x86_got_relax::GotReach::Immediate
     {
         GotUse::Slot
     } else {
@@ -137,25 +114,17 @@ fn relaxed(
 }
 
 fn write32(section: &mut [u8], at: usize, value: u32) -> Result<(), String> {
-    section
-        .get_mut(at..at + 4)
-        .ok_or("a relocation is outside its section")?
-        .copy_from_slice(&value.to_le_bytes());
+    section.get_mut(at..at + 4).ok_or("a relocation is outside its section")?.copy_from_slice(&value.to_le_bytes());
     Ok(())
 }
 
 fn write64(section: &mut [u8], at: usize, value: u64) -> Result<(), String> {
-    section
-        .get_mut(at..at + 8)
-        .ok_or("a relocation is outside its section")?
-        .copy_from_slice(&value.to_le_bytes());
+    section.get_mut(at..at + 8).ok_or("a relocation is outside its section")?.copy_from_slice(&value.to_le_bytes());
     Ok(())
 }
 
 fn pc32(value: i64) -> Result<u32, String> {
-    i32::try_from(value)
-        .map(|v| v as u32)
-        .map_err(|_| "a PC-relative relocation is out of range".into())
+    i32::try_from(value).map(|v| v as u32).map_err(|_| "a PC-relative relocation is out of range".into())
 }
 
 /// Apply one relocation to `section`, whose first byte loads at `base`.
@@ -212,11 +181,7 @@ pub fn apply(
                 return Err("a 32-bit absolute relocation in a position-independent image".into());
             }
             let value = s.wrapping_add(addend);
-            let fits = if kind == R_X86_64_32 {
-                u32::try_from(value).is_ok()
-            } else {
-                i32::try_from(value).is_ok()
-            };
+            let fits = if kind == R_X86_64_32 { u32::try_from(value).is_ok() } else { i32::try_from(value).is_ok() };
             if !fits {
                 return Err("a 32-bit absolute relocation is out of range".into());
             }
@@ -238,20 +203,12 @@ pub fn apply(
                     write32(section, at, pc32(sap)?)?;
                 }
                 GotUse::RelaxAluToImmediate => {
-                    bald_x86_got_relax::rewrite_immediate(
-                        section,
-                        at,
-                        GotUse::RelaxAluToImmediate,
-                        false,
-                    );
+                    bald_x86_got_relax::rewrite_immediate(section, at, GotUse::RelaxAluToImmediate, false);
                     write32(section, at, s as u32)?;
                 }
                 GotUse::RelaxCallToDirect => {
                     // `addr32 call`, as GNU ld writes it.
-                    section
-                        .get_mut(at - 2..at)
-                        .ok_or("bad GOT call")?
-                        .copy_from_slice(&[0x67, 0xe8]);
+                    section.get_mut(at - 2..at).ok_or("bad GOT call")?.copy_from_slice(&[0x67, 0xe8]);
                     write32(section, at, pc32(sap)?)?;
                 }
                 GotUse::RelaxJumpToDirect => {
@@ -261,11 +218,7 @@ pub fn apply(
                 }
                 GotUse::Slot => {
                     let slot = target.got.ok_or("a GOT load has no slot")? as i64;
-                    write32(
-                        section,
-                        at,
-                        pc32(slot.wrapping_add(addend).wrapping_sub(place))?,
-                    )?;
+                    write32(section, at, pc32(slot.wrapping_add(addend).wrapping_sub(place))?)?;
                 }
             }
             Ok(None)
@@ -273,18 +226,14 @@ pub fn apply(
         // An executable's thread-locals are at fixed offsets from the
         // thread pointer: every access becomes local-exec, as a full link
         // relaxes it.
-        R_X86_64_TPOFF32 | R_X86_64_TPOFF64 | R_X86_64_DTPOFF32 | R_X86_64_DTPOFF64
-        | R_X86_64_GOTTPOFF | R_X86_64_TLSGD | R_X86_64_TLSLD
+        R_X86_64_TPOFF32 | R_X86_64_TPOFF64 | R_X86_64_DTPOFF32 | R_X86_64_DTPOFF64 | R_X86_64_GOTTPOFF
+        | R_X86_64_TLSGD | R_X86_64_TLSLD
             if target.import.is_some() || target.weak_undefined =>
         {
             Err("a thread-local access to a shared library's variable needs a full link".into())
         }
         R_X86_64_TPOFF32 | R_X86_64_DTPOFF32 => {
-            write32(
-                section,
-                at,
-                tpoff32(tpoff(context, s.wrapping_add(addend))?)?,
-            )?;
+            write32(section, at, tpoff32(tpoff(context, s.wrapping_add(addend))?)?)?;
             Ok(None)
         }
         R_X86_64_TPOFF64 | R_X86_64_DTPOFF64 => {
@@ -294,13 +243,8 @@ pub fn apply(
         R_X86_64_GOTTPOFF => {
             // mov x@gottpoff(%rip),%reg or add x@gottpoff(%rip),%reg: the
             // offset as an immediate.
-            let start = at
-                .checked_sub(3)
-                .ok_or("a TLS access is outside its section")?;
-            let [rex, opcode, modrm] = *section
-                .get(start..at)
-                .ok_or("a TLS access is outside its section")?
-            else {
+            let start = at.checked_sub(3).ok_or("a TLS access is outside its section")?;
+            let [rex, opcode, modrm] = *section.get(start..at).ok_or("a TLS access is outside its section")? else {
                 return Err("a TLS access is outside its section".into());
             };
             if rex & 0xf0 != 0x40 || modrm & 0xc7 != 0x05 {
@@ -353,55 +297,21 @@ mod tests {
     fn got_calls_relax_to_direct_calls() {
         // call *f@GOTPCREL(%rip)
         let mut code = vec![0xff, 0x15, 0, 0, 0, 0];
-        let target = Target {
-            address: 0x2000,
-            relaxable: true,
-            ..Target::default()
-        };
-        let context = Context {
-            tls_end: None,
-            pie: true,
-            relax: true,
-            lld: false,
-        };
-        let applied = apply(
-            &mut code,
-            0x1000,
-            true,
-            (R_X86_64_GOTPCREL, 2, -4),
-            &target,
-            &context,
-        );
+        let target = Target { address: 0x2000, relaxable: true, ..Target::default() };
+        let context = Context { tls_end: None, pie: true, relax: true, lld: false };
+        let applied = apply(&mut code, 0x1000, true, (R_X86_64_GOTPCREL, 2, -4), &target, &context);
         assert_eq!(applied, Ok(None));
         let rel = 0x2000i64 - 4 - 0x1002;
         assert_eq!(code[..2], [0x67, 0xe8]);
-        assert_eq!(
-            i32::from_le_bytes(code[2..].try_into().unwrap()),
-            rel as i32
-        );
+        assert_eq!(i32::from_le_bytes(code[2..].try_into().unwrap()), rel as i32);
     }
 
     #[test]
     fn absolute_pointers_in_a_pie_need_relative_relocations() {
         let mut data = vec![0; 8];
-        let target = Target {
-            address: 0x3000,
-            ..Target::default()
-        };
-        let context = Context {
-            tls_end: None,
-            pie: true,
-            relax: true,
-            lld: false,
-        };
-        let applied = apply(
-            &mut data,
-            0x5000,
-            false,
-            (R_X86_64_64, 0, 8),
-            &target,
-            &context,
-        );
+        let target = Target { address: 0x3000, ..Target::default() };
+        let context = Context { tls_end: None, pie: true, relax: true, lld: false };
+        let applied = apply(&mut data, 0x5000, false, (R_X86_64_64, 0, 8), &target, &context);
         assert_eq!(applied, Ok(Some(Dynamic::Relative(0x3008))));
     }
 }

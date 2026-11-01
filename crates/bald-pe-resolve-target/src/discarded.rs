@@ -35,17 +35,12 @@ pub(super) fn resolve(
     let Some(winner) = selected.symbols.get(sym) else {
         return Ok(None);
     };
-    let Some(section) = selected
-        .sections
-        .get(winner.section_number.wrapping_sub(1) as usize)
-    else {
+    let Some(section) = selected.sections.get(winner.section_number.wrapping_sub(1) as usize) else {
         return Ok(None);
     };
     let size = section.size_of_raw_data.max(section.virtual_size);
     let old = &object.sections[si];
-    if symbol.value > size
-        || symbol.value == size && symbol.value < old.size_of_raw_data.max(old.virtual_size)
-    {
+    if symbol.value > size || symbol.value == size && symbol.value < old.size_of_raw_data.max(old.virtual_size) {
         return Ok(None);
     }
     // Leader values need not be zero, nor equal in the selected and losing

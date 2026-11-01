@@ -8,8 +8,7 @@ fn object(big: bool, size: u32, offset: u32) -> Vec<u8> {
         data[4..6].copy_from_slice(&2u16.to_le_bytes());
         data[6..8].copy_from_slice(&0x8664u16.to_le_bytes());
         data[12..28].copy_from_slice(&[
-            0xc7, 0xa1, 0xba, 0xd1, 0xee, 0xba, 0xa9, 0x4b, 0xaf, 0x20, 0xfa, 0xf6, 0x6a, 0xa4,
-            0xdc, 0xb8,
+            0xc7, 0xa1, 0xba, 0xd1, 0xee, 0xba, 0xa9, 0x4b, 0xaf, 0x20, 0xfa, 0xf6, 0x6a, 0xa4, 0xdc, 0xb8,
         ]);
         data[48..52].copy_from_slice(&56u32.to_le_bytes());
         data[52..56].copy_from_slice(&1u32.to_le_bytes());
@@ -38,15 +37,9 @@ fn names_never_borrow_length_prefix_or_following_payload() {
                 let valid = size >= 4
                     && offset >= 4
                     && offset < size
-                    && payload
-                        .get((offset - 4) as usize..(size - 4) as usize)
-                        .is_some_and(|tail| tail.contains(&0));
+                    && payload.get((offset - 4) as usize..(size - 4) as usize).is_some_and(|tail| tail.contains(&0));
                 let parsed = CoffObject::parse("matrix", &bytes);
-                assert_eq!(
-                    parsed.is_ok(),
-                    valid,
-                    "big={big} size={size} offset={offset}"
-                );
+                assert_eq!(parsed.is_ok(), valid, "big={big} size={size} offset={offset}");
                 if let Ok(object) = parsed {
                     let tail = &payload[(offset - 4) as usize..];
                     let expected = &tail[..tail.iter().position(|&v| v == 0).unwrap()];

@@ -4,9 +4,7 @@
 //! programs run natively against the host's 32-bit glibc.
 use bald_test_support_base::bald_executable;
 use bald_test_support_base::elf_core::TestDir;
-use bald_test_support_base::elf_tools::{
-    available, clang_object, read_at_va, readelf_stdout, sym_addr,
-};
+use bald_test_support_base::elf_tools::{available, clang_object, read_at_va, readelf_stdout, sym_addr};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
 
@@ -35,11 +33,7 @@ fn link_as(t: &TestDir, lld: bool, image: &Path, inputs: &[&Path], flags: &[&str
         .unwrap()
 }
 fn success(out: Output) {
-    assert!(
-        out.status.success(),
-        "{}",
-        String::from_utf8_lossy(&out.stderr)
-    );
+    assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
 }
 fn refused(out: Output, what: &str) {
     let stderr = String::from_utf8_lossy(&out.stderr);
@@ -48,11 +42,7 @@ fn refused(out: Output, what: &str) {
 }
 /// The dynamic relocations of `image` whose line mentions `what`.
 fn records(image: &Path, what: &str) -> Vec<String> {
-    readelf_stdout(&["-rW"], image)
-        .lines()
-        .filter(|line| line.contains(what))
-        .map(str::to_owned)
-        .collect()
+    readelf_stdout(&["-rW"], image).lines().filter(|line| line.contains(what)).map(str::to_owned).collect()
 }
 
 /// Can this host assemble, link against and run 32-bit glibc programs?
@@ -62,25 +52,12 @@ fn i386_ready() -> bool {
         let ok = Path::new(LIBC32).exists() && Path::new(LDSO32).exists() && {
             let t = TestDir::new();
             let src = t.path("probe.s");
-            std::fs::write(
-                &src,
-                ".globl _start\n_start: mov $1, %eax\nxor %ebx, %ebx\nint $0x80\n",
-            )
-            .unwrap();
+            std::fs::write(&src, ".globl _start\n_start: mov $1, %eax\nxor %ebx, %ebx\nint $0x80\n").unwrap();
             let obj = t.path("probe.o");
             let image = t.path("probe");
-            Command::new("cc")
-                .args(["-m32", "-c", "-o"])
-                .arg(&obj)
-                .arg(&src)
-                .output()
-                .is_ok_and(|o| o.status.success())
-                && link_as(&t, false, &image, &[&obj], &["-m", "elf_i386"])
-                    .status
-                    .success()
-                && Command::new(&image)
-                    .output()
-                    .is_ok_and(|o| o.status.success())
+            Command::new("cc").args(["-m32", "-c", "-o"]).arg(&obj).arg(&src).output().is_ok_and(|o| o.status.success())
+                && link_as(&t, false, &image, &[&obj], &["-m", "elf_i386"]).status.success()
+                && Command::new(&image).output().is_ok_and(|o| o.status.success())
         };
         if !ok {
             eprintln!("skipping: 32-bit x86 toolchain and glibc required");
@@ -93,12 +70,7 @@ fn i386_object(t: &TestDir, name: &str, source: &str) -> PathBuf {
     let src = t.path(name);
     std::fs::write(&src, source).unwrap();
     let obj = src.with_extension("o");
-    let out = Command::new("cc")
-        .args(["-m32", "-c", "-o"])
-        .arg(&obj)
-        .arg(&src)
-        .output()
-        .unwrap();
+    let out = Command::new("cc").args(["-m32", "-c", "-o"]).arg(&obj).arg(&src).output().unwrap();
     success(out);
     obj
 }
@@ -106,19 +78,7 @@ fn i386_object(t: &TestDir, name: &str, source: &str) -> PathBuf {
 fn i386_library(t: &TestDir, name: &str, source: &str) -> PathBuf {
     let object = i386_object(t, &format!("{name}.s"), source);
     let library = t.path(&format!("{name}.so"));
-    success(link_as(
-        t,
-        false,
-        &library,
-        &[&object],
-        &[
-            "-m",
-            "elf_i386",
-            "-shared",
-            "-soname",
-            &format!("{name}.so"),
-        ],
-    ));
+    success(link_as(t, false, &library, &[&object], &["-m", "elf_i386", "-shared", "-soname", &format!("{name}.so")]));
     library
 }
 /// Link a dynamic i386 program from `inputs` (glibc last) and return its
@@ -263,11 +223,7 @@ fn i386_executable_pc32_words_the_loader_fills() {
         assert_eq!(i386_run(&t, lld, &[&weak], &["-pie"]), 0, "weak lld={lld}");
         for output in ["-no-pie", "-pie"] {
             let what = format!("{output} lld={lld}");
-            assert_eq!(
-                i386_run(&t, lld, &[&protected, &library], &[output]),
-                42,
-                "protected {what}"
-            );
+            assert_eq!(i386_run(&t, lld, &[&protected, &library], &[output]), 42, "protected {what}");
             let image = t.path(if lld { "prog.lld" } else { "prog.ld" });
             assert_eq!(records(&image, "R_386_PC32").len(), 1, "{what}");
         }
@@ -292,26 +248,12 @@ fn i386_executable_pc32_words_the_loader_fills() {
 #[test]
 fn i386_pie_non_pic_import_calls_stay_symbolic() {
     let t = TestDir::new();
-    let library = i386_library(
-        &t,
-        "calls",
-        ".text\n.globl f\n.type f,@function\nf: mov $42,%eax\nret\n",
-    );
-    let object = i386_object(
-        &t,
-        "call.s",
-        ".globl _start\n_start: call f\nmov %eax,%ebx\nmov $1,%eax\nint $0x80\n",
-    );
+    let library = i386_library(&t, "calls", ".text\n.globl f\n.type f,@function\nf: mov $42,%eax\nret\n");
+    let object = i386_object(&t, "call.s", ".globl _start\n_start: call f\nmov %eax,%ebx\nmov $1,%eax\nint $0x80\n");
     let image = t.path("image");
     for lld in [false, true] {
         for text in ["notext", "text"] {
-            let out = link_as(
-                &t,
-                lld,
-                &image,
-                &[&object, &library],
-                &["-m", "elf_i386", "-pie", "-z", text],
-            );
+            let out = link_as(&t, lld, &image, &[&object, &library], &["-m", "elf_i386", "-pie", "-z", text]);
             if text == "text" {
                 assert!(!out.status.success());
             } else {
@@ -319,39 +261,20 @@ fn i386_pie_non_pic_import_calls_stay_symbolic() {
                 assert_eq!(records(&image, "R_386_PC32").len(), 1);
                 assert!(readelf_stdout(&["-dW"], &image).contains("TEXTREL"));
                 if i386_ready() {
-                    assert_eq!(
-                        i386_run(&t, lld, &[&object, &library], &["-pie", "-z", text]),
-                        42
-                    );
+                    assert_eq!(i386_run(&t, lld, &[&object, &library], &["-pie", "-z", text]), 42);
                 }
             }
         }
         for relocation in ["R_386_PC16", "R_386_PC8", "R_386_GOTOFF"] {
-            let narrow = i386_object(
-                &t,
-                "narrow.s",
-                &format!(".text\n.reloc ., {relocation}, f\n.long 0\n"),
-            );
+            let narrow = i386_object(&t, "narrow.s", &format!(".text\n.reloc ., {relocation}, f\n.long 0\n"));
             assert!(
-                !link_as(
-                    &t,
-                    lld,
-                    &image,
-                    &[&object, &narrow, &library],
-                    &["-m", "elf_i386", "-pie", "-z", "notext"]
-                )
-                .status
-                .success()
+                !link_as(&t, lld, &image, &[&object, &narrow, &library], &["-m", "elf_i386", "-pie", "-z", "notext"])
+                    .status
+                    .success()
             );
         }
     }
-    success(link_as(
-        &t,
-        false,
-        &image,
-        &[&object, &library],
-        &["-m", "elf_i386", "-pie"],
-    ));
+    success(link_as(&t, false, &image, &[&object, &library], &["-m", "elf_i386", "-pie"]));
 }
 
 /// R_386_TLS_LDO_32 against another module's thread-local has no value: GNU
@@ -407,13 +330,7 @@ fn arm_library(t: &TestDir) -> PathBuf {
          .section .tdata,\"awT\",%progbits\n.globl t\n.type t,%object\n.size t,4\nt: .long 3\n",
     );
     let library = t.path("libdef.so");
-    success(link_as(
-        t,
-        false,
-        &library,
-        &[&object],
-        &["-shared", "-soname", "libdef.so"],
-    ));
+    success(link_as(t, false, &library, &[&object], &["-shared", "-soname", "libdef.so"]));
     library
 }
 
@@ -429,11 +346,8 @@ fn arm_notext_text_words_stay_symbolic() {
     }
     let t = TestDir::new();
     let library = arm_library(&t);
-    let object = arm_object(
-        &t,
-        "text.s",
-        ".text\n.globl _start\n_start: bx lr\n.long pd\n.long d\n.long pf\n.long f\n",
-    );
+    let object =
+        arm_object(&t, "text.s", ".text\n.globl _start\n_start: bx lr\n.long pd\n.long d\n.long pf\n.long f\n");
     let image = t.path("image");
     for (lld, output) in [(false, "-pie"), (true, "-pie"), (true, "-no-pie")] {
         let flags = [output, "-z", "notext"];
@@ -445,20 +359,10 @@ fn arm_notext_text_words_stay_symbolic() {
     // GNU ld's position-dependent executable copies `d` and gives `f` a
     // canonical PLT entry, but keeps the protected `pd` and `pf` words
     // symbolic, which neither could stand for (Y30-8).
-    success(link_as(
-        &t,
-        false,
-        &image,
-        &[&object, &library],
-        &["-no-pie", "-z", "notext"],
-    ));
+    success(link_as(&t, false, &image, &[&object, &library], &["-no-pie", "-z", "notext"]));
     let symbolic = records(&image, "R_ARM_ABS32");
     assert_eq!(symbolic.len(), 2, "{symbolic:?}");
-    assert!(
-        symbolic
-            .iter()
-            .all(|r| r.contains(" pd") || r.contains(" pf"))
-    );
+    assert!(symbolic.iter().all(|r| r.contains(" pd") || r.contains(" pf")));
     assert_eq!(records(&image, "R_ARM_COPY").len(), 1);
     // Under -z text a word naming a protected symbol is refused.
     let flags = ["-no-pie", "-z", "text"];
@@ -475,11 +379,8 @@ fn arm_ldo32_against_imported_thread_local_is_refused() {
     }
     let t = TestDir::new();
     let library = arm_library(&t);
-    let object = arm_object(
-        &t,
-        "ldo.s",
-        ".text\n.globl _start\n_start: bx lr\n.long t(tlsldo)\n.type t, %tls_object\n",
-    );
+    let object =
+        arm_object(&t, "ldo.s", ".text\n.globl _start\n_start: bx lr\n.long t(tlsldo)\n.type t, %tls_object\n");
     let image = t.path("image");
     for lld in [false, true] {
         let out = link_as(&t, lld, &image, &[&object, &library], &["-pie"]);
@@ -508,13 +409,7 @@ fn arm_lld_ldo32_against_preemptible_thread_local_is_refused() {
     let out = link_as(&t, true, &library, &[&object], &["-shared"]);
     refused(out, "R_ARM_TLS_LDO32 against `g`");
     // Bound locally, the offset is the library's own again.
-    success(link_as(
-        &t,
-        true,
-        &library,
-        &[&object],
-        &["-shared", "-Bsymbolic"],
-    ));
+    success(link_as(&t, true, &library, &[&object], &["-shared", "-Bsymbolic"]));
 }
 
 /// Absolute MOVW/MOVT (ARM and Thumb) in a PIC output against a global the
@@ -539,19 +434,9 @@ fn arm_movw_refuses_loader_bound_symbols() {
     ];
     let image = t.path("image");
     for (code, output, gnu, lld) in cases {
-        let object = arm_object(
-            &t,
-            "movw.s",
-            &format!(".text\n.globl _start\n_start: {code}\nbx lr\n.weak w\n"),
-        );
+        let object = arm_object(&t, "movw.s", &format!(".text\n.globl _start\n_start: {code}\nbx lr\n.weak w\n"));
         for (personality, links) in [(false, gnu), (true, lld)] {
-            let out = link_as(
-                &t,
-                personality,
-                &image,
-                &[&object, &absolute, &library],
-                &[output],
-            );
+            let out = link_as(&t, personality, &image, &[&object, &absolute, &library], &[output]);
             assert_eq!(
                 out.status.success(),
                 links,

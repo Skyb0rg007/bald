@@ -18,24 +18,13 @@ fuzz_target!(|data: &[u8]| {
     let _ = DynamicList::parse_file(text);
     if let Ok(script) = VersionScript::parse(text) {
         let node_count = script.nodes.len();
-        for name in [
-            b"".as_slice(),
-            b"api",
-            b"api_v2",
-            b"internal",
-            b"_Znwm",
-            b"_ZTI3Foo",
-            data,
-        ] {
+        for name in [b"".as_slice(), b"api", b"api_v2", b"internal", b"_Znwm", b"_ZTI3Foo", data] {
             if let Some(ExportVersion::Node(index)) = script.classify(name) {
                 assert!(index < node_count);
             }
         }
         for (name, _, _) in script.exact_globals() {
-            assert!(matches!(
-                script.classify(name),
-                Some(ExportVersion::Node(_))
-            ));
+            assert!(matches!(script.classify(name), Some(ExportVersion::Node(_))));
         }
     }
 });

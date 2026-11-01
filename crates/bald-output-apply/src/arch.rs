@@ -25,9 +25,8 @@ pub(super) struct ApplyInput<'a, 'link> {
 #[inline(always)]
 pub(super) fn apply_arm<const BE: bool>(dst: &mut [u8], input: ApplyInput<'_, '_>) -> Result<()> {
     use bald_elf_arm::{
-        R_ARM_CALL, R_ARM_GOT_BREL, R_ARM_GOT_PREL, R_ARM_JUMP24, R_ARM_PLT32, R_ARM_THM_CALL,
-        R_ARM_THM_JUMP24, R_ARM_THM_TLS_CALL, R_ARM_TLS_CALL, R_ARM_TLS_GD32, R_ARM_TLS_GOTDESC,
-        R_ARM_TLS_IE32, R_ARM_TLS_LDM32, branch,
+        R_ARM_CALL, R_ARM_GOT_BREL, R_ARM_GOT_PREL, R_ARM_JUMP24, R_ARM_PLT32, R_ARM_THM_CALL, R_ARM_THM_JUMP24,
+        R_ARM_THM_TLS_CALL, R_ARM_TLS_CALL, R_ARM_TLS_GD32, R_ARM_TLS_GOTDESC, R_ARM_TLS_IE32, R_ARM_TLS_LDM32, branch,
     };
     use bald_output_apply_arm::TlsDesc;
     let ApplyInput {
@@ -108,31 +107,17 @@ pub(super) fn apply_arm<const BE: bool>(dst: &mut [u8], input: ApplyInput<'_, '_
             g.is_undefined_weak() && !g.is_unbound_weak()
         })
     {
-        let size = if matches!(
-            rtype,
-            bald_elf_arm::R_ARM_THM_JUMP8 | bald_elf_arm::R_ARM_THM_JUMP11
-        ) {
-            2
-        } else {
-            4
-        };
+        let size = if matches!(rtype, bald_elf_arm::R_ARM_THM_JUMP8 | bald_elf_arm::R_ARM_THM_JUMP11) { 2 } else { 4 };
         s = place + size + i64::from(bald_elf_arm::branch::is_thumb_reloc(rtype));
     }
-    let undef_weak =
-        s == 0 && global.is_some_and(|global| resolution.globals[global.index()].is_unbound_weak());
+    let undef_weak = s == 0 && global.is_some_and(|global| resolution.globals[global.index()].is_unbound_weak());
     if layout.lld && undef_weak {
         s = bald_output_apply_arm::undefined_relative_weak(rtype, place).unwrap_or(s);
     }
     // An import's plain PLT entry (calls only) is no address the word
     // could hold: the loader fills it, as the dynamic writer decided.
     let symbolic = rtype == bald_elf_types::R_ARM_ABS32
-        && layout.symbolic_word(
-            obj,
-            resolution,
-            job,
-            global,
-            layout.word_symbol(global, symbol),
-        );
+        && layout.symbolic_word(obj, resolution, job, global, layout.word_symbol(global, symbol));
     let place_state = bald_arm_symbol_state::place_policy(
         layout.files,
         Some(resolution),

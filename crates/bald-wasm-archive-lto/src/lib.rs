@@ -80,18 +80,13 @@ pub fn compile(round: Round<'_, '_, '_>) -> Result<Action> {
             if !native.is_defined(id)
                 && !lto.has_extraction_definition(id)
                 && !shared_definitions.contains_key(&name)
-                && extraction
-                    .first_unselected_provider(&id)
-                    .is_some_and(|i| bald_llvm_lto::is_bitcode(lazy[i].bytes))
+                && extraction.first_unselected_provider(&id).is_some_and(|i| bald_llvm_lto::is_bitcode(lazy[i].bytes))
             {
                 runtime.needed.insert(id);
             }
         }
         if opts.verbose {
-            eprintln!(
-                "bald-wasm: {} runtime bitcode roots before LTO",
-                runtime.needed.len()
-            );
+            eprintln!("bald-wasm: {} runtime bitcode roots before LTO", runtime.needed.len());
         }
         if !runtime.needed.is_empty() {
             return Ok(Action::SelectMore);
@@ -113,15 +108,7 @@ pub fn compile(round: Round<'_, '_, '_>) -> Result<Action> {
     select_comdats(objects, active, &mut HashSet::new());
     // Recompute after retiring generated objects: the previous merged
     // symbol table can hide a native definition behind an LTO winner.
-    let (native_defs, _) = definitions(
-        objects,
-        active,
-        opts,
-        &mut Vec::new(),
-        lto,
-        archive_pool.as_deref(),
-        &[],
-    )?;
+    let (native_defs, _) = definitions(objects, active, opts, &mut Vec::new(), lto, archive_pool.as_deref(), &[])?;
     let symbol_groups: Vec<HashMap<_, _>> = objects
         .iter()
         .map(|object| {
@@ -156,9 +143,7 @@ pub fn compile(round: Round<'_, '_, '_>) -> Result<Action> {
             (
                 (*name).to_owned(),
                 bald_wasm_lto::lto::NativeDefinition {
-                    comdat: symbol_groups[oi]
-                        .get(&(symbol.kind, symbol.index))
-                        .map(|name| (*name).to_owned()),
+                    comdat: symbol_groups[oi].get(&(symbol.kind, symbol.index)).map(|name| (*name).to_owned()),
                     rank: if symbol.weak() {
                         0
                     } else if symbol.common() {
@@ -187,12 +172,7 @@ pub fn compile(round: Round<'_, '_, '_>) -> Result<Action> {
                 .iter()
                 .enumerate()
                 .filter(|(i, _)| active[*i])
-                .flat_map(|(_, o)| {
-                    o.symbols
-                        .iter()
-                        .filter(|s| !s.local())
-                        .map(|s| s.name.to_owned())
-                }),
+                .flat_map(|(_, o)| o.symbols.iter().filter(|s| !s.local()).map(|s| s.name.to_owned())),
         )
         .collect();
     timer.phase("wasm-lto-prepare");
@@ -213,10 +193,9 @@ pub fn compile(round: Round<'_, '_, '_>) -> Result<Action> {
         // Reuse this link's bounded archive-pool policy, including its
         // environment override. Direct-only links use the common
         // topology policy; LLVM starts workers only for available tasks.
-        archive_pool.as_ref().map_or_else(
-            || bald_pool::threads(environment, opts.threads),
-            |pool| pool.current_num_threads(),
-        ),
+        archive_pool
+            .as_ref()
+            .map_or_else(|| bald_pool::threads(environment, opts.threads), |pool| pool.current_num_threads()),
         bald_wasm_lto::lto::Resolution {
             native: &native,
             native_comdats: &native_comdats,
@@ -249,11 +228,7 @@ pub fn compile(round: Round<'_, '_, '_>) -> Result<Action> {
     for (index, bytes) in generated.into_iter().enumerate() {
         let bytes = storage.retain(bytes);
         lto.generated.push(objects.len());
-        objects.push(bald_wasm_reports::reports::parse(
-            opts,
-            format!("<LTO object {index}>"),
-            bytes,
-        )?);
+        objects.push(bald_wasm_reports::reports::parse(opts, format!("<LTO object {index}>"), bytes)?);
         active.push(true);
     }
     Ok(Action::Generated)

@@ -4,9 +4,7 @@ use bald_args_elf::Magic;
 use bald_arithmetic::align_up_pow2 as align_up;
 use bald_elf_types::{PF_R, PF_W, PF_X, SHF_EXECINSTR, SHF_TLS, SHF_WRITE};
 use bald_layout_control::{LayoutControl, SeparateCode};
-use bald_layout_insert_contract::{
-    DATA_ORDER, DATA_START_ORDER, GOT_ORDER, default_order, inserted_position,
-};
+use bald_layout_insert_contract::{DATA_ORDER, DATA_START_ORDER, GOT_ORDER, default_order, inserted_position};
 use bald_layout_merge_types::{OutputSection, OutputSectionId};
 use bald_layout_placement::Segment;
 use bald_layout_user_placement as user_placement;
@@ -27,9 +25,7 @@ pub fn is_relro(name: &[u8], flags: u64, now: bool) -> bool {
                 | b".data.rel.ro"
                 | b".bss.rel.ro"
         )
-        || (now
-            && (name == b".got.plt"
-                || (name == b".plt" && flags & (SHF_WRITE | SHF_EXECINSTR) == SHF_WRITE)))
+        || (now && (name == b".got.plt" || (name == b".plt" && flags & (SHF_WRITE | SHF_EXECINSTR) == SHF_WRITE)))
 }
 pub fn in_relro(section: &OutputSection, now: bool) -> bool {
     in_relro_for(section, now, false)
@@ -44,9 +40,7 @@ pub fn in_relro_for(section: &OutputSection, now: bool, lld: bool) -> bool {
             || lld
                 && (matches!(
                     section.sh_type,
-                    bald_elf_types::SHT_INIT_ARRAY
-                        | bald_elf_types::SHT_FINI_ARRAY
-                        | bald_elf_types::SHT_PREINIT_ARRAY
+                    bald_elf_types::SHT_INIT_ARRAY | bald_elf_types::SHT_FINI_ARRAY | bald_elf_types::SHT_PREINIT_ARRAY
                 ) || section.name.as_ref() == b".eh_frame"))
 }
 pub struct BuiltinLayout<'a, 'opts> {
@@ -80,10 +74,7 @@ pub struct BuiltinLayout<'a, 'opts> {
     pub relro_start: &'a mut Option<u64>,
     pub relro_end: &'a mut u64,
 }
-pub fn layout_reusing(
-    inputs: BuiltinLayout<'_, '_>,
-    session: Option<&bald_relink_reuse::Session>,
-) -> Result<()> {
+pub fn layout_reusing(inputs: BuiltinLayout<'_, '_>, session: Option<&bald_relink_reuse::Session>) -> Result<()> {
     let BuiltinLayout {
         outsecs,
         order,
@@ -108,36 +99,17 @@ pub fn layout_reusing(
         relro_start,
         relro_end,
     } = inputs;
-    let page = if headerless && control.ld_lld {
-        1
-    } else {
-        page
-    };
-    let bss = (bss_word != 0)
-        .then(|| {
-            outsecs
-                .iter()
-                .position(|s| s.name.as_ref() == b".bss" && s.size != 0)
-        })
-        .flatten();
+    let page = if headerless && control.ld_lld { 1 } else { page };
+    let bss = (bss_word != 0).then(|| outsecs.iter().position(|s| s.name.as_ref() == b".bss" && s.size != 0)).flatten();
     let bss_size = bss.map_or(0, |id| outsecs[id].size);
-    let data_start = gnu_insert
-        .filter(|_| magic == Magic::Normal)
-        .and_then(|script| insert_data_position(script, outsecs, order));
-    let requested = user_placement::segment_addresses(
-        control,
-        segments,
-        outsecs,
-        order,
-        page,
-        separate != SeparateCode::Off,
-    );
+    let data_start =
+        gnu_insert.filter(|_| magic == Magic::Normal).and_then(|script| insert_data_position(script, outsecs, order));
+    let requested =
+        user_placement::segment_addresses(control, segments, outsecs, order, page, separate != SeparateCode::Off);
     let relative = |section: &OutputSection| {
         script_addresses.is_some()
             && gnu_insert.is_some_and(|script| {
-                section
-                    .script_index()
-                    .is_none_or(|ci| bald_script_inserts::relative_address(script, ci))
+                section.script_index().is_none_or(|ci| bald_script_inserts::relative_address(script, ci))
             })
     };
     let placed: Vec<Option<u64>> = (0..segments.len())
@@ -153,9 +125,7 @@ pub fn layout_reusing(
                 })
                 .or_else(|| {
                     section_start.iter().find_map(|(name, addr)| {
-                        if !control.ld_lld
-                            && outsecs[order[segments[seg_idx].first]].inputs.unique()
-                        {
+                        if !control.ld_lld && outsecs[order[segments[seg_idx].first]].inputs.unique() {
                             return None;
                         }
                         (name.as_bytes() == first_name.as_ref()).then_some(*addr)
@@ -168,28 +138,17 @@ pub fn layout_reusing(
         })
         .collect();
     let address_first = control.ld_lld && scriptless && placed.first().is_some_and(Option::is_some);
-    let separate = if address_first && control.separate_code.is_none() {
-        SeparateCode::Off
-    } else {
-        separate
-    };
+    let separate = if address_first && control.separate_code.is_none() { SeparateCode::Off } else { separate };
     let detached: Vec<bool> = (0..segments.len())
         .map(|seg_idx| {
             !address_first
-                && !(script_addresses.is_some()
-                    && outsecs[order[segments[seg_idx].first]]
-                        .script_index()
-                        .is_some())
+                && !(script_addresses.is_some() && outsecs[order[segments[seg_idx].first]].script_index().is_some())
                 && placed[seg_idx].is_some()
-                && orphan_placement(
-                    &outsecs[order[segments[seg_idx].first].index()].name,
-                    section_start,
-                )
+                && orphan_placement(&outsecs[order[segments[seg_idx].first].index()].name, section_start)
         })
         .collect();
-    let low: Vec<bool> = (0..segments.len())
-        .map(|i| detached[i] && placed[i].is_some_and(|addr| addr < *base))
-        .collect();
+    let low: Vec<bool> =
+        (0..segments.len()).map(|i| detached[i] && placed[i].is_some_and(|addr| addr < *base)).collect();
     // Keep section addresses, but make the header mapping page congruent.
     if !control.ld_lld && !headerless && magic == Magic::Normal && scriptless {
         let skew = *base & (page - 1);
@@ -210,8 +169,7 @@ pub fn layout_reusing(
     let compact = if control.ld_lld {
         raw_lld
             || magic == Magic::NMagic
-            || magic == Magic::OMagic
-                && !(outsecs.iter()).any(|s| matches!(&s.name[..], b".interp" | b".dynamic"))
+            || magic == Magic::OMagic && !(outsecs.iter()).any(|s| matches!(&s.name[..], b".interp" | b".dynamic"))
     } else {
         magic != Magic::Normal
     };
@@ -227,11 +185,7 @@ pub fn layout_reusing(
         (*vaddr, *off, *base) = (initial_vaddr, initial_off, initial_base);
         (*relro_start, *relro_end) = initial_relro;
         let mut headers_taken = address_first && !headerless
-            || !control.ld_lld
-                && placed
-                    .iter()
-                    .flatten()
-                    .any(|&addr| addr < align_up(initial_off, page));
+            || !control.ld_lld && placed.iter().flatten().any(|&addr| addr < align_up(initial_off, page));
         let mut resume = false;
         let mut prev_flags = 0;
         let mut previous_inserted = false;
@@ -247,18 +201,11 @@ pub fn layout_reusing(
             let flags = segments[seg_idx].flags;
             if address_first && visit > 0 && placed[seg_idx].is_none() {
                 let alignment = outsecs[order[segments[seg_idx].first]].align.max(1);
-                *vaddr =
-                    bald_arithmetic::checked_align_up_pow2(*vaddr, alignment).ok_or_else(|| {
-                        bald_error::implementation::missing(
-                            "section segment address alignment overflows",
-                        )
-                    })?;
-                *off =
-                    bald_arithmetic::checked_align_up_pow2(*off, alignment).ok_or_else(|| {
-                        bald_error::implementation::missing(
-                            "section segment file alignment overflows",
-                        )
-                    })?;
+                *vaddr = bald_arithmetic::checked_align_up_pow2(*vaddr, alignment).ok_or_else(|| {
+                    bald_error::implementation::missing("section segment address alignment overflows")
+                })?;
+                *off = bald_arithmetic::checked_align_up_pow2(*off, alignment)
+                    .ok_or_else(|| bald_error::implementation::missing("section segment file alignment overflows"))?;
             }
             if !headers_taken && headers_apart && placed[seg_idx].is_none() {
                 headers_taken = true;
@@ -268,21 +215,13 @@ pub fn layout_reusing(
             if seg_idx == 0 && rotation.is_some_and(|(_, restore)| restore) {
                 // Back from the low sections, the image goes on right after the headers in memory.
                 *vaddr = initial_vaddr;
-                if !control.ld_lld
-                    && magic == Magic::Normal
-                    && separate != SeparateCode::Off
-                    && flags & PF_X != 0
-                {
+                if !control.ld_lld && magic == Magic::Normal && separate != SeparateCode::Off && flags & PF_X != 0 {
                     *vaddr = align_up(*vaddr, page);
                 }
                 *off += vaddr.wrapping_sub(*off) & (page - 1);
             } else if std::mem::take(&mut resume) {
                 // Back from the headers' orphan, the image goes on right after the headers in memory.
-                if !control.ld_lld
-                    && magic == Magic::Normal
-                    && separate != SeparateCode::Off
-                    && flags & PF_X != 0
-                {
+                if !control.ld_lld && magic == Magic::Normal && separate != SeparateCode::Off && flags & PF_X != 0 {
                     *vaddr = align_up(*vaddr, page);
                 }
                 *off += vaddr.wrapping_sub(*off) & (page - 1);
@@ -301,9 +240,7 @@ pub fn layout_reusing(
                     || script_segment
                     || previous_inserted && prev_flags == flags)
             {
-                (*vaddr, *off) = user_placement::next_segment_start(
-                    separate, prev_flags, flags, *vaddr, *off, page,
-                );
+                (*vaddr, *off) = user_placement::next_segment_start(separate, prev_flags, flags, *vaddr, *off, page);
             }
             if !script_segment {
                 prev_flags = flags;
@@ -312,14 +249,7 @@ pub fn layout_reusing(
             let seg = &segments[seg_idx];
             if ld_relro && gnu_insert.is_none() && seg.flags & PF_W != 0 && !data_placed {
                 data_placed = true;
-                *vaddr = relro_base(
-                    outsecs,
-                    &order[seg.first..=seg.last],
-                    align_up(before.0, page),
-                    page,
-                    now,
-                    None,
-                );
+                *vaddr = relro_base(outsecs, &order[seg.first..=seg.last], align_up(before.0, page), page, now, None);
                 *off += vaddr.wrapping_sub(*off) & (page - 1);
             }
             if data_start == Some(seg.first) {
@@ -347,22 +277,12 @@ pub fn layout_reusing(
                 && addr >= initial_off
             {
                 let delta = align_up(before.0, page).saturating_sub(addr & !(page - 1));
-                if delta > *base
-                    && rotation.is_none()
-                    && align_up(initial_off, page) + (addr & (page - 1)) <= addr
-                {
+                if delta > *base && rotation.is_none() && align_up(initial_off, page) + (addr & (page - 1)) <= addr {
                     rotation = Some((seg_idx, false));
                     continue 'attempt;
                 }
                 if delta > 0 && delta <= *base {
-                    lower(
-                        outsecs,
-                        order,
-                        &mut segments[..seg_idx],
-                        delta,
-                        relro_start,
-                        relro_end,
-                    );
+                    lower(outsecs, order, &mut segments[..seg_idx], delta, relro_start, relro_end);
                     *base -= delta;
                 }
             }
@@ -375,8 +295,7 @@ pub fn layout_reusing(
                 && visit == 0
                 && seg_idx == 0
                 && !detached
-                && placed_addr
-                    .is_some_and(|addr| placed.iter().flatten().all(|&other| other >= addr));
+                && placed_addr.is_some_and(|addr| placed.iter().flatten().all(|&other| other >= addr));
             // Explicit unpaged starts leave headers unmapped and file bytes compact.
             let unpaged = placed_first && !headerless && magic != Magic::Normal;
             let lld_carrier = address_first && visit == 0 && !headers_apart && !headerless;
@@ -388,16 +307,12 @@ pub fn layout_reusing(
                             "section address is smaller than image base; specify --image-base",
                         )
                     })?
-                } else if control.ld_lld
-                    && addr >= *base + initial_off
-                    && addr / page == *base / page
-                {
+                } else if control.ld_lld && addr >= *base + initial_off && addr / page == *base / page {
                     addr - *base
                 } else if let Some(offset) = shared_offset {
                     offset
                 } else if magic != Magic::Normal {
-                    *off
-                + (addr.wrapping_sub(*off) & (page - 1))
+                    *off + (addr.wrapping_sub(*off) & (page - 1))
                 } else if placed_first && !headerless && in_page >= *off {
                     in_page
                 } else {
@@ -406,9 +321,7 @@ pub fn layout_reusing(
                 *vaddr = addr;
             }
             let takes_headers = visit == 0
-                && (low[seg_idx]
-                    || rotation.is_some_and(|(first, _)| first == seg_idx)
-                    || placed_first && !unpaged)
+                && (low[seg_idx] || rotation.is_some_and(|(first, _)| first == seg_idx) || placed_first && !unpaged)
                 && !headerless
                 && *off <= *vaddr;
             if takes_headers {
@@ -435,37 +348,24 @@ pub fn layout_reusing(
                 *off += aligned - *vaddr;
                 *vaddr = aligned;
             }
-            let widest = order[seg.first..=seg.last]
-                .iter()
-                .map(|section| outsecs[*section].align)
-                .max()
-                .unwrap_or(1);
+            let widest = order[seg.first..=seg.last].iter().map(|section| outsecs[*section].align).max().unwrap_or(1);
             if magic == Magic::Normal && widest > page && !leads_headers {
                 *off += vaddr.wrapping_sub(*off) & (widest - 1);
             }
-            let (seg_vaddr, seg_off) = if leads_headers {
-                (*base, 0)
-            } else {
-                (*vaddr, *off)
-            };
+            let (seg_vaddr, seg_off) = if leads_headers { (*base, 0) } else { (*vaddr, *off) };
             seg.vaddr = seg_vaddr;
             seg.paddr = seg_vaddr;
             seg.offset = seg_off;
             seg.align = if magic != Magic::Normal {
                 widest
             } else if magic == Magic::Normal {
-                if seg_vaddr.wrapping_sub(seg_off) & widest.wrapping_sub(1) == 0 {
-                    widest
-                } else {
-                    page
-                }
+                if seg_vaddr.wrapping_sub(seg_off) & widest.wrapping_sub(1) == 0 { widest } else { page }
             } else {
                 0
             };
             let mut prev_relro = false;
             let mut writable_prefix = false;
-            let mut wrote_writable =
-                placed_addr.is_some() && outsecs[order[seg.first]].flags & SHF_WRITE != 0;
+            let mut wrote_writable = placed_addr.is_some() && outsecs[order[seg.first]].flags & SHF_WRITE != 0;
             let mut tbss_cursor = None;
             for (position, &sec) in order.iter().enumerate().take(seg.last + 1).skip(seg.first) {
                 if data_start == Some(position) && position > seg.first {
@@ -480,31 +380,25 @@ pub fn layout_reusing(
                     );
                     *off = seg_off + (*vaddr - seg_vaddr);
                 }
-                if (address_first
-                    || !control.ld_lld && magic != Magic::Normal)
+                if (address_first || !control.ld_lld && magic != Magic::Normal)
                     && position > seg.first
-                    && let Some(address) = section_start.iter().find_map(|(name, address)| {
-                        (name.as_bytes() == outsecs[sec].name.as_ref()).then_some(*address)
-                    })
+                    && let Some(address) = section_start
+                        .iter()
+                        .find_map(|(name, address)| (name.as_bytes() == outsecs[sec].name.as_ref()).then_some(*address))
                 {
                     let gap = address.checked_sub(*vaddr).ok_or_else(|| {
-                        bald_error::implementation::missing(
-                            "explicit section address overlaps an earlier section",
-                        )
+                        bald_error::implementation::missing("explicit section address overlaps an earlier section")
                     })?;
                     if !outsecs[sec].is_nobits() {
                         *off = off.checked_add(gap).ok_or_else(|| {
-                            bald_error::implementation::missing(
-                                "explicit section file offset overflows",
-                            )
+                            bald_error::implementation::missing("explicit section file offset overflows")
                         })?;
                     }
                     *vaddr = address;
                     wrote_writable |= outsecs[sec].flags & SHF_WRITE != 0;
                 }
                 if relative(&outsecs[sec])
-                    && let Some(address) =
-                        script_addresses.and_then(|addresses| addresses[sec.index()])
+                    && let Some(address) = script_addresses.and_then(|addresses| addresses[sec.index()])
                 {
                     *off += address.saturating_sub(*vaddr);
                     *vaddr = (*vaddr).max(address);
@@ -517,20 +411,11 @@ pub fn layout_reusing(
                 {
                     let start = vaddr
                         .checked_add(if vaddr.is_multiple_of(page) { 0 } else { page })
-                        .ok_or_else(|| {
-                            bald_error::implementation::missing("NMAGIC data address overflows")
-                        })?;
-                    let address = relro_base(
-                        outsecs,
-                        &order[position..=seg.last],
-                        start,
-                        page,
-                        now,
-                        gnu_insert,
-                    );
-                    *off = off.checked_add(address - *vaddr).ok_or_else(|| {
-                        bald_error::implementation::missing("NMAGIC data offset overflows")
-                    })?;
+                        .ok_or_else(|| bald_error::implementation::missing("NMAGIC data address overflows"))?;
+                    let address = relro_base(outsecs, &order[position..=seg.last], start, page, now, gnu_insert);
+                    *off = off
+                        .checked_add(address - *vaddr)
+                        .ok_or_else(|| bald_error::implementation::missing("NMAGIC data offset overflows"))?;
                     *vaddr = address;
                     wrote_writable = true;
                 }
@@ -548,28 +433,19 @@ pub fn layout_reusing(
                 }
                 writable_prefix |= section.size != 0 && section.flags & SHF_WRITE != 0;
                 let section = &mut outsecs[sec];
-                let exact = !control.ld_lld
-                    && section_start
-                        .iter()
-                        .any(|(name, _)| name.as_bytes() == section.name.as_ref());
+                let exact =
+                    !control.ld_lld && section_start.iter().any(|(name, _)| name.as_bytes() == section.name.as_ref());
                 if bss == Some(sec.index()) {
                     let start = if exact {
                         *vaddr
                     } else {
-                        bald_arithmetic::checked_align_up_pow2(*vaddr, section.align).ok_or_else(
-                            || {
-                                bald_error::implementation::missing(
-                                    "GNU BSS start alignment overflow",
-                                )
-                            },
-                        )?
+                        bald_arithmetic::checked_align_up_pow2(*vaddr, section.align)
+                            .ok_or_else(|| bald_error::implementation::missing("GNU BSS start alignment overflow"))?
                     };
                     let end = start
                         .checked_add(bss_size)
                         .and_then(|end| bald_arithmetic::checked_align_up_pow2(end, bss_word))
-                        .ok_or_else(|| {
-                            bald_error::implementation::missing("GNU BSS end alignment overflow")
-                        })?;
+                        .ok_or_else(|| bald_error::implementation::missing("GNU BSS end alignment overflow"))?;
                     section.size = end - start;
                 }
                 let alignment = section.align;
@@ -580,11 +456,7 @@ pub fn layout_reusing(
                     bald_layout_builtin_step::Step {
                         section: &mut *section,
                         // LLD -n has permission boundaries but no GNU writable-page boundary within a segment.
-                        magic: if raw_lld || control.ld_lld && magic == Magic::NMagic {
-                            Magic::OMagic
-                        } else {
-                            magic
-                        },
+                        magic: if raw_lld || control.ld_lld && magic == Magic::NMagic { Magic::OMagic } else { magic },
                         page,
                         relro,
                         segment_address: seg_vaddr,
@@ -625,9 +497,7 @@ pub fn layout_reusing(
     }
     if headers_apart {
         if !headers_taken {
-            return Err(bald_error::internal(
-                "internal error: the headers' planned LOAD found no headers to map",
-            ));
+            return Err(bald_error::internal("internal error: the headers' planned LOAD found no headers to map"));
         }
         // No sections (`first > last`): only the ELF and program headers.
         segments.push(Segment {
@@ -643,20 +513,9 @@ pub fn layout_reusing(
         });
     }
     // A later explicitly placed section may reuse an earlier file page. Preserve the extent of every segment when the cursor moves backward.
-    *off = (*off).max(
-        segments
-            .iter()
-            .map(|segment| segment.offset + segment.filesz)
-            .max()
-            .unwrap_or(0),
-    );
+    *off = (*off).max(segments.iter().map(|segment| segment.offset + segment.filesz).max().unwrap_or(0));
     // The loader wants the LOADs in ascending address order, which an orphan placed below the image breaks in layout order.
-    segments.sort_by_key(|seg| {
-        (
-            address_first && headers_apart && seg.first <= seg.last,
-            seg.vaddr,
-        )
-    });
+    segments.sort_by_key(|seg| (address_first && headers_apart && seg.first <= seg.last, seg.vaddr));
     if !headerless && magic == Magic::Normal && script_addresses.is_none() {
         user_placement::check_pages(outsecs, order, segments, page)?;
     }
@@ -664,17 +523,10 @@ pub fn layout_reusing(
 }
 /// Reuse the same file page for a section placed in an already mapped page,
 /// provided its bytes do not overwrite the preceding segment's payload.
-fn shared_page_offset(
-    segments: &[Segment],
-    visited: &[usize],
-    addr: u64,
-    page: u64,
-) -> Option<u64> {
+fn shared_page_offset(segments: &[Segment], visited: &[usize], addr: u64, page: u64) -> Option<u64> {
     visited.iter().rev().find_map(|&index| {
         let segment = &segments[index];
-        if addr < segment.vaddr
-            || addr & !(page - 1) >= align_up(segment.vaddr.saturating_add(segment.memsz), page)
-        {
+        if addr < segment.vaddr || addr & !(page - 1) >= align_up(segment.vaddr.saturating_add(segment.memsz), page) {
             return None;
         }
         let offset = segment.offset.checked_add(addr - segment.vaddr)?;
@@ -697,9 +549,7 @@ pub fn headers_apart(
         page,
         control.separate_code != Some(SeparateCode::Off),
     );
-    if !requested.is_empty()
-        && (control.ld_lld || requested.iter().any(|&(_, addr, _)| addr < base))
-    {
+    if !requested.is_empty() && (control.ld_lld || requested.iter().any(|&(_, addr, _)| addr < base)) {
         return false;
     }
     if section_start.is_empty() {
@@ -707,28 +557,20 @@ pub fn headers_apart(
         return (rosegment
             || !control.ld_lld
             || control.xosegment && segments.first().is_some_and(|s| s.flags == PF_X))
-            && segments
-                .first()
-                .is_some_and(|segment| segment.flags & PF_X != 0);
+            && segments.first().is_some_and(|segment| segment.flags & PF_X != 0);
     }
     if control.ld_lld
         && scriptless
         && let Some(first) = segments.first()
     {
         let section = &outsecs[order[first.first]];
-        if section_start
-            .iter()
-            .any(|(name, _)| name.as_bytes() == section.name.as_ref())
-        {
+        if section_start.iter().any(|(name, _)| name.as_bytes() == section.name.as_ref()) {
             return first.flags & PF_W != 0 || rosegment && first.flags & PF_X != 0;
         }
     }
     let name = |seg: &Segment| &outsecs[order[seg.first].index()].name;
     let placed: Vec<Option<u64>> = (segments.iter())
-        .map(|seg| {
-            (section_start.iter())
-                .find_map(|(n, addr)| (n.as_bytes() == name(seg).as_ref()).then_some(*addr))
-        })
+        .map(|seg| (section_start.iter()).find_map(|(n, addr)| (n.as_bytes() == name(seg).as_ref()).then_some(*addr)))
         .collect();
     let detached: Vec<bool> = (segments.iter().enumerate())
         .map(|(i, seg)| placed[i].is_some() && orphan_placement(name(seg), section_start))
@@ -746,12 +588,10 @@ pub fn headers_apart(
     if (detached.iter().zip(&placed)).any(|(&d, at)| d && at.is_some_and(|at| at < base)) {
         return false;
     }
-    let Some((addr, index)) = named_low_segment(&placed, &detached, base)
-        .or_else(|| Some((placed.first().copied().flatten()?, 0)))
+    let Some((addr, index)) =
+        named_low_segment(&placed, &detached, base).or_else(|| Some((placed.first().copied().flatten()?, 0)))
     else {
-        return segments
-            .first()
-            .is_some_and(|segment| segment.flags & PF_X != 0);
+        return segments.first().is_some_and(|segment| segment.flags & PF_X != 0);
     };
     // Only sections the image maps count: a --section-start naming none of
     // them places nothing, as in GNU ld.
@@ -777,8 +617,7 @@ fn named_low_segment(placed: &[Option<u64>], detached: &[bool], base: u64) -> Op
 /// it continues from where the layout was.
 #[inline]
 pub fn orphan_placement(name: &[u8], section_start: &[(String, u64)]) -> bool {
-    section_start.iter().any(|(n, _)| n.as_bytes() == name)
-        && !bald_script_decls::default_script_section(name)
+    section_start.iter().any(|(n, _)| n.as_bytes() == name) && !bald_script_decls::default_script_section(name)
 }
 /// Move the segments laid out so far, and their sections, `delta` (a
 /// multiple of the page) lower.
@@ -807,8 +646,7 @@ fn lower(
 /// The sections GNU ld's default script puts between `DATA_SEGMENT_ALIGN`
 /// and `DATA_SEGMENT_RELRO_END`.
 pub fn is_ld_relro(name: &[u8], flags: u64, now: bool) -> bool {
-    is_relro(name, flags, now)
-        || matches!(name, b".tdata" | b".tbss" | b".ctors" | b".dtors" | b".jcr")
+    is_relro(name, flags, now) || matches!(name, b".tdata" | b".tbss" | b".ctors" | b".dtors" | b".jcr")
 }
 /// A combined GOT with lazy PLT slots stays writable until eager binding.
 pub fn in_ld_relro(section: &OutputSection, now: bool) -> bool {
@@ -831,31 +669,20 @@ fn relro_base(
         .iter()
         .map(|section| &outsecs[*section])
         .take_while(|section| {
-            insert.map_or_else(
-                || in_ld_relro(section, now),
-                |script| insert_relro(script, section, now, outsecs),
-            )
+            insert.map_or_else(|| in_ld_relro(section, now), |script| insert_relro(script, section, now, outsecs))
         })
         .collect();
     let size = |section: &OutputSection| {
-        if section.flags & SHF_TLS != 0 && section.is_nobits() {
-            0
-        } else {
-            section.size
-        }
+        if section.flags & SHF_TLS != 0 && section.is_nobits() { 0 } else { section.size }
     };
-    let end = relro.iter().fold(base, |end, section| {
-        align_up(end, section.align.max(1)) + size(section)
-    });
+    let end = relro.iter().fold(base, |end, section| align_up(end, section.align.max(1)) + size(section));
     if end == base {
         return base;
     }
     relro
         .iter()
         .rev()
-        .fold(align_up(end, page), |desired, section| {
-            (desired - size(section)) & !(section.align.max(1) - 1)
-        })
+        .fold(align_up(end, page), |desired, section| (desired - size(section)) & !(section.align.max(1) - 1))
 }
 pub fn insert_data_position(
     script: &bald_script_sections::Sections,
@@ -864,8 +691,7 @@ pub fn insert_data_position(
 ) -> Option<usize> {
     order.iter().position(|&id| {
         let section = &outsecs[id];
-        section.flags & bald_elf_types::SHF_ALLOC != 0
-            && insert_position(script, section, outsecs).0 >= data_rank()
+        section.flags & bald_elf_types::SHF_ALLOC != 0 && insert_position(script, section, outsecs).0 >= data_rank()
     })
 }
 pub fn insert_data_prefix(
@@ -875,9 +701,7 @@ pub fn insert_data_prefix(
     segments: &[Segment],
 ) -> bool {
     insert_data_position(script, outsecs, order).is_some_and(|position| {
-        segments
-            .iter()
-            .any(|segment| segment.first < position && position <= segment.last)
+        segments.iter().any(|segment| segment.first < position && position <= segment.last)
             && order[..position].iter().any(|id| {
                 let section = &outsecs[*id];
                 section.flags & SHF_WRITE != 0 && !in_relro_for(section, true, false)
@@ -899,12 +723,7 @@ pub fn insert_position(
                     .map(|output| default_order(&output.name, output.flags, output.sh_type))
             })
         })
-        .unwrap_or_else(|| {
-            (
-                default_order(&section.name, section.flags, section.sh_type),
-                true,
-            )
-        })
+        .unwrap_or_else(|| (default_order(&section.name, section.flags, section.sh_type), true))
 }
 fn data_rank() -> u16 {
     DATA_START_ORDER
@@ -932,11 +751,7 @@ fn insert_data_base(
     script: &bald_script_sections::Sections,
 ) -> u64 {
     let base = align_up(previous, page);
-    if relro
-        && order
-            .iter()
-            .any(|id| insert_relro(script, &outsecs[*id], now, outsecs))
-    {
+    if relro && order.iter().any(|id| insert_relro(script, &outsecs[*id], now, outsecs)) {
         relro_base(outsecs, order, base, page, now, Some(script))
     } else {
         base + (previous & (page - 1))
@@ -961,10 +776,7 @@ pub fn has_ld_relro(outsecs: &[OutputSection], now: bool) -> bool {
         section.flags & bald_elf_types::SHF_ALLOC != 0
             && section.size > 0
             && (in_ld_relro(section, now)
-                || matches!(
-                    &section.name[..],
-                    b".eh_frame" | b".gcc_except_table" | b".exception_ranges"
-                ))
+                || matches!(&section.name[..], b".eh_frame" | b".gcc_except_table" | b".exception_ranges"))
     })
 }
 pub fn has_relro(
@@ -978,10 +790,8 @@ pub fn has_relro(
         let section = &outsecs[id];
         section.flags & bald_elf_types::SHF_ALLOC != 0
             && section.size > 0
-            && insert.map_or_else(
-                || in_relro_for(section, now, lld),
-                |script| insert_relro(script, section, now, outsecs),
-            )
+            && insert
+                .map_or_else(|| in_relro_for(section, now, lld), |script| insert_relro(script, section, now, outsecs))
     })
 }
 

@@ -2,27 +2,18 @@
 #![forbid(clippy::pub_use)]
 use anyhow::{Context, Result};
 use bald_coff_types::{
-    IMAGE_SCN_CNT_INITIALIZED_DATA, IMAGE_SCN_MEM_READ, IMAGE_SCN_MEM_WRITE,
-    IMAGE_SYM_CLASS_EXTERNAL,
+    IMAGE_SCN_CNT_INITIALIZED_DATA, IMAGE_SCN_MEM_READ, IMAGE_SCN_MEM_WRITE, IMAGE_SYM_CLASS_EXTERNAL,
 };
 use std::path::Path;
 
 pub fn object(machine: u16, path: &Path, data: &[u8]) -> Result<Vec<u8>> {
     let size = u32::try_from(data.len()).context("PE binary input exceeds 32 bits")?;
-    let symoff = size
-        .checked_add(60)
-        .context("PE binary input is too large")?;
+    let symoff = size.checked_add(60).context("PE binary input is too large")?;
     let stem: String = path
         .as_os_str()
         .as_encoded_bytes()
         .iter()
-        .map(|&byte| {
-            if byte.is_ascii_alphanumeric() {
-                char::from(byte)
-            } else {
-                '_'
-            }
-        })
+        .map(|&byte| if byte.is_ascii_alphanumeric() { char::from(byte) } else { '_' })
         .collect();
     let mut out = vec![0; 60];
     out[..2].copy_from_slice(&machine.to_le_bytes());
@@ -33,8 +24,7 @@ pub fn object(machine: u16, path: &Path, data: &[u8]) -> Result<Vec<u8>> {
     out[36..40].copy_from_slice(&size.to_le_bytes());
     out[40..44].copy_from_slice(&60u32.to_le_bytes());
     // The BFD binary backend has byte alignment, including in a PE link.
-    let flags =
-        IMAGE_SCN_CNT_INITIALIZED_DATA | IMAGE_SCN_MEM_READ | IMAGE_SCN_MEM_WRITE | 0x0010_0000;
+    let flags = IMAGE_SCN_CNT_INITIALIZED_DATA | IMAGE_SCN_MEM_READ | IMAGE_SCN_MEM_WRITE | 0x0010_0000;
     out[56..60].copy_from_slice(&flags.to_le_bytes());
     out.extend_from_slice(data);
     let mut strings = vec![0; 4];

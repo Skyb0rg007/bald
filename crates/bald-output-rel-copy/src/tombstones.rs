@@ -22,29 +22,22 @@ pub fn write(
         let output_section = sections
             .get(section)
             .ok_or_else(|| bald_error::implementation::missing("debug tombstone has no section"))?;
-        if offset
-            .checked_add(width as u64)
-            .is_none_or(|end| end > output_section.size)
-        {
-            return Err(bald_error::implementation::literal(
-                "debug tombstone field exceeds its output section",
-            ));
+        if offset.checked_add(width as u64).is_none_or(|end| end > output_section.size) {
+            return Err(bald_error::implementation::literal("debug tombstone field exceeds its output section"));
         }
-        let base = section_offsets.get(section).ok_or_else(|| {
-            bald_error::implementation::missing("debug tombstone has no file offset")
-        })?;
+        let base = section_offsets
+            .get(section)
+            .ok_or_else(|| bald_error::implementation::missing("debug tombstone has no file offset"))?;
         let start = base
             .checked_add(offset)
             .and_then(|v| usize::try_from(v).ok())
-            .ok_or_else(|| {
-                bald_error::implementation::missing("debug tombstone offset overflows usize")
-            })?;
-        let end = start.checked_add(width).ok_or_else(|| {
-            bald_error::implementation::missing("debug tombstone range overflows usize")
-        })?;
-        let field = out.get_mut(start..end).ok_or_else(|| {
-            bald_error::implementation::missing("debug tombstone exceeds output file")
-        })?;
+            .ok_or_else(|| bald_error::implementation::missing("debug tombstone offset overflows usize"))?;
+        let end = start
+            .checked_add(width)
+            .ok_or_else(|| bald_error::implementation::missing("debug tombstone range overflows usize"))?;
+        let field = out
+            .get_mut(start..end)
+            .ok_or_else(|| bald_error::implementation::missing("debug tombstone exceeds output file"))?;
         field.fill(0);
         if value != 0 {
             let low = if arch.big_endian() { width - 1 } else { 0 };

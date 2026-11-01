@@ -28,10 +28,8 @@ fn decode(section: &[u8]) -> Option<(Vec<UnwindEntry>, Vec<u32>, u32)> {
     let index_count = read_u32_le(section, 24)? as usize;
     let sentinel = index_at + (index_count.checked_sub(1)?) * 12;
     let end_off = read_u32_le(section, sentinel)?;
-    let (lsda_start, lsda_end) = (
-        read_u32_le(section, index_at + 8)? as usize,
-        read_u32_le(section, sentinel + 8)? as usize,
-    );
+    let (lsda_start, lsda_end) =
+        (read_u32_le(section, index_at + 8)? as usize, read_u32_le(section, sentinel + 8)? as usize);
     let lsdas: FxHashMap<u32, u32> = (lsda_start..lsda_end)
         .step_by(8)
         .map(|at| Some((read_u32_le(section, at)?, read_u32_le(section, at + 4)?)))
@@ -46,14 +44,8 @@ fn decode(section: &[u8]) -> Option<(Vec<UnwindEntry>, Vec<u32>, u32)> {
         for entry in 0..usize::from(read_u16_le(section, at + 6)?) {
             let func_off = read_u32_le(section, first + entry * 8)?;
             let encoding = read_u32_le(section, first + entry * 8 + 4)?;
-            let lsda_off = (encoding & HAS_LSDA != 0)
-                .then(|| lsdas.get(&func_off).copied())
-                .flatten();
-            entries.push(UnwindEntry {
-                func_off,
-                encoding,
-                lsda_off,
-            });
+            let lsda_off = (encoding & HAS_LSDA != 0).then(|| lsdas.get(&func_off).copied()).flatten();
+            entries.push(UnwindEntry { func_off, encoding, lsda_off });
         }
     }
     Some((entries, personalities, end_off))
@@ -65,17 +57,15 @@ pub fn rewrite(
     overlay: &mut Overlay<'_, '_>,
     frames: &[(u64, Vec<u8>)],
 ) -> Result<(), String> {
-    let Some(out) = (mini.out_secs.iter())
-        .position(|section| section.segname == "__TEXT" && section.sectname == "__unwind_info")
+    let Some(out) =
+        (mini.out_secs.iter()).position(|section| section.segname == "__TEXT" && section.sectname == "__unwind_info")
     else {
         return Ok(());
     };
     let section = &mini.out_secs[out];
-    let bytes = overlay
-        .read(u64::from(section.offset), section.size as usize)
-        .ok_or("__unwind_info lies outside the file")?;
-    let (mut entries, personalities, end_off) =
-        decode(&bytes).ok_or("__unwind_info is not one bald wrote")?;
+    let bytes =
+        overlay.read(u64::from(section.offset), section.size as usize).ok_or("__unwind_info lies outside the file")?;
+    let (mut entries, personalities, end_off) = decode(&bytes).ok_or("__unwind_info is not one bald wrote")?;
     let base = image.base();
     // Drop the changed objects' old functions.
     let freed = bald_macho_incr_image::ranges::Ranges::new(&mini.old_ranges);
@@ -87,11 +77,7 @@ pub fn rewrite(
         // Resolve each pointer once, rather than scanning the symbol table
         // once per handler. Extern relocations need no cache or symbol scan.
         let mut local_personalities = FxHashSet::default();
-        for section in object
-            .sections
-            .iter()
-            .filter(|section| section.sectname == "__compact_unwind")
-        {
+        for section in object.sections.iter().filter(|section| section.sectname == "__compact_unwind") {
             for relocation in section.relocs.iter().filter(|r| r.r_address % 32 == 16) {
                 let symbol = if relocation.is_extern() {
                     SymbolId::from_raw(relocation.symbolnum())
@@ -109,25 +95,16 @@ pub fn rewrite(
                         .pointer_symbol(bytes, relocation)
                         .ok_or("a changed object's personality has no external symbol")?
                 };
-                let name = mini.object_names.get(InputSymbolId::new(
-                    ObjectId::from_usize_unchecked(object_index),
-                    symbol,
-                ));
-                let input_symbol =
-                    InputSymbolId::new(ObjectId::from_usize_unchecked(object_index), symbol);
-                let key =
-                    SymbolKey::new(name, input_symbol, object.symbols[symbol.index()].is_ext());
+                let name =
+                    mini.object_names.get(InputSymbolId::new(ObjectId::from_usize_unchecked(object_index), symbol));
+                let input_symbol = InputSymbolId::new(ObjectId::from_usize_unchecked(object_index), symbol);
+                let key = SymbolKey::new(name, input_symbol, object.symbols[symbol.index()].is_ext());
                 let slot = match key {
-                    SymbolKey::Name(name) => mini
-                        .imports
-                        .got
-                        .get(&name)
-                        .or_else(|| mini.imports.local_got.get(&name)),
+                    SymbolKey::Name(name) => mini.imports.got.get(&name).or_else(|| mini.imports.local_got.get(&name)),
                     SymbolKey::Local(symbol) => mini.imports.local_got_symbol.get(&symbol),
                 }
                 .ok_or("a changed object needs a personality's GOT slot the image lacks")?;
-                let offset =
-                    u32::try_from(slot - base).map_err(|_| "a personality lies out of reach")?;
+                let offset = u32::try_from(slot - base).map_err(|_| "a personality lies out of reach")?;
                 let index = (personalities.iter())
                     .position(|&known| known == offset)
                     .ok_or("a changed object needs a new personality")?;
@@ -145,10 +122,7 @@ pub fn rewrite(
             let shift = (address - eh_frame) as u32;
             bald_macho_unwind::fde_offsets(bytes, *address)
                 .into_iter()
-                .map(move |fde| Fde {
-                    offset: fde.offset + shift,
-                    ..fde
-                })
+                .map(move |fde| Fde { offset: fde.offset + shift, ..fde })
         })
         .collect();
     fde_offsets.sort_by_key(|fde| fde.address);
@@ -170,21 +144,18 @@ pub fn rewrite(
     };
     let mut end = end_off;
     for object in 0..mini.objects.len() {
-        let (added, object_end) = bald_macho_unwind_write::object_entries(&inputs, object)
-            .map_err(|error| error.to_string())?;
+        let (added, object_end) =
+            bald_macho_unwind_write::object_entries(&inputs, object).map_err(|error| error.to_string())?;
         entries.extend(added);
         end = end.max(object_end);
     }
-    let (entries, end) = bald_macho_unwind_write::complete_entries(&inputs, entries, end)
-        .map_err(|error| error.to_string())?;
-    let blob = bald_macho_unwind::encode(&entries, &personalities, end)
-        .map_err(|error| error.to_string())?;
+    let (entries, end) =
+        bald_macho_unwind_write::complete_entries(&inputs, entries, end).map_err(|error| error.to_string())?;
+    let blob = bald_macho_unwind::encode(&entries, &personalities, end).map_err(|error| error.to_string())?;
     if blob.len() > section.size as usize {
         return Err("__unwind_info has no room left".into());
     }
     let mut padded = blob;
     padded.resize(section.size as usize, 0);
-    overlay
-        .write(u64::from(section.offset), &padded)
-        .ok_or_else(|| "__unwind_info lies outside the file".into())
+    overlay.write(u64::from(section.offset), &padded).ok_or_else(|| "__unwind_info lies outside the file".into())
 }

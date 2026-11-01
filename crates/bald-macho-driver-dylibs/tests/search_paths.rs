@@ -5,29 +5,16 @@ use std::path::{Path, PathBuf};
 
 #[test]
 fn basename_search_keeps_directory_order_and_framework_versions() {
-    let search = Search {
-        missing: None,
-        syslibroot: &[],
-        dylibs_first: true,
-        no_defaults: true,
-        print: false,
-    };
+    let search = Search { missing: None, syslibroot: &[], dylibs_first: true, no_defaults: true, print: false };
     let libraries = [PathBuf::from("one"), PathBuf::from("two")];
     let found = find_reexport_search("/missing/libC.dylib", &libraries, &[], &search, |p| {
         p == Path::new("one/libC.dylib") || p == Path::new("two/libC.tbd")
     });
     assert_eq!(found, Some(PathBuf::from("one/libC.dylib")));
-    let found = find_reexport_search(
-        "/opt/Foo.framework/Versions/A/Foo",
-        &[],
-        &libraries,
-        &search,
-        |p| p == Path::new("two/Foo.framework/Versions/A/Foo.tbd"),
-    );
-    assert_eq!(
-        found,
-        Some(PathBuf::from("two/Foo.framework/Versions/A/Foo.tbd"))
-    );
+    let found = find_reexport_search("/opt/Foo.framework/Versions/A/Foo", &[], &libraries, &search, |p| {
+        p == Path::new("two/Foo.framework/Versions/A/Foo.tbd")
+    });
+    assert_eq!(found, Some(PathBuf::from("two/Foo.framework/Versions/A/Foo.tbd")));
 }
 
 #[test]
@@ -50,17 +37,8 @@ fn stub_rpaths_filter_targets_and_expand_loader_path() {
 #[test]
 fn sdk_roots_and_default_frameworks_keep_driver_order() {
     let roots = [PathBuf::from("first"), PathBuf::from("second")];
-    let search = Search {
-        missing: None,
-        syslibroot: &roots,
-        dylibs_first: false,
-        no_defaults: false,
-        print: false,
-    };
-    let dirs = search.dirs(
-        &[PathBuf::from("/opt/libs")],
-        ["Library/Frameworks", "System/Library/Frameworks"],
-    );
+    let search = Search { missing: None, syslibroot: &roots, dylibs_first: false, no_defaults: false, print: false };
+    let dirs = search.dirs(&[PathBuf::from("/opt/libs")], ["Library/Frameworks", "System/Library/Frameworks"]);
     assert_eq!(
         dirs,
         [

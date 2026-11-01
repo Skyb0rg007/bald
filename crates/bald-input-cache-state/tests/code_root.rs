@@ -13,16 +13,11 @@ fn code_root_is_published_once_and_transferred_to_teardown() {
     let session = open();
     let handles = CacheHandles::new(Some(&session));
     handles.recorder().record_code_root([7; 16]);
-    let (_, pending) = finish_recording(handles.commit(), Vec::new())
-        .unwrap()
-        .into_parts();
+    let (_, pending) = finish_recording(handles.commit(), Vec::new()).unwrap().into_parts();
     assert_eq!(pending.code_root, [7; 16]);
     let session = open();
     let handles = CacheHandles::new(Some(&session));
     handles.recorder().record_code_root([7; 16]);
     handles.recorder().record_code_root([8; 16]);
-    assert_eq!(
-        validate_recording(handles.commit()),
-        Err(CacheInvariantError::DuplicateCodeRoot)
-    );
+    assert_eq!(validate_recording(handles.commit()), Err(CacheInvariantError::DuplicateCodeRoot));
 }

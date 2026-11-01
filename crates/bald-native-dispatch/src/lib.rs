@@ -11,10 +11,7 @@ pub fn link(argv: &[&str], invocation: Invocation) -> Result<Completion, CliFail
 struct Universal;
 
 impl NativeBackend for Universal {
-    fn link<'arg: 'link, 'link>(
-        &self,
-        request: LinkRequest<'arg, 'link, '_>,
-    ) -> bald_error::Result<()> {
+    fn link<'arg: 'link, 'link>(&self, request: LinkRequest<'arg, 'link, '_>) -> bald_error::Result<()> {
         match request.input_format {
             InputFormat::Elf => bald_elf_frontend::Backend.link(request),
             InputFormat::Macho => bald_macho_frontend::Backend.link(request),
@@ -25,18 +22,13 @@ impl NativeBackend for Universal {
 
 /// Whether command-line conventions explicitly request the Wasm driver.
 pub fn is_wasm_invocation(args: &[&str], program: Option<&std::ffi::OsStr>) -> bool {
-    if bald_args_spelling::program::flavor(program)
-        == Some(bald_args_spelling::program::Flavor::Wasm)
-    {
+    if bald_args_spelling::program::flavor(program) == Some(bald_args_spelling::program::Flavor::Wasm) {
         return true;
     }
     let mut previous = "";
     for arg in args.iter().copied().take_while(|arg| *arg != "--") {
         if matches!(arg, "--wasm" | "-mwasm32" | "-mwasm64")
-            || matches!(
-                (previous, arg),
-                ("-m", "wasm32" | "wasm64") | ("-flavor", "wasm")
-            )
+            || matches!((previous, arg), ("-m", "wasm32" | "wasm64") | ("-flavor", "wasm"))
         {
             return true;
         }

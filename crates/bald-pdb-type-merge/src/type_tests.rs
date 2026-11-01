@@ -34,22 +34,10 @@ mod tests {
         let bytes = [0xaa, 1, 2, 3, 4];
         assert_eq!(u16_at(&bytes, 1).unwrap(), 0x0201);
         assert_eq!(u32_at(&bytes, 1).unwrap(), 0x0403_0201);
-        assert_eq!(
-            u16_at(&bytes, 4).unwrap_err().to_string(),
-            "truncated CodeView u16"
-        );
-        assert_eq!(
-            u32_at(&bytes, 2).unwrap_err().to_string(),
-            "truncated CodeView u32"
-        );
-        assert_eq!(
-            u16_at(&bytes, usize::MAX).unwrap_err().to_string(),
-            "CodeView offset overflow"
-        );
-        assert_eq!(
-            u32_at(&bytes, usize::MAX).unwrap_err().to_string(),
-            "CodeView offset overflow"
-        );
+        assert_eq!(u16_at(&bytes, 4).unwrap_err().to_string(), "truncated CodeView u16");
+        assert_eq!(u32_at(&bytes, 2).unwrap_err().to_string(), "truncated CodeView u32");
+        assert_eq!(u16_at(&bytes, usize::MAX).unwrap_err().to_string(), "CodeView offset overflow");
+        assert_eq!(u32_at(&bytes, usize::MAX).unwrap_err().to_string(), "CodeView offset overflow");
     }
 
     #[test]
@@ -132,11 +120,8 @@ mod tests {
             record(0x0014, &42u32.to_le_bytes()),
             pointer(FIRST),
         ]);
-        let consumer = section(&[
-            precomp(2, 42, "C:\\old\\pch.obj"),
-            pointer(FIRST),
-            record(0x1605, &[1, 0x10, 0, 0, b'x', 0]),
-        ]);
+        let consumer =
+            section(&[precomp(2, 42, "C:\\old\\pch.obj"), pointer(FIRST), record(0x1605, &[1, 0x10, 0, 0, b'x', 0])]);
         let mut p = module(&provider);
         p.name = "relocated.lib(pch.obj)".into();
         let c = module(&consumer);
@@ -148,8 +133,7 @@ mod tests {
         assert_eq!(merged.maps[0].records[2], merged.maps[1].records[3]);
         assert!(merged.maps[1].remap(FIRST + 2, Space::Type).is_err());
         assert_eq!(u32_at(merged.ids.get(1).unwrap(), 4).unwrap(), FIRST);
-        let states =
-            bald_pdb_incremental_state::state::record(&modules, &merged, &Default::default());
+        let states = bald_pdb_incremental_state::state::record(&modules, &merged, &Default::default());
         assert!(states.iter().all(Vec::is_empty));
         // Filename fallback follows Windows spelling after relocation.
         let fallback = section(&[precomp(2, 99, "C:\\old\\PCH.OBJ"), pointer(FIRST)]);
@@ -172,28 +156,15 @@ mod tests {
         assert!(merge(&[module(&consumer)], None).is_err());
         let wrong_count = section(&[precomp(2, 42, "pch.obj")]);
         assert!(merge(&[module(&provider), module(&wrong_count)], None).is_err());
-        assert!(
-            merge(
-                &[module(&provider), module(&provider), module(&consumer)],
-                None
-            )
-            .is_err()
-        );
+        assert!(merge(&[module(&provider), module(&provider), module(&consumer)], None).is_err());
         for records in [
             vec![record(0x0014, &[])],
-            vec![
-                record(0x0014, &42u32.to_le_bytes()),
-                record(0x0014, &43u32.to_le_bytes()),
-            ],
+            vec![record(0x0014, &42u32.to_le_bytes()), record(0x0014, &43u32.to_le_bytes())],
             vec![pointer(FIRST + 1), record(0x0014, &42u32.to_le_bytes())],
         ] {
             assert!(merge(&[module(&section(&records))], None).is_err());
         }
-        let private_ref = section(&[
-            pointer(FIRST + 2),
-            record(0x0014, &42u32.to_le_bytes()),
-            pointer(0x74),
-        ]);
+        let private_ref = section(&[pointer(FIRST + 2), record(0x0014, &42u32.to_le_bytes()), pointer(0x74)]);
         assert!(merge(&[module(&private_ref), module(&consumer)], None).is_err());
         let mut invalid_start = consumer;
         put32(&mut invalid_start, 8, FIRST + 1);
@@ -230,10 +201,7 @@ mod tests {
         let mut references = Vec::new();
         let record = parse_record(&bytes, &mut references).unwrap();
         assert_eq!(record.references(&references).len(), count);
-        assert_eq!(
-            usize::from(references.last().unwrap().at),
-            8 + (count - 1) * 4
-        );
+        assert_eq!(usize::from(references.last().unwrap().at), 8 + (count - 1) * 4);
         assert!(references.last().unwrap().at > 32767);
         bytes.push(0);
         assert!(parse_record(&bytes, &mut Vec::new()).is_err());
@@ -322,15 +290,9 @@ mod tests {
         let merged = merge(&[module(&a), module(&b)], None).unwrap();
         assert_eq!(merged.types.len(), 3);
         assert_eq!(merged.ids.len(), 1);
-        assert_eq!(
-            merged.maps[0].records[1].value,
-            merged.maps[1].records[2].value
-        );
+        assert_eq!(merged.maps[0].records[1].value, merged.maps[1].records[2].value);
         assert_eq!(merged.maps[1].records[3].space, Space::Id);
-        assert_eq!(
-            u32_at(&merged.ids[0], 8).unwrap(),
-            merged.maps[0].records[1].value
-        );
+        assert_eq!(u32_at(&merged.ids[0], 8).unwrap(), merged.maps[0].records[1].value);
     }
     #[test]
     fn accepts_forward_edges_but_rejects_cycles_and_bad_indices() {
@@ -346,9 +308,7 @@ mod tests {
         let mut id = vec![0; 4];
         id.extend_from_slice(b"name\0");
         let records = section(&[record(0x1605, &id), pointer(FIRST)]);
-        assert!(
-            format!("{:#}", merge(&[module(&records)], None).err().unwrap()).contains("namespace")
-        );
+        assert!(format!("{:#}", merge(&[module(&records)], None).err().unwrap()).contains("namespace"));
         for kind in [0xffff, 0x1515, 0x1509, 0x1001, 0x1505, 0x1203] {
             let bad = section(&[record(kind, &[0xff, 0xff])]);
             assert!(merge(&[module(&bad)], None).is_err(), "kind {kind:x}");
@@ -356,10 +316,7 @@ mod tests {
         let data = section(&[pointer(0x74)]);
         for end in 1..data.len() {
             if end != 4 {
-                assert!(
-                    merge(&[module(&data[..end])], None).is_err(),
-                    "length {end}"
-                );
+                assert!(merge(&[module(&data[..end])], None).is_err(), "length {end}");
             }
         }
     }
@@ -398,14 +355,8 @@ mod tests {
         structure.extend_from_slice(b"T\0.?AUT@@\0");
         let input = section(&[record(0x160a, &union), record(0x1609, &structure)]);
         let merged = merge(&[module(&input)], None).unwrap();
-        assert_eq!(
-            hash_value(&merged.types[0]).unwrap(),
-            hash_string_v1(b"U") % 0x3ffff
-        );
-        assert_eq!(
-            hash_value(&merged.types[1]).unwrap(),
-            hash_string_v1(b"T") % 0x3ffff
-        );
+        assert_eq!(hash_value(&merged.types[0]).unwrap(), hash_string_v1(b"U") % 0x3ffff);
+        assert_eq!(hash_value(&merged.types[1]).unwrap(), hash_string_v1(b"T") % 0x3ffff);
     }
     /// MSVC 2019 and later describe classes and structures with
     /// LF_CLASS2/LF_STRUCTURE2 (32-bit properties, then the field list,
@@ -434,18 +385,9 @@ mod tests {
         let b = section(&[pointer(0x74), record(0x1203, &fields), structure(FIRST + 1)]);
         let merged = merge(&[module(&a), module(&b)], None).unwrap();
         assert_eq!(merged.types.len(), 3);
-        assert_eq!(
-            merged.maps[0].records[1].value,
-            merged.maps[1].records[2].value
-        );
-        assert_eq!(
-            u32_at(&merged.types[1], 8).unwrap(),
-            merged.maps[1].records[1].value
-        );
-        assert_eq!(
-            hash_value(&merged.types[1]).unwrap(),
-            hash_string_v1(b"S") % 0x3ffff
-        );
+        assert_eq!(merged.maps[0].records[1].value, merged.maps[1].records[2].value);
+        assert_eq!(u32_at(&merged.types[1], 8).unwrap(), merged.maps[1].records[1].value);
+        assert_eq!(hash_value(&merged.types[1]).unwrap(), hash_string_v1(b"S") % 0x3ffff);
     }
     #[test]
     fn crc_matches_pdb_jamcrc_zero_seed() {
@@ -455,11 +397,7 @@ mod tests {
         for &b in bytes {
             value ^= b as u32;
             for _ in 0..8 {
-                value = if value & 1 == 1 {
-                    (value >> 1) ^ 0xedb88320
-                } else {
-                    value >> 1
-                };
+                value = if value & 1 == 1 { (value >> 1) ^ 0xedb88320 } else { value >> 1 };
             }
         }
         assert_eq!(record_crc(bytes), value);

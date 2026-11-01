@@ -68,11 +68,7 @@ impl Tables<'_> {
     /// References from selected, unchanged objects. A binding-only query needs
     /// neither definitions nor the globals of unselected archive members.
     /// Reuse the full index if another proof already needed it.
-    pub fn references(
-        &self,
-        names: &FxHashSet<Vec<u8>>,
-        skip: &FxHashSet<usize>,
-    ) -> Option<FxHashSet<Vec<u8>>> {
+    pub fn references(&self, names: &FxHashSet<Vec<u8>>, skip: &FxHashSet<usize>) -> Option<FxHashSet<Vec<u8>>> {
         self.reference_strength(names, skip, false)
     }
     /// Restrict the existing lazy reference scan to strong references when requested.
@@ -87,11 +83,7 @@ impl Tables<'_> {
         }
         let mut used = FxHashSet::default();
         if let Some(lookup) = self.lookup.get() {
-            if lookup
-                .unreadable
-                .iter()
-                .any(|&k| !skip.contains(&(self.tables[k].member.data.as_ptr() as usize)))
-            {
+            if lookup.unreadable.iter().any(|&k| !skip.contains(&(self.tables[k].member.data.as_ptr() as usize))) {
                 return None;
             }
             for name in names {
@@ -104,9 +96,7 @@ impl Tables<'_> {
                         continue;
                     }
                     let symbol = Symbol::read(table.symtab, global.symbol as usize * SYMBOL_SIZE)?;
-                    if (!strong || !global.weak)
-                        && string(table.strtab, symbol.name) == Some(name.as_slice())
-                    {
+                    if (!strong || !global.weak) && string(table.strtab, symbol.name) == Some(name.as_slice()) {
                         used.insert(name.clone());
                     }
                 }
@@ -114,15 +104,9 @@ impl Tables<'_> {
         } else {
             // A longer name cannot match. Include the terminator so a name
             // exactly as long as the longest query still matches.
-            let limit = names
-                .iter()
-                .map(Vec::len)
-                .max()
-                .unwrap_or(0)
-                .saturating_add(1);
+            let limit = names.iter().map(Vec::len).max().unwrap_or(0).saturating_add(1);
             for table in self.tables.iter().filter(|table| {
-                table.member.recorded.is_some()
-                    && !skip.contains(&(table.member.data.as_ptr() as usize))
+                table.member.recorded.is_some() && !skip.contains(&(table.member.data.as_ptr() as usize))
             }) {
                 let count = table.symtab.len() / SYMBOL_SIZE;
                 for i in table.first_global.min(count)..count {
@@ -133,12 +117,8 @@ impl Tables<'_> {
                     {
                         continue;
                     }
-                    let end = (symbol.name as usize)
-                        .saturating_add(limit)
-                        .min(table.strtab.len());
-                    if let Some(name) =
-                        string(&table.strtab[..end], symbol.name).filter(|n| names.contains(*n))
-                    {
+                    let end = (symbol.name as usize).saturating_add(limit).min(table.strtab.len());
+                    if let Some(name) = string(&table.strtab[..end], symbol.name).filter(|n| names.contains(*n)) {
                         used.insert(name.to_vec());
                     }
                 }
@@ -176,44 +156,28 @@ impl<'l, 'c, 'link> Shelf<'l, 'c, 'link> {
         keys: &'l bald_input_name::NameHashKeys,
         context: &'c InputContext<'link>,
     ) -> Self {
-        Self {
-            loaded,
-            changes,
-            state,
-            keys,
-            context,
-            maps: OnceCell::new(),
-        }
+        Self { loaded, changes, state, keys, context, maps: OnceCell::new() }
     }
     pub fn previously_named(&self, key: &str, name: &[u8]) -> bool {
-        if let Some(record) = self
-            .state
-            .and_then(|s| s.objects.iter().find(|o| o.key == key))
-        {
+        if let Some(record) = self.state.and_then(|s| s.objects.iter().find(|o| o.key == key)) {
             return record.undefined.iter().any(|old| old == name);
         }
         let hash = bald_input_name::name_bytes_hash(name);
         let confirm = bald_input_name::name_confirm(self.keys, name);
         self.loaded.index.get(key.as_bytes()).is_some_and(|entry| {
-            entry
-                .meta
-                .iter()
-                .any(|meta| meta.len as usize == name.len() && meta.h == hash && meta.c == confirm)
+            entry.meta.iter().any(|meta| meta.len as usize == name.len() && meta.h == hash && meta.c == confirm)
         })
     }
     /// The unchanged input files the cache records, mapped.
     fn maps(&self) -> &[Mapped<'link>] {
         self.maps.get_or_init(|| {
-            let mut changed: FxHashSet<&str> = (self.changes.files.iter())
-                .map(|input| input.cache_path.as_str())
-                .collect();
-            changed.extend(
-                (self.changes.churn.iter()).flat_map(|c| c.removed.iter().map(String::as_str)),
-            );
+            let mut changed: FxHashSet<&str> =
+                (self.changes.files.iter()).map(|input| input.cache_path.as_str()).collect();
+            changed.extend((self.changes.churn.iter()).flat_map(|c| c.removed.iter().map(String::as_str)));
             // The cache keeps the records of codegen units a relink dropped:
             // the link's inputs are the ones its manifest notes.
-            let noted: Option<FxHashSet<&str>> =
-                DecodedCacheNotes::decode(self.loaded.notes, self.loaded.notes_off).map(|notes| {
+            let noted: Option<FxHashSet<&str>> = DecodedCacheNotes::decode(self.loaded.notes, self.loaded.notes_off)
+                .map(|notes| {
                     notes
                         .into_notes()
                         // Directory listings were proved by the foreign probe;
@@ -238,9 +202,7 @@ impl<'l, 'c, 'link> Shelf<'l, 'c, 'link> {
                 .into_par_iter()
                 .map(|path| {
                     let now = renamed.get(path.as_str()).copied().unwrap_or(&path);
-                    let map =
-                        bald_input_load::shared::read_raw(self.context, std::path::Path::new(now))
-                            .ok();
+                    let map = bald_input_load::shared::read_raw(self.context, std::path::Path::new(now)).ok();
                     (path, map)
                 })
                 .collect()
@@ -249,22 +211,18 @@ impl<'l, 'c, 'link> Shelf<'l, 'c, 'link> {
     /// Every unchanged object the link has or could select, and any unreadable input.
     fn objects(&self) -> (Vec<Member<'_>>, Option<String>) {
         let maps = self.maps();
-        let placed: FxHashSet<&str> = (self.state.iter().flat_map(|s| &s.objects))
-            .map(|o| o.key.as_str())
-            .collect();
+        let placed: FxHashSet<&str> = (self.state.iter().flat_map(|s| &s.objects)).map(|o| o.key.as_str()).collect();
         let keys = AllRecordedKeys::new(self.loaded);
-        let inputs: Vec<_> = (maps
-            .iter()
-            .map(|(path, map)| (path.as_str(), map.as_deref())))
-        .chain((self.changes.files.iter()).map(|f| (f.cache_path.as_str(), Some(f.data))))
-        .enumerate()
-        .collect();
+        let inputs: Vec<_> = (maps.iter().map(|(path, map)| (path.as_str(), map.as_deref())))
+            .chain((self.changes.files.iter()).map(|f| (f.cache_path.as_str(), Some(f.data))))
+            .enumerate()
+            .collect();
         // Pointer-based exclusion cannot distinguish shared aliases. Check all
         // occurrences before distributing member collection across workers.
         let mut occurrences = FxHashSet::default();
-        if let Some((_, (path, _))) = inputs.iter().find(|(_, (_, data))| {
-            data.is_some_and(|data| !occurrences.insert(data.as_ptr() as usize))
-        }) {
+        if let Some((_, (path, _))) =
+            inputs.iter().find(|(_, (_, data))| data.is_some_and(|data| !occurrences.insert(data.as_ptr() as usize)))
+        {
             return (Vec::new(), Some(format!("{path} shares an input mapping")));
         }
         let read: Vec<_> = inputs
@@ -290,17 +248,10 @@ impl<'l, 'c, 'link> Shelf<'l, 'c, 'link> {
                     .into_iter()
                     .map(|(name, data)| {
                         let key = format!("{path}({name})");
-                        let recorded = keys.get(&key).or_else(|| {
-                            placed
-                                .contains(bald_elf_replace_old::stable(&key).as_str())
-                                .then_some(key)
-                        });
-                        Member {
-                            input,
-                            name: Some(name),
-                            data,
-                            recorded,
-                        }
+                        let recorded = keys
+                            .get(&key)
+                            .or_else(|| placed.contains(bald_elf_replace_old::stable(&key).as_str()).then_some(key));
+                        Member { input, name: Some(name), data, recorded }
                     })
                     .collect();
                 (objects, None)
@@ -331,15 +282,8 @@ impl<'l, 'c, 'link> Shelf<'l, 'c, 'link> {
         let (objects, mut incomplete) = self.objects();
         let read: Vec<Result<Option<Table<'_>>, Member<'_>>> = (objects.into_par_iter())
             .map(|member| {
-                if let Some((symtab, strtab, first_global)) =
-                    bald_elf_replace_elf::symbol_tables(member.data)
-                {
-                    return Ok(Some(Table {
-                        member,
-                        symtab,
-                        strtab,
-                        first_global,
-                    }));
+                if let Some((symtab, strtab, first_global)) = bald_elf_replace_elf::symbol_tables(member.data) {
+                    return Ok(Some(Table { member, symtab, strtab, first_global }));
                 }
                 // An object without a symbol table names nothing; one that
                 // is not ELF is not linked. A malformed one may use anything.
@@ -357,11 +301,7 @@ impl<'l, 'c, 'link> Shelf<'l, 'c, 'link> {
                 Err(member) => incomplete = incomplete.or_else(|| Some(self.key(&member))),
             }
         }
-        Tables {
-            tables,
-            incomplete,
-            lookup: OnceCell::new(),
-        }
+        Tables { tables, incomplete, lookup: OnceCell::new() }
     }
     /// What the objects other than `skip` (by their bytes' address) say
     /// about `names`, and those of them that define one.
@@ -380,8 +320,7 @@ impl<'l, 'c, 'link> Shelf<'l, 'c, 'link> {
                 if skip.contains(&(table.member.data.as_ptr() as usize)) {
                     continue;
                 }
-                let Some(symbol) = Symbol::read(table.symtab, global.symbol as usize * SYMBOL_SIZE)
-                else {
+                let Some(symbol) = Symbol::read(table.symtab, global.symbol as usize * SYMBOL_SIZE) else {
                     continue;
                 };
                 if string(table.strtab, symbol.name) != Some(name.as_slice()) {
@@ -399,10 +338,7 @@ impl<'l, 'c, 'link> Shelf<'l, 'c, 'link> {
             found[k].2 = !skip.contains(&(tables.tables[k].member.data.as_ptr() as usize));
         }
         let objects: Vec<&Member<'_>> = tables.tables.iter().map(|t| &t.member).collect();
-        let mut seen = Seen {
-            incomplete,
-            ..Seen::default()
-        };
+        let mut seen = Seen { incomplete, ..Seen::default() };
         let mut held = Vec::new();
         for ((used, defined, unreadable), member) in found.into_iter().zip(objects) {
             if unreadable {
@@ -420,11 +356,7 @@ impl<'l, 'c, 'link> Shelf<'l, 'c, 'link> {
                 continue;
             }
             let selected = key.is_some();
-            held.push(Held {
-                key: key.unwrap_or_else(|| self.key(member)),
-                selected,
-                data: member.data,
-            });
+            held.push(Held { key: key.unwrap_or_else(|| self.key(member)), selected, data: member.data });
             let index = held.len() - 1;
             for name in defined {
                 // A selected definition wins over an unselected one.
@@ -449,12 +381,10 @@ impl Shelf<'_, '_, '_> {
             .ok_or("the script input manifest is unreadable")?;
         let mut names = FxHashSet::default();
         for note in notes.into_notes().filter(|n| {
-            n.size != bald_input_cache_notes::directory::SIZE
-                && self.loaded.index.get(n.path.as_bytes()).is_none()
+            n.size != bald_input_cache_notes::directory::SIZE && self.loaded.index.get(n.path.as_bytes()).is_none()
         }) {
-            let data =
-                bald_input_load::shared::read_raw(self.context, std::path::Path::new(note.path))
-                    .map_err(|_| "a script dependency is unreadable")?;
+            let data = bald_input_load::shared::read_raw(self.context, std::path::Path::new(note.path))
+                .map_err(|_| "a script dependency is unreadable")?;
             // Non-script dependencies (loader configuration, archives, DSOs)
             // cannot introduce PROVIDE bindings. Avoid parsing their syntax.
             if data.starts_with(b"\x7fELF")
@@ -463,15 +393,11 @@ impl Shelf<'_, '_, '_> {
             {
                 continue;
             }
-            let script = bald_input_script::parse(data, None)
-                .map_err(|e| format!("script dependency {}: {e}", note.path))?;
+            let script =
+                bald_input_script::parse(data, None).map_err(|e| format!("script dependency {}: {e}", note.path))?;
             if let Some(sections) = script.and_then(|s| s.sections) {
                 names.extend(
-                    sections
-                        .symbols()
-                        .into_iter()
-                        .filter(|(_, provide, _)| *provide)
-                        .map(|(name, ..)| name.to_vec()),
+                    sections.symbols().into_iter().filter(|(_, provide, _)| *provide).map(|(name, ..)| name.to_vec()),
                 );
             }
         }
@@ -488,22 +414,18 @@ impl Shelf<'_, '_, '_> {
             .flat_map(|rename| &rename.renamed)
             .map(|(cached, now)| (cached.as_str(), now.as_str()))
             .collect();
-        let gone: FxHashSet<&str> = (self.changes.churn.iter())
-            .flat_map(|c| c.removed.iter().map(String::as_str))
-            .collect();
-        for note in notes.into_notes().filter(|note| {
-            note.size != bald_input_cache_notes::directory::SIZE && !gone.contains(note.path)
-        }) {
+        let gone: FxHashSet<&str> =
+            (self.changes.churn.iter()).flat_map(|c| c.removed.iter().map(String::as_str)).collect();
+        for note in notes
+            .into_notes()
+            .filter(|note| note.size != bald_input_cache_notes::directory::SIZE && !gone.contains(note.path))
+        {
             let path = renamed.get(note.path).copied().unwrap_or(note.path);
             let data = bald_input_load::shared::read_raw(self.context, std::path::Path::new(path))
                 .map_err(|_| format!("{path} is unreadable"))?;
             if let Some(found) = dso::scan(data, names)? {
                 for (name, version) in found.defined {
-                    if facts
-                        .defined
-                        .get(&name)
-                        .is_some_and(|previous| previous != &version)
-                    {
+                    if facts.defined.get(&name).is_some_and(|previous| previous != &version) {
                         return Err(format!(
                             "{} has competing shared-library default versions",
                             String::from_utf8_lossy(&name)
@@ -526,20 +448,13 @@ impl Shelf<'_, '_, '_> {
     ) -> Result<(), String> {
         let mut risky = FxHashSet::default();
         let entries: FxHashMap<String, _> = (self.loaded.index.iter())
-            .filter_map(|(key, entry)| {
-                Some((
-                    bald_elf_replace_old::stable(std::str::from_utf8(key).ok()?),
-                    entry,
-                ))
-            })
+            .filter_map(|(key, entry)| Some((bald_elf_replace_old::stable(std::str::from_utf8(key).ok()?), entry)))
             .collect();
         for c in changed.iter().filter(|c| c.old.present.is_none()) {
             // A new object (a codegen unit or member that came) made no
             // demands before.
             let new = c.old.ranges.is_empty() && c.old.globals.is_empty();
-            let placed = self
-                .state
-                .and_then(|s| s.objects.iter().find(|o| o.key == c.key));
+            let placed = self.state.and_then(|s| s.objects.iter().find(|o| o.key == c.key));
             let entry = entries.get(&c.key);
             if placed.is_none() && entry.is_none() {
                 if new {
@@ -557,12 +472,8 @@ impl Shelf<'_, '_, '_> {
                         .symbols
                         .iter()
                         .enumerate()
-                        .filter(|(_, s)| {
-                            s.binding() != STB_LOCAL && s.shndx == u32::from(SHN_UNDEF)
-                        })
-                        .map(|(i, _)| {
-                            bald_input_name::name_confirm(self.keys, c.object.symbol_name(i))
-                        }),
+                        .filter(|(_, s)| s.binding() != STB_LOCAL && s.shndx == u32::from(SHN_UNDEF))
+                        .map(|(i, _)| bald_input_name::name_confirm(self.keys, c.object.symbol_name(i))),
                 )
                 .collect();
             if let Some(old) = placed {
@@ -578,15 +489,9 @@ impl Shelf<'_, '_, '_> {
                 // demand, whether the object still defines it or not.
                 let grouped: FxHashSet<u64> = entry.sig.iter().map(|m| m.c).collect();
                 let demand = |m: &&bald_input_types::GsymMeta| {
-                    m.flags & bald_input_types::GsymMeta::GROUPED_DEFINITION == 0
-                        && !grouped.contains(&m.c)
+                    m.flags & bald_input_types::GsymMeta::GROUPED_DEFINITION == 0 && !grouped.contains(&m.c)
                 };
-                risky.extend(
-                    (entry.meta.iter())
-                        .filter(demand)
-                        .filter(|m| !unchanged.contains(&m.c))
-                        .map(|m| m.c),
-                );
+                risky.extend((entry.meta.iter()).filter(demand).filter(|m| !unchanged.contains(&m.c)).map(|m| m.c));
             }
         }
         self.check_archive_demand(&risky, changed, tables, false)
@@ -614,13 +519,11 @@ impl Shelf<'_, '_, '_> {
                 continue;
             }
             for at in (table.first_global * SYMBOL_SIZE..table.symtab.len()).step_by(SYMBOL_SIZE) {
-                let symbol = Symbol::read(table.symtab, at)
-                    .ok_or("an archive symbol table is unreadable")?;
+                let symbol = Symbol::read(table.symtab, at).ok_or("an archive symbol table is unreadable")?;
                 if symbol.binding() == STB_LOCAL || symbol.shndx == u32::from(SHN_UNDEF) {
                     continue;
                 }
-                let name = string(table.strtab, symbol.name)
-                    .ok_or("an archive symbol name is unreadable")?;
+                let name = string(table.strtab, symbol.name).ok_or("an archive symbol name is unreadable")?;
                 if !risky.contains(&bald_input_name::name_confirm(self.keys, name)) {
                     continue;
                 }

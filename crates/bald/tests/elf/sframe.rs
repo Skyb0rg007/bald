@@ -31,13 +31,7 @@ fn compile(t: &mut TestDir, name: &str, source: &str, flags: &[&str]) -> PathBuf
 /// Link `objects` through `cc` with bald as its linker.
 fn link(t: &TestDir, name: &str, objects: &[&Path], flags: &[&str]) -> (PathBuf, String) {
     let exe = t.path(name);
-    let out = with_bald("cc", t)
-        .arg("-o")
-        .arg(&exe)
-        .args(objects)
-        .args(flags)
-        .output()
-        .unwrap();
+    let out = with_bald("cc", t).arg("-o").arg(&exe).args(objects).args(flags).output().unwrap();
     assert_success(&out);
     let status = Command::new(&exe).status().unwrap();
     assert!(status.success(), "{} exited {status:?}", exe.display());
@@ -61,9 +55,8 @@ fn fde_starts(image: &Path) -> (u8, Vec<u64>) {
     let word = |at: usize| u32::from_le_bytes(table[at..at + 4].try_into().unwrap());
     assert_eq!(&table[..3], &[0xe2, 0xde, 2], "not one SFrame v2 table");
     let fdes = 28 + table[7] as usize + word(20) as usize;
-    let starts = (0..word(8) as usize)
-        .map(|i| address.wrapping_add_signed(i64::from(word(fdes + i * 20) as i32)))
-        .collect();
+    let starts =
+        (0..word(8) as usize).map(|i| address.wrapping_add_signed(i64::from(word(fdes + i * 20) as i32))).collect();
     (table[3], starts)
 }
 
@@ -88,21 +81,14 @@ fn sframe_tables_merge_into_one_sorted_table() {
         compile(&mut t, "callee.c", CALLEE, &[]),
     ];
     let objects: Vec<&Path> = objects.iter().map(PathBuf::as_path).collect();
-    for (name, flags) in [
-        ("pie", &[][..]),
-        ("nopie", &["-no-pie"]),
-        ("static", &["-static"]),
-    ] {
+    for (name, flags) in [("pie", &[][..]), ("nopie", &["-no-pie"]), ("static", &["-static"])] {
         let (exe, _) = link(&t, name, &objects, flags);
         let (flags, starts) = fde_starts(&exe);
         assert_eq!(flags & 1, 1, "{name}: SFRAME_F_FDE_SORTED");
         let want = ["main", "f", "g"].map(|function| sym_addr(&exe, function));
         // Static glibc may bring its own tables; ours must all be there.
         for address in want {
-            assert!(
-                starts.contains(&address),
-                "{name}: no FDE at {address:#x}: {starts:x?}"
-            );
+            assert!(starts.contains(&address), "{name}: no FDE at {address:#x}: {starts:x?}");
         }
         assert!(starts.is_sorted(), "{name}: {starts:x?}");
         assert!(has_sframe_segment(&exe), "{name}: no PT_GNU_SFRAME");
@@ -144,18 +130,11 @@ fn the_plt_has_fdes_like_gnu_ld_gives_it() {
     ] {
         let (exe, _) = link(&t, name, &[object], flags);
         let sections = readelf_stdout(&["-SW"], &exe);
-        let row = sections
-            .lines()
-            .find(|line| line.contains(" .plt "))
-            .unwrap();
+        let row = sections.lines().find(|line| line.contains(" .plt ")).unwrap();
         let cols: Vec<&str> = row.split_once(']').unwrap().1.split_whitespace().collect();
         let plt = u64::from_str_radix(cols[2], 16).unwrap();
         let size = u32::from_str_radix(cols[4], 16).unwrap();
-        assert_eq!(
-            fde_at(&exe, plt),
-            Some((header, header_fres, 0, 0)),
-            "{name}: the PLT header"
-        );
+        assert_eq!(fde_at(&exe, plt), Some((header, header_fres, 0, 0)), "{name}: the PLT header");
         let entry_fres = if header == 32 { 1 } else { 2 };
         assert_eq!(
             fde_at(&exe, plt + u64::from(header)),
@@ -168,17 +147,10 @@ fn the_plt_has_fdes_like_gnu_ld_gives_it() {
     // GNU ld writes no retpoline PLT and lld no `.sframe`: the FREs above
     // would misdescribe its thunk, so it has no FDEs.
     for (name, header) in [("retpoline", 48), ("retpoline-now", 32)] {
-        let bind = if header == 32 {
-            "-Wl,-z,now"
-        } else {
-            "-Wl,-z,lazy"
-        };
+        let bind = if header == 32 { "-Wl,-z,now" } else { "-Wl,-z,lazy" };
         let (exe, _) = link(&t, name, &[&plain], &["-Wl,-z,retpolineplt", bind]);
         let sections = readelf_stdout(&["-SW"], &exe);
-        let row = sections
-            .lines()
-            .find(|line| line.contains(" .plt "))
-            .unwrap();
+        let row = sections.lines().find(|line| line.contains(" .plt ")).unwrap();
         let cols: Vec<&str> = row.split_once(']').unwrap().1.split_whitespace().collect();
         let plt = u64::from_str_radix(cols[2], 16).unwrap();
         assert_eq!(fde_at(&exe, plt), None, "{name}: the PLT header");
@@ -205,33 +177,17 @@ int use(int x) { return twin1(x) + twin2(x); }
 "#,
         &["-ffunction-sections"],
     );
-    let main = compile(
-        &mut t,
-        "main.c",
-        "int use(int);\nint main(void) { return use(1) - 14; }\n",
-        &["-ffunction-sections"],
-    );
+    let main =
+        compile(&mut t, "main.c", "int use(int);\nint main(void) { return use(1) - 14; }\n", &["-ffunction-sections"]);
     let (exe, _) = link(&t, "gc", &[&main, &lib], &["-Wl,--gc-sections,--icf=all"]);
     let (_, starts) = fde_starts(&exe);
     assert!(sym_addr_opt(&exe, "dead").is_none(), "dead was kept");
-    let twin = sym_addr_opt(&exe, "twin1")
-        .or_else(|| sym_addr_opt(&exe, "twin2"))
-        .unwrap();
-    for (function, address) in [
-        ("main", sym_addr(&exe, "main")),
-        ("use", sym_addr(&exe, "use")),
-    ] {
-        assert!(
-            starts.contains(&address),
-            "no FDE for {function}: {starts:x?}"
-        );
+    let twin = sym_addr_opt(&exe, "twin1").or_else(|| sym_addr_opt(&exe, "twin2")).unwrap();
+    for (function, address) in [("main", sym_addr(&exe, "main")), ("use", sym_addr(&exe, "use"))] {
+        assert!(starts.contains(&address), "no FDE for {function}: {starts:x?}");
     }
     // One FDE for the folded pair.
-    assert_eq!(
-        starts.iter().filter(|&&start| start == twin).count(),
-        1,
-        "{starts:x?}"
-    );
+    assert_eq!(starts.iter().filter(|&&start| start == twin).count(), 1, "{starts:x?}");
     let mut unique = starts.clone();
     unique.dedup();
     assert_eq!(unique, starts, "duplicate FDEs");
@@ -292,10 +248,7 @@ fn a_relocatable_output_keeps_tables_a_final_link_merges() {
     let (_, starts) = fde_starts(&exe);
     for function in ["main", "f", "g"] {
         let address = sym_addr(&exe, function);
-        assert!(
-            starts.contains(&address),
-            "no FDE for {function}: {starts:x?}"
-        );
+        assert!(starts.contains(&address), "no FDE for {function}: {starts:x?}");
     }
 }
 
@@ -307,17 +260,8 @@ fn unmergeable_tables_are_rejected_instead_of_emitting_wrong_pcs() {
         return;
     }
     let main = compile(&mut t, "main.c", "int main(void) { return 0; }\n", &[]);
-    let junk = t.obj(
-        "junk.s",
-        ".section .sframe,\"a\"\n.quad 0x1234, 0x5678, 0x9abc, 0xdef0\n",
-        &[],
-    );
-    let out = with_bald("cc", &t)
-        .args(["-o"])
-        .arg(t.path("junk"))
-        .args([&main, &junk])
-        .output()
-        .unwrap();
+    let junk = t.obj("junk.s", ".section .sframe,\"a\"\n.quad 0x1234, 0x5678, 0x9abc, 0xdef0\n", &[]);
+    let out = with_bald("cc", &t).args(["-o"]).arg(t.path("junk")).args([&main, &junk]).output().unwrap();
     assert!(!out.status.success());
     let stderr = String::from_utf8_lossy(&out.stderr);
     assert!(stderr.contains("cannot merge .sframe"), "{stderr}");
@@ -372,11 +316,7 @@ fn relinks_patch_only_edits_that_keep_the_tables() {
     let scratch = |t: &TestDir| link_image(t, "scratch", &args, &[("BALD_CACHE", "0")]);
 
     // A new immediate leaves the table alone: it patches.
-    t.obj(
-        "other.s",
-        &OTHER_ASM.replace("0x11111111", "0x22222222"),
-        &flags,
-    );
+    t.obj("other.s", &OTHER_ASM.replace("0x11111111", "0x22222222"), &flags);
     let (exe, out) = t.link(&args);
     assert_verdict(&out, "patch");
     assert_eq!(std::fs::read(&exe).unwrap(), scratch(&t));

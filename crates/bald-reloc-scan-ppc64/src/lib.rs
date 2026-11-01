@@ -17,32 +17,28 @@ pub mod calls;
 use anyhow::Result;
 use bald_elf_abi::Rela;
 use bald_elf_ppc64::{
-    Abi, R_PPC64_ADDR14, R_PPC64_ADDR14_BRNTAKEN, R_PPC64_ADDR14_BRTAKEN, R_PPC64_ADDR16,
-    R_PPC64_ADDR16_DS, R_PPC64_ADDR16_HA, R_PPC64_ADDR16_HI, R_PPC64_ADDR16_HIGH,
-    R_PPC64_ADDR16_HIGHA, R_PPC64_ADDR16_HIGHER, R_PPC64_ADDR16_HIGHERA, R_PPC64_ADDR16_HIGHEST,
-    R_PPC64_ADDR16_HIGHESTA, R_PPC64_ADDR16_LO, R_PPC64_ADDR16_LO_DS, R_PPC64_ADDR24,
-    R_PPC64_ADDR32, R_PPC64_DTPMOD64, R_PPC64_DTPREL16, R_PPC64_DTPREL16_DS, R_PPC64_DTPREL16_HA,
+    Abi, R_PPC64_ADDR14, R_PPC64_ADDR14_BRNTAKEN, R_PPC64_ADDR14_BRTAKEN, R_PPC64_ADDR16, R_PPC64_ADDR16_DS,
+    R_PPC64_ADDR16_HA, R_PPC64_ADDR16_HI, R_PPC64_ADDR16_HIGH, R_PPC64_ADDR16_HIGHA, R_PPC64_ADDR16_HIGHER,
+    R_PPC64_ADDR16_HIGHERA, R_PPC64_ADDR16_HIGHEST, R_PPC64_ADDR16_HIGHESTA, R_PPC64_ADDR16_LO, R_PPC64_ADDR16_LO_DS,
+    R_PPC64_ADDR24, R_PPC64_ADDR32, R_PPC64_DTPMOD64, R_PPC64_DTPREL16, R_PPC64_DTPREL16_DS, R_PPC64_DTPREL16_HA,
     R_PPC64_DTPREL16_HI, R_PPC64_DTPREL16_HIGH, R_PPC64_DTPREL16_HIGHA, R_PPC64_DTPREL16_HIGHER,
-    R_PPC64_DTPREL16_HIGHERA, R_PPC64_DTPREL16_HIGHEST, R_PPC64_DTPREL16_HIGHESTA,
-    R_PPC64_DTPREL16_LO, R_PPC64_DTPREL16_LO_DS, R_PPC64_DTPREL34, R_PPC64_DTPREL64, R_PPC64_ENTRY,
-    R_PPC64_GOT_DTPREL16_DS, R_PPC64_GOT_DTPREL16_HA, R_PPC64_GOT_DTPREL16_HI,
-    R_PPC64_GOT_DTPREL16_LO_DS, R_PPC64_GOT_PCREL34, R_PPC64_GOT_TLSGD_PCREL34,
-    R_PPC64_GOT_TLSGD16, R_PPC64_GOT_TLSGD16_HA, R_PPC64_GOT_TLSGD16_HI, R_PPC64_GOT_TLSGD16_LO,
-    R_PPC64_GOT_TLSLD_PCREL34, R_PPC64_GOT_TLSLD16, R_PPC64_GOT_TLSLD16_HA, R_PPC64_GOT_TLSLD16_HI,
-    R_PPC64_GOT_TLSLD16_LO, R_PPC64_GOT_TPREL_PCREL34, R_PPC64_GOT_TPREL16_DS,
-    R_PPC64_GOT_TPREL16_HA, R_PPC64_GOT_TPREL16_HI, R_PPC64_GOT_TPREL16_LO_DS, R_PPC64_GOT16,
-    R_PPC64_GOT16_DS, R_PPC64_GOT16_HA, R_PPC64_GOT16_HI, R_PPC64_GOT16_LO, R_PPC64_GOT16_LO_DS,
-    R_PPC64_NONE, R_PPC64_PCREL_OPT, R_PPC64_PCREL34, R_PPC64_PLT_PCREL34,
-    R_PPC64_PLT_PCREL34_NOTOC, R_PPC64_PLT16_HA, R_PPC64_PLT16_HI, R_PPC64_PLT16_LO,
-    R_PPC64_PLT16_LO_DS, R_PPC64_PLTCALL, R_PPC64_PLTCALL_NOTOC, R_PPC64_PLTSEQ,
-    R_PPC64_PLTSEQ_NOTOC, R_PPC64_REL14, R_PPC64_REL14_BRNTAKEN, R_PPC64_REL14_BRTAKEN,
-    R_PPC64_REL16, R_PPC64_REL16_HA, R_PPC64_REL16_HI, R_PPC64_REL16_LO, R_PPC64_REL24,
-    R_PPC64_REL24_NOTOC, R_PPC64_REL32, R_PPC64_REL64, R_PPC64_TLS, R_PPC64_TLSGD, R_PPC64_TLSLD,
-    R_PPC64_TOC16, R_PPC64_TOC16_DS, R_PPC64_TOC16_HA, R_PPC64_TOC16_HI, R_PPC64_TOC16_LO,
-    R_PPC64_TOC16_LO_DS, R_PPC64_TPREL16, R_PPC64_TPREL16_DS, R_PPC64_TPREL16_HA,
-    R_PPC64_TPREL16_HI, R_PPC64_TPREL16_HIGH, R_PPC64_TPREL16_HIGHA, R_PPC64_TPREL16_HIGHER,
-    R_PPC64_TPREL16_HIGHERA, R_PPC64_TPREL16_HIGHEST, R_PPC64_TPREL16_HIGHESTA, R_PPC64_TPREL16_LO,
-    R_PPC64_TPREL16_LO_DS, R_PPC64_TPREL34, R_PPC64_TPREL64, STO_PPC64_LOCAL_MASK, rtype_name,
+    R_PPC64_DTPREL16_HIGHERA, R_PPC64_DTPREL16_HIGHEST, R_PPC64_DTPREL16_HIGHESTA, R_PPC64_DTPREL16_LO,
+    R_PPC64_DTPREL16_LO_DS, R_PPC64_DTPREL34, R_PPC64_DTPREL64, R_PPC64_ENTRY, R_PPC64_GOT_DTPREL16_DS,
+    R_PPC64_GOT_DTPREL16_HA, R_PPC64_GOT_DTPREL16_HI, R_PPC64_GOT_DTPREL16_LO_DS, R_PPC64_GOT_PCREL34,
+    R_PPC64_GOT_TLSGD_PCREL34, R_PPC64_GOT_TLSGD16, R_PPC64_GOT_TLSGD16_HA, R_PPC64_GOT_TLSGD16_HI,
+    R_PPC64_GOT_TLSGD16_LO, R_PPC64_GOT_TLSLD_PCREL34, R_PPC64_GOT_TLSLD16, R_PPC64_GOT_TLSLD16_HA,
+    R_PPC64_GOT_TLSLD16_HI, R_PPC64_GOT_TLSLD16_LO, R_PPC64_GOT_TPREL_PCREL34, R_PPC64_GOT_TPREL16_DS,
+    R_PPC64_GOT_TPREL16_HA, R_PPC64_GOT_TPREL16_HI, R_PPC64_GOT_TPREL16_LO_DS, R_PPC64_GOT16, R_PPC64_GOT16_DS,
+    R_PPC64_GOT16_HA, R_PPC64_GOT16_HI, R_PPC64_GOT16_LO, R_PPC64_GOT16_LO_DS, R_PPC64_NONE, R_PPC64_PCREL_OPT,
+    R_PPC64_PCREL34, R_PPC64_PLT_PCREL34, R_PPC64_PLT_PCREL34_NOTOC, R_PPC64_PLT16_HA, R_PPC64_PLT16_HI,
+    R_PPC64_PLT16_LO, R_PPC64_PLT16_LO_DS, R_PPC64_PLTCALL, R_PPC64_PLTCALL_NOTOC, R_PPC64_PLTSEQ,
+    R_PPC64_PLTSEQ_NOTOC, R_PPC64_REL14, R_PPC64_REL14_BRNTAKEN, R_PPC64_REL14_BRTAKEN, R_PPC64_REL16,
+    R_PPC64_REL16_HA, R_PPC64_REL16_HI, R_PPC64_REL16_LO, R_PPC64_REL24, R_PPC64_REL24_NOTOC, R_PPC64_REL32,
+    R_PPC64_REL64, R_PPC64_TLS, R_PPC64_TLSGD, R_PPC64_TLSLD, R_PPC64_TOC16, R_PPC64_TOC16_DS, R_PPC64_TOC16_HA,
+    R_PPC64_TOC16_HI, R_PPC64_TOC16_LO, R_PPC64_TOC16_LO_DS, R_PPC64_TPREL16, R_PPC64_TPREL16_DS, R_PPC64_TPREL16_HA,
+    R_PPC64_TPREL16_HI, R_PPC64_TPREL16_HIGH, R_PPC64_TPREL16_HIGHA, R_PPC64_TPREL16_HIGHER, R_PPC64_TPREL16_HIGHERA,
+    R_PPC64_TPREL16_HIGHEST, R_PPC64_TPREL16_HIGHESTA, R_PPC64_TPREL16_LO, R_PPC64_TPREL16_LO_DS, R_PPC64_TPREL34,
+    R_PPC64_TPREL64, STO_PPC64_LOCAL_MASK, rtype_name,
 };
 use bald_elf_ppc64_abi::{R_PPC64_ADDR64, R_PPC64_TOC};
 use bald_elf_types::{SHF_WRITE, STT_FUNC, STT_GNU_IFUNC};
@@ -50,9 +46,7 @@ use bald_input_types::{FileId, FileRef, ObjectFile};
 use bald_layout_placement::Placement;
 use bald_layout_types::ImportKind;
 use bald_reloc_records::Relocations;
-use bald_reloc_scan::{
-    GF_UNDEFINED_WEAK, NarrowField, ScanInputs, ScanResult, check_narrow_field, pic_error,
-};
+use bald_reloc_scan::{GF_UNDEFINED_WEAK, NarrowField, ScanInputs, ScanResult, check_narrow_field, pic_error};
 use bald_reloc_scan_loop::demands::Demands;
 use bald_reloc_scan_loop::{EhField, FileCx, RelocScan, Site, scan_eh_frame, scan_file};
 use bald_resolve_types::{Definition, Resolution};
@@ -85,22 +79,14 @@ pub fn gd_form(shared: bool, interposable: bool, markers: bool) -> TlsForm {
 /// Local-dynamic: an executable's own block is the one at r13.
 #[inline]
 pub fn ld_form(shared: bool, markers: bool) -> TlsForm {
-    if shared || !markers {
-        TlsForm::Keep
-    } else {
-        TlsForm::LocalExec
-    }
+    if shared || !markers { TlsForm::Keep } else { TlsForm::LocalExec }
 }
 
 /// Initial-exec: the offset is a link-time constant for an executable's own
 /// variable. The access instruction always carries its `R_PPC64_TLS` marker.
 #[inline]
 pub fn ie_form(shared: bool, interposable: bool, markers: bool) -> TlsForm {
-    if shared || interposable || !markers {
-        TlsForm::Keep
-    } else {
-        TlsForm::LocalExec
-    }
+    if shared || interposable || !markers { TlsForm::Keep } else { TlsForm::LocalExec }
 }
 
 /// Can this section's general- and local-dynamic sequences be rewritten?
@@ -114,18 +100,13 @@ pub fn section_has_tls_markers(obj: &ObjectFile, relas: &Relocations<'_>) -> boo
             R_PPC64_TLSGD | R_PPC64_TLSLD => markers = true,
             R_PPC64_GOT_TLSGD16_HI | R_PPC64_GOT_TLSLD16_HI => return false,
             R_PPC64_REL24 | R_PPC64_REL24_NOTOC | R_PPC64_PLTCALL | R_PPC64_PLTCALL_NOTOC
-                if !index
-                    .checked_sub(1)
-                    .and_then(|i| relas.get(i))
-                    .is_some_and(|marker| {
-                        matches!(marker.rtype(), R_PPC64_TLSGD | R_PPC64_TLSLD)
-                            && marker_insn(marker.r_offset) == marker_insn(rela.r_offset)
-                    })
-                    && obj.symbols.get(rela.sym() as usize).is_some_and(|symbol| {
-                        let name = obj.sym_name_tail(symbol);
-                        name.starts_with(b"__tls_get_addr\0")
-                            || name.starts_with(b"__tls_get_addr@")
-                    }) =>
+                if !index.checked_sub(1).and_then(|i| relas.get(i)).is_some_and(|marker| {
+                    matches!(marker.rtype(), R_PPC64_TLSGD | R_PPC64_TLSLD)
+                        && marker_insn(marker.r_offset) == marker_insn(rela.r_offset)
+                }) && obj.symbols.get(rela.sym() as usize).is_some_and(|symbol| {
+                    let name = obj.sym_name_tail(symbol);
+                    name.starts_with(b"__tls_get_addr\0") || name.starts_with(b"__tls_get_addr@")
+                }) =>
             {
                 return false;
             }
@@ -144,9 +125,7 @@ pub fn section_has_ie_markers(relas: &Relocations<'_>) -> bool {
     while let Some(rela) = remaining.next() {
         match rela.rtype() {
             R_PPC64_GOT_TPREL16_LO_DS | R_PPC64_GOT_TPREL16_DS | R_PPC64_GOT_TPREL_PCREL34 => {
-                if !remaining.next().is_some_and(|marker| {
-                    marker.rtype() == R_PPC64_TLS && marker.sym() == rela.sym()
-                }) {
+                if !remaining.next().is_some_and(|marker| marker.rtype() == R_PPC64_TLS && marker.sym() == rela.sym()) {
                     return false;
                 }
                 found = true;
@@ -191,8 +170,8 @@ pub fn marker_site(relas: &Relocations<'_>, at: usize) -> MarkerSite {
     let mut pcrel = relas.at(at).r_offset & 3 == 1;
     for rela in relas.slice(at + 1..).iter().take_while(same).chain(before) {
         match rela.rtype() {
-            R_PPC64_PLT16_HA | R_PPC64_PLT16_HI | R_PPC64_PLT16_LO | R_PPC64_PLT16_LO_DS
-            | R_PPC64_PLTSEQ | R_PPC64_PLTSEQ_NOTOC => {
+            R_PPC64_PLT16_HA | R_PPC64_PLT16_HI | R_PPC64_PLT16_LO | R_PPC64_PLT16_LO_DS | R_PPC64_PLTSEQ
+            | R_PPC64_PLTSEQ_NOTOC => {
                 return MarkerSite::InlinePlt { prefixed: false };
             }
             R_PPC64_PLT_PCREL34 | R_PPC64_PLT_PCREL34_NOTOC => {
@@ -269,12 +248,7 @@ fn image_relative(rtype: u32) -> bool {
 fn toc_relative(rtype: u32) -> bool {
     matches!(
         rtype,
-        R_PPC64_TOC16
-            | R_PPC64_TOC16_LO
-            | R_PPC64_TOC16_HI
-            | R_PPC64_TOC16_HA
-            | R_PPC64_TOC16_DS
-            | R_PPC64_TOC16_LO_DS
+        R_PPC64_TOC16 | R_PPC64_TOC16_LO | R_PPC64_TOC16_HI | R_PPC64_TOC16_HA | R_PPC64_TOC16_DS | R_PPC64_TOC16_LO_DS
     )
 }
 
@@ -347,15 +321,11 @@ fn name(rtype: u32) -> String {
 /// targets leave these bits clear.
 pub fn record_local_entries(files: &[FileRef], resolution: &Resolution, flags: &mut [u8]) {
     use rayon::prelude::*;
-    flags
-        .par_iter_mut()
-        .zip(&resolution.globals)
-        .for_each(|(flag, global)| {
-            if let Definition::Section(r) = global.def {
-                *flag |=
-                    files[r.file.index()].symbols[r.sym.index()].st_other & STO_PPC64_LOCAL_MASK;
-            }
-        });
+    flags.par_iter_mut().zip(&resolution.globals).for_each(|(flag, global)| {
+        if let Definition::Section(r) = global.def {
+            *flag |= files[r.file.index()].symbols[r.sym.index()].st_other & STO_PPC64_LOCAL_MASK;
+        }
+    });
     // A GNU script's `alias = f;` enters `f` where `f` is entered.
     for symbol in &resolution.script_symbols {
         if let Some(target) = symbol.alias
@@ -377,10 +347,7 @@ fn loader_weak_field(s: &Site<'_>, rtype: u32) -> bool {
     !s.cx.common.pic
         && !s.cx.common.lld
         && s.flags() & GF_UNDEFINED_WEAK != 0
-        && matches!(
-            rtype,
-            R_PPC64_ADDR32 | R_PPC64_ADDR16 | R_PPC64_REL32 | R_PPC64_REL64
-        )
+        && matches!(rtype, R_PPC64_ADDR32 | R_PPC64_ADDR16 | R_PPC64_REL32 | R_PPC64_REL64)
         && s.cx.obj.sections[s.shndx].sh_flags & SHF_WRITE != 0
 }
 
@@ -427,13 +394,7 @@ pub fn scan_file_ppc64<A: Abi>(
     obj: &ObjectFile,
     placements: &[Placement],
 ) -> Result<ScanResult> {
-    scan_file(
-        &mut Ppc64::<A>(PhantomData),
-        &context.common,
-        file_idx,
-        obj,
-        placements,
-    )
+    scan_file(&mut Ppc64::<A>(PhantomData), &context.common, file_idx, obj, placements)
 }
 
 /// Debug sections resolve to link-time values and create no demand.
@@ -453,15 +414,11 @@ impl Markers<'_> {
     #[inline]
     fn markers(&mut self, obj: &ObjectFile) -> bool {
         let relas = self.relas;
-        *self
-            .has_markers
-            .get_or_insert_with(|| section_has_tls_markers(obj, relas))
+        *self.has_markers.get_or_insert_with(|| section_has_tls_markers(obj, relas))
     }
 
     fn ie_markers(&mut self) -> bool {
-        *self
-            .has_ie_markers
-            .get_or_insert_with(|| section_has_ie_markers(self.relas))
+        *self.has_ie_markers.get_or_insert_with(|| section_has_ie_markers(self.relas))
     }
 }
 
@@ -470,18 +427,8 @@ impl<A: Abi> RelocScan for Ppc64<A> {
     type Section<'a> = Markers<'a>;
 
     #[inline(always)]
-    fn section<'a>(
-        &self,
-        _: &FileCx<'a>,
-        _: usize,
-        relas: &'a Relocations<'a>,
-    ) -> Result<Markers<'a>> {
-        Ok(Markers {
-            relas,
-            has_markers: None,
-            has_ie_markers: None,
-            relaxed_call: None,
-        })
+    fn section<'a>(&self, _: &FileCx<'a>, _: usize, relas: &'a Relocations<'a>) -> Result<Markers<'a>> {
+        Ok(Markers { relas, has_markers: None, has_ie_markers: None, relaxed_call: None })
     }
 
     #[inline(always)]
@@ -494,12 +441,7 @@ impl<A: Abi> RelocScan for Ppc64<A> {
                 name(rtype)
             )));
         }
-        if A::V1
-            && matches!(
-                rtype,
-                R_PPC64_PLT16_HA | R_PPC64_PLT16_HI | R_PPC64_PLT16_LO | R_PPC64_PLT16_LO_DS
-            )
-        {
+        if A::V1 && matches!(rtype, R_PPC64_PLT16_HA | R_PPC64_PLT16_HI | R_PPC64_PLT16_LO | R_PPC64_PLT16_LO_DS) {
             return Err(bald_error::unsupported(format!(
                 "{}: ELFv1 inline PLT descriptor relocations are not supported: {}",
                 cx.obj.name,
@@ -509,10 +451,7 @@ impl<A: Abi> RelocScan for Ppc64<A> {
         // Only GNU links bind an allocated DTPREL64 word dynamically: a
         // shared library's, or an executable's naming a library's variable.
         // ld.lld checks one naming a global.
-        if rtype == R_PPC64_DTPREL64
-            && (rela.sym() as usize) < cx.obj.first_global
-            && (cx.common.lld || !cx.shared)
-        {
+        if rtype == R_PPC64_DTPREL64 && (rela.sym() as usize) < cx.obj.first_global && (cx.common.lld || !cx.shared) {
             return Ok(None);
         }
         // A DTP-relative offset to a local is this module's: nothing to ask.
@@ -530,13 +469,7 @@ impl<A: Abi> RelocScan for Ppc64<A> {
     }
 
     #[inline(always)]
-    fn scan(
-        &mut self,
-        rtype: u32,
-        s: &Site<'_>,
-        section: &mut Markers<'_>,
-        out: &mut Demands,
-    ) -> Result<usize> {
+    fn scan(&mut self, rtype: u32, s: &Site<'_>, section: &mut Markers<'_>, out: &mut Demands) -> Result<usize> {
         let shared = s.shared();
         let interposable = s.interposable().is_some();
         match rtype {
@@ -578,10 +511,7 @@ impl<A: Abi> RelocScan for Ppc64<A> {
                 if let Some(g) = dso {
                     let function = matches!(
                         s.cx.common.resolution.globals[g.index()].def,
-                        Definition::Dynamic {
-                            sym_type: STT_FUNC | STT_GNU_IFUNC,
-                            ..
-                        }
+                        Definition::Dynamic { sym_type: STT_FUNC | STT_GNU_IFUNC, .. }
                     );
                     if shared || function {
                         return Err(bald_error::unsupported(format!(
@@ -656,9 +586,7 @@ impl<A: Abi> RelocScan for Ppc64<A> {
                 if !s.cx.common.lld && s.rela.r_addend != 0 {
                     out.got.push(GotEntry::DtpOffAt(
                         s.cx.file,
-                        bald_input_types::SectionRelocationId::from_usize_unchecked(
-                            s.shndx, s.index,
-                        ),
+                        bald_input_types::SectionRelocationId::from_usize_unchecked(s.shndx, s.index),
                     ));
                 } else {
                     out.got.push(GotEntry::DtpOff(s.got_target()));
@@ -671,18 +599,13 @@ impl<A: Abi> RelocScan for Ppc64<A> {
             | R_PPC64_GOT_TPREL16_HI
             | R_PPC64_GOT_TPREL_PCREL34 => {
                 if rtype == R_PPC64_GOT_TPREL16_HI
-                    || ie_form(
-                        shared,
-                        interposable,
-                        shared || interposable || s.cx.common.lld || section.ie_markers(),
-                    ) == TlsForm::Keep
+                    || ie_form(shared, interposable, shared || interposable || s.cx.common.lld || section.ie_markers())
+                        == TlsForm::Keep
                 {
                     out.got.push(if !s.cx.common.lld && s.rela.r_addend != 0 {
                         GotEntry::TpOffAt(
                             s.cx.file,
-                            bald_input_types::SectionRelocationId::from_usize_unchecked(
-                                s.shndx, s.index,
-                            ),
+                            bald_input_types::SectionRelocationId::from_usize_unchecked(s.shndx, s.index),
                         )
                     } else {
                         if s.rela.r_addend != 0 {
@@ -701,18 +624,14 @@ impl<A: Abi> RelocScan for Ppc64<A> {
             | R_PPC64_GOT_TLSGD_PCREL34 => {
                 match gd_form(shared, interposable, section.markers(s.cx.obj)) {
                     TlsForm::Keep => out.got.push(GotEntry::TlsIndex(s.got_target())),
-                    TlsForm::InitialExec => {
-                        out.got.push(if !s.cx.common.lld && s.rela.r_addend != 0 {
-                            GotEntry::TpOffAt(
-                                s.cx.file,
-                                bald_input_types::SectionRelocationId::from_usize_unchecked(
-                                    s.shndx, s.index,
-                                ),
-                            )
-                        } else {
-                            GotEntry::TpOff(s.got_target())
-                        })
-                    }
+                    TlsForm::InitialExec => out.got.push(if !s.cx.common.lld && s.rela.r_addend != 0 {
+                        GotEntry::TpOffAt(
+                            s.cx.file,
+                            bald_input_types::SectionRelocationId::from_usize_unchecked(s.shndx, s.index),
+                        )
+                    } else {
+                        GotEntry::TpOff(s.got_target())
+                    }),
                     TlsForm::LocalExec => {}
                 }
                 out.import_if(s.interposable(), ImportKind::Tls);
@@ -751,17 +670,13 @@ impl<A: Abi> RelocScan for Ppc64<A> {
             _ if dtp_relative(rtype) => tls_not_in_dso(s, rtype)?,
             // Words an executable fills itself, as GNU ld does: lld has no
             // such relocations.
-            R_PPC64_TPREL64 | R_PPC64_DTPMOD64
-                if !shared && !s.cx.common.lld && s.dso().is_none() => {}
+            R_PPC64_TPREL64 | R_PPC64_DTPMOD64 if !shared && !s.cx.common.lld && s.dso().is_none() => {}
             // GNU ld's dynamic TPREL64: symbolic for a variable the loader
             // binds, else this library's own (`bald_reloc_scan::tp_word`).
             R_PPC64_TPREL64 if !s.cx.common.lld => match s.interposable() {
                 Some(global) => out.loader_word(s, global),
                 None => {
-                    out.absolute
-                        .push(bald_input_types::SectionRelocationId::from_usize_unchecked(
-                            s.shndx, s.index,
-                        ))
+                    out.absolute.push(bald_input_types::SectionRelocationId::from_usize_unchecked(s.shndx, s.index))
                 }
             },
             R_PPC64_DTPMOD64 if !shared && !s.cx.common.lld => tls_not_in_dso(s, rtype)?,

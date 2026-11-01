@@ -342,10 +342,7 @@ pub fn for_filelist(spec: &str, mut push: impl FnMut(FilelistPath)) -> std::io::
     let (file, directory) = match std::fs::File::open(spec) {
         Ok(file) => (file, None),
         Err(error) => match spec.rsplit_once(',') {
-            Some((path, directory)) => (
-                std::fs::File::open(path)?,
-                Some(directory.trim_end_matches('/')),
-            ),
+            Some((path, directory)) => (std::fs::File::open(path)?, Some(directory.trim_end_matches('/'))),
             None => return Err(error),
         },
     };
@@ -372,15 +369,9 @@ pub fn for_filelist(spec: &str, mut push: impl FnMut(FilelistPath)) -> std::io::
         use std::os::unix::ffi::OsStrExt;
         for line in bytes.split(|byte| *byte == b'\n') {
             let padding = |byte: &u8| matches!(byte, b' ' | b'\t' | b'\n' | b'\r' | 0x0b | 0x0c);
-            let start = line
-                .iter()
-                .position(|byte| !padding(byte))
-                .unwrap_or(line.len());
+            let start = line.iter().position(|byte| !padding(byte)).unwrap_or(line.len());
             let line = &line[start..];
-            let end = line
-                .iter()
-                .rposition(|byte| !padding(byte))
-                .map_or(0, |end| end + 1);
+            let end = line.iter().rposition(|byte| !padding(byte)).map_or(0, |end| end + 1);
             let line = &line[..end];
             if line.is_empty() || line[0] == b'#' {
                 continue;
@@ -399,10 +390,7 @@ pub fn for_filelist(spec: &str, mut push: impl FnMut(FilelistPath)) -> std::io::
         Ok(())
     }
     #[cfg(not(unix))]
-    Err(std::io::Error::new(
-        std::io::ErrorKind::InvalidData,
-        "filelist path is not UTF-8",
-    ))
+    Err(std::io::Error::new(std::io::ErrorKind::InvalidData, "filelist path is not UTF-8"))
 }
 
 #[cfg(test)]
@@ -416,21 +404,12 @@ mod tests {
         let list = directory.join("inputs.LinkFileList");
         std::fs::write(&list, "b.o\n/abs/a.o\n\nc.o\n").unwrap();
         let plain = read_filelist(list.to_str().unwrap()).unwrap();
-        assert_eq!(
-            plain,
-            ["b.o", "/abs/a.o", "c.o"].map(std::path::PathBuf::from)
-        );
+        assert_eq!(plain, ["b.o", "/abs/a.o", "c.o"].map(std::path::PathBuf::from));
         let joined = read_filelist(&format!("{},/objs", list.display())).unwrap();
-        assert_eq!(
-            joined,
-            ["/objs/b.o", "/abs/a.o", "/objs/c.o"].map(std::path::PathBuf::from)
-        );
+        assert_eq!(joined, ["/objs/b.o", "/abs/a.o", "/objs/c.o"].map(std::path::PathBuf::from));
         let comma = directory.join("with,comma");
         std::fs::write(&comma, "d.o\n").unwrap();
-        assert_eq!(
-            read_filelist(comma.to_str().unwrap()).unwrap(),
-            [std::path::PathBuf::from("d.o")]
-        );
+        assert_eq!(read_filelist(comma.to_str().unwrap()).unwrap(), [std::path::PathBuf::from("d.o")]);
         assert_eq!(
             read_filelist(&format!("{},/objs/", comma.display())).unwrap(),
             [std::path::PathBuf::from("/objs/d.o")]
@@ -438,24 +417,14 @@ mod tests {
         #[cfg(unix)]
         {
             std::fs::write(&comma, [0xff]).unwrap();
+            assert_eq!(read_filelist(comma.to_str().unwrap()).unwrap()[0].as_os_str().as_encoded_bytes(), &[0xff]);
             assert_eq!(
-                read_filelist(comma.to_str().unwrap()).unwrap()[0]
-                    .as_os_str()
-                    .as_encoded_bytes(),
-                &[0xff]
-            );
-            assert_eq!(
-                read_filelist(&format!("{},/", comma.display())).unwrap()[0]
-                    .as_os_str()
-                    .as_encoded_bytes(),
+                read_filelist(&format!("{},/", comma.display())).unwrap()[0].as_os_str().as_encoded_bytes(),
                 &[b'/', 0xff]
             );
         }
-        std::fs::write(
-            &list,
-            b" \t#comment\r\n \x0b\x0c\n\r a b#c.o \r\n\xc2\xa0unicode.o\xc2\xa0\n\r eof.o\r",
-        )
-        .unwrap();
+        std::fs::write(&list, b" \t#comment\r\n \x0b\x0c\n\r a b#c.o \r\n\xc2\xa0unicode.o\xc2\xa0\n\r eof.o\r")
+            .unwrap();
         assert_eq!(
             read_filelist(list.to_str().unwrap()).unwrap(),
             ["a b#c.o", "\u{a0}unicode.o\u{a0}", "eof.o"].map(std::path::PathBuf::from)
@@ -484,9 +453,9 @@ impl MachoArgs {
                     .iter()
                     .cloned()
                     .chain(
-                        self.empty_sections.iter().map(|(segment, section)| {
-                            (segment.clone(), section.clone(), Vec::new())
-                        }),
+                        self.empty_sections
+                            .iter()
+                            .map(|(segment, section)| (segment.clone(), section.clone(), Vec::new())),
                     )
                     .collect(),
             )
@@ -539,8 +508,7 @@ impl MachoArgs {
             lines
                 .iter()
                 .filter_map(|line| {
-                    order_file_record(line.as_bytes(), arch)
-                        .map(|record| BytePattern::new(record.to_vec()))
+                    order_file_record(line.as_bytes(), arch).map(|record| BytePattern::new(record.to_vec()))
                 })
                 .collect()
         })
@@ -558,19 +526,12 @@ impl MachoArgs {
 
 impl MachoArgs {
     pub fn finish_syslibroots(&mut self) {
-        if self
-            .syslibroot
-            .last()
-            .is_some_and(|root| root == std::path::Path::new("/"))
-        {
+        if self.syslibroot.last().is_some_and(|root| root == std::path::Path::new("/")) {
             self.syslibroot.clear();
         }
     }
     pub fn export_patterns(&self) -> impl Iterator<Item = &BytePattern> {
-        self.exported_symbols
-            .iter()
-            .flatten()
-            .chain(self.reexported_symbols.iter().flatten())
+        self.exported_symbols.iter().flatten().chain(self.reexported_symbols.iter().flatten())
     }
 }
 
@@ -594,9 +555,7 @@ impl MachoArgs {
             || !self.section_renames.is_empty()
             || !self.segment_renames.is_empty()
         {
-            return Err(
-                "Mach-O -r does not support aliases, created sections, ordering or renames".into(),
-            );
+            return Err("Mach-O -r does not support aliases, created sections, ordering or renames".into());
         }
         Ok(())
     }
@@ -609,9 +568,7 @@ impl MachoArgs {
             self.platform_version = version;
         } else if self.platform_variant.is_some_and(|old| old.0 == version.0) {
             self.platform_variant = Some(version);
-        } else if self.platform_variant.is_none()
-            && matches!((self.platform_version.0, version.0), (1, 6) | (6, 1))
-        {
+        } else if self.platform_variant.is_none() && matches!((self.platform_version.0, version.0), (1, 6) | (6, 1)) {
             if version.0 == 1 {
                 self.platform_variant = Some(self.platform_version);
                 self.platform_version = version;

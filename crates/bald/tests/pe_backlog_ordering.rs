@@ -6,22 +6,11 @@ fn archive_provider_follows_reference_and_groups_rescan() {
     if !tools() {
         return;
     }
-    for (target, emulation) in [
-        ("x86_64-windows-gnu", "i386pep"),
-        ("i686-windows-gnu", "i386pe"),
-    ] {
+    for (target, emulation) in [("x86_64-windows-gnu", "i386pep"), ("i686-windows-gnu", "i386pe")] {
         let t = P::new();
         let main = t.assemble("main", target, ".text\n.globl entry\nentry: jmp answer\n");
-        let a = t.assemble(
-            "a",
-            target,
-            ".text\n.globl answer\nanswer: ret\n.data\n.long 101\n",
-        );
-        let b = t.assemble(
-            "b",
-            target,
-            ".text\n.globl answer\nanswer: ret\n.data\n.long 201\n",
-        );
+        let a = t.assemble("a", target, ".text\n.globl answer\nanswer: ret\n.data\n.long 101\n");
+        let b = t.assemble("b", target, ".text\n.globl answer\nanswer: ret\n.data\n.long 201\n");
         t.llvm_ar("liba.a", &[&a]);
         t.llvm_ar("libb.a", &[&b]);
         for (group, expected) in [(0, 201u32), (1, 101u32), (2, 101u32)] {
@@ -33,15 +22,8 @@ fn archive_provider_follows_reference_and_groups_rescan() {
             }
             if group == 2 {
                 let script = t.path("group.ld");
-                std::fs::write(
-                    &script,
-                    format!(
-                        "GROUP ( {} {} )",
-                        t.path("liba.a").display(),
-                        main.display()
-                    ),
-                )
-                .unwrap();
+                std::fs::write(&script, format!("GROUP ( {} {} )", t.path("liba.a").display(), main.display()))
+                    .unwrap();
                 command.arg(script);
             } else {
                 command.arg(t.path("liba.a")).arg(&main);
@@ -62,23 +44,11 @@ fn whole_archive_members_match_script_file_patterns() {
         return;
     }
     let t = P::new();
-    let main = t.assemble(
-        "entry",
-        "x86_64-windows-gnu",
-        ".text\n.globl entry\nentry: ret\n",
-    );
-    let member = t.assemble(
-        "member",
-        "x86_64-windows-gnu",
-        ".section .ta,\"dr\"\n.long 42\n",
-    );
+    let main = t.assemble("entry", "x86_64-windows-gnu", ".text\n.globl entry\nentry: ret\n");
+    let member = t.assemble("member", "x86_64-windows-gnu", ".section .ta,\"dr\"\n.long 42\n");
     t.llvm_ar("libmembers.a", &[&member]);
     let script = t.path("order.ld");
-    std::fs::write(
-        &script,
-        "SECTIONS { .picked : { *libmembers.a:*(.ta) } } INSERT AFTER .text;\n",
-    )
-    .unwrap();
+    std::fs::write(&script, "SECTIONS { .picked : { *libmembers.a:*(.ta) } } INSERT AFTER .text;\n").unwrap();
     let exe = t.path("out.exe");
     run(bald("entry", &exe)
         .arg(&main)

@@ -8,10 +8,7 @@ fn check(counts: &[(usize, bool)]) {
     assert_eq!(live.words.capacity(), live.words.len());
     let check_padding = || {
         if !total.is_multiple_of(64) {
-            assert_eq!(
-                live.words.last().unwrap().load(Ordering::Relaxed) >> (total % 64),
-                0
-            );
+            assert_eq!(live.words.last().unwrap().load(Ordering::Relaxed) >> (total % 64), 0);
         }
     };
     check_padding();
@@ -40,11 +37,7 @@ fn initialization_and_marks_preserve_partial_word_neighbors() {
     for first in 0..=65 {
         for middle in 0..=129 {
             for flags in 0..8 {
-                check(&[
-                    (first, flags & 1 != 0),
-                    (middle, flags & 2 != 0),
-                    (129 - middle, flags & 4 != 0),
-                ]);
+                check(&[(first, flags & 1 != 0), (middle, flags & 2 != 0), (129 - middle, flags & 4 != 0)]);
             }
         }
     }
@@ -109,10 +102,7 @@ fn all_live_requires_every_occurrence_and_ignores_only_padding() {
         }
         assert!(live.all_live());
         if !live.fragments.is_multiple_of(64) {
-            live.words
-                .last()
-                .unwrap()
-                .fetch_or(1 << 63, Ordering::Relaxed);
+            live.words.last().unwrap().fetch_or(1 << 63, Ordering::Relaxed);
             assert!(live.all_live());
         }
     }

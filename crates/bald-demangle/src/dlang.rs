@@ -38,9 +38,7 @@ impl Parser<'_> {
         let start = self.at;
         let mut n = 0u32;
         while self.peek().is_ascii_digit() {
-            n = n
-                .checked_mul(10)?
-                .checked_add(u32::from(self.peek() - b'0'))?;
+            n = n.checked_mul(10)?.checked_add(u32::from(self.peek() - b'0'))?;
             self.at += 1;
         }
         (self.at != start && self.at < self.input.len()).then_some(n as usize)
@@ -67,12 +65,8 @@ impl Parser<'_> {
         }
     }
     fn symbol_ref(&self) -> bool {
-        let mut copy = Self {
-            input: self.input,
-            at: self.at,
-        };
-        copy.backref()
-            .is_some_and(|at| self.input[at].is_ascii_digit())
+        let mut copy = Self { input: self.input, at: self.at };
+        copy.backref().is_some_and(|at| self.input[at].is_ascii_digit())
     }
     fn identifier(&mut self, out: &mut String, depth: usize) -> Option<()> {
         if depth >= 128 {
@@ -80,11 +74,7 @@ impl Parser<'_> {
         }
         if self.peek() == b'Q' {
             let at = self.backref()?;
-            return Self {
-                input: self.input,
-                at,
-            }
-            .lname(out);
+            return Self { input: self.input, at }.lname(out);
         }
         let len = self.number()?;
         let name = self.input.get(self.at..self.at.checked_add(len)?)?;

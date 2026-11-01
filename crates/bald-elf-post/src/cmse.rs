@@ -16,14 +16,7 @@ pub fn import_library(
     }
     let veneers = bald_arm_cmse::linked_entries(
         files,
-        |file, index| {
-            layout
-                .symbols
-                .values
-                .get(file)?
-                .get(index)?
-                .get(layout.symbols.symbol_flags[file][index])
-        },
+        |file, index| layout.symbols.values.get(file)?.get(index)?.get(layout.symbols.symbol_flags[file][index]),
         |name| match resolution.lookup(name).map(|global| global.def) {
             Some(bald_resolve_types::Definition::Section(id)) => {
                 files[id.file.index()].symbols[id.sym.index()].st_info >> 4
@@ -39,14 +32,9 @@ pub fn import_library(
         flags: layout.target.e_flags,
     };
     let linking = &args.elf.linking;
-    let library = bald_arm_cmse::finish(
-        &linked,
-        linking.in_implib.as_deref(),
-        linking.out_implib.as_deref(),
-    )?;
+    let library = bald_arm_cmse::finish(&linked, linking.in_implib.as_deref(), linking.out_implib.as_deref())?;
     if let (Some(path), Some(library)) = (&linking.out_implib, library) {
-        std::fs::write(path, library)
-            .map_err(|error| anyhow::anyhow!("cannot write {}: {error}", path.display()))?;
+        std::fs::write(path, library).map_err(|error| anyhow::anyhow!("cannot write {}: {error}", path.display()))?;
     }
     Ok(())
 }

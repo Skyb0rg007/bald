@@ -21,16 +21,12 @@ pub fn repair(
         let at = super::location(state, rva, 4).ok_or("load configuration exceeds the image")?;
         let size = u64::from(super::read32(image, at)?);
         // Fixed placement does not permit Size to read through the next input.
-        let fits = state
-            .objects
-            .iter()
-            .filter_map(|o| o.detail.as_ref())
-            .any(|d| {
-                d.sections.iter().any(|s| {
-                    let start = state.outputs[s.out as usize].rva + s.off;
-                    rva >= start && rva - start < s.len && size <= s.len - (rva - start)
-                })
-            });
+        let fits = state.objects.iter().filter_map(|o| o.detail.as_ref()).any(|d| {
+            d.sections.iter().any(|s| {
+                let start = state.outputs[s.out as usize].rva + s.off;
+                rva >= start && rva - start < s.len && size <= s.len - (rva - start)
+            })
+        });
         if !fits {
             return Err("load configuration exceeds its owning contribution".into());
         }
@@ -47,9 +43,7 @@ pub fn repair(
     super::rewrite(state, headers, &[], &[], image)?;
     let mut writes = Vec::new();
     for ((at, len), before) in ranges.into_iter().zip(before) {
-        let after = image
-            .read(at, len)
-            .ok_or("loader metadata exceeds the image")?;
+        let after = image.read(at, len).ok_or("loader metadata exceeds the image")?;
         if after.as_ref() != before {
             writes.push((at, after.into_owned()));
         }

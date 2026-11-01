@@ -6,24 +6,15 @@
 //! Narrow pools limit wake-up and spin costs between short parallel phases.
 //! Input expansion can refine the estimate before later phases begin.
 
-use bald_pool_policy::{
-    AutomaticRoute, ExpandedWorkload, PRODUCTION, PeRoute, SinglePoolWorkload, Workload,
-};
+use bald_pool_policy::{AutomaticRoute, ExpandedWorkload, PRODUCTION, PeRoute, SinglePoolWorkload, Workload};
 use bald_pool_topology::TopologySnapshot;
 use bald_process_lifetime::LinkLifetime;
 
 fn workload(inputs: usize, bytes: Option<u64>) -> Workload {
-    Workload {
-        command_inputs: inputs,
-        estimated_bytes: bytes,
-    }
+    Workload { command_inputs: inputs, estimated_bytes: bytes }
 }
 
-pub fn pe_route(
-    environment: bald_env::WorkerConfig,
-    requested: Option<usize>,
-    inputs: usize,
-) -> Option<PeRoute> {
+pub fn pe_route(environment: bald_env::WorkerConfig, requested: Option<usize>, inputs: usize) -> Option<PeRoute> {
     if !allows_automatic_route(environment, requested) || !(1..=128).contains(&inputs) {
         return None;
     }
@@ -37,16 +28,10 @@ pub fn pe_small_route(
     inputs: usize,
     bytes: Option<u64>,
 ) -> Option<PeRoute> {
-    if !allows_automatic_route(environment, requested)
-        || bytes.is_none_or(|bytes| bytes > PeRoute::SMALL_INPUT_BYTES)
-    {
+    if !allows_automatic_route(environment, requested) || bytes.is_none_or(|bytes| bytes > PeRoute::SMALL_INPUT_BYTES) {
         return None;
     }
-    PeRoute::small_for_capacity(
-        inputs,
-        bytes,
-        automatic_threads(TopologySnapshot::place_on_performance_cores()),
-    )
+    PeRoute::small_for_capacity(inputs, bytes, automatic_threads(TopologySnapshot::place_on_performance_cores()))
 }
 
 /// Bound an explicitly very wide pool on moderate and large fan-in links.
@@ -68,9 +53,8 @@ pub fn explicit_wide_route(
     // A staged route must preserve the same bound as the initial pool.
     // Otherwise a huge embedding/environment request is clamped for input
     // loading, then restored unbounded for the post-expansion pool.
-    let requested_workers = requested
-        .or_else(|| environment.threads())
-        .map(|workers| workers.clamp(1, bald_pool_policy::MAX_THREADS));
+    let requested_workers =
+        requested.or_else(|| environment.threads()).map(|workers| workers.clamp(1, bald_pool_policy::MAX_THREADS));
     PRODUCTION.explicit_wide_route(requested_workers, workload(inputs, bytes))
 }
 
@@ -78,11 +62,7 @@ fn automatic_post_workers(inputs: usize, bytes: Option<u64>) -> Option<usize> {
     PRODUCTION.automatic_post_workers(workload(inputs, bytes))
 }
 
-fn automatic_route_for_capacity(
-    inputs: usize,
-    bytes: Option<u64>,
-    capacity: usize,
-) -> Option<AutomaticRoute> {
+fn automatic_route_for_capacity(inputs: usize, bytes: Option<u64>, capacity: usize) -> Option<AutomaticRoute> {
     PRODUCTION.automatic_route(workload(inputs, bytes), capacity)
 }
 
@@ -128,8 +108,7 @@ pub fn fresh_output_widths(post_workers: usize) -> Option<(usize, usize)> {
         return None;
     }
     let topology = TopologySnapshot::place_on_performance_cores();
-    let widest =
-        PRODUCTION.cap_default_workers(topology.worker_capacity(), topology.logical_per_core());
+    let widest = PRODUCTION.cap_default_workers(topology.worker_capacity(), topology.logical_per_core());
     let link = bald_performance_policy::pool::fresh_route_link_workers(
         widest,
         post_workers,
@@ -144,18 +123,12 @@ pub fn fresh_output_widths(post_workers: usize) -> Option<(usize, usize)> {
 /// rewriting existing pages scales with workers, allocating a fresh output's
 /// does not. Godot release (404 MB) otherwise gets the 12-worker byte-large
 /// width; 24 measured 5.5% faster reused and 3% slower fresh.
-fn reused_output_route(
-    route: AutomaticRoute,
-    bytes: Option<u64>,
-    widest: usize,
-) -> Option<AutomaticRoute> {
-    (bytes.is_some_and(|bytes| bytes >= 256 << 20) && widest > route.post_workers).then_some(
-        AutomaticRoute {
-            post_workers: widest,
-            late_post: None,
-            ..route
-        },
-    )
+fn reused_output_route(route: AutomaticRoute, bytes: Option<u64>, widest: usize) -> Option<AutomaticRoute> {
+    (bytes.is_some_and(|bytes| bytes >= 256 << 20) && widest > route.post_workers).then_some(AutomaticRoute {
+        post_workers: widest,
+        late_post: None,
+        ..route
+    })
 }
 
 /// Whether invocation-level controls leave the automatic router authoritative.
@@ -163,10 +136,7 @@ fn reused_output_route(
 /// This deliberately does not inspect host capacity or workload shape. The
 /// pre-expansion estimator uses it only to avoid archive-rescue metadata probes
 /// when an explicit width will suppress automatic routing regardless.
-pub fn allows_automatic_route(
-    environment: bald_env::WorkerConfig,
-    requested: Option<usize>,
-) -> bool {
+pub fn allows_automatic_route(environment: bald_env::WorkerConfig, requested: Option<usize>) -> bool {
     requested.is_none() && !environment.configured()
 }
 
@@ -189,8 +159,7 @@ pub fn prefer_output_placement(input_bytes: u64, inputs: usize, output: &std::pa
     if inputs >= 16_384 && input_bytes >= 1 << 30 {
         TopologySnapshot::welcome_efficiency_cores();
     }
-    if compact_smt_workers(input_bytes).is_some()
-        || reused_medium_single_workers(input_bytes, inputs, output).is_some()
+    if compact_smt_workers(input_bytes).is_some() || reused_medium_single_workers(input_bytes, inputs, output).is_some()
     {
         return;
     }
@@ -198,8 +167,7 @@ pub fn prefer_output_placement(input_bytes: u64, inputs: usize, output: &std::pa
         return;
     };
     if route.requires_reused_output
-        && !reusable_ext4_output_bytes(output)
-            .is_some_and(|bytes| route.accepts_reused_output(bytes))
+        && !reusable_ext4_output_bytes(output).is_some_and(|bytes| route.accepts_reused_output(bytes))
     {
         return;
     }
@@ -252,10 +220,7 @@ fn reusable_placement_metadata(metadata: &std::fs::Metadata) -> bool {
     // bald_output_stage::reusable_metadata's executable-output rules, then
     // exclude sparse files whose allocation still needs fresh work.
     bald_output_stage::reusable_metadata(metadata, true)
-        && metadata
-            .blocks()
-            .checked_mul(512)
-            .is_some_and(|bytes| bytes >= metadata.len())
+        && metadata.blocks().checked_mul(512).is_some_and(|bytes| bytes >= metadata.len())
 }
 
 fn automatic_threads(topology: TopologySnapshot) -> usize {
@@ -288,11 +253,7 @@ pub fn expanded_refinement_workers(
     }
     PRODUCTION.expanded_refinement(
         current,
-        ExpandedWorkload {
-            command_inputs,
-            units,
-            bytes,
-        },
+        ExpandedWorkload { command_inputs, units, bytes },
         TopologySnapshot::current().worker_capacity(),
     )
 }
@@ -325,13 +286,8 @@ pub fn full_input_single_workers(
     }
     let bytes = bytes?;
     PRODUCTION.full_input_single_pool(bytes, inputs, usize::MAX)?;
-    compact_smt_workers(bytes).or_else(|| {
-        PRODUCTION.full_input_single_pool(
-            bytes,
-            inputs,
-            TopologySnapshot::current().physical_cores(),
-        )
-    })
+    compact_smt_workers(bytes)
+        .or_else(|| PRODUCTION.full_input_single_pool(bytes, inputs, TopologySnapshot::current().physical_cores()))
 }
 
 // Keep one worker per physical core without removing its SMT sibling from
@@ -360,18 +316,12 @@ fn compact_smt_capacity() -> Option<usize> {
 // Rewrites in this band repay one physical-core-width pool while preserving
 // SMT placement flexibility. The existing writer can compare canonical bytes
 // on this full mask, avoiding stores to unchanged output pages.
-fn reused_medium_single_workers(
-    bytes: u64,
-    inputs: usize,
-    output: &std::path::Path,
-) -> Option<usize> {
+fn reused_medium_single_workers(bytes: u64, inputs: usize, output: &std::path::Path) -> Option<usize> {
     if inputs < 64 || !(256 << 20..2 << 30).contains(&bytes) {
         return None;
     }
     let workers = compact_smt_capacity()?;
-    reusable_ext4_output_bytes(output)
-        .filter(|bytes| (128 << 20..512 << 20).contains(bytes))
-        .map(|_| workers)
+    reusable_ext4_output_bytes(output).filter(|bytes| (128 << 20..512 << 20).contains(bytes)).map(|_| workers)
 }
 
 /// Avoid staged pools for a priced medium rewrite on a full SMT host.
@@ -384,15 +334,13 @@ pub fn full_input_single_workers_for_output(
     output: &std::path::Path,
 ) -> Option<usize> {
     if allows_automatic_route(environment, requested)
-        && let Some(workers) =
-            bytes.and_then(|bytes| reused_medium_single_workers(bytes, inputs, output))
+        && let Some(workers) = bytes.and_then(|bytes| reused_medium_single_workers(bytes, inputs, output))
     {
         return Some(workers);
     }
     let original = full_input_single_workers(environment, requested, bytes, inputs)?;
     #[cfg(all(target_os = "linux", target_arch = "aarch64", target_endian = "little"))]
-    if let Some(workers) =
-        bald_performance_policy::pool::arm_fresh_single_workers(bytes?, inputs, original)
+    if let Some(workers) = bald_performance_policy::pool::arm_fresh_single_workers(bytes?, inputs, original)
         && !output.try_exists().unwrap_or(true)
     {
         return Some(workers);
@@ -408,14 +356,7 @@ pub fn build_sized(
     two_direct_files: bool,
     small_dynamic_link: bool,
 ) -> Result<rayon::ThreadPool, rayon::ThreadPoolBuildError> {
-    bald_execution::build(sized_builder(
-        environment,
-        requested,
-        inputs,
-        bytes,
-        two_direct_files,
-        small_dynamic_link,
-    ))
+    bald_execution::build(sized_builder(environment, requested, inputs, bytes, two_direct_files, small_dynamic_link))
 }
 
 /// Apply the same placement and worker budget before configuring pool lifetime
@@ -449,14 +390,7 @@ pub fn sized_builder(
     let n = if explicit {
         full
     } else {
-        PRODUCTION.single_workers(
-            SinglePoolWorkload {
-                workload,
-                two_direct_files,
-                small_dynamic_link,
-            },
-            full,
-        )
+        PRODUCTION.single_workers(SinglePoolWorkload { workload, two_direct_files, small_dynamic_link }, full)
     };
     bald_execution::builder(rayon::ThreadPoolBuilder::new().num_threads(n))
 }
@@ -470,28 +404,16 @@ pub fn sized_elf_builder(
     two_direct_files: bool,
     small_dynamic_link: bool,
 ) -> rayon::ThreadPoolBuilder {
-    let builder = sized_builder(
-        environment,
-        requested,
-        inputs.len(),
-        bytes,
-        two_direct_files,
-        small_dynamic_link,
-    );
+    let builder = sized_builder(environment, requested, inputs.len(), bytes, two_direct_files, small_dynamic_link);
     let current = builder.get_num_threads();
     if !allows_automatic_route(environment, requested)
         || !two_direct_files
-        || PRODUCTION
-            .archive_pair_workers(current, bytes, usize::MAX)
-            .is_none()
+        || PRODUCTION.archive_pair_workers(current, bytes, usize::MAX).is_none()
         || !inputs.iter().any(|input| match &input.kind {
-            bald_args_common::InputKind::File(path) => {
-                path.ends_with(".a") || path.ends_with(".rlib")
+            bald_args_common::InputKind::File(path) => path.ends_with(".a") || path.ends_with(".rlib"),
+            bald_args_common::InputKind::ScriptFile(file) => {
+                file.path.to_str().is_some_and(|path| path.ends_with(".a") || path.ends_with(".rlib"))
             }
-            bald_args_common::InputKind::ScriptFile(file) => file
-                .path
-                .to_str()
-                .is_some_and(|path| path.ends_with(".a") || path.ends_with(".rlib")),
             bald_args_common::InputKind::NativeFile(_)
             | bald_args_common::InputKind::Lib(_)
             | bald_args_common::InputKind::Framework(_) => false,
@@ -540,9 +462,8 @@ pub fn build_for_link(
 ) -> Result<rayon::ThreadPool, rayon::ThreadPoolBuildError> {
     let workers = builder.get_num_threads();
     let caller_bytes = if workers >= 4 { 4 << 20 } else { 1 << 20 };
-    let use_caller = one_shot
-        && (workers == 1
-            || (workers <= 8 && input_bytes.is_some_and(|bytes| bytes <= caller_bytes)));
+    let use_caller =
+        one_shot && (workers == 1 || (workers <= 8 && input_bytes.is_some_and(|bytes| bytes <= caller_bytes)));
     build_seeded(builder, None, use_caller, StartupWait::Backoff)
 }
 
@@ -638,18 +559,10 @@ pub fn build_seeded(
     startup_wait: StartupWait,
 ) -> Result<rayon::ThreadPool, rayon::ThreadPoolBuildError> {
     let builder = bald_execution::builder(builder);
-    let use_caller =
-        use_caller && !bald_execution::embedded() && rayon::current_thread_index().is_none();
-    let startup = (use_caller
-        && builder.get_num_threads() > 32
-        && !matches!(startup_wait, StartupWait::WorkerIdle))
-    .then(|| StartupGuard(std::sync::Arc::new(std::sync::OnceLock::new())));
-    let seed = seed.map(|seed| {
-        std::sync::Arc::new(std::sync::Mutex::new((
-            builder.get_num_threads(),
-            Some(seed),
-        )))
-    });
+    let use_caller = use_caller && !bald_execution::embedded() && rayon::current_thread_index().is_none();
+    let startup = (use_caller && builder.get_num_threads() > 32 && !matches!(startup_wait, StartupWait::WorkerIdle))
+        .then(|| StartupGuard(std::sync::Arc::new(std::sync::OnceLock::new())));
+    let seed = seed.map(|seed| std::sync::Arc::new(std::sync::Mutex::new((builder.get_num_threads(), Some(seed)))));
     let builder = if seed.is_some() || startup.is_some() {
         let worker_seed = seed.clone();
         let ready = startup.as_ref().map(|guard| guard.0.clone());
@@ -678,8 +591,7 @@ pub fn build_seeded(
 
 // Once all workers have started, discard the start handler's storage owner.
 // Otherwise storage -> retained pool -> start handler -> storage forms a cycle.
-type SharedSeed =
-    std::sync::Arc<std::sync::Mutex<(usize, Option<bald_input_storage::CompactArenaSeed>)>>;
+type SharedSeed = std::sync::Arc<std::sync::Mutex<(usize, Option<bald_input_storage::CompactArenaSeed>)>>;
 fn install_seed(shared: &SharedSeed, index: usize) {
     let mut seed = shared.lock().unwrap_or_else(|p| p.into_inner());
     if let Some(value) = &seed.1 {
@@ -702,11 +614,9 @@ mod tests {
             let caller = std::thread::current().id();
             let starts = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));
             let worker_starts = starts.clone();
-            let builder = rayon::ThreadPoolBuilder::new()
-                .num_threads(1)
-                .start_handler(move |_| {
-                    worker_starts.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
-                });
+            let builder = rayon::ThreadPoolBuilder::new().num_threads(1).start_handler(move |_| {
+                worker_starts.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+            });
             let pool = build_for_link(builder, true, Some(8 << 30)).unwrap();
             assert_eq!(pool.current_num_threads(), 1);
             let values = pool.install(|| {
@@ -726,12 +636,7 @@ mod tests {
     fn embedded_single_worker_leaves_the_caller_outside_rayon() {
         let caller = std::thread::current().id();
         for _ in 0..2 {
-            let pool = build_for_link(
-                rayon::ThreadPoolBuilder::new().num_threads(1),
-                false,
-                Some(1024),
-            )
-            .unwrap();
+            let pool = build_for_link(rayon::ThreadPoolBuilder::new().num_threads(1), false, Some(1024)).unwrap();
             assert_ne!(pool.install(|| std::thread::current().id()), caller);
             drop(pool);
             assert_eq!(rayon::current_thread_index(), None);
@@ -747,11 +652,9 @@ mod tests {
                 let starts = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));
                 let worker_starts = starts.clone();
                 let pool = build_for_link(
-                    rayon::ThreadPoolBuilder::new()
-                        .num_threads(workers)
-                        .start_handler(move |_| {
-                            worker_starts.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
-                        }),
+                    rayon::ThreadPoolBuilder::new().num_threads(workers).start_handler(move |_| {
+                        worker_starts.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+                    }),
                     true,
                     Some(if workers >= 4 { 4 << 20 } else { 1 << 20 }),
                 )
@@ -765,10 +668,7 @@ mod tests {
                 while starts.load(std::sync::atomic::Ordering::SeqCst) < workers - 1 {
                     std::thread::yield_now();
                 }
-                assert_eq!(
-                    starts.load(std::sync::atomic::Ordering::SeqCst),
-                    workers - 1
-                );
+                assert_eq!(starts.load(std::sync::atomic::Ordering::SeqCst), workers - 1);
             })
             .join()
             .unwrap();
@@ -778,12 +678,7 @@ mod tests {
     #[test]
     fn wide_process_pool_does_not_recruit_the_caller() {
         let caller = std::thread::current().id();
-        let pool = build_for_link(
-            rayon::ThreadPoolBuilder::new().num_threads(16),
-            true,
-            Some(1024),
-        )
-        .unwrap();
+        let pool = build_for_link(rayon::ThreadPoolBuilder::new().num_threads(16), true, Some(1024)).unwrap();
         assert_eq!(pool.current_num_threads(), 16);
         assert_ne!(pool.install(|| std::thread::current().id()), caller);
         assert_eq!(rayon::current_thread_index(), None);
@@ -791,41 +686,22 @@ mod tests {
 
     #[test]
     fn nested_process_pool_preserves_the_existing_worker_registry() {
-        rayon::ThreadPoolBuilder::new()
-            .num_threads(2)
-            .build()
-            .unwrap()
-            .install(|| {
-                let caller = std::thread::current().id();
-                let index = rayon::current_thread_index();
-                let pool = build_for_link(
-                    rayon::ThreadPoolBuilder::new().num_threads(1),
-                    true,
-                    Some(1024),
-                )
-                .unwrap();
-                assert_ne!(pool.install(|| std::thread::current().id()), caller);
-                drop(pool);
-                assert_eq!(rayon::current_thread_index(), index);
-                assert_eq!(rayon::current_num_threads(), 2);
-            });
+        rayon::ThreadPoolBuilder::new().num_threads(2).build().unwrap().install(|| {
+            let caller = std::thread::current().id();
+            let index = rayon::current_thread_index();
+            let pool = build_for_link(rayon::ThreadPoolBuilder::new().num_threads(1), true, Some(1024)).unwrap();
+            assert_ne!(pool.install(|| std::thread::current().id()), caller);
+            drop(pool);
+            assert_eq!(rayon::current_thread_index(), index);
+            assert_eq!(rayon::current_num_threads(), 2);
+        });
     }
 
     #[test]
     fn larger_or_unpriced_parallel_links_keep_dedicated_workers() {
         let caller = std::thread::current().id();
-        for (workers, bytes) in [
-            (2, Some((1 << 20) + 1)),
-            (4, Some((4 << 20) + 1)),
-            (8, Some(2 << 30)),
-            (4, None),
-        ] {
-            let pool = build_for_link(
-                rayon::ThreadPoolBuilder::new().num_threads(workers),
-                true,
-                bytes,
-            )
-            .unwrap();
+        for (workers, bytes) in [(2, Some((1 << 20) + 1)), (4, Some((4 << 20) + 1)), (8, Some(2 << 30)), (4, None)] {
+            let pool = build_for_link(rayon::ThreadPoolBuilder::new().num_threads(workers), true, bytes).unwrap();
             assert_ne!(pool.install(|| std::thread::current().id()), caller);
             drop(pool);
             assert_eq!(rayon::current_thread_index(), None);
@@ -848,50 +724,25 @@ mod tests {
         let automatic = bald_env::WorkerConfig::default();
         for requested in [0, 1, 4, 16, 32, 96] {
             for bytes in [768 << 20, 2 << 30, 8 << 30] {
-                assert_eq!(
-                    super::full_input_single_workers(
-                        automatic,
-                        Some(requested),
-                        Some(bytes),
-                        1_000
-                    ),
-                    None
-                );
+                assert_eq!(super::full_input_single_workers(automatic, Some(requested), Some(bytes), 1_000), None);
             }
         }
-        assert_eq!(
-            super::full_input_single_workers(automatic, None, None, 1_000),
-            None
-        );
+        assert_eq!(super::full_input_single_workers(automatic, None, None, 1_000), None);
     }
 
     #[test]
     fn large_expansion_preserves_explicit_widths_and_gc_routes() {
         let environment = bald_env::WorkerConfig::default();
         for requested in [0, 1, 4, 16, 32, 96] {
-            assert_eq!(
-                super::large_expansion_workers(environment, Some(requested), 16, 8 << 30, false),
-                None
-            );
+            assert_eq!(super::large_expansion_workers(environment, Some(requested), 16, 8 << 30, false), None);
         }
-        assert_eq!(
-            super::large_expansion_workers(environment, None, 16, 8 << 30, true),
-            None
-        );
+        assert_eq!(super::large_expansion_workers(environment, None, 16, 8 << 30, true), None);
     }
 
     #[test]
     fn small_pe_route_preserves_explicit_workers() {
         for requested in [0, 1, 4, 16, 96] {
-            assert_eq!(
-                super::pe_small_route(
-                    bald_env::WorkerConfig::default(),
-                    Some(requested),
-                    1,
-                    Some(512)
-                ),
-                None
-            );
+            assert_eq!(super::pe_small_route(bald_env::WorkerConfig::default(), Some(requested), 1, Some(512)), None);
         }
     }
 
@@ -909,20 +760,15 @@ mod tests {
             panic!("simulate failed construction");
         });
         assert!(result.is_err());
-        receive
-            .recv_timeout(std::time::Duration::from_secs(5))
-            .unwrap();
+        receive.recv_timeout(std::time::Duration::from_secs(5)).unwrap();
         waiter.join().unwrap();
     }
 
     #[test]
     fn wide_seeded_pool_runs_every_worker_and_wakes_after_idle() {
         for short_search in [false, true] {
-            for startup_wait in [
-                super::StartupWait::Park,
-                super::StartupWait::Backoff,
-                super::StartupWait::WorkerIdle,
-            ] {
+            for startup_wait in [super::StartupWait::Park, super::StartupWait::Backoff, super::StartupWait::WorkerIdle]
+            {
                 std::thread::spawn(move || {
                     let pool = super::build_seeded(
                         rayon::ThreadPoolBuilder::new()
@@ -936,10 +782,7 @@ mod tests {
                     .unwrap();
                     assert_eq!(pool.current_num_threads(), 48);
                     for _ in 0..2 {
-                        assert_eq!(
-                            pool.broadcast(|context| context.index()),
-                            (0..48).collect::<Vec<_>>()
-                        );
+                        assert_eq!(pool.broadcast(|context| context.index()), (0..48).collect::<Vec<_>>());
                         std::thread::sleep(std::time::Duration::from_millis(20));
                     }
                 })
@@ -955,11 +798,7 @@ mod tests {
             // A caller-owned Rayon registry belongs to this thread's lifetime.
             std::thread::spawn(move || {
                 let storage = bald_input_storage::LinkStorage::new();
-                let seed = bald_input_storage::CompactArenaSeed::reserve_with_block(
-                    storage.clone(),
-                    4,
-                    512 * 1024,
-                );
+                let seed = bald_input_storage::CompactArenaSeed::reserve_with_block(storage.clone(), 4, 512 * 1024);
                 let pool = super::build_seeded(
                     rayon::ThreadPoolBuilder::new().num_threads(4),
                     seed,

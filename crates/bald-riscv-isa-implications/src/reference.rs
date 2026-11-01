@@ -29,21 +29,7 @@ pub(super) const EXTENSIONS: &[(&str, u64, u64, &[&str])] = &[
     ("q", 2, 2, &["d"]),
     ("sdext", 1, 0, &[]),
     ("sdtrig", 1, 0, &[]),
-    (
-        "sha",
-        1,
-        0,
-        &[
-            "h",
-            "ssstateen",
-            "shcounterenw",
-            "shvstvala",
-            "shtvala",
-            "shvstvecd",
-            "shvsatpa",
-            "shgatpa",
-        ],
-    ),
+    ("sha", 1, 0, &["h", "ssstateen", "shcounterenw", "shvstvala", "shtvala", "shvstvecd", "shvsatpa", "shgatpa"]),
     ("shcounterenw", 1, 0, &[]),
     ("shgatpa", 1, 0, &[]),
     ("shlcofideleg", 1, 0, &[]),
@@ -118,9 +104,8 @@ pub(super) const EXTENSIONS: &[(&str, u64, u64, &[&str])] = &[
         0,
         13,
         &[
-            "xqcia", "xqciac", "xqcibi", "xqcibm", "xqcicli", "xqcicm", "xqcics", "xqcicsr",
-            "xqciint", "xqciio", "xqcilb", "xqcili", "xqcilia", "xqcilo", "xqcilsm", "xqcisim",
-            "xqcisls", "xqcisync",
+            "xqcia", "xqciac", "xqcibi", "xqcibm", "xqcicli", "xqcicm", "xqcics", "xqcicsr", "xqciint", "xqciio",
+            "xqcilb", "xqcili", "xqcilia", "xqcilo", "xqcilsm", "xqcisim", "xqcisls", "xqcisync",
         ],
     ),
     ("xqcia", 0, 7, &[]),
@@ -145,12 +130,7 @@ pub(super) const EXTENSIONS: &[(&str, u64, u64, &[&str])] = &[
     ("xsfmclic", 0, 1, &[]),
     ("xsfmm128t", 0, 6, &["xsfmmbase", "zvl512b"]),
     ("xsfmm16t", 0, 6, &["xsfmmbase", "zvl64b"]),
-    (
-        "xsfmm32a",
-        0,
-        6,
-        &["xsfmm32a8i", "xsfmm32a16f", "xsfmm32a32f"],
-    ),
+    ("xsfmm32a", 0, 6, &["xsfmm32a8i", "xsfmm32a16f", "xsfmm32a32f"]),
     ("xsfmm32a16f", 0, 6, &["xsfmmbase", "zve32f"]),
     ("xsfmm32a32f", 0, 6, &["xsfmmbase", "zve32f"]),
     ("xsfmm32a8f", 0, 6, &["xsfmmbase", "zve32f"]),
@@ -244,12 +224,7 @@ pub(super) const EXTENSIONS: &[(&str, u64, u64, &[&str])] = &[
     ("zilsd", 1, 0, &[]),
     ("zimop", 1, 0, &[]),
     ("zk", 1, 0, &["zkn", "zkr", "zkt"]),
-    (
-        "zkn",
-        1,
-        0,
-        &["zbkb", "zbkc", "zbkx", "zkne", "zknd", "zknh"],
-    ),
+    ("zkn", 1, 0, &["zbkb", "zbkc", "zbkx", "zkne", "zknd", "zknh"]),
     ("zknd", 1, 0, &[]),
     ("zkne", 1, 0, &[]),
     ("zknh", 1, 0, &[]),
@@ -320,16 +295,11 @@ pub(super) const EXTENSIONS: &[(&str, u64, u64, &[&str])] = &[
 ];
 
 /// Extensions LLVM adds once everything they imply is present.
-pub(super) const COMBINATIONS: [&str; 13] = [
-    "a", "b", "zk", "zkn", "zks", "zvkn", "zvknc", "zvkng", "zvks", "zvksc", "zvksg", "xqci",
-    "xsfmm32a",
-];
+pub(super) const COMBINATIONS: [&str; 13] =
+    ["a", "b", "zk", "zkn", "zks", "zvkn", "zvknc", "zvkng", "zvks", "zvksc", "zvksg", "xqci", "xsfmm32a"];
 
 fn entry(name: &str) -> Option<&'static (&'static str, u64, u64, &'static [&'static str])> {
-    EXTENSIONS
-        .binary_search_by(|entry| entry.0.cmp(name))
-        .ok()
-        .map(|at| &EXTENSIONS[at])
+    EXTENSIONS.binary_search_by(|entry| entry.0.cmp(name)).ok().map(|at| &EXTENSIONS[at])
 }
 
 fn implied(name: &str) -> &'static [&'static str] {
@@ -382,11 +352,7 @@ pub fn apply_lld_implications(xlen: u32, exts: &mut BTreeMap<String, Version>) {
         }
     }
     if !has(exts, "zce") && ["zca", "zcb", "zcmp", "zcmt"].iter().all(|n| has(exts, n)) {
-        let add_zce = if rv32 {
-            !has(exts, "f") || has(exts, "zcf") || has(exts, "y")
-        } else {
-            !has(exts, "y")
-        };
+        let add_zce = if rv32 { !has(exts, "f") || has(exts, "zcf") || has(exts, "y") } else { !has(exts, "y") };
         if add_zce {
             add_default(exts, "zce");
         }
@@ -414,13 +380,12 @@ pub fn apply_lld_implications(xlen: u32, exts: &mut BTreeMap<String, Version>) {
 pub fn check_lld_dependencies(xlen: u32, exts: &BTreeMap<String, Version>) -> Result<(), String> {
     const ZCD_OVERLAPS: [&str; 6] = ["zcmt", "zcmp", "xqccmp", "xqccmt", "xqciac", "xqcicm"];
     const RV32_ONLY: [&str; 23] = [
-        "zcf", "zclsd", "zilsd", "xwchc", "xqci", "xqcia", "xqciac", "xqcibi", "xqcibm", "xqcicli",
-        "xqcicm", "xqcics", "xqcicsr", "xqciint", "xqciio", "xqcilb", "xqcili", "xqcilia",
-        "xqcilo", "xqcilsm", "xqcisim", "xqcisls", "xqcisync",
+        "zcf", "zclsd", "zilsd", "xwchc", "xqci", "xqcia", "xqciac", "xqcibi", "xqcibm", "xqcicli", "xqcicm", "xqcics",
+        "xqcicsr", "xqciint", "xqciio", "xqcilb", "xqcili", "xqcilia", "xqcilo", "xqcilsm", "xqcisim", "xqcisls",
+        "xqcisync",
     ];
     let has = |name: &str| exts.contains_key(name);
-    let incompatible =
-        |a: &str, b: &str| Err(format!("'{a}' and '{b}' extensions are incompatible"));
+    let incompatible = |a: &str, b: &str| Err(format!("'{a}' and '{b}' extensions are incompatible"));
     let base = |ext: &str, base: &str| Err(format!("'{ext}' is incompatible with {base} base"));
     let zvl = exts.keys().any(|name| {
         name.strip_prefix("zvl")
@@ -437,10 +402,7 @@ pub fn check_lld_dependencies(xlen: u32, exts: &BTreeMap<String, Version>) -> Re
         return Err("'zvl*b' requires 'v' or 'zve*' extension to also be specified".to_owned());
     }
     if has("xsfvfbfexp16e") && !(has("zvfbfmin") || has("zvfbfa")) {
-        return Err(
-            "'xsfvfbfexp16e' requires 'zvfbfmin' or 'zvfbfa' extension to also be specified"
-                .to_owned(),
-        );
+        return Err("'xsfvfbfexp16e' requires 'zvfbfmin' or 'zvfbfa' extension to also be specified".to_owned());
     }
     if has("zcd")
         && let Some(ext) = ZCD_OVERLAPS.into_iter().find(|ext| has(ext))

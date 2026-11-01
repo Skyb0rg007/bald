@@ -25,28 +25,10 @@ pub(super) struct LayoutPlan {
 
 pub(super) fn plan(objects: &[MachoObject], live: &Reachability) -> Result<LayoutPlan> {
     let folds = bald_macho_literal_fold::fold_literals(objects);
-    let Binned {
-        mut out,
-        place,
-        segment_order,
-    } = bin_sections(objects, live, &folds)?;
-    let Assigned {
-        order,
-        out_number,
-        max_align,
-        filesize,
-        vmsize,
-    } = assign_addresses(&mut out, &segment_order)?;
+    let Binned { mut out, place, segment_order } = bin_sections(objects, live, &folds)?;
+    let Assigned { order, out_number, max_align, filesize, vmsize } = assign_addresses(&mut out, &segment_order)?;
     copy_contents(objects, live, &place, &mut out)?;
-    Ok(LayoutPlan {
-        out,
-        place,
-        order,
-        out_number,
-        max_align,
-        filesize,
-        vmsize,
-    })
+    Ok(LayoutPlan { out, place, order, out_number, max_align, filesize, vmsize })
 }
 
 struct Binned {
@@ -116,23 +98,12 @@ fn bin_sections(objects: &[MachoObject], live: &Reachability, folds: &Folds) -> 
                 .size
                 .checked_add(section.alignment_padding(output.size))
                 .context("Mach-O -r section size exceeds u64")?;
-            output.size = offset
-                .checked_add(live.kept_size(objects, atom))
-                .context("merged Mach-O -r section exceeds u64")?;
-            place.set(
-                atom,
-                Some(Placement {
-                    out_sec: output_index,
-                    offset,
-                }),
-            );
+            output.size =
+                offset.checked_add(live.kept_size(objects, atom)).context("merged Mach-O -r section exceeds u64")?;
+            place.set(atom, Some(Placement { out_sec: output_index, offset }));
         }
     }
-    Ok(Binned {
-        out,
-        place,
-        segment_order,
-    })
+    Ok(Binned { out, place, segment_order })
 }
 
 struct Assigned {
@@ -143,50 +114,33 @@ struct Assigned {
     vmsize: u64,
 }
 
-fn assign_addresses(
-    out: &mut [OutSect],
-    segment_order: &FxHashMap<String, usize>,
-) -> Result<Assigned> {
-    let mut order: Vec<_> = (0..out.len())
-        .map(OutputSectionId::from_usize_unchecked)
-        .collect();
+fn assign_addresses(out: &mut [OutSect], segment_order: &FxHashMap<String, usize>) -> Result<Assigned> {
+    let mut order: Vec<_> = (0..out.len()).map(OutputSectionId::from_usize_unchecked).collect();
     order.sort_by_key(|&index| {
         let index = index.index();
-        (
-            out[index].zerofill,
-            bald_macho_core::seg_rank(&out[index].segname),
-            segment_order[&out[index].segname],
-            index,
-        )
+        (out[index].zerofill, bald_macho_core::seg_rank(&out[index].segname), segment_order[&out[index].segname], index)
     });
     if order.len() > 255 {
-        bail!(
-            "-r output would have {} sections; the limit is 255",
-            order.len()
-        );
+        bail!("-r output would have {} sections; the limit is 255", order.len());
     }
     let mut out_number = vec![0; out.len()];
     for (number, &index) in order.iter().enumerate() {
-        out_number[index.index()] = u32::try_from(number + 1)
-            .map_err(|e| int_context(e, "Mach-O -r section number exceeds u32"))?;
+        out_number[index.index()] =
+            u32::try_from(number + 1).map_err(|e| int_context(e, "Mach-O -r section number exceeds u32"))?;
     }
     let mut address = 0;
     let mut max_align = 3;
     for &index in &order {
         let section = &mut out[index.index()];
-        let alignment = 1u64
-            .checked_shl(section.align_pow2)
-            .context("Mach-O -r section alignment exponent is too large")?;
+        let alignment =
+            1u64.checked_shl(section.align_pow2).context("Mach-O -r section alignment exponent is too large")?;
         address = checked_align_up(address, alignment, "-r section address")?;
         section.addr = address;
-        address = address
-            .checked_add(section.size)
-            .context("Mach-O -r virtual section layout exceeds u64")?;
+        address = address.checked_add(section.size).context("Mach-O -r virtual section layout exceeds u64")?;
         max_align = max_align.max(section.align_pow2);
         if !section.zerofill {
-            let size = usize::try_from(section.size).map_err(|error| {
-                int_context(error, "Mach-O -r section size exceeds addressable memory")
-            })?;
+            let size = usize::try_from(section.size)
+                .map_err(|error| int_context(error, "Mach-O -r section size exceeds addressable memory"))?;
             section.bytes = vec![0; size];
         }
     }
@@ -202,13 +156,7 @@ fn assign_addresses(
         })
         .transpose()?
         .unwrap_or(0);
-    Ok(Assigned {
-        order,
-        out_number,
-        max_align,
-        filesize,
-        vmsize: address,
-    })
+    Ok(Assigned { order, out_number, max_align, filesize, vmsize: address })
 }
 
 fn copy_contents(
@@ -224,25 +172,17 @@ fn copy_contents(
                 continue;
             };
             let output = out.get_mut(placement.out_sec.index()).with_context(|| {
-                format!(
-                    "Mach-O -r placement references missing output section {}",
-                    placement.out_sec.index()
-                )
+                format!("Mach-O -r placement references missing output section {}", placement.out_sec.index())
             })?;
             if output.zerofill {
                 continue;
             }
             let bytes = object.section_bytes(section);
-            let destination = usize::try_from(placement.offset).map_err(|error| {
-                int_context(
-                    error,
-                    "Mach-O -r input placement exceeds addressable memory",
-                )
-            })?;
+            let destination = usize::try_from(placement.offset)
+                .map_err(|error| int_context(error, "Mach-O -r input placement exceeds addressable memory"))?;
             let Some(removed) = live.carved_records.get(&atom) else {
-                let end = destination
-                    .checked_add(bytes.len())
-                    .context("Mach-O -r copied section range exceeds usize")?;
+                let end =
+                    destination.checked_add(bytes.len()).context("Mach-O -r copied section range exceeds usize")?;
                 output
                     .bytes
                     .get_mut(destination..end)
@@ -259,9 +199,7 @@ fn copy_contents(
                 let Some(bytes) = bytes.get(start..start + CU_RECORD) else {
                     continue;
                 };
-                let end = write
-                    .checked_add(bytes.len())
-                    .context("Mach-O -r carved section range exceeds usize")?;
+                let end = write.checked_add(bytes.len()).context("Mach-O -r carved section range exceeds usize")?;
                 output
                     .bytes
                     .get_mut(write..end)

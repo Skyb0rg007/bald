@@ -19,24 +19,11 @@ fn explicit_input_uses_dialect_lookup_and_the_resolved_include_source() {
         for directory in [&sub, &lib] {
             std::fs::write(directory.join(name), b"not read during argv parsing").unwrap();
         }
-        let body = [
-            b"INPUT(\"".as_slice(),
-            name.as_bytes(),
-            b"\") SECTIONS { .text : { *(.text) } }",
-        ]
-        .concat();
+        let body = [b"INPUT(\"".as_slice(), name.as_bytes(), b"\") SECTIONS { .text : { *(.text) } }"].concat();
         let top = sub.join("layout.ld");
         let child = lib.join("child-f330.ld");
         for included in [false, true] {
-            std::fs::write(
-                &top,
-                if included {
-                    b"INCLUDE child-f330.ld".as_slice()
-                } else {
-                    &body
-                },
-            )
-            .unwrap();
+            std::fs::write(&top, if included { b"INCLUDE child-f330.ld".as_slice() } else { &body }).unwrap();
             std::fs::write(&child, &body).unwrap();
             for program in ["ld", "ld.lld"] {
                 let ControlFlow::Continue(args) = parse_with_diagnostics_and_program(
@@ -47,11 +34,7 @@ fn explicit_input_uses_dialect_lookup_and_the_resolved_include_source() {
                 .unwrap() else {
                     panic!("unexpected informational option")
                 };
-                let directory = if program == "ld" || included {
-                    &lib
-                } else {
-                    &sub
-                };
+                let directory = if program == "ld" || included { &lib } else { &sub };
                 let expected = directory.join(name);
                 let found: Vec<PathBuf> = args
                     .common

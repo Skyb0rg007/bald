@@ -55,12 +55,7 @@ fn section_relative_script_symbols_are_relocated() {
         for (lib, extra) in [("l.so", None), ("ls.so", Some("-Wl,-Bsymbolic"))] {
             let mut args = vec!["-O1", "-fPIC", "-shared", "l.c", "-Wl,-T,s.lds", "-o", lib];
             args.extend(extra);
-            output_ok(
-                personality_driver(&t, "gcc", lld)
-                    .args(&args)
-                    .current_dir(t.dir.path()),
-                "link script symbols",
-            );
+            output_ok(personality_driver(&t, "gcc", lld).args(&args).current_dir(t.dir.path()), "link script symbols");
             let dynsym = readelf_stdout(&["--dyn-syms", "-W"], &t.path(lib));
             let field = |name: &str| {
                 let line = (dynsym.lines())
@@ -71,18 +66,10 @@ fn section_relative_script_symbols_are_relocated() {
             assert_ne!(field("vis_sym"), "ABS", "{dynsym}");
             assert_eq!(field("vis_sym"), field("md"), "{dynsym}");
             assert_eq!(field("fixed"), "ABS", "{dynsym}");
-            checked(
-                Command::new("gcc")
-                    .current_dir(t.dir.path())
-                    .args(["dl.c", "-o", "dl", "-ldl"]),
-            );
+            checked(Command::new("gcc").current_dir(t.dir.path()).args(["dl.c", "-o", "dl", "-ldl"]));
             assert_eq!(
                 run_here(&t, &["dl", &format!("./{lib}")]),
-                if !lld && extra.is_some() {
-                    "1 1 1 1 0 1\n"
-                } else {
-                    "1 1 1 1 1 0\n"
-                },
+                if !lld && extra.is_some() { "1 1 1 1 0 1\n" } else { "1 1 1 1 1 0\n" },
                 "{lib} lld={lld}"
             );
         }
@@ -96,21 +83,7 @@ fn section_relative_script_symbols_are_relocated() {
          int main(void) { printf(\"%d\\n\", dlsym(RTLD_DEFAULT, \"vis_sym\") == (void *)vis_sym); return 0; }\n",
     )
     .unwrap();
-    with_bald_in_dir(
-        &t,
-        "gcc",
-        &[
-            "-O1",
-            "-fPIE",
-            "-pie",
-            "pe.c",
-            "-Wl,-E",
-            "-Wl,-T,s.lds",
-            "-o",
-            "pe",
-            "-ldl",
-        ],
-    );
+    with_bald_in_dir(&t, "gcc", &["-O1", "-fPIE", "-pie", "pe.c", "-Wl,-E", "-Wl,-T,s.lds", "-o", "pe", "-ldl"]);
     assert_eq!(run_here(&t, &["pe"]), "1\n");
 }
 
@@ -123,11 +96,7 @@ fn defsym_absolute_is_exported_from_shared_library() {
         return;
     }
     let t = TestDir::new();
-    std::fs::write(
-        t.path("l.c"),
-        "extern char absy[];\nchar *lib_abs(void) { return absy; }\n",
-    )
-    .unwrap();
+    std::fs::write(t.path("l.c"), "extern char absy[];\nchar *lib_abs(void) { return absy; }\n").unwrap();
     std::fs::write(
         t.path("m.c"),
         "#include <stdio.h>\nextern char absy[];\nchar *lib_abs(void);\n\
@@ -135,23 +104,11 @@ fn defsym_absolute_is_exported_from_shared_library() {
          return 0; }\n",
     )
     .unwrap();
-    with_bald_in_dir(
-        &t,
-        "gcc",
-        &[
-            "-O1",
-            "-fPIC",
-            "-shared",
-            "l.c",
-            "-Wl,--defsym=absy=0x1234",
-            "-o",
-            "libl.so",
-        ],
-    );
+    with_bald_in_dir(&t, "gcc", &["-O1", "-fPIC", "-shared", "l.c", "-Wl,--defsym=absy=0x1234", "-o", "libl.so"]);
     let dynsym = readelf_stdout(&["--dyn-syms", "-W"], &t.path("libl.so"));
     assert!(
-        (dynsym.lines()).any(|l| l.split_whitespace().nth(7) == Some("absy")
-            && l.split_whitespace().nth(6) == Some("ABS")),
+        (dynsym.lines())
+            .any(|l| l.split_whitespace().nth(7) == Some("absy") && l.split_whitespace().nth(6) == Some("ABS")),
         "{dynsym}"
     );
     with_bald_in_dir(&t, "gcc", &["-O1", "-fPIC", "m.c", "-L.", "-ll", "-o", "m"]);

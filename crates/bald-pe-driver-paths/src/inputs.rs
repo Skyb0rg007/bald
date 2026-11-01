@@ -73,10 +73,7 @@ pub fn expand_whole_archives<'a>(
         if mode.whole && coff_archive::is_archive(data) {
             let archive = coff_archive::Archive::parse(data)
                 .with_context(|| format!("cannot read archive {}", path.display()))?;
-            let imports = archive
-                .members
-                .iter()
-                .any(|(_, member)| matches!(member, coff_archive::Member::Import(_)));
+            let imports = archive.members.iter().any(|(_, member)| matches!(member, coff_archive::Member::Import(_)));
             for ((offset, member), name) in archive.members.iter().zip(&archive.names) {
                 let bytes = match member {
                     // An import library's import descriptor and terminators:
@@ -85,12 +82,9 @@ pub fn expand_whole_archives<'a>(
                         continue;
                     }
                     coff_archive::Member::Coff(bytes) => *bytes,
-                    coff_archive::Member::Thin(name) => load_thin(
-                        &path
-                            .parent()
-                            .unwrap_or_else(|| std::path::Path::new("."))
-                            .join(name),
-                    )?,
+                    coff_archive::Member::Thin(name) => {
+                        load_thin(&path.parent().unwrap_or_else(|| std::path::Path::new(".")).join(name))?
+                    }
                     coff_archive::Member::Import(import) => {
                         let mut import = coff_archive::parse_short_import(import)?;
                         import.library = bald_input_file_name::of_path(&path).into_owned();
@@ -105,10 +99,7 @@ pub fn expand_whole_archives<'a>(
                 member_path.push(bald_input_file_name::path(name).as_os_str());
                 member_path.push(")");
                 let member_path = PathBuf::from(member_path);
-                origins.insert(
-                    member_path.clone(),
-                    u32::try_from(bald_input_file_name::of_path(&path).len())?,
-                );
+                origins.insert(member_path.clone(), u32::try_from(bald_input_file_name::of_path(&path).len())?);
                 out_paths.push(member_path);
                 out_datas.push(bytes);
                 lazy.push(mode.lazy);
@@ -143,10 +134,7 @@ pub fn unique_whole_imports(
             names.insert(slot);
         }
         if !fresh {
-            let message = format!(
-                "duplicate import symbol `{}` in {}",
-                import.name, import.library
-            );
+            let message = format!("duplicate import symbol `{}` in {}", import.name, import.library);
             if warn {
                 warnings.push(message);
             } else if !allow {
@@ -172,9 +160,7 @@ fn import_helper(bytes: &[u8]) -> bool {
     let mut defined = object
         .symbols
         .iter()
-        .filter(|s| {
-            s.storage_class == bald_coff_types::IMAGE_SYM_CLASS_EXTERNAL && s.section_number > 0
-        })
+        .filter(|s| s.storage_class == bald_coff_types::IMAGE_SYM_CLASS_EXTERNAL && s.section_number > 0)
         .map(|s| object.symbol_name(s))
         .peekable();
     defined.peek().is_some()
@@ -188,18 +174,11 @@ fn import_helper(bytes: &[u8]) -> bool {
 /// `/INCLUDEOPTIONAL` names that some library defines, and the names of
 /// library members and eager objects `/INCLUDEGLOB` matches: the roots
 /// lld-link adds for them, as `/INCLUDE` directives.
-pub fn optional_includes(
-    optional: &[&[u8]],
-    globs: &[String],
-    datas: &[&[u8]],
-) -> Result<Vec<Vec<u8>>> {
+pub fn optional_includes(optional: &[&[u8]], globs: &[String], datas: &[&[u8]]) -> Result<Vec<Vec<u8>>> {
     if optional.is_empty() && globs.is_empty() {
         return Ok(Vec::new());
     }
-    let patterns: Vec<_> = globs
-        .iter()
-        .map(|glob| bald_symbol_pattern::Pattern::parse(glob))
-        .collect();
+    let patterns: Vec<_> = globs.iter().map(|glob| bald_symbol_pattern::Pattern::parse(glob)).collect();
     let mut library = rustc_hash::FxHashSet::default();
     let mut matched = Vec::new();
     let mut seen = rustc_hash::FxHashSet::default();
@@ -219,29 +198,18 @@ pub fn optional_includes(
             && let Ok(object) = bald_coff::CoffObject::parse("", data)
         {
             for symbol in &object.symbols {
-                if symbol.storage_class == bald_coff_types::IMAGE_SYM_CLASS_EXTERNAL
-                    && symbol.section_number != 0
-                {
+                if symbol.storage_class == bald_coff_types::IMAGE_SYM_CLASS_EXTERNAL && symbol.section_number != 0 {
                     consider(object.symbol_name(symbol), &mut matched);
                 }
             }
         }
     }
-    let mut includes: Vec<Vec<u8>> = optional
-        .iter()
-        .copied()
-        .filter(|name| library.contains(*name))
-        .map(<[u8]>::to_vec)
-        .collect();
+    let mut includes: Vec<Vec<u8>> =
+        optional.iter().copied().filter(|name| library.contains(*name)).map(<[u8]>::to_vec).collect();
     includes.extend(matched);
     Ok(includes)
 }
 
 pub fn mode(input: &bald_args_common::Input<'_>, whole_all: bool) -> InputMode {
-    InputMode {
-        binary: input.binary,
-        group: input.group,
-        whole: input.whole_archive || whole_all,
-        lazy: input.lazy,
-    }
+    InputMode { binary: input.binary, group: input.group, whole: input.whole_archive || whole_all, lazy: input.lazy }
 }

@@ -20,12 +20,7 @@ fn rewritten_cie_and_fde_preserve_explicit_numeric_formats() {
                     body.push(0);
                 }
                 let size = body.len() as u32;
-                let mut record = if big {
-                    size.to_be_bytes()
-                } else {
-                    size.to_le_bytes()
-                }
-                .to_vec();
+                let mut record = if big { size.to_be_bytes() } else { size.to_le_bytes() }.to_vec();
                 record.extend(body);
                 let plan = cie(&record, word, big).unwrap().unwrap();
                 assert_eq!(plan.encoding, expected);

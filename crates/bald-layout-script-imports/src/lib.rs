@@ -32,23 +32,16 @@ pub fn add(
     let metadata = &dynamic.metadata;
     let storage = |name: &[u8]| {
         let global = resolution.lookup_idx(name)?;
-        let Definition::Dynamic { weak, source, .. } = resolution.globals[global.index()].def
-        else {
+        let Definition::Dynamic { weak, source, .. } = resolution.globals[global.index()].def else {
             return None;
         };
         dynamic
-            .link_storage(
-                global,
-                weak && (metadata.lld || source.dso().is_none()),
-                &section,
-            )
+            .link_storage(global, weak && (metadata.lld || source.dso().is_none()), &section)
             .map(|(sec, off)| ObjSym::Output(sec, off))
     };
     if !metadata.lld {
         for (name, _) in &metadata.script_dso_definitions {
-            symbols
-                .entry(name.clone())
-                .or_insert_with(|| storage(name).unwrap_or(ObjSym::DefinedOnly));
+            symbols.entry(name.clone()).or_insert_with(|| storage(name).unwrap_or(ObjSym::DefinedOnly));
         }
         return;
     }
@@ -82,16 +75,8 @@ pub fn provided(
     // ordering cannot change the winner. Resolution already computed this
     // monotone demand closure; keep the common default-script path linear.
     let mut names = FxHashSet::default();
-    let unique = sc
-        .symbol_assignments()
-        .filter(|a| a.provide)
-        .all(|a| names.insert(a.name.as_bytes()));
-    if unique
-        && sc
-            .symbol_assignments()
-            .filter(|a| !a.provide)
-            .all(|a| !names.contains(a.name.as_bytes()))
-    {
+    let unique = sc.symbol_assignments().filter(|a| a.provide).all(|a| names.insert(a.name.as_bytes()));
+    if unique && sc.symbol_assignments().filter(|a| !a.provide).all(|a| !names.contains(a.name.as_bytes())) {
         return sc
             .effective_assignments()
             .filter(|a| a.provide && resolution.active_provide(a.name.as_bytes()))
@@ -105,28 +90,19 @@ pub fn provided(
             bald_script_sections::Command::Assign(a) => events.push((&a.expr, Some(a))),
             bald_script_sections::Command::Assert(e, _) => events.push((e, None)),
             bald_script_sections::Command::Output(o) => {
-                for expr in o
-                    .addr
-                    .iter()
-                    .chain(&o.align)
-                    .chain(&o.subalign)
-                    .chain(&o.at)
-                {
+                for expr in o.addr.iter().chain(&o.align).chain(&o.subalign).chain(&o.at) {
                     delayed.insert(events.len());
                     events.push((expr, None));
                 }
                 for c in &o.body {
                     match c {
-                        bald_script_sections::SecCommand::Assign(a) => {
-                            events.push((&a.expr, Some(a)))
-                        }
+                        bald_script_sections::SecCommand::Assign(a) => events.push((&a.expr, Some(a))),
                         bald_script_sections::SecCommand::Data(d) => {
                             // Data expressions are evaluated after inputs open.
                             delayed.insert(events.len());
                             events.push((&d.expr, None));
                         }
-                        bald_script_sections::SecCommand::Input(_)
-                        | bald_script_sections::SecCommand::Fill(_) => {}
+                        bald_script_sections::SecCommand::Input(_) | bald_script_sections::SecCommand::Fill(_) => {}
                     }
                 }
             }
@@ -143,10 +119,7 @@ pub fn provided(
         .into_iter()
         .flatten()
         .filter(|f| f.kind == bald_script_early::FactKind::Reference)
-        .filter_map(|f| {
-            f.assignment
-                .map(|id| (id, (f.value, f.boundary != usize::MAX)))
-        })
+        .filter_map(|f| f.assignment.map(|id| (id, (f.value, f.boundary != usize::MAX))))
         .collect();
     let mut seen = FxHashSet::default();
     let mut reads = FxHashSet::default();
@@ -168,23 +141,15 @@ pub fn provided(
     let mut queue = std::collections::BinaryHeap::new();
     for (index, (_, assignment)) in events.iter().enumerate() {
         let Some(a) = assignment.filter(|a| a.provide) else {
-            queue.push(std::cmp::Reverse((
-                usize::from(delayed.contains(&index)),
-                index,
-            )));
+            queue.push(std::cmp::Reverse((usize::from(delayed.contains(&index)), index)));
             continue;
         };
-        let Some(g) = resolution
-            .lookup(a.name.as_bytes())
-            .filter(|g| matches!(g.def, Definition::LinkerDefined))
+        let Some(g) = resolution.lookup(a.name.as_bytes()).filter(|g| matches!(g.def, Definition::LinkerDefined))
         else {
             continue;
         };
         waiting.entry(a.name.as_bytes()).or_default().push(index);
-        if matches!(
-            g.strong_ref,
-            Some(bald_resolve_types::StrongReference::Forced)
-        ) {
+        if matches!(g.strong_ref, Some(bald_resolve_types::StrongReference::Forced)) {
             queue.push(std::cmp::Reverse((0, index)));
             continue;
         }
@@ -207,10 +172,7 @@ pub fn provided(
             }
             None => {
                 if resolution.lookup_idx(a.name.as_bytes()).is_some_and(|id| {
-                    matches!(
-                        resolution.original_script_defs.get(&id),
-                        Some(Definition::Dynamic { .. })
-                    )
+                    matches!(resolution.original_script_defs.get(&id), Some(Definition::Dynamic { .. }))
                 }) {
                     queue.push(std::cmp::Reverse((1, index)));
                 }

@@ -150,11 +150,7 @@ impl IncrState {
     pub fn encode(&self) -> Vec<u8> {
         let name_bytes = self.globals.iter().map(|g| g.name.len()).sum::<usize>()
             + self.imports.iter().map(|i| i.name.len()).sum::<usize>()
-            + self
-                .local_got
-                .iter()
-                .map(|(name, _)| name.len())
-                .sum::<usize>()
+            + self.local_got.iter().map(|(name, _)| name.len()).sum::<usize>()
             + self.objects.iter().map(|o| o.name.len()).sum::<usize>();
         let mut names = Vec::with_capacity(name_bytes);
         let mut name = |text: &str| -> [u8; 8] {
@@ -169,18 +165,16 @@ impl IncrState {
         for section in &self.sections {
             sections.extend_from_slice(&fixed16(&section.segname));
             sections.extend_from_slice(&fixed16(&section.sectname));
-            sections.extend_from_slice(
-                &(u64::from(section.flags) | (u64::from(section.align_pow2) << 32)).to_le_bytes(),
-            );
+            sections
+                .extend_from_slice(&(u64::from(section.flags) | (u64::from(section.align_pow2) << 32)).to_le_bytes());
             for value in [section.addr, section.offset, section.size, section.cursor] {
                 sections.extend_from_slice(&value.to_le_bytes());
             }
         }
         let mut globals_sorted: Vec<&GlobalState> = self.globals.iter().collect();
         globals_sorted.sort_unstable_by(|left, right| left.name.cmp(&right.name));
-        let index_of: rustc_hash::FxHashMap<&str, u32> = (globals_sorted.iter().enumerate())
-            .map(|(index, global)| (global.name.as_str(), index as u32))
-            .collect();
+        let index_of: rustc_hash::FxHashMap<&str, u32> =
+            (globals_sorted.iter().enumerate()).map(|(index, global)| (global.name.as_str(), index as u32)).collect();
         // How many objects refer to each global, and which each defines.
         let mut users = vec![0u32; globals_sorted.len()];
         let mut defines: Vec<Vec<u32>> = vec![Vec::new(); self.objects.len()];
@@ -217,8 +211,7 @@ impl IncrState {
             globals.extend_from_slice(&copies[index].0.to_le_bytes());
             globals.extend_from_slice(&copies[index].1.to_le_bytes());
             globals.extend_from_slice(&0u32.to_le_bytes());
-            if let Some(list) = (global.definer).and_then(|object| defines.get_mut(object.index()))
-            {
+            if let Some(list) = (global.definer).and_then(|object| defines.get_mut(object.index())) {
                 list.push(index as u32);
             }
         }
@@ -226,15 +219,8 @@ impl IncrState {
         imports_sorted.sort_unstable_by(|left, right| left.name.cmp(&right.name));
         // Selector dependencies use numeric stub addresses, so their pseudo
         // names never enter an object's ordinary import-reference table.
-        let mut import_of = rustc_hash::FxHashMap::with_capacity_and_hasher(
-            imports_sorted.len(),
-            Default::default(),
-        );
-        for (index, import) in imports_sorted
-            .iter()
-            .enumerate()
-            .filter(|(_, i)| i.objc_stub == 0)
-        {
+        let mut import_of = rustc_hash::FxHashMap::with_capacity_and_hasher(imports_sorted.len(), Default::default());
+        for (index, import) in imports_sorted.iter().enumerate().filter(|(_, i)| i.objc_stub == 0) {
             import_of.insert(import.name.as_str(), index as u32);
         }
         let mut import_users = vec![(0u32, 0u32); imports_sorted.len()];
@@ -277,8 +263,7 @@ impl IncrState {
         let mut import_refs = Vec::new();
         let mut has_weak_import_refs = false;
         let mut copy_at = 0usize;
-        for ((object, defined), &copy_count) in self.objects.iter().zip(&defines).zip(&held_counts)
-        {
+        for ((object, defined), &copy_count) in self.objects.iter().zip(&defines).zip(&held_counts) {
             objects.extend_from_slice(&name(&object.name));
             objects.extend_from_slice(&((atoms.len() / ATOM) as u32).to_le_bytes());
             objects.extend_from_slice(&(object.atoms.len() as u32).to_le_bytes());
@@ -303,15 +288,11 @@ impl IncrState {
             }) {
                 import_refs.extend_from_slice(&index.to_le_bytes());
             }
-            objects.extend_from_slice(
-                &((import_refs.len() / IMPORT_REF - start) as u32).to_le_bytes(),
-            );
+            objects.extend_from_slice(&((import_refs.len() / IMPORT_REF - start) as u32).to_le_bytes());
             objects.extend_from_slice(&(copy_at as u32).to_le_bytes());
             objects.extend_from_slice(&(copy_count as u32).to_le_bytes());
             copy_at += copy_count;
-            objects.extend_from_slice(
-                &((selectors.len() / selector_refs::WIDTH) as u32).to_le_bytes(),
-            );
+            objects.extend_from_slice(&((selectors.len() / selector_refs::WIDTH) as u32).to_le_bytes());
             objects.extend_from_slice(&(object.selector_refs.len() as u32).to_le_bytes());
             selectors.extend_from_slice(object.selector_refs.encoded());
             objects.extend_from_slice(&object.commons.to_le_bytes());
@@ -320,17 +301,12 @@ impl IncrState {
                     atoms.extend_from_slice(&value.to_le_bytes());
                 }
                 atoms.extend_from_slice(&atom.out_sec.to_le_bytes());
-                let flags =
-                    atom.section_attrs | u32::from(atom.pinned) | u32::from(atom.shared) << 1;
+                let flags = atom.section_attrs | u32::from(atom.pinned) | u32::from(atom.shared) << 1;
                 atoms.extend_from_slice(&flags.to_le_bytes());
             }
         }
         let local_symbols = self.local_symbol_slots.encoded();
-        let optional: Vec<u8> = self
-            .optional_dylibs
-            .iter()
-            .flat_map(|ordinal| ordinal.to_le_bytes())
-            .collect();
+        let optional: Vec<u8> = self.optional_dylibs.iter().flat_map(|ordinal| ordinal.to_le_bytes()).collect();
         let tables: [(&[u8], usize); TABLES] = [
             (&sections, self.sections.len()),
             (&globals, self.globals.len()),
@@ -347,18 +323,14 @@ impl IncrState {
             (&selectors, selectors.len() / selector_refs::WIDTH),
         ];
         let mut out = Vec::with_capacity(
-            HEADER
-                + CHECKSUM
-                + names.len()
-                + tables.iter().map(|(table, _)| table.len()).sum::<usize>(),
+            HEADER + CHECKSUM + names.len() + tables.iter().map(|(table, _)| table.len()).sum::<usize>(),
         );
         out.extend_from_slice(MAGIC);
         out.extend_from_slice(&self.uuid);
         out.extend_from_slice(&self.strings_used.to_le_bytes());
         out.extend_from_slice(&self.object_bytes.to_le_bytes());
         out.extend_from_slice(
-            &(u64::from(has_weak_import_refs) | (u64::from(self.has_weak_dylib_exports) << 1))
-                .to_le_bytes(),
+            &(u64::from(has_weak_import_refs) | (u64::from(self.has_weak_dylib_exports) << 1)).to_le_bytes(),
         );
         let mut at = HEADER as u64;
         for (table, count) in tables {
@@ -495,19 +467,14 @@ impl<'a> StateView<'a> {
     /// section number they hold names an entry: the accessors index freely.
     fn valid(&self) -> bool {
         let count = |table: usize| self.tables[table].1;
-        let within = |(start, len): (usize, usize), table: usize| {
-            start
-                .checked_add(len)
-                .is_some_and(|end| end <= count(table))
-        };
+        let within =
+            |(start, len): (usize, usize), table: usize| start.checked_add(len).is_some_and(|end| end <= count(table));
         selector_refs::valid(self.tables[12].0)
             && (0..count(11)).all(|index| {
                 let record = self.record(11, LOCAL_SYMBOL_SLOT, index);
                 (u32_at(record, 0) as usize) < self.object_count()
                     && u32_at(record, 4) != 0
-                    && u64_at(record, 8)
-                        .checked_add(u64::from(u32_at(record, 4)) * 8)
-                        .is_some()
+                    && u64_at(record, 8).checked_add(u64::from(u32_at(record, 4)) * 8).is_some()
             })
             && (0..self.object_count()).all(|object| {
                 within(self.object_run(object, 8), 5)
@@ -517,15 +484,11 @@ impl<'a> StateView<'a> {
                     && within(self.object_run(object, 40), 9)
                     && within(self.object_run(object, 48), 12)
             })
-            && (0..count(5))
-                .all(|atom| (u32_at(self.record(5, ATOM, atom), 32) as usize) < count(0))
+            && (0..count(5)).all(|atom| (u32_at(self.record(5, ATOM, atom), 32) as usize) < count(0))
             && (0..count(6)).all(|at| (u32_at(self.record(6, REF, at), 0) as usize) < count(1))
             && (0..count(7)).all(|at| (u32_at(self.record(7, DEF, at), 0) as usize) < count(1))
-            && (0..count(8))
-                .all(|at| (u32_at(self.record(8, IMPORT_REF, at), 0) as usize) < count(2))
-            && (0..count(9)).all(|at| {
-                ((u32_at(self.record(9, WEAK_COPY, at), 0) & !HIDDEN_COPY) as usize) < count(1)
-            })
+            && (0..count(8)).all(|at| (u32_at(self.record(8, IMPORT_REF, at), 0) as usize) < count(2))
+            && (0..count(9)).all(|at| ((u32_at(self.record(9, WEAK_COPY, at), 0) & !HIDDEN_COPY) as usize) < count(1))
     }
 
     fn record(&self, table: usize, width: usize, index: usize) -> &'a [u8] {
@@ -534,17 +497,12 @@ impl<'a> StateView<'a> {
 
     fn name_bytes(&self, field: &[u8]) -> &'a [u8] {
         let (offset, len) = (u32_at(field, 0) as usize, u32_at(field, 4) as usize);
-        self.names
-            .as_bytes()
-            .get(offset..offset + len)
-            .unwrap_or_default()
+        self.names.as_bytes().get(offset..offset + len).unwrap_or_default()
     }
 
     fn name(&self, field: &[u8]) -> &'a str {
         let (offset, len) = (u32_at(field, 0) as usize, u32_at(field, 4) as usize);
-        self.names
-            .get(offset..offset.saturating_add(len))
-            .unwrap_or_default()
+        self.names.get(offset..offset.saturating_add(len)).unwrap_or_default()
     }
 
     pub fn section_count(&self) -> usize {
@@ -693,11 +651,7 @@ impl<'a> StateView<'a> {
         });
         Import {
             name: self.name(record),
-            ordinal: if stub == 0 {
-                u64_at(record, 8) as i64
-            } else {
-                0
-            },
+            ordinal: if stub == 0 { u64_at(record, 8) as i64 } else { 0 },
             weak: stub == 0 && u64_at(record, 16) != 0,
             stub: if stub == 0 { u64_at(record, 24) } else { 0 },
             got: u64_at(record, 32),
@@ -780,10 +734,7 @@ impl<'a> StateView<'a> {
             return (0, 0);
         }
         let record = self.record(4, OBJECT, index);
-        (
-            u32_at(record, field) as usize,
-            u32_at(record, field + 4) as usize,
-        )
+        (u32_at(record, field) as usize, u32_at(record, field + 4) as usize)
     }
 
     /// The live atoms of object `index`.
@@ -813,7 +764,5 @@ pub fn path_beside(cache: &std::path::Path) -> std::path::PathBuf {
 /// The key of an atom: a hash of the bytes naming it.
 pub fn key(name: &[u8]) -> u64 {
     // FNV-1a: stable across builds and hosts, unlike a seeded hasher.
-    name.iter().fold(0xcbf2_9ce4_8422_2325, |hash, &byte| {
-        (hash ^ u64::from(byte)).wrapping_mul(0x0100_0000_01b3)
-    })
+    name.iter().fold(0xcbf2_9ce4_8422_2325, |hash, &byte| (hash ^ u64::from(byte)).wrapping_mul(0x0100_0000_01b3))
 }

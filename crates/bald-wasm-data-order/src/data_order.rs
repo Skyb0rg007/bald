@@ -24,10 +24,7 @@ pub fn rank(name: &str) -> u8 {
 /// appears, segments are stably sorted by [`rank`] and chunks keep input
 /// order within their segment. Returns the start of each segment in `data`,
 /// followed by `data.len()`.
-pub fn by_output_segment<'a>(
-    data: &mut [Ref],
-    segment: impl Fn(Ref) -> (&'a str, bool),
-) -> Vec<usize> {
+pub fn by_output_segment<'a>(data: &mut [Ref], segment: impl Fn(Ref) -> (&'a str, bool)) -> Vec<usize> {
     let mut ids = HashMap::<_, u32>::new();
     let mut segments: Vec<(u8, usize)> = Vec::new();
     let members: Vec<u32> = data
@@ -134,9 +131,7 @@ mod tests {
                 let mut expected: Vec<_> = (0..count as u32).collect();
                 expected.sort_by_key(|&id| segments[id as usize].0);
                 assert_eq!(rank_order(&segments), expected);
-                let fingerprint = expected
-                    .iter()
-                    .fold(0u64, |h, &id| h.wrapping_mul(31).wrapping_add(id.into()));
+                let fingerprint = expected.iter().fold(0u64, |h, &id| h.wrapping_mul(31).wrapping_add(id.into()));
                 let start = Instant::now();
                 for _ in 0..iterations {
                     black_box(rank_order(black_box(&segments)));
@@ -173,13 +168,7 @@ mod tests {
 
     #[test]
     fn tls_flag_separates_equal_names_and_ordered_input_stays() {
-        let names = [
-            (".rodata", false),
-            (".data", false),
-            (".tdata", false),
-            (".tdata", true),
-            (".tdata", true),
-        ];
+        let names = [(".rodata", false), (".data", false), (".tdata", false), (".tdata", true), (".tdata", true)];
         let (data, starts) = order(&names);
         assert_eq!(data, [(0, 0), (0, 1), (0, 2), (1, 0), (1, 1)]);
         assert_eq!(starts, [0, 1, 2, 3, 5]);

@@ -8,10 +8,7 @@ fn note(data: &[u8]) -> Note<'_> {
     Note {
         path: "input.o".into(),
         size: data.len() as u64,
-        time: NoteTime {
-            mtime_ns: 1,
-            stamp: 1,
-        },
+        time: NoteTime { mtime_ns: 1, stamp: 1 },
         racy: false,
         data,
         stable: true,
@@ -23,11 +20,7 @@ fn record(data: &[u8]) -> Captured<'_> {
         path: "input.o",
         source: data,
         hash: 42,
-        jobs: vec![SectionCopyRecord::new(
-            SectionId::from_usize_unchecked(2),
-            4096,
-            16,
-        )],
+        jobs: vec![SectionCopyRecord::new(SectionId::from_usize_unchecked(2), 4096, 16)],
     }
 }
 #[test]
@@ -56,10 +49,7 @@ fn blueprint_is_bound_to_the_generation_namespace_and_its_exact_payload() {
     trailing.push(0);
     codec::publish(&compact, &trailing).unwrap();
     assert!(codec::load(&compact, [3; 16], 7).is_none());
-    std::fs::File::create(codec::path(&compact))
-        .unwrap()
-        .set_len((16 << 20) + 1)
-        .unwrap();
+    std::fs::File::create(codec::path(&compact)).unwrap().set_len((16 << 20) + 1).unwrap();
     assert!(codec::load(&compact, [3; 16], 7).is_none());
 }
 #[test]
@@ -67,13 +57,5 @@ fn publication_requires_the_same_source_view_and_unambiguous_names() {
     let source = vec![1u8; 80];
     let other = source.clone();
     assert!(codec::prepare([3; 16], 7, vec![record(&source)], &[note(&other)]).is_none());
-    assert!(
-        codec::prepare(
-            [3; 16],
-            7,
-            vec![record(&source), record(&source)],
-            &[note(&source)]
-        )
-        .is_none()
-    );
+    assert!(codec::prepare([3; 16], 7, vec![record(&source), record(&source)], &[note(&source)]).is_none());
 }

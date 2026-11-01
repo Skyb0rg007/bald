@@ -24,11 +24,7 @@ fn check(source: &str, script: &str, flags: &[&str]) -> Vec<u8> {
         .arg(t.path("image"))
         .output()
         .unwrap();
-    assert!(
-        output.status.success(),
-        "{}",
-        String::from_utf8_lossy(&output.stderr)
-    );
+    assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
     std::fs::read(t.path("image")).unwrap()
 }
 fn u64_at(b: &[u8], n: usize) -> u64 {
@@ -42,10 +38,7 @@ fn section(image: &[u8], name: &[u8]) -> (u64, u64) {
     for index in 0..count {
         let at = start + index * 64;
         let offset = u32::from_le_bytes(image[at..at + 4].try_into().unwrap()) as usize;
-        let end = image[names + offset..]
-            .iter()
-            .position(|&b| b == 0)
-            .unwrap();
+        let end = image[names + offset..].iter().position(|&b| b == 0).unwrap();
         if &image[names + offset..names + offset + end] == name {
             return (u64_at(image, at + 16), u64_at(image, at + 32));
         }
@@ -76,9 +69,7 @@ fn nobits_data_expressions_are_not_evaluated() {
     for kind in ["(NOLOAD)", ""] {
         check(
             ".globl _start\n_start: ret\n.section .mybss,\"aw\",@nobits\n.zero 8\n",
-            &format!(
-                "SECTIONS {{ . = 0x10000; .text : {{ *(.text) }} .mybss {kind} : {{ QUAD(.) *(.mybss) }} }}"
-            ),
+            &format!("SECTIONS {{ . = 0x10000; .text : {{ *(.text) }} .mybss {kind} : {{ QUAD(.) *(.mybss) }} }}"),
             &["--flavor=ld.lld"],
         );
     }
@@ -140,17 +131,11 @@ fn generated_relocations_follow_script_prefix() {
     if !elf_x86_64_host() {
         return;
     }
-    for (prefix, address, padding) in [
-        ("QUAD(0)", "ALIGN(16)", 8),
-        (". = ALIGN(16);", "ALIGN(16)", 0),
-        (". = ALIGN(16);", "0x20018", 8),
-    ] {
+    for (prefix, address, padding) in
+        [("QUAD(0)", "ALIGN(16)", 8), (". = ALIGN(16);", "ALIGN(16)", 0), (". = ALIGN(16);", "0x20018", 8)]
+    {
         let mut t = TestDir::new();
-        let obj = t.obj(
-            "rela.s",
-            ".globl _start\n_start: ret\n.data\n.quad _start,_start\n",
-            &[],
-        );
+        let obj = t.obj("rela.s", ".globl _start\n_start: ret\n.data\n.quad _start,_start\n", &[]);
         for lld in [false, true] {
             let exe = if lld {
                 let p = t.path("ld.lld");
@@ -170,16 +155,8 @@ fn generated_relocations_follow_script_prefix() {
                 .arg(t.path("image"))
                 .output()
                 .unwrap();
-            assert!(
-                out.status.success(),
-                "{}",
-                String::from_utf8_lossy(&out.stderr)
-            );
-            let out = Command::new("readelf")
-                .arg("-dW")
-                .arg(t.path("image"))
-                .output()
-                .unwrap();
+            assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
+            let out = Command::new("readelf").arg("-dW").arg(t.path("image")).output().unwrap();
             let text = String::from_utf8_lossy(&out.stdout);
             let image = std::fs::read(t.path("image")).unwrap();
             let rela = section(&image, b".rela.dyn");
@@ -195,11 +172,7 @@ fn generated_relocations_follow_script_prefix() {
             assert_eq!(u64::from_str_radix(address, 16).unwrap(), expected);
             assert_eq!(section(&image, b".dynsym").1, 24);
 
-            assert!(
-                text.lines()
-                    .any(|l| l.contains("(RELASZ)") && l.contains("48 (bytes)")),
-                "{text}"
-            );
+            assert!(text.lines().any(|l| l.contains("(RELASZ)") && l.contains("48 (bytes)")), "{text}");
         }
     }
 }

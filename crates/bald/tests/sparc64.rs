@@ -72,24 +72,12 @@ fn static_dynamic_and_position_independent_programs_run() {
     // The PLT is writable code, 256-byte aligned, and it is what
     // DT_PLTGOT names: there is no .got.plt.
     let sections = t.readelf(&["-S"], "pie");
-    let plt = sections
-        .lines()
-        .find(|line| line.contains(" .plt "))
-        .expect(".plt");
-    assert!(
-        plt.contains(" WAX ") && plt.trim_end().ends_with("256"),
-        "{plt}"
-    );
+    let plt = sections.lines().find(|line| line.contains(" .plt ")).expect(".plt");
+    assert!(plt.contains(" WAX ") && plt.trim_end().ends_with("256"), "{plt}");
     assert!(!sections.contains(".got.plt"), "{sections}");
     let dynamic = t.readelf(&["-d"], "pie");
-    let pltgot = dynamic
-        .lines()
-        .find(|line| line.contains("(PLTGOT)"))
-        .expect("DT_PLTGOT");
-    assert!(
-        pltgot.ends_with(&format!("{:#x}", t.section("pie", ".plt").expect(".plt").0)),
-        "{pltgot}"
-    );
+    let pltgot = dynamic.lines().find(|line| line.contains("(PLTGOT)")).expect("DT_PLTGOT");
+    assert!(pltgot.ends_with(&format!("{:#x}", t.section("pie", ".plt").expect(".plt").0)), "{pltgot}");
     // An absolute address cannot go into a PIE.
     t.cc(&["-O2", "-fno-pic", "-c", "hello.c", "-o", "abs.o"]);
     let error = t.fails(&["-pie", "abs.o", "-o", "bad"]);
@@ -130,10 +118,7 @@ fn a_library_call_to_its_own_export_can_be_interposed() {
     let Some(t) = setup() else {
         return;
     };
-    t.write(
-        "ilib.c",
-        "int helper(int x) { return x + 1; }\nint compute(int x) { return helper(x) * 10; }\n",
-    );
+    t.write("ilib.c", "int helper(int x) { return x + 1; }\nint compute(int x) { return helper(x) * 10; }\n");
     t.write("ipre.c", "int helper(int x) { return x + 1000; }\n");
     t.write(
         "imain.c",
@@ -174,17 +159,8 @@ fn every_tls_model_links_statically_dynamically_and_in_a_library() {
     t.write("def.c", "__thread int ext = 1000;\n");
     t.cc(&["-O2", "-fPIE", "-c", "main.c", "def.c"]);
     t.cc(&["-fPIC", "-shared", "def.c", "-o", "libdef.so"]);
-    for model in [
-        "global-dynamic",
-        "local-dynamic",
-        "initial-exec",
-        "local-exec",
-    ] {
-        let pic = if model == "local-exec" {
-            "-fPIE"
-        } else {
-            "-fPIC"
-        };
+    for model in ["global-dynamic", "local-dynamic", "initial-exec", "local-exec"] {
+        let pic = if model == "local-exec" { "-fPIE" } else { "-fPIC" };
         let flag = format!("-ftls-model={model}");
         let object = format!("{model}.o");
         let ext = format!("{model}-ext.o");
@@ -196,16 +172,7 @@ fn every_tls_model_links_statically_dynamically_and_in_a_library() {
         // libc.a has no __tls_get_addr to call.
         for mode in ["-static", "-no-pie", "-pie"] {
             let exe = format!("{model}{mode}");
-            t.cc(&[
-                mode,
-                &object,
-                &ext,
-                "main.o",
-                "def.o",
-                "-o",
-                &exe,
-                "-lpthread",
-            ]);
+            t.cc(&[mode, &object, &ext, "main.o", "def.o", "-o", &exe, "-lpthread"]);
             t.expect(&exe, "1048 1048\n");
         }
         if model != "local-exec" {
@@ -219,18 +186,11 @@ fn every_tls_model_links_statically_dynamically_and_in_a_library() {
         }
     }
     let relocs = relocations(&t, "libglobaldynamic.so");
-    for want in [
-        "R_SPARC_TLS_DTPMOD64 ext",
-        "R_SPARC_TLS_DTPOFF64 ext",
-        "R_SPARC_JMP_SLOT __tls_get_addr",
-    ] {
+    for want in ["R_SPARC_TLS_DTPMOD64 ext", "R_SPARC_TLS_DTPOFF64 ext", "R_SPARC_JMP_SLOT __tls_get_addr"] {
         assert!(relocs.iter().any(|r| r == want), "{want}: {relocs:?}");
     }
     let relocs = relocations(&t, "libinitialexec.so");
-    assert!(
-        relocs.iter().any(|r| r == "R_SPARC_TLS_TPOFF64 gd_var"),
-        "{relocs:?}"
-    );
+    assert!(relocs.iter().any(|r| r == "R_SPARC_TLS_TPOFF64 gd_var"), "{relocs:?}");
     // Variant 2: the block sits just below the thread pointer.
     assert!(t.readelf(&["-l"], "local-exec-static").contains("TLS"));
 }
@@ -274,14 +234,9 @@ fn a_plt_past_the_small_entries_binds_lazily_and_eagerly() {
     };
     const N: usize = 33_000;
     let mut lib = String::from("\t.text\n");
-    let mut calls = String::from(
-        "\t.text\n\t.global call_all\ncall_all:\n\tsave %sp, -176, %sp\n\tmov 0, %l0\n",
-    );
+    let mut calls = String::from("\t.text\n\t.global call_all\ncall_all:\n\tsave %sp, -176, %sp\n\tmov 0, %l0\n");
     for i in 0..N {
-        lib.push_str(&format!(
-            "\t.global f{i}\n\t.type f{i}, #function\nf{i}:\n\tretl\n\t mov {}, %o0\n",
-            i % 7
-        ));
+        lib.push_str(&format!("\t.global f{i}\n\t.type f{i}, #function\nf{i}:\n\tretl\n\t mov {}, %o0\n", i % 7));
         calls.push_str(&format!("\tcall f{i}\n\t nop\n\tadd %l0, %o0, %l0\n"));
     }
     calls.push_str("\tret\n\t restore %l0, 0, %o0\n");
@@ -303,16 +258,11 @@ int main(void) {
 "#,
     );
     let want: usize = (0..N).map(|i| i % 7).sum::<usize>()
-        + 10 * [0, 32763, 32764, 32900, 32999]
-            .iter()
-            .map(|i| i % 7)
-            .sum::<usize>();
+        + 10 * [0, 32763, 32764, 32900, 32999].iter().map(|i| i % 7).sum::<usize>();
     let want = format!("{want}\n");
     t.cc(&["-shared", "big.s", "-o", "libbig.so"]);
     for (exe, mode) in [("lazy", "-Wl,-z,lazy"), ("now", "-Wl,-z,now")] {
-        t.cc(&[
-            "-no-pie", mode, "main.c", "calls.s", "-L.", "-lbig", "-o", exe,
-        ]);
+        t.cc(&["-no-pie", mode, "main.c", "calls.s", "-L.", "-lbig", "-o", exe]);
         t.expect(exe, &want);
     }
     let (out, code) = t.run("lazy", &[("LD_BIND_NOT", "1")]);
@@ -320,10 +270,7 @@ int main(void) {
     // A large entry's JMP_SLOT names its data word, with minus the
     // address of its `call` as the addend.
     let relocs = t.readelf(&["-r"], "lazy");
-    let large = relocs
-        .lines()
-        .filter(|line| line.contains("R_SPARC_JMP_SLOT") && line.contains(" - "))
-        .count();
+    let large = relocs.lines().filter(|line| line.contains("R_SPARC_JMP_SLOT") && line.contains(" - ")).count();
     // Every import past the first 32764 is large.
     assert!((N - 32764..N).contains(&large), "{large} large entries");
 }
@@ -344,12 +291,7 @@ fn every_relocation_form_computes_its_value() {
     // R_SPARC_OLO10's second addend rides in r_info, and -r keeps it.
     t.cc(&["-r", "relocs.o", "abs.o", "-o", "partial.o"]);
     let relocs = t.readelf(&["-r"], "partial.o");
-    assert!(
-        relocs
-            .lines()
-            .any(|line| line.contains("R_SPARC_OLO10") && line.ends_with("+ 18")),
-        "{relocs}"
-    );
+    assert!(relocs.lines().any(|line| line.contains("R_SPARC_OLO10") && line.ends_with("+ 18")), "{relocs}");
     t.cc(&["-static", "partial.o", "main.c", "-o", "relinked"]);
     t.expect("relinked", "relocations ok\n");
 }
@@ -371,10 +313,7 @@ fn options_and_header_flags() {
     t.write("tso.s", "\t.text\n\t.global tso\ntso:\tretl\n\t nop\n");
     t.cc(&["-c", "-Wa,-TSO", "tso.s"]);
     t.cc(&["hello.o", "tso.o", "-o", "tso"]);
-    assert!(
-        t.readelf(&["-h"], "tso")
-            .contains("Flags:                             0x0")
-    );
+    assert!(t.readelf(&["-h"], "tso").contains("Flags:                             0x0"));
     // A little-endian byte order is not this target's.
     let error = t.fails(&["hello.o", "-Wl,-EL", "-o", "le"]);
     assert!(error.contains("-EL does not match"), "{error}");
@@ -387,10 +326,7 @@ fn clang_cxx(t: &Cross) -> Option<PathBuf> {
     if !libstdcxx.exists() {
         return None;
     }
-    t.write(
-        "probe.cc",
-        "int probe() { try { throw 1; } catch (int) {} return 0; }\n",
-    );
+    t.write("probe.cc", "int probe() { try { throw 1; } catch (int) {} return 0; }\n");
     Command::new("clang++")
         .args(cxx_flags())
         .args(["-c", "probe.cc", "-o", "probe.o"])
@@ -401,11 +337,7 @@ fn clang_cxx(t: &Cross) -> Option<PathBuf> {
 }
 
 fn cxx_flags() -> [&'static str; 3] {
-    [
-        "--target=sparc64-linux-gnu",
-        "--sysroot=/usr/sparc64-linux-gnu",
-        "-nostdinc++",
-    ]
+    ["--target=sparc64-linux-gnu", "--sysroot=/usr/sparc64-linux-gnu", "-nostdinc++"]
 }
 
 const THROWER: &str = r"
@@ -446,27 +378,11 @@ fn cxx_exceptions_unwind_across_a_library_and_through_gc_icf_and_relocatable_lin
     t.write("thrower.cc", THROWER);
     t.write("catcher.cc", CATCHER);
     let clang = |args: &[&str]| {
-        let out = Command::new("clang++")
-            .args(cxx_flags())
-            .args(args)
-            .current_dir(t.dir.path())
-            .output()
-            .unwrap();
-        assert!(
-            out.status.success(),
-            "{}",
-            String::from_utf8_lossy(&out.stderr)
-        );
+        let out = Command::new("clang++").args(cxx_flags()).args(args).current_dir(t.dir.path()).output().unwrap();
+        assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
     };
     clang(&["-fPIC", "-O2", "-c", "thrower.cc", "-o", "thrower-pic.o"]);
-    clang(&[
-        "-g",
-        "-O2",
-        "-ffunction-sections",
-        "-c",
-        "thrower.cc",
-        "catcher.cc",
-    ]);
+    clang(&["-g", "-O2", "-ffunction-sections", "-c", "thrower.cc", "catcher.cc"]);
     t.cc(&["-shared", "thrower-pic.o", libstdcxx, "-o", "libthrower.so"]);
     t.cc(&["catcher.o", "-L.", "-lthrower", libstdcxx, "-o", "dso"]);
     t.expect("dso", "caught 35\n");
@@ -499,14 +415,8 @@ fn size32_is_the_size_of_the_definition_wherever_it_lives() {
     let Some(t) = setup() else {
         return;
     };
-    t.write(
-        "szlib.s",
-        ".data\n.globl dsovar\n.type dsovar,#object\n.size dsovar, 24\ndsovar: .skip 24\n",
-    );
-    t.write(
-        "szother.s",
-        ".data\n.globl other\n.type other,#object\n.size other, 12\nother: .skip 12\n",
-    );
+    t.write("szlib.s", ".data\n.globl dsovar\n.type dsovar,#object\n.size dsovar, 24\ndsovar: .skip 24\n");
+    t.write("szother.s", ".data\n.globl other\n.type other,#object\n.size other, 12\nother: .skip 12\n");
     t.write(
         "szmain.s",
         ".data\n.globl own\n.type own,#object\n.size own, 40\nown: .skip 40\n\
@@ -531,17 +441,7 @@ fn size32_is_the_size_of_the_definition_wherever_it_lives() {
     t.cc(&["-c", "szlib.s", "szother.s", "szmain.s"]);
     t.cc(&["-shared", "szlib.o", "-o", "libsz.so"]);
     for (exe, mode) in [("sznopie", "-no-pie"), ("szpie", "-pie")] {
-        t.cc(&[
-            mode,
-            "-fPIE",
-            "szcheck.c",
-            "szmain.o",
-            "szother.o",
-            "-L.",
-            "-lsz",
-            "-o",
-            exe,
-        ]);
+        t.cc(&[mode, "-fPIE", "szcheck.c", "szmain.o", "szother.o", "-L.", "-lsz", "-o", exe]);
         t.expect(exe, "40 12 14 20 24 41 24\n");
     }
 }
@@ -581,8 +481,7 @@ fn gotdata_loads_beyond_reach_keep_their_got_slot() {
     let far = t.symbol("gdop", "far").unwrap();
     let relocs = t.readelf(&["-r"], "gdop");
     assert!(
-        relocs.lines().any(|line| line.contains("R_SPARC_RELATIVE")
-            && line.trim_end().ends_with(&format!(" {far:x}"))),
+        relocs.lines().any(|line| line.contains("R_SPARC_RELATIVE") && line.trim_end().ends_with(&format!(" {far:x}"))),
         "{relocs}"
     );
 }
@@ -638,17 +537,7 @@ fn non_pic_personality_pointers_reach_imported_routines() {
         return;
     };
     t.write("unwind.c", FORCED_UNWIND);
-    t.cc(&[
-        "-O2",
-        "-fno-pie",
-        "-no-pie",
-        "-fexceptions",
-        "-shared-libgcc",
-        "unwind.c",
-        "-o",
-        "unwind",
-        "-lgcc_s",
-    ]);
+    t.cc(&["-O2", "-fno-pie", "-no-pie", "-fexceptions", "-shared-libgcc", "unwind.c", "-o", "unwind", "-lgcc_s"]);
     t.expect("unwind", "cleanup 7\nend of stack\n");
 }
 
@@ -663,8 +552,5 @@ fn local_dynamic_offset_of_another_modules_thread_local_is_refused() {
     let Some(t) = setup() else {
         return;
     };
-    bald_test_support_dynamic::elf_cross_dynamic::local_dynamic_external_refused(
-        &t,
-        "R_SPARC_TLS_LDO_HIX22",
-    );
+    bald_test_support_dynamic::elf_cross_dynamic::local_dynamic_external_refused(&t, "R_SPARC_TLS_LDO_HIX22");
 }

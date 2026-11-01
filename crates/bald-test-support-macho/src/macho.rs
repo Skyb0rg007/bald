@@ -41,12 +41,7 @@ pub fn have_tools() -> bool {
     have_arm64_clang()
         && ["llvm-objdump", "llvm-nm", "llvm-dwarfdump"]
             .iter()
-            .all(|tool| {
-                llvm_tool(tool)
-                    .arg("--version")
-                    .output()
-                    .is_ok_and(|output| output.status.success())
-            })
+            .all(|tool| llvm_tool(tool).arg("--version").output().is_ok_and(|output| output.status.success()))
 }
 
 pub fn have_clangxx() -> bool {
@@ -55,27 +50,16 @@ pub fn have_clangxx() -> bool {
 
 /// Panic with `what` and the child's stderr unless it exited successfully.
 pub fn assert_success(out: &Output, what: &str) {
-    assert!(
-        out.status.success(),
-        "{what}: {}",
-        String::from_utf8_lossy(&out.stderr)
-    );
+    assert!(out.status.success(), "{what}: {}", String::from_utf8_lossy(&out.stderr));
 }
 
 pub fn file_headers(path: &Path) -> String {
-    if let Ok(output) = llvm_tool("llvm-readobj")
-        .args(["--file-headers"])
-        .arg(path)
-        .output()
+    if let Ok(output) = llvm_tool("llvm-readobj").args(["--file-headers"]).arg(path).output()
         && output.status.success()
     {
         return String::from_utf8_lossy(&output.stdout).into_owned();
     }
-    let output = llvm_tool("llvm-objdump")
-        .args(["--macho", "--private-header"])
-        .arg(path)
-        .output()
-        .unwrap();
+    let output = llvm_tool("llvm-objdump").args(["--macho", "--private-header"]).arg(path).output().unwrap();
     assert_success(&output, "cannot read Mach-O header");
     String::from_utf8_lossy(&output.stdout).into_owned()
 }
@@ -92,9 +76,7 @@ impl Default for Md {
 
 impl Md {
     pub fn new() -> Self {
-        Md {
-            dir: tempfile::tempdir().unwrap(),
-        }
+        Md { dir: tempfile::tempdir().unwrap() }
     }
     pub fn path(&self, n: &str) -> PathBuf {
         self.dir.path().join(n)
@@ -121,9 +103,7 @@ impl Md {
     /// linker input, writes nothing and still exits 0.
     pub fn compile(&self, compiler: &[&str], name: &str, src: &str, flags: &[&str]) -> PathBuf {
         assert!(
-            Path::new(name)
-                .extension()
-                .is_some_and(|e| ["c", "cpp", "S", "s", "m"].iter().any(|x| e == *x)),
+            Path::new(name).extension().is_some_and(|e| ["c", "cpp", "S", "s", "m"].iter().any(|x| e == *x)),
             "compile({name:?}): source name needs a source extension",
         );
         let s = self.path(name);
@@ -153,21 +133,11 @@ impl Md {
         let s = self.path(name);
         std::fs::write(&s, src).unwrap();
         let exe = s.with_extension("");
-        let mut compiler = Command::new(if cfg!(target_os = "macos") {
-            "xcrun"
-        } else {
-            "clang"
-        });
+        let mut compiler = Command::new(if cfg!(target_os = "macos") { "xcrun" } else { "clang" });
         if cfg!(target_os = "macos") {
             compiler.arg("clang");
         }
-        let out = compiler
-            .args(flags)
-            .arg(&s)
-            .arg("-o")
-            .arg(&exe)
-            .output()
-            .unwrap();
+        let out = compiler.args(flags).arg(&s).arg("-o").arg(&exe).output().unwrap();
         assert_success(&out, "clang");
         exe
     }
@@ -183,13 +153,7 @@ impl Md {
     /// Link a named output (e.g. a .dylib) with extra flags.
     pub fn link_to(&self, out_name: &str, objs: &[&Path], extra: &[&str]) -> (PathBuf, Output) {
         let out_path = self.path(out_name);
-        let out = link_command()
-            .arg("-o")
-            .arg(&out_path)
-            .args(extra)
-            .args(objs)
-            .output()
-            .unwrap();
+        let out = link_command().arg("-o").arg(&out_path).args(extra).args(objs).output().unwrap();
         (out_path, out)
     }
     /// [`Md::link`], asserting that it succeeds.
@@ -227,10 +191,7 @@ pub fn can_execute_macho() -> bool {
 
 /// The SDK holding libSystem.tbd — anything that calls into libc needs it.
 pub fn sdk_path() -> Option<String> {
-    let o = Command::new("xcrun")
-        .args(["--show-sdk-path"])
-        .output()
-        .ok()?;
+    let o = Command::new("xcrun").args(["--show-sdk-path"]).output().ok()?;
     let p = String::from_utf8_lossy(&o.stdout).trim().to_string();
     (o.status.success() && !p.is_empty()).then_some(p)
 }
@@ -246,11 +207,7 @@ pub struct Sdk {
 impl Sdk {
     /// The SDK, if there is one; says nothing when there is not.
     pub fn probe() -> Option<Sdk> {
-        sdk_path().map(|path| Sdk {
-            lib_dir: format!("{path}/usr/lib"),
-            path,
-            _stand_in: None,
-        })
+        sdk_path().map(|path| Sdk { lib_dir: format!("{path}/usr/lib"), path, _stand_in: None })
     }
     /// The SDK, or a skip notice.
     pub fn find() -> Option<Sdk> {
@@ -327,11 +284,7 @@ impl Sdk {
             std::fs::write(lib.join(name), &tbd).unwrap();
         }
         let path = root.to_str().unwrap().to_owned();
-        Sdk {
-            lib_dir: format!("{path}/usr/lib"),
-            path,
-            _stand_in: Some(dir),
-        }
+        Sdk { lib_dir: format!("{path}/usr/lib"), path, _stand_in: Some(dir) }
     }
 
     /// The installed SDK, or else [`Sdk::stand_in`]: for tests that only
@@ -352,9 +305,7 @@ pub fn native_sdk() -> Option<Sdk> {
 
 /// Run a linked program, capturing its output.
 pub fn run(exe: &Path) -> Output {
-    Command::new(exe)
-        .output()
-        .unwrap_or_else(|e| panic!("cannot run {}: {e}", exe.display()))
+    Command::new(exe).output().unwrap_or_else(|e| panic!("cannot run {}: {e}", exe.display()))
 }
 
 /// The exit code of a linked program.
@@ -367,10 +318,7 @@ pub fn exit_code(exe: &Path) -> Option<i32> {
 /// `llvm-objdump --bind`/`--rebase` read only the classic opcode streams, so
 /// chained fixups need `dyld_info` or `--chained-fixups`.
 pub fn fixups_text(exe: &Path) -> String {
-    if let Ok(o) = Command::new("dyld_info")
-        .args(["-fixups"])
-        .arg(exe)
-        .output()
+    if let Ok(o) = Command::new("dyld_info").args(["-fixups"]).arg(exe).output()
         && o.status.success()
     {
         return String::from_utf8_lossy(&o.stdout).to_string();
@@ -394,11 +342,7 @@ pub fn ld64() -> PathBuf {
 
 /// `llvm-objdump args path`, stdout as text.
 pub fn objdump(args: &[&str], path: &Path) -> String {
-    let out = llvm_tool("llvm-objdump")
-        .args(args)
-        .arg(path)
-        .output()
-        .unwrap();
+    let out = llvm_tool("llvm-objdump").args(args).arg(path).output().unwrap();
     String::from_utf8_lossy(&out.stdout).into_owned()
 }
 

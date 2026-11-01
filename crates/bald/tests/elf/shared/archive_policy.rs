@@ -8,21 +8,9 @@ fn audit_archive_policy(dso_provider: bool, visibility: &str) {
         return;
     }
     let mut t = TestDir::new();
-    let entry = t.obj(
-        "entry.c",
-        "int anchor(void); int entry(void) { return anchor(); }",
-        &["-fPIC"],
-    );
-    let anchor = t.obj(
-        "anchor.c",
-        "int choose(void); int anchor(void) { return choose(); }",
-        &["-fPIC"],
-    );
-    let early = t.obj(
-        "early.c",
-        "int choose(void) { return 11; } int companion = 1;",
-        &["-fPIC"],
-    );
+    let entry = t.obj("entry.c", "int anchor(void); int entry(void) { return anchor(); }", &["-fPIC"]);
+    let anchor = t.obj("anchor.c", "int choose(void); int anchor(void) { return choose(); }", &["-fPIC"]);
+    let early = t.obj("early.c", "int choose(void) { return 11; } int companion = 1;", &["-fPIC"]);
     let late = t.obj(
         "late.c",
         &format!(
@@ -38,12 +26,7 @@ fn audit_archive_policy(dso_provider: bool, visibility: &str) {
         t.archive("liblate.a", &[&anchor, &late], "rcs")
     };
     let provider = t.path("libprovider.so");
-    checked(
-        Command::new("ld.bfd")
-            .args(["-shared", "-soname", "libprovider.so", "-o"])
-            .arg(&provider)
-            .arg(&early),
-    );
+    checked(Command::new("ld.bfd").args(["-shared", "-soname", "libprovider.so", "-o"]).arg(&provider).arg(&early));
     let inputs = if dso_provider {
         vec![entry, early_archive, late_archive, provider]
     } else {
@@ -52,38 +35,15 @@ fn audit_archive_policy(dso_provider: bool, visibility: &str) {
     let bald_lld = t.path("ld.lld");
     bald_test_support_base::fs::make_file_link(bald_executable(), &bald_lld).unwrap();
     let output = t.path("libpolicy.so");
-    let main = t.obj(
-        "main.c",
-        "int entry(void); int main(void) { return entry(); }",
-        &[],
-    );
+    let main = t.obj("main.c", "int entry(void); int main(void) { return entry(); }", &[]);
     let runner = t.path("runner");
     for lld in [false, true] {
-        let reference = if lld {
-            reference_lld_path(Flavor::LdLld)
-        } else {
-            PathBuf::from("ld.bfd")
-        };
-        let args = [
-            "-shared",
-            "-soname",
-            "libpolicy.so",
-            "-rpath",
-            "$ORIGIN",
-            "-o",
-        ];
-        checked(
-            Command::new(reference)
-                .args(args)
-                .arg(&output)
-                .args(&inputs),
-        );
+        let reference = if lld { reference_lld_path(Flavor::LdLld) } else { PathBuf::from("ld.bfd") };
+        let args = ["-shared", "-soname", "libpolicy.so", "-rpath", "$ORIGIN", "-o"];
+        checked(Command::new(reference).args(args).arg(&output).args(&inputs));
         let expected_exports = lld || (!dso_provider && visibility == "default");
         let expected_value = if lld || dso_provider { 11 } else { 22 };
-        assert_eq!(
-            dynsym_defines(&readelf_ok(&["--dyn-syms", "--wide"], &output), "choose"),
-            expected_exports
-        );
+        assert_eq!(dynsym_defines(&readelf_ok(&["--dyn-syms", "--wide"], &output), "choose"), expected_exports);
         checked(
             Command::new("cc")
                 .arg(&main)
@@ -104,16 +64,8 @@ fn audit_archive_policy(dso_provider: bool, visibility: &str) {
                 } else if output.exists() {
                     std::fs::remove_file(&output).unwrap();
                 }
-                let mut command = Command::new(if lld {
-                    bald_lld.clone()
-                } else {
-                    bald_executable()
-                });
-                command
-                    .env("BALD_CACHE", "off")
-                    .args(args)
-                    .arg(&output)
-                    .args(&inputs);
+                let mut command = Command::new(if lld { bald_lld.clone() } else { bald_executable() });
+                command.env("BALD_CACHE", "off").args(args).arg(&output).args(&inputs);
                 if no_fork {
                     command.arg("--no-fork");
                 }
@@ -177,23 +129,9 @@ fn ld_lld_nested_members_preserve_depth_first_causes() {
         ("c.s", ".globl c\nc: call d\njmp a\n"),
     ];
     for (name, text) in sources {
-        t.obj(
-            name,
-            &format!(".text\n{text}.section .note.GNU-stack,\"\",@progbits\n"),
-            &[],
-        );
+        t.obj(name, &format!(".text\n{text}.section .note.GNU-stack,\"\",@progbits\n"), &[]);
     }
-    t.archive(
-        "nested.a",
-        &[
-            &t.path("a.o"),
-            &t.path("b.o"),
-            &t.path("x.o"),
-            &t.path("d.o"),
-            &t.path("c.o"),
-        ],
-        "rcs",
-    );
+    t.archive("nested.a", &[&t.path("a.o"), &t.path("b.o"), &t.path("x.o"), &t.path("d.o"), &t.path("c.o")], "rcs");
     t.obj("main.s", ".text\n.globl _start\n_start: call c\nmov %eax,%edi\nmov $60,%eax\nsyscall\n.section .note.GNU-stack,\"\",@progbits\n", &[]);
     let bald_lld = t.path("ld.lld");
     bald_test_support_base::fs::make_file_link(bald_executable(), &bald_lld).unwrap();
@@ -207,26 +145,16 @@ fn ld_lld_nested_members_preserve_depth_first_causes() {
     ];
     expected.sort_unstable();
     let mut bald_causes = None;
-    for (index, (linker, no_fork)) in [
-        (reference_lld_path(Flavor::LdLld), false),
-        (bald_lld.clone(), false),
-        (bald_lld, true),
-    ]
-    .into_iter()
-    .enumerate()
+    for (index, (linker, no_fork)) in
+        [(reference_lld_path(Flavor::LdLld), false), (bald_lld.clone(), false), (bald_lld, true)]
+            .into_iter()
+            .enumerate()
     {
         let mut command = Command::new(linker);
         command
             .current_dir(t.path(""))
             .env("BALD_CACHE", "off")
-            .args([
-                "-static",
-                "-e",
-                "_start",
-                "--why-extract=why.txt",
-                "-o",
-                "out",
-            ])
+            .args(["-static", "-e", "_start", "--why-extract=why.txt", "-o", "out"])
             .arg(t.path("main.o"))
             .arg(t.path("nested.a"));
         if no_fork {

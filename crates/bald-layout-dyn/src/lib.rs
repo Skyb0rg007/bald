@@ -16,9 +16,7 @@ use bald_layout_script_types::OutSecs;
 use bald_layout_types::{DynInfo, DynamicMetadata, GlobalSet, IfuncSections, IpltTable};
 use inputs::DynamicInputs;
 use relocations::{count_abs64_dynamic_relocations, count_got_relative_relocations};
-use sections::{
-    DynamicSectionPlan, configure_dynamic_sections, configure_static_interpreter, has_inputs,
-};
+use sections::{DynamicSectionPlan, configure_dynamic_sections, configure_static_interpreter, has_inputs};
 #[derive(Clone)]
 pub struct DynShape {
     pub got: GotTable,
@@ -35,19 +33,10 @@ pub struct DynShape {
 }
 impl DynShape {
     pub fn can_rebin(&self, files: &[FileRef], deletions: &Deletions, word: u64) -> Result<bool> {
-        if self
-            .dyn_info
-            .as_ref()
-            .is_none_or(|info| info.layout.relr_dyn_sec.is_none())
-        {
+        if self.dyn_info.as_ref().is_none_or(|info| info.layout.relr_dyn_sec.is_none()) {
             return Ok(true);
         }
-        Ok(!bald_reloc::relr_packability_changed(
-            files,
-            &self.abs64_sites,
-            deletions,
-            word,
-        )?)
+        Ok(!bald_reloc::relr_packability_changed(files, &self.abs64_sites, deletions, word)?)
     }
     pub fn duplicate(&self) -> Self {
         use rayon::prelude::*;
@@ -88,22 +77,13 @@ struct RelrPolicy {
 }
 impl RelrPolicy {
     /// Opt-in RELR; GLIBC_ABI_DT_RELR needs another version to already require this libc.
-    fn determine(
-        dsos: &[bald_dynamic::SharedObject],
-        pack_relative_relocs: bool,
-        pic: bool,
-        size_hint: u64,
-    ) -> Self {
+    fn determine(dsos: &[bald_dynamic::SharedObject], pack_relative_relocs: bool, pic: bool, size_hint: u64) -> Self {
         let enabled = pack_relative_relocs && pic;
         let provider = enabled
             .then(|| dsos.iter().position(|dso| dso.provides_relr_ver))
             .flatten()
             .map(DsoId::from_usize_unchecked);
-        Self {
-            provider,
-            enabled,
-            size_hint,
-        }
+        Self { provider, enabled, size_hint }
     }
 }
 /// Own preemption state once, preserving absence of dynamic metadata.
@@ -135,10 +115,7 @@ impl DynamicMetadataState {
         }
     }
 }
-#[expect(
-    clippy::too_many_arguments,
-    reason = "dynamic layout consumes independent narrow phase inputs"
-)]
+#[expect(clippy::too_many_arguments, reason = "dynamic layout consumes independent narrow phase inputs")]
 #[expect(clippy::wildcard_enum_match_arm)]
 pub fn build_dynamic_shape(
     files: &[FileRef],
@@ -173,15 +150,7 @@ pub fn build_dynamic_shape(
         auth_data_sites,
         notoc_plt,
         toc_base,
-    } = inputs::collect(
-        files,
-        dsos,
-        access.get(),
-        outsecs,
-        (placements, folds),
-        opts.scan,
-        pre,
-    )?;
+    } = inputs::collect(files, dsos, access.get(), outsecs, (placements, folds), opts.scan, pre)?;
     let auth_records = if let Some(sites) = auth_data_sites.as_deref() {
         bald_pauth_data::count(
             bald_pauth_data::Binding {
@@ -199,8 +168,7 @@ pub fn build_dynamic_shape(
     } else {
         false
     };
-    let auth_got_records =
-        bald_aarch64_pauth_got::requires_dynamic(&got, access.get(), files, &global_flags);
+    let auth_got_records = bald_aarch64_pauth_got::requires_dynamic(&got, access.get(), files, &global_flags);
     let dynamic = if !auth_records
         && !auth_got_records
         && !opts.output.pie_loader
@@ -230,12 +198,7 @@ pub fn build_dynamic_shape(
             &mut abs64_sites,
         )?;
         if opts.scan.prepare.dynamic_undefined_weak == Some(false) {
-            bald_layout_dyn_inputs::weak::localize(
-                access.get(),
-                &mut selection,
-                &mut import_order,
-                &mut global_flags,
-            );
+            bald_layout_dyn_inputs::weak::localize(access.get(), &mut selection, &mut import_order, &mut global_flags);
         }
         bald_layout_dyn_refs::warn_missing_needed(
             dsos,
@@ -271,25 +234,24 @@ pub fn build_dynamic_shape(
                 import_order: &mut import_order,
             },
         )?;
-        let mut metadata =
-            bald_layout_dyn_info::build_dyn_info(bald_layout_dyn_info::DynInfoRequest {
-                direct_sites,
-                files,
-                dsos,
-                resolution: access.get(),
-                dso_name_globals: &dso_name_globals,
-                outsecs,
-                options: opts.info,
-                import_flags: &import_flags,
-                import_order: &import_order,
-                exports,
-                export_node,
-                explicit_ver,
-                preemptible,
-                selection,
-                relr_provider: relr.provider,
-                mark_plt: opts.output.mark_plt && opts.output.arch == bald_elf_types::Arch::X86_64,
-            })?;
+        let mut metadata = bald_layout_dyn_info::build_dyn_info(bald_layout_dyn_info::DynInfoRequest {
+            direct_sites,
+            files,
+            dsos,
+            resolution: access.get(),
+            dso_name_globals: &dso_name_globals,
+            outsecs,
+            options: opts.info,
+            import_flags: &import_flags,
+            import_order: &import_order,
+            exports,
+            export_node,
+            explicit_ver,
+            preemptible,
+            selection,
+            relr_provider: relr.provider,
+            mark_plt: opts.output.mark_plt && opts.output.arch == bald_elf_types::Arch::X86_64,
+        })?;
         metadata.ppc64_multi_toc = notoc_plt;
         if metadata.needed_off.is_empty()
             && !opts.output.lld
@@ -310,25 +272,17 @@ pub fn build_dynamic_shape(
         preemptible: &info.preemptible,
         shared: info.shared,
         plt_map: match opts.output.arch {
-            bald_elf_types::Arch::Ppc64
-            | bald_elf_types::Arch::Ppc64Be
-            | bald_elf_types::Arch::Ppc64V1 => &address_plts,
+            bald_elf_types::Arch::Ppc64 | bald_elf_types::Arch::Ppc64Be | bald_elf_types::Arch::Ppc64V1 => {
+                &address_plts
+            }
             arch if bald_reloc::plain_plts(arch) => &address_plts,
             _ => &info.plt_map,
         },
         copies: &info.copies,
     });
-    finalize_global_flags(
-        files,
-        access.get(),
-        base_relative_dynamic,
-        dynamic.preemptible(),
-        &mut global_flags,
-    );
+    finalize_global_flags(files, access.get(), base_relative_dynamic, dynamic.preemptible(), &mut global_flags);
     if !opts.output.lld
-        && dynamic
-            .metadata()
-            .is_some_and(|m| !m.copies.is_empty() || m.canonical_plts.iter().next().is_some())
+        && dynamic.metadata().is_some_and(|m| !m.copies.is_empty() || m.canonical_plts.iter().next().is_some())
         && import_order.iter().any(|g| import_flags[g].size())
     {
         bald_layout_dyn_inputs::sizes::local_definitions(
@@ -374,8 +328,7 @@ pub fn build_dynamic_shape(
     }
     if opts.output.text
         && dynamic.metadata().is_some()
-        && let Err(error) =
-            relocations::refuse_textrel(files, counts.first_textrel, opts.output.arch)
+        && let Err(error) = relocations::refuse_textrel(files, counts.first_textrel, opts.output.arch)
     {
         bald_elf_error_policy::report(
             opts.info.diagnostics.filter(|_| opts.output.noinhibit_exec),
@@ -401,9 +354,7 @@ pub fn build_dynamic_shape(
     }
     counts.relative += count_got_relative_relocations(
         files,
-        dynamic
-            .metadata()
-            .map(|metadata| metadata.glob_dat.as_slice()),
+        dynamic.metadata().map(|metadata| metadata.glob_dat.as_slice()),
         &global_flags,
         &got,
         pic,
@@ -413,10 +364,7 @@ pub fn build_dynamic_shape(
     counts.symbolic += ifunc_got;
     if opts.output.shared
         && !opts.output.lld
-        && outsecs
-            .by_name
-            .get(b".preinit_array".as_slice())
-            .is_some_and(|&s| outsecs.secs[s].size != 0)
+        && outsecs.by_name.get(b".preinit_array".as_slice()).is_some_and(|&s| outsecs.secs[s].size != 0)
     {
         anyhow::bail!(".preinit_array section is not allowed in DSO");
     }
@@ -424,9 +372,7 @@ pub fn build_dynamic_shape(
         dynamic.metadata().is_some(),
         opts.output.shared,
         !dsos.is_empty(),
-        dynamic
-            .metadata()
-            .is_some_and(|metadata| !metadata.plt_syms.is_empty()),
+        dynamic.metadata().is_some_and(|metadata| !metadata.plt_syms.is_empty()),
         opts.output.arch,
     );
     let mut dyn_info = dynamic.into_metadata().map(|metadata| {
@@ -473,8 +419,7 @@ pub fn build_dynamic_shape(
             outsecs,
             info,
             opts.script,
-            opts.pack_relative_relocs
-                && (auth_data_sites.is_some() || !got.authenticated().is_empty()),
+            opts.pack_relative_relocs && (auth_data_sites.is_some() || !got.authenticated().is_empty()),
             auth_hints,
         )?;
     }
@@ -497,9 +442,7 @@ pub fn build_dynamic_shape(
         access.get(),
         writable,
         toc_base,
-        !opts.output.lld
-            && dyn_info.is_some()
-            && (opts.output.arch.is_aarch64() || opts.output.arch.is_riscv()),
+        !opts.output.lld && dyn_info.is_some() && (opts.output.arch.is_aarch64() || opts.output.arch.is_riscv()),
     );
     if dyn_info.is_none()
         && got_sec.is_some()

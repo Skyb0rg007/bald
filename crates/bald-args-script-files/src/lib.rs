@@ -8,9 +8,7 @@ pub mod named;
 /// ld.lld's reading of `--retain-symbols-file`: a version script exporting
 /// the listed names and localizing every other symbol.
 pub fn retain_symbols_version_script(names: &[Vec<u8>]) -> String {
-    let quoted = names
-        .iter()
-        .map(|n| format!("\"{}\";", String::from_utf8_lossy(n)));
+    let quoted = names.iter().map(|n| format!("\"{}\";", String::from_utf8_lossy(n)));
     format!("{{ global: {} local: *; }};", quoted.collect::<String>())
 }
 
@@ -29,21 +27,15 @@ pub fn read_symbol_list(
     *aux_hash = aux_hash.rotate_left(9) ^ fnv1a(&text);
     let space = |b: &u8| b.is_ascii_whitespace() || *b == 0x0b;
     if gnu_tokens {
-        return Ok(text
-            .split(space)
-            .filter(|name| !name.is_empty())
-            .map(<[u8]>::to_vec)
-            .collect());
+        return Ok(text.split(space).filter(|name| !name.is_empty()).map(<[u8]>::to_vec).collect());
     }
     Ok(text
         .split(|&b| b == b'\n')
         .map(|line| {
-            line.iter()
-                .position(|b| !space(b))
-                .map_or(&line[..0], |start| {
-                    let end = line.iter().rposition(|b| !space(b)).unwrap();
-                    &line[start..=end]
-                })
+            line.iter().position(|b| !space(b)).map_or(&line[..0], |start| {
+                let end = line.iter().rposition(|b| !space(b)).unwrap();
+                &line[start..=end]
+            })
         })
         .filter(|name| !name.is_empty() && !name.starts_with(b"#"))
         .map(<[u8]>::to_vec)
@@ -69,8 +61,8 @@ fn read_remap_file_for(
     lld: bool,
 ) -> Result<()> {
     aux_files.push(path.into());
-    let text = std::fs::read(bald_chroot::resolve(root, Path::new(path)))
-        .with_context(|| format!("cannot read {path}"))?;
+    let text =
+        std::fs::read(bald_chroot::resolve(root, Path::new(path))).with_context(|| format!("cannot read {path}"))?;
     *aux_hash = aux_hash.rotate_left(7) ^ fnv1a(&text);
     for line in text.split(|b| *b == b'\n') {
         if !lld {
@@ -83,10 +75,7 @@ fn read_remap_file_for(
         // Hashes and Unicode whitespace within a rule are filename bytes.
         let space = |b: &u8| b.is_ascii_whitespace() || *b == 0x0b;
         let start = line.iter().position(|b| !space(b)).unwrap_or(line.len());
-        let end = line
-            .iter()
-            .rposition(|b| !space(b))
-            .map_or(start, |i| i + 1);
+        let end = line.iter().rposition(|b| !space(b)).map_or(start, |i| i + 1);
         let line = &line[start..end];
         if !line.is_empty() && !line.starts_with(b"#") {
             rules.push(parse_remap_bytes(line)?);
@@ -112,28 +101,15 @@ fn gnu_remap(line: &[u8]) -> Result<Option<(Vec<u8>, PathBuf)>> {
         .iter()
         .position(|b| separator(b) || *b == b'#')
         .filter(|&at| line[at] != b'#')
-        .with_context(|| {
-            format!(
-                "malformed remap file entry: {:?}",
-                String::from_utf8_lossy(line)
-            )
-        })?;
+        .with_context(|| format!("malformed remap file entry: {:?}", String::from_utf8_lossy(line)))?;
     let rest = &line[at + 1..];
     let start = rest
         .iter()
         .position(|b| !space(b))
         .filter(|&start| rest[start] != b'#')
-        .with_context(|| {
-            format!(
-                "malformed remap file entry: {:?}",
-                String::from_utf8_lossy(line)
-            )
-        })?;
+        .with_context(|| format!("malformed remap file entry: {:?}", String::from_utf8_lossy(line)))?;
     let rest = &rest[start..];
-    let to = &rest[..rest
-        .iter()
-        .position(|b| separator(b) || *b == b'#')
-        .unwrap_or(rest.len())];
+    let to = &rest[..rest.iter().position(|b| separator(b) || *b == b'#').unwrap_or(rest.len())];
     #[cfg(unix)]
     let path = {
         use std::os::unix::ffi::OsStrExt;
@@ -164,22 +140,12 @@ pub fn read_positioned_remap_file(
 ) -> Result<()> {
     let mut parsed = Vec::new();
     read_remap_file_for(aux_files, root, path, &mut parsed, aux_hash, lld)?;
-    rules.extend(
-        parsed
-            .into_iter()
-            .map(|(pattern, path)| (pattern, path, position)),
-    );
+    rules.extend(parsed.into_iter().map(|(pattern, path)| (pattern, path, position)));
     Ok(())
 }
 
 /// INPUT opening names: GNU uses cwd/-L, LLD first tries its containing script.
-pub fn script_input_path(
-    root: Option<&Path>,
-    script: &Path,
-    input: PathBuf,
-    dirs: &[PathBuf],
-    lld: bool,
-) -> PathBuf {
+pub fn script_input_path(root: Option<&Path>, script: &Path, input: PathBuf, dirs: &[PathBuf], lld: bool) -> PathBuf {
     let exists = |path: &Path| bald_chroot::resolve(root, path).is_file();
     if input.is_absolute() {
         return input;

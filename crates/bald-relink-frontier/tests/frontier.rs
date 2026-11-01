@@ -9,21 +9,9 @@ use std::sync::Arc;
 
 fn session(dir: &Path) -> Arc<Session> {
     let storage = LinkStorage::new();
-    let state = open_for_output(
-        &storage,
-        &CacheMode::Path(dir.join("cache")),
-        &dir.join("out"),
-        1,
-        1,
-        0,
-        true,
-    )
-    .unwrap();
-    Session::open_proven(
-        CacheHandles::new(Some(&state)).commit().read(),
-        "frontier-test",
-    )
-    .unwrap()
+    let state =
+        open_for_output(&storage, &CacheMode::Path(dir.join("cache")), &dir.join("out"), 1, 1, 0, true).unwrap();
+    Session::open_proven(CacheHandles::new(Some(&state)).commit().read(), "frontier-test").unwrap()
 }
 fn value(key: u128) -> Vec<u8> {
     key.to_le_bytes().repeat(3)
@@ -76,9 +64,7 @@ fn random_point_updates_match_an_ordered_map() {
     let mut expected = BTreeMap::new();
     let mut seed = 73u128;
     for step in 0..1500 {
-        seed = seed
-            .wrapping_mul(6364136223846793005)
-            .wrapping_add(1442695040888963407);
+        seed = seed.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407);
         let key = if step % 3 == 0 { seed & 255 } else { seed };
         if step % 5 == 0 {
             let victim = expected.keys().next().copied().unwrap_or(key);
@@ -92,10 +78,7 @@ fn random_point_updates_match_an_ordered_map() {
             tree.first().unwrap().map(|(k, v)| (k, v.to_vec())),
             expected.first_key_value().map(|(&k, v)| (k, v.clone()))
         );
-        assert_eq!(
-            tree.get(key).unwrap().as_deref(),
-            expected.get(&key).map(Vec::as_slice)
-        );
+        assert_eq!(tree.get(key).unwrap().as_deref(), expected.get(&key).map(Vec::as_slice));
     }
     check(&tree, &expected);
 }
@@ -116,8 +99,5 @@ fn missing_publication_and_invalid_entries_are_not_empty_proofs() {
     assert!(Frontier::new(&before, root).is_none());
     s.save();
     let after = session(dir.path());
-    assert_eq!(
-        Frontier::new(&after, root).unwrap().first(),
-        Some(Some((u128::MAX, Arc::from([1u8]))))
-    );
+    assert_eq!(Frontier::new(&after, root).unwrap().first(), Some(Some((u128::MAX, Arc::from([1u8])))));
 }

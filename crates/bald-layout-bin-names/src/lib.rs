@@ -2,8 +2,8 @@
 use anyhow::Result;
 use bald_elf_abi::Shdr;
 use bald_elf_types::{
-    SHF_ALLOC, SHF_EXCLUDE, SHF_EXECINSTR, SHT_CREL, SHT_GROUP, SHT_LLVM_ADDRSIG, SHT_NULL,
-    SHT_PROGBITS, SHT_REL, SHT_RELA, SHT_STRTAB, SHT_SYMTAB, SHT_SYMTAB_SHNDX,
+    SHF_ALLOC, SHF_EXCLUDE, SHF_EXECINSTR, SHT_CREL, SHT_GROUP, SHT_LLVM_ADDRSIG, SHT_NULL, SHT_PROGBITS, SHT_REL,
+    SHT_RELA, SHT_STRTAB, SHT_SYMTAB, SHT_SYMTAB_SHNDX,
 };
 use bald_input_policy::{is_linker_ir_section, warnings::Sections as WarningSections};
 use bald_input_storage::LinkStorage;
@@ -17,11 +17,8 @@ pub fn decompressed_debug_suffix<'link>(
     name: &'link [u8],
 ) -> Option<&'link [u8]> {
     const PREFIX: &[u8] = b".zdebug_";
-    (name.starts_with(PREFIX)
-        && obj
-            .decompressed
-            .is_some_and(|map| map.contains_key(&(shndx as u32))))
-    .then(|| &name[PREFIX.len()..])
+    (name.starts_with(PREFIX) && obj.decompressed.is_some_and(|map| map.contains_key(&(shndx as u32))))
+        .then(|| &name[PREFIX.len()..])
 }
 #[inline(always)]
 pub fn is_gnu_property_section(name: &[u8]) -> bool {
@@ -31,10 +28,8 @@ pub fn is_gnu_property_section(name: &[u8]) -> bool {
 #[inline(always)]
 pub fn is_riscv_attributes_section(name: &[u8], machine: u16) -> bool {
     name == b".riscv.attributes"
-        || (name == b".ARM.attributes"
-            && (machine == bald_elf_types::EM_ARM || machine == bald_elf_types::EM_AARCH64))
-        || (name == b".gnu.attributes"
-            && matches!(machine, bald_elf_types::EM_PPC | bald_elf_types::EM_PPC64))
+        || (name == b".ARM.attributes" && (machine == bald_elf_types::EM_ARM || machine == bald_elf_types::EM_AARCH64))
+        || (name == b".gnu.attributes" && matches!(machine, bald_elf_types::EM_PPC | bald_elf_types::EM_PPC64))
 }
 #[inline(always)]
 pub fn is_eh_frame_section(name: &[u8]) -> bool {
@@ -53,8 +48,7 @@ pub fn incremental_pad_eligible(sh_type: u32, sh_flags: u64, out_name: &[u8]) ->
 /// `name` is `prefix` or `prefix.<suffix>`.
 #[inline(always)]
 fn section_prefix(name: &[u8], prefix: &[u8]) -> bool {
-    name == prefix
-        || (name.len() > prefix.len() && name.starts_with(prefix) && name[prefix.len()] == b'.')
+    name == prefix || (name.len() > prefix.len() && name.starts_with(prefix) && name[prefix.len()] == b'.')
 }
 /// Route inputs using both section and file names.
 /// GNU legacy constructors fold into init/fini arrays walked by the C runtime.
@@ -68,11 +62,7 @@ pub fn output_name_from<'link>(obj_name: &str, name: &'link [u8]) -> &'link [u8]
         _ => false,
     };
     if legacy && !is_crt_list_file(obj_name) {
-        return if name[1] == b'c' {
-            b".init_array"
-        } else {
-            b".fini_array"
-        };
+        return if name[1] == b'c' { b".init_array" } else { b".fini_array" };
     }
     output_name(name)
 }
@@ -86,10 +76,7 @@ pub fn is_crt_list_file(obj_name: &str) -> bool {
         return false;
     };
     ["crtbegin", "crtend"].iter().any(|name| {
-        stem.ends_with(name)
-            || stem
-                .get(..stem.len().saturating_sub(1))
-                .is_some_and(|prefix| prefix.ends_with(name))
+        stem.ends_with(name) || stem.get(..stem.len().saturating_sub(1)).is_some_and(|prefix| prefix.ends_with(name))
     })
 }
 /// GNU built-in script names from `ld --verbose`; others are flag-placed orphans.
@@ -104,30 +91,15 @@ pub fn named_by_default_script(name: &[u8]) -> bool {
 /// section (or one of theirs with a further suffix) keeps to itself, so the
 /// code the compiler marked hot or cold stays together and apart, as in lld.
 fn kept_text_prefix(name: &[u8]) -> Option<&'static [u8]> {
-    const KEPT: [&[u8]; 6] = [
-        b".text.hot",
-        b".text.unknown",
-        b".text.unlikely",
-        b".text.startup",
-        b".text.exit",
-        b".text.split",
-    ];
+    const KEPT: [&[u8]; 6] =
+        [b".text.hot", b".text.unknown", b".text.unlikely", b".text.startup", b".text.exit", b".text.split"];
     KEPT.into_iter().find(|&stem| section_prefix(name, stem))
 }
 /// The output section of an input section no script places: its built-in
 /// name, or with `keep_text_prefix` the kept `.text.hot`-style prefix.
 #[inline(always)]
-pub fn orphan_output_name<'link>(
-    obj_name: &str,
-    name: &'link [u8],
-    keep_text_prefix: bool,
-    lld: bool,
-) -> &'link [u8] {
-    let name = if lld {
-        name
-    } else {
-        bald_layout_default_names::gnu_extra_output_name(name)
-    };
+pub fn orphan_output_name<'link>(obj_name: &str, name: &'link [u8], keep_text_prefix: bool, lld: bool) -> &'link [u8] {
+    let name = if lld { name } else { bald_layout_default_names::gnu_extra_output_name(name) };
     if lld && name.get(1) == Some(&b'l') && section_prefix(name, b".ltext") {
         if keep_text_prefix {
             for stem in [
@@ -197,11 +169,7 @@ impl OrphanNaming {
             && !self.relocatable
             && bald_layout_default_names::discarded(name, object.e_machine)
     }
-    pub fn of(
-        keep_text_prefix: bool,
-        script: Option<&bald_script_sections::Sections>,
-        lld: bool,
-    ) -> Self {
+    pub fn of(keep_text_prefix: bool, script: Option<&bald_script_sections::Sections>, lld: bool) -> Self {
         Self {
             keep_text_prefix,
             lld,
@@ -226,12 +194,8 @@ pub fn scripted_orphan_name<'link>(
 ) -> &'link [u8] {
     if !naming.replacing_script {
         if (name.get(1) == Some(&b's') || name.starts_with(b".gnu.linkonce."))
-            && let Some(small) = bald_layout_default_names::small_name(
-                name,
-                object.e_machine,
-                naming.shared,
-                naming.lld,
-            )
+            && let Some(small) =
+                bald_layout_default_names::small_name(name, object.e_machine, naming.shared, naming.lld)
         {
             return small;
         }
@@ -261,11 +225,7 @@ impl InitPriority {
         if self.0 == u32::MAX || other.0 == u32::MAX {
             return Some(self.cmp(&other));
         }
-        if self.0 == u32::MAX - 1 || other.0 == u32::MAX - 1 {
-            None
-        } else {
-            Some(self.cmp(&other))
-        }
+        if self.0 == u32::MAX - 1 || other.0 == u32::MAX - 1 { None } else { Some(self.cmp(&other)) }
     }
     #[inline]
     const fn numbered(value: u32) -> Self {
@@ -300,8 +260,7 @@ pub fn init_priority(in_name: &[u8], out_name: &[u8], lld: bool) -> InitPriority
             parsed = dot.and_then(parse);
         }
         let value = parsed.map_or(65536, |n| {
-            if dot == Some(6) && (in_name.starts_with(b".ctors") || in_name.starts_with(b".dtors"))
-            {
+            if dot == Some(6) && (in_name.starts_with(b".ctors") || in_name.starts_with(b".dtors")) {
                 65535i32.wrapping_sub(n)
             } else {
                 n
@@ -309,20 +268,12 @@ pub fn init_priority(in_name: &[u8], out_name: &[u8], lld: bool) -> InitPriority
         });
         let key = (value as u32) ^ 0x80000000;
         // LLD's legacy lists sort getPriority in descending order.
-        return InitPriority(if matches!(out_name, b".ctors" | b".dtors") {
-            !key
-        } else {
-            key
-        });
+        return InitPriority(if matches!(out_name, b".ctors" | b".dtors") { !key } else { key });
     }
     let default = InitPriority(u32::MAX);
     let suffixed = InitPriority(u32::MAX - 1);
-    if in_name.len() > out_name.len()
-        || in_name.starts_with(b".ctors.")
-        || in_name.starts_with(b".dtors.")
-    {
-        bald_layout_script_input_order::init_priority_of(in_name)
-            .map_or(suffixed, InitPriority::numbered)
+    if in_name.len() > out_name.len() || in_name.starts_with(b".ctors.") || in_name.starts_with(b".dtors.") {
+        bald_layout_script_input_order::init_priority_of(in_name).map_or(suffixed, InitPriority::numbered)
     } else {
         default
     }
@@ -363,8 +314,7 @@ impl DebugOutput {
 /// GDB 7.4 list predates DWARF5 line strings and indexed location/range lists.
 fn non_gdb_debug_section(name: &[u8]) -> bool {
     !matches!(
-        name.strip_prefix(b".debug_".as_slice())
-            .or_else(|| name.strip_prefix(b".zdebug_".as_slice())),
+        name.strip_prefix(b".debug_".as_slice()).or_else(|| name.strip_prefix(b".zdebug_".as_slice())),
         None | Some(
             b"abbrev"
                 | b"addr"
@@ -462,10 +412,7 @@ pub fn section_disposition_in<'link>(
 }
 #[inline]
 pub fn is_placed(shdr: &Shdr, name: &[u8], debug: DebugOutput) -> bool {
-    matches!(
-        section_disposition(shdr, name, debug, false),
-        SectionDisposition::Placed
-    )
+    matches!(section_disposition(shdr, name, debug, false), SectionDisposition::Placed)
 }
 /// These sections are consumed structurally (or ignored), never placed by
 /// their own name. Keep this guard ahead of `section_name`: relocation names
@@ -488,8 +435,7 @@ pub fn name_irrelevant_type(sh_type: u32) -> bool {
 /// GNU keeps object-owned stabs strings; other string tables stay structural.
 #[inline]
 pub fn name_irrelevant_section(obj: &ObjectFile<'_>, header: &Shdr, lld: bool) -> bool {
-    name_irrelevant_type(header.sh_type)
-        && !bald_section_class::stabs_strings(header, obj.shstrtab, lld)
+    name_irrelevant_type(header.sh_type) && !bald_section_class::stabs_strings(header, obj.shstrtab, lld)
 }
 /// Allocated COMMON retains its owning file and GNU's zero input flags.
 #[inline]
@@ -511,17 +457,12 @@ fn common_place<'a>(
     script: &'a bald_script_sections::Sections,
     file: bald_input_origin::Source<'_>,
 ) -> Option<bald_script_sections::Place<'a>> {
-    script
-        .common_place_for(Some(file))
-        .or_else(|| script.common_place())
+    script.common_place_for(Some(file)).or_else(|| script.common_place())
 }
 /// GNU attaches linker-created inputs to the first regular input. Ordinary
 /// selectors can keep matching the empty name when that gives the same answer.
 #[expect(clippy::wildcard_enum_match_arm)]
-pub fn bind_linker_file(
-    script: &bald_script_sections::Sections,
-    file: bald_input_origin::Source<'_>,
-) {
+pub fn bind_linker_file(script: &bald_script_sections::Sections, file: bald_input_origin::Source<'_>) {
     if script.insert().is_some() || !script.file_sensitive() {
         return;
     }
@@ -531,15 +472,14 @@ pub fn bind_linker_file(
         }
         bald_script_linker_made::LINKER_MADE
             .iter()
-            .any(|&(name, flags)| {
-                spec.matches(file, name, flags) != spec.matches("".into(), name, flags)
-            })
+            .any(|&(name, flags)| spec.matches(file, name, flags) != spec.matches("".into(), name, flags))
     };
     if script.commands().iter().any(|command| match command {
         bald_script_sections::Command::Discard(specs) => specs.iter().any(differs),
-        bald_script_sections::Command::Output(output) => output.body.iter().any(
-            |item| matches!(item, bald_script_sections::SecCommand::Input(spec) if differs(spec)),
-        ),
+        bald_script_sections::Command::Output(output) => output
+            .body
+            .iter()
+            .any(|item| matches!(item, bald_script_sections::SecCommand::Input(spec) if differs(spec))),
         _ => false,
     }) {
         script.set_linker_file(file);
@@ -584,43 +524,24 @@ pub fn synthetic_constraints(
     };
     let dynamic = policy.0 & 4 != 0;
     let build_id = policy.0 & 8 != 0;
-    let always = if relocatable {
-        &[][..]
-    } else {
-        arch.map_or(&[][..], bald_layout_script_empty::EmptySections::made)
-    };
+    let always =
+        if relocatable { &[][..] } else { arch.map_or(&[][..], bald_layout_script_empty::EmptySections::made) };
     let dynamic_names: &[(&[u8], u64)] = if dynamic {
-        &[
-            (b".dynamic", SHF_ALLOC | SHF_WRITE),
-            (b".dynsym", SHF_ALLOC),
-            (b".dynstr", SHF_ALLOC),
-        ]
+        &[(b".dynamic", SHF_ALLOC | SHF_WRITE), (b".dynsym", SHF_ALLOC), (b".dynstr", SHF_ALLOC)]
     } else {
         &[]
     };
-    let plt: &[(&[u8], u64)] = if dynamic
-        && matches!(
-            arch,
-            Some(bald_elf_types::Arch::X86 | bald_elf_types::Arch::X86_64)
-        ) {
-        &[(b".plt", SHF_ALLOC | SHF_EXECINSTR)]
-    } else {
-        &[]
-    };
-    let note: &[(&[u8], u64)] = if build_id {
-        &[(b".note.gnu.build-id", SHF_ALLOC)]
-    } else {
-        &[]
-    };
+    let plt: &[(&[u8], u64)] =
+        if dynamic && matches!(arch, Some(bald_elf_types::Arch::X86 | bald_elf_types::Arch::X86_64)) {
+            &[(b".plt", SHF_ALLOC | SHF_EXECINSTR)]
+        } else {
+            &[]
+        };
+    let note: &[(&[u8], u64)] = if build_id { &[(b".note.gnu.build-id", SHF_ALLOC)] } else { &[] };
     always
         .iter()
         .filter(|&&(name, _)| !dynamic || !matches!(name, b".igot.plt" | b".iplt"))
-        .filter_map(|&(name, _)| {
-            bald_script_linker_made::LINKER_MADE
-                .iter()
-                .find(|&&(n, _)| n == name)
-                .copied()
-        })
+        .filter_map(|&(name, _)| bald_script_linker_made::LINKER_MADE.iter().find(|&&(n, _)| n == name).copied())
         .chain(dynamic_names.iter().copied())
         .chain(plt.iter().copied())
         .chain(note.iter().copied())
@@ -651,23 +572,14 @@ pub fn merge_class_name<'link>(
     } else {
         format!(".rodata.cst{}", if entsize == 0 { align } else { entsize })
     };
-    if class.as_bytes() == name {
-        name
-    } else {
-        storage.retain(class.into_bytes()).as_slice()
-    }
+    if class.as_bytes() == name { name } else { storage.retain(class.into_bytes()).as_slice() }
 }
 /// Notes whose contents are created after core binning.
 #[derive(Clone, Copy, Default)]
 pub struct SyntheticNotes(u8);
 impl SyntheticNotes {
     pub fn new(build_id: bool, package: bool, memtag: bool, property: bool) -> Self {
-        Self(
-            u8::from(build_id)
-                | (u8::from(package) << 1)
-                | (u8::from(memtag) << 2)
-                | (u8::from(property) << 3),
-        )
+        Self(u8::from(build_id) | (u8::from(package) << 1) | (u8::from(memtag) << 2) | (u8::from(property) << 3))
     }
     pub fn any(self) -> bool {
         self.0 != 0
@@ -680,13 +592,11 @@ impl SyntheticNotes {
         files: &[bald_input_types::FileRef<'_>],
         inputs: &[bald_input_types::InputSectionId],
     ) -> Self {
-        let kind = inputs
-            .first()
-            .map_or(0, |id| match files[id.file().index()].e_machine {
-                bald_elf_types::EM_RISCV => 16,
-                bald_elf_types::EM_ARM | bald_elf_types::EM_AARCH64 => 32,
-                _ => 48,
-            });
+        let kind = inputs.first().map_or(0, |id| match files[id.file().index()].e_machine {
+            bald_elf_types::EM_RISCV => 16,
+            bald_elf_types::EM_ARM | bald_elf_types::EM_AARCH64 => 32,
+            _ => 48,
+        });
         Self(self.0 | kind)
     }
     pub fn contains(self, name: &[u8]) -> bool {
@@ -733,8 +643,8 @@ impl NotePolicy {
 pub fn linker_made_type(name: &[u8]) -> u32 {
     use bald_elf_types::SHT_PROGBITS;
     use bald_elf_types::{
-        SHT_DYNAMIC, SHT_DYNSYM, SHT_GNU_HASH, SHT_GNU_VERDEF, SHT_GNU_VERNEED, SHT_GNU_VERSYM,
-        SHT_HASH, SHT_NOTE, SHT_REL, SHT_RELA, SHT_RELR, SHT_STRTAB,
+        SHT_DYNAMIC, SHT_DYNSYM, SHT_GNU_HASH, SHT_GNU_VERDEF, SHT_GNU_VERNEED, SHT_GNU_VERSYM, SHT_HASH, SHT_NOTE,
+        SHT_REL, SHT_RELA, SHT_RELR, SHT_STRTAB,
     };
     match name {
         b".riscv.attributes" | b".ARM.attributes" => bald_elf_types::SHT_RISCV_ATTRIBUTES,
@@ -761,21 +671,14 @@ pub fn discarded_note(script: Option<&bald_script_sections::Sections>, name: &[u
     script.and_then(|sc| sc.claim_linker_made(name)) == Some(bald_script_sections::Place::Discard)
 }
 /// A generated property note keeps the type of the input being rebuilt.
-pub fn property_type(
-    files: &[bald_input_types::FileRef<'_>],
-    inputs: &[bald_input_types::InputSectionId],
-) -> u32 {
-    inputs.first().map_or(bald_elf_types::SHT_NOTE, |input| {
-        files[input.file().index()].sections[input.section().index()].sh_type
-    })
+pub fn property_type(files: &[bald_input_types::FileRef<'_>], inputs: &[bald_input_types::InputSectionId]) -> u32 {
+    inputs
+        .first()
+        .map_or(bald_elf_types::SHT_NOTE, |input| files[input.file().index()].sections[input.section().index()].sh_type)
 }
 /// An empty partial-link description has its name-derived ELF type.
 pub fn empty_output_type(name: &[u8]) -> u32 {
-    if name.starts_with(b".note") {
-        bald_elf_types::SHT_NOTE
-    } else {
-        bald_elf_types::SHT_PROGBITS
-    }
+    if name.starts_with(b".note") { bald_elf_types::SHT_NOTE } else { bald_elf_types::SHT_PROGBITS }
 }
 /// A removed property input cannot supply provisional storage for orphan placement.
 #[cold]
@@ -784,23 +687,19 @@ pub fn clear_absent_property_storage(
     outsecs: &mut [bald_layout_merge_types::OutputSection],
 ) {
     for plan in plans {
-        if plan.items.iter().any(|item| {
-            matches!(
-                item,
-                bald_layout_script_types::ScriptItem::Synthetic {
-                    name: b".note.gnu.property"
-                }
-            )
-        }) && plan.items.iter().all(|item| {
-            item.assignment_only()
-                || matches!(
-                    item,
-                    bald_layout_script_types::ScriptItem::Data { .. }
-                        | bald_layout_script_types::ScriptItem::Synthetic {
-                            name: b".note.gnu.property"
-                        }
-                )
-        }) {
+        if plan
+            .items
+            .iter()
+            .any(|item| matches!(item, bald_layout_script_types::ScriptItem::Synthetic { name: b".note.gnu.property" }))
+            && plan.items.iter().all(|item| {
+                item.assignment_only()
+                    || matches!(
+                        item,
+                        bald_layout_script_types::ScriptItem::Data { .. }
+                            | bald_layout_script_types::ScriptItem::Synthetic { name: b".note.gnu.property" }
+                    )
+            })
+        {
             outsecs[plan.out_sec].size = 0;
         }
     }
@@ -816,14 +715,10 @@ pub fn refresh_metadata_offsets(
         let host = plan.out_sec.index();
         for item in &plan.items {
             let source = match item {
-                bald_layout_script_types::ScriptItem::DynamicRelocations { section, .. } => {
-                    Some(section.index())
-                }
-                bald_layout_script_types::ScriptItem::Synthetic { name } => {
-                    outsecs.iter().position(|section| {
-                        section.name.as_ref() == *name && section.backend_metadata.produced()
-                    })
-                }
+                bald_layout_script_types::ScriptItem::DynamicRelocations { section, .. } => Some(section.index()),
+                bald_layout_script_types::ScriptItem::Synthetic { name } => outsecs
+                    .iter()
+                    .position(|section| section.name.as_ref() == *name && section.backend_metadata.produced()),
                 bald_layout_script_types::ScriptItem::ClassSlot { .. }
                 | bald_layout_script_types::ScriptItem::Input { .. }
                 | bald_layout_script_types::ScriptItem::Align(_)
@@ -837,8 +732,7 @@ pub fn refresh_metadata_offsets(
                 | bald_layout_script_types::ScriptItem::Merged { .. } => None,
             };
             if let Some(source) = source.filter(|&source| source != host) {
-                outsecs[source].offset =
-                    outsecs[host].offset + outsecs[source].addr - outsecs[host].addr;
+                outsecs[source].offset = outsecs[host].offset + outsecs[source].addr - outsecs[host].addr;
             }
         }
     }
@@ -877,9 +771,7 @@ pub fn mark_metadata_storage(
                     .any(|(input, flags)| input == name && flags & SHF_ALLOC != 0)
                     && (!name.starts_with(b".note")
                         || outsecs[plan.out_sec].size != 0
-                        || outsecs
-                            .iter()
-                            .any(|section| section.name.as_ref() == *name && section.size != 0));
+                        || outsecs.iter().any(|section| section.name.as_ref() == *name && section.size != 0));
                 plan.memory_eligible |= allocated;
                 allocated
             }
@@ -940,10 +832,7 @@ pub fn classified_name<'link>(
         SectionDisposition::LinkWarning(symbol) => {
             warning_secs.push((
                 SectionId::from_usize_unchecked(shndx),
-                LinkWarning {
-                    symbol,
-                    text: obj.section_bytes(shndx)?,
-                },
+                LinkWarning { symbol, text: obj.section_bytes(shndx)? },
             ));
             if !naming.shared || shdr.sh_flags & SHF_EXCLUDE != 0 {
                 return Ok(None);

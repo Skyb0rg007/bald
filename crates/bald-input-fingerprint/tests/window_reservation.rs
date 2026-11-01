@@ -2,11 +2,7 @@ use bald_elf_types::{Arch, R_X86_64_64};
 use bald_input_fingerprint::relocation_windows;
 
 fn records(offsets: &[usize]) -> Vec<u8> {
-    offsets
-        .iter()
-        .flat_map(|&offset| [offset as u64, u64::from(R_X86_64_64), 0])
-        .flat_map(u64::to_le_bytes)
-        .collect()
+    offsets.iter().flat_map(|&offset| [offset as u64, u64::from(R_X86_64_64), 0]).flat_map(u64::to_le_bytes).collect()
 }
 
 #[test]
@@ -28,12 +24,8 @@ fn dense_tables_keep_a_small_buffer_and_fragmented_tables_preserve_every_gap() {
             }
             let mut reversed = offsets;
             reversed.reverse();
-            let backward =
-                relocation_windows(Arch::X86_64, &records(&reversed), len, true).unwrap();
-            assert_eq!(
-                backward, expected,
-                "reversed count={count}, stride={stride}"
-            );
+            let backward = relocation_windows(Arch::X86_64, &records(&reversed), len, true).unwrap();
+            assert_eq!(backward, expected, "reversed count={count}, stride={stride}");
             assert!(backward.capacity() >= backward.len());
         }
     }

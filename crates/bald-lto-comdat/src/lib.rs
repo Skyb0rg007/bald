@@ -19,10 +19,7 @@ pub struct Place {
 
 impl Place {
     pub fn at(index: usize) -> Self {
-        Self {
-            index,
-            extracted: 0,
-        }
+        Self { index, extracted: 0 }
     }
 
     /// Whether this input's definition beats an equal one of `other`'s: two
@@ -50,10 +47,7 @@ impl<'a> IrInput<'a> {
     pub fn key(&self, symbol: usize) -> &'a [u8] {
         self.keys
             .binary_search_by_key(&symbol, |(index, _)| *index)
-            .map_or_else(
-                |_| self.symbols[symbol].name.as_slice(),
-                |at| self.keys[at].1.as_slice(),
-            )
+            .map_or_else(|_| self.symbols[symbol].name.as_slice(), |at| self.keys[at].1.as_slice())
     }
 }
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -73,12 +67,7 @@ pub struct Selection {
     lost_ir: Vec<Vec<bool>>,
 }
 impl Selection {
-    pub fn new(
-        keys: &NameHashKeys,
-        native: &[NativeInput<'_>],
-        ir: &[IrInput<'_>],
-        lld: bool,
-    ) -> Result<Self> {
+    pub fn new(keys: &NameHashKeys, native: &[NativeInput<'_>], ir: &[IrInput<'_>], lld: bool) -> Result<Self> {
         let mut owners: FxHashMap<(u64, u32), Owner> = FxHashMap::default();
         let mut add = |key, candidate: Owner| {
             let owner = owners.entry(key).or_insert(candidate);
@@ -89,43 +78,24 @@ impl Selection {
             owner.native = native;
         };
         for file in native {
-            for (group, record) in file
-                .object
-                .comdat_groups
-                .iter()
-                .enumerate()
-                .filter(|(_, g)| g.comdat)
-            {
+            for (group, record) in file.object.comdat_groups.iter().enumerate().filter(|(_, g)| g.comdat) {
                 add(
                     (record.confirm, record.sig_len),
                     Owner {
                         position: file.position,
                         native: true,
-                        origin: Origin::Native {
-                            input: file.position.index,
-                            group,
-                        },
+                        origin: Origin::Native { input: file.position.index, group },
                     },
                 );
             }
         }
         for (input, file) in ir.iter().enumerate() {
-            for (symbol, _) in file
-                .symbols
-                .iter()
-                .enumerate()
-                .filter(|(_, s)| s.has_comdat)
-            {
+            for (symbol, _) in file.symbols.iter().enumerate().filter(|(_, s)| s.has_comdat) {
                 let name = file.key(symbol);
-                let length = u32::try_from(name.len())
-                    .map_err(|e| int_context(e, "LTO COMDAT key exceeds u32"))?;
+                let length = u32::try_from(name.len()).map_err(|e| int_context(e, "LTO COMDAT key exceeds u32"))?;
                 add(
                     (name_confirm(keys, name), length),
-                    Owner {
-                        position: file.position,
-                        native: false,
-                        origin: Origin::Ir { input, symbol },
-                    },
+                    Owner { position: file.position, native: false, origin: Origin::Ir { input, symbol } },
                 );
             }
         }
@@ -159,8 +129,7 @@ impl Selection {
                                         .collect()
                                 });
                                 names.get(record.name.as_slice()).is_some_and(|&index| {
-                                    ir[kept].symbols[index].has_comdat
-                                        && ir[kept].key(index) == name
+                                    ir[kept].symbols[index].has_comdat && ir[kept].key(index) == name
                                 })
                             }
                         }
@@ -192,42 +161,22 @@ impl Selection {
         mask
     }
     pub fn native_lost(&self, file: &NativeInput<'_>) -> bool {
-        file.object
-            .comdat_groups
-            .iter()
-            .enumerate()
-            .any(|(group, record)| {
-                record.comdat
-                    && self.owners[&(record.confirm, record.sig_len)].origin
-                        != (Origin::Native {
-                            input: file.position.index,
-                            group,
-                        })
-            })
+        file.object.comdat_groups.iter().enumerate().any(|(group, record)| {
+            record.comdat
+                && self.owners[&(record.confirm, record.sig_len)].origin
+                    != (Origin::Native { input: file.position.index, group })
+        })
     }
     pub fn native_mask(&self, file: NativeInput<'_>) -> Result<Option<Vec<bool>>> {
         let mut mask: Option<Vec<bool>> = None;
-        for (group, record) in file
-            .object
-            .comdat_groups
-            .iter()
-            .enumerate()
-            .filter(|(_, g)| g.comdat)
-        {
+        for (group, record) in file.object.comdat_groups.iter().enumerate().filter(|(_, g)| g.comdat) {
             let owner = self.owners[&(record.confirm, record.sig_len)];
-            if owner.origin
-                == (Origin::Native {
-                    input: file.position.index,
-                    group,
-                })
-            {
+            if owner.origin == (Origin::Native { input: file.position.index, group }) {
                 continue;
             }
             let mask = mask.get_or_insert_with(|| vec![false; file.object.sections.len()]);
             for section in record.members {
-                *mask
-                    .get_mut(section.index())
-                    .context("LTO COMDAT member section is out of range")? = true;
+                *mask.get_mut(section.index()).context("LTO COMDAT member section is out of range")? = true;
             }
         }
         Ok(mask)

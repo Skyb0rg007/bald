@@ -2,9 +2,7 @@
 use bald_dynamic::SharedObject;
 use bald_elf_types::{STB_WEAK, STT_FUNC, STT_GNU_IFUNC, STT_NOTYPE, STT_OBJECT, STT_TLS};
 use bald_input_types::{FileRef, GlobalId};
-use bald_resolve_types::{
-    Definition, RANK_COMMON, RANK_STRONG, RANK_WEAK, Resolution, merge_visibility,
-};
+use bald_resolve_types::{Definition, RANK_COMMON, RANK_STRONG, RANK_WEAK, Resolution, merge_visibility};
 use rustc_hash::{FxHashMap, FxHashSet};
 mod history;
 mod lookups;
@@ -12,16 +10,8 @@ mod versions;
 
 #[derive(Clone, Copy)]
 enum Event {
-    Regular {
-        kind: u8,
-        rank: u8,
-        visibility: u8,
-        file: usize,
-    },
-    Shared {
-        library: usize,
-        slot: usize,
-    },
+    Regular { kind: u8, rank: u8, visibility: u8, file: usize },
+    Shared { library: usize, slot: usize },
 }
 struct Candidate<'a> {
     name: &'a [u8],
@@ -31,31 +21,19 @@ struct Candidate<'a> {
 #[derive(Clone, Copy)]
 enum State {
     Empty,
-    Regular {
-        kind: u8,
-        rank: u8,
-        dynamic_common: bool,
-    },
+    Regular { kind: u8, rank: u8, dynamic_common: bool },
     Shared(usize),
 }
 fn position(index: usize, arrivals: Option<&[u32]>) -> usize {
-    arrivals.map_or(index, |order| {
-        order
-            .get(index)
-            .copied()
-            .filter(|&v| v != 0)
-            .map_or(usize::MAX, |v| v as usize)
-    })
+    arrivals.map_or(index, |order| order.get(index).copied().filter(|&v| v != 0).map_or(usize::MAX, |v| v as usize))
 }
 fn kind(files: &[FileRef<'_>], resolution: &Resolution<'_>, id: GlobalId) -> Option<u8> {
     let global = &resolution.globals[id.index()];
     match global.def {
         Definition::Section(r) => Some(files[r.file.index()].symbols[r.sym.index()].sym_type()),
-        Definition::Common { .. } => Some(if global.tls & bald_resolve_types::TLS_COMMON != 0 {
-            STT_TLS
-        } else {
-            STT_OBJECT
-        }),
+        Definition::Common { .. } => {
+            Some(if global.tls & bald_resolve_types::TLS_COMMON != 0 { STT_TLS } else { STT_OBJECT })
+        }
         Definition::Absolute { sym_type, .. } => Some(sym_type),
         Definition::LinkerDefined
         | Definition::DiscardedCommon { .. }
@@ -70,8 +48,7 @@ fn conflict(regular: u8, shared: u8) -> bool {
     regular != STT_NOTYPE
         && shared != STT_NOTYPE
         && regular != shared
-        && !(matches!(regular, STT_FUNC | STT_GNU_IFUNC)
-            && matches!(shared, STT_FUNC | STT_GNU_IFUNC))
+        && !(matches!(regular, STT_FUNC | STT_GNU_IFUNC) && matches!(shared, STT_FUNC | STT_GNU_IFUNC))
 }
 fn version_type_conflict(regular: u8, shared: u8) -> bool {
     conflict(regular, shared) || ((regular == STT_GNU_IFUNC) != (shared == STT_GNU_IFUNC))
@@ -130,11 +107,8 @@ fn apply(
     let libraries: Vec<_> = dsos.iter().chain(needed).collect();
     // Shared output exports all its definitions; only TLS collisions
     // between native or shared definitions need this policy pass there.
-    let native_tls = shared
-        && resolution
-            .globals
-            .iter()
-            .any(|global| global.tls & bald_resolve_types::TLS_REFERENCE != 0);
+    let native_tls =
+        shared && resolution.globals.iter().any(|global| global.tls & bald_resolve_types::TLS_REFERENCE != 0);
     if shared && !native_tls && !libraries.iter().any(|library| library.has_tls_definitions) {
         return Ok(());
     }
@@ -148,9 +122,7 @@ fn apply(
             |id| {
                 matches!(
                     resolution.globals[id.index()].def,
-                    Definition::Section(_)
-                        | Definition::Common { .. }
-                        | Definition::Absolute { .. }
+                    Definition::Section(_) | Definition::Common { .. } | Definition::Absolute { .. }
                 )
             },
         )
@@ -162,22 +134,14 @@ fn apply(
         resolution.dso_name_globals = cache;
         return Ok(());
     }
-    let history = if shared {
-        FxHashMap::default()
-    } else {
-        history::collect(resolution, files, &cache)
-    };
+    let history = if shared { FxHashMap::default() } else { history::collect(resolution, files, &cache) };
     let mut candidates = Vec::new();
     let mut names = FxHashMap::default();
     let mut offset = 0;
     for library in &libraries {
         for (ordinal, (&name, symbol)) in library.defs.iter().enumerate() {
             let tls_collision = symbol.sym_type == STT_TLS
-                && libraries.iter().any(|other| {
-                    other
-                        .definition(name)
-                        .is_some_and(|other| other.sym_type != STT_TLS)
-                });
+                && libraries.iter().any(|other| other.definition(name).is_some_and(|other| other.sym_type != STT_TLS));
             let global = if shared {
                 (tls_collision || native_tls || symbol.sym_type == STT_TLS)
                     .then(|| resolution.lookup_idx(name))
@@ -200,25 +164,15 @@ fn apply(
                         } else {
                             conflict(kind, symbol.sym_type)
                         }
-                    }) || history
-                        .get(&id)
-                        .is_some_and(|&kinds| history::requires_replay(kinds, symbol.sym_type))
+                    }) || history.get(&id).is_some_and(|&kinds| history::requires_replay(kinds, symbol.sym_type))
                 });
             if (collision || tls_collision || native_tls_collision) && !names.contains_key(name) {
                 names.insert(name, candidates.len());
-                candidates.push(Candidate {
-                    name,
-                    global,
-                    events: Vec::new(),
-                });
+                candidates.push(Candidate { name, global, events: Vec::new() });
             }
         }
-        offset += library.defs.len()
-            + library
-                .refs
-                .iter()
-                .filter(|r| r.kind != bald_dynamic::DsoRefKind::Needed)
-                .count();
+        offset +=
+            library.defs.len() + library.refs.iter().filter(|r| r.kind != bald_dynamic::DsoRefKind::Needed).count();
     }
     if candidates.is_empty() {
         if !shared {
@@ -238,11 +192,7 @@ fn apply(
                 undefined_glob: &[],
                 require_defined: &[],
                 gc_sections: false,
-                order: bald_dso_selection_policy::order::InputOrder {
-                    positional: true,
-                    file_positions,
-                    dso_positions,
-                },
+                order: bald_dso_selection_policy::order::InputOrder { positional: true, file_positions, dso_positions },
                 unresolved: bald_layout_dyn_select::UnresolvedPolicy {
                     undef_action: bald_args_elf::UndefAction::Fail,
                     shared: true,
@@ -277,10 +227,7 @@ fn apply(
                 if symbol.is_undef()
                     || object.sym_real_section(index).is_some_and(|s| {
                         object.sections[s.index()].sh_flags & bald_elf_types::SHF_EXCLUDE != 0
-                            || discarded
-                                .get(file)
-                                .and_then(|m| m.as_deref())
-                                .is_some_and(|m| m[s.index()])
+                            || discarded.get(file).and_then(|m| m.as_deref()).is_some_and(|m| m[s.index()])
                     })
                 {
                     continue;
@@ -314,31 +261,16 @@ fn apply(
     offset = 0;
     for (library, object) in libraries.iter().enumerate() {
         let at = if library < dsos.len() {
-            position(
-                dso_positions.get(library).copied().unwrap_or(usize::MAX),
-                arrivals,
-            )
+            position(dso_positions.get(library).copied().unwrap_or(usize::MAX), arrivals)
         } else {
             usize::MAX
         };
         for (ordinal, &name) in object.defs.keys().enumerate() {
             if let Some(&target) = names.get(name) {
-                candidates[target].events.push((
-                    at,
-                    0,
-                    Event::Shared {
-                        library,
-                        slot: offset + ordinal,
-                    },
-                ));
+                candidates[target].events.push((at, 0, Event::Shared { library, slot: offset + ordinal }));
             }
         }
-        offset += object.defs.len()
-            + object
-                .refs
-                .iter()
-                .filter(|r| r.kind != bald_dynamic::DsoRefKind::Needed)
-                .count();
+        offset += object.defs.len() + object.refs.iter().filter(|r| r.kind != bald_dynamic::DsoRefKind::Needed).count();
     }
     candidates.sort_by(|a, b| a.name.cmp(b.name));
     let mut common_references = None;
@@ -348,24 +280,14 @@ fn apply(
             let global = &resolution.globals[id.index()];
             let at = match global.def {
                 Definition::Section(reference) => position(
-                    file_positions
-                        .get(reference.file.index())
-                        .copied()
-                        .unwrap_or(reference.file.index()),
+                    file_positions.get(reference.file.index()).copied().unwrap_or(reference.file.index()),
                     arrivals,
                 ),
                 Definition::Common { .. } => candidate
                     .events
                     .iter()
                     .filter_map(|&(at, _, event)| {
-                        matches!(
-                            event,
-                            Event::Regular {
-                                rank: RANK_COMMON,
-                                ..
-                            }
-                        )
-                        .then_some(at)
+                        matches!(event, Event::Regular { rank: RANK_COMMON, .. }).then_some(at)
                     })
                     .min()?,
                 Definition::Absolute { .. }
@@ -408,8 +330,7 @@ fn apply(
                                     references
                                 })
                                 .contains(&id);
-                        let version_conflict =
-                            incoming.version.is_some() && conflict(kind, incoming.sym_type);
+                        let version_conflict = incoming.version.is_some() && conflict(kind, incoming.sym_type);
                         if late_common || version_conflict {
                             cache[slot] = None;
                         }
@@ -424,10 +345,9 @@ fn apply(
                             }
                             Some((kind, files[regular_file].name))
                         }
-                        State::Shared(previous) => Some((
-                            libraries[previous].defs[candidate.name].sym_type,
-                            libraries[previous].name.as_str(),
-                        )),
+                        State::Shared(previous) => {
+                            Some((libraries[previous].defs[candidate.name].sym_type, libraries[previous].name.as_str()))
+                        }
                         State::Empty => None,
                     };
                     if let Some((kind, name)) = previous
@@ -443,60 +363,37 @@ fn apply(
                         || library < dsos.len()
                             && libraries[library].as_needed
                             && selection.as_ref().is_some_and(|selection| {
-                                !selection.used_dsos.contains(
-                                    &bald_input_types::DsoId::from_usize_unchecked(library),
-                                )
+                                !selection.used_dsos.contains(&bald_input_types::DsoId::from_usize_unchecked(library))
                             })
                     {
                         continue;
                     }
                     match state {
                         State::Empty => state = State::Shared(library),
-                        State::Regular {
-                            rank: RANK_COMMON, ..
-                        } if libraries[library].displaces_common(incoming) => {
+                        State::Regular { rank: RANK_COMMON, .. } if libraries[library].displaces_common(incoming) => {
                             state = State::Shared(library)
                         }
                         State::Regular { .. } | State::Shared(_) => {}
                     }
                 }
-                Event::Regular {
-                    kind,
-                    rank,
-                    visibility: incoming,
-                    file,
-                } => {
+                Event::Regular { kind, rank, visibility: incoming, file } => {
                     visibility = merge_visibility(visibility, incoming);
                     if let State::Shared(provider) = state {
                         let symbol = libraries[provider].defs[candidate.name];
-                        if symbol.version.is_none()
-                            && (kind == STT_TLS) != (symbol.sym_type == STT_TLS)
-                        {
+                        if symbol.version.is_none() && (kind == STT_TLS) != (symbol.sym_type == STT_TLS) {
                             return Err(if kind == STT_TLS {
-                                mismatch(
-                                    candidate.name,
-                                    files[file].name,
-                                    &libraries[provider].name,
-                                )
+                                mismatch(candidate.name, files[file].name, &libraries[provider].name)
                             } else {
-                                mismatch(
-                                    candidate.name,
-                                    &libraries[provider].name,
-                                    files[file].name,
-                                )
+                                mismatch(candidate.name, &libraries[provider].name, files[file].name)
                             });
                         }
-                        if rank == RANK_COMMON
-                            && visibility == 0
-                            && libraries[provider].displaces_common(symbol)
-                        {
+                        if rank == RANK_COMMON && visibility == 0 && libraries[provider].displaces_common(symbol) {
                             continue;
                         }
                         state = State::Regular {
                             kind,
                             rank,
-                            dynamic_common: rank == RANK_COMMON
-                                && libraries[provider].enlarges_common(symbol),
+                            dynamic_common: rank == RANK_COMMON && libraries[provider].enlarges_common(symbol),
                         };
                         regular_file = file;
                     } else if !matches!(state, State::Regular { rank: old, dynamic_common, .. } if rank <= old && !(incoming != 0 && dynamic_common))
@@ -507,11 +404,7 @@ fn apply(
                             State::Regular { kind: previous, .. } if kind == STT_NOTYPE => previous,
                             State::Empty | State::Regular { .. } | State::Shared(_) => kind,
                         };
-                        state = State::Regular {
-                            kind,
-                            rank,
-                            dynamic_common: false,
-                        };
+                        state = State::Regular { kind, rank, dynamic_common: false };
                         regular_file = file;
                     }
                 }
@@ -535,11 +428,7 @@ pub fn after_gc(
 }
 
 /// COMMON displaced by a shared definition no longer blocks GNU PROVIDE.
-pub fn apply_common_provides(
-    result: &mut Resolution<'_>,
-    script_symbols: &[(&[u8], bool, bool)],
-    lld: bool,
-) {
+pub fn apply_common_provides(result: &mut Resolution<'_>, script_symbols: &[(&[u8], bool, bool)], lld: bool) {
     if lld || !result.has_common {
         return;
     }
@@ -559,10 +448,7 @@ pub fn apply_common_provides(
                 .positional_history
                 .iter()
                 .filter_map(|event| {
-                    if let bald_resolve_types::PositionalHistory::CommonDefinition {
-                        global, ..
-                    } = event
-                    {
+                    if let bald_resolve_types::PositionalHistory::CommonDefinition { global, .. } = event {
                         Some(*global)
                     } else {
                         None

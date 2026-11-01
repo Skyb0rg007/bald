@@ -13,11 +13,7 @@ use rustc_hash::FxHashMap;
 #[test]
 fn partial_data_projects_typed_symbols_after_raw_memory_fields_are_evaluated() {
     let symbol = |name: &str| Expr::Sym(name.into());
-    let minus_one = Expr::Bin(
-        BinOp::Sub,
-        Box::new(symbol("begin")),
-        Box::new(Expr::Num(1)),
-    );
+    let minus_one = Expr::Bin(BinOp::Sub, Box::new(symbol("begin")), Box::new(Expr::Num(1)));
     let expressions = [
         symbol("end"),
         symbol("prefix"),
@@ -28,23 +24,17 @@ fn partial_data_projects_typed_symbols_after_raw_memory_fields_are_evaluated() {
         Expr::Bin(BinOp::Add, Box::new(minus_one), Box::new(Expr::Num(1))),
     ];
     let mut sc = Sections::from_parsed(
-        vec![Command::Output(Box::new(
-            bald_script_sections::OutputSection {
-                name: ".query".into(),
-                body: expressions
-                    .into_iter()
-                    .enumerate()
-                    .map(|(index, expr)| {
-                        SecCommand::Data(DataCommand {
-                            id: DataCommandId::from_u32(index as u32),
-                            size: 8,
-                            expr,
-                        })
-                    })
-                    .collect(),
-                ..Default::default()
-            },
-        ))],
+        vec![Command::Output(Box::new(bald_script_sections::OutputSection {
+            name: ".query".into(),
+            body: expressions
+                .into_iter()
+                .enumerate()
+                .map(|(index, expr)| {
+                    SecCommand::Data(DataCommand { id: DataCommandId::from_u32(index as u32), size: 8, expr })
+                })
+                .collect(),
+            ..Default::default()
+        }))],
         vec![],
         vec![],
         vec![],
@@ -77,55 +67,27 @@ fn partial_data_projects_typed_symbols_after_raw_memory_fields_are_evaluated() {
         (b"huge".to_vec(), 0x100000001),
     ]);
     let kinds = FxHashMap::from_iter([
-        (
-            b"end".to_vec(),
-            SymbolSection::BodyDot(SectionRef::Output(0)),
-        ),
-        (
-            b"begin".to_vec(),
-            SymbolSection::BodyDot(SectionRef::Output(0)),
-        ),
-        (
-            b"prefix".to_vec(),
-            SymbolSection::DotIn(SectionRef::Output(0)),
-        ),
+        (b"end".to_vec(), SymbolSection::BodyDot(SectionRef::Output(0))),
+        (b"begin".to_vec(), SymbolSection::BodyDot(SectionRef::Output(0))),
+        (b"prefix".to_vec(), SymbolSection::DotIn(SectionRef::Output(0))),
         (b"huge".to_vec(), SymbolSection::Absolute),
     ]);
     let sites: Vec<_> = (0..7)
         .map(|index| {
-            ScriptDataSite::new(
-                DataCommandId::from_u32(index),
-                OutputSectionId::from_u32(0),
-                u64::from(index) * 8,
-                8,
-            )
+            ScriptDataSite::new(DataCommandId::from_u32(index), OutputSectionId::from_u32(0), u64::from(index) * 8, 8)
         })
         .collect();
     let mut bytes = [0; 56];
     write_relocatable_bytes(
         &sc,
         &outputs,
-        (
-            Some(ScriptSymbols {
-                values: &values,
-                sections: &kinds,
-            }),
-            &Default::default(),
-        ),
+        (Some(ScriptSymbols { values: &values, sections: &kinds }), &Default::default()),
         (&sites, &[]),
         &[0],
         (4096, false, 0x300123),
         &mut bytes,
     )
     .unwrap();
-    let actual: Vec<_> = bytes
-        .as_chunks::<8>()
-        .0
-        .iter()
-        .map(|b| u64::from_le_bytes(*b))
-        .collect();
-    assert_eq!(
-        actual,
-        [0xffff_ffff_ffef_f123, 0, 0x100000001, 0, 0, 56, 57]
-    );
+    let actual: Vec<_> = bytes.as_chunks::<8>().0.iter().map(|b| u64::from_le_bytes(*b)).collect();
+    assert_eq!(actual, [0xffff_ffff_ffef_f123, 0, 0x100000001, 0, 0, 56, 57]);
 }

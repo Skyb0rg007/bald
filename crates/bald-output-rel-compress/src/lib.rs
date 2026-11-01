@@ -27,9 +27,7 @@ struct Format {
 
 impl Format {
     fn read(self, bytes: &[u8], at: usize, width: usize) -> Result<u64> {
-        let field = bytes
-            .get(at..at + width)
-            .context("relocatable output is truncated")?;
+        let field = bytes.get(at..at + width).context("relocatable output is truncated")?;
         let value = match (width, self.big_endian) {
             (2, false) => u64::from(u16::from_le_bytes(field.try_into().unwrap())),
             (2, true) => u64::from(u16::from_be_bytes(field.try_into().unwrap())),
@@ -40,11 +38,7 @@ impl Format {
             _ => {
                 let mut value = 0u64;
                 for i in 0..width {
-                    let byte = if self.big_endian {
-                        field[i]
-                    } else {
-                        field[width - 1 - i]
-                    };
+                    let byte = if self.big_endian { field[i] } else { field[width - 1 - i] };
                     value = (value << 8) | u64::from(byte);
                 }
                 value
@@ -56,11 +50,7 @@ impl Format {
     fn write(self, bytes: &mut [u8], at: usize, width: usize, value: u64) {
         for i in 0..width {
             let byte = (value >> (8 * i)) as u8;
-            let at = if self.big_endian {
-                at + width - 1 - i
-            } else {
-                at + i
-            };
+            let at = if self.big_endian { at + width - 1 - i } else { at + i };
             bytes[at] = byte;
         }
     }
@@ -95,12 +85,7 @@ pub fn cached(
     scheme: &Scheme<'_>,
     cache: (bald_input_cache_state::CacheRead<'_>, bool, bool),
 ) -> Result<Option<Vec<u8>>> {
-    let compression = bald_debug_compress::reuse::Cache::new(
-        cache.0,
-        cache.1,
-        "elf-partial-compression",
-        cache.2,
-    );
+    let compression = bald_debug_compress::reuse::Cache::new(cache.0, cache.1, "elf-partial-compression", cache.2);
     compress_impl(image, scheme, &compression)
 }
 
@@ -112,17 +97,10 @@ fn compress_impl(
     if image.len() < 0x34 || image[..4] != *b"\x7fELF" {
         bail!("relocatable output is not an ELF file");
     }
-    let format = Format {
-        class64: image[4] == 2,
-        big_endian: image[5] == 2,
-    };
+    let format = Format { class64: image[4] == 2, big_endian: image[5] == 2 };
     let word = format.word();
     let fields = if format.class64 { SHDR64 } else { SHDR32 };
-    let (shoff_at, shentsize_at) = if format.class64 {
-        (0x28, 0x3a)
-    } else {
-        (0x20, 0x2e)
-    };
+    let (shoff_at, shentsize_at) = if format.class64 { (0x28, 0x3a) } else { (0x20, 0x2e) };
     let shoff = format.read(image, shoff_at, word)? as usize;
     let entsize = format.read(image, shentsize_at, 2)? as usize;
     let mut count = format.read(image, shentsize_at + 2, 2)? as usize;
@@ -164,11 +142,7 @@ fn compress_impl(
             && section.flags & (SHF_ALLOC | SHF_COMPRESSED) == 0
             && section.size != 0
     };
-    if !sections
-        .iter()
-        .enumerate()
-        .any(|(i, section)| eligible(i, section))
-    {
+    if !sections.iter().enumerate().any(|(i, section)| eligible(i, section)) {
         return Ok(None);
     }
     // Each section's replacement bytes, compressed in parallel.
@@ -205,9 +179,7 @@ fn compress_impl(
     // Lay the file out again: the header, every section's bytes in their
     // original order and alignment, then the section headers.
     let ehdr = if format.class64 { 64 } else { 52 };
-    let mut order: Vec<usize> = (1..count)
-        .filter(|&i| sections[i].kind != SHT_NOBITS)
-        .collect();
+    let mut order: Vec<usize> = (1..count).filter(|&i| sections[i].kind != SHT_NOBITS).collect();
     order.sort_by_key(|&i| sections[i].offset);
     let mut out = image[..ehdr].to_vec();
     let mut offsets: Vec<u64> = sections.iter().map(|s| s.offset).collect();
@@ -227,11 +199,7 @@ fn compress_impl(
     }
     out.resize(out.len().next_multiple_of(word), 0);
     let new_shoff = out.len();
-    out.extend_from_slice(
-        image
-            .get(shoff..shoff + count * entsize)
-            .context("section headers are out of range")?,
-    );
+    out.extend_from_slice(image.get(shoff..shoff + count * entsize).context("section headers are out of range")?);
     format.write(&mut out, shoff_at, word, new_shoff as u64);
     for (index, section) in sections.iter().enumerate().skip(1) {
         let at = new_shoff + index * entsize;
@@ -239,12 +207,7 @@ fn compress_impl(
             format.write(&mut out, at + fields[3], word, offsets[index]);
         }
         if compressed[index].is_some() {
-            format.write(
-                &mut out,
-                at + fields[2],
-                word,
-                section.flags | SHF_COMPRESSED,
-            );
+            format.write(&mut out, at + fields[2], word, section.flags | SHF_COMPRESSED);
             format.write(&mut out, at + fields[4], word, sizes[index]);
         }
     }
@@ -260,15 +223,9 @@ mod tests {
         use bald_input_cache_state::CacheHandles;
         for class64 in [false, true] {
             for big_endian in [false, true] {
-                let format = Format {
-                    class64,
-                    big_endian,
-                };
-                let (ehdr, entsize, shoff_at, counts_at, fields) = if class64 {
-                    (64, 64, 40, 58, SHDR64)
-                } else {
-                    (52, 40, 32, 46, SHDR32)
-                };
+                let format = Format { class64, big_endian };
+                let (ehdr, entsize, shoff_at, counts_at, fields) =
+                    if class64 { (64, 64, 40, 58, SHDR64) } else { (52, 40, 32, 46, SHDR32) };
                 let names = ehdr + entsize * 3;
                 for (kind, flags, size) in [
                     (SHT_NOBITS, 0, 1),
@@ -301,8 +258,7 @@ mod tests {
                     format.write(&mut image, at + fields[2], format.word(), flags);
                     format.write(&mut image, at + fields[3], format.word(), names as u64 + 1);
                     format.write(&mut image, at + fields[4], format.word(), size);
-                    let scheme =
-                        |_: &[u8]| -> Option<u32> { panic!("ineligible section reached scheme") };
+                    let scheme = |_: &[u8]| -> Option<u32> { panic!("ineligible section reached scheme") };
                     let cache = (CacheHandles::new(None).commit().read(), false, false);
                     assert!(cached(&image, &scheme, cache).unwrap().is_none());
                     image.pop();
@@ -320,10 +276,7 @@ mod tests {
         let bytes: Vec<_> = (0..48).map(|i| (i * 37 + 11) as u8).collect();
         for class64 in [false, true] {
             for big_endian in [false, true] {
-                let format = Format {
-                    class64,
-                    big_endian,
-                };
+                let format = Format { class64, big_endian };
                 for length in 0..=bytes.len() {
                     let input = &bytes[..length];
                     for offset in 0..=length + 1 {
@@ -331,11 +284,7 @@ mod tests {
                             let expected = input.get(offset..offset + width).map(|field| {
                                 let mut value = 0u64;
                                 for i in 0..width {
-                                    let byte = if big_endian {
-                                        field[i]
-                                    } else {
-                                        field[width - 1 - i]
-                                    };
+                                    let byte = if big_endian { field[i] } else { field[width - 1 - i] };
                                     value = (value << 8) | u64::from(byte);
                                 }
                                 value
@@ -359,10 +308,7 @@ mod tests {
     #[test]
     fn fields_round_trip_in_both_byte_orders() {
         for big_endian in [false, true] {
-            let format = Format {
-                class64: true,
-                big_endian,
-            };
+            let format = Format { class64: true, big_endian };
             let mut bytes = [0u8; 8];
             format.write(&mut bytes, 0, 8, 0x0102_0304_0506_0708);
             assert_eq!(format.read(&bytes, 0, 8).unwrap(), 0x0102_0304_0506_0708);

@@ -10,8 +10,8 @@ use bald_layout_script_phdr::{DeclaredPhdrInputs, apply_at_padding, declared_phd
 use bald_layout_script_replay::replay_script_section;
 use bald_layout_script_replay::validation::backend;
 use bald_layout_script_state::{
-    ObjSym, PassInputs, PassResult, RelroBounds, Replayed, ScriptLayoutInputs, ScriptSymbols,
-    refresh_common_symbols, refresh_objsyms,
+    ObjSym, PassInputs, PassResult, RelroBounds, Replayed, ScriptLayoutInputs, ScriptSymbols, refresh_common_symbols,
+    refresh_objsyms,
 };
 use bald_layout_script_types::update_attribute_flags;
 use bald_layout_script_types::{ScriptDot, ScriptItem, ScriptSecPlan};
@@ -43,24 +43,17 @@ pub struct AssignInputs<'a> {
     pub load_headers: bool,
     pub lld: bool,
     pub relro_phdr: bool,
-    pub default_snapshot: Option<(&'a bald_args_diagnostics::Diagnostics, bald_layout_builtin_reuse::SnapshotOptions<'a>)>,
+    pub default_snapshot:
+        Option<(&'a bald_args_diagnostics::Diagnostics, bald_layout_builtin_reuse::SnapshotOptions<'a>)>,
 }
 fn dot_offsets(script_dots: &[ScriptDot]) -> FxHashMap<AssignId, u64> {
-    script_dots
-        .iter()
-        .map(|dot| (dot.assignment, dot.offset))
-        .collect()
+    script_dots.iter().map(|dot| (dot.assignment, dot.offset)).collect()
 }
 fn snapshots(outsecs: &[OutputSection]) -> FxHashMap<Vec<u8>, SectionSnapshot> {
     outsecs
         .iter()
         .filter(|o| o.script_name_primary)
-        .map(|o| {
-            (
-                o.name.to_vec(),
-                SectionSnapshot::new(o.addr, o.lma.get(), o.size),
-            )
-        })
+        .map(|o| (o.name.to_vec(), SectionSnapshot::new(o.addr, o.lma.get(), o.size)))
         .collect()
 }
 #[expect(clippy::too_many_arguments)]
@@ -78,10 +71,7 @@ pub fn assign_refined(
         let mut geometry = None;
         loop {
             let assigned = assign(
-                AssignInputs {
-                    object_symbols: std::mem::take(&mut inputs.object_symbols),
-                    ..inputs
-                },
+                AssignInputs { object_symbols: std::mem::take(&mut inputs.object_symbols), ..inputs },
                 outsecs,
                 plans,
                 anchors,
@@ -93,29 +83,17 @@ pub fn assign_refined(
                 return Ok(assigned);
             }
             if geometry.is_none() {
-                geometry = Some(prepare_replay(
-                    arch,
-                    inputs.sections,
-                    outsecs,
-                    plans,
-                    placements,
-                )?);
+                geometry = Some(prepare_replay(arch, inputs.sections, outsecs, plans, placements)?);
             }
             let geometry = geometry.as_ref().unwrap();
-            if !bald_script_class_spill::spill(
-                inputs.sections,
-                &assigned.plan.regions,
-                outsecs,
-                plans,
-                placements,
-            ) {
+            if !bald_script_class_spill::spill(inputs.sections, &assigned.plan.regions, outsecs, plans, placements) {
                 bald_layout_script_regions::check_spent(&assigned.plan.regions)?;
                 return Ok(assigned);
             }
             for plan in plans.iter() {
-                outsecs[plan.out_sec].size =
-                    replay_script_section(plan, 0, &geometry.linker_made, placements, None)?.size
-                        + geometry.injected_tails[plan.out_sec.index()];
+                outsecs[plan.out_sec].size = replay_script_section(plan, 0, &geometry.linker_made, placements, None)?
+                    .size
+                    + geometry.injected_tails[plan.out_sec.index()];
             }
             inputs.object_symbols = assigned.object_symbols;
         }
@@ -124,10 +102,7 @@ pub fn assign_refined(
         return assign(inputs, outsecs, plans, anchors, placements, extras, arch);
     }
     let assigned = assign(
-        AssignInputs {
-            object_symbols: std::mem::take(&mut inputs.object_symbols),
-            ..inputs
-        },
+        AssignInputs { object_symbols: std::mem::take(&mut inputs.object_symbols), ..inputs },
         outsecs,
         plans,
         anchors,
@@ -189,10 +164,7 @@ pub struct Assigned {
 }
 pub fn attribute_phdrs(outsecs: &[OutputSection], arch: bald_elf_types::Arch) -> u64 {
     if arch.is_riscv() {
-        outsecs
-            .iter()
-            .filter(|s| s.sh_type == bald_elf_types::SHT_RISCV_ATTRIBUTES)
-            .count() as u64
+        outsecs.iter().filter(|s| s.sh_type == bald_elf_types::SHT_RISCV_ATTRIBUTES).count() as u64
     } else {
         0
     }
@@ -207,19 +179,13 @@ fn live_relro(
     pass.relro.filter(|b| {
         if !lld
             && !pass.segments.iter().any(|s| {
-                order
-                    .get(s.first)
-                    .map(|id| &outsecs[*id])
-                    .is_some_and(|o| (b.start..b.content_end).contains(&o.addr))
+                order.get(s.first).map(|id| &outsecs[*id]).is_some_and(|o| (b.start..b.content_end).contains(&o.addr))
             })
         {
             return false;
         }
         (outsecs.iter()).any(|o| {
-            o.flags & SHF_ALLOC != 0
-                && o.size > 0
-                && (b.start..b.content_end).contains(&o.addr)
-                && loaded(o.addr)
+            o.flags & SHF_ALLOC != 0 && o.size > 0 && (b.start..b.content_end).contains(&o.addr) && loaded(o.addr)
         })
     })
 }
@@ -250,7 +216,9 @@ pub fn assign(
         relro_phdr,
         default_snapshot,
     } = inputs;
-    let initial = default_snapshot.map(|(d, o)| bald_layout_builtin_reuse::positional_snapshot(d, outsecs, order, o)).transpose()?;
+    let initial = default_snapshot
+        .map(|(d, o)| bald_layout_builtin_reuse::positional_snapshot(d, outsecs, order, o))
+        .transpose()?;
     let mut default_relro = initial.as_ref().and_then(|s| s.relro);
     let mut default_headers = initial.map_or(0, |s| s.headers_size);
     check_discarded_plt(sc, outsecs)?;
@@ -258,22 +226,13 @@ pub fn assign(
     let dots = dot_offsets(script_dots);
     let bounds = linker_bounds(sc, outsecs, base, &objsyms);
     objsyms.extend(bounds);
-    let ReplayGeometry {
-        linker_made,
-        injected_tails,
-    } = prepare_replay(arch, sc, outsecs, plans, placements)?;
+    let ReplayGeometry { linker_made, injected_tails } = prepare_replay(arch, sc, outsecs, plans, placements)?;
     let fixed_extras = extras
         .checked_sub(planned_attributes + u64::from(relro_phdr))
         .context("attribute program-header count exceeds planned extras")?;
     let mut extras = extras;
-    let mut declared = (!sc.phdrs().is_empty())
-        .then(|| phdr_count(sc, outsecs, order))
-        .transpose()?;
-    let mut nseg = order
-        .iter()
-        .filter(|section| outsecs[**section].flags & SHF_ALLOC != 0)
-        .count()
-        .clamp(1, 8) as u64;
+    let mut declared = (!sc.phdrs().is_empty()).then(|| phdr_count(sc, outsecs, order)).transpose()?;
+    let mut nseg = order.iter().filter(|section| outsecs[**section].flags & SHF_ALLOC != 0).count().clamp(1, 8) as u64;
     let mut prev: FxHashMap<Vec<u8>, SectionSnapshot> = FxHashMap::default();
     let mut last: Option<SettledState> = None;
     let mut prev_relro_len = None;
@@ -288,17 +247,16 @@ pub fn assign(
         bald_layout_script_state::refresh_common_symbols(&mut objsyms, common_block);
         let objsyms_view = &objsyms;
         let phnum = declared.unwrap_or(nseg + extras);
-        let header_count = if lld
-            && declared.is_none()
-            && !headerless
-            && segments.paging == bald_layout_placement::Paging::Demand
-        {
-            extras + bald_layout_script_segments::lld::header_loads(outsecs, order, segments, sc)
-        } else {
-            phnum + dropped_header_load
-        };
+        let header_count =
+            if lld && declared.is_none() && !headerless && segments.paging == bald_layout_placement::Paging::Demand {
+                extras + bald_layout_script_segments::lld::header_loads(outsecs, order, segments, sc)
+            } else {
+                phnum + dropped_header_load
+            };
         let headers_size = ehdr_size(arch) + header_count * phdr_size(arch);
-        if let Some((diagnostics, mut options)) = default_snapshot && default_headers != headers_size {
+        if let Some((diagnostics, mut options)) = default_snapshot
+            && default_headers != headers_size
+        {
             options.minimum_headers = headers_size;
             default_relro = bald_layout_builtin_reuse::positional_snapshot(diagnostics, outsecs, order, options)?.relro;
             default_headers = headers_size;
@@ -329,10 +287,9 @@ pub fn assign(
                 dots: &dots,
                 previous_sections: &prev,
                 previous_relro_len: prev_relro_len,
-                previous_symbols: last.as_ref().map(|last| ScriptSymbols {
-                    values: &last.symbols,
-                    sections: &last.symbol_sections,
-                }),
+                previous_symbols: last
+                    .as_ref()
+                    .map(|last| ScriptSymbols { values: &last.symbols, sections: &last.symbol_sections }),
                 headers_size,
                 assign_addresses: true,
                 relocatable: false,
@@ -368,26 +325,14 @@ pub fn assign(
         let next_dropped_header_load = 2 * u64::from(
             lld && !headerless
                 && declared.is_none()
-                && !pass
-                    .segments
-                    .iter()
-                    .any(|s| s.offset == 0 && s.filesz >= headers_size),
+                && !pass.segments.iter().any(|s| s.offset == 0 && s.filesz >= headers_size),
         );
         let live_relro = live_relro(&pass, outsecs, order, inputs.lld);
         let has_relro = relro_phdr && live_relro.is_some();
         let actual_extras = fixed_extras + attribute_phdrs(outsecs, arch) + u64::from(has_relro);
-        let sections: Vec<(u64, u64)> = outsecs
-            .iter()
-            .map(|section| (section.addr, section.lma.get()))
-            .collect();
-        let next_relro = if lld {
-            None
-        } else {
-            relro_adjuster.next(pass.relro, outsecs, order)
-        };
-        let next_declared = declared
-            .map(|_| phdr_count(sc, outsecs, order))
-            .transpose()?;
+        let sections: Vec<(u64, u64)> = outsecs.iter().map(|section| (section.addr, section.lma.get())).collect();
+        let next_relro = if lld { None } else { relro_adjuster.next(pass.relro, outsecs, order) };
+        let next_declared = declared.map(|_| phdr_count(sc, outsecs, order)).transpose()?;
         let settled = next_dropped_header_load == dropped_header_load
             && next_declared == declared
             && next_relro == prev_relro_len
@@ -403,10 +348,7 @@ pub fn assign(
                 || segment_count as u64 == nseg
                 || segment_floor != 0 && segment_count as u64 <= nseg);
         if settled {
-            if check_sections
-                && !sc.noinhibit_exec
-                && pass.address_diagnostics.iter().any(|(error, _)| *error)
-            {
+            if check_sections && !sc.noinhibit_exec && pass.address_diagnostics.iter().any(|(error, _)| *error) {
                 anyhow::bail!(
                     "{}",
                     pass.address_diagnostics
@@ -419,10 +361,8 @@ pub fn assign(
             }
             let assertion_failure = if sc.noinhibit_exec {
                 for message in &pass.assertion_failures {
-                    sc.lazy_warnings.push_once(format!(
-                        "linker script assertion failed: {}",
-                        String::from_utf8_lossy(message)
-                    ));
+                    sc.lazy_warnings
+                        .push_once(format!("linker script assertion failed: {}", String::from_utf8_lossy(message)));
                 }
                 None
             } else {
@@ -441,10 +381,7 @@ pub fn assign(
                     output_sections: outsecs,
                     order,
                     load_segments: &pass.segments,
-                    symbols: ScriptSymbols {
-                        values: &pass.symbols,
-                        sections: &pass.symbol_sections,
-                    },
+                    symbols: ScriptSymbols { values: &pass.symbols, sections: &pass.symbol_sections },
                     object_symbols: objsyms_view,
                     headers_size,
                     page_size: page,
@@ -477,9 +414,7 @@ pub fn assign(
                 pass.image_end = pass.image_end.max(bounds.region_end);
             }
             if arch.is_32bit() {
-                pass.symbols
-                    .values_mut()
-                    .for_each(|v| *v &= u64::from(u32::MAX));
+                pass.symbols.values_mut().for_each(|v| *v &= u64::from(u32::MAX));
             }
             return Ok(Assigned {
                 warnings,
@@ -514,12 +449,7 @@ pub fn assign(
         for (name, &(address, _)) in &pass.replayed.empty.listed {
             let empty = SectionSnapshot::new(
                 address,
-                pass.replayed
-                    .empty
-                    .load_addresses
-                    .get(name)
-                    .copied()
-                    .unwrap_or(address),
+                pass.replayed.empty.load_addresses.get(name).copied().unwrap_or(address),
                 0,
             );
             prev.entry(name.clone()).or_insert(empty);
@@ -570,17 +500,9 @@ pub fn prepare_replay(
     let mut empty_inputs_added = false;
     let mut injected_tails = vec![0u64; outsecs.len()];
     for plan in plans {
-        if plan
-            .items
-            .iter()
-            .any(|item| matches!(item, ScriptItem::Synthetic { .. }))
-        {
+        if plan.items.iter().any(|item| matches!(item, ScriptItem::Synthetic { .. })) {
             if !empty_inputs_added {
-                bald_layout_script_replay::backend::add_empty_inputs(
-                    &mut linker_made,
-                    arch,
-                    outsecs,
-                );
+                bald_layout_script_replay::backend::add_empty_inputs(&mut linker_made, arch, outsecs);
                 empty_inputs_added = true;
             }
             backend(plan, &outsecs[plan.out_sec], &linker_made, sc.lld)?;
@@ -590,10 +512,7 @@ pub fn prepare_replay(
         let section = plan.out_sec.index();
         injected_tails[section] = outsecs[section].size.saturating_sub(provisional);
     }
-    Ok(ReplayGeometry {
-        linker_made,
-        injected_tails,
-    })
+    Ok(ReplayGeometry { linker_made, injected_tails })
 }
 pub struct SymbolReplay<'a> {
     pub reuse: Option<&'a bald_relink_reuse::Session>,
@@ -610,22 +529,16 @@ pub fn symbols(
     plans: &[ScriptSecPlan],
     replay: SymbolReplay<'_>,
 ) -> Result<InsertSymbols> {
-    let SymbolReplay {
-        reuse,
-        defer_assertions,
-        geometry,
-    } = replay;
+    let SymbolReplay { reuse, defer_assertions, geometry } = replay;
     let dots = dot_offsets(inputs.script_dots);
     let relayout = geometry.is_some() || bald_script_inserts::needs_address_reflow(inputs.sections);
     // Address-sensitive INSERT bodies also replay during geometry convergence.
-    let replay_nonallocated = relayout
-        || plans
-            .iter()
-            .any(|plan| outsecs[plan.out_sec].flags & SHF_ALLOC == 0);
+    let replay_nonallocated = relayout || plans.iter().any(|plan| outsecs[plan.out_sec].flags & SHF_ALLOC == 0);
     let replayed_sections: FxHashSet<_> = plans
         .iter()
         .filter(|plan| {
-            (plan.address_sensitive || inputs.sections.insert().is_some()) && (relayout || outsecs[plan.out_sec].flags & SHF_ALLOC == 0)
+            (plan.address_sensitive || inputs.sections.insert().is_some())
+                && (relayout || outsecs[plan.out_sec].flags & SHF_ALLOC == 0)
         })
         .map(|plan| plan.out_sec)
         .collect();
@@ -637,11 +550,7 @@ pub fn symbols(
     }
     let bss = geometry
         .filter(|_| !inputs.sections.lld)
-        .and_then(|_| {
-            outsecs
-                .iter()
-                .position(|s| s.name.as_ref() == b".bss" && s.script_index().is_none())
-        })
+        .and_then(|_| outsecs.iter().position(|s| s.name.as_ref() == b".bss" && s.script_index().is_none()))
         .map(|i| (i, outsecs[i].size));
     let mut previous: Option<PassResult> = None;
     let mut placed = snapshots(outsecs);
@@ -657,17 +566,9 @@ pub fn symbols(
         if moved_inputs {
             refresh_objsyms(objects.to_mut(), placements);
             if let Some(last) = &previous {
-                bald_layout_script_state::refresh_merged_symbols(
-                    objects.to_mut(),
-                    &last.replayed.bases.merged,
-                );
+                bald_layout_script_state::refresh_merged_symbols(objects.to_mut(), &last.replayed.bases.merged);
             }
-            refresh_common_symbols(
-                objects.to_mut(),
-                previous
-                    .as_ref()
-                    .and_then(|pass| pass.replayed.bases.commons),
-            );
+            refresh_common_symbols(objects.to_mut(), previous.as_ref().and_then(|pass| pass.replayed.bases.commons));
         }
         let (mut pass, queries) = bald_layout_script_walk::one_pass(
             outsecs,
@@ -676,19 +577,15 @@ pub fn symbols(
                 reserved_loads: 0,
                 empty_retention: Default::default(),
                 reuse,
-                layout: ScriptLayoutInputs {
-                    object_symbols: &objects,
-                    ..inputs
-                },
+                layout: ScriptLayoutInputs { object_symbols: &objects, ..inputs },
                 plans,
                 anchors: &[],
                 dots: &dots,
                 previous_sections: &placed,
                 previous_relro_len: None,
-                previous_symbols: previous.as_ref().map(|last| ScriptSymbols {
-                    values: &last.symbols,
-                    sections: &last.symbol_sections,
-                }),
+                previous_symbols: previous
+                    .as_ref()
+                    .map(|last| ScriptSymbols { values: &last.symbols, sections: &last.symbol_sections }),
                 headers_size,
                 assign_addresses: false,
                 relocatable: false,
@@ -719,16 +616,14 @@ pub fn symbols(
             let mut pass = pass;
             if inputs.sections.noinhibit_exec {
                 for message in pass.assertion_failures.drain(..) {
-                    inputs.sections.lazy_warnings.push_once(format!(
-                        "linker script assertion failed: {}",
-                        String::from_utf8_lossy(&message)
-                    ));
+                    inputs
+                        .sections
+                        .lazy_warnings
+                        .push_once(format!("linker script assertion failed: {}", String::from_utf8_lossy(&message)));
                 }
             }
             if arch.is_32bit() {
-                pass.symbols
-                    .values_mut()
-                    .for_each(|value| *value &= u64::from(u32::MAX));
+                pass.symbols.values_mut().for_each(|value| *value &= u64::from(u32::MAX));
             }
             return Ok(InsertSymbols {
                 symbols: (pass.symbols, pass.symbol_sections),
@@ -737,8 +632,7 @@ pub fn symbols(
                 regions: pass.regions,
                 assigned_regions: pass.assigned_regions,
                 assertion_failures: pass.assertion_failures,
-                objects: matches!(objects, std::borrow::Cow::Owned(_))
-                    .then(|| objects.into_owned()),
+                objects: matches!(objects, std::borrow::Cow::Owned(_)).then(|| objects.into_owned()),
             });
         }
         if let Some(next) = next {
@@ -767,10 +661,19 @@ pub fn kept_backend_inputs(
     let mut made = bald_layout_bin_script::linker_made(outsecs);
     bald_layout_script_replay::backend::add_empty_inputs(&mut made, arch, outsecs);
     for input in made {
-        if let Some(bald_script_sections::Place::Into {
-            rank, keep: true, ..
-        }) = script.place(script.linker_file(), input.name, input.flags)
-            && let Some(index) = outsecs.iter().position(|output| bald_layout_script_types::output_description(script, output).is_some_and(|description| description.body.iter().any(|item| matches!(item, bald_script_sections::SecCommand::Input(spec) if spec.rank == rank)))) { kept[index] = true; }
+        if let Some(bald_script_sections::Place::Into { rank, keep: true, .. }) =
+            script.place(script.linker_file(), input.name, input.flags)
+            && let Some(index) = outsecs.iter().position(|output| {
+                bald_layout_script_types::output_description(script, output).is_some_and(|description| {
+                    description
+                        .body
+                        .iter()
+                        .any(|item| matches!(item, bald_script_sections::SecCommand::Input(spec) if spec.rank == rank))
+                })
+            })
+        {
+            kept[index] = true;
+        }
     }
     kept
 }
@@ -804,14 +707,16 @@ pub fn prepare_note_types(
         return;
     };
     for plan in plans.iter().filter(|plan| {
-        plan.items.iter().any(
-            |item| matches!(item, ScriptItem::Synthetic { name } if bald_layout_script_types::metadata_name(name)),
-        )
+        plan.items
+            .iter()
+            .any(|item| matches!(item, ScriptItem::Synthetic { name } if bald_layout_script_types::metadata_name(name)))
     }) {
         let section = plan.out_sec.index();
-        let attributes = plan.items.iter().any(|item| matches!(item, ScriptItem::Synthetic { name }
+        let attributes = plan.items.iter().any(|item| {
+            matches!(item, ScriptItem::Synthetic { name }
             if matches!(*name, b".riscv.attributes" | b".ARM.attributes" | b".gnu.attributes")
-                && made.iter().any(|input| input.name == *name)));
+                && made.iter().any(|input| input.name == *name))
+        });
         let saved = (outsecs[section].flags, outsecs[section].sh_type);
         apply_backend_inputs(plan, made, outsecs, script, (false, false));
         // Replay determines padding later, but a generated payload already
@@ -825,8 +730,10 @@ pub fn prepare_note_types(
         }
         if attributes {
             outsecs[section].flags = saved.0;
-            if plan.noload() || bald_layout_script_types::output_description(script, &outsecs[section])
-                .is_some_and(|description| description.nonalloc) {
+            if plan.noload()
+                || bald_layout_script_types::output_description(script, &outsecs[section])
+                    .is_some_and(|description| description.nonalloc)
+            {
                 outsecs[section].sh_type = saved.1;
             }
         }
@@ -855,21 +762,13 @@ pub fn initialize_attribute_hosts(
         plan.zero_contents |= plan.noload();
         let output = &mut outsecs[plan.out_sec];
         if plan.items.iter().any(|item| {
-            matches!(
-                item,
-                ScriptItem::Input { .. } | ScriptItem::Commons { .. } | ScriptItem::Merged { .. }
-            )
+            matches!(item, ScriptItem::Input { .. } | ScriptItem::Commons { .. } | ScriptItem::Merged { .. })
         }) {
             update_attribute_flags(plan, output, &made, script, 0);
             continue;
         }
         let saved = output.size;
-        if plan.items.iter().all(|item| {
-            matches!(
-                item,
-                ScriptItem::Symbol { .. } | ScriptItem::Synthetic { .. }
-            )
-        }) {
+        if plan.items.iter().all(|item| matches!(item, ScriptItem::Symbol { .. } | ScriptItem::Synthetic { .. })) {
             // Input alignment alone cannot allocate attribute storage.
             output.size = 0;
             update_attribute_flags(plan, output, &made, script, 0);
@@ -885,13 +784,11 @@ pub fn initialize_attribute_hosts(
             })
             .unwrap_or(0);
         let deferred_address = description.is_some_and(|description| {
-            description.has_fixed_addr()
-                && !matches!(description.addr, Some(bald_script_expr::Expr::Num(_)))
+            description.has_fixed_addr() && !matches!(description.addr, Some(bald_script_expr::Expr::Num(_)))
         });
         let replay = replay_script_section(plan, address, &made, &mut [], None)?;
         output.size = replay.size;
-        let attributes =
-            update_attribute_flags(plan, output, &made, script, replay.synthetic_padding);
+        let attributes = update_attribute_flags(plan, output, &made, script, replay.synthetic_padding);
         if attributes
             && plan.items.iter().any(|item| {
                 matches!(item, ScriptItem::SetDot { .. })

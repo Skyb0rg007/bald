@@ -10,11 +10,7 @@ use rustc_hash::FxHashMap;
 fn independent(expr: &Expr) -> bool {
     match expr {
         Expr::Num(_) | Expr::Sym(_) => true,
-        Expr::Absolute(a)
-        | Expr::Neg(a)
-        | Expr::Not(a)
-        | Expr::LogicalNot(a)
-        | Expr::Log2Ceil(a) => independent(a),
+        Expr::Absolute(a) | Expr::Neg(a) | Expr::Not(a) | Expr::LogicalNot(a) | Expr::Log2Ceil(a) => independent(a),
         Expr::Bin(_, a, b) | Expr::Max(a, b) | Expr::Min(a, b) | Expr::Align(Some(a), b) => {
             independent(a) && independent(b)
         }
@@ -28,9 +24,7 @@ fn assignment<'a>(sections: &'a Sections, event: &Event) -> Option<&'a Assign> {
     match event {
         Event::Command(index) => match &sections.commands()[*index] {
             Command::Assign(a) if !a.is_dot() && !a.provide => Some(a),
-            Command::Assign(_) | Command::Output(_) | Command::Discard(_) | Command::Assert(..) => {
-                None
-            }
+            Command::Assign(_) | Command::Output(_) | Command::Discard(_) | Command::Assert(..) => None,
         },
         Event::Section(..) => None,
     }
@@ -44,10 +38,7 @@ pub fn order(sections: &Sections, events: &mut [Event]) {
         return;
     }
     if !events.windows(2).any(|pair| {
-        let (Some(left), Some(right)) = (
-            assignment(sections, &pair[0]),
-            assignment(sections, &pair[1]),
-        ) else {
+        let (Some(left), Some(right)) = (assignment(sections, &pair[0]), assignment(sections, &pair[1])) else {
             return false;
         };
         left.name != right.name
@@ -85,9 +76,7 @@ pub fn order(sections: &Sections, events: &mut [Event]) {
         assignment(sections, event).filter(|a| {
             // The GNU default script already assigned these names. Their
             // apparent unique definition is a real reassignment in this run.
-            !sections.default_overrides(&a.name)
-                && counts[a.name.as_bytes()] == 1
-                && independent(&a.expr)
+            !sections.default_overrides(&a.name) && counts[a.name.as_bytes()] == 1 && independent(&a.expr)
         })
     };
     let mut start = 0;
@@ -108,23 +97,14 @@ pub fn order(sections: &Sections, events: &mut [Event]) {
 }
 
 fn order_run(sections: &Sections, events: &mut [Event]) {
-    let names: FxHashMap<_, _> = events
-        .iter()
-        .enumerate()
-        .map(|(i, event)| (assignment(sections, event).unwrap().name.as_bytes(), i))
-        .collect();
+    let names: FxHashMap<_, _> =
+        events.iter().enumerate().map(|(i, event)| (assignment(sections, event).unwrap().name.as_bytes(), i)).collect();
     let mut dependencies = Vec::with_capacity(events.len());
     let mut forward = false;
     for (index, event) in events.iter().enumerate() {
         let mut refs = Vec::new();
-        assignment(sections, event)
-            .unwrap()
-            .expr
-            .symbol_refs(&mut refs);
-        let deps: Vec<usize> = refs
-            .into_iter()
-            .filter_map(|name| names.get(name).copied())
-            .collect();
+        assignment(sections, event).unwrap().expr.symbol_refs(&mut refs);
+        let deps: Vec<usize> = refs.into_iter().filter_map(|name| names.get(name).copied()).collect();
         forward |= deps.iter().any(|&dep| dep >= index);
         dependencies.push(deps);
     }
@@ -191,8 +171,7 @@ mod tests {
                         })
                     })
                     .collect();
-                let mut script =
-                    Sections::from_parsed(commands, vec![], vec![], vec![], vec![], vec![]);
+                let mut script = Sections::from_parsed(commands, vec![], vec![], vec![], vec![], vec![]);
                 script.lld = lld;
                 script.default_precedes = positional;
                 script.default_bounds_provided = shared;
@@ -233,9 +212,7 @@ mod tests {
         super::order(&script, &mut events);
         assert!(matches!(events, [Event::Command(0), Event::Command(1)]));
         script.edit_commands(|commands| {
-            let Command::Assign(assign) = &mut commands[0] else {
-                unreachable!()
-            };
+            let Command::Assign(assign) = &mut commands[0] else { unreachable!() };
             assign.expr = Expr::Sym("b".into());
         });
         super::order(&script, &mut events);

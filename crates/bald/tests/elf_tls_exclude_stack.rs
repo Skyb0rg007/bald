@@ -31,11 +31,7 @@ fn link(t: &TestDir, lld: bool, inputs: &[&Path], flags: &[&str]) -> Output {
         .unwrap()
 }
 fn success(out: &Output) {
-    assert!(
-        out.status.success(),
-        "{}",
-        String::from_utf8_lossy(&out.stderr)
-    );
+    assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
 }
 /// The address of `name` in the image's section headers.
 fn section_address(sections: &str, name: &str) -> u64 {
@@ -75,21 +71,12 @@ tx: .quad 0x99
     success(&out);
     let sections = readelf_stdout(&["-SW"], &t.path("image"));
     let tdata = section_address(&sections, ".tdataX");
-    let offsets: Vec<u64> = [".tbssA", ".tbssB", ".tbssC"]
-        .iter()
-        .map(|name| section_address(&sections, name) - tdata)
-        .collect();
+    let offsets: Vec<u64> =
+        [".tbssA", ".tbssB", ".tbssC"].iter().map(|name| section_address(&sections, name) - tdata).collect();
     assert_eq!(offsets, [0x10, 0x20, 0x38], "{sections}");
     let segments = readelf_stdout(&["-lW"], &t.path("image"));
-    let tls = segments
-        .lines()
-        .find(|line| line.trim_start().starts_with("TLS"))
-        .unwrap();
-    assert_eq!(
-        tls.split_whitespace().nth(5),
-        Some("0x000040"),
-        "{segments}"
-    );
+    let tls = segments.lines().find(|line| line.trim_start().starts_with("TLS")).unwrap();
+    assert_eq!(tls.split_whitespace().nth(5), Some("0x000040"), "{segments}");
 }
 
 #[test]
@@ -128,24 +115,15 @@ fn lld_shared_excluded_definition_becomes_an_import() {
     );
     // The ordinary final-link diagnostic remains authoritative for GNU and
     // for an LLD shared link that forbids undefined symbols.
-    for (lld, flags) in [
-        (false, &["-shared"][..]),
-        (true, &["-shared", "--no-undefined"]),
-    ] {
+    for (lld, flags) in [(false, &["-shared"][..]), (true, &["-shared", "--no-undefined"])] {
         let out = link(&t, lld, &[&input], flags);
         assert!(!out.status.success());
         assert!(String::from_utf8_lossy(&out.stderr).contains("discarded section"));
     }
     success(&link(&t, true, &[&input], &["-shared"]));
     let symbols = readelf_stdout(&["--dyn-syms", "-W"], &t.path("image"));
-    let imported = symbols
-        .lines()
-        .find(|line| line.split_whitespace().last() == Some("exv"))
-        .unwrap();
-    assert!(
-        imported.split_whitespace().any(|word| word == "UND"),
-        "{symbols}"
-    );
+    let imported = symbols.lines().find(|line| line.split_whitespace().last() == Some("exv")).unwrap();
+    assert!(imported.split_whitespace().any(|word| word == "UND"), "{symbols}");
     let relocations = readelf_stdout(&["-rW"], &t.path("image"));
     assert!(relocations.contains("R_X86_64_GLOB_DAT"), "{relocations}");
     assert!(relocations.contains("exv"), "{relocations}");
@@ -154,18 +132,11 @@ fn lld_shared_excluded_definition_becomes_an_import() {
 #[test]
 fn ld_lld_ignores_an_executable_stack_note() {
     let t = TestDir::new();
-    let xs = object(
-        &t,
-        "xs.s",
-        ".globl _start\n_start: ret\n.section .note.GNU-stack,\"x\",@progbits\n",
-    );
+    let xs = object(&t, "xs.s", ".globl _start\n_start: ret\n.section .note.GNU-stack,\"x\",@progbits\n");
     let stack = |lld: bool, flags: &[&str]| {
         success(&link(&t, lld, &[&xs], flags));
         let segments = readelf_stdout(&["-lW"], &t.path("image"));
-        let line = segments
-            .lines()
-            .find(|line| line.trim_start().starts_with("GNU_STACK"))?
-            .to_owned();
+        let line = segments.lines().find(|line| line.trim_start().starts_with("GNU_STACK"))?.to_owned();
         Some(line.split_whitespace().nth(6).unwrap().to_owned())
     };
     // Nor does ld.lld warn about it, so --fatal-warnings links.
@@ -177,12 +148,7 @@ fn ld_lld_ignores_an_executable_stack_note() {
     assert_eq!(stack(true, &late).as_deref(), Some("RWE"));
     assert_eq!(stack(true, &["-z", "execstack", "-z", "nognustack"]), None);
     // GNU ld ignores -z nognustack, with a warning.
-    let out = link(
-        &t,
-        false,
-        &[&xs],
-        &["-z", "nognustack", "-z", "noexecstack"],
-    );
+    let out = link(&t, false, &[&xs], &["-z", "nognustack", "-z", "noexecstack"]);
     success(&out);
     assert!(String::from_utf8_lossy(&out.stderr).contains("-z nognustack ignored"));
     let segments = readelf_stdout(&["-lW"], &t.path("image"));
@@ -195,9 +161,5 @@ fn ld_lld_ignores_an_executable_stack_note() {
          .section .note.GNU-stack,\"\",@progbits\n",
     );
     success(&link(&t, true, &[&rwx], &["--fatal-warnings"]));
-    assert!(
-        !link(&t, false, &[&rwx], &["--fatal-warnings"])
-            .status
-            .success()
-    );
+    assert!(!link(&t, false, &[&rwx], &["--fatal-warnings"]).status.success());
 }

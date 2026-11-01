@@ -3,18 +3,11 @@ use crate::{initial_length, patch};
 use anyhow::{Context, Result, ensure};
 use gimli::{EndianSlice, LittleEndian, Reader};
 
-pub(super) fn rebase(
-    source: &[u8],
-    bytes: &mut [u8],
-    strings: u64,
-    line_strings: u64,
-) -> Result<()> {
+pub(super) fn rebase(source: &[u8], bytes: &mut [u8], strings: u64, line_strings: u64) -> Result<()> {
     let mut start = 0;
     while start < source.len() {
         let (length, width, prefix) = initial_length(source, start)?;
-        let end = start
-            .checked_add(prefix + length)
-            .context("DWARF line size overflow")?;
+        let end = start.checked_add(prefix + length).context("DWARF line size overflow")?;
         ensure!(end <= source.len(), "truncated DWARF line table");
         let mut reader = EndianSlice::new(&source[start + prefix..end], LittleEndian);
         let version = reader.read_u16()?;
@@ -56,12 +49,7 @@ pub(super) fn rebase(
                             0x19 => {}
                             0x0e | 0x1f => {
                                 reader.skip(width)?;
-                                patch(
-                                    bytes,
-                                    at,
-                                    width,
-                                    if form == 0x0e { strings } else { line_strings },
-                                )?;
+                                patch(bytes, at, width, if form == 0x0e { strings } else { line_strings })?;
                             }
                             _ => anyhow::bail!("unsupported DWARF line header form {form:#x}"),
                         }

@@ -74,10 +74,7 @@ where
             // If `is_less` panics at any point during the process, `hole` will get dropped and
             // fill the hole in `v` with `tmp`, thus ensuring that `v` still holds every object it
             // initially held exactly once.
-            let mut hole = InsertionHole {
-                src: &*tmp,
-                dest: i_ptr.sub(1),
-            };
+            let mut hole = InsertionHole { src: &*tmp, dest: i_ptr.sub(1) };
             ptr::copy_nonoverlapping(hole.dest, i_ptr, 1);
 
             // SAFETY: We know i is at least 1.
@@ -138,10 +135,7 @@ where
             // If `is_less` panics at any point during the process, `hole` will get dropped and
             // fill the hole in `v` with `tmp`, thus ensuring that `v` still holds every object it
             // initially held exactly once.
-            let mut hole = InsertionHole {
-                src: &*tmp,
-                dest: arr_ptr.add(1),
-            };
+            let mut hole = InsertionHole { src: &*tmp, dest: arr_ptr.add(1) };
             ptr::copy_nonoverlapping(arr_ptr.add(1), arr_ptr.add(0), 1);
 
             for i in 2..v.len() {
@@ -587,10 +581,7 @@ where
 
         // SAFETY: `pivot` is a reference to the first element of `v`, so `ptr::read` is safe.
         let tmp = mem::ManuallyDrop::new(unsafe { ptr::read(pivot) });
-        let _pivot_guard = InsertionHole {
-            src: &*tmp,
-            dest: pivot,
-        };
+        let _pivot_guard = InsertionHole { src: &*tmp, dest: pivot };
         let pivot = &*tmp;
 
         // Find the first pair of out-of-order elements.
@@ -613,10 +604,7 @@ where
             }
         }
 
-        (
-            l + partition_in_blocks(&mut v[l..r], pivot, is_less),
-            l >= r,
-        )
+        (l + partition_in_blocks(&mut v[l..r], pivot, is_less), l >= r)
 
         // `_pivot_guard` goes out of scope and writes the pivot (which is a stack-allocated
         // variable) back into the slice where it originally was. This step is critical in ensuring
@@ -646,10 +634,7 @@ where
     // operation panics, the pivot will be automatically written back into the slice.
     // SAFETY: The pointer here is valid because it is obtained from a reference to a slice.
     let tmp = mem::ManuallyDrop::new(unsafe { ptr::read(pivot) });
-    let _pivot_guard = InsertionHole {
-        src: &*tmp,
-        dest: pivot,
-    };
+    let _pivot_guard = InsertionHole { src: &*tmp, dest: pivot };
     let pivot = &*tmp;
 
     let len = v.len();
@@ -918,10 +903,7 @@ where
             }
         } else {
             // Sort the left and right half in parallel.
-            rayon_core::join(
-                || recurse(left, is_less, pred, limit),
-                || recurse(right, is_less, Some(pivot), limit),
-            );
+            rayon_core::join(|| recurse(left, is_less, pred, limit), || recurse(right, is_less, Some(pivot), limit));
             break;
         }
     }
@@ -988,11 +970,7 @@ where
         // SAFETY: buf must have enough capacity for `v[..mid]`.
         unsafe {
             ptr::copy_nonoverlapping(v, buf, mid);
-            hole = MergeHole {
-                start: buf,
-                end: buf.add(mid),
-                dest: v,
-            };
+            hole = MergeHole { start: buf, end: buf.add(mid), dest: v };
         }
 
         // Initially, these pointers point to the beginnings of their arrays.
@@ -1020,11 +998,7 @@ where
         // SAFETY: buf must have enough capacity for `v[mid..]`.
         unsafe {
             ptr::copy_nonoverlapping(v_mid, buf, len - mid);
-            hole = MergeHole {
-                start: buf,
-                end: buf.add(len - mid),
-                dest: v_mid,
-            };
+            hole = MergeHole { start: buf, end: buf.add(len - mid), dest: v_mid };
         }
 
         // Initially, these pointers point past the ends of their arrays.
@@ -1118,11 +1092,7 @@ where
         let (streak_end, was_reversed) = find_streak(&v[start..], is_less);
         end += streak_end;
         if start == 0 && end == len {
-            return if was_reversed {
-                MergeSortResult::Descending
-            } else {
-                MergeSortResult::NonDescending
-            };
+            return if was_reversed { MergeSortResult::Descending } else { MergeSortResult::NonDescending };
         }
         if was_reversed {
             v[start..end].reverse();
@@ -1133,10 +1103,7 @@ where
         end = provide_sorted_batch(v, start, end, is_less);
 
         // Push this run onto the stack.
-        runs.push(TimSortRun {
-            start,
-            len: end - start,
-        });
+        runs.push(TimSortRun { start, len: end - start });
         start = end;
 
         // Merge some pairs of adjacent runs to satisfy the invariants.
@@ -1149,10 +1116,7 @@ where
             unsafe {
                 merge(merge_slice, left.len, buf_ptr, is_less);
             }
-            runs[r + 1] = TimSortRun {
-                start: left.start,
-                len: left.len + right.len,
-            };
+            runs[r + 1] = TimSortRun { start: left.start, len: left.len + right.len };
             runs.remove(r);
         }
     }
@@ -1432,13 +1396,8 @@ where
 /// must equal the left bound of the following chunk.
 ///
 /// The buffer must be at least as long as `v`.
-unsafe fn merge_recurse<T, F>(
-    v: *mut T,
-    buf: *mut T,
-    chunks: &[(usize, usize)],
-    into_buf: bool,
-    is_less: &F,
-) where
+unsafe fn merge_recurse<T, F>(v: *mut T, buf: *mut T, chunks: &[(usize, usize)], into_buf: bool, is_less: &F)
+where
     T: Send,
     F: Fn(&T, &T) -> bool + Sync,
 {
@@ -1478,11 +1437,7 @@ unsafe fn merge_recurse<T, F>(
     // If `is_less` panics at any point during the recursive calls, the destructor of `guard` will
     // be executed, thus copying everything from `src` into `dest`. This way we ensure that all
     // chunks are in fact copied into `dest`, even if the merge process doesn't finish.
-    let guard = MergeHole {
-        start: src.add(start),
-        end: src.add(end),
-        dest: dest.add(start),
-    };
+    let guard = MergeHole { start: src.add(start), end: src.add(end), dest: dest.add(start) };
 
     // Wrap pointers in SendPtr so that they can be sent to another thread
     // See the documentation of SendPtr for a full explanation
@@ -1652,9 +1607,7 @@ mod tests {
     fn test_split_for_merge() {
         fn check(left: &[u32], right: &[u32]) {
             let (l, r) = split_for_merge(left, right, &|&a, &b| a < b);
-            assert!(left[..l]
-                .iter()
-                .all(|&x| right[r..].iter().all(|&y| x <= y)));
+            assert!(left[..l].iter().all(|&x| right[r..].iter().all(|&y| x <= y)));
             assert!(right[..r].iter().all(|&x| left[l..].iter().all(|&y| x < y)));
         }
 
@@ -1669,14 +1622,8 @@ mod tests {
             let left_len: usize = rng.random_range(0..20);
             let right_len: usize = rng.random_range(0..20);
 
-            let mut left = rng
-                .sample_iter(&Uniform::new(0, limit).unwrap())
-                .take(left_len)
-                .collect::<Vec<_>>();
-            let mut right = rng
-                .sample_iter(&Uniform::new(0, limit).unwrap())
-                .take(right_len)
-                .collect::<Vec<_>>();
+            let mut left = rng.sample_iter(&Uniform::new(0, limit).unwrap()).take(left_len).collect::<Vec<_>>();
+            let mut right = rng.sample_iter(&Uniform::new(0, limit).unwrap()).take(right_len).collect::<Vec<_>>();
 
             left.sort();
             right.sort();

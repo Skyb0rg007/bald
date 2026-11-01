@@ -51,10 +51,7 @@ impl Owner {
                 })
             })?,
             alignments: c.list(24, |c| {
-                let row = Alignment {
-                    key: u128::from_le_bytes(c.array()?),
-                    value: c.word()?,
-                };
+                let row = Alignment { key: u128::from_le_bytes(c.array()?), value: c.word()? };
                 valid_alignment(row.value).then_some(row)
             })?,
         };
@@ -136,21 +133,13 @@ pub fn decode_selection(bytes: &[u8]) -> Option<Selection> {
         matches!(row.kind, 1..=3).then_some(row)
     })?;
     let aligners = c.list(20, |c| {
-        let row = Aligner {
-            owner: u32::from_le_bytes(c.array()?),
-            value: c.word()?,
-            guard: c.word()?,
-        };
+        let row = Aligner { owner: u32::from_le_bytes(c.array()?), value: c.word()?, guard: c.word()? };
         valid_alignment(row.value).then_some(row)
     })?;
     (c.is_done()
         && !rows.windows(2).any(|p| p[0].owner >= p[1].owner)
         && !aligners.windows(2).any(|p| p[0].owner >= p[1].owner))
-    .then_some(Selection {
-        alignment,
-        rows,
-        aligners,
-    })
+    .then_some(Selection { alignment, rows, aligners })
 }
 
 impl Owner {
@@ -161,16 +150,8 @@ impl Owner {
             self.guard,
             self.bindings
                 .iter()
-                .map(|b| crate::Fact {
-                    name: b.key,
-                    kind: b.kind,
-                    value: u64::from(b.value),
-                })
-                .chain(self.alignments.iter().map(|a| crate::Fact {
-                    name: a.key,
-                    kind: 4,
-                    value: a.value,
-                }))
+                .map(|b| crate::Fact { name: b.key, kind: b.kind, value: u64::from(b.value) })
+                .chain(self.alignments.iter().map(|a| crate::Fact { name: a.key, kind: 4, value: a.value }))
                 .collect(),
         )
     }

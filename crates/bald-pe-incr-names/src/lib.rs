@@ -47,11 +47,7 @@ impl Names<'static> {
 }
 impl From<Vec<(u128, Resolved)>> for Names<'static> {
     fn from(rows: Vec<(u128, Resolved)>) -> Self {
-        Self::record(rows.into_iter().map(|(key, resolved)| Entry {
-            key,
-            resolved,
-            owner: None,
-        }))
+        Self::record(rows.into_iter().map(|(key, resolved)| Entry { key, resolved, owner: None }))
     }
 }
 fn number(bytes: &[u8]) -> u64 {
@@ -64,10 +60,7 @@ fn entry(row: &[u8]) -> (u128, Resolved) {
     let tag = number(&row[16..24]);
     let value = number(&row[24..32]);
     let resolved = match tag & 3 {
-        0 => Resolved::Defined {
-            rva: value,
-            out: (tag >> 8) as u32,
-        },
+        0 => Resolved::Defined { rva: value, out: (tag >> 8) as u32 },
         1 => Resolved::Absolute(value),
         2 => Resolved::Address(value),
         3 => Resolved::Gone,
@@ -90,10 +83,7 @@ impl<'a> Names<'a> {
         for row in bytes.as_chunks::<32>().0 {
             let tag = number(&row[16..24]);
             let current = key(row);
-            if tag & 0xf8 != 0
-                || tag & 3 != 0 && tag & !4 > 3
-                || previous.is_some_and(|old| old >= current)
-            {
+            if tag & 0xf8 != 0 || tag & 3 != 0 && tag & !4 > 3 || previous.is_some_and(|old| old >= current) {
                 return None;
             }
             previous = Some(current);
@@ -110,14 +100,8 @@ impl<'a> Names<'a> {
     pub fn is_empty(&self) -> bool {
         self.bytes().is_empty()
     }
-    pub fn iter(
-        &self,
-    ) -> impl ExactSizeIterator<Item = (u128, Resolved)> + DoubleEndedIterator + '_ {
-        self.bytes()
-            .as_chunks::<32>()
-            .0
-            .iter()
-            .map(|row| entry(row))
+    pub fn iter(&self) -> impl ExactSizeIterator<Item = (u128, Resolved)> + DoubleEndedIterator + '_ {
+        self.bytes().as_chunks::<32>().0.iter().map(|row| entry(row))
     }
     pub fn get(&self, index: usize) -> Option<(u128, Resolved)> {
         Some(entry(self.bytes().as_chunks::<32>().0.get(index)?))
@@ -126,10 +110,7 @@ impl<'a> Names<'a> {
         self.get(index).expect("PE name index in range")
     }
     pub fn search(&self, wanted: u128) -> Result<usize, usize> {
-        self.bytes()
-            .as_chunks::<32>()
-            .0
-            .binary_search_by_key(&wanted, |row| key(row))
+        self.bytes().as_chunks::<32>().0.binary_search_by_key(&wanted, |row| key(row))
     }
     pub fn owner(&self, index: usize) -> Option<u32> {
         let row = self.bytes().as_chunks::<32>().0.get(index)?;
@@ -142,13 +123,11 @@ impl<'a> Names<'a> {
     }
     /// Exact cold namespace membership, independent of address/provider class.
     pub fn strong(&self, wanted: u128) -> bool {
-        self.search(wanted)
-            .is_ok_and(|at| self.bytes()[at * 32 + 16] & 4 != 0)
+        self.search(wanted).is_ok_and(|at| self.bytes()[at * 32 + 16] & 4 != 0)
     }
     /// Test one dirty namespace key against its exact immutable cold owner.
     pub fn owns_strong(&self, wanted: u128, owner: u32) -> bool {
-        self.search(wanted)
-            .is_ok_and(|at| self.owner(at) == Some(owner) && self.bytes()[at * 32 + 16] & 4 != 0)
+        self.search(wanted).is_ok_and(|at| self.owner(at) == Some(owner) && self.bytes()[at * 32 + 16] & 4 != 0)
     }
     /// Mark real definitions from owners whose complete raw strong namespace
     /// has independently been proved to equal their owner-tagged Names rows.
@@ -215,11 +194,7 @@ impl Names<'static> {
         }
         // A bounded sparse subset benefits from skipping gaps. Dense and
         // unknown-size iterators retain the original sequential walk.
-        if keys
-            .size_hint()
-            .1
-            .is_some_and(|count| count < rows.len() / 64)
-        {
+        if keys.size_hint().1.is_some_and(|count| count < rows.len() / 64) {
             mark_subset::<true>(rows, keys)
         } else {
             mark_subset::<false>(rows, keys)
@@ -228,10 +203,7 @@ impl Names<'static> {
 }
 
 #[inline(always)]
-fn mark_subset<const SPARSE: bool>(
-    rows: &mut [[u8; 32]],
-    keys: impl Iterator<Item = u128> + Clone,
-) -> bool {
+fn mark_subset<const SPARSE: bool>(rows: &mut [[u8; 32]], keys: impl Iterator<Item = u128> + Clone) -> bool {
     let (mut at, mut previous) = (0usize, None);
     for wanted in keys.clone() {
         if previous.is_some_and(|old| old >= wanted) {

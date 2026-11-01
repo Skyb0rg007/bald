@@ -73,19 +73,8 @@ impl La {
 
     /// Compile `src` to the object `out` without linking.
     fn object(&self, src: &Path, out: &Path, flags: &[&str]) {
-        let output = Command::new(GCC)
-            .args(flags)
-            .arg("-c")
-            .arg(src)
-            .arg("-o")
-            .arg(out)
-            .output()
-            .unwrap();
-        assert!(
-            output.status.success(),
-            "{}",
-            String::from_utf8_lossy(&output.stderr)
-        );
+        let output = Command::new(GCC).args(flags).arg("-c").arg(src).arg("-o").arg(out).output().unwrap();
+        assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
     }
 
     /// Run the cross gcc driver; `ld` selects the linker ("bald", "gnu",
@@ -93,11 +82,7 @@ impl La {
     fn gcc(&self, ld: &str, out: &str, args: &[&str], inputs: &[&Path]) -> PathBuf {
         let o = self.path(out);
         let output = self.gcc_output(ld, &o, args, inputs);
-        assert!(
-            output.status.success(),
-            "{GCC} ({ld}) {args:?} failed:\n{}",
-            String::from_utf8_lossy(&output.stderr)
-        );
+        assert!(output.status.success(), "{GCC} ({ld}) {args:?} failed:\n{}", String::from_utf8_lossy(&output.stderr));
         o
     }
 
@@ -112,13 +97,7 @@ impl La {
             }
             _ => {}
         }
-        cmd.args(args)
-            .args(inputs)
-            .arg(format!("-L{}", self.t.dir.path().display()))
-            .arg("-o")
-            .arg(o)
-            .output()
-            .unwrap()
+        cmd.args(args).args(inputs).arg(format!("-L{}", self.t.dir.path().display())).arg("-o").arg(o).output().unwrap()
     }
 
     fn run(&self, exe: &Path) -> Output {
@@ -169,8 +148,7 @@ fn dynamic_symbols(file: &Path) -> Vec<String> {
         .lines()
         .filter_map(|line| {
             let w: Vec<&str> = line.split_whitespace().collect();
-            (w.len() >= 8 && w[0].ends_with(':') && w[4] != "LOCAL")
-                .then(|| format!("{} {} {}", w[3], w[4], w[7]))
+            (w.len() >= 8 && w[0].ends_with(':') && w[4] != "LOCAL").then(|| format!("{} {} {}", w[3], w[4], w[7]))
         })
         .collect();
     v.sort();
@@ -205,11 +183,7 @@ fn dynamic_relocations(file: &Path) -> Vec<(String, String)> {
                 return None;
             }
             let sym = words.nth(1).unwrap_or("").to_string();
-            let sym = if ty == "R_LARCH_RELATIVE" || ty == "R_LARCH_IRELATIVE" {
-                String::new()
-            } else {
-                sym
-            };
+            let sym = if ty == "R_LARCH_RELATIVE" || ty == "R_LARCH_IRELATIVE" { String::new() } else { sym };
             Some((ty.to_string(), sym))
         })
         .collect();
@@ -351,10 +325,7 @@ fn glibc_programs_run_in_every_image_kind() {
     ] {
         let exe = la.gcc("bald", name, flags, &[&src]);
         la.check(&exe, "ok counter=42 4095 argv");
-        assert!(
-            readelf(&["-h"], &exe).contains("DOUBLE-FLOAT, OBJ-v1"),
-            "{name}: e_flags not carried from the inputs"
-        );
+        assert!(readelf(&["-h"], &exe).contains("DOUBLE-FLOAT, OBJ-v1"), "{name}: e_flags not carried from the inputs");
     }
 }
 
@@ -402,52 +373,14 @@ fn thread_locals_in_every_model_and_dialect() {
         ("trad_pie", &["-O2", "-fPIC", "-pie", "-pthread"]),
         ("trad_static", &["-O2", "-static", "-pthread"]),
         ("desc", &["-O2", "-fPIC", "-mtls-dialect=desc", "-pthread"]),
-        (
-            "desc_pie",
-            &["-O2", "-fPIC", "-pie", "-mtls-dialect=desc", "-pthread"],
-        ),
-        (
-            "desc_static",
-            &["-O2", "-fPIC", "-static", "-mtls-dialect=desc", "-pthread"],
-        ),
-        (
-            "desc_norelax",
-            &[
-                "-O2",
-                "-fPIC",
-                "-mtls-dialect=desc",
-                "-pthread",
-                "-Wl,--no-relax",
-            ],
-        ),
-        (
-            "extreme",
-            &["-O2", "-fPIC", "-pie", "-mcmodel=extreme", "-pthread"],
-        ),
+        ("desc_pie", &["-O2", "-fPIC", "-pie", "-mtls-dialect=desc", "-pthread"]),
+        ("desc_static", &["-O2", "-fPIC", "-static", "-mtls-dialect=desc", "-pthread"]),
+        ("desc_norelax", &["-O2", "-fPIC", "-mtls-dialect=desc", "-pthread", "-Wl,--no-relax"]),
+        ("extreme", &["-O2", "-fPIC", "-pie", "-mcmodel=extreme", "-pthread"]),
         ("medium", &["-O2", "-mcmodel=medium", "-static", "-pthread"]),
         // The extreme code model's descriptors, relaxed to IE and LE.
-        (
-            "extreme_desc",
-            &[
-                "-O2",
-                "-fPIC",
-                "-pie",
-                "-mcmodel=extreme",
-                "-mtls-dialect=desc",
-                "-pthread",
-            ],
-        ),
-        (
-            "extreme_desc_static",
-            &[
-                "-O2",
-                "-fPIC",
-                "-static",
-                "-mcmodel=extreme",
-                "-mtls-dialect=desc",
-                "-pthread",
-            ],
-        ),
+        ("extreme_desc", &["-O2", "-fPIC", "-pie", "-mcmodel=extreme", "-mtls-dialect=desc", "-pthread"]),
+        ("extreme_desc_static", &["-O2", "-fPIC", "-static", "-mcmodel=extreme", "-mtls-dialect=desc", "-pthread"]),
         ("debug", &["-O2", "-g", "-pthread", "-Wl,--gc-sections"]),
     ] {
         let exe = la.gcc("bald", name, flags, &[&src]);
@@ -466,12 +399,7 @@ fn shared_library_dynamic_relocations_match_gnu_ld() {
     let la = La::new();
     let lib = la.write("lib.c", LIB_C);
     for dialect in ["trad", "desc"] {
-        let flags = [
-            "-shared",
-            "-fPIC",
-            "-O2",
-            &format!("-mtls-dialect={dialect}"),
-        ];
+        let flags = ["-shared", "-fPIC", "-O2", &format!("-mtls-dialect={dialect}")];
         let flags: Vec<&str> = flags.iter().map(|s| &**s).collect();
         let ours = la.gcc("bald", &format!("ours_{dialect}.so"), &flags, &[&lib]);
         let gnu = la.gcc("gnu", &format!("gnu_{dialect}.so"), &flags, &[&lib]);
@@ -514,11 +442,7 @@ fn extreme_model_descriptors_reach_their_slots() {
     let la = La::new();
     let src = la.write("lib.c", LIB_C);
     let obj = la.path("lib.o");
-    la.object(
-        &src,
-        &obj,
-        &["-O2", "-fPIC", "-mcmodel=extreme", "-mtls-dialect=desc"],
-    );
+    la.object(&src, &obj, &["-O2", "-fPIC", "-mcmodel=extreme", "-mtls-dialect=desc"]);
     let out = la.path("far.so");
     let link = Command::new(la.bald.join("ld"))
         .args(["-shared", "--section-start=.got=0x300000000", "-o"])
@@ -526,11 +450,7 @@ fn extreme_model_descriptors_reach_their_slots() {
         .arg(&obj)
         .output()
         .unwrap();
-    assert!(
-        link.status.success(),
-        "{}",
-        String::from_utf8_lossy(&link.stderr)
-    );
+    assert!(link.status.success(), "{}", String::from_utf8_lossy(&link.stderr));
     let mut slots: Vec<u64> = readelf(&["-rW"], &out)
         .lines()
         .filter(|line| line.contains("R_LARCH_TLS_DESC64"))
@@ -540,15 +460,7 @@ fn extreme_model_descriptors_reach_their_slots() {
     assert!(!slots.is_empty());
     // Decode every sequence: the page of the `pcalau12i` plus its high
     // part, plus the 64-bit offset the other four build.
-    let dump = String::from_utf8(
-        Command::new(OBJDUMP)
-            .arg("-d")
-            .arg(&out)
-            .output()
-            .unwrap()
-            .stdout,
-    )
-    .unwrap();
+    let dump = String::from_utf8(Command::new(OBJDUMP).arg("-d").arg(&out).output().unwrap().stdout).unwrap();
     let words: Vec<(u64, u32)> = dump
         .lines()
         .filter_map(|line| {
@@ -561,23 +473,9 @@ fn extreme_model_descriptors_reach_their_slots() {
     let sext = |value: u64, bits: u32| ((value << (64 - bits)) as i64 >> (64 - bits)) as u64;
     let mut reached = Vec::new();
     for window in words.windows(6) {
-        let [
-            (at, pcalau12i),
-            (_, li),
-            (_, lu32i),
-            (_, lu52i),
-            _,
-            (_, load),
-        ] = window
-        else {
-            unreachable!()
-        };
+        let [(at, pcalau12i), (_, li), (_, lu32i), (_, lu52i), _, (_, load)] = window else { unreachable!() };
         // `ld.d $ra, $a0, 0` loads the descriptor's resolver.
-        if pcalau12i >> 25 != 0x0d
-            || lu32i >> 25 != 0x0b
-            || lu52i >> 22 != 0x0c
-            || *load != 0x28c0_0081
-        {
+        if pcalau12i >> 25 != 0x0d || lu32i >> 25 != 0x0b || lu52i >> 22 != 0x0c || *load != 0x28c0_0081 {
             continue;
         }
         let page = (at & !0xfff).wrapping_add(sext(u64::from(pcalau12i >> 5 & 0xfffff), 20) << 12);
@@ -623,10 +521,7 @@ int main(void) { printf("ifunc=%d %d\n", which(), addr()); return which() != 2 |
     let dynamic = la.path("dyn");
     let jmprel = readelf(&["-rW"], &dynamic);
     let plt = jmprel.split("'.rela.plt'").nth(1).unwrap_or("");
-    assert!(
-        !plt.contains("IRELATIVE"),
-        "IRELATIVE in the JMPREL table:\n{jmprel}"
-    );
+    assert!(!plt.contains("IRELATIVE"), "IRELATIVE in the JMPREL table:\n{jmprel}");
 }
 
 /// A shared library exports an IFUNC as STT_GNU_IFUNC at its resolver even
@@ -749,25 +644,10 @@ int main(void) {
 }
 "#,
     );
-    la.gcc(
-        "bald",
-        "libunw.so",
-        &["-shared", "-fPIC", "-fexceptions", "-O2"],
-        &[&lib],
-    );
-    let exe = la.gcc(
-        "bald",
-        "unw",
-        &["-O2", "-fexceptions", "-pthread"],
-        &[&main, Path::new("-lunw")],
-    );
+    la.gcc("bald", "libunw.so", &["-shared", "-fPIC", "-fexceptions", "-O2"], &[&lib]);
+    let exe = la.gcc("bald", "unw", &["-O2", "-fexceptions", "-pthread"], &[&main, Path::new("-lunw")]);
     la.check(&exe, "unwound=110 ret=7");
-    let exe = la.gcc(
-        "bald",
-        "unw_static",
-        &["-O2", "-fexceptions", "-pthread", "-static"],
-        &[&main, &lib],
-    );
+    let exe = la.gcc("bald", "unw_static", &["-O2", "-fexceptions", "-pthread", "-static"], &[&main, &lib]);
     la.check(&exe, "unwound=110 ret=7");
 }
 
@@ -845,12 +725,7 @@ int main() {
     };
     la.gcc("bald", "libex.so", &["-shared"], &[&lib_o, &libstdcxx]);
     for (name, flags) in [("ex", &[][..]), ("ex_pie", &["-pie"])] {
-        let exe = la.gcc(
-            "bald",
-            name,
-            flags,
-            &[&main_o, Path::new("-lex"), &libstdcxx, Path::new("-lgcc_s")],
-        );
+        let exe = la.gcc("bald", name, flags, &[&main_o, Path::new("-lex"), &libstdcxx, Path::new("-lgcc_s")]);
         la.check(&exe, "caught=1 unwound=4 cb=12");
     }
 }
@@ -876,32 +751,16 @@ fn relaxation_shrinks_text_like_mold() {
             .unwrap()
     };
     let relaxed = la.gcc("bald", "relaxed", &["-static", "-O2"], &[&src]);
-    let plain = la.gcc(
-        "bald",
-        "plain",
-        &["-static", "-O2", "-Wl,--no-relax"],
-        &[&src],
-    );
+    let plain = la.gcc("bald", "plain", &["-static", "-O2", "-Wl,--no-relax"], &[&src]);
     la.check(&relaxed, "ok counter=42");
     la.check(&plain, "ok counter=42");
-    assert!(
-        text_size(&relaxed) < text_size(&plain),
-        "relaxation deleted nothing"
-    );
+    assert!(text_size(&relaxed) < text_size(&plain), "relaxation deleted nothing");
     if mold_dir(&la.t).is_some() {
         let mold = la.gcc("mold", "mold", &["-static", "-O2"], &[&src]);
-        assert_eq!(
-            text_size(&relaxed),
-            text_size(&mold),
-            "bald and mold relax a different number of instructions"
-        );
+        assert_eq!(text_size(&relaxed), text_size(&mold), "bald and mold relax a different number of instructions");
     }
     if available(OBJDUMP) {
-        let out = Command::new(OBJDUMP)
-            .arg("-d")
-            .arg(&relaxed)
-            .output()
-            .unwrap();
+        let out = Command::new(OBJDUMP).arg("-d").arg(&relaxed).output().unwrap();
         let dis = String::from_utf8_lossy(&out.stdout);
         for insn in ["\tpcaddi ", ", $tp, "] {
             assert!(dis.contains(insn), "no relaxed `{insn}` in the image");
@@ -992,17 +851,13 @@ fn call36_and_got_loads_relax_like_mold() {
         if !available(OBJDUMP) {
             continue;
         }
-        assert_eq!(
-            mnemonics(&exe, "far_addr"),
-            ["pcalau12i", "addi.d", "ret"],
-            "{name}"
-        );
+        assert_eq!(mnemonics(&exe, "far_addr"), ["pcalau12i", "addi.d", "ret"], "{name}");
         let ours = mnemonics(&exe, "relax_entry");
         assert_eq!(
             ours,
             [
-                "addi.d", "st.d", "bl", "pcaddi", "ld.w", "add.d", "pcaddi", "ld.w", "add.d",
-                "ld.d", "addi.d", "nop", "nop", "nop", "b"
+                "addi.d", "st.d", "bl", "pcaddi", "ld.w", "add.d", "pcaddi", "ld.w", "add.d", "ld.d", "addi.d", "nop",
+                "nop", "nop", "b"
             ],
             "{name}"
         );
@@ -1191,32 +1046,18 @@ fn relocatable_emit_relocs_gc_and_icf() {
         .args(&objs)
         .output()
         .unwrap();
-    assert!(
-        out.status.success(),
-        "-r failed: {}",
-        String::from_utf8_lossy(&out.stderr)
-    );
+    assert!(out.status.success(), "-r failed: {}", String::from_utf8_lossy(&out.stderr));
     assert!(readelf(&["-rW"], &combined).contains("R_LARCH_RELAX"));
     let exe = la.gcc("bald", "from_r", &["-static"], &[&combined]);
     la.check(&exe, "main fails=0");
     let exe = la.gcc("gnu", "from_r_gnu", &["-static"], &[&combined]);
     la.check(&exe, "main fails=0");
 
-    let exe = la.gcc(
-        "bald",
-        "emit",
-        &["-static", "-Wl,--emit-relocs"],
-        &[&objs[0], &objs[1]],
-    );
+    let exe = la.gcc("bald", "emit", &["-static", "-Wl,--emit-relocs"], &[&objs[0], &objs[1]]);
     la.check(&exe, "main fails=0");
     assert!(readelf(&["-SW"], &exe).contains(".rela.text"));
 
-    let exe = la.gcc(
-        "bald",
-        "gc_icf",
-        &["-static", "-Wl,--gc-sections", "-Wl,--icf=all"],
-        &[&objs[0], &objs[1]],
-    );
+    let exe = la.gcc("bald", "gc_icf", &["-static", "-Wl,--gc-sections", "-Wl,--icf=all"], &[&objs[0], &objs[1]]);
     la.check(&exe, "main fails=0");
 }
 
@@ -1236,13 +1077,7 @@ fn refusals_are_named() {
     }
     let bald = bald_test_support_base::bald_executable();
     let link = |args: &[&str], inputs: &[&Path]| {
-        Command::new(&bald)
-            .args(args)
-            .args(inputs)
-            .arg("-o")
-            .arg(la.path("out.so"))
-            .output()
-            .unwrap()
+        Command::new(&bald).args(args).args(inputs).arg("-o").arg(la.path("out.so")).output().unwrap()
     };
     let out = link(&["-shared"], &[&soft, &hard]);
     assert!(!out.status.success());
@@ -1254,17 +1089,10 @@ fn refusals_are_named() {
     let out = link(&["-shared"], &[&le_o]);
     assert!(!out.status.success());
     let stderr = String::from_utf8_lossy(&out.stderr);
-    assert!(
-        stderr.contains("R_LARCH_TLS_LE") && stderr.contains("-fPIC"),
-        "{stderr}"
-    );
+    assert!(stderr.contains("R_LARCH_TLS_LE") && stderr.contains("-fPIC"), "{stderr}");
 
     let out = link(&["-m", "elf64loongarch", "-shared"], &[&hard]);
-    assert!(
-        out.status.success(),
-        "{}",
-        String::from_utf8_lossy(&out.stderr)
-    );
+    assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
 }
 
 /// A PC-relative address, a call or a PC-relative word bound to an absolute
@@ -1281,70 +1109,38 @@ fn pc_relative_references_to_absolute_symbols_are_refused_in_pic_output() {
     let assemble = |name: &str, body: &str| {
         let src = la.write(
             &format!("{name}.s"),
-            &format!(
-                ".text\n.globl f\nf:\n{body}\nret\n.globl abs1\n.hidden abs1\nabs1 = 0x5000\n"
-            ),
+            &format!(".text\n.globl f\nf:\n{body}\nret\n.globl abs1\n.hidden abs1\nabs1 = 0x5000\n"),
         );
         let obj = la.path(&format!("{name}.o"));
         la.object(&src, &obj, &[]);
         obj
     };
     for (name, body, rtype) in [
-        (
-            "pcala",
-            "pcalau12i $a0, %pc_hi20(abs1)\naddi.d $a0, $a0, %pc_lo12(abs1)",
-            "R_LARCH_PCALA_HI20",
-        ),
-        (
-            "pcaddi",
-            "pcaddi $a0, %pcrel_20(abs1)",
-            "R_LARCH_PCREL20_S2",
-        ),
+        ("pcala", "pcalau12i $a0, %pc_hi20(abs1)\naddi.d $a0, $a0, %pc_lo12(abs1)", "R_LARCH_PCALA_HI20"),
+        ("pcaddi", "pcaddi $a0, %pcrel_20(abs1)", "R_LARCH_PCREL20_S2"),
         ("call", "bl abs1", "R_LARCH_B26"),
-        (
-            "word",
-            ".reloc ., R_LARCH_32_PCREL, abs1\n.4byte 0",
-            "R_LARCH_32_PCREL",
-        ),
+        ("word", ".reloc ., R_LARCH_32_PCREL, abs1\n.4byte 0", "R_LARCH_32_PCREL"),
     ] {
         let obj = assemble(name, body);
         for kind in ["-pie", "-shared"] {
             let out = link(&[kind], &obj);
             let stderr = String::from_utf8_lossy(&out.stderr);
             assert!(
-                !out.status.success()
-                    && stderr.contains(&format!("{rtype} cannot refer to absolute symbol `abs1`")),
+                !out.status.success() && stderr.contains(&format!("{rtype} cannot refer to absolute symbol `abs1`")),
                 "{name} {kind}: {stderr}"
             );
         }
         // Placed within a branch's reach of the symbol.
         let out = link(&["-Ttext=0x10000"], &obj);
-        assert!(
-            out.status.success(),
-            "{}",
-            String::from_utf8_lossy(&out.stderr)
-        );
+        assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
     }
-    let got = assemble(
-        "got",
-        "pcalau12i $a0, %got_pc_hi20(abs1)\nld.d $a0, $a0, %got_pc_lo12(abs1)",
-    );
-    let src = la.write(
-        "defsym.s",
-        ".text\n.globl f\nf:\npcalau12i $a0, %pc_hi20(dabs)\nbl dabs\nret\n",
-    );
+    let got = assemble("got", "pcalau12i $a0, %got_pc_hi20(abs1)\nld.d $a0, $a0, %got_pc_lo12(abs1)");
+    let src = la.write("defsym.s", ".text\n.globl f\nf:\npcalau12i $a0, %pc_hi20(dabs)\nbl dabs\nret\n");
     let defsym = la.path("defsym.o");
     la.object(&src, &defsym, &[]);
-    for (args, obj) in [
-        (&["-pie"][..], &got),
-        (&["-pie", "--defsym=dabs=0x5000"], &defsym),
-    ] {
+    for (args, obj) in [(&["-pie"][..], &got), (&["-pie", "--defsym=dabs=0x5000"], &defsym)] {
         let out = link(args, obj);
-        assert!(
-            out.status.success(),
-            "{}",
-            String::from_utf8_lossy(&out.stderr)
-        );
+        assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
     }
 }
 
@@ -1363,12 +1159,7 @@ fn pc_relative_references_to_preemptible_symbols_are_refused_in_shared_libraries
         la.object(src, &obj, &[]);
         obj
     };
-    let target = Target {
-        header: "",
-        ret: "ret",
-        call: "bl fn",
-        assemble: &assemble,
-    };
+    let target = Target { header: "", ret: "ret", call: "bl fn", assemble: &assemble };
     check_preemptible_references(
         la.t.dir.path(),
         &target,
@@ -1378,16 +1169,8 @@ fn pc_relative_references_to_preemptible_symbols_are_refused_in_shared_libraries
                 body: "pcalau12i $a0, %pc_hi20(SYM)\naddi.d $a0, $a0, %pc_lo12(SYM)",
                 rtype: "R_LARCH_PCALA_HI20",
             },
-            Reference {
-                name: "word",
-                body: ".reloc ., R_LARCH_32_PCREL, SYM\n.4byte 0",
-                rtype: "R_LARCH_32_PCREL",
-            },
-            Reference {
-                name: "dword",
-                body: ".reloc ., R_LARCH_64_PCREL, SYM\n.8byte 0",
-                rtype: "R_LARCH_64_PCREL",
-            },
+            Reference { name: "word", body: ".reloc ., R_LARCH_32_PCREL, SYM\n.4byte 0", rtype: "R_LARCH_32_PCREL" },
+            Reference { name: "dword", body: ".reloc ., R_LARCH_64_PCREL, SYM\n.8byte 0", rtype: "R_LARCH_64_PCREL" },
         ],
     );
 }
@@ -1417,22 +1200,14 @@ fn absolute_addresses_of_movable_symbols_are_refused_in_pic_output() {
         la.object(&src, &obj, &[]);
         obj
     };
-    let hi_lo =
-        |sym: &str| format!("lu12i.w $a0, %abs_hi20({sym})\nori $a0, $a0, %abs_lo12({sym})");
+    let hi_lo = |sym: &str| format!("lu12i.w $a0, %abs_hi20({sym})\nori $a0, $a0, %abs_lo12({sym})");
     for (name, obj, rtype) in [
-        (
-            "abs",
-            assemble("abs", &hi_lo("var"), ""),
-            "R_LARCH_ABS_HI20",
-        ),
+        ("abs", assemble("abs", &hi_lo("var"), ""), "R_LARCH_ABS_HI20"),
         (
             "abs64",
             assemble(
                 "abs64",
-                &format!(
-                    "{}\nlu32i.d $a0, %abs64_lo20(var)\nlu52i.d $a0, $a0, %abs64_hi12(var)",
-                    hi_lo("var")
-                ),
+                &format!("{}\nlu32i.d $a0, %abs64_lo20(var)\nlu52i.d $a0, $a0, %abs64_hi12(var)", hi_lo("var")),
                 "",
             ),
             "R_LARCH_ABS",
@@ -1449,19 +1224,11 @@ fn absolute_addresses_of_movable_symbols_are_refused_in_pic_output() {
         }
         // Low enough for `lu12i.w`, which sign-extends 32 bits.
         let out = link(&["-Ttext=0x10000"], &obj);
-        assert!(
-            out.status.success(),
-            "{name}: {}",
-            String::from_utf8_lossy(&out.stderr)
-        );
+        assert!(out.status.success(), "{name}: {}", String::from_utf8_lossy(&out.stderr));
     }
     let constant = assemble("constant", &hi_lo("abs1"), "p32: .word abs1");
     let out = link(&["-pie"], &constant);
-    assert!(
-        out.status.success(),
-        "{}",
-        String::from_utf8_lossy(&out.stderr)
-    );
+    assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
 }
 
 /// A `pcalau12i` pair reaches the page of `target + 0x800` within 2 GiB of
@@ -1494,35 +1261,13 @@ fn high_parts_out_of_reach_are_refused() {
         // Text at 0x10000: 0x8000f7f8 + 0x800 is on the last page in
         // reach, 0x8000f800 + 0x800 on the first beyond, though both are
         // less than 2 GiB away.
-        (
-            "pcala",
-            pcala.to_string(),
-            "--section-start=.fardata=0x8000f7f8",
-            None,
-        ),
-        (
-            "pcala",
-            pcala.to_string(),
-            "--section-start=.fardata=0x8000f800",
-            Some("R_LARCH_PCALA_HI20"),
-        ),
-        (
-            "abs",
-            abs.to_string(),
-            "--section-start=.fardata=0x7ffff000",
-            None,
-        ),
-        (
-            "abs",
-            abs.to_string(),
-            "--section-start=.fardata=0x80000000",
-            Some("R_LARCH_ABS_HI20"),
-        ),
+        ("pcala", pcala.to_string(), "--section-start=.fardata=0x8000f7f8", None),
+        ("pcala", pcala.to_string(), "--section-start=.fardata=0x8000f800", Some("R_LARCH_PCALA_HI20")),
+        ("abs", abs.to_string(), "--section-start=.fardata=0x7ffff000", None),
+        ("abs", abs.to_string(), "--section-start=.fardata=0x80000000", Some("R_LARCH_ABS_HI20")),
         (
             "abs64",
-            format!(
-                "{abs}\nlu32i.d $a3, %abs64_lo20(fardata)\nlu52i.d $a3, $a3, %abs64_hi12(fardata)"
-            ),
+            format!("{abs}\nlu32i.d $a3, %abs64_lo20(fardata)\nlu52i.d $a3, $a3, %abs64_hi12(fardata)"),
             "--section-start=.fardata=0x200000000",
             None,
         ),
@@ -1572,8 +1317,7 @@ fn high_parts_out_of_reach_are_refused() {
         ),
         (
             "got",
-            "pcalau12i $a1, %got_pc_hi20(fardata)\nld.d $a1, $a1, %got_pc_lo12(fardata)"
-                .to_string(),
+            "pcalau12i $a1, %got_pc_hi20(fardata)\nld.d $a1, $a1, %got_pc_lo12(fardata)".to_string(),
             "--section-start=.got=0x200000000",
             Some("R_LARCH_GOT_PC_HI20"),
         ),
@@ -1615,35 +1359,15 @@ fn malformed_relocations_are_refused() {
     let la = La::new();
     let bald = bald_test_support_base::bald_executable();
     for (name, text, expected) in [
-        (
-            "oob",
-            ".data\nd: .byte 0, 0\n.reloc d+1, R_LARCH_64, _start\n",
-            "outside its 2-byte section",
-        ),
-        (
-            "align",
-            ".text\nnop\n.reloc _start, R_LARCH_ALIGN, _start+100\n",
-            "invalid alignment",
-        ),
+        ("oob", ".data\nd: .byte 0, 0\n.reloc d+1, R_LARCH_64, _start\n", "outside its 2-byte section"),
+        ("align", ".text\nnop\n.reloc _start, R_LARCH_ALIGN, _start+100\n", "invalid alignment"),
     ] {
-        let src = la.write(
-            &format!("{name}.s"),
-            &format!(".text\n.globl _start\n_start: nop\nret\n{text}"),
-        );
+        let src = la.write(&format!("{name}.s"), &format!(".text\n.globl _start\n_start: nop\nret\n{text}"));
         let obj = la.path(&format!("{name}.o"));
         la.object(&src, &obj, &[]);
-        let out = Command::new(&bald)
-            .arg(&obj)
-            .arg("-o")
-            .arg(la.path("out"))
-            .output()
-            .unwrap();
+        let out = Command::new(&bald).arg(&obj).arg("-o").arg(la.path("out")).output().unwrap();
         let stderr = String::from_utf8_lossy(&out.stderr);
-        assert!(
-            out.status.code() == Some(1) && stderr.contains(expected),
-            "{name}: {:?} {stderr}",
-            out.status
-        );
+        assert!(out.status.code() == Some(1) && stderr.contains(expected), "{name}: {:?} {stderr}", out.status);
     }
 }
 
@@ -1673,21 +1397,12 @@ fn text_at_the_image_base_keeps_what_precedes_it_mapped() {
     la.object(&src, &obj, &["-O2", "-fno-pic", "-mcmodel=extreme"]);
     let exe = la.path("ttext");
     let out = Command::new(bald_test_support_base::bald_executable())
-        .args([
-            "-static",
-            "-Ttext=0x120000000",
-            "--section-start=.fard=0x300000000",
-            "-o",
-        ])
+        .args(["-static", "-Ttext=0x120000000", "--section-start=.fard=0x300000000", "-o"])
         .arg(&exe)
         .arg(&obj)
         .output()
         .unwrap();
-    assert!(
-        out.status.success(),
-        "{}",
-        String::from_utf8_lossy(&out.stderr)
-    );
+    assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
     assert_eq!(la.run(&exe).status.code(), Some(47));
     let headers = Command::new(READELF).arg("-lW").arg(&exe).output().unwrap();
     let loads: Vec<(u64, u64)> = String::from_utf8_lossy(&headers.stdout)
@@ -1701,10 +1416,7 @@ fn text_at_the_image_base_keeps_what_precedes_it_mapped() {
         })
         .collect();
     for pair in loads.windows(2) {
-        assert!(
-            (pair[0].0 + pair[0].1).next_multiple_of(0x10000) <= pair[1].0 & !0xffff,
-            "{loads:#x?}"
-        );
+        assert!((pair[0].0 + pair[0].1).next_multiple_of(0x10000) <= pair[1].0 & !0xffff, "{loads:#x?}");
     }
 }
 
@@ -1733,10 +1445,7 @@ fn protected_function_pointers_in_writable_data_are_bound_by_name() {
          int main(void) { printf(\"%d %d %d\\n\", ptr == lib_addr(), pfun(), rext == lib_ext());\n\
          return 0; }\n",
     );
-    for (name, flags) in [
-        ("p_nopie", &["-O2", "-no-pie", "-fno-pie"][..]),
-        ("p_pie", &["-O2", "-pie", "-fPIE"]),
-    ] {
+    for (name, flags) in [("p_nopie", &["-O2", "-no-pie", "-fno-pie"][..]), ("p_pie", &["-O2", "-pie", "-fPIE"])] {
         let exe = la.gcc("bald", name, flags, &[&main, Path::new("-lplib")]);
         la.check(&exe, "1 42 1\n");
     }

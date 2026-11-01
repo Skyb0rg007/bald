@@ -5,20 +5,10 @@ use bald_script_operators::BinOp;
 use bald_script_sections::{Command, Sections};
 use std::cell::RefCell;
 fn region(name: &str, origin: Expr, length: Expr) -> MemoryRegion {
-    MemoryRegion {
-        command_index: usize::MAX,
-        name: name.into(),
-        attributes: None,
-        origin,
-        length,
-    }
+    MemoryRegion { command_index: usize::MAX, name: name.into(), attributes: None, origin, length }
 }
 fn pair(name: &str) -> Expr {
-    Expr::Bin(
-        BinOp::Add,
-        Box::new(Expr::Origin(name.into())),
-        Box::new(Expr::Length(name.into())),
-    )
+    Expr::Bin(BinOp::Add, Box::new(Expr::Origin(name.into())), Box::new(Expr::Length(name.into())))
 }
 fn check(regions: Vec<MemoryRegion>, aliases: Vec<(String, String)>, commands: Vec<Command>) {
     for lld in [false, true] {
@@ -27,11 +17,7 @@ fn check(regions: Vec<MemoryRegion>, aliases: Vec<(String, String)>, commands: V
             vec![],
             vec![],
             regions.clone(),
-            aliases
-                .iter()
-                .cloned()
-                .map(|(a, t)| (a.into(), t.into()))
-                .collect(),
+            aliases.iter().cloned().map(|(a, t)| (a.into(), t.into())).collect(),
             vec![],
         );
         sections.lld = lld;
@@ -54,21 +40,10 @@ fn check(regions: Vec<MemoryRegion>, aliases: Vec<(String, String)>, commands: V
 #[test]
 fn repeated_regions_forward_defaults_and_first_name_match_original() {
     check(vec![], vec![], vec![]);
-    check(
-        vec![region("r", Expr::Num(10), Expr::Num(20))],
-        vec![],
-        vec![],
-    );
-    check(
-        vec![region("r", Expr::Num(10), Expr::Origin("r".into()))],
-        vec![],
-        vec![],
-    );
+    check(vec![region("r", Expr::Num(10), Expr::Num(20))], vec![], vec![]);
+    check(vec![region("r", Expr::Num(10), Expr::Origin("r".into()))], vec![], vec![]);
     let cases = vec![
-        vec![
-            region("r", Expr::Num(10), Expr::Num(20)),
-            region("tail", pair("r"), Expr::Origin("r".into())),
-        ],
+        vec![region("r", Expr::Num(10), Expr::Num(20)), region("tail", pair("r"), Expr::Origin("r".into()))],
         vec![
             region("r", pair("later"), Expr::Length("later".into())),
             region("later", Expr::Num(100), Expr::Num(200)),
@@ -82,11 +57,7 @@ fn repeated_regions_forward_defaults_and_first_name_match_original() {
         vec![region("r", pair("r"), Expr::Num(1))],
         vec![region("r", pair("missing"), Expr::Length("missing".into()))],
         vec![
-            region(
-                "r",
-                Expr::Sym("external".into()),
-                Expr::Sym("external".into()),
-            ),
+            region("r", Expr::Sym("external".into()), Expr::Sym("external".into())),
             region("tail", pair("r"), Expr::Origin("r".into())),
         ],
     ];
@@ -108,23 +79,9 @@ fn repeated_regions_forward_defaults_and_first_name_match_original() {
     for count in [1, 2, 8, 9] {
         let mut aliases = Vec::new();
         for i in 0..count {
-            aliases.push((
-                format!("a{i}"),
-                if i + 1 == count {
-                    "r".into()
-                } else {
-                    format!("a{}", i + 1)
-                },
-            ));
+            aliases.push((format!("a{i}"), if i + 1 == count { "r".into() } else { format!("a{}", i + 1) }));
         }
-        check(
-            vec![
-                region("r", Expr::Num(10), Expr::Num(20)),
-                region("tail", pair("a0"), pair("r")),
-            ],
-            aliases,
-            vec![],
-        );
+        check(vec![region("r", Expr::Num(10), Expr::Num(20)), region("tail", pair("a0"), pair("r"))], aliases, vec![]);
     }
 }
 #[test]
@@ -171,11 +128,7 @@ fn long_contiguous_chains_match_original() {
             .map(|i| {
                 region(
                     &format!("r{i}"),
-                    if i == 0 {
-                        Expr::Num(4096)
-                    } else {
-                        pair(&format!("r{}", i - 1))
-                    },
+                    if i == 0 { Expr::Num(4096) } else { pair(&format!("r{}", i - 1)) },
                     Expr::Num(4096),
                 )
             })
@@ -188,12 +141,7 @@ fn long_contiguous_chains_match_original() {
 fn literals_preserve_cached_values_and_dependency_depth_boundary() {
     // Exercise the semantic depth limit, including the recursive reference
     // evaluator, without depending on the test runner's small debug stack.
-    std::thread::Builder::new()
-        .stack_size(16 << 20)
-        .spawn(check_dependency_depth_boundary)
-        .unwrap()
-        .join()
-        .unwrap();
+    std::thread::Builder::new().stack_size(16 << 20).spawn(check_dependency_depth_boundary).unwrap().join().unwrap();
 }
 
 fn check_dependency_depth_boundary() {

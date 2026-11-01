@@ -32,12 +32,7 @@ fn main() {
         if case == "growth" && i % 8 == 0 {
             edits.push((prefix, prefix + 1, vec![0x80, 1]));
         }
-        let reloc = Reloc {
-            kind,
-            offset: input.len(),
-            index: 0,
-            addend: 0,
-        };
+        let reloc = Reloc { kind, offset: input.len(), index: 0, addend: 0 };
         let value = if case == "unchanged" {
             u64::MAX
         } else {
@@ -65,35 +60,21 @@ fn main() {
             }
         };
         input.resize(input.len() + reloc.width(), 0);
-        reloc
-            .write_value(&mut input[reloc.offset..], value)
-            .unwrap();
+        reloc.write_value(&mut input[reloc.offset..], value).unwrap();
         relocs.push(reloc);
     }
     input.push(0x0b);
     let (output, location) = rewrite(&input, relocs.iter().cloned(), edits.clone(), true).unwrap();
     let mut fingerprint = 0u64;
     for byte in &output {
-        fingerprint = fingerprint
-            .wrapping_mul(0x100000001b3)
-            .wrapping_add(u64::from(*byte));
+        fingerprint = fingerprint.wrapping_mul(0x100000001b3).wrapping_add(u64::from(*byte));
     }
     for offset in 0..=input.len() {
-        fingerprint = fingerprint
-            .wrapping_mul(0x100000001b3)
-            .wrapping_add(location.address(offset as i64).unwrap());
+        fingerprint = fingerprint.wrapping_mul(0x100000001b3).wrapping_add(location.address(offset as i64).unwrap());
     }
     let start = Instant::now();
     for _ in 0..iterations {
-        black_box(
-            rewrite(
-                black_box(&input),
-                relocs.iter().cloned(),
-                edits.clone(),
-                true,
-            )
-            .unwrap(),
-        );
+        black_box(rewrite(black_box(&input), relocs.iter().cloned(), edits.clone(), true).unwrap());
     }
     println!(
         "{{\"ns\":{},\"relocs\":{count},\"bytes\":{},\"fingerprint\":{fingerprint}}}",

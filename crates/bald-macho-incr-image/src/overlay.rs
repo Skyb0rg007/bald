@@ -44,24 +44,11 @@ impl<'f, 'i> Overlay<'f, 'i> {
     /// An overlay reading the file through `mapped` where present.
     /// `compare_unmapped` reads each whole page an unmapped write replaces,
     /// so rewriting identical bytes leaves the page unchanged.
-    pub fn with_map(
-        file: &'f File,
-        limit: u64,
-        mapped: Option<memmap2::Mmap>,
-        compare_unmapped: bool,
-    ) -> Self {
-        let file_len = mapped.as_ref().map_or_else(
-            || file.metadata().map_or(0, |metadata| metadata.len()),
-            |mapped| mapped.len() as u64,
-        );
-        Self {
-            file,
-            limit,
-            file_len,
-            mapped,
-            compare_unmapped,
-            pages: BTreeMap::new(),
-        }
+    pub fn with_map(file: &'f File, limit: u64, mapped: Option<memmap2::Mmap>, compare_unmapped: bool) -> Self {
+        let file_len = mapped
+            .as_ref()
+            .map_or_else(|| file.metadata().map_or(0, |metadata| metadata.len()), |mapped| mapped.len() as u64);
+        Self { file, limit, file_len, mapped, compare_unmapped, pages: BTreeMap::new() }
     }
 
     /// The file under the overlay.
@@ -79,16 +66,12 @@ impl<'f, 'i> Overlay<'f, 'i> {
     pub fn page_mut(&mut self, index: u64) -> Option<&mut [u8]> {
         if !self.pages.contains_key(&index) {
             let start = index * PAGE;
-            let len = (start + PAGE)
-                .min(self.limit)
-                .checked_sub(start)
-                .filter(|&len| len > 0)?;
+            let len = (start + PAGE).min(self.limit).checked_sub(start).filter(|&len| len > 0)?;
             let mut bytes = vec![0; len as usize];
             let present = self.file_len.saturating_sub(start).min(len) as usize;
             if let Some(mapped) = &self.mapped {
                 if present != 0 {
-                    bytes[..present]
-                        .copy_from_slice(mapped.get(start as usize..start as usize + present)?);
+                    bytes[..present].copy_from_slice(mapped.get(start as usize..start as usize + present)?);
                 }
             } else {
                 read_exact_at(self.file, &mut bytes[..present], start).ok()?;
@@ -98,16 +81,12 @@ impl<'f, 'i> Overlay<'f, 'i> {
             let before = (self.mapped.is_none() && present == bytes.len()).then(|| bytes.clone());
             self.pages.insert(index, (before, Cow::Owned(bytes)));
         }
-        self.pages
-            .get_mut(&index)
-            .map(|(_, current)| current.to_mut().as_mut_slice())
+        self.pages.get_mut(&index).map(|(_, current)| current.to_mut().as_mut_slice())
     }
 
     /// Page `index` as the patch leaves it, if it is loaded.
     pub fn loaded_mut(&mut self, index: u64) -> Option<&mut [u8]> {
-        self.pages
-            .get_mut(&index)
-            .map(|(_, current)| current.to_mut().as_mut_slice())
+        self.pages.get_mut(&index).map(|(_, current)| current.to_mut().as_mut_slice())
     }
 
     /// Read the pages that `writes` (file offset, length) touch but do not
@@ -133,8 +112,7 @@ impl<'f, 'i> Overlay<'f, 'i> {
                 let present = file_len.saturating_sub(start).min(PAGE) as usize;
                 if let Some(mapped) = mapped {
                     if present != 0 {
-                        bytes[..present]
-                            .copy_from_slice(mapped.get(start as usize..start as usize + present)?);
+                        bytes[..present].copy_from_slice(mapped.get(start as usize..start as usize + present)?);
                     }
                 } else {
                     read_exact_at(file, &mut bytes[..present], start).ok()?;
@@ -180,15 +158,12 @@ impl<'f, 'i> Overlay<'f, 'i> {
             let offset = at + done as u64;
             let within = (offset % PAGE) as usize;
             let index = offset / PAGE;
-            let count = (PAGE as usize - within)
-                .min((self.limit - offset) as usize)
-                .min(bytes.len() - done);
+            let count = (PAGE as usize - within).min((self.limit - offset) as usize).min(bytes.len() - done);
             // Do not allocate an overlay for unchanged pages of a large
             // section. Existing overlays still receive writes in order.
             if self.mapped.as_ref().is_some_and(|mapped| {
                 !self.pages.contains_key(&index)
-                    && mapped.get(offset as usize..offset as usize + count)
-                        == Some(&bytes[done..done + count])
+                    && mapped.get(offset as usize..offset as usize + count) == Some(&bytes[done..done + count])
             }) {
                 done += count;
                 continue;
@@ -201,10 +176,7 @@ impl<'f, 'i> Overlay<'f, 'i> {
                 // tables often rebuild to identical bytes: compare existing
                 // pages rather than copying them needlessly. A mapped page
                 // was compared above.
-                let before = if self.mapped.is_none()
-                    && self.compare_unmapped
-                    && (index + 1) * PAGE <= self.file_len
-                {
+                let before = if self.mapped.is_none() && self.compare_unmapped && (index + 1) * PAGE <= self.file_len {
                     let mut before = vec![0; PAGE as usize];
                     read_exact_at(self.file, &mut before, index * PAGE).ok()?;
                     if before == whole {
@@ -215,10 +187,8 @@ impl<'f, 'i> Overlay<'f, 'i> {
                 } else {
                     None
                 };
-                let after = input.map_or_else(
-                    || Cow::Owned(whole.to_vec()),
-                    |input| Cow::Borrowed(&input[done..done + count]),
-                );
+                let after =
+                    input.map_or_else(|| Cow::Owned(whole.to_vec()), |input| Cow::Borrowed(&input[done..done + count]));
                 self.pages.insert(index, (before, after));
                 done += count;
                 continue;
@@ -277,24 +247,18 @@ impl<'f, 'i> Overlay<'f, 'i> {
             return true;
         }
         let at = index as usize * PAGE as usize;
-        before
-            .as_deref()
-            .or_else(|| self.mapped.as_ref()?.get(at..at + after.len()))
-            != Some(after.as_ref())
+        before.as_deref().or_else(|| self.mapped.as_ref()?.get(at..at + after.len())) != Some(after.as_ref())
     }
 
     /// Each loaded page, by index, its bytes, and whether the patch changed
     /// them.
     pub fn loaded(&self) -> impl Iterator<Item = (u64, &[u8], bool)> {
-        (self.pages.iter())
-            .map(|(&index, page)| (index, page.1.as_ref(), self.is_changed(index, page)))
+        (self.pages.iter()).map(|(&index, page)| (index, page.1.as_ref(), self.is_changed(index, page)))
     }
 
     /// Each changed page, by index, and its new bytes.
     pub fn changed(&self) -> impl Iterator<Item = (u64, &[u8])> {
-        self.loaded()
-            .filter(|&(_, _, changed)| changed)
-            .map(|(index, bytes, _)| (index, bytes))
+        self.loaded().filter(|&(_, _, changed)| changed).map(|(index, bytes, _)| (index, bytes))
     }
 
     /// Remove loaded page `index`: its bytes, and whether the patch changed

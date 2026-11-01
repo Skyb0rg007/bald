@@ -52,8 +52,7 @@ fn output<'n>(
     let (from, room) = match state.regions.iter().find(|r| r.name == name) {
         Some(region) => ((region.offset, region.size), 0),
         None => {
-            let index = (image.elf.find(name))
-                .ok_or_else(|| format!("the image has no {} to add to", lossy(name)))?;
+            let index = (image.elf.find(name)).ok_or_else(|| format!("the image has no {} to add to", lossy(name)))?;
             let section = image.elf.sections[index];
             if section.flags & SHF_COMPRESSED != 0 {
                 return Err("compressed output debug sections need a full link".into());
@@ -69,24 +68,14 @@ fn output<'n>(
             ((section.offset, section.size), next - end)
         }
     };
-    outputs.push(Output {
-        name,
-        from,
-        room,
-        size: from.1,
-        offset: from.0,
-    });
+    outputs.push(Output { name, from, room, size: from.1, offset: from.0 });
     Ok(outputs.len() - 1)
 }
 
 /// The debug contributions a patch empties: an unchanged object keeps its
 /// own as they are.
 fn gone(old: &Old) -> &[(Vec<u8>, u64, u64)] {
-    if old.present.is_some() {
-        &[]
-    } else {
-        &old.debug
-    }
+    if old.present.is_some() { &[] } else { &old.debug }
 }
 
 /// Rewrite the image's debug sections for `objects`, laid out by `plan`.
@@ -185,8 +174,8 @@ pub fn rewrite(
         writes.put(outputs[o].offset + at, EMPTY_ABBREVIATIONS.to_vec());
         state.empty_abbreviations = Some(at);
     }
-    let abbreviations = u32::try_from(abbreviations.unwrap_or(0))
-        .map_err(|_| "the emptied units' abbreviations are out of range")?;
+    let abbreviations =
+        u32::try_from(abbreviations.unwrap_or(0)).map_err(|_| "the emptied units' abbreviations are out of range")?;
     for (_, old) in objects {
         for (name, at, size) in gone(old) {
             let o = output(&mut outputs, image, state, name)?;
@@ -194,9 +183,8 @@ pub fn rewrite(
             if at + size > length {
                 return Err("an old debug contribution is outside its section".into());
             }
-            let mut bytes = span(image.elf.data, from + at, *size)
-                .ok_or("an old debug contribution is outside the file")?
-                .to_vec();
+            let mut bytes =
+                span(image.elf.data, from + at, *size).ok_or("an old debug contribution is outside the file")?.to_vec();
             if name.as_slice() == b".debug_info" {
                 empty_units(&mut bytes, abbreviations)?;
             } else {
@@ -205,9 +193,7 @@ pub fn rewrite(
             writes.put(outputs[o].offset + at, bytes);
         }
     }
-    let tls = (image.elf.segments.iter())
-        .find(|s| s.kind == PT_TLS)
-        .map(|s| s.vaddr);
+    let tls = (image.elf.segments.iter()).find(|s| s.kind == PT_TLS).map(|s| s.vaddr);
     let mut recorded = Vec::with_capacity(objects.len());
     for (k, (object, _)) in objects.iter().enumerate() {
         let laid = &plan.objects[k];
@@ -234,9 +220,7 @@ pub fn rewrite(
         let mut own = Vec::new();
         for (j, &i) in sections[k].iter().enumerate() {
             let (o, start) = starts[k][j];
-            let mut bytes = (object.elf.bytes(i))
-                .ok_or("a debug section is malformed")?
-                .to_vec();
+            let mut bytes = (object.elf.bytes(i)).ok_or("a debug section is malformed")?.to_vec();
             relocate(object, i, &mut bytes, &resolve, tls, lld)?;
             let name = object.section_name(i);
             if RECORDED.contains(&name) {

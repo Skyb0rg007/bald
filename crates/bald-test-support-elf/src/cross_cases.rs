@@ -33,8 +33,7 @@ pub fn absolute_pic_refusal(t: &Cross, name: &str, object: &str, rtype: &str) {
         let refused = t.bald(&[kind, "-e", "f", object, "-o", "out"]);
         let stderr = String::from_utf8_lossy(&refused.stderr);
         assert!(
-            !refused.status.success()
-                && stderr.contains(&format!("{rtype} cannot refer to absolute symbol `abs1`")),
+            !refused.status.success() && stderr.contains(&format!("{rtype} cannot refer to absolute symbol `abs1`")),
             "{name} {kind}: {stderr}"
         );
     }
@@ -43,10 +42,7 @@ pub fn absolute_pic_refusal(t: &Cross, name: &str, object: &str, rtype: &str) {
 
 pub fn assemble(t: &Cross, source: &std::path::Path) -> std::path::PathBuf {
     let object = source.with_extension("o");
-    t.tool(
-        "as",
-        &[source.to_str().unwrap(), "-o", object.to_str().unwrap()],
-    );
+    t.tool("as", &[source.to_str().unwrap(), "-o", object.to_str().unwrap()]);
     object
 }
 

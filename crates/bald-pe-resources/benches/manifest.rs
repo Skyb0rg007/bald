@@ -27,24 +27,12 @@ fn main() {
         .map(|i| {
             format!(
                 "name='{}component{:08}' version='1.0.0.0'",
-                if parts[2] == "long" {
-                    "Namespace".repeat(28)
-                } else {
-                    String::new()
-                },
-                if parts[2] == "tail" && i >= distinct {
-                    0
-                } else {
-                    i % distinct
-                },
+                if parts[2] == "long" { "Namespace".repeat(28) } else { String::new() },
+                if parts[2] == "tail" && i >= distinct { 0 } else { i % distinct },
             )
         })
         .collect();
-    let mut opts = PeArgs {
-        manifest_embed: true,
-        timestamp: 77,
-        ..Default::default()
-    };
+    let mut opts = PeArgs { manifest_embed: true, timestamp: 77, ..Default::default() };
     if parts[2] == "nouac" {
         opts.manifest_uac = false;
     } else if parts[2] == "admin" {
@@ -53,19 +41,13 @@ fn main() {
     }
     let mut bytes = Vec::new();
     if parts[3] == "directives" {
-        let text: String = deps
-            .iter()
-            .map(|dep| format!(r#" /manifestdependency:"{dep}""#))
-            .collect();
+        let text: String = deps.iter().map(|dep| format!(r#" /manifestdependency:"{dep}""#)).collect();
         bytes = directives(text.as_bytes());
     } else {
         opts.manifest_dependencies = deps;
     }
-    let mut objects = if bytes.is_empty() {
-        Vec::new()
-    } else {
-        vec![CoffObject::parse("directives.obj", &bytes).unwrap()]
-    };
+    let mut objects =
+        if bytes.is_empty() { Vec::new() } else { vec![CoffObject::parse("directives.obj", &bytes).unwrap()] };
     let mut run = || {
         if parts[4] == "embed" {
             let mut warnings = Vec::new();
@@ -83,25 +65,17 @@ fn main() {
             assert!(warnings.is_empty());
             output
         } else {
-            default_manifest(black_box(&objects), black_box(&opts))
-                .unwrap()
-                .into_bytes()
+            default_manifest(black_box(&objects), black_box(&opts)).unwrap().into_bytes()
         }
     };
     let check = run();
     if let Some(path) = args.get(3) {
         std::fs::write(path, &check).unwrap();
     }
-    let fingerprint = check
-        .iter()
-        .fold(0u64, |h, &b| h.wrapping_mul(31).wrapping_add(u64::from(b)));
+    let fingerprint = check.iter().fold(0u64, |h, &b| h.wrapping_mul(31).wrapping_add(u64::from(b)));
     let start = Instant::now();
     for _ in 0..iterations {
         black_box(run());
     }
-    println!(
-        r#"{{"ns":{},"bytes":{},"fingerprint":{fingerprint}}}"#,
-        start.elapsed().as_nanos(),
-        check.len()
-    );
+    println!(r#"{{"ns":{},"bytes":{},"fingerprint":{fingerprint}}}"#, start.elapsed().as_nanos(), check.len());
 }

@@ -4,12 +4,9 @@
 use bald_env::CacheMode;
 use bald_input_cache_format::Key;
 use bald_input_cache_notes::DecodedCacheNotes;
-use bald_input_cache_state::{
-    CacheHandles, args_identity, finish_recording, note_input, open_for_output, veto_null,
-};
+use bald_input_cache_state::{CacheHandles, args_identity, finish_recording, note_input, open_for_output, veto_null};
 use bald_input_cache_store::{
-    ParsedFileRecord, disown_output_best_effort, finalize_output_best_effort, persist_best_effort,
-    record,
+    ParsedFileRecord, disown_output_best_effort, finalize_output_best_effort, persist_best_effort, record,
 };
 use bald_input_name::NoteTime;
 use bald_input_storage::LinkStorage;
@@ -17,12 +14,7 @@ use std::path::PathBuf;
 
 /// The parse record of an input read with `stamp`.
 fn parsed(stamp: u32, hit: bool) -> ParsedFileRecord<'static> {
-    let key = Key {
-        path: "input.o",
-        racy: stamp == 0,
-        mtime_ns: 5,
-        stamp,
-    };
+    let key = Key { path: "input.o", racy: stamp == 0, mtime_ns: 5, stamp };
     ParsedFileRecord {
         key,
         data: b"input",
@@ -57,9 +49,7 @@ impl Links {
 
     fn argument_hash(&self) -> u64 {
         self.link(|handles| {
-            let hash = args_identity(handles.recorder().read())
-                .unwrap()
-                .args_hash();
+            let hash = args_identity(handles.recorder().read()).unwrap().args_hash();
             assert_ne!(hash, 0);
             hash
         })
@@ -87,10 +77,7 @@ impl Links {
         self.link(|handles| {
             let loaded = handles.recorder().read().loaded().unwrap();
             let notes = DecodedCacheNotes::decode(loaded.notes, loaded.notes_off).unwrap();
-            (
-                loaded.args_hash,
-                { notes.cursor }.next_note().unwrap().mtime_ns,
-            )
+            (loaded.args_hash, { notes.cursor }.next_note().unwrap().mtime_ns)
         })
     }
 }
@@ -118,9 +105,7 @@ fn a_cache_never_vouches_for_inputs_a_full_link_read_differently() {
     // Exclusive scratch creation must leave it alone and record fresh notes.
     links.full(20, Some(parsed(3, true)), false);
     assert_eq!(links.stored(), (links.argument_hash(), 20));
-    let temporary = links
-        .0
-        .join(format!("cache/out.bald-cache.tmp.{}", std::process::id()));
+    let temporary = links.0.join(format!("cache/out.bald-cache.tmp.{}", std::process::id()));
     std::fs::create_dir(&temporary).unwrap();
     links.full(40, Some(parsed(3, true)), false);
     std::fs::remove_dir(&temporary).unwrap();
@@ -136,10 +121,7 @@ fn a_cache_never_vouches_for_an_output_whose_recording_failed() {
     links.full(10, Some(parsed(3, false)), false);
     assert_eq!(links.stored(), (links.argument_hash(), 10));
     links.link(|handles| {
-        let time = NoteTime {
-            mtime_ns: 20,
-            stamp: 1,
-        };
+        let time = NoteTime { mtime_ns: 20, stamp: 1 };
         note_input(handles.recorder(), "lib.a", b"!<arch>\n", time, false, None);
         // Finished once already: finishing again is the invariant failure.
         drop(finish_recording(handles.commit(), Vec::new()).unwrap());
@@ -155,25 +137,11 @@ fn a_cache_never_vouches_for_an_output_whose_recording_failed() {
 #[test]
 fn racy_large_inputs_always_record_a_content_digest() {
     for racy in [false, true] {
-        let links = Links::new(if racy {
-            "racy-large-note"
-        } else {
-            "settled-large-note"
-        });
+        let links = Links::new(if racy { "racy-large-note" } else { "settled-large-note" });
         static DATA: std::sync::OnceLock<Vec<u8>> = std::sync::OnceLock::new();
         let data = DATA.get_or_init(|| vec![42; (4 << 20) + 1]);
         links.link(|handles| {
-            note_input(
-                handles.recorder(),
-                "large.o",
-                data,
-                NoteTime {
-                    mtime_ns: 10,
-                    stamp: 1,
-                },
-                racy,
-                None,
-            );
+            note_input(handles.recorder(), "large.o", data, NoteTime { mtime_ns: 10, stamp: 1 }, racy, None);
             let finalized = finish_recording(handles.commit(), Vec::new()).unwrap();
             persist_best_effort(finalized, true);
             finalize_output_best_effort(handles.commit());
@@ -202,17 +170,10 @@ fn teardown_hashes_the_rooted_source_instead_of_its_host_shadow() {
     let storage = LinkStorage::new();
     let output = links.0.join("out");
     let mode = CacheMode::Path(links.0.join("cache/out.bald-cache"));
-    let session = open_for_output(&storage, &mode, &output, 7, 8, 0, false)
-        .map(|session| session.with_chroot(Some(&root)));
+    let session =
+        open_for_output(&storage, &mode, &output, 7, 8, 0, false).map(|session| session.with_chroot(Some(&root)));
     let handles = CacheHandles::new(session.as_ref());
-    note_input(
-        handles.recorder(),
-        logical.to_str().unwrap(),
-        contents,
-        time,
-        false,
-        None,
-    );
+    note_input(handles.recorder(), logical.to_str().unwrap(), contents, time, false, None);
     let finalized = finish_recording(handles.commit(), Vec::new()).unwrap();
     persist_best_effort(finalized, true);
     finalize_output_best_effort(handles.commit());
@@ -220,10 +181,7 @@ fn teardown_hashes_the_rooted_source_instead_of_its_host_shadow() {
         let loaded = handles.recorder().read().loaded().unwrap();
         let notes = DecodedCacheNotes::decode(loaded.notes, loaded.notes_off).unwrap();
         let stored = { notes.cursor }.next_note().unwrap();
-        assert_eq!(
-            stored.content_hash,
-            bald_input_fingerprint::probe_hash(contents)
-        );
+        assert_eq!(stored.content_hash, bald_input_fingerprint::probe_hash(contents));
         assert_eq!(stored.size, contents.len() as u64);
     });
 }
@@ -272,23 +230,12 @@ fn racy_mapped_inputs_keep_the_digest_of_the_foreground_read() {
     let path = links.0.join("input.o");
     let old = vec![42; 65536];
     std::fs::write(&path, &old).unwrap();
-    let file = std::fs::OpenOptions::new()
-        .read(true)
-        .write(true)
-        .open(&path)
-        .unwrap();
+    let file = std::fs::OpenOptions::new().read(true).write(true).open(&path).unwrap();
     // SAFETY: the file remains the same size and mapped through persistence.
     let mapped = Box::leak(Box::new(unsafe { memmap2::Mmap::map(&file).unwrap() }));
     links.link(|handles| {
         let time = bald_input_name::note_time(&file.metadata().unwrap());
-        note_input(
-            handles.recorder(),
-            path.to_str().unwrap(),
-            &*mapped,
-            time,
-            true,
-            None,
-        );
+        note_input(handles.recorder(), path.to_str().unwrap(), &*mapped, time, true, None);
         let mut writer = &file;
         writer.seek(SeekFrom::Start(0)).unwrap();
         writer.write_all(&vec![99; old.len()]).unwrap();
@@ -300,14 +247,8 @@ fn racy_mapped_inputs_keep_the_digest_of_the_foreground_read() {
         let loaded = handles.recorder().read().loaded().unwrap();
         let notes = DecodedCacheNotes::decode(loaded.notes, loaded.notes_off).unwrap();
         let stored = { notes.cursor }.next_note().unwrap();
-        assert_eq!(
-            stored.content_hash,
-            bald_input_fingerprint::probe_hash(&old)
-        );
-        assert_ne!(
-            stored.content_hash,
-            bald_input_fingerprint::probe_hash(mapped)
-        );
+        assert_eq!(stored.content_hash, bald_input_fingerprint::probe_hash(&old));
+        assert_ne!(stored.content_hash, bald_input_fingerprint::probe_hash(mapped));
     });
 }
 
@@ -321,30 +262,19 @@ fn immutable_reads_keep_original_hashes_and_mutable_reads_reject_later_generatio
             let input = links.0.join("input.o");
             let original = vec![7; 32];
             std::fs::write(&input, &original).unwrap();
-            let file = std::fs::File::options()
-                .read(true)
-                .write(true)
-                .open(&input)
-                .unwrap();
+            let file = std::fs::File::options().read(true).write(true).open(&input).unwrap();
             let metadata = file.metadata().unwrap();
             // SAFETY: the file stays open and is never truncated.
             let mapped = unsafe { memmap2::Mmap::map(&file).unwrap() };
             {
                 let storage = LinkStorage::new();
                 let mode = CacheMode::Path(links.0.join("cache/out.bald-cache"));
-                let session =
-                    open_for_output(&storage, &mode, &links.0.join("out"), 7, 8, 0, false);
+                let session = open_for_output(&storage, &mode, &links.0.join("out"), 7, 8, 0, false);
                 let handles = CacheHandles::new(session.as_ref());
                 let private = storage.retain(original.clone());
                 let mapped = storage.retain(mapped);
-                let source = bald_input_note::Bytes::new(
-                    if stable {
-                        private.as_slice()
-                    } else {
-                        mapped.as_ref()
-                    },
-                    stable,
-                );
+                let source =
+                    bald_input_note::Bytes::new(if stable { private.as_slice() } else { mapped.as_ref() }, stable);
                 bald_input_cache_state::note_input_with_size(
                     handles.recorder(),
                     input.to_str().unwrap(),
@@ -357,31 +287,20 @@ fn immutable_reads_keep_original_hashes_and_mutable_reads_reject_later_generatio
                 let notes = handles.recorder().read().recorded_inputs();
                 assert_eq!(notes[0].content_hash.is_some(), racy && !stable);
                 file.write_all_at(&[9; 32], 0).unwrap();
-                file.set_modified(metadata.modified().unwrap() + std::time::Duration::from_secs(1))
-                    .unwrap();
+                file.set_modified(metadata.modified().unwrap() + std::time::Duration::from_secs(1)).unwrap();
                 let finalized = finish_recording(handles.commit(), Vec::new()).unwrap();
                 persist_best_effort(finalized, true);
                 finalize_output_best_effort(handles.commit());
             }
             links.link(|handles| {
                 let loaded = handles.recorder().read().loaded().unwrap();
-                let mut notes = DecodedCacheNotes::decode(loaded.notes, loaded.notes_off)
-                    .unwrap()
-                    .cursor;
+                let mut notes = DecodedCacheNotes::decode(loaded.notes, loaded.notes_off).unwrap().cursor;
                 let note = notes.next_note().unwrap();
-                let expected = if stable || racy {
-                    bald_input_fingerprint::probe_hash(&original)
-                } else {
-                    0
-                };
+                let expected = if stable || racy { bald_input_fingerprint::probe_hash(&original) } else { 0 };
                 assert_eq!(note.content_hash, expected);
                 assert!(
                     !matches!(
-                        bald_fast_relink_cache::foreign_relink(
-                            handles.recorder().read(),
-                            &Vec::new,
-                            None
-                        ),
+                        bald_fast_relink_cache::foreign_relink(handles.recorder().read(), &Vec::new, None),
                         bald_fast_relink_plan::ForeignVerdict::Null(_)
                     ),
                     "later bytes cannot null-link the old output"
@@ -403,8 +322,7 @@ fn table_checks_bind_the_keys_installed_in_this_link() {
         assert!(entry.tables_intact(loaded.key_check));
         let path = links.0.join("cache/out.bald-cache");
         let bytes = std::fs::read(&path).unwrap();
-        let at = bald_input_cache_format::CacheHeader::data_offset(0).unwrap()
-            - bald_input_name::NH_KEY_WORDS * 8;
+        let at = bald_input_cache_format::CacheHeader::data_offset(0).unwrap() - bald_input_name::NH_KEY_WORDS * 8;
         let file = std::fs::File::options().write(true).open(path).unwrap();
         file.write_all_at(&[bytes[at] ^ 1], at as u64).unwrap();
         // A concurrent cache-key rewrite cannot change this link's installed
@@ -415,13 +333,7 @@ fn table_checks_bind_the_keys_installed_in_this_link() {
     links.link(|handles| {
         let loaded = handles.recorder().read().loaded().unwrap();
         assert_ne!(loaded.key_check, old_seed);
-        assert!(
-            !loaded
-                .index
-                .get(b"input.o".as_slice())
-                .unwrap()
-                .tables_intact(loaded.key_check)
-        );
+        assert!(!loaded.index.get(b"input.o".as_slice()).unwrap().tables_intact(loaded.key_check));
     });
 }
 
@@ -467,14 +379,9 @@ fn private_reads_do_not_inherit_a_digest_from_before_the_read() {
     }
     links.link(|handles| {
         let loaded = handles.recorder().read().loaded().unwrap();
-        let mut notes = DecodedCacheNotes::decode(loaded.notes, loaded.notes_off)
-            .unwrap()
-            .cursor;
+        let mut notes = DecodedCacheNotes::decode(loaded.notes, loaded.notes_off).unwrap().cursor;
         let note = notes.next_note().unwrap();
-        assert_eq!(
-            note.content_hash,
-            bald_input_fingerprint::probe_hash(&private)
-        );
+        assert_eq!(note.content_hash, bald_input_fingerprint::probe_hash(&private));
     });
     std::fs::write(&input, &original).unwrap();
     std::fs::File::options()
@@ -509,10 +416,7 @@ fn explicit_disown_requires_the_loaded_file_and_clears_both_keys() {
         std::fs::rename(path, &moved).unwrap();
         std::fs::write(path, b"replacement must not be overwritten").unwrap();
         assert!(bald_input_cache_store::disown_output(handles.commit()).is_err());
-        assert_eq!(
-            std::fs::read(path).unwrap(),
-            b"replacement must not be overwritten"
-        );
+        assert_eq!(std::fs::read(path).unwrap(), b"replacement must not be overwritten");
         std::fs::remove_file(path).unwrap();
         std::fs::rename(moved, path).unwrap();
     });
@@ -531,34 +435,12 @@ fn declined_compact_proof_publishes_a_complete_primary_binding_once() {
     std::fs::write(&input, b"input").unwrap();
     std::fs::write(&compact, b"leave this prospective record alone").unwrap();
     let storage = LinkStorage::new();
-    let session = open_for_output(
-        &storage,
-        &CacheMode::Path(primary.clone()),
-        &out,
-        7,
-        8,
-        0,
-        true,
-    )
-    .unwrap();
+    let session = open_for_output(&storage, &CacheMode::Path(primary.clone()), &out, 7, 8, 0, true).unwrap();
     let arguments = session.arguments();
     drop(session);
-    let session = open_for_output(
-        &storage,
-        &CacheMode::Path(compact.clone()),
-        &out,
-        arguments.args_hash(),
-        1,
-        0,
-        true,
-    )
-    .unwrap()
-    .with_recovery(Recovery {
-        path: primary.clone(),
-        arguments,
-        work: 8192,
-        lazy: false,
-    });
+    let session = open_for_output(&storage, &CacheMode::Path(compact.clone()), &out, arguments.args_hash(), 1, 0, true)
+        .unwrap()
+        .with_recovery(Recovery { path: primary.clone(), arguments, work: 8192, lazy: false });
     let handles = CacheHandles::new(Some(&session));
     assert_eq!(handles.commit().cache_path(), Some(compact.as_path()));
     handles.commit().read().recover();
@@ -573,25 +455,12 @@ fn declined_compact_proof_publishes_a_complete_primary_binding_once() {
         true,
         None,
     );
-    persist_best_effort(
-        finish_recording(handles.commit(), Vec::new()).unwrap(),
-        true,
-    );
-    assert_eq!(
-        std::fs::read(&compact).unwrap(),
-        b"leave this prospective record alone"
-    );
+    persist_best_effort(finish_recording(handles.commit(), Vec::new()).unwrap(), true);
+    assert_eq!(std::fs::read(&compact).unwrap(), b"leave this prospective record alone");
     let storage = LinkStorage::new();
     let fresh = open_for_output(&storage, &CacheMode::Path(primary), &out, 7, 8, 0, true).unwrap();
-    assert_eq!(
-        fresh.loaded().unwrap().args_hash,
-        fresh.arguments().args_hash()
-    );
+    assert_eq!(fresh.loaded().unwrap().args_hash, fresh.arguments().args_hash());
     assert!(fresh.loaded().unwrap().incremental);
-    let notes = DecodedCacheNotes::decode(
-        fresh.loaded().unwrap().notes,
-        fresh.loaded().unwrap().notes_off,
-    )
-    .unwrap();
+    let notes = DecodedCacheNotes::decode(fresh.loaded().unwrap().notes, fresh.loaded().unwrap().notes_off).unwrap();
     assert_eq!(notes.counts.notes, 1);
 }

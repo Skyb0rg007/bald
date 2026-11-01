@@ -27,13 +27,9 @@ fn output(name: &[u8], addr: u64, flags: u64) -> OutputSection {
 #[test]
 fn lld_headers_use_lowest_allocated_vma_instead_of_first_script_output() {
     for lld in [false, true] {
-        for (data, size) in [
-            (None, 4),
-            (Some(0x400000), 4),
-            (Some(0x4fff20), 4),
-            (Some(0x600000), 4),
-            (Some(0x400000), 0),
-        ] {
+        for (data, size) in
+            [(None, 4), (Some(0x400000), 4), (Some(0x4fff20), 4), (Some(0x600000), 4), (Some(0x400000), 0)]
+        {
             for required in [false, true] {
                 for headerless in [false, true] {
                     for separate in [false, true] {
@@ -43,9 +39,7 @@ fn lld_headers_use_lowest_allocated_vma_instead_of_first_script_output() {
                             data.size = size;
                             outputs.push(data);
                         }
-                        let order: Vec<_> = (0..outputs.len())
-                            .map(|i| OutputSectionId::from_u32(i as u32))
-                            .collect();
+                        let order: Vec<_> = (0..outputs.len()).map(|i| OutputSectionId::from_u32(i as u32)).collect();
                         let mut script = bald_script_sections::Sections::default();
                         script.lld = lld;
                         let laid = layout(
@@ -72,11 +66,7 @@ fn lld_headers_use_lowest_allocated_vma_instead_of_first_script_output() {
                             },
                         )
                         .unwrap();
-                        let minimum = if lld || size != 0 {
-                            data.unwrap_or(0x500123).min(0x500123)
-                        } else {
-                            0x500123
-                        };
+                        let minimum = if lld || size != 0 { data.unwrap_or(0x500123).min(0x500123) } else { 0x500123 };
                         // GNU sorts by physical address; its first section is the minimum too.
                         let mapped = !headerless && (minimum & 4095 >= 120 || required && !lld);
                         let headers = laid.segments.iter().find(|seg| seg.offset == 0);
@@ -123,10 +113,7 @@ fn lld_removed_header_load_keeps_initial_file_table_reservation() {
                 // The final replay reserves two LOADs plus PHDR/STACK. LLVM
                 // initially also created an empty R-header LOAD with rosegment.
                 let headers = ehdr + 4 * phdr;
-                let mut outputs = [
-                    output(b".text", 0x500000 + low, 6),
-                    output(b".data", 0x400000, 3),
-                ];
+                let mut outputs = [output(b".text", 0x500000 + low, 6), output(b".data", 0x400000, 3)];
                 let order = [OutputSectionId::from_u32(0), OutputSectionId::from_u32(1)];
                 let mut script = bald_script_sections::Sections::default();
                 script.lld = true;
@@ -156,11 +143,7 @@ fn lld_removed_header_load_keeps_initial_file_table_reservation() {
                 .unwrap();
                 let initial = headers + u64::from(rosegment) * phdr;
                 let expected = if low < initial { 4096 + low } else { low };
-                assert_eq!(
-                    outputs[0].offset.get(),
-                    expected,
-                    "ehdr={ehdr} low={low:#x} rosegment={rosegment}"
-                );
+                assert_eq!(outputs[0].offset.get(), expected, "ehdr={ehdr} low={low:#x} rosegment={rosegment}");
                 assert_eq!(laid.segments.len(), 2);
                 assert!(laid.segments.iter().all(|segment| segment.offset != 0));
             }
@@ -176,19 +159,11 @@ fn declared_lld_offsets_follow_sections_and_shared_first_members() {
             None, false, true,
         ).unwrap();
         let script = parsed.sections.unwrap();
-        let mut outputs = [
-            output(b".text", 0x100b0, 6),
-            output(b".rodata", 0x100b4, 2),
-            output(b".data", 0x100b8, 3),
-        ];
+        let mut outputs = [output(b".text", 0x100b0, 6), output(b".rodata", 0x100b4, 2), output(b".data", 0x100b8, 3)];
         for (i, o) in outputs.iter_mut().enumerate() {
             o.script_command = std::num::NonZeroU32::new(i as u32 + 1);
         }
-        let order = [
-            OutputSectionId::from_u32(0),
-            OutputSectionId::from_u32(1),
-            OutputSectionId::from_u32(2),
-        ];
+        let order = [OutputSectionId::from_u32(0), OutputSectionId::from_u32(1), OutputSectionId::from_u32(2)];
         layout(
             &mut outputs,
             &order,
@@ -221,8 +196,14 @@ fn declared_lld_offsets_follow_sections_and_shared_first_members() {
 fn gnu_explicit_load_base_adjusts_initialized_sections_before_file_placement() {
     for physical in [0x900000, 0xa00000] {
         let script = bald_script_parse::parse_linking_for(
-            "PHDRS { data PT_LOAD AT(0x900000); } SECTIONS { .data : { *(.data) } :data .next : { *(.next) } :data }", None, false, false,
-        ).unwrap().sections.unwrap();
+            "PHDRS { data PT_LOAD AT(0x900000); } SECTIONS { .data : { *(.data) } :data .next : { *(.next) } :data }",
+            None,
+            false,
+            false,
+        )
+        .unwrap()
+        .sections
+        .unwrap();
         let mut outputs = vec![output(b".data", 0x401000, 3), output(b".next", 0x401004, 3)];
         for (i, o) in outputs.iter_mut().enumerate() {
             o.script_command = std::num::NonZeroU32::new(i as u32 + 1);

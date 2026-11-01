@@ -26,8 +26,7 @@ pub struct Attempt {
 /// Add `verified` to the members the state knows unchanged; a member a
 /// patch placed is its record's.
 fn remember(state: &mut State, verified: Vec<(String, u64)>) {
-    let placed: rustc_hash::FxHashSet<&str> =
-        state.objects.iter().map(|o| o.key.as_str()).collect();
+    let placed: rustc_hash::FxHashSet<&str> = state.objects.iter().map(|o| o.key.as_str()).collect();
     let mut known: rustc_hash::FxHashMap<String, u64> = std::mem::take(&mut state.unchanged)
         .into_iter()
         .chain(verified)
@@ -40,9 +39,7 @@ fn remember(state: &mut State, verified: Vec<(String, u64)>) {
 fn save_state(cache: &std::path::Path, state: &State) {
     let saved = state_path(cache);
     let temporary = bald_input_cache_io::side_file(cache, ".elf-replace.tmp");
-    if std::fs::write(&temporary, state.encode()).is_err()
-        || std::fs::rename(&temporary, &saved).is_err()
-    {
+    if std::fs::write(&temporary, state.encode()).is_err() || std::fs::rename(&temporary, &saved).is_err() {
         let _ = std::fs::remove_file(&saved);
     }
 }
@@ -54,9 +51,7 @@ fn state_path(cache: &std::path::Path) -> std::path::PathBuf {
 fn load_state(cache: CacheRead<'_>) -> Option<State> {
     let loaded = cache.loaded()?;
     let bytes = std::fs::read(state_path(cache.cache_path()?)).ok()?;
-    State::decode(&bytes).filter(|state| {
-        state.generation == loaded.generation && state.output_size == loaded.out_size
-    })
+    State::decode(&bytes).filter(|state| state.generation == loaded.generation && state.output_size == loaded.out_size)
 }
 /// Whether a re-placing patch changed the output since its full link: the
 /// in-place patch's records then describe another image.
@@ -101,9 +96,7 @@ pub fn prepare(
         || args.common.map_file.is_some()
         || args.common.icf != bald_args_common::IcfArg::None
     {
-        return Err(Some(
-            "its output kind, script, map or ICF is not re-placed".into(),
-        ));
+        return Err(Some("its output kind, script, map or ICF is not re-placed".into()));
     }
     if elf.linking.retain_symbols.is_some() {
         return Err(Some("re-placement requires an unfiltered global symbol table".into()));
@@ -148,19 +141,11 @@ pub fn prepare(
         if args.common.dependency_file.is_some() {
             return Err(Some("a dependency file needs a full link".into()));
         }
-        return bald_elf_replace_churn::churned(
-            context.cache_read(),
-            previous,
-            &args.common.inputs,
-        )
-        .map(attempt)
-        .map_err(|reason| Some(format!("the relink needs a full link: {reason}")));
+        return bald_elf_replace_churn::churned(context.cache_read(), previous, &args.common.inputs)
+            .map(attempt)
+            .map_err(|reason| Some(format!("the relink needs a full link: {reason}")));
     }
-    match bald_fast_relink_probe::cached_foreign_relink(
-        context.cache_read(),
-        &args.common.inputs,
-        None,
-    ) {
+    match bald_fast_relink_probe::cached_foreign_relink(context.cache_read(), &args.common.inputs, None) {
         ForeignVerdict::Changed(changes) => Ok(attempt(changes)),
         ForeignVerdict::Full(miss) => Err(Some(format!("its changed inputs: {miss:?}"))),
         ForeignVerdict::Null(_) => Err(None),
@@ -187,22 +172,12 @@ pub fn run(
     let loaded = read.loaded().ok_or("the cache is unreadable")?;
     let cache_path = read.cache_path().ok_or("no relink cache")?;
     let state = load_state(read);
-    let remembered = if state.is_none() {
-        verified::load(cache_path, loaded)
-    } else {
-        Vec::new()
-    };
+    let remembered = if state.is_none() { verified::load(cache_path, loaded) } else { Vec::new() };
     if attempt.stats && !remembered.is_empty() {
-        eprintln!(
-            "bald: archive member proofs: {} retained hashes",
-            remembered.len()
-        );
+        eprintln!("bald: archive member proofs: {} retained hashes", remembered.len());
     }
-    let file = std::fs::OpenOptions::new()
-        .read(true)
-        .write(true)
-        .open(output)
-        .map_err(|_| "the output cannot be opened")?;
+    let file =
+        std::fs::OpenOptions::new().read(true).write(true).open(output).map_err(|_| "the output cannot be opened")?;
     // SAFETY: the output, whose identity the relink proof checked; the
     // patch reads it before it writes anything.
     let map = unsafe { memmap2::Mmap::map(&file) }.map_err(|_| "the output cannot be mapped")?;
@@ -223,13 +198,8 @@ pub fn run(
         cache.name_hash_keys().ok_or("no cache name keys")?,
         &tables,
     )?;
-    let (inputs, verified) = bald_elf_replace_old::changed_objects(
-        loaded,
-        image,
-        state.as_ref(),
-        &attempt.changes,
-        &remembered,
-    )?;
+    let (inputs, verified) =
+        bald_elf_replace_old::changed_objects(loaded, image, state.as_ref(), &attempt.changes, &remembered)?;
     let verified: Vec<_> = remembered.into_iter().chain(verified).collect();
     // A changed archive may contain no live edits. Preserve that null proof
     // even on an image without the tables a real re-placement requires.
@@ -268,12 +238,7 @@ pub fn run(
             &object,
             cache.name_hash_keys().ok_or("no cache name keys")?,
         )?;
-        changed.push(Changed {
-            key: input.key,
-            hash: input.hash,
-            object,
-            old: input.old,
-        });
+        changed.push(Changed { key: input.key, hash: input.hash, object, old: input.old });
     }
     let provided = shelf.script_names()?;
     for c in &changed {
@@ -288,8 +253,7 @@ pub fn run(
     }
     let parsed = bald_elf_replace_image::Image::parse(image)?;
     let named = changed.len();
-    let (changed, mut unused) =
-        complete::complete(loaded, &parsed, state.as_ref(), changed, &shelf, &tables)?;
+    let (changed, mut unused) = complete::complete(loaded, &parsed, state.as_ref(), changed, &shelf, &tables)?;
     bald_elf_replace_demand::writable::preflight(&changed, attempt.gc)?;
     complete::transitions(&parsed, &changed, &shelf, &tables)?;
     unused.retain(|name| !attempt.required.contains(name));
@@ -304,24 +268,13 @@ pub fn run(
             attempt.miss
         );
     }
-    let options = Options {
-        gc: attempt.gc,
-        relax: attempt.relax,
-        lld: attempt.lld,
-        unused,
-    };
-    let patched =
-        bald_elf_replace::patch(image, state.clone(), &changed, &options, loaded.generation)?;
+    let options = Options { gc: attempt.gc, relax: attempt.relax, lld: attempt.lld, unused };
+    let patched = bald_elf_replace::patch(image, state.clone(), &changed, &options, loaded.generation)?;
     timer.phase("replace-plan");
     drop(changed);
     drop(map);
-    bald_output_io::stage_for_patch(
-        output,
-        &file,
-        transaction,
-        bald_output_io::OutputMode::Executable,
-    )
-    .map_err(|error| error.to_string())?;
+    bald_output_io::stage_for_patch(output, &file, transaction, bald_output_io::OutputMode::Executable)
+        .map_err(|error| error.to_string())?;
     let mut dirty = Vec::with_capacity(patched.writes.bytes.len());
     let written = (|| -> std::io::Result<()> {
         file.set_len(patched.length)?;

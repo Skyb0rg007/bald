@@ -14,19 +14,12 @@ fn compile(dir: &Path, name: &str, march: &str, source: &str) -> Option<PathBuf>
     std::fs::write(&source_path, source).unwrap();
     let object = dir.join(format!("{name}.o"));
     let output = Command::new("clang")
-        .args([
-            "-target",
-            "riscv64-linux-gnu",
-            &format!("-march={march}"),
-            "-c",
-        ])
+        .args(["-target", "riscv64-linux-gnu", &format!("-march={march}"), "-c"])
         .arg(source_path)
         .arg("-o")
         .arg(&object)
         .output();
-    output
-        .is_ok_and(|output| output.status.success())
-        .then_some(object)
+    output.is_ok_and(|output| output.status.success()).then_some(object)
 }
 
 /// Runs bald as `flavor` (`ld` or `ld.lld`).
@@ -89,14 +82,9 @@ fn rvc_lui_writes_c_lui_or_c_li_and_checks_range() {
         if u32::from_le_bytes(bytes[header + 4..header + 8].try_into().unwrap()) != 4 {
             continue;
         }
-        let start =
-            u64::from_le_bytes(bytes[header + 24..header + 32].try_into().unwrap()) as usize;
+        let start = u64::from_le_bytes(bytes[header + 24..header + 32].try_into().unwrap()) as usize;
         let size = u64::from_le_bytes(bytes[header + 32..header + 40].try_into().unwrap()) as usize;
-        for record in bytes[start..start + size]
-            .as_chunks_mut::<24>()
-            .0
-            .iter_mut()
-        {
+        for record in bytes[start..start + size].as_chunks_mut::<24>().0.iter_mut() {
             if u32::from_le_bytes(record[8..12].try_into().unwrap()) == 26 {
                 record[8..12].copy_from_slice(&46u32.to_le_bytes());
                 replaced += 1;
@@ -120,19 +108,9 @@ fn rvc_lui_writes_c_lui_or_c_li_and_checks_range() {
             let start = sym_addr(&image, "_start");
             assert_eq!(insn16(&image, start), expected, "{flavor} v={value}");
         }
-        let args = [
-            "-static",
-            "--no-relax",
-            "-e",
-            "_start",
-            "--defsym",
-            "v=0x40000",
-        ];
+        let args = ["-static", "--no-relax", "-e", "_start", "--defsym", "v=0x40000"];
         let output = link(dir, flavor, &args, &[&object], "rvc_lui.out");
-        assert!(
-            !output.status.success(),
-            "{flavor} accepted an out-of-range c.lui"
-        );
+        assert!(!output.status.success(), "{flavor} accepted an out-of-range c.lui");
     }
 }
 
@@ -179,13 +157,7 @@ fn ld_lld_leaves_shared_object_flags_out_of_the_header() {
 fn gnu_uleb128_check_options_are_accepted() {
     let Some(dir) = setup() else { return };
     let dir = dir.path();
-    let object = compile(
-        dir,
-        "start",
-        "rv64gc",
-        ".text\n.globl _start\n_start: ret\n",
-    )
-    .unwrap();
+    let object = compile(dir, "start", "rv64gc", ".text\n.globl _start\n_start: ret\n").unwrap();
     for option in ["--check-uleb128", "--no-check-uleb128"] {
         link_ok(dir, "ld", &[option], &[&object], "uleb.out");
     }
@@ -196,8 +168,7 @@ fn privileged_spec_versions_merge_as_each_linker_does() {
     let Some(dir) = setup() else { return };
     let dir = dir.path();
     let version = |name: &str, minor: u32| {
-        let source =
-            format!(".attribute 8, 1\n.attribute 10, {minor}\n.text\n.globl {name}\n{name}: ret\n");
+        let source = format!(".attribute 8, 1\n.attribute 10, {minor}\n.text\n.globl {name}\n{name}: ret\n");
         compile(dir, name, "rv64gc", &source).unwrap()
     };
     let (old, new) = (version("_start", 11), version("other", 12));
@@ -207,13 +178,8 @@ fn privileged_spec_versions_merge_as_each_linker_does() {
         for (flavor, minor) in [("ld", Some("12")), ("ld.lld", None)] {
             let image = link_ok(dir, flavor, &["-e", "_start"], &inputs, "priv.out");
             let attributes = readelf_stdout(&["-A"], &image);
-            assert!(
-                attributes.contains("Tag_RISCV_priv_spec: 1"),
-                "{attributes}"
-            );
-            let found = attributes
-                .lines()
-                .find_map(|line| line.trim().strip_prefix("Tag_RISCV_priv_spec_minor: "));
+            assert!(attributes.contains("Tag_RISCV_priv_spec: 1"), "{attributes}");
+            let found = attributes.lines().find_map(|line| line.trim().strip_prefix("Tag_RISCV_priv_spec_minor: "));
             assert_eq!(found, minor, "{flavor}: {attributes}");
         }
     }
@@ -271,56 +237,32 @@ fn ld_lld_writes_implied_extensions_into_the_output_arch() {
             &["rv64i2p1_m2p0_a2p1_f2p2_d2p2_c2p0_zicsr2p0_zifencei2p0"],
             "rv64i2p1_m2p0_a2p1_f2p2_d2p2_c2p0_zicsr2p0_zifencei2p0_zmmul1p0_zaamo1p0_zalrsc1p0_zca1p0_zcd1p0",
         ),
-        (
-            &["rv64i2p1_m2p0_a2p1_c2p0"],
-            "rv64i2p1_m2p0_a2p1_c2p0_zmmul1p0_zaamo1p0_zalrsc1p0_zca1p0",
-        ),
+        (&["rv64i2p1_m2p0_a2p1_c2p0"], "rv64i2p1_m2p0_a2p1_c2p0_zmmul1p0_zaamo1p0_zalrsc1p0_zca1p0"),
         // Merged first, then expanded: the three bit-manipulation parts make B.
-        (
-            &["rv64i2p1_zba1p0", "rv64i2p1_zbb1p0", "rv64i2p1_zbs1p0"],
-            "rv64i2p1_b1p0_zba1p0_zbb1p0_zbs1p0",
-        ),
+        (&["rv64i2p1_zba1p0", "rv64i2p1_zbb1p0", "rv64i2p1_zbs1p0"], "rv64i2p1_b1p0_zba1p0_zbb1p0_zbs1p0"),
         (
             &["rv64i2p1_v1p0"],
             "rv64i2p1_f2p2_d2p2_v1p0_zicsr2p0_zve32f1p0_zve32x1p0_zve64d1p0_zve64f1p0_zve64x1p0_zvl128b1p0_zvl32b1p0_zvl64b1p0",
         ),
-        (
-            &["rv64i2p1_zfh1p0"],
-            "rv64i2p1_f2p2_zicsr2p0_zfh1p0_zfhmin1p0",
-        ),
+        (&["rv64i2p1_zfh1p0"], "rv64i2p1_f2p2_zicsr2p0_zfh1p0_zfhmin1p0"),
         // Zca with D stands for C only beside Zcd.
-        (
-            &["rv64i2p1_d2p2_zca1p0_zcd1p0"],
-            "rv64i2p1_f2p2_d2p2_c2p0_zicsr2p0_zca1p0_zcd1p0",
-        ),
+        (&["rv64i2p1_d2p2_zca1p0_zcd1p0"], "rv64i2p1_f2p2_d2p2_c2p0_zicsr2p0_zca1p0_zcd1p0"),
         // A version already present is kept; unknown extensions imply nothing.
-        (
-            &["rv64i2p1_m2p0", "rv64i2p1_m3p0_zmmul9p9_xfoo1p0"],
-            "rv64i2p1_m3p0_zmmul9p9_xfoo1p0",
-        ),
+        (&["rv64i2p1_m2p0", "rv64i2p1_m3p0_zmmul9p9_xfoo1p0"], "rv64i2p1_m3p0_zmmul9p9_xfoo1p0"),
     ];
     for (index, (archs, expected)) in cases.iter().enumerate() {
         let inputs: Vec<PathBuf> = archs
             .iter()
             .enumerate()
             .map(|(at, arch)| {
-                let name = if at == 0 {
-                    "_start".to_owned()
-                } else {
-                    format!("s{index}_{at}")
-                };
+                let name = if at == 0 { "_start".to_owned() } else { format!("s{index}_{at}") };
                 raw_arch_object(dir, &name, arch)
             })
             .collect();
         let inputs: Vec<&Path> = inputs.iter().map(PathBuf::as_path).collect();
         let bald = link_ok(dir, "ld.lld", &[], &inputs, "bald.out");
         assert_eq!(output_arch(&bald), *expected, "{archs:?}");
-        let lld = reference_lld(Flavor::LdLld)
-            .args(&inputs)
-            .arg("-o")
-            .arg(dir.join("lld.out"))
-            .output()
-            .unwrap();
+        let lld = reference_lld(Flavor::LdLld).args(&inputs).arg("-o").arg(dir.join("lld.out")).output().unwrap();
         assert!(lld.status.success(), "{lld:?}");
         assert_eq!(output_arch(&dir.join("lld.out")), *expected, "{archs:?}");
         if let [single] = archs {
@@ -337,12 +279,7 @@ fn ld_lld_rejects_architectures_llvm_cannot_describe() {
     // `zcf` exists only on RV32, and Zvl needs a vector extension.
     for arch in ["rv64i2p1_f2p2_zcf1p0", "rv64i2p1_zvl128b1p0"] {
         let input = raw_arch_object(dir, "_start", arch);
-        let lld = reference_lld(Flavor::LdLld)
-            .arg(&input)
-            .arg("-o")
-            .arg(dir.join("lld.out"))
-            .output()
-            .unwrap();
+        let lld = reference_lld(Flavor::LdLld).arg(&input).arg("-o").arg(dir.join("lld.out")).output().unwrap();
         assert!(!lld.status.success(), "{arch}");
         let bald = link(dir, "ld.lld", &[], &[&input], "bald.out");
         assert!(!bald.status.success(), "{arch}: {bald:?}");

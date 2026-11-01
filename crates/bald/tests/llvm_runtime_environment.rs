@@ -67,11 +67,7 @@ fn macho_lto_without_helper_cache_keeps_fallback_and_strict_overrides() {
             continue;
         }
         let missing = root.join("missing-helper.dylib");
-        let rejected = command()
-            .arg("--lto-adapter")
-            .arg(&missing)
-            .output()
-            .unwrap();
+        let rejected = command().arg("--lto-adapter").arg(&missing).output().unwrap();
         assert!(!rejected.status.success(), "{rejected:?}");
         assert!(String::from_utf8_lossy(&rejected.stderr).contains("missing-helper.dylib"));
         // Helper-only controls may not disappear into the C API fallback.

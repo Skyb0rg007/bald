@@ -3,9 +3,8 @@ use bald_arithmetic::align_up_pow2 as align_up;
 use bald_coff::CoffObject;
 use bald_coff_archive::ShortImport;
 use bald_coff_types::{
-    IMAGE_SCN_CNT_CODE, IMAGE_SCN_CNT_INITIALIZED_DATA, IMAGE_SCN_CNT_UNINITIALIZED_DATA,
-    IMAGE_SCN_MEM_READ, IMAGE_SCN_MEM_WRITE, IMAGE_SYM_CLASS_EXTERNAL, IMAGE_SYM_UNDEFINED,
-    SymbolId,
+    IMAGE_SCN_CNT_CODE, IMAGE_SCN_CNT_INITIALIZED_DATA, IMAGE_SCN_CNT_UNINITIALIZED_DATA, IMAGE_SCN_MEM_READ,
+    IMAGE_SCN_MEM_WRITE, IMAGE_SYM_CLASS_EXTERNAL, IMAGE_SYM_UNDEFINED, SymbolId,
 };
 use bald_pe_names::names::NameMap;
 use bald_pe_section_plan::SectionPlan;
@@ -98,34 +97,31 @@ pub fn plan<'a>(
     let local_weak = choices.local;
     let coff_weak_by_source = choices.names;
     // GNU/MinGW runtime lists need sentinels even when empty; i386 uses decorated 4-byte lists.
-    let i386 = objects
-        .iter()
-        .any(|object| object.header.machine == bald_coff_types::IMAGE_FILE_MACHINE_I386);
-    let (ctor, dtor): (&'static [u8], &'static [u8]) = if i386 {
-        (b"___CTOR_LIST__", b"___DTOR_LIST__")
-    } else {
-        (b"__CTOR_LIST__", b"__DTOR_LIST__")
-    };
+    let i386 = objects.iter().any(|object| object.header.machine == bald_coff_types::IMAGE_FILE_MACHINE_I386);
+    let (ctor, dtor): (&'static [u8], &'static [u8]) =
+        if i386 { (b"___CTOR_LIST__", b"___DTOR_LIST__") } else { (b"__CTOR_LIST__", b"__DTOR_LIST__") };
     let width = if i386 { 4 } else { 8 };
     // MinGW's lists are linker-defined, ahead of libgcc's .bss fallbacks.
     // MSVC links retain explicit definitions; GNU scripts supply the lists.
     let linker_lists = stdcall.msvc && stdcall.mingw;
-    let ctor_needed = !script.is_some_and(|s| s.commands().iter().filter_map(bald_script_sections::Command::output).any(|o| o.body.iter().any(|b| matches!(b, bald_script_sections::SecCommand::Assign(a) if a.name.as_bytes()==ctor))))
-        && (!stdcall.msvc || stdcall.mingw)
+    let ctor_needed = !script.is_some_and(|s| {
+        s.commands().iter().filter_map(bald_script_sections::Command::output).any(|o| {
+            o.body.iter().any(|b| matches!(b, bald_script_sections::SecCommand::Assign(a) if a.name.as_bytes()==ctor))
+        })
+    }) && (!stdcall.msvc || stdcall.mingw)
         && (references_ctor_list || linker_lists && defined.contains_key(ctor));
-    let dtor_needed = !script.is_some_and(|s| s.commands().iter().filter_map(bald_script_sections::Command::output).any(|o| o.body.iter().any(|b| matches!(b, bald_script_sections::SecCommand::Assign(a) if a.name.as_bytes()==dtor))))
-        && (!stdcall.msvc || stdcall.mingw)
+    let dtor_needed = !script.is_some_and(|s| {
+        s.commands().iter().filter_map(bald_script_sections::Command::output).any(|o| {
+            o.body.iter().any(|b| matches!(b, bald_script_sections::SecCommand::Assign(a) if a.name.as_bytes()==dtor))
+        })
+    }) && (!stdcall.msvc || stdcall.mingw)
         && (references_dtor_list || linker_lists && defined.contains_key(dtor));
     let ctor_list_out = (ctor_needed
-        && (linker_lists
-            || !stdcall.msvc
-            || !(defined.contains_key(ctor) || absolute_names.contains(ctor))))
+        && (linker_lists || !stdcall.msvc || !(defined.contains_key(ctor) || absolute_names.contains(ctor))))
     .then(|| synthesize_runtime_list(sections, &mut defined, b".ctors", ctor, width))
     .flatten();
     let dtor_list_out = (dtor_needed
-        && (linker_lists
-            || !stdcall.msvc
-            || !(defined.contains_key(dtor) || absolute_names.contains(dtor))))
+        && (linker_lists || !stdcall.msvc || !(defined.contains_key(dtor) || absolute_names.contains(dtor))))
     .then(|| synthesize_runtime_list(sections, &mut defined, b".dtors", dtor, width))
     .flatten();
     let (common_place, common_out, common_spans) = allocate_commons(
@@ -136,12 +132,7 @@ pub fn plan<'a>(
         if stdcall.msvc { 32 } else { 16 },
     )?;
     if let Some(one_hop) = one_hop {
-        one_hop_alternate_names(
-            objects,
-            &mut directive_aliases,
-            (&defined, &coff_weak_by_source),
-            one_hop,
-        );
+        one_hop_alternate_names(objects, &mut directive_aliases, (&defined, &coff_weak_by_source), one_hop);
     }
     if header_refs & 1 != 0 {
         directive_aliases.push((b"__image_base__", b"__ImageBase"));
@@ -152,24 +143,10 @@ pub fn plan<'a>(
     // BFD supplies both C-prefix spellings of the runtime lists.
     if !stdcall.msvc {
         if ctor_list_out.is_some() {
-            directive_aliases.push((
-                if i386 {
-                    b"__CTOR_LIST__"
-                } else {
-                    b"___CTOR_LIST__"
-                },
-                ctor,
-            ));
+            directive_aliases.push((if i386 { b"__CTOR_LIST__" } else { b"___CTOR_LIST__" }, ctor));
         }
         if dtor_list_out.is_some() {
-            directive_aliases.push((
-                if i386 {
-                    b"__DTOR_LIST__"
-                } else {
-                    b"___DTOR_LIST__"
-                },
-                dtor,
-            ));
+            directive_aliases.push((if i386 { b"__DTOR_LIST__" } else { b"___DTOR_LIST__" }, dtor));
         }
     }
     let alternate_by_source = directive_aliases.iter().copied().collect();
@@ -199,9 +176,7 @@ pub fn constant_import_aliases<'a>(
     alternate_by_source: &mut FxHashMap<&'a [u8], &'a [u8]>,
 ) {
     for import in imports {
-        if import.import_type != bald_coff_archive::IMPORT_TYPE_CONST
-            || defined.contains_key(import.name.as_slice())
-        {
+        if import.import_type != bald_coff_archive::IMPORT_TYPE_CONST || defined.contains_key(import.name.as_slice()) {
             continue;
         }
         let name: &'a [u8] = Box::leak(import.name.as_slice().into());
@@ -234,10 +209,7 @@ fn one_hop_alternate_names<'a>(
         .flat_map(|import| {
             let name = import.name.as_slice();
             let code = import.import_type == bald_coff_archive::IMPORT_TYPE_CODE;
-            [
-                code.then(|| name.to_vec()),
-                Some([b"__imp_", name].concat()),
-            ]
+            [code.then(|| name.to_vec()), Some([b"__imp_", name].concat())]
         })
         .flatten()
         .collect();
@@ -251,9 +223,7 @@ fn one_hop_alternate_names<'a>(
         table.refer(name);
     }
     table.settle();
-    let resolves = |name: &[u8]| {
-        defined.contains_key(name) || coff_weak.contains_key(name) || imported.contains(name)
-    };
+    let resolves = |name: &[u8]| defined.contains_key(name) || coff_weak.contains_key(name) || imported.contains(name);
     let mut ordered = aliases.clone();
     ordered.sort_unstable();
     let mut applied: FxHashSet<&[u8]> = FxHashSet::default();
@@ -300,10 +270,7 @@ impl<'o, 'a> LazyTable<'o, 'a> {
                     if symbol.storage_class == IMAGE_SYM_CLASS_EXTERNAL
                         && (symbol.section_number != IMAGE_SYM_UNDEFINED || symbol.value != 0)
                     {
-                        table
-                            .definer
-                            .entry(object.symbol_name(symbol))
-                            .or_insert(oi);
+                        table.definer.entry(object.symbol_name(symbol)).or_insert(oi);
                     }
                 }
             } else {
@@ -383,8 +350,7 @@ pub fn duplicate_weak_definitions(
             if symbol.storage_class != bald_coff_types::IMAGE_SYM_CLASS_WEAK_EXTERNAL {
                 continue;
             }
-            let Some((id, search)) = object.weak_external(SymbolId::from_usize_unchecked(index))
-            else {
+            let Some((id, search)) = object.weak_external(SymbolId::from_usize_unchecked(index)) else {
                 continue;
             };
             if search == bald_coff_types::IMAGE_WEAK_EXTERN_ANTI_DEPENDENCY {
@@ -401,11 +367,7 @@ pub fn duplicate_weak_definitions(
             let name = object.symbol_name(symbol);
             match first.get(name) {
                 None => _ = first.insert(name, target),
-                Some(previous)
-                    if *previous != target
-                        && !defined.contains_key(name)
-                        && !absolute.contains(name) =>
-                {
+                Some(previous) if *previous != target && !defined.contains_key(name) && !absolute.contains(name) => {
                     duplicates.push(format!(
                         "duplicate symbol: {}\n>>> defined at {}",
                         String::from_utf8_lossy(name),
@@ -482,11 +444,7 @@ fn synthesize_runtime_list<'a>(
 
 /// Each common symbol's `.bss` offset, that section when any exist, and
 /// each one's (offset, size) there.
-type CommonLayout<'a> = (
-    FxHashMap<&'a [u8], u64>,
-    Option<OutputSectionId>,
-    Vec<(u64, u64)>,
-);
+type CommonLayout<'a> = (FxHashMap<&'a [u8], u64>, Option<OutputSectionId>, Vec<(u64, u64)>);
 
 fn allocate_commons<'a>(
     objects: &'a [CoffObject<'a>],
@@ -546,11 +504,7 @@ pub fn common_alignments<'a>(objects: &'a [CoffObject<'a>]) -> Result<FxHashMap<
         for value in object.directive_values(b"aligncomm") {
             let parsed = common_alignment(value);
             let Some((name, align)) = parsed else {
-                bail!(
-                    "{}: invalid /ALIGNCOMM value `{}`",
-                    object.name,
-                    String::from_utf8_lossy(value)
-                );
+                bail!("{}: invalid /ALIGNCOMM value `{}`", object.name, String::from_utf8_lossy(value));
             };
             let entry = alignments.entry(name).or_insert(align);
             *entry = (*entry).max(align);
@@ -622,21 +576,12 @@ fn collect_commons<'a>(
 
 /// The same exact directive policy is used by scoped incremental proofs.
 pub fn common_alignment(value: &[u8]) -> Option<(&[u8], u64)> {
-    value
-        .iter()
-        .rposition(|&byte| byte == b',')
-        .and_then(|comma| {
-            let name = &value[..comma];
-            let name = name
-                .strip_prefix(b"\"")
-                .and_then(|name| name.strip_suffix(b"\""))
-                .unwrap_or(name);
-            let log2: u32 = std::str::from_utf8(&value[comma + 1..])
-                .ok()?
-                .parse()
-                .ok()?;
-            (!name.is_empty() && log2 < 32).then_some((name, 1u64 << log2))
-        })
+    value.iter().rposition(|&byte| byte == b',').and_then(|comma| {
+        let name = &value[..comma];
+        let name = name.strip_prefix(b"\"").and_then(|name| name.strip_suffix(b"\"")).unwrap_or(name);
+        let log2: u32 = std::str::from_utf8(&value[comma + 1..]).ok()?.parse().ok()?;
+        (!name.is_empty() && log2 < 32).then_some((name, 1u64 << log2))
+    })
 }
 
 /// A loaded import member defines both X and its __imp_X address slot.
@@ -665,10 +610,7 @@ pub fn check_import_duplicates(
     Ok(())
 }
 
-pub fn export_roots<'a>(
-    exports: &'a [bald_pe_export_request::ExportRequest],
-    entry: &'a str,
-) -> Vec<&'a [u8]> {
+pub fn export_roots<'a>(exports: &'a [bald_pe_export_request::ExportRequest], entry: &'a str) -> Vec<&'a [u8]> {
     exports
         .iter()
         .filter(|request| !request.forwarder)
@@ -676,11 +618,7 @@ pub fn export_roots<'a>(
         .chain([entry.as_bytes()])
         .collect()
 }
-pub fn check_duplicate_weak(
-    objects: &[CoffObject<'_>],
-    symbols: &SymbolPlan<'_>,
-    warn: bool,
-) -> Result<Vec<String>> {
+pub fn check_duplicate_weak(objects: &[CoffObject<'_>], symbols: &SymbolPlan<'_>, warn: bool) -> Result<Vec<String>> {
     let duplicates = duplicate_weak_definitions(objects, &symbols.defined, &symbols.absolute_names);
     if let Some(first) = duplicates.first().filter(|_| !warn) {
         anyhow::bail!("{first}");

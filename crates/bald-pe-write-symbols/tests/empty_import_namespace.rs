@@ -64,7 +64,7 @@ fn plan(bytes: &[u8], gc: bool, safe_seh: bool) -> anyhow::Result<(u64, usize, u
                     collected: false,
                     folded: false,
                     local_only: false,
-                script_sequence: 0,
+                    script_sequence: 0,
                 })
                 .collect(),
         ],
@@ -81,14 +81,7 @@ fn plan(bytes: &[u8], gc: bool, safe_seh: bool) -> anyhow::Result<(u64, usize, u
         &FxHashMap::default(),
         &[],
     )
-    .map(|plan| {
-        (
-            plan.idata.size,
-            plan.thunk_syms.len(),
-            plan.forced_symbols.len(),
-            plan.forced_imports.len(),
-        )
-    })
+    .map(|plan| (plan.idata.size, plan.thunk_syms.len(), plan.forced_symbols.len(), plan.forced_imports.len()))
 }
 
 #[test]
@@ -100,11 +93,7 @@ fn noref_native_object_and_aux_symbols_need_no_import_table() {
 #[test]
 fn empty_import_namespace_keeps_security_and_gc_bounds_checks() {
     let security = plan(&object(true, false), false, true).err().unwrap();
-    assert!(
-        security
-            .to_string()
-            .contains("security metadata symbol index out of bounds")
-    );
+    assert!(security.to_string().contains("security metadata symbol index out of bounds"));
     let relocation = plan(&object(false, true), true, false).err().unwrap();
     assert!(relocation.to_string().contains("relocation names symbol"));
 }

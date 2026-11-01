@@ -15,10 +15,7 @@ pub(super) fn collect(bytes: &[u8]) -> Vec<u32> {
         if uniform(span, first) {
             values.push(u32::from_le_bytes([first; 4]));
         } else {
-            values.extend(
-                span.windows(4)
-                    .map(|w| u32::from_le_bytes(w.try_into().expect("four-byte window"))),
-            );
+            values.extend(span.windows(4).map(|w| u32::from_le_bytes(w.try_into().expect("four-byte window"))));
         }
     }
     values.extend(bytes[words..].iter().map(|&byte| u32::from(byte)));
@@ -30,10 +27,7 @@ pub(super) fn collect(bytes: &[u8]) -> Vec<u32> {
 fn uniform(span: &[u8], byte: u8) -> bool {
     let (words, tail) = span.as_chunks::<8>();
     let expected = u64::from_ne_bytes([byte; 8]);
-    words
-        .iter()
-        .all(|word| u64::from_ne_bytes(*word) == expected)
-        && tail.iter().all(|&value| value == byte)
+    words.iter().all(|word| u64::from_ne_bytes(*word) == expected) && tail.iter().all(|&value| value == byte)
 }
 
 #[cfg(test)]
@@ -87,11 +81,7 @@ mod tests {
             for changed in 0..len {
                 let mut bytes = vec![17; len];
                 bytes[changed] = 0xa5;
-                assert_eq!(
-                    collect(&bytes),
-                    oracle(&bytes),
-                    "len={len} changed={changed}"
-                );
+                assert_eq!(collect(&bytes), oracle(&bytes), "len={len} changed={changed}");
             }
         }
     }

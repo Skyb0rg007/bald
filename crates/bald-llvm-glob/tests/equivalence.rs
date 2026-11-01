@@ -19,20 +19,15 @@ fn reference(pattern: &[u8]) -> Result<Option<Vec<u8>>, &'static str> {
                 at += 2;
             }
             b'[' => {
-                let end =
-                    class_len(&pattern[at..])?.ok_or("invalid glob pattern: unmatched '['")? + at;
+                let end = class_len(&pattern[at..])?.ok_or("invalid glob pattern: unmatched '['")? + at;
                 if matches!(&pattern[at..end], b"[!]" | b"[^]") {
-                    output
-                        .get_or_insert_with(|| pattern[..at].to_vec())
-                        .push(b'?');
+                    output.get_or_insert_with(|| pattern[..at].to_vec()).push(b'?');
                     at = end;
                     continue;
                 }
                 for index in at..end {
                     if index > at && matches!(pattern[index], b'[' | b'\\') {
-                        output
-                            .get_or_insert_with(|| pattern[..index].to_vec())
-                            .push(b'\\');
+                        output.get_or_insert_with(|| pattern[..index].to_vec()).push(b'\\');
                     }
                     if let Some(output) = &mut output {
                         output.push(pattern[index]);

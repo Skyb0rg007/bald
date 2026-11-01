@@ -7,10 +7,7 @@ use std::process::Command;
 
 #[test]
 fn local_call_stack_loads_follow_physical_bodies() {
-    exercise(
-        "x86_64",
-        "call 1f\n1: movq (%rsp),%rax\naddq $8,%rsp\nsubq $5,%rax\nretq",
-    );
+    exercise("x86_64", "call 1f\n1: movq (%rsp),%rax\naddq $8,%rsp\nsubq $5,%rax\nretq");
 }
 
 #[test]
@@ -20,10 +17,7 @@ fn arm64_page_addresses_follow_physical_bodies() {
 
 #[test]
 fn arm64_link_register_addresses_follow_physical_bodies() {
-    exercise(
-        "arm64",
-        "mov x9,x30\nbl 1f\n1: sub x0,x30,#8\nmov x30,x9\nret",
-    );
+    exercise("arm64", "mov x9,x30\nbl 1f\n1: sub x0,x30,#8\nmov x30,x9\nret");
 }
 
 fn exercise(arch: &str, capture: &str) {
@@ -41,10 +35,7 @@ fn exercise_sequence(arch: &str, capture: &str, introduce: bool) {
     let arm = arch == "arm64";
     let triple = format!("{arch}-apple-macos11");
     let compile = |name, source: &str| t.cc_for(&triple, name, source);
-    compile(
-        "anchor.s",
-        ".text\n.globl _anchor\n_anchor: ret\n.space 65536\n.subsections_via_symbols\n",
-    );
+    compile("anchor.s", ".text\n.globl _anchor\n_anchor: ret\n.space 65536\n.subsections_via_symbols\n");
     compile(
         "caller.s",
         &format!(
@@ -74,14 +65,7 @@ fn exercise_sequence(arch: &str, capture: &str, introduce: bool) {
             ])
             .arg(t.path(if fresh { "fresh" } else { "out" }))
             .args([t.path("helper.o"), t.path("anchor.o"), t.path("caller.o")])
-            .env(
-                "BALD_CACHE",
-                if fresh {
-                    "0".into()
-                } else {
-                    t.path("cache").into_os_string()
-                },
-            )
+            .env("BALD_CACHE", if fresh { "0".into() } else { t.path("cache").into_os_string() })
             .output()
             .unwrap();
         assert_success(&out, "PC-derived address link");
@@ -151,10 +135,7 @@ fn x86_64_patched_tlv_loads_of_defined_variables_become_leaq() {
     let sdk = bald_test_support_macho::macho::Sdk::or_stand_in();
     let t = Md::new();
     let compile = |name, source: &str| t.cc_for("x86_64-apple-macos11", name, source);
-    compile(
-        "main.s",
-        ".text\n.globl _main\n_main: jmp _tpick\n.subsections_via_symbols\n",
-    );
+    compile("main.s", ".text\n.globl _main\n_main: jmp _tpick\n.subsections_via_symbols\n");
     let link = || {
         let out = Command::new(bald_executable())
             .args([
@@ -196,9 +177,7 @@ fn x86_64_patched_tlv_loads_of_defined_variables_become_leaq() {
         let address = |name| symbols.iter().find(|s| s.name == name).unwrap().n_value;
         let tpick = address("_tpick");
         let code = read_at_vmaddr(&image, tpick, 7).unwrap();
-        let target = (tpick + 7).wrapping_add_signed(i64::from(i32::from_le_bytes(
-            code[3..7].try_into().unwrap(),
-        )));
+        let target = (tpick + 7).wrapping_add_signed(i64::from(i32::from_le_bytes(code[3..7].try_into().unwrap())));
         // Through a `__thread_ptrs` cell, or the descriptor itself by `leaq`.
         if code[1] == 0x8d {
             assert_eq!(target, address(variable), "{log}");

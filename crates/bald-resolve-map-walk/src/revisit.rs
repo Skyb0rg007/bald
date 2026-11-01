@@ -41,28 +41,16 @@ impl Revisit {
         references: &crate::references::References,
     ) {
         for (index, file) in files.iter().enumerate() {
-            if let ExtractionView::Summary {
-                syms,
-                meta,
-                lazy: true,
-                ..
-            } = file.extraction_view()
-            {
+            if let ExtractionView::Summary { syms, meta, lazy: true, .. } = file.extraction_view() {
                 for (symbol, metadata) in syms.iter().zip(meta) {
-                    if let LazySym::StrongUndef(name)
-                    | LazySym::WeakUndef(name)
-                    | LazySym::Common(name) = symbol
-                    {
-                        if lazy
-                            .entry(metadata.h, metadata.c, metadata.len as usize)
-                            .is_some_and(|entry| {
-                                references.known_at(
-                                    entry.key(),
-                                    lazy.order().read(index),
-                                    matches!(symbol, LazySym::StrongUndef(_)),
-                                )
-                            })
-                        {
+                    if let LazySym::StrongUndef(name) | LazySym::WeakUndef(name) | LazySym::Common(name) = symbol {
+                        if lazy.entry(metadata.h, metadata.c, metadata.len as usize).is_some_and(|entry| {
+                            references.known_at(
+                                entry.key(),
+                                lazy.order().read(index),
+                                matches!(symbol, LazySym::StrongUndef(_)),
+                            )
+                        }) {
                             continue;
                         }
                         if !self.names.contains_key(*name) {
@@ -85,21 +73,14 @@ impl Revisit {
                 ExtractionView::Dso(dso)
                     if dso.as_needed
                         && ((if self.names.len() <= dso.defs.len() {
-                            self.names
-                                .keys()
-                                .any(|name| dso.defs.contains_key(name.as_ref()))
+                            self.names.keys().any(|name| dso.defs.contains_key(name.as_ref()))
                         } else {
                             dso.defs.keys().any(|name| self.names.contains_key(*name))
-                        }) || dso
-                            .strong_undefs
-                            .iter()
-                            .any(|(name, _)| self.names.contains_key(*name))) =>
+                        }) || dso.strong_undefs.iter().any(|(name, _)| self.names.contains_key(*name))) =>
                 {
                     Some(index)
                 }
-                ExtractionView::Object(_)
-                | ExtractionView::Summary { .. }
-                | ExtractionView::Dso(_) => None,
+                ExtractionView::Object(_) | ExtractionView::Summary { .. } | ExtractionView::Dso(_) => None,
             })
             .collect();
         let kept = if libraries.is_empty() {
@@ -119,12 +100,8 @@ impl Revisit {
             match file.extraction_view() {
                 ExtractionView::Object(object) => {
                     let metadata = object.gsym_meta_all();
-                    for (global, symbol) in object.symbols[object.first_global..].iter().enumerate()
-                    {
-                        if metadata
-                            .get(global)
-                            .is_some_and(|meta| bloom & (1 << (meta.h & 63)) == 0)
-                        {
+                    for (global, symbol) in object.symbols[object.first_global..].iter().enumerate() {
+                        if metadata.get(global).is_some_and(|meta| bloom & (1 << (meta.h & 63)) == 0) {
                             continue;
                         }
                         self.note(
@@ -134,27 +111,16 @@ impl Revisit {
                         );
                     }
                 }
-                ExtractionView::Summary {
-                    syms,
-                    meta,
-                    lazy: false,
-                    ..
-                } => {
+                ExtractionView::Summary { syms, meta, lazy: false, .. } => {
                     for (index, symbol) in syms.iter().enumerate() {
-                        if meta
-                            .get(index)
-                            .is_some_and(|meta| bloom & (1 << (meta.h & 63)) == 0)
-                        {
+                        if meta.get(index).is_some_and(|meta| bloom & (1 << (meta.h & 63)) == 0) {
                             continue;
                         }
                         self.note(name(symbol), visit, matches!(symbol, LazySym::WeakUndef(_)));
                     }
                 }
                 ExtractionView::Dso(dso) => {
-                    if libraries
-                        .binary_search(&index)
-                        .is_ok_and(|slot| !kept[slot])
-                    {
+                    if libraries.binary_search(&index).is_ok_and(|slot| !kept[slot]) {
                         continue;
                     }
                     if self.names.len() <= dso.defs.len() {
@@ -176,12 +142,7 @@ impl Revisit {
             }
         }
     }
-    pub(super) fn roots(
-        &mut self,
-        keys: &NameHashKeys,
-        lazy: &LazyTable,
-        roots: &[QueueEntry<'_>],
-    ) {
+    pub(super) fn roots(&mut self, keys: &NameHashKeys, lazy: &LazyTable, roots: &[QueueEntry<'_>]) {
         if roots.is_empty() {
             return;
         }
@@ -193,12 +154,7 @@ impl Revisit {
             }
         }
     }
-    pub(super) fn extracted(
-        &mut self,
-        point: (Visit, u32),
-        symbols: &[LazySym<'_>],
-        metadata: &[GsymMeta],
-    ) {
+    pub(super) fn extracted(&mut self, point: (Visit, u32), symbols: &[LazySym<'_>], metadata: &[GsymMeta]) {
         if self.names.is_empty() {
             return;
         }

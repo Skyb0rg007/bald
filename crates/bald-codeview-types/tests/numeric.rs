@@ -44,10 +44,7 @@ fn numeric_wire_inventory_and_every_truncated_prefix() {
         data.extend(identifier.to_le_bytes());
         data.resize(5 + width, 0xa5);
         for end in 3..data.len() {
-            assert!(
-                numeric_end(&data[..end], 3).is_err(),
-                "{identifier:#x}/{end}"
-            );
+            assert!(numeric_end(&data[..end], 3).is_err(), "{identifier:#x}/{end}");
         }
         let end = data.len();
         data.extend([0xff; 8]);

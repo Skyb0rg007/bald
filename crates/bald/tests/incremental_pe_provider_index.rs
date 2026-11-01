@@ -14,14 +14,8 @@ fn derived_store(dir: &Path) -> PathBuf {
             let path = entry.unwrap().path();
             if path.is_dir() {
                 pending.push(path);
-            } else if path
-                .file_name()
-                .unwrap()
-                .to_string_lossy()
-                .ends_with(".pe-reuse")
-                && !path
-                    .components()
-                    .any(|part| part.as_os_str().to_string_lossy().starts_with("fresh-"))
+            } else if path.file_name().unwrap().to_string_lossy().ends_with(".pe-reuse")
+                && !path.components().any(|part| part.as_os_str().to_string_lossy().starts_with("fresh-"))
             {
                 found.push(path);
             }
@@ -45,10 +39,7 @@ fn corrupt_unneeded_owner(path: &Path) {
             let offset = word(&entry[16..24]);
             let size = word(&entry[24..32]);
             let row = Owner::decode(&bytes[offset..offset + size])?;
-            row.bindings
-                .iter()
-                .any(|b| b.key == name_key(b"other") && b.kind == 3 && b.value == 32)
-                .then_some(offset)
+            row.bindings.iter().any(|b| b.key == name_key(b"other") && b.kind == 3 && b.value == 32).then_some(offset)
         })
         .collect();
     assert_eq!(owners.len(), 1);
@@ -64,11 +55,7 @@ fn unrelated_owner_edits_keep_unchanged_names_scoped_to_the_current_index() {
         return;
     }
     let t = P::new();
-    std::fs::write(
-        t.path("provider.def"),
-        "LIBRARY provider.dll\nEXPORTS\nvalues DATA\nother DATA\n",
-    )
-    .unwrap();
+    std::fs::write(t.path("provider.def"), "LIBRARY provider.dll\nEXPORTS\nvalues DATA\nother DATA\n").unwrap();
     run(Command::new("llvm-dlltool")
         .args(["-m", "i386:x86-64", "-d"])
         .arg(t.path("provider.def"))
@@ -84,11 +71,7 @@ fn unrelated_owner_edits_keep_unchanged_names_scoped_to_the_current_index() {
     };
     compile("consumer",".text\n.globl entry,_pei386_runtime_relocator\nentry:\n_pei386_runtime_relocator: ret\n.data\n.globl pointer,other_pointer\npointer: .quad values+12\nother_pointer: .quad other+20\n".into());
     let link = |fresh: bool, generation: usize| {
-        let prefix = if fresh {
-            format!("fresh-{generation}")
-        } else {
-            "warm".into()
-        };
+        let prefix = if fresh { format!("fresh-{generation}") } else { "warm".into() };
         let mut command = Command::new(bald_executable());
         command
             .args([
@@ -104,28 +87,20 @@ fn unrelated_owner_edits_keep_unchanged_names_scoped_to_the_current_index() {
                 "/safeseh:no",
                 "/machine:x64",
             ])
-            .arg(format!(
-                "/out:{}",
-                t.path(&format!("{prefix}.exe")).display()
-            ))
+            .arg(format!("/out:{}", t.path(&format!("{prefix}.exe")).display()))
             .arg(t.path("consumer.obj"))
             .arg(t.path("one.obj"))
             .arg(t.path("two.obj"))
             .arg(t.path("provider.lib"))
             .env("BALD_CACHE", t.path(&format!("{prefix}.cache")));
         let output = command.output().unwrap();
-        assert!(
-            output.status.success(),
-            "{}",
-            String::from_utf8_lossy(&output.stderr)
-        );
+        assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
         let log = String::from_utf8(output.stderr).unwrap();
         let bytes = std::fs::read(t.path(&format!("{prefix}.cache.pe-incr"))).unwrap();
         let state = State::decode(&bytes).unwrap();
-        for (name, pointer, addend) in [
-            (b"values".as_slice(), b"pointer".as_slice(), 12),
-            (b"other", b"other_pointer", 20),
-        ] {
+        for (name, pointer, addend) in
+            [(b"values".as_slice(), b"pointer".as_slice(), 12), (b"other", b"other_pointer", 20)]
+        {
             let Some(Resolved::Defined { rva, .. }) = state.resolve(name) else {
                 panic!("COMMON not defined");
             };
@@ -133,17 +108,11 @@ fn unrelated_owner_edits_keep_unchanged_names_scoped_to_the_current_index() {
             let Some(Resolved::Defined { rva, .. }) = state.resolve(pointer) else {
                 panic!("consumer missing");
             };
-            assert_eq!(
-                read_at_rva(&t.path(&format!("{prefix}.exe")), rva, 8),
-                expected.to_le_bytes()
-            );
+            assert_eq!(read_at_rva(&t.path(&format!("{prefix}.exe")), rva, 8), expected.to_le_bytes());
         }
         log
     };
-    for (generation, (one, two)) in [(64, 16), (128, 16), (128, 256), (256, 256), (256, 512)]
-        .into_iter()
-        .enumerate()
-    {
+    for (generation, (one, two)) in [(64, 16), (128, 16), (128, 256), (256, 256), (256, 512)].into_iter().enumerate() {
         compile("one", format!(".comm values,{one},2\n.comm other,32,2\n"));
         compile("two", format!(".comm other,{two},2\n"));
         // Generation 1 changed only `values` in owner one. Its per-name `other`
@@ -154,16 +123,10 @@ fn unrelated_owner_edits_keep_unchanged_names_scoped_to_the_current_index() {
         }
         let log = link(false, generation);
         if matches!(generation, 1 | 2 | 4) {
-            assert!(
-                log.contains("patch-link:"),
-                "generation={generation}: {log}"
-            );
+            assert!(log.contains("patch-link:"), "generation={generation}: {log}");
         }
         if generation == 3 {
-            assert!(
-                !log.contains("patch-link:"),
-                "changed owner bypassed its missing complete proof: {log}"
-            );
+            assert!(!log.contains("patch-link:"), "changed owner bypassed its missing complete proof: {log}");
         }
         link(true, generation);
         let before = std::fs::read(t.path("warm.exe")).unwrap();

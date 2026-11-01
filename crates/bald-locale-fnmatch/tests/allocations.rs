@@ -27,10 +27,7 @@ fn short_locale_matches_reuse_the_locale_and_stack_buffers() {
     let expected = bald_locale_fnmatch::matches_symbols(b"f?", "fé".as_bytes()).unwrap();
     ENABLED.with(|enabled| enabled.set(true));
     for _ in 0..1024 {
-        assert_eq!(
-            bald_locale_fnmatch::matches_symbols(b"f?", "fé".as_bytes()).unwrap(),
-            expected
-        );
+        assert_eq!(bald_locale_fnmatch::matches_symbols(b"f?", "fé".as_bytes()).unwrap(), expected);
     }
     ENABLED.with(|enabled| enabled.set(false));
     assert_eq!(ALLOCATIONS.with(Cell::get), 0);

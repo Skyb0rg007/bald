@@ -2,19 +2,14 @@
 
 use bald_test_support_base::bald_executable;
 use bald_test_support_base::elf_core::{TestDir, output_ok};
-use bald_test_support_base::elf_tools::{
-    available, clang_object, read_at_va, readelf_stdout, sym_addr,
-};
+use bald_test_support_base::elf_tools::{available, clang_object, read_at_va, readelf_stdout, sym_addr};
 use bald_test_support_lld::{Flavor, reference_lld_path};
 use std::path::Path;
 use std::process::Command;
 
 fn relocation_offset(object: &Path, kind: &str) -> u64 {
     // Older GNU readelf versions do not name LLVM 22's PCADD relocations.
-    let records = output_ok(
-        Command::new("llvm-readelf").arg("-rW").arg(object),
-        "input relocations",
-    );
+    let records = output_ok(Command::new("llvm-readelf").arg("-rW").arg(object), "input relocations");
     let records = String::from_utf8(records.stdout).unwrap();
     let row = records
         .lines()
@@ -27,10 +22,7 @@ fn relocation_offset_by_type(object: &Path, kinds: &[u32]) -> (u64, u32) {
     // r_info is ABI-defined even when the external reader has an older
     // relocation-name table. ELF32 reserves its low byte for the type.
     let elf32 = std::fs::read(object).unwrap()[4] == 1;
-    let records = output_ok(
-        Command::new("llvm-readelf").arg("-rW").arg(object),
-        "numeric input relocations",
-    );
+    let records = output_ok(Command::new("llvm-readelf").arg("-rW").arg(object), "numeric input relocations");
     let records = String::from_utf8(records.stdout).unwrap();
     records
         .lines()
@@ -38,11 +30,7 @@ fn relocation_offset_by_type(object: &Path, kinds: &[u32]) -> (u64, u32) {
             let mut fields = line.split_whitespace();
             let offset = u64::from_str_radix(fields.next()?, 16).ok()?;
             let info = u64::from_str_radix(fields.next()?, 16).ok()?;
-            let kind = if elf32 {
-                (info & 255) as u32
-            } else {
-                info as u32
-            };
+            let kind = if elf32 { (info & 255) as u32 } else { info as u32 };
             kinds.contains(&kind).then_some((offset, kind))
         })
         .unwrap_or_else(|| panic!("missing relocation types {kinds:?}: {records}"))
@@ -50,11 +38,7 @@ fn relocation_offset_by_type(object: &Path, kinds: &[u32]) -> (u64, u32) {
 
 fn instruction(image: &Path, address: u64, big: bool) -> u32 {
     let bytes = read_at_va(image, address, 4).try_into().unwrap();
-    if big {
-        u32::from_be_bytes(bytes)
-    } else {
-        u32::from_le_bytes(bytes)
-    }
+    if big { u32::from_be_bytes(bytes) } else { u32::from_le_bytes(bytes) }
 }
 
 fn addressed_slot(image: &Path, target: &str, offsets: (u64, u64), pcadd: bool) -> u64 {
@@ -63,23 +47,17 @@ fn addressed_slot(image: &Path, target: &str, offsets: (u64, u64), pcadd: bool) 
     match target {
         "powerpc" => {
             let bytes = read_at_va(image, get + high, 2).try_into().unwrap();
-            sym_addr(image, "_GLOBAL_OFFSET_TABLE_")
-                .wrapping_add_signed(i16::from_be_bytes(bytes) as i64)
+            sym_addr(image, "_GLOBAL_OFFSET_TABLE_").wrapping_add_signed(i16::from_be_bytes(bytes) as i64)
         }
         "sparc64" => {
             let hi = instruction(image, get + high, true);
             let lo = instruction(image, get + low, true);
-            sym_addr(image, "_GLOBAL_OFFSET_TABLE_")
-                + u64::from(((hi & 0x3f_ffff) << 10) | (lo & 0x3ff))
+            sym_addr(image, "_GLOBAL_OFFSET_TABLE_") + u64::from(((hi & 0x3f_ffff) << 10) | (lo & 0x3ff))
         }
         _ => {
             let hi = instruction(image, get + high, false);
             let lo = instruction(image, get + low, false);
-            let base = if pcadd {
-                get + high
-            } else {
-                (get + high) & !0xfff
-            };
+            let base = if pcadd { get + high } else { (get + high) & !0xfff };
             base.wrapping_add_signed(((hi << 7) as i32 >> 12) as i64 * 4096)
                 .wrapping_add_signed(((lo << 10) as i32 >> 20) as i64)
         }
@@ -101,11 +79,7 @@ fn check(target: &str) {
     );
     let library = t.path("helper.so");
     output_ok(
-        Command::new(reference_lld_path(Flavor::LdLld))
-            .arg("-shared")
-            .arg(&helper)
-            .arg("-o")
-            .arg(&library),
+        Command::new(reference_lld_path(Flavor::LdLld)).arg("-shared").arg(&helper).arg("-o").arg(&library),
         "link unrelated runtime provider",
     );
     for gd in [false, true] {
@@ -113,21 +87,11 @@ fn check(target: &str) {
         let object = clang_object(
             &t.path("get.c"),
             "extern __thread int hook __attribute__((weak)); int *get(void) { return &hook; }",
-            &[
-                &triple,
-                "-O1",
-                "-fPIC",
-                "-fno-asynchronous-unwind-tables",
-                &format!("-ftls-model={model}"),
-            ],
+            &[&triple, "-O1", "-fPIC", "-fno-asynchronous-unwind-tables", &format!("-ftls-model={model}")],
         );
         let (high_kind, low_kind) = match target {
             "powerpc" => {
-                let kind = if gd {
-                    "R_PPC_GOT_TLSGD16"
-                } else {
-                    "R_PPC_GOT_TPREL16"
-                };
+                let kind = if gd { "R_PPC_GOT_TLSGD16" } else { "R_PPC_GOT_TPREL16" };
                 (kind, kind)
             }
             "sparc64" if gd => ("R_SPARC_TLS_GD_HI22", "R_SPARC_TLS_GD_LO10"),
@@ -143,8 +107,7 @@ fn check(target: &str) {
             // LLVM18 emits PCALA (87/88 for IE, 97/76 for GD); newer
             // compilers may emit PCADD (132/133 and 136/137). Check the
             // numeric ABI pair, then decode the matching PC-base semantics.
-            let (high, kind) =
-                relocation_offset_by_type(&object, if gd { &[136, 97] } else { &[132, 87] });
+            let (high, kind) = relocation_offset_by_type(&object, if gd { &[136, 97] } else { &[132, 87] });
             pcadd = matches!(kind, 132 | 136);
             let low_kind = if pcadd {
                 if gd { 137 } else { 133 }
@@ -156,10 +119,7 @@ fn check(target: &str) {
             let (low, _) = relocation_offset_by_type(&object, &[low_kind]);
             (high, low)
         } else {
-            (
-                relocation_offset(&object, high_kind),
-                relocation_offset(&object, low_kind),
-            )
+            (relocation_offset(&object, high_kind), relocation_offset(&object, low_kind))
         };
         for mode in ["-pie", "-no-pie", "-shared"] {
             for threads in ["--threads=1", "--threads=4"] {
@@ -192,13 +152,12 @@ fn check(target: &str) {
                             && line.contains(if pair { "DTPMOD" } else { "TPREL" })
                     })
                     .or_else(|| {
-                        records.lines().find(|line| {
-                            line.split_whitespace().nth(4) == Some("hook") && line.contains("TPOFF")
-                        })
+                        records
+                            .lines()
+                            .find(|line| line.split_whitespace().nth(4) == Some("hook") && line.contains("TPOFF"))
                     })
                     .unwrap_or_else(|| panic!("missing loader-bound TLS slot: {records}"));
-                let slot =
-                    u64::from_str_radix(slot_row.split_whitespace().next().unwrap(), 16).unwrap();
+                let slot = u64::from_str_radix(slot_row.split_whitespace().next().unwrap(), 16).unwrap();
                 let get = sym_addr(&image, "get");
                 if target == "sparc64" && gd && mode != "-shared" {
                     let call = relocation_offset(&object, "R_SPARC_TLS_GD_CALL");
@@ -220,43 +179,27 @@ fn check(target: &str) {
         for policy in ["-z", "--no-dynamic-linker"] {
             let image = t.path("local");
             let mut command = Command::new(bald_executable());
-            command
-                .env("BALD_CACHE", "off")
-                .args(["--no-fork", "-pie", "--no-relax", "-e", "get"]);
+            command.env("BALD_CACHE", "off").args(["--no-fork", "-pie", "--no-relax", "-e", "get"]);
             if policy == "-z" {
                 command.args(["-z", "nodynamic-undefined-weak"]);
             } else {
                 command.arg("--no-dynamic-linker");
             }
             // No DSOs for the static control; its resolver is a regular definition.
-            command
-                .arg(&object)
-                .arg(if policy == "-z" { &library } else { &helper });
+            command.arg(&object).arg(if policy == "-z" { &library } else { &helper });
             output_ok(command.arg("-o").arg(&image), "locally bound weak TLS");
             let records = readelf_stdout(&["-rW"], &image);
-            assert!(
-                !records
-                    .lines()
-                    .any(|line| line.split_whitespace().nth(4) == Some("hook")),
-                "{records}"
-            );
+            assert!(!records.lines().any(|line| line.split_whitespace().nth(4) == Some("hook")), "{records}");
             if gd && target == "sparc64" {
                 let call = relocation_offset(&object, "R_SPARC_TLS_GD_CALL");
-                assert_eq!(
-                    instruction(&image, sym_addr(&image, "get") + call, true),
-                    0x0100_0000
-                );
+                assert_eq!(instruction(&image, sym_addr(&image, "get") + call, true), 0x0100_0000);
             } else {
                 let slot = addressed_slot(&image, target, (high, low), pcadd);
                 let (_, start, size) = bald_test_support_elf::elf_script::section_table(&image)
                     .into_iter()
                     .find(|(name, _, _)| name == ".got")
                     .unwrap();
-                let width = if matches!(target, "powerpc" | "loongarch32") {
-                    4
-                } else {
-                    8
-                };
+                let width = if matches!(target, "powerpc" | "loongarch32") { 4 } else { 8 };
                 assert!(slot >= start && slot + width as u64 <= start + size);
                 let bytes = read_at_va(&image, slot, width);
                 if gd {

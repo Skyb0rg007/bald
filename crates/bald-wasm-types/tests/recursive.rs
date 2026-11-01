@@ -100,16 +100,12 @@ fn canonical_dependencies_and_recursive_subtypes() {
         if together {
             bytes.extend([0x4e, 2]);
         }
-        bytes.extend([
-            0x5f, 0, 0x5f, 0, 0x50, 0, 0x5e, 0x63, 0, 1, 0x4f, 1, 2, 0x5e, 0x63, 1, 1,
-        ]);
+        bytes.extend([0x5f, 0, 0x5f, 0, 0x50, 0, 0x5e, 0x63, 0, 1, 0x4f, 1, 2, 0x5e, 0x63, 1, 1]);
         support::compare(&bytes);
         assert_eq!(accepts(&bytes), !together);
     }
     // A child's self reference is covariant with its parent's self reference.
-    support::compare(&[
-        1, 0x4e, 2, 0x50, 0, 0x5f, 1, 0x63, 0, 0, 0x4f, 1, 0, 0x5f, 1, 0x63, 1, 0,
-    ]);
+    support::compare(&[1, 0x4e, 2, 0x50, 0, 0x5f, 1, 0x63, 0, 0, 0x4f, 1, 0, 0x5f, 1, 0x63, 1, 0]);
     // Parent references cannot point forwards, even within a recursive group.
     support::compare(&[1, 0x4e, 2, 0x50, 1, 1, 0x5f, 0, 0x50, 0, 0x5f, 0]);
 }

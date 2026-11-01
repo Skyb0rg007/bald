@@ -2,33 +2,17 @@ use crate::copy_streaming;
 
 #[test]
 fn public_streaming_copies_cover_the_cutoff_and_preserve_neighbors() {
-    let bytes: Vec<_> = (0..(4 << 20) + 256usize)
-        .map(|i| (i.wrapping_mul(0x9e37_79b1).rotate_left(13) >> 17) as u8)
-        .collect();
+    let bytes: Vec<_> =
+        (0..(4 << 20) + 256usize).map(|i| (i.wrapping_mul(0x9e37_79b1).rotate_left(13) >> 17) as u8).collect();
     let mut out = vec![91; bytes.len()];
-    for len in [
-        0,
-        1,
-        63,
-        64,
-        65,
-        257,
-        (4 << 20) - 1,
-        4 << 20,
-        (4 << 20) + 63,
-    ] {
+    for len in [0, 1, 63, 64, 65, 257, (4 << 20) - 1, 4 << 20, (4 << 20) + 63] {
         for offset in 0..64 {
             out.fill(91);
             let source = (offset * 13) & 63;
             let start = offset + 64;
             copy_streaming(&mut out[start..start + len], &bytes[source..source + len]);
             assert_eq!(&out[start..start + len], &bytes[source..source + len]);
-            assert!(
-                out[..start]
-                    .iter()
-                    .chain(&out[start + len..])
-                    .all(|&b| b == 91)
-            );
+            assert!(out[..start].iter().chain(&out[start + len..]).all(|&b| b == 91));
         }
     }
 }
@@ -70,27 +54,18 @@ fn native_streaming_loads_stop_at_a_guard_page_for_every_short_tail() {
     // SAFETY: initialize only the first writable page; the second guards reads.
     unsafe {
         std::slice::from_raw_parts_mut(guard.0.cast::<u8>(), page).fill(37);
-        assert_eq!(
-            libc::mprotect(guard.0.cast::<u8>().add(page).cast(), page, libc::PROT_NONE),
-            0
-        );
+        assert_eq!(libc::mprotect(guard.0.cast::<u8>().add(page).cast(), page, libc::PROT_NONE), 0);
     }
     let mut out = vec![91; page + 128];
     for len in (0..=257).chain([page - 1, page]) {
         // SAFETY: this exact slice ends at the first page's readable boundary.
-        let source =
-            unsafe { std::slice::from_raw_parts(guard.0.cast::<u8>().add(page - len), len) };
+        let source = unsafe { std::slice::from_raw_parts(guard.0.cast::<u8>().add(page - len), len) };
         for offset in 0..64 {
             out.fill(91);
             // SAFETY: feature support, disjoint storage, and equal lengths hold.
             unsafe { crate::streaming::copy(&mut out[offset..offset + len], source) };
             assert_eq!(&out[offset..offset + len], source);
-            assert!(
-                out[..offset]
-                    .iter()
-                    .chain(&out[offset + len..])
-                    .all(|&b| b == 91)
-            );
+            assert!(out[..offset].iter().chain(&out[offset + len..]).all(|&b| b == 91));
         }
     }
 }

@@ -6,10 +6,7 @@ use rayon::*;
 #[test]
 #[cfg_attr(any(target_os = "emscripten", target_family = "wasm"), ignore)]
 fn named_threads() {
-    ThreadPoolBuilder::new()
-        .thread_name(|i| format!("hello-name-test-{i}"))
-        .build_global()
-        .unwrap();
+    ThreadPoolBuilder::new().thread_name(|i| format!("hello-name-test-{i}")).build_global().unwrap();
 
     const N: usize = 10000;
 
@@ -18,8 +15,6 @@ fn named_threads() {
         .flat_map(|_| ::std::thread::current().name().map(str::to_owned))
         .collect::<HashSet<String>>();
 
-    let all_contains_name = thread_names
-        .iter()
-        .all(|name| name.starts_with("hello-name-test-"));
+    let all_contains_name = thread_names.iter().all(|name| name.starts_with("hello-name-test-"));
     assert!(all_contains_name);
 }

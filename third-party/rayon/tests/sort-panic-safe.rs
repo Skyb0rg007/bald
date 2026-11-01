@@ -63,11 +63,7 @@ macro_rules! test {
         });
 
         let mut panic_countdown = count.load(Relaxed);
-        let step = if len <= 100 {
-            1
-        } else {
-            Ord::max(1, panic_countdown / 10)
-        };
+        let step = if len <= 100 { 1 } else { Ord::max(1, panic_countdown / 10) };
 
         // ... and then panic after each `step` comparisons.
         loop {
@@ -95,13 +91,7 @@ macro_rules! test {
             // what we expect (i.e. the contents of `v`).
             for (i, c) in DROP_COUNTS.iter().enumerate().take(len) {
                 let count = c.load(Relaxed);
-                assert!(
-                    count == 1,
-                    "found drop count == {} for i == {}, len == {}",
-                    count,
-                    i,
-                    len
-                );
+                assert!(count == 1, "found drop count == {} for i == {}, len == {}", count, i, len);
             }
 
             // Check that the most recent versions of values were dropped.
@@ -133,11 +123,7 @@ fn sort_panic_safe() {
             for &has_runs in &[false, true] {
                 let mut rng = rng();
                 let mut input = (0..len)
-                    .map(|id| DropCounter {
-                        x: rng.random_range(0..modulus),
-                        id,
-                        version: Cell::new(0),
-                    })
+                    .map(|id| DropCounter { x: rng.random_range(0..modulus), id, version: Cell::new(0) })
                     .collect::<Vec<_>>();
 
                 if has_runs {

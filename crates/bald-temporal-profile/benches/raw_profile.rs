@@ -53,17 +53,10 @@ fn main() {
     put(&mut bytes, 56, blob.len() as u64);
     put(&mut bytes, 80, 1);
     // NameRef is MD5's low 64 bits. Other functions were not called.
-    for (i, hash) in [0x5cf8c24cdb18bdac, 0xe413754a191db537]
-        .into_iter()
-        .enumerate()
-    {
+    for (i, hash) in [0x5cf8c24cdb18bdac, 0xe413754a191db537].into_iter().enumerate() {
         let at = 88 + i * 48;
         put(&mut bytes, at, hash);
-        put(
-            &mut bytes,
-            at + 16,
-            (i as u64 * 8).wrapping_sub(i as u64 * 48),
-        );
+        put(&mut bytes, at + 16, (i as u64 * 8).wrapping_sub(i as u64 * 48));
         bytes[at + 40..at + 44].copy_from_slice(&1u32.to_le_bytes());
     }
     put(&mut bytes, 184, 2);
@@ -75,12 +68,8 @@ fn main() {
     for _ in 1..modules {
         bytes.extend_from_slice(&module);
     }
-    let expected = vec![
-        (0..modules)
-            .map(|_| b"bar".to_vec())
-            .chain((0..modules).map(|_| b"foo".to_vec()))
-            .collect::<Vec<_>>(),
-    ];
+    let expected =
+        vec![(0..modules).map(|_| b"bar".to_vec()).chain((0..modules).map(|_| b"foo".to_vec())).collect::<Vec<_>>()];
     assert_eq!(read(&bytes).unwrap(), expected);
     black_box(read(&bytes).unwrap());
     let start = Instant::now();

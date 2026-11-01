@@ -4,31 +4,14 @@
 /// The caller has already preserved explicit thread choices and proved the
 /// complete input census. Many-object and multi-GiB links retain their route.
 /// Existing outputs and explicit choices are excluded by the caller.
-pub fn arm_fresh_single_workers(
-    bytes: u64,
-    inputs: usize,
-    current_workers: usize,
-) -> Option<usize> {
-    (current_workers == 32
-        && (512..16_384).contains(&inputs)
-        && ((1 << 30)..(2 << 30)).contains(&bytes))
-    .then_some(16)
+pub fn arm_fresh_single_workers(bytes: u64, inputs: usize, current_workers: usize) -> Option<usize> {
+    (current_workers == 32 && (512..16_384).contains(&inputs) && ((1 << 30)..(2 << 30)).contains(&bytes)).then_some(16)
 }
 
 /// Compact homogeneous SMT hosts keep the fresh byte-large route narrow.
 /// Wider and hybrid hosts retain the existing link width.
-pub fn fresh_route_link_workers(
-    widest: usize,
-    post: usize,
-    cores: usize,
-    siblings: usize,
-    hybrid: bool,
-) -> usize {
-    if !hybrid && siblings > 1 && (1..=16).contains(&cores) {
-        post
-    } else {
-        widest
-    }
+pub fn fresh_route_link_workers(widest: usize, post: usize, cores: usize, siblings: usize, hybrid: bool) -> usize {
+    if !hybrid && siblings > 1 && (1..=16).contains(&cores) { post } else { widest }
 }
 
 #[cfg(test)]
@@ -45,10 +28,7 @@ mod tests {
             (16, 2, true, 24),
             (0, 2, false, 24),
         ] {
-            assert_eq!(
-                super::fresh_route_link_workers(24, 12, cores, siblings, hybrid),
-                expected
-            );
+            assert_eq!(super::fresh_route_link_workers(24, 12, cores, siblings, hybrid), expected);
         }
     }
 

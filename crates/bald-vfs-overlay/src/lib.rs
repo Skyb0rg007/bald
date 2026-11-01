@@ -36,15 +36,9 @@ struct Node {
 
 impl Node {
     fn directory(&mut self, name: &OsStr) -> &mut Self {
-        let index = self
-            .children
-            .iter()
-            .position(|n| n.entry.is_none() && n.name == name);
+        let index = self.children.iter().position(|n| n.entry.is_none() && n.name == name);
         let index = index.unwrap_or_else(|| {
-            self.children.push(Node {
-                name: name.to_owned(),
-                ..Self::default()
-            });
+            self.children.push(Node { name: name.to_owned(), ..Self::default() });
             self.children.len() - 1
         });
         &mut self.children[index]
@@ -58,11 +52,7 @@ impl Node {
             if components.peek().is_some() || entry.is_none() {
                 node = node.directory(name);
             } else {
-                node.children.push(Node {
-                    name: name.to_owned(),
-                    entry,
-                    children: Vec::new(),
-                });
+                node.children.push(Node { name: name.to_owned(), entry, children: Vec::new() });
             }
         }
     }
@@ -72,10 +62,7 @@ impl Node {
         for component in path.components() {
             node = node.directory(component.as_os_str());
         }
-        node.children.push(Node {
-            entry: Some(index),
-            ..Self::default()
-        });
+        node.children.push(Node { entry: Some(index), ..Self::default() });
     }
 
     // An earlier file also owns the path when traversal continues below it.
@@ -87,9 +74,7 @@ impl Node {
             if if sensitive {
                 node.name == parts[0]
             } else {
-                node.name
-                    .as_encoded_bytes()
-                    .eq_ignore_ascii_case(parts[0].as_encoded_bytes())
+                node.name.as_encoded_bytes().eq_ignore_ascii_case(parts[0].as_encoded_bytes())
             } {
                 if node.entry.is_some() {
                     return Some(node);
@@ -120,10 +105,7 @@ impl Overlay {
     pub fn parse(text: &str, yaml_path: &Path) -> Result<Self> {
         let loader = scalars::load(text)?;
         let docs = loader.documents();
-        ensure!(
-            docs.len() == 1,
-            "Invalid vfs overlay: expected one document"
-        );
+        ensure!(docs.len() == 1, "Invalid vfs overlay: expected one document");
         let doc = &docs[0];
         keys(
             doc,
@@ -138,10 +120,7 @@ impl Overlay {
                 "redirecting-with",
             ],
         )?;
-        ensure!(
-            scalars::version(string(doc, "version")?),
-            "Invalid vfs overlay: version must be 0"
-        );
+        ensure!(scalars::version(string(doc, "version")?), "Invalid vfs overlay: version must be 0");
         let cwd = std::env::current_dir()?;
         let yaml_path = absolute(yaml_path, &cwd);
         let directory = yaml_path.parent().unwrap_or(&cwd);
@@ -169,9 +148,7 @@ impl Overlay {
             None if fallthrough => Redirect::Fallthrough,
             None => Redirect::Only,
         };
-        let roots = doc["roots"]
-            .as_vec()
-            .context("Invalid vfs overlay: roots must be a sequence")?;
+        let roots = doc["roots"].as_vec().context("Invalid vfs overlay: roots must be a sequence")?;
         let mut overlay = Self {
             entries: Vec::new(),
             tree: Node::default(),
@@ -182,28 +159,13 @@ impl Overlay {
         };
         let mut directories = Vec::new();
         for root in roots {
-            overlay.entry(
-                root,
-                root_base,
-                directory,
-                overlay_relative,
-                external_names,
-                0,
-                true,
-                &mut directories,
-            )?;
+            overlay.entry(root, root_base, directory, overlay_relative, external_names, 0, true, &mut directories)?;
         }
         // Sibling files have no ancestor/descendant ambiguity. Keep their
         // parse/lookup cost flat; directory events require the ordered tree.
-        let parent = overlay
-            .entries
-            .first()
-            .and_then(|e| e.virtual_path.parent());
-        overlay.flat_files = directories.is_empty()
-            && overlay
-                .entries
-                .iter()
-                .all(|e| !e.directory && e.virtual_path.parent() == parent);
+        let parent = overlay.entries.first().and_then(|e| e.virtual_path.parent());
+        overlay.flat_files =
+            directories.is_empty() && overlay.entries.iter().all(|e| !e.directory && e.virtual_path.parent() == parent);
         if !overlay.flat_files {
             let mut directories = directories.into_iter().peekable();
             for index in 0..=overlay.entries.len() {
@@ -238,20 +200,11 @@ impl Overlay {
         reachable: bool,
         directories: &mut Vec<(usize, PathBuf)>,
     ) -> Result<()> {
-        ensure!(
-            depth < 512,
-            "Invalid vfs overlay: directory nesting exceeds 511 wrappers"
-        );
+        ensure!(depth < 512, "Invalid vfs overlay: directory nesting exceeds 511 wrappers");
         let kind = string(entry, "type")?;
         let allowed: &[&str] = match kind {
             "directory" => &["type", "name", "contents", "external-contents"],
-            "file" => &[
-                "type",
-                "name",
-                "external-contents",
-                "use-external-name",
-                "contents",
-            ],
+            "file" => &["type", "name", "external-contents", "use-external-name", "contents"],
             "directory-remap" => &["type", "name", "external-contents", "use-external-name"],
             other => bail!("Invalid vfs overlay entry type: {other}"),
         };
@@ -262,25 +215,10 @@ impl Overlay {
             && !(name.is_empty() && (kind == "file" || (depth == 0 && kind == "directory-remap")));
         let virtual_path = absolute(Path::new(name), parent);
         if kind == "file" && !entry["contents"].is_badvalue() {
-            ensure!(
-                entry["external-contents"].is_badvalue(),
-                "Invalid vfs overlay: conflicting file contents"
-            );
+            ensure!(entry["external-contents"].is_badvalue(), "Invalid vfs overlay: conflicting file contents");
             let external_name = boolean(entry, "use-external-name", external_names)?;
-            for child in entry["contents"]
-                .as_vec()
-                .context("Invalid vfs overlay: file needs contents")?
-            {
-                self.entry(
-                    child,
-                    &virtual_path,
-                    directory,
-                    relative,
-                    external_names,
-                    depth + 1,
-                    false,
-                    directories,
-                )?;
+            for child in entry["contents"].as_vec().context("Invalid vfs overlay: file needs contents")? {
+                self.entry(child, &virtual_path, directory, relative, external_names, depth + 1, false, directories)?;
             }
             if reachable {
                 self.entries.push(Entry {
@@ -299,16 +237,10 @@ impl Overlay {
             }
             if !entry["external-contents"].is_badvalue() {
                 string(entry, "external-contents")?;
-                ensure!(
-                    entry["contents"].is_badvalue(),
-                    "Invalid vfs overlay: conflicting directory contents"
-                );
+                ensure!(entry["contents"].is_badvalue(), "Invalid vfs overlay: conflicting directory contents");
                 return Ok(());
             }
-            for child in entry["contents"]
-                .as_vec()
-                .context("Invalid vfs overlay: directory needs contents")?
-            {
+            for child in entry["contents"].as_vec().context("Invalid vfs overlay: directory needs contents")? {
                 self.entry(
                     child,
                     &virtual_path,
@@ -371,9 +303,7 @@ impl Overlay {
                 && exists(&entry.external_path)
             {
                 entry.external_path.clone()
-            } else if matched.is_some_and(|entry| {
-                entry.external_name && entry.external_path.as_os_str().is_empty()
-            }) {
+            } else if matched.is_some_and(|entry| entry.external_name && entry.external_path.as_os_str().is_empty()) {
                 PathBuf::new()
             } else {
                 path.to_path_buf()
@@ -386,28 +316,19 @@ impl Overlay {
             };
             let entry = &self.entries[index];
             // A file match cannot be traversed as a directory.
-            if !entry.directory
-                && absolute.components().count() != entry.virtual_path.components().count()
-            {
+            if !entry.directory && absolute.components().count() != entry.virtual_path.components().count() {
                 return path.to_path_buf();
             }
             let mut external = entry.external_path.clone();
             if entry.directory {
                 // Paths were normalized before matching; retain the caller's
                 // casing in the suffix when the overlay is case-insensitive.
-                for component in absolute
-                    .components()
-                    .skip(entry.virtual_path.components().count())
-                {
+                for component in absolute.components().skip(entry.virtual_path.components().count()) {
                     external.push(component);
                 }
             }
             if exists(&external) {
-                return if entry.external_name {
-                    external
-                } else {
-                    path.to_path_buf()
-                };
+                return if entry.external_name { external } else { path.to_path_buf() };
             }
             if external.as_os_str().is_empty() && entry.external_name {
                 return external;
@@ -420,17 +341,10 @@ impl Overlay {
 }
 
 fn keys(value: &Yaml, allowed: &[&str]) -> Result<()> {
-    let map = value
-        .as_hash()
-        .context("Invalid vfs overlay: expected a mapping")?;
+    let map = value.as_hash().context("Invalid vfs overlay: expected a mapping")?;
     for key in map.keys() {
-        let key = key
-            .as_str()
-            .context("Invalid vfs overlay: key must be a string")?;
-        ensure!(
-            allowed.contains(&key),
-            "Invalid vfs overlay: unknown key {key}"
-        );
+        let key = key.as_str().context("Invalid vfs overlay: key must be a string")?;
+        ensure!(allowed.contains(&key), "Invalid vfs overlay: unknown key {key}");
     }
     Ok(())
 }
@@ -439,10 +353,7 @@ fn optional_string<'a>(value: &'a Yaml, key: &str) -> Result<Option<&'a str>> {
     if field.is_badvalue() {
         return Ok(None);
     }
-    field
-        .as_str()
-        .map(Some)
-        .with_context(|| format!("Invalid vfs overlay: {key} must be a string"))
+    field.as_str().map(Some).with_context(|| format!("Invalid vfs overlay: {key} must be a string"))
 }
 fn string<'a>(value: &'a Yaml, key: &str) -> Result<&'a str> {
     optional_string(value, key)?.with_context(|| format!("Invalid vfs overlay: missing {key}"))
@@ -452,26 +363,16 @@ fn boolean(value: &Yaml, key: &str, default: bool) -> Result<bool> {
         return Ok(default);
     }
     let text = string(value, key)?;
-    if ["true", "yes", "on", "1"]
-        .iter()
-        .any(|v| text.eq_ignore_ascii_case(v))
-    {
+    if ["true", "yes", "on", "1"].iter().any(|v| text.eq_ignore_ascii_case(v)) {
         Ok(true)
-    } else if ["false", "no", "off", "0"]
-        .iter()
-        .any(|v| text.eq_ignore_ascii_case(v))
-    {
+    } else if ["false", "no", "off", "0"].iter().any(|v| text.eq_ignore_ascii_case(v)) {
         Ok(false)
     } else {
         bail!("Invalid vfs overlay: {key} must be a boolean")
     }
 }
 fn absolute(path: &Path, base: &Path) -> PathBuf {
-    normalize(&if path.is_absolute() || scalars::foreign_absolute(path) {
-        path.to_path_buf()
-    } else {
-        base.join(path)
-    })
+    normalize(&if path.is_absolute() || scalars::foreign_absolute(path) { path.to_path_buf() } else { base.join(path) })
 }
 #[expect(clippy::wildcard_enum_match_arm)]
 fn normalize(path: &Path) -> PathBuf {
@@ -483,9 +384,7 @@ fn normalize(path: &Path) -> PathBuf {
         // retain the component walk below.
         if (bytes.len() <= 1 || bytes.last() != Some(&b'/'))
             && bytes.first() != Some(&b'.')
-            && !bytes
-                .windows(2)
-                .any(|p| p[0] == b'/' && matches!(p[1], b'/' | b'.'))
+            && !bytes.windows(2).any(|p| p[0] == b'/' && matches!(p[1], b'/' | b'.'))
         {
             return path.to_path_buf();
         }
@@ -521,10 +420,7 @@ mod tests {
             "version: 0\nroots: [{type: unknown, name: x}]",
             "version: 0\nroots: [",
         ] {
-            assert!(
-                Overlay::parse(text, Path::new("overlay.yaml")).is_err(),
-                "{text}"
-            );
+            assert!(Overlay::parse(text, Path::new("overlay.yaml")).is_err(), "{text}");
         }
     }
 
@@ -534,19 +430,14 @@ mod tests {
         let yaml = cwd.join("overlays/map.yaml");
         let virtual_file = cwd.join("overlays/sdk/sub/input.lib");
         let actual_file = cwd.join("overlays/real/sub/input.lib");
-        for (mode, expected) in [
-            ("fallthrough", &actual_file),
-            ("fallback", &virtual_file),
-            ("redirect-only", &actual_file),
-        ] {
+        for (mode, expected) in
+            [("fallthrough", &actual_file), ("fallback", &virtual_file), ("redirect-only", &actual_file)]
+        {
             let text = format!(
                 "version: 0\nroot-relative: overlay-dir\noverlay-relative: true\nredirecting-with: {mode}\nroots: [{{type: directory-remap, name: sdk, external-contents: real}}]\n"
             );
             let overlay = Overlay::parse(&text, &yaml).unwrap();
-            assert_eq!(
-                overlay.resolve(&virtual_file, |p| p == virtual_file || p == actual_file),
-                *expected
-            );
+            assert_eq!(overlay.resolve(&virtual_file, |p| p == virtual_file || p == actual_file), *expected);
             let neighbour = cwd.join("overlays/sdk-other/input.lib");
             assert_eq!(overlay.resolve(&neighbour, |_| true), neighbour);
             assert_eq!(overlay.resolve(&virtual_file, |_| false), virtual_file);
@@ -558,8 +449,10 @@ mod tests {
         let cwd = std::env::current_dir().unwrap();
         let remap = "{type: directory-remap, name: virt, external-contents: real}";
         let file = "{type: file, name: virt/entry.obj, external-contents: two.obj}";
-        let directory = "{type: directory, name: virt, contents: [{type: file, name: entry.obj, external-contents: two.obj}]}";
-        let unrelated = "{type: directory, name: virt, contents: [{type: file, name: other.obj, external-contents: other.obj}]}";
+        let directory =
+            "{type: directory, name: virt, contents: [{type: file, name: entry.obj, external-contents: two.obj}]}";
+        let unrelated =
+            "{type: directory, name: virt, contents: [{type: file, name: other.obj, external-contents: other.obj}]}";
         for (roots, expected) in [
             (format!("{remap}, {file}"), "real/entry.obj"),
             (format!("{file}, {remap}"), "two.obj"),
@@ -570,17 +463,9 @@ mod tests {
         ] {
             let text = format!("version: 0\nroots: [{roots}]");
             let overlay = Overlay::parse(&text, &cwd.join("map.yaml")).unwrap();
-            assert_eq!(
-                overlay.resolve(Path::new("virt/entry.obj"), |_| true),
-                cwd.join(expected),
-                "{roots}"
-            );
+            assert_eq!(overlay.resolve(Path::new("virt/entry.obj"), |_| true), cwd.join(expected), "{roots}");
         }
-        let overlay = Overlay::parse(
-            &format!("version: 0\nroots: [{remap}, {file}]"),
-            &cwd.join("map.yaml"),
-        )
-        .unwrap();
+        let overlay = Overlay::parse(&format!("version: 0\nroots: [{remap}, {file}]"), &cwd.join("map.yaml")).unwrap();
         // A missing external remap must not expose the later file mapping.
         let input = Path::new("virt/entry.obj");
         assert_eq!(overlay.resolve(input, |p| p == cwd.join("two.obj")), input);

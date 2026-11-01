@@ -20,10 +20,7 @@ fn disjoint_and_identical_unicode_slots_merge_but_conflicts_fail() {
     let (a, b) = (block(1, "first"), block(15, "Ω🐧"));
     let merged = merge_strings(&a, &b).unwrap();
     assert_eq!(merged, merge_strings(&b, &a).unwrap());
-    assert_eq!(
-        merge_strings(&merged, &block(3, "third")).unwrap().len(),
-        58
-    );
+    assert_eq!(merge_strings(&merged, &block(3, "third")).unwrap().len(), 58);
     assert_eq!(merge_strings(&a, &a), Some(a.clone()));
     assert!(merge_strings(&a, &block(1, "other")).is_none());
     assert!(merge_strings(&a[..a.len() - 1], &b).is_none());

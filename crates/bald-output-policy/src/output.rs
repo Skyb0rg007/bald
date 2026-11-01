@@ -82,22 +82,13 @@ impl OutputPolicy {
             } else {
                 self.normal_stream_workers
             },
-            ordered_chunk_bytes: if giant {
-                self.giant_ordered_chunk_bytes
-            } else {
-                self.normal_ordered_chunk_bytes
-            },
+            ordered_chunk_bytes: if giant { self.giant_ordered_chunk_bytes } else { self.normal_ordered_chunk_bytes },
             giant,
         })
     }
 
     #[inline]
-    pub fn late_fallocate(
-        self,
-        reused_output: bool,
-        prepared_covers_output: bool,
-        total_bytes: u64,
-    ) -> bool {
+    pub fn late_fallocate(self, reused_output: bool, prepared_covers_output: bool, total_bytes: u64) -> bool {
         !reused_output && !prepared_covers_output && total_bytes >= self.late_fallocate_min_bytes
     }
 
@@ -110,12 +101,7 @@ impl OutputPolicy {
     }
 
     #[inline]
-    pub fn parallel_page_discard(
-        self,
-        output_bytes: usize,
-        workers: usize,
-        streaming_write: bool,
-    ) -> bool {
+    pub fn parallel_page_discard(self, output_bytes: usize, workers: usize, streaming_write: bool) -> bool {
         !streaming_write
             && output_bytes >= self.parallel_discard_min_bytes
             && workers >= self.parallel_discard_min_workers
@@ -158,11 +144,7 @@ impl OutputPolicy {
     /// and writeback skew; the floor prevents scheduler overhead from turning
     /// ordinary sections into a cloud of tiny jobs.
     #[inline]
-    pub fn large_section_copy_chunk(
-        self,
-        bytes: usize,
-        workers: impl FnOnce() -> usize,
-    ) -> Option<usize> {
+    pub fn large_section_copy_chunk(self, bytes: usize, workers: impl FnOnce() -> usize) -> Option<usize> {
         if bytes < self.large_section_copy_min_bytes {
             return None;
         }
@@ -171,11 +153,7 @@ impl OutputPolicy {
             return None;
         }
         let chunks = workers.saturating_mul(self.large_section_copy_chunks_per_worker);
-        Some(
-            bytes
-                .div_ceil(chunks)
-                .max(self.large_section_copy_min_chunk_bytes),
-        )
+        Some(bytes.div_ceil(chunks).max(self.large_section_copy_min_chunk_bytes))
     }
 }
 
@@ -186,19 +164,9 @@ mod tests {
     #[test]
     fn streaming_boundaries_are_stable() {
         assert!(PRODUCTION.streaming_write(true, 256 << 20, 0).is_some());
-        assert!(
-            PRODUCTION
-                .streaming_write(true, 128 << 20, 60 << 20)
-                .is_some()
-        );
-        assert_eq!(
-            PRODUCTION.streaming_write(true, (128 << 20) - 1, 60 << 20),
-            None
-        );
-        assert_eq!(
-            PRODUCTION.streaming_write(true, 128 << 20, (60 << 20) - 1),
-            None
-        );
+        assert!(PRODUCTION.streaming_write(true, 128 << 20, 60 << 20).is_some());
+        assert_eq!(PRODUCTION.streaming_write(true, (128 << 20) - 1, 60 << 20), None);
+        assert_eq!(PRODUCTION.streaming_write(true, 128 << 20, (60 << 20) - 1), None);
         assert_eq!(PRODUCTION.streaming_write(false, 1 << 30, 1 << 30), None);
     }
 
@@ -206,35 +174,19 @@ mod tests {
     fn streaming_width_and_chunk_have_independent_boundaries() {
         assert_eq!(
             PRODUCTION.streaming_write(true, (1 << 30) - 1, 0),
-            Some(StreamingWriteRoute {
-                workers: 16,
-                ordered_chunk_bytes: 4 << 20,
-                giant: false,
-            })
+            Some(StreamingWriteRoute { workers: 16, ordered_chunk_bytes: 4 << 20, giant: false })
         );
         assert_eq!(
             PRODUCTION.streaming_write(true, 1 << 30, 0),
-            Some(StreamingWriteRoute {
-                workers: 16,
-                ordered_chunk_bytes: 8 << 20,
-                giant: true,
-            })
+            Some(StreamingWriteRoute { workers: 16, ordered_chunk_bytes: 8 << 20, giant: true })
         );
         assert_eq!(
             PRODUCTION.streaming_write(true, (2 << 30) - 1, 0),
-            Some(StreamingWriteRoute {
-                workers: 16,
-                ordered_chunk_bytes: 8 << 20,
-                giant: true,
-            })
+            Some(StreamingWriteRoute { workers: 16, ordered_chunk_bytes: 8 << 20, giant: true })
         );
         assert_eq!(
             PRODUCTION.streaming_write(true, 2 << 30, 0),
-            Some(StreamingWriteRoute {
-                workers: 32,
-                ordered_chunk_bytes: 8 << 20,
-                giant: true,
-            })
+            Some(StreamingWriteRoute { workers: 32, ordered_chunk_bytes: 8 << 20, giant: true })
         );
     }
 
@@ -253,19 +205,9 @@ mod tests {
         assert!(PRODUCTION.consider_heavy_copy_file(64));
         assert!(!PRODUCTION.heavy_copy_file((2 << 20) - 1));
         assert!(PRODUCTION.heavy_copy_file(2 << 20));
-        assert_eq!(
-            PRODUCTION
-                .large_section_copy_chunk((64 << 20) - 1, || panic!("small copy queried workers")),
-            None
-        );
+        assert_eq!(PRODUCTION.large_section_copy_chunk((64 << 20) - 1, || panic!("small copy queried workers")), None);
         assert_eq!(PRODUCTION.large_section_copy_chunk(64 << 20, || 1), None);
-        assert_eq!(
-            PRODUCTION.large_section_copy_chunk(64 << 20, || 8),
-            Some(1 << 20)
-        );
-        assert_eq!(
-            PRODUCTION.large_section_copy_chunk(256 << 20, || 8),
-            Some(4 << 20)
-        );
+        assert_eq!(PRODUCTION.large_section_copy_chunk(64 << 20, || 8), Some(1 << 20));
+        assert_eq!(PRODUCTION.large_section_copy_chunk(256 << 20, || 8), Some(4 << 20));
     }
 }

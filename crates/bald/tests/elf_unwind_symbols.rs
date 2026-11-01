@@ -38,11 +38,7 @@ fn labels_inside_surviving_unwind_records_keep_their_byte_offsets() {
                     command
                 };
                 output_ok(
-                    command
-                        .env("BALD_CACHE", "off")
-                        .arg(&object)
-                        .arg("-o")
-                        .arg(&image),
+                    command.env("BALD_CACHE", "off").arg(&object).arg("-o").arg(&image),
                     "link interior unwind label",
                 );
                 assert_eq!(run(&image).status.code(), Some(0), "{binding}/{reference}");
@@ -90,13 +86,7 @@ int main(int argc, char **argv) {
 "#,
     )
     .unwrap();
-    output_ok(
-        Command::new("cc")
-            .arg(&source)
-            .args(["-ldl", "-o"])
-            .arg(&consumer),
-        "compile dlopen consumer",
-    );
+    output_ok(Command::new("cc").arg(&source).args(["-ldl", "-o"]).arg(&consumer), "compile dlopen consumer");
     for (reference, threads) in [(true, 1), (false, 1), (false, 4)] {
         let library = t.path("library.so");
         let mut command = if reference {
@@ -121,9 +111,6 @@ int main(int argc, char **argv) {
             let row = dynamic.lines().find(|row| row.ends_with(name)).unwrap();
             assert!(!row.contains(" ABS ") && !row.contains(" UND "), "{row}");
         }
-        assert_eq!(
-            sym_addr(&library, "eh_version"),
-            sym_addr(&library, "eh_start") + 8
-        );
+        assert_eq!(sym_addr(&library, "eh_version"), sym_addr(&library, "eh_start") + 8);
     }
 }

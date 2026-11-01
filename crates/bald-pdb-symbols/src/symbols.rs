@@ -114,9 +114,8 @@ pub fn reindex_records(bytes: &mut [u8], map: &Map, ids: &types::Records) -> Res
     while at < bytes.len() {
         let len = usize::from(u16_at(bytes, at)?) + 2;
         ensure!(len >= 4, "invalid PDB symbol length");
-        let record = bytes
-            .get_mut(at..at.checked_add(len).context("symbol overflow")?)
-            .context("truncated PDB symbol")?;
+        let record =
+            bytes.get_mut(at..at.checked_add(len).context("symbol overflow")?).context("truncated PDB symbol")?;
         remap(record, map, ids)?;
         at += len;
     }
@@ -126,10 +125,7 @@ pub fn reindex_records(bytes: &mut [u8], map: &Map, ids: &types::Records) -> Res
 /// Whether one of a module's symbol subsections starts with an S_OBJNAME,
 /// which then names it in the PDB.
 pub fn has_object_name(module: &Module<'_>) -> bool {
-    module
-        .codeview_symbols
-        .iter()
-        .any(|chunk| chunk.get(2..4) == Some(&0x1101u16.to_le_bytes()[..]))
+    module.codeview_symbols.iter().any(|chunk| chunk.get(2..4) == Some(&0x1101u16.to_le_bytes()[..]))
 }
 
 /// Append a module's symbols to its stream. Global data and file-scope
@@ -166,39 +162,24 @@ pub fn append(
             bytes.clear();
             bytes.extend_from_slice(record);
             remap(&mut bytes, map, ids)?;
-            while patches
-                .peek()
-                .is_some_and(|(chunk, at, _)| (*chunk, *at) < (chunk_index, input_at))
-            {
+            while patches.peek().is_some_and(|(chunk, at, _)| (*chunk, *at) < (chunk_index, input_at)) {
                 patches.next();
             }
-            while patches.peek().is_some_and(|(chunk, at, _)| {
-                *chunk == chunk_index && *at < input_at + record.len()
-            }) {
+            while patches.peek().is_some_and(|(chunk, at, _)| *chunk == chunk_index && *at < input_at + record.len()) {
                 let (_, offset, name) = patches.next().unwrap();
                 let field = offset - input_at;
                 u32_at(&bytes, field)?;
-                let value = if name.is_empty() {
-                    0
-                } else {
-                    *names
-                        .get(name.as_str())
-                        .context("missing PDB symbol string")?
-                };
+                let value =
+                    if name.is_empty() { 0 } else { *names.get(name.as_str()).context("missing PDB symbol string")? };
                 put32(&mut bytes, field, value);
             }
             let kind = u16_at(&bytes, 2)?;
-            let global_only = matches!(kind, 0x110d | 0x1113)
-                || scopes.is_empty() && matches!(kind, 0x1107 | 0x1108);
+            let global_only = matches!(kind, 0x110d | 0x1113) || scopes.is_empty() && matches!(kind, 0x1107 | 0x1108);
             let here = out.len();
             match kind {
                 0x1102 | 0x1103 | 0x110f | 0x1110 | 0x1132 | 0x114d | 0x1155 | 0x115d => {
                     u32_at(&bytes, 8)?;
-                    put32(
-                        &mut bytes,
-                        4,
-                        u32::try_from(scopes.last().map_or(0, |&(at, _)| at))?,
-                    );
+                    put32(&mut bytes, 4, u32::try_from(scopes.last().map_or(0, |&(at, _)| at))?);
                     put32(&mut bytes, 8, 0);
                     if matches!(kind, 0x1102 | 0x110f | 0x1110 | 0x1155) {
                         u32_at(&bytes, 12)?;
@@ -207,9 +188,7 @@ pub fn append(
                     scopes.push((here, kind));
                 }
                 0x0006 | 0x114e => {
-                    let (start, opener) = scopes
-                        .pop()
-                        .context("unbalanced CodeView symbol scope end")?;
+                    let (start, opener) = scopes.pop().context("unbalanced CodeView symbol scope end")?;
                     ensure!(
                         (kind == 0x114e) == matches!(opener, 0x114d | 0x115d),
                         "mismatched CodeView symbol scope end"
@@ -221,8 +200,7 @@ pub fn append(
             while !bytes.len().is_multiple_of(4) {
                 bytes.push(0);
             }
-            let size = u16::try_from(bytes.len() - 2)
-                .map_err(|e| int_context(e, "PDB symbol record is too large"))?;
+            let size = u16::try_from(bytes.len() - 2).map_err(|e| int_context(e, "PDB symbol record is too large"))?;
             put16(&mut bytes, 0, size);
             if global_only {
                 globals.extend_from_slice(&bytes);
@@ -250,10 +228,7 @@ mod tests {
 
     #[test]
     fn indirect_register_locations_preserve_offsets_ranges_and_gaps() {
-        let map = Map::embedded(vec![Index {
-            space: Space::Type,
-            value: FIRST + 7,
-        }]);
+        let map = Map::embedded(vec![Index { space: Space::Type, value: FIRST + 7 }]);
         let mut variable = record(0x1171, 24);
         put32(&mut variable, 4, (-32i32) as u32);
         put32(&mut variable, 8, FIRST);
@@ -289,31 +264,16 @@ mod tests {
         put16(&mut association, 12, 2);
         put16(&mut association, 14, 1);
         let expected = association.clone();
-        remap(
-            &mut association,
-            &Map::default(),
-            &types::Records::default(),
-        )
-        .unwrap();
+        remap(&mut association, &Map::default(), &types::Records::default()).unwrap();
         assert_eq!(association, expected);
         for size in [4, 12, 15, 17, 20] {
-            assert!(
-                remap(
-                    &mut record(0x1176, size),
-                    &Map::default(),
-                    &types::Records::default()
-                )
-                .is_err()
-            );
+            assert!(remap(&mut record(0x1176, size), &Map::default(), &types::Records::default()).is_err());
         }
     }
 
     #[test]
     fn procedure_and_hotpatch_ids_use_the_merged_item_stream() {
-        let map = Map::embedded(vec![Index {
-            space: Space::Id,
-            value: FIRST + 1,
-        }]);
+        let map = Map::embedded(vec![Index { space: Space::Id, value: FIRST + 1 }]);
         let mut id = record(0x1601, 16);
         put32(&mut id, 8, FIRST + 42);
         let mut ids = types::Records::default();
@@ -335,19 +295,9 @@ mod tests {
         let mut local = record(0x113e, 12);
         put32(&mut local, 4, FIRST);
         assert!(remap(&mut local, &Map::default(), &types::Records::default()).is_err());
-        let map = Map::embedded(vec![Index {
-            space: Space::Id,
-            value: FIRST,
-        }]);
+        let map = Map::embedded(vec![Index { space: Space::Id, value: FIRST }]);
         assert!(remap(&mut local, &map, &types::Records::default()).is_err());
-        assert!(
-            remap(
-                &mut record(0x1110, 12),
-                &Map::default(),
-                &types::Records::default()
-            )
-            .is_err()
-        );
+        assert!(remap(&mut record(0x1110, 12), &Map::default(), &types::Records::default()).is_err());
         // An unknown kind (here S_POGODATA) is skipped, as lld-link skips it.
         let mut pogo = record(0x115c, 16);
         put32(&mut pogo, 4, FIRST);

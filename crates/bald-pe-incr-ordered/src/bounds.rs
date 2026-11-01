@@ -7,17 +7,13 @@ pub fn limit(state: &State, output: u32, rows: &[&Row]) -> (u64, bool) {
     // The native TLS namespace admits only `.tls`/`.tls$` contributors.
     // Stable merge policy proves this without visiting unrelated objects.
     if state.outputs[output as usize].name == b".tls"
-        && !state
-            .merges
-            .iter()
-            .any(|(source, target)| *target == output && source != b".tls")
+        && !state.merges.iter().any(|(source, target)| *target == output && source != b".tls")
     {
         return (u64::MAX, true);
     }
     let start = rows.iter().map(|r| r.offset).min().unwrap_or(0);
     let end = rows.iter().map(|r| r.offset + r.len).max().unwrap_or(start);
-    let keys: std::collections::BTreeSet<_> =
-        rows.iter().map(|r| (r.owner, r.key.as_slice())).collect();
+    let keys: std::collections::BTreeSet<_> = rows.iter().map(|r| (r.owner, r.key.as_slice())).collect();
     let mut limit = u64::MAX;
     let mut pure = true;
     let mut other = |at: u64, len: u64| {

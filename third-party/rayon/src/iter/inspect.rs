@@ -71,10 +71,7 @@ where
     where
         CB: ProducerCallback<Self::Item>,
     {
-        return self.base.with_producer(Callback {
-            callback,
-            inspect_op: self.inspect_op,
-        });
+        return self.base.with_producer(Callback { callback, inspect_op: self.inspect_op });
 
         struct Callback<CB, F> {
             callback: CB,
@@ -92,10 +89,7 @@ where
             where
                 P: Producer<Item = T>,
             {
-                let producer = InspectProducer {
-                    base,
-                    inspect_op: &self.inspect_op,
-                };
+                let producer = InspectProducer { base, inspect_op: &self.inspect_op };
                 self.callback.callback(producer)
             }
         }
@@ -132,14 +126,8 @@ where
     fn split_at(self, index: usize) -> (Self, Self) {
         let (left, right) = self.base.split_at(index);
         (
-            InspectProducer {
-                base: left,
-                inspect_op: self.inspect_op,
-            },
-            InspectProducer {
-                base: right,
-                inspect_op: self.inspect_op,
-            },
+            InspectProducer { base: left, inspect_op: self.inspect_op },
+            InspectProducer { base: right, inspect_op: self.inspect_op },
         )
     }
 
@@ -147,10 +135,7 @@ where
     where
         G: Folder<Self::Item>,
     {
-        let folder1 = InspectFolder {
-            base: folder,
-            inspect_op: self.inspect_op,
-        };
+        let folder1 = InspectFolder { base: folder, inspect_op: self.inspect_op };
         self.base.fold_with(folder1).base
     }
 }
@@ -180,18 +165,11 @@ where
 
     fn split_at(self, index: usize) -> (Self, Self, Self::Reducer) {
         let (left, right, reducer) = self.base.split_at(index);
-        (
-            InspectConsumer::new(left, self.inspect_op),
-            InspectConsumer::new(right, self.inspect_op),
-            reducer,
-        )
+        (InspectConsumer::new(left, self.inspect_op), InspectConsumer::new(right, self.inspect_op), reducer)
     }
 
     fn into_folder(self) -> Self::Folder {
-        InspectFolder {
-            base: self.base.into_folder(),
-            inspect_op: self.inspect_op,
-        }
+        InspectFolder { base: self.base.into_folder(), inspect_op: self.inspect_op }
     }
 
     fn full(&self) -> bool {
@@ -227,19 +205,14 @@ where
 
     fn consume(self, item: T) -> Self {
         (self.inspect_op)(&item);
-        InspectFolder {
-            base: self.base.consume(item),
-            inspect_op: self.inspect_op,
-        }
+        InspectFolder { base: self.base.consume(item), inspect_op: self.inspect_op }
     }
 
     fn consume_iter<I>(mut self, iter: I) -> Self
     where
         I: IntoIterator<Item = T>,
     {
-        self.base = self
-            .base
-            .consume_iter(iter.into_iter().inspect(self.inspect_op));
+        self.base = self.base.consume_iter(iter.into_iter().inspect(self.inspect_op));
         self
     }
 

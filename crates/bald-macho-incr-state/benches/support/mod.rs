@@ -1,16 +1,10 @@
 //! Whole-state encoding; fixtures and decoded reference checks are untimed.
 use bald_macho_incr_slots_state::objc_slots::ObjcSlot;
-use bald_macho_incr_state::{
-    AtomState, GlobalState, ImportState, IncrState, ObjectState, SectionState, StateView,
-};
+use bald_macho_incr_state::{AtomState, GlobalState, ImportState, IncrState, ObjectState, SectionState, StateView};
 use std::{hint::black_box, time::Instant};
 fn fixture(count: usize, width: usize, mode: &str) -> IncrState {
     let definition_mode = mode.ends_with("defs");
-    let pool = if definition_mode {
-        count * width
-    } else {
-        count.min(256)
-    };
+    let pool = if definition_mode { count * width } else { count.min(256) };
     let copy_mode = mode.ends_with("copies");
     let globals = (0..pool)
         .rev()
@@ -57,11 +51,7 @@ fn fixture(count: usize, width: usize, mode: &str) -> IncrState {
         .collect();
     let objects = (0..count)
         .map(|i| {
-            let refs: Vec<_> = (0..if copy_mode || definition_mode {
-                0
-            } else {
-                width
-            })
+            let refs: Vec<_> = (0..if copy_mode || definition_mode { 0 } else { width })
                 .map(|j| {
                     let n = (i * 7 + j * 17) % pool;
                     let kind = match mode {
@@ -103,10 +93,7 @@ fn fixture(count: usize, width: usize, mode: &str) -> IncrState {
                         .map(|j| {
                             let known = mode == "copies" || mode == "mixedcopies" && j % 2 == 0;
                             let kind = if known { "global" } else { "absent" };
-                            (
-                                format!("_{kind}_{:06}", (i * 7 + j * 17) % pool),
-                                (i + j) % 3 == 0,
-                            )
+                            (format!("_{kind}_{:06}", (i * 7 + j * 17) % pool), (i + j) % 3 == 0)
                         })
                         .collect()
                 } else {
@@ -170,18 +157,13 @@ pub fn run() {
     let mut copy_counts = vec![(0u32, 0u32); view.global_count()];
     for (i, object) in state.objects.iter().enumerate() {
         assert_eq!(view.object_name(i), object.name);
-        let globals: Vec<_> = object
-            .refs
-            .iter()
-            .filter_map(|n| view.global_index(n))
-            .collect();
+        let globals: Vec<_> = object.refs.iter().filter_map(|n| view.global_index(n)).collect();
         let imports: Vec<_> = object
             .refs
             .iter()
             .filter_map(|name| {
                 let index = view.import_index(name)?;
-                (view.import_at(index).objc_stub == 0)
-                    .then(|| (index, object.weak_refs.binary_search(name).is_ok()))
+                (view.import_at(index).objc_stub == 0).then(|| (index, object.weak_refs.binary_search(name).is_ok()))
             })
             .collect();
         assert_eq!(view.refs(i).collect::<Vec<_>>(), globals);

@@ -22,20 +22,13 @@ pub fn handle<'a>(
     // In a PE emulation ld.lld's `--lto-CGO<n>` is lld-link's
     // `/opt:lldltocgo=<n>`, the code-generation level; ELF's LLVMgold has
     // no such setting, and refuses it below.
-    if pe_gnu
-        && let Some(level) = arg
-            .strip_prefix("--lto-CGO")
-            .or_else(|| arg.strip_prefix("-lto-CGO"))
-    {
+    if pe_gnu && let Some(level) = arg.strip_prefix("--lto-CGO").or_else(|| arg.strip_prefix("-lto-CGO")) {
         let level = if level.is_empty() {
             bald_args_values::required_value(argv, arg)?
         } else {
             level.strip_prefix('=').unwrap_or(level)
         };
-        ensure!(
-            matches!(level, "0" | "1" | "2" | "3"),
-            "{arg}: invalid codegen optimization level: {level}"
-        );
+        ensure!(matches!(level, "0" | "1" | "2" | "3"), "{arg}: invalid codegen optimization level: {level}");
         state.pe.lto_tuning.codegen_level = level.parse().ok();
         return Ok(true);
     }
@@ -53,57 +46,33 @@ pub fn handle<'a>(
     let backend = if arg == "-mllvm" || arg == "--mllvm" {
         Some(bald_args_values::required_value(argv, arg)?)
     } else {
-        arg.strip_prefix("-mllvm=")
-            .or_else(|| arg.strip_prefix("--mllvm="))
-            .or_else(|| {
-                // lld-link's `-mllvm:` too: no emulation is named `llvm:...`.
-                arg.get(..7)
-                    .filter(|prefix| {
-                        prefix.eq_ignore_ascii_case("/mllvm:")
-                            || prefix.eq_ignore_ascii_case("-mllvm:")
-                    })
-                    .map(|_| &arg[7..])
-            })
+        arg.strip_prefix("-mllvm=").or_else(|| arg.strip_prefix("--mllvm=")).or_else(|| {
+            // lld-link's `-mllvm:` too: no emulation is named `llvm:...`.
+            arg.get(..7)
+                .filter(|prefix| prefix.eq_ignore_ascii_case("/mllvm:") || prefix.eq_ignore_ascii_case("-mllvm:"))
+                .map(|_| &arg[7..])
+        })
     };
     if let Some(option) = backend {
-        ensure!(
-            !option.is_empty() && !option.as_bytes().contains(&0),
-            "{arg}: empty or invalid LLVM option"
-        );
+        ensure!(!option.is_empty() && !option.as_bytes().contains(&0), "{arg}: empty or invalid LLVM option");
         // LLVM's options start with `-`; lld rejects anything else, IR or not.
-        ensure!(
-            option.starts_with('-'),
-            "{arg}: Unknown command line argument '{option}'"
-        );
+        ensure!(option.starts_with('-'), "{arg}: Unknown command line argument '{option}'");
         state.common.llvm_options.push(option.to_owned());
         // ELF uses the linker-plugin interface; native Mach-O/PE LTO uses
         // common.llvm_options. Keep ELF aliases interleaved with -plugin-opt.
         state.elf_link.plugin_opts.push(option.to_owned());
         return Ok(true);
     }
-    if let Some(level) = arg
-        .strip_prefix("--lto-O")
-        .or_else(|| arg.strip_prefix("-lto-O"))
-    {
+    if let Some(level) = arg.strip_prefix("--lto-O").or_else(|| arg.strip_prefix("-lto-O")) {
         let level = if level.is_empty() {
             bald_args_values::required_value(argv, arg)?
         } else {
-            if state.common.lld {
-                level
-            } else {
-                level.strip_prefix('=').unwrap_or(level)
-            }
+            if state.common.lld { level } else { level.strip_prefix('=').unwrap_or(level) }
         };
         let level = bald_args_spelling::numbers::llvm_unsigned(level, 10).filter(|n| *n <= 3);
-        ensure!(
-            level.is_some(),
-            "{arg}: LTO optimization level must be 0, 1, 2 or 3"
-        );
+        ensure!(level.is_some(), "{arg}: LTO optimization level must be 0, 1, 2 or 3");
         let level = level.unwrap();
-        state
-            .common
-            .llvm_options
-            .retain(|option| !matches!(option.as_str(), "-O0" | "-O1" | "-O2" | "-O3"));
+        state.common.llvm_options.retain(|option| !matches!(option.as_str(), "-O0" | "-O1" | "-O2" | "-O3"));
         state.common.llvm_options.push(format!("-O{level}"));
         state.elf_link.plugin_opts.push(format!("O{level}"));
         return Ok(true);
@@ -114,10 +83,7 @@ pub fn handle<'a>(
         && state.macho.ld64_syntax
     {
         let level = level.strip_prefix('=').unwrap_or(level);
-        ensure!(
-            matches!(level, "0" | "1" | "2" | "3"),
-            "invalid codegen optimization level for LTO: {level}"
-        );
+        ensure!(matches!(level, "0" | "1" | "2" | "3"), "invalid codegen optimization level for LTO: {level}");
         state.macho.lto_cgo = level.parse().ok();
         return Ok(true);
     }
@@ -128,11 +94,7 @@ pub fn handle<'a>(
                 let (key, value) = option.split_once('=').unwrap_or((option, ""));
                 match key {
                     "sample-profile" | "cs-profile-path" => {
-                        let profile = state
-                            .pe
-                            .lto_tuning
-                            .profiles
-                            .get_or_insert_with(Default::default);
+                        let profile = state.pe.lto_tuning.profiles.get_or_insert_with(Default::default);
                         if key == "sample-profile" {
                             profile.sample = Some(value.into());
                         } else {
@@ -140,12 +102,7 @@ pub fn handle<'a>(
                         }
                     }
                     "cs-profile-generate" => {
-                        state
-                            .pe
-                            .lto_tuning
-                            .profiles
-                            .get_or_insert_with(Default::default)
-                            .generate_cs = true;
+                        state.pe.lto_tuning.profiles.get_or_insert_with(Default::default).generate_cs = true;
                     }
                     _ => {}
                 }
@@ -169,12 +126,7 @@ pub fn validate_thread_jobs(state: &ParseState<'_>) -> Result<()> {
     let Some(value) = state.common.invalid_thread_jobs.as_deref() else {
         return Ok(());
     };
-    if state
-        .macho
-        .lld_lto
-        .iter()
-        .any(|(arg, _)| arg.split('=').next() == Some("--thinlto-jobs"))
-    {
+    if state.macho.lld_lto.iter().any(|(arg, _)| arg.split('=').next() == Some("--thinlto-jobs")) {
         return Ok(());
     }
     anyhow::bail!("--thinlto-jobs: invalid job count: {value}")
@@ -182,17 +134,10 @@ pub fn validate_thread_jobs(state: &ParseState<'_>) -> Result<()> {
 
 /// ld.lld aliases name linker-owned artifacts rather than LLVMgold side effects.
 #[cold]
-fn plugin_alias<'a>(
-    arg: &str,
-    argv: &mut impl Iterator<Item = &'a str>,
-    state: &mut ParseState<'_>,
-) -> Result<bool> {
+fn plugin_alias<'a>(arg: &str, argv: &mut impl Iterator<Item = &'a str>, state: &mut ParseState<'_>) -> Result<bool> {
     let option = if matches!(arg, "--plugin-opt" | "-plugin-opt") {
         bald_args_values::required_value(argv, arg)?
-    } else if let Some(value) = arg
-        .strip_prefix("--plugin-opt=")
-        .or_else(|| arg.strip_prefix("-plugin-opt="))
-    {
+    } else if let Some(value) = arg.strip_prefix("--plugin-opt=").or_else(|| arg.strip_prefix("-plugin-opt=")) {
         value
     } else {
         return Ok(false);

@@ -20,20 +20,11 @@ impl RegularWindows {
         Self::with_width(first, stride, count, 8, len)
     }
 
-    pub fn with_width(
-        first: usize,
-        stride: usize,
-        count: usize,
-        width: usize,
-        len: usize,
-    ) -> Option<Self> {
+    pub fn with_width(first: usize, stride: usize, count: usize, width: usize, len: usize) -> Option<Self> {
         if !matches!(width, 4 | 8)
             || count & FOUR_BYTE != 0
             || stride < width
-            || first
-                .checked_add(stride.checked_mul(count.checked_sub(1)?)?)?
-                .checked_add(width)?
-                > len
+            || first.checked_add(stride.checked_mul(count.checked_sub(1)?)?)?.checked_add(width)? > len
         {
             return None;
         }
@@ -146,10 +137,7 @@ impl WindowView<'_> {
             Self::Explicit(windows) => windows.get(index).copied(),
             Self::Regular(windows) => (index < (windows.count & !FOUR_BYTE)).then(|| {
                 let start = windows.first + index * windows.stride;
-                PatchWindow {
-                    start,
-                    end: start + windows.width(),
-                }
+                PatchWindow { start, end: start + windows.width() }
             }),
         }
     }

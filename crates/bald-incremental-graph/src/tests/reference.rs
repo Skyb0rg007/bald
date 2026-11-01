@@ -18,22 +18,13 @@ pub(super) fn update_indexed(
             let mut targets: Vec<_> = edges[i].iter().map(|&j| ids[j]).collect();
             targets.sort_unstable();
             targets.dedup();
-            Node {
-                id,
-                edges: targets,
-                root: roots[i],
-                live: false,
-            }
+            Node { id, edges: targets, root: roots[i], live: false }
         })
         .collect();
     if previous.is_empty() {
         // Every node is dirty on a cold graph. Walk dense indices directly,
         // without allocating a union graph or hashing a dirty set.
-        let mut queue: Vec<_> = roots
-            .iter()
-            .enumerate()
-            .filter_map(|(i, &root)| root.then_some(i))
-            .collect();
+        let mut queue: Vec<_> = roots.iter().enumerate().filter_map(|(i, &root)| root.then_some(i)).collect();
         while let Some(i) = queue.pop() {
             if !std::mem::replace(&mut nodes[i].live, true) {
                 queue.extend(&edges[i]);
@@ -51,10 +42,7 @@ pub(super) fn update_indexed(
     }
     for node in &nodes {
         union.entry(node.id).or_default().extend(&node.edges);
-        if old
-            .get(&node.id)
-            .is_none_or(|old| old.root != node.root || old.edges != node.edges)
-        {
+        if old.get(&node.id).is_none_or(|old| old.root != node.root || old.edges != node.edges) {
             changed.push(node.id);
         }
     }
@@ -94,12 +82,7 @@ pub(super) fn update_indexed(
     while let Some(i) = queue.pop() {
         nodes[i].live = true;
         if !std::mem::replace(&mut visited[i], true) {
-            queue.extend(
-                edges[i]
-                    .iter()
-                    .copied()
-                    .filter(|&j| dirty.contains(&nodes[j].id)),
-            );
+            queue.extend(edges[i].iter().copied().filter(|&j| dirty.contains(&nodes[j].id)));
         }
     }
     (nodes, reused)

@@ -6,13 +6,7 @@ use super::*;
 /// shared library with bald and `script` (none when empty) plus `flags`, and
 /// return the defined dynamic symbols as `BIND NAME@VERSION` lines, or the
 /// link's stderr when it fails.
-fn link_versioned(
-    t: &TestDir,
-    name: &str,
-    source: &str,
-    script: &str,
-    flags: &[&str],
-) -> Result<String, String> {
+fn link_versioned(t: &TestDir, name: &str, source: &str, script: &str, flags: &[&str]) -> Result<String, String> {
     let compiler = if name.ends_with(".cc") { "c++" } else { "cc" };
     let object = compile_with(t, compiler, &["-fPIC"], name, source);
     let library = t.path(&format!("{name}.so"));
@@ -53,10 +47,7 @@ fn symver_names_are_hidden_only_by_their_own_version_node() {
     // V1's `local: *` hides foo@V1, which belongs to V1, but not foo@@V2:
     // a wildcard in one node never reaches another node's versioned name.
     let script = "V1 { global: bar; local: *; };\nV2 { } V1;\n";
-    assert_eq!(
-        link_versioned(&t, "own.c", TWO_VERSIONS, script, &[]).unwrap(),
-        "GLOBAL bar@@V1\nGLOBAL foo@@V2"
-    );
+    assert_eq!(link_versioned(&t, "own.c", TWO_VERSIONS, script, &[]).unwrap(), "GLOBAL bar@@V1\nGLOBAL foo@@V2");
     // The node's own `global:` patterns keep the name despite its `local: *`.
     let script = "V1 { global: bar; foo; local: *; };\nV2 { } V1;\n";
     assert_eq!(
@@ -98,10 +89,7 @@ fn symver_definition_needs_a_declared_version() {
     // Neither a script lacking the node nor no script at all declares VER_X.
     for (name, script) in [("node.c", "VER_1 { global: bar; };\n"), ("none.c", "")] {
         let error = link_versioned(&t, name, source, script, &[]).unwrap_err();
-        assert!(
-            error.contains("version node not found for symbol foo@@VER_X"),
-            "{error}"
-        );
+        assert!(error.contains("version node not found for symbol foo@@VER_X"), "{error}");
     }
 }
 
@@ -122,22 +110,10 @@ fn unresolved_versioned_references_are_errors_even_when_weak() {
     let error = link_versioned(&t, "strong.c", &strong, "", &[]).unwrap_err();
     assert!(error.contains("undefined symbol: foo@VER_NOPE"), "{error}");
     let main = t.path("main.c");
-    std::fs::write(
-        &main,
-        format!("{reference}int main(void) {{ return foo_ref ? foo_ref() : 7; }}\n"),
-    )
-    .unwrap();
-    let output = with_bald("cc", &t)
-        .arg("-o")
-        .arg(t.path("main"))
-        .arg(&main)
-        .output()
-        .unwrap();
+    std::fs::write(&main, format!("{reference}int main(void) {{ return foo_ref ? foo_ref() : 7; }}\n")).unwrap();
+    let output = with_bald("cc", &t).arg("-o").arg(t.path("main")).arg(&main).output().unwrap();
     let stderr = String::from_utf8_lossy(&output.stderr);
-    assert!(
-        !output.status.success() && stderr.contains("undefined symbol: foo@VER_NOPE"),
-        "{stderr}"
-    );
+    assert!(!output.status.success() && stderr.contains("undefined symbol: foo@VER_NOPE"), "{stderr}");
 }
 
 #[test]
@@ -150,15 +126,9 @@ fn default_symver_versions_only_what_the_script_leaves_unversioned() {
     let flags = ["-Wl,--default-symver", "-Wl,-soname,libx.so"];
     // The script's `local: *` still hides bar; the soname is not a `global: *`.
     let script = "V1 { global: foo; local: *; };\n";
-    assert_eq!(
-        link_versioned(&t, "hidden.c", source, script, &flags).unwrap(),
-        "GLOBAL foo@@V1"
-    );
+    assert_eq!(link_versioned(&t, "hidden.c", source, script, &flags).unwrap(), "GLOBAL foo@@V1");
     let script = "V1 { global: foo; };\n";
-    assert_eq!(
-        link_versioned(&t, "open.c", source, script, &flags).unwrap(),
-        "GLOBAL bar@@libx.so\nGLOBAL foo@@V1"
-    );
+    assert_eq!(link_versioned(&t, "open.c", source, script, &flags).unwrap(), "GLOBAL bar@@libx.so\nGLOBAL foo@@V1");
 }
 
 #[test]
@@ -177,10 +147,7 @@ fn one_name_has_one_default_version() {
     // second export of it (lld; GNU ld exports bar twice, both default).
     let source = "int bar(void) { return 1; }\n__asm__(\".symver bar, bar@@V2\");\n\
         int callbar(void) { return bar(); }\n";
-    assert_eq!(
-        link_versioned(&t, "same.c", source, script, &[]).unwrap(),
-        "GLOBAL bar@@V2\nGLOBAL callbar@@V1"
-    );
+    assert_eq!(link_versioned(&t, "same.c", source, script, &[]).unwrap(), "GLOBAL bar@@V2\nGLOBAL callbar@@V1");
 }
 
 #[test]
@@ -191,10 +158,7 @@ fn extern_cpp_patterns_fall_back_to_names_that_do_not_demangle() {
     let t = TestDir::new();
     let source = "int main_api(void) { return 1; }\nint other(void) { return 2; }\n";
     let script = "V { global: extern \"C++\" { main_api; }; local: *; };\n";
-    assert_eq!(
-        link_versioned(&t, "plain.c", source, script, &[]).unwrap(),
-        "GLOBAL main_api@@V"
-    );
+    assert_eq!(link_versioned(&t, "plain.c", source, script, &[]).unwrap(), "GLOBAL main_api@@V");
 }
 
 #[test]
@@ -233,10 +197,7 @@ fn extern_cpp_patterns_match_libiberty_special_names() {
 /// `.symtab` binding of `name` and the table's `sh_info`.
 fn symtab_binding(path: &std::path::Path, name: &str) -> (String, usize, usize) {
     let symbols = readelf_stdout(&["-sW"], path);
-    let symtab = symbols
-        .split("Symbol table '.symtab'")
-        .nth(1)
-        .unwrap_or_else(|| panic!("no .symtab:\n{symbols}"));
+    let symtab = symbols.split("Symbol table '.symtab'").nth(1).unwrap_or_else(|| panic!("no .symtab:\n{symbols}"));
     let line = symtab
         .lines()
         .find(|line| line.split_whitespace().nth(7) == Some(name))
@@ -271,13 +232,7 @@ fn hidden_and_script_local_definitions_are_local_in_symtab() {
     for (output, extra) in [("local.exe", &[][..]), ("liblocal.so", &["-shared"][..])] {
         let path = t.path(output);
         output_ok(
-            with_bald("cc", &t)
-                .args(extra)
-                .arg("-o")
-                .arg(&path)
-                .arg(&object)
-                .arg(&script)
-                .arg("-Wl,--emit-relocs"),
+            with_bald("cc", &t).args(extra).arg("-o").arg(&path).arg(&object).arg(&script).arg("-Wl,--emit-relocs"),
             "link",
         );
         // As in GNU ld and lld: hidden, internal and script-local definitions
@@ -292,19 +247,13 @@ fn hidden_and_script_local_definitions_are_local_in_symtab() {
         ] {
             let (bound, index, info) = symtab_binding(&path, name);
             assert_eq!(bound, binding, "{output}: {name}");
-            assert_eq!(
-                index < info,
-                binding == "LOCAL",
-                "{output}: {name} at {index}, sh_info {info}"
-            );
+            assert_eq!(index < info, binding == "LOCAL", "{output}: {name} at {index}, sh_info {info}");
         }
         // --emit-relocs records still name the symbols they did.
         let relocations = readelf_stdout(&["-rW"], &path);
         for name in ["hid", "intern", "loc1", "prot"] {
             assert!(
-                relocations
-                    .lines()
-                    .any(|line| line.contains(&format!(" {name} - 4"))),
+                relocations.lines().any(|line| line.contains(&format!(" {name} - 4"))),
                 "{output}: no relocation names {name}:\n{relocations}"
             );
         }
@@ -315,10 +264,7 @@ fn hidden_and_script_local_definitions_are_local_in_symtab() {
     // A relocatable output keeps them global for the next link.
     let relocatable = t.path("local.r.o");
     output_ok(
-        Command::new(bald_test_support_base::bald_executable())
-            .args(["-r", "-o"])
-            .arg(&relocatable)
-            .arg(&object),
+        Command::new(bald_test_support_base::bald_executable()).args(["-r", "-o"]).arg(&relocatable).arg(&object),
         "bald -r",
     );
     assert_eq!(symtab_binding(&relocatable, "hid").0, "GLOBAL");
@@ -338,28 +284,12 @@ fn relocatable_links_keep_unprovided_versioned_references() {
         int main(void) { char b[3]; return cp(b, \"ok\", 3) == b ? 0 : 1; }\n";
     let object = compile_with(&t, "cc", &["-fPIC"], "pin.c", source);
     let relocated = t.path("pin-r.o");
-    let output = Command::new(bald_executable())
-        .arg("-r")
-        .arg(&object)
-        .arg("-o")
-        .arg(&relocated)
-        .output()
-        .unwrap();
+    let output = Command::new(bald_executable()).arg("-r").arg(&object).arg("-o").arg(&relocated).output().unwrap();
     assert_success(&output);
     let symbols = readelf_stdout(&["-sW"], &relocated);
-    assert!(
-        symbols
-            .lines()
-            .any(|line| line.contains(" UND ") && line.ends_with(" memcpy@GLIBC_2.2.5")),
-        "{symbols}"
-    );
+    assert!(symbols.lines().any(|line| line.contains(" UND ") && line.ends_with(" memcpy@GLIBC_2.2.5")), "{symbols}");
     let exe = t.path("pin");
-    let output = with_bald("cc", &t)
-        .arg("-o")
-        .arg(&exe)
-        .arg(&relocated)
-        .output()
-        .unwrap();
+    let output = with_bald("cc", &t).arg("-o").arg(&exe).arg(&relocated).output().unwrap();
     assert_success(&output);
     assert!(run(&exe).status.success());
     // A shared library still cannot import it unversioned, even when told
@@ -374,10 +304,7 @@ fn relocatable_links_keep_unprovided_versioned_references() {
         &["-nostdlib", "-Wl,--unresolved-symbols=ignore-all"],
     )
     .unwrap_err();
-    assert!(
-        error.contains("undefined symbol: memcpy@GLIBC_NOPE"),
-        "{error}"
-    );
+    assert!(error.contains("undefined symbol: memcpy@GLIBC_NOPE"), "{error}");
 }
 
 #[test]
@@ -418,27 +345,11 @@ fn compat_symver_replaces_the_plain_definition() {
         __asm__(\".symver foo, foo@V1\");\n\
         int bar(void) { return 2; }\n";
     for (name, script, want) in [
-        (
-            "bound.c",
-            "V1 { global: foo; bar; local: *; };",
-            "GLOBAL bar@@V1\nGLOBAL foo@V1",
-        ),
-        (
-            "unbound.c",
-            "V1 { global: bar; };",
-            "GLOBAL bar@@V1\nGLOBAL foo@V1",
-        ),
-        (
-            "elsewhere.c",
-            "V2 { global: foo; }; V1 { global: bar; };",
-            "GLOBAL bar@@V1\nGLOBAL foo@V1",
-        ),
+        ("bound.c", "V1 { global: foo; bar; local: *; };", "GLOBAL bar@@V1\nGLOBAL foo@V1"),
+        ("unbound.c", "V1 { global: bar; };", "GLOBAL bar@@V1\nGLOBAL foo@V1"),
+        ("elsewhere.c", "V2 { global: foo; }; V1 { global: bar; };", "GLOBAL bar@@V1\nGLOBAL foo@V1"),
     ] {
-        assert_eq!(
-            link_versioned(&t, name, source, script, &[]).unwrap(),
-            want,
-            "{script}"
-        );
+        assert_eq!(link_versioned(&t, name, source, script, &[]).unwrap(), want, "{script}");
     }
 }
 
@@ -466,20 +377,10 @@ fn compat_symver_keeps_a_different_plain_definition() {
         "int foo(void) { return 2; }\nint callfoo(void) { return foo(); }\n",
     );
     let main = t.path("main.c");
-    std::fs::write(
-        &main,
-        "int callfoo(void);\nint main(void) { return callfoo(); }\n",
-    )
-    .unwrap();
+    std::fs::write(&main, "int callfoo(void);\nint main(void) { return callfoo(); }\n").unwrap();
     for (script, want) in [
-        (
-            "V1 { global: foo; callfoo; local: *; };",
-            "GLOBAL callfoo@@V1\nGLOBAL foo@V1",
-        ),
-        (
-            "V1 { global: *; };",
-            "GLOBAL callfoo@@V1\nGLOBAL foo@@V1\nGLOBAL foo@V1\nGLOBAL foo_old@@V1",
-        ),
+        ("V1 { global: foo; callfoo; local: *; };", "GLOBAL callfoo@@V1\nGLOBAL foo@V1"),
+        ("V1 { global: *; };", "GLOBAL callfoo@@V1\nGLOBAL foo@@V1\nGLOBAL foo@V1\nGLOBAL foo_old@@V1"),
     ] {
         let map = t.path("v.map");
         std::fs::write(&map, script).unwrap();
@@ -493,11 +394,7 @@ fn compat_symver_keeps_a_different_plain_definition() {
         );
         assert_eq!(dynsym_defined(&library), want, "{script}");
         let ran = run_against(&t, &main, "v");
-        assert_eq!(
-            ran.status.code(),
-            Some(2),
-            "{script}: callfoo reached foo@V1"
-        );
+        assert_eq!(ran.status.code(), Some(2), "{script}: callfoo reached foo@V1");
     }
 }
 
@@ -517,35 +414,19 @@ fn relocatable_link_keeps_a_reference_beside_its_default_version() {
         "v2.c",
         "int foo_v2(void) { return 2; }\n__asm__(\".symver foo_v2, foo@@V2\");\n",
     );
-    let user = compile_with(
-        &t,
-        "cc",
-        &["-fPIC"],
-        "user.c",
-        "int foo(void);\nint c2(void) { return foo(); }\n",
-    );
+    let user = compile_with(&t, "cc", &["-fPIC"], "user.c", "int foo(void);\nint c2(void) { return foo(); }\n");
     let partial = t.path("partial.o");
-    checked(
-        Command::new(bald_executable())
-            .args(["-r", "-o"])
-            .arg(&partial)
-            .args([&v2, &user]),
-    );
+    checked(Command::new(bald_executable()).args(["-r", "-o"]).arg(&partial).args([&v2, &user]));
     let symbols = readelf_stdout(&["-sW"], &partial);
     let foo: Vec<String> = symbols
         .lines()
         .filter_map(|line| {
             let fields: Vec<&str> = line.split_whitespace().collect();
-            (fields.len() >= 8 && fields[7].starts_with("foo"))
-                .then(|| format!("{} {}", fields[6], fields[7]))
+            (fields.len() >= 8 && fields[7].starts_with("foo")).then(|| format!("{} {}", fields[6], fields[7]))
         })
         .collect();
     assert!(foo.iter().any(|s| s == "UND foo"), "{symbols}");
-    assert!(
-        !foo.iter()
-            .any(|s| s.ends_with(" foo") && !s.starts_with("UND")),
-        "{symbols}"
-    );
+    assert!(!foo.iter().any(|s| s.ends_with(" foo") && !s.starts_with("UND")), "{symbols}");
     let map = t.path("v2.map");
     std::fs::write(&map, "V2 { global: *; };").unwrap();
     // Each linker takes the partial link, GNU ld included when installed.

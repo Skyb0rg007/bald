@@ -4,8 +4,8 @@ use bald_input_name::NameHashKeys;
 use bald_input_storage::LinkStorage;
 use bald_input_types::{FileRef, GlobalId, SymbolValue};
 use bald_resolve_types::{
-    Definition, Global, ProvideActivation, RANK_STRONG, RANK_UNDEF, Shard, intern_extra,
-    lookup_gidx, start_stop_target, tls_mismatch,
+    Definition, Global, ProvideActivation, RANK_STRONG, RANK_UNDEF, Shard, intern_extra, lookup_gidx,
+    start_stop_target, tls_mismatch,
 };
 use bald_script_gc_roots::ScriptReads;
 use bald_script_sections::{Command, SecCommand, Sections};
@@ -31,18 +31,9 @@ fn capture_provides<'a, 'link: 'a>(
     let mut blocked = FxHashSet::default();
     let mut work = inputs.script_reads.always.clone();
     work.extend(inputs.undefined.iter().map(|name| name.as_bytes()));
-    let provided_names: FxHashSet<_> = inputs
-        .script_reads
-        .provides
-        .iter()
-        .map(|(name, _)| *name)
-        .collect();
-    let lazy: FxHashSet<_> = inputs
-        .lazy_definitions
-        .iter()
-        .copied()
-        .filter(|name| provided_names.contains(name))
-        .collect();
+    let provided_names: FxHashSet<_> = inputs.script_reads.provides.iter().map(|(name, _)| *name).collect();
+    let lazy: FxHashSet<_> =
+        inputs.lazy_definitions.iter().copied().filter(|name| provided_names.contains(name)).collect();
     // A default-version definition also defines its unversioned lookup name.
     // Build this index once, rather than scanning globals per PROVIDE.
     let versioned = inputs.files.iter().any(|file| file.versioned_globals);
@@ -51,29 +42,15 @@ fn capture_provides<'a, 'link: 'a>(
         .take(if versioned { globals.len() } else { 0 })
         .filter(|g| g.rank != RANK_UNDEF)
         .map(|g| g.name)
-        .chain(
-            inputs
-                .just_symbols
-                .0
-                .iter()
-                .map(|symbol| symbol.name.as_slice()),
-        )
-        .filter_map(|name| {
-            name.windows(2)
-                .position(|w| w == b"@@")
-                .map(|at| &name[..at])
-        })
+        .chain(inputs.just_symbols.0.iter().map(|symbol| symbol.name.as_slice()))
+        .filter_map(|name| name.windows(2).position(|w| w == b"@@").map(|at| &name[..at]))
         .filter(|name| provided_names.contains(name))
         .collect();
     for &(name, _) in &inputs.script_reads.provides {
         let global = lookup_gidx(shards, keys, name).map(|index| &globals[index.index()]);
         if defaults.contains(name)
             || global.is_some_and(|global| global.rank != RANK_UNDEF)
-            || inputs
-                .just_symbols
-                .0
-                .iter()
-                .any(|symbol| symbol.name == name)
+            || inputs.just_symbols.0.iter().any(|symbol| symbol.name == name)
         {
             blocked.insert(name);
         } else if lazy.contains(name)
@@ -161,10 +138,7 @@ pub fn inject<'link>(
         && inputs.undefined.is_empty()
         && inputs.version_nodes.is_empty()
     {
-        return Injected {
-            originals: FxHashMap::default(),
-            provides: ProvideActivation::Resolved,
-        };
+        return Injected { originals: FxHashMap::default(), provides: ProvideActivation::Resolved };
     }
     let provides = capture_provides(&inputs, globals, shards, name_hash_keys);
     let mut originals = FxHashMap::default();
@@ -178,11 +152,8 @@ pub fn inject<'link>(
             .chain(inputs.aliases.iter().map(|(name, _)| name.as_bytes()))
             .chain(inputs.script_symbols.iter().map(|(name, ..)| *name))
         {
-            if let Some((provider, symbol)) = inputs
-                .dsos
-                .iter()
-                .enumerate()
-                .find_map(|(i, dso)| dso.defs.get(name).map(|symbol| (i, symbol)))
+            if let Some((provider, symbol)) =
+                inputs.dsos.iter().enumerate().find_map(|(i, dso)| dso.defs.get(name).map(|symbol| (i, symbol)))
             {
                 let index = intern_extra(shards, globals, name_hash_keys, arena.aligned_copy(name));
                 if globals[index.index()].rank != RANK_UNDEF {
@@ -205,12 +176,7 @@ pub fn inject<'link>(
             let name = arena.aligned_copy(name.as_bytes());
             let index = intern_extra(shards, globals, name_hash_keys, name);
             let global = &mut globals[index.index()];
-            global.def = Definition::Absolute {
-                value: *value,
-                size: 0,
-                sym_type: 0,
-                version_name: false,
-            };
+            global.def = Definition::Absolute { value: *value, size: 0, sym_type: 0, version_name: false };
             global.value = SymbolValue::resolved(*value);
             global.rank = RANK_STRONG;
         }
@@ -221,12 +187,7 @@ pub fn inject<'link>(
             let global = &mut globals[index.index()];
             let files = inputs.files;
             if let Some(message) = crate::bind_just_symbol(global, symbol, files, gnu) {
-                bald_args_diagnostics::report_duplicate(
-                    inputs.duplicate_warnings,
-                    errors,
-                    message,
-                    inputs.lld,
-                );
+                bald_args_diagnostics::report_duplicate(inputs.duplicate_warnings, errors, message, inputs.lld);
             }
             if let Definition::Absolute { sym_type, .. } = global.def
                 && tls_mismatch(global.tls, sym_type == STT_TLS)
@@ -254,11 +215,9 @@ pub fn inject<'link>(
                 if lookup_gidx(shards, name_hash_keys, name).is_none()
                     && inputs.dsos.iter().chain(inputs.needed).any(|d| {
                         d.defs.contains_key(name)
-                            || d.refs.iter().any(|r| {
-                                r.kind != bald_dynamic::DsoRefKind::Needed
-                                    && !r.versioned
-                                    && r.name == name
-                            })
+                            || d.refs
+                                .iter()
+                                .any(|r| r.kind != bald_dynamic::DsoRefKind::Needed && !r.versioned && r.name == name)
                     })
                 {
                     intern_extra(shards, globals, name_hash_keys, arena.aligned_copy(name));
@@ -282,10 +241,8 @@ pub fn inject<'link>(
                 let name = arena.aligned_copy(name);
                 let index = intern_extra(shards, globals, name_hash_keys, name);
                 let global = &mut globals[index.index()];
-                if !matches!(
-                    global.def,
-                    Definition::LinkerDefined | Definition::WeakUndef | Definition::DeferredUndef
-                ) {
+                if !matches!(global.def, Definition::LinkerDefined | Definition::WeakUndef | Definition::DeferredUndef)
+                {
                     originals.entry(index).or_insert(global.def);
                 }
                 global.def = Definition::LinkerDefined;
@@ -317,13 +274,7 @@ pub fn inject<'link>(
                     work.extend(read);
                 }
             }
-            assigned.extend(
-                inputs
-                    .script_symbols
-                    .iter()
-                    .filter(|(_, provide, _)| !provide)
-                    .map(|(name, ..)| *name),
-            );
+            assigned.extend(inputs.script_symbols.iter().filter(|(_, provide, _)| !provide).map(|(name, ..)| *name));
             while let Some(name) = work.pop() {
                 if taken.contains(name)
                     || assigned.contains(name)
@@ -368,22 +319,16 @@ pub fn inject<'link>(
                 if existing.is_some_and(|index| {
                     !matches!(
                         globals[index.index()].def,
-                        Definition::WeakUndef
-                            | Definition::DeferredUndef
-                            | Definition::Dynamic { .. }
+                        Definition::WeakUndef | Definition::DeferredUndef | Definition::Dynamic { .. }
                     )
                 }) || !inputs.dsos.iter().any(|dso| dso.defs.contains_key(name))
                 {
                     continue;
                 }
-                let index = existing.unwrap_or_else(|| {
-                    intern_extra(shards, globals, name_hash_keys, arena.aligned_copy(name))
-                });
+                let index =
+                    existing.unwrap_or_else(|| intern_extra(shards, globals, name_hash_keys, arena.aligned_copy(name)));
                 let global = &mut globals[index.index()];
-                if !matches!(
-                    global.strong_ref,
-                    Some(bald_resolve_types::StrongReference::File(_))
-                ) {
+                if !matches!(global.strong_ref, Some(bald_resolve_types::StrongReference::File(_))) {
                     global.strong_ref = Some(bald_resolve_types::StrongReference::Expression);
                 }
                 if let Definition::Dynamic { weak, .. } = &mut global.def {
@@ -394,9 +339,7 @@ pub fn inject<'link>(
 
         // Inspect the syntax once before growing the existing value-pass set.
         // Keep lookahead bookkeeping out of the per-assignment visibility loop.
-        let script = inputs
-            .script
-            .filter(|script| hidden_provides(Some(*script)).next().is_some());
+        let script = inputs.script.filter(|script| hidden_provides(Some(*script)).next().is_some());
         if script.is_some() {
             assigned.extend(
                 inputs
@@ -406,10 +349,9 @@ pub fn inject<'link>(
                     .map(|(name, ..)| *name),
             );
         }
-        let hidden_provides = hidden_provides(script.filter(|_| !assigned.is_empty()))
-            .filter(|&(name, _, _)| assigned.contains(name));
-        for (name, provide, hidden) in inputs.script_symbols.iter().copied().chain(hidden_provides)
-        {
+        let hidden_provides =
+            hidden_provides(script.filter(|_| !assigned.is_empty())).filter(|&(name, _, _)| assigned.contains(name));
+        for (name, provide, hidden) in inputs.script_symbols.iter().copied().chain(hidden_provides) {
             if hidden
                 && let Some(index) = lookup_gidx(shards, name_hash_keys, name)
                 && (!provide
@@ -418,11 +360,7 @@ pub fn inject<'link>(
                     || !inputs.lld && globals[index.index()].rank != RANK_UNDEF)
             {
                 let visibility = &mut globals[index.index()].visibility;
-                *visibility = if *visibility == 0 {
-                    2
-                } else {
-                    (*visibility).min(2)
-                };
+                *visibility = if *visibility == 0 { 2 } else { (*visibility).min(2) };
             }
         }
     });
@@ -436,25 +374,17 @@ pub fn inject<'link>(
             .chain(inputs.defsyms.iter().map(|(name, _)| name.as_bytes()))
             .chain(inputs.aliases.iter().map(|(name, _)| name.as_bytes()));
         for name in overwritten {
-            if inputs
-                .script_reads
-                .provides
-                .iter()
-                .any(|(provided, _)| *provided == name)
+            if inputs.script_reads.provides.iter().any(|(provided, _)| *provided == name)
                 && let Some(index) = lookup_gidx(shards, name_hash_keys, name)
             {
-                decisions.insert(
-                    globals[index.index()].name,
-                    provides.as_ref().is_some_and(|names| names.contains(name)),
-                );
+                decisions
+                    .insert(globals[index.index()].name, provides.as_ref().is_some_and(|names| names.contains(name)));
             }
         }
     }
     // GNU final passes see library demand too. Retain it separately from
     // expression-only demand without growing the hot global-symbol record.
-    if !inputs.lld
-        && !inputs.script_reads.provides.is_empty()
-        && (!inputs.dsos.is_empty() || !inputs.needed.is_empty())
+    if !inputs.lld && !inputs.script_reads.provides.is_empty() && (!inputs.dsos.is_empty() || !inputs.needed.is_empty())
     {
         let queried: FxHashSet<_> = inputs
             .script_reads
@@ -480,19 +410,12 @@ pub fn inject<'link>(
                 decisions.insert(globals[index.index()].name, true);
             }
         };
-        for dso in inputs
-            .dsos
-            .iter()
-            .chain(inputs.needed)
-            .filter(|_| !queried.is_empty())
-        {
+        for dso in inputs.dsos.iter().chain(inputs.needed).filter(|_| !queried.is_empty()) {
             for &name in queried.iter().filter(|&&name| dso.defs.contains_key(name)) {
                 remember(name);
             }
             for reference in &dso.refs {
-                if reference.kind != bald_dynamic::DsoRefKind::Needed
-                    && queried.contains(reference.name)
-                {
+                if reference.kind != bald_dynamic::DsoRefKind::Needed && queried.contains(reference.name) {
                     remember(reference.name);
                 }
             }
@@ -513,10 +436,7 @@ pub fn inject<'link>(
     } else {
         ProvideActivation::Overrides(Box::new(decisions))
     };
-    Injected {
-        originals,
-        provides,
-    }
+    Injected { originals, provides }
 }
 
 /// Raw hidden nodes, including PROVIDEs ignored by effective value selection.
@@ -532,8 +452,7 @@ fn hidden_provides(script: Option<&Sections>) -> impl Iterator<Item = (&[u8], bo
                     Command::Output(output) => (None, &output.body),
                     Command::Discard(_) | Command::Assert(..) => (None, &[]),
                 };
-                top.into_iter()
-                    .chain(body.iter().filter_map(SecCommand::assign))
+                top.into_iter().chain(body.iter().filter_map(SecCommand::assign))
             })
             .filter(|a| a.provide && a.hidden && !a.is_dot())
             .map(|a| (a.name.as_bytes(), true, true))

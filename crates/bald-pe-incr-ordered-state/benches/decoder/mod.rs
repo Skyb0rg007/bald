@@ -12,19 +12,9 @@ fn fixture(count: usize, width: usize, shape: &str) -> (Vec<u8>, Vec<Row>, usize
             alignment: 1 << (i % 5),
             offset: (1u64 << 40) + i as u64 * 16,
             len: if i % 7 == 0 { 0 } else { 8 },
-            key: if shape == "wide" {
-                vec![0xfe; 256]
-            } else {
-                format!("key-{i:08}\0").into_bytes()
-            },
-            name: if group == 0 {
-                b".tls$M".to_vec()
-            } else {
-                b".CRT$XLM".to_vec()
-            },
-            definitions: (0..width)
-                .map(|j| ((1u128 << 100) + j as u128 * 17, j as u32))
-                .collect(),
+            key: if shape == "wide" { vec![0xfe; 256] } else { format!("key-{i:08}\0").into_bytes() },
+            name: if group == 0 { b".tls$M".to_vec() } else { b".CRT$XLM".to_vec() },
+            definitions: (0..width).map(|j| ((1u128 << 100) + j as u128 * 17, j as u32)).collect(),
         })
         .collect();
     let mut bytes = Vec::new();

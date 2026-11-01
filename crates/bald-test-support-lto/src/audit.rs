@@ -33,16 +33,8 @@ impl Toolchain {
         let executable = std::env::current_exe().unwrap();
         // Keep helper builds out of deps, and share the ordinary profile lock.
         let directory = executable.parent().unwrap();
-        let profile = if directory.ends_with("deps") {
-            directory.parent().unwrap()
-        } else {
-            directory
-        };
+        let profile = if directory.ends_with("deps") { directory.parent().unwrap() } else { directory };
         let helper = native_helper(&profile.join("bald"))?;
-        Some(Self {
-            library,
-            helper,
-            clang,
-        })
+        Some(Self { library, helper, clang })
     }
 }

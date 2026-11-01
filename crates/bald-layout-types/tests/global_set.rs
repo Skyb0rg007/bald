@@ -24,9 +24,7 @@ fn membership_and_iteration_match_a_sorted_set_across_representation_boundary() 
         (4103, 65536),
         (32768, 65536),
     ] {
-        let indices: Vec<_> = (0..members)
-            .map(|i| GlobalId::from_usize_unchecked((i * 7919) % globals))
-            .collect();
+        let indices: Vec<_> = (0..members).map(|i| GlobalId::from_usize_unchecked((i * 7919) % globals)).collect();
         let mut expected: Vec<_> = indices.iter().map(|id| id.index()).collect();
         expected.sort_unstable();
         expected.dedup();
@@ -36,10 +34,7 @@ fn membership_and_iteration_match_a_sorted_set_across_representation_boundary() 
         actual.sort_unstable();
         assert_eq!(actual, expected);
         for i in 0..globals {
-            assert_eq!(
-                set.contains(&GlobalId::from_usize_unchecked(i)),
-                expected.binary_search(&i).is_ok()
-            );
+            assert_eq!(set.contains(&GlobalId::from_usize_unchecked(i)), expected.binary_search(&i).is_ok());
         }
         let cloned = set.clone();
         if let (GlobalSet::Dense(first), GlobalSet::Dense(second)) = (&set, &cloned) {

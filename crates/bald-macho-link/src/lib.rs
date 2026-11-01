@@ -13,25 +13,19 @@ use bald_macho_discover::{Discovery, DiscoveryInputs, discover};
 use bald_macho_dylib::MachoDylib;
 use bald_macho_exports::{WeakDefinitionInputs, interposable_definitions, weak_definitions};
 use bald_macho_finish::{
-    FinishConfig, FinishContext, FinishDynamic, FinishFixups, FinishImage, FinishInput, FinishLink,
-    FinishPolicies, finish,
+    FinishConfig, FinishContext, FinishDynamic, FinishFixups, FinishImage, FinishInput, FinishLink, FinishPolicies,
+    finish,
 };
 use bald_macho_finish_emit::{EmitCommandOptions, EmitOptions, EmitSymbolOptions};
 use bald_macho_input::MachoObject;
-use bald_macho_layout::{
-    ImageLayout, LayoutOptions, LayoutRequest, layout_reusing as layout_image,
-};
+use bald_macho_layout::{ImageLayout, LayoutOptions, LayoutRequest, layout_reusing as layout_image};
 use bald_macho_patch_snapshot::record::{IncrementalSource, PatchSource};
 use bald_macho_prepare::{PrepareOptions, Prepared, prepare};
 
 use bald_macho_core::MachoOpts;
 
-use bald_macho_link_image::addresses::{
-    AddressImage, AddressImports, AddressOptions, AddressRequest, AddressSymbols,
-};
-use bald_macho_link_image::image::{
-    BuiltImage, ImageLink, ImageOptions, ImageRequest, ImageSynthetics,
-};
+use bald_macho_link_image::addresses::{AddressImage, AddressImports, AddressOptions, AddressRequest, AddressSymbols};
+use bald_macho_link_image::image::{BuiltImage, ImageLink, ImageOptions, ImageRequest, ImageSynthetics};
 use bald_macho_link_synthetics::SyntheticRequest;
 
 pub struct LinkedImage<'link> {
@@ -67,20 +61,16 @@ pub fn link<'link>(
     let mut alias_positions = vec![0; aliases.len()];
     let mut hidden_aliases = Vec::new();
     let mut hidden_sources = Vec::new();
-    for (position, object) in objects
-        .iter()
-        .enumerate()
-        .filter(|(_, object)| object.has_indirect_symbols)
-    {
-        for symbol in object.symbols.iter().filter(|symbol| {
-            !symbol.is_stab()
-                && symbol.is_ext()
-                && symbol.n_type_field() == bald_macho_types::N_INDR
-        }) {
+    for (position, object) in objects.iter().enumerate().filter(|(_, object)| object.has_indirect_symbols) {
+        for symbol in object
+            .symbols
+            .iter()
+            .filter(|symbol| !symbol.is_stab() && symbol.is_ext() && symbol.n_type_field() == bald_macho_types::N_INDR)
+        {
             let target = std::str::from_utf8(object.indirect_target(symbol))
                 .context("non-UTF-8 indirect alias target is unsupported")?;
-            let name = std::str::from_utf8(object.sym_name(symbol))
-                .context("non-UTF-8 indirect alias name is unsupported")?;
+            let name =
+                std::str::from_utf8(object.sym_name(symbol)).context("non-UTF-8 indirect alias name is unsupported")?;
             if symbol.is_private_ext() {
                 hidden_sources.push((target.to_owned(), name.to_owned()));
             }
@@ -96,14 +86,9 @@ pub fn link<'link>(
         let mut definitions: rustc_hash::FxHashMap<&[u8], (bool, usize)> = Default::default();
         for (position, object) in objects.iter().enumerate() {
             for symbol in &object.symbols {
-                if !symbol.is_stab()
-                    && symbol.is_ext()
-                    && (symbol.is_defined_sect() || symbol.is_absolute())
-                {
+                if !symbol.is_stab() && symbol.is_ext() && (symbol.is_defined_sect() || symbol.is_absolute()) {
                     let weak = symbol.is_weak_def();
-                    let entry = definitions
-                        .entry(object.sym_name(symbol))
-                        .or_insert((weak, position + 1));
+                    let entry = definitions.entry(object.sym_name(symbol)).or_insert((weak, position + 1));
                     if entry.0 && !weak {
                         *entry = (weak, position + 1);
                     }
@@ -116,16 +101,9 @@ pub fn link<'link>(
             |name| definitions.get(name.as_bytes()).copied(),
             opts.demangle,
         )?;
-        aliases = selected
-            .into_iter()
-            .map(|index| aliases[index].clone())
-            .collect();
-        hidden_aliases.extend(
-            hidden_sources
-                .into_iter()
-                .filter(|pair| aliases.contains(pair))
-                .map(|(_, name)| name.into()),
-        );
+        aliases = selected.into_iter().map(|index| aliases[index].clone()).collect();
+        hidden_aliases
+            .extend(hidden_sources.into_iter().filter(|pair| aliases.contains(pair)).map(|(_, name)| name.into()));
         effective = opts.clone();
         effective.aliases = &aliases;
         if !hidden_aliases.is_empty() {
@@ -194,9 +172,7 @@ pub fn link<'link>(
         .iter()
         .filter(|(_, alias)| {
             live.as_ref().is_none_or(|live| {
-                names
-                    .find(alias.as_bytes())
-                    .is_none_or(|name| live.name_is_referenced(name.index()))
+                names.find(alias.as_bytes()).is_none_or(|name| live.name_is_referenced(name.index()))
             })
         })
         .cloned()
@@ -206,15 +182,11 @@ pub fn link<'link>(
     let opts = &stripped_opts;
     // As ld64, which names the first in its own order.
     if opts.no_weak_imports
-        && let Some(name) = (weak_imports.iter())
-            .filter(|name| import_ordinal.contains_key(name))
-            .map(|&name| &names[name])
-            .min()
+        && let Some(name) =
+            (weak_imports.iter()).filter(|name| import_ordinal.contains_key(name)).map(|&name| &names[name]).min()
     {
         let name = bald_macho_names::diagnostic_symbol(name, opts.demangle);
-        anyhow::bail!(
-            "weak import of symbol '{name}' not supported because of option: -no_weak_imports"
-        );
+        anyhow::bail!("weak import of symbol '{name}' not supported because of option: -no_weak_imports");
     }
     let dylib = mode.is_dylib_like();
     let base = opts.header.base(mode);
@@ -238,11 +210,7 @@ pub fn link<'link>(
     let mut weak_defs = weak_definitions(&weak_inputs);
     // A flat-namespace dylib reaches its own exports as the weak ones,
     // through stubs and bound slots, but bound by flat lookup.
-    let interposable = if opts.flat_namespace {
-        interposable_definitions(&weak_inputs)
-    } else {
-        FxHashSet::default()
-    };
+    let interposable = if opts.flat_namespace { interposable_definitions(&weak_inputs) } else { FxHashSet::default() };
     weak_defs.extend(interposable.iter().copied());
     let Discovery {
         mut stub_names,
@@ -278,19 +246,14 @@ pub fn link<'link>(
     for name in opts.undefined {
         if let Some(id) = names.find(name.as_bytes()) {
             let id = import_aliases.get(&id).copied().unwrap_or(id);
-            if !globals.contains_key(&id)
-                && !commons.contains_key(&id)
-                && import_ordinal.contains_key(&id)
-            {
+            if !globals.contains_key(&id) && !commons.contains_key(&id) && import_ordinal.contains_key(&id) {
                 import_all.insert(id);
             }
         }
     }
     if mode.has_dyld() && !mode.is_dylib_like() {
         let candidates = bald_macho_core::entry_candidates(opts.entry, opts.static_executable);
-        if let Some(name) = candidates
-            .iter()
-            .find_map(|candidate| names.find(candidate.as_bytes()))
+        if let Some(name) = candidates.iter().find_map(|candidate| names.find(candidate.as_bytes()))
             && !globals.contains_key(&name)
             && (flat_ok || import_ordinal.contains_key(&name))
         {
@@ -337,23 +300,10 @@ pub fn link<'link>(
         &mut import_all,
     )?;
     let unused = bald_macho_dylib_plan::unused(dylibs.len(), &import_all, &import_ordinal);
-    let unused_dylibs = (unused.iter())
-        .filter(|_| opts.warn_unused_dylibs)
-        .map(|&index| dylibs[index].install_name.clone())
-        .collect();
-    bald_macho_dylib_plan::weaken_optional(
-        &mut dylib_uses,
-        &import_all,
-        &import_ordinal,
-        &weak_imports,
-    );
-    bald_macho_dylib_plan::strip(
-        &unused,
-        opts.dead_strip_dylibs,
-        &mut dylibs,
-        &mut dylib_uses,
-        &mut import_ordinal,
-    );
+    let unused_dylibs =
+        (unused.iter()).filter(|_| opts.warn_unused_dylibs).map(|&index| dylibs[index].install_name.clone()).collect();
+    bald_macho_dylib_plan::weaken_optional(&mut dylib_uses, &import_all, &import_ordinal, &weak_imports);
+    bald_macho_dylib_plan::strip(&unused, opts.dead_strip_dylibs, &mut dylibs, &mut dylib_uses, &mut import_ordinal);
     let optional_dylibs = if opts.header.incremental {
         dylib_uses
             .iter()
@@ -390,10 +340,7 @@ pub fn link<'link>(
     section_boundaries.complete(&mut out_secs, &opts.header)?;
     // Remapped images cannot place new atoms by their original section names.
     // Synthetic reserves would also collide with explicit rename destinations.
-    if opts.header.incremental
-        && opts.header.section_renames.is_empty()
-        && opts.header.segment_renames.is_empty()
-    {
+    if opts.header.incremental && opts.header.section_renames.is_empty() && opts.header.segment_renames.is_empty() {
         bald_macho_core::add_incremental_sections(&mut out_secs);
     }
     let thunks = if arch == bald_macho_core::Arch::Arm64 {
@@ -448,9 +395,7 @@ pub fn link<'link>(
     if !dylib && base > 0 {
         segments.push(("__PAGEZERO", 0, base));
     }
-    segments.extend(
-        (data_segs.iter()).map(|segment| (segment.name.as_str(), segment.vmaddr, segment.vmsize)),
-    );
+    segments.extend((data_segs.iter()).map(|segment| (segment.name.as_str(), segment.vmaddr, segment.vmsize)));
     let addresses = bald_macho_link_image::addresses::resolve(AddressRequest {
         options: AddressOptions {
             dylib,
@@ -459,12 +404,7 @@ pub fn link<'link>(
             demangle: opts.demangle,
             stub_size,
         },
-        image: AddressImage {
-            out_secs: &out_secs,
-            placements: &placements,
-            objects: &objects,
-            synthetic: &synthetic,
-        },
+        image: AddressImage { out_secs: &out_secs, placements: &placements, objects: &objects, synthetic: &synthetic },
         imports: AddressImports {
             stub_names: &stub_names,
             objc_stub_names: &objc_stub_names,
@@ -555,8 +495,8 @@ pub fn link<'link>(
         && thunks.is_empty()
         && reexports.is_empty();
     let section_offsets = record_patch.then(|| PatchSource::offsets(&out_secs));
-    let incremental = (record_patch && opts.header.incremental)
-        .then(|| (PatchSource::sections(&out_secs), imports.clone()));
+    let incremental =
+        (record_patch && opts.header.incremental).then(|| (PatchSource::sections(&out_secs), imports.clone()));
     let emitted = finish(FinishInput {
         context: FinishContext {
             replan: opts.replan.as_deref(),
@@ -591,8 +531,7 @@ pub fn link<'link>(
                 demangle: opts.demangle,
                 emit: EmitOptions {
                     symbols: EmitSymbolOptions {
-                        folded: (!opts.header.keep_icf_stabs && !folds.is_empty())
-                            .then_some(&folds),
+                        folded: (!opts.header.keep_icf_stabs && !folds.is_empty()).then_some(&folds),
                         discard_locals: opts.discard_locals,
                         debug_map: !opts.strip_debug,
                         ast_paths: opts.ast_paths,
@@ -614,16 +553,7 @@ pub fn link<'link>(
                 },
             },
         },
-        config: FinishConfig {
-            arch,
-            mode,
-            page,
-            arm64e,
-            chained,
-            install_name,
-            sizeofcmds,
-            dylib_uses,
-        },
+        config: FinishConfig { arch, mode, page, arm64e, chained, install_name, sizeofcmds, dylib_uses },
         fixups: FinishFixups {
             imports,
             common_syms: common_symbols,
@@ -666,15 +596,8 @@ pub fn link<'link>(
         import_ordinal: std::mem::take(&mut import_ordinal),
         weak_imports: std::mem::take(&mut weak_imports),
     });
-    let patch = section_offsets.map(|offsets| {
-        PatchSource::take(
-            &mut objects,
-            &mut placements,
-            &mut folds,
-            offsets,
-            incremental,
-        )
-    });
+    let patch = section_offsets
+        .map(|offsets| PatchSource::take(&mut objects, &mut placements, &mut folds, offsets, incremental));
     if opts.retain_link {
         let _retained = ProcessLifetime::new((
             objects,

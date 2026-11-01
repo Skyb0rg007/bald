@@ -24,26 +24,16 @@ pub fn publish(finalized: FinalizedCache<'_>) -> Result<()> {
     let side = super::path(cache.cache_path().ok_or_else(reject)?);
     let main_args = args_identity(cache.read()).ok_or_else(reject)?;
     // Both the primary and compact namespaces join the strict proof identity.
-    let args = namespace::bind(&side, ArgumentIdentity::new(main_args.args_hash(), 1, 0))
-        .ok_or_else(reject)?;
+    let args = namespace::bind(&side, ArgumentIdentity::new(main_args.args_hash(), 1, 0)).ok_or_else(reject)?;
     // Hashes were captured before release. Bind their exact source views
     // before the existing final identity checks; never read mutable inputs here.
     let blueprint = cache.read().cold_layout().and_then(|capture| {
-        bald_relink_lazy_layout::codec::prepare(
-            pending.generation,
-            args.args_hash(),
-            capture.take(),
-            &pending.notes,
-        )
+        bald_relink_lazy_layout::codec::prepare(pending.generation, args.args_hash(), capture.take(), &pending.notes)
     });
     let keys = cache.name_hash_keys().ok_or_else(reject)?;
     pending.notes.sort_unstable_by(|a, b| a.path.cmp(&b.path));
     let mut notes: Vec<CacheNoteRecord<'_>> = Vec::with_capacity(pending.notes.len());
-    let bytes = pending
-        .notes
-        .iter()
-        .try_fold(0u64, |sum, n| sum.checked_add(n.size))
-        .ok_or_else(reject)?;
+    let bytes = pending.notes.iter().try_fold(0u64, |sum, n| sum.checked_add(n.size)).ok_or_else(reject)?;
     if bytes > 64 << 20 {
         return Err(reject());
     }
@@ -52,29 +42,21 @@ pub fn publish(finalized: FinalizedCache<'_>) -> Result<()> {
         // raw view and the same opened generation around deferred hashing.
         let current = || {
             std::fs::metadata(&note.path).is_ok_and(|metadata| {
-                metadata.is_file()
-                    && metadata.len() == note.size
-                    && bald_input_name::note_time(&metadata) == note.time
+                metadata.is_file() && metadata.len() == note.size && bald_input_name::note_time(&metadata) == note.time
             })
         };
         if note.size != note.data.len() as u64 || (note.racy && !note.stable) {
             return Err(reject());
         }
-        let hash = if note.racy {
-            note.content_hash.unwrap_or_else(|| probe_hash(note.data))
-        } else {
-            UNKNOWN_CONTENT_HASH
-        };
+        let hash =
+            if note.racy { note.content_hash.unwrap_or_else(|| probe_hash(note.data)) } else { UNKNOWN_CONTENT_HASH };
         if (note.racy && hash == UNKNOWN_CONTENT_HASH) || note.time.stamp == 0 || !current() {
             return Err(reject());
         }
         let record = CacheNoteRecord {
             path: &note.path,
             size: note.size,
-            time: NoteTime {
-                stamp: if note.racy { 0 } else { note.time.stamp },
-                ..note.time
-            },
+            time: NoteTime { stamp: if note.racy { 0 } else { note.time.stamp }, ..note.time },
             content_hash: hash,
         };
         if let Some(old) = notes.last().filter(|old| old.path == record.path) {
@@ -90,12 +72,9 @@ pub fn publish(finalized: FinalizedCache<'_>) -> Result<()> {
     }
     pending.misses.sort_unstable();
     pending.misses.dedup();
-    let length = cache_notes_encoded_len(
-        notes.iter().map(|n| n.path),
-        pending.misses.iter(),
-        pending.direct_inputs.iter(),
-    )
-    .ok_or_else(reject)?;
+    let length =
+        cache_notes_encoded_len(notes.iter().map(|n| n.path), pending.misses.iter(), pending.direct_inputs.iter())
+            .ok_or_else(reject)?;
     if length > 16 << 20 {
         return Err(reject());
     }
@@ -118,18 +97,10 @@ pub fn publish(finalized: FinalizedCache<'_>) -> Result<()> {
         size_relocations: false,
     }
     .encode_into(keys, &mut data);
-    encode_cache_notes(
-        notes.into_iter(),
-        pending.misses.iter(),
-        pending.direct_inputs.iter(),
-        &mut data[offset..],
-    )
-    .ok_or_else(reject)?;
+    encode_cache_notes(notes.into_iter(), pending.misses.iter(), pending.direct_inputs.iter(), &mut data[offset..])
+        .ok_or_else(reject)?;
     seal_notes(&mut data).ok_or_else(reject)?;
-    let parent = side
-        .parent()
-        .filter(|p| !p.as_os_str().is_empty())
-        .unwrap_or(std::path::Path::new("."));
+    let parent = side.parent().filter(|p| !p.as_os_str().is_empty()).unwrap_or(std::path::Path::new("."));
     let mut file = tempfile::NamedTempFile::new_in(parent)?;
     file.write_all(&data)?;
     file.persist(&side).map_err(|e| e.error)?;

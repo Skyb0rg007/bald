@@ -35,10 +35,7 @@ fn unsigned_pcrel_fde_offsets_above_i32_max_recover_the_forward_target() {
             bytes.push(0);
             let target = fde as u64 + 8 + u64::from(delta);
             let mut object = MachoObject::empty(cpu);
-            object.sections = vec![
-                section("__eh_frame", 0, bytes),
-                section("__text", target, vec![0xc3]),
-            ];
+            object.sections = vec![section("__eh_frame", 0, bytes), section("__text", target, vec![0xc3])];
             explicit_frame_pointers(std::slice::from_mut(&mut object));
             let relocs = &object.sections[0].relocs;
             assert_eq!(relocs.len(), 2, "encoding {encoding:#x}");
@@ -63,10 +60,7 @@ fn a_truncated_fde_cannot_borrow_its_pointer_from_the_next_record() {
     bytes.extend_from_slice(&4096u64.to_le_bytes());
     let target = (fde + 8 + 4096) as u64;
     let mut object = MachoObject::empty(CPU_TYPE_X86_64);
-    object.sections = vec![
-        section("__eh_frame", 0, bytes),
-        section("__text", target, vec![0xc3]),
-    ];
+    object.sections = vec![section("__eh_frame", 0, bytes), section("__text", target, vec![0xc3])];
     explicit_frame_pointers(std::slice::from_mut(&mut object));
     assert!(object.sections[0].relocs.is_empty());
 }
@@ -75,11 +69,7 @@ fn a_truncated_fde_cannot_borrow_its_pointer_from_the_next_record() {
 fn multiple_cies_recover_function_and_lsda_pairs_exactly_once() {
     for cpu in [CPU_TYPE_X86_64, CPU_TYPE_ARM64] {
         for encoding in [0x10, 0x13, 0x14, 0x1b, 0x1c] {
-            let width = if matches!(encoding, 0x13 | 0x1b) {
-                4
-            } else {
-                8
-            };
+            let width = if matches!(encoding, 0x13 | 0x1b) { 4 } else { 8 };
             let mut bytes = Vec::new();
             let mut fields = Vec::new();
             for i in 0..3 {
@@ -96,8 +86,7 @@ fn multiple_cies_recover_function_and_lsda_pairs_exactly_once() {
                 bytes.extend_from_slice(&1u64.to_le_bytes()[..width]);
                 bytes.push(width as u8);
                 let lsda = bytes.len();
-                bytes
-                    .extend_from_slice(&(0x20000u64 + i * 16 - lsda as u64).to_le_bytes()[..width]);
+                bytes.extend_from_slice(&(0x20000u64 + i * 16 - lsda as u64).to_le_bytes()[..width]);
                 fields.extend([pc, lsda]);
             }
             let mut object = MachoObject::empty(cpu);
@@ -116,15 +105,8 @@ fn multiple_cies_recover_function_and_lsda_pairs_exactly_once() {
             // An explicit equivalent must remain unchanged by recovery.
             explicit_frame_pointers(std::slice::from_mut(&mut object));
             assert_eq!(
-                object.sections[0]
-                    .relocs
-                    .iter()
-                    .map(|r| (r.r_address, r.r_info))
-                    .collect::<Vec<_>>(),
-                explicit
-                    .iter()
-                    .map(|r| (r.r_address, r.r_info))
-                    .collect::<Vec<_>>()
+                object.sections[0].relocs.iter().map(|r| (r.r_address, r.r_info)).collect::<Vec<_>>(),
+                explicit.iter().map(|r| (r.r_address, r.r_info)).collect::<Vec<_>>()
             );
         }
     }
@@ -169,15 +151,9 @@ fn unsupported_pointer_forms_do_not_invent_relocation_edges() {
         bytes.extend_from_slice(&1u64.to_le_bytes());
         bytes.push(0);
         let mut object = MachoObject::empty(CPU_TYPE_X86_64);
-        object.sections = vec![
-            section("__eh_frame", 0, bytes),
-            section("__text", 0x10000, vec![0xc3]),
-        ];
+        object.sections = vec![section("__eh_frame", 0, bytes), section("__text", 0x10000, vec![0xc3])];
         explicit_frame_pointers(std::slice::from_mut(&mut object));
-        assert!(
-            object.sections[0].relocs.is_empty(),
-            "encoding {encoding:#x}"
-        );
+        assert!(object.sections[0].relocs.is_empty(), "encoding {encoding:#x}");
     }
 }
 
@@ -198,10 +174,7 @@ fn native_width_pcrel_offsets_use_address_width_wrapping() {
         bytes.extend_from_slice(&1u64.to_le_bytes());
         bytes.push(0);
         let mut object = MachoObject::empty(CPU_TYPE_X86_64);
-        object.sections = vec![
-            section("__eh_frame", 0, bytes),
-            section("__text", delta + pc as u64, vec![0xc3]),
-        ];
+        object.sections = vec![section("__eh_frame", 0, bytes), section("__text", delta + pc as u64, vec![0xc3])];
         explicit_frame_pointers(std::slice::from_mut(&mut object));
         assert_eq!(object.sections[0].relocs.len(), 2, "encoding {encoding:#x}");
         assert_eq!(object.sections[0].relocs[1].r_info & 0xffffff, 2);

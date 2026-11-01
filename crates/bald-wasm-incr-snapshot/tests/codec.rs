@@ -1,6 +1,5 @@
 use bald_wasm_incr_snapshot::{
-    ChunkRecord, CodeRecord, FileKind, FileRecord, MemberKind, MemberRecord, ObjectRecord, Place,
-    Snapshot,
+    ChunkRecord, CodeRecord, FileKind, FileRecord, MemberKind, MemberRecord, ObjectRecord, Place, Snapshot,
 };
 use bald_wasm_incr_state::stamp::OutputStamp;
 
@@ -29,10 +28,7 @@ fn snapshots_round_trip_and_reject_truncation() {
                         content: 8,
                         kind: MemberKind::Linked(ObjectRecord {
                             structure: 1,
-                            segments: bald_wasm_incr_state::segments::Plan(vec![
-                                (false, 0, 130),
-                                (true, 1, 131),
-                            ]),
+                            segments: bald_wasm_incr_state::segments::Plan(vec![(false, 0, 130), (true, 1, 131)]),
                             code: vec![
                                 CodeRecord {
                                     chunk: chunk(2, Place::At(6)),
@@ -50,18 +46,10 @@ fn snapshots_round_trip_and_reject_truncation() {
                             data: vec![chunk(4, Place::Fixed)],
                         }),
                     },
-                    MemberRecord {
-                        name: "b.o".into(),
-                        content: 10,
-                        kind: MemberKind::Unlinked { definitions: 9 },
-                    },
+                    MemberRecord { name: "b.o".into(), content: 10, kind: MemberKind::Unlinked { definitions: 9 } },
                 ],
             },
-            FileRecord {
-                path: "libc.so".into(),
-                kind: FileKind::Opaque,
-                members: Vec::new(),
-            },
+            FileRecord { path: "libc.so".into(), kind: FileKind::Opaque, members: Vec::new() },
         ],
     };
     let bytes = snapshot.encode();

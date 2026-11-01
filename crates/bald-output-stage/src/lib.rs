@@ -107,8 +107,7 @@ pub fn publish(working: &Path, path: &Path) -> std::io::Result<Option<PathBuf>> 
     if exchange(working, path).is_ok() {
         return Ok(Some(working.to_owned()));
     }
-    let aside = aside_path(path, working)
-        .ok_or_else(|| std::io::Error::other("output has no file name"))?;
+    let aside = aside_path(path, working).ok_or_else(|| std::io::Error::other("output has no file name"))?;
     std::fs::rename(path, &aside)?;
     if let Err(error) = std::fs::rename(working, path) {
         let _ = std::fs::rename(&aside, path);
@@ -149,11 +148,7 @@ pub fn exchange(a: &Path, b: &Path) -> std::io::Result<()> {
         let _ = (a, b);
         return Err(std::io::ErrorKind::Unsupported.into());
     };
-    if result == 0 {
-        Ok(())
-    } else {
-        Err(std::io::Error::last_os_error())
-    }
+    if result == 0 { Ok(()) } else { Err(std::io::Error::last_os_error()) }
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -170,15 +165,10 @@ pub fn umask() -> u32 {
     static UMASK: std::sync::OnceLock<u32> = std::sync::OnceLock::new();
     *UMASK.get_or_init(|| {
         #[cfg(target_os = "linux")]
-        if let Some(mask) = std::fs::read_to_string("/proc/self/status")
-            .ok()
-            .and_then(|status| {
-                let line = status
-                    .lines()
-                    .find_map(|line| line.strip_prefix("Umask:"))?;
-                u32::from_str_radix(line.trim(), 8).ok()
-            })
-        {
+        if let Some(mask) = std::fs::read_to_string("/proc/self/status").ok().and_then(|status| {
+            let line = status.lines().find_map(|line| line.strip_prefix("Umask:"))?;
+            u32::from_str_radix(line.trim(), 8).ok()
+        }) {
             return mask & 0o777;
         }
         // SAFETY: umask only swaps the process's mask; the old one goes
@@ -206,9 +196,7 @@ pub fn output_mode(executable: bool) -> u32 {
 #[cfg(unix)]
 pub fn reusable_metadata(metadata: &std::fs::Metadata, executable: bool) -> bool {
     use std::os::unix::fs::MetadataExt as _;
-    metadata.is_file()
-        && metadata.mode() & 0o7777 == output_mode(executable)
-        && metadata.nlink() == 1
+    metadata.is_file() && metadata.mode() & 0o7777 == output_mode(executable) && metadata.nlink() == 1
 }
 
 #[cfg(windows)]
@@ -237,8 +225,7 @@ pub fn file_identity(_file: &std::fs::File, metadata: &std::fs::Metadata) -> Opt
 
 #[cfg(windows)]
 pub fn file_identity(file: &std::fs::File, _metadata: &std::fs::Metadata) -> Option<FileIdentity> {
-    bald_input_name::windows_file_identity(file)
-        .map(|identity| FileIdentity(identity.device, identity.inode))
+    bald_input_name::windows_file_identity(file).map(|identity| FileIdentity(identity.device, identity.inode))
 }
 
 #[cfg(windows)]
@@ -257,12 +244,8 @@ pub fn entry_identity(path: &Path) -> std::io::Result<FileIdentity> {
     #[cfg(windows)]
     {
         use std::os::windows::fs::OpenOptionsExt as _;
-        let file = std::fs::OpenOptions::new()
-            .read(true)
-            .custom_flags(0x0020_0000)
-            .open(path)?; // FILE_FLAG_OPEN_REPARSE_POINT
-        file_identity(&file, &file.metadata()?)
-            .ok_or_else(|| std::io::Error::other("unknown file identity"))
+        let file = std::fs::OpenOptions::new().read(true).custom_flags(0x0020_0000).open(path)?; // FILE_FLAG_OPEN_REPARSE_POINT
+        file_identity(&file, &file.metadata()?).ok_or_else(|| std::io::Error::other("unknown file identity"))
     }
 }
 
@@ -283,10 +266,8 @@ pub fn restore_absent(saved: &Path, destination: &Path) -> std::io::Result<()> {
 
 /// Remove `path` if it is still the file `identity` names.
 pub fn remove_if_same_file(path: &Path, identity: FileIdentity) {
-    let same = std::fs::File::open(path).is_ok_and(|file| {
-        file.metadata()
-            .is_ok_and(|metadata| file_identity(&file, &metadata) == Some(identity))
-    });
+    let same = std::fs::File::open(path)
+        .is_ok_and(|file| file.metadata().is_ok_and(|metadata| file_identity(&file, &metadata) == Some(identity)));
     if same {
         drop(std::fs::remove_file(path));
     }

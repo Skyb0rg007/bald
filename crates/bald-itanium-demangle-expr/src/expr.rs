@@ -185,11 +185,7 @@ fn operator_expression(p: &mut Parser<'_>) -> R<Id> {
             } else {
                 expression_1(p)?
             };
-            let operand = if suffix {
-                p.add(Kind::BinaryArgs, Some(operand), Some(operand))
-            } else {
-                operand
-            };
+            let operand = if suffix { p.add(Kind::BinaryArgs, Some(operand), Some(operand)) } else { operand };
             Some(p.add(Kind::Unary, Some(op), Some(operand)))
         }
         2 => {
@@ -289,17 +285,9 @@ pub(crate) fn expr_primary(p: &mut Parser<'_>) -> R<Id> {
             return Some(p.static_name(Kind::Name, "nullptr"));
         }
         if node.kind == Kind::Builtin && node.num == NULLPTR && p.check(b'E') {
-            return Some(if p.llvm {
-                p.static_name(Kind::Name, "nullptr")
-            } else {
-                ty
-            });
+            return Some(if p.llvm { p.static_name(Kind::Name, "nullptr") } else { ty });
         }
-        let kind = if p.check(b'n') {
-            Kind::LiteralNeg
-        } else {
-            Kind::Literal
-        };
+        let kind = if p.check(b'n') { Kind::LiteralNeg } else { Kind::Literal };
         let start = p.pos;
         while p.peek() != b'E' {
             if p.peek() == 0 {

@@ -20,12 +20,7 @@ fn weak_flags_keep_the_selected_owner_atom_value_and_name() {
         n_value: value,
     };
     let mut first = MachoObject::empty(CPU_TYPE_X86_64);
-    first.symbols = vec![
-        symbol(false, 16),
-        symbol(true, 16),
-        symbol(true, 16),
-        symbol(true, 17),
-    ];
+    first.symbols = vec![symbol(false, 16), symbol(true, 16), symbol(true, 16), symbol(true, 17)];
     first.sym_sect = [0, 4097, 0, 0].map(InputSectionId::from_u32).to_vec();
     let mut second = MachoObject::empty(CPU_TYPE_X86_64);
     second.symbols = vec![symbol(true, 16)];
@@ -70,21 +65,17 @@ fn weak_flags_keep_the_selected_owner_atom_value_and_name() {
                         symbol.is_weak_def()
                             && symbol.n_value == value
                             && object.sym_sect[si].index() == section
-                            && object_names.get(InputSymbolId::from_indices_unchecked(oi, si))
-                                == name
+                            && object_names.get(InputSymbolId::from_indices_unchecked(oi, si)) == name
                     });
                     let globals = FxHashMap::from_iter([(name, definition(oi, section, value))]);
-                    let (outside, weak) =
-                        global_constraints(&objects, &object_names, &globals, definer);
+                    let (outside, weak) = global_constraints(&objects, &object_names, &globals, definer);
                     assert_eq!(weak.contains(&name), previous);
                     let previous_outside = objects.iter().enumerate().any(|(other_oi, other)| {
                         other_oi != oi
                             && other.symbols.iter().enumerate().any(|(si, symbol)| {
                                 !symbol.is_stab()
                                     && symbol.is_ext()
-                                    && object_names
-                                        .get(InputSymbolId::from_indices_unchecked(other_oi, si))
-                                        == name
+                                    && object_names.get(InputSymbolId::from_indices_unchecked(other_oi, si)) == name
                             })
                     });
                     assert_eq!(outside.contains(&name), previous_outside);

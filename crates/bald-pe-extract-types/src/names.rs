@@ -41,10 +41,7 @@ pub struct ArchiveNames<'a> {
 }
 impl Default for ArchiveNames<'_> {
     fn default() -> Self {
-        Self {
-            shards: (0..SHARDS).map(|_| Shard::new()).collect(),
-            count: 0,
-        }
+        Self { shards: (0..SHARDS).map(|_| Shard::new()).collect(), count: 0 }
     }
 }
 
@@ -64,9 +61,7 @@ impl<'a> ArchiveNames<'a> {
     }
     /// Every interned name with its ID, in no particular order.
     pub fn iter(&self) -> impl Iterator<Item = (usize, &[u8])> {
-        self.shards
-            .iter()
-            .flat_map(|shard| shard.iter().map(|entry| (entry.id, &*entry.name)))
+        self.shards.iter().flat_map(|shard| shard.iter().map(|entry| (entry.id, &*entry.name)))
     }
     pub fn lookup(&self, name: &[u8]) -> Option<usize> {
         self.lookup_hashed(name, Self::hash(name))
@@ -104,10 +99,7 @@ impl<'a> ArchiveNames<'a> {
     /// interning each name serially.
     pub fn intern_all(&mut self, names: Vec<Cow<'a, [u8]>>) -> Vec<usize> {
         if names.len() < PARALLEL_MIN || u32::try_from(names.len()).is_err() {
-            return names
-                .into_iter()
-                .map(|name| self.intern_cow(name))
-                .collect();
+            return names.into_iter().map(|name| self.intern_cow(name)).collect();
         }
         let hashes: Vec<u64> = names.par_iter().map(|name| Self::hash(name)).collect();
         // Route batch positions to shards, keeping batch order in each shard.
@@ -125,9 +117,7 @@ impl<'a> ArchiveNames<'a> {
             .collect();
         // Each shard resolves its names in batch order. A name new to the
         // table is inserted once, tagged with its first batch position.
-        let first = (0..names.len())
-            .map(|_| AtomicBool::new(false))
-            .collect::<Vec<_>>();
+        let first = (0..names.len()).map(|_| AtomicBool::new(false)).collect::<Vec<_>>();
         let resolved: Vec<Vec<(u32, usize)>> = self
             .shards
             .par_iter_mut()
@@ -175,30 +165,24 @@ impl<'a> ArchiveNames<'a> {
                 })
             })
             .collect();
-        let ids = (0..names.len())
-            .map(|_| AtomicUsize::new(0))
-            .collect::<Vec<_>>();
-        self.shards
-            .par_iter_mut()
-            .zip(resolved)
-            .for_each(|(table, resolved)| {
-                for (position, id) in resolved {
-                    let at = position as usize;
-                    let id = if id & PENDING != 0 {
-                        let final_id = new_ids[id & !PENDING];
-                        if id & !PENDING == at {
-                            let entry = table
-                                .find_mut(hashes[at], |e| e.id == id)
-                                .expect("a pending name stays in its shard");
-                            entry.id = final_id;
-                        }
-                        final_id
-                    } else {
-                        id
-                    };
-                    ids[at].store(id, Ordering::Relaxed);
-                }
-            });
+        let ids = (0..names.len()).map(|_| AtomicUsize::new(0)).collect::<Vec<_>>();
+        self.shards.par_iter_mut().zip(resolved).for_each(|(table, resolved)| {
+            for (position, id) in resolved {
+                let at = position as usize;
+                let id = if id & PENDING != 0 {
+                    let final_id = new_ids[id & !PENDING];
+                    if id & !PENDING == at {
+                        let entry =
+                            table.find_mut(hashes[at], |e| e.id == id).expect("a pending name stays in its shard");
+                        entry.id = final_id;
+                    }
+                    final_id
+                } else {
+                    id
+                };
+                ids[at].store(id, Ordering::Relaxed);
+            }
+        });
         self.count += first.iter().filter(|&&new| new).count();
         ids.into_iter().map(AtomicUsize::into_inner).collect()
     }

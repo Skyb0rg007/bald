@@ -5,13 +5,8 @@ use bald_wasm_binary::binary::Reader;
 pub fn parse<'a>(name: String, bytes: &'a [u8]) -> Result<Object<'a>> {
     parse_checked(name.clone(), bytes, false).with_context(|| member(&name).into_owned())
 }
-pub fn parse_for_link<'a>(
-    opts: &crate::Options,
-    name: String,
-    bytes: &'a [u8],
-) -> Result<Object<'a>> {
-    parse_checked(name.clone(), bytes, opts.strip_all || opts.strip_debug)
-        .with_context(|| member(&name).into_owned())
+pub fn parse_for_link<'a>(opts: &crate::Options, name: String, bytes: &'a [u8]) -> Result<Object<'a>> {
+    parse_checked(name.clone(), bytes, opts.strip_all || opts.strip_debug).with_context(|| member(&name).into_owned())
 }
 /// Validate a memory type, returning whether it is 64-bit.
 fn memory_limits(s: &mut Reader<'_>, unsupported: &str) -> Result<bool> {
@@ -19,11 +14,7 @@ fn memory_limits(s: &mut Reader<'_>, unsupported: &str) -> Result<bool> {
     ensure!(flags & !13 == 0, "{unsupported}");
     let memory64 = flags & 4 != 0;
     let minimum = s.address(memory64)?;
-    let maximum = if flags & 1 != 0 {
-        Some(s.address(memory64)?)
-    } else {
-        None
-    };
+    let maximum = if flags & 1 != 0 { Some(s.address(memory64)?) } else { None };
     let page_bits = if flags & 8 != 0 {
         let bits = s.u32()?;
         ensure!(bits < 32, "invalid input memory page size");
@@ -31,10 +22,7 @@ fn memory_limits(s: &mut Reader<'_>, unsupported: &str) -> Result<bool> {
     } else {
         16
     };
-    ensure!(
-        maximum.is_none_or(|max| minimum <= max),
-        "memory minimum exceeds maximum"
-    );
+    ensure!(maximum.is_none_or(|max| minimum <= max), "memory minimum exceeds maximum");
     let address_bits = if memory64 { 64 } else { 32 };
     let max_pages = 1u128 << (address_bits - page_bits);
     ensure!(
@@ -47,10 +35,7 @@ fn memory_limits(s: &mut Reader<'_>, unsupported: &str) -> Result<bool> {
 #[inline(never)]
 fn validate_exports(exports: &[(String, u32)], function_count: usize) -> Result<()> {
     for (_, index) in exports {
-        ensure!(
-            (*index as usize) < function_count,
-            "invalid exported function index"
-        );
+        ensure!((*index as usize) < function_count, "invalid exported function index");
     }
     // Most relocatable objects export nothing. Check names only when there
     // can be a collision, leaving that common case allocation-free.
@@ -80,26 +65,16 @@ fn parse_checked<'a>(name: String, bytes: &'a [u8], strip_debug: bool) -> Result
         }
     }
     if !object.exports.is_empty() {
-        validate_exports(
-            &object.exports,
-            object.imports.len() + object.functions.len(),
-        )?;
+        validate_exports(&object.exports, object.imports.len() + object.functions.len())?;
     }
     Ok(object)
 }
 
 fn parse_inner<'a>(name: String, bytes: &'a [u8], strip_debug: bool) -> Result<Object<'a>> {
     let mut r = Reader::new(bytes);
-    ensure!(
-        r.take(8)? == b"\0asm\x01\0\0\0",
-        "expected a WebAssembly relocatable object"
-    );
+    ensure!(r.take(8)? == b"\0asm\x01\0\0\0", "expected a WebAssembly relocatable object");
     let mut table_symbols = 0;
-    let mut o = Object {
-        name,
-        file: bytes,
-        ..Default::default()
-    };
+    let mut o = Object { name, file: bytes, ..Default::default() };
     let mut sections = Vec::new();
     let mut linking = None;
     let mut data_count = None;
@@ -130,10 +105,7 @@ fn parse_inner<'a>(name: String, bytes: &'a [u8], strip_debug: bool) -> Result<O
                             // Current wasm-ld knows only used (+) and
                             // disallowed (-) features, not LLVM 18's
                             // required (=) prefix.
-                            ensure!(
-                                matches!(prefix, b'+' | b'-'),
-                                "unknown feature policy prefix"
-                            );
+                            ensure!(matches!(prefix, b'+' | b'-'), "unknown feature policy prefix");
                             // As in wasm-ld, a feature only marks what the
                             // compiler may use: `+multimemory` objects
                             // (`-mcpu=bleeding-edge`) still have one memory,
@@ -155,8 +127,7 @@ fn parse_inner<'a>(name: String, bytes: &'a [u8], strip_debug: bool) -> Result<O
                                 let count = sub.u32()? as usize;
                                 // Each entry needs an index and a name-length byte.
                                 // Bound the reservation by actual input, not its count.
-                                o.debug_names
-                                    .reserve(count.min((sub.bytes.len() - sub.pos) / 2));
+                                o.debug_names.reserve(count.min((sub.bytes.len() - sub.pos) / 2));
                                 for _ in 0..count {
                                     let index = sub.u32()?;
                                     let name = sub.name_ref()?;
@@ -177,14 +148,11 @@ fn parse_inner<'a>(name: String, bytes: &'a [u8], strip_debug: bool) -> Result<O
                                 "language" => 1,
                                 "processed-by" => 2,
                                 "sdk" => 4,
-                                _ => bail!(
-                                    "producers section field is not named one of language, processed-by, or sdk"
-                                ),
+                                _ => {
+                                    bail!("producers section field is not named one of language, processed-by, or sdk")
+                                }
                             };
-                            ensure!(
-                                fields & bit == 0,
-                                "producers section contains repeated field"
-                            );
+                            ensure!(fields & bit == 0, "producers section contains repeated field");
                             fields |= bit;
                             let count = s.u32()?;
                             let mut tools = hashbrown::HashSet::new();
@@ -194,8 +162,7 @@ fn parse_inner<'a>(name: String, bytes: &'a [u8], strip_debug: bool) -> Result<O
                                     count <= 1 || tools.insert(tool),
                                     "producers section contains repeated producer"
                                 );
-                                o.producers
-                                    .push((field.to_owned(), tool.to_owned(), s.name()?));
+                                o.producers.push((field.to_owned(), tool.to_owned(), s.name()?));
                             }
                         }
                         s.finish()?;
@@ -222,11 +189,7 @@ fn parse_inner<'a>(name: String, bytes: &'a [u8], strip_debug: bool) -> Result<O
                         }
                         1 => {
                             let ty = bald_wasm_types::table_type::TableType::read(&mut s)?;
-                            o.tables.push(Import {
-                                module,
-                                name,
-                                ty: u32::from(ty.wide) << 2,
-                            });
+                            o.tables.push(Import { module, name, ty: u32::from(ty.wide) << 2 });
                             o.table_types.push(ty);
                         }
                         2 => {
@@ -250,8 +213,7 @@ fn parse_inner<'a>(name: String, bytes: &'a [u8], strip_debug: bool) -> Result<O
             }
             4 => {
                 for _ in 0..s.u32()? {
-                    o.table_types
-                        .push(bald_wasm_types::table_type::TableType::read(&mut s)?);
+                    o.table_types.push(bald_wasm_types::table_type::TableType::read(&mut s)?);
                 }
                 s.finish()?;
             }
@@ -285,40 +247,26 @@ fn parse_inner<'a>(name: String, bytes: &'a [u8], strip_debug: bool) -> Result<O
                     let references = bald_wasm_const_expr::global::read(&mut s)?;
                     o.global_types.push(ty);
                     o.global_refs.push(references);
-                    o.defined_globals
-                        .push(Chunk::new(&bytes[start..s.pos], start as u32));
+                    o.defined_globals.push(Chunk::new(&bytes[start..s.pos], start as u32));
                 }
                 s.finish()?;
             }
             7 => {
                 for _ in 0..s.u32()? {
                     let name = s.name()?;
-                    ensure!(
-                        s.byte()? == 0,
-                        "only function exports in objects are supported"
-                    );
+                    ensure!(s.byte()? == 0, "only function exports in objects are supported");
                     o.exports.push((name, s.u32()?));
                 }
                 s.finish()?;
             }
             9 => {
                 for _ in 0..s.u32()? {
-                    let mut element = crate::elements::Element {
-                        ty: 0x70,
-                        values: vec![],
-                    };
+                    let mut element = crate::elements::Element { ty: 0x70, values: vec![] };
                     let flags = s.u32()?;
                     ensure!(flags <= 7, "invalid element segment flags");
                     let active = flags & 1 == 0;
-                    let table = if active && flags & 2 != 0 {
-                        s.u32()?
-                    } else {
-                        0
-                    };
-                    ensure!(
-                        !active || (table as usize) < o.table_types.len(),
-                        "invalid element table index"
-                    );
+                    let table = if active && flags & 2 != 0 { s.u32()? } else { 0 };
+                    ensure!(!active || (table as usize) < o.table_types.len(), "invalid element table index");
                     if active {
                         // LLVM uses elements to describe input pointer slots;
                         // output slots are rebuilt from symbolic relocations.
@@ -340,11 +288,7 @@ fn parse_inner<'a>(name: String, bytes: &'a [u8], strip_debug: bool) -> Result<O
                             bald_wasm_value_types::read_value(&mut s)?
                         };
                         ensure!(
-                            if flags & 4 == 0 {
-                                ty == 0
-                            } else {
-                                !matches!(ty, 0x7b..=0x7f)
-                            },
+                            if flags & 4 == 0 { ty == 0 } else { !matches!(ty, 0x7b..=0x7f) },
                             "invalid element type"
                         );
                         if flags & 4 != 0 {
@@ -367,10 +311,7 @@ fn parse_inner<'a>(name: String, bytes: &'a [u8], strip_debug: bool) -> Result<O
                             }
                             crate::elements::Expression::function(index)
                         } else {
-                            let expression = crate::elements::Expression::read(
-                                &mut s,
-                                flags == 1 || flags == 5,
-                            )?;
+                            let expression = crate::elements::Expression::read(&mut s, flags == 1 || flags == 5)?;
                             expression.validate_indices(
                                 o.type_info.len(),
                                 o.imports.len() + o.functions.len(),
@@ -380,8 +321,7 @@ fn parse_inner<'a>(name: String, bytes: &'a [u8], strip_debug: bool) -> Result<O
                         };
                         element.values.push(value);
                     }
-                    o.elements
-                        .push((flags == 1 || flags == 5).then_some(element));
+                    o.elements.push((flags == 1 || flags == 5).then_some(element));
                 }
                 s.finish()?;
             }
@@ -416,10 +356,7 @@ fn parse_inner<'a>(name: String, bytes: &'a [u8], strip_debug: bool) -> Result<O
                     }
                     if flags != 1 {
                         let opcode = s.byte()?;
-                        ensure!(
-                            opcode == if o.memory64 { 0x42 } else { 0x41 },
-                            "unsupported data offset"
-                        );
+                        ensure!(opcode == if o.memory64 { 0x42 } else { 0x41 }, "unsupported data offset");
                         if o.memory64 {
                             s.i64()?;
                         } else {
@@ -440,19 +377,10 @@ fn parse_inner<'a>(name: String, bytes: &'a [u8], strip_debug: bool) -> Result<O
             _ => bail!("unsupported WebAssembly section {id}"),
         }
     }
-    ensure!(
-        data_count.is_none_or(|n| n as usize == o.data.len()),
-        "data count mismatch"
-    );
-    ensure!(
-        o.code.len() == o.functions.len(),
-        "function/code count mismatch"
-    );
+    ensure!(data_count.is_none_or(|n| n as usize == o.data.len()), "data count mismatch");
+    ensure!(o.code.len() == o.functions.len(), "function/code count mismatch");
     for &ty in o.functions.iter().chain(o.imports.iter().map(|i| &i.ty)) {
-        ensure!(
-            (ty as usize) < o.type_info.len(),
-            "invalid function type index"
-        );
+        ensure!((ty as usize) < o.type_info.len(), "invalid function type index");
         o.type_info.function(ty)?;
     }
     for ty in o
@@ -465,10 +393,7 @@ fn parse_inner<'a>(name: String, bytes: &'a [u8], strip_debug: bool) -> Result<O
         bald_wasm_value_types::validate_value(ty, o.type_info.len())?;
     }
     for reference in o.global_refs.iter().flatten().filter(|r| r.kind == 6) {
-        ensure!(
-            (reference.index as usize) < o.type_info.len(),
-            "invalid global initializer type index"
-        );
+        ensure!((reference.index as usize) < o.type_info.len(), "invalid global initializer type index");
     }
     // Lookup order is irrelevant for names. Retain the ordered map's first
     // invalid-index diagnostic without comparison trees on every insertion.
@@ -489,39 +414,27 @@ fn parse_inner<'a>(name: String, bytes: &'a [u8], strip_debug: bool) -> Result<O
         bail!("invalid name index {index} in subsection {kind}");
     }
     o.debug_names.compact();
-    let mut s = Reader::new(
-        linking.context("missing linking metadata: final modules are not object files")?,
-    );
+    let mut s = Reader::new(linking.context("missing linking metadata: final modules are not object files")?);
     ensure!(s.u32()? == 2, "unsupported linking metadata version");
     let mut seen = [false; 256];
     while !s.done() {
         let id = s.byte()?;
-        ensure!(
-            !std::mem::replace(&mut seen[id as usize], true),
-            "duplicate linking subsection {id}"
-        );
+        ensure!(!std::mem::replace(&mut seen[id as usize], true), "duplicate linking subsection {id}");
         let mut sub = Reader::new(s.blob()?);
         match id {
             5 => {
-                ensure!(
-                    sub.u32()? as usize == o.data.len(),
-                    "segment metadata count mismatch"
-                );
+                ensure!(sub.u32()? as usize == o.data.len(), "segment metadata count mismatch");
                 for (di, d) in o.data.iter_mut().enumerate() {
                     o.data_names[di] = sub.name_ref()?;
                     let alignment = sub.u32()?;
-                    ensure!(
-                        alignment < if o.memory64 { 64 } else { 32 },
-                        "invalid segment alignment"
-                    );
+                    ensure!(alignment < if o.memory64 { 64 } else { 32 }, "invalid segment alignment");
                     d.alignment_and_flags = alignment as u8;
                     let flags = sub.u32()?;
                     o.data_strings[di] = flags & 1 != 0;
                     // Like wasm-ld, imply TLS from the segment name: LLVM
                     // 13 objects and LLD partial links omit the flag.
                     let name = o.data_names[di];
-                    d.tls =
-                        flags & 2 != 0 || name.starts_with(".tdata") || name.starts_with(".tbss");
+                    d.tls = flags & 2 != 0 || name.starts_with(".tdata") || name.starts_with(".tbss");
                     d.retain = flags & 4 != 0;
                 }
             }
@@ -546,8 +459,7 @@ fn parse_inner<'a>(name: String, bytes: &'a [u8], strip_debug: bool) -> Result<O
                                         && (index as usize) < o.imports.len() + o.code.len(),
                                 2 =>
                                     (index as usize) >= o.globals.len()
-                                        && (index as usize)
-                                            < o.globals.len() + o.defined_globals.len(),
+                                        && (index as usize) < o.globals.len() + o.defined_globals.len(),
                                 3 =>
                                     (index as usize) >= o.tag_imports.len()
                                         && (index as usize) < o.tag_imports.len() + o.tags.len(),
@@ -567,20 +479,15 @@ fn parse_inner<'a>(name: String, bytes: &'a [u8], strip_debug: bool) -> Result<O
                 let count = sub.u32()? as usize;
                 // Every symbol needs at least kind, flags and index/name
                 // length. Never reserve from an untrusted count alone.
-                o.symbols
-                    .reserve(count.min((sub.bytes.len() - sub.pos) / 3));
+                o.symbols.reserve(count.min((sub.bytes.len() - sub.pos) / 3));
                 for _ in 0..count {
                     let kind = sub.byte()?;
                     let flags = sub.u32()?;
                     ensure!(
-                        (flags & 3 != 3 || (kind == 1 && flags & 0x10 == 0))
-                            && (flags & 0x200 == 0 || kind == 1),
+                        (flags & 3 != 3 || (kind == 1 && flags & 0x10 == 0)) && (flags & 0x200 == 0 || kind == 1),
                         "invalid common/absolute symbol flags"
                     );
-                    ensure!(
-                        kind != 1 || flags & 0x300 != 0x300,
-                        "TLS data symbol cannot be absolute"
-                    );
+                    ensure!(kind != 1 || flags & 0x300 != 0x300, "TLS data symbol cannot be absolute");
                     let undefined = flags & 0x10 != 0;
                     let mut offset = 0;
                     let mut size = 0;
@@ -598,10 +505,7 @@ fn parse_inner<'a>(name: String, bytes: &'a [u8], strip_debug: bool) -> Result<O
                                 }
                             };
                             if undefined {
-                                ensure!(
-                                    (index as usize) < imports.len(),
-                                    "invalid imported symbol index"
-                                );
+                                ensure!((index as usize) < imports.len(), "invalid imported symbol index");
                             } else {
                                 ensure!(
                                     (index as usize) >= imports.len()
@@ -616,9 +520,7 @@ fn parse_inner<'a>(name: String, bytes: &'a [u8], strip_debug: bool) -> Result<O
                                     "invalid defined symbol index"
                                 );
                             }
-                            if undefined
-                                && (flags & 0x40 != 0 || imports[index as usize].module != "env")
-                            {
+                            if undefined && (flags & 0x40 != 0 || imports[index as usize].module != "env") {
                                 o.import_constraints.push(o.symbols.len());
                             }
                             let name = if !undefined || flags & 0x40 != 0 {
@@ -640,21 +542,12 @@ fn parse_inner<'a>(name: String, bytes: &'a [u8], strip_debug: bool) -> Result<O
                                 size = sub.address(o.memory64)?;
                                 if common {
                                     alignment = u32::from(sub.byte()?);
-                                    ensure!(
-                                        alignment < if o.memory64 { 64 } else { 32 },
-                                        "invalid common alignment"
-                                    );
+                                    ensure!(alignment < if o.memory64 { 64 } else { 32 }, "invalid common alignment");
                                 } else if !absolute {
-                                    let d = o
-                                        .data
-                                        .get(index as usize)
-                                        .context("invalid data symbol segment")?;
+                                    let d = o.data.get(index as usize).context("invalid data symbol segment")?;
                                     // Like LLVM's reader, bound only the offset:
                                     // assembly may give a symbol a larger size.
-                                    ensure!(
-                                        offset <= d.bytes.len() as u64,
-                                        "data symbol out of bounds"
-                                    );
+                                    ensure!(offset <= d.bytes.len() as u64, "data symbol out of bounds");
                                 }
                             }
                             (index, name)
@@ -667,15 +560,7 @@ fn parse_inner<'a>(name: String, bytes: &'a [u8], strip_debug: bool) -> Result<O
                         _ => bail!("unsupported symbol kind {kind}"),
                     };
                     ensure!(!(undefined && flags & 3 == 2), "undefined local symbol");
-                    o.symbols.push(Symbol {
-                        kind,
-                        flags,
-                        index,
-                        offset,
-                        size,
-                        alignment,
-                        name,
-                    });
+                    o.symbols.push(Symbol { kind, flags, index, offset, size, alignment, name });
                 }
             }
             _ => continue,
@@ -698,21 +583,12 @@ fn parse_inner<'a>(name: String, bytes: &'a [u8], strip_debug: bool) -> Result<O
         }
     }
     for &ty in o.tags.iter().chain(o.tag_imports.iter().map(|i| &i.ty)) {
-        ensure!(
-            (ty as usize) < o.type_info.len(),
-            "invalid exception tag type index"
-        );
-        ensure!(
-            o.type_info.function(ty)?.results().is_empty(),
-            "exception tag type has results"
-        );
+        ensure!((ty as usize) < o.type_info.len(), "invalid exception tag type index");
+        ensure!(o.type_info.function(ty)?.results().is_empty(), "exception tag type has results");
     }
     crate::input_relocs::parse_relocations(&mut o, &sections, relocations, strip_debug)?;
     for &(_, sym) in &o.constructors {
-        ensure!(
-            o.symbols.get(sym).is_some_and(|s| s.kind == 0),
-            "invalid constructor symbol"
-        );
+        ensure!(o.symbols.get(sym).is_some_and(|s| s.kind == 0), "invalid constructor symbol");
     }
     // LLVM uses passive segments for addressable data in relocatable PIC
     // objects too. Keep those on the ordinary memory-layout path, while
@@ -724,27 +600,12 @@ fn parse_inner<'a>(name: String, bytes: &'a [u8], strip_debug: bool) -> Result<O
             addressable[s.index as usize] = true;
         }
     }
-    o.runtime_data_segments = o
-        .data_passive
-        .iter()
-        .enumerate()
-        .map(|(di, &passive)| passive && (modern || !addressable[di]))
-        .collect();
-    if modern
-        || o.code_ref_funcs
-        || o.runtime_data_segments.contains(&true)
-        || o.elements.iter().any(Option::is_some)
-    {
+    o.runtime_data_segments =
+        o.data_passive.iter().enumerate().map(|(di, &passive)| passive && (modern || !addressable[di])).collect();
+    if modern || o.code_ref_funcs || o.runtime_data_segments.contains(&true) || o.elements.iter().any(Option::is_some) {
         let mut element_symbols = hashbrown::HashMap::new();
-        for (si, s) in o
-            .symbols
-            .iter()
-            .enumerate()
-            .filter(|(_, s)| matches!(s.kind, 0 | 2))
-        {
-            element_symbols
-                .entry((s.kind, s.index))
-                .or_insert(si as u32);
+        for (si, s) in o.symbols.iter().enumerate().filter(|(_, s)| matches!(s.kind, 0 | 2)) {
+            element_symbols.entry((s.kind, s.index)).or_insert(si as u32);
         }
         for element in o.elements.iter_mut().flatten() {
             bald_wasm_value_types::validate_value(element.ty, o.type_info.len())?;
@@ -756,18 +617,12 @@ fn parse_inner<'a>(name: String, bytes: &'a [u8], strip_debug: bool) -> Result<O
         // Ordinary LLVM element sections can also be pointer metadata,
         // regardless of their encoding. Runtime instructions disambiguate
         // those from application-owned passive element segments.
-        o.runtime_element_segments =
-            modern || o.code_element_refs.iter().any(|refs| !refs.is_empty());
+        o.runtime_element_segments = modern || o.code_element_refs.iter().any(|refs| !refs.is_empty());
         ensure!(
             data_count.is_some() || o.code_data_refs.iter().all(Vec::is_empty),
             "runtime data instructions require a data count section"
         );
-        for (di, data) in o
-            .data
-            .iter()
-            .enumerate()
-            .filter(|(di, _)| o.runtime_data(*di))
-        {
+        for (di, data) in o.data.iter().enumerate().filter(|(di, _)| o.runtime_data(*di)) {
             ensure!(
                 data.relocs.is_empty()
                     && !data.tls
@@ -777,10 +632,7 @@ fn parse_inner<'a>(name: String, bytes: &'a [u8], strip_debug: bool) -> Result<O
                         && !s.absolute()
                         && !s.common()
                         && s.index as usize == di)
-                    && !o
-                        .comdats
-                        .iter()
-                        .any(|g| g.entries.contains(&(0, di as u32))),
+                    && !o.comdats.iter().any(|g| g.entries.contains(&(0, di as u32))),
                 "runtime passive data must be literal, non-TLS, non-COMDAT segments without address symbols"
             );
         }

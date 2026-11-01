@@ -47,10 +47,7 @@ pub fn indices<'a, 'link>(
             }
         }
         if objc && !node.eager {
-            node.forced = node
-                .definitions
-                .iter()
-                .any(|name| name.starts_with(b"_OBJC_CLASS_$_"))
+            node.forced = node.definitions.iter().any(|name| name.starts_with(b"_OBJC_CLASS_$_"))
                 || session.has_objc(module.bytes())?;
         }
         nodes.push(node);
@@ -63,11 +60,7 @@ pub fn indices<'a, 'link>(
             eager: true,
             forced: false,
             definitions: symbols.defined.into_iter().map(|name| name.bytes).collect(),
-            references: symbols
-                .undefined
-                .into_iter()
-                .map(|name| name.bytes)
-                .collect(),
+            references: symbols.undefined.into_iter().map(|name| name.bytes).collect(),
         });
     }
     // Physical archive order is retained within each original input argument.
@@ -91,20 +84,9 @@ pub fn indices<'a, 'link>(
             }
             if nodes[index].eager
                 || nodes[index].forced
-                || nodes[index]
-                    .definitions
-                    .iter()
-                    .any(|name| pending.contains(name))
+                || nodes[index].definitions.iter().any(|name| pending.contains(name))
             {
-                load(
-                    index,
-                    &nodes,
-                    &providers,
-                    &mut definitions,
-                    &mut pending,
-                    &mut loaded,
-                    &mut result,
-                );
+                load(index, &nodes, &providers, &mut definitions, &mut pending, &mut loaded, &mut result);
             }
         }
         begin = end;

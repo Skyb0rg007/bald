@@ -5,22 +5,10 @@ use bald_test_support_incremental::{compile_asm, fixture, fresh_equal, link};
 fn paired_wasm64_addend_edits_are_not_transplanted() {
     let temp = fixture();
     let dir = temp.path();
-    let args = [
-        "--wasm",
-        "-mwasm64",
-        "--no-entry",
-        "--threads=1",
-        "--stats",
-        "--incremental",
-        "--export=run",
-        "edit.o",
-    ];
+    let args =
+        ["--wasm", "-mwasm64", "--no-entry", "--threads=1", "--stats", "--incremental", "--export=run", "edit.o"];
     // These distinct pairs collided in the old multiply-xor fingerprint.
-    for (a, b) in [
-        (1i64, 2i64),
-        (81985529216486895, -8579784930418972955),
-        (1, 2),
-    ] {
+    for (a, b) in [(1i64, 2i64), (81985529216486895, -8579784930418972955), (1, 2)] {
         compile_asm(
             dir,
             "wasm64",

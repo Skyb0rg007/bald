@@ -32,16 +32,12 @@ fn first_middle_last_and_all_gaps_match_full_links_and_run() {
                 };
                 body.push_str(&format!(".byte {value}\n.space 7\n"));
             }
-            body.push_str(&format!(
-                ".fill 128,1,{tail}\n.section .note.GNU-stack,\"\",@progbits\n"
-            ));
+            body.push_str(&format!(".fill 128,1,{tail}\n.section .note.GNU-stack,\"\",@progbits\n"));
             compile_asm(dir, "x86_64-linux-gnu", "input", &body);
         };
         let link = |cold| {
             let mut command = Command::new(env!("CARGO_BIN_EXE_bald"));
-            command
-                .current_dir(dir)
-                .env("BALD_CACHE", if cold { "0" } else { "cache" });
+            command.current_dir(dir).env("BALD_CACHE", if cold { "0" } else { "cache" });
             if incremental {
                 command.arg("--incremental");
             }
@@ -60,13 +56,7 @@ fn first_middle_last_and_all_gaps_match_full_links_and_run() {
         };
         stage(1, 0, 0, 0, 0);
         link(false);
-        for (first, middle, tail, all) in [
-            (2, 0, 0, 0),
-            (2, 3, 0, 0),
-            (2, 3, 4, 0),
-            (0, 0, 0, 5),
-            (1, 0, 0, 0),
-        ] {
+        for (first, middle, tail, all) in [(2, 0, 0, 0), (2, 3, 0, 0), (2, 3, 4, 0), (0, 0, 0, 5), (1, 0, 0, 0)] {
             stage(first, middle, tail, all, 0);
             let patched = link(false);
             assert!(patched.contains("patch-link"), "{patched}");

@@ -29,9 +29,7 @@ pub fn references(
                     object
                         .symbols
                         .iter()
-                        .filter(|s| {
-                            !s.is_stab() && s.is_ext() && s.is_undef() && s.n_desc & N_WEAK_REF == 0
-                        })
+                        .filter(|s| !s.is_stab() && s.is_ext() && s.is_undef() && s.n_desc & N_WEAK_REF == 0)
                         .map(|s| object.sym_name(s))
                         .collect::<FxHashSet<_>>()
                 });
@@ -77,16 +75,10 @@ pub fn retain_live(
         .iter()
         .enumerate()
         .flat_map(|(object, input)| {
-            live_symbols(input, |section| live[object][section])
-                .into_iter()
-                .map(move |symbol| {
-                    object_names.get(bald_macho_ids::InputSymbolId::from_indices_unchecked(
-                        object, symbol,
-                    ))
-                })
+            live_symbols(input, |section| live[object][section]).into_iter().map(move |symbol| {
+                object_names.get(bald_macho_ids::InputSymbolId::from_indices_unchecked(object, symbol))
+            })
         })
         .collect();
-    imports.names.retain(|name| {
-        used.contains(name) || std::str::from_utf8(names.get(*name)).is_ok_and(&required)
-    });
+    imports.names.retain(|name| used.contains(name) || std::str::from_utf8(names.get(*name)).is_ok_and(&required));
 }

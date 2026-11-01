@@ -27,18 +27,12 @@ fn main() {
             edges.push(Edge {
                 from: id(from),
                 to: id(to),
-                weight: if case == "zero" {
-                    0
-                } else {
-                    (i + repeat) as u64 + 1
-                },
+                weight: if case == "zero" { 0 } else { (i + repeat) as u64 + 1 },
             });
         }
     }
     let output = cdsort::sort(&sizes, &edges);
-    let fingerprint = output.iter().fold(0u64, |h, n| {
-        h.wrapping_mul(0x100000001b3).wrapping_add(n.index() as u64)
-    });
+    let fingerprint = output.iter().fold(0u64, |h, n| h.wrapping_mul(0x100000001b3).wrapping_add(n.index() as u64));
     let start = Instant::now();
     for _ in 0..iterations {
         black_box(cdsort::sort(black_box(&sizes), black_box(&edges)));

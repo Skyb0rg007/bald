@@ -52,9 +52,7 @@ pub fn partition(
     let mut failed: Vec<_> = classes
         .par_iter_mut()
         .enumerate()
-        .filter_map(|(node, first)| {
-            (node != *first as usize && !equal(node, *first as usize)).then_some(node)
-        })
+        .filter_map(|(node, first)| (node != *first as usize && !equal(node, *first as usize)).then_some(node))
         .collect();
     if failed.is_empty() {
         return (classes, count);
@@ -62,11 +60,8 @@ pub fn partition(
     // A node unequal to the first cannot equal any verified member of
     // that class. Partition only failures with the original exact method.
     failed.sort_unstable();
-    let (fallback, extra) = bald_icf_partition::partition(
-        failed.len(),
-        |i| hash(failed[i]),
-        |a, b| equal(failed[a], failed[b]),
-    );
+    let (fallback, extra) =
+        bald_icf_partition::partition(failed.len(), |i| hash(failed[i]), |a, b| equal(failed[a], failed[b]));
     for (i, &representative) in fallback.iter().enumerate() {
         classes[failed[i]] = failed[representative as usize] as u32;
     }

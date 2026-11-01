@@ -12,14 +12,8 @@ fn main() {
     let parts: Vec<_> = case.split('-').collect();
     let count: usize = parts[0].parse().unwrap();
     let iterations: usize = args[2].parse().unwrap();
-    let prefix = if parts[2] == "long" {
-        "build/component/".repeat(16)
-    } else {
-        "obj/".into()
-    };
-    let names: Vec<_> = (0..count)
-        .map(|i| PathBuf::from(format!("{prefix}module{i:08}.o")))
-        .collect();
+    let prefix = if parts[2] == "long" { "build/component/".repeat(16) } else { "obj/".into() };
+    let names: Vec<_> = (0..count).map(|i| PathBuf::from(format!("{prefix}module{i:08}.o"))).collect();
     let ledger = Ledger::new(true);
     for i in 0..count {
         let at = i.wrapping_mul(7919) % count;

@@ -53,48 +53,22 @@ impl BaseEnv for Environment {
 }
 #[test]
 fn changing_dot_section_invalidates_retained_provenance_at_same_address() {
-    let env = Environment {
-        lld: Cell::new(true),
-        page: Cell::new(4096),
-        relro: Cell::new(None),
-        version: Cell::new(0),
-    };
-    let trace = Trace {
-        env: &env,
-        reads: RefCell::default(),
-        effects: RefCell::default(),
-        reusable: Cell::new(true),
-    };
-    let expr = Expr::Bin(
-        bald_script_operators::BinOp::Add,
-        Box::new(Expr::Dot),
-        Box::new(Expr::Num(3)),
-    );
+    let env =
+        Environment { lld: Cell::new(true), page: Cell::new(4096), relro: Cell::new(None), version: Cell::new(0) };
+    let trace = Trace { env: &env, reads: RefCell::default(), effects: RefCell::default(), reusable: Cell::new(true) };
+    let expr = Expr::Bin(bald_script_operators::BinOp::Add, Box::new(Expr::Dot), Box::new(Expr::Num(3)));
     let result = bald_script_expr::eval::eval_in_section(&expr, &trace, None).unwrap();
     assert_eq!(result, (3, SymbolSection::BodyDot(SectionRef::Output(0))));
-    let record = Record {
-        reads: trace.reads.into_inner(),
-        effects: trace.effects.into_inner(),
-        result,
-    };
+    let record = Record { reads: trace.reads.into_inner(), effects: trace.effects.into_inner(), result };
     assert!(validate(&record, &env));
     env.version.set(1);
     assert!(!validate(&record, &env));
 }
 #[test]
 fn reads_after_effects_validate_against_speculative_state_and_roll_back() {
-    let env = Environment {
-        lld: Cell::new(false),
-        page: Cell::new(8192),
-        relro: Cell::new(None),
-        version: Cell::new(3),
-    };
-    let trace = Trace {
-        env: &env,
-        reads: RefCell::default(),
-        effects: RefCell::default(),
-        reusable: Cell::new(true),
-    };
+    let env =
+        Environment { lld: Cell::new(false), page: Cell::new(8192), relro: Cell::new(None), version: Cell::new(3) };
+    let trace = Trace { env: &env, reads: RefCell::default(), effects: RefCell::default(), reusable: Cell::new(true) };
     trace.note_data_segment(64, 4096);
     assert_eq!(trace.data_segment_page_size(), 4096);
     trace.note_relro_end(63, 64, 47);
@@ -128,31 +102,16 @@ fn changing_dialect_invalidates_retained_arithmetic() {
         version: Cell::new(u64::MAX),
         lld: Cell::new(false),
     };
-    let expr = Expr::Bin(
-        bald_script_operators::BinOp::Div,
-        Box::new(Expr::Sym("version".into())),
-        Box::new(Expr::Num(2)),
-    );
-    let trace = Trace {
-        env: &env,
-        reads: RefCell::default(),
-        effects: RefCell::default(),
-        reusable: Cell::new(true),
-    };
+    let expr =
+        Expr::Bin(bald_script_operators::BinOp::Div, Box::new(Expr::Sym("version".into())), Box::new(Expr::Num(2)));
+    let trace = Trace { env: &env, reads: RefCell::default(), effects: RefCell::default(), reusable: Cell::new(true) };
     let result = bald_script_expr::eval::eval_in_section(&expr, &trace, None).unwrap();
     assert_eq!(result.0, 0);
-    let record = Record {
-        reads: trace.reads.into_inner(),
-        effects: trace.effects.into_inner(),
-        result,
-    };
+    let record = Record { reads: trace.reads.into_inner(), effects: trace.effects.into_inner(), result };
     assert!(validate(&record, &env));
     env.lld.set(true);
     assert!(!validate(&record, &env));
-    assert_eq!(
-        bald_script_expr::eval(&expr, &env).unwrap(),
-        i64::MAX as u64
-    );
+    assert_eq!(bald_script_expr::eval(&expr, &env).unwrap(), i64::MAX as u64);
 }
 
 /// Exercise every speculative prefix, including effects after the final read.
@@ -195,17 +154,9 @@ fn serialized_effect_transactions_restore_every_rejected_prefix() {
             })
         }
     }
-    let env = Oracle {
-        events: RefCell::default(),
-        checkpoint: true,
-    };
+    let env = Oracle { events: RefCell::default(), checkpoint: true };
     let record = Record {
-        effects: vec![
-            Effect::Data(1, 2),
-            Effect::Relro(3, 4, 5),
-            Effect::Data(6, 7),
-            Effect::Relro(8, 9, 10),
-        ],
+        effects: vec![Effect::Data(1, 2), Effect::Relro(3, 4, 5), Effect::Data(6, 7), Effect::Relro(8, 9, 10)],
         reads: (0..4)
             .map(|i| Read {
                 effects: i,
@@ -239,26 +190,14 @@ fn serialized_effect_transactions_restore_every_rejected_prefix() {
     for effect in &record.effects {
         apply(effect, &env);
     }
-    assert_eq!(
-        *env.events.borrow(),
-        [(1, 2, 0), (3, 4, 5), (6, 7, 0), (8, 9, 10)]
-    );
-    let unsupported = Oracle {
-        events: RefCell::default(),
-        checkpoint: false,
-    };
+    assert_eq!(*env.events.borrow(), [(1, 2, 0), (3, 4, 5), (6, 7, 0), (8, 9, 10)]);
+    let unsupported = Oracle { events: RefCell::default(), checkpoint: false };
     assert!(!validate(&record, &unsupported));
     assert!(unsupported.events.borrow().is_empty());
     // With no reads after an effect, validation needs no checkpoint and
     // must leave terminal effects for the single commit phase.
     let terminal = Record {
-        reads: vec![Read {
-            effects: 0,
-            method: 0,
-            name: None,
-            section: None,
-            value: serde_json::json!(0),
-        }],
+        reads: vec![Read { effects: 0, method: 0, name: None, section: None, value: serde_json::json!(0) }],
         effects: vec![Effect::Data(11, 12), Effect::Relro(13, 14, 15)],
         result: (1, SymbolSection::Absolute),
     };
@@ -282,10 +221,7 @@ fn serialized_effect_transactions_restore_every_rejected_prefix() {
             (bald_script_operators::BinOp::Add, Expr::Sym("state".into())),
             (
                 bald_script_operators::BinOp::Add,
-                Expr::DataSegmentRelroEnd(
-                    Box::new(Expr::Num(0)),
-                    Box::new(Expr::Sym("state".into())),
-                ),
+                Expr::DataSegmentRelroEnd(Box::new(Expr::Num(0)), Box::new(Expr::Sym("state".into()))),
             ),
             (bald_script_operators::BinOp::Add, Expr::Sym("state".into())),
             (
@@ -295,35 +231,18 @@ fn serialized_effect_transactions_restore_every_rejected_prefix() {
         ],
     );
     let initial = vec![(91, 92, 93)];
-    let fresh = Oracle {
-        events: RefCell::new(initial.clone()),
-        checkpoint: true,
-    };
+    let fresh = Oracle { events: RefCell::new(initial.clone()), checkpoint: true };
     let expected = bald_script_expr::eval::eval_in_section(&expression, &fresh, None).unwrap();
-    let traced = Oracle {
-        events: RefCell::new(initial.clone()),
-        checkpoint: true,
-    };
-    let trace = Trace {
-        env: &traced,
-        reads: RefCell::default(),
-        effects: RefCell::default(),
-        reusable: Cell::new(true),
-    };
-    let recorded_result =
-        bald_script_expr::eval::eval_in_section(&expression, &trace, None).unwrap();
+    let traced = Oracle { events: RefCell::new(initial.clone()), checkpoint: true };
+    let trace =
+        Trace { env: &traced, reads: RefCell::default(), effects: RefCell::default(), reusable: Cell::new(true) };
+    let recorded_result = bald_script_expr::eval::eval_in_section(&expression, &trace, None).unwrap();
     assert_eq!(recorded_result, expected);
-    let actual = Record {
-        reads: trace.reads.into_inner(),
-        effects: trace.effects.into_inner(),
-        result: recorded_result,
-    };
+    let actual =
+        Record { reads: trace.reads.into_inner(), effects: trace.effects.into_inner(), result: recorded_result };
     let encoded = serde_json::to_vec(&actual).unwrap();
     for rejected in 0..=actual.reads.len() {
-        let replay = Oracle {
-            events: RefCell::new(initial.clone()),
-            checkpoint: true,
-        };
+        let replay = Oracle { events: RefCell::new(initial.clone()), checkpoint: true };
         let mut candidate: Record = serde_json::from_slice(&encoded).unwrap();
         if rejected < candidate.reads.len() {
             candidate.reads[rejected].value = serde_json::json!({"invalid": true});
@@ -343,10 +262,7 @@ fn serialized_effect_transactions_restore_every_rejected_prefix() {
         assert_eq!(result, expected, "read prefix {rejected}");
         assert_eq!(*replay.events.borrow(), *fresh.events.borrow());
     }
-    for obsolete in [
-        b"{}".as_slice(),
-        b"{\"effects\":[{\"Relro\":[1,2]}]}".as_slice(),
-    ] {
+    for obsolete in [b"{}".as_slice(), b"{\"effects\":[{\"Relro\":[1,2]}]}".as_slice()] {
         assert!(serde_json::from_slice::<Record>(obsolete).is_err());
     }
 }
@@ -383,26 +299,15 @@ fn independent_region_fields_are_forwarded_and_validated_separately() {
             4096
         }
     }
-    let env = Regions {
-        origin: Cell::new(Some(4660)),
-        length: Cell::new(Some(22136)),
-    };
+    let env = Regions { origin: Cell::new(Some(4660)), length: Cell::new(Some(22136)) };
     // The combined accessor deliberately remains absent. A transparent Env
     // adapter must preserve independently implemented accessors as well.
     for expression in [Expr::Origin("FLASH".into()), Expr::Length("FLASH".into())] {
-        for (origin, length) in [
-            (Some(4660), Some(22136)),
-            (Some(0), None),
-            (None, Some(u64::MAX)),
-        ] {
+        for (origin, length) in [(Some(4660), Some(22136)), (Some(0), None), (None, Some(u64::MAX))] {
             env.origin.set(origin);
             env.length.set(length);
-            let trace = Trace {
-                env: &env,
-                reads: RefCell::default(),
-                effects: RefCell::default(),
-                reusable: Cell::new(true),
-            };
+            let trace =
+                Trace { env: &env, reads: RefCell::default(), effects: RefCell::default(), reusable: Cell::new(true) };
             let direct = bald_script_expr::eval(&expression, &env);
             let traced = bald_script_expr::eval(&expression, &trace);
             match (direct, traced) {
@@ -415,21 +320,10 @@ fn independent_region_fields_are_forwarded_and_validated_separately() {
                     };
                     assert!(validate(&record, &env));
                     let origin_query = matches!(expression, Expr::Origin(_));
-                    let unused = if origin_query {
-                        &env.length
-                    } else {
-                        &env.origin
-                    };
+                    let unused = if origin_query { &env.length } else { &env.origin };
                     unused.set(Some(99));
-                    assert!(
-                        validate(&record, &env),
-                        "unread region field is not a dependency"
-                    );
-                    let used = if origin_query {
-                        &env.origin
-                    } else {
-                        &env.length
-                    };
+                    assert!(validate(&record, &env), "unread region field is not a dependency");
+                    let used = if origin_query { &env.origin } else { &env.length };
                     used.set(None);
                     assert!(!validate(&record, &env));
                     used.set(Some(42));
@@ -444,18 +338,9 @@ fn independent_region_fields_are_forwarded_and_validated_separately() {
 
 #[test]
 fn alias_origin_is_a_retained_dependency_even_at_the_same_address() {
-    let env = Environment {
-        lld: Cell::new(true),
-        page: Cell::new(4096),
-        relro: Cell::new(None),
-        version: Cell::new(0),
-    };
-    let trace = Trace {
-        env: &env,
-        reads: RefCell::default(),
-        effects: RefCell::default(),
-        reusable: Cell::new(true),
-    };
+    let env =
+        Environment { lld: Cell::new(true), page: Cell::new(4096), relro: Cell::new(None), version: Cell::new(0) };
+    let trace = Trace { env: &env, reads: RefCell::default(), effects: RefCell::default(), reusable: Cell::new(true) };
     assert!(!trace.symbol_from_dot(b"alias"));
     let record = Record {
         reads: trace.reads.into_inner(),
@@ -498,21 +383,11 @@ fn combined_origin_change_invalidates_reuse_at_the_same_address_and_section() {
             4096
         }
     }
-    let env = Alias {
-        origin: Cell::new(false),
-    };
-    let trace = Trace {
-        env: &env,
-        reads: RefCell::default(),
-        effects: RefCell::default(),
-        reusable: Cell::new(true),
-    };
+    let env = Alias { origin: Cell::new(false) };
+    let trace = Trace { env: &env, reads: RefCell::default(), effects: RefCell::default(), reusable: Cell::new(true) };
     assert_eq!(
         trace.symbol_provenance(b"alias"),
-        (
-            Some(SectionRef::Output(0)),
-            bald_script_env::SymbolOrigin::Ordinary
-        )
+        (Some(SectionRef::Output(0)), bald_script_env::SymbolOrigin::Ordinary)
     );
     let record = Record {
         reads: trace.reads.into_inner(),
@@ -551,12 +426,7 @@ fn dot_offset_phase_invalidates_reuse_at_the_same_value_and_owner() {
         }
     }
     let env = Phase(Cell::new(true));
-    let trace = Trace {
-        env: &env,
-        reads: RefCell::default(),
-        effects: RefCell::default(),
-        reusable: Cell::new(true),
-    };
+    let trace = Trace { env: &env, reads: RefCell::default(), effects: RefCell::default(), reusable: Cell::new(true) };
     assert_eq!(trace.dot_provenance(), (Some(SectionRef::Output(0)), true));
     let record = Record {
         reads: trace.reads.into_inner(),
@@ -569,12 +439,7 @@ fn dot_offset_phase_invalidates_reuse_at_the_same_value_and_owner() {
 }
 
 fn probe_trace(probe: &bald_script_env_methods::probe::Distinct) -> Trace<'_> {
-    Trace {
-        env: probe,
-        reads: RefCell::default(),
-        effects: RefCell::default(),
-        reusable: Cell::new(true),
-    }
+    Trace { env: probe, reads: RefCell::default(), effects: RefCell::default(), reusable: Cell::new(true) }
 }
 
 #[test]

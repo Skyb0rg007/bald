@@ -21,20 +21,11 @@ fn proof(dir: &Path) -> (Vec<u8>, u32, usize) {
         }
         let offset = u64_at(at + 136);
         let len = u32_at(at + 144) as usize;
-        let check_at = CacheEntryRecord::patch_check_field_offset(
-            CacheEntryRecord::mtime_field_offset(at).unwrap(),
-        );
+        let check_at = CacheEntryRecord::patch_check_field_offset(CacheEntryRecord::mtime_field_offset(at).unwrap());
         let mut resealed = bytes.clone();
         CacheEntryRecord::seal_at(&mut resealed, index, None).unwrap();
-        assert_eq!(
-            &bytes[check_at..check_at + 4],
-            &resealed[check_at..check_at + 4]
-        );
-        return (
-            bytes[offset..offset + len].to_vec(),
-            u32_at(check_at),
-            offset,
-        );
+        assert_eq!(&bytes[check_at..check_at + 4], &resealed[check_at..check_at + 4]);
+        return (bytes[offset..offset + len].to_vec(), u32_at(check_at), offset);
     }
     panic!("input.o proof missing");
 }
@@ -55,39 +46,22 @@ fn unchanged_proof_hashes_preserve_checksums_and_still_refuse_corruption() {
                 dir,
                 "x86_64-linux-gnu",
                 "input",
-                &format!(
-                    ".data\n.quad entry\n.globl payload\npayload: .byte {value}\n.space 128\n"
-                ),
+                &format!(".data\n.quad entry\n.globl payload\npayload: .byte {value}\n.space 128\n"),
             );
         };
         let link = |cold| {
             let mut command = Command::new(env!("CARGO_BIN_EXE_bald"));
-            command
-                .current_dir(dir)
-                .env("BALD_CACHE", if cold { "0" } else { "cache" });
+            command.current_dir(dir).env("BALD_CACHE", if cold { "0" } else { "cache" });
             command.args(["--no-fork", "--threads=1", "--stats", "--build-id=none"]);
             if incremental {
                 command.arg("--incremental");
             }
-            checked(command.args([
-                "-e",
-                "entry",
-                "entry.o",
-                "input.o",
-                "-o",
-                if cold { "fresh" } else { "out" },
-            ]))
+            checked(command.args(["-e", "entry", "entry.o", "input.o", "-o", if cold { "fresh" } else { "out" }]))
         };
         let fresh_equal = |value| {
             link(true);
-            assert_eq!(
-                fs::read(dir.join("out")).unwrap(),
-                fs::read(dir.join("fresh")).unwrap()
-            );
-            assert_eq!(
-                Command::new(dir.join("out")).status().unwrap().code(),
-                Some(value)
-            );
+            assert_eq!(fs::read(dir.join("out")).unwrap(), fs::read(dir.join("fresh")).unwrap());
+            assert_eq!(Command::new(dir.join("out")).status().unwrap().code(), Some(value));
         };
         stage(1);
         link(false);
@@ -101,10 +75,7 @@ fn unchanged_proof_hashes_preserve_checksums_and_still_refuse_corruption() {
                 assert_ne!(after.0, before.0, "stored body hash must refresh");
                 assert_ne!(after.1, before.1, "changed proof must be resealed");
             } else {
-                assert_eq!(
-                    after.0, before.0,
-                    "output-compared proof bytes stay identical"
-                );
+                assert_eq!(after.0, before.0, "output-compared proof bytes stay identical");
                 assert_eq!(after.1, before.1, "unchanged proof keeps its checksum");
             }
             fresh_equal(value);
@@ -117,10 +88,7 @@ fn unchanged_proof_hashes_preserve_checksums_and_still_refuse_corruption() {
         fs::write(dir.join("cache"), cache).unwrap();
         stage(4);
         let log = link(false);
-        assert!(
-            !log.contains("patch-link") && !log.contains("null-link"),
-            "{log}"
-        );
+        assert!(!log.contains("patch-link") && !log.contains("null-link"), "{log}");
         fresh_equal(4);
         proof(dir);
         assert!(link(false).contains("null-link"));

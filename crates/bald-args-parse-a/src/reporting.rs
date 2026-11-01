@@ -24,9 +24,7 @@ pub(super) fn handle<'arg, I: Iterator<Item = &'arg str>>(
         "--apply-dynamic-relocs" => state.elf_layout.content.apply_dynamic_relocs = Some(true),
         "--no-apply-dynamic-relocs" => state.elf_layout.content.apply_dynamic_relocs = Some(false),
         "--zero-to-bss" => state.elf_layout.content.zero_to_bss = true,
-        "--relocatable-merge-sections" => {
-            state.elf_layout.content.relocatable_merge_sections = true
-        }
+        "--relocatable-merge-sections" => state.elf_layout.content.relocatable_merge_sections = true,
         "--discard-section" => {
             let name = next(arg)?.to_string();
             let names = &mut state.elf_layout.content.discard_sections;
@@ -36,11 +34,7 @@ pub(super) fn handle<'arg, I: Iterator<Item = &'arg str>>(
         }
         "--no-discard-section" => {
             let name = next(arg)?;
-            state
-                .elf_layout
-                .content
-                .discard_sections
-                .retain(|n| n != name);
+            state.elf_layout.content.discard_sections.retain(|n| n != name);
         }
         "--warn-symbol-ordering" => state.elf_layout.warn_symbol_ordering = true,
         "--no-warn-symbol-ordering" => state.elf_layout.warn_symbol_ordering = false,
@@ -87,21 +81,16 @@ pub(super) fn handle<'arg, I: Iterator<Item = &'arg str>>(
         "--reverse-sections" => state.elf_layout.section_order = SectionOrder::Reverse,
         "--shuffle-sections" if state.common.lld => shuffle(next(arg)?, state.elf_layout, true)?,
         "--shuffle-sections" => state.elf_layout.section_order = SectionOrder::Shuffle(0),
-        s if s.starts_with("--shuffle-sections=") => shuffle(
-            &s["--shuffle-sections=".len()..],
-            state.elf_layout,
-            state.common.lld,
-        )?,
+        s if s.starts_with("--shuffle-sections=") => {
+            shuffle(&s["--shuffle-sections=".len()..], state.elf_layout, state.common.lld)?
+        }
         // --compress-sections=<glob>=<zlib|zstd|none>: the general form
         // of --compress-debug-sections. Last matching rule wins, as in
         // lld.
-        s if s.starts_with("--compress-sections=") => state.elf_layout.compress_rules.push(
-            parse_compress_rule(diagnostics, &s["--compress-sections=".len()..])?,
-        ),
-        "--compress-sections" => state
-            .elf_layout
-            .compress_rules
-            .push(parse_compress_rule(diagnostics, next(arg)?)?),
+        s if s.starts_with("--compress-sections=") => {
+            state.elf_layout.compress_rules.push(parse_compress_rule(diagnostics, &s["--compress-sections=".len()..])?)
+        }
+        "--compress-sections" => state.elf_layout.compress_rules.push(parse_compress_rule(diagnostics, next(arg)?)?),
         // These diagnostics write separate reports without changing the output.
         "--time-trace" => state.common.time_trace_on = true,
         s if s.starts_with("--time-trace=") => {
@@ -116,8 +105,7 @@ pub(super) fn handle<'arg, I: Iterator<Item = &'arg str>>(
         }
         s if s.starts_with("--time-trace-file=") => {
             state.common.time_trace_on = true;
-            state.common.time_trace =
-                bald_driver_options::report_path(&s["--time-trace-file=".len()..]);
+            state.common.time_trace = bald_driver_options::report_path(&s["--time-trace-file=".len()..]);
             state.common.time_trace_on = state.common.time_trace.is_some();
         }
         "--time-trace-granularity" => {
@@ -130,35 +118,24 @@ pub(super) fn handle<'arg, I: Iterator<Item = &'arg str>>(
                 state.common.llvm_grammar || state.common.lld,
             )?;
         }
-        "--print-archive-stats" => {
-            state.diagnostics.print_archive_stats = bald_driver_options::report_path(next(arg)?)
-        }
+        "--print-archive-stats" => state.diagnostics.print_archive_stats = bald_driver_options::report_path(next(arg)?),
         s if s.starts_with("--print-archive-stats=") => {
             state.diagnostics.print_archive_stats =
                 bald_driver_options::report_path(&s["--print-archive-stats=".len()..])
         }
-        "--print-dependencies" | "-print-dependencies" => {
-            state.diagnostics.print_dependencies = true
-        }
-        "--why-extract" => {
-            state.diagnostics.why_extract = bald_driver_options::report_path(next(arg)?)
-        }
+        "--print-dependencies" | "-print-dependencies" => state.diagnostics.print_dependencies = true,
+        "--why-extract" => state.diagnostics.why_extract = bald_driver_options::report_path(next(arg)?),
         s if s.starts_with("--why-extract=") => {
-            state.diagnostics.why_extract =
-                bald_driver_options::report_path(&s["--why-extract=".len()..])
+            state.diagnostics.why_extract = bald_driver_options::report_path(&s["--why-extract=".len()..])
         }
-        "--print-symbol-counts" => {
-            state.diagnostics.print_symbol_counts = Some(PathBuf::from(next(arg)?))
-        }
+        "--print-symbol-counts" => state.diagnostics.print_symbol_counts = Some(PathBuf::from(next(arg)?)),
         s if s.starts_with("--print-symbol-counts=") => {
-            state.diagnostics.print_symbol_counts =
-                Some(PathBuf::from(&s["--print-symbol-counts=".len()..]))
+            state.diagnostics.print_symbol_counts = Some(PathBuf::from(&s["--print-symbol-counts=".len()..]))
         }
         "--separate-debug-file" => state.diagnostics.separate_debug_on = true,
         s if s.starts_with("--separate-debug-file=") => {
             state.diagnostics.separate_debug_on = true;
-            state.diagnostics.separate_debug_file =
-                Some(PathBuf::from(&s["--separate-debug-file=".len()..]));
+            state.diagnostics.separate_debug_file = Some(PathBuf::from(&s["--separate-debug-file=".len()..]));
         }
         "--repro" | "-repro" => state.common.repro = true,
         // The root was found before parsing began (`bald_chroot::prescan`),
@@ -173,18 +150,13 @@ pub(super) fn handle<'arg, I: Iterator<Item = &'arg str>>(
         // longer be reported. Both spellings describe the same output.
         "--detach" | "-detach" | "--no-detach" | "-no-detach" => {}
         "--reproduce" => state.common.reproduce = Some(PathBuf::from(next(arg)?)),
-        s if s.starts_with("--reproduce=") => {
-            state.common.reproduce = Some(PathBuf::from(&s["--reproduce=".len()..]))
-        }
+        s if s.starts_with("--reproduce=") => state.common.reproduce = Some(PathBuf::from(&s["--reproduce=".len()..])),
         "--gdb-index" => state.diagnostics.gdb_index = true,
         "--no-gdb-index" => state.diagnostics.gdb_index = false,
         "--debug-names" => state.diagnostics.debug_names = true,
         "--no-debug-names" => state.diagnostics.debug_names = false,
         "--why-live" => state.diagnostics.why_live.push(next(arg)?.to_string()),
-        s if s.starts_with("--why-live=") => state
-            .diagnostics
-            .why_live
-            .push(s["--why-live=".len()..].to_string()),
+        s if s.starts_with("--why-live=") => state.diagnostics.why_live.push(s["--why-live=".len()..].to_string()),
         "--detect-odr-violations" => bail!(
             "--detect-odr-violations is not implemented: it compares the debug \
                  info of duplicate definitions, which is a check on the compiler's \
@@ -213,9 +185,7 @@ pub(super) fn handle<'arg, I: Iterator<Item = &'arg str>>(
             bald_args_values::magic_mode(state.elf_layout, state.common.lld, false, true);
             state.input.link_static = true;
         }
-        "--no-omagic" => {
-            bald_args_values::magic_mode(state.elf_layout, state.common.lld, true, false)
-        }
+        "--no-omagic" => bald_args_values::magic_mode(state.elf_layout, state.common.lld, true, false),
         _ => return Ok(false),
     }
     Ok(true)
@@ -253,9 +223,7 @@ fn trace_granularity(value: &str, llvm: bool) -> Result<u64> {
     if llvm {
         bald_args_spelling::numbers::llvm_signed(value, 10)
             .map(|v| v as u64)
-            .ok_or_else(|| {
-                anyhow::anyhow!("--time-trace-granularity: expected a decimal number, got {value}")
-            })
+            .ok_or_else(|| anyhow::anyhow!("--time-trace-granularity: expected a decimal number, got {value}"))
     } else {
         parse_u64(value).map_err(anyhow::Error::msg)
     }

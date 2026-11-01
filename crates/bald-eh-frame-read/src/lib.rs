@@ -141,12 +141,7 @@ pub const fn records(bytes: &[u8]) -> Records<'_> {
 /// byte swap of the two framing fields; nothing else here reads content.
 #[inline]
 pub const fn records_in(bytes: &[u8], big: bool) -> Records<'_> {
-    Records {
-        bytes,
-        offset: 0,
-        failed: false,
-        big,
-    }
+    Records { bytes, offset: 0, failed: false, big }
 }
 
 impl<'a> Iterator for Records<'a> {
@@ -187,10 +182,7 @@ impl<'a> Iterator for Records<'a> {
             return Some(self.fail(start, ErrorKind::RecordTooShort { length, id_size }));
         }
         let prefix_size = id_offset - start;
-        let Some(total) = usize::try_from(length)
-            .ok()
-            .and_then(|length| prefix_size.checked_add(length))
-        else {
+        let Some(total) = usize::try_from(length).ok().and_then(|length| prefix_size.checked_add(length)) else {
             return Some(self.fail(start, ErrorKind::RecordOverrun { length }));
         };
         let Some(end) = start.checked_add(total) else {
@@ -207,13 +199,7 @@ impl<'a> Iterator for Records<'a> {
             return Some(self.fail(start, ErrorKind::RecordOverrun { length }));
         };
         self.offset = end;
-        Some(Ok(Entry::Record(Record {
-            offset: start,
-            bytes,
-            id,
-            format,
-            id_offset,
-        })))
+        Some(Ok(Entry::Record(Record { offset: start, bytes, id, format, id_offset })))
     }
 }
 
@@ -252,11 +238,7 @@ pub fn last_record_span(bytes: &[u8], big: bool) -> Result<Option<RecordSpan>, E
         let before = tail.len();
         let mut last_before = before;
         while let Some(prefix) = tail.first_chunk::<4>() {
-            let length = if big {
-                u32::from_be_bytes(*prefix)
-            } else {
-                u32::from_le_bytes(*prefix)
-            };
+            let length = if big { u32::from_be_bytes(*prefix) } else { u32::from_le_bytes(*prefix) };
             let total = u64::from(length) + 4;
             if !(4..0xffff_fff0).contains(&length) || total > tail.len() as u64 {
                 break;
@@ -279,11 +261,7 @@ pub fn last_record_span(bytes: &[u8], big: bool) -> Result<Option<RecordSpan>, E
         reader.offset = bytes.len() - tail.len();
         match reader.next() {
             Some(Ok(Entry::Record(record))) => {
-                last = Some(RecordSpan {
-                    offset: record.offset(),
-                    end: record.end(),
-                    format: record.format(),
-                })
+                last = Some(RecordSpan { offset: record.offset(), end: record.end(), format: record.format() })
             }
             Some(Ok(Entry::Terminator { .. })) => {}
             Some(Err(error)) => return Err(error),
@@ -299,29 +277,13 @@ pub fn terminator_offset(bytes: &[u8], big: bool) -> Option<usize> {
     let mut at = 0usize;
     loop {
         let raw: [u8; 4] = bytes.get(at..at.checked_add(4)?)?.try_into().ok()?;
-        let size = if big {
-            u32::from_be_bytes(raw)
-        } else {
-            u32::from_le_bytes(raw)
-        };
+        let size = if big { u32::from_be_bytes(raw) } else { u32::from_le_bytes(raw) };
         if size == 0 {
             return Some(at);
         }
         let (header, size, minimum) = if size == u32::MAX {
-            let raw: [u8; 8] = bytes
-                .get(at.checked_add(4)?..at.checked_add(12)?)?
-                .try_into()
-                .ok()?;
-            (
-                12,
-                usize::try_from(if big {
-                    u64::from_be_bytes(raw)
-                } else {
-                    u64::from_le_bytes(raw)
-                })
-                .ok()?,
-                8,
-            )
+            let raw: [u8; 8] = bytes.get(at.checked_add(4)?..at.checked_add(12)?)?.try_into().ok()?;
+            (12, usize::try_from(if big { u64::from_be_bytes(raw) } else { u64::from_le_bytes(raw) }).ok()?, 8)
         } else {
             if size >= 0xfffffff0 {
                 return None;
@@ -346,12 +308,8 @@ mod tests {
     fn reads_dwarf32_records_without_copying() {
         let bytes = [4, 0, 0, 0, 0, 0, 0, 0, 8, 0, 0, 0, 4, 0, 0, 0, 1, 2, 3, 4];
         let entries: Vec<_> = records(&bytes).collect::<Result<_, _>>().unwrap();
-        let Entry::Record(cie) = entries[0] else {
-            panic!("expected CIE")
-        };
-        let Entry::Record(fde) = entries[1] else {
-            panic!("expected FDE")
-        };
+        let Entry::Record(cie) = entries[0] else { panic!("expected CIE") };
+        let Entry::Record(fde) = entries[1] else { panic!("expected FDE") };
         assert!(cie.is_cie());
         assert!(fde.is_fde());
         assert_eq!(fde.offset(), 8);
@@ -367,9 +325,7 @@ mod tests {
         bytes.extend_from_slice(&12u64.to_le_bytes());
         bytes.extend_from_slice(&7u64.to_le_bytes());
         bytes.extend_from_slice(&[1, 2, 3, 4]);
-        let Entry::Record(record) = records(&bytes).next().unwrap().unwrap() else {
-            panic!("expected record")
-        };
+        let Entry::Record(record) = records(&bytes).next().unwrap().unwrap() else { panic!("expected record") };
         assert_eq!(record.format(), Format::Dwarf64);
         assert_eq!(record.id(), 7);
         assert_eq!(record.body(), &[1, 2, 3, 4]);
@@ -379,10 +335,7 @@ mod tests {
     fn continues_after_terminators() {
         let bytes = [0, 0, 0, 0, 4, 0, 0, 0, 0, 0, 0, 0];
         let mut entries = records(&bytes);
-        assert_eq!(
-            entries.next().unwrap().unwrap(),
-            Entry::Terminator { offset: 0 }
-        );
+        assert_eq!(entries.next().unwrap().unwrap(), Entry::Terminator { offset: 0 });
         assert!(matches!(
             entries.next().unwrap().unwrap(),
             Entry::Record(record) if record.is_cie()
@@ -394,42 +347,21 @@ mod tests {
         let reserved = 0xffff_fff0u32.to_le_bytes();
         assert!(matches!(
             records(&reserved).next().unwrap(),
-            Err(Error {
-                kind: ErrorKind::ReservedInitialLength(_),
-                ..
-            })
+            Err(Error { kind: ErrorKind::ReservedInitialLength(_), .. })
         ));
-        assert!(matches!(
-            records(&[1, 2, 3]).next().unwrap(),
-            Err(Error {
-                kind: ErrorKind::TruncatedLength,
-                ..
-            })
-        ));
+        assert!(matches!(records(&[1, 2, 3]).next().unwrap(), Err(Error { kind: ErrorKind::TruncatedLength, .. })));
         let truncated_extended = u32::MAX.to_le_bytes();
         assert!(matches!(
             records(&truncated_extended).next().unwrap(),
-            Err(Error {
-                kind: ErrorKind::TruncatedExtendedLength,
-                ..
-            })
+            Err(Error { kind: ErrorKind::TruncatedExtendedLength, .. })
         ));
         let too_short = [2, 0, 0, 0, 0, 0];
         assert!(matches!(
             records(&too_short).next().unwrap(),
-            Err(Error {
-                kind: ErrorKind::RecordTooShort { .. },
-                ..
-            })
+            Err(Error { kind: ErrorKind::RecordTooShort { .. }, .. })
         ));
         let overrun = [8, 0, 0, 0, 0, 0, 0, 0];
-        assert!(matches!(
-            records(&overrun).next().unwrap(),
-            Err(Error {
-                kind: ErrorKind::RecordOverrun { .. },
-                ..
-            })
-        ));
+        assert!(matches!(records(&overrun).next().unwrap(), Err(Error { kind: ErrorKind::RecordOverrun { .. }, .. })));
     }
 
     #[test]
@@ -443,11 +375,7 @@ mod tests {
             let mut stream = Vec::new();
             for i in 0u32..96 {
                 let length = 4 + i % 19;
-                stream.extend_from_slice(&if big {
-                    length.to_be_bytes()
-                } else {
-                    length.to_le_bytes()
-                });
+                stream.extend_from_slice(&if big { length.to_be_bytes() } else { length.to_le_bytes() });
                 stream.extend_from_slice(&[0, 0, 0, 0]);
                 stream.extend(std::iter::repeat_n(i as u8, length as usize - 4));
                 if i % 11 == 0 {
@@ -455,38 +383,22 @@ mod tests {
                 }
             }
             stream.extend_from_slice(&u32::MAX.to_le_bytes());
-            stream.extend_from_slice(&if big {
-                8u64.to_be_bytes()
-            } else {
-                8u64.to_le_bytes()
-            });
+            stream.extend_from_slice(&if big { 8u64.to_be_bytes() } else { 8u64.to_le_bytes() });
             stream.extend_from_slice(&[0; 8]);
             stream.extend_from_slice(&[0; 7]);
             let expected = |bytes: &[u8]| -> Result<Option<RecordSpan>, Error> {
                 let mut last = None;
                 for entry in records_in(bytes, big) {
                     if let Entry::Record(r) = entry? {
-                        last = Some(RecordSpan {
-                            offset: r.offset(),
-                            end: r.end(),
-                            format: r.format(),
-                        });
+                        last = Some(RecordSpan { offset: r.offset(), end: r.end(), format: r.format() });
                     }
                 }
                 Ok(last)
             };
             for end in 0..=stream.len() {
-                assert_eq!(
-                    last_record_span(&stream[..end], big),
-                    expected(&stream[..end]),
-                    "{big}/{end}"
-                );
+                assert_eq!(last_record_span(&stream[..end], big), expected(&stream[..end]), "{big}/{end}");
             }
-            for malformed in [
-                vec![1, 2, 3],
-                0xffff_fff0u32.to_le_bytes().to_vec(),
-                u32::MAX.to_le_bytes().to_vec(),
-            ] {
+            for malformed in [vec![1, 2, 3], 0xffff_fff0u32.to_le_bytes().to_vec(), u32::MAX.to_le_bytes().to_vec()] {
                 assert_eq!(last_record_span(&malformed, big), expected(&malformed));
             }
         }

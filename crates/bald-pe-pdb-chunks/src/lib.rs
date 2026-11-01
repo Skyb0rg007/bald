@@ -44,11 +44,7 @@ impl Group {
             Self::ImportHintName => b".idata$6",
             Self::ImportDllName => b".idata$7",
         };
-        let characteristics = if self == Self::Common {
-            0xc000_0080
-        } else {
-            0x4000_0040
-        };
+        let characteristics = if self == Self::Common { 0xc000_0080 } else { 0x4000_0040 };
         (section, name, characteristics, offset, size)
     }
 }
@@ -64,11 +60,7 @@ pub struct Chunk {
 
 impl Chunk {
     pub fn new(rva: u64, size: u64) -> Chunk {
-        Chunk {
-            rva,
-            size,
-            group: None,
-        }
+        Chunk { rva, size, group: None }
     }
 }
 
@@ -117,10 +109,7 @@ impl<'a> Image<'a> {
         let optional = bytes.bytes(pe + 24, optional_size)?;
         let pe32plus = u16_of(&optional, 0) == 0x20b;
         let (base, dirs_at) = if pe32plus {
-            (
-                u64::from_le_bytes(optional.get(24..32)?.try_into().ok()?),
-                112,
-            )
+            (u64::from_le_bytes(optional.get(24..32)?.try_into().ok()?), 112)
         } else {
             (u64::from(u32_of(optional.get(28..32)?, 0)), 96)
         };
@@ -128,10 +117,7 @@ impl<'a> Image<'a> {
         let directories = (0..dir_count)
             .map(|i| {
                 let at = dirs_at + i * 8;
-                Some((
-                    u32_of(optional.get(at..at + 4)?, 0),
-                    u32_of(optional.get(at + 4..at + 8)?, 0),
-                ))
+                Some((u32_of(optional.get(at..at + 4)?, 0), u32_of(optional.get(at + 4..at + 8)?, 0)))
             })
             .collect::<Option<Vec<_>>>()?;
         let table = bytes.bytes(pe + 24 + optional_size, count * 40)?;
@@ -151,41 +137,24 @@ impl<'a> Image<'a> {
                 }
             })
             .collect();
-        Some(Image {
-            bytes,
-            sections,
-            image_base: base,
-            pe32plus,
-            directories,
-        })
+        Some(Image { bytes, sections, image_base: base, pe32plus, directories })
     }
 
     /// The section holding `rva`: its number, the offset in it, and its
     /// characteristics.
     pub fn place(&self, rva: u64) -> Option<(u16, u32, u32)> {
-        let (index, header) = self
-            .sections
-            .iter()
-            .enumerate()
-            .find(|(_, h)| h.rva <= rva && rva < h.rva + h.span.max(1))?;
-        Some((
-            u16::try_from(index + 1).ok()?,
-            u32::try_from(rva - header.rva).ok()?,
-            header.characteristics,
-        ))
+        let (index, header) =
+            self.sections.iter().enumerate().find(|(_, h)| h.rva <= rva && rva < h.rva + h.span.max(1))?;
+        Some((u16::try_from(index + 1).ok()?, u32::try_from(rva - header.rva).ok()?, header.characteristics))
     }
 
     fn read(&self, rva: u64, len: usize) -> Option<Cow<'_, [u8]>> {
-        let header = self
-            .sections
-            .iter()
-            .find(|h| h.rva <= rva && rva < h.rva + h.raw_size)?;
+        let header = self.sections.iter().find(|h| h.rva <= rva && rva < h.rva + h.raw_size)?;
         let offset = rva - header.rva;
         if offset + len as u64 > header.raw_size {
             return None;
         }
-        self.bytes
-            .bytes(usize::try_from(header.raw_off + offset).ok()?, len)
+        self.bytes.bytes(usize::try_from(header.raw_off + offset).ok()?, len)
     }
 
     fn u32(&self, rva: u64) -> Option<u32> {
@@ -209,9 +178,7 @@ impl<'a> Image<'a> {
         let mut len = 0u64;
         loop {
             let step = 64usize;
-            let piece = self
-                .read(rva + len, step)
-                .or_else(|| (1..step).rev().find_map(|n| self.read(rva + len, n)))?;
+            let piece = self.read(rva + len, step).or_else(|| (1..step).rev().find_map(|n| self.read(rva + len, n)))?;
             if let Some(at) = piece.iter().position(|&b| b == 0) {
                 return Some(len + at as u64 + 1);
             }
@@ -229,10 +196,7 @@ impl<'a> Image<'a> {
 
     /// Every linker-made table piece the data directories reach.
     pub fn chunks(&self) -> Vec<Chunk> {
-        let mut out: Vec<Chunk> = TABLES
-            .iter()
-            .flat_map(|&directory| self.table_chunks(directory))
-            .collect();
+        let mut out: Vec<Chunk> = TABLES.iter().flat_map(|&directory| self.table_chunks(directory)).collect();
         out.sort_unstable();
         out.dedup();
         out
@@ -280,11 +244,8 @@ impl<'a> Image<'a> {
         out.push(Chunk::new(rva, 40));
         let functions = u64::from(u32_of(&directory, 20));
         let names = u64::from(u32_of(&directory, 24));
-        let (addresses, name_table, ordinals) = (
-            u64::from(u32_of(&directory, 28)),
-            u64::from(u32_of(&directory, 32)),
-            u64::from(u32_of(&directory, 36)),
-        );
+        let (addresses, name_table, ordinals) =
+            (u64::from(u32_of(&directory, 28)), u64::from(u32_of(&directory, 32)), u64::from(u32_of(&directory, 36)));
         let name = u64::from(u32_of(&directory, 12));
         if name != 0 {
             out.push(Chunk::new(name, self.string(name)?));
@@ -325,11 +286,7 @@ impl<'a> Image<'a> {
         let ordinal = 1u64 << (word * 8 - 1);
         for i in 0..LIMIT as u64 {
             let entry = self.word(table + i * word)?;
-            out.push(Chunk {
-                rva: table + i * word,
-                size: word,
-                group,
-            });
+            out.push(Chunk { rva: table + i * word, size: word, group });
             if entry == 0 {
                 return Some(i);
             }
@@ -338,11 +295,7 @@ impl<'a> Image<'a> {
             {
                 let at = entry & 0x7fff_ffff;
                 let len = self.string(at + 2)? + 2;
-                out.push(Chunk {
-                    rva: at,
-                    size: len.next_multiple_of(2),
-                    group: names,
-                });
+                out.push(Chunk { rva: at, size: len.next_multiple_of(2), group: names });
             }
         }
         None
@@ -353,11 +306,7 @@ impl<'a> Image<'a> {
         for i in 0..LIMIT as u64 {
             let at = rva + i * 20;
             let descriptor = self.read(at, 20)?;
-            out.push(Chunk {
-                rva: at,
-                size: 20,
-                group: Some(Group::ImportDirectory),
-            });
+            out.push(Chunk { rva: at, size: 20, group: Some(Group::ImportDirectory) });
             if descriptor.iter().all(|&b| b == 0) {
                 break;
             }
@@ -367,23 +316,14 @@ impl<'a> Image<'a> {
                 u64::from(u32_of(&descriptor, 16)),
             );
             if lookup != 0 {
-                self.lookups(
-                    lookup,
-                    Some(Group::ImportLookup),
-                    Some(Some(Group::ImportHintName)),
-                    out,
-                )?;
+                self.lookups(lookup, Some(Group::ImportLookup), Some(Some(Group::ImportHintName)), out)?;
             }
             if address != 0 {
                 let names = (lookup == 0).then_some(Some(Group::ImportHintName));
                 self.lookups(address, Some(Group::ImportAddress), names, out)?;
             }
             if name != 0 {
-                out.push(Chunk {
-                    rva: name,
-                    size: self.string(name)?,
-                    group: Some(Group::ImportDllName),
-                });
+                out.push(Chunk { rva: name, size: self.string(name)?, group: Some(Group::ImportDllName) });
             }
         }
         Some(())
@@ -399,21 +339,13 @@ impl<'a> Image<'a> {
                 break;
             }
             // Attribute bit 0: the fields are RVAs, else addresses.
-            let base = if u32_of(&descriptor, 0) & 1 == 0 {
-                self.image_base
-            } else {
-                0
-            };
+            let base = if u32_of(&descriptor, 0) & 1 == 0 { self.image_base } else { 0 };
             let field = |at: usize| u64::from(u32_of(&descriptor, at)).checked_sub(base);
             let (name, module, address, lookup) = (field(4)?, field(8)?, field(12)?, field(16)?);
             if module != 0 {
                 out.push(Chunk::new(module, self.word_size()));
             }
-            let count = if lookup != 0 {
-                self.lookups(lookup, None, Some(None), out)?
-            } else {
-                0
-            };
+            let count = if lookup != 0 { self.lookups(lookup, None, Some(None), out)? } else { 0 };
             if address != 0 {
                 for j in 0..=count {
                     out.push(Chunk::new(address + j * self.word_size(), self.word_size()));
@@ -465,38 +397,18 @@ impl<'a> Image<'a> {
             self.word(rva + at)
         };
         let (flags_at, tables): (u64, &[(u64, u64)]) = if self.pe32plus {
-            (
-                0x90,
-                &[(0x80, 0x88), (0xa0, 0xa8), (0xb0, 0xb8), (0x108, 0x110)],
-            )
+            (0x90, &[(0x80, 0x88), (0xa0, 0xa8), (0xb0, 0xb8), (0x108, 0x110)])
         } else {
-            (
-                0x58,
-                &[
-                    (0x40, 0x44),
-                    (0x50, 0x54),
-                    (0x68, 0x6c),
-                    (0x70, 0x74),
-                    (0xa4, 0xa8),
-                ],
-            )
+            (0x58, &[(0x40, 0x44), (0x50, 0x54), (0x68, 0x6c), (0x70, 0x74), (0xa4, 0xa8)])
         };
-        let flags = if flags_at + 4 <= size {
-            self.u32(rva + flags_at)?
-        } else {
-            0
-        };
+        let flags = if flags_at + 4 <= size { self.u32(rva + flags_at)? } else { 0 };
         let stride = 4 + u64::from(flags >> 28);
         for (index, &(table, count)) in tables.iter().enumerate() {
             let (Some(table), Some(count)) = (field(table), field(count)) else {
                 continue;
             };
             // PE32's SafeSEH handler table has no stride.
-            let stride = if !self.pe32plus && index == 0 {
-                4
-            } else {
-                stride
-            };
+            let stride = if !self.pe32plus && index == 0 { 4 } else { stride };
             if table > self.image_base && count != 0 {
                 out.push(Chunk::new(table - self.image_base, count * stride));
             }
@@ -533,8 +445,7 @@ pub type Member<'a> = (u16, &'a [u8], u32, u32, u32);
 /// the type and memory bits of the characteristics count; an `.idata`
 /// group is writable, as lld-link writes it.
 pub fn groups<'a>(members: impl IntoIterator<Item = Member<'a>>) -> Vec<CoffGroup> {
-    let mut spans: std::collections::BTreeMap<(u16, &[u8], u32), (u32, u32)> =
-        std::collections::BTreeMap::new();
+    let mut spans: std::collections::BTreeMap<(u16, &[u8], u32), (u32, u32)> = std::collections::BTreeMap::new();
     for (section, name, characteristics, offset, size) in members {
         let mut characteristics = characteristics & 0xfe00_00e0;
         if name.starts_with(b".idata") {
@@ -548,15 +459,13 @@ pub fn groups<'a>(members: impl IntoIterator<Item = Member<'a>>) -> Vec<CoffGrou
     }
     spans
         .into_iter()
-        .map(
-            |((section, name, characteristics), (start, end))| CoffGroup {
-                name: name.to_vec(),
-                section,
-                offset: start,
-                size: end - start,
-                characteristics,
-            },
-        )
+        .map(|((section, name, characteristics), (start, end))| CoffGroup {
+            name: name.to_vec(),
+            section,
+            offset: start,
+            size: end - start,
+            characteristics,
+        })
         .collect()
 }
 
@@ -572,18 +481,8 @@ mod tests {
             (2, b".idata$5", 0x4000_0040, 8, 8),
             (1, b".text$mn", 0x6000_0020, 16, 8),
         ]);
-        let summary: Vec<_> = groups
-            .iter()
-            .map(|g| {
-                (
-                    g.section,
-                    g.name.as_slice(),
-                    g.offset,
-                    g.size,
-                    g.characteristics,
-                )
-            })
-            .collect();
+        let summary: Vec<_> =
+            groups.iter().map(|g| (g.section, g.name.as_slice(), g.offset, g.size, g.characteristics)).collect();
         assert_eq!(
             summary,
             [

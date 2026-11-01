@@ -4,15 +4,9 @@ use bald_output_patch_validate::{ValidatedPatchOperation, validate_patch_plan};
 
 fn mode(window: bool, zero_to: u64) -> PatchMode {
     if window {
-        PatchMode::Window {
-            windows: Vec::new().into(),
-            zero_to,
-        }
+        PatchMode::Window { windows: Vec::new().into(), zero_to }
     } else {
-        PatchMode::Gaps {
-            copies: Vec::new(),
-            zero_to,
-        }
+        PatchMode::Gaps { copies: Vec::new(), zero_to }
     }
 }
 
@@ -69,9 +63,7 @@ fn compact_geometry_is_checked_against_the_actual_contribution() {
         for len in [39 + width, 40 + width, 41 + width] {
             let mut sec = section(
                 PatchMode::Window {
-                    windows: WindowUnion::Regular(
-                        RegularWindows::with_width(8, 16, 3, width, 40 + width).unwrap(),
-                    ),
+                    windows: WindowUnion::Regular(RegularWindows::with_width(8, 16, 3, width, 40 + width).unwrap()),
                     zero_to: 0,
                 },
                 Some(8),
@@ -111,10 +103,9 @@ fn both_modes_validate_output_and_slot_bounds() {
         assert_eq!(output.as_range(), 8..16);
         assert_eq!(slot.as_range(), 8..16);
 
-        for (offset, zero_to, message) in [
-            (12, 0, "patch output range out of bounds"),
-            (8, 12, "patch slot range out of bounds"),
-        ] {
+        for (offset, zero_to, message) in
+            [(12, 0, "patch output range out of bounds"), (8, 12, "patch slot range out of bounds")]
+        {
             let invalid = plan(section(mode(window, zero_to), Some(offset)));
             let error = validate_patch_plan(&map, &invalid).err().unwrap();
             assert_eq!(error.to_string(), message);
@@ -138,26 +129,12 @@ fn unplaced_sections_do_not_validate_unused_sizes_or_source_offsets() {
 fn gaps_validate_only_the_source_spans_they_copy() {
     let mut window = plan(section(mode(true, 0), Some(0)));
     window.files[0].data = window.files[0].data[..4].to_vec().into();
-    assert_eq!(
-        validate_patch_plan(&[0; 8], &window)
-            .err()
-            .unwrap()
-            .to_string(),
-        "patch input range out of bounds"
-    );
+    assert_eq!(validate_patch_plan(&[0; 8], &window).err().unwrap().to_string(), "patch input range out of bounds");
 
-    window.files[0].secs[0].mode = PatchMode::Gaps {
-        copies: vec![GapCopy {
-            input_start: 0,
-            input_end: 4,
-            output_start: 2,
-        }],
-        zero_to: 0,
-    };
+    window.files[0].secs[0].mode =
+        PatchMode::Gaps { copies: vec![GapCopy { input_start: 0, input_end: 4, output_start: 2 }], zero_to: 0 };
     let (operations, _) = validate_patch_plan(&[0; 8], &window).unwrap().into_parts();
-    let ValidatedPatchOperation::Gaps(patch) = &operations[0] else {
-        panic!("expected gap patch")
-    };
+    let ValidatedPatchOperation::Gaps(patch) = &operations[0] else { panic!("expected gap patch") };
     assert_eq!(patch.copies()[0].output().as_range(), 2..6);
     assert_eq!(patch.copies()[0].input(), &[0x5a; 4]);
 }
@@ -176,21 +153,13 @@ fn both_modes_register_their_destinations_for_overlap_checks() {
 fn protected_synthetic_tails_need_a_completed_owner_proof() {
     for window in [true, false] {
         let mut pending = plan(section(mode(window, 0), Some(0)));
-        pending.files[0]
-            .protected_tails
-            .push(bald_input_patch_spans::ProtectedTail {
-                section: bald_input_types::SectionId::from_usize_unchecked(1),
-                offset: 0,
-                size: 8,
-                capacity: 16,
-            });
-        assert_eq!(
-            validate_patch_plan(&[0; 16], &pending)
-                .err()
-                .unwrap()
-                .to_string(),
-            "unproven synthetic code tail"
-        );
+        pending.files[0].protected_tails.push(bald_input_patch_spans::ProtectedTail {
+            section: bald_input_types::SectionId::from_usize_unchecked(1),
+            offset: 0,
+            size: 8,
+            capacity: 16,
+        });
+        assert_eq!(validate_patch_plan(&[0; 16], &pending).err().unwrap().to_string(), "unproven synthetic code tail");
         pending.files[0].protected_tails.clear();
         assert!(validate_patch_plan(&[0; 16], &pending).is_ok());
     }
@@ -201,12 +170,7 @@ fn window_view_borrows_the_checked_plan_and_rejects_late_invalid_ranges() {
     let len = 16_384;
     let mut sec = section(
         PatchMode::Window {
-            windows: (0..1024)
-                .map(|i| PatchWindow {
-                    start: i * 16 + 3,
-                    end: i * 16 + 11,
-                })
-                .collect(),
+            windows: (0..1024).map(|i| PatchWindow { start: i * 16 + 3, end: i * 16 + 11 }).collect(),
             zero_to: 0,
         },
         Some(17),
@@ -229,10 +193,7 @@ fn window_view_borrows_the_checked_plan_and_rejects_late_invalid_ranges() {
     let PatchMode::Window { windows, .. } = &pending.files[0].secs[0].mode else {
         panic!("expected source windows");
     };
-    assert!(std::ptr::eq(
-        borrowed.as_ptr(),
-        windows.explicit().unwrap().as_ptr()
-    ));
+    assert!(std::ptr::eq(borrowed.as_ptr(), windows.explicit().unwrap().as_ptr()));
     assert_eq!(borrowed.len(), 1024);
     assert_eq!((borrowed[1023].start, borrowed[1023].end), (16371, 16379));
     for (start, end) in [
@@ -246,19 +207,13 @@ fn window_view_borrows_the_checked_plan_and_rejects_late_invalid_ranges() {
         };
         windows.explicit_mut().unwrap()[1023] = PatchWindow { start, end };
         assert_eq!(
-            validate_patch_plan(&image, &pending)
-                .err()
-                .unwrap()
-                .to_string(),
+            validate_patch_plan(&image, &pending).err().unwrap().to_string(),
             "patch relocation windows overlap or exceed their section"
         );
     }
     let PatchMode::Window { windows, .. } = &mut pending.files[0].secs[0].mode else {
         panic!("expected source windows");
     };
-    windows.explicit_mut().unwrap()[1023] = PatchWindow {
-        start: len,
-        end: len,
-    };
+    windows.explicit_mut().unwrap()[1023] = PatchWindow { start: len, end: len };
     assert!(validate_patch_plan(&image, &pending).is_ok());
 }

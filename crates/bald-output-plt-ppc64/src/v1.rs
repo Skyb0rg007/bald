@@ -10,8 +10,8 @@
 //! map from the reserved first slot.
 
 use bald_elf_ppc64::{
-    BCTR, MTCTR_R12, PLT_GLINK, PLT_TAIL, STD_R2_40_R1, TOC_BIAS, V1_DESCRIPTOR, V1_PLT_RESOLVER,
-    ha, lo, r12_from_toc64, thunk_is_far, v1_glink_offset,
+    BCTR, MTCTR_R12, PLT_GLINK, PLT_TAIL, STD_R2_40_R1, TOC_BIAS, V1_DESCRIPTOR, V1_PLT_RESOLVER, ha, lo,
+    r12_from_toc64, thunk_is_far, v1_glink_offset,
 };
 use bald_input_types::GlobalId;
 use bald_layout_merge_types::OutputSection;
@@ -41,32 +41,14 @@ fn write_stub(out: &mut [u8], at: usize, stub_addr: u64, slot: u64, toc: u64, ta
     put_all(
         out,
         at,
-        &[
-            STD_R2_40_R1,
-            0x3d62_0000 | u32::from(ha(v)),
-            0x396b_0000 | u32::from(lo(v)),
-            branch(stub_addr + 12, tail),
-        ],
+        &[STD_R2_40_R1, 0x3d62_0000 | u32::from(ha(v)), 0x396b_0000 | u32::from(lo(v)), branch(stub_addr + 12, tail)],
     );
 }
 
 /// Write the ELFv1 PLT and its JUMP_SLOT relocations; `.got.plt` is the
 /// loader's to fill.
-pub fn write_plt(
-    out: &mut [u8],
-    symbols: &[GlobalId],
-    dynsym_map: &DynsymMap,
-    sections: PltSections<'_>,
-) {
-    let PltSections {
-        canonical_plts: _,
-        plt,
-        got_plt,
-        rela_plt,
-        header_size,
-        got_addr,
-        ..
-    } = sections;
+pub fn write_plt(out: &mut [u8], symbols: &[GlobalId], dynsym_map: &DynsymMap, sections: PltSections<'_>) {
+    let PltSections { canonical_plts: _, plt, got_plt, rela_plt, header_size, got_addr, .. } = sections;
     let base = plt.offset.get() as usize;
     let tail = plt.addr + PLT_TAIL;
     put_all(out, base + PLT_TAIL as usize, &TAIL);
@@ -119,25 +101,11 @@ pub fn write_plt(
 
 /// Write IFUNC `index`'s call stub, loading the `.igot` descriptor its
 /// resolver's result is copied into, and with the first one the tail.
-pub fn write_iplt_stub(
-    out: &mut [u8],
-    iplt: &OutputSection,
-    count: usize,
-    index: usize,
-    slot: u64,
-    got_addr: u64,
-) {
+pub fn write_iplt_stub(out: &mut [u8], iplt: &OutputSection, count: usize, index: usize, slot: u64, got_addr: u64) {
     let base = iplt.offset.get() as usize;
     let tail = 16 * count as u64;
     let at = 16 * index as u64;
-    write_stub(
-        out,
-        base + at as usize,
-        iplt.addr + at,
-        slot,
-        got_addr + TOC_BIAS,
-        iplt.addr + tail,
-    );
+    write_stub(out, base + at as usize, iplt.addr + at, slot, got_addr + TOC_BIAS, iplt.addr + tail);
     if index == 0 {
         put_all(out, base + tail as usize, &TAIL);
     }
@@ -151,18 +119,9 @@ pub fn write_iplt_stub(
 pub fn thunk_code(addr: u64, target: u64, toc: u64) -> ([u8; 32], usize) {
     let v = target.wrapping_sub(toc);
     let [w0, w1, w2, w3, w4, w5] = r12_from_toc64(v);
-    let near = [
-        0x3d82_0000 | u32::from(ha(v)),
-        0x398c_0000 | u32::from(lo(v)),
-        MTCTR_R12,
-        BCTR,
-    ];
+    let near = [0x3d82_0000 | u32::from(ha(v)), 0x398c_0000 | u32::from(lo(v)), MTCTR_R12, BCTR];
     let far = [w0, w1, w2, w3, w4, w5, MTCTR_R12, BCTR];
-    let words: &[u32] = if thunk_is_far(addr, target) || !bald_elf_ppc64::fits_ha(v as i64) {
-        &far
-    } else {
-        &near
-    };
+    let words: &[u32] = if thunk_is_far(addr, target) || !bald_elf_ppc64::fits_ha(v as i64) { &far } else { &near };
     let mut code = [0u8; 32];
     for (at, word) in code.as_chunks_mut::<4>().0.iter_mut().zip(words) {
         at.copy_from_slice(&word.to_be_bytes());

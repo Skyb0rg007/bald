@@ -33,21 +33,14 @@ int main(void) { printf("lto=%d\n", compute(10)); return compute(10) - 41; }
     for extra in [&["-no-pie"][..], &[][..]] {
         let exe = t.path("lto.out");
         let mut cmd = with_bald("gcc", &t);
-        cmd.args(["-O2", "-flto"])
-            .args(extra)
-            .arg("-o")
-            .arg(&exe)
-            .args([&m, &a, &b]);
+        cmd.args(["-O2", "-flto"]).args(extra).arg("-o").arg(&exe).args([&m, &a, &b]);
         // Offering every system-archive member to the plugin must fit an
         // ordinary 256-descriptor limit.
         #[cfg(unix)]
         unsafe {
             use std::os::unix::process::CommandExt;
             cmd.pre_exec(|| {
-                let limit = libc::rlimit {
-                    rlim_cur: 256,
-                    rlim_max: 256,
-                };
+                let limit = libc::rlimit { rlim_cur: 256, rlim_max: 256 };
                 if libc::setrlimit(libc::RLIMIT_NOFILE, &limit) == 0 {
                     Ok(())
                 } else {
@@ -57,11 +50,7 @@ int main(void) { printf("lto=%d\n", compute(10)); return compute(10) - 41; }
         }
         output_ok(&mut cmd, &format!("LTO link ({extra:?})"));
         let res = run(&exe);
-        assert_eq!(
-            String::from_utf8_lossy(&res.stdout),
-            "lto=41\n",
-            "extra={extra:?}"
-        );
+        assert_eq!(String::from_utf8_lossy(&res.stdout), "lto=41\n", "extra={extra:?}");
         assert_eq!(res.status.code(), Some(0));
 
         let nm = Command::new("nm").arg(&exe).output().unwrap();
@@ -83,50 +72,25 @@ fn relocatable_lto_preserves_ir_for_the_final_link() {
     let t = TestDir::new();
     let mk = |name: &str, src: &str| compile_with(&t, "gcc", &["-O2", "-flto"], name, src);
     let answer = mk("partial-answer.c", "int answer(void) { return 42; }");
-    let main = mk(
-        "partial-main.c",
-        "extern int answer(void); int main(void) { return answer(); }",
-    );
+    let main = mk("partial-main.c", "extern int answer(void); int main(void) { return answer(); }");
     let merged = t.path("partial-lto.o");
     output_ok(
         with_bald("gcc", &t)
-            .args([
-                "-flto",
-                "-r",
-                "-nostdlib",
-                "-nodefaultlibs",
-                "-nostartfiles",
-                "-o",
-            ])
+            .args(["-flto", "-r", "-nostdlib", "-nodefaultlibs", "-nostartfiles", "-o"])
             .arg(&merged)
             .args([&main, &answer]),
         "relocatable LTO link",
     );
     let sections = readelf_stdout(&["-SW"], &merged);
-    assert!(
-        sections.contains(".gnu.lto_"),
-        "all-LTO relocatable link discarded GCC IR sections"
-    );
+    assert!(sections.contains(".gnu.lto_"), "all-LTO relocatable link discarded GCC IR sections");
 
     let exe = t.path("partial-lto.out");
-    output_ok(
-        with_bald("gcc", &t)
-            .args(["-flto", "-o"])
-            .arg(&exe)
-            .arg(&merged),
-        "final LTO link",
-    );
+    output_ok(with_bald("gcc", &t).args(["-flto", "-o"]).arg(&exe).arg(&merged), "final LTO link");
     assert_eq!(run(&exe).status.code(), Some(42));
 
     // With ordinary code in the mix, -r takes GCC's nolto-rel fallback, as
     // GNU ld does, since the plugin would claim a slim object whole.
-    let regular = compile_with(
-        &t,
-        "gcc",
-        &["-O2"],
-        "partial-regular.c",
-        "int regular(void) { return 2; }",
-    );
+    let regular = compile_with(&t, "gcc", &["-O2"], "partial-regular.c", "int regular(void) { return 2; }");
     let mixed_main = mk(
         "partial-mixed-main.c",
         "extern int answer(void), regular(void); int main(void) { return answer() + regular() - 2; }",
@@ -134,32 +98,16 @@ fn relocatable_lto_preserves_ir_for_the_final_link() {
     let mixed = t.path("partial-mixed.o");
     output_ok(
         with_bald("gcc", &t)
-            .args([
-                "-flto",
-                "-r",
-                "-nostdlib",
-                "-nodefaultlibs",
-                "-nostartfiles",
-                "-o",
-            ])
+            .args(["-flto", "-r", "-nostdlib", "-nodefaultlibs", "-nostartfiles", "-o"])
             .arg(&mixed)
             .args([&mixed_main, &answer, &regular]),
         "mixed relocatable LTO link",
     );
     let sections = readelf_stdout(&["-SW"], &mixed);
-    assert!(
-        !sections.contains(".gnu.lto_"),
-        "mixed relocatable link retained slim IR beside machine code"
-    );
+    assert!(!sections.contains(".gnu.lto_"), "mixed relocatable link retained slim IR beside machine code");
 
     let exe = t.path("partial-mixed.out");
-    output_ok(
-        with_bald("gcc", &t)
-            .args(["-flto", "-o"])
-            .arg(&exe)
-            .arg(&mixed),
-        "final mixed LTO link",
-    );
+    output_ok(with_bald("gcc", &t).args(["-flto", "-o"]).arg(&exe).arg(&mixed), "final mixed LTO link");
     assert_eq!(run(&exe).status.code(), Some(42));
 }
 
@@ -175,10 +123,7 @@ fn relocatable_lto_with_the_llvm_plugin() {
         eprintln!("skipping: clang + LLVMgold.so not available");
         return;
     }
-    let queried = Command::new("clang")
-        .arg("-print-file-name=LLVMgold.so")
-        .output()
-        .unwrap();
+    let queried = Command::new("clang").arg("-print-file-name=LLVMgold.so").output().unwrap();
     let plugin = PathBuf::from(String::from_utf8_lossy(&queried.stdout).trim());
     assert!(queried.status.success() && plugin.is_file());
     let t = TestDir::new();
@@ -206,10 +151,7 @@ fn relocatable_lto_with_the_llvm_plugin() {
     assert!(header.contains("REL (Relocatable file)"), "{header}");
 
     let exe = t.path("from-partial");
-    output_ok(
-        Command::new("clang").arg("-o").arg(&exe).arg(&partial),
-        "linking bald's partial object",
-    );
+    output_ok(Command::new("clang").arg("-o").arg(&exe).arg(&partial), "linking bald's partial object");
     let ran = run(&exe);
     assert_eq!(String::from_utf8_lossy(&ran.stdout), "42\n");
     assert_eq!(ran.status.code(), Some(0));
@@ -232,16 +174,11 @@ fn plugin_generated_objects_are_not_dependencies() {
     let depfile = t.path("lto.d");
     let tar = t.path("lto.tar");
     let output = output_ok(
-        with_bald("gcc", &t)
-            .args(["-O2", "-flto", "-o"])
-            .arg(t.path("lto.out"))
-            .arg(&main)
-            .arg(&g)
-            .arg(format!(
-                "-Wl,--dependency-file={},--reproduce={}",
-                depfile.display(),
-                tar.display()
-            )),
+        with_bald("gcc", &t).args(["-O2", "-flto", "-o"]).arg(t.path("lto.out")).arg(&main).arg(&g).arg(format!(
+            "-Wl,--dependency-file={},--reproduce={}",
+            depfile.display(),
+            tar.display()
+        )),
         "LTO link",
     );
     let stderr = String::from_utf8_lossy(&output.stderr);

@@ -37,10 +37,7 @@ pub fn major_of_file(file: &Path) -> Option<u32> {
     // A prefix several releases share (Fedora's `/usr/lib64/LLVMgold.so`
     // beside `/usr/lib/clang/18` and `/usr/lib/clang/19`) does not say
     // which one the file is: the libLLVM it links does.
-    let mut majors: Vec<u32> = resource_releases(root)
-        .iter()
-        .filter_map(|name| leading_major(name))
-        .collect();
+    let mut majors: Vec<u32> = resource_releases(root).iter().filter_map(|name| leading_major(name)).collect();
     majors.sort_unstable();
     majors.dedup();
     if majors.len() > 1
@@ -60,11 +57,7 @@ pub fn major_of_file(file: &Path) -> Option<u32> {
 pub fn major_of(root: &Path) -> Option<u32> {
     let releases = resource_releases(root);
     if let Some(newest) = releases.iter().max_by_key(|name| version_triple(name)) {
-        return if apple_toolchain(root) {
-            apple_clang_llvm_major(newest)
-        } else {
-            leading_major(newest)
-        };
+        return if apple_toolchain(root) { apple_clang_llvm_major(newest) } else { leading_major(newest) };
     }
     let real = root.canonicalize().ok()?;
     major_from_name(real.file_name()?.to_str()?)
@@ -93,10 +86,7 @@ fn version_triple(text: &str) -> [u32; 3] {
 /// clang as LLVM does).
 fn apple_toolchain(root: &Path) -> bool {
     root.components().any(|component| {
-        matches!(
-            component.as_os_str().to_str(),
-            Some("XcodeDefault.xctoolchain" | "CommandLineTools")
-        )
+        matches!(component.as_os_str().to_str(), Some("XcodeDefault.xctoolchain" | "CommandLineTools"))
     })
 }
 
@@ -141,10 +131,7 @@ fn linked_llvm_major(file: &Path) -> Option<u32> {
     let mut found = None;
     for pattern in [b"libLLVM.so.".as_slice(), b"libLLVM-"] {
         let mut rest = bytes.as_slice();
-        while let Some(at) = rest
-            .windows(pattern.len())
-            .position(|window| window == pattern)
-        {
+        while let Some(at) = rest.windows(pattern.len()).position(|window| window == pattern) {
             rest = &rest[at + pattern.len()..];
             let digits = rest.iter().take_while(|b| b.is_ascii_digit()).count();
             let major = std::str::from_utf8(&rest[..digits]).ok()?.parse().ok();
@@ -162,32 +149,21 @@ fn linked_llvm_major(file: &Path) -> Option<u32> {
 /// `llvm-18`, `llvm18`, `llvm@18` and a bare `19.1.7`; `None` for `llvm`.
 fn major_from_name(name: &str) -> Option<u32> {
     let name = name.to_ascii_lowercase();
-    let rest = name
-        .strip_prefix("llvm")
-        .map_or(name.as_str(), |rest| rest.trim_start_matches(['-', '@']));
+    let rest = name.strip_prefix("llvm").map_or(name.as_str(), |rest| rest.trim_start_matches(['-', '@']));
     leading_major(rest)
 }
 
 fn leading_major(text: &str) -> Option<u32> {
     let digits = text.bytes().take_while(u8::is_ascii_digit).count();
     let rest = &text[digits..];
-    (digits > 0 && (rest.is_empty() || rest.starts_with('.')))
-        .then(|| text[..digits].parse().ok())
-        .flatten()
+    (digits > 0 && (rest.is_empty() || rest.starts_with('.'))).then(|| text[..digits].parse().ok()).flatten()
 }
 
 /// The directories whose `llvm`, `llvm-<major>`, `llvm<major>` or
 /// `llvm@<major>` entries are installations.
 pub fn standard_containers() -> Vec<PathBuf> {
-    let mut containers: Vec<PathBuf> = [
-        "/usr/lib",
-        "/usr/lib64",
-        "/opt/homebrew/opt",
-        "/usr/local/opt",
-    ]
-    .iter()
-    .map(PathBuf::from)
-    .collect();
+    let mut containers: Vec<PathBuf> =
+        ["/usr/lib", "/usr/lib64", "/opt/homebrew/opt", "/usr/local/opt"].iter().map(PathBuf::from).collect();
     if cfg!(windows) {
         for variable in ["ProgramW6432", "ProgramFiles", "ProgramFiles(x86)"] {
             containers.extend(std::env::var_os(variable).map(PathBuf::from));
@@ -249,10 +225,7 @@ pub fn installs_in(major: u32, paths: &OsStr, containers: &[PathBuf]) -> Vec<Ins
         if let Some(found_major) = major_of(&root).or(named)
             && found_major >= major
         {
-            found.push(Install {
-                major: found_major,
-                root,
-            });
+            found.push(Install { major: found_major, root });
         }
     }
     // A stable sort keeps search order among installations of one release.
@@ -262,11 +235,7 @@ pub fn installs_in(major: u32, paths: &OsStr, containers: &[PathBuf]) -> Vec<Ins
 
 /// [`installs_in`] the standard places and the process's `PATH`.
 pub fn installs(major: u32) -> Vec<Install> {
-    installs_in(
-        major,
-        &std::env::var_os("PATH").unwrap_or_default(),
-        &standard_containers(),
-    )
+    installs_in(major, &std::env::var_os("PATH").unwrap_or_default(), &standard_containers())
 }
 
 /// The first of `files` (relative to an installation's prefix, such as
@@ -288,17 +257,9 @@ pub fn find_in(installs: &[Install], files: &[&str]) -> Option<Found> {
                 [format!("{file}.{major}.1"), format!("{file}.{major}")]
             });
             std::iter::once(path)
-                .chain(
-                    versioned
-                        .into_iter()
-                        .flatten()
-                        .map(|file| install.root.join(file)),
-                )
+                .chain(versioned.into_iter().flatten().map(|file| install.root.join(file)))
                 .find(|path| path.is_file())
-                .map(|path| Found {
-                    major: install.major,
-                    path,
-                })
+                .map(|path| Found { major: install.major, path })
         })
     })
 }
@@ -361,18 +322,10 @@ mod tests {
     fn an_apple_toolchain_resource_directory_is_apple_clangs_version() {
         let t = tempfile::tempdir().unwrap();
         for (root, resource, major) in [
-            (
-                "Xcode.app/Contents/Developer/Toolchains/XcodeDefault.xctoolchain/usr",
-                "17",
-                19,
-            ),
+            ("Xcode.app/Contents/Developer/Toolchains/XcodeDefault.xctoolchain/usr", "17", 19),
             ("Library/Developer/CommandLineTools/usr", "16", 17),
             ("Library/Developer/CommandLineTools/usr", "14.0.3", 15),
-            (
-                "Library/Developer/Toolchains/swift-6.0.xctoolchain/usr",
-                "17",
-                17,
-            ),
+            ("Library/Developer/Toolchains/swift-6.0.xctoolchain/usr", "17", 17),
             ("opt/homebrew/opt/llvm", "19", 19),
         ] {
             let root = t.path().join(resource).join(root);
@@ -426,10 +379,7 @@ mod tests {
         assert_eq!(majors, [23, 24, 25]);
         assert_eq!(
             find_in(&found, &["lib/LLVMgold.so"]),
-            Some(Found {
-                major: 23,
-                path: opt.canonicalize().unwrap().join("lib/LLVMgold.so"),
-            })
+            Some(Found { major: 23, path: opt.canonicalize().unwrap().join("lib/LLVMgold.so") })
         );
         let found = installs_in(24, bin.as_os_str(), std::slice::from_ref(&lib));
         assert_eq!(find_in(&found, &["lib/LLVMgold.so"]).unwrap().major, 25);
@@ -437,12 +387,7 @@ mod tests {
         std::fs::write(lib.join("llvm-24/lib/libLTO.so.24.1"), b"").unwrap();
         assert_eq!(
             find_in(&found, &["lib/libLTO.so"]).map(|found| found.path),
-            Some(
-                lib.join("llvm-24")
-                    .canonicalize()
-                    .unwrap()
-                    .join("lib/libLTO.so.24.1")
-            )
+            Some(lib.join("llvm-24").canonicalize().unwrap().join("lib/libLTO.so.24.1"))
         );
     }
 }

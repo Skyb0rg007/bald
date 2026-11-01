@@ -12,10 +12,7 @@ pub struct NameQueries {
 }
 impl NameQueries {
     fn new() -> Self {
-        Self {
-            words: vec![0; WORDS],
-            commons: [0; 4],
-        }
+        Self { words: vec![0; WORDS], commons: [0; 4] }
     }
     fn insert(&mut self, confirm: u64) {
         for bit in [confirm as usize & MASK, (confirm >> 32) as usize & MASK] {
@@ -63,9 +60,7 @@ impl NameQueries {
             .iter()
             .map(|file| match file.extraction_view() {
                 ExtractionView::Summary { syms, .. } => syms.len(),
-                ExtractionView::Object(object) => {
-                    object.symbols.len().saturating_sub(object.first_global)
-                }
+                ExtractionView::Object(object) => object.symbols.len().saturating_sub(object.first_global),
                 ExtractionView::Dso(dso) => dso.refs.len().saturating_add(dso.strong_undefs.len()),
             })
             .fold(0usize, usize::saturating_add);
@@ -73,12 +68,7 @@ impl NameQueries {
             .prune_lazy_definitions(definitions, symbols)
             .then(|| Self::collect(keys, files, roots, rename))
     }
-    pub fn collect<'link, T, R>(
-        keys: &NameHashKeys,
-        files: &[T],
-        roots: &[bald_script_name::Name],
-        rename: &R,
-    ) -> Self
+    pub fn collect<'link, T, R>(keys: &NameHashKeys, files: &[T], roots: &[bald_script_name::Name], rename: &R) -> Self
     where
         T: ExtractionInput<'link>,
         R: Fn(&[u8]) -> Option<&'link [u8]> + Sync,
@@ -153,13 +143,10 @@ impl NameQueries {
                     return;
                 }
                 for (index, (symbol, meta)) in symbols.iter().zip(meta).enumerate() {
-                    if symbol.is_common()
-                        || (symbol.is_undef() && symbol.binding() != bald_elf_types::STB_WEAK)
-                    {
+                    if symbol.is_common() || (symbol.is_undef() && symbol.binding() != bald_elf_types::STB_WEAK) {
                         // The parser already bounded this global name. Reuse
                         // its length instead of scanning the string table again.
-                        let (name, _, _) =
-                            object.sym_name_hashed2_at(keys, object.first_global + index);
+                        let (name, _, _) = object.sym_name_hashed2_at(keys, object.first_global + index);
                         reference(name, meta.c, symbol.is_common());
                     }
                 }

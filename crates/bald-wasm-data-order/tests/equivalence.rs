@@ -9,9 +9,7 @@ fn rank_buckets_match_stable_order_for_names_and_tls_keys() {
     for count in [0, 1, 32, 257, 4096] {
         for seed in 0..128 {
             let keys = (seed * 17 % 1024 + 1).min(count.max(1));
-            let names: Vec<_> = (0..keys)
-                .map(|i| format!("{}{i}", prefixes[(i * 7 + seed) % 5]))
-                .collect();
+            let names: Vec<_> = (0..keys).map(|i| format!("{}{i}", prefixes[(i * 7 + seed) % 5])).collect();
             let ids: Vec<_> = (0..count)
                 .map(|_| {
                     state ^= state << 13;

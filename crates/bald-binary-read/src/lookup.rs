@@ -22,14 +22,7 @@ where
 {
     pub fn new(fresh: F, key: K) -> Self {
         let next = fresh().fuse();
-        Self {
-            fresh,
-            key,
-            next,
-            previous: None,
-            forward: true,
-            found: None,
-        }
+        Self { fresh, key, next, previous: None, forward: true, found: None }
     }
 
     // Keep cursor state out of callers that also decode or clone record data.

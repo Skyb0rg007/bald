@@ -38,20 +38,8 @@ pub(super) struct Inputs<'s, 'a> {
 /// later on the command line arrives after its member was queued. `keep_out`
 /// names definitions that are not an object's (weak aliases, imports): they
 /// keep their member out as before.
-pub(super) fn roots(
-    inputs: Inputs<'_, '_>,
-    keep_out: impl Fn(usize) -> bool,
-) -> Vec<(usize, bool)> {
-    let Inputs {
-        summaries,
-        slots,
-        definition_slots,
-        definers,
-        ranks,
-        archives,
-        symbol_count: count,
-        by_name,
-    } = inputs;
+pub(super) fn roots(inputs: Inputs<'_, '_>, keep_out: impl Fn(usize) -> bool) -> Vec<(usize, bool)> {
+    let Inputs { summaries, slots, definition_slots, definers, ranks, archives, symbol_count: count, by_name } = inputs;
     const NONE: usize = usize::MAX;
     let mut first_definition = vec![NONE; count];
     for (symbols, &slot) in summaries.iter().zip(definition_slots) {
@@ -79,10 +67,7 @@ pub(super) fn roots(
                     .get(&archive)
                     .filter(|archive| by_name && archive.sorted_index)
                     .and_then(|archive| archive.index.get(rank as usize));
-                (
-                    archive,
-                    name.map_or(Key::Rank(rank), |&(name, _)| Key::Name(name)),
-                )
+                (archive, name.map_or(Key::Rank(rank), |&(name, _)| Key::Name(name)))
             } else {
                 (slot, Key::Reference(at))
             };
@@ -96,9 +81,5 @@ pub(super) fn roots(
         }
     }
     queued.sort_unstable_by(|a, b| (a.0, &a.1).cmp(&(b.0, &b.1)));
-    queued
-        .into_iter()
-        .map(|(_, _, id, pending)| (id, pending))
-        .chain(rest)
-        .collect()
+    queued.into_iter().map(|(_, _, id, pending)| (id, pending)).chain(rest).collect()
 }

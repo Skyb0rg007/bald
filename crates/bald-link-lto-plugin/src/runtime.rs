@@ -13,16 +13,9 @@ use std::{
     path::Path,
 };
 
-fn query(
-    context: &InputContext<'_>,
-    plugin: Option<&str>,
-) -> Option<(FxHashSet<Vec<u8>>, DynamicLibrary)> {
+fn query(context: &InputContext<'_>, plugin: Option<&str>) -> Option<(FxHashSet<Vec<u8>>, DynamicLibrary)> {
     let parent = Path::new(plugin?).parent()?;
-    let path = parent.join(if cfg!(windows) {
-        "LTO.dll"
-    } else {
-        "libLTO.so"
-    });
+    let path = parent.join(if cfg!(windows) { "LTO.dll" } else { "libLTO.so" });
     let library = DynamicLibrary::loaded(&path)?;
     mmap_input(context, &path).ok()?;
     type Query = unsafe extern "C" fn(*mut usize) -> *const *const c_char;
@@ -54,19 +47,12 @@ fn membership(
     let triple = raw.iter().zip(live).find_map(|(unit, live)| match unit {
         RawInput::Lto(input) if *live => bald_llvm_irsymtab::target_triple(input.data)
             .map(<[u8]>::to_vec)
-            .or_else(|| {
-                bald_llvm_irsymtab::bitstream::module_triple(input.data)
-                    .ok()
-                    .flatten()
-            }),
+            .or_else(|| bald_llvm_irsymtab::bitstream::module_triple(input.data).ok().flatten()),
         RawInput::Object(_) | RawInput::Lto(_) | RawInput::Member(_) | RawInput::Dso(_) => None,
     });
-    let (symbols, library) = query(context, plugin).map_or_else(
-        || (None, None),
-        |(symbols, library)| (Some(symbols.into_iter().collect()), Some(library)),
-    );
-    let symbols =
-        bald_lto_runtime_symbols::runtime_names(triple.as_deref().unwrap_or_default(), symbols);
+    let (symbols, library) = query(context, plugin)
+        .map_or_else(|| (None, None), |(symbols, library)| (Some(symbols.into_iter().collect()), Some(library)));
+    let symbols = bald_lto_runtime_symbols::runtime_names(triple.as_deref().unwrap_or_default(), symbols);
     (symbols, library)
 }
 fn defined<'a>(symbol: &LazySym<'a>) -> Option<&'a [u8]> {
@@ -94,9 +80,7 @@ pub fn select<'link>(
     record: bool,
 ) -> Result<Option<Selected<'link>>> {
     let mut why = Vec::new();
-    let Some(mut selection) =
-        select_raw_recorded(context.storage(), raw, roots, record.then_some(&mut why))?
-    else {
+    let Some(mut selection) = select_raw_recorded(context.storage(), raw, roots, record.then_some(&mut why))? else {
         return Ok(None);
     };
     if !roots.ld_lld
@@ -173,17 +157,8 @@ pub fn select<'link>(
             }
         }
     }
-    if !roots.ld_lld
-        || !raw
-            .iter()
-            .zip(&selection.live)
-            .any(|(unit, live)| *live && matches!(unit, RawInput::Lto(_)))
-    {
-        return Ok(Some(Selected {
-            why,
-            selection,
-            runtime: Runtime::default(),
-        }));
+    if !roots.ld_lld || !raw.iter().zip(&selection.live).any(|(unit, live)| *live && matches!(unit, RawInput::Lto(_))) {
+        return Ok(Some(Selected { why, selection, runtime: Runtime::default() }));
     }
     let (calls, library) = membership(context, raw, &selection.live, plugin);
     let mut defined_names = FxHashSet::default();
@@ -196,12 +171,7 @@ pub fn select<'link>(
                     .map(|symbol| object.sym_name(symbol))
                     .filter(|name| calls.contains(*name)),
             ),
-            RawInput::Dso(dso) => defined_names.extend(
-                dso.defs
-                    .keys()
-                    .copied()
-                    .filter(|name| calls.contains(*name)),
-            ),
+            RawInput::Dso(dso) => defined_names.extend(dso.defs.keys().copied().filter(|name| calls.contains(*name))),
             RawInput::Lto(input) if *live => defined_names.extend(
                 input
                     .syms
@@ -220,11 +190,7 @@ pub fn select<'link>(
             RawInput::Member(input) => (input.syms, false),
             RawInput::Object(_) | RawInput::Lto(_) | RawInput::Dso(_) => continue,
         };
-        for name in symbols
-            .iter()
-            .filter_map(defined)
-            .filter(|name| calls.contains(*name))
-        {
+        for name in symbols.iter().filter_map(defined).filter(|name| calls.contains(*name)) {
             if defined_names.insert(name) && ir {
                 forced.push(Name::from(name));
             }
@@ -237,11 +203,7 @@ pub fn select<'link>(
         selection = select_raw_recorded(
             context.storage(),
             raw,
-            Roots {
-                forced: &forced,
-                undefined: &undefined,
-                ..roots
-            },
+            Roots { forced: &forced, undefined: &undefined, ..roots },
             record.then_some(&mut why),
         )?
         .unwrap();
@@ -259,14 +221,7 @@ pub fn select<'link>(
         .filter(|name| calls.contains(*name) && retained.insert(*name))
         .map(Name::from)
         .collect();
-    Ok(Some(Selected {
-        why,
-        selection,
-        runtime: Runtime {
-            names: runtime,
-            _library: library,
-        },
-    }))
+    Ok(Some(Selected { why, selection, runtime: Runtime { names: runtime, _library: library } }))
 }
 
 /// The archive members selected before the plugin runs, by retained input.

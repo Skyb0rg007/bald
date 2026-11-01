@@ -4,8 +4,7 @@ use anyhow::{Context, Result, bail};
 use rustc_hash::FxHashMap;
 
 use bald_macho_core::{
-    Arch, Def, ImportRef, Imports, MachoPlacements, OutSec, Placement, import_ref_kind,
-    is_tlvp_reloc,
+    Arch, Def, ImportRef, Imports, MachoPlacements, OutSec, Placement, import_ref_kind, is_tlvp_reloc,
 };
 use bald_macho_ids::{InputSectionId, InputSymbolId, ObjectId, SymbolId};
 use bald_macho_input::{MachoObject, MachoSection};
@@ -15,13 +14,12 @@ use bald_macho_reloc_target::{
     RelocTargetContext, check_literal_target, own_reloc_target, reloc_target, section_in_addr,
 };
 use bald_macho_types::{
-    ARM64_RELOC_ADDEND, ARM64_RELOC_AUTHENTICATED_POINTER, ARM64_RELOC_BRANCH26,
-    ARM64_RELOC_GOT_LOAD_PAGE21, ARM64_RELOC_GOT_LOAD_PAGEOFF12, ARM64_RELOC_PAGE21,
-    ARM64_RELOC_PAGEOFF12, ARM64_RELOC_POINTER_TO_GOT, ARM64_RELOC_SUBTRACTOR,
-    ARM64_RELOC_TLVP_LOAD_PAGE21, ARM64_RELOC_TLVP_LOAD_PAGEOFF12, ARM64_RELOC_UNSIGNED,
-    CPU_TYPE_X86_64, RelocationInfo, X86_64_RELOC_BRANCH, X86_64_RELOC_GOT, X86_64_RELOC_GOT_LOAD,
-    X86_64_RELOC_SIGNED, X86_64_RELOC_SIGNED_1, X86_64_RELOC_SIGNED_2, X86_64_RELOC_SIGNED_4,
-    X86_64_RELOC_SUBTRACTOR, X86_64_RELOC_TLV, X86_64_RELOC_UNSIGNED,
+    ARM64_RELOC_ADDEND, ARM64_RELOC_AUTHENTICATED_POINTER, ARM64_RELOC_BRANCH26, ARM64_RELOC_GOT_LOAD_PAGE21,
+    ARM64_RELOC_GOT_LOAD_PAGEOFF12, ARM64_RELOC_PAGE21, ARM64_RELOC_PAGEOFF12, ARM64_RELOC_POINTER_TO_GOT,
+    ARM64_RELOC_SUBTRACTOR, ARM64_RELOC_TLVP_LOAD_PAGE21, ARM64_RELOC_TLVP_LOAD_PAGEOFF12, ARM64_RELOC_UNSIGNED,
+    CPU_TYPE_X86_64, RelocationInfo, X86_64_RELOC_BRANCH, X86_64_RELOC_GOT, X86_64_RELOC_GOT_LOAD, X86_64_RELOC_SIGNED,
+    X86_64_RELOC_SIGNED_1, X86_64_RELOC_SIGNED_2, X86_64_RELOC_SIGNED_4, X86_64_RELOC_SUBTRACTOR, X86_64_RELOC_TLV,
+    X86_64_RELOC_UNSIGNED,
 };
 
 /// Link-wide tables shared by every per-section relocation job.
@@ -43,9 +41,7 @@ impl<'a> RelocContext<'a> {
     /// Shared by the once-per-slot preflight and slotless TLV operands.
     pub fn is_tlv_definition(&self, definition: Def) -> bool {
         let kind = match definition {
-            Def::Section { obj, sect, .. } => {
-                Some(self.objects[obj.index()].sections[sect.index()].sect_type())
-            }
+            Def::Section { obj, sect, .. } => Some(self.objects[obj.index()].sections[sect.index()].sect_type()),
             Def::Absolute { .. } => Some(0),
             Def::Common { addr } => self
                 .out_secs
@@ -68,10 +64,7 @@ impl<'a> RelocContext<'a> {
             value: entry.n_value,
         });
         let def = if entry.is_weak_def() {
-            self.globals
-                .get(&self.symbol_name(oi, symbol))
-                .copied()
-                .or(own)
+            self.globals.get(&self.symbol_name(oi, symbol)).copied().or(own)
         } else {
             own.or_else(|| self.globals.get(&self.symbol_name(oi, symbol)).copied())
         };
@@ -79,10 +72,7 @@ impl<'a> RelocContext<'a> {
         // patch can introduce this relocation to a pre-existing ordinary import;
         // decline that patch so the full link validates the dylib's symbol kind.
         if def.is_none() && self.imports.names.contains(&self.symbol_name(oi, symbol)) {
-            bail!(
-                "{}: TLV relocation requires a thread-local import slot",
-                object.name
-            );
+            bail!("{}: TLV relocation requires a thread-local import slot", object.name);
         }
         if def.map_or_else(|| entry.is_absolute(), |def| !self.is_tlv_definition(def)) {
             bail!(
@@ -129,12 +119,7 @@ impl<'a> RelocContext<'a> {
         let mut output = relocation_field(out, field, width, &obj.name)?;
         let addend = i128::from(output.read_signed()) + i128::from(explicit_addend);
         // A section-based target folds its in-object address into the field.
-        check_literal_target(
-            self.objects,
-            oi,
-            to,
-            addend + i128::from(section_in_addr(self.objects, oi, from)),
-        )?;
+        check_literal_target(self.objects, oi, to, addend + i128::from(section_in_addr(self.objects, oi, from)))?;
         output.write_signed(subtractor_value(span, addend, width, &obj.name)?);
         Ok(())
     }
@@ -147,18 +132,10 @@ impl<'a> RelocContext<'a> {
         let imports = self.imports;
         if (sym.is_defined_sect() || sym.is_absolute()) && !sym.is_ext() {
             let id = InputSymbolId::new(oi, symbol);
-            let by_symbol = if tlv {
-                &imports.tlv_symbol
-            } else {
-                &imports.local_got_symbol
-            };
+            let by_symbol = if tlv { &imports.tlv_symbol } else { &imports.local_got_symbol };
             return by_symbol.get(&id).copied();
         }
-        let by_name = if tlv {
-            &imports.tlv
-        } else {
-            &imports.local_got
-        };
+        let by_name = if tlv { &imports.tlv } else { &imports.local_got };
         by_name.get(&self.symbol_name(oi, symbol)).copied()
     }
 
@@ -183,9 +160,7 @@ impl<'a> RelocContext<'a> {
         let object = &self.objects[oi.index()];
         let symbol_id = symbol?;
         let sym = &object.symbols[symbol_id.index()];
-        if !sym.is_defined_sect()
-            || (sym.is_ext() && (sym.is_weak_def() || object.cputype == CPU_TYPE_X86_64))
-        {
+        if !sym.is_defined_sect() || (sym.is_ext() && (sym.is_weak_def() || object.cputype == CPU_TYPE_X86_64)) {
             return None;
         }
         let value = sym.n_value.wrapping_add_signed(addend);
@@ -195,13 +170,7 @@ impl<'a> RelocContext<'a> {
         {
             return None;
         }
-        self.sections.addr_in_input_section(
-            self.out_secs,
-            self.placements,
-            oi,
-            value,
-            section.input_section,
-        )
+        self.sections.addr_in_input_section(self.out_secs, self.placements, oi, value, section.input_section)
     }
 }
 
@@ -286,16 +255,8 @@ pub fn apply_relocs_arm64(
         }
 
         if r.is_extern()
-            && obj
-                .sym_name(&obj.symbols[r.symbolnum() as usize])
-                .starts_with(b"___dtrace_")
-            && dtrace(
-                out,
-                (out_base as i64 + r.r_address as i64) as usize,
-                obj,
-                r,
-                true,
-            )?
+            && obj.sym_name(&obj.symbols[r.symbolnum() as usize]).starts_with(b"___dtrace_")
+            && dtrace(out, (out_base as i64 + r.r_address as i64) as usize, obj, r, true)?
         {
             pending_addend = 0;
             idx += 1;
@@ -303,9 +264,7 @@ pub fn apply_relocs_arm64(
         }
         // ARM64_RELOC_SUBTRACTOR is a pair: (SUBTRACTOR from, UNSIGNED to).
         if rtype == ARM64_RELOC_SUBTRACTOR {
-            let r2 = *relocs
-                .get(idx + 1)
-                .context("ARM64_RELOC_SUBTRACTOR without its paired relocation")?;
+            let r2 = *relocs.get(idx + 1).context("ARM64_RELOC_SUBTRACTOR without its paired relocation")?;
             let span = subtractor_span(&target_context, oi, sec, r, r2)?;
             let field = (out_base as i64 + r.r_address as i64) as usize;
             // The pair's addend lives IN the field. An FDE's pc_begin, for
@@ -330,12 +289,9 @@ pub fn apply_relocs_arm64(
         let import_name = external_symbol_id.and_then(|symbol| context.import_name(oi, symbol));
         let import_target = match (import_name, rtype) {
             (Some(n), ARM64_RELOC_BRANCH26) if pending_addend == 0 => Some(imports.stub[&n]),
-            (
-                Some(n),
-                ARM64_RELOC_GOT_LOAD_PAGE21
-                | ARM64_RELOC_GOT_LOAD_PAGEOFF12
-                | ARM64_RELOC_POINTER_TO_GOT,
-            ) => Some(imports.got[&n]),
+            (Some(n), ARM64_RELOC_GOT_LOAD_PAGE21 | ARM64_RELOC_GOT_LOAD_PAGEOFF12 | ARM64_RELOC_POINTER_TO_GOT) => {
+                Some(imports.got[&n])
+            }
             (Some(_), ARM64_RELOC_UNSIGNED | ARM64_RELOC_AUTHENTICATED_POINTER) => {
                 // Bound by dyld; leave the field (dyld writes symbol + addend).
                 pending_addend = 0;
@@ -347,10 +303,7 @@ pub fn apply_relocs_arm64(
         let objc_stub_target = if let Some(symbol_id) = external_symbol_id
             && rtype == ARM64_RELOC_BRANCH26
         {
-            imports
-                .objc_stub
-                .get(&context.symbol_name(oi, symbol_id))
-                .copied()
+            imports.objc_stub.get(&context.symbol_name(oi, symbol_id)).copied()
         } else {
             None
         };
@@ -362,10 +315,7 @@ pub fn apply_relocs_arm64(
             && import_target.is_none()
             && let Some(symbol_id) = external_symbol_id
         {
-            imports
-                .weak_stub
-                .get(&context.symbol_name(oi, symbol_id))
-                .copied()
+            imports.weak_stub.get(&context.symbol_name(oi, symbol_id)).copied()
         } else {
             None
         };
@@ -375,9 +325,9 @@ pub fn apply_relocs_arm64(
             && let Some(symbol_id) = external_symbol_id
         {
             match rtype {
-                ARM64_RELOC_GOT_LOAD_PAGE21
-                | ARM64_RELOC_GOT_LOAD_PAGEOFF12
-                | ARM64_RELOC_POINTER_TO_GOT => context.slot(oi, symbol_id, false),
+                ARM64_RELOC_GOT_LOAD_PAGE21 | ARM64_RELOC_GOT_LOAD_PAGEOFF12 | ARM64_RELOC_POINTER_TO_GOT => {
+                    context.slot(oi, symbol_id, false)
+                }
                 _ => None,
             }
         } else {
@@ -397,12 +347,7 @@ pub fn apply_relocs_arm64(
             None
         };
 
-        let target = match import_target
-            .or(objc_stub_target)
-            .or(weak_stub_target)
-            .or(local_got_target)
-            .or(tlv_target)
-        {
+        let target = match import_target.or(objc_stub_target).or(weak_stub_target).or(local_got_target).or(tlv_target) {
             Some(t) => t,
             None => reloc_target(&target_context, oi, r)?,
         };
@@ -431,8 +376,7 @@ pub fn apply_relocs_arm64(
                 let mut output = relocation_field(out, field, 8, &obj.name)?;
                 let f = output.read();
                 let (_, addend) = bald_macho_chain_encoding::decode_auth(f);
-                let value =
-                    symbol_plus(addend as u64).unwrap_or_else(|| s.wrapping_add(addend as u64));
+                let value = symbol_plus(addend as u64).unwrap_or_else(|| s.wrapping_add(addend as u64));
                 output.write(value);
             }
             ARM64_RELOC_UNSIGNED => {
@@ -441,11 +385,7 @@ pub fn apply_relocs_arm64(
                 // field holds just the addend; a section-based one holds the
                 // target's in-object ADDRESS, so the section's address comes
                 // off to leave the addend.
-                let baseline = if r.is_extern() {
-                    0
-                } else {
-                    section_in_addr(objects, oi, r)
-                };
+                let baseline = if r.is_extern() { 0 } else { section_in_addr(objects, oi, r) };
                 unsigned_width(r, &obj.name)?;
                 let mut output = relocation_field(out, field, r.field_width(), &obj.name)?;
                 check_literal_target(objects, oi, r, i128::from(output.read_signed()))?;
@@ -476,12 +416,7 @@ pub fn apply_relocs_arm64(
                 }
                 let imm = ((disp >> 2) & 0x03ff_ffff) as u32;
                 let mut output = relocation_field32(out, field, &obj.name)?;
-                output.write_le(bald_aarch64_encoding::patch_field(
-                    output.read_le(),
-                    0,
-                    26,
-                    imm,
-                ));
+                output.write_le(bald_aarch64_encoding::patch_field(output.read_le(), 0, 26, imm));
             }
             ARM64_RELOC_PAGE21 | ARM64_RELOC_GOT_LOAD_PAGE21 | ARM64_RELOC_TLVP_LOAD_PAGE21 => {
                 let page_s = s & !0xfff;
@@ -492,14 +427,9 @@ pub fn apply_relocs_arm64(
                     bail!("{}: ADRP target out of range", obj.name);
                 }
                 let mut output = relocation_field32(out, field, &obj.name)?;
-                output.write_le(bald_aarch64_encoding::patch_adr(
-                    output.read_le(),
-                    pages as i64,
-                ));
+                output.write_le(bald_aarch64_encoding::patch_adr(output.read_le(), pages as i64));
             }
-            ARM64_RELOC_PAGEOFF12
-            | ARM64_RELOC_GOT_LOAD_PAGEOFF12
-            | ARM64_RELOC_TLVP_LOAD_PAGEOFF12 => {
+            ARM64_RELOC_PAGEOFF12 | ARM64_RELOC_GOT_LOAD_PAGEOFF12 | ARM64_RELOC_TLVP_LOAD_PAGEOFF12 => {
                 let off = (s & 0xfff) as u32;
                 let mut output = relocation_field32(out, field, &obj.name)?;
                 let insn = output.read_le();
@@ -507,9 +437,7 @@ pub fn apply_relocs_arm64(
                 // slot (an incremental patch adds none), is addressed directly,
                 // as ld64 relaxes it: `ldr xT, [xN, slot]` becomes
                 // `add xT, xN, descriptor`.
-                if rtype == ARM64_RELOC_TLVP_LOAD_PAGEOFF12
-                    && tlv_target.is_none()
-                    && insn & 0xffc0_0000 == 0xf940_0000
+                if rtype == ARM64_RELOC_TLVP_LOAD_PAGEOFF12 && tlv_target.is_none() && insn & 0xffc0_0000 == 0xf940_0000
                 {
                     output.write_le(0x9100_0000 | (off << 10) | (insn & 0x3ff));
                 } else {
@@ -526,12 +454,7 @@ pub fn apply_relocs_arm64(
                             1 << shift
                         );
                     }
-                    output.write_le(bald_aarch64_encoding::patch_field(
-                        insn,
-                        10,
-                        12,
-                        off >> shift,
-                    ));
+                    output.write_le(bald_aarch64_encoding::patch_field(insn, 10, 12, off >> shift));
                 }
             }
             ARM64_RELOC_POINTER_TO_GOT => {
@@ -539,19 +462,15 @@ pub fn apply_relocs_arm64(
                 // exception/RTTI tables) or an absolute 64-bit pointer. `target`
                 // is already the GOT slot address for imports.
                 if r.pcrel() {
-                    let v = i32::try_from(difference(s, p)).map_err(|_| {
-                        anyhow::anyhow!("{}: POINTER_TO_GOT out of range", obj.name)
-                    })?;
+                    let v = i32::try_from(difference(s, p))
+                        .map_err(|_| anyhow::anyhow!("{}: POINTER_TO_GOT out of range", obj.name))?;
                     relocation_field32(out, field, &obj.name)?.write_le(v as u32);
                 } else {
                     relocation_field(out, field, 8, &obj.name)?.write(s);
                 }
             }
             other => {
-                return Err(bald_error::unsupported(format!(
-                    "{}: unsupported arm64 reloc type {other}",
-                    obj.name
-                )));
+                return Err(bald_error::unsupported(format!("{}: unsupported arm64 reloc type {other}", obj.name)));
             }
         }
         idx += 1;
@@ -584,9 +503,7 @@ pub fn apply_relocs_x86_64(
         let field = (out_base as i64 + r.r_address as i64) as usize;
 
         if r.is_extern()
-            && obj
-                .sym_name(&obj.symbols[r.symbolnum() as usize])
-                .starts_with(b"___dtrace_")
+            && obj.sym_name(&obj.symbols[r.symbolnum() as usize]).starts_with(b"___dtrace_")
             && dtrace(out, field, obj, r, false)?
         {
             idx += 1;
@@ -594,9 +511,7 @@ pub fn apply_relocs_x86_64(
         }
         // SUBTRACTOR pair (SUBTRACTOR from, then UNSIGNED to): to - from.
         if rtype == X86_64_RELOC_SUBTRACTOR {
-            let r2 = *relocs
-                .get(idx + 1)
-                .context("X86_64_RELOC_SUBTRACTOR without its paired relocation")?;
+            let r2 = *relocs.get(idx + 1).context("X86_64_RELOC_SUBTRACTOR without its paired relocation")?;
             let span = subtractor_span(&target_context, oi, sec, r, r2)?;
             unsigned_width(r, &obj.name)?;
             context.apply_subtractor(out, field, oi, (r, r2), span, 0)?;
@@ -629,10 +544,7 @@ pub fn apply_relocs_x86_64(
             && zero_branch_addend
             && let Some(symbol_id) = external_symbol_id
         {
-            import_target = imports
-                .weak_stub
-                .get(&context.symbol_name(oi, symbol_id))
-                .copied();
+            import_target = imports.weak_stub.get(&context.symbol_name(oi, symbol_id)).copied();
         }
         // A call to `_objc_msgSend$selector` reaches its selector stub.
         if import_target.is_none()
@@ -640,10 +552,7 @@ pub fn apply_relocs_x86_64(
             && rtype == X86_64_RELOC_BRANCH
             && let Some(symbol_id) = external_symbol_id
         {
-            import_target = imports
-                .objc_stub
-                .get(&context.symbol_name(oi, symbol_id))
-                .copied();
+            import_target = imports.objc_stub.get(&context.symbol_name(oi, symbol_id)).copied();
         }
         // A GOT relocation against a symbol DEFINED in this image resolves to
         // its local GOT slot (see Imports::local_got and the arm64 twin of
@@ -654,9 +563,7 @@ pub fn apply_relocs_x86_64(
         {
             import_target = context.slot(oi, symbol_id, false);
         }
-        if rtype == X86_64_RELOC_TLV
-            && field.checked_sub(2).and_then(|opcode| out.get(opcode)) != Some(&0x8b)
-        {
+        if rtype == X86_64_RELOC_TLV && field.checked_sub(2).and_then(|opcode| out.get(opcode)) != Some(&0x8b) {
             bail!("{}: TLV reloc requires MOVQ instruction", obj.name);
         }
         if rtype == X86_64_RELOC_GOT_LOAD && import_target.is_none() && import_name.is_none() {
@@ -735,8 +642,7 @@ pub fn apply_relocs_x86_64(
                 let addend = i64::from(output.read_signed_le());
                 // Addresses and addends come from the input: compute exactly,
                 // so a wrapped sum cannot pass the range check below.
-                let next_pc_out =
-                    i128::from(out_addr) + i128::from(r.r_address) + 4 + i128::from(extra);
+                let next_pc_out = i128::from(out_addr) + i128::from(r.r_address) + 4 + i128::from(extra);
                 // With a symbol, the assembler stores the addend already
                 // reduced by the trailing immediate's size (-1 for
                 // `cmpl $64, sym(%rip)`), so add it back before subtracting
@@ -752,8 +658,7 @@ pub fn apply_relocs_x86_64(
                 } else {
                     // Non-extern: the field holds a relative displacement built
                     // from in-object addresses; rebase both ends.
-                    let next_pc_in =
-                        i128::from(sec.addr) + i128::from(r.r_address) + 4 + i128::from(extra);
+                    let next_pc_in = i128::from(sec.addr) + i128::from(r.r_address) + 4 + i128::from(extra);
                     let target_in = i128::from(addend) + next_pc_in;
                     check_literal_target(objects, oi, r, target_in)?;
                     let sec_base = i128::from(section_in_addr(objects, oi, r));
@@ -761,16 +666,12 @@ pub fn apply_relocs_x86_64(
                     let target_out = sec_out + (target_in - sec_base);
                     target_out - next_pc_out
                 };
-                let value = i32::try_from(value).map_err(|_| {
-                    anyhow::anyhow!("{}: x86-64 pc-relative relocation out of range", obj.name)
-                })?;
+                let value = i32::try_from(value)
+                    .map_err(|_| anyhow::anyhow!("{}: x86-64 pc-relative relocation out of range", obj.name))?;
                 output.write_le(value as u32);
             }
             other => {
-                return Err(bald_error::unsupported(format!(
-                    "{}: unsupported x86-64 reloc type {other}",
-                    obj.name
-                )));
+                return Err(bald_error::unsupported(format!("{}: unsupported x86-64 reloc type {other}", obj.name)));
             }
         }
         idx += 1;
@@ -807,20 +708,12 @@ fn subtractor_value(span: i128, addend: i128, width: usize, object: &str) -> Res
     if width == 8 {
         return Ok(value as i64);
     }
-    i32::try_from(value)
-        .map(i64::from)
-        .map_err(|_| anyhow::anyhow!("{object}: SUBTRACTOR difference out of range"))
+    i32::try_from(value).map(i64::from).map_err(|_| anyhow::anyhow!("{object}: SUBTRACTOR difference out of range"))
 }
 
 #[cold]
 #[inline(never)]
-fn dtrace(
-    out: &mut [u8],
-    field: usize,
-    object: &MachoObject<'_>,
-    r: RelocationInfo,
-    arm: bool,
-) -> Result<bool> {
+fn dtrace(out: &mut [u8], field: usize, object: &MachoObject<'_>, r: RelocationInfo, arm: bool) -> Result<bool> {
     let name = object.sym_name(&object.symbols[r.symbolnum() as usize]);
     if !name.starts_with(b"___dtrace_") {
         return Ok(false);
@@ -833,24 +726,14 @@ fn dtrace(
         bail!("{}: unsupported DTrace relocation", object.name);
     }
     if arm {
-        relocation_field32(out, field, &object.name)?.write_le(if enabled {
-            0xd2800000
-        } else {
-            0xd503201f
-        });
+        relocation_field32(out, field, &object.name)?.write_le(if enabled { 0xd2800000 } else { 0xd503201f });
     } else {
         let start = field.checked_sub(1).context("DTrace call has no opcode")?;
-        let bytes = out
-            .get_mut(start..field + 4)
-            .context("DTrace call exceeds section")?;
+        let bytes = out.get_mut(start..field + 4).context("DTrace call exceeds section")?;
         if bytes[0] != 0xe8 {
             bail!("{}: DTrace branch requires CALL", object.name);
         }
-        bytes.copy_from_slice(if enabled {
-            &[0x33, 0xc0, 0x90, 0x90, 0x90]
-        } else {
-            &[0x90, 0x0f, 0x1f, 0x40, 0x00]
-        });
+        bytes.copy_from_slice(if enabled { &[0x33, 0xc0, 0x90, 0x90, 0x90] } else { &[0x90, 0x0f, 0x1f, 0x40, 0x00] });
     }
     Ok(true)
 }
@@ -869,10 +752,7 @@ mod tests {
 
     #[test]
     fn narrow_absolute_fields_are_refused() {
-        let with_length = |length: u32| RelocationInfo {
-            r_address: 0,
-            r_info: length << 25,
-        };
+        let with_length = |length: u32| RelocationInfo { r_address: 0, r_info: length << 25 };
         assert!(unsigned_width(with_length(0), "o").is_err());
         assert!(unsigned_width(with_length(1), "o").is_err());
         assert_eq!(unsigned_width(with_length(2), "o").unwrap(), 4);

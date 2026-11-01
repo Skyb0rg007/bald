@@ -19,11 +19,7 @@ pub fn diagnostic_symbol(name: &[u8], demangle: bool) -> Cow<'_, str> {
         return raw;
     }
     let abi_name = name.strip_prefix(b"_").unwrap_or(name);
-    cpp_demangle::Symbol::new(abi_name)
-        .ok()
-        .and_then(|symbol| symbol.demangle().ok())
-        .map(Cow::Owned)
-        .unwrap_or(raw)
+    cpp_demangle::Symbol::new(abi_name).ok().and_then(|symbol| symbol.demangle().ok()).map(Cow::Owned).unwrap_or(raw)
 }
 
 /// Identity of one symbol name within a Mach-O link.
@@ -53,11 +49,7 @@ pub enum SymbolKey {
 
 impl SymbolKey {
     pub fn new(name: NameId, symbol: InputSymbolId, external: bool) -> Self {
-        if external {
-            Self::Name(name)
-        } else {
-            Self::Local(symbol)
-        }
+        if external { Self::Name(name) } else { Self::Local(symbol) }
     }
 }
 
@@ -144,10 +136,7 @@ pub struct ObjectNames {
 
 impl ObjectNames {
     pub fn with_capacity(objects: usize, symbols: usize) -> Self {
-        Self {
-            starts: Vec::with_capacity(objects + 1),
-            names: Vec::with_capacity(symbols),
-        }
+        Self { starts: Vec::with_capacity(objects + 1), names: Vec::with_capacity(symbols) }
     }
 
     #[inline]
@@ -203,16 +192,10 @@ impl<'n> NameTable<'n> {
     #[inline]
     pub fn intern_unchecked(&mut self, name: &[u8]) -> NameId {
         let hash = name_hash(name);
-        bald_name_table::intern(
-            &mut self.ids,
-            &mut self.storage,
-            hash,
-            name,
-            |storage, name, next| {
-                storage.push_copied(name, hash);
-                Some(NameId::from_usize_unchecked(next))
-            },
-        )
+        bald_name_table::intern(&mut self.ids, &mut self.storage, hash, name, |storage, name, next| {
+            storage.push_copied(name, hash);
+            Some(NameId::from_usize_unchecked(next))
+        })
         .expect("unchecked interning always supplies an ID")
     }
 
@@ -220,16 +203,10 @@ impl<'n> NameTable<'n> {
     /// `hash` must be the result of `name_hash(name)`.
     #[inline]
     pub fn intern_hashed_unchecked(&mut self, name: &'n [u8], hash: u64) -> NameId {
-        bald_name_table::intern(
-            &mut self.ids,
-            &mut self.storage,
-            hash,
-            name,
-            |storage, name, next| {
-                storage.push_borrowed(name, hash);
-                Some(NameId::from_usize_unchecked(next))
-            },
-        )
+        bald_name_table::intern(&mut self.ids, &mut self.storage, hash, name, |storage, name, next| {
+            storage.push_borrowed(name, hash);
+            Some(NameId::from_usize_unchecked(next))
+        })
         .expect("unchecked interning always supplies an ID")
     }
 
@@ -237,17 +214,11 @@ impl<'n> NameTable<'n> {
     #[inline]
     pub fn try_intern(&mut self, name: &[u8]) -> Option<NameId> {
         let hash = name_hash(name);
-        bald_name_table::intern(
-            &mut self.ids,
-            &mut self.storage,
-            hash,
-            name,
-            |storage, name, next| {
-                let id = NameId(u32::try_from(next).ok()?);
-                storage.push_copied(name, hash);
-                Some(id)
-            },
-        )
+        bald_name_table::intern(&mut self.ids, &mut self.storage, hash, name, |storage, name, next| {
+            let id = NameId(u32::try_from(next).ok()?);
+            storage.push_copied(name, hash);
+            Some(id)
+        })
     }
 
     /// The interning hash, retained for later name-table consumers.
@@ -335,10 +306,7 @@ mod tests {
         let borrowed = table.intern_hashed_unchecked(&input[..9], name_hash(&input[..9]));
         let copied = table.intern_unchecked(b"_copied");
         assert_eq!(table.intern_unchecked(b"_borrowed"), borrowed);
-        assert_eq!(
-            table.intern_hashed_unchecked(&input[9..], name_hash(&input[9..])),
-            copied
-        );
+        assert_eq!(table.intern_hashed_unchecked(&input[9..], name_hash(&input[9..])), copied);
         assert_eq!(&table[borrowed], b"_borrowed");
         assert_eq!(&table[copied], b"_copied");
         assert_eq!(table.name_bytes(), 16);
@@ -355,15 +323,9 @@ mod tests {
         object_names.finish();
         assert_eq!(
             object_names.object(ObjectId::from_usize_unchecked(0)),
-            &[
-                NameId::from_usize_unchecked(4),
-                NameId::from_usize_unchecked(7)
-            ]
+            &[NameId::from_usize_unchecked(4), NameId::from_usize_unchecked(7)]
         );
-        assert_eq!(
-            object_names.get(InputSymbolId::from_indices_unchecked(1, 0)),
-            NameId::from_usize_unchecked(9)
-        );
+        assert_eq!(object_names.get(InputSymbolId::from_indices_unchecked(1, 0)), NameId::from_usize_unchecked(9));
     }
 
     #[test]

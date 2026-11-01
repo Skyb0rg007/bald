@@ -4,9 +4,7 @@ use bald_input_parse::parse_object;
 use bald_input_scan::scan_member_retained;
 use bald_input_storage::LinkStorage;
 use bald_input_types::{MemberUnit, ObjectFile, RawInput};
-use bald_lto_abi::{
-    LDPR_PREVAILING_DEF, LDPR_PREVAILING_DEF_IRONLY, LDPR_PREVAILING_DEF_IRONLY_EXP,
-};
+use bald_lto_abi::{LDPR_PREVAILING_DEF, LDPR_PREVAILING_DEF_IRONLY, LDPR_PREVAILING_DEF_IRONLY_EXP};
 use bald_lto_resolution::{ClaimedFile, Resolutions};
 use rustc_hash::FxHashSet;
 use std::sync::atomic::Ordering;
@@ -20,22 +18,14 @@ pub fn excluded(claimed: &[ClaimedFile<'_>], resolutions: &Resolutions) -> FxHas
     selected(claimed, resolutions, true)
 }
 
-fn selected(
-    claimed: &[ClaimedFile<'_>],
-    resolutions: &Resolutions,
-    excluded: bool,
-) -> FxHashSet<Vec<u8>> {
+fn selected(claimed: &[ClaimedFile<'_>], resolutions: &Resolutions, excluded: bool) -> FxHashSet<Vec<u8>> {
     let mut result = FxHashSet::default();
     for (file, (handle, answers)) in claimed.iter().zip(&resolutions.values) {
         debug_assert_eq!(file.handle, *handle);
         if !excluded || file.excluded {
             for (symbol, answer) in file.symbols.iter().zip(answers) {
-                if matches!(
-                    *answer,
-                    LDPR_PREVAILING_DEF
-                        | LDPR_PREVAILING_DEF_IRONLY
-                        | LDPR_PREVAILING_DEF_IRONLY_EXP
-                ) {
+                if matches!(*answer, LDPR_PREVAILING_DEF | LDPR_PREVAILING_DEF_IRONLY | LDPR_PREVAILING_DEF_IRONLY_EXP)
+                {
                     result.insert(symbol.name.clone());
                 }
             }
@@ -64,12 +54,7 @@ pub fn retain_members<'link>(
                 .with_extraction_order(extracted[index]);
             *unit = storage.with_arena(|arena| {
                 // SAFETY: the object and every borrowed view belong to link storage.
-                RawInput::Object(unsafe {
-                    arena.boxed_borrowed(ObjectFile {
-                        origin,
-                        ..object.clone()
-                    })
-                })
+                RawInput::Object(unsafe { arena.boxed_borrowed(ObjectFile { origin, ..object.clone() }) })
             });
         }
     }
@@ -94,9 +79,7 @@ pub fn suppress_native<'link>(
             RawInput::Member(member) => (member.name, member.data),
             RawInput::Lto(_) | RawInput::Dso(_) => continue,
         };
-        let Some(bytes) =
-            bald_lto_wrap::suppress_definitions(bytes, |name| prevailing.contains(name))
-        else {
+        let Some(bytes) = bald_lto_wrap::suppress_definitions(bytes, |name| prevailing.contains(name)) else {
             continue;
         };
         let bytes = storage.retain(bytes).as_slice();
@@ -106,10 +89,7 @@ pub fn suppress_native<'link>(
                 storage.with_arena(|arena| {
                     // SAFETY: all borrowed metadata belongs to link storage.
                     RawInput::Object(unsafe {
-                        arena.boxed_borrowed(ObjectFile {
-                            origin: original.origin,
-                            ..parsed.clone()
-                        })
+                        arena.boxed_borrowed(ObjectFile { origin: original.origin, ..parsed.clone() })
                     })
                 })
             }
@@ -119,10 +99,7 @@ pub fn suppress_native<'link>(
                     // SAFETY: bytes and symbol metadata belong to link storage.
                     RawInput::Member(unsafe {
                         arena.boxed_borrowed(MemberUnit {
-                            grouped: original
-                                .grouped
-                                .load(std::sync::atomic::Ordering::Relaxed)
-                                .into(),
+                            grouped: original.grouped.load(std::sync::atomic::Ordering::Relaxed).into(),
                             name,
                             data: bytes,
                             syms: summary.symbols,

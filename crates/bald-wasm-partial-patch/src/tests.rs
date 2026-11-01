@@ -25,25 +25,11 @@ struct Fixture {
 }
 impl Fixture {
     fn new(kind: u8) -> Self {
-        let symbol = Symbol {
-            kind: 1,
-            flags: 2,
-            index: 0,
-            offset: 4,
-            size: 4,
-            alignment: 2,
-            name: "target",
-        };
-        let object = Object {
-            symbols: vec![symbol.clone(), symbol],
-            ..Object::default()
-        };
+        let symbol = Symbol { kind: 1, flags: 2, index: 0, offset: 4, size: 4, alignment: 2, name: "target" };
+        let object = Object { symbols: vec![symbol.clone(), symbol], ..Object::default() };
         let canonical = Default::default();
         // Type inference from Resolution keeps the defining table an implementation detail.
-        let resolution = Resolution {
-            canonical,
-            cache: ResolutionCache::new([2]),
-        };
+        let resolution = Resolution { canonical, cache: ResolutionCache::new([2]) };
         let mut f = Self {
             objects: vec![object],
             resolution,
@@ -55,12 +41,7 @@ impl Fixture {
             addresses: IndexedValues::from_entries([1], [((0, 0), 64)]),
             offsets: IndexedValues::from_entries([1], [((0, 0), 16)]),
             sections: HashMap::from([((0, 0), 0), ((0, 1), 0)]),
-            relocation: Reloc {
-                kind,
-                offset: 1,
-                index: 0,
-                addend: 0,
-            },
+            relocation: Reloc { kind, offset: 1, index: 0, addend: 0 },
             place: 32,
             debug: false,
         };
@@ -69,8 +50,7 @@ impl Fixture {
         f
     }
     fn code_start(&mut self, start: u32) {
-        let (_, mut location) =
-            rewrite(&[0, 0x0b], std::iter::empty::<Reloc>(), vec![], false).unwrap();
+        let (_, mut location) = rewrite(&[0, 0x0b], std::iter::empty::<Reloc>(), vec![], false).unwrap();
         location.start = start;
         self.code.insert((0, 0), location);
     }
@@ -95,13 +75,7 @@ impl Fixture {
             segment_addresses: &self.addresses,
             segment_offsets: &self.offsets,
         };
-        let key = patcher.reuse_key(
-            0,
-            &chunk,
-            self.debug,
-            self.place,
-            &[(rel.clone(), rel.width())],
-        );
+        let key = patcher.reuse_key(0, &chunk, self.debug, self.place, &[(rel.clone(), rel.width())]);
         let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
             patcher.patch(0, &chunk, None, self.debug, self.place)
         }))
@@ -216,11 +190,7 @@ fn physical_indices_and_unused_symbol_metadata_do_not_invalidate_fields() {
             symbol.alignment = 4;
             symbol.name = "renamed";
             symbol.flags |= 4;
-            assert_eq!(
-                expected,
-                edited.evaluate(),
-                "kind={kind}, reindex={reindex}"
-            );
+            assert_eq!(expected, edited.evaluate(), "kind={kind}, reindex={reindex}");
         }
     }
 }

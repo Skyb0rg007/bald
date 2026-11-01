@@ -23,11 +23,7 @@ fn confirmation_matches_unchanged_producer_with_carries_nuls_and_unaligned_tails
                     let (name, route, confirm) = c_str_hash2(keys, &bytes, padding as u32);
                     assert_eq!(name, &tail[..length]);
                     assert_eq!(route, name_bytes_hash(name));
-                    assert_eq!(
-                        confirm,
-                        name_confirm(keys, name),
-                        "len={len}, pad={padding}"
-                    );
+                    assert_eq!(confirm, name_confirm(keys, name), "len={len}, pad={padding}");
                 }
             }
         }

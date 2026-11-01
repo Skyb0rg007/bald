@@ -35,18 +35,11 @@ impl Selection {
             .map(|o| CoffObject::parse(o.name.clone(), o.data))
             .collect::<std::result::Result<Vec<_>, _>>()?;
         for probe in probes {
-            objects.push(CoffObject::parse(
-                format!("<lto-selection:{}>", probe.module),
-                probe.bytes,
-            )?);
+            objects.push(CoffObject::parse(format!("<lto-selection:{}>", probe.module), probe.bytes)?);
         }
         let mut order: Vec<_> = (0..objects.len()).collect();
         order.sort_by_key(|&index| {
-            if index < native.len() {
-                positions.0[index]
-            } else {
-                positions.1[probes[index - native.len()].module]
-            }
+            if index < native.len() { positions.0[index] } else { positions.1[probes[index - native.len()].module] }
         });
         let mut inverse = vec![0; order.len()];
         let mut objects: Vec<_> = objects.into_iter().map(Some).collect();
@@ -58,10 +51,7 @@ impl Selection {
                 objects[index].take().unwrap()
             })
             .collect();
-        let roles = objects
-            .iter()
-            .map(comdat_info)
-            .collect::<Result<Vec<_>>>()?;
+        let roles = objects.iter().map(comdat_info).collect::<Result<Vec<_>>>()?;
         self.duplicates.clear();
         let force = self.force_multiple.then_some(&mut self.duplicates);
         let mut warnings = Vec::new();
@@ -73,16 +63,13 @@ impl Selection {
         self.duplicates.extend(warnings);
         self.native.clear();
         for (i, object) in native.iter().enumerate() {
-            self.native
-                .entry(object.data.as_ptr() as usize)
-                .or_default()
-                .push_back(
-                    roles[inverse[i]]
-                        .iter()
-                        .zip(&kept[inverse[i]])
-                        .map(|(role, keep)| role.is_some().then_some(*keep))
-                        .collect(),
-                );
+            self.native.entry(object.data.as_ptr() as usize).or_default().push_back(
+                roles[inverse[i]]
+                    .iter()
+                    .zip(&kept[inverse[i]])
+                    .map(|(role, keep)| role.is_some().then_some(*keep))
+                    .collect(),
+            );
         }
         let mut rejected = self.weak.select(native, weak)?;
         for (i, probe) in probes.iter().enumerate() {

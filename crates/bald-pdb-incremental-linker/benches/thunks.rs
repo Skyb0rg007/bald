@@ -27,11 +27,7 @@ fn main() {
     let mut streams = BTreeMap::new();
     if shape != "new" {
         for i in 0..dlls {
-            module(
-                &mut dbi,
-                &format!("Import:module_{i:04}.dll"),
-                (i + 1) as u16,
-            );
+            module(&mut dbi, &format!("Import:module_{i:04}.dll"), (i + 1) as u16);
             streams.insert(i + 1, vec![4, 0, 0, 0, 0, 0, 0, 0]);
         }
     }
@@ -41,11 +37,7 @@ fn main() {
         machine: 0x8664,
         thunks: (0..count)
             .map(|i| {
-                let index = if shape == "mixed" {
-                    i % (2 * dlls)
-                } else {
-                    i % dlls
-                };
+                let index = if shape == "mixed" { i % (2 * dlls) } else { i % dlls };
                 NewThunk {
                     dll: format!(
                         "{}_{index:04}.{}",

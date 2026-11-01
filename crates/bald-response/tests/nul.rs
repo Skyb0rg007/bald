@@ -11,23 +11,15 @@ fn check(args: &[&str], expected: &[&str]) {
         .output()
         .unwrap();
     assert!(output.status.success(), "{output:?}");
-    assert_eq!(
-        String::from_utf8(output.stdout).unwrap().trim(),
-        format!("{expected:?}"),
-        "{args:?}"
-    );
+    assert_eq!(String::from_utf8(output.stdout).unwrap().trim(), format!("{expected:?}"), "{args:?}");
 }
 
 fn main() {
     if std::env::var_os("BALD_RESPONSE_NUL_CHILD").is_some() {
         let arguments = Arguments::load().unwrap();
         let actual: Vec<_> = arguments.iter().collect();
-        let bytes = actual
-            .iter()
-            .flat_map(|arg| arg.bytes().chain([0]))
-            .collect();
-        let restored =
-            Arguments::from_expanded(arguments.program().map(ToOwned::to_owned), bytes).unwrap();
+        let bytes = actual.iter().flat_map(|arg| arg.bytes().chain([0])).collect();
+        let restored = Arguments::from_expanded(arguments.program().map(ToOwned::to_owned), bytes).unwrap();
         assert_eq!(actual, restored.iter().collect::<Vec<_>>());
         assert!(actual.iter().all(|s| !s.contains('\0')));
         println!("{actual:?}");
@@ -39,52 +31,19 @@ fn main() {
     let outer = dir.join("outer.rsp");
     std::fs::write(&outer, format!("@{}", inner.display())).unwrap();
     for (payload, gnu, posix, windows) in [
-        (
-            "entry\0extra",
-            vec!["entry"],
-            vec!["entry"],
-            vec!["entry", "extra"],
-        ),
-        (
-            "entry\0 extra",
-            vec!["entry"],
-            vec!["entry", "extra"],
-            vec!["entry", "extra"],
-        ),
-        (
-            "\"entry\0suffix\" extra",
-            vec!["entry"],
-            vec!["entry", "extra"],
-            vec!["entry", "extra"],
-        ),
-        (
-            "entry extra",
-            vec!["entry", "extra"],
-            vec!["entry", "extra"],
-            vec!["entry", "extra"],
-        ),
+        ("entry\0extra", vec!["entry"], vec!["entry"], vec!["entry", "extra"]),
+        ("entry\0 extra", vec!["entry"], vec!["entry", "extra"], vec!["entry", "extra"]),
+        ("\"entry\0suffix\" extra", vec!["entry"], vec!["entry", "extra"], vec!["entry", "extra"]),
+        ("entry extra", vec!["entry", "extra"], vec!["entry", "extra"], vec!["entry", "extra"]),
         ("\0 extra", vec![], vec!["", "extra"], vec!["extra"]),
         ("entry\0", vec!["entry"], vec!["entry"], vec!["entry"]),
         ("\0", vec![], vec![""], vec![]),
-        (
-            "\"\0\" extra",
-            vec![""],
-            vec!["", "extra"],
-            vec!["", "extra"],
-        ),
+        ("\"\0\" extra", vec![""], vec!["", "extra"], vec!["", "extra"]),
     ] {
         for encoding in ["utf8", "utf16le", "utf16be"] {
             let bytes = match encoding {
-                "utf16le" => [
-                    vec![0xff, 0xfe],
-                    payload.encode_utf16().flat_map(u16::to_le_bytes).collect(),
-                ]
-                .concat(),
-                "utf16be" => [
-                    vec![0xfe, 0xff],
-                    payload.encode_utf16().flat_map(u16::to_be_bytes).collect(),
-                ]
-                .concat(),
+                "utf16le" => [vec![0xff, 0xfe], payload.encode_utf16().flat_map(u16::to_le_bytes).collect()].concat(),
+                "utf16be" => [vec![0xfe, 0xff], payload.encode_utf16().flat_map(u16::to_be_bytes).collect()].concat(),
                 _ => payload.as_bytes().to_vec(),
             };
             std::fs::write(&inner, bytes).unwrap();
@@ -103,11 +62,7 @@ fn main() {
     for trigger in ["/out:", "/OUT:", "-out:"] {
         for in_response in [true, false] {
             let primary = format!("{trigger}loader\\lib");
-            let payload = if in_response {
-                format!("--rpath {primary}")
-            } else {
-                "--rpath secondary\\lib".to_owned()
-            };
+            let payload = if in_response { format!("--rpath {primary}") } else { "--rpath secondary\\lib".to_owned() };
             std::fs::write(&inner, payload).unwrap();
             let response = format!("@{}", outer.display());
             let mut args = vec!["-flavor", "gnu"];
@@ -115,11 +70,7 @@ fn main() {
                 args.extend(["--rpath", &primary]);
             }
             args.push(&response);
-            let decoded = if in_response {
-                format!("{trigger}loaderlib")
-            } else {
-                "secondarylib".to_owned()
-            };
+            let decoded = if in_response { format!("{trigger}loaderlib") } else { "secondarylib".to_owned() };
             let mut expected = vec![];
             if !in_response {
                 expected.extend(["--rpath", &primary]);
@@ -128,11 +79,7 @@ fn main() {
             check(&args, &expected);
         }
     }
-    for payload in [
-        b"entry\0\xff".as_slice(),
-        b"entry\0 \xff",
-        b"\"entry\0\xff\" extra",
-    ] {
+    for payload in [b"entry\0\xff".as_slice(), b"entry\0 \xff", b"\"entry\0\xff\" extra"] {
         std::fs::write(&inner, payload).unwrap();
         for path in [&inner, &outer] {
             check(&[&format!("@{}", path.display())], &["entry"]);
@@ -144,35 +91,18 @@ fn main() {
         (
             b"entry\xff\0".as_slice(),
             vec![],
-            vec![
-                "--bald-internal-native-argv-v1",
-                "--bald-internal-native-file=656e747279ff",
-            ],
+            vec!["--bald-internal-native-argv-v1", "--bald-internal-native-file=656e747279ff"],
         ),
         (
             b"/out:bad entry\0\xff".as_slice(),
             vec![],
-            vec![
-                "--bald-internal-native-argv-v1",
-                "/out:bad",
-                "entry",
-                "--bald-internal-native-file=ff",
-            ],
+            vec!["--bald-internal-native-argv-v1", "/out:bad", "entry", "--bald-internal-native-file=ff"],
         ),
-        (
-            b"entry\0\xff".as_slice(),
-            vec!["-flavor", "gnu"],
-            vec!["--bald-internal-native-argv-v1", "entry"],
-        ),
+        (b"entry\0\xff".as_slice(), vec!["-flavor", "gnu"], vec!["--bald-internal-native-argv-v1", "entry"]),
         (
             b"entry\0\xff".as_slice(),
             vec!["/out:bad"],
-            vec![
-                "--bald-internal-native-argv-v1",
-                "/out:bad",
-                "entry",
-                "--bald-internal-native-file=ff",
-            ],
+            vec!["--bald-internal-native-argv-v1", "/out:bad", "entry", "--bald-internal-native-file=ff"],
         ),
     ] {
         std::fs::write(&inner, payload).unwrap();
@@ -183,11 +113,7 @@ fn main() {
     }
     // Migrated from the private unit helper to the complete process loader.
     let leaf = dir.join("depth-0.rsp");
-    std::fs::write(
-        &leaf,
-        "-rpath @loader_path/no-such-bald-response-depth-test",
-    )
-    .unwrap();
+    std::fs::write(&leaf, "-rpath @loader_path/no-such-bald-response-depth-test").unwrap();
     let mut previous = leaf.clone();
     for depth in 1..64 {
         let next = dir.join(format!("depth-{depth}.rsp"));
@@ -195,16 +121,10 @@ fn main() {
         previous = next;
     }
     let top = format!("@{}", previous.display());
-    check(
-        &[&top],
-        &["-rpath", "@loader_path/no-such-bald-response-depth-test"],
-    );
+    check(&[&top], &["-rpath", "@loader_path/no-such-bald-response-depth-test"]);
     std::fs::write(&leaf, format!("@{}", inner.display())).unwrap();
-    let failure = Command::new(std::env::current_exe().unwrap())
-        .arg(&top)
-        .env("BALD_RESPONSE_NUL_CHILD", "1")
-        .output()
-        .unwrap();
+    let failure =
+        Command::new(std::env::current_exe().unwrap()).arg(&top).env("BALD_RESPONSE_NUL_CHILD", "1").output().unwrap();
     assert!(!failure.status.success());
     assert!(String::from_utf8_lossy(&failure.stderr).contains("nesting exceeds"));
     std::fs::remove_dir_all(dir).unwrap();

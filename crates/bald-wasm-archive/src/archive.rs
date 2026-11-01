@@ -22,12 +22,7 @@ impl<'a> Lazy<'a> {
                 std::str::from_utf8(name)?;
             }
         }
-        Ok(Self {
-            name,
-            bytes,
-            definitions: Vec::new(),
-            bitcode_metadata: Some(metadata),
-        })
+        Ok(Self { name, bytes, definitions: Vec::new(), bitcode_metadata: Some(metadata) })
     }
     pub fn definitions(&self) -> impl Iterator<Item = &str> {
         self.definitions.iter().copied().chain(
@@ -63,11 +58,7 @@ impl<'a> Lazy<'a> {
                         let name = match kind {
                             0 | 2 | 4 | 5 => {
                                 sub.u32()?;
-                                if !undefined || flags & 0x40 != 0 {
-                                    Some(sub.name_ref()?)
-                                } else {
-                                    None
-                                }
+                                if !undefined || flags & 0x40 != 0 { Some(sub.name_ref()?) } else { None }
                             }
                             1 => {
                                 let name = sub.name_ref()?;
@@ -97,16 +88,7 @@ impl<'a> Lazy<'a> {
                 }
             }
         }
-        ensure!(
-            found,
-            "{}: archive member lacks linking metadata",
-            member(name)
-        );
-        Ok(Self {
-            name,
-            bytes,
-            definitions,
-            bitcode_metadata: None,
-        })
+        ensure!(found, "{}: archive member lacks linking metadata", member(name));
+        Ok(Self { name, bytes, definitions, bitcode_metadata: None })
     }
 }

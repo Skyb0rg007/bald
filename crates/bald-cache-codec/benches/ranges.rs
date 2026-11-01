@@ -10,11 +10,7 @@ fn main() {
     let mut bytes = Vec::new();
     write_u64(&mut bytes, count as u64);
     let mut seed = 0x9e3779b97f4a7c15u64;
-    let limit = if shape == "max" {
-        usize::MAX
-    } else {
-        count * 32 + 16
-    };
+    let limit = if shape == "max" { usize::MAX } else { count * 32 + 16 };
     for i in 0..count {
         seed ^= seed << 13;
         seed ^= seed >> 7;
@@ -25,9 +21,7 @@ fn main() {
             _ => i * 32,
         };
         let mut end = if shape == "max" { start } else { start + 16 };
-        if (shape == "first" && i == 0)
-            || (shape == "middle" && i == count / 2)
-            || (shape == "last" && i + 1 == count)
+        if (shape == "first" && i == 0) || (shape == "middle" && i == count / 2) || (shape == "last" && i + 1 == count)
         {
             end = limit + 1;
         }
@@ -50,12 +44,10 @@ fn main() {
     let out = cursor.ranges(limit);
     let remaining = cursor.remaining_len();
     let valid = out.is_some();
-    let fingerprint = out.iter().flatten().fold(0u64, |h, &(a, b)| {
-        h.wrapping_mul(31)
-            .wrapping_add(a as u64)
-            .wrapping_mul(31)
-            .wrapping_add(b as u64)
-    });
+    let fingerprint = out
+        .iter()
+        .flatten()
+        .fold(0u64, |h, &(a, b)| h.wrapping_mul(31).wrapping_add(a as u64).wrapping_mul(31).wrapping_add(b as u64));
     drop(out);
     let start = Instant::now();
     for _ in 0..iterations {

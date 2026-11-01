@@ -13,19 +13,9 @@ fn script(expression: &str, inside: bool) -> String {
 fn assignments_check_arithmetic_before_final_placement() {
     for lld in [false, true] {
         for inside in [false, true] {
-            for expression in [
-                "1 / .",
-                "1 % .",
-                "3 / ABSOLUTE(.)",
-                "3 / (. - start)",
-                "1 / start",
-            ] {
-                let error =
-                    parse_linking_for(&script(expression, inside), None, false, lld).unwrap_err();
-                assert!(
-                    error.to_string().contains("by zero"),
-                    "{expression}: {error}"
-                );
+            for expression in ["1 / .", "1 % .", "3 / ABSOLUTE(.)", "3 / (. - start)", "1 / start"] {
+                let error = parse_linking_for(&script(expression, inside), None, false, lld).unwrap_err();
+                assert!(error.to_string().contains("by zero"), "{expression}: {error}");
             }
             for expression in [
                 "1 / (. + 1)",
@@ -42,13 +32,8 @@ fn assignments_check_arithmetic_before_final_placement() {
             ] {
                 parse_linking_for(&script(expression, inside), None, false, lld).unwrap();
             }
-            for expression in [
-                "1 / forward",
-                "0 && (1 / .)",
-                "1 || (1 / .)",
-                "1 / SIZEOF(.text)",
-                "1 / SIZEOF_HEADERS",
-            ] {
+            for expression in ["1 / forward", "0 && (1 / .)", "1 || (1 / .)", "1 / SIZEOF(.text)", "1 / SIZEOF_HEADERS"]
+            {
                 let accepted = match expression {
                     "1 / forward" | "1 / SIZEOF(.text)" | "1 / SIZEOF_HEADERS" => !lld,
                     _ => lld,
@@ -66,13 +51,7 @@ fn assignments_check_arithmetic_before_final_placement() {
 #[test]
 fn unused_provide_arithmetic_remains_deferred() {
     for lld in [false, true] {
-        parse_linking_for(
-            "SECTIONS { .text : { *(.text) } PROVIDE(unused = 1 / .); }",
-            None,
-            false,
-            lld,
-        )
-        .unwrap();
+        parse_linking_for("SECTIONS { .text : { *(.text) } PROVIDE(unused = 1 / .); }", None, false, lld).unwrap();
     }
 }
 
@@ -99,23 +78,12 @@ impl bald_script_early::Inputs for LinkInputs {
 #[test]
 fn link_values_and_required_provides_complete_the_early_pass() {
     for lld in [false, true] {
-        let parsed = parse_linking_for(
-            "SECTIONS { .text : { *(.text) } PROVIDE(chosen = 1 / .); }",
-            None,
-            false,
-            lld,
-        )
-        .unwrap();
+        let parsed =
+            parse_linking_for("SECTIONS { .text : { *(.text) } PROVIDE(chosen = 1 / .); }", None, false, lld).unwrap();
         let sections = parsed.sections.unwrap();
         assert!(sections.check_assignment_arithmetic);
-        assert_eq!(
-            bald_script_early::check(&sections, lld, &|_| true, Some(&LinkInputs(lld))).is_err(),
-            lld
-        );
-        assert!(
-            bald_script_early::check(&sections, lld, &|a| !a.provide, Some(&LinkInputs(lld)))
-                .is_ok()
-        );
+        assert_eq!(bald_script_early::check(&sections, lld, &|_| true, Some(&LinkInputs(lld))).is_err(), lld);
+        assert!(bald_script_early::check(&sections, lld, &|a| !a.provide, Some(&LinkInputs(lld))).is_ok());
         for expression in [
             "1 / absolute_input",
             "1 / defsym_input",
@@ -124,26 +92,15 @@ fn link_values_and_required_provides_complete_the_early_pass() {
         ] {
             let parsed = parse_linking_for(&script(expression, false), None, false, lld).unwrap();
             assert!(
-                bald_script_early::check(
-                    parsed.sections.as_ref().unwrap(),
-                    lld,
-                    &|_| true,
-                    Some(&LinkInputs(lld))
-                )
-                .is_ok()
+                bald_script_early::check(parsed.sections.as_ref().unwrap(), lld, &|_| true, Some(&LinkInputs(lld)))
+                    .is_ok()
             );
         }
         for inside in [false, true] {
-            let parsed =
-                parse_linking_for(&script("1 / section_input", inside), None, false, lld).unwrap();
+            let parsed = parse_linking_for(&script("1 / section_input", inside), None, false, lld).unwrap();
             assert_eq!(
-                bald_script_early::check(
-                    parsed.sections.as_ref().unwrap(),
-                    lld,
-                    &|_| true,
-                    Some(&LinkInputs(lld))
-                )
-                .is_err(),
+                bald_script_early::check(parsed.sections.as_ref().unwrap(), lld, &|_| true, Some(&LinkInputs(lld)))
+                    .is_err(),
                 inside || lld
             );
         }
@@ -156,10 +113,7 @@ fn lld_checks_unplaced_script_values_before_resolving_their_offsets() {
         let source = format!("early = . + 1; chosen = {expr};");
         assert!(parse_linking_for(&source, None, false, true).is_err());
     }
-    for source in [
-        "early = 1 ? 3 : .; chosen = 1 / early;",
-        "a = 3; b = a; chosen = 1 / b;",
-    ] {
+    for source in ["early = 1 ? 3 : .; chosen = 1 / early;", "a = 3; b = a; chosen = 1 / b;"] {
         parse_linking_for(source, None, false, true).unwrap();
     }
 }
@@ -189,10 +143,7 @@ fn lld_initial_section_address_phases_preserve_arithmetic_diagnostics() {
     for inside in [false, true] {
         for minus in 0..5 {
             let expression = format!("1 / (ABSOLUTE(ADDR(.text)) - {minus})");
-            assert_eq!(
-                parse_linking_for(&script(&expression, inside), None, false, true).is_err(),
-                minus <= 1
-            );
+            assert_eq!(parse_linking_for(&script(&expression, inside), None, false, true).is_err(), minus <= 1);
         }
     }
 }
@@ -217,16 +168,10 @@ impl bald_script_early::Inputs for PartialInputs {
 #[test]
 fn gnu_partial_body_size_queries_have_an_early_zero_value() {
     for inside in [false, true] {
-        let parsed =
-            parse_linking_for(&script("1 / SIZEOF(.text)", inside), None, false, false).unwrap();
+        let parsed = parse_linking_for(&script("1 / SIZEOF(.text)", inside), None, false, false).unwrap();
         assert_eq!(
-            bald_script_early::check(
-                parsed.sections.as_ref().unwrap(),
-                false,
-                &|_| true,
-                Some(&PartialInputs)
-            )
-            .is_err(),
+            bald_script_early::check(parsed.sections.as_ref().unwrap(), false, &|_| true, Some(&PartialInputs))
+                .is_err(),
             inside
         );
     }
@@ -234,16 +179,9 @@ fn gnu_partial_body_size_queries_have_an_early_zero_value() {
 
 #[test]
 fn gnu_partial_input_offsets_are_checked_even_outside_section_bodies() {
-    let parsed =
-        parse_linking_for(&script("1 / section_input", false), None, false, false).unwrap();
+    let parsed = parse_linking_for(&script("1 / section_input", false), None, false, false).unwrap();
     assert!(
-        bald_script_early::check(
-            parsed.sections.as_ref().unwrap(),
-            false,
-            &|_| true,
-            Some(&PartialInputs)
-        )
-        .is_err()
+        bald_script_early::check(parsed.sections.as_ref().unwrap(), false, &|_| true, Some(&PartialInputs)).is_err()
     );
 }
 

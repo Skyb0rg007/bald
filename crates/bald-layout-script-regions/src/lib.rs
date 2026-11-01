@@ -40,11 +40,7 @@ impl RegionChecks {
         }
         if advances {
             let floor = if overlay { region.cursor } else { 0 };
-            let base = if lld && !overlay {
-                region.cursor.max(address)
-            } else {
-                address
-            };
+            let base = if lld && !overlay { region.cursor.max(address) } else { address };
             region.cursor = base.saturating_add(size).max(floor);
         } else if !lld {
             region.cursor = region.cursor.max(address);
@@ -53,12 +49,7 @@ impl RegionChecks {
         Ok(())
     }
     /// GNU noinhibit-exec preserves an overflowing image for inspection.
-    pub fn finish_in(
-        self,
-        regions: &[Region],
-        defer: bool,
-        script: &bald_script_sections::Sections,
-    ) -> Result<()> {
+    pub fn finish_in(self, regions: &[Region], defer: bool, script: &bald_script_sections::Sections) -> Result<()> {
         match self.finish(regions, defer) {
             Err(error) if script.noinhibit_exec && !script.lld => {
                 script.lazy_warnings.push_once(error.to_string());
@@ -76,19 +67,14 @@ impl RegionChecks {
         overlay: bool,
     ) -> Result<()> {
         use bald_elf_types::{SHF_ALLOC, SHF_TLS, SHT_NOBITS};
-        if let Some(index) = index
-            .filter(|_| lld || output.flags & SHF_ALLOC != 0 || output.allocated_script_inputs())
+        if let Some(index) = index.filter(|_| lld || output.flags & SHF_ALLOC != 0 || output.allocated_script_inputs())
         {
             self.place(
                 &mut regions[index],
                 index,
                 &output.name,
                 (output.addr, output.size),
-                (
-                    lld || !(output.flags & SHF_TLS != 0 && output.sh_type == SHT_NOBITS),
-                    overlay,
-                    lld,
-                ),
+                (lld || !(output.flags & SHF_TLS != 0 && output.sh_type == SHT_NOBITS), overlay, lld),
             )?;
         }
         Ok(())
@@ -110,10 +96,7 @@ impl RegionChecks {
                 ));
             }
         }
-        Err(bald_error::invalid_invocation(format!(
-            "linker script: {}",
-            self.failures.join("\n")
-        )))
+        Err(bald_error::invalid_invocation(format!("linker script: {}", self.failures.join("\n"))))
     }
 }
 /// An address below the region is invalid even if its end would fit.
@@ -182,26 +165,20 @@ pub fn orphan_region(
     (current, implicit): (Option<usize>, Option<usize>),
 ) -> Result<Option<usize>> {
     let Some(anchor) = anchor else {
-        return Ok(if script.lld && script.insert().is_some() {
-            current.or(implicit)
-        } else {
-            implicit.or(current)
-        });
+        return Ok(if script.lld && script.insert().is_some() { current.or(implicit) } else { implicit.or(current) });
     };
     let Ok(anchor) = usize::try_from(anchor) else {
         return Ok(implicit);
     };
-    let declared = script.commands()[..=anchor.min(script.commands().len() - 1)]
-        .iter()
-        .enumerate()
-        .rev()
-        .find_map(|(index, command)| match command {
+    let declared = script.commands()[..=anchor.min(script.commands().len() - 1)].iter().enumerate().rev().find_map(
+        |(index, command)| match command {
             bald_script_sections::Command::Output(output)
                 if !script.dropped(index)
                     && (!script.lld
-                        || output.region.as_ref().is_none_or(|name| {
-                            regions.iter().any(|r| r.name == script.region_of(name))
-                        })) =>
+                        || output
+                            .region
+                            .as_ref()
+                            .is_none_or(|name| regions.iter().any(|r| r.name == script.region_of(name)))) =>
             {
                 Some(output)
             }
@@ -209,7 +186,8 @@ pub fn orphan_region(
             | bald_script_sections::Command::Output(_)
             | bald_script_sections::Command::Discard(_)
             | bald_script_sections::Command::Assert(..) => None,
-        });
+        },
+    );
     Ok(declared
         .map(|output| bald_layout_script_state::declared_region(script, regions, output))
         .transpose()?
@@ -254,19 +232,10 @@ pub fn check_spent(regions: &[bald_layout_script_types::MemoryRegionUsage]) -> R
     let failures: Vec<_> = regions
         .iter()
         .filter(|r| r.used > r.length)
-        .map(|r| {
-            format!(
-                "region `{}` overflowed by {} bytes",
-                r.name,
-                r.used - r.length
-            )
-        })
+        .map(|r| format!("region `{}` overflowed by {} bytes", r.name, r.used - r.length))
         .collect();
     if !failures.is_empty() {
-        return Err(bald_error::invalid_invocation(format!(
-            "linker script: {}",
-            failures.join("\n")
-        )));
+        return Err(bald_error::invalid_invocation(format!("linker script: {}", failures.join("\n"))));
     }
     Ok(())
 }
@@ -299,16 +268,9 @@ pub fn replay(
             script.commands()[command].output().is_some_and(|o| o.subalign.is_some())
                 || script.command_owns_address(command)
                 || bald_script_inserts::dot_owns_address(script, command)
-                || !inputs.injected_tails.is_empty()
-                    && bald_script_inserts::relative_address(script, command)
+                || !inputs.injected_tails.is_empty() && bald_script_inserts::relative_address(script, command)
         })
-        || inputs.lld
-            && loads
-                .recent
-                .first()
-                .copied()
-                .flatten()
-                .is_some_and(|(_, reset)| reset))
+        || inputs.lld && loads.recent.first().copied().flatten().is_some_and(|(_, reset)| reset))
 }
 
 /// LLD starts a new virtual page at a default permission/LMA transition,
@@ -328,31 +290,20 @@ pub fn insert_dot(
     if description.is_some_and(|output| output.has_fixed_addr()) {
         return Ok(dot);
     }
-    let previous = loads
-        .recent
-        .get(bald_layout_script_types::region_slot(region))
-        .copied()
-        .flatten();
+    let previous = loads.recent.get(bald_layout_script_types::region_slot(region)).copied().flatten();
     let at = description.is_some_and(|output| output.at.is_some() || output.lma_region.is_some());
     let same_load = description
         .and_then(|output| output.lma_region.as_ref())
         .and_then(|name| {
-            script
-                .regions()
-                .iter()
-                .position(|region| region.name.as_bytes() == script.region_of(name.as_bytes()))
+            script.regions().iter().position(|region| region.name.as_bytes() == script.region_of(name.as_bytes()))
         })
-        .is_some_and(|index| {
-            loads
-                .previous
-                .is_some_and(|(_, previous)| previous == Some(index))
-        });
+        .is_some_and(|index| loads.previous.is_some_and(|(_, previous)| previous == Some(index)));
     if previous.is_some_and(|(perm, reset)| perm != output.perm() || !same_load && (at || reset))
         && !dot.is_multiple_of(inputs.layout.page)
     {
-        return dot.checked_add(inputs.layout.page).ok_or_else(|| {
-            bald_error::invalid_invocation("INSERT page alignment overflows the address space")
-        });
+        return dot
+            .checked_add(inputs.layout.page)
+            .ok_or_else(|| bald_error::invalid_invocation("INSERT page alignment overflows the address space"));
     }
     Ok(dot)
 }
@@ -366,12 +317,7 @@ pub fn orphan_in(
     if inputs.relocatable && inputs.lld {
         return Ok(None);
     }
-    orphan_region(
-        inputs.layout.sections,
-        regions,
-        inputs.anchors.get(section).copied(),
-        (current, implicit),
-    )
+    orphan_region(inputs.layout.sections, regions, inputs.anchors.get(section).copied(), (current, implicit))
 }
 
 /// Bind a script dot using the same empty-output policy as region placement.
@@ -418,20 +364,13 @@ pub fn bind_value(
 ) -> bald_script_expr::eval::SymbolSection {
     use bald_script_expr::eval::SymbolSection;
     match (inputs.stripped_reference(&section, outputs), section) {
-        (Some(index), _) => bind_dot(
-            dots,
-            inputs,
-            outputs,
-            name,
-            Some(&bald_script_env::SectionRef::Output(index as u32)),
-        ),
+        (Some(index), _) => {
+            bind_dot(dots, inputs, outputs, name, Some(&bald_script_env::SectionRef::Output(index as u32)))
+        }
         (None, SymbolSection::Dot) => bind_dot(dots, inputs, outputs, name, context),
-        (None, section) => bald_script_symbol_types::offsets::capture(
-            section,
-            outputs,
-            placed,
-            inputs.relocatable && inputs.lld,
-        ),
+        (None, section) => {
+            bald_script_symbol_types::offsets::capture(section, outputs, placed, inputs.relocatable && inputs.lld)
+        }
     }
 }
 
@@ -445,42 +384,27 @@ pub fn insert_entry(
     let script = inputs.layout.sections;
     if inputs.lld
         || inputs.layout.headerless
-        || !matches!(
-            inputs.layout.segments.paging,
-            bald_layout_placement::Paging::Demand
-        )
+        || !matches!(inputs.layout.segments.paging, bald_layout_placement::Paging::Demand)
     {
         return Ok(dot);
     }
-    let Some((insert, range)) = script
-        .insert_groups()
-        .find(|(_, range)| range.start == command)
-    else {
+    let Some((insert, range)) = script.insert_groups().find(|(_, range)| range.start == command) else {
         return Ok(dot);
     };
     if insert.after && !matches!(insert.section.as_bytes(), b".rodata" | b".eh_frame") {
         return Ok(dot);
     }
     let order = inputs.layout.order;
-    let Some(position) = order.iter().position(|id| {
-        outputs[*id]
-            .script_index()
-            .is_some_and(|ci| range.contains(&ci))
-    }) else {
+    let Some(position) = order.iter().position(|id| outputs[*id].script_index().is_some_and(|ci| range.contains(&ci)))
+    else {
         return Ok(dot);
     };
-    let previous = order[..position]
-        .iter()
-        .rev()
-        .map(|id| &outputs[*id])
-        .find(|s| {
-            s.size != 0
-                && s.flags & bald_elf_types::SHF_ALLOC != 0
-                && !(s.is_nobits() && s.flags & bald_elf_types::SHF_TLS != 0)
-        });
-    let address = previous.map_or(inputs.layout.base + inputs.headers_size, |s| {
-        s.addr + s.size
+    let previous = order[..position].iter().rev().map(|id| &outputs[*id]).find(|s| {
+        s.size != 0
+            && s.flags & bald_elf_types::SHF_ALLOC != 0
+            && !(s.is_nobits() && s.flags & bald_elf_types::SHF_TLS != 0)
     });
+    let address = previous.map_or(inputs.layout.base + inputs.headers_size, |s| s.addr + s.size);
 
     let transition = match insert.section.as_bytes() {
         b".text" => previous.is_none_or(|s| s.flags & bald_elf_types::SHF_EXECINSTR == 0),
@@ -507,9 +431,7 @@ pub fn insert_entry(
         .checked_add(page - 1)
         .map(|value| value & !(page - 1))
         .and_then(|value| value.checked_add(offset))
-        .ok_or_else(|| {
-            bald_error::invalid_invocation("INSERT default alignment overflows the address space")
-        })
+        .ok_or_else(|| bald_error::invalid_invocation("INSERT default alignment overflows the address space"))
 }
 
 /// Replayed GNU INSERT statements may advance the next builtin description.
@@ -541,11 +463,7 @@ pub fn resume_default(
                 .checked_add(page - 1)
                 .map(|v| v & !(page - 1))
                 .and_then(|v| v.checked_add(dot & (page - 1)))
-                .ok_or_else(|| {
-                    bald_error::invalid_invocation(
-                        "INSERT default alignment overflows the address space",
-                    )
-                });
+                .ok_or_else(|| bald_error::invalid_invocation("INSERT default alignment overflows the address space"));
         }
         return Ok(dot);
     }
@@ -608,17 +526,9 @@ pub fn load_history(
     (vma, lma): (Option<usize>, Option<usize>),
     (lld, in_overlay): (bool, bool),
 ) -> Option<(u64, u64)> {
-    let delta = lld
-        && overlay.group.is_some()
-        && !overlay.interrupted
-        && overlay.explicit_lma
-        && !in_overlay
-        && lma.is_none();
-    let region = if delta {
-        loads.previous.and_then(|(vma, _)| vma)
-    } else {
-        vma
-    };
+    let delta =
+        lld && overlay.group.is_some() && !overlay.interrupted && overlay.explicit_lma && !in_overlay && lma.is_none();
+    let region = if delta { loads.previous.and_then(|(vma, _)| vma) } else { vma };
     loads.last[bald_layout_script_types::region_slot(region)]
         .filter(|_| delta || !lld || loads.previous == Some((vma, lma)))
 }
@@ -632,11 +542,7 @@ pub fn load_cursor(
     advances: bool,
 ) -> u64 {
     let start = if lld && !shared {
-        let padding = if output.is_some_and(|o| o.addr.is_some()) {
-            0
-        } else {
-            padding
-        };
+        let padding = if output.is_some_and(|o| o.addr.is_some()) { 0 } else { padding };
         bald_arithmetic::align_up_pow2(region.cursor.saturating_add(padding), section.align.max(1))
     } else {
         lma
@@ -662,16 +568,9 @@ pub fn advance_load_region(
         && (!outsec.is_nobits() || lld || output.is_some_and(|o| o.align_with_input))
     {
         let shared = lld && lma_region == vma_region;
-        let advances = !shared
-            && (lld || !(outsec.flags & bald_elf_types::SHF_TLS != 0 && outsec.is_nobits()));
-        regions[index].cursor = load_cursor(
-            outsec,
-            output,
-            &regions[index],
-            (vma_region == lma_region, lld),
-            (padding, lma),
-            advances,
-        );
+        let advances = !shared && (lld || !(outsec.flags & bald_elf_types::SHF_TLS != 0 && outsec.is_nobits()));
+        regions[index].cursor =
+            load_cursor(outsec, output, &regions[index], (vma_region == lma_region, lld), (padding, lma), advances);
         checks.check(&regions[index], index, &outsec.name);
     }
 }
@@ -679,9 +578,7 @@ pub fn advance_load_region(
 /// Diagnose an allocated address extent before spending MEMORY cursors.
 pub fn validate_extent(section: &bald_layout_merge_types::OutputSection) -> anyhow::Result<()> {
     let (address, size) = (section.addr, section.size);
-    if !(section.flags & bald_elf_types::SHF_TLS != 0 && section.is_nobits())
-        && address.checked_add(size).is_none()
-    {
+    if !(section.flags & bald_elf_types::SHF_TLS != 0 && section.is_nobits()) && address.checked_add(size).is_none() {
         return Err(bald_error::invalid_invocation(format!(
             "linker script: cannot move location counter backwards: section `{}' at {address:#x} of size {size:#x} runs past the end of the address space",
             String::from_utf8_lossy(&section.name)
@@ -695,11 +592,7 @@ pub fn absent_region(
     regions: &[Region],
     output: &bald_script_sections::OutputSection,
 ) -> Result<Option<usize>> {
-    if inputs.lld {
-        Ok(None)
-    } else {
-        declared_in(inputs, regions, output)
-    }
+    if inputs.lld { Ok(None) } else { declared_in(inputs, regions, output) }
 }
 
 /// The explicit load cursor of an otherwise removed output description.
@@ -713,30 +606,18 @@ pub fn absent_load(
     region: Option<usize>,
     in_overlay: bool,
 ) -> anyhow::Result<Option<u64>> {
-    let (_, inherited) = load_region(
-        Some(output),
-        script,
-        regions,
-        loads.previous,
-        (region, region),
-        (true, in_overlay),
-    )?;
+    let (_, inherited) =
+        load_region(Some(output), script, regions, loads.previous, (region, region), (true, in_overlay))?;
     if !script.lld {
         loads.previous = Some((region, inherited));
     }
     Ok(at
         .or_else(|| {
             output.lma_region.as_deref().and_then(|name| {
-                regions
-                    .iter()
-                    .find(|r| r.name == name)
-                    .map(|r| bald_arithmetic::align_up_pow2(r.cursor, align.max(1)))
+                regions.iter().find(|r| r.name == name).map(|r| bald_arithmetic::align_up_pow2(r.cursor, align.max(1)))
             })
         })
-        .or_else(|| {
-            inherited
-                .map(|index| bald_arithmetic::align_up_pow2(regions[index].cursor, align.max(1)))
-        }))
+        .or_else(|| inherited.map(|index| bald_arithmetic::align_up_pow2(regions[index].cursor, align.max(1)))))
 }
 
 /// GNU propagates AT> only through an explicitly declared VMA region.
@@ -751,14 +632,10 @@ pub fn load_region(
     let effective = vma;
     let load = {
         match output.and_then(|o| o.lma_region.as_deref()) {
-            Some(name) => Some(bald_layout_script_state::region_index(
-                script, regions, name,
-            )?),
-            None if !in_overlay && output.is_none_or(|o| o.at.is_none() && o.addr.is_none()) => {
-                previous
-                    .filter(|&(region, _)| !script.lld && declared.is_some() && region == declared)
-                    .and_then(|(_, load)| load)
-            }
+            Some(name) => Some(bald_layout_script_state::region_index(script, regions, name)?),
+            None if !in_overlay && output.is_none_or(|o| o.at.is_none() && o.addr.is_none()) => previous
+                .filter(|&(region, _)| !script.lld && declared.is_some() && region == declared)
+                .and_then(|(_, load)| load),
             None => None,
         }
     };

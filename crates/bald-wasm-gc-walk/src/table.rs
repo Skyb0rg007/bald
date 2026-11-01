@@ -8,29 +8,16 @@ use bald_wasm_values::reachable::Reachable;
 pub fn wide(objects: &[Object<'_>], active: &[bool], live: &Reachable) -> Result<bool> {
     let selected = || objects.iter().enumerate().filter(|(oi, _)| active[*oi]);
     let wide = selected().find_map(|(oi, o)| {
-        o.tables
-            .iter()
-            .enumerate()
-            .any(|(ti, t)| t.name == INDIRECT && o.table_types[ti].wide)
-            .then_some(oi)
+        o.tables.iter().enumerate().any(|(ti, t)| t.name == INDIRECT && o.table_types[ti].wide).then_some(oi)
     });
-    let narrow = |o: &Object<'_>| {
-        o.tables
-            .iter()
-            .enumerate()
-            .any(|(ti, t)| t.name == INDIRECT && !o.table_types[ti].wide)
-    };
+    let narrow =
+        |o: &Object<'_>| o.tables.iter().enumerate().any(|(ti, t)| t.name == INDIRECT && !o.table_types[ti].wide);
     let Some(wide) = wide else {
         // Preserve the legacy table32 ABI when nothing requires table64.
         return Ok(!selected().any(|(_, o)| narrow(o)));
     };
     for (oi, o) in selected().filter(|(_, o)| narrow(o)) {
-        for (ci, chunk) in o
-            .code
-            .iter()
-            .enumerate()
-            .filter(|(ci, _)| live.contains(&(oi, *ci)))
-        {
+        for (ci, chunk) in o.code.iter().enumerate().filter(|(ci, _)| live.contains(&(oi, *ci))) {
             // A legacy call_indirect has a type-index relocation even without
             // a table-number relocation. Data-only placeholders need no scan.
             if !o.relocs(chunk).iter().any(|r| matches!(r.kind, 6 | 20)) {

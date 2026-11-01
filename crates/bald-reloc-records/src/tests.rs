@@ -9,16 +9,9 @@ fn fields(row: Rela) -> (u64, u64, i64) {
 #[test]
 fn native_references_borrow_input_and_compact_references_reuse_scratch() {
     let full: Vec<_> = (0..257)
-        .map(|i| Rela {
-            r_offset: i * 17,
-            r_info: ((i * 13) << 32) | (i % 1024),
-            r_addend: i as i64 - 128,
-        })
+        .map(|i| Rela { r_offset: i * 17, r_info: ((i * 13) << 32) | (i % 1024), r_addend: i as i64 - 128 })
         .collect();
-    let compact: Vec<_> = full
-        .iter()
-        .map(|&row| CompactRela::encode(row).unwrap())
-        .collect();
+    let compact: Vec<_> = full.iter().map(|&row| CompactRela::encode(row).unwrap()).collect();
     let mut bytes = vec![0u8; 2];
     bytes.extend_from_slice(bytemuck::cast_slice(&full));
     let unaligned: &[Rela] = bytemuck::cast_slice(&bytes[2..]);
@@ -54,49 +47,20 @@ fn exact_encoding_boundaries_and_full_width_rejections() {
         for symbol in [0, 1, u32::MAX as u64] {
             for kind in [0, 1, u32::MAX as u64] {
                 for addend in [i32::MIN as i64, -1, 0, i32::MAX as i64] {
-                    let row = Rela {
-                        r_offset: offset,
-                        r_info: (symbol << 32) | kind,
-                        r_addend: addend,
-                    };
-                    assert_eq!(
-                        fields(CompactRela::encode(row).unwrap().decode()),
-                        fields(row)
-                    );
+                    let row = Rela { r_offset: offset, r_info: (symbol << 32) | kind, r_addend: addend };
+                    assert_eq!(fields(CompactRela::encode(row).unwrap().decode()), fields(row));
                 }
             }
         }
     }
-    let base = Rela {
-        r_offset: 0,
-        r_info: 0,
-        r_addend: 0,
-    };
+    let base = Rela { r_offset: 0, r_info: 0, r_addend: 0 };
     for row in [
-        Rela {
-            r_offset: 1 << 32,
-            ..base
-        },
-        Rela {
-            r_offset: u64::MAX,
-            ..base
-        },
-        Rela {
-            r_addend: i32::MAX as i64 + 1,
-            ..base
-        },
-        Rela {
-            r_addend: i32::MIN as i64 - 1,
-            ..base
-        },
-        Rela {
-            r_addend: i64::MAX,
-            ..base
-        },
-        Rela {
-            r_addend: i64::MIN,
-            ..base
-        },
+        Rela { r_offset: 1 << 32, ..base },
+        Rela { r_offset: u64::MAX, ..base },
+        Rela { r_addend: i32::MAX as i64 + 1, ..base },
+        Rela { r_addend: i32::MIN as i64 - 1, ..base },
+        Rela { r_addend: i64::MAX, ..base },
+        Rela { r_addend: i64::MIN, ..base },
     ] {
         assert!(CompactRela::encode(row).is_none());
     }
@@ -108,27 +72,15 @@ fn exact_encoding_boundaries_and_full_width_rejections() {
 #[test]
 fn native_borrowing_and_both_iterator_forms_preserve_order_and_bounds() {
     let full: Vec<_> = (0..257)
-        .map(|i| Rela {
-            r_offset: i * 8,
-            r_info: ((i * 13) << 32) | (i % 1024),
-            r_addend: (i as i64 - 128) * 19,
-        })
+        .map(|i| Rela { r_offset: i * 8, r_info: ((i * 13) << 32) | (i % 1024), r_addend: (i as i64 - 128) * 19 })
         .collect();
-    let compact: Vec<_> = full
-        .iter()
-        .map(|row| CompactRela::encode(*row).unwrap())
-        .collect();
+    let compact: Vec<_> = full.iter().map(|row| CompactRela::encode(*row).unwrap()).collect();
     let native = Relocations::Full(&full);
-    let Relocations::Full(borrowed) = native.slice(3..19) else {
-        panic!("native changed storage")
-    };
+    let Relocations::Full(borrowed) = native.slice(3..19) else { panic!("native changed storage") };
     assert!(std::ptr::eq(borrowed.as_ptr(), full[3..].as_ptr()));
     for view in [native, Relocations::Compact(&compact)] {
         assert_eq!(view.len(), full.len());
-        assert_eq!(
-            view.iter().map(fields).collect::<Vec<_>>(),
-            full.iter().copied().map(fields).collect::<Vec<_>>()
-        );
+        assert_eq!(view.iter().map(fields).collect::<Vec<_>>(), full.iter().copied().map(fields).collect::<Vec<_>>());
         assert!(view.get(full.len()).is_none());
         assert_eq!(view.partition_point(|row| row.r_offset < 800), 100);
         assert!(view.slice(8..8).is_empty());
@@ -164,24 +116,15 @@ fn materialized_tables_preserve_fields_and_own_their_storage() {
                         r_offset: if wide { state } else { u64::from(state as u32) },
                         r_info: state.rotate_left(17),
                         r_addend: if wide {
-                            if i.is_multiple_of(2) {
-                                i64::MIN
-                            } else {
-                                i64::MAX
-                            }
+                            if i.is_multiple_of(2) { i64::MIN } else { i64::MAX }
                         } else {
                             i64::from(state as i32)
                         },
                     }
                 })
                 .collect();
-            let compact: Vec<_> = if wide {
-                Vec::new()
-            } else {
-                full.iter()
-                    .map(|&row| CompactRela::encode(row).unwrap())
-                    .collect()
-            };
+            let compact: Vec<_> =
+                if wide { Vec::new() } else { full.iter().map(|&row| CompactRela::encode(row).unwrap()).collect() };
             for view in [Relocations::Full(&full), Relocations::Compact(&compact)] {
                 if wide && view.is_compact() {
                     continue;
@@ -190,11 +133,7 @@ fn materialized_tables_preserve_fields_and_own_their_storage() {
                     let mut copied = view.slice(range.clone()).to_vec();
                     assert_eq!(
                         copied.iter().copied().map(fields).collect::<Vec<_>>(),
-                        full[range.clone()]
-                            .iter()
-                            .copied()
-                            .map(fields)
-                            .collect::<Vec<_>>()
+                        full[range.clone()].iter().copied().map(fields).collect::<Vec<_>>()
                     );
                     if let Some(first) = copied.first_mut() {
                         first.r_offset ^= u64::MAX;

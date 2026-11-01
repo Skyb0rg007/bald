@@ -28,16 +28,12 @@ fn retained_ranges_match_independent_full_page_membership() {
         for grow in [false, true] {
             for ranges in &shapes {
                 let original = vec![7; block * 12 + 17];
-                let file =
-                    build_msf_with_block_size(&[original.clone(), vec![3; 21]], block).unwrap();
+                let file = build_msf_with_block_size(&[original.clone(), vec![3; 21]], block).unwrap();
                 let reader = Reader::new(&file).unwrap();
                 let replacement = vec![9; original.len() + usize::from(grow) * block];
                 let mut expected = replacement.clone();
                 for (page, bytes) in expected.chunks_mut(block).enumerate() {
-                    if ranges
-                        .iter()
-                        .any(|r| r.start <= page * block && (page + 1) * block <= r.end)
-                    {
+                    if ranges.iter().any(|r| r.start <= page * block && (page + 1) * block <= r.end) {
                         bytes.fill(7);
                     }
                 }
@@ -56,11 +52,7 @@ fn retained_ranges_match_independent_full_page_membership() {
                     patched[at..at + bytes.len()].copy_from_slice(&bytes);
                 }
                 let reader = Reader::new(&patched).unwrap();
-                assert_eq!(
-                    reader.stream(0).unwrap().unwrap(),
-                    expected,
-                    "block={block} grow={grow} ranges={ranges:?}"
-                );
+                assert_eq!(reader.stream(0).unwrap().unwrap(), expected, "block={block} grow={grow} ranges={ranges:?}");
                 assert_eq!(reader.stream(1).unwrap().unwrap(), vec![3; 21]);
             }
         }

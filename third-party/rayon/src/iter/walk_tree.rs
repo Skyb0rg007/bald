@@ -21,8 +21,7 @@ where
         // explore while front is of size one.
         while self.to_explore.len() == 1 {
             let front_node = self.to_explore.pop().unwrap();
-            self.to_explore
-                .extend((self.children_of)(&front_node).into_iter().rev());
+            self.to_explore.extend((self.children_of)(&front_node).into_iter().rev());
             self.seen.push(front_node);
         }
         // now take half of the front.
@@ -30,11 +29,7 @@ where
         let right = right_children
             .map(|mut c| {
                 std::mem::swap(&mut c, &mut self.to_explore);
-                WalkTreePrefixProducer {
-                    to_explore: c,
-                    seen: Vec::new(),
-                    children_of: self.children_of,
-                }
+                WalkTreePrefixProducer { to_explore: c, seen: Vec::new(), children_of: self.children_of }
             })
             .or_else(|| {
                 // we can still try to divide 'seen'
@@ -59,8 +54,7 @@ where
         }
         // now do all remaining explorations
         while let Some(e) = self.to_explore.pop() {
-            self.to_explore
-                .extend((self.children_of)(&e).into_iter().rev());
+            self.to_explore.extend((self.children_of)(&e).into_iter().rev());
             folder = folder.consume(e);
             if folder.full() {
                 return folder;
@@ -207,10 +201,7 @@ where
     B: Fn(&S) -> I + Send + Sync,
     I: IntoIterator<Item = S, IntoIter: DoubleEndedIterator>,
 {
-    WalkTreePrefix {
-        initial_state: root,
-        children_of,
-    }
+    WalkTreePrefix { initial_state: root, children_of }
 }
 
 // post fix
@@ -234,8 +225,7 @@ where
         // explore while front is of size one.
         while self.to_explore.len() == 1 {
             let front_node = self.to_explore.pop().unwrap();
-            self.to_explore
-                .extend((self.children_of)(&front_node).into_iter());
+            self.to_explore.extend((self.children_of)(&front_node).into_iter());
             self.seen.push(front_node);
         }
         // now take half of the front.
@@ -243,22 +233,14 @@ where
         let right = right_children
             .map(|c| {
                 let right_seen = std::mem::take(&mut self.seen); // postfix -> upper nodes are processed last
-                WalkTreePostfixProducer {
-                    to_explore: c,
-                    seen: right_seen,
-                    children_of: self.children_of,
-                }
+                WalkTreePostfixProducer { to_explore: c, seen: right_seen, children_of: self.children_of }
             })
             .or_else(|| {
                 // we can still try to divide 'seen'
                 let right_seen = split_vec(&mut self.seen);
                 right_seen.map(|mut s| {
                     std::mem::swap(&mut self.seen, &mut s);
-                    WalkTreePostfixProducer {
-                        to_explore: Default::default(),
-                        seen: s,
-                        children_of: self.children_of,
-                    }
+                    WalkTreePostfixProducer { to_explore: Default::default(), seen: s, children_of: self.children_of }
                 })
             });
         (self, right)
@@ -447,10 +429,7 @@ where
     B: Fn(&S) -> I + Send + Sync,
     I: IntoIterator<Item = S>,
 {
-    WalkTreePostfix {
-        initial_state: root,
-        children_of,
-    }
+    WalkTreePostfix { initial_state: root, children_of }
 }
 
 /// ParallelIterator for arbitrary tree-shaped patterns.
@@ -500,10 +479,7 @@ where
     B: Fn(&S) -> I + Send + Sync,
     I: IntoIterator<Item = S, IntoIter: DoubleEndedIterator>,
 {
-    let walker = WalkTreePostfix {
-        initial_state: root,
-        children_of,
-    };
+    let walker = WalkTreePostfix { initial_state: root, children_of };
     WalkTree(walker)
 }
 

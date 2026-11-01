@@ -11,15 +11,7 @@ struct Project {
 }
 impl Project {
     fn object(&self, name: &str, source: &str) -> std::path::PathBuf {
-        self.t.cc_for(
-            if self.auth {
-                "arm64e-apple-macos13"
-            } else {
-                "arm64-apple-macos13"
-            },
-            name,
-            source,
-        )
+        self.t.cc_for(if self.auth { "arm64e-apple-macos13" } else { "arm64-apple-macos13" }, name, source)
     }
     fn helper(&self, nops: usize, adr: bool) {
         let path = self.object(
@@ -48,59 +40,23 @@ impl Project {
     fn link(&self, fresh: bool) -> (Vec<u8>, String) {
         let out = self.t.path(if fresh { "fresh" } else { "out" });
         let result = Command::new(bald_executable())
-            .args([
-                "--no-fork",
-                "--threads=1",
-                "--stats",
-                "--incremental",
-                "-dylib",
-                "-arch",
-            ])
+            .args(["--no-fork", "--threads=1", "--stats", "--incremental", "-dylib", "-arch"])
             .arg(if self.auth { "arm64e" } else { "arm64" })
-            .args([
-                "-platform_version",
-                "macos",
-                "13",
-                "13",
-                "-install_name",
-                "/self.dylib",
-            ])
-            .arg(if self.chained {
-                "-fixup_chains"
-            } else {
-                "-no_fixup_chains"
-            })
+            .args(["-platform_version", "macos", "13", "13", "-install_name", "/self.dylib"])
+            .arg(if self.chained { "-fixup_chains" } else { "-no_fixup_chains" })
             .arg("-o")
             .arg(&out)
-            .args([
-                self.t.path("helper.o"),
-                self.t.path("anchor.o"),
-                self.t.path("caller.o"),
-            ])
-            .env(
-                "BALD_CACHE",
-                if fresh {
-                    "0".into()
-                } else {
-                    self.t.path("cache").into_os_string()
-                },
-            )
+            .args([self.t.path("helper.o"), self.t.path("anchor.o"), self.t.path("caller.o")])
+            .env("BALD_CACHE", if fresh { "0".into() } else { self.t.path("cache").into_os_string() })
             .output()
             .unwrap();
         assert_success(&result, "self-address relink");
-        (
-            std::fs::read(out).unwrap(),
-            String::from_utf8(result.stderr).unwrap(),
-        )
+        (std::fs::read(out).unwrap(), String::from_utf8(result.stderr).unwrap())
     }
     fn verify(&self, image: &[u8], adr: bool) {
         let symbols = symbol_table(image);
         let address = |name: &str| symbols.iter().find(|s| s.name == name).unwrap().n_value;
-        let base = segments(image)
-            .iter()
-            .find(|s| s.name == "__TEXT")
-            .unwrap()
-            .vmaddr;
+        let base = segments(image).iter().find(|s| s.name == "__TEXT").unwrap().vmaddr;
         let pointer = |name: &str, auth: bool| {
             let field = read_at_vmaddr(image, address(name), 8).unwrap();
             let value = le64(&field, 0);
@@ -117,11 +73,7 @@ impl Project {
             }
         };
         let outside = pointer("_ptr", false);
-        assert_eq!(
-            pointer("_own", self.auth),
-            outside,
-            "own and external pointers disagree"
-        );
+        assert_eq!(pointer("_own", self.auth), outside, "own and external pointers disagree");
         if adr {
             let mut body = outside;
             // An entry thunk may precede the physical function body.
@@ -132,11 +84,7 @@ impl Project {
             let word = le32(&read_at_vmaddr(image, body, 4).unwrap(), 0);
             assert_eq!(word & 0x9f00_0000, 0x1000_0000, "expected ADR");
             let delta = bald_aarch64_encoding::adr_immediate(word);
-            assert_eq!(
-                body.wrapping_add_signed(delta),
-                outside,
-                "ADR disagrees with external pointer"
-            );
+            assert_eq!(body.wrapping_add_signed(delta), outside, "ADR disagrees with external pointer");
         }
     }
 }
@@ -150,15 +98,8 @@ fn exercise(auth: bool, adr: bool, introduce_adr: bool) {
         if auth && !chained {
             continue;
         }
-        let p = Project {
-            t: Md::new(),
-            auth,
-            chained,
-        };
-        p.object(
-            "anchor.s",
-            ".text\n.globl _anchor\n_anchor: ret\n.subsections_via_symbols\n",
-        );
+        let p = Project { t: Md::new(), auth, chained };
+        p.object("anchor.s", ".text\n.globl _anchor\n_anchor: ret\n.subsections_via_symbols\n");
         p.object("caller.s", ".text\n.globl _caller\n_caller: b _helper\n.data\n.p2align 3\n.globl _ptr\n_ptr: .quad _helper\n.subsections_via_symbols\n");
         for (step, nops) in [2, 160, 400, 2].into_iter().enumerate() {
             let adr = adr && (!introduce_adr || step >= 2);

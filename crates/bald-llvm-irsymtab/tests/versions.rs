@@ -24,23 +24,10 @@ fn fallback(version: &[u8]) -> Vec<u8> {
 }
 fn check(bytes: &[u8]) {
     assert_eq!(producer_major(bytes), reference::producer_major(bytes));
-    assert_eq!(
-        archive_producer_major(bytes),
-        reference::archive_producer_major(bytes)
-    );
+    assert_eq!(archive_producer_major(bytes), reference::archive_producer_major(bytes));
 }
 fn member(archive: &mut Vec<u8>, name: &str, body: &[u8]) {
-    archive.extend_from_slice(
-        format!(
-            "{name:<16}{:<12}{:<6}{:<6}{:<8}{:<10}`\n",
-            0,
-            0,
-            0,
-            644,
-            body.len()
-        )
-        .as_bytes(),
-    );
+    archive.extend_from_slice(format!("{name:<16}{:<12}{:<6}{:<6}{:<8}{:<10}`\n", 0, 0, 0, 644, body.len()).as_bytes());
     archive.extend_from_slice(body);
     if body.len() % 2 == 1 {
         archive.push(b'\n');
@@ -82,13 +69,7 @@ fn producer_views_match_owned_versions_for_valid_and_malformed_inputs() {
             check(&wrapped);
         }
     }
-    for bytes in [
-        b"\x7fELF".as_slice(),
-        b"!<thin>\n",
-        b"not bitcode",
-        b"\xde\xc0\x17\x0b",
-        b"BC\xc0\xde",
-    ] {
+    for bytes in [b"\x7fELF".as_slice(), b"!<thin>\n", b"not bitcode", b"\xde\xc0\x17\x0b", b"BC\xc0\xde"] {
         check(bytes);
     }
 }
@@ -98,16 +79,8 @@ fn archive_walk_keeps_versions_through_native_bsd_and_malformed_members() {
     let mut archive = b"!<arch>\n".to_vec();
     member(&mut archive, "native.o/", b"\x7fELF\0native");
     member(&mut archive, "old.o/", &identified(b"LLVM18.1.3"));
-    member(
-        &mut archive,
-        "#1/6",
-        &[b"new.o\0".as_slice(), &identified(b"LLVM23.1.4")].concat(),
-    );
-    member(
-        &mut archive,
-        "apple.o/",
-        &identified(b"APPLE_1_1500.3.9.4_0"),
-    );
+    member(&mut archive, "#1/6", &[b"new.o\0".as_slice(), &identified(b"LLVM23.1.4")].concat());
+    member(&mut archive, "apple.o/", &identified(b"APPLE_1_1500.3.9.4_0"));
     member(&mut archive, "legacy.o/", &fallback(b"22.1.0git"));
     assert_eq!(producer_major(&archive), None);
     assert_eq!(archive_producer_major(&archive), Some(23));

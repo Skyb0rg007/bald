@@ -27,8 +27,7 @@ pub struct DebugBlob {
     pub section: OutputSectionId,
     pub bytes: Vec<u8>,
 }
-const _: [(); std::mem::size_of::<(OutputSectionId, Vec<u8>)>()] =
-    [(); std::mem::size_of::<DebugBlob>()];
+const _: [(); std::mem::size_of::<(OutputSectionId, Vec<u8>)>()] = [(); std::mem::size_of::<DebugBlob>()];
 #[derive(Clone, Copy)]
 pub struct CompressionLayout<'a, 'link> {
     pub jobs: JobLayout<'a, 'link>,
@@ -55,22 +54,14 @@ pub fn compress_sections<'link>(
     rules: &[(bald_symbol_pattern::Pattern, bald_args_elf::DebugCompress)],
     cache: (cache::CacheRecorder<'_>, bool, bool),
 ) -> Result<Vec<DebugBlob>> {
-    let layout = CompressionLayout {
-        relocation: layout.relocation.with_files(files),
-        ..layout
-    };
-    let compression =
-        bald_debug_compress::reuse::Cache::new(cache.0.read(), cache.1, "elf-compression", cache.2);
+    let layout = CompressionLayout { relocation: layout.relocation.with_files(files), ..layout };
+    let compression = bald_debug_compress::reuse::Cache::new(cache.0.read(), cache.1, "elf-compression", cache.2);
     // What to do with one output section: `--compress-debug-sections` speaks
     // for `.debug*`, and a later `--compress-sections` rule overrides it —
     // including with `none`, which is how a build compresses everything but
     // one section.
     let scheme_of = |name: &[u8]| {
-        let mut scheme = if name.starts_with(b".debug") {
-            debug
-        } else {
-            bald_args_elf::DebugCompress::None
-        };
+        let mut scheme = if name.starts_with(b".debug") { debug } else { bald_args_elf::DebugCompress::None };
         for (pat, s) in rules {
             if pat.matches(name) {
                 scheme = *s;
@@ -94,14 +85,8 @@ pub fn compress_sections<'link>(
             }
         }
     }
-    let Ok((all_jobs, spans)) = build_jobs(
-        storage,
-        cache::CacheRecorder::disabled(),
-        files,
-        layout.jobs,
-        false,
-        false,
-    ) else {
+    let Ok((all_jobs, spans)) = build_jobs(storage, cache::CacheRecorder::disabled(), files, layout.jobs, false, false)
+    else {
         return Ok(Vec::new());
     };
     // Index the spans by output section so each candidate can find its jobs.
@@ -150,11 +135,8 @@ pub fn compress_sections<'link>(
         .map(|&idx| {
             let osec = &layout.relocation.outsecs[idx];
             let scheme = scheme_of(&osec.name);
-            let ch_type = if scheme == bald_args_elf::DebugCompress::Zstd {
-                ELFCOMPRESS_ZSTD
-            } else {
-                ELFCOMPRESS_ZLIB
-            };
+            let ch_type =
+                if scheme == bald_args_elf::DebugCompress::Zstd { ELFCOMPRESS_ZSTD } else { ELFCOMPRESS_ZLIB };
             let (job_start, job_end) = span_of[idx];
             let jobs = all_jobs.get(job_start..job_end)?;
             let output_section = OutputSectionId::from_usize_unchecked(idx);
@@ -162,15 +144,7 @@ pub fn compress_sections<'link>(
             if jobs.is_empty() && !is_merge {
                 return None; // no content
             }
-            let scratch = assemble(
-                files,
-                resolution,
-                layout,
-                osec,
-                output_section,
-                jobs,
-                is_merge,
-            )?;
+            let scratch = assemble(files, resolution, layout, osec, output_section, jobs, is_merge)?;
             // Fixed shard boundaries and a fixed level keep the stream, and so
             // the whole link, byte-identical across runs and thread counts.
             let stream = if scheme == bald_args_elf::DebugCompress::Zstd {
@@ -202,12 +176,8 @@ pub fn compress_sections<'link>(
             // GNU ld's rule: keep it only if it shrank. A section that would
             // grow stays raw (no flag), so its normal copy jobs still run in
             // `write`.
-            (u64::try_from(blob.len()).expect("buffer length fits u64") < osec.size).then_some(
-                DebugBlob {
-                    section: output_section,
-                    bytes: blob,
-                },
-            )
+            (u64::try_from(blob.len()).expect("buffer length fits u64") < osec.size)
+                .then_some(DebugBlob { section: output_section, bytes: blob })
         })
         .collect();
     let blobs: Vec<DebugBlob> = blobs.into_iter().flatten().collect();
@@ -250,11 +220,7 @@ fn assemble<'link>(
     if layout.merge_inputs.len() != layout.relocation.merge.len() {
         return None;
     }
-    for (&section, fm) in layout
-        .merge_inputs
-        .iter()
-        .zip(layout.relocation.merge.iter())
-    {
+    for (&section, fm) in layout.merge_inputs.iter().zip(layout.relocation.merge.iter()) {
         if fm.outsec != output_section || !fm.owns_fragments() {
             continue;
         }
@@ -265,9 +231,7 @@ fn assemble<'link>(
             let input_start = usize::try_from(f.in_off).ok()?;
             let len = usize::try_from(f.len).ok()?;
             let source = data.get(input_start..input_start.checked_add(len)?)?;
-            scratch
-                .get_mut(destination_start..destination_start.checked_add(len)?)?
-                .copy_from_slice(source);
+            scratch.get_mut(destination_start..destination_start.checked_add(len)?)?.copy_from_slice(source);
         }
     }
     Some(scratch)
@@ -283,9 +247,9 @@ pub fn apply_compressed_sections(
     }
     // Phase 2: rewrite the compressed sections' geometry.
     for blob in blobs {
-        let osec = outsecs.get_mut(blob.section.index()).internal_context(
-            "internal error: compressed blob references missing output section",
-        )?;
+        let osec = outsecs
+            .get_mut(blob.section.index())
+            .internal_context("internal error: compressed blob references missing output section")?;
         osec.flags |= SHF_COMPRESSED;
         osec.size = u64::try_from(blob.bytes.len()).expect("buffer length fits u64");
     }
@@ -307,17 +271,12 @@ pub fn apply_compressed_sections(
         let c = cursor.unwrap_or(osec.offset.get());
         let align = osec.align.max(1);
         if !align.is_power_of_two() {
-            return Err(bald_error::internal(
-                "internal error: output-section alignment is not a power of two",
-            ));
+            return Err(bald_error::internal("internal error: output-section alignment is not a power of two"));
         }
         let o = bald_arithmetic::checked_align_up_pow2(c, align)
             .context("compressed output-section alignment overflows")?;
         osec.offset = FileOffset::new(o);
-        cursor = Some(
-            o.checked_add(osec.size)
-                .context("compressed output-section range overflows")?,
-        );
+        cursor = Some(o.checked_add(osec.size).context("compressed output-section range overflows")?);
     }
     if let Some(c) = cursor {
         *file_data_end = c;
@@ -375,13 +334,7 @@ pub fn build_jobs<'link>(
     // hundreds of gigabytes while almost every entry is zero.
     if nsec > 256 && starts_len > 1 << 20 {
         let validated = validate_job_inputs(files, layout)?;
-        return Ok(build_sparse_jobs(
-            cache_session,
-            files,
-            layout,
-            validated,
-            record,
-        ));
+        return Ok(build_sparse_jobs(cache_session, files, layout, validated, record));
     }
     #[repr(transparent)]
     #[derive(Clone, Copy)]
@@ -397,11 +350,7 @@ pub fn build_jobs<'link>(
 
         #[inline]
         fn resolve(self, recompute: impl FnOnce() -> u64) -> u64 {
-            if self.0 == Self::RECOMPUTE.0 {
-                recompute()
-            } else {
-                u64::from(self.0)
-            }
+            if self.0 == Self::RECOMPUTE.0 { recompute() } else { u64::from(self.0) }
         }
     }
 
@@ -421,12 +370,8 @@ pub fn build_jobs<'link>(
         // Most input sections do not become copy jobs. Leave the backing
         // table uninitialized and write the compact prefix once instead
         // of filling a slot per section before overwriting it.
-        let (out, counts) = storage.with_arena(|arena| {
-            (
-                arena.slice_uninit::<StagedJob>(obj.sections.len()),
-                arena.slice_zeroed::<u32>(nsec),
-            )
-        });
+        let (out, counts) = storage
+            .with_arena(|arena| (arena.slice_uninit::<StagedJob>(obj.sections.len()), arena.slice_zeroed::<u32>(nsec)));
         let mut n = 0usize;
         let mut file_jobs = Vec::new();
         let mut file_dels = Vec::new();
@@ -452,9 +397,7 @@ pub fn build_jobs<'link>(
             let osec = layout
                 .outsecs
                 .get(output_section.index())
-                .internal_context(
-                    "internal error: copy-job placement references missing output section",
-                )?;
+                .internal_context("internal error: copy-job placement references missing output section")?;
             if osec.is_nobits() || osec.ignores_input_contents() {
                 if record && osec.is_nobits() {
                     file_jobs.push(SectionCopyRecord::unwritten(shndx));
@@ -472,9 +415,7 @@ pub fn build_jobs<'link>(
             let out_off = osec.offset + p.offset;
             // riscv relaxation shrinks the copied span (0 elsewhere).
             let size = obj.section_geometry(shndx).0
-                - layout
-                    .deletions
-                    .total(InputSectionId::from_usize_unchecked(file_idx, shndx));
+                - layout.deletions.total(InputSectionId::from_usize_unchecked(file_idx, shndx));
             out[n].write(StagedJob {
                 shndx: SectionId::from_usize_unchecked(shndx),
                 // The routed outputs are below 4 GiB. Preserve the
@@ -524,10 +465,7 @@ pub fn build_jobs<'link>(
     // slot within each group.
     // Chunks of files sum their counts in parallel; Chrome's matrix has
     // two million entries, which two serial walks took 3 ms to cover.
-    let files_per_chunk = per_file
-        .len()
-        .div_ceil(rayon::current_num_threads() * 2)
-        .max(256);
+    let files_per_chunk = per_file.len().div_ceil(rayon::current_num_threads() * 2).max(256);
     let chunk_totals: Vec<Vec<u32>> = per_file
         .par_chunks(files_per_chunk)
         .map(|chunk| {
@@ -546,10 +484,8 @@ pub fn build_jobs<'link>(
             *total += c;
         }
     }
-    let mut order: Vec<OutputSectionId> = (0..nsec)
-        .filter(|&i| totals[i] > 0)
-        .map(OutputSectionId::from_usize_unchecked)
-        .collect();
+    let mut order: Vec<OutputSectionId> =
+        (0..nsec).filter(|&i| totals[i] > 0).map(OutputSectionId::from_usize_unchecked).collect();
     order.sort_unstable_by_key(|&section| layout.outsecs[section].offset);
     let mut spans: Vec<JobSpan> = Vec::with_capacity(order.len());
     // Per-outsec base slot; unreached sections keep 0 and are never scattered.
@@ -595,17 +531,14 @@ pub fn build_jobs<'link>(
     let make_job = |file_index: usize, staged: StagedJob| -> Job {
         let output_section = &layout.outsecs[staged.outsec];
         let section_index = staged.shndx.index();
-        let section = InputSectionId::new(
-            bald_input_types::FileId::from_usize_unchecked(file_index),
-            staged.shndx,
-        );
+        let section = InputSectionId::new(bald_input_types::FileId::from_usize_unchecked(file_index), staged.shndx);
         let output_offset = staged.out_off.resolve(|| {
             let placement = &layout.placements[file_index][section_index];
             (output_section.offset + placement.offset).get()
         });
-        let size = staged.size.resolve(|| {
-            files[file_index].section_geometry(section_index).0 - layout.deletions.total(section)
-        });
+        let size = staged
+            .size
+            .resolve(|| files[file_index].section_geometry(section_index).0 - layout.deletions.total(section));
         Job {
             section,
             output: validated.output_range(output_offset, size),
@@ -713,12 +646,7 @@ fn build_sparse_jobs(
     // Stable order inside a section is input-file order then input-section order,
     // exactly as in the dense prefix/scatter path.
     grouped.par_sort_unstable_by_key(|(output, job)| {
-        (
-            layout.outsecs[*output].offset,
-            output.index(),
-            job.section.file().index(),
-            job.section.section().index(),
-        )
+        (layout.outsecs[*output].offset, output.index(), job.section.file().index(), job.section.section().index())
     });
     let mut spans = Vec::new();
     let mut begin = 0;
@@ -761,29 +689,22 @@ fn check_job_tables(files: &[FileRef<'_>], layout: JobLayout<'_, '_>) -> Result<
         bail!("too many output sections for copy jobs");
     }
     if layout.placements.len() != files.len() {
-        return Err(bald_error::internal(
-            "internal error: input files and placement tables differ in length",
-        ));
+        return Err(bald_error::internal("internal error: input files and placement tables differ in length"));
     }
     let mut total_sections = 0usize;
     for (file_index, object) in files.iter().enumerate() {
         let placements = &*layout.placements[file_index];
         if placements.len() != object.sections.len() {
-            return Err(bald_error::internal(
-                "internal error: input sections and placements differ in length",
-            ));
+            return Err(bald_error::internal("internal error: input sections and placements differ in length"));
         }
-        total_sections = total_sections
-            .checked_add(object.sections.len())
-            .context("input-section count overflows address space")?;
+        total_sections =
+            total_sections.checked_add(object.sections.len()).context("input-section count overflows address space")?;
     }
     if total_sections > u32::MAX as usize {
         bail!("too many input sections for copy jobs");
     }
-    let starts_len = files
-        .len()
-        .checked_mul(layout.outsecs.len())
-        .context("copy-job prefix table size overflows address space")?;
+    let starts_len =
+        files.len().checked_mul(layout.outsecs.len()).context("copy-job prefix table size overflows address space")?;
     Ok(starts_len)
 }
 
@@ -802,70 +723,47 @@ fn check_job(
         .0
         .checked_sub(deletions.total(section_id))
         .internal_context("internal error: relaxed bytes exceed input section size")?;
-    let relative_end = placement
-        .offset
-        .checked_add(size)
-        .internal_context("internal error: copy-job placement range overflows")?;
+    let relative_end =
+        placement.offset.checked_add(size).internal_context("internal error: copy-job placement range overflows")?;
     if relative_end > output.size {
-        return Err(bald_error::internal(
-            "internal error: copy job extends outside its output section",
-        ));
+        return Err(bald_error::internal("internal error: copy job extends outside its output section"));
     }
-    let output_end = output
-        .offset
-        .checked_add(relative_end)
-        .internal_context("internal error: copy-job output range overflows")?;
-    usize::try_from(output.offset)
-        .map_err(|e| int_context(e, "copy-job output offset exceeds address space"))?;
-    usize::try_from(output_end)
-        .map_err(|e| int_context(e, "copy-job output end exceeds address space"))?;
-    output
-        .addr
-        .checked_add(placement.offset)
-        .internal_context("internal error: copy-job address overflows")?;
+    let output_end =
+        output.offset.checked_add(relative_end).internal_context("internal error: copy-job output range overflows")?;
+    usize::try_from(output.offset).map_err(|e| int_context(e, "copy-job output offset exceeds address space"))?;
+    usize::try_from(output_end).map_err(|e| int_context(e, "copy-job output end exceeds address space"))?;
+    output.addr.checked_add(placement.offset).internal_context("internal error: copy-job address overflows")?;
     Ok(())
 }
 
 /// `check_job_tables` and `check_job` for every job, before building any.
-fn validate_job_inputs(
-    files: &[FileRef<'_>],
-    layout: JobLayout<'_, '_>,
-) -> Result<ValidatedJobInputs> {
+fn validate_job_inputs(files: &[FileRef<'_>], layout: JobLayout<'_, '_>) -> Result<ValidatedJobInputs> {
     check_job_tables(files, layout)?;
-    files
-        .par_iter()
-        .enumerate()
-        .try_for_each(|(file_index, object)| -> Result<()> {
-            let placements = &*layout.placements[file_index];
-            for (section_index, (section, placement)) in
-                object.sections.iter().zip(placements).enumerate()
+    files.par_iter().enumerate().try_for_each(|(file_index, object)| -> Result<()> {
+        let placements = &*layout.placements[file_index];
+        for (section_index, (section, placement)) in object.sections.iter().zip(placements).enumerate() {
+            let Some(output_id) = placement.out_sec.output_section() else {
+                continue;
+            };
+            let output = layout
+                .outsecs
+                .get(output_id.index())
+                .internal_context("internal error: copy-job placement references missing output section")?;
+            if section.sh_type == SHT_NOBITS
+                || section.sh_size == 0
+                || output.is_nobits()
+                || output.ignores_input_contents()
+                || output.flags & SHF_COMPRESSED != 0
+                || (!layout.icf_folded.is_empty()
+                    && layout.icf_folded.contains(&InputSectionId::from_usize_unchecked(file_index, section_index)))
             {
-                let Some(output_id) = placement.out_sec.output_section() else {
-                    continue;
-                };
-                let output = layout.outsecs.get(output_id.index()).internal_context(
-                    "internal error: copy-job placement references missing output section",
-                )?;
-                if section.sh_type == SHT_NOBITS
-                    || section.sh_size == 0
-                    || output.is_nobits()
-                    || output.ignores_input_contents()
-                    || output.flags & SHF_COMPRESSED != 0
-                    || (!layout.icf_folded.is_empty()
-                        && layout
-                            .icf_folded
-                            .contains(&InputSectionId::from_usize_unchecked(
-                                file_index,
-                                section_index,
-                            )))
-                {
-                    continue;
-                }
-                let section_id = InputSectionId::from_usize_unchecked(file_index, section_index);
-                check_job(object, section_id, placement, output, layout.deletions)?;
+                continue;
             }
-            Ok(())
-        })?;
+            let section_id = InputSectionId::from_usize_unchecked(file_index, section_index);
+            check_job(object, section_id, placement, output, layout.deletions)?;
+        }
+        Ok(())
+    })?;
     Ok(ValidatedJobInputs)
 }
 
@@ -881,12 +779,7 @@ pub fn record_folded_comdats(
         .comdat_groups
         .iter()
         .flat_map(|group| group.members.iter().copied())
-        .filter(|section| {
-            folded.contains(&InputSectionId::from_usize_unchecked(
-                file_index,
-                section.index(),
-            ))
-        })
+        .filter(|section| folded.contains(&InputSectionId::from_usize_unchecked(file_index, section.index())))
         .collect();
     if !sections.is_empty() {
         cache.record_opaque(object.cache_record, sections);

@@ -70,10 +70,7 @@ where
     where
         CB: ProducerCallback<Self::Item>,
     {
-        return self.base.with_producer(Callback {
-            callback,
-            update_op: self.update_op,
-        });
+        return self.base.with_producer(Callback { callback, update_op: self.update_op });
 
         struct Callback<CB, F> {
             callback: CB,
@@ -91,10 +88,7 @@ where
             where
                 P: Producer<Item = T>,
             {
-                let producer = UpdateProducer {
-                    base,
-                    update_op: &self.update_op,
-                };
+                let producer = UpdateProducer { base, update_op: &self.update_op };
                 self.callback.callback(producer)
             }
         }
@@ -117,10 +111,7 @@ where
     type IntoIter = UpdateSeq<P::IntoIter, &'f F>;
 
     fn into_iter(self) -> Self::IntoIter {
-        UpdateSeq {
-            base: self.base.into_iter(),
-            update_op: self.update_op,
-        }
+        UpdateSeq { base: self.base.into_iter(), update_op: self.update_op }
     }
 
     fn min_len(&self) -> usize {
@@ -133,14 +124,8 @@ where
     fn split_at(self, index: usize) -> (Self, Self) {
         let (left, right) = self.base.split_at(index);
         (
-            UpdateProducer {
-                base: left,
-                update_op: self.update_op,
-            },
-            UpdateProducer {
-                base: right,
-                update_op: self.update_op,
-            },
+            UpdateProducer { base: left, update_op: self.update_op },
+            UpdateProducer { base: right, update_op: self.update_op },
         )
     }
 
@@ -148,10 +133,7 @@ where
     where
         G: Folder<Self::Item>,
     {
-        let folder1 = UpdateFolder {
-            base: folder,
-            update_op: self.update_op,
-        };
+        let folder1 = UpdateFolder { base: folder, update_op: self.update_op };
         self.base.fold_with(folder1).base
     }
 }
@@ -181,18 +163,11 @@ where
 
     fn split_at(self, index: usize) -> (Self, Self, Self::Reducer) {
         let (left, right, reducer) = self.base.split_at(index);
-        (
-            UpdateConsumer::new(left, self.update_op),
-            UpdateConsumer::new(right, self.update_op),
-            reducer,
-        )
+        (UpdateConsumer::new(left, self.update_op), UpdateConsumer::new(right, self.update_op), reducer)
     }
 
     fn into_folder(self) -> Self::Folder {
-        UpdateFolder {
-            base: self.base.into_folder(),
-            update_op: self.update_op,
-        }
+        UpdateFolder { base: self.base.into_folder(), update_op: self.update_op }
     }
 
     fn full(&self) -> bool {
@@ -236,10 +211,7 @@ where
     fn consume(self, mut item: T) -> Self {
         (self.update_op)(&mut item);
 
-        UpdateFolder {
-            base: self.base.consume(item),
-            update_op: self.update_op,
-        }
+        UpdateFolder { base: self.base.consume(item), update_op: self.update_op }
     }
 
     fn consume_iter<I>(mut self, iter: I) -> Self
@@ -247,9 +219,7 @@ where
         I: IntoIterator<Item = T>,
     {
         let update_op = self.update_op;
-        self.base = self
-            .base
-            .consume_iter(iter.into_iter().map(apply(update_op)));
+        self.base = self.base.consume_iter(iter.into_iter().map(apply(update_op)));
         self
     }
 

@@ -16,10 +16,7 @@ impl Fixture {
             eprintln!("skip: clang or readelf unavailable");
             return None;
         }
-        let t = Self {
-            dir: tempfile::tempdir().unwrap(),
-            target,
-        };
+        let t = Self { dir: tempfile::tempdir().unwrap(), target };
         if !t.assemble("probe", ".text\nnop\n").status.success() {
             eprintln!("skip: clang {target} assembler unavailable");
             return None;
@@ -32,12 +29,7 @@ impl Fixture {
     }
 
     fn assemble(&self, name: &str, source: &str) -> Output {
-        bald_test_support_incremental::assemble(
-            self.dir.path(),
-            &format!("{}-linux-gnu", self.target),
-            name,
-            source,
-        )
+        bald_test_support_incremental::assemble(self.dir.path(), &format!("{}-linux-gnu", self.target), name, source)
     }
 
     fn object(&self, name: &str, source: &str) -> PathBuf {
@@ -60,11 +52,7 @@ impl Fixture {
 
     fn word(&self, image: &str) -> u32 {
         let image = self.path(image);
-        u32::from_le_bytes(
-            read_at_va(&image, sym_addr(&image, "_start"), 4)
-                .try_into()
-                .unwrap(),
-        )
+        u32::from_le_bytes(read_at_va(&image, sym_addr(&image, "_start"), 4).try_into().unwrap())
     }
 }
 
@@ -76,14 +64,7 @@ fn checked_movw_fragments_validate_the_entire_symbol_plus_addend() {
         };
         for part in 0..3 {
             let limit = 1i64 << (16 * (part + 1));
-            for (value, addend) in [
-                (0, 0),
-                (limit - 1, 0),
-                (limit, -1),
-                (limit - 1, 1),
-                (limit, 0),
-                (0, -1),
-            ] {
+            for (value, addend) in [(0, 0), (limit - 1, 0), (limit, -1), (limit - 1, 1), (limit, 0), (0, -1)] {
                 let object = t.object("input", &format!(
                     ".text\n.globl _start\n_start:\n.reloc .,R_AARCH64_MOVW_UABS_G{part},value+({addend})\nmovz x0,0,lsl {}\n",16 * part));
                 let provider = t.object("provider", &format!(".globl value\n.set value,{value}\n"));
@@ -97,11 +78,7 @@ fn checked_movw_fragments_validate_the_entire_symbol_plus_addend() {
                     } else {
                         vec![object.clone(), provider.clone()]
                     };
-                    let out = t.link(
-                        "exe",
-                        &input.iter().map(PathBuf::as_path).collect::<Vec<_>>(),
-                        &[],
-                    );
+                    let out = t.link("exe", &input.iter().map(PathBuf::as_path).collect::<Vec<_>>(), &[]);
                     assert_eq!(
                         out.status.success(),
                         valid,
@@ -109,15 +86,9 @@ fn checked_movw_fragments_validate_the_entire_symbol_plus_addend() {
                     );
                     if valid {
                         let original = 0xd2800000 | (part as u32) << 21;
-                        assert_eq!(
-                            t.word("exe"),
-                            original | ((effective >> (16 * part)) as u32 & 65535) << 5
-                        );
+                        assert_eq!(t.word("exe"), original | ((effective >> (16 * part)) as u32 & 65535) << 5);
                     } else {
-                        assert!(
-                            String::from_utf8_lossy(&out.stderr).contains("range"),
-                            "{out:?}"
-                        );
+                        assert!(String::from_utf8_lossy(&out.stderr).contains("range"), "{out:?}");
                     }
                 }
             }
@@ -139,10 +110,7 @@ fn unchecked_movw_fragments_keep_truncation_and_all_instruction_bits() {
                 let out = t.link("exe", &[&object, &provider], &[]);
                 assert!(out.status.success(), "{out:?}");
                 let original = 0xf2800011 | (part as u32) << 21;
-                assert_eq!(
-                    t.word("exe"),
-                    original | ((value >> (16 * part)) as u32 & 65535) << 5
-                );
+                assert_eq!(t.word("exe"), original | ((value >> (16 * part)) as u32 & 65535) << 5);
             }
         }
     }
@@ -182,15 +150,9 @@ fn scaled_load_store_fields_check_alignment_after_adding_the_addend() {
                     "{target} {bits} S={value} A={addend}: {out:?}"
                 );
                 if out.status.success() {
-                    assert_eq!(
-                        t.word("exe"),
-                        opcode | (((effective & 4095) >> shift) as u32) << 10
-                    );
+                    assert_eq!(t.word("exe"), opcode | (((effective & 4095) >> shift) as u32) << 10);
                 } else {
-                    assert!(
-                        String::from_utf8_lossy(&out.stderr).contains("aligned"),
-                        "{out:?}"
-                    );
+                    assert!(String::from_utf8_lossy(&out.stderr).contains("aligned"), "{out:?}");
                 }
             }
         }
@@ -235,11 +197,15 @@ fn got_and_tls_slot_addends_match_reference_in_final_and_partial_links() {
                 } else {
                     ""
                 };
-                let object = t.object("got-input", &format!(
-                    ".text\n{prefix}.globl _start\n_start:\n\
+                let object = t.object(
+                    "got-input",
+                    &format!(
+                        ".text\n{prefix}.globl _start\n_start:\n\
                      .reloc .,R_AARCH64_{relocation},{symbol}+({addend})\n{instruction}\n\
                      .data\n.globl value\nvalue: .quad 42\n\
-                     .section .tdata,\"awT\",@progbits\n.globl tls\n.type tls,@tls_object\ntls: .quad 7\n"));
+                     .section .tdata,\"awT\",@progbits\n.globl tls\n.type tls,@tls_object\ntls: .quad 7\n"
+                    ),
+                );
                 for partial in [false, true] {
                     let input = if partial {
                         let out = t.link("got-partial.o", &[&object], &["-r"]);
@@ -266,11 +232,7 @@ fn got_and_tls_slot_addends_match_reference_in_final_and_partial_links() {
                     // (its dynamic R_AARCH64_TLSDESC has none); lld adds it.
                     let descriptor = relocation.starts_with("TLSDESC");
                     for (result, valid) in [(&out, valid || descriptor), (&reference, valid)] {
-                        assert_eq!(
-                            result.status.success(),
-                            valid,
-                            "{relocation} {addend}: {result:?}"
-                        );
+                        assert_eq!(result.status.success(), valid, "{relocation} {addend}: {result:?}");
                     }
                     for name in ["got-bald", "got-lld"] {
                         let gnu = descriptor && name == "got-bald";
@@ -292,8 +254,7 @@ fn got_and_tls_slot_addends_match_reference_in_final_and_partial_links() {
                             })
                             .expect("symbol's dynamic GOT slot")
                             .wrapping_add_signed(if gnu { 0 } else { addend });
-                        let word =
-                            u32::from_le_bytes(read_at_va(&image, place, 4).try_into().unwrap());
+                        let word = u32::from_le_bytes(read_at_va(&image, place, 4).try_into().unwrap());
                         let actual = match kind {
                             0 => {
                                 let imm = ((word >> 29) & 3) | ((word >> 5) & 0x7ffff) << 2;
@@ -306,16 +267,11 @@ fn got_and_tls_slot_addends_match_reference_in_final_and_partial_links() {
                         };
                         let expected = match kind {
                             0 => slot & !4095,
-                            1 if relocation == "LD64_GOTPAGE_LO15" => {
-                                slot - (sym_addr(&image, "got_begin") & !4095)
-                            }
+                            1 if relocation == "LD64_GOTPAGE_LO15" => slot - (sym_addr(&image, "got_begin") & !4095),
                             1 | 3 => slot & 4095,
                             _ => slot,
                         };
-                        assert_eq!(
-                            actual, expected,
-                            "{target} {name} {relocation} {addend} partial={partial}"
-                        );
+                        assert_eq!(actual, expected, "{target} {name} {relocation} {addend} partial={partial}");
                     }
                 }
             }
@@ -353,10 +309,7 @@ fn kept_traditional_tls_movw_can_end_its_section() {
                 let out = t.link("tls-bald", &[&input], &["-shared", "--no-relax"]);
                 assert!(out.status.success(), "{target} partial={partial}: {out:?}");
                 let reference = Command::new("aarch64-linux-gnu-ld")
-                    .args([
-                        "-shared",
-                        if target == "aarch64_be" { "-EB" } else { "-EL" },
-                    ])
+                    .args(["-shared", if target == "aarch64_be" { "-EB" } else { "-EL" }])
                     .arg(&input)
                     .arg("-o")
                     .arg(t.path("tls-gnu"))

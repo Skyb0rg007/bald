@@ -20,11 +20,7 @@ pub fn expand_shared_object<'link>(
     if static_mode {
         bail!("attempted static link of dynamic object `{path}`");
     }
-    let data = if elf32::needs_transcoding(data) {
-        elf32::transcode(storage, path, data)?
-    } else {
-        data
-    };
+    let data = if elf32::needs_transcoding(data) { elf32::transcode(storage, path, data)? } else { data };
     let mut dso = bald_dynamic::SharedObject::parse_with_policy(
         storage,
         path.to_string(),
@@ -51,9 +47,7 @@ pub fn expand_shared_object<'link>(
     dso.copy_needed = copy_needed;
     (dso.rank, dso.grouped) = (rank, grouped);
     if let Some(native) = native {
-        context
-            .native_sources()
-            .note(dso.source_identity(), &dso.name, native);
+        context.native_sources().note(dso.source_identity(), &dso.name, native);
     }
     Ok(RawGroup::One(RawInput::Dso(Box::new(dso)), 0))
 }

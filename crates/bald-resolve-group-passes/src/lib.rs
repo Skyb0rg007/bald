@@ -26,11 +26,7 @@ impl<'link> GroupPasses<'link> {
         keys: Option<&NameHashKeys>,
         rename: &R,
     ) {
-        self.flags.extend(
-            roots
-                .iter()
-                .map(|root| (Cow::Owned(root.as_bytes().to_vec()), SEEN)),
-        );
+        self.flags.extend(roots.iter().map(|root| (Cow::Owned(root.as_bytes().to_vec()), SEEN)));
         self.eager = bald_resolve_group_growing::eager::collect(files, order, keys, rename);
     }
 
@@ -79,10 +75,7 @@ impl<'link> GroupPasses<'link> {
                 LazySym::WeakUndef(_) | LazySym::Def(_) | LazySym::StrongDef(_) => continue,
             };
             if (matches!(symbol, LazySym::Common(_))
-                || self
-                    .flags
-                    .get(name)
-                    .is_some_and(|flags| flags & WEAK_ONLY != 0)
+                || self.flags.get(name).is_some_and(|flags| flags & WEAK_ONLY != 0)
                 || entry.is_none_or(|entry| entry.definition_state(lazy) == 0))
                 && self.reference(name, u8::from(matches!(symbol, LazySym::Common(_))))
             {
@@ -103,76 +96,34 @@ mod tests {
 
     #[test]
     fn eager_events_keep_borrowed_input_spellings() {
-        let definition = EagerName {
-            bytes: b"definition",
-            confirm: 0,
-        };
-        let reference = EagerName {
-            bytes: b"reference",
-            confirm: 0,
-        };
+        let definition = EagerName { bytes: b"definition", confirm: 0 };
+        let reference = EagerName { bytes: b"reference", confirm: 0 };
         let pointers = [definition.bytes.as_ptr(), reference.bytes.as_ptr()];
         let mut passes = GroupPasses {
-            eager: vec![
-                (Visit::default(), definition, 2),
-                (Visit::default(), reference, 0),
-            ],
+            eager: vec![(Visit::default(), definition, 2), (Visit::default(), reference, 0)],
             ..Default::default()
         };
         assert!(passes.allows(Visit::default()));
-        assert_eq!(
-            passes
-                .flags
-                .get_key_value(b"definition".as_slice())
-                .unwrap()
-                .0
-                .as_ptr(),
-            pointers[0]
-        );
-        assert_eq!(
-            passes
-                .flags
-                .get_key_value(b"reference".as_slice())
-                .unwrap()
-                .0
-                .as_ptr(),
-            pointers[1]
-        );
+        assert_eq!(passes.flags.get_key_value(b"definition".as_slice()).unwrap().0.as_ptr(), pointers[0]);
+        assert_eq!(passes.flags.get_key_value(b"reference".as_slice()).unwrap().0.as_ptr(), pointers[1]);
         assert_eq!(passes.read, 2);
         assert!(passes.allows(Visit::default()));
         assert_eq!(passes.flags.len(), 2);
-        assert!(
-            passes
-                .eager
-                .iter()
-                .all(|(_, name, _)| name.bytes.is_empty())
-        );
+        assert!(passes.eager.iter().all(|(_, name, _)| name.bytes.is_empty()));
     }
 
     #[test]
     fn repeated_member_names_do_not_grow_tracking() {
         let mut passes = GroupPasses::default();
-        let symbols = [
-            LazySym::StrongUndef(b"need"),
-            LazySym::StrongDef(b"provide"),
-        ];
+        let symbols = [LazySym::StrongUndef(b"need"), LazySym::StrongDef(b"provide")];
         let keys = bald_input_name::NameHashContext::default();
-        let lazy = bald_resolve_lazy_table::build_lazy_table::<bald_input_types::LoadedFile<'_>>(
-            keys.keys(),
-            &[],
-            &[],
-        );
+        let lazy = bald_resolve_lazy_table::build_lazy_table::<bald_input_types::LoadedFile<'_>>(keys.keys(), &[], &[]);
         for _ in 0..4 {
             passes.extracted(&lazy, Visit::default(), &symbols, &[None, None], &|_| None);
         }
         assert_eq!(passes.flags.len(), 2);
         assert_eq!(passes.changed.len(), 1);
-        assert!(
-            passes
-                .flags
-                .keys()
-                .all(|name| matches!(name, Cow::Borrowed(_)))
-        );
+        assert!(passes.flags.keys().all(|name| matches!(name, Cow::Borrowed(_))));
         assert!(!passes.reference(b"need", 0));
         assert!(passes.reference(b"different", 0));
     }

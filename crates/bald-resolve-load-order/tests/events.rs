@@ -16,18 +16,9 @@ fn lld_regular_definitions_precede_recursive_extractions_at_the_same_input() {
 #[test]
 fn gnu_rescans_follow_regular_first_pass_and_preserve_member_sequence() {
     let visit = |rank: u32, pass: u32, archive: u32| {
-        Visit::from_sweep_key(
-            (u128::from(rank) << 96) | (u128::from(pass) << 64) | (u128::from(archive) << 32),
-        )
-        .0
+        Visit::from_sweep_key((u128::from(rank) << 96) | (u128::from(pass) << 64) | (u128::from(archive) << 32)).0
     };
-    let visits = [
-        visit(2, 0, 0),
-        visit(4, 1, 1),
-        visit(4, 1, 1),
-        visit(4, 0, 3),
-        visit(6, 0, 4),
-    ];
+    let visits = [visit(2, 0, 0), visit(4, 1, 1), visit(4, 1, 1), visit(4, 0, 3), visit(6, 0, 4)];
     let order = gnu_order(&[true; 5], &visits, &[2, 1]);
     assert_eq!(order, [0, 3, 2, 1, 4]);
 }

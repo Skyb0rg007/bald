@@ -33,11 +33,7 @@ where
     V: Fissile<P> + Send,
 {
     pub(super) fn new(data: V, separator: &'p P) -> Self {
-        SplitProducer {
-            tail: data.length(),
-            data,
-            separator,
-        }
+        SplitProducer { tail: data.length(), data, separator }
     }
 }
 
@@ -46,11 +42,7 @@ where
     V: Fissile<P> + Send,
 {
     pub(super) fn new_incl(data: V, separator: &'p P) -> Self {
-        SplitProducer {
-            tail: data.length(),
-            data,
-            separator,
-        }
+        SplitProducer { tail: data.length(), data, separator }
     }
 }
 
@@ -64,11 +56,7 @@ where
     where
         F: Folder<V>,
     {
-        let SplitProducer {
-            data,
-            separator,
-            tail,
-        } = self;
+        let SplitProducer { data, separator, tail } = self;
 
         if tail == data.length() {
             // No tail section, so just let `fold_splits` handle it.
@@ -123,18 +111,10 @@ where
             };
 
             // Create the left split before the separator.
-            let left = SplitProducer {
-                data: left,
-                tail: left_tail,
-                ..self
-            };
+            let left = SplitProducer { data: left, tail: left_tail, ..self };
 
             // Create the right split following the separator.
-            let right = SplitProducer {
-                data: right,
-                tail: right_tail,
-                ..self
-            };
+            let right = SplitProducer { data: right, tail: right_tail, ..self };
 
             (left, Some(right))
         } else {

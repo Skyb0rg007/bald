@@ -35,13 +35,11 @@ pub fn atom_key(object: &MachoObject, atom: usize, rank: usize, symbols: &[usize
     let section = &object.sections[atom];
     // The assembler's temporary labels (`ltmp3`, `Lfunc_end2`) are
     // renumbered by any edit before them, so they name nothing.
-    let named = (symbols.iter())
-        .map(|&index| &object.symbols[index])
-        .find(|symbol| {
-            symbol.n_value == section.addr
-                && !object.sym_name(symbol).starts_with(b"l")
-                && !object.sym_name(symbol).starts_with(b"L")
-        });
+    let named = (symbols.iter()).map(|&index| &object.symbols[index]).find(|symbol| {
+        symbol.n_value == section.addr
+            && !object.sym_name(symbol).starts_with(b"l")
+            && !object.sym_name(symbol).starts_with(b"L")
+    });
     if let Some(symbol) = named {
         return key(object.sym_name(symbol));
     }
@@ -63,9 +61,7 @@ pub fn atom_keys(object: &MachoObject, symbols_by_atom: &[Vec<usize>]) -> Vec<u6
     let mut ranks: FxHashMap<(&str, &str), usize> = FxHashMap::default();
     (object.sections.iter().enumerate())
         .map(|(atom_index, atom)| {
-            let rank = ranks
-                .entry((atom.segname.as_str(), atom.sectname.as_str()))
-                .or_default();
+            let rank = ranks.entry((atom.segname.as_str(), atom.sectname.as_str())).or_default();
             *rank += 1;
             atom_key(object, atom_index, *rank - 1, &symbols_by_atom[atom_index])
         })
@@ -94,11 +90,7 @@ pub fn live_atoms(
         return objects
             .iter()
             .enumerate()
-            .map(|(oi, object)| {
-                (0..object.sections.len())
-                    .map(|ai| !dropped.contains(&(oi, ai)))
-                    .collect()
-            })
+            .map(|(oi, object)| (0..object.sections.len()).map(|ai| !dropped.contains(&(oi, ai))).collect())
             .collect();
     }
     let exported = exported.map(bald_symbol_pattern::bytes::PatternSet::new);
@@ -120,16 +112,11 @@ pub fn live_atoms(
                 let held = symbols_by_atom[oi][ai].iter().any(|&si| {
                     let symbol = &object.symbols[si];
                     symbol.is_ext()
-                        && (holds(object_names.get(
-                            bald_macho_ids::InputSymbolId::from_indices_unchecked(oi, si),
-                        )) || (!symbol.is_private_ext()
-                            && (keep_all_globals || exported.is_some())
-                            && exported
-                                .as_ref()
-                                .is_none_or(|p| p.matches(object.sym_name(symbol)))
-                            && unexported
-                                .as_ref()
-                                .is_none_or(|p| !p.matches(object.sym_name(symbol)))))
+                        && (holds(object_names.get(bald_macho_ids::InputSymbolId::from_indices_unchecked(oi, si)))
+                            || (!symbol.is_private_ext()
+                                && (keep_all_globals || exported.is_some())
+                                && exported.as_ref().is_none_or(|p| p.matches(object.sym_name(symbol)))
+                                && unexported.as_ref().is_none_or(|p| !p.matches(object.sym_name(symbol)))))
                 });
                 if (held || old_keys.contains(&keys[oi][ai])) && !dropped.contains(&(oi, ai)) {
                     roots.push(AtomId::from_indices_unchecked(oi, ai));
@@ -147,25 +134,20 @@ pub fn live_atoms(
         keep_all_globals && exported.is_none() && unexported.is_none(),
         |name| {
             matches!(globals.get(&name), Some(Def::Common { addr }) if *addr != 0)
-                && std::str::from_utf8(names.get(name))
-                    .ok()
-                    .and_then(|name| state.global(name))
-                    .is_some_and(|g| {
-                        g.definer.is_some()
-                            && g.flags
-                                & (bald_macho_incr_state::GlobalState::ABSOLUTE
-                                    | bald_macho_incr_state::GlobalState::COMMON)
-                                == 0
-                    })
+                && std::str::from_utf8(names.get(name)).ok().and_then(|name| state.global(name)).is_some_and(|g| {
+                    g.definer.is_some()
+                        && g.flags
+                            & (bald_macho_incr_state::GlobalState::ABSOLUTE
+                                | bald_macho_incr_state::GlobalState::COMMON)
+                            == 0
+                })
         },
     );
     objects
         .iter()
         .enumerate()
         .map(|(oi, object)| {
-            (0..object.sections.len())
-                .map(|ai| live.sections[oi][ai] && !dropped.contains(&(oi, ai)))
-                .collect()
+            (0..object.sections.len()).map(|ai| live.sections[oi][ai] && !dropped.contains(&(oi, ai))).collect()
         })
         .collect()
 }

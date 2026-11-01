@@ -16,9 +16,7 @@ pub struct FlatMapIter<I, F> {
 
 impl<I: Debug, F> Debug for FlatMapIter<I, F> {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.debug_struct("FlatMapIter")
-            .field("base", &self.base)
-            .finish()
+        f.debug_struct("FlatMapIter").field("base", &self.base).finish()
     }
 }
 
@@ -72,18 +70,11 @@ where
 
     fn split_at(self, index: usize) -> (Self, Self, C::Reducer) {
         let (left, right, reducer) = self.base.split_at(index);
-        (
-            FlatMapIterConsumer::new(left, self.map_op),
-            FlatMapIterConsumer::new(right, self.map_op),
-            reducer,
-        )
+        (FlatMapIterConsumer::new(left, self.map_op), FlatMapIterConsumer::new(right, self.map_op), reducer)
     }
 
     fn into_folder(self) -> Self::Folder {
-        FlatMapIterFolder {
-            base: self.base.into_folder(),
-            map_op: self.map_op,
-        }
+        FlatMapIterFolder { base: self.base.into_folder(), map_op: self.map_op }
     }
 
     fn full(&self) -> bool {

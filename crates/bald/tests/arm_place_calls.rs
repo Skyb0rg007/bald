@@ -20,10 +20,7 @@ const CALLEES: &str = ".arch armv7-a\n.syntax unified\n.text\n\
 
 /// The mnemonics of `_start`'s first four instructions.
 fn start_calls(image: &std::path::Path) -> Vec<String> {
-    let out = Command::new("llvm-objdump")
-        .args(["-d", "--no-show-raw-insn", "--triple=thumbv7a"])
-        .arg(image)
-        .output();
+    let out = Command::new("llvm-objdump").args(["-d", "--no-show-raw-insn", "--triple=thumbv7a"]).arg(image).output();
     let Ok(out) = out else {
         return Vec::new();
     };
@@ -44,13 +41,7 @@ fn thumb_calls_to_labels_keep_their_encoded_state() {
     let image = t.path("calls");
     let lld = t.path("ld.lld");
     std::os::unix::fs::symlink(bald_executable(), &lld).unwrap();
-    output_ok(
-        Command::new(lld)
-            .arg("-o")
-            .arg(&image)
-            .args([&caller, &callees]),
-        "LLVM link",
-    );
+    output_ok(Command::new(lld).arg("-o").arg(&image).args([&caller, &callees]), "LLVM link");
     let calls = start_calls(&image);
     if calls.is_empty() {
         eprintln!("skipping: no llvm-objdump");
@@ -65,11 +56,7 @@ fn thumb_calls_to_labels_keep_their_encoded_state() {
 fn gnu_absolute_notype_targets_use_arm_state() {
     let t = TestDir::new();
     let source = ".arch armv7-a\n.syntax unified\n.thumb\n.text\n.globl _start\n.thumb_func\n_start: bl rom\n bx lr\n.globl rom\n.set rom, 0x11000\n";
-    let object = clang_object(
-        &t.path("rom.s"),
-        source,
-        &["--target=armv7a-linux-gnueabihf"],
-    );
+    let object = clang_object(&t.path("rom.s"), source, &["--target=armv7a-linux-gnueabihf"]);
     let image = t.path("rom");
     output_ok(
         Command::new(bald_executable())

@@ -1,9 +1,7 @@
 //! AArch64 ELF branch veneer tests.
 
 use bald_test_support_base::bald_executable;
-use bald_test_support_base::elf_tools::{
-    AARCH64_PIC, bald_ok, clang_object, readelf_stdout, sym_addr,
-};
+use bald_test_support_base::elf_tools::{AARCH64_PIC, bald_ok, clang_object, readelf_stdout, sym_addr};
 use bald_test_support_elf::aarch64::{A, objdump, tools, without_segment};
 use std::{path::Path, process::Command};
 
@@ -39,16 +37,8 @@ fn veneers(exe: &Path) -> std::collections::HashMap<u64, u64> {
         if !adrp.contains("adrp") || !add.contains("add") {
             continue;
         }
-        let page = u64::from_str_radix(
-            adrp.split("0x")
-                .nth(1)
-                .unwrap()
-                .split_whitespace()
-                .next()
-                .unwrap(),
-            16,
-        )
-        .unwrap();
+        let page =
+            u64::from_str_radix(adrp.split("0x").nth(1).unwrap().split_whitespace().next().unwrap(), 16).unwrap();
         let lo = add
             .split("#0x")
             .nth(1)
@@ -95,28 +85,17 @@ int _start(void){ int r = first_fn(10) + mid_fn(3);
     // Distance _start → first_fn in an ordinary link; narrowing the range just
     // below it forces exactly this branch out of range.
     let (base, out) = t.link_bald("vn.base", "_start", &[&o]);
-    assert!(
-        out.status.success(),
-        "baseline link failed:\n{}",
-        String::from_utf8_lossy(&out.stderr)
-    );
+    assert!(out.status.success(), "baseline link failed:\n{}", String::from_utf8_lossy(&out.stderr));
     let range = sym_addr(&base, "_start") - sym_addr(&base, "first_fn");
 
     let exe = t.path("vn.elf");
     let out = link_with_range(&exe, &[&o], range);
-    assert!(
-        out.status.success(),
-        "veneered link failed:\n{}",
-        String::from_utf8_lossy(&out.stderr)
-    );
+    assert!(out.status.success(), "veneered link failed:\n{}", String::from_utf8_lossy(&out.stderr));
 
     // Exactly one veneer, decoding to first_fn.
     let vs = veneers(&exe);
     let first = sym_addr(&exe, "first_fn");
-    assert!(
-        vs.values().any(|&t| t == first),
-        "no veneer targets first_fn: {vs:?}"
-    );
+    assert!(vs.values().any(|&t| t == first), "no veneer targets first_fn: {vs:?}");
 
     // _start's first bl targets that veneer stub, not first_fn directly.
     let start_dis = objdump(&exe, "_start");
@@ -126,13 +105,7 @@ int _start(void){ int r = first_fn(10) + mid_fn(3);
             (l.contains("\tbl\t"))
                 .then(|| {
                     u64::from_str_radix(
-                        l.rsplit("\tbl\t")
-                            .next()
-                            .unwrap()
-                            .split_whitespace()
-                            .next()
-                            .unwrap()
-                            .trim_start_matches("0x"),
+                        l.rsplit("\tbl\t").next().unwrap().split_whitespace().next().unwrap().trim_start_matches("0x"),
                         16,
                     )
                     .ok()
@@ -140,15 +113,8 @@ int _start(void){ int r = first_fn(10) + mid_fn(3);
                 .flatten()
         })
         .expect("bl in _start");
-    assert_ne!(
-        bl_target, first,
-        "_start still branches directly to first_fn"
-    );
-    assert_eq!(
-        vs.get(&bl_target),
-        Some(&first),
-        "_start bl target is not a veneer to first_fn"
-    );
+    assert_ne!(bl_target, first, "_start still branches directly to first_fn");
+    assert_eq!(vs.get(&bl_target), Some(&first), "_start bl target is not a veneer to first_fn");
 }
 
 #[test]
@@ -168,10 +134,7 @@ fn veneer_distributed_islands_beyond_two_ranges() {
         src += &format!("__attribute__((noinline,used)) int a{i}(int);\n");
     }
     for i in 0..n {
-        src += &format!(
-            "__attribute__((noinline,used)) int a{i}(int x){{P;return a{}(x)+1;}}\n",
-            (i + n / 2) % n
-        );
+        src += &format!("__attribute__((noinline,used)) int a{i}(int x){{P;return a{}(x)+1;}}\n", (i + n / 2) % n);
     }
     let calls: Vec<String> = (0..n).step_by(7).map(|i| format!("a{i}(1)")).collect();
     src += &format!(
@@ -197,33 +160,17 @@ fn veneer_distributed_islands_beyond_two_ranges() {
     let exe = t.path("many.elf");
     let range = 400u64;
     let out = link_with_range(&exe, &[&o], range);
-    assert!(
-        out.status.success(),
-        "distributed-veneer link failed:\n{}",
-        String::from_utf8_lossy(&out.stderr)
-    );
+    assert!(out.status.success(), "distributed-veneer link failed:\n{}", String::from_utf8_lossy(&out.stderr));
 
     let vs = veneers(&exe);
-    assert!(
-        vs.len() >= 3,
-        "expected several distributed islands, got {}",
-        vs.len()
-    );
+    assert!(vs.len() >= 3, "expected several distributed islands, got {}", vs.len());
     // Every veneer targets a real function symbol.
-    let funcs: std::collections::HashSet<u64> =
-        (0..n).map(|i| sym_addr(&exe, &format!("a{i}"))).collect();
+    let funcs: std::collections::HashSet<u64> = (0..n).map(|i| sym_addr(&exe, &format!("a{i}"))).collect();
     for (&va, &tgt) in &vs {
-        assert!(
-            funcs.contains(&tgt),
-            "veneer@{va:#x} targets {tgt:#x}, not a function"
-        );
+        assert!(funcs.contains(&tgt), "veneer@{va:#x} targets {tgt:#x}, not a function");
     }
     // Every branch that targets a veneer is within range of it.
-    let full = Command::new("llvm-objdump")
-        .arg("-d")
-        .arg(&exe)
-        .output()
-        .unwrap();
+    let full = Command::new("llvm-objdump").arg("-d").arg(&exe).output().unwrap();
     let ftext = String::from_utf8_lossy(&full.stdout);
     for l in ftext.lines() {
         let Some((a, rest)) = l.trim_start().split_once(':') else {
@@ -297,11 +244,8 @@ __attribute__((section(".code.start"),used)) int _start(void){ int r=target(10);
     let t = A::new();
     let o = t.cc("custom.c", src);
     let script = t.path("custom.ld");
-    std::fs::write(
-        &script,
-        "SECTIONS { . = 0x400000; .code : { *(.code.target) *(.code.padding) *(.code.start) } }\n",
-    )
-    .unwrap();
+    std::fs::write(&script, "SECTIONS { . = 0x400000; .code : { *(.code.target) *(.code.padding) *(.code.start) } }\n")
+        .unwrap();
 
     let base = t.path("custom.base");
     let script = script.to_str().unwrap();
@@ -316,11 +260,7 @@ __attribute__((section(".code.start"),used)) int _start(void){ int r=target(10);
         .env("BALD_INTERNAL_TEST_AARCH64_BRANCH_RANGE", range.to_string())
         .output()
         .unwrap();
-    assert!(
-        out.status.success(),
-        "custom-section veneer link failed:\n{}",
-        String::from_utf8_lossy(&out.stderr)
-    );
+    assert!(out.status.success(), "custom-section veneer link failed:\n{}", String::from_utf8_lossy(&out.stderr));
 
     let vs = veneers(&exe);
     let target = sym_addr(&exe, "target");
@@ -353,18 +293,13 @@ fn shared_lib_call26_routes_through_plt() {
 
     let rtext = readelf_stdout(&["-r", "-W"], &so);
     assert!(
-        rtext
-            .lines()
-            .any(|l| l.contains("JUMP_SLOT") && l.contains("callee")),
+        rtext.lines().any(|l| l.contains("JUMP_SLOT") && l.contains("callee")),
         "no JUMP_SLOT for callee:\n{rtext}"
     );
 
     // .plt bounds from the section table.
     let stext = readelf_stdout(&["-S", "-W"], &so);
-    let plt = stext
-        .lines()
-        .find(|l| l.contains(" .plt "))
-        .expect("no .plt section");
+    let plt = stext.lines().find(|l| l.contains(" .plt ")).expect("no .plt section");
     let cols: Vec<&str> = plt.split_whitespace().collect();
     let i = cols.iter().position(|c| *c == ".plt").unwrap();
     let plt_addr = u64::from_str_radix(cols[i + 2], 16).unwrap();
@@ -386,11 +321,7 @@ fn shared_lib_call26_routes_through_plt() {
         bl_target >= plt_addr && bl_target < plt_addr + plt_size,
         "bl target {bl_target:#x} not in .plt [{plt_addr:#x}, +{plt_size:#x}): call is not interposable\n{dis}"
     );
-    assert_ne!(
-        bl_target,
-        sym_addr(&so, "callee"),
-        "bl bound directly to the local definition"
-    );
+    assert_ne!(bl_target, sym_addr(&so, "callee"), "bl bound directly to the local definition");
 }
 
 #[test]
@@ -420,10 +351,7 @@ fn shared_branch_veneers_keep_plt_addends() {
         assert!(out.status.success(), "{instruction}: {out:?}");
         let plt = bald_test_support_elf::elf_metadata::section_address(&image, ".plt");
         let targets = veneers(&image);
-        assert!(
-            targets.values().any(|&target| target == plt + 36),
-            "{targets:?}"
-        );
+        assert!(targets.values().any(|&target| target == plt + 36), "{targets:?}");
     }
 }
 
@@ -482,11 +410,8 @@ fn weak_executable_branch_veneers_target_the_plt() {
                             .lines()
                             .find_map(|line| {
                                 let (_, operand) = line.split_once(&mnemonic)?;
-                                u64::from_str_radix(
-                                    operand.split_whitespace().next()?.trim_start_matches("0x"),
-                                    16,
-                                )
-                                .ok()
+                                u64::from_str_radix(operand.split_whitespace().next()?.trim_start_matches("0x"), 16)
+                                    .ok()
                             })
                             .expect("branch in _start");
                         if padding == 0 {
@@ -514,40 +439,19 @@ fn dense_branch_batches_split_before_exhausting_thunk_space() {
     let t = A::new();
     let mut source = String::new();
     for i in 0..100 {
-        source.push_str(&format!(
-            ".section .text.caller{i},\"ax\"\n.globl caller{i}\ncaller{i}: b target{i}\n"
-        ));
+        source.push_str(&format!(".section .text.caller{i},\"ax\"\n.globl caller{i}\ncaller{i}: b target{i}\n"));
     }
     for i in 0..100 {
-        source.push_str(&format!(
-            ".section .text.target{i},\"ax\"\n.globl target{i}\ntarget{i}: mov x0,#7; ret\n"
-        ));
+        source.push_str(&format!(".section .text.target{i},\"ax\"\n.globl target{i}\ntarget{i}: mov x0,#7; ret\n"));
     }
-    source.push_str(
-        ".section .text.start,\"ax\"\n.globl _start\n_start: bl caller0; mov x8,#93; svc #0\n",
-    );
+    source.push_str(".section .text.start,\"ax\"\n.globl _start\n_start: bl caller0; mov x8,#93; svc #0\n");
     let object = t.cc("dense.s", &source);
     let exe = t.path("dense");
     let result = link_with_range(&exe, &[&object], 256);
-    assert!(
-        result.status.success(),
-        "{}",
-        String::from_utf8_lossy(&result.stderr)
-    );
+    assert!(result.status.success(), "{}", String::from_utf8_lossy(&result.stderr));
     assert!(veneers(&exe).len() > 10);
-    if Command::new("qemu-aarch64")
-        .arg("--version")
-        .output()
-        .is_ok()
-    {
-        assert_eq!(
-            Command::new("qemu-aarch64")
-                .arg(&exe)
-                .status()
-                .unwrap()
-                .code(),
-            Some(7)
-        );
+    if Command::new("qemu-aarch64").arg("--version").output().is_ok() {
+        assert_eq!(Command::new("qemu-aarch64").arg(&exe).status().unwrap().code(), Some(7));
     }
 }
 
@@ -567,12 +471,7 @@ fn veneer_after_the_last_input_ends_before_etext() {
         &t.path("far.c"),
         "__attribute__((section(\".ramfunc\"),noinline)) int fast(int x){ return x*3; }\n\
          int _start(void){ return fast(2); }\n",
-        &[
-            "--target=aarch64-none-elf",
-            "-O2",
-            "-ffreestanding",
-            "-mgeneral-regs-only",
-        ],
+        &["--target=aarch64-none-elf", "-O2", "-ffreestanding", "-mgeneral-regs-only"],
     );
     let script = t.path("far.ld");
     std::fs::write(
@@ -582,20 +481,13 @@ fn veneer_after_the_last_input_ends_before_etext() {
     )
     .unwrap();
     let exe = t.path("far.elf");
-    bald_ok(
-        &exe,
-        &["-e", "_start", "-T", script.to_str().unwrap()],
-        &[&o],
-    );
+    bald_ok(&exe, &["-e", "_start", "-T", script.to_str().unwrap()], &[&o]);
     let fast = sym_addr(&exe, "fast");
     let veneer = (veneers(&exe).into_iter())
         .find_map(|(at, target)| (target == fast).then_some(at))
         .unwrap_or_else(|| panic!("no veneer to fast:\n{}", objdump(&exe, "_start")));
     let etext = sym_addr(&exe, "_etext");
-    assert!(
-        veneer + 12 <= etext,
-        "veneer {veneer:#x} past _etext {etext:#x}"
-    );
+    assert!(veneer + 12 <= etext, "veneer {veneer:#x} past _etext {etext:#x}");
 }
 
 /// A trailing `. = ALIGN(0x1000)` absorbs the veneers before it, and the
@@ -633,11 +525,7 @@ fn trailing_alignment_absorbs_veneers() {
         .env("BALD_INTERNAL_TEST_AARCH64_BRANCH_RANGE", "1048576")
         .output()
         .unwrap();
-    assert!(
-        out.status.success(),
-        "{}",
-        String::from_utf8_lossy(&out.stderr)
-    );
+    assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
     assert_eq!(veneers(&exe).len(), 3, "{}", objdump(&exe, "_start"));
     let etext = sym_addr(&exe, "_etext");
     assert_eq!(etext, 0x60_1000);
@@ -709,11 +597,7 @@ far2: add x0, x0, #12
     )
     .unwrap();
     let exe = t.path("ov.elf");
-    bald_ok(
-        &exe,
-        &["-e", "_start", "-T", script.to_str().unwrap()],
-        &[&o],
-    );
+    bald_ok(&exe, &["-e", "_start", "-T", script.to_str().unwrap()], &[&o]);
     let Some(qemu) = ["qemu-aarch64-static", "qemu-aarch64"]
         .into_iter()
         .find(|qemu| Command::new(qemu).arg("--version").output().is_ok())
@@ -726,11 +610,7 @@ far2: add x0, x0, #12
         let image = t.path(&format!("ov{loaded}.elf"));
         // A copy keeps the executable's mode.
         std::fs::copy(&exe, &image).unwrap();
-        std::fs::write(
-            &image,
-            without_segment(&std::fs::read(&exe).unwrap(), dropped),
-        )
-        .unwrap();
+        std::fs::write(&image, without_segment(&std::fs::read(&exe).unwrap(), dropped)).unwrap();
         let run = Command::new(qemu).arg(&image).status().unwrap();
         assert_eq!(run.code(), Some(status), "{loaded} alone: {run}");
     }

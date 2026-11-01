@@ -1,9 +1,7 @@
 //! Object-wide facts collected while the parser already visits section names.
 use crate::SectionClass;
 use bald_elf_abi::Shdr;
-use bald_elf_types::{
-    SHF_ALLOC, SHF_EXCLUDE, SHF_EXECINSTR, SHF_LINK_ORDER, SHT_NOTE, SHT_PROGBITS,
-};
+use bald_elf_types::{SHF_ALLOC, SHF_EXCLUDE, SHF_EXECINSTR, SHF_LINK_ORDER, SHT_NOTE, SHT_PROGBITS};
 const GNU: u8 = 1;
 const LLD: u8 = 2;
 const SPLIT_STACK: u8 = 4;
@@ -72,9 +70,8 @@ impl SectionFeatures {
 
     /// Reuse the reader's existing GNU-name branch, leaving observation unchanged.
     pub fn with_gnu_names(mut self, header: &Shdr, tail: &[u8], warning: bool) -> Self {
-        self.0 |= u16::from(
-            warning || header.sh_flags & SHF_ALLOC == 0 && tail.starts_with(b".gnu_debuglink\0"),
-        ) * u16::from(GNU);
+        self.0 |= u16::from(warning || header.sh_flags & SHF_ALLOC == 0 && tail.starts_with(b".gnu_debuglink\0"))
+            * u16::from(GNU);
         self
     }
     pub fn with_just_symbols(mut self) -> Self {
@@ -183,9 +180,7 @@ const _: [(); 2] = [(); std::mem::size_of::<SectionFeatures>()];
 #[inline]
 pub fn excluded(header: &Shdr, tail: &[u8], lld: bool) -> bool {
     excluded_modes(header, tail) & u16::from(if lld { LLD } else { GNU }) != 0
-        || !lld
-            && (gnu_warning_name(tail)
-                || header.sh_flags & SHF_ALLOC == 0 && tail.starts_with(b".gnu_debuglink\0"))
+        || !lld && (gnu_warning_name(tail) || header.sh_flags & SHF_ALLOC == 0 && tail.starts_with(b".gnu_debuglink\0"))
 }
 fn gnu_warning_name(tail: &[u8]) -> bool {
     tail.starts_with(b".gnu.warning.") || tail.starts_with(b".gnu.warning\0")
@@ -198,21 +193,13 @@ fn gnu_warning_name(tail: &[u8]) -> bool {
 fn excluded_modes(header: &Shdr, tail: &[u8]) -> u16 {
     let both = u16::from(GNU | LLD);
     if header.sh_flags & SHF_ALLOC != 0 {
-        return if header.sh_flags & SHF_EXCLUDE != 0 {
-            both
-        } else {
-            0
-        };
+        return if header.sh_flags & SHF_EXCLUDE != 0 { both } else { 0 };
     }
     if !SectionClass::of(header).named() {
         return 0;
     }
     if header.sh_flags & SHF_EXCLUDE != 0 {
-        return if tail.starts_with(b".debug_") || tail.starts_with(b".zdebug_") {
-            0
-        } else {
-            both
-        };
+        return if tail.starts_with(b".debug_") || tail.starts_with(b".zdebug_") { 0 } else { both };
     }
     if tail.starts_with(b".gnu.lto_") {
         return both;
@@ -228,11 +215,7 @@ fn excluded_modes(header: &Shdr, tail: &[u8]) -> u16 {
         };
         return note | if header.sh_size != 0 { both } else { 0 };
     }
-    if tail.starts_with(b".gnu.warning.") {
-        u16::from(GNU)
-    } else {
-        0
-    }
+    if tail.starts_with(b".gnu.warning.") { u16::from(GNU) } else { 0 }
 }
 
 #[cfg(test)]
@@ -261,23 +244,14 @@ mod tests {
                         b".note.GNU-split-stack\0",
                         b".note.GNU-split-stack.extra\0",
                     ] {
-                        let header = Shdr {
-                            sh_type: kind,
-                            sh_flags: flags,
-                            sh_size: size,
-                            ..Shdr::zeroed()
-                        };
+                        let header = Shdr { sh_type: kind, sh_flags: flags, sh_size: size, ..Shdr::zeroed() };
                         let mut summary = SectionFeatures::default();
                         summary.observe(&header, name);
-                        summary =
-                            summary.with_gnu_names(&header, name, super::gnu_warning_name(name));
+                        summary = summary.with_gnu_names(&header, name, super::gnu_warning_name(name));
                         for lld in [false, true] {
                             assert_eq!(summary.has_excluded(lld), excluded(&header, name, lld));
                         }
-                        assert_eq!(
-                            summary.has_split_stack(),
-                            name == b".note.GNU-split-stack\0"
-                        );
+                        assert_eq!(summary.has_split_stack(), name == b".note.GNU-split-stack\0");
                     }
                 }
             }
@@ -286,11 +260,7 @@ mod tests {
 
     #[test]
     fn special_names_respect_flags_type_size_and_personality() {
-        let mut header = Shdr {
-            sh_type: SHT_PROGBITS,
-            sh_size: 1,
-            ..Shdr::zeroed()
-        };
+        let mut header = Shdr { sh_type: SHT_PROGBITS, sh_size: 1, ..Shdr::zeroed() };
         assert!(excluded(&header, b".gnu.lto_x\0", true));
         assert!(!excluded(&header, b".gnu\0.lto_x", false));
         assert!(excluded(&header, b".gnu.warning.f\0", false));
@@ -312,10 +282,7 @@ mod tests {
 
     #[test]
     fn prefix_groups_never_reject_a_present_name_or_an_unknown_object() {
-        let header = Shdr {
-            sh_type: SHT_RELA,
-            ..Shdr::zeroed()
-        };
+        let header = Shdr { sh_type: SHT_RELA, ..Shdr::zeroed() };
         for byte in 0..=u8::MAX {
             let name = [byte, 0];
             let mut facts = SectionFeatures::default();
@@ -323,10 +290,7 @@ mod tests {
             let mut names = NameFacts::default();
             names.observe(&header, &name); // Include lazy and non-allocated names.
             facts.finish_names(names);
-            assert_eq!(
-                facts.may_have_identifier(&name),
-                byte.is_ascii_alphabetic() || byte == b'_'
-            );
+            assert_eq!(facts.may_have_identifier(&name), byte.is_ascii_alphabetic() || byte == b'_');
         }
         let mut facts = SectionFeatures::default();
         let mut names = NameFacts::default();
@@ -354,23 +318,14 @@ mod tests {
                 }
                 let mut summary = SectionFeatures::default();
                 let mut facts = NameFacts::default();
-                let mut header = Shdr {
-                    sh_type: SHT_PROGBITS,
-                    sh_flags: SHF_ALLOC | SHF_EXCLUDE,
-                    ..Shdr::zeroed()
-                };
+                let mut header = Shdr { sh_type: SHT_PROGBITS, sh_flags: SHF_ALLOC | SHF_EXCLUDE, ..Shdr::zeroed() };
                 summary.observe(&header, b".gnu.linkonce.x\0");
                 summary.observe(&header, b".note.GNU-split-stack\0");
                 for (i, name) in names.iter().enumerate() {
                     if mask & (1 << i) == 0 {
                         continue;
                     }
-                    header.sh_flags = SHF_ALLOC
-                        | if roots & (1 << i) == 0 {
-                            SHF_LINK_ORDER
-                        } else {
-                            0
-                        };
+                    header.sh_flags = SHF_ALLOC | if roots & (1 << i) == 0 { SHF_LINK_ORDER } else { 0 };
                     facts.observe(&header, name);
                 }
                 summary.finish_names(facts);
@@ -378,21 +333,12 @@ mod tests {
                 assert!(summary.has_excluded(false) && summary.has_excluded(true));
                 for (i, name) in names.iter().enumerate() {
                     assert_eq!(summary.may_have_identifier(name), mask & (1 << i) != 0);
-                    assert_eq!(
-                        summary.may_have_root_identifier(name),
-                        roots != 0 && mask & (1 << i) != 0
-                    );
+                    assert_eq!(summary.may_have_root_identifier(name), roots != 0 && mask & (1 << i) != 0);
                 }
             }
         }
         let mut nonalloc = NameFacts::default();
-        nonalloc.observe(
-            &Shdr {
-                sh_type: SHT_RELA,
-                ..Shdr::zeroed()
-            },
-            b"apple",
-        );
+        nonalloc.observe(&Shdr { sh_type: SHT_RELA, ..Shdr::zeroed() }, b"apple");
         let mut summary = SectionFeatures::default();
         assert!(summary.may_have_root_identifier(b"apple"));
         summary.finish_names(nonalloc);
@@ -404,23 +350,13 @@ mod tests {
     fn stack_note_is_an_unallocated_data_section_of_the_exact_name() {
         use bald_elf_types::{SHF_EXECINSTR, SHT_NOBITS};
         let note = |kind, flags, name: &[u8]| {
-            let header = Shdr {
-                sh_type: kind,
-                sh_flags: flags,
-                ..Shdr::zeroed()
-            };
+            let header = Shdr { sh_type: kind, sh_flags: flags, ..Shdr::zeroed() };
             let mut summary = SectionFeatures::default();
             summary.observe(&header, name);
             summary.stack_note()
         };
-        assert_eq!(
-            note(SHT_PROGBITS, 0, b".note.GNU-stack\0.text"),
-            Some(false)
-        );
-        assert_eq!(
-            note(SHT_PROGBITS, SHF_EXECINSTR, b".note.GNU-stack\0"),
-            Some(true)
-        );
+        assert_eq!(note(SHT_PROGBITS, 0, b".note.GNU-stack\0.text"), Some(false));
+        assert_eq!(note(SHT_PROGBITS, SHF_EXECINSTR, b".note.GNU-stack\0"), Some(true));
         assert_eq!(note(SHT_PROGBITS, 0, b".note.GNU-stack.x\0"), None);
         assert_eq!(note(SHT_PROGBITS, SHF_ALLOC, b".note.GNU-stack\0"), None);
         assert_eq!(note(SHT_NOBITS, 0, b".note.GNU-stack\0"), None);
@@ -457,11 +393,7 @@ mod flag_independence {
             assert_eq!(features.just_symbols(), mask & 8 != 0, "mask={mask}");
             assert_eq!(features.has_libc_atexit(), mask & 1 != 0, "mask={mask}");
             assert_eq!(features.has_large_common(), mask & 2 != 0, "mask={mask}");
-            assert_eq!(
-                features.relocations_are_ordered(),
-                mask & 4 != 0,
-                "mask={mask}"
-            );
+            assert_eq!(features.relocations_are_ordered(), mask & 4 != 0, "mask={mask}");
         }
     }
 }
@@ -492,16 +424,9 @@ impl NameFlags {
     }
     fn gc_metadata_name(name: &[u8], kind: u32) -> bool {
         kind != SHT_NOTE
-            && ![
-                b".debug".as_slice(),
-                b".zdebug",
-                b".line",
-                b".stab",
-                b".gnu.linkonce.wi.",
-                b".gnu.debuglto_.debug_",
-            ]
-            .iter()
-            .any(|prefix| name.starts_with(prefix))
+            && ![b".debug".as_slice(), b".zdebug", b".line", b".stab", b".gnu.linkonce.wi.", b".gnu.debuglto_.debug_"]
+                .iter()
+                .any(|prefix| name.starts_with(prefix))
             && !matches!(name, b".eh_frame" | b".gcc_except_table" | b".gdb_index")
     }
     pub fn gc_metadata(self) -> bool {

@@ -1,19 +1,10 @@
-use bald_elf_types::{
-    Arch, R_X86_64_32, R_X86_64_64, R_X86_64_NONE, R_X86_64_SIZE64, R_X86_64_TLSGD,
-};
+use bald_elf_types::{Arch, R_X86_64_32, R_X86_64_64, R_X86_64_NONE, R_X86_64_SIZE64, R_X86_64_TLSGD};
 use bald_elf_x86_64::patch_window;
 use bald_input_fingerprint::relocation_windows;
 
 #[test]
 fn a_late_type_change_keeps_the_full_prefix_and_checks_each_offset() {
-    for kind in [
-        R_X86_64_32,
-        R_X86_64_64,
-        R_X86_64_NONE,
-        R_X86_64_SIZE64,
-        R_X86_64_TLSGD,
-        u32::MAX,
-    ] {
+    for kind in [R_X86_64_32, R_X86_64_64, R_X86_64_NONE, R_X86_64_SIZE64, R_X86_64_TLSGD, u32::MAX] {
         for at in [0, 9, 8192, 16384, usize::MAX] {
             let mut records: Vec<_> = (0..513).map(|i| (i * 16, R_X86_64_64)).collect();
             records.extend([(at, kind), (24, R_X86_64_64), (48, R_X86_64_NONE)]);

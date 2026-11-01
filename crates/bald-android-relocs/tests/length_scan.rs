@@ -5,9 +5,7 @@ use bald_binary_write::write_sleb128;
 fn signed(bytes: &[u8], cursor: &mut usize) -> Result<i64, &'static str> {
     let mut value = 0i128;
     for shift in (0..70).step_by(7) {
-        let byte = *bytes
-            .get(*cursor)
-            .ok_or("truncated APS2 relocation table")?;
+        let byte = *bytes.get(*cursor).ok_or("truncated APS2 relocation table")?;
         *cursor += 1;
         value |= i128::from(byte & 127) << shift;
         if byte & 128 == 0 {
@@ -57,20 +55,7 @@ fn compare(bytes: &[u8], rela: bool) {
 #[test]
 fn integer_widths_truncations_padding_and_alignments_match_wide_decoder() {
     for rela in [false, true] {
-        for value in [
-            0,
-            -1,
-            63,
-            -64,
-            64,
-            -65,
-            8192,
-            1 << 28,
-            1 << 49,
-            1 << 56,
-            i64::MIN,
-            i64::MAX,
-        ] {
+        for value in [0, -1, 63, -64, 64, -65, 8192, 1 << 28, 1 << 49, 1 << 56, i64::MIN, i64::MAX] {
             let mut frame = b"APS2".to_vec();
             for n in [1, 0, 1, if rela { 8 } else { 0 }, value, value] {
                 write_sleb128(&mut frame, n);
@@ -140,19 +125,7 @@ fn malformed_headers_and_payloads_match_wide_decoder() {
 
 #[test]
 fn batched_boundaries_match_decoder_with_partial_words_and_long_integers() {
-    let values = [
-        0,
-        63,
-        -64,
-        64,
-        -65,
-        8192,
-        1 << 28,
-        1 << 49,
-        1 << 56,
-        i64::MIN,
-        i64::MAX,
-    ];
+    let values = [0, 63, -64, 64, -65, 8192, 1 << 28, 1 << 49, 1 << 56, i64::MIN, i64::MAX];
     for rela in [false, true] {
         for count in [3, 4, 8, 9, 17, 32] {
             for rotation in 0..values.len() {

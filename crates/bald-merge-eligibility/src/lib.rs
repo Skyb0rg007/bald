@@ -27,11 +27,7 @@ pub fn is_mergeable(shdr: &Shdr, data: &[u8], has_relocs: bool) -> bool {
         return false;
     }
     let entsize = shdr.sh_entsize;
-    if entsize == 0
-        || entsize > u32::MAX as u64
-        || data.is_empty()
-        || data.len() > u32::MAX as usize
-    {
+    if entsize == 0 || entsize > u32::MAX as u64 || data.is_empty() || data.len() > u32::MAX as usize {
         return false;
     }
     // The fragment layout below uses power-of-two alignment arithmetic.
@@ -41,10 +37,7 @@ pub fn is_mergeable(shdr: &Shdr, data: &[u8], has_relocs: bool) -> bool {
         return false;
     }
     if f & SHF_STRINGS != 0 {
-        data.len().is_multiple_of(entsize as usize)
-            && data[data.len() - entsize as usize..]
-                .iter()
-                .all(|&b| b == 0)
+        data.len().is_multiple_of(entsize as usize) && data[data.len() - entsize as usize..].iter().all(|&b| b == 0)
     } else {
         (data.len() as u64).is_multiple_of(entsize)
     }

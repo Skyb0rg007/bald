@@ -38,12 +38,7 @@ pub fn readelf_dynamic(exe: &Path) -> String {
 pub fn run_aslr_times(exe: &Path, n: usize, code: i32) {
     for i in 0..n {
         let r = run(exe);
-        assert_eq!(
-            r.status.code(),
-            Some(code),
-            "run {i}: {}",
-            String::from_utf8_lossy(&r.stderr)
-        );
+        assert_eq!(r.status.code(), Some(code), "run {i}: {}", String::from_utf8_lossy(&r.stderr));
     }
 }
 
@@ -116,11 +111,7 @@ pub fn relr_places(image: &Path) -> Vec<u64> {
             places.push(word);
             next = word + 8;
         } else {
-            places.extend(
-                (1..64)
-                    .filter(|bit| word >> bit & 1 != 0)
-                    .map(|bit| next + (bit - 1) * 8),
-            );
+            places.extend((1..64).filter(|bit| word >> bit & 1 != 0).map(|bit| next + (bit - 1) * 8));
             next += 63 * 8;
         }
     }

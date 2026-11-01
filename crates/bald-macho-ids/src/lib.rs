@@ -98,11 +98,7 @@ pub struct OutputSymbolId(std::num::NonZeroU32);
 impl OutputSymbolId {
     #[inline]
     pub fn try_from_index(index: usize) -> Option<Self> {
-        u32::try_from(index)
-            .ok()?
-            .checked_add(1)
-            .and_then(std::num::NonZeroU32::new)
-            .map(Self)
+        u32::try_from(index).ok()?.checked_add(1).and_then(std::num::NonZeroU32::new).map(Self)
     }
 
     #[inline]
@@ -127,10 +123,7 @@ impl AtomId {
 
     #[inline]
     pub const fn from_indices_unchecked(object: usize, section: usize) -> Self {
-        Self::new(
-            ObjectId::from_usize_unchecked(object),
-            InputSectionId::from_usize_unchecked(section),
-        )
+        Self::new(ObjectId::from_usize_unchecked(object), InputSectionId::from_usize_unchecked(section))
     }
 
     #[inline]
@@ -158,10 +151,7 @@ impl InputSymbolId {
 
     #[inline]
     pub const fn from_indices_unchecked(object: usize, symbol: usize) -> Self {
-        Self::new(
-            ObjectId::from_usize_unchecked(object),
-            SymbolId::from_usize_unchecked(symbol),
-        )
+        Self::new(ObjectId::from_usize_unchecked(object), SymbolId::from_usize_unchecked(symbol))
     }
 
     #[inline]
@@ -184,14 +174,8 @@ mod tests {
 
     #[test]
     fn composite_ids_keep_their_domains_distinct() {
-        let atom = AtomId::new(
-            ObjectId::from_usize_unchecked(3),
-            InputSectionId::from_usize_unchecked(7),
-        );
-        let symbol = InputSymbolId::new(
-            ObjectId::from_usize_unchecked(3),
-            SymbolId::from_usize_unchecked(7),
-        );
+        let atom = AtomId::new(ObjectId::from_usize_unchecked(3), InputSectionId::from_usize_unchecked(7));
+        let symbol = InputSymbolId::new(ObjectId::from_usize_unchecked(3), SymbolId::from_usize_unchecked(7));
 
         assert_eq!(atom.object().index(), symbol.object().index());
         assert_eq!(atom.section().index(), 7);

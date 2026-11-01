@@ -9,10 +9,7 @@ fn folded_archived_targets_and_compressed_debug_compose_across_edits() {
         return;
     }
     for threads in ["--threads=1", "--threads=4"] {
-        for compressed in [
-            "--compress-debug-sections=zlib",
-            "--compress-debug-sections=zstd",
-        ] {
+        for compressed in ["--compress-debug-sections=zlib", "--compress-debug-sections=zstd"] {
             let temp = fixture();
             let dir = temp.path();
             compile(
@@ -22,16 +19,8 @@ fn folded_archived_targets_and_compressed_debug_compose_across_edits() {
                 ".text\n.globl _start\n_start: call foo; mov %eax,%r12d; call bar; add %r12d,%eax; mov %eax,%edi; mov $60,%eax; syscall\n.section .rodata.str1.1,\"aMS\",@progbits,1\n.asciz \"shared suffix\"\n",
                 false,
             );
-            let args = [
-                "--no-fork",
-                threads,
-                "--incremental",
-                "--stats",
-                "--icf=all",
-                compressed,
-                "start.o",
-                "libcode.a",
-            ];
+            let args =
+                ["--no-fork", threads, "--incremental", "--stats", "--icf=all", compressed, "start.o", "libcode.a"];
             for (step, value) in [42, 43, 42, 44, 42].into_iter().enumerate() {
                 compile(
                     dir,
@@ -43,22 +32,12 @@ fn folded_archived_targets_and_compressed_debug_compose_across_edits() {
                     ),
                     false,
                 );
-                checked(Command::new("llvm-ar").current_dir(dir).args([
-                    "rcs",
-                    "libcode.a",
-                    "code.o",
-                ]));
+                checked(Command::new("llvm-ar").current_dir(dir).args(["rcs", "libcode.a", "code.o"]));
                 let log = link(dir, &args, false);
                 fresh_equal(dir, &args);
-                assert_eq!(
-                    Command::new(dir.join("out")).status().unwrap().code(),
-                    Some(42 + value)
-                );
+                assert_eq!(Command::new(dir.join("out")).status().unwrap().code(), Some(42 + value));
                 if step > 0 {
-                    assert!(
-                        bald_test_support_incremental::hits(&log, "compression") > 0,
-                        "{log}"
-                    );
+                    assert!(bald_test_support_incremental::hits(&log, "compression") > 0, "{log}");
                 }
                 assert!(link(dir, &args, false).contains("null-link:"));
             }

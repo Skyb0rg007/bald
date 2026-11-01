@@ -27,21 +27,15 @@ pub fn run_lto<'link>(
     Session::require_support()?;
     let settings = settings::settings(request.options)?;
     let index_only = settings.adapter.index_only;
-    let mut eager = index_only.then(|| {
-        state
-            .bitcode
-            .iter()
-            .map(|input| input.bytes().as_ptr() as usize)
-            .collect::<FxHashSet<_>>()
-    });
+    let mut eager =
+        index_only.then(|| state.bitcode.iter().map(|input| input.bytes().as_ptr() as usize).collect::<FxHashSet<_>>());
     let mut unsupported_apple = None;
     let library = match request.options.lto_library.clone() {
         Some(library) => Some(library),
         None => {
             // Archive members count unless only they need a release that is
             // not installed: the link may never extract them.
-            let producer =
-                |input: &NativeInput<'_>| bald_llvm_irsymtab::producer_major(input.bytes());
+            let producer = |input: &NativeInput<'_>| bald_llvm_irsymtab::producer_major(input.bytes());
             let inputs = state.bitcode.iter().filter_map(producer).max();
             let apple = |input: &NativeInput<'_>| bald_llvm_irsymtab::apple_producer(input.bytes());
             let input_apple = state.bitcode.iter().any(apple);
@@ -68,9 +62,7 @@ pub fn run_lto<'link>(
             library
         }
     }
-    .ok_or_else(|| {
-        anyhow::anyhow!("this link has LLVM bitcode inputs but no LTO library; pass --lto-library")
-    })?;
+    .ok_or_else(|| anyhow::anyhow!("this link has LLVM bitcode inputs but no LTO library; pass --lto-library"))?;
     mmap_input(input_context, &library)?;
     let backend = [request.llvm_options, &settings.backend].concat();
     let lto = Session::open_with_options(&library, &backend)?;
@@ -83,10 +75,7 @@ pub fn run_lto<'link>(
     loop {
         select_bitcode_archive_members(state, roots, &lto, objc_members.as_deref_mut())?;
         if let Some(error) = &unsupported_apple
-            && state
-                .bitcode
-                .iter()
-                .any(|input| bald_llvm_irsymtab::apple_producer(input.bytes()))
+            && state.bitcode.iter().any(|input| bald_llvm_irsymtab::apple_producer(input.bytes()))
         {
             anyhow::bail!("{error}");
         }
@@ -96,9 +85,7 @@ pub fn run_lto<'link>(
             while let Some(option) = tokens.next() {
                 if option == "-framework" {
                     if let Some(name) = tokens.next() {
-                        state
-                            .extra_linker_options
-                            .push(vec![option.to_owned(), name.to_owned()]);
+                        state.extra_linker_options.push(vec![option.to_owned(), name.to_owned()]);
                     }
                 } else if option.starts_with("-l") {
                     state.extra_linker_options.push(vec![option.to_owned()]);
@@ -108,11 +95,7 @@ pub fn run_lto<'link>(
         let before_autolink = state.bitcode.len();
         if autolink(state)? {
             if let Some(eager) = &mut eager {
-                eager.extend(
-                    state.bitcode[before_autolink..]
-                        .iter()
-                        .map(|input| input.bytes().as_ptr() as usize),
-                );
+                eager.extend(state.bitcode[before_autolink..].iter().map(|input| input.bytes().as_ptr() as usize));
             }
             continue;
         }
@@ -133,26 +116,18 @@ pub fn run_lto<'link>(
             continue;
         }
         if index_only && let Some(order) = &state.input_order {
-            state.bitcode.sort_by_key(|input| {
-                order
-                    .get(&(input.bytes().as_ptr() as usize))
-                    .map(|&(position, _)| position)
-            });
+            state
+                .bitcode
+                .sort_by_key(|input| order.get(&(input.bytes().as_ptr() as usize)).map(|&(position, _)| position));
         }
         weak::select(state, &lto)?;
         let hidden = hidden_definitions(state, &lto)?;
         let bitcode_count = state.bitcode.len();
-        let tuning = settings
-            .adapter
-            .save_temps
-            .then(|| bald_llvm_lto_types::Tuning {
-                save_macho_objects: true,
-                save_temps: Some(bald_llvm_lto_types::SaveTemps {
-                    output: request.output.to_owned(),
-                    stages: Vec::new(),
-                }),
-                ..Default::default()
-            });
+        let tuning = settings.adapter.save_temps.then(|| bald_llvm_lto_types::Tuning {
+            save_macho_objects: true,
+            save_temps: Some(bald_llvm_lto_types::SaveTemps { output: request.output.to_owned(), stages: Vec::new() }),
+            ..Default::default()
+        });
         let options = bald_llvm_lto_types::CompileOptions {
             threads: settings.threads.unwrap_or_else(rayon::current_num_threads),
             cache_dir: request.options.lto_cache.as_deref(),
@@ -163,9 +138,7 @@ pub fn run_lto<'link>(
             Some(eager) => order::indices(state, &lto, eager, roots, request.options.objc_load)?,
             None => state.bitcode.iter().collect(),
         };
-        let mut compilation = lto
-            .native_link(&bitcode, options)
-            .with_adapter_options(settings.adapter.clone());
+        let mut compilation = lto.native_link(&bitcode, options).with_adapter_options(settings.adapter.clone());
         let explicit = request.options.lto_adapter.as_deref();
         let worker = match compilation.adapter(explicit, true, input_context.verbose(), |path| {
             bald_input_probe::record_file_probe(input_context, path)
@@ -173,11 +146,7 @@ pub fn run_lto<'link>(
             Ok(worker) => Some(worker),
             // No helper can be built for Xcode's libLTO (Apple ships its LLVM
             // without headers), so libLTO compiles on its own.
-            Err(error)
-                if explicit.is_none()
-                    && !settings.need_helper()
-                    && NativeLink::no_matching_adapter(&error) =>
-            {
+            Err(error) if explicit.is_none() && !settings.need_helper() && NativeLink::no_matching_adapter(&error) => {
                 if input_context.verbose() {
                     eprintln!("bald: using libLTO C API without a helper: {error:#}");
                 }
@@ -189,19 +158,14 @@ pub fn run_lto<'link>(
             let mut native = std::collections::BTreeSet::new();
             for object in &state.objects {
                 for symbol in &object.symbols {
-                    if !symbol.is_stab()
-                        && symbol.is_ext()
-                        && (!symbol.is_undef() || symbol.is_common())
-                    {
+                    if !symbol.is_stab() && symbol.is_ext() && (!symbol.is_undef() || symbol.is_common()) {
                         native.insert(std::str::from_utf8(object.sym_name(symbol))?.to_owned());
                     }
                 }
             }
             let preserve = lto_preserve_set(state, request, roots, &lto)?;
-            let visible = preserve
-                .iter()
-                .map(|name| Ok(std::str::from_utf8(name)?.to_owned()))
-                .collect::<Result<Vec<_>>>()?;
+            let visible =
+                preserve.iter().map(|name| Ok(std::str::from_utf8(name)?.to_owned())).collect::<Result<Vec<_>>>()?;
             let visible_names: FxHashSet<_> = visible.iter().map(String::as_bytes).collect();
             let mut interposable = Vec::new();
             for module in &state.bitcode {
@@ -228,10 +192,7 @@ pub fn run_lto<'link>(
                 // A name a native object also defines stays external, so the
                 // native link chooses between the two definitions.
                 None => compilation.compile_liblto(
-                    &preserve
-                        .iter()
-                        .chain(native.iter().map(|name| name.as_bytes()))
-                        .collect::<Vec<_>>(),
+                    &preserve.iter().chain(native.iter().map(|name| name.as_bytes())).collect::<Vec<_>>(),
                 )?,
             }
         };
@@ -242,31 +203,23 @@ pub fn run_lto<'link>(
         // --lto-emit-llvm: the bitcode is the output. ld64.lld writes each
         // task's module to it in turn; the last, as with one ThinLTO job.
         if settings.adapter.emit_llvm {
-            let last = objects
-                .into_iter()
-                .last()
-                .context("LTO emitted no bitcode")?;
+            let last = objects.into_iter().last().context("LTO emitted no bitcode")?;
             state.lto_emitted = Some(input_context.storage().retain(last).as_slice());
             return Ok(());
         }
         let multiple = objects.len() > 1;
         for (i, object) in objects.into_iter().enumerate() {
             let generated = input_context.storage().retain(object).as_slice();
-            let path = request.options.object_path_lto.as_ref().map(|path| {
-                if multiple || path.is_dir() {
-                    path.join(format!("{i}.o"))
-                } else {
-                    path.clone()
-                }
-            });
-            let name = path
+            let path = request
+                .options
+                .object_path_lto
                 .as_ref()
-                .map_or_else(|| format!("<lto:{i}>"), |p| p.display().to_string());
+                .map(|path| if multiple || path.is_dir() { path.join(format!("{i}.o")) } else { path.clone() });
+            let name = path.as_ref().map_or_else(|| format!("<lto:{i}>"), |p| p.display().to_string());
             if let Some(path) = path {
                 state.lto_objects.push((path, generated));
             }
-            let mut object = macho_input::parse_bytes(name, generated)
-                .map_err(bald_error::Error::into_anyhow)?;
+            let mut object = macho_input::parse_bytes(name, generated).map_err(bald_error::Error::into_anyhow)?;
             for index in 0..object.symbols.len() {
                 let symbol = &object.symbols[index];
                 if symbol.is_ext()
@@ -363,10 +316,7 @@ fn select_bitcode_archive_members(
                 if let Some(&forced) = cache.get(&key) {
                     return Ok(forced);
                 }
-                let class = symbols
-                    .defined
-                    .iter()
-                    .any(|&name| names[name].starts_with(b"_OBJC_CLASS_$_"));
+                let class = symbols.defined.iter().any(|&name| names[name].starts_with(b"_OBJC_CLASS_$_"));
                 let forced = class
                     || match lto.has_objc_category(bytes)? {
                         Some(category) => category,
@@ -384,10 +334,7 @@ fn select_bitcode_archive_members(
     } else {
         select_lto_members::<false, _>(&symbols, &forced, &mut live)
     };
-    for ((name, input), selected) in std::mem::take(&mut state.bitcode_members)
-        .into_iter()
-        .zip(selected)
-    {
+    for ((name, input), selected) in std::mem::take(&mut state.bitcode_members).into_iter().zip(selected) {
         if selected {
             state.bitcode.push(input);
         } else {
@@ -410,10 +357,7 @@ fn select_lto_members<const OBJC: bool, S: std::hash::BuildHasher + Default>(
         for (index, symbols) in symbols.iter().enumerate() {
             if selected[index]
                 || !(OBJC && forced[index])
-                    && !symbols
-                        .defined
-                        .iter()
-                        .any(|name| live.references().contains(name) && !live.is_defined(name))
+                    && !symbols.defined.iter().any(|name| live.references().contains(name) && !live.is_defined(name))
             {
                 continue;
             }
@@ -473,9 +417,7 @@ fn intern_lto_module_symbols(
 
 #[inline]
 fn intern_lto_name(names: &mut NameTable, name: &[u8]) -> Result<NameId> {
-    names
-        .try_intern(name)
-        .context("Mach-O LTO symbol-name count exceeds u32")
+    names.try_intern(name).context("Mach-O LTO symbol-name count exceeds u32")
 }
 
 fn lto_preserve_set(
@@ -496,33 +438,24 @@ fn lto_preserve_set(
     for &root in roots {
         preserve.push(intern_lto_name(&mut names, root)?);
     }
-    let exported_patterns = request
-        .options
-        .exported_symbols
-        .as_deref()
-        .map(bald_symbol_pattern::bytes::PatternSet::new);
-    let unexported_patterns = request
-        .options
-        .unexported_symbols
-        .as_deref()
-        .map(bald_symbol_pattern::bytes::PatternSet::new);
+    let exported_patterns =
+        request.options.exported_symbols.as_deref().map(bald_symbol_pattern::bytes::PatternSet::new);
+    let unexported_patterns =
+        request.options.unexported_symbols.as_deref().map(bald_symbol_pattern::bytes::PatternSet::new);
     for module in &state.bitcode {
         let hidden = module.name().is_some_and(|name| {
-            state
-                .hidden_archives
-                .iter()
-                .any(|path| name.starts_with(&format!("{}(", path.display())))
+            state.hidden_archives.iter().any(|path| name.starts_with(&format!("{}(", path.display())))
         });
         for (name, flags) in &module.metadata(lto)?.symbols {
             if matches!(flags & 0x700, 0x400 | 0x500) {
                 continue;
             }
-            let exported = exported_patterns.as_ref().map_or(
-                request.shared || request.options.bundle || request.options.export_dynamic,
-                |patterns| patterns.matches(name),
-            ) && !unexported_patterns
+            let exported = exported_patterns
                 .as_ref()
-                .is_some_and(|patterns| patterns.matches(name));
+                .map_or(request.shared || request.options.bundle || request.options.export_dynamic, |patterns| {
+                    patterns.matches(name)
+                })
+                && !unexported_patterns.as_ref().is_some_and(|patterns| patterns.matches(name));
 
             if request.relocatable
                 || (exported
@@ -536,26 +469,17 @@ fn lto_preserve_set(
     }
     preserve.sort_unstable_by(|&left, &right| names.get(left).cmp(names.get(right)));
     preserve.dedup();
-    Ok(LtoPreserveSet {
-        names,
-        ids: preserve,
-    })
+    Ok(LtoPreserveSet { names, ids: preserve })
 }
 
 fn hidden_definitions(state: &LoadedState<'_>, lto: &Session) -> Result<FxHashSet<Vec<u8>>> {
-    let prefixes: Vec<_> = state
-        .hidden_archives
-        .iter()
-        .map(|p| format!("{}(", p.display()))
-        .collect();
+    let prefixes: Vec<_> = state.hidden_archives.iter().map(|p| format!("{}(", p.display())).collect();
     if prefixes.is_empty() {
         return Ok(FxHashSet::default());
     }
     let mut winners: rustc_hash::FxHashMap<&[u8], (u32, bool)> = Default::default();
     for module in &state.bitcode {
-        let hidden = module
-            .name()
-            .is_some_and(|name| prefixes.iter().any(|p| name.starts_with(p)));
+        let hidden = module.name().is_some_and(|name| prefixes.iter().any(|p| name.starts_with(p)));
         for (name, flags) in &module.metadata(lto)?.symbols {
             let kind = flags & 0x700;
             if matches!(kind, 0x400 | 0x500) {
@@ -567,9 +491,5 @@ fn hidden_definitions(state: &LoadedState<'_>, lto: &Session) -> Result<FxHashSe
             }
         }
     }
-    Ok(winners
-        .into_iter()
-        .filter(|(_, (_, hidden))| *hidden)
-        .map(|(name, _)| name.to_vec())
-        .collect())
+    Ok(winners.into_iter().filter(|(_, (_, hidden))| *hidden).map(|(name, _)| name.to_vec()).collect())
 }

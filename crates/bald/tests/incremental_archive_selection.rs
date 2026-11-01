@@ -7,27 +7,14 @@ use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
 
 fn checked(output: Output) -> Output {
-    assert!(
-        output.status.success(),
-        "{}",
-        String::from_utf8_lossy(&output.stderr)
-    );
+    assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
     output
 }
 fn available(macho: bool) -> bool {
-    let ready = if macho {
-        cfg!(unix) && have_tools()
-    } else {
-        tools()
-    } && Command::new("llvm-ar")
-        .arg("--version")
-        .output()
-        .is_ok_and(|o| o.status.success());
+    let ready = if macho { cfg!(unix) && have_tools() } else { tools() }
+        && Command::new("llvm-ar").arg("--version").output().is_ok_and(|o| o.status.success());
     if !ready {
-        eprintln!(
-            "skipping: archive selection needs clang and LLVM tools for {}",
-            if macho { "Mach-O" } else { "PE" }
-        );
+        eprintln!("skipping: archive selection needs clang and LLVM tools for {}", if macho { "Mach-O" } else { "PE" });
     }
     ready
 }
@@ -39,33 +26,20 @@ struct Project {
 }
 impl Project {
     fn new(arch: &'static str, macho: bool) -> Self {
-        Self {
-            dir: tempfile::tempdir().unwrap(),
-            arch,
-            macho,
-            single_provider: false,
-        }
+        Self { dir: tempfile::tempdir().unwrap(), arch, macho, single_provider: false }
     }
     fn path(&self, name: &str) -> PathBuf {
         self.dir.path().join(name)
     }
     fn function(&self, name: &str, value: u32, weak: bool) -> String {
-        let prefix = if self.macho || self.arch == "i686" {
-            "_"
-        } else {
-            ""
-        };
+        let prefix = if self.macho || self.arch == "i686" { "_" } else { "" };
         let name = format!("{prefix}{name}");
         let section = if weak && !self.macho {
             format!(".section .text${name},\"xr\",discard,{name}\n")
         } else {
             ".text\n".into()
         };
-        let weak = if weak && self.macho {
-            format!(".weak_definition {name}\n")
-        } else {
-            String::new()
-        };
+        let weak = if weak && self.macho { format!(".weak_definition {name}\n") } else { String::new() };
         let body = if self.arch == "arm64" || self.arch == "aarch64" {
             format!("mov w0,#{value}; ret")
         } else {
@@ -74,29 +48,14 @@ impl Project {
         format!("{section}.globl {name}\n{weak}{name}: {body}\n")
     }
     fn object(&self, name: &str, source: &str) {
-        let source = format!(
-            "{source}{}",
-            if self.macho {
-                ".subsections_via_symbols\n"
-            } else {
-                ""
-            }
-        );
+        let source = format!("{source}{}", if self.macho { ".subsections_via_symbols\n" } else { "" });
         std::fs::write(self.path(&format!("{name}.s")), source).unwrap();
         checked(
             Command::new("clang")
                 .current_dir(self.dir.path())
                 .args([
                     "-target",
-                    &format!(
-                        "{}-{}",
-                        self.arch,
-                        if self.macho {
-                            "apple-macos14"
-                        } else {
-                            "pc-windows-msvc"
-                        }
-                    ),
+                    &format!("{}-{}", self.arch, if self.macho { "apple-macos14" } else { "pc-windows-msvc" }),
                     "-c",
                     &format!("{name}.s"),
                     "-o",
@@ -116,13 +75,7 @@ impl Project {
         if !self.macho {
             command.arg("--format=gnu");
         }
-        checked(
-            command
-                .args(["rcs", "lib.a"])
-                .args(members)
-                .output()
-                .unwrap(),
-        );
+        checked(command.args(["rcs", "lib.a"]).args(members).output().unwrap());
         if self.single_provider {
             self.deduplicate_index();
         }
@@ -132,11 +85,7 @@ impl Project {
     fn deduplicate_index(&self) {
         let path = self.path("lib.a");
         let bytes = std::fs::read(&path).unwrap();
-        let old_size: usize = std::str::from_utf8(&bytes[56..66])
-            .unwrap()
-            .trim()
-            .parse()
-            .unwrap();
+        let old_size: usize = std::str::from_utf8(&bytes[56..66]).unwrap().trim().parse().unwrap();
         let count = u32::from_be_bytes(bytes[68..72].try_into().unwrap()) as usize;
         let mut names = 72 + 4 * count;
         let mut seen = std::collections::BTreeSet::new();
@@ -150,12 +99,7 @@ impl Project {
             }
             names = end + 1;
         }
-        let new_size = 4
-            + entries.len() * 4
-            + entries
-                .iter()
-                .map(|(name, _)| name.len() + 1)
-                .sum::<usize>();
+        let new_size = 4 + entries.len() * 4 + entries.iter().map(|(name, _)| name.len() + 1).sum::<usize>();
         let removed = old_size.next_multiple_of(2) - new_size.next_multiple_of(2);
         let mut rebuilt = bytes[..68].to_vec();
         rebuilt[56..66].copy_from_slice(format!("{new_size:<10}").as_bytes());
@@ -176,8 +120,7 @@ impl Project {
     fn link(&self, fresh: bool, all: bool) -> (PathBuf, String) {
         let image = self.path(if fresh { "fresh" } else { "out" });
         let mut cmd = Command::new(bald_executable());
-        cmd.current_dir(self.dir.path())
-            .args(["--no-fork", "--threads=1", "--stats"]);
+        cmd.current_dir(self.dir.path()).args(["--no-fork", "--threads=1", "--stats"]);
         if self.macho {
             cmd.args([
                 "--incremental",
@@ -210,14 +153,7 @@ impl Project {
         let output = checked(
             cmd.args(["entry.o", "lib.a"])
                 .env_remove("BALD_INTERNAL_TEST_PE_REPLACE")
-                .env(
-                    "BALD_CACHE",
-                    if fresh {
-                        PathBuf::from("0")
-                    } else {
-                        self.path("cache")
-                    },
-                )
+                .env("BALD_CACHE", if fresh { PathBuf::from("0") } else { self.path("cache") })
                 .output()
                 .unwrap(),
         );
@@ -273,11 +209,7 @@ impl Project {
         self.object("a", &self.function("foo", 41, weak));
         self.object("b", &self.function("foo", 42, weak));
         self.object("spare", &self.function("spare", 0, false));
-        self.archive(if all {
-            &["a.o", "b.o", "spare.o"]
-        } else {
-            &["a.o", "spare.o"]
-        });
+        self.archive(if all { &["a.o", "b.o", "spare.o"] } else { &["a.o", "spare.o"] });
         self.agrees(all, 41);
     }
 }
@@ -329,10 +261,7 @@ fn pe_archive_reordering_reselects_providers_even_with_symbol_edits() {
                     p.archive(&["a.o", "b.o", "spare.o"]);
                     p.agrees(false, 41);
                     if edit {
-                        p.object(
-                            "a",
-                            &(p.function("foo", 41, weak) + &p.function("added", 0, false)),
-                        );
+                        p.object("a", &(p.function("foo", 41, weak) + &p.function("added", 0, false)));
                     }
                     p.archive(&["b.o", "a.o", "spare.o"]);
                     p.agrees(false, 42);
@@ -370,13 +299,7 @@ fn pe_archive_index_priority_is_proven_independently_of_member_order() {
         let mut providers = Vec::new();
         for i in 0..count {
             let end = name + bytes[name..].iter().position(|&b| b == 0).unwrap();
-            if &bytes[name..end]
-                == if arch == "i686" {
-                    b"_foo".as_slice()
-                } else {
-                    b"foo".as_slice()
-                }
-            {
+            if &bytes[name..end] == if arch == "i686" { b"_foo".as_slice() } else { b"foo".as_slice() } {
                 providers.push(72 + i * 4);
             }
             name = end + 1;
@@ -391,13 +314,7 @@ fn pe_archive_index_priority_is_proven_independently_of_member_order() {
 }
 #[test]
 fn archive_body_edits_and_unrelated_additions_still_patch() {
-    for (arch, macho) in [
-        ("arm64", true),
-        ("x86_64", true),
-        ("x86_64", false),
-        ("aarch64", false),
-        ("i686", false),
-    ] {
+    for (arch, macho) in [("arm64", true), ("x86_64", true), ("x86_64", false), ("aarch64", false), ("i686", false)] {
         if !available(macho) {
             continue;
         }

@@ -28,13 +28,7 @@ pub fn section_target(
     file: FileId,
     symbol: u32,
 ) -> Option<(InputSectionId, u64)> {
-    section_target_from(
-        files,
-        &resolution.globals,
-        &resolution.file_globals,
-        file,
-        symbol,
-    )
+    section_target_from(files, &resolution.globals, &resolution.file_globals, file, symbol)
 }
 
 /// The same target resolution before the final Resolution aggregate exists.
@@ -50,9 +44,7 @@ pub fn section_target_from(
     let index = symbol as usize;
     object.symbols.get(index)?;
     let (file, index) = if index >= object.first_global {
-        let id = *file_globals
-            .get(file.index())?
-            .get(index - object.first_global)?;
+        let id = *file_globals.get(file.index())?.get(index - object.first_global)?;
         let Definition::Section(definition) = globals.get(id.index())?.def else {
             return None;
         };
@@ -62,10 +54,7 @@ pub fn section_target_from(
     };
     let object = &files[file.index()];
     let section = object.sym_real_section(index)?;
-    Some((
-        InputSectionId::new(file, section),
-        object.symbols[index].st_value,
-    ))
+    Some((InputSectionId::new(file, section), object.symbols[index].st_value))
 }
 
 /// Mirror the parser's known-dead target decisions; missing evidence stays live.
@@ -128,10 +117,7 @@ struct SpanIndex {
 impl SpanIndex {
     #[inline]
     fn find(&mut self, spans: &[Span], section: usize) -> Option<usize> {
-        if spans
-            .get(self.last)
-            .is_some_and(|span| span.section == section)
-        {
+        if spans.get(self.last).is_some_and(|span| span.section == section) {
             return Some(self.last);
         }
         let found = if let Some(index) = &self.large {
@@ -150,13 +136,7 @@ impl SpanIndex {
         if let Some(index) = &mut self.large {
             index.insert(spans[self.last].section, self.last);
         } else if spans.len() > 8 {
-            self.large = Some(
-                spans
-                    .iter()
-                    .enumerate()
-                    .map(|(i, span)| (span.section, i))
-                    .collect(),
-            );
+            self.large = Some(spans.iter().enumerate().map(|(i, span)| (span.section, i)).collect());
         }
     }
 }
@@ -179,16 +159,7 @@ impl HeaderPlanBuilder {
 
     #[inline(always)]
     pub fn push_known(&mut self, section: usize, offset: u64, exact: bool) {
-        self.push_span(
-            1,
-            Span {
-                section,
-                low: offset,
-                high: offset,
-            },
-            exact,
-            false,
-        );
+        self.push_span(1, Span { section, low: offset, high: offset }, exact, false);
     }
 
     /// Add a nonempty run for one output. Low/high are its first/last
@@ -237,12 +208,7 @@ impl HeaderPlanBuilder {
     }
 
     pub fn omit(self) -> HeaderPlan {
-        HeaderPlan {
-            table: Table::Omit,
-            count: 0,
-            spans: Vec::new(),
-            exact: false,
-        }
+        HeaderPlan { table: Table::Omit, count: 0, spans: Vec::new(), exact: false }
     }
 
     /// Retain the raw upper-bound count and defer uncertain coordinates to the
@@ -251,29 +217,16 @@ impl HeaderPlanBuilder {
         if self.omitted {
             return self.omit();
         }
-        HeaderPlan {
-            table: Table::All,
-            count: self.count,
-            spans: self.spans,
-            exact: self.exact || self.unordered,
-        }
+        HeaderPlan { table: Table::All, count: self.count, spans: self.spans, exact: self.exact || self.unordered }
     }
 
     /// Replay is requested only when coordinates were repeated or reordered.
-    pub fn finish_with(
-        self,
-        replay: impl FnOnce(&mut HeaderReplay) -> Result<()>,
-    ) -> Result<HeaderPlan> {
+    pub fn finish_with(self, replay: impl FnOnce(&mut HeaderReplay) -> Result<()>) -> Result<HeaderPlan> {
         if self.omitted {
             return Ok(self.omit());
         }
         if !self.unordered {
-            return Ok(HeaderPlan {
-                table: Table::All,
-                count: self.count,
-                spans: self.spans,
-                exact: self.exact,
-            });
+            return Ok(HeaderPlan { table: Table::All, count: self.count, spans: self.spans, exact: self.exact });
         }
         let mut state = HeaderReplay {
             seen: FxHashSet::with_capacity_and_hasher(self.count, Default::default()),
@@ -288,11 +241,7 @@ impl HeaderPlanBuilder {
         replay(&mut state)?;
         let unique = state.seen.len() + state.unknown;
         Ok(HeaderPlan {
-            table: if unique == self.count {
-                Table::All
-            } else {
-                Table::Unique
-            },
+            table: if unique == self.count { Table::All } else { Table::Unique },
             count: unique,
             spans: state.spans,
             exact: self.exact,
@@ -313,10 +262,7 @@ impl HeaderReplay {
     #[inline(always)]
     pub fn push_known(&mut self, section: usize, offset: u64) {
         self.seen.insert((section, offset));
-        let slot = self
-            .index
-            .find(&self.spans, section)
-            .expect("validated FDE output section");
+        let slot = self.index.find(&self.spans, section).expect("validated FDE output section");
         let span = &mut self.spans[slot];
         span.low = span.low.min(offset);
         span.high = span.high.max(offset);
@@ -368,12 +314,7 @@ pub fn converted_field(
     } else {
         globals
             .get(symbol - object.first_global)
-            .is_some_and(|global| {
-                matches!(
-                    resolution.globals[global.index()].def,
-                    Definition::Section(_)
-                )
-            })
+            .is_some_and(|global| matches!(resolution.globals[global.index()].def, Definition::Section(_)))
     };
     if !defined {
         return Ok(false);
@@ -385,11 +326,7 @@ pub fn converted_field(
             object.big_endian,
         )?);
     }
-    Ok(fields
-        .as_ref()
-        .unwrap()
-        .binary_search(&{ relocation.r_offset })
-        .is_ok())
+    Ok(fields.as_ref().unwrap().binary_search(&{ relocation.r_offset }).is_ok())
 }
 
 /// Input EH presence and personality for linker-generated unwind policy.
@@ -414,10 +351,7 @@ pub const fn input(records: usize, lld: bool) -> Input {
 
 /// GNU partial links remove a terminator and its trailing alignment bytes,
 /// so the next input's FDEs remain visible to the final link's record walk.
-pub fn partial_deletions(
-    files: &[FileRef<'_>],
-    deletions: &mut bald_layout_placement::Deletions,
-) -> Result<()> {
+pub fn partial_deletions(files: &[FileRef<'_>], deletions: &mut bald_layout_placement::Deletions) -> Result<()> {
     use bald_layout_placement::SectionDels;
     for (fi, file) in files.iter().enumerate() {
         for (si, section) in file.sections.iter().enumerate() {
@@ -440,9 +374,7 @@ pub fn partial_deletions(
 /// GNU loader-supported absolute CFI pointer encodings.
 #[inline]
 pub fn absolute_cfi(machine: u16, rtype: u32) -> bool {
-    use bald_elf_types::{
-        EM_386, EM_AARCH64, EM_ARM, EM_LOONGARCH, EM_PPC64, EM_RISCV, EM_S390, EM_X86_64,
-    };
+    use bald_elf_types::{EM_386, EM_AARCH64, EM_ARM, EM_LOONGARCH, EM_PPC64, EM_RISCV, EM_S390, EM_X86_64};
     match machine {
         EM_X86_64 => rtype == bald_elf_types::R_X86_64_64,
         EM_386 => rtype == bald_elf_types::R_386_32,
@@ -461,10 +393,7 @@ mod tests {
     use super::{HeaderPlan, HeaderPlanBuilder, Location, Span, Table, header_plan};
 
     fn span(plan: &HeaderPlan, section: usize) -> &Span {
-        plan.spans
-            .iter()
-            .find(|span| span.section == section)
-            .unwrap()
+        plan.spans.iter().find(|span| span.section == section).unwrap()
     }
 
     #[test]
@@ -474,9 +403,7 @@ mod tests {
         plan.push_unknown();
         plan.push_known(3, 9, true);
         plan.push_known(1, 2, false);
-        let plan = plan
-            .finish_with(|_| panic!("monotonic stream replayed"))
-            .unwrap();
+        let plan = plan.finish_with(|_| panic!("monotonic stream replayed")).unwrap();
         assert!(plan.table == Table::All);
         assert_eq!(plan.count, 4);
         assert!(plan.exact);
@@ -511,12 +438,8 @@ mod tests {
 
     #[test]
     fn unordered_unique_stream_retains_all_rows() {
-        let plan = header_plan(
-            [9, 4, 6]
-                .into_iter()
-                .map(|offset| Ok(Location::Known(0, offset, offset == 6))),
-        )
-        .unwrap();
+        let plan =
+            header_plan([9, 4, 6].into_iter().map(|offset| Ok(Location::Known(0, offset, offset == 6)))).unwrap();
         assert!(plan.table == Table::All);
         assert_eq!(plan.count, 3);
         assert!(plan.exact);
@@ -530,9 +453,7 @@ mod tests {
         plan.push_known(1, 4, false);
         plan.push_omit();
         plan.push_unknown();
-        let plan = plan
-            .finish_with(|_| panic!("omitted stream replayed"))
-            .unwrap();
+        let plan = plan.finish_with(|_| panic!("omitted stream replayed")).unwrap();
         assert!(plan.table == Table::Omit);
         assert_eq!(plan.count, 0);
         assert!(!plan.exact);
@@ -550,9 +471,7 @@ mod tests {
         next.push_known(5, 3, false);
         next.push_unknown();
         plan.append(next);
-        let plan = plan
-            .finish_with(|_| panic!("monotonic append replayed"))
-            .unwrap();
+        let plan = plan.finish_with(|_| panic!("monotonic append replayed")).unwrap();
         assert!(plan.table == Table::All);
         assert_eq!(plan.count, 4);
         assert!(plan.exact);
@@ -605,35 +524,15 @@ mod tests {
         let mut next = HeaderPlanBuilder::new();
         next.push_omit();
         plan.append(next);
-        let plan = plan
-            .finish_with(|_| panic!("omitted append replayed"))
-            .unwrap();
+        let plan = plan.finish_with(|_| panic!("omitted append replayed")).unwrap();
         assert!(plan.table == Table::Omit);
     }
 
     #[test]
     fn batched_runs_preserve_boundary_collisions_and_raw_counts() {
         let mut plan = HeaderPlanBuilder::new();
-        plan.push_span(
-            3,
-            Span {
-                section: 2,
-                low: 1,
-                high: 5,
-            },
-            false,
-            false,
-        );
-        plan.push_span(
-            2,
-            Span {
-                section: 2,
-                low: 5,
-                high: 7,
-            },
-            true,
-            false,
-        );
+        plan.push_span(3, Span { section: 2, low: 1, high: 5 }, false, false);
+        plan.push_span(2, Span { section: 2, low: 5, high: 7 }, true, false);
         let plan = plan
             .finish_with(|replay| {
                 for offset in [1, 3, 5, 5, 7] {
@@ -651,16 +550,7 @@ mod tests {
     #[test]
     fn internally_reordered_run_replays_its_actual_extrema() {
         let mut plan = HeaderPlanBuilder::new();
-        plan.push_span(
-            3,
-            Span {
-                section: 1,
-                low: 4,
-                high: 6,
-            },
-            false,
-            true,
-        );
+        plan.push_span(3, Span { section: 1, low: 4, high: 6 }, false, true);
         let plan = plan
             .finish_with(|replay| {
                 for offset in [4, 9, 6] {
@@ -722,10 +612,7 @@ mod tests {
         let plan = combined.finish();
         assert_eq!(plan.count, 1000);
         assert!(!plan.exact);
-        assert_eq!(
-            (span(&plan, 1_000_000).low, span(&plan, 1_000_000).high),
-            (0, 999)
-        );
+        assert_eq!((span(&plan, 1_000_000).low, span(&plan, 1_000_000).high), (0, 999));
     }
 
     #[test]
@@ -782,12 +669,6 @@ mod tests {
         let mut plan = HeaderPlanBuilder::new();
         plan.push_known(0, 1, false);
         plan.push_known(0, 1, false);
-        assert_eq!(
-            plan.finish_with(|_| anyhow::bail!("replay failed"))
-                .err()
-                .unwrap()
-                .to_string(),
-            "replay failed"
-        );
+        assert_eq!(plan.finish_with(|_| anyhow::bail!("replay failed")).err().unwrap().to_string(), "replay failed");
     }
 }

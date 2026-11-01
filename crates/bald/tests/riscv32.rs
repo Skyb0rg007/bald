@@ -206,9 +206,7 @@ struct T {
 
 impl T {
     fn new() -> T {
-        let t = T {
-            dir: tempfile::tempdir().expect("tempdir"),
-        };
+        let t = T { dir: tempfile::tempdir().expect("tempdir") };
         std::fs::write(t.path("rt.h"), RT_H).expect("write rt.h");
         t
     }
@@ -224,25 +222,14 @@ impl T {
             .arg("--target=riscv32-unknown-linux-gnu")
             .arg(format!("-march={}", target.0))
             .arg(format!("-mabi={}", target.1))
-            .args([
-                "-O2",
-                "-ffreestanding",
-                "-fno-builtin",
-                "-ffunction-sections",
-                "-fdata-sections",
-                "-c",
-            ])
+            .args(["-O2", "-ffreestanding", "-fno-builtin", "-ffunction-sections", "-fdata-sections", "-c"])
             .args(flags)
             .arg(&src)
             .arg("-o")
             .arg(&obj)
             .output()
             .expect("run clang");
-        assert!(
-            out.status.success(),
-            "clang {name}: {}",
-            String::from_utf8_lossy(&out.stderr)
-        );
+        assert!(out.status.success(), "clang {name}: {}", String::from_utf8_lossy(&out.stderr));
         obj
     }
     /// The test program's objects, position-dependent or PIE.
@@ -253,19 +240,9 @@ impl T {
             self.cc(&format!("start-{tag}"), START_C, target, &[model]),
             self.cc(&format!("main-{tag}"), MAIN_C, target, &[model]),
             self.cc(&format!("defs-{tag}"), TLS_DEFS_C, target, &[model]),
-            self.cc(
-                &format!("ie-{tag}"),
-                TLS_IE_C,
-                target,
-                &["-fPIC", "-ftls-model=initial-exec"],
-            ),
+            self.cc(&format!("ie-{tag}"), TLS_IE_C, target, &["-fPIC", "-ftls-model=initial-exec"]),
             self.cc(&format!("gd-{tag}"), TLS_GD_C, target, &["-fPIC"]),
-            self.cc(
-                &format!("desc-{tag}"),
-                TLS_DESC_C,
-                target,
-                &["-fPIC", "-mtls-dialect=desc"],
-            ),
+            self.cc(&format!("desc-{tag}"), TLS_DESC_C, target, &["-fPIC", "-mtls-dialect=desc"]),
         ]
     }
     fn bald(&self, args: &[&str], objs: &[PathBuf], out: &str) -> std::process::Output {
@@ -299,21 +276,12 @@ impl T {
     }
     fn bald_ok(&self, args: &[&str], objs: &[PathBuf], out: &str) -> PathBuf {
         let o = self.bald(args, objs, out);
-        assert!(
-            o.status.success(),
-            "bald {args:?} -o {out}: {}",
-            String::from_utf8_lossy(&o.stderr)
-        );
+        assert!(o.status.success(), "bald {args:?} -o {out}: {}", String::from_utf8_lossy(&o.stderr));
         self.path(out)
     }
     /// A stand-in C library, linked by ld.lld, that provides `__tls_get_addr`.
     fn tls_libc(&self, target: (&str, &str)) -> PathBuf {
-        let libc = self.cc(
-            "libc",
-            "void *__tls_get_addr(void *ti) { return ti; }",
-            target,
-            &["-fPIC"],
-        );
+        let libc = self.cc("libc", "void *__tls_get_addr(void *ti) { return ti; }", target, &["-fPIC"]);
         self.lld_ok(&["-shared", "-soname", "libc.so"], &[libc], "libc.so")
     }
     fn lld_ok(&self, args: &[&str], objs: &[PathBuf], out: &str) -> PathBuf {
@@ -325,20 +293,13 @@ impl T {
             .arg(self.path(out))
             .output()
             .expect("run ld.lld");
-        assert!(
-            o.status.success(),
-            "ld.lld {args:?}: {}",
-            String::from_utf8_lossy(&o.stderr)
-        );
+        assert!(o.status.success(), "ld.lld {args:?}: {}", String::from_utf8_lossy(&o.stderr));
         self.path(out)
     }
 }
 
 fn run_ok(exe: &Path) {
-    let out = Command::new("qemu-riscv32-static")
-        .arg(exe)
-        .output()
-        .expect("run qemu");
+    let out = Command::new("qemu-riscv32-static").arg(exe).output().expect("run qemu");
     assert!(
         out.status.success() && out.stdout == b"ok\n",
         "{}: exit {:?}, stdout {:?}",
@@ -349,22 +310,14 @@ fn run_ok(exe: &Path) {
 }
 
 fn readelf_out(args: &[&str], file: &Path) -> String {
-    let out = Command::new(readelf())
-        .args(["-W"])
-        .args(args)
-        .arg(file)
-        .output()
-        .expect("run readelf");
+    let out = Command::new(readelf()).args(["-W"]).args(args).arg(file).output().expect("run readelf");
     assert!(out.status.success(), "readelf {args:?} {}", file.display());
     String::from_utf8_lossy(&out.stdout).into_owned()
 }
 
 fn dynamic_tag(text: &str, tag: &str) -> String {
     text.lines()
-        .find_map(|line| {
-            line.split_once(tag)
-                .map(|(_, value)| value.split_whitespace().collect::<Vec<_>>().join(" "))
-        })
+        .find_map(|line| line.split_once(tag).map(|(_, value)| value.split_whitespace().collect::<Vec<_>>().join(" ")))
         .unwrap_or_default()
 }
 
@@ -384,11 +337,7 @@ fn word_at(file: &Path, va: u64) -> u32 {
     panic!("{va:#x} is not in a loaded segment of {}", file.display());
 }
 
-const TARGETS: [(&str, &str); 3] = [
-    ("rv32gc", "ilp32d"),
-    ("rv32imac", "ilp32"),
-    ("rv32imafc", "ilp32f"),
-];
+const TARGETS: [(&str, &str); 3] = [("rv32gc", "ilp32d"), ("rv32imac", "ilp32"), ("rv32imafc", "ilp32f")];
 
 #[test]
 fn static_programs_run_for_each_abi() {
@@ -404,10 +353,7 @@ fn static_programs_run_for_each_abi() {
         run_ok(&t.bald_ok(&["-static", "--gc-sections", "--icf=all"], &objs, "gc"));
         run_ok(&t.bald_ok(&["-static", "--emit-relocs"], &objs, "emit"));
         let header = readelf_out(&["-h"], &exe);
-        assert!(
-            header.contains("ELF32") && header.contains("RISC-V"),
-            "{header}"
-        );
+        assert!(header.contains("ELF32") && header.contains("RISC-V"), "{header}");
         let abi = match target.1 {
             "ilp32d" => "double-float ABI",
             "ilp32f" => "single-float ABI",
@@ -437,10 +383,7 @@ fn relaxation_shortens_rv32_code() {
     let plain = size(&t.bald_ok(&["-static", "--no-relax"], &objs, "plain"));
     assert!(relaxed < plain, "relaxed {relaxed:#x} vs {plain:#x}");
     // Relaxed data accesses go through gp: `lw a0, -N(gp)`.
-    let disasm = Command::new("llvm-objdump")
-        .args(["-d", "--mattr=+c"])
-        .arg(t.path("relaxed"))
-        .output();
+    let disasm = Command::new("llvm-objdump").args(["-d", "--mattr=+c"]).arg(t.path("relaxed")).output();
     if let Ok(out) = disasm
         && out.status.success()
     {
@@ -461,33 +404,16 @@ fn static_pie_relocates_itself_with_rela_and_relr() {
     let relr = t.bald_ok(&relr_flags, &objs, "spie-relr");
     // Elf32_Rela: twelve bytes a record, and the tags say RELA.
     let dynamic = readelf_out(&["-d", "-S"], &pie);
-    assert_eq!(
-        dynamic_tag(&dynamic, "(RELAENT)"),
-        "12 (bytes)",
-        "{dynamic}"
-    );
-    assert!(
-        dynamic
-            .lines()
-            .any(|l| l.contains(".rela.dyn") && l.contains(" 0c ")),
-        "{dynamic}"
-    );
+    assert_eq!(dynamic_tag(&dynamic, "(RELAENT)"), "12 (bytes)", "{dynamic}");
+    assert!(dynamic.lines().any(|l| l.contains(".rela.dyn") && l.contains(" 0c ")), "{dynamic}");
     // A static PIE has no loader to assign it a module id: none is asked for.
     let relocs = readelf_out(&["-r"], &pie);
     assert!(!relocs.contains("DTPMOD"), "{relocs}");
-    assert!(
-        relocs.contains("R_RISCV_RELATIVE") && relocs.contains("R_RISCV_IRELATIVE"),
-        "{relocs}"
-    );
+    assert!(relocs.contains("R_RISCV_RELATIVE") && relocs.contains("R_RISCV_IRELATIVE"), "{relocs}");
     // RELR words are four bytes at ELFCLASS32.
     let packed = readelf_out(&["-d", "-S"], &relr);
     assert_eq!(dynamic_tag(&packed, "(RELRENT)"), "4 (bytes)", "{packed}");
-    assert!(
-        packed
-            .lines()
-            .any(|l| l.contains(".relr.dyn") && l.contains(" 04 ")),
-        "{packed}"
-    );
+    assert!(packed.lines().any(|l| l.contains(".relr.dyn") && l.contains(" 04 ")), "{packed}");
     if qemu() {
         run_ok(&pie);
         run_ok(&relr);
@@ -504,15 +430,9 @@ fn relocatable_output_is_elf32_rela_and_links_again() {
     let combined = t.bald_ok(&["-r"], &objs[1..], "combined.o");
     let sections = readelf_out(&["-h", "-S"], &combined);
     assert!(sections.contains("ELF32") && sections.contains("REL (Relocatable file)"));
-    let relocation_sections: Vec<&str> =
-        sections.lines().filter(|l| l.contains(" RELA ")).collect();
+    let relocation_sections: Vec<&str> = sections.lines().filter(|l| l.contains(" RELA ")).collect();
     assert!(!relocation_sections.is_empty(), "{sections}");
-    assert!(
-        relocation_sections
-            .iter()
-            .all(|l| l.contains(".rela.") && l.contains(" 0c ")),
-        "{sections}"
-    );
+    assert!(relocation_sections.iter().all(|l| l.contains(".rela.") && l.contains(" 0c ")), "{sections}");
     let inputs = vec![objs[0].clone(), combined];
     let exe = t.bald_ok(&["-static"], &inputs, "again");
     let other = t.lld_ok(&["-static"], &inputs, "again-lld");
@@ -551,16 +471,8 @@ int _start(void) {
 /// Dynamic symbols, relocation-type counts, dynamic tags and non-LOAD
 /// program headers (with alignment): what two linkers must agree on.
 fn dynamic_shape(file: &Path, stack_alignment: &str) -> Vec<String> {
-    let mut shape = bald_test_support_elf::elf_metadata::dynamic_symbol_shape(&readelf_out(
-        &["--dyn-syms"],
-        file,
-    ));
-    shape.extend(
-        bald_test_support_elf::elf_metadata::relocation_symbol_shape(
-            &readelf_out(&["-r"], file),
-            "R_RISCV",
-        ),
-    );
+    let mut shape = bald_test_support_elf::elf_metadata::dynamic_symbol_shape(&readelf_out(&["--dyn-syms"], file));
+    shape.extend(bald_test_support_elf::elf_metadata::relocation_symbol_shape(&readelf_out(&["-r"], file), "R_RISCV"));
     for line in readelf_out(&["-d"], file).lines() {
         if let Some(tag) = line.split_whitespace().nth(1)
             && tag.starts_with('(')
@@ -568,18 +480,11 @@ fn dynamic_shape(file: &Path, stack_alignment: &str) -> Vec<String> {
             shape.push(format!("tag {tag}"));
         }
     }
-    for fields in
-        bald_test_support_elf::elf_metadata::comparable_program_headers(&readelf_out(&["-l"], file))
-    {
+    for fields in bald_test_support_elf::elf_metadata::comparable_program_headers(&readelf_out(&["-l"], file)) {
         if fields[0] == "GNU_STACK" {
             // F359: GNU's RISC-V psABI default is 16, LLD's is zero.
             // Assert each frontend before normalizing this deliberate difference.
-            assert_eq!(
-                fields.last().copied(),
-                Some(stack_alignment),
-                "{}",
-                file.display()
-            );
+            assert_eq!(fields.last().copied(), Some(stack_alignment), "{}", file.display());
             shape.push("phdr GNU_STACK".into());
         } else {
             shape.push(format!("phdr {} {}", fields[0], fields[fields.len() - 1]));
@@ -597,28 +502,17 @@ fn shared_library_matches_lld() {
     for desc in [false, true] {
         let t = T::new();
         let target = ("rv32gc", "ilp32d");
-        let dialect: &[&str] = if desc {
-            &["-fPIC", "-mtls-dialect=desc"]
-        } else {
-            &["-fPIC"]
-        };
+        let dialect: &[&str] = if desc { &["-fPIC", "-mtls-dialect=desc"] } else { &["-fPIC"] };
         let lib = vec![t.cc("lib", LIB_C, target, dialect)];
         let libc = t.tls_libc(target);
         let inputs = [lib, vec![libc]].concat();
         let ours = t.bald_lld_ok(&["-shared", "-soname", "libt.so"], &inputs, "bald.so");
         let theirs = t.lld_ok(&["-shared", "-soname", "libt.so"], &inputs, "lld.so");
-        assert_eq!(
-            dynamic_shape(&ours, "0"),
-            dynamic_shape(&theirs, "0"),
-            "desc={desc}"
-        );
+        assert_eq!(dynamic_shape(&ours, "0"), dynamic_shape(&theirs, "0"), "desc={desc}");
         let relocs = readelf_out(&["-r"], &ours);
         if desc {
             // R_RISCV_TLSDESC (12), which binutils 2.42 cannot name yet.
-            assert!(
-                relocs.contains("0000000c") || relocs.contains("R_RISCV_TLSDESC"),
-                "{relocs}"
-            );
+            assert!(relocs.contains("0000000c") || relocs.contains("R_RISCV_TLSDESC"), "{relocs}");
         } else {
             assert!(relocs.contains("R_RISCV_TLS_DTPMOD32"));
             assert!(relocs.contains("R_RISCV_TLS_DTPREL32"));
@@ -635,11 +529,7 @@ fn shared_library_matches_lld() {
                 offsets.push(at);
             }
         }
-        assert_eq!(
-            modules.iter().map(|m| m + 4).collect::<Vec<_>>(),
-            offsets,
-            "{relocs}"
-        );
+        assert_eq!(modules.iter().map(|m| m + 4).collect::<Vec<_>>(), offsets, "{relocs}");
     }
 }
 
@@ -657,20 +547,11 @@ fn dynamic_executable_plt_and_tls() {
     // beside libt.so.
     let dir = t.path("");
     let dir = dir.to_str().unwrap();
-    let interp = [
-        "-dynamic-linker",
-        "/lib/ld-linux-riscv32-ilp32d.so.1",
-        "-rpath-link",
-        dir,
-    ];
+    let interp = ["-dynamic-linker", "/lib/ld-linux-riscv32-ilp32d.so.1", "-rpath-link", dir];
     let app = t.cc("app", APP_C, target, &["-fno-pic"]);
     let exe = t.bald_ok(&interp, &[app, so.clone()], "app");
     let app_pie = t.cc("app-pie", APP_C, target, &["-fPIE"]);
-    let pie = t.bald_ok(
-        &[&interp[..], &["-pie"]].concat(),
-        &[app_pie, so.clone()],
-        "app-pie",
-    );
+    let pie = t.bald_ok(&[&interp[..], &["-pie"]].concat(), &[app_pie, so.clone()], "app-pie");
     for image in [&exe, &pie] {
         let relocs = readelf_out(&["-r"], image);
         assert!(relocs.contains("R_RISCV_JUMP_SLOT"), "{relocs}");
@@ -701,11 +582,7 @@ fn dynamic_executable_plt_and_tls() {
     assert_eq!(load & 0x707f, 0x2003, "PLT entry lw");
     let hi = i64::from((auipc & 0xffff_f000) as i32);
     let lo = i64::from((load as i32) >> 20);
-    assert_eq!(
-        (plt as i64 + 32 + hi + lo) as u64,
-        got_plt + 8,
-        "first entry reads .got.plt[2]"
-    );
+    assert_eq!((plt as i64 + 32 + hi + lo) as u64, got_plt + 8, "first entry reads .got.plt[2]");
     // Its lazy slot starts at PLT0.
     assert_eq!(u64::from(word_at(&exe, got_plt + 8)), plt);
     // Same shape as lld's for the shared library link.
@@ -739,17 +616,9 @@ fn widths_abis_and_attributes_must_agree() {
         .arg(&rv64)
         .output()
         .unwrap();
-    assert!(
-        out.status.success(),
-        "{}",
-        String::from_utf8_lossy(&out.stderr)
-    );
+    assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
     let attr_src = t.path("attr.s");
-    std::fs::write(
-        &attr_src,
-        ".attribute arch, \"rv64i2p1\"\n.globl g\ng: ret\n",
-    )
-    .unwrap();
+    std::fs::write(&attr_src, ".attribute arch, \"rv64i2p1\"\n.globl g\ng: ret\n").unwrap();
     let attr = t.path("attr.o");
     let out = Command::new("clang")
         .args(["--target=riscv32-unknown-linux-gnu", "-march=rv32gc", "-c"])
@@ -758,11 +627,7 @@ fn widths_abis_and_attributes_must_agree() {
         .arg(&attr)
         .output()
         .unwrap();
-    assert!(
-        out.status.success(),
-        "{}",
-        String::from_utf8_lossy(&out.stderr)
-    );
+    assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
     let fails = |objs: &[PathBuf], want: &str| {
         let o = t.bald(&["-e", "f"], objs, "bad");
         let err = String::from_utf8_lossy(&o.stderr);
@@ -781,11 +646,7 @@ fn widths_abis_and_attributes_must_agree() {
     fails(&[ilp32_on_rv64], "RV64ILP32");
     // The emulation GCC's RV32 driver passes is accepted.
     for emulation in ["elf32lriscv", "elf32lriscv_ilp32f", "elf32lriscv_ilp32"] {
-        let o = t.bald(
-            &["-m", emulation, "-e", "f"],
-            std::slice::from_ref(&d),
-            "good",
-        );
+        let o = t.bald(&["-m", emulation, "-e", "f"], std::slice::from_ref(&d), "good");
         assert!(o.status.success(), "{}", String::from_utf8_lossy(&o.stderr));
     }
 }

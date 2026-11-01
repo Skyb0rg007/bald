@@ -43,13 +43,8 @@ fn lld_call_graph_defaults_preserve_explicit_algorithm_selection() {
             Some(OsStr::new(program)),
         )
         .unwrap();
-        let ControlFlow::Continue(args) = parsed else {
-            panic!("unexpected printing")
-        };
-        assert_eq!(
-            format!("{:?}", args.elf.optimization.call_graph_profile_sort),
-            expected
-        );
+        let ControlFlow::Continue(args) = parsed else { panic!("unexpected printing") };
+        assert_eq!(format!("{:?}", args.elf.optimization.call_graph_profile_sort), expected);
     }
 }
 
@@ -72,9 +67,7 @@ fn lld_plugin_aliases_select_linker_owned_artifacts_in_every_accepted_spelling()
                 Some(OsStr::new("ld.lld")),
             )
             .unwrap();
-            let ControlFlow::Continue(args) = parsed else {
-                panic!("unexpected printing")
-            };
+            let ControlFlow::Continue(args) = parsed else { panic!("unexpected printing") };
             assert_eq!(args.elf.linking.plugin_opts, [expected]);
         }
     }
@@ -94,13 +87,8 @@ fn lld_plugin_aliases_select_linker_owned_artifacts_in_every_accepted_spelling()
         Some(OsStr::new("ld.lld")),
     )
     .unwrap();
-    let ControlFlow::Continue(args) = parsed else {
-        panic!("unexpected printing")
-    };
-    assert_eq!(
-        args.common.time_trace.as_deref(),
-        Some(std::path::Path::new("trace.json"))
-    );
+    let ControlFlow::Continue(args) = parsed else { panic!("unexpected printing") };
+    assert_eq!(args.common.time_trace.as_deref(), Some(std::path::Path::new("trace.json")));
     assert!(args.elf.linking.plugin_opts.is_empty());
 }
 
@@ -113,18 +101,13 @@ fn gnu_remap_scope_distinguishes_repeated_occurrences_of_the_same_path() {
             Some(OsStr::new(program)),
         )
         .unwrap();
-        let ControlFlow::Continue(args) = parsed else {
-            panic!("unexpected printing")
-        };
+        let ControlFlow::Continue(args) = parsed else { panic!("unexpected printing") };
         let remap = args.elf.optimization.input_remap().unwrap();
         assert_eq!(
             remap(std::path::Path::new("a.o"), 0),
             (program == "ld.lld").then(|| std::path::PathBuf::from("b.o"))
         );
-        assert_eq!(
-            remap(std::path::Path::new("a.o"), 1),
-            Some(std::path::PathBuf::from("b.o"))
-        );
+        assert_eq!(remap(std::path::Path::new("a.o"), 1), Some(std::path::PathBuf::from("b.o")));
         assert_eq!(remap(std::path::Path::new("other.o"), 1), None);
     }
 }

@@ -70,16 +70,8 @@ fn fixture(count: usize, shape: &str) -> Prepared<'static> {
         "none" => vec![],
         "missing" => vec![(b"absent", b".rdata")],
         "single" => vec![(b".pdata", b".rdata")],
-        "chain" => vec![
-            (b".pdata", b"middle"),
-            (b"middle", b".rdata"),
-            (b".rdata", b".text"),
-        ],
-        "fan" => vec![
-            (b".pdata", b".text"),
-            (b"middle", b".text"),
-            (b".rdata", b".text"),
-        ],
+        "chain" => vec![(b".pdata", b"middle"), (b"middle", b".rdata"), (b".rdata", b".text")],
+        "fan" => vec![(b".pdata", b".text"), (b"middle", b".text"), (b".rdata", b".text")],
         _ => panic!("unknown shape"),
     };
     p.placements = (0..count.div_ceil(32))
@@ -104,26 +96,15 @@ fn check(mut p: Prepared<'static>, mut expected: Prepared<'static>) {
     if a.is_err() {
         return;
     }
-    for (a, b) in p
-        .placements
-        .iter()
-        .flatten()
-        .zip(expected.placements.iter().flatten())
-    {
+    for (a, b) in p.placements.iter().flatten().zip(expected.placements.iter().flatten()) {
         assert_eq!((a.out, a.off, a.dropped), (b.out, b.off, b.dropped));
     }
     assert_eq!(p.order, expected.order);
     for (a, b) in p.outsecs.iter().zip(&expected.outsecs) {
-        assert_eq!(
-            (&a.name, a.size, a.align, a.chars),
-            (&b.name, b.size, b.align, b.chars)
-        );
+        assert_eq!((&a.name, a.size, a.align, a.chars), (&b.name, b.size, b.align, b.chars));
     }
     for (a, b) in p.merged.iter().zip(&expected.merged) {
-        assert_eq!(
-            a.map(|m| (m.target, m.offset)),
-            b.map(|m| (m.target, m.offset))
-        );
+        assert_eq!(a.map(|m| (m.target, m.offset)), b.map(|m| (m.target, m.offset)));
     }
 }
 #[test]
@@ -157,10 +138,7 @@ fn dropped_overflowing_and_cyclic_placements() {
     }
     for rules in [
         vec![(b".pdata".as_slice(), b".pdata".as_slice())],
-        vec![
-            (b".pdata".as_slice(), b"middle".as_slice()),
-            (b"middle", b".pdata"),
-        ],
+        vec![(b".pdata".as_slice(), b"middle".as_slice()), (b"middle", b".pdata")],
     ] {
         let make = || {
             let mut p = fixture(32, "none");
@@ -180,10 +158,7 @@ fn generated_rule_orders_and_characteristics_match() {
         let mut b = fixture(96, "none");
         for _ in 0..6 {
             seed = seed.wrapping_mul(6364136223846793005).wrapping_add(1);
-            let rule = (
-                names[(seed >> 32) as usize % 6],
-                names[(seed >> 40) as usize % 6],
-            );
+            let rule = (names[(seed >> 32) as usize % 6], names[(seed >> 40) as usize % 6]);
             a.deferred_merges.push(rule);
             b.deferred_merges.push(rule);
         }
@@ -193,11 +168,7 @@ fn generated_rule_orders_and_characteristics_match() {
             right.size = size;
             left.align = 1 << (i + 1);
             right.align = left.align;
-            left.chars = if seed & (1 << i) == 0 {
-                0x40000040
-            } else {
-                0x60000020
-            };
+            left.chars = if seed & (1 << i) == 0 { 0x40000040 } else { 0x60000020 };
             right.chars = left.chars;
         }
         check(a, b);

@@ -21,19 +21,14 @@ pub fn lto_unit<'link>(
     lazy: bool,
     (archive_name_len, rank): (u32, u32),
 ) -> RawInput<'link> {
-    let (name, archive_offset) =
-        match bald_input_archive::lto::parts(name, archive_name_len as usize) {
-            Some((archive, member, offset)) => {
-                let shown = bald_input_archive::lto::display(archive, member);
-                let shown = if shown == name {
-                    name
-                } else {
-                    storage.retain(shown).as_str()
-                };
-                (shown, std::num::NonZeroU64::new(offset))
-            }
-            None => (name, None),
-        };
+    let (name, archive_offset) = match bald_input_archive::lto::parts(name, archive_name_len as usize) {
+        Some((archive, member, offset)) => {
+            let shown = bald_input_archive::lto::display(archive, member);
+            let shown = if shown == name { name } else { storage.retain(shown).as_str() };
+            (shown, std::num::NonZeroU64::new(offset))
+        }
+        None => (name, None),
+    };
     // SAFETY: metadata teardown does not read borrowed input.
     RawInput::Lto(storage.with_arena(|arena| unsafe {
         arena.boxed_borrowed(LtoUnit {
@@ -87,20 +82,16 @@ pub fn eager_unit<'link>(
     cache_key: Option<Key<'link>>,
     (archive_name_len, rank): (u32, u32),
 ) -> Result<RawInput<'link>> {
-    Ok(
-        match parse_object_or_lto(storage, recorder, name, data, cache_key)? {
-            Some(object) => {
-                object.origin = (object.origin)
-                    .with_archive_name_len(archive_name_len)
-                    .with_rank(rank);
-                RawInput::Object(object)
-            }
-            None => {
-                let scan = scan_member_retained(storage, name, data)?;
-                lto_unit(storage, name, data, scan, false, (archive_name_len, rank))
-            }
-        },
-    )
+    Ok(match parse_object_or_lto(storage, recorder, name, data, cache_key)? {
+        Some(object) => {
+            object.origin = (object.origin).with_archive_name_len(archive_name_len).with_rank(rank);
+            RawInput::Object(object)
+        }
+        None => {
+            let scan = scan_member_retained(storage, name, data)?;
+            lto_unit(storage, name, data, scan, false, (archive_name_len, rank))
+        }
+    })
 }
 
 /// A --start-lib object stays lazy; archives and DSOs retain their usual mode.
@@ -110,10 +101,7 @@ pub fn lazy_object<'link>(
     data: &'link [u8],
     rank: u32,
 ) -> Result<RawGroup<'link>> {
-    Ok(RawGroup::One(
-        lazy_unit(storage, path, data, (0, rank))?,
-        data.len() as u64,
-    ))
+    Ok(RawGroup::One(lazy_unit(storage, path, data, (0, rank))?, data.len() as u64))
 }
 
 /// Wrap binary data as a machine-neutral object with _binary_<name> symbols.
@@ -147,13 +135,6 @@ pub fn expand_object<'link>(
         stamp: time.time.stamp,
         racy: time.racy,
     });
-    let unit = eager_unit(
-        input_context.storage(),
-        recorder,
-        path,
-        data,
-        key,
-        (0, rank),
-    )?;
+    let unit = eager_unit(input_context.storage(), recorder, path, data, key, (0, rank))?;
     Ok(RawGroup::One(unit, data.len() as u64))
 }

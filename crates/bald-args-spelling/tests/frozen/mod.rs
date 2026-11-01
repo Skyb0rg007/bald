@@ -292,11 +292,7 @@ pub fn canonical_option(arg: &str, lld: bool) -> Option<String> {
             Some((name, _)) => (name, true),
             None => (rest, false),
         };
-        let fold = if attached {
-            ATTACHED_SINGLE.contains(&name)
-        } else {
-            TO_SINGLE.contains(&name)
-        };
+        let fold = if attached { ATTACHED_SINGLE.contains(&name) } else { TO_SINGLE.contains(&name) };
         return fold.then(|| format!("-{rest}"));
     }
     let rest = arg.strip_prefix('-')?;

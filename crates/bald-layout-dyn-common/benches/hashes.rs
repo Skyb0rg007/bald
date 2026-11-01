@@ -15,16 +15,9 @@ fn main() {
     };
     let iterations: usize = args.get(2).map(|s| s.parse().unwrap()).unwrap_or(1000);
     let names: Vec<Vec<u8>> = if let Ok(length) = shape.parse::<usize>() {
-        (0..4096)
-            .map(|i| {
-                (0..length)
-                    .map(|j| ((i * 73 + j * 19) % 256) as u8)
-                    .collect()
-            })
-            .collect()
+        (0..4096).map(|i| (0..length).map(|j| ((i * 73 + j * 19) % 256) as u8).collect()).collect()
     } else {
-        let bytes =
-            std::fs::read(format!("target/component-dyn-hash-2026-10-24/{shape}.bin")).unwrap();
+        let bytes = std::fs::read(format!("target/component-dyn-hash-2026-10-24/{shape}.bin")).unwrap();
         let mut rest = bytes.as_slice();
         let mut out = Vec::new();
         while !rest.is_empty() {
@@ -36,9 +29,7 @@ fn main() {
     };
     let mut fingerprint = 0u64;
     for name in &names {
-        let expected = name.iter().fold(5381u32, |h, &b| {
-            h.wrapping_mul(33).wrapping_add(u32::from(b))
-        });
+        let expected = name.iter().fold(5381u32, |h, &b| h.wrapping_mul(33).wrapping_add(u32::from(b)));
         let mut elf = 0u32;
         for &b in name {
             elf = (elf << 4).wrapping_add(u32::from(b));
@@ -53,9 +44,7 @@ fn main() {
         };
         let actual = dynamic_symbol_hashes(name, style);
         assert_eq!(actual, expected);
-        fingerprint = fingerprint
-            .wrapping_mul(31)
-            .wrapping_add((u64::from(actual.0) << 32) | u64::from(actual.1));
+        fingerprint = fingerprint.wrapping_mul(31).wrapping_add((u64::from(actual.0) << 32) | u64::from(actual.1));
     }
     let start = Instant::now();
     for _ in 0..iterations {

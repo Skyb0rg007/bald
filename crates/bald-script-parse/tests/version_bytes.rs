@@ -8,7 +8,5 @@ fn embedded_version_keeps_quoted_bytes_and_comment_boundaries() {
         let script = parse_linking_bytes_for(&source, None, false, lld).unwrap();
         assert_eq!(script.version, [body.to_vec()]);
     }
-    assert!(
-        parse_linking_bytes_for(b"VERSION { V1 { global: \"raw\xff", None, false, false).is_err()
-    );
+    assert!(parse_linking_bytes_for(b"VERSION { V1 { global: \"raw\xff", None, false, false).is_err());
 }

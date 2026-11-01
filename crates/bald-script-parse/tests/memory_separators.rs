@@ -17,20 +17,10 @@ fn memory_declaration_separators_follow_frontend_grammar() {
             format!("{RAM},, {OTHER}"),
             format!("{RAM} , /* gap */ , {OTHER}"),
         ] {
-            assert!(
-                parse_linking_for(&format!("MEMORY {{ {body} }}"), None, false, lld).is_err(),
-                "lld={lld}: {body}"
-            );
+            assert!(parse_linking_for(&format!("MEMORY {{ {body} }}"), None, false, lld).is_err(), "lld={lld}: {body}");
         }
-        for body in [
-            String::new(),
-            RAM.into(),
-            format!("{RAM} /* gap */ {OTHER}"),
-        ] {
-            assert!(
-                parse_linking_for(&format!("MEMORY {{ {body} }}"), None, false, lld).is_ok(),
-                "lld={lld}: {body}"
-            );
+        for body in [String::new(), RAM.into(), format!("{RAM} /* gap */ {OTHER}")] {
+            assert!(parse_linking_for(&format!("MEMORY {{ {body} }}"), None, false, lld).is_ok(), "lld={lld}: {body}");
         }
         let body = format!("MEMORY {{ {RAM} , /* gap */ {OTHER} }}");
         assert_eq!(parse_linking_for(&body, None, false, lld).is_ok(), !lld);
@@ -40,23 +30,13 @@ fn memory_declaration_separators_follow_frontend_grammar() {
 #[test]
 fn memory_include_keeps_its_declaration_list_boundaries() {
     for lld in [false, true] {
-        for (body, accepted) in [
-            (RAM.to_owned(), true),
-            (format!("{RAM},"), false),
-            (format!("; {RAM}"), false),
-        ] {
+        for (body, accepted) in [(RAM.to_owned(), true), (format!("{RAM},"), false), (format!("; {RAM}"), false)] {
             let load = |_: &std::path::Path| Ok(body.as_bytes().to_vec());
             let text = format!("MEMORY {{ INCLUDE regions.ld {OTHER} }}");
-            assert_eq!(
-                parse_linking_for(&text, Some(&load), false, lld).is_ok(),
-                accepted,
-                "lld={lld}: {body}"
-            );
+            assert_eq!(parse_linking_for(&text, Some(&load), false, lld).is_ok(), accepted, "lld={lld}: {body}");
         }
         let load = |_: &std::path::Path| Ok(RAM.as_bytes().to_vec());
-        assert!(
-            parse_linking_for("MEMORY { INCLUDE regions.ld ; }", Some(&load), false, lld).is_err()
-        );
+        assert!(parse_linking_for("MEMORY { INCLUDE regions.ld ; }", Some(&load), false, lld).is_err());
     }
 }
 
@@ -74,14 +54,8 @@ fn gnu_comma_may_follow_an_include_declaration() {
         let load = |_: &std::path::Path| Ok(contents.as_bytes().to_vec());
         for lld in [false, true] {
             let text = format!("MEMORY {{ INCLUDE regions.ld , /* gap */ {OTHER} }}");
-            assert_eq!(
-                parse_linking_for(&text, Some(&load), false, lld).is_ok(),
-                !lld
-            );
-            assert!(
-                parse_linking_for("MEMORY { INCLUDE regions.ld , }", Some(&load), false, lld)
-                    .is_err()
-            );
+            assert_eq!(parse_linking_for(&text, Some(&load), false, lld).is_ok(), !lld);
+            assert!(parse_linking_for("MEMORY { INCLUDE regions.ld , }", Some(&load), false, lld).is_err());
         }
     }
 }

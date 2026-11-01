@@ -30,13 +30,7 @@ pub(super) fn names<'a>(
         return Ok(None);
     }
     let symbols = range(table, 28, table, 24)?;
-    symbols
-        .as_chunks::<24>()
-        .0
-        .iter()
-        .map(|symbol| range(symbol, 0, strings, 1))
-        .collect::<Result<Vec<_>>>()
-        .map(Some)
+    symbols.as_chunks::<24>().0.iter().map(|symbol| range(symbol, 0, strings, 1)).collect::<Result<Vec<_>>>().map(Some)
 }
 
 pub(super) fn read<'a>(
@@ -61,10 +55,7 @@ pub(super) fn read<'a>(
     for module in module_records.as_chunks::<12>().0 {
         let begin = word(module, 0)?;
         let end = word(module, 4)?;
-        ensure!(
-            begin <= end && end <= symbols.len() / 24,
-            "invalid LLVM module symbol range"
-        );
+        ensure!(begin <= end && end <= symbols.len() / 24, "invalid LLVM module symbol range");
         for symbol in symbols[begin * 24..end * 24].as_chunks::<24>().0 {
             let flags = word(symbol, 20)? as u32;
             // LLVM storage::Symbol::FlagBits: visibility=0..1, undefined=3,
@@ -98,12 +89,7 @@ pub(super) fn read<'a>(
             };
             metadata.symbols.push((
                 Cow::Borrowed(name),
-                attributes
-                    | if word(symbol, 16)? != u32::MAX as usize {
-                        crate::wasm_metadata::COMDAT
-                    } else {
-                        0
-                    },
+                attributes | if word(symbol, 16)? != u32::MAX as usize { crate::wasm_metadata::COMDAT } else { 0 },
             ));
         }
     }

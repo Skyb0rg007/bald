@@ -15,10 +15,17 @@ fn numeric_gnu_insert_definitions_follow_command_line() {
     bald_args_script::apply_implicit_scripts(&mut args.common, &mut args.elf, Vec::new()).unwrap();
     let layout = args.elf.script.script_sections.as_ref().unwrap();
     let group = layout.insert_groups().next().unwrap().1;
-    let assignments: Vec<_> = layout.commands().iter().enumerate().filter_map(|(index, command)| {
-        let Command::Assign(assignment) = command else { return None; };
-        Some((group.contains(&index), assignment.expr.clone()))
-    }).collect();
+    let assignments: Vec<_> = layout
+        .commands()
+        .iter()
+        .enumerate()
+        .filter_map(|(index, command)| {
+            let Command::Assign(assignment) = command else {
+                return None;
+            };
+            Some((group.contains(&index), assignment.expr.clone()))
+        })
+        .collect();
     assert!(assignments.contains(&(true, bald_script_expr::Expr::Num(5))));
     assert!(assignments.contains(&(false, bald_script_expr::Expr::Num(256))));
 }

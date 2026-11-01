@@ -55,11 +55,7 @@ where
         CB: ProducerCallback<Self::Item>,
     {
         let len = self.base.len();
-        return self.base.with_producer(Callback {
-            callback,
-            step: self.step,
-            len,
-        });
+        return self.base.with_producer(Callback { callback, step: self.step, len });
 
         struct Callback<CB> {
             callback: CB,
@@ -76,11 +72,7 @@ where
             where
                 P: Producer<Item = T>,
             {
-                let producer = StepByProducer {
-                    base,
-                    step: self.step,
-                    len: self.len,
-                };
+                let producer = StepByProducer { base, step: self.step, len: self.len };
                 self.callback.callback(producer)
             }
         }
@@ -112,16 +104,8 @@ where
 
         let (left, right) = self.base.split_at(elem_index);
         (
-            StepByProducer {
-                base: left,
-                step: self.step,
-                len: elem_index,
-            },
-            StepByProducer {
-                base: right,
-                step: self.step,
-                len: self.len - elem_index,
-            },
+            StepByProducer { base: left, step: self.step, len: elem_index },
+            StepByProducer { base: right, step: self.step, len: self.len - elem_index },
         )
     }
 

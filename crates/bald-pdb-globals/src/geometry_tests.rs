@@ -3,21 +3,9 @@ use bald_pdb_index::index::{Entry, hash_stream};
 
 #[test]
 fn malformed_bucket_coordinates_are_rejected() {
-    let original = hash_stream(&[
-        Entry {
-            name: b"one",
-            offset: 0,
-        },
-        Entry {
-            name: b"two",
-            offset: u32::MAX - 1,
-        },
-    ])
-    .unwrap();
-    assert_eq!(
-        GlobalsHash::parse(&original).unwrap().encode().unwrap(),
-        original
-    );
+    let original =
+        hash_stream(&[Entry { name: b"one", offset: 0 }, Entry { name: b"two", offset: u32::MAX - 1 }]).unwrap();
+    assert_eq!(GlobalsHash::parse(&original).unwrap().encode().unwrap(), original);
     let bitmap = 32;
     let starts = bitmap + 516;
     let mut mutations = vec![
@@ -35,27 +23,15 @@ fn malformed_bucket_coordinates_are_rejected() {
     for (at, value) in mutations {
         let mut bad = original.clone();
         bad[at..at + 4].copy_from_slice(&value.to_le_bytes());
-        assert!(
-            GlobalsHash::parse(&bad).is_err(),
-            "accepted mutation at {at} = {value}"
-        );
+        assert!(GlobalsHash::parse(&bad).is_err(), "accepted mutation at {at} = {value}");
     }
     for len in 0..original.len() {
-        assert!(
-            GlobalsHash::parse(&original[..len]).is_err(),
-            "accepted prefix {len}"
-        );
+        assert!(GlobalsHash::parse(&original[..len]).is_err(), "accepted prefix {len}");
     }
     let mut trailing = original.clone();
     trailing.push(0);
     assert!(GlobalsHash::parse(&trailing).is_err());
-    assert!(
-        hash_stream(&[Entry {
-            name: b"overflow",
-            offset: u32::MAX
-        }])
-        .is_err()
-    );
+    assert!(hash_stream(&[Entry { name: b"overflow", offset: u32::MAX }]).is_err());
     let empty = hash_stream(&[]).unwrap();
     assert_eq!(GlobalsHash::parse(&empty).unwrap().encode().unwrap(), empty);
 }
@@ -65,21 +41,13 @@ fn lookup(stream: &[u8], bucket: usize) -> Vec<u32> {
     let word = |at| u32::from_le_bytes(stream[at..at + 4].try_into().unwrap()) as usize;
     let records = word(8) / 8;
     let bitmap = 16 + records * 8;
-    let occupied: Vec<_> = (0..4096)
-        .filter(|b| word(bitmap + b / 32 * 4) & (1 << (b % 32)) != 0)
-        .collect();
+    let occupied: Vec<_> = (0..4096).filter(|b| word(bitmap + b / 32 * 4) & (1 << (b % 32)) != 0).collect();
     let Some(i) = occupied.iter().position(|b| *b == bucket) else {
         return vec![];
     };
     let first = word(bitmap + 516 + i * 4) / 12;
-    let last = if i + 1 == occupied.len() {
-        records
-    } else {
-        word(bitmap + 516 + (i + 1) * 4) / 12
-    };
-    (first..last)
-        .map(|r| (word(16 + r * 8) - 1) as u32)
-        .collect()
+    let last = if i + 1 == occupied.len() { records } else { word(bitmap + 516 + (i + 1) * 4) / 12 };
+    (first..last).map(|r| (word(16 + r * 8) - 1) as u32).collect()
 }
 
 #[test]
@@ -112,18 +80,13 @@ fn every_bucket_and_collision_remains_reachable_after_serialized_restart() {
             .iter()
             .enumerate()
             .filter(|(i, _)| !removed || i % 3 != 0)
-            .map(|(i, n)| Entry {
-                name: n,
-                offset: (i * 4) as u32,
-            })
+            .map(|(i, n)| Entry { name: n, offset: (i * 4) as u32 })
             .collect();
         let full = hash_stream(&entries).unwrap();
         let saved = GlobalsHash::parse(&full).unwrap().encode().unwrap();
         assert_eq!(saved, full);
         for entry in &entries {
-            assert!(
-                lookup(&saved, hash_string_v1(entry.name) as usize % 4096).contains(&entry.offset)
-            );
+            assert!(lookup(&saved, hash_string_v1(entry.name) as usize % 4096).contains(&entry.offset));
         }
     }
 }

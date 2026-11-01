@@ -24,12 +24,7 @@ fn manifest(payload: u8) -> Vec<u8> {
 #[test]
 fn gnu_default_manifest_yields_to_localized() {
     for machine in [0x14c, 0x8664] {
-        for languages in [
-            vec![0, 0],
-            vec![0, 0x409],
-            vec![0x409, 0],
-            vec![0, 0, 0x409],
-        ] {
+        for languages in [vec![0, 0], vec![0, 0x409], vec![0x409, 0], vec![0, 0, 0x409]] {
             let inputs: Vec<_> = languages
                 .iter()
                 .enumerate()

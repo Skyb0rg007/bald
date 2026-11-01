@@ -15,13 +15,9 @@ pub fn auto_image_base(output: &str, i386: bool, start: Option<u64>) -> u64 {
     hash ^= hash >> 2;
     // GNU ld's pe.em and pep.em: the 32-bit range is smaller.
     if i386 {
-        start
-            .unwrap_or(0x6150_0000)
-            .wrapping_add((hash << 16) & 0x0ffc_0000)
+        start.unwrap_or(0x6150_0000).wrapping_add((hash << 16) & 0x0ffc_0000)
     } else {
-        start
-            .unwrap_or(0x1_c000_0000)
-            .wrapping_add((hash << 16) & 0x1_ffff_0000)
+        start.unwrap_or(0x1_c000_0000).wrapping_add((hash << 16) & 0x1_ffff_0000)
     }
 }
 
@@ -35,19 +31,10 @@ mod tests {
     #[test]
     fn auto_image_base_matches_gnu_ld() {
         // Bases x86_64-w64-mingw32-ld 2.42 gave these output names.
-        assert_eq!(
-            super::auto_image_base("nd-ld.dll", false, None),
-            0x3_8404_0000
-        );
-        assert_eq!(
-            super::auto_image_base("/tmp/mingw/sub-name.dll", false, None),
-            0x3_b4a6_0000
-        );
+        assert_eq!(super::auto_image_base("nd-ld.dll", false, None), 0x3_8404_0000);
+        assert_eq!(super::auto_image_base("/tmp/mingw/sub-name.dll", false, None), 0x3_b4a6_0000);
         // i686-w64-mingw32-ld 2.42, without and with a start.
         assert_eq!(super::auto_image_base("a.dll", true, None), 0x6628_0000);
-        assert_eq!(
-            super::auto_image_base("a.dll", true, Some(0x6000_0000)),
-            0x64d8_0000
-        );
+        assert_eq!(super::auto_image_base("a.dll", true, Some(0x6000_0000)), 0x64d8_0000);
     }
 }

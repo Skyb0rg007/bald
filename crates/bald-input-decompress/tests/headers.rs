@@ -59,8 +59,7 @@ fn zero_and_unit_alignment_preserve_valid_empty_streams() {
     for align in [0, 1] {
         let storage = LinkStorage::new();
         let raw = raw(0, align, 0);
-        let (data, actual) =
-            decompress_section(&storage, &raw, &section(), false, false, true).unwrap();
+        let (data, actual) = decompress_section(&storage, &raw, &section(), false, false, true).unwrap();
         assert!(data.is_empty());
         assert_eq!(actual, align);
     }

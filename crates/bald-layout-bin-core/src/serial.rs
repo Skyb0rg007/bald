@@ -1,17 +1,15 @@
 use crate::BinOptions;
 use anyhow::{Context, Result, bail};
 use bald_arithmetic::checked_align_up_pow2 as align_up;
-use bald_elf_types::{
-    SHF_EXCLUDE, SHF_EXECINSTR, SHF_LINK_ORDER, SHF_MERGE, SHT_GROUP, SHT_NOBITS, SHT_PROGBITS,
-};
+use bald_elf_types::{SHF_EXCLUDE, SHF_EXECINSTR, SHF_LINK_ORDER, SHF_MERGE, SHT_GROUP, SHT_NOBITS, SHT_PROGBITS};
 use bald_input_policy::{is_linker_ir_section, warnings::Sections as WarningSections};
 use bald_input_storage::LinkStorage;
 use bald_input_types::{FileRef, InputSectionId};
 use bald_layout_bin_classify::dropped_final_metadata;
 use bald_layout_bin_names::{
-    SectionDisposition, decompressed_debug_suffix, incremental_pad_eligible, incremental_slot,
-    is_eh_frame_section, is_gnu_property_section, is_riscv_attributes_section, merge_class_name,
-    named_by_default_script, orphan_output_name, scripted_orphan_name, section_disposition_in,
+    SectionDisposition, decompressed_debug_suffix, incremental_pad_eligible, incremental_slot, is_eh_frame_section,
+    is_gnu_property_section, is_riscv_attributes_section, merge_class_name, named_by_default_script,
+    orphan_output_name, scripted_orphan_name, section_disposition_in,
 };
 use bald_layout_bin_script::{Contrib, ContribRank, apply_script_order};
 use bald_layout_bin_types::BinCore;
@@ -30,18 +28,12 @@ pub(super) fn bin<'link, const COMMON: bool>(
     let execstack = opts.notes.execstack();
     let relocatable = opts.mode.relocatable();
     let execstack = if relocatable && !opts.mode.lld() {
-        files
-            .iter()
-            .filter_map(|obj| obj.section_features.stack_note())
-            .any(|exec| exec)
-            .then_some(true)
-            .or(execstack)
+        files.iter().filter_map(|obj| obj.section_features.stack_note()).any(|exec| exec).then_some(true).or(execstack)
     } else {
         execstack
     };
     let script = opts.script;
-    let orphan_classes =
-        script.map(|sc| bald_layout_script_flags::orphans::Classes::new(sc, files, discarded));
+    let orphan_classes = script.map(|sc| bald_layout_script_flags::orphans::Classes::new(sc, files, discarded));
     let naming = opts.naming();
     let mut outsecs = OutSecs::default();
     outsecs.append_descriptions = opts.script.is_some_and(|s| (s.default_precedes || s.insert().is_some()) && !s.lld);
@@ -67,37 +59,21 @@ pub(super) fn bin<'link, const COMMON: bool>(
     });
     let mut placements = Vec::with_capacity(files.len());
     let mut has_eh_frame = false;
-    let mut gnu_text_groups =
-        if !opts.mode.lld() && bald_layout_bin_classify::gnu_text::assignment_layout(script) {
-            bald_layout_bin_classify::gnu_text::DEFERRED
-        } else {
-            0
-        };
+    let mut gnu_text_groups = if !opts.mode.lld() && bald_layout_bin_classify::gnu_text::assignment_layout(script) {
+        bald_layout_bin_classify::gnu_text::DEFERRED
+    } else {
+        0
+    };
     for (file_idx, obj) in files.iter().enumerate() {
         let warnings = WarningSections::for_input(obj.name_flags.gnu_warnings(), opts.mode.lld());
-        let file_placements = storage.with_arena(|arena| {
-            arena.slice(
-                obj.sections.len(),
-                Placement {
-                    out_sec: DROPPED,
-                    offset: 0,
-                },
-            )
-        });
+        let file_placements =
+            storage.with_arena(|arena| arena.slice(obj.sections.len(), Placement { out_sec: DROPPED, offset: 0 }));
         let comdat_mask = discarded[file_idx].as_deref();
         let mut group_member = vec![false; obj.sections.len()];
         if relocatable {
-            for (gsec, _) in obj
-                .sections
-                .iter()
-                .enumerate()
-                .filter(|(_, shdr)| shdr.sh_type == SHT_GROUP)
-            {
+            for (gsec, _) in obj.sections.iter().enumerate().filter(|(_, shdr)| shdr.sh_type == SHT_GROUP) {
                 let content = obj.group_content(storage, gsec)?;
-                let survives = !content
-                    .members
-                    .iter()
-                    .any(|&m| comdat_mask.is_some_and(|msk| msk[m.index()]));
+                let survives = !content.members.iter().any(|&m| comdat_mask.is_some_and(|msk| msk[m.index()]));
                 if survives {
                     for &m in content.members {
                         group_member[m.index()] = true;
@@ -107,10 +83,7 @@ pub(super) fn bin<'link, const COMMON: bool>(
         }
         let deferred = |&i: &usize| relocatable && obj.sections[i].sh_flags & SHF_LINK_ORDER != 0;
         let count = obj.sections.len();
-        for shndx in (0..count)
-            .filter(|i| !deferred(i))
-            .chain((0..count).filter(deferred))
-        {
+        for shndx in (0..count).filter(|i| !deferred(i)).chain((0..count).filter(deferred)) {
             let shdr = &obj.sections[shndx];
             let comdat_dropped = comdat_mask.is_some_and(|m| m[shndx]);
             if !obj.sec_class[shndx].named()
@@ -120,11 +93,7 @@ pub(super) fn bin<'link, const COMMON: bool>(
             {
                 continue;
             }
-            if bald_elf_section_contracts::discard_build_id(
-                obj,
-                shndx,
-                relocatable && !opts.mode.lld(),
-            ) {
+            if bald_elf_section_contracts::discard_build_id(obj, shndx, relocatable && !opts.mode.lld()) {
                 continue;
             }
             let raw_name = obj.section_name(shdr);
@@ -142,10 +111,7 @@ pub(super) fn bin<'link, const COMMON: bool>(
             match disposition {
                 SectionDisposition::Placed => {}
                 SectionDisposition::LinkWarning(symbol) => {
-                    link_warnings.push(LinkWarning {
-                        symbol,
-                        text: obj.section_bytes(shndx)?,
-                    });
+                    link_warnings.push(LinkWarning { symbol, text: obj.section_bytes(shndx)? });
                     if !relocatable && !(opts.mode.shared() && shdr.sh_flags & SHF_EXCLUDE == 0) {
                         continue;
                     }
@@ -162,8 +128,7 @@ pub(super) fn bin<'link, const COMMON: bool>(
                     }
                 }
             }
-            let script_place =
-                bald_layout_bin_classify::script_placement::<COMMON>(script, obj, shndx, in_name)?;
+            let script_place = bald_layout_bin_classify::script_placement::<COMMON>(script, obj, shndx, in_name)?;
             if script_place == Some(bald_script_sections::Place::Discard) {
                 continue;
             }
@@ -171,17 +136,10 @@ pub(super) fn bin<'link, const COMMON: bool>(
                 && naming.merge_sections
                 && (script_place, naming.replacing_script) == (None, false)
                 && shdr.sh_flags & SHF_MERGE != 0
-                && is_mergeable(
-                    shdr,
-                    obj.section_bytes(shndx)?,
-                    !obj.relas_for(shndx)?.is_empty(),
-                )
+                && is_mergeable(shdr, obj.section_bytes(shndx)?, !obj.relas_for(shndx)?.is_empty())
             {
                 merge_inputs.push(InputSectionId::from_usize_unchecked(file_idx, shndx));
-                file_placements[shndx] = Placement {
-                    out_sec: MERGE_SEC,
-                    offset: 0,
-                };
+                file_placements[shndx] = Placement { out_sec: MERGE_SEC, offset: 0 };
                 continue;
             }
             if is_gnu_property_section(in_name) {
@@ -193,10 +151,7 @@ pub(super) fn bin<'link, const COMMON: bool>(
                 continue;
             }
             if !relocatable && is_eh_frame_section(in_name) {
-                file_placements[shndx] = Placement {
-                    out_sec: EH_FRAME_SEC,
-                    offset: 0,
-                };
+                file_placements[shndx] = Placement { out_sec: EH_FRAME_SEC, offset: 0 };
                 has_eh_frame = true;
                 continue;
             }
@@ -205,13 +160,7 @@ pub(super) fn bin<'link, const COMMON: bool>(
             } else if !opts.relocatable_merge_sections {
                 in_name
             } else if shdr.sh_flags & SHF_MERGE != 0 {
-                merge_class_name(
-                    storage,
-                    in_name,
-                    shdr.sh_flags,
-                    shdr.sh_entsize,
-                    shdr.sh_addralign,
-                )
+                merge_class_name(storage, in_name, shdr.sh_flags, shdr.sh_entsize, shdr.sh_addralign)
             } else {
                 orphan_output_name(obj.name, in_name, false, opts.mode.lld())
             };
@@ -222,11 +171,8 @@ pub(super) fn bin<'link, const COMMON: bool>(
                 }
             }
             let mut rank = ContribRank::ORPHAN;
-            if let Some(bald_script_sections::Place::Into {
-                name: into,
-                rank: r,
-                ..
-            }) = script_place.filter(|_| !group_member[shndx] || opts.mode.lld())
+            if let Some(bald_script_sections::Place::Into { name: into, rank: r, .. }) =
+                script_place.filter(|_| !group_member[shndx] || opts.mode.lld())
             {
                 name = into;
                 rank = ContribRank::named(r)?;
@@ -235,11 +181,8 @@ pub(super) fn bin<'link, const COMMON: bool>(
                 && script.is_none_or(|script| !script.owns_addresses())
                 && script_place.is_none()
             {
-                let init_name = if !relocatable {
-                    name
-                } else {
-                    orphan_output_name(obj.name, in_name, false, opts.mode.lld())
-                };
+                let init_name =
+                    if !relocatable { name } else { orphan_output_name(obj.name, in_name, false, opts.mode.lld()) };
                 if matches!(init_name, b".init_array" | b".fini_array")
                     || opts.mode.lld() && matches!(init_name, b".ctors" | b".dtors")
                 {
@@ -270,12 +213,7 @@ pub(super) fn bin<'link, const COMMON: bool>(
                 rank = ContribRank::ORPHAN;
             }
             let linked = (deferred(&shndx) && rank.spec().is_none())
-                .then(|| {
-                    file_placements
-                        .get(shdr.sh_link as usize)?
-                        .out_sec
-                        .output_section()
-                })
+                .then(|| file_placements.get(shdr.sh_link as usize)?.out_sec.output_section())
                 .flatten();
             let idx = if !opts.mode.lld() && shdr.sh_flags & bald_layout_mbind::FLAG != 0 {
                 mbind.section(
@@ -287,12 +225,8 @@ pub(super) fn bin<'link, const COMMON: bool>(
                 )?
             } else if unique {
                 let id = outsecs.add_unique(in_name, shdr.sh_flags, shdr.sh_type);
-                if in_name
-                    .first()
-                    .is_some_and(|b| b.is_ascii_alphabetic() || *b == b'_')
-                    && in_name
-                        .iter()
-                        .all(|b| b.is_ascii_alphanumeric() || *b == b'_')
+                if in_name.first().is_some_and(|b| b.is_ascii_alphabetic() || *b == b'_')
+                    && in_name.iter().all(|b| b.is_ascii_alphanumeric() || *b == b'_')
                 {
                     outsecs.by_name.entry(in_name.into()).or_insert(id);
                 }
@@ -303,23 +237,15 @@ pub(super) fn bin<'link, const COMMON: bool>(
                     .or_insert_with(|| outsecs.add_another(name, shdr.sh_flags, shdr.sh_type))
             } else {
                 match rank.spec().and_then(|spec| bindings.command(spec)) {
-                    Some(command) => {
-                        outsecs.get_script_sec(name, shdr.sh_flags, shdr.sh_type, command)
-                    }
+                    Some(command) => outsecs.get_script_sec(name, shdr.sh_flags, shdr.sh_type, command),
                     None if relocatable && !opts.mode.lld() => {
                         partial_secs.section(&mut outsecs, name, shdr.sh_flags, shdr.sh_type)
                     }
                     None => match &orphan_classes {
-                        Some(classes) => classes.section(
-                            &mut outsecs,
-                            name,
-                            shdr.sh_flags,
-                            shdr.sh_type,
-                            opts.mode.lld(),
-                        ),
-                        None if !opts.mode.lld() => {
-                            outsecs.get_default_sec(name, shdr.sh_flags, shdr.sh_type)
+                        Some(classes) => {
+                            classes.section(&mut outsecs, name, shdr.sh_flags, shdr.sh_type, opts.mode.lld())
                         }
+                        None if !opts.mode.lld() => outsecs.get_default_sec(name, shdr.sh_flags, shdr.sh_type),
                         None => outsecs.get_sec_for(name, shdr.sh_flags, shdr.sh_type, true),
                     },
                 }
@@ -337,33 +263,19 @@ pub(super) fn bin<'link, const COMMON: bool>(
                 osec.sh_type = shdr.sh_type;
             }
             let (sec_size, align) = obj.section_geometry(shndx);
-            let sec_size =
-                sec_size - deletions.total(InputSectionId::from_usize_unchecked(file_idx, shndx));
+            let sec_size = sec_size - deletions.total(InputSectionId::from_usize_unchecked(file_idx, shndx));
             if !align.is_power_of_two() {
-                bail!(
-                    "{}: section alignment {} is not a power of two",
-                    obj.name,
-                    align
-                );
+                bail!("{}: section alignment {} is not a power of two", obj.name, align);
             }
             osec.align = osec.align.max(align);
-            osec.size =
-                align_up(osec.size, align).context("output section alignment overflows u64")?;
-            file_placements[shndx] = Placement {
-                out_sec: idx.into(),
-                offset: osec.size,
-            };
-            let advance = if opts.incremental
-                && incremental_pad_eligible(shdr.sh_type, shdr.sh_flags, &osec.name)
-            {
+            osec.size = align_up(osec.size, align).context("output section alignment overflows u64")?;
+            file_placements[shndx] = Placement { out_sec: idx.into(), offset: osec.size };
+            let advance = if opts.incremental && incremental_pad_eligible(shdr.sh_type, shdr.sh_flags, &osec.name) {
                 incremental_slot(sec_size)
             } else {
                 sec_size
             };
-            osec.size = osec
-                .size
-                .checked_add(advance)
-                .context("output section size overflows u64")?;
+            osec.size = osec.size.checked_add(advance).context("output section size overflows u64")?;
             if script.is_some() {
                 contribs.push(Contrib {
                     out_sec: idx,

@@ -3,8 +3,8 @@ use bald_macho_chain_encoding::{DiagnosticResult, unsupported};
 use bald_macho_dyld::Rebase;
 use bald_macho_ids::OutputSegmentId;
 use bald_macho_types::{
-    REBASE_OPCODE_DO_REBASE_IMM_TIMES, REBASE_OPCODE_DONE,
-    REBASE_OPCODE_SET_SEGMENT_AND_OFFSET_ULEB, REBASE_OPCODE_SET_TYPE_IMM, REBASE_TYPE_POINTER,
+    REBASE_OPCODE_DO_REBASE_IMM_TIMES, REBASE_OPCODE_DONE, REBASE_OPCODE_SET_SEGMENT_AND_OFFSET_ULEB,
+    REBASE_OPCODE_SET_TYPE_IMM, REBASE_TYPE_POINTER,
 };
 fn with_segment(opcode: u8, seg: OutputSegmentId) -> DiagnosticResult<u8> {
     let raw = seg.raw();
@@ -30,10 +30,7 @@ pub fn encode_rebase(mut rebases: Vec<Rebase>) -> DiagnosticResult<Vec<u8>> {
     let mut cur_off = 0u64;
     for r in &rebases {
         if Some(r.seg) != cur_seg || r.seg_off != cur_off {
-            out.push(with_segment(
-                REBASE_OPCODE_SET_SEGMENT_AND_OFFSET_ULEB,
-                r.seg,
-            )?);
+            out.push(with_segment(REBASE_OPCODE_SET_SEGMENT_AND_OFFSET_ULEB, r.seg)?);
             uleb(&mut out, r.seg_off);
             cur_seg = Some(r.seg);
             cur_off = r.seg_off;

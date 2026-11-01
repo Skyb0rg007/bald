@@ -31,13 +31,7 @@ impl Metadata {
             });
         }
         if self.no_copy {
-            properties.push(GnuProperty {
-                kind: 2,
-                value: 0,
-                upper: 0,
-                size: 0,
-                tail: 0,
-            });
+            properties.push(GnuProperty { kind: 2, value: 0, upper: 0, size: 0, tail: 0 });
         }
     }
 }
@@ -51,34 +45,26 @@ pub fn read(
     four_byte: impl Fn(u32) -> bool,
     aarch64: bool,
 ) -> Result<(Vec<(u32, u32)>, Metadata), ReadError> {
-    let records =
-        bald_elf_property_read::read_checked(data, big, elf32, sh_addralign, lld, |kind, size| {
-            match kind {
-                1 => size == if elf32 { 4 } else { 8 },
-                2 => size == 0,
-                _ => !four_byte(kind) || size == 4,
-            }
-        })
-        .map_err(|error| ReadError {
-            fatal: aarch64 && (lld || error.kind == Some(pauth::PROPERTY)),
-            message: error.message,
-        })?;
+    let records = bald_elf_property_read::read_checked(data, big, elf32, sh_addralign, lld, |kind, size| match kind {
+        1 => size == if elf32 { 4 } else { 8 },
+        2 => size == 0,
+        _ => !four_byte(kind) || size == 4,
+    })
+    .map_err(|error| ReadError {
+        fatal: aarch64 && (lld || error.kind == Some(pauth::PROPERTY)),
+        message: error.message,
+    })?;
     let mut words = Vec::new();
     let mut metadata = Metadata::default();
     for (kind, bytes) in records {
         if aarch64 && kind == pauth::PROPERTY {
             if metadata.pauth.is_some() {
                 return Err(ReadError {
-                    message:
-                        "multiple GNU_PROPERTY_AARCH64_FEATURE_PAUTH entries are not supported"
-                            .into(),
+                    message: "multiple GNU_PROPERTY_AARCH64_FEATURE_PAUTH entries are not supported".into(),
                     fatal: true,
                 });
             }
-            metadata.pauth = Some(CoreInfo::read(bytes, big).map_err(|message| ReadError {
-                message,
-                fatal: true,
-            })?);
+            metadata.pauth = Some(CoreInfo::read(bytes, big).map_err(|message| ReadError { message, fatal: true })?);
             continue;
         }
         match kind {
@@ -86,16 +72,8 @@ pub fn read(
                 let mut value = [0; 8];
                 let start = if big { 8 - bytes.len() } else { 0 };
                 value[start..start + bytes.len()].copy_from_slice(bytes);
-                let stack = if big {
-                    u64::from_be_bytes(value)
-                } else {
-                    u64::from_le_bytes(value)
-                };
-                metadata.merge(Metadata {
-                    stack: Some(stack),
-                    no_copy: false,
-                    pauth: None,
-                });
+                let stack = if big { u64::from_be_bytes(value) } else { u64::from_le_bytes(value) };
+                metadata.merge(Metadata { stack: Some(stack), no_copy: false, pauth: None });
             }
             2 => metadata.no_copy = true,
             _ if bytes.len() == 4 => {
@@ -126,11 +104,7 @@ mod tests {
 
     fn note(elf32: bool, big: bool, stack: u64, no_copy: bool) -> Vec<u8> {
         let word = |v: u32| {
-            if big {
-                v.to_be_bytes()
-            } else {
-                v.to_le_bytes()
-            }
+            if big { v.to_be_bytes() } else { v.to_le_bytes() }
         };
         let mut data = Vec::new();
         for v in [4, 0, 5] {
@@ -140,16 +114,8 @@ mod tests {
         for v in [1, if elf32 { 4 } else { 8 }] {
             data.extend(word(v));
         }
-        let value = if big {
-            stack.to_be_bytes()
-        } else {
-            stack.to_le_bytes()
-        };
-        data.extend(if elf32 {
-            if big { &value[4..] } else { &value[..4] }
-        } else {
-            &value[..]
-        });
+        let value = if big { stack.to_be_bytes() } else { stack.to_le_bytes() };
+        data.extend(if elf32 { if big { &value[4..] } else { &value[..4] } } else { &value[..] });
         if no_copy {
             data.extend(word(2));
             data.extend(word(0));
@@ -191,15 +157,9 @@ mod tests {
                 let mut props = Vec::new();
                 merged.append(&mut props, elf32);
                 assert_eq!(props.len(), 2);
-                assert_eq!(
-                    u64::from(props[0].value) | u64::from(props[0].upper) << 32,
-                    large
-                );
+                assert_eq!(u64::from(props[0].value) | u64::from(props[0].upper) << 32, large);
                 assert_eq!(props[0].size, if elf32 { 4 } else { 8 });
-                assert_eq!(
-                    (props[1].kind, props[1].size, props[1].encoded_size(elf32)),
-                    (2, 0, 8)
-                );
+                assert_eq!((props[1].kind, props[1].size, props[1].encoded_size(elf32)), (2, 0, 8));
             }
         }
     }
@@ -210,17 +170,6 @@ mod tests {
         data[20..24].copy_from_slice(&4u32.to_le_bytes());
         assert!(read(&data, false, false, 8, false, |_| false, false).is_err());
         let data = note(false, false, 8, true);
-        assert!(
-            read(
-                &data[..data.len() - 1],
-                false,
-                false,
-                8,
-                false,
-                |_| false,
-                false
-            )
-            .is_err()
-        );
+        assert!(read(&data[..data.len() - 1], false, false, 8, false, |_| false, false).is_err());
     }
 }

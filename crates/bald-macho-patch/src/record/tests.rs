@@ -23,21 +23,10 @@ fn stable_snapshots_keep_linked_bytes_when_the_original_path_is_rewritten() {
         let output = dir.path().join("out");
         let cache = dir.path().join("cache");
         std::fs::write(&input, &original).unwrap();
-        let mut image: Vec<u8> = [
-            MH_MAGIC_64,
-            CPU_TYPE_ARM64 as u32,
-            0,
-            MH_EXECUTE,
-            1,
-            24,
-            0,
-            0,
-            LC_UUID,
-            24,
-        ]
-        .into_iter()
-        .flat_map(u32::to_le_bytes)
-        .collect();
+        let mut image: Vec<u8> = [MH_MAGIC_64, CPU_TYPE_ARM64 as u32, 0, MH_EXECUTE, 1, 24, 0, 0, LC_UUID, 24]
+            .into_iter()
+            .flat_map(u32::to_le_bytes)
+            .collect();
         let uuid = [7; 16];
         image.extend_from_slice(&uuid);
         std::fs::write(&output, image).unwrap();
@@ -56,8 +45,7 @@ fn stable_snapshots_keep_linked_bytes_when_the_original_path_is_rewritten() {
             false,
             None,
         );
-        let parsed =
-            bald_macho_input::parse_bytes(input.to_str().unwrap().into(), &original).unwrap();
+        let parsed = bald_macho_input::parse_bytes(input.to_str().unwrap().into(), &original).unwrap();
         let expected = structure(&parsed);
         let source = PatchSource {
             objects: vec![parsed],
@@ -66,20 +54,12 @@ fn stable_snapshots_keep_linked_bytes_when_the_original_path_is_rewritten() {
             section_offsets: Vec::new(),
             incremental: None,
         };
-        record_after_link(
-            &context,
-            vec![input.clone()],
-            vec![Some(0)],
-            source,
-            output,
-            Some(uuid),
-        );
+        record_after_link(&context, vec![input.clone()], vec![Some(0)], source, output, Some(uuid));
         let mut replacement = original.clone();
         replacement[24..28].copy_from_slice(&1u32.to_le_bytes());
         let file = std::fs::File::options().write(true).open(&input).unwrap();
         file.write_all_at(&replacement, 0).unwrap();
-        file.set_modified(metadata.modified().unwrap() + std::time::Duration::from_secs(1))
-            .unwrap();
+        file.set_modified(metadata.modified().unwrap() + std::time::Duration::from_secs(1)).unwrap();
         context.run_before_cache();
         let path = path_beside(&cache);
         assert_eq!(path.exists(), stable);

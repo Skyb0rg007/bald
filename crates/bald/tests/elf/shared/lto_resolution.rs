@@ -11,20 +11,8 @@ fn lto_and_regular_objects_mix() {
     }
     let t = TestDir::new();
     let lto = ["-O2", "-flto"];
-    let ir = compile_with(
-        &t,
-        "gcc",
-        &lto,
-        "ir.c",
-        "extern int plain(void); int viair(void) { return plain() + 2; }\n",
-    );
-    let plain = compile_with(
-        &t,
-        "gcc",
-        &["-O2"],
-        "plain.c",
-        "int plain(void) { return 40; }\n",
-    );
+    let ir = compile_with(&t, "gcc", &lto, "ir.c", "extern int plain(void); int viair(void) { return plain() + 2; }\n");
+    let plain = compile_with(&t, "gcc", &["-O2"], "plain.c", "int plain(void) { return 40; }\n");
     let m = compile_with(
         &t,
         "gcc",
@@ -34,10 +22,7 @@ fn lto_and_regular_objects_mix() {
     );
     let exe = t.path("mix.out");
     output_ok(
-        with_bald("gcc", &t)
-            .args(["-O2", "-flto", "-no-pie", "-o"])
-            .arg(&exe)
-            .args([&m, &ir, &plain]),
+        with_bald("gcc", &t).args(["-O2", "-flto", "-no-pie", "-o"]).arg(&exe).args([&m, &ir, &plain]),
         "mixed link",
     );
     let res = run(&exe);
@@ -57,14 +42,8 @@ fn lto_weak_definition_satisfies_ir_references() {
     // preempt a later weak definition.
     let t = TestDir::new();
     let compile = |name: &str, src: &str| compile_with(&t, "gcc", &["-O2", "-flto"], name, src);
-    let main = compile(
-        "weak-main.c",
-        "extern int weak_hook(void); int main(void) { return weak_hook() - 42; }\n",
-    );
-    let weak = compile(
-        "weak-def.c",
-        "__attribute__((weak)) int weak_hook(void) { return 42; }\n",
-    );
+    let main = compile("weak-main.c", "extern int weak_hook(void); int main(void) { return weak_hook() - 42; }\n");
+    let weak = compile("weak-def.c", "__attribute__((weak)) int weak_hook(void) { return 42; }\n");
     let exe = t.path("weak-lto.out");
     output_ok(
         with_bald("gcc", &t)
@@ -88,8 +67,7 @@ fn lto_archive_member_dead_code_is_stripped() {
         return;
     }
     let t = TestDir::new();
-    let mk_lto =
-        |name: &str, src: &str| compile_with(&t, "gcc", &["-O2", "-g", "-flto"], name, src);
+    let mk_lto = |name: &str, src: &str| compile_with(&t, "gcc", &["-O2", "-g", "-flto"], name, src);
     let libo = mk_lto(
         "dead.c",
         r"
@@ -113,11 +91,7 @@ int main(void){ printf("%d\n", live(7)); return live(7) - 21; }
     // -save-temps keeps GCC's auxiliary debug object beside the extracted
     // member, which must outlive every plugin output.
     output_ok(
-        with_bald("gcc", &t)
-            .args(["-O2", "-g", "-flto", "-save-temps", "-no-pie", "-o"])
-            .arg(&exe)
-            .arg(&mo)
-            .arg(&arc),
+        with_bald("gcc", &t).args(["-O2", "-g", "-flto", "-save-temps", "-no-pie", "-o"]).arg(&exe).arg(&mo).arg(&arc),
         "LTO archive-member link",
     );
     let res = run(&exe);

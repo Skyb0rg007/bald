@@ -48,11 +48,7 @@ fn collect(
     sites: &[Vec<SectionRelocationId>],
 ) -> Result<VeneerRoutes> {
     // x86-64 relocates the displacement after the one-byte `jmp` opcode.
-    let (lead, bias) = if layout.arch == Arch::X86_64 {
-        (1, 4)
-    } else {
-        (0, 0)
-    };
+    let (lead, bias) = if layout.arch == Arch::X86_64 { (1, 4) } else { (0, 0) };
     let per_file: Vec<Result<FileEdges>> = sites
         .par_iter()
         .enumerate()
@@ -84,20 +80,12 @@ fn collect(
                 {
                     continue;
                 }
-                let Some((target, addend)) = resolved_target(
-                    files,
-                    resolution,
-                    layout,
-                    fi,
-                    rela.sym() as usize,
-                    rela.r_addend,
-                ) else {
+                let Some((target, addend)) =
+                    resolved_target(files, resolution, layout, fi, rela.sym() as usize, rela.r_addend)
+                else {
                     continue;
                 };
-                edges.push((
-                    base + rela.r_offset - lead,
-                    target.wrapping_add_signed(addend).wrapping_add(bias),
-                ));
+                edges.push((base + rela.r_offset - lead, target.wrapping_add_signed(addend).wrapping_add(bias)));
             }
             Ok(edges)
         })
@@ -149,12 +137,8 @@ pub fn optimize<'link>(
 ) -> Result<()> {
     if enabled {
         let sites = std::mem::take(&mut layout.relocations.jump_sites);
-        layout.relocations.branch_routes = collect(
-            files,
-            resolution,
-            &RelocationLayout::from_layout(layout, files),
-            &sites,
-        )?;
+        layout.relocations.branch_routes =
+            collect(files, resolution, &RelocationLayout::from_layout(layout, files), &sites)?;
     }
     retained::rewrite(files, resolution, layout)
 }
@@ -168,9 +152,7 @@ pub fn resolved_target(
     mut addend: i64,
 ) -> Option<(u64, i64)> {
     let file = &files[fi];
-    let mut target = layout.values[fi]
-        .get(sym)?
-        .get(layout.symbol_flags[fi][sym])?;
+    let mut target = layout.values[fi].get(sym)?.get(layout.symbol_flags[fi][sym])?;
     if layout.arch == Arch::X86_64
         && file.symbols[sym].sym_type() == STT_SECTION
         && let Some(section) = file.sym_real_section(sym)
@@ -184,8 +166,7 @@ pub fn resolved_target(
     }
     if let Some(dynamic) = layout.dynamic.as_ref().filter(|d| d.shared) {
         let id = InputSymbolId::from_usize_unchecked(fi, sym);
-        if let Some(global) =
-            bald_reloc::interposable_gidx(file, resolution, dynamic.preemptible, id)
+        if let Some(global) = bald_reloc::interposable_gidx(file, resolution, dynamic.preemptible, id)
             && let Some(plt) = dynamic.plt_addr(layout.outsecs, global)
         {
             target = plt;
@@ -289,18 +270,13 @@ mod tests {
     fn parallel_resolution_matches_collapse() {
         // Merging short chains resolve in parallel; then a cycle, a tail into
         // it and a chain past the parallel bound take the serial collapse.
-        let mut pairs: Vec<(u64, u64)> = (0..50_000u64)
-            .map(|i| (i * 8, if i % 3 == 0 { i * 8 + 8 } else { i * 8 + 4 }))
-            .collect();
+        let mut pairs: Vec<(u64, u64)> =
+            (0..50_000u64).map(|i| (i * 8, if i % 3 == 0 { i * 8 + 8 } else { i * 8 + 4 })).collect();
         let check = |pairs: &[(u64, u64)]| {
             let resolved = resolve_chains(VeneerRoutes::from_pairs(pairs));
             let expected = collapse(pairs.iter().copied().collect());
             assert_eq!(resolved.len(), expected.len());
-            assert!(
-                expected
-                    .iter()
-                    .all(|(&site, &to)| resolved.get(site) == Some(to))
-            );
+            assert!(expected.iter().all(|(&site, &to)| resolved.get(site) == Some(to)));
         };
         check(&pairs);
         pairs.extend([(900_000, 900_008), (900_008, 900_000), (900_016, 900_000)]);

@@ -31,11 +31,7 @@ pub struct Commit<'r, 'c, 'k, 'v, 'a> {
     pub cache: CacheCommit<'k>,
     pub request: &'r LinkRequest<'v, 'a>,
     pub identity: bald_input_name::MetadataIdentity,
-    pub pdb: Option<(
-        &'r PathBuf,
-        bald_input_name::MetadataIdentity,
-        bald_pe_incremental::incremental::PdbPlan,
-    )>,
+    pub pdb: Option<(&'r PathBuf, bald_input_name::MetadataIdentity, bald_pe_incremental::incremental::PdbPlan)>,
     pub writes: Vec<(usize, Vec<u8>)>,
     pub revision: [u8; 16],
     /// The image's new length, if it changes.
@@ -84,20 +80,14 @@ pub fn commit(
             })
             .collect();
         Some(
-            bald_input_cache_manifest::prepare(
-                c.cache.read(),
-                &c.repairs,
-                &direct,
-                &c.removed_inputs,
-                &c.extra_inputs,
-            )
-            .ok_or("current input manifest cannot be proved")?,
+            bald_input_cache_manifest::prepare(c.cache.read(), &c.repairs, &direct, &c.removed_inputs, &c.extra_inputs)
+                .ok_or("current input manifest cannot be proved")?,
         )
     } else {
         None
     };
-    let side_outputs = Proof::read(c.cache.read(), request)
-        .ok_or("the side outputs changed during patch preparation")?;
+    let side_outputs =
+        Proof::read(c.cache.read(), request).ok_or("the side outputs changed during patch preparation")?;
     // Open all destinations and recheck identities before modifying anything.
     let raced = "the output or PDB changed during the patch";
     let file = std::fs::OpenOptions::new()
@@ -158,20 +148,14 @@ pub fn commit(
         bald_input_cache_io::touch_modified(request.output)?;
         timer.phase("pe-patch-write");
         // Commit the new patch state before restoring the reusable cache header.
-        let mut valid = c
-            .saves
-            .iter()
-            .all(|(path, bytes)| save_bytes(path, bytes).is_some());
+        let mut valid = c.saves.iter().all(|(path, bytes)| save_bytes(path, bytes).is_some());
         for (path, (writes, len)) in &c.tails {
-            let rewritten = std::fs::OpenOptions::new()
-                .write(true)
-                .open(path)
-                .and_then(|file| {
-                    for (at, bytes) in writes {
-                        write_all_at(&file, bytes, *at)?;
-                    }
-                    file.set_len(*len)
-                });
+            let rewritten = std::fs::OpenOptions::new().write(true).open(path).and_then(|file| {
+                for (at, bytes) in writes {
+                    write_all_at(&file, bytes, *at)?;
+                }
+                file.set_len(*len)
+            });
             if rewritten.is_err() {
                 let _ = std::fs::remove_file(path);
                 valid = false;
@@ -185,15 +169,8 @@ pub fn commit(
             valid &= tx.write(*at, bytes);
         }
         valid &= tx.reseal_notes();
-        valid &= side_outputs.finish(
-            c.cache.read(),
-            request,
-            if c.pdb.is_some() {
-                Update::Pdb
-            } else {
-                Update::Image
-            },
-        );
+        valid &=
+            side_outputs.finish(c.cache.read(), request, if c.pdb.is_some() { Update::Pdb } else { Update::Image });
         timer.phase("pe-patch-proof");
         // The old mapping may be overwritten by the bounded manifest rewrite.
         if let Some(plan) = &manifest {
@@ -228,11 +205,7 @@ pub fn commit(
         let warnings = bald_pe_relink_warnings::refresh_metadata(
             &c.warnings,
             request.options.dependent_load_flags.is_some(),
-            [
-                request.options.guard_cf,
-                request.options.guard_longjmp,
-                request.options.guard_ehcont,
-            ],
+            [request.options.guard_cf, request.options.guard_longjmp, request.options.guard_ehcont],
             request.output,
         )?;
         if let Some(cache_path) = c.cache.cache_path() {
@@ -245,9 +218,7 @@ pub fn commit(
             }
         }
         timer.phase("patch-link");
-        warnings
-            .iter()
-            .for_each(|w| request.diagnostics.warn(format_args!("{w}")));
+        warnings.iter().for_each(|w| request.diagnostics.warn(format_args!("{w}")));
         Ok(())
     })();
     Ok(result.map_err(|e| bald_error::categorize(bald_error::ErrorKind::Environment, e)))

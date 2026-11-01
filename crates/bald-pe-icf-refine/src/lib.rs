@@ -14,13 +14,10 @@ pub fn fold_reusing(
     let mut classes = bald_icf_partition::retained::refine(
         classes,
         |i| {
-            targets[nodes[i].targets.clone()]
-                .iter()
-                .chain(&nodes[i].children)
-                .filter_map(|target| match target {
-                    Target::Candidate(node, _) => Some(*node as usize),
-                    Target::Section(..) | Target::Absolute(_) | Target::Name(_) => None,
-                })
+            targets[nodes[i].targets.clone()].iter().chain(&nodes[i].children).filter_map(|target| match target {
+                Target::Candidate(node, _) => Some(*node as usize),
+                Target::Section(..) | Target::Absolute(_) | Target::Name(_) => None,
+            })
         },
         |i, classes| {
             let mut h = FxHasher::default();
@@ -39,9 +36,7 @@ pub fn fold_reusing(
                 && targets[nodes[a].targets.clone()]
                     .iter()
                     .map(|t| t.refined(classes))
-                    .eq(targets[nodes[b].targets.clone()]
-                        .iter()
-                        .map(|t| t.refined(classes)))
+                    .eq(targets[nodes[b].targets.clone()].iter().map(|t| t.refined(classes)))
                 && nodes[a]
                     .children
                     .iter()

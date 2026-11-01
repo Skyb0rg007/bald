@@ -67,12 +67,7 @@ pub(crate) fn decode<'arg: 'link, 'link>(
     for file in &mut files {
         file.disk_path = disk_path(root, file.path);
     }
-    Some(InputManifest {
-        files,
-        misses,
-        warnings,
-        rename,
-    })
+    Some(InputManifest { files, misses, warnings, rename })
 }
 
 fn decode_rename<'arg: 'link, 'link>(
@@ -138,20 +133,10 @@ fn decode_rename<'arg: 'link, 'link>(
                 return None;
             }
             writes.push((entry.path_off, new.to_owned()));
-            key_checks.push(loaded.renamed_key_check(
-                entry,
-                check.cache_path.as_bytes(),
-                new.as_bytes(),
-            )?);
+            key_checks.push(loaded.renamed_key_check(entry, check.cache_path.as_bytes(), new.as_bytes())?);
         }
     }
-    Some(CacheRenamePlan {
-        key_checks,
-        writes,
-        renamed,
-        args_hash,
-        rename_args_hash,
-    })
+    Some(CacheRenamePlan { key_checks, writes, renamed, args_hash, rename_args_hash })
 }
 
 fn disk_path<'a>(root: Option<&Path>, path: &'a str) -> Cow<'a, str> {

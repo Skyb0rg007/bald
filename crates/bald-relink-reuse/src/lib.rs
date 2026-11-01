@@ -44,13 +44,9 @@ fn engine_identity() -> Option<[u8; 16]> {
     let metadata = std::fs::metadata(executable).ok()?;
     let identity = bald_input_name::metadata_identity(&metadata);
     let mut engine = Key::default();
-    for word in [
-        identity.size,
-        identity.mtime_ns,
-        identity.inode,
-        identity.device,
-        bald_input_name::change_time_ns(&metadata),
-    ] {
+    for word in
+        [identity.size, identity.mtime_ns, identity.inode, identity.device, bald_input_name::change_time_ns(&metadata)]
+    {
         engine.word(word);
     }
     Some(*ENGINE.get_or_init(|| engine.finish()))
@@ -139,34 +135,22 @@ pub struct Session {
 }
 impl std::fmt::Debug for Session {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.debug_struct("RelocationReuse")
-            .field("warm", &self.warm)
-            .finish_non_exhaustive()
+        f.debug_struct("RelocationReuse").field("warm", &self.warm).finish_non_exhaustive()
     }
 }
 impl Session {
     /// Derived results are sealed and keyed by all transformation inputs;
     /// this path is usable after output prepopulation has displaced the image.
-    pub fn open_derived(
-        cache: bald_input_cache_state::CacheRead<'_>,
-        kind: &str,
-    ) -> Option<Arc<Self>> {
+    pub fn open_derived(cache: bald_input_cache_state::CacheRead<'_>, kind: &str) -> Option<Arc<Self>> {
         Self::open_store(cache, kind, cache.loaded().is_some())
     }
     /// For results whose keys prove every input independently of an output
     /// generation, including compiler links that deliberately veto null reuse.
     /// Callers must include their complete semantic input in every key.
-    pub fn open_proven(
-        cache: bald_input_cache_state::CacheRead<'_>,
-        kind: &str,
-    ) -> Option<Arc<Self>> {
+    pub fn open_proven(cache: bald_input_cache_state::CacheRead<'_>, kind: &str) -> Option<Arc<Self>> {
         Self::open_store(cache, kind, true)
     }
-    fn open_store(
-        cache: bald_input_cache_state::CacheRead<'_>,
-        kind: &str,
-        compatible: bool,
-    ) -> Option<Arc<Self>> {
+    fn open_store(cache: bald_input_cache_state::CacheRead<'_>, kind: &str, compatible: bool) -> Option<Arc<Self>> {
         if !cache.replan_allowed() {
             return None;
         }
@@ -174,10 +158,7 @@ impl Session {
         path.push(format!(".{kind}-reuse"));
         let path = PathBuf::from(path);
         let engine = engine_identity()?;
-        let previous = compatible
-            .then(|| Store::open(&path, engine))
-            .flatten()
-            .unwrap_or_default();
+        let previous = compatible.then(|| Store::open(&path, engine)).flatten().unwrap_or_default();
         let warm = !previous.is_empty();
         Some(Arc::new(Self {
             path,
@@ -206,10 +187,7 @@ impl Session {
     }
     /// Called once after all full-output transformations have joined.
     pub fn take_state_items(&self) -> Option<Vec<StateItem>> {
-        self.state_items
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
-            .take()
+        self.state_items.lock().unwrap_or_else(|e| e.into_inner()).take()
     }
     /// Retain a generated metadata payload; a hit skips its encoder entirely.
     pub fn generate<E>(
@@ -227,12 +205,7 @@ impl Session {
         Ok(bytes)
     }
     /// Reuse a single fixed-width analysis word, rebuilding malformed records.
-    pub fn cached_word(
-        &self,
-        phase: &'static str,
-        key: [u8; 16],
-        build: impl FnOnce() -> u64,
-    ) -> u64 {
+    pub fn cached_word(&self, phase: &'static str, key: [u8; 16], build: impl FnOnce() -> u64) -> u64 {
         if let Some(bytes) = self.probe_plan(phase, key)
             && let Ok(word) = <[u8; 8]>::try_from(bytes.as_ref())
         {
@@ -245,21 +218,11 @@ impl Session {
         value
     }
     pub fn probe_plan(&self, phase: &'static str, key: [u8; 16]) -> Option<Arc<[u8]>> {
-        self.planning
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
-            .entry(phase)
-            .or_default()
-            .1 += 1;
+        self.planning.lock().unwrap_or_else(|e| e.into_inner()).entry(phase).or_default().1 += 1;
         self.probe(key)
     }
     pub fn accept_plan(&self, phase: &'static str, key: [u8; 16], bytes: Arc<[u8]>) {
-        self.planning
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
-            .entry(phase)
-            .or_default()
-            .0 += 1;
+        self.planning.lock().unwrap_or_else(|e| e.into_inner()).entry(phase).or_default().0 += 1;
         self.accept(key, bytes, false);
     }
     pub fn probe(&self, key: [u8; 16]) -> Option<Arc<[u8]>> {
@@ -297,12 +260,7 @@ impl Session {
     }
     /// Replay a transformation and its disjoint side writes as one result.
     /// All lengths and ranges are checked before any destination is modified.
-    pub fn reuse_ranges(
-        &self,
-        key: [u8; 16],
-        output: &mut [u8],
-        ranges: &[std::ops::Range<usize>],
-    ) -> bool {
+    pub fn reuse_ranges(&self, key: [u8; 16], output: &mut [u8], ranges: &[std::ops::Range<usize>]) -> bool {
         let Some(len) = ranges.iter().try_fold(0usize, |len, r| {
             output.get(r.clone())?;
             len.checked_add(r.len())
@@ -386,14 +344,8 @@ impl Session {
     }
     fn save_retaining_previous(&self, retain_previous: bool) {
         let pending = self.next.lock().unwrap_or_else(|e| e.into_inner());
-        let next = pending
-            .iter()
-            .map(|(key, payload)| (*key, payload.bytes()))
-            .collect();
-        if let Some(size) = self
-            .previous
-            .publish(&self.path, self.engine, next, retain_previous)
-        {
+        let next = pending.iter().map(|(key, payload)| (*key, payload.bytes())).collect();
+        if let Some(size) = self.previous.publish(&self.path, self.engine, next, retain_previous) {
             self.retained.store(size, Ordering::Relaxed);
         }
     }
@@ -402,9 +354,7 @@ impl Session {
             report_line(format_args!(
                 "bald: incremental {phase}: reused {} groups, rebuilt {} groups",
                 self.hits.load(Ordering::Relaxed),
-                self.lookups
-                    .load(Ordering::Relaxed)
-                    .saturating_sub(self.hits.load(Ordering::Relaxed))
+                self.lookups.load(Ordering::Relaxed).saturating_sub(self.hits.load(Ordering::Relaxed))
             ));
         }
     }
@@ -418,12 +368,7 @@ impl Session {
         if !self.warm {
             return;
         }
-        for (phase, (hits, probes)) in self
-            .planning
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
-            .iter()
-        {
+        for (phase, (hits, probes)) in self.planning.lock().unwrap_or_else(|e| e.into_inner()).iter() {
             report_line(format_args!(
                 "bald: incremental {phase}: reused {hits} groups, rebuilt {} groups",
                 probes.saturating_sub(*hits)
@@ -443,8 +388,7 @@ impl Session {
             other.report_plans();
         }
         let sum = |field: fn(&Self) -> &AtomicUsize| {
-            field(self).load(Ordering::Relaxed)
-                + other.map_or(0, |s| field(s).load(Ordering::Relaxed))
+            field(self).load(Ordering::Relaxed) + other.map_or(0, |s| field(s).load(Ordering::Relaxed))
         };
         let hits = sum(|s| &s.hits);
         report_line(format_args!(

@@ -37,10 +37,7 @@ fn positional_layouts_compose_with_explicit_layouts_in_document_order() {
                 );
                 std::fs::remove_file(&path).unwrap();
                 if program == "ld.lld" && first == "before = 7; INSERT AFTER .text;" {
-                    assert!(
-                        result.is_err(),
-                        "LLD requires INSERT immediately after SECTIONS"
-                    );
+                    assert!(result.is_err(), "LLD requires INSERT immediately after SECTIONS");
                     continue;
                 }
                 let ControlFlow::Continue(mut args) = result.unwrap() else {
@@ -57,12 +54,7 @@ fn positional_layouts_compose_with_explicit_layouts_in_document_order() {
                 )
                 .unwrap();
                 let implicit = bald_input_script::directives("second.ld", &mut second).unwrap();
-                bald_args_script::apply_implicit_scripts(
-                    &mut args.common,
-                    &mut args.elf,
-                    vec![implicit],
-                )
-                .unwrap();
+                bald_args_script::apply_implicit_scripts(&mut args.common, &mut args.elf, vec![implicit]).unwrap();
                 let layout = args.elf.script.script_sections.as_ref().unwrap();
                 if program == "ld.lld" && !first.contains("INSERT") {
                     assert!(
@@ -73,14 +65,8 @@ fn positional_layouts_compose_with_explicit_layouts_in_document_order() {
                 }
                 let names: Vec<_> = layout.names().collect();
                 assert_eq!(names.last().copied(), Some(b".second".as_slice()));
-                assert_eq!(
-                    names.contains(&b".first".as_slice()),
-                    first.contains(".first")
-                );
-                assert_eq!(
-                    layout.regions().len(),
-                    usize::from(first.contains("MEMORY"))
-                );
+                assert_eq!(names.contains(&b".first".as_slice()), first.contains(".first"));
+                assert_eq!(layout.regions().len(), usize::from(first.contains("MEMORY")));
                 let symbols = layout.symbols();
                 // Named INSERTs may already be spliced by the explicit-script parser.
                 // Their definition must survive regardless of the internal marker.
@@ -91,16 +77,8 @@ fn positional_layouts_compose_with_explicit_layouts_in_document_order() {
                 assert!(symbols.contains(&(b"provided".as_slice(), true, false)));
                 assert!(symbols.contains(&(b"hidden".as_slice(), false, true)));
                 let identities: Vec<_> = layout.effective_assignments().map(|a| a.id).collect();
-                assert_eq!(
-                    identities.iter().collect::<HashSet<_>>().len(),
-                    identities.len()
-                );
-                let inputs: Vec<_> = layout
-                    .commands()
-                    .iter()
-                    .flat_map(|c| c.input_specs())
-                    .map(|s| s.rank)
-                    .collect();
+                assert_eq!(identities.iter().collect::<HashSet<_>>().len(), identities.len());
+                let inputs: Vec<_> = layout.commands().iter().flat_map(|c| c.input_specs()).map(|s| s.rank).collect();
                 assert_eq!(inputs.iter().collect::<HashSet<_>>().len(), inputs.len());
             }
         }

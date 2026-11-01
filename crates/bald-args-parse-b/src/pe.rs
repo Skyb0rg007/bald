@@ -7,11 +7,7 @@ pub(super) fn handle<'arg, I: Iterator<Item = &'arg str>>(
     pe: &mut PeArgs,
 ) -> Result<bool> {
     let handled = handle_option(arg, argv, lld, pe)?;
-    if handled
-        && pe.gnu_pe_option.is_none()
-        && !arg.starts_with("--lto-")
-        && !arg.starts_with("--out-implib")
-    {
+    if handled && pe.gnu_pe_option.is_none() && !arg.starts_with("--lto-") && !arg.starts_with("--out-implib") {
         pe.gnu_pe_option = Some(arg.split('=').next().unwrap_or(arg).to_owned());
     }
     Ok(handled)
@@ -48,8 +44,7 @@ fn handle_option<'arg, I: Iterator<Item = &'arg str>>(
     let mut next = |flag: &str| bald_args_values::required_value(argv, flag);
     {
         use bald_args_pe::explicit::{
-            HEAP_RESERVE, IMAGE_MAJOR, IMAGE_MINOR, OS_MAJOR, OS_MINOR, STACK_RESERVE,
-            SUBSYSTEM_MAJOR, SUBSYSTEM_MINOR,
+            HEAP_RESERVE, IMAGE_MAJOR, IMAGE_MINOR, OS_MAJOR, OS_MINOR, STACK_RESERVE, SUBSYSTEM_MAJOR, SUBSYSTEM_MINOR,
         };
         pe.gnu_explicit |= match arg.split('=').next().unwrap_or(arg) {
             "--major-os-version" => OS_MAJOR,
@@ -101,8 +96,7 @@ fn handle_option<'arg, I: Iterator<Item = &'arg str>>(
             pe.file_alignment = alignment(next(arg)?, "--file-alignment", lld)?;
         }
         s if s.starts_with("--file-alignment=") => {
-            pe.file_alignment =
-                alignment(&s["--file-alignment=".len()..], "--file-alignment", lld)?;
+            pe.file_alignment = alignment(&s["--file-alignment=".len()..], "--file-alignment", lld)?;
         }
         "--section-alignment" => {
             pe.note_section_alignment();
@@ -110,11 +104,7 @@ fn handle_option<'arg, I: Iterator<Item = &'arg str>>(
         }
         s if s.starts_with("--section-alignment=") => {
             pe.note_section_alignment();
-            pe.section_alignment = alignment(
-                &s["--section-alignment=".len()..],
-                "--section-alignment",
-                lld,
-            )?;
+            pe.section_alignment = alignment(&s["--section-alignment=".len()..], "--section-alignment", lld)?;
         }
         s if matches!(
             s.split('=').next(),
@@ -162,12 +152,7 @@ fn handle_option<'arg, I: Iterator<Item = &'arg str>>(
             if value.is_empty() {
                 bail!("--exclude-symbols: expected a symbol list");
             }
-            pe.excluded_symbols.extend(
-                value
-                    .split([',', ':'])
-                    .filter(|s| !s.is_empty())
-                    .map(str::to_owned),
-            );
+            pe.excluded_symbols.extend(value.split([',', ':']).filter(|s| !s.is_empty()).map(str::to_owned));
         }
         "--export-all-symbols" => pe.export_all_symbols = true,
         "--kill-at" => pe.stdcall.kill_at = true,
@@ -229,18 +214,10 @@ fn handle_option<'arg, I: Iterator<Item = &'arg str>>(
         "--use-nul-prefixed-import-tables" => {}
         "--exclude-modules-for-implib" => {
             let modules = next(arg)?;
-            pe.excluded_modules.extend(
-                modules
-                    .split([',', ':'])
-                    .filter(|m| !m.is_empty())
-                    .map(str::to_owned),
-            );
+            pe.excluded_modules.extend(modules.split([',', ':']).filter(|m| !m.is_empty()).map(str::to_owned));
         }
         s if s.starts_with("--exclude-modules-for-implib=") => pe.excluded_modules.extend(
-            s["--exclude-modules-for-implib=".len()..]
-                .split([',', ':'])
-                .filter(|m| !m.is_empty())
-                .map(str::to_owned),
+            s["--exclude-modules-for-implib=".len()..].split([',', ':']).filter(|m| !m.is_empty()).map(str::to_owned),
         ),
         // --compat-implib needs GNU long-format import members, not weak aliases.
         "--support-old-code" => pe.support_old_code = true,

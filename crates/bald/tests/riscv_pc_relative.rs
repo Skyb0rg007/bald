@@ -58,12 +58,7 @@ fn shared_direct_fields_follow_gnu_binding_rules() {
         let Some(dir) = setup(arch) else { continue };
         for (rtype, field) in FORMS {
             for visibility in ["", ".weak callee"] {
-                assert!(compile(
-                    dir.path(),
-                    arch,
-                    "input",
-                    &source(rtype, field, visibility)
-                ));
+                assert!(compile(dir.path(), arch, "input", &source(rtype, field, visibility)));
                 for args in [&["-shared"][..], &["-shared", "--no-relax"]] {
                     let output = link(dir.path(), args, &["input"]);
                     let stderr = String::from_utf8_lossy(&output.stderr);
@@ -89,10 +84,7 @@ fn shared_direct_fields_follow_gnu_binding_rules() {
                 if matches!(rtype, "R_RISCV_BRANCH" | "R_RISCV_RVC_BRANCH") {
                     assert!(output.status.success(), "{output:?}");
                 } else {
-                    assert!(
-                        !output.status.success(),
-                        "{arch} {rtype} partial was accepted"
-                    );
+                    assert!(!output.status.success(), "{arch} {rtype} partial was accepted");
                     assert!(String::from_utf8_lossy(&output.stderr).contains("preemptible symbol"));
                 }
             }
@@ -143,10 +135,7 @@ fn displacement(rtype: &str, bytes: &[u8]) -> i64 {
             21,
         ),
         "R_RISCV_BRANCH" => (
-            ((bits >> 31) << 12)
-                | (((bits >> 7) & 1) << 11)
-                | (((bits >> 25) & 63) << 5)
-                | (((bits >> 8) & 15) << 1),
+            ((bits >> 31) << 12) | (((bits >> 7) & 1) << 11) | (((bits >> 25) & 63) << 5) | (((bits >> 8) & 15) << 1),
             13,
         ),
         "R_RISCV_RVC_BRANCH" => (
@@ -185,12 +174,7 @@ fn locally_bound_fields_keep_their_exact_targets() {
                 ("", &["-Bsymbolic"][..]),
                 ("", &["-Bsymbolic-functions"][..]),
             ] {
-                assert!(compile(
-                    dir.path(),
-                    arch,
-                    "input",
-                    &source(rtype, field, visibility)
-                ));
+                assert!(compile(dir.path(), arch, "input", &source(rtype, field, visibility)));
                 let mut args = vec!["-shared"];
                 args.extend(flags);
                 let output = link(dir.path(), &args, &["input"]);
@@ -213,23 +197,14 @@ fn locally_bound_fields_keep_their_exact_targets() {
 fn moving_images_refuse_absolute_targets_but_keep_debug_differences() {
     for arch in ["riscv32", "riscv64"] {
         let Some(dir) = setup(arch) else { continue };
-        assert!(compile(
-            dir.path(),
-            arch,
-            "absolute",
-            ".globl callee\n.hidden callee\ncallee=0x1010\n"
-        ));
+        assert!(compile(dir.path(), arch, "absolute", ".globl callee\n.hidden callee\ncallee=0x1010\n"));
         for (rtype, field) in FORMS {
-            let source =
-                format!(".text\n.globl caller\ncaller:\n.reloc ., {rtype}, callee\n{field}\nret\n");
+            let source = format!(".text\n.globl caller\ncaller:\n.reloc ., {rtype}, callee\n{field}\nret\n");
             assert!(compile(dir.path(), arch, "input", &source));
             for args in [&["-shared"][..], &["-pie"]] {
                 let output = link(dir.path(), args, &["input", "absolute"]);
                 let stderr = String::from_utf8_lossy(&output.stderr);
-                assert!(
-                    !output.status.success(),
-                    "{arch} {rtype} absolute was accepted"
-                );
+                assert!(!output.status.success(), "{arch} {rtype} absolute was accepted");
                 assert!(stderr.contains(rtype), "{stderr}");
                 assert!(stderr.contains("absolute symbol `callee`"), "{stderr}");
             }
@@ -304,24 +279,15 @@ tls: .word 42
             assert!(out.status.success(), "{arch} partial={partial}: {out:?}");
             let image = dir.path().join("out.elf");
             let first = sym_addr(&image, "first");
-            assert_eq!(
-                first,
-                sym_addr(&image, "second"),
-                "high parts must both be deleted"
-            );
+            assert_eq!(first, sym_addr(&image, "second"), "high parts must both be deleted");
             let code = read_at_va(&image, first, 8);
             let gp = sym_addr(&image, "__global_pointer$");
             for (index, symbol) in ["foo", "bar"].into_iter().enumerate() {
-                let instruction =
-                    u32::from_le_bytes(code[index * 4..index * 4 + 4].try_into().unwrap());
+                let instruction = u32::from_le_bytes(code[index * 4..index * 4 + 4].try_into().unwrap());
                 assert_eq!(instruction & 0x7f, 3, "expected a load");
                 assert_eq!(instruction >> 15 & 31, 3, "expected GP relaxation");
                 let address = gp.wrapping_add_signed(i64::from(instruction as i32 >> 20));
-                assert_eq!(
-                    address,
-                    sym_addr(&image, symbol),
-                    "{arch} partial={partial} {symbol}"
-                );
+                assert_eq!(address, sym_addr(&image, symbol), "{arch} partial={partial} {symbol}");
             }
             let emulator = format!("qemu-{arch}-static");
             if bald_test_support_base::elf_tools::available(&emulator) {
@@ -386,38 +352,16 @@ first_pointer: {field} .rodata.str1.1
             let pointer = read_at_va(&image, sym_addr(&image, "pointer"), width);
             let mut bytes = [0; 8];
             bytes[..width].copy_from_slice(&pointer);
-            assert_eq!(
-                u64::from_le_bytes(bytes),
-                target,
-                "{arch} partial={partial}"
-            );
+            assert_eq!(u64::from_le_bytes(bytes), target, "{arch} partial={partial}");
             let pointer = read_at_va(&image, sym_addr(&image, "first_pointer"), width);
             bytes[..width].copy_from_slice(&pointer);
-            assert_eq!(
-                read_at_va(&image, u64::from_le_bytes(bytes), 10),
-                b"duplicate\0"
-            );
+            assert_eq!(read_at_va(&image, u64::from_le_bytes(bytes), 10), b"duplicate\0");
             let start = sym_addr(&image, "caller");
             let code = read_at_va(&image, start, 16);
-            let words: Vec<_> = code
-                .as_chunks::<4>()
-                .0
-                .iter()
-                .map(|word| u32::from_le_bytes(*word))
-                .collect();
-            let address = |high: u32, low: u32| {
-                i64::from((high & !4095) as i32) + i64::from(low as i32 >> 20)
-            };
-            assert_eq!(
-                address(words[0], words[1]) as u64,
-                target,
-                "{arch} absolute pair"
-            );
-            assert_eq!(
-                (start + 8).wrapping_add_signed(address(words[2], words[3])),
-                target,
-                "{arch} PC-relative pair"
-            );
+            let words: Vec<_> = code.as_chunks::<4>().0.iter().map(|word| u32::from_le_bytes(*word)).collect();
+            let address = |high: u32, low: u32| i64::from((high & !4095) as i32) + i64::from(low as i32 >> 20);
+            assert_eq!(address(words[0], words[1]) as u64, target, "{arch} absolute pair");
+            assert_eq!((start + 8).wrapping_add_signed(address(words[2], words[3])), target, "{arch} PC-relative pair");
         }
     }
 }

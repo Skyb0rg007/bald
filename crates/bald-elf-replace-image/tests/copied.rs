@@ -1,8 +1,8 @@
 use bald_elf_replace_elf::{Elf, RELA_SIZE, Rela, SECTION_SIZE, SYMBOL_SIZE, Section, Symbol};
 use bald_elf_replace_image::Image;
 use bald_elf_types::{
-    R_X86_64_COPY, SHF_ALLOC, SHF_WRITE, SHT_DYNSYM, SHT_NOBITS, SHT_RELA, SHT_STRTAB, SHT_SYMTAB,
-    STB_GLOBAL, STT_OBJECT,
+    R_X86_64_COPY, SHF_ALLOC, SHF_WRITE, SHT_DYNSYM, SHT_NOBITS, SHT_RELA, SHT_STRTAB, SHT_SYMTAB, STB_GLOBAL,
+    STT_OBJECT,
 };
 use rustc_hash::FxHashSet;
 
@@ -29,14 +29,8 @@ fn fixture() -> Vec<u8> {
             at
         })
         .collect();
-    let symbol = Symbol {
-        name: 1,
-        info: STB_GLOBAL << 4 | STT_OBJECT,
-        shndx: 7,
-        value: 0x4008,
-        size: 8,
-        ..Symbol::default()
-    };
+    let symbol =
+        Symbol { name: 1, info: STB_GLOBAL << 4 | STT_OBJECT, shndx: 7, value: 0x4008, size: 8, ..Symbol::default() };
     let mut symbols = vec![0; SYMBOL_SIZE];
     symbols.extend(symbol.encode());
     let mut versions = vec![0; 32];
@@ -53,28 +47,14 @@ fn fixture() -> Vec<u8> {
         (SHT_SYMTAB, symbols, 4, 0, 0, SYMBOL_SIZE),
         (
             SHT_RELA,
-            Rela {
-                offset: 0x4008,
-                sym: 1,
-                kind: R_X86_64_COPY,
-                addend: 0,
-            }
-            .encode()
-            .to_vec(),
+            Rela { offset: 0x4008, sym: 1, kind: R_X86_64_COPY, addend: 0 }.encode().to_vec(),
             3,
             SHF_ALLOC,
             0,
             RELA_SIZE,
         ),
         (SHT_NOBITS, vec![0; 16], 0, SHF_ALLOC | SHF_WRITE, 0x4000, 0),
-        (
-            0x6fff_ffff,
-            [0u16, 2].into_iter().flat_map(u16::to_le_bytes).collect(),
-            3,
-            0,
-            0,
-            2,
-        ),
+        (0x6fff_ffff, [0u16, 2].into_iter().flat_map(u16::to_le_bytes).collect(), 3, 0, 0, 2),
         (0x6fff_fffe, versions, 2, 0, 0, 0),
     ];
     let mut bytes = vec![0; 64 + names.len() * SECTION_SIZE];
@@ -113,9 +93,7 @@ fn copied_data_is_a_definition_with_an_imported_version() {
     let symbol = image.globals(&names())[b"datum".as_slice()].unwrap();
     assert_eq!((symbol.value, symbol.size), (0x4008, 8));
     assert_eq!(
-        image
-            .import_version(image.copied_imports(&names()).unwrap()[b"datum".as_slice()].index)
-            .unwrap(),
+        image.import_version(image.copied_imports(&names()).unwrap()[b"datum".as_slice()].index).unwrap(),
         Some(b"V1".as_slice())
     );
     assert!(image.import_names().contains(b"datum".as_slice()));
@@ -125,11 +103,9 @@ fn copied_data_is_a_definition_with_an_imported_version() {
 
 #[test]
 fn unproved_decorated_symbols_do_not_become_aliases() {
-    for (section, offset, replacement) in [
-        (".gnu.version_r", 24, 0u64),
-        (".symtab", SYMBOL_SIZE + 8, 0x4009),
-        (".symtab", SYMBOL_SIZE + 16, 9),
-    ] {
+    for (section, offset, replacement) in
+        [(".gnu.version_r", 24, 0u64), (".symtab", SYMBOL_SIZE + 8, 0x4009), (".symtab", SYMBOL_SIZE + 16, 9)]
+    {
         let mut bytes = fixture();
         let elf = Elf::parse(&bytes).unwrap();
         let start = elf.sections[elf.find(section.as_bytes()).unwrap()].offset as usize + offset;
@@ -138,13 +114,7 @@ fn unproved_decorated_symbols_do_not_become_aliases() {
         } else {
             bytes[start..start + 8].copy_from_slice(&replacement.to_le_bytes());
         }
-        assert!(
-            Image::parse(&bytes)
-                .unwrap()
-                .globals(&names())
-                .get(b"datum".as_slice())
-                .is_none_or(Option::is_none)
-        );
+        assert!(Image::parse(&bytes).unwrap().globals(&names()).get(b"datum".as_slice()).is_none_or(Option::is_none));
     }
 }
 
@@ -183,8 +153,5 @@ fn duplicate_decorated_definitions_remain_ambiguous() {
     let at = 64 + index * SECTION_SIZE;
     bytes[at..at + SECTION_SIZE].copy_from_slice(&section.encode());
     bytes.extend(symbols);
-    assert_eq!(
-        Image::parse(&bytes).unwrap().globals(&names())[b"datum".as_slice()],
-        None
-    );
+    assert_eq!(Image::parse(&bytes).unwrap().globals(&names())[b"datum".as_slice()], None);
 }

@@ -1,13 +1,7 @@
 use bald_script_parse::parse_linking_for;
 
 fn parse(body: &str, lld: bool) -> bool {
-    parse_linking_for(
-        &format!("SECTIONS {{ .chosen : {{ {body} }} }}"),
-        None,
-        false,
-        lld,
-    )
-    .is_ok()
+    parse_linking_for(&format!("SECTIONS {{ .chosen : {{ {body} }} }}"), None, false, lld).is_ok()
 }
 
 #[test]

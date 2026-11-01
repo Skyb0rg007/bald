@@ -18,10 +18,7 @@ impl Fixture {
             eprintln!("skip: clang or readelf unavailable");
             return None;
         }
-        let t = Self {
-            dir: tempfile::tempdir().unwrap(),
-            bits,
-        };
+        let t = Self { dir: tempfile::tempdir().unwrap(), bits };
         if !t.compiler("probe", ".text\nret\n").status.success() {
             eprintln!("skip: clang RV{bits} assembler unavailable");
             return None;
@@ -34,12 +31,7 @@ impl Fixture {
     }
 
     fn compiler(&self, name: &str, source: &str) -> Output {
-        bald_test_support_incremental::assemble(
-            self.dir.path(),
-            &format!("riscv{}-linux-gnu", self.bits),
-            name,
-            source,
-        )
+        bald_test_support_incremental::assemble(self.dir.path(), &format!("riscv{}-linux-gnu", self.bits), name, source)
     }
 
     fn assembly(&self, name: &str, source: &str) -> PathBuf {
@@ -69,10 +61,7 @@ impl Fixture {
     fn pair(&self, image: &str) -> [u32; 2] {
         let image = self.path(image);
         let code = read_at_va(&image, sym_addr(&image, "_start"), 8);
-        [
-            u32::from_le_bytes(code[..4].try_into().unwrap()),
-            u32::from_le_bytes(code[4..].try_into().unwrap()),
-        ]
+        [u32::from_le_bytes(code[..4].try_into().unwrap()), u32::from_le_bytes(code[4..].try_into().unwrap())]
     }
 }
 
@@ -82,10 +71,8 @@ fn bound_weak_zero_calls_enforce_the_rv64_range_limit() {
     for relocation in ["R_RISCV_CALL", "R_RISCV_CALL_PLT"] {
         for definition in [".globl", ".weak"] {
             for (value, addend) in [(0, 0), (65536, -65536)] {
-                let provider = t.assembly(
-                    "provider",
-                    &format!("{definition} func\n.type func,@function\n.set func,{value}\n"),
-                );
+                let provider =
+                    t.assembly("provider", &format!("{definition} func\n.type func,@function\n.set func,{value}\n"));
                 for weak in [false, true] {
                     let caller = t.caller(relocation, weak, addend);
                     for partial in [false, true] {
@@ -106,10 +93,7 @@ fn bound_weak_zero_calls_enforce_the_rv64_range_limit() {
                                 !out.status.success(),
                                 "{relocation} {definition} weak={weak} partial={partial}: {out:?}"
                             );
-                            assert!(
-                                String::from_utf8_lossy(&out.stderr).contains("range"),
-                                "{out:?}"
-                            );
+                            assert!(String::from_utf8_lossy(&out.stderr).contains("range"), "{out:?}");
                         }
                     }
                 }
@@ -125,15 +109,9 @@ fn resolved_zero_calls_keep_normal_pairs_in_rv32_and_within_rv64_reach() {
             continue;
         };
         for relocation in ["R_RISCV_CALL", "R_RISCV_CALL_PLT"] {
-            let provider = t.assembly(
-                "provider",
-                ".globl func\n.type func,@function\n.set func,0\n",
-            );
-            for start in if bits == 32 {
-                &["-Ttext=0x10000", "-Ttext=0x90000000"][..]
-            } else {
-                &["-Ttext=0x10000"][..]
-            } {
+            let provider = t.assembly("provider", ".globl func\n.type func,@function\n.set func,0\n");
+            for start in if bits == 32 { &["-Ttext=0x10000", "-Ttext=0x90000000"][..] } else { &["-Ttext=0x10000"][..] }
+            {
                 let mut pairs = Vec::new();
                 for weak in [false, true] {
                     let caller = t.caller(relocation, weak, 0);
@@ -142,11 +120,7 @@ fn resolved_zero_calls_keep_normal_pairs_in_rv32_and_within_rv64_reach() {
                     pairs.push(t.pair("exe"));
                 }
                 assert_eq!(pairs[0], pairs[1], "RV{bits} {relocation} {start}");
-                assert_eq!(
-                    pairs[1][1] >> 15 & 31,
-                    5,
-                    "resolved call must retain its base register"
-                );
+                assert_eq!(pairs[1][1] >> 15 & 31, 5, "resolved call must retain its base register");
                 assert_eq!(pairs[1][0] & 4095, 0x297);
                 assert_eq!(pairs[1][1] & 4095, 0xe7);
             }
@@ -170,26 +144,18 @@ fn unresolved_weak_calls_follow_each_driver_policy() {
                 assert_eq!(pair[1] & 0x7fff, 0xe7, "JALR ra");
                 assert!(matches!(pair[1] >> 15 & 31, 0 | 5));
                 let low = (pair[1] as i32 >> 20) as i64;
-                let base = if pair[1] >> 15 & 31 == 0 {
-                    0
-                } else {
-                    0x9000_0000 + (pair[0] & 0xffff_f000) as i32 as i64
-                };
-                let target = if bits == 32 {
-                    (base + low) as u32 as u64
-                } else {
-                    (base + low) as u64
-                };
+                let base =
+                    if pair[1] >> 15 & 31 == 0 { 0 } else { 0x9000_0000 + (pair[0] & 0xffff_f000) as i32 as i64 };
+                let target = if bits == 32 { (base + low) as u32 as u64 } else { (base + low) as u64 };
                 assert_eq!(target, 0, "RV{bits} {relocation} {relaxation}: {pair:x?}");
                 // LLD sends an unresolved weak call back to its own site.
                 let driver = t.path("ld.lld");
                 if !driver.exists() {
                     make_file_link(bald_executable(), &driver).unwrap();
                 }
-                for (name, mut command) in [
-                    ("lld-reference", reference_lld(Flavor::LdLld)),
-                    ("lld-bald", Command::new(&driver)),
-                ] {
+                for (name, mut command) in
+                    [("lld-reference", reference_lld(Flavor::LdLld)), ("lld-bald", Command::new(&driver))]
+                {
                     if name == "lld-bald" {
                         command.arg("--no-fork");
                     }
@@ -202,11 +168,7 @@ fn unresolved_weak_calls_follow_each_driver_policy() {
                         .output()
                         .unwrap();
                     assert!(out.status.success(), "{out:?}");
-                    assert_eq!(
-                        t.pair(name),
-                        [0x297, 0x280e7],
-                        "RV{bits} {relocation} {relaxation}"
-                    );
+                    assert_eq!(t.pair(name), [0x297, 0x280e7], "RV{bits} {relocation} {relaxation}");
                 }
             }
         }

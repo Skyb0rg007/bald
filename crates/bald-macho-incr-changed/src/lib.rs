@@ -82,16 +82,10 @@ pub fn check_archive_imports(
     renamed: &[(String, String)],
     imports: &[String],
 ) -> Result<(), String> {
-    let wanted: Vec<u64> = imports
-        .iter()
-        .map(|name| bald_input_fingerprint::probe_hash(name.as_bytes()))
-        .collect();
+    let wanted: Vec<u64> = imports.iter().map(|name| bald_input_fingerprint::probe_hash(name.as_bytes())).collect();
     for file in snapshot.files.iter().filter(|file| {
         file.archive
-            && (file
-                .members
-                .iter()
-                .any(|m| matches!(m.kind, MemberKind::Unlinked { .. }))
+            && (file.members.iter().any(|m| matches!(m.kind, MemberKind::Unlinked { .. }))
                 || changes.files.iter().any(|c| {
                     let current = renamed
                         .iter()
@@ -100,11 +94,8 @@ pub fn check_archive_imports(
                     c.path == current
                 }))
     }) {
-        let may_provide = |providers: &Providers| {
-            wanted
-                .iter()
-                .any(|key| providers.as_slice().binary_search(key).is_ok())
-        };
+        let may_provide =
+            |providers: &Providers| wanted.iter().any(|key| providers.as_slice().binary_search(key).is_ok());
         let possible = match archives.iter().find(|(path, _)| *path == file.path) {
             Some((_, members)) => members.iter().any(|m| may_provide(&m.providers)),
             None => file.members.iter().any(|m| may_provide(&m.providers)),
@@ -112,10 +103,8 @@ pub fn check_archive_imports(
         if !possible {
             continue;
         }
-        let current = renamed
-            .iter()
-            .find(|(old, _)| *old == file.path)
-            .map_or(file.path.as_str(), |(_, new)| new.as_str());
+        let current =
+            renamed.iter().find(|(old, _)| *old == file.path).map_or(file.path.as_str(), |(_, new)| new.as_str());
         let data = if let Some(changed) = changes.files.iter().find(|c| c.path == current) {
             changed.data
         } else {
@@ -124,14 +113,9 @@ pub fn check_archive_imports(
         };
         let path = context.storage().retain(file.path.clone());
         let thin = data.starts_with(bald_ar::THIN_MAGIC);
-        let members = bald_input_archive::parse_archive_at_path(
-            context,
-            path,
-            std::path::Path::new(current),
-            data,
-            thin,
-        )
-        .map_err(|_| "an archive's current providers cannot be parsed")?;
+        let members =
+            bald_input_archive::parse_archive_at_path(context, path, std::path::Path::new(current), data, thin)
+                .map_err(|_| "an archive's current providers cannot be parsed")?;
         for member in members {
             let defined = bald_macho_input::archive::scan_archive_symbols(member.name, member.data)
                 .map_err(|_| "an archive's current symbols cannot be read")?;
@@ -149,10 +133,7 @@ pub fn check_archive_imports(
                 }
             };
             if found {
-                return Err(
-                    "a newly needed name has an archive provider; selection must be replanned"
-                        .into(),
-                );
+                return Err("a newly needed name has an archive provider; selection must be replanned".into());
             }
         }
     }
@@ -172,26 +153,17 @@ pub fn selected_first(
     for name in defines.iter().filter(|name| needed.contains(name)) {
         let key = bald_input_fingerprint::probe_hash(name.as_bytes());
         let provides = |providers: &Providers| providers.as_slice().contains(&key);
-        let shadowed = snapshot
-            .files
-            .iter()
-            .filter(|file| file.archive)
-            .any(
-                |file| match archives.iter().find(|(path, _)| *path == file.path) {
-                    Some((_, members)) => members.iter().any(|member| {
-                        member
-                            .recorded
-                            .is_some_and(|index| unlinked(&file.members[index].kind))
-                            && provides(&member.providers)
-                    }),
-                    None => (file.members.iter())
-                        .any(|member| unlinked(&member.kind) && provides(&member.providers)),
-                },
-            );
+        let shadowed = snapshot.files.iter().filter(|file| file.archive).any(|file| {
+            match archives.iter().find(|(path, _)| *path == file.path) {
+                Some((_, members)) => members.iter().any(|member| {
+                    member.recorded.is_some_and(|index| unlinked(&file.members[index].kind))
+                        && provides(&member.providers)
+                }),
+                None => (file.members.iter()).any(|member| unlinked(&member.kind) && provides(&member.providers)),
+            }
+        });
         if shadowed {
-            return Err(format!(
-                "{name} is newly needed, and a member the link left out may define it"
-            ));
+            return Err(format!("{name} is newly needed, and a member the link left out may define it"));
         }
     }
     Ok(())
@@ -206,64 +178,45 @@ pub fn changed_objects(
     snapshot: &Snapshot,
     changes: &ForeignChanges,
 ) -> Result<Changes, String> {
-    let index_of = |name: &str| -> Option<usize> {
-        (0..state.object_count()).find(|&index| state.object_name(index) == name)
-    };
+    let index_of =
+        |name: &str| -> Option<usize> { (0..state.object_count()).find(|&index| state.object_name(index) == name) };
     let mut objects = Vec::new();
     let mut removed = Vec::new();
     let mut candidates = Vec::new();
     let mut archives = Vec::new();
     let mut unlinked_defines = rustc_hash::FxHashSet::default();
     let loaded = context.cache_read().loaded().ok_or("no relink cache")?;
-    let incoming = changes
-        .cache
-        .rename
-        .as_ref()
-        .map_or(&[][..], |r| r.renamed.as_slice());
+    let incoming = changes.cache.rename.as_ref().map_or(&[][..], |r| r.renamed.as_slice());
     let aliases = snapshot
         .input_renames(loaded.notes, loaded.notes_off, incoming)
         .ok_or("the snapshot input positions do not match the cache")?;
     if aliases.historical {
-        let paths: rustc_hash::FxHashSet<_> =
-            snapshot.files.iter().map(|f| f.path.as_str()).collect();
-        let archives: rustc_hash::FxHashSet<_> = snapshot
-            .files
-            .iter()
-            .filter(|f| f.archive)
-            .map(|f| f.path.as_str())
-            .collect();
+        let paths: rustc_hash::FxHashSet<_> = snapshot.files.iter().map(|f| f.path.as_str()).collect();
+        let archives: rustc_hash::FxHashSet<_> =
+            snapshot.files.iter().filter(|f| f.archive).map(|f| f.path.as_str()).collect();
         if (0..state.object_count()).any(|index| {
             let name = state.object_name(index);
             !paths.contains(name)
-                && !(name.ends_with(')')
-                    && name
-                        .rmatch_indices('(')
-                        .any(|(at, _)| archives.contains(&name[..at])))
+                && !(name.ends_with(')') && name.rmatch_indices('(').any(|(at, _)| archives.contains(&name[..at])))
         }) {
             return Err("a renamed object's source position was not recorded".into());
         }
     }
     let mut renamed = aliases.paths;
-    let previous: rustc_hash::FxHashMap<_, _> = renamed
-        .iter()
-        .map(|(old, new)| (new.as_str(), old.as_str()))
-        .collect();
+    let previous: rustc_hash::FxHashMap<_, _> = renamed.iter().map(|(old, new)| (new.as_str(), old.as_str())).collect();
     let mut member_renames = Vec::new();
     // An archive can be unchanged while another input is patched. Its linked
     // members must follow a null rename too, both for pulls in this patch and
     // for the state saved for the next one. Per-member renames below override
     // these when a rebuild also changed a member's own name.
     if !renamed.is_empty() {
-        let current: rustc_hash::FxHashMap<_, _> = renamed
-            .iter()
-            .map(|(old, new)| (old.as_str(), new.as_str()))
-            .collect();
+        let current: rustc_hash::FxHashMap<_, _> =
+            renamed.iter().map(|(old, new)| (old.as_str(), new.as_str())).collect();
         for index in 0..state.object_count() {
             let name = state.object_name(index);
             if name.ends_with(')')
-                && let Some((at, new)) = name
-                    .rmatch_indices('(')
-                    .find_map(|(at, _)| Some((at, current.get(&name[..at])?)))
+                && let Some((at, new)) =
+                    name.rmatch_indices('(').find_map(|(at, _)| Some((at, current.get(&name[..at])?)))
             {
                 member_renames.push((name.to_owned(), format!("{new}{}", &name[at..])));
             }
@@ -274,26 +227,16 @@ pub fn changed_objects(
         // rustc deletes the object it writes for each link (symbols.o) as
         // soon as the link returns, before the snapshot is taken: a loose
         // object the state holds is found by its name there.
-        let original = previous
-            .get(changed.path.as_str())
-            .copied()
-            .unwrap_or(&changed.path);
+        let original = previous.get(changed.path.as_str()).copied().unwrap_or(&changed.path);
         let file = (snapshot.files.iter()).find(|file| file.path == original);
         let Some(file) = file else {
             let index = (!data.starts_with(bald_ar::ARCHIVE_MAGIC))
                 .then(|| index_of(&changed.cache_path))
                 .flatten()
                 .ok_or_else(|| {
-                    format!(
-                        "{}, a changed input, is not an object or archive the link recorded",
-                        changed.cache_path
-                    )
+                    format!("{}, a changed input, is not an object or archive the link recorded", changed.cache_path)
                 })?;
-            objects.push(Changed {
-                index,
-                name: changed.path.clone(),
-                data,
-            });
+            objects.push(Changed { index, name: changed.path.clone(), data });
             continue;
         };
         if !file.archive {
@@ -301,11 +244,7 @@ pub fn changed_objects(
                 return Err("a changed object's loading dependencies changed".into());
             }
             let index = index_of(&file.path).ok_or("a changed object was not linked")?;
-            objects.push(Changed {
-                index,
-                name: changed.path.clone(),
-                data,
-            });
+            objects.push(Changed { index, name: changed.path.clone(), data });
             continue;
         }
         if !data.starts_with(bald_ar::ARCHIVE_MAGIC) {
@@ -317,9 +256,7 @@ pub fn changed_objects(
         // Members match by codegen unit (`bald_rustc_unit_name`): a rustc
         // rebuild renames only its per-invocation component. Others match
         // by name. One no recorded member matches is new.
-        let now_names: Vec<String> = (members.iter())
-            .map(|member| member_name(name, member.name))
-            .collect();
+        let now_names: Vec<String> = (members.iter()).map(|member| member_name(name, member.name)).collect();
         let pairs = bald_rustc_unit_name::match_units(
             file.members.iter().map(|member| member.name.as_str()),
             now_names.iter().map(String::as_str),
@@ -332,14 +269,10 @@ pub fn changed_objects(
         let mut matched = vec![false; file.members.len()];
         let hashes: Vec<u64> = {
             use rayon::prelude::*;
-            (members.par_iter())
-                .map(|member| bald_input_fingerprint::probe_hash(member.data))
-                .collect()
+            (members.par_iter()).map(|member| bald_input_fingerprint::probe_hash(member.data)).collect()
         };
         let mut now_members = Vec::with_capacity(members.len());
-        for (((member, hash), now), recorded) in
-            members.iter().zip(hashes).zip(now_names).zip(pairs)
-        {
+        for (((member, hash), now), recorded) in members.iter().zip(hashes).zip(now_names).zip(pairs) {
             // The member's bytes, as a slice of the archive's, which live on.
             let bytes = || -> Result<&'static [u8], String> {
                 let start = (member.data.as_ptr() as usize)
@@ -349,34 +282,28 @@ pub fn changed_objects(
                     .ok_or_else(|| "an archive member lies outside its archive".into())
             };
             let Some(recorded_index) = recorded else {
-                let loading = Loading::of(member.data)
-                    .ok_or("a new member's loading commands cannot be read")?;
+                let loading = Loading::of(member.data).ok_or("a new member's loading commands cannot be read")?;
                 if loading.autolink {
                     return Err("a new archive member has autolink commands".into());
                 }
                 // A new member: a candidate the patch links once needed.
-                let defines: Vec<String> =
-                    bald_macho_input::archive::scan_archive_symbols(member.name, member.data)
-                        .ok()
-                        .flatten()
-                        .ok_or("an archive's new member cannot be read")?
-                        .defined
-                        .iter()
-                        .map(|name| String::from_utf8_lossy(name).into_owned())
-                        .collect();
+                let defines: Vec<String> = bald_macho_input::archive::scan_archive_symbols(member.name, member.data)
+                    .ok()
+                    .flatten()
+                    .ok_or("an archive's new member cannot be read")?
+                    .defined
+                    .iter()
+                    .map(|name| String::from_utf8_lossy(name).into_owned())
+                    .collect();
                 // Selection may take it over the dylib the image binds to.
                 if let Some(name) = defines.iter().find(|name| state.import(name).is_some()) {
-                    return Err(format!(
-                        "an archive's new member defines {name}, which the image imports"
-                    ));
+                    return Err(format!("an archive's new member defines {name}, which the image imports"));
                 }
                 if let Some(name) = defines.iter().find(|name| state.global(name).is_some()) {
-                    return Err(format!(
-                        "an archive's new member defines {name}, which the image defines"
-                    ));
+                    return Err(format!("an archive's new member defines {name}, which the image defines"));
                 }
-                let all_linked = !(file.members.iter())
-                    .any(|member| matches!(member.kind, MemberKind::Unlinked { .. }));
+                let all_linked =
+                    !(file.members.iter()).any(|member| matches!(member.kind, MemberKind::Unlinked { .. }));
                 candidates.push(Candidate {
                     object: Changed {
                         // Numbered when it is linked.
@@ -431,14 +358,11 @@ pub fn changed_objects(
                     current.providers = providers;
                     current.unlinked = Some(now);
                     if now != *symbols {
-                        let defined = bald_macho_input::archive::scan_archive_symbols(
-                            member.name,
-                            member.data,
-                        )
-                        .ok()
-                        .flatten()
-                        .ok_or("an archive member the link left out cannot be read")?
-                        .defined;
+                        let defined = bald_macho_input::archive::scan_archive_symbols(member.name, member.data)
+                            .ok()
+                            .flatten()
+                            .ok_or("an archive member the link left out cannot be read")?
+                            .defined;
                         for name in defined {
                             let name = String::from_utf8_lossy(name);
                             if state.import(&name).is_some() {
@@ -480,14 +404,7 @@ pub fn changed_objects(
     }
     drop(previous);
     renamed.extend(member_renames);
-    Ok(Changes {
-        objects,
-        removed,
-        archives,
-        renamed,
-        unlinked_defines,
-        candidates,
-    })
+    Ok(Changes { objects, removed, archives, renamed, unlinked_defines, candidates })
 }
 
 /// Parse changed inputs and apply the same archive visibility as a full link.
@@ -504,15 +421,9 @@ pub fn parse(
         .collect::<Result<_, _>>()
         .map_err(|error| error.to_string())?;
     for object in &objects {
-        object
-            .validate_platform(platform)
-            .map_err(|error| error.to_string())?;
+        object.validate_platform(platform).map_err(|error| error.to_string())?;
     }
-    if no_inits
-        && let Some(object) = objects
-            .iter()
-            .find(|object| bald_macho_driver_ld64::has_initializer(object))
-    {
+    if no_inits && let Some(object) = objects.iter().find(|object| bald_macho_driver_ld64::has_initializer(object)) {
         return Err(format!("static initializer found in '{}'", object.name));
     }
     bald_macho_driver_ld64::hide_archives(&mut objects, hidden_archives);
@@ -537,10 +448,7 @@ mod tests {
             loading: Loading::UNKNOWN,
             providers,
             kind: if linked {
-                MemberKind::Linked(ObjectRecord {
-                    structure: 0,
-                    sections: Vec::new(),
-                })
+                MemberKind::Linked(ObjectRecord { structure: 0, sections: Vec::new() })
             } else {
                 MemberKind::Unlinked { symbols: 0 }
             },

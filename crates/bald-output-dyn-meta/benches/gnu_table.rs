@@ -18,15 +18,9 @@ fn main() {
     let cached = parts[1] == "cached";
     let iterations: usize = args.get(2).map(|s| s.parse().unwrap()).unwrap_or(100);
     let mut names: Vec<Vec<u8>> = if let Ok(count) = parts[2].parse::<usize>() {
-        (0..count)
-            .map(|i| format!("exported_symbol_{i:08x}").into_bytes())
-            .collect()
+        (0..count).map(|i| format!("exported_symbol_{i:08x}").into_bytes()).collect()
     } else {
-        let bytes = std::fs::read(format!(
-            "target/component-gnu-table-2026-10-24/{}.bin",
-            parts[2]
-        ))
-        .unwrap();
+        let bytes = std::fs::read(format!("target/component-gnu-table-2026-10-24/{}.bin", parts[2])).unwrap();
         let mut rest = bytes.as_slice();
         let mut names = Vec::new();
         while !rest.is_empty() {
@@ -36,35 +30,17 @@ fn main() {
         }
         names
     };
-    let hash = |name: &[u8]| {
-        name.iter().fold(5381u32, |h, &b| {
-            h.wrapping_mul(33).wrapping_add(u32::from(b))
-        })
-    };
+    let hash = |name: &[u8]| name.iter().fold(5381u32, |h, &b| h.wrapping_mul(33).wrapping_add(u32::from(b)));
     let shape = GnuHashShape::new(names.len() as u32, (word * 8) as u32);
     names.sort_by_key(|name| hash(name) % shape.nbucket);
     let mut dynstr = vec![0];
-    let mut symbols = vec![Sym {
-        st_name: 0,
-        st_info: 0,
-        st_other: 0,
-        st_shndx: 0,
-        st_value: 0,
-        st_size: 0,
-    }];
+    let mut symbols = vec![Sym { st_name: 0, st_info: 0, st_other: 0, st_shndx: 0, st_value: 0, st_size: 0 }];
     let mut hashes = Vec::new();
     for name in &names {
         let offset = dynstr.len() as u32;
         dynstr.extend_from_slice(name);
         dynstr.push(0);
-        symbols.push(Sym {
-            st_name: offset,
-            st_info: 0,
-            st_other: 0,
-            st_shndx: 0,
-            st_value: 0,
-            st_size: 0,
-        });
+        symbols.push(Sym { st_name: offset, st_info: 0, st_other: 0, st_shndx: 0, st_value: 0, st_size: 0 });
         hashes.push(DynamicSymbolHash::from((0, hash(name))));
     }
     let size = shape.table_size(names.len() as u32, word as u64) as usize;
@@ -98,13 +74,8 @@ fn main() {
     };
     // Independently assemble the loader-visible header, bloom, buckets and chains.
     let mut expected = vec![0u8; size];
-    let store = |out: &mut [u8], at: usize, value: u32| {
-        out[at..at + 4].copy_from_slice(&value.to_le_bytes())
-    };
-    for (i, value) in [shape.nbucket, 1, shape.mask_words, GNU_HASH_SHIFT2]
-        .into_iter()
-        .enumerate()
-    {
+    let store = |out: &mut [u8], at: usize, value: u32| out[at..at + 4].copy_from_slice(&value.to_le_bytes());
+    for (i, value) in [shape.nbucket, 1, shape.mask_words, GNU_HASH_SHIFT2].into_iter().enumerate() {
         store(&mut expected, i * 4, value);
     }
     let buckets = 16 + word * shape.mask_words as usize;
@@ -127,9 +98,7 @@ fn main() {
     let mut out = vec![0xa5; size];
     write_hash_tables(&mut out, layout, &symbols).unwrap();
     assert_eq!(out, expected);
-    let fingerprint = out
-        .iter()
-        .fold(0u64, |h, &b| h.wrapping_mul(31).wrapping_add(u64::from(b)));
+    let fingerprint = out.iter().fold(0u64, |h, &b| h.wrapping_mul(31).wrapping_add(u64::from(b)));
     let start = Instant::now();
     for _ in 0..iterations {
         write_hash_tables(black_box(&mut out), black_box(layout), black_box(&symbols)).unwrap();

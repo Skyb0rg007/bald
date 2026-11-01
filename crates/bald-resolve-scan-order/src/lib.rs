@@ -39,14 +39,10 @@ impl ScanOrder {
         let mut previous: Option<(&str, u32)> = None;
         for (index, file) in files.iter().enumerate() {
             let archive = match file.extraction_view() {
-                ExtractionView::Summary {
-                    name, lazy: true, ..
-                } => name
-                    .get(..file.archive_name_len() as usize)
-                    .filter(|archive| !archive.is_empty()),
-                ExtractionView::Object(_)
-                | ExtractionView::Summary { .. }
-                | ExtractionView::Dso(_) => None,
+                ExtractionView::Summary { name, lazy: true, .. } => {
+                    name.get(..file.archive_name_len() as usize).filter(|archive| !archive.is_empty())
+                }
+                ExtractionView::Object(_) | ExtractionView::Summary { .. } | ExtractionView::Dso(_) => None,
             };
             let archive = archive.map(|archive| (archive, rank[index]));
             match (archive, previous) {
@@ -62,10 +58,8 @@ impl ScanOrder {
                 explicit_groups[index / 64] |= 1 << (index % 64);
             }
         }
-        let read_until = files
-            .iter()
-            .any(|file| file.read_until() > file.rank())
-            .then(|| files.iter().map(T::read_until).collect());
+        let read_until =
+            files.iter().any(|file| file.read_until() > file.rank()).then(|| files.iter().map(T::read_until).collect());
         Self {
             read_until,
             explicit_groups,
@@ -131,10 +125,7 @@ impl ScanOrder {
             provider < referrer
         } else {
             self.backward(provider, referrer)
-                && self
-                    .read_until
-                    .as_ref()
-                    .is_none_or(|until| until[provider] <= self.rank[referrer])
+                && self.read_until.as_ref().is_none_or(|until| until[provider] <= self.rank[referrer])
         }
     }
 
@@ -155,11 +146,7 @@ impl ScanOrder {
         }
         let (rank, from) = (self.rank[input], self.rank[referrer]);
         let class = if rank == from {
-            if input >= referrer || self.start[input] == self.start[referrer] {
-                0
-            } else {
-                1
-            }
+            if input >= referrer || self.start[input] == self.start[referrer] { 0 } else { 1 }
         } else if rank > from {
             2
         } else {
@@ -174,17 +161,12 @@ impl ScanOrder {
         !self.explicit_groups.is_empty()
     }
     pub fn grouped(&self, input: usize) -> bool {
-        if self
-            .explicit_groups
-            .get(input / 64)
-            .is_some_and(|bits| bits & (1 << (input % 64)) != 0)
-        {
+        if self.explicit_groups.get(input / 64).is_some_and(|bits| bits & (1 << (input % 64)) != 0) {
             return true;
         }
         let (start, rank) = (self.start[input], self.rank[input]);
         let end = (input..self.rank.len()).find(|&next| self.start[next] != start);
-        (start > 0 && self.rank[start as usize - 1] == rank)
-            || end.is_some_and(|end| self.rank[end] == rank)
+        (start > 0 && self.rank[start as usize - 1] == rank) || end.is_some_and(|end| self.rank[end] == rank)
     }
 
     /// Whether group-rescan bookkeeping might be needed. Monotone ranks
@@ -212,29 +194,17 @@ impl ScanOrder {
     /// group's first pass.
     #[inline]
     pub fn read(&self, input: usize) -> Visit {
-        Visit {
-            rank: self.rank[input],
-            pass: 0,
-            archive: self.start[input],
-        }
+        Visit { rank: self.rank[input], pass: 0, archive: self.start[input] }
     }
 
     /// A script boundary, including the closing edge of a group and end of input.
     pub fn boundary(&self, input: usize, group: Option<usize>) -> Visit {
         if let Some(group) = group.filter(|&group| group < self.inputs()) {
-            Visit {
-                rank: self.rank[group],
-                pass: 0,
-                archive: input as u32,
-            }
+            Visit { rank: self.rank[group], pass: 0, archive: input as u32 }
         } else if input < self.inputs() {
             self.read(input)
         } else {
-            Visit {
-                rank: u32::MAX,
-                pass: u32::MAX,
-                archive: u32::MAX,
-            }
+            Visit { rank: u32::MAX, pass: u32::MAX, archive: u32::MAX }
         }
     }
 
@@ -246,16 +216,8 @@ impl ScanOrder {
     pub fn next_visit(&self, input: usize, from: Visit) -> Visit {
         let (rank, archive) = (self.rank[input], self.start[input]);
         match rank.cmp(&from.rank) {
-            std::cmp::Ordering::Greater => Visit {
-                rank,
-                pass: 0,
-                archive,
-            },
-            std::cmp::Ordering::Equal => Visit {
-                rank,
-                pass: from.pass + u32::from(archive < from.archive),
-                archive,
-            },
+            std::cmp::Ordering::Greater => Visit { rank, pass: 0, archive },
+            std::cmp::Ordering::Equal => Visit { rank, pass: from.pass + u32::from(archive < from.archive), archive },
             std::cmp::Ordering::Less => from,
         }
     }
@@ -265,18 +227,9 @@ impl ScanOrder {
     /// of the same archive before `extracted` waits for the next sweep of
     /// the archive's map, as GNU ld walks it again until nothing changes.
     #[inline]
-    pub fn next_sweep(
-        &self,
-        input: usize,
-        (from, sweep): (Visit, u32),
-        extracted: usize,
-    ) -> (Visit, u32) {
+    pub fn next_sweep(&self, input: usize, (from, sweep): (Visit, u32), extracted: usize) -> (Visit, u32) {
         let next = self.next_visit(input, from);
-        let sweep = if next == from {
-            sweep + u32::from(input < extracted)
-        } else {
-            0
-        };
+        let sweep = if next == from { sweep + u32::from(input < extracted) } else { 0 };
         (next, sweep)
     }
 }
@@ -292,10 +245,7 @@ pub struct Visit {
 
 impl Visit {
     pub fn next_group_pass(self) -> Self {
-        Self {
-            pass: self.pass + 1,
-            ..self
-        }
+        Self { pass: self.pass + 1, ..self }
     }
     /// The group rank and its pass number.
     pub fn group_pass(self) -> (u32, u32) {
@@ -315,14 +265,7 @@ impl Visit {
     /// Recover every visit field and sweep from their exact ordering key.
     #[inline]
     pub fn from_sweep_key(key: u128) -> (Self, u32) {
-        (
-            Self {
-                rank: (key >> 96) as u32,
-                pass: (key >> 64) as u32,
-                archive: (key >> 32) as u32,
-            },
-            key as u32,
-        )
+        (Self { rank: (key >> 96) as u32, pass: (key >> 64) as u32, archive: (key >> 32) as u32 }, key as u32)
     }
 }
 

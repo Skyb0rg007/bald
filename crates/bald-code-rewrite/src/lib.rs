@@ -48,9 +48,7 @@ impl LandingPads {
         for (&(offset, enabled), raw) in self.sites.iter().zip(observed) {
             if enabled && *raw == self.kind.pad() {
                 let at = usize::try_from(offset).ok()?;
-                image
-                    .get_mut(at..at.checked_add(4)?)?
-                    .copy_from_slice(&self.kind.nop());
+                image.get_mut(at..at.checked_add(4)?)?.copy_from_slice(&self.kind.nop());
             }
         }
         Some(())

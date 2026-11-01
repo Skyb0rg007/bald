@@ -9,11 +9,7 @@ pub struct SectionSnapshot {
 }
 impl SectionSnapshot {
     pub const fn new(address: u64, load_address: u64, size: u64) -> Self {
-        Self {
-            address,
-            load_address,
-            size,
-        }
+        Self { address, load_address, size }
     }
 }
 const _: [(); 24] = [(); std::mem::size_of::<SectionSnapshot>()];
@@ -22,20 +18,12 @@ const _: [(); 24] = [(); std::mem::size_of::<SectionSnapshot>()];
 #[expect(clippy::wildcard_enum_match_arm)]
 pub fn made_sections(arch: bald_elf_types::Arch) -> &'static [(&'static [u8], u64)] {
     match arch {
-        bald_elf_types::Arch::X86_64 => &[
-            (b".got", 8),
-            (b".got.plt", 8),
-            (b".igot.plt", 8),
-            (b".iplt", 1),
-            (b".rela.dyn", 8),
-        ],
-        bald_elf_types::Arch::X86 => &[
-            (b".got", 4),
-            (b".got.plt", 4),
-            (b".igot.plt", 4),
-            (b".iplt", 1),
-            (b".rel.dyn", 4),
-        ],
+        bald_elf_types::Arch::X86_64 => {
+            &[(b".got", 8), (b".got.plt", 8), (b".igot.plt", 8), (b".iplt", 1), (b".rela.dyn", 8)]
+        }
+        bald_elf_types::Arch::X86 => {
+            &[(b".got", 4), (b".got.plt", 4), (b".igot.plt", 4), (b".iplt", 1), (b".rel.dyn", 4)]
+        }
         _ => &[],
     }
 }
@@ -86,23 +74,15 @@ pub struct LoadTracking {
 }
 
 impl LoadTracking {
-    pub fn record(
-        &mut self,
-        section: usize,
-        region: Option<usize>,
-        output: &bald_layout_merge_types::OutputSection,
-    ) {
+    pub fn record(&mut self, section: usize, region: Option<usize>, output: &bald_layout_merge_types::OutputSection) {
         if self.last.len() != 1 {
-            self.assigned
-                .resize(self.assigned.len().max(section + 1), None);
+            self.assigned.resize(self.assigned.len().max(section + 1), None);
             self.assigned[section] = region;
         }
         if self.lld_insert && output.size != 0 && output.flags & bald_elf_types::SHF_ALLOC != 0 {
             self.recent.resize(self.last.len(), None);
-            self.recent[region.map_or(0, |index| index + 1)] = Some((
-                output.perm(),
-                self.previous.is_some_and(|(_, load)| load.is_some()),
-            ));
+            self.recent[region.map_or(0, |index| index + 1)] =
+                Some((output.perm(), self.previous.is_some_and(|(_, load)| load.is_some())));
         }
     }
     pub fn new(regions: usize, lld_insert: bool) -> Self {

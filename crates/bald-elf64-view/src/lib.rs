@@ -50,26 +50,19 @@ impl fmt::Display for Error {
                 write!(f, "unsupported ELF data encoding {encoding}")
             }
             Self::SectionTableOffsetTooLarge => f.write_str("section table offset is too large"),
-            Self::InvalidSectionHeaderSize(actual) => write!(
-                f,
-                "invalid ELF64 section header entry size {actual} (expected {ELF64_SECTION_HEADER_SIZE})"
-            ),
-            Self::ExtendedSectionCountMissing => {
-                f.write_str("extended section count is missing section header 0")
+            Self::InvalidSectionHeaderSize(actual) => {
+                write!(f, "invalid ELF64 section header entry size {actual} (expected {ELF64_SECTION_HEADER_SIZE})")
             }
+            Self::ExtendedSectionCountMissing => f.write_str("extended section count is missing section header 0"),
             Self::SectionCountTooLarge => f.write_str("section count is too large"),
             Self::SectionHeadersOutOfBounds => f.write_str("section headers out of bounds"),
-            Self::SectionNameIndexOutOfBounds { index, count } => write!(
-                f,
-                "section-name string-table index {index} is outside {count} sections"
-            ),
-            Self::SectionNameTableNotStringTable(actual) => write!(
-                f,
-                "section-name string table has type {actual} (expected SHT_STRTAB)"
-            ),
-            Self::SectionNameTableOutOfBounds => {
-                f.write_str("section-name string table is out of bounds")
+            Self::SectionNameIndexOutOfBounds { index, count } => {
+                write!(f, "section-name string-table index {index} is outside {count} sections")
             }
+            Self::SectionNameTableNotStringTable(actual) => {
+                write!(f, "section-name string table has type {actual} (expected SHT_STRTAB)")
+            }
+            Self::SectionNameTableOutOfBounds => f.write_str("section-name string table is out of bounds"),
             Self::InvalidSectionNameTable => {
                 f.write_str("section-name string table must begin and end with a NUL byte")
             }
@@ -155,15 +148,11 @@ impl fmt::Display for SymbolTableError {
         match *self {
             Self::OffsetTooLarge => f.write_str("symbol table offset is too large"),
             Self::SizeTooLarge => f.write_str("symbol table size is too large"),
-            Self::InvalidEntrySize(actual) => write!(
-                f,
-                "invalid symbol table entry size {actual} (expected {})",
-                std::mem::size_of::<Sym>()
-            ),
-            Self::PartialEntry => f.write_str("symbol table is not a whole number of entries"),
-            Self::FirstGlobalOutOfRange => {
-                f.write_str("symbol table first-global index out of range")
+            Self::InvalidEntrySize(actual) => {
+                write!(f, "invalid symbol table entry size {actual} (expected {})", std::mem::size_of::<Sym>())
             }
+            Self::PartialEntry => f.write_str("symbol table is not a whole number of entries"),
+            Self::FirstGlobalOutOfRange => f.write_str("symbol table first-global index out of range"),
             Self::OutOfBounds => f.write_str("symbol table out of bounds"),
         }
     }
@@ -210,8 +199,7 @@ pub struct SymbolTable<'a> {
 
 impl<'a> SymbolTable<'a> {
     pub fn parse(data: &'a [u8], section: SectionHeader<'_>) -> Result<Self, SymbolTableError> {
-        let offset =
-            usize::try_from(section.offset()).map_err(|_| SymbolTableError::OffsetTooLarge)?;
+        let offset = usize::try_from(section.offset()).map_err(|_| SymbolTableError::OffsetTooLarge)?;
         let size = usize::try_from(section.size()).map_err(|_| SymbolTableError::SizeTooLarge)?;
         let entry_size = section.entry_size();
         if entry_size != std::mem::size_of::<Sym>() as u64 {
@@ -225,12 +213,8 @@ impl<'a> SymbolTable<'a> {
         if first_global > count {
             return Err(SymbolTableError::FirstGlobalOutOfRange);
         }
-        let records =
-            FixedRecordTable::new(data, offset, count).ok_or(SymbolTableError::OutOfBounds)?;
-        Ok(Self {
-            records,
-            first_global,
-        })
+        let records = FixedRecordTable::new(data, offset, count).ok_or(SymbolTableError::OutOfBounds)?;
+        Ok(Self { records, first_global })
     }
 
     #[inline(always)]
@@ -240,10 +224,7 @@ impl<'a> SymbolTable<'a> {
 
     #[inline(always)]
     pub fn globals(self) -> impl ExactSizeIterator<Item = Symbol<'a>> {
-        self.records
-            .iter()
-            .skip(self.first_global)
-            .map(|record| Symbol { record })
+        self.records.iter().skip(self.first_global).map(|record| Symbol { record })
     }
 }
 
@@ -289,38 +270,32 @@ impl<'a> Elf64View<'a> {
             return Err(Error::SectionHeadersOutOfBounds);
         }
         let section_count = if encoded_count == 0 && shoff != 0 {
-            let first = FixedRecord::<ELF64_SECTION_HEADER_SIZE>::at(data, shoff)
-                .ok_or(Error::ExtendedSectionCountMissing)?;
+            let first =
+                FixedRecord::<ELF64_SECTION_HEADER_SIZE>::at(data, shoff).ok_or(Error::ExtendedSectionCountMissing)?;
             let count = first.u64_le::<32>();
             usize::try_from(count).map_err(|_| Error::SectionCountTooLarge)?
         } else {
             encoded_count as usize
         };
-        let section_headers = FixedRecordTable::new(data, shoff, section_count)
-            .ok_or(Error::SectionHeadersOutOfBounds)?;
+        let section_headers =
+            FixedRecordTable::new(data, shoff, section_count).ok_or(Error::SectionHeadersOutOfBounds)?;
 
         let encoded_name_index = header.u16_le::<0x3e>();
         let section_name_index = if encoded_name_index == SHN_XINDEX {
-            section_headers
-                .get(0)
-                .map(|first| first.u32_le::<40>() as usize)
-                .unwrap_or(0)
+            section_headers.get(0).map(|first| first.u32_le::<40>() as usize).unwrap_or(0)
         } else {
             encoded_name_index as usize
         };
         let section_names = if section_name_index == 0 {
             &b"\0"[..]
         } else {
-            let name_header = SectionHeader::new(section_headers.get(section_name_index).ok_or(
-                Error::SectionNameIndexOutOfBounds {
-                    index: section_name_index,
-                    count: section_count,
-                },
-            )?);
+            let name_header = SectionHeader::new(
+                section_headers
+                    .get(section_name_index)
+                    .ok_or(Error::SectionNameIndexOutOfBounds { index: section_name_index, count: section_count })?,
+            );
             if name_header.section_type() != SHT_STRTAB {
-                return Err(Error::SectionNameTableNotStringTable(
-                    name_header.section_type(),
-                ));
+                return Err(Error::SectionNameTableNotStringTable(name_header.section_type()));
             }
             let section_names = name_header
                 .file_range(data.len())
@@ -392,11 +367,7 @@ impl<'a> Elf64View<'a> {
 /// Choose the companion linked to the first symbol table, even if companions
 /// precede their tables. Once the primary table is known, other owners lose.
 #[inline]
-pub fn select_symtab_companion(
-    primary: Option<usize>,
-    current: Option<usize>,
-    candidate: usize,
-) -> bool {
+pub fn select_symtab_companion(primary: Option<usize>, current: Option<usize>, candidate: usize) -> bool {
     match primary {
         Some(index) => candidate == index && current != Some(index),
         None => current.is_none_or(|index| candidate < index),
@@ -427,10 +398,8 @@ mod tests {
         let names_header = SHOFF + usize::from(name_index) * ELF64_SECTION_HEADER_SIZE;
         data[names_header..names_header + 4].copy_from_slice(&7u32.to_le_bytes());
         data[names_header + 4..names_header + 8].copy_from_slice(&SHT_STRTAB.to_le_bytes());
-        data[names_header + 24..names_header + 32]
-            .copy_from_slice(&(name_offset as u64).to_le_bytes());
-        data[names_header + 32..names_header + 40]
-            .copy_from_slice(&(names.len() as u64).to_le_bytes());
+        data[names_header + 24..names_header + 32].copy_from_slice(&(name_offset as u64).to_le_bytes());
+        data[names_header + 32..names_header + 40].copy_from_slice(&(names.len() as u64).to_le_bytes());
         data[name_offset..].copy_from_slice(names);
         data
     }
@@ -445,10 +414,7 @@ mod tests {
         assert_eq!(view.object_type(), 1);
         assert_eq!(view.machine(), 62);
         assert_eq!(view.section_count(), 3);
-        assert_eq!(
-            view.section_name(view.section(1).unwrap()),
-            Some(&b".text"[..])
-        );
+        assert_eq!(view.section_name(view.section(1).unwrap()), Some(&b".text"[..]));
     }
 
     #[test]
@@ -467,17 +433,11 @@ mod tests {
     fn rejects_partial_tables_and_bad_name_ranges() {
         let mut data = elf(2, 1);
         data.truncate(SHOFF + ELF64_SECTION_HEADER_SIZE + 7);
-        assert_eq!(
-            Elf64View::parse(&data).err(),
-            Some(Error::SectionHeadersOutOfBounds)
-        );
+        assert_eq!(Elf64View::parse(&data).err(), Some(Error::SectionHeadersOutOfBounds));
 
         let mut data = elf(2, 1);
         let names_header = SHOFF + ELF64_SECTION_HEADER_SIZE;
         data[names_header + 32..names_header + 40].copy_from_slice(&u64::MAX.to_le_bytes());
-        assert_eq!(
-            Elf64View::parse(&data).err(),
-            Some(Error::SectionNameTableOutOfBounds)
-        );
+        assert_eq!(Elf64View::parse(&data).err(), Some(Error::SectionNameTableOutOfBounds));
     }
 }

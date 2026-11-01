@@ -10,12 +10,7 @@ pub fn virtual_input(case: &str) -> String {
         "nul" => "A\0B/C.NATVIS".into(),
         _ => {
             let length: usize = case.parse().unwrap();
-            "Directory/VIEW.Natvis"
-                .bytes()
-                .cycle()
-                .take(length)
-                .map(char::from)
-                .collect()
+            "Directory/VIEW.Natvis".bytes().cycle().take(length).map(char::from).collect()
         }
     }
 }

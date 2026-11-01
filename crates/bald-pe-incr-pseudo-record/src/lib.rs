@@ -13,33 +13,21 @@ pub fn record(
     states: &[bald_pe_incr_model::ObjectState],
 ) -> Option<Vec<u8>> {
     let mut declarations = std::collections::BTreeMap::new();
-    for (&from, &to) in prepared
-        .coff_weak_by_source
-        .iter()
-        .chain(&prepared.alternate_by_source)
-    {
+    for (&from, &to) in prepared.coff_weak_by_source.iter().chain(&prepared.alternate_by_source) {
         declarations.entry(from).or_insert(to);
     }
-    for &(from, to) in prepared
-        .directive_aliases
-        .iter()
-        .chain(&prepared.weak_aliases)
-    {
+    for &(from, to) in prepared.directive_aliases.iter().chain(&prepared.weak_aliases) {
         declarations.entry(from).or_insert(to);
     }
     let bytes = bald_pe_incr_pseudo_state::candidates::record(
         bytes,
-        candidates
-            .iter()
-            .map(|(base, import, name)| (*base, *import, name.as_slice())),
+        candidates.iter().map(|(base, import, name)| (*base, *import, name.as_slice())),
         std::iter::empty(),
         std::iter::empty(),
     )?;
     let bytes = bald_pe_incr_pseudo_state::candidates::declarations(
         &bytes,
-        declarations
-            .into_iter()
-            .map(|(from, to)| (symbol_key(from), symbol_key(to))),
+        declarations.into_iter().map(|(from, to)| (symbol_key(from), symbol_key(to))),
     )?;
     let active: Vec<_> = opts
         .auto_import_symbols
@@ -51,9 +39,7 @@ pub fn record(
         .collect();
     let bytes = bald_pe_incr_pseudo_state::candidates::record(
         &bytes,
-        candidates
-            .iter()
-            .map(|(base, key, name)| (*base, *key, name.as_slice())),
+        candidates.iter().map(|(base, key, name)| (*base, *key, name.as_slice())),
         prepared
             .forced_symbols
             .iter()
@@ -112,18 +98,15 @@ pub fn record(
             Some((u32::try_from(owner).ok()?, names))
         })
         .collect::<Option<std::collections::BTreeMap<_, _>>>()?;
-    let bytes = view.rebind_scopes(&bald_pe_incr_pseudo_scopes::record(
-        u32::try_from(objects.len()).ok()?,
-        scopes,
-    )?)?;
+    let bytes = view.rebind_scopes(&bald_pe_incr_pseudo_scopes::record(u32::try_from(objects.len()).ok()?, scopes)?)?;
     let view = bald_pe_incr_pseudo_state::View::parse(&bytes)?;
     // Dormant declarations can already follow a real COMMON/ABS provider.
     // Preserve that generated ownership when no real source overrides them;
     // later native additions/removals use the same ownership lifecycle.
     if !real.iter().any(|&base| {
-        view.aliases().for_base(base).any(|alias| {
-            !alias.owned && alias.source != alias.base && !real.contains(&alias.source)
-        })
+        view.aliases()
+            .for_base(base)
+            .any(|alias| !alias.owned && alias.source != alias.base && !real.contains(&alias.source))
     }) {
         return Some(bytes);
     }
@@ -131,10 +114,7 @@ pub fn record(
         .aliases()
         .rows()
         .map(|mut alias| {
-            if alias.source != alias.base
-                && real.contains(&alias.base)
-                && !real.contains(&alias.source)
-            {
+            if alias.source != alias.base && real.contains(&alias.base) && !real.contains(&alias.source) {
                 alias.owned = true;
             }
             alias

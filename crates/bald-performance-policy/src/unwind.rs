@@ -9,9 +9,7 @@ pub struct UnwindPolicy {
 // per-section vectors, which repays itself on Chrome-sized debug links
 // (2.04 s -> 1.84 s of layout); a few thousand small objects' records are
 // cheaper in the one serial pass.
-pub const PRODUCTION: UnwindPolicy = UnwindPolicy {
-    parallel_min_records: 1 << 16,
-};
+pub const PRODUCTION: UnwindPolicy = UnwindPolicy { parallel_min_records: 1 << 16 };
 
 impl UnwindPolicy {
     #[inline]

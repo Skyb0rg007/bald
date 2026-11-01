@@ -24,10 +24,7 @@ pub fn grow(
     let mut interrupted: FxHashMap<GlobalId, Vec<(usize, usize, Event)>> = FxHashMap::default();
     for history in &resolution.positional_history {
         if let PositionalHistory::WeakDefinition { global, .. } = *history
-            && matches!(
-                resolution.globals[global.index()].def,
-                Definition::Common { .. }
-            )
+            && matches!(resolution.globals[global.index()].def, Definition::Common { .. })
         {
             interrupted.entry(global).or_default();
         }
@@ -41,10 +38,7 @@ pub fn grow(
             for (index, dso) in dsos.iter().enumerate() {
                 if let Some(symbol) = dso.definition(global.name) {
                     events.push((
-                        super::replay::position(
-                            dso_positions.get(index).copied().unwrap_or(index),
-                            arrivals,
-                        ),
+                        super::replay::position(dso_positions.get(index).copied().unwrap_or(index), arrivals),
                         0,
                         Event::Shared(symbol.size),
                     ));
@@ -62,17 +56,8 @@ pub fn grow(
         return;
     }
     for (file_index, file) in files.iter().enumerate() {
-        let at = super::replay::position(
-            file_positions
-                .get(file_index)
-                .copied()
-                .unwrap_or(file_index),
-            arrivals,
-        );
-        for (symbol, id) in file.symbols[file.first_global..]
-            .iter()
-            .zip(resolution.file_globals[file_index].iter())
-        {
+        let at = super::replay::position(file_positions.get(file_index).copied().unwrap_or(file_index), arrivals);
+        for (symbol, id) in file.symbols[file.first_global..].iter().zip(resolution.file_globals[file_index].iter()) {
             let Some(events) = interrupted.get_mut(id) else {
                 continue;
             };
@@ -89,9 +74,7 @@ pub fn grow(
         for (_, _, event) in events {
             state = match (state, event) {
                 (State::Empty, Event::Shared(size)) => State::Shared(size),
-                (State::Common(old), Event::Shared(size) | Event::Common(size)) => {
-                    State::Common(old.max(size))
-                }
+                (State::Common(old), Event::Shared(size) | Event::Common(size)) => State::Common(old.max(size)),
                 (State::Shared(old), Event::Common(size)) => State::Common(old.max(size)),
                 (State::Weak | State::Empty, Event::Common(size)) => State::Common(size),
                 (State::Empty | State::Shared(_), Event::Weak) => State::Weak,

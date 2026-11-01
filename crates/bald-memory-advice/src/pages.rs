@@ -8,11 +8,7 @@ pub fn input_discard_chunks(mut ranges: Vec<(usize, usize)>, page: usize) -> Vec
             if len == 0 || start % page != 0 {
                 continue;
             }
-            let Some(end) = len
-                .div_ceil(page)
-                .checked_mul(page)
-                .and_then(|len| start.checked_add(len))
-            else {
+            let Some(end) = len.div_ceil(page).checked_mul(page).and_then(|len| start.checked_add(len)) else {
                 continue;
             };
             if let Some((base, bytes)) = merged.last_mut()
@@ -29,11 +25,7 @@ pub fn input_discard_chunks(mut ranges: Vec<(usize, usize)>, page: usize) -> Vec
     const CHUNK: usize = 32 << 20;
     ranges
         .into_iter()
-        .flat_map(|(start, len)| {
-            (0..len)
-                .step_by(CHUNK)
-                .map(move |offset| (start + offset, (len - offset).min(CHUNK)))
-        })
+        .flat_map(|(start, len)| (0..len).step_by(CHUNK).map(move |offset| (start + offset, (len - offset).min(CHUNK))))
         .collect()
 }
 

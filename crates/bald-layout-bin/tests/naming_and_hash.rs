@@ -31,14 +31,8 @@ fn output_name_dispatch_preserves_prefix_rules() {
     for &(input, expected) in cases {
         assert_eq!(output_name(input), expected, "{input:?}");
     }
-    assert_eq!(
-        output_name_from("ordinary.o", b".ctors.101"),
-        b".init_array"
-    );
-    assert_eq!(
-        output_name_from("ordinary.o", b".dtors.101"),
-        b".fini_array"
-    );
+    assert_eq!(output_name_from("ordinary.o", b".ctors.101"), b".init_array");
+    assert_eq!(output_name_from("ordinary.o", b".dtors.101"), b".fini_array");
     assert_eq!(output_name_from("crtbegin.o", b".ctors"), b".ctors");
     assert_eq!(output_name_from("lib.a(crtendS.o)", b".dtors"), b".dtors");
 }

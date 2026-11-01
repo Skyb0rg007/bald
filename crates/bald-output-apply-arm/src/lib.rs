@@ -14,19 +14,17 @@ use anyhow::Result;
 
 use bald_elf_arm::encode::write as encode;
 use bald_elf_arm::{
-    Field, R_ARM_BASE_PREL, R_ARM_CALL, R_ARM_GOT_BREL, R_ARM_GOT_PREL, R_ARM_GOTOFF32,
-    R_ARM_JUMP24, R_ARM_MOVT_ABS, R_ARM_MOVT_PREL, R_ARM_MOVW_ABS_NC, R_ARM_MOVW_PREL_NC,
-    R_ARM_NONE, R_ARM_PLT32, R_ARM_PREL31, R_ARM_REL32, R_ARM_TARGET1, R_ARM_TARGET2,
-    R_ARM_THM_CALL, R_ARM_THM_JUMP8, R_ARM_THM_JUMP11, R_ARM_THM_JUMP19, R_ARM_THM_JUMP24,
-    R_ARM_THM_MOVT_ABS, R_ARM_THM_MOVT_PREL, R_ARM_THM_MOVW_ABS_NC, R_ARM_THM_MOVW_PREL_NC,
-    R_ARM_THM_TLS_CALL, R_ARM_TLS_CALL, R_ARM_TLS_GD32, R_ARM_TLS_GOTDESC, R_ARM_TLS_IE32,
-    R_ARM_TLS_LDM32, R_ARM_TLS_LDO32, R_ARM_TLS_LE32, R_ARM_V4BX, load, store,
+    Field, R_ARM_BASE_PREL, R_ARM_CALL, R_ARM_GOT_BREL, R_ARM_GOT_PREL, R_ARM_GOTOFF32, R_ARM_JUMP24, R_ARM_MOVT_ABS,
+    R_ARM_MOVT_PREL, R_ARM_MOVW_ABS_NC, R_ARM_MOVW_PREL_NC, R_ARM_NONE, R_ARM_PLT32, R_ARM_PREL31, R_ARM_REL32,
+    R_ARM_TARGET1, R_ARM_TARGET2, R_ARM_THM_CALL, R_ARM_THM_JUMP8, R_ARM_THM_JUMP11, R_ARM_THM_JUMP19,
+    R_ARM_THM_JUMP24, R_ARM_THM_MOVT_ABS, R_ARM_THM_MOVT_PREL, R_ARM_THM_MOVW_ABS_NC, R_ARM_THM_MOVW_PREL_NC,
+    R_ARM_THM_TLS_CALL, R_ARM_TLS_CALL, R_ARM_TLS_GD32, R_ARM_TLS_GOTDESC, R_ARM_TLS_IE32, R_ARM_TLS_LDM32,
+    R_ARM_TLS_LDO32, R_ARM_TLS_LE32, R_ARM_V4BX, load, store,
 };
 use bald_elf_arm::{R_ARM_ABS8, R_ARM_ABS16, R_ARM_THM_ALU_ABS_G0_NC, R_ARM_THM_ALU_ABS_G3_NC};
 use bald_elf_arm::{
-    R_ARM_ALU_PC_G0_NC, R_ARM_ALU_PC_G2, R_ARM_LDR_PC_G0, R_ARM_LDR_PC_G1, R_ARM_LDR_PC_G2,
-    R_ARM_LDRS_PC_G0, R_ARM_LDRS_PC_G2, R_ARM_PC24, R_ARM_THM_ALU_PREL_11_0, R_ARM_THM_PC8,
-    R_ARM_THM_PC12,
+    R_ARM_ALU_PC_G0_NC, R_ARM_ALU_PC_G2, R_ARM_LDR_PC_G0, R_ARM_LDR_PC_G1, R_ARM_LDR_PC_G2, R_ARM_LDRS_PC_G0,
+    R_ARM_LDRS_PC_G2, R_ARM_PC24, R_ARM_THM_ALU_PREL_11_0, R_ARM_THM_PC8, R_ARM_THM_PC12,
 };
 use bald_elf_arm_pc::{PcField, group_residual};
 use bald_elf_types::R_ARM_ABS32;
@@ -41,11 +39,9 @@ const THUMB_NOP: u32 = 0xbf00;
 pub fn undefined_relative_weak(rtype: u32, place: i64) -> Option<i64> {
     match rtype {
         R_ARM_THM_PC8 | R_ARM_THM_PC12 | R_ARM_THM_ALU_PREL_11_0 => Some(place & !3),
-        R_ARM_REL32
-        | R_ARM_MOVW_PREL_NC
-        | R_ARM_MOVT_PREL
-        | R_ARM_THM_MOVW_PREL_NC
-        | R_ARM_THM_MOVT_PREL => Some(place),
+        R_ARM_REL32 | R_ARM_MOVW_PREL_NC | R_ARM_MOVT_PREL | R_ARM_THM_MOVW_PREL_NC | R_ARM_THM_MOVT_PREL => {
+            Some(place)
+        }
         _ => None,
     }
 }
@@ -99,11 +95,7 @@ pub struct ApplyInput {
 
 /// The field a whole rewritten instruction occupies.
 const fn insn_field(thumb: bool) -> Field {
-    if thumb {
-        Field::ThumbBranch25
-    } else {
-        Field::Word
-    }
+    if thumb { Field::ThumbBranch25 } else { Field::Word }
 }
 
 /// Whether a call to a place (a section or local label, which carries no
@@ -121,11 +113,7 @@ fn fits(v: i64, bits: u32) -> bool {
 }
 
 /// Apply one ARM relocation.
-pub fn apply<const BE: bool>(
-    dst: &mut [u8],
-    mut input: ApplyInput,
-    err: &dyn Fn(&str) -> anyhow::Error,
-) -> Result<()> {
+pub fn apply<const BE: bool>(dst: &mut [u8], mut input: ApplyInput, err: &dyn Fn(&str) -> anyhow::Error) -> Result<()> {
     if bald_elf_arm::static_base_relative(input.rtype) {
         let kind = input.rtype;
         input.symbol -= input.static_base;
@@ -133,20 +121,14 @@ pub fn apply<const BE: bool>(
             return Err(err("is out of range"));
         }
         if (81..=83).contains(&kind) {
-            let bytes = dst
-                .get_mut(input.offset..input.offset + 4)
-                .ok_or_else(|| err("has out-of-bounds offset"))?;
+            let bytes = dst.get_mut(input.offset..input.offset + 4).ok_or_else(|| err("has out-of-bounds offset"))?;
             let word = load::<BE>(bytes, Field::Word);
             let value = (input.symbol + input.addend) as i32;
             let rem = group_residual(kind - 81, value.unsigned_abs());
             if rem > 1020 || rem & 3 != 0 {
                 return Err(err("is out of range"));
             }
-            store::<BE>(
-                bytes,
-                Field::Word,
-                (word & !0x0080_00ff) | if value >= 0 { 1 << 23 } else { 0 } | (rem >> 2),
-            );
+            store::<BE>(bytes, Field::Word, (word & !0x0080_00ff) | if value >= 0 { 1 << 23 } else { 0 } | (rem >> 2));
             return Ok(());
         }
         if (70..=80).contains(&kind) {
@@ -154,51 +136,30 @@ pub fn apply<const BE: bool>(
         }
         input.rtype = bald_elf_arm::sb_field_type(kind);
     }
-    let ApplyInput {
-        offset: off,
-        rtype,
-        symbol: s,
-        addend: a,
-        place: p,
-        ..
-    } = input;
+    let ApplyInput { offset: off, rtype, symbol: s, addend: a, place: p, .. } = input;
     // `--fix-v4bx`, as GNU ld rewrites it: keep the condition and Rm, make
     // the rest MOV PC, Rm, which an ARMv4 core without BX runs.
     if rtype == R_ARM_V4BX {
         if input.fix_v4bx {
-            let insn = dst
-                .get(off..off + 4)
-                .ok_or_else(|| err("has out-of-bounds offset"))?;
+            let insn = dst.get(off..off + 4).ok_or_else(|| err("has out-of-bounds offset"))?;
             let word = load::<BE>(insn, Field::Word);
             if word & 0x0fff_fff0 != 0x012f_ff10 {
                 return Err(err("does not mark a BX instruction"));
             }
-            store::<BE>(
-                &mut dst[off..],
-                Field::Word,
-                (word & 0xf000_000f) | 0x01a0_f000,
-            );
+            store::<BE>(&mut dst[off..], Field::Word, (word & 0xf000_000f) | 0x01a0_f000);
         }
         return Ok(());
     }
     let Some(field) = bald_elf_arm::field(rtype) else {
-        return Err(bald_error::unsupported(
-            err("is not supported for 32-bit ARM").to_string(),
-        ));
+        return Err(bald_error::unsupported(err("is not supported for 32-bit ARM").to_string()));
     };
     let width = field.width();
     if off.checked_add(width).is_none_or(|end| end > dst.len()) {
         return Err(err("has out-of-bounds offset"));
     }
     let word = load::<BE>(&dst[off..], field);
-    let put =
-        |dst: &mut [u8], v: i64| store::<BE>(&mut dst[off..], field, encode(field, word, v as u32));
-    let slot = || {
-        input
-            .got_slot
-            .map(|slot| slot as i64)
-            .ok_or_else(|| err("has no GOT slot"))
-    };
+    let put = |dst: &mut [u8], v: i64| store::<BE>(&mut dst[off..], field, encode(field, word, v as u32));
+    let slot = || input.got_slot.map(|slot| slot as i64).ok_or_else(|| err("has no GOT slot"));
     let thunk = |entry: i64| {
         input
             .thunk
@@ -246,11 +207,7 @@ pub fn apply<const BE: bool>(
             let v = (s + a - p) as i32;
             let alu = (R_ARM_ALU_PC_G0_NC..=R_ARM_ALU_PC_G2).contains(&rtype);
             // A literal load of a Thumb function means its first byte.
-            let v = if !alu && input.thumb_target {
-                v & !1
-            } else {
-                v
-            };
+            let v = if !alu && input.thumb_target { v & !1 } else { v };
             let group = match rtype {
                 R_ARM_LDR_PC_G0 => 0,
                 R_ARM_ALU_PC_G0_NC..=R_ARM_ALU_PC_G2 => (rtype - R_ARM_ALU_PC_G0_NC) / 2,
@@ -279,11 +236,7 @@ pub fn apply<const BE: bool>(
         R_ARM_THM_PC8 | R_ARM_THM_PC12 | R_ARM_THM_ALU_PREL_11_0 => {
             let v = i64::from((s + a - (p & !3)) as i32);
             let adr = rtype == R_ARM_THM_ALU_PREL_11_0;
-            let v = if !adr && input.thumb_target {
-                v & !1
-            } else {
-                v
-            };
+            let v = if !adr && input.thumb_target { v & !1 } else { v };
             if (rtype == R_ARM_THM_PC8 && !(0..0x400).contains(&v)) || v.abs() > 0xfff {
                 return Err(err("is out of range"));
             }
@@ -308,9 +261,7 @@ pub fn apply<const BE: bool>(
         }
         R_ARM_TLS_CALL => {
             let insn = match input.tls_desc {
-                TlsDesc::Keep(_) => {
-                    encode(Field::ArmBranch, 0xeb00_0000, (thunk(0)? - p - 8) as u32)
-                }
+                TlsDesc::Keep(_) => encode(Field::ArmBranch, 0xeb00_0000, (thunk(0)? - p - 8) as u32),
                 // ldr r0, [pc, r0]
                 TlsDesc::Initial(_) => 0xe79f_0000,
                 TlsDesc::Local => ARM_NOP,
@@ -335,11 +286,7 @@ pub fn apply<const BE: bool>(
         // as calls and B.W do (lld branches to the next instruction).
         R_ARM_THM_JUMP8 | R_ARM_THM_JUMP11 | R_ARM_THM_JUMP19 if input.undef_weak => {
             let nop = if width == 2 {
-                if bald_elf_arm::branch::has_j1j2(input.cpu_arch) {
-                    THUMB_NOP
-                } else {
-                    0x46c0
-                }
+                if bald_elf_arm::branch::has_j1j2(input.cpu_arch) { THUMB_NOP } else { 0x46c0 }
             } else {
                 if input.lld {
                     encode(field, load::<BE>(&dst[off..], field), 0)
@@ -379,14 +326,11 @@ pub fn apply<const BE: bool>(
             }
             put(dst, v);
         }
-        R_ARM_CALL | R_ARM_JUMP24 | R_ARM_PC24 | R_ARM_PLT32 | R_ARM_THM_CALL
-        | R_ARM_THM_JUMP24 => {
+        R_ARM_CALL | R_ARM_JUMP24 | R_ARM_PC24 | R_ARM_PLT32 | R_ARM_THM_CALL | R_ARM_THM_JUMP24 => {
             apply_branch::<BE>(dst, input, word, &thunk)?;
         }
         _ => {
-            return Err(bald_error::unsupported(
-                err("is not supported for 32-bit ARM").to_string(),
-            ));
+            return Err(bald_error::unsupported(err("is not supported for 32-bit ARM").to_string()));
         }
     }
     Ok(())
@@ -410,24 +354,12 @@ fn apply_branch<const BE: bool>(
     word: u32,
     thunk: &dyn Fn(i64) -> Result<i64>,
 ) -> Result<()> {
-    let ApplyInput {
-        offset: off,
-        rtype,
-        symbol: s,
-        addend: a,
-        place: p,
-        thumb_target,
-        ..
-    } = input;
+    let ApplyInput { offset: off, rtype, symbol: s, addend: a, place: p, thumb_target, .. } = input;
     let thumb = matches!(rtype, R_ARM_THM_CALL | R_ARM_THM_JUMP24);
     if input.undef_weak {
         let nop = if thumb {
             if input.lld && rtype == R_ARM_THM_JUMP24 {
-                encode(
-                    Field::ThumbBranch25,
-                    load::<BE>(&dst[off..], Field::ThumbBranch25),
-                    0,
-                )
+                encode(Field::ThumbBranch25, load::<BE>(&dst[off..], Field::ThumbBranch25), 0)
             } else {
                 weak_thumb(input.cpu_arch, input.lld)
             }
@@ -444,18 +376,13 @@ fn apply_branch<const BE: bool>(
             let stub = input.plt_entry && input.no_blx;
             let s = if stub { s - 4 } else { s };
             let thumb_target = thumb_target || stub;
-            let bits = if bald_elf_arm::branch::has_j1j2(input.cpu_arch) {
-                25
-            } else {
-                23
-            };
+            let bits = if bald_elf_arm::branch::has_j1j2(input.cpu_arch) { 25 } else { 23 };
             let v = s + a - p;
             // BLX targets Align(PC, 4): round the displacement up to it.
             let aligned = (v + 3) & !3;
             if thumb_target && fits(v, bits) {
                 encode(Field::ThumbBranch25, word, v as u32) | 0x1000_0000
-            } else if !thumb_target && !input.no_blx && fits(aligned, bits) && input.thunk.is_none()
-            {
+            } else if !thumb_target && !input.no_blx && fits(aligned, bits) && input.thunk.is_none() {
                 // BLX, unless the plan sent this call through a thunk
                 // (`--fix-arm1176` forbids the rewrite).
                 encode(Field::ThumbBranch25, word, aligned as u32) & !0x1000_0000
@@ -468,19 +395,11 @@ fn apply_branch<const BE: bool>(
             // A PLT entry is entered through its Thumb stub.
             let s = if input.plt_entry { s - 4 } else { s };
             let v = s + a - p;
-            let bits = if bald_elf_arm::branch::has_j1j2(input.cpu_arch) {
-                25
-            } else {
-                23
-            };
+            let bits = if bald_elf_arm::branch::has_j1j2(input.cpu_arch) { 25 } else { 23 };
             if (thumb_target || input.plt_entry) && fits(v, bits) {
                 encode(Field::ThumbBranch25, word, v as u32)
             } else {
-                encode(
-                    Field::ThumbBranch25,
-                    word,
-                    (thunk(0)? - p - THUMB_BIAS) as u32,
-                )
+                encode(Field::ThumbBranch25, word, (thunk(0)? - p - THUMB_BIAS) as u32)
             }
         }
         R_ARM_CALL => {
@@ -493,11 +412,7 @@ fn apply_branch<const BE: bool>(
             } else if fits(v, 26) && !thumb_target {
                 encode(Field::ArmBranch, 0xeb00_0000, v as u32)
             } else {
-                encode(
-                    Field::ArmBranch,
-                    0xeb00_0000,
-                    (thunk(4)? - p - ARM_BIAS) as u32,
-                )
+                encode(Field::ArmBranch, 0xeb00_0000, (thunk(4)? - p - ARM_BIAS) as u32)
             }
         }
         // R_ARM_JUMP24, R_ARM_PLT32: B<cond> keeps its condition.
@@ -535,35 +450,14 @@ mod tests {
         // Thumb `bl` (f000 f800) and `blx` (f000 e800); ARM `bl` and `blx`.
         let thumb_bl = [0x00, 0xf0, 0x00, 0xf8];
         let thumb_blx = [0x00, 0xf0, 0x00, 0xe8];
-        assert_eq!(
-            place_call_thumb::<false>(&thumb_bl, 0, R_ARM_THM_CALL),
-            Some(true)
-        );
-        assert_eq!(
-            place_call_thumb::<false>(&thumb_blx, 0, R_ARM_THM_CALL),
-            Some(false)
-        );
+        assert_eq!(place_call_thumb::<false>(&thumb_bl, 0, R_ARM_THM_CALL), Some(true));
+        assert_eq!(place_call_thumb::<false>(&thumb_blx, 0, R_ARM_THM_CALL), Some(false));
         let swap = |b: [u8; 4]| [b[1], b[0], b[3], b[2]];
-        assert_eq!(
-            place_call_thumb::<true>(&swap(thumb_blx), 0, R_ARM_THM_CALL),
-            Some(false)
-        );
-        assert_eq!(
-            place_call_thumb::<false>(&0xeb00_0000u32.to_le_bytes(), 0, R_ARM_CALL),
-            Some(false)
-        );
-        assert_eq!(
-            place_call_thumb::<false>(&0xfa00_0000u32.to_le_bytes(), 0, R_ARM_CALL),
-            Some(true)
-        );
-        assert_eq!(
-            place_call_thumb::<true>(&0xfb00_0000u32.to_be_bytes(), 0, R_ARM_CALL),
-            Some(true)
-        );
-        assert_eq!(
-            place_call_thumb::<false>(&thumb_bl, 1, R_ARM_THM_CALL),
-            None
-        );
+        assert_eq!(place_call_thumb::<true>(&swap(thumb_blx), 0, R_ARM_THM_CALL), Some(false));
+        assert_eq!(place_call_thumb::<false>(&0xeb00_0000u32.to_le_bytes(), 0, R_ARM_CALL), Some(false));
+        assert_eq!(place_call_thumb::<false>(&0xfa00_0000u32.to_le_bytes(), 0, R_ARM_CALL), Some(true));
+        assert_eq!(place_call_thumb::<true>(&0xfb00_0000u32.to_be_bytes(), 0, R_ARM_CALL), Some(true));
+        assert_eq!(place_call_thumb::<false>(&thumb_bl, 1, R_ARM_THM_CALL), None);
         assert_eq!(place_call_thumb::<false>(&thumb_bl, 0, R_ARM_JUMP24), None);
     }
 }

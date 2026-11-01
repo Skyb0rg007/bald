@@ -69,10 +69,7 @@ fn encode(addrs: &mut [u64], word: u64) -> Vec<u64> {
     let mut i = 0usize;
     while i < addrs.len() {
         let base = addrs[i];
-        debug_assert!(
-            base.is_multiple_of(word),
-            "RELR address {base:#x} not word-aligned"
-        );
+        debug_assert!(base.is_multiple_of(word), "RELR address {base:#x} not word-aligned");
         out.push(base);
         i += 1;
         // A repeated base would sit below the bitmap's first slot; every
@@ -86,10 +83,7 @@ fn encode(addrs: &mut [u64], word: u64) -> Vec<u64> {
             let window_end = cursor + bits * word;
             while i < addrs.len() && addrs[i] < window_end {
                 let a = addrs[i];
-                debug_assert!(
-                    a.is_multiple_of(word),
-                    "RELR address {a:#x} not word-aligned"
-                );
+                debug_assert!(a.is_multiple_of(word), "RELR address {a:#x} not word-aligned");
                 let bit = (a - cursor) / word;
                 bitmap |= 1u64 << bit;
                 i += 1;

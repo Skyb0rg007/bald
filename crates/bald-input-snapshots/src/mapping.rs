@@ -13,13 +13,5 @@ pub fn index(key: &impl std::hash::Hash) -> usize {
 #[cfg(target_os = "linux")]
 pub fn key(meta: &std::fs::Metadata) -> Key {
     use std::os::unix::fs::MetadataExt as _;
-    (
-        meta.dev(),
-        meta.ino(),
-        meta.len(),
-        meta.mtime(),
-        meta.mtime_nsec(),
-        meta.ctime(),
-        meta.ctime_nsec(),
-    )
+    (meta.dev(), meta.ino(), meta.len(), meta.mtime(), meta.mtime_nsec(), meta.ctime(), meta.ctime_nsec())
 }

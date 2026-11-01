@@ -10,10 +10,7 @@ pub struct ImportFilter {
 impl ImportFilter {
     #[inline(always)]
     pub fn off() -> Self {
-        ImportFilter {
-            on: false,
-            keys: MaybeUninit::uninit(),
-        }
+        ImportFilter { on: false, keys: MaybeUninit::uninit() }
     }
 
     #[inline(always)]

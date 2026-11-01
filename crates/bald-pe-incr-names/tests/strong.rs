@@ -4,37 +4,11 @@ use bald_pe_incr_names::{Entry, Names};
 fn table() -> Names<'static> {
     Names::record(
         [
-            Entry {
-                key: 1,
-                resolved: Resolved::Defined {
-                    rva: 0,
-                    out: u32::MAX,
-                },
-                owner: Some(0xfffffe),
-            },
-            Entry {
-                key: 2,
-                resolved: Resolved::Absolute(0),
-                owner: None,
-            },
-            Entry {
-                key: 3,
-                resolved: Resolved::Address(17),
-                owner: None,
-            },
-            Entry {
-                key: 4,
-                resolved: Resolved::Gone,
-                owner: None,
-            },
-            Entry {
-                key: 9,
-                resolved: Resolved::Defined {
-                    rva: u64::MAX,
-                    out: 7,
-                },
-                owner: None,
-            },
+            Entry { key: 1, resolved: Resolved::Defined { rva: 0, out: u32::MAX }, owner: Some(0xfffffe) },
+            Entry { key: 2, resolved: Resolved::Absolute(0), owner: None },
+            Entry { key: 3, resolved: Resolved::Address(17), owner: None },
+            Entry { key: 4, resolved: Resolved::Gone, owner: None },
+            Entry { key: 9, resolved: Resolved::Defined { rva: u64::MAX, out: 7 }, owner: None },
         ]
         .into_iter(),
     )
@@ -101,34 +75,11 @@ fn reserved_low_flags_and_nondefinition_owner_bits_remain_invalid() {
 fn proved_owner_rows_are_identical_to_the_exact_sorted_key_subset() {
     let original = Names::record(
         [
-            Entry {
-                key: 1,
-                resolved: Resolved::Defined {
-                    rva: 11,
-                    out: u32::MAX,
-                },
-                owner: Some(0),
-            },
-            Entry {
-                key: 2,
-                resolved: Resolved::Defined { rva: 22, out: 3 },
-                owner: Some(7),
-            },
-            Entry {
-                key: 3,
-                resolved: Resolved::Defined { rva: 33, out: 4 },
-                owner: Some(0xfffffe),
-            },
-            Entry {
-                key: 4,
-                resolved: Resolved::Absolute(44),
-                owner: Some(0),
-            },
-            Entry {
-                key: 5,
-                resolved: Resolved::Defined { rva: 55, out: 5 },
-                owner: None,
-            },
+            Entry { key: 1, resolved: Resolved::Defined { rva: 11, out: u32::MAX }, owner: Some(0) },
+            Entry { key: 2, resolved: Resolved::Defined { rva: 22, out: 3 }, owner: Some(7) },
+            Entry { key: 3, resolved: Resolved::Defined { rva: 33, out: 4 }, owner: Some(0xfffffe) },
+            Entry { key: 4, resolved: Resolved::Absolute(44), owner: Some(0) },
+            Entry { key: 5, resolved: Resolved::Defined { rva: 55, out: 5 }, owner: None },
         ]
         .into_iter(),
     );

@@ -6,9 +6,8 @@ use bald_input_types::GlobalId;
 use bald_layout_merge_types::{OutputSection, OutputSectionId};
 use bald_layout_types::{DynsymMap, GlobalSet, PltSections};
 use bald_output_plt::{
-    PltSymbols, put_reloc, write_plt_aarch64, write_plt_arm, write_plt_i386, write_plt_loongarch,
-    write_plt_m68k, write_plt_ppc32, write_plt_riscv64, write_plt_s390x, write_plt_sh4,
-    write_plt_sparc64, write_word,
+    PltSymbols, put_reloc, write_plt_aarch64, write_plt_arm, write_plt_i386, write_plt_loongarch, write_plt_m68k,
+    write_plt_ppc32, write_plt_riscv64, write_plt_s390x, write_plt_sh4, write_plt_sparc64, write_word,
 };
 
 #[derive(Clone, Copy)]
@@ -36,22 +35,11 @@ struct Emission<'a> {
     dynamic_addr: u64,
 }
 
-pub fn write(
-    out: &mut [u8],
-    arch: Arch,
-    outsecs: &[OutputSection],
-    pic: bool,
-    layout: PltLayout<'_>,
-) -> Result<()> {
+pub fn write(out: &mut [u8], arch: Arch, outsecs: &[OutputSection], pic: bool, layout: PltLayout<'_>) -> Result<()> {
     if let Some(id) = layout.reserved_got_plt {
         let got = &outsecs[id];
         if got.sh_type != bald_elf_types::SHT_NOBITS {
-            write_word(
-                out,
-                arch,
-                got.offset.get() as usize,
-                outsecs[layout.dynamic_sec].addr,
-            );
+            write_word(out, arch, got.offset.get() as usize, outsecs[layout.dynamic_sec].addr);
         }
     }
     let Some(sections) = layout.sections else {
@@ -61,13 +49,7 @@ pub fn write(
     let got_plt = &outsecs[sections.got];
     let rela_plt = &outsecs[sections.relocations];
     let streams = [plt, got_plt, rela_plt];
-    let emission = Emission {
-        arch,
-        pic,
-        layout,
-        sections,
-        dynamic_addr: outsecs[layout.dynamic_sec].addr,
-    };
+    let emission = Emission { arch, pic, layout, sections, dynamic_addr: outsecs[layout.dynamic_sec].addr };
     if streams.iter().any(|section| section.is_nobits()) {
         return nobits::write(out, streams, emission);
     }
@@ -75,32 +57,17 @@ pub fn write(
 }
 
 #[inline]
-fn write_payloads(
-    out: &mut [u8],
-    [plt, got_plt, rela_plt]: [&OutputSection; 3],
-    emission: Emission<'_>,
-) -> Result<()> {
+fn write_payloads(out: &mut [u8], [plt, got_plt, rela_plt]: [&OutputSection; 3], emission: Emission<'_>) -> Result<()> {
     if rela_plt
         .offset
         .get()
         .checked_add(emission.layout.symbols.len() as u64 * emission.arch.reloc_entry_size())
         .is_none_or(|end| end > out.len() as u64)
     {
-        return Err(bald_error::internal(
-            "PLT relocation payload exceeds output file",
-        ));
+        return Err(bald_error::internal("PLT relocation payload exceeds output file"));
     }
-    let Emission {
-        arch,
-        pic,
-        layout,
-        sections,
-        dynamic_addr,
-    } = emission;
-    let symbols = PltSymbols {
-        symbols: layout.symbols,
-        dynsym_map: layout.dynsym_map,
-    };
+    let Emission { arch, pic, layout, sections, dynamic_addr } = emission;
+    let symbols = PltSymbols { symbols: layout.symbols, dynsym_map: layout.dynsym_map };
     let ppc64_sections = bald_output_plt_ppc64::PltSections {
         plt,
         got_plt,
@@ -123,12 +90,7 @@ fn write_payloads(
             layout.dynsym_map,
             ppc64_sections,
         ),
-        Arch::Ppc64V1 => bald_output_plt_ppc64::v1::write_plt(
-            out,
-            layout.symbols,
-            layout.dynsym_map,
-            ppc64_sections,
-        ),
+        Arch::Ppc64V1 => bald_output_plt_ppc64::v1::write_plt(out, layout.symbols, layout.dynsym_map, ppc64_sections),
         Arch::Riscv64 | Arch::Riscv32 | Arch::Riscv64Be | Arch::Riscv32Be => {
             // riscv .got.plt[0]/[1] are loader-filled (resolver, link_map),
             // left zero here; entry slots begin at [2].
@@ -187,15 +149,7 @@ fn write_payloads(
             let mark = layout.mark_plt;
             write_x86_64_ibt(out, symbols, plt, got_plt, rela_plt, dynamic_addr, mark);
         }
-        Arch::X86_64 => write_x86_64(
-            out,
-            symbols,
-            plt,
-            got_plt,
-            rela_plt,
-            dynamic_addr,
-            layout.mark_plt,
-        ),
+        Arch::X86_64 => write_x86_64(out, symbols, plt, got_plt, rela_plt, dynamic_addr, layout.mark_plt),
     }
     Ok(())
 }
@@ -213,8 +167,8 @@ fn write_retpoline(
     entry_size: u64,
 ) -> Result<()> {
     use bald_x86_retpoline::{
-        i386_lazy_slot, plt_geometry, write_i386_entry, write_i386_header, write_x86_64_entry,
-        write_x86_64_header, x86_64_lazy_slot,
+        i386_lazy_slot, plt_geometry, write_i386_entry, write_i386_header, write_x86_64_entry, write_x86_64_header,
+        x86_64_lazy_slot,
     };
     let x86_64 = arch == Arch::X86_64;
     let now = x86_64 && entry_size == 16;
@@ -241,12 +195,7 @@ fn write_retpoline(
             write_i386_entry(code, [plt.addr, entry, operand], index * 8, pic);
             i386_lazy_slot(entry, pic)
         };
-        write_word(
-            out,
-            arch,
-            (got_plt.offset + (3 + index) * word).get() as usize,
-            lazy,
-        );
+        write_word(out, arch, (got_plt.offset + (3 + index) * word).get() as usize, lazy);
         let relocation = symbols.jump_slot(arch, global, slot, 0);
         put_reloc(out, arch, None, &mut at, relocation)?;
     }
@@ -267,18 +216,10 @@ fn write_x86_64(
     let plt0 = plt.offset.get() as usize;
     out[plt0] = 0xff;
     out[plt0 + 1] = 0x35;
-    write32(
-        out,
-        plt0 + 2,
-        (got_plt.addr as i64 + 8 - (plt.addr as i64 + 6)) as u32,
-    );
+    write32(out, plt0 + 2, (got_plt.addr as i64 + 8 - (plt.addr as i64 + 6)) as u32);
     out[plt0 + 6] = 0xff;
     out[plt0 + 7] = 0x25;
-    write32(
-        out,
-        plt0 + 8,
-        (got_plt.addr as i64 + 16 - (plt.addr as i64 + 12)) as u32,
-    );
+    write32(out, plt0 + 8, (got_plt.addr as i64 + 16 - (plt.addr as i64 + 12)) as u32);
     out[plt0 + 12..plt0 + 16].fill(0x90);
     for (index, &global_index) in symbols.symbols.iter().enumerate() {
         let entry_addr = plt.addr + (1 + index as u64) * 16;
@@ -287,25 +228,13 @@ fn write_x86_64(
         // jmp *slot(%rip); push $i; jmp PLT0
         out[entry_offset] = 0xff;
         out[entry_offset + 1] = 0x25;
-        write32(
-            out,
-            entry_offset + 2,
-            (slot_addr as i64 - (entry_addr as i64 + 6)) as u32,
-        );
+        write32(out, entry_offset + 2, (slot_addr as i64 - (entry_addr as i64 + 6)) as u32);
         out[entry_offset + 6] = 0x68;
         write32(out, entry_offset + 7, index as u32);
         out[entry_offset + 11] = 0xe9;
-        write32(
-            out,
-            entry_offset + 12,
-            (plt.addr as i64 - (entry_addr as i64 + 16)) as u32,
-        );
+        write32(out, entry_offset + 12, (plt.addr as i64 - (entry_addr as i64 + 16)) as u32);
         // Lazy slot: points at the push, so first call resolves.
-        write64(
-            out,
-            (got_plt.offset + (3 + index as u64) * 8).get() as usize,
-            entry_addr + 6,
-        );
+        write64(out, (got_plt.offset + (3 + index as u64) * 8).get() as usize, entry_addr + 6);
         // `-z mark-plt`: the entry the loader may rewrite, as GNU ld marks it.
         let addend = if mark_plt { entry_addr as i64 } else { 0 };
         let relocation = symbols.jump_slot(Arch::X86_64, global_index, slot_addr, addend);
@@ -333,17 +262,9 @@ fn write_x86_64_ibt(
     out[plt0..plt0 + 4].copy_from_slice(&ENDBR64);
     // push %r11; push .got.plt[1](%rip); jmp *.got.plt[2](%rip)
     out[plt0 + 4..plt0 + 8].copy_from_slice(&[0x41, 0x53, 0xff, 0x35]);
-    write32(
-        out,
-        plt0 + 8,
-        (got_plt.addr as i64 + 8 - (plt.addr as i64 + 12)) as u32,
-    );
+    write32(out, plt0 + 8, (got_plt.addr as i64 + 8 - (plt.addr as i64 + 12)) as u32);
     out[plt0 + 12..plt0 + 14].copy_from_slice(&[0xff, 0x25]);
-    write32(
-        out,
-        plt0 + 14,
-        (got_plt.addr as i64 + 16 - (plt.addr as i64 + 18)) as u32,
-    );
+    write32(out, plt0 + 14, (got_plt.addr as i64 + 16 - (plt.addr as i64 + 18)) as u32);
     out[plt0 + 18..plt0 + 32].fill(0xcc);
     for (index, &global_index) in symbols.symbols.iter().enumerate() {
         let entry_addr = plt.addr + 32 + index as u64 * 16;
@@ -354,16 +275,8 @@ fn write_x86_64_ibt(
         out[entry + 4..entry + 6].copy_from_slice(&[0x41, 0xbb]);
         write32(out, entry + 6, index as u32);
         out[entry + 10..entry + 12].copy_from_slice(&[0xff, 0x25]);
-        write32(
-            out,
-            entry + 12,
-            (slot_addr as i64 - (entry_addr as i64 + 16)) as u32,
-        );
-        write64(
-            out,
-            (got_plt.offset + (3 + index as u64) * 8).get() as usize,
-            plt.addr,
-        );
+        write32(out, entry + 12, (slot_addr as i64 - (entry_addr as i64 + 16)) as u32);
+        write64(out, (got_plt.offset + (3 + index as u64) * 8).get() as usize, plt.addr);
         // `-z mark-plt`: past the `endbr64`, as GNU ld marks an IBT entry.
         let addend = if mark_plt { entry_addr as i64 + 4 } else { 0 };
         let relocation = symbols.jump_slot(Arch::X86_64, global_index, slot_addr, addend);

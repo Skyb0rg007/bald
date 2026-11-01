@@ -13,18 +13,8 @@ const IGNORED_FLAGS: &[&str] = &[
     "noexp",
     "novcfeature",
 ];
-const IGNORED_WITH_VALUE: &[&str] = &[
-    "errorreport",
-    "idlout",
-    "ilk",
-    "ltcg",
-    "assemblydebug",
-    "ltcgout",
-    "maxilksize",
-    "tlbid",
-    "tlbout",
-    "guardsym",
-];
+const IGNORED_WITH_VALUE: &[&str] =
+    &["errorreport", "idlout", "ilk", "ltcg", "assemblydebug", "ltcgout", "maxilksize", "tlbid", "tlbout", "guardsym"];
 pub fn ignored(name: &str, value: Option<&str>) -> bool {
     match value {
         None => IGNORED_FLAGS.contains(&name),

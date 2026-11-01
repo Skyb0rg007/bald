@@ -7,12 +7,7 @@ use bald_input_types::{LtoUnit, RawInput};
 pub fn extract<'link>(storage: &'link LinkStorage, raw: &mut [RawInput<'link>]) -> Result<()> {
     for unit in raw {
         let (object, lazy, archive_name_len, rank) = match unit {
-            RawInput::Object(object) => (
-                *object,
-                false,
-                object.origin.archive_name_len(),
-                object.origin.rank(),
-            ),
+            RawInput::Object(object) => (*object, false, object.origin.archive_name_len(), object.origin.rank()),
             RawInput::Member(member) => (
                 &*bald_input_parse::parse_object(storage, member.name, member.data)?,
                 true,
@@ -21,20 +16,13 @@ pub fn extract<'link>(storage: &'link LinkStorage, raw: &mut [RawInput<'link>]) 
             ),
             RawInput::Lto(_) | RawInput::Dso(_) => continue,
         };
-        let Some((index, _)) = object
-            .sections
-            .iter()
-            .enumerate()
-            .find(|(_, section)| object.section_name(section) == b".llvm.lto")
+        let Some((index, _)) =
+            object.sections.iter().enumerate().find(|(_, section)| object.section_name(section) == b".llvm.lto")
         else {
             continue;
         };
         let data = object.section_bytes(index)?;
-        ensure!(
-            is_bitcode(data),
-            "{}: .llvm.lto is not LLVM bitcode",
-            object.name
-        );
+        ensure!(is_bitcode(data), "{}: .llvm.lto is not LLVM bitcode", object.name);
         let scan = scan_member_retained(storage, object.name, data)?;
         // SAFETY: the link arena owns both the payload and every borrowed table.
         *unit = RawInput::Lto(storage.with_arena(|arena| unsafe {

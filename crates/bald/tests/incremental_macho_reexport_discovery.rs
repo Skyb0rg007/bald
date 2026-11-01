@@ -12,16 +12,12 @@ fn stub(install: &str, symbols: &str) -> String {
 
 fn ordinal(dir: &Path, fresh: bool) -> u8 {
     let image = std::fs::read(dir.join(if fresh { "scratch/out" } else { "out" })).unwrap();
-    let table = load_commands(&image)
-        .into_iter()
-        .find(|c| c.cmd == 2)
-        .unwrap();
+    let table = load_commands(&image).into_iter().find(|c| c.cmd == 2).unwrap();
     let symbols = le32(&image, table.offset + 8) as usize;
     let strings = le32(&image, table.offset + 16) as usize;
     for i in 0..le32(&image, table.offset + 12) as usize {
         let at = symbols + i * 16;
-        if image[at + 4] & 14 == 0 && c_str(&image, strings + le32(&image, at) as usize) == "_value"
-        {
+        if image[at + 4] & 14 == 0 && c_str(&image, strings + le32(&image, at) as usize) == "_value" {
             return image[at + 7];
         }
     }
@@ -62,12 +58,7 @@ fn edit(dir: &Path, symbol: &str, extra: &str) {
 }
 
 fn setup(dir: &Path) {
-    compile_asm(
-        dir,
-        "arm64-apple-macos11",
-        "fill",
-        ".data\n.globl _padding\n_padding:.space 16384\n",
-    );
+    compile_asm(dir, "arm64-apple-macos11", "fill", ".data\n.globl _padding\n_padding:.space 16384\n");
 }
 
 fn inlined(reexported: bool) {
@@ -81,11 +72,7 @@ fn inlined(reexported: bool) {
     root.push_str(&stub("/private/child.dylib", "_value"));
     root.push_str("...\n");
     std::fs::write(dir.join("root.tbd"), root).unwrap();
-    std::fs::write(
-        dir.join("other.tbd"),
-        stub(dir.join("other.tbd").to_str().unwrap(), "_value") + "...\n",
-    )
-    .unwrap();
+    std::fs::write(dir.join("other.tbd"), stub(dir.join("other.tbd").to_str().unwrap(), "_value") + "...\n").unwrap();
     edit(dir, "_anchor", "");
     link(dir, &args(), false);
     edit(dir, "_value", "");
@@ -116,18 +103,8 @@ fn newly_available_reexport_invalidates_null_link() {
     // Missing text-stub dependencies now reject, matching LLVM. Binary dylibs
     // retain optional discovery, so this fixture keeps its original negative-
     // probe/null-link invalidation purpose using a binary umbrella instead.
-    compile_asm(
-        dir,
-        "arm64-apple-macos11",
-        "root_definition",
-        ".data\n.globl _anchor\n_anchor:.quad 0\n",
-    );
-    compile_asm(
-        dir,
-        "arm64-apple-macos11",
-        "child_definition",
-        ".data\n.globl _value\n_value:.long 7\n",
-    );
+    compile_asm(dir, "arm64-apple-macos11", "root_definition", ".data\n.globl _anchor\n_anchor:.quad 0\n");
+    compile_asm(dir, "arm64-apple-macos11", "child_definition", ".data\n.globl _value\n_value:.long 7\n");
     let mut child = reference_lld(Flavor::Ld64Lld);
     checked(child.current_dir(dir).args([
         "-arch",
@@ -161,8 +138,7 @@ fn newly_available_reexport_invalidates_null_link() {
         "root.dylib",
     ]));
     std::fs::remove_file(sdk.join("private/child.dylib")).unwrap();
-    let other = stub(dir.join("other.tbd").to_str().unwrap(), "_anchor_other")
-        + "    weak-symbols: [ _value ]\n...\n";
+    let other = stub(dir.join("other.tbd").to_str().unwrap(), "_anchor_other") + "    weak-symbols: [ _value ]\n...\n";
     std::fs::write(dir.join("other.tbd"), other).unwrap();
     edit(dir, "_value", ",_anchor_other");
     let mut arguments = args();
@@ -175,11 +151,7 @@ fn newly_available_reexport_invalidates_null_link() {
     link(dir, &arguments, false);
     assert_eq!(ordinal(dir, false), 2);
     assert!(link(dir, &arguments, false).contains("null-link:"));
-    std::fs::write(
-        sdk.join("private/child.tbd"),
-        stub("/private/child.dylib", "_value") + "...\n",
-    )
-    .unwrap();
+    std::fs::write(sdk.join("private/child.tbd"), stub("/private/child.dylib", "_value") + "...\n").unwrap();
     let log = link(dir, &arguments, false);
     assert!(!log.contains("null-link:"), "{log}");
     link(dir, &arguments, true);

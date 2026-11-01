@@ -12,22 +12,15 @@ fn definition_runs_keep_empty_objects_name_order_and_foreign_definers() {
         imports: Vec::new(),
         local_got: Vec::new(),
         local_symbol_slots: Default::default(),
-        globals: [
-            ("_z", 3),
-            ("_m", 1),
-            ("_a", 3),
-            ("_x", u32::MAX),
-            ("_b", 1),
-            ("_y", 100),
-        ]
-        .into_iter()
-        .map(|(name, definer)| GlobalState {
-            name: name.into(),
-            addr: 17,
-            definer: NonMaxU32::new(definer),
-            flags: 0,
-        })
-        .collect(),
+        globals: [("_z", 3), ("_m", 1), ("_a", 3), ("_x", u32::MAX), ("_b", 1), ("_y", 100)]
+            .into_iter()
+            .map(|(name, definer)| GlobalState {
+                name: name.into(),
+                addr: 17,
+                definer: NonMaxU32::new(definer),
+                flags: 0,
+            })
+            .collect(),
         objects: (0..5)
             .map(|i| ObjectState {
                 name: format!("{i}.o"),

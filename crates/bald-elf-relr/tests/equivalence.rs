@@ -28,11 +28,7 @@ fn exact_words_match_the_original_for_both_elf_classes_and_fallback() {
             }
             let mut expected_input = input.clone();
             let expected = reference::encode_relr_words(&mut expected_input, word);
-            assert_eq!(
-                encode_relr_words(&mut input, word),
-                expected,
-                "word={word}, case={case}"
-            );
+            assert_eq!(encode_relr_words(&mut input, word), expected, "word={word}, case={case}");
             assert_eq!(input, expected_input);
         }
     }

@@ -9,10 +9,7 @@ pub struct Strtab {
 impl Strtab {
     pub fn new() -> Self {
         // Index 0 is the empty string, which is what `n_strx == 0` means.
-        Strtab {
-            bytes: vec![0],
-            map: FxHashMap::default(),
-        }
+        Strtab { bytes: vec![0], map: FxHashMap::default() }
     }
     pub fn intern(&mut self, name: &[u8]) -> Result<u32> {
         if name.is_empty() {
@@ -21,8 +18,7 @@ impl Strtab {
         if let Some(&off) = self.map.get(name) {
             return Ok(off);
         }
-        let off =
-            u32::try_from(self.bytes.len()).context("Mach-O -r string table exceeds 4 GiB")?;
+        let off = u32::try_from(self.bytes.len()).context("Mach-O -r string table exceeds 4 GiB")?;
         let new_len = self
             .bytes
             .len()

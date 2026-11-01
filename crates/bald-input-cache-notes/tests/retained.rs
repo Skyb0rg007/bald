@@ -8,24 +8,12 @@ fn many_small_notes_raise_the_digest_index_crossover() {
     let paths: Vec<_> = (0..300).map(|i| format!("object-{i}.o")).collect();
     let mut bytes = vec![
         0;
-        cache_notes_encoded_len(
-            paths.iter(),
-            std::iter::empty::<&str>(),
-            std::iter::empty::<&str>(),
-        )
-        .unwrap()
+        cache_notes_encoded_len(paths.iter(), std::iter::empty::<&str>(), std::iter::empty::<&str>(),)
+            .unwrap()
     ];
-    let time = NoteTime {
-        mtime_ns: 20,
-        stamp: 30,
-    };
+    let time = NoteTime { mtime_ns: 20, stamp: 30 };
     encode_cache_notes(
-        paths.iter().map(|path| CacheNoteRecord {
-            path,
-            size: 10,
-            time,
-            content_hash: 40,
-        }),
+        paths.iter().map(|path| CacheNoteRecord { path, size: 10, time, content_hash: 40 }),
         std::iter::empty::<&str>(),
         std::iter::empty::<&str>(),
         &mut bytes,

@@ -24,11 +24,7 @@ fn zero_seed_crc_matches_independent_bitwise_reference() {
     for start in 0..64 {
         for len in (0..=129).chain([255, 256, 257, 1023, 1024, 4096, 16384, 65535]) {
             let bytes = &bytes[start..start + len];
-            assert_eq!(
-                record_crc(bytes),
-                reference(bytes),
-                "start={start}, len={len}"
-            );
+            assert_eq!(record_crc(bytes), reference(bytes), "start={start}, len={len}");
         }
     }
     assert_eq!(record_crc(b""), 0);

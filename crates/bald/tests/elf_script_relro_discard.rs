@@ -52,30 +52,20 @@ fn script_relro_end_before_data_segment_align_is_rejected() {
         return;
     }
     let mut t = TestDir::new();
-    let object = t.obj(
-        "pic.s",
-        ".text\n.globl f\nf: mov g@GOTPCREL(%rip), %rax\n ret\n.data\n.globl g\ng: .quad 1\n",
-        &[],
-    );
+    let object =
+        t.obj("pic.s", ".text\n.globl f\nf: mov g@GOTPCREL(%rip), %rax\n ret\n.data\n.globl g\ng: .quad 1\n", &[]);
     for (script, flags) in [
         (
             "SECTIONS { .text : { *(.text) } . = DATA_SEGMENT_RELRO_END(0, .); \
              . = DATA_SEGMENT_ALIGN(0x1000, 0x1000); .got : { *(.got) } }",
             &["-shared"][..],
         ),
-        (
-            "SECTIONS { .text : { *(.text) } . = DATA_SEGMENT_RELRO_END(0, .); }",
-            &[][..],
-        ),
+        ("SECTIONS { .text : { *(.text) } . = DATA_SEGMENT_RELRO_END(0, .); }", &[][..]),
     ] {
         let result = link(&t, &[&object], script, flags);
         assert!(!result.status.success(), "{script}");
         let message = stderr(&result);
-        assert!(
-            message.contains("invalid assignment to location counter")
-                && !message.contains("panic"),
-            "{message}"
-        );
+        assert!(message.contains("invalid assignment to location counter") && !message.contains("panic"), "{message}");
     }
 }
 
@@ -108,11 +98,7 @@ fn script_discarding_linker_made_plt_is_an_error() {
     let discarded = "SECTIONS { /DISCARD/ : { *(.plt) } .plt : { *(.plt) } .text : { *(.text) } }";
     let result = link(&t, &[&object], discarded, &["-shared"]);
     assert!(!result.status.success());
-    assert!(
-        stderr(&result).contains("discarded output section: `.plt'"),
-        "{}",
-        stderr(&result)
-    );
+    assert!(stderr(&result).contains("discarded output section: `.plt'"), "{}", stderr(&result));
 }
 
 #[test]
@@ -123,19 +109,11 @@ fn start_stop_reference_to_section_merged_by_script_is_undefined() {
     let mut t = TestDir::new();
     let body = "_start: lea __start_mysec(%rip), %rax\n ret\n.section mysec,\"aw\"\n.quad 1\n";
     let strong = t.obj("strong.s", &format!(".text\n.globl _start\n{body}"), &[]);
-    let weak = t.obj(
-        "weak.s",
-        &format!(".text\n.globl _start\n.weak __start_mysec\n{body}"),
-        &[],
-    );
+    let weak = t.obj("weak.s", &format!(".text\n.globl _start\n.weak __start_mysec\n{body}"), &[]);
     let script = "SECTIONS { .text 0x400000 : { *(.text) } .data : { *(.data) *(mysec) } }";
     let result = link(&t, &[&strong], script, &[]);
     assert!(!result.status.success());
-    assert!(
-        stderr(&result).contains("undefined symbol: __start_mysec"),
-        "{}",
-        stderr(&result)
-    );
+    assert!(stderr(&result).contains("undefined symbol: __start_mysec"), "{}", stderr(&result));
     // A weak reference still resolves to 0, and a section the script keeps
     // under its own name still bounds the marker.
     let result = link(&t, &[&weak], script, &[]);

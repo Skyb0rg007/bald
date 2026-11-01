@@ -4,13 +4,7 @@ use bald_input_format::{Detection, InputFormat, detect_with_elf_metadata};
 use std::path::Path;
 
 fn template() -> Input<'static> {
-    bald_args::parse(["entry.o"].into_iter())
-        .unwrap()
-        .continue_value()
-        .unwrap()
-        .common
-        .inputs
-        .remove(0)
+    bald_args::parse(["entry.o"].into_iter()).unwrap().continue_value().unwrap().common.inputs.remove(0)
 }
 fn marker(path: &Path, producer: bool) -> InputKind<'static> {
     InputKind::ScriptFile(Box::new(ScriptFile {
@@ -82,10 +76,7 @@ fn producer_only_metadata_fallback_preserves_elf32_and_defers_missing_files() {
     let path = dir.path().join("a.o");
     let mut inputs = [template()];
     inputs[0].kind = marker(&path, true);
-    assert!(matches!(
-        detect_with_elf_metadata(None, &inputs, &[]).0,
-        Detection::Unknown { .. }
-    ));
+    assert!(matches!(detect_with_elf_metadata(None, &inputs, &[]).0, Detection::Unknown { .. }));
     std::fs::write(&path, elf(1, 3)).unwrap();
     let (detected, arch, _) = detect_with_elf_metadata(None, &inputs, &[]);
     assert!(matches!(detected, Detection::Recognized(InputFormat::Elf)));
@@ -97,9 +88,6 @@ fn producer_only_metadata_fallback_preserves_elf32_and_defers_missing_files() {
         InputKind::File(path.to_str().unwrap().to_owned().into()),
     ] {
         inputs[0].kind = kind;
-        assert!(matches!(
-            detect_with_elf_metadata(None, &inputs, &[]).0,
-            Detection::Unreadable(_)
-        ));
+        assert!(matches!(detect_with_elf_metadata(None, &inputs, &[]).0, Detection::Unreadable(_)));
     }
 }

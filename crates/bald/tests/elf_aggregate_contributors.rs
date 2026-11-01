@@ -35,11 +35,7 @@ fn command(t: &TestDir, lld: bool, reference: bool) -> Option<Command> {
 }
 
 fn readelf(flags: &str, image: &Path) -> String {
-    let output = Command::new("readelf")
-        .arg(flags)
-        .arg(image)
-        .output()
-        .unwrap();
+    let output = Command::new("readelf").arg(flags).arg(image).output().unwrap();
     String::from_utf8_lossy(&output.stdout).into_owned()
 }
 
@@ -48,32 +44,21 @@ fn readelf(flags: &str, image: &Path) -> String {
 fn observe(image: &Path, relocatable: bool) -> String {
     let stack = if relocatable {
         let sections = readelf("-SW", image);
-        sections
-            .lines()
-            .find(|line| line.contains(".note.GNU-stack"))
-            .map(|line| {
-                let exec = line.split_whitespace().rev().nth(3) == Some("X");
-                if exec { "note X" } else { "note" }.to_owned()
-            })
+        sections.lines().find(|line| line.contains(".note.GNU-stack")).map(|line| {
+            let exec = line.split_whitespace().rev().nth(3) == Some("X");
+            if exec { "note X" } else { "note" }.to_owned()
+        })
     } else {
         let headers = readelf("-lW", image);
-        headers
-            .lines()
-            .find(|line| line.contains("GNU_STACK"))
-            .map(|line| {
-                let fields: Vec<&str> = line.split_whitespace().collect();
-                format!("stack {}", fields[6..fields.len() - 1].join(""))
-            })
+        headers.lines().find(|line| line.contains("GNU_STACK")).map(|line| {
+            let fields: Vec<&str> = line.split_whitespace().collect();
+            format!("stack {}", fields[6..fields.len() - 1].join(""))
+        })
     };
     let notes = readelf("-nW", image);
-    let feature = notes
-        .lines()
-        .find_map(|line| line.trim().strip_prefix("Properties: x86 feature: "))
-        .unwrap_or("none");
-    format!(
-        "{} features {feature}",
-        stack.as_deref().unwrap_or("no stack")
-    )
+    let feature =
+        notes.lines().find_map(|line| line.trim().strip_prefix("Properties: x86 feature: ")).unwrap_or("none");
+    format!("{} features {feature}", stack.as_deref().unwrap_or("no stack"))
 }
 
 /// `(reference, candidate)` observations of one link.
@@ -83,13 +68,8 @@ fn compare(t: &TestDir, lld: bool, args: &[&str]) -> Option<(String, String)> {
     for reference in [true, false] {
         let image = t.path(if reference { "reference" } else { "candidate" });
         let _ = std::fs::remove_file(&image);
-        let output = command(t, lld, reference)?
-            .current_dir(t.path(""))
-            .arg("-o")
-            .arg(&image)
-            .args(args)
-            .output()
-            .unwrap();
+        let output =
+            command(t, lld, reference)?.current_dir(t.path("")).arg("-o").arg(&image).args(args).output().unwrap();
         seen.push(if output.status.success() {
             observe(&image, relocatable)
         } else {
@@ -127,32 +107,15 @@ fn fixture() -> Option<TestDir> {
     let start = ".text\n.globl _start\n_start: ret\n";
     t.obj("cet.s", &format!("{NOTE}{STACK}{start}"), &[]);
     t.obj("nostack.s", &format!("{NOTE}{start}"), &[]);
-    t.obj(
-        "bare.s",
-        ".section .text.unused,\"ax\"\n.globl unused\nunused: ret\n",
-        &[],
-    );
+    t.obj("bare.s", ".section .text.unused,\"ax\"\n.globl unused\nunused: ret\n", &[]);
     t.obj("data.s", ".data\n.globl datum\ndatum: .long 1\n", &[]);
     t.obj("empty.s", "", &[]);
     t.obj("stack.s", STACK, &[]);
-    t.obj(
-        "xstack.s",
-        ".section .note.GNU-stack,\"x\",@progbits\n",
-        &[],
-    );
+    t.obj("xstack.s", ".section .note.GNU-stack,\"x\",@progbits\n", &[]);
     let ibt = NOTE.replace(", 3, 0", ", 1, 0");
-    t.obj(
-        "ibt.s",
-        &format!("{ibt}.text\n.globl ibtfn\nibtfn: ret\n"),
-        &[],
-    );
+    t.obj("ibt.s", &format!("{ibt}.text\n.globl ibtfn\nibtfn: ret\n"), &[]);
     let bare = t.path("bare.o");
-    let archive = Command::new("ar")
-        .arg("rcs")
-        .arg(t.path("libbare.a"))
-        .arg(&bare)
-        .status()
-        .unwrap();
+    let archive = Command::new("ar").arg("rcs").arg(t.path("libbare.a")).arg(&bare).status().unwrap();
     assert!(archive.success());
     std::fs::write(t.path("blob.bin"), b"blob").unwrap();
     Some(t)
@@ -194,15 +157,7 @@ fn gnu_stack_counts_inputs_without_a_note() {
 #[test]
 fn lld_stack_ignores_missing_notes() {
     let Some(t) = fixture() else { return };
-    assert_cases(
-        &t,
-        &[true],
-        &[
-            &["nostack.o"],
-            &["cet.o", "bare.o"],
-            &["-r", "nostack.o", "bare.o"],
-        ],
-    );
+    assert_cases(&t, &[true], &[&["nostack.o"], &["cet.o", "bare.o"], &["-r", "nostack.o", "bare.o"]]);
 }
 
 /// The x86 feature AND: every regular input counts, retained or not (GNU

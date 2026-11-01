@@ -33,27 +33,14 @@ impl Project {
         success(
             &Command::new("clang")
                 .current_dir(self.path())
-                .args([
-                    "-target",
-                    "arm64-apple-macos11",
-                    "-c",
-                    &format!("{name}.s"),
-                    "-o",
-                    &format!("{name}.o"),
-                ])
+                .args(["-target", "arm64-apple-macos11", "-c", &format!("{name}.s"), "-o", &format!("{name}.o")])
                 .output()
                 .unwrap(),
         );
     }
 
     fn link(&self, objects: &[&str], incremental: bool, fresh: bool) -> Output {
-        bald_test_support_incremental::macho_library(
-            self.path(),
-            "/test/safety.dylib",
-            objects,
-            incremental,
-            fresh,
-        )
+        bald_test_support_incremental::macho_library(self.path(), "/test/safety.dylib", objects, incremental, fresh)
     }
 
     fn agrees(&self, objects: &[&str], incremental: bool) -> String {
@@ -67,32 +54,19 @@ impl Project {
             // Compare the current executable, data and generated table bytes.
             for name in ["__text", "__data", "__unwind_info", "__objc_imageinfo"] {
                 let payload = |bytes: &[u8]| {
-                    section(bytes, name)
-                        .map(|s| bytes[s.file_offset as usize..][..s.size as usize].to_vec())
+                    section(bytes, name).map(|s| bytes[s.file_offset as usize..][..s.size as usize].to_vec())
                 };
-                assert!(
-                    payload(&cached) == payload(&fresh),
-                    "{name}: {}",
-                    String::from_utf8_lossy(&output.stderr)
-                );
+                assert!(payload(&cached) == payload(&fresh), "{name}: {}", String::from_utf8_lossy(&output.stderr));
             }
         } else {
-            assert!(
-                cached == fresh,
-                "{}",
-                String::from_utf8_lossy(&output.stderr)
-            );
+            assert!(cached == fresh, "{}", String::from_utf8_lossy(&output.stderr));
         }
         String::from_utf8(output.stderr).unwrap()
     }
 }
 
 fn success(output: &Output) {
-    assert!(
-        output.status.success(),
-        "{}",
-        String::from_utf8_lossy(&output.stderr)
-    );
+    assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
 }
 
 fn unwind(encoding: u32, value: u32) -> String {
@@ -134,10 +108,7 @@ fn compact_unwind_edits_do_not_hide_current_errors() {
         t.compile("a", &unwind(0x0300_0000, 42));
         for fresh in [false, true] {
             let output = t.link(&["a.o"], incremental, fresh);
-            assert!(
-                !output.status.success(),
-                "cached link hid invalid unwind metadata"
-            );
+            assert!(!output.status.success(), "cached link hid invalid unwind metadata");
             assert!(String::from_utf8_lossy(&output.stderr).contains("no __eh_frame FDE"));
         }
     }
@@ -148,9 +119,7 @@ fn coalesced_objc_records_refresh_flags_and_validate_swift_versions() {
     if !tools() {
         return;
     }
-    let source = |flags| {
-        format!(".section __DATA,__objc_imageinfo,regular,no_dead_strip\n.long 0\n.long {flags}\n")
-    };
+    let source = |flags| format!(".section __DATA,__objc_imageinfo,regular,no_dead_strip\n.long 0\n.long {flags}\n");
     for incremental in [false, true] {
         let t = Project::new();
         t.compile("a", &source(0x640));
@@ -164,10 +133,7 @@ fn coalesced_objc_records_refresh_flags_and_validate_swift_versions() {
         t.compile("b", &source(0x740));
         for fresh in [false, true] {
             let output = t.link(&["a.o", "b.o"], incremental, fresh);
-            assert!(
-                !output.status.success(),
-                "cached link hid incompatible Swift ABIs"
-            );
+            assert!(!output.status.success(), "cached link hid incompatible Swift ABIs");
             assert!(String::from_utf8_lossy(&output.stderr).contains("Swift version mismatch"));
         }
     }
@@ -187,10 +153,7 @@ fn repeated_objects_update_every_contribution() {
             let data = section(&bytes, "__data").unwrap();
             let start = data.file_offset as usize;
             for offset in [0, 8] {
-                assert_eq!(
-                    &bytes[start + offset..start + offset + 8],
-                    &value.to_le_bytes()
-                );
+                assert_eq!(&bytes[start + offset..start + offset + 8], &value.to_le_bytes());
             }
             let null = t.link(&["a.o", "a.o"], incremental, false);
             success(&null);

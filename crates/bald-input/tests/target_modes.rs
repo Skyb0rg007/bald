@@ -34,24 +34,12 @@ fn target_binary_forgets_speculative_search_dirs_before_later_library_search() {
     let mut library = input(&root.join("unused"));
     library.kind = InputKind::Lib("opaque_target".into());
     for binary in [false, true] {
-        std::fs::write(
-            &mode,
-            if binary {
-                "TARGET(binary)"
-            } else {
-                "TARGET(elf64-x86-64)"
-            },
-        )
-        .unwrap();
+        std::fs::write(&mode, if binary { "TARGET(binary)" } else { "TARGET(elf64-x86-64)" }).unwrap();
         let storage = LinkStorage::new();
         let context = InputContext::new(&storage, Default::default(), false, false, None);
         context.script_format.configure_modes(&[(2, false)]);
-        let expanded = expand_inputs_with_stats(
-            &context,
-            &[input(&mode), input(&payload), library.clone()],
-            &[],
-            false,
-        );
+        let expanded =
+            expand_inputs_with_stats(&context, &[input(&mode), input(&payload), library.clone()], &[], false);
         if binary {
             let error = match expanded {
                 Ok(_) => panic!("opaque SEARCH_DIR unexpectedly supplied a library"),
@@ -75,30 +63,16 @@ fn target_binary_discards_implicit_input_extern_and_entry_directives() {
     let tail = root.join("empty.a");
     std::fs::write(&mode, "TARGET(binary)").unwrap();
     std::fs::write(&tail, b"!<arch>\n").unwrap();
-    for text in [
-        "EXTERN(xa) ENTRY(xa)",
-        "INPUT(missing.o)",
-        "SEARCH_DIR(poison) EXTERN(xa) ENTRY(xa) INPUT(missing.o)",
-    ] {
+    for text in ["EXTERN(xa) ENTRY(xa)", "INPUT(missing.o)", "SEARCH_DIR(poison) EXTERN(xa) ENTRY(xa) INPUT(missing.o)"]
+    {
         std::fs::write(&payload, text).unwrap();
         let storage = LinkStorage::new();
         let context = InputContext::new(&storage, Default::default(), false, false, None);
         context.script_format.configure_modes(&[(2, false)]);
-        let expanded = expand_inputs_with_stats(
-            &context,
-            &[input(&mode), input(&payload), input(&tail)],
-            &[],
-            false,
-        )
-        .unwrap();
+        let expanded =
+            expand_inputs_with_stats(&context, &[input(&mode), input(&payload), input(&tail)], &[], false).unwrap();
         assert_eq!(expanded.units.len(), 1, "{text}");
-        assert!(
-            expanded
-                .scripts
-                .iter()
-                .all(|script| script.externs.is_empty() && script.entry.is_none()),
-            "{text}"
-        );
+        assert!(expanded.scripts.iter().all(|script| script.externs.is_empty() && script.entry.is_none()), "{text}");
         assert!(context.script_search_dirs().is_empty(), "{text}");
     }
 }

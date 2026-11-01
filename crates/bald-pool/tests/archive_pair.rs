@@ -24,14 +24,7 @@ fn file(name: &'static str) -> Input<'static> {
 fn archive_pair_refinement_preserves_explicit_widths() {
     let inputs = [file("main.o"), file("members.a")];
     for requested in [1, 2, 4, 8] {
-        let builder = sized_elf_builder(
-            WorkerConfig::default(),
-            Some(requested),
-            &inputs,
-            Some(2 << 20),
-            true,
-            false,
-        );
+        let builder = sized_elf_builder(WorkerConfig::default(), Some(requested), &inputs, Some(2 << 20), true, false);
         assert_eq!(builder.get_num_threads(), requested);
     }
 }
@@ -41,14 +34,7 @@ fn archive_pair_refinement_preserves_embedded_limits() {
     for limit in [1, 2, 3] {
         let _scope = Scope::enter(NonZeroUsize::new(limit)).unwrap();
         let inputs = [file("main.o"), file("members.a")];
-        let builder = sized_elf_builder(
-            WorkerConfig::default(),
-            None,
-            &inputs,
-            Some(2 << 20),
-            true,
-            false,
-        );
+        let builder = sized_elf_builder(WorkerConfig::default(), None, &inputs, Some(2 << 20), true, false);
         let capacity = bald_pool::threads(WorkerConfig::default(), None);
         assert_eq!(builder.get_num_threads(), limit.min(capacity));
         let pool = bald_execution::build(builder).unwrap();
@@ -82,10 +68,8 @@ fn archive_hints_preserve_environment_controls() {
         assert!(environment.configured());
         let inputs = [file("main.o"), file("members.a")];
         for requested in [None, Some(1), Some(2), Some(8)] {
-            let expected =
-                bald_pool::sized_builder(environment, requested, 2, Some(2 << 20), true, false);
-            let actual =
-                sized_elf_builder(environment, requested, &inputs, Some(2 << 20), true, false);
+            let expected = bald_pool::sized_builder(environment, requested, 2, Some(2 << 20), true, false);
+            let actual = sized_elf_builder(environment, requested, &inputs, Some(2 << 20), true, false);
             assert_eq!(actual.get_num_threads(), expected.get_num_threads());
         }
         return;
@@ -97,10 +81,6 @@ fn archive_hints_preserve_environment_controls() {
             .env("RAYON_NUM_THREADS", value)
             .output()
             .unwrap();
-        assert!(
-            result.status.success(),
-            "{value}: {}",
-            String::from_utf8_lossy(&result.stdout)
-        );
+        assert!(result.status.success(), "{value}: {}", String::from_utf8_lossy(&result.stdout));
     }
 }

@@ -139,8 +139,7 @@ fn version_local(
     id: bald_input_types::GlobalId,
 ) -> bool {
     let name = resolution.globals[id.index()].name;
-    opts.version_script
-        .is_some_and(|script| script.classify(name).is_none())
+    opts.version_script.is_some_and(|script| script.classify(name).is_none())
         && !bald_layout_dyn_common::default_version_alias(files, resolution, id)
             .is_some_and(|alias| resolution.globals[alias.index()].visibility() == 0)
 }
@@ -174,9 +173,7 @@ pub fn warn_missing_needed(
     if opts.lld_exports || opts.needed.line.is_empty() {
         return;
     }
-    let kept_at = |index: usize| {
-        !dsos[index].as_needed || used_dsos.contains(&DsoId::from_usize_unchecked(index))
-    };
+    let kept_at = |index: usize| !dsos[index].as_needed || used_dsos.contains(&DsoId::from_usize_unchecked(index));
     let kept = bald_layout_dyn_common::needed::closure(dsos, kept_at, opts.needed);
     // A relink repeats only what this link showed: none under -w.
     let replay = replay.filter(|_| !diagnostics.silenced());

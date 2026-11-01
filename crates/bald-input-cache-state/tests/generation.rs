@@ -7,16 +7,7 @@ fn full_recording_generation_is_shared_and_disabled_recordings_do_not_mint_one()
     let mode = bald_env::CacheMode::Path(
         std::env::temp_dir().join(format!("bald-generation-contract-{}", std::process::id())),
     );
-    let session = open_for_output(
-        &storage,
-        &mode,
-        std::path::Path::new("output"),
-        1,
-        1,
-        0,
-        false,
-    )
-    .unwrap();
+    let session = open_for_output(&storage, &mode, std::path::Path::new("output"), 1, 1, 0, false).unwrap();
     let handles = CacheHandles::new(Some(&session));
     let generation = handles.recorder().next_generation();
     assert_ne!(generation, [0; 16]);

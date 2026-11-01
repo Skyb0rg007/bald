@@ -11,9 +11,8 @@ pub fn is_public_location(path: &str) -> bool {
     let Some(rest) = path.strip_prefix("/System/Library/Frameworks/") else {
         return false;
     };
-    rest.split_once('.').is_some_and(|(framework, _)| {
-        (path.strip_suffix(framework)).is_some_and(|head| head.ends_with('/'))
-    })
+    rest.split_once('.')
+        .is_some_and(|(framework, _)| (path.strip_suffix(framework)).is_some_and(|head| head.ends_with('/')))
 }
 
 /// The stub file for a library's install name, under the SDK.
@@ -29,25 +28,15 @@ pub fn tbd_for_install_name(
 ) -> Option<PathBuf> {
     if !install.starts_with(['/', '@']) {
         let path = PathBuf::from(install);
-        if let Some(found) = [path.with_extension("tbd"), path]
-            .into_iter()
-            .find(|p| exists(p))
-        {
+        if let Some(found) = [path.with_extension("tbd"), path].into_iter().find(|p| exists(p)) {
             return Some(found);
         }
     }
-    let roots = if syslibroot.is_empty() {
-        &[PathBuf::from("/")][..]
-    } else {
-        syslibroot
-    };
+    let roots = if syslibroot.is_empty() { &[PathBuf::from("/")][..] } else { syslibroot };
     let rel = install.trim_start_matches('/');
     for root in roots {
         let joined = root.join(rel);
-        if let Some(found) = [joined.with_extension("tbd"), joined]
-            .into_iter()
-            .find(|p| exists(p))
-        {
+        if let Some(found) = [joined.with_extension("tbd"), joined].into_iter().find(|p| exists(p)) {
             return Some(found);
         }
         // Framework stubs also live at the unversioned top level.
@@ -60,10 +49,7 @@ pub fn tbd_for_install_name(
             if path.file_name().is_some_and(|v| v == "Versions") {
                 path.pop();
                 let base = root.join(path).join(name);
-                if let Some(found) = [base.with_extension("tbd"), base]
-                    .into_iter()
-                    .find(|p| exists(p))
-                {
+                if let Some(found) = [base.with_extension("tbd"), base].into_iter().find(|p| exists(p)) {
                     return Some(found);
                 }
             }
@@ -84,10 +70,7 @@ pub fn find_reexport_search(
     let marker = format!("/{stem}.framework/");
     if let Some(at) = install.rfind(&marker) {
         let relative = &install[at + 1..];
-        for dir in search.dirs(
-            frameworks,
-            ["Library/Frameworks", "System/Library/Frameworks"],
-        ) {
+        for dir in search.dirs(frameworks, ["Library/Frameworks", "System/Library/Frameworks"]) {
             let candidate = dir.join(relative);
             for path in [candidate.with_extension("tbd"), candidate] {
                 if exists(&path) {
@@ -122,9 +105,7 @@ pub fn find_reexport_fallback(
     mut exists: impl FnMut(&Path) -> bool,
 ) -> Option<PathBuf> {
     if !install.starts_with('@') {
-        return (!syslibroot.is_empty())
-            .then(|| tbd_for_install_name(&[], install, exists))
-            .flatten();
+        return (!syslibroot.is_empty()).then(|| tbd_for_install_name(&[], install, exists)).flatten();
     }
     let real_from = std::fs::canonicalize(from).unwrap_or_else(|_| from.to_owned());
     let parent = |path: &Path| path.parent().map(Path::to_path_buf).unwrap_or_default();
@@ -152,10 +133,7 @@ pub fn find_reexport_fallback(
             .collect(),
         None => expand(install).into_iter().collect(),
     };
-    candidates
-        .into_iter()
-        .flat_map(|path| [path.with_extension("tbd"), path])
-        .find(|candidate| exists(candidate))
+    candidates.into_iter().flat_map(|path| [path.with_extension("tbd"), path]).find(|candidate| exists(candidate))
 }
 
 /// Validate the platform of the selected binary slice, and gather flat-namespace
@@ -170,11 +148,8 @@ pub fn binary_dependencies(
 ) -> anyhow::Result<Vec<String>> {
     use bald_macho_read::{command_iter, read_at};
     use bald_macho_types::{LC_BUILD_VERSION, LC_LOAD_DYLIB, MachHeader64};
-    let data = if bald_macho_fat::is_fat(data) {
-        bald_macho_fat::fat_slice_for(name, data, cpu, subtype)?
-    } else {
-        data
-    };
+    let data =
+        if bald_macho_fat::is_fat(data) { bald_macho_fat::fat_slice_for(name, data, cpu, subtype)? } else { data };
     let header: MachHeader64 = read_at(data, 0, "Mach-O dylib header")?;
     let family = |p| match p {
         7 => 2,
@@ -205,10 +180,8 @@ pub fn binary_dependencies(
                 .get(offset..)
                 .filter(|_| offset >= 24)
                 .ok_or_else(|| anyhow::anyhow!("bad dependency name offset"))?;
-            let end = rest
-                .iter()
-                .position(|&b| b == 0)
-                .ok_or_else(|| anyhow::anyhow!("unterminated dependency name"))?;
+            let end =
+                rest.iter().position(|&b| b == 0).ok_or_else(|| anyhow::anyhow!("unterminated dependency name"))?;
             dependencies.push(std::str::from_utf8(&rest[..end])?.to_owned());
         }
     }

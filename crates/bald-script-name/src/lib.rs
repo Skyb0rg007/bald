@@ -9,11 +9,7 @@ impl Name {
         self.0
     }
     pub fn strip_leading(&self, byte: u8) -> &[u8] {
-        let start = self
-            .0
-            .iter()
-            .position(|&b| b != byte)
-            .unwrap_or(self.0.len());
+        let start = self.0.iter().position(|&b| b != byte).unwrap_or(self.0.len());
         &self.0[start..]
     }
     pub fn is_empty(&self) -> bool {

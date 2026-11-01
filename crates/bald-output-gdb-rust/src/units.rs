@@ -36,8 +36,7 @@ pub(super) fn decode<'a>(dwarf: &Dwarf<Read<'a>>, requested: &Unit) -> Result<Pa
         };
         if root.tag() != gimli::DW_TAG_compile_unit
             || !root.attrs().iter().any(|attr| {
-                attr.name() == gimli::DW_AT_language
-                    && attr.value() == AttributeValue::Language(gimli::DW_LANG_Rust)
+                attr.name() == gimli::DW_AT_language && attr.value() == AttributeValue::Language(gimli::DW_LANG_Rust)
             })
         {
             return Ok(Parsed::Unsupported(format!(
@@ -59,8 +58,7 @@ pub(super) fn decode<'a>(dwarf: &Dwarf<Read<'a>>, requested: &Unit) -> Result<Pa
     let mut stack: Vec<usize> = Vec::new();
     let mut root = false;
     while let Some(entry) = entries.next_dfs()? {
-        let depth = usize::try_from(entry.depth())
-            .map_err(|e| int_context(e, "negative DWARF DIE depth"))?;
+        let depth = usize::try_from(entry.depth()).map_err(|e| int_context(e, "negative DWARF DIE depth"))?;
         if depth > stack.len() || (root && depth == 0) {
             bail!("malformed Rust DWARF DIE tree");
         }
@@ -68,9 +66,7 @@ pub(super) fn decode<'a>(dwarf: &Dwarf<Read<'a>>, requested: &Unit) -> Result<Pa
         let tag = entry.tag();
         if matches!(
             tag,
-            gimli::DW_TAG_imported_unit
-                | gimli::DW_TAG_imported_module
-                | gimli::DW_TAG_imported_declaration
+            gimli::DW_TAG_imported_unit | gimli::DW_TAG_imported_module | gimli::DW_TAG_imported_declaration
         ) {
             return Ok(Parsed::Unsupported(format!(
                 "CU {:#x}: {}",
@@ -78,14 +74,8 @@ pub(super) fn decode<'a>(dwarf: &Dwarf<Read<'a>>, requested: &Unit) -> Result<Pa
                 format_args!("import DIE {tag} requires external name discovery")
             )));
         }
-        let indexing = stack
-            .last()
-            .is_none_or(|&parent| nodes[parent].index_children);
-        let Some(kind) = (if indexing {
-            names::kind(tag)
-        } else {
-            Some(None)
-        }) else {
+        let indexing = stack.last().is_none_or(|&parent| nodes[parent].index_children);
+        let Some(kind) = (if indexing { names::kind(tag) } else { Some(None) }) else {
             return Ok(Parsed::Unsupported(format!(
                 "CU {:#x}: {}",
                 requested.offset,
@@ -93,11 +83,7 @@ pub(super) fn decode<'a>(dwarf: &Dwarf<Read<'a>>, requested: &Unit) -> Result<Pa
             )));
         };
         let mut node = Node {
-            offset: entry
-                .offset()
-                .to_debug_info_offset(&unit.header)
-                .context("Rust DIE outside debug_info")?
-                .0 as u64,
+            offset: entry.offset().to_debug_info_offset(&unit.header).context("Rust DIE outside debug_info")?.0 as u64,
             unit: requested.offset,
             parent: stack.last().copied(),
             origin: None,
@@ -118,11 +104,7 @@ pub(super) fn decode<'a>(dwarf: &Dwarf<Read<'a>>, requested: &Unit) -> Result<Pa
             // Like GDB's Rust indexer, keep function declarations but
             // exclude their local DIE subtrees from global name lookup.
             // Still parse them, since an indexed DIE can reference one.
-            index_children: indexing
-                && !matches!(
-                    tag,
-                    gimli::DW_TAG_subprogram | gimli::DW_TAG_inlined_subroutine
-                ),
+            index_children: indexing && !matches!(tag, gimli::DW_TAG_subprogram | gimli::DW_TAG_inlined_subroutine),
         };
         let mut language = None;
         for attr in entry.attrs() {
@@ -132,9 +114,7 @@ pub(super) fn decode<'a>(dwarf: &Dwarf<Read<'a>>, requested: &Unit) -> Result<Pa
                         language = Some(value);
                     }
                 }
-                gimli::DW_AT_name => {
-                    node.name = Some(dwarf.attr_string(&unit, attr.value())?.slice())
-                }
+                gimli::DW_AT_name => node.name = Some(dwarf.attr_string(&unit, attr.value())?.slice()),
                 gimli::DW_AT_linkage_name | gimli::DW_AT_MIPS_linkage_name => {
                     node.linkage = Some(dwarf.attr_string(&unit, attr.value())?.slice());
                 }
@@ -158,15 +138,11 @@ pub(super) fn decode<'a>(dwarf: &Dwarf<Read<'a>>, requested: &Unit) -> Result<Pa
                     };
                     node.scope = value;
                 }
-                gimli::DW_AT_specification
-                | gimli::DW_AT_abstract_origin
-                | gimli::DW_AT_extension => {
+                gimli::DW_AT_specification | gimli::DW_AT_abstract_origin | gimli::DW_AT_extension => {
                     let offset = match attr.value() {
                         AttributeValue::UnitRef(offset) => {
-                            offset
-                                .to_debug_info_offset(&unit.header)
-                                .context("Rust origin outside debug_info")?
-                                .0 as u64
+                            offset.to_debug_info_offset(&unit.header).context("Rust origin outside debug_info")?.0
+                                as u64
                         }
                         AttributeValue::DebugInfoRef(offset) => offset.0 as u64,
                         _ => {
@@ -208,10 +184,7 @@ pub(super) fn decode<'a>(dwarf: &Dwarf<Read<'a>>, requested: &Unit) -> Result<Pa
         }
         node.external |= matches!(tag, gimli::DW_TAG_namespace | gimli::DW_TAG_module);
         if node.namespace && node.name.is_some_and(|name| name.is_empty()) {
-            return Ok(Parsed::Unsupported(format!(
-                "CU {:#x}: empty namespace name",
-                requested.offset
-            )));
+            return Ok(Parsed::Unsupported(format!("CU {:#x}: empty namespace name", requested.offset)));
         }
         stack.push(nodes.len());
         nodes.push(node);

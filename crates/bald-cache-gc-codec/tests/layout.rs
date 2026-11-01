@@ -2,30 +2,13 @@ use bald_cache_gc_codec::GcPreParts;
 
 #[test]
 fn gc_precompute_layout_requires_representable_structure() {
-    let empty_offsets = GcPreParts {
-        edges: &[],
-        offsets: &[],
-        referenced: &[],
-        rank: &[0],
-        pinned: &[],
-        fdes: &[],
-    };
+    let empty_offsets = GcPreParts { edges: &[], offsets: &[], referenced: &[], rank: &[0], pinned: &[], fdes: &[] };
     assert!(empty_offsets.encode_plan().is_none());
 
-    let mismatched_rank = GcPreParts {
-        offsets: &[0],
-        rank: &[],
-        ..empty_offsets
-    };
+    let mismatched_rank = GcPreParts { offsets: &[0], rank: &[], ..empty_offsets };
     assert!(mismatched_rank.encode_plan().is_none());
 
-    let valid = GcPreParts {
-        offsets: &[0],
-        rank: &[0],
-        ..empty_offsets
-    }
-    .encode_plan()
-    .unwrap();
+    let valid = GcPreParts { offsets: &[0], rank: &[0], ..empty_offsets }.encode_plan().unwrap();
     let mut short = vec![0; valid.encoded_len() - 1];
     assert!(valid.encode_into(&mut short).is_none());
     let mut exact = vec![0; valid.encoded_len()];
@@ -35,16 +18,9 @@ fn gc_precompute_layout_requires_representable_structure() {
 
 #[test]
 fn earlier_graphs_without_note_edges_are_recomputed_instead_of_reused() {
-    let plan = GcPreParts {
-        edges: &[1],
-        offsets: &[0, 1],
-        referenced: &[],
-        rank: &[0],
-        pinned: &[0],
-        fdes: &[],
-    }
-    .encode_plan()
-    .unwrap();
+    let plan = GcPreParts { edges: &[1], offsets: &[0, 1], referenced: &[], rank: &[0], pinned: &[0], fdes: &[] }
+        .encode_plan()
+        .unwrap();
     let mut encoded = vec![0; plan.encoded_len()];
     plan.encode_into(&mut encoded).unwrap();
     assert!(GcPreParts::decode(&encoded, 1, 0).is_some());
@@ -57,14 +33,7 @@ fn earlier_graphs_without_note_edges_are_recomputed_instead_of_reused() {
 
 #[test]
 fn pre_note_edge_cache_revisions_cannot_replay_an_incomplete_graph() {
-    let parts = GcPreParts {
-        edges: &[],
-        offsets: &[0],
-        referenced: &[],
-        rank: &[0],
-        pinned: &[],
-        fdes: &[],
-    };
+    let parts = GcPreParts { edges: &[], offsets: &[0], referenced: &[], rank: &[0], pinned: &[], fdes: &[] };
     let plan = parts.encode_plan().unwrap();
     let mut bytes = vec![0; plan.encoded_len()];
     plan.encode_into(&mut bytes).unwrap();

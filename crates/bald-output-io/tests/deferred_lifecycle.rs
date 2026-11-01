@@ -19,10 +19,7 @@ fn rollback_cancels_and_drops_callbacks() {
         || panic!("an effect that never ran is not retracted"),
     );
     transaction.rollback().unwrap();
-    assert!(
-        weak.upgrade().is_none(),
-        "cancellation must release queued resources"
-    );
+    assert!(weak.upgrade().is_none(), "cancellation must release queued resources");
     assert!(effects.lock().unwrap().is_empty());
 }
 
@@ -38,20 +35,12 @@ fn publish_drains_callbacks_once_and_commit_runs_later_ones() {
     let observed = observations.clone();
     let published = output.clone();
     transaction.after_publish(
-        move || {
-            observed
-                .lock()
-                .unwrap()
-                .push(std::fs::read(published).unwrap())
-        },
+        move || observed.lock().unwrap().push(std::fs::read(published).unwrap()),
         || panic!("committed effects are not retracted"),
     );
     transaction.publish().unwrap();
     transaction.publish().unwrap();
-    assert_eq!(
-        &*observations.lock().unwrap(),
-        &[b"new generation".to_vec()]
-    );
+    assert_eq!(&*observations.lock().unwrap(), &[b"new generation".to_vec()]);
     let observed = observations.clone();
     transaction.after_publish(
         move || observed.lock().unwrap().push(b"second".to_vec()),
@@ -95,9 +84,7 @@ fn a_failed_commit_returns_the_open_transaction_for_rollback() {
     transaction.reuse_in_place_only_when_unused();
     write_artifact(&output, b"unpublished", &transaction).unwrap();
     std::fs::remove_file(transaction.resolve(&output)).unwrap();
-    let Err(failure) = transaction.commit() else {
-        panic!("commit published a torn generation")
-    };
+    let Err(failure) = transaction.commit() else { panic!("commit published a torn generation") };
     failure.transaction.rollback().unwrap();
     assert_eq!(std::fs::read(output).unwrap(), b"sentinel");
 }

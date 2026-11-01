@@ -1,9 +1,7 @@
 use bald_elf_hash::GnuHashShape;
 use bald_input_types::{DynamicSymbolId, GlobalId};
 use bald_layout_dyn_gnu_order::{DynsymTables, order};
-use bald_layout_types::{
-    CopyAlias, CopyRelocationId, DynStringOffset, DynamicSymbolHash, DynsymMap,
-};
+use bald_layout_types::{CopyAlias, CopyRelocationId, DynStringOffset, DynamicSymbolHash, DynsymMap};
 
 #[test]
 fn aliases_prefixes_hash_ties_and_parallel_tables_match_stable_reference() {
@@ -18,25 +16,17 @@ fn aliases_prefixes_hash_ties_and_parallel_tables_match_stable_reference() {
                 let mut reference_hashes = Vec::new();
                 for i in 0..globals + aliases_count {
                     // Distinct pairs have identical GNU hashes: 33*'a'+'b' = 33*'b'+'A'.
-                    let name = format!(
-                        "export_{}_{suffix}",
-                        i / 2,
-                        suffix = if i % 2 == 0 { "ab" } else { "bA" }
-                    );
+                    let name = format!("export_{}_{suffix}", i / 2, suffix = if i % 2 == 0 { "ab" } else { "bA" });
                     offsets.push(DynStringOffset::from_usize_unchecked(strings.len()));
                     strings.extend_from_slice(name.as_bytes());
                     strings.push(0);
-                    reference_hashes.push(name.bytes().fold(5381u32, |h, b| {
-                        h.wrapping_mul(33).wrapping_add(u32::from(b))
-                    }));
+                    reference_hashes
+                        .push(name.bytes().fold(5381u32, |h, b| h.wrapping_mul(33).wrapping_add(u32::from(b))));
                 }
                 let mut ids: Vec<_> = (0..globals).map(GlobalId::from_usize_unchecked).collect();
                 let mut names = offsets[..globals].to_vec();
                 let mut hashes = if cached {
-                    reference_hashes
-                        .iter()
-                        .map(|&h| DynamicSymbolHash::from((0, h)))
-                        .collect()
+                    reference_hashes.iter().map(|&h| DynamicSymbolHash::from((0, h))).collect()
                 } else {
                     Vec::new()
                 };
@@ -59,8 +49,7 @@ fn aliases_prefixes_hash_ties_and_parallel_tables_match_stable_reference() {
                     })
                     .collect();
                 let original_aliases = aliases.clone();
-                let mut versions: Vec<_> =
-                    (0..globals + aliases_count + 1).map(|i| i as u16).collect();
+                let mut versions: Vec<_> = (0..globals + aliases_count + 1).map(|i| i as u16).collect();
                 let shape = GnuHashShape::new(count as u32, 32);
                 let mut expected: Vec<_> = (0..count).collect();
                 expected.sort_by_key(|&i| reference_hashes[prefix + i] % shape.nbucket);
@@ -78,14 +67,7 @@ fn aliases_prefixes_hash_ties_and_parallel_tables_match_stable_reference() {
                     true,
                     false,
                 );
-                assert_eq!(
-                    &ids[..prefix],
-                    &[
-                        GlobalId::from_u32(0),
-                        GlobalId::from_u32(1),
-                        GlobalId::from_u32(2)
-                    ]
-                );
+                assert_eq!(&ids[..prefix], &[GlobalId::from_u32(0), GlobalId::from_u32(1), GlobalId::from_u32(2)]);
                 let expected_globals: Vec<_> = expected
                     .iter()
                     .filter(|&&p| p < globals - prefix)
@@ -99,10 +81,7 @@ fn aliases_prefixes_hash_ties_and_parallel_tables_match_stable_reference() {
                 for (rank, &position) in expected.iter().enumerate() {
                     let dynamic = DynamicSymbolId::from_usize_unchecked(prefix + rank + 1);
                     if position < globals - prefix {
-                        assert_eq!(
-                            map.get(GlobalId::from_usize_unchecked(prefix + position)),
-                            Some(dynamic)
-                        );
+                        assert_eq!(map.get(GlobalId::from_usize_unchecked(prefix + position)), Some(dynamic));
                     } else {
                         let mut wanted = original_aliases[position - (globals - prefix)];
                         wanted.index = dynamic;
@@ -111,10 +90,7 @@ fn aliases_prefixes_hash_ties_and_parallel_tables_match_stable_reference() {
                     }
                     assert_eq!(versions[prefix + rank + 1], (prefix + position + 1) as u16);
                     if !hashes.is_empty() {
-                        assert_eq!(
-                            hashes[prefix + rank].gnu,
-                            reference_hashes[prefix + position]
-                        );
+                        assert_eq!(hashes[prefix + rank].gnu, reference_hashes[prefix + position]);
                     }
                 }
             }

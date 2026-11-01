@@ -2,15 +2,11 @@ use super::*;
 use bald_test_support_base::bald_executable;
 
 fn functions(names: &[&str]) -> String {
-    names
-        .iter()
-        .map(|name| comdat(name, "movl $42, %eax\nretq"))
-        .collect()
+    names.iter().map(|name| comdat(name, "movl $42, %eax\nretq")).collect()
 }
 
 fn caller(t: &P, names: &[&str]) -> std::path::PathBuf {
-    let mut source =
-        String::from(".text\n.globl mainCRTStartup\nmainCRTStartup:\nsubq $40, %rsp\n");
+    let mut source = String::from(".text\n.globl mainCRTStartup\nmainCRTStartup:\nsubq $40, %rsp\n");
     for name in names {
         source += &format!("callq {name}\n");
     }
@@ -21,13 +17,7 @@ fn caller(t: &P, names: &[&str]) -> std::path::PathBuf {
 fn targets(image: &Path, count: usize) -> Vec<u64> {
     let first = exports(image)["mainCRTStartup"] + 4;
     let bytes = read_at_rva(image, first, count * 5);
-    bytes
-        .as_chunks::<5>()
-        .0
-        .iter()
-        .enumerate()
-        .map(|(i, call)| call_destination(first + i as u64 * 5, call))
-        .collect()
+    bytes.as_chunks::<5>().0.iter().enumerate().map(|(i, call)| call_destination(first + i as u64 * 5, call)).collect()
 }
 
 #[test]
@@ -38,19 +28,10 @@ fn safe_icf_folds_only_address_insignificant_functions_and_protects_exports() {
     let t = P::new();
     let names = ["a", "b", "taken_a", "taken_b"];
     let entry = caller(&t, &names);
-    let code = t.cc(
-        "code.s",
-        &(functions(&names) + ".addrsig\n.addrsig_sym taken_a\n.addrsig_sym taken_b\n"),
-    );
+    let code = t.cc("code.s", &(functions(&names) + ".addrsig\n.addrsig_sym taken_a\n.addrsig_sym taken_b\n"));
     for gc in ["/OPT:REF", "/OPT:NOREF"] {
         for mode in ["safe", "all", "none"] {
-            link(
-                &t,
-                "app.exe",
-                &[&entry, &code],
-                &[gc, &format!("--icf={mode}")],
-                &["mainCRTStartup"],
-            );
+            link(&t, "app.exe", &[&entry, &code], &[gc, &format!("--icf={mode}")], &["mainCRTStartup"]);
             let actual = targets(&t.path("app.exe"), names.len());
             assert_eq!(actual[0] == actual[1], mode != "none", "{mode}: {actual:?}");
             assert_eq!(actual[2] == actual[3], mode == "all", "{mode}: {actual:?}");
@@ -66,22 +47,13 @@ fn safe_icf_folds_only_address_insignificant_functions_and_protects_exports() {
                         assert_eq!(actual[i] == actual[j], reference[i] == reference[j]);
                     }
                 }
-                link(
-                    &t,
-                    "native-option.exe",
-                    &[&entry, &code],
-                    &[gc, "/OPT:SAFEICF"],
-                    &["mainCRTStartup"],
-                );
+                link(&t, "native-option.exe", &[&entry, &code], &[gc, "/OPT:SAFEICF"], &["mainCRTStartup"]);
                 assert_eq!(targets(&t.path("native-option.exe"), names.len()), actual);
             }
             assert_runs_42(&t.path("app.exe"));
         }
     }
-    for extra in [
-        vec!["/EXPORT:public_a=a"],
-        vec!["--dll", "--export-all-symbols"],
-    ] {
+    for extra in [vec!["/EXPORT:public_a=a"], vec!["--dll", "--export-all-symbols"]] {
         let mut flags = vec!["--icf=safe"];
         flags.extend(extra);
         link(&t, "app.exe", &[&entry, &code], &flags, &["mainCRTStartup"]);
@@ -102,35 +74,20 @@ fn safe_icf_propagates_external_significance_and_aliases() {
     for (kind, source) in [
         ("unknown", ".data\n.quad a\n"),
         ("known", ".data\n.quad a\n.addrsig\n.addrsig_sym a\n"),
-        (
-            "weak",
-            ".weak alias\n.set alias, a\n.data\n.quad alias\n.addrsig\n.addrsig_sym alias\n",
-        ),
+        ("weak", ".weak alias\n.set alias, a\n.data\n.quad alias\n.addrsig\n.addrsig_sym alias\n"),
         (
             "alternate",
             ".section .drectve,\"yn\"\n.ascii \" /alternatename:alias=next /alternatename:next=a\"\n.data\n.quad alias\n.addrsig\n.addrsig_sym alias\n",
         ),
     ] {
         let reference = t.cc(&format!("{kind}.s"), source);
-        link(
-            &t,
-            "app.exe",
-            &[&entry, &code, &reference],
-            &["--icf=safe"],
-            &["mainCRTStartup"],
-        );
+        link(&t, "app.exe", &[&entry, &code, &reference], &["--icf=safe"], &["mainCRTStartup"]);
         let actual = targets(&t.path("app.exe"), names.len());
         assert_ne!(actual[0], actual[1], "{kind}: {actual:?}");
         assert_eq!(actual[1], actual[2], "{kind}: {actual:?}");
     }
     let no_table = t.cc("unknown_code.s", &functions(&names));
-    link(
-        &t,
-        "app.exe",
-        &[&entry, &no_table],
-        &["--icf=safe"],
-        &["mainCRTStartup"],
-    );
+    link(&t, "app.exe", &[&entry, &no_table], &["--icf=safe"], &["mainCRTStartup"]);
     let actual = targets(&t.path("app.exe"), names.len());
     assert_ne!(actual[0], actual[1]);
     assert_ne!(actual[1], actual[2]);
@@ -145,17 +102,8 @@ fn safe_icf_local_address_in_discarded_comdat_protects_selected_definition() {
     let names = ["a", "b", "c"];
     let entry = caller(&t, &names);
     let code = t.cc("code.s", &(functions(&names) + ".addrsig\n"));
-    let discarded = t.cc(
-        "discarded.s",
-        &(functions(&["a"]) + "local_alias:\n.addrsig\n.addrsig_sym local_alias\n"),
-    );
-    link(
-        &t,
-        "app.exe",
-        &[&entry, &code, &discarded],
-        &["--icf=safe"],
-        &["mainCRTStartup"],
-    );
+    let discarded = t.cc("discarded.s", &(functions(&["a"]) + "local_alias:\n.addrsig\n.addrsig_sym local_alias\n"));
+    link(&t, "app.exe", &[&entry, &code, &discarded], &["--icf=safe"], &["mainCRTStartup"]);
     let actual = targets(&t.path("app.exe"), names.len());
     assert_ne!(actual[0], actual[1]);
     assert_eq!(actual[1], actual[2]);
@@ -169,21 +117,11 @@ fn safe_icf_rejects_malformed_address_significance_without_replacing_output() {
     let t = P::new();
     let entry = caller(&t, &["a", "b"]);
     for data in ["128", "255,255,255,255,255,255,255,255,255,255", "127"] {
-        let code = t.cc(
-            "bad.s",
-            &(functions(&["a", "b"]) + &format!(".section .llvm_addrsig,\"yn\"\n.byte {data}\n")),
-        );
+        let code = t.cc("bad.s", &(functions(&["a", "b"]) + &format!(".section .llvm_addrsig,\"yn\"\n.byte {data}\n")));
         std::fs::write(t.path("app.exe"), b"previous output").unwrap();
-        let error = run_err(
-            bald("mainCRTStartup", &t.path("app.exe"))
-                .arg("--icf=safe")
-                .args([&entry, &code]),
-        );
+        let error = run_err(bald("mainCRTStartup", &t.path("app.exe")).arg("--icf=safe").args([&entry, &code]));
         assert!(error.contains(".llvm_addrsig"), "{error}");
-        assert_eq!(
-            std::fs::read(t.path("app.exe")).unwrap(),
-            b"previous output"
-        );
+        assert_eq!(std::fs::read(t.path("app.exe")).unwrap(), b"previous output");
     }
 }
 
@@ -200,21 +138,8 @@ fn safe_icf_uses_clang_metadata_and_rebuilds_after_address_significance_changes(
         t.cc_flags(
             "x86_64-pc-windows-msvc",
             "code.c",
-            &format!(
-                "{source} {}",
-                if address_taken {
-                    "int (*volatile extra)(void)=a;"
-                } else {
-                    ""
-                }
-            ),
-            &[
-                "-O2",
-                "-ffunction-sections",
-                "-faddrsig",
-                "-g",
-                "-gcodeview",
-            ],
+            &format!("{source} {}", if address_taken { "int (*volatile extra)(void)=a;" } else { "" }),
+            &["-O2", "-ffunction-sections", "-faddrsig", "-g", "-gcodeview"],
         )
     };
     let code = compile(false);
@@ -266,13 +191,7 @@ fn safe_icf_on_arm64_matches_lld_with_compiler_metadata() {
     let code = t.cc_flags("aarch64-pc-windows-msvc", "code.c",
         "int a(void){return 42;} int b(void){return 42;} int taken_a(void){return 42;} int taken_b(void){return 42;} int (*volatile p)(void)=taken_a; int (*volatile q)(void)=taken_b;",
         &["-O2", "-ffunction-sections", "-faddrsig"]);
-    link(
-        &t,
-        "app.exe",
-        &[&entry, &code],
-        &["/OPT:REF,SAFEICF"],
-        &["mainCRTStartup"],
-    );
+    link(&t, "app.exe", &[&entry, &code], &["/OPT:REF,SAFEICF"], &["mainCRTStartup"]);
     run(lld_link("mainCRTStartup", &t.path("reference.exe"))
         .args(["/export:mainCRTStartup", "/opt:ref,safeicf"])
         .args([&entry, &code]));

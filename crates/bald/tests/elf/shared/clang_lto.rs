@@ -19,10 +19,7 @@ fn clang_raw_bitcode_lto_links_and_inlines() {
         assert_eq!(&bytes[..4], b"BC\xc0\xde", "expected raw LLVM bitcode");
         o
     };
-    let a = mk(
-        "ca.c",
-        "extern int helper(int);\nint compute(int x){ return helper(x) * 2; }\n",
-    );
+    let a = mk("ca.c", "extern int helper(int);\nint compute(int x){ return helper(x) * 2; }\n");
     let b = mk("cb.c", "int helper(int x){ return x + 1; }\n");
     let m = mk(
         "cm.c",
@@ -43,19 +40,10 @@ fn clang_raw_bitcode_lto_links_and_inlines() {
     assert_eq!(res.status.code(), Some(0));
 
     // compute() and helper() are inlined across modules into main.
-    let dis = Command::new("objdump")
-        .args(["-d", "--no-show-raw-insn"])
-        .arg(&exe)
-        .output()
-        .unwrap();
+    let dis = Command::new("objdump").args(["-d", "--no-show-raw-insn"]).arg(&exe).output().unwrap();
     let text = String::from_utf8_lossy(&dis.stdout);
-    let calls_inlinee = text
-        .lines()
-        .any(|l| l.contains("call") && (l.contains("<compute>") || l.contains("<helper>")));
-    assert!(
-        !calls_inlinee,
-        "LTO should have inlined compute/helper away (no call survives)"
-    );
+    let calls_inlinee = text.lines().any(|l| l.contains("call") && (l.contains("<compute>") || l.contains("<helper>")));
+    assert!(!calls_inlinee, "LTO should have inlined compute/helper away (no call survives)");
 }
 
 #[test]
@@ -84,11 +72,7 @@ fn clang_lto_claims_zero_symbol_bitcode() {
         let main_obj = t.path(&format!("main-{mode}.o"));
         for (src, obj) in [(&empty_src, &empty_obj), (&main_src, &main_obj)] {
             output_ok(
-                Command::new("clang")
-                    .args(["-O2", &flag, "-c"])
-                    .arg(src)
-                    .arg("-o")
-                    .arg(obj),
+                Command::new("clang").args(["-O2", &flag, "-c"]).arg(src).arg("-o").arg(obj),
                 &format!("clang {mode}-LTO compile"),
             );
             let bytes = std::fs::read(obj).unwrap();
@@ -128,42 +112,31 @@ fn hidden_and_localized_lto_definitions_can_specialize() {
         let mut c = Command::new("clang");
         c.args(args).args(inputs).arg("-o").arg(output);
         let result = c.output().unwrap();
-        assert!(
-            result.status.success(),
-            "{c:?}: {}",
-            String::from_utf8_lossy(&result.stderr)
-        );
+        assert!(result.status.success(), "{c:?}: {}", String::from_utf8_lossy(&result.stderr));
     };
     let source = t.path("private.c");
     let object = t.path("private.o");
     let native_source = t.path("native.c");
     let native = t.path("native.o");
-    std::fs::write(
-        &native_source,
-        "int secret(int); int native_answer(void){return secret(8);}",
-    )
-    .unwrap();
+    std::fs::write(&native_source, "int secret(int); int native_answer(void){return secret(8);}").unwrap();
     command(&["-O2", "-fPIC", "-c"], &[&native_source], &native);
     let script = t.path("exports.map");
     std::fs::write(&script, "{ global: answer; native_answer; local: *; };").unwrap();
     for hidden in [true, false] {
-        std::fs::write(&source, format!(
-            "__attribute__((noinline{})) int secret(int x){{return x*x;}} int answer(void){{return secret(7);}}",
-            if hidden { ",visibility(\"hidden\")" } else { "" }
-        )).unwrap();
+        std::fs::write(
+            &source,
+            format!(
+                "__attribute__((noinline{})) int secret(int x){{return x*x;}} int answer(void){{return secret(7);}}",
+                if hidden { ",visibility(\"hidden\")" } else { "" }
+            ),
+        )
+        .unwrap();
         command(&["-O2", "-flto", "-fPIC", "-c"], &[&source], &object);
         let linker = format!("-fuse-ld={}", bdir.join("ld").display());
         let version = format!("-Wl,--version-script={}", script.display());
         for native_root in [false, true] {
             let library = t.path("private.so");
-            let mut flags = vec![
-                "-O2",
-                "-flto",
-                "-shared",
-                "-nostdlib",
-                &linker,
-                "-Wl,--no-fork",
-            ];
+            let mut flags = vec!["-O2", "-flto", "-shared", "-nostdlib", &linker, "-Wl,--no-fork"];
             if !hidden {
                 flags.push(&version);
             }
@@ -180,20 +153,22 @@ fn hidden_and_localized_lto_definitions_can_specialize() {
                 assert!(!asm.contains("imul") && asm.contains("$0x31"), "{asm}");
             }
             let caller = t.path("check.c");
-            std::fs::write(&caller, if native_root {
-                "int answer(void),native_answer(void); int main(void){return answer()!=49 || native_answer()!=64;}"
-            } else { "int answer(void); int main(void){return answer()!=49;}" }).unwrap();
+            std::fs::write(
+                &caller,
+                if native_root {
+                    "int answer(void),native_answer(void); int main(void){return answer()!=49 || native_answer()!=64;}"
+                } else {
+                    "int answer(void); int main(void){return answer()!=49;}"
+                },
+            )
+            .unwrap();
             let executable = t.path("check");
             command(&[], &[&caller, &library], &executable);
             assert_eq!(run(&executable).status.code(), Some(0));
         }
         if hidden {
             let partial = t.path("partial.o");
-            command(
-                &["-O2", "-flto", "-nostdlib", "-r", &linker, "-Wl,--no-fork"],
-                &[&object],
-                &partial,
-            );
+            command(&["-O2", "-flto", "-nostdlib", "-r", &linker, "-Wl,--no-fork"], &[&object], &partial);
             let symbols = output_ok(Command::new("nm").arg(&partial), "nm");
             assert!(String::from_utf8_lossy(&symbols.stdout).contains(" secret"));
         }
@@ -228,10 +203,7 @@ fn mllvm_options_reach_the_elf_lto_backend() {
         let result = link("-bald-test-unknown-backend-option");
         assert!(!result.status.success());
         let stderr = String::from_utf8_lossy(&result.stderr);
-        assert!(
-            stderr.contains("bald-test-unknown-backend-option"),
-            "{stderr}"
-        );
+        assert!(stderr.contains("bald-test-unknown-backend-option"), "{stderr}");
         assert!(stderr.contains("Unknown command line argument"), "{stderr}");
     }
 }
@@ -245,13 +217,7 @@ fn lld_style_lto_options_drive_the_llvm_plugin_bald_finds_itself() {
     // lld pass its own LTO options: bald loads LLVMgold for the bitcode and
     // gives it each option under the plugin's name.
     let t = TestDir::new();
-    let a = compile_with(
-        &t,
-        "clang",
-        &["-O2", "-flto=thin"],
-        "ta.c",
-        "int helper(int x) { return x * 2; }\n",
-    );
+    let a = compile_with(&t, "clang", &["-O2", "-flto=thin"], "ta.c", "int helper(int x) { return x * 2; }\n");
     let m = compile_with(
         &t,
         "clang",
@@ -266,20 +232,14 @@ fn lld_style_lto_options_drive_the_llvm_plugin_bald_finds_itself() {
             .arg("-flto=thin")
             .arg("-fuse-ld=lld")
             .arg(format!("--ld-path={}", bald_executable().display()))
-            .arg(format!(
-                "-Wl,--thinlto-jobs=2,--thinlto-cache-dir={},--lto-O2",
-                cache.display()
-            ))
+            .arg(format!("-Wl,--thinlto-jobs=2,--thinlto-cache-dir={},--lto-O2", cache.display()))
             .arg("-o")
             .arg(&exe)
             .args([&m, &a]),
         "clang -fuse-ld=lld ThinLTO link",
     );
     assert_eq!(String::from_utf8_lossy(&run(&exe).stdout), "42\n");
-    assert!(
-        std::fs::read_dir(&cache).unwrap().next().is_some(),
-        "no ThinLTO cache entries"
-    );
+    assert!(std::fs::read_dir(&cache).unwrap().next().is_some(), "no ThinLTO cache entries");
 }
 
 #[test]
@@ -316,34 +276,13 @@ fn library_calls_lto_adds_bind_to_shared_libraries_like_ir_references_do_not() {
          void *memset(void *d, int c, size_t n) { write(1, \"MYMEMSET\\n\", 9); \
          unsigned char *p = d; while (n--) *p++ = (unsigned char)c; return d; }\n",
     );
-    let archive_greet = compile_with(
-        &t,
-        "clang",
-        &["-O2"],
-        "ga.c",
-        "int greet(void) { return 2; }\n",
-    );
-    let shared_greet = compile_with(
-        &t,
-        "clang",
-        &["-O2", "-fPIC"],
-        "gs.c",
-        "int greet(void) { return 1; }\n",
-    );
+    let archive_greet = compile_with(&t, "clang", &["-O2"], "ga.c", "int greet(void) { return 2; }\n");
+    let shared_greet = compile_with(&t, "clang", &["-O2", "-fPIC"], "gs.c", "int greet(void) { return 1; }\n");
     for (archive, member) in [("libmem.a", &mem), ("libgreet.a", &archive_greet)] {
-        output_ok(
-            Command::new("ar")
-                .arg("crs")
-                .arg(t.path(archive))
-                .arg(member),
-            "ar",
-        );
+        output_ok(Command::new("ar").arg("crs").arg(t.path(archive)).arg(member), "ar");
     }
     output_ok(
-        Command::new("clang")
-            .args(["-shared", "-o"])
-            .arg(t.path("libgreet.so"))
-            .arg(&shared_greet),
+        Command::new("clang").args(["-shared", "-o"]).arg(t.path("libgreet.so")).arg(&shared_greet),
         "shared greet",
     );
     let exe = t.path("libcall.out");
@@ -358,10 +297,7 @@ fn library_calls_lto_adds_bind_to_shared_libraries_like_ir_references_do_not() {
             .arg(t.path("libgreet.so")),
         "clang LTO link",
     );
-    let res = Command::new(&exe)
-        .env("LD_LIBRARY_PATH", t.dir.path())
-        .output()
-        .unwrap();
+    let res = Command::new(&exe).env("LD_LIBRARY_PATH", t.dir.path()).output().unwrap();
     assert_eq!(String::from_utf8_lossy(&res.stdout), "done 0 2\n");
 }
 
@@ -380,11 +316,7 @@ fn library_calls_lto_adds_bind_to_as_needed_shared_libraries() {
     // bump()::cnt loses to the internalized IR copy, leaving an undefined
     // reference, as GNU ld 2.44 does with this fixture.
     let t = TestDir::new();
-    std::fs::write(
-        t.path("uniq.h"),
-        "inline int bump() { static int cnt; return ++cnt; }\n",
-    )
-    .unwrap();
+    std::fs::write(t.path("uniq.h"), "inline int bump() { static int cnt; return ++cnt; }\n").unwrap();
     let include = format!("-I{}", t.dir.path().display());
     let main = compile_with(
         &t,
@@ -402,13 +334,7 @@ fn library_calls_lto_adds_bind_to_as_needed_shared_libraries() {
         "#include \"uniq.h\"\nextern \"C\" __int128 __divti3(__int128 a, __int128 b) \
          { return (long long)a / (long long)b + bump(); }\n",
     );
-    output_ok(
-        Command::new("ar")
-            .arg("crs")
-            .arg(t.path("libutil.a"))
-            .arg(&util),
-        "ar",
-    );
+    output_ok(Command::new("ar").arg("crs").arg(t.path("libutil.a")).arg(&util), "ar");
     let exe = t.path("divti3.out");
     for lld in [false, true] {
         let output = personality_driver(&t, "clang", lld)
@@ -421,10 +347,7 @@ fn library_calls_lto_adds_bind_to_as_needed_shared_libraries() {
             .unwrap();
         if !lld {
             assert!(!output.status.success());
-            assert!(
-                String::from_utf8_lossy(&output.stderr).contains("bump()::cnt"),
-                "{output:?}"
-            );
+            assert!(String::from_utf8_lossy(&output.stderr).contains("bump()::cnt"), "{output:?}");
             continue;
         }
         assert_success(&output);
@@ -449,40 +372,15 @@ fn lto_objects_take_the_first_ir_files_place_in_constructor_order() {
     let t = TestDir::new();
     let bdir = bald_as_ld(&t);
     let ctor = |name: &str| {
-        format!(
-            "#include <stdio.h>\n__attribute__((constructor)) static void c(void) {{ puts(\"{name}\"); }}\n"
-        )
+        format!("#include <stdio.h>\n__attribute__((constructor)) static void c(void) {{ puts(\"{name}\"); }}\n")
     };
-    let native = |name: &str, extra: &str| {
-        compile_with(
-            &t,
-            "clang",
-            &["-O2"],
-            &format!("{name}.c"),
-            &(ctor(name) + extra),
-        )
-    };
+    let native =
+        |name: &str, extra: &str| compile_with(&t, "clang", &["-O2"], &format!("{name}.c"), &(ctor(name) + extra));
     let n0 = native("n0", "");
     let n2 = native("n2", "__attribute__((weak)) int x(void) { return 2; }\n");
-    let main = native(
-        "main",
-        "int x(void);\nint main(void) { printf(\"x=%d\\n\", x()); return 0; }\n",
-    );
-    for (name, extra, x) in [
-        (
-            "tie",
-            "__attribute__((weak)) int x(void) { return 1; }\n",
-            1,
-        ),
-        ("lone", "", 2),
-    ] {
-        let ir = compile_with(
-            &t,
-            "clang",
-            &["-O2", "-flto"],
-            &format!("{name}.c"),
-            &(ctor("ir") + extra),
-        );
+    let main = native("main", "int x(void);\nint main(void) { printf(\"x=%d\\n\", x()); return 0; }\n");
+    for (name, extra, x) in [("tie", "__attribute__((weak)) int x(void) { return 1; }\n", 1), ("lone", "", 2)] {
+        let ir = compile_with(&t, "clang", &["-O2", "-flto"], &format!("{name}.c"), &(ctor("ir") + extra));
         let exe = t.path(&format!("{name}.out"));
         output_ok(
             with_bald("clang", &t)
@@ -492,11 +390,7 @@ fn lto_objects_take_the_first_ir_files_place_in_constructor_order() {
                 .args([&n0, &ir, &n2, &main]),
             "clang LTO link",
         );
-        assert_eq!(
-            String::from_utf8_lossy(&run(&exe).stdout),
-            format!("n0\nir\nn2\nmain\nx={x}\n"),
-            "{name}"
-        );
+        assert_eq!(String::from_utf8_lossy(&run(&exe).stdout), format!("n0\nir\nn2\nmain\nx={x}\n"), "{name}");
     }
 }
 
@@ -505,15 +399,7 @@ fn clang_object(t: &TestDir, name: &str, source: &str, flags: &[&str]) -> PathBu
     let src = t.path(&format!("{name}.c"));
     let obj = t.path(&format!("{name}.o"));
     std::fs::write(&src, source).unwrap();
-    output_ok(
-        Command::new("clang")
-            .args(flags)
-            .arg("-c")
-            .arg(&src)
-            .arg("-o")
-            .arg(&obj),
-        &format!("clang {name}"),
-    );
+    output_ok(Command::new("clang").args(flags).arg("-c").arg(&src).arg("-o").arg(&obj), &format!("clang {name}"));
     obj
 }
 
@@ -530,12 +416,7 @@ fn bitcode_only_links_take_elf_from_the_emulation_or_ld_lld() {
     // Nothing but bitcode names a format, yet `-m elf_x86_64` (what clang
     // passes) and the name ld.lld both say ELF, as they do to ld.lld.
     let t = TestDir::new();
-    let one = clang_object(
-        &t,
-        "one",
-        "int two(void); int one(void){return two();}",
-        &["-flto"],
-    );
+    let one = clang_object(&t, "one", "int two(void); int one(void){return two();}", &["-flto"]);
     let two = clang_object(&t, "two", "int two(void){return 2;}", &["-flto"]);
     let lld = t.path("ld.lld");
     std::os::unix::fs::symlink(bald_executable(), &lld).unwrap();
@@ -548,23 +429,9 @@ fn bitcode_only_links_take_elf_from_the_emulation_or_ld_lld() {
         ("ld-lld-exe", lld_exe.clone(), &[][..]),
     ] {
         let out = t.path(&format!("{name}.o"));
-        output_ok(
-            Command::new(&program)
-                .args(extra)
-                .arg("-r")
-                .arg(&one)
-                .arg(&two)
-                .arg("-o")
-                .arg(&out),
-            name,
-        );
+        output_ok(Command::new(&program).args(extra).arg("-r").arg(&one).arg(&two).arg("-o").arg(&out), name);
         let symbols = readelf_stdout(&["-sW"], &out);
-        assert!(
-            symbols
-                .lines()
-                .any(|line| line.contains("FUNC") && line.ends_with(" one")),
-            "{name}: {symbols}"
-        );
+        assert!(symbols.lines().any(|line| line.contains("FUNC") && line.ends_with(" one")), "{name}: {symbols}");
     }
 }
 
@@ -586,12 +453,7 @@ fn foreign_target_bitcode_is_refused_before_codegen() {
     let temporaries = t.path("tmp");
     std::fs::create_dir(&temporaries).unwrap();
     for target in ["aarch64-linux-gnu", "riscv64-linux-gnu"] {
-        let foreign = clang_object(
-            &t,
-            target,
-            "int f(void){return 1;}",
-            &["-flto", &format!("--target={target}")],
-        );
+        let foreign = clang_object(&t, target, "int f(void){return 1;}", &["-flto", &format!("--target={target}")]);
         let output = Command::new(bald_executable())
             .env("TMPDIR", &temporaries)
             .arg(&main)
@@ -603,15 +465,10 @@ fn foreign_target_bitcode_is_refused_before_codegen() {
         let stderr = String::from_utf8_lossy(&output.stderr);
         assert!(!output.status.success(), "{target}: linked");
         assert!(
-            stderr.contains(&format!("{target}.o: LLVM bitcode for "))
-                && stderr.contains("is incompatible with"),
+            stderr.contains(&format!("{target}.o: LLVM bitcode for ")) && stderr.contains("is incompatible with"),
             "{target}: {stderr}"
         );
-        let left: Vec<_> = std::fs::read_dir(&temporaries)
-            .unwrap()
-            .flatten()
-            .map(|entry| entry.file_name())
-            .collect();
+        let left: Vec<_> = std::fs::read_dir(&temporaries).unwrap().flatten().map(|entry| entry.file_name()).collect();
         assert!(left.is_empty(), "{target}: left {left:?}");
     }
 }
@@ -629,13 +486,7 @@ fn gcc_ir_offered_to_llvmgold_names_the_plugin_it_needs() {
     // clang hands bald LLVMgold, which declines GCC's IR: the error names
     // what would compile it, not a missing LTO capability.
     let t = TestDir::new();
-    let gcc_ir = compile_with(
-        &t,
-        "gcc",
-        &["-flto"],
-        "gcc-ir.c",
-        "int main(void){return 0;}\n",
-    );
+    let gcc_ir = compile_with(&t, "gcc", &["-flto"], "gcc-ir.c", "int main(void){return 0;}\n");
     let output = Command::new("clang")
         .arg(format!("--ld-path={}", bald_executable().display()))
         .arg("-flto")
@@ -646,10 +497,7 @@ fn gcc_ir_offered_to_llvmgold_names_the_plugin_it_needs() {
         .unwrap();
     let stderr = String::from_utf8_lossy(&output.stderr);
     assert!(!output.status.success());
-    assert!(
-        stderr.contains("liblto_plugin") && !stderr.contains("does not run LTO"),
-        "{stderr}"
-    );
+    assert!(stderr.contains("liblto_plugin") && !stderr.contains("does not run LTO"), "{stderr}");
 }
 
 /// Foreign-target bitcode from an archive member or `--start-lib` is
@@ -674,47 +522,27 @@ fn foreign_target_bitcode_is_refused_once_extracted() {
     let gb = clang_object(&t, "gb", "int g(void){return 2;}", foreign);
     let native = clang_object(&t, "f", "int f(void){return 0;}", &[]);
     for (archive, member) in [("libga.a", &ga), ("libgb.a", &gb)] {
-        output_ok(
-            Command::new("ar")
-                .arg("crs")
-                .arg(t.path(archive))
-                .arg(member),
-            "ar",
-        );
+        output_ok(Command::new("ar").arg("crs").arg(t.path(archive)).arg(member), "ar");
     }
     let link = |args: &[&std::ffi::OsStr]| {
-        Command::new(bald_executable())
-            .arg(&main)
-            .args(args)
-            .arg("-o")
-            .arg(t.path("foreign.out"))
-            .output()
-            .unwrap()
+        Command::new(bald_executable()).arg(&main).args(args).arg("-o").arg(t.path("foreign.out")).output().unwrap()
     };
     let archive = t.path("libga.a");
     for (args, name) in [
         (vec![archive.as_os_str()], "libga.a(ga.o)"),
-        (
-            vec!["--start-lib".as_ref(), ga.as_os_str(), "--end-lib".as_ref()],
-            "ga.o",
-        ),
+        (vec!["--start-lib".as_ref(), ga.as_os_str(), "--end-lib".as_ref()], "ga.o"),
     ] {
         let output = link(&args);
         let stderr = String::from_utf8_lossy(&output.stderr);
         assert!(!output.status.success(), "{name}: linked");
         assert!(
-            stderr.contains(&format!("{name}: LLVM bitcode for "))
-                && stderr.contains("is incompatible with"),
+            stderr.contains(&format!("{name}: LLVM bitcode for ")) && stderr.contains("is incompatible with"),
             "{name}: {stderr}"
         );
     }
     let unused = t.path("libgb.a");
     let output = link(&[native.as_os_str(), unused.as_os_str()]);
-    assert!(
-        output.status.success(),
-        "{}",
-        String::from_utf8_lossy(&output.stderr)
-    );
+    assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
 }
 
 #[test]
@@ -762,11 +590,7 @@ fn bitcode_from_a_newer_llvm_links_with_that_llvms_plugin() {
                 object
             })
             .collect();
-        let link = |driver: &str,
-                    dir: &Path,
-                    path: &std::ffi::OsStr,
-                    verbose: bool,
-                    objects: &[PathBuf]| {
+        let link = |driver: &str, dir: &Path, path: &std::ffi::OsStr, verbose: bool, objects: &[PathBuf]| {
             let exe = t.path(&format!("{driver}{mode}.out"));
             let mut command = Command::new(llvm.tool("clang"));
             command
@@ -788,10 +612,7 @@ fn bitcode_from_a_newer_llvm_links_with_that_llvms_plugin() {
             assert_eq!(String::from_utf8_lossy(&run(&exe).stdout), "42\n");
             if driver == "lld" {
                 let stderr = String::from_utf8_lossy(&output.stderr);
-                assert!(
-                    stderr.contains(&format!("LLVM {} bitcode: using", llvm.major)),
-                    "{stderr}"
-                );
+                assert!(stderr.contains(&format!("LLVM {} bitcode: using", llvm.major)), "{stderr}");
             }
         }
         // Bitcode from the system clang beside it, in either order, and
@@ -799,21 +620,11 @@ fn bitcode_from_a_newer_llvm_links_with_that_llvms_plugin() {
         if Command::new("clang").arg("--version").output().is_ok() {
             let older = t.path(&format!("m-system{mode}.o"));
             output_ok(
-                Command::new("clang")
-                    .args(["-O2", mode, "-c"])
-                    .arg(t.path("m.c"))
-                    .arg("-o")
-                    .arg(&older),
+                Command::new("clang").args(["-O2", mode, "-c"]).arg(t.path("m.c")).arg("-o").arg(&older),
                 "system clang -flto -c",
             );
             let archive = t.path(&format!("l{mode}.a"));
-            output_ok(
-                Command::new(llvm.tool("llvm-ar"))
-                    .arg("crs")
-                    .arg(&archive)
-                    .arg(&objects[1]),
-                "llvm-ar",
-            );
+            output_ok(Command::new(llvm.tool("llvm-ar")).arg("crs").arg(&archive).arg(&objects[1]), "llvm-ar");
             for mixed in [
                 vec![older.clone(), objects[1].clone()],
                 vec![objects[1].clone(), older.clone()],

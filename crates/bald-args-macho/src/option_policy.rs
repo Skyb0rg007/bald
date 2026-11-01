@@ -3,55 +3,27 @@
 /// each with the reason.
 pub fn unsupported(name: &str) -> Option<(&'static str, &'static str)> {
     Some(match name.trim_start_matches('-') {
-        "interposable" => (
-            "-interposable",
-            "calls between an image's own globals are not routed through stubs",
-        ),
-        "objc_category_merging" => (
-            "-objc_category_merging",
-            "Objective-C categories are not merged",
-        ),
-        "objc_relative_method_lists" => (
-            "-objc_relative_method_lists",
-            "method lists are not rewritten as relative",
-        ),
-        "objc_stubs_small" => (
-            "-objc_stubs_small",
-            "Objective-C stubs are the fast form only",
-        ),
-        "check-category-conflicts" => (
-            "--check-category-conflicts",
-            "Objective-C categories are not checked against classes",
-        ),
-        "dead-strip-duplicates" => (
-            "--dead-strip-duplicates",
-            "duplicate definitions are rejected before dead stripping",
-        ),
+        "interposable" => ("-interposable", "calls between an image's own globals are not routed through stubs"),
+        "objc_category_merging" => ("-objc_category_merging", "Objective-C categories are not merged"),
+        "objc_relative_method_lists" => ("-objc_relative_method_lists", "method lists are not rewritten as relative"),
+        "objc_stubs_small" => ("-objc_stubs_small", "Objective-C stubs are the fast form only"),
+        "check-category-conflicts" => {
+            ("--check-category-conflicts", "Objective-C categories are not checked against classes")
+        }
+        "dead-strip-duplicates" => {
+            ("--dead-strip-duplicates", "duplicate definitions are rejected before dead stripping")
+        }
         "tail-merge-strings" => ("--tail-merge-strings", "C strings are not tail merged"),
-        "no-deduplicate-symbol-strings" => (
-            "-no-deduplicate-symbol-strings",
-            "symbol-table strings are always shared",
-        ),
-        "codegen-data-generate-path" => (
-            "--codegen-data-generate-path",
-            "no codegen data is generated",
-        ),
-        "irpgo-profile-sort" => (
-            "--irpgo-profile-sort",
-            "sections are not ordered from an IR profile",
-        ),
-        "compression-sort" => (
-            "--compression-sort",
-            "sections are not ordered for compression",
-        ),
-        "compression-sort-startup-functions" => (
-            "--compression-sort-startup-functions",
-            "sections are not ordered for compression",
-        ),
-        "no-compression-sort-startup-functions" => (
-            "--no-compression-sort-startup-functions",
-            "sections are not ordered for compression",
-        ),
+        "no-deduplicate-symbol-strings" => ("-no-deduplicate-symbol-strings", "symbol-table strings are always shared"),
+        "codegen-data-generate-path" => ("--codegen-data-generate-path", "no codegen data is generated"),
+        "irpgo-profile-sort" => ("--irpgo-profile-sort", "sections are not ordered from an IR profile"),
+        "compression-sort" => ("--compression-sort", "sections are not ordered for compression"),
+        "compression-sort-startup-functions" => {
+            ("--compression-sort-startup-functions", "sections are not ordered for compression")
+        }
+        "no-compression-sort-startup-functions" => {
+            ("--no-compression-sort-startup-functions", "sections are not ordered for compression")
+        }
         _ => return None,
     })
 }
@@ -100,10 +72,7 @@ pub fn ignored(arg: &str) -> Option<(usize, &'static str)> {
         "-dirty_data_list" => (1, "no data moves to __DATA_DIRTY"),
         "-order_file_statistics" => (0, "order files are not reported on"),
         "-exported_symbols_order" => (1, "it is obsolete"),
-        "-allow_dead_duplicates" => (
-            0,
-            "duplicate definitions are rejected before dead stripping",
-        ),
+        "-allow_dead_duplicates" => (0, "duplicate definitions are rejected before dead stripping"),
         "-sectobjectsymbols" => (2, "it is obsolete"),
         _ => return None,
     })

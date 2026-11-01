@@ -28,11 +28,7 @@ impl FoldedSections {
             total += count;
         }
         starts.push(total);
-        let mut set = Self {
-            starts,
-            bits: vec![0; total.div_ceil(64)],
-            any: false,
-        };
+        let mut set = Self { starts, bits: vec![0; total.div_ceil(64)], any: false };
         for fold in folds {
             if let Some(bit) = set.bit(fold.removed()) {
                 set.bits[bit / 64] |= 1 << (bit % 64);
@@ -56,10 +52,7 @@ impl FoldedSections {
 
     #[inline]
     pub fn contains(&self, id: &InputSectionId) -> bool {
-        self.any
-            && self
-                .bit(*id)
-                .is_some_and(|bit| self.bits[bit / 64] & (1 << (bit % 64)) != 0)
+        self.any && self.bit(*id).is_some_and(|bit| self.bits[bit / 64] & (1 << (bit % 64)) != 0)
     }
 }
 
@@ -81,11 +74,7 @@ mod tests {
         for file in 0..4 {
             for section in 0..80 {
                 let expected = matches!((file, section), (0, 3) | (2, 0) | (2, 69));
-                assert_eq!(
-                    set.contains(&id(file, section)),
-                    expected,
-                    "{file}:{section}"
-                );
+                assert_eq!(set.contains(&id(file, section)), expected, "{file}:{section}");
             }
         }
         let empty = FoldedSections::new(&[], [4]);

@@ -25,26 +25,17 @@ impl SymbolValues {
             keys = &keys[end..];
             length
         });
-        Self {
-            entries: RaggedTable::filled(lengths, u64::MAX),
-            maximum: None,
-        }
+        Self { entries: RaggedTable::filled(lengths, u64::MAX), maximum: None }
     }
     #[inline]
     pub fn insert(&mut self, (object, item): Ref, value: u64) -> Option<u64> {
         let old = std::mem::replace(&mut self.entries[object][item], value);
         let present = old != u64::MAX
-            || self
-                .maximum
-                .as_mut()
-                .is_some_and(|marks| std::mem::replace(&mut marks[object][item], false));
+            || self.maximum.as_mut().is_some_and(|marks| std::mem::replace(&mut marks[object][item], false));
         if value == u64::MAX {
-            let marks = self.maximum.get_or_insert_with(|| {
-                Box::new(RaggedTable::filled(
-                    self.entries.iter().map(|row| row.len()),
-                    false,
-                ))
-            });
+            let marks = self
+                .maximum
+                .get_or_insert_with(|| Box::new(RaggedTable::filled(self.entries.iter().map(|row| row.len()), false)));
             marks[object][item] = true;
         }
         present.then_some(old)
@@ -52,12 +43,7 @@ impl SymbolValues {
     #[inline]
     pub fn get(&self, &(object, item): &Ref) -> Option<&u64> {
         let value = self.entries.get(object)?.get(item)?;
-        (*value != u64::MAX
-            || self
-                .maximum
-                .as_ref()
-                .is_some_and(|marks| marks[object][item]))
-        .then_some(value)
+        (*value != u64::MAX || self.maximum.as_ref().is_some_and(|marks| marks[object][item])).then_some(value)
     }
 }
 impl Index<&Ref> for SymbolValues {
@@ -79,36 +65,24 @@ impl TableIndices {
     pub fn new(functions: &[u64], table_base: u64) -> Self {
         let first = functions.iter().copied().min().unwrap_or(0);
         let last = functions.iter().copied().max().unwrap_or(0);
-        if let Some(mut entries) =
-            DenseRange::with_bounds(first, last, functions.len().saturating_mul(2))
-        {
+        if let Some(mut entries) = DenseRange::with_bounds(first, last, functions.len().saturating_mul(2)) {
             for (index, &function) in functions.iter().enumerate() {
                 entries.insert(function, table_base + index as u64);
             }
             Self::Dense(entries)
         } else {
             Self::Sparse(
-                functions
-                    .iter()
-                    .enumerate()
-                    .map(|(index, &function)| (function, table_base + index as u64))
-                    .collect(),
+                functions.iter().enumerate().map(|(index, &function)| (function, table_base + index as u64)).collect(),
             )
         }
     }
     /// Distinct undefined symbols may share one import, but not a table slot.
     pub fn with_symbols(self, symbols: hashbrown::HashMap<Ref, u64>) -> Self {
-        if symbols.is_empty() {
-            self
-        } else {
-            Self::Symbols(Box::new(self), symbols)
-        }
+        if symbols.is_empty() { self } else { Self::Symbols(Box::new(self), symbols) }
     }
     pub fn for_symbol(&self, symbol: Option<Ref>, function: u64) -> Option<&u64> {
         if let Self::Symbols(functions, symbols) = self {
-            symbol
-                .and_then(|r| symbols.get(&r))
-                .or_else(|| functions.get(function))
+            symbol.and_then(|r| symbols.get(&r)).or_else(|| functions.get(function))
         } else {
             self.get(function)
         }
@@ -133,14 +107,9 @@ pub struct IndexedValues<T> {
 }
 impl<T> IndexedValues<T> {
     pub fn new(lengths: impl IntoIterator<Item = usize>) -> Self {
-        Self {
-            entries: RaggedTable::from_fn(lengths, |_, _| None),
-        }
+        Self { entries: RaggedTable::from_fn(lengths, |_, _| None) }
     }
-    pub fn from_entries(
-        lengths: impl IntoIterator<Item = usize>,
-        entries: impl IntoIterator<Item = (Ref, T)>,
-    ) -> Self {
+    pub fn from_entries(lengths: impl IntoIterator<Item = usize>, entries: impl IntoIterator<Item = (Ref, T)>) -> Self {
         let mut result = Self::new(lengths);
         for (key, value) in entries {
             result.insert(key, value);
@@ -252,11 +221,7 @@ fn resolve_entry<T: ResolutionValue>(entry: &Cell<T>, compute: impl FnOnce() -> 
 impl ResolutionCache {
     /// Resolve independent symbol ranges once before the serial graph walk.
     /// Mutable ranges are disjoint; readers retain the same memoized policy.
-    pub fn prefill(
-        &mut self,
-        pool: &rayon::ThreadPool,
-        compute: impl Fn(Ref) -> Ref + Sync,
-    ) -> Vec<Ref> {
+    pub fn prefill(&mut self, pool: &rayon::ThreadPool, compute: impl Fn(Ref) -> Ref + Sync) -> Vec<Ref> {
         match self {
             Self::Narrow(entries) => prefill_resolution(entries, pool, compute),
             Self::Wide(entries) => prefill_resolution(entries, pool, compute),
@@ -324,17 +289,7 @@ mod tests {
             let key = if i % 3 == 0 { (2, i % 3) } else { (0, i % 4) };
             let value = [0, u64::MAX, 42, u64::MAX - 1][i / 4 % 4];
             assert_eq!(actual.insert(key, value), expected.insert(key, value));
-            for key in [
-                (0, 0),
-                (0, 1),
-                (0, 2),
-                (0, 3),
-                (1, 0),
-                (2, 0),
-                (2, 1),
-                (2, 2),
-                (3, 0),
-            ] {
+            for key in [(0, 0), (0, 1), (0, 2), (0, 3), (1, 0), (2, 0), (2, 1), (2, 2), (3, 0)] {
                 assert_eq!(actual.get(&key), expected.get(&key));
                 assert_eq!(actual.get(&key).is_some(), expected.contains_key(&key));
             }
@@ -384,16 +339,11 @@ mod tests {
         }
         assert_eq!(u64::EMPTY.decode(), None);
         for threads in [1, 2, 8] {
-            let pool = rayon::ThreadPoolBuilder::new()
-                .num_threads(threads)
-                .build()
-                .unwrap();
+            let pool = rayon::ThreadPoolBuilder::new().num_threads(threads).build().unwrap();
             for wide in [false, true] {
                 let lengths = [0, 9001, 3, 0, 17];
                 let mut cache = if wide {
-                    ResolutionCache::Wide(RaggedTable::from_fn(lengths, |_, _| {
-                        Cell::new(super::Ref::EMPTY)
-                    }))
+                    ResolutionCache::Wide(RaggedTable::from_fn(lengths, |_, _| Cell::new(super::Ref::EMPTY)))
                 } else {
                     ResolutionCache::new(lengths)
                 };
@@ -425,9 +375,7 @@ mod tests {
             }
         }
         // Exercise wide values without requiring a huge input allocation.
-        let cache = ResolutionCache::Wide(RaggedTable::from_fn([1], |_, _| {
-            Cell::new(super::Ref::EMPTY)
-        }));
+        let cache = ResolutionCache::Wide(RaggedTable::from_fn([1], |_, _| Cell::new(super::Ref::EMPTY)));
         let wide = (usize::MAX - 1, usize::MAX);
         cache.set((0, 0), wide);
         assert_eq!(cache.freeze().resolve((0, 0), || panic!("cached")), wide);
@@ -450,10 +398,7 @@ mod tests {
         let lengths = [0, 17_003, 1, 0, 9_001];
         let expected = |(object, item): super::Ref| (object, item / 2);
         for threads in [1, 2, 8] {
-            let pool = rayon::ThreadPoolBuilder::new()
-                .num_threads(threads)
-                .build()
-                .unwrap();
+            let pool = rayon::ThreadPoolBuilder::new().num_threads(threads).build().unwrap();
             let mut cache = super::ResolutionCache::new(lengths);
             cache.set((2, 0), (2, 0));
             cache.prefill(&pool, |r| {
@@ -462,33 +407,21 @@ mod tests {
             });
             for (object, length) in lengths.into_iter().enumerate() {
                 for item in 0..length {
-                    assert_eq!(
-                        cache.resolve((object, item), || panic!("not filled")),
-                        expected((object, item))
-                    );
+                    assert_eq!(cache.resolve((object, item), || panic!("not filled")), expected((object, item)));
                 }
             }
             // Signature recovery turns a declaration into its own local trap.
             cache.set((1, 16_999), (1, 16_999));
             let frozen = cache.freeze();
-            assert_eq!(
-                frozen.resolve((1, 16_999), || panic!("not filled")),
-                (1, 16_999)
-            );
-            assert_eq!(
-                frozen.resolve((4, 9_000), || panic!("not filled")),
-                (4, 4_500)
-            );
+            assert_eq!(frozen.resolve((1, 16_999), || panic!("not filled")), (1, 16_999));
+            assert_eq!(frozen.resolve((4, 9_000), || panic!("not filled")), (4, 4_500));
         }
     }
 
     #[test]
     fn reachable_rows_preserve_coordinates_and_full_values() {
         let mut values = SymbolValues::for_sorted_keys(5, &[(1, 2), (1, 2), (3, 1), (3, 7)]);
-        assert_eq!(
-            values.entries.iter().map(<[_]>::len).collect::<Vec<_>>(),
-            [0, 3, 0, 8, 0]
-        );
+        assert_eq!(values.entries.iter().map(<[_]>::len).collect::<Vec<_>>(), [0, 3, 0, 8, 0]);
         assert_eq!(values.insert((3, 7), u64::MAX), None);
         assert_eq!(values.insert((1, 2), 0), None);
         assert_eq!(values.get(&(3, 7)), Some(&u64::MAX));
@@ -505,26 +438,17 @@ mod alias_prefill_tests {
     #[test]
     fn parallel_aliases_match_ordered_scan_with_seeded_and_wide_entries() {
         for threads in [1, 2, 8] {
-            let pool = rayon::ThreadPoolBuilder::new()
-                .num_threads(threads)
-                .build()
-                .unwrap();
+            let pool = rayon::ThreadPoolBuilder::new().num_threads(threads).build().unwrap();
             for wide in [false, true] {
                 let lengths = [0, 17000, 9];
                 let mut cache = if wide {
-                    ResolutionCache::Wide(RaggedTable::from_fn(lengths, |_, _| {
-                        Cell::new(Ref::EMPTY)
-                    }))
+                    ResolutionCache::Wide(RaggedTable::from_fn(lengths, |_, _| Cell::new(Ref::EMPTY)))
                 } else {
                     ResolutionCache::new(lengths)
                 };
                 cache.set((1, 3), (2, 4));
                 let compute = |r: Ref| {
-                    if r.0 == 1 && r.1.is_multiple_of(997) {
-                        (2, r.1 % 9)
-                    } else {
-                        r
-                    }
+                    if r.0 == 1 && r.1.is_multiple_of(997) { (2, r.1 % 9) } else { r }
                 };
                 let actual = cache.prefill(&pool, |r| {
                     assert_ne!(r, (1, 3));

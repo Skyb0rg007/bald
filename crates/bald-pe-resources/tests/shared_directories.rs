@@ -19,10 +19,7 @@ fn object(types: u32) -> Vec<u8> {
         put32(&mut tree, 16 + i * 8, i as u32 + 1);
         put32(&mut tree, 20 + i * 8, 0x8000_0000 | names as u32);
     }
-    for (at, id, offset) in [
-        (names, 1, 0x8000_0000 | languages as u32),
-        (languages, 0x409, entry as u32),
-    ] {
+    for (at, id, offset) in [(names, 1, 0x8000_0000 | languages as u32), (languages, 0x409, entry as u32)] {
         tree[at + 14] = 1;
         put32(&mut tree, at + 16, id);
         put32(&mut tree, at + 20, offset);
@@ -53,10 +50,7 @@ fn object(types: u32) -> Vec<u8> {
 
 fn merge(bytes: &[u8]) -> anyhow::Result<Option<Vec<u8>>> {
     let mut objects = [CoffObject::parse("r.obj", bytes).unwrap()];
-    let opts = bald_args_pe::PeArgs {
-        manifest_embed: true,
-        ..Default::default()
-    };
+    let opts = bald_args_pe::PeArgs { manifest_embed: true, ..Default::default() };
     bald_pe_resources::resources::build(
         &[],
         &mut objects,

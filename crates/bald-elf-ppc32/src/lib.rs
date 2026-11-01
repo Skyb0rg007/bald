@@ -220,8 +220,9 @@ pub fn icf_field(kind: u32) -> (usize, u64) {
         | R_PPC_REL14_BRTAKEN
         | R_PPC_REL14_BRNTAKEN => (4, 0xffff_0003),
         R_PPC_ADDR30 => (4, 3),
-        R_PPC_ADDR32 | R_PPC_UADDR32 | R_PPC_REL32 | R_PPC_PLT32 | R_PPC_PLTREL32
-        | R_PPC_DTPREL32 | R_PPC_TPREL32 => (4, 0),
+        R_PPC_ADDR32 | R_PPC_UADDR32 | R_PPC_REL32 | R_PPC_PLT32 | R_PPC_PLTREL32 | R_PPC_DTPREL32 | R_PPC_TPREL32 => {
+            (4, 0)
+        }
         R_PPC_ADDR16..=R_PPC_ADDR16_HA
         | R_PPC_GOT16..=R_PPC_GOT16_HA
         | R_PPC_UADDR16

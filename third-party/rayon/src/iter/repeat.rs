@@ -70,9 +70,7 @@ where
     where
         C: UnindexedConsumer<Self::Item>,
     {
-        let producer = RepeatProducer {
-            element: self.element,
-        };
+        let producer = RepeatProducer { element: self.element };
         bridge_unindexed(producer, consumer)
     }
 }
@@ -86,14 +84,7 @@ impl<T: Clone + Send> UnindexedProducer for RepeatProducer<T> {
     type Item = T;
 
     fn split(self) -> (Self, Option<Self>) {
-        (
-            RepeatProducer {
-                element: self.element.clone(),
-            },
-            Some(RepeatProducer {
-                element: self.element,
-            }),
-        )
+        (RepeatProducer { element: self.element.clone() }, Some(RepeatProducer { element: self.element }))
     }
 
     fn fold_with<F>(self, folder: F) -> F
@@ -144,9 +135,7 @@ impl<T: fmt::Debug> fmt::Debug for RepeatN<T> {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         let mut dbg = f.debug_struct("RepeatN");
         if let RepeatNProducer::Repeats(element, count) = &self.inner {
-            dbg.field("count", &count.get())
-                .field("element", element)
-                .finish()
+            dbg.field("count", &count.get()).field("element", element).finish()
         } else {
             dbg.field("count", &0usize).finish_non_exhaustive()
         }
@@ -214,14 +203,8 @@ impl<T: Clone + Send> Producer for RepeatNProducer<T> {
     fn split_at(self, index: usize) -> (Self, Self) {
         if let Self::Repeats(element, count) = self {
             assert!(index <= count.get());
-            match (
-                NonZeroUsize::new(index),
-                NonZeroUsize::new(count.get() - index),
-            ) {
-                (Some(left), Some(right)) => (
-                    Self::Repeats(element.clone(), left),
-                    Self::Repeats(element, right),
-                ),
+            match (NonZeroUsize::new(index), NonZeroUsize::new(count.get() - index)) {
+                (Some(left), Some(right)) => (Self::Repeats(element.clone(), left), Self::Repeats(element, right)),
                 (Some(left), None) => (Self::Repeats(element, left), Self::Empty),
                 (None, Some(right)) => (Self::Empty, Self::Repeats(element, right)),
                 (None, None) => unreachable!(),

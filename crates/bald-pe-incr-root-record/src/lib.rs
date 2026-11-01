@@ -21,9 +21,7 @@ use bald_pe_incr_roots::{Action, Root, Roots};
 use bald_pe_incr_tables::headers::Headers;
 
 fn number(bytes: &[u8], at: usize) -> Option<u32> {
-    Some(u32::from_le_bytes(
-        bytes.get(at..at.checked_add(4)?)?.try_into().ok()?,
-    ))
+    Some(u32::from_le_bytes(bytes.get(at..at.checked_add(4)?)?.try_into().ok()?))
 }
 fn export_slot(image: &[u8], headers: &Headers, ordinal: u16) -> Option<u32> {
     let (directory, size) = headers.directory(image, 0)?;
@@ -70,13 +68,10 @@ pub fn observes(
     if symbol.section_number <= 0 {
         return false;
     }
-    object
-        .sections
-        .get(symbol.section_number as usize - 1)
-        .is_some_and(|header| {
-            let size = header.size_of_raw_data.max(header.virtual_size);
-            size == 0 || symbol.value == size
-        })
+    object.sections.get(symbol.section_number as usize - 1).is_some_and(|header| {
+        let size = header.size_of_raw_data.max(header.virtual_size);
+        size == 0 || symbol.value == size
+    })
 }
 
 pub fn record(inputs: &Inputs<'_, '_>, observed: &[(&[u8], bald_pe_write_plan::Def)]) -> Recorded {
@@ -84,10 +79,7 @@ pub fn record(inputs: &Inputs<'_, '_>, observed: &[(&[u8], bald_pe_write_plan::D
     let p = inputs.prepared;
     let mut push = |name: &[u8], action| {
         if !name.is_empty() {
-            roots.push(Root {
-                key: name_key(name),
-                action,
-            });
+            roots.push(Root { key: name_key(name), action });
         }
     };
     for name in &p.forced_symbols {
@@ -119,19 +111,14 @@ pub fn record(inputs: &Inputs<'_, '_>, observed: &[(&[u8], bald_pe_write_plan::D
         push(from, Action::Selection);
         push(to, Action::Selection);
     }
-    let mut sources: std::collections::BTreeSet<_> = p
-        .alternate_by_source
-        .keys()
-        .chain(p.coff_weak_by_source.keys())
-        .copied()
-        .collect();
+    let mut sources: std::collections::BTreeSet<_> =
+        p.alternate_by_source.keys().chain(p.coff_weak_by_source.keys()).copied().collect();
     let mut candidates = Vec::new();
     let direct = p.weak_aliases.is_empty() && p.directive_aliases.is_empty();
     for &(name, def) in observed {
         if !direct
             && def.source().is_some_and(|(oi, si)| {
-                inputs.objects[oi].symbols[si].storage_class
-                    != bald_coff_types::IMAGE_SYM_CLASS_EXTERNAL
+                inputs.objects[oi].symbols[si].storage_class != bald_coff_types::IMAGE_SYM_CLASS_EXTERNAL
             })
         {
             sources.insert(name);
@@ -144,10 +131,7 @@ pub fn record(inputs: &Inputs<'_, '_>, observed: &[(&[u8], bald_pe_write_plan::D
             && let Some(target) = name.strip_prefix(b"__imp_")
             && inputs.definitions.contains_key(target)
         {
-            push(
-                target,
-                u32::try_from(def.rva).map_or(Action::Unknown, Action::Pointer),
-            );
+            push(target, u32::try_from(def.rva).map_or(Action::Unknown, Action::Pointer));
         }
     }
     for from in sources {
@@ -156,11 +140,7 @@ pub fn record(inputs: &Inputs<'_, '_>, observed: &[(&[u8], bald_pe_write_plan::D
         if matches!(action, Action::Unknown | Action::Conditional) {
             let mut name = from;
             for _ in 0..=p.alternate_by_source.len() + p.coff_weak_by_source.len() {
-                let Some(&next) = p
-                    .coff_weak_by_source
-                    .get(name)
-                    .or_else(|| p.alternate_by_source.get(name))
-                else {
+                let Some(&next) = p.coff_weak_by_source.get(name).or_else(|| p.alternate_by_source.get(name)) else {
                     break;
                 };
                 push(next, action);
@@ -177,8 +157,5 @@ pub fn record(inputs: &Inputs<'_, '_>, observed: &[(&[u8], bald_pe_write_plan::D
         roots.set_boundary(key, symbol, offset);
     }
     roots.seal();
-    Recorded {
-        roots: (!roots.is_empty()).then(|| Box::new(roots)),
-        added: seeds.added,
-    }
+    Recorded { roots: (!roots.is_empty()).then(|| Box::new(roots)), added: seeds.added }
 }

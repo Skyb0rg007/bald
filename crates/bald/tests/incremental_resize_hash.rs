@@ -41,11 +41,7 @@ fn resized_patches_publish_digests_and_following_timestamp_repairs_stay_null() {
                 "entry",
                 ".text\n.globl entry\nentry: ret\n.section .note.GNU-stack,\"\",@progbits\n",
             );
-            for (name, len, value) in [
-                ("base", size, 1),
-                ("grown", size + 16, 2),
-                ("body", size + 16, 3),
-            ] {
+            for (name, len, value) in [("base", size, 1), ("grown", size + 16, 2), ("body", size + 16, 3)] {
                 compile_asm(
                     dir,
                     "x86_64-linux-gnu",
@@ -64,9 +60,7 @@ fn resized_patches_publish_digests_and_following_timestamp_repairs_stay_null() {
             };
             let link = |cold: bool| {
                 let mut command = Command::new(env!("CARGO_BIN_EXE_bald"));
-                command
-                    .current_dir(dir)
-                    .env("BALD_CACHE", if cold { "0" } else { "cache" });
+                command.current_dir(dir).env("BALD_CACHE", if cold { "0" } else { "cache" });
                 if incremental {
                     command.arg("--incremental");
                 }
@@ -75,11 +69,7 @@ fn resized_patches_publish_digests_and_following_timestamp_repairs_stay_null() {
                 }
                 checked(command.args([
                     "--no-fork",
-                    if count > 1 {
-                        "--threads=4"
-                    } else {
-                        "--threads=1"
-                    },
+                    if count > 1 { "--threads=4" } else { "--threads=1" },
                     "--stats",
                     "--build-id=none",
                     "-e",

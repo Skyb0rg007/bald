@@ -7,8 +7,8 @@ use bald_elf_abi::{Elf32RangeError, Rel32, Rela, Rela32};
 use bald_elf_arch_dynamic::r_irelative;
 use bald_elf_byteorder::swap_records;
 use bald_elf_types::{
-    Arch, NT_ANDROID_TYPE_MEMTAG, NT_FDO_PACKAGING_METADATA, NT_GNU_BUILD_ID,
-    NT_GNU_PROPERTY_TYPE_0, SHF_ALLOC, SHF_EXECINSTR,
+    Arch, NT_ANDROID_TYPE_MEMTAG, NT_FDO_PACKAGING_METADATA, NT_GNU_BUILD_ID, NT_GNU_PROPERTY_TYPE_0, SHF_ALLOC,
+    SHF_EXECINSTR,
 };
 use bald_layout_merge_types::{OutputSection, OutputSectionId};
 use bald_layout_records::{GnuProperty, Veneer};
@@ -69,10 +69,7 @@ impl VeneerLayout<'_> {
                     addr,
                     to,
                     kind,
-                    bald_elf_ppc64::ThunkPolicy {
-                        toc: self.ppc64_toc,
-                        power10: self.ppc64_power10_stubs,
-                    },
+                    bald_elf_ppc64::ThunkPolicy { toc: self.ppc64_toc, power10: self.ppc64_power10_stubs },
                 )
                 .1 as u64
             }
@@ -81,8 +78,7 @@ impl VeneerLayout<'_> {
                 bald_output_plt_ppc64::v1::thunk_code(addr, to, 0).1 as u64
             }
             _ if target & bald_veneer_pads::PAD_TAG == 0
-                && !(-(1 << 20)..(1 << 20))
-                    .contains(&((target & !0xfff).wrapping_sub(addr & !0xfff) as i64 >> 12)) =>
+                && !(-(1 << 20)..(1 << 20)).contains(&((target & !0xfff).wrapping_sub(addr & !0xfff) as i64 >> 12)) =>
             {
                 24 + (addr & 4)
             }
@@ -223,8 +219,7 @@ fn write_iplt(out: &mut [u8], layout: IpltLayout<'_>) -> Result<(), Elf32RangeEr
         let slot_addr = igot.addr + i as u64 * word;
         let stub = (iplt.offset + i as u64 * stride).get() as usize;
         if layout.arch == Arch::Ppc32 {
-            out[stub..stub + stride as usize]
-                .copy_from_slice(&bald_elf_ppc32::load_stub(stub_addr, slot_addr));
+            out[stub..stub + stride as usize].copy_from_slice(&bald_elf_ppc32::load_stub(stub_addr, slot_addr));
         } else if layout.arch == Arch::Ppc64V1 {
             bald_output_plt_ppc64::v1::write_iplt_stub(
                 out,
@@ -259,25 +254,15 @@ fn write_iplt(out: &mut [u8], layout: IpltLayout<'_>) -> Result<(), Elf32RangeEr
             // jalr t1, t3; nop — the same stub as a lazy PLT entry, but
             // loading the resolver-filled .igot slot (`lw` on RV32).
             let v = slot_addr as i64 - stub_addr as i64;
-            write32(
-                out,
-                stub,
-                0x0000_0e17 | (((v + 0x800) >> 12) as u32 & 0xf_ffff) << 12,
-            );
-            let load = if layout.arch.is_32bit() {
-                0x000e_2e03
-            } else {
-                0x000e_3e03
-            };
+            write32(out, stub, 0x0000_0e17 | (((v + 0x800) >> 12) as u32 & 0xf_ffff) << 12);
+            let load = if layout.arch.is_32bit() { 0x000e_2e03 } else { 0x000e_3e03 };
             write32(out, stub + 4, load | ((v as u32 & 0xfff) << 20));
             write32(out, stub + 8, 0x000e_0367); // jalr t1, t3
             write32(out, stub + 12, 0x0000_0013); // nop
         } else if layout.arch.is_loongarch() {
             // The PLT entry's shape, loading the resolver-filled .igot slot.
             for (k, word) in
-                bald_elf_loongarch::plt_entry(slot_addr, stub_addr, layout.arch.is_32bit())
-                    .iter()
-                    .enumerate()
+                bald_elf_loongarch::plt_entry(slot_addr, stub_addr, layout.arch.is_32bit()).iter().enumerate()
             {
                 write32(out, stub + k * 4, *word);
             }
@@ -294,23 +279,9 @@ fn write_iplt(out: &mut [u8], layout: IpltLayout<'_>) -> Result<(), Elf32RangeEr
             let br = 0xd61f_0220; // br x17
             let words = if sections.pac {
                 if layout.ibt {
-                    [
-                        bald_aarch64_encoding::BTI_C,
-                        adrp,
-                        ldr,
-                        add,
-                        bald_aarch64_encoding::AUTIA1716,
-                        br,
-                    ]
+                    [bald_aarch64_encoding::BTI_C, adrp, ldr, add, bald_aarch64_encoding::AUTIA1716, br]
                 } else {
-                    [
-                        adrp,
-                        ldr,
-                        add,
-                        bald_aarch64_encoding::AUTIA1716,
-                        br,
-                        bald_aarch64_encoding::NOP,
-                    ]
+                    [adrp, ldr, add, bald_aarch64_encoding::AUTIA1716, br, bald_aarch64_encoding::NOP]
                 }
             } else if layout.ibt {
                 [bald_aarch64_encoding::BTI_C, adrp, ldr, br, 0, 0]
@@ -323,16 +294,14 @@ fn write_iplt(out: &mut [u8], layout: IpltLayout<'_>) -> Result<(), Elf32RangeEr
         } else if layout.arch == Arch::S390x {
             // mold's PLT-GOT entry: larl %r1, slot; lg %r1, 0(%r1); br %r1.
             let larl = (slot_addr.wrapping_sub(stub_addr) as i64 >> 1) as u32;
-            out[stub..stub + 16].copy_from_slice(&[
-                0xc0, 0x10, 0, 0, 0, 0, 0xe3, 0x10, 0x10, 0x00, 0x00, 0x04, 0x07, 0xf1, 0x00, 0x00,
-            ]);
+            out[stub..stub + 16]
+                .copy_from_slice(&[0xc0, 0x10, 0, 0, 0, 0, 0xe3, 0x10, 0x10, 0x00, 0x00, 0x04, 0x07, 0xf1, 0x00, 0x00]);
             out[stub + 2..stub + 6].copy_from_slice(&larl.to_be_bytes());
         } else if layout.arch == Arch::Sparc64 {
             // A 16-byte canonical stub that calls a body past all the stubs;
             // see `bald_elf_sparc64::iplt_stub`.
             let count = layout.resolvers.len() as u64;
-            let (at, stub_words, body_at, body) =
-                bald_elf_sparc64::iplt_stub(iplt.addr, count, i as u64, slot_addr);
+            let (at, stub_words, body_at, body) = bald_elf_sparc64::iplt_stub(iplt.addr, count, i as u64, slot_addr);
             let mut put = |at: u64, words: &[u32]| {
                 for (k, word) in words.iter().enumerate() {
                     let o = (iplt.offset + at).get() as usize + k * 4;
@@ -358,11 +327,7 @@ fn write_iplt(out: &mut [u8], layout: IpltLayout<'_>) -> Result<(), Elf32RangeEr
             let thunk = iplt.addr + layout.resolvers.len() as u64 * 16;
             let (code, ibt) = (&mut out[stub..], layout.ibt);
             if layout.arch == Arch::X86 {
-                let slot = if layout.pic {
-                    slot_addr - layout.got_base
-                } else {
-                    slot_addr
-                };
+                let slot = if layout.pic { slot_addr - layout.got_base } else { slot_addr };
                 write_i386_iplt_stub(code, ibt, layout.pic, [stub_addr, slot, thunk]);
             } else {
                 write_x86_64_iplt_stub(code, ibt, [stub_addr, slot_addr, thunk]);
@@ -407,11 +372,7 @@ fn write_iplt(out: &mut [u8], layout: IpltLayout<'_>) -> Result<(), Elf32RangeEr
         }
         if let Some(rela_sec) = sections.rela_iplt {
             let rela = &layout.outsecs[rela_sec];
-            let r = Rela {
-                r_offset: slot_addr,
-                r_info: r_irelative(layout.arch) as u64,
-                r_addend: resolver as i64,
-            };
+            let r = Rela { r_offset: slot_addr, r_info: r_irelative(layout.arch) as u64, r_addend: resolver as i64 };
             if layout.arch.is_32bit() {
                 // REL: the resolver address is already in the
                 // slot above, which is where the startup code
@@ -432,10 +393,7 @@ fn write_iplt(out: &mut [u8], layout: IpltLayout<'_>) -> Result<(), Elf32RangeEr
     }
     if sections.retpoline {
         let thunk = iplt.offset + layout.resolvers.len() as u64 * 16;
-        bald_x86_retpoline::write_iplt_thunk(
-            &mut out[thunk.get() as usize..],
-            layout.arch == Arch::X86_64,
-        );
+        bald_x86_retpoline::write_iplt_thunk(&mut out[thunk.get() as usize..], layout.arch == Arch::X86_64);
     }
     Ok(())
 }
@@ -465,16 +423,9 @@ fn write_veneers(out: &mut [u8], layout: VeneerLayout<'_>) -> anyhow::Result<()>
         }
         if layout.arch.is_ppc64() {
             let (to, kind) = bald_elf_ppc64::thunk_parts(target);
-            let policy = bald_elf_ppc64::ThunkPolicy {
-                toc,
-                power10: layout.ppc64_power10_stubs,
-            };
+            let policy = bald_elf_ppc64::ThunkPolicy { toc, power10: layout.ppc64_power10_stubs };
             if !bald_output_plt_ppc64::thunk_reaches_with_policy(addr, to, kind, policy) {
-                let how = if kind == 1 {
-                    "with a 34-bit PC-relative offset"
-                } else {
-                    "from the TOC pointer"
-                };
+                let how = if kind == 1 { "with a 34-bit PC-relative offset" } else { "from the TOC pointer" };
                 return Err(bald_error::message(
                     bald_error::ErrorKind::MalformedInput,
                     format!(
@@ -490,13 +441,9 @@ fn write_veneers(out: &mut [u8], layout: VeneerLayout<'_>) -> anyhow::Result<()>
                 wide[..32].copy_from_slice(&code);
                 (wide, len)
             } else if layout.arch == Arch::Ppc64Be {
-                bald_output_plt_ppc64::thunk_code_with_policy_in::<bald_elf_ppc64::V2Be>(
-                    addr, to, kind, policy,
-                )
+                bald_output_plt_ppc64::thunk_code_with_policy_in::<bald_elf_ppc64::V2Be>(addr, to, kind, policy)
             } else {
-                bald_output_plt_ppc64::thunk_code_with_policy_in::<bald_elf_ppc64::V2>(
-                    addr, to, kind, policy,
-                )
+                bald_output_plt_ppc64::thunk_code_with_policy_in::<bald_elf_ppc64::V2>(addr, to, kind, policy)
             };
             out[o..o + len].copy_from_slice(&code[..len]);
             continue;
@@ -521,13 +468,7 @@ fn write_veneers(out: &mut [u8], layout: VeneerLayout<'_>) -> anyhow::Result<()>
             if literal == 20 {
                 write32(out, o + 16, bald_aarch64_encoding::NOP);
             }
-            bald_elf_byteorder::write(
-                out,
-                o + literal,
-                8,
-                layout.arch.big_endian(),
-                target.wrapping_sub(addr + 4),
-            );
+            bald_elf_byteorder::write(out, o + literal, 8, layout.arch.big_endian(), target.wrapping_sub(addr + 4));
             continue;
         }
         write32(out, o, bald_aarch64_encoding::patch_adr(0x9000_0010, page)); // adrp x16
@@ -538,45 +479,25 @@ fn write_veneers(out: &mut [u8], layout: VeneerLayout<'_>) -> anyhow::Result<()>
     // --- Cortex-A53 erratum stubs: each site's relocated instruction moves
     // to its stub, followed by a branch back, and the site branches there.
     for &patch in layout.patches {
-        if let (Some(site), Some(stub)) = (
-            offset_in(layout.outsecs, patch.section, patch.site),
-            offset_in(layout.outsecs, patch.section, patch.stub),
-        ) {
+        if let (Some(site), Some(stub)) =
+            (offset_in(layout.outsecs, patch.section, patch.site), offset_in(layout.outsecs, patch.section, patch.stub))
+        {
             if let PatchKind::PpcGot(got) = patch.kind {
-                bald_reloc_scan_ppc32::protected::write_stub(
-                    out,
-                    (site, patch.site),
-                    (stub, patch.stub),
-                    got,
-                )?;
+                bald_reloc_scan_ppc32::protected::write_stub(out, (site, patch.site), (stub, patch.stub), got)?;
                 continue;
             }
             // 32-bit ARM's stubs make the site's branch or load themselves.
             // A big-endian site is still BE32 here (see `bald_arm_a8`).
             if layout.arch.is_arm() {
-                let (big, site, stub) = (
-                    layout.arch.big_endian(),
-                    (site, patch.site),
-                    (stub, patch.stub),
-                );
+                let (big, site, stub) = (layout.arch.big_endian(), (site, patch.site), (stub, patch.stub));
                 let (written, what) = match patch.kind {
                     PatchKind::PpcGot(_) => unreachable!("PPC patch already written"),
-                    PatchKind::Vfp11 => (
-                        bald_arm_errata::vfp11::write(out, site, stub, big),
-                        "VFP11 erratum veneer",
-                    ),
-                    PatchKind::Stm32l4xx => (
-                        bald_arm_errata::stm32l4xx::write(out, site, stub, big),
-                        "STM32L4xx erratum veneer",
-                    ),
-                    PatchKind::V4bx => (
-                        bald_arm_a8::write_v4bx(out, site, stub, big),
-                        "--fix-v4bx-interworking glue",
-                    ),
-                    PatchKind::Moved => (
-                        bald_arm_a8::write(out, site, stub, big),
-                        "Cortex-A8 erratum stub",
-                    ),
+                    PatchKind::Vfp11 => (bald_arm_errata::vfp11::write(out, site, stub, big), "VFP11 erratum veneer"),
+                    PatchKind::Stm32l4xx => {
+                        (bald_arm_errata::stm32l4xx::write(out, site, stub, big), "STM32L4xx erratum veneer")
+                    }
+                    PatchKind::V4bx => (bald_arm_a8::write_v4bx(out, site, stub, big), "--fix-v4bx-interworking glue"),
+                    PatchKind::Moved => (bald_arm_a8::write(out, site, stub, big), "Cortex-A8 erratum stub"),
                 };
                 if !written {
                     anyhow::bail!(
@@ -601,15 +522,8 @@ fn write_veneers(out: &mut [u8], layout: VeneerLayout<'_>) -> anyhow::Result<()>
     Ok(())
 }
 
-pub fn note_offset(
-    outsecs: &[OutputSection],
-    own: &[(OutputSectionId, u64, u64)],
-    section: OutputSectionId,
-) -> usize {
-    let relative = own
-        .iter()
-        .find(|(id, _, _)| *id == section)
-        .map_or(0, |(_, start, _)| *start);
+pub fn note_offset(outsecs: &[OutputSection], own: &[(OutputSectionId, u64, u64)], section: OutputSectionId) -> usize {
+    let relative = own.iter().find(|(id, _, _)| *id == section).map_or(0, |(_, start, _)| *start);
     (outsecs[section].offset + relative).get() as usize
 }
 
@@ -627,11 +541,7 @@ fn write_notes(out: &mut [u8], layout: NoteLayout<'_>, own: &[(OutputSectionId, 
         write32(out, o, 4); // namesz "GNU\0"
         // Each property is padded to the class's word: 12 bytes in ELF32,
         // 16 in ELF64.
-        let size: u64 = properties
-            .value
-            .iter()
-            .map(|property| property.encoded_size(layout.arch.is_32bit()))
-            .sum();
+        let size: u64 = properties.value.iter().map(|property| property.encoded_size(layout.arch.is_32bit())).sum();
         write32(out, o + 4, size as u32); // descsz
         write32(out, o + 8, NT_GNU_PROPERTY_TYPE_0);
         out[o + 12..o + 16].copy_from_slice(b"GNU\0");
@@ -694,11 +604,7 @@ fn write_notes(out: &mut [u8], layout: NoteLayout<'_>, own: &[(OutputSectionId, 
 /// The byte-swap layout of `arch`'s relocation records.
 fn reloc_fields(arch: Arch) -> bald_elf_byteorder::Fields {
     let class = bald_elf_byteorder::Class::of(arch.is_32bit());
-    if arch.uses_rela() {
-        class.rela
-    } else {
-        class.rel
-    }
+    if arch.uses_rela() { class.rela } else { class.rel }
 }
 
 /// `--emit-relocs` tables and a script's `BYTE`/`SHORT`/`LONG`/`QUAD` data,
@@ -728,38 +634,31 @@ pub fn write_auxiliary_remapped(
         let section = &outsecs[relocations.section];
         let start = section.offset.get() as usize;
         let mut remapped;
-        let entries = if outsecs[relocations.target].sh_type == 0x7000_0001
-            && offsets.as_ref().is_some_and(|m| !m.is_empty())
-        {
-            let offsets = offsets.as_ref().unwrap();
-            remapped = relocations.entries.clone();
-            for entry in &mut remapped {
-                let old_offset = entry.r_offset;
-                if let Ok(index) = offsets.binary_search_by_key(&old_offset, |e| e.0) {
-                    if let Some(offset) = offsets[index].1 {
-                        entry.r_offset = offset;
-                    } else {
-                        entry.r_info = 0;
+        let entries =
+            if outsecs[relocations.target].sh_type == 0x7000_0001 && offsets.as_ref().is_some_and(|m| !m.is_empty()) {
+                let offsets = offsets.as_ref().unwrap();
+                remapped = relocations.entries.clone();
+                for entry in &mut remapped {
+                    let old_offset = entry.r_offset;
+                    if let Ok(index) = offsets.binary_search_by_key(&old_offset, |e| e.0) {
+                        if let Some(offset) = offsets[index].1 {
+                            entry.r_offset = offset;
+                        } else {
+                            entry.r_info = 0;
+                        }
                     }
                 }
-            }
-            remapped.as_slice()
-        } else {
-            relocations.entries.as_slice()
-        };
+                remapped.as_slice()
+            } else {
+                relocations.entries.as_slice()
+            };
         let narrowed: Vec<Rel32>;
         let narrowed_rela: Vec<Rela32>;
         let bytes: &[u8] = if arch.is_32bit() && arch.uses_rela() {
-            narrowed_rela = entries
-                .iter()
-                .map(Rela32::try_from)
-                .collect::<std::result::Result<_, _>>()?;
+            narrowed_rela = entries.iter().map(Rela32::try_from).collect::<std::result::Result<_, _>>()?;
             bytemuck::cast_slice(&narrowed_rela)
         } else if arch.is_32bit() {
-            narrowed = entries
-                .iter()
-                .map(Rel32::try_from)
-                .collect::<std::result::Result<_, _>>()?;
+            narrowed = entries.iter().map(Rel32::try_from).collect::<std::result::Result<_, _>>()?;
             bytemuck::cast_slice(&narrowed)
         } else {
             bytemuck::cast_slice(entries)
@@ -832,13 +731,7 @@ mod tests {
         // section in the internal table and numerically covers its address.
         let sections = [
             section(b".debug_gnu_pubnames", 0, 0, FileOffset::new(64), 256),
-            section(
-                b"malloc_hook",
-                SHF_ALLOC | SHF_EXECINSTR,
-                128,
-                FileOffset::new(0),
-                32,
-            ),
+            section(b"malloc_hook", SHF_ALLOC | SHF_EXECINSTR, 128, FileOffset::new(0), 32),
         ];
         let mut bytes = vec![0xa5; 320];
         write_veneers(
@@ -854,21 +747,8 @@ mod tests {
             },
         )
         .unwrap();
-        let words: Vec<u32> = bytes[..16]
-            .as_chunks::<4>()
-            .0
-            .iter()
-            .map(|word| u32::from_le_bytes(*word))
-            .collect();
-        assert_eq!(
-            words,
-            [
-                0xb000_0010,
-                0x9100_0210,
-                0xd61f_0200,
-                bald_aarch64_encoding::NOP
-            ]
-        );
+        let words: Vec<u32> = bytes[..16].as_chunks::<4>().0.iter().map(|word| u32::from_le_bytes(*word)).collect();
+        assert_eq!(words, [0xb000_0010, 0x9100_0210, 0xd61f_0200, bald_aarch64_encoding::NOP]);
         assert!(bytes[16..].iter().all(|&byte| byte == 0xa5));
     }
 
@@ -913,10 +793,7 @@ mod tests {
                 let mut bytes = vec![fill; 256];
                 bytes[..site.len()].copy_from_slice(site);
                 write_veneers(&mut bytes, layout).unwrap();
-                bytes[64..]
-                    .iter()
-                    .rposition(|&b| b != fill)
-                    .map_or(0, |at| at + 1)
+                bytes[64..].iter().rposition(|&b| b != fill).map_or(0, |at| at + 1)
             });
             let len = veneers
                 .iter()
@@ -948,11 +825,7 @@ mod tests {
                 assert!(len <= style.slot(), "{style:?}");
             }
         }
-        let thumb = |insn: u32| {
-            [(insn >> 16) as u16, insn as u16]
-                .map(u16::to_le_bytes)
-                .concat()
-        };
+        let thumb = |insn: u32| [(insn >> 16) as u16, insn as u16].map(u16::to_le_bytes).concat();
         for (kind, site) in [
             (PatchKind::V4bx, 0xe12f_ff10u32.to_le_bytes().to_vec()), // bx r0
             (PatchKind::Vfp11, 0xee20_0a20u32.to_le_bytes().to_vec()), // vmul.f32
@@ -960,13 +833,7 @@ mod tests {
             (PatchKind::Stm32l4xx, thumb(0xe890_1ffe)),               // ldmia r0, {r1-r12}
             (PatchKind::Moved, thumb(0xf000_b800)),                   // b.w .+4
         ] {
-            let patch = Patch {
-                site: 0x1000,
-                stub: 0x1040,
-                adr: false,
-                kind,
-                section: u32::MAX,
-            };
+            let patch = Patch { site: 0x1000, stub: 0x1040, adr: false, kind, section: u32::MAX };
             let (extent, len) = written(Arch::Arm, interworking, &[], &[patch], &site);
             assert_eq!(extent, len, "{kind:?}");
         }

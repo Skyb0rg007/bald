@@ -37,10 +37,7 @@ pub struct SeededOnce<S: Copy, T: Copy> {
 impl<S: Copy, T: Copy> SeededOnce<S, T> {
     #[inline]
     pub const fn new(seed: S) -> Self {
-        Self {
-            once: std::sync::Once::new(),
-            slot: std::cell::UnsafeCell::new(SeededOnceSlot { seed }),
-        }
+        Self { once: std::sync::Once::new(), slot: std::cell::UnsafeCell::new(SeededOnceSlot { seed }) }
     }
 
     #[inline]
@@ -81,11 +78,7 @@ pub struct SharedMut<'a, T> {
 impl<'a, T> SharedMut<'a, T> {
     #[inline]
     pub fn new(slice: &'a mut [T]) -> Self {
-        Self {
-            ptr: slice.as_mut_ptr(),
-            len: slice.len(),
-            borrow: PhantomData,
-        }
+        Self { ptr: slice.as_mut_ptr(), len: slice.len(), borrow: PhantomData }
     }
 
     #[inline(always)]
@@ -126,9 +119,7 @@ impl<'a, T> SharedMut<'a, T> {
     pub unsafe fn range(self, range: Range<usize>) -> &'a mut [T] {
         debug_assert!(range.start <= range.end && range.end <= self.len);
         // SAFETY: bounds and disjointness are the caller's contract.
-        unsafe {
-            std::slice::from_raw_parts_mut(self.ptr.add(range.start), range.end - range.start)
-        }
+        unsafe { std::slice::from_raw_parts_mut(self.ptr.add(range.start), range.end - range.start) }
     }
 
     /// Write one in-bounds slot owned by the current writer.
@@ -191,9 +182,7 @@ impl<T> UninitVec<T> {
     /// The spare tail never becomes part of the initialization contract.
     #[inline]
     pub fn with_spare(len: usize, spare: usize) -> Self {
-        let capacity = len
-            .checked_add(spare)
-            .expect("uninitialized vector capacity overflow");
+        let capacity = len.checked_add(spare).expect("uninitialized vector capacity overflow");
         let mut slots = Vec::with_capacity(capacity);
         // SAFETY: every bit pattern is valid for `MaybeUninit<T>`.
         unsafe { slots.set_len(len) };
@@ -202,9 +191,7 @@ impl<T> UninitVec<T> {
 
     #[inline]
     pub fn writer(&mut self) -> SharedInit<'_, T> {
-        SharedInit {
-            slots: SharedMut::new(&mut self.slots),
-        }
+        SharedInit { slots: SharedMut::new(&mut self.slots) }
     }
 
     /// Convert the allocation after every slot has been initialized.
@@ -217,13 +204,7 @@ impl<T> UninitVec<T> {
         let slots = ManuallyDrop::new(self.slots);
         // SAFETY: `MaybeUninit<T>` has the same layout as `T`; the caller
         // guarantees initialization and the writer borrow has ended.
-        unsafe {
-            Vec::from_raw_parts(
-                slots.as_ptr().cast_mut().cast::<T>(),
-                slots.len(),
-                slots.capacity(),
-            )
-        }
+        unsafe { Vec::from_raw_parts(slots.as_ptr().cast_mut().cast::<T>(), slots.len(), slots.capacity()) }
     }
 }
 
@@ -244,9 +225,7 @@ impl<T> Clone for SharedInit<'_, T> {
 impl<T> SharedInit<'_, T> {
     #[inline]
     pub fn new(slots: &mut [MaybeUninit<T>]) -> SharedInit<'_, T> {
-        SharedInit {
-            slots: SharedMut::new(slots),
-        }
+        SharedInit { slots: SharedMut::new(slots) }
     }
 
     #[inline(always)]
@@ -283,10 +262,7 @@ impl<T> SharedInit<'_, T> {
         debug_assert!(start <= self.len() && len <= self.len() - start);
         // SAFETY: `MaybeUninit<T>` has `T`'s layout, and all remaining
         // requirements are forwarded from the caller.
-        unsafe {
-            self.slots
-                .copy_from_nonoverlapping(start, source.cast::<MaybeUninit<T>>(), len)
-        };
+        unsafe { self.slots.copy_from_nonoverlapping(start, source.cast::<MaybeUninit<T>>(), len) };
     }
 }
 
@@ -377,10 +353,7 @@ pub unsafe fn in_ordinal_order<T: Send + Sync, U: Send>(
 ) -> Vec<U> {
     use rayon::prelude::*;
     use std::sync::atomic::{AtomicU64, Ordering};
-    let words: Vec<AtomicU64> = (0..total.div_ceil(64))
-        .into_par_iter()
-        .map(|_| AtomicU64::new(0))
-        .collect();
+    let words: Vec<AtomicU64> = (0..total.div_ceil(64)).into_par_iter().map(|_| AtomicU64::new(0)).collect();
     parts.par_iter().for_each(|part| {
         for item in part {
             let ordinal = ordinal(item);
@@ -389,10 +362,8 @@ pub unsafe fn in_ordinal_order<T: Send + Sync, U: Send>(
     });
     let words: Vec<u64> = words.into_par_iter().map(AtomicU64::into_inner).collect();
     const BLOCK: usize = 4096;
-    let block_counts: Vec<usize> = words
-        .par_chunks(BLOCK)
-        .map(|block| block.iter().map(|word| word.count_ones() as usize).sum())
-        .collect();
+    let block_counts: Vec<usize> =
+        words.par_chunks(BLOCK).map(|block| block.iter().map(|word| word.count_ones() as usize).sum()).collect();
     let mut starts = Vec::with_capacity(words.len());
     let mut rank = 0usize;
     for (block, &count) in words.chunks(BLOCK).zip(&block_counts) {
@@ -460,10 +431,7 @@ pub fn prefetch_read<T: ?Sized>(value: &T) {
             options(nostack, preserves_flags, readonly),
         );
     }
-    #[cfg(not(any(
-        target_arch = "x86_64",
-        all(target_os = "linux", target_arch = "aarch64")
-    )))]
+    #[cfg(not(any(target_arch = "x86_64", all(target_os = "linux", target_arch = "aarch64"))))]
     let _ = value;
 }
 
@@ -527,9 +495,8 @@ mod tests {
 
     #[test]
     fn par_flatten_preserves_order_and_moves_owned_values() {
-        let parts: Vec<Vec<String>> = (0..50)
-            .map(|part| (0..part % 7).map(|i| format!("{part}.{i}")).collect())
-            .collect();
+        let parts: Vec<Vec<String>> =
+            (0..50).map(|part| (0..part % 7).map(|i| format!("{part}.{i}")).collect()).collect();
         let expected: Vec<String> = parts.iter().flatten().cloned().collect();
         assert_eq!(par_flatten(parts), expected);
     }
@@ -609,10 +576,7 @@ mod spare_tests {
             values.push(Item(drops.clone(), index));
         }
         assert_eq!(values.as_ptr(), pointer);
-        assert_eq!(
-            values.iter().map(|item| item.1).collect::<Vec<_>>(),
-            [0, 1, 2, 3, 4]
-        );
+        assert_eq!(values.iter().map(|item| item.1).collect::<Vec<_>>(), [0, 1, 2, 3, 4]);
         drop(values);
         assert_eq!(drops.load(Ordering::Relaxed), 5);
     }

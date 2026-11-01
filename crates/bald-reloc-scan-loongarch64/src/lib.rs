@@ -6,27 +6,23 @@
 use anyhow::{Result, bail};
 use bald_elf_abi::Rela;
 use bald_elf_loongarch::{
-    R_LARCH_32, R_LARCH_32_PCREL, R_LARCH_64, R_LARCH_64_PCREL, R_LARCH_ABS_HI20, R_LARCH_ABS_LO12,
-    R_LARCH_ABS64_HI12, R_LARCH_ABS64_LO20, R_LARCH_ADD_ULEB128, R_LARCH_ADD6, R_LARCH_ADD8,
-    R_LARCH_ADD16, R_LARCH_ADD32, R_LARCH_ADD64, R_LARCH_ALIGN, R_LARCH_B16, R_LARCH_B21,
-    R_LARCH_B26, R_LARCH_CALL36, R_LARCH_GOT_HI20, R_LARCH_GOT_LO12, R_LARCH_GOT_PC_HI20,
-    R_LARCH_GOT_PC_LO12, R_LARCH_GOT_PCADD_HI20, R_LARCH_GOT_PCADD_LO12, R_LARCH_GOT64_HI12,
-    R_LARCH_GOT64_LO20, R_LARCH_GOT64_PC_HI12, R_LARCH_GOT64_PC_LO20, R_LARCH_MARK_LA,
-    R_LARCH_MARK_PCREL, R_LARCH_NONE, R_LARCH_PCADD_HI20, R_LARCH_PCADD_LO12, R_LARCH_PCALA_HI20,
-    R_LARCH_PCALA_LO12, R_LARCH_PCALA64_HI12, R_LARCH_PCALA64_LO20, R_LARCH_PCREL20_S2,
-    R_LARCH_RELAX, R_LARCH_SOP_POP_32_U, R_LARCH_SOP_PUSH_PCREL, R_LARCH_SUB_ULEB128, R_LARCH_SUB6,
-    R_LARCH_SUB8, R_LARCH_SUB16, R_LARCH_SUB32, R_LARCH_SUB64, R_LARCH_TLS_DESC_CALL,
-    R_LARCH_TLS_DESC_LD, R_LARCH_TLS_DESC_PC_HI20, R_LARCH_TLS_DESC_PC_LO12,
-    R_LARCH_TLS_DESC_PCREL20_S2, R_LARCH_TLS_DESC64_PC_HI12, R_LARCH_TLS_DESC64_PC_LO20,
-    R_LARCH_TLS_DTPREL32, R_LARCH_TLS_DTPREL64, R_LARCH_TLS_GD_HI20, R_LARCH_TLS_GD_PC_HI20,
-    R_LARCH_TLS_GD_PCADD_HI20, R_LARCH_TLS_GD_PCADD_LO12, R_LARCH_TLS_GD_PCREL20_S2,
-    R_LARCH_TLS_IE_HI20, R_LARCH_TLS_IE_LO12, R_LARCH_TLS_IE_PC_HI20, R_LARCH_TLS_IE_PC_LO12,
-    R_LARCH_TLS_IE_PCADD_HI20, R_LARCH_TLS_IE_PCADD_LO12, R_LARCH_TLS_IE64_HI12,
-    R_LARCH_TLS_IE64_LO20, R_LARCH_TLS_IE64_PC_HI12, R_LARCH_TLS_IE64_PC_LO20, R_LARCH_TLS_LD_HI20,
-    R_LARCH_TLS_LD_PC_HI20, R_LARCH_TLS_LD_PCADD_HI20, R_LARCH_TLS_LD_PCADD_LO12,
-    R_LARCH_TLS_LD_PCREL20_S2, R_LARCH_TLS_LE_ADD_R, R_LARCH_TLS_LE_HI20, R_LARCH_TLS_LE_HI20_R,
-    R_LARCH_TLS_LE_LO12, R_LARCH_TLS_LE_LO12_R, R_LARCH_TLS_LE64_HI12, R_LARCH_TLS_LE64_LO20,
-    is_addi_d, is_ld_d, rd, rj,
+    R_LARCH_32, R_LARCH_32_PCREL, R_LARCH_64, R_LARCH_64_PCREL, R_LARCH_ABS_HI20, R_LARCH_ABS_LO12, R_LARCH_ABS64_HI12,
+    R_LARCH_ABS64_LO20, R_LARCH_ADD_ULEB128, R_LARCH_ADD6, R_LARCH_ADD8, R_LARCH_ADD16, R_LARCH_ADD32, R_LARCH_ADD64,
+    R_LARCH_ALIGN, R_LARCH_B16, R_LARCH_B21, R_LARCH_B26, R_LARCH_CALL36, R_LARCH_GOT_HI20, R_LARCH_GOT_LO12,
+    R_LARCH_GOT_PC_HI20, R_LARCH_GOT_PC_LO12, R_LARCH_GOT_PCADD_HI20, R_LARCH_GOT_PCADD_LO12, R_LARCH_GOT64_HI12,
+    R_LARCH_GOT64_LO20, R_LARCH_GOT64_PC_HI12, R_LARCH_GOT64_PC_LO20, R_LARCH_MARK_LA, R_LARCH_MARK_PCREL,
+    R_LARCH_NONE, R_LARCH_PCADD_HI20, R_LARCH_PCADD_LO12, R_LARCH_PCALA_HI20, R_LARCH_PCALA_LO12, R_LARCH_PCALA64_HI12,
+    R_LARCH_PCALA64_LO20, R_LARCH_PCREL20_S2, R_LARCH_RELAX, R_LARCH_SOP_POP_32_U, R_LARCH_SOP_PUSH_PCREL,
+    R_LARCH_SUB_ULEB128, R_LARCH_SUB6, R_LARCH_SUB8, R_LARCH_SUB16, R_LARCH_SUB32, R_LARCH_SUB64,
+    R_LARCH_TLS_DESC_CALL, R_LARCH_TLS_DESC_LD, R_LARCH_TLS_DESC_PC_HI20, R_LARCH_TLS_DESC_PC_LO12,
+    R_LARCH_TLS_DESC_PCREL20_S2, R_LARCH_TLS_DESC64_PC_HI12, R_LARCH_TLS_DESC64_PC_LO20, R_LARCH_TLS_DTPREL32,
+    R_LARCH_TLS_DTPREL64, R_LARCH_TLS_GD_HI20, R_LARCH_TLS_GD_PC_HI20, R_LARCH_TLS_GD_PCADD_HI20,
+    R_LARCH_TLS_GD_PCADD_LO12, R_LARCH_TLS_GD_PCREL20_S2, R_LARCH_TLS_IE_HI20, R_LARCH_TLS_IE_LO12,
+    R_LARCH_TLS_IE_PC_HI20, R_LARCH_TLS_IE_PC_LO12, R_LARCH_TLS_IE_PCADD_HI20, R_LARCH_TLS_IE_PCADD_LO12,
+    R_LARCH_TLS_IE64_HI12, R_LARCH_TLS_IE64_LO20, R_LARCH_TLS_IE64_PC_HI12, R_LARCH_TLS_IE64_PC_LO20,
+    R_LARCH_TLS_LD_HI20, R_LARCH_TLS_LD_PC_HI20, R_LARCH_TLS_LD_PCADD_HI20, R_LARCH_TLS_LD_PCADD_LO12,
+    R_LARCH_TLS_LD_PCREL20_S2, R_LARCH_TLS_LE_ADD_R, R_LARCH_TLS_LE_HI20, R_LARCH_TLS_LE_HI20_R, R_LARCH_TLS_LE_LO12,
+    R_LARCH_TLS_LE_LO12_R, R_LARCH_TLS_LE64_HI12, R_LARCH_TLS_LE64_LO20, is_addi_d, is_ld_d, rd, rj,
 };
 use bald_elf_types::{SHN_ABS, STT_GNU_IFUNC};
 use bald_got_types::GotEntry;
@@ -78,29 +74,19 @@ fn inert(rtype: u32) -> bool {
 /// `R_LARCH_RELAX` at the same offset?
 #[inline]
 pub fn relaxable(relas: &Relocations<'_>, i: usize) -> bool {
-    relas
-        .get(i + 1)
-        .is_some_and(|r| r.rtype() == R_LARCH_RELAX && r.r_offset == relas.at(i).r_offset)
+    relas.get(i + 1).is_some_and(|r| r.rtype() == R_LARCH_RELAX && r.r_offset == relas.at(i).r_offset)
 }
 
 fn read32(bytes: &[u8], off: u64) -> Option<u32> {
     let off = usize::try_from(off).ok()?;
-    Some(u32::from_le_bytes(
-        bytes.get(off..off + 4)?.try_into().ok()?,
-    ))
+    Some(u32::from_le_bytes(bytes.get(off..off + 4)?.try_into().ok()?))
 }
 
 /// A `pcalau12i` at `relas[i]` and its `lo_type` low half, both relaxable
 /// and adjacent, where the low instruction satisfies `is_lo` and reads and
 /// writes the register the high half set.
 #[inline]
-fn relaxable_pair(
-    relas: &Relocations<'_>,
-    i: usize,
-    bytes: &[u8],
-    lo_type: u32,
-    is_lo: fn(u32) -> bool,
-) -> bool {
+fn relaxable_pair(relas: &Relocations<'_>, i: usize, bytes: &[u8], lo_type: u32, is_lo: fn(u32) -> bool) -> bool {
     let (Some(lo), Some(_)) = (relas.get(i + 2), relas.get(i + 3)) else {
         return false;
     };
@@ -113,10 +99,7 @@ fn relaxable_pair(
     {
         return false;
     }
-    let (Some(hi), Some(insn)) = (
-        read32(bytes, relas.at(i).r_offset),
-        read32(bytes, lo.r_offset),
-    ) else {
+    let (Some(hi), Some(insn)) = (read32(bytes, relas.at(i).r_offset), read32(bytes, lo.r_offset)) else {
         return false;
     };
     is_lo(insn) && rd(hi) == rd(insn) && rd(insn) == rj(insn)
@@ -236,11 +219,7 @@ fn name(rtype: u32) -> String {
 
 #[cold]
 fn refuse(obj: &ObjectFile, rtype: u32, why: &str) -> anyhow::Error {
-    bald_error::unsupported(format!(
-        "{}: {} {why}",
-        obj.name,
-        bald_elf_loongarch::rtype_name(rtype)
-    ))
+    bald_error::unsupported(format!("{}: {} {why}", obj.name, bald_elf_loongarch::rtype_name(rtype)))
 }
 
 #[doc(hidden)]
@@ -308,10 +287,7 @@ impl RelocScan for LoongArch<'_> {
             }
             if !cx.has_ifuncs && self.short_symbol.get() != rela.sym() {
                 self.short_symbol.set(rela.sym());
-                self.short_needed.set(
-                    cx.with_flag(cx.global(rela.sym() as usize), GF_INTERPOSABLE)
-                        .is_some(),
-                );
+                self.short_needed.set(cx.with_flag(cx.global(rela.sym() as usize), GF_INTERPOSABLE).is_some());
             }
             return Ok((cx.has_ifuncs || self.short_needed.get()).then_some(rtype));
         }
@@ -353,11 +329,7 @@ impl RelocScan for LoongArch<'_> {
             t if t == self.word && s.cx.common.notext_words => out.absolute_word(s),
             t if t == self.word => out.absolute_word_or_canonical(s),
             R_LARCH_64 => {
-                return Err(refuse(
-                    obj,
-                    rtype,
-                    "has no 64-bit field to fill on LoongArch32",
-                ));
+                return Err(refuse(obj, rtype, "has no 64-bit field to fill on LoongArch32"));
             }
             // An absolute address built in registers (non-PIC `la.abs`),
             // or LA64's 32-bit word: no dynamic relocation fills either,
@@ -366,8 +338,7 @@ impl RelocScan for LoongArch<'_> {
             // entry or a copy for an import. Nor can one name a global the
             // loader may bind (GNU ld refuses `la.abs` against any global
             // that does not move, and R_LARCH_32 against a weak one).
-            R_LARCH_32 | R_LARCH_ABS_HI20 | R_LARCH_ABS_LO12 | R_LARCH_ABS64_LO20
-            | R_LARCH_ABS64_HI12 => {
+            R_LARCH_32 | R_LARCH_ABS_HI20 | R_LARCH_ABS_LO12 | R_LARCH_ABS64_LO20 | R_LARCH_ABS64_HI12 => {
                 if s.cx.common.pic && s.gidx().is_some() && !s.moves() {
                     let gnu = match rtype {
                         R_LARCH_32 => NarrowField::RefuseWeak,
@@ -390,32 +361,23 @@ impl RelocScan for LoongArch<'_> {
             // halves pair with a high one.
             R_LARCH_PCADD_HI20 | R_LARCH_PCALA_HI20 | R_LARCH_PCALA_LO12 | R_LARCH_PCALA64_LO20
             | R_LARCH_PCALA64_HI12 | R_LARCH_PCREL20_S2 => {
-                let function = s.gidx().is_some_and(|id| {
-                    match s.cx.common.resolution.globals[id.index()].def {
-                        Definition::Dynamic { sym_type, .. } => {
-                            sym_type == bald_elf_types::STT_FUNC
-                        }
-                        Definition::Section(id) => {
-                            self.files[id.file.index()].symbols[id.sym.index()].sym_type()
-                                == bald_elf_types::STT_FUNC
-                        }
-                        Definition::Common { .. }
-                        | Definition::LinkerDefined
-                        | Definition::Absolute { .. }
-                        | Definition::WeakUndef
-                        | Definition::DeferredUndef
-                        | Definition::DiscardedCommon { .. } => false,
+                let function = s.gidx().is_some_and(|id| match s.cx.common.resolution.globals[id.index()].def {
+                    Definition::Dynamic { sym_type, .. } => sym_type == bald_elf_types::STT_FUNC,
+                    Definition::Section(id) => {
+                        self.files[id.file.index()].symbols[id.sym.index()].sym_type() == bald_elf_types::STT_FUNC
                     }
+                    Definition::Common { .. }
+                    | Definition::LinkerDefined
+                    | Definition::Absolute { .. }
+                    | Definition::WeakUndef
+                    | Definition::DeferredUndef
+                    | Definition::DiscardedCommon { .. } => false,
                 });
                 if shared && !s.cx.common.lld && function {
                     out.call(s);
                     return Ok(0);
                 }
-                let dso = if rtype == R_LARCH_PCALA_LO12 {
-                    s.dso()
-                } else {
-                    s.pc_relative_dso(name)?
-                };
+                let dso = if rtype == R_LARCH_PCALA_LO12 { s.dso() } else { s.pc_relative_dso(name)? };
                 if let Some(g) = dso.filter(|_| !shared) {
                     out.import(g, ImportKind::AbsRef);
                     out.import(g, ImportKind::Direct);
@@ -435,9 +397,7 @@ impl RelocScan for LoongArch<'_> {
             // The absolute forms name their slot by its link-time address,
             // which a PIC image moves and no dynamic relocation can patch in
             // code (lld refuses them too). The low halves pair with these.
-            R_LARCH_GOT_HI20 | R_LARCH_TLS_IE_HI20 | R_LARCH_TLS_GD_HI20 | R_LARCH_TLS_LD_HI20
-                if s.cx.common.pic =>
-            {
+            R_LARCH_GOT_HI20 | R_LARCH_TLS_IE_HI20 | R_LARCH_TLS_GD_HI20 | R_LARCH_TLS_LD_HI20 if s.cx.common.pic => {
                 return Err(refuse(
                     obj,
                     rtype,
@@ -482,11 +442,7 @@ impl RelocScan for LoongArch<'_> {
             | R_LARCH_TLS_LE_HI20_R
             | R_LARCH_TLS_LE_LO12_R => {
                 if shared {
-                    return Err(refuse(
-                        obj,
-                        rtype,
-                        "cannot be used when making a shared object; recompile with -fPIC",
-                    ));
+                    return Err(refuse(obj, rtype, "cannot be used when making a shared object; recompile with -fPIC"));
                 }
                 s.local_exec(|rtype| bald_elf_loongarch::rtype_name(rtype).to_owned())?;
             }
@@ -529,23 +485,16 @@ impl RelocScan for LoongArch<'_> {
             // A shared library's label difference naming its preemptible
             // IFUNC measures to the IFUNC's PLT entry, as GNU ld does (LLD
             // 23 uses a stand-in address).
-            R_LARCH_ADD6 | R_LARCH_ADD8 | R_LARCH_ADD16 | R_LARCH_ADD32 | R_LARCH_ADD64
-            | R_LARCH_SUB6 | R_LARCH_SUB8 | R_LARCH_SUB16 | R_LARCH_SUB32 | R_LARCH_SUB64
+            R_LARCH_ADD6 | R_LARCH_ADD8 | R_LARCH_ADD16 | R_LARCH_ADD32 | R_LARCH_ADD64 | R_LARCH_SUB6
+            | R_LARCH_SUB8 | R_LARCH_SUB16 | R_LARCH_SUB32 | R_LARCH_SUB64
                 if shared && s.interposable().is_some() =>
             {
                 let g = s.interposable();
-                out.import_if(
-                    g.filter(|&g| self.ifunc(s.cx.common.resolution, g)),
-                    ImportKind::PltCall,
-                );
+                out.import_if(g.filter(|&g| self.ifunc(s.cx.common.resolution, g)), ImportKind::PltCall);
             }
             t if inert(t) => {}
             R_LARCH_SOP_PUSH_PCREL..=R_LARCH_SOP_POP_32_U => {
-                return Err(refuse(
-                    obj,
-                    rtype,
-                    "is a pre-2.40 binutils relocation; reassemble with a newer assembler",
-                ));
+                return Err(refuse(obj, rtype, "is a pre-2.40 binutils relocation; reassemble with a newer assembler"));
             }
             other => return Err(refuse(obj, other, "is not supported")),
         }

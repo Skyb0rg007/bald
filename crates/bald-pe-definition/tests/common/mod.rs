@@ -13,12 +13,9 @@ pub fn specs(requests: &[ExportRequest]) -> Vec<String> {
             if let Some(n) = r.ordinal {
                 s.push_str(&format!(",@{n}"));
             }
-            for (set, flag) in [
-                (r.noname, "NONAME"),
-                (r.data, "DATA"),
-                (r.private, "PRIVATE"),
-                (r.constant, "CONSTANT"),
-            ] {
+            for (set, flag) in
+                [(r.noname, "NONAME"), (r.data, "DATA"), (r.private, "PRIVATE"), (r.constant, "CONSTANT")]
+            {
                 if set {
                     s.push(',');
                     s.push_str(flag);

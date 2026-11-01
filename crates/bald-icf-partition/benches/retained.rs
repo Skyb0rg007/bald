@@ -21,17 +21,8 @@ fn main() {
             _ => panic!("unknown shape"),
         })
         .collect();
-    let targets: Vec<_> = (0..count)
-        .map(|i| {
-            if shape == "connected" {
-                (i + 1) % count
-            } else {
-                i
-            }
-        })
-        .collect();
-    let hash =
-        |i: usize, classes: &[u32]| u64::from(classes[i]).wrapping_mul(0x9e37_79b9_7f4a_7c15);
+    let targets: Vec<_> = (0..count).map(|i| if shape == "connected" { (i + 1) % count } else { i }).collect();
+    let hash = |i: usize, classes: &[u32]| u64::from(classes[i]).wrapping_mul(0x9e37_79b9_7f4a_7c15);
     let equal = |a: usize, b: usize, classes: &[u32]| {
         classes[a] == classes[b]
             && (shape != "collisions" || a % 3 == b % 3)
@@ -51,35 +42,18 @@ fn main() {
     .unwrap();
     let read = CacheHandles::new(Some(&cache)).commit().read();
     let open = || Session::open_proven(read, "retained-bench").unwrap();
-    let pool = rayon::ThreadPoolBuilder::new()
-        .num_threads(threads)
-        .build()
-        .unwrap();
+    let pool = rayon::ThreadPoolBuilder::new().num_threads(threads).build().unwrap();
     pool.install(|| {
         let run = |session: &Session| {
-            retained::refine(
-                initial.clone(),
-                |i| std::iter::once(targets[i]),
-                hash,
-                equal,
-                Some(session),
-                "bench",
-            )
+            retained::refine(initial.clone(), |i| std::iter::once(targets[i]), hash, equal, Some(session), "bench")
         };
-        let expected = refine_classes(
-            initial.clone(),
-            |i| std::iter::once(targets[i]),
-            hash,
-            equal,
-        );
+        let expected = refine_classes(initial.clone(), |i| std::iter::once(targets[i]), hash, equal);
         if warm {
             let session = open();
             assert_eq!(run(&session), expected);
             session.save_current();
         }
-        let fingerprint = expected
-            .iter()
-            .fold(0u64, |h, &id| h.wrapping_mul(31).wrapping_add(id.into()));
+        let fingerprint = expected.iter().fold(0u64, |h, &id| h.wrapping_mul(31).wrapping_add(id.into()));
         let mut elapsed = 0;
         for _ in 0..iterations {
             let session = open();

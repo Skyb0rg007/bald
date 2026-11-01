@@ -21,10 +21,7 @@ pub fn apply<'a>(
         script.regions().is_empty() && script.phdrs().is_empty(),
         "PE MEMORY/PHDRS scripts need address-region layout"
     );
-    let mut claimed: Vec<Vec<bool>> = objects
-        .iter()
-        .map(|o| vec![false; o.sections.len()])
-        .collect();
+    let mut claimed: Vec<Vec<bool>> = objects.iter().map(|o| vec![false; o.sections.len()]).collect();
     let old = plan.placements.clone();
     let mut script_sequence = 0u32;
     for out in &mut plan.outsecs {
@@ -70,8 +67,7 @@ pub fn apply<'a>(
         match command {
             Command::Assign(a) => {
                 if !a.is_dot()
-                    && let Ok(v) =
-                        bald_script_expr::eval(&a.expr, &environment::Environment::new(0, &values))
+                    && let Ok(v) = bald_script_expr::eval(&a.expr, &environment::Environment::new(0, &values))
                 {
                     values.insert(a.name.as_bytes(), v);
                 }
@@ -82,11 +78,7 @@ pub fn apply<'a>(
                     for (si, _) in object.sections.iter().enumerate() {
                         if !claimed[oi][si]
                             && specs.iter().any(|spec| {
-                                spec.matches(
-                                    object.origin.source(&object.name),
-                                    object.section_name_at(si),
-                                    0,
-                                )
+                                spec.matches(object.origin.source(&object.name), object.section_name_at(si), 0)
                             })
                         {
                             claimed[oi][si] = true;
@@ -107,20 +99,14 @@ pub fn apply<'a>(
                 let mut cursor = plan.outsecs[id.index()].size;
 
                 if let Some(expr) = &output.align {
-                    let a = bald_script_expr::eval(
-                        expr,
-                        &environment::Environment::new(cursor, &values),
-                    )
-                    .unwrap_or(1);
+                    let a = bald_script_expr::eval(expr, &environment::Environment::new(cursor, &values)).unwrap_or(1);
                     ensure!(a.is_power_of_two(), "invalid PE script alignment");
                     plan.outsecs[id.index()].align = plan.outsecs[id.index()].align.max(a);
                 }
                 let subalign = output
                     .subalign
                     .as_ref()
-                    .map(|e| {
-                        bald_script_expr::eval(e, &environment::Environment::new(cursor, &values))
-                    })
+                    .map(|e| bald_script_expr::eval(e, &environment::Environment::new(cursor, &values)))
                     .transpose()
                     .unwrap_or(None);
                 let mut created = plan.outsecs[id.index()].chars != 0;
@@ -134,10 +120,9 @@ pub fn apply<'a>(
                             cursor += 1;
                         }
                         SecCommand::Assign(a) => {
-                            if let Ok(v) = bald_script_expr::eval(
-                                &a.expr,
-                                &environment::Environment::new(cursor, &values),
-                            ) {
+                            if let Ok(v) =
+                                bald_script_expr::eval(&a.expr, &environment::Environment::new(cursor, &values))
+                            {
                                 values.insert(a.name.as_bytes(), v);
                             }
                         }
@@ -175,16 +160,13 @@ pub fn apply<'a>(
                             matched.sort_by_key(|&(oi, si)| {
                                 let object = &objects[oi];
                                 object.section_name_at(si) == b".eh_frame"
-                                    && object
-                                        .section_data(&object.sections[si])
-                                        .starts_with(&[0, 0, 0, 0])
+                                    && object.section_data(&object.sections[si]).starts_with(&[0, 0, 0, 0])
                             });
                             for (oi, si) in matched {
                                 claimed[oi][si] = true;
                                 let header = &objects[oi].sections[si];
-                                let align = subalign.unwrap_or_else(|| {
-                                    align_of_characteristics(header.characteristics)
-                                });
+                                let align =
+                                    subalign.unwrap_or_else(|| align_of_characteristics(header.characteristics));
                                 ensure!(align.is_power_of_two(), "invalid PE input alignment");
                                 cursor = environment::align(cursor, align)?;
                                 let p = &mut plan.placements[oi][si];
@@ -193,21 +175,17 @@ pub fn apply<'a>(
                                 p.script_sequence = script_sequence;
                                 script_sequence = script_sequence.checked_add(1).context("too many script inputs")?;
                                 cursor = cursor
-                                    .checked_add(u64::from(
-                                        header.size_of_raw_data.max(header.virtual_size),
-                                    ))
+                                    .checked_add(u64::from(header.size_of_raw_data.max(header.virtual_size)))
                                     .context("PE script section size overflows")?;
                                 let out = &mut plan.outsecs[id.index()];
                                 out.align = out.align.max(align);
-                                if out.chars & 0xe0 == 0 && header.characteristics & 0x80000000 == 0
-                                {
+                                if out.chars & 0xe0 == 0 && header.characteristics & 0x80000000 == 0 {
                                     out.chars &= !0x80000000;
                                 }
                                 created = true;
                                 out.chars |= header.characteristics & 0xff0000e0;
-                                out.has_raw |=
-                                    header.characteristics & IMAGE_SCN_CNT_UNINITIALIZED_DATA == 0
-                                        && header.size_of_raw_data != 0;
+                                out.has_raw |= header.characteristics & IMAGE_SCN_CNT_UNINITIALIZED_DATA == 0
+                                    && header.size_of_raw_data != 0;
                             }
                         }
                     }
@@ -241,18 +219,12 @@ pub fn apply<'a>(
         out.size = p.off + u64::from(header.size_of_raw_data.max(header.virtual_size));
         out.align = out.align.max(align);
         out.chars |= header.characteristics & 0xff0000e0;
-        out.has_raw |= header.characteristics & IMAGE_SCN_CNT_UNINITIALIZED_DATA == 0
-            && header.size_of_raw_data != 0;
+        out.has_raw |= header.characteristics & IMAGE_SCN_CNT_UNINITIALIZED_DATA == 0 && header.size_of_raw_data != 0;
     }
     for out in &mut plan.outsecs {
         finish_flags(out);
     }
-    if !script
-        .commands()
-        .iter()
-        .filter_map(Command::output)
-        .any(|o| o.name.as_bytes() == b".idata")
-    {
+    if !script.commands().iter().filter_map(Command::output).any(|o| o.name.as_bytes() == b".idata") {
         plan.traditional_import = bald_pe_section_placement::traditional_import(
             objects,
             &plan.out_index,
@@ -330,11 +302,7 @@ mod tests {
         };
         finish_flags(&mut out);
         assert_eq!(out.chars, 0xc0000080);
-        for (flags, expected) in [
-            (0xc00000c0, 0xc0000040),
-            (0xe00000a0, 0xe0000020),
-            (0x40000000, 0x40000000),
-        ] {
+        for (flags, expected) in [(0xc00000c0, 0xc0000040), (0xe00000a0, 0xe0000020), (0x40000000, 0x40000000)] {
             out.chars = flags;
             out.has_raw = true;
             finish_flags(&mut out);

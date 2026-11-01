@@ -44,10 +44,7 @@ pub fn apply_choices(
 ) {
     let observed = script_symbols_observed(script, files, resolution, true, Some(choices));
     for symbol in observed {
-        match resolution
-            .script_symbols
-            .binary_search_by_key(&symbol.global, |symbol| symbol.global)
-        {
+        match resolution.script_symbols.binary_search_by_key(&symbol.global, |symbol| symbol.global) {
             Ok(index) => resolution.script_symbols[index] = symbol,
             Err(index) => resolution.script_symbols.insert(index, symbol),
         }
@@ -67,11 +64,7 @@ fn script_symbols_observed(
     let effective: rustc_hash::FxHashSet<_> = script
         .effective_assignments()
         .filter(|a| a.provide)
-        .filter(|a| {
-            resolution
-                .lookup(a.name.as_bytes())
-                .is_some_and(|g| matches!(g.def, Definition::LinkerDefined))
-        })
+        .filter(|a| resolution.lookup(a.name.as_bytes()).is_some_and(|g| matches!(g.def, Definition::LinkerDefined)))
         .map(|a| a.id)
         .collect();
     let mut assigned: Vec<(&[u8], &Expr)> = Vec::new();
@@ -83,11 +76,10 @@ fn script_symbols_observed(
             Command::Output(o) => (None, &o.body),
             Command::Discard(_) | Command::Assert(..) => (None, &[]),
         };
-        top.into_iter()
-            .chain(body.iter().filter_map(|command| match command {
-                SecCommand::Assign(a) => Some(a),
-                SecCommand::Input(_) | SecCommand::Data(_) | SecCommand::Fill(_) => None,
-            }))
+        top.into_iter().chain(body.iter().filter_map(|command| match command {
+            SecCommand::Assign(a) => Some(a),
+            SecCommand::Input(_) | SecCommand::Data(_) | SecCommand::Fill(_) => None,
+        }))
     }) {
         if !assign.is_dot() && (!assign.provide || effective.contains(&assign.id)) {
             last.insert(&assign.name, assigned.len());
@@ -97,24 +89,15 @@ fn script_symbols_observed(
             }
         }
     }
-    let types = assignment_types(
-        &assigned,
-        &last,
-        files,
-        resolution,
-        ld_lld,
-        choices.zip(ids.as_deref()),
-        &|name| script.overrides().segment(name),
-    );
+    let types = assignment_types(&assigned, &last, files, resolution, ld_lld, choices.zip(ids.as_deref()), &|name| {
+        script.overrides().segment(name)
+    });
     let mut symbols = Vec::new();
     for (index, &(name, expr)) in assigned.iter().enumerate() {
         let Some(global) = resolution.lookup_idx(name) else {
             continue;
         };
-        if !matches!(
-            resolution.globals[global.index()].def,
-            Definition::LinkerDefined
-        ) {
+        if !matches!(resolution.globals[global.index()].def, Definition::LinkerDefined) {
             continue;
         }
         let section = if ld_lld {
@@ -129,8 +112,7 @@ fn script_symbols_observed(
         let (sym_type, visibility) = types[index];
         if !ld_lld && last[name] == index {
             let symbol = &mut resolution.globals[global.index()];
-            symbol.visibility =
-                bald_resolve_types::merge_visibility(symbol.visibility(), visibility);
+            symbol.visibility = bald_resolve_types::merge_visibility(symbol.visibility(), visibility);
         }
         if last[name] == index
             && (sym_type != STT_NOTYPE
@@ -144,12 +126,7 @@ fn script_symbols_observed(
                 Expr::Sym(target) if !ld_lld && target != name => resolution.lookup_idx(target),
                 _ => None,
             };
-            symbols.push(ScriptSymbol {
-                global,
-                sym_type,
-                section,
-                alias,
-            });
+            symbols.push(ScriptSymbol { global, sym_type, section, alias });
         }
     }
     // Direct aliases inherit metadata before relocation scanning, as their
@@ -157,25 +134,16 @@ fn script_symbols_observed(
     // assignment history: DEFINED(alias) can see a command-line definition
     // even before any script statement. The script's own overrides still win.
     if !resolution.linker_aliases.is_empty() && !symbols.is_empty() {
-        let scripted: rustc_hash::FxHashSet<_> = script
-            .symbols()
-            .into_iter()
-            .map(|(name, ..)| name)
-            .collect();
-        let mut inherited: FxHashMap<_, _> = symbols
-            .iter()
-            .map(|symbol| (resolution.globals[symbol.global.index()].name, *symbol))
-            .collect();
+        let scripted: rustc_hash::FxHashSet<_> = script.symbols().into_iter().map(|(name, ..)| name).collect();
+        let mut inherited: FxHashMap<_, _> =
+            symbols.iter().map(|symbol| (resolution.globals[symbol.global.index()].name, *symbol)).collect();
         for &(alias, target) in &resolution.linker_aliases {
             if scripted.contains(alias) {
                 continue;
             }
             if let Some(mut symbol) = inherited.get(target).copied()
                 && let Some(global) = resolution.lookup_idx(alias)
-                && matches!(
-                    resolution.globals[global.index()].def,
-                    Definition::LinkerDefined
-                )
+                && matches!(resolution.globals[global.index()].def, Definition::LinkerDefined)
             {
                 symbol.global = global;
                 inherited.insert(alias, symbol);
@@ -205,10 +173,7 @@ fn assignment_types(
     files: &[FileRef<'_>],
     resolution: &Resolution<'_>,
     ld_lld: bool,
-    choices: Option<(
-        &bald_script_type_choices::Choices,
-        &[bald_script_expr::AssignId],
-    )>,
+    choices: Option<(&bald_script_type_choices::Choices, &[bald_script_expr::AssignId])>,
     segment: &dyn Fn(&str) -> Option<u64>,
 ) -> Vec<(u8, u8)> {
     let condition_values = std::cell::OnceCell::new();
@@ -234,20 +199,16 @@ fn assignment_types(
             if let Some(&last) = last.get(name) {
                 return previous.as_ref().is_some_and(|p| p.contains_key(name)) || last < index;
             }
-            resolution.lookup(name).is_some_and(|global| {
-                !matches!(
-                    global.def,
-                    Definition::WeakUndef | Definition::DeferredUndef
-                )
-            })
+            resolution
+                .lookup(name)
+                .is_some_and(|global| !matches!(global.def, Definition::WeakUndef | Definition::DeferredUndef))
         };
         let value = |name: &[u8]| {
             condition_values
                 .get_or_init(|| condition::Assignments::new(assigned, files, resolution, ld_lld))
                 .value(name, index)
         };
-        let condition =
-            |expr: &Expr| condition::value(expr, files, resolution, &defined, &value, ld_lld);
+        let condition = |expr: &Expr| condition::value(expr, files, resolution, &defined, &value, ld_lld);
         let kind = if ld_lld {
             choices
                 .and_then(|(choices, ids)| choices.get(&ids[index]))
@@ -265,32 +226,22 @@ fn assignment_types(
                 (Some(source), None) => source,
                 // Without one source symbol (a number or a multi-symbol
                 // expression), GNU retains the previously assigned type.
-                _ => previous
-                    .as_ref()
-                    .and_then(|previous| previous.get(name))
-                    .copied()
-                    .map_or_else(
-                        || {
-                            let original = resolution
-                                .lookup_idx(name)
-                                .and_then(|id| resolution.original_script_defs.get(&id));
-                            let kind = match original {
-                                Some(Definition::Section(r)) => {
-                                    files[r.file.index()].symbols[r.sym.index()].sym_type()
-                                }
-                                Some(
-                                    Definition::Common { .. } | Definition::DiscardedCommon { .. },
-                                ) => STT_OBJECT,
-                                Some(
-                                    Definition::Absolute { sym_type, .. }
-                                    | Definition::Dynamic { sym_type, .. },
-                                ) => *sym_type,
-                                _ => STT_NOTYPE,
-                            };
-                            TypeSource::Value((kind, 0))
-                        },
-                        |index| TypeSource::Assignment(index, 0),
-                    ),
+                _ => previous.as_ref().and_then(|previous| previous.get(name)).copied().map_or_else(
+                    || {
+                        let original =
+                            resolution.lookup_idx(name).and_then(|id| resolution.original_script_defs.get(&id));
+                        let kind = match original {
+                            Some(Definition::Section(r)) => files[r.file.index()].symbols[r.sym.index()].sym_type(),
+                            Some(Definition::Common { .. } | Definition::DiscardedCommon { .. }) => STT_OBJECT,
+                            Some(Definition::Absolute { sym_type, .. } | Definition::Dynamic { sym_type, .. }) => {
+                                *sym_type
+                            }
+                            _ => STT_NOTYPE,
+                        };
+                        TypeSource::Value((kind, 0))
+                    },
+                    |index| TypeSource::Assignment(index, 0),
+                ),
             }
         };
         sources.push(kind);
@@ -298,9 +249,7 @@ fn assignment_types(
             previous.insert(name, index);
             if !ld_lld {
                 nondefault_history |= match kind {
-                    TypeSource::Value((_, visibility)) | TypeSource::Assignment(_, visibility) => {
-                        visibility != 0
-                    }
+                    TypeSource::Value((_, visibility)) | TypeSource::Assignment(_, visibility) => visibility != 0,
                     TypeSource::Visiting => unreachable!("sources have not been visited"),
                 };
             }
@@ -309,8 +258,7 @@ fn assignment_types(
     // Type follows the selected source; visibility also retains constraints
     // from earlier assignments of the same name. Keep the extra graph off
     // unique-assignment, default-visibility and LLD paths.
-    let history = nondefault_history
-        .then(|| visibility::inherit(assigned, &sources, previous.as_mut().unwrap()));
+    let history = nondefault_history.then(|| visibility::inherit(assigned, &sources, previous.as_mut().unwrap()));
     let mut path = Vec::new();
     for start in 0..sources.len() {
         let mut at = start;
@@ -332,9 +280,7 @@ fn assignment_types(
     }
     if let Some(history) = history {
         for (source, inherited) in sources.iter_mut().zip(history) {
-            let TypeSource::Value((_, visibility)) = source else {
-                unreachable!("every assignment type was settled")
-            };
+            let TypeSource::Value((_, visibility)) = source else { unreachable!("every assignment type was settled") };
             *visibility = bald_resolve_types::merge_visibility(*visibility, inherited);
         }
     }
@@ -360,12 +306,8 @@ fn lld_value_symbol<'e>(
 ) -> Option<&'e [u8]> {
     match expr {
         Expr::Sym(name) => Some(name),
-        Expr::Absolute(inner) | Expr::Align(Some(inner), _) => {
-            lld_value_symbol(inner, condition, segment)
-        }
-        Expr::SegmentStart(name, default) if segment(name).is_none() => {
-            lld_value_symbol(default, condition, segment)
-        }
+        Expr::Absolute(inner) | Expr::Align(Some(inner), _) => lld_value_symbol(inner, condition, segment),
+        Expr::SegmentStart(name, default) if segment(name).is_none() => lld_value_symbol(default, condition, segment),
         Expr::Cond(c, a, b) => match condition(c)? {
             0 => lld_value_symbol(b, condition, segment),
             _ => lld_value_symbol(a, condition, segment),
@@ -376,11 +318,7 @@ fn lld_value_symbol<'e>(
 
 /// Every symbol an expression names, each time it names it.
 #[expect(clippy::wildcard_enum_match_arm)]
-fn symbols_named<'e>(
-    expr: &'e Expr,
-    out: &mut Vec<&'e [u8]>,
-    condition: &dyn Fn(&Expr) -> Option<u64>,
-) {
+fn symbols_named<'e>(expr: &'e Expr, out: &mut Vec<&'e [u8]>, condition: &dyn Fn(&Expr) -> Option<u64>) {
     match expr {
         Expr::Sym(name) => out.push(name),
         Expr::Neg(a)
@@ -434,21 +372,14 @@ enum Base {
 }
 
 #[expect(clippy::wildcard_enum_match_arm)]
-fn lld_base(
-    expr: &Expr,
-    assigned: &[u8],
-    resolution: &Resolution<'_>,
-    files: &[FileRef<'_>],
-) -> Base {
+fn lld_base(expr: &Expr, assigned: &[u8], resolution: &Resolution<'_>, files: &[FileRef<'_>]) -> Base {
     let base = |e: &Expr| lld_base(e, assigned, resolution, files);
     let combine = |op: BinOp, a: Base, b: Base| match (op, a, b) {
         (_, Base::Unknown, _) | (_, _, Base::Unknown) => Base::Unknown,
         // ld.lld's `add`, `bitAnd`, `bitOr` and `bitXor` keep the section
         // of their relative operand (`x = f & ~15` stays in `f`'s).
         (BinOp::Add | BinOp::And | BinOp::Or | BinOp::Xor, Base::Relative(g), _)
-        | (BinOp::Add | BinOp::And | BinOp::Or | BinOp::Xor, _, Base::Relative(g)) => {
-            Base::Relative(g)
-        }
+        | (BinOp::Add | BinOp::And | BinOp::Or | BinOp::Xor, _, Base::Relative(g)) => Base::Relative(g),
         (BinOp::Sub, a, Base::Absolute) => a,
         _ => Base::Absolute,
     };
@@ -459,9 +390,7 @@ fn lld_base(
                 return Base::Unknown;
             };
             match resolution.globals[global.index()].def {
-                Definition::Section(r) if files[r.file.index()].symbols[r.sym.index()].is_abs() => {
-                    Base::Absolute
-                }
+                Definition::Section(r) if files[r.file.index()].symbols[r.sym.index()].is_abs() => Base::Absolute,
                 Definition::Section(_) => Base::Relative(global),
                 Definition::Absolute { .. } => Base::Absolute,
                 Definition::Common { .. }
@@ -481,9 +410,9 @@ fn lld_base(
         // its `MAX` and `MIN` compare plain addresses.
         Expr::Align(Some(a), _) => base(a),
         Expr::Max(..) | Expr::Min(..) => Base::Absolute,
-        Expr::Chain(first, rest) => rest.iter().fold(base(first), |acc, (op, operand)| {
-            combine(*op, acc, base(operand))
-        }),
+        Expr::Chain(first, rest) => {
+            rest.iter().fold(base(first), |acc, (op, operand)| combine(*op, acc, base(operand)))
+        }
         _ => Base::Unknown,
     }
 }

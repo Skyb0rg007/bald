@@ -5,8 +5,8 @@ use bald_test_support_base::bald_executable;
 use bald_test_support_base::fs::make_file_link;
 use bald_test_support_lld::{Flavor, reference_lld, reference_lld_path};
 use bald_test_support_pe::pe::{
-    P, assert_ok, assert_runs_42, bald, bald_as_lld_link, contains_bytes, file_has_u64, has,
-    header_field, hex, pe_has_section, pe_section_bytes, readobj, run, run_err, stderr, tools,
+    P, assert_ok, assert_runs_42, bald, bald_as_lld_link, contains_bytes, file_has_u64, has, header_field, hex,
+    pe_has_section, pe_section_bytes, readobj, run, run_err, stderr, tools,
 };
 use std::{fs, path::Path, process::Command};
 
@@ -43,15 +43,9 @@ fn debug_directory(image: &Path) -> String {
     readobj(&["--coff-debug-directory"], image)
         .lines()
         .filter(|line| {
-            ![
-                "AddressOfRawData",
-                "PointerToRawData",
-                "TimeDateStamp",
-                "PDBGUID",
-                "File:",
-            ]
-            .iter()
-            .any(|field| line.contains(field))
+            !["AddressOfRawData", "PointerToRawData", "TimeDateStamp", "PDBGUID", "File:"]
+                .iter()
+                .any(|field| line.contains(field))
         })
         .collect::<Vec<_>>()
         .join("\n")
@@ -90,16 +84,8 @@ fn link_both(t: &P, name: &str, args: &[&str], input: &Path) -> (Headers, Option
         .arg(input)
         .output()
         .unwrap();
-    assert!(
-        output.status.success(),
-        "lld-link {args:?}: {}",
-        String::from_utf8_lossy(&output.stderr)
-    );
-    assert_eq!(
-        debug_directory(&bald),
-        debug_directory(&lld),
-        "debug directories differ for {args:?}"
-    );
+    assert!(output.status.success(), "lld-link {args:?}: {}", String::from_utf8_lossy(&output.stderr));
+    assert_eq!(debug_directory(&bald), debug_directory(&lld), "debug directories differ for {args:?}");
     let lld = Some(headers(&lld));
     (headers(&bald), lld)
 }
@@ -128,19 +114,11 @@ fn lld_link_defaults_differ_from_gnu_defaults() {
     assert_eq!(Some(image), lld.or(Some(image)));
 
     // An explicit /BASE and /SUBSYSTEM still win.
-    let (image, _) = link_both(
-        &t,
-        "based",
-        &["/dll", "/noentry", "/base:0x10000000", "/subsystem:console"],
-        &dll,
-    );
+    let (image, _) = link_both(&t, "based", &["/dll", "/noentry", "/base:0x10000000", "/subsystem:console"], &dll);
     assert_eq!((image.image_base, image.subsystem), (0x1000_0000, 3));
 
     // WinMain alone infers the GUI subsystem; no entry function, no subsystem.
-    let gui = t.cc(
-        "gui.c",
-        "int WinMain(void*a,void*b,char*c,int d){ return 0; }\n",
-    );
+    let gui = t.cc("gui.c", "int WinMain(void*a,void*b,char*c,int d){ return 0; }\n");
     let (image, lld) = link_both(&t, "gui", &["/entry:WinMain"], &gui);
     assert_eq!(image.subsystem, 2);
     assert_eq!(Some(image), lld.or(Some(image)));
@@ -162,10 +140,7 @@ fn lld_link_defaults_differ_from_gnu_defaults() {
     assert_eq!((image.image_base, image.subsystem), (0x1_8000_0000, 3));
     let gnu_exe = t.path("gnu.exe");
     run(bald("main", &gnu_exe).arg("/opt:ref").arg(&exe));
-    assert_eq!(
-        headers(&gnu_exe).dll_characteristics & TERMINAL_SERVER_AWARE,
-        0
-    );
+    assert_eq!(headers(&gnu_exe).dll_characteristics & TERMINAL_SERVER_AWARE, 0);
 }
 
 /// lld-link requires a DLL's entry point, `_DllMainCRTStartup` unless
@@ -186,17 +161,11 @@ fn dll_entry_point_must_be_defined_unless_noentry() {
         command
     };
     let error = run_err(&mut link(&[]));
-    assert!(
-        error.contains("undefined symbol: _DllMainCRTStartup"),
-        "{error}"
-    );
+    assert!(error.contains("undefined symbol: _DllMainCRTStartup"), "{error}");
     let error = run_err(&mut link(&["/entry:missing"]));
     assert!(error.contains("undefined symbol: missing"), "{error}");
     run(&mut link(&["/noentry"]));
-    assert_eq!(
-        header_field(&t.path("entry.dll"), "AddressOfEntryPoint"),
-        "0x0"
-    );
+    assert_eq!(header_field(&t.path("entry.dll"), "AddressOfEntryPoint"), "0x0");
     run(&mut link(&["/entry:api"]));
     // A slash-option command line from a non-lld-link program is lld-link's.
     let error = run_err(
@@ -207,10 +176,7 @@ fn dll_entry_point_must_be_defined_unless_noentry() {
     );
     assert!(error.contains("_DllMainCRTStartup"), "{error}");
     // GNU-style: a DLL without an entry point links, entry 0.
-    run(Command::new(bald_executable())
-        .args(["--no-fork", "-shared", "-o"])
-        .arg(t.path("gnu.dll"))
-        .arg(&dll));
+    run(Command::new(bald_executable()).args(["--no-fork", "-shared", "-o"]).arg(t.path("gnu.dll")).arg(&dll));
 }
 
 /// Each header flag lands where lld-link puts it.
@@ -247,11 +213,7 @@ fn header_flags_match_lld_link() {
         (&["/emittoolversioninfo:no"], false, 0, 0, 0),
     ];
     for (index, &(options, as_exe, file_bits, set, clear)) in cases.iter().enumerate() {
-        let mut args: Vec<&str> = if as_exe {
-            vec!["/entry:main"]
-        } else {
-            dll_args.to_vec()
-        };
+        let mut args: Vec<&str> = if as_exe { vec!["/entry:main"] } else { dll_args.to_vec() };
         args.extend(options);
         let input = if as_exe { &exe } else { &dll };
         let (image, lld) = link_both(&t, &format!("flags{index}"), &args, input);
@@ -284,33 +246,16 @@ fn debug_directory_options_match_lld_link() {
         (&["/cetcompatstrict"][..], "02000000"),
         (&["/cetipvalidationrelaxed"][..], "04000000"),
         (&["/cetdynamicapisinproc"][..], "08000000"),
-        (
-            &["/functionpadmin:6", "/hotpatchcompatible"][..],
-            "80000000",
-        ),
-        (
-            &[
-                "/cetcompat",
-                "/cetcompatstrict",
-                "/cetipvalidationrelaxed",
-                "/cetdynamicapisinproc",
-            ][..],
-            "0F000000",
-        ),
-        (
-            &["/cetcompat", "/cetcompatstrict", "/cetcompatstrict:no"][..],
-            "01000000",
-        ),
+        (&["/functionpadmin:6", "/hotpatchcompatible"][..], "80000000"),
+        (&["/cetcompat", "/cetcompatstrict", "/cetipvalidationrelaxed", "/cetdynamicapisinproc"][..], "0F000000"),
+        (&["/cetcompat", "/cetcompatstrict", "/cetcompatstrict:no"][..], "01000000"),
     ]
     .into_iter()
     .enumerate()
     {
         let args: Vec<&str> = dll_args.iter().chain(options).copied().collect();
         link_both(&t, &format!("ex{index}"), &args, &dll);
-        let directory = readobj(
-            &["--coff-debug-directory"],
-            &t.path(&format!("ex{index}.bald")),
-        );
+        let directory = readobj(&["--coff-debug-directory"], &t.path(&format!("ex{index}.bald")));
         assert!(
             directory.contains("ExtendedDLLCharacteristics") && directory.contains(value),
             "{options:?}:\n{directory}"
@@ -323,26 +268,16 @@ fn debug_directory_options_match_lld_link() {
             .arg(format!("/out:{}", t.path("hot.dll").display()))
             .arg(&dll),
     );
-    assert!(
-        error.contains("requires at least 6 bytes of /functionpadmin"),
-        "{error}"
-    );
+    assert!(error.contains("requires at least 6 bytes of /functionpadmin"), "{error}");
 
-    link_both(
-        &t,
-        "cvinfo",
-        &["/dll", "/noentry", "/cetcompat", "/nodbgdirmerge"],
-        &dll,
-    );
+    link_both(&t, "cvinfo", &["/dll", "/noentry", "/cetcompat", "/nodbgdirmerge"], &dll);
     assert!(pe_has_section(&t.path("cvinfo.bald"), b".cvinfo"));
     link_both(&t, "build-id", &["/entry:main", "/build-id"], &exe);
     let directory = readobj(&["--coff-debug-directory"], &t.path("build-id.bald"));
     assert!(directory.contains("CodeView"), "{directory}");
     assert!(!t.path("build-id.pdb").exists());
     link_both(&t, "no-build-id", &["/entry:main", "/build-id:no"], &exe);
-    assert!(
-        !readobj(&["--coff-debug-directory"], &t.path("no-build-id.bald")).contains("CodeView")
-    );
+    assert!(!readobj(&["--coff-debug-directory"], &t.path("no-build-id.bald")).contains("CodeView"));
 }
 
 /// lld-link's /DEBUG values apply in turn: FULL (and NOGHASH, FASTLINK)
@@ -357,12 +292,7 @@ fn last_debug_option_decides_pdb_dwarf_and_symbol_table() {
         return;
     }
     let t = P::new();
-    let object = t.cc_flags(
-        "x86_64-pc-windows-msvc",
-        "dw.c",
-        "int main(void){ return 42; }\n",
-        &["-gdwarf"],
-    );
+    let object = t.cc_flags("x86_64-pc-windows-msvc", "dw.c", "int main(void){ return 42; }\n", &["-gdwarf"]);
     let facts = |image: &Path| {
         let pdb = image.with_extension("pdb");
         let facts = (
@@ -379,30 +309,15 @@ fn last_debug_option_decides_pdb_dwarf_and_symbol_table() {
         facts
     };
     for (index, (options, expected)) in [
-        (
-            &["/debug:dwarf", "/debug:none"][..],
-            (false, false, false, "none"),
-        ),
-        (
-            &["/debug:symtab", "/debug:none"][..],
-            (false, false, false, "none"),
-        ),
+        (&["/debug:dwarf", "/debug:none"][..], (false, false, false, "none")),
+        (&["/debug:symtab", "/debug:none"][..], (false, false, false, "none")),
         (&["/debug:dwarf", "/debug"][..], (true, true, true, "RSDS")),
-        (
-            &["/debug:dwarf,nosymtab"][..],
-            (true, false, false, "zeros"),
-        ),
-        (
-            &["/debug", "/debug:nodwarf"][..],
-            (false, false, true, "RSDS"),
-        ),
+        (&["/debug:dwarf,nosymtab"][..], (true, false, false, "zeros")),
+        (&["/debug", "/debug:nodwarf"][..], (false, false, true, "RSDS")),
         (&["/debug", "/debug:dwarf"][..], (true, true, true, "RSDS")),
         (&["/debug:symtab"][..], (false, true, false, "none")),
         (&["/debug:symtab,dwarf"][..], (true, true, false, "zeros")),
-        (
-            &["/debug:dwarf", "/debug:symtab"][..],
-            (true, true, false, "zeros"),
-        ),
+        (&["/debug:dwarf", "/debug:symtab"][..], (true, true, false, "zeros")),
         (&["/debug:noghash"][..], (true, false, true, "RSDS")),
         (&["/debug:fastlink"][..], (true, false, true, "RSDS")),
         (&["/pdb:x.pdb"][..], (false, false, false, "none")),
@@ -413,27 +328,14 @@ fn last_debug_option_decides_pdb_dwarf_and_symbol_table() {
         let out = t.path(&format!("d{index}.exe"));
         let link = |mut command: Command| {
             run(command
-                .args([
-                    "/nologo",
-                    "/nodefaultlib",
-                    "/entry:main",
-                    "/subsystem:console",
-                ])
+                .args(["/nologo", "/nodefaultlib", "/entry:main", "/subsystem:console"])
                 .args(options)
                 .arg(format!("/out:{}", out.display()))
                 .arg(&object));
             facts(&out)
         };
-        assert_eq!(
-            link(bald_as_lld_link(t.dir.path())),
-            expected,
-            "{options:?}"
-        );
-        assert_eq!(
-            link(reference_lld(Flavor::LldLink)),
-            expected,
-            "lld-link {options:?}"
-        );
+        assert_eq!(link(bald_as_lld_link(t.dir.path())), expected, "{options:?}");
+        assert_eq!(link(reference_lld(Flavor::LldLink)), expected, "lld-link {options:?}");
     }
     assert!(!t.path("x.pdb").exists());
 }
@@ -458,12 +360,7 @@ fn debug_symtab_lists_linker_symbols_inputs_use() {
     );
     let names = |mut command: Command, out: &Path| {
         run(command
-            .args([
-                "/nologo",
-                "/nodefaultlib",
-                "/entry:main",
-                "/subsystem:console",
-            ])
+            .args(["/nologo", "/nodefaultlib", "/entry:main", "/subsystem:console"])
             .arg("/debug:symtab")
             .arg(format!("/out:{}", out.display()))
             .arg(&object));
@@ -476,10 +373,7 @@ fn debug_symtab_lists_linker_symbols_inputs_use() {
     };
     let bald = names(bald_as_lld_link(t.dir.path()), &t.path("b.exe"));
     assert_eq!(bald, ["__guard_fids_count", "count", "main"], "{bald:?}");
-    assert_eq!(
-        bald,
-        names(reference_lld(Flavor::LldLink), &t.path("l.exe"))
-    );
+    assert_eq!(bald, names(reference_lld(Flavor::LldLink), &t.path("l.exe")));
 }
 
 /// lld-link writes long section names (`/N`, into the string table) only
@@ -519,12 +413,7 @@ fn long_section_names_only_for_discardable_sections() {
         let link = |mut command: Command, name: &str| {
             let out = t.path(&format!("{name}{index}.exe"));
             let output = command
-                .args([
-                    "/nologo",
-                    "/nodefaultlib",
-                    "/entry:main",
-                    "/subsystem:console",
-                ])
+                .args(["/nologo", "/nodefaultlib", "/entry:main", "/subsystem:console"])
                 .args(options)
                 .arg(format!("/out:{}", out.display()))
                 .arg(&object)
@@ -537,26 +426,17 @@ fn long_section_names_only_for_discardable_sections() {
                 .filter(|name| name.starts_with(".mydata") || name.starts_with(".discard"))
                 .map(str::to_owned)
                 .collect();
-            let warned = stderr(&output)
-                .matches("is longer than 8 characters")
-                .count();
+            let warned = stderr(&output).matches("is longer than 8 characters").count();
             (names, warned)
         };
         let bald = link(bald_as_lld_link(t.dir.path()), "b");
         assert_eq!(
             bald.0,
-            [
-                ".mydata_ (2E 6D 79 64 61 74 61 5F)",
-                ".discard_long (2F 34 00 00 00 00 00 00)"
-            ],
+            [".mydata_ (2E 6D 79 64 61 74 61 5F)", ".discard_long (2F 34 00 00 00 00 00 00)"],
             "{options:?}"
         );
         assert_eq!(bald.1, usize::from(index == 0 || index == 4), "{options:?}");
-        assert_eq!(
-            bald,
-            link(reference_lld(Flavor::LldLink), "l"),
-            "{options:?}"
-        );
+        assert_eq!(bald, link(reference_lld(Flavor::LldLink), "l"), "{options:?}");
     }
 }
 
@@ -590,15 +470,7 @@ fn drectve_image_settings_match_lld_link() {
     ];
     for (name, options) in [
         ("plain", &[][..]),
-        (
-            "cli",
-            &[
-                "/entry:main",
-                "/subsystem:console,5.2",
-                "/osversion:10.0",
-                "/stack:0x100000",
-            ][..],
-        ),
+        ("cli", &["/entry:main", "/subsystem:console,5.2", "/osversion:10.0", "/stack:0x100000"][..]),
     ] {
         let out = t.path(&format!("{name}.exe"));
         let link = |mut command: Command| {
@@ -672,36 +544,25 @@ fn pdb_source_path_names_modules_and_sources() {
     let names = |mut command: Command, base: &str| {
         run(command
             .current_dir(t.dir.path())
-            .args([
-                "/nologo",
-                "/nodefaultlib",
-                "/entry:main",
-                "/subsystem:console",
-            ])
+            .args(["/nologo", "/nodefaultlib", "/entry:main", "/subsystem:console"])
             .args(["/debug", "/out:r.exe", "sub/r.obj"])
             .arg(format!("/pdbsourcepath:{base}")));
-        let dump = run(Command::new("llvm-pdbutil")
-            .args(["dump", "--modules", "--files"])
-            .arg(t.path("r.pdb")));
+        let dump = run(Command::new("llvm-pdbutil").args(["dump", "--modules", "--files"]).arg(t.path("r.pdb")));
         let lines: Vec<String> = dump
             .lines()
             .map(str::trim)
-            .filter(|line| {
-                line.starts_with("Mod 0000") || line.starts_with("Obj: `") || line.contains("MD5")
-            })
+            .filter(|line| line.starts_with("Mod 0000") || line.starts_with("Obj: `") || line.contains("MD5"))
             .filter(|line| !line.contains("``"))
             .map(str::to_owned)
             .collect();
         lines
     };
-    for (base, object, source) in [
-        ("C:\\src", "C:\\src\\sub\\r.obj", "C:\\src\\sub\\r.c"),
-        ("/src/x", "/src/x/sub/r.obj", "/src/x/sub/r.c"),
-    ] {
+    for (base, object, source) in
+        [("C:\\src", "C:\\src\\sub\\r.obj", "C:\\src\\sub\\r.c"), ("/src/x", "/src/x/sub/r.obj", "/src/x/sub/r.c")]
+    {
         let bald = names(bald_as_lld_link(t.dir.path()), base);
         assert!(
-            bald.iter()
-                .any(|line| line.contains(&format!("`{object}`")))
+            bald.iter().any(|line| line.contains(&format!("`{object}`")))
                 && bald.iter().any(|line| line.ends_with(source)),
             "{base}: {bald:#?}"
         );
@@ -738,9 +599,8 @@ fn pdb_has_lld_links_linker_module() {
             "/out:m.exe",
             "m.o",
         ]));
-        let text = run(Command::new("llvm-pdbutil")
-            .args(["dump", "--modules", "--symbols", "--modi=1"])
-            .arg(t.path("m.pdb")));
+        let text =
+            run(Command::new("llvm-pdbutil").args(["dump", "--modules", "--symbols", "--modi=1"]).arg(t.path("m.pdb")));
         // Section layouts differ between the linkers.
         text.lines()
             .map(str::trim)
@@ -762,19 +622,13 @@ fn pdb_has_lld_links_linker_module() {
         assert!(text.contains(expected), "{expected}:\n{text}");
     }
     let pdb = t.path("m.pdb");
-    let pdb = if cfg!(unix) {
-        pdb.canonicalize().unwrap()
-    } else {
-        pdb
-    };
+    let pdb = if cfg!(unix) { pdb.canonicalize().unwrap() } else { pdb };
     let pdb = pdb.display().to_string();
     assert!(text.contains(&format!("pdb file ni: 1 `{pdb}`")), "{text}");
     assert!(text.contains(&format!("- {pdb}")), "{text}");
     assert!(
-        run(Command::new("llvm-pdbutil")
-            .args(["dump", "--symbols", "--modi=1"])
-            .arg(t.path("m.pdb")))
-        .contains("S_SECTION")
+        run(Command::new("llvm-pdbutil").args(["dump", "--symbols", "--modi=1"]).arg(t.path("m.pdb")))
+            .contains("S_SECTION")
     );
     // lld-link names itself by its argv[0], made absolute: run the reference
     // under the name Bald ran as, so both PDBs record the same path.
@@ -863,9 +717,8 @@ fn layout_free(line: &str) -> String {
 
 /// Each `<dll>` and `Import:<dll>` module's record and symbols.
 fn import_modules(pdb: &Path) -> Vec<String> {
-    let text = run(Command::new("llvm-pdbutil")
-        .args(["dump", "--modules", "--symbols", "--section-contribs"])
-        .arg(pdb));
+    let text =
+        run(Command::new("llvm-pdbutil").args(["dump", "--modules", "--symbols", "--section-contribs"]).arg(pdb));
     let mut out = Vec::new();
     let mut keep = false;
     for line in text.lines().map(str::trim) {
@@ -887,18 +740,14 @@ fn import_modules(pdb: &Path) -> Vec<String> {
 /// The `* Linker *` module's records of one kind's lines, and its
 /// contributions' sizes.
 fn linker_records(pdb: &Path) -> (Vec<String>, Vec<u32>) {
-    let modules = run(Command::new("llvm-pdbutil")
-        .args(["dump", "--modules"])
-        .arg(pdb));
+    let modules = run(Command::new("llvm-pdbutil").args(["dump", "--modules"]).arg(pdb));
     let index = modules
         .lines()
         .filter_map(|l| l.trim().strip_prefix("Mod "))
         .find(|l| l.contains("* Linker *"))
         .and_then(|l| l.split(' ').next()?.parse::<usize>().ok())
         .unwrap();
-    let symbols = run(Command::new("llvm-pdbutil")
-        .args(["dump", "--symbols", &format!("--modi={index}")])
-        .arg(pdb));
+    let symbols = run(Command::new("llvm-pdbutil").args(["dump", "--symbols", &format!("--modi={index}")]).arg(pdb));
     // Each S_COFFGROUP's name, then its length and characteristics.
     let mut groups = Vec::new();
     let mut lines = symbols.lines().map(str::trim).peekable();
@@ -918,9 +767,7 @@ fn linker_records(pdb: &Path) -> (Vec<String>, Vec<u32>) {
         }
     }
     groups.sort();
-    let contributions = run(Command::new("llvm-pdbutil")
-        .args(["dump", "--section-contribs"])
-        .arg(pdb));
+    let contributions = run(Command::new("llvm-pdbutil").args(["dump", "--section-contribs"]).arg(pdb));
     let mut sizes: Vec<u32> = contributions
         .lines()
         .filter(|l| l.contains(&format!("| mod = {index},")))
@@ -973,10 +820,7 @@ fn pdb_contributions_cover_linker_made_chunks_like_lld_link() {
     // Three thunks, a descriptor per DLL and the null one, delay-load
     // descriptors, the delay resolver and load thunk.
     for (size, count) in [(6, 3), (20, 3), (32, 2), (119, 1), (12, 3)] {
-        assert!(
-            sizes.iter().filter(|&&s| s == size).count() >= count,
-            "{size} x{count}: {sizes:?}"
-        );
+        assert!(sizes.iter().filter(|&&s| s == size).count() >= count, "{size} x{count}: {sizes:?}");
     }
     if let Some(lld) = lld {
         assert_eq!(sizes, linker_records(&lld).1);
@@ -985,14 +829,12 @@ fn pdb_contributions_cover_linker_made_chunks_like_lld_link() {
 
 /// Each module's name, without its directory.
 fn module_names(pdb: &Path) -> Vec<String> {
-    run(Command::new("llvm-pdbutil")
-        .args(["dump", "--modules"])
-        .arg(pdb))
-    .lines()
-    .filter_map(|line| line.trim().strip_prefix("Mod "))
-    .filter_map(|line| line.split('`').nth(1))
-    .map(|name| name.rsplit(['/', '\\']).next().unwrap().to_owned())
-    .collect()
+    run(Command::new("llvm-pdbutil").args(["dump", "--modules"]).arg(pdb))
+        .lines()
+        .filter_map(|line| line.trim().strip_prefix("Mod "))
+        .filter_map(|line| line.split('`').nth(1))
+        .map(|name| name.rsplit(['/', '\\']).next().unwrap().to_owned())
+        .collect()
 }
 
 /// The object Bald makes for the command line's directives (here
@@ -1006,10 +848,7 @@ fn pdb_has_no_module_for_the_command_lines_directives() {
     };
     let names = module_names(&bald);
     assert_eq!(names.first().map(String::as_str), Some("a.o"), "{names:?}");
-    assert!(
-        !names.iter().any(|n| n.contains("<command line>")),
-        "{names:?}"
-    );
+    assert!(!names.iter().any(|n| n.contains("<command line>")), "{names:?}");
     if let Some(lld) = lld {
         assert_eq!(names, module_names(&lld));
     }
@@ -1017,9 +856,7 @@ fn pdb_has_no_module_for_the_command_lines_directives() {
 
 /// Each public's name and flags, as `name flags`.
 fn publics(pdb: &Path) -> Vec<String> {
-    let text = run(Command::new("llvm-pdbutil")
-        .args(["dump", "--publics"])
-        .arg(pdb));
+    let text = run(Command::new("llvm-pdbutil").args(["dump", "--publics"]).arg(pdb));
     let mut out = Vec::new();
     let mut lines = text.lines().map(str::trim);
     while let Some(line) = lines.next() {
@@ -1041,18 +878,9 @@ fn pdb_publics_name_lld_links_delay_load_code() {
         return;
     };
     let delay = |pdb: &Path| -> Vec<String> {
-        publics(pdb)
-            .into_iter()
-            .filter(|p| p.starts_with("__tailMerge_") || p.starts_with("__imp___load_"))
-            .collect()
+        publics(pdb).into_iter().filter(|p| p.starts_with("__tailMerge_") || p.starts_with("__imp___load_")).collect()
     };
-    assert_eq!(
-        delay(&bald),
-        [
-            "__imp___load_Foo flags = none",
-            "__tailMerge_foo.dll flags = none"
-        ]
-    );
+    assert_eq!(delay(&bald), ["__imp___load_Foo flags = none", "__tailMerge_foo.dll flags = none"]);
     if let Some(lld) = lld {
         assert_eq!(delay(&bald), delay(&lld));
     }
@@ -1071,9 +899,7 @@ struct Contribution {
 /// The PDB's section contributions, in its order.
 fn contributions(pdb: &Path) -> Vec<Contribution> {
     let names = module_names(pdb);
-    let text = run(Command::new("llvm-pdbutil")
-        .args(["dump", "--section-contribs"])
-        .arg(pdb));
+    let text = run(Command::new("llvm-pdbutil").args(["dump", "--section-contribs"]).arg(pdb));
     let mut out = Vec::new();
     let mut lines = text.lines().map(str::trim).peekable();
     while let Some(line) = lines.next() {
@@ -1115,12 +941,7 @@ fn data_pdbs() -> Option<(P, std::path::PathBuf, Option<std::path::PathBuf>)> {
         fs::create_dir_all(t.path(dir)).unwrap();
         run(command
             .current_dir(t.dir.path())
-            .args([
-                "/nodefaultlib",
-                "/entry:entry",
-                "/subsystem:console",
-                "/debug",
-            ])
+            .args(["/nodefaultlib", "/entry:entry", "/subsystem:console", "/debug"])
             .args(["a.obj", "b.obj"])
             .arg(format!("/out:{dir}/x.exe")));
         t.path(&format!("{dir}/x.pdb"))
@@ -1132,10 +953,7 @@ fn data_pdbs() -> Option<(P, std::path::PathBuf, Option<std::path::PathBuf>)> {
 
 /// The objects' contributions, by module, size and characteristics.
 fn object_contributions(pdb: &Path) -> Vec<Contribution> {
-    let mut out: Vec<Contribution> = contributions(pdb)
-        .into_iter()
-        .filter(|c| c.module.ends_with(".obj"))
-        .collect();
+    let mut out: Vec<Contribution> = contributions(pdb).into_iter().filter(|c| c.module.ends_with(".obj")).collect();
     out.sort();
     out
 }
@@ -1157,10 +975,7 @@ fn pdb_contributions_include_empty_sections_like_lld_link() {
     assert!(empty[1].starts_with("b.obj IMAGE_SCN_CNT_UNINITIALIZED_DATA"));
     if let Some(lld) = lld {
         let without_crc = |pdb: &Path| {
-            object_contributions(pdb)
-                .into_iter()
-                .map(|c| Contribution { data_crc: 0, ..c })
-                .collect::<Vec<_>>()
+            object_contributions(pdb).into_iter().map(|c| Contribution { data_crc: 0, ..c }).collect::<Vec<_>>()
         };
         assert_eq!(without_crc(&bald), without_crc(&lld));
     }
@@ -1175,10 +990,7 @@ fn pdb_contributions_carry_lld_links_data_crcs() {
         return;
     };
     let crcs = object_contributions(&bald);
-    let code = crcs
-        .iter()
-        .find(|c| c.module == "a.obj" && c.characteristics.contains("CODE"))
-        .unwrap();
+    let code = crcs.iter().find(|c| c.module == "a.obj" && c.characteristics.contains("CODE")).unwrap();
     assert!(code.data_crc != 0 && code.data_crc != u32::MAX, "{crcs:?}");
     for c in &crcs {
         if c.characteristics.contains("UNINITIALIZED") {
@@ -1187,12 +999,7 @@ fn pdb_contributions_carry_lld_links_data_crcs() {
             assert_eq!(c.data_crc, 0, "{c:?}");
         }
     }
-    assert!(
-        contributions(&bald)
-            .iter()
-            .filter(|c| c.module == "* Linker *")
-            .all(|c| c.data_crc == 0)
-    );
+    assert!(contributions(&bald).iter().filter(|c| c.module == "* Linker *").all(|c| c.data_crc == 0));
     if let Some(lld) = lld {
         assert_eq!(crcs, object_contributions(&lld));
     }
@@ -1279,12 +1086,7 @@ fn pdb_contributions_cover_common_symbols_like_lld_link() {
         fs::create_dir_all(t.path(dir)).unwrap();
         run(command
             .current_dir(t.dir.path())
-            .args([
-                "/nodefaultlib",
-                "/entry:entry",
-                "/subsystem:console",
-                "/debug",
-            ])
+            .args(["/nodefaultlib", "/entry:entry", "/subsystem:console", "/debug"])
             .arg(format!("/out:{dir}/x.exe"))
             .arg("c.obj"));
         t.path(&format!("{dir}/x.pdb"))
@@ -1320,14 +1122,8 @@ fn pdb_linker_module_has_lld_links_coff_groups() {
         return;
     };
     let (groups, _) = linker_records(&bald);
-    let names: Vec<&str> = groups
-        .iter()
-        .map(|g| g.split(' ').next().unwrap())
-        .collect();
-    for name in [
-        ".text", ".data", ".xdata", ".pdata", ".idata$2", ".idata$4", ".idata$5", ".idata$6",
-        ".idata$7",
-    ] {
+    let names: Vec<&str> = groups.iter().map(|g| g.split(' ').next().unwrap()).collect();
+    for name in [".text", ".data", ".xdata", ".pdata", ".idata$2", ".idata$4", ".idata$5", ".idata$6", ".idata$7"] {
         assert!(names.contains(&name), "{name}: {groups:?}");
     }
     if let Some(lld) = lld {
@@ -1351,11 +1147,7 @@ fn release_checksum_and_brepro_timestamp() {
             .arg(&exe));
         image
     };
-    for args in [
-        &["/release"][..],
-        &["/release", "/debug"][..],
-        &["/release", "/Brepro"][..],
-    ] {
+    for args in [&["/release"][..], &["/release", "/debug"][..], &["/release", "/Brepro"][..]] {
         let image = link("release.exe", args);
         let mut bytes = fs::read(&image).unwrap();
         let at = u32::from_le_bytes(bytes[0x3c..0x40].try_into().unwrap()) as usize + 24 + 64;
@@ -1390,10 +1182,7 @@ fn release_checksum_and_brepro_timestamp() {
             .map(str::to_owned)
             .collect::<Vec<_>>()
     };
-    assert_eq!(
-        types(&t.path("repro1.exe")),
-        ["ExtendedDLLCharacteristics (0x14)", "Repro (0x10)"]
-    );
+    assert_eq!(types(&t.path("repro1.exe")), ["ExtendedDLLCharacteristics (0x14)", "Repro (0x10)"]);
     assert_eq!(types(&link("repro3.exe", &["/Brepro"])), ["Repro (0x10)"]);
     // The last of /Brepro and /TIMESTAMP wins.
     let stamped = link("stamped.exe", &["/Brepro", "/timestamp:7"]);
@@ -1440,8 +1229,7 @@ fn force_turns_unresolved_and_duplicate_symbols_into_warnings() {
         assert_ok(&output);
         let warnings = stderr(&output);
         assert!(
-            warnings.contains("undefined symbol `missing`")
-                && warnings.contains("undefined symbol `missing_data`"),
+            warnings.contains("undefined symbol `missing`") && warnings.contains("undefined symbol `missing_data`"),
             "{warnings}"
         );
         let lld = t.path("unresolved-lld.exe");
@@ -1483,12 +1271,8 @@ fn force_turns_unresolved_and_duplicate_symbols_into_warnings() {
     let sections = ["-O0", "-ffunction-sections"];
     let target = "x86_64-pc-windows-msvc";
     let first = t.cc_flags(target, "first.c", "int dup(void){ return 1; }\n", &sections);
-    let second = t.cc_flags(
-        target,
-        "second.c",
-        "int dup(void){ return 2; }\nint main(void){ return dup() + 1; }\n",
-        &sections,
-    );
+    let second =
+        t.cc_flags(target, "second.c", "int dup(void){ return 2; }\nint main(void){ return dup() + 1; }\n", &sections);
     let (_, output) = link("comdat-duplicate.exe", &[], &[&first, &second]);
     assert!(!output.status.success());
     let (image, output) = link("comdats.exe", &["/force:multiple"], &[&first, &second]);
@@ -1502,17 +1286,9 @@ fn force_turns_unresolved_and_duplicate_symbols_into_warnings() {
     assert_eq!(text[callee..callee + 5], [0xb8, 1, 0, 0, 0], "{text:02x?}");
     // GNU --allow-multiple-definition keeps the first copy, silently.
     let gnu = t.path("gnu.exe");
-    let output = bald("main", &gnu)
-        .arg("--allow-multiple-definition")
-        .args([&first, &second])
-        .output()
-        .unwrap();
+    let output = bald("main", &gnu).arg("--allow-multiple-definition").args([&first, &second]).output().unwrap();
     assert_ok(&output);
-    assert!(
-        !stderr(&output).contains("duplicate"),
-        "{}",
-        stderr(&output)
-    );
+    assert!(!stderr(&output).contains("duplicate"), "{}", stderr(&output));
 }
 
 /// /WHOLEARCHIVE links every member of a library, whether named alone or
@@ -1524,14 +1300,8 @@ fn wholearchive_and_lazy_objects() {
     };
     const A: u64 = 0x5151_5151_a1a1_a1a1;
     const B: u64 = 0x5252_5252_b2b2_b2b2;
-    let a = t.cc(
-        "a.c",
-        &format!("unsigned long long marker_a = {A:#x}ull;\n"),
-    );
-    let b = t.cc(
-        "b.c",
-        &format!("unsigned long long marker_b = {B:#x}ull;\n"),
-    );
+    let a = t.cc("a.c", &format!("unsigned long long marker_a = {A:#x}ull;\n"));
+    let b = t.cc("b.c", &format!("unsigned long long marker_b = {B:#x}ull;\n"));
     let library = t.llvm_lib("markers.lib", &[&a, &b]);
     let link = |name: &str, args: &[&str]| {
         let image = t.path(name);
@@ -1546,10 +1316,7 @@ fn wholearchive_and_lazy_objects() {
     assert_eq!(link("plain.exe", &[&lib]), (false, false));
     let whole = format!("/wholearchive:{lib}");
     assert_eq!(link("whole.exe", &[&whole]), (true, true));
-    assert_eq!(
-        link("whole-all.exe", &["/wholearchive", &lib]),
-        (true, true)
-    );
+    assert_eq!(link("whole-all.exe", &["/wholearchive", &lib]), (true, true));
     assert_eq!(link("whole-again.exe", &[&lib, &whole]), (true, true));
     // An import library's descriptor members refer to its tables by
     // section symbols nothing defines: linked whole, the link still writes
@@ -1561,27 +1328,11 @@ fn wholearchive_and_lazy_objects() {
     }
     let a_path = a.display().to_string();
     let b_path = b.display().to_string();
-    assert_eq!(
-        link(
-            "lazy.exe",
-            &[
-                "/start-lib",
-                &a_path,
-                &b_path,
-                "/end-lib",
-                "/include:marker_b"
-            ]
-        ),
-        (false, true)
-    );
+    assert_eq!(link("lazy.exe", &["/start-lib", &a_path, &b_path, "/end-lib", "/include:marker_b"]), (false, true));
     assert_eq!(link("eager.exe", &[&a_path]), (true, false));
     // GNU --whole-archive reaches PE links too.
     let gnu = t.path("gnu.exe");
-    run(bald("main", &gnu)
-        .args(["--whole-archive"])
-        .arg(&library)
-        .arg("--no-whole-archive")
-        .arg(&exe));
+    run(bald("main", &gnu).args(["--whole-archive"]).arg(&library).arg("--no-whole-archive").arg(&exe));
     assert!(file_has_u64(&gnu, A) && file_has_u64(&gnu, B));
     let error = run_err(
         bald_as_lld_link(t.dir.path())
@@ -1608,12 +1359,7 @@ fn order_file_lays_out_listed_comdats_first() {
     .unwrap();
     let object = t.path("ordered.obj");
     run(Command::new("clang")
-        .args([
-            "--target=x86_64-pc-windows-msvc",
-            "-O0",
-            "-ffunction-sections",
-            "-c",
-        ])
+        .args(["--target=x86_64-pc-windows-msvc", "-O0", "-ffunction-sections", "-c"])
         .arg(&source)
         .arg("-o")
         .arg(&object));
@@ -1669,23 +1415,13 @@ fn unknown_and_unsupported_options_fail_by_name() {
     };
     for (option, expected) in [
         ("/bogusoption", "unknown option /bogusoption"),
-        (
-            "/lldsavetemps:invalid",
-            "unknown /lldsavetemps value: invalid",
-        ),
+        ("/lldsavetemps:invalid", "unknown /lldsavetemps value: invalid"),
         ("/bogus-option:value", "unknown option /bogus-option"),
-        (
-            "/thinlto-distributor:worker",
-            "option /thinlto-distributor is not supported by bald",
-        ),
+        ("/thinlto-distributor:worker", "option /thinlto-distributor is not supported by bald"),
     ] {
         let output = link(option);
         assert!(!output.status.success(), "{option}");
-        assert!(
-            stderr(&output).contains(expected),
-            "{option}: {}",
-            stderr(&output)
-        );
+        assert!(stderr(&output).contains(expected), "{option}: {}", stderr(&output));
     }
     // An existing absolute path is an input, even one shaped like an option.
     let absolute = std::path::absolute(&exe).unwrap();
@@ -1714,14 +1450,8 @@ fn include_discard_and_padding_options() {
     };
     const A: u64 = 0x6161_6161_a1a1_a1a1;
     const B: u64 = 0x6262_6262_b2b2_b2b2;
-    let a = t.cc(
-        "glob_a.c",
-        &format!("unsigned long long wanted_a = {A:#x}ull;\n"),
-    );
-    let b = t.cc(
-        "glob_b.c",
-        &format!("unsigned long long other_b = {B:#x}ull;\n"),
-    );
+    let a = t.cc("glob_a.c", &format!("unsigned long long wanted_a = {A:#x}ull;\n"));
+    let b = t.cc("glob_b.c", &format!("unsigned long long other_b = {B:#x}ull;\n"));
     let library = t.llvm_lib("glob.lib", &[&a, &b]);
     let link = |name: &str, args: &[&str], inputs: &[&Path]| {
         let image = t.path(name);
@@ -1734,37 +1464,21 @@ fn include_discard_and_padding_options() {
     };
     let image = link(
         "optional.exe",
-        &[
-            "/entry:main",
-            "/includeoptional:other_b",
-            "/includeoptional:nowhere",
-        ],
+        &["/entry:main", "/includeoptional:other_b", "/includeoptional:nowhere"],
         &[&exe, &library],
     );
     assert!(!file_has_u64(&image, A) && file_has_u64(&image, B));
-    let image = link(
-        "glob.exe",
-        &["/entry:main", "/includeglob:wanted_*"],
-        &[&exe, &library],
-    );
+    let image = link("glob.exe", &["/entry:main", "/includeglob:wanted_*"], &[&exe, &library]);
     assert!(file_has_u64(&image, A) && !file_has_u64(&image, B));
 
-    let sections = t.cc(
-        "sections.c",
-        "__attribute__((section(\".gone$a\"))) int gone = 5;\nint main(void){ return 0; }\n",
-    );
+    let sections =
+        t.cc("sections.c", "__attribute__((section(\".gone$a\"))) int gone = 5;\nint main(void){ return 0; }\n");
     let image = link("kept.exe", &["/entry:main"], &[&sections]);
     assert!(pe_has_section(&image, b".gone"));
-    let image = link(
-        "discarded.exe",
-        &["/entry:main", "/discard-section:.gone$a"],
-        &[&sections],
-    );
+    let image = link("discarded.exe", &["/entry:main", "/discard-section:.gone$a"], &[&sections]);
     assert!(!pe_has_section(&image, b".gone"));
-    let referenced = t.cc(
-        "referenced.c",
-        "__attribute__((section(\".gone\"))) int gone = 5;\nint main(void){ return gone; }\n",
-    );
+    let referenced =
+        t.cc("referenced.c", "__attribute__((section(\".gone\"))) int gone = 5;\nint main(void){ return gone; }\n");
     let error = run_err(
         bald_as_lld_link(t.dir.path())
             .args(["/entry:main", "/nodefaultlib", "/discard-section:.gone"])
@@ -1780,11 +1494,7 @@ fn include_discard_and_padding_options() {
         &["-fms-hotpatch", "-g", "-gcodeview"],
     );
     let plain = link("unpadded.exe", &["/entry:main"], &[&hot]);
-    let padded = link(
-        "padded.exe",
-        &["/entry:main", "/functionpadmin:16"],
-        &[&hot],
-    );
+    let padded = link("padded.exe", &["/entry:main", "/functionpadmin:16"], &[&hot]);
     let text = pe_section_bytes(&padded, b".text");
     assert_eq!(&text[..16], &[0xcc; 16]);
     assert_eq!(text[16..32], pe_section_bytes(&plain, b".text")[..16]);
@@ -1795,11 +1505,7 @@ fn include_discard_and_padding_options() {
         .arg(&hot));
     assert_eq!(text[..32], pe_section_bytes(&lld, b".text")[..32]);
     // Objects not compiled for hot patching get no padding.
-    let image = link(
-        "not-hot.exe",
-        &["/entry:main", "/functionpadmin:16"],
-        &[&exe],
-    );
+    let image = link("not-hot.exe", &["/entry:main", "/functionpadmin:16"], &[&exe]);
     assert_ne!(pe_section_bytes(&image, b".text")[0], 0xcc);
 }
 
@@ -1843,9 +1549,7 @@ fn force_multipleres_keeps_the_first_duplicate_resource() {
     };
     let output = link(&[]);
     assert!(!output.status.success());
-    assert!(
-        stderr(&output).contains("duplicate resource: type RCDATA (ID 10)/name ID 1/language 1033")
-    );
+    assert!(stderr(&output).contains("duplicate resource: type RCDATA (ID 10)/name ID 1/language 1033"));
     for force in ["/force:multipleres", "/force"] {
         let output = link(&[force]);
         assert_ok(&output);
@@ -1879,11 +1583,7 @@ fn resource_data_is_eight_byte_aligned() {
             .unwrap(),
     );
     let dump = readobj(&["--coff-resources"], &image);
-    let rvas: Vec<u64> = dump
-        .lines()
-        .filter_map(|line| line.trim().strip_prefix("DataRVA: "))
-        .map(hex)
-        .collect();
+    let rvas: Vec<u64> = dump.lines().filter_map(|line| line.trim().strip_prefix("DataRVA: ")).map(hex).collect();
     assert_eq!(rvas.len(), 4, "{dump}");
     assert!(rvas.iter().all(|rva| rva % 8 == 0), "{dump}");
 }
@@ -1914,22 +1614,11 @@ fn load_config_common_implib_and_sysroot_options() {
         assert_ok(&output);
         (image, stderr(&output))
     };
-    let (image, _) = link(
-        "flags.exe",
-        &["/entry:main", "/dependentloadflag:0x800"],
-        &[&config],
-    );
+    let (image, _) = link("flags.exe", &["/entry:main", "/dependentloadflag:0x800"], &[&config]);
     let dump = readobj(&["--coff-load-config"], &image);
     assert!(dump.contains("DependentLoadFlags: 0x800"), "{dump}");
-    let (_, warnings) = link(
-        "noconfig.exe",
-        &["/entry:main", "/dependentloadflag:0x800"],
-        &[&exe],
-    );
-    assert!(
-        warnings.contains("_load_config_used not found"),
-        "{warnings}"
-    );
+    let (_, warnings) = link("noconfig.exe", &["/entry:main", "/dependentloadflag:0x800"], &[&exe]);
+    assert!(warnings.contains("_load_config_used not found"), "{warnings}");
 
     let commons = t.cc_flags(
         "x86_64-pc-windows-msvc",
@@ -1948,33 +1637,15 @@ fn load_config_common_implib_and_sysroot_options() {
         hex(size.split_whitespace().next().unwrap())
     };
     assert_eq!(bss_size(&[]), 8);
-    assert_eq!(
-        bss_size(&["/aligncomm:first,6", "/aligncomm:second,6"]),
-        0x44
-    );
+    assert_eq!(bss_size(&["/aligncomm:first,6", "/aligncomm:second,6"]), 0x44);
 
     let implib = t.path("api.lib");
-    link(
-        "api.dll",
-        &[
-            "/dll",
-            "/noentry",
-            "/export:api",
-            &format!("/implib:{}", implib.display()),
-        ],
-        &[&dll],
-    );
+    link("api.dll", &["/dll", "/noentry", "/export:api", &format!("/implib:{}", implib.display())], &[&dll]);
     assert!(implib.exists());
     fs::remove_file(&implib).unwrap();
     link(
         "api.dll",
-        &[
-            "/dll",
-            "/noentry",
-            "/export:api",
-            "/noimplib",
-            &format!("/implib:{}", implib.display()),
-        ],
+        &["/dll", "/noentry", "/export:api", "/noimplib", &format!("/implib:{}", implib.display())],
         &[&dll],
     );
     assert!(!implib.exists());
@@ -1986,18 +1657,11 @@ fn load_config_common_implib_and_sysroot_options() {
     fs::create_dir_all(root.join("Windows Kits/10/Include/10.0.22000.0")).unwrap();
     fs::create_dir_all(root.join("VC/Tools/MSVC/14.30.1/lib/x64")).unwrap();
     const MARKER: u64 = 0x7171_7171_c3c3_c3c3;
-    let member = t.cc(
-        "sdk.c",
-        &format!("unsigned long long sdk_marker = {MARKER:#x}ull;\n"),
-    );
+    let member = t.cc("sdk.c", &format!("unsigned long long sdk_marker = {MARKER:#x}ull;\n"));
     fs::copy(t.llvm_lib("sdk.lib", &[&member]), sdk.join("sdk.lib")).unwrap();
     let (image, _) = link(
         "sysroot.exe",
-        &[
-            "/entry:main",
-            &format!("/winsysroot:{}", root.display()),
-            "/include:sdk_marker",
-        ],
+        &["/entry:main", &format!("/winsysroot:{}", root.display()), "/include:sdk_marker"],
         &[&exe, Path::new("sdk.lib")],
     );
     assert!(file_has_u64(&image, MARKER));
@@ -2020,10 +1684,7 @@ fn reproduce_and_full_path_response_files() {
         .arg(&exe));
     assert!(contains_bytes(&fs::read(&tar).unwrap(), b"main.obj"));
     let absolute = std::path::absolute(&exe).unwrap();
-    assert_eq!(
-        fs::read_to_string(&rsp).unwrap(),
-        format!("\"{}\"\n", absolute.display())
-    );
+    assert_eq!(fs::read_to_string(&rsp).unwrap(), format!("\"{}\"\n", absolute.display()));
     let dir = t.path("linkrepro");
     fs::create_dir(&dir).unwrap();
     run(bald_as_lld_link(t.dir.path())
@@ -2050,15 +1711,9 @@ fn reproduce_response_replays_with_windows_quoting() {
         .arg(&exe));
     let unpacked = t.path("unpacked");
     fs::create_dir(&unpacked).unwrap();
-    run(Command::new("tar")
-        .arg("xf")
-        .arg(t.path("quoted.tar"))
-        .arg("-C")
-        .arg(&unpacked));
+    run(Command::new("tar").arg("xf").arg(t.path("quoted.tar")).arg("-C").arg(&unpacked));
     let replay = unpacked.join("quoted");
-    run(Command::new(bald_executable())
-        .current_dir(&replay)
-        .arg("@response.txt"));
+    run(Command::new(bald_executable()).current_dir(&replay).arg("@response.txt"));
     assert_eq!(
         fs::read(t.path(r"x\y.exe")).unwrap(),
         fs::read(replay.join(r"x\y.exe")).unwrap(),
@@ -2077,17 +1732,8 @@ fn input_named_as_output_is_linked() {
     let object = fs::read(&exe).unwrap();
     for lld in [false, true] {
         fs::write(t.path("self.obj"), &object).unwrap();
-        let mut command = if lld {
-            reference_lld(Flavor::LldLink)
-        } else {
-            bald_as_lld_link(t.dir.path())
-        };
-        run(command.current_dir(t.dir.path()).args([
-            "/entry:main",
-            "/nodefaultlib",
-            "/out:self.obj",
-            "self.obj",
-        ]));
+        let mut command = if lld { reference_lld(Flavor::LldLink) } else { bald_as_lld_link(t.dir.path()) };
+        run(command.current_dir(t.dir.path()).args(["/entry:main", "/nodefaultlib", "/out:self.obj", "self.obj"]));
         assert_eq!(&fs::read(t.path("self.obj")).unwrap()[..2], b"MZ", "{lld}");
     }
 }
@@ -2125,16 +1771,9 @@ fn reproduce_without_out_is_not_replayed() {
         .arg(&exe));
     let unpacked = t.path("unpacked-plain");
     fs::create_dir(&unpacked).unwrap();
-    run(Command::new("tar")
-        .arg("xf")
-        .arg(t.path("plain.tar"))
-        .arg("-C")
-        .arg(&unpacked));
+    run(Command::new("tar").arg("xf").arg(t.path("plain.tar")).arg("-C").arg(&unpacked));
     let response = fs::read_to_string(unpacked.join("plain/response.txt")).unwrap();
-    assert!(
-        !response.to_ascii_lowercase().contains("reproduce"),
-        "{response}"
-    );
+    assert!(!response.to_ascii_lowercase().contains("reproduce"), "{response}");
 }
 
 /// A load configuration whose Size runs past the input section holding it is
@@ -2164,10 +1803,7 @@ fn load_config_larger_than_its_section_is_rejected() {
             run(&mut command);
         } else {
             let error = run_err(&mut command);
-            assert!(
-                error.contains("larger than its containing section chunk"),
-                "{error}"
-            );
+            assert!(error.contains("larger than its containing section chunk"), "{error}");
         }
     }
 }
@@ -2181,29 +1817,19 @@ fn section_option_replaces_memory_attributes() {
         return;
     }
     let t = P::new();
-    let object = t.cc(
-        "data.c",
-        "int value = 1;\nint main(void){ return value; }\n",
-    );
+    let object = t.cc("data.c", "int value = 1;\nint main(void){ return value; }\n");
     let characteristics = |image: &Path, name: &str| {
         let dump = readobj(&["--sections"], image);
         let section = dump
             .split("Section {")
             .find(|section| section.contains(&format!("Name: {name} ")))
             .unwrap_or_else(|| panic!("no {name}:\n{dump}"));
-        let value = section
-            .split("Characteristics [ (")
-            .nth(1)
-            .and_then(|rest| rest.split(')').next())
-            .unwrap();
+        let value = section.split("Characteristics [ (").nth(1).and_then(|rest| rest.split(')').next()).unwrap();
         u32::from_str_radix(value.trim_start_matches("0x"), 16).unwrap()
     };
-    for (attributes, data) in [
-        (None, 0xc000_0040),
-        (Some("R"), 0x4000_0040),
-        (Some("D"), 0x0200_0040),
-        (Some("RWS"), 0xd000_0040),
-    ] {
+    for (attributes, data) in
+        [(None, 0xc000_0040), (Some("R"), 0x4000_0040), (Some("D"), 0x0200_0040), (Some("RWS"), 0xd000_0040)]
+    {
         let image = t.path("section.exe");
         let mut command = bald("main", &image);
         command.arg(&object);
@@ -2223,11 +1849,7 @@ fn section_option_replaces_memory_attributes() {
             command.arg(format!("/section:.data,{attributes}"));
         }
         run(&mut command);
-        assert_eq!(
-            characteristics(&reference, ".data"),
-            data,
-            "lld {attributes:?}"
-        );
+        assert_eq!(characteristics(&reference, ".data"), data, "lld {attributes:?}");
     }
 }
 
@@ -2272,10 +1894,7 @@ fn link_exe_compatibility_options_are_ignored() {
     let (bald, lld) = link_both(&t, "ignored", &args, &object);
     assert_eq!(Some(bald), lld);
     assert_eq!(bald, plain);
-    assert_eq!(
-        fs::read(t.path("plain.bald")).unwrap(),
-        fs::read(t.path("ignored.bald")).unwrap()
-    );
+    assert_eq!(fs::read(t.path("plain.bald")).unwrap(), fs::read(t.path("ignored.bald")).unwrap());
     // As in lld-link, the flags take no value and the others need one.
     for wrong in ["/NOEXP:x", "/ERRORREPORT"] {
         let error = run_err(
@@ -2299,11 +1918,7 @@ fn dash_options_after_lldmingw_are_lld_links() {
         return;
     }
     let t = P::new();
-    let object = t.cc_target(
-        "x86_64-w64-mingw32",
-        "m.c",
-        "int mainCRTStartup(void){ return 42; }\n",
-    );
+    let object = t.cc_target("x86_64-w64-mingw32", "m.c", "int mainCRTStartup(void){ return 42; }\n");
     let image = t.path("m.exe");
     run(Command::new(bald_executable())
         .args([
@@ -2344,20 +1959,9 @@ fn stub_replaces_the_dos_program() {
             .output()
             .unwrap()
     };
-    assert!(
-        link(bald_as_lld_link(t.dir.path()), "b.exe", "stub.bin")
-            .status
-            .success()
-    );
-    assert!(
-        link(reference_lld(Flavor::LldLink), "l.exe", "stub.bin")
-            .status
-            .success()
-    );
-    let (bald, lld) = (
-        fs::read(t.path("b.exe")).unwrap(),
-        fs::read(t.path("l.exe")).unwrap(),
-    );
+    assert!(link(bald_as_lld_link(t.dir.path()), "b.exe", "stub.bin").status.success());
+    assert!(link(reference_lld(Flavor::LldLink), "l.exe", "stub.bin").status.success());
+    let (bald, lld) = (fs::read(t.path("b.exe")).unwrap(), fs::read(t.path("l.exe")).unwrap());
     assert_eq!(bald[0x3c..0x40], 112u32.to_le_bytes());
     assert_eq!(bald[..112], lld[..112]);
     assert_eq!(bald[..0x3c], stub[..0x3c]);
@@ -2366,22 +1970,13 @@ fn stub_replaces_the_dos_program() {
     fs::write(t.path("short.bin"), b"MZ short").unwrap();
     fs::write(t.path("bad.bin"), [0x90; 64]).unwrap();
     for (file, message) in [
-        (
-            "short.bin",
-            "/stub: stub must be greater than or equal to 64 bytes",
-        ),
+        ("short.bin", "/stub: stub must be greater than or equal to 64 bytes"),
         ("bad.bin", "/stub: invalid DOS signature"),
     ] {
-        for command in [
-            bald_as_lld_link(t.dir.path()),
-            reference_lld(Flavor::LldLink),
-        ] {
+        for command in [bald_as_lld_link(t.dir.path()), reference_lld(Flavor::LldLink)] {
             let output = link(command, "x.exe", file);
             assert!(!output.status.success());
-            assert!(
-                String::from_utf8_lossy(&output.stderr).contains(message),
-                "{file}"
-            );
+            assert!(String::from_utf8_lossy(&output.stderr).contains(message), "{file}");
         }
     }
 }
@@ -2415,18 +2010,7 @@ fn print_search_paths_lists_lld_links_order() {
             .collect::<Vec<_>>()
     };
     let bald = listing(bald_as_lld_link(t.dir.path()));
-    assert_eq!(
-        bald,
-        [
-            "Library search paths:",
-            "  (cwd)",
-            "  /first",
-            "  /lib/one",
-            "  (cwd)",
-            "  /lib/two",
-            ""
-        ]
-    );
+    assert_eq!(bald, ["Library search paths:", "  (cwd)", "  /first", "  /lib/one", "  (cwd)", "  /lib/two", ""]);
     assert_eq!(bald, listing(reference_lld(Flavor::LldLink)));
 }
 
@@ -2440,10 +2024,7 @@ fn section_layout_orders_output_sections_as_lld_link_does() {
         return;
     }
     let t = P::new();
-    let object = t.cc(
-        "m.c",
-        "int g = 5;\nconst int c = 7;\nint mainCRTStartup(void){ return g + c; }\n",
-    );
+    let object = t.cc("m.c", "int g = 5;\nconst int c = 7;\nint mainCRTStartup(void){ return g + c; }\n");
     fs::write(t.path("layout.txt"), ".data\n.rdata extra words\n\n.data\n").unwrap();
     let sections = |mut command: Command, image: &str| {
         let output = command
@@ -2509,18 +2090,12 @@ fn undefined_symbols_no_kept_section_uses_are_errors_as_in_lld_link() {
             .output()
             .unwrap()
     };
-    for command in [
-        bald_as_lld_link(t.dir.path()),
-        reference_lld(Flavor::LldLink),
-    ] {
+    for command in [bald_as_lld_link(t.dir.path()), reference_lld(Flavor::LldLink)] {
         let output = link(command, &[]);
         assert!(!output.status.success());
         assert!(String::from_utf8_lossy(&output.stderr).contains("nothere"));
     }
-    for command in [
-        bald_as_lld_link(t.dir.path()),
-        reference_lld(Flavor::LldLink),
-    ] {
+    for command in [bald_as_lld_link(t.dir.path()), reference_lld(Flavor::LldLink)] {
         let output = link(command, &["/force:unresolved"]);
         assert!(output.status.success());
         assert!(String::from_utf8_lossy(&output.stderr).contains("nothere"));
@@ -2545,28 +2120,15 @@ fn duplicate_weak_definitions_follow_lld_allow_duplicate_weak() {
     let compile = |name: &str, source: &str| {
         let path = t.path(name);
         fs::write(t.path(&format!("{name}.c")), source).unwrap();
-        run(Command::new("x86_64-w64-mingw32-gcc")
-            .arg("-c")
-            .arg(t.path(&format!("{name}.c")))
-            .arg("-o")
-            .arg(&path));
+        run(Command::new("x86_64-w64-mingw32-gcc").arg("-c").arg(t.path(&format!("{name}.c"))).arg("-o").arg(&path));
         path
     };
-    let a = compile(
-        "a.o",
-        "__attribute__((weak)) int f(void){ return 42; }\nint mainCRTStartup(void){ return f(); }\n",
-    );
-    let b = compile(
-        "b.o",
-        "__attribute__((weak)) int f(void){ return 2; }\nint other(void){ return 3; }\n",
-    );
+    let a =
+        compile("a.o", "__attribute__((weak)) int f(void){ return 42; }\nint mainCRTStartup(void){ return f(); }\n");
+    let b = compile("b.o", "__attribute__((weak)) int f(void){ return 2; }\nint other(void){ return 3; }\n");
     let link = |mut command: Command, options: &[&str]| {
         command
-            .args([
-                "/subsystem:console",
-                "/entry:mainCRTStartup",
-                "/nodefaultlib",
-            ])
+            .args(["/subsystem:console", "/entry:mainCRTStartup", "/nodefaultlib"])
             .args(options)
             .arg(format!("/out:{}", t.path("w.exe").display()))
             .args([&a, &b])
@@ -2580,18 +2142,11 @@ fn duplicate_weak_definitions_follow_lld_allow_duplicate_weak() {
         (&["-lldmingw", "-lld-allow-duplicate-weak:no"], false, true),
         (&["/lld-allow-duplicate-weak"], true, false),
     ] {
-        for (linker, command) in [
-            ("bald", bald_as_lld_link(t.dir.path())),
-            ("lld", reference_lld(Flavor::LldLink)),
-        ] {
+        for (linker, command) in [("bald", bald_as_lld_link(t.dir.path())), ("lld", reference_lld(Flavor::LldLink))] {
             let output = link(command, options);
             assert_eq!(output.status.success(), ok, "{linker} {options:?}");
             let stderr = String::from_utf8_lossy(&output.stderr);
-            assert_eq!(
-                stderr.contains("duplicate symbol: f\n>>> defined at"),
-                warns,
-                "{linker} {options:?}: {stderr}"
-            );
+            assert_eq!(stderr.contains("duplicate symbol: f\n>>> defined at"), warns, "{linker} {options:?}: {stderr}");
         }
     }
 }
@@ -2613,10 +2168,7 @@ fn pdbstream_adds_a_named_stream() {
         .args(["/nodefaultlib", "/subsystem:console", "/debug"])
         .arg(format!("/pdb:{}", pdb.display()))
         .arg(format!("/pdbstream:mystream={}", t.path("s.txt").display()))
-        .arg(format!(
-            "/pdbstream:other={}",
-            t.path("missing.txt").display()
-        ))
+        .arg(format!("/pdbstream:other={}", t.path("missing.txt").display()))
         .arg(format!("/out:{}", t.path("m.exe").display()))
         .arg(&object)
         .output()
@@ -2652,10 +2204,7 @@ fn print_symbol_order_lists_the_call_graph_order() {
     let order = |mut command: Command, file: &str, profile: bool| {
         let path = t.path(file);
         if profile {
-            command.arg(format!(
-                "/call-graph-ordering-file:{}",
-                t.path("cg.txt").display()
-            ));
+            command.arg(format!("/call-graph-ordering-file:{}", t.path("cg.txt").display()));
         }
         run(command
             .args(["/nodefaultlib", "/subsystem:console"])
@@ -2667,10 +2216,7 @@ fn print_symbol_order_lists_the_call_graph_order() {
     let bald = order(bald_as_lld_link(t.dir.path()), "b.txt", true);
     assert_eq!(bald.as_deref(), Some("mainCRTStartup\nc\na\nb\ne\n"));
     assert_eq!(bald, order(reference_lld(Flavor::LldLink), "l.txt", true));
-    assert_eq!(
-        order(bald_as_lld_link(t.dir.path()), "none.txt", false),
-        None
-    );
+    assert_eq!(order(bald_as_lld_link(t.dir.path()), "none.txt", false), None);
 }
 
 #[test]
@@ -2679,18 +2225,12 @@ fn vfs_overlays_resolve_inputs_and_default_libraries_as_lld_link_does() {
         return;
     }
     let t = P::new();
-    let main = t.cc(
-        "overlay-main.c",
-        "int answer(void); int entry(void){return answer();}\n",
-    );
+    let main = t.cc("overlay-main.c", "int answer(void); int entry(void){return answer();}\n");
     let member = t.cc("overlay-member.c", "int answer(void){return 42;}\n");
     let actual = t.path("actual");
     fs::create_dir(&actual).unwrap();
     let archive = actual.join("hidden.lib");
-    run(Command::new("llvm-ar")
-        .arg("rcs")
-        .arg(&archive)
-        .arg(&member));
+    run(Command::new("llvm-ar").arg("rcs").arg(&archive).arg(&member));
     let virtual_dir = t.path("virtual-sdk");
     let directory = virtual_dir.display();
     let overlay_file = t.path("overlay.yaml");
@@ -2705,11 +2245,7 @@ fn vfs_overlays_resolve_inputs_and_default_libraries_as_lld_link_does() {
         let library = if index == 2 { "hidden" } else { "redir" };
         for reference in [false, true] {
             let image = t.path(&format!("overlay-{index}-{reference}.exe"));
-            let mut command = if reference {
-                reference_lld(Flavor::LldLink)
-            } else {
-                bald_as_lld_link(t.dir.path())
-            };
+            let mut command = if reference { reference_lld(Flavor::LldLink) } else { bald_as_lld_link(t.dir.path()) };
             run(command
                 .args(["/entry:entry", "/subsystem:console"])
                 .arg(&main)
@@ -2723,10 +2259,7 @@ fn vfs_overlays_resolve_inputs_and_default_libraries_as_lld_link_does() {
     // A changed YAML mapping must invalidate an otherwise unchanged link.
     let alternate = t.cc("overlay-alternate.c", "int answer(void){return 7;}\n");
     let alternate_archive = actual.join("alternate.lib");
-    run(Command::new("llvm-ar")
-        .arg("rcs")
-        .arg(&alternate_archive)
-        .arg(&alternate));
+    run(Command::new("llvm-ar").arg("rcs").arg(&alternate_archive).arg(&alternate));
     let image = t.path("overlay-cache.exe");
     let mut cached = bald_as_lld_link(t.dir.path());
     cached
@@ -2735,7 +2268,14 @@ fn vfs_overlays_resolve_inputs_and_default_libraries_as_lld_link_does() {
         .arg(format!("/libpath:{directory}"))
         .arg(format!("/vfsoverlay:{}", overlay_file.display()))
         .arg(format!("/out:{}", image.display()));
-    fs::write(&overlay_file, format!("version: 0\nroots: [{{type: file, name: '{directory}/redir.lib', external-contents: '{}'}}]\n", alternate_archive.display())).unwrap();
+    fs::write(
+        &overlay_file,
+        format!(
+            "version: 0\nroots: [{{type: file, name: '{directory}/redir.lib', external-contents: '{}'}}]\n",
+            alternate_archive.display()
+        ),
+    )
+    .unwrap();
     run(&mut cached);
     let before = pe_section_bytes(&image, b".text");
     fs::write(&overlay_file, &definitions[0]).unwrap();
@@ -2747,11 +2287,7 @@ fn vfs_overlays_resolve_inputs_and_default_libraries_as_lld_link_does() {
     // which lld-link's ordinary file opening cannot read here.
     fs::write(&overlay_file, format!("version: 0\nuse-external-names: false\nroots: [{{type: file, name: '{directory}/redir.lib', external-contents: '{}'}}]\n", archive.display())).unwrap();
     for reference in [false, true] {
-        let mut command = if reference {
-            reference_lld(Flavor::LldLink)
-        } else {
-            bald_as_lld_link(t.dir.path())
-        };
+        let mut command = if reference { reference_lld(Flavor::LldLink) } else { bald_as_lld_link(t.dir.path()) };
         let result = command
             .args(["/entry:entry", "/defaultlib:redir"])
             .arg(&main)
@@ -2768,11 +2304,7 @@ fn vfs_overlays_resolve_inputs_and_default_libraries_as_lld_link_does() {
     fs::write(&overlay_file, format!("version: 0\nroots: [{{type: file, name: '{}', external-contents: '{}'}}, {{type: file, name: '{directory}/redir.lib', external-contents: '{}'}}]\n", virtual_main.display(), main.display(), archive.display())).unwrap();
     for reference in [false, true] {
         let image = t.path(&format!("virtual-input-{reference}.exe"));
-        let mut command = if reference {
-            reference_lld(Flavor::LldLink)
-        } else {
-            bald_as_lld_link(t.dir.path())
-        };
+        let mut command = if reference { reference_lld(Flavor::LldLink) } else { bald_as_lld_link(t.dir.path()) };
         run(command
             .args(["/entry:entry", "/defaultlib:redir", "/subsystem:console"])
             .arg(&virtual_main)
@@ -2794,11 +2326,7 @@ fn section_layout_byte_identities_match_lld_after_file_edits() {
     let source = t.path("layout-bytes.s");
     fs::write(&source, ".section .text,\"xr\"\n.globl entry\nentry: ret\n.section .foo,\"dr\"\n.long 11\n.section .bar,\"dr\"\n.long 22\n").unwrap();
     let object = t.path("layout-bytes.obj");
-    run(Command::new("clang")
-        .args(["--target=x86_64-pc-windows-msvc", "-c"])
-        .arg(&source)
-        .arg("-o")
-        .arg(&object));
+    run(Command::new("clang").args(["--target=x86_64-pc-windows-msvc", "-c"]).arg(&source).arg("-o").arg(&object));
     let mut cases = Vec::new();
     for padding in ["\u{a0}", "\u{2003}", "\u{3000}", "\u{85}"] {
         cases.push(format!("{padding}.bar\n.foo\n").into_bytes());
@@ -2808,11 +2336,7 @@ fn section_layout_byte_identities_match_lld_after_file_edits() {
     for padding in [b" ".as_slice(), b"\t", b"\x0b", b"\x0c", b"\r", b""] {
         cases.push([padding, b".bar", padding, b"\n.foo\n"].concat());
     }
-    cases.extend([
-        b".bar suffix\n.foo\n".to_vec(),
-        b".bar\tsuffix\n.foo\n".to_vec(),
-        b".bar\n.bar\n.foo\n".to_vec(),
-    ]);
+    cases.extend([b".bar suffix\n.foo\n".to_vec(), b".bar\tsuffix\n.foo\n".to_vec(), b".bar\n.bar\n.foo\n".to_vec()]);
     let layout_path = t.path("edited.layout");
     let section_records = |image: &Path| {
         let bytes = fs::read(image).unwrap();
@@ -2837,12 +2361,7 @@ fn section_layout_byte_identities_match_lld_after_file_edits() {
         let link = |mut command: Command, filename| {
             let image = t.path(filename);
             let output = command
-                .args([
-                    "/entry:entry",
-                    "/subsystem:console",
-                    "/nodefaultlib",
-                    "/opt:noref",
-                ])
+                .args(["/entry:entry", "/subsystem:console", "/nodefaultlib", "/opt:noref"])
                 .arg(&object)
                 .arg(format!("/sectionlayout:{}", layout_path.display()))
                 .arg(format!("/out:{}", image.display()))
@@ -2865,34 +2384,16 @@ fn section_layout_byte_identities_match_lld_after_file_edits() {
 fn common_group_metadata(pdb: &Path, bytes: u32) -> String {
     let coordinate = |text: &str| {
         let (section, offset) = text.trim().split_once(':').unwrap();
-        (
-            section.parse::<u16>().unwrap(),
-            offset.parse::<u32>().unwrap(),
-        )
+        (section.parse::<u16>().unwrap(), offset.parse::<u32>().unwrap())
     };
-    let text = run(Command::new("llvm-pdbutil")
-        .args(["dump", "--symbols", "--section-contribs", "--publics"])
-        .arg(pdb));
+    let text =
+        run(Command::new("llvm-pdbutil").args(["dump", "--symbols", "--section-contribs", "--publics"]).arg(pdb));
     let lines: Vec<_> = text.lines().map(str::trim).collect();
-    let group_at = lines
-        .iter()
-        .position(|line| line.contains("S_COFFGROUP") && line.contains("`.bss`"))
-        .unwrap();
+    let group_at = lines.iter().position(|line| line.contains("S_COFFGROUP") && line.contains("`.bss`")).unwrap();
     let details = lines[group_at + 1];
-    let group_size: u32 = details
-        .split("length = ")
-        .nth(1)
-        .unwrap()
-        .split(',')
-        .next()
-        .unwrap()
-        .parse()
-        .unwrap();
+    let group_size: u32 = details.split("length = ").nth(1).unwrap().split(',').next().unwrap().parse().unwrap();
     let (section, start) = coordinate(details.split("addr = ").nth(1).unwrap());
-    let public_at = lines
-        .iter()
-        .position(|line| line.contains("S_PUB32") && line.contains("`common`"))
-        .unwrap();
+    let public_at = lines.iter().position(|line| line.contains("S_PUB32") && line.contains("`common`")).unwrap();
     let common = coordinate(lines[public_at + 1].split("addr = ").nth(1).unwrap());
     assert_eq!(common.0, section);
     let mut bounds = (common.1, common.1 + bytes);
@@ -2904,15 +2405,7 @@ fn common_group_metadata(pdb: &Path, bytes: u32) -> String {
             continue;
         };
         let (at_section, at) = coordinate(rest.split(',').nth(1).unwrap());
-        let size: u32 = rest
-            .split("size = ")
-            .nth(1)
-            .unwrap()
-            .split(',')
-            .next()
-            .unwrap()
-            .parse()
-            .unwrap();
+        let size: u32 = rest.split("size = ").nth(1).unwrap().split(',').next().unwrap().parse().unwrap();
         let mut uninitialized = false;
         while let Some(next) = lines.next_if(|line| line.starts_with("IMAGE_SCN")) {
             uninitialized |= next.contains("UNINITIALIZED");
@@ -2928,15 +2421,9 @@ fn common_group_metadata(pdb: &Path, bytes: u32) -> String {
     assert_eq!(common_contributions, 1, "{text}");
     assert_eq!((start, start + group_size), bounds, "{text}");
     let groups = linker_records(pdb).0;
-    let bss = groups
-        .iter()
-        .find(|group| group.starts_with(".bss "))
-        .unwrap();
+    let bss = groups.iter().find(|group| group.starts_with(".bss ")).unwrap();
     let fields: Vec<_> = bss.split_whitespace().collect();
-    std::iter::once(fields[0])
-        .chain(fields[4..].iter().copied())
-        .collect::<Vec<_>>()
-        .join(" ")
+    std::iter::once(fields[0]).chain(fields[4..].iter().copied()).collect::<Vec<_>>().join(" ")
 }
 
 /// Common chunks keep their BSS group identity after default/user merges,
@@ -2948,22 +2435,13 @@ fn merged_common_pdb_groups_match_lld_after_incremental_growth() {
     }
     for extra_merge in [None, Some("/merge:.data=.rdata")] {
         let t = P::new();
-        fs::write(
-            t.path("provider.def"),
-            "LIBRARY provider.dll\nEXPORTS\ncommon DATA\n",
-        )
-        .unwrap();
+        fs::write(t.path("provider.def"), "LIBRARY provider.dll\nEXPORTS\ncommon DATA\n").unwrap();
         run(Command::new("llvm-dlltool")
             .args(["-m", "i386:x86-64", "-d"])
             .arg(t.path("provider.def"))
             .arg("-l")
             .arg(t.path("provider.lib")));
-        t.cc_flags(
-            "x86_64-pc-windows-msvc",
-            "anchor.c",
-            "char anchor[65536]={1};",
-            &[],
-        );
+        t.cc_flags("x86_64-pc-windows-msvc", "anchor.c", "char anchor[65536]={1};", &[]);
         let link = |mut command: Command, directory: &str, cached: bool| {
             fs::create_dir_all(t.path(directory)).unwrap();
             command.current_dir(t.dir.path()).args([
@@ -2982,22 +2460,19 @@ fn merged_common_pdb_groups_match_lld_after_incremental_growth() {
             let result = command
                 .arg(format!("/out:{directory}/x.exe"))
                 .args(["common.obj", "anchor.obj", "provider.lib"])
-                .env(
-                    "BALD_CACHE",
-                    if cached {
-                        t.path("cache")
-                    } else {
-                        std::path::PathBuf::from("0")
-                    },
-                )
+                .env("BALD_CACHE", if cached { t.path("cache") } else { std::path::PathBuf::from("0") })
                 .output()
                 .unwrap();
             assert_ok(&result);
             (t.path(&format!("{directory}/x.pdb")), stderr(&result))
         };
         for count in [4, 8, 16] {
-            t.cc_flags("x86_64-pc-windows-msvc", "common.c", &format!(
-                "int common[{count}]; extern char anchor[]; int entry(void){{return common[0]+anchor[0];}}"), &["-fcommon"]);
+            t.cc_flags(
+                "x86_64-pc-windows-msvc",
+                "common.c",
+                &format!("int common[{count}]; extern char anchor[]; int entry(void){{return common[0]+anchor[0];}}"),
+                &["-fcommon"],
+            );
             let (cached, stats) = link(bald_as_lld_link(t.dir.path()), "bld", true);
             let (fresh, _) = link(bald_as_lld_link(t.dir.path()), "new", false);
             let mut reference = reference_lld(Flavor::LldLink);
@@ -3011,18 +2486,13 @@ fn merged_common_pdb_groups_match_lld_after_incremental_growth() {
             if let Some(merge) = extra_merge {
                 reference.arg(merge);
             }
-            run(reference
-                .arg("/out:ref.exe")
-                .args(["common.obj", "anchor.obj", "provider.lib"]));
+            run(reference.arg("/out:ref.exe").args(["common.obj", "anchor.obj", "provider.lib"]));
             let actual = common_group_metadata(&cached, count * 4);
             assert_eq!(actual, common_group_metadata(&fresh, count * 4));
             assert_eq!(actual, common_group_metadata(&t.path("ref.pdb"), count * 4));
             assert!(actual.contains("uninitialized"), "{actual}");
             if count != 4 {
-                assert!(
-                    stats.contains("patch-link"),
-                    "{extra_merge:?} {count}: {stats}"
-                );
+                assert!(stats.contains("patch-link"), "{extra_merge:?} {count}: {stats}");
             }
         }
     }

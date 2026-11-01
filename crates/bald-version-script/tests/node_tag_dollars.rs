@@ -12,11 +12,7 @@ fn gnu_tag_dollar_is_a_start_character_not_a_continuation() {
         ("A.$B", false),
     ] {
         for quoted in [false, true] {
-            let token = if quoted {
-                format!("\"{name}\"")
-            } else {
-                name.to_owned()
-            };
+            let token = if quoted { format!("\"{name}\"") } else { name.to_owned() };
             for lld in [false, true] {
                 let source = format!("{token} {{ global: \"A$B\"; local: *; }};");
                 let parsed = VersionScript::parse_with(&source, lld);
@@ -24,11 +20,7 @@ fn gnu_tag_dollar_is_a_start_character_not_a_continuation() {
                 if let Ok(parsed) = parsed {
                     assert_eq!(
                         parsed.nodes[0].name.as_ref().map(|name| name.as_slice()),
-                        Some(if lld {
-                            token.as_bytes()
-                        } else {
-                            name.as_bytes()
-                        })
+                        Some(if lld { token.as_bytes() } else { name.as_bytes() })
                     );
                     assert!(
                         parsed.nodes[0]

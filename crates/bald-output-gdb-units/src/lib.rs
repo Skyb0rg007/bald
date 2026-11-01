@@ -68,17 +68,12 @@ pub fn units(section: &[u8], dwarf4_types: bool, endian: Endian) -> Result<Vec<U
             break;
         }
         let length_field_size = if offset_size == 8 { 12usize } else { 4 };
-        let unit_length_usize = usize::try_from(unit_length)
-            .map_err(|e| int_context(e, "DWARF unit length exceeds usize"))?;
-        let total_length = length_field_size
-            .checked_add(unit_length_usize)
-            .context("DWARF unit length overflows usize")?;
-        let end = start
-            .checked_add(total_length)
-            .context("DWARF unit range overflows usize")?;
-        let bounded = section
-            .get(..end)
-            .context("malformed DWARF: unit extends past the end of its section")?;
+        let unit_length_usize =
+            usize::try_from(unit_length).map_err(|e| int_context(e, "DWARF unit length exceeds usize"))?;
+        let total_length =
+            length_field_size.checked_add(unit_length_usize).context("DWARF unit length overflows usize")?;
+        let end = start.checked_add(total_length).context("DWARF unit range overflows usize")?;
+        let bounded = section.get(..end).context("malformed DWARF: unit extends past the end of its section")?;
         r = Reader::at(bounded, r.bytes.position())?.with_endian(endian);
         let version = r.u16()?;
         let (abbrev_offset, addr_size, type_unit);
@@ -96,19 +91,14 @@ pub fn units(section: &[u8], dwarf4_types: bool, endian: Endian) -> Result<Vec<U
             addr_size = r.u8()?;
             type_unit = dwarf4_types;
         }
-        let (type_signature, type_offset) = if type_unit {
-            (Some(r.u64()?), r.offset(offset_size)?)
-        } else {
-            (None, 0)
-        };
+        let (type_signature, type_offset) =
+            if type_unit { (Some(r.u64()?), r.offset(offset_size)?) } else { (None, 0) };
         if r.bytes.position() > end {
             bail!("malformed DWARF: unit header exceeds its declared length");
         }
         out.push(Unit {
-            offset: u64::try_from(start)
-                .map_err(|e| int_context(e, "DWARF unit offset exceeds u64"))?,
-            length: u64::try_from(total_length)
-                .map_err(|e| int_context(e, "DWARF unit length exceeds u64"))?,
+            offset: u64::try_from(start).map_err(|e| int_context(e, "DWARF unit offset exceeds u64"))?,
+            length: u64::try_from(total_length).map_err(|e| int_context(e, "DWARF unit length exceeds u64"))?,
             version,
             addr_size,
             offset_size,
@@ -139,20 +129,15 @@ fn decoded_ranges(
             trace(0, end, 1, false);
         }
     })?;
-    let unit_section = sections
-        .info
-        .get(..unit.end_offset)
-        .context("malformed DWARF: unit end is outside its section")?;
+    let unit_section =
+        sections.info.get(..unit.end_offset).context("malformed DWARF: unit end is outside its section")?;
     let mut r = Reader::at(unit_section, unit.die_offset)?.with_endian(sections.endian);
     let code = r.uleb()?;
     if code == 0 {
         return Ok(Vec::new());
     }
     let Some(attrs) = abbrevs.decls.get(&code) else {
-        bail!(
-            "malformed DWARF: unit at {:#x} has no abbreviation {code}",
-            unit.offset
-        );
+        bail!("malformed DWARF: unit at {:#x} has no abbreviation {code}", unit.offset);
     };
     let mut low_pc: Option<Value> = None;
     let mut high_pc: Option<Value> = None;
@@ -164,14 +149,7 @@ fn decoded_ranges(
     let mut addr_base = if dwarf64 { 16 } else { 8 };
     let mut rnglists_base = if dwarf64 { 20 } else { 12 };
     for spec in attrs {
-        let value = read_form(
-            &mut r,
-            spec.form,
-            spec.implicit_const,
-            unit.addr_size,
-            unit.offset_size,
-            unit.version,
-        )?;
+        let value = read_form(&mut r, spec.form, spec.implicit_const, unit.addr_size, unit.offset_size, unit.version)?;
         match spec.attr {
             DW_AT_LOW_PC => low_pc = Some(value),
             DW_AT_HIGH_PC => high_pc = Some(value),
@@ -204,24 +182,13 @@ fn decoded_ranges(
             let at = usize::try_from(rnglists_base)
                 .ok()
                 .and_then(|base| {
-                    usize::try_from(value)
-                        .ok()?
-                        .checked_mul(width)
-                        .and_then(|delta| base.checked_add(delta))
+                    usize::try_from(value).ok()?.checked_mul(width).and_then(|delta| base.checked_add(delta))
                 })
                 .ok_or_else(short)?;
             let relative = if width == 8 {
-                sections
-                    .endian
-                    .read64(sections.rnglists, at)
-                    .ok_or_else(short)?
+                sections.endian.read64(sections.rnglists, at).ok_or_else(short)?
             } else {
-                u64::from(
-                    sections
-                        .endian
-                        .read32(sections.rnglists, at)
-                        .ok_or_else(short)?,
-                )
+                u64::from(sections.endian.read32(sections.rnglists, at).ok_or_else(short)?)
             };
             trace(2, at, width, true);
             rnglists_base.checked_add(relative).ok_or_else(short)?
@@ -235,9 +202,7 @@ fn decoded_ranges(
     // .debug_addr lookups, now that addr_base is known.
     let mut addrx = |index: u64| -> Option<u64> {
         let width = usize::from(unit.addr_size);
-        let at = usize::try_from(addr_base)
-            .ok()?
-            .checked_add(usize::try_from(index).ok()?.checked_mul(width)?)?;
+        let at = usize::try_from(addr_base).ok()?.checked_add(usize::try_from(index).ok()?.checked_mul(width)?)?;
         let value = match width {
             8 => sections.endian.read64(sections.addr, at),
             4 => sections.endian.read32(sections.addr, at).map(u64::from),
@@ -291,9 +256,7 @@ fn decoded_ranges(
             Some(a) => a,
             None => return Ok(Vec::new()),
         },
-        Value::Num(n) => low
-            .checked_add(n)
-            .context("DWARF high_pc overflows the address space")?,
+        Value::Num(n) => low.checked_add(n).context("DWARF high_pc overflows the address space")?,
         Value::Other | Value::RangeIndex(_) => return Ok(Vec::new()),
     };
     if high <= low {
@@ -304,22 +267,8 @@ fn decoded_ranges(
 
 /// DWARF 4 `.debug_ranges`: pairs of addresses relative to a base, ended by a
 /// pair of zeros, with an all-ones first word selecting a new base.
-pub fn read_ranges(
-    section: &[u8],
-    offset: u64,
-    base: u64,
-    addr_size: u8,
-    endian: Endian,
-) -> Result<Vec<(u64, u64)>> {
-    traced_ranges(
-        section,
-        offset,
-        base,
-        addr_size,
-        endian,
-        None,
-        &mut |_, _, _, _| {},
-    )
+pub fn read_ranges(section: &[u8], offset: u64, base: u64, addr_size: u8, endian: Endian) -> Result<Vec<(u64, u64)>> {
+    traced_ranges(section, offset, base, addr_size, endian, None, &mut |_, _, _, _| {})
 }
 fn traced_ranges(
     section: &[u8],
@@ -331,24 +280,16 @@ fn traced_ranges(
     trace: &mut impl FnMut(u8, usize, usize, bool),
 ) -> Result<Vec<(u64, u64)>> {
     let mut out = Vec::new();
-    let offset =
-        usize::try_from(offset).map_err(|e| int_context(e, "DWARF ranges offset exceeds usize"))?;
+    let offset = usize::try_from(offset).map_err(|e| int_context(e, "DWARF ranges offset exceeds usize"))?;
     let mut r = Reader::at(section, offset)?.with_endian(endian);
-    let all_ones = if addr_size == 8 {
-        u64::MAX
-    } else {
-        u64::from(u32::MAX)
-    };
+    let all_ones = if addr_size == 8 { u64::MAX } else { u64::from(u32::MAX) };
     if tombstone.is_some_and(|v| base == (v & all_ones)) {
         base = all_ones;
     }
     let mut terminated = false;
     while r.left() >= usize::from(addr_size) * 2 {
-        let (start, end) = if addr_size == 8 {
-            (r.u64()?, r.u64()?)
-        } else {
-            (u64::from(r.u32()?), u64::from(r.u32()?))
-        };
+        let (start, end) =
+            if addr_size == 8 { (r.u64()?, r.u64()?) } else { (u64::from(r.u32()?), u64::from(r.u32()?)) };
         if start == 0 && end == 0 {
             terminated = true;
             break;
@@ -361,20 +302,12 @@ fn traced_ranges(
             continue;
         }
         if start == all_ones {
-            base = if tombstone.is_some_and(|v| end == (v & all_ones)) {
-                all_ones
-            } else {
-                end
-            };
+            base = if tombstone.is_some_and(|v| end == (v & all_ones)) { all_ones } else { end };
             continue;
         }
         if end > start && !dead_address(base, addr_size) && !dead_address(start, addr_size) {
-            let low = base
-                .checked_add(start)
-                .context("DWARF range start overflows u64")?;
-            let high = base
-                .checked_add(end)
-                .context("DWARF range end overflows u64")?;
+            let low = base.checked_add(start).context("DWARF range start overflows u64")?;
+            let high = base.checked_add(end).context("DWARF range end overflows u64")?;
             out.push((low, high));
         }
     }
@@ -388,11 +321,7 @@ fn traced_ranges(
 // Linkers use -1/-2 at the unit's address width for discarded code.
 // Recognize them before arithmetic; real malformed ranges must still error.
 fn dead_address(address: u64, width: u8) -> bool {
-    let max = if width == 8 {
-        u64::MAX
-    } else {
-        u64::from(u32::MAX)
-    };
+    let max = if width == 8 { u64::MAX } else { u64::from(u32::MAX) };
     address == max || address == max - 1
 }
 
@@ -414,17 +343,14 @@ fn read_rnglists(
     mut addrx: impl FnMut(u64) -> Option<u64>,
 ) -> Result<(Vec<(u64, u64)>, usize)> {
     let mut out = Vec::new();
-    let offset = usize::try_from(offset)
-        .map_err(|e| int_context(e, "DWARF rnglists offset exceeds usize"))?;
+    let offset = usize::try_from(offset).map_err(|e| int_context(e, "DWARF rnglists offset exceeds usize"))?;
     let mut r = Reader::at(sections.rnglists, offset)?.with_endian(sections.endian);
     let addr = |r: &mut Reader<'_>| -> Result<u64> {
         Ok(match addr_size {
             8 => r.u64()?,
             4 => u64::from(r.u32()?),
             n => {
-                return Err(bald_error::unsupported(format!(
-                    "unsupported DWARF address size {n}"
-                )));
+                return Err(bald_error::unsupported(format!("unsupported DWARF address size {n}")));
             }
         })
     };
@@ -450,21 +376,15 @@ fn read_rnglists(
                     && len > 0
                     && !dead_address(s, addr_size)
                 {
-                    out.push((
-                        s,
-                        s.checked_add(len)
-                            .context("DWARF indexed range end overflows u64")?,
-                    ));
+                    out.push((s, s.checked_add(len).context("DWARF indexed range end overflows u64")?));
                 }
             }
             DW_RLE_OFFSET_PAIR => {
                 let (s, e) = (r.uleb()?, r.uleb()?);
                 if e > s && !dead_address(base, addr_size) {
                     out.push((
-                        base.checked_add(s)
-                            .context("DWARF range-list start overflows u64")?,
-                        base.checked_add(e)
-                            .context("DWARF range-list end overflows u64")?,
+                        base.checked_add(s).context("DWARF range-list start overflows u64")?,
+                        base.checked_add(e).context("DWARF range-list end overflows u64")?,
                     ));
                 }
             }
@@ -479,17 +399,11 @@ fn read_rnglists(
                 let s = addr(&mut r)?;
                 let len = r.uleb()?;
                 if len > 0 && !dead_address(s, addr_size) {
-                    out.push((
-                        s,
-                        s.checked_add(len)
-                            .context("DWARF range-list end overflows u64")?,
-                    ));
+                    out.push((s, s.checked_add(len).context("DWARF range-list end overflows u64")?));
                 }
             }
             other => {
-                return Err(bald_error::unsupported(format!(
-                    "unsupported .debug_rnglists entry {other:#x}"
-                )));
+                return Err(bald_error::unsupported(format!("unsupported .debug_rnglists entry {other:#x}")));
             }
         }
     }

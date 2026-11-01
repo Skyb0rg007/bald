@@ -11,15 +11,7 @@ const TARGET: &str = "i686-pc-windows-msvc";
 const KERNEL32: &str = "/usr/i686-w64-mingw32/lib/libkernel32.a";
 
 fn tools() -> bool {
-    let ready = [
-        "clang",
-        "llvm-readobj",
-        "llvm-mc",
-        "llvm-pdbutil",
-        "llvm-dlltool",
-    ]
-    .into_iter()
-    .all(has)
+    let ready = ["clang", "llvm-readobj", "llvm-mc", "llvm-pdbutil", "llvm-dlltool"].into_iter().all(has)
         && Path::new(KERNEL32).exists();
     if !ready {
         eprintln!("skipping: clang/LLVM tools or i686 mingw-w64 libraries missing");
@@ -41,15 +33,7 @@ fn bald_link(t: &P, out: &str, flags: &[&str], inputs: &[&Path]) -> PathBuf {
 /// The exit status under the PE runner, when there is one.
 fn exit_code(t: &P, image: &Path) -> Option<i32> {
     let mut command = pe_command(image)?;
-    Some(
-        command
-            .env("WINEPREFIX", t.path("wineprefix"))
-            .output()
-            .unwrap()
-            .status
-            .code()
-            .unwrap(),
-    )
+    Some(command.env("WINEPREFIX", t.path("wineprefix")).output().unwrap().status.code().unwrap())
 }
 
 const PROGRAM: &str = "__declspec(dllimport) void __stdcall ExitProcess(unsigned);\n\
@@ -69,12 +53,7 @@ fn a_freestanding_program_runs_and_its_pdb_names_real_addresses() {
     let image = bald_link(
         &t,
         "m.exe",
-        &[
-            "/entry:entry",
-            "/safeseh:no",
-            "/debug",
-            &format!("/pdb:{}", t.path("m.pdb").display()),
-        ],
+        &["/entry:entry", "/safeseh:no", "/debug", &format!("/pdb:{}", t.path("m.pdb").display())],
         &[&object, kernel32],
     );
     assert!(readobj(&["--file-headers"], &image).contains("Magic: 0x10B"));
@@ -82,24 +61,13 @@ fn a_freestanding_program_runs_and_its_pdb_names_real_addresses() {
         assert_eq!(code, 42);
     }
     // The debug records' SECTION/SECREL relocations are applied.
-    let symbols = run(Command::new("llvm-pdbutil")
-        .args(["dump", "-symbols"])
-        .arg(t.path("m.pdb")));
-    let entry = symbols
-        .lines()
-        .skip_while(|l| !l.contains("S_GPROC32"))
-        .nth(1)
-        .unwrap();
+    let symbols = run(Command::new("llvm-pdbutil").args(["dump", "-symbols"]).arg(t.path("m.pdb")));
+    let entry = symbols.lines().skip_while(|l| !l.contains("S_GPROC32")).nth(1).unwrap();
     assert!(entry.contains("addr = 0001:0000"), "{symbols}");
     // A GNU import library's objects carry no SafeSEH mark, so /safeseh
     // (lld-link's x86 default) refuses them, as lld-link does.
     let refused = Command::new(env!("CARGO_BIN_EXE_bald"))
-        .args([
-            "--no-fork",
-            "/subsystem:console",
-            "/nodefaultlib",
-            "/entry:entry",
-        ])
+        .args(["--no-fork", "/subsystem:console", "/nodefaultlib", "/entry:entry"])
         .arg(format!("/out:{}", t.path("refused.exe").display()))
         .arg(&object)
         .arg(kernel32)
@@ -176,11 +144,7 @@ fn delayed_imports_and_lto() {
            FARPROC f = GetProcAddress(*module, base + names[index] + 2);\n  *slot = f;\n  return f;\n}\n\
          void __cdecl entry(void) { ExitProcess(StrToIntA(\"42\")); }\n",
     );
-    std::fs::write(
-        t.path("sh.def"),
-        "LIBRARY shlwapi.dll\nEXPORTS\n  StrToIntA@4\n",
-    )
-    .unwrap();
+    std::fs::write(t.path("sh.def"), "LIBRARY shlwapi.dll\nEXPORTS\n  StrToIntA@4\n").unwrap();
     run(Command::new("llvm-dlltool")
         .args(["-m", "i386", "-k", "-d"])
         .arg(t.path("sh.def"))
@@ -194,10 +158,7 @@ fn delayed_imports_and_lto() {
         &[&object, &t.path("sh.lib"), kernel32],
     );
     let imports = readobj(&["--coff-imports"], &image);
-    assert!(
-        imports.contains("DelayImport") && imports.contains("StrToIntA"),
-        "{imports}"
-    );
+    assert!(imports.contains("DelayImport") && imports.contains("StrToIntA"), "{imports}");
     if let Some(code) = exit_code(&t, &image) {
         assert_eq!(code, 42);
     }
@@ -207,12 +168,7 @@ fn delayed_imports_and_lto() {
     }
     // LLVM bitcode alone names the machine, and so the entry's decoration.
     let bitcode = t.cc_flags(TARGET, "lto.c", PROGRAM, &["-flto"]);
-    let image = bald_link(
-        &t,
-        "lto.exe",
-        &["/entry:entry", "/safeseh:no"],
-        &[&bitcode, kernel32],
-    );
+    let image = bald_link(&t, "lto.exe", &["/entry:entry", "/safeseh:no"], &[&bitcode, kernel32]);
     if let Some(code) = exit_code(&t, &image) {
         assert_eq!(code, 42);
     }
@@ -236,11 +192,7 @@ fn seh_handlers_run_and_safeseh_settings_match_lld_link() {
     }
     let t = P::new();
     std::fs::write(t.path("fault.s"), FAULT).unwrap();
-    std::fs::write(
-        t.path("k.def"),
-        "LIBRARY kernel32.dll\nEXPORTS\n  ExitProcess@4\n",
-    )
-    .unwrap();
+    std::fs::write(t.path("k.def"), "LIBRARY kernel32.dll\nEXPORTS\n  ExitProcess@4\n").unwrap();
     // A short import library carries no code, so /safeseh accepts it.
     run(Command::new("llvm-dlltool")
         .args(["-m", "i386", "-k", "-d"])
@@ -258,20 +210,12 @@ fn seh_handlers_run_and_safeseh_settings_match_lld_link() {
             .lines()
             .find_map(|line| line.trim().strip_prefix("SEHandlerCount:"))
             .map(|count| count.trim().to_owned());
-        (
-            count,
-            readobj(&["--file-headers"], image).contains("NO_SEH"),
-        )
+        (count, readobj(&["--file-headers"], image).contains("NO_SEH"))
     };
     // /safeseh:no still defines the load configuration's table symbols:
     // no table, as lld-link has it.
     for mode in ["/safeseh:no", "/safeseh"] {
-        let ours = bald_link(
-            &t,
-            "ours.exe",
-            &["/entry:entry", mode],
-            &[&t.path("fault.obj"), &t.path("k.lib")],
-        );
+        let ours = bald_link(&t, "ours.exe", &["/entry:entry", mode], &[&t.path("fault.obj"), &t.path("k.lib")]);
         let theirs = t.path("theirs.exe");
         run(reference_lld(Flavor::LldLink)
             .args(["/entry:entry", "/subsystem:console", "/nodefaultlib", mode])
@@ -346,11 +290,7 @@ fn msvc_export_directives_export_lld_link_names() {
     let dll = bald_link(
         &t,
         "ex.dll",
-        &[
-            &flags[..],
-            &[&format!("/implib:{}", t.path("ex.lib").display())],
-        ]
-        .concat(),
+        &[&flags[..], &[&format!("/implib:{}", t.path("ex.lib").display())]].concat(),
         &[&library],
     );
     let theirs = t.path("theirs.dll");
@@ -378,12 +318,8 @@ fn msvc_export_directives_export_lld_link_names() {
          void __cdecl entry(void) { ExitProcess(add(2, 3) + mul(4, 5) + fm(9, 1)); }\n",
         &[],
     );
-    let image = bald_link(
-        &t,
-        "use.exe",
-        &["/entry:entry", "/safeseh:no"],
-        &[&client, &t.path("ex.lib"), Path::new(KERNEL32)],
-    );
+    let image =
+        bald_link(&t, "use.exe", &["/entry:entry", "/safeseh:no"], &[&client, &t.path("ex.lib"), Path::new(KERNEL32)]);
     if let Some(code) = exit_code(&t, &image) {
         assert_eq!(code, 33);
     }
@@ -416,10 +352,7 @@ fn safeseh_accepts_resources_and_incremental_links() {
     }
     res.extend_from_slice(b"hello\0\0\0");
     std::fs::write(t.path("r.res"), res).unwrap();
-    for (out, extra) in [
-        ("res.exe", t.path("r.res")),
-        ("inc.exe", "/incremental".into()),
-    ] {
+    for (out, extra) in [("res.exe", t.path("r.res")), ("inc.exe", "/incremental".into())] {
         let image = bald_link(&t, out, &["/entry:entry"], &[&object, &extra]);
         if let Some(code) = exit_code(&t, &image) {
             assert_eq!(code, 42, "{out}");
@@ -442,12 +375,7 @@ fn safeseh_accepts_command_line_directives() {
         "int kept(void) { return 42; }\nint entry(void) { return 0; }\n",
         &["-ffunction-sections"],
     );
-    let flags = [
-        "/entry:entry",
-        "/include:_kept",
-        "/alternatename:_spare=_kept",
-        "/merge:.rdata=.text",
-    ];
+    let flags = ["/entry:entry", "/include:_kept", "/alternatename:_spare=_kept", "/merge:.rdata=.text"];
     bald_link(&t, "ours.exe", &flags, &[&object]);
     run(reference_lld(Flavor::LldLink)
         .args(["/subsystem:console", "/nodefaultlib"])
@@ -464,17 +392,10 @@ fn an_entry_name_finds_its_stdcall_definition() {
         return;
     }
     let t = P::new();
-    let object = t.cc_flags(
-        TARGET,
-        "st.c",
-        "int __stdcall begin(void *peb) { (void)peb; return 42; }\n",
-        &[],
-    );
+    let object = t.cc_flags(TARGET, "st.c", "int __stdcall begin(void *peb) { (void)peb; return 42; }\n", &[]);
     let other = t.cc_flags(TARGET, "x.c", "int x;\n", &[]);
     let library = t.path("st.lib");
-    run(Command::new("llvm-lib")
-        .arg(format!("/out:{}", library.display()))
-        .arg(&object));
+    run(Command::new("llvm-lib").arg(format!("/out:{}", library.display())).arg(&object));
     for (out, inputs) in [("o.exe", [&object, &other]), ("l.exe", [&other, &library])] {
         let ours = bald_link(&t, out, &["/entry:begin"], &[inputs[0], inputs[1]]);
         if let Some(code) = exit_code(&t, &ours) {
@@ -502,12 +423,7 @@ fn command_line_exports_and_entries_find_decorated_definitions() {
          int __fastcall fadd(int a, int b) { return a + b; }\n",
         &[],
     );
-    let cpp = t.cc_flags(
-        TARGET,
-        "decpp.cpp",
-        "int cpp(int a) { return a + 3; }\n",
-        &[],
-    );
+    let cpp = t.cc_flags(TARGET, "decpp.cpp", "int cpp(int a) { return a + 3; }\n", &[]);
     let flags = [
         "/dll",
         "/noentry",
@@ -521,11 +437,7 @@ fn command_line_exports_and_entries_find_decorated_definitions() {
     let ours = bald_link(
         &t,
         "dec.dll",
-        &[
-            &flags[..],
-            &[&format!("/implib:{}", t.path("dec.lib").display())],
-        ]
-        .concat(),
+        &[&flags[..], &[&format!("/implib:{}", t.path("dec.lib").display())]].concat(),
         &[&c, &cpp],
     );
     let theirs = t.path("theirs.dll");
@@ -546,21 +458,13 @@ fn command_line_exports_and_entries_find_decorated_definitions() {
     let imports = |library: &Path| {
         readobj(&[], library)
             .lines()
-            .filter(|line| {
-                ["Symbol:", "Name type:", "Export name:"]
-                    .iter()
-                    .any(|k| line.contains(k))
-            })
+            .filter(|line| ["Symbol:", "Name type:", "Export name:"].iter().any(|k| line.contains(k)))
             .map(str::to_owned)
             .collect::<Vec<_>>()
     };
     assert_eq!(imports(&t.path("dec.lib")), imports(&t.path("theirs.lib")));
-    let entry = t.cc_flags(
-        TARGET,
-        "fent.c",
-        "int __fastcall fent(void *a, void *b) { (void)a; (void)b; return 42; }\n",
-        &[],
-    );
+    let entry =
+        t.cc_flags(TARGET, "fent.c", "int __fastcall fent(void *a, void *b) { (void)a; (void)b; return 42; }\n", &[]);
     let image = bald_link(&t, "fent.exe", &["/entry:fent", "/safeseh:no"], &[&entry]);
     if let Some(code) = exit_code(&t, &image) {
         assert_eq!(code, 42);

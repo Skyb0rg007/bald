@@ -7,9 +7,7 @@ use rustc_hash::FxHashMap;
 
 use bald_elf_abi::Phdr;
 use bald_input_types::{GlobalId, InputSectionId, SectionRelocationId};
-use bald_layout_merge_types::{
-    FragMap, LinkOrderTarget, MergeWritePlan, OutputSection, OutputSectionId,
-};
+use bald_layout_merge_types::{FragMap, LinkOrderTarget, MergeWritePlan, OutputSection, OutputSectionId};
 use bald_layout_placement::{Placement, Segment};
 use bald_layout_script_types::{MemoryRegionUsage, ScriptWrite, SectionNames};
 use bald_layout_types::{
@@ -38,9 +36,7 @@ impl PreparedLayout<'_> {
         let eh = &self.synthetic.eh;
         // Every AArch64 and ARM object labels its .eh_frame with a `$d`
         // mapping symbol, so a scan per label is quadratic in a large link.
-        let at = eh
-            .frags
-            .partition_point(|f| (f.section, u64::from(f.in_off)) < (section, offset));
+        let at = eh.frags.partition_point(|f| (f.section, u64::from(f.in_off)) < (section, offset));
         // Exact record starts retain the existing lookup. An interior label
         // belongs to the preceding record, not to the next record's header.
         if offset != 0
@@ -48,14 +44,9 @@ impl PreparedLayout<'_> {
             && previous.section == section
             && offset - u64::from(previous.in_off) < u64::from(previous.len)
         {
-            return Some(
-                self.sections.outsecs[eh_sec].addr + eh.relocation_offset(section, offset)?,
-            );
+            return Some(self.sections.outsecs[eh_sec].addr + eh.relocation_offset(section, offset)?);
         }
-        let out_off = eh
-            .frags
-            .get(at)
-            .map_or(eh.size.saturating_sub(4), |f| f.out_off);
+        let out_off = eh.frags.get(at).map_or(eh.size.saturating_sub(4), |f| f.out_off);
         Some(self.sections.outsecs[eh_sec].addr + eh.base + out_off)
     }
 }
@@ -143,7 +134,6 @@ impl PreparedSymbols {
     /// script assignment defines: ld and lld leave a strong one undefined.
     pub fn unplaced_start_stop(&self, name: &[u8]) -> bool {
         let section = (name.strip_prefix(b"__start_")).or_else(|| name.strip_prefix(b"__stop_"));
-        section.is_some_and(|section| !self.by_name.contains_key(section))
-            && !self.script_syms.contains_key(name)
+        section.is_some_and(|section| !self.by_name.contains_key(section)) && !self.script_syms.contains_key(name)
     }
 }

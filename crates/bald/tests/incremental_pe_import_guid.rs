@@ -3,14 +3,8 @@ use bald_test_support_base::bald_executable;
 use bald_test_support_pe::pe::{P, has, run, tools};
 use std::process::Command;
 fn guid(path: &std::path::Path) -> String {
-    let text = run(Command::new("llvm-readobj")
-        .arg("--coff-debug-directory")
-        .arg(path));
-    text.lines()
-        .find(|line| line.contains("PDBGUID:"))
-        .unwrap()
-        .trim()
-        .to_owned()
+    let text = run(Command::new("llvm-readobj").arg("--coff-debug-directory").arg(path));
+    text.lines().find(|line| line.contains("PDBGUID:")).unwrap().trim().to_owned()
 }
 #[test]
 fn reordered_import_roots_keep_the_native_guid_equal_to_a_fresh_link() {
@@ -18,13 +12,7 @@ fn reordered_import_roots_keep_the_native_guid_equal_to_a_fresh_link() {
         return;
     }
     for (triple, emulation, dll_machine, pointer, decorate) in [
-        (
-            "x86_64-w64-windows-gnu",
-            "i386pep",
-            "i386:x86-64",
-            ".quad",
-            "",
-        ),
+        ("x86_64-w64-windows-gnu", "i386pep", "i386:x86-64", ".quad", ""),
         ("i686-w64-windows-gnu", "i386pe", "i386", ".long", "_"),
         ("aarch64-pc-windows-msvc", "arm64pe", "arm64", ".quad", ""),
     ] {
@@ -38,11 +26,8 @@ fn reordered_import_roots_keep_the_native_guid_equal_to_a_fresh_link() {
                 .arg(t.path(&format!("{name}.obj"))));
         };
         for name in ["first", "second"] {
-            std::fs::write(
-                t.path(&format!("{name}.def")),
-                format!("LIBRARY {name}.dll\nEXPORTS\nvalue_{name} DATA\n"),
-            )
-            .unwrap();
+            std::fs::write(t.path(&format!("{name}.def")), format!("LIBRARY {name}.dll\nEXPORTS\nvalue_{name} DATA\n"))
+                .unwrap();
             run(Command::new("llvm-dlltool")
                 .args(["-m", dll_machine, "-d"])
                 .arg(t.path(&format!("{name}.def")))
@@ -61,10 +46,7 @@ fn reordered_import_roots_keep_the_native_guid_equal_to_a_fresh_link() {
         .into_iter()
         .enumerate()
         {
-            let body = names
-                .iter()
-                .map(|name| format!("{pointer} {decorate}value_{name}+12\n"))
-                .collect::<String>();
+            let body = names.iter().map(|name| format!("{pointer} {decorate}value_{name}+12\n")).collect::<String>();
             compile(
                 "input",
                 format!(
@@ -97,14 +79,7 @@ fn reordered_import_roots_keep_the_native_guid_equal_to_a_fresh_link() {
                     .arg(t.path("second.lib"))
                     .arg("-o")
                     .arg(t.path(if fresh { "fresh.exe" } else { "warm.exe" }))
-                    .env(
-                        "BALD_CACHE",
-                        if fresh {
-                            t.path("disabled-unused")
-                        } else {
-                            t.path("cache")
-                        },
-                    );
+                    .env("BALD_CACHE", if fresh { t.path("disabled-unused") } else { t.path("cache") });
                 if fresh {
                     command.env("BALD_CACHE", "0");
                 }

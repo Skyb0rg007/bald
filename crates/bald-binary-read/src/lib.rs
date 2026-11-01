@@ -38,21 +38,13 @@ pub fn slice(bytes: &[u8], offset: usize, size: usize) -> Option<&[u8]> {
 /// Borrow a range whose offset and size came from a 64-bit file format.
 #[inline]
 pub fn slice_u64(bytes: &[u8], offset: u64, size: u64) -> Option<&[u8]> {
-    slice(
-        bytes,
-        usize::try_from(offset).ok()?,
-        usize::try_from(size).ok()?,
-    )
+    slice(bytes, usize::try_from(offset).ok()?, usize::try_from(size).ok()?)
 }
 
 /// Read an unaligned fixed-layout record.
 #[inline]
 pub fn pod<T: bytemuck::Pod>(bytes: &[u8], offset: usize) -> Option<T> {
-    Some(bytemuck::pod_read_unaligned(slice(
-        bytes,
-        offset,
-        core::mem::size_of::<T>(),
-    )?))
+    Some(bytemuck::pod_read_unaligned(slice(bytes, offset, core::mem::size_of::<T>())?))
 }
 
 /// A borrowed fixed-width record whose complete byte range has already been
@@ -68,9 +60,7 @@ impl<'a, const N: usize> FixedRecord<'a, N> {
     /// Interpret an exact-size slice as one record.
     #[inline(always)]
     pub fn new(bytes: &'a [u8]) -> Option<Self> {
-        Some(Self {
-            bytes: bytes.try_into().ok()?,
-        })
+        Some(Self { bytes: bytes.try_into().ok()? })
     }
 
     /// Borrow one record at `offset` after checking its complete range.
@@ -96,12 +86,7 @@ impl<'a, const N: usize> FixedRecord<'a, N> {
 
     #[inline(always)]
     const fn array4<const OFFSET: usize>(self) -> [u8; 4] {
-        [
-            self.bytes[OFFSET],
-            self.bytes[OFFSET + 1],
-            self.bytes[OFFSET + 2],
-            self.bytes[OFFSET + 3],
-        ]
+        [self.bytes[OFFSET], self.bytes[OFFSET + 1], self.bytes[OFFSET + 2], self.bytes[OFFSET + 3]]
     }
 
     #[inline(always)]
@@ -160,10 +145,7 @@ impl<'a, const N: usize> FixedRecordTable<'a, N> {
             return None;
         }
         let end = array_end(bytes, offset, count, N)?;
-        Some(Self {
-            bytes: &bytes[offset..end],
-            len: count,
-        })
+        Some(Self { bytes: &bytes[offset..end], len: count })
     }
 
     /// Interpret a whole slice as a table, rejecting a partial final record.
@@ -173,10 +155,7 @@ impl<'a, const N: usize> FixedRecordTable<'a, N> {
         if N == 0 || !bytes.len().is_multiple_of(N) {
             return None;
         }
-        Some(Self {
-            bytes,
-            len: bytes.len() / N,
-        })
+        Some(Self { bytes, len: bytes.len() / N })
     }
 
     #[inline(always)]

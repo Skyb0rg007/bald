@@ -33,9 +33,7 @@ pub fn shape(object: &CoffObject<'_>, slots: &[Slot], debug: &[DebugSlot]) -> Op
     }
     let mut debug_sections = vec![Vec::new(); object.sections.len()];
     for slot in debug {
-        debug_sections
-            .get_mut(slot.range.section)?
-            .push(&slot.range);
+        debug_sections.get_mut(slot.range.section)?.push(&slot.range);
     }
     for ranges in &mut debug_sections {
         ranges.sort_unstable_by_key(|r| r.input);
@@ -81,8 +79,7 @@ pub fn shape(object: &CoffObject<'_>, slots: &[Slot], debug: &[DebugSlot]) -> Op
     // slot or C13 range.
     advanced::prove_symbols(&mut proof, object, |section, aux| {
         if let Some(slot) = by_section.get(section).copied().flatten() {
-            aux.get_mut(..4)?
-                .copy_from_slice(&(slot.capacity as u32).to_le_bytes());
+            aux.get_mut(..4)?.copy_from_slice(&(slot.capacity as u32).to_le_bytes());
             aux.get_mut(8..12)?.fill(0);
         }
         if debug_sections.get(section).is_some_and(|r| !r.is_empty()) {
@@ -93,14 +90,7 @@ pub fn shape(object: &CoffObject<'_>, slots: &[Slot], debug: &[DebugSlot]) -> Op
     Some(hash(&proof).to_le_bytes())
 }
 pub fn write_slot(out: &mut Vec<u8>, slot: &Slot) {
-    for n in [
-        slot.section,
-        slot.output,
-        slot.len,
-        slot.capacity,
-        slot.fill as usize,
-        slot.windows.len(),
-    ] {
+    for n in [slot.section, slot.output, slot.len, slot.capacity, slot.fill as usize, slot.windows.len()] {
         put(out, n);
     }
     for &(a, b) in &slot.windows {

@@ -35,9 +35,7 @@ pub struct Lookup {
 
 impl Lookup {
     pub fn new<'a>(tables: impl IndexedParallelIterator<Item = Symbols<'a>>) -> Self {
-        let read: Vec<_> = tables
-            .map(|table| (table.archive, indexed(&table)))
-            .collect();
+        let read: Vec<_> = tables.map(|table| (table.archive, indexed(&table))).collect();
         let mut globals = Vec::with_capacity(read.len());
         let mut archives = Vec::with_capacity(read.len());
         let mut unreadable = Vec::new();
@@ -48,22 +46,14 @@ impl Lookup {
             }
             globals.push(found.unwrap_or_default());
         }
-        Self {
-            globals,
-            archives,
-            unreadable,
-            index: OnceCell::new(),
-            providers: OnceCell::new(),
-        }
+        Self { globals, archives, unreadable, index: OnceCell::new(), providers: OnceCell::new() }
     }
 
     /// Globals named by `hash`, in table and symbol order.
     pub fn named(&self, hash: u64) -> impl Iterator<Item = (usize, Global)> + '_ {
         let index = self.index.get_or_init(|| {
             let mut index: Vec<_> = (self.globals.iter().enumerate())
-                .flat_map(|(k, found)| {
-                    (found.iter().enumerate()).map(move |(at, g)| (g.hash, k as u32, at as u32))
-                })
+                .flat_map(|(k, found)| (found.iter().enumerate()).map(move |(at, g)| (g.hash, k as u32, at as u32)))
                 .collect();
             index.par_sort_unstable();
             index
@@ -97,9 +87,7 @@ impl Lookup {
 
     /// Late selection shares the full index with subsequent binding queries.
     pub fn indexed_provider(&self, hash: u64) -> Option<usize> {
-        self.named(hash)
-            .find(|&(k, g)| g.defined && self.archives[k])
-            .map(|(k, _)| k)
+        self.named(hash).find(|&(k, g)| g.defined && self.archives[k]).map(|(k, _)| k)
     }
 }
 

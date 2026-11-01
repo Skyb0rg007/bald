@@ -5,11 +5,7 @@ use bald_input_archive::display_name as member;
 use bald_wasm_binary::Ref;
 pub fn resolve(objects: &[Object], defs: &Definitions<'_>, r: Ref) -> Ref {
     let s = &objects[r.0].symbols[r.1];
-    if s.local() {
-        r
-    } else {
-        defs.get(s.name).copied().unwrap_or(r)
-    }
+    if s.local() { r } else { defs.get(s.name).copied().unwrap_or(r) }
 }
 pub fn check_data_tls(objects: &[Object<'_>], a: Ref, b: Ref) -> Result<()> {
     let object = &objects[a.0];
@@ -18,10 +14,7 @@ pub fn check_data_tls(objects: &[Object<'_>], a: Ref, b: Ref) -> Result<()> {
     ensure!(
         a.kind != 1
             || (a.flags ^ b.flags) & 0x100 == 0
-            || (a.undefined()
-                && a.flags & 0x100 == 0
-                && b.flags & 0x100 != 0
-                && got_only(object, index)),
+            || (a.undefined() && a.flags & 0x100 == 0 && b.flags & 0x100 != 0 && got_only(object, index)),
         "TLS attribute mismatch for {}",
         a.name
     );
@@ -57,10 +50,7 @@ pub fn function_type_index(objects: &[Object<'_>], r: Ref) -> Result<u32> {
     if index < o.imports.len() {
         Ok(o.imports[index].ty)
     } else {
-        o.functions
-            .get(index - o.imports.len())
-            .copied()
-            .context("invalid function index")
+        o.functions.get(index - o.imports.len()).copied().context("invalid function index")
     }
 }
 pub fn same_function_type(objects: &[Object<'_>], a: Ref, b: Ref) -> Result<bool> {
@@ -74,9 +64,7 @@ pub fn same_function_type(objects: &[Object<'_>], a: Ref, b: Ref) -> Result<bool
 /// A function's signature as wasm-ld prints it, `(i32, f64) -> i64`: the
 /// parameters and only the first result.
 pub fn signature_text(objects: &[Object<'_>], r: Ref) -> Result<String> {
-    let ty = objects[r.0]
-        .type_info
-        .function(function_type_index(objects, r)?)?;
+    let ty = objects[r.0].type_info.function(function_type_index(objects, r)?)?;
     let name = |&value: &u32| match value as u8 {
         0x7f => "i32",
         0x7e => "i64",

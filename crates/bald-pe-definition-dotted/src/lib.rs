@@ -51,12 +51,7 @@ pub fn normalize(data: &[u8]) -> Vec<u8> {
             if data.get(dot) != Some(&b'.') {
                 break;
             }
-            if dot != at
-                && !quoted
-                && matches!(
-                    parts[0],
-                    b"SECTIONS" | b"EXPORTS" | b"IMPORTS" | b"NAME" | b"LIBRARY"
-                )
+            if dot != at && !quoted && matches!(parts[0], b"SECTIONS" | b"EXPORTS" | b"IMPORTS" | b"NAME" | b"LIBRARY")
             {
                 break;
             }

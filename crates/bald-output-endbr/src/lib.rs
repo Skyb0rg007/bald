@@ -53,12 +53,8 @@ fn referenced(layout: EndbrLayout<'_, '_>, record: bool) -> References {
     if !record {
         return plain::referenced(layout);
     }
-    let owners: Vec<_> = layout
-        .files
-        .par_iter()
-        .enumerate()
-        .map(|(file, object)| referenced_heads(layout, file, object))
-        .collect();
+    let owners: Vec<_> =
+        layout.files.par_iter().enumerate().map(|(file, object)| referenced_heads(layout, file, object)).collect();
     let mut hard = Vec::new();
     for &global in layout.keep_globals {
         if let Some(offset) = global_offset(layout, global) {
@@ -121,15 +117,7 @@ fn rewrite(
                     heads: Vec::with_capacity(object.symbols.len() - object.first_global),
                     references: references.owners[file].clone(),
                     bindings: (0..object.symbols.len())
-                        .filter_map(|index| {
-                            binding(
-                                layout,
-                                file,
-                                object,
-                                index,
-                                unique.as_deref().unwrap_or(&[]),
-                            )
-                        })
+                        .filter_map(|index| binding(layout, file, object, index, unique.as_deref().unwrap_or(&[])))
                         .collect(),
                 }
             });
@@ -141,29 +129,21 @@ fn rewrite(
                 let Some(section) = object.sym_real_section(index) else {
                     continue;
                 };
-                let Some(offset) = code_offset_min(
-                    layout,
-                    file,
-                    Some(section),
-                    symbol.st_value,
-                    if potential { 0 } else { 4 },
-                ) else {
+                let Some(offset) =
+                    code_offset_min(layout, file, Some(section), symbol.st_value, if potential { 0 } else { 4 })
+                else {
                     continue;
                 };
                 let keep = kept.binary_search(&offset).is_ok();
                 if keep && !record {
                     continue;
                 }
-                let Some(original) = image
-                    .get(offset..offset + 4)
-                    .and_then(|bytes| <[u8; 4]>::try_from(bytes).ok())
+                let Some(original) = image.get(offset..offset + 4).and_then(|bytes| <[u8; 4]>::try_from(bytes).ok())
                 else {
                     continue;
                 };
-                let enabled = symbol
-                    .st_value
-                    .checked_add(4)
-                    .is_some_and(|end| end <= object.section_geometry(section.index()).0);
+                let enabled =
+                    symbol.st_value.checked_add(4).is_some_and(|end| end <= object.section_geometry(section.index()).0);
                 let rewritten = !keep && enabled && original == pad;
                 if let Some(source) = &mut source {
                     if !enabled {
@@ -171,9 +151,7 @@ fn rewrite(
                         let grows = potential
                             && header.sh_size != 0
                             && symbol.st_value.checked_add(4).is_some_and(|end| {
-                                end <= bald_input_types::incremental_slot_of(
-                                    object.section_geometry(section.index()).0,
-                                )
+                                end <= bald_input_types::incremental_slot_of(object.section_geometry(section.index()).0)
                             })
                             && object.section_name(header).starts_with(b".text")
                             && placed(layout, file, section.index()).is_some_and(|(out, off)| {
@@ -196,11 +174,7 @@ fn rewrite(
                         value: symbol.st_value,
                         rewritten,
                         complete: enabled,
-                        baseline: bald_elf_incr_cet_state::Target {
-                            count: 0,
-                            hard: false,
-                            raw: false,
-                        },
+                        baseline: bald_elf_incr_cet_state::Target { count: 0, hard: false, raw: false },
                     });
                 } else if rewritten {
                     found.push(offset);
@@ -263,13 +237,7 @@ fn referenced_heads(
                 let global = layout.resolution.file_globals[file][index - object.first_global];
                 targets[0] = global_offset(layout, global);
             } else {
-                targets[0] = code_offset_min(
-                    layout,
-                    file,
-                    object.sym_real_section(index),
-                    symbol.st_value,
-                    0,
-                );
+                targets[0] = code_offset_min(layout, file, object.sym_real_section(index), symbol.st_value, 0);
             }
             let mut values = [0; 2];
             let mut n = 0;
@@ -281,8 +249,7 @@ fn referenced_heads(
                 heads.push(bald_elf_incr_endbr_codec::Reference {
                     section: section as u32,
                     ordinal: ordinal as u32,
-                    targets: bald_elf_incr_endbr_codec::Targets::from_slice(&values[..n])
-                        .expect("two heads"),
+                    targets: bald_elf_incr_endbr_codec::Targets::from_slice(&values[..n]).expect("two heads"),
                     plain: plain_target(layout, file, object, index),
                     executable: header.sh_flags & SHF_EXECINSTR != 0,
                     direct: bald_elf_incr_endbr::references::direct(
@@ -306,20 +273,10 @@ fn global_offset(layout: EndbrLayout<'_, '_>, global: bald_input_types::GlobalId
     let file = target.file.index();
     let object = &layout.files[file];
     let index = target.sym.index();
-    code_offset_min(
-        layout,
-        file,
-        object.sym_real_section(index),
-        object.symbols[index].st_value,
-        0,
-    )
+    code_offset_min(layout, file, object.sym_real_section(index), object.symbols[index].st_value, 0)
 }
 
-fn placed<'a>(
-    layout: EndbrLayout<'a, '_>,
-    file: usize,
-    section: usize,
-) -> Option<(&'a OutputSection, u64)> {
+fn placed<'a>(layout: EndbrLayout<'a, '_>, file: usize, section: usize) -> Option<(&'a OutputSection, u64)> {
     let placement = layout.placements.get(file)?.get(section)?;
     let output = &layout.outsecs[placement.out_sec.output_section()?];
     Some((output, placement.offset))
@@ -344,11 +301,7 @@ fn code_offset_min(
         && (minimum != 0
             || !layout.incremental
             || size == 0
-            || !bald_layout_bin_names::incremental_pad_eligible(
-                header.sh_type,
-                header.sh_flags,
-                &output.name,
-            )
+            || !bald_layout_bin_names::incremental_pad_eligible(header.sh_type, header.sh_flags, &output.name)
             || value.checked_add(4)? > bald_input_types::incremental_slot_of(size))
     {
         return None;
@@ -380,17 +333,13 @@ pub fn referenced_in<'link>(
     record: bool,
 ) -> References {
     let mut keep_globals = Vec::new();
-    let mut keep_addresses = Vec::with_capacity(
-        3 + layout.relocations.veneers.len() + layout.synthetic.iplt_resolvers.len(),
-    );
+    let mut keep_addresses =
+        Vec::with_capacity(3 + layout.relocations.veneers.len() + layout.synthetic.iplt_resolvers.len());
     keep_addresses.push(layout.image.entry_addr);
     keep_addresses.extend_from_slice(&layout.synthetic.iplt_resolvers);
     if let Some(dynamic) = &layout.dynamic.info {
         keep_globals.extend_from_slice(&dynamic.metadata.dynsyms);
-        for id in [dynamic.layout.init_symbol, dynamic.layout.fini_symbol]
-            .into_iter()
-            .flatten()
-        {
+        for id in [dynamic.layout.init_symbol, dynamic.layout.fini_symbol].into_iter().flatten() {
             // Script and absolute hooks need not name an input symbol.
             keep_addresses.push(resolution.globals[id.index()].value.resolved_value());
         }
@@ -404,11 +353,7 @@ pub fn referenced_in<'link>(
             .map(|veneer| veneer.target & !3),
     );
     referenced(
-        EndbrLayout {
-            keep_globals: &keep_globals,
-            keep_addresses: &keep_addresses,
-            ..view(files, resolution, layout)
-        },
+        EndbrLayout { keep_globals: &keep_globals, keep_addresses: &keep_addresses, ..view(files, resolution, layout) },
         record,
     )
 }
@@ -423,13 +368,7 @@ pub fn rewrite_image<'link>(
     cache: bald_input_cache_state::CacheRecorder<'_>,
     reuse: Option<&bald_relink_reuse::Session>,
 ) -> Result<()> {
-    rewrite(
-        out,
-        view(files, resolution, layout),
-        references,
-        cache,
-        reuse,
-    )
+    rewrite(out, view(files, resolution, layout), references, cache, reuse)
 }
 
 fn view<'a, 'link>(
@@ -451,15 +390,8 @@ fn view<'a, 'link>(
 }
 
 /// Selected binding, not input visibility, determines whether the PLT is bypassed.
-fn plain_target(
-    layout: EndbrLayout<'_, '_>,
-    file: usize,
-    object: &FileRef<'_>,
-    index: usize,
-) -> bool {
-    use bald_reloc_scan::{
-        GF_BASE_REL, GF_DYNAMIC, GF_IFUNC, GF_INTERPOSABLE, GF_RELAXABLE, GF_UNDEFINED_WEAK,
-    };
+fn plain_target(layout: EndbrLayout<'_, '_>, file: usize, object: &FileRef<'_>, index: usize) -> bool {
+    use bald_reloc_scan::{GF_BASE_REL, GF_DYNAMIC, GF_IFUNC, GF_INTERPOSABLE, GF_RELAXABLE, GF_UNDEFINED_WEAK};
     if index < object.first_global {
         return object.symbols.get(index).is_some_and(|symbol| {
             symbol.sym_type() != bald_elf_types::STT_GNU_IFUNC
@@ -469,13 +401,10 @@ fn plain_target(
         });
     }
     let global = layout.resolution.file_globals[file][index - object.first_global];
-    layout
-        .global_flags
-        .get(global.index())
-        .is_some_and(|&flags| {
-            flags & (GF_RELAXABLE | GF_BASE_REL) == (GF_RELAXABLE | GF_BASE_REL)
-                && flags & (GF_INTERPOSABLE | GF_DYNAMIC | GF_IFUNC | GF_UNDEFINED_WEAK) == 0
-        })
+    layout.global_flags.get(global.index()).is_some_and(|&flags| {
+        flags & (GF_RELAXABLE | GF_BASE_REL) == (GF_RELAXABLE | GF_BASE_REL)
+            && flags & (GF_INTERPOSABLE | GF_DYNAMIC | GF_IFUNC | GF_UNDEFINED_WEAK) == 0
+    })
 }
 
 /// The selected target, including globals the cold object does not yet use.
@@ -488,10 +417,7 @@ fn binding(
     unique: &[bool],
 ) -> Option<bald_elf_incr_endbr_codec::Binding> {
     if layout.arch != Arch::X86_64
-        || matches!(
-            object.symbols[index].sym_type(),
-            STT_SECTION | bald_elf_types::STT_TLS
-        )
+        || matches!(object.symbols[index].sym_type(), STT_SECTION | bald_elf_types::STT_TLS)
         || !plain_target(layout, file, object, index)
     {
         return None;
@@ -507,37 +433,22 @@ fn binding(
         };
         let selected = &layout.files[target.file.index()];
         let symbol = &selected.symbols[target.sym.index()];
-        let (output, offset) = placed(
-            layout,
-            target.file.index(),
-            selected.sym_real_section(target.sym.index())?.index(),
-        )?;
-        let address = output
-            .addr
-            .checked_add(offset)?
-            .checked_add(symbol.st_value)?;
+        let (output, offset) =
+            placed(layout, target.file.index(), selected.sym_real_section(target.sym.index())?.index())?;
+        let address = output.addr.checked_add(offset)?.checked_add(symbol.st_value)?;
         if address != resolved.value.resolved_value() {
             return None;
         }
         address
     } else {
         let symbol = &object.symbols[index];
-        if object.sections[object.sym_real_section(index)?.index()].sh_flags
-            & bald_elf_types::SHF_TLS
-            != 0
-        {
+        if object.sections[object.sym_real_section(index)?.index()].sh_flags & bald_elf_types::SHF_TLS != 0 {
             return None;
         }
         let (output, offset) = placed(layout, file, object.sym_real_section(index)?.index())?;
-        output
-            .addr
-            .checked_add(offset)?
-            .checked_add(symbol.st_value)?
+        output.addr.checked_add(offset)?.checked_add(symbol.st_value)?
     };
-    Some(bald_elf_incr_endbr_codec::Binding {
-        index: u32::try_from(index).ok()?,
-        address,
-    })
+    Some(bald_elf_incr_endbr_codec::Binding { index: u32::try_from(index).ok()?, address })
 }
 
 /// A numeric retarget admits a unique selected strong or weak section source.
@@ -568,17 +479,11 @@ fn unique_bindings(layout: EndbrLayout<'_, '_>) -> Vec<bool> {
             };
             let object = &layout.files[target.file.index()];
             let symbol = &object.symbols[target.sym.index()];
-            matches!(
-                symbol.binding(),
-                bald_elf_types::STB_GLOBAL | bald_elf_types::STB_WEAK
-            ) && !matches!(
-                symbol.sym_type(),
-                bald_elf_types::STT_TLS | bald_elf_types::STT_GNU_IFUNC | STT_SECTION
-            ) && object
-                .sym_real_section(target.sym.index())
-                .is_some_and(|section| {
-                    object.sections[section.index()].sh_flags & bald_elf_types::SHF_TLS == 0
-                })
+            matches!(symbol.binding(), bald_elf_types::STB_GLOBAL | bald_elf_types::STB_WEAK)
+                && !matches!(symbol.sym_type(), bald_elf_types::STT_TLS | bald_elf_types::STT_GNU_IFUNC | STT_SECTION)
+                && object
+                    .sym_real_section(target.sym.index())
+                    .is_some_and(|section| object.sections[section.index()].sh_flags & bald_elf_types::SHF_TLS == 0)
         })
         .collect()
 }

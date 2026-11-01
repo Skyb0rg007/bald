@@ -54,16 +54,10 @@ impl AsNeeded {
 
     pub fn base_dsos(&self) -> (PathBuf, PathBuf, PathBuf) {
         let provider = self.build_dso("provider", "int leaf(void){ return 40; }\n", &[]);
-        let requester = self.build_dso(
-            "requester",
-            "extern int leaf(void); int request(void){ return leaf()+1; }\n",
-            &[],
-        );
-        let carrier = self.build_dso(
-            "carrier",
-            "extern int leaf(void); int carry(void){ return leaf()+2; }\n",
-            &[&provider],
-        );
+        let requester =
+            self.build_dso("requester", "extern int leaf(void); int request(void){ return leaf()+1; }\n", &[]);
+        let carrier =
+            self.build_dso("carrier", "extern int leaf(void); int carry(void){ return leaf()+2; }\n", &[&provider]);
         assert!(self.dynamic(&carrier).contains("libprovider.so"));
         (provider, requester, carrier)
     }
@@ -72,11 +66,7 @@ impl AsNeeded {
     /// the bridge): a dependency two levels below the executable.
     pub fn deep_carrier(&self, provider: &Path) -> (PathBuf, PathBuf) {
         let bridge = self.build_dso("bridge", "int bridge(void){ return 3; }\n", &[provider]);
-        let deep_carrier = self.build_dso(
-            "deep-carrier",
-            "int deep_carry(void){ return 2; }\n",
-            &[&bridge],
-        );
+        let deep_carrier = self.build_dso("deep-carrier", "int deep_carry(void){ return 2; }\n", &[&bridge]);
         (bridge, deep_carrier)
     }
 
@@ -89,10 +79,7 @@ impl AsNeeded {
         for &(flag, input) in inputs {
             command.arg(format!("-Wl,{flag}")).arg(input);
         }
-        output_ok(
-            command.arg("-Wl,-rpath,$ORIGIN"),
-            &format!("linking {name}"),
-        );
+        output_ok(command.arg("-Wl,-rpath,$ORIGIN"), &format!("linking {name}"));
         output
     }
 
@@ -101,12 +88,7 @@ impl AsNeeded {
         let object = src.with_extension("o");
         std::fs::write(&src, source).unwrap();
         output_ok(
-            Command::new("gcc")
-                .arg("-c")
-                .args(flags)
-                .arg("-o")
-                .arg(&object)
-                .arg(&src),
+            Command::new("gcc").arg("-c").args(flags).arg("-o").arg(&object).arg(&src),
             &format!("building {name}"),
         );
         object
@@ -140,10 +122,7 @@ impl AsNeeded {
             ("report-all", Some("report-all"), false),
         ] {
             let mut command = self.gcc();
-            command
-                .arg("-o")
-                .arg(self.t.path(&format!("{name}-{suffix}.out")))
-                .arg(main);
+            command.arg("-o").arg(self.t.path(&format!("{name}-{suffix}.out"))).arg(main);
             if let Some(mode) = mode {
                 command.arg(format!("-Wl,--unresolved-symbols={mode}"));
             }

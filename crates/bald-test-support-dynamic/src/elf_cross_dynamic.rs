@@ -34,13 +34,7 @@ fn cross_build(
     std::fs::write(&src, source).unwrap();
     let out = t.path(output);
     output_ok(
-        Command::new(gxx)
-            .arg(format!("-B{}", bdir.display()))
-            .args(flags)
-            .arg("-o")
-            .arg(&out)
-            .arg(&src)
-            .args(libs),
+        Command::new(gxx).arg(format!("-B{}", bdir.display())).args(flags).arg("-o").arg(&out).arg(&src).args(libs),
         &format!("{gxx} {output}"),
     );
     out
@@ -48,11 +42,7 @@ fn cross_build(
 
 /// `-L<dir> -l<name> -Wl,-rpath,<dir>`
 fn lib_args(dir: &Path, name: &str) -> [String; 3] {
-    [
-        format!("-L{}", dir.display()),
-        format!("-l{name}"),
-        format!("-Wl,-rpath,{}", dir.display()),
-    ]
+    [format!("-L{}", dir.display()), format!("-l{name}"), format!("-Wl,-rpath,{}", dir.display())]
 }
 
 /// Run `exe` natively, or under `qemu` with the guest sysroot, with
@@ -65,10 +55,7 @@ fn run_emulated(qemu: &str, sysroot: &str, exe: &Path, lib_dir: &Path) -> Output
         command.env("QEMU_LD_PREFIX", sysroot).arg(exe);
         command
     };
-    command
-        .env("LD_LIBRARY_PATH", lib_dir)
-        .output()
-        .expect("run linked program")
+    command.env("LD_LIBRARY_PATH", lib_dir).output().expect("run linked program")
 }
 
 /// A C++ program that throws across a recursive call and catches by reference —
@@ -90,27 +77,10 @@ pub fn cross_cxx_exceptions(prefix: &str, qemu: &str, sysroot: &str) {
     };
     let t = TestDir::new();
     let bdir = bald_as_ld(&t);
-    let exe = cross_build(
-        &t,
-        &gxx,
-        &bdir,
-        ("exc.cpp", EXC_CPP),
-        "exc.out",
-        &["-O2"],
-        &[],
-    );
+    let exe = cross_build(&t, &gxx, &bdir, ("exc.cpp", EXC_CPP), "exc.out", &["-O2"], &[]);
     let res = run_emulated(qemu, sysroot, &exe, t.dir.path());
-    assert_eq!(
-        String::from_utf8_lossy(&res.stdout),
-        "score=3\n",
-        "stderr:\n{}",
-        String::from_utf8_lossy(&res.stderr)
-    );
-    assert_eq!(
-        res.status.code(),
-        Some(0),
-        "C++ exceptions should be caught, not terminate"
-    );
+    assert_eq!(String::from_utf8_lossy(&res.stdout), "score=3\n", "stderr:\n{}", String::from_utf8_lossy(&res.stderr));
+    assert_eq!(res.status.code(), Some(0), "C++ exceptions should be caught, not terminate");
 }
 
 /// A polymorphic type whose vtable/typeinfo live in a shared library, used
@@ -133,15 +103,7 @@ pub fn cross_dso_polymorphism(prefix: &str, qemu: &str, sysroot: &str) {
     let t = TestDir::new();
     let bdir = bald_as_ld(&t);
     let dir = t.dir.path();
-    cross_build(
-        &t,
-        &gxx,
-        &bdir,
-        ("dsolib.cpp", DSO_LIB_CPP),
-        "libdso.so",
-        &["-O2", "-fPIC", "-shared"],
-        &[],
-    );
+    cross_build(&t, &gxx, &bdir, ("dsolib.cpp", DSO_LIB_CPP), "libdso.so", &["-O2", "-fPIC", "-shared"], &[]);
     let exe = cross_build(
         &t,
         &gxx,
@@ -192,10 +154,7 @@ pub fn interpose_intra_dso_call(prefix: &str, qemu: &str, sysroot: &str) {
         &t,
         &gxx,
         &bdir,
-        (
-            "ipre.cpp",
-            "extern \"C\" int helper(int x){ return x + 1000; }\n",
-        ),
+        ("ipre.cpp", "extern \"C\" int helper(int x){ return x + 1000; }\n"),
         "libipre.so",
         &shared,
         &[],
@@ -236,11 +195,7 @@ pub fn interpose_intra_dso_call(prefix: &str, qemu: &str, sysroot: &str) {
     };
     // helper(5)=6 -> compute=60; interposed helper(5)=1005 -> compute=10050.
     assert_eq!(run(false), "r=60\n", "baseline call");
-    assert_eq!(
-        run(true),
-        "r=10050\n",
-        "intra-DSO call was not interposable (bound directly)"
-    );
+    assert_eq!(run(true), "r=10050\n", "intra-DSO call was not interposable (bound directly)");
 }
 
 /// A non-PIE (`-no-pie`) executable dynamically linked against a shared library,
@@ -260,10 +215,7 @@ pub fn nopie_dynamic_lazy_binding(prefix: &str, qemu: &str, sysroot: &str) {
         &t,
         &gxx,
         &bdir,
-        (
-            "nplib.cpp",
-            "extern \"C\" { int shared_val = 42; int add(int a,int b){ return a+b; } }\n",
-        ),
+        ("nplib.cpp", "extern \"C\" { int shared_val = 42; int add(int a,int b){ return a+b; } }\n"),
         "libnp.so",
         &["-O2", "-fPIC", "-shared"],
         &[],
@@ -326,21 +278,11 @@ pub fn gc_keeps_definitions_dsos_reference(prefix: &str, qemu: &str, sysroot: &s
              int main(){ printf(\"r=%d\\n\", call_hook()); return 0; }\n",
         ),
         "gmain.out",
-        &[
-            "-O2",
-            "-ffunction-sections",
-            "-fdata-sections",
-            "-Wl,--gc-sections",
-        ],
+        &["-O2", "-ffunction-sections", "-fdata-sections", "-Wl,--gc-sections"],
         &lib_args(dir, "gclib").each_ref().map(String::as_str),
     );
     let out = run_emulated(qemu, sysroot, &exe, dir);
-    assert_eq!(
-        String::from_utf8_lossy(&out.stdout),
-        "r=42\n",
-        "{prefix}: {}",
-        String::from_utf8_lossy(&out.stderr)
-    );
+    assert_eq!(String::from_utf8_lossy(&out.stdout), "r=42\n", "{prefix}: {}", String::from_utf8_lossy(&out.stderr));
 }
 
 /// A non-PIC executable storing a library's protected function's address
@@ -351,11 +293,7 @@ pub fn gc_keeps_definitions_dsos_reference(prefix: &str, qemu: &str, sysroot: &s
 /// sources are C and C++ alike: targets without a cross g++ use gcc.
 pub fn protected_function_pointer_in_writable_data(prefix: &str, qemu: &str, sysroot: &str) {
     let gxx = format!("{prefix}g++");
-    let cc = if available(&gxx) {
-        gxx
-    } else {
-        format!("{prefix}gcc")
-    };
+    let cc = if available(&gxx) { gxx } else { format!("{prefix}gcc") };
     if !available(&cc) || !qemu.is_empty() && !available(qemu) {
         eprintln!("skipping: {cc} or {qemu} not available");
         return;
@@ -392,15 +330,7 @@ pub fn protected_function_pointer_in_writable_data(prefix: &str, qemu: &str, sys
     let libs = lib_args(dir, "plib");
     let libs = libs.each_ref().map(String::as_str);
     for flags in [["-O2", "-no-pie", "-fno-pie"], ["-O2", "-pie", "-fPIE"]] {
-        let exe = cross_build(
-            &t,
-            &cc,
-            &bdir,
-            ("pmain.c", &main),
-            "pmain.out",
-            &flags,
-            &libs,
-        );
+        let exe = cross_build(&t, &cc, &bdir, ("pmain.c", &main), "pmain.out", &flags, &libs);
         let out = run_emulated(qemu, sysroot, &exe, dir);
         let stdout = String::from_utf8_lossy(&out.stdout);
         // m68k and SH-4 non-PIC code calls through an absolute word, which
@@ -411,12 +341,7 @@ pub fn protected_function_pointer_in_writable_data(prefix: &str, qemu: &str, sys
         } else {
             "1 42 7\n"
         };
-        assert_eq!(
-            stdout,
-            expected,
-            "{prefix} {flags:?}: {}",
-            String::from_utf8_lossy(&out.stderr)
-        );
+        assert_eq!(stdout, expected, "{prefix} {flags:?}: {}", String::from_utf8_lossy(&out.stderr));
     }
     // Require read-only storage: some GNU target defaults permit DT_TEXTREL.
     let src = t.path("ro.c");
@@ -441,44 +366,26 @@ pub fn protected_function_pointer_in_writable_data(prefix: &str, qemu: &str, sys
     let stderr = String::from_utf8_lossy(&refused.stderr);
     if absolute_calls {
         assert!(
-            refused.status.success()
-                && stderr.contains("direct reference to protected function `pfun'"),
+            refused.status.success() && stderr.contains("direct reference to protected function `pfun'"),
             "{prefix}: {refused:?}"
         );
     } else {
-        assert!(
-            !refused.status.success() && stderr.contains("cannot preempt symbol `pfun'"),
-            "{prefix}: {refused:?}"
-        );
+        assert!(!refused.status.success() && stderr.contains("cannot preempt symbol `pfun'"), "{prefix}: {refused:?}");
     }
 }
 
 pub fn local_dynamic_external_refused(t: &bald_test_support_base::cross::Cross, rtype: &str) {
     t.write("def.c", "__thread int c = 100;\n");
-    t.write(
-        "ld.c",
-        "extern __thread int c;\nint get(void) { return c; }\n",
-    );
+    t.write("ld.c", "extern __thread int c;\nint get(void) { return c; }\n");
     t.cc(&["-O2", "-fPIC", "-c", "def.c", "-o", "def.o"]);
-    t.cc(&[
-        "-O2",
-        "-fPIC",
-        "-ftls-model=local-dynamic",
-        "-c",
-        "ld.c",
-        "-o",
-        "ld.o",
-    ]);
+    t.cc(&["-O2", "-fPIC", "-ftls-model=local-dynamic", "-c", "ld.c", "-o", "ld.o"]);
     t.bald_ok(&["-shared", "def.o", "-o", "libdef.so"]);
     // A library may name an import, as GNU ld lets it.
     t.bald_ok(&["-shared", "ld.o", "-o", "libld.so"]);
     let refused = t.bald(&["-e", "get", "ld.o", "libdef.so", "-o", "exe"]);
     let stderr = String::from_utf8_lossy(&refused.stderr);
     assert!(
-        !refused.status.success()
-            && stderr.contains(&format!(
-                "unresolvable {rtype} relocation against symbol `c`"
-            )),
+        !refused.status.success() && stderr.contains(&format!("unresolvable {rtype} relocation against symbol `c`")),
         "{stderr}"
     );
     t.bald_ok(&["-shared", "ld.o", "def.o", "-o", "libboth.so"]);

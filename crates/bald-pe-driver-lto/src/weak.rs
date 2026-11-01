@@ -1,9 +1,7 @@
 //! COFF's IR weak definitions replace native weak externals before codegen.
 use anyhow::Result;
 use bald_coff::CoffObject;
-use bald_coff_types::{
-    IMAGE_SYM_CLASS_EXTERNAL, IMAGE_SYM_CLASS_STATIC, IMAGE_SYM_CLASS_WEAK_EXTERNAL, SymbolId,
-};
+use bald_coff_types::{IMAGE_SYM_CLASS_EXTERNAL, IMAGE_SYM_CLASS_STATIC, IMAGE_SYM_CLASS_WEAK_EXTERNAL, SymbolId};
 use rustc_hash::{FxHashMap, FxHashSet};
 
 #[derive(Default)]
@@ -21,16 +19,9 @@ impl Selection {
             }
         }
     }
-    pub fn select(
-        &mut self,
-        native: &[&CoffObject<'_>],
-        weak: &[FxHashSet<Vec<u8>>],
-    ) -> Result<Vec<(usize, Vec<u8>)>> {
+    pub fn select(&mut self, native: &[&CoffObject<'_>], weak: &[FxHashSet<Vec<u8>>]) -> Result<Vec<(usize, Vec<u8>)>> {
         self.losers.clear();
-        let names: FxHashSet<_> = weak
-            .iter()
-            .flat_map(|names| names.iter().map(Vec::as_slice))
-            .collect();
+        let names: FxHashSet<_> = weak.iter().flat_map(|names| names.iter().map(Vec::as_slice)).collect();
         let mut strong = FxHashSet::default();
         for object in native {
             for (index, symbol) in object.symbols.iter().enumerate() {
@@ -41,14 +32,10 @@ impl Selection {
                 if symbol.storage_class == IMAGE_SYM_CLASS_EXTERNAL && symbol.section_number > 0 {
                     strong.insert(name);
                 } else if symbol.storage_class == IMAGE_SYM_CLASS_WEAK_EXTERNAL
-                    && let Some((target, _)) =
-                        object.weak_external(SymbolId::from_usize_unchecked(index))
+                    && let Some((target, _)) = object.weak_external(SymbolId::from_usize_unchecked(index))
                     && object.symbols[target.index()].section_number > 0
                 {
-                    self.losers
-                        .entry(object.data.as_ptr() as usize)
-                        .or_default()
-                        .push((index, target.index()));
+                    self.losers.entry(object.data.as_ptr() as usize).or_default().push((index, target.index()));
                 }
             }
         }

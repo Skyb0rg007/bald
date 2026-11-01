@@ -6,15 +6,10 @@ fn low_symtab(path: &std::path::Path) {
     let mut bytes = std::fs::read(path).unwrap();
     let view = bald_elf64_view::Elf64View::parse(&bytes).unwrap();
     let count = view.section_count();
-    assert_eq!(
-        view.section_name(view.section(65535).unwrap()),
-        Some(b".text.foo".as_slice())
-    );
+    assert_eq!(view.section_name(view.section(65535).unwrap()), Some(b".text.foo".as_slice()));
     let table = view.section_table_bytes();
     let headers = table.as_ptr() as usize - bytes.as_ptr() as usize;
-    let symbol_table = (0..count)
-        .find(|&i| view.section(i).unwrap().section_type() == SHT_SYMTAB)
-        .unwrap();
+    let symbol_table = (0..count).find(|&i| view.section(i).unwrap().section_type() == SHT_SYMTAB).unwrap();
     // The compact patch header needs a low symtab index. Swap its header
     // with an empty, unreferenced pad; all code indices remain extended.
     for j in 0..64 {
@@ -31,21 +26,11 @@ fn low_symtab(path: &std::path::Path) {
 
 #[test]
 fn extended_symbols_use_their_own_sections_size_and_relaxation() {
-    let padding: String = (0..65532)
-        .map(|i| format!(".section .pad,\"\",@progbits,unique,{i}\n"))
-        .collect();
+    let padding: String = (0..65532).map(|i| format!(".section .pad,\"\",@progbits,unique,{i}\n")).collect();
     for shared in [false, true] {
         let temp = fixture();
         let dir = temp.path();
-        let mut args = vec![
-            "--no-fork",
-            "--threads=1",
-            "--stats",
-            "--incremental",
-            "-e",
-            "foo",
-            "entry.o",
-        ];
+        let mut args = vec!["--no-fork", "--threads=1", "--stats", "--incremental", "-e", "foo", "entry.o"];
         if shared {
             args.extend(["-shared", "-Bsymbolic"]);
         }
@@ -77,20 +62,10 @@ fn extended_symbols_use_their_own_sections_size_and_relaxation() {
 
 #[test]
 fn unencodable_patch_geometry_still_records_parse_and_null_cache() {
-    let padding: String = (0..65532)
-        .map(|i| format!(".section .pad,\"\",@progbits,unique,{i}\n"))
-        .collect();
+    let padding: String = (0..65532).map(|i| format!(".section .pad,\"\",@progbits,unique,{i}\n")).collect();
     let temp = fixture();
     let dir = temp.path();
-    let args = [
-        "--no-fork",
-        "--threads=1",
-        "--stats",
-        "--incremental",
-        "-e",
-        "foo",
-        "entry.o",
-    ];
+    let args = ["--no-fork", "--threads=1", "--stats", "--incremental", "-e", "foo", "entry.o"];
     for value in [7, 9, 7] {
         compile(
             dir,

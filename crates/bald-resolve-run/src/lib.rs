@@ -5,13 +5,11 @@ use bald_input_storage::LinkStorage;
 use bald_input_types::{FileId, FileRef, GlobalId};
 use bald_parallel_write::UninitVec;
 use bald_resolve_section_names as section_names;
-use bald_resolve_shard_state::{
-    JustSymbols, MergedResolution, ShardOut, ShardedGlobalId, UndefinedClassification,
-};
+use bald_resolve_shard_state::{JustSymbols, MergedResolution, ShardOut, ShardedGlobalId, UndefinedClassification};
 use bald_resolve_shards::ResolveMid;
 use bald_resolve_types::{
-    Definition, DynamicSource, Global, NSHARDS, PositionalHistory, RANK_UNDEF, Resolution,
-    StrongReference, intern_extra, lookup_gidx, visibility_name,
+    Definition, DynamicSource, Global, NSHARDS, PositionalHistory, RANK_UNDEF, Resolution, StrongReference,
+    intern_extra, lookup_gidx, visibility_name,
 };
 use bald_script_gc_roots::ScriptReads;
 use rayon::prelude::*;
@@ -80,12 +78,7 @@ pub struct UndefinedDiagnosticInputs<'a, 'link> {
 }
 /// Concatenate the shard-local tables and rebase every encoded global index.
 fn merge_mid<'link>(mid: ResolveMid<'link>, spare: usize) -> Result<MergedResolution<'link>> {
-    let ResolveMid {
-        name_hash_keys,
-        shard_out,
-        mut file_globals,
-        mut errors,
-    } = mid;
+    let ResolveMid { name_hash_keys, shard_out, mut file_globals, mut errors } = mid;
     // This may conservatively remain true when a later strong definition overrides every COMMON, which is harmless.
     let has_common = shard_out.iter().any(|out| out.saw_common);
     let mut shard_base = [0u32; NSHARDS];
@@ -113,24 +106,16 @@ fn merge_mid<'link>(mid: ResolveMid<'link>, spare: usize) -> Result<MergedResolu
         } = out;
         // SAFETY: this shard owns [base, base + len), every Global is moved exactly once, and the source is forgotten before drop.
         unsafe {
-            globals_out.copy_from_nonoverlapping(
-                base as usize,
-                shard_globals.as_ptr(),
-                shard_globals.len(),
-            );
+            globals_out.copy_from_nonoverlapping(base as usize, shard_globals.as_ptr(), shard_globals.len());
             shard_globals.set_len(0);
         }
         for entry in map.iter_mut() {
             entry.rebase(base);
         }
-        let positional_history: Vec<PositionalHistory> = positional_history
-            .into_iter()
-            .map(|history| history.rebase(base))
-            .collect();
+        let positional_history: Vec<PositionalHistory> =
+            positional_history.into_iter().map(|history| history.rebase(base)).collect();
         let rebase = |locals: Vec<u32>| -> Vec<GlobalId> {
-            (locals.into_iter())
-                .map(|local| GlobalId::from_usize_unchecked((base + local) as usize))
-                .collect()
+            (locals.into_iter()).map(|local| GlobalId::from_usize_unchecked((base + local) as usize)).collect()
         };
         let undefined = rebase(undefined);
         let tls_candidates = rebase(tls_candidates);
@@ -139,11 +124,7 @@ fn merge_mid<'link>(mid: ResolveMid<'link>, spare: usize) -> Result<MergedResolu
     let merged_shards: Vec<_> = if serial {
         shard_out.into_iter().enumerate().map(merge_shard).collect()
     } else {
-        shard_out
-            .into_par_iter()
-            .enumerate()
-            .map(merge_shard)
-            .collect()
+        shard_out.into_par_iter().enumerate().map(merge_shard).collect()
     };
     let mut positional_history = Vec::new();
     let mut undefined = Vec::new();
@@ -170,10 +151,7 @@ fn merge_mid<'link>(mid: ResolveMid<'link>, spare: usize) -> Result<MergedResolu
     } else {
         file_globals.par_iter_mut().for_each(rebase_file);
     }
-    let file_globals = file_globals
-        .into_iter()
-        .map(bytemuck::cast_slice_mut)
-        .collect();
+    let file_globals = file_globals.into_iter().map(bytemuck::cast_slice_mut).collect();
     Ok(MergedResolution {
         name_hash_keys,
         globals,
@@ -208,24 +186,19 @@ fn diagnose_undefined<'link>(
     for &(index, reference, _) in &candidates {
         let global = &globals[index.index()];
         candidate[index.index()] =
-            if reference.is_none() && global.lost_copy == bald_resolve_types::LostCopy::Weak {
-                2
-            } else {
-                1
-            };
+            if reference.is_none() && global.lost_copy == bald_resolve_types::LostCopy::Weak { 2 } else { 1 };
     }
-    let (referenced, discarded_references) =
-        bald_undefined_references::collect(bald_undefined_references::Inputs {
-            files: inputs.files,
-            file_globals,
-            globals,
-            discarded: inputs.discarded,
-            candidate: &candidate,
-            script: inputs.script,
-            ld_lld: inputs.ld_lld,
-            need_dead: candidates.iter().any(|&(_, _, visibility)| visibility != 0),
-            debug: inputs.debug,
-        });
+    let (referenced, discarded_references) = bald_undefined_references::collect(bald_undefined_references::Inputs {
+        files: inputs.files,
+        file_globals,
+        globals,
+        discarded: inputs.discarded,
+        candidate: &candidate,
+        script: inputs.script,
+        ld_lld: inputs.ld_lld,
+        need_dead: candidates.iter().any(|&(_, _, visibility)| visibility != 0),
+        debug: inputs.debug,
+    });
     let mut warnings = Vec::new();
     let mut reports = Vec::new();
     for (index, reference, visibility) in candidates {
@@ -249,28 +222,19 @@ fn diagnose_undefined<'link>(
         // from an object is still one, as in ld and lld.
         let reference = match (reference, referenced.get(&index)) {
             (StrongReference::Forced, _)
-                if inputs
-                    .require_defined
-                    .iter()
-                    .any(|name| name.as_bytes() == global.name) =>
+                if inputs.require_defined.iter().any(|name| name.as_bytes() == global.name) =>
             {
                 reference
             }
-            (StrongReference::Forced, Some(&file)) => {
-                StrongReference::File(FileId::from_usize_unchecked(file))
-            }
+            (StrongReference::Forced, Some(&file)) => StrongReference::File(FileId::from_usize_unchecked(file)),
             (StrongReference::Forced, None) => continue,
             (reference, _) => reference,
         };
         if matches!(reference, StrongReference::File(_))
             && !referenced.contains_key(&index)
-            && (visibility == 0
-                || inputs.ld_lld
-                || inputs.gc_sections
-                || discarded_references.contains(&index))
+            && (visibility == 0 || inputs.ld_lld || inputs.gc_sections || discarded_references.contains(&index))
         {
-            strong_dynamic_references
-                .extend(matches!(global.def, Definition::WeakUndef).then_some(index));
+            strong_dynamic_references.extend(matches!(global.def, Definition::WeakUndef).then_some(index));
             continue;
         }
         if visibility != 0 {
@@ -297,18 +261,12 @@ fn diagnose_undefined<'link>(
                 matches!(reference, StrongReference::File(_))
             }
             Unresolved::Default | Unresolved::ReportAll | Unresolved::IgnoreInSharedLibs => false,
-        } || inputs
-            .ignore_unresolved
-            .iter()
-            .any(|name| name.as_bytes() == global.name);
+        } || inputs.ignore_unresolved.iter().any(|name| name.as_bytes() == global.name);
         if ignored && !unwaivable {
             continue;
         }
-        let text = format!(
-            "undefined symbol: {}\n>>> referenced by {}",
-            diagnostics.symbol(global.name),
-            referenced_by
-        );
+        let text =
+            format!("undefined symbol: {}\n>>> referenced by {}", diagnostics.symbol(global.name), referenced_by);
         match inputs.undef_action {
             _ if unwaivable => errors.push(text),
             UndefAction::Fail => errors.push(text),
@@ -372,21 +330,16 @@ pub fn resolve_finish<'link>(
     let gnu_bounds = !relocatable
         && !shared
         && !symbols.ld_lld
-        && (standard_symbols
-            || script_layout.is_some_and(|script| script.default_overrides(b"_end")));
+        && (standard_symbols || script_layout.is_some_and(|script| script.default_overrides(b"_end")));
     let executable_start = standard_symbols
         && !relocatable
         && !shared
         && !symbols.ld_lld
-        && dsos
-            .iter()
-            .any(|dso| dso.refs.iter().any(|r| r.name == b"__executable_start"));
+        && dsos.iter().any(|dso| dso.refs.iter().any(|r| r.name == b"__executable_start"));
     let dynamic_spare = if standard_symbols && !relocatable && !dsos.is_empty() {
         bald_resolve_types::STANDARD_LINKER_SYMBOLS
             .iter()
-            .filter(|&&name| {
-                mid.lookup_def(name).is_none() && dsos.iter().any(|dso| dso.defs.contains_key(name))
-            })
+            .filter(|&&name| mid.lookup_def(name).is_none() && dsos.iter().any(|dso| dso.defs.contains_key(name)))
             .count()
     } else {
         0
@@ -401,10 +354,7 @@ pub fn resolve_finish<'link>(
         undefined_names.len(),
         defsym_aliases.len(),
         if gnu_bounds { 3 } else { 0 },
-        version_nodes
-            .iter()
-            .filter(|node| node.name.is_some())
-            .count(),
+        version_nodes.iter().filter(|node| node.name.is_some()).count(),
     ]
     .into_iter()
     .fold(dynamic_spare, usize::saturating_add);
@@ -421,14 +371,7 @@ pub fn resolve_finish<'link>(
     } = merge_mid(mid, spare)?;
     let merged_len = globals.len();
     if lld_duplicates && !wrap.is_empty() {
-        bald_resolve_wrap_metadata::apply(
-            files,
-            wrap,
-            &file_globals,
-            &mut shards,
-            name_hash_keys,
-            &mut globals,
-        );
+        bald_resolve_wrap_metadata::apply(files, wrap, &file_globals, &mut shards, name_hash_keys, &mut globals);
     }
     let default_bounds = gnu_bounds.then(|| {
         bald_resolve_defsym::default_bounds(
@@ -438,25 +381,14 @@ pub fn resolve_finish<'link>(
             files.first().map_or(0, |file| file.e_machine),
         )
     });
-    let merged_len = if symbols.ld_lld {
-        merged_len
-    } else {
-        globals.len()
-    };
+    let merged_len = if symbols.ld_lld { merged_len } else { globals.len() };
     if symbols.ld_lld {
         bald_resolve_wrappers::intern(storage, name_hash_keys, &mut shards, &mut globals, wrap);
     }
     let real_roots = symbols
         .ld_lld
         .then(|| {
-            bald_resolve_wrappers::roots::real(
-                &shards,
-                name_hash_keys,
-                &mut globals,
-                files,
-                undefined_names,
-                wrap,
-            )
+            bald_resolve_wrappers::roots::real(&shards, name_hash_keys, &mut globals, files, undefined_names, wrap)
         })
         .flatten();
     let undefined_names = real_roots.as_deref().unwrap_or(undefined_names);
@@ -484,8 +416,7 @@ pub fn resolve_finish<'link>(
             script_reads,
             lazy_definitions,
             undefined: undefined_names,
-            marker_visibility: (!symbols.ld_lld)
-                .then_some(symbols.start_stop_visibility.unwrap_or(3)),
+            marker_visibility: (!symbols.ld_lld).then_some(symbols.start_stop_visibility.unwrap_or(3)),
             version_nodes,
         },
         &mut errors,
@@ -500,12 +431,7 @@ pub fn resolve_finish<'link>(
     });
     // GNU's default script PROVIDEs this even when only a DSO references it.
     if executable_start {
-        intern_extra(
-            &mut shards,
-            &mut globals,
-            name_hash_keys,
-            b"__executable_start",
-        );
+        intern_extra(&mut shards, &mut globals, name_hash_keys, b"__executable_start");
     }
     // Define DSO-provided standard bounds and DSO-referenced section markers.
     if !relocatable {
@@ -518,24 +444,13 @@ pub fn resolve_finish<'link>(
         let markers = section_names::dso_markers(files, dso_names.into_iter());
         for name in standard.copied().chain(markers).collect::<Vec<_>>() {
             storage.with_arena(|arena| {
-                intern_extra(
-                    &mut shards,
-                    &mut globals,
-                    name_hash_keys,
-                    arena.aligned_copy(name),
-                );
+                intern_extra(&mut shards, &mut globals, name_hash_keys, arena.aligned_copy(name));
             });
         }
     }
     for dso in dsos.iter().filter(|dso| dso.has_variant_cc) {
-        let definitions = dso
-            .defs
-            .iter()
-            .filter_map(|(&name, symbol)| symbol.variant_cc.then_some(name));
-        let references = dso
-            .refs
-            .iter()
-            .filter_map(|symbol| symbol.variant_cc.then_some(symbol.name));
+        let definitions = dso.defs.iter().filter_map(|(&name, symbol)| symbol.variant_cc.then_some(name));
+        let references = dso.refs.iter().filter_map(|symbol| symbol.variant_cc.then_some(symbol.name));
         for name in definitions.chain(references) {
             if let Some(global) = lookup_gidx(&shards, name_hash_keys, name) {
                 globals[global.index()].variant_cc = true;
@@ -545,9 +460,7 @@ pub fn resolve_finish<'link>(
     if symbols.ld_lld && !wrap.is_empty() {
         bald_resolve_wrap_metadata::transfer(
             files,
-            dsos.iter()
-                .flat_map(|dso| &dso.refs)
-                .map(|r| (r.name, r.kind == bald_dynamic::DsoRefKind::Strong)),
+            dsos.iter().flat_map(|dso| &dso.refs).map(|r| (r.name, r.kind == bald_dynamic::DsoRefKind::Strong)),
             wrap,
             &shards,
             name_hash_keys,
@@ -579,9 +492,7 @@ pub fn resolve_finish<'link>(
     // Explicit LLD aliases retain input visibility, not the automatic anchor's
     // provisional hidden visibility assigned during undefined classification.
     let header_alias_visibility = (symbols.ld_lld
-        && defsym_aliases
-            .iter()
-            .any(|(name, _)| name.as_bytes() == b"__ehdr_start"))
+        && defsym_aliases.iter().any(|(name, _)| name.as_bytes() == b"__ehdr_start"))
     .then(|| lookup_gidx(&shards, name_hash_keys, b"__ehdr_start"))
     .flatten()
     .map(|index| (index, globals[index.index()].visibility));
@@ -649,14 +560,9 @@ pub fn resolve_finish<'link>(
         errors.sort();
         if noinhibit_exec {
             errors.retain(|error| {
-                if error.starts_with("duplicate symbol:")
-                    || error.starts_with("multiple definition of")
-                {
-                    let _ = bald_elf_error_policy::report(
-                        Some(diagnostics),
-                        symbols.ld_lld,
-                        anyhow::anyhow!("{error}"),
-                    );
+                if error.starts_with("duplicate symbol:") || error.starts_with("multiple definition of") {
+                    let _ =
+                        bald_elf_error_policy::report(Some(diagnostics), symbols.ld_lld, anyhow::anyhow!("{error}"));
                     false
                 } else {
                     true
@@ -708,21 +614,15 @@ pub fn diagnose_live_undefined<'link>(
     let indices = (resolution.undefined.iter().map(|global| global.index()))
         .chain(resolution.undefined_tail..resolution.globals.len());
     let warn = inputs.shared && inputs.undef_action != UndefAction::Fail;
-    let refused =
-        [Unresolved::ReportAll, Unresolved::IgnoreInSharedLibs].contains(&inputs.unresolved);
+    let refused = [Unresolved::ReportAll, Unresolved::IgnoreInSharedLibs].contains(&inputs.unresolved);
     let warn = warn && (inputs.no_undefined || refused);
     let candidates = indices
         .filter_map(|index| {
             let global = &resolution.globals[index];
-            if inputs.relocatable
-                && resolution
-                    .start_stop_defined
-                    .contains(&GlobalId::from_usize_unchecked(index))
-            {
+            if inputs.relocatable && resolution.start_stop_defined.contains(&GlobalId::from_usize_unchecked(index)) {
                 return None;
             }
-            if global.lost_copy == bald_resolve_types::LostCopy::Weak
-                && (inputs.ld_lld || global.strong_ref.is_none())
+            if global.lost_copy == bald_resolve_types::LostCopy::Weak && (inputs.ld_lld || global.strong_ref.is_none())
             {
                 return None;
             }
@@ -735,9 +635,7 @@ pub fn diagnose_live_undefined<'link>(
                 && ((warn && global.strong_ref.is_some())
                     || (matches!(global.strong_ref, Some(StrongReference::Forced))
                         && (inputs.require_defined.iter()).any(|n| n.as_bytes() == global.name)));
-            if global.rank != RANK_UNDEF
-                || !(matches!(global.def, Definition::WeakUndef) || reported_import)
-            {
+            if global.rank != RANK_UNDEF || !(matches!(global.def, Definition::WeakUndef) || reported_import) {
                 return None;
             }
             // GNU non-PIE executables may resolve an unprovided weak version to zero.
@@ -751,18 +649,10 @@ pub fn diagnose_live_undefined<'link>(
                 }
                 // Only the lost copy's own references: the relocation scan
                 // counts just those made through a defined symbol.
-                None if !inputs.ld_lld
-                    && global.lost_copy == bald_resolve_types::LostCopy::Weak =>
-                {
-                    None
-                }
+                None if !inputs.ld_lld && global.lost_copy == bald_resolve_types::LostCopy::Weak => None,
                 None => return None,
             };
-            Some((
-                GlobalId::from_usize_unchecked(index),
-                reference,
-                global.visibility,
-            ))
+            Some((GlobalId::from_usize_unchecked(index), reference, global.visibility))
         })
         .collect();
     let mut errors = Vec::new();

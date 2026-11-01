@@ -47,21 +47,11 @@ pub struct Diagnostic {
 
 impl Diagnostic {
     pub fn new(kind: ErrorKind, message: impl Into<String>) -> Self {
-        Self {
-            kind,
-            offset: None,
-            message: message.into(),
-            source: None,
-        }
+        Self { kind, offset: None, message: message.into(), source: None }
     }
 
     pub fn at(kind: ErrorKind, offset: usize, message: impl Into<String>) -> Self {
-        Self {
-            kind,
-            offset: Some(offset),
-            message: message.into(),
-            source: None,
-        }
+        Self { kind, offset: Some(offset), message: message.into(), source: None }
     }
 
     const fn kind(&self) -> ErrorKind {
@@ -91,11 +81,7 @@ impl Diagnostic {
         let context = context.to_string();
         if let Some(source) = self.source.take() {
             self.source = Some(source.context(context));
-            self.message = self
-                .source
-                .as_ref()
-                .map(ToString::to_string)
-                .unwrap_or_default();
+            self.message = self.source.as_ref().map(ToString::to_string).unwrap_or_default();
         } else {
             self.message = format!("{context}: {}", self.message);
         }
@@ -229,12 +215,7 @@ impl From<Error> for Diagnostic {
     fn from(error: Error) -> Self {
         let kind = error.kind();
         let message = error.to_string();
-        Self {
-            kind,
-            offset: None,
-            message,
-            source: Some(error.into_anyhow()),
-        }
+        Self { kind, offset: None, message, source: Some(error.into_anyhow()) }
     }
 }
 
@@ -286,10 +267,7 @@ pub fn kind(error: &Error) -> ErrorKind {
 #[inline]
 #[cfg(test)]
 fn diagnostic(error: &Error) -> Option<&Diagnostic> {
-    error
-        .0
-        .chain()
-        .find_map(|cause| cause.downcast_ref::<Diagnostic>())
+    error.0.chain().find_map(|cause| cause.downcast_ref::<Diagnostic>())
 }
 
 /// Categorize an existing context chain.
@@ -307,10 +285,7 @@ fn categorize_anyhow(default_kind: ErrorKind, source: anyhow::Error) -> Error {
     if category_in(&source).is_some() {
         return Error(source);
     }
-    let kind = if source
-        .chain()
-        .any(|cause| cause.downcast_ref::<std::io::Error>().is_some())
-    {
+    let kind = if source.chain().any(|cause| cause.downcast_ref::<std::io::Error>().is_some()) {
         ErrorKind::Environment
     } else {
         default_kind
@@ -410,9 +385,7 @@ where
     where
         C: fmt::Display + Send + Sync + 'static,
     {
-        self.map_err(|error| {
-            mark_anyhow(ErrorKind::InternalInvariant, error.into().context(context)).into_anyhow()
-        })
+        self.map_err(|error| mark_anyhow(ErrorKind::InternalInvariant, error.into().context(context)).into_anyhow())
     }
 
     #[inline]
@@ -421,13 +394,7 @@ where
         C: fmt::Display + Send + Sync + 'static,
         F: FnOnce() -> C,
     {
-        self.map_err(|error| {
-            mark_anyhow(
-                ErrorKind::InternalInvariant,
-                error.into().context(context()),
-            )
-            .into_anyhow()
-        })
+        self.map_err(|error| mark_anyhow(ErrorKind::InternalInvariant, error.into().context(context())).into_anyhow())
     }
 }
 
@@ -449,34 +416,25 @@ where
 #[cfg(test)]
 mod tests {
     use super::{
-        Diagnostic, ErrorKind, InternalErrorExt as _, ResultExt as _, diagnostic,
-        invalid_invocation, kind, message,
+        Diagnostic, ErrorKind, InternalErrorExt as _, ResultExt as _, diagnostic, invalid_invocation, kind, message,
     };
     use anyhow::Context as _;
 
     #[test]
     fn inner_category_survives_context_and_outer_boundary() {
         let inner = message(ErrorKind::UnsupportedFeature, "unknown relocation");
-        let error = Err::<(), _>(inner)
-            .context("cannot relocate input.o")
-            .with_kind(ErrorKind::MalformedInput)
-            .unwrap_err();
+        let error =
+            Err::<(), _>(inner).context("cannot relocate input.o").with_kind(ErrorKind::MalformedInput).unwrap_err();
 
         assert_eq!(kind(&error), ErrorKind::UnsupportedFeature);
         assert_eq!(kind(&error).code(), "unsupported-feature");
-        assert_eq!(
-            format!("{error:#}"),
-            "cannot relocate input.o: unknown relocation"
-        );
+        assert_eq!(format!("{error:#}"), "cannot relocate input.o: unknown relocation");
     }
 
     #[test]
     fn io_errors_are_environmental() {
         let io = std::io::Error::new(std::io::ErrorKind::PermissionDenied, "denied");
-        let error = Err::<(), _>(io)
-            .context("cannot open output")
-            .with_kind(ErrorKind::InternalInvariant)
-            .unwrap_err();
+        let error = Err::<(), _>(io).context("cannot open output").with_kind(ErrorKind::InternalInvariant).unwrap_err();
 
         assert_eq!(kind(&error), ErrorKind::Environment);
         assert_eq!(format!("{error:#}"), "cannot open output: denied");
@@ -484,9 +442,7 @@ mod tests {
 
     #[test]
     fn boundary_default_classifies_plain_anyhow_errors() {
-        let error = Err::<(), _>(anyhow::anyhow!("bad ELF header"))
-            .with_kind(ErrorKind::MalformedInput)
-            .unwrap_err();
+        let error = Err::<(), _>(anyhow::anyhow!("bad ELF header")).with_kind(ErrorKind::MalformedInput).unwrap_err();
 
         assert_eq!(kind(&error), ErrorKind::MalformedInput);
         assert_eq!(error.to_string(), "bad ELF header");
@@ -494,9 +450,8 @@ mod tests {
 
     #[test]
     fn implementation_marker_overrides_boundary_default() {
-        let error = Err::<(), _>(super::internal("missing output section"))
-            .with_kind(ErrorKind::MalformedInput)
-            .unwrap_err();
+        let error =
+            Err::<(), _>(super::internal("missing output section")).with_kind(ErrorKind::MalformedInput).unwrap_err();
 
         assert_eq!(kind(&error), ErrorKind::InternalInvariant);
     }
@@ -504,9 +459,7 @@ mod tests {
     #[test]
     fn structured_diagnostic_survives_boundary_with_its_location() {
         let source = Diagnostic::at(ErrorKind::UnsupportedFeature, 17, "unsupported directive");
-        let error = Err::<(), _>(source)
-            .with_kind(ErrorKind::MalformedInput)
-            .unwrap_err();
+        let error = Err::<(), _>(source).with_kind(ErrorKind::MalformedInput).unwrap_err();
 
         assert_eq!(error.kind(), ErrorKind::UnsupportedFeature);
         let retained = diagnostic(&error).expect("structured diagnostic");
@@ -516,45 +469,27 @@ mod tests {
 
     #[test]
     fn invocation_marker_overrides_input_default() {
-        let error = Err::<(), _>(invalid_invocation("bad linker script"))
-            .with_kind(ErrorKind::MalformedInput)
-            .unwrap_err();
+        let error =
+            Err::<(), _>(invalid_invocation("bad linker script")).with_kind(ErrorKind::MalformedInput).unwrap_err();
         assert_eq!(kind(&error), ErrorKind::InvalidInvocation);
     }
 
     #[test]
     fn boundary_error_stays_pointer_sized() {
-        assert_eq!(
-            std::mem::size_of::<super::Error>(),
-            std::mem::size_of::<anyhow::Error>()
-        );
-        assert_eq!(
-            std::mem::size_of::<super::Result<()>>(),
-            std::mem::size_of::<anyhow::Result<()>>()
-        );
+        assert_eq!(std::mem::size_of::<super::Error>(), std::mem::size_of::<anyhow::Error>());
+        assert_eq!(std::mem::size_of::<super::Result<()>>(), std::mem::size_of::<anyhow::Result<()>>());
     }
 
     #[test]
     fn invariant_context_marks_options_and_preserves_result_sources() {
-        let missing = Option::<()>::None
-            .internal_context("missing phase value")
-            .unwrap_err();
-        let missing = Err::<(), _>(missing)
-            .with_kind(ErrorKind::MalformedInput)
-            .unwrap_err();
+        let missing = Option::<()>::None.internal_context("missing phase value").unwrap_err();
+        let missing = Err::<(), _>(missing).with_kind(ErrorKind::MalformedInput).unwrap_err();
         assert_eq!(missing.kind(), ErrorKind::InternalInvariant);
 
         let source = std::io::Error::other("source detail");
-        let failed = Err::<(), _>(source)
-            .internal_context("invariant operation failed")
-            .unwrap_err();
-        let failed = Err::<(), _>(failed)
-            .with_kind(ErrorKind::MalformedInput)
-            .unwrap_err();
+        let failed = Err::<(), _>(source).internal_context("invariant operation failed").unwrap_err();
+        let failed = Err::<(), _>(failed).with_kind(ErrorKind::MalformedInput).unwrap_err();
         assert_eq!(failed.kind(), ErrorKind::InternalInvariant);
-        assert_eq!(
-            format!("{failed:#}"),
-            "invariant operation failed: source detail"
-        );
+        assert_eq!(format!("{failed:#}"), "invariant operation failed: source detail");
     }
 }

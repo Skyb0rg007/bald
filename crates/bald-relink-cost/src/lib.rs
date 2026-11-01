@@ -14,32 +14,20 @@ pub struct Cost {
 impl Cost {
     pub fn scale(self, numerator: u64, denominator: u64) -> Self {
         let scale = |value: u64| {
-            ((u128::from(value) * u128::from(numerator)) / u128::from(denominator.max(1)))
-                .min(u128::from(u64::MAX)) as u64
+            ((u128::from(value) * u128::from(numerator)) / u128::from(denominator.max(1))).min(u128::from(u64::MAX))
+                as u64
         };
-        Self {
-            wall: scale(self.wall),
-            cpu: scale(self.cpu),
-        }
+        Self { wall: scale(self.wall), cpu: scale(self.cpu) }
     }
     pub fn plus(self, other: Self) -> Self {
-        Self {
-            wall: self.wall.saturating_add(other.wall),
-            cpu: self.cpu.saturating_add(other.cpu),
-        }
+        Self { wall: self.wall.saturating_add(other.wall), cpu: self.cpu.saturating_add(other.cpu) }
     }
     /// Remove a component that the caller accounts for separately.
     pub fn minus(self, other: Self) -> Self {
-        Self {
-            wall: self.wall.saturating_sub(other.wall),
-            cpu: self.cpu.saturating_sub(other.cpu),
-        }
+        Self { wall: self.wall.saturating_sub(other.wall), cpu: self.cpu.saturating_sub(other.cpu) }
     }
     fn max(self, other: Self) -> Self {
-        Self {
-            wall: self.wall.max(other.wall),
-            cpu: self.cpu.max(other.cpu),
-        }
+        Self { wall: self.wall.max(other.wall), cpu: self.cpu.max(other.cpu) }
     }
 }
 
@@ -71,9 +59,8 @@ impl History {
         }
         let early = !self.patch_episode && self.full_samples < 8 && self.outcomes == 0;
         let patches = self.outcomes.count_ones();
-        let early_patch = self.patch_episode
-            && patches < 8
-            && (self.outcomes.trailing_ones() >= 3 || (self.skipped && patches >= 3));
+        let early_patch =
+            self.patch_episode && patches < 8 && (self.outcomes.trailing_ones() >= 3 || (self.skipped && patches >= 3));
         let (full, refresh, prepared, odds) = if early {
             // Require three real preparations and no fast opportunity. Use
             // the entire recent cost envelope and a Beta(2,2) reuse prior:
@@ -84,38 +71,22 @@ impl History {
                 return false;
             }
             let (low, high, refresh_low, refresh_high) = self.evidence.bounds(work);
-            (
-                high,
-                refresh_high,
-                low.plus(refresh_low),
-                (2, self.samples + 4),
-            )
+            (high, refresh_high, low.plus(refresh_low), (2, self.samples + 4))
         } else {
             let full = self.full.scale(work, UNIT);
             let refresh = self.refresh.scale(work, UNIT);
-            (
-                full,
-                refresh,
-                full.plus(refresh),
-                (u64::from(self.outcomes.count_ones()) + 1, self.samples + 2),
-            )
+            (full, refresh, full.plus(refresh), (u64::from(self.outcomes.count_ones()) + 1, self.samples + 2))
         };
         // An early speculative census must not start from a zero-cost guess.
         // Reserve a quarter of full execution until inspection is measured.
-        let probe = if (early || early_patch) && self.probe == Cost::default() {
-            probe.max(full.scale(1, 4))
-        } else {
-            probe
-        };
+        let probe =
+            if (early || early_patch) && self.probe == Cost::default() { probe.max(full.scale(1, 4)) } else { probe };
         let fast = self.fast.scale(work, UNIT);
         let fast = if self.patch_episode {
             // Every one of three consecutive measured patches must be slow.
             // Missing samples and a cheap outlier keep this lower bound low.
             let low = self.evidence.bounds(work).0;
-            Cost {
-                wall: low.wall.min(fast.wall),
-                cpu: low.cpu.min(fast.cpu),
-            }
+            Cost { wall: low.wall.min(fast.wall), cpu: low.cpu.min(fast.cpu) }
         } else {
             fast
         };
@@ -124,10 +95,7 @@ impl History {
         let cold = full.scale(105, 100).max(self.cold.scale(work, UNIT));
         let recovery = full.plus(refresh).minus(fast).scale(odds.0, odds.1);
         let reuse = full.scale(unchanged_work, work);
-        let margin = refresh.scale(1, 4).plus(Cost {
-            wall: 50_000,
-            cpu: 50_000,
-        });
+        let margin = refresh.scale(1, 4).plus(Cost { wall: 50_000, cpu: 50_000 });
         let skipped = cold.plus(recovery).plus(reuse).plus(probe).plus(margin);
         // Once a patch succeeds, its cost takes precedence over stale full-
         // preparation costs, including when the broad patch is cheap.
@@ -149,22 +117,14 @@ impl History {
     pub fn observe(&mut self, work: u64, execution: Cost, refresh: Cost, fast: bool, cold: bool) {
         let rate = execution.scale(UNIT, work);
         let average = |old: Cost, new: Cost| {
-            if old == Cost::default() {
-                new
-            } else {
-                old.scale(3, 4).plus(new.scale(1, 4))
-            }
+            if old == Cost::default() { new } else { old.scale(3, 4).plus(new.scale(1, 4)) }
         };
         if fast {
             if !self.patch_episode || self.skipped {
                 self.evidence = Evidence::default();
             }
             self.patch_episode = true;
-            self.evidence.observe(
-                rate,
-                Cost::default(),
-                u64::from(self.outcomes.trailing_ones()),
-            );
+            self.evidence.observe(rate, Cost::default(), u64::from(self.outcomes.trailing_ones()));
             self.fast = average(self.fast, rate);
         } else if cold {
             self.cold = average(self.cold, rate);
@@ -199,11 +159,7 @@ impl History {
     /// Early evidence can improve as new preparations arrive. Its failed
     /// probe must never postpone the established eight-sample fallback.
     pub fn defer_probe(&mut self) {
-        self.cooldown = if self.full_samples < 8 {
-            (8 - self.full_samples).min(2)
-        } else {
-            8
-        };
+        self.cooldown = if self.full_samples < 8 { (8 - self.full_samples).min(2) } else { 8 };
     }
 
     pub fn record_probe(&mut self, work: u64, cost: Cost) {
@@ -270,39 +226,20 @@ impl History {
             cooldown: word(6),
             skipped: word(7) & 1 != 0,
             patch_episode: word(7) & 2 != 0,
-            full: Cost {
-                wall: word(8),
-                cpu: word(9),
-            },
-            refresh: Cost {
-                wall: word(10),
-                cpu: word(11),
-            },
-            fast: Cost {
-                wall: word(12),
-                cpu: word(13),
-            },
-            cold: Cost {
-                wall: word(14),
-                cpu: word(15),
-            },
-            probe: Cost {
-                wall: word(16),
-                cpu: word(17),
-            },
+            full: Cost { wall: word(8), cpu: word(9) },
+            refresh: Cost { wall: word(10), cpu: word(11) },
+            fast: Cost { wall: word(12), cpu: word(13) },
+            cold: Cost { wall: word(14), cpu: word(15) },
+            probe: Cost { wall: word(16), cpu: word(17) },
             cold_inputs: word(18),
             evidence,
         })
     }
 }
 fn checksum(bytes: &[u8]) -> u64 {
-    bytes.iter().fold(0xcbf29ce484222325, |h, b| {
-        (h ^ u64::from(*b)).wrapping_mul(0x100000001b3)
-    })
+    bytes.iter().fold(0xcbf29ce484222325, |h, b| (h ^ u64::from(*b)).wrapping_mul(0x100000001b3))
 }
 
 pub fn work(bytes: u64, files: usize) -> u64 {
-    bytes
-        .saturating_add((files as u64).saturating_mul(4096))
-        .max(1)
+    bytes.saturating_add((files as u64).saturating_mul(4096)).max(1)
 }

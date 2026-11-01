@@ -14,89 +14,52 @@ use std::{
 };
 
 /// Flags for C fixtures whose functions each get a section of their own.
-const FUNCTION_SECTIONS: &[&str] = &[
-    "-O1",
-    "-ffunction-sections",
-    "-fno-pic",
-    "-fno-asynchronous-unwind-tables",
-];
+const FUNCTION_SECTIONS: &[&str] = &["-O1", "-ffunction-sections", "-fno-pic", "-fno-asynchronous-unwind-tables"];
 
 fn section_names(image: &Path) -> Vec<String> {
-    section_table(image)
-        .into_iter()
-        .map(|(n, _, _)| n)
-        .collect()
+    section_table(image).into_iter().map(|(n, _, _)| n).collect()
 }
 
 /// `bald --no-fork -r -o <output> <inputs>`, asserting success.
 fn bald_relocatable(output: &Path, inputs: &[PathBuf]) {
     output_ok(
-        Command::new(env!("CARGO_BIN_EXE_bald"))
-            .args(["--no-fork", "-r", "-o"])
-            .arg(output)
-            .args(inputs),
+        Command::new(env!("CARGO_BIN_EXE_bald")).args(["--no-fork", "-r", "-o"]).arg(output).args(inputs),
         "bald -r",
     );
 }
 
 #[test]
 fn cli_errors_expose_stable_categories() {
-    let run = |args: &[&OsStr]| {
-        Command::new(env!("CARGO_BIN_EXE_bald"))
-            .arg("--no-fork")
-            .args(args)
-            .output()
-            .unwrap()
-    };
+    let run = |args: &[&OsStr]| Command::new(env!("CARGO_BIN_EXE_bald")).arg("--no-fork").args(args).output().unwrap();
     let category = |output: &Output, expected: &str| {
         assert!(!output.status.success());
         let stderr = String::from_utf8_lossy(&output.stderr);
-        assert!(
-            stderr.contains(&format!("error[{expected}]")),
-            "wrong error category in: {stderr}"
-        );
+        assert!(stderr.contains(&format!("error[{expected}]")), "wrong error category in: {stderr}");
     };
 
-    category(
-        &run(&[OsStr::new("--definitely-not-a-bald-option")]),
-        "invalid-invocation",
-    );
+    category(&run(&[OsStr::new("--definitely-not-a-bald-option")]), "invalid-invocation");
 
     let t = TestDir::new();
     let missing = t.path("missing.o");
     let output = t.path("out");
-    category(
-        &run(&[missing.as_os_str(), OsStr::new("-o"), output.as_os_str()]),
-        "environment",
-    );
+    category(&run(&[missing.as_os_str(), OsStr::new("-o"), output.as_os_str()]), "environment");
 
     let missing_version = t.path("missing.version");
-    category(
-        &run(&[OsStr::new("--version-script"), missing_version.as_os_str()]),
-        "environment",
-    );
+    category(&run(&[OsStr::new("--version-script"), missing_version.as_os_str()]), "environment");
 
     let script = t.path("script.ld");
     std::fs::write(&script, "INCLUDE missing.inc\n").unwrap();
     category(&run(&[OsStr::new("-T"), script.as_os_str()]), "environment");
 
     category(
-        &run(&[
-            OsStr::new("--pdb=side.pdb"),
-            missing.as_os_str(),
-            OsStr::new("-o"),
-            output.as_os_str(),
-        ]),
+        &run(&[OsStr::new("--pdb=side.pdb"), missing.as_os_str(), OsStr::new("-o"), output.as_os_str()]),
         "invalid-invocation",
     );
 
     // TARGET(binary) is supported; with no INPUT it is an empty link.
     let target = t.path("target.ld");
     std::fs::write(&target, "TARGET(binary)\n").unwrap();
-    category(
-        &run(&[OsStr::new("-T"), target.as_os_str()]),
-        "invalid-invocation",
-    );
+    category(&run(&[OsStr::new("-T"), target.as_os_str()]), "invalid-invocation");
 
     let malformed = t.path("malformed.o");
     std::fs::write(&malformed, b"not an object").unwrap();
@@ -111,18 +74,11 @@ fn cli_errors_expose_stable_categories() {
     category(&invalid_workers, "invalid-invocation");
     assert!(String::from_utf8_lossy(&invalid_workers.stderr).contains("RAYON_NUM_THREADS"));
 
-    category(
-        &run(&[malformed.as_os_str(), OsStr::new("-o"), output.as_os_str()]),
-        "malformed-input",
-    );
+    category(&run(&[malformed.as_os_str(), OsStr::new("-o"), output.as_os_str()]), "malformed-input");
 
     let malformed_script = t.path("malformed-script.ld");
     std::fs::write(&malformed_script, "GROUP(a.o AS_NEEDED(libx.so)").unwrap();
-    let malformed_script_error = run(&[
-        malformed_script.as_os_str(),
-        OsStr::new("-o"),
-        output.as_os_str(),
-    ]);
+    let malformed_script_error = run(&[malformed_script.as_os_str(), OsStr::new("-o"), output.as_os_str()]);
     category(&malformed_script_error, "malformed-input");
     let stderr = String::from_utf8_lossy(&malformed_script_error.stderr);
     assert!(
@@ -134,22 +90,12 @@ fn cli_errors_expose_stable_categories() {
     // file is an environment error there too.
     let including_script = t.path("including-script.ld");
     std::fs::write(&including_script, "INCLUDE child.ld").unwrap();
-    let including_script_error = run(&[
-        including_script.as_os_str(),
-        OsStr::new("-o"),
-        output.as_os_str(),
-    ]);
+    let including_script_error = run(&[including_script.as_os_str(), OsStr::new("-o"), output.as_os_str()]);
     category(&including_script_error, "environment");
 
     let malformed_version = t.path("malformed.version");
     std::fs::write(&malformed_version, "VERSION { global:").unwrap();
-    category(
-        &run(&[
-            OsStr::new("--version-script"),
-            malformed_version.as_os_str(),
-        ]),
-        "malformed-input",
-    );
+    category(&run(&[OsStr::new("--version-script"), malformed_version.as_os_str()]), "malformed-input");
 }
 
 /// `--audit`, `--depaudit`, `--filter` and `--auxiliary` are requests to the
@@ -165,29 +111,19 @@ fn audit_and_filter_names_reach_the_dynamic_section() {
     std::fs::write(&src, "int afn(void){return 1;}\n").unwrap();
     let so = t.path("a.so");
     output_ok(
-        with_bald("gcc", &t)
-            .args(["-shared", "-fPIC", "-o"])
-            .arg(&so)
-            .arg(&src)
-            .args([
-                "-Wl,--audit=libaudit.so",
-                "-Wl,--depaudit=libdepaudit.so",
-                "-Wl,--filter=libreal.so",
-                "-Wl,--auxiliary=libaux.so",
-            ]),
+        with_bald("gcc", &t).args(["-shared", "-fPIC", "-o"]).arg(&so).arg(&src).args([
+            "-Wl,--audit=libaudit.so",
+            "-Wl,--depaudit=libdepaudit.so",
+            "-Wl,--filter=libreal.so",
+            "-Wl,--auxiliary=libaux.so",
+        ]),
         "gcc",
     );
     let text = readelf_stdout(&["-dW"], &so);
-    for (tag, name) in [
-        ("AUDIT", "libaudit.so"),
-        ("DEPAUDIT", "libdepaudit.so"),
-        ("FILTER", "libreal.so"),
-        ("AUXILIARY", "libaux.so"),
-    ] {
-        assert!(
-            text.lines().any(|l| l.contains(tag) && l.contains(name)),
-            "no {tag} for {name}:\n{text}"
-        );
+    for (tag, name) in
+        [("AUDIT", "libaudit.so"), ("DEPAUDIT", "libdepaudit.so"), ("FILTER", "libreal.so"), ("AUXILIARY", "libaux.so")]
+    {
+        assert!(text.lines().any(|l| l.contains(tag) && l.contains(name)), "no {tag} for {name}:\n{text}");
     }
 }
 
@@ -200,11 +136,7 @@ fn executable_stack_and_rwx_segments_are_reported() {
         return;
     }
     let mut t = TestDir::new();
-    t.compile(
-        "es.s",
-        ".globl _start\n.section .note.GNU-stack,\"x\",@progbits\n.text\n_start:\n ret\n",
-        &[],
-    );
+    t.compile("es.s", ".globl _start\n.section .note.GNU-stack,\"x\",@progbits\n.text\n_start:\n ret\n", &[]);
     let (_, out) = t.link(&[]);
     let stderr = assert_success(&out);
     assert!(stderr.contains("requires executable stack"), "{stderr}");
@@ -214,24 +146,13 @@ fn executable_stack_and_rwx_segments_are_reported() {
     let (_, out) = t.link(&["-z", "execstack"]);
     assert!(!String::from_utf8_lossy(&out.stderr).contains("executable stack"));
     let (_, out) = t.link(&["--error-execstack"]);
-    assert!(
-        !out.status.success(),
-        "--error-execstack must fail the link"
-    );
+    assert!(!out.status.success(), "--error-execstack must fail the link");
 
     // An RWX LOAD segment: a script that packs code and data into one page.
     let mut t2 = TestDir::new();
-    t2.compile(
-        "rwx.c",
-        "int d = 5;\nvoid _start(void){}\n",
-        &["-fno-pic", "-fno-asynchronous-unwind-tables"],
-    );
+    t2.compile("rwx.c", "int d = 5;\nvoid _start(void){}\n", &["-fno-pic", "-fno-asynchronous-unwind-tables"]);
     let script = t2.path("rwx.ld");
-    std::fs::write(
-        &script,
-        "SECTIONS {\n  . = 0x400000;\n  .all : { *(.text*) *(.data*) }\n}\n",
-    )
-    .unwrap();
+    std::fs::write(&script, "SECTIONS {\n  . = 0x400000;\n  .all : { *(.text*) *(.data*) }\n}\n").unwrap();
     let sc = script.to_str().unwrap().to_string();
     let (_, out) = t2.link(&["-T", &sc]);
     let stderr = assert_success(&out);
@@ -240,23 +161,13 @@ fn executable_stack_and_rwx_segments_are_reported() {
     let stderr = assert_success(&out);
     assert!(stderr.contains("RWX permissions"), "{stderr}");
     let (_, out) = t2.link(&["-T", &sc, "-w"]);
-    assert!(
-        out.stderr.is_empty(),
-        "-w must silence it: {}",
-        String::from_utf8_lossy(&out.stderr)
-    );
+    assert!(out.stderr.is_empty(), "-w must silence it: {}", String::from_utf8_lossy(&out.stderr));
     let (_, out) = t2.link(&["-T", &sc, "--error-rwx-segments"]);
-    assert!(
-        !out.status.success(),
-        "--error-rwx-segments must fail the link"
-    );
+    assert!(!out.status.success(), "--error-rwx-segments must fail the link");
     // A PHDRS command decides the LOADs written, and so what is checked:
     // code and data on one page in two LOADs are no RWX segment, and one
     // LOAD declared RWX is, whatever the sections in it.
-    for (flags, rwx) in [
-        ("FLAGS(5); data PT_LOAD FLAGS(6)", false),
-        ("FLAGS(7)", true),
-    ] {
+    for (flags, rwx) in [("FLAGS(5); data PT_LOAD FLAGS(6)", false), ("FLAGS(7)", true)] {
         let data = if rwx { ":text" } else { ":data" };
         std::fs::write(
             &script,
@@ -267,12 +178,7 @@ fn executable_stack_and_rwx_segments_are_reported() {
         )
         .unwrap();
         let (_, out) = t2.link(&["-T", &sc, "--error-rwx-segments"]);
-        assert_eq!(
-            !out.status.success(),
-            rwx,
-            "{flags}: {}",
-            String::from_utf8_lossy(&out.stderr)
-        );
+        assert_eq!(!out.status.success(), rwx, "{flags}: {}", String::from_utf8_lossy(&out.stderr));
     }
 }
 
@@ -285,11 +191,7 @@ fn ignore_unresolved_symbol_and_verbose_opens() {
         return;
     }
     let mut t = TestDir::new();
-    t.compile(
-        "iu.s",
-        ".globl _start\n_start:\n call missing\n mov $60, %eax\n xor %edi, %edi\n syscall\n",
-        &[],
-    );
+    t.compile("iu.s", ".globl _start\n_start:\n call missing\n mov $60, %eax\n xor %edi, %edi\n syscall\n", &[]);
     let (_, out) = t.link(&[]);
     assert!(!out.status.success());
     let (exe, out) = t.link(&["--ignore-unresolved-symbol=missing"]);
@@ -322,10 +224,7 @@ fn undefined_option_does_not_excuse_a_real_reference() {
     let (_, out) = t.link(&["-u", "s1"]);
     let stderr = String::from_utf8_lossy(&out.stderr);
     assert!(!out.status.success(), "{stderr}");
-    assert!(
-        stderr.contains("undefined symbol: s1\n>>> referenced by"),
-        "{stderr}"
-    );
+    assert!(stderr.contains("undefined symbol: s1\n>>> referenced by"), "{stderr}");
     // Alone, a -u name may stay undefined.
     let mut alone = TestDir::new();
     alone.compile("a.s", ".globl _start\n_start: ret\n", &[]);
@@ -343,16 +242,9 @@ fn omagic_and_nmagic_produce_one_compact_segment() {
         return;
     }
     let mut t = TestDir::new();
-    t.compile(
-        "nm.s",
-        ".globl _start\n.text\n_start: mov $60,%eax\n xor %edi,%edi\n syscall\n.data\nd: .quad 7\n",
-        &[],
-    );
+    t.compile("nm.s", ".globl _start\n.text\n_start: mov $60,%eax\n xor %edi,%edi\n syscall\n.data\nd: .quad 7\n", &[]);
     let plain = load_segments(&t.link_ok(&[]));
-    assert!(
-        plain.len() >= 2,
-        "the ordinary layout separates permissions"
-    );
+    assert!(plain.len() >= 2, "the ordinary layout separates permissions");
 
     for flag in ["-N", "--omagic", "-n", "--nmagic"] {
         let exe = t.link_ok(&[flag]);
@@ -361,30 +253,15 @@ fn omagic_and_nmagic_produce_one_compact_segment() {
         let r = run(&exe);
         assert_eq!(r.status.code(), Some(0), "{flag}: the program did not run");
         let hdrs = readelf_stdout(&["-lW"], &exe);
-        let load = hdrs
-            .lines()
-            .find(|l| l.trim_start().starts_with("LOAD"))
-            .unwrap();
+        let load = hdrs.lines().find(|l| l.trim_start().starts_with("LOAD")).unwrap();
         assert!(load.contains("RWE"), "{flag}: {load}");
-        assert!(
-            load.trim_end().ends_with("0x1"),
-            "{flag} must not claim page alignment: {load}"
-        );
+        assert!(load.trim_end().ends_with("0x1"), "{flag} must not claim page alignment: {load}");
     }
     // -n keeps data on its own page inside that segment; -N does not, which
     // is the whole difference between them.
-    let (nmagic, omagic) = (
-        load_segments(&t.link_ok(&["-n"])),
-        load_segments(&t.link_ok(&["-N"])),
-    );
-    assert!(
-        nmagic[0].3 > omagic[0].3,
-        "-n should be the larger image: {nmagic:x?} vs {omagic:x?}"
-    );
-    assert!(
-        omagic[0].3 < 0x1000,
-        "-N should pack the image: {omagic:x?}"
-    );
+    let (nmagic, omagic) = (load_segments(&t.link_ok(&["-n"])), load_segments(&t.link_ok(&["-N"])));
+    assert!(nmagic[0].3 > omagic[0].3, "-n should be the larger image: {nmagic:x?} vs {omagic:x?}");
+    assert!(omagic[0].3 < 0x1000, "-N should pack the image: {omagic:x?}");
 }
 
 /// `--` ends the options: what follows is a file even if it starts with a
@@ -414,19 +291,9 @@ fn end_of_options_and_group_flag() {
     let src = t2.path("g.c");
     std::fs::write(&src, "int gfn(void){return 1;}\n").unwrap();
     let so = t2.path("g.so");
-    output_ok(
-        with_bald("gcc", &t2)
-            .args(["-shared", "-fPIC", "-o"])
-            .arg(&so)
-            .arg(&src)
-            .arg("-Wl,-Bgroup"),
-        "gcc",
-    );
+    output_ok(with_bald("gcc", &t2).args(["-shared", "-fPIC", "-o"]).arg(&so).arg(&src).arg("-Wl,-Bgroup"), "gcc");
     let d = readelf_stdout(&["-dW"], &so);
-    assert!(
-        d.contains("GROUP"),
-        "-Bgroup did not reach DT_FLAGS_1:\n{d}"
-    );
+    assert!(d.contains("GROUP"), "-Bgroup did not reach DT_FLAGS_1:\n{d}");
 }
 
 /// lld's `--print-icf-sections`, `--keep-unique`, `--no-rosegment` and
@@ -449,36 +316,25 @@ fn icf_reporting_keep_unique_and_segment_shaping() {
     assert_success(&out);
     let report = String::from_utf8_lossy(&out.stdout).to_string();
     assert!(report.contains("selected section"), "{report}");
-    assert!(
-        report.contains(".text.twin_a") && report.contains(".text.twin_b"),
-        "the twins did not fold:\n{report}"
-    );
+    assert!(report.contains(".text.twin_a") && report.contains(".text.twin_b"), "the twins did not fold:\n{report}");
     assert_eq!(run(&exe).status.code(), Some(0));
 
     // --keep-unique holds one of them back.
     let (_, out) = t.link(&["--icf=all", "--print-icf-sections", "--keep-unique=twin_b"]);
     assert_success(&out);
     let report = String::from_utf8_lossy(&out.stdout);
-    assert!(
-        !report.contains("twin_b"),
-        "--keep-unique did not keep it: {report}"
-    );
+    assert!(!report.contains("twin_b"), "--keep-unique did not keep it: {report}");
 
     // Segment shaping needs read-only data to form a separate R segment.
     t.compile("shaping.s", ".section .rodata\n.long 1\n", &[]);
     let plain = load_segments(&t.link_ok(&[]));
     let merged = load_segments(&t.link_ok(&["--no-rosegment"]));
-    assert!(
-        merged.len() < plain.len(),
-        "--no-rosegment did not merge anything: {plain:x?} -> {merged:x?}"
-    );
+    assert!(merged.len() < plain.len(), "--no-rosegment did not merge anything: {plain:x?} -> {merged:x?}");
     let exe = t.link_ok(&["--spare-program-headers=3"]);
     assert_eq!(run(&exe).status.code(), Some(0));
     let text = readelf_stdout(&["-lW"], &exe);
     assert_eq!(
-        text.lines()
-            .filter(|l| l.trim_start().starts_with("NULL"))
-            .count(),
+        text.lines().filter(|l| l.trim_start().starts_with("NULL")).count(),
         3,
         "no room left for a post-link tool:\n{text}"
     );
@@ -491,11 +347,7 @@ fn excessive_spare_program_headers_are_rejected() {
         return;
     }
     let mut t = TestDir::new();
-    t.compile(
-        "start.s",
-        ".globl _start\n_start:\n mov $60, %eax\n xor %edi, %edi\n syscall\n",
-        &[],
-    );
+    t.compile("start.s", ".globl _start\n_start:\n mov $60, %eax\n xor %edi, %edi\n syscall\n", &[]);
     for count in [u16::MAX as u64, u64::MAX] {
         let (_, out) = t.link(&["--no-fork", &format!("--spare-program-headers={count}")]);
         assert!(!out.status.success(), "count {count} unexpectedly linked");
@@ -547,27 +399,15 @@ fn link_order_sections_follow_what_they_describe() {
         assert!(table.len() >= 3, "no table in the output: {table:x?}");
         let mut sorted = table.clone();
         sorted.sort();
-        assert_eq!(
-            table, sorted,
-            "the entries do not follow the functions ({args:?}): {table:x?}"
-        );
+        assert_eq!(table, sorted, "the entries do not follow the functions ({args:?}): {table:x?}");
         // And the header says what it is, pointing at the section it
         // describes — as ld's does.
         let text = readelf_stdout(&["-SW"], &exe);
-        let row = text
-            .lines()
-            .find(|l| l.contains("__patchable_function_entries"))
-            .expect("no such section");
+        let row = text.lines().find(|l| l.contains("__patchable_function_entries")).expect("no such section");
         assert!(row.contains("WAL"), "SHF_LINK_ORDER was dropped: {row}");
         let link: usize = row.split_whitespace().nth_back(2).unwrap().parse().unwrap();
-        let target = text
-            .lines()
-            .find(|l| l.trim_start().starts_with(&format!("[{link:2}]")))
-            .unwrap_or_default();
-        assert!(
-            target.contains(".text"),
-            "sh_link does not name .text: {target}"
-        );
+        let target = text.lines().find(|l| l.trim_start().starts_with(&format!("[{link:2}]"))).unwrap_or_default();
+        assert!(target.contains(".text"), "sh_link does not name .text: {target}");
     }
 }
 
@@ -589,45 +429,29 @@ fn excluded_sections_are_dropped_and_warnings_delivered() {
          .text\n.globl oldfunc\noldfunc: ret\n",
         &[],
     );
-    t.compile(
-        "use.s",
-        ".globl _start\n_start:\n call oldfunc\n mov $60, %eax\n xor %edi, %edi\n syscall\n",
-        &[],
-    );
+    t.compile("use.s", ".globl _start\n_start:\n call oldfunc\n mov $60, %eax\n xor %edi, %edi\n syscall\n", &[]);
 
     let (exe, out) = t.link(&[lib.to_str().unwrap()]);
     let stderr = assert_success(&out);
     assert_eq!(run(&exe).status.code(), Some(0));
-    assert!(
-        stderr.contains("oldfunc is deprecated"),
-        "the warning was not delivered: {stderr}"
-    );
+    assert!(stderr.contains("oldfunc is deprecated"), "the warning was not delivered: {stderr}");
     let names = section_names(&exe);
     assert!(!names.iter().any(|n| n == ".excluded"), "{names:?}");
-    assert!(
-        !names.iter().any(|n| n.starts_with(".gnu.warning")),
-        "{names:?}"
-    );
+    assert!(!names.iter().any(|n| n.starts_with(".gnu.warning")), "{names:?}");
 
     // A link that does not reference the symbol hears nothing.
     let mut t2 = TestDir::new();
     t2.compile("q.s", ".globl _start\n_start:\n ret\n", &[]);
     let (_, out) = t2.link(&[lib.to_str().unwrap()]);
     let stderr = assert_success(&out);
-    assert!(
-        !stderr.contains("deprecated"),
-        "warned about a symbol nobody referenced: {stderr}"
-    );
+    assert!(!stderr.contains("deprecated"), "warned about a symbol nobody referenced: {stderr}");
 
     // A relocatable output keeps both for the link that consumes it.
     let obj = t.path("rel.o");
     bald_relocatable(&obj, &[lib]);
     let names = section_names(&obj);
     assert!(names.iter().any(|n| n == ".excluded"), "{names:?}");
-    assert!(
-        names.iter().any(|n| n == ".gnu.warning.oldfunc"),
-        "{names:?}"
-    );
+    assert!(names.iter().any(|n| n == ".gnu.warning.oldfunc"), "{names:?}");
 }
 
 /// `.gnu.linkonce.*`: the first section of a name wins and the rest are
@@ -650,19 +474,12 @@ fn gnu_linkonce_sections_deduplicate_by_name() {
             &[],
         )
     });
-    t.compile(
-        "main.s",
-        ".globl _start\n_start:\n call dup_fn\n mov %eax, %edi\n mov $60, %eax\n syscall\n",
-        &[],
-    );
+    t.compile("main.s", ".globl _start\n_start:\n call dup_fn\n mov %eax, %edi\n mov $60, %eax\n syscall\n", &[]);
     let exe = t.link_ok(&[one.to_str().unwrap(), two.to_str().unwrap()]);
     assert_eq!(run(&exe).status.code(), Some(11));
     // As in ld's default script, `.gnu.linkonce.t.*` joins .text.
     let secs = section_table(&exe);
-    assert!(
-        !secs.iter().any(|(n, _, _)| n.starts_with(".gnu.linkonce")),
-        "{secs:?}"
-    );
+    assert!(!secs.iter().any(|(n, _, _)| n.starts_with(".gnu.linkonce")), "{secs:?}");
 }
 
 /// A legacy `.ctors` constructor runs: as in ld, `.ctors` is folded into
@@ -685,22 +502,12 @@ fn legacy_ctors_entries_run() {
     )
     .unwrap();
     let exe = t.path("c.out");
-    output_ok(
-        with_bald("gcc", &t).args(["-O1", "-o"]).arg(&exe).arg(&src),
-        "gcc",
-    );
+    output_ok(with_bald("gcc", &t).args(["-O1", "-o"]).arg(&exe).arg(&src), "gcc");
     let r = run(&exe);
-    assert_eq!(
-        String::from_utf8_lossy(&r.stdout),
-        "legacy ran\nmain\n",
-        "the .ctors entry did not run"
-    );
+    assert_eq!(String::from_utf8_lossy(&r.stdout), "legacy ran\nmain\n", "the .ctors entry did not run");
     let text = readelf_stdout(&["-SW"], &exe);
     assert!(!text.contains(".ctors"), "{text}");
-    let row = text
-        .lines()
-        .find(|l| l.contains(".init_array"))
-        .expect("no .init_array");
+    let row = text.lines().find(|l| l.contains(".init_array")).expect("no .init_array");
     assert!(row.contains("INIT_ARRAY"), "{row}");
 }
 
@@ -732,37 +539,19 @@ fn legacy_constructor_and_destructor_contributions_reverse_their_entries() {
                 vec!["-pie", "-Wl,--no-apply-dynamic-relocs"],
                 vec!["-pie", "-Wl,--emit-relocs"],
             ] {
-                let expected = if section.starts_with(".ctors") {
-                    "second\nfirst\nmain\n"
-                } else {
-                    "main\nfirst\nsecond\n"
-                };
+                let expected =
+                    if section.starts_with(".ctors") { "second\nfirst\nmain\n" } else { "main\nfirst\nsecond\n" };
                 let reference = t.path("reference");
                 output_ok(
-                    Command::new("gcc")
-                        .arg(input)
-                        .args(&flags[..1])
-                        .arg("-o")
-                        .arg(&reference),
+                    Command::new("gcc").arg(input).args(&flags[..1]).arg("-o").arg(&reference),
                     "GNU reference link",
                 );
                 assert_eq!(String::from_utf8_lossy(&run(&reference).stdout), expected);
                 let exe = t.path("legacy");
-                output_ok(
-                    with_bald("gcc", &t)
-                        .arg(input)
-                        .args(&flags)
-                        .arg("-o")
-                        .arg(&exe),
-                    "Bald legacy link",
-                );
+                output_ok(with_bald("gcc", &t).arg(input).args(&flags).arg("-o").arg(&exe), "Bald legacy link");
                 let output = run(&exe);
                 assert!(output.status.success(), "{section} {flags:?}: {output:?}");
-                assert_eq!(
-                    String::from_utf8_lossy(&output.stdout),
-                    expected,
-                    "{section} {flags:?}"
-                );
+                assert_eq!(String::from_utf8_lossy(&output.stdout), expected, "{section} {flags:?}");
                 if flags.contains(&"-Wl,--emit-relocs") {
                     let relocs = readelf_stdout(&["-rW"], &exe);
                     let symbol = |name| symbol_value(&exe, name).unwrap();
@@ -794,17 +583,14 @@ fn legacy_arrays_in_shared_libraries_reverse_symbolic_relocation_sites() {
         return;
     }
     let mut t = TestDir::new();
-    let client = t.compile("loader.c", "#include <dlfcn.h>\n#include <stdio.h>\n\
-        int main(int argc, char **argv){ if(!dlopen(argv[1], RTLD_NOW)) return 1; puts(\"main\"); return 0; }\n", &[]);
-    let loader = t.path("loader");
-    output_ok(
-        Command::new("gcc")
-            .arg(&client)
-            .arg("-ldl")
-            .arg("-o")
-            .arg(&loader),
-        "loader link",
+    let client = t.compile(
+        "loader.c",
+        "#include <dlfcn.h>\n#include <stdio.h>\n\
+        int main(int argc, char **argv){ if(!dlopen(argv[1], RTLD_NOW)) return 1; puts(\"main\"); return 0; }\n",
+        &[],
     );
+    let loader = t.path("loader");
+    output_ok(Command::new("gcc").arg(&client).arg("-ldl").arg("-o").arg(&loader), "loader link");
     for section in [".ctors", ".dtors"] {
         let object = t.compile("shared_legacy.c", &format!(
             "#include <stdio.h>\n\
@@ -812,24 +598,11 @@ fn legacy_arrays_in_shared_libraries_reverse_symbolic_relocation_sites() {
              void second(void){{ puts(\"second\"); }}\n\
              void (*const entries[])(void) __attribute__((section(\"{section}\"), used, aligned(8))) = {{first,second}};\n"
         ), &["-fPIC", "-O1"]);
-        let expected = if section == ".ctors" {
-            "second\nfirst\nmain\n"
-        } else {
-            "main\nfirst\nsecond\n"
-        };
-        for flags in [
-            vec![],
-            vec!["-Wl,--no-apply-dynamic-relocs"],
-            vec!["-Wl,--emit-relocs"],
-        ] {
+        let expected = if section == ".ctors" { "second\nfirst\nmain\n" } else { "main\nfirst\nsecond\n" };
+        for flags in [vec![], vec!["-Wl,--no-apply-dynamic-relocs"], vec!["-Wl,--emit-relocs"]] {
             let library = t.path("libshared_legacy.so");
             output_ok(
-                with_bald("gcc", &t)
-                    .arg("-shared")
-                    .arg(&object)
-                    .args(&flags)
-                    .arg("-o")
-                    .arg(&library),
+                with_bald("gcc", &t).arg("-shared").arg(&object).args(&flags).arg("-o").arg(&library),
                 "shared legacy link",
             );
             let relocations = readelf_stdout(&["-rW"], &library);
@@ -839,11 +612,7 @@ fn legacy_arrays_in_shared_libraries_reverse_symbolic_relocation_sites() {
             );
             let output = Command::new(&loader).arg(&library).output().unwrap();
             assert!(output.status.success(), "{output:?}");
-            assert_eq!(
-                String::from_utf8_lossy(&output.stdout),
-                expected,
-                "{section} {flags:?}"
-            );
+            assert_eq!(String::from_utf8_lossy(&output.stdout), expected, "{section} {flags:?}");
         }
     }
 }
@@ -867,37 +636,24 @@ fn symbol_ordering_file_places_the_named_sections_first() {
     );
     let plain = t.link_ok(&[]);
     let addr = |exe: &Path, name: &str| symbol_value(exe, name).unwrap();
-    assert!(
-        addr(&plain, "fn_a") < addr(&plain, "fn_b"),
-        "expected input order"
-    );
+    assert!(addr(&plain, "fn_a") < addr(&plain, "fn_b"), "expected input order");
 
     let list = t.path("order.txt");
     std::fs::write(&list, "# hot first\nfn_c\nfn_a\nfn_b\n").unwrap();
     let ordered = t.link_ok(&[&format!("--symbol-ordering-file={}", list.display())]);
     assert_eq!(run(&ordered).status.code(), Some(0));
-    let (a, b, c) = (
-        addr(&ordered, "fn_a"),
-        addr(&ordered, "fn_b"),
-        addr(&ordered, "fn_c"),
-    );
+    let (a, b, c) = (addr(&ordered, "fn_a"), addr(&ordered, "fn_b"), addr(&ordered, "fn_c"));
     assert!(c < a && a < b, "wrong order: c={c:#x} a={a:#x} b={b:#x}");
 
     // A name nothing defines is reported when asked about, and ignored
     // otherwise.
     std::fs::write(&list, "fn_c\nnot_a_symbol\n").unwrap();
-    let (_, out) = t.link(&[
-        &format!("--symbol-ordering-file={}", list.display()),
-        "--warn-symbol-ordering",
-    ]);
+    let (_, out) = t.link(&[&format!("--symbol-ordering-file={}", list.display()), "--warn-symbol-ordering"]);
     let stderr = assert_success(&out);
     assert!(stderr.contains("not_a_symbol"), "{stderr}");
     let (_, out) = t.link(&[&format!("--symbol-ordering-file={}", list.display())]);
     let stderr = String::from_utf8_lossy(&out.stderr);
-    assert!(
-        !stderr.contains("not_a_symbol"),
-        "silent unless asked: {stderr}"
-    );
+    assert!(!stderr.contains("not_a_symbol"), "silent unless asked: {stderr}");
 }
 
 /// `--start-lib`/`--end-lib`: objects that join the link only if they
@@ -910,11 +666,7 @@ fn start_lib_objects_are_taken_only_when_needed() {
     }
     let mut t = TestDir::new();
     let used = t.obj("used.c", "int helper(void){ return 5; }\n", &["-fno-pic"]);
-    let unused = t.obj(
-        "unused.c",
-        "int never_called(void){ return 6; }\nint unused_global = 42;\n",
-        &["-fno-pic"],
-    );
+    let unused = t.obj("unused.c", "int never_called(void){ return 6; }\nint unused_global = 42;\n", &["-fno-pic"]);
     t.compile(
         "m.c",
         "extern int helper(void);\n\
@@ -922,23 +674,11 @@ fn start_lib_objects_are_taken_only_when_needed() {
                             :: \"r\"(helper()) : \"edi\",\"eax\"); }\n",
         &["-O1", "-fno-pic", "-fno-asynchronous-unwind-tables"],
     );
-    let exe = t.link_ok(&[
-        "--start-lib",
-        used.to_str().unwrap(),
-        unused.to_str().unwrap(),
-        "--end-lib",
-    ]);
-    assert_eq!(
-        run(&exe).status.code(),
-        Some(5),
-        "the needed object was not taken"
-    );
+    let exe = t.link_ok(&["--start-lib", used.to_str().unwrap(), unused.to_str().unwrap(), "--end-lib"]);
+    assert_eq!(run(&exe).status.code(), Some(5), "the needed object was not taken");
     let names = static_symbol_names(&exe);
     assert!(names.iter().any(|n| n == "helper"), "{names:?}");
-    assert!(
-        !names.iter().any(|n| n == "never_called"),
-        "an unreferenced --start-lib object was linked in: {names:?}"
-    );
+    assert!(!names.iter().any(|n| n == "never_called"), "an unreferenced --start-lib object was linked in: {names:?}");
 
     // --whole-archive applies to archives only: the objects stay lazy, as
     // in ld.lld 23 (`lazy` is set for objects whatever --whole-archive
@@ -957,21 +697,14 @@ fn start_lib_objects_are_taken_only_when_needed() {
     assert!(!names.iter().any(|n| n == "never_called"), "{names:?}");
     let reference = t.path("whole-lld");
     let mut lld = bald_test_support_lld::reference_lld(bald_test_support_lld::Flavor::LdLld);
-    output_ok(
-        lld.args(&t.objects).args(whole).arg("-o").arg(&reference),
-        "ld.lld",
-    );
+    output_ok(lld.args(&t.objects).args(whole).arg("-o").arg(&reference), "ld.lld");
     let names = static_symbol_names(&reference);
     assert!(!names.iter().any(|n| n == "never_called"), "{names:?}");
 
     // A linker script's objects there stay lazy too, as in lld: bald
     // linked them all.
     let script = t.path("lazy.ld");
-    std::fs::write(
-        &script,
-        format!("INPUT({} {})\n", used.display(), unused.display()),
-    )
-    .unwrap();
+    std::fs::write(&script, format!("INPUT({} {})\n", used.display(), unused.display())).unwrap();
     let exe = t.link_ok(&["--start-lib", script.to_str().unwrap(), "--end-lib"]);
     assert_eq!(run(&exe).status.code(), Some(5));
     let names = static_symbol_names(&exe);
@@ -1001,13 +734,7 @@ fn start_lib_objects_are_taken_only_when_needed() {
     let dir = t.path("");
     for args in [
         vec!["--start-lib", archive.to_str().unwrap(), "--end-lib"],
-        vec![
-            "-L",
-            dir.to_str().unwrap(),
-            "--start-lib",
-            "-lhelper",
-            "--end-lib",
-        ],
+        vec!["-L", dir.to_str().unwrap(), "--start-lib", "-lhelper", "--end-lib"],
     ] {
         let exe = t.link_ok(&args);
         assert_eq!(run(&exe).status.code(), Some(5), "{args:?}");
@@ -1045,29 +772,11 @@ fn ld_lld_refuses_misplaced_start_lib_brackets() {
     let lib = lib.to_str().unwrap();
     let cases: [(&[&str], &str); 4] = [
         (
-            &[
-                "--start-group",
-                "--start-lib",
-                lib,
-                "--end-lib",
-                "--end-group",
-            ],
+            &["--start-group", "--start-lib", lib, "--end-lib", "--end-group"],
             "may not nest --start-lib in --start-group",
         ),
-        (
-            &[
-                "--start-lib",
-                "--start-group",
-                lib,
-                "--end-group",
-                "--end-lib",
-            ],
-            "nested --start-group",
-        ),
-        (
-            &["--start-lib", "--start-lib", lib, "--end-lib", "--end-lib"],
-            "nested --start-lib",
-        ),
+        (&["--start-lib", "--start-group", lib, "--end-group", "--end-lib"], "nested --start-group"),
+        (&["--start-lib", "--start-lib", lib, "--end-lib", "--end-lib"], "nested --start-lib"),
         (&[lib, "--end-lib"], "stray --end-lib"),
     ];
     for (args, message) in cases {
@@ -1079,31 +788,14 @@ fn ld_lld_refuses_misplaced_start_lib_brackets() {
             .output()
             .unwrap();
         assert!(!reference.status.success(), "ld.lld linked {args:?}");
-        let out = Command::new(&bald_lld)
-            .args(&t.objects)
-            .args(args)
-            .arg("-o")
-            .arg(t.path("bald.out"))
-            .output()
-            .unwrap();
+        let out =
+            Command::new(&bald_lld).args(&t.objects).args(args).arg("-o").arg(t.path("bald.out")).output().unwrap();
         let stderr = String::from_utf8_lossy(&out.stderr);
-        assert!(
-            !out.status.success() && stderr.contains(message),
-            "{args:?}: {stderr}"
-        );
-        assert!(
-            String::from_utf8_lossy(&reference.stderr).contains(message),
-            "{args:?}"
-        );
+        assert!(!out.status.success() && stderr.contains(message), "{args:?}: {stderr}");
+        assert!(String::from_utf8_lossy(&reference.stderr).contains(message), "{args:?}");
     }
     // The GNU-style driver has no such rule.
-    t.link_ok(&[
-        "--start-group",
-        "--start-lib",
-        lib,
-        "--end-lib",
-        "--end-group",
-    ]);
+    t.link_ok(&["--start-group", "--start-lib", lib, "--end-lib", "--end-group"]);
 }
 
 /// `--unique=PATTERN`: every input section matching the pattern gets an
@@ -1120,11 +812,7 @@ fn unique_pattern_keeps_matching_sections_apart() {
     t.compile("b.s", ".section .mine,\"a\",@progbits\n.quad 2\n", &[]);
 
     let merged = section_table(&t.link_ok(&["-e", "_start"]));
-    assert_eq!(
-        merged.iter().filter(|(n, _, _)| n == ".mine").count(),
-        1,
-        "by default the two .mine sections are one"
-    );
+    assert_eq!(merged.iter().filter(|(n, _, _)| n == ".mine").count(), 1, "by default the two .mine sections are one");
 
     let split = section_table(&t.link_ok(&["-e", "_start", "--unique=.mine"]));
     let mine: Vec<_> = split.iter().filter(|(n, _, _)| n == ".mine").collect();
@@ -1158,11 +846,8 @@ fn orphan_handling_discard_drops_what_the_script_did_not_name() {
         &["-g", "-fno-pic", "-fno-asynchronous-unwind-tables"],
     );
     let script = t.path("d.ld");
-    std::fs::write(
-        &script,
-        "SECTIONS {\n  . = 0x400000;\n  .text : { *(.text*) }\n  .data : { *(.data*) }\n}\n",
-    )
-    .unwrap();
+    std::fs::write(&script, "SECTIONS {\n  . = 0x400000;\n  .text : { *(.text*) }\n  .data : { *(.data*) }\n}\n")
+        .unwrap();
     let sc = script.to_str().unwrap().to_string();
 
     let kept = section_names(&t.link_ok(&["-T", &sc]));
@@ -1178,10 +863,7 @@ fn orphan_handling_discard_drops_what_the_script_did_not_name() {
     assert!(!left.iter().any(|n| n.starts_with(".debug")), "{left:?}");
     // What the script did name, and the linker's own tables, stay.
     for name in [".text", ".data", ".symtab", ".strtab", ".shstrtab"] {
-        assert!(
-            left.iter().any(|n| n == name),
-            "{name} is missing: {left:?}"
-        );
+        assert!(left.iter().any(|n| n == name), "{name} is missing: {left:?}");
     }
 
     // Without a SECTIONS script there are no orphans to report.
@@ -1214,11 +896,7 @@ fn reverse_and_shuffle_sections_change_order_but_not_the_program() {
     let input_order = order(&plain);
 
     let reversed = t.link_ok(&["--reverse-sections"]);
-    assert_eq!(
-        run(&reversed).status.code(),
-        Some(0),
-        "the reversed image did not run"
-    );
+    assert_eq!(run(&reversed).status.code(), Some(0), "the reversed image did not run");
     let mut want = input_order;
     want.reverse();
     assert_eq!(order(&reversed), want);
@@ -1227,11 +905,7 @@ fn reverse_and_shuffle_sections_change_order_but_not_the_program() {
     let a = t.link_ok(&["--shuffle-sections=7"]);
     assert_eq!(run(&a).status.code(), Some(0));
     let b = t.link_ok(&["--shuffle-sections=7"]);
-    assert_eq!(
-        order(&a),
-        order(&b),
-        "the same seed must give the same link"
-    );
+    assert_eq!(order(&a), order(&b), "the same seed must give the same link");
     // ...and varies the order: two seeds may agree by chance, five should not.
     let mut orders = vec![order(&a)];
     for seed in [1u32, 2, 3, 99] {
@@ -1239,10 +913,7 @@ fn reverse_and_shuffle_sections_change_order_but_not_the_program() {
         assert_eq!(run(&exe).status.code(), Some(0), "seed {seed} did not run");
         orders.push(order(&exe));
     }
-    assert!(
-        orders.iter().any(|o| *o != orders[0]),
-        "every seed gave the same order: {orders:?}"
-    );
+    assert!(orders.iter().any(|o| *o != orders[0]), "every seed gave the same order: {orders:?}");
 }
 
 /// lld's `--shuffle-sections=GLOB=SEED`: only the sections the glob names
@@ -1305,16 +976,11 @@ fn compress_sections_compresses_what_the_glob_names() {
         &["-g", "-fno-pic", "-fno-asynchronous-unwind-tables"],
     );
     // A non-alloc section big enough that compressing it pays.
-    let big = format!(
-        ".section .mynote,\"\",@progbits\n.ascii \"{}\"\n",
-        "A".repeat(4000)
-    );
+    let big = format!(".section .mynote,\"\",@progbits\n.ascii \"{}\"\n", "A".repeat(4000));
     t.compile("big.s", &big, &[]);
 
     let raw = section_table(&t.link_ok(&[]));
-    let size_of = |secs: &[(String, u64, u64)], name: &str| {
-        secs.iter().find(|(n, _, _)| n == name).map(|(_, _, s)| *s)
-    };
+    let size_of = |secs: &[(String, u64, u64)], name: &str| secs.iter().find(|(n, _, _)| n == name).map(|(_, _, s)| *s);
     assert_eq!(size_of(&raw, ".mynote"), Some(4000));
 
     let exe = t.link_ok(&["--compress-sections=.mynote=zlib"]);
@@ -1327,10 +993,7 @@ fn compress_sections_compresses_what_the_glob_names() {
     assert!(row.contains(" C "), "SHF_COMPRESSED is not set: {row}");
 
     // The last matching rule wins.
-    let exe = t.link_ok(&[
-        "--compress-debug-sections=zlib",
-        "--compress-sections=.debug_info=none",
-    ]);
+    let exe = t.link_ok(&["--compress-debug-sections=zlib", "--compress-sections=.debug_info=none"]);
     let secs = section_table(&exe);
     let info = size_of(&secs, ".debug_info").unwrap();
     let raw_info = size_of(&raw, ".debug_info").unwrap();
@@ -1357,11 +1020,7 @@ fn script_body_can_move_the_location_counter() {
         return;
     }
     let mut t = TestDir::new();
-    t.compile(
-        "m.c",
-        "int d = 5;\nvoid _start(void){}\n",
-        &["-fno-pic", "-fno-asynchronous-unwind-tables"],
-    );
+    t.compile("m.c", "int d = 5;\nvoid _start(void){}\n", &["-fno-pic", "-fno-asynchronous-unwind-tables"]);
     let script = t.path("dot.ld");
     std::fs::write(
         &script,
@@ -1384,33 +1043,14 @@ fn script_body_can_move_the_location_counter() {
     let reserved = ((at("text_size") / 8) + 1) * 4;
     assert_eq!(at("lookup_end") - at("lookup"), reserved);
     let secs = section_table(&exe);
-    let lookup = secs
-        .iter()
-        .find(|(n, _, _)| n == ".lookup")
-        .expect("the reservation made no section");
+    let lookup = secs.iter().find(|(n, _, _)| n == ".lookup").expect("the reservation made no section");
     assert_eq!(lookup.2, reserved);
 
     // ld agrees, symbol for symbol.
     let gnu = t.path("dot.gnu");
-    output_ok(
-        Command::new("ld")
-            .args(["-T", &sc, "-e", "_start", "-o"])
-            .arg(&gnu)
-            .args(&t.objects),
-        "ld",
-    );
-    for name in [
-        "stack_start",
-        "stack_end",
-        "lookup",
-        "lookup_end",
-        "text_size",
-    ] {
-        assert_eq!(
-            symbol_value(&exe, name),
-            symbol_value(&gnu, name),
-            "{name} differs from ld's"
-        );
+    output_ok(Command::new("ld").args(["-T", &sc, "-e", "_start", "-o"]).arg(&gnu).args(&t.objects), "ld");
+    for name in ["stack_start", "stack_end", "lookup", "lookup_end", "text_size"] {
+        assert_eq!(symbol_value(&exe, name), symbol_value(&gnu, name), "{name} differs from ld's");
     }
 }
 
@@ -1430,11 +1070,7 @@ fn linker_defined_symbols_belong_to_their_section() {
     t.compile(
         "s.c",
         "int d = 5;\nvoid _start(void){}\n",
-        &[
-            "-fno-pic",
-            "-fcf-protection=none",
-            "-fno-asynchronous-unwind-tables",
-        ],
+        &["-fno-pic", "-fcf-protection=none", "-fno-asynchronous-unwind-tables"],
     );
     let script = t.path("sym.ld");
     std::fs::write(
@@ -1454,13 +1090,7 @@ fn linker_defined_symbols_belong_to_their_section() {
     let sc = script.to_str().unwrap().to_string();
     let exe = t.link_ok(&["-T", &sc, "-e", "_start"]);
     let gnu = t.path("sym.gnu");
-    output_ok(
-        Command::new("ld")
-            .args(["-T", &sc, "-e", "_start", "-o"])
-            .arg(&gnu)
-            .args(&t.objects),
-        "ld",
-    );
+    output_ok(Command::new("ld").args(["-T", &sc, "-e", "_start", "-o"]).arg(&gnu).args(&t.objects), "ld");
 
     // `nm`'s letter is the section class: T text, D data, A absolute.
     let classes = |exe: &Path| -> Vec<String> {
@@ -1468,17 +1098,9 @@ fn linker_defined_symbols_belong_to_their_section() {
         let mut v: Vec<String> = String::from_utf8_lossy(&out.stdout)
             .lines()
             .filter(|l| {
-                [
-                    "before_text",
-                    "inside_text",
-                    "end_text",
-                    "after_text",
-                    "inside_data",
-                    "after_data",
-                    "abs_sym",
-                ]
-                .iter()
-                .any(|n| l.ends_with(n))
+                ["before_text", "inside_text", "end_text", "after_text", "inside_data", "after_data", "abs_sym"]
+                    .iter()
+                    .any(|n| l.ends_with(n))
             })
             .map(|l| {
                 let f: Vec<&str> = l.split_whitespace().collect();
@@ -1488,16 +1110,8 @@ fn linker_defined_symbols_belong_to_their_section() {
         v.sort();
         v
     };
-    assert_eq!(
-        classes(&exe),
-        classes(&gnu),
-        "symbol sections differ from ld's"
-    );
-    assert!(
-        classes(&exe).iter().any(|s| s == "A abs_sym"),
-        "{:?}",
-        classes(&exe)
-    );
+    assert_eq!(classes(&exe), classes(&gnu), "symbol sections differ from ld's");
+    assert!(classes(&exe).iter().any(|s| s == "A abs_sym"), "{:?}", classes(&exe));
 }
 
 /// Padding between functions is no-ops, not zeroes, so a disassembler such
@@ -1517,25 +1131,15 @@ fn code_padding_is_nops() {
         FUNCTION_SECTIONS,
     );
     let exe = t.link_ok(&["-e", "_start"]);
-    let out = Command::new("objdump")
-        .args(["-d"])
-        .arg(&exe)
-        .output()
-        .unwrap();
+    let out = Command::new("objdump").args(["-d"]).arg(&exe).output().unwrap();
     let text = String::from_utf8_lossy(&out.stdout);
     assert!(text.contains("nop"), "no padding no-ops in:\n{text}");
     // A zero pair decodes as `add %al,(%rax)`.
-    assert!(
-        !text.contains("add    %al,(%rax)"),
-        "zero padding left in an executable section:\n{text}"
-    );
+    assert!(!text.contains("add    %al,(%rax)"), "zero padding left in an executable section:\n{text}");
 
     // The same between merged `.text` sections of a relocatable output.
     let mut t2 = TestDir::new();
-    for (name, body) in [
-        ("a.c", "int a(void){return 1;}"),
-        ("b.c", "int b(void){return 2;}"),
-    ] {
+    for (name, body) in [("a.c", "int a(void){return 1;}"), ("b.c", "int b(void){return 2;}")] {
         t2.compile(
             name,
             &format!("__attribute__((aligned(64))) {body}\n"),
@@ -1544,16 +1148,9 @@ fn code_padding_is_nops() {
     }
     let obj = t2.path("rel.o");
     bald_relocatable(&obj, &t2.objects);
-    let out = Command::new("objdump")
-        .args(["-d"])
-        .arg(&obj)
-        .output()
-        .unwrap();
+    let out = Command::new("objdump").args(["-d"]).arg(&obj).output().unwrap();
     let text = String::from_utf8_lossy(&out.stdout);
-    assert!(
-        text.contains("nop"),
-        "no padding no-ops in the -r output:\n{text}"
-    );
+    assert!(text.contains("nop"), "no padding no-ops in the -r output:\n{text}");
 }
 
 #[test]
@@ -1563,11 +1160,7 @@ fn mllvm_options_do_not_change_non_lto_elf_links() {
         return;
     }
     let mut t = TestDir::new();
-    let object = t.compile(
-        "start.s",
-        ".text\n.globl _start\n_start:\n xor %edi,%edi\n mov $60,%eax\n syscall\n",
-        &[],
-    );
+    let object = t.compile("start.s", ".text\n.globl _start\n_start:\n xor %edi,%edi\n mov $60,%eax\n syscall\n", &[]);
     let output = t.path("out");
     let link = |options: &[&str]| {
         Command::new(env!("CARGO_BIN_EXE_bald"))
@@ -1588,11 +1181,7 @@ fn mllvm_options_do_not_change_non_lto_elf_links() {
         vec!["--lto-O0"],
     ] {
         let result = link(&options);
-        assert!(
-            result.status.success(),
-            "{options:?}: {}",
-            String::from_utf8_lossy(&result.stderr)
-        );
+        assert!(result.status.success(), "{options:?}: {}", String::from_utf8_lossy(&result.stderr));
         assert_eq!(std::fs::read(&output).unwrap(), baseline);
         assert_eq!(run(&output).status.code(), Some(0));
     }
@@ -1646,11 +1235,7 @@ fn diagnostics_demangle_unless_asked_not_to() {
         return;
     }
     let mut t = TestDir::new();
-    t.compile(
-        "main.cc",
-        "namespace ns { int f(int); } int main() { return ns::f(1); }",
-        &[],
-    );
+    t.compile("main.cc", "namespace ns { int f(int); } int main() { return ns::f(1); }", &[]);
     let (_, output) = t.link(&[]);
     let error = String::from_utf8_lossy(&output.stderr);
     assert!(error.contains("ns::f(int)"), "{error}");
@@ -1680,10 +1265,7 @@ fn warn_common_and_sort_common_follow_ld() {
     assert!(output.status.success());
     let warnings = String::from_utf8_lossy(&output.stderr);
     assert!(warnings.contains("multiple common of `c1'"), "{warnings}");
-    assert!(
-        warnings.contains("common of `ov' overridden by definition"),
-        "{warnings}"
-    );
+    assert!(warnings.contains("common of `ov' overridden by definition"), "{warnings}");
     let exe = t.link_ok(&["--sort-common"]);
     assert!(nm_address(&exe, "big") < nm_address(&exe, "c1"));
     let exe = t.link_ok(&["--sort-common=ascending"]);
@@ -1703,27 +1285,13 @@ fn map_files_open_with_archive_members_like_gnu_ld() {
     let t = TestDir::new();
     let main = t.path("main.o");
     let member = t.path("fn.o");
-    std::fs::write(
-        t.path("main.c"),
-        "int f(void);\nint g(void) { return f(); }\n",
-    )
-    .unwrap();
+    std::fs::write(t.path("main.c"), "int f(void);\nint g(void) { return f(); }\n").unwrap();
     std::fs::write(t.path("fn.c"), "int f(void) { return 0; }\n").unwrap();
     for (source, object) in [("main.c", &main), ("fn.c", &member)] {
-        output_ok(
-            Command::new("cc")
-                .arg("-c")
-                .arg(t.path(source))
-                .arg("-o")
-                .arg(object),
-            "cc",
-        );
+        output_ok(Command::new("cc").arg("-c").arg(t.path(source)).arg("-o").arg(object), "cc");
     }
     let archive = t.path("libfn.a");
-    output_ok(
-        Command::new("ar").arg("rcs").arg(&archive).arg(&member),
-        "ar",
-    );
+    output_ok(Command::new("ar").arg("rcs").arg(&archive).arg(&member), "ar");
     let map = t.path("out.map");
     output_ok(
         Command::new(bald_test_support_base::bald_executable())
@@ -1737,17 +1305,11 @@ fn map_files_open_with_archive_members_like_gnu_ld() {
     );
     let text = std::fs::read_to_string(&map).unwrap();
     let lines: Vec<&str> = text.lines().collect();
-    assert_eq!(
-        lines[0],
-        "Archive member included to satisfy reference by file (symbol)"
-    );
+    assert_eq!(lines[0], "Archive member included to satisfy reference by file (symbol)");
     // A long member name goes on a line of its own, its reference indented
     // to column 30 on the next.
     let member_name = format!("{}(fn.o)", archive.display());
-    let at = lines
-        .iter()
-        .position(|l| *l == member_name)
-        .expect("member line");
+    let at = lines.iter().position(|l| *l == member_name).expect("member line");
     assert_eq!(lines[at + 1], format!("{:30}{} (f)", "", main.display()));
 }
 
@@ -1777,48 +1339,27 @@ fn omagic_links_no_relro_and_searches_only_archives() {
             .output()
             .unwrap(),
     );
-    t.compile(
-        "m.s",
-        ".globl _start\n.text\n_start: call val@PLT\nmov %eax, %edi\nmov $60, %eax\nsyscall\n",
-        &[],
-    );
+    t.compile("m.s", ".globl _start\n.text\n_start: call val@PLT\nmov %eax, %edi\nmov $60, %eax\nsyscall\n", &[]);
     let dir = t.path("");
     let lib_dir = format!("-L{}", dir.display());
     let (_, searched) = t.link(&["-N", &lib_dir, "-lv"]);
     let stderr = String::from_utf8_lossy(&searched.stderr);
-    assert!(
-        !searched.status.success() && stderr.contains("cannot find -lv"),
-        "{stderr}"
-    );
+    assert!(!searched.status.success() && stderr.contains("cannot find -lv"), "{stderr}");
     for flag in ["-N", "-n"] {
         // Named after it, the library is refused as under -Bstatic.
         let (_, refused) = t.link(&[flag, so.to_str().unwrap()]);
         let stderr = String::from_utf8_lossy(&refused.stderr);
-        assert!(
-            !refused.status.success() && stderr.contains("attempted static link"),
-            "{flag}: {stderr}"
-        );
-        let exe = t.link_ok(&[
-            "-dynamic-linker",
-            interp.to_str().unwrap(),
-            so.to_str().unwrap(),
-            flag,
-        ]);
+        assert!(!refused.status.success() && stderr.contains("attempted static link"), "{flag}: {stderr}");
+        let exe = t.link_ok(&["-dynamic-linker", interp.to_str().unwrap(), so.to_str().unwrap(), flag]);
         let headers = readelf_stdout(&["-lW"], &exe);
         assert!(!headers.contains("GNU_RELRO"), "{flag}:\n{headers}");
-        let status = Command::new(&exe)
-            .env("LD_LIBRARY_PATH", &dir)
-            .status()
-            .unwrap();
+        let status = Command::new(&exe).env("LD_LIBRARY_PATH", &dir).status().unwrap();
         assert_eq!(status.code(), Some(7), "{flag}: the program did not run");
     }
 }
 
 fn function_order(exe: &Path, names: &[&str]) -> Vec<String> {
-    let mut functions: Vec<_> = names
-        .iter()
-        .map(|name| (symbol_value(exe, name).unwrap(), name.to_string()))
-        .collect();
+    let mut functions: Vec<_> = names.iter().map(|name| (symbol_value(exe, name).unwrap(), name.to_string())).collect();
     functions.sort();
     functions.into_iter().map(|(_, name)| name).collect()
 }
@@ -1841,13 +1382,7 @@ fn relro_range_stops_at_a_relro_section_placed_apart() {
          .data\n.quad 1\n",
         &[],
     );
-    let exe = t.link_ok(&[
-        "-z",
-        "relro",
-        "-z",
-        "now",
-        "--section-start=.fini_array=0x600000",
-    ]);
+    let exe = t.link_ok(&["-z", "relro", "-z", "now", "--section-start=.fini_array=0x600000"]);
     let headers = readelf_stdout(&["-lW"], &exe);
     let relro = headers
         .lines()
@@ -1861,9 +1396,7 @@ fn relro_range_stops_at_a_relro_section_placed_apart() {
         })
         .expect("no PT_GNU_RELRO");
     assert!(
-        load_segments(&exe)
-            .iter()
-            .any(|&(vaddr, _, _, memsz)| vaddr <= relro.0 && relro.0 + relro.1 <= vaddr + memsz),
+        load_segments(&exe).iter().any(|&(vaddr, _, _, memsz)| vaddr <= relro.0 && relro.0 + relro.1 <= vaddr + memsz),
         "PT_GNU_RELRO {relro:x?} outside every LOAD:\n{headers}"
     );
 }
@@ -1889,10 +1422,7 @@ fn tls_sections_placed_apart_are_refused() {
     t.link_ok(&[]);
     let (_, out) = t.link(&["--section-start=.tbss=0x600000"]);
     let stderr = String::from_utf8_lossy(&out.stderr);
-    assert!(
-        !out.status.success() && stderr.contains("TLS sections are not adjacent"),
-        "{stderr}"
-    );
+    assert!(!out.status.success() && stderr.contains("TLS sections are not adjacent"), "{stderr}");
 }
 
 /// `etext`, `_edata` and `_end` mark positions in the section order, as in
@@ -1936,25 +1466,9 @@ fn replacing_script_leaves_standard_bounds_undefined() {
         return;
     }
     let mut t = TestDir::new();
-    let names = [
-        "__bss_start",
-        "_edata",
-        "edata",
-        "etext",
-        "_etext",
-        "__etext",
-        "_end",
-        "end",
-    ];
-    let refs: String = names
-        .iter()
-        .map(|n| format!(".weak {n}\n.quad {n}\n"))
-        .collect();
-    t.compile(
-        "n.s",
-        &format!(".text\n.globl _start\n_start: ret\n.data\n{refs}.bss\n.zero 8\n"),
-        &[],
-    );
+    let names = ["__bss_start", "_edata", "edata", "etext", "_etext", "__etext", "_end", "end"];
+    let refs: String = names.iter().map(|n| format!(".weak {n}\n.quad {n}\n")).collect();
+    t.compile("n.s", &format!(".text\n.globl _start\n_start: ret\n.data\n{refs}.bss\n.zero 8\n"), &[]);
     let replacing = t.path("nl.ld");
     std::fs::write(
         &replacing,
@@ -1963,26 +1477,14 @@ fn replacing_script_leaves_standard_bounds_undefined() {
     )
     .unwrap();
     let insert = t.path("ins.ld");
-    std::fs::write(
-        &insert,
-        "SECTIONS { .foo : { *(.foo) } } INSERT AFTER .data;\n",
-    )
-    .unwrap();
+    std::fs::write(&insert, "SECTIONS { .foo : { *(.foo) } } INSERT AFTER .data;\n").unwrap();
     let exe = t.link_ok(&["-T", replacing.to_str().unwrap()]);
     for name in names {
-        assert_eq!(
-            symbol_value(&exe, name),
-            Some(0),
-            "{name} defined under a replacing script"
-        );
+        assert_eq!(symbol_value(&exe, name), Some(0), "{name} defined under a replacing script");
     }
     let exe = t.link_ok(&["-T", insert.to_str().unwrap()]);
     for name in names {
-        assert_ne!(
-            symbol_value(&exe, name),
-            Some(0),
-            "{name} undefined under INSERT"
-        );
+        assert_ne!(symbol_value(&exe, name), Some(0), "{name} undefined under INSERT");
     }
 }
 
@@ -2000,10 +1502,7 @@ fn replacing_script_without_entry_starts_at_start() {
         u64::from_str_radix(line.rsplit("0x").next().unwrap().trim(), 16).unwrap()
     };
     for (source, want) in [
-        (
-            "nop\n.globl _start\n_start: ret\n.globl start\nstart: ret\n",
-            0x10002,
-        ),
+        ("nop\n.globl _start\n_start: ret\n.globl start\nstart: ret\n", 0x10002),
         ("nop\n.globl _start\n_start: ret\n", 0x10000),
     ] {
         let mut t = TestDir::new();
@@ -2022,13 +1521,7 @@ fn backlog_entry_and_debug_output_personalities() {
     }
     let mut t = TestDir::new();
     t.compile("s.s", ".text\n.globl _start\n_start: ret\n", &[]);
-    for (entry, want) in [
-        ("0b101", 5),
-        ("0B101", 5),
-        ("+5", 5),
-        ("-5", u64::MAX - 4),
-        (" 5", 5),
-    ] {
+    for (entry, want) in [("0b101", 5), ("0B101", 5), ("+5", 5), ("-5", u64::MAX - 4), (" 5", 5)] {
         let exe = t.link_ok(&["-e", entry]);
         let bytes = std::fs::read(exe).unwrap();
         assert_eq!(u64::from_le_bytes(bytes[24..32].try_into().unwrap()), want);
@@ -2037,14 +1530,7 @@ fn backlog_entry_and_debug_output_personalities() {
     std::os::unix::fs::symlink(bald_test_support_base::bald_executable(), &driver).unwrap();
     let link = |flags: &[&str]| {
         let out = t.path("lld.out");
-        output_ok(
-            Command::new(&driver)
-                .arg("-o")
-                .arg(&out)
-                .args(flags)
-                .arg(t.path("s.o")),
-            "lld link",
-        );
+        output_ok(Command::new(&driver).arg("-o").arg(&out).args(flags).arg(t.path("s.o")), "lld link");
         std::fs::read(out).unwrap()
     };
     for format in [vec!["-z", "nosectionheader"], vec!["--oformat", "binary"]] {
@@ -2076,10 +1562,7 @@ fn mixed_large_and_ordinary_common_use_bss_in_both_orders() {
         assert!(!section_names(&exe).iter().any(|name| name == ".lbss"));
         let partial = t.link_ok(&["-r"]);
         let symbols = readelf_stdout(&["-sW"], &partial);
-        let mixed = symbols
-            .lines()
-            .find(|line| line.ends_with(" mixed"))
-            .unwrap();
+        let mixed = symbols.lines().find(|line| line.ends_with(" mixed")).unwrap();
         assert!(mixed.contains("COM"), "{mixed}");
     }
 }
@@ -2090,31 +1573,14 @@ fn lld_noinhibit_downgrades_executable_stack_with_counted_warning() {
         return;
     }
     let mut t = TestDir::new();
-    t.compile(
-        "s.s",
-        ".text\n.globl _start\n_start: ret\n.section .note.GNU-stack,\"x\",@progbits\n",
-        &[],
-    );
+    t.compile("s.s", ".text\n.globl _start\n_start: ret\n.section .note.GNU-stack,\"x\",@progbits\n", &[]);
     let driver = t.path("ld.lld");
     std::os::unix::fs::symlink(bald_test_support_base::bald_executable(), &driver).unwrap();
-    for (flags, success) in [
-        (vec![], false),
-        (vec!["--noinhibit-exec"], true),
-        (vec!["--noinhibit-exec", "--fatal-warnings"], false),
-    ] {
-        let out = Command::new(&driver)
-            .arg("-o")
-            .arg(t.path("out"))
-            .args(flags)
-            .arg(t.path("s.o"))
-            .output()
-            .unwrap();
-        assert_eq!(
-            out.status.success(),
-            success,
-            "{}",
-            String::from_utf8_lossy(&out.stderr)
-        );
+    for (flags, success) in
+        [(vec![], false), (vec!["--noinhibit-exec"], true), (vec!["--noinhibit-exec", "--fatal-warnings"], false)]
+    {
+        let out = Command::new(&driver).arg("-o").arg(t.path("out")).args(flags).arg(t.path("s.o")).output().unwrap();
+        assert_eq!(out.status.success(), success, "{}", String::from_utf8_lossy(&out.stderr));
         assert!(String::from_utf8_lossy(&out.stderr).contains("requires an executable stack"));
     }
 }

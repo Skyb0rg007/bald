@@ -3,13 +3,7 @@ use anyhow::{Context, Result};
 use bald_wasm_binary::binary::{blob, name, section, uint};
 use std::collections::BTreeMap;
 
-fn memory_type(
-    p: &mut Vec<u8>,
-    opts: &bald_wasm_options::Options,
-    initial: u64,
-    maximum: Option<u64>,
-    memory64: bool,
-) {
+fn memory_type(p: &mut Vec<u8>, opts: &bald_wasm_options::Options, initial: u64, maximum: Option<u64>, memory64: bool) {
     uint(
         p,
         u32::from(maximum.is_some())
@@ -111,17 +105,9 @@ pub fn emit(input: Prefix<'_, '_>) -> Result<(Vec<u8>, Vec<u8>)> {
             .max()
             .unwrap_or(0);
         let mut info = vec![];
-        let (memory_size, table_entries) = if opts.pic() {
-            (data_end, table_size)
-        } else {
-            (0, table_size.saturating_sub(opts.table_base))
-        };
-        uint(
-            &mut info,
-            memory_size
-                .try_into()
-                .context("dynamic memory exceeds dylink.0 size limit")?,
-        );
+        let (memory_size, table_entries) =
+            if opts.pic() { (data_end, table_size) } else { (0, table_size.saturating_sub(opts.table_base)) };
+        uint(&mut info, memory_size.try_into().context("dynamic memory exceeds dylink.0 size limit")?);
         uint(&mut info, alignment);
         uint(&mut info, table_entries.try_into()?);
         uint(&mut info, 0);
@@ -146,10 +132,8 @@ pub fn emit(input: Prefix<'_, '_>) -> Result<(Vec<u8>, Vec<u8>)> {
             p.push(5);
             blob(&mut p, &info);
         }
-        let tls_exports: Vec<_> = exports
-            .iter()
-            .filter(|(_, r)| objects[r.0].symbols[r.1].flags & 0x100 != 0)
-            .collect();
+        let tls_exports: Vec<_> =
+            exports.iter().filter(|(_, r)| objects[r.0].symbols[r.1].flags & 0x100 != 0).collect();
         if !tls_exports.is_empty() {
             info.clear();
             uint(&mut info, tls_exports.len() as u32);
@@ -252,10 +236,7 @@ pub fn emit(input: Prefix<'_, '_>) -> Result<(Vec<u8>, Vec<u8>)> {
                 import.module == "env"
                     && matches!(
                         import.name,
-                        "__stack_pointer"
-                            | "__init_stack_pointer"
-                            | "__memory_base"
-                            | "__table_base"
+                        "__stack_pointer" | "__init_stack_pointer" | "__memory_base" | "__table_base"
                     )
             })
             .count();

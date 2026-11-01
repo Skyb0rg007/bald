@@ -93,9 +93,7 @@ impl<'a> Configuration<'a> {
     }
     #[inline]
     fn active_recovery(&self) -> Option<&Recovery> {
-        self.recovery
-            .as_deref()
-            .filter(|_| self.recovering.load(Ordering::Acquire))
+        self.recovery.as_deref().filter(|_| self.recovering.load(Ordering::Acquire))
     }
     #[inline]
     pub fn path(&self) -> &Path {
@@ -103,15 +101,10 @@ impl<'a> Configuration<'a> {
     }
     #[inline]
     pub fn arguments(&self) -> ArgumentIdentity {
-        self.active_recovery()
-            .map_or(self.arguments, |r| r.arguments)
+        self.active_recovery().map_or(self.arguments, |r| r.arguments)
     }
     #[inline]
     pub fn loaded(&self) -> Option<&Loaded<'a>> {
-        if self.active_recovery().is_some() {
-            None
-        } else {
-            self.loaded.as_ref()
-        }
+        if self.active_recovery().is_some() { None } else { self.loaded.as_ref() }
     }
 }

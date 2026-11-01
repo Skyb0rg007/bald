@@ -39,10 +39,7 @@ pub(super) fn roots(
             let bitcode = match member {
                 Member::Coff(bytes) => bald_llvm_lto::is_bitcode(bytes),
                 Member::Thin(path) => {
-                    let path = paths[location.0]
-                        .parent()
-                        .unwrap_or_else(|| std::path::Path::new("."))
-                        .join(path);
+                    let path = paths[location.0].parent().unwrap_or_else(|| std::path::Path::new(".")).join(path);
                     bald_llvm_lto::is_bitcode(lto.load_thin(&path)?)
                 }
                 Member::Import(_) | Member::Meta => false,

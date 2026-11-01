@@ -7,11 +7,7 @@ fn compare(actual: &Image<'_>, expected: &reference::Image<'_>, at: usize, len: 
     let (actual, expected) = (actual.read(at, len), expected.read(at, len));
     assert_eq!(actual, expected, "at={at}, len={len}");
     if let (Some(actual), Some(expected)) = (actual, expected) {
-        assert_eq!(
-            matches!(actual, Cow::Borrowed(_)),
-            matches!(expected, Cow::Borrowed(_)),
-            "at={at}, len={len}"
-        );
+        assert_eq!(matches!(actual, Cow::Borrowed(_)), matches!(expected, Cow::Borrowed(_)), "at={at}, len={len}");
         if matches!(actual, Cow::Borrowed(_)) {
             assert_eq!(actual.as_ptr(), expected.as_ptr());
         }
@@ -20,49 +16,15 @@ fn compare(actual: &Image<'_>, expected: &reference::Image<'_>, at: usize, len: 
 #[test]
 fn boundaries_and_patch_positions_preserve_bytes_and_borrowing() {
     let base: Vec<_> = (0..131073usize).map(|i| i.wrapping_mul(71) as u8).collect();
-    for patch in [
-        None,
-        Some(0),
-        Some(4095),
-        Some(4096),
-        Some(8192),
-        Some(65536),
-        Some(131072),
-    ] {
+    for patch in [None, Some(0), Some(4095), Some(4096), Some(8192), Some(65536), Some(131072)] {
         let mut actual = Image::new(&base);
         let mut expected = reference::Image::new(&base);
         if let Some(at) = patch {
             actual.write(at, &[17]).unwrap();
             expected.write(at, &[17]).unwrap();
         }
-        for at in [
-            0,
-            1,
-            4095,
-            4096,
-            4097,
-            8191,
-            8192,
-            65535,
-            65536,
-            131072,
-            131073,
-            131074,
-            usize::MAX,
-        ] {
-            for len in [
-                0,
-                1,
-                2,
-                17,
-                4095,
-                4096,
-                4097,
-                8192,
-                65536,
-                131073,
-                usize::MAX,
-            ] {
+        for at in [0, 1, 4095, 4096, 4097, 8191, 8192, 65535, 65536, 131072, 131073, 131074, usize::MAX] {
+            for len in [0, 1, 2, 17, 4095, 4096, 4097, 8192, 65536, 131073, usize::MAX] {
                 compare(&actual, &expected, at, len);
             }
         }

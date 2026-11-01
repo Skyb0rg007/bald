@@ -29,10 +29,7 @@ fn main() {
         .collect();
     let mut bytes = vec![0u8; 2];
     bytes.extend_from_slice(bytemuck::cast_slice(&full));
-    let compact: Vec<_> = full
-        .iter()
-        .map(|&r| CompactRela::encode(r).unwrap())
-        .collect();
+    let compact: Vec<_> = full.iter().map(|&r| CompactRela::encode(r).unwrap()).collect();
     let view = match representation {
         "full" if shape == "unaligned" => Relocations::Full(bytemuck::cast_slice(&bytes[2..])),
         "full" => Relocations::Full(&full),
@@ -50,9 +47,7 @@ fn main() {
         hash
     };
     let fingerprint = run();
-    let expected = full.iter().fold(0u64, |hash, row| {
-        hash.wrapping_mul(31).wrapping_add(consume(row))
-    });
+    let expected = full.iter().fold(0u64, |hash, row| hash.wrapping_mul(31).wrapping_add(consume(row)));
     assert_eq!(fingerprint, expected);
     let start = Instant::now();
     for _ in 0..iterations {

@@ -30,8 +30,7 @@ pub fn replay(
             Trace::File(file) => {
                 let name = file_name(file);
                 extracted.insert(name);
-                if opts.trace && !name.starts_with("<LTO object ") && !name.starts_with("<linker-")
-                {
+                if opts.trace && !name.starts_with("<LTO object ") && !name.starts_with("<linker-") {
                     lines.push(member(name).into_owned());
                 }
                 continue;
@@ -45,10 +44,7 @@ pub fn replay(
                     .definitions()
                     .filter(|name| opts.trace_symbols.contains(*name) && !defined.contains(*name))
                 {
-                    lines.push(format!(
-                        "{}: lazy definition of {name}",
-                        member(lazy[index].name)
-                    ));
+                    lines.push(format!("{}: lazy definition of {name}", member(lazy[index].name)));
                 }
                 continue;
             }

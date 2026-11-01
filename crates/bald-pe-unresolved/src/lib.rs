@@ -20,19 +20,8 @@ pub fn roots(prepared: &Prepared<'_>, entry: Option<&str>, force: bool) -> Vec<B
     entry
         .into_iter()
         .map(BString::from)
-        .chain(
-            prepared
-                .export_requests
-                .iter()
-                .filter(|r| !r.forwarder)
-                .map(|r| r.target.clone()),
-        )
-        .chain(
-            prepared
-                .dropped_exports
-                .iter()
-                .map(|(_, target)| target.clone()),
-        )
+        .chain(prepared.export_requests.iter().filter(|r| !r.forwarder).map(|r| r.target.clone()))
+        .chain(prepared.dropped_exports.iter().map(|(_, target)| target.clone()))
         .collect()
 }
 
@@ -59,11 +48,8 @@ pub fn report<'a>(
     }
     let scan = (force, lld_link);
     for (name, object) in unresolved(objects, prepared, symbols, (imports, library_imports), scan) {
-        let message = format!(
-            "undefined symbol `{}` referenced by {}",
-            String::from_utf8_lossy(name),
-            objects[object].name
-        );
+        let message =
+            format!("undefined symbol `{}` referenced by {}", String::from_utf8_lossy(name), objects[object].name);
         if !force {
             bail!("{message}");
         }
@@ -73,9 +59,7 @@ pub fn report<'a>(
             symbols.unresolved.insert(name);
         }
         // GNU BFD binds a missing relocation to the source output section.
-        symbols
-            .absolutes
-            .insert(name, if gnu { u64::MAX } else { 0 });
+        symbols.absolutes.insert(name, if gnu { u64::MAX } else { 0 });
     }
     if force {
         // These undefined references originate in options, so an object's
@@ -92,18 +76,12 @@ pub fn report<'a>(
             import_slot_rvas: &imports.slots,
             thunk_rvas: &imports.thunks,
         };
-        let missing: FxHashSet<_> = roots
-            .iter()
-            .map(|s| s.as_slice())
-            .filter(|name| resolve_name(name, &context, || None).is_err())
-            .collect();
+        let missing: FxHashSet<_> =
+            roots.iter().map(|s| s.as_slice()).filter(|name| resolve_name(name, &context, || None).is_err()).collect();
         let mut missing: Vec<_> = missing.into_iter().collect();
         missing.sort_unstable();
         for name in missing {
-            warnings.push(format!(
-                "undefined symbol `{}` referenced by <root>",
-                String::from_utf8_lossy(name)
-            ));
+            warnings.push(format!("undefined symbol `{}` referenced by <root>", String::from_utf8_lossy(name)));
             symbols.absolutes.insert(name, 0);
         }
     }
@@ -135,11 +113,7 @@ fn unresolved<'a>(
                     thunks.entry(import.name.clone()).or_insert(0);
                 }
             }
-            ImportAddresses {
-                idata_rva: imports.idata_rva,
-                slots,
-                thunks,
-            }
+            ImportAddresses { idata_rva: imports.idata_rva, slots, thunks }
         })
     };
     let collected_names: FxHashSet<&[u8]> = (objects.iter().enumerate())
@@ -158,19 +132,11 @@ fn unresolved<'a>(
         .collect();
     for (object_index, object) in objects.iter().enumerate() {
         for (section, placement) in prepared.placements[object_index].iter().enumerate() {
-            let scanned = if placement.dropped {
-                collected && placement.collected
-            } else {
-                live && !placement.folded
-            };
+            let scanned = if placement.dropped { collected && placement.collected } else { live && !placement.folded };
             if !scanned {
                 continue;
             }
-            let imports = if placement.dropped {
-                collected_imports()
-            } else {
-                imports
-            };
+            let imports = if placement.dropped { collected_imports() } else { imports };
             let context = RelocTargetContext {
                 objects,
                 absolutes: &symbols.absolutes,
@@ -189,20 +155,11 @@ fn unresolved<'a>(
                 };
                 // A collected COMDAT's own definitions have no address.
                 if placement.collected
-                    && (symbol.section_number != 0
-                        || collected_names.contains(object.symbol_name(symbol)))
+                    && (symbol.section_number != 0 || collected_names.contains(object.symbol_name(symbol)))
                 {
                     continue;
                 }
-                if resolve_target(
-                    object,
-                    symbol,
-                    reloc.symbol,
-                    &context,
-                    DiscardedLocal::Winner,
-                )
-                .is_err()
-                {
+                if resolve_target(object, symbol, reloc.symbol, &context, DiscardedLocal::Winner).is_err() {
                     let name = object.symbol_name(symbol);
                     if placement.dropped && reaches_collected(name, prepared, &collected_names) {
                         continue;
@@ -265,25 +222,17 @@ fn unresolved<'a>(
 /// weak external's default or `/ALTERNATENAME` chain, or as `__imp_X` with
 /// X so defined (lld-link's local import). Checked only for a reference that
 /// failed, so ordinary links never reach it.
-fn reaches_collected(
-    original: &[u8],
-    prepared: &Prepared<'_>,
-    collected_names: &FxHashSet<&[u8]>,
-) -> bool {
+fn reaches_collected(original: &[u8], prepared: &Prepared<'_>, collected_names: &FxHashSet<&[u8]>) -> bool {
     let defined = |name: &[u8]| {
         collected_names.contains(name)
-            || name
-                .strip_prefix(b"__imp_")
-                .is_some_and(|base| collected_names.contains(base))
+            || name.strip_prefix(b"__imp_").is_some_and(|base| collected_names.contains(base))
     };
     let mut name = original;
     for _ in 0..=prepared.coff_weak_by_source.len() + prepared.alternate_by_source.len() {
         if defined(name) {
             return true;
         }
-        match (prepared.coff_weak_by_source.get(name))
-            .or_else(|| prepared.alternate_by_source.get(name))
-        {
+        match (prepared.coff_weak_by_source.get(name)).or_else(|| prepared.alternate_by_source.get(name)) {
             Some(&next) => name = next,
             None => return false,
         }

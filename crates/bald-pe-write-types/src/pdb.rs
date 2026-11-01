@@ -10,12 +10,7 @@ pub fn pdb_record_path(
 ) -> String {
     let Some(pattern) = alt_path else {
         if !lld_link {
-            return pdb
-                .to_string_lossy()
-                .rsplit(['/', '\\'])
-                .next()
-                .unwrap_or_default()
-                .to_owned();
+            return pdb.to_string_lossy().rsplit(['/', '\\']).next().unwrap_or_default().to_owned();
         }
         let absolute = std::path::absolute(pdb).unwrap_or_else(|_| pdb.to_owned());
         return bald_input_file_name::of_path(&absolute).into_owned();
@@ -23,22 +18,16 @@ pub fn pdb_record_path(
     // Both separators end a Windows-style file name.
     let file_name = |path: &std::path::Path| {
         let path = path.to_string_lossy();
-        path.rsplit(['/', '\\'])
-            .next()
-            .unwrap_or_default()
-            .to_owned()
+        path.rsplit(['/', '\\']).next().unwrap_or_default().to_owned()
     };
     let name = file_name(pdb);
     let output = file_name(output);
-    let extension = output
-        .rsplit_once('.')
-        .map_or("", |(_, extension)| extension);
+    let extension = output.rsplit_once('.').map_or("", |(_, extension)| extension);
     let mut out = String::with_capacity(pattern.len());
     let mut rest = pattern;
     // Each `%...%` fragment is a variable; an unknown one stays literal.
-    while let Some((first, second)) = rest
-        .find('%')
-        .and_then(|first| Some((first, first + 1 + rest[first + 1..].find('%')?)))
+    while let Some((first, second)) =
+        rest.find('%').and_then(|first| Some((first, first + 1 + rest[first + 1..].find('%')?)))
     {
         out.push_str(&rest[..first]);
         let var = &rest[first..=second];

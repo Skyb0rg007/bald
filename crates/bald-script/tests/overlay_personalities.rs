@@ -5,11 +5,7 @@ use bald_script_sections::Command;
 #[test]
 fn overlay_headers_follow_each_frontends_order_and_cardinality() {
     let valid = ["", "AT(0x9000)", "NOCROSSREFS", "NOCROSSREFS AT(0x9000)"];
-    let gnu_only = [
-        "SUBALIGN(4)",
-        "AT(0x9000) SUBALIGN(4)",
-        "NOCROSSREFS AT(0x9000) SUBALIGN(4)",
-    ];
+    let gnu_only = ["SUBALIGN(4)", "AT(0x9000) SUBALIGN(4)", "NOCROSSREFS AT(0x9000) SUBALIGN(4)"];
     let invalid = [
         "AT(1) AT(1)",
         "AT(1) AT(2)",
@@ -28,11 +24,7 @@ fn overlay_headers_follow_each_frontends_order_and_cardinality() {
             .chain(invalid.iter().map(|s| (*s, false)))
         {
             let text = format!("SECTIONS {{ OVERLAY 0x5000 : {options} {{ .a {{ BYTE(1) }} }} }}");
-            assert_eq!(
-                parse_linking_for(&text, None, false, lld).is_ok(),
-                expected,
-                "lld={lld}: {options}"
-            );
+            assert_eq!(parse_linking_for(&text, None, false, lld).is_ok(), expected, "lld={lld}: {options}");
         }
         for body in ["; .a {}", ".a {} ;", ".a {} ; .b {}"] {
             let text = format!("SECTIONS {{ OVERLAY 0x5000 : {{ {body} }} }}");
@@ -52,10 +44,7 @@ fn empty_overlays_preserve_frontend_dot_without_synthesizing_a_section() {
             let commands = &sections.commands();
             let dot = commands.iter().find_map(|command| match command {
                 Command::Assign(assign) if assign.name == "." => Some(&assign.expr),
-                Command::Assign(_)
-                | Command::Output(_)
-                | Command::Discard(_)
-                | Command::Assert(..) => None,
+                Command::Assign(_) | Command::Output(_) | Command::Discard(_) | Command::Assert(..) => None,
             });
             assert_eq!(dot, lld.then_some(&Expr::Num(0x5000)));
         }
@@ -65,13 +54,9 @@ fn empty_overlays_preserve_frontend_dot_without_synthesizing_a_section() {
 #[test]
 fn overlay_load_boundary_provides_are_gnu_only() {
     for lld in [false, true] {
-        let script = parse_linking_for(
-            "SECTIONS { OVERLAY 0x5000 : AT(0x9000) { .one {} .two {} } }",
-            None,
-            false,
-            lld,
-        )
-        .unwrap();
+        let script =
+            parse_linking_for("SECTIONS { OVERLAY 0x5000 : AT(0x9000) { .one {} .two {} } }", None, false, lld)
+                .unwrap();
         let sections = script.sections.unwrap();
         let symbols: Vec<_> = sections
             .symbols()
@@ -112,14 +97,9 @@ fn overlay_trailers_preserve_frontend_support_and_header_load_address() {
                 ("", "=0x90", !lld),
                 ("AT(0x9000)", "AT>ROM", false),
             ] {
-                let text = format!(
-                    "PHDRS {{ text PT_LOAD; }} SECTIONS {{ OVERLAY 0x5000 : {at} {{ {members} }} {trailer} }}"
-                );
-                assert_eq!(
-                    parse_linking_for(&text, None, false, lld).is_ok(),
-                    expected,
-                    "lld={lld}: {at} {trailer}"
-                );
+                let text =
+                    format!("PHDRS {{ text PT_LOAD; }} SECTIONS {{ OVERLAY 0x5000 : {at} {{ {members} }} {trailer} }}");
+                assert_eq!(parse_linking_for(&text, None, false, lld).is_ok(), expected, "lld={lld}: {at} {trailer}");
             }
         }
     }
@@ -128,16 +108,11 @@ fn overlay_trailers_preserve_frontend_support_and_header_load_address() {
 #[test]
 fn overlay_member_phdrs_are_shared_but_fills_and_commas_are_gnu_only() {
     for lld in [false, true] {
-        for (body, gnu_only) in [
-            (".one {BYTE(1)} :text", false),
-            (".one {BYTE(1)} =0x90", true),
-            (".one {BYTE(1)}, .two {BYTE(2)}", true),
-        ] {
+        for (body, gnu_only) in
+            [(".one {BYTE(1)} :text", false), (".one {BYTE(1)} =0x90", true), (".one {BYTE(1)}, .two {BYTE(2)}", true)]
+        {
             let text = format!("PHDRS {{text PT_LOAD;}} SECTIONS {{OVERLAY 0x5000 : {{{body}}}}}");
-            assert_eq!(
-                parse_linking_for(&text, None, false, lld).is_ok(),
-                !gnu_only || !lld
-            );
+            assert_eq!(parse_linking_for(&text, None, false, lld).is_ok(), !gnu_only || !lld);
         }
     }
 }
@@ -152,9 +127,6 @@ fn sanitized_overlay_load_symbol_collisions_keep_the_last_members_ownership() {
     )
     .unwrap();
     let sections = script.sections.unwrap();
-    let start = sections
-        .effective_assignments()
-        .find(|assign| assign.name == "__load_start_one")
-        .unwrap();
+    let start = sections.effective_assignments().find(|assign| assign.name == "__load_start_one").unwrap();
     assert_eq!(start.expr, Expr::LoadAddr(".one".into()));
 }

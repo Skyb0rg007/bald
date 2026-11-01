@@ -10,15 +10,8 @@ fn driver_policy_classifies_function_common_providers_before_partitioning() {
     for count in [1, 16_384] {
         for flags in [0, GsymMeta::NON_DATA_DEFINITION] {
             let syms = vec![LazySym::StrongDef(b"xa"); count];
-            let meta = vec![
-                GsymMeta {
-                    h: name_hash(b"xa"),
-                    c: name_confirm(context.keys(), b"xa"),
-                    len: 2,
-                    flags
-                };
-                count
-            ];
+            let meta =
+                vec![GsymMeta { h: name_hash(b"xa"), c: name_confirm(context.keys(), b"xa"), len: 2, flags }; count];
             let member = MemberUnit {
                 has_deplibs: false,
                 grouped: Default::default(),
@@ -40,10 +33,7 @@ fn driver_policy_classifies_function_common_providers_before_partitioning() {
                     lld,
                 );
                 let entry = table.entry_by_name(context.keys(), b"xa").unwrap();
-                assert_eq!(
-                    entry.state_and_members(&table).2.is_some(),
-                    lld || flags == 0
-                );
+                assert_eq!(entry.state_and_members(&table).2.is_some(), lld || flags == 0);
             }
         }
     }

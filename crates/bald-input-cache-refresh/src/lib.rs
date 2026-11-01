@@ -17,11 +17,7 @@ impl<'a> Refresh<'a> {
         if args == 0 || args != loaded.args_hash || loaded.incremental || loaded.size_relocations {
             return None;
         }
-        Some(Self {
-            loaded,
-            notes: RetainedNotes::decode(loaded.notes, loaded.notes_off)?,
-            symtab_off,
-        })
+        Some(Self { loaded, notes: RetainedNotes::decode(loaded.notes, loaded.notes_off)?, symtab_off })
     }
     /// `hash` must cover this run's complete raw source view. The caller still
     /// checks the initial identity after this and all other fingerprint reads.
@@ -39,14 +35,8 @@ impl<'a> Refresh<'a> {
         let hash = hash.filter(|&h| h != 0)?;
         let entry = self.loaded.index.get(r.path.as_bytes())?;
         if entry.size != r.size
-            || self.notes.content_hash(
-                r.path,
-                entry.size,
-                NoteTime {
-                    mtime_ns: entry.mtime_ns,
-                    stamp: entry.stamp,
-                },
-            ) != Some(hash)
+            || self.notes.content_hash(r.path, entry.size, NoteTime { mtime_ns: entry.mtime_ns, stamp: entry.stamp })
+                != Some(hash)
             || !entry.patch_intact()
         {
             return None;
@@ -66,22 +56,15 @@ fn geometry(
         return None;
     }
     let mut result = bytes.to_vec();
-    result
-        .get_mut(36..44)?
-        .copy_from_slice(&symtab_off.to_le_bytes());
+    result.get_mut(36..44)?.copy_from_slice(&symtab_off.to_le_bytes());
     for (i, row) in old.slots.iter().enumerate() {
         let input = SymbolId::from_u32(u32_at(row, 0)?);
-        if old.slots[..i]
-            .iter()
-            .any(|r| u32_at(r, 0) == Some(input.get()))
-        {
+        if old.slots[..i].iter().any(|r| u32_at(r, 0) == Some(input.get())) {
             return None;
         }
         let new = slots.iter().find(|s| s.input == input)?;
         let at = old.slots_offset + i * 8 + 4;
-        result
-            .get_mut(at..at + 4)?
-            .copy_from_slice(&new.output.get().to_le_bytes());
+        result.get_mut(at..at + 4)?.copy_from_slice(&new.output.get().to_le_bytes());
     }
     let mut seen = [false; 64];
     for (i, row) in old.jobs.iter().enumerate() {
@@ -92,13 +75,9 @@ fn geometry(
             return None;
         }
         *prior = true;
-        let new = jobs
-            .iter()
-            .find(|j| j.section == section && j.size == u64::from(size))?;
+        let new = jobs.iter().find(|j| j.section == section && j.size == u64::from(size))?;
         let at = old.jobs_offset + i * 16 + 8;
-        result
-            .get_mut(at..at + 8)?
-            .copy_from_slice(&new.output_offset.to_le_bytes());
+        result.get_mut(at..at + 8)?.copy_from_slice(&new.output_offset.to_le_bytes());
     }
     Some(result)
 }
@@ -112,18 +91,9 @@ mod tests {
     #[test]
     fn refreshes_only_placements_and_refuses_changed_or_duplicate_geometry() {
         let mut bytes = vec![0u8; 136];
-        for (at, value) in [
-            (0, 2u32),
-            (4, 1),
-            (28, 0),
-            (32, 1),
-            (64, u32::MAX),
-            (104, 8),
-            (112, 1),
-            (116, 3),
-            (120, 1),
-            (124, 8),
-        ] {
+        for (at, value) in
+            [(0, 2u32), (4, 1), (28, 0), (32, 1), (64, u32::MAX), (104, 8), (112, 1), (116, 3), (120, 1), (124, 8)]
+        {
             bytes[at..at + 4].copy_from_slice(&value.to_le_bytes());
         }
         bytes[24] = 2; // required empty/NOLOAD placement proof
@@ -146,35 +116,16 @@ mod tests {
                 assert_eq!(bytes[i], fresh[i]);
             }
         }
+        assert!(geometry(&bytes, &[SectionCopyRecord::new(section, 400, 16)], &slots, 300).is_none());
         assert!(
-            geometry(
-                &bytes,
-                &[SectionCopyRecord::new(section, 400, 16)],
-                &slots,
-                300
-            )
-            .is_none()
-        );
-        assert!(
-            geometry(
-                &bytes,
-                &jobs,
-                &[SymbolSlot::new(
-                    SymbolId::from_u32(0),
-                    SymbolTableId::from_u32(5)
-                )],
-                300
-            )
-            .is_none()
+            geometry(&bytes, &jobs, &[SymbolSlot::new(SymbolId::from_u32(0), SymbolTableId::from_u32(5))], 300)
+                .is_none()
         );
         assert!(geometry(&bytes, &[jobs[0], jobs[0]], &slots, 300).is_none());
         for at in [24, 25, 44, 64, 68, 96, 97] {
             let mut invalid = bytes.clone();
             invalid[at] ^= 64;
-            assert!(
-                geometry(&invalid, &jobs, &slots, 300).is_none(),
-                "byte {at}"
-            );
+            assert!(geometry(&invalid, &jobs, &slots, 300).is_none(), "byte {at}");
         }
         for end in 0..bytes.len() {
             assert!(geometry(&bytes[..end], &jobs, &slots, 300).is_none());
@@ -226,10 +177,7 @@ mod hashed_geometry_tests {
         bytes.extend_from_slice(&8u32.to_le_bytes());
         bytes.extend_from_slice(&200u64.to_le_bytes());
         let jobs = [SectionCopyRecord::new(SectionId::from_u32(1), 400, 8)];
-        let slots = [SymbolSlot::new(
-            SymbolId::from_u32(1),
-            SymbolTableId::from_u32(7),
-        )];
+        let slots = [SymbolSlot::new(SymbolId::from_u32(1), SymbolTableId::from_u32(7))];
         let fresh = geometry(&bytes, &jobs, &slots, 300).unwrap();
         let old = decode_patch_blob(&bytes).unwrap();
         let new = decode_patch_blob(&fresh).unwrap();

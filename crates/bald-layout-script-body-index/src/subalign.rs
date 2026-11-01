@@ -19,18 +19,12 @@ impl BaseEnv for Commands<'_> {
             Some(ObjSym::Sec { val, .. } | ObjSym::Common { val, .. }) => Some(*val),
             Some(ObjSym::Undefined(_)) => None,
             Some(_) => Some(0),
-            None => self
-                .inputs
-                .sections
-                .effective_assignments()
-                .any(|a| a.name.as_bytes() == name)
-                .then_some(0),
+            None => self.inputs.sections.effective_assignments().any(|a| a.name.as_bytes() == name).then_some(0),
         }
     }
     fn section(&self, name: &[u8]) -> Option<(u64, u64)> {
-        (self.inputs.sections.names().any(|n| n == name)
-            || self.outputs.iter().any(|o| o.name.as_ref() == name))
-        .then_some((0, 0))
+        (self.inputs.sections.names().any(|n| n == name) || self.outputs.iter().any(|o| o.name.as_ref() == name))
+            .then_some((0, 0))
     }
     fn headers_size(&self) -> u64 {
         0
@@ -48,8 +42,5 @@ pub fn evaluate(
     inputs: &ScriptLayoutInputs<'_>,
     outputs: &[bald_layout_merge_types::OutputSection],
 ) -> anyhow::Result<u64> {
-    Ok(bald_script_expr::eval(
-        expression,
-        &Commands { inputs, outputs },
-    )?)
+    Ok(bald_script_expr::eval(expression, &Commands { inputs, outputs })?)
 }

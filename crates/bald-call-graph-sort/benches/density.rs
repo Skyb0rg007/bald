@@ -7,10 +7,7 @@ fn main() {
     let case = args.get(1).map(String::as_str).unwrap_or("65536-self");
     let (count, shape) = case.split_once('-').unwrap();
     let count: usize = count.parse().unwrap();
-    assert!(matches!(
-        shape,
-        "mixed" | "chain" | "self" | "sparse" | "zeros" | "huge"
-    ));
+    assert!(matches!(shape, "mixed" | "chain" | "self" | "sparse" | "zeros" | "huge"));
     let iterations: usize = args.get(2).map(|s| s.parse().unwrap()).unwrap_or(10);
     let sizes: Vec<_> = (0..count)
         .map(|i| match shape {
@@ -59,34 +56,16 @@ fn main() {
         assert!(touched[node.index()]);
         assert!(!std::mem::replace(&mut seen[node.index()], true));
     }
-    assert_eq!(
-        output.len(),
-        touched
-            .iter()
-            .enumerate()
-            .filter(|&(i, &t)| t && sizes[i] > 0)
-            .count()
-    );
+    assert_eq!(output.len(), touched.iter().enumerate().filter(|&(i, &t)| t && sizes[i] > 0).count());
     if matches!(shape, "self" | "huge") {
         let mut expected: Vec<_> = (0..count).map(NodeId::from_usize_unchecked).collect();
         let density = |i: usize| edges[i].weight as f64 / sizes[i] as f64;
-        expected.sort_by(|&a, &b| {
-            density(b.index())
-                .total_cmp(&density(a.index()))
-                .then(a.cmp(&b))
-        });
+        expected.sort_by(|&a, &b| density(b.index()).total_cmp(&density(a.index())).then(a.cmp(&b)));
         assert_eq!(output, expected);
     } else if shape == "chain" && count > 1 {
-        assert_eq!(
-            output,
-            (0..count)
-                .map(NodeId::from_usize_unchecked)
-                .collect::<Vec<_>>()
-        );
+        assert_eq!(output, (0..count).map(NodeId::from_usize_unchecked).collect::<Vec<_>>());
     }
-    let fingerprint = output.iter().fold(0u64, |h, id| {
-        h.wrapping_mul(31).wrapping_add(id.index() as u64)
-    });
+    let fingerprint = output.iter().fold(0u64, |h, id| h.wrapping_mul(31).wrapping_add(id.index() as u64));
     let nodes = output.len();
     drop(output);
     let start = Instant::now();

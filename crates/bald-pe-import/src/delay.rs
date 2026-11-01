@@ -37,9 +37,7 @@ pub fn plan(needed: &[Needed], arm64: bool, i386: bool) -> Result<Plan> {
     let directory_size = if groups.is_empty() {
         0
     } else {
-        u64::try_from(groups.len() + 1)?
-            .checked_mul(32)
-            .context("delay import directory overflow")?
+        u64::try_from(groups.len() + 1)?.checked_mul(32).context("delay import directory overflow")?
     };
     let mut size = directory_size;
     let mut writable_size = 0;
@@ -104,17 +102,7 @@ pub fn plan(needed: &[Needed], arm64: bool, i386: bool) -> Result<Plan> {
         size <= u32::MAX as u64 && writable_size <= u32::MAX as u64 && text_size <= u32::MAX as u64,
         "delay import table exceeds PE limits"
     );
-    Ok(Plan {
-        arm64,
-        i386,
-        size,
-        writable_size,
-        directory_size,
-        text_size,
-        slots,
-        load_thunks,
-        dlls,
-    })
+    Ok(Plan { arm64, i386, size, writable_size, directory_size, text_size, slots, load_thunks, dlls })
 }
 
 /// Resolver, load-thunk and unwind-record chunks, as (offset, size).
@@ -137,10 +125,7 @@ impl Plan {
         // x86's `mov eax, slot; jmp` occupies ten bytes.
         let thunk = if self.i386 { 10 } else { 12 };
         let record = if self.arm64 { 8 } else { 12 };
-        let mut chunks = CodeChunks {
-            text: Vec::new(),
-            pdata: Vec::new(),
-        };
+        let mut chunks = CodeChunks { text: Vec::new(), pdata: Vec::new() };
         for (i, dll) in self.dlls.iter().enumerate() {
             chunks.text.push((dll.resolver, resolver));
             for import in &dll.imports {
@@ -157,10 +142,7 @@ impl Plan {
     pub fn code_symbols(&self) -> Vec<(String, u64)> {
         let mut out = Vec::new();
         for dll in &self.dlls {
-            out.push((
-                format!("__tailMerge_{}", dll.name.to_ascii_lowercase().as_bstr()),
-                dll.resolver,
-            ));
+            out.push((format!("__tailMerge_{}", dll.name.to_ascii_lowercase().as_bstr()), dll.resolver));
             for import in dll.imports.iter().filter(|i| !i.entry.by_ordinal) {
                 out.push((format!("__imp___load_{}", import.entry.name), import.thunk));
             }
@@ -234,50 +216,30 @@ pub fn write(
         let start = dll.resolver as usize;
         text[start..start + resolver.len()].copy_from_slice(&resolver);
         if plan.arm64 {
-            arm64::address(
-                &mut text,
-                start + desc_patch,
-                text_rva,
-                data_rva + dll.descriptor,
-                0,
-            )?;
+            arm64::address(&mut text, start + desc_patch, text_rva, data_rva + dll.descriptor, 0)?;
             arm64::address(&mut text, start + helper_patch, text_rva, helper_rva, 17)?;
         } else if plan.i386 {
             // push offset descriptor: an address, moved with the image.
-            put32(
-                &mut text,
-                start + desc_patch,
-                image_base + data_rva + dll.descriptor,
-            )?;
+            put32(&mut text, start + desc_patch, image_base + data_rva + dll.descriptor)?;
             base_relocations.push((text_rva + (start + desc_patch) as u64, 3));
             rel32(&mut text, start + helper_patch, text_rva, helper_rva)?;
         } else {
-            rel32(
-                &mut text,
-                start + desc_patch,
-                text_rva,
-                data_rva + dll.descriptor,
-            )?;
+            rel32(&mut text, start + desc_patch, text_rva, data_rva + dll.descriptor)?;
             rel32(&mut text, start + helper_patch, text_rva, helper_rva)?;
         }
         if !plan.i386 {
             pdata.extend_from_slice(&u32::try_from(text_rva + dll.resolver)?.to_le_bytes());
         }
         if !plan.arm64 && !plan.i386 {
-            pdata.extend_from_slice(
-                &u32::try_from(text_rva + dll.resolver + resolver.len() as u64)?.to_le_bytes(),
-            );
+            pdata.extend_from_slice(&u32::try_from(text_rva + dll.resolver + resolver.len() as u64)?.to_le_bytes());
         }
         if !plan.i386 {
             pdata.extend_from_slice(&u32::try_from(xdata_rva)?.to_le_bytes());
         }
         for (i, import) in dll.imports.iter().enumerate() {
             let slot = dll.iat + (i * word) as u64;
-            let ptr = image_base
-                .checked_add(text_rva + import.thunk)
-                .context("delay IAT address overflow")?;
-            writable[slot as usize..slot as usize + word]
-                .copy_from_slice(&ptr.to_le_bytes()[..word]);
+            let ptr = image_base.checked_add(text_rva + import.thunk).context("delay IAT address overflow")?;
+            writable[slot as usize..slot as usize + word].copy_from_slice(&ptr.to_le_bytes()[..word]);
             // IMAGE_REL_BASED_HIGHLOW, or DIR64.
             base_relocations.push((writable_rva + slot, if plan.i386 { 3 } else { 10 }));
             let lookup = if import.entry.by_ordinal {
@@ -285,21 +247,14 @@ pub fn write(
             } else {
                 let at = import.entry.hint_name_off as usize;
                 data[at..at + 2].copy_from_slice(&import.entry.hint.to_le_bytes());
-                data[at + 2..at + 2 + import.entry.name.len()]
-                    .copy_from_slice(import.entry.name.as_slice());
+                data[at + 2..at + 2 + import.entry.name.len()].copy_from_slice(import.entry.name.as_slice());
                 data_rva + import.entry.hint_name_off
             };
             let int = dll.int as usize + i * word;
             data[int..int + word].copy_from_slice(&lookup.to_le_bytes()[..word]);
             let at = import.thunk as usize;
             if plan.arm64 {
-                arm64::thunk(
-                    &mut text,
-                    at,
-                    text_rva,
-                    writable_rva + slot,
-                    text_rva + dll.resolver,
-                )?;
+                arm64::thunk(&mut text, at, text_rva, writable_rva + slot, text_rva + dll.resolver)?;
             } else if plan.i386 {
                 // mov eax, offset slot; jmp tailMerge
                 text[at..at + 10].copy_from_slice(&[0xb8, 0, 0, 0, 0, 0xe9, 0, 0, 0, 0]);
@@ -307,8 +262,7 @@ pub fn write(
                 base_relocations.push((text_rva + at as u64 + 1, 3));
                 rel32(&mut text, at + 6, text_rva, text_rva + dll.resolver)?;
             } else {
-                text[at..at + 12]
-                    .copy_from_slice(&[0x48, 0x8d, 0x05, 0, 0, 0, 0, 0xe9, 0, 0, 0, 0]); // lea rax, IAT; jmp resolver
+                text[at..at + 12].copy_from_slice(&[0x48, 0x8d, 0x05, 0, 0, 0, 0, 0xe9, 0, 0, 0, 0]); // lea rax, IAT; jmp resolver
                 rel32(&mut text, at + 3, text_rva, writable_rva + slot)?;
                 rel32(&mut text, at + 8, text_rva, text_rva + dll.resolver)?;
             }
@@ -322,14 +276,7 @@ pub fn write(
     } else {
         vec![1, 7, 2, 0, 7, 1, 17, 0]
     };
-    Ok(Output {
-        data,
-        writable,
-        text,
-        pdata,
-        xdata,
-        base_relocations,
-    })
+    Ok(Output { data, writable, text, pdata, xdata, base_relocations })
 }
 fn put32(bytes: &mut [u8], at: usize, value: u64) -> Result<()> {
     bytes[at..at + 4].copy_from_slice(&u32::try_from(value)?.to_le_bytes());
@@ -343,12 +290,8 @@ fn rel32(bytes: &mut [u8], at: usize, rva: u64, target: u64) -> Result<()> {
 }
 fn resolver_code() -> (Vec<u8>, usize, usize) {
     let mut code = vec![0x48, 0x81, 0xec, 0x88, 0, 0, 0]; // sub rsp,136 (shadow space, GPRs, XMMs, alignment)
-    const ARGUMENTS: [(u8, u8, u8); 4] = [
-        (0x48, 0x4c, 0x20),
-        (0x48, 0x54, 0x28),
-        (0x4c, 0x44, 0x30),
-        (0x4c, 0x4c, 0x38),
-    ];
+    const ARGUMENTS: [(u8, u8, u8); 4] =
+        [(0x48, 0x4c, 0x20), (0x48, 0x54, 0x28), (0x4c, 0x44, 0x30), (0x4c, 0x4c, 0x38)];
     for (rex, modrm, off) in ARGUMENTS {
         code.extend_from_slice(&[rex, 0x89, modrm, 0x24, off]);
     }

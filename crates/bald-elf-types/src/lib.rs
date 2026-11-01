@@ -125,9 +125,7 @@ impl Arch {
             Arch::Ppc64 => Arch::Ppc64V1,
             other => other,
         };
-        [arch, twin]
-            .into_iter()
-            .find(|arch| arch.big_endian() == big_endian)
+        [arch, twin].into_iter().find(|arch| arch.big_endian() == big_endian)
     }
     /// Include the ABI selector in a PowerPC64 input header.
     pub fn from_header(m: u16, elf32: bool, big: bool, flags: u32) -> Option<Arch> {
@@ -175,10 +173,8 @@ impl Arch {
     /// Whether the target is big-endian: inputs arrive transcoded into
     /// little-endian tables, and writers byte-swap what they synthesize.
     pub const fn big_endian(self) -> bool {
-        matches!(
-            self,
-            Arch::S390x | Arch::Sparc64 | Arch::M68k | Arch::Ppc64V1 | Arch::Ppc64Be | Arch::Ppc32
-        ) || matches!(self, Arch::Aarch64Be | Arch::ArmBe | Arch::Sh4Be)
+        matches!(self, Arch::S390x | Arch::Sparc64 | Arch::M68k | Arch::Ppc64V1 | Arch::Ppc64Be | Arch::Ppc32)
+            || matches!(self, Arch::Aarch64Be | Arch::ArmBe | Arch::Sh4Be)
             || matches!(self, Arch::Riscv64Be | Arch::Riscv32Be)
     }
     /// Either 64-bit PowerPC ABI, which share the TOC, relocations and stubs.
@@ -212,10 +208,7 @@ impl Arch {
     /// Either RISC-V width: the relocations, relaxation and PLT shape the two
     /// share.
     pub const fn is_riscv(self) -> bool {
-        matches!(
-            self,
-            Arch::Riscv64 | Arch::Riscv32 | Arch::Riscv64Be | Arch::Riscv32Be
-        )
+        matches!(self, Arch::Riscv64 | Arch::Riscv32 | Arch::Riscv64Be | Arch::Riscv32Be)
     }
     /// aarch64 in either byte order.
     pub const fn is_aarch64(self) -> bool {
@@ -232,13 +225,8 @@ impl Arch {
     /// Whether the target's ELF is ELFCLASS32: half-width addresses, and a
     /// different size for every structure the linker writes.
     pub const fn is_32bit(self) -> bool {
-        matches!(
-            self,
-            Arch::X86 | Arch::Riscv32 | Arch::Arm | Arch::Sh4 | Arch::LoongArch32 | Arch::M68k
-        ) || matches!(
-            self,
-            Arch::Riscv32Be | Arch::ArmBe | Arch::Sh4Be | Arch::Ppc32
-        )
+        matches!(self, Arch::X86 | Arch::Riscv32 | Arch::Arm | Arch::Sh4 | Arch::LoongArch32 | Arch::M68k)
+            || matches!(self, Arch::Riscv32Be | Arch::ArmBe | Arch::Sh4Be | Arch::Ppc32)
     }
     /// Whether relocation records carry their addend (RELA). i386 and ARM
     /// keep it in the bytes being relocated (REL); a 32-bit class says nothing.
@@ -326,12 +314,7 @@ impl Arch {
         match self {
             Arch::Sparc64 => 0,
             // ppc64 (ELFv2) reserves 2 as well: resolver and link_map.
-            _ if self.is_riscv()
-                || self.is_loongarch()
-                || matches!(self, Arch::Ppc64 | Arch::Ppc64Be) =>
-            {
-                2
-            }
+            _ if self.is_riscv() || self.is_loongarch() || matches!(self, Arch::Ppc64 | Arch::Ppc64Be) => 2,
             _ => 3,
         }
     }
@@ -487,11 +470,7 @@ pub const STB_GNU_UNIQUE: u8 = 10;
 /// dropping it is a request, never a default.
 #[inline]
 pub fn plain_binding(st_info: u8, gnu_unique: bool) -> u8 {
-    if !gnu_unique && (st_info >> 4) == STB_GNU_UNIQUE {
-        (STB_GLOBAL << 4) | (st_info & 0xf)
-    } else {
-        st_info
-    }
+    if !gnu_unique && (st_info >> 4) == STB_GNU_UNIQUE { (STB_GLOBAL << 4) | (st_info & 0xf) } else { st_info }
 }
 /// LLVM's call-graph profile: 8-byte call counts whose caller and callee are
 /// named by a pair of relocations against the section.
@@ -955,15 +934,11 @@ pub fn parse_gnu_properties(
     sh_addralign: u64,
     four_byte: impl Fn(u32) -> bool,
 ) -> Result<Vec<(u32, u32)>, String> {
-    Ok(
-        bald_elf_property_read::read(data, big, elf32, sh_addralign, |kind, size| {
-            !four_byte(kind) || size == 4
-        })?
+    Ok(bald_elf_property_read::read(data, big, elf32, sh_addralign, |kind, size| !four_byte(kind) || size == 4)?
         .into_iter()
         .filter_map(|(kind, bytes)| {
             let value = u32::from_le_bytes(bytes.try_into().ok()?);
             Some((kind, if big { value.swap_bytes() } else { value }))
         })
-        .collect(),
-    )
+        .collect())
 }

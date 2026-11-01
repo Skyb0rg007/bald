@@ -22,31 +22,17 @@ fn quoted_assignment_names_keep_identity_in_both_option_forms() {
             for rhs in ["42", "(40+2)"] {
                 let assignment = format!("\"{name}\"={rhs}");
                 let joined = format!("--defsym={assignment}");
-                for options in [
-                    vec![joined.as_str(), "a.o"],
-                    vec!["--defsym", &assignment, "a.o"],
-                ] {
+                for options in [vec![joined.as_str(), "a.o"], vec!["--defsym", &assignment, "a.o"]] {
                     let args = parse_as(program, &options).unwrap();
-                    assert_eq!(
-                        args.elf.dynamic.defsyms,
-                        [(name.to_string(), 42)],
-                        "{program} {assignment}"
-                    );
+                    assert_eq!(args.elf.dynamic.defsyms, [(name.to_string(), 42)], "{program} {assignment}");
                 }
             }
             let assignment = format!("--defsym=\"{name}\"=other");
             let options = [&*assignment, "a.o"];
             let args = parse_as(program, &options).unwrap();
-            assert_eq!(
-                args.elf.dynamic.defsym_aliases,
-                [(name.to_string(), "other".to_string())]
-            );
+            assert_eq!(args.elf.dynamic.defsym_aliases, [(name.to_string(), "other".to_string())]);
         }
-        for assignment in [
-            "\x0b\"foo\"\x0b=42",
-            "\"foo\" /*hi*/ =42",
-            "/* leading */ \"foo\" /*hi*/ =42",
-        ] {
+        for assignment in ["\x0b\"foo\"\x0b=42", "\"foo\" /*hi*/ =42", "/* leading */ \"foo\" /*hi*/ =42"] {
             let options = ["--defsym", assignment, "a.o"];
             let args = parse_as(program, &options).unwrap();
             assert_eq!(args.elf.dynamic.defsyms, [("foo".to_owned(), 42)]);
@@ -55,21 +41,15 @@ fn quoted_assignment_names_keep_identity_in_both_option_forms() {
             assert!(parse_as(program, &["--defsym", assignment, "a.o"]).is_err());
         }
         let args = parse_as(program, &["--defsym=\"foo\"=1", "--defsym=foo=2", "a.o"]).unwrap();
-        assert_eq!(
-            args.elf.dynamic.defsyms,
-            [("foo".to_string(), 1), ("foo".to_string(), 2)]
-        );
+        assert_eq!(args.elf.dynamic.defsyms, [("foo".to_string(), 1), ("foo".to_string(), 2)]);
     }
 }
 
 #[test]
 fn explicit_build_ids_follow_frontend_hex_spelling() {
-    for (style, expected) in [
-        ("0x", vec![]),
-        ("0x1", vec![1]),
-        ("0x123", vec![0x12, 3]),
-        ("0xabcde", vec![0xab, 0xcd, 0xe]),
-    ] {
+    for (style, expected) in
+        [("0x", vec![]), ("0x1", vec![1]), ("0x123", vec![0x12, 3]), ("0xabcde", vec![0xab, 0xcd, 0xe])]
+    {
         let option = format!("--build-id={style}");
         let options = [&*option, "a.o"];
         let args = parse_as("ld.lld", &options).unwrap();
@@ -82,25 +62,16 @@ fn explicit_build_ids_follow_frontend_hex_spelling() {
         assert!(parse_as("ld", &[&option, "a.o"]).is_ok());
     }
     for program in ["ld", "ld.lld"] {
-        for (style, expected) in [
-            ("0x00", vec![0]),
-            ("0x12", vec![0x12]),
-            ("0x1234", vec![0x12, 0x34]),
-            ("0xABCD", vec![0xab, 0xcd]),
-        ] {
+        for (style, expected) in
+            [("0x00", vec![0]), ("0x12", vec![0x12]), ("0x1234", vec![0x12, 0x34]), ("0xABCD", vec![0xab, 0xcd])]
+        {
             let option = format!("--build-id={style}");
             let options = [&*option, "a.o"];
-            assert_eq!(
-                parse_as(program, &options).unwrap().elf.layout.build_id,
-                Some(BuildId::Hex(expected))
-            );
+            assert_eq!(parse_as(program, &options).unwrap().elf.layout.build_id, Some(BuildId::Hex(expected)));
         }
         for style in ["0xgg", "0x1g"] {
             let option = format!("--build-id={style}");
-            assert_eq!(
-                parse_as(program, &[&option, "a.o"]).is_err(),
-                program == "ld.lld"
-            );
+            assert_eq!(parse_as(program, &[&option, "a.o"]).is_err(), program == "ld.lld");
         }
     }
 }

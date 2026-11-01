@@ -1,7 +1,6 @@
 //! Itanium names and types, with GNU and LLVM template binding rules.
 use bald_itanium_demangle_ast::{
-    BFLOAT16, CHAR8, DECIMAL32, FLOAT_N, HALF, Id, Kind, NULLPTR, Text, Tree, operator,
-    standard_substitution,
+    BFLOAT16, CHAR8, DECIMAL32, FLOAT_N, HALF, Id, Kind, NULLPTR, Text, Tree, operator, standard_substitution,
 };
 /// Deeper nesting than this is refused rather than risking the stack.
 const MAX_DEPTH: u32 = 256;
@@ -111,8 +110,7 @@ impl<'a> Parser<'a> {
     }
     pub fn encoding(&mut self, top_level: bool) -> R<Id> {
         self.enter()?;
-        let levels = (self.llvm && !self.context.levels.is_empty())
-            .then(|| std::mem::take(&mut self.context.levels));
+        let levels = (self.llvm && !self.context.levels.is_empty()).then(|| std::mem::take(&mut self.context.levels));
         let result = self.encoding_inner(top_level);
         if let Some(levels) = levels {
             self.context.levels = levels;
@@ -131,8 +129,7 @@ impl<'a> Parser<'a> {
         self.tagging = hold;
         let name = name?;
         if self.llvm && self.context.forward_refs.len() != forward_begin {
-            self.context
-                .resolve_forward(&mut self.tree, forward_begin)?;
+            self.context.resolve_forward(&mut self.tree, forward_begin)?;
         }
 
         if matches!(self.peek(), 0 | b'E') || (self.llvm && self.peek() == b'.') {
@@ -169,23 +166,15 @@ impl<'a> Parser<'a> {
     fn has_return_type(&self, id: Id) -> bool {
         match self.tree.kind(id) {
             Kind::LocalName => self.tree.right(id).is_some_and(|r| self.has_return_type(r)),
-            Kind::Template => self
-                .tree
-                .left(id)
-                .is_some_and(|l| !self.is_ctor_dtor_or_conversion(l)),
-            kind if kind.is_function_qualifier() => {
-                self.tree.left(id).is_some_and(|l| self.has_return_type(l))
-            }
+            Kind::Template => self.tree.left(id).is_some_and(|l| !self.is_ctor_dtor_or_conversion(l)),
+            kind if kind.is_function_qualifier() => self.tree.left(id).is_some_and(|l| self.has_return_type(l)),
             _ => false,
         }
     }
     #[expect(clippy::wildcard_enum_match_arm)]
     fn is_ctor_dtor_or_conversion(&self, id: Id) -> bool {
         match self.tree.kind(id) {
-            Kind::QualName | Kind::LocalName => self
-                .tree
-                .right(id)
-                .is_some_and(|r| self.is_ctor_dtor_or_conversion(r)),
+            Kind::QualName | Kind::LocalName => self.tree.right(id).is_some_and(|r| self.is_ctor_dtor_or_conversion(r)),
             Kind::Ctor | Kind::Dtor | Kind::Conversion => true,
             _ => false,
         }
@@ -474,11 +463,7 @@ impl<'a> Parser<'a> {
         }
         self.pos += len;
         let name = &self.tree.input[start..start + len];
-        if len >= 10
-            && name.starts_with(b"_GLOBAL_")
-            && matches!(name[8], b'.' | b'_' | b'$')
-            && name[9] == b'N'
-        {
+        if len >= 10 && name.starts_with(b"_GLOBAL_") && matches!(name[8], b'.' | b'_' | b'$') && name[9] == b'N' {
             return Some(self.static_name(Kind::Name, "(anonymous namespace)"));
         }
         Some(self.name_from(start, len))
@@ -569,11 +554,7 @@ impl<'a> Parser<'a> {
             let ty = self.ty();
             self.try_template_args = hold;
             self.context.forward = forward;
-            let kind = if self.is_conversion {
-                Kind::Conversion
-            } else {
-                Kind::Cast
-            };
+            let kind = if self.is_conversion { Kind::Conversion } else { Kind::Cast };
             self.is_conversion = was_conversion;
             return Some(self.add(kind, Some(ty?), None));
         }
@@ -583,8 +564,7 @@ impl<'a> Parser<'a> {
     pub fn parmlist(&mut self) -> R<Id> {
         if self.peek() == b'v'
             && (matches!(self.peek_next(), 0 | b'E' | b'.' | b'Q')
-                || matches!(self.peek_next(), b'R' | b'O')
-                    && self.tree.input.get(self.pos + 2) == Some(&b'E'))
+                || matches!(self.peek_next(), b'R' | b'O') && self.tree.input.get(self.pos + 2) == Some(&b'E'))
         {
             self.pos += 1;
             return Some(self.add(Kind::ArgList, None, None));
@@ -616,11 +596,7 @@ impl<'a> Parser<'a> {
         if self.check(b'J') {
             has_return_type = true;
         }
-        let ret = if has_return_type {
-            Some(self.ty()?)
-        } else {
-            None
-        };
+        let ret = if has_return_type { Some(self.ty()?) } else { None };
         let params = self.parmlist()?;
         Some(self.add(Kind::FunctionType, ret, Some(params)))
     }
@@ -638,8 +614,7 @@ impl<'a> Parser<'a> {
     pub fn ty(&mut self) -> R<Id> {
         self.enter()?;
         let hold = std::mem::replace(&mut self.tagging, false);
-        let params =
-            (self.llvm && !self.context.levels.is_empty()).then(|| self.context.levels.clone());
+        let params = (self.llvm && !self.context.levels.is_empty()).then(|| self.context.levels.clone());
         let result = self.ty_inner();
         self.tagging = hold;
         if let Some(params) = params {
@@ -650,15 +625,9 @@ impl<'a> Parser<'a> {
     #[expect(clippy::wildcard_enum_match_arm)]
     fn ty_inner(&mut self) -> R<Id> {
         let c = self.peek();
-        if matches!(c, b'r' | b'V' | b'K')
-            || (c == b'D' && matches!(self.peek_next(), b'x' | b'o' | b'O' | b'w'))
-        {
+        if matches!(c, b'r' | b'V' | b'K') || (c == b'D' && matches!(self.peek_next(), b'x' | b'o' | b'O' | b'w')) {
             let qualifiers = self.cv_qualifiers(false)?;
-            let inner = if self.peek() == b'F' {
-                self.function_type()?
-            } else {
-                self.ty()?
-            };
+            let inner = if self.peek() == b'F' { self.function_type()? } else { self.ty()? };
             // A ref-qualifier moves outside the cv-qualifiers, so they print
             // in the right order.
             let ret = match self.tree.kind(inner) {
@@ -702,12 +671,8 @@ impl<'a> Parser<'a> {
                         let args = self.template_args()?;
                         ret = self.add(Kind::Template, Some(ret), Some(args));
                     } else {
-                        let (pos, subs, nodes, last) = (
-                            self.pos,
-                            self.subs.len(),
-                            self.tree.nodes.len(),
-                            self.last_name,
-                        );
+                        let (pos, subs, nodes, last) =
+                            (self.pos, self.subs.len(), self.tree.nodes.len(), self.last_name);
                         let args = self.template_args();
                         if args.is_some() && self.peek() == b'I' {
                             self.add_substitution(ret);
@@ -897,13 +862,7 @@ impl<'a> Parser<'a> {
         };
         let index = self.compact_number()?;
         if self.llvm {
-            return self.context.resolve(
-                &mut self.tree,
-                start,
-                self.pos,
-                level,
-                usize::try_from(index).ok()?,
-            );
+            return self.context.resolve(&mut self.tree, start, self.pos, level, usize::try_from(index).ok()?);
         }
         Some(self.numbered(Kind::TemplateParam, None, index))
     }
@@ -955,10 +914,7 @@ impl<'a> Parser<'a> {
         Some(list)
     }
     pub fn template_arg(&mut self) -> R<Id> {
-        if self.llvm
-            && self.peek() == b'T'
-            && matches!(self.peek_next(), b'y' | b'n' | b't' | b'p' | b'k')
-        {
+        if self.llvm && self.peek() == b'T' && matches!(self.peek_next(), b'y' | b'n' | b't' | b'p' | b'k') {
             return (self.hooks.argument_decl)(self);
         }
         match self.peek() {
@@ -979,8 +935,7 @@ impl<'a> Parser<'a> {
         }
         let c = self.bump();
         if c == b'_' || c.is_ascii_digit() || c.is_ascii_uppercase() {
-            let (id, length) =
-                bald_itanium_context::substitution_number(&self.tree.input[self.pos - 1..])?;
+            let (id, length) = bald_itanium_context::substitution_number(&self.tree.input[self.pos - 1..])?;
             self.pos += length - 1;
             return self.subs.get(id).copied();
         }

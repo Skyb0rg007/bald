@@ -34,22 +34,13 @@ pub fn plan_sections(
     let mut named = vec![false; outsecs.len()];
 
     let mut counts: FxHashMap<OutputSectionId, usize> = FxHashMap::default();
-    let noload: FxHashSet<_> = plans
-        .iter()
-        .filter(|p| p.noload())
-        .map(|p| p.out_sec)
-        .collect();
+    let noload: FxHashSet<_> = plans.iter().filter(|p| p.noload()).map(|p| p.out_sec).collect();
     for (fi, obj) in files.iter().enumerate() {
         for (shndx, placement) in placements[fi].iter().enumerate() {
             // Merged and rebuilt sections have no linear input-to-output
             // offset map, so their relocation records cannot be rewritten.
             let rebuilt = placement.out_sec == bald_layout_placement::EH_FRAME_SEC;
-            let Some(output_section) =
-                placement
-                    .out_sec
-                    .output_section()
-                    .or(if rebuilt { eh.0 } else { None })
-            else {
+            let Some(output_section) = placement.out_sec.output_section().or(if rebuilt { eh.0 } else { None }) else {
                 continue;
             };
             // An ICF-folded copy's records would describe the
@@ -63,15 +54,9 @@ pub fn plan_sections(
             }
             let relas = obj.relas_for(shndx)?;
             let count = match deletions.section(input) {
-                None if rebuilt => relas
-                    .iter()
-                    .filter(|r| eh.1.relocation_offset(input, r.r_offset).is_some())
-                    .count(),
+                None if rebuilt => relas.iter().filter(|r| eh.1.relocation_offset(input, r.r_offset).is_some()).count(),
                 None => relas.len(),
-                Some(section) => relas
-                    .iter()
-                    .filter(|rela| section.emits_record(rela.r_offset))
-                    .count(),
+                Some(section) => relas.iter().filter(|rela| section.emits_record(rela.r_offset)).count(),
             };
             if count != 0 {
                 *counts.entry(output_section).or_default() += count;
@@ -104,15 +89,10 @@ pub fn plan_sections(
         .map(|(target, count)| {
             // i386 emits REL. Calling the section `.rela.*` while filling it
             // with eight-byte entries would mislead every downstream reader.
-            let (prefix, sh_type) = if arch.uses_rela() {
-                (b".rela".as_slice(), SHT_RELA)
-            } else {
-                (b".rel".as_slice(), SHT_REL)
-            };
+            let (prefix, sh_type) =
+                if arch.uses_rela() { (b".rela".as_slice(), SHT_RELA) } else { (b".rel".as_slice(), SHT_REL) };
             let entsize = arch.reloc_entry_size();
-            let name = [prefix, outsecs[target].name.as_ref()]
-                .concat()
-                .into_boxed_slice();
+            let name = [prefix, outsecs[target].name.as_ref()].concat().into_boxed_slice();
             let section = OutputSectionId::from_usize_unchecked(outsecs.len());
             outsecs.push(OutputSection {
                 mbind_node: 0,
@@ -133,11 +113,7 @@ pub fn plan_sections(
                 backend_metadata: bald_output_section_bits::BackendMetadata::NONE,
                 script_input_policy: bald_output_section_bits::ScriptInputPolicy::NONE,
             });
-            OutputRelocationPlan {
-                section,
-                target,
-                count,
-            }
+            OutputRelocationPlan { section, target, count }
         })
         .collect();
     Ok((plans, named))

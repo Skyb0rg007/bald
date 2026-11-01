@@ -36,10 +36,7 @@ pub fn helper(version: &str) -> Result<Option<PathBuf>> {
     if HELPER.is_empty() || version != format!("LLVM version {VERSION}") {
         return Ok(None);
     }
-    let hash: String = bald_sha256::sha256(HELPER)
-        .iter()
-        .map(|b| format!("{b:02x}"))
-        .collect();
+    let hash: String = bald_sha256::sha256(HELPER).iter().map(|b| format!("{b:02x}")).collect();
     let directory = private_directory()?.join(hash);
     create_private(&directory)?;
     materialize(&directory).map(Some)
@@ -57,10 +54,7 @@ fn materialize(directory: &Path) -> Result<PathBuf> {
         // Accept identical bytes without replacing a file that could be live.
         if !std::fs::read(&path).is_ok_and(|bytes| bytes == HELPER) {
             return Err(error).with_context(|| {
-                format!(
-                    "installing embedded LTO helper {}; remove a corrupt cached helper and retry",
-                    path.display()
-                )
+                format!("installing embedded LTO helper {}; remove a corrupt cached helper and retry", path.display())
             });
         }
     }
@@ -79,8 +73,7 @@ pub fn private_directory() -> Result<PathBuf> {
     let root = std::env::var_os("LOCALAPPDATA")
         .map(PathBuf::from)
         .context("set LOCALAPPDATA to store the embedded LTO helper")?;
-    std::fs::create_dir_all(&root)
-        .with_context(|| format!("creating LTO helper cache root {}", root.display()))?;
+    std::fs::create_dir_all(&root).with_context(|| format!("creating LTO helper cache root {}", root.display()))?;
     let root = root.join("bald");
     create_private(&root)?;
     let root = root.join("lto");
@@ -100,16 +93,11 @@ pub fn create_private(path: &Path) -> Result<()> {
         Ok(()) => {}
         Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => {}
         Err(error) => {
-            return Err(error)
-                .with_context(|| format!("creating LTO helper cache {}", path.display()));
+            return Err(error).with_context(|| format!("creating LTO helper cache {}", path.display()));
         }
     }
     let metadata = std::fs::symlink_metadata(path)?;
-    ensure!(
-        metadata.is_dir(),
-        "LTO helper cache {} is not a directory",
-        path.display()
-    );
+    ensure!(metadata.is_dir(), "LTO helper cache {} is not a directory", path.display());
     #[cfg(unix)]
     {
         use std::os::unix::fs::MetadataExt;
@@ -138,29 +126,20 @@ mod tests {
         assert!(helper("LLVM version 0.0.0").unwrap().is_none());
         let directory = tempfile::tempdir().unwrap();
         let paths = std::thread::scope(|scope| {
-            let threads: Vec<_> = (0..8)
-                .map(|_| scope.spawn(|| materialize(directory.path()).unwrap()))
-                .collect();
-            threads
-                .into_iter()
-                .map(|t| t.join().unwrap())
-                .collect::<Vec<_>>()
+            let threads: Vec<_> = (0..8).map(|_| scope.spawn(|| materialize(directory.path()).unwrap())).collect();
+            threads.into_iter().map(|t| t.join().unwrap()).collect::<Vec<_>>()
         });
         assert!(paths.iter().all(|p| p == &paths[0]));
         let path = &paths[0];
         assert_eq!(std::fs::read(path).unwrap(), HELPER);
         let modified = std::fs::metadata(path).unwrap().modified().unwrap();
         assert_eq!(&materialize(directory.path()).unwrap(), path);
-        assert_eq!(
-            std::fs::metadata(path).unwrap().modified().unwrap(),
-            modified
-        );
+        assert_eq!(std::fs::metadata(path).unwrap().modified().unwrap(), modified);
         let lto = DynamicLibrary::open(&library().unwrap()).unwrap();
         let compiled = DynamicLibrary::open(path).unwrap();
         type Identity = unsafe extern "C" fn() -> *const c_char;
         let lto_version = bald_dynamic_library::symbol!(&lto, "lto_get_version", Identity);
-        let helper_version =
-            bald_dynamic_library::symbol!(&compiled, "bald_lto_runtime_identity", Identity);
+        let helper_version = bald_dynamic_library::symbol!(&compiled, "bald_lto_runtime_identity", Identity);
         // SAFETY: both libraries remain loaded and these entry points use this ABI.
         assert_eq!(unsafe { lto_version() }, unsafe { helper_version() });
         Ok(())
@@ -175,19 +154,9 @@ mod tests {
         let shared = root.path().join("shared");
         std::fs::create_dir(&shared).unwrap();
         std::fs::set_permissions(&shared, std::fs::Permissions::from_mode(0o777)).unwrap();
-        assert!(
-            create_private(&shared)
-                .unwrap_err()
-                .to_string()
-                .contains("private")
-        );
+        assert!(create_private(&shared).unwrap_err().to_string().contains("private"));
         let link = root.path().join("link");
         symlink(root.path(), &link).unwrap();
-        assert!(
-            create_private(&link)
-                .unwrap_err()
-                .to_string()
-                .contains("not a directory")
-        );
+        assert!(create_private(&link).unwrap_err().to_string().contains("not a directory"));
     }
 }

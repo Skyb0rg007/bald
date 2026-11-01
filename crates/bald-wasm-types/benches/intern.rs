@@ -33,17 +33,12 @@ fn main() {
     input.read(&bytes).unwrap();
     let mut output = Types::default();
     let map = output.intern_input(&input).unwrap();
-    let fingerprint = map
-        .iter()
-        .fold(0u64, |h, &i| h.wrapping_mul(31).wrapping_add(i.into()));
+    let fingerprint = map.iter().fold(0u64, |h, &i| h.wrapping_mul(31).wrapping_add(i.into()));
     let start = Instant::now();
     for _ in 0..iterations {
         let mut output = Types::default();
         black_box(output.intern_input(black_box(&input)).unwrap());
         black_box(output);
     }
-    println!(
-        "case={case} iterations={iterations} ns={} fingerprint={fingerprint}",
-        start.elapsed().as_nanos()
-    );
+    println!("case={case} iterations={iterations} ns={} fingerprint={fingerprint}", start.elapsed().as_nanos());
 }

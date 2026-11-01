@@ -12,13 +12,7 @@ pub struct MergeIndex {
 impl MergeIndex {
     pub fn new(files: usize, sections: impl Iterator<Item = (usize, usize)>) -> Self {
         let mut keyed: Vec<(u32, u32, MergeInputId)> = (sections.enumerate())
-            .map(|(si, (file, shndx))| {
-                (
-                    file as u32,
-                    shndx as u32,
-                    MergeInputId::from_usize_unchecked(si),
-                )
-            })
+            .map(|(si, (file, shndx))| (file as u32, shndx as u32, MergeInputId::from_usize_unchecked(si)))
             .collect();
         keyed.sort_unstable_by_key(|&(file, shndx, _)| (file, shndx));
         let mut starts = vec![0u32; files + 1];
@@ -28,10 +22,7 @@ impl MergeIndex {
         for file in 0..files {
             starts[file + 1] += starts[file];
         }
-        let sections = keyed
-            .into_iter()
-            .map(|(_, shndx, id)| (shndx, id))
-            .collect();
+        let sections = keyed.into_iter().map(|(_, shndx, id)| (shndx, id)).collect();
         Self { starts, sections }
     }
 
@@ -41,9 +32,7 @@ impl MergeIndex {
 
     pub fn get(&self, file: usize, shndx: usize) -> Option<MergeInputId> {
         let sections = self.file(file);
-        let at = sections
-            .binary_search_by_key(&(shndx as u32), |&(s, _)| s)
-            .ok()?;
+        let at = sections.binary_search_by_key(&(shndx as u32), |&(s, _)| s).ok()?;
         Some(sections[at].1)
     }
 }

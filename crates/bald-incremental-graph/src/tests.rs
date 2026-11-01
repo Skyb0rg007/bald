@@ -20,10 +20,7 @@ fn serialized_legacy_identities_reuse_unchanged_nodes() {
     let (next, reused) = update(&restored, &ids, &edges, &roots);
     assert_eq!(reused, 4);
     assert_eq!(serde_json::to_vec(&next).unwrap(), bytes);
-    assert_eq!(
-        next.iter().map(|node| node.live).collect::<Vec<_>>(),
-        [true, true, true, false]
-    );
+    assert_eq!(next.iter().map(|node| node.live).collect::<Vec<_>>(), [true, true, true, false]);
 }
 
 #[test]
@@ -35,10 +32,7 @@ fn deletions_collect_cycles_and_preserve_independent_nodes() {
     let mut changed = edges.clone();
     changed[0].clear();
     let (next, reused) = update(&old, &ids, &changed, &roots);
-    assert_eq!(
-        next.iter().map(|n| n.live).collect::<Vec<_>>(),
-        [true, false, false, true, true]
-    );
+    assert_eq!(next.iter().map(|n| n.live).collect::<Vec<_>>(), [true, false, false, true, true]);
     assert_eq!(reused, 2);
     let (again, _) = update(&next, &ids, &edges, &roots);
     assert!(again.iter().all(|n| n.live));
@@ -57,13 +51,10 @@ fn repeated_graph_and_root_edits_match_a_fresh_walk() {
         let n = 2 + random() % 30;
         let ids: Vec<_> = (0..n).map(|i| identity(b"unit", i)).collect();
         let roots: Vec<_> = (0..n).map(|_| random() % 7 == 0).collect();
-        let edges: Vec<Vec<usize>> = (0..n)
-            .map(|_| (0..random() % 4).map(|_| random() % n).collect())
-            .collect();
+        let edges: Vec<Vec<usize>> = (0..n).map(|_| (0..random() % 4).map(|_| random() % n).collect()).collect();
         let (next, reused) = update(&previous, &ids, &edges, &roots);
         let indices = ids.iter().copied().collect();
-        let (old, old_reused) =
-            reference::update_indexed(&previous, &ids, &edges, &roots, &indices);
+        let (old, old_reused) = reference::update_indexed(&previous, &ids, &edges, &roots, &indices);
         assert_eq!(reused, old_reused);
         assert_eq!(super::codec::encode(&next), super::codec::encode(&old));
         let mut expected = vec![false; n];
@@ -82,22 +73,9 @@ fn repeated_graph_and_root_edits_match_a_fresh_walk() {
 #[test]
 fn node_reordering_and_removed_bridges_preserve_identity() {
     let ids: Vec<_> = (0..4).map(|i| identity(b"unit", i)).collect();
-    let (old, _) = update(
-        &[],
-        &ids,
-        &[vec![1], vec![2], vec![], vec![]],
-        &[true, false, false, true],
-    );
-    let (next, reused) = update(
-        &old,
-        &[ids[3], ids[2], ids[0]],
-        &[vec![], vec![], vec![]],
-        &[true, false, true],
-    );
-    assert_eq!(
-        next.iter().map(|n| n.live).collect::<Vec<_>>(),
-        [true, false, true]
-    );
+    let (old, _) = update(&[], &ids, &[vec![1], vec![2], vec![], vec![]], &[true, false, false, true]);
+    let (next, reused) = update(&old, &[ids[3], ids[2], ids[0]], &[vec![], vec![], vec![]], &[true, false, true]);
+    assert_eq!(next.iter().map(|n| n.live).collect::<Vec<_>>(), [true, false, true]);
     assert_eq!(reused, 1);
 }
 
@@ -117,9 +95,7 @@ fn graph_update_cones_preserve_liveness_and_reuse() {
 fn graph_update_cases(counts: &[usize], measure: bool) {
     use std::{hint::black_box, time::Instant};
     for &count in counts {
-        let ids: Vec<_> = (0..count)
-            .map(|i| identity(b"graph-benchmark", i))
-            .collect();
+        let ids: Vec<_> = (0..count).map(|i| identity(b"graph-benchmark", i)).collect();
         // Independent 32-node chains with some back edges form cyclic cones.
         let edges: Vec<Vec<usize>> = (0..count)
             .map(|i| {
@@ -135,16 +111,7 @@ fn graph_update_cases(counts: &[usize], measure: bool) {
             .collect();
         let roots: Vec<_> = (0..count).map(|i| i % 32 == 0).collect();
         let (previous, _) = update(&[], &ids, &edges, &roots);
-        for case in [
-            "cold",
-            "unchanged",
-            "edit",
-            "middle",
-            "late",
-            "all",
-            "roots",
-            "reordered",
-        ] {
+        for case in ["cold", "unchanged", "edit", "middle", "late", "all", "roots", "reordered"] {
             let mut changed = edges.clone();
             let edited = matches!(case, "edit" | "middle" | "late");
             if edited {
@@ -168,11 +135,7 @@ fn graph_update_cases(counts: &[usize], measure: bool) {
             if case == "reordered" {
                 current_ids.reverse();
                 current_roots.reverse();
-                changed = edges
-                    .iter()
-                    .rev()
-                    .map(|out| out.iter().map(|&j| count - 1 - j).collect())
-                    .collect();
+                changed = edges.iter().rev().map(|out| out.iter().map(|&j| count - 1 - j).collect()).collect();
             }
             let old = if case == "cold" { &[][..] } else { &previous };
             let (nodes, reused) = update(old, &current_ids, &changed, &current_roots);
@@ -225,21 +188,13 @@ fn graph_update_cases(counts: &[usize], measure: bool) {
 #[test]
 fn duplicate_current_ids_disable_reuse_and_repeated_updates_keep_bytes() {
     let ids: Vec<_> = (0..3).map(|i| identity(b"duplicates", i)).collect();
-    let (old, _) = update(
-        &[],
-        &ids,
-        &[vec![1], vec![2], vec![]],
-        &[true, false, false],
-    );
+    let (old, _) = update(&[], &ids, &[vec![1], vec![2], vec![]], &[true, false, false]);
     let duplicated = [ids[0], ids[0], ids[2]];
     let edges = [vec![1], vec![], vec![]];
     let roots = [true, false, false];
     let (next, reused) = update(&old, &duplicated, &edges, &roots);
     assert_eq!(reused, 0);
-    assert_eq!(
-        next.iter().map(|n| n.live).collect::<Vec<_>>(),
-        [true, true, false]
-    );
+    assert_eq!(next.iter().map(|n| n.live).collect::<Vec<_>>(), [true, true, false]);
     let expected = serde_json::to_vec(&next).unwrap();
     for _ in 0..32 {
         let (again, reused) = update(&old, &duplicated, &edges, &roots);
@@ -251,12 +206,7 @@ fn duplicate_current_ids_disable_reuse_and_repeated_updates_keep_bytes() {
 #[test]
 fn unchanged_graph_reuses_identity_state_across_order_and_edge_duplicates() {
     let ids: Vec<_> = (0..4).map(|i| identity(b"unchanged", i)).collect();
-    let (old, _) = update(
-        &[],
-        &ids,
-        &[vec![1, 2], vec![0], vec![], vec![]],
-        &[true, false, false, false],
-    );
+    let (old, _) = update(&[], &ids, &[vec![1, 2], vec![0], vec![], vec![]], &[true, false, false, false]);
     let (next, reused) = update(
         &old,
         &[ids[3], ids[2], ids[1], ids[0]],
@@ -264,19 +214,11 @@ fn unchanged_graph_reuses_identity_state_across_order_and_edge_duplicates() {
         &[false, false, false, true],
     );
     assert_eq!(reused, 4);
-    assert_eq!(
-        next.iter().map(|n| n.live).collect::<Vec<_>>(),
-        [false, true, true, true]
-    );
+    assert_eq!(next.iter().map(|n| n.live).collect::<Vec<_>>(), [false, true, true, true]);
     assert_eq!(next[3].edges, old[0].edges);
     let mut stale = old;
     stale[0].live = false;
-    let (next, reused) = update(
-        &stale,
-        &ids,
-        &[vec![1, 2], vec![0], vec![], vec![]],
-        &[true, false, false, false],
-    );
+    let (next, reused) = update(&stale, &ids, &[vec![1, 2], vec![0], vec![], vec![]], &[true, false, false, false]);
     assert_eq!(reused, 4);
     assert!(next[0].live);
 }
@@ -286,17 +228,9 @@ fn cold_graphs_walk_disconnected_cycles_and_duplicate_ids() {
     let id = identity(b"cold", 0);
     let ids = [id; 6];
     let edges = [vec![1, 1], vec![0, 2], vec![], vec![4], vec![3], vec![5]];
-    let (nodes, reused) = update(
-        &[],
-        &ids,
-        &edges,
-        &[true, false, false, false, false, false],
-    );
+    let (nodes, reused) = update(&[], &ids, &edges, &[true, false, false, false, false, false]);
     assert_eq!(reused, 0);
-    assert_eq!(
-        nodes.iter().map(|n| n.live).collect::<Vec<_>>(),
-        [true, true, true, false, false, false]
-    );
+    assert_eq!(nodes.iter().map(|n| n.live).collect::<Vec<_>>(), [true, true, true, false, false, false]);
     let (empty, reused) = update(&[], &[], &[], &[]);
     assert_eq!(reused, 0);
     assert!(empty.is_empty());
@@ -321,10 +255,7 @@ fn batched_identities_match_scalar_encoding_and_keep_section_offsets() {
     assert_eq!(starts, [0, 0, 3, 3, 5]);
     assert_eq!(
         ids,
-        inputs
-            .into_iter()
-            .flat_map(|(name, count)| (0..count).map(move |i| identity(name, i)))
-            .collect::<Vec<_>>()
+        inputs.into_iter().flat_map(|(name, count)| (0..count).map(move |i| identity(name, i))).collect::<Vec<_>>()
     );
 }
 

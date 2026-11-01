@@ -11,12 +11,7 @@ use std::collections::BTreeSet;
 /// Keep ownership updates even when a public thunk preserves the numeric value.
 #[inline(always)]
 pub fn define(state: &mut State, key: u128, value: Resolved, changed: &mut Vec<u128>) {
-    if state
-        .roots
-        .as_ref()
-        .is_some_and(|roots| roots.value_cell(key))
-        && state.resolve_key(key) != Some(value)
-    {
+    if state.roots.as_ref().is_some_and(|roots| roots.value_cell(key)) && state.resolve_key(key) != Some(value) {
         changed.push(key);
     }
     state.add(key, value);
@@ -50,9 +45,7 @@ pub fn apply(
             ) {
                 continue;
             }
-            let resolved = state
-                .resolve_key(key)
-                .ok_or("a required external root lost its provider")?;
+            let resolved = state.resolve_key(key).ok_or("a required external root lost its provider")?;
             if action == Action::Required {
                 continue;
             }
@@ -95,14 +88,10 @@ pub fn apply(
                     let value = if absolute {
                         value
                     } else {
-                        state
-                            .image_base
-                            .checked_add(value)
-                            .ok_or("local import pointer overflows")?
+                        state.image_base.checked_add(value).ok_or("local import pointer overflows")?
                     };
                     if headers.pe32 {
-                        let value = u32::try_from(value)
-                            .map_err(|_| "local import pointer exceeds PE32 limits")?;
+                        let value = u32::try_from(value).map_err(|_| "local import pointer exceeds PE32 limits")?;
                         image.write(field(u64::from(slot), 4)?, &value.to_le_bytes())?;
                     } else {
                         image.write(field(u64::from(slot), 8)?, &value.to_le_bytes())?;

@@ -81,10 +81,7 @@ fn main() {
         _ => 16_384,
     };
     let objects = [fixture(count, case)];
-    let pool = rayon::ThreadPoolBuilder::new()
-        .num_threads(1)
-        .build()
-        .unwrap();
+    let pool = rayon::ThreadPoolBuilder::new().num_threads(1).build().unwrap();
     pool.install(|| {
         let mut elapsed = Duration::ZERO;
         let mut fingerprint = 0u64;
@@ -98,9 +95,7 @@ fn main() {
             fingerprint = 0;
             total = 0;
             for (i, row) in edges[0].iter().enumerate() {
-                fingerprint = fingerprint
-                    .wrapping_mul(0x100000001b3)
-                    .wrapping_add(i as u64);
+                fingerprint = fingerprint.wrapping_mul(0x100000001b3).wrapping_add(i as u64);
                 for edge in row {
                     total += 1;
                     fingerprint = fingerprint
@@ -112,9 +107,6 @@ fn main() {
             }
             black_box(edges);
         }
-        println!(
-            "{{\"ns\":{},\"fdes\":{count},\"edges\":{total},\"fingerprint\":{fingerprint}}}",
-            elapsed.as_nanos()
-        );
+        println!("{{\"ns\":{},\"fdes\":{count},\"edges\":{total},\"fingerprint\":{fingerprint}}}", elapsed.as_nanos());
     });
 }

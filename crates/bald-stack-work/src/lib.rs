@@ -8,11 +8,7 @@ pub struct Budget {
 }
 impl Budget {
     pub fn new(limit: u32) -> Self {
-        Self {
-            depth: 0,
-            limit,
-            exhausted: false,
-        }
+        Self { depth: 0, limit, exhausted: false }
     }
     pub fn enter(&mut self) -> bool {
         self.depth += 1;
@@ -36,11 +32,7 @@ impl Budget {
 
 pub fn run<T: Send>(bytes: usize, work: impl FnOnce() -> T + Send) -> std::io::Result<T> {
     std::thread::scope(|scope| {
-        let handle = std::thread::Builder::new()
-            .stack_size(bytes)
-            .spawn_scoped(scope, work)?;
-        Ok(handle
-            .join()
-            .unwrap_or_else(|panic| std::panic::resume_unwind(panic)))
+        let handle = std::thread::Builder::new().stack_size(bytes).spawn_scoped(scope, work)?;
+        Ok(handle.join().unwrap_or_else(|panic| std::panic::resume_unwind(panic)))
     })
 }

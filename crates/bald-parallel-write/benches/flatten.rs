@@ -22,11 +22,7 @@ fn parts(shape: &str) -> Vec<Vec<u64>> {
                 "large" => 1024,
                 _ => 0,
             };
-            let mut out = if shape == "reserved32" {
-                Vec::with_capacity(16)
-            } else {
-                Vec::with_capacity(len)
-            };
+            let mut out = if shape == "reserved32" { Vec::with_capacity(16) } else { Vec::with_capacity(len) };
             out.extend((0..len).map(|i| (part * 1024 + i) as u64));
             out
         })
@@ -38,15 +34,10 @@ fn main() {
     let (workers, shape) = case.split_once('-').unwrap();
     let workers: usize = workers.parse().unwrap();
     let iterations: usize = args.get(2).map(|s| s.parse().unwrap()).unwrap_or(100);
-    let pool = rayon::ThreadPoolBuilder::new()
-        .num_threads(workers)
-        .build()
-        .unwrap();
+    let pool = rayon::ThreadPoolBuilder::new().num_threads(workers).build().unwrap();
     let expected: Vec<_> = parts(shape).into_iter().flatten().collect();
     assert_eq!(pool.install(|| par_flatten(parts(shape))), expected);
-    let fingerprint = expected
-        .iter()
-        .fold(0u64, |h, &v| h.wrapping_mul(31).wrapping_add(v));
+    let fingerprint = expected.iter().fold(0u64, |h, &v| h.wrapping_mul(31).wrapping_add(v));
     let batch = if shape == "large" { 8 } else { 64 };
     let ns = pool.install(|| {
         let mut elapsed = 0;

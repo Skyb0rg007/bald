@@ -34,10 +34,7 @@ impl Sink for Globals {
 /// are preserved. Relocation patching and symbol resolution remain with callers.
 #[inline]
 pub fn read(reader: &mut Reader<'_>) -> Result<Vec<GlobalRef>> {
-    let mut globals = Globals {
-        start: reader.pos,
-        references: Vec::new(),
-    };
+    let mut globals = Globals { start: reader.pos, references: Vec::new() };
     instruction::read::<true>(reader, true, &mut globals)?;
     Ok(globals.references)
 }

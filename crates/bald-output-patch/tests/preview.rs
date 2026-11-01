@@ -9,9 +9,7 @@ fn image(big: bool, arm: bool) -> Vec<u8> {
     let mut bytes = vec![0x5a; 0x400];
     bytes[..0x200].fill(0);
     bytes[..7].copy_from_slice(&[0x7f, b'E', b'L', b'F', 2, if big { 2 } else { 1 }, 1]);
-    let mut put = |at, width, value| {
-        bald_test_support_base::bytes::write_word(&mut bytes, at, width, value, big)
-    };
+    let mut put = |at, width, value| bald_test_support_base::bytes::write_word(&mut bytes, at, width, value, big);
     put(18, 2, if arm { 183 } else { 62 });
     put(40, 8, 64);
     put(58, 2, 64);
@@ -66,25 +64,13 @@ fn bounded_reads_match_native_window_gap_and_resize_execution() {
     for (big, arm) in [(false, false), (false, true), (true, true)] {
         for mode in [
             PatchMode::Window {
-                windows: vec![
-                    PatchWindow { start: 0, end: 4 },
-                    PatchWindow { start: 8, end: 12 },
-                ]
-                .into(),
+                windows: vec![PatchWindow { start: 0, end: 4 }, PatchWindow { start: 8, end: 12 }].into(),
                 zero_to: 32,
             },
             PatchMode::Gaps {
                 copies: vec![
-                    GapCopy {
-                        input_start: 2,
-                        input_end: 6,
-                        output_start: 0,
-                    },
-                    GapCopy {
-                        input_start: 14,
-                        input_end: 18,
-                        output_start: 8,
-                    },
+                    GapCopy { input_start: 2, input_end: 6, output_start: 0 },
+                    GapCopy { input_start: 14, input_end: 18, output_start: 8 },
                 ],
                 zero_to: 32,
             },
@@ -92,16 +78,8 @@ fn bounded_reads_match_native_window_gap_and_resize_execution() {
                 new_size: 17,
                 slot: 32,
                 transplants: vec![
-                    RelocTransplant {
-                        old_offset: 0,
-                        new_offset: 8,
-                        reloc: PatchReloc::Abs(8),
-                    },
-                    RelocTransplant {
-                        old_offset: 12,
-                        new_offset: 0,
-                        reloc: PatchReloc::Pc(4),
-                    },
+                    RelocTransplant { old_offset: 0, new_offset: 8, reloc: PatchReloc::Abs(8) },
+                    RelocTransplant { old_offset: 12, new_offset: 0, reloc: PatchReloc::Pc(4) },
                 ],
                 snapshot_file_off: 0,
                 new_rela: Vec::new(),
@@ -127,8 +105,7 @@ fn bounded_reads_match_native_window_gap_and_resize_execution() {
             };
             let preview = Preview::new(&original, &plan).unwrap();
             let transaction = OutputTransaction::default();
-            bald_output_patch::patch_output_mode(&path, &plan, &transaction, OutputMode::Regular)
-                .unwrap();
+            bald_output_patch::patch_output_mode(&path, &plan, &transaction, OutputMode::Regular).unwrap();
             transaction.commit().unwrap();
             let actual = std::fs::read(&path).unwrap();
             for start in 0x1fe..0x222 {
@@ -151,46 +128,27 @@ fn window_queries_match_native_execution_at_dense_and_empty_boundaries() {
     let size = 65_536;
     let mut dense = Vec::new();
     for start in (0..size).step_by(16) {
-        dense.push(PatchWindow {
-            start,
-            end: start + 8,
-        });
-        dense.push(PatchWindow {
-            start: start + 8,
-            end: start + 8,
-        });
+        dense.push(PatchWindow { start, end: start + 8 });
+        dense.push(PatchWindow { start: start + 8, end: start + 8 });
     }
-    for windows in [
-        Vec::new(),
-        vec![PatchWindow {
-            start: 0,
-            end: size,
-        }],
-        dense[..16].to_vec(),
-        dense[..17].to_vec(),
-        dense,
-    ]
-    .into_iter()
-    .map(WindowUnion::from)
-    .chain([
-        WindowUnion::Regular(RegularWindows::new(3, 16, 4096, size).unwrap()),
-        WindowUnion::Regular(RegularWindows::new(size - 8, 16, 1, size).unwrap()),
-        WindowUnion::Regular(RegularWindows::with_width(3, 16, 4096, 4, size).unwrap()),
-        WindowUnion::Regular(RegularWindows::with_width(size - 4, 16, 1, 4, size).unwrap()),
-    ]) {
+    for windows in
+        [Vec::new(), vec![PatchWindow { start: 0, end: size }], dense[..16].to_vec(), dense[..17].to_vec(), dense]
+            .into_iter()
+            .map(WindowUnion::from)
+            .chain([
+                WindowUnion::Regular(RegularWindows::new(3, 16, 4096, size).unwrap()),
+                WindowUnion::Regular(RegularWindows::new(size - 8, 16, 1, size).unwrap()),
+                WindowUnion::Regular(RegularWindows::with_width(3, 16, 4096, 4, size).unwrap()),
+                WindowUnion::Regular(RegularWindows::with_width(size - 4, 16, 1, 4, size).unwrap()),
+            ])
+    {
         let mut original = image(false, false);
         original.resize(0x200 + size, 0x5a);
         bald_test_support_base::bytes::write_word(&mut original, 160, 8, size as u64, false);
         for (i, byte) in original[0x200..].iter_mut().enumerate() {
             *byte = (i * 29 + 0x5a) as u8;
         }
-        let mut patch = file(
-            PatchMode::Window {
-                windows,
-                zero_to: 0,
-            },
-            size as u64,
-        );
+        let mut patch = file(PatchMode::Window { windows, zero_to: 0 }, size as u64);
         patch.data = (0..size).map(|i| (i * 17) as u8).collect::<Vec<_>>().into();
         patch.input_size = size as u64;
         let plan = PatchPlan {
@@ -210,23 +168,12 @@ fn window_queries_match_native_execution_at_dense_and_empty_boundaries() {
         let path = dir.path().join("out");
         std::fs::write(&path, &original).unwrap();
         let transaction = OutputTransaction::default();
-        bald_output_patch::patch_output_mode(&path, &plan, &transaction, OutputMode::Regular)
-            .unwrap();
+        bald_output_patch::patch_output_mode(&path, &plan, &transaction, OutputMode::Regular).unwrap();
         transaction.commit().unwrap();
         let actual = std::fs::read(&path).unwrap();
         for reads in [1, 1024] {
             let preview = Preview::for_reads(&original, &plan, reads).unwrap();
-            let mut starts = vec![
-                0,
-                0x1ff,
-                0x200,
-                0x201,
-                0x207,
-                0x208,
-                0x20f,
-                0x210,
-                actual.len(),
-            ];
+            let mut starts = vec![0, 0x1ff, 0x200, 0x201, 0x207, 0x208, 0x20f, 0x210, actual.len()];
             starts.extend((0..1000).map(|i| 0x200 + (i * 811 % size)));
             for start in starts {
                 for count in [0, 1, 4, 8, 9, 16, 31, 256, size] {

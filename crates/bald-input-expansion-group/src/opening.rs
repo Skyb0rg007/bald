@@ -16,8 +16,7 @@ impl GroupEnds {
             if let RawGroup::Script(_, _, scripts, _) = group {
                 for script in scripts {
                     let legacy = script.opening_phase == ProvidePhase::BeforeDefault
-                        && (!script.provide_positions.is_empty()
-                            || script.assignments.iter().any(|a| a.provide));
+                        && (!script.provide_positions.is_empty() || script.assignments.iter().any(|a| a.provide));
                     if !legacy
                         && script.assignments.is_empty()
                         && script.externs.is_empty()

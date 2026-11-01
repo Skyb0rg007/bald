@@ -50,25 +50,17 @@ impl Selected {
     pub fn matches<D: AsRef<[u8]>>(&self, state: &State, changed: &BTreeMap<String, D>) -> bool {
         let names = if has_order(state) {
             ordered_indices(state).is_some_and(|indices| {
-                names_match(
-                    &self.objects,
-                    indices.into_iter().map(|i| state.objects[i].name.as_str()),
-                )
+                names_match(&self.objects, indices.into_iter().map(|i| state.objects[i].name.as_str()))
             })
         } else {
             names_match(&self.objects, state.objects.iter().map(|o| o.name.as_str()))
         };
         names
-            && state
+            && state.archives.iter().map(|a| a.0.as_str()).eq(self.archives.iter().map(|a| a.0.as_str()))
+            && self
                 .archives
                 .iter()
-                .map(|a| a.0.as_str())
-                .eq(self.archives.iter().map(|a| a.0.as_str()))
-            && self.archives.iter().all(|(name, hash)| {
-                changed
-                    .get(name)
-                    .is_none_or(|bytes| digest(bytes.as_ref()) == *hash)
-            })
+                .all(|(name, hash)| changed.get(name).is_none_or(|bytes| digest(bytes.as_ref()) == *hash))
     }
     /// A matching selected name is insufficient when a loose source changes
     /// between frontend loading and the patch's stable reads.
@@ -94,32 +86,18 @@ impl Selected {
         } else {
             objects_match(
                 &self.objects,
-                state
-                    .objects
-                    .iter()
-                    .enumerate()
-                    .map(|(i, o)| (i, o.name.as_str(), o.digest)),
+                state.objects.iter().enumerate().map(|(i, o)| (i, o.name.as_str(), o.digest)),
                 found,
             )
         }
     }
 }
 fn has_order(state: &State<'_>) -> bool {
-    state
-        .roots
-        .as_ref()
-        .and_then(|r| r.selection_order.as_ref())
-        .is_some_and(|o| o.owners.is_some())
+    state.roots.as_ref().and_then(|r| r.selection_order.as_ref()).is_some_and(|o| o.owners.is_some())
 }
 #[inline(never)]
 fn ordered_indices(state: &State<'_>) -> Option<Vec<usize>> {
-    let owners = state
-        .roots
-        .as_ref()?
-        .selection_order
-        .as_ref()?
-        .owners
-        .as_deref()?;
+    let owners = state.roots.as_ref()?.selection_order.as_ref()?.owners.as_deref()?;
     let mut selected = 0;
     (0..state.objects.len())
         .map(|i| {
@@ -134,9 +112,7 @@ fn ordered_indices(state: &State<'_>) -> Option<Vec<usize>> {
         .collect()
 }
 fn names_match<'a>(expected: &[(String, [u8; 16])], actual: impl Iterator<Item = &'a str>) -> bool {
-    actual
-        .filter(|name| semantic(name))
-        .eq(expected.iter().map(|o| o.0.as_str()))
+    actual.filter(|name| semantic(name)).eq(expected.iter().map(|o| o.0.as_str()))
 }
 fn objects_match<'a>(
     expected: &[(String, [u8; 16])],
@@ -150,9 +126,8 @@ fn objects_match<'a>(
             return false;
         };
         if name != selected
-            || changes.get(&index).map_or(Some(old), |bytes| {
-                bald_pe_write_plan::coff_bytes_digest(bytes)
-            }) != Some(*hash)
+            || changes.get(&index).map_or(Some(old), |bytes| bald_pe_write_plan::coff_bytes_digest(bytes))
+                != Some(*hash)
         {
             return false;
         }
@@ -171,22 +146,11 @@ mod tests {
     #[test]
     fn selected_membership_and_load_order_are_both_required() {
         let expected = vec![("one".into(), [1; 16]), ("two".into(), [2; 16])];
-        assert!(names_match(
-            &expected,
-            ["one", "<auto-import>", "two", "<incremental>"].into_iter()
-        ));
-        for actual in [
-            vec!["two", "one"],
-            vec!["one"],
-            vec!["one", "two", "extra"],
-            vec!["one", "one"],
-        ] {
+        assert!(names_match(&expected, ["one", "<auto-import>", "two", "<incremental>"].into_iter()));
+        for actual in [vec!["two", "one"], vec!["one"], vec!["one", "two", "extra"], vec!["one", "one"]] {
             assert!(!names_match(&expected, actual.into_iter()));
         }
-        assert!(!names_match(
-            &expected,
-            ["one", "<resources>", "two"].into_iter()
-        ));
+        assert!(!names_match(&expected, ["one", "<resources>", "two"].into_iter()));
     }
     #[test]
     fn selected_bytes_must_match_current_patch_reads() {
@@ -195,31 +159,11 @@ mod tests {
         let old = bald_pe_write_plan::coff_bytes_digest(&a).unwrap();
         let new = bald_pe_write_plan::coff_bytes_digest(&b).unwrap();
         let expected = vec![("one".into(), new)];
-        assert!(objects_match(
-            &expected,
-            [(3, "one", old)].into_iter(),
-            &[(3, &b)]
-        ));
-        assert!(!objects_match(
-            &expected,
-            [(3, "one", old)].into_iter(),
-            &[(3, &a)]
-        ));
-        assert!(!objects_match(
-            &expected,
-            [(3, "one", old)].into_iter(),
-            &[]
-        ));
-        assert!(!objects_match(
-            &expected,
-            [(3, "one", old)].into_iter(),
-            &[(3, &[])]
-        ));
-        assert!(!objects_match(
-            &expected,
-            [(3, "one", new), (4, "extra", old)].into_iter(),
-            &[]
-        ));
+        assert!(objects_match(&expected, [(3, "one", old)].into_iter(), &[(3, &b)]));
+        assert!(!objects_match(&expected, [(3, "one", old)].into_iter(), &[(3, &a)]));
+        assert!(!objects_match(&expected, [(3, "one", old)].into_iter(), &[]));
+        assert!(!objects_match(&expected, [(3, "one", old)].into_iter(), &[(3, &[])]));
+        assert!(!objects_match(&expected, [(3, "one", new), (4, "extra", old)].into_iter(), &[]));
         assert!(!objects_match(&expected, std::iter::empty(), &[]));
     }
     #[test]
@@ -228,17 +172,8 @@ mod tests {
         let object = bald_coff::CoffObject::parse("one", &data).unwrap();
         let archive = b"!<arch>\n";
         let captured = Selected::capture(&[object], &["members.lib".into()], &[archive], &[]);
-        assert_eq!(
-            captured.objects,
-            vec![(
-                "one".into(),
-                bald_pe_write_plan::coff_bytes_digest(&data).unwrap()
-            )]
-        );
-        assert_eq!(
-            captured.archives,
-            vec![("members.lib".into(), super::digest(archive))]
-        );
+        assert_eq!(captured.objects, vec![("one".into(), bald_pe_write_plan::coff_bytes_digest(&data).unwrap())]);
+        assert_eq!(captured.archives, vec![("members.lib".into(), super::digest(archive))]);
         assert_ne!(captured.archives[0].1, super::digest(b"!<arch>\nchanged"));
     }
 }

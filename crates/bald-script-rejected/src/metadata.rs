@@ -22,8 +22,9 @@ pub fn redefined(
         Definition::Common { size, .. } | Definition::DiscardedCommon { size } => {
             Some((bald_elf_types::STT_OBJECT, size))
         }
-        Definition::Absolute { sym_type, size, .. }
-        | Definition::Dynamic { sym_type, size, .. } => Some((sym_type, size)),
+        Definition::Absolute { sym_type, size, .. } | Definition::Dynamic { sym_type, size, .. } => {
+            Some((sym_type, size))
+        }
         Definition::WeakUndef | Definition::DeferredUndef | Definition::LinkerDefined => None,
     };
     let mut result = FxHashMap::default();
@@ -33,10 +34,8 @@ pub fn redefined(
         }
     }
     for symbol in &resolution.script_symbols {
-        if !matches!(
-            resolution.original_script_defs.get(&symbol.global),
-            Some(Definition::Dynamic { .. })
-        ) && let Some(value) = result.get_mut(&symbol.global)
+        if !matches!(resolution.original_script_defs.get(&symbol.global), Some(Definition::Dynamic { .. }))
+            && let Some(value) = result.get_mut(&symbol.global)
         {
             value.0 = symbol.sym_type;
         }
@@ -46,15 +45,10 @@ pub fn redefined(
     for &(alias, target) in &resolution.linker_aliases {
         if let Some(id) = resolution.lookup_idx(alias)
             && result.contains_key(&id)
-            && !matches!(
-                resolution.original_script_defs.get(&id),
-                Some(Definition::Dynamic { .. })
-            )
+            && !matches!(resolution.original_script_defs.get(&id), Some(Definition::Dynamic { .. }))
             && let Some(target) = resolution.lookup_idx(target)
-            && let Some((kind, _)) = result
-                .get(&target)
-                .copied()
-                .or_else(|| metadata(resolution.globals[target.index()].def))
+            && let Some((kind, _)) =
+                result.get(&target).copied().or_else(|| metadata(resolution.globals[target.index()].def))
         {
             result.get_mut(&id).unwrap().0 = kind;
         }

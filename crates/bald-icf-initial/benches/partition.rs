@@ -36,14 +36,9 @@ fn main() {
             _ => key.wrapping_mul(0x9e37_79b9_7f4a_7c15),
         })
         .collect();
-    let pool = rayon::ThreadPoolBuilder::new()
-        .num_threads(threads)
-        .build()
-        .unwrap();
+    let pool = rayon::ThreadPoolBuilder::new().num_threads(threads).build().unwrap();
     let (output, classes) = pool.install(|| run(mode, &keys, &hashes));
-    let fingerprint = output.iter().fold(0u64, |h, &v| {
-        h.wrapping_mul(0x100000001b3).wrapping_add(u64::from(v))
-    });
+    let fingerprint = output.iter().fold(0u64, |h, &v| h.wrapping_mul(0x100000001b3).wrapping_add(u64::from(v)));
     drop(output);
     let start = Instant::now();
     for _ in 0..iterations {

@@ -21,18 +21,8 @@ pub(super) fn activate(
     decorated: &mut FxHashSet<usize>,
     pending: &mut bool,
 ) -> bool {
-    let Candidates {
-        names,
-        index,
-        state,
-        claims,
-        weak,
-        aliases,
-    } = candidates;
-    let aliases: FxHashSet<_> = aliases
-        .iter()
-        .map(|&(from, _)| names.intern(from))
-        .collect();
+    let Candidates { names, index, state, claims, weak, aliases } = candidates;
+    let aliases: FxHashSet<_> = aliases.iter().map(|&(from, _)| names.intern(from)).collect();
     let known = |id| {
         state.is_defined(id)
             || claims.contains(&id)
@@ -76,12 +66,9 @@ pub(super) fn activate(
             // decorated names, rather than hash-table iteration order.
             let mut definitions: Vec<_> = names.iter().filter(|&(id, _)| known(id)).collect();
             definitions.sort_unstable_by_key(|&(id, _)| id);
-            if let Some(symbol) = find_mangle(
-                &symbol,
-                options.i386,
-                !options.msvc,
-                definitions.iter().map(|&(_, name)| name),
-            ) {
+            if let Some(symbol) =
+                find_mangle(&symbol, options.i386, !options.msvc, definitions.iter().map(|&(_, name)| name))
+            {
                 selected = names.lookup(symbol);
             } else {
                 // No finite set of missing names covers every possible @N or

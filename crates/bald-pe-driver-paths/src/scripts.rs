@@ -20,11 +20,7 @@ pub fn expand<'a>(
     dirs: &[PathBuf],
     context: &InputContext<'a>,
 ) -> Result<Vec<bald_script_expr::Assign>> {
-    if datas
-        .iter()
-        .zip(modes.iter())
-        .all(|(data, mode)| mode.binary || binary(data))
-    {
+    if datas.iter().zip(modes.iter()).all(|(data, mode)| mode.binary || binary(data)) {
         return Ok(Vec::new());
     }
     let mut expansion = Expansion {
@@ -82,10 +78,7 @@ impl<'a> Expansion<'_, 'a> {
         for dir in dirs {
             for name in &names {
                 let candidate = dir.join(name);
-                if bald_input_probe::is_file(
-                    self.context.cache_recorder(),
-                    &self.context.resolve(&candidate),
-                ) {
+                if bald_input_probe::is_file(self.context.cache_recorder(), &self.context.resolve(&candidate)) {
                     return Ok(candidate);
                 }
             }
@@ -96,9 +89,7 @@ impl<'a> Expansion<'_, 'a> {
     fn file(&mut self, path: PathBuf, data: &'a [u8], mode: InputMode) -> Result<()> {
         if mode.binary || binary(data) {
             if !mode.binary && bald_coff::is_coff(data) {
-                let machine = bald_coff::CoffObject::parse("<script target>", data)?
-                    .header
-                    .machine;
+                let machine = bald_coff::CoffObject::parse("<script target>", data)?.header.machine;
                 ensure!(
                     self.targets.iter().all(|target| *target == machine),
                     "{}: PE linker-script target does not match the input machine",
@@ -118,25 +109,20 @@ impl<'a> Expansion<'_, 'a> {
         let parent = path.parent().unwrap_or(Path::new(""));
         let load = |name: &Path| -> bald_error::Result<Vec<u8>> {
             let found = self.find(name, parent).with_kind(ErrorKind::Environment)?;
-            mmap_input(self.context, &found)
-                .map(|bytes| bytes.to_vec())
-                .with_kind(ErrorKind::Environment)
+            mmap_input(self.context, &found).map(|bytes| bytes.to_vec()).with_kind(ErrorKind::Environment)
         };
         let mut script = bald_input_script::parse(data, Some(&load))
             .with_context(|| format!("{}: invalid linker script", path.display()))?
             .with_context(|| format!("{}: unrecognized file type", path.display()))?;
         for target in &script.target_constraints {
-            self.targets
-                .push(bald_pe_input_policy::target_machine(target)?);
+            self.targets.push(bald_pe_input_policy::target_machine(target)?);
         }
         if let Some(arch) = &script.output_arch {
-            self.targets
-                .push(bald_pe_input_policy::target_machine(arch)?);
+            self.targets.push(bald_pe_input_policy::target_machine(arch)?);
         }
         script.target_constraints.clear();
         script.output_formats.clear();
-        let mut directives =
-            bald_input_script::directives(&path.display().to_string(), &mut script)?;
+        let mut directives = bald_input_script::directives(&path.display().to_string(), &mut script)?;
         self.assignments.append(&mut directives.assignments);
         ensure!(
             !directives.has_directives(),
@@ -145,9 +131,7 @@ impl<'a> Expansion<'_, 'a> {
         );
         self.dirs.extend(script.search_dirs);
         self.stack.push(path.clone());
-        let base = bald_args_common::fresh_groups(
-            script.inputs.iter().map(|i| i.group).max().unwrap_or(0),
-        );
+        let base = bald_args_common::fresh_groups(script.inputs.iter().map(|i| i.group).max().unwrap_or(0));
         for input in script.inputs {
             let found = self.find(&input.path, parent)?;
             let bytes = mmap_input(self.context, &found)?;

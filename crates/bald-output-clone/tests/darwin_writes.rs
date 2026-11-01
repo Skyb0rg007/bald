@@ -12,12 +12,8 @@ fn dense_and_sparse_batches_keep_write_order_and_untouched_pages() {
     output.write_all(&original).unwrap();
     let dense = vec![7; (2 << 20) + 123];
     let restore = original[32768..49152].to_vec();
-    let writes = [
-        (17, dense.as_slice()),
-        (32768, restore.as_slice()),
-        (19, &[8; 71][..]),
-        ((size - 19) as u64, &[9; 19][..]),
-    ];
+    let writes =
+        [(17, dense.as_slice()), (32768, restore.as_slice()), (19, &[8; 71][..]), ((size - 19) as u64, &[9; 19][..])];
     let mut expected = original.clone();
     for &(at, bytes) in &writes {
         expected[at as usize..at as usize + bytes.len()].copy_from_slice(bytes);
@@ -92,11 +88,7 @@ fn fragmented_dense_batches_cross_vector_limits_and_keep_zero_batches_sparse() {
     replacement[batch..2 * batch].fill(0);
     // More than 1024 vectors in a batch, with slices straddling batch edges
     // and a short final batch. The ordinary overlay tests cover overlaps.
-    let writes: Vec<_> = replacement
-        .chunks(257)
-        .enumerate()
-        .map(|(i, bytes)| ((i * 257) as u64, bytes))
-        .collect();
+    let writes: Vec<_> = replacement.chunks(257).enumerate().map(|(i, bytes)| ((i * 257) as u64, bytes)).collect();
     let mut fresh = tempfile::tempfile().unwrap();
     bald_output_clone::rewrite(&fresh, &source, &writes, size as u64).unwrap();
     let mut actual = Vec::new();
@@ -119,29 +111,15 @@ fn verified_zero_batches_preserve_nonzero_neighbors_and_reject_bad_ranges() {
     let mut fresh = tempfile::tempfile().unwrap();
     let writes = [(17, &[9; 37][..]), ((3 * batch + 19) as u64, &[11; 29][..])];
     let zeros = [(batch as u64, (3 * batch) as u64)];
-    bald_output_clone::rewrite_with_zeros(&fresh, &source, &writes, original.len() as u64, &zeros)
-        .unwrap();
+    bald_output_clone::rewrite_with_zeros(&fresh, &source, &writes, original.len() as u64, &zeros).unwrap();
     let mut actual = Vec::new();
     fresh.read_to_end(&mut actual).unwrap();
     for &(at, bytes) in &writes {
         original[at as usize..at as usize + bytes.len()].copy_from_slice(bytes);
     }
     assert!(actual == original);
-    for bad in [
-        vec![(2, 1)],
-        vec![(0, u64::MAX)],
-        vec![(100, 200), (50, 60)],
-    ] {
-        assert!(
-            bald_output_clone::rewrite_with_zeros(
-                &fresh,
-                &source,
-                &[],
-                original.len() as u64,
-                &bad
-            )
-            .is_err()
-        );
+    for bad in [vec![(2, 1)], vec![(0, u64::MAX)], vec![(100, 200), (50, 60)]] {
+        assert!(bald_output_clone::rewrite_with_zeros(&fresh, &source, &[], original.len() as u64, &bad).is_err());
         fresh.rewind().unwrap();
         actual.clear();
         fresh.read_to_end(&mut actual).unwrap();

@@ -3,11 +3,10 @@ use anyhow::{Context, Result};
 use bald_dynamic::validate_elf_string_table;
 use bald_elf_abi::{Ehdr, Shdr, Sym};
 use bald_elf_types::{
-    Arch, EI_OSABI, EI_TRANSCODED_MSB, EI_WIDENED_ELF32, ELFCLASS32, ELFDATA2MSB, ELFOSABI_GNU,
-    ET_REL, GRP_COMDAT, SHF_COMPRESSED, SHN_LORESERVE, SHN_UNDEF, SHN_XINDEX,
-    SHT_AARCH64_ATTRIBUTES, SHT_CREL, SHT_GROUP, SHT_LLVM_ADDRSIG, SHT_LLVM_CALL_GRAPH_PROFILE,
-    SHT_LLVM_DEPENDENT_LIBRARIES, SHT_NOBITS, SHT_NULL, SHT_REL, SHT_RELA, SHT_STRTAB, SHT_SYMTAB,
-    SHT_SYMTAB_SHNDX, STT_SECTION,
+    Arch, EI_OSABI, EI_TRANSCODED_MSB, EI_WIDENED_ELF32, ELFCLASS32, ELFDATA2MSB, ELFOSABI_GNU, ET_REL, GRP_COMDAT,
+    SHF_COMPRESSED, SHN_LORESERVE, SHN_UNDEF, SHN_XINDEX, SHT_AARCH64_ATTRIBUTES, SHT_CREL, SHT_GROUP,
+    SHT_LLVM_ADDRSIG, SHT_LLVM_CALL_GRAPH_PROFILE, SHT_LLVM_DEPENDENT_LIBRARIES, SHT_NOBITS, SHT_NULL, SHT_REL,
+    SHT_RELA, SHT_STRTAB, SHT_SYMTAB, SHT_SYMTAB_SHNDX, STT_SECTION,
 };
 use bald_elf64_view::Elf64View;
 use bald_error::implementation::anyhow_context_message as context_error;
@@ -23,8 +22,8 @@ use bald_input_policy::names_merge_bytes;
 use bald_input_scan::is_bitcode;
 use bald_input_storage::LinkStorage;
 use bald_input_types::{
-    COMDAT_OFFSETS_ZERO, ComdatGroup, ComdatGroupId, GsymMeta, NAME_SHARDS, ObjectFile, SectionId,
-    SectionNameLength, aligned_slice,
+    COMDAT_OFFSETS_ZERO, ComdatGroup, ComdatGroupId, GsymMeta, NAME_SHARDS, ObjectFile, SectionId, SectionNameLength,
+    aligned_slice,
 };
 use bald_performance_policy::input::PRODUCTION;
 use bald_section_class::SectionClass;
@@ -36,10 +35,7 @@ fn name_at(strtab: &[u8], offset: u32) -> &[u8] {
 }
 #[inline]
 fn section_name_is_lazy(sh_type: u32) -> bool {
-    matches!(
-        sh_type,
-        SHT_NULL | SHT_SYMTAB | SHT_STRTAB | SHT_RELA | SHT_CREL | SHT_GROUP | SHT_LLVM_ADDRSIG
-    )
+    matches!(sh_type, SHT_NULL | SHT_SYMTAB | SHT_STRTAB | SHT_RELA | SHT_CREL | SHT_GROUP | SHT_LLVM_ADDRSIG)
 }
 #[derive(Clone, Copy)]
 struct ParseOptions<'link> {
@@ -98,21 +94,11 @@ enum ObjectParse<'link> {
 fn require_object<'link>(parsed: ObjectParse<'link>) -> Result<&'link mut ObjectFile<'link>> {
     match parsed {
         ObjectParse::Object(object) => Ok(object),
-        ObjectParse::Lto => Err(literal(
-            "object parsing unexpectedly stopped at the LTO probe",
-        )),
+        ObjectParse::Lto => Err(literal("object parsing unexpectedly stopped at the LTO probe")),
     }
 }
-fn parse_headers<'link>(
-    storage: &'link LinkStorage,
-    name: &str,
-    data: &'link [u8],
-) -> Result<Headers<'link>> {
-    let data = if elf32::needs_transcoding(data) {
-        elf32::transcode(storage, name, data)?
-    } else {
-        data
-    };
+fn parse_headers<'link>(storage: &'link LinkStorage, name: &str, data: &'link [u8]) -> Result<Headers<'link>> {
+    let data = if elf32::needs_transcoding(data) { elf32::transcode(storage, name, data)? } else { data };
     const MAX_ID_BACKED_OBJECT_SIZE: u64 = u32::MAX as u64 - 1;
     if data.len() as u64 > MAX_ID_BACKED_OBJECT_SIZE {
         return Err(msg(format!(
@@ -122,20 +108,15 @@ fn parse_headers<'link>(
     }
     let view = match Elf64View::parse(data) {
         Ok(view) => view,
-        Err(bald_elf64_view::Error::UnsupportedClass(_))
-        | Err(bald_elf64_view::Error::UnsupportedEncoding(_)) => {
-            return Err(bald_error::unsupported(format!(
-                "{name}: only 64-bit little-endian ELF is supported"
-            )));
+        Err(bald_elf64_view::Error::UnsupportedClass(_)) | Err(bald_elf64_view::Error::UnsupportedEncoding(_)) => {
+            return Err(bald_error::unsupported(format!("{name}: only 64-bit little-endian ELF is supported")));
         }
         Err(error) => return Err(msg(format!("{name}: {error}"))),
     };
     let ehdr: &Ehdr = &aligned_slice::<Ehdr>(storage, data, 0, 1, "ELF header")?[0];
     if ehdr.e_type != ET_REL {
         let e_type = ehdr.e_type;
-        return Err(msg(format!(
-            "{name}: not a relocatable object file (e_type={e_type})"
-        )));
+        return Err(msg(format!("{name}: not a relocatable object file (e_type={e_type})")));
     }
     if ehdr.e_machine != 0 && Arch::from_machine(ehdr.e_machine).is_none() {
         let machine = ehdr.e_machine;
@@ -148,30 +129,16 @@ fn parse_headers<'link>(
     if storage.is_one_shot() && (data.len() >= 16 << 20 || PRODUCTION.dense_sections(shnum)) {
         bald_memory_advice::process_heap::advise();
     }
-    let sections: &'link [Shdr] = aligned_slice::<Shdr>(
-        storage,
-        data,
-        view.section_table_offset() as u64,
-        shnum,
-        "section headers",
-    )
-    .map_err(|e| context_error(e, format!("{name}: bad section header table")))?;
+    let sections: &'link [Shdr] =
+        aligned_slice::<Shdr>(storage, data, view.section_table_offset() as u64, shnum, "section headers")
+            .map_err(|e| context_error(e, format!("{name}: bad section header table")))?;
     if ehdr.e_machine == 0
-        && sections
-            .iter()
-            .any(|s| s.sh_size != 0 && matches!(s.sh_type, SHT_REL | SHT_RELA | SHT_CREL))
+        && sections.iter().any(|s| s.sh_size != 0 && matches!(s.sh_type, SHT_REL | SHT_RELA | SHT_CREL))
     {
-        return Err(msg(format!(
-            "{name}: EM_NONE object cannot contain relocations"
-        )));
+        return Err(msg(format!("{name}: EM_NONE object cannot contain relocations")));
     }
     let shstrtab = view.section_name_table();
-    Ok(Headers {
-        data,
-        ehdr,
-        sections,
-        shstrtab,
-    })
+    Ok(Headers { data, ehdr, sections, shstrtab })
 }
 /// One fused walk over the section headers: bounds validation, the symtab
 /// search, the LTO and compressed-name probes, and RELA/GROUP mapping read
@@ -203,15 +170,7 @@ fn scan_sections<'link>(
         }
         if !options.lld && shdr.sh_addralign & shdr.sh_addralign.wrapping_sub(1) != 0 {
             let sections = alignment::normalize(storage, headers.sections);
-            return scan_sections(
-                storage,
-                name,
-                Headers {
-                    sections,
-                    ..headers
-                },
-                options,
-            );
+            return scan_sections(storage, name, Headers { sections, ..headers }, options);
         }
         if shdr.sh_name as usize >= headers.shstrtab.len()
             || shdr.sh_addralign > u64::from(u32::MAX)
@@ -262,8 +221,7 @@ fn scan_sections<'link>(
             _ => {}
         }
         // File-backed sections must fit the input; NOBITS sizes describe memory.
-        let fits =
-            bald_binary_read::slice_u64(headers.data, shdr.sh_offset, shdr.sh_size).is_some();
+        let fits = bald_binary_read::slice_u64(headers.data, shdr.sh_offset, shdr.sh_size).is_some();
         if !fits {
             let (off, size) = (shdr.sh_offset, shdr.sh_size);
             return Err(msg(format!(
@@ -280,13 +238,9 @@ fn scan_sections<'link>(
 fn bad_section_header(name: &str, i: usize, shdr: &Shdr, names: usize) -> anyhow::Error {
     let (offset, align) = (shdr.sh_name, shdr.sh_addralign);
     if offset as usize >= names {
-        msg(format!(
-            "{name}: section {i} name offset {offset} is outside the section-name string table"
-        ))
+        msg(format!("{name}: section {i} name offset {offset} is outside the section-name string table"))
     } else {
-        msg(format!(
-            "{name}: section {i} alignment {align} is too large or not a power of two"
-        ))
+        msg(format!("{name}: section {i} alignment {align} is too large or not a power of two"))
     }
 }
 fn parse_symbol_tables<'link, const LLD: bool>(
@@ -305,25 +259,17 @@ fn parse_symbol_tables<'link, const LLD: bool>(
     if let Some((_, shdr)) = scan.symtab {
         if shdr.sh_entsize != size_of::<Sym>() as u64 {
             let size = shdr.sh_entsize;
-            return Err(msg(format!(
-                "{name}: invalid symbol table entry size {size} (expected {})",
-                size_of::<Sym>()
-            )));
+            return Err(msg(format!("{name}: invalid symbol table entry size {size} (expected {})", size_of::<Sym>())));
         }
         if !shdr.sh_size.is_multiple_of(size_of::<Sym>() as u64) {
-            return Err(msg(format!(
-                "{name}: symbol table is not a whole number of entries"
-            )));
+            return Err(msg(format!("{name}: symbol table is not a whole number of entries")));
         }
         let count = (shdr.sh_size / size_of::<Sym>() as u64) as usize;
-        symbols =
-            aligned_slice::<Sym>(storage, headers.data, shdr.sh_offset, count, "symbol table")
-                .map_err(|e| context_error(e, format!("{name}: bad symbol table")))?;
+        symbols = aligned_slice::<Sym>(storage, headers.data, shdr.sh_offset, count, "symbol table")
+            .map_err(|e| context_error(e, format!("{name}: bad symbol table")))?;
         first_global = shdr.sh_info as usize;
         if first_global > count {
-            return Err(msg(format!(
-                "{name}: symbol table first-global index out of range"
-            )));
+            return Err(msg(format!("{name}: symbol table first-global index out of range")));
         }
         // Extended section indices (>64k sections): a u32 per symtab
         // entry; symbols whose st_shndx is SHN_XINDEX take their real
@@ -331,23 +277,13 @@ fn parse_symbol_tables<'link, const LLD: bool>(
         // be bounds-checked here, making sym_shndx() infallible.
         if let Some(xh) = scan.shndx_ext {
             if xh.sh_entsize != 4 || xh.sh_size % 4 != 0 {
-                return Err(msg(format!(
-                    "{name}: invalid SHT_SYMTAB_SHNDX entry size or length"
-                )));
+                return Err(msg(format!("{name}: invalid SHT_SYMTAB_SHNDX entry size or length")));
             }
             let count = (xh.sh_size / 4) as usize;
-            let tab = aligned_slice::<u32>(
-                storage,
-                headers.data,
-                xh.sh_offset,
-                count,
-                "extended section indices",
-            )
-            .map_err(|e| context_error(e, format!("{name}: bad SHT_SYMTAB_SHNDX")))?;
+            let tab = aligned_slice::<u32>(storage, headers.data, xh.sh_offset, count, "extended section indices")
+                .map_err(|e| context_error(e, format!("{name}: bad SHT_SYMTAB_SHNDX")))?;
             if tab.len() < symbols.len() {
-                return Err(msg(format!(
-                    "{name}: SHT_SYMTAB_SHNDX shorter than the symbol table"
-                )));
+                return Err(msg(format!("{name}: SHT_SYMTAB_SHNDX shorter than the symbol table")));
             }
             shndx_ext = tab;
         }
@@ -357,9 +293,7 @@ fn parse_symbol_tables<'link, const LLD: bool>(
             .with_context(|| format!("{name}: bad symbol-table string-table link"))?;
         if strtab_hdr.sh_type != SHT_STRTAB {
             let sh_type = strtab_hdr.sh_type;
-            return Err(msg(format!(
-                "{name}: symbol string table has type {sh_type} (expected SHT_STRTAB)"
-            )));
+            return Err(msg(format!("{name}: symbol string table has type {sh_type} (expected SHT_STRTAB)")));
         }
         strtab = section_data(headers.data, headers.sections, shdr.sh_link as usize, name)?;
         strtab = validate_elf_string_table(name, strtab, "symbol string table")?;
@@ -372,17 +306,12 @@ fn parse_symbol_tables<'link, const LLD: bool>(
             symbol_features.observe(symbol);
             if symbol.st_name as usize >= strtab.len() {
                 let offset = symbol.st_name;
-                return Err(msg(format!(
-                    "{name}: symbol {i} name offset {offset} is outside its string table"
-                )));
+                return Err(msg(format!("{name}: symbol {i} name offset {offset} is outside its string table")));
             }
             let section_out_of_range = if symbol.st_shndx == SHN_XINDEX {
-                shndx_ext
-                    .get(i)
-                    .is_none_or(|&index| index as usize >= headers.sections.len())
+                shndx_ext.get(i).is_none_or(|&index| index as usize >= headers.sections.len())
             } else if symbol.st_shndx >= SHN_LORESERVE {
-                has_large_common |= symbol.st_shndx == 0xff02
-                    && headers.ehdr.e_machine == bald_elf_types::EM_X86_64;
+                has_large_common |= symbol.st_shndx == 0xff02 && headers.ehdr.e_machine == bald_elf_types::EM_X86_64;
                 false
             } else {
                 symbol.st_shndx != SHN_UNDEF && symbol.st_shndx as usize >= headers.sections.len()
@@ -390,10 +319,7 @@ fn parse_symbol_tables<'link, const LLD: bool>(
             if section_out_of_range {
                 let st_shndx = symbol.st_shndx;
                 let section_index = if st_shndx == SHN_XINDEX {
-                    shndx_ext
-                        .get(i)
-                        .map(u32::to_string)
-                        .unwrap_or_else(|| "<missing extended index>".to_owned())
+                    shndx_ext.get(i).map(u32::to_string).unwrap_or_else(|| "<missing extended index>".to_owned())
                 } else {
                     st_shndx.to_string()
                 };
@@ -411,8 +337,7 @@ fn parse_symbol_tables<'link, const LLD: bool>(
                 {
                     bald_parallel_write::prefetch_read(shdr);
                 }
-                has_merge_symbol =
-                    names_merge_bytes(headers.sections, symbol, shndx_ext.get(i), strtab);
+                has_merge_symbol = names_merge_bytes(headers.sections, symbol, shndx_ext.get(i), strtab);
             }
         }
     }
@@ -422,22 +347,9 @@ fn parse_symbol_tables<'link, const LLD: bool>(
     if LLD {
         (symbols, strtab) = bald_input_scan::lld_reference_names(storage, symbols, strtab);
     }
-    Ok(SymbolTables {
-        has_large_common,
-        symbols,
-        strtab,
-        shndx_ext,
-        first_global,
-        symbol_features,
-        has_merge_symbol,
-    })
+    Ok(SymbolTables { has_large_common, symbols, strtab, shndx_ext, first_global, symbol_features, has_merge_symbol })
 }
-fn reject_slim_lto(
-    name: &str,
-    symbols: SymbolTables<'_>,
-    has_lto: bool,
-    allow_slim_lto: bool,
-) -> Result<()> {
+fn reject_slim_lto(name: &str, symbols: SymbolTables<'_>, has_lto: bool, allow_slim_lto: bool) -> Result<()> {
     // GCC slim LTO objects (default -flto) carry only intermediate
     // representation — the __gnu_lto_slim marker means there is no
     // machine code to link. Erroring beats silently linking an object
@@ -445,10 +357,7 @@ fn reject_slim_lto(
     // and link fine via their machine-code sections.)
     if !allow_slim_lto
         && has_lto
-        && symbols
-            .symbols
-            .iter()
-            .any(|s| c_str(symbols.strtab, s.st_name) == b"__gnu_lto_slim")
+        && symbols.symbols.iter().any(|s| c_str(symbols.strtab, s.st_name) == b"__gnu_lto_slim")
     {
         return Err(msg(format!(
             "{name}: GCC LTO object with no machine code (slim LTO), which only GCC's \
@@ -474,8 +383,7 @@ fn lookup_cache<'link>(
         // The probe pins the symtab (every st_name offset) AND the
         // section-name string table, so the cached name-length tables
         // below are covered by content, not just mtime.
-        probe = probe_hash(bytemuck::cast_slice(symbols.symbols))
-            ^ probe_hash(headers.shstrtab).rotate_left(1);
+        probe = probe_hash(bytemuck::cast_slice(symbols.symbols)) ^ probe_hash(headers.shstrtab).rotate_left(1);
         let names = symbols.symbols[symbols.first_global..].iter();
         tables = lookup(
             cache_session,
@@ -526,10 +434,7 @@ fn global_symbol_metadata<'link>(
     }
     m
 }
-#[expect(
-    clippy::too_many_arguments,
-    reason = "COMDAT parsing needs nine independent table views and policies"
-)]
+#[expect(clippy::too_many_arguments, reason = "COMDAT parsing needs nine independent table views and policies")]
 fn parse_comdat_tables<'link>(
     storage: &'link LinkStorage,
     name_hash_keys: &NameHashKeys,
@@ -542,12 +447,7 @@ fn parse_comdat_tables<'link>(
     record_signatures: bool,
 ) -> Result<ComdatTables<'link>> {
     if scan.groups.is_empty() {
-        return Ok(ComdatTables {
-            groups: &[],
-            order: &[],
-            offsets: &COMDAT_OFFSETS_ZERO,
-            signatures: &[],
-        });
+        return Ok(ComdatTables { groups: &[], order: &[], offsets: &COMDAT_OFFSETS_ZERO, signatures: &[] });
     }
     // The signature copy exists only for the relink cache's record.
     let signature_rows = usize::from(record_signatures) * scan.groups.len();
@@ -567,56 +467,38 @@ fn parse_comdat_tables<'link>(
     for &gsec in &scan.groups {
         let shdr = &headers.sections[gsec.index()];
         let count = (shdr.sh_size / 4) as usize;
-        let content = aligned_slice::<u32>(
-            storage,
-            headers.data,
-            shdr.sh_offset,
-            count,
-            "section group",
-        )
-        .map_err(|e| context_error(e, format!("{name}: bad section group")))?;
+        let content = aligned_slice::<u32>(storage, headers.data, shdr.sh_offset, count, "section group")
+            .map_err(|e| context_error(e, format!("{name}: bad section group")))?;
         let Some((&flags, members)) = content.split_first() else {
             continue;
         };
         let last = headers.sections.len() - 1;
         if members.iter().any(|&m| m.wrapping_sub(1) as usize >= last) {
-            return Err(msg(format!(
-                "{name}: section group references a missing section"
-            )));
+            return Err(msg(format!("{name}: section group references a missing section")));
         }
         let sig_idx = shdr.sh_info as usize;
         if sig_idx >= symbols.symbols.len() {
-            return Err(msg(format!(
-                "{name}: group signature symbol index out of range"
-            )));
+            return Err(msg(format!("{name}: group signature symbol index out of range")));
         }
         let st_name = symbols.symbols[sig_idx].st_name as usize;
         if st_name >= symbols.strtab.len() {
-            return Err(msg(format!(
-                "{name}: group signature name offset out of range"
-            )));
+            return Err(msg(format!("{name}: group signature name offset out of range")));
         }
         // Row n of the cached table IS the n-th emitted group — the emission
         // order is a pure function of the file bytes the validators pinned down.
-        let known = cached_sigs.and_then(|s| s.get(n)).copied().or_else(|| {
-            (sig_idx >= symbols.first_global).then(|| globals[sig_idx - symbols.first_global])
-        });
+        let known = cached_sigs
+            .and_then(|s| s.get(n))
+            .copied()
+            .or_else(|| (sig_idx >= symbols.first_global).then(|| globals[sig_idx - symbols.first_global]));
         let (sig, hash, confirm) = known
             .and_then(|GsymMeta { len, h, c, .. }| {
-                symbols
-                    .strtab
-                    .get(st_name..)
-                    .and_then(|rest| rest.get(..len as usize))
-                    .map(|sig| (sig, h, c))
+                symbols.strtab.get(st_name..).and_then(|rest| rest.get(..len as usize)).map(|sig| (sig, h, c))
             })
             .unwrap_or_else(|| {
                 // An unnamed section symbol stands for its section's name,
                 // as lld reads old gold `-r` output.
                 let symbol = &symbols.symbols[sig_idx];
-                let ext = symbols
-                    .shndx_ext
-                    .get(sig_idx)
-                    .filter(|_| symbol.st_shndx == SHN_XINDEX);
+                let ext = symbols.shndx_ext.get(sig_idx).filter(|_| symbol.st_shndx == SHN_XINDEX);
                 let shndx = ext.map_or(usize::from(symbol.st_shndx), |&index| index as usize);
                 let unnamed = symbol.sym_type() == STT_SECTION && symbols.strtab[st_name] == 0;
                 match headers.sections.get(shndx).filter(|_| unnamed) {
@@ -625,12 +507,7 @@ fn parse_comdat_tables<'link>(
                 }
             });
         if let Some(row) = sig_out.get_mut(n) {
-            *row = GsymMeta {
-                len: sig.len() as u32,
-                flags: 0,
-                h: hash,
-                c: confirm,
-            };
+            *row = GsymMeta { len: sig.len() as u32, flags: 0, h: hash, c: confirm };
         }
         let shard = (hash as usize & (NAME_SHARDS - 1)) as u8;
         out[n] = ComdatGroup {
@@ -674,24 +551,18 @@ fn section_name_lengths<'link>(
     match lookup.tables {
         // The cached lengths derive from shstrtab + sh_name, both
         // pinned by the probe; the count check is defensive.
-        Some(tables) if tables.section_name_lengths.len() == headers.sections.len() => {
-            tables.section_name_lengths
-        }
+        Some(tables) if tables.section_name_lengths.len() == headers.sections.len() => tables.section_name_lengths,
         _ => {
             let lengths = storage.with_arena(|arena| {
                 // SAFETY: one four-byte length corresponds to each much
                 // larger Shdr in this already-valid section table.
-                unsafe {
-                    arena.slice_zeroed_trusted_len::<SectionNameLength>(headers.sections.len())
-                }
+                unsafe { arena.slice_zeroed_trusted_len::<SectionNameLength>(headers.sections.len()) }
             });
             for (i, shdr) in headers.sections.iter().enumerate() {
                 lengths[i] = if section_name_is_lazy(shdr.sh_type) {
                     SectionNameLength::LAZY
                 } else {
-                    SectionNameLength::from_validated_length(
-                        c_str(headers.shstrtab, shdr.sh_name).len(),
-                    )
+                    SectionNameLength::from_validated_length(c_str(headers.shstrtab, shdr.sh_name).len())
                 };
             }
             lengths
@@ -720,22 +591,17 @@ fn object_parse_impl<'link>(
         parse_symbol_tables::<false>(storage, name, headers, &scan)
     }?;
     reject_slim_lto(name, symbols, scan.has_lto, options.allow_slim_lto)?;
-    let bald_input_relocations::Parsed {
-        relas,
-        alloc_rela_count,
-        lazy: lazy_relas,
-        allocated_ordered,
-    } = bald_input_relocations::parse_with_mode(
-        storage,
-        name,
-        headers.data,
-        headers.sections,
-        (symbols.symbols.len(), scan.symtab.map(|(_, table)| table)),
-        scan.relocation_tables,
-        options.lld,
-    )?;
-    scan.section_features
-        .note_ordered_relocations(allocated_ordered);
+    let bald_input_relocations::Parsed { relas, alloc_rela_count, lazy: lazy_relas, allocated_ordered } =
+        bald_input_relocations::parse_with_mode(
+            storage,
+            name,
+            headers.data,
+            headers.sections,
+            (symbols.symbols.len(), scan.symtab.map(|(_, table)| table)),
+            scan.relocation_tables,
+            options.lld,
+        )?;
+    scan.section_features.note_ordered_relocations(allocated_ordered);
     let decompressed = if scan.has_rewrites {
         bald_input_decompress::sections::parse(
             storage,
@@ -753,13 +619,7 @@ fn object_parse_impl<'link>(
         None
     };
     let lookup = lookup_cache(options.cache.read(), headers, symbols, options.cache_key);
-    let gsym_meta = global_symbol_metadata(
-        storage,
-        name_hash_keys,
-        symbols,
-        lookup,
-        options.prehashed_globals,
-    );
+    let gsym_meta = global_symbol_metadata(storage, name_hash_keys, symbols, lookup, options.prehashed_globals);
     let comdats = parse_comdat_tables(
         storage,
         name_hash_keys,
@@ -772,26 +632,16 @@ fn object_parse_impl<'link>(
         options.cache_key.is_some(),
     )?;
     let sec_name_lens = section_name_lengths(storage, headers, lookup);
-    let sec_class =
-        storage.with_arena(|arena| arena.slice(headers.sections.len(), SectionClass::default()));
+    let sec_class = storage.with_arena(|arena| arena.slice(headers.sections.len(), SectionClass::default()));
     let (mut copied_bytes, mut merge_bytes) = (0u64, 0u64);
     let gc_names = storage.gc_names_enabled();
     let mut may_have_link_order = false;
-    let mut name_flags = bald_section_class::features::NameFlags::new(
-        headers.ehdr.e_ident[EI_OSABI] == ELFOSABI_GNU,
-    )
-    .with_gnu_warnings(scan.may_have_gnu_warning);
-    for (index, ((class, shdr), length)) in sec_class
-        .iter_mut()
-        .zip(headers.sections)
-        .zip(sec_name_lens)
-        .enumerate()
-    {
+    let mut name_flags = bald_section_class::features::NameFlags::new(headers.ehdr.e_ident[EI_OSABI] == ELFOSABI_GNU)
+        .with_gnu_warnings(scan.may_have_gnu_warning);
+    for (index, ((class, shdr), length)) in sec_class.iter_mut().zip(headers.sections).zip(sec_name_lens).enumerate() {
         if shdr.sh_flags & bald_elf_types::SHF_ALLOC == 0
             && (!relas.get(index).is_empty()
-                || lazy_relas
-                    .binary_search_by_key(&(index as u32), |table| table.target)
-                    .is_ok())
+                || lazy_relas.binary_search_by_key(&(index as u32), |table| table.target).is_ok())
         {
             name_flags.note_gc_metadata(c_str(headers.shstrtab, shdr.sh_name), shdr.sh_type);
         }
@@ -801,10 +651,7 @@ fn object_parse_impl<'link>(
             && shdr.sh_flags & bald_elf_types::SHF_LINK_ORDER != 0
             && shdr.sh_link as usize >= headers.sections.len()
         {
-            return Err(msg(format!(
-                "{name}: SHF_LINK_ORDER section has invalid sh_link {}",
-                { shdr.sh_link }
-            )));
+            return Err(msg(format!("{name}: SHF_LINK_ORDER section has invalid sh_link {}", { shdr.sh_link })));
         }
         if gc_names && class.gc_candidate(shdr) {
             let start = shdr.sh_name as usize;
@@ -822,11 +669,8 @@ fn object_parse_impl<'link>(
         }
     }
     if scan.has_rewrites && !options.lld {
-        copied_bytes = copied_bytes.saturating_add(SectionClass::mark_stabstr(
-            sec_class,
-            headers.sections,
-            headers.shstrtab,
-        ));
+        copied_bytes =
+            copied_bytes.saturating_add(SectionClass::mark_stabstr(sec_class, headers.sections, headers.shstrtab));
     }
     let sec_class: &'link [SectionClass] = sec_class;
     let cache_record = if let Some(key) = options.cache_key
@@ -862,9 +706,7 @@ fn object_parse_impl<'link>(
             e_flags: headers.ehdr.e_flags,
             origin: bald_input_origin::Origin::default().with_native(storage.has_native_name(name)),
             name_flags,
-            section_features: scan
-                .section_features
-                .with_large_common(symbols.has_large_common),
+            section_features: scan.section_features.with_large_common(symbols.has_large_common),
             common_storage: None,
             has_deplibs: scan.has_deplibs,
             attributes_section: scan.attributes_section,

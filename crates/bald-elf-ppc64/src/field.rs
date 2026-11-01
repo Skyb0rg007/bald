@@ -60,11 +60,7 @@ pub fn ds_alignment<A: Abi>(b: &[u8], o: usize) -> u64 {
         return 4;
     };
     let word = A::get32(bytes);
-    if word >> 26 == 56 || (word >> 26 == 61 && matches!(word & 7, 1 | 5)) {
-        16
-    } else {
-        4
-    }
+    if word >> 26 == 56 || (word >> 26 == 61 && matches!(word & 7, 1 | 5)) { 16 } else { 4 }
 }
 /// Store a DS/DQ displacement, preserving instruction and register bits.
 #[inline(always)]

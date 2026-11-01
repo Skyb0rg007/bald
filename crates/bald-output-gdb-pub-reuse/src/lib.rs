@@ -15,11 +15,7 @@ fn span<'a>(bytes: &'a [u8], entry: &[u8]) -> Option<Pub<'a>> {
     if len == 0 {
         return None;
     }
-    Some(Pub {
-        name: bytes.get(at..at.checked_add(len)?)?,
-        flags: *entry.get(8)?,
-        unit_offset: 0,
-    })
+    Some(Pub { name: bytes.get(at..at.checked_add(len)?)?, flags: *entry.get(8)?, unit_offset: 0 })
 }
 impl<'a> Units<'a> for ReusingUnits<'_, '_, 'a> {
     fn count(&self) -> usize {
@@ -44,11 +40,7 @@ impl<'a> Units<'a> for ReusingUnits<'_, '_, 'a> {
         if let Some(bytes) = session.probe_plan("debug-cu-symbols", key)
             && let Some((head, body)) = bytes.split_first_chunk::<8>()
             && body.len().is_multiple_of(9)
-            && body
-                .as_chunks::<9>()
-                .0
-                .iter()
-                .all(|entry| span(source, entry).is_some())
+            && body.as_chunks::<9>().0.iter().all(|entry| span(source, entry).is_some())
         {
             let offset = relocated.unwrap_or(u64::from_le_bytes(*head));
             for entry in body.as_chunks::<9>().0 {

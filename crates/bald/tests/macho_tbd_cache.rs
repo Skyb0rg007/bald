@@ -13,21 +13,10 @@ fn warm_stub_rows_match_cold_and_invalidate_changed_content_targets_and_modes() 
     }
     let t = Md::new();
     std::fs::create_dir(t.path("fresh")).unwrap();
-    let unused = (0..6000)
-        .map(|i| format!("_unused_{i:05}"))
-        .collect::<Vec<_>>()
-        .join(", ");
+    let unused = (0..6000).map(|i| format!("_unused_{i:05}")).collect::<Vec<_>>().join(", ");
     let stub = |weak| {
-        let symbols = if weak {
-            unused.clone()
-        } else {
-            format!("_api, {unused}")
-        };
-        let weak = if weak {
-            "    weak-symbols: [ _api ]\n"
-        } else {
-            ""
-        };
+        let symbols = if weak { unused.clone() } else { format!("_api, {unused}") };
+        let weak = if weak { "    weak-symbols: [ _api ]\n" } else { "" };
         let bytes = format!(
             "--- !tapi-tbd\ntbd-version: 4\ntargets: [ arm64-macos, x86_64-macos ]\ninstall-name: '/usr/lib/libcache-test.dylib'\ncurrent-version: 2\nexports:\n  - targets: [ arm64-macos, x86_64-macos ]\n    symbols: [ {symbols} ]\n{weak}...\n"
         );
@@ -39,18 +28,14 @@ fn warm_stub_rows_match_cold_and_invalidate_changed_content_targets_and_modes() 
             .unwrap()
             .map(|e| e.unwrap().path())
             .filter(|p| {
-                p.file_name()
-                    .unwrap()
-                    .to_string_lossy()
-                    .starts_with("cache.macho-tbd-")
+                p.file_name().unwrap().to_string_lossy().starts_with("cache.macho-tbd-")
                     && p.extension().is_none_or(|e| e != "resolved")
             })
             .collect::<BTreeSet<PathBuf>>()
     };
-    for (target, arch, call) in [
-        ("arm64-apple-macos11", "arm64", "b _api"),
-        ("x86_64-apple-macos11", "x86_64", "jmp _api"),
-    ] {
+    for (target, arch, call) in
+        [("arm64-apple-macos11", "arm64", "b _api"), ("x86_64-apple-macos11", "x86_64", "jmp _api")]
+    {
         let stage = |extra, imports| {
             t.cc_for(
                 target,
@@ -84,14 +69,7 @@ fn warm_stub_rows_match_cold_and_invalidate_changed_content_targets_and_modes() 
                 .arg(t.path("stub.tbd"))
                 .arg("-o")
                 .arg(t.path(if cold { "fresh/out" } else { "out" }))
-                .env(
-                    "BALD_CACHE",
-                    if cold {
-                        "0".into()
-                    } else {
-                        t.path("cache").into_os_string()
-                    },
-                )
+                .env("BALD_CACHE", if cold { "0".into() } else { t.path("cache").into_os_string() })
                 .output()
                 .unwrap();
             assert_success(&result, "stub-cache link");
@@ -115,11 +93,7 @@ fn warm_stub_rows_match_cold_and_invalidate_changed_content_targets_and_modes() 
         let input = stage(true, true);
         let log = link(&input, false);
         assert!(!log.contains("patch-link:"), "{log}");
-        assert_eq!(
-            std::fs::metadata(row).unwrap().ino(),
-            inode,
-            "warm parse must reuse the row"
-        );
+        assert_eq!(std::fs::metadata(row).unwrap().ino(), inode, "warm parse must reuse the row");
         compare(&input);
         // A corrupted payload must miss even though its file name still
         // names exactly these source bytes and this target.
@@ -135,20 +109,12 @@ fn warm_stub_rows_match_cold_and_invalidate_changed_content_targets_and_modes() 
         stub(true);
         let previous = rows();
         link(&input, false);
-        assert_eq!(
-            rows().difference(&previous).count(),
-            1,
-            "changed stub needs a new row"
-        );
+        assert_eq!(rows().difference(&previous).count(), 1, "changed stub needs a new row");
         compare(&input);
         let previous = rows();
         let input = stage(false, false);
         link(&input, false);
-        assert_eq!(
-            rows().difference(&previous).count(),
-            1,
-            "metadata mode needs its own row"
-        );
+        assert_eq!(rows().difference(&previous).count(), 1, "metadata mode needs its own row");
         compare(&input);
     }
 }

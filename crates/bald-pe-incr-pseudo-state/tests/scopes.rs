@@ -2,40 +2,17 @@ use bald_pe_incr_pseudo_state::{Table, View, record};
 use std::collections::BTreeMap;
 
 fn fixture() -> (Vec<u8>, Vec<u8>) {
-    let bytes = record(
-        Table {
-            output: 0,
-            rva: 0x2000,
-            used: 0,
-            capacity: 3,
-        },
-        [4, 5],
-        127,
-        &BTreeMap::new(),
-    )
-    .unwrap();
+    let bytes = record(Table { output: 0, rva: 0x2000, used: 0, capacity: 3 }, [4, 5], 127, &BTreeMap::new()).unwrap();
     let view = View::parse(&bytes).unwrap();
-    let bytes = view
-        .rebind_providers(&[], std::iter::once((17, b"__imp_value".as_slice())))
-        .unwrap();
-    let scopes =
-        bald_pe_incr_pseudo_scopes::record(3, BTreeMap::from([(0, vec![11]), (2, vec![17])]))
-            .unwrap();
-    (
-        View::parse(&bytes).unwrap().rebind_scopes(&scopes).unwrap(),
-        scopes,
-    )
+    let bytes = view.rebind_providers(&[], std::iter::once((17, b"__imp_value".as_slice()))).unwrap();
+    let scopes = bald_pe_incr_pseudo_scopes::record(3, BTreeMap::from([(0, vec![11]), (2, vec![17])])).unwrap();
+    (View::parse(&bytes).unwrap().rebind_scopes(&scopes).unwrap(), scopes)
 }
 #[test]
 fn source_payload_checks_are_local_but_directory_corruption_invalidates_the_ledger() {
     let (bytes, scopes) = fixture();
-    let at = bytes
-        .windows(scopes.len())
-        .position(|s| s == scopes)
-        .unwrap();
-    let prefix = bald_pe_incr_pseudo_scopes::View::parse(&scopes)
-        .unwrap()
-        .authenticated_len();
+    let at = bytes.windows(scopes.len()).position(|s| s == scopes).unwrap();
+    let prefix = bald_pe_incr_pseudo_scopes::View::parse(&scopes).unwrap().authenticated_len();
     let mut corrupt = bytes.clone();
     corrupt[at + prefix] ^= 1;
     let view = View::parse(&corrupt).unwrap();
@@ -63,28 +40,11 @@ fn table_regeneration_preserves_provider_spellings_and_exact_users() {
 
 #[test]
 fn provider_metadata_has_no_sixteen_megabyte_graph_limit() {
-    let bytes = record(
-        Table {
-            output: 0,
-            rva: 0x2000,
-            used: 0,
-            capacity: 0,
-        },
-        [4, 5],
-        127,
-        &BTreeMap::new(),
-    )
-    .unwrap();
+    let bytes = record(Table { output: 0, rva: 0x2000, used: 0, capacity: 0 }, [4, 5], 127, &BTreeMap::new()).unwrap();
     let mut name = b"__imp_".to_vec();
     name.resize(16 * 1024 * 1024 + 1, b'x');
-    let next = View::parse(&bytes)
-        .unwrap()
-        .rebind_providers(&[], std::iter::once((17, name.as_slice())))
-        .unwrap();
-    assert_eq!(
-        View::parse(&next).unwrap().provider_name(17),
-        Some(name.as_slice())
-    );
+    let next = View::parse(&bytes).unwrap().rebind_providers(&[], std::iter::once((17, name.as_slice()))).unwrap();
+    assert_eq!(View::parse(&next).unwrap().provider_name(17), Some(name.as_slice()));
 }
 
 #[test]
@@ -97,21 +57,11 @@ fn dormant_declarations_keep_conditional_ownership_separate_from_explicit_roots(
         std::iter::empty(),
     )
     .unwrap();
-    let bytes = bald_pe_incr_pseudo_state::candidates::declarations(
-        &bytes,
-        [(20, 11), (21, 20)].into_iter(),
-    )
-    .unwrap();
+    let bytes = bald_pe_incr_pseudo_state::candidates::declarations(&bytes, [(20, 11), (21, 20)].into_iter()).unwrap();
     let view = View::parse(&bytes).unwrap();
     let derived = view.aliases().get(20).unwrap();
-    assert_eq!(
-        (derived.base, derived.import, derived.owned, derived.pinned),
-        (11, 17, false, false)
-    );
-    assert!(
-        view.aliases().get(21).is_none(),
-        "one-edge proofs must not silently flatten a declaration chain"
-    );
+    assert_eq!((derived.base, derived.import, derived.owned, derived.pinned), (11, 17, false, false));
+    assert!(view.aliases().get(21).is_none(), "one-edge proofs must not silently flatten a declaration chain");
     let bytes = bald_pe_incr_pseudo_state::candidates::record(
         &bytes,
         std::iter::empty(),

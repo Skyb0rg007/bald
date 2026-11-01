@@ -2,9 +2,9 @@
 
 pub mod riscv;
 use bald_elf_types::{
-    R_X86_64_8, R_X86_64_16, R_X86_64_64, R_X86_64_DTPOFF64, R_X86_64_GOT64, R_X86_64_GOTOFF64,
-    R_X86_64_GOTPC64, R_X86_64_GOTPCREL64, R_X86_64_GOTPLT64, R_X86_64_PC8, R_X86_64_PC16,
-    R_X86_64_PC64, R_X86_64_PLTOFF64, R_X86_64_SIZE64, R_X86_64_TLSDESC_CALL, R_X86_64_TPOFF64,
+    R_X86_64_8, R_X86_64_16, R_X86_64_64, R_X86_64_DTPOFF64, R_X86_64_GOT64, R_X86_64_GOTOFF64, R_X86_64_GOTPC64,
+    R_X86_64_GOTPCREL64, R_X86_64_GOTPLT64, R_X86_64_PC8, R_X86_64_PC16, R_X86_64_PC64, R_X86_64_PLTOFF64,
+    R_X86_64_SIZE64, R_X86_64_TLSDESC_CALL, R_X86_64_TPOFF64,
 };
 
 /// Write width per relocation type, as a table so the apply loop's bounds
@@ -40,11 +40,7 @@ static RELOC_WIDTH: [u8; 256] = {
 
 #[inline]
 pub fn reloc_width(rtype: u32) -> usize {
-    if rtype < 256 {
-        RELOC_WIDTH[rtype as usize] as usize
-    } else {
-        4
-    }
+    if rtype < 256 { RELOC_WIDTH[rtype as usize] as usize } else { 4 }
 }
 
 /// A PC32 field of an x86 call/jump instruction, whose target has a
@@ -53,9 +49,7 @@ pub fn reloc_width(rtype: u32) -> usize {
 pub fn x86_branch_field(bytes: &[u8], offset: usize) -> bool {
     matches!(bytes.get(offset.wrapping_sub(1)), Some(0xe8 | 0xe9))
         || bytes.get(offset.wrapping_sub(2)) == Some(&0x0f)
-            && bytes
-                .get(offset.wrapping_sub(1))
-                .is_some_and(|byte| byte & 0xf0 == 0x80)
+            && bytes.get(offset.wrapping_sub(1)).is_some_and(|byte| byte & 0xf0 == 0x80)
 }
 
 #[inline]
@@ -94,12 +88,7 @@ pub fn write16_be(dst: &mut [u8], off: usize, v: u16) {
 pub unsafe fn write32_at_off(dst: &mut [u8], off: usize, v: u32) {
     debug_assert!(off + 4 <= dst.len());
     // SAFETY: `off + 4 <= dst.len()` per apply_relocations' width guard.
-    unsafe {
-        dst.as_mut_ptr()
-            .add(off)
-            .cast::<u32>()
-            .write_unaligned(v.to_le())
-    }
+    unsafe { dst.as_mut_ptr().add(off).cast::<u32>().write_unaligned(v.to_le()) }
 }
 
 /// Store an eight-byte relocation field without another bounds check.
@@ -113,12 +102,7 @@ pub unsafe fn write32_at_off(dst: &mut [u8], off: usize, v: u32) {
 pub unsafe fn write64_at_off(dst: &mut [u8], off: usize, v: u64) {
     debug_assert!(off + 8 <= dst.len());
     // SAFETY: `off + 8 <= dst.len()` per apply_relocations' width guard.
-    unsafe {
-        dst.as_mut_ptr()
-            .add(off)
-            .cast::<u64>()
-            .write_unaligned(v.to_le())
-    }
+    unsafe { dst.as_mut_ptr().add(off).cast::<u64>().write_unaligned(v.to_le()) }
 }
 
 /// A relocation value cannot be represented by a signed 32-bit field.
@@ -127,11 +111,7 @@ pub struct I32Overflow;
 
 #[inline]
 pub fn check_i32(v: i64) -> std::result::Result<(), I32Overflow> {
-    if v < i32::MIN as i64 || v > i32::MAX as i64 {
-        Err(I32Overflow)
-    } else {
-        Ok(())
-    }
+    if v < i32::MIN as i64 || v > i32::MAX as i64 { Err(I32Overflow) } else { Ok(()) }
 }
 
 /// Check a 32-bit signed or unsigned field without truncating the value.
@@ -166,9 +146,8 @@ pub fn field_fits(dst: &[u8], off: usize, rtype: u32) -> bool {
 mod tests {
     use super::reloc_width;
     use bald_elf_types::{
-        R_X86_64_64, R_X86_64_DTPOFF64, R_X86_64_GOT64, R_X86_64_GOTOFF64, R_X86_64_GOTPC64,
-        R_X86_64_GOTPCREL64, R_X86_64_GOTPLT64, R_X86_64_PC64, R_X86_64_PLTOFF64, R_X86_64_SIZE64,
-        R_X86_64_TPOFF64,
+        R_X86_64_64, R_X86_64_DTPOFF64, R_X86_64_GOT64, R_X86_64_GOTOFF64, R_X86_64_GOTPC64, R_X86_64_GOTPCREL64,
+        R_X86_64_GOTPLT64, R_X86_64_PC64, R_X86_64_PLTOFF64, R_X86_64_SIZE64, R_X86_64_TPOFF64,
     };
 
     #[test]
@@ -190,11 +169,7 @@ mod tests {
             R_X86_64_GOTPC64,
             R_X86_64_PLTOFF64,
         ] {
-            assert_eq!(
-                reloc_width(rt),
-                8,
-                "reloc {rt} writes 8 bytes but width says otherwise"
-            );
+            assert_eq!(reloc_width(rt), 8, "reloc {rt} writes 8 bytes but width says otherwise");
         }
     }
 }
@@ -216,11 +191,7 @@ pub fn narrow_tombstone(arch: bald_elf_types::Arch, rtype: u32, tombstone: i64) 
         || arch == Arch::X86_64 && rtype == R_X86_64_32
         || arch.is_aarch64() && rtype == bald_elf_types::R_AARCH64_ABS32
         || arch.is_riscv() && rtype == bald_elf_types::R_RISCV_32;
-    if word {
-        i64::from(tombstone as u32)
-    } else {
-        tombstone
-    }
+    if word { i64::from(tombstone as u32) } else { tombstone }
 }
 
 /// GNU clears discarded fields without evaluating the relocation expression.
@@ -254,9 +225,7 @@ pub fn discarded_field(
         },
         _ => return Ok(false),
     };
-    let field = dst
-        .get_mut(off..off + width)
-        .ok_or_else(|| anyhow::anyhow!("discarded relocation outside section"))?;
+    let field = dst.get_mut(off..off + width).ok_or_else(|| anyhow::anyhow!("discarded relocation outside section"))?;
     if arch.big_endian() {
         field.copy_from_slice(&value.to_be_bytes()[8 - width..]);
     } else {
@@ -271,12 +240,9 @@ mod discarded_tests {
     use bald_elf_types::Arch;
     #[test]
     fn target_width_and_byte_order() {
-        for (arch, rtype, width) in [
-            (Arch::X86, 2, 4),
-            (Arch::Aarch64, 260, 8),
-            (Arch::Aarch64Be, 260, 8),
-            (Arch::Aarch64, 262, 2),
-        ] {
+        for (arch, rtype, width) in
+            [(Arch::X86, 2, 4), (Arch::Aarch64, 260, 8), (Arch::Aarch64Be, 260, 8), (Arch::Aarch64, 262, 2)]
+        {
             let mut bytes = [0xaa; 12];
             assert!(discarded_field(arch, false, rtype, &mut bytes, 2, 1).unwrap());
             let mut expected = [0xaa; 12];

@@ -2,9 +2,7 @@ use anyhow::Result;
 use bald_elf_types::SHF_WRITE;
 use bald_got_types::{GotTable, GotTarget};
 use bald_input_storage::par_collect_ok;
-use bald_input_types::{
-    FileId, FileRef, GlobalId, InputSectionId, InputSymbolId, SectionRelocationId, SymbolId,
-};
+use bald_input_types::{FileId, FileRef, GlobalId, InputSectionId, InputSymbolId, SectionRelocationId, SymbolId};
 use bald_layout_merge_types::OutputSection;
 use bald_layout_placement::{Deletions, Placement};
 use bald_layout_types::GlobalSet;
@@ -42,20 +40,13 @@ pub fn count_abs64_dynamic_relocations<const SCRIPTED: bool>(
     }
     // The scan already collected precisely the placed, allocated abs64 sites.
     // Count both possible dynamic forms while that compact list is hot.
-    let per_file: Vec<DynamicRelocCounts> = par_collect_ok(files.par_iter().enumerate().map(
-        |(file_idx, object)| -> Result<DynamicRelocCounts> {
+    let per_file: Vec<DynamicRelocCounts> =
+        par_collect_ok(files.par_iter().enumerate().map(|(file_idx, object)| -> Result<DynamicRelocCounts> {
             let mut counts = DynamicRelocCounts::default();
             for &site in &abs64_sites[file_idx] {
-                let rela = &object
-                    .relas_for(site.section().index())?
-                    .at(site.relocation().index());
-                let target = InputSymbolId::new(
-                    FileId::from_usize_unchecked(file_idx),
-                    SymbolId::from_u32(rela.sym()),
-                );
-                if placed.1[file_idx][site.section().index()].out_sec
-                    == bald_layout_placement::EH_FRAME_SEC
-                {
+                let rela = &object.relas_for(site.section().index())?.at(site.relocation().index());
+                let target = InputSymbolId::new(FileId::from_usize_unchecked(file_idx), SymbolId::from_u32(rela.sym()));
+                if placed.1[file_idx][site.section().index()].out_sec == bald_layout_placement::EH_FRAME_SEC {
                     counts.symbolic += 1;
                     counts.first_textrel.get_or_insert((file_idx, site));
                     continue;
@@ -66,13 +57,7 @@ pub fn count_abs64_dynamic_relocations<const SCRIPTED: bool>(
                 // every absolute word. PIC images also need relative words.
                 if !pic
                     && !(arch == bald_elf_types::Arch::Ppc64V1
-                        && irelative_site(
-                            object,
-                            resolution,
-                            (global_flags, Some(&iplt.canonical)),
-                            target,
-                        )
-                        .is_some())
+                        && irelative_site(object, resolution, (global_flags, Some(&iplt.canonical)), target).is_some())
                     && symbolic_word_gidx(
                         object,
                         resolution,
@@ -101,19 +86,15 @@ pub fn count_abs64_dynamic_relocations<const SCRIPTED: bool>(
                                 || !bald_reloc::relr_packable(
                                     if SCRIPTED {
                                         bald_reloc::relr_input_alignment(
-                                            &placed.0[placed.1[file_idx][site.section().index()]
-                                                .out_sec
-                                                .output_index()],
+                                            &placed.0
+                                                [placed.1[file_idx][site.section().index()].out_sec.output_index()],
                                             object.sections[site.section().index()].sh_addralign,
                                         )
                                     } else {
                                         object.sections[site.section().index()].sh_addralign
                                     },
                                     deletions.remap(
-                                        InputSectionId::new(
-                                            FileId::from_usize_unchecked(file_idx),
-                                            site.section(),
-                                        ),
+                                        InputSectionId::new(FileId::from_usize_unchecked(file_idx), site.section()),
                                         rela.r_offset,
                                     ),
                                     word,
@@ -145,17 +126,9 @@ pub fn count_abs64_dynamic_relocations<const SCRIPTED: bool>(
                         || arch.is_riscv()
                         || matches!(
                             arch,
-                            bald_elf_types::Arch::X86
-                                | bald_elf_types::Arch::X86_64
-                                | bald_elf_types::Arch::Ppc64V1
+                            bald_elf_types::Arch::X86 | bald_elf_types::Arch::X86_64 | bald_elf_types::Arch::Ppc64V1
                         ))
-                    && irelative_site(
-                        object,
-                        resolution,
-                        (global_flags, Some(&iplt.canonical)),
-                        target,
-                    )
-                    .is_some()
+                    && irelative_site(object, resolution, (global_flags, Some(&iplt.canonical)), target).is_some()
                 {
                     // An x86 IRELATIVE record, after the RELATIVE prefix.
                     counts.symbolic += 1;
@@ -183,8 +156,7 @@ pub fn count_abs64_dynamic_relocations<const SCRIPTED: bool>(
                 }
             }
             Ok(counts)
-        },
-    ))?;
+        }))?;
     let mut counts = DynamicRelocCounts::default();
     for file in per_file {
         counts.relative += file.relative;
@@ -220,11 +192,7 @@ pub fn refuse_textrel(
             } else {
                 format!("local symbol `{name}'")
             };
-            (
-                rela.r_offset,
-                bald_elf_reloc_names::rtype_name(arch, rela.rtype()),
-                target,
-            )
+            (rela.r_offset, bald_elf_reloc_names::rtype_name(arch, rela.rtype()), target)
         }
         Err(_) => (0, String::from("a relocation"), String::from("a symbol")),
     };
@@ -284,11 +252,8 @@ pub fn without_textrel(
     for (file, sites) in files.iter().zip(abs64_sites.iter_mut()) {
         sites.retain(|site| file.sections[site.section().index()].sh_flags & SHF_WRITE != 0);
     }
-    let count = if scripted {
-        count_abs64_dynamic_relocations::<true>
-    } else {
-        count_abs64_dynamic_relocations::<false>
-    };
+    let count =
+        if scripted { count_abs64_dynamic_relocations::<true> } else { count_abs64_dynamic_relocations::<false> };
     count(
         files,
         resolution,

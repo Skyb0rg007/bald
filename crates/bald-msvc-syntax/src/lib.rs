@@ -10,10 +10,7 @@ pub struct Span {
 }
 impl Span {
     pub fn new(start: usize, len: usize) -> Self {
-        Self {
-            start: start as u32,
-            len: len as u32,
-        }
+        Self { start: start as u32, len: len as u32 }
     }
     pub fn range(self) -> Range<usize> {
         self.start as usize..(self.start + self.len) as usize
@@ -51,28 +48,10 @@ pub struct Type {
 }
 #[derive(Clone, Copy, Debug)]
 pub enum Kind {
-    Atom {
-        prefix: &'static str,
-        name: Name,
-    },
-    Pointer {
-        inner: Id,
-        op: &'static str,
-        member: Name,
-        restrict: bool,
-        unaligned: bool,
-    },
-    Array {
-        inner: Id,
-        dims: Span,
-    },
-    Function {
-        ret: Option<Id>,
-        args: Span,
-        call: &'static str,
-        suffix: Suffix,
-        void: bool,
-    },
+    Atom { prefix: &'static str, name: Name },
+    Pointer { inner: Id, op: &'static str, member: Name, restrict: bool, unaligned: bool },
+    Array { inner: Id, dims: Span },
+    Function { ret: Option<Id>, args: Span, call: &'static str, suffix: Suffix, void: bool },
 }
 #[derive(Default)]
 pub struct Arena {
@@ -120,13 +99,7 @@ impl Arena {
         }
         self.finish(start)
     }
-    pub fn replace(
-        &mut self,
-        input: &str,
-        name: Name,
-        needle: &str,
-        replacement: Name,
-    ) -> Option<Name> {
+    pub fn replace(&mut self, input: &str, name: Name, needle: &str, replacement: Name) -> Option<Name> {
         fn part(name: Name, start: usize, len: usize) -> Name {
             match name {
                 Name::Input(s) => Name::Input(Span::new(s.start as usize + start, len)),
@@ -160,24 +133,12 @@ impl Arena {
     }
     pub fn qualify(&mut self, id: Id, cv: u8) -> Id {
         let t = self.nodes[id];
-        if t.cv & cv == cv {
-            id
-        } else {
-            self.node(t.kind, t.cv | cv)
-        }
+        if t.cv & cv == cv { id } else { self.node(t.kind, t.cv | cv) }
     }
     // Each argument expansion creates at most 256 type/declarator frames.
     // Charge branching in shared graphs rather than each linear frame.
     pub fn render(&self, input: &str, id: Id, name: &str, out: &mut String) -> Option<()> {
-        self.render_type(
-            input,
-            (id, 0),
-            &Decl::Text(name),
-            out,
-            0,
-            false,
-            &mut 262144,
-        )
+        self.render_type(input, (id, 0), &Decl::Text(name), out, 0, false, &mut 262144)
     }
     #[allow(clippy::too_many_arguments)]
     fn render_type(
@@ -203,10 +164,7 @@ impl Arena {
                 let lead = name.lead(self, input);
                 if lead[0] != 0 {
                     let no_space = lead[0] == b'['
-                        || (out
-                            .as_bytes()
-                            .last()
-                            .is_some_and(|b| !b.is_ascii_alphanumeric() && *b != b'>')
+                        || (out.as_bytes().last().is_some_and(|b| !b.is_ascii_alphanumeric() && *b != b'>')
                             && matches!(lead[0], b'*' | b'&'));
                     if !no_space {
                         out.push(' ');
@@ -217,24 +175,12 @@ impl Arena {
             Kind::Pointer { inner, .. } => {
                 let p = Decl::Pointer(id, cv, name);
                 match self.nodes[inner].kind {
-                    Kind::Function { call, .. } => self.render_type(
-                        input,
-                        (inner, 0),
-                        &Decl::Wrapped(call, &p),
-                        out,
-                        depth + 1,
-                        true,
-                        work,
-                    )?,
-                    Kind::Array { .. } => self.render_type(
-                        input,
-                        (inner, 0),
-                        &Decl::Wrapped("", &p),
-                        out,
-                        depth + 1,
-                        false,
-                        work,
-                    )?,
+                    Kind::Function { call, .. } => {
+                        self.render_type(input, (inner, 0), &Decl::Wrapped(call, &p), out, depth + 1, true, work)?
+                    }
+                    Kind::Array { .. } => {
+                        self.render_type(input, (inner, 0), &Decl::Wrapped("", &p), out, depth + 1, false, work)?
+                    }
                     Kind::Atom { .. } | Kind::Pointer { .. } => {
                         self.render_type(input, (inner, 0), &p, out, depth + 1, false, work)?
                     }
@@ -274,21 +220,12 @@ enum Decl<'a> {
 impl Decl<'_> {
     fn lead(&self, a: &Arena, input: &str) -> [u8; 2] {
         fn first(s: &str) -> [u8; 2] {
-            [
-                s.as_bytes().first().copied().unwrap_or(0),
-                s.as_bytes().get(1).copied().unwrap_or(0),
-            ]
+            [s.as_bytes().first().copied().unwrap_or(0), s.as_bytes().get(1).copied().unwrap_or(0)]
         }
         match self {
             Self::Text(s) => first(s),
             Self::Pointer(id, _, _) => {
-                let Kind::Pointer {
-                    op,
-                    member,
-                    unaligned,
-                    ..
-                } = a.nodes[*id].kind
-                else {
+                let Kind::Pointer { op, member, unaligned, .. } = a.nodes[*id].kind else {
                     return [0, 0];
                 };
                 if unaligned {
@@ -317,14 +254,7 @@ impl Decl<'_> {
             }
         }
     }
-    fn emit(
-        &self,
-        a: &Arena,
-        input: &str,
-        out: &mut String,
-        depth: usize,
-        work: &mut usize,
-    ) -> Option<()> {
+    fn emit(&self, a: &Arena, input: &str, out: &mut String, depth: usize, work: &mut usize) -> Option<()> {
         if depth > 256 || out.len() > 65536 {
             return None;
         }
@@ -332,14 +262,7 @@ impl Decl<'_> {
             Self::Text(s) => out.push_str(s),
             Self::Pointer(id, cv, n) => {
                 let t = &a.nodes[*id];
-                let Kind::Pointer {
-                    op,
-                    member,
-                    restrict,
-                    unaligned,
-                    ..
-                } = t.kind
-                else {
+                let Kind::Pointer { op, member, restrict, unaligned, .. } = t.kind else {
                     return None;
                 };
                 if unaligned {
@@ -359,9 +282,7 @@ impl Decl<'_> {
                 }
                 if n.lead(a, input)[0] != 0 {
                     if n.lead(a, input)[0] != b'['
-                        && (*cv != 0
-                            || restrict
-                            || matches!(n, Self::Function(_, _, _) | Self::Wrapped(_, _)))
+                        && (*cv != 0 || restrict || matches!(n, Self::Function(_, _, _) | Self::Wrapped(_, _)))
                     {
                         out.push(' ');
                     }
@@ -390,14 +311,7 @@ impl Decl<'_> {
                 }
             }
             Self::Function(id, no_call, n) => {
-                let Kind::Function {
-                    args,
-                    call,
-                    suffix,
-                    void,
-                    ..
-                } = a.nodes[*id].kind
-                else {
+                let Kind::Function { args, call, suffix, void, .. } = a.nodes[*id].kind else {
                     return None;
                 };
                 if !no_call && !call.is_empty() {
@@ -421,15 +335,7 @@ impl Decl<'_> {
                     if i != 0 {
                         out.push_str(", ");
                     }
-                    a.render_type(
-                        input,
-                        (*id, 0),
-                        &Self::Text(""),
-                        out,
-                        depth + 1,
-                        false,
-                        work,
-                    )?;
+                    a.render_type(input, (*id, 0), &Self::Text(""), out, depth + 1, false, work)?;
                 }
                 out.push(')');
                 out.push_str(cv_text(suffix.cv));
@@ -463,20 +369,10 @@ pub fn literal(bytes: &mut Vec<u8>, size: i64, wide: bool, arena: &mut Arena) ->
     let width = if wide {
         2
     } else if size % 4 == 0
-        && (if complete {
-            zero_tail >= 4
-        } else {
-            !bytes.is_empty() && zeros * 3 >= bytes.len() * 2
-        })
+        && (if complete { zero_tail >= 4 } else { !bytes.is_empty() && zeros * 3 >= bytes.len() * 2 })
     {
         4
-    } else if size % 2 == 0
-        && (if complete {
-            zero_tail >= 2
-        } else {
-            !bytes.is_empty() && zeros * 2 >= bytes.len()
-        })
-    {
+    } else if size % 2 == 0 && (if complete { zero_tail >= 2 } else { !bytes.is_empty() && zeros * 2 >= bytes.len() }) {
         2
     } else {
         1
@@ -583,19 +479,10 @@ pub fn encoded_number(input: &str, pos: &mut usize) -> Option<i64> {
             n = n.checked_mul(16)?.checked_add(u64::from(b - b'A'))?;
         }
     }
-    if negative {
-        (n <= (1 << 63)).then_some((n as i64).wrapping_neg())
-    } else {
-        i64::try_from(n).ok()
-    }
+    if negative { (n <= (1 << 63)).then_some((n as i64).wrapping_neg()) } else { i64::try_from(n).ok() }
 }
 /// Decode an encoded literal while keeping the parser's scratch allocation reusable.
-pub fn encoded_literal(
-    input: &str,
-    pos: &mut usize,
-    bytes: &mut Vec<u8>,
-    arena: &mut Arena,
-) -> Option<Name> {
+pub fn encoded_literal(input: &str, pos: &mut usize, bytes: &mut Vec<u8>, arena: &mut Arena) -> Option<Name> {
     fn take(input: &[u8], pos: &mut usize) -> Option<u8> {
         let b = *input.get(*pos)?;
         *pos += 1;

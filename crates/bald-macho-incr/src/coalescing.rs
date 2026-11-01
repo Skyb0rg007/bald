@@ -30,10 +30,7 @@ pub(crate) fn check(
     let mut weak = FxHashSet::default();
     for (oi, object) in mini.objects.iter().enumerate() {
         for (si, section) in object.sections.iter().enumerate() {
-            if mini
-                .placements
-                .get(AtomId::from_indices_unchecked(oi, si))
-                .is_none()
+            if mini.placements.get(AtomId::from_indices_unchecked(oi, si)).is_none()
                 || matches!(section.segname.as_str(), "__DWARF" | "__LD")
                 || section.sectname == "__eh_frame"
             {
@@ -42,17 +39,11 @@ pub(crate) fn check(
             for r in &section.relocs {
                 if !r.is_extern()
                     || !(import_ref_kind(mini.arch, r.r_type()).is_some()
-                        || matches!(
-                            r.r_type(),
-                            ARM64_RELOC_UNSIGNED | ARM64_RELOC_AUTHENTICATED_POINTER
-                        ))
+                        || matches!(r.r_type(), ARM64_RELOC_UNSIGNED | ARM64_RELOC_AUTHENTICATED_POINTER))
                 {
                     continue;
                 }
-                let name = mini.object_names.get(InputSymbolId::from_indices_unchecked(
-                    oi,
-                    r.symbolnum() as usize,
-                ));
+                let name = mini.object_names.get(InputSymbolId::from_indices_unchecked(oi, r.symbolnum() as usize));
                 let name = mini.names.get(name);
                 let Some(export_flags) = bald_macho_incr_exports::flags(trie, name)? else {
                     continue;
@@ -72,9 +63,5 @@ pub(crate) fn check(
             }
         }
     }
-    if weak.is_empty() {
-        Ok(())
-    } else {
-        Err("changed references need weak dyld coalescing".into())
-    }
+    if weak.is_empty() { Ok(()) } else { Err("changed references need weak dyld coalescing".into()) }
 }

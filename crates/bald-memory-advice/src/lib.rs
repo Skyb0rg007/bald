@@ -60,8 +60,7 @@ pub fn configure(input_bytes: u64) {
                 // when clean file cache fragments the free huge-page pool.
                 // Keep the giant-link fallback unless that estimate fits in
                 // one sixteenth of available memory, cgroup limits included.
-                let budget = available::memory()
-                    .map_or(0, |available| small_link_budget(input_bytes, available));
+                let budget = available::memory().map_or(0, |available| small_link_budget(input_bytes, available));
                 if page == 4096 {
                     SMALL_METADATA_BUDGET.store(budget, Ordering::Relaxed);
                 }
@@ -85,11 +84,7 @@ fn early_arena_huge_pages(workers: usize) -> bool {
 /// Small commands in wider pools avoid faulting partially used huge pages.
 /// A bounded substantial input in a narrow pool uses those early blocks.
 pub fn arena_huge_min(workers: Option<usize>) -> usize {
-    if workers.is_some_and(|workers| workers >= 4 && !early_arena_huge_pages(workers)) {
-        16 << 20
-    } else {
-        2 << 20
-    }
+    if workers.is_some_and(|workers| workers >= 4 && !early_arena_huge_pages(workers)) { 16 << 20 } else { 2 << 20 }
 }
 
 #[cfg(any(target_os = "linux", test))]
@@ -135,8 +130,7 @@ fn claim(budget: &AtomicUsize, bytes: usize) -> usize {
             return bytes;
         }
         let grant = bytes.min(left) / HUGE * HUGE;
-        match budget.compare_exchange_weak(left, left - grant, Ordering::Relaxed, Ordering::Relaxed)
-        {
+        match budget.compare_exchange_weak(left, left - grant, Ordering::Relaxed, Ordering::Relaxed) {
             Ok(_) => return grant,
             Err(actual) => left = actual,
         }
@@ -171,11 +165,7 @@ unsafe fn advise(address: *mut libc::c_void, bytes: usize, budget: &AtomicUsize)
         if granted < bytes {
             // Advice changes page policy only; it never discards live bytes.
             unsafe {
-                libc::madvise(
-                    address.cast::<u8>().add(granted).cast(),
-                    bytes - granted,
-                    libc::MADV_NOHUGEPAGE,
-                );
+                libc::madvise(address.cast::<u8>().add(granted).cast(), bytes - granted, libc::MADV_NOHUGEPAGE);
             }
         }
     }
@@ -201,15 +191,9 @@ mod tests {
     fn inherited_thp_disable_is_cleared() {
         // SAFETY: as in `clear_inherited_thp_disable`.
         unsafe { libc::prctl(libc::PR_SET_THP_DISABLE, 1, 0, 0, 0) };
-        assert_eq!(
-            unsafe { libc::prctl(libc::PR_GET_THP_DISABLE, 0, 0, 0, 0) },
-            1
-        );
+        assert_eq!(unsafe { libc::prctl(libc::PR_GET_THP_DISABLE, 0, 0, 0, 0) }, 1);
         clear_inherited_thp_disable();
-        assert_eq!(
-            unsafe { libc::prctl(libc::PR_GET_THP_DISABLE, 0, 0, 0, 0) },
-            0
-        );
+        assert_eq!(unsafe { libc::prctl(libc::PR_GET_THP_DISABLE, 0, 0, 0, 0) }, 0);
     }
     #[test]
     fn counts_only_free_normal_blocks_large_enough_for_huge_pages() {

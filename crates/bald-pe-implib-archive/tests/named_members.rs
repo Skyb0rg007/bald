@@ -6,14 +6,8 @@ use bald_pe_implib_archive::{write, write_named};
 fn named_archives_match_frozen_writer() {
     for count in [0, 1, 2, 15, 32, 257, 1024] {
         let members: Vec<_> = (0..count).map(|i| vec![i as u8; i % 129]).collect();
-        let symbols: Vec<_> = (0..count)
-            .flat_map(|i| {
-                [
-                    (format!("s{i:08x}").into_bytes(), i),
-                    (b"alias".to_vec(), i),
-                ]
-            })
-            .collect();
+        let symbols: Vec<_> =
+            (0..count).flat_map(|i| [(format!("s{i:08x}").into_bytes(), i), (b"alias".to_vec(), i)]).collect();
         for named in [0, 1, count / 2, count, count * 2 + 3] {
             for order in 0..4 {
                 let mut names: Vec<_> = (0..named)
@@ -42,10 +36,7 @@ fn named_archives_match_frozen_writer() {
                 for dll in ["t.dll", "a_library_with_a_long_name.dll"] {
                     let expected = reference::write_named(dll, &members, &names, &symbols).unwrap();
                     let actual = write_named(dll.as_bytes(), &members, &names, &symbols).unwrap();
-                    assert_eq!(
-                        actual, expected,
-                        "count={count}, named={named}, order={order}, dll={dll}"
-                    );
+                    assert_eq!(actual, expected, "count={count}, named={named}, order={order}, dll={dll}");
                 }
             }
         }
@@ -68,23 +59,13 @@ fn indexed_members_above_the_u16_limit_use_the_big_endian_index() {
 
 #[test]
 fn index_payloads_preserve_padding_sort_stability_and_member_offsets() {
-    for (members, symbols) in [
-        (0, 0),
-        (1, 0),
-        (1, 1),
-        (2, 17),
-        (17, 1),
-        (257, 4096),
-        (2048, 8192),
-    ] {
+    for (members, symbols) in [(0, 0), (1, 0), (1, 1), (2, 17), (17, 1), (257, 4096), (2048, 8192)] {
         let members: Vec<_> = (0..members).map(|i| vec![i as u8; i % 33]).collect();
         for width in [0, 1, 2, 15, 16, 17, 257] {
             for seed in [0usize, 1, 7] {
                 let mut symbols: Vec<_> = (0..symbols)
                     .map(|i| {
-                        let name = (0..width)
-                            .map(|at| 1 + ((i / 3 * 17 + at + seed) % 255) as u8)
-                            .collect();
+                        let name = (0..width).map(|at| 1 + ((i / 3 * 17 + at + seed) % 255) as u8).collect();
                         (name, (i * 37 + seed) % members.len())
                     })
                     .collect();
@@ -105,13 +86,7 @@ fn index_payloads_preserve_padding_sort_stability_and_member_offsets() {
 #[test]
 fn unreferenced_members_above_the_u16_limit_remain_valid() {
     let members = vec![Vec::new(); 65536];
-    for symbols in [
-        vec![],
-        vec![
-            (b"last_addressable".to_vec(), 65534),
-            (b"first".to_vec(), 0),
-        ],
-    ] {
+    for symbols in [vec![], vec![(b"last_addressable".to_vec(), 65534), (b"first".to_vec(), 0)]] {
         let archive = write(b"x.dll", &members, &symbols).unwrap();
         let count = u32::from_be_bytes(archive[68..72].try_into().unwrap());
         assert_eq!(count as usize, symbols.len());
@@ -122,13 +97,8 @@ fn unreferenced_members_above_the_u16_limit_remain_valid() {
 fn invalid_offsets_still_panic_before_member_number_errors() {
     let members = vec![Vec::new(); 65536];
     for invalid in [65536, usize::MAX] {
-        let symbols = vec![
-            (b"number_overflow".to_vec(), 65535),
-            (b"invalid".to_vec(), invalid),
-        ];
+        let symbols = vec![(b"number_overflow".to_vec(), 65535), (b"invalid".to_vec(), invalid)];
         assert!(std::panic::catch_unwind(|| write(b"x.dll", &members, &symbols)).is_err());
-        assert!(
-            std::panic::catch_unwind(|| reference::write("x.dll", &members, &symbols)).is_err()
-        );
+        assert!(std::panic::catch_unwind(|| reference::write("x.dll", &members, &symbols)).is_err());
     }
 }

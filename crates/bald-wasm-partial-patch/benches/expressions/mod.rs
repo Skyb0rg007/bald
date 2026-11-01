@@ -26,10 +26,7 @@ pub fn run() {
         }
     }
     body.push(0x0b);
-    let mut reader = Reader {
-        bytes: &body,
-        pos: 0,
-    };
+    let mut reader = Reader { bytes: &body, pos: 0 };
     let mut references = read(&mut reader).unwrap();
     assert_eq!(reader.pos, body.len());
     assert_eq!(references.len(), count);
@@ -42,12 +39,7 @@ pub fn run() {
             "mixed" => i.is_multiple_of(2),
             _ => false,
         })
-        .map(|(_, r)| Reloc {
-            kind: 7,
-            offset: r.start,
-            index: 0,
-            addend: 0,
-        })
+        .map(|(_, r)| Reloc { kind: 7, offset: r.start, index: 0, addend: 0 })
         .collect();
     if shape == "reverse" {
         references.reverse();
@@ -56,17 +48,7 @@ pub fn run() {
     } else if shape == "duplicates" {
         references = references
             .into_iter()
-            .flat_map(|r| {
-                [
-                    GlobalRef {
-                        start: r.start,
-                        end: r.end,
-                        kind: r.kind,
-                        index: r.index,
-                    },
-                    r,
-                ]
-            })
+            .flat_map(|r| [GlobalRef { start: r.start, end: r.end, kind: r.kind, index: r.index }, r])
             .collect();
     }
     let explicit_count = explicit.len();
@@ -74,20 +56,8 @@ pub fn run() {
     chunk.relocs = 0..explicit_count;
     let object = Object {
         name: "initializer.o".into(),
-        symbols: vec![Symbol {
-            kind: 2,
-            flags: 0x10,
-            index: 0,
-            offset: 0,
-            size: 0,
-            alignment: 0,
-            name: "target",
-        }],
-        globals: vec![Import {
-            module: "env",
-            name: "target",
-            ty: 0x7f,
-        }],
+        symbols: vec![Symbol { kind: 2, flags: 0x10, index: 0, offset: 0, size: 0, alignment: 0, name: "target" }],
+        globals: vec![Import { module: "env", name: "target", ty: 0x7f }],
         global_types: vec![0x7f],
         defined_globals: vec![chunk],
         global_refs: vec![references],
@@ -95,10 +65,7 @@ pub fn run() {
         ..Object::default()
     };
     let objects = vec![object];
-    let mut resolution = Resolution {
-        canonical: Default::default(),
-        cache: ResolutionCache::new([1]),
-    };
+    let mut resolution = Resolution { canonical: Default::default(), cache: ResolutionCache::new([1]) };
     resolution.canonical.entry("target").or_insert((0, 0));
     let ids = IndexedValues::from_entries([1], [((0, 0), 7)]);
     let values = IndexedValues::from_entries([1], [((0, 0), 123)]);
@@ -124,17 +91,7 @@ pub fn run() {
         section_offsets: &sections,
     };
     let global = (shape != "ordinary").then_some(0);
-    let run = || {
-        patcher
-            .patch(
-                0,
-                black_box(&objects[0].defined_globals[0]),
-                black_box(global),
-                false,
-                0,
-            )
-            .unwrap()
-    };
+    let run = || patcher.patch(0, black_box(&objects[0].defined_globals[0]), black_box(global), false, 0).unwrap();
     let (output, relocs) = run();
     let mut expected = body.clone();
     for &offset in &offsets {
@@ -146,9 +103,7 @@ pub fn run() {
         assert_eq!((r.kind, r.offset, r.index, r.addend), (7, offset, 7, 0));
     }
     let bytes = output.len();
-    let fingerprint = output
-        .iter()
-        .fold(0u64, |h, &b| h.wrapping_mul(31).wrapping_add(u64::from(b)));
+    let fingerprint = output.iter().fold(0u64, |h, &b| h.wrapping_mul(31).wrapping_add(u64::from(b)));
     drop(expected);
     drop(output);
     drop(relocs);

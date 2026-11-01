@@ -16,10 +16,7 @@ fn remapped_native_archive_parent_owns_thin_members_without_chaining() {
     std::fs::write(&member, [1, 2, 3]).unwrap();
     std::fs::write(&decoy, [9, 9, 9]).unwrap();
     let mut bytes = b"!<thin>\n".to_vec();
-    let header = format!(
-        "{:<16}{:<12}{:<6}{:<6}{:<8}{:<10}`\n",
-        "member.o/", 0, 0, 0, "100644", 3
-    );
+    let header = format!("{:<16}{:<12}{:<6}{:<6}{:<8}{:<10}`\n", "member.o/", 0, 0, 0, "100644", 3);
     assert_eq!(header.len(), 60);
     bytes.extend_from_slice(header.as_bytes());
     for lld in [true, false] {
@@ -36,14 +33,8 @@ fn remapped_native_archive_parent_owns_thin_members_without_chaining() {
                 None
             }
         };
-        let context = InputContext::new(
-            &storage,
-            Default::default(),
-            false,
-            false,
-            Some(Box::new(remap)),
-        )
-        .with_lld(lld);
+        let context =
+            InputContext::new(&storage, Default::default(), false, false, Some(Box::new(remap))).with_lld(lld);
         let data = storage.retain(bytes.clone());
         let members = parse_archive(&context, "logical.a", data, true).unwrap();
         assert_eq!(members.len(), 1);

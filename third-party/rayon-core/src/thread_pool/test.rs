@@ -122,16 +122,15 @@ fn failed_thread_stack() {
 fn panic_thread_name() {
     let (start_count, start_handler) = count_handler();
     let (exit_count, exit_handler) = count_handler();
-    let builder = ThreadPoolBuilder::new()
-        .num_threads(10)
-        .start_handler(start_handler)
-        .exit_handler(exit_handler)
-        .thread_name(|i| {
-            if i >= 5 {
-                panic!();
-            }
-            format!("panic_thread_name#{i}")
-        });
+    let builder =
+        ThreadPoolBuilder::new().num_threads(10).start_handler(start_handler).exit_handler(exit_handler).thread_name(
+            |i| {
+                if i >= 5 {
+                    panic!();
+                }
+                format!("panic_thread_name#{i}")
+            },
+        );
 
     let pool = crate::unwind::halt_unwinding(|| builder.build());
     assert!(pool.is_err(), "thread-name panic should propagate!");
@@ -296,9 +295,7 @@ fn nested_scopes() {
         }
     }
 
-    let pools: Vec<_> = (0..10)
-        .map(|_| ThreadPoolBuilder::new().num_threads(1).build().unwrap())
-        .collect();
+    let pools: Vec<_> = (0..10).map(|_| ThreadPoolBuilder::new().num_threads(1).build().unwrap()).collect();
 
     let counter = AtomicUsize::new(0);
     nest(&pools, vec![], |scopes| {
@@ -333,9 +330,7 @@ fn nested_fifo_scopes() {
         }
     }
 
-    let pools: Vec<_> = (0..10)
-        .map(|_| ThreadPoolBuilder::new().num_threads(1).build().unwrap())
-        .collect();
+    let pools: Vec<_> = (0..10).map(|_| ThreadPoolBuilder::new().num_threads(1).build().unwrap()).collect();
 
     let counter = AtomicUsize::new(0);
     nest(&pools, vec![], |scopes| {

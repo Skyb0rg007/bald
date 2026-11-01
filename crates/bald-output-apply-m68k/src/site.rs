@@ -10,11 +10,7 @@ use crate::{ApplyInput, apply, got_slot_kind, is_call};
 
 /// Apply one m68k relocation. A call to a preemptible export of a shared
 /// library goes through its PLT entry, so the loader can interpose it.
-pub fn apply_site(
-    dst: &mut [u8],
-    site: Site<'_, '_>,
-    err: &dyn Fn(&str) -> anyhow::Error,
-) -> Result<()> {
+pub fn apply_site(dst: &mut [u8], site: Site<'_, '_>, err: &dyn Fn(&str) -> anyhow::Error) -> Result<()> {
     let layout = site.layout;
     let rtype = site.rela.rtype();
     let offset = site.rela.r_offset as usize;

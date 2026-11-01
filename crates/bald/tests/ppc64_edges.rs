@@ -5,9 +5,7 @@
 
 use bald_test_support_base::bald_executable;
 use bald_test_support_base::elf_core::TestDir;
-use bald_test_support_base::elf_tools::{
-    available, clang_object, read_at_va, readelf_stdout, sym_addr,
-};
+use bald_test_support_base::elf_tools::{available, clang_object, read_at_va, readelf_stdout, sym_addr};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
 
@@ -47,11 +45,7 @@ fn link(t: &TestDir, lld: bool, objects: &[&Path], flags: &[&str]) -> (PathBuf, 
 }
 
 fn success((image, out): (PathBuf, Output)) -> PathBuf {
-    assert!(
-        out.status.success(),
-        "{}",
-        String::from_utf8_lossy(&out.stderr)
-    );
+    assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
     image
 }
 
@@ -63,20 +57,12 @@ fn run(qemu: &str, args: &[&str], image: &Path) -> Option<i32> {
         return None;
     };
     let code = output.status.code();
-    assert!(
-        code.is_some(),
-        "{} died: {}",
-        image.display(),
-        String::from_utf8_lossy(&output.stderr)
-    );
+    assert!(code.is_some(), "{} died: {}", image.display(), String::from_utf8_lossy(&output.stderr));
     code
 }
 
 fn words_le(image: &Path, va: u64, count: usize) -> Vec<u32> {
-    read_at_va(image, va, count * 4)
-        .chunks(4)
-        .map(|word| u32::from_le_bytes(word.try_into().unwrap()))
-        .collect()
+    read_at_va(image, va, count * 4).chunks(4).map(|word| u32::from_le_bytes(word.try_into().unwrap())).collect()
 }
 
 /// `pld rt, sym@got@pcrel+4` asks for the word at `sym+4`, which no GOT slot
@@ -194,11 +180,7 @@ fn script_alias_keeps_the_local_entry_point_in_gnu_mode() {
         let insn = words_le(&image, call, 1)[0];
         assert_eq!(insn & 0xfc00_0003, 0x4800_0001, "{insn:#x}");
         let disp = (((insn & 0x03ff_fffc) << 6) as i32 >> 6) as i64;
-        assert_eq!(
-            (call as i64 + disp) as u64,
-            sym_addr(&image, "sf") + skip,
-            "lld={lld}"
-        );
+        assert_eq!((call as i64 + disp) as u64, sym_addr(&image, "sf") + skip, "lld={lld}");
     }
 }
 
@@ -219,11 +201,8 @@ fn static_thread_pointer_words_are_written_in_executables() {
         let width = if word == ".quad" { 8 } else { 4 };
         // clang's 32-bit assembler writes `.long x@tprel` as R_PPC_ADDR32,
         // so name the relocations outright.
-        let (offset, module) = if width == 8 {
-            ("R_PPC64_TPREL64", "R_PPC64_DTPMOD64")
-        } else {
-            ("R_PPC_TPREL32", "R_PPC_DTPMOD32")
-        };
+        let (offset, module) =
+            if width == 8 { ("R_PPC64_TPREL64", "R_PPC64_DTPMOD64") } else { ("R_PPC_TPREL32", "R_PPC_DTPMOD32") };
         let object = clang_object(
             &t.path("tp.s"),
             &format!(
@@ -249,20 +228,8 @@ fn static_thread_pointer_words_are_written_in_executables() {
             })
             .collect();
         // TP is the TLS block + 0x7000, and x sits at its start.
-        let mask = if width == 8 {
-            u64::MAX
-        } else {
-            u64::from(u32::MAX)
-        };
-        assert_eq!(
-            values,
-            [
-                0u64.wrapping_sub(0x7000) & mask,
-                0u64.wrapping_sub(0x6ff8) & mask,
-                1
-            ],
-            "{target}"
-        );
+        let mask = if width == 8 { u64::MAX } else { u64::from(u32::MAX) };
+        assert_eq!(values, [0u64.wrapping_sub(0x7000) & mask, 0u64.wrapping_sub(0x6ff8) & mask, 1], "{target}");
         let (_, refused) = link(&t, true, &[&object], &[]);
         assert!(!refused.status.success(), "{target}: ld.lld accepted it");
         let (_, refused) = link(&t, false, &[&object], &["-shared"]);
@@ -278,11 +245,8 @@ fn absolute_personality_pointer_to_an_import_uses_indirect_encoding() {
         return;
     }
     let t = TestDir::new();
-    let lib = clang_object(
-        &t.path("lib.s"),
-        ".abiversion 2\n.text\n.globl lf\n.type lf,@function\nlf:\nli 3, 1\nblr\n",
-        LE,
-    );
+    let lib =
+        clang_object(&t.path("lib.s"), ".abiversion 2\n.text\n.globl lf\n.type lf,@function\nlf:\nli 3, 1\nblr\n", LE);
     let (dso, out) = link(&t, false, &[&lib], &["-shared"]);
     let dso = success((dso, out));
     let library = t.path("libl.so");
@@ -295,15 +259,8 @@ fn absolute_personality_pointer_to_an_import_uses_indirect_encoding() {
     );
     for lld in [false, true] {
         let path = success(link(&t, lld, &[&object, &library], &[]));
-        let frames = Command::new("readelf")
-            .args(["-wf"])
-            .arg(path)
-            .output()
-            .unwrap();
+        let frames = Command::new("readelf").args(["-wf"]).arg(path).output().unwrap();
         let frames = String::from_utf8_lossy(&frames.stdout);
-        assert!(
-            frames.contains("Augmentation data:     9c"),
-            "lld={lld}: {frames}"
-        );
+        assert!(frames.contains("Augmentation data:     9c"), "lld={lld}: {frames}");
     }
 }

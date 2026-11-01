@@ -29,15 +29,10 @@ fn main() {
         }
     }
     let output = encode_relr_words(&mut input.clone(), word);
-    let fingerprint = output
-        .iter()
-        .fold(0u64, |h, &v| h.wrapping_mul(0x100000001b3).wrapping_add(v));
+    let fingerprint = output.iter().fold(0u64, |h, &v| h.wrapping_mul(0x100000001b3).wrapping_add(v));
     let start = Instant::now();
     for _ in 0..iterations {
-        black_box(encode_relr_words(
-            &mut black_box(&input).clone(),
-            black_box(word),
-        ));
+        black_box(encode_relr_words(&mut black_box(&input).clone(), black_box(word)));
     }
     println!(
         "{{\"ns\":{},\"addresses\":{},\"words\":{},\"fingerprint\":{fingerprint}}}",

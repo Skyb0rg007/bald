@@ -25,24 +25,16 @@ pub fn check(
                     let file = &files[id.file.index()];
                     let symbol = &file.symbols[id.sym.index()];
                     let section = file.sym_real_section(id.sym.index());
-                    if section.is_some_and(|section| {
-                        placements[id.file.index()][section.index()].out_sec == DROPPED
-                    }) {
+                    if section.is_some_and(|section| placements[id.file.index()][section.index()].out_sec == DROPPED) {
                         continue;
                     }
                     let tls = symbol.sym_type() == STT_TLS
                         || (symbol.sym_type() == STT_NOTYPE
-                            && section.is_some_and(|section| {
-                                file.sections[section.index()].sh_flags & SHF_TLS != 0
-                            }));
+                            && section.is_some_and(|section| file.sections[section.index()].sh_flags & SHF_TLS != 0));
                     (tls, file.name)
                 }
-                Definition::Common { .. } => {
-                    (global.tls & bald_resolve_types::TLS_COMMON != 0, "COMMON")
-                }
-                Definition::Absolute { sym_type, .. } => {
-                    (sym_type == STT_TLS, "absolute definition")
-                }
+                Definition::Common { .. } => (global.tls & bald_resolve_types::TLS_COMMON != 0, "COMMON"),
+                Definition::Absolute { sym_type, .. } => (sym_type == STT_TLS, "absolute definition"),
                 Definition::LinkerDefined
                 | Definition::WeakUndef
                 | Definition::DeferredUndef
@@ -52,15 +44,9 @@ pub fn check(
             if is_tls != (reference.sym_type == STT_TLS) {
                 let name = String::from_utf8_lossy(reference.name);
                 if is_tls {
-                    bail!(
-                        "{name}: TLS definition in {origin} mismatches non-TLS reference in {}",
-                        library.name
-                    );
+                    bail!("{name}: TLS definition in {origin} mismatches non-TLS reference in {}", library.name);
                 }
-                bail!(
-                    "{name}: TLS reference in {} mismatches non-TLS definition in {origin}",
-                    library.name
-                );
+                bail!("{name}: TLS reference in {} mismatches non-TLS definition in {origin}", library.name);
             }
         }
     }

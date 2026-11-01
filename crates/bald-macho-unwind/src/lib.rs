@@ -7,9 +7,7 @@
 //! and LSDAs are carried through so exception frames resolve their handlers.
 
 use anyhow::{Context, Result, bail};
-use bald_error::implementation::{
-    integer_context as int_context, integer_context_message as int_context_message,
-};
+use bald_error::implementation::{integer_context as int_context, integer_context_message as int_context_message};
 use bald_macho_types::UNWIND_SECOND_LEVEL_REGULAR;
 
 /// One resolved compact-unwind record, addresses image-relative.
@@ -37,10 +35,7 @@ pub fn section_size(entry_count: usize, lsda_count: usize, pers_count: usize) ->
 /// (GOT slots); the encodings reference them by 1-based index.
 /// `end_off` is the image offset just past the last function (index sentinel).
 pub fn encode(entries: &[UnwindEntry], personalities: &[u32], end_off: u32) -> Result<Vec<u8>> {
-    if entries
-        .windows(2)
-        .any(|pair| pair[0].func_off >= pair[1].func_off)
-    {
+    if entries.windows(2).any(|pair| pair[0].func_off >= pair[1].func_off) {
         bail!("Mach-O compact-unwind entries are not strictly ordered");
     }
     if let Some(last) = entries.last()
@@ -50,10 +45,7 @@ pub fn encode(entries: &[UnwindEntry], personalities: &[u32], end_off: u32) -> R
     }
 
     // LSDA index array: one (funcOff, lsdaOff) per entry that has an LSDA.
-    let lsda_count = entries
-        .iter()
-        .filter(|entry| entry.lsda_off.is_some())
-        .count();
+    let lsda_count = entries.iter().filter(|entry| entry.lsda_off.is_some()).count();
     let layout = UnwindLayout::new(entries.len(), lsda_count, personalities.len())?;
     if entries.is_empty() {
         return Ok(Vec::new());
@@ -88,31 +80,15 @@ pub fn encode(entries: &[UnwindEntry], personalities: &[u32], end_off: u32) -> R
         let first_func = page[0].func_off;
         let lsda_here = layout
             .lsda_index_off_usize
-            .checked_add(
-                lsda_cursor
-                    .checked_mul(8)
-                    .context("Mach-O compact-unwind LSDA cursor overflows usize")?,
-            )
+            .checked_add(lsda_cursor.checked_mul(8).context("Mach-O compact-unwind LSDA cursor overflows usize")?)
             .context("Mach-O compact-unwind LSDA offset overflows usize")?;
         w32(&mut out, first_func);
-        w32(
-            &mut out,
-            u32::try_from(page_cursor)
-                .map_err(|e| int_context(e, "Mach-O unwind page offset exceeds u32"))?,
-        );
-        w32(
-            &mut out,
-            u32::try_from(lsda_here)
-                .map_err(|e| int_context(e, "Mach-O unwind LSDA offset exceeds u32"))?,
-        );
+        w32(&mut out, u32::try_from(page_cursor).map_err(|e| int_context(e, "Mach-O unwind page offset exceeds u32"))?);
+        w32(&mut out, u32::try_from(lsda_here).map_err(|e| int_context(e, "Mach-O unwind LSDA offset exceeds u32"))?);
         lsda_cursor += page.iter().filter(|e| e.lsda_off.is_some()).count();
         page_cursor = page_cursor
             .checked_add(8)
-            .and_then(|offset| {
-                page.len()
-                    .checked_mul(8)
-                    .and_then(|size| offset.checked_add(size))
-            })
+            .and_then(|offset| page.len().checked_mul(8).and_then(|size| offset.checked_add(size)))
             .context("Mach-O compact-unwind page range overflows usize")?;
     }
     // Sentinel: past-the-end function offset, no page, end of LSDA array.
@@ -134,9 +110,7 @@ pub fn encode(entries: &[UnwindEntry], personalities: &[u32], end_off: u32) -> R
         out.extend_from_slice(&8u16.to_le_bytes());
         out.extend_from_slice(
             &u16::try_from(page.len())
-                .map_err(|error| {
-                    int_context(error, "Mach-O regular unwind page has too many entries")
-                })?
+                .map_err(|error| int_context(error, "Mach-O regular unwind page has too many entries"))?
                 .to_le_bytes(),
         );
         for e in page.iter() {
@@ -145,11 +119,7 @@ pub fn encode(entries: &[UnwindEntry], personalities: &[u32], end_off: u32) -> R
     }
 
     if out.len() != layout.total {
-        bail!(
-            "Mach-O compact-unwind plan reserved {} bytes, but encoding produced {}",
-            layout.total,
-            out.len()
-        );
+        bail!("Mach-O compact-unwind plan reserved {} bytes, but encoding produced {}", layout.total, out.len());
     }
     Ok(out)
 }
@@ -185,9 +155,7 @@ impl UnwindLayout {
             bail!("Mach-O compact-unwind LSDA count exceeds entry count");
         }
         let n_pages = entry_count.div_ceil(PAGE_ENTRIES);
-        let index_count = n_pages
-            .checked_add(1)
-            .context("Mach-O compact-unwind index count overflows usize")?;
+        let index_count = n_pages.checked_add(1).context("Mach-O compact-unwind index count overflows usize")?;
         let common_off = 28usize;
         let pers_off = common_off;
         let index_off = pers_count
@@ -205,11 +173,7 @@ impl UnwindLayout {
         let total = n_pages
             .checked_mul(8)
             .and_then(|size| pages_off.checked_add(size))
-            .and_then(|size| {
-                entry_count
-                    .checked_mul(8)
-                    .and_then(|entries| size.checked_add(entries))
-            })
+            .and_then(|size| entry_count.checked_mul(8).and_then(|entries| size.checked_add(entries)))
             .context("Mach-O compact-unwind section size overflows usize")?;
         let to_u32 = |value, field| {
             u32::try_from(value).map_err(|conversion_error| {
@@ -301,11 +265,7 @@ pub fn fde_offsets(eh: &[u8], eh_addr: u64) -> Vec<Fde> {
                     let length = encoded_size(enc)
                         .and_then(|size| read_encoded(eh, at + size, enc & 0x0f, eh_addr))
                         .unwrap_or(0);
-                    out.push(Fde {
-                        address,
-                        offset,
-                        length,
-                    });
+                    out.push(Fde { address, offset, length });
                 }
             }
         }
@@ -355,11 +315,7 @@ pub fn cie_encodings(body: &[u8]) -> Option<CieEncodings> {
     }
     let aug_len = usize::try_from(uleb(body, &mut i)?).ok()?;
     let aug_end = i.checked_add(aug_len)?;
-    let mut encodings = CieEncodings {
-        personality: None,
-        fde: None,
-        lsda: None,
-    };
+    let mut encodings = CieEncodings { personality: None, fde: None, lsda: None };
     for c in &aug[1..] {
         match c {
             b'L' => {
@@ -410,11 +366,7 @@ fn read_encoded(d: &[u8], at: usize, enc: u8, sec_addr: u64) -> Option<u64> {
         // Absolute signed encodings retain their encoded two's-complement bit
         // pattern, matching the DWARF pointer representation.
         0x00 => Some(u64::from_ne_bytes(raw.to_ne_bytes())),
-        0x10 => Some(
-            sec_addr
-                .wrapping_add(u64::try_from(at).ok()?)
-                .wrapping_add_signed(raw),
-        ),
+        0x10 => Some(sec_addr.wrapping_add(u64::try_from(at).ok()?).wrapping_add_signed(raw)),
         _ => None,
     }
 }
@@ -447,36 +399,20 @@ mod tests {
             .map(|index| UnwindEntry {
                 func_off: u32::try_from(index * 4).unwrap(),
                 encoding: 0x0100_0000,
-                lsda_off: index
-                    .is_multiple_of(3)
-                    .then(|| u32::try_from(0x8000 + index * 8).unwrap()),
+                lsda_off: index.is_multiple_of(3).then(|| u32::try_from(0x8000 + index * 8).unwrap()),
             })
             .collect();
-        let lsda_count = entries
-            .iter()
-            .filter(|entry| entry.lsda_off.is_some())
-            .count();
+        let lsda_count = entries.iter().filter(|entry| entry.lsda_off.is_some()).count();
         let end_off = entries.last().unwrap().func_off + 4;
         let encoded = encode(&entries, &[0x4000], end_off).unwrap();
-        assert_eq!(
-            encoded.len(),
-            section_size(entries.len(), lsda_count, 1).unwrap()
-        );
+        assert_eq!(encoded.len(), section_size(entries.len(), lsda_count, 1).unwrap());
     }
 
     #[test]
     fn rejects_invalid_unwind_table_shape() {
         let duplicate = [
-            UnwindEntry {
-                func_off: 4,
-                encoding: 0,
-                lsda_off: None,
-            },
-            UnwindEntry {
-                func_off: 4,
-                encoding: 0,
-                lsda_off: None,
-            },
+            UnwindEntry { func_off: 4, encoding: 0, lsda_off: None },
+            UnwindEntry { func_off: 4, encoding: 0, lsda_off: None },
         ];
         assert!(encode(&duplicate, &[], 8).is_err());
         assert!(encode(&duplicate[..1], &[], 3).is_err());
@@ -515,16 +451,8 @@ mod tests {
         assert_eq!(
             fde_offsets(&eh, section_addr),
             vec![
-                Fde {
-                    address: section_addr + 0x1000,
-                    offset: first,
-                    length: 4
-                },
-                Fde {
-                    address: section_addr + 0x2000,
-                    offset: second,
-                    length: 4
-                }
+                Fde { address: section_addr + 0x1000, offset: first, length: 4 },
+                Fde { address: section_addr + 0x2000, offset: second, length: 4 }
             ]
         );
     }

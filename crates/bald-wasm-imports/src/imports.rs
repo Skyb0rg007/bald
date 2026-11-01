@@ -93,11 +93,7 @@ pub fn run<'ctx, 'a>(input: ImportsInputs<'ctx, 'a>) -> Result<Imports<'a>> {
         stubs,
         linker_names,
     } = input;
-    let resolve = |r| {
-        resolution_cache.resolve(r, || {
-            bald_wasm_resolution::link::resolve(&objects, &defs, r)
-        })
-    };
+    let resolve = |r| resolution_cache.resolve(r, || bald_wasm_resolution::link::resolve(&objects, &defs, r));
     let mut imports = Vec::<(Import, u32)>::new();
     let mut import_ids = HashMap::new();
     let mut symbols = live_symbols.into_sorted_positions();
@@ -105,41 +101,23 @@ pub fn run<'ctx, 'a>(input: ImportsInputs<'ctx, 'a>) -> Result<Imports<'a>> {
     let import_names = import_names(&objects, &active, &defs)?;
     let mut tls_base_functions = HashSet::new();
     if let Some(get_type) = get_tls_base_type.filter(|_| !opts.relocatable) {
-        for (name, ty) in [
-            ("__wasm_set_tls_base", tls_type),
-            ("__wasm_get_tls_base", get_type),
-        ] {
-            if let Some(&r) = defs
-                .get(name)
-                .filter(|&&(o, s)| !objects[o].symbols[s].undefined())
-            {
+        for (name, ty) in [("__wasm_set_tls_base", tls_type), ("__wasm_get_tls_base", get_type)] {
+            if let Some(&r) = defs.get(name).filter(|&&(o, s)| !objects[o].symbols[s].undefined()) {
                 check_tls_signature(&objects, r, memory64, name)?;
                 continue;
             }
             let index = imports.len() as u32;
             import_ids.insert(("env", name, ty), index);
             import_symbols.insert(name, (index, ty), None);
-            imports.push((
-                Import {
-                    module: "env",
-                    name,
-                    ty: 0,
-                },
-                ty,
-            ));
+            imports.push((Import { module: "env", name, ty: 0 }, ty));
             tls_base_functions.insert(name);
         }
-        for o in (objects.iter().zip(&active))
-            .filter(|(_, a)| **a)
-            .map(|(o, _)| o)
-        {
+        for o in (objects.iter().zip(&active)).filter(|(_, a)| **a).map(|(o, _)| o) {
             let uses_global = o.symbols.iter().any(|s| {
                 s.kind == 2
                     && s.undefined()
                     && s.name == "__stack_pointer"
-                    && o.globals
-                        .get(s.index as usize)
-                        .is_some_and(|g| g.module == "env")
+                    && o.globals.get(s.index as usize).is_some_and(|g| g.module == "env")
             });
             ensure!(
                 !uses_global,
@@ -154,13 +132,7 @@ pub fn run<'ctx, 'a>(input: ImportsInputs<'ctx, 'a>) -> Result<Imports<'a>> {
     let exported_functions = std::cell::OnceCell::new();
     let called_directly = || {
         called_directly.get_or_init(|| {
-            bald_wasm_import_names::direct_calls(
-                &objects,
-                &active,
-                live_code.iter(),
-                live_globals,
-                resolve,
-            )
+            bald_wasm_import_names::direct_calls(&objects, &active, live_code.iter(), live_globals, resolve)
         })
     };
     // Cache lazily: a strong reference wins even in collected code, as in wasm-ld.
@@ -231,11 +203,7 @@ pub fn run<'ctx, 'a>(input: ImportsInputs<'ctx, 'a>) -> Result<Imports<'a>> {
             global_imports.push(Import {
                 module: "env",
                 name,
-                ty: u32::from(if name == "__table_base32" {
-                    0x7f
-                } else {
-                    pointer_type
-                }) | (u32::from(mutable) << 8),
+                ty: u32::from(if name == "__table_base32" { 0x7f } else { pointer_type }) | (u32::from(mutable) << 8),
             });
         }
     }
@@ -247,18 +215,14 @@ pub fn run<'ctx, 'a>(input: ImportsInputs<'ctx, 'a>) -> Result<Imports<'a>> {
     // A missing --wrap wrapper is undefined in the object that wrapping adds
     // for it, so name the objects whose live code or data call it instead.
     let undefined = |r: (usize, usize)| {
-        let name = display_name(
-            bald_wasm_wrap::wrap::output_name(opts, objects[r.0].symbols[r.1].name),
-            opts.demangle,
-        );
+        let name = display_name(bald_wasm_wrap::wrap::output_name(opts, objects[r.0].symbols[r.1].name), opts.demangle);
         let mut referrers = BTreeSet::from([r.0]);
         if bald_wasm_wrap::wrap::is_missing_wrapper(&objects[r.0]) {
             let callers: BTreeSet<_> = (live_code.iter())
                 .map(|(oi, ci)| (oi, &objects[oi].code[ci]))
                 .chain(live_data.iter().map(|(oi, di)| (oi, &objects[oi].data[di])))
                 .filter(|&(oi, chunk)| {
-                    (objects[oi].relocs(chunk).iter())
-                        .any(|rel| rel.kind != 6 && resolve((oi, rel.index())) == r)
+                    (objects[oi].relocs(chunk).iter()).any(|rel| rel.kind != 6 && resolve((oi, rel.index())) == r)
                 })
                 .map(|(oi, _)| oi)
                 .collect();
@@ -314,8 +278,7 @@ pub fn run<'ctx, 'a>(input: ImportsInputs<'ctx, 'a>) -> Result<Imports<'a>> {
                 library.name
             );
             ensure!(
-                export.flags & 0x100 == 0
-                    || (opts.shared_memory && s.kind == 1 && s.flags & 0x100 != 0),
+                export.flags & 0x100 == 0 || (opts.shared_memory && s.kind == 1 && s.flags & 0x100 != 0),
                 "dynamic TLS import {} requires a TLS declaration and --shared-memory",
                 s.name
             );
@@ -341,27 +304,15 @@ pub fn run<'ctx, 'a>(input: ImportsInputs<'ctx, 'a>) -> Result<Imports<'a>> {
                 }
                 4 => {
                     export.kind == ExternalKind::Tag
-                        && library.types.equivalent(
-                            export.type_index,
-                            &o.type_info,
-                            o.tag_imports[s.index as usize].ty,
-                        )
+                        && library.types.equivalent(export.type_index, &o.type_info, o.tag_imports[s.index as usize].ty)
                 }
                 _ => false,
             };
-            ensure!(
-                compatible,
-                "shared-library symbol type mismatch for {} in {}",
-                s.name,
-                library.name
-            );
+            ensure!(compatible, "shared-library symbol type mismatch for {} in {}", s.name, library.name);
         }
         match (s.kind, s.name) {
             (0, "__wasm_call_ctors") => {
-                ensure!(
-                    function_signature_is(&objects, *r, &[])?,
-                    "invalid __wasm_call_ctors signature"
-                );
+                ensure!(function_signature_is(&objects, *r, &[])?, "invalid __wasm_call_ctors signature");
                 want_ctors = true;
             }
             (0, name) if tls_base_functions.contains(name) => {
@@ -371,22 +322,16 @@ pub fn run<'ctx, 'a>(input: ImportsInputs<'ctx, 'a>) -> Result<Imports<'a>> {
                 check_tls_signature(&objects, *r, memory64, name)?;
                 values.insert(*r, u64::from(index));
             }
-            (
-                2,
-                name @ ("__memory_base"
-                | "__table_base"
-                | "__stack_pointer"
-                | "__init_stack_pointer"),
-            ) if opts.pic() && global_import_ids.contains_key(&("env", name)) => {
+            (2, name @ ("__memory_base" | "__table_base" | "__stack_pointer" | "__init_stack_pointer"))
+                if opts.pic() && global_import_ids.contains_key(&("env", name)) =>
+            {
                 // LLVM objects may declare base globals mutable. The PIC ABI
                 // supplies immutable bases; the stack pointer remains mutable.
                 let index = global_import_ids[&("env", name)];
                 ensure!(
                     o.globals[s.index as usize].ty & 0xff == u32::from(pointer_type)
-                        && (name != "__stack_pointer"
-                            || o.globals[s.index as usize].ty & 0x100 != 0)
-                        && (name != "__init_stack_pointer"
-                            || o.globals[s.index as usize].ty & 0x100 == 0),
+                        && (name != "__stack_pointer" || o.globals[s.index as usize].ty & 0x100 != 0)
+                        && (name != "__init_stack_pointer" || o.globals[s.index as usize].ty & 0x100 == 0),
                     "invalid PIC global type for {name} in {}: {:#x}, expected {:#x}",
                     member(&o.name),
                     o.globals[s.index as usize].ty,
@@ -413,10 +358,8 @@ pub fn run<'ctx, 'a>(input: ImportsInputs<'ctx, 'a>) -> Result<Imports<'a>> {
                 | "__tls_align"
                 | "__init_stack_pointer"
                 | "__init_tls_base"),
-            ) if !matches!(
-                name,
-                "__stack_pointer" | "__tls_base" | "__init_stack_pointer" | "__init_tls_base"
-            ) || name == opts.stack_pointer_name()
+            ) if !matches!(name, "__stack_pointer" | "__tls_base" | "__init_stack_pointer" | "__init_tls_base")
+                || name == opts.stack_pointer_name()
                 || name == opts.tls_base_name() =>
             {
                 ensure!(
@@ -425,34 +368,21 @@ pub fn run<'ctx, 'a>(input: ImportsInputs<'ctx, 'a>) -> Result<Imports<'a>> {
                 );
                 let mutable = o.globals[s.index as usize].ty & 0x100 != 0;
                 let constant_base = !opts.pic() && matches!(name, "__memory_base" | "__table_base");
-                if opts.multithreaded() && (name.starts_with("__tls_") || name == "__init_tls_base")
-                {
-                    ensure!(
-                        mutable == (name == opts.tls_base_name()),
-                        "invalid mutability for {name}"
-                    );
+                if opts.multithreaded() && (name.starts_with("__tls_") || name == "__init_tls_base") {
+                    ensure!(mutable == (name == opts.tls_base_name()), "invalid mutability for {name}");
                 }
                 ensure!(
-                    o.globals[s.index as usize].ty
-                        == u32::from(pointer_type) | (u32::from(mutable) << 8),
+                    o.globals[s.index as usize].ty == u32::from(pointer_type) | (u32::from(mutable) << 8),
                     "invalid {name} type: {:#x}",
                     o.globals[s.index as usize].ty
                 );
                 let next = synthetic_globals.len() as u32;
-                let id = *synthetic_global_ids
-                    .entry(name.to_owned())
-                    .or_insert_with(|| {
-                        synthetic_globals.push((name.to_owned(), mutable && !constant_base));
-                        next
-                    });
-                ensure!(
-                    name != "__stack_pointer" || mutable,
-                    "stack pointer must be mutable"
-                );
-                ensure!(
-                    name != "__init_stack_pointer" || !mutable,
-                    "__init_stack_pointer must be immutable"
-                );
+                let id = *synthetic_global_ids.entry(name.to_owned()).or_insert_with(|| {
+                    synthetic_globals.push((name.to_owned(), mutable && !constant_base));
+                    next
+                });
+                ensure!(name != "__stack_pointer" || mutable, "stack pointer must be mutable");
+                ensure!(name != "__init_stack_pointer" || !mutable, "__init_stack_pointer must be immutable");
                 ensure!(
                     constant_base || synthetic_globals[id as usize].1 == mutable,
                     "global type mismatch for {name}"
@@ -478,9 +408,7 @@ pub fn run<'ctx, 'a>(input: ImportsInputs<'ctx, 'a>) -> Result<Imports<'a>> {
             (1, _)
                 if (weak(s) && (!dynamic || (s.flags & 4 != 0 && shared.is_none())))
                     || (!dynamic
-                        && (opts.ignore_undefined
-                            || warn_unresolved
-                            || opts.allowed_undefined.contains(external))) =>
+                        && (opts.ignore_undefined || warn_unresolved || opts.allowed_undefined.contains(external))) =>
             {
                 if !opts.allowed_undefined.contains(external) {
                     warn(s, *r);
@@ -491,11 +419,7 @@ pub fn run<'ctx, 'a>(input: ImportsInputs<'ctx, 'a>) -> Result<Imports<'a>> {
                 values.insert(*r, 0);
             }
             (1, _) if dynamic => {
-                check_dynamic(
-                    s,
-                    *r,
-                    shared.is_some() || opts.allowed_undefined.contains(external),
-                );
+                check_dynamic(s, *r, shared.is_some() || opts.allowed_undefined.contains(external));
                 let key = ("GOT.mem", s.name);
                 let index = *global_import_ids.entry(key).or_insert_with(|| {
                     let index = global_imports.len() as u32;
@@ -547,9 +471,7 @@ pub fn run<'ctx, 'a>(input: ImportsInputs<'ctx, 'a>) -> Result<Imports<'a>> {
                 );
                 if opts.pic()
                     && !called_directly().contains(r)
-                    && !exported_functions
-                        .get_or_init(|| exports.values().copied().collect::<HashSet<_>>())
-                        .contains(r)
+                    && !exported_functions.get_or_init(|| exports.values().copied().collect::<HashSet<_>>()).contains(r)
                 {
                     address_only.insert(*r);
                     continue;
@@ -563,12 +485,10 @@ pub fn run<'ctx, 'a>(input: ImportsInputs<'ctx, 'a>) -> Result<Imports<'a>> {
                     index
                 } else {
                     let import = import_spelling(opts, spelling(&import_names, s.name, import));
-                    let index = *import_ids
-                        .entry((import.module, import.name, ty))
-                        .or_insert_with(|| {
-                            imports.push((import.clone(), ty));
-                            imports.len() as u32 - 1
-                        });
+                    let index = *import_ids.entry((import.module, import.name, ty)).or_insert_with(|| {
+                        imports.push((import.clone(), ty));
+                        imports.len() as u32 - 1
+                    });
                     import_symbols.insert(s.name, (index, ty), Some(position));
                     index
                 };
@@ -576,10 +496,7 @@ pub fn run<'ctx, 'a>(input: ImportsInputs<'ctx, 'a>) -> Result<Imports<'a>> {
             }
             // Explicit import names, rather than modules alone, exempt globals and tags.
             (2 | 4, _)
-                if dynamic
-                    || allow_undefined_other
-                    || opts.allowed_undefined.contains(external)
-                    || explicit_name =>
+                if dynamic || allow_undefined_other || opts.allowed_undefined.contains(external) || explicit_name =>
             {
                 check_dynamic(
                     s,
@@ -597,20 +514,13 @@ pub fn run<'ctx, 'a>(input: ImportsInputs<'ctx, 'a>) -> Result<Imports<'a>> {
                     let ty = bald_wasm_value_types::remap_value(import.ty, &type_maps[r.0])?;
                     // As in wasm-ld, the first reference names the import.
                     let index = if let Some(&index) = global_symbols.get(s.name) {
-                        ensure!(
-                            global_imports[index as usize].ty == ty,
-                            "global import type mismatch for {}",
-                            s.name
-                        );
+                        ensure!(global_imports[index as usize].ty == ty, "global import type mismatch for {}", s.name);
                         index
                     } else {
                         let import = import_spelling(opts, spelling(&import_names, s.name, import));
                         let key = (import.module, import.name, ty);
                         let index = *global_symbol_ids.entry(key).or_insert_with(|| {
-                            global_imports.push(Import {
-                                ty,
-                                ..import.clone()
-                            });
+                            global_imports.push(Import { ty, ..import.clone() });
                             global_imports.len() as u32 - 1
                         });
                         global_symbols.insert(s.name, index);
@@ -621,11 +531,7 @@ pub fn run<'ctx, 'a>(input: ImportsInputs<'ctx, 'a>) -> Result<Imports<'a>> {
                     let import = &o.tag_imports[s.index as usize];
                     let ty = type_maps[r.0][import.ty as usize];
                     let index = if let Some(&index) = tag_symbols.get(s.name) {
-                        ensure!(
-                            tag_imports[index as usize].1 == ty,
-                            "tag type mismatch for {}",
-                            s.name
-                        );
+                        ensure!(tag_imports[index as usize].1 == ty, "tag type mismatch for {}", s.name);
                         index
                     } else {
                         let import = import_spelling(opts, spelling(&import_names, s.name, import));
@@ -664,9 +570,7 @@ pub fn run<'ctx, 'a>(input: ImportsInputs<'ctx, 'a>) -> Result<Imports<'a>> {
     ensure!(
         unresolved_errors.is_empty(),
         "{}{}",
-        diagnostics
-            .apply_error_limit(unresolved_errors.into_iter().map(|(_, m)| m).collect())
-            .join("\n"),
+        diagnostics.apply_error_limit(unresolved_errors.into_iter().map(|(_, m)| m).collect()).join("\n"),
         if dynamic_errors {
             "\nnote: --shared and --pie links import undefined symbols only with \
              --unresolved-symbols=import-dynamic"
@@ -715,21 +619,14 @@ pub fn run<'ctx, 'a>(input: ImportsInputs<'ctx, 'a>) -> Result<Imports<'a>> {
                 }
             }
         }
-        ensure!(
-            errors.is_empty(),
-            "{}",
-            diagnostics.apply_error_limit(errors).join("\n")
-        );
+        ensure!(errors.is_empty(), "{}", diagnostics.apply_error_limit(errors).join("\n"));
     }
     if opts.pic() {
         // Compilers do not put these in code; wasm-ld would write them
         // without the memory or table base.
         for (oi, ci) in live_code.iter() {
             ensure!(
-                !objects[oi]
-                    .relocs(&objects[oi].code[ci])
-                    .iter()
-                    .any(|r| matches!(r.kind, 2 | 5 | 16 | 19)),
+                !objects[oi].relocs(&objects[oi].code[ci]).iter().any(|r| matches!(r.kind, 2 | 5 | 16 | 19)),
                 "PIC output requires position-independent code; compile with -fPIC"
             );
         }
@@ -776,16 +673,14 @@ pub fn run<'ctx, 'a>(input: ImportsInputs<'ctx, 'a>) -> Result<Imports<'a>> {
                 add_export(&mut exports, output_name(opts, s.name).into(), r)?;
             }
             let module = if s.kind == 0 { "GOT.func" } else { "GOT.mem" };
-            let index = *global_import_ids
-                .entry((module, output_name(opts, s.name)))
-                .or_insert_with(|| {
-                    global_imports.push(Import {
-                        module,
-                        name: output_name(opts, s.name),
-                        ty: 0x100 | u32::from(pointer_type),
-                    });
-                    global_imports.len() as u32 - 1
+            let index = *global_import_ids.entry((module, output_name(opts, s.name))).or_insert_with(|| {
+                global_imports.push(Import {
+                    module,
+                    name: output_name(opts, s.name),
+                    ty: 0x100 | u32::from(pointer_type),
                 });
+                global_imports.len() as u32 - 1
+            });
             dynamic_got.insert(r, index);
         }
     }
@@ -800,23 +695,17 @@ pub fn run<'ctx, 'a>(input: ImportsInputs<'ctx, 'a>) -> Result<Imports<'a>> {
             for rel in objects[oi].relocs(chunk) {
                 let r = resolve((oi, rel.index()));
                 let s = &objects[r.0].symbols[r.1];
-                if s.kind != 0
-                    || !s.undefined()
-                    || values.get(&r).is_none()
-                    || !matches!(rel.kind, 2 | 7 | 13 | 19)
-                {
+                if s.kind != 0 || !s.undefined() || values.get(&r).is_none() || !matches!(rel.kind, 2 | 7 | 13 | 19) {
                     continue;
                 }
-                let index = *global_import_ids
-                    .entry(("GOT.func", output_name(opts, s.name)))
-                    .or_insert_with(|| {
-                        global_imports.push(Import {
-                            module: "GOT.func",
-                            name: output_name(opts, s.name),
-                            ty: 0x100 | u32::from(pointer_type),
-                        });
-                        global_imports.len() as u32 - 1
+                let index = *global_import_ids.entry(("GOT.func", output_name(opts, s.name))).or_insert_with(|| {
+                    global_imports.push(Import {
+                        module: "GOT.func",
+                        name: output_name(opts, s.name),
+                        ty: 0x100 | u32::from(pointer_type),
                     });
+                    global_imports.len() as u32 - 1
+                });
                 dynamic_got.insert(r, index);
             }
         }
@@ -824,8 +713,7 @@ pub fn run<'ctx, 'a>(input: ImportsInputs<'ctx, 'a>) -> Result<Imports<'a>> {
     // An export can name the non-PIC stack pointer even when no code uses
     // it. Without garbage collection wasm-ld keeps it anyway.
     let named = |name| {
-        opts.entry.as_deref() == Some(name)
-            || (opts.exports.iter().chain(&opts.export_if_defined)).any(|n| n == name)
+        opts.entry.as_deref() == Some(name) || (opts.exports.iter().chain(&opts.export_if_defined)).any(|n| n == name)
     };
     let stack_pointer = opts.stack_pointer_name();
     if !opts.pic()
@@ -867,12 +755,8 @@ pub fn run<'ctx, 'a>(input: ImportsInputs<'ctx, 'a>) -> Result<Imports<'a>> {
     // uses stays its constant.
     if !opts.multithreaded() && !opts.relocatable && !defs.contains_key("__tls_base") {
         let startup = opts.pic()
-            && (synthetic_refs
-                .iter()
-                .any(|&(_, id)| synthetic_globals[id as usize].0 == "__tls_base")
-                || symbols
-                    .iter()
-                    .any(|r| objects[r.0].symbols[r.1].flags & 0x100 != 0)
+            && (synthetic_refs.iter().any(|&(_, id)| synthetic_globals[id as usize].0 == "__tls_base")
+                || symbols.iter().any(|r| objects[r.0].symbols[r.1].flags & 0x100 != 0)
                 || live_data.iter().any(|(oi, di)| objects[oi].data[di].tls));
         let next = synthetic_globals.len() as u32;
         let id = match synthetic_global_ids.get("__tls_base") {
@@ -906,15 +790,9 @@ pub fn run<'ctx, 'a>(input: ImportsInputs<'ctx, 'a>) -> Result<Imports<'a>> {
         if !init_tls {
             collected_tls.push("__wasm_init_tls");
         }
-        let init_memory = live_data
-            .iter()
-            .any(|(oi, di)| !objects[oi].runtime_data(di))
+        let init_memory = live_data.iter().any(|(oi, di)| !objects[oi].runtime_data(di))
             || (symbols.iter()).any(|r| objects[r.0].symbols[r.1].common());
-        for (name, mutable) in [
-            (opts.tls_base_name(), true),
-            ("__tls_size", false),
-            ("__tls_align", false),
-        ] {
+        for (name, mutable) in [(opts.tls_base_name(), true), ("__tls_size", false), ("__tls_align", false)] {
             if synthetic_global_ids.contains_key(name) {
                 continue;
             }
@@ -934,11 +812,8 @@ pub fn run<'ctx, 'a>(input: ImportsInputs<'ctx, 'a>) -> Result<Imports<'a>> {
     let weak_functions = if weak_functions.is_empty() {
         Vec::new()
     } else {
-        let initializers = !live_globals.is_empty()
-            || objects
-                .iter()
-                .zip(&active)
-                .any(|(o, a)| *a && o.runtime_element_segments);
+        let initializers =
+            !live_globals.is_empty() || objects.iter().zip(&active).any(|(o, a)| *a && o.runtime_element_segments);
         bald_wasm_stubs::order_stubs(
             &objects,
             &live_code,
@@ -946,22 +821,13 @@ pub fn run<'ctx, 'a>(input: ImportsInputs<'ctx, 'a>) -> Result<Imports<'a>> {
             resolve,
             |r| {
                 (initializers && called_directly().contains(&r))
-                    || exported_functions
-                        .get_or_init(|| exports.values().copied().collect())
-                        .contains(&r)
+                    || exported_functions.get_or_init(|| exports.values().copied().collect()).contains(&r)
             },
             weak_functions,
         )
     };
     if opts.shared {
-        bald_wasm_import_names::weak_calls(
-            opts,
-            &objects,
-            &symbols,
-            called_directly(),
-            &type_maps,
-            &mut imports,
-        )?;
+        bald_wasm_import_names::weak_calls(opts, &objects, &symbols, called_directly(), &type_maps, &mut imports)?;
     }
     timer.phase("wasm-imports");
     Ok(Imports {

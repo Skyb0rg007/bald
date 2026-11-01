@@ -3,9 +3,7 @@
 
 use bald_test_support_base::bald_executable;
 use bald_test_support_base::elf_core::{TestDir, elf_x86_64_host, output_ok, run};
-use bald_test_support_base::elf_tools::{
-    available, clang_object, read_at_va, readelf_stdout, sym_addr,
-};
+use bald_test_support_base::elf_tools::{available, clang_object, read_at_va, readelf_stdout, sym_addr};
 use bald_test_support_elf::elf_debug::relr_places;
 use bald_test_support_lld::{Flavor, reference_lld_path};
 use std::path::Path;
@@ -38,21 +36,13 @@ fn check_legacy_slots(count: u64) {
     std::fs::write(&versions, "GLIBC_ABI_DT_RELR { remote_hook; };\n").unwrap();
     let library = t.path("provider.so");
     output_ok(
-        Command::new("ld")
-            .args(["-shared", "--version-script"])
-            .arg(&versions)
-            .arg(&provider)
-            .arg("-o")
-            .arg(&library),
+        Command::new("ld").args(["-shared", "--version-script"]).arg(&versions).arg(&provider).arg("-o").arg(&library),
         "link RELR ABI provider",
     );
     for (legacy, array) in [(".ctors", "init"), (".dtors", "fini")] {
         for local_first in [false, true] {
-            let (entries, local_offset, remote_offset) = if local_first {
-                ("local_hook,remote_hook", 8, 0)
-            } else {
-                ("remote_hook,local_hook", 0, 8)
-            };
+            let (entries, local_offset, remote_offset) =
+                if local_first { ("local_hook,remote_hook", 8, 0) } else { ("remote_hook,local_hook", 0, 8) };
             let object = t.obj(
                 "hooks.s",
                 &format!(
@@ -83,20 +73,11 @@ fn check_legacy_slots(count: u64) {
                         if packed {
                             command.args(["-z", "pack-relative-relocs"]);
                         }
-                        output_ok(
-                            command.arg(&object).arg(&library).arg("-o").arg(&image),
-                            "link legacy pointer list",
-                        );
-                        assert_eq!(
-                            run(&image).status.code(),
-                            Some(0),
-                            "{legacy}/{local_first}/{packed}/{linker:?}"
-                        );
+                        output_ok(command.arg(&object).arg(&library).arg("-o").arg(&image), "link legacy pointer list");
+                        assert_eq!(run(&image).status.code(), Some(0), "{legacy}/{local_first}/{packed}/{linker:?}");
                         if packed {
                             let start = sym_addr(&image, &format!("__{array}_array_start"));
-                            let expected: Vec<_> = (0..count)
-                                .map(|index| start + index * 16 + local_offset)
-                                .collect();
+                            let expected: Vec<_> = (0..count).map(|index| start + index * 16 + local_offset).collect();
                             assert_eq!(relr_places(&image), expected);
                         }
                     }
@@ -159,10 +140,7 @@ fn check_subalign(count: u64) {
                 if deferred {
                     command.arg("--no-apply-dynamic-relocs");
                 }
-                output_ok(
-                    command.arg(&object).arg("-o").arg(&image),
-                    "link SUBALIGN pointers",
-                );
+                output_ok(command.arg(&object).arg("-o").arg(&image), "link SUBALIGN pointers");
                 let pointer = sym_addr(&image, "pointer");
                 let stable = sym_addr(&image, "stable");
                 let target = sym_addr(&image, "target");
@@ -172,16 +150,9 @@ fn check_subalign(count: u64) {
                 }
                 expected.sort_unstable();
                 assert_eq!(relr_places(&image), expected);
-                assert_eq!(
-                    word(&image, pointer),
-                    if deferred && alignment < 8 { 0 } else { target }
-                );
+                assert_eq!(word(&image, pointer), if deferred && alignment < 8 { 0 } else { target });
                 assert_eq!(word(&image, stable), target);
-                assert_eq!(
-                    run(&image).status.code(),
-                    Some(0),
-                    "align={alignment}, deferred={deferred}"
-                );
+                assert_eq!(run(&image).status.code(), Some(0), "align={alignment}, deferred={deferred}");
             }
         }
     }
@@ -266,37 +237,25 @@ fn check_deferred(count: usize) {
                             let packed_sites = relr_places(&image);
                             assert_eq!(
                                 word(&image, pointer),
-                                if packed_sites.contains(&pointer) {
-                                    target + 7
-                                } else {
-                                    0
-                                },
+                                if packed_sites.contains(&pointer) { target + 7 } else { 0 },
                                 "{calls}/{padding}/{symbolic}/{packed}/{relaxed}/{mode}"
                             );
-                            assert_eq!(
-                                word(&image, sym_addr(&image, "neighbor")),
-                                0x8877665544332211
-                            );
+                            assert_eq!(word(&image, sym_addr(&image, "neighbor")), 0x8877665544332211);
                             if mode != "-no-pie" {
                                 let stable = sym_addr(&image, "stable");
                                 assert_eq!(
                                     word(&image, stable),
-                                    if packed_sites.contains(&stable) {
-                                        target
-                                    } else {
-                                        0
-                                    }
+                                    if packed_sites.contains(&stable) { target } else { 0 }
                                 );
                             }
                             let records = readelf_stdout(&["-rW"], &image);
                             assert!(
                                 packed_sites.contains(&pointer)
-                                    || records.lines().any(|line| line
-                                        .split_whitespace()
-                                        .next()
-                                        .is_some_and(|offset| u64::from_str_radix(offset, 16)
-                                            .ok()
-                                            == Some(pointer))),
+                                    || records
+                                        .lines()
+                                        .any(|line| line.split_whitespace().next().is_some_and(|offset| {
+                                            u64::from_str_radix(offset, 16).ok() == Some(pointer)
+                                        })),
                                 "{records}"
                             );
                         }

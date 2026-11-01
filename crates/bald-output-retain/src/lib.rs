@@ -27,10 +27,9 @@ pub fn path_beside(cache: &Path) -> PathBuf {
 #[cfg(target_vendor = "apple")]
 fn clone(from: &Path, to: &Path) -> bool {
     use std::os::unix::ffi::OsStrExt as _;
-    let (Ok(from), Ok(to)) = (
-        std::ffi::CString::new(from.as_os_str().as_bytes()),
-        std::ffi::CString::new(to.as_os_str().as_bytes()),
-    ) else {
+    let (Ok(from), Ok(to)) =
+        (std::ffi::CString::new(from.as_os_str().as_bytes()), std::ffi::CString::new(to.as_os_str().as_bytes()))
+    else {
         return false;
     };
     // SAFETY: two NUL-terminated paths; clonefile reads them and copies
@@ -63,12 +62,7 @@ fn clone(_from: &Path, _to: &Path) -> bool {
 /// directory or codegen-unit objects. rustc deletes its output before every
 /// link, so only these links need a kept copy to relink from.
 pub fn driven_by_rustc<'a>(mut inputs: impl Iterator<Item = &'a str>) -> bool {
-    inputs.any(|path| {
-        matches!(
-            bald_input_name::stable_input_name(path),
-            std::borrow::Cow::Owned(_)
-        )
-    })
+    inputs.any(|path| matches!(bald_input_name::stable_input_name(path), std::borrow::Cow::Owned(_)))
 }
 
 /// The kept copy's stamp: its size, mtime, inode, device and ctime as
@@ -76,20 +70,13 @@ pub fn driven_by_rustc<'a>(mut inputs: impl Iterator<Item = &'a str>) -> bool {
 /// mtime back; the ctime does not (Windows has none: there the copy is a
 /// hard link of the output, whose own identity the cache checks).
 fn stamp(path: &Path) -> Option<[u8; 40]> {
-    let metadata = std::fs::metadata(path)
-        .ok()
-        .filter(std::fs::Metadata::is_file)?;
+    let metadata = std::fs::metadata(path).ok().filter(std::fs::Metadata::is_file)?;
     let identity = bald_input_name::metadata_identity(&metadata);
     let mut bytes = [0u8; 40];
-    for (i, value) in [
-        identity.size,
-        identity.mtime_ns,
-        identity.inode,
-        identity.device,
-        bald_input_name::change_time_ns(&metadata),
-    ]
-    .into_iter()
-    .enumerate()
+    for (i, value) in
+        [identity.size, identity.mtime_ns, identity.inode, identity.device, bald_input_name::change_time_ns(&metadata)]
+            .into_iter()
+            .enumerate()
     {
         bytes[i * 8..i * 8 + 8].copy_from_slice(&value.to_le_bytes());
     }
@@ -106,12 +93,8 @@ fn stamp_path(kept: &Path) -> PathBuf {
 fn keep(output: &Path, kept: &Path) {
     // A null link leaves the output, or the copy restored from `kept`, as
     // it was; only Windows' hard link is free to remake.
-    let identity =
-        |path: &Path| bald_input_cache_io::stat_path(path).map(|(_, id)| (id.size, id.mtime_ns));
-    if !cfg!(windows)
-        && intact(kept)
-        && identity(kept).is_some_and(|id| identity(output) == Some(id))
-    {
+    let identity = |path: &Path| bald_input_cache_io::stat_path(path).map(|(_, id)| (id.size, id.mtime_ns));
+    if !cfg!(windows) && intact(kept) && identity(kept).is_some_and(|id| identity(output) == Some(id)) {
         return;
     }
     let stamp_at = stamp_path(kept);
@@ -130,9 +113,8 @@ fn keep(output: &Path, kept: &Path) {
 /// checks are what prove it.
 fn intact(kept: &Path) -> bool {
     cfg!(windows) || {
-        stamp(kept).is_some_and(|now| {
-            bald_input_cache_io::read_regular(&stamp_path(kept)).is_ok_and(|then| then == now)
-        })
+        stamp(kept)
+            .is_some_and(|now| bald_input_cache_io::read_regular(&stamp_path(kept)).is_ok_and(|then| then == now))
     }
 }
 
@@ -185,9 +167,7 @@ static RESTORED: std::sync::Mutex<Option<PathBuf>> = std::sync::Mutex::new(None)
 /// Whether this process restored `output`: a later proof in the same link
 /// then knows the file there is the cached output, though a copy of it.
 pub fn restored(output: &Path) -> bool {
-    RESTORED
-        .lock()
-        .is_ok_and(|last| last.as_deref() == Some(output))
+    RESTORED.lock().is_ok_and(|last| last.as_deref() == Some(output))
 }
 
 /// Restore `kept` at `output`. Linux moves it there rather than copy the

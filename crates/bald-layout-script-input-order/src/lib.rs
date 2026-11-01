@@ -4,9 +4,7 @@ pub mod own;
 use anyhow::Result;
 use bald_error::InternalErrorExt as _;
 use bald_input_types::{FileRef, InputSectionId};
-use bald_layout_script_types::{
-    LinkerMade, ScriptInputKey, ScriptItem, ScriptOrderGroup, ScriptSecPlan, SortedInputs,
-};
+use bald_layout_script_types::{LinkerMade, ScriptInputKey, ScriptItem, ScriptOrderGroup, ScriptSecPlan, SortedInputs};
 use bald_script_sort_kind::FileSort;
 use bald_script_sort_kind::{SectionOrder, SortKind};
 use rustc_hash::{FxHashMap, FxHashSet};
@@ -31,18 +29,10 @@ fn source_order(key: ScriptInputKey, files: &[FileRef]) -> (usize, usize) {
         ScriptInputKey::Synthetic(name) => {
             if matches!(
                 name,
-                b".note.gnu.property"
-                    | b".eh_frame"
-                    | b".riscv.attributes"
-                    | b".ARM.attributes"
-                    | b".gnu.attributes"
+                b".note.gnu.property" | b".eh_frame" | b".riscv.attributes" | b".ARM.attributes" | b".gnu.attributes"
             ) {
                 for (index, file) in files.iter().enumerate() {
-                    if let Some(section) = file
-                        .sections
-                        .iter()
-                        .position(|header| file.section_name(header) == name)
-                    {
+                    if let Some(section) = file.sections.iter().position(|header| file.section_name(header) == name) {
                         return (index, section);
                     }
                 }
@@ -55,11 +45,7 @@ fn source_order(key: ScriptInputKey, files: &[FileRef]) -> (usize, usize) {
 
 /// GNU sorts an archive by its path, then by its member's complete name.
 #[inline]
-pub fn compare_file_sources(
-    sort: FileSort,
-    a: Option<FileRef<'_>>,
-    b: Option<FileRef<'_>>,
-) -> std::cmp::Ordering {
+pub fn compare_file_sources(sort: FileSort, a: Option<FileRef<'_>>, b: Option<FileRef<'_>>) -> std::cmp::Ordering {
     if sort == FileSort::None {
         return std::cmp::Ordering::Equal;
     }
@@ -67,16 +53,10 @@ pub fn compare_file_sources(
     let b_native = b.and_then(|file| file.origin.native(file.name));
     fn split<'link>(
         file: Option<FileRef<'link>>,
-    ) -> (
-        std::borrow::Cow<'link, [u8]>,
-        Option<std::borrow::Cow<'link, [u8]>>,
-    ) {
+    ) -> (std::borrow::Cow<'link, [u8]>, Option<std::borrow::Cow<'link, [u8]>>) {
         file.map_or((b"".as_slice().into(), None), |file| {
             let (name, member) = file.origin.file_names(file.name);
-            (
-                bald_input_file_name::decode(name),
-                member.map(bald_input_file_name::decode),
-            )
+            (bald_input_file_name::decode(name), member.map(bald_input_file_name::decode))
         })
     }
     let a_decoded;
@@ -94,39 +74,22 @@ pub fn compare_file_sources(
         (b_decoded.0.as_ref(), b_decoded.1.as_deref())
     };
     let order = an.cmp(bn).then_with(|| {
-        if am.is_none() && bm.is_none() {
-            std::cmp::Ordering::Equal
-        } else {
-            am.unwrap_or(an).cmp(bm.unwrap_or(bn))
-        }
+        if am.is_none() && bm.is_none() { std::cmp::Ordering::Equal } else { am.unwrap_or(an).cmp(bm.unwrap_or(bn)) }
     });
-    if sort == FileSort::ByNameReverse {
-        order.reverse()
-    } else {
-        order
-    }
+    if sort == FileSort::ByNameReverse { order.reverse() } else { order }
 }
 
-fn insert_rebuilt(
-    items: &mut [ScriptItem],
-    group: &mut SortedInputs,
-    files: &[FileRef],
-    made: &[LinkerMade],
-) {
+fn insert_rebuilt(items: &mut [ScriptItem], group: &mut SortedInputs, files: &[FileRef], made: &[LinkerMade]) {
     for input in made.iter().filter(|input| input.size != 0) {
-        let Some(from) = group
-            .keys
-            .iter()
-            .position(|key| matches!(key, ScriptInputKey::Synthetic(name) if *name == input.name))
+        let Some(from) =
+            group.keys.iter().position(|key| matches!(key, ScriptInputKey::Synthetic(name) if *name == input.name))
         else {
             continue;
         };
         let key = group.keys[from];
         let source = source_order(key, files);
-        let rank = bald_script_linker_made::LINKER_MADE
-            .iter()
-            .position(|(name, _)| *name == input.name)
-            .unwrap_or(usize::MAX);
+        let rank =
+            bald_script_linker_made::LINKER_MADE.iter().position(|(name, _)| *name == input.name).unwrap_or(usize::MAX);
         let mut to = 0;
         for (index, (item, candidate)) in items.iter().zip(&group.keys).enumerate() {
             if index == from {
@@ -138,10 +101,7 @@ fn insert_rebuilt(
                 | ScriptItem::DynamicRelocations { align, .. } => *align,
                 ScriptItem::Commons { align, size: 1.. } => *align,
                 ScriptItem::Synthetic { name } => {
-                    let Some(input) = made
-                        .iter()
-                        .find(|input| input.name == *name && input.size != 0)
-                    else {
+                    let Some(input) = made.iter().find(|input| input.name == *name && input.size != 0) else {
                         to += 1;
                         continue;
                     };
@@ -161,29 +121,26 @@ fn insert_rebuilt(
                 }
             };
             let other_source = source_order(*candidate, files);
-            let order = compare_file_sources(
-                group.files,
-                files.get(source.0).copied(),
-                files.get(other_source.0).copied(),
-            )
-            .then_with(|| {
-                compare_source_sections(
-                    group.kind,
-                    (input.name, input.align),
-                    (source_name(*candidate, files), align),
-                    source,
-                    other_source,
-                )
-            })
-            .then_with(|| match candidate {
-                ScriptInputKey::Synthetic(name) => rank.cmp(
-                    &bald_script_linker_made::LINKER_MADE
-                        .iter()
-                        .position(|(n, _)| n == name)
-                        .unwrap_or(usize::MAX),
-                ),
-                ScriptInputKey::Input(_) | ScriptInputKey::Other => std::cmp::Ordering::Equal,
-            });
+            let order =
+                compare_file_sources(group.files, files.get(source.0).copied(), files.get(other_source.0).copied())
+                    .then_with(|| {
+                        compare_source_sections(
+                            group.kind,
+                            (input.name, input.align),
+                            (source_name(*candidate, files), align),
+                            source,
+                            other_source,
+                        )
+                    })
+                    .then_with(|| match candidate {
+                        ScriptInputKey::Synthetic(name) => rank.cmp(
+                            &bald_script_linker_made::LINKER_MADE
+                                .iter()
+                                .position(|(n, _)| n == name)
+                                .unwrap_or(usize::MAX),
+                        ),
+                        ScriptInputKey::Input(_) | ScriptInputKey::Other => std::cmp::Ordering::Equal,
+                    });
             if order.is_lt() {
                 break;
             }
@@ -217,15 +174,10 @@ pub fn order(
                 .get_mut(group.range.clone())
                 .internal_context("internal error: sorted script input range is invalid")?;
             if items.len() != group.keys.len() {
-                return Err(bald_error::internal(
-                    "internal error: sorted script source keys do not match the body",
-                ));
+                return Err(bald_error::internal("internal error: sorted script source keys do not match the body"));
             }
             if group.patterns.is_none()
-                && !matches!(
-                    group.kind,
-                    SortKind::ByInitPriority | SortKind::ByInitPriorityReverse
-                )
+                && !matches!(group.kind, SortKind::ByInitPriority | SortKind::ByInitPriorityReverse)
             {
                 insert_rebuilt(items, group, files, made);
                 continue;
@@ -265,48 +217,41 @@ pub fn order(
                     if !active_a {
                         return std::cmp::Ordering::Equal;
                     }
-                    compare_file_sources(
-                        group.files,
-                        files.get(source_a.0).copied(),
-                        files.get(source_b.0).copied(),
-                    )
-                    .then_with(|| {
-                        if !group.pattern_order {
-                            return std::cmp::Ordering::Equal;
-                        }
-                        let Some(spec) = &group.patterns else {
-                            return std::cmp::Ordering::Equal;
-                        };
-                        let pattern = |name, source: (usize, usize)| {
-                            let source = files
-                                .get(source.0)
-                                .or_else(|| files.first())
-                                .map_or_else(|| "".into(), |file| file.origin.source(file.name));
-                            bald_script_pattern_order::index(spec, source, name)
-                        };
-                        pattern(an, source_a).cmp(&pattern(bn, source_b))
-                    })
-                    .then_with(|| {
-                        let kind = group.patterns.as_ref().map_or(group.kind, |spec| {
-                            let source = files
-                                .get(source_a.0)
-                                .or_else(|| files.first())
-                                .map_or_else(|| "".into(), |file| file.origin.source(file.name));
-                            if group.pattern_order {
-                                bald_script_pattern_order::kind(spec, source, an)
-                            } else {
-                                bald_script_pattern_order::gnu_kind(spec, source, an)
+                    compare_file_sources(group.files, files.get(source_a.0).copied(), files.get(source_b.0).copied())
+                        .then_with(|| {
+                            if !group.pattern_order {
+                                return std::cmp::Ordering::Equal;
                             }
-                        });
-                        compare_source_sections(kind, (an, aa), (bn, ba), source_a, source_b)
-                    })
+                            let Some(spec) = &group.patterns else {
+                                return std::cmp::Ordering::Equal;
+                            };
+                            let pattern = |name, source: (usize, usize)| {
+                                let source = files
+                                    .get(source.0)
+                                    .or_else(|| files.first())
+                                    .map_or_else(|| "".into(), |file| file.origin.source(file.name));
+                                bald_script_pattern_order::index(spec, source, name)
+                            };
+                            pattern(an, source_a).cmp(&pattern(bn, source_b))
+                        })
+                        .then_with(|| {
+                            let kind = group.patterns.as_ref().map_or(group.kind, |spec| {
+                                let source = files
+                                    .get(source_a.0)
+                                    .or_else(|| files.first())
+                                    .map_or_else(|| "".into(), |file| file.origin.source(file.name));
+                                if group.pattern_order {
+                                    bald_script_pattern_order::kind(spec, source, an)
+                                } else {
+                                    bald_script_pattern_order::gnu_kind(spec, source, an)
+                                }
+                            });
+                            compare_source_sections(kind, (an, aa), (bn, ba), source_a, source_b)
+                        })
                 })
             };
             if group.patterns.is_some()
-                || matches!(
-                    group.kind,
-                    SortKind::ByInitPriority | SortKind::ByInitPriorityReverse
-                )
+                || matches!(group.kind, SortKind::ByInitPriority | SortKind::ByInitPriorityReverse)
             {
                 if !group.pattern_order
                     && let Some(spec) = &group.patterns
@@ -318,13 +263,7 @@ pub fn order(
                         |index| {
                             let (name, _, _, source) = descriptors[indices[index]];
                             let file = files.get(source.0).or_else(|| files.first());
-                            (
-                                file.map_or_else(
-                                    || "".into(),
-                                    |file| file.origin.source(file.name),
-                                ),
-                                name,
-                            )
+                            (file.map_or_else(|| "".into(), |file| file.origin.source(file.name)), name)
                         },
                         |kind, a, b| {
                             let (an, aa, active_a, source_a) = descriptors[indices[a]];
@@ -358,29 +297,21 @@ pub fn order(
             }
         }
         if !plan.noload()
-            && plan
-                .items
-                .iter()
-                .any(|item| matches!(item, ScriptItem::Input { .. } | ScriptItem::Merged { .. }))
+            && plan.items.iter().any(|item| matches!(item, ScriptItem::Input { .. } | ScriptItem::Merged { .. }))
         {
             let mut data = false;
             for item in &plan.items {
                 match item {
                     ScriptItem::Data { .. } => data = true,
-                    ScriptItem::Input { .. }
-                    | ScriptItem::Merged { .. }
-                    | ScriptItem::Commons { size: 1.., .. } => break,
+                    ScriptItem::Input { .. } | ScriptItem::Merged { .. } | ScriptItem::Commons { size: 1.., .. } => {
+                        break;
+                    }
                     ScriptItem::Synthetic { name }
-                        if made
-                            .iter()
-                            .any(|input| input.name == *name && input.size != 0) =>
+                        if made.iter().any(|input| input.name == *name && input.size != 0) =>
                     {
                         if name.starts_with(b".note") && *name != b".note.gnu.property" {
-                            outsecs[plan.out_sec].sh_type = if data {
-                                bald_elf_types::SHT_PROGBITS
-                            } else {
-                                bald_elf_types::SHT_NOTE
-                            };
+                            outsecs[plan.out_sec].sh_type =
+                                if data { bald_elf_types::SHT_PROGBITS } else { bald_elf_types::SHT_NOTE };
                         }
                         break;
                     }
@@ -421,10 +352,9 @@ pub fn merge_types(
             ScriptItem::Input { section, .. } => {
                 Some(files[section.file().index()].sections[section.section().index()].sh_type)
             }
-            ScriptItem::Synthetic { name } => made
-                .iter()
-                .find(|input| input.name == *name && input.size != 0)
-                .map(|input| input.sh_type),
+            ScriptItem::Synthetic { name } => {
+                made.iter().find(|input| input.name == *name && input.size != 0).map(|input| input.sh_type)
+            }
             ScriptItem::Commons { size: 1.., .. } => Some(bald_elf_types::SHT_NOBITS),
             _ => None,
         });
@@ -434,10 +364,7 @@ pub fn merge_types(
         let kind = if plan.input_policy & 128 == 0 {
             if first == bald_elf_types::SHT_NOBITS
                 && (kinds.any(|kind| kind != first)
-                    || plan
-                        .items
-                        .iter()
-                        .any(|item| matches!(item, ScriptItem::Data { .. })))
+                    || plan.items.iter().any(|item| matches!(item, ScriptItem::Data { .. })))
             {
                 bald_elf_types::SHT_PROGBITS
             } else {
@@ -445,11 +372,7 @@ pub fn merge_types(
             }
         } else {
             kinds.fold(first, |left, right| {
-                if left != right && can_merge(left) && can_merge(right) {
-                    bald_elf_types::SHT_PROGBITS
-                } else {
-                    left
-                }
+                if left != right && can_merge(left) && can_merge(right) { bald_elf_types::SHT_PROGBITS } else { left }
             })
         };
         output.sh_type = kind;
@@ -477,59 +400,45 @@ fn remember_types(
     for plan in plans.iter().filter(|plan| plan.metadata_input_available()) {
         let output = &mut outsecs[plan.out_sec];
         let mut data = false;
-        let kind = plan
-            .items
-            .iter()
-            .enumerate()
-            .find_map(|(index, item)| match item {
-                ScriptItem::Input { section, .. } => {
-                    Some(files[section.file().index()].sections[section.section().index()].sh_type)
-                }
-                ScriptItem::Merged { .. } => {
-                    let key = plan.order_groups.iter().find_map(|group| match group {
-                        ScriptOrderGroup::Sorted(group) if group.range.contains(&index) => {
-                            group.keys.get(index - group.range.start)
-                        }
-                        ScriptOrderGroup::Unsorted(_) | ScriptOrderGroup::Sorted(_) => None,
-                    });
-                    Some(match key {
-                        Some(ScriptInputKey::Input(section)) => {
-                            files[section.file().index()].sections[section.section().index()]
-                                .sh_type
-                        }
-                        _ => output.script_input_type().unwrap_or(output.sh_type),
-                    })
-                }
-                ScriptItem::Data { .. } => {
-                    data = true;
-                    None
-                }
-                ScriptItem::Synthetic { name } => made
-                    .iter()
+        let kind = plan.items.iter().enumerate().find_map(|(index, item)| match item {
+            ScriptItem::Input { section, .. } => {
+                Some(files[section.file().index()].sections[section.section().index()].sh_type)
+            }
+            ScriptItem::Merged { .. } => {
+                let key = plan.order_groups.iter().find_map(|group| match group {
+                    ScriptOrderGroup::Sorted(group) if group.range.contains(&index) => {
+                        group.keys.get(index - group.range.start)
+                    }
+                    ScriptOrderGroup::Unsorted(_) | ScriptOrderGroup::Sorted(_) => None,
+                });
+                Some(match key {
+                    Some(ScriptInputKey::Input(section)) => {
+                        files[section.file().index()].sections[section.section().index()].sh_type
+                    }
+                    _ => output.script_input_type().unwrap_or(output.sh_type),
+                })
+            }
+            ScriptItem::Data { .. } => {
+                data = true;
+                None
+            }
+            ScriptItem::Synthetic { name } => {
+                made.iter()
                     .find(|input| input.name == *name && input.size != 0)
-                    .map(|input| {
-                        if data {
-                            bald_elf_types::SHT_NULL
-                        } else {
-                            input.sh_type
-                        }
-                    }),
-                ScriptItem::Commons { size: 1.., .. } => Some(bald_elf_types::SHT_NOBITS),
-                ScriptItem::Align(_)
-                | ScriptItem::SetDot { .. }
-                | ScriptItem::Advance(_)
-                | ScriptItem::Symbol { .. }
-                | ScriptItem::Fill { .. }
-                | ScriptItem::Commons { .. }
-                | ScriptItem::RelocationSlot { .. }
-                | ScriptItem::ClassSlot { .. } => None,
-                ScriptItem::DynamicRelocations { .. } => Some(output.sh_type),
-            });
-        output.remember_script_input_type(if plan.noload() {
-            Some(output.sh_type)
-        } else {
-            kind
+                    .map(|input| if data { bald_elf_types::SHT_NULL } else { input.sh_type })
+            }
+            ScriptItem::Commons { size: 1.., .. } => Some(bald_elf_types::SHT_NOBITS),
+            ScriptItem::Align(_)
+            | ScriptItem::SetDot { .. }
+            | ScriptItem::Advance(_)
+            | ScriptItem::Symbol { .. }
+            | ScriptItem::Fill { .. }
+            | ScriptItem::Commons { .. }
+            | ScriptItem::RelocationSlot { .. }
+            | ScriptItem::ClassSlot { .. } => None,
+            ScriptItem::DynamicRelocations { .. } => Some(output.sh_type),
         });
+        output.remember_script_input_type(if plan.noload() { Some(output.sh_type) } else { kind });
     }
 }
 
@@ -559,10 +468,7 @@ fn lld_priority(name: &[u8]) -> i64 {
     let Some(dot) = name.iter().rposition(|&b| b == b'.') else {
         return 65536;
     };
-    let Some(value) = std::str::from_utf8(&name[dot + 1..])
-        .ok()
-        .and_then(|s| s.parse::<i32>().ok())
-    else {
+    let Some(value) = std::str::from_utf8(&name[dot + 1..]).ok().and_then(|s| s.parse::<i32>().ok()) else {
         return 65536;
     };
     if dot == 6 && (name.starts_with(b".ctors") || name.starts_with(b".dtors")) {
@@ -579,8 +485,7 @@ fn compare_source_sections(
     source_a: (usize, usize),
     source_b: (usize, usize),
 ) -> std::cmp::Ordering {
-    compare_sections(kind, a, b)
-        .then_with(|| bald_script_sort_policy::tie(kind, source_a.cmp(&source_b)))
+    compare_sections(kind, a, b).then_with(|| bald_script_sort_policy::tie(kind, source_a.cmp(&source_b)))
 }
 
 /// GNU ld's order between two sections one spec matched (its
@@ -593,9 +498,7 @@ pub fn compare_sections(kind: SortKind, a: (&[u8], u64), b: (&[u8], u64)) -> std
     // Strictest alignment first, which is what packs the section.
     let by_alignment = || b.1.cmp(&a.1);
     let by_priority = |reverse: bool| match (init_priority_of(a.0), init_priority_of(b.0)) {
-        (Some(pa), Some(pb)) => {
-            if reverse { pb.cmp(&pa) } else { pa.cmp(&pb) }.then_with(|| by_name(reverse))
-        }
+        (Some(pa), Some(pb)) => if reverse { pb.cmp(&pa) } else { pa.cmp(&pb) }.then_with(|| by_name(reverse)),
         _ => by_name(reverse),
     };
     match kind {
@@ -643,11 +546,7 @@ pub fn tree_order<T: Copy>(items: &mut [T], order: impl Fn(&T, &T) -> std::cmp::
         let mut node = 0;
         loop {
             let less = order(&items[i], &items[node]).is_lt();
-            let next = if less {
-                &mut children[node].0
-            } else {
-                &mut children[node].1
-            };
+            let next = if less { &mut children[node].0 } else { &mut children[node].1 };
             if *next == NONE {
                 *next = i;
                 break;
@@ -689,17 +588,12 @@ pub fn sort_pattern_contributions<'link, T>(
         // A multi-pattern description often contributes only one pattern.
         // Keep its direct sort without partition arrays after one policy check.
         let uniform = if first == Some(0) && spec.file.scopes().is_none() {
-            bald_script_pattern_order::first_matches_all(
-                spec,
-                items.iter().map(|item| descriptor(item).1),
-            )
+            bald_script_pattern_order::first_matches_all(spec, items.iter().map(|item| descriptor(item).1))
         } else {
             items.iter().all(|item| pattern(item) == first)
         };
         if uniform {
-            let kind = first
-                .and_then(|index| spec.pattern_sorts.get(index))
-                .map_or(spec.sort, |&(kind, _)| kind);
+            let kind = first.and_then(|index| spec.pattern_sorts.get(index)).map_or(spec.sort, |&(kind, _)| kind);
             if bald_script_sort_policy::tie(kind, std::cmp::Ordering::Less).is_gt() {
                 items.reverse();
             }
@@ -715,23 +609,19 @@ pub fn sort_pattern_contributions<'link, T>(
         .iter()
         .map(|item| {
             let (file, name, _) = descriptor(item);
-            bald_script_pattern_order::index(spec, file.origin.source(file.name), name)
-                .unwrap_or(usize::MAX)
+            bald_script_pattern_order::index(spec, file.origin.source(file.name), name).unwrap_or(usize::MAX)
         })
         .collect();
     let mut indices: Vec<usize> = (0..items.len()).collect();
     indices.sort_by(|&a, &b| {
         let (af, an, aa) = descriptor(&items[a]);
         let (bf, bn, ba) = descriptor(&items[b]);
-        compare_file_sources(file_sort, Some(af), Some(bf))
-            .then_with(|| patterns[a].cmp(&patterns[b]))
-            .then_with(|| {
-                let kind = spec
-                    .pattern_sorts
-                    .get(patterns[a])
-                    .map_or(spec.sort, |&(kind, _)| kind);
+        compare_file_sources(file_sort, Some(af), Some(bf)).then_with(|| patterns[a].cmp(&patterns[b])).then_with(
+            || {
+                let kind = spec.pattern_sorts.get(patterns[a]).map_or(spec.sort, |&(kind, _)| kind);
                 compare_source_sections(kind, (an, aa), (bn, ba), (0, a), (0, b))
-            })
+            },
+        )
     });
     // Reuse the classification array as the inverse permutation, applying
     // it in linear time without a second copy of the large records.
@@ -818,9 +708,7 @@ pub fn order_link_order_items(
             .iter()
             .enumerate()
             .filter_map(|(ii, item)| match item {
-                ScriptItem::Input { section, .. } if marked.contains(section) => {
-                    Some((ii, *section))
-                }
+                ScriptItem::Input { section, .. } if marked.contains(section) => Some((ii, *section)),
                 _ => None,
             })
             .collect();
@@ -832,9 +720,7 @@ pub fn order_link_order_items(
             let file = section.file().index();
             let section_index = section.section().index();
             let obj = files.get(file).ok_or_else(|| {
-                bald_error::internal(format!(
-                    "internal error: script link-order item names missing file {file}"
-                ))
+                bald_error::internal(format!("internal error: script link-order item names missing file {file}"))
             })?;
             let link = obj
                 .sections
@@ -847,11 +733,7 @@ pub fn order_link_order_items(
                 .sh_link;
             let target = InputSectionId::from_u32(section.file().get(), link);
             let target_position = pos.get(&target).copied();
-            let key = (
-                target_position.is_none(),
-                target_position.unwrap_or_default(),
-                section,
-            );
+            let key = (target_position.is_none(), target_position.unwrap_or_default(), section);
             moved.push((plan.items[item_index].clone(), key));
         }
         moved.sort_by_key(|(_, key)| *key);
@@ -892,10 +774,7 @@ pub fn sort_gnu_contributions<'link, T: Copy>(
 
 // Alignment ties in GNU's mixed tree follow input-file and section order.
 fn alignment_tie(kind: SortKind, a: (usize, usize), b: (usize, usize)) -> std::cmp::Ordering {
-    if matches!(
-        kind,
-        SortKind::ByAlignment | SortKind::ByAlignmentWithReverse
-    ) {
+    if matches!(kind, SortKind::ByAlignment | SortKind::ByAlignmentWithReverse) {
         a.cmp(&b)
     } else {
         std::cmp::Ordering::Equal

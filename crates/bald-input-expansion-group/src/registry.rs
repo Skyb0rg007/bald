@@ -15,22 +15,20 @@ impl Registry {
     /// reached at their statement position, plus every argv/explicit input.
     pub fn new(groups: &mut [anyhow::Result<RawGroup<'_>>], argv: &[Input<'_>]) -> Option<Self> {
         if !argv.iter().any(|input| matches!(&input.kind, InputKind::ScriptFile(file) if file.literal))
-            && !groups.iter().any(|group| matches!(group, Ok(RawGroup::Script(_, _, scripts, _))
-            if scripts.iter().any(|script| script.registration.as_ref().is_some_and(|plan| !plan.literals.is_empty())))) {
+            && !groups.iter().any(|group| {
+                matches!(group, Ok(RawGroup::Script(_, _, scripts, _))
+            if scripts.iter().any(|script| script.registration.as_ref().is_some_and(|plan| !plan.literals.is_empty())))
+            })
+        {
             return None;
         }
-        let mut registry = Self {
-            sources: BTreeMap::new(),
-        };
+        let mut registry = Self { sources: BTreeMap::new() };
         let mut known = BTreeSet::new();
         for (input, group) in argv.iter().zip(groups.iter()) {
             let (name, producer) = match &input.kind {
                 InputKind::File(path) => (path.as_bytes(), false),
                 InputKind::NativeFile(path) => (path.as_os_str().as_encoded_bytes(), false),
-                InputKind::ScriptFile(file) => (
-                    file.registration.as_os_str().as_encoded_bytes(),
-                    file.producer,
-                ),
+                InputKind::ScriptFile(file) => (file.registration.as_os_str().as_encoded_bytes(), file.producer),
                 InputKind::Lib(_) | InputKind::Framework(_) => continue,
             };
             if producer {
@@ -49,11 +47,8 @@ impl Registry {
                     if let Some(plan) = &script.registration
                         && plan.explicit
                     {
-                        known.extend(
-                            plan.inputs
-                                .iter()
-                                .map(|input| input.path.as_os_str().as_encoded_bytes().to_vec()),
-                        );
+                        known
+                            .extend(plan.inputs.iter().map(|input| input.path.as_os_str().as_encoded_bytes().to_vec()));
                     }
                 }
             }
@@ -82,9 +77,7 @@ impl Registry {
                 for script in scripts {
                     if let Some(plan) = &mut script.registration {
                         known.extend(
-                            plan.inputs
-                                .drain(..)
-                                .map(|input| input.path.as_os_str().as_encoded_bytes().to_vec()),
+                            plan.inputs.drain(..).map(|input| input.path.as_os_str().as_encoded_bytes().to_vec()),
                         );
                     }
                 }
@@ -111,14 +104,10 @@ impl Registry {
             for script in scripts {
                 if let Some(plan) = &mut script.registration {
                     plan.literals.retain(|path| {
-                        if self
-                            .sources
-                            .contains_key(path.as_os_str().as_encoded_bytes())
-                        {
+                        if self.sources.contains_key(path.as_os_str().as_encoded_bytes()) {
                             return false;
                         }
-                        self.sources
-                            .insert(path.as_os_str().as_encoded_bytes().to_vec(), Vec::new());
+                        self.sources.insert(path.as_os_str().as_encoded_bytes().to_vec(), Vec::new());
                         true
                     });
                 }

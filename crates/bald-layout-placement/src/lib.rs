@@ -44,14 +44,9 @@ pub const fn sym_size(arch: bald_elf_types::Arch) -> u64 {
 #[inline]
 pub fn symbol_section(index: u32) -> (u16, u32) {
     match u16::try_from(index) {
-        Ok(shndx) if shndx < bald_elf_types::SHN_LORESERVE => (
-            if shndx == 0 {
-                bald_elf_types::SHN_ABS
-            } else {
-                shndx
-            },
-            index,
-        ),
+        Ok(shndx) if shndx < bald_elf_types::SHN_LORESERVE => {
+            (if shndx == 0 { bald_elf_types::SHN_ABS } else { shndx }, index)
+        }
         _ => (bald_elf_types::SHN_XINDEX, index),
     }
 }
@@ -83,11 +78,7 @@ impl PlacementTarget {
 
     #[inline]
     pub const fn output_section(self) -> Option<OutputSectionId> {
-        if self.0 > Self::MERGE.0 {
-            Some(OutputSectionId::from_u32(!self.0))
-        } else {
-            None
-        }
+        if self.0 > Self::MERGE.0 { Some(OutputSectionId::from_u32(!self.0)) } else { None }
     }
 
     /// Index a table whose preceding control flow established that this is a
@@ -179,13 +170,7 @@ impl SectionDels {
     /// Remap a relocation stream without searching the same deletion ranges
     /// repeatedly. Backward offsets retain the random-access mapping semantics.
     pub fn remapper(&self) -> SectionRemapper<'_> {
-        SectionRemapper {
-            section: self,
-            next: 0,
-            removed: 0,
-            previous: 0,
-            rebase_next: 0,
-        }
+        SectionRemapper { section: self, next: 0, removed: 0, previous: 0, rebase_next: 0 }
     }
 
     pub fn new(dels: Vec<(u32, u32)>) -> Self {
@@ -220,9 +205,7 @@ impl SectionDels {
     /// instruction that was there is gone.
     #[inline]
     pub fn deleted_at(&self, off: u64) -> bool {
-        self.dels
-            .binary_search_by_key(&(off as u32), |&(o, _)| o)
-            .is_ok()
+        self.dels.binary_search_by_key(&(off as u32), |&(o, _)| o).is_ok()
     }
 
     /// Whether relaxation left this relocation site with nothing an emitted
@@ -232,9 +215,7 @@ impl SectionDels {
     /// it emits describes the image.
     #[inline]
     pub fn erased(&self, off: u64) -> bool {
-        let index = self
-            .dels
-            .partition_point(|&(start, _)| u64::from(start) <= off);
+        let index = self.dels.partition_point(|&(start, _)| u64::from(start) <= off);
         (index > 0 && {
             let (start, size) = self.dels[index - 1];
             off < u64::from(start) + u64::from(size)
@@ -258,10 +239,7 @@ impl SectionDels {
         if self.rebase.is_empty() {
             return None;
         }
-        self.rebase
-            .binary_search_by_key(&(off as u32), |&(o, _)| o)
-            .ok()
-            .map(|i| self.rebase[i].1)
+        self.rebase.binary_search_by_key(&(off as u32), |&(o, _)| o).ok().map(|i| self.rebase[i].1)
     }
 
     /// Output offset of the input byte at `off` within this section. Binary
@@ -271,9 +249,7 @@ impl SectionDels {
     /// does on every call.
     #[inline]
     pub fn remap(&self, off: u64) -> u64 {
-        let k = self
-            .dels
-            .partition_point(|&(o, c)| o as u64 + c as u64 <= off);
+        let k = self.dels.partition_point(|&(o, c)| o as u64 + c as u64 <= off);
         off - self.cum[k] as u64
     }
 }
@@ -296,16 +272,8 @@ impl SectionRemapper<'_> {
             return (mapped, self.section.deleted_at(off));
         }
         let off = off as u32;
-        let deleted = self
-            .section
-            .dels
-            .get(self.next)
-            .is_some_and(|&(start, _)| start == off)
-            || self
-                .next
-                .checked_sub(1)
-                .and_then(|i| self.section.dels.get(i))
-                .is_some_and(|&(start, _)| start == off);
+        let deleted = self.section.dels.get(self.next).is_some_and(|&(start, _)| start == off)
+            || self.next.checked_sub(1).and_then(|i| self.section.dels.get(i)).is_some_and(|&(start, _)| start == off);
         (mapped, deleted)
     }
 
@@ -318,34 +286,18 @@ impl SectionRemapper<'_> {
             return (mapped, deleted, self.section.rebased(off));
         }
         let off = off as u32;
-        while self
-            .section
-            .rebase
-            .get(self.rebase_next)
-            .is_some_and(|&(start, _)| start < off)
-        {
+        while self.section.rebase.get(self.rebase_next).is_some_and(|&(start, _)| start < off) {
             self.rebase_next += 1;
         }
-        let base = self
-            .section
-            .rebase
-            .get(self.rebase_next)
-            .filter(|&&(start, _)| start == off)
-            .map(|&(_, base)| base);
+        let base = self.section.rebase.get(self.rebase_next).filter(|&&(start, _)| start == off).map(|&(_, base)| base);
         (mapped, deleted, base)
     }
 
     #[inline]
     pub fn remap(&mut self, off: u64) -> u64 {
         if off < self.previous {
-            self.rebase_next = self
-                .section
-                .rebase
-                .partition_point(|&(start, _)| (start as u64) < off);
-            self.next = self
-                .section
-                .dels
-                .partition_point(|&(o, c)| o as u64 + c as u64 <= off);
+            self.rebase_next = self.section.rebase.partition_point(|&(start, _)| (start as u64) < off);
+            self.next = self.section.dels.partition_point(|&(o, c)| o as u64 + c as u64 <= off);
             self.removed = self.section.cum[self.next] as u64;
         } else {
             while let Some(&(start, count)) = self.section.dels.get(self.next) {
@@ -375,16 +327,11 @@ pub fn apply_folds(placements: &mut [&mut [Placement]], folds: &[bald_input_type
         }
         return;
     }
-    let files: Vec<bald_parallel_write::SharedMut<'_, Placement>> = placements
-        .iter_mut()
-        .map(|file| bald_parallel_write::SharedMut::new(file))
-        .collect();
+    let files: Vec<bald_parallel_write::SharedMut<'_, Placement>> =
+        placements.iter_mut().map(|file| bald_parallel_write::SharedMut::new(file)).collect();
     folds.par_iter().for_each(|fold| {
         let (removed, representative) = (fold.removed(), fold.representative());
-        let (rep_file, rep_section) = (
-            representative.file().index(),
-            representative.section().index(),
-        );
+        let (rep_file, rep_section) = (representative.file().index(), representative.section().index());
         let (file, section) = (removed.file().index(), removed.section().index());
         assert!(rep_section < files[rep_file].len() && section < files[file].len());
         // SAFETY: in bounds (checked above). Each fold removes a distinct
@@ -403,11 +350,7 @@ mod section_remapper_tests {
 
     #[test]
     fn checked_deletions_refuse_overlap_and_overflow() {
-        for ranges in [
-            vec![(4, 4), (6, 2)],
-            vec![(8, 2), (4, 2)],
-            vec![(u32::MAX, 1)],
-        ] {
+        for ranges in [vec![(4, 4), (6, 2)], vec![(8, 2), (4, 2)], vec![(u32::MAX, 1)]] {
             assert!(SectionDels::try_with_rebase(ranges, vec![]).is_none());
         }
         let section = SectionDels::try_with_rebase(vec![(4, 4), (8, 2)], vec![]).unwrap();
@@ -416,11 +359,7 @@ mod section_remapper_tests {
 
     #[test]
     fn streaming_offsets_match_random_access_at_boundaries_and_backtracks() {
-        for ranges in [
-            vec![],
-            vec![(4, 4)],
-            vec![(0, 2), (4, 4), (8, 4), (20, 0), (24, 8)],
-        ] {
+        for ranges in [vec![], vec![(4, 4)], vec![(0, 2), (4, 4), (8, 4), (20, 0), (24, 8)]] {
             let section = SectionDels::with_rebase(ranges, vec![(2, 3), (8, 4), (24, 3)]);
             for interleave in 0..3 {
                 let mut cursor = section.remapper();
@@ -444,17 +383,10 @@ mod section_remapper_tests {
                             (section.remap(off / 2), section.deleted_at(off / 2))
                         );
                     }
-                    assert_eq!(
-                        cursor.remap_deleted(off),
-                        (section.remap(off), section.deleted_at(off))
-                    );
+                    assert_eq!(cursor.remap_deleted(off), (section.remap(off), section.deleted_at(off)));
                     assert_eq!(
                         cursor.relocation(off),
-                        (
-                            section.remap(off),
-                            section.deleted_at(off),
-                            section.rebased(off)
-                        ),
+                        (section.remap(off), section.deleted_at(off), section.rebased(off)),
                         "offset {off}"
                     );
                 }
@@ -483,8 +415,7 @@ impl Deletions {
         let Some(end) = start.checked_add(size) else {
             return size;
         };
-        self.remap(section, end)
-            .saturating_sub(self.remap(section, start))
+        self.remap(section, end).saturating_sub(self.remap(section, start))
     }
 
     /// Remap a section-symbol reference, keeping the relocation's PC bias.
@@ -493,15 +424,10 @@ impl Deletions {
         if self.is_empty() {
             return addend;
         }
-        let Some(offset) = addend
-            .checked_add(bias)
-            .and_then(|a| base.checked_add_signed(a))
-        else {
+        let Some(offset) = addend.checked_add(bias).and_then(|a| base.checked_add_signed(a)) else {
             return addend;
         };
-        self.remap(section, offset)
-            .wrapping_sub(self.remap(section, base))
-            .wrapping_sub(bias as u64) as i64
+        self.remap(section, offset).wrapping_sub(self.remap(section, base)).wrapping_sub(bias as u64) as i64
     }
 
     pub fn insert(&mut self, section: InputSectionId, deletions: SectionDels) {
@@ -555,28 +481,21 @@ impl Deletions {
     /// when it has none.
     #[inline]
     pub fn ranges(&self, section: InputSectionId) -> &[(u32, u32)] {
-        self.map
-            .get(&section)
-            .map_or(&[], |section| section.dels.as_slice())
+        self.map.get(&section).map_or(&[], |section| section.dels.as_slice())
     }
     /// Total bytes removed from a section (its output size shrinks by this).
     pub fn total(&self, section: InputSectionId) -> u64 {
         if self.map.is_empty() {
             return 0;
         }
-        self.map
-            .get(&section)
-            .map(|sd| *sd.cum.last().unwrap_or(&0) as u64)
-            .unwrap_or(0)
+        self.map.get(&section).map(|sd| *sd.cum.last().unwrap_or(&0) as u64).unwrap_or(0)
     }
     pub fn is_empty(&self) -> bool {
         self.map.is_empty()
     }
     /// Whether the plan removes bytes, rather than only rewriting registers.
     pub fn changes_size(&self) -> bool {
-        self.map
-            .values()
-            .any(|sd| sd.cum.last().is_some_and(|&n| n != 0))
+        self.map.values().any(|sd| sd.cum.last().is_some_and(|&n| n != 0))
     }
     /// Whether a deletion begins exactly at `off` — used to tell whether a
     /// call's `jalr` was removed (i.e. the call relaxed to `jal`).
@@ -588,11 +507,7 @@ impl Deletions {
     /// Inline so the per-copy-job call collapses to the `is_empty` test on
     /// every non-relaxed (x86-64/aarch64) link.
     #[inline]
-    pub fn relaxed<'a>(
-        &self,
-        section: InputSectionId,
-        input: &'a [u8],
-    ) -> std::borrow::Cow<'a, [u8]> {
+    pub fn relaxed<'a>(&self, section: InputSectionId, input: &'a [u8]) -> std::borrow::Cow<'a, [u8]> {
         if self.map.is_empty() {
             return std::borrow::Cow::Borrowed(input);
         }
@@ -652,11 +567,7 @@ impl Paging {
 impl SegmentRules {
     /// GNU ld's rules: no segment ends for permissions alone.
     pub fn gnu(separate_code: bool) -> Self {
-        Self {
-            separate_code,
-            lld: None,
-            paging: Paging::Demand,
-        }
+        Self { separate_code, lld: None, paging: Paging::Demand }
     }
 }
 
@@ -679,11 +590,7 @@ impl LldSegments {
     /// The rule when run as ld.lld (`lld`), else none; `relro` as
     /// [`Self::relro`].
     pub fn when(lld: bool, rosegment: bool, relro: Option<bool>) -> Option<Self> {
-        lld.then_some(Self {
-            rosegment,
-            relro,
-            xosegment: false,
-        })
+        lld.then_some(Self { rosegment, relro, xosegment: false })
     }
 
     /// Control whether execute-only sections require their own LOAD.
@@ -694,8 +601,7 @@ impl LldSegments {
     /// Whether the next permissions require a new LOAD.
     pub fn breaks(self, lead: u32, next: u32) -> bool {
         let mut incompatible = lead ^ next;
-        if next & PF_W == 0 && !self.rosegment && (!self.xosegment || lead != PF_X && next != PF_X)
-        {
+        if next & PF_W == 0 && !self.rosegment && (!self.xosegment || lead != PF_X && next != PF_X) {
             incompatible &= !PF_X;
         }
         if next & PF_W == 0 && !self.xosegment {
@@ -726,9 +632,7 @@ pub struct Segment {
 /// to `table_end`, past the ELF header), if any: a script can leave the
 /// headers out of every LOAD.
 pub fn header_segment(segments: &[Segment], ehdr_len: u64, table_end: u64) -> Option<&Segment> {
-    segments
-        .iter()
-        .find(|seg| seg.offset <= ehdr_len && table_end <= seg.offset.saturating_add(seg.filesz))
+    segments.iter().find(|seg| seg.offset <= ehdr_len && table_end <= seg.offset.saturating_add(seg.filesz))
 }
 
 #[cfg(test)]
@@ -743,10 +647,7 @@ mod deletion_length_tests {
         deletions.insert(id, SectionDels::with_rebase(vec![], vec![(0, 1)]));
         assert!(!deletions.is_empty());
         assert!(!deletions.changes_size());
-        assert!(matches!(
-            deletions.relaxed(id, &[0; 8]),
-            std::borrow::Cow::Borrowed(_)
-        ));
+        assert!(matches!(deletions.relaxed(id, &[0; 8]), std::borrow::Cow::Borrowed(_)));
         deletions.insert(id, SectionDels::new(vec![(4, 4)]));
         assert!(deletions.changes_size());
     }
@@ -758,20 +659,13 @@ mod deletion_length_tests {
         for ranges in [vec![], vec![(0, 32)], vec![(0, 2), (4, 0), (8, 4), (30, 2)]] {
             let mut deletions = Deletions::default();
             deletions.insert(id, SectionDels::new(ranges));
-            assert_eq!(
-                deletions.relaxed(id, &bytes).len(),
-                32 - deletions.total(id) as usize
-            );
+            assert_eq!(deletions.relaxed(id, &bytes).len(), 32 - deletions.total(id) as usize);
         }
     }
 
     #[test]
     fn rejects_invalid_ranges_before_publishing_totals() {
-        for ranges in [
-            vec![(4, 4), (6, 2)],
-            vec![(8, 1), (4, 1)],
-            vec![(u32::MAX, 1)],
-        ] {
+        for ranges in [vec![(4, 4), (6, 2)], vec![(8, 1), (4, 1)], vec![(u32::MAX, 1)]] {
             assert!(std::panic::catch_unwind(|| SectionDels::new(ranges)).is_err());
         }
     }

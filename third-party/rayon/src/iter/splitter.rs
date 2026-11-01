@@ -136,10 +136,7 @@ where
     where
         C: UnindexedConsumer<Self::Item>,
     {
-        let producer = SplitProducer {
-            data: self.data,
-            splitter: &self.splitter,
-        };
+        let producer = SplitProducer { data: self.data, splitter: &self.splitter };
         bridge_unindexed(producer, consumer)
     }
 }

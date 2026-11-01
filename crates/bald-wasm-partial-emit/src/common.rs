@@ -19,10 +19,8 @@ pub(super) fn sizes<'a>(
     live: &[(usize, &Object<'a>)],
     refs: &[Ref],
 ) -> Option<HashMap<&'a str, (u64, u32)>> {
-    let commons = refs
-        .iter()
-        .map(|&(oi, si)| &objects[oi].symbols[si])
-        .filter(|s| s.common() && s.kind == 1 && !s.undefined());
+    let commons =
+        refs.iter().map(|&(oi, si)| &objects[oi].symbols[si]).filter(|s| s.common() && s.kind == 1 && !s.undefined());
     if commons.clone().take(9).count() <= 8 {
         return None;
     }
@@ -42,10 +40,7 @@ pub(super) fn sizes<'a>(
 
 /// Custom relocation fields retain their width in -r output. Their input
 /// lengths therefore determine concatenation offsets before patching begins.
-pub(super) fn section_offsets(
-    opts: &bald_wasm_options::Options,
-    live: &[(usize, &Object<'_>)],
-) -> HashMap<Ref, u64> {
+pub(super) fn section_offsets(opts: &bald_wasm_options::Options, live: &[(usize, &Object<'_>)]) -> HashMap<Ref, u64> {
     let mut sizes = HashMap::new();
     let mut offsets = HashMap::new();
     for &(oi, object) in live {
@@ -57,12 +52,7 @@ pub(super) fn section_offsets(
             if custom.chunk.discarded || !opts.keep_custom(&custom.name) {
                 continue;
             }
-            let key = (
-                custom.name.as_str(),
-                comdats
-                    .contains(&custom.section)
-                    .then_some((oi, custom.section)),
-            );
+            let key = (custom.name.as_str(), comdats.contains(&custom.section).then_some((oi, custom.section)));
             let size = sizes.entry(key).or_insert(0);
             offsets.insert((oi, custom.section), *size);
             *size += custom.chunk.bytes.len() as u64;

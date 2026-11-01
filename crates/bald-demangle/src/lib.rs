@@ -6,18 +6,11 @@ pub fn gnu(name: &[u8]) -> Option<String> {
     if name.starts_with(b"_Z") && !legacy_rust(name) {
         return bald_itanium_demangle::demangle(name);
     }
-    let prefix = name
-        .iter()
-        .take_while(|&&b| matches!(b, b'.' | b'$'))
-        .count();
+    let prefix = name.iter().take_while(|&&b| matches!(b, b'.' | b'$')).count();
     let input = &name[prefix..];
     let legacy = legacy_rust(input);
-    let result = if input.starts_with(b"_R") || legacy {
-        rust(input)
-    } else {
-        None
-    }
-    .or_else(|| bald_itanium_demangle::demangle(input))?;
+    let result = if input.starts_with(b"_R") || legacy { rust(input) } else { None }
+        .or_else(|| bald_itanium_demangle::demangle(input))?;
     Some(prefixed(&name[..prefix], result))
 }
 
@@ -26,21 +19,17 @@ pub fn llvm(name: &[u8]) -> Option<String> {
     if name.starts_with(b"_Z") {
         return bald_itanium_demangle::demangle_llvm(name);
     }
-    non_microsoft(name, true)
-        .or_else(|| non_microsoft(name.strip_prefix(b"_")?, false))
-        .or_else(|| {
-            if !name.starts_with(b"?") && !name.starts_with(b".?") {
-                return None;
-            }
-            String::from_utf8(bald_msvc_demangle::demangle(name)?).ok()
-        })
+    non_microsoft(name, true).or_else(|| non_microsoft(name.strip_prefix(b"_")?, false)).or_else(|| {
+        if !name.starts_with(b"?") && !name.starts_with(b".?") {
+            return None;
+        }
+        String::from_utf8(bald_msvc_demangle::demangle(name)?).ok()
+    })
 }
 
 /// Append an LLVM name while reusing Microsoft's parser scratch storage.
 pub fn llvm_into(name: &[u8], msvc: &mut bald_msvc_demangle::Demangler, out: &mut Vec<u8>) -> bool {
-    if let Some(text) =
-        non_microsoft(name, true).or_else(|| non_microsoft(name.strip_prefix(b"_")?, false))
-    {
+    if let Some(text) = non_microsoft(name, true).or_else(|| non_microsoft(name.strip_prefix(b"_")?, false)) {
         out.extend_from_slice(text.as_bytes());
         true
     } else {
@@ -53,23 +42,15 @@ fn legacy_rust(input: &[u8]) -> bool {
     input.starts_with(b"_ZN")
         && input.len() >= 20
         && input[input.len() - 20..].starts_with(b"17h")
-        && input[input.len() - 17..input.len() - 1]
-            .iter()
-            .all(u8::is_ascii_hexdigit)
+        && input[input.len() - 17..input.len() - 1].iter().all(u8::is_ascii_hexdigit)
 }
 
 fn rust(name: &[u8]) -> Option<String> {
-    rustc_demangle::try_demangle(std::str::from_utf8(name).ok()?)
-        .ok()
-        .map(|name| format!("{name:#}"))
+    rustc_demangle::try_demangle(std::str::from_utf8(name).ok()?).ok().map(|name| format!("{name:#}"))
 }
 
 fn prefixed(prefix: &[u8], text: String) -> String {
-    if prefix.is_empty() {
-        text
-    } else {
-        format!("{}{text}", String::from_utf8_lossy(prefix))
-    }
+    if prefix.is_empty() { text } else { format!("{}{text}", String::from_utf8_lossy(prefix)) }
 }
 
 fn non_microsoft(mut name: &[u8], leading_dot: bool) -> Option<String> {

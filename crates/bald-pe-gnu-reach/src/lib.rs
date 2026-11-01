@@ -3,8 +3,8 @@
 
 use anyhow::{Result, bail};
 use bald_coff_types::{
-    IMAGE_FILE_MACHINE_AMD64, IMAGE_FILE_MACHINE_I386, IMAGE_REL_AMD64_ADDR32,
-    IMAGE_REL_AMD64_ADDR32NB, IMAGE_REL_AMD64_REL32, IMAGE_REL_AMD64_REL32_5, IMAGE_REL_I386_REL32,
+    IMAGE_FILE_MACHINE_AMD64, IMAGE_FILE_MACHINE_I386, IMAGE_REL_AMD64_ADDR32, IMAGE_REL_AMD64_ADDR32NB,
+    IMAGE_REL_AMD64_REL32, IMAGE_REL_AMD64_REL32_5, IMAGE_REL_I386_REL32,
 };
 
 /// A relocation GNU ld may refuse as "truncated to fit".
@@ -39,20 +39,13 @@ pub fn checked(machine: u16, rtype: u16, absolute: bool) -> bool {
 /// The caller has selected GNU diagnostics and a nonabsolute AMD64 target.
 /// Larger address domains and failing fields retain the full diagnostic path.
 #[inline]
-pub fn apply_relative(
-    file: &mut [u8],
-    relocation: bald_coff_types::Reloc,
-    (target, site): (u64, u64),
-) -> bool {
+pub fn apply_relative(file: &mut [u8], relocation: bald_coff_types::Reloc, (target, site): (u64, u64)) -> bool {
     if !(IMAGE_REL_AMD64_REL32..=IMAGE_REL_AMD64_REL32_5).contains(&relocation.rtype)
         || (target | site) > u64::from(u32::MAX)
     {
         return false;
     }
-    let Some(field) = file
-        .get_mut(relocation.virtual_address as usize..)
-        .and_then(<[u8]>::first_chunk_mut::<4>)
-    else {
+    let Some(field) = file.get_mut(relocation.virtual_address as usize..).and_then(<[u8]>::first_chunk_mut::<4>) else {
         return false;
     };
     let a = target as i64 - site as i64 - 4 - i64::from(relocation.rtype - IMAGE_REL_AMD64_REL32);
@@ -84,25 +77,16 @@ pub fn truncated(field: Field) -> Option<String> {
         return (!(-(1i128 << 32)..(1i128 << 32)).contains(&(address + i128::from(field.addend))))
             .then(|| "IMAGE_REL_AMD64_ADDR32".to_owned());
     }
-    let target = i128::from(field.target)
-        - if field.absolute {
-            i128::from(field.image_base)
-        } else {
-            0
-        };
+    let target = i128::from(field.target) - if field.absolute { i128::from(field.image_base) } else { 0 };
     let b = i128::from(field.addend);
     if field.machine == IMAGE_FILE_MACHINE_I386 {
         let a = (target - i128::from(field.site_rva) - 4).rem_euclid(1 << 32);
         let a = i32::from_le_bytes(u32::try_from(a).ok()?.to_le_bytes());
-        return a
-            .checked_add(field.addend)
-            .is_none()
-            .then(|| "DISP32".to_owned());
+        return a.checked_add(field.addend).is_none().then(|| "DISP32".to_owned());
     }
     if field.rtype == IMAGE_REL_AMD64_ADDR32NB {
         let span = -(1i128 << 32)..1i128 << 32;
-        let fits =
-            span.contains(&target) && ((target < 0) != (b < 0) || span.contains(&(target + b)));
+        let fits = span.contains(&target) && ((target < 0) != (b < 0) || span.contains(&(target + b)));
         return (!fits).then(|| "IMAGE_REL_AMD64_ADDR32NB".to_owned());
     }
     if field.undefined_weak && field.rtype == IMAGE_REL_AMD64_REL32 {
@@ -128,12 +112,8 @@ pub fn bind_unresolved(
     if !target.unresolved {
         return false;
     }
-    *target = bald_pe_write_plan::RelocTarget {
-        unresolved: false,
-        absolute: false,
-        rva: section.0,
-        out: Some(section.1),
-    };
+    *target =
+        bald_pe_write_plan::RelocTarget { unresolved: false, absolute: false, rva: section.0, out: Some(section.1) };
     true
 }
 
@@ -159,10 +139,7 @@ pub fn section_value(
 
 /// GNU ld refuses a field out of reach (see `bald_pe_gnu_reach`), where
 /// lld-link and LLD's MinGW driver truncate it.
-#[expect(
-    clippy::too_many_arguments,
-    reason = "the diagnostic names the site, the symbol and the value"
-)]
+#[expect(clippy::too_many_arguments, reason = "the diagnostic names the site, the symbol and the value")]
 #[inline]
 pub fn check(
     file: &[u8],
@@ -184,8 +161,7 @@ pub fn check(
         && (object.weak_fallback_index(reloc.symbol))
             .and_then(|fallback| object.symbols.get(fallback.index()))
             .is_some_and(|fallback| {
-                fallback.section_number == bald_coff_types::IMAGE_SYM_ABSOLUTE
-                    && u64::from(fallback.value) == target
+                fallback.section_number == bald_coff_types::IMAGE_SYM_ABSOLUTE && u64::from(fallback.value) == target
             });
     let Some(name) = truncated(Field {
         machine,
@@ -238,8 +214,8 @@ pub fn section_target(
 mod tests {
     use super::{Field, apply_relative, truncated};
     use bald_coff_types::{
-        IMAGE_FILE_MACHINE_AMD64, IMAGE_FILE_MACHINE_I386, IMAGE_REL_AMD64_ADDR32NB,
-        IMAGE_REL_AMD64_REL32, IMAGE_REL_I386_REL32,
+        IMAGE_FILE_MACHINE_AMD64, IMAGE_FILE_MACHINE_I386, IMAGE_REL_AMD64_ADDR32NB, IMAGE_REL_AMD64_REL32,
+        IMAGE_REL_I386_REL32,
     };
 
     const BASE: u64 = 0x1_4000_0000;
@@ -247,12 +223,9 @@ mod tests {
     #[test]
     fn ordinary_rel32_writer_matches_bfd_at_both_signed_boundaries() {
         for kind in IMAGE_REL_AMD64_REL32..=IMAGE_REL_AMD64_REL32 + 5 {
-            for (target, site) in [
-                (0x1000, 0x2000),
-                (0x8000_1004, 0x1000),
-                (0x8000_1005, 0x1000),
-                (0x1000, 0x8000_1000),
-            ] {
+            for (target, site) in
+                [(0x1000, 0x2000), (0x8000_1004, 0x1000), (0x8000_1005, 0x1000), (0x1000, 0x8000_1000)]
+            {
                 for addend in [i32::MIN, -1, 0, 1, i32::MAX] {
                     let mut bytes = addend.to_le_bytes();
                     let before = bytes;
@@ -277,10 +250,7 @@ mod tests {
                     );
                     assert_eq!(applied, truncated(field).is_none());
                     if applied {
-                        let expected = target as i64
-                            - site as i64
-                            - 4
-                            - i64::from(kind - IMAGE_REL_AMD64_REL32)
+                        let expected = target as i64 - site as i64 - 4 - i64::from(kind - IMAGE_REL_AMD64_REL32)
                             + i64::from(addend);
                         assert_eq!(i32::from_le_bytes(bytes) as i64, expected);
                     } else {
@@ -334,10 +304,7 @@ mod tests {
         assert!(amd64(rel, 0xc000_1000, 0x2000_0000, false).is_some());
         // Only plain REL32 to an undefined weak symbol wraps.
         assert!(amd64(rel, 0, 0, true).is_none());
-        assert_eq!(
-            amd64(rel + 1, 0, 0, true).as_deref(),
-            Some("IMAGE_REL_AMD64_REL32_1")
-        );
+        assert_eq!(amd64(rel + 1, 0, 0, true).as_deref(), Some("IMAGE_REL_AMD64_REL32_1"));
     }
 
     #[test]

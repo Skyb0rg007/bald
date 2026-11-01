@@ -9,21 +9,12 @@ pub fn headers(image: &[u8]) -> Result<Vec<u8>> {
     if image.is_empty() {
         return Ok(vec![]);
     }
-    ensure!(
-        image.get(..2) == Some(b"MZ"),
-        "invalid PDB image DOS header"
-    );
+    ensure!(image.get(..2) == Some(b"MZ"), "invalid PDB image DOS header");
     let pe = u32_at(image, 0x3c)? as usize;
-    ensure!(
-        image.get(pe..pe + 4) == Some(b"PE\0\0"),
-        "invalid PDB image signature"
-    );
+    ensure!(image.get(pe..pe + 4) == Some(b"PE\0\0"), "invalid PDB image signature");
     let count = u16_at(image, pe + 6)? as usize;
     let start = pe + 24 + u16_at(image, pe + 20)? as usize;
-    Ok(image
-        .get(start..start + count * 40)
-        .context("truncated PDB image sections")?
-        .to_vec())
+    Ok(image.get(start..start + count * 40).context("truncated PDB image sections")?.to_vec())
 }
 
 pub fn contribution(c: &Contribution) -> [u8; 28] {
@@ -38,17 +29,12 @@ pub fn contribution(c: &Contribution) -> [u8; 28] {
 }
 /// The DBI's section contribution substream of `all`, and its order: the
 /// index in `all` of each record it holds.
-pub fn contributions(
-    all: &[Contribution],
-    headers: &[u8],
-    modules: usize,
-) -> Result<(Vec<u8>, Vec<u32>)> {
+pub fn contributions(all: &[Contribution], headers: &[u8], modules: usize) -> Result<(Vec<u8>, Vec<u32>)> {
     if all.is_empty() {
         return Ok((vec![], vec![]));
     }
-    let mut order: Vec<u32> = (0..u32::try_from(all.len())
-        .map_err(|e| int_context(e, "too many PDB contributions"))?)
-        .collect();
+    let mut order: Vec<u32> =
+        (0..u32::try_from(all.len()).map_err(|e| int_context(e, "too many PDB contributions"))?).collect();
     order.par_sort_by_key(|&i| {
         let c = &all[i as usize];
         (c.section, c.offset, c.module)
@@ -61,21 +47,10 @@ pub fn contributions(
     let mut out = Vec::with_capacity(size);
     push32(&mut out, 0xeffe0000 + 19970605);
     for c in order.iter().map(|&i| &all[i as usize]) {
-        ensure!(
-            (c.module as usize) < modules,
-            "invalid PDB contribution module"
-        );
-        ensure!(
-            c.section != 0 && c.section as usize <= headers.len() / 40,
-            "invalid PDB contribution section"
-        );
+        ensure!((c.module as usize) < modules, "invalid PDB contribution module");
+        ensure!(c.section != 0 && c.section as usize <= headers.len() / 40, "invalid PDB contribution section");
         let length = u32_at(headers, (c.section as usize - 1) * 40 + 8)?;
-        ensure!(
-            c.offset
-                .checked_add(c.size)
-                .is_some_and(|end| end <= length),
-            "PDB contribution exceeds section"
-        );
+        ensure!(c.offset.checked_add(c.size).is_some_and(|end| end <= length), "PDB contribution exceeds section");
         ensure!(
             c.offset <= i32::MAX as u32 && c.size <= i32::MAX as u32,
             "PDB contribution exceeds signed 32-bit range"
@@ -131,29 +106,14 @@ mod tests {
     fn contribution_bounds_and_header_truncation_are_rejected() {
         let mut headers = vec![0; 40];
         put32(&mut headers, 8, 32);
-        let valid = Contribution {
-            module: 0,
-            section: 1,
-            offset: 16,
-            size: 16,
-            characteristics: 0x60000020,
-            data_crc: 0,
-        };
+        let valid =
+            Contribution { module: 0, section: 1, offset: 16, size: 16, characteristics: 0x60000020, data_crc: 0 };
         assert_eq!(contributions(&[valid], &headers, 1).unwrap().0.len(), 32);
         for bad in [
             Contribution { module: 1, ..valid },
-            Contribution {
-                section: 0,
-                ..valid
-            },
-            Contribution {
-                offset: 17,
-                ..valid
-            },
-            Contribution {
-                size: u32::MAX,
-                ..valid
-            },
+            Contribution { section: 0, ..valid },
+            Contribution { offset: 17, ..valid },
+            Contribution { size: u32::MAX, ..valid },
         ] {
             assert!(contributions(&[bad], &headers, 1).is_err());
         }

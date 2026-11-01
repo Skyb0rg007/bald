@@ -18,10 +18,7 @@ impl TargetContext {
         for count in section_counts {
             starts.push(starts.last()?.checked_add(u32::try_from(count).ok()?)?);
         }
-        Some(Self {
-            starts,
-            wide: Mutex::new(Vec::new()),
-        })
+        Some(Self { starts, wide: Mutex::new(Vec::new()) })
     }
 
     fn ordinal(&self, section: InputSectionId) -> Option<u32> {
@@ -38,9 +35,7 @@ impl TargetContext {
     }
 
     fn wide_values(&self) -> MutexGuard<'_, Vec<Target>> {
-        self.wide
-            .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner())
+        self.wide.lock().unwrap_or_else(|poisoned| poisoned.into_inner())
     }
 
     #[cold]
@@ -55,10 +50,7 @@ impl TargetContext {
         values.push(target);
         // A Vec<Target> cannot contain 2^60 entries in the address space.
         assert!(index <= u64::MAX >> 4);
-        CompactTarget {
-            head: (index << 4) | WIDE,
-            value: 0,
-        }
+        CompactTarget { head: (index << 4) | WIDE, value: 0 }
     }
 }
 
@@ -81,9 +73,7 @@ const FILE_LIMIT: u32 = 1 << FILE_BITS;
 #[inline]
 fn signed_payload(value: u64, bits: u32) -> Option<u64> {
     let limit = 1i64 << (bits - 1);
-    (-limit..limit)
-        .contains(&(value as i64))
-        .then_some(value & ((1u64 << bits) - 1))
+    (-limit..limit).contains(&(value as i64)).then_some(value & ((1u64 << bits) - 1))
 }
 
 #[inline]
@@ -115,16 +105,13 @@ impl CompactTarget {
                 (head, offset)
             }
             Target::Merge(namespace, offset, extra) => {
-                let (Ok(namespace), Some(extra)) =
-                    (u32::try_from(namespace), signed_payload(extra, 28))
-                else {
+                let (Ok(namespace), Some(extra)) = (u32::try_from(namespace), signed_payload(extra, 28)) else {
                     return context.store(target);
                 };
                 (4 | (u64::from(namespace) << 4) | (extra << 36), offset)
             }
             Target::UnmappedMerge(id, offset, extra) => {
-                let (Some(ordinal), Some(extra)) = (context.ordinal(id), signed_payload(extra, 28))
-                else {
+                let (Some(ordinal), Some(extra)) = (context.ordinal(id), signed_payload(extra, 28)) else {
                     return context.store(target);
                 };
                 (5 | (u64::from(ordinal) << 4) | (extra << 36), offset)
@@ -143,31 +130,18 @@ impl CompactTarget {
     #[inline]
     pub fn identity(self, context: &TargetContext) -> Target {
         match self.head & 15 {
-            0 => Target::Cand(
-                CandidateId::from_usize_unchecked((self.head >> 4) as u32 as usize),
-                self.value,
-            ),
+            0 => Target::Cand(CandidateId::from_usize_unchecked((self.head >> 4) as u32 as usize), self.value),
             1 => Target::Absolute(self.value, ((self.head as i64) >> 4) as u64),
             2 => Target::Global((self.head >> 4) as u32, self.value),
-            3 => Target::Section(
-                InputSectionId::from_u32(file(self.head), (self.head >> 32) as u32),
-                self.value,
-            ),
-            4 => Target::Merge(
-                u64::from((self.head >> 4) as u32),
-                self.value,
-                ((self.head as i64) >> 36) as u64,
-            ),
+            3 => Target::Section(InputSectionId::from_u32(file(self.head), (self.head >> 32) as u32), self.value),
+            4 => Target::Merge(u64::from((self.head >> 4) as u32), self.value, ((self.head as i64) >> 36) as u64),
             5 => Target::UnmappedMerge(
                 context.section((self.head >> 4) as u32),
                 self.value,
                 ((self.head as i64) >> 36) as u64,
             ),
             6 => Target::Indirect(
-                InputSymbolId::from_usize_unchecked(
-                    file(self.head) as usize,
-                    (self.head >> 32) as u32 as usize,
-                ),
+                InputSymbolId::from_usize_unchecked(file(self.head) as usize, (self.head >> 32) as u32 as usize),
                 self.value,
             ),
             7 => Target::Lsda(self.value),
@@ -178,12 +152,7 @@ impl CompactTarget {
 
     #[inline]
     pub fn candidate(self) -> Option<(CandidateId, u64)> {
-        (self.head & 15 == 0).then(|| {
-            (
-                CandidateId::from_usize_unchecked((self.head >> 4) as u32 as usize),
-                self.value,
-            )
-        })
+        (self.head & 15 == 0).then(|| (CandidateId::from_usize_unchecked((self.head >> 4) as u32 as usize), self.value))
     }
 
     #[inline]
@@ -216,10 +185,7 @@ pub struct TargetBuilder<'a> {
 impl<'a> TargetBuilder<'a> {
     #[inline]
     pub fn with_capacity(capacity: usize, context: &'a TargetContext) -> Self {
-        Self {
-            values: Vec::with_capacity(capacity),
-            context,
-        }
+        Self { values: Vec::with_capacity(capacity), context }
     }
     #[inline]
     pub fn reserve(&mut self, additional: usize) {
@@ -227,8 +193,7 @@ impl<'a> TargetBuilder<'a> {
     }
     #[inline]
     pub fn push(&mut self, target: Target) {
-        self.values
-            .push(CompactTarget::from_view(target, self.context));
+        self.values.push(CompactTarget::from_view(target, self.context));
     }
     #[inline]
     pub fn into_vec(self) -> Vec<CompactTarget> {
@@ -251,28 +216,14 @@ fn static_seed(target: Target) -> u64 {
         Target::Lsda(offset) => h(7, offset),
         Target::Absolute(value, addend) => h(h(2, value), addend),
         Target::Global(id, addend) => h(h(3, id as u64), addend),
-        Target::Section(section, offset) => h(
-            h(
-                h(4, section.file().get() as u64),
-                section.section().get() as u64,
-            ),
-            offset,
-        ),
+        Target::Section(section, offset) => {
+            h(h(h(4, section.file().get() as u64), section.section().get() as u64), offset)
+        }
         Target::Merge(namespace, offset, extra) => h(h(h(5, namespace), offset), extra),
-        Target::UnmappedMerge(section, offset, extra) => h(
-            h(
-                h(
-                    h(8, section.file().get() as u64),
-                    section.section().get() as u64,
-                ),
-                offset,
-            ),
-            extra,
-        ),
-        Target::Indirect(symbol, addend) => h(
-            h(h(6, symbol.file.get() as u64), symbol.sym.get() as u64),
-            addend,
-        ),
+        Target::UnmappedMerge(section, offset, extra) => {
+            h(h(h(h(8, section.file().get() as u64), section.section().get() as u64), offset), extra)
+        }
+        Target::Indirect(symbol, addend) => h(h(h(6, symbol.file.get() as u64), symbol.sym.get() as u64), addend),
     }
 }
 

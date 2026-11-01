@@ -5,12 +5,7 @@ use super::{MAGIC, MAX_BYTES, MAX_RECORDS, MIN_BYTES, MIN_FILES, native, path};
 use bald_input_note::Note;
 use std::path::Path;
 
-pub fn publish(
-    cache: &Path,
-    old: Option<&Snapshots<'_>>,
-    notes: &[Note<'_>],
-    hashes: &[u64],
-) -> std::io::Result<()> {
+pub fn publish(cache: &Path, old: Option<&Snapshots<'_>>, notes: &[Note<'_>], hashes: &[u64]) -> std::io::Result<()> {
     #[cfg(target_os = "linux")]
     {
         linux(cache, old, notes, hashes)
@@ -22,25 +17,16 @@ pub fn publish(
     }
 }
 #[cfg(target_os = "linux")]
-fn linux(
-    cache: &Path,
-    old: Option<&Snapshots<'_>>,
-    notes: &[Note<'_>],
-    hashes: &[u64],
-) -> std::io::Result<()> {
+fn linux(cache: &Path, old: Option<&Snapshots<'_>>, notes: &[Note<'_>], hashes: &[u64]) -> std::io::Result<()> {
     use std::io::{Read, Seek, Write};
     use std::os::fd::AsRawFd;
     let eligible: Vec<_> = notes
         .iter()
         .zip(hashes)
-        .filter(|(n, hash)| {
-            **hash != 0 && (n.stable || !n.racy) && n.size == n.data.len() as u64 && native(n.data)
-        })
+        .filter(|(n, hash)| **hash != 0 && (n.stable || !n.racy) && n.size == n.data.len() as u64 && native(n.data))
         .take(MAX_RECORDS)
         .collect();
-    if eligible.len() < MIN_FILES
-        || eligible.iter().map(|(n, _)| n.data.len()).sum::<usize>() < MIN_BYTES
-    {
+    if eligible.len() < MIN_FILES || eligible.iter().map(|(n, _)| n.data.len()).sum::<usize>() < MIN_BYTES {
         return Ok(());
     }
     let mut delta = Vec::new();
@@ -57,12 +43,7 @@ fn linux(
         return Ok(());
     }
     let path = path(cache);
-    let mut file = std::fs::OpenOptions::new()
-        .create(true)
-        .truncate(false)
-        .read(true)
-        .write(true)
-        .open(&path)?;
+    let mut file = std::fs::OpenOptions::new().create(true).truncate(false).read(true).write(true).open(&path)?;
     if !file.metadata()?.is_file() {
         return Ok(());
     }
@@ -108,19 +89,10 @@ fn replace(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
     use std::sync::atomic::{AtomicU64, Ordering};
     static NEXT: AtomicU64 = AtomicU64::new(0);
     let mut temporary = path.as_os_str().to_owned();
-    temporary.push(format!(
-        ".tmp.{}.{}",
-        std::process::id(),
-        NEXT.fetch_add(1, Ordering::Relaxed)
-    ));
+    temporary.push(format!(".tmp.{}.{}", std::process::id(), NEXT.fetch_add(1, Ordering::Relaxed)));
     let temporary = std::path::PathBuf::from(temporary);
-    let mut file = std::fs::OpenOptions::new()
-        .write(true)
-        .create_new(true)
-        .open(&temporary)?;
-    let result = file
-        .write_all(bytes)
-        .and_then(|()| std::fs::rename(&temporary, path));
+    let mut file = std::fs::OpenOptions::new().write(true).create_new(true).open(&temporary)?;
+    let result = file.write_all(bytes).and_then(|()| std::fs::rename(&temporary, path));
     if result.is_err() {
         let _ = std::fs::remove_file(temporary);
     }

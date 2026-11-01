@@ -5,14 +5,7 @@ use super::{decode, lookup};
 use bald_macho_dyld::Export;
 
 fn export(name: &[u8], addr: u64, weak: bool) -> Export<'_> {
-    Export {
-        name,
-        addr,
-        weak,
-        thread_local: false,
-        absolute: false,
-        reexport: None,
-    }
+    Export { name, addr, weak, thread_local: false, absolute: false, reexport: None }
 }
 
 #[test]
@@ -32,11 +25,7 @@ fn looks_up_and_decodes_what_the_encoder_writes() {
     all.sort();
     assert_eq!(
         all,
-        [
-            (b"_main".to_vec(), (0, 0x4000)),
-            (b"_mainly".to_vec(), (4, 0x4010)),
-            (b"_other".to_vec(), (0, 0x4020)),
-        ]
+        [(b"_main".to_vec(), (0, 0x4000)), (b"_mainly".to_vec(), (4, 0x4010)), (b"_other".to_vec(), (0, 0x4020)),]
     );
     // Cut short, it reads as malformed rather than panicking.
     for cut in 1..trie.len().min(12) {
@@ -81,10 +70,7 @@ fn streaming_edges_preserve_valid_lookup_and_decode_order() {
                 missing.push(0xff);
                 assert_eq!(lookup(&trie, &missing), reference::lookup(&trie, &missing));
                 for end in [0, name.len() / 2, name.len().saturating_sub(1)] {
-                    assert_eq!(
-                        lookup(&trie, &name[..end]),
-                        reference::lookup(&trie, &name[..end])
-                    );
+                    assert_eq!(lookup(&trie, &name[..end]), reference::lookup(&trie, &name[..end]));
                 }
             }
         }
@@ -166,9 +152,7 @@ fn streaming_edges_match_the_original_on_mutated_and_arbitrary_input() {
 #[test]
 fn edge_labels_keep_exact_nul_bounds_at_search_boundaries() {
     for padding in 0..32 {
-        for len in [
-            0, 1, 2, 3, 7, 8, 15, 16, 17, 31, 32, 33, 63, 64, 65, 255, 256, 257, 4096,
-        ] {
+        for len in [0, 1, 2, 3, 7, 8, 15, 16, 17, 31, 32, 33, 63, 64, 65, 255, 256, 257, 4096] {
             for child in [0usize, 127, 128, 16384, 0x1fff_ffff] {
                 let label: Vec<_> = (0..len).map(|i| 1 + (i % 255) as u8).collect();
                 let mut bytes = vec![0xff; padding];
@@ -219,11 +203,7 @@ fn decoded_leaf_and_prefix_names_keep_exact_capacity() {
         names.push(name);
     }
     let trie = bald_macho_dyld::encode_exports(
-        names
-            .iter()
-            .enumerate()
-            .map(|(i, name)| export(name, i as u64, i % 2 == 0))
-            .collect(),
+        names.iter().enumerate().map(|(i, name)| export(name, i as u64, i % 2 == 0)).collect(),
     );
     let actual = decode(&trie).unwrap();
     assert_eq!(actual, reference::decode(&trie).unwrap());

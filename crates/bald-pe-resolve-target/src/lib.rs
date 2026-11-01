@@ -24,12 +24,9 @@ pub fn ignored_local(symbol: &bald_coff_types::Symbol, placements: &[Placement])
     symbol.section_number > 0
         && !matches!(
             symbol.storage_class,
-            bald_coff_types::IMAGE_SYM_CLASS_EXTERNAL
-                | bald_coff_types::IMAGE_SYM_CLASS_WEAK_EXTERNAL
+            bald_coff_types::IMAGE_SYM_CLASS_EXTERNAL | bald_coff_types::IMAGE_SYM_CLASS_WEAK_EXTERNAL
         )
-        && placements
-            .get(symbol.section_number as usize - 1)
-            .is_some_and(|p| p.dropped && !p.collected)
+        && placements.get(symbol.section_number as usize - 1).is_some_and(|p| p.dropped && !p.collected)
 }
 
 pub struct RelocTargetContext<'a, 'data> {
@@ -56,19 +53,11 @@ pub fn resolve_target(
 ) -> Result<RelocTarget> {
     // Bound the parallel local-symbol table independently.
     let rva = *context.local_rvas.get(idx.index()).with_context(|| {
-        format!(
-            "{}: relocation names symbol {} but the table has {}",
-            o.name,
-            idx.get(),
-            context.local_rvas.len()
-        )
+        format!("{}: relocation names symbol {} but the table has {}", o.name, idx.get(), context.local_rvas.len())
     })?;
     if rva != NO_RVA {
         let input = usize::try_from(sym.section_number - 1).map_err(|conversion_error| {
-            int_context_message(
-                conversion_error,
-                format!("{}: local relocation target has no section", o.name),
-            )
+            int_context_message(conversion_error, format!("{}: local relocation target has no section", o.name))
         })?;
         let placement = context.placements.get(input).with_context(|| {
             format!(
@@ -78,34 +67,17 @@ pub fn resolve_target(
                 context.placements.len()
             )
         })?;
-        return Ok(RelocTarget {
-            unresolved: false,
-            absolute: false,
-            rva,
-            out: Some(placement.out),
-        });
+        return Ok(RelocTarget { unresolved: false, absolute: false, rva, out: Some(placement.out) });
     }
-    if sym.section_number == IMAGE_SYM_ABSOLUTE
-        && sym.storage_class != bald_coff_types::IMAGE_SYM_CLASS_EXTERNAL
-    {
-        return Ok(RelocTarget {
-            unresolved: false,
-            absolute: true,
-            rva: sym.value as u64,
-            out: None,
-        });
+    if sym.section_number == IMAGE_SYM_ABSOLUTE && sym.storage_class != bald_coff_types::IMAGE_SYM_CLASS_EXTERNAL {
+        return Ok(RelocTarget { unresolved: false, absolute: true, rva: sym.value as u64, out: None });
     }
     if sym.section_number > 0
         && sym.storage_class != bald_coff_types::IMAGE_SYM_CLASS_EXTERNAL
         && sym.storage_class != bald_coff_types::IMAGE_SYM_CLASS_WEAK_EXTERNAL
     {
         if discarded_local == DiscardedLocal::Ignore && ignored_local(sym, context.placements) {
-            return Ok(RelocTarget {
-                unresolved: false,
-                absolute: true,
-                rva: 0,
-                out: None,
-            });
+            return Ok(RelocTarget { unresolved: false, absolute: true, rva: 0, out: None });
         }
         if discarded_local == DiscardedLocal::Winner
             && let Some(target) = discarded::resolve(o, sym, context)?
@@ -145,12 +117,7 @@ pub fn resolve_name(
     let mut name = original;
     for _ in 0..=context.alternate_names.len() + context.coff_weak.len() {
         if let Some(d) = context.definitions.get(name) {
-            return Ok(RelocTarget {
-                unresolved: false,
-                absolute: false,
-                rva: d.rva,
-                out: Some(d.out),
-            });
+            return Ok(RelocTarget { unresolved: false, absolute: false, rva: d.rva, out: Some(d.out) });
         }
         if let Some(&value) = context.absolutes.get(name) {
             return Ok(RelocTarget {
@@ -161,23 +128,13 @@ pub fn resolve_name(
             });
         }
         if name == b"__ImageBase" {
-            return Ok(RelocTarget {
-                unresolved: false,
-                absolute: false,
-                rva: 0,
-                out: None,
-            });
+            return Ok(RelocTarget { unresolved: false, absolute: false, rva: 0, out: None });
         }
         if let Some(&fallback_name) = context.coff_weak.get(name) {
             if name == original
                 && let Some(value) = absolute_fallback()
             {
-                return Ok(RelocTarget {
-                    unresolved: false,
-                    absolute: true,
-                    rva: value,
-                    out: None,
-                });
+                return Ok(RelocTarget { unresolved: false, absolute: true, rva: value, out: None });
             }
             name = fallback_name;
             continue;
@@ -187,20 +144,10 @@ pub fn resolve_name(
         if let Some(x) = name.strip_prefix(b"__imp_")
             && let Some(&slot) = context.import_slot_rvas.get(x)
         {
-            return Ok(RelocTarget {
-                unresolved: false,
-                absolute: false,
-                rva: slot,
-                out: None,
-            });
+            return Ok(RelocTarget { unresolved: false, absolute: false, rva: slot, out: None });
         }
         if let Some(&t) = context.thunk_rvas.get(name) {
-            return Ok(RelocTarget {
-                unresolved: false,
-                absolute: false,
-                rva: t,
-                out: None,
-            });
+            return Ok(RelocTarget { unresolved: false, absolute: false, rva: t, out: None });
         }
         let Some(&next) = context.alternate_names.get(name) else {
             break;

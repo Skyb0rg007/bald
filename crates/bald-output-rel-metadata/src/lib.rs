@@ -32,17 +32,12 @@ pub struct SymbolOptions<'a> {
 #[inline]
 pub fn section_offset(value: u64, base: u64, options: SymbolOptions<'_>) -> u64 {
     let offset = value.wrapping_sub(base);
-    if options.elf32 {
-        u64::from(offset as u32)
-    } else {
-        offset
-    }
+    if options.elf32 { u64::from(offset as u32) } else { offset }
 }
 
 use anyhow::{Context, Result};
 use bald_elf_types::{
-    Arch, NT_ANDROID_TYPE_MEMTAG, NT_FDO_PACKAGING_METADATA, NT_GNU_BUILD_ID,
-    NT_GNU_PROPERTY_TYPE_0,
+    Arch, NT_ANDROID_TYPE_MEMTAG, NT_FDO_PACKAGING_METADATA, NT_GNU_BUILD_ID, NT_GNU_PROPERTY_TYPE_0,
 };
 use bald_layout_bin_types::Bin;
 use bald_layout_merge_types::OutputSectionId;
@@ -53,9 +48,7 @@ fn host(bin: &Bin<'_>, section: OutputSectionId) -> Option<OutputSectionId> {
     bin.script_plans
         .iter()
         .find(|plan| {
-            plan.items.iter().any(
-                |item| matches!(item, ScriptItem::Synthetic { name: n } if *n == name.as_ref()),
-            )
+            plan.items.iter().any(|item| matches!(item, ScriptItem::Synthetic { name: n } if *n == name.as_ref()))
         })
         .map(|plan| plan.out_sec)
 }
@@ -67,10 +60,7 @@ pub fn hidden_sections(bin: &Bin<'_>) -> Vec<bool> {
         && bin.metadata.memtag.is_none()
         && bin.metadata.gnu_property.is_none()
         && bin.metadata.riscv_attributes.is_none()
-        && !bin
-            .script_plans
-            .first()
-            .is_some_and(|plan| plan.property_input_available())
+        && !bin.script_plans.first().is_some_and(|plan| plan.property_input_available())
     {
         return Vec::new();
     }
@@ -100,11 +90,7 @@ pub fn hidden_sections(bin: &Bin<'_>) -> Vec<bool> {
 
 fn suppressed(bin: &Bin<'_>, section: OutputSectionId) -> bool {
     let output = host(bin, section).unwrap_or(section);
-    bin.outsecs.secs[output].is_nobits()
-        || bin
-            .script_plans
-            .iter()
-            .any(|plan| plan.out_sec == output && plan.noload())
+    bin.outsecs.secs[output].is_nobits() || bin.script_plans.iter().any(|plan| plan.out_sec == output && plan.noload())
 }
 
 fn offset(
@@ -121,12 +107,7 @@ fn offset(
                 .checked_sub(bin.outsecs.secs[host].addr)
                 .context("script note lies before its output section")?,
         ),
-        None => (
-            section,
-            own.iter()
-                .find(|(id, _, _)| *id == section)
-                .map_or(0, |(_, start, _)| *start),
-        ),
+        None => (section, own.iter().find(|(id, _, _)| *id == section).map_or(0, |(_, start, _)| *start)),
     };
     offsets
         .get(section.index())
@@ -136,41 +117,20 @@ fn offset(
 }
 
 fn copy(out: &mut [u8], at: usize, bytes: &[u8]) -> Result<()> {
-    let end = at
-        .checked_add(bytes.len())
-        .context("relocatable metadata size overflows")?;
-    out.get_mut(at..end)
-        .context("relocatable metadata exceeds output bounds")?
-        .copy_from_slice(bytes);
+    let end = at.checked_add(bytes.len()).context("relocatable metadata size overflows")?;
+    out.get_mut(at..end).context("relocatable metadata exceeds output bounds")?.copy_from_slice(bytes);
     Ok(())
 }
 fn word(out: &mut [u8], at: usize, value: u32, big: bool) -> Result<()> {
-    copy(
-        out,
-        at,
-        &if big {
-            value.to_be_bytes()
-        } else {
-            value.to_le_bytes()
-        },
-    )
+    copy(out, at, &if big { value.to_be_bytes() } else { value.to_le_bytes() })
 }
-fn note(
-    out: &mut [u8],
-    at: usize,
-    owner: &[u8],
-    descriptor: u32,
-    kind: u32,
-    big: bool,
-) -> Result<()> {
+fn note(out: &mut [u8], at: usize, owner: &[u8], descriptor: u32, kind: u32, big: bool) -> Result<()> {
     let length = 12usize
         .checked_add(owner.len().next_multiple_of(4))
         .and_then(|length| length.checked_add(descriptor as usize))
         .and_then(|length| at.checked_add(length))
         .context("note size overflows")?;
-    out.get_mut(at..length)
-        .context("note exceeds output bounds")?
-        .fill(0);
+    out.get_mut(at..length).context("note exceeds output bounds")?.fill(0);
     word(out, at, owner.len() as u32, big)?;
     word(out, at + 4, descriptor, big)?;
     word(out, at + 8, kind, big)?;
@@ -190,14 +150,7 @@ pub fn write(
     {
         let at = offset(bin, offsets, own, metadata.section)?
             + (bin.outsecs.secs[metadata.section].size as usize - 16 - metadata.value.len());
-        note(
-            out,
-            at,
-            b"GNU\0",
-            metadata.value.len() as u32,
-            NT_GNU_BUILD_ID,
-            big,
-        )?;
+        note(out, at, b"GNU\0", metadata.value.len() as u32, NT_GNU_BUILD_ID, big)?;
         if let Some(bytes) = metadata.value.verbatim() {
             copy(out, at + 16, bytes)?;
         }
@@ -231,17 +184,13 @@ pub fn write(
         let size = metadata
             .value
             .iter()
-            .try_fold(0u32, |size, property| {
-                size.checked_add(property.encoded_size(arch.is_32bit()) as u32)
-            })
+            .try_fold(0u32, |size, property| size.checked_add(property.encoded_size(arch.is_32bit()) as u32))
             .context("GNU properties exceed u32")?;
         note(out, at, b"GNU\0", size, NT_GNU_PROPERTY_TYPE_0, big)?;
         let mut entry = at + 16;
         for property in &metadata.value {
             let size = property.encoded_size(arch.is_32bit()) as usize;
-            let bytes = out
-                .get_mut(entry..entry + size)
-                .context("GNU property exceeds output")?;
+            let bytes = out.get_mut(entry..entry + size).context("GNU property exceeds output")?;
             property.encode_into(bytes, big);
             entry += size;
         }
@@ -249,11 +198,7 @@ pub fn write(
     if let Some(metadata) = &bin.metadata.riscv_attributes
         && !suppressed(bin, metadata.section)
     {
-        copy(
-            out,
-            offset(bin, offsets, own, metadata.section)?,
-            &metadata.value,
-        )?;
+        copy(out, offset(bin, offsets, own, metadata.section)?, &metadata.value)?;
     }
     Ok(())
 }
@@ -296,11 +241,7 @@ pub fn record_build_id(
         };
         bald_input_cache_state::record_build_id(
             cache,
-            bald_cache_metadata_types::BuildIdRecord::new(
-                at as u64,
-                metadata.value.len() as u32,
-                kind,
-            ),
+            bald_cache_metadata_types::BuildIdRecord::new(at as u64, metadata.value.len() as u32, kind),
         );
     }
     Ok(())
@@ -329,9 +270,7 @@ pub fn omitted_globals(
         if let Definition::Section(definition) = global.def
             && files[definition.file.index()]
                 .sym_real_section(definition.sym.index())
-                .is_none_or(|section| {
-                    bin.placements[definition.file.index()][section.index()].out_sec != DROPPED
-                })
+                .is_none_or(|section| bin.placements[definition.file.index()][section.index()].out_sec != DROPPED)
         {
             omitted[index] = false;
         }
@@ -347,8 +286,7 @@ pub fn omitted_globals(
             for relocation in object.relas_for(section)? {
                 let symbol = relocation.sym() as usize;
                 if symbol >= object.first_global
-                    && let Some(global) =
-                        resolution.file_globals[file].get(symbol - object.first_global)
+                    && let Some(global) = resolution.file_globals[file].get(symbol - object.first_global)
                 {
                     omitted[global.index()] = false;
                 }
@@ -393,17 +331,16 @@ pub fn referenced_locals(
 
 /// Whether `symbol` is clear in a [`referenced_locals`] set (or there is none).
 pub fn unreferenced(bits: Option<&[u64]>, symbol: usize) -> bool {
-    bits.and_then(|bits| bits.get(symbol / 64))
-        .is_none_or(|word| word & (1u64 << (symbol % 64)) == 0)
+    bits.and_then(|bits| bits.get(symbol / 64)).is_none_or(|word| word & (1u64 << (symbol % 64)) == 0)
 }
 
 /// A `.L` temporary the assembler kept in a merge-string section.
 pub fn merge_temporary(object: &bald_input_types::ObjectFile<'_>, symbol: usize) -> bool {
     const MERGE_STRINGS: u64 = bald_elf_types::SHF_MERGE | bald_elf_types::SHF_STRINGS;
     object.sym_name(&object.symbols[symbol]).starts_with(b".L")
-        && object.sym_real_section(symbol).is_some_and(|section| {
-            object.sections[section.index()].sh_flags & MERGE_STRINGS == MERGE_STRINGS
-        })
+        && object
+            .sym_real_section(symbol)
+            .is_some_and(|section| object.sections[section.index()].sh_flags & MERGE_STRINGS == MERGE_STRINGS)
 }
 
 /// A real ELF section index or a literal SHN_* reserved value.
@@ -426,11 +363,7 @@ pub fn common_symbol(
         anyhow::bail!("expected common symbol");
     };
     let tls = g.tls & bald_resolve_types::TLS_COMMON != 0;
-    let section = if tls {
-        bin.tls_common_sec
-    } else {
-        bin.common_sec
-    };
+    let section = if tls { bin.tls_common_sec } else { bin.common_sec };
     let ty = if tls {
         bald_elf_types::STT_TLS
     } else if section.is_none() && common_type {
@@ -442,28 +375,11 @@ pub fn common_symbol(
         Some(section) => (
             SymbolSection::Real(shndx[section.index()]),
             offset.context("allocated common symbol has no output offset")?
-                + if tls {
-                    bin.outsecs.secs[section].size - tls_bytes
-                } else {
-                    0
-                },
+                + if tls { bin.outsecs.secs[section].size - tls_bytes } else { 0 },
         ),
-        None => (
-            SymbolSection::Reserved(if large {
-                0xff02
-            } else {
-                bald_elf_types::SHN_COMMON
-            }),
-            align,
-        ),
+        None => (SymbolSection::Reserved(if large { 0xff02 } else { bald_elf_types::SHN_COMMON }), align),
     };
-    Ok((
-        (bald_elf_types::STB_GLOBAL << 4) | ty,
-        g.visibility(),
-        index,
-        value,
-        size,
-    ))
+    Ok(((bald_elf_types::STB_GLOBAL << 4) | ty, g.visibility(), index, value, size))
 }
 
 /// `-Ur` encapsulates this component's own identifier sections.
@@ -474,28 +390,13 @@ pub fn constructor_symbol(
     visibility: u8,
 ) -> Option<(u8, u8, SymbolSection, u64, u64)> {
     let name = bald_resolve_types::start_stop_target(global.name)?;
-    let (index, section) = bin
-        .outsecs
-        .secs
-        .iter()
-        .enumerate()
-        .find(|(_, section)| section.name.as_ref() == name)?;
+    let (index, section) = bin.outsecs.secs.iter().enumerate().find(|(_, section)| section.name.as_ref() == name)?;
     let visibility = match (global.visibility(), visibility) {
         (0, visibility) | (visibility, 0) => visibility,
         (reference, visibility) => reference.min(visibility),
     };
-    let value = if global.name.starts_with(b"__stop_") {
-        section.size
-    } else {
-        0
-    };
-    Some((
-        bald_elf_types::STB_GLOBAL << 4,
-        visibility,
-        SymbolSection::Real(indices[index]),
-        value,
-        0,
-    ))
+    let value = if global.name.starts_with(b"__stop_") { section.size } else { 0 };
+    Some((bald_elf_types::STB_GLOBAL << 4, visibility, SymbolSection::Real(indices[index]), value, 0))
 }
 
 /// Live relocation uses of a collected partial link.
@@ -513,10 +414,7 @@ pub fn needed_globals(
             }
             let id = bald_input_types::InputSectionId::from_usize_unchecked(file, section);
             for row in object.relas_for(section)? {
-                if deletions
-                    .section(id)
-                    .is_some_and(|ranges| ranges.erased(row.r_offset))
-                {
+                if deletions.section(id).is_some_and(|ranges| ranges.erased(row.r_offset)) {
                     continue;
                 }
                 if let Some(global) = (row.sym() as usize)

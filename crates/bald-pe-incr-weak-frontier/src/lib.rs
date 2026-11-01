@@ -33,11 +33,7 @@ pub fn initial_choice(
     if !prefer_nonzero || !first.1.source.zero() {
         return Some(Some(first));
     }
-    let Some(&next) = rows
-        .iter()
-        .filter(|row| !row.1.source.zero())
-        .min_by_key(|row| row.0)
-    else {
+    let Some(&next) = rows.iter().filter(|row| !row.1.source.zero()).min_by_key(|row| row.0) else {
         return Some(Some(first));
     };
     if first.1.public && strong(first.1.fallback)? {
@@ -47,31 +43,13 @@ pub fn initial_choice(
 }
 
 /// A cold link can build the immutable pages without opening staged nodes.
-pub fn record(
-    session: &Session,
-    candidates: &[(u128, Candidate)],
-    prefer_nonzero: bool,
-) -> Option<Id> {
-    let all = bald_relink_frontier::initial(
-        session,
-        candidates.iter().map(|&(k, v)| (k, v.encode())).collect(),
-    )?;
+pub fn record(session: &Session, candidates: &[(u128, Candidate)], prefer_nonzero: bool) -> Option<Id> {
+    let all = bald_relink_frontier::initial(session, candidates.iter().map(|&(k, v)| (k, v.encode())).collect())?;
     let nonzero = bald_relink_frontier::initial(
         session,
-        candidates
-            .iter()
-            .filter(|(_, v)| !v.source.zero())
-            .map(|&(k, v)| (k, v.encode()))
-            .collect(),
+        candidates.iter().filter(|(_, v)| !v.source.zero()).map(|&(k, v)| (k, v.encode())).collect(),
     )?;
-    initial(
-        session,
-        vec![
-            (0, all.to_vec()),
-            (1, nonzero.to_vec()),
-            (2, vec![u8::from(prefer_nonzero)]),
-        ],
-    )
+    initial(session, vec![(0, all.to_vec()), (1, nonzero.to_vec()), (2, vec![u8::from(prefer_nonzero)])])
 }
 
 impl<'a> Group<'a> {
@@ -84,12 +62,7 @@ impl<'a> Group<'a> {
             [1] => true,
             _ => return None,
         };
-        Some(Self {
-            roots,
-            all,
-            nonzero,
-            prefer_nonzero,
-        })
+        Some(Self { roots, all, nonzero, prefer_nonzero })
     }
     pub fn root(&self) -> Id {
         self.roots.root()
@@ -105,14 +78,7 @@ impl<'a> Group<'a> {
     pub fn set(&mut self, at: u128, candidate: Option<Candidate>) -> Option<()> {
         let bytes = candidate.map(Candidate::encode);
         self.all.set(at, bytes.as_deref())?;
-        self.nonzero.set(
-            at,
-            if candidate.is_some_and(|c| !c.source.zero()) {
-                bytes.as_deref()
-            } else {
-                None
-            },
-        )?;
+        self.nonzero.set(at, if candidate.is_some_and(|c| !c.source.zero()) { bytes.as_deref() } else { None })?;
         self.roots.set(0, Some(&self.all.root()))?;
         self.roots.set(1, Some(&self.nonzero.root()))
     }
@@ -120,10 +86,7 @@ impl<'a> Group<'a> {
     /// actual EXTERNAL definitions of the first candidate's public fallback,
     /// not a nonzero alias that happens to have the same spelling or value.
     /// A strong definition of the alias itself overrides this result separately.
-    pub fn selected(
-        &self,
-        mut strong: impl FnMut(u128) -> Option<bool>,
-    ) -> Option<Option<(u128, Candidate)>> {
+    pub fn selected(&self, mut strong: impl FnMut(u128) -> Option<bool>) -> Option<Option<(u128, Candidate)>> {
         let Some((at, bytes)) = self.all.first()? else {
             return Some(None);
         };

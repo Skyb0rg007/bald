@@ -76,11 +76,7 @@ pub fn applies_to(sections: &Sections, sources: &Bindings) -> bool {
             .commands()
             .iter()
             .flat_map(Command::input_specs)
-            .any(|spec| {
-                spec.file
-                    .named_file_bytes()
-                    .is_some_and(|name| sources.contains_key(name))
-            })
+            .any(|spec| spec.file.named_file_bytes().is_some_and(|name| sources.contains_key(name)))
 }
 
 pub fn bind_sections(sections: &mut Sections, sources: &Bindings) {
@@ -90,11 +86,7 @@ pub fn bind_sections(sections: &mut Sections, sources: &Bindings) {
     sections.edit_commands(|commands| {
         for command in commands {
             let mut bind = |spec: &mut bald_script_sections::InputSpec| {
-                if let Some(ids) = spec
-                    .file
-                    .named_file_bytes()
-                    .and_then(|name| sources.get(name))
-                {
+                if let Some(ids) = spec.file.named_file_bytes().and_then(|name| sources.get(name)) {
                     spec.file.bind_registration(ids.clone());
                 }
             };

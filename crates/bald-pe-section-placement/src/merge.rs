@@ -1,9 +1,7 @@
 //! Merge ordinary output sections while retaining input symbol/relocation sites.
 use anyhow::{Context, Result, ensure};
 use bald_coff::CoffObject;
-use bald_coff_types::{
-    IMAGE_SCN_CNT_CODE, IMAGE_SCN_CNT_INITIALIZED_DATA, IMAGE_SCN_CNT_UNINITIALIZED_DATA,
-};
+use bald_coff_types::{IMAGE_SCN_CNT_CODE, IMAGE_SCN_CNT_INITIALIZED_DATA, IMAGE_SCN_CNT_UNINITIALIZED_DATA};
 use bald_pe_section_plan::{DefaultMerges, SectionPlan};
 use bald_pe_write_plan::OutSec;
 use bald_pe_write_types::OutputSectionId;
@@ -19,21 +17,12 @@ pub(super) fn apply<'a>(
     // COFF processes CLI options, then defaults, then input .drectve records.
     for command_line in [true, false] {
         if !command_line && defaults != DefaultMerges::None {
-            for from in [
-                b".idata".as_slice(),
-                b".didat",
-                b".edata",
-                b".xdata",
-                b".00cfg",
-            ] {
+            for from in [b".idata".as_slice(), b".didat", b".edata", b".xdata", b".00cfg"] {
                 rules.entry(from).or_insert(b".rdata");
             }
             let previous = *rules.entry(b".bss").or_insert(b".data");
             if previous != b".data" {
-                plan.warnings.push(format!(
-                    ".bss=.data: already merged into {}",
-                    String::from_utf8_lossy(previous)
-                ));
+                plan.warnings.push(format!(".bss=.data: already merged into {}", String::from_utf8_lossy(previous)));
             }
             if defaults == DefaultMerges::MinGw {
                 for from in [b".ctors".as_slice(), b".dtors", b".CRT"] {
@@ -41,16 +30,13 @@ pub(super) fn apply<'a>(
                 }
             }
         }
-        for (index, object) in objects
-            .iter()
-            .enumerate()
-            .filter(|(_, object)| (object.name == "<command line>") == command_line)
+        for (index, object) in
+            objects.iter().enumerate().filter(|(_, object)| (object.name == "<command line>") == command_line)
         {
             for (option, value) in object.directives() {
                 if option.eq_ignore_ascii_case(b"section") {
-                    let (name, permissions) = bald_pe_section_plan::attributes::parse(
-                        value.context("/SECTION requires a value")?,
-                    )?;
+                    let (name, permissions) =
+                        bald_pe_section_plan::attributes::parse(value.context("/SECTION requires a value")?)?;
                     let entry = attributes.entry(name).or_insert((index, permissions));
                     if index >= entry.0 {
                         *entry = (index, permissions);
@@ -60,10 +46,7 @@ pub(super) fn apply<'a>(
                     continue;
                 }
                 let value = value.context("/MERGE requires source=destination")?;
-                let at = value
-                    .iter()
-                    .position(|&c| c == b'=')
-                    .context("/MERGE requires source=destination")?;
+                let at = value.iter().position(|&c| c == b'=').context("/MERGE requires source=destination")?;
                 let (from, to) = (&value[..at], &value[at + 1..]);
                 ensure!(
                     !from.is_empty()
@@ -141,11 +124,7 @@ pub(super) fn apply<'a>(
             let permissions = attributes
                 .get(target)
                 .map(|(_, p)| *p)
-                .or_else(|| {
-                    plan.out_index
-                        .get(target)
-                        .map(|id| plan.outsecs[id.index()].chars)
-                })
+                .or_else(|| plan.out_index.get(target).map(|id| plan.outsecs[id.index()].chars))
                 .unwrap_or(0);
             if permissions & 0x1000_0000 != 0 {
                 continue;
@@ -153,10 +132,7 @@ pub(super) fn apply<'a>(
         }
         resolved.push((from, target));
     }
-    if resolved
-        .iter()
-        .any(|(from, to)| directory(from) || directory(to))
-    {
+    if resolved.iter().any(|(from, to)| directory(from) || directory(to)) {
         if defaults == DefaultMerges::None {
             plan.deferred_merges = resolved;
             return Ok(());
@@ -164,9 +140,7 @@ pub(super) fn apply<'a>(
         // Default directory rules exist even without directory contents.
         // Ordinary aliases must be placed before recording native ownership;
         // only generated storage needs the later reservation-aware batch.
-        let (deferred, ordinary) = resolved
-            .into_iter()
-            .partition(|(from, to)| directory(from) || directory(to));
+        let (deferred, ordinary) = resolved.into_iter().partition(|(from, to)| directory(from) || directory(to));
         plan.deferred_merges = deferred;
         resolved = ordinary;
     }
@@ -199,30 +173,18 @@ pub(super) fn apply<'a>(
             id
         };
         ensure!(source != destination, "cyclic /MERGE output sections");
-        let &OutSec {
-            align: source_align,
-            size: source_size,
-            chars: source_chars,
-            has_raw: source_raw,
-            ..
-        } = &plan.outsecs[source.index()];
+        let &OutSec { align: source_align, size: source_size, chars: source_chars, has_raw: source_raw, .. } =
+            &plan.outsecs[source.index()];
         let source_initialized = plan.outsecs[source.index()].raw_size();
         let target = &mut plan.outsecs[destination.index()];
-        let offset = target
-            .size
-            .checked_add(source_align - 1)
-            .context("merged section offset overflow")?
-            & !(source_align - 1);
+        let offset =
+            target.size.checked_add(source_align - 1).context("merged section offset overflow")? & !(source_align - 1);
         target.initialized_size = Some(target.raw_size().max(if source_initialized == 0 {
             0
         } else {
-            offset
-                .checked_add(source_initialized)
-                .context("merged initialized size overflow")?
+            offset.checked_add(source_initialized).context("merged initialized size overflow")?
         }));
-        target.size = offset
-            .checked_add(source_size)
-            .context("merged section size overflow")?;
+        target.size = offset.checked_add(source_size).context("merged section size overflow")?;
         target.align = target.align.max(source_align);
         target.has_raw |= source_raw;
         // Destination memory permissions win, matching link.exe and LLD.
@@ -234,10 +196,7 @@ pub(super) fn apply<'a>(
             for placement in placements {
                 if !placement.dropped && placement.out == source {
                     placement.out = destination;
-                    placement.off = placement
-                        .off
-                        .checked_add(offset)
-                        .context("merged contribution offset overflow")?;
+                    placement.off = placement.off.checked_add(offset).context("merged contribution offset overflow")?;
                 }
             }
         }
@@ -255,14 +214,6 @@ pub(super) fn apply<'a>(
 fn directory(name: &[u8]) -> bool {
     matches!(
         name,
-        b".rsrc"
-            | b".reloc"
-            | b".pdata"
-            | b".idata"
-            | b".didat"
-            | b".edata"
-            | b".tls"
-            | b".ctors"
-            | b".dtors"
+        b".rsrc" | b".reloc" | b".pdata" | b".idata" | b".didat" | b".edata" | b".tls" | b".ctors" | b".dtors"
     )
 }

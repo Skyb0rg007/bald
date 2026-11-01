@@ -24,11 +24,7 @@ pub fn dropped(
             *word |= 1 << (index % 64);
         }
     }
-    let patched = |object: u32| {
-        in_patch
-            .get(object as usize / 64)
-            .is_some_and(|word| word >> (object % 64) & 1 == 1)
-    };
+    let patched = |object: u32| in_patch.get(object as usize / 64).is_some_and(|word| word >> (object % 64) & 1 == 1);
     // What an object the patch or an earlier one laid out refers to is in
     // `referenced` (`outside`), not the full link's record.
     let gone = |object: u32| patched(object) || state.superseded(object);
@@ -51,35 +47,24 @@ pub fn dropped(
                 .symbols
                 .iter()
                 .filter(|s| {
-                    (s.section_number == 0
-                        && s.storage_class != bald_coff_types::IMAGE_SYM_CLASS_STATIC)
+                    (s.section_number == 0 && s.storage_class != bald_coff_types::IMAGE_SYM_CLASS_STATIC)
                         || refers(object, s)
                 })
                 .map(|s| name_key(object.symbol_name(s)))
         })
         .collect();
-    let mut keys: Vec<u128> = candidates
-        .iter()
-        .map(|&entry| state.names.at(state.referencers[entry].0 as usize).0)
-        .collect();
-    keys.extend(
-        (state.referenced.iter())
-            .filter(|r| patched(r.1) && r.0 != PATCHED)
-            .map(|r| r.0),
-    );
+    let mut keys: Vec<u128> =
+        candidates.iter().map(|&entry| state.names.at(state.referencers[entry].0 as usize).0).collect();
+    keys.extend((state.referenced.iter()).filter(|r| patched(r.1) && r.0 != PATCHED).map(|r| r.0));
     let outside = |key: u128| {
         let start = state.referenced.partition_point(|r| r.0 < key);
-        (state.referenced[start..].iter())
-            .take_while(|r| r.0 == key)
-            .any(|r| !patched(r.1))
+        (state.referenced[start..].iter()).take_while(|r| r.0 == key).any(|r| !patched(r.1))
     };
     // Whether a patched object referred to the name before, as an earlier
     // patch recorded.
     let referred = |key: u128| {
         let start = state.referenced.partition_point(|r| r.0 < key);
-        (state.referenced[start..].iter())
-            .take_while(|r| r.0 == key)
-            .any(|r| patched(r.1))
+        (state.referenced[start..].iter()).take_while(|r| r.0 == key).any(|r| patched(r.1))
     };
     // A member that exports what it defines: its own exports make its names
     // roots, so only its recorded users, and the objects patches laid out,
@@ -102,8 +87,7 @@ pub fn dropped(
     let member = |index: usize| {
         let name = &state.objects[index].name;
         state.archives.iter().any(|(path, _)| {
-            name.strip_prefix(path.as_str())
-                .is_some_and(|rest| rest.starts_with('(') && rest.ends_with(')'))
+            name.strip_prefix(path.as_str()).is_some_and(|rest| rest.starts_with('(') && rest.ends_with(')'))
         })
     };
     let unreferenced = |key: u128| {
@@ -114,16 +98,10 @@ pub fn dropped(
             return true;
         };
         let used = (state.used.get(at / 64)).is_none_or(|word| word >> (at % 64) & 1 == 1);
-        match state
-            .referencers
-            .binary_search_by_key(&(at as u32), |r| r.0)
-        {
+        match state.referencers.binary_search_by_key(&(at as u32), |r| r.0) {
             Ok(i) => {
-                let end = (state.referencers.get(i + 1))
-                    .map_or(state.referencer_objects.len(), |next| next.1 as usize);
-                state.referencer_objects[state.referencers[i].1 as usize..end]
-                    .iter()
-                    .all(|&object| gone(object))
+                let end = (state.referencers.get(i + 1)).map_or(state.referencer_objects.len(), |next| next.1 as usize);
+                state.referencer_objects[state.referencers[i].1 as usize..end].iter().all(|&object| gone(object))
             }
             // Many users, or a root: still used.
             Err(_) => !used,
@@ -131,11 +109,7 @@ pub fn dropped(
     };
     // An import nothing refers to any more: a full link would not import
     // it (nor make its thunk, or a local import's pointer).
-    let local = |key: u128| {
-        (state.local_imports)
-            .binary_search(&(key, u32::MAX))
-            .is_ok()
-    };
+    let local = |key: u128| (state.local_imports).binary_search(&(key, u32::MAX)).is_ok();
     let live_imports = std::cell::OnceCell::new();
     if keys.iter().any(|&key| {
         if !(matches!(state.resolve_key(key), Some(Resolved::Address(_))) || local(key))

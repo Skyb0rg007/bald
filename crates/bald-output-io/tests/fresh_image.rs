@@ -2,12 +2,8 @@ use bald_output_io::{OutputMode, OutputTransaction, write_fresh_file};
 
 #[test]
 fn fresh_image_preserves_live_input_mapping_and_rollback() {
-    let nonce = std::time::SystemTime::UNIX_EPOCH
-        .elapsed()
-        .unwrap()
-        .as_nanos();
-    let directory =
-        std::env::temp_dir().join(format!("bald-fresh-image-{}-{nonce}", std::process::id()));
+    let nonce = std::time::SystemTime::UNIX_EPOCH.elapsed().unwrap().as_nanos();
+    let directory = std::env::temp_dir().join(format!("bald-fresh-image-{}-{nonce}", std::process::id()));
     std::fs::create_dir(&directory).unwrap();
     let path = directory.join("image.exe");
     let original = vec![7; 65536];

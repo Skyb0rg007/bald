@@ -49,17 +49,9 @@ fn fingerprint(layout: &OrderedLayout, sections: &[OutputSection]) -> u64 {
         add(n);
     }
     for s in &layout.segments {
-        for n in [
-            u64::from(s.flags),
-            s.first as u64,
-            s.last as u64,
-            s.vaddr,
-            s.paddr,
-            s.offset,
-            s.filesz,
-            s.memsz,
-            s.align,
-        ] {
+        for n in
+            [u64::from(s.flags), s.first as u64, s.last as u64, s.vaddr, s.paddr, s.offset, s.filesz, s.memsz, s.align]
+        {
             add(n);
         }
     }
@@ -109,10 +101,7 @@ fn main() {
             let (flags, typ) = match shape {
                 "unallocated" => (0, SHT_PROGBITS),
                 "flat" => (SHF_ALLOC | SHF_EXECINSTR, SHT_PROGBITS),
-                "split" => (
-                    SHF_ALLOC | SHF_EXECINSTR | if i % 2 == 0 { 0 } else { SHF_WRITE },
-                    SHT_PROGBITS,
-                ),
+                "split" => (SHF_ALLOC | SHF_EXECINSTR | if i % 2 == 0 { 0 } else { SHF_WRITE }, SHT_PROGBITS),
                 "tbss" => (SHF_ALLOC | SHF_WRITE | SHF_TLS, SHT_NOBITS),
                 "mixed" | "off" | "execute" | "named" | "partial" | "repeat" => match i % 7 {
                     0 => (SHF_ALLOC | SHF_EXECINSTR, SHT_PROGBITS),
@@ -128,11 +117,7 @@ fn main() {
                 format!(".section{i}").as_bytes(),
                 flags,
                 typ,
-                if i % 13 == 12 {
-                    0
-                } else {
-                    17 + (i % 97) as u64
-                },
+                if i % 13 == 12 { 0 } else { 17 + (i % 97) as u64 },
                 1 << (i % 7),
             ));
         }
@@ -140,33 +125,15 @@ fn main() {
     };
     let mut tokens = Vec::new();
     if !matches!(shape, "flat" | "tbss" | "unallocated") {
-        tokens.extend([
-            OrderToken::Section("EHDR".into()),
-            OrderToken::Section("PHDR".into()),
-        ]);
+        tokens.extend([OrderToken::Section("EHDR".into()), OrderToken::Section("PHDR".into())]);
     }
-    for group in [
-        SectionGroup::Text,
-        SectionGroup::Rodata,
-        SectionGroup::Data,
-        SectionGroup::Bss,
-    ] {
-        tokens.extend([
-            OrderToken::Group(group),
-            OrderToken::Align(16),
-            OrderToken::Symbol(format!("end_{group:?}")),
-        ]);
+    for group in [SectionGroup::Text, SectionGroup::Rodata, SectionGroup::Data, SectionGroup::Bss] {
+        tokens.extend([OrderToken::Group(group), OrderToken::Align(16), OrderToken::Symbol(format!("end_{group:?}"))]);
     }
     if shape == "named" {
-        tokens.extend(
-            sections
-                .iter()
-                .map(|s| OrderToken::Section(String::from_utf8(s.name.to_vec()).unwrap())),
-        );
+        tokens.extend(sections.iter().map(|s| OrderToken::Section(String::from_utf8(s.name.to_vec()).unwrap())));
     }
-    let mut order: Vec<_> = (0..sections.len())
-        .map(OutputSectionId::from_usize_unchecked)
-        .collect();
+    let mut order: Vec<_> = (0..sections.len()).map(OutputSectionId::from_usize_unchecked).collect();
     if shape == "partial" {
         order.retain(|id| id.index() % 2 == 0);
     } else if shape == "repeat" {
@@ -184,11 +151,7 @@ fn main() {
         order: &order,
         base: 0x400000,
         page: 4096,
-        separate: if shape == "off" {
-            SeparateCode::Off
-        } else {
-            SeparateCode::Loadable
-        },
+        separate: if shape == "off" { SeparateCode::Off } else { SeparateCode::Loadable },
         rosegment: true,
         execute_only: shape == "execute",
         extra_phdrs: 2,

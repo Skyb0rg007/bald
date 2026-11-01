@@ -12,10 +12,7 @@ fn main() {
         ("large-index", vec![0x63, 0xbf, 0x84, 0x3d, 0]),
     ] {
         let methods = [previous::read_global, bald_wasm_value_types::read_global];
-        assert_eq!(
-            methods[0](&mut Reader::new(&bytes)).unwrap(),
-            methods[1](&mut Reader::new(&bytes)).unwrap()
-        );
+        assert_eq!(methods[0](&mut Reader::new(&bytes)).unwrap(), methods[1](&mut Reader::new(&bytes)).unwrap());
         let mut times = [Vec::new(), Vec::new()];
         for sample in 0..35 {
             for which in [sample % 2, 1 - sample % 2] {

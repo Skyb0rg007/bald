@@ -22,9 +22,7 @@ pub struct ArenaCounter {
 
 impl Default for ArenaCounter {
     fn default() -> Self {
-        Self {
-            shards: std::array::from_fn(|_| Shard::default()),
-        }
+        Self { shards: std::array::from_fn(|_| Shard::default()) }
     }
 }
 
@@ -58,10 +56,7 @@ impl ArenaCounter {
 
     /// Bytes counted so far by every thread.
     pub fn total(&self) -> usize {
-        self.shards
-            .iter()
-            .map(|shard| shard.0.load(Ordering::Relaxed))
-            .fold(0, usize::wrapping_add)
+        self.shards.iter().map(|shard| shard.0.load(Ordering::Relaxed)).fold(0, usize::wrapping_add)
     }
 }
 

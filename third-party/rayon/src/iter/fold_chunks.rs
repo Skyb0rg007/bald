@@ -21,22 +21,14 @@ pub struct FoldChunks<I, ID, F> {
 
 impl<I: Debug, ID, F> Debug for FoldChunks<I, ID, F> {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.debug_struct("Fold")
-            .field("base", &self.base)
-            .field("chunk_size", &self.chunk_size)
-            .finish()
+        f.debug_struct("Fold").field("base", &self.base).field("chunk_size", &self.chunk_size).finish()
     }
 }
 
 impl<I, ID, F> FoldChunks<I, ID, F> {
     /// Creates a new `FoldChunks` iterator
     pub(super) fn new(base: I, chunk_size: usize, identity: ID, fold_op: F) -> Self {
-        FoldChunks {
-            base,
-            chunk_size,
-            identity,
-            fold_op,
-        }
+        FoldChunks { base, chunk_size, identity, fold_op }
     }
 }
 
@@ -156,20 +148,14 @@ mod test {
     #[test]
     #[should_panic(expected = "chunk_size must not be zero")]
     fn check_fold_chunks_zero_size() {
-        let _: Vec<i32> = vec![1, 2, 3]
-            .into_par_iter()
-            .fold_chunks(0, id, sum)
-            .collect();
+        let _: Vec<i32> = vec![1, 2, 3].into_par_iter().fold_chunks(0, id, sum).collect();
     }
 
     #[test]
     fn check_fold_chunks_even_size() {
         assert_eq!(
             vec![1 + 2 + 3, 4 + 5 + 6, 7 + 8 + 9],
-            (1..10)
-                .into_par_iter()
-                .fold_chunks(3, id, sum)
-                .collect::<Vec<i32>>()
+            (1..10).into_par_iter().fold_chunks(3, id, sum).collect::<Vec<i32>>()
         );
     }
 
@@ -177,12 +163,7 @@ mod test {
     fn check_fold_chunks_empty() {
         let v: Vec<i32> = vec![];
         let expected: Vec<i32> = vec![];
-        assert_eq!(
-            expected,
-            v.into_par_iter()
-                .fold_chunks(2, id, sum)
-                .collect::<Vec<i32>>()
-        );
+        assert_eq!(expected, v.into_par_iter().fold_chunks(2, id, sum).collect::<Vec<i32>>());
     }
 
     #[test]
@@ -204,21 +185,12 @@ mod test {
 
         for (i, (v, n, expected)) in cases.into_iter().enumerate() {
             let mut res: Vec<u32> = vec![];
-            v.par_iter()
-                .fold_chunks(n, || 0, sum)
-                .collect_into_vec(&mut res);
+            v.par_iter().fold_chunks(n, || 0, sum).collect_into_vec(&mut res);
             assert_eq!(expected, res, "Case {i} failed");
 
             res.truncate(0);
-            v.into_par_iter()
-                .fold_chunks(n, || 0, sum)
-                .rev()
-                .collect_into_vec(&mut res);
-            assert_eq!(
-                expected.into_iter().rev().collect::<Vec<u32>>(),
-                res,
-                "Case {i} reversed failed"
-            );
+            v.into_par_iter().fold_chunks(n, || 0, sum).rev().collect_into_vec(&mut res);
+            assert_eq!(expected.into_iter().rev().collect::<Vec<u32>>(), res, "Case {i} reversed failed");
         }
     }
 }

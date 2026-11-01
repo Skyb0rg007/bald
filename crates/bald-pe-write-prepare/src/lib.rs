@@ -11,9 +11,7 @@ use bald_pe_import as import;
 use bald_pe_section_gc::gc::GcOptions;
 use bald_pe_section_icf::IcfOptions;
 use bald_pe_section_plan::SectionPlan;
-use bald_pe_write_plan::{
-    DebugPlan, OutSec, Placement, TraditionalImportPlan, ValidationOptions, validate_options,
-};
+use bald_pe_write_plan::{DebugPlan, OutSec, Placement, TraditionalImportPlan, ValidationOptions, validate_options};
 use bald_pe_write_sections::plan_with_security_timed as plan_sections;
 use bald_pe_write_symbols::{imports, symbols};
 use bald_pe_write_types::{OutputSectionId, RelocationSite};
@@ -78,11 +76,7 @@ pub struct Prepared<'a> {
 impl Prepared<'_> {
     /// Eligibility for native metadata reservations before final output merges.
     #[inline]
-    pub fn native_candidate(
-        &self,
-        opts: &bald_pe_write_plan::PeOptions,
-        objects: &[CoffObject<'_>],
-    ) -> bool {
+    pub fn native_candidate(&self, opts: &bald_pe_write_plan::PeOptions, objects: &[CoffObject<'_>]) -> bool {
         opts.incremental
         && opts.script_sections.is_none()
         && opts.section_starts.is_empty()
@@ -102,17 +96,10 @@ impl Prepared<'_> {
                 })))
     }
     pub fn original_size(&self, out: OutputSectionId) -> u64 {
-        self.original_sizes
-            .get(out.index())
-            .copied()
-            .unwrap_or(self.outsecs[out.index()].size)
+        self.original_sizes.get(out.index()).copied().unwrap_or(self.outsecs[out.index()].size)
     }
     pub fn canonical(&self, out: OutputSectionId) -> OutputSectionId {
-        self.merged
-            .get(out.index())
-            .copied()
-            .flatten()
-            .map_or(out, |merged| merged.target)
+        self.merged.get(out.index()).copied().flatten().map_or(out, |merged| merged.target)
     }
 }
 #[derive(Clone, Copy)]
@@ -199,33 +186,23 @@ pub fn prepare_timed<'a>(
     if !opts.gnu_ld {
         bald_coff::validate_fail_if_mismatch(objects)?;
     }
-    let (file_align, sect_align, arm64, mut thunk_size) =
-        validate_options(objects, source_imports, opts.validation)?;
+    let (file_align, sect_align, arm64, mut thunk_size) = validate_options(objects, source_imports, opts.validation)?;
     if opts.discovery.guard_cf {
         thunk_size = 16;
     }
     let i386 = opts.validation.machine == bald_coff_types::IMAGE_FILE_MACHINE_I386;
     // GC and safe ICF must see the same COFF targets as the export table, including decorated names that resolve through weak/alternate aliases.
-    let export_requests = bald_pe_write_exports::collect(
-        objects,
-        source_imports,
-        opts.exports,
-        opts.exports.filter.i386,
-    )?;
+    let export_requests =
+        bald_pe_write_exports::collect(objects, source_imports, opts.exports, opts.exports.filter.i386)?;
     // lld-link takes an i386 `/ORDER` file's undecorated names as C names.
     let mingw = opts.exports.stdcall.mingw;
     let order: Vec<bstr::BString> = (opts.call_graph.order.iter())
-        .map(
-            |name| match bald_pe_write_types::lld_decorated(name.as_slice(), mingw) {
-                false if i386 => bstr::BString::from([b"_".as_slice(), name.as_slice()].concat()),
-                _ => name.clone(),
-            },
-        )
+        .map(|name| match bald_pe_write_types::lld_decorated(name.as_slice(), mingw) {
+            false if i386 => bstr::BString::from([b"_".as_slice(), name.as_slice()].concat()),
+            _ => name.clone(),
+        })
         .collect();
-    let call_graph = bald_pe_section_plan::CallGraphOptions {
-        order: &order,
-        ..opts.call_graph
-    };
+    let call_graph = bald_pe_section_plan::CallGraphOptions { order: &order, ..opts.call_graph };
     let mut sections = plan_sections(
         objects,
         opts.gc_entry.map(|entry| GcOptions {
@@ -259,32 +236,19 @@ pub fn prepare_timed<'a>(
     }
     phase("pe-section-layout");
     let roots = symbols::export_roots(&export_requests, opts.entry);
-    let one_hop = opts.one_hop_alternates.then_some(symbols::OneHop {
-        roots: &roots,
-        imports: source_imports,
-    });
+    let one_hop = opts.one_hop_alternates.then_some(symbols::OneHop { roots: &roots, imports: source_imports });
     let mut symbols = symbols::plan(
         objects,
         opts.script_sections,
         &mut sections,
         one_hop,
         opts.exports.stdcall,
-        (
-            !opts.gnu_ld && opts.duplicate_weak.is_none(),
-            opts.mingw_driver,
-            opts.exports.filter.i386,
-        ),
+        (!opts.gnu_ld && opts.duplicate_weak.is_none(), opts.mingw_driver, opts.exports.filter.i386),
     )?;
     if let Some(warn) = opts.duplicate_weak {
-        sections
-            .warnings
-            .extend(symbols::check_duplicate_weak(objects, &symbols, warn)?);
+        sections.warnings.extend(symbols::check_duplicate_weak(objects, &symbols, warn)?);
     }
-    symbols::constant_import_aliases(
-        source_imports,
-        &symbols.defined,
-        &mut symbols.alternate_by_source,
-    );
+    symbols::constant_import_aliases(source_imports, &symbols.defined, &mut symbols.alternate_by_source);
     phase("pe-symbol-plan");
     let imports = imports::plan(
         objects,
@@ -322,11 +286,8 @@ pub fn prepare_timed<'a>(
     )?;
     // /FORCE:UNRESOLVED: names nothing defines, imports or aliases may become absolute zero, which an ARM64 branch reaches through a thunk.
     let force_unresolved = opts.synthetics.force_unresolved && arm64;
-    let thunk_names: FxHashSet<&[u8]> = if force_unresolved {
-        imports.thunk_syms.iter().map(|s| s.as_slice()).collect()
-    } else {
-        FxHashSet::default()
-    };
+    let thunk_names: FxHashSet<&[u8]> =
+        if force_unresolved { imports.thunk_syms.iter().map(|s| s.as_slice()).collect() } else { FxHashSet::default() };
     let unresolved = |name: &[u8]| {
         let mut name = name;
         for _ in 0..=symbols.coff_weak_by_source.len() + symbols.alternate_by_source.len() {
@@ -336,10 +297,7 @@ pub fn prepare_timed<'a>(
             if symbols.absolute_names.contains(name) {
                 return true;
             }
-            let Some(&next) = symbols
-                .coff_weak_by_source
-                .get(name)
-                .or_else(|| symbols.alternate_by_source.get(name))
+            let Some(&next) = symbols.coff_weak_by_source.get(name).or_else(|| symbols.alternate_by_source.get(name))
             else {
                 break;
             };
@@ -481,27 +439,20 @@ pub fn reserve_rdata(prepared: &mut Prepared<'_>, size: u64) -> Result<(OutputSe
         index
     };
     let section = &mut prepared.outsecs[index.index()];
-    let offset = bald_arithmetic::checked_align_up(section.size, 4)
-        .context("PE read-only table alignment overflows u64")?;
-    section.size = offset
-        .checked_add(size)
-        .context("PE read-only table size overflows u64")?;
+    let offset =
+        bald_arithmetic::checked_align_up(section.size, 4).context("PE read-only table alignment overflows u64")?;
+    section.size = offset.checked_add(size).context("PE read-only table size overflows u64")?;
     section.align = section.align.max(4);
     section.has_raw = true;
     section.initialized_size = None;
     Ok((index, offset))
 }
 /// Zero file-backed BSS merged into code, preserving trap fill in gaps.
-pub fn zero_code_storage(
-    file: &mut [u8],
-    objects: &[CoffObject<'_>],
-    prepared: &Prepared<'_>,
-) -> Result<()> {
+pub fn zero_code_storage(file: &mut [u8], objects: &[CoffObject<'_>], prepared: &Prepared<'_>) -> Result<()> {
     use bald_coff_types::{IMAGE_SCN_CNT_CODE, IMAGE_SCN_CNT_UNINITIALIZED_DATA};
     let code = |out: OutputSectionId| {
         let section = &prepared.outsecs[out.index()];
-        (section.has_raw && section.chars & IMAGE_SCN_CNT_CODE != 0)
-            .then_some((section.file_off, section.raw_size()))
+        (section.has_raw && section.chars & IMAGE_SCN_CNT_CODE != 0).then_some((section.file_off, section.raw_size()))
     };
     let mut ranges = Vec::new();
     for (object, placements) in objects.iter().zip(&prepared.placements) {
@@ -512,10 +463,7 @@ pub fn zero_code_storage(
             {
                 let raw = bald_pe_write_plan::aligned_size(raw, prepared.file_align)?;
                 let size = header.size_of_raw_data.max(header.virtual_size);
-                ranges.push((
-                    start + placement.off.min(raw),
-                    u64::from(size).min(raw.saturating_sub(placement.off)),
-                ));
+                ranges.push((start + placement.off.min(raw), u64::from(size).min(raw.saturating_sub(placement.off))));
             }
         }
     }
@@ -528,9 +476,7 @@ pub fn zero_code_storage(
             .saturating_sub(start.saturating_sub(root.file_off));
         for &(offset, size) in &prepared.common_spans {
             ranges.push((
-                start
-                    .checked_add(offset.min(raw))
-                    .context("COMMON zero fill overflows")?,
+                start.checked_add(offset.min(raw)).context("COMMON zero fill overflows")?,
                 size.min(raw.saturating_sub(offset)),
             ));
         }

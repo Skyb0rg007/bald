@@ -42,10 +42,7 @@ pub fn count_types(maps: &[Map], len: usize) -> Vec<u16> {
             }
         }
     });
-    counts
-        .into_par_iter()
-        .map(|count| count.into_inner().min(u32::from(SATURATED)) as u16)
-        .collect()
+    counts.into_par_iter().map(|count| count.into_inner().min(u32::from(SATURATED)) as u16).collect()
 }
 
 fn header(guid: &[u8; 16], len: usize) -> Vec<u8> {
@@ -147,11 +144,7 @@ impl<'a> Uses<'a> {
         match self.changed_types.get(&i) {
             Some(&count) => count,
             None if i < self.types.len() => u16::from_le_bytes(self.types[i]),
-            None => self
-                .new_types
-                .get(i - self.types.len())
-                .copied()
-                .unwrap_or(0),
+            None => self.new_types.get(i - self.types.len()).copied().unwrap_or(0),
         }
     }
 
@@ -182,9 +175,7 @@ impl<'a> Uses<'a> {
             ensure!((index as usize) < end, "a type use is out of range");
             let count = self.type_count(index);
             if count != SATURATED {
-                let count = count
-                    .checked_sub(1)
-                    .context("a type use count underflows")?;
+                let count = count.checked_sub(1).context("a type use count underflows")?;
                 self.set_type((index - FIRST) as usize, count);
             }
         }
@@ -193,10 +184,7 @@ impl<'a> Uses<'a> {
             let count = self.type_count(index).saturating_add(1);
             self.set_type((index - FIRST) as usize, count);
         }
-        Ok(old
-            .into_iter()
-            .filter(|&index| self.type_count(index) == 0)
-            .collect())
+        Ok(old.into_iter().filter(|&index| self.type_count(index) == 0).collect())
     }
 
     fn global(&self, at: usize) -> (u32, u32) {
@@ -212,8 +200,7 @@ impl<'a> Uses<'a> {
     }
 
     fn find_global(&self, offset: u32) -> Option<usize> {
-        let read = (self.globals)
-            .binary_search_by_key(&offset, |e| u32::from_le_bytes(e[..4].try_into().unwrap()));
+        let read = (self.globals).binary_search_by_key(&offset, |e| u32::from_le_bytes(e[..4].try_into().unwrap()));
         read.ok().or_else(|| {
             let at = (self.new_globals.binary_search_by_key(&offset, |g| g.0)).ok()?;
             Some(self.globals.len() + at)
@@ -243,17 +230,11 @@ impl<'a> Uses<'a> {
             }
             // A record the patch appended follows every counted one.
             let last = self.globals.len() + self.new_globals.len();
-            ensure!(
-                last == 0 || self.global(last - 1).0 < offset,
-                "a new global precedes counted ones"
-            );
+            ensure!(last == 0 || self.global(last - 1).0 < offset, "a new global precedes counted ones");
             self.new_globals.push((offset, 1));
         }
         let mut gone: Vec<u32> = (old.iter().copied())
-            .filter(|&offset| {
-                self.find_global(offset)
-                    .is_some_and(|at| self.global(at).1 == 0)
-            })
+            .filter(|&offset| self.find_global(offset).is_some_and(|at| self.global(at).1 == 0))
             .collect();
         gone.sort_unstable();
         gone.dedup();
@@ -265,18 +246,13 @@ impl<'a> Uses<'a> {
     /// changed below the tables' ends, and the entries past them.
     pub fn writes(&mut self, guid: [u8; 16]) -> [FileWrites; 2] {
         self.guid = guid;
-        let types = runs(
-            &self.guid,
-            [self.types.len(), self.type_len()],
-            self.changed_types.keys().copied().collect(),
-            |i| self.type_count(FIRST + i as u32).to_le_bytes(),
-        );
+        let types =
+            runs(&self.guid, [self.types.len(), self.type_len()], self.changed_types.keys().copied().collect(), |i| {
+                self.type_count(FIRST + i as u32).to_le_bytes()
+            });
         let globals = runs(
             &self.guid,
-            [
-                self.globals.len(),
-                self.globals.len() + self.new_globals.len(),
-            ],
+            [self.globals.len(), self.globals.len() + self.new_globals.len()],
             self.changed_globals.keys().copied().collect(),
             |at| {
                 let (offset, count) = self.global(at);
@@ -309,11 +285,7 @@ fn runs<const N: usize>(
         let bytes: Vec<u8> = (start..end).flat_map(&entry).collect();
         writes.push(((HEADER + start * N) as u64, bytes));
     }
-    let tail: Vec<u8> = if read < len {
-        (read..len).flat_map(&entry).collect()
-    } else {
-        Vec::new()
-    };
+    let tail: Vec<u8> = if read < len { (read..len).flat_map(&entry).collect() } else { Vec::new() };
     writes.push(((HEADER + read * N) as u64, tail));
     (writes, (HEADER + len * N) as u64)
 }
@@ -324,15 +296,7 @@ mod tests {
     use bald_codeview_types::Index;
 
     fn map(values: &[u32]) -> Map {
-        Map::embedded(
-            values
-                .iter()
-                .map(|&value| Index {
-                    space: Space::Type,
-                    value,
-                })
-                .collect(),
-        )
+        Map::embedded(values.iter().map(|&value| Index { space: Space::Type, value }).collect())
     }
 
     /// A table file with `writes` applied, as a patch commits them.
@@ -347,63 +311,25 @@ mod tests {
     #[test]
     fn moving_mixed_slots_preserves_duplicates_and_saturation() {
         let old = Map::embedded(vec![
-            Index {
-                space: Space::Type,
-                value: FIRST,
-            },
-            Index {
-                space: Space::Type,
-                value: FIRST,
-            },
-            Index {
-                space: Space::Type,
-                value: FIRST + 1,
-            },
-            Index {
-                space: Space::Id,
-                value: 0,
-            },
-            Index {
-                space: Space::Type,
-                value: u32::MAX,
-            },
+            Index { space: Space::Type, value: FIRST },
+            Index { space: Space::Type, value: FIRST },
+            Index { space: Space::Type, value: FIRST + 1 },
+            Index { space: Space::Id, value: 0 },
+            Index { space: Space::Type, value: u32::MAX },
         ]);
         let new = Map::embedded(vec![
-            Index {
-                space: Space::Id,
-                value: u32::MAX,
-            },
-            Index {
-                space: Space::Type,
-                value: FIRST,
-            },
-            Index {
-                space: Space::Type,
-                value: FIRST + 2,
-            },
-            Index {
-                space: Space::Type,
-                value: FIRST + 2,
-            },
+            Index { space: Space::Id, value: u32::MAX },
+            Index { space: Space::Type, value: FIRST },
+            Index { space: Space::Type, value: FIRST + 2 },
+            Index { space: Space::Type, value: FIRST + 2 },
         ]);
         let [types, globals] = encode([7; 16], &[2, u16::MAX], &[]);
         let mut uses = Uses::decode(&types, &globals, &[7; 16]).unwrap();
         assert!(uses.move_types(&old, &new, 3).unwrap().is_empty());
-        assert_eq!(
-            (0..3)
-                .map(|i| uses.type_count(FIRST + i))
-                .collect::<Vec<_>>(),
-            [1, u16::MAX, 2]
-        );
-        assert_eq!(
-            uses.move_types(&new, &Map::default(), 3).unwrap(),
-            FxHashSet::from_iter([FIRST, FIRST + 2])
-        );
+        assert_eq!((0..3).map(|i| uses.type_count(FIRST + i)).collect::<Vec<_>>(), [1, u16::MAX, 2]);
+        assert_eq!(uses.move_types(&new, &Map::default(), 3).unwrap(), FxHashSet::from_iter([FIRST, FIRST + 2]));
         assert_eq!(uses.type_count(FIRST + 1), u16::MAX);
-        assert!(
-            uses.move_types(&Map::default(), &map(&[FIRST + 3]), 3)
-                .is_err()
-        );
+        assert!(uses.move_types(&Map::default(), &map(&[FIRST + 3]), 3).is_err());
     }
 
     #[test]
@@ -429,10 +355,7 @@ mod tests {
         // Offset 8 keeps its entry, at count 0.
         expected_globals.splice(32..32, [8, 0, 0, 0, 0, 0, 0, 0]);
         expected_globals[24] = 3;
-        assert_eq!(
-            [types2.clone(), globals2.clone()],
-            [expected, expected_globals]
-        );
+        assert_eq!([types2.clone(), globals2.clone()], [expected, expected_globals]);
         assert!(Uses::decode(&types2, &globals2, &[7; 16]).is_none());
         assert!(Uses::decode(&types2, &globals2, &[9; 16]).is_some());
     }

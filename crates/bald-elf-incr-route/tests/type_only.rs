@@ -12,10 +12,7 @@ fn row(kind: u32) -> [u8; 24] {
 fn only_exact_scalar_records_can_defer_a_kind_change() {
     let old = row(R_X86_64_PLT32);
     let new = row(R_X86_64_PC32);
-    assert_eq!(
-        type_only(Arch::X86_64, &old, &new),
-        Some(vec![(0, R_X86_64_PC32)])
-    );
+    assert_eq!(type_only(Arch::X86_64, &old, &new), Some(vec![(0, R_X86_64_PC32)]));
     assert!(type_only(Arch::Aarch64, &old, &new).is_none());
     for at in [0, 12, 16] {
         let mut bad = new;

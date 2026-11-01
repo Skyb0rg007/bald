@@ -48,11 +48,7 @@ fn main() {
     let tables: usize = parts[2].parse().unwrap();
     let bad = parts.get(3).copied().unwrap_or("valid");
     let iterations: usize = args.get(2).map(|s| s.parse().unwrap()).unwrap_or(100);
-    let size = if arch.is_32bit() {
-        if arch.uses_rela() { 12 } else { 8 }
-    } else {
-        24
-    };
+    let size = if arch.is_32bit() { if arch.uses_rela() { 12 } else { 8 } } else { 24 };
     let mut sections = Vec::new();
     let mut relocs = Vec::new();
     for table in 0..tables {
@@ -85,18 +81,10 @@ fn main() {
             let a: Vec<Rela32>;
             let b: Vec<Rel32>;
             let bytes = if arch.is_32bit() && arch.uses_rela() {
-                a = rel
-                    .entries
-                    .iter()
-                    .map(Rela32::try_from)
-                    .collect::<Result<_, _>>()?;
+                a = rel.entries.iter().map(Rela32::try_from).collect::<Result<_, _>>()?;
                 bytemuck::cast_slice(&a)
             } else if arch.is_32bit() {
-                b = rel
-                    .entries
-                    .iter()
-                    .map(Rel32::try_from)
-                    .collect::<Result<_, _>>()?;
+                b = rel.entries.iter().map(Rel32::try_from).collect::<Result<_, _>>()?;
                 bytemuck::cast_slice(&b)
             } else {
                 bytemuck::cast_slice(&rel.entries)
@@ -107,11 +95,7 @@ fn main() {
                 let class = Class::of(arch.is_32bit());
                 swap_records(
                     &mut expected[start..start + bytes.len()],
-                    if arch.uses_rela() {
-                        class.rela
-                    } else {
-                        class.rel
-                    },
+                    if arch.uses_rela() { class.rela } else { class.rel },
                 );
             }
         }
@@ -119,9 +103,7 @@ fn main() {
     })()
     .err()
     .map(|e| e.to_string());
-    let error = write_auxiliary(&mut out, arch, &sections, &relocs, &[])
-        .err()
-        .map(|e| e.to_string());
+    let error = write_auxiliary(&mut out, arch, &sections, &relocs, &[]).err().map(|e| e.to_string());
     assert_eq!(error, reference);
     assert_eq!(out, expected);
     if args.iter().any(|s| s == "--capture") {
@@ -133,21 +115,14 @@ fn main() {
     let mut elapsed = Duration::ZERO;
     for _ in 0..iterations {
         let start = Instant::now();
-        let result = write_auxiliary(
-            black_box(&mut out),
-            black_box(arch),
-            black_box(&sections),
-            black_box(&relocs),
-            &[],
-        );
+        let result =
+            write_auxiliary(black_box(&mut out), black_box(arch), black_box(&sections), black_box(&relocs), &[]);
         elapsed += start.elapsed();
         black_box(result).ok();
         black_box(&out);
     }
     assert_eq!(out, expected);
-    let fingerprint = out
-        .iter()
-        .fold(0u64, |h, &b| h.wrapping_mul(31).wrapping_add(u64::from(b)));
+    let fingerprint = out.iter().fold(0u64, |h, &b| h.wrapping_mul(31).wrapping_add(u64::from(b)));
     println!(
         "{{\"case\":\"{case}\",\"iterations\":{iterations},\"ns\":{},\"bytes\":{},\"error\":{},\"fingerprint\":{fingerprint}}}",
         elapsed.as_nanos(),

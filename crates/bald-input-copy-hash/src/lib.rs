@@ -37,22 +37,13 @@ impl<'a> Digest<'a> {
         {
             return Self::Copy(Arc::new(plan));
         }
-        if racy {
-            Self::Known(probe_hash(data))
-        } else {
-            Self::Missing
-        }
+        if racy { Self::Known(probe_hash(data)) } else { Self::Missing }
     }
     pub fn is_none(&self) -> bool {
-        matches!(self, Self::Missing)
-            || matches!(self, Self::Copy(p) if !p.required && p.digest.get().is_none())
+        matches!(self, Self::Missing) || matches!(self, Self::Copy(p) if !p.required && p.digest.get().is_none())
     }
     pub fn verified_raw(&self) -> Option<u64> {
-        if let Self::VerifiedRaw(hash) = self {
-            Some(*hash)
-        } else {
-            None
-        }
+        if let Self::VerifiedRaw(hash) = self { Some(*hash) } else { None }
     }
     pub fn is_some(&self) -> bool {
         !self.is_none()
@@ -119,10 +110,7 @@ impl<'a> Plan<'a> {
             output: OnceLock::new(),
         };
         // Confirm the captured metadata describes the same eligible body.
-        (plan.metadata_intact()
-            && copy_body(data) == Some(plan.body.clone())
-            && plan.metadata_intact())
-        .then_some(plan)
+        (plan.metadata_intact() && copy_body(data) == Some(plan.body.clone()) && plan.metadata_intact()).then_some(plan)
     }
     fn source(&self) -> &[u8] {
         &self.data[self.body.clone()]
@@ -220,11 +208,7 @@ impl<'a> Plans<'a> {
         if self.0.is_empty() {
             return;
         }
-        let sources: std::collections::BTreeSet<_> = if fused {
-            sources.collect()
-        } else {
-            Default::default()
-        };
+        let sources: std::collections::BTreeSet<_> = if fused { sources.collect() } else { Default::default() };
         for plan in &self.0 {
             if !sources.contains(&(plan.source().as_ptr() as usize, plan.source().len())) {
                 plan.seal();
@@ -237,12 +221,8 @@ impl<'a> Plans<'a> {
         #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
         {
             let address = source.as_ptr() as usize;
-            let start = self
-                .0
-                .partition_point(|p| (p.source().as_ptr() as usize) < address);
-            let group = self.0[start..]
-                .iter()
-                .take_while(|p| p.source().as_ptr() as usize == address);
+            let start = self.0.partition_point(|p| (p.source().as_ptr() as usize) < address);
+            let group = self.0[start..].iter().take_while(|p| p.source().as_ptr() as usize == address);
             let Some(plan) = group.clone().find(|p| std::ptr::eq(p.source(), source)) else {
                 return false;
             };
@@ -307,9 +287,7 @@ impl<'a> Plans<'a> {
     }
     pub fn copy(&self, source: &[u8], output: &mut [u8]) -> bool {
         let address = source.as_ptr() as usize;
-        let start = self
-            .0
-            .partition_point(|p| (p.source().as_ptr() as usize) < address);
+        let start = self.0.partition_point(|p| (p.source().as_ptr() as usize) < address);
         let group = &self.0[start..];
         let Some(plan) = group
             .iter()
@@ -324,14 +302,8 @@ impl<'a> Plans<'a> {
         // Repeated logical occurrences can share one mapped input. Preserve
         // every note's digest without recopying the same body for each note.
         if let Some(&hash) = plan.digest.get() {
-            for alias in group
-                .iter()
-                .take_while(|p| p.source().as_ptr() as usize == address)
-            {
-                if std::ptr::eq(alias.data, plan.data)
-                    && alias.body == plan.body
-                    && alias.metadata_intact()
-                {
+            for alias in group.iter().take_while(|p| p.source().as_ptr() as usize == address) {
+                if std::ptr::eq(alias.data, plan.data) && alias.body == plan.body && alias.metadata_intact() {
                     let _ = alias.digest.set(hash);
                 }
             }

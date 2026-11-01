@@ -1,29 +1,15 @@
 //! A function-entry thunk cannot stand in for an interior code address.
 use bald_test_support_base::bald_executable;
 use bald_test_support_pe::pe::export_rva as export;
-use bald_test_support_pe::pe::{
-    P, assert_ok, header_field, pe_section_bytes, read_at_rva, stderr, tools,
-};
+use bald_test_support_pe::pe::{P, assert_ok, header_field, pe_section_bytes, read_at_rva, stderr, tools};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
 
 fn helper(t: &P, arm: bool, padding: usize, pointer: bool) -> PathBuf {
-    let code = if arm {
-        "nop; nop; mov w0,#42; ret"
-    } else {
-        ".fill 8,1,0x90; mov $42,%eax; ret"
-    };
-    let pointer = if pointer {
-        ".section .rdata,\"dr\"\n.globl pointer\npointer: .quad helper+8\n"
-    } else {
-        ""
-    };
+    let code = if arm { "nop; nop; mov w0,#42; ret" } else { ".fill 8,1,0x90; mov $42,%eax; ret" };
+    let pointer = if pointer { ".section .rdata,\"dr\"\n.globl pointer\npointer: .quad helper+8\n" } else { "" };
     t.cc_flags(
-        if arm {
-            "aarch64-pc-windows-msvc"
-        } else {
-            "x86_64-pc-windows-msvc"
-        },
+        if arm { "aarch64-pc-windows-msvc" } else { "x86_64-pc-windows-msvc" },
         "helper.s",
         &format!(".text\n.globl helper\nhelper: {code}\n.fill {padding},1,0\n{pointer}"),
         &[],
@@ -32,11 +18,7 @@ fn helper(t: &P, arm: bool, padding: usize, pointer: bool) -> PathBuf {
 
 fn entry(t: &P, arm: bool, offset: u32) -> PathBuf {
     let path = t.cc_flags(
-        if arm {
-            "aarch64-pc-windows-msvc"
-        } else {
-            "x86_64-pc-windows-msvc"
-        },
+        if arm { "aarch64-pc-windows-msvc" } else { "x86_64-pc-windows-msvc" },
         "entry.s",
         &format!(
             ".text\n.globl entry\nentry: {} helper+{}\n",
@@ -72,11 +54,7 @@ fn command(t: &P, objects: &[&Path], fresh: bool) -> Command {
             "/nodefaultlib",
             "/export:helper",
         ])
-        .arg(format!(
-            "/out:{}",
-            t.path(if fresh { "fresh/app.exe" } else { "app.exe" })
-                .display()
-        ))
+        .arg(format!("/out:{}", t.path(if fresh { "fresh/app.exe" } else { "app.exe" }).display()))
         .args(objects)
         .env_remove("BALD_CACHE")
         .envs(fresh.then_some(("BALD_CACHE", "0")));
@@ -113,17 +91,9 @@ fn unchanged_interior_references_prevent_function_entry_thunks() {
             let t = P::new();
             let caller = entry(&t, arm, if pointer { 0 } else { 8 });
             let reference = t.cc_flags(
-                if arm {
-                    "aarch64-pc-windows-msvc"
-                } else {
-                    "x86_64-pc-windows-msvc"
-                },
+                if arm { "aarch64-pc-windows-msvc" } else { "x86_64-pc-windows-msvc" },
                 "pointer.s",
-                if pointer {
-                    ".section .rdata,\"dr\"\n.quad helper+8\n"
-                } else {
-                    ".data\n.long 0\n"
-                },
+                if pointer { ".section .rdata,\"dr\"\n.quad helper+8\n" } else { ".data\n.long 0\n" },
                 &[],
             );
             let callee = helper(&t, arm, 0, false);
@@ -135,8 +105,7 @@ fn unchanged_interior_references_prevent_function_entry_thunks() {
             assert!(!stderr(&out).contains("patch-link"), "{}", stderr(&out));
             link(&t, &[&caller, &reference, &callee], true);
             assert!(
-                std::fs::read(t.path("app.exe")).unwrap()
-                    == std::fs::read(t.path("fresh/app.exe")).unwrap(),
+                std::fs::read(t.path("app.exe")).unwrap() == std::fs::read(t.path("fresh/app.exe")).unwrap(),
                 "cached image differs from scratch: arm={arm}, pointer={pointer}"
             );
             // The presence of an interior reference must still allow a
@@ -189,15 +158,9 @@ fn a_moved_objects_own_interior_reference_keeps_the_body_address() {
         let callee = helper(&t, arm, 0, true);
         link(&t, &[&caller, &callee], false);
         helper(&t, arm, 8192, true);
-        let source = std::fs::read_to_string(t.path("helper.s"))
-            .unwrap()
-            .replace("42", "43");
+        let source = std::fs::read_to_string(t.path("helper.s")).unwrap().replace("42", "43");
         let callee = t.cc_flags(
-            if arm {
-                "aarch64-pc-windows-msvc"
-            } else {
-                "x86_64-pc-windows-msvc"
-            },
+            if arm { "aarch64-pc-windows-msvc" } else { "x86_64-pc-windows-msvc" },
             "helper.s",
             &source,
             &[],
@@ -206,18 +169,9 @@ fn a_moved_objects_own_interior_reference_keeps_the_body_address() {
         let image = t.path("app.exe");
         let body = export(&image, "helper") + 8;
         check_code(&image, arm, body, 43);
-        let base = u64::from_str_radix(
-            header_field(&image, "ImageBase").trim_start_matches("0x"),
-            16,
-        )
-        .unwrap();
-        let pointer =
-            u64::from_le_bytes(pe_section_bytes(&image, b".rdata")[..8].try_into().unwrap());
-        assert_eq!(
-            pointer,
-            base + body,
-            "own interior pointer must address the current body"
-        );
+        let base = u64::from_str_radix(header_field(&image, "ImageBase").trim_start_matches("0x"), 16).unwrap();
+        let pointer = u64::from_le_bytes(pe_section_bytes(&image, b".rdata")[..8].try_into().unwrap());
+        assert_eq!(pointer, base + body, "own interior pointer must address the current body");
     }
 }
 
@@ -229,11 +183,7 @@ fn retained_comdat_references_to_a_section_keep_the_function_body() {
     for arm in [false, true] {
         let t = P::new();
         let caller = entry(&t, arm, 0);
-        let target = if arm {
-            "aarch64-pc-windows-msvc"
-        } else {
-            "x86_64-pc-windows-msvc"
-        };
+        let target = if arm { "aarch64-pc-windows-msvc" } else { "x86_64-pc-windows-msvc" };
         let standin = t.cc_flags(
             target,
             "standin.s",
@@ -241,24 +191,22 @@ fn retained_comdat_references_to_a_section_keep_the_function_body() {
             &[],
         );
         let callee = |padding, pointer| {
-            let code = if arm {
-                "nop; nop; mov w0,#42; ret"
-            } else {
-                ".fill 8,1,0x90; mov $42,%eax; ret"
-            };
+            let code = if arm { "nop; nop; mov w0,#42; ret" } else { ".fill 8,1,0x90; mov $42,%eax; ret" };
             let pointer = if pointer {
                 ".section .rdata,\"dr\",discard,pointer\n.globl pointer\npointer: .quad base+16\n"
             } else {
                 ""
             };
-            t.cc_flags(target, "callee.s", &format!(".text\nbase: .space 8\n.globl helper\nhelper: {code}\n.fill {padding},1,0\n{pointer}"), &[])
+            t.cc_flags(
+                target,
+                "callee.s",
+                &format!(".text\nbase: .space 8\n.globl helper\nhelper: {code}\n.fill {padding},1,0\n{pointer}"),
+                &[],
+            )
         };
         let object = callee(0, true);
         let link = |fresh| {
-            let out = command(&t, &[&caller, &object, &standin], fresh)
-                .arg("/export:pointer,DATA")
-                .output()
-                .unwrap();
+            let out = command(&t, &[&caller, &object, &standin], fresh).arg("/export:pointer,DATA").output().unwrap();
             assert_ok(&out);
             out
         };
@@ -284,11 +232,7 @@ fn private_section_addresses_relocate_with_their_object() {
         let t = P::new();
         let caller = entry(&t, arm, 0);
         let callee = |padding| {
-            let code = if arm {
-                "nop; nop; mov w0,#42; ret"
-            } else {
-                ".fill 8,1,0x90; mov $42,%eax; ret"
-            };
+            let code = if arm { "nop; nop; mov w0,#42; ret" } else { ".fill 8,1,0x90; mov $42,%eax; ret" };
             t.cc_flags(if arm { "aarch64-pc-windows-msvc" } else { "x86_64-pc-windows-msvc" },
                 "private.s", &format!(".text\nbase: .space 8\n.globl helper\nhelper: {code}\n.fill {padding},1,0\n.section .rdata,\"dr\"\n.quad base+16\n"), &[])
         };
@@ -312,16 +256,8 @@ fn retained_private_code_dependencies_survive_an_earlier_move() {
     for arm in [false, true] {
         let t = P::new();
         let caller = entry(&t, arm, 0);
-        let target = if arm {
-            "aarch64-pc-windows-msvc"
-        } else {
-            "x86_64-pc-windows-msvc"
-        };
-        let code = if arm {
-            "mov w0,#42; ret"
-        } else {
-            "mov $42,%eax; ret"
-        };
+        let target = if arm { "aarch64-pc-windows-msvc" } else { "x86_64-pc-windows-msvc" };
+        let code = if arm { "mov w0,#42; ret" } else { "mov $42,%eax; ret" };
         let standin = t.cc_flags(target, "standin.s", &format!(".section .text$private,\"xr\"\nother_private: {code}\n.section .rdata,\"dr\",discard,pointer\n.globl pointer\npointer: .quad other_private\n"), &[]);
         let callee = |stage| {
             let private = if stage == 2 {
@@ -341,10 +277,7 @@ fn retained_private_code_dependencies_survive_an_earlier_move() {
         };
         let object = callee(0);
         let link = |fresh| {
-            let out = command(&t, &[&caller, &object, &standin], fresh)
-                .arg("/export:pointer,DATA")
-                .output()
-                .unwrap();
+            let out = command(&t, &[&caller, &object, &standin], fresh).arg("/export:pointer,DATA").output().unwrap();
             assert_ok(&out);
             out
         };

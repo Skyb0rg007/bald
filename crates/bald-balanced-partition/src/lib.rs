@@ -13,9 +13,7 @@ pub fn order(utilities: &[Vec<u32>]) -> Vec<usize> {
     let mut nodes: Vec<_> = (0..utilities.len()).collect();
     // Uniform inputs retain their original order without a cost table.
     if should_bisect(&nodes, utilities) {
-        let costs: Vec<f64> = (0..=utilities.len())
-            .map(|n| n as f64 * (n as f64 + 1.0).log2())
-            .collect();
+        let costs: Vec<f64> = (0..=utilities.len()).map(|n| n as f64 * (n as f64 + 1.0).log2()).collect();
         bisect(&mut nodes, utilities, &costs);
     }
     nodes
@@ -27,20 +25,11 @@ fn should_bisect(nodes: &[usize], utilities: &[Vec<u32>]) -> bool {
 
 fn gain(count: [usize; 2], side: usize, costs: &[f64]) -> f64 {
     let [left, right] = count;
-    let (from, to) = if side == 0 {
-        (left, right)
-    } else {
-        (right, left)
-    };
+    let (from, to) = if side == 0 { (left, right) } else { (right, left) };
     costs[from - 1] + costs[to + 1] - costs[from] - costs[to]
 }
 
-fn pair_gain(
-    left: &[u32],
-    right: &[u32],
-    counts: &FxHashMap<u32, [usize; 2]>,
-    costs: &[f64],
-) -> f64 {
+fn pair_gain(left: &[u32], right: &[u32], counts: &FxHashMap<u32, [usize; 2]>, costs: &[f64]) -> f64 {
     let (mut l, mut r, mut result) = (0, 0, 0.0);
     while l < left.len() || r < right.len() {
         if r == right.len() || (l < left.len() && left[l] < right[r]) {
@@ -67,10 +56,7 @@ fn bisect(nodes: &mut [usize], utilities: &[Vec<u32>], costs: &[f64]) {
             counts.entry(utility).or_default()[sides[i]] += 1;
         }
     }
-    let mut buckets = [
-        Vec::with_capacity(middle),
-        Vec::with_capacity(nodes.len() - middle),
-    ];
+    let mut buckets = [Vec::with_capacity(middle), Vec::with_capacity(nodes.len() - middle)];
     let mut next = Vec::with_capacity(nodes.len() - middle);
     loop {
         for bucket in &mut buckets {
@@ -90,9 +76,7 @@ fn bisect(nodes: &mut [usize], utilities: &[Vec<u32>], costs: &[f64]) {
         // Original node IDs are unique, so the tie break defines a total
         // order without needing stable sort's temporary allocation.
         for bucket in &mut buckets {
-            bucket.sort_unstable_by(|&(a, i), &(b, j)| {
-                b.total_cmp(&a).then_with(|| nodes[i].cmp(&nodes[j]))
-            });
+            bucket.sort_unstable_by(|&(a, i), &(b, j)| b.total_cmp(&a).then_with(|| nodes[i].cmp(&nodes[j])));
         }
         let mut changed = false;
         // Slots are visited in increasing order and only removed. A forward
@@ -106,13 +90,7 @@ fn bisect(nodes: &mut [usize], utilities: &[Vec<u32>], costs: &[f64]) {
             let mut previous = None;
             let mut slot = head;
             while slot < end && left_gain + buckets[1][slot].0 > 1e-9 {
-                if pair_gain(
-                    &utilities[nodes[left]],
-                    &utilities[nodes[buckets[1][slot].1]],
-                    &counts,
-                    costs,
-                ) > 1e-9
-                {
+                if pair_gain(&utilities[nodes[left]], &utilities[nodes[buckets[1][slot].1]], &counts, costs) > 1e-9 {
                     break;
                 }
                 previous = Some(slot);
@@ -147,18 +125,9 @@ fn bisect(nodes: &mut [usize], utilities: &[Vec<u32>], costs: &[f64]) {
     let first_side = sides[0];
     let mut result = Vec::with_capacity(nodes.len());
     for side in [first_side, 1 - first_side] {
-        result.extend(
-            nodes
-                .iter()
-                .zip(&sides)
-                .filter_map(|(&node, &bucket)| (bucket == side).then_some(node)),
-        );
+        result.extend(nodes.iter().zip(&sides).filter_map(|(&node, &bucket)| (bucket == side).then_some(node)));
     }
-    let split = if first_side == 0 {
-        middle
-    } else {
-        nodes.len() - middle
-    };
+    let split = if first_side == 0 { middle } else { nodes.len() - middle };
     nodes.copy_from_slice(&result);
     let (left, right) = nodes.split_at_mut(split);
     for half in [left, right] {

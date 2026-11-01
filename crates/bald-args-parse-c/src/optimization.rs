@@ -1,6 +1,5 @@
 use super::{
-    CommonState, DiagnosticsState, ElfLayoutState, IcfArg, OptimizationState, PathBuf, Result,
-    check_oformat, fnv1a,
+    CommonState, DiagnosticsState, ElfLayoutState, IcfArg, OptimizationState, PathBuf, Result, check_oformat, fnv1a,
 };
 use anyhow::Context as _;
 use bald_call_graph_types::CallGraphProfileSort;
@@ -12,32 +11,18 @@ pub(super) struct State<'state> {
     pub elf_layout: &'state mut ElfLayoutState,
     pub optimization: &'state mut OptimizationState,
 }
-pub(super) fn handle<'arg, I: Iterator<Item = &'arg str>>(
-    arg: &str,
-    argv: &mut I,
-    state: State<'_>,
-) -> Result<bool> {
-    let position = if state.common.lld {
-        0
-    } else {
-        state.input_position
-    };
+pub(super) fn handle<'arg, I: Iterator<Item = &'arg str>>(arg: &str, argv: &mut I, state: State<'_>) -> Result<bool> {
+    let position = if state.common.lld { 0 } else { state.input_position };
     let mut next = |flag: &str| bald_args_values::required_value(argv, flag);
     match arg {
         "--optimize-bb-jumps" => state.optimization.optimize_bb_jumps = true,
         "--no-optimize-bb-jumps" => state.optimization.optimize_bb_jumps = false,
         "--branch-to-branch" => state.optimization.branch_to_branch = Some(true),
         "--no-branch-to-branch" => state.optimization.branch_to_branch = Some(false),
-        "--bp-compression-sort-startup-functions" => {
-            state.optimization.balanced_order.startup_compression = true
-        }
-        "--no-bp-compression-sort-startup-functions" => {
-            state.optimization.balanced_order.startup_compression = false
-        }
+        "--bp-compression-sort-startup-functions" => state.optimization.balanced_order.startup_compression = true,
+        "--no-bp-compression-sort-startup-functions" => state.optimization.balanced_order.startup_compression = false,
         "--verbose-bp-section-orderer" => state.optimization.balanced_order.verbose = true,
-        s if s == "--bp-compression-sort-section"
-            || s.starts_with("--bp-compression-sort-section=") =>
-        {
+        s if s == "--bp-compression-sort-section" || s.starts_with("--bp-compression-sort-section=") => {
             return Err(literal(
                 "--bp-compression-sort-section is not implemented: bald's balanced \
                  partitioning groups sections only by --bp-compression-sort's kinds",
@@ -55,9 +40,7 @@ pub(super) fn handle<'arg, I: Iterator<Item = &'arg str>>(
                 "data" => Compression::Data,
                 "both" => Compression::Both,
                 _ => {
-                    return Err(literal(
-                        "--bp-compression-sort expects none, function, data, or both",
-                    ));
+                    return Err(literal("--bp-compression-sort expects none, function, data, or both"));
                 }
             };
         }
@@ -82,32 +65,25 @@ pub(super) fn handle<'arg, I: Iterator<Item = &'arg str>>(
             let bytes = std::fs::read(bald_chroot::resolve(root, path.as_ref()))
                 .map_err(|error| io_context_message(error, format!("cannot read {path}")))?;
             state.common.aux_hash = state.common.aux_hash.rotate_left(5) ^ fnv1a(&bytes);
-            state.optimization.balanced_order.traces = Some(
-                bald_temporal_profile::read(&bytes)
-                    .with_context(|| format!("{path}: invalid temporal profile"))?,
-            );
+            state.optimization.balanced_order.traces =
+                Some(bald_temporal_profile::read(&bytes).with_context(|| format!("{path}: invalid temporal profile"))?);
         }
         // Call-graph ordering defaults on for profiled LLD inputs.
         "--call-graph-profile-sort" if !state.common.lld => {
             state.optimization.call_graph_profile_sort = CallGraphProfileSort::Hfsort
         }
-        "--no-call-graph-profile-sort" => {
-            state.optimization.call_graph_profile_sort = CallGraphProfileSort::None
-        }
+        "--no-call-graph-profile-sort" => state.optimization.call_graph_profile_sort = CallGraphProfileSort::None,
         s if s.starts_with("--call-graph-profile-sort=") => {
             // lld's algorithms: C^3, which it calls `hfsort`, and
             // Cache-Directed Sort.
-            state.optimization.call_graph_profile_sort =
-                match &s["--call-graph-profile-sort=".len()..] {
-                    "none" => CallGraphProfileSort::None,
-                    "hfsort" | "c3" => CallGraphProfileSort::Hfsort,
-                    "cdsort" => CallGraphProfileSort::Cdsort,
-                    other => {
-                        return Err(message(format!(
-                            "--call-graph-profile-sort={other}: expected none, hfsort or cdsort"
-                        )));
-                    }
+            state.optimization.call_graph_profile_sort = match &s["--call-graph-profile-sort=".len()..] {
+                "none" => CallGraphProfileSort::None,
+                "hfsort" | "c3" => CallGraphProfileSort::Hfsort,
+                "cdsort" => CallGraphProfileSort::Cdsort,
+                other => {
+                    return Err(message(format!("--call-graph-profile-sort={other}: expected none, hfsort or cdsort")));
                 }
+            }
         }
         s if s.starts_with("--call-graph-ordering-file=") || s == "--call-graph-ordering-file" => {
             let path = match s.strip_prefix("--call-graph-ordering-file=") {
@@ -116,12 +92,9 @@ pub(super) fn handle<'arg, I: Iterator<Item = &'arg str>>(
             };
             call_graph_file(path, state.common, state.optimization)?;
         }
-        "--print-symbol-order" => {
-            state.diagnostics.print_symbol_order = Some(PathBuf::from(next(arg)?))
-        }
+        "--print-symbol-order" => state.diagnostics.print_symbol_order = Some(PathBuf::from(next(arg)?)),
         s if s.starts_with("--print-symbol-order=") => {
-            state.diagnostics.print_symbol_order =
-                Some(PathBuf::from(&s["--print-symbol-order=".len()..]))
+            state.diagnostics.print_symbol_order = Some(PathBuf::from(&s["--print-symbol-order=".len()..]))
         }
         s if s.starts_with("--remap-inputs=") => bald_args_script_files::push_remap_rule(
             &mut state.optimization.remap_inputs,
@@ -133,16 +106,14 @@ pub(super) fn handle<'arg, I: Iterator<Item = &'arg str>>(
             next(arg)?,
             (position, state.common.lld),
         )?,
-        s if s.starts_with("--remap-inputs-file=") => {
-            bald_args_script_files::read_positioned_remap_file(
-                &mut state.common.aux_files,
-                state.common.chroot.as_deref(),
-                &s["--remap-inputs-file=".len()..],
-                &mut state.optimization.remap_inputs,
-                &mut state.common.aux_hash,
-                (position, state.common.lld),
-            )?
-        }
+        s if s.starts_with("--remap-inputs-file=") => bald_args_script_files::read_positioned_remap_file(
+            &mut state.common.aux_files,
+            state.common.chroot.as_deref(),
+            &s["--remap-inputs-file=".len()..],
+            &mut state.optimization.remap_inputs,
+            &mut state.common.aux_hash,
+            (position, state.common.lld),
+        )?,
         s if s.starts_with("--split-by-file=") || s.starts_with("--split-by-reloc=") => {
             return Err(message(format!(
                 "{s} is not implemented: it splits an output section once it \
@@ -152,25 +123,17 @@ pub(super) fn handle<'arg, I: Iterator<Item = &'arg str>>(
         }
         s if s.starts_with("--hash-size=") => {
             if !state.common.lld
-                && !bald_args_spelling::numbers::strtoul(&s["--hash-size=".len()..])
-                    .0
-                    .is_some_and(|n| n != 0)
+                && !bald_args_spelling::numbers::strtoul(&s["--hash-size=".len()..]).0.is_some_and(|n| n != 0)
             {
                 return Err(literal("--hash-size needs a numeric argument"));
             }
         }
         "--oformat" => {
             let name = next("--oformat")?;
-            state.optimization.oformat = check_oformat(if state.common.lld && name == "elf" {
-                "default"
-            } else {
-                name
-            })?;
+            state.optimization.oformat =
+                check_oformat(if state.common.lld && name == "elf" { "default" } else { name })?;
             if state.common.lld
-                && state
-                    .optimization
-                    .oformat
-                    .is_some_and(|format| format != bald_args_elf_formats::RawFormat::Binary)
+                && state.optimization.oformat.is_some_and(|format| format != bald_args_elf_formats::RawFormat::Binary)
             {
                 return Err(message(format!("unknown output format: {name}")));
             }
@@ -179,16 +142,10 @@ pub(super) fn handle<'arg, I: Iterator<Item = &'arg str>>(
         }
         s if s.starts_with("--oformat=") => {
             let name = &s["--oformat=".len()..];
-            state.optimization.oformat = check_oformat(if state.common.lld && name == "elf" {
-                "default"
-            } else {
-                name
-            })?;
+            state.optimization.oformat =
+                check_oformat(if state.common.lld && name == "elf" { "default" } else { name })?;
             if state.common.lld
-                && state
-                    .optimization
-                    .oformat
-                    .is_some_and(|format| format != bald_args_elf_formats::RawFormat::Binary)
+                && state.optimization.oformat.is_some_and(|format| format != bald_args_elf_formats::RawFormat::Binary)
             {
                 return Err(message(format!("unknown output format: {name}")));
             }
@@ -197,13 +154,10 @@ pub(super) fn handle<'arg, I: Iterator<Item = &'arg str>>(
         }
         "--print-memory-usage" => state.optimization.print_memory_usage = true,
         "-y" | "--trace-symbol" => state.diagnostics.trace_symbols.push(next(arg)?.to_string()),
-        s if s.starts_with("--trace-symbol=") => state
-            .diagnostics
-            .trace_symbols
-            .push(s["--trace-symbol=".len()..].to_string()),
-        s if s.starts_with("-y") && s.len() > 2 => {
-            state.diagnostics.trace_symbols.push(s[2..].to_string())
+        s if s.starts_with("--trace-symbol=") => {
+            state.diagnostics.trace_symbols.push(s["--trace-symbol=".len()..].to_string())
         }
+        s if s.starts_with("-y") && s.len() > 2 => state.diagnostics.trace_symbols.push(s[2..].to_string()),
         "--cref" => state.diagnostics.cref = true,
         "--emit-relocs" | "-q" => state.optimization.emit_relocs = true,
         "--check-sections" => state.optimization.check_sections = true,
@@ -225,17 +179,10 @@ pub(super) fn handle<'arg, I: Iterator<Item = &'arg str>>(
     }
     Ok(true)
 }
-pub fn call_graph_file(
-    path: &str,
-    common: &mut CommonState,
-    optimization: &mut OptimizationState,
-) -> Result<()> {
+pub fn call_graph_file(path: &str, common: &mut CommonState, optimization: &mut OptimizationState) -> Result<()> {
     common.aux_files.push(path.into());
-    let text = std::fs::read(bald_chroot::resolve(
-        common.chroot.as_deref(),
-        path.as_ref(),
-    ))
-    .map_err(|error| io_context_message(error, format!("cannot read {path}")))?;
+    let text = std::fs::read(bald_chroot::resolve(common.chroot.as_deref(), path.as_ref()))
+        .map_err(|error| io_context_message(error, format!("cannot read {path}")))?;
     common.aux_hash = common.aux_hash.rotate_left(5) ^ fnv1a(&text);
     for (n, line) in text.split(|&byte| byte == b'\n').enumerate() {
         let space = |b: &u8| b.is_ascii_whitespace() || *b == 0x0b;
@@ -250,25 +197,16 @@ pub fn call_graph_file(
         match (parts.next(), parts.next(), parts.next(), parts.next()) {
             (Some(from), Some(to), Some(count), None) if !from.is_empty() && !to.is_empty() => {
                 let weight = profile_count(count).ok_or_else(|| {
-                    message(format!(
-                        "{path}:{}: bad count {:?}",
-                        n + 1,
-                        String::from_utf8_lossy(count)
-                    ))
+                    message(format!("{path}:{}: bad count {:?}", n + 1, String::from_utf8_lossy(count)))
                 })?;
-                optimization
-                    .call_graph_order
-                    .push(bald_call_graph_types::NamedCallGraphEdge::new(
-                        from.to_vec(),
-                        to.to_vec(),
-                        weight,
-                    ));
+                optimization.call_graph_order.push(bald_call_graph_types::NamedCallGraphEdge::new(
+                    from.to_vec(),
+                    to.to_vec(),
+                    weight,
+                ));
             }
             _ => {
-                return Err(message(format!(
-                    "{path}:{}: expected `<caller> <callee> <count>`",
-                    n + 1
-                )));
+                return Err(message(format!("{path}:{}: expected `<caller> <callee> <count>`", n + 1)));
             }
         }
     }
@@ -277,16 +215,10 @@ pub fn call_graph_file(
 
 // LLVM StringRef::getAsInteger(0): radix prefixes, unsigned digits and checked overflow.
 fn profile_count(mut bytes: &[u8]) -> Option<u64> {
-    let radix = if let Some(rest) = bytes
-        .strip_prefix(b"0x")
-        .or_else(|| bytes.strip_prefix(b"0X"))
-    {
+    let radix = if let Some(rest) = bytes.strip_prefix(b"0x").or_else(|| bytes.strip_prefix(b"0X")) {
         bytes = rest;
         16
-    } else if let Some(rest) = bytes
-        .strip_prefix(b"0b")
-        .or_else(|| bytes.strip_prefix(b"0B"))
-    {
+    } else if let Some(rest) = bytes.strip_prefix(b"0b").or_else(|| bytes.strip_prefix(b"0B")) {
         bytes = rest;
         2
     } else if let Some(rest) = bytes.strip_prefix(b"0o") {

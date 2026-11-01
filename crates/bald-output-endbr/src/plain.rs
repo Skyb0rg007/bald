@@ -5,30 +5,13 @@ use bald_input_types::FileRef;
 use rayon::prelude::*;
 
 pub(super) fn referenced(layout: EndbrLayout<'_, '_>) -> References {
-    let mut kept: Vec<usize> = layout
-        .files
-        .par_iter()
-        .enumerate()
-        .flat_map_iter(|(file, object)| heads(layout, file, object))
-        .collect();
-    kept.extend(
-        layout
-            .keep_globals
-            .iter()
-            .filter_map(|&g| global_offset(layout, g)),
-    );
-    kept.extend(
-        layout
-            .keep_addresses
-            .iter()
-            .filter_map(|&a| address_offset(layout.outsecs, a)),
-    );
+    let mut kept: Vec<usize> =
+        layout.files.par_iter().enumerate().flat_map_iter(|(file, object)| heads(layout, file, object)).collect();
+    kept.extend(layout.keep_globals.iter().filter_map(|&g| global_offset(layout, g)));
+    kept.extend(layout.keep_addresses.iter().filter_map(|&a| address_offset(layout.outsecs, a)));
     kept.par_sort_unstable();
     kept.dedup();
-    References {
-        kept,
-        ..References::default()
-    }
+    References { kept, ..References::default() }
 }
 
 fn heads(layout: EndbrLayout<'_, '_>, file: usize, object: &FileRef<'_>) -> Vec<usize> {
@@ -58,25 +41,13 @@ fn heads(layout: EndbrLayout<'_, '_>, file: usize, object: &FileRef<'_>) -> Vec<
             if symbol.sym_type() == STT_SECTION {
                 let target = object.sym_real_section(index);
                 for bias in [0, 4] {
-                    heads.extend(code_offset_min(
-                        layout,
-                        file,
-                        target,
-                        (relocation.r_addend + bias) as u64,
-                        0,
-                    ));
+                    heads.extend(code_offset_min(layout, file, target, (relocation.r_addend + bias) as u64, 0));
                 }
             } else if index >= object.first_global {
                 let global = layout.resolution.file_globals[file][index - object.first_global];
                 heads.extend(global_offset(layout, global));
             } else {
-                heads.extend(code_offset_min(
-                    layout,
-                    file,
-                    object.sym_real_section(index),
-                    symbol.st_value,
-                    0,
-                ));
+                heads.extend(code_offset_min(layout, file, object.sym_real_section(index), symbol.st_value, 0));
             }
         }
     }

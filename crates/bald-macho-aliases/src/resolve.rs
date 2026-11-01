@@ -21,15 +21,7 @@ pub fn resolve(
     demangle: bool,
     required: impl Fn(NameId) -> bool,
 ) -> Result<Resolved> {
-    resolve_inner::<false>(
-        aliases,
-        commons,
-        globals,
-        names,
-        import_ordinal,
-        demangle,
-        required,
-    )
+    resolve_inner::<false>(aliases, commons, globals, names, import_ordinal, demangle, required)
 }
 
 pub fn resolve_with_warnings(
@@ -41,15 +33,7 @@ pub fn resolve_with_warnings(
     demangle: bool,
     required: impl Fn(NameId) -> bool,
 ) -> Result<Resolved> {
-    resolve_inner::<true>(
-        aliases,
-        commons,
-        globals,
-        names,
-        import_ordinal,
-        demangle,
-        required,
-    )
+    resolve_inner::<true>(aliases, commons, globals, names, import_ordinal, demangle, required)
 }
 
 fn resolve_inner<const WARN_MISSING: bool>(
@@ -67,14 +51,8 @@ fn resolve_inner<const WARN_MISSING: bool>(
     let mut alias_names = FxHashSet::default();
     for (_, alias) in aliases {
         let alias_id = names.intern_unchecked(alias.as_bytes());
-        if !alias_names.insert(alias_id)
-            || globals.contains_key(&alias_id)
-            || commons.contains_key(&alias_id)
-        {
-            bail!(
-                "duplicate symbol: {}",
-                diagnostic_symbol(alias.as_bytes(), demangle)
-            );
+        if !alias_names.insert(alias_id) || globals.contains_key(&alias_id) || commons.contains_key(&alias_id) {
+            bail!("duplicate symbol: {}", diagnostic_symbol(alias.as_bytes(), demangle));
         }
     }
     let mut pending: Vec<_> = aliases
@@ -90,13 +68,10 @@ fn resolve_inner<const WARN_MISSING: bool>(
         pending.retain_mut(|(index, real_id, alias_id)| {
             // Resolve each source name on first visit, preserving interning
             // order; later passes reuse both IDs instead of hashing the names.
-            let real_id = *real_id
-                .get_or_insert_with(|| names.intern_unchecked(aliases[*index].0.as_bytes()));
+            let real_id = *real_id.get_or_insert_with(|| names.intern_unchecked(aliases[*index].0.as_bytes()));
             let alias_id = *alias_id;
-            let common_target = common_targets
-                .get(&real_id)
-                .copied()
-                .or_else(|| commons.contains_key(&real_id).then_some(real_id));
+            let common_target =
+                common_targets.get(&real_id).copied().or_else(|| commons.contains_key(&real_id).then_some(real_id));
             if let Some(target) = common_target {
                 globals.insert(alias_id, Def::Common { addr: 0 });
                 common_targets.insert(alias_id, target);
@@ -137,9 +112,5 @@ fn resolve_inner<const WARN_MISSING: bool>(
             );
         }
     }
-    Ok(Resolved {
-        warnings,
-        commons: common_targets,
-        imports: import_targets,
-    })
+    Ok(Resolved { warnings, commons: common_targets, imports: import_targets })
 }

@@ -1,9 +1,7 @@
 use anyhow::{Context, Result, bail, ensure};
 use bald_coff::CoffObject;
 use bald_coff_archive::ShortImport;
-use bald_coff_types::{
-    IMAGE_SCN_CNT_CODE, IMAGE_SCN_CNT_UNINITIALIZED_DATA, IMAGE_SCN_MEM_EXECUTE,
-};
+use bald_coff_types::{IMAGE_SCN_CNT_CODE, IMAGE_SCN_CNT_UNINITIALIZED_DATA, IMAGE_SCN_MEM_EXECUTE};
 use bald_error::implementation::integer_context as int_context;
 use bald_pe_export as export;
 use bald_pe_pdb as pdb;
@@ -53,10 +51,7 @@ pub fn write_exports(
         let which = if request.target == request.name {
             format!("exported symbol `{}`", request.name)
         } else {
-            format!(
-                "exported symbol `{}` targets symbol `{}`, which",
-                request.name, request.target
-            )
+            format!("exported symbol `{}` targets symbol `{}`, which", request.name, request.target)
         };
         match resolve_name(request.target.as_slice(), &context, || None) {
             Ok(target) if target.absolute => {
@@ -93,20 +88,12 @@ pub fn write_exports(
             export::write(plan, section.rva + prepared.edata_offset, &rvas)
         })?
     } else {
-        std::sync::Arc::from(export::write(
-            plan,
-            section.rva + prepared.edata_offset,
-            &rvas,
-        )?)
+        std::sync::Arc::from(export::write(plan, section.rva + prepared.edata_offset, &rvas)?)
     };
     let at = usize::try_from(section.file_off + prepared.edata_offset)
         .map_err(|e| int_context(e, "PE export file offset exceeds usize"))?;
-    let end = at
-        .checked_add(bytes.len())
-        .context("PE export output range overflows usize")?;
-    file.get_mut(at..end)
-        .context("PE export output range exceeds the image")?
-        .copy_from_slice(&bytes);
+    let end = at.checked_add(bytes.len()).context("PE export output range overflows usize")?;
+    file.get_mut(at..end).context("PE export output range exceeds the image")?.copy_from_slice(&bytes);
     Ok([section.rva + prepared.edata_offset, plan.size])
 }
 
@@ -140,16 +127,11 @@ pub fn exception_directory(
         .get(index.index())
         .filter(|reserve| reserve.1 != 0)
         .map_or(prepared.original_size(index), |reserve| reserve.0);
-    let section_size =
-        usize::try_from(size).map_err(|e| int_context(e, "PE .pdata size exceeds usize"))?;
+    let section_size = usize::try_from(size).map_err(|e| int_context(e, "PE .pdata size exceeds usize"))?;
     if prepared.i386 {
         // x86 has no x64 RUNTIME_FUNCTION format. Preserve the input table
         // and advertise its range as LLD does, without sorting x64 records.
-        return Ok(if section.rva == 0 || size == 0 {
-            [0, 0]
-        } else {
-            [section.rva, size]
-        });
+        return Ok(if section.rva == 0 || size == 0 { [0, 0] } else { [section.rva, size] });
     }
     ensure!(
         section_size.is_multiple_of(record_size),
@@ -161,9 +143,7 @@ pub fn exception_directory(
     let count = section_size / record_size;
     let base = usize::try_from(section.file_off + prepared.edata_offset)
         .map_err(|e| int_context(e, "PE .pdata file offset exceeds usize"))?;
-    let end = count
-        .checked_mul(record_size)
-        .and_then(|size| base.checked_add(size));
+    let end = count.checked_mul(record_size).and_then(|size| base.checked_add(size));
     if end.is_none_or(|end| end > file.len()) {
         bail!(
             ".pdata claims {count} records of {record_size} bytes at {base:#x}, past the {:#x}-byte image",
@@ -203,12 +183,7 @@ fn sort_exception_records<const N: usize>(bytes: &mut [u8]) {
 pub fn import_directories(prepared: &Prepared<'_>, addresses: &ImportAddresses) -> [u64; 4] {
     if let Some(import) = prepared.traditional_import {
         let rva = prepared.outsecs[import.out.index()].rva;
-        return [
-            rva + import.dir_off,
-            import.dir_size,
-            rva + import.iat_off,
-            import.iat_size,
-        ];
+        return [rva + import.dir_off, import.dir_size, rva + import.iat_off, import.iat_size];
     }
     if prepared.idata_section.is_some() {
         return [
@@ -221,27 +196,18 @@ pub fn import_directories(prepared: &Prepared<'_>, addresses: &ImportAddresses) 
     [0; 4]
 }
 
-pub fn type_sources<'a>(
-    objects: &'a [CoffObject<'a>],
-) -> Result<Vec<bald_pdb_model::TypeSource<'a>>> {
+pub fn type_sources<'a>(objects: &'a [CoffObject<'a>]) -> Result<Vec<bald_pdb_model::TypeSource<'a>>> {
     objects
         .par_iter()
         .map(|object| {
             let mut types = &[][..];
             for (index, section) in object.sections.iter().enumerate() {
                 if bald_coff_types::is_codeview_type_section(object.section_name_at(index)) {
-                    ensure!(
-                        types.is_empty(),
-                        "{}: multiple CodeView type sections",
-                        object.name
-                    );
+                    ensure!(types.is_empty(), "{}: multiple CodeView type sections", object.name);
                     types = object.section_data(section);
                 }
             }
-            Ok(bald_pdb_model::TypeSource {
-                name: &object.name,
-                types,
-            })
+            Ok(bald_pdb_model::TypeSource { name: &object.name, types })
         })
         .collect()
 }
@@ -285,8 +251,7 @@ pub fn pdb(
             crcs: Vec::new(),
         });
     };
-    let record_patches =
-        options.incremental && options.incremental_record && !options.icf.enabled();
+    let record_patches = options.incremental && options.incremental_record && !options.icf.enabled();
     let debug_target = |oi: usize, reloc: bald_coff_types::Reloc| {
         let object = &objects[oi];
         bald_pe_resolve_target::resolve_target(
@@ -375,14 +340,12 @@ pub fn pdb(
     let import_publics = import_publics(objects, prepared, symbols, imports, section_numbers);
     let linker_publics: Vec<_> = import_publics
         .iter()
-        .map(
-            |(name, section, offset, function)| bald_pdb_model::PublicSymbol {
-                name: name.as_slice(),
-                section: *section,
-                offset: *offset,
-                function: *function,
-            },
-        )
+        .map(|(name, section, offset, function)| bald_pdb_model::PublicSymbol {
+            name: name.as_slice(),
+            section: *section,
+            offset: *offset,
+            function: *function,
+        })
         .collect();
     phase("pe-pdb-collect-modules");
     // Keep module/input-section order while each object's contribution scan
@@ -419,19 +382,13 @@ pub fn pdb(
                     {
                         crcs.get(hidden + module, index)
                     }
-                    _ => bald_pdb_model::data_crc(
-                        object.data,
-                        section.pointer_to_raw_data,
-                        section.size_of_raw_data,
-                    ),
+                    _ => bald_pdb_model::data_crc(object.data, section.pointer_to_raw_data, section.size_of_raw_data),
                 };
                 contributions.push(bald_pdb_model::Contribution {
-                    module: u16::try_from(module)
-                        .map_err(|e| int_context(e, "PDB module index exceeds u16"))?,
+                    module: u16::try_from(module).map_err(|e| int_context(e, "PDB module index exceeds u16"))?,
                     section: number,
-                    offset: u32::try_from(placement.off).map_err(|error| {
-                        int_context(error, "PDB contribution offset exceeds u32")
-                    })?,
+                    offset: u32::try_from(placement.off)
+                        .map_err(|error| int_context(error, "PDB contribution offset exceeds u32"))?,
                     size,
                     characteristics: section.characteristics,
                     data_crc,
@@ -448,10 +405,8 @@ pub fn pdb(
     phase("pe-pdb-collect");
     let library = |path: &str| match &options.pdb_source_path {
         Some(base) => source_path(base, path),
-        None => std::path::absolute(bald_input_file_name::path(path).as_ref()).map_or_else(
-            |_| path.to_owned(),
-            |path| bald_input_file_name::of_path(&path).into_owned(),
-        ),
+        None => std::path::absolute(bald_input_file_name::path(path).as_ref())
+            .map_or_else(|_| path.to_owned(), |path| bald_input_file_name::of_path(&path).into_owned()),
     };
     let synthetic = bald_pe_pdb_synthetic::synthetic(&bald_pe_pdb_synthetic::Inputs {
         objects,
@@ -470,23 +425,18 @@ pub fn pdb(
         linker_contributions: &synthetic.contributions,
         groups: &synthetic.groups,
         imports: &synthetic.imports,
-        incremental_inputs: record_patches
-            .then_some(options.incremental_inputs.as_ref())
-            .flatten(),
+        incremental_inputs: record_patches.then_some(options.incremental_inputs.as_ref()).flatten(),
         page_size: options.pdb_page_size,
         type_server_dir: options.type_server_dir.as_deref(),
         type_server_inputs: &options.type_server_inputs,
         injected_sources: &options.natvis,
         named_streams: &options.pdb_streams,
-        linker: options
-            .pdb_environment
-            .as_ref()
-            .map(|[cwd, exe, pdb, command]| bald_pdb_linker::Environment {
-                cwd,
-                exe,
-                pdb,
-                command,
-            }),
+        linker: options.pdb_environment.as_ref().map(|[cwd, exe, pdb, command]| bald_pdb_linker::Environment {
+            cwd,
+            exe,
+            pdb,
+            command,
+        }),
     };
     // Without a mapped-output writer, the PDB is built in memory.
     let mut bytes = Vec::new();
@@ -514,19 +464,14 @@ pub fn pdb(
     // Patches and states are by object: the hidden objects have none.
     let patches = std::iter::repeat_with(Vec::new)
         .take(hidden)
-        .chain(
-            modules
-                .iter_mut()
-                .zip(&written.reference_bytes)
-                .map(|(module, &references)| {
-                    let mut patches = std::mem::take(&mut module.c13_patches);
-                    for patch in &mut patches {
-                        // Module streams end with C13 followed by the global-reference list.
-                        patch.c13 = module.c13.len() + references - patch.c13;
-                    }
-                    patches
-                }),
-        )
+        .chain(modules.iter_mut().zip(&written.reference_bytes).map(|(module, &references)| {
+            let mut patches = std::mem::take(&mut module.c13_patches);
+            for patch in &mut patches {
+                // Module streams end with C13 followed by the global-reference list.
+                patch.c13 = module.c13.len() + references - patch.c13;
+            }
+            patches
+        }))
         .collect();
     let mut states = written.incremental;
     if !states.is_empty() {
@@ -549,21 +494,10 @@ pub fn pdb(
     drop(modules);
     drop(contributions);
     phase("pe-pdb-free-inputs");
-    Ok(PdbOutput {
-        crcs,
-        bytes: output,
-        patches,
-        states,
-        uses,
-        warnings: written.warnings,
-    })
+    Ok(PdbOutput { crcs, bytes: output, patches, states, uses, warnings: written.warnings })
 }
 
-pub fn exported_symbols(
-    prepared: &Prepared<'_>,
-    symbols: &Symbols<'_>,
-    gnu: bool,
-) -> Vec<ExportSymbol> {
+pub fn exported_symbols(prepared: &Prepared<'_>, symbols: &Symbols<'_>, gnu: bool) -> Vec<ExportSymbol> {
     prepared
         .export_requests
         .iter()
@@ -574,17 +508,12 @@ pub fn exported_symbols(
             // MSVC-style link reports it undefined.
             let inferred_data = !gnu
                 && !request.forwarder
-                && symbols
-                    .definitions
-                    .get(request.target.as_slice())
-                    .is_some_and(|definition| {
-                        // Code is executable or flagged code; a function in
-                        // an executable section lacking CNT_CODE still needs
-                        // its thunk.
-                        prepared.outsecs[definition.out.index()].chars
-                            & (IMAGE_SCN_CNT_CODE | IMAGE_SCN_MEM_EXECUTE)
-                            == 0
-                    });
+                && symbols.definitions.get(request.target.as_slice()).is_some_and(|definition| {
+                    // Code is executable or flagged code; a function in
+                    // an executable section lacking CNT_CODE still needs
+                    // its thunk.
+                    prepared.outsecs[definition.out.index()].chars & (IMAGE_SCN_CNT_CODE | IMAGE_SCN_MEM_EXECUTE) == 0
+                });
             ExportSymbol {
                 name: request.name.clone(),
                 symbol: (!request.forwarder).then(|| request.target.clone()),
@@ -621,10 +550,7 @@ fn import_publics(
         let name = [b"__imp_".as_slice(), name.as_slice()].concat();
         (name, rva, false)
     });
-    let thunks = imports
-        .thunks
-        .iter()
-        .map(|(name, &rva)| (name.as_slice().to_vec(), rva, true));
+    let thunks = imports.thunks.iter().map(|(name, &rva)| (name.as_slice().to_vec(), rva, true));
     // lld-link's synthetic symbols of the delay-load code, which its PDB
     // lists as publics that are no functions.
     let delay = prepared.delay_layout.map(|layout| {
@@ -692,39 +618,27 @@ fn import_publics(
             continue;
         };
         let function = source.map_or_else(
-            || {
-                thunk_addresses
-                    .get_or_init(|| imports.thunks.values().copied().collect())
-                    .contains(&target.rva)
-            },
+            || thunk_addresses.get_or_init(|| imports.thunks.values().copied().collect()).contains(&target.rva),
             |(_, symbol)| bald_coff_types::is_function_type(symbol.sym_type),
         );
         publics.push((name.to_vec(), section, offset, function));
     }
-    publics.extend(
-        symbols
-            .definitions
-            .entries()
-            .filter_map(|(name, definition)| {
-                if definition.source().is_some() {
-                    return None;
-                }
-                let section = prepared.outsecs.get(definition.out.index())?;
-                let number = *section_numbers.get(definition.out.index())?;
-                if number == 0
-                    || definition.rva < section.rva
-                    || definition.rva - section.rva > section.size
-                {
-                    return None;
-                }
-                Some((
-                    name.to_vec(),
-                    number,
-                    (definition.rva - section.rva) as u32,
-                    section.chars & bald_coff_types::IMAGE_SCN_CNT_CODE != 0,
-                ))
-            }),
-    );
+    publics.extend(symbols.definitions.entries().filter_map(|(name, definition)| {
+        if definition.source().is_some() {
+            return None;
+        }
+        let section = prepared.outsecs.get(definition.out.index())?;
+        let number = *section_numbers.get(definition.out.index())?;
+        if number == 0 || definition.rva < section.rva || definition.rva - section.rva > section.size {
+            return None;
+        }
+        Some((
+            name.to_vec(),
+            number,
+            (definition.rva - section.rva) as u32,
+            section.chars & bald_coff_types::IMAGE_SCN_CNT_CODE != 0,
+        ))
+    }));
     publics.sort_unstable();
     publics.dedup_by(|a, b| a.0 == b.0);
     publics
@@ -745,11 +659,7 @@ pub fn tls(
     i386: bool,
     record: bool,
 ) -> Result<TlsMetadata> {
-    let (name, size): (&[u8], u64) = if i386 {
-        (b"__tls_used", 24)
-    } else {
-        (b"_tls_used", 40)
-    };
+    let (name, size): (&[u8], u64) = if i386 { (b"__tls_used", 24) } else { (b"_tls_used", 40) };
     let Some(definition) = symbols.definitions.get(name) else {
         return Ok(([0, 0], Vec::new()));
     };
@@ -813,13 +723,9 @@ pub fn set_tls_alignment(
                 .enumerate()
                 .filter(|(index, (placement, _))| {
                     let name = object.section_name_at(*index);
-                    !placement.dropped
-                        && !placement.folded
-                        && (name == b".tls" || name.starts_with(b".tls$"))
+                    !placement.dropped && !placement.folded && (name == b".tls" || name.starts_with(b".tls$"))
                 })
-                .map(|(_, (_, header))| {
-                    bald_coff_types::align_of_characteristics(header.characteristics)
-                })
+                .map(|(_, (_, header))| bald_coff_types::align_of_characteristics(header.characteristics))
                 .max()
                 .unwrap_or(0)
                 .min(8192);
@@ -841,11 +747,7 @@ pub fn set_tls_alignment(
     let Some(field) = file.get_mut(at..at + 4) else {
         return providers;
     };
-    let bits = if align == 0 {
-        0
-    } else {
-        (align.trailing_zeros() + 1) << 20
-    };
+    let bits = if align == 0 { 0 } else { (align.trailing_zeros() + 1) << 20 };
     let value = u32::from_le_bytes(field.try_into().unwrap());
     let value = (value & !bald_coff_types::IMAGE_SCN_ALIGN_MASK) | bits;
     field.copy_from_slice(&value.to_le_bytes());
@@ -863,11 +765,7 @@ pub fn write_delay_imports(
         return Ok(Vec::new());
     };
     // The helper is stdcall on x86: `___delayLoadHelper2@8`.
-    let helper_name: &[u8] = if prepared.i386 {
-        b"___delayLoadHelper2@8"
-    } else {
-        b"__delayLoadHelper2"
-    };
+    let helper_name: &[u8] = if prepared.i386 { b"___delayLoadHelper2@8" } else { b"__delayLoadHelper2" };
     let helper = bald_pe_resolve_target::resolve_name(
         helper_name,
         &bald_pe_resolve_target::RelocTargetContext {
@@ -884,26 +782,12 @@ pub fn write_delay_imports(
         },
         || None,
     )
-    .with_context(|| {
-        format!(
-            "undefined delay import helper {}",
-            String::from_utf8_lossy(helper_name)
-        )
-    })?;
-    let helper_rva = if helper.absolute {
-        helper.rva.wrapping_sub(image_base)
-    } else {
-        helper.rva
-    };
-    let rva = |id: bald_pe_write_types::OutputSectionId, offset| {
-        prepared.outsecs[id.index()].rva + offset
-    };
+    .with_context(|| format!("undefined delay import helper {}", String::from_utf8_lossy(helper_name)))?;
+    let helper_rva = if helper.absolute { helper.rva.wrapping_sub(image_base) } else { helper.rva };
+    let rva = |id: bald_pe_write_types::OutputSectionId, offset| prepared.outsecs[id.index()].rva + offset;
     let output = bald_pe_import::delay::write(
         &prepared.delay_plan,
-        (
-            rva(layout.data, 0),
-            rva(layout.writable, layout.writable_off),
-        ),
+        (rva(layout.data, 0), rva(layout.writable, layout.writable_off)),
         rva(layout.text, layout.text_off),
         rva(layout.xdata, layout.xdata_off),
         image_base,

@@ -19,29 +19,13 @@ fn main() {
         "root" => target(op),
         "num" => Expr::Num(42),
         "deep" => (0..count.min(256)).fold(leaf(), |a, _| Expr::Neg(Box::new(a))),
-        "binary" => (0..count.min(256)).fold(leaf(), |a, _| {
-            Expr::Bin(BinOp::Add, Box::new(a), Box::new(leaf()))
-        }),
-        "cond" => (0..count.min(128)).fold(leaf(), |a, _| {
-            Expr::Cond(
-                Box::new(Expr::Defined("other".into())),
-                Box::new(a),
-                Box::new(leaf()),
-            )
-        }),
+        "binary" => (0..count.min(256)).fold(leaf(), |a, _| Expr::Bin(BinOp::Add, Box::new(a), Box::new(leaf()))),
+        "cond" => (0..count.min(128))
+            .fold(leaf(), |a, _| Expr::Cond(Box::new(Expr::Defined("other".into())), Box::new(a), Box::new(leaf()))),
         _ => Expr::Chain(
             Box::new(if shape == "early" { target(op) } else { leaf() }),
             (1..count)
-                .map(|i| {
-                    (
-                        BinOp::Add,
-                        if shape == "late" && i + 1 == count {
-                            target(op)
-                        } else {
-                            leaf()
-                        },
-                    )
-                })
+                .map(|i| (BinOp::Add, if shape == "late" && i + 1 == count { target(op) } else { leaf() }))
                 .collect(),
         ),
     };
@@ -59,8 +43,5 @@ fn main() {
     for _ in 0..iterations {
         hits += usize::from(black_box(run()));
     }
-    println!(
-        "{{\"ns\":{},\"fingerprint\":{hits}}}",
-        start.elapsed().as_nanos()
-    );
+    println!("{{\"ns\":{},\"fingerprint\":{hits}}}", start.elapsed().as_nanos());
 }

@@ -52,11 +52,7 @@ pub fn align_of_characteristics(ch: u32) -> u64 {
         return 1;
     }
     let nibble = (ch & IMAGE_SCN_ALIGN_MASK) >> 20;
-    if nibble == 0 {
-        16
-    } else {
-        1u64 << (nibble - 1)
-    }
+    if nibble == 0 { 16 } else { 1u64 << (nibble - 1) }
 }
 
 /// GNU ld's (BFD's) default for a section without an alignment nibble is
@@ -230,9 +226,7 @@ impl<'a> RelocationTable<'a> {
     pub fn parse(data: &'a [u8], section: &SectionHeader) -> Result<Self, RelocationTableError> {
         let extended = section.characteristics & IMAGE_SCN_LNK_NRELOC_OVFL != 0;
         if extended && section.number_of_relocations != u16::MAX {
-            return Err(RelocationTableError::InvalidExtendedSentinel(
-                section.number_of_relocations,
-            ));
+            return Err(RelocationTableError::InvalidExtendedSentinel(section.number_of_relocations));
         }
         if section.number_of_relocations == 0 && !extended {
             return Ok(Self {
@@ -260,23 +254,15 @@ impl<'a> RelocationTable<'a> {
         };
         let records = FixedRecordTable::<RELOC_SIZE>::new(data, offset as usize, count as usize)
             .ok_or(RelocationTableError::OutOfBounds)?;
-        Ok(Self {
-            bytes: records.bytes(),
-            first_real,
-        })
+        Ok(Self { bytes: records.bytes(), first_real })
     }
 
     #[inline(always)]
     pub fn iter(self) -> impl ExactSizeIterator<Item = Reloc> + 'a {
-        self.bytes
-            .as_chunks::<RELOC_SIZE>()
-            .0
-            .iter()
-            .skip(self.first_real as usize)
-            .map(|bytes| {
-                let record = FixedRecord::new(bytes).expect("fixed-size relocation chunk");
-                RelocationRecord(record).decode()
-            })
+        self.bytes.as_chunks::<RELOC_SIZE>().0.iter().skip(self.first_real as usize).map(|bytes| {
+            let record = FixedRecord::new(bytes).expect("fixed-size relocation chunk");
+            RelocationRecord(record).decode()
+        })
     }
 }
 
@@ -288,9 +274,7 @@ impl SymbolRecord<'_> {
     pub fn decode(self) -> Symbol {
         let bytes = self.0.bytes();
         Symbol {
-            name_raw: [
-                bytes[0], bytes[1], bytes[2], bytes[3], bytes[4], bytes[5], bytes[6], bytes[7],
-            ],
+            name_raw: [bytes[0], bytes[1], bytes[2], bytes[3], bytes[4], bytes[5], bytes[6], bytes[7]],
             name_len: 0,
             value: self.0.u32_le::<8>(),
             section_number: match self.0.u16_le::<12>() {
@@ -335,12 +319,7 @@ impl Symbol {
     #[inline(always)]
     pub fn long_name_offset(&self) -> Option<usize> {
         (self.name_raw[..4] == [0; 4]).then(|| {
-            u32::from_le_bytes([
-                self.name_raw[4],
-                self.name_raw[5],
-                self.name_raw[6],
-                self.name_raw[7],
-            ]) as usize
+            u32::from_le_bytes([self.name_raw[4], self.name_raw[5], self.name_raw[6], self.name_raw[7]]) as usize
         })
     }
 

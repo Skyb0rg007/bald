@@ -18,10 +18,7 @@ impl<T> Default for Commands<T> {
 
 impl<T> From<Vec<T>> for Commands<T> {
     fn from(items: Vec<T>) -> Self {
-        Self {
-            items,
-            selection: OnceLock::new(),
-        }
+        Self { items, selection: OnceLock::new() }
     }
 }
 

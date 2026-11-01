@@ -185,15 +185,10 @@ const ORIGINAL: [(&str, u32); 180] = [
 #[test]
 fn packed_routines_match_every_original_name_and_opcode() {
     assert_eq!(super::ROUTINES.len(), ORIGINAL.len());
-    for (index, (&(start, len, opcode), &(name, original_opcode))) in
-        super::ROUTINES.iter().zip(&ORIGINAL).enumerate()
+    for (index, (&(start, len, opcode), &(name, original_opcode))) in super::ROUTINES.iter().zip(&ORIGINAL).enumerate()
     {
         let start = usize::from(start);
-        assert_eq!(
-            &super::NAMES[start..start + usize::from(len)],
-            name,
-            "entry {index}"
-        );
+        assert_eq!(&super::NAMES[start..start + usize::from(len)], name, "entry {index}");
         assert_eq!(opcode, original_opcode, "entry {index}");
     }
 }

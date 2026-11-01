@@ -27,11 +27,7 @@ fn stored_dir(path: &Path, base: &Base<'_>) -> String {
 }
 
 fn stored(path: &Path, base: &Base<'_>, _directory: bool) -> String {
-    let candidate = if path.is_absolute() {
-        path.to_owned()
-    } else {
-        base.cwd.join(path)
-    };
+    let candidate = if path.is_absolute() { path.to_owned() } else { base.cwd.join(path) };
     // Linker scripts retain lexical absolute paths, including symlinked parents.
     let absolute = candidate;
     let mut normalized = PathBuf::new();
@@ -42,17 +38,12 @@ fn stored(path: &Path, base: &Base<'_>, _directory: bool) -> String {
                 // Filesystem lookup clamps `..` at the root; do the same.
                 normalized.pop();
             }
-            Component::Prefix(_) | Component::RootDir | Component::Normal(_) => {
-                normalized.push(component.as_os_str())
-            }
+            Component::Prefix(_) | Component::RootDir | Component::Normal(_) => normalized.push(component.as_os_str()),
         }
     }
     let bytes = normalized.as_os_str().as_encoded_bytes();
     #[cfg(windows)]
-    let normalized_bytes: Vec<_> = bytes
-        .iter()
-        .map(|&b| if b == b'\\' { b'/' } else { b })
-        .collect();
+    let normalized_bytes: Vec<_> = bytes.iter().map(|&b| if b == b'\\' { b'/' } else { b }).collect();
     #[cfg(windows)]
     let bytes = normalized_bytes.as_slice();
     let start = bytes.iter().take_while(|&&b| b == b'/').count();
@@ -124,22 +115,16 @@ pub fn write(
     let cs_generate = argv.iter().any(|arg| {
         matches!(
             *arg,
-            "--lto-cs-profile-generate"
-                | "--plugin-opt=cs-profile-generate"
-                | "-plugin-opt=cs-profile-generate"
+            "--lto-cs-profile-generate" | "--plugin-opt=cs-profile-generate" | "-plugin-opt=cs-profile-generate"
         )
     });
     for (i, arg) in argv.iter().enumerate() {
         if *arg == "-filelist"
             && let Some(spec) = argv.get(i + 1)
         {
-            let entries = bald_args_macho::read_filelist(spec)
-                .with_context(|| format!("-filelist {spec}"))?;
-            let list = if Path::new(spec).is_file() {
-                *spec
-            } else {
-                spec.rsplit_once(',').map_or(*spec, |(path, _)| path)
-            };
+            let entries = bald_args_macho::read_filelist(spec).with_context(|| format!("-filelist {spec}"))?;
+            let list =
+                if Path::new(spec).is_file() { *spec } else { spec.rsplit_once(',').map_or(*spec, |(path, _)| path) };
             files.push(list.into());
             filelists.insert(*spec, entries);
         }
@@ -155,8 +140,7 @@ pub fn write(
             });
         if let Some(value) = value
             && !(cs_generate
-                && (arg.starts_with("--lto-cs-profile-file")
-                    || arg.starts_with("--plugin-opt=cs-profile-path=")))
+                && (arg.starts_with("--lto-cs-profile-file") || arg.starts_with("--plugin-opt=cs-profile-path=")))
         {
             files.push(bald_input_file_name::path(value).into_owned());
         }
@@ -164,14 +148,9 @@ pub fn write(
             && let Some((flag, value)) = arg.split_once(':')
             && ["natvis", "manifestinput", "stub", "order", "sectionlayout"]
                 .iter()
-                .any(|name| {
-                    flag.trim_start_matches(['/', '-'])
-                        .eq_ignore_ascii_case(name)
-                })
+                .any(|name| flag.trim_start_matches(['/', '-']).eq_ignore_ascii_case(name))
         {
-            files.push(
-                bald_input_file_name::path(value.strip_prefix('@').unwrap_or(value)).into_owned(),
-            );
+            files.push(bald_input_file_name::path(value.strip_prefix('@').unwrap_or(value)).into_owned());
         }
     }
     let mut seen = rustc_hash::FxHashSet::default();
@@ -181,19 +160,9 @@ pub fn write(
     // avoiding a syscall per input, this prevents a relative command line
     // from being interpreted against different directories if process state
     // changes while the archive is assembled.
-    let base = Base {
-        cwd: std::env::current_dir().context("cannot resolve paths for --reproduce")?,
-        _chroot: chroot,
-    };
-    let rewritten: rustc_hash::FxHashMap<String, String> = files
-        .iter()
-        .map(|f| {
-            (
-                bald_input_file_name::of_path(f).into_owned(),
-                stored_path(f, &base),
-            )
-        })
-        .collect();
+    let base = Base { cwd: std::env::current_dir().context("cannot resolve paths for --reproduce")?, _chroot: chroot };
+    let rewritten: rustc_hash::FxHashMap<String, String> =
+        files.iter().map(|f| (bald_input_file_name::of_path(f).into_owned(), stored_path(f, &base))).collect();
 
     // The command line, with every path that names one of those files
     // pointed at the copy in the tar. A `-L` directory is rewritten the same
@@ -205,10 +174,8 @@ pub fn write(
     // Binary-input symbol names depend on the original spelling, not on the
     // relocated lookup path. Exact escaped remaps preserve that spelling even
     // for relative paths containing `..`, glob metacharacters or equals signs.
-    let binary_names: rustc_hash::FxHashSet<_> =
-        binary_inputs.iter().map(|(name, _)| *name).collect();
-    let mut binary_copies: rustc_hash::FxHashMap<&Path, Vec<String>> =
-        rustc_hash::FxHashMap::default();
+    let binary_names: rustc_hash::FxHashSet<_> = binary_inputs.iter().map(|(name, _)| *name).collect();
+    let mut binary_copies: rustc_hash::FxHashMap<&Path, Vec<String>> = rustc_hash::FxHashMap::default();
     let stored_names: rustc_hash::FxHashSet<_> = rewritten.values().map(String::as_str).collect();
     for (index, (name, source)) in binary_inputs.iter().enumerate() {
         let mut copy = format!(".bald-binary-inputs/{index}");
@@ -223,10 +190,7 @@ pub fn write(
             pattern.push(c);
         }
         response.push(format!("--remap-inputs={pattern}={copy}"));
-        binary_copies
-            .entry(source.as_path())
-            .or_default()
-            .push(copy);
+        binary_copies.entry(source.as_path()).or_default().push(copy);
     }
     let mut name_only = false;
     // GNU `-R FILE`, unlike `-R DIR`, is --just-symbols: a file the link
@@ -234,11 +198,7 @@ pub fn write(
     let mut just_symbols_value = false;
     // Use the selected frontend even when PE's output name was defaulted.
     let windows = cfg!(windows) || pe;
-    if pe
-        && !argv
-            .iter()
-            .any(|arg| bald_response::names_lld_link_output(arg.as_bytes()))
-    {
+    if pe && !argv.iter().any(|arg| bald_response::names_lld_link_output(arg.as_bytes())) {
         response.push(format!("/out:{}", file_name(&output.to_string_lossy())));
     }
     let mut skip_value = false;
@@ -252,15 +212,9 @@ pub fn write(
         }
         if let Some((kind, value)) = native.path_option(arg).map_err(anyhow::Error::msg)? {
             match kind {
-                bald_native_argv::PathOption::OsoPrefix => {
-                    response.extend(["-oso_prefix".to_owned(), value])
-                }
-                bald_native_argv::PathOption::Rpath => {
-                    response.extend(["--rpath".to_owned(), value])
-                }
-                bald_native_argv::PathOption::RpathLink => {
-                    response.extend(["--rpath-link".to_owned(), value])
-                }
+                bald_native_argv::PathOption::OsoPrefix => response.extend(["-oso_prefix".to_owned(), value]),
+                bald_native_argv::PathOption::Rpath => response.extend(["--rpath".to_owned(), value]),
+                bald_native_argv::PathOption::RpathLink => response.extend(["--rpath-link".to_owned(), value]),
                 bald_native_argv::PathOption::DefaultLibrary => {
                     let path = rewritten.get(&value).unwrap_or(&value);
                     response.push(format!("/defaultlib:{path}"));
@@ -358,10 +312,7 @@ pub fn write(
         }
         // The archive holds every file at its logical path, so the replay
         // needs no root, and must not write another archive of itself.
-        if matches!(*arg, "--repro" | "-repro")
-            || arg.starts_with("--chroot=")
-            || arg.starts_with("-chroot=")
-        {
+        if matches!(*arg, "--repro" | "-repro") || arg.starts_with("--chroot=") || arg.starts_with("-chroot=") {
             continue;
         }
         if matches!(*arg, "--chroot" | "-chroot") {
@@ -387,15 +338,9 @@ pub fn write(
         } else if let Some((flag, dir)) = arg.split_once('=')
             && matches!(flag, "--sysroot" | "-sysroot")
         {
-            format!(
-                "{flag}={}",
-                stored_dir(bald_input_file_name::path(dir).as_ref(), &base)
-            )
+            format!("{flag}={}", stored_dir(bald_input_file_name::path(dir).as_ref(), &base))
         } else if let Some((flag, value)) = arg.rsplit_once('=')
-            && matches!(
-                flag,
-                "--plugin-opt=sample-profile" | "--plugin-opt=cs-profile-path"
-            )
+            && matches!(flag, "--plugin-opt=sample-profile" | "--plugin-opt=cs-profile-path")
             && let Some(path) = rewritten.get(value)
         {
             format!("{flag}={path}")
@@ -422,17 +367,12 @@ pub fn write(
             // lld-link joins every value with a colon: `/def:x.def`.
             if names_a_pe_report(flag) {
                 format!("{flag}:{}", file_name(value))
-            } else if flag.eq_ignore_ascii_case("/libpath") || flag.eq_ignore_ascii_case("-libpath")
-            {
-                format!(
-                    "{flag}:{}",
-                    stored_dir(bald_input_file_name::path(value).as_ref(), &base)
-                )
+            } else if flag.eq_ignore_ascii_case("/libpath") || flag.eq_ignore_ascii_case("-libpath") {
+                format!("{flag}:{}", stored_dir(bald_input_file_name::path(value).as_ref(), &base))
             } else if value.starts_with('@')
-                && ["order", "sectionlayout"].iter().any(|name| {
-                    flag.trim_start_matches(['/', '-'])
-                        .eq_ignore_ascii_case(name)
-                })
+                && ["order", "sectionlayout"]
+                    .iter()
+                    .any(|name| flag.trim_start_matches(['/', '-']).eq_ignore_ascii_case(name))
                 && let Some(replacement) = rewritten.get(&value[1..])
             {
                 format!("{flag}:@{replacement}")
@@ -457,17 +397,14 @@ pub fn write(
             "-rpath-link" | "--rpath-link" => tokens.next().map(|v| stored_search_path(&v, &base)),
             "-dylib_file" => tokens.next().map(|v| {
                 if let Some((install, path)) = v.split_once(':') {
-                    format!(
-                        "{install}:{}",
-                        rewritten.get(path).map_or(path, String::as_str)
-                    )
+                    format!("{install}:{}", rewritten.get(path).map_or(path, String::as_str))
                 } else {
                     v
                 }
             }),
-            "--sysroot" | "-sysroot" => tokens
-                .next()
-                .map(|v| stored_dir(bald_input_file_name::path(&v).as_ref(), &base)),
+            "--sysroot" | "-sysroot" => {
+                tokens.next().map(|v| stored_dir(bald_input_file_name::path(&v).as_ref(), &base))
+            }
             "-L" | "--library-path" => tokens.next().map(|v| stored_library_dir(&v, &base)),
             _ => None,
         };
@@ -490,14 +427,7 @@ pub fn write(
                 continue;
             }
             if windows {
-                response_bytes.extend(std::iter::repeat_n(
-                    b'\\',
-                    if byte == b'"' {
-                        slashes * 2 + 1
-                    } else {
-                        slashes
-                    },
-                ));
+                response_bytes.extend(std::iter::repeat_n(b'\\', if byte == b'"' { slashes * 2 + 1 } else { slashes }));
                 slashes = 0;
             } else if matches!(byte, b'\\' | b'"') {
                 response_bytes.push(b'\\');
@@ -509,17 +439,11 @@ pub fn write(
     }
     let mut tar = Vec::new();
     tar_append(&mut tar, &format!("{stem}/response.txt"), &response_bytes);
-    tar_append(
-        &mut tar,
-        &format!("{stem}/version.txt"),
-        format!("bald {version}\n").as_bytes(),
-    );
+    tar_append(&mut tar, &format!("{stem}/version.txt"), format!("bald {version}\n").as_bytes());
     // Read in parallel, then append in order into one allocation: a big
     // link's inputs are hundreds of megabytes.
-    let contents: Vec<std::io::Result<Vec<u8>>> = files
-        .par_iter()
-        .map(|file| std::fs::read(bald_chroot::resolve(chroot, file)))
-        .collect();
+    let contents: Vec<std::io::Result<Vec<u8>>> =
+        files.par_iter().map(|file| std::fs::read(bald_chroot::resolve(chroot, file))).collect();
     let members = contents.iter().flatten().map(|data| data.len() + 3 * 512);
     tar.reserve(members.sum::<usize>() + 1024);
     for (file, data) in files.iter().zip(contents) {
@@ -532,11 +456,7 @@ pub fn write(
                 continue;
             }
         };
-        tar_append(
-            &mut tar,
-            &format!("{stem}/{}", stored_path(file, &base)),
-            &data,
-        );
+        tar_append(&mut tar, &format!("{stem}/{}", stored_path(file, &base)), &data);
         // Reuse the same read for the spelling-preserving alias: large binary
         // inputs must not incur another allocation and filesystem read.
         if let Some(copies) = binary_copies.get(file.as_path()) {
@@ -575,26 +495,14 @@ fn names_a_report(flag: &str) -> bool {
 
 fn names_a_pe_report(flag: &str) -> bool {
     let flag = flag.strip_prefix(['/', '-']).unwrap_or(flag);
-    [
-        "out",
-        "pdb",
-        "implib",
-        "map",
-        "lldmap",
-        "manifestfile",
-        "thinlto-index-only",
-        "lto-obj-path",
-    ]
-    .iter()
-    .any(|name| flag.eq_ignore_ascii_case(name))
+    ["out", "pdb", "implib", "map", "lldmap", "manifestfile", "thinlto-index-only", "lto-obj-path"]
+        .iter()
+        .any(|name| flag.eq_ignore_ascii_case(name))
 }
 
 /// `path` without its directories, as LLVM's `path::filename` gives it.
 fn file_name(path: &str) -> &str {
-    Path::new(path)
-        .file_name()
-        .and_then(|name| name.to_str())
-        .unwrap_or(path)
+    Path::new(path).file_name().and_then(|name| name.to_str()).unwrap_or(path)
 }
 
 /// One ustar member. Names too long for the 100-byte field use the ustar
@@ -688,11 +596,9 @@ fn lld_link_reproduce(arg: &str) -> bool {
     let Some(option) = arg.strip_prefix(['/', '-']) else {
         return false;
     };
-    ["reproduce:", "linkrepro:"].iter().any(|name| {
-        option
-            .get(..name.len())
-            .is_some_and(|prefix| prefix.eq_ignore_ascii_case(name))
-    })
+    ["reproduce:", "linkrepro:"]
+        .iter()
+        .any(|name| option.get(..name.len()).is_some_and(|prefix| prefix.eq_ignore_ascii_case(name)))
 }
 
 #[cfg(test)]
@@ -701,10 +607,7 @@ mod tests {
 
     #[test]
     fn stored_paths_are_absolute_relative_and_traversal_free() {
-        let cwd = Base {
-            cwd: std::env::current_dir().unwrap().join("build/work"),
-            _chroot: None,
-        };
+        let cwd = Base { cwd: std::env::current_dir().unwrap().join("build/work"), _chroot: None };
         let stored = stored_path(Path::new("../lib/./object.o"), &cwd);
         assert!(stored.ends_with("build/lib/object.o"), "{stored}");
         assert!(!stored.split('/').any(|component| component == ".."));
@@ -712,10 +615,7 @@ mod tests {
 
     #[test]
     fn stored_paths_do_not_require_the_input_to_exist() {
-        let cwd = Base {
-            cwd: std::env::current_dir().unwrap(),
-            _chroot: None,
-        };
+        let cwd = Base { cwd: std::env::current_dir().unwrap(), _chroot: None };
         let stored = stored_path(Path::new("missing/../gone.o"), &cwd);
         assert!(stored.ends_with("gone.o"), "{stored}");
     }
@@ -731,16 +631,10 @@ mod tests {
         std::fs::write(root.join("real/libfoo.a.1"), b"!<arch>\n").unwrap();
         std::os::unix::fs::symlink("libfoo.a.1", root.join("real/libfoo.a")).unwrap();
         std::os::unix::fs::symlink("real", root.join("lib")).unwrap();
-        let base = Base {
-            cwd: root.clone(),
-            _chroot: None,
-        };
+        let base = Base { cwd: root.clone(), _chroot: None };
         let dir = stored_dir(Path::new("lib"), &base);
         assert!(dir.ends_with("/lib"), "{dir}");
-        assert_eq!(
-            stored_path(Path::new("lib/libfoo.a"), &base),
-            format!("{dir}/libfoo.a")
-        );
+        assert_eq!(stored_path(Path::new("lib/libfoo.a"), &base), format!("{dir}/libfoo.a"));
         std::fs::remove_dir_all(&root).unwrap();
     }
 

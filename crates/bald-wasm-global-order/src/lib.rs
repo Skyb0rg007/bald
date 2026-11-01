@@ -7,15 +7,8 @@ use hashbrown::HashMap;
 
 /// Keep the existing order when possible, otherwise emit dependencies first.
 /// An explicit stack bounds host stack usage even for long initializer chains.
-pub fn order(
-    objects: &[Object<'_>],
-    globals: &mut Vec<Ref>,
-    resolve: impl Fn(Ref) -> Ref,
-) -> Result<()> {
-    if !globals
-        .iter()
-        .any(|&(oi, gi)| objects[oi].global_refs[gi].iter().any(|r| r.kind == 2))
-    {
+pub fn order(objects: &[Object<'_>], globals: &mut Vec<Ref>, resolve: impl Fn(Ref) -> Ref) -> Result<()> {
+    if !globals.iter().any(|&(oi, gi)| objects[oi].global_refs[gi].iter().any(|r| r.kind == 2)) {
         return Ok(());
     }
     let positions: HashMap<_, _> = globals.iter().enumerate().map(|(i, &r)| (r, i)).collect();
@@ -33,15 +26,8 @@ pub fn order(
             if symbol.kind != 2 || symbol.undefined() {
                 return Ok(());
             }
-            let key = (
-                target.0,
-                symbol.index as usize - objects[target.0].globals.len(),
-            );
-            dependencies.push(
-                *positions
-                    .get(&key)
-                    .context("global initializer references a discarded global")?,
-            );
+            let key = (target.0, symbol.index as usize - objects[target.0].globals.len());
+            dependencies.push(*positions.get(&key).context("global initializer references a discarded global")?);
             Ok(())
         };
         let references = &object.global_refs[gi];
@@ -70,11 +56,7 @@ pub fn order(
         }
         starts.push(dependencies.len());
     }
-    if starts
-        .windows(2)
-        .enumerate()
-        .all(|(i, range)| dependencies[range[0]..range[1]].iter().all(|&d| d < i))
-    {
+    if starts.windows(2).enumerate().all(|(i, range)| dependencies[range[0]..range[1]].iter().all(|&d| d < i)) {
         return Ok(());
     }
     let mut state = vec![0u8; globals.len()];
@@ -89,11 +71,7 @@ pub fn order(
         while let Some(&mut (node, ref mut next)) = stack.last_mut() {
             if let Some(&dependency) = dependencies[starts[node]..starts[node + 1]].get(*next) {
                 *next += 1;
-                ensure!(
-                    state[dependency] != 1,
-                    "cyclic global initializer in {}",
-                    objects[globals[dependency].0].name
-                );
+                ensure!(state[dependency] != 1, "cyclic global initializer in {}", objects[globals[dependency].0].name);
                 if state[dependency] == 0 {
                     state[dependency] = 1;
                     stack.push((dependency, 0));
@@ -111,15 +89,8 @@ pub fn order(
 
 // Keep cursor state out of the small/unordered search's register allocation.
 #[inline(never)]
-fn ordered_dependencies(
-    object: &Object<'_>,
-    global: usize,
-    mut add: impl FnMut(usize) -> Result<()>,
-) -> Result<()> {
-    let mut remaining = object
-        .relocs(&object.defined_globals[global])
-        .iter()
-        .peekable();
+fn ordered_dependencies(object: &Object<'_>, global: usize, mut add: impl FnMut(usize) -> Result<()>) -> Result<()> {
+    let mut remaining = object.relocs(&object.defined_globals[global]).iter().peekable();
     for reference in object.global_refs[global].iter().filter(|r| r.kind == 2) {
         while remaining.peek().is_some_and(|r| r.offset < reference.start) {
             remaining.next();

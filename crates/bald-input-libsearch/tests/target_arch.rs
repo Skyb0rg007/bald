@@ -17,11 +17,7 @@ fn existing_header_probe_retains_class_endian_and_machine_for_defaults() {
         header[4] = class;
         header[5] = endian;
         let encode = |value: u16| {
-            if endian == 1 {
-                value.to_le_bytes()
-            } else {
-                value.to_be_bytes()
-            }
+            if endian == 1 { value.to_le_bytes() } else { value.to_be_bytes() }
         };
         header[16..18].copy_from_slice(&encode(1));
         header[18..20].copy_from_slice(&encode(machine));
@@ -49,12 +45,8 @@ fn lld_selects_first_library_without_gnu_architecture_skipping() {
     let target = Target::of(&std::fs::read(dirs[1].join("libfoo.so")).unwrap()).unwrap();
     let storage = LinkStorage::new();
     for lld in [false, true] {
-        let context =
-            InputContext::new(&storage, Default::default(), false, false, None).with_lld(lld);
+        let context = InputContext::new(&storage, Default::default(), false, false, None).with_lld(lld);
         let search = LibrarySearch::new(&dirs).with_target(Some(target));
-        assert_eq!(
-            search.find(&context, "foo", false).unwrap(),
-            dirs[usize::from(!lld)].join("libfoo.so")
-        );
+        assert_eq!(search.find(&context, "foo", false).unwrap(), dirs[usize::from(!lld)].join("libfoo.so"));
     }
 }

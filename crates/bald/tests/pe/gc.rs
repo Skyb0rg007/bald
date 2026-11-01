@@ -1,21 +1,16 @@
 //! PE COMDAT reachability and its interaction with debug/import metadata.
 use bald_test_support_lld::{Flavor, reference_lld};
 use bald_test_support_pe::pe::{
-    P, assert_windows_exit, bald, bald_as_lld_link, has, lld_link, readobj, run, run_err, stderr,
-    tools,
+    P, assert_windows_exit, bald, bald_as_lld_link, has, lld_link, readobj, run, run_err, stderr, tools,
 };
 use std::{fs, path::Path, process::Command};
 
 fn link(t: &P, output: &str, objects: &[&Path], flags: &[&str]) {
-    run(bald("mainCRTStartup", &t.path(output))
-        .args(flags)
-        .args(objects));
+    run(bald("mainCRTStartup", &t.path(output)).args(flags).args(objects));
 }
 
 fn pdb_symbols(pdb: &Path) -> String {
-    run(Command::new("llvm-pdbutil")
-        .args(["dump", "-publics", "-globals", "-symbols"])
-        .arg(pdb))
+    run(Command::new("llvm-pdbutil").args(["dump", "-publics", "-globals", "-symbols"]).arg(pdb))
 }
 
 fn assert_only_live_function(dump: &str) {
@@ -39,29 +34,12 @@ int mainCRTStartup(void) { return live_function(41); }
 ", &["-O0", "-ffunction-sections", "-fdata-sections", "-g", "-gcodeview"]);
     link(&t, "all.exe", &[&obj], &["--no-gc-sections"]);
     let pdb = t.path("gc.pdb");
-    link(
-        &t,
-        "gc.exe",
-        &[&obj],
-        &["--gc-sections", "--pdb", pdb.to_str().unwrap()],
-    );
-    assert!(
-        fs::metadata(t.path("all.exe")).unwrap().len()
-            > fs::metadata(t.path("gc.exe")).unwrap().len() + 60_000
-    );
+    link(&t, "gc.exe", &[&obj], &["--gc-sections", "--pdb", pdb.to_str().unwrap()]);
+    assert!(fs::metadata(t.path("all.exe")).unwrap().len() > fs::metadata(t.path("gc.exe")).unwrap().len() + 60_000);
     assert_only_live_function(&pdb_symbols(&pdb));
-    run(lld_link("mainCRTStartup", &t.path("lld.exe"))
-        .args(["/opt:ref", "/opt:noicf"])
-        .arg(&obj));
-    let unwind_count = |path: &Path| {
-        readobj(&["--unwind"], path)
-            .matches("RuntimeFunction {")
-            .count()
-    };
-    assert_eq!(
-        unwind_count(&t.path("gc.exe")),
-        unwind_count(&t.path("all.exe"))
-    );
+    run(lld_link("mainCRTStartup", &t.path("lld.exe")).args(["/opt:ref", "/opt:noicf"]).arg(&obj));
+    let unwind_count = |path: &Path| readobj(&["--unwind"], path).matches("RuntimeFunction {").count();
+    assert_eq!(unwind_count(&t.path("gc.exe")), unwind_count(&t.path("all.exe")));
     if cfg!(windows) && Command::new("cl").arg("/?").output().is_ok() {
         let msvc = t.path("msvc.obj");
         run(Command::new("cl")
@@ -69,12 +47,7 @@ int mainCRTStartup(void) { return live_function(41); }
             .arg(format!("/Fo{}", msvc.display()))
             .arg(t.path("gc.c")));
         let pdb = t.path("msvc.pdb");
-        link(
-            &t,
-            "msvc.exe",
-            &[&msvc],
-            &["/OPT:REF,NOICF", "--pdb", pdb.to_str().unwrap()],
-        );
+        link(&t, "msvc.exe", &[&msvc], &["/OPT:REF,NOICF", "--pdb", pdb.to_str().unwrap()]);
         assert_only_live_function(&pdb_symbols(&pdb));
         assert_windows_exit(&t.path("msvc.exe"), 42);
     }
@@ -108,17 +81,9 @@ int mainCRTStartup(void) { return missing(); }
         &t,
         "roots.exe",
         &[&obj],
-        &[
-            "--gc-sections",
-            "--export",
-            "renamed=aliased_export",
-            "--pdb",
-            pdb.to_str().unwrap(),
-        ],
+        &["--gc-sections", "--export", "renamed=aliased_export", "--pdb", pdb.to_str().unwrap()],
     );
-    let dump = run(Command::new("llvm-pdbutil")
-        .args(["dump", "-publics"])
-        .arg(pdb));
+    let dump = run(Command::new("llvm-pdbutil").args(["dump", "-publics"]).arg(pdb));
     for name in ["forced", "exported", "aliased_export", "fallback"] {
         assert!(dump.contains(name), "missing {name}: {dump}");
     }
@@ -143,11 +108,7 @@ int mainCRTStartup(void) { return 42; }
         &["-O0", "-ffunction-sections"],
     );
     link(&t, "dead.exe", &[&obj], &["--gc-sections"]);
-    let error = run_err(
-        bald("mainCRTStartup", &t.path("all.exe"))
-            .arg("--no-gc-sections")
-            .arg(&obj),
-    );
+    let error = run_err(bald("mainCRTStartup", &t.path("all.exe")).arg("--no-gc-sections").arg(&obj));
     assert!(error.contains("unavailable"));
 }
 
@@ -158,28 +119,12 @@ fn gc_keeps_strong_comdat_data_that_overrides_an_earlier_common() {
         return;
     }
     let t = P::new();
-    let common = t.cc_flags(
-        "x86_64-pc-windows-msvc",
-        "common.c",
-        "int shared;",
-        &["-fcommon"],
-    );
-    let strong = t.cc_flags(
-        "x86_64-pc-windows-msvc",
-        "strong.c",
-        "int shared = 42;",
-        &["-fdata-sections"],
-    );
-    let entry = t.cc(
-        "entry.c",
-        "extern int shared; int mainCRTStartup(void) { return shared; }",
-    );
+    let common = t.cc_flags("x86_64-pc-windows-msvc", "common.c", "int shared;", &["-fcommon"]);
+    let strong = t.cc_flags("x86_64-pc-windows-msvc", "strong.c", "int shared = 42;", &["-fdata-sections"]);
+    let entry = t.cc("entry.c", "extern int shared; int mainCRTStartup(void) { return shared; }");
     link(&t, "common.exe", &[&common, &strong, &entry], &["/OPT:REF"]);
     let sections = readobj(&["--sections"], &t.path("common.exe"));
-    assert!(
-        sections.contains("Name: .data"),
-        "strong definition was replaced by an uninitialized common: {sections}"
-    );
+    assert!(sections.contains("Name: .data"), "strong definition was replaced by an uninitialized common: {sections}");
     assert_windows_exit(&t.path("common.exe"), 42);
 }
 
@@ -234,24 +179,13 @@ fn collected_comdat_still_duplicates_a_regular_definition() {
         "__declspec(selectany) int value = 1;\n\
          int value_of(void);\nint mainCRTStartup(void) { return value_of(); }\n",
     );
-    let regular = t.cc(
-        "regular.c",
-        "int value = 2;\nint value_of(void) { return value; }\n",
-    );
+    let regular = t.cc("regular.c", "int value = 2;\nint value_of(void) { return value; }\n");
     for objects in [[&regular, &comdat], [&comdat, &regular]] {
         for gc in ["--gc-sections", "--no-gc-sections"] {
-            let error = run_err(
-                bald("mainCRTStartup", &t.path("dup.exe"))
-                    .arg(gc)
-                    .args(objects),
-            );
+            let error = run_err(bald("mainCRTStartup", &t.path("dup.exe")).arg(gc).args(objects));
             assert!(error.contains("duplicate symbol `value`"), "{gc}: {error}");
         }
-        run_err(
-            lld_link("mainCRTStartup", &t.path("lld.exe"))
-                .arg("/opt:ref")
-                .args(objects),
-        );
+        run_err(lld_link("mainCRTStartup", &t.path("lld.exe")).arg("/opt:ref").args(objects));
     }
 }
 
@@ -380,14 +314,9 @@ fn collected_comdat_references_resolve_to_collected_definitions() {
     let local_import = t.assemble(
         "im.s",
         triple,
-        &(dead("call *__imp_foo(%rip)")
-            + ".section .text,\"xr\",one_only,foo\n.globl foo\nfoo: ret\n"),
+        &(dead("call *__imp_foo(%rip)") + ".section .text,\"xr\",one_only,foo\n.globl foo\nfoo: ret\n"),
     );
-    for inputs in [
-        vec![&weak_user, &weak],
-        vec![&alternate],
-        vec![&local_import],
-    ] {
+    for inputs in [vec![&weak_user, &weak], vec![&alternate], vec![&local_import]] {
         let output = bald_as_lld_link(t.dir.path())
             .args(["/entry:start", "/subsystem:console", "/opt:ref"])
             .arg(format!("/out:{}", t.path("c.exe").display()))

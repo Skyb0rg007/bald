@@ -20,19 +20,11 @@ fn take(state: &mut State, name: &[u8], len: u64, align: u64) -> Result<(usize, 
         .outputs
         .iter()
         .position(|o| o.name == name && o.reserve.1 != 0)
-        .ok_or_else(|| {
-            format!(
-                "{} has no reserve for new imports",
-                String::from_utf8_lossy(name)
-            )
-        })?;
+        .ok_or_else(|| format!("{} has no reserve for new imports", String::from_utf8_lossy(name)))?;
     let o = &mut state.outputs[out];
     let at = o.cursor.next_multiple_of(align);
     if at + len > o.reserve.1 {
-        return Err(format!(
-            "the reserve of {} is full",
-            String::from_utf8_lossy(name)
-        ));
+        return Err(format!("the reserve of {} is full", String::from_utf8_lossy(name)));
     }
     o.cursor = at + len;
     Ok((out, at))
@@ -63,21 +55,11 @@ pub fn bind(
     let pseudo = std::cell::OnceCell::new();
     for &key in auto_requests.iter() {
         let view = pseudo
-            .get_or_init(|| {
-                state
-                    .pseudo
-                    .as_deref()
-                    .and_then(bald_pe_incr_pseudo_state::View::parse)
-            })
+            .get_or_init(|| state.pseudo.as_deref().and_then(bald_pe_incr_pseudo_state::View::parse))
             .as_ref()
             .ok_or("an auto-import request has no provenance")?;
-        let alias = view
-            .aliases()
-            .get(key)
-            .ok_or("an auto-import request has no declaration")?;
-        let name = view
-            .provider_name(alias.import)
-            .ok_or("an auto-import request has no canonical IAT spelling")?;
+        let alias = view.aliases().get(key).ok_or("an auto-import request has no declaration")?;
+        let name = view.provider_name(alias.import).ok_or("an auto-import request has no canonical IAT spelling")?;
         if state.resolve_key(alias.import).is_none() {
             let names = &state.importable.names;
             let at = names
@@ -108,31 +90,22 @@ pub fn bind(
                 let names = &state.importable.names;
                 if let Ok(at) = names.binary_search_by_key(&name_key(name), |entry| entry.0) {
                     wanted.push((name.to_vec(), names[at].1));
-                } else if let Some(view) = pseudo.get_or_init(|| {
-                    state
-                        .pseudo
-                        .as_deref()
-                        .and_then(bald_pe_incr_pseudo_state::View::parse)
-                }) && view.aliases().get(name_key(name)).is_some_and(|alias| {
-                    view.aliases()
-                        .get(alias.base)
-                        .is_some_and(|base| base.owned || state.resolve_key(base.source).is_none())
-                }) {
+                } else if let Some(view) =
+                    pseudo.get_or_init(|| state.pseudo.as_deref().and_then(bald_pe_incr_pseudo_state::View::parse))
+                    && view.aliases().get(name_key(name)).is_some_and(|alias| {
+                        view.aliases()
+                            .get(alias.base)
+                            .is_some_and(|base| base.owned || state.resolve_key(base.source).is_none())
+                    })
+                {
                     let key = name_key(name);
                     if !auto_requests.contains(&key) {
                         auto_requests.push(key);
                     }
-                    let alias = view
-                        .aliases()
-                        .get(key)
-                        .ok_or("missing auto-import declaration")?;
-                    let slot = view
-                        .provider_name(alias.import)
-                        .ok_or("missing canonical auto-import spelling")?
-                        .to_vec();
-                    if state.resolve(&slot).is_some()
-                        || wanted.iter().any(|(name, _)| *name == slot)
-                    {
+                    let alias = view.aliases().get(key).ok_or("missing auto-import declaration")?;
+                    let slot =
+                        view.provider_name(alias.import).ok_or("missing canonical auto-import spelling")?.to_vec();
+                    if state.resolve(&slot).is_some() || wanted.iter().any(|(name, _)| *name == slot) {
                         continue;
                     }
                     if let Ok(at) = names.binary_search_by_key(&name_key(&slot), |entry| entry.0) {
@@ -148,18 +121,11 @@ pub fn bind(
     let mut bound = Vec::new();
     let mut updated = None;
     if wanted.is_empty() {
-        return Ok(Bound {
-            imports: bound,
-            headers: updated,
-        });
+        return Ok(Bound { imports: bound, headers: updated });
     }
     // Address slots: the image's own where it has one, else new ones.
     let slot_name = |name: &[u8], entry: u32| {
-        if entry & 1 == 0 {
-            name.to_vec()
-        } else {
-            [b"__imp_".as_slice(), name].concat()
-        }
+        if entry & 1 == 0 { name.to_vec() } else { [b"__imp_".as_slice(), name].concat() }
     };
     let mut added: Vec<(u32, Vec<u8>)> = Vec::new();
     for (name, entry) in &wanted {
@@ -171,16 +137,12 @@ pub fn bind(
     if !added.is_empty() {
         let (rva, size) = crate::retire::directory(image, headers)?;
         let existing = match headers.file_offset(u64::from(rva)) {
-            Some(at) if size != 0 => image
-                .read(at as usize, size as usize)
-                .ok_or("the import directory is outside the image")?
-                .to_vec(),
+            Some(at) if size != 0 => {
+                image.read(at as usize, size as usize).ok_or("the import directory is outside the image")?.to_vec()
+            }
             _ => Vec::new(),
         };
-        let owned: Vec<_> = added
-            .iter()
-            .map(|(spec, _)| state.importable.specs[*spec as usize].clone())
-            .collect();
+        let owned: Vec<_> = added.iter().map(|(spec, _)| state.importable.specs[*spec as usize].clone()).collect();
         let specs: Vec<imports::Added<'_>> = owned
             .iter()
             .map(|spec| imports::Added {
@@ -201,9 +163,8 @@ pub fn bind(
         // image has an IAT directory, the loader makes only that range
         // writable while it binds: new address tables outside it must lie
         // in writable storage.
-        let iat_directory = headers
-            .directory(image.base(), DIRECTORY_IAT)
-            .is_some_and(|(rva, size)| rva != 0 && size != 0);
+        let iat_directory =
+            headers.directory(image.base(), DIRECTORY_IAT).is_some_and(|(rva, size)| rva != 0 && size != 0);
         let storage = [b".idata".as_slice(), b".data", b".rdata", b".text"]
             .into_iter()
             .find(|name| {
@@ -211,10 +172,7 @@ pub fn bind(
                     o.name == *name
                         && o.reserve.1 != 0
                         && (!iat_directory || o.chars & IMAGE_SCN_MEM_WRITE != 0)
-                        && o.cursor
-                            .next_multiple_of(8)
-                            .checked_add(len)
-                            .is_some_and(|end| end <= o.reserve.1)
+                        && o.cursor.next_multiple_of(8).checked_add(len).is_some_and(|end| end <= o.reserve.1)
                 })
             })
             .ok_or("the image has no reserve for new imports")?;
@@ -229,20 +187,13 @@ pub fn bind(
             .position(|h| u64::from(h.rva) == state.outputs[output].rva)
             .ok_or("import output has no section header")?;
         let output = &mut state.outputs[output];
-        updated = bald_pe_incr_sections::backing::ensure(
-            output,
-            headers,
-            number,
-            output.reserve.1,
-            true,
-            image,
-        )
-        .map_err(|error| error.to_string())?;
+        updated = bald_pe_incr_sections::backing::ensure(output, headers, number, output.reserve.1, true, image)
+            .map_err(|error| error.to_string())?;
         let (out, at) = take(state, storage, len, 8)?;
         let o = &state.outputs[out];
         let (base, file) = (o.rva + at, o.file_off + at);
-        let directory = imports::directory(&existing, &specs, base, headers.pe32)
-            .ok_or("cannot lay out the import directory")?;
+        let directory =
+            imports::directory(&existing, &specs, base, headers.pe32).ok_or("cannot lay out the import directory")?;
         image.write(file as usize, &directory.bytes)?;
         let at = headers.directory_at(DIRECTORY_IMPORT);
         let rva = u32::try_from(base).map_err(|_| "the import directory is past 4 GiB")?;
@@ -264,8 +215,7 @@ pub fn bind(
         let rva = o.rva + at;
         let mut jump = vec![0xcc; len as usize];
         if !state.arm64() && headers.pe32 {
-            let address = u32::try_from(state.image_base + slot)
-                .map_err(|_| "an import address exceeds PE32")?;
+            let address = u32::try_from(state.image_base + slot).map_err(|_| "an import address exceeds PE32")?;
             jump[..2].copy_from_slice(&[0xff, 0x25]);
             jump[2..6].copy_from_slice(&address.to_le_bytes());
             bases.push((rva + 2, 3));
@@ -282,8 +232,5 @@ pub fn bind(
         insert(state, name, rva);
         bound.push((name.clone(), rva, out as u32));
     }
-    Ok(Bound {
-        imports: bound,
-        headers: updated,
-    })
+    Ok(Bound { imports: bound, headers: updated })
 }

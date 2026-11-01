@@ -6,20 +6,17 @@
 //! section; we flatten that into one section list.
 
 use anyhow::{Context, Result, bail};
-use bald_error::implementation::{
-    integer_context as int_context, integer_context_message as int_context_message,
-};
+use bald_error::implementation::{integer_context as int_context, integer_context_message as int_context_message};
 use bald_error::{ErrorKind, ResultExt as _};
 
 use bald_macho_ids::{InputSectionId, SymbolId};
 use bald_macho_read::{array_bounds, command_iter, is_macho, read_at, validate_string_table};
 use bald_macho_types::{
-    ARM64_RELOC_ADDEND, CPU_TYPE_ARM64, LC_LINKER_OPTIMIZATION_HINT, LC_LINKER_OPTION,
-    LC_SEGMENT_64, LC_SYMTAB, LOH_ARM64_ADRP_ADD, LOH_ARM64_ADRP_ADD_LDR, LOH_ARM64_ADRP_ADD_STR,
-    LOH_ARM64_ADRP_ADRP, LOH_ARM64_ADRP_LDR, LOH_ARM64_ADRP_LDR_GOT, LOH_ARM64_ADRP_LDR_GOT_LDR,
-    LOH_ARM64_ADRP_LDR_GOT_STR, LinkeditDataCommand, MH_OBJECT, MachHeader64, N_INDR, Nlist64,
-    RelocationInfo, S_ATTR_PURE_INSTRUCTIONS, S_THREAD_LOCAL_ZEROFILL, S_ZEROFILL, SECTION_TYPE,
-    Section64, SegmentCommand64, SymtabCommand, name16,
+    ARM64_RELOC_ADDEND, CPU_TYPE_ARM64, LC_LINKER_OPTIMIZATION_HINT, LC_LINKER_OPTION, LC_SEGMENT_64, LC_SYMTAB,
+    LOH_ARM64_ADRP_ADD, LOH_ARM64_ADRP_ADD_LDR, LOH_ARM64_ADRP_ADD_STR, LOH_ARM64_ADRP_ADRP, LOH_ARM64_ADRP_LDR,
+    LOH_ARM64_ADRP_LDR_GOT, LOH_ARM64_ADRP_LDR_GOT_LDR, LOH_ARM64_ADRP_LDR_GOT_STR, LinkeditDataCommand, MH_OBJECT,
+    MachHeader64, N_INDR, Nlist64, RelocationInfo, S_ATTR_PURE_INSTRUCTIONS, S_THREAD_LOCAL_ZEROFILL, S_ZEROFILL,
+    SECTION_TYPE, Section64, SegmentCommand64, SymtabCommand, name16,
 };
 
 #[cfg(test)]
@@ -66,13 +63,12 @@ impl MachoSection {
     /// Padding needed to preserve this atom's original alignment modulus.
     /// Input exponents have already been checked to be below 32.
     pub fn alignment_padding(&self, address: u64) -> u64 {
-        let modulus = if self.sect_type() == bald_macho_types::S_CSTRING_LITERALS
-            || self.flags & S_ATTR_PURE_INSTRUCTIONS != 0
-        {
-            0
-        } else {
-            self.alignment_offset
-        };
+        let modulus =
+            if self.sect_type() == bald_macho_types::S_CSTRING_LITERALS || self.flags & S_ATTR_PURE_INSTRUCTIONS != 0 {
+                0
+            } else {
+                self.alignment_offset
+            };
         modulus.wrapping_sub(address) & ((1u64 << self.align_pow2) - 1)
     }
 
@@ -167,8 +163,8 @@ impl<'link> MachoObject<'link> {
         (self.symbols.iter().enumerate())
             .map(|(index, symbol)| {
                 let name = self.sym_name_in(data, symbol);
-                let hash = (self.sym_name_hashes.get(index).copied())
-                    .unwrap_or_else(|| bald_name_table::hash_bytes(name));
+                let hash =
+                    (self.sym_name_hashes.get(index).copied()).unwrap_or_else(|| bald_name_table::hash_bytes(name));
                 (name, hash)
             })
             .collect()
@@ -180,30 +176,20 @@ impl MachoObject<'_> {
     /// compatibility is within one OS family, never across Apple OSes.
     pub fn validate_platform(&self, expected: u32) -> Result<()> {
         let found = u32::from(self.platform);
-        if found == 0
-            || expected == 0
-            || found == expected
-            || bald_macho_read::supports_platform(self.data, expected)?
+        if found == 0 || expected == 0 || found == expected || bald_macho_read::supports_platform(self.data, expected)?
         {
             return Ok(());
         }
-        bail!(
-            "{}: object platform {found} differs from target platform {expected}",
-            self.name
-        )
+        bail!("{}: object platform {found} differs from target platform {expected}", self.name)
     }
 
     /// An explicit target can link only dylibs or synthetic sections.
     pub fn empty(cputype: i32) -> Self {
-        const HEADER: &[u8] =
-            b"\xcf\xfa\xed\xfe\x0c\0\0\x01\0\0\0\0\x01\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0";
+        const HEADER: &[u8] = b"\xcf\xfa\xed\xfe\x0c\0\0\x01\0\0\0\0\x01\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0";
         let mut object = parse_bytes("<linker>".into(), HEADER).expect("valid empty Mach-O object");
         object.cputype = cputype;
-        object.cpusubtype = if cputype == bald_macho_types::CPU_TYPE_X86_64 {
-            bald_macho_types::CPU_SUBTYPE_X86_64_ALL
-        } else {
-            0
-        };
+        object.cpusubtype =
+            if cputype == bald_macho_types::CPU_TYPE_X86_64 { bald_macho_types::CPU_SUBTYPE_X86_64_ALL } else { 0 };
         object.sections.push(MachoSection {
             segname: "__TEXT".into(),
             sectname: "__text".into(),
@@ -222,19 +208,14 @@ impl MachoObject<'_> {
 
     /// The validated string-table target of an N_INDR symbol.
     pub fn indirect_target(&self, symbol: &Nlist64) -> &[u8] {
-        let rest = &self.data
-            [self.strtab_off + symbol.n_value as usize..self.strtab_off + self.strtab_len];
+        let rest = &self.data[self.strtab_off + symbol.n_value as usize..self.strtab_off + self.strtab_len];
         &rest[..memchr::memchr(0, rest).unwrap()]
     }
     /// `LC_DATA_IN_CODE` entries: (address in the object's section-address
     /// space, length, kind).
     pub fn data_in_code(&self) -> impl Iterator<Item = (u32, u16, u16)> + '_ {
         let (start, count) = (self.data_in_code.0 as usize, self.data_in_code.1 as usize);
-        (self.data[start..start + count * 8]
-            .as_chunks::<8>()
-            .0
-            .iter())
-        .map(|entry| {
+        (self.data[start..start + count * 8].as_chunks::<8>().0.iter()).map(|entry| {
             (
                 u32::from_le_bytes(entry[..4].try_into().expect("four bytes")),
                 u16::from_le_bytes(entry[4..6].try_into().expect("two bytes")),
@@ -304,9 +285,7 @@ impl MachoObject<'_> {
         let at = usize::try_from(r.r_address).ok()?;
         let address = match r.field_width() {
             8 => u64::from_le_bytes(bytes.get(at..at.checked_add(8)?)?.try_into().ok()?),
-            4 => u64::from(u32::from_le_bytes(
-                bytes.get(at..at.checked_add(4)?)?.try_into().ok()?,
-            )),
+            4 => u64::from(u32::from_le_bytes(bytes.get(at..at.checked_add(4)?)?.try_into().ok()?)),
             _ => return None,
         };
         self.external_symbol_at(section, address).or_else(|| {
@@ -354,10 +333,7 @@ fn parse_bytes_impl(name: String, data: &[u8]) -> Result<MachoObject<'_>> {
     // Unaligned: a universal file's slice may start at any offset.
     let hdr: MachHeader64 = bytemuck::pod_read_unaligned(&data[..32]);
     if hdr.filetype != MH_OBJECT {
-        bail!(
-            "{name}: not a Mach-O relocatable object (filetype {})",
-            hdr.filetype
-        );
+        bail!("{name}: not a Mach-O relocatable object (filetype {})", hdr.filetype);
     }
 
     let mut sections: Vec<MachoSection> = Vec::new();
@@ -375,10 +351,9 @@ fn parse_bytes_impl(name: String, data: &[u8]) -> Result<MachoObject<'_>> {
         let cmdsize = command.len();
         match lc.cmd {
             bald_macho_types::LC_BUILD_VERSION => {
-                let version: bald_macho_types::BuildVersionCommand =
-                    read_at(command, 0, "LC_BUILD_VERSION")?;
-                platform = u8::try_from(version.platform)
-                    .map_err(|e| int_context(e, "unrecognized Mach-O platform"))?;
+                let version: bald_macho_types::BuildVersionCommand = read_at(command, 0, "LC_BUILD_VERSION")?;
+                platform =
+                    u8::try_from(version.platform).map_err(|e| int_context(e, "unrecognized Mach-O platform"))?;
             }
             0x24 | 0x25 | 0x2f | 0x30 => {
                 let _: u32 = read_at(command, 12, "LC_VERSION_MIN SDK")?;
@@ -409,35 +384,24 @@ fn parse_bytes_impl(name: String, data: &[u8]) -> Result<MachoObject<'_>> {
                     }
                     // A non-zerofill section's bytes must lie within the file so
                     // section_bytes() can slice them without a bounds check.
-                    let zerofill = matches!(
-                        sc.flags & SECTION_TYPE,
-                        S_ZEROFILL | S_THREAD_LOCAL_ZEROFILL
-                    );
+                    let zerofill = matches!(sc.flags & SECTION_TYPE, S_ZEROFILL | S_THREAD_LOCAL_ZEROFILL);
                     if !zerofill && sc.size != 0 {
                         let size = usize::try_from(sc.size).map_err(|conversion_error| {
-                            int_context_message(
-                                conversion_error,
-                                format!("{name}: section size exceeds memory"),
-                            )
+                            int_context_message(conversion_error, format!("{name}: section size exceeds memory"))
                         })?;
                         let end = array_bounds(data, sc.offset as usize, size, 1, "section data")?;
-                        if sc.flags & SECTION_TYPE == bald_macho_types::S_CSTRING_LITERALS
-                            && data[end - 1] != 0
-                        {
+                        if sc.flags & SECTION_TYPE == bald_macho_types::S_CSTRING_LITERALS && data[end - 1] != 0 {
                             bail!("{name}: C string section is not null terminated");
                         }
                     }
-                    let segname = name16(&sc.segname)
-                        .with_context(|| format!("{name}: section has a non-UTF-8 segment name"))?;
+                    let segname =
+                        name16(&sc.segname).with_context(|| format!("{name}: section has a non-UTF-8 segment name"))?;
                     let sectname = name16(&sc.sectname)
                         .with_context(|| format!("{name}: section has a non-UTF-8 section name"))?;
                     // `aligned(1 << 20)` is real; past 2^31 is not, and as
                     // ld64.lld does, it is refused rather than clamped.
                     if sc.align >= 32 {
-                        bail!(
-                            "{name}: alignment {} of section {segname},{sectname} is too large",
-                            sc.align
-                        );
+                        bail!("{name}: alignment {} of section {segname},{sectname} is too large", sc.align);
                     }
                     sections.push(MachoSection {
                         segname: segname.to_string(),
@@ -456,8 +420,7 @@ fn parse_bytes_impl(name: String, data: &[u8]) -> Result<MachoObject<'_>> {
                         flags: sc.flags,
                         alignment_offset: 0,
                         input_section: InputSectionId::from_u32(
-                            u32::try_from(sections.len())
-                                .map_err(|e| int_context(e, "too many Mach-O sections"))?,
+                            u32::try_from(sections.len()).map_err(|e| int_context(e, "too many Mach-O sections"))?,
                         ),
                         relocs,
                         rewritten: None,
@@ -480,14 +443,13 @@ fn parse_bytes_impl(name: String, data: &[u8]) -> Result<MachoObject<'_>> {
                         bail!("{name}: truncated LC_LINKER_OPTION arguments");
                     }
                     let rest = &data[p..end];
-                    let len = rest.iter().position(|&byte| byte == 0).with_context(|| {
-                        format!("{name}: unterminated LC_LINKER_OPTION argument")
-                    })?;
+                    let len = rest
+                        .iter()
+                        .position(|&byte| byte == 0)
+                        .with_context(|| format!("{name}: unterminated LC_LINKER_OPTION argument"))?;
                     args.push(
                         std::str::from_utf8(&rest[..len])
-                            .with_context(|| {
-                                format!("{name}: LC_LINKER_OPTION argument is not UTF-8")
-                            })?
+                            .with_context(|| format!("{name}: LC_LINKER_OPTION argument is not UTF-8"))?
                             .to_owned(),
                     );
                     p += len + 1;
@@ -497,16 +459,9 @@ fn parse_bytes_impl(name: String, data: &[u8]) -> Result<MachoObject<'_>> {
                 }
             }
             LC_LINKER_OPTIMIZATION_HINT => {
-                let command: LinkeditDataCommand =
-                    read_at(command, 0, "LC_LINKER_OPTIMIZATION_HINT")?;
+                let command: LinkeditDataCommand = read_at(command, 0, "LC_LINKER_OPTIMIZATION_HINT")?;
                 let start = command.dataoff as usize;
-                let end = array_bounds(
-                    data,
-                    start,
-                    command.datasize as usize,
-                    1,
-                    "linker optimization hints",
-                )?;
+                let end = array_bounds(data, start, command.datasize as usize, 1, "linker optimization hints")?;
                 let mut pos = start;
                 let read_uleb = |pos: &mut usize| -> Result<u64> {
                     use bald_binary_read::leb128::Leb128Error;
@@ -547,10 +502,7 @@ fn parse_bytes_impl(name: String, data: &[u8]) -> Result<MachoObject<'_>> {
                         continue;
                     };
                     let expected = match kind {
-                        LOH_ARM64_ADRP_ADRP
-                        | LOH_ARM64_ADRP_LDR
-                        | LOH_ARM64_ADRP_ADD
-                        | LOH_ARM64_ADRP_LDR_GOT => 2,
+                        LOH_ARM64_ADRP_ADRP | LOH_ARM64_ADRP_LDR | LOH_ARM64_ADRP_ADD | LOH_ARM64_ADRP_LDR_GOT => 2,
                         LOH_ARM64_ADRP_ADD_LDR
                         | LOH_ARM64_ADRP_LDR_GOT_LDR
                         | LOH_ARM64_ADRP_ADD_STR
@@ -595,10 +547,8 @@ fn parse_bytes_impl(name: String, data: &[u8]) -> Result<MachoObject<'_>> {
     // relocation's symbolnum indexes `symbols`, a non-extern one names a
     // 1-based section. The relocation-application fast paths index these
     // without bounds checks, so a malformed object must be rejected now.
-    let nsyms =
-        u32::try_from(symbols.len()).map_err(|e| int_context(e, "too many Mach-O symbols"))?;
-    let nsects =
-        u32::try_from(sections.len()).map_err(|e| int_context(e, "too many Mach-O sections"))?;
+    let nsyms = u32::try_from(symbols.len()).map_err(|e| int_context(e, "too many Mach-O symbols"))?;
+    let nsects = u32::try_from(sections.len()).map_err(|e| int_context(e, "too many Mach-O sections"))?;
     if has_symtab {
         let strtab_end = strtab_off + strtab_len;
         validate_string_table(name.as_str(), &data[strtab_off..strtab_end], "string table")?;
@@ -616,16 +566,10 @@ fn parse_bytes_impl(name: String, data: &[u8]) -> Result<MachoObject<'_>> {
         if sym.n_type_field() == N_INDR {
             has_indirect_symbols |= !sym.is_stab() && sym.is_ext();
             let target = usize::try_from(sym.n_value).map_err(|conversion_error| {
-                int_context_message(
-                    conversion_error,
-                    format!("{name}: indirect symbol {index} target is too large"),
-                )
+                int_context_message(conversion_error, format!("{name}: indirect symbol {index} target is too large"))
             })?;
             if target == 0 || target >= strtab_len {
-                bail!(
-                    "{name}: indirect symbol {index} target offset {} is outside its string table",
-                    sym.n_value
-                );
+                bail!("{name}: indirect symbol {index} target offset {} is outside its string table", sym.n_value);
             }
         }
         if sym.is_defined_sect() && (sym.n_sect == 0 || sym.n_sect as u32 > nsects) {
@@ -635,17 +579,9 @@ fn parse_bytes_impl(name: String, data: &[u8]) -> Result<MachoObject<'_>> {
         // value outside its section (its end included) would wrap that.
         if sym.is_defined_sect() {
             let section = &sections[usize::from(sym.n_sect) - 1];
-            if sym.n_value < section.addr
-                || section
-                    .addr
-                    .checked_add(section.size)
-                    .is_none_or(|end| sym.n_value > end)
+            if sym.n_value < section.addr || section.addr.checked_add(section.size).is_none_or(|end| sym.n_value > end)
             {
-                bail!(
-                    "{name}: symbol {index} address {:#x} is outside its section {}",
-                    sym.n_value,
-                    sym.n_sect
-                );
+                bail!("{name}: symbol {index} address {:#x} is outside its section {}", sym.n_value, sym.n_sect);
             }
         }
     }
@@ -660,38 +596,23 @@ fn parse_bytes_impl(name: String, data: &[u8]) -> Result<MachoObject<'_>> {
             // use direct fixed-width loads and stores without repeating a
             // bounds branch in the hot loop.
             let Some(field_start) = u64::try_from(r.r_address).ok() else {
-                bail!(
-                    "{name}: relocation address {:#x} outside its section",
-                    r.r_address
-                );
+                bail!("{name}: relocation address {:#x} outside its section", r.r_address);
             };
             let width = relocation_write_width(is_arm64, *r)
                 .with_context(|| format!("{name}: invalid relocation at {:#x}", r.r_address))?;
-            if field_start
-                .checked_add(width)
-                .is_none_or(|field_end| field_end > sec.size)
-            {
-                bail!(
-                    "{name}: relocation field at {:#x} exceeds its section",
-                    r.r_address
-                );
+            if field_start.checked_add(width).is_none_or(|field_end| field_end > sec.size) {
+                bail!("{name}: relocation field at {:#x} exceeds its section", r.r_address);
             }
             if r.is_extern() {
                 if r.symbolnum() >= nsyms {
-                    bail!(
-                        "{name}: relocation symbol index {} out of range",
-                        r.symbolnum()
-                    );
+                    bail!("{name}: relocation symbol index {} out of range", r.symbolnum());
                 }
             } else if is_arm64 && r.r_type() == ARM64_RELOC_ADDEND {
                 // A PSEUDO-relocation: its r_symbolnum field is a 24-bit
                 // addend for the following relocation, not a symbol or section
                 // index, so the range check below does not apply to it.
             } else if r.symbolnum() == 0 || r.symbolnum() > nsects {
-                bail!(
-                    "{name}: relocation section index {} out of range",
-                    r.symbolnum()
-                );
+                bail!("{name}: relocation section index {} out of range", r.symbolnum());
             }
         }
     }
@@ -726,9 +647,7 @@ fn parse_bytes_impl(name: String, data: &[u8]) -> Result<MachoObject<'_>> {
         data_in_code,
         sym_sect: symbols
             .iter()
-            .map(|symbol| {
-                InputSectionId::from_usize_unchecked(usize::from(symbol.n_sect.saturating_sub(1)))
-            })
+            .map(|symbol| InputSectionId::from_usize_unchecked(usize::from(symbol.n_sect.saturating_sub(1))))
             .collect(),
         sections,
         symbols,
@@ -782,10 +701,7 @@ mod optimization_hint_tests {
             (&[0x80][..], "truncated"),
             (&[0x80; 10][..], "truncated"),
             (&[0x80; 11][..], "overflowing"),
-            (
-                &[0x80, 0x80, 0x80, 0x80, 0x80, 0x80, 0x80, 0x80, 0x80, 2][..],
-                "overflowing",
-            ),
+            (&[0x80, 0x80, 0x80, 0x80, 0x80, 0x80, 0x80, 0x80, 0x80, 2][..], "overflowing"),
         ] {
             let mut bytes = object(payload);
             // Bytes outside the command's payload cannot terminate its ULEB.
@@ -794,10 +710,7 @@ mod optimization_hint_tests {
                 Ok(_) => panic!("malformed hint was accepted"),
                 Err(error) => error,
             };
-            assert_eq!(
-                error.to_string(),
-                format!("{reason} ULEB in linker optimization hints")
-            );
+            assert_eq!(error.to_string(), format!("{reason} ULEB in linker optimization hints"));
         }
     }
 }

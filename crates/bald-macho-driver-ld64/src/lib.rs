@@ -10,11 +10,7 @@ use std::path::{Path, PathBuf};
 
 /// Select order-file entries after input inference and `-arch` overrides settle.
 pub fn order_file(options: &MachoArgs, cputype: i32) -> Option<Vec<BytePattern>> {
-    let arch = if cputype == bald_macho_types::CPU_TYPE_ARM64 {
-        "arm64"
-    } else {
-        "x86_64"
-    };
+    let arch = if cputype == bald_macho_types::CPU_TYPE_ARM64 { "arm64" } else { "x86_64" };
     options.order_for_arch(arch)
 }
 
@@ -22,22 +18,15 @@ pub fn common_roots<'a>(
     treatment: bald_args_macho::Commons,
     objects: &'a [bald_macho_input::MachoObject<'_>],
 ) -> impl Iterator<Item = &'a [u8]> {
-    objects
-        .iter()
-        .take(if treatment == bald_args_macho::Commons::IgnoreDylibs {
-            0
-        } else {
-            objects.len()
-        })
-        .flat_map(move |object| {
+    objects.iter().take(if treatment == bald_args_macho::Commons::IgnoreDylibs { 0 } else { objects.len() }).flat_map(
+        move |object| {
             object
                 .symbols
                 .iter()
-                .filter(move |s| {
-                    treatment != bald_args_macho::Commons::IgnoreDylibs && s.is_common()
-                })
+                .filter(move |s| treatment != bald_args_macho::Commons::IgnoreDylibs && s.is_common())
                 .map(|s| object.sym_name(s))
-        })
+        },
+    )
 }
 
 pub fn commons<'a>(
@@ -69,11 +58,7 @@ pub fn commons<'a>(
                 continue;
             }
             if treatment == bald_args_macho::Commons::Error {
-                bail!(
-                    "{}: common symbol {} is also defined in a dylib",
-                    object.name,
-                    String::from_utf8_lossy(name)
-                );
+                bail!("{}: common symbol {} is also defined in a dylib", object.name, String::from_utf8_lossy(name));
             }
             object.symbols[i].n_value = 0;
             object.symbols[i].n_desc &= !0x0f00;
@@ -88,9 +73,7 @@ pub fn validate_namespace(args: &MachoArgs, shared: bool) -> Result<()> {
     if args.exported_symbols.is_some() && args.unexported_symbols.is_some() {
         bail!("cannot use both exported and unexported symbol lists");
     }
-    if (!shared || args.bundle)
-        && (args.current_version.is_some() || args.compatibility_version.is_some())
-    {
+    if (!shared || args.bundle) && (args.current_version.is_some() || args.compatibility_version.is_some()) {
         bail!("-current_version and -compatibility_version require -dylib");
     }
     if !args.flat_namespace
@@ -104,28 +87,17 @@ pub fn validate_namespace(args: &MachoArgs, shared: bool) -> Result<()> {
 /// Report option warnings on full links; retained links replay their diagnostics.
 pub fn warn_ignored_options(diagnostics: &Diagnostics, args: &MachoArgs, shared: bool) {
     if args.dead_strippable_dylib && (!shared || args.bundle) {
-        diagnostics.warn(format_args!(
-            "-mark_dead_strippable_dylib: ignored, only has effect with -dylib"
-        ));
+        diagnostics.warn(format_args!("-mark_dead_strippable_dylib: ignored, only has effect with -dylib"));
     }
     if !args.why_live.is_empty() && !args.dead_strip {
-        diagnostics.warn(format_args!(
-            "-why_live has no effect without -dead_strip, ignoring"
-        ));
+        diagnostics.warn(format_args!("-why_live has no effect without -dead_strip, ignoring"));
     }
 }
 
-pub fn warn_dylibs(
-    diagnostics: &Diagnostics,
-    args: &MachoArgs,
-    dylibs: &[bald_macho_dylib::MachoDylib],
-) {
+pub fn warn_dylibs(diagnostics: &Diagnostics, args: &MachoArgs, dylibs: &[bald_macho_dylib::MachoDylib]) {
     for dylib in dylibs {
         if args.app_extension_safe && dylib.app_extension_unsafe {
-            diagnostics.warn(format_args!(
-                "using '-application_extension' with unsafe dylib: {}",
-                dylib.install_name
-            ));
+            diagnostics.warn(format_args!("using '-application_extension' with unsafe dylib: {}", dylib.install_name));
         }
         for warning in &dylib.warnings {
             diagnostics.warn(format_args!("{warning}"));
@@ -135,11 +107,7 @@ pub fn warn_dylibs(
 
 /// Explicit exports cannot make private-extern definitions visible. A public
 /// weak copy can make a private weak copy visible, so merge visibility first.
-pub fn warn_hidden_exports(
-    diagnostics: &Diagnostics,
-    args: &MachoArgs,
-    objects: &[bald_macho_input::MachoObject<'_>],
-) {
+pub fn warn_hidden_exports(diagnostics: &Diagnostics, args: &MachoArgs, objects: &[bald_macho_input::MachoObject<'_>]) {
     let Some(patterns) = args.exported_symbols.as_deref() else {
         return;
     };
@@ -147,10 +115,7 @@ pub fn warn_hidden_exports(
     let mut definitions = std::collections::BTreeMap::new();
     for object in objects {
         for symbol in &object.symbols {
-            if symbol.is_stab()
-                || !symbol.is_ext()
-                || !(symbol.is_defined_sect() || symbol.is_absolute())
-            {
+            if symbol.is_stab() || !symbol.is_ext() || !(symbol.is_defined_sect() || symbol.is_absolute()) {
                 continue;
             }
             let name = object.sym_name(symbol);
@@ -159,9 +124,7 @@ pub fn warn_hidden_exports(
             }
             let weak = symbol.is_weak_def();
             let private = symbol.is_private_ext();
-            let definition = definitions
-                .entry(name)
-                .or_insert((weak, private, &object.name));
+            let definition = definitions.entry(name).or_insert((weak, private, &object.name));
             if definition.0 {
                 if weak {
                     definition.1 &= private;
@@ -196,9 +159,7 @@ pub fn rpaths(diagnostics: &Diagnostics, args: &MachoArgs, rpaths: &[String]) ->
     for rpath in rpaths {
         if unique.contains(rpath) {
             if args.warn_duplicate_rpath {
-                diagnostics.warn(format_args!(
-                    "duplicate -rpath '{rpath}' ignored [--warn-duplicate-rpath]"
-                ));
+                diagnostics.warn(format_args!("duplicate -rpath '{rpath}' ignored [--warn-duplicate-rpath]"));
             }
         } else {
             unique.push(rpath.clone());
@@ -262,9 +223,7 @@ pub fn apply(
         && !matches!(kind, OutputKind::Dylib)
         && let Some(name) = soname
     {
-        diagnostics.warn(format_args!(
-            "-install_name {name}: ignored, only has effect with -dylib"
-        ));
+        diagnostics.warn(format_args!("-install_name {name}: ignored, only has effect with -dylib"));
     }
     // As lld: the layout plans LC_SUB_FRAMEWORK, and the writer writes it,
     // only for a dylib.
@@ -280,13 +239,8 @@ pub fn apply(
     let clients = (args.allowable_clients.iter())
         .filter(|_| matches!(kind, OutputKind::Dylib))
         .map(|client| (bald_macho_types::LC_SUB_CLIENT, client.clone()));
-    let environment =
-        (args.dyld_env.iter()).map(|entry| (bald_macho_types::LC_DYLD_ENVIRONMENT, entry.clone()));
-    Ok(Ld64 {
-        no_pie,
-        string_commands: clients.chain(environment).collect(),
-        image_base,
-    })
+    let environment = (args.dyld_env.iter()).map(|entry| (bald_macho_types::LC_DYLD_ENVIRONMENT, entry.clone()));
+    Ok(Ld64 { no_pie, string_commands: clients.chain(environment).collect(), image_base })
 }
 
 /// `-image_base`/`-seg1addr`: where a dylib or bundle prefers to load,
@@ -303,28 +257,21 @@ fn image_base(
 ) -> Result<u64> {
     let chained = !args.preload
         && args.fixup_chains.unwrap_or_else(|| {
-            arch.is_some_and(|arch| {
-                bald_macho_core::chained_fixups_by_default(arch, args.platform_version)
-            })
+            arch.is_some_and(|arch| bald_macho_core::chained_fixups_by_default(arch, args.platform_version))
         });
     let executable = matches!(kind, OutputKind::Executable);
     if executable && !no_pie && !args.static_executable {
-        diagnostics.warn(format_args!(
-            "Linking with PIE, -image_base will be ignored"
-        ));
+        diagnostics.warn(format_args!("Linking with PIE, -image_base will be ignored"));
     } else if chained && !args.static_executable {
-        diagnostics.warn(format_args!(
-            "prefered load addresses (-seg1addr) are disabled with chained fixups"
-        ));
+        diagnostics.warn(format_args!("prefered load addresses (-seg1addr) are disabled with chained fixups"));
     } else if executable {
         bail!("-image_base is not supported by bald for an executable");
     } else {
         let page = arch.map_or(0x4000, Arch::page);
         let aligned = base.checked_next_multiple_of(page).unwrap_or(base);
         if aligned != base {
-            diagnostics.warn(format_args!(
-                "base address {base:#X} is not properly aligned. Changing it to {aligned:#X}"
-            ));
+            diagnostics
+                .warn(format_args!("base address {base:#X} is not properly aligned. Changing it to {aligned:#X}"));
         }
         return Ok(aligned);
     }
@@ -348,15 +295,10 @@ pub fn dylib_uses<'p>(
     // -needed_*, -reexport_* and -upward_* name inputs; a dylib is each by
     // its path.
     let named = |indices: &[usize]| -> Vec<&Path> {
-        (indices.iter())
-            .filter_map(|&index| paths.get(index).map(PathBuf::as_path))
-            .collect()
+        (indices.iter()).filter_map(|&index| paths.get(index).map(PathBuf::as_path)).collect()
     };
-    let (needed, mut reexported, upward) = (
-        named(&args.needed_inputs),
-        named(&args.reexport_inputs),
-        named(&args.upward_inputs),
-    );
+    let (needed, mut reexported, upward) =
+        (named(&args.needed_inputs), named(&args.reexport_inputs), named(&args.upward_inputs));
     let sub_reexports = sub_reexports(args, dylibs.clone().map(|(path, _)| path))?;
     reexported.extend(sub_reexports.iter().map(PathBuf::as_path));
     // ld64 makes an upward link (LC_LOAD_UPWARD_DYLIB) only from a dylib.
@@ -365,10 +307,7 @@ pub fn dylib_uses<'p>(
         .map(|(index, (path, weak))| {
             let upward = upward.contains(&path);
             if upward && !dylib {
-                diagnostics.warn(format_args!(
-                    "ignoring upward dylib option for {}",
-                    path.display()
-                ));
+                diagnostics.warn(format_args!("ignoring upward dylib option for {}", path.display()));
             }
             DylibUse {
                 optional: false,
@@ -382,11 +321,7 @@ pub fn dylib_uses<'p>(
         .collect();
     for &parent in implicit {
         let weak = uses.get(parent).is_some_and(|parent| parent.weak);
-        uses.push(DylibUse {
-            weak,
-            autolinked: true,
-            ..DylibUse::default()
-        });
+        uses.push(DylibUse { weak, autolinked: true, ..DylibUse::default() });
     }
     Ok(uses)
 }
@@ -394,28 +329,16 @@ pub fn dylib_uses<'p>(
 /// The dylib inputs `-sub_library` and `-sub_umbrella` re-export, as lld
 /// finds them: the file named `<name>` plus `.dylib` or `.tbd` (a library),
 /// or `<name>` or `<name>.tbd` (a framework).
-fn sub_reexports<'p>(
-    args: &MachoArgs,
-    dylibs: impl Iterator<Item = &'p Path> + Clone,
-) -> Result<Vec<PathBuf>> {
+fn sub_reexports<'p>(args: &MachoArgs, dylibs: impl Iterator<Item = &'p Path> + Clone) -> Result<Vec<PathBuf>> {
     let mut found = Vec::new();
     for (name, umbrella) in &args.sub_reexports {
-        let extensions: &[&str] = if *umbrella {
-            &["", ".tbd"]
-        } else {
-            &["", ".dylib", ".tbd"]
-        };
+        let extensions: &[&str] = if *umbrella { &["", ".tbd"] } else { &["", ".dylib", ".tbd"] };
         let path = dylibs.clone().find(|path| {
             let file = path.file_name().and_then(|f| f.to_str()).unwrap_or("");
-            file.strip_prefix(name.as_str())
-                .is_some_and(|rest| extensions.contains(&rest))
+            file.strip_prefix(name.as_str()).is_some_and(|rest| extensions.contains(&rest))
         });
         let Some(path) = path else {
-            let option = if *umbrella {
-                "-sub_umbrella"
-            } else {
-                "-sub_library"
-            };
+            let option = if *umbrella { "-sub_umbrella" } else { "-sub_library" };
             bail!("{option} {name} does not match a supplied dylib");
         };
         found.push(path.to_path_buf());
@@ -446,20 +369,12 @@ pub fn data_const_by_default((platform, minos, _): (u32, u32, u32), no_pie: bool
 }
 
 /// Make definitions from `-hidden-l` archives private to the image.
-pub fn hide_archives(
-    objects: &mut [bald_macho_input::MachoObject<'_>],
-    archives: &[std::path::PathBuf],
-) {
+pub fn hide_archives(objects: &mut [bald_macho_input::MachoObject<'_>], archives: &[std::path::PathBuf]) {
     for archive in archives {
         let prefix = format!("{}(", archive.display());
-        for object in objects
-            .iter_mut()
-            .filter(|object| object.name.starts_with(&prefix))
-        {
+        for object in objects.iter_mut().filter(|object| object.name.starts_with(&prefix)) {
             for symbol in &mut object.symbols {
-                if symbol.is_ext()
-                    && (symbol.is_defined_sect() || symbol.is_common() || symbol.is_absolute())
-                {
+                if symbol.is_ext() && (symbol.is_defined_sect() || symbol.is_common() || symbol.is_absolute()) {
                     symbol.n_type |= bald_macho_types::N_PEXT;
                 }
             }
@@ -476,33 +391,15 @@ pub fn has_initializer(object: &bald_macho_input::MachoObject<'_>) -> bool {
 }
 
 /// Match LLD's output basename inference and ld64's client-prefix rule.
-pub fn validate_clients(
-    args: &MachoArgs,
-    output: &Path,
-    dylibs: &[bald_macho_dylib::MachoDylib],
-) -> Result<()> {
-    let basename = output
-        .file_name()
-        .and_then(|name| name.to_str())
-        .unwrap_or("");
-    let inferred = basename
-        .strip_prefix("lib")
-        .unwrap_or(basename)
-        .split(['.', '_'])
-        .next()
-        .unwrap_or("");
+pub fn validate_clients(args: &MachoArgs, output: &Path, dylibs: &[bald_macho_dylib::MachoDylib]) -> Result<()> {
+    let basename = output.file_name().and_then(|name| name.to_str()).unwrap_or("");
+    let inferred = basename.strip_prefix("lib").unwrap_or(basename).split(['.', '_']).next().unwrap_or("");
     let client = args.client_name.as_deref().unwrap_or(inferred);
     for dylib in dylibs {
         if !dylib.allowable_clients.is_empty()
-            && !dylib
-                .allowable_clients
-                .iter()
-                .any(|allowed| allowed.starts_with(client))
+            && !dylib.allowable_clients.iter().any(|allowed| allowed.starts_with(client))
         {
-            bail!(
-                "cannot link directly with '{}' because {client} is not an allowed client",
-                dylib.install_name
-            );
+            bail!("cannot link directly with '{}' because {client} is not an allowed client", dylib.install_name);
         }
     }
     Ok(())
@@ -535,17 +432,10 @@ pub fn warn_undefined_roots(
                 })
                 .map(|symbol| object.sym_name(symbol))
         })
-        .chain(
-            dylibs
-                .iter()
-                .flat_map(|dylib| dylib.exports.iter().map(Vec::as_slice)),
-        )
+        .chain(dylibs.iter().flat_map(|dylib| dylib.exports.iter().map(Vec::as_slice)))
         .collect();
     for root in roots {
-        if !definitions.contains(root.as_bytes())
-            && !root.starts_with("section$")
-            && !root.starts_with("segment$")
-        {
+        if !definitions.contains(root.as_bytes()) && !root.starts_with("section$") && !root.starts_with("segment$") {
             diagnostics.warn(format_args!("undefined symbol {root}, referenced from -u"));
         }
     }
@@ -554,8 +444,8 @@ pub fn warn_undefined_roots(
 #[cfg(unix)]
 pub fn ensure_executable(path: &Path) -> Result<()> {
     use std::os::unix::fs::PermissionsExt;
-    let metadata = std::fs::metadata(path)
-        .with_context(|| format!("cannot inspect output permissions for {}", path.display()))?;
+    let metadata =
+        std::fs::metadata(path).with_context(|| format!("cannot inspect output permissions for {}", path.display()))?;
     let mut permissions = metadata.permissions();
     // The execute bits a full link gives it, which the umask may limit.
     let execute = bald_output_stage::output_mode(true) & 0o111;

@@ -33,20 +33,12 @@ impl<'a, 'link> MergeLayout<'a, 'link> {
     ) -> Self {
         let section = job.section.section().index();
         let tombstone = if obj.sections[section].sh_flags & bald_elf_types::SHF_ALLOC == 0 {
-            bald_output_apply_routing::discarded::tombstone(
-                obj,
-                section,
-                layout.dead_reloc,
-                layout.lld,
-            )
+            bald_output_apply_routing::discarded::tombstone(obj, section, layout.dead_reloc, layout.lld)
         } else {
             None
         };
         Self {
-            resolution: Some(GlobalSections {
-                globals: &resolution.globals,
-                files: &resolution.file_globals,
-            }),
+            resolution: Some(GlobalSections { globals: &resolution.globals, files: &resolution.file_globals }),
             files: layout.files,
             tombstone,
             placements: layout.placements,
@@ -181,8 +173,7 @@ impl<'link> PreparedCacheSlot<'link> {
 }
 
 #[cfg(not(debug_assertions))]
-const _: [(); std::mem::size_of::<PreparedCache<'static>>()] =
-    [(); std::mem::size_of::<PreparedCacheSlot<'static>>()];
+const _: [(); std::mem::size_of::<PreparedCache<'static>>()] = [(); std::mem::size_of::<PreparedCacheSlot<'static>>()];
 
 /// The state installed with a prepared fragment map.
 struct PreparedCache<'link> {
@@ -199,11 +190,7 @@ struct PreparedCache<'link> {
 impl<'link> PreparedCache<'link> {
     #[inline(always)]
     fn new(bucket: PreparedOffsetMap<'link>) -> Self {
-        Self {
-            bucket,
-            keys: [0; 32],
-            cache_values: [std::mem::MaybeUninit::uninit(); 32],
-        }
+        Self { bucket, keys: [0; 32], cache_values: [std::mem::MaybeUninit::uninit(); 32] }
     }
 }
 
@@ -254,11 +241,7 @@ impl<'a, 'link, const PREPARED: bool> MergeState<'a, 'link, PREPARED> {
     }
 
     #[inline(always)]
-    pub fn new(
-        _job: &'a Job,
-        _obj: &'a ObjectFile<'link>,
-        _layout: &'a MergeLayout<'a, 'link>,
-    ) -> Self {
+    pub fn new(_job: &'a Job, _obj: &'a ObjectFile<'link>, _layout: &'a MergeLayout<'a, 'link>) -> Self {
         Self {
             context: std::marker::PhantomData,
             last_shndx: CachedSection::EMPTY,
@@ -306,11 +289,7 @@ impl<'a, 'link, const PREPARED: bool> MergeState<'a, 'link, PREPARED> {
             debug_assert!(!self.last_map.is_null());
             // SAFETY: `last_sym` is installed only together with `last_map`,
             // which points into immutable `layout`.
-            (
-                unsafe { &*self.last_map },
-                self.last_base,
-                self.last_sym_value,
-            )
+            (unsafe { &*self.last_map }, self.last_base, self.last_sym_value)
         } else {
             if sym_idx >= obj.first_global
                 && let Some(resolution) = layout.resolution
@@ -361,8 +340,7 @@ impl<'a, 'link, const PREPARED: bool> MergeState<'a, 'link, PREPARED> {
                 mapped
             }
         } else {
-            fm.map_offset(input_offset)
-                .map_err(|e| anyhow::anyhow!("{}: {e}", obj.name))?
+            fm.map_offset(input_offset).map_err(|e| anyhow::anyhow!("{}: {e}", obj.name))?
         };
         Ok(base + mapped)
     }
@@ -379,8 +357,7 @@ fn global_section_value(
     addend: i64,
 ) -> Result<u64> {
     let global = resolution.files[job.section.file().index()][sym - obj.first_global];
-    let bald_resolve_types::Definition::Section(reference) = resolution.globals[global.index()].def
-    else {
+    let bald_resolve_types::Definition::Section(reference) = resolution.globals[global.index()].def else {
         anyhow::bail!("merge section symbol has no selected definition");
     };
     let target = layout.files[reference.file.index()];
@@ -389,9 +366,7 @@ fn global_section_value(
         .ok_or_else(|| anyhow::anyhow!("merge section symbol has no input section"))?;
     let placement = &layout.placements[reference.file.index()][section.index()];
     let map = &layout.merge[placement.merge_map().index()];
-    let offset = target.symbols[reference.sym.index()]
-        .st_value
-        .wrapping_add(addend as u64);
+    let offset = target.symbols[reference.sym.index()].st_value.wrapping_add(addend as u64);
     if let Some(tombstone) = layout.tombstone
         && layout.outsecs[map.outsec].flags & bald_elf_types::SHF_ALLOC != 0
         && map.is_discarded(offset)
@@ -423,12 +398,8 @@ pub fn merge_value(
             if obj.sections[section].sh_flags & bald_elf_types::SHF_ALLOC == 0
                 && layout.outsecs[map.outsec].flags & bald_elf_types::SHF_ALLOC != 0
                 && map.is_discarded(offset)
-                && let Some(value) = bald_output_apply_routing::discarded::tombstone(
-                    obj,
-                    section,
-                    layout.dead_reloc,
-                    layout.lld,
-                )
+                && let Some(value) =
+                    bald_output_apply_routing::discarded::tombstone(obj, section, layout.dead_reloc, layout.lld)
             {
                 return Ok(value);
             }

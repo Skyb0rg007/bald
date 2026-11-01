@@ -3,9 +3,7 @@
 
 use bald_id::NonMaxU32;
 use bald_macho_incr_place::place::Mini;
-use bald_macho_incr_state::{
-    AtomState, GlobalState, IncrState, ObjectState, SectionState, StateView,
-};
+use bald_macho_incr_state::{AtomState, GlobalState, IncrState, ObjectState, SectionState, StateView};
 
 /// The state after the patch: the changed objects' atoms and names, their
 /// definitions, and the sections' new cursors.
@@ -18,15 +16,10 @@ pub fn next_state(
     uuid: [u8; 16],
     strings_used: u64,
 ) -> IncrState {
-    let changed_index: rustc_hash::FxHashMap<usize, usize> = changed
-        .iter()
-        .enumerate()
-        .map(|(mini, object)| (object.index, mini))
-        .collect();
-    let renames: rustc_hash::FxHashMap<&str, &str> = renamed
-        .iter()
-        .map(|(old, new)| (old.as_str(), new.as_str()))
-        .collect();
+    let changed_index: rustc_hash::FxHashMap<usize, usize> =
+        changed.iter().enumerate().map(|(mini, object)| (object.index, mini)).collect();
+    let renames: rustc_hash::FxHashMap<&str, &str> =
+        renamed.iter().map(|(old, new)| (old.as_str(), new.as_str())).collect();
     let mut placed: Vec<Vec<AtomState>> = vec![Vec::new(); mini.objects.len()];
     for &(object, _, atom) in &mini.placed {
         placed[object].push(atom);
@@ -34,18 +27,13 @@ pub fn next_state(
     // The recorded objects, then those the patch adds; one an archive lost
     // keeps its place, holding nothing.
     let gone: rustc_hash::FxHashSet<usize> = mini.removed.iter().copied().collect();
-    let added = (changed.iter())
-        .filter(|object| object.index >= state.object_count())
-        .count();
+    let added = (changed.iter()).filter(|object| object.index >= state.object_count()).count();
     let objects = (0..state.object_count() + added)
         .map(|index| match changed_index.get(&index) {
             Some(&mini_index) => {
                 let (refs, weak_refs) = mini_refs(mini, mini_index);
                 ObjectState {
-                    commons: bald_macho_incr_refs::commons::retained_shape(
-                        state,
-                        &mini.objects[mini_index],
-                    ),
+                    commons: bald_macho_incr_refs::commons::retained_shape(state, &mini.objects[mini_index]),
                     name: changed[mini_index].name.clone(),
                     atoms: std::mem::take(&mut placed[mini_index]),
                     refs,
@@ -82,10 +70,9 @@ pub fn next_state(
                     commons: state.object_commons(index),
                     name: renames.get(name).map_or(name, |new| new).to_owned(),
                     atoms: state.atoms(index).collect(),
-                    selector_refs:
-                        bald_macho_incr_slots_state::selector_refs::SelectorRefs::copy_from(
-                            state.encoded_selector_refs(index),
-                        ),
+                    selector_refs: bald_macho_incr_slots_state::selector_refs::SelectorRefs::copy_from(
+                        state.encoded_selector_refs(index),
+                    ),
                     weak_refs,
                     refs,
                     weak_copies: (state.weak_copies(index))
@@ -108,9 +95,7 @@ pub fn next_state(
     let mut globals: Vec<GlobalState> = (0..state.global_count())
         .map(|index| state.global_at(index))
         .filter(|global| {
-            !global
-                .definer
-                .is_some_and(|d| old_definers.contains(&d.get()))
+            !global.definer.is_some_and(|d| old_definers.contains(&d.get()))
                 && !redefined.contains(global.name.as_bytes())
         })
         .map(|global| GlobalState {
@@ -127,16 +112,11 @@ pub fn next_state(
             if symbol.is_stab() || !symbol.is_ext() || !symbol.is_absolute() {
                 continue;
             }
-            let name =
-                mini.object_names
-                    .get(bald_macho_ids::InputSymbolId::from_indices_unchecked(
-                        object_index,
-                        symbol_index,
-                    ));
+            let name = mini
+                .object_names
+                .get(bald_macho_ids::InputSymbolId::from_indices_unchecked(object_index, symbol_index));
             let spelled = String::from_utf8_lossy(mini.names.get(name)).into_owned();
-            let flags = state
-                .global(&spelled)
-                .map_or(GlobalState::SEEN_OUTSIDE, |global| global.flags);
+            let flags = state.global(&spelled).map_or(GlobalState::SEEN_OUTSIDE, |global| global.flags);
             globals.push(GlobalState {
                 name: spelled,
                 addr: symbol.n_value,
@@ -151,9 +131,7 @@ pub fn next_state(
             continue;
         };
         let spelled = String::from_utf8_lossy(mini.names.get(name)).into_owned();
-        let mut flags = state
-            .global(&spelled)
-            .map_or(GlobalState::SEEN_OUTSIDE, |global| global.flags);
+        let mut flags = state.global(&spelled).map_or(GlobalState::SEEN_OUTSIDE, |global| global.flags);
         // Definition kinds are current facts, not persistent address proofs.
         flags &= !(GlobalState::WEAK | GlobalState::ABSOLUTE | GlobalState::COMMON);
         if mini.weak_defs.contains(&name) {
@@ -167,14 +145,7 @@ pub fn next_state(
         }
         globals.push(GlobalState {
             addr: thunk.map_or_else(
-                || {
-                    bald_macho_reloc_target::final_addr(
-                        &mini.out_secs,
-                        &mini.placements,
-                        &mini.objects,
-                        def,
-                    )
-                },
+                || bald_macho_reloc_target::final_addr(&mini.out_secs, &mini.placements, &mini.objects, def),
                 |thunk| thunk.at,
             ),
             definer: NonMaxU32::new(changed[obj.index()].index as u32),
@@ -184,11 +155,7 @@ pub fn next_state(
     }
     if !mini.interior.is_empty() {
         for global in &mut globals {
-            if mini
-                .names
-                .find(global.name.as_bytes())
-                .is_some_and(|name| mini.interior.contains(&name))
-            {
+            if mini.names.find(global.name.as_bytes()).is_some_and(|name| mini.interior.contains(&name)) {
                 global.flags |= GlobalState::INTERIOR;
             }
         }
@@ -196,8 +163,7 @@ pub fn next_state(
     // A slot keeps its name while the image defines it: one a patch stops
     // defining holds an address the next patch must not trust, so a later
     // definition takes a new slot.
-    let defined: rustc_hash::FxHashSet<&str> =
-        globals.iter().map(|global| global.name.as_str()).collect();
+    let defined: rustc_hash::FxHashSet<&str> = globals.iter().map(|global| global.name.as_str()).collect();
     let local_got = (state.local_got())
         .filter(|(name, _)| defined.contains(name))
         .map(|(name, slot)| (name.to_owned(), slot))
@@ -241,9 +207,7 @@ fn local_slots(
     slots: &[bald_macho_incr_slots::NewSlots],
     gone: &rustc_hash::FxHashSet<usize>,
 ) -> bald_macho_incr_slots_state::local_slots::LocalSlots {
-    let mut result = bald_macho_incr_slots_state::local_slots::LocalSlots::copy_from(
-        state.encoded_local_slots(),
-    );
+    let mut result = bald_macho_incr_slots_state::local_slots::LocalSlots::copy_from(state.encoded_local_slots());
     if !gone.is_empty() {
         result.retain_owners(|owner| !gone.contains(&(owner as usize)));
     }
@@ -251,19 +215,13 @@ fn local_slots(
         if let Some(object) = slot.local_owner
             && slot.local_new
         {
-            result.push(bald_macho_incr_slots_state::local_slots::LocalSlot {
-                object,
-                slot: slot.got,
-            });
+            result.push(bald_macho_incr_slots_state::local_slots::LocalSlot { object, slot: slot.got });
         }
     }
     result
 }
 
-pub fn selectors(
-    mini: &Mini,
-    object: usize,
-) -> bald_macho_incr_slots_state::selector_refs::SelectorRefs {
+pub fn selectors(mini: &Mini, object: usize) -> bald_macho_incr_slots_state::selector_refs::SelectorRefs {
     bald_macho_incr_refs::slots::selectors(
         &mini.objects,
         &mini.placements,
@@ -275,11 +233,7 @@ pub fn selectors(
 pub fn selector_deltas(mini: &Mini, state: &StateView<'_>) -> rustc_hash::FxHashMap<u64, i64> {
     let mut delta = rustc_hash::FxHashMap::default();
     if mini.imports.objc_stub.is_empty()
-        && mini
-            .old
-            .iter()
-            .chain(&mini.removed)
-            .all(|&old| state.encoded_selector_refs(old).is_empty())
+        && mini.old.iter().chain(&mini.removed).all(|&old| state.encoded_selector_refs(old).is_empty())
     {
         return delta;
     }
@@ -349,29 +303,25 @@ fn imports_after(
                 stub: slot.and_then(|slot| slot.stub).unwrap_or(import.stub),
                 got: slot.and_then(|slot| slot.got).unwrap_or(import.got),
                 tlv: slot.and_then(|slot| slot.tlv).unwrap_or(import.tlv),
-                objc_stub: slot
-                    .and_then(|gain| gain.objc)
-                    .map_or(import.objc_stub, |slot| slot.stub),
+                objc_stub: slot.and_then(|gain| gain.objc).map_or(import.objc_stub, |slot| slot.stub),
                 objc: slot.and_then(|gain| gain.objc).or(import.objc),
             }
         })
         .collect();
     let mut seen = rustc_hash::FxHashSet::default();
     imports.extend(
-        (slots.iter())
-            .filter(|slot| !slot.known && slot.local.is_none() && seen.insert(slot.name.as_slice()))
-            .map(|slot| bald_macho_incr_state::ImportState {
+        (slots.iter()).filter(|slot| !slot.known && slot.local.is_none() && seen.insert(slot.name.as_slice())).map(
+            |slot| bald_macho_incr_state::ImportState {
                 name: String::from_utf8_lossy(&slot.name).into_owned(),
                 ordinal: slot.ordinal,
                 weak: slot.weak,
                 stub: gained[slot.name.as_slice()].stub.unwrap_or(0),
                 got: gained[slot.name.as_slice()].got.unwrap_or(0),
                 tlv: gained[slot.name.as_slice()].tlv.unwrap_or(0),
-                objc_stub: gained[slot.name.as_slice()]
-                    .objc
-                    .map_or(0, |slot| slot.stub),
+                objc_stub: gained[slot.name.as_slice()].objc.map_or(0, |slot| slot.stub),
                 objc: gained[slot.name.as_slice()].objc,
-            }),
+            },
+        ),
     );
     // New imports bound only from data, which took no slot.
     for &name in &mini.imports.names {
@@ -381,10 +331,7 @@ fn imports_after(
         }
         imports.push(bald_macho_incr_state::ImportState {
             name: spelled,
-            ordinal: mini
-                .import_ordinal
-                .get(&name)
-                .map_or(0, |ordinal| ordinal.raw()),
+            ordinal: mini.import_ordinal.get(&name).map_or(0, |ordinal| ordinal.raw()),
             weak: mini.weak_imports.contains(&name),
             stub: 0,
             got: 0,
@@ -409,15 +356,8 @@ fn imports_after(
 pub fn mini_weak_copies(mini: &Mini, object: usize) -> Vec<(String, bool)> {
     (bald_macho_incr_live::weak::weak_copies(&mini.objects[object]))
         .map(|(index, hidden)| {
-            let name =
-                mini.object_names
-                    .get(bald_macho_ids::InputSymbolId::from_indices_unchecked(
-                        object, index,
-                    ));
-            (
-                String::from_utf8_lossy(mini.names.get(name)).into_owned(),
-                hidden,
-            )
+            let name = mini.object_names.get(bald_macho_ids::InputSymbolId::from_indices_unchecked(object, index));
+            (String::from_utf8_lossy(mini.names.get(name)).into_owned(), hidden)
         })
         .collect()
 }
@@ -426,31 +366,19 @@ pub fn mini_weak_copies(mini: &Mini, object: usize) -> Vec<(String, bool)> {
 pub fn mini_refs(mini: &Mini, object: usize) -> (Vec<String>, Vec<String>) {
     let live_symbols = mini.dead_strip.then(|| {
         bald_macho_incr_live::imports::live_symbols(&mini.objects[object], |section| {
-            mini.placements
-                .get(bald_macho_ids::AtomId::from_indices_unchecked(
-                    object, section,
-                ))
-                .is_some()
+            mini.placements.get(bald_macho_ids::AtomId::from_indices_unchecked(object, section)).is_some()
         })
     });
     let (mut refs, mut weak) = bald_macho_incr_live::imports::references(
         &mini.objects[object],
         |index| {
-            let name =
-                mini.object_names
-                    .get(bald_macho_ids::InputSymbolId::from_indices_unchecked(
-                        object, index,
-                    ));
+            let name = mini.object_names.get(bald_macho_ids::InputSymbolId::from_indices_unchecked(object, index));
             (!mini.imports.objc_stub.contains_key(&name))
                 .then(|| String::from_utf8_lossy(mini.names.get(name)).into_owned())
         },
         true,
         live_symbols.as_ref(),
     );
-    bald_macho_incr_refs::slots::objc_references(
-        &mut refs,
-        &mut weak,
-        !selectors(mini, object).is_empty(),
-    );
+    bald_macho_incr_refs::slots::objc_references(&mut refs, &mut weak, !selectors(mini, object).is_empty());
     (refs, weak)
 }

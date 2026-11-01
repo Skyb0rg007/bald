@@ -112,11 +112,7 @@ pub fn restore(text: &[u8]) -> Cow<'_, [u8]> {
     while let Some(at) = rest.iter().position(|&byte| byte == 0) {
         out.extend_from_slice(&rest[..at]);
         let hex = &rest[at + 1..];
-        let digits = hex
-            .iter()
-            .take_while(|byte| matches!(byte, b'0'..=b'9' | b'a'..=b'f'))
-            .count()
-            & !1;
+        let digits = hex.iter().take_while(|byte| matches!(byte, b'0'..=b'9' | b'a'..=b'f')).count() & !1;
         if digits == 0 {
             out.push(0);
         }
@@ -129,11 +125,7 @@ pub fn restore(text: &[u8]) -> Cow<'_, [u8]> {
 }
 
 pub fn compare(a: &str, b: &str) -> std::cmp::Ordering {
-    if a.starts_with('\0') || b.starts_with('\0') {
-        decode(a).cmp(&decode(b))
-    } else {
-        a.cmp(b)
-    }
+    if a.starts_with('\0') || b.starts_with('\0') { decode(a).cmp(&decode(b)) } else { a.cmp(b) }
 }
 
 #[cfg(test)]
@@ -141,13 +133,7 @@ mod tests {
     use super::{decode, encode};
     #[test]
     fn invalid_native_names_never_alias_unicode_or_display_escapes() {
-        for bytes in [
-            b"x\xff.o".as_slice(),
-            b"x\xc3.o",
-            b"x\xef\xbf\xbd.o",
-            br"x\xff.o",
-            b"\0ff",
-        ] {
+        for bytes in [b"x\xff.o".as_slice(), b"x\xc3.o", b"x\xef\xbf\xbd.o", br"x\xff.o", b"\0ff"] {
             assert_eq!(decode(&encode(bytes)).as_ref(), bytes);
         }
         assert_ne!(encode(b"x\xff.o"), encode(b"x\xef\xbf\xbd.o"));
@@ -162,10 +148,7 @@ mod tests {
             b"defined in a\xff.o\n>>> defined in a\xef\xbf\xbd.o\nlib.a(a\xff.o):x"
         );
         let plain = b"plain message";
-        assert!(matches!(
-            super::restore(plain),
-            std::borrow::Cow::Borrowed(_)
-        ));
+        assert!(matches!(super::restore(plain), std::borrow::Cow::Borrowed(_)));
         assert_eq!(&*super::restore(b"nul\0z"), b"nul\0z");
     }
 
@@ -184,10 +167,7 @@ mod tests {
         std::fs::write(&raw, []).unwrap();
         assert!(!super::absent(&name));
         assert!(!super::absent(&super::of_path(&decoy)));
-        assert!(matches!(
-            super::of_path(&decoy),
-            std::borrow::Cow::Borrowed(_)
-        ));
+        assert!(matches!(super::of_path(&decoy), std::borrow::Cow::Borrowed(_)));
         std::fs::remove_dir_all(dir).unwrap();
     }
 }

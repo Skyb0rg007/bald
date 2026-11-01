@@ -80,16 +80,8 @@ Lsecond: .quad 2
 "#,
         |image, _| {
             let bytes = std::fs::read(image).unwrap();
-            let first = segments(&bytes)
-                .iter()
-                .flat_map(|s| &s.sections)
-                .find(|s| s.name == "__data")
-                .unwrap()
-                .address;
-            assert_eq!(
-                read_at_vmaddr(&bytes, first, 8).unwrap(),
-                1u64.to_le_bytes()
-            );
+            let first = segments(&bytes).iter().flat_map(|s| &s.sections).find(|s| s.name == "__data").unwrap().address;
+            assert_eq!(read_at_vmaddr(&bytes, first, 8).unwrap(), 1u64.to_le_bytes());
             assert_eq!(lea_target(image, "_f"), first);
             assert_eq!(lea_target(image, "_g"), first + 8);
             assert_ne!(macho_symbol(image, "_f"), macho_symbol(image, "_g"));
@@ -115,18 +107,12 @@ _a:
 _b: .quad 42
 "#;
     for globals in [true, false] {
-        macho_links(
-            &source.replace(".globl _a,_b", if globals { ".globl _a,_b" } else { "" }),
-            |image, folded| {
-                assert_eq!(macho_symbol(image, "_a"), macho_symbol(image, "_b"));
-                assert_ne!(lea_target(image, "_f"), lea_target(image, "_g"));
-                assert_eq!(lea_target(image, "_f"), lea_target(image, "_h"));
-                assert_eq!(
-                    macho_symbol(image, "_f") == macho_symbol(image, "_h"),
-                    folded
-                );
-            },
-        );
+        macho_links(&source.replace(".globl _a,_b", if globals { ".globl _a,_b" } else { "" }), |image, folded| {
+            assert_eq!(macho_symbol(image, "_a"), macho_symbol(image, "_b"));
+            assert_ne!(lea_target(image, "_f"), lea_target(image, "_g"));
+            assert_eq!(lea_target(image, "_f"), lea_target(image, "_h"));
+            assert_eq!(macho_symbol(image, "_f") == macho_symbol(image, "_h"), folded);
+        });
     }
 }
 
@@ -239,12 +225,7 @@ fn sparc_size_relocations_compare_sizes_instead_of_alias_addresses() {
                         "link SPARC sizes",
                     );
                     let pointers = read_at_va(&image, sym_addr(&image, "probes"), 24);
-                    let pointers: Vec<_> = pointers
-                        .as_chunks::<8>()
-                        .0
-                        .iter()
-                        .map(|b| u64::from_be_bytes(*b))
-                        .collect();
+                    let pointers: Vec<_> = pointers.as_chunks::<8>().0.iter().map(|b| u64::from_be_bytes(*b)).collect();
                     for (index, value) in [4u64, size + 3, 4].into_iter().enumerate() {
                         let bytes = read_at_va(&image, pointers[index], width);
                         assert_eq!(bytes, value.to_be_bytes()[8 - width..]);

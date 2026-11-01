@@ -21,25 +21,13 @@ impl Policy {
                 && !self.lld
                 && (name == b"__tdata_start"
                     || self.arch.is_some_and(Arch::is_riscv)
-                        && matches!(
-                            name,
-                            b"__DATA_BEGIN__" | b"__SDATA_BEGIN__" | b"__BSS_END__"
-                        )))
+                        && matches!(name, b"__DATA_BEGIN__" | b"__SDATA_BEGIN__" | b"__BSS_END__")))
             && !(shared
                 && !self.lld
                 && self.arch == Some(Arch::Ppc32)
-                && matches!(
-                    name,
-                    b"__sbss_start" | b"___sbss_start" | b"__sbss_end" | b"___sbss_end"
-                ))
+                && matches!(name, b"__sbss_start" | b"___sbss_start" | b"__sbss_end" | b"___sbss_end"))
             && (!(shared || pic)
-                || !matches!(
-                    name,
-                    b"__rela_iplt_start"
-                        | b"__rela_iplt_end"
-                        | b"__rel_iplt_start"
-                        | b"__rel_iplt_end"
-                ))
+                || !matches!(name, b"__rela_iplt_start" | b"__rela_iplt_end" | b"__rel_iplt_start" | b"__rel_iplt_end"))
             && (!(shared && !self.lld)
                 || !matches!(
                     name,
@@ -90,9 +78,7 @@ fn gnu_target(name: &[u8], arch: Option<Arch>) -> bool {
             arch.is_some_and(|a| a.is_arm() || a.is_aarch64())
         }
         b"__DATA_BEGIN__" | b"__SDATA_BEGIN__" | b"__BSS_END__" => arch.is_some_and(Arch::is_riscv),
-        b"__sbss_start" | b"___sbss_start" | b"__sbss_end" | b"___sbss_end" => {
-            arch == Some(Arch::Ppc32)
-        }
+        b"__sbss_start" | b"___sbss_start" | b"__sbss_end" | b"___sbss_end" => arch == Some(Arch::Ppc32),
         _ => false,
     }
 }
@@ -179,16 +165,11 @@ pub fn eh_frame_hdr(
             file.sections.iter().enumerate().any(|(index, section)| {
                 section.sh_size != 0
                     && file.section_name(section) == b".eh_frame"
-                    && file.section_bytes(index).is_ok_and(|bytes| {
-                        bytes.len() > 8 || bytes.get(..4).is_some_and(|length| length != [0; 4])
-                    })
-                    && script.and_then(|s| {
-                        s.place(
-                            file.origin.source(file.name),
-                            b".eh_frame",
-                            section.sh_flags,
-                        )
-                    }) != Some(Place::Discard)
+                    && file
+                        .section_bytes(index)
+                        .is_ok_and(|bytes| bytes.len() > 8 || bytes.get(..4).is_some_and(|length| length != [0; 4]))
+                    && script.and_then(|s| s.place(file.origin.source(file.name), b".eh_frame", section.sh_flags))
+                        != Some(Place::Discard)
             })
         })
     {
@@ -197,17 +178,10 @@ pub fn eh_frame_hdr(
     if let Definition::Section(origin) = definition {
         let file = files[origin.file.index()];
         if file.symbols[origin.sym.index()].binding() != bald_elf_types::STB_WEAK {
-            anyhow::ensure!(
-                allow_multiple,
-                "multiple definition of __GNU_EH_FRAME_HDR in {}",
-                file.name
-            );
+            anyhow::ensure!(allow_multiple, "multiple definition of __GNU_EH_FRAME_HDR in {}", file.name);
             return Ok(());
         }
-    } else if !matches!(
-        definition,
-        Definition::WeakUndef | Definition::DeferredUndef
-    ) {
+    } else if !matches!(definition, Definition::WeakUndef | Definition::DeferredUndef) {
         return Ok(());
     }
     symbols.push((NAME, false, false));

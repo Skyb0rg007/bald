@@ -106,11 +106,7 @@ pub fn plan(
             };
             let old = &files[old_file].symbols[old_symbol];
             if !(old.weak() || old.common() || symbol.weak() || symbol.common()) {
-                ensure!(
-                    force_multiple,
-                    "duplicate LLVM symbol: {}",
-                    String::from_utf8_lossy(symbol.name.as_ref())
-                );
+                ensure!(force_multiple, "duplicate LLVM symbol: {}", String::from_utf8_lossy(symbol.name.as_ref()));
                 emit(3, i, symbol.name.as_ref());
             }
             if (old.weak() && symbol.weak() && symbol.flags & 16 != 0)
@@ -131,10 +127,7 @@ pub fn plan(
                 let winner = winners.get(symbol.name.as_ref());
                 let prevailing = !symbol.undefined() && winner == Some(&(i, j));
                 let in_native = native.contains(symbol.name.as_ref());
-                let visible = probe
-                    || visible.contains(symbol.name.as_ref())
-                    || symbol.flags & 8 != 0
-                    || in_native;
+                let visible = probe || visible.contains(symbol.name.as_ref()) || symbol.flags & 8 != 0 || in_native;
                 // The COFF selector only compared native contributions for groups
                 // whose leader collides. Unrelated associates remain interposable.
                 let collision = in_native
@@ -142,10 +135,8 @@ pub fn plan(
                         || symbol.comdat < 0
                         || !native.contains(file.groups[symbol.comdat as usize].name.as_ref()));
                 let redefined = probe;
-                let final_definition = !probe
-                    && !collision
-                    && !interposable.contains(symbol.name.as_ref())
-                    && winner.is_some();
+                let final_definition =
+                    !probe && !collision && !interposable.contains(symbol.name.as_ref()) && winner.is_some();
                 u8::from(prevailing)
                     | (u8::from(visible) << 1)
                     | (u8::from(final_definition) << 2)

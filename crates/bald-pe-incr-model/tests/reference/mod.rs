@@ -5,31 +5,18 @@ use rustc_hash::FxHashMap;
 
 /// Plain and discarded contributions are numbered among equal section names.
 pub fn numbered(role: Option<Comdat<'_>>) -> bool {
-    !matches!(
-        role,
-        Some(Comdat::Leader { .. } | Comdat::Associative { .. })
-    )
+    !matches!(role, Some(Comdat::Leader { .. } | Comdat::Associative { .. }))
 }
-fn base_key(
-    object: &CoffObject<'_>,
-    role: Option<Comdat<'_>>,
-    si: usize,
-    ordinal: usize,
-) -> Vec<u8> {
+fn base_key(object: &CoffObject<'_>, role: Option<Comdat<'_>>, si: usize, ordinal: usize) -> Vec<u8> {
     let name = object.section_name_at(si);
     let mut key = name.to_vec();
     match role {
-        Some(Comdat::Leader {
-            key: leader,
-            selection,
-        }) => {
-            key.extend_from_slice(
-                if selection == bald_coff_types::IMAGE_COMDAT_SELECT_NODUPLICATES {
-                    b"\0u\0"
-                } else {
-                    b"\0c\0"
-                },
-            );
+        Some(Comdat::Leader { key: leader, selection }) => {
+            key.extend_from_slice(if selection == bald_coff_types::IMAGE_COMDAT_SELECT_NODUPLICATES {
+                b"\0u\0"
+            } else {
+                b"\0c\0"
+            });
             key.extend_from_slice(leader);
         }
         Some(Comdat::Associative { .. }) => {
@@ -62,10 +49,7 @@ pub fn shared(key: &[u8]) -> bool {
 
 fn compact(key: &mut Vec<u8>, name: &[u8]) {
     for kind in *b"cu" {
-        if key
-            .windows(3)
-            .any(|w| w[0] == 0 && w[1] == kind && w[2] <= 1)
-        {
+        if key.windows(3).any(|w| w[0] == 0 && w[1] == kind && w[2] <= 1) {
             let hash = twox_hash::XxHash3_128::oneshot(key).to_le_bytes();
             let fixed = u8::from(bald_pe_incr_refs::policy::fixed_position(name));
             *key = [[0, kind, fixed].as_slice(), &hash].concat();
@@ -85,15 +69,9 @@ pub fn section_keys(object: &CoffObject<'_>, comdats: &[Option<Comdat<'_>>]) -> 
             let next = match role {
                 Some(Comdat::Associative { parent }) => {
                     associative = true;
-                    Some(
-                        siblings
-                            .entry((object.section_name_at(si), parent.index()))
-                            .or_insert(0),
-                    )
+                    Some(siblings.entry((object.section_name_at(si), parent.index())).or_insert(0))
                 }
-                _ if numbered(role) => {
-                    Some(ordinals.entry(object.section_name_at(si)).or_default())
-                }
+                _ if numbered(role) => Some(ordinals.entry(object.section_name_at(si)).or_default()),
                 _ => None,
             };
             let ordinal = next.map_or(0, |next| {
@@ -111,13 +89,7 @@ pub fn section_keys(object: &CoffObject<'_>, comdats: &[Option<Comdat<'_>>]) -> 
     // Compact each level before copying it: deep association trees otherwise
     // retain quadratically many bytes and forward chains lose their roots.
     let mut status: Vec<u8> = (0..keys.len())
-        .map(|si| {
-            if matches!(comdats.get(si), Some(Some(Comdat::Associative { .. }))) {
-                0
-            } else {
-                2
-            }
-        })
+        .map(|si| if matches!(comdats.get(si), Some(Some(Comdat::Associative { .. }))) { 0 } else { 2 })
         .collect();
     let mut pending = Vec::new();
     for start in 0..keys.len() {
@@ -156,12 +128,7 @@ pub fn section_keys(object: &CoffObject<'_>, comdats: &[Option<Comdat<'_>>]) -> 
 
 /// Build one identity without allocating keys for unrelated contributions.
 /// `ordinal` counts preceding numbered sections with this same input name.
-pub fn section_key(
-    object: &CoffObject<'_>,
-    comdats: &[Option<Comdat<'_>>],
-    si: usize,
-    ordinal: usize,
-) -> Vec<u8> {
+pub fn section_key(object: &CoffObject<'_>, comdats: &[Option<Comdat<'_>>], si: usize, ordinal: usize) -> Vec<u8> {
     let role = comdats.get(si).copied().flatten();
     if !matches!(role, Some(Comdat::Associative { .. })) {
         return base_key(object, role, si, ordinal);

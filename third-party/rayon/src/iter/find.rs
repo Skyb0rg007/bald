@@ -37,11 +37,7 @@ where
     }
 
     fn into_folder(self) -> Self::Folder {
-        FindFolder {
-            find_op: self.find_op,
-            found: self.found,
-            item: None,
-        }
+        FindFolder { find_op: self.find_op, found: self.found, item: None }
     }
 
     fn full(&self) -> bool {

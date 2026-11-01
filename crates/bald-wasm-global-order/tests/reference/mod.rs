@@ -7,15 +7,8 @@ use hashbrown::HashMap;
 
 /// Keep the existing order when possible, otherwise emit dependencies first.
 /// An explicit stack bounds host stack usage even for long initializer chains.
-pub fn order(
-    objects: &[Object<'_>],
-    globals: &mut Vec<Ref>,
-    resolve: impl Fn(Ref) -> Ref,
-) -> Result<()> {
-    if !globals
-        .iter()
-        .any(|&(oi, gi)| objects[oi].global_refs[gi].iter().any(|r| r.kind == 2))
-    {
+pub fn order(objects: &[Object<'_>], globals: &mut Vec<Ref>, resolve: impl Fn(Ref) -> Ref) -> Result<()> {
+    if !globals.iter().any(|&(oi, gi)| objects[oi].global_refs[gi].iter().any(|r| r.kind == 2)) {
         return Ok(());
     }
     let positions: HashMap<_, _> = globals.iter().enumerate().map(|(i, &r)| (r, i)).collect();
@@ -27,11 +20,7 @@ pub fn order(
     for &(oi, gi) in globals.iter() {
         let object = &objects[oi];
         for reference in object.global_refs[gi].iter().filter(|r| r.kind == 2) {
-            let si = match object
-                .relocs(&object.defined_globals[gi])
-                .iter()
-                .find(|r| r.offset == reference.start)
-            {
+            let si = match object.relocs(&object.defined_globals[gi]).iter().find(|r| r.offset == reference.start) {
                 // Mismatched operand/relocation kinds belong to VM validation;
                 // a type relocation's index is never a symbol coordinate.
                 Some(rel) if rel.kind == 6 => continue,
@@ -44,23 +33,12 @@ pub fn order(
             if symbol.kind != 2 || symbol.undefined() {
                 continue;
             }
-            let key = (
-                target.0,
-                symbol.index as usize - objects[target.0].globals.len(),
-            );
-            dependencies.push(
-                *positions
-                    .get(&key)
-                    .context("global initializer references a discarded global")?,
-            );
+            let key = (target.0, symbol.index as usize - objects[target.0].globals.len());
+            dependencies.push(*positions.get(&key).context("global initializer references a discarded global")?);
         }
         starts.push(dependencies.len());
     }
-    if starts
-        .windows(2)
-        .enumerate()
-        .all(|(i, range)| dependencies[range[0]..range[1]].iter().all(|&d| d < i))
-    {
+    if starts.windows(2).enumerate().all(|(i, range)| dependencies[range[0]..range[1]].iter().all(|&d| d < i)) {
         return Ok(());
     }
     let mut state = vec![0u8; globals.len()];
@@ -75,11 +53,7 @@ pub fn order(
         while let Some(&mut (node, ref mut next)) = stack.last_mut() {
             if let Some(&dependency) = dependencies[starts[node]..starts[node + 1]].get(*next) {
                 *next += 1;
-                ensure!(
-                    state[dependency] != 1,
-                    "cyclic global initializer in {}",
-                    objects[globals[dependency].0].name
-                );
+                ensure!(state[dependency] != 1, "cyclic global initializer in {}", objects[globals[dependency].0].name);
                 if state[dependency] == 0 {
                     state[dependency] = 1;
                     stack.push((dependency, 0));

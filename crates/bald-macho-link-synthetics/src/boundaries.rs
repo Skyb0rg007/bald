@@ -65,11 +65,7 @@ impl Boundaries {
                     out_secs.push(crate::section(&segment, &section, S_REGULAR, 0, 0));
                     out_secs.len() - 1
                 });
-            self.sections.push(SectionBoundary {
-                name,
-                section: OutputSectionId::from_usize_unchecked(index),
-                end,
-            });
+            self.sections.push(SectionBoundary { name, section: OutputSectionId::from_usize_unchecked(index), end });
         }
         Ok(())
     }
@@ -77,10 +73,7 @@ impl Boundaries {
     /// The output sections named, which layout must not pad past their
     /// contents.
     pub fn section_ids(&self) -> Vec<OutputSectionId> {
-        self.sections
-            .iter()
-            .map(|boundary| boundary.section)
-            .collect()
+        self.sections.iter().map(|boundary| boundary.section).collect()
     }
 
     /// The segments named, each once, which layout must emit even if empty.
@@ -143,11 +136,7 @@ pub fn plan(
                 );
             }
             globals.insert(name, Def::Common { addr: 0 });
-            boundaries.segments.push(SegmentBoundary {
-                name,
-                segment: segment.to_string(),
-                end,
-            });
+            boundaries.segments.push(SegmentBoundary { name, segment: segment.to_string(), end });
             continue;
         }
         let Some((segment, section, end)) = parse(bytes) else {
@@ -156,28 +145,17 @@ pub fn plan(
         if (segment == "__DATA_CONST"
             || matches!(
                 (segment, section),
-                (
-                    "__TEXT",
-                    "__stubs" | "__unwind_info" | "__objc_stubs" | "__objc_methname"
-                ) | (
-                    "__DATA" | "__DATA_CONST",
-                    "__got" | "__thread_ptrs" | "__objc_selrefs"
-                )
+                ("__TEXT", "__stubs" | "__unwind_info" | "__objc_stubs" | "__objc_methname")
+                    | ("__DATA" | "__DATA_CONST", "__got" | "__thread_ptrs" | "__objc_selrefs")
             ))
-            && !out_secs
-                .iter()
-                .any(|out| out.segname == segment && out.sectname == section)
+            && !out_secs.iter().any(|out| out.segname == segment && out.sectname == section)
         {
             globals.insert(name, Def::Common { addr: 0 });
-            boundaries
-                .deferred
-                .push((name, segment.to_owned(), section.to_owned(), end));
+            boundaries.deferred.push((name, segment.to_owned(), section.to_owned(), end));
             continue;
         }
-        let index = out_secs
-            .iter()
-            .position(|out| out.segname == segment && out.sectname == section)
-            .unwrap_or_else(|| {
+        let index =
+            out_secs.iter().position(|out| out.segname == segment && out.sectname == section).unwrap_or_else(|| {
                 let kind = match section {
                     "__common" | "__bss" => S_ZEROFILL,
                     "__thread_bss" => S_THREAD_LOCAL_ZEROFILL,
@@ -189,11 +167,7 @@ pub fn plan(
                 out_secs.len() - 1
             });
         globals.insert(name, Def::Common { addr: 0 });
-        boundaries.sections.push(SectionBoundary {
-            name,
-            section: OutputSectionId::from_usize_unchecked(index),
-            end,
-        });
+        boundaries.sections.push(SectionBoundary { name, section: OutputSectionId::from_usize_unchecked(index), end });
     }
     Ok(boundaries)
 }
@@ -212,9 +186,7 @@ pub fn resolve(
         globals.insert(boundary.name, Def::Common { addr });
     }
     for boundary in &boundaries.segments {
-        let Some(&(_, vmaddr, vmsize)) =
-            (segments.iter()).find(|(name, ..)| *name == boundary.segment)
-        else {
+        let Some(&(_, vmaddr, vmsize)) = (segments.iter()).find(|(name, ..)| *name == boundary.segment) else {
             anyhow::bail!(
                 "segment${}${} is not supported by bald: this image has no {} segment",
                 if boundary.end { "end" } else { "start" },
@@ -234,21 +206,12 @@ mod tests {
 
     #[test]
     fn boundary_names_parse() {
-        assert_eq!(
-            parse(b"section$end$__DATA$__llvm_prf_cnts"),
-            Some(("__DATA", "__llvm_prf_cnts", true))
-        );
-        assert_eq!(
-            parse(b"section$start$__TEXT$__text"),
-            Some(("__TEXT", "__text", false))
-        );
+        assert_eq!(parse(b"section$end$__DATA$__llvm_prf_cnts"), Some(("__DATA", "__llvm_prf_cnts", true)));
+        assert_eq!(parse(b"section$start$__TEXT$__text"), Some(("__TEXT", "__text", false)));
         assert_eq!(parse(b"section$start$__TEXT"), None);
         assert_eq!(parse(b"section$start$__DATA$a$b"), None);
         assert_eq!(parse(b"segment$start$__DATA"), None);
-        assert_eq!(
-            parse_segment(b"segment$start$__DATA"),
-            Some(("__DATA", false))
-        );
+        assert_eq!(parse_segment(b"segment$start$__DATA"), Some(("__DATA", false)));
         assert_eq!(parse_segment(b"segment$end$__TEXT"), Some(("__TEXT", true)));
         assert_eq!(parse_segment(b"segment$end$__A$b"), None);
         assert_eq!(parse_segment(b"section$end$__DATA$__data"), None);

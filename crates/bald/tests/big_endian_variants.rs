@@ -397,18 +397,8 @@ const AARCH64_BE: Variant = Variant {
 
 const ARMEB: Variant = Variant {
     name: "armeb",
-    cc: &[
-        "clang",
-        "--target=armeb-linux-gnueabihf",
-        "-march=armv7-a",
-        "-mtp=cp15",
-    ],
-    cc_le: &[
-        "clang",
-        "--target=arm-linux-gnueabihf",
-        "-march=armv7-a",
-        "-mtp=cp15",
-    ],
+    cc: &["clang", "--target=armeb-linux-gnueabihf", "-march=armv7-a", "-mtp=cp15"],
+    cc_le: &["clang", "--target=arm-linux-gnueabihf", "-march=armv7-a", "-mtp=cp15"],
     qemu: Some("qemu-armeb-static"),
     qemu_le: "qemu-arm-static",
     objdump: "arm-linux-gnueabihf-objdump",
@@ -433,18 +423,8 @@ const RISCV64_BE: Variant = Variant {
 
 const RISCV32_BE: Variant = Variant {
     name: "riscv32be",
-    cc: &[
-        "riscv64-linux-gnu-gcc",
-        "-mbig-endian",
-        "-march=rv32gc",
-        "-mabi=ilp32d",
-    ],
-    cc_le: &[
-        "riscv64-linux-gnu-gcc",
-        "-mlittle-endian",
-        "-march=rv32gc",
-        "-mabi=ilp32d",
-    ],
+    cc: &["riscv64-linux-gnu-gcc", "-mbig-endian", "-march=rv32gc", "-mabi=ilp32d"],
+    cc_le: &["riscv64-linux-gnu-gcc", "-mlittle-endian", "-march=rv32gc", "-mabi=ilp32d"],
     qemu: None,
     qemu_le: "qemu-riscv32-static",
     objdump: "riscv64-linux-gnu-objdump",
@@ -484,10 +464,7 @@ impl Variant {
     /// Both compilers, the objdump that reads the target, and the
     /// little-endian twin's qemu: what every test here needs.
     fn usable(&self) -> bool {
-        let ok = available(self.cc[0])
-            && available(self.objdump)
-            && available(self.qemu_le)
-            && available(readelf());
+        let ok = available(self.cc[0]) && available(self.objdump) && available(self.qemu_le) && available(readelf());
         if !ok {
             eprintln!("skipping {}: compiler, objdump or qemu missing", self.name);
         }
@@ -510,10 +487,7 @@ struct T {
 
 impl T {
     fn new(v: &'static Variant) -> T {
-        let t = T {
-            dir: tempfile::tempdir().expect("tempdir"),
-            v,
-        };
+        let t = T { dir: tempfile::tempdir().expect("tempdir"), v };
         std::fs::write(t.path("rt.h"), RT_H).expect("write rt.h");
         t
     }
@@ -528,46 +502,23 @@ impl T {
     /// The same with GCC, for armeb's TLS descriptors, which clang does not
     /// emit for ARM.
     fn arm_gcc(&self, big: bool, name: &str, source: &str, flags: &[&str]) -> PathBuf {
-        let order = if big {
-            "-mbig-endian"
-        } else {
-            "-mlittle-endian"
-        };
+        let order = if big { "-mbig-endian" } else { "-mlittle-endian" };
         self.compile(&[ARM_GCC, order], big, name, source, flags)
     }
-    fn compile(
-        &self,
-        compiler: &[&str],
-        big: bool,
-        name: &str,
-        source: &str,
-        flags: &[&str],
-    ) -> PathBuf {
+    fn compile(&self, compiler: &[&str], big: bool, name: &str, source: &str, flags: &[&str]) -> PathBuf {
         let src = self.path(&format!("{name}.c"));
         std::fs::write(&src, source).expect("write source");
         let obj = self.path(&format!("{name}-{}.o", if big { "be" } else { "le" }));
         let out = Command::new(compiler[0])
             .args(&compiler[1..])
-            .args([
-                "-O2",
-                "-ffreestanding",
-                "-fno-builtin",
-                "-ffunction-sections",
-                "-fdata-sections",
-                "-c",
-            ])
+            .args(["-O2", "-ffreestanding", "-fno-builtin", "-ffunction-sections", "-fdata-sections", "-c"])
             .args(flags)
             .arg(&src)
             .arg("-o")
             .arg(&obj)
             .output()
             .expect("run the compiler");
-        assert!(
-            out.status.success(),
-            "{} {name}: {}",
-            self.v.name,
-            String::from_utf8_lossy(&out.stderr)
-        );
+        assert!(out.status.success(), "{} {name}: {}", self.v.name, String::from_utf8_lossy(&out.stderr));
         obj
     }
     /// The test program's objects (without the start routine, which
@@ -576,20 +527,11 @@ impl T {
         let model = if pie { "-fPIE" } else { "-fno-pic" };
         let tag = if pie { "pie" } else { "nopic" };
         let desc = self.v.is("armeb") && arm_gcc();
-        let main_flags: &[&str] = if desc {
-            &[model, "-DHAVE_DESC"]
-        } else {
-            &[model]
-        };
+        let main_flags: &[&str] = if desc { &[model, "-DHAVE_DESC"] } else { &[model] };
         let mut objs = vec![
             self.cc(big, &format!("main-{tag}"), MAIN_C, main_flags),
             self.cc(big, &format!("defs-{tag}"), TLS_C, &[model, "-DDEFS"]),
-            self.cc(
-                big,
-                "ie",
-                TLS_C,
-                &["-fPIC", "-ftls-model=initial-exec", "-DIE"],
-            ),
+            self.cc(big, "ie", TLS_C, &["-fPIC", "-ftls-model=initial-exec", "-DIE"]),
             self.cc(big, "gd", TLS_C, &["-fPIC", "-DGD"]),
         ];
         if self.v.is("armeb") {
@@ -605,11 +547,7 @@ impl T {
         objs
     }
     fn start(&self, big: bool, pie: bool) -> PathBuf {
-        let (model, tag) = if pie {
-            ("-fPIE", "start-pie")
-        } else {
-            ("-fno-pic", "start-nopic")
-        };
+        let (model, tag) = if pie { ("-fPIE", "start-pie") } else { ("-fno-pic", "start-nopic") };
         self.cc(big, tag, START_C, &[model])
     }
     fn bald(&self, big: bool, args: &[&str], objs: &[PathBuf], out: &str) -> Output {
@@ -625,40 +563,22 @@ impl T {
     }
     fn bald_ok(&self, big: bool, args: &[&str], objs: &[PathBuf], out: &str) -> PathBuf {
         let o = self.bald(big, args, objs, out);
-        assert!(
-            o.status.success(),
-            "{}: bald {args:?} -o {out}: {}",
-            self.v.name,
-            String::from_utf8_lossy(&o.stderr)
-        );
+        assert!(o.status.success(), "{}: bald {args:?} -o {out}: {}", self.v.name, String::from_utf8_lossy(&o.stderr));
         self.path(out)
     }
     /// mold, as the reference for what every variant's dynamic tables hold.
     fn mold_ok(&self, big: bool, args: &[&str], objs: &[PathBuf], out: &str) -> PathBuf {
-        let emulation = if big {
-            self.v.emulation
-        } else {
-            self.v.emulation_le
-        };
+        let emulation = if big { self.v.emulation } else { self.v.emulation_le };
         let o = Command::new(MOLD)
             .args(["-m", emulation])
-            .args(if big && self.v.is("armeb") {
-                &["--be8"][..]
-            } else {
-                &[]
-            })
+            .args(if big && self.v.is("armeb") { &["--be8"][..] } else { &[] })
             .args(args)
             .args(objs)
             .arg("-o")
             .arg(self.path(out))
             .output()
             .expect("run mold");
-        assert!(
-            o.status.success(),
-            "{}: mold {args:?}: {}",
-            self.v.name,
-            String::from_utf8_lossy(&o.stderr)
-        );
+        assert!(o.status.success(), "{}: mold {args:?}: {}", self.v.name, String::from_utf8_lossy(&o.stderr));
         self.path(out)
     }
     /// Run a program that prints "ok" and exits zero when every check held.
@@ -701,17 +621,9 @@ impl T {
 }
 
 fn tool_out(tool: &str, args: &[&str], file: &Path) -> String {
-    let out = Command::new(tool)
-        .args(args)
-        .arg(file)
-        .output()
-        .unwrap_or_else(|e| panic!("run {tool}: {e}"));
+    let out = Command::new(tool).args(args).arg(file).output().unwrap_or_else(|e| panic!("run {tool}: {e}"));
     let stderr = String::from_utf8_lossy(&out.stderr);
-    assert!(
-        out.status.success() && stderr.trim().is_empty(),
-        "{tool} {args:?} {}: {stderr}",
-        file.display()
-    );
+    assert!(out.status.success() && stderr.trim().is_empty(), "{tool} {args:?} {}: {stderr}", file.display());
     String::from_utf8_lossy(&out.stdout).into_owned()
 }
 
@@ -735,13 +647,7 @@ struct Elf {
 impl Elf {
     fn read(path: &Path) -> Elf {
         let data = std::fs::read(path).unwrap();
-        let mut elf = Elf {
-            big: data[5] == 2,
-            wide: data[4] == 2,
-            data,
-            sections: Vec::new(),
-            symbols: Vec::new(),
-        };
+        let mut elf = Elf { big: data[5] == 2, wide: data[4] == 2, data, sections: Vec::new(), symbols: Vec::new() };
         let (shoff, shentsize, shnum, shstrndx) = if elf.wide {
             (elf.uint(40, 8), 64, elf.uint(60, 2), elf.uint(62, 2))
         } else {
@@ -770,14 +676,7 @@ impl Elf {
         let mut symtab = None;
         for i in 0..shnum {
             let (sh_name, sh_type, flags, addr, offset, size, link) = header(&elf, i);
-            elf.sections.push((
-                name(&elf, strtab.4, sh_name),
-                sh_type,
-                flags,
-                addr,
-                offset,
-                size,
-            ));
+            elf.sections.push((name(&elf, strtab.4, sh_name), sh_type, flags, addr, offset, size));
             if sh_type == 2 {
                 symtab = Some((offset, size, header(&elf, link).4));
             }
@@ -803,13 +702,7 @@ impl Elf {
                         elf.uint(at + 14, 2) as u16,
                     )
                 };
-                elf.symbols.push((
-                    name(&elf, names, symbol.0),
-                    symbol.1,
-                    symbol.2,
-                    symbol.3,
-                    symbol.4,
-                ));
+                elf.symbols.push((name(&elf, names, symbol.0), symbol.1, symbol.2, symbol.3, symbol.4));
             }
         }
         elf
@@ -818,24 +711,19 @@ impl Elf {
         let bytes = &self.data[at..at + width];
         let mut value = 0u64;
         for i in 0..width {
-            let byte = if self.big {
-                bytes[i]
-            } else {
-                bytes[width - 1 - i]
-            };
+            let byte = if self.big { bytes[i] } else { bytes[width - 1 - i] };
             value = (value << 8) | u64::from(byte);
         }
         value
     }
     /// The `width` bytes at `addr`, if a file-backed section holds them.
     fn bytes(&self, addr: u64, width: usize) -> Option<&[u8]> {
-        self.sections
-            .iter()
-            .find(|s| s.2 & 2 != 0 && s.1 != 8 && addr >= s.3 && addr + width as u64 <= s.3 + s.5)
-            .map(|s| {
+        self.sections.iter().find(|s| s.2 & 2 != 0 && s.1 != 8 && addr >= s.3 && addr + width as u64 <= s.3 + s.5).map(
+            |s| {
                 let at = (s.4 + addr - s.3) as usize;
                 &self.data[at..at + width]
-            })
+            },
+        )
     }
     /// The `width`-byte value at `addr`, in the image's byte order.
     fn at(&self, addr: u64, width: usize) -> Option<u64> {
@@ -855,18 +743,7 @@ impl Elf {
 fn assert_twins(v: &Variant, be: &Path, le: &Path) {
     // Decoded, so that `.eh_frame`, the notes, the version tables and
     // ARM's unwind index are compared as what they say.
-    let what = [
-        "-S",
-        "-l",
-        "-s",
-        "-r",
-        "-d",
-        "--dyn-syms",
-        "-n",
-        "-V",
-        "--debug-dump=frames",
-        "-u",
-    ];
+    let what = ["-S", "-l", "-s", "-r", "-d", "--dyn-syms", "-n", "-V", "--debug-dump=frames", "-u"];
     assert_eq!(
         readelf_out(&what, be),
         readelf_out(&what, le),
@@ -922,38 +799,20 @@ fn assert_twins(v: &Variant, be: &Path, le: &Path) {
             continue;
         }
         if let Some(x) = b.at(*value, *size as usize) {
-            assert_eq!(
-                Some(x),
-                l.at(*value, *size as usize),
-                "{}: `{name}` differs",
-                v.name
-            );
+            assert_eq!(Some(x), l.at(*value, *size as usize), "{}: `{name}` differs", v.name);
             compared += 1;
         }
     }
     assert!(compared > 0, "{}: no data objects compared", v.name);
     // Tables of words the linker filled.
     let word = if b.wide { 8 } else { 4 };
-    for name in [
-        ".got",
-        ".got.plt",
-        ".igot",
-        ".init_array",
-        ".fini_array",
-        ".data.rel.ro",
-        ".ARM.exidx",
-    ] {
+    for name in [".got", ".got.plt", ".igot", ".init_array", ".fini_array", ".data.rel.ro", ".ARM.exidx"] {
         let Some(section) = b.section(name) else {
             continue;
         };
         let width = if name == ".ARM.exidx" { 4 } else { word };
         for addr in (section.3..section.3 + section.5).step_by(width) {
-            assert_eq!(
-                b.at(addr, width),
-                l.at(addr, width),
-                "{}: {name} word at {addr:#x}",
-                v.name
-            );
+            assert_eq!(b.at(addr, width), l.at(addr, width), "{}: {name} word at {addr:#x}", v.name);
         }
     }
 }
@@ -1030,11 +889,7 @@ fn relocatable_output_links_again() {
                 .arg(&exe)
                 .output()
                 .unwrap();
-            assert!(
-                out.status.success(),
-                "{}",
-                String::from_utf8_lossy(&out.stderr)
-            );
+            assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
             let run = Command::new(qemu).arg(&exe).output().unwrap();
             assert_eq!(run.stdout, b"ok\n", "{}: GNU ld's relink", v.name);
         }
@@ -1046,16 +901,9 @@ fn relocatable_output_links_again() {
 /// hint, so it is not compared.
 fn dynamic_shape(file: &Path) -> Vec<String> {
     let mut shape = bald_test_support_elf::elf_metadata::dynamic_symbol_shape(
-        &readelf_out(&["--dyn-syms"], file)
-            .replace("<OS specific>: 10", "FUNC")
-            .replace("IFUNC", "FUNC"),
+        &readelf_out(&["--dyn-syms"], file).replace("<OS specific>: 10", "FUNC").replace("IFUNC", "FUNC"),
     );
-    shape.extend(
-        bald_test_support_elf::elf_metadata::relocation_symbol_shape(
-            &readelf_out(&["-r"], file),
-            "R_",
-        ),
-    );
+    shape.extend(bald_test_support_elf::elf_metadata::relocation_symbol_shape(&readelf_out(&["-r"], file), "R_"));
     for line in readelf_out(&["-d"], file).lines() {
         if let Some(tag) = line.split_whitespace().nth(1)
             && tag.starts_with('(')
@@ -1065,9 +913,7 @@ fn dynamic_shape(file: &Path) -> Vec<String> {
             shape.push(format!("tag {tag}"));
         }
     }
-    for fields in
-        bald_test_support_elf::elf_metadata::comparable_program_headers(&readelf_out(&["-l"], file))
-    {
+    for fields in bald_test_support_elf::elf_metadata::comparable_program_headers(&readelf_out(&["-l"], file)) {
         if !fields[0].starts_with("GNU_") {
             shape.push(format!("phdr {}", fields[0]));
         }
@@ -1091,12 +937,7 @@ fn shared_libraries_and_their_users_match_mold() {
         for big in [true, false] {
             let tag = if big { "be" } else { "le" };
             // A general-dynamic access calls into the C library.
-            let libc = t.cc(
-                big,
-                "libc",
-                "void *__tls_get_addr(void *ti) { return ti; }",
-                &["-fPIC"],
-            );
+            let libc = t.cc(big, "libc", "void *__tls_get_addr(void *ti) { return ti; }", &["-fPIC"]);
             let so = ["-shared", "-soname", "libc.so"];
             let libc = t.bald_ok(big, &so, &[libc], &format!("libc-{tag}.so"));
             let mut lib = vec![t.cc(big, "lib", LIB_C, &["-fPIC"]), libc.clone()];
@@ -1112,34 +953,15 @@ fn shared_libraries_and_their_users_match_mold() {
             let theirs = t.mold_ok(big, &so, &lib, &format!("mold-{tag}.so"));
             // bald binds the library's call to its own exported IFUNC as GNU
             // ld does, through a JUMP_SLOT, where mold uses IRELATIVE.
-            let ifunc_binding =
-                |line: &String| line.contains("IRELATIVE") || line.contains("JUMP_SLOT lib_ifunc");
+            let ifunc_binding = |line: &String| line.contains("IRELATIVE") || line.contains("JUMP_SLOT lib_ifunc");
             // GNU ld omits PT_PHDR from a DSO; mold deliberately retains it.
             // Assert that frontend contract before normalizing the comparison.
-            assert!(
-                !dynamic_shape(&ours).iter().any(|line| line == "phdr PHDR"),
-                "{} {tag} GNU DSO",
-                v.name
-            );
-            assert!(
-                dynamic_shape(&theirs)
-                    .iter()
-                    .any(|line| line == "phdr PHDR"),
-                "{} {tag} mold DSO",
-                v.name
-            );
+            assert!(!dynamic_shape(&ours).iter().any(|line| line == "phdr PHDR"), "{} {tag} GNU DSO", v.name);
+            assert!(dynamic_shape(&theirs).iter().any(|line| line == "phdr PHDR"), "{} {tag} mold DSO", v.name);
             let shape = |file: &Path| -> Vec<String> {
-                dynamic_shape(file)
-                    .into_iter()
-                    .filter(|l| !ifunc_binding(l) && l != "phdr PHDR")
-                    .collect()
+                dynamic_shape(file).into_iter().filter(|l| !ifunc_binding(l) && l != "phdr PHDR").collect()
             };
-            assert_eq!(
-                shape(&ours),
-                shape(&theirs),
-                "{} {tag} shared library",
-                v.name
-            );
+            assert_eq!(shape(&ours), shape(&theirs), "{} {tag} shared library", v.name);
             let app = t.cc(big, "app", APP_C, &["-fno-pic"]);
             let interp = ["-dynamic-linker", "/lib/ld.so.1"];
             let objs = vec![app.clone(), ours.clone(), libc.clone()];
@@ -1155,18 +977,11 @@ fn shared_libraries_and_their_users_match_mold() {
             let executable = |file: &Path| {
                 let mut shape = dynamic_shape(file);
                 shape.retain(|line| {
-                    line != "tag (FLAGS)"
-                        && !line.contains("__global_pointer$")
-                        && line != "rel R_SH_DIR32 lib_data"
+                    line != "tag (FLAGS)" && !line.contains("__global_pointer$") && line != "rel R_SH_DIR32 lib_data"
                 });
                 shape
             };
-            assert_eq!(
-                executable(&exe),
-                executable(&mold_exe),
-                "{} {tag} executable",
-                v.name
-            );
+            assert_eq!(executable(&exe), executable(&mold_exe), "{} {tag} executable", v.name);
             let pie_app = t.cc(big, "app-pie", APP_C, &["-fPIE"]);
             let pie = t.bald_ok(
                 big,
@@ -1196,11 +1011,7 @@ fn shared_libraries_and_their_users_match_mold() {
                 .arg(&gnu)
                 .output()
                 .unwrap();
-            assert!(
-                out.status.success(),
-                "{}",
-                String::from_utf8_lossy(&out.stderr)
-            );
+            assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
             // GNU ld adds section symbols and, on aarch64, the TLSDESC tags
             // of a lazy descriptor scheme it keeps for every library.
             // Nor does it give a library a PT_PHDR; on RISC-V it leaves an
@@ -1242,11 +1053,7 @@ fn thunks_and_veneers_reach_their_targets() {
                 .env("BALD_INTERNAL_TEST_AARCH64_BRANCH_RANGE", "1000")
                 .output()
                 .unwrap();
-            assert!(
-                out.status.success(),
-                "{}",
-                String::from_utf8_lossy(&out.stderr)
-            );
+            assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
             t.run_ok(big, &t.path(&name));
             images.push(t.path(&name));
         }
@@ -1260,11 +1067,7 @@ fn thunks_and_veneers_reach_their_targets() {
     if v.usable() {
         let t = T::new(v);
         let filler = t.path("filler.s");
-        std::fs::write(
-            &filler,
-            "\t.section .text.filler,\"ax\",%progbits\n\t.space 20*1024*1024\n",
-        )
-        .unwrap();
+        std::fs::write(&filler, "\t.section .text.filler,\"ax\",%progbits\n\t.space 20*1024*1024\n").unwrap();
         let mut images = Vec::new();
         for big in [true, false] {
             let tag = if big { "be" } else { "le" };
@@ -1278,11 +1081,7 @@ fn thunks_and_veneers_reach_their_targets() {
                 .arg(&filler_obj)
                 .output()
                 .unwrap();
-            assert!(
-                out.status.success(),
-                "{}",
-                String::from_utf8_lossy(&out.stderr)
-            );
+            assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
             let mut objs = [vec![t.start(big, false)], t.program(big, false)].concat();
             // main, the gap, then the Thumb code main calls.
             let thumb = objs.pop().unwrap();
@@ -1307,13 +1106,7 @@ fn be8_images_carry_little_endian_code_and_big_endian_data() {
     let header = readelf_out(&["-h"], &be);
     assert!(header.contains("BE8"), "{header}");
     let elf = Elf::read(&be);
-    let symbol = |name: &str| {
-        elf.symbols
-            .iter()
-            .find(|s| s.0 == name)
-            .unwrap_or_else(|| panic!("no {name}"))
-            .1
-    };
+    let symbol = |name: &str| elf.symbols.iter().find(|s| s.0 == name).unwrap_or_else(|| panic!("no {name}")).1;
     // `add1` is ARM code: `add r0, r0, #1` stored little-endian.
     let add1 = symbol("add1") & !1;
     let text = elf.section(".text").unwrap();
@@ -1343,32 +1136,14 @@ fn byte_order_options_and_mismatches() {
     let fails = |big: bool, args: &[&str], objs: &[PathBuf], want: &str| {
         let out = t.bald(big, args, objs, "bad");
         let err = String::from_utf8_lossy(&out.stderr);
-        assert!(
-            !out.status.success() && err.contains(want),
-            "{args:?}: {err}"
-        );
+        assert!(!out.status.success() && err.contains(want), "{args:?}: {err}");
     };
     fails(true, &["-static", "-EL"], &objs, "-EL does not match");
-    fails(
-        true,
-        &["-static", "-m", "aarch64linux"],
-        &objs,
-        "little-endian target",
-    );
-    fails(
-        false,
-        &["-static", "-m", "aarch64linuxb"],
-        &le_objs,
-        "big-endian target",
-    );
+    fails(true, &["-static", "-m", "aarch64linux"], &objs, "little-endian target");
+    fails(false, &["-static", "-m", "aarch64linuxb"], &le_objs, "big-endian target");
     let mixed = [objs[..2].to_vec(), le_objs[2..].to_vec()].concat();
     fails(true, &["-static"], &mixed, "does not match");
-    fails(
-        true,
-        &["-static", "--be8"],
-        &objs,
-        "--be8 applies to big-endian ARM only",
-    );
+    fails(true, &["-static", "--be8"], &objs, "--be8 applies to big-endian ARM only");
     // armeb: BE8 is the image bald writes, and it has to be asked for.
     let v = &ARMEB;
     if v.usable() {
@@ -1385,18 +1160,9 @@ fn byte_order_options_and_mismatches() {
         assert!(!plain.status.success() && err.contains("--be8"), "{err}");
         let be32 = t.bald(true, &["--be32", "-static"], &objs, "be32");
         assert!(!be32.status.success());
-        t.bald_ok(
-            true,
-            &["-static", "-m", "armelfb_linux_eabi", "-EB"],
-            &objs,
-            "m",
-        );
+        t.bald_ok(true, &["-static", "-m", "armelfb_linux_eabi", "-EB"], &objs, "m");
     }
-    for (v, emulation) in [
-        (&RISCV64_BE, "elf64briscv"),
-        (&RISCV32_BE, "elf32briscv_ilp32f"),
-        (&SH4EB, "shelf_linux"),
-    ] {
+    for (v, emulation) in [(&RISCV64_BE, "elf64briscv"), (&RISCV32_BE, "elf32briscv_ilp32f"), (&SH4EB, "shelf_linux")] {
         if !v.usable() {
             continue;
         }

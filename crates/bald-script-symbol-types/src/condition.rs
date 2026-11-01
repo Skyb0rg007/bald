@@ -16,14 +16,7 @@ pub(super) fn value(
     assigned: &dyn Fn(&[u8]) -> Option<Option<u64>>,
     lld: bool,
 ) -> Option<u64> {
-    let env = Condition {
-        lld,
-        files,
-        resolution,
-        defined,
-        assigned,
-        known: Cell::new(true),
-    };
+    let env = Condition { lld, files, resolution, defined, assigned, known: Cell::new(true) };
     let value = bald_script_expr::eval(expr, &env).ok()?;
     env.known.get().then_some(value)
 }
@@ -44,10 +37,7 @@ impl<'a> Assignments<'a> {
         resolution: &Resolution<'_>,
         lld: bool,
     ) -> Self {
-        let mut result = Self {
-            history: FxHashMap::default(),
-            values: vec![None; assigned.len()],
-        };
+        let mut result = Self { history: FxHashMap::default(), values: vec![None; assigned.len()] };
         for (index, &(name, _)) in assigned.iter().enumerate() {
             result.history.entry(name).or_default().push(index);
         }
@@ -57,10 +47,7 @@ impl<'a> Assignments<'a> {
             .map(|(index, &(_, expr))| {
                 let mut names = Vec::new();
                 expr.value_refs(&mut names);
-                let mut indices: Vec<_> = names
-                    .into_iter()
-                    .filter_map(|name| result.target(name, index))
-                    .collect();
+                let mut indices: Vec<_> = names.into_iter().filter_map(|name| result.target(name, index)).collect();
                 indices.sort_unstable();
                 indices.dedup();
                 indices
@@ -76,18 +63,14 @@ impl<'a> Assignments<'a> {
                         result.history.get(name).map_or_else(
                             || {
                                 resolution.lookup(name).is_some_and(|global| {
-                                    !matches!(
-                                        global.def,
-                                        Definition::WeakUndef | Definition::DeferredUndef
-                                    )
+                                    !matches!(global.def, Definition::WeakUndef | Definition::DeferredUndef)
                                 })
                             },
                             |history| history[0] < index,
                         )
                     };
                     let lookup = |name: &[u8]| result.value(name, index);
-                    result.values[index] =
-                        value(assigned[index].1, files, resolution, &defined, &lookup, lld);
+                    result.values[index] = value(assigned[index].1, files, resolution, &defined, &lookup, lld);
                     state[index] = 2;
                 } else if state[index] == 0 {
                     state[index] = 1;
@@ -102,13 +85,7 @@ impl<'a> Assignments<'a> {
     fn target(&self, name: &[u8], index: usize) -> Option<usize> {
         let history = self.history.get(name)?;
         let before = history.partition_point(|&prior| prior < index);
-        Some(
-            history[if before == 0 {
-                history.len() - 1
-            } else {
-                before - 1
-            }],
-        )
+        Some(history[if before == 0 { history.len() - 1 } else { before - 1 }])
     }
 
     pub(super) fn value(&self, name: &[u8], index: usize) -> Option<Option<u64>> {

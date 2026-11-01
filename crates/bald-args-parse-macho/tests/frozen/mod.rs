@@ -10,88 +10,31 @@ use crate::State;
 /// Options that would change the output in a way Bald does not implement,
 /// each with the reason.
 const UNSUPPORTED: &[(&str, &str)] = &[
-    (
-        "-init_offsets",
-        "initializers stay pointers in __mod_init_func",
-    ),
-    (
-        "-interposable",
-        "calls between an image's own globals are not routed through stubs",
-    ),
-    (
-        "-objc_category_merging",
-        "Objective-C categories are not merged",
-    ),
-    (
-        "-objc_relative_method_lists",
-        "method lists are not rewritten as relative",
-    ),
-    (
-        "-objc_stubs_small",
-        "Objective-C stubs are the fast form only",
-    ),
+    ("-init_offsets", "initializers stay pointers in __mod_init_func"),
+    ("-interposable", "calls between an image's own globals are not routed through stubs"),
+    ("-objc_category_merging", "Objective-C categories are not merged"),
+    ("-objc_relative_method_lists", "method lists are not rewritten as relative"),
+    ("-objc_stubs_small", "Objective-C stubs are the fast form only"),
     ("-encryptable", "no LC_ENCRYPTION_INFO_64 is emitted"),
     ("-save-temps", "Mach-O LTO keeps no intermediate files"),
-    (
-        "--check-category-conflicts",
-        "Objective-C categories are not checked against classes",
-    ),
-    (
-        "--dead-strip-duplicates",
-        "duplicate definitions are rejected before dead stripping",
-    ),
+    ("--check-category-conflicts", "Objective-C categories are not checked against classes"),
+    ("--dead-strip-duplicates", "duplicate definitions are rejected before dead stripping"),
     ("--tail-merge-strings", "C strings are not tail merged"),
-    (
-        "--no-separate-cstring-literal-sections",
-        "each C-string literal section stays separate",
-    ),
-    (
-        "-no-deduplicate-symbol-strings",
-        "symbol-table strings are always shared",
-    ),
-    (
-        "--warn-thin-archive-missing-members",
-        "a missing thin archive member is an error",
-    ),
-    (
-        "--slop_scale",
-        "branch-range thunks are placed by Bald's own rule",
-    ),
+    ("--no-separate-cstring-literal-sections", "each C-string literal section stays separate"),
+    ("-no-deduplicate-symbol-strings", "symbol-table strings are always shared"),
+    ("--warn-thin-archive-missing-members", "a missing thin archive member is an error"),
+    ("--slop_scale", "branch-range thunks are placed by Bald's own rule"),
     ("--disable_verify", "the LTO plugin verifies its modules"),
-    (
-        "-mcpu",
-        "LTO code generation follows the bitcode's own target",
-    ),
-    (
-        "--cs-profile-generate",
-        "context-sensitive PGO is not driven by the linker",
-    ),
-    (
-        "--cs-profile-path",
-        "context-sensitive PGO is not driven by the linker",
-    ),
+    ("-mcpu", "LTO code generation follows the bitcode's own target"),
+    ("--cs-profile-generate", "context-sensitive PGO is not driven by the linker"),
+    ("--cs-profile-path", "context-sensitive PGO is not driven by the linker"),
     ("--pgo-warn-mismatch", "PGO is not driven by the linker"),
     ("--no-pgo-warn-mismatch", "PGO is not driven by the linker"),
-    (
-        "--codegen-data-generate-path",
-        "no codegen data is generated",
-    ),
-    (
-        "--irpgo-profile-sort",
-        "sections are not ordered from an IR profile",
-    ),
-    (
-        "--compression-sort",
-        "sections are not ordered for compression",
-    ),
-    (
-        "--compression-sort-startup-functions",
-        "sections are not ordered for compression",
-    ),
-    (
-        "--no-compression-sort-startup-functions",
-        "sections are not ordered for compression",
-    ),
+    ("--codegen-data-generate-path", "no codegen data is generated"),
+    ("--irpgo-profile-sort", "sections are not ordered from an IR profile"),
+    ("--compression-sort", "sections are not ordered for compression"),
+    ("--compression-sort-startup-functions", "sections are not ordered for compression"),
+    ("--no-compression-sort-startup-functions", "sections are not ordered for compression"),
 ];
 
 /// ld64 options Bald accepts without doing what they ask, as ld64.lld
@@ -99,35 +42,15 @@ const UNSUPPORTED: &[(&str, &str)] = &[
 const IGNORED: &[(&str, usize, &str)] = &[
     ("-random_uuid", 0, "the UUID hashes the output"),
     ("-bitcode_bundle", 0, "bitcode bundles are obsolete"),
-    (
-        "-keep_dwarf_unwind",
-        0,
-        "__eh_frame keeps what compact unwind needs",
-    ),
-    (
-        "-no_keep_dwarf_unwind",
-        0,
-        "__eh_frame keeps what compact unwind needs",
-    ),
+    ("-keep_dwarf_unwind", 0, "__eh_frame keeps what compact unwind needs"),
+    ("-no_keep_dwarf_unwind", 0, "__eh_frame keeps what compact unwind needs"),
     ("-warn_compact_unwind", 0, "compact unwind is not diagnosed"),
     ("-no_eh_labels", 0, "`.eh` labels are kept"),
-    (
-        "-merge_zero_fill_sections",
-        0,
-        "zero-fill sections stay separate",
-    ),
+    ("-merge_zero_fill_sections", 0, "zero-fill sections stay separate"),
     ("-dirty_data_list", 1, "no data moves to __DATA_DIRTY"),
-    (
-        "-order_file_statistics",
-        0,
-        "order files are not reported on",
-    ),
+    ("-order_file_statistics", 0, "order files are not reported on"),
     ("-exported_symbols_order", 1, "it is obsolete"),
-    (
-        "-allow_dead_duplicates",
-        0,
-        "duplicate definitions are rejected before dead stripping",
-    ),
+    ("-allow_dead_duplicates", 0, "duplicate definitions are rejected before dead stripping"),
     ("-sectobjectsymbols", 2, "it is obsolete"),
 ];
 
@@ -174,9 +97,8 @@ pub(crate) fn handle<'arg, I: Iterator<Item = &'arg str>>(
         _ => (arg, None),
     };
     if state.macho.ld64_syntax
-        && let Some((option, why)) = UNSUPPORTED
-            .iter()
-            .find(|(option, _)| option.trim_start_matches('-') == name.trim_start_matches('-'))
+        && let Some((option, why)) =
+            UNSUPPORTED.iter().find(|(option, _)| option.trim_start_matches('-') == name.trim_start_matches('-'))
     {
         bail!("option {option} is not supported by bald: {why}");
     }
@@ -209,10 +131,7 @@ pub(crate) fn reject_misread_prefix(arg: &str, ld64_syntax: bool) -> Result<()> 
     if ld64_syntax
         && bytes.len() > 2
         && bytes[0] == b'-'
-        && matches!(
-            bytes[1],
-            b'b' | b'm' | b'o' | b'e' | b'h' | b'z' | b'I' | b'u'
-        )
+        && matches!(bytes[1], b'b' | b'm' | b'o' | b'e' | b'h' | b'z' | b'I' | b'u')
         && !KNOWN.iter().any(|known| arg.starts_with(known))
         && !arg.starts_with("-hash-style=")
     {

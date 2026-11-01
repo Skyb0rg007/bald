@@ -20,12 +20,7 @@ impl PieceIndex {
         // Bound indexing storage even for mostly-dead objects and sparse
         // custom section numbers. Ordinary links need at most a few KiB.
         let budget = count.saturating_mul(4).max(1024);
-        let rows = groups
-            .values()
-            .flatten()
-            .map(|((oi, _), _)| oi + 1)
-            .max()
-            .unwrap_or(0);
+        let rows = groups.values().flatten().map(|((oi, _), _)| oi + 1).max().unwrap_or(0);
         if rows > budget {
             return Self::Sparse(HashMap::new());
         }
@@ -33,11 +28,7 @@ impl PieceIndex {
         for &((oi, di), _) in groups.values().flatten() {
             lengths[oi] = lengths[oi].max(di + 1);
         }
-        if lengths
-            .iter()
-            .try_fold(rows, |sum, &length| sum.checked_add(length))
-            .is_none_or(|slots| slots > budget)
-        {
+        if lengths.iter().try_fold(rows, |sum, &length| sum.checked_add(length)).is_none_or(|slots| slots > budget) {
             return Self::Sparse(HashMap::new());
         }
         Self::Dense(crate::values::IndexedValues::new(lengths))
@@ -111,16 +102,8 @@ impl Strings {
                 && d.relocs.is_empty()
                 && !d.bytes.is_empty()
             {
-                ensure!(
-                    d.bytes.last() == Some(&0),
-                    "unterminated mergeable string in {}",
-                    member(&objects[oi].name)
-                );
-                let name = crate::segments::name(
-                    objects[oi].data_names[di],
-                    false,
-                    opts.merge_data_segments,
-                );
+                ensure!(d.bytes.last() == Some(&0), "unterminated mergeable string in {}", member(&objects[oi].name));
+                let name = crate::segments::name(objects[oi].data_names[di], false, opts.merge_data_segments);
                 groups.entry(name).or_default().push(((oi, di), d.bytes));
             }
         }
@@ -133,10 +116,7 @@ impl Strings {
                 for custom in &object.custom {
                     if !custom.chunk.discarded
                         && opts.keep_custom(&custom.name)
-                        && matches!(
-                            custom.name.as_str(),
-                            ".debug_str" | ".debug_str.dwo" | ".debug_line_str"
-                        )
+                        && matches!(custom.name.as_str(), ".debug_str" | ".debug_str.dwo" | ".debug_line_str")
                         && !custom.chunk.bytes.is_empty()
                     {
                         ensure!(
@@ -164,20 +144,11 @@ impl Strings {
         Ok(result)
     }
     fn merge(groups: Groups<'_>) -> Result<Self> {
-        let mut result = Self {
-            pools: vec![],
-            index: PieceIndex::new(&groups),
-            pieces: Vec::new(),
-        };
+        let mut result = Self { pools: vec![], index: PieceIndex::new(&groups), pieces: Vec::new() };
         for (name, inputs) in groups {
             let inputs = inputs
                 .into_iter()
-                .map(|(key, bytes)| {
-                    Ok((
-                        key,
-                        NulStrings::new(bytes).context("invalid mergeable string range")?,
-                    ))
-                })
+                .map(|(key, bytes)| Ok((key, NulStrings::new(bytes).context("invalid mergeable string range")?)))
                 .collect::<Result<Vec<_>>>()?;
             let mut table = HashTable::new();
             let mut unique = Vec::new();
@@ -187,16 +158,10 @@ impl Strings {
                 let mut pieces = Vec::new();
                 for string in input.strings_with(bald_input_name::find_nul) {
                     let hash = bald_name_table::hash_bytes(string);
-                    let id = bald_name_table::intern(
-                        &mut table,
-                        &mut unique,
-                        hash,
-                        string,
-                        |values, bytes, id| {
-                            values.push(bytes);
-                            Some(Entry { id, hash })
-                        },
-                    )
+                    let id = bald_name_table::intern(&mut table, &mut unique, hash, string, |values, bytes, id| {
+                        values.push(bytes);
+                        Some(Entry { id, hash })
+                    })
                     .expect("string IDs fit the allocated table");
                     pieces.push((start, id));
                     start += string.len() as u64;
@@ -205,8 +170,7 @@ impl Strings {
             }
             // Store reverse keys together: one allocation per pool rather
             // than per distinct string. Sorting borrows slices from the arena.
-            let mut reversed =
-                Vec::<u8>::with_capacity(unique.iter().map(|bytes| bytes.len()).sum());
+            let mut reversed = Vec::<u8>::with_capacity(unique.iter().map(|bytes| bytes.len()).sum());
             for bytes in &unique {
                 reversed.extend(bytes.iter().rev());
             }
@@ -245,18 +209,11 @@ impl Strings {
                 result.index.insert(key, result.pieces.len());
                 result.pieces.push(Pieces {
                     pool,
-                    offsets: pieces
-                        .into_iter()
-                        .map(|(start, id)| (start, offsets[id]))
-                        .collect(),
+                    offsets: pieces.into_iter().map(|(start, id)| (start, offsets[id])).collect(),
                     size,
                 });
             }
-            result.pools.push(Pool {
-                name: name.into(),
-                bytes,
-                base: None,
-            });
+            result.pools.push(Pool { name: name.into(), bytes, base: None });
         }
         Ok(result)
     }
@@ -264,17 +221,11 @@ impl Strings {
         self.index.get(key).map(|index| self.pieces[index].pool)
     }
     pub fn address(&self, key: (usize, usize), offset: u64) -> Option<u64> {
-        let Pieces {
-            pool,
-            offsets: pieces,
-            size,
-        } = &self.pieces[self.index.get(key)?];
+        let Pieces { pool, offsets: pieces, size } = &self.pieces[self.index.get(key)?];
         if offset > *size {
             return None;
         }
-        let index = pieces
-            .partition_point(|(start, _)| *start <= offset)
-            .checked_sub(1)?;
+        let index = pieces.partition_point(|(start, _)| *start <= offset).checked_sub(1)?;
         let (start, target) = pieces[index];
         Some(self.pools[*pool].base? + target + (offset - start))
     }
@@ -308,10 +259,7 @@ mod tests {
         }
         for (rows, columns) in [(0, 0), (1_000_000, 0), (0, 1_000_000)] {
             let mut other = make(rows, columns);
-            assert_eq!(
-                matches!(other.index, PieceIndex::Sparse(_)),
-                rows != 0 || columns != 0
-            );
+            assert_eq!(matches!(other.index, PieceIndex::Sparse(_)), rows != 0 || columns != 0);
             for (i, pool) in other.pools.iter_mut().enumerate() {
                 assert_eq!(pool.bytes, dense.pools[i].bytes);
                 pool.base = dense.pools[i].base;
@@ -376,11 +324,7 @@ mod tests {
                 };
                 offsets.insert(key, offset);
             }
-            let group = inputs
-                .iter()
-                .enumerate()
-                .map(|(i, input)| ((0, i), input.as_slice()))
-                .collect();
+            let group = inputs.iter().enumerate().map(|(i, input)| ((0, i), input.as_slice())).collect();
             let mut pool = Strings::merge(BTreeMap::from([("data", group)])).unwrap();
             assert_eq!(pool.pools[0].bytes, expected, "seed {seed}");
             pool.pools[0].base = Some(4096);
@@ -391,10 +335,7 @@ mod tests {
                     let key: Vec<_> = string.iter().rev().copied().collect();
                     let base = 4096 + offsets[&key];
                     for delta in 0..string.len() {
-                        assert_eq!(
-                            pool.address((0, i), start + delta as u64),
-                            Some(base + delta as u64)
-                        );
+                        assert_eq!(pool.address((0, i), start + delta as u64), Some(base + delta as u64));
                     }
                     end = base + string.len() as u64;
                     start += string.len() as u64;

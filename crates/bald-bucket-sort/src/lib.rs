@@ -13,10 +13,7 @@ const DIRECT: usize = 1 << 18;
 
 /// Sort `items` ascending. `position` must be monotonic in the order:
 /// `a < b` implies `position(a) <= position(b)`.
-pub fn sort_by_position<T: Ord + Copy + Send + Sync>(
-    items: &mut Vec<T>,
-    position: impl Fn(&T) -> u64 + Sync,
-) {
+pub fn sort_by_position<T: Ord + Copy + Send + Sync>(items: &mut Vec<T>, position: impl Fn(&T) -> u64 + Sync) {
     let n = items.len();
     if n >= 4096 && rayon::current_num_threads() == 1 {
         if items.is_sorted() {
@@ -31,12 +28,7 @@ pub fn sort_by_position<T: Ord + Copy + Send + Sync>(
         items.par_sort_unstable();
         return;
     }
-    let sorted = distribute(
-        items,
-        &position,
-        |range| range.sort_unstable(),
-        |range| range.par_sort_unstable(),
-    );
+    let sorted = distribute(items, &position, |range| range.sort_unstable(), |range| range.par_sort_unstable());
     *items = sorted;
 }
 
@@ -82,22 +74,12 @@ fn serial_ranges<T: Ord + Copy>(items: &[T], position: &impl Fn(&T) -> u64) -> O
     }
     // A safe key closure can change its answers between passes. Only matched
     // bucket totals prove the scatter initialized every prefix-sum range.
-    if next
-        .iter()
-        .zip(&starts[1..])
-        .any(|(end, wanted)| end != wanted)
-    {
+    if next.iter().zip(&starts[1..]).any(|(end, wanted)| end != wanted) {
         return None;
     }
     let mut sorted = std::mem::ManuallyDrop::new(sorted);
     // SAFETY: matching final cursors prove every slot was initialized once.
-    let mut sorted = unsafe {
-        Vec::from_raw_parts(
-            sorted.as_mut_ptr().cast::<T>(),
-            sorted.len(),
-            sorted.capacity(),
-        )
-    };
+    let mut sorted = unsafe { Vec::from_raw_parts(sorted.as_mut_ptr().cast::<T>(), sorted.len(), sorted.capacity()) };
     for range in starts.windows(2) {
         let range = &mut sorted[range[0]..range[1]];
         if !range.is_sorted() {
@@ -113,17 +95,10 @@ pub fn sort_slice_by_key<T: Copy + Send + Sync>(items: &mut [T], key: impl Fn(&T
         items.par_sort_unstable_by_key(&key);
         return;
     }
-    let sorted = distribute(
-        items,
-        &key,
-        |range| range.sort_unstable_by_key(&key),
-        |range| range.par_sort_unstable_by_key(&key),
-    );
+    let sorted =
+        distribute(items, &key, |range| range.sort_unstable_by_key(&key), |range| range.par_sort_unstable_by_key(&key));
     let chunk = items.len().div_ceil(rayon::current_num_threads() * 4);
-    items
-        .par_chunks_mut(chunk)
-        .zip(sorted.par_chunks(chunk))
-        .for_each(|(items, sorted)| items.copy_from_slice(sorted));
+    items.par_chunks_mut(chunk).zip(sorted.par_chunks(chunk)).for_each(|(items, sorted)| items.copy_from_slice(sorted));
 }
 
 /// `items` distributed into position ranges, each then sorted by `sort`,
@@ -139,9 +114,7 @@ fn distribute<T: Copy + Send + Sync>(
     // outlying positions would otherwise put nearly every item in one
     // bucket of an even split (Chrome debug's .eh_frame_hdr table).
     let buckets = (n >> 10).next_power_of_two();
-    let mut sample: Vec<u64> = (0..buckets * 8)
-        .map(|index| position(&items[index * n / (buckets * 8)]))
-        .collect();
+    let mut sample: Vec<u64> = (0..buckets * 8).map(|index| position(&items[index * n / (buckets * 8)])).collect();
     sample.sort_unstable();
     let splitters: Vec<u64> = (1..buckets).map(|bucket| sample[bucket * 8]).collect();
     let bucket = |item: &T| {
@@ -176,27 +149,19 @@ fn distribute<T: Copy + Send + Sync>(
     // every index exactly once before `sorted` is read.
     unsafe { sorted.set_len(n) };
     let destination = sorted.as_mut_ptr() as usize;
-    items
-        .par_chunks(chunk)
-        .zip(counts.par_iter_mut())
-        .for_each(|(chunk, next)| {
-            for item in chunk {
-                let slot = &mut next[bucket(item)];
-                // SAFETY: the prefix sums give each chunk a disjoint run of
-                // indices in every bucket, all below `n`.
-                unsafe {
-                    (destination as *mut MaybeUninit<T>)
-                        .add(*slot)
-                        .write(MaybeUninit::new(*item))
-                };
-                *slot += 1;
-            }
-        });
+    items.par_chunks(chunk).zip(counts.par_iter_mut()).for_each(|(chunk, next)| {
+        for item in chunk {
+            let slot = &mut next[bucket(item)];
+            // SAFETY: the prefix sums give each chunk a disjoint run of
+            // indices in every bucket, all below `n`.
+            unsafe { (destination as *mut MaybeUninit<T>).add(*slot).write(MaybeUninit::new(*item)) };
+            *slot += 1;
+        }
+    });
     let mut sorted = std::mem::ManuallyDrop::new(sorted);
     // SAFETY: every index of `sorted` was written once above, and
     // MaybeUninit<T> has T's layout.
-    let mut sorted =
-        unsafe { Vec::from_raw_parts(sorted.as_mut_ptr().cast::<T>(), n, sorted.capacity()) };
+    let mut sorted = unsafe { Vec::from_raw_parts(sorted.as_mut_ptr().cast::<T>(), n, sorted.capacity()) };
     let mut ranges = Vec::with_capacity(buckets);
     let mut rest = sorted.as_mut_slice();
     for b in 0..buckets {
@@ -223,15 +188,11 @@ mod tests {
 
     #[test]
     fn single_thread_group_permutations_preserve_full_tuple_order() {
-        let pool = rayon::ThreadPoolBuilder::new()
-            .num_threads(1)
-            .build()
-            .unwrap();
+        let pool = rayon::ThreadPoolBuilder::new().num_threads(1).build().unwrap();
         for count in [4096u64, 100_000] {
             for base in [0, u64::MAX - count * 6] {
-                let mut items: Vec<_> = (0..count)
-                    .map(|i| (base + (i % 5) * count + i / 15, (count - i) % 17, i as u32))
-                    .collect();
+                let mut items: Vec<_> =
+                    (0..count).map(|i| (base + (i % 5) * count + i / 15, (count - i) % 17, i as u32)).collect();
                 let mut expected = items.clone();
                 expected.sort_unstable();
                 pool.install(|| sort_by_position(&mut items, |item| item.0));
@@ -250,23 +211,19 @@ mod tests {
     #[test]
     fn changing_scatter_keys_fall_back_before_reading_uninitialized_slots() {
         use std::sync::atomic::{AtomicUsize, Ordering};
-        let pool = rayon::ThreadPoolBuilder::new()
-            .num_threads(1)
-            .build()
-            .unwrap();
+        let pool = rayon::ThreadPoolBuilder::new().num_threads(1).build().unwrap();
         let count = 8192;
         let mut items: Vec<_> = (0..count as u64).rev().map(|key| (key, key)).collect();
         let mut expected = items.clone();
         expected.sort_unstable();
         let reads = AtomicUsize::new(0);
         pool.install(|| {
-            sort_by_position(&mut items, |item| {
-                if reads.fetch_add(1, Ordering::Relaxed) < 2 * count {
-                    item.0
-                } else {
-                    0
-                }
-            })
+            sort_by_position(
+                &mut items,
+                |item| {
+                    if reads.fetch_add(1, Ordering::Relaxed) < 2 * count { item.0 } else { 0 }
+                },
+            )
         });
         assert_eq!(items, expected);
         assert!(reads.load(Ordering::Relaxed) >= 3 * count);
@@ -281,13 +238,7 @@ mod tests {
             state ^= state << 17;
             state
         };
-        for (n, range) in [
-            (10, 100),
-            (400_000, 1 << 40),
-            (300_000, 50),
-            (500_000, 1),
-            (400_000, 0),
-        ] {
+        for (n, range) in [(10, 100), (400_000, 1 << 40), (300_000, 50), (500_000, 1), (400_000, 0)] {
             // Range 0: clustered positions with a few far outliers.
             let mut items: Vec<(u64, u64)> = (0..n)
                 .map(|i| match range {

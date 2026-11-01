@@ -46,12 +46,8 @@ impl Commons {
         for (index, file) in files.iter().enumerate() {
             match file.extraction_view() {
                 ExtractionView::Object(object) => {
-                    let excluded = archive_member_is_excluded(
-                        object.name,
-                        object.origin.archive_name_len(),
-                        excluded,
-                        false,
-                    );
+                    let excluded =
+                        archive_member_is_excluded(object.name, object.origin.archive_name_len(), excluded, false);
                     for symbol in &object.symbols[object.first_global..] {
                         if (symbol.st_other & 3 != 0 || excluded && !symbol.is_undef())
                             && let Some(entry) = lazy.entry_by_name(keys, object.sym_name(symbol))
@@ -60,15 +56,8 @@ impl Commons {
                         }
                     }
                 }
-                ExtractionView::Summary {
-                    name,
-                    syms,
-                    meta,
-                    lazy: member,
-                    ..
-                } => {
-                    let is_excluded =
-                        archive_member_is_excluded(name, file.archive_name_len(), excluded, false);
+                ExtractionView::Summary { name, syms, meta, lazy: member, .. } => {
+                    let is_excluded = archive_member_is_excluded(name, file.archive_name_len(), excluded, false);
                     if is_excluded {
                         self.excluded.insert(index);
                     }
@@ -76,14 +65,8 @@ impl Commons {
                         for (symbol, metadata) in syms.iter().zip(meta) {
                             if (metadata.flags & GsymMeta::LOCAL_REFERENCE != 0
                                 || is_excluded
-                                    && matches!(
-                                        symbol,
-                                        LazySym::Common(_)
-                                            | LazySym::Def(_)
-                                            | LazySym::StrongDef(_)
-                                    ))
-                                && let Some(entry) =
-                                    lazy.entry(metadata.h, metadata.c, metadata.len as usize)
+                                    && matches!(symbol, LazySym::Common(_) | LazySym::Def(_) | LazySym::StrongDef(_)))
+                                && let Some(entry) = lazy.entry(metadata.h, metadata.c, metadata.len as usize)
                             {
                                 self.local.insert(entry.key());
                             }
@@ -119,34 +102,21 @@ impl Commons {
         let excluded = self.excluded.contains(&file);
         for ((symbol, metadata), entry) in symbols.iter().zip(metadata).zip(entries) {
             if (metadata.flags & GsymMeta::LOCAL_REFERENCE != 0
-                || excluded
-                    && matches!(
-                        symbol,
-                        LazySym::Common(_) | LazySym::Def(_) | LazySym::StrongDef(_)
-                    ))
+                || excluded && matches!(symbol, LazySym::Common(_) | LazySym::Def(_) | LazySym::StrongDef(_)))
                 && let Some(entry) = entry
             {
                 self.local.insert(entry.key());
             }
         }
     }
-    pub fn blocks(
-        &self,
-        order: &ScanOrder,
-        key: usize,
-        member: usize,
-        upgrade: usize,
-        from: Visit,
-    ) -> bool {
+    pub fn blocks(&self, order: &ScanOrder, key: usize, member: usize, upgrade: usize, from: Visit) -> bool {
         if self.definitions.is_empty() {
             return false;
         }
         let eligible = |provider: &Provider| {
             !self.local.contains(&key)
-                && (!provider.conditional
-                    || provider.file > member && !order.backward(provider.file, member))
-                && (provider.file < member
-                    || order.key(provider.file, member) < order.key(upgrade, member))
+                && (!provider.conditional || provider.file > member && !order.backward(provider.file, member))
+                && (provider.file < member || order.key(provider.file, member) < order.key(upgrade, member))
         };
         if let Some(bound) = self.history.bound(
             key,
@@ -157,10 +127,7 @@ impl Commons {
             return bound;
         }
         self.definitions.get(&key).is_some_and(eligible)
-            || self
-                .extra
-                .get(&key)
-                .is_some_and(|providers| providers.iter().any(eligible))
+            || self.extra.get(&key).is_some_and(|providers| providers.iter().any(eligible))
     }
     #[inline(always)]
     pub fn before(&self, order: &ScanOrder, key: usize, visit: Visit) -> bool {
@@ -169,22 +136,12 @@ impl Commons {
     #[inline(never)]
     fn before_populated(&self, order: &ScanOrder, key: usize, visit: Visit) -> bool {
         let eligible = |provider: &Provider| {
-            !provider.conditional
-                && !self.local.contains(&key)
-                && order.read(provider.file) <= visit
+            !provider.conditional && !self.local.contains(&key) && order.read(provider.file) <= visit
         };
-        if let Some(bound) = self.history.bound(
-            key,
-            visit,
-            eligible,
-            (order, &self.definitions, &self.extra),
-        ) {
+        if let Some(bound) = self.history.bound(key, visit, eligible, (order, &self.definitions, &self.extra)) {
             return bound;
         }
         self.definitions.get(&key).is_some_and(eligible)
-            || self
-                .extra
-                .get(&key)
-                .is_some_and(|providers| providers.iter().any(eligible))
+            || self.extra.get(&key).is_some_and(|providers| providers.iter().any(eligible))
     }
 }

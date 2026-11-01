@@ -21,8 +21,7 @@ pub fn run() {
             };
             ExportSymbol {
                 symbol: (shape == "flags").then(|| format!("_internal_{i:08x}@8").into()),
-                forwarder: (shape == "flags" && i.is_multiple_of(7))
-                    .then(|| format!("library.function_{i}").into()),
+                forwarder: (shape == "flags" && i.is_multiple_of(7)).then(|| format!("library.function_{i}").into()),
                 renames: (shape == "flags" && i.is_multiple_of(5)).then(|| {
                     Box::new(ExportRenames {
                         export_as: Some(format!("visible_{i:08x}").into()),
@@ -48,19 +47,10 @@ pub fn run() {
         _ => panic!("unknown mode"),
     };
     let output = run();
-    assert!(output.starts_with(if mode.starts_with("gnu") {
-        b"LIBRARY example.dll\nEXPORTS\n"
-    } else {
-        b"EXPORTS\n"
-    }));
-    assert_eq!(
-        output.iter().filter(|&&b| b == b'\n').count(),
-        count + if mode.starts_with("gnu") { 2 } else { 1 }
-    );
+    assert!(output.starts_with(if mode.starts_with("gnu") { b"LIBRARY example.dll\nEXPORTS\n" } else { b"EXPORTS\n" }));
+    assert_eq!(output.iter().filter(|&&b| b == b'\n').count(), count + if mode.starts_with("gnu") { 2 } else { 1 });
     let bytes = output.len();
-    let fingerprint = output
-        .iter()
-        .fold(0u64, |h, &b| h.wrapping_mul(31).wrapping_add(u64::from(b)));
+    let fingerprint = output.iter().fold(0u64, |h, &b| h.wrapping_mul(31).wrapping_add(u64::from(b)));
     drop(output);
     for _ in 0..3 {
         black_box(run());

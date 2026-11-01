@@ -7,11 +7,7 @@ fn main() {
     }
     // Optional public SDK API. Missing headers/toolchains retain the fallback;
     // no private libc layout is reproduced here.
-    if cc::Build::new()
-        .file("src/glibc-cpu.c")
-        .try_compile("bald_cached_cpu_features")
-        .is_ok()
-    {
+    if cc::Build::new().file("src/glibc-cpu.c").try_compile("bald_cached_cpu_features").is_ok() {
         println!("cargo:rustc-cfg=bald_glibc_cpu_features");
     }
 }

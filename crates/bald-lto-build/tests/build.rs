@@ -17,11 +17,7 @@ fn rustc(source: &str, output: &Path, args: &[&str]) {
         .args(["--edition=2024", "-o"])
         .arg(output)
         .args(args)
-        .arg(
-            Path::new(env!("CARGO_MANIFEST_DIR"))
-                .join("tests/fixtures")
-                .join(source),
-        )
+        .arg(Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures").join(source))
         .output()
         .unwrap();
     assert!(result.status.success(), "{result:?}");
@@ -38,19 +34,10 @@ impl Sdk {
         }
         let config = bin.join(format!("llvm-config{}", std::env::consts::EXE_SUFFIX));
         rustc("sdk.rs", &config, &[]);
-        std::fs::copy(
-            &config,
-            bin.join(format!("clang++{}", std::env::consts::EXE_SUFFIX)),
-        )
-        .unwrap();
+        std::fs::copy(&config, bin.join(format!("clang++{}", std::env::consts::EXE_SUFFIX))).unwrap();
         let helper = root.join(format!("fixture{}", std::env::consts::DLL_SUFFIX));
         let log = root.join("compiler-args");
-        let sdk = Self {
-            dir,
-            config,
-            helper,
-            log,
-        };
+        let sdk = Self { dir, config, helper, log };
         sdk.library(None);
         sdk
     }
@@ -84,78 +71,26 @@ fn success(output: Output) -> String {
 fn builds_versioned_and_explicit_outputs_with_quoted_sdk_paths() {
     let sdk = Sdk::new();
     let install = sdk.dir.path().join("install with spaces");
-    let output = success(
-        sdk.command()
-            .arg("--install-dir")
-            .arg(&install)
-            .output()
-            .unwrap(),
-    );
-    let library = install.join(format!(
-        "{}bald-lto-23{}",
-        std::env::consts::DLL_PREFIX,
-        std::env::consts::DLL_SUFFIX
-    ));
+    let output = success(sdk.command().arg("--install-dir").arg(&install).output().unwrap());
+    let library = install.join(format!("{}bald-lto-23{}", std::env::consts::DLL_PREFIX, std::env::consts::DLL_SUFFIX));
     assert!(library.is_file());
     assert!(output.contains("LLVM 23.1.0 shared helper"));
-    assert_eq!(
-        std::fs::read(&library).unwrap(),
-        std::fs::read(&sdk.helper).unwrap()
-    );
+    assert_eq!(std::fs::read(&library).unwrap(), std::fs::read(&sdk.helper).unwrap());
     let flags = std::fs::read_to_string(&sdk.log).unwrap();
-    assert!(
-        flags
-            .lines()
-            .any(|flag| Path::new(flag).ends_with("adapter/main.cpp"))
-    );
-    assert!(
-        flags
-            .lines()
-            .any(|flag| Path::new(flag).ends_with("adapter/metadata.cpp"))
-    );
+    assert!(flags.lines().any(|flag| Path::new(flag).ends_with("adapter/main.cpp")));
+    assert!(flags.lines().any(|flag| Path::new(flag).ends_with("adapter/metadata.cpp")));
     // An installed tool carries its sources: none are read from the checkout.
-    let checkout = Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("../..")
-        .canonicalize()
-        .unwrap();
-    assert!(
-        !flags
-            .lines()
-            .any(|flag| flag.ends_with(".cpp") && Path::new(flag).starts_with(&checkout)),
-        "{flags}"
-    );
-    let include = format!(
-        "-I{}",
-        sdk.config
-            .parent()
-            .unwrap()
-            .parent()
-            .unwrap()
-            .join("include")
-            .display()
-    );
+    let checkout = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..").canonicalize().unwrap();
+    assert!(!flags.lines().any(|flag| flag.ends_with(".cpp") && Path::new(flag).starts_with(&checkout)), "{flags}");
+    let include = format!("-I{}", sdk.config.parent().unwrap().parent().unwrap().join("include").display());
     assert!(flags.lines().any(|flag| flag == include), "{flags}");
     assert!(flags.lines().any(|flag| flag == "-std=c++17"));
 
     // The verifier runs outside this process, so even Windows can replace it.
     std::fs::write(&library, b"previous helper").unwrap();
-    success(
-        sdk.command()
-            .arg("--output")
-            .arg(&library)
-            .output()
-            .unwrap(),
-    );
-    assert_eq!(
-        std::fs::read(&library).unwrap(),
-        std::fs::read(&sdk.helper).unwrap()
-    );
-    success(
-        sdk.command()
-            .arg("--output=relative-helper")
-            .output()
-            .unwrap(),
-    );
+    success(sdk.command().arg("--output").arg(&library).output().unwrap());
+    assert_eq!(std::fs::read(&library).unwrap(), std::fs::read(&sdk.helper).unwrap());
+    success(sdk.command().arg("--output=relative-helper").output().unwrap());
     assert!(sdk.dir.path().join("relative-helper").is_file());
 }
 
@@ -190,35 +125,22 @@ fn failed_builds_and_verification_leave_the_installed_helper_untouched() {
         }
         let output = command.output().unwrap();
         assert!(!output.status.success(), "{variant}: {output:?}");
-        assert!(
-            String::from_utf8_lossy(&output.stderr).contains(expected),
-            "{variant}: {output:?}"
-        );
+        assert!(String::from_utf8_lossy(&output.stderr).contains(expected), "{variant}: {output:?}");
         assert_eq!(std::fs::read(&installed).unwrap(), b"previous helper");
-        assert_eq!(
-            std::fs::metadata(&installed).unwrap().modified().unwrap(),
-            modified
-        );
-        assert!(!std::fs::read_dir(sdk.dir.path()).unwrap().any(|entry| {
-            entry
+        assert_eq!(std::fs::metadata(&installed).unwrap().modified().unwrap(), modified);
+        assert!(
+            !std::fs::read_dir(sdk.dir.path())
                 .unwrap()
-                .file_name()
-                .to_string_lossy()
-                .starts_with(".bald-lto-build-")
-        }));
+                .any(|entry| { entry.unwrap().file_name().to_string_lossy().starts_with(".bald-lto-build-") })
+        );
     }
 }
 
 #[test]
 fn rejects_conflicting_options_and_reports_missing_tools() {
-    for pair in [
-        ["--output", "--bundle-dir"],
-        ["--install-dir", "--bundle-dir"],
-    ] {
-        let output = Command::new(env!("CARGO_BIN_EXE_bald-lto-build"))
-            .args([pair[0], "out", pair[1], "dir"])
-            .output()
-            .unwrap();
+    for pair in [["--output", "--bundle-dir"], ["--install-dir", "--bundle-dir"]] {
+        let output =
+            Command::new(env!("CARGO_BIN_EXE_bald-lto-build")).args([pair[0], "out", pair[1], "dir"]).output().unwrap();
         assert!(!output.status.success());
         assert!(String::from_utf8_lossy(&output.stderr).contains("mutually exclusive"));
     }
@@ -234,18 +156,8 @@ fn rejects_conflicting_options_and_reports_missing_tools() {
         .unwrap();
     assert!(!output.status.success());
     assert!(String::from_utf8_lossy(&output.stderr).contains("cannot run"));
-    success(
-        Command::new(env!("CARGO_BIN_EXE_bald-lto-build"))
-            .arg("--help")
-            .output()
-            .unwrap(),
-    );
-    let version = success(
-        Command::new(env!("CARGO_BIN_EXE_bald-lto-build"))
-            .arg("--version")
-            .output()
-            .unwrap(),
-    );
+    success(Command::new(env!("CARGO_BIN_EXE_bald-lto-build")).arg("--help").output().unwrap());
+    let version = success(Command::new(env!("CARGO_BIN_EXE_bald-lto-build")).arg("--version").output().unwrap());
     assert!(version.starts_with("bald-lto-build "), "{version}");
 }
 
@@ -274,22 +186,14 @@ fn cargo_reports_missing_sdk_with_installation_instructions() {
         .unwrap();
     assert!(!output.status.success(), "{output:?}");
     let error = String::from_utf8_lossy(&output.stderr);
-    for text in [
-        "cannot build Bald's LLVM LTO helper",
-        "missing-llvm-config",
-        "LLVM_CONFIG",
-        "--no-default-features",
-    ] {
+    for text in ["cannot build Bald's LLVM LTO helper", "missing-llvm-config", "LLVM_CONFIG", "--no-default-features"] {
         assert!(error.contains(text), "missing {text}: {error}");
     }
     for (platform, text) in [
         ("linux", "sudo apt-get install clang llvm-dev"),
         ("macos", "brew install llvm"),
         ("windows", "pacman -S --needed"),
-        (
-            "windows",
-            "$env:LLVM_CONFIG = 'C:/msys64/clang64/bin/llvm-config.exe'",
-        ),
+        ("windows", "$env:LLVM_CONFIG = 'C:/msys64/clang64/bin/llvm-config.exe'"),
     ] {
         assert_eq!(
             error.contains(text),
@@ -297,11 +201,7 @@ fn cargo_reports_missing_sdk_with_installation_instructions() {
             "unexpected guidance for {platform}: {error}"
         );
     }
-    for redundant in [
-        "C++17",
-        "CXX to its C++ compiler",
-        "scripts/setup-windows.ps1",
-    ] {
+    for redundant in ["C++17", "CXX to its C++ compiler", "scripts/setup-windows.ps1"] {
         assert!(!error.contains(redundant), "{error}");
     }
 }
@@ -309,12 +209,7 @@ fn cargo_reports_missing_sdk_with_installation_instructions() {
 /// `cargo check -p bald-lto-built` with only Rust, a C toolchain for build
 /// scripts and `extra` on PATH (no host LLVM), in `target`.
 #[cfg(unix)]
-fn check_without_host_llvm(
-    target: &Path,
-    extra: Option<&Path>,
-    cxx: Option<&Path>,
-    lto: bool,
-) -> Output {
+fn check_without_host_llvm(target: &Path, extra: Option<&Path>, cxx: Option<&Path>, lto: bool) -> Output {
     let rustc = std::env::var_os("RUSTC").unwrap_or_else(|| "rustc".into());
     let sysroot = Command::new(rustc).arg("--print=sysroot").output().unwrap();
     assert!(sysroot.status.success(), "{sysroot:?}");
@@ -324,32 +219,17 @@ fn check_without_host_llvm(
         std::fs::create_dir_all(&tools).unwrap();
         let path = std::env::var_os("PATH").unwrap_or_default();
         for name in ["cc", "ld", "as"] {
-            if let Some(found) = std::env::split_paths(&path)
-                .map(|dir| dir.join(name))
-                .find(|path| path.is_file())
-            {
+            if let Some(found) = std::env::split_paths(&path).map(|dir| dir.join(name)).find(|path| path.is_file()) {
                 std::os::unix::fs::symlink(found, tools.join(name)).unwrap();
             }
         }
     }
-    let path = std::env::join_paths(
-        [tools, bin.clone()]
-            .into_iter()
-            .chain(extra.map(Into::into)),
-    )
-    .unwrap();
+    let path = std::env::join_paths([tools, bin.clone()].into_iter().chain(extra.map(Into::into))).unwrap();
     let manifest = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../Cargo.toml");
     let cargo = std::env::var_os("CARGO").unwrap_or_else(|| "cargo".into());
     let mut command = Command::new(cargo);
     command
-        .args([
-            "check",
-            "--locked",
-            "--offline",
-            "-p",
-            "bald-lto-built",
-            "--manifest-path",
-        ])
+        .args(["check", "--locked", "--offline", "-p", "bald-lto-built", "--manifest-path"])
         .arg(manifest)
         .arg("--target-dir")
         .arg(target.join("target"))
@@ -374,28 +254,20 @@ fn check_without_host_llvm(
 #[test]
 fn cargo_requires_a_usable_sdk_only_when_lto_is_enabled() {
     let directory = TempDir::new().unwrap();
-    if ![
-        "/opt/homebrew/opt/llvm/bin/llvm-config",
-        "/usr/local/opt/llvm/bin/llvm-config",
-    ]
-    .iter()
-    .any(|path| Path::new(path).is_file())
+    if !["/opt/homebrew/opt/llvm/bin/llvm-config", "/usr/local/opt/llvm/bin/llvm-config"]
+        .iter()
+        .any(|path| Path::new(path).is_file())
     {
         let output = check_without_host_llvm(directory.path(), None, None, true);
         assert!(!output.status.success(), "{output:?}");
         let error = String::from_utf8_lossy(&output.stderr);
-        assert!(
-            error.contains("error: LLVM development files were not found."),
-            "{error}"
-        );
+        assert!(error.contains("error: LLVM development files were not found."), "{error}");
         assert!(error.contains("--no-default-features"), "{error}");
     }
     let missing = directory.path().join("missing-cxx");
     let output = check_without_host_llvm(directory.path(), None, Some(&missing), false);
     assert!(output.status.success(), "{output:?}");
-    assert!(
-        !String::from_utf8_lossy(&output.stderr).contains("LLVM development files were not found.")
-    );
+    assert!(!String::from_utf8_lossy(&output.stderr).contains("LLVM development files were not found."));
 
     let sdk = Sdk::new();
     let bin = sdk.config.parent().unwrap();
@@ -412,10 +284,7 @@ fn cargo_requires_a_usable_sdk_only_when_lto_is_enabled() {
     assert!(!output.status.success(), "{output:?}");
     let error = String::from_utf8_lossy(&output.stderr);
     assert!(error.contains("use a shared LLVM SDK"), "{error}");
-    assert!(
-        error.contains("cannot build Bald's LLVM LTO helper"),
-        "{error}"
-    );
+    assert!(error.contains("cannot build Bald's LLVM LTO helper"), "{error}");
     let output = check_without_host_llvm(directory.path(), Some(bin), Some(&missing), false);
     assert!(output.status.success(), "{output:?}");
 }
@@ -434,17 +303,9 @@ fn the_llvm_sdk_abi_selects_the_compiler_flags() {
         );
         let flags = std::fs::read_to_string(&sdk.log).unwrap();
         let msvc = host.ends_with("msvc");
-        assert_eq!(
-            flags.lines().any(|flag| flag == "-fms-runtime-lib=dll"),
-            msvc,
-            "{flags}"
-        );
+        assert_eq!(flags.lines().any(|flag| flag == "-fms-runtime-lib=dll"), msvc, "{flags}");
         assert_eq!(flags.contains("LLVM-23.lib"), msvc, "{flags}");
-        assert_eq!(
-            flags.lines().any(|flag| flag == "-lLLVM-23"),
-            !msvc,
-            "{flags}"
-        );
+        assert_eq!(flags.lines().any(|flag| flag == "-lLLVM-23"), !msvc, "{flags}");
         assert!(!flags.lines().any(|flag| flag == "-rpath"), "{flags}");
     }
 }

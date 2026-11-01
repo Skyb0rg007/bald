@@ -1,8 +1,6 @@
 #[cfg(unix)]
 use bald_output_io::open_output;
-use bald_output_io::{
-    OutputMode, OutputTransaction, open_regular_output, write_artifact, write_file,
-};
+use bald_output_io::{OutputMode, OutputTransaction, open_regular_output, write_artifact, write_file};
 use std::fs;
 use std::io::Write;
 #[cfg(unix)]
@@ -17,10 +15,7 @@ struct TestDirectory(PathBuf);
 impl TestDirectory {
     fn new() -> Self {
         let serial = NEXT_DIRECTORY.fetch_add(1, Ordering::Relaxed);
-        let path = std::env::temp_dir().join(format!(
-            "bald-output-transaction-{}-{serial}",
-            std::process::id()
-        ));
+        let path = std::env::temp_dir().join(format!("bald-output-transaction-{}-{serial}", std::process::id()));
         fs::create_dir(&path).unwrap();
         Self(path)
     }
@@ -109,9 +104,7 @@ fn one_transaction_rejects_duplicate_artifact_paths_before_mutation() {
     write_artifact(&artifact, b"first report", &transaction).unwrap();
 
     let alias = directory.path(".").join("report");
-    let error = write_artifact(&alias, b"second report", &transaction)
-        .unwrap_err()
-        .to_string();
+    let error = write_artifact(&alias, b"second report", &transaction).unwrap_err().to_string();
     assert!(error.contains("used more than once"), "{error}");
     // Unpublished, the path still names the previous report.
     assert_eq!(fs::read(&artifact).unwrap(), b"previous report");
@@ -146,10 +139,7 @@ fn rollback_restores_an_output_renamed_aside() {
 
     transaction.rollback().unwrap();
     assert_eq!(fs::read(&output).unwrap(), b"previous");
-    assert_eq!(
-        fs::metadata(output).unwrap().permissions().mode() & 0o777,
-        0o644
-    );
+    assert_eq!(fs::metadata(output).unwrap().permissions().mode() & 0o777, 0o644);
 }
 
 #[cfg(unix)]
@@ -323,8 +313,7 @@ fn rollback_does_not_restore_a_replaced_backup() {
     let output = dir.path("backup-owner");
     std::fs::write(&output, b"predecessor").unwrap();
     let transaction = OutputTransaction::default();
-    bald_output_io::write_fresh_file(&output, b"candidate", &transaction, OutputMode::Regular)
-        .unwrap();
+    bald_output_io::write_fresh_file(&output, b"candidate", &transaction, OutputMode::Regular).unwrap();
     transaction.publish().unwrap();
     let backup = std::fs::read_dir(output.parent().unwrap())
         .unwrap()

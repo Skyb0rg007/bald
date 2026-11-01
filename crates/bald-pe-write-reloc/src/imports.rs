@@ -4,23 +4,14 @@ use bald_error::implementation::integer_context as int_context;
 
 /// Write an ARM64 page-relative or AMD64 RIP-relative jump through an IAT slot.
 /// Validate the whole thunk before writing; leave any trailing padding intact.
-pub fn write_import_thunk(
-    file: &mut [u8],
-    arm64: bool,
-    thunk_rva: u64,
-    slot_rva: u64,
-) -> Result<()> {
+pub fn write_import_thunk(file: &mut [u8], arm64: bool, thunk_rva: u64, slot_rva: u64) -> Result<()> {
     if arm64 {
         if file.len() < 12 {
             anyhow::bail!("ARM64 PE import thunk is shorter than 12 bytes");
         }
-        let slot_page =
-            i64::try_from(slot_rva >> 12).map_err(|e| int_context(e, "PE IAT page exceeds i64"))?;
-        let thunk_page = i64::try_from(thunk_rva >> 12)
-            .map_err(|e| int_context(e, "PE thunk page exceeds i64"))?;
-        let page = slot_page
-            .checked_sub(thunk_page)
-            .context("PE ARM64 import-thunk page delta overflows i64")?;
+        let slot_page = i64::try_from(slot_rva >> 12).map_err(|e| int_context(e, "PE IAT page exceeds i64"))?;
+        let thunk_page = i64::try_from(thunk_rva >> 12).map_err(|e| int_context(e, "PE thunk page exceeds i64"))?;
+        let page = slot_page.checked_sub(thunk_page).context("PE ARM64 import-thunk page delta overflows i64")?;
         if !(-(1 << 20)..(1 << 20)).contains(&page) {
             anyhow::bail!("PE ARM64 import thunk cannot reach its IAT page");
         }
@@ -38,13 +29,10 @@ pub fn write_import_thunk(
         if file.len() < 6 {
             anyhow::bail!("AMD64 PE import thunk is shorter than six bytes");
         }
-        let next_instruction = thunk_rva
-            .checked_add(6)
-            .context("PE AMD64 import-thunk RVA overflows u64")?;
+        let next_instruction = thunk_rva.checked_add(6).context("PE AMD64 import-thunk RVA overflows u64")?;
         let displacement = i128::from(slot_rva) - i128::from(next_instruction);
-        let displacement = i32::try_from(displacement).map_err(|error| {
-            int_context(error, "PE AMD64 import thunk cannot reach its IAT slot")
-        })?;
+        let displacement = i32::try_from(displacement)
+            .map_err(|error| int_context(error, "PE AMD64 import thunk cannot reach its IAT slot"))?;
         file[0] = 0xff;
         file[1] = 0x25;
         file[2..6].copy_from_slice(&displacement.to_le_bytes());
@@ -62,11 +50,7 @@ pub fn write_local_rva(file: &mut [u8], field: usize, target: u64) -> bool {
     };
     let addend = i32::from_le_bytes(bytes.try_into().expect("checked four-byte field"));
     let value = i128::from(target) + i128::from(addend);
-    let value = if value < 0 {
-        value + (1i128 << 32)
-    } else {
-        value
-    };
+    let value = if value < 0 { value + (1i128 << 32) } else { value };
     let Ok(value) = u32::try_from(value) else {
         return false;
     };
@@ -85,10 +69,7 @@ mod tests {
                 for addend in [i32::MIN, -1, 0, 1, i32::MAX] {
                     for field in [0usize, 3, 9, usize::MAX] {
                         let mut input = [0x55; 12];
-                        if let Some(bytes) = field
-                            .checked_add(4)
-                            .and_then(|end| input.get_mut(field..end))
-                        {
+                        if let Some(bytes) = field.checked_add(4).and_then(|end| input.get_mut(field..end)) {
                             bytes.copy_from_slice(&addend.to_le_bytes());
                         }
                         let mut fast = input;
@@ -109,11 +90,7 @@ mod tests {
                             },
                             &mut Vec::new(),
                         );
-                        assert_eq!(
-                            used,
-                            result.is_ok(),
-                            "{machine:x} {target:x} {addend} {field}"
-                        );
+                        assert_eq!(used, result.is_ok(), "{machine:x} {target:x} {addend} {field}");
                         assert_eq!(fast, general);
                         if !used {
                             assert_eq!(fast, input);

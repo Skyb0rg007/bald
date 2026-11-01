@@ -14,18 +14,12 @@ fn main() {
         let first = spans.len();
         let len = rows.len();
         for name in rows {
-            spans.push((
-                u16::try_from(names.len()).unwrap(),
-                u8::try_from(name.len()).unwrap(),
-            ));
+            spans.push((u16::try_from(names.len()).unwrap(), u8::try_from(name.len()).unwrap()));
             names.push_str(name);
         }
         declarations.push_str(&format!("const {group}:(usize,usize)=({first},{len});\n"));
     }
     let path = PathBuf::from(std::env::var_os("OUT_DIR").unwrap()).join("exclusions.rs");
-    std::fs::write(
-        path,
-        format!("const TEXT:&str={names:?};\nconst NAMES:&[(u16,u8)]=&{spans:?};\n{declarations}"),
-    )
-    .unwrap();
+    std::fs::write(path, format!("const TEXT:&str={names:?};\nconst NAMES:&[(u16,u8)]=&{spans:?};\n{declarations}"))
+        .unwrap();
 }

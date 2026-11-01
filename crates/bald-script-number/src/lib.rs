@@ -36,12 +36,7 @@ pub fn scan_for(src: &[u8], lld: bool) -> Result<Option<(u64, usize)>, String> {
 }
 
 pub fn scan(src: &[u8]) -> Result<Option<(u64, usize)>, String> {
-    let hex_end = |from: usize| {
-        from + src[from..]
-            .iter()
-            .take_while(|b| b.is_ascii_hexdigit())
-            .count()
-    };
+    let hex_end = |from: usize| from + src[from..].iter().take_while(|b| b.is_ascii_hexdigit()).count();
     if src.first() == Some(&b'$') {
         let end = hex_end(1);
         if end == 1 {
@@ -59,8 +54,7 @@ pub fn scan(src: &[u8]) -> Result<Option<(u64, usize)>, String> {
     }
     // The C forms: `0x` and hex digits, or decimal digits (octal after a
     // leading zero), then a multiplier.
-    let hex = (src.starts_with(b"0x") || src.starts_with(b"0X"))
-        && src.get(2).is_some_and(u8::is_ascii_hexdigit);
+    let hex = (src.starts_with(b"0x") || src.starts_with(b"0X")) && src.get(2).is_some_and(u8::is_ascii_hexdigit);
     let (radix, start, end) = if hex {
         (16, 2, hex_end(2))
     } else {
@@ -78,10 +72,7 @@ pub fn scan(src: &[u8]) -> Result<Option<(u64, usize)>, String> {
     let run = hex_end(0);
     let suffix_len = match src.get(run) {
         Some(b'H' | b'h' | b'X' | b'x' | b'O' | b'o') => run + 1,
-        _ => (2..=run)
-            .rev()
-            .find(|&k| matches!(src[k - 1], b'B' | b'b' | b'D' | b'd'))
-            .unwrap_or(0),
+        _ => (2..=run).rev().find(|&k| matches!(src[k - 1], b'B' | b'b' | b'D' | b'd')).unwrap_or(0),
     };
     // The lexer takes the longer token; the two never tie, since one ends
     // in a radix letter and the other cannot.

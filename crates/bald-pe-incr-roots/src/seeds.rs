@@ -43,12 +43,7 @@ pub(super) fn parse<'a>(
     parse_present(roots, bytes, width, accept)
 }
 #[inline(never)]
-fn parse_present<'a>(
-    roots: &[u8],
-    bytes: &'a [u8],
-    width: usize,
-    accept: impl Fn(u8) -> bool,
-) -> Option<&'a [u8]> {
+fn parse_present<'a>(roots: &[u8], bytes: &'a [u8], width: usize, accept: impl Fn(u8) -> bool) -> Option<&'a [u8]> {
     let rows = roots.as_chunks::<40>().0;
     let mut previous = None;
     for row in bytes.chunks_exact(width) {
@@ -57,11 +52,7 @@ fn parse_present<'a>(
             return None;
         }
         let start = rows.partition_point(|r| key(r) < wanted);
-        if !rows[start..]
-            .iter()
-            .take_while(|r| key(*r) == wanted)
-            .any(|r| accept(r[16]))
-        {
+        if !rows[start..].iter().take_while(|r| key(*r) == wanted).any(|r| accept(r[16])) {
             return None;
         }
         previous = Some(wanted);

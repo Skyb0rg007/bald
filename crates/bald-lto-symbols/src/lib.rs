@@ -42,10 +42,7 @@ pub fn apply_visibility<'link>(
                 storage.with_arena(|arena| {
                     // SAFETY: all borrowed metadata belongs to link storage.
                     RawInput::Object(unsafe {
-                        arena.boxed_borrowed(ObjectFile {
-                            origin: original.origin,
-                            ..parsed.clone()
-                        })
+                        arena.boxed_borrowed(ObjectFile { origin: original.origin, ..parsed.clone() })
                     })
                 })
             }
@@ -55,10 +52,7 @@ pub fn apply_visibility<'link>(
                     // SAFETY: member bytes and summary belong to link storage.
                     RawInput::Member(unsafe {
                         arena.boxed_borrowed(MemberUnit {
-                            grouped: original
-                                .grouped
-                                .load(std::sync::atomic::Ordering::Relaxed)
-                                .into(),
+                            grouped: original.grouped.load(std::sync::atomic::Ordering::Relaxed).into(),
                             has_deplibs: summary.has_deplibs,
                             name,
                             data,

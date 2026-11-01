@@ -21,11 +21,7 @@ fn scan(got: Vec<GotEntry>) -> Vec<GotEntry> {
 }
 fn verify(input: Vec<GotEntry>) {
     let mut seen = HashSet::new();
-    let expected: Vec<_> = input
-        .iter()
-        .copied()
-        .filter(|key| seen.insert(*key))
-        .collect();
+    let expected: Vec<_> = input.iter().copied().filter(|key| seen.insert(*key)).collect();
     let actual = scan(input);
     assert!(actual == expected);
     assert!(scan(actual.clone()) == actual);
@@ -33,20 +29,11 @@ fn verify(input: Vec<GotEntry>) {
 #[test]
 fn dense_and_sparse_global_streams_keep_first_order_without_namespace_sized_storage() {
     for base in [0, 1_000_000, u32::MAX - 1024] {
-        let keys: Vec<_> = (0..512)
-            .map(|i| {
-                GotEntry::Addr(GotTarget::Global(GlobalId::from_u32(
-                    base + (i * 197) % 512,
-                )))
-            })
-            .collect();
+        let keys: Vec<_> =
+            (0..512).map(|i| GotEntry::Addr(GotTarget::Global(GlobalId::from_u32(base + (i * 197) % 512)))).collect();
         verify(keys.iter().copied().cycle().take(1536).collect());
     }
-    verify(
-        (0..128)
-            .map(|i| GotEntry::Addr(GotTarget::Global(GlobalId::from_u32((i % 13) * 1_000_000))))
-            .collect(),
-    );
+    verify((0..128).map(|i| GotEntry::Addr(GotTarget::Global(GlobalId::from_u32((i % 13) * 1_000_000)))).collect());
 }
 #[test]
 fn mixed_local_tls_addended_and_authenticated_keys_preserve_distinct_entries() {
@@ -69,12 +56,5 @@ fn mixed_local_tls_addended_and_authenticated_keys_preserve_distinct_entries() {
         GotEntry::DtpOffAt(file, site),
         GotEntry::TpOffAt(file, site),
     ];
-    verify(
-        entries
-            .iter()
-            .copied()
-            .cycle()
-            .take(entries.len() * 3)
-            .collect(),
-    );
+    verify(entries.iter().copied().cycle().take(entries.len() * 3).collect());
 }

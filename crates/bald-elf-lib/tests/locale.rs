@@ -7,11 +7,7 @@ fn embedded_calls_refresh_locale_on_the_same_host_thread() {
     const CHILD: &str = "BALD_EMBEDDED_LOCALE_TEST_CHILD";
     if std::env::var_os(CHILD).is_none() {
         let status = Command::new(std::env::current_exe().unwrap())
-            .args([
-                "--exact",
-                "embedded_calls_refresh_locale_on_the_same_host_thread",
-                "--test-threads=1",
-            ])
+            .args(["--exact", "embedded_calls_refresh_locale_on_the_same_host_thread", "--test-threads=1"])
             .env(CHILD, "1")
             .env("BALD_CACHE", "off")
             .env_remove("LDEMULATION")
@@ -37,9 +33,7 @@ fn embedded_calls_refresh_locale_on_the_same_host_thread() {
             .unwrap()
             .success()
     );
-    let options = LinkOptions::default()
-        .with_program("ld")
-        .with_max_threads(std::num::NonZeroUsize::new(2).unwrap());
+    let options = LinkOptions::default().with_program("ld").with_max_threads(std::num::NonZeroUsize::new(2).unwrap());
     let args = [
         "-shared",
         "--version-script",
@@ -55,15 +49,8 @@ fn embedded_calls_refresh_locale_on_the_same_host_thread() {
             std::env::set_var("LC_ALL", locale);
         }
         bald_elf_lib::link(&args, &options).unwrap();
-        let symbols = Command::new("llvm-nm")
-            .args(["--dynamic", "--defined-only"])
-            .arg(&output)
-            .output()
-            .unwrap();
+        let symbols = Command::new("llvm-nm").args(["--dynamic", "--defined-only"]).arg(&output).output().unwrap();
         assert!(symbols.status.success());
-        assert_eq!(
-            String::from_utf8_lossy(&symbols.stdout).contains("fé"),
-            expected
-        );
+        assert_eq!(String::from_utf8_lossy(&symbols.stdout).contains("fé"), expected);
     }
 }

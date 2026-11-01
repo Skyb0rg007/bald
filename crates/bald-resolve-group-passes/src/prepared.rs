@@ -11,11 +11,7 @@ pub(super) struct Actions {
     pub(super) weak: Vec<usize>,
 }
 
-pub(super) fn collect<
-    'link,
-    T: ExtractionInput<'link>,
-    R: Fn(&[u8]) -> Option<&'link [u8]> + Sync,
->(
+pub(super) fn collect<'link, T: ExtractionInput<'link>, R: Fn(&[u8]) -> Option<&'link [u8]> + Sync>(
     files: &[T],
     keys: &NameHashKeys,
     dense: &DensePasses<'link>,
@@ -24,20 +20,10 @@ pub(super) fn collect<
     files
         .par_iter()
         .map(|file| {
-            let ExtractionView::Summary {
-                syms,
-                meta,
-                lazy: true,
-                ..
-            } = file.extraction_view()
-            else {
+            let ExtractionView::Summary { syms, meta, lazy: true, .. } = file.extraction_view() else {
                 return None;
             };
-            let mut actions = Actions {
-                references: Vec::new(),
-                definitions: Vec::new(),
-                weak: Vec::new(),
-            };
+            let mut actions = Actions { references: Vec::new(), definitions: Vec::new(), weak: Vec::new() };
             for (index, symbol) in syms.iter().enumerate() {
                 let (name, reference, common) = match symbol {
                     LazySym::StrongUndef(name) => (*name, true, false),
@@ -45,17 +31,13 @@ pub(super) fn collect<
                     LazySym::Def(name) | LazySym::StrongDef(name) => (*name, false, false),
                     LazySym::WeakUndef(name) => (*name, false, false),
                 };
-                let renamed = if matches!(symbol, LazySym::StrongUndef(_) | LazySym::WeakUndef(_)) {
-                    rename(name)
-                } else {
-                    None
-                };
+                let renamed =
+                    if matches!(symbol, LazySym::StrongUndef(_) | LazySym::WeakUndef(_)) { rename(name) } else { None };
                 let name = renamed.unwrap_or(name);
                 let hash = if renamed.is_some() {
                     name_confirm(keys, name)
                 } else {
-                    meta.get(index)
-                        .map_or_else(|| name_confirm(keys, name), |meta| meta.c)
+                    meta.get(index).map_or_else(|| name_confirm(keys, name), |meta| meta.c)
                 };
                 if let Some(id) = dense.find(hash, name) {
                     if matches!(symbol, LazySym::WeakUndef(_)) {
@@ -65,9 +47,7 @@ pub(super) fn collect<
                     } else {
                         // Dense states occupy at least one byte, so the Vec's
                         // allocation bound leaves one spare ordinal bit.
-                        actions
-                            .definitions
-                            .push((id << 1) | usize::from(matches!(symbol, LazySym::Def(_))));
+                        actions.definitions.push((id << 1) | usize::from(matches!(symbol, LazySym::Def(_))));
                     }
                 }
             }

@@ -11,11 +11,9 @@ fn compact_geometry_and_every_subview_match_explicit_ranges() {
             for stride in [width, width + 1, 16, 33] {
                 for count in [1, 2, 17, 65] {
                     let len = first + (count - 1) * stride + width;
-                    let regular =
-                        RegularWindows::with_width(first, stride, count, width, len).unwrap();
-                    let expected: Vec<_> = (0..count)
-                        .map(|i| (first + i * stride, first + i * stride + width))
-                        .collect();
+                    let regular = RegularWindows::with_width(first, stride, count, width, len).unwrap();
+                    let expected: Vec<_> =
+                        (0..count).map(|i| (first + i * stride, first + i * stride + width)).collect();
                     let explicit = WindowUnion::from_pairs(expected.clone());
                     let compact = WindowUnion::Regular(regular);
                     assert_eq!(pairs(compact.view()), expected);
@@ -36,14 +34,7 @@ fn compact_geometry_and_every_subview_match_explicit_ranges() {
                             explicit.view().partition_point(|w| w.end <= at)
                         );
                     }
-                    assert_eq!(
-                        compact
-                            .into_explicit()
-                            .iter()
-                            .map(|w| (w.start, w.end))
-                            .collect::<Vec<_>>(),
-                        expected
-                    );
+                    assert_eq!(compact.into_explicit().iter().map(|w| (w.start, w.end)).collect::<Vec<_>>(), expected);
                 }
             }
         }
@@ -85,9 +76,6 @@ fn four_byte_geometry_rejects_bad_widths_counts_and_bounds() {
     }
     let last = RegularWindows::with_width(usize::MAX - 4, usize::MAX, 1, 4, usize::MAX).unwrap();
     assert_eq!(last.view().get(0).unwrap().end, usize::MAX);
-    assert_eq!(
-        pairs(last.view().slice(0..1)),
-        [(usize::MAX - 4, usize::MAX)]
-    );
+    assert_eq!(pairs(last.view().slice(0..1)), [(usize::MAX - 4, usize::MAX)]);
     assert!(last.view().slice(1..1).is_empty());
 }

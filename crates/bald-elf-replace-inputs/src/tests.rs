@@ -23,29 +23,22 @@ fn symbols() -> (Vec<u8>, Vec<u8>) {
     (symbols, strings)
 }
 fn fixture<'a>(symbols: &'a [u8], strings: &'a [u8]) -> Tables<'a> {
-    let tables = [
-        (b"selected".as_slice(), true),
-        (b"unselected".as_slice(), false),
-    ]
-    .into_iter()
-    .enumerate()
-    .map(|(input, (data, selected))| Table {
-        member: Member {
-            input,
-            name: Some("member.o"),
-            data,
-            recorded: selected.then(|| "archive(member.o)".into()),
-        },
-        symtab: symbols,
-        strtab: strings,
-        first_global: 1,
-    })
-    .collect();
-    Tables {
-        tables,
-        incomplete: None,
-        lookup: OnceCell::new(),
-    }
+    let tables = [(b"selected".as_slice(), true), (b"unselected".as_slice(), false)]
+        .into_iter()
+        .enumerate()
+        .map(|(input, (data, selected))| Table {
+            member: Member {
+                input,
+                name: Some("member.o"),
+                data,
+                recorded: selected.then(|| "archive(member.o)".into()),
+            },
+            symtab: symbols,
+            strtab: strings,
+            first_global: 1,
+        })
+        .collect();
+    Tables { tables, incomplete: None, lookup: OnceCell::new() }
 }
 #[test]
 fn reference_queries_keep_weak_uses_and_ignore_definitions_without_building_the_index() {
@@ -60,34 +53,19 @@ fn reference_queries_keep_weak_uses_and_ignore_definitions_without_building_the_
     assert_eq!(used, expected);
     assert!(tables.lookup.get().is_none());
     let strong = [b"wanted".to_vec()].into_iter().collect();
-    assert_eq!(
-        tables
-            .reference_strength(&names, &FxHashSet::default(), true)
-            .unwrap(),
-        strong
-    );
+    assert_eq!(tables.reference_strength(&names, &FxHashSet::default(), true).unwrap(), strong);
     // Definition/selection consumers can still request every global later.
     assert_eq!(tables.named(name_hash(b"defined")).count(), 2);
     assert!(tables.lookup.get().is_some());
-    assert_eq!(
-        tables
-            .reference_strength(&names, &FxHashSet::default(), true)
-            .unwrap(),
-        strong
-    );
-    assert_eq!(
-        tables.references(&names, &FxHashSet::default()).unwrap(),
-        expected
-    );
+    assert_eq!(tables.reference_strength(&names, &FxHashSet::default(), true).unwrap(), strong);
+    assert_eq!(tables.references(&names, &FxHashSet::default()).unwrap(), expected);
 }
 #[test]
 fn unselected_members_cannot_supply_uses_when_the_changed_object_is_skipped() {
     let (symbols, strings) = symbols();
     let tables = fixture(&symbols, &strings);
     let names = [b"wanted".to_vec()].into_iter().collect();
-    let skip = [tables.tables[0].member.data.as_ptr() as usize]
-        .into_iter()
-        .collect();
+    let skip = [tables.tables[0].member.data.as_ptr() as usize].into_iter().collect();
     assert!(tables.references(&names, &skip).unwrap().is_empty());
     tables.lookup();
     assert!(tables.references(&names, &skip).unwrap().is_empty());
@@ -106,9 +84,7 @@ fn an_unreadable_input_cannot_prove_a_reference_absent() {
 #[test]
 fn bounded_reference_names_require_exact_termination_and_match_the_full_index() {
     for query in [b"wanted".as_slice(), b"wanted_import_with_a_long_name", b""] {
-        let names = [query.to_vec(), query[..query.len() / 2].to_vec()]
-            .into_iter()
-            .collect();
+        let names = [query.to_vec(), query[..query.len() / 2].to_vec()].into_iter().collect();
         for suffix in [b"\0".as_slice(), b"_suffix\0", b""] {
             let mut strings = vec![0];
             strings.extend(query);
@@ -144,12 +120,7 @@ fn unresolved_names_do_not_stop_archive_provider_selection() {
     tables.tables[0].member.name = None;
     tables.tables[1].symtab = &provider;
     tables.tables.push(Table {
-        member: Member {
-            input: 2,
-            name: Some("competitor.o"),
-            data: b"another provider",
-            recorded: None,
-        },
+        member: Member { input: 2, name: Some("competitor.o"), data: b"another provider", recorded: None },
         symtab: &provider,
         strtab: &strings,
         first_global: 1,
@@ -157,8 +128,5 @@ fn unresolved_names_do_not_stop_archive_provider_selection() {
     let selected = super::selection::selected(&tables, &[], true).unwrap();
     assert_eq!(selected, [1].into_iter().collect());
     tables.named(name_hash(b"wanted")).count();
-    assert_eq!(
-        super::selection::selected(&tables, &[], false).unwrap(),
-        selected
-    );
+    assert_eq!(super::selection::selected(&tables, &[], false).unwrap(), selected);
 }

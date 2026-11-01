@@ -24,10 +24,7 @@ pub(super) struct Source<'a> {
 }
 impl<'a> Recorder<'a> {
     fn import_key(&mut self, name: &'a [u8]) -> u128 {
-        *self
-            .imports
-            .entry(name)
-            .or_insert_with(|| symbol_key(&[b"__imp_".as_slice(), name].concat()))
+        *self.imports.entry(name).or_insert_with(|| symbol_key(&[b"__imp_".as_slice(), name].concat()))
     }
     pub fn aliases(&mut self, imported: &FxHashMap<&[u8], &'a [u8]>) {
         let aliases = imported
@@ -54,15 +51,8 @@ impl<'a> Recorder<'a> {
             ordinal: source.ordinal,
         });
     }
-    pub fn finish(
-        mut self,
-        entries: &[Entry<'_>],
-        prepared: &Prepared<'_>,
-        owned: u8,
-    ) -> Result<Vec<u8>> {
-        let (out, offset, size) = prepared
-            .runtime_pseudo_reloc
-            .context("missing recorded pseudo-relocation table")?;
+    pub fn finish(mut self, entries: &[Entry<'_>], prepared: &Prepared<'_>, owned: u8) -> Result<Vec<u8>> {
+        let (out, offset, size) = prepared.runtime_pseudo_reloc.context("missing recorded pseudo-relocation table")?;
         ensure!(
             self.rows.values().map(Vec::len).sum::<usize>() == entries.len(),
             "pseudo-relocation source count changed"
@@ -76,27 +66,13 @@ impl<'a> Recorder<'a> {
             )?;
         }
         let used = u32::try_from(entries.len())?;
-        ensure!(
-            size == 12 + u64::from(used) * 12,
-            "pseudo-relocation table extent changed"
-        );
+        ensure!(size == 12 + u64::from(used) * 12, "pseudo-relocation table extent changed");
         let rva = u32::try_from(
-            prepared.outsecs[out.index()]
-                .rva
-                .checked_add(offset)
-                .context("pseudo-relocation table RVA overflows")?,
+            prepared.outsecs[out.index()].rva.checked_add(offset).context("pseudo-relocation table RVA overflows")?,
         )?;
         bald_pe_incr_pseudo_state::record_with_aliases(
-            Table {
-                output: u32::try_from(out.index())?,
-                rva,
-                used,
-                capacity: used,
-            },
-            [
-                symbol_key(b"__RUNTIME_PSEUDO_RELOC_LIST__"),
-                symbol_key(b"__RUNTIME_PSEUDO_RELOC_LIST_END__"),
-            ],
+            Table { output: u32::try_from(out.index())?, rva, used, capacity: used },
+            [symbol_key(b"__RUNTIME_PSEUDO_RELOC_LIST__"), symbol_key(b"__RUNTIME_PSEUDO_RELOC_LIST_END__")],
             owned,
             &self.rows,
             &self.aliases,
@@ -110,11 +86,9 @@ impl<'a> Recorder<'a> {
 pub(super) fn ownership(symbols: &Symbols<'_>, gnu: bool) -> u8 {
     let mut owned = 15;
     if gnu {
-        for (bit, name) in [
-            (4, b"__rt_psrelocs_start".as_slice()),
-            (5, b"__rt_psrelocs_end"),
-            (6, b"__rt_psrelocs_size"),
-        ] {
+        for (bit, name) in
+            [(4, b"__rt_psrelocs_start".as_slice()), (5, b"__rt_psrelocs_end"), (6, b"__rt_psrelocs_size")]
+        {
             if !symbols.definitions.contains_key(name) && !symbols.absolutes.contains_key(name) {
                 owned |= 1 << bit;
             }

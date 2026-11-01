@@ -47,10 +47,7 @@ fn aligned_authenticated_encoding_matches_existing_relr() {
             state = state.wrapping_mul(6364136223846793005).wrapping_add(1);
             addresses.push((state >> 40) * 8);
         }
-        assert_eq!(
-            encode_auth_relr(&mut addresses),
-            encode_relr_words(&mut addresses, 8)
-        );
+        assert_eq!(encode_auth_relr(&mut addresses), encode_relr_words(&mut addresses, 8));
     }
 }
 

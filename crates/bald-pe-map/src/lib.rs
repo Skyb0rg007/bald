@@ -10,8 +10,8 @@
 
 use bald_coff::CoffObject;
 use bald_coff_types::{
-    IMAGE_SCN_CNT_UNINITIALIZED_DATA, IMAGE_SCN_MEM_EXECUTE, IMAGE_SYM_CLASS_EXTERNAL,
-    IMAGE_SYM_CLASS_STATIC, IMAGE_SYM_CLASS_WEAK_EXTERNAL, align_of_characteristics,
+    IMAGE_SCN_CNT_UNINITIALIZED_DATA, IMAGE_SCN_MEM_EXECUTE, IMAGE_SYM_CLASS_EXTERNAL, IMAGE_SYM_CLASS_STATIC,
+    IMAGE_SYM_CLASS_WEAK_EXTERNAL, align_of_characteristics,
 };
 use bald_msvc_demangle::Demangler;
 use bald_pe_image_layout::symbols::Symbols;
@@ -31,39 +31,20 @@ const IMAGE_FILE_MACHINE_I386: u16 = 0x14c;
 /// Each object's name as lld's map shows it: archive members by their member
 /// name, everything else as named on the command line.
 pub fn display_names(objects: &[CoffObject<'_>], paths: &[PathBuf]) -> Vec<String> {
-    let inputs: FxHashSet<String> = paths
-        .iter()
-        .map(|p| bald_input_file_name::of_path(p).into_owned())
-        .collect();
-    objects
-        .iter()
-        .map(|object| {
-            member_name(&object.name, &inputs)
-                .unwrap_or(&object.name)
-                .to_owned()
-        })
-        .collect()
+    let inputs: FxHashSet<String> = paths.iter().map(|p| bald_input_file_name::of_path(p).into_owned()).collect();
+    objects.iter().map(|object| member_name(&object.name, &inputs).unwrap_or(&object.name).to_owned()).collect()
 }
 
 /// Each object's PDB module and object file names, as lld-link writes them:
 /// an archive member's module is the member and its object the absolute
 /// archive path; any other object is its absolute path for both. A relative
 /// path is made absolute under `/PDBSOURCEPATH` (`source_base`) when given.
-pub fn pdb_names(
-    objects: &[CoffObject<'_>],
-    paths: &[PathBuf],
-    source_base: Option<&str>,
-) -> Vec<(String, String)> {
-    let inputs: FxHashSet<String> = paths
-        .iter()
-        .map(|p| bald_input_file_name::of_path(p).into_owned())
-        .collect();
+pub fn pdb_names(objects: &[CoffObject<'_>], paths: &[PathBuf], source_base: Option<&str>) -> Vec<(String, String)> {
+    let inputs: FxHashSet<String> = paths.iter().map(|p| bald_input_file_name::of_path(p).into_owned()).collect();
     let absolute = |path: &str| match source_base {
         Some(base) => bald_pe_write_types::pdb_absolute_path(base, path),
-        None => std::path::absolute(bald_input_file_name::path(path).as_ref()).map_or_else(
-            |_| path.to_owned(),
-            |p| bald_input_file_name::of_path(&p).into_owned(),
-        ),
+        None => std::path::absolute(bald_input_file_name::path(path).as_ref())
+            .map_or_else(|_| path.to_owned(), |p| bald_input_file_name::of_path(&p).into_owned()),
     };
     objects
         .iter()
@@ -86,11 +67,7 @@ fn member_name<'n>(name: &'n str, inputs: &FxHashSet<String>) -> Option<&'n str>
         return None;
     }
     let inner = name.strip_suffix(')')?;
-    inner
-        .match_indices('(')
-        .map(|(at, _)| at)
-        .find(|&at| inputs.contains(&name[..at]))
-        .map(|at| &inner[at + 1..])
+    inner.match_indices('(').map(|(at, _)| at).find(|&at| inputs.contains(&name[..at])).map(|at| &inner[at + 1..])
 }
 
 pub mod msvc;
@@ -107,16 +84,7 @@ pub fn maps(
     let Some(names) = &opts.map_names else {
         return (None, None);
     };
-    let lld = (opts.lld_map).then(|| {
-        write(
-            objects,
-            names,
-            prepared,
-            symbols,
-            opts.guard_cf,
-            opts.map_demangle,
-        )
-    });
+    let lld = (opts.lld_map).then(|| write(objects, names, prepared, symbols, opts.guard_cf, opts.map_demangle));
     let msvc = (opts.msvc_map).then(|| {
         let symbols = (symbols, import_addresses);
         msvc::write(objects, imports, names, prepared, symbols, opts)
@@ -155,49 +123,40 @@ pub fn write<'a>(
     for (at, out) in prepared.order.iter().enumerate() {
         position[out.index()] = at;
     }
-    let mut rows: Vec<Row> = objects
-        .par_iter()
-        .zip(&prepared.placements)
-        .enumerate()
-        .flat_map_iter(|(object, (coff, placements))| {
-            let position = &position;
-            placements
-                .iter()
-                .zip(&coff.sections)
-                .enumerate()
-                .filter(move |(_, (p, _))| {
-                    !p.dropped && !p.folded && position[p.out.index()] != usize::MAX
-                })
-                .map(move |(section, (p, header))| {
-                    let chars = header.characteristics;
-                    Row {
-                        position: position[p.out.index()],
-                        off: p.off,
-                        object,
-                        section,
-                        size: if chars & IMAGE_SCN_CNT_UNINITIALIZED_DATA != 0 {
-                            header.size_of_raw_data.max(header.virtual_size)
-                        } else {
-                            header.size_of_raw_data
-                        }
-                        .into(),
-                        align: align_of_characteristics(chars).max(
-                            if guard_cf && chars & IMAGE_SCN_MEM_EXECUTE != 0 {
-                                16
+    let mut rows: Vec<Row> =
+        objects
+            .par_iter()
+            .zip(&prepared.placements)
+            .enumerate()
+            .flat_map_iter(|(object, (coff, placements))| {
+                let position = &position;
+                placements
+                    .iter()
+                    .zip(&coff.sections)
+                    .enumerate()
+                    .filter(move |(_, (p, _))| !p.dropped && !p.folded && position[p.out.index()] != usize::MAX)
+                    .map(move |(section, (p, header))| {
+                        let chars = header.characteristics;
+                        Row {
+                            position: position[p.out.index()],
+                            off: p.off,
+                            object,
+                            section,
+                            size: if chars & IMAGE_SCN_CNT_UNINITIALIZED_DATA != 0 {
+                                header.size_of_raw_data.max(header.virtual_size)
                             } else {
-                                1
-                            },
-                        ),
-                    }
-                })
-        })
-        .collect();
+                                header.size_of_raw_data
+                            }
+                            .into(),
+                            align: align_of_characteristics(chars)
+                                .max(if guard_cf && chars & IMAGE_SCN_MEM_EXECUTE != 0 { 16 } else { 1 }),
+                        }
+                    })
+            })
+            .collect();
     rows.par_sort_unstable_by_key(|r| (r.position, r.off, r.object, r.section));
-    let index: FxHashMap<(usize, usize), usize> = rows
-        .iter()
-        .enumerate()
-        .map(|(at, row)| ((row.object, row.section), at))
-        .collect();
+    let index: FxHashMap<(usize, usize), usize> =
+        rows.iter().enumerate().map(|(at, row)| ((row.object, row.section), at)).collect();
     // The row holding an input section's bytes: its own, or for a folded
     // section the representative's, which shares its placement.
     let row_of = |object: usize, section: usize| -> Option<usize> {
@@ -210,9 +169,7 @@ pub fn write<'a>(
         }
         let key = (*position.get(placement.out.index())?, placement.off);
         let start = rows.partition_point(|r| (r.position, r.off) < key);
-        (start..rows.len())
-            .take_while(|&at| (rows[at].position, rows[at].off) == key)
-            .max_by_key(|&at| rows[at].size)
+        (start..rows.len()).take_while(|&at| (rows[at].position, rows[at].off) == key).max_by_key(|&at| rows[at].size)
     };
     let mut lines: Vec<Line<'a>> = objects
         .par_iter()
@@ -224,10 +181,7 @@ pub fn write<'a>(
                 let index = at;
                 at += 1 + usize::from(symbol.aux_count);
                 let class = symbol.storage_class;
-                if matches!(
-                    class,
-                    IMAGE_SYM_CLASS_EXTERNAL | IMAGE_SYM_CLASS_WEAK_EXTERNAL
-                ) {
+                if matches!(class, IMAGE_SYM_CLASS_EXTERNAL | IMAGE_SYM_CLASS_WEAK_EXTERNAL) {
                     // The global the name resolved to, wherever it is defined,
                     // when an input section defines it under this name.
                     let name = object.symbol_name(symbol);
@@ -247,15 +201,9 @@ pub fn write<'a>(
                         continue;
                     }
                     if let Some(row) = row_of(definer, source.section_number as usize - 1) {
-                        lines.push(Line {
-                            row,
-                            rva: definition.rva,
-                            name,
-                        });
+                        lines.push(Line { row, rva: definition.rva, name });
                     }
-                } else if symbol.section_number > 0
-                    && !(class == IMAGE_SYM_CLASS_STATIC && symbol.aux_count > 0)
-                {
+                } else if symbol.section_number > 0 && !(class == IMAGE_SYM_CLASS_STATIC && symbol.aux_count > 0) {
                     // A local label; a static with auxiliary records is a
                     // section definition, which lld leaves out.
                     let rva = symbols.local_rvas[object_index][index];
@@ -263,11 +211,7 @@ pub fn write<'a>(
                         continue;
                     }
                     if let Some(row) = row_of(object_index, symbol.section_number as usize - 1) {
-                        lines.push(Line {
-                            row,
-                            rva,
-                            name: object.symbol_name(symbol),
-                        });
+                        lines.push(Line { row, rva, name: object.symbol_name(symbol) });
                     }
                 }
             }
@@ -276,16 +220,9 @@ pub fn write<'a>(
         .collect();
     // lld sorts each section's symbols by address, stably.
     lines.par_sort_by_key(|line| (line.row, line.rva));
-    let i386 = objects
-        .iter()
-        .any(|object| object.header.machine == IMAGE_FILE_MACHINE_I386);
+    let i386 = objects.iter().any(|object| object.header.machine == IMAGE_FILE_MACHINE_I386);
     let demangled: Vec<Option<String>> = if demangle_names {
-        lines
-            .par_iter()
-            .map_init(Demangler::new, |demangler, line| {
-                demangle(line.name, i386, demangler)
-            })
-            .collect()
+        lines.par_iter().map_init(Demangler::new, |demangler, line| demangle(line.name, i386, demangler)).collect()
     } else {
         Vec::new()
     };
@@ -303,11 +240,7 @@ pub fn write<'a>(
             let object = &objects[row.object];
             header(&mut text, section.rva + row.off, row.size, row.align);
             let name = names.get(row.object).unwrap_or(&object.name);
-            let _ = writeln!(
-                text,
-                "        {name}:({})",
-                String::from_utf8_lossy(object.section_name_at(row.section))
-            );
+            let _ = writeln!(text, "        {name}:({})", String::from_utf8_lossy(object.section_name_at(row.section)));
             while let Some(line) = lines.get(line_at).filter(|line| line.row == row_at) {
                 header(&mut text, line.rva, 0, 0);
                 text.push_str("                ");
@@ -364,62 +297,35 @@ mod tests {
 
     #[test]
     fn archive_members_print_by_member_name() {
-        let inputs: FxHashSet<String> = ["a.obj", "dir(1)/lib.lib", "x(y).obj"]
-            .into_iter()
-            .map(String::from)
-            .collect();
+        let inputs: FxHashSet<String> = ["a.obj", "dir(1)/lib.lib", "x(y).obj"].into_iter().map(String::from).collect();
         assert_eq!(member_name("a.obj", &inputs), None);
         assert_eq!(member_name("x(y).obj", &inputs), None);
-        assert_eq!(
-            member_name("dir(1)/lib.lib(c(2).obj)", &inputs),
-            Some("c(2).obj")
-        );
+        assert_eq!(member_name("dir(1)/lib.lib(c(2).obj)", &inputs), Some("c(2).obj"));
         assert_eq!(member_name("other.lib(c.obj)", &inputs), None);
     }
 
     #[test]
     fn names_demangle_as_in_lld_maps() {
         let mut demangler = Demangler::new();
-        let mut map = |name: &str, i386: bool| {
-            demangle(name.as_bytes(), i386, &mut demangler).unwrap_or_else(|| name.to_owned())
-        };
+        let mut map =
+            |name: &str, i386: bool| demangle(name.as_bytes(), i386, &mut demangler).unwrap_or_else(|| name.to_owned());
         // What lld-link 23.1.1 prints for these, on x64 and on x86.
         for (name, x64, x86) in [
             ("entry", "entry", "entry"),
             ("_plain", "_plain", "_plain"),
-            (
-                "?f@ns@@YAHHPEAD@Z",
-                "int __cdecl ns::f(int, char *)",
-                "int __cdecl ns::f(int, char *)",
-            ),
+            ("?f@ns@@YAHHPEAD@Z", "int __cdecl ns::f(int, char *)", "int __cdecl ns::f(int, char *)"),
             ("?g@@YGHH@Z", "int __stdcall g(int)", "int __stdcall g(int)"),
             (
                 "__imp_?f@@YAHH@Z",
                 "__declspec(dllimport) int __cdecl f(int)",
                 "__declspec(dllimport) int __cdecl f(int)",
             ),
-            (
-                "__imp_bar",
-                "__declspec(dllimport) bar",
-                "__declspec(dllimport) bar",
-            ),
-            (
-                "__imp_?bad@@",
-                "__declspec(dllimport) ?bad@@",
-                "__declspec(dllimport) ?bad@@",
-            ),
+            ("__imp_bar", "__declspec(dllimport) bar", "__declspec(dllimport) bar"),
+            ("__imp_?bad@@", "__declspec(dllimport) ?bad@@", "__declspec(dllimport) ?bad@@"),
             ("_Z3foov", "foo()", "_Z3foov"),
             ("__Z3barv", "bar()", "bar()"),
-            (
-                "__imp__Z3bazv",
-                "__declspec(dllimport) baz()",
-                "__declspec(dllimport) _Z3bazv",
-            ),
-            (
-                ".?AVfoo@@",
-                "class foo `RTTI Type Descriptor Name'",
-                "class foo `RTTI Type Descriptor Name'",
-            ),
+            ("__imp__Z3bazv", "__declspec(dllimport) baz()", "__declspec(dllimport) _Z3bazv"),
+            (".?AVfoo@@", "class foo `RTTI Type Descriptor Name'", "class foo `RTTI Type Descriptor Name'"),
             ("_?f@@YAHH@Z", "_?f@@YAHH@Z", "int __cdecl f(int)"),
         ] {
             assert_eq!(map(name, false), x64, "{name} on x64");

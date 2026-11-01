@@ -14,31 +14,17 @@ fn switches_without_values_reject_equals_arguments() {
         "--save-temps",
     ] {
         let flag = format!("{flag}=ignored");
-        let error = parse(&["-o", "test.wasm", "input.o", &flag], false)
-            .err()
-            .unwrap()
-            .to_string();
+        let error = parse(&["-o", "test.wasm", "input.o", &flag], false).err().unwrap().to_string();
         assert!(error.contains("unknown argument"), "{flag}: {error}");
     }
-    for flag in [
-        "--build-id=none",
-        "--import-memory=env,mem",
-        "--export-memory=mem",
-        "--time-trace=trace.json",
-    ] {
-        assert!(
-            parse(&["-o", "test.wasm", "input.o", "--no-entry", flag], false).is_ok(),
-            "{flag}"
-        );
+    for flag in ["--build-id=none", "--import-memory=env,mem", "--export-memory=mem", "--time-trace=trace.json"] {
+        assert!(parse(&["-o", "test.wasm", "input.o", "--no-entry", flag], false).is_ok(), "{flag}");
     }
 }
 
 #[test]
 fn partial_links_reject_forced_undefined_roots() {
-    for args in [
-        vec!["-r", "-u", "entry", "input.o"],
-        vec!["-r", "--undefined=entry", "input.o"],
-    ] {
+    for args in [vec!["-r", "-u", "entry", "input.o"], vec!["-r", "--undefined=entry", "input.o"]] {
         let error = parse(&args, false).err().unwrap().to_string();
         assert!(error.contains("--undefined"), "{error}");
     }

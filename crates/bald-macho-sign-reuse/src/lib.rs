@@ -41,14 +41,8 @@ impl Reuse {
         // checked before and after comparisons, prior to private publication.
         let image = unsafe { memmap2::Mmap::map(&file).ok()? };
         let (limit, hashes) = decode(&image)?;
-        let reuse = Self {
-            file,
-            identity: identity.with_digest(None),
-            image,
-            limit,
-            hashes,
-            reused: AtomicUsize::new(0),
-        };
+        let reuse =
+            Self { file, identity: identity.with_digest(None), image, limit, hashes, reused: AtomicUsize::new(0) };
         reuse.unchanged().then_some(reuse)
     }
     fn unchanged(&self) -> bool {
@@ -76,9 +70,7 @@ impl Reuse {
             && !(1..=5).any(|sample| {
                 let start = (count - 1) * sample / 6 * PAGE;
                 let end = (start + PAGE).min(bytes.len());
-                base.checked_add(start)
-                    .and_then(|at| self.cached(&bytes[start..end], at))
-                    .is_some()
+                base.checked_add(start).and_then(|at| self.cached(&bytes[start..end], at)).is_some()
             })
         {
             return bald_macho_sign::page_hashes(bytes);
@@ -87,40 +79,26 @@ impl Reuse {
             .par_chunks(PAGE)
             .enumerate()
             .map(|(index, page)| {
-                let old = base
-                    .checked_add(index * PAGE)
-                    .and_then(|at| self.cached(page, at));
-                old.map_or_else(
-                    || (bald_macho_sign::code_page_hash(page), false),
-                    |hash| (hash, true),
-                )
+                let old = base.checked_add(index * PAGE).and_then(|at| self.cached(page, at));
+                old.map_or_else(|| (bald_macho_sign::code_page_hash(page), false), |hash| (hash, true))
             })
             .collect();
         if !self.unchanged() {
             return bald_macho_sign::page_hashes(bytes);
         }
-        self.reused.fetch_add(
-            pages.iter().filter(|(_, reused)| *reused).count(),
-            Ordering::Relaxed,
-        );
+        self.reused.fetch_add(pages.iter().filter(|(_, reused)| *reused).count(), Ordering::Relaxed);
         pages.into_iter().map(|(hash, _)| hash).collect()
     }
 }
 fn current(file: &File) -> Option<CacheOutputIdentity> {
     let (metadata, identity) = bald_input_cache_io::stat_file_with_metadata(file)?;
-    metadata
-        .is_file()
-        .then(|| CacheOutputIdentity::of(&metadata, identity))
+    metadata.is_file().then(|| CacheOutputIdentity::of(&metadata, identity))
 }
 fn le(bytes: &[u8], at: usize) -> Option<u32> {
-    Some(u32::from_le_bytes(
-        bytes.get(at..at.checked_add(4)?)?.try_into().ok()?,
-    ))
+    Some(u32::from_le_bytes(bytes.get(at..at.checked_add(4)?)?.try_into().ok()?))
 }
 fn be(bytes: &[u8], at: usize) -> Option<u32> {
-    Some(u32::from_be_bytes(
-        bytes.get(at..at.checked_add(4)?)?.try_into().ok()?,
-    ))
+    Some(u32::from_be_bytes(bytes.get(at..at.checked_add(4)?)?.try_into().ok()?))
 }
 fn decode(image: &[u8]) -> Option<(usize, Vec<[u8; 32]>)> {
     if le(image, 0)? != MH_MAGIC_64 || le(image, 4)? != CPU_TYPE_ARM64 as u32 {

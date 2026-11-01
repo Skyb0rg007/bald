@@ -24,9 +24,7 @@ pub struct Producers {
 impl Producers {
     pub fn add(&mut self, data: &[u8]) {
         self.inputs = self.inputs.max(bald_llvm_irsymtab::producer_major(data));
-        self.archives = self
-            .archives
-            .max(bald_llvm_irsymtab::archive_producer_major(data));
+        self.archives = self.archives.max(bald_llvm_irsymtab::archive_producer_major(data));
     }
 
     pub fn of<'a>(inputs: impl IntoIterator<Item = &'a [u8]>) -> Self {
@@ -75,21 +73,9 @@ pub fn find_default(
     producers: Producers,
 ) -> anyhow::Result<Option<Library>> {
     let newest = producers.newest();
-    let found = find_for(
-        paths,
-        direct_names,
-        &mut is_file,
-        &mut resolve_clang,
-        newest,
-    );
+    let found = find_for(paths, direct_names, &mut is_file, &mut resolve_clang, newest);
     if found.is_err() && producers.inputs < newest {
-        if let Ok(Some(library)) = find_for(
-            paths,
-            direct_names,
-            &mut is_file,
-            &mut resolve_clang,
-            producers.inputs,
-        ) {
+        if let Ok(Some(library)) = find_for(paths, direct_names, &mut is_file, &mut resolve_clang, producers.inputs) {
             return Ok(Some(library));
         }
     }
@@ -110,11 +96,7 @@ fn find_for(
     if is_file(&path) {
         let major = bald_lto_built::builtin::library_major();
         if selection.accepts(&path, major) {
-            return Ok(Some(Library {
-                path,
-                clang: None,
-                major,
-            }));
+            return Ok(Some(Library { path, clang: None, major }));
         }
     }
     if let Some(found) = find(paths, direct_names, &mut is_file, resolve_clang) {
@@ -126,19 +108,10 @@ fn find_for(
     let Some(producer) = producer else {
         return Ok(None);
     };
-    let names = [
-        "lib/libLTO.so",
-        "lib/libLTO.dylib",
-        "bin/LTO.dll",
-        "bin/libLTO.dll",
-    ];
+    let names = ["lib/libLTO.so", "lib/libLTO.dylib", "bin/LTO.dll", "bin/libLTO.dll"];
     if let Some(newer) = selection.fallback(&names) {
         if is_file(&newer.path) {
-            return Ok(Some(Library {
-                path: newer.path,
-                clang: None,
-                major: Some(newer.major),
-            }));
+            return Ok(Some(Library { path: newer.path, clang: None, major: Some(newer.major) }));
         }
     }
     let found = selection.found_description();
@@ -162,11 +135,7 @@ pub fn find(
         for name in direct_names {
             let path = dir.join(name);
             if is_file(&path) {
-                return Some(Library {
-                    path,
-                    clang: None,
-                    major: None,
-                });
+                return Some(Library { path, clang: None, major: None });
             }
         }
         let clang = dir.join(if cfg!(windows) { "clang.exe" } else { "clang" });
@@ -174,19 +143,10 @@ pub fn find(
             continue;
         };
         let Some(bin) = real.parent() else { continue };
-        for name in [
-            "LTO.dll",
-            "libLTO.dll",
-            "../lib/libLTO.so",
-            "../lib/libLTO.dylib",
-        ] {
+        for name in ["LTO.dll", "libLTO.dll", "../lib/libLTO.so", "../lib/libLTO.dylib"] {
             let path = bin.join(name);
             if is_file(&path) {
-                return Some(Library {
-                    path,
-                    clang: Some(clang),
-                    major: None,
-                });
+                return Some(Library { path, clang: Some(clang), major: None });
             }
         }
     }
@@ -204,9 +164,7 @@ mod tests {
             &paths,
             &["direct"],
             |p| p == expected || p == Path::new("second/direct"),
-            |p| {
-                (p.parent() == Some(Path::new("first"))).then(|| PathBuf::from("version/bin/clang"))
-            },
+            |p| (p.parent() == Some(Path::new("first"))).then(|| PathBuf::from("version/bin/clang")),
         )
         .unwrap();
         assert_eq!(found.path, expected);
@@ -225,13 +183,7 @@ mod tests {
     fn finds_msys2_liblto_through_the_compiler_on_path() {
         let paths = std::env::join_paths(["sdk/bin"]).unwrap();
         let expected = PathBuf::from("sdk/bin/libLTO.dll");
-        let found = find(
-            &paths,
-            &[],
-            |path| path == expected,
-            |_| Some(PathBuf::from("sdk/bin/clang.exe")),
-        )
-        .unwrap();
+        let found = find(&paths, &[], |path| path == expected, |_| Some(PathBuf::from("sdk/bin/clang.exe"))).unwrap();
         assert_eq!(found.path, expected);
         assert!(found.clang.is_some());
     }

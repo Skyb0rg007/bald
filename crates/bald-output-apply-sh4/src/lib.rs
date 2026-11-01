@@ -13,8 +13,8 @@ pub mod site;
 
 use anyhow::Result;
 use bald_elf_sh4::{
-    R_SH_DIR32, R_SH_GOT32, R_SH_GOTOFF, R_SH_GOTPC, R_SH_NONE, R_SH_PLT32, R_SH_REL32,
-    R_SH_TLS_GD_32, R_SH_TLS_IE_32, R_SH_TLS_LD_32, R_SH_TLS_LDO_32, R_SH_TLS_LE_32,
+    R_SH_DIR32, R_SH_GOT32, R_SH_GOTOFF, R_SH_GOTPC, R_SH_NONE, R_SH_PLT32, R_SH_REL32, R_SH_TLS_GD_32, R_SH_TLS_IE_32,
+    R_SH_TLS_LD_32, R_SH_TLS_LDO_32, R_SH_TLS_LE_32,
 };
 use bald_output_apply_types::site::GotSlot;
 
@@ -62,17 +62,8 @@ pub(crate) fn apply<const BE: bool>(
     input: ApplyInput,
     err: &dyn Fn(&str) -> anyhow::Error,
 ) -> Result<()> {
-    let ApplyInput {
-        offset,
-        rtype,
-        symbol: s,
-        addend: a,
-        place: p,
-        thread_pointer: tp,
-        tls_base,
-        got,
-        got_slot,
-    } = input;
+    let ApplyInput { offset, rtype, symbol: s, addend: a, place: p, thread_pointer: tp, tls_base, got, got_slot } =
+        input;
     if rtype == R_SH_NONE {
         return Ok(());
     }
@@ -80,9 +71,7 @@ pub(crate) fn apply<const BE: bool>(
         return Err(err("has out-of-bounds offset"));
     };
     let slot = |what: &str| -> Result<i64> {
-        got_slot
-            .map(|v| v as i64)
-            .ok_or_else(|| err(&format!("{what} without a GOT slot")))
+        got_slot.map(|v| v as i64).ok_or_else(|| err(&format!("{what} without a GOT slot")))
     };
     let value = match rtype {
         R_SH_DIR32 => s + a,
@@ -96,11 +85,7 @@ pub(crate) fn apply<const BE: bool>(
         R_SH_TLS_LE_32 => s + a - tp,
         other => {
             return Err(bald_error::unsupported(
-                err(&format!(
-                    "is not supported on sh4 ({})",
-                    bald_elf_sh4::rtype_name(other)
-                ))
-                .to_string(),
+                err(&format!("is not supported on sh4 ({})", bald_elf_sh4::rtype_name(other))).to_string(),
             ));
         }
     };

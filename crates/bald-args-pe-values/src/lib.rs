@@ -9,9 +9,7 @@ pub type Subsystem = (Option<String>, Option<(u16, u16)>);
 
 /// `/SUBSYSTEM:name[,major[.minor]]`.
 pub fn subsystem(value: &str) -> Result<Subsystem> {
-    let (name, version) = value
-        .split_once(',')
-        .map_or((value, None), |(a, b)| (a, Some(b)));
+    let (name, version) = value.split_once(',').map_or((value, None), |(a, b)| (a, Some(b)));
     let lower = name.to_ascii_lowercase();
     if !matches!(
         lower.as_str(),
@@ -29,13 +27,7 @@ pub fn subsystem(value: &str) -> Result<Subsystem> {
     ) {
         bail!("unknown subsystem: {name}");
     }
-    Ok((
-        (lower != "default").then_some(lower),
-        version
-            .filter(|text| !text.is_empty())
-            .map(version_pair)
-            .transpose()?,
-    ))
+    Ok(((lower != "default").then_some(lower), version.filter(|text| !text.is_empty()).map(version_pair).transpose()?))
 }
 
 /// `/STACK` and `/HEAP`: `reserve[,commit]`.
@@ -47,14 +39,7 @@ pub fn size_pair(value: &str) -> Result<(u64, Option<u64>)> {
 /// requested, and leaves a missing or empty second number at its default.
 pub fn numbers(value: &str, with_commit: bool) -> Result<(u64, Option<u64>)> {
     let (reserve, commit) = value.split_once(',').unwrap_or((value, ""));
-    Ok((
-        number(reserve)?,
-        if with_commit && !commit.is_empty() {
-            Some(number(commit)?)
-        } else {
-            None
-        },
-    ))
+    Ok((number(reserve)?, if with_commit && !commit.is_empty() { Some(number(commit)?) } else { None }))
 }
 
 /// `YES` (or nothing) and `NO`.
@@ -69,17 +54,13 @@ pub fn boolean(value: Option<&str>) -> Result<bool> {
 /// A number as lld-link reads one (LLVM's `getAsInteger(0)`): `0x` hex,
 /// `0b` binary, `0o` or a leading `0` octal, else decimal.
 pub fn number(value: &str) -> Result<u64> {
-    bald_args_spelling::numbers::llvm_unsigned(value, 0)
-        .ok_or_else(|| anyhow::anyhow!("invalid number: {value}"))
+    bald_args_spelling::numbers::llvm_unsigned(value, 0).ok_or_else(|| anyhow::anyhow!("invalid number: {value}"))
 }
 
 /// `major[.minor]`.
 pub fn version_pair(value: &str) -> Result<(u16, u16)> {
     let (major, minor) = value.split_once('.').unwrap_or((value, "0"));
-    Ok((
-        version_component(major)?,
-        version_component(if minor.is_empty() { "0" } else { minor })?,
-    ))
+    Ok((version_component(major)?, version_component(if minor.is_empty() { "0" } else { minor })?))
 }
 
 /// A decimal u32 narrowed to the version field, as LLVM's PE readers do.
@@ -135,16 +116,10 @@ pub fn debug(pe: &mut PeArgs, values: Option<&str>, mut warn: impl FnMut(&str)) 
 
 /// Trim LLVM ASCII list whitespace without changing symbol bytes.
 pub fn trim_order_record(mut line: &[u8]) -> &[u8] {
-    while line
-        .first()
-        .is_some_and(|byte| byte.is_ascii_whitespace() || *byte == 0x0b)
-    {
+    while line.first().is_some_and(|byte| byte.is_ascii_whitespace() || *byte == 0x0b) {
         line = &line[1..];
     }
-    while line
-        .last()
-        .is_some_and(|byte| byte.is_ascii_whitespace() || *byte == 0x0b)
-    {
+    while line.last().is_some_and(|byte| byte.is_ascii_whitespace() || *byte == 0x0b) {
         line = &line[..line.len() - 1];
     }
     line

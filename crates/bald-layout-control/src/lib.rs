@@ -111,19 +111,12 @@ impl LayoutControl {
     /// pages — and bald's own (every LOAD on its own pages) on x86, as
     /// ld.lld or for `--execute-only` code, which may share no page with
     /// readable data.
-    pub fn builtin_separate_code(
-        &self,
-        arch: bald_elf_types::Arch,
-        execute_only: bool,
-    ) -> SeparateCode {
+    pub fn builtin_separate_code(&self, arch: bald_elf_types::Arch, execute_only: bool) -> SeparateCode {
         match self.separate_code {
             Some(separate) => separate,
             None if !self.ld_lld
                 && !execute_only
-                && !matches!(
-                    arch,
-                    bald_elf_types::Arch::X86_64 | bald_elf_types::Arch::X86
-                ) =>
+                && !matches!(arch, bald_elf_types::Arch::X86_64 | bald_elf_types::Arch::X86) =>
             {
                 SeparateCode::Off
             }
@@ -137,10 +130,7 @@ impl LayoutControl {
         match self.separate_code {
             Some(SeparateCode::Off) => false,
             Some(SeparateCode::Code | SeparateCode::Loadable) => true,
-            None => matches!(
-                arch,
-                bald_elf_types::Arch::X86_64 | bald_elf_types::Arch::X86
-            ),
+            None => matches!(arch, bald_elf_types::Arch::X86_64 | bald_elf_types::Arch::X86),
         }
     }
 
@@ -154,21 +144,14 @@ impl LayoutControl {
 
     /// The alignment `--section-align` asks of an output section.
     pub fn section_align(&self, name: &[u8]) -> Option<u64> {
-        self.section_align
-            .iter()
-            .rev()
-            .find(|(n, _)| n.as_bytes() == name)
-            .map(|&(_, align)| align)
+        self.section_align.iter().rev().find(|(n, _)| n.as_bytes() == name).map(|&(_, align)| align)
     }
 
     /// Names `--section-order` defines with `!SYMBOL`.
     pub fn order_symbols(&self) -> impl Iterator<Item = &str> {
         self.section_order.iter().filter_map(|token| match token {
             OrderToken::Symbol(name) => Some(name.as_str()),
-            OrderToken::Group(_)
-            | OrderToken::Section(_)
-            | OrderToken::Addr(_)
-            | OrderToken::Align(_) => None,
+            OrderToken::Group(_) | OrderToken::Section(_) | OrderToken::Addr(_) | OrderToken::Align(_) => None,
         })
     }
 }
@@ -208,11 +191,7 @@ pub fn parse_section_order(arg: &str) -> Result<Vec<OrderToken>> {
         };
         let token = if let Some(group) = group {
             OrderToken::Group(group)
-        } else if tok
-            .bytes()
-            .next()
-            .is_some_and(|b| b.is_ascii_alphanumeric() || b == b'_' || b == b'.')
-        {
+        } else if tok.bytes().next().is_some_and(|b| b.is_ascii_alphanumeric() || b == b'_' || b == b'.') {
             OrderToken::Section(tok.to_string())
         } else if let Some(value) = tok.strip_prefix('=').and_then(number) {
             OrderToken::Addr(value)
@@ -231,9 +210,7 @@ pub fn parse_section_order(arg: &str) -> Result<Vec<OrderToken>> {
     // The ELF header has to be at file offset 0, which only the first thing
     // placed can be. Mold checks this among named sections; a group placed
     // before it would move it just the same, so groups count here too.
-    let mut placed = tokens
-        .iter()
-        .filter(|t| matches!(t, OrderToken::Section(_) | OrderToken::Group(_)));
+    let mut placed = tokens.iter().filter(|t| matches!(t, OrderToken::Section(_) | OrderToken::Group(_)));
     placed.next();
     if placed.any(|t| matches!(t, OrderToken::Section(name) if name == "EHDR")) {
         bail!("--section-order: EHDR must be the first section specifier: {arg}");
@@ -243,10 +220,7 @@ pub fn parse_section_order(arg: &str) -> Result<Vec<OrderToken>> {
 
 /// `--section-align=SECTION=ALIGN`.
 pub fn parse_section_align(arg: &str) -> Result<(String, u64)> {
-    let Some((name, value)) = arg
-        .split_once('=')
-        .filter(|(n, v)| !n.is_empty() && !v.is_empty())
-    else {
+    let Some((name, value)) = arg.split_once('=').filter(|(n, v)| !n.is_empty() && !v.is_empty()) else {
         bail!("--section-align: syntax error: {arg}");
     };
     let align = parse_number("--section-align", value)?;
@@ -258,13 +232,9 @@ pub fn parse_section_align(arg: &str) -> Result<(String, u64)> {
 
 /// `--filler=HEX`: one byte, in hexadecimal with or without `0x`.
 pub fn parse_filler(arg: &str) -> Result<u8> {
-    let digits = arg
-        .strip_prefix("0x")
-        .or(arg.strip_prefix("0X"))
-        .unwrap_or(arg);
+    let digits = arg.strip_prefix("0x").or(arg.strip_prefix("0X")).unwrap_or(arg);
     match u64::from_str_radix(digits, 16) {
-        Ok(value) => u8::try_from(value)
-            .map_err(|_| anyhow::anyhow!("--filler={arg}: the filler is a single byte")),
+        Ok(value) => u8::try_from(value).map_err(|_| anyhow::anyhow!("--filler={arg}: the filler is a single byte")),
         Err(_) => bail!("--filler: not a hexadecimal number: {arg}"),
     }
 }
@@ -275,8 +245,7 @@ mod tests {
 
     #[test]
     fn section_order_tokens() {
-        let order =
-            parse_section_order("=0x10000 EHDR PHDR  %4096 !start text .data.foo =42 BSS").unwrap();
+        let order = parse_section_order("=0x10000 EHDR PHDR  %4096 !start text .data.foo =42 BSS").unwrap();
         assert_eq!(
             order,
             vec![
@@ -299,10 +268,7 @@ mod tests {
 
     #[test]
     fn section_align_and_filler() {
-        assert_eq!(
-            parse_section_align(".data=0x1000").unwrap(),
-            (".data".to_string(), 0x1000)
-        );
+        assert_eq!(parse_section_align(".data=0x1000").unwrap(), (".data".to_string(), 0x1000));
         assert!(parse_section_align(".data=3").is_err());
         assert!(parse_section_align(".data").is_err());
         assert_eq!(parse_filler("0xcc").unwrap(), 0xcc);

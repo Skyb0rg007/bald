@@ -26,11 +26,7 @@ fn names_match_scalar_reader_across_lengths_and_alignments() {
                 let image = fixture::dll(&[&prefix, &name], &[0x1000, 0x2000]);
                 compare(&image);
                 let output = import_library(&image).unwrap().unwrap();
-                let expected: Vec<_> = [&prefix, &name]
-                    .into_iter()
-                    .filter(|n| !n.is_empty())
-                    .cloned()
-                    .collect();
+                let expected: Vec<_> = [&prefix, &name].into_iter().filter(|n| !n.is_empty()).cloned().collect();
                 assert_eq!(output.exports, expected);
             }
         }
@@ -45,11 +41,8 @@ fn unterminated_and_invalid_utf8_names_preserve_errors() {
         image[0x1c0..0x1c6].copy_from_slice(b"t.dll\0");
         image[0x200 + 12..0x200 + 16].copy_from_slice(&0x1c0u32.to_le_bytes());
         let names = u32::from_le_bytes(image[0x220..0x224].try_into().unwrap()) as usize;
-        let name = u32::from_le_bytes(
-            image[0x200 + names - 0x3000..0x204 + names - 0x3000]
-                .try_into()
-                .unwrap(),
-        ) as usize;
+        let name =
+            u32::from_le_bytes(image[0x200 + names - 0x3000..0x204 + names - 0x3000].try_into().unwrap()) as usize;
         let start = 0x200 + name - 0x3000;
         let section = 0x58 + 240 + 2 * 40;
         let mut bounded = image.clone();

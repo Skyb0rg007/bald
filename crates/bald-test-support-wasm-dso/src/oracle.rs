@@ -7,11 +7,7 @@ pub fn expression(bytes: &[u8]) {
     let a = old.read::<wasmparser::ConstExpr<'_>>();
     let mut new = binary::Reader::new(bytes);
     let b = bald_wasm_instructions::skip_expression(&mut new);
-    assert_eq!(
-        a.is_ok(),
-        b.is_ok(),
-        "expression={bytes:02x?}, old={a:?}, new={b:?}"
-    );
+    assert_eq!(a.is_ok(), b.is_ok(), "expression={bytes:02x?}, old={a:?}, new={b:?}");
     if a.is_ok() {
         assert_eq!(old.original_position(), new.pos as u64);
     }

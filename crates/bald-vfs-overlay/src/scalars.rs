@@ -38,10 +38,7 @@ pub(super) fn load(text: &str) -> Result<YamlLoader> {
         match &event {
             Event::SequenceStart(..) | Event::MappingStart(..) => {
                 depth += 1;
-                ensure!(
-                    depth <= 1024,
-                    "Invalid vfs overlay: YAML nesting exceeds 1024 containers"
-                );
+                ensure!(depth <= 1024, "Invalid vfs overlay: YAML nesting exceeds 1024 containers");
             }
             Event::SequenceEnd | Event::MappingEnd => depth -= 1,
             Event::StreamEnd => break,
@@ -58,16 +55,10 @@ pub(super) fn load(text: &str) -> Result<YamlLoader> {
             break;
         }
     }
-    ensure!(
-        !receiver.aliases,
-        "Invalid vfs overlay: aliases are unsupported"
-    );
+    ensure!(!receiver.aliases, "Invalid vfs overlay: aliases are unsupported");
     // YamlLoader stops publishing documents after a tree-construction error
     // (duplicate keys, invalid aliases). Never accept its partial output.
-    ensure!(
-        receiver.loader.documents().len() == receiver.documents,
-        "Invalid vfs overlay YAML tree"
-    );
+    ensure!(receiver.loader.documents().len() == receiver.documents, "Invalid vfs overlay YAML tree");
     Ok(receiver.loader)
 }
 
@@ -88,10 +79,7 @@ pub(super) fn before_roots(doc: &yaml_rust2::yaml::Yaml, key: &str) -> bool {
 // their spelling separate prevents a cwd-prefixed native lookalike matching.
 pub(super) fn foreign_absolute(path: &std::path::Path) -> bool {
     let bytes = path.as_os_str().as_encoded_bytes();
-    (bytes.len() >= 3
-        && bytes[0].is_ascii_alphabetic()
-        && bytes[1] == b':'
-        && matches!(bytes[2], b'/' | b'\\'))
+    (bytes.len() >= 3 && bytes[0].is_ascii_alphabetic() && bytes[1] == b':' && matches!(bytes[2], b'/' | b'\\'))
         || bytes.starts_with(b"\\\\")
 }
 

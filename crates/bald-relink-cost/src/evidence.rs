@@ -12,10 +12,7 @@ impl Evidence {
         self.samples[previous as usize % self.samples.len()] = (full, refresh);
     }
     pub(crate) fn bounds(&self, work: u64) -> (Cost, Cost, Cost, Cost) {
-        let low = |a: Cost, b: Cost| Cost {
-            wall: a.wall.min(b.wall),
-            cpu: a.cpu.min(b.cpu),
-        };
+        let low = |a: Cost, b: Cost| Cost { wall: a.wall.min(b.wall), cpu: a.cpu.min(b.cpu) };
         let (mut full_low, mut refresh_low) = self.samples[0];
         let (mut full_high, mut refresh_high) = self.samples[0];
         for &(full, refresh) in &self.samples[1..] {
@@ -32,23 +29,12 @@ impl Evidence {
         )
     }
     pub(crate) fn words(&self) -> impl Iterator<Item = u64> + '_ {
-        self.samples
-            .iter()
-            .flat_map(|(full, refresh)| [full.wall, full.cpu, refresh.wall, refresh.cpu])
+        self.samples.iter().flat_map(|(full, refresh)| [full.wall, full.cpu, refresh.wall, refresh.cpu])
     }
     pub(crate) fn decode(word: impl Fn(usize) -> u64) -> Self {
         Self {
             samples: std::array::from_fn(|i| {
-                (
-                    Cost {
-                        wall: word(4 * i),
-                        cpu: word(4 * i + 1),
-                    },
-                    Cost {
-                        wall: word(4 * i + 2),
-                        cpu: word(4 * i + 3),
-                    },
-                )
+                (Cost { wall: word(4 * i), cpu: word(4 * i + 1) }, Cost { wall: word(4 * i + 2), cpu: word(4 * i + 3) })
             }),
         }
     }

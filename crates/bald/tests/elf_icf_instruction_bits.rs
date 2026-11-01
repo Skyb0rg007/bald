@@ -53,15 +53,9 @@ fn check(target: &str, setup: &str, first: &str, second: &str, size: usize) {
     let object = clang_object(&src, &source(1), &flags);
     let link = |image: &Path, icf: &str, incremental: bool| {
         let mut command = Command::new(bald_executable());
-        command
-            .args(["--no-fork", "--threads=1", "--stats", icf])
-            .arg(&object)
-            .arg("-o")
-            .arg(image);
+        command.args(["--no-fork", "--threads=1", "--stats", icf]).arg(&object).arg("-o").arg(image);
         if incremental {
-            command
-                .arg("--incremental")
-                .env("BALD_CACHE", t.path("cache"));
+            command.arg("--incremental").env("BALD_CACHE", t.path("cache"));
         } else {
             command.env("BALD_CACHE", "0");
         }
@@ -110,10 +104,7 @@ fn check(target: &str, setup: &str, first: &str, second: &str, size: usize) {
     let original = pointers(&plain);
     let first_bytes = read_at_va(&plain, original[0], size);
     let second_bytes = read_at_va(&plain, original[1], size);
-    assert_ne!(
-        first_bytes, second_bytes,
-        "fixture must have distinct behavior"
-    );
+    assert_ne!(first_bytes, second_bytes, "fixture must have distinct behavior");
     assert_eq!(first_bytes, read_at_va(&plain, original[2], size));
     let folded = t.path("folded");
     for revision in [1, 2] {
@@ -121,14 +112,8 @@ fn check(target: &str, setup: &str, first: &str, second: &str, size: usize) {
         let out = link(&folded, "--icf=all", true);
         run(&folded);
         let addresses = pointers(&folded);
-        assert_ne!(
-            addresses[0], addresses[1],
-            "{target}: different instructions folded"
-        );
-        assert_eq!(
-            addresses[0], addresses[2],
-            "{target}: identical instructions did not fold"
-        );
+        assert_ne!(addresses[0], addresses[1], "{target}: different instructions folded");
+        assert_eq!(addresses[0], addresses[2], "{target}: identical instructions did not fold");
         assert_eq!(read_at_va(&folded, addresses[0], size), first_bytes);
         assert_eq!(read_at_va(&folded, addresses[1], size), second_bytes);
         if revision == 2 {

@@ -5,9 +5,7 @@ fn place(body: &str, file: &str, section: &[u8]) -> Option<String> {
     let script = format!("SECTIONS {{ .x : {{ {body} }} .y : {{ *(.text.* .data.rel.*) }} }}");
     let sections = parse(&script).unwrap().sections.unwrap();
     match sections.place(file, section, 0)? {
-        bald_script_sections::Place::Into { name, .. } => {
-            Some(String::from_utf8(name.to_vec()).unwrap())
-        }
+        bald_script_sections::Place::Into { name, .. } => Some(String::from_utf8(name.to_vec()).unwrap()),
         bald_script_sections::Place::Discard => Some("/DISCARD/".into()),
     }
 }
@@ -16,25 +14,10 @@ fn place(body: &str, file: &str, section: &[u8]) -> Option<String> {
 /// as GNU ld reads it; before the file pattern it covers them all.
 #[test]
 fn exclude_file_covers_the_pattern_after_it() {
-    for body in [
-        "*(EXCLUDE_FILE(*aa.o) .text.* .data.rel.*)",
-        "*(.data.rel.* EXCLUDE_FILE(*aa.o) .text.*)",
-    ] {
-        assert_eq!(
-            place(body, "aa.o", b".text.f").as_deref(),
-            Some(".y"),
-            "{body}"
-        );
-        assert_eq!(
-            place(body, "aa.o", b".data.rel.f").as_deref(),
-            Some(".x"),
-            "{body}"
-        );
-        assert_eq!(
-            place(body, "b.o", b".text.f").as_deref(),
-            Some(".x"),
-            "{body}"
-        );
+    for body in ["*(EXCLUDE_FILE(*aa.o) .text.* .data.rel.*)", "*(.data.rel.* EXCLUDE_FILE(*aa.o) .text.*)"] {
+        assert_eq!(place(body, "aa.o", b".text.f").as_deref(), Some(".y"), "{body}");
+        assert_eq!(place(body, "aa.o", b".data.rel.f").as_deref(), Some(".x"), "{body}");
+        assert_eq!(place(body, "b.o", b".text.f").as_deref(), Some(".x"), "{body}");
     }
     let body = "EXCLUDE_FILE(*aa.o) *(.text.* .data.rel.*)";
     assert_eq!(place(body, "aa.o", b".text.f").as_deref(), Some(".y"));
@@ -72,24 +55,11 @@ fn exclude_file_inside_a_sort_keyword() {
         "*(.data.rel.* SORT(EXCLUDE_FILE(*aa.o) .text.*))",
         "SORT(EXCLUDE_FILE(*aa.o) *)(.text.*)",
     ] {
-        assert_eq!(
-            place(body, "aa.o", b".text.f").as_deref(),
-            Some(".y"),
-            "{body}"
-        );
-        assert_eq!(
-            place(body, "b.o", b".text.f").as_deref(),
-            Some(".x"),
-            "{body}"
-        );
+        assert_eq!(place(body, "aa.o", b".text.f").as_deref(), Some(".y"), "{body}");
+        assert_eq!(place(body, "b.o", b".text.f").as_deref(), Some(".x"), "{body}");
     }
     assert_eq!(
-        place(
-            "*(.data.rel.* SORT(EXCLUDE_FILE(*aa.o) .text.*))",
-            "aa.o",
-            b".data.rel.f"
-        )
-        .as_deref(),
+        place("*(.data.rel.* SORT(EXCLUDE_FILE(*aa.o) .text.*))", "aa.o", b".data.rel.f").as_deref(),
         Some(".x")
     );
     assert!(parse("SECTIONS { .x : { *(SORT(EXCLUDE_FILE(*aa.o))) } }").is_err());

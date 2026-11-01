@@ -21,28 +21,17 @@ fn main() {
     let object = CoffObject::parse("keys.obj", &data).unwrap();
     let roles: Vec<_> = (0..count)
         .map(|i| {
-            let leader = Some(Comdat::Leader {
-                key: b"entry",
-                selection: IMAGE_COMDAT_SELECT_ANY,
-            });
+            let leader = Some(Comdat::Leader { key: b"entry", selection: IMAGE_COMDAT_SELECT_ANY });
             match shape {
                 "plain" => None,
                 "leaders" => leader,
-                "star" if i != 0 => Some(Comdat::Associative {
-                    parent: InputSectionId::from_usize_unchecked(0),
-                }),
-                "chain" if i != 0 => Some(Comdat::Associative {
-                    parent: InputSectionId::from_usize_unchecked(i - 1),
-                }),
-                "forward" if i + 1 < count => Some(Comdat::Associative {
-                    parent: InputSectionId::from_usize_unchecked(i + 1),
-                }),
-                "self" => Some(Comdat::Associative {
-                    parent: InputSectionId::from_usize_unchecked(i),
-                }),
-                "cycle" => Some(Comdat::Associative {
-                    parent: InputSectionId::from_usize_unchecked((i + 1) % count),
-                }),
+                "star" if i != 0 => Some(Comdat::Associative { parent: InputSectionId::from_usize_unchecked(0) }),
+                "chain" if i != 0 => Some(Comdat::Associative { parent: InputSectionId::from_usize_unchecked(i - 1) }),
+                "forward" if i + 1 < count => {
+                    Some(Comdat::Associative { parent: InputSectionId::from_usize_unchecked(i + 1) })
+                }
+                "self" => Some(Comdat::Associative { parent: InputSectionId::from_usize_unchecked(i) }),
+                "cycle" => Some(Comdat::Associative { parent: InputSectionId::from_usize_unchecked((i + 1) % count) }),
                 _ => leader,
             }
         })

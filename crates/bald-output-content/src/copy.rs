@@ -31,22 +31,12 @@ impl<'link> JobWriter<'_, 'link> {
     /// A supplied source must be this job's unrelaxed section bytes.
     /// A reused output's gaps are cleared, or given `code_fill`'s padding in
     /// executable sections.
-    unsafe fn run(
-        &self,
-        job: &Job,
-        gap: Option<(JobGap, Option<Arch>)>,
-        source: Option<&'link [u8]>,
-    ) {
+    unsafe fn run(&self, job: &Job, gap: Option<(JobGap, Option<Arch>)>, source: Option<&'link [u8]>) {
         let start = job.output.start();
         let end = job.output.end();
         if let Some((gap, code)) = gap {
             let fill = |range: &mut [u8], at: usize| match code {
-                Some(arch) => bald_elf_code_fill::code_fill_for(
-                    arch,
-                    self.context.layout.lld,
-                    range,
-                    at as u64,
-                ),
+                Some(arch) => bald_elf_code_fill::code_fill_for(arch, self.context.layout.lld, range, at as u64),
                 None => range.fill(0),
             };
             // SAFETY: validated jobs and their recorded gaps form disjoint,
@@ -72,38 +62,24 @@ impl<'link> JobWriter<'_, 'link> {
                 None => object.section_bytes(section_index)?,
             };
             let relaxed = self.context.layout.deletions.relaxed(job.section, source);
-            self.context.materialize::<true>(
-                job,
-                object,
-                destination,
-                source,
-                &relaxed,
-                |to, from| {
-                    // SAFETY: the validated job and immutable deletions prove equal lengths.
-                    unsafe { copy_section_bytes(to, from, self.cache) };
-                },
-            )
+            self.context.materialize::<true>(job, object, destination, source, &relaxed, |to, from| {
+                // SAFETY: the validated job and immutable deletions prove equal lengths.
+                unsafe { copy_section_bytes(to, from, self.cache) };
+            })
         })();
         if let Err(error) = result {
-            *self
-                .error
-                .lock()
-                .unwrap_or_else(|poisoned| poisoned.into_inner()) = Some(error);
+            *self.error.lock().unwrap_or_else(|poisoned| poisoned.into_inner()) = Some(error);
         }
     }
 }
 /// # Safety
 /// Source and destination must have equal lengths.
-unsafe fn copy_section_bytes(
-    destination: &mut [u8],
-    source: &[u8],
-    cache: cache::CacheRecorder<'_>,
-) {
+unsafe fn copy_section_bytes(destination: &mut [u8], source: &[u8], cache: cache::CacheRecorder<'_>) {
     if bald_output_content_tables::input_hash::copy(cache, source, destination) {
         return;
     }
-    let Some(chunk) = bald_output_policy::output::PRODUCTION
-        .large_section_copy_chunk(source.len(), rayon::current_num_threads)
+    let Some(chunk) =
+        bald_output_policy::output::PRODUCTION.large_section_copy_chunk(source.len(), rayon::current_num_threads)
     else {
         // SAFETY: equal lengths are the caller's contract.
         unsafe { copy_bytes_unchecked(destination, source) };
@@ -151,10 +127,7 @@ impl MergeWriter<'_> {
             } else {
                 write_chunk(group.writes());
             }
-            if let Some((digest, chunks)) = self
-                .early_digest
-                .filter(|_| output_section.flags & SHF_EXECINSTR == 0)
-            {
+            if let Some((digest, chunks)) = self.early_digest.filter(|_| output_section.flags & SHF_EXECINSTR == 0) {
                 let (first, last) = group.first_and_last();
                 let first_byte = base + first.out_off as usize;
                 let end_byte = base + last.out_off as usize + last.bytes().len();
@@ -197,10 +170,8 @@ impl OrderedCopy<'_, '_, '_> {
             }
             span_piece_counts.push(count);
         }
-        let pieces_left: Vec<std::sync::atomic::AtomicUsize> = span_piece_counts
-            .into_iter()
-            .map(std::sync::atomic::AtomicUsize::new)
-            .collect();
+        let pieces_left: Vec<std::sync::atomic::AtomicUsize> =
+            span_piece_counts.into_iter().map(std::sync::atomic::AtomicUsize::new).collect();
         let run = || {
             pieces.par_iter().for_each(|&(span_index, start, end)| {
                 for (index, job) in self.jobs.iter().enumerate().take(end).skip(start) {
@@ -248,16 +219,8 @@ impl OrderedCopy<'_, '_, '_> {
         {
             return;
         }
-        let first_chunk = self
-            .writer
-            .validated
-            .offset(output_section.offset.get())
-            .div_ceil(DIGEST_CHUNK)
-            .max(1);
-        let end_chunk = (self
-            .writer
-            .validated
-            .offset((output_section.offset + output_section.size).get())
+        let first_chunk = self.writer.validated.offset(output_section.offset.get()).div_ceil(DIGEST_CHUNK).max(1);
+        let end_chunk = (self.writer.validated.offset((output_section.offset + output_section.size).get())
             / DIGEST_CHUNK)
             .min(digest.boundary_chunk);
         hash_missing_chunks(
@@ -290,18 +253,8 @@ pub(super) fn run<'a>(
 ) -> Result<CopyRun> {
     let output_len = output.len();
     let validated = ValidatedOutput::new(output_len, request.inputs.layout.image.file_data_end)?;
-    validate_jobs(
-        request.plan.jobs,
-        request.inputs.files,
-        request.inputs.layout.relocation.deletions,
-        output_len,
-    )?;
-    validate_spans(
-        request.plan.jobs,
-        request.plan.spans,
-        request.inputs.layout.relocation.outsecs,
-        output_len,
-    )?;
+    validate_jobs(request.plan.jobs, request.inputs.files, request.inputs.layout.relocation.deletions, output_len)?;
+    validate_spans(request.plan.jobs, request.plan.spans, request.inputs.layout.relocation.outsecs, output_len)?;
     if request.mode.reused {
         validate_reused_gaps(
             request.plan.jobs,
@@ -366,27 +319,12 @@ pub(super) fn run<'a>(
             });
         });
     } else if let Some(chunk_bytes) = request.plan.ordered_chunk_bytes {
-        OrderedCopy {
-            jobs: request.plan.jobs,
-            spans: request.plan.spans,
-            writer: &writer,
-            merge,
-        }
-        .run(chunk_bytes, overlap_merge);
+        OrderedCopy { jobs: request.plan.jobs, spans: request.plan.spans, writer: &writer, merge }
+            .run(chunk_bytes, overlap_merge);
     } else {
-        run_fresh(
-            request.inputs.cache,
-            &writer,
-            merge,
-            overlap_merge,
-            request.mode.prepared_covers_output,
-        )?;
+        run_fresh(request.inputs.cache, &writer, merge, overlap_merge, request.mode.prepared_covers_output)?;
     }
-    Ok(CopyRun {
-        overlap_merge,
-        validated,
-        compare_metadata,
-    })
+    Ok(CopyRun { overlap_merge, validated, compare_metadata })
 }
 
 pub(super) fn write_retained_merge(
@@ -416,9 +354,7 @@ fn run_fresh<'link>(
     prepared_covers_output: bool,
 ) -> Result<()> {
     if writer.context.layout.placements.len() != writer.context.files.len() {
-        return Err(bald_error::internal(
-            "internal error: input files and placement tables differ in length",
-        ));
+        return Err(bald_error::internal("internal error: input files and placement tables differ in length"));
     }
     let run = || -> Result<()> {
         let record = cache_ref.is_enabled();
@@ -430,15 +366,11 @@ fn run_fresh<'link>(
                 .get(file_index)
                 .internal_context("internal error: copy job references missing placement table")?;
             if placements.len() != object.sections.len() {
-                return Err(bald_error::internal(
-                    "internal error: input sections and placements differ in length",
-                ));
+                return Err(bald_error::internal("internal error: input sections and placements differ in length"));
             }
             let mut file_jobs = Vec::new();
             let mut file_dels = Vec::new();
-            for (section_index, (section, placement)) in
-                object.sections.iter().zip(&**placements).enumerate()
-            {
+            for (section_index, (section, placement)) in object.sections.iter().zip(&**placements).enumerate() {
                 let Some(output_id) = placement.out_sec.output_section() else {
                     continue;
                 };
@@ -457,9 +389,7 @@ fn run_fresh<'link>(
                     .layout
                     .outsecs
                     .get(output_id.index())
-                    .internal_context(
-                        "internal error: fresh copy job references missing output section",
-                    )?;
+                    .internal_context("internal error: fresh copy job references missing output section")?;
                 if record && output_section.is_nobits() {
                     file_jobs.push(SectionCopyRecord::unwritten(section_index));
                 }
@@ -515,18 +445,12 @@ fn run_fresh<'link>(
                 cache::record_jobs(cache_ref, object.cache_record, file_jobs, file_dels);
             }
             if record && !writer.icf_folded.is_empty() {
-                bald_output_build::record_folded_comdats(
-                    cache_ref,
-                    file_index,
-                    object,
-                    writer.icf_folded,
-                );
+                bald_output_build::record_folded_comdats(cache_ref, file_index, object, writer.icf_folded);
             }
             Ok(())
         };
-        let largest = bald_output_policy::output::PRODUCTION
-            .consider_heavy_copy_file(writer.context.files.len())
-            .then(|| {
+        let largest =
+            bald_output_policy::output::PRODUCTION.consider_heavy_copy_file(writer.context.files.len()).then(|| {
                 writer
                     .context
                     .files
@@ -540,18 +464,16 @@ fn run_fresh<'link>(
         // Prepared outputs retain their existing scheduling: copying need
         // not be the task that holds up completion once its faults are hidden.
         let max_files_per_job = if !prepared_covers_output
-            && largest.is_some_and(|(_, object)| {
-                bald_output_policy::output::PRODUCTION.fine_copy_grain(object.data.len())
-            })
+            && largest
+                .is_some_and(|(_, object)| bald_output_policy::output::PRODUCTION.fine_copy_grain(object.data.len()))
             && rayon::current_num_threads() > 1
         {
             1
         } else {
             usize::MAX
         };
-        let heavy = largest.filter(|(_, object)| {
-            bald_output_policy::output::PRODUCTION.heavy_copy_file(object.data.len())
-        });
+        let heavy =
+            largest.filter(|(_, object)| bald_output_policy::output::PRODUCTION.heavy_copy_file(object.data.len()));
         if let Some((heavy_index, &heavy_object)) = heavy {
             let (before, from_heavy) = writer.context.files.split_at(heavy_index);
             let after = &from_heavy[1..];
@@ -571,9 +493,7 @@ fn run_fresh<'link>(
                                 .par_iter()
                                 .with_max_len(max_files_per_job)
                                 .enumerate()
-                                .try_for_each(|(index, &object)| {
-                                    run_file(heavy_index + 1 + index, object)
-                                })
+                                .try_for_each(|(index, &object)| run_file(heavy_index + 1 + index, object))
                         },
                     );
                     before_result?;
@@ -603,11 +523,7 @@ fn run_fresh<'link>(
 
 // Keep optional materialization and its callback out of the ordinary copy loop.
 #[inline(never)]
-fn run_compared(
-    writer: &JobWriter<'_, '_>,
-    request: &CopyRequest<'_, '_>,
-    output: SharedMut<'_, u8>,
-) {
+fn run_compared(writer: &JobWriter<'_, '_>, request: &CopyRequest<'_, '_>, output: SharedMut<'_, u8>) {
     // SAFETY: the ordinary run preflight validated these same jobs/spans/gaps
     // and their ownership before selecting either writer. Fallback jobs use
     // the same proof and original writer without an alternate destination.

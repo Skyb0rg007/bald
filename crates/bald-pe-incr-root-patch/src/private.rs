@@ -12,9 +12,7 @@ fn symbols(object: &CoffObject<'_>, rules: &[bald_pe_incr_roots::Root]) -> Vec<O
     rules
         .iter()
         .map(|rule| {
-            let (Action::BoundarySource { symbol, .. } | Action::SectionBoundary { symbol, .. }) =
-                rule.action
-            else {
+            let (Action::BoundarySource { symbol, .. } | Action::SectionBoundary { symbol, .. }) = rule.action else {
                 unreachable!()
             };
             let matches = |i: usize| {
@@ -32,9 +30,7 @@ fn symbols(object: &CoffObject<'_>, rules: &[bald_pe_incr_roots::Root]) -> Vec<O
                     .symbols
                     .iter()
                     .enumerate()
-                    .filter(|(_, s)| {
-                        s.storage_class == IMAGE_SYM_CLASS_EXTERNAL && s.section_number > 0
-                    })
+                    .filter(|(_, s)| s.storage_class == IMAGE_SYM_CLASS_EXTERNAL && s.section_number > 0)
                     .map(|(i, s)| (name_key(object.symbol_name(s)), i))
                     .collect::<BTreeMap<_, _>>()
             });
@@ -42,16 +38,11 @@ fn symbols(object: &CoffObject<'_>, rules: &[bald_pe_incr_roots::Root]) -> Vec<O
         })
         .collect()
 }
-pub(super) fn section_hash(
-    object: &CoffObject<'_>,
-    roles: &[Option<bald_pe_comdat::Comdat<'_>>],
-    si: usize,
-) -> u128 {
+pub(super) fn section_hash(object: &CoffObject<'_>, roles: &[Option<bald_pe_comdat::Comdat<'_>>], si: usize) -> u128 {
     let ordinal = if keys::numbered(roles[si]) {
         (0..si)
             .filter(|&before| {
-                object.section_name_at(before) == object.section_name_at(si)
-                    && keys::numbered(roles[before])
+                object.section_name_at(before) == object.section_name_at(si) && keys::numbered(roles[before])
             })
             .count()
     } else {
@@ -61,44 +52,25 @@ pub(super) fn section_hash(
 }
 
 #[inline(always)]
-pub fn prepare(
-    state: &mut State,
-    objects: &[(usize, CoffObject<'_>)],
-) -> Result<Vec<u128>, String> {
-    if state
-        .roots
-        .as_ref()
-        .is_none_or(|r| !r.has_boundary_sources())
-    {
+pub fn prepare(state: &mut State, objects: &[(usize, CoffObject<'_>)]) -> Result<Vec<u128>, String> {
+    if state.roots.as_ref().is_none_or(|r| !r.has_boundary_sources()) {
         return Ok(Vec::new());
     }
     prepare_present(state, objects)
 }
 
 #[inline(never)]
-fn prepare_present(
-    state: &mut State,
-    objects: &[(usize, CoffObject<'_>)],
-) -> Result<Vec<u128>, String> {
+fn prepare_present(state: &mut State, objects: &[(usize, CoffObject<'_>)]) -> Result<Vec<u128>, String> {
     let mut changed = Vec::new();
     for (oi, object) in objects {
         let roots = state.roots.as_ref().unwrap();
         let roles = bald_pe_comdat::comdat_info(object).map_err(|e| e.to_string())?;
-        let lookup =
-            |name: &[u8]| bald_pe_incr_model::output_named(&state.outputs, &state.merges, name);
+        let lookup = |name: &[u8]| bald_pe_incr_model::output_named(&state.outputs, &state.merges, name);
         let mut checked = std::collections::BTreeSet::new();
         for rule in roots.sources_for_owner(*oi as u32) {
-            if let Action::Topology {
-                output,
-                alignment,
-                shape,
-                ..
-            } = rule.action
-            {
+            if let Action::Topology { output, alignment, shape, .. } = rule.action {
                 let output = u32::from(output);
-                if bald_pe_incr_boundary_proof::shape(object, &roles, output, alignment, lookup)
-                    != shape
-                {
+                if bald_pe_incr_boundary_proof::shape(object, &roles, output, alignment, lookup) != shape {
                     return Err("private boundary ordering or alignment residues changed".into());
                 }
                 checked.insert(output);
@@ -110,13 +82,8 @@ fn prepare_present(
             let Some(output) = lookup(object.section_name_at(si)) else {
                 continue;
             };
-            if roots
-                .for_key(bald_pe_incr_boundary_proof::output_key(output))
-                .any(|r| r.action == Action::Unknown)
-            {
-                return Err(
-                    "a private boundary needs its current padding or adjacency proof".into(),
-                );
+            if roots.for_key(bald_pe_incr_boundary_proof::output_key(output)).any(|r| r.action == Action::Unknown) {
+                return Err("a private boundary needs its current padding or adjacency proof".into());
             }
             if !checked.insert(output) {
                 continue;
@@ -130,12 +97,7 @@ fn prepare_present(
         }
         let rules: Vec<_> = roots
             .sources_for_owner(*oi as u32)
-            .filter(|r| {
-                matches!(
-                    r.action,
-                    Action::BoundarySource { .. } | Action::SectionBoundary { .. }
-                )
-            })
+            .filter(|r| matches!(r.action, Action::BoundarySource { .. } | Action::SectionBoundary { .. }))
             .collect();
         if rules.is_empty() {
             continue;
@@ -144,9 +106,7 @@ fn prepare_present(
         let mut hashes = BTreeMap::new();
         let mut updates = Vec::new();
         for (rule, symbol) in rules.iter().zip(found) {
-            let (Action::BoundarySource { section, .. } | Action::SectionBoundary { section, .. }) =
-                rule.action
-            else {
+            let (Action::BoundarySource { section, .. } | Action::SectionBoundary { section, .. }) = rule.action else {
                 unreachable!()
             };
             let Some(symbol) = symbol else {
@@ -162,26 +122,19 @@ fn prepare_present(
                 updates.push((rule.key, true, None));
                 continue;
             }
-            let hash = *hashes
-                .entry(si)
-                .or_insert_with(|| section_hash(object, &roles, si));
+            let hash = *hashes.entry(si).or_insert_with(|| section_hash(object, &roles, si));
             if hash != section {
                 return Err("a private boundary changed its section identity".into());
             }
-            let (old_value, offset) = roots
-                .boundary(rule.key)
-                .ok_or("private boundary lacks its source value")?;
+            let (old_value, offset) = roots.boundary(rule.key).ok_or("private boundary lacks its source value")?;
             let offset = i64::from(offset) + i64::from(symbol.value) - i64::from(old_value);
-            let offset = u32::try_from(offset)
-                .map_err(|_| "private boundary offset left its backing contribution")?;
+            let offset = u32::try_from(offset).map_err(|_| "private boundary offset left its backing contribution")?;
             updates.push((rule.key, false, Some((symbol.value, offset))));
-            changed.extend(roots.for_key(rule.key).filter_map(|r| {
-                if let Action::Alias(target) = r.action {
-                    Some(target)
-                } else {
-                    None
-                }
-            }));
+            changed.extend(
+                roots
+                    .for_key(rule.key)
+                    .filter_map(|r| if let Action::Alias(target) = r.action { Some(target) } else { None }),
+            );
         }
         let roots = state.roots.as_mut().unwrap();
         for (key, suppressed, value) in updates {
@@ -200,11 +153,7 @@ pub fn bindings(
     objects: &[(usize, CoffObject<'_>)],
     layouts: &[Layout],
 ) -> Result<Vec<u128>, String> {
-    if state
-        .roots
-        .as_ref()
-        .is_none_or(|r| !r.has_private_sections())
-    {
+    if state.roots.as_ref().is_none_or(|r| !r.has_private_sections()) {
         return Ok(Vec::new());
     }
     bindings_present(state, objects, layouts)
@@ -222,9 +171,7 @@ fn bindings_present(
         let mut rules: BTreeMap<_, _> = roots
             .private_for_owner(*oi as u32)
             .map(|r| {
-                let Action::PrivateSection { section, .. } = r.action else {
-                    unreachable!()
-                };
+                let Action::PrivateSection { section, .. } = r.action else { unreachable!() };
                 (section, r.key)
             })
             .collect();
@@ -237,23 +184,14 @@ fn bindings_present(
                 continue;
             };
             for alias in roots.aliases_for(key) {
-                let offset = roots
-                    .boundary(alias.key)
-                    .map_or(0, |(_, offset)| u64::from(offset));
-                if if roots.owned_boundary(alias.key) {
-                    offset > slot.len
-                } else {
-                    offset >= slot.len
-                } {
+                let offset = roots.boundary(alias.key).map_or(0, |(_, offset)| u64::from(offset));
+                if if roots.owned_boundary(alias.key) { offset > slot.len } else { offset >= slot.len } {
                     return Err("a private boundary outgrew its backing contribution".into());
                 }
             }
             updates.push((
                 key,
-                Resolved::Defined {
-                    rva: state.outputs[slot.out as usize].rva + slot.off,
-                    out: slot.out,
-                },
+                Resolved::Defined { rva: state.outputs[slot.out as usize].rva + slot.off, out: slot.out },
                 u32::try_from(slot.len).map_err(|_| "private contribution exceeds PE limits")?,
             ));
         }
@@ -270,34 +208,20 @@ fn bindings_present(
 }
 
 #[inline(always)]
-pub fn sync(
-    state: &mut State,
-    objects: &[(usize, CoffObject<'_>)],
-    layouts: &mut [Layout],
-) -> Result<(), String> {
-    if state
-        .roots
-        .as_ref()
-        .is_none_or(|r| !r.has_boundary_sources())
-    {
+pub fn sync(state: &mut State, objects: &[(usize, CoffObject<'_>)], layouts: &mut [Layout]) -> Result<(), String> {
+    if state.roots.as_ref().is_none_or(|r| !r.has_boundary_sources()) {
         return Ok(());
     }
     sync_present(state, objects, layouts)
 }
 
 #[inline(never)]
-fn sync_present(
-    state: &mut State,
-    objects: &[(usize, CoffObject<'_>)],
-    layouts: &mut [Layout],
-) -> Result<(), String> {
+fn sync_present(state: &mut State, objects: &[(usize, CoffObject<'_>)], layouts: &mut [Layout]) -> Result<(), String> {
     for ((oi, object), layout) in objects.iter().zip(layouts) {
         let roots = state.roots.as_ref().unwrap();
         let rules: Vec<_> = roots
             .sources_for_owner(*oi as u32)
-            .filter(|r| {
-                !roots.suppressed(r.key) && matches!(r.action, Action::BoundarySource { .. })
-            })
+            .filter(|r| !roots.suppressed(r.key) && matches!(r.action, Action::BoundarySource { .. }))
             .collect();
         if rules.is_empty() {
             continue;
@@ -315,25 +239,16 @@ fn sync_present(
                 .checked_sub(u64::from(input.value))
                 .and_then(|r| r.checked_sub(state.outputs[out as usize].rva))
                 .ok_or("private boundary left its output")?;
-            let placed = layout
-                .placed
-                .iter_mut()
-                .find(|p| p.section == si)
-                .ok_or("private boundary was not placed")?;
+            let placed = layout.placed.iter_mut().find(|p| p.section == si).ok_or("private boundary was not placed")?;
             if placed.out != out {
                 return Err("private boundary changed output namespaces".into());
             }
-            if bases
-                .insert(si, (out, off))
-                .is_some_and(|old| old != (out, off))
-            {
+            if bases.insert(si, (out, off)).is_some_and(|old| old != (out, off)) {
                 return Err("private boundaries disagree about their shared section base".into());
             }
             placed.off = off;
             placed.capacity = 0;
-            let (Action::BoundarySource { section, .. } | Action::SectionBoundary { section, .. }) =
-                rule.action
-            else {
+            let (Action::BoundarySource { section, .. } | Action::SectionBoundary { section, .. }) = rule.action else {
                 unreachable!()
             };
             for slot in &mut layout.detail.sections {
@@ -343,12 +258,7 @@ fn sync_present(
                     slot.capacity = 0;
                 }
             }
-            for (i, s) in object
-                .symbols
-                .iter()
-                .enumerate()
-                .filter(|(_, s)| s.section_number == input.section_number)
-            {
+            for (i, s) in object.symbols.iter().enumerate().filter(|(_, s)| s.section_number == input.section_number) {
                 layout.actual[i] = state.outputs[out as usize].rva + off + u64::from(s.value);
             }
             for pin in &mut layout.detail.pinned {
@@ -357,15 +267,11 @@ fn sync_present(
                 }
             }
             let name = object.symbol_name(input);
-            if let Some((_, value, output, _)) =
-                layout.new_names.iter_mut().find(|(n, _, _, _)| n == name)
-            {
+            if let Some((_, value, output, _)) = layout.new_names.iter_mut().find(|(n, _, _, _)| n == name) {
                 *value = rva;
                 *output = out;
             } else {
-                layout
-                    .new_names
-                    .push((name.to_vec(), rva, out, input.sym_type & 0x30 == 0x20));
+                layout.new_names.push((name.to_vec(), rva, out, input.sym_type & 0x30 == 0x20));
             }
         }
         state.note_placed(*oi, &layout.detail);

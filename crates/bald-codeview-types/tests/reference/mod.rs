@@ -11,26 +11,17 @@ pub fn stable_graph_records(old: &[u8], new: &[u8], map: &Map) -> Result<Vec<Sta
     if old.is_empty() && new.is_empty() {
         return Ok(Vec::new());
     }
-    ensure!(
-        u32_at(old, 0)? == 4 && u32_at(new, 0)? == 4,
-        "unsupported incremental type signature"
-    );
+    ensure!(u32_at(old, 0)? == 4 && u32_at(new, 0)? == 4, "unsupported incremental type signature");
     let old = records(&old[4..])?;
     let new = records(&new[4..])?;
-    ensure!(
-        old.len() == new.len() && old.len() == map.records.len(),
-        "type graph size changed"
-    );
+    ensure!(old.len() == new.len() && old.len() == map.records.len(), "type graph size changed");
     let mut output = Vec::with_capacity(old.len());
     for (i, (old, new)) in old.iter().zip(&new).enumerate() {
         let mut a = Vec::new();
         let mut b = Vec::new();
         let ra = parse_record(old, &mut a)?;
         let rb = parse_record(new, &mut b)?;
-        ensure!(
-            ra.space == rb.space && a.len() == b.len(),
-            "type graph shape changed"
-        );
+        ensure!(ra.space == rb.space && a.len() == b.len(), "type graph shape changed");
         for (a, b) in a.iter().zip(&b) {
             ensure!(
                 a.at == b.at
@@ -53,11 +44,7 @@ pub fn stable_graph_records(old: &[u8], new: &[u8], map: &Map) -> Result<Vec<Sta
             put16(&mut bytes, 0, len);
             Ok(bytes)
         };
-        output.push(StableRecord {
-            index: map.records[i],
-            old: remap_record(old)?,
-            new: remap_record(new)?,
-        });
+        output.push(StableRecord { index: map.records[i], old: remap_record(old)?, new: remap_record(new)? });
     }
     Ok(output)
 }

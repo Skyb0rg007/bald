@@ -40,22 +40,14 @@ pub fn replace_section_map(dbi: &mut Vec<u8>, headers: &[u8]) -> Result<Option<u
 /// The `* Linker *` module stream with its `S_SECTION` records taken from
 /// `headers`, dropping those for sections the image no longer has, and
 /// its new symbol size.
-pub fn refresh_linker_sections(
-    stream: &[u8],
-    symbols_size: usize,
-    sections: Sections<'_>,
-) -> Result<(Vec<u8>, u32)> {
+pub fn refresh_linker_sections(stream: &[u8], symbols_size: usize, sections: Sections<'_>) -> Result<(Vec<u8>, u32)> {
     let headers = sections.headers;
-    let symbols = stream
-        .get(4..symbols_size)
-        .context("truncated linker module")?;
+    let symbols = stream.get(4..symbols_size).context("truncated linker module")?;
     let mut out = stream[..4].to_vec();
     let (mut at, mut seen) = (0, 0);
     while at < symbols.len() {
         let len = usize::from(u16_at(symbols, at)?) + 2;
-        let record = symbols
-            .get(at..at + len)
-            .context("truncated linker symbol")?;
+        let record = symbols.get(at..at + len).context("truncated linker symbol")?;
         at += len;
         if u16_at(record, 2)? != 0x1136 {
             out.extend_from_slice(record);
@@ -85,10 +77,7 @@ pub fn refresh_linker_sections(
 /// Standard linker symbols for newly appended output sections.
 pub fn added_sections(sections: Sections<'_>, seen: usize) -> Result<Vec<Vec<u8>>> {
     let headers = sections.headers;
-    ensure!(
-        headers.len().is_multiple_of(40),
-        "partial PE section header"
-    );
+    ensure!(headers.len().is_multiple_of(40), "partial PE section header");
     headers
         .as_chunks::<40>()
         .0
@@ -129,10 +118,7 @@ mod tests {
         let mut header = [0; 40];
         header[..2].copy_from_slice(b"/4");
         let names = [(1, b".debug_long_output_name".as_slice())];
-        let sections = super::Sections {
-            headers: &header,
-            names: &names,
-        };
+        let sections = super::Sections { headers: &header, names: &names };
         let records = super::added_sections(sections, 0).unwrap();
         assert_eq!(&records[0][20..20 + names[0].1.len()], names[0].1);
         assert_eq!(records[0][20 + names[0].1.len()], 0);
@@ -146,24 +132,10 @@ mod tests {
         image.extend_from_slice(&((names[0].1.len() + 5) as u32).to_le_bytes());
         image.extend_from_slice(names[0].1);
         image.push(0);
-        let env = bald_pdb_linker::Environment {
-            cwd: "",
-            exe: "",
-            pdb: "",
-            command: "",
-        };
+        let env = bald_pdb_linker::Environment { cwd: "", exe: "", pdb: "", command: "" };
         let cold = bald_pdb_linker::symbols(0x8664, &env, &image, &[]).unwrap();
         assert!(cold.ends_with(&records[0]));
-        assert!(
-            super::added_sections(
-                super::Sections {
-                    headers: &header,
-                    names: &[]
-                },
-                0
-            )
-            .is_err()
-        );
+        assert!(super::added_sections(super::Sections { headers: &header, names: &[] }, 0).is_err());
         let (stream, size) = super::refresh_linker_sections(&[4, 0, 0, 0], 4, sections).unwrap();
         assert_eq!(&stream[4..], records[0]);
         assert_eq!(size as usize, stream.len());
@@ -193,33 +165,18 @@ mod tests {
         header[8..12].copy_from_slice(&0x20u32.to_le_bytes());
         header[12..16].copy_from_slice(&0x1000u32.to_le_bytes());
         header[36..40].copy_from_slice(&0x6000_0020u32.to_le_bytes());
-        let (out, size) = super::refresh_linker_sections(
-            &stream,
-            symbols,
-            super::Sections {
-                headers: &header,
-                names: &[],
-            },
-        )
-        .unwrap();
+        let (out, size) =
+            super::refresh_linker_sections(&stream, symbols, super::Sections { headers: &header, names: &[] }).unwrap();
         assert_eq!(size as usize, 4 + 24);
         assert_eq!(
             &out[12..24],
-            &header[12..16]
-                .iter()
-                .chain(&header[8..12])
-                .chain(&header[36..40])
-                .copied()
-                .collect::<Vec<_>>()[..]
+            &header[12..16].iter().chain(&header[8..12]).chain(&header[36..40]).copied().collect::<Vec<_>>()[..]
         );
         assert_eq!(out.len(), size as usize + 4);
         let (grown, size) = super::refresh_linker_sections(
             &stream,
             symbols,
-            super::Sections {
-                headers: &[header; 3].concat(),
-                names: &[],
-            },
+            super::Sections { headers: &[header; 3].concat(), names: &[] },
         )
         .unwrap();
         assert_eq!(size as usize, 4 + 3 * 24);

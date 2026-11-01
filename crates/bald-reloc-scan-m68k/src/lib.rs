@@ -10,9 +10,7 @@
 
 use anyhow::Result;
 use bald_elf_abi::Rela;
-use bald_elf_m68k::{
-    GOT_SYMBOL, Op, R_68K_32, R_68K_NONE, R_68K_PC32, R_68K_TLS_LDO32, classify, rtype_name,
-};
+use bald_elf_m68k::{GOT_SYMBOL, Op, R_68K_32, R_68K_NONE, R_68K_PC32, R_68K_TLS_LDO32, classify, rtype_name};
 use bald_got_types::GotEntry;
 use bald_input_types::{FileId, ObjectFile};
 use bald_layout_placement::Placement;
@@ -32,13 +30,7 @@ pub fn scan_file_m68k(
     placements: &[Placement],
 ) -> Result<ScanResult> {
     let pic = pie || context.common.shared;
-    scan_file(
-        &mut M68k { pic },
-        &context.common,
-        file_idx,
-        obj,
-        placements,
-    )
+    scan_file(&mut M68k { pic }, &context.common, file_idx, obj, placements)
 }
 
 struct M68k {
@@ -89,13 +81,7 @@ impl RelocScan for M68k {
     }
 
     #[inline(always)]
-    fn scan(
-        &mut self,
-        (op, width): (Op, usize),
-        s: &Site<'_>,
-        _: &mut (),
-        out: &mut Demands,
-    ) -> Result<usize> {
+    fn scan(&mut self, (op, width): (Op, usize), s: &Site<'_>, _: &mut (), out: &mut Demands) -> Result<usize> {
         let shared = s.shared();
         match op {
             // A word-sized address: RELATIVE in a PIC image, symbolic for
@@ -118,12 +104,7 @@ impl RelocScan for M68k {
                 }
             }
             Op::Pc => {
-                if width == 4
-                    && self.pic
-                    && !shared
-                    && !s.cx.common.lld
-                    && s.flags() & GF_UNDEFINED_WEAK != 0
-                {
+                if width == 4 && self.pic && !shared && !s.cx.common.lld && s.flags() & GF_UNDEFINED_WEAK != 0 {
                     if let Some(global) = s.interposable() {
                         out.loader_word(s, global);
                     }

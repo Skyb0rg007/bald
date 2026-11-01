@@ -6,9 +6,7 @@ use std::process::Command;
 
 fn extended_symbol(base: &[u8], second: bool) -> Vec<u8> {
     let view = bald_elf64_view::Elf64View::parse(base).unwrap();
-    let symtab = (0..view.section_count())
-        .find(|&i| view.section(i).unwrap().section_type() == SHT_SYMTAB)
-        .unwrap();
+    let symtab = (0..view.section_count()).find(|&i| view.section(i).unwrap().section_type() == SHT_SYMTAB).unwrap();
     let table = view.section(symtab).unwrap();
     let symbols = table.file_range(base.len()).unwrap();
     let strings = view.section(table.link() as usize).unwrap();
@@ -69,12 +67,9 @@ fn extended_index_edits_rebind_references_in_unchanged_code() {
                 .then(|| section.file_range(base.len()).unwrap().start)
         })
         .unwrap();
-    for (incremental, archive, gc) in [
-        (false, false, false),
-        (true, false, false),
-        (true, true, false),
-        (true, true, true),
-    ] {
+    for (incremental, archive, gc) in
+        [(false, false, false), (true, false, false), (true, true, false), (true, true, true)]
+    {
         let mut args = vec!["--no-fork", "--threads=1", "--stats", "entry.o"];
         if archive {
             args.pop();
@@ -89,19 +84,12 @@ fn extended_index_edits_rebind_references_in_unchanged_code() {
         for second in [false, true, false, true] {
             std::fs::write(dir.join("entry.o"), extended_symbol(&base, second)).unwrap();
             if archive {
-                checked(
-                    Command::new("llvm-ar")
-                        .current_dir(dir)
-                        .args(["rcs", "entry.a", "entry.o"]),
-                );
+                checked(Command::new("llvm-ar").current_dir(dir).args(["rcs", "entry.a", "entry.o"]));
             }
             link(dir, &args, false);
             fresh_equal(dir, &args);
             if cfg!(all(target_arch = "x86_64", target_os = "linux")) {
-                assert_eq!(
-                    Command::new(dir.join("out")).status().unwrap().code(),
-                    Some(if second { 9 } else { 7 })
-                );
+                assert_eq!(Command::new(dir.join("out")).status().unwrap().code(), Some(if second { 9 } else { 7 }));
             }
             assert!(link(dir, &args, false).contains("null-link:"));
         }
@@ -110,11 +98,7 @@ fn extended_index_edits_rebind_references_in_unchanged_code() {
         edited[second_body + 1] = 11;
         std::fs::write(dir.join("entry.o"), edited).unwrap();
         if archive {
-            checked(
-                Command::new("llvm-ar")
-                    .current_dir(dir)
-                    .args(["rcs", "entry.a", "entry.o"]),
-            );
+            checked(Command::new("llvm-ar").current_dir(dir).args(["rcs", "entry.a", "entry.o"]));
         }
         let log = link(dir, &args, false);
         assert!(log.contains("patch-link:"), "{log}");

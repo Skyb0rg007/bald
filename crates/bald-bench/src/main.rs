@@ -7,9 +7,8 @@ fn main() {
     #[cfg(any(target_os = "linux", target_os = "macos"))]
     let result = runner::main();
     #[cfg(not(any(target_os = "linux", target_os = "macos")))]
-    let result: anyhow::Result<i32> = Err(anyhow::anyhow!(
-        "bald-bench currently requires Linux (pidfd) or macOS (kqueue)"
-    ));
+    let result: anyhow::Result<i32> =
+        Err(anyhow::anyhow!("bald-bench currently requires Linux (pidfd) or macOS (kqueue)"));
     match result {
         Ok(code) => std::process::exit(code),
         Err(error) => {

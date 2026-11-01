@@ -4,8 +4,7 @@ use bald_aarch64_pauth::{R_AARCH64_AUTH_ABS64, R_AARCH64_AUTH_IRELATIVE, R_AARCH
 use bald_elf_abi::Rela;
 use bald_elf_types::{STT_GNU_IFUNC, STT_SECTION};
 use bald_input_types::{
-    FileId, FileRef, GlobalId, InputSectionId, InputSymbolId, SectionRelocationId, SymbolId,
-    SymbolValue,
+    FileId, FileRef, GlobalId, InputSectionId, InputSymbolId, SectionRelocationId, SymbolId, SymbolValue,
 };
 use bald_layout_merge_types::{FragMap, OutputSection};
 use bald_layout_placement::{Deletions, MERGE_SEC, Placement, legacy};
@@ -41,8 +40,7 @@ impl Binding<'_, '_> {
         let obj = &self.files[target.file.index()];
         let symbol = &obj.symbols[target.sym.index()];
         let definition = if target.sym.index() >= obj.first_global {
-            let global = self.resolution.file_globals[target.file.index()]
-                [target.sym.index() - obj.first_global];
+            let global = self.resolution.file_globals[target.file.index()][target.sym.index() - obj.first_global];
             let entry = &self.resolution.globals[global.index()];
             if matches!(entry.def, Definition::Dynamic { .. })
                 || self.preemptible.contains(&global)
@@ -55,20 +53,11 @@ impl Binding<'_, '_> {
                 Definition::WeakUndef | Definition::DeferredUndef => return Kind::Null,
                 Definition::Absolute { .. } => return Kind::Absolute,
                 Definition::Section(origin) => origin,
-                Definition::LinkerDefined
-                    if self
-                        .resolution
-                        .absolute_assigned
-                        .binary_search(&global)
-                        .is_ok() =>
-                {
+                Definition::LinkerDefined if self.resolution.absolute_assigned.binary_search(&global).is_ok() => {
                     return Kind::Absolute;
                 }
                 Definition::LinkerDefined
-                    if self
-                        .resolution
-                        .script_symbol(global)
-                        .is_some_and(|symbol| symbol.sym_type == STT_GNU_IFUNC) =>
+                    if self.resolution.script_symbol(global).is_some_and(|symbol| symbol.sym_type == STT_GNU_IFUNC) =>
                 {
                     return Kind::Ifunc(target);
                 }
@@ -152,9 +141,7 @@ impl Record {
                     dynsym
                         .get(global)
                         .ok_or_else(|| {
-                            bald_error::implementation::missing(
-                                "authenticated import missing from .dynsym",
-                            )
+                            bald_error::implementation::missing("authenticated import missing from .dynsym")
                         })?
                         .get(),
                 ),
@@ -193,27 +180,17 @@ impl View<'_, '_> {
         let mut kind = self.binding.classify(target);
         let placement = &self.placements[file.index()][section];
         let output = &self.outsecs[placement.out_sec.output_index()];
-        let offset = self
-            .deletions
-            .remap(InputSectionId::new(file, site.section()), rela.r_offset);
+        let offset = self.deletions.remap(InputSectionId::new(file, site.section()), rela.r_offset);
         let offset = legacy::offset(obj, section, &output.name, offset)?;
         let input_offset = usize::try_from(rela.r_offset).map_err(|error| {
-            bald_error::implementation::integer_context(
-                error,
-                "authenticated data offset exceeds host address space",
-            )
+            bald_error::implementation::integer_context(error, "authenticated data offset exceeds host address space")
         })?;
-        let input_end = input_offset.checked_add(8).ok_or_else(|| {
-            bald_error::implementation::missing("authenticated data offset overflows")
+        let input_end = input_offset
+            .checked_add(8)
+            .ok_or_else(|| bald_error::implementation::missing("authenticated data offset overflows"))?;
+        let encoded = obj.section_bytes(section)?.get(input_offset..input_end).ok_or_else(|| {
+            bald_error::implementation::missing("authenticated data relocation exceeds its input section")
         })?;
-        let encoded = obj
-            .section_bytes(section)?
-            .get(input_offset..input_end)
-            .ok_or_else(|| {
-                bald_error::implementation::missing(
-                    "authenticated data relocation exceeds its input section",
-                )
-            })?;
         let encoded = if obj.big_endian {
             u64::from_be_bytes(encoded.try_into()?)
         } else {
@@ -223,38 +200,20 @@ impl View<'_, '_> {
             Kind::Null | Kind::Symbolic(_) => rela.r_addend as u64,
             Kind::Ifunc(origin) => {
                 let key = bald_reloc::got_target(obj, self.binding.resolution, target)?;
-                let value =
-                    |key| bald_reloc::got_target_value(key, self.binding.resolution, self.values);
-                let pointer = if self.ifuncs.0.slots.contains_key(&key) {
-                    Some(value(key))
-                } else {
-                    None
-                };
+                let value = |key| bald_reloc::got_target_value(key, self.binding.resolution, self.values);
+                let pointer = if self.ifuncs.0.slots.contains_key(&key) { Some(value(key)) } else { None };
                 let resolver = if pointer.is_some() {
                     0
-                } else if self.binding.files[origin.file.index()].symbols[origin.sym.index()]
-                    .is_undef()
-                {
+                } else if self.binding.files[origin.file.index()].symbols[origin.sym.index()].is_undef() {
                     value(key) // An evaluated script-defined IFUNC alias.
                 } else {
-                    ifunc_resolver(
-                        self.binding.files,
-                        origin,
-                        self.outsecs,
-                        self.placements,
-                        self.deletions,
-                    )?
+                    ifunc_resolver(self.binding.files, origin, self.outsecs, self.placements, self.deletions)?
                 };
                 let pointer = pointer.or_else(|| {
                     canonical
                         .get_or_init(|| {
                             CanonicalIfuncs::new(
-                                self.ifuncs
-                                    .0
-                                    .keys
-                                    .iter()
-                                    .zip(self.ifuncs.1)
-                                    .map(|(&key, &raw)| (raw, value(key))),
+                                self.ifuncs.0.keys.iter().zip(self.ifuncs.1).map(|(&key, &raw)| (raw, value(key))),
                             )
                         })
                         .pointer(resolver)
@@ -274,16 +233,11 @@ impl View<'_, '_> {
                     && self.placements[file.index()][section.index()].out_sec == MERGE_SEC
                 {
                     let p = &self.placements[file.index()][section.index()];
-                    self.merge[p.merge_map().index()].map_addr(
-                        self.outsecs,
-                        symbol.st_value.wrapping_add_signed(rela.r_addend),
-                    )?
+                    self.merge[p.merge_map().index()]
+                        .map_addr(self.outsecs, symbol.st_value.wrapping_add_signed(rela.r_addend))?
                 } else {
-                    let addend =
-                        bald_reloc::relaxed_addend(obj, self.deletions, target, rela.r_addend);
-                    self.values[file.index()][target.sym.index()]
-                        .resolved_value()
-                        .wrapping_add_signed(addend)
+                    let addend = bald_reloc::relaxed_addend(obj, self.deletions, target, rela.r_addend);
+                    self.values[file.index()][target.sym.index()].resolved_value().wrapping_add_signed(addend)
                 }
             }
         };
@@ -300,11 +254,7 @@ impl View<'_, '_> {
             },
         })
     }
-    pub fn visit(
-        self,
-        sites: &AuthDataSites,
-        mut emit: impl FnMut(Record) -> Result<()>,
-    ) -> Result<()> {
+    pub fn visit(self, sites: &AuthDataSites, mut emit: impl FnMut(Record) -> Result<()>) -> Result<()> {
         let canonical = OnceCell::new();
         for (file, entries) in sites {
             for &site in entries {
@@ -328,9 +278,7 @@ pub fn ifunc_resolver(
     if let Some(section) = source.sym_real_section(origin.sym.index()) {
         let placement = &placements[origin.file.index()][section.index()];
         let output = placement.out_sec.output_section().ok_or_else(|| {
-            bald_error::implementation::missing(
-                "authenticated IFUNC resolver has no live output placement",
-            )
+            bald_error::implementation::missing("authenticated IFUNC resolver has no live output placement")
         })?;
         let offset = deletions.remap(InputSectionId::new(origin.file, section), symbol.st_value);
         Ok(outsecs[output].addr + placement.offset + offset)
@@ -366,9 +314,7 @@ pub fn count(
             }
             counts.total += 1;
             counts.relative += u64::from(kind == Kind::Relative);
-            let output = &outsecs[placements[file.index()][site.section().index()]
-                .out_sec
-                .output_index()];
+            let output = &outsecs[placements[file.index()][site.section().index()].out_sec.output_index()];
             if counts.first_textrel.is_none() && output.flags & bald_elf_types::SHF_WRITE == 0 {
                 counts.first_textrel = Some((file.index(), site));
             }
@@ -402,28 +348,13 @@ mod tests {
         for value in [i64::from(i32::MIN) - 1, i64::from(i32::MAX) + 1] {
             assert!(!record(Kind::Relative, value).packable());
         }
-        assert!(
-            !Record {
-                address: 0x2001,
-                ..record(Kind::Relative, 1)
-            }
-            .packable()
-        );
-        assert!(
-            !Record {
-                alignment: 1,
-                ..record(Kind::Relative, 1)
-            }
-            .packable()
-        );
+        assert!(!Record { address: 0x2001, ..record(Kind::Relative, 1) }.packable());
+        assert!(!Record { alignment: 1, ..record(Kind::Relative, 1) }.packable());
     }
     #[test]
     fn absolute_and_null_authentication_never_acquire_an_aslr_base() {
         let dynsym = DynsymMap::default();
-        let absolute = record(Kind::Absolute, 17)
-            .relocation(&dynsym)
-            .unwrap()
-            .unwrap();
+        let absolute = record(Kind::Absolute, 17).relocation(&dynsym).unwrap().unwrap();
         assert_eq!((absolute.r_info, absolute.r_addend), (580, 17));
         assert!(!record(Kind::Absolute, 17).packable());
         for value in [i64::MIN, -0x8000_0001, -7, 0, 17, 0x8000_0000, i64::MAX] {

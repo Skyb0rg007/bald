@@ -1,7 +1,7 @@
 use bald_coff::CoffObject;
 use bald_coff_types::{
-    IMAGE_FILE_MACHINE_AMD64, IMAGE_FILE_MACHINE_ARM64, IMAGE_FILE_MACHINE_I386,
-    IMAGE_REL_AMD64_ADDR64, IMAGE_REL_ARM64_ADDR64, IMAGE_REL_I386_DIR32, Reloc, SymbolId,
+    IMAGE_FILE_MACHINE_AMD64, IMAGE_FILE_MACHINE_ARM64, IMAGE_FILE_MACHINE_I386, IMAGE_REL_AMD64_ADDR64,
+    IMAGE_REL_ARM64_ADDR64, IMAGE_REL_I386_DIR32, Reloc, SymbolId,
 };
 use bald_pe_incr_refs::{CodeReferences, InteriorTargets, RelocationOptions};
 use bald_pe_write_plan::NO_RVA;
@@ -33,15 +33,8 @@ fn mixed_references_preserve_private_code_data_and_external_obligations() {
                     interiors: Some(&targets),
                 };
                 let mut proof = options.proof(&object, 1, 0, &roles).unwrap();
-                let private = Reloc {
-                    virtual_address: 0,
-                    symbol: SymbolId::from_u32(0),
-                    rtype: kind,
-                };
-                let external = Reloc {
-                    symbol: SymbolId::from_u32(1),
-                    ..private
-                };
+                let private = Reloc { virtual_address: 0, symbol: SymbolId::from_u32(0), rtype: kind };
+                let external = Reloc { symbol: SymbolId::from_u32(1), ..private };
                 let mut expected = CodeReferences::default();
                 for i in 0..32 {
                     // Repeated data records must not suppress later code records.
@@ -50,15 +43,7 @@ fn mixed_references_preserve_private_code_data_and_external_obligations() {
                     proof.record(private, 0, 0x2000 + i * 16, true);
                     proof.record(external, 0, 0x4000 + i * 16, true);
                     proof.record(private, NO_RVA, 0x5000 + i * 16, true);
-                    proof.record(
-                        Reloc {
-                            rtype: 0,
-                            ..private
-                        },
-                        0,
-                        0x6000,
-                        true,
-                    );
+                    proof.record(Reloc { rtype: 0, ..private }, 0, 0x6000, true);
                     if mode == "code" {
                         expected.retained.push(0x2000 + i * 16);
                     }
@@ -92,11 +77,7 @@ fn each_section_proof_classifies_its_own_role() {
         data_crcs: None,
         interiors: Some(&targets),
     };
-    let private = Reloc {
-        virtual_address: 0,
-        symbol: SymbolId::from_u32(0),
-        rtype: IMAGE_REL_AMD64_ADDR64,
-    };
+    let private = Reloc { virtual_address: 0, symbol: SymbolId::from_u32(0), rtype: IMAGE_REL_AMD64_ADDR64 };
     for section in [0, 4, 0, 4] {
         let mut proof = options.proof(&object, 0, section, &roles).unwrap();
         for _ in 0..16 {

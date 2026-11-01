@@ -35,13 +35,10 @@ pub fn collect<'a>(
                 b"___ImageBase" if i386 || leading_underscore => 2,
                 _ => 0,
             };
-            let mut header_refs = object
-                .directive_values(b"include")
-                .fold(0, |bits, name| bits | header(name));
+            let mut header_refs = object.directive_values(b"include").fold(0, |bits, name| bits | header(name));
             for symbol in &object.symbols {
                 if symbol.storage_class != IMAGE_SYM_CLASS_EXTERNAL
-                    && !(weak_lists
-                        && symbol.storage_class == bald_coff_types::IMAGE_SYM_CLASS_WEAK_EXTERNAL)
+                    && !(weak_lists && symbol.storage_class == bald_coff_types::IMAGE_SYM_CLASS_WEAK_EXTERNAL)
                 {
                     continue;
                 }
@@ -49,8 +46,7 @@ pub fn collect<'a>(
                     let section = symbol.section_number as usize - 1;
                     if section < placements[oi].len()
                         && !placements[oi][section].dropped
-                        && (!placements[oi][section].local_only
-                            || !replaced(oi, section, object.symbol_name(symbol)))
+                        && (!placements[oi][section].local_only || !replaced(oi, section, object.symbol_name(symbol)))
                     {
                         defined.push((object.symbol_name(symbol), ()));
                     }
@@ -72,22 +68,8 @@ pub fn collect<'a>(
         .collect();
     let ctor = scanned.iter().any(|(_, flag, _, _, _)| *flag);
     let dtor = scanned.iter().any(|(_, _, flag, _, _)| *flag);
-    let absolutes = scanned
-        .iter()
-        .flat_map(|(_, _, _, names, _)| names.iter().copied())
-        .collect();
-    let header_refs = scanned
-        .iter()
-        .fold(0, |bits, (_, _, _, _, refs)| bits | refs);
-    let groups: Vec<_> = scanned
-        .into_iter()
-        .map(|(group, _, _, _, _)| group)
-        .collect();
-    Definitions {
-        defined: NameMap::from_groups(&groups, |_, _| {}),
-        ctor,
-        dtor,
-        absolutes,
-        header_refs,
-    }
+    let absolutes = scanned.iter().flat_map(|(_, _, _, names, _)| names.iter().copied()).collect();
+    let header_refs = scanned.iter().fold(0, |bits, (_, _, _, _, refs)| bits | refs);
+    let groups: Vec<_> = scanned.into_iter().map(|(group, _, _, _, _)| group).collect();
+    Definitions { defined: NameMap::from_groups(&groups, |_, _| {}), ctor, dtor, absolutes, header_refs }
 }

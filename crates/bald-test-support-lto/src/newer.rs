@@ -41,9 +41,7 @@ impl NewerLlvm {
     }
 
     pub fn tool(&self, name: &str) -> PathBuf {
-        self.root
-            .join("bin")
-            .join(format!("{name}{}", std::env::consts::EXE_SUFFIX))
+        self.root.join("bin").join(format!("{name}{}", std::env::consts::EXE_SUFFIX))
     }
 
     /// A `PATH` that reaches this LLVM only through a `clang-<major>`
@@ -57,10 +55,7 @@ impl NewerLlvm {
             std::os::unix::fs::symlink(self.tool("clang"), &link).unwrap();
         }
         let inherited = std::env::var_os("PATH").unwrap_or_default();
-        std::env::join_paths(
-            std::iter::once(dir.to_owned()).chain(std::env::split_paths(&inherited)),
-        )
-        .unwrap()
+        std::env::join_paths(std::iter::once(dir.to_owned()).chain(std::env::split_paths(&inherited))).unwrap()
     }
 
     /// Whether bald could find this LLVM without help: it is in a standard

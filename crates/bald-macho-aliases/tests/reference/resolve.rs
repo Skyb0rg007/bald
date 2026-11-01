@@ -25,14 +25,8 @@ pub fn resolve(
     let mut alias_names = FxHashSet::default();
     for (_, alias) in aliases {
         let alias_id = names.intern_unchecked(alias.as_bytes());
-        if !alias_names.insert(alias_id)
-            || globals.contains_key(&alias_id)
-            || commons.contains_key(&alias_id)
-        {
-            bail!(
-                "duplicate symbol: {}",
-                diagnostic_symbol(alias.as_bytes(), demangle)
-            );
+        if !alias_names.insert(alias_id) || globals.contains_key(&alias_id) || commons.contains_key(&alias_id) {
+            bail!("duplicate symbol: {}", diagnostic_symbol(alias.as_bytes(), demangle));
         }
     }
     let mut pending: Vec<_> = aliases
@@ -46,10 +40,8 @@ pub fn resolve(
         for (real, alias) in pending {
             let real_id = names.intern_unchecked(real.as_bytes());
             let alias_id = names.intern_unchecked(alias.as_bytes());
-            let common_target = common_targets
-                .get(&real_id)
-                .copied()
-                .or_else(|| commons.contains_key(&real_id).then_some(real_id));
+            let common_target =
+                common_targets.get(&real_id).copied().or_else(|| commons.contains_key(&real_id).then_some(real_id));
             if let Some(target) = common_target {
                 globals.insert(alias_id, Def::Common { addr: 0 });
                 common_targets.insert(alias_id, target);
@@ -79,8 +71,5 @@ pub fn resolve(
         }
         pending = next;
     }
-    Ok(Resolved {
-        commons: common_targets,
-        imports: import_targets,
-    })
+    Ok(Resolved { commons: common_targets, imports: import_targets })
 }

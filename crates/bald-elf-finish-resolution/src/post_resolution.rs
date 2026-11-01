@@ -51,10 +51,7 @@ pub struct PostResolutionRequest<'a, 'link> {
     pub discarded: &'a mut [Option<Vec<bool>>],
 }
 
-pub fn apply(
-    diagnostics: &Diagnostics,
-    request: PostResolutionRequest<'_, '_>,
-) -> Result<Vec<SectionFold>> {
+pub fn apply(diagnostics: &Diagnostics, request: PostResolutionRequest<'_, '_>) -> Result<Vec<SectionFold>> {
     let PostResolutionRequest {
         options,
         timer,
@@ -79,36 +76,12 @@ pub fn apply(
             }
         }
     }
-    report_why_live(
-        diagnostics,
-        options.why_live,
-        files,
-        resolution,
-        discarded,
-        options.icf.binding.lld,
-    )?;
+    report_why_live(diagnostics, options.why_live, files, resolution, discarded, options.icf.binding.lld)?;
     timer.phase("gc");
     if let Some(path) = options.symbol_counts {
-        timer.exclude(|| {
-            write_symbol_counts(
-                path,
-                output_transaction,
-                files,
-                dsos,
-                resolution,
-                archive_counts,
-            )
-        })?;
+        timer.exclude(|| write_symbol_counts(path, output_transaction, files, dsos, resolution, archive_counts))?;
     }
-    let folds = compute_icf(
-        diagnostics,
-        options.icf,
-        files,
-        (dsos, needed),
-        resolution,
-        discarded,
-        arch,
-    )?;
+    let folds = compute_icf(diagnostics, options.icf, files, (dsos, needed), resolution, discarded, arch)?;
     if options.icf.mode != IcfArg::None && !options.icf.relocatable {
         timer.phase("icf");
     }
@@ -127,24 +100,11 @@ fn report_why_live(
         return Ok(());
     }
     if !options.gc_sections {
-        diagnostics.warn(format_args!(
-            "--why-live: nothing was collected, so everything is live (--gc-sections)"
-        ));
+        diagnostics.warn(format_args!("--why-live: nothing was collected, so everything is live (--gc-sections)"));
     }
-    for chain in bald_gc_why_live::why_live(
-        files,
-        resolution,
-        discarded,
-        options.entry,
-        options.symbols,
-        lld,
-    )? {
+    for chain in bald_gc_why_live::why_live(files, resolution, discarded, options.entry, options.symbols, lld)? {
         let place = |&section: &InputSectionId| section_label(files, section);
-        println!(
-            "bald: live symbol: {} in {}",
-            String::from_utf8_lossy(&chain.symbol),
-            place(&chain.section)
-        );
+        println!("bald: live symbol: {} in {}", String::from_utf8_lossy(&chain.symbol), place(&chain.section));
         for step in &chain.referrers {
             println!(">>> referenced by {}", place(step));
         }
@@ -157,10 +117,7 @@ fn compute_icf(
     diagnostics: &Diagnostics,
     options: IcfOptions<'_>,
     files: &[FileRef<'_>],
-    (dsos, needed): (
-        &[bald_dynamic::SharedObject<'_>],
-        &[bald_dynamic::SharedObject<'_>],
-    ),
+    (dsos, needed): (&[bald_dynamic::SharedObject<'_>], &[bald_dynamic::SharedObject<'_>]),
     resolution: &mut resolve::Resolution<'_>,
     discarded: &mut [Option<Vec<bool>>],
     arch: bald_elf_types::Arch,
@@ -252,13 +209,10 @@ fn discard_link_order_dependents(
             continue;
         };
         for (index, shdr) in files[file].sections.iter().enumerate() {
-            if arch == bald_elf_types::Arch::Ppc64V1
-                && files[file].section_name(shdr).starts_with(b".opd")
-            {
+            if arch == bald_elf_types::Arch::Ppc64V1 && files[file].section_name(shdr).starts_with(b".opd") {
                 continue;
             }
-            if (shdr.sh_flags & bald_elf_types::SHF_LINK_ORDER != 0
-                || shdr.sh_type == SHT_ARM_EXIDX)
+            if (shdr.sh_flags & bald_elf_types::SHF_LINK_ORDER != 0 || shdr.sh_type == SHT_ARM_EXIDX)
                 && folded.get(shdr.sh_link as usize) == Some(&true)
             {
                 gone[index] = true;
@@ -275,19 +229,13 @@ fn exported_sections(
     resolution: &resolve::Resolution<'_>,
 ) -> Vec<InputSectionId> {
     if options.exports_all {
-        return bald_gc_start_stop::exports::exported_section_roots(
-            files,
-            resolution,
-            options.version_script,
-        );
+        return bald_gc_start_stop::exports::exported_section_roots(files, resolution, options.version_script);
     }
     let section_of = |id: bald_input_types::GlobalId| {
         let global = &resolution.globals[id.index()];
         if !matches!(global.visibility(), 0 | 3)
             || options.version_script.is_some_and(|script| {
-                script
-                    .classify_global(&resolution.globals, id.index(), global.name, false)
-                    .is_none()
+                script.classify_global(&resolution.globals, id.index(), global.name, false).is_none()
             })
         {
             return None;
@@ -298,10 +246,7 @@ fn exported_sections(
         let object = &files[reference.file.index()];
         let symbol = object.symbols.get(reference.sym.index())?;
         let section = object.sym_real_section(reference.sym.index())?;
-        Some((
-            InputSectionId::new(reference.file, section),
-            symbol.sym_type(),
-        ))
+        Some((InputSectionId::new(reference.file, section), symbol.sym_type()))
     };
     let mut exported: Vec<InputSectionId> = resolution
         .dso_name_globals
@@ -311,18 +256,10 @@ fn exported_sections(
         .map(|(section, _)| section)
         .collect();
     if let Some(list) = options.dynamic_list {
-        exported.extend(
-            resolution
-                .globals
-                .iter()
-                .enumerate()
-                .filter_map(|(id, global)| {
-                    let (section, sym_type) =
-                        section_of(bald_input_types::GlobalId::from_usize_unchecked(id))?;
-                    list.matches(global.name, sym_type == bald_elf_types::STT_OBJECT)
-                        .then_some(section)
-                }),
-        );
+        exported.extend(resolution.globals.iter().enumerate().filter_map(|(id, global)| {
+            let (section, sym_type) = section_of(bald_input_types::GlobalId::from_usize_unchecked(id))?;
+            list.matches(global.name, sym_type == bald_elf_types::STT_OBJECT).then_some(section)
+        }));
     }
     exported
 }
@@ -331,10 +268,7 @@ fn report_icf(files: &[FileRef<'_>], folds: &[SectionFold]) {
     let mut by_representative: rustc_hash::FxHashMap<InputSectionId, Vec<InputSectionId>> =
         rustc_hash::FxHashMap::default();
     for fold in folds {
-        by_representative
-            .entry(fold.representative())
-            .or_default()
-            .push(fold.removed());
+        by_representative.entry(fold.representative()).or_default().push(fold.removed());
     }
     let describe = |section| section_label(files, section);
     let mut representatives = by_representative.into_iter().collect::<Vec<_>>();

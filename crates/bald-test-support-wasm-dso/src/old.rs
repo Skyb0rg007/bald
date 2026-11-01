@@ -20,14 +20,9 @@ pub struct Library {
     pub types: bald_wasm_types::types::InputTypes,
 }
 fn global_type(ty: wasmparser::GlobalType) -> Result<u32> {
-    ensure!(
-        !ty.shared,
-        "shared globals in library interfaces are unsupported"
-    );
+    ensure!(!ty.shared, "shared globals in library interfaces are unsupported");
     let mut bytes = Vec::new();
-    wasm_encoder::reencode::RoundtripReencoder
-        .val_type(ty.content_type)?
-        .encode(&mut bytes);
+    wasm_encoder::reencode::RoundtripReencoder.val_type(ty.content_type)?.encode(&mut bytes);
     Ok(bald_wasm_value_types::read_value(&mut Reader::new(&bytes))? | (u32::from(ty.mutable) << 8))
 }
 impl Library {
@@ -43,11 +38,7 @@ impl Library {
         if section.name()? != "dylink.0" {
             return Ok(None);
         }
-        let name = path
-            .file_name()
-            .and_then(|n| n.to_str())
-            .context("invalid shared-library filename")?
-            .to_owned();
+        let name = path.file_name().and_then(|n| n.to_str()).context("invalid shared-library filename")?.to_owned();
         let mut types = bald_wasm_types::types::InputTypes::default();
         let mut functions = vec![];
         let mut globals = vec![];
@@ -169,77 +160,45 @@ impl Library {
                 _ => {}
             }
         }
-        ensure!(
-            defined_functions == code_bodies,
-            "shared-library function/code count mismatch"
-        );
+        ensure!(defined_functions == code_bodies, "shared-library function/code count mismatch");
         for &ty in &functions {
-            types
-                .function(ty)
-                .context("invalid shared-library function type")?;
+            types.function(ty).context("invalid shared-library function type")?;
         }
         for &ty in &tags {
             ensure!(
-                types
-                    .function(ty)
-                    .context("invalid shared-library tag type")?
-                    .results()
-                    .is_empty(),
+                types.function(ty).context("invalid shared-library tag type")?.results().is_empty(),
                 "shared-library tag type must not return values"
             );
         }
         for &ty in &globals {
-            bald_wasm_value_types::validate_value(ty, types.len())
-                .context("invalid shared-library global type")?;
+            bald_wasm_value_types::validate_value(ty, types.len()).context("invalid shared-library global type")?;
         }
         let mut export_names = std::collections::BTreeSet::new();
-        let mut result = Self {
-            name,
-            memory64,
-            exports: BTreeMap::new(),
-            types,
-        };
+        let mut result = Self { name, memory64, exports: BTreeMap::new(), types };
         for export in exports {
-            ensure!(
-                export_names.insert(export.name),
-                "duplicate shared-library export {}",
-                export.name
-            );
-            let mut item = Export {
-                kind: export.kind,
-                type_index: 0,
-                ty: 0,
-                flags: flags.get(export.name).copied().unwrap_or(0),
-            };
+            ensure!(export_names.insert(export.name), "duplicate shared-library export {}", export.name);
+            let mut item =
+                Export { kind: export.kind, type_index: 0, ty: 0, flags: flags.get(export.name).copied().unwrap_or(0) };
             match export.kind {
                 ExternalKind::FuncExact => bail!("exact function exports are unsupported"),
                 ExternalKind::Func => {
-                    item.type_index = *functions
-                        .get(export.index as usize)
-                        .context("invalid shared-library function export index")?
+                    item.type_index =
+                        *functions.get(export.index as usize).context("invalid shared-library function export index")?
                 }
                 ExternalKind::Global => {
-                    item.ty = *globals
-                        .get(export.index as usize)
-                        .context("invalid shared-library global export index")?
+                    item.ty =
+                        *globals.get(export.index as usize).context("invalid shared-library global export index")?
                 }
                 ExternalKind::Tag => {
-                    item.type_index = *tags
-                        .get(export.index as usize)
-                        .context("invalid shared-library tag export index")?
+                    item.type_index =
+                        *tags.get(export.index as usize).context("invalid shared-library tag export index")?
                 }
                 ExternalKind::Table => {
-                    ensure!(
-                        (export.index as usize) < tables,
-                        "invalid shared-library table export index"
-                    );
+                    ensure!((export.index as usize) < tables, "invalid shared-library table export index");
                     continue;
                 }
                 ExternalKind::Memory => {
-                    ensure!(
-                        (export.index as usize) < memories,
-                        "invalid shared-library memory export index"
-                    );
+                    ensure!((export.index as usize) < memories, "invalid shared-library memory export index");
                     continue;
                 }
             }

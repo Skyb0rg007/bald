@@ -15,15 +15,13 @@ pub mod demands;
 use anyhow::Result;
 use bald_elf_abi::Rela;
 use bald_elf_types::SHF_ALLOC;
-use bald_input_types::{
-    FileId, GlobalId, InputSymbolId, ObjectFile, SectionRelocationId, SymbolId,
-};
+use bald_input_types::{FileId, GlobalId, InputSymbolId, ObjectFile, SectionRelocationId, SymbolId};
 use bald_layout_placement::{DROPPED, EH_FRAME_SEC, MERGE_SEC, Placement};
 use bald_layout_types::ImportKind;
 use bald_reloc_records::Relocations;
 use bald_reloc_scan::{
-    GF_DYNAMIC, GF_INTERPOSABLE, GF_UNDEFINED_WEAK, ScanCommonInputs, ScanResult, absolute_global,
-    absolute_pc_error, ifunc_target, pic_error, target_moves, target_of,
+    GF_DYNAMIC, GF_INTERPOSABLE, GF_UNDEFINED_WEAK, ScanCommonInputs, ScanResult, absolute_global, absolute_pc_error,
+    ifunc_target, pic_error, target_moves, target_of,
 };
 use demands::Demands;
 use std::ops::Range;
@@ -58,12 +56,7 @@ pub trait RelocScan {
         true
     }
     /// Per-section state, before the section's first relocation.
-    fn section<'a>(
-        &self,
-        cx: &FileCx<'a>,
-        shndx: usize,
-        relas: &'a Relocations<'a>,
-    ) -> Result<Self::Section<'a>>;
+    fn section<'a>(&self, cx: &FileCx<'a>, shndx: usize, relas: &'a Relocations<'a>) -> Result<Self::Section<'a>>;
     /// The relocation class, None to skip, or an unconditional refusal.
     fn classify(&self, cx: &FileCx<'_>, rela: &Rela, alloc: bool) -> Result<Option<Self::Class>>;
     /// Is this an absolute pointer-sized word, whose site layout and the
@@ -203,11 +196,7 @@ impl Site<'_> {
     /// Whether the symbol is a local `SHN_ABS` one: a fixed number.
     #[inline(always)]
     fn absolute_local(&self) -> bool {
-        self.cx
-            .obj
-            .symbols
-            .get(self.si())
-            .is_some_and(|s| s.is_abs())
+        self.cx.obj.symbols.get(self.si()).is_some_and(|s| s.is_abs())
     }
 
     /// The global, if a shared library defines it.
@@ -281,12 +270,7 @@ impl Site<'_> {
             None => self.absolute_local(),
         };
         if self.cx.common.pic && absolute {
-            return Err(absolute_pc_error(
-                name,
-                self.cx.obj,
-                self.rtype(),
-                self.si(),
-            ));
+            return Err(absolute_pc_error(name, self.cx.obj, self.rtype(), self.si()));
         }
         Ok(())
     }
@@ -307,38 +291,20 @@ impl Site<'_> {
     pub fn pc_relative_dso(&self, name: fn(u32) -> String) -> Result<Option<GlobalId>> {
         let Some(g) = self.gidx() else {
             if self.cx.common.pic && self.absolute_local() {
-                return Err(absolute_pc_error(
-                    name,
-                    self.cx.obj,
-                    self.rtype(),
-                    self.si(),
-                ));
+                return Err(absolute_pc_error(name, self.cx.obj, self.rtype(), self.si()));
             }
             return Ok(None);
         };
         let flags = self.cx.global_flags[g.index()];
         if self.cx.common.pic && absolute_global(flags) {
-            return Err(absolute_pc_error(
-                name,
-                self.cx.obj,
-                self.rtype(),
-                self.si(),
-            ));
+            return Err(absolute_pc_error(name, self.cx.obj, self.rtype(), self.si()));
         }
-        if self.shared()
-            && flags & (GF_INTERPOSABLE | bald_reloc_scan::GF_RELAXABLE) == GF_INTERPOSABLE
-        {
-            return Err(preemptible_error(
-                name,
-                self.cx.obj,
-                self.rtype(),
-                self.si(),
-            ));
+        if self.shared() && flags & (GF_INTERPOSABLE | bald_reloc_scan::GF_RELAXABLE) == GF_INTERPOSABLE {
+            return Err(preemptible_error(name, self.cx.obj, self.rtype(), self.si()));
         }
         if self.cx.common.pic
             && !self.shared()
-            && flags & (GF_INTERPOSABLE | GF_UNDEFINED_WEAK)
-                == (GF_INTERPOSABLE | GF_UNDEFINED_WEAK)
+            && flags & (GF_INTERPOSABLE | GF_UNDEFINED_WEAK) == (GF_INTERPOSABLE | GF_UNDEFINED_WEAK)
         {
             return Err(pic_error(
                 name,
@@ -356,11 +322,7 @@ impl Site<'_> {
     /// require a dynamic TLS access in either personality.
     #[inline(always)]
     pub fn local_exec(&self, name: fn(u32) -> String) -> Result<()> {
-        if self.cx.common.lld
-            && self.cx.common.pic
-            && !self.cx.shared
-            && self.interposable().is_some()
-        {
+        if self.cx.common.lld && self.cx.common.pic && !self.cx.shared && self.interposable().is_some() {
             return Err(pic_error(
                 name,
                 self.cx.obj,
@@ -370,12 +332,7 @@ impl Site<'_> {
             ));
         }
         match self.dso() {
-            Some(_) => Err(bald_reloc_scan::local_exec_error(
-                name,
-                self.cx.obj,
-                self.rtype(),
-                self.si(),
-            )),
+            Some(_) => Err(bald_reloc_scan::local_exec_error(name, self.cx.obj, self.rtype(), self.si())),
             None => Ok(()),
         }
     }
@@ -383,19 +340,8 @@ impl Site<'_> {
 
 #[cold]
 #[inline(never)]
-fn preemptible_error(
-    name: fn(u32) -> String,
-    obj: &ObjectFile,
-    rtype: u32,
-    si: usize,
-) -> anyhow::Error {
-    pic_error(
-        name,
-        obj,
-        rtype,
-        si,
-        "cannot bind to a preemptible symbol in a shared library",
-    )
+fn preemptible_error(name: fn(u32) -> String, obj: &ObjectFile, rtype: u32, si: usize) -> anyhow::Error {
+    pic_error(name, obj, rtype, si, "cannot bind to a preemptible symbol in a shared library")
 }
 
 /// What a relocation in `.eh_frame` does with its symbol, for
@@ -453,15 +399,7 @@ pub fn scan_eh_frame(
                     && bald_eh_frame_policy::absolute_cfi(cx.obj.e_machine, relas.at(index).rtype())
             {
                 let field = field(relas.at(index).rtype());
-                eh_frame_relocation(
-                    cx,
-                    shndx,
-                    relas,
-                    index,
-                    (field, &mut relative_fields),
-                    name,
-                    out,
-                )?;
+                eh_frame_relocation(cx, shndx, relas, index, (field, &mut relative_fields), name, out)?;
             }
         }
         Ok(())
@@ -469,15 +407,11 @@ pub fn scan_eh_frame(
     let chunks = relas.len() / 16;
     for chunk in 0..chunks {
         let rela = relas.slice(chunk * 16..(chunk + 1) * 16);
-        let largest = rela
-            .iter()
-            .fold(0, |largest, rela| largest.max(rela.r_info));
+        let largest = rela.iter().fold(0, |largest, rela| largest.max(rela.r_info));
         if largest >= first_global
             || cx.common.pic
                 && !cx.common.lld
-                && rela
-                    .iter()
-                    .any(|r| bald_eh_frame_policy::absolute_cfi(cx.obj.e_machine, r.rtype()))
+                && rela.iter().any(|r| bald_eh_frame_policy::absolute_cfi(cx.obj.e_machine, r.rtype()))
         {
             scan(chunk * 16..(chunk + 1) * 16)?;
         }
@@ -499,14 +433,7 @@ pub fn eh_frame_relocation(
     out: &mut Demands,
 ) -> Result<()> {
     let (field, relative_fields) = field;
-    let site = Site {
-        cx,
-        shndx,
-        relas,
-        index,
-        rela: &relas.at(index),
-        alloc: true,
-    };
+    let site = Site { cx, shndx, relas, index, rela: &relas.at(index), alloc: true };
     match field {
         EhField::Indirect if site.dso().is_some() => {
             if site.rela.r_addend == 0 {
@@ -537,13 +464,9 @@ pub fn eh_frame_relocation(
             {
                 pic = false;
             }
-            if pic
-                && !cx.common.lld
-                && bald_eh_frame_policy::absolute_cfi(cx.obj.e_machine, site.rtype())
-            {
+            if pic && !cx.common.lld && bald_eh_frame_policy::absolute_cfi(cx.obj.e_machine, site.rtype()) {
                 if site.moves() || site.interposable().is_some() {
-                    out.absolute
-                        .push(SectionRelocationId::from_usize_unchecked(shndx, index));
+                    out.absolute.push(SectionRelocationId::from_usize_unchecked(shndx, index));
                     out.absolute_word(&site);
                 }
                 return Ok(());
@@ -639,21 +562,13 @@ fn scan_relocations<'a, A: RelocScan, const IFUNCS: bool>(
             continue;
         };
         if (!A::DEBUG || alloc) && arch.absolute(class) {
-            out.absolute
-                .push(SectionRelocationId::from_usize_unchecked(shndx, index));
+            out.absolute.push(SectionRelocationId::from_usize_unchecked(shndx, index));
         }
         if !arch.resolves(cx, class) {
             index += 1;
             continue;
         }
-        let site = Site {
-            cx,
-            shndx,
-            relas,
-            index,
-            rela,
-            alloc,
-        };
+        let site = Site { cx, shndx, relas, index, rela, alloc };
         if IFUNCS
             && arch.collect_ifunc(class)
             && !(cx.obj.e_machine == bald_elf_types::EM_X86_64
@@ -666,19 +581,11 @@ fn scan_relocations<'a, A: RelocScan, const IFUNCS: bool>(
             match A::IFUNC {
                 Ifunc::Collect | Ifunc::CollectAllocated => {
                     if (A::IFUNC == Ifunc::Collect || alloc)
-                        && let Some(t) =
-                            ifunc_target(cx.obj, cx.global_flags, site.gidx(), site.target())
+                        && let Some(t) = ifunc_target(cx.obj, cx.global_flags, site.gidx(), site.target())
                     {
                         out.ifunc_targets.push(t);
-                        if alloc
-                            && bald_reloc_scan::canonical_ifunc_address(
-                                cx.obj.e_machine,
-                                rela.rtype(),
-                            )
-                        {
-                            out.canonical_ifuncs
-                                .get_or_insert_with(Default::default)
-                                .push(t);
+                        if alloc && bald_reloc_scan::canonical_ifunc_address(cx.obj.e_machine, rela.rtype()) {
+                            out.canonical_ifuncs.get_or_insert_with(Default::default).push(t);
                         }
                     }
                 }

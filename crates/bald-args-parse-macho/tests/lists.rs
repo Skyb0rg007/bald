@@ -11,11 +11,7 @@ fn parse(args: &[&str]) -> MachoArgs {
             bald_args_parse_macho::handle(
                 arg,
                 &mut argv,
-                bald_args_parse_macho::State {
-                    common: &mut common,
-                    elf_link: &mut elf_link,
-                    macho: &mut macho
-                }
+                bald_args_parse_macho::State { common: &mut common, elf_link: &mut elf_link, macho: &mut macho }
             )
             .unwrap()
         );
@@ -51,36 +47,15 @@ fn file_lists_accumulate_with_files_and_individual_requests() {
                 single,
                 "_last",
             ]);
-            let names = if exported {
-                state.exported_symbols
-            } else {
-                state.unexported_symbols
-            }
-            .unwrap();
-            let middle = if reverse {
-                ["_bar", "_foo"]
-            } else {
-                ["_foo", "_bar"]
-            };
+            let names = if exported { state.exported_symbols } else { state.unexported_symbols }.unwrap();
+            let middle = if reverse { ["_bar", "_foo"] } else { ["_foo", "_bar"] };
             assert_eq!(
                 names.iter().map(|name| name.as_bytes()).collect::<Vec<_>>(),
-                [
-                    b"_first".as_slice(),
-                    middle[0].as_bytes(),
-                    middle[1].as_bytes(),
-                    b"_last"
-                ]
+                [b"_first".as_slice(), middle[0].as_bytes(), middle[1].as_bytes(), b"_last"]
             );
         }
         let state = parse(&[file, empty.to_str().unwrap()]);
-        assert_eq!(
-            if exported {
-                state.exported_symbols
-            } else {
-                state.unexported_symbols
-            },
-            Some(Vec::new())
-        );
+        assert_eq!(if exported { state.exported_symbols } else { state.unexported_symbols }, Some(Vec::new()));
     }
     std::fs::remove_dir_all(dir).unwrap();
 }
@@ -93,14 +68,7 @@ fn order_qualifiers_survive_late_and_changed_architecture() {
     std::fs::write(&file, "arm64:_foo\nx86_64:_bar\narm64:_bar\nx86_64:_foo\n").unwrap();
     for args in [
         vec!["-order_file", file.to_str().unwrap(), "-arch", "x86_64"],
-        vec![
-            "-arch",
-            "arm64",
-            "-order_file",
-            file.to_str().unwrap(),
-            "-arch",
-            "x86_64",
-        ],
+        vec!["-arch", "arm64", "-order_file", file.to_str().unwrap(), "-arch", "x86_64"],
         vec!["-order_file", file.to_str().unwrap()],
     ] {
         let state = parse(&args);
@@ -114,11 +82,7 @@ fn order_qualifiers_survive_late_and_changed_architecture() {
                 .collect();
             assert_eq!(
                 selected,
-                if arch.starts_with("arm") {
-                    [b"_foo".as_slice(), b"_bar"]
-                } else {
-                    [b"_bar".as_slice(), b"_foo"]
-                }
+                if arch.starts_with("arm") { [b"_foo".as_slice(), b"_bar"] } else { [b"_bar".as_slice(), b"_foo"] }
             );
         }
     }
@@ -132,10 +96,7 @@ fn order_qualifiers_survive_late_and_changed_architecture() {
 #[test]
 fn order_subtype_qualifiers_do_not_match_the_base_cpu() {
     for (cpu, alias) in [("arm64", "arm64e"), ("x86_64", "x86_64h")] {
-        assert_eq!(
-            bald_args_macho::order_file_symbol(format!("{alias}:_foo").as_bytes(), cpu),
-            None
-        );
+        assert_eq!(bald_args_macho::order_file_symbol(format!("{alias}:_foo").as_bytes(), cpu), None);
         assert_eq!(
             bald_args_macho::order_file_symbol(format!("{cpu}:_foo").as_bytes(), alias),
             Some(b"_foo".as_slice())

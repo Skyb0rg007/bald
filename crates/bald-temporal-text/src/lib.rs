@@ -6,10 +6,7 @@ use rustc_hash::FxHashMap;
 fn trim(bytes: &[u8]) -> &[u8] {
     let space = |b: &u8| matches!(*b, b' ' | b'\t'..=b'\r');
     let start = bytes.iter().position(|b| !space(b)).unwrap_or(bytes.len());
-    let end = bytes[start..]
-        .iter()
-        .rposition(|b| !space(b))
-        .map_or(start, |i| start + i + 1);
+    let end = bytes[start..].iter().rposition(|b| !space(b)).map_or(start, |i| start + i + 1);
     &bytes[start..end]
 }
 
@@ -95,10 +92,7 @@ fn endpoint_name(bytes: &[u8], name: &[u8], mut at: usize, limit: usize) -> bool
 }
 
 pub fn read(bytes: &[u8]) -> Result<Vec<Vec<Vec<u8>>>> {
-    let mut lines = Lines {
-        bytes,
-        peeked: None,
-    };
+    let mut lines = Lines { bytes, peeked: None };
     let mut traces = Vec::new();
     let mut temporal = false;
     while lines.peek().is_some_and(|line| line.starts_with(b":")) {
@@ -110,14 +104,8 @@ pub fn read(bytes: &[u8]) -> Result<Vec<Vec<Vec<u8>>>> {
             lines.number(0)?; // LLVM replaces the reservoir stream size per block.
             for _ in 0..count {
                 lines.number(0)?;
-                traces.push(
-                    lines
-                        .next()?
-                        .split(|&b| b == b',')
-                        .filter(|n| !n.is_empty())
-                        .map(trim)
-                        .collect::<Vec<_>>(),
-                );
+                traces
+                    .push(lines.next()?.split(|&b| b == b',').filter(|n| !n.is_empty()).map(trim).collect::<Vec<_>>());
             }
         } else {
             ensure!(
@@ -147,10 +135,7 @@ pub fn read(bytes: &[u8]) -> Result<Vec<Vec<Vec<u8>>>> {
     // Ambiguous names and value-target matches use the structured scan below.
     if names.len() <= 4 {
         for (&name, seen) in &mut names {
-            if name.is_empty()
-                || name.contains(&b':')
-                || matches!(name[0], b'#' | b'$' | b'0'..=b'9')
-            {
+            if name.is_empty() || name.contains(&b':') || matches!(name[0], b'#' | b'$' | b'0'..=b'9') {
                 continue;
             }
             if lines.peeked == Some(name) {
@@ -161,13 +146,7 @@ pub fn read(bytes: &[u8]) -> Result<Vec<Vec<Vec<u8>>>> {
             // Prove a nearby final record without scanning a large counter
             // region. A miss retains the ordinary full search below.
             let edge = 256;
-            if lines.bytes.len() > edge
-                && endpoint_name(
-                    lines.bytes,
-                    name,
-                    lines.bytes.len() - edge,
-                    lines.bytes.len(),
-                )
+            if lines.bytes.len() > edge && endpoint_name(lines.bytes, name, lines.bytes.len() - edge, lines.bytes.len())
             {
                 *seen = true;
                 remaining -= 1;
@@ -232,10 +211,7 @@ pub fn read(bytes: &[u8]) -> Result<Vec<Vec<Vec<u8>>>> {
                     let count = lines.count(10, bytes.len())?;
                     for _ in 0..count {
                         let line = lines.next()?;
-                        let at = line
-                            .iter()
-                            .rposition(|&b| b == b':')
-                            .context("invalid LLVM value record")?;
+                        let at = line.iter().rposition(|&b| b == b':').context("invalid LLVM value record")?;
                         number(&line[at + 1..], 10)?;
                         if kind == 0 {
                             if &line[..at] != b"** External Symbol **"
@@ -255,12 +231,6 @@ pub fn read(bytes: &[u8]) -> Result<Vec<Vec<Vec<u8>>>> {
     }
     Ok(traces
         .into_iter()
-        .map(|trace| {
-            trace
-                .into_iter()
-                .filter(|name| names.get(name) == Some(&true))
-                .map(<[u8]>::to_vec)
-                .collect()
-        })
+        .map(|trace| trace.into_iter().filter(|name| names.get(name) == Some(&true)).map(<[u8]>::to_vec).collect())
         .collect())
 }

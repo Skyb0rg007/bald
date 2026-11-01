@@ -12,14 +12,8 @@ pub struct Active(Mutex<FxHashSet<PathBuf>>);
 
 impl Active {
     pub fn enter(&self, path: &Path) -> Result<Guard<'_>> {
-        let path = path
-            .canonicalize()
-            .with_context(|| format!("opening script {}", path.display()))?;
-        ensure!(
-            self.0.lock().unwrap().insert(path.clone()),
-            "implicit linker script cycle at {}",
-            path.display()
-        );
+        let path = path.canonicalize().with_context(|| format!("opening script {}", path.display()))?;
+        ensure!(self.0.lock().unwrap().insert(path.clone()), "implicit linker script cycle at {}", path.display());
         Ok(Guard { active: self, path })
     }
 }

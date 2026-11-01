@@ -11,13 +11,7 @@ fn lld_counter_arithmetic_waits_for_input_placement() {
         let script = format!("SECTIONS {{ .data : {{ *(.data) {assignment} }} }}");
         parse_linking_for(&script, None, false, true).unwrap();
     }
-    parse_linking_for(
-        "SECTIONS { st = .; .data : { *(.data) } . = . + 64 / (. - st); }",
-        None,
-        false,
-        true,
-    )
-    .unwrap();
+    parse_linking_for("SECTIONS { st = .; .data : { *(.data) } . = . + 64 / (. - st); }", None, false, true).unwrap();
 }
 
 #[test]

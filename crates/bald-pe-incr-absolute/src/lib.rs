@@ -26,18 +26,10 @@ pub fn record(
     if view.aliases().rows().len() == 0 {
         return Some(());
     }
-    let mut definers = view
-        .aliases()
-        .rows()
-        .map(|a| (a.source, Vec::new()))
-        .collect::<BTreeMap<_, _>>();
+    let mut definers = view.aliases().rows().map(|a| (a.source, Vec::new())).collect::<BTreeMap<_, _>>();
     let alignments = bald_pe_write_symbols::symbols::common_alignments(objects)
         .ok()
-        .map(|map| {
-            map.into_iter()
-                .map(|(name, value)| (name_key(name), value))
-                .collect::<BTreeMap<_, _>>()
-        });
+        .map(|map| map.into_iter().map(|(name, value)| (name_key(name), value)).collect::<BTreeMap<_, _>>());
     let mut alignment_owners = BTreeMap::<u128, Vec<Aligner>>::new();
     let mut owners = Vec::new();
     for (owner, object) in objects.iter().enumerate() {
@@ -50,32 +42,19 @@ pub fn record(
         };
         let aligned = facts::alignments(object, view);
         for row in &aligned {
-            alignment_owners.entry(row.key).or_default().push(Aligner {
-                owner,
-                guard,
-                value: row.value,
-            });
+            alignment_owners.entry(row.key).or_default().push(Aligner { owner, guard, value: row.value });
         }
         if !bindings.is_empty() || object.directives().len() != 0 {
             for symbol in &object.symbols {
                 let name = object.symbol_name(symbol);
                 if symbol.storage_class == IMAGE_SYM_CLASS_EXTERNAL
-                    && (symbol.section_number == IMAGE_SYM_ABSOLUTE
-                        || symbol.common_size().is_some())
+                    && (symbol.section_number == IMAGE_SYM_ABSOLUTE || symbol.common_size().is_some())
                     && eligible(view, name)
                 {
                     session.record(key(generation, b"spelling", name_key(name)), name);
                 }
             }
-            owners.push((
-                owner,
-                Owner {
-                    guard,
-                    fixed: fixed(object, view),
-                    bindings,
-                    alignments: aligned,
-                },
-            ));
+            owners.push((owner, Owner { guard, fixed: fixed(object, view), bindings, alignments: aligned }));
         }
         for (key, row) in definitions(object, owner, view, guard) {
             definers.get_mut(&key)?.push(row);
@@ -91,9 +70,7 @@ pub fn record(
         session.record_owned(
             key(generation, b"definers", name),
             codec::encode_selection(
-                alignments
-                    .as_ref()
-                    .map_or(0, |map| map.get(&name).copied().unwrap_or(1)),
+                alignments.as_ref().map_or(0, |map| map.get(&name).copied().unwrap_or(1)),
                 &rows,
                 alignment_owners.get(&name).map_or(&[], Vec::as_slice),
             ),
@@ -121,17 +98,12 @@ pub fn prepare(
     let Some(view) = state.pseudo.as_deref().and_then(View::parse) else {
         return Ok(Prepared::default());
     };
-    if !objects
-        .iter()
-        .zip(invariants)
-        .any(|((owner, _), digest)| state.objects[*owner].invariants != *digest)
-    {
+    if !objects.iter().zip(invariants).any(|((owner, _), digest)| state.objects[*owner].invariants != *digest) {
         return Ok(Prepared::default());
     }
     // Only a fixed-binding transition opens this session; ordinary body edits
     // retain their established path and make no derived-store lookups.
-    let session =
-        Session::open_proven(cache, "pe").ok_or("absolute provider facts have no derived store")?;
+    let session = Session::open_proven(cache, "pe").ok_or("absolute provider facts have no derived store")?;
     let mut changed = BTreeMap::new();
     let mut guards = BTreeMap::new();
     let mut changed_alignments = BTreeMap::new();
@@ -142,34 +114,21 @@ pub fn prepare(
         if state.objects[*owner].invariants == guard {
             continue;
         }
-        let current =
-            bindings(object, view).ok_or("conflicting absolute definitions within an owner")?;
+        let current = bindings(object, view).ok_or("conflicting absolute definitions within an owner")?;
         let fixed = fixed(object, view);
         let aligned = facts::alignments(object, view);
         let old_guard = state.objects[*owner].invariants;
-        let old = if let Some(bytes) =
-            session.retained(key(state.generation, b"owner", *owner as u128))
-        {
+        let old = if let Some(bytes) = session.retained(key(state.generation, b"owner", *owner as u128)) {
             let old = Owner::decode(&bytes).ok_or("unreadable absolute provider owner")?;
             if old.guard != old_guard || old.fixed != fixed {
-                return Err(
-                    "absolute provider source proof is stale or its fixed bindings changed".into(),
-                );
+                return Err("absolute provider source proof is stale or its fixed bindings changed".into());
             }
             old
         } else {
             if old_guard != fixed {
-                return Err(
-                    "a fixed binding or directive changed without an absolute ownership proof"
-                        .into(),
-                );
+                return Err("a fixed binding or directive changed without an absolute ownership proof".into());
             }
-            Owner {
-                guard: old_guard,
-                fixed,
-                bindings: Vec::new(),
-                alignments: Vec::new(),
-            }
+            Owner { guard: old_guard, fixed, bindings: Vec::new(), alignments: Vec::new() }
         };
         for (name, was_defined) in facts::delta(&old.bindings, &current) {
             if was_defined {
@@ -180,39 +139,21 @@ pub fn prepare(
         affected.extend(facts::alignment_delta(&old.alignments, &aligned));
         guards.insert(*owner, guard);
         changed_alignments.insert(*owner, aligned.clone());
-        let next = Owner {
-            guard,
-            fixed,
-            bindings: current,
-            alignments: aligned,
-        };
+        let next = Owner { guard, fixed, bindings: current, alignments: aligned };
         rows.extend(
-            next.indexed(
-                state.generation,
-                u32::try_from(*owner).map_err(|_| "provider owner exceeds u32")?,
-            )
-            .ok_or("invalid provider index facts")?,
+            next.indexed(state.generation, u32::try_from(*owner).map_err(|_| "provider owner exceeds u32")?)
+                .ok_or("invalid provider index facts")?,
         );
-        rows.push((
-            key(state.generation, b"owner", *owner as u128),
-            next.encode(),
-        ));
+        rows.push((key(state.generation, b"owner", *owner as u128), next.encode()));
         changed.insert(
             *owner,
-            definitions(
-                object,
-                u32::try_from(*owner).map_err(|_| "absolute owner exceeds u32")?,
-                view,
-                guard,
-            ),
+            definitions(object, u32::try_from(*owner).map_err(|_| "absolute owner exceeds u32")?, view, guard),
         );
     }
     if changed.is_empty() {
         return Ok(Prepared::default());
     }
-    let policy = session
-        .retained(key(state.generation, b"policy", 0))
-        .ok_or("missing absolute selection policy")?;
+    let policy = session.retained(key(state.generation, b"policy", 0)).ok_or("missing absolute selection policy")?;
     let allow_multiple = match policy.as_ref() {
         [0] => false,
         [1] => true,
@@ -224,9 +165,7 @@ pub fn prepare(
     let spellings = std::cell::OnceCell::new();
     for name in affected {
         let selection = codec::decode_selection(
-            &session
-                .retained(key(state.generation, b"definers", name))
-                .ok_or("missing exact nonsection definers")?,
+            &session.retained(key(state.generation, b"definers", name)).ok_or("missing exact nonsection definers")?,
         )
         .ok_or("unreadable exact nonsection definers")?;
         let mut definers = selection.rows;
@@ -236,21 +175,13 @@ pub fn prepare(
             if changed_alignments.contains_key(&(row.owner as usize)) {
                 continue;
             }
-            let owner = state
-                .objects
-                .get(row.owner as usize)
-                .ok_or("COMMON alignment owner is absent")?;
+            let owner = state.objects.get(row.owner as usize).ok_or("COMMON alignment owner is absent")?;
             if row.guard == owner.invariants {
                 continue;
             }
-            if bald_pe_incr_provider_facts::lookup(
-                state.generation,
-                row.owner,
-                owner.invariants,
-                name,
-                4,
-                |key| session.retained(key),
-            ) == Some(row.value)
+            if bald_pe_incr_provider_facts::lookup(state.generation, row.owner, owner.invariants, name, 4, |key| {
+                session.retained(key)
+            }) == Some(row.value)
             {
                 row.guard = owner.invariants;
                 continue;
@@ -262,10 +193,7 @@ pub fn prepare(
             )
             .ok_or("unreadable COMMON alignment owner proof")?;
             if proof.guard != owner.invariants
-                || !proof
-                    .alignments
-                    .iter()
-                    .any(|a| a.key == name && a.value == row.value)
+                || !proof.alignments.iter().any(|a| a.key == name && a.value == row.value)
             {
                 return Err("COMMON alignment source proof is stale".into());
             }
@@ -275,32 +203,20 @@ pub fn prepare(
         for (&owner, aligned) in &changed_alignments {
             if let Ok(at) = aligned.binary_search_by_key(&name, |a| a.key) {
                 aligners.push(Aligner {
-                    owner: u32::try_from(owner)
-                        .map_err(|_| "COMMON alignment owner exceeds u32")?,
+                    owner: u32::try_from(owner).map_err(|_| "COMMON alignment owner exceeds u32")?,
                     value: aligned[at].value,
                     guard: guards[&owner],
                 });
             }
         }
         aligners.sort_unstable_by_key(|row| row.owner);
-        let alignment = if selection.alignment == 0 {
-            0
-        } else {
-            aligners.iter().map(|a| a.value).max().unwrap_or(1)
-        };
-        let before = if definers.iter().any(|r| r.kind == 3)
-            && !definers.iter().any(|r| r.kind == 2)
-        {
+        let alignment = if selection.alignment == 0 { 0 } else { aligners.iter().map(|a| a.value).max().unwrap_or(1) };
+        let before = if definers.iter().any(|r| r.kind == 3) && !definers.iter().any(|r| r.kind == 2) {
             match state.resolve_key(name) {
                 Some(Resolved::Defined { rva, out }) => Some(bald_pe_incr_common::Span {
                     rva,
                     output: out,
-                    size: definers
-                        .iter()
-                        .filter(|r| r.kind == 3)
-                        .map(|r| u64::from(r.value))
-                        .max()
-                        .unwrap(),
+                    size: definers.iter().filter(|r| r.kind == 3).map(|r| u64::from(r.value)).max().unwrap(),
                 }),
                 _ => {
                     return Err("COMMON selection does not match its recorded binding class".into());
@@ -314,14 +230,9 @@ pub fn prepare(
                 continue;
             }
             if !matches!(row.kind, 1 | 3) {
-                return Err(
-                    "absolute provider competes with an unchanged section or common".into(),
-                );
+                return Err("absolute provider competes with an unchanged section or common".into());
             }
-            let owner = state
-                .objects
-                .get(row.owner as usize)
-                .ok_or("absolute definer owner is absent")?;
+            let owner = state.objects.get(row.owner as usize).ok_or("absolute definer owner is absent")?;
             if row.guard == owner.invariants {
                 continue;
             }
@@ -344,10 +255,7 @@ pub fn prepare(
             )
             .ok_or("unreadable unchanged absolute owner proof")?;
             if proof.guard != owner.invariants
-                || !proof
-                    .bindings
-                    .iter()
-                    .any(|b| b.key == name && b.value == row.value && b.kind == row.kind)
+                || !proof.bindings.iter().any(|b| b.key == name && b.value == row.value && b.kind == row.kind)
             {
                 return Err("unchanged absolute definer proof is stale".into());
             }
@@ -379,20 +287,13 @@ pub fn prepare(
             return Err("conflicting absolute symbol requires the full diagnostic".into());
         }
         if definers.iter().any(|row| row.kind == 2) {
-            return Err(
-                "mixed strong/absolute/COMMON selection needs its complete placement proof".into(),
-            );
+            return Err("mixed strong/absolute/COMMON selection needs its complete placement proof".into());
         }
         if definers.iter().any(|r| r.kind == 3) {
             if alignment == 0 {
                 return Err("COMMON alignment policy requires the full diagnostic".into());
             }
-            let size = definers
-                .iter()
-                .filter(|r| r.kind == 3)
-                .map(|r| u64::from(r.value))
-                .max()
-                .unwrap();
+            let size = definers.iter().filter(|r| r.kind == 3).map(|r| u64::from(r.value)).max().unwrap();
             let names = spellings.get_or_init(|| {
                 objects
                     .iter()
@@ -407,11 +308,7 @@ pub fn prepare(
             let spelling = names
                 .get(&name)
                 .cloned()
-                .or_else(|| {
-                    session
-                        .retained(key(state.generation, b"spelling", name))
-                        .map(|b| b.to_vec())
-                })
+                .or_else(|| session.retained(key(state.generation, b"spelling", name)).map(|b| b.to_vec()))
                 .ok_or("a selected COMMON has no proven spelling")?;
             if name_key(&spelling) != name {
                 return Err("COMMON spelling identity differs from its binding".into());
@@ -425,32 +322,22 @@ pub fn prepare(
                 before,
             });
         } else {
-            values.push((
-                name,
-                definers
-                    .first()
-                    .map_or(Resolved::Gone, |r| Resolved::Absolute(u64::from(r.value))),
-            ));
+            values.push((name, definers.first().map_or(Resolved::Gone, |r| Resolved::Absolute(u64::from(r.value)))));
             if before.is_some() {
-                common_changes.push(bald_pe_incr_common::Change {
-                    before,
-                    after: None,
-                });
+                common_changes.push(bald_pe_incr_common::Change { before, after: None });
             }
         }
-        rows.push((
-            key(state.generation, b"definers", name),
-            codec::encode_selection(alignment, &definers, &aligners),
-        ));
+        rows.push((key(state.generation, b"definers", name), codec::encode_selection(alignment, &definers, &aligners)));
     }
     // Update only after every owner, competing definition and directive proves.
     for ((owner, object), &digest) in objects.iter().zip(invariants) {
         if changed.contains_key(owner) {
             state.objects[*owner].invariants = digest;
-            state.objects[*owner].has_directives =
-                object.sections.iter().enumerate().any(|(si, h)| {
-                    object.section_name_at(si) == b".drectve" && !object.section_data(h).is_empty()
-                });
+            state.objects[*owner].has_directives = object
+                .sections
+                .iter()
+                .enumerate()
+                .any(|(si, h)| object.section_name_at(si) == b".drectve" && !object.section_data(h).is_empty());
         }
     }
     Ok(Prepared {

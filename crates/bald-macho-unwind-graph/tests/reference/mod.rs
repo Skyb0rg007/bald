@@ -12,32 +12,20 @@ pub fn add_lsda_edges(objects: &[MachoObject], edges: &mut RaggedTable<Vec<AtomI
     use rayon::prelude::*;
     // Each object's edges stay within its own row.
     let rows: Vec<&mut [Vec<AtomId>]> = edges.iter_mut().collect();
-    rows.into_par_iter()
-        .zip(objects)
-        .enumerate()
-        .for_each(|(object_index, (row, object))| {
-            let object_id = ObjectId::from_usize_unchecked(object_index);
-            add_compact_unwind_edges(object, object_id, row);
-            add_eh_frame_edges(object, object_id, row);
-        });
+    rows.into_par_iter().zip(objects).enumerate().for_each(|(object_index, (row, object))| {
+        let object_id = ObjectId::from_usize_unchecked(object_index);
+        add_compact_unwind_edges(object, object_id, row);
+        add_eh_frame_edges(object, object_id, row);
+    });
 }
 
 fn add_compact_unwind_edges(object: &MachoObject, object_id: ObjectId, row: &mut [Vec<AtomId>]) {
-    for section in object
-        .sections
-        .iter()
-        .filter(|section| section.sectname == "__compact_unwind")
-    {
+    for section in object.sections.iter().filter(|section| section.sectname == "__compact_unwind") {
         let record_count = section.size / 32;
         // Without LSDA or personality relocations there are no edges here.
         // Detect that once instead of searching its full relocation list
         // twice per record. Leave single-record sections on the small path.
-        if record_count > 1
-            && !section
-                .relocs
-                .iter()
-                .any(|reloc| matches!(reloc.r_address as u64 % 32, 16 | 24))
-        {
+        if record_count > 1 && !section.relocs.iter().any(|reloc| matches!(reloc.r_address as u64 % 32, 16 | 24)) {
             continue;
         }
         let ordered = ordered_relocations(&section.relocs);
@@ -51,13 +39,7 @@ fn add_compact_unwind_edges(object: &MachoObject, object_id: ObjectId, row: &mut
                 row[function.index()].push(AtomId::new(object_id, lsda));
             }
             let personality = relocation_at(relocs, offset + 16)
-                .filter(|r| {
-                    !r.is_extern()
-                        || object
-                            .symbols
-                            .get(r.symbolnum() as usize)
-                            .is_some_and(|s| !s.is_ext())
-                })
+                .filter(|r| !r.is_extern() || object.symbols.get(r.symbolnum() as usize).is_some_and(|s| !s.is_ext()))
                 .and_then(|reloc| atom(object, reloc));
             if let (Some(function), Some(personality)) = (function, personality) {
                 row[function.index()].push(AtomId::new(object_id, personality));
@@ -67,21 +49,12 @@ fn add_compact_unwind_edges(object: &MachoObject, object_id: ObjectId, row: &mut
 }
 
 fn add_eh_frame_edges(object: &MachoObject, object_id: ObjectId, row: &mut [Vec<AtomId>]) {
-    for section in object
-        .sections
-        .iter()
-        .filter(|section| section.sectname == "__eh_frame")
-    {
+    for section in object.sections.iter().filter(|section| section.sectname == "__eh_frame") {
         index_eh_frame(object, object_id, section, row);
     }
 }
 
-fn index_eh_frame(
-    object: &MachoObject,
-    object_id: ObjectId,
-    section: &MachoSection,
-    row: &mut [Vec<AtomId>],
-) {
+fn index_eh_frame(object: &MachoObject, object_id: ObjectId, section: &MachoSection, row: &mut [Vec<AtomId>]) {
     let bytes = object.section_bytes(section);
     let subtractor = subtractor_type(object);
     let ordered = ordered_relocations(&section.relocs);
@@ -98,10 +71,7 @@ fn index_eh_frame(
             let references = frame_references(object, relocs, subtractor);
             if let Some(&function) = references.first() {
                 for &other in &references[1..] {
-                    if object
-                        .sections
-                        .get(other.index())
-                        .is_some_and(|section| section.sectname == "__gcc_except_tab")
+                    if object.sections.get(other.index()).is_some_and(|section| section.sectname == "__gcc_except_tab")
                     {
                         row[function.index()].push(AtomId::new(object_id, other));
                     }
@@ -111,11 +81,7 @@ fn index_eh_frame(
     }
 }
 
-fn frame_references(
-    object: &MachoObject,
-    relocs: &[RelocationInfo],
-    subtractor: u8,
-) -> Vec<InputSectionId> {
+fn frame_references(object: &MachoObject, relocs: &[RelocationInfo], subtractor: u8) -> Vec<InputSectionId> {
     let mut references: Vec<_> = relocs
         .iter()
         .filter(|reloc| reloc.r_type() != subtractor)
@@ -141,19 +107,14 @@ fn ordered_relocations(relocs: &[RelocationInfo]) -> Cow<'_, [RelocationInfo]> {
 /// Records are contiguous and visited in offset order. Consume each relocation
 /// once rather than searching the entire section again for every record.
 fn take_before<'a>(remaining: &mut &'a [RelocationInfo], end: u64) -> &'a [RelocationInfo] {
-    let count = remaining
-        .iter()
-        .take_while(|reloc| (reloc.r_address as u64) < end)
-        .count();
+    let count = remaining.iter().take_while(|reloc| (reloc.r_address as u64) < end).count();
     let (record, rest) = remaining.split_at(count);
     *remaining = rest;
     record
 }
 
 fn relocation_at(relocs: &[RelocationInfo], address: u64) -> Option<&RelocationInfo> {
-    relocs
-        .iter()
-        .find(|reloc| reloc.r_address as u64 == address)
+    relocs.iter().find(|reloc| reloc.r_address as u64 == address)
 }
 
 fn atom(object: &MachoObject, reloc: &RelocationInfo) -> Option<InputSectionId> {
@@ -171,9 +132,5 @@ fn atom(object: &MachoObject, reloc: &RelocationInfo) -> Option<InputSectionId> 
 
 #[inline]
 pub fn subtractor_type(object: &MachoObject) -> u8 {
-    if object.cputype == CPU_TYPE_X86_64 {
-        X86_64_RELOC_SUBTRACTOR
-    } else {
-        ARM64_RELOC_SUBTRACTOR
-    }
+    if object.cputype == CPU_TYPE_X86_64 { X86_64_RELOC_SUBTRACTOR } else { ARM64_RELOC_SUBTRACTOR }
 }

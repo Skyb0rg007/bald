@@ -31,10 +31,7 @@ fn flavor_flags_respect_the_positional_boundary() {
 #[test]
 fn program_flavor_is_independent_of_positional_arguments() {
     for program in ["/tools/wasm-ld", "bald-wasm", "wasm-ld.exe"] {
-        assert!(is_wasm_invocation(
-            &["--", "native.o"],
-            Some(OsStr::new(program))
-        ));
+        assert!(is_wasm_invocation(&["--", "native.o"], Some(OsStr::new(program))));
     }
     assert!(!is_wasm_invocation(&[], Some(OsStr::new("ld.lld"))));
 }

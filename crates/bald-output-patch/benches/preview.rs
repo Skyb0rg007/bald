@@ -13,9 +13,7 @@ fn image(size: usize) -> Vec<u8> {
     let mut bytes = vec![0x5a; 0x200 + size];
     bytes[..0x200].fill(0);
     bytes[..7].copy_from_slice(&[0x7f, b'E', b'L', b'F', 2, 1, 1]);
-    let mut put = |at, width, value| {
-        bald_test_support_base::bytes::write_word(&mut bytes, at, width, value, false)
-    };
+    let mut put = |at, width, value| bald_test_support_base::bytes::write_word(&mut bytes, at, width, value, false);
     for (at, width, value) in [
         (18, 2, 62),
         (40, 8, 64),
@@ -57,10 +55,7 @@ fn plan(size: usize, windows: Vec<PatchWindow>) -> PatchPlan {
                 out_off: Some(0x200),
                 size: size as u64,
                 src_off: 0,
-                mode: PatchMode::Window {
-                    windows: windows.into(),
-                    zero_to: 0,
-                },
+                mode: PatchMode::Window { windows: windows.into(), zero_to: 0 },
                 sechash_field_off: None,
                 new_sechash: 0,
                 winhash_field_off: None,
@@ -118,10 +113,7 @@ fn main() {
     };
     let size = count.max(65_536) * 16;
     let windows = (0..count)
-        .map(|i| PatchWindow {
-            start: i * 16,
-            end: if case == "covered" { size } else { i * 16 + 8 },
-        })
+        .map(|i| PatchWindow { start: i * 16, end: if case == "covered" { size } else { i * 16 + 8 } })
         .collect();
     let image = image(size);
     let mut plan = plan(size, windows);
@@ -132,10 +124,7 @@ fn main() {
                 out_off: Some(0x200 + i as u64 * 128),
                 size: 128,
                 src_off: i * 128,
-                mode: PatchMode::Window {
-                    windows: Vec::new().into(),
-                    zero_to: 0,
-                },
+                mode: PatchMode::Window { windows: Vec::new().into(), zero_to: 0 },
                 sechash_field_off: None,
                 new_sechash: 0,
                 winhash_field_off: None,
@@ -144,12 +133,7 @@ fn main() {
             .collect();
     }
     let queries = queries(case, count, size);
-    let preview = Preview::for_reads(
-        &image,
-        &plan,
-        if case == "linear" { 1 } else { queries.len() },
-    )
-    .unwrap();
+    let preview = Preview::for_reads(&image, &plan, if case == "linear" { 1 } else { queries.len() }).unwrap();
     let mut elapsed = Duration::ZERO;
     let mut fingerprint = 0u64;
     for _ in 0..iterations {
@@ -159,9 +143,8 @@ fn main() {
             outputs.push(preview.read(black_box(query.clone())).unwrap());
         }
         elapsed += start.elapsed();
-        fingerprint = outputs.iter().flatten().fold(0u64, |h, &b| {
-            h.wrapping_mul(0x100000001b3).wrapping_add(u64::from(b))
-        });
+        fingerprint =
+            outputs.iter().flatten().fold(0u64, |h, &b| h.wrapping_mul(0x100000001b3).wrapping_add(u64::from(b)));
         black_box(outputs);
     }
     println!(

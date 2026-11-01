@@ -10,11 +10,7 @@ pub struct ArgumentIdentity {
 
 impl ArgumentIdentity {
     pub fn new(args_hash: u64, rename_args_hash: u64, churn_args_hash: u64) -> Self {
-        Self {
-            args_hash,
-            rename_args_hash,
-            churn_args_hash,
-        }
+        Self { args_hash, rename_args_hash, churn_args_hash }
     }
 
     pub fn args_hash(self) -> u64 {
@@ -63,10 +59,9 @@ impl fmt::Display for CacheInvariantError {
             Self::DuplicateOutputMetadata(kind) => {
                 write!(f, "cache {kind} metadata was published twice")
             }
-            Self::UnknownRecord { index, registered } => write!(
-                f,
-                "cache record ID {index} was never registered ({registered} records exist)"
-            ),
+            Self::UnknownRecord { index, registered } => {
+                write!(f, "cache record ID {index} was never registered ({registered} records exist)")
+            }
             Self::DuplicateCodeRoot => f.write_str("cache code root was published twice"),
             Self::RecordingAlreadyFinished => f.write_str("cache recording was already finished"),
         }
@@ -90,11 +85,7 @@ pub struct BuildIdRecord {
 
 impl BuildIdRecord {
     pub fn new(descriptor_offset: u64, descriptor_len: u32, kind: BuildIdKind) -> Self {
-        Self {
-            descriptor_offset,
-            descriptor_len,
-            kind,
-        }
+        Self { descriptor_offset, descriptor_len, kind }
     }
 
     pub fn descriptor_offset(self) -> u64 {

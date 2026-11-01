@@ -49,19 +49,11 @@ pub fn read(s: &mut Reader<'_>) -> Result<Vec<GlobalRef>> {
             }
             0xfb => {
                 let op = s.u32()?;
-                ensure!(
-                    matches!(op, 0 | 1 | 6 | 7 | 8 | 26 | 27 | 28),
-                    "unsupported GC constant instruction {op}"
-                );
+                ensure!(matches!(op, 0 | 1 | 6 | 7 | 8 | 26 | 27 | 28), "unsupported GC constant instruction {op}");
                 if matches!(op, 0 | 1 | 6 | 7 | 8) {
                     let operand = s.pos;
                     let index = s.u32()?;
-                    references.push(GlobalRef {
-                        start: operand - start,
-                        end: s.pos - start,
-                        kind: 6,
-                        index,
-                    });
+                    references.push(GlobalRef { start: operand - start, end: s.pos - start, kind: 6, index });
                     if op == 8 {
                         s.u32()?;
                     }

@@ -10,9 +10,7 @@ fn definition_roots_preserve_delimiters_and_distinguish_forwarders() {
         ("\"a,b\"=other.foo", None),
         ("foo=bar @7", Some(b"bar".as_slice())),
     ] {
-        let definition =
-            parse_module_definition("roots.def", format!("EXPORTS\n{entry}\n").as_bytes(), false)
-                .unwrap();
+        let definition = parse_module_definition("roots.def", format!("EXPORTS\n{entry}\n").as_bytes(), false).unwrap();
         assert_eq!(explicit_local_export_target(&definition.exports[0]), target);
     }
 }

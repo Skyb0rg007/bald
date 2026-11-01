@@ -2,9 +2,7 @@
 use bald_elf_hash::{GnuHashShape, elf_hash_cstr, gnu_hash_cstr};
 use bald_input_types::{DynamicSymbolId, GlobalId};
 use bald_layout_dyn_gnu_order::{DynsymTables, order};
-use bald_layout_types::{
-    CopyAlias, CopyRelocationId, DynStringOffset, DynamicSymbolHash, DynsymMap,
-};
+use bald_layout_types::{CopyAlias, CopyRelocationId, DynStringOffset, DynamicSymbolHash, DynsymMap};
 use std::{
     hint::black_box,
     time::{Duration, Instant},
@@ -51,10 +49,7 @@ fn main() {
     let shape = parts.get(3).copied().unwrap_or("plain");
     let capture = args.iter().any(|v| v == "--capture");
     let iterations: usize = args.get(2).map(|v| v.parse().unwrap()).unwrap_or(100);
-    let pool = rayon::ThreadPoolBuilder::new()
-        .num_threads(threads)
-        .build()
-        .unwrap();
+    let pool = rayon::ThreadPoolBuilder::new().num_threads(threads).build().unwrap();
     pool.install(|| {
         let prefix = if shape == "prefix" || shape == "mixed" { count / 2 + 3 } else { 0 };
         let aliases_count = if shape == "aliases" || shape == "mixed" { count.min(3) } else { 0 };

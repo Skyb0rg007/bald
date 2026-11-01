@@ -8,17 +8,11 @@ use rustc_hash::FxHashSet;
 /// each cell must survive a patch: all of that owner's references are relocated.
 pub fn record(link: &IncrementalSource<'_>) -> Option<LocalSlots> {
     let mut slots = LocalSlots::default();
-    for (entries, name) in [
-        (&link.imports.local_got_symbol, "__got"),
-        (&link.imports.tlv_symbol, "__thread_ptrs"),
-    ] {
+    for (entries, name) in [(&link.imports.local_got_symbol, "__got"), (&link.imports.tlv_symbol, "__thread_ptrs")] {
         if entries.is_empty() {
             continue;
         }
-        let section = link
-            .sections
-            .iter()
-            .find(|section| section.sectname == name)?;
+        let section = link.sections.iter().find(|section| section.sectname == name)?;
         let mut owners = vec![u32::MAX; usize::try_from(section.size / 8).ok()?];
         for (&id, &address) in entries {
             let offset = address.checked_sub(section.addr)?;
@@ -34,10 +28,7 @@ pub fn record(link: &IncrementalSource<'_>) -> Option<LocalSlots> {
         }
         for (index, object) in owners.into_iter().enumerate() {
             if object != u32::MAX {
-                slots.push(LocalSlot {
-                    object,
-                    slot: section.addr + index as u64 * 8,
-                });
+                slots.push(LocalSlot { object, slot: section.addr + index as u64 * 8 });
             }
         }
     }
@@ -86,11 +77,7 @@ pub fn objc(
         });
         string += (link.names.get(name).len() - b"_objc_msgSend$".len() + 1) as u64;
     }
-    bald_macho_incr_slots_state::objc_slots::Slots {
-        slots: result,
-        base,
-        stride: width,
-    }
+    bald_macho_incr_slots_state::objc_slots::Slots { slots: result, base, stride: width }
 }
 /// Selector stubs have one strong underlying runtime import per source object.
 pub fn objc_references(refs: &mut Vec<String>, weak: &mut Vec<String>, has_selectors: bool) {
@@ -118,25 +105,16 @@ pub fn selectors(
     };
     let mut values = Vec::new();
     for (ai, section) in object.sections.iter().enumerate() {
-        if placements
-            .get(bald_macho_ids::AtomId::from_indices_unchecked(oi, ai))
-            .is_none()
-        {
+        if placements.get(bald_macho_ids::AtomId::from_indices_unchecked(oi, ai)).is_none() {
             continue;
         }
         for r in &section.relocs {
             if !r.is_extern()
-                || !matches!(
-                    bald_macho_core::import_ref_kind(arch, r.r_type()),
-                    Some(bald_macho_core::ImportRef::Call)
-                )
+                || !matches!(bald_macho_core::import_ref_kind(arch, r.r_type()), Some(bald_macho_core::ImportRef::Call))
             {
                 continue;
             }
-            let name = names.get(bald_macho_ids::InputSymbolId::from_indices_unchecked(
-                oi,
-                r.symbolnum() as usize,
-            ));
+            let name = names.get(bald_macho_ids::InputSymbolId::from_indices_unchecked(oi, r.symbolnum() as usize));
             if let Some(&stub) = slots.get(&name) {
                 values.push(stub);
             }
@@ -161,15 +139,8 @@ pub fn imports(
         .collect();
     // Sort compact identities and strings before constructing the larger
     // records. Moving every record during sorting penalizes dense slot tables.
-    let mut names: Vec<_> = names
-        .into_iter()
-        .map(|name| {
-            (
-                name,
-                String::from_utf8_lossy(link.names.get(name)).into_owned(),
-            )
-        })
-        .collect();
+    let mut names: Vec<_> =
+        names.into_iter().map(|name| (name, String::from_utf8_lossy(link.names.get(name)).into_owned())).collect();
     names.sort_unstable_by(|left, right| left.1.cmp(&right.1));
     names
         .into_iter()

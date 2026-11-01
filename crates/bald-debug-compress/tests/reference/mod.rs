@@ -12,12 +12,7 @@ pub fn zlib(data: &[u8], level: u8) -> Vec<u8> {
     let pieces: Vec<(Vec<u8>, u32)> = shards
         .par_iter()
         .enumerate()
-        .map(|(i, shard)| {
-            (
-                raw_deflate(shard, level, i == last),
-                adler2::adler32_slice(shard),
-            )
-        })
+        .map(|(i, shard)| (raw_deflate(shard, level, i == last), adler2::adler32_slice(shard)))
         .collect();
     let mut out = Vec::with_capacity(pieces.iter().map(|(p, _)| p.len()).sum::<usize>() + 6);
     out.extend_from_slice(&zlib_header(level));
@@ -35,11 +30,8 @@ pub fn zlib(data: &[u8], level: u8) -> Vec<u8> {
 
 /// A zstd stream of `data`: one frame per shard, at ruzstd's fastest level.
 pub fn zstd(data: &[u8]) -> Vec<u8> {
-    let frames: Vec<Vec<u8>> = if data.is_empty() {
-        vec![compress_frame(data)]
-    } else {
-        data.par_chunks(SHARD).map(compress_frame).collect()
-    };
+    let frames: Vec<Vec<u8>> =
+        if data.is_empty() { vec![compress_frame(data)] } else { data.par_chunks(SHARD).map(compress_frame).collect() };
     frames.concat()
 }
 
@@ -58,11 +50,7 @@ fn raw_deflate(shard: &[u8], level: u8, finish: bool) -> Vec<u8> {
 fn raw_deflate_into(shard: &[u8], level: u8, finish: bool, out: &mut Vec<u8>) {
     let flags = create_comp_flags_from_zip_params(level.into(), -15, 0);
     let mut compressor = CompressorOxide::new(flags);
-    let flush = if finish {
-        TDEFLFlush::Finish
-    } else {
-        TDEFLFlush::Sync
-    };
+    let flush = if finish { TDEFLFlush::Finish } else { TDEFLFlush::Sync };
     let (status, consumed) = compress_to_output(&mut compressor, shard, flush, |bytes| {
         out.extend_from_slice(bytes);
         true

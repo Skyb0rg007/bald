@@ -21,13 +21,8 @@ fn retained_seeded_pools_release_their_storage_and_never_register_the_host() {
         let storage = LinkStorage::new();
         storage.retain(Released(released.clone()));
         let seed = CompactArenaSeed::reserve(storage.clone(), 2).unwrap();
-        let pool = build_seeded(
-            rayon::ThreadPoolBuilder::new().num_threads(2),
-            Some(seed),
-            true,
-            StartupWait::Backoff,
-        )
-        .unwrap();
+        let pool = build_seeded(rayon::ThreadPoolBuilder::new().num_threads(2), Some(seed), true, StartupWait::Backoff)
+            .unwrap();
         let pool = storage.retain(pool);
         pool.broadcast(|_| assert!(bald_execution::embedded()));
         assert_eq!(rayon::current_thread_index(), caller);
@@ -53,10 +48,7 @@ fn automatic_routes_and_output_placement_preserve_host_affinity() {
     use bald_pool_topology::TopologySnapshot;
     fn affinity() -> libc::cpu_set_t {
         let mut mask = unsafe { std::mem::zeroed() };
-        assert_eq!(
-            unsafe { libc::sched_getaffinity(0, std::mem::size_of_val(&mask), &mut mask) },
-            0
-        );
+        assert_eq!(unsafe { libc::sched_getaffinity(0, std::mem::size_of_val(&mask), &mut mask) }, 0);
         mask
     }
     std::thread::spawn(|| {
@@ -73,9 +65,7 @@ fn automatic_routes_and_output_placement_preserve_host_affinity() {
         }
         let after = affinity();
         for cpu in 0..libc::CPU_SETSIZE as usize {
-            assert_eq!(unsafe { libc::CPU_ISSET(cpu, &before) }, unsafe {
-                libc::CPU_ISSET(cpu, &after)
-            });
+            assert_eq!(unsafe { libc::CPU_ISSET(cpu, &before) }, unsafe { libc::CPU_ISSET(cpu, &after) });
         }
     })
     .join()

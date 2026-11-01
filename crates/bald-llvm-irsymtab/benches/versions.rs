@@ -25,23 +25,14 @@ fn main() {
         let mut bytes = b"!<arch>\n".to_vec();
         let bitcode = identified();
         for i in 0..1024 {
-            let body: &[u8] =
-                if case == "archive-bitcode" || (case == "archive-mixed" && i % 16 == 0) {
-                    &bitcode
-                } else {
-                    b"\x7fELF\0native"
-                };
+            let body: &[u8] = if case == "archive-bitcode" || (case == "archive-mixed" && i % 16 == 0) {
+                &bitcode
+            } else {
+                b"\x7fELF\0native"
+            };
             bytes.extend_from_slice(
-                format!(
-                    "{:<16}{:<12}{:<6}{:<6}{:<8}{:<10}`\n",
-                    format!("m{i:06}.o/"),
-                    0,
-                    0,
-                    0,
-                    644,
-                    body.len()
-                )
-                .as_bytes(),
+                format!("{:<16}{:<12}{:<6}{:<6}{:<8}{:<10}`\n", format!("m{i:06}.o/"), 0, 0, 0, 644, body.len())
+                    .as_bytes(),
             );
             bytes.extend_from_slice(body);
             if body.len() % 2 == 1 {
@@ -68,20 +59,12 @@ fn main() {
         }
     };
     let run = || {
-        if archive {
-            archive_producer_major(black_box(&bytes))
-        } else {
-            producer_major(black_box(&bytes))
-        }
+        if archive { archive_producer_major(black_box(&bytes)) } else { producer_major(black_box(&bytes)) }
     };
     let fingerprint = run().map_or(0, |v| u64::from(v) * 2 + 1);
     let start = Instant::now();
     for _ in 0..iterations {
         black_box(run());
     }
-    println!(
-        "{{\"ns\":{},\"bytes\":{},\"fingerprint\":{fingerprint}}}",
-        start.elapsed().as_nanos(),
-        bytes.len()
-    );
+    println!("{{\"ns\":{},\"bytes\":{},\"fingerprint\":{fingerprint}}}", start.elapsed().as_nanos(), bytes.len());
 }

@@ -18,12 +18,7 @@ pub fn load_addresses(
     page: u64,
     arch: Arch,
 ) -> Result<Vec<Option<u64>>> {
-    if sc.lld
-        || !sc
-            .phdrs()
-            .iter()
-            .any(|decl| decl.p_type == PT_LOAD && decl.at.is_some())
-    {
+    if sc.lld || !sc.phdrs().iter().any(|decl| decl.p_type == PT_LOAD && decl.at.is_some()) {
         return Ok(Vec::new());
     }
     let placed = vec![true; outputs.len()];
@@ -68,9 +63,7 @@ pub fn load_addresses(
                         Some(sc),
                         None,
                     )
-                    .map_err(|error| {
-                        bald_error::implementation::message(format!("PHDRS AT: {error}"))
-                    })
+                    .map_err(|error| bald_error::implementation::message(format!("PHDRS AT: {error}")))
                 })
                 .transpose()
         })

@@ -173,17 +173,12 @@ pub enum Hook {
     NoteRelroEnd,
     NoteDataSegment,
     NoteAssert,
-NoteHeadersRead,
+    NoteHeadersRead,
 }
 
 impl Hook {
-    pub const ALL: [Self; 5] = [
-        Self::EffectCheckpoint,
-        Self::NoteRelroEnd,
-        Self::NoteDataSegment,
-        Self::NoteAssert,
-        Self::NoteHeadersRead,
-    ];
+    pub const ALL: [Self; 5] =
+        [Self::EffectCheckpoint, Self::NoteRelroEnd, Self::NoteDataSegment, Self::NoteAssert, Self::NoteHeadersRead];
 
     pub const fn member(self) -> &'static str {
         match self {
@@ -198,12 +193,7 @@ impl Hook {
 
 /// Call `query` on `env` and encode its answer; `None` when an argument the
 /// query needs is missing or the answer cannot be encoded.
-pub fn observe(
-    env: &dyn Env,
-    query: Query,
-    name: Option<&[u8]>,
-    section: Option<&SectionRef>,
-) -> Option<Value> {
+pub fn observe(env: &dyn Env, query: Query, name: Option<&[u8]>, section: Option<&SectionRef>) -> Option<Value> {
     let value = match query {
         Query::Dot => serde_json::to_value(env.dot()),
         Query::Symbol => serde_json::to_value(env.symbol(name?)),
@@ -224,9 +214,7 @@ pub fn observe(
         Query::HeadersSize => serde_json::to_value(env.headers_size()),
         Query::MaxPageSize => serde_json::to_value(env.max_page_size()),
         Query::CommonPageSize => serde_json::to_value(env.common_page_size()),
-        Query::SegmentStart => {
-            serde_json::to_value(env.segment_start(std::str::from_utf8(name?).ok()?))
-        }
+        Query::SegmentStart => serde_json::to_value(env.segment_start(std::str::from_utf8(name?).ok()?)),
         Query::SectionAlign => serde_json::to_value(env.section_align(name?)),
         Query::RelroEnabled => serde_json::to_value(env.relro_enabled()),
         Query::Lld => serde_json::to_value(env.lld()),

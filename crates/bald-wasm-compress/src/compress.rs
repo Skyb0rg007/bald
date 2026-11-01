@@ -23,9 +23,7 @@ fn address(start: u32, removed: &[(usize, i64)], addend: i64) -> Result<u64> {
         let end = removed.partition_point(|&(end, _)| end <= addend as usize);
         end.checked_sub(1).map_or(0, |i| removed[i].1)
     };
-    (i128::from(start) + i128::from(addend) - removed as i128)
-        .try_into()
-        .context("function offset relocation overflow")
+    (i128::from(start) + i128::from(addend) - removed as i128).try_into().context("function offset relocation overflow")
 }
 
 #[cfg(test)]
@@ -50,30 +48,18 @@ pub fn rewrite(
     edits: Vec<Edit>,
     compress: bool,
 ) -> Result<(Vec<u8>, Location)> {
-    let mut edits: Vec<_> = edits
-        .into_iter()
-        .map(|(start, end, bytes)| (start, end, Encoding::Bytes(bytes)))
-        .collect();
+    let mut edits: Vec<_> = edits.into_iter().map(|(start, end, bytes)| (start, end, Encoding::Bytes(bytes))).collect();
     for r in relocs.into_iter().filter(|_| compress) {
         if matches!(r.width(), 4 | 8) {
             continue;
         }
-        let end = r
-            .offset
-            .checked_add(r.width())
-            .context("invalid compression relocation range")?;
-        let input = bytes
-            .get(r.offset..end)
-            .context("invalid compression relocation range")?;
+        let end = r.offset.checked_add(r.width()).context("invalid compression relocation range")?;
+        let input = bytes.get(r.offset..end).context("invalid compression relocation range")?;
         let mut reader = Reader::new(input);
         let encoded = if r.width() != 10 && !r.signed() {
             Encoding::U32(reader.u32()?)
         } else if r.width() == 10 {
-            if r.signed() {
-                Encoding::Signed(reader.i64()?)
-            } else {
-                Encoding::U64(reader.u64()?)
-            }
+            if r.signed() { Encoding::Signed(reader.i64()?) } else { Encoding::U64(reader.u64()?) }
         } else {
             Encoding::Signed(i64::from(reader.i32()?))
         };
@@ -85,10 +71,7 @@ pub fn rewrite(
     let mut removed = Vec::with_capacity(edits.len());
     let mut previous = 0;
     for (start, end, encoded) in edits {
-        ensure!(
-            start >= previous && end >= start && end <= bytes.len(),
-            "invalid compression relocation range"
-        );
+        ensure!(start >= previous && end >= start && end <= bytes.len(), "invalid compression relocation range");
         out.extend_from_slice(&bytes[previous..start]);
         match encoded {
             Encoding::U32(value) => {
@@ -103,25 +86,14 @@ pub fn rewrite(
         removed.push((previous, previous as i64 - out.len() as i64));
     }
     out.extend_from_slice(&bytes[previous..]);
-    Ok((
-        out,
-        Location {
-            start: 0,
-            removed: removed.into_boxed_slice(),
-        },
-    ))
+    Ok((out, Location { start: 0, removed: removed.into_boxed_slice() }))
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
     fn reloc(kind: u8, offset: usize) -> Reloc {
-        Reloc {
-            kind,
-            offset,
-            index: 0,
-            addend: 0,
-        }
+        Reloc { kind, offset, index: 0, addend: 0 }
     }
     #[test]
     fn growth_and_compression_share_original_coordinates() {
@@ -142,9 +114,7 @@ mod tests {
     }
     #[test]
     fn signed_unsigned_and_unsorted_offsets() {
-        let bytes = [
-            0x41, 0xff, 0xff, 0xff, 0xff, 0x7f, 0x10, 0x80, 0x81, 0x80, 0x80, 0, 0x0b,
-        ];
+        let bytes = [0x41, 0xff, 0xff, 0xff, 0xff, 0x7f, 0x10, 0x80, 0x81, 0x80, 0x80, 0, 0x0b];
         let (out, mut location) = body(&bytes, &[reloc(0, 7), reloc(4, 1)]).unwrap();
         assert_eq!(out, [0x41, 0x7f, 0x10, 0x80, 1, 0x0b]);
         location.start = 10;
@@ -154,12 +124,7 @@ mod tests {
     }
     #[test]
     fn compresses_memory64_operands_without_losing_high_bits() {
-        for (kind, value) in [
-            (14, u64::MAX),
-            (15, 1u64 << 32),
-            (15, 1u64 << 63),
-            (25, 128),
-        ] {
+        for (kind, value) in [(14, u64::MAX), (15, 1u64 << 32), (15, 1u64 << 63), (25, 128)] {
             let mut bytes = vec![0x42];
             for i in 0..10 {
                 bytes.push(((value >> (i * 7)) & 127) as u8 | if i < 9 { 128 } else { 0 });
@@ -170,34 +135,17 @@ mod tests {
             bytes.push(0x0b);
             let (out, location) = body(&bytes, &[reloc(kind, 1)]).unwrap();
             let mut reader = Reader::new(&out[1..out.len() - 1]);
-            let actual = if reloc(kind, 1).signed() {
-                reader.i64().unwrap() as u64
-            } else {
-                reader.u64().unwrap()
-            };
+            let actual = if reloc(kind, 1).signed() { reader.i64().unwrap() as u64 } else { reader.u64().unwrap() };
             assert_eq!(actual, value);
             assert_eq!(location.address(12).unwrap(), out.len() as u64);
         }
     }
     #[test]
     fn compressed_u32_operands_preserve_width_boundaries_and_offsets() {
-        for value in [
-            0,
-            1,
-            127,
-            128,
-            16383,
-            16384,
-            (1 << 21) - 1,
-            1 << 21,
-            (1 << 28) - 1,
-            1 << 28,
-            u32::MAX,
-        ] {
+        for value in [0, 1, 127, 128, 16383, 16384, (1 << 21) - 1, 1 << 21, (1 << 28) - 1, 1 << 28, u32::MAX] {
             let mut input = vec![0x10];
             for group in 0..5 {
-                input
-                    .push(((value >> (group * 7)) & 0x7f) as u8 | if group < 4 { 0x80 } else { 0 });
+                input.push(((value >> (group * 7)) & 0x7f) as u8 | if group < 4 { 0x80 } else { 0 });
             }
             input.push(0x0b);
             let (output, location) = body(&input, &[reloc(0, 1)]).unwrap();

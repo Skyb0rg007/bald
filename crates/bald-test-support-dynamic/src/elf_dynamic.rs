@@ -5,13 +5,7 @@ use crate::elf_core::{TestDir, output_ok};
 use crate::elf_libc::bald_as_ld;
 
 /// Build a shared library with bald (via gcc -B), returning its path.
-pub fn bald_shared_lib(
-    t: &TestDir,
-    name: &str,
-    src_name: &str,
-    source: &str,
-    extra: &[&str],
-) -> PathBuf {
+pub fn bald_shared_lib(t: &TestDir, name: &str, src_name: &str, source: &str, extra: &[&str]) -> PathBuf {
     let libsrc = t.path(src_name);
     std::fs::write(&libsrc, source).unwrap();
     let so = t.path(name);
@@ -49,13 +43,7 @@ int read_tunable(void) { return tunable; }      /* intra-library data ref */
     let presrc = t.path("pre.c");
     std::fs::write(&presrc, "int hook(void) { return 5; }\nint tunable = 20;\n").unwrap();
     let pre = t.path("libpre.so");
-    output_ok(
-        Command::new("gcc")
-            .args(["-shared", "-fpic", "-o"])
-            .arg(&pre)
-            .arg(&presrc),
-        "gcc -shared",
-    );
+    output_ok(Command::new("gcc").args(["-shared", "-fpic", "-o"]).arg(&pre).arg(&presrc), "gcc -shared");
 
     let mainsrc = t.path("main.c");
     std::fs::write(
@@ -65,28 +53,11 @@ int read_tunable(void) { return tunable; }      /* intra-library data ref */
     .unwrap();
     let dir = t.dir.path().to_str().unwrap().to_string();
     let exe = t.path("m.out");
-    output_ok(
-        Command::new("gcc")
-            .arg("-o")
-            .arg(&exe)
-            .arg(&mainsrc)
-            .args(["-L", &dir, "-lhooked"]),
-        "gcc",
-    );
+    output_ok(Command::new("gcc").arg("-o").arg(&exe).arg(&mainsrc).args(["-L", &dir, "-lhooked"]), "gcc");
 
-    let plain = Command::new(&exe)
-        .env("LD_LIBRARY_PATH", &dir)
-        .output()
-        .unwrap();
-    let preloaded = Command::new(&exe)
-        .env("LD_LIBRARY_PATH", &dir)
-        .env("LD_PRELOAD", &pre)
-        .output()
-        .unwrap();
-    (
-        plain.status.code().unwrap(),
-        preloaded.status.code().unwrap(),
-    )
+    let plain = Command::new(&exe).env("LD_LIBRARY_PATH", &dir).output().unwrap();
+    let preloaded = Command::new(&exe).env("LD_LIBRARY_PATH", &dir).env("LD_PRELOAD", &pre).output().unwrap();
+    (plain.status.code().unwrap(), preloaded.status.code().unwrap())
 }
 
 /// Query clang's own gold plugin so extracted SDKs exercise raw-bitcode LTO.
@@ -94,9 +65,7 @@ pub fn clang_llvmgold_available() -> bool {
     Command::new("clang")
         .arg("-print-file-name=LLVMgold.so")
         .output()
-        .is_ok_and(|out| {
-            out.status.success() && Path::new(String::from_utf8_lossy(&out.stdout).trim()).is_file()
-        })
+        .is_ok_and(|out| out.status.success() && Path::new(String::from_utf8_lossy(&out.stdout).trim()).is_file())
 }
 
 /// First path matching a single `*` glob in the parent directory, if any.

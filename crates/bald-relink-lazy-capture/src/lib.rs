@@ -54,29 +54,17 @@ fn record<'a>(capture: &Capture<'a>, files: &[FileRef<'a>], layout: &Layout<'a>,
                         | bald_elf_types::SHF_COMPRESSED)
                     != 0
                 || source.size() == 0
-                || layout
-                    .relocations
-                    .deletions
-                    .total(InputSectionId::from_usize_unchecked(index, section))
-                    != 0
+                || layout.relocations.deletions.total(InputSectionId::from_usize_unchecked(index, section)) != 0
             {
                 continue;
             }
             let out = &layout.sections.outsecs[output];
             if let Some(offset) = out.offset.get().checked_add(p.offset) {
-                jobs.push(SectionCopyRecord::new(
-                    SectionId::from_usize_unchecked(section),
-                    offset,
-                    source.size(),
-                ));
+                jobs.push(SectionCopyRecord::new(SectionId::from_usize_unchecked(section), offset, source.size()));
             }
         }
         if !jobs.is_empty() {
-            capture.record(Pending {
-                path: object.name,
-                data: object.data,
-                jobs,
-            });
+            capture.record(Pending { path: object.name, data: object.data, jobs });
         }
     }
 }

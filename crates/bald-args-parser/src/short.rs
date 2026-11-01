@@ -2,10 +2,8 @@
 use anyhow::{Result, bail};
 
 pub(super) fn expand(arg: &str) -> Result<Option<Vec<&'static str>>> {
-    const FLAGS: &[&str] = &[
-        "-d", "-E", "-g", "-i", "-M", "-n", "-N", "-q", "-r", "-s", "-S", "-t", "-v", "-V", "-x",
-        "-X", "-(", "-)",
-    ];
+    const FLAGS: &[&str] =
+        &["-d", "-E", "-g", "-i", "-M", "-n", "-N", "-q", "-r", "-s", "-S", "-t", "-v", "-V", "-x", "-X", "-(", "-)"];
     let bytes = arg.as_bytes();
     if bytes.len() <= 2
         || bytes[0] != b'-'

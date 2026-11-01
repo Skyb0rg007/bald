@@ -37,10 +37,7 @@ fn truncation_and_mutation_are_checked() {
 fn scalar_encodings_and_top_level_abbreviations() {
     let mut cursor = cursor(&[0, 26, 52, 62, 63]);
     for expected in b"aA0._" {
-        assert_eq!(
-            scalar(&mut cursor, Op::Char6).unwrap(),
-            u64::from(*expected)
-        );
+        assert_eq!(scalar(&mut cursor, Op::Char6).unwrap(), u64::from(*expected));
         cursor.bits(2).unwrap();
     }
 }
@@ -74,10 +71,7 @@ fn zero_width_vbr_and_wide_fixed_operands() {
     let ops = abbreviation(&mut cursor(&writer.bytes)).unwrap();
     assert!(matches!(ops.as_slice(), [Op::Literal(0)]));
     let bytes = u64::MAX.to_le_bytes();
-    assert_eq!(
-        scalar(&mut cursor(&bytes), Op::Fixed(64)).unwrap(),
-        u64::MAX
-    );
+    assert_eq!(scalar(&mut cursor(&bytes), Op::Fixed(64)).unwrap(), u64::MAX);
 }
 
 #[test]
@@ -120,9 +114,7 @@ fn byte_reads_match_bit_recurrence_and_error_positions() {
                         Err("truncated bitstream")
                     } else {
                         Ok((0..width).fold(0u64, |value, bit| {
-                            value
-                                | (u64::from((bytes[(start + bit) / 8] >> ((start + bit) % 8)) & 1)
-                                    << bit)
+                            value | (u64::from((bytes[(start + bit) / 8] >> ((start + bit) % 8)) & 1) << bit)
                         }))
                     };
                     assert_eq!(
@@ -130,26 +122,13 @@ fn byte_reads_match_bit_recurrence_and_error_positions() {
                         expected.map_err(str::to_owned),
                         "{align} {len} {start} {width}"
                     );
-                    assert_eq!(
-                        cursor.bit,
-                        if expected.is_ok() {
-                            start + width
-                        } else {
-                            start
-                        }
-                    );
+                    assert_eq!(cursor.bit, if expected.is_ok() { start + width } else { start });
                 }
             }
         }
     }
-    let mut cursor = Cursor {
-        bytes: &storage,
-        bit: usize::MAX,
-    };
-    assert_eq!(
-        cursor.bits(1).unwrap_err().to_string(),
-        "bitstream offset overflow"
-    );
+    let mut cursor = Cursor { bytes: &storage, bit: usize::MAX };
+    assert_eq!(cursor.bits(1).unwrap_err().to_string(), "bitstream offset overflow");
     assert_eq!(cursor.bit, usize::MAX);
 }
 
@@ -189,10 +168,7 @@ fn identification_preserves_low_bytes_of_wide_operands() {
         records.end();
         let mut file = Writer::bitcode();
         file.block(13, &records.bytes);
-        assert_eq!(
-            identification(&file.bytes).unwrap(),
-            Some(vec![0, 255, 0, 255, 255])
-        );
+        assert_eq!(identification(&file.bytes).unwrap(), Some(vec![0, 255, 0, 255, 255]));
     }
 }
 
@@ -209,10 +185,7 @@ fn module_triple_without_a_serialized_symbol_table() {
     module.end();
     let mut file = Writer::bitcode();
     file.block(8, &module.bytes);
-    assert_eq!(
-        module_triple(&file.bytes).unwrap().as_deref(),
-        Some(expected.as_slice())
-    );
+    assert_eq!(module_triple(&file.bytes).unwrap().as_deref(), Some(expected.as_slice()));
     for end in 0..file.bytes.len() {
         let _ = module_triple(&file.bytes[..end]);
     }

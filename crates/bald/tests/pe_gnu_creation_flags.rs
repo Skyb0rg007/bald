@@ -21,10 +21,7 @@ fn section_creation_and_known_names() {
     if !tools() {
         return;
     }
-    for (target, emulation) in [
-        ("x86_64-windows-gnu", "i386pep"),
-        ("i686-windows-gnu", "i386pe"),
-    ] {
+    for (target, emulation) in [("x86_64-windows-gnu", "i386pep"), ("i686-windows-gnu", "i386pe")] {
         check_creation(target, emulation);
     }
 }
@@ -42,16 +39,10 @@ fn check_creation(target: &str, emulation: &str) {
         ("label = .; *(.rsec) LONG(5)", 0x40000040),
         (". = . + 16;", 0xc0000080),
     ] {
-        std::fs::write(
-            t.path("script.ld"),
-            format!("SECTIONS {{ .text : {{ *(.text) }} .tab : {{ {body} }} }}"),
-        )
-        .unwrap();
+        std::fs::write(t.path("script.ld"), format!("SECTIONS {{ .text : {{ *(.text) }} .tab : {{ {body} }} }}"))
+            .unwrap();
         let exe = t.path("image.exe");
-        run(bald("entry", &exe)
-            .args(["-m", emulation, "-T"])
-            .arg(t.path("script.ld"))
-            .arg(&obj));
+        run(bald("entry", &exe).args(["-m", emulation, "-T"]).arg(t.path("script.ld")).arg(&obj));
         assert_eq!(flags(&exe, b".tab"), expected, "{body}");
     }
     for (name, input, expected) in [
@@ -69,26 +60,19 @@ fn check_creation(target: &str, emulation: &str) {
         (".reloc", ".wsec", 0x42000040),
         (".data", ".rsec", 0xc0000040),
     ] {
-        let entry = if name == ".text" {
-            ""
-        } else {
-            ".text : { *(.text) }"
-        };
+        let entry = if name == ".text" { "" } else { ".text : { *(.text) }" };
         let text_input = if name == ".text" { "*(.text)" } else { "" };
-        std::fs::write(
-            t.path("script.ld"),
-            format!("SECTIONS {{ {entry} {name} : {{ {text_input} *({input}) }} }}"),
-        )
-        .unwrap();
+        std::fs::write(t.path("script.ld"), format!("SECTIONS {{ {entry} {name} : {{ {text_input} *({input}) }} }}"))
+            .unwrap();
         let exe = t.path("image.exe");
-        run(bald("entry", &exe)
-            .args(["-m", emulation, "-T"])
-            .arg(t.path("script.ld"))
-            .arg(&obj));
+        run(bald("entry", &exe).args(["-m", emulation, "-T"]).arg(t.path("script.ld")).arg(&obj));
         assert_eq!(flags(&exe, name.as_bytes()), expected, "{name}");
     }
-    let builtin = t.assemble("builtin", target,
-        ".text\n.globl entry\nentry: ret\n.section .text$w,\"dw\"\n.long 1\n.section .rdata$w,\"dw\"\n.long 2\n");
+    let builtin = t.assemble(
+        "builtin",
+        target,
+        ".text\n.globl entry\nentry: ret\n.section .text$w,\"dw\"\n.long 1\n.section .rdata$w,\"dw\"\n.long 2\n",
+    );
     for writable in [false, true] {
         let exe = t.path("builtin.exe");
         let mut command = bald("entry", &exe);
@@ -97,10 +81,7 @@ fn check_creation(target: &str, emulation: &str) {
             command.arg("-N");
         }
         run(&mut command);
-        assert_eq!(
-            flags(&exe, b".text"),
-            if writable { 0xe0000060 } else { 0x60000060 }
-        );
+        assert_eq!(flags(&exe, b".text"), if writable { 0xe0000060 } else { 0x60000060 });
         assert_eq!(flags(&exe, b".rdata"), 0x40000040);
     }
 }
@@ -113,12 +94,13 @@ fn sweep_exempt_metadata_does_not_mark_dependencies() {
     let t = P::new();
     let obj = t.assemble("gc", "x86_64-windows-gnu",
         ".text\n.globl entry\nentry: ret\n.section .dead,\"dr\"\ndead: .long 23\n.section .rsrcx,\"dr\"\n.quad dead\n.section .idatax,\"dr\"\n.long 1\n.section .pdatax,\"dr\"\n.long 2\n.section .xdatax,\"dr\"\n.long 3\n");
-    std::fs::write(t.path("script.ld"), "SECTIONS { .text : { *(.text) } .meta : { *(.rsrc*) *(.idata*) *(.pdata*) *(.xdata*) } .dead : { *(.dead) } }").unwrap();
+    std::fs::write(
+        t.path("script.ld"),
+        "SECTIONS { .text : { *(.text) } .meta : { *(.rsrc*) *(.idata*) *(.pdata*) *(.xdata*) } .dead : { *(.dead) } }",
+    )
+    .unwrap();
     let exe = t.path("image.exe");
-    run(bald("entry", &exe)
-        .args(["-m", "i386pep", "--gc-sections", "-T"])
-        .arg(t.path("script.ld"))
-        .arg(obj));
+    run(bald("entry", &exe).args(["-m", "i386pep", "--gc-sections", "-T"]).arg(t.path("script.ld")).arg(obj));
     assert_ne!(flags(&exe, b".meta"), 0);
     assert_eq!(pe_section(&exe, b".meta").1.len(), 20);
     // A relocation from sweep-exempt metadata must not keep its target.
@@ -132,11 +114,7 @@ fn generated_tables_are_initialized_after_dot_reservations() {
         return;
     }
     let t = P::new();
-    let obj = t.assemble(
-        "tables",
-        "x86_64-windows-gnu",
-        ".text\n.globl entry\nentry: ret\n.data\n.quad entry\n",
-    );
+    let obj = t.assemble("tables", "x86_64-windows-gnu", ".text\n.globl entry\nentry: ret\n.data\n.quad entry\n");
     std::fs::write(t.path("script.ld"), "SECTIONS { .text : { *(.text) } .data : { *(.data) } .edata : { *(.edata) . = . + 16; } .reloc : { *(.reloc) . = . + 16; } }").unwrap();
     let exe = t.path("image.dll");
     run(bald("entry", &exe)
@@ -157,11 +135,7 @@ fn generated_tables_preserve_real_bss_input_permissions() {
         return;
     }
     let t = P::new();
-    let obj = t.assemble(
-        "mixed",
-        "x86_64-windows-gnu",
-        ".text\n.globl entry\nentry: ret\n.bss\n.space 8\n",
-    );
+    let obj = t.assemble("mixed", "x86_64-windows-gnu", ".text\n.globl entry\nentry: ret\n.bss\n.space 8\n");
     for inputs in ["*(.bss) *(.edata)", "*(.edata) *(.bss)"] {
         std::fs::write(
             t.path("script.ld"),

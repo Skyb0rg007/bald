@@ -26,11 +26,7 @@ fn opaque_tables_fix_the_whole_input_but_owned_tables_allow_body_edits() {
                         .arg(&output)
                         .output()
                         .unwrap();
-                    assert!(
-                        result.status.success(),
-                        "{}",
-                        String::from_utf8_lossy(&result.stderr)
-                    );
+                    assert!(result.status.success(), "{}", String::from_utf8_lossy(&result.stderr));
                     let data = std::fs::read(output).unwrap();
                     let object = CoffObject::parse("input", &data).unwrap();
                     let plain = invariants_digest(&object);
@@ -38,11 +34,7 @@ fn opaque_tables_fix_the_whole_input_but_owned_tables_allow_body_edits() {
                     assert_eq!(plain, scoped);
                     proofs.push(plain);
                 }
-                assert_eq!(
-                    proofs[0] == proofs[1],
-                    begin == "entry@IMGREL",
-                    "{arch}: {suffix}: {begin}"
-                );
+                assert_eq!(proofs[0] == proofs[1], begin == "entry@IMGREL", "{arch}: {suffix}: {begin}");
             }
         }
     }

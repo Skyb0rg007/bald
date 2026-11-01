@@ -23,14 +23,7 @@ fn retention_and_recording_use_the_provided_executor_and_both_finish() {
         .build()
         .unwrap();
     let retained = std::sync::atomic::AtomicBool::new(false);
-    let check = || {
-        assert!(
-            std::thread::current()
-                .name()
-                .unwrap()
-                .starts_with("bald-retention-test-")
-        )
-    };
+    let check = || assert!(std::thread::current().name().unwrap().starts_with("bald-retention-test-"));
     let result = bald_output_clone::cleanup::with_retention(
         Some(&pool),
         || {

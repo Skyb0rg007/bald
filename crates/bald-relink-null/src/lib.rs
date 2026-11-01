@@ -63,15 +63,8 @@ fn select<'a>(
     if !metadata.is_file() || metadata.len() > (16 << 20) + 4096 {
         return None;
     }
-    let session = open_for_output(
-        storage,
-        &CacheMode::Path(side),
-        &args.common.output,
-        arguments.args_hash(),
-        1,
-        0,
-        true,
-    )?;
+    let session =
+        open_for_output(storage, &CacheMode::Path(side), &args.common.output, arguments.args_hash(), 1, 0, true)?;
     let (work, lazy, broad) = prefilter(
         session.loaded()?,
         &args.common.output,
@@ -79,15 +72,7 @@ fn select<'a>(
         paths,
         session.cache_path(),
     )?;
-    Some((
-        session.with_recovery(Recovery {
-            path: main.cache_path().to_owned(),
-            arguments,
-            work,
-            lazy,
-        }),
-        broad,
-    ))
+    Some((session.with_recovery(Recovery { path: main.cache_path().to_owned(), arguments, work, lazy }), broad))
 }
 
 fn prefilter(
@@ -105,8 +90,7 @@ fn prefilter(
     {
         return None;
     }
-    let mut notes =
-        bald_input_cache_notes::DecodedCacheNotes::decode(proof.notes, proof.notes_off)?;
+    let mut notes = bald_input_cache_notes::DecodedCacheNotes::decode(proof.notes, proof.notes_off)?;
     if !(129..=65536).contains(&notes.counts.notes) {
         return None;
     }
@@ -128,9 +112,7 @@ fn prefilter(
             metadata = std::fs::metadata(note.path).ok()?;
         }
         if let Some(policy) = paths {
-            policy
-                .check_opened(Path::new(note.path), None, Some(&metadata))
-                .ok()?;
+            policy.check_opened(Path::new(note.path), None, Some(&metadata)).ok()?;
         }
         let time = bald_input_name::note_time(&metadata);
         if !metadata.is_file() || metadata.len() != note.size {
@@ -144,19 +126,13 @@ fn prefilter(
         }
     }
     if !changed.is_empty() {
-        let blueprint =
-            bald_relink_lazy_layout::codec::load(compact, proof.generation, proof.args_hash)?;
-        if changed
-            .iter()
-            .any(|name| !blueprint.records.contains_key(*name))
-        {
+        let blueprint = bald_relink_lazy_layout::codec::load(compact, proof.generation, proof.args_hash)?;
+        if changed.iter().any(|name| !blueprint.records.contains_key(*name)) {
             return None;
         }
     }
     let (metadata, identity) = bald_input_cache_io::stat_path(output)?;
-    if !metadata.is_file()
-        || !bald_input_cache_io::is_loaded_output(proof, &metadata, identity, false)
-    {
+    if !metadata.is_file() || !bald_input_cache_io::is_loaded_output(proof, &metadata, identity, false) {
         return None;
     }
     Some((work, !changed.is_empty(), changed.len() >= 128))

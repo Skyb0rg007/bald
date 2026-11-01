@@ -45,10 +45,8 @@ fn uleb(data: &[u8], pos: &mut usize) -> Result<u64> {
 }
 
 fn ntbs(data: &[u8], pos: &mut usize) -> Result<Vec<u8>> {
-    let len = data
-        .get(*pos..)
-        .and_then(|rest| rest.iter().position(|&b| b == 0))
-        .context("unterminated attribute string")?;
+    let len =
+        data.get(*pos..).and_then(|rest| rest.iter().position(|&b| b == 0)).context("unterminated attribute string")?;
     let s = data[*pos..*pos + len].to_vec();
     *pos += len + 1;
     Ok(s)
@@ -125,12 +123,7 @@ pub fn int(map: &Attributes, tag: u64) -> u64 {
 
 /// Encode `file` (in the order given) as `vendor`'s file-scope
 /// subsubsection, followed by the other vendors' subsections verbatim.
-pub fn write(
-    vendor: &[u8],
-    big: bool,
-    file: impl IntoIterator<Item = (u64, Value)>,
-    vendors: Vendors,
-) -> Vec<u8> {
+pub fn write(vendor: &[u8], big: bool, file: impl IntoIterator<Item = (u64, Value)>, vendors: Vendors) -> Vec<u8> {
     let mut attrs = Vec::new();
     for (tag, value) in file {
         write_uleb128(&mut attrs, tag);
@@ -149,11 +142,7 @@ pub fn write(
     }
     let word = |v: usize| {
         let v = v as u32;
-        if big {
-            v.to_be_bytes()
-        } else {
-            v.to_le_bytes()
-        }
+        if big { v.to_be_bytes() } else { v.to_le_bytes() }
     };
     let mut out = vec![b'A'];
     if !attrs.is_empty() {

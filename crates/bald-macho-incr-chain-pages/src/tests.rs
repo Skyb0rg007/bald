@@ -18,35 +18,15 @@ fn bytes(words: &[u16]) -> Vec<u8> {
 #[test]
 fn single_empty_and_multiple_chain_starts() {
     let blob = bytes(&[0x8002, 0xffff, 4, 0x800c]);
-    assert_eq!(
-        segment(blob.len())
-            .chains(&blob, 0)
-            .unwrap()
-            .collect::<Result<Vec<_>, _>>()
-            .unwrap(),
-        vec![4, 12]
-    );
+    assert_eq!(segment(blob.len()).chains(&blob, 0).unwrap().collect::<Result<Vec<_>, _>>().unwrap(), vec![4, 12]);
     assert_eq!(segment(blob.len()).chains(&blob, 1).unwrap().count(), 0);
     let blob = bytes(&[8, 0xffff]);
-    assert_eq!(
-        segment(blob.len())
-            .chains(&blob, 0)
-            .unwrap()
-            .collect::<Result<Vec<_>, _>>()
-            .unwrap(),
-        vec![8]
-    );
+    assert_eq!(segment(blob.len()).chains(&blob, 0).unwrap().collect::<Result<Vec<_>, _>>().unwrap(), vec![8]);
 }
 #[test]
 fn malformed_overflow_lists_stop_at_the_segment_boundary() {
     let blob = bytes(&[0x8002, 0xffff, 4, 12]);
-    assert!(
-        segment(blob.len())
-            .chains(&blob, 0)
-            .unwrap()
-            .collect::<Result<Vec<_>, _>>()
-            .is_err()
-    );
+    assert!(segment(blob.len()).chains(&blob, 0).unwrap().collect::<Result<Vec<_>, _>>().is_err());
     let blob = bytes(&[0x8001, 0xffff, 0x8000]);
     assert!(segment(blob.len()).chains(&blob, 0).is_err());
     assert!(segment(blob.len()).chains(&blob, 2).is_err());
@@ -102,19 +82,13 @@ fn first_directory_and_overflow_indexes_survive_growth() {
     let mut blob = layout(&[None, Some(&[0x8001, 0x8008])]);
     super::grow::grow(&mut blob, 1, 3, 0x8000, 0x4000, true).unwrap();
     let at = 32 + field(&blob, 40);
-    assert_eq!(
-        &blob[at + 22..at + 30],
-        bytes(&[0x8003, 0xffff, 0xffff, 0x8008])
-    );
+    assert_eq!(&blob[at + 22..at + 30], bytes(&[0x8003, 0xffff, 0xffff, 0x8008]));
     super::grow::grow(&mut blob, 0, 2, 0x4000, 0x4000, true).unwrap();
     let at = 32 + field(&blob, 36);
     // The new first record precedes the second segment's, which moved.
     assert!(at < 32 + field(&blob, 40));
     let second = 32 + field(&blob, 40);
-    assert_eq!(
-        &blob[second + 22..second + 30],
-        bytes(&[0x8003, 0xffff, 0xffff, 0x8008])
-    );
+    assert_eq!(&blob[second + 22..second + 30], bytes(&[0x8003, 0xffff, 0xffff, 0x8008]));
     assert_eq!(word(&blob, at + 6), 12);
     assert_eq!(word(&blob, at + 20), 2);
     assert_eq!(&blob[at + 22..at + 26], bytes(&[0xffff, 0xffff]));

@@ -23,9 +23,8 @@ impl BuildId {
                 // is a byte of its own.
                 let mut bytes = Vec::with_capacity(hex.len() / 2);
                 for pair in hex.as_bytes()[2..].chunks(2) {
-                    let digits = std::str::from_utf8(pair)
-                        .ok()
-                        .filter(|digits| digits.bytes().all(|b| b.is_ascii_hexdigit()));
+                    let digits =
+                        std::str::from_utf8(pair).ok().filter(|digits| digits.bytes().all(|b| b.is_ascii_hexdigit()));
                     let Some(digits) = digits else {
                         bail!("not a hexadecimal value: {}", String::from_utf8_lossy(pair));
                     };
@@ -64,16 +63,14 @@ impl BuildId {
                 let hash = twox_hash::XxHash3_64::oneshot(&hashes).to_le_bytes();
                 let mut sha = Sha1::new();
                 sha.update([
-                    0xa1, 0xfa, 0x48, 0x2d, 0x0e, 0x22, 0x03, 0x8d, 0x33, 0x8b, 0x52, 0x1c, 0xd6,
-                    0xd2, 0x12, 0xb2,
+                    0xa1, 0xfa, 0x48, 0x2d, 0x0e, 0x22, 0x03, 0x8d, 0x33, 0x8b, 0x52, 0x1c, 0xd6, 0xd2, 0x12, 0xb2,
                 ]);
                 sha.update(hash);
                 uuid(sha.finalize()[..16].to_vec(), 5)
             }
             Self::Uuid => {
                 let mut bytes = vec![0; 16];
-                getrandom::fill(&mut bytes)
-                    .map_err(|e| anyhow::anyhow!("build ID entropy source: {e}"))?;
+                getrandom::fill(&mut bytes).map_err(|e| anyhow::anyhow!("build ID entropy source: {e}"))?;
                 uuid(bytes, 4)
             }
         };
@@ -102,10 +99,7 @@ mod tests {
         assert_eq!(hex("0x0102"), [1, 2]);
         assert!(hex("0x").is_empty());
         for (text, pair) in [("0xzz", "zz"), ("0x+1", "+1"), ("0x12g", "g")] {
-            assert_eq!(
-                BuildId::parse(text).unwrap_err().to_string(),
-                format!("not a hexadecimal value: {pair}")
-            );
+            assert_eq!(BuildId::parse(text).unwrap_err().to_string(), format!("not a hexadecimal value: {pair}"));
         }
     }
 }

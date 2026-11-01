@@ -9,11 +9,7 @@ fn wire(count: usize) -> Vec<u8> {
         let key = if i + 1 == count { u128::MAX } else { i as u128 };
         let kind = (i % 4) as u64;
         let tag =
-            kind | if kind == 0 {
-                u64::from(u32::MAX) << 8
-            } else {
-                0
-            } | if kind != 3 && i % 2 == 0 { 16 } else { 0 };
+            kind | if kind == 0 { u64::from(u32::MAX) << 8 } else { 0 } | if kind != 3 && i % 2 == 0 { 16 } else { 0 };
         bytes.extend_from_slice(&key.to_le_bytes());
         bytes.extend_from_slice(&tag.to_le_bytes());
         bytes.extend_from_slice(&(u64::MAX - i as u64).to_le_bytes());

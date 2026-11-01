@@ -19,9 +19,7 @@ pub fn eager<'link, T: ExtractionInput<'link>>(
         return Vec::new();
     }
     let mut active = vec![false; files.len()];
-    for (index, needed) in libraries.iter().zip(as_needed_libraries_demanded(
-        keys, files, &libraries, live, scan,
-    )) {
+    for (index, needed) in libraries.iter().zip(as_needed_libraries_demanded(keys, files, &libraries, live, scan)) {
         active[*index] = needed;
     }
     active
@@ -32,24 +30,14 @@ pub fn update<'link, T: ExtractionInput<'link>>(
     files: &[T],
     seeds: &[FileSeed<'link, '_>],
     live: &[bool],
-    (active, shadows, scan): (
-        &mut [bool],
-        &mut bald_resolve_extract_shadows::DsoShadows,
-        &mut Option<DemandScan>,
-    ),
+    (active, shadows, scan): (&mut [bool], &mut bald_resolve_extract_shadows::DsoShadows, &mut Option<DemandScan>),
 ) -> bool {
     let next = eager(keys, files, seeds, live, scan);
-    let Some(input) = next
-        .iter()
-        .zip(active.iter())
-        .position(|(&new, &old)| new && !old)
-    else {
+    let Some(input) = next.iter().zip(active.iter()).position(|(&new, &old)| new && !old) else {
         return false;
     };
     let at_read = !files[input].grouped()
-        || bald_resolve_extract_demand::as_needed_libraries_demanded_at_read(
-            keys, files, input, live, scan,
-        );
+        || bald_resolve_extract_demand::as_needed_libraries_demanded_at_read(keys, files, input, live, scan);
     apply_input(files, seeds, input, shadows, at_read);
     active[input] = true;
     true
@@ -63,10 +51,7 @@ fn apply_input<'link, T: ExtractionInput<'link>>(
 ) {
     let entries = seeds[input].codegen_shadows.iter().map(|entry| entry.key());
     if !at_read {
-        let boundary = files
-            .iter()
-            .rposition(|file| file.rank() == files[input].rank())
-            .unwrap_or(input);
+        let boundary = files.iter().rposition(|file| file.rank() == files[input].rank()).unwrap_or(input);
         shadows.activate_after_group(boundary, entries);
     } else {
         shadows.record_active(input);
@@ -74,17 +59,11 @@ fn apply_input<'link, T: ExtractionInput<'link>>(
     }
 }
 pub fn pending(seeds: &[FileSeed<'_, '_>], active: &[bool]) -> bool {
-    seeds
-        .iter()
-        .zip(active)
-        .any(|(seed, &active)| !active && seed.as_needed && !seed.codegen_shadows.is_empty())
+    seeds.iter().zip(active).any(|(seed, &active)| !active && seed.as_needed && !seed.codegen_shadows.is_empty())
 }
 /// Activation waits until preceding archive definitions have settled.
 pub fn initial(seeds: &[FileSeed<'_, '_>]) -> Vec<bool> {
-    if seeds
-        .iter()
-        .any(|seed| seed.as_needed && !seed.codegen_shadows.is_empty())
-    {
+    if seeds.iter().any(|seed| seed.as_needed && !seed.codegen_shadows.is_empty()) {
         vec![false; seeds.len()]
     } else {
         Vec::new()

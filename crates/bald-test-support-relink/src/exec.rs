@@ -58,9 +58,5 @@ pub fn checked(command: &mut Command, seconds: u64) -> Result<String, String> {
 /// Whether `program --version` can be started (its status is ignored:
 /// some LLVM tools reject the flag).
 pub fn available(program: &str) -> bool {
-    Command::new(program)
-        .arg("--version")
-        .stdin(Stdio::null())
-        .output()
-        .is_ok()
+    Command::new(program).arg("--version").stdin(Stdio::null()).output().is_ok()
 }

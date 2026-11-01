@@ -63,13 +63,5 @@ fn inspect<'a>(
     if !history.skip_pays(work, inspection, unchanged) {
         return None;
     }
-    Some(ColdContinuation {
-        path,
-        history,
-        started,
-        inspection,
-        work,
-        records,
-        opened,
-    })
+    Some(ColdContinuation { path, history, started, inspection, work, records, opened })
 }

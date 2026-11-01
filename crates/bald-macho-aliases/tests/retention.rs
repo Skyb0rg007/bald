@@ -42,10 +42,7 @@ struct Snapshot {
     required: Vec<usize>,
 }
 fn target_fields(map: FxHashMap<NameId, NameId>) -> Targets {
-    let mut rows: Vec<_> = map
-        .into_iter()
-        .map(|(a, b)| (a.index(), b.index()))
-        .collect();
+    let mut rows: Vec<_> = map.into_iter().map(|(a, b)| (a.index(), b.index())).collect();
     rows.sort_unstable();
     rows
 }
@@ -58,9 +55,7 @@ fn definition_fields(d: Def) -> DefFields {
 }
 fn snapshot(aliases: &[(String, String)], case: usize, filter: usize, original: bool) -> Snapshot {
     let mut names = NameTable::default();
-    let roots: Vec<_> = (0..4)
-        .map(|i| names.intern_unchecked(format!("root{i}").as_bytes()))
-        .collect();
+    let roots: Vec<_> = (0..4).map(|i| names.intern_unchecked(format!("root{i}").as_bytes())).collect();
     let mut globals = FxHashMap::default();
     globals.insert(
         roots[0],
@@ -75,24 +70,13 @@ fn snapshot(aliases: &[(String, String)], case: usize, filter: usize, original: 
         },
     );
     let mut commons = FxHashMap::default();
-    commons.insert(
-        roots[1],
-        Definition {
-            size: 8,
-            align: 8,
-            private: false,
-            object: 0,
-        },
-    );
+    commons.insert(roots[1], Definition { size: 8, align: 8, private: false, object: 0 });
     let mut imports = FxHashMap::default();
     imports.insert(roots[2], DylibOrdinal::SELF);
     if case.is_multiple_of(11)
         && let Some((_, alias)) = aliases.first()
     {
-        globals.insert(
-            names.intern_unchecked(alias.as_bytes()),
-            Def::Absolute { value: 99 },
-        );
+        globals.insert(names.intern_unchecked(alias.as_bytes()), Def::Absolute { value: 99 });
     }
     let required = RefCell::new(Vec::new());
     let predicate = |id: NameId| {
@@ -104,46 +88,18 @@ fn snapshot(aliases: &[(String, String)], case: usize, filter: usize, original: 
         }
     };
     let result = if original {
-        reference::resolve::resolve(
-            aliases,
-            &commons,
-            &mut globals,
-            &mut names,
-            &imports,
-            false,
-            predicate,
-        )
-        .map(|r| (target_fields(r.commons), target_fields(r.imports)))
+        reference::resolve::resolve(aliases, &commons, &mut globals, &mut names, &imports, false, predicate)
+            .map(|r| (target_fields(r.commons), target_fields(r.imports)))
     } else {
-        resolve(
-            aliases,
-            &commons,
-            &mut globals,
-            &mut names,
-            &imports,
-            false,
-            predicate,
-        )
-        .map(|r| (target_fields(r.commons), target_fields(r.imports)))
+        resolve(aliases, &commons, &mut globals, &mut names, &imports, false, predicate)
+            .map(|r| (target_fields(r.commons), target_fields(r.imports)))
     };
     let outcome = result.map_err(|e| e.to_string());
-    let mut globals: Vec<_> = globals
-        .into_iter()
-        .map(|(id, d)| (id.index(), definition_fields(d)))
-        .collect();
+    let mut globals: Vec<_> = globals.into_iter().map(|(id, d)| (id.index(), definition_fields(d))).collect();
     globals.sort_unstable();
-    let bindings = aliases
-        .iter()
-        .flat_map(|(a, b)| [a, b])
-        .map(|name| names.find(name.as_bytes()).map(NameId::index))
-        .collect();
-    Snapshot {
-        outcome,
-        globals,
-        names: bindings,
-        count: names.len(),
-        required: required.into_inner(),
-    }
+    let bindings =
+        aliases.iter().flat_map(|(a, b)| [a, b]).map(|name| names.find(name.as_bytes()).map(NameId::index)).collect();
+    Snapshot { outcome, globals, names: bindings, count: names.len(), required: required.into_inner() }
 }
 
 #[test]
@@ -161,22 +117,10 @@ fn resolution_preserves_results_partial_state_errors_and_name_ids() {
     // Explicit reverse chains through local, common and import definitions.
     for root in 0..4 {
         let mut aliases: Vec<_> = (0..257)
-            .map(|i| {
-                (
-                    if i == 0 {
-                        format!("root{root}")
-                    } else {
-                        format!("alias{}", i - 1)
-                    },
-                    format!("alias{i}"),
-                )
-            })
+            .map(|i| (if i == 0 { format!("root{root}") } else { format!("alias{}", i - 1) }, format!("alias{i}")))
             .collect();
         aliases.reverse();
-        assert_eq!(
-            snapshot(&aliases, 1, 0, false),
-            snapshot(&aliases, 1, 0, true)
-        );
+        assert_eq!(snapshot(&aliases, 1, 0, false), snapshot(&aliases, 1, 0, true));
     }
 }
 
@@ -204,22 +148,10 @@ fn touched_alias_closure_matches_frozen_scans_on_arbitrary_graphs() {
         }
     }
     let mut chain: Vec<_> = (0..2048)
-        .map(|i| {
-            (
-                if i == 0 {
-                    "root0".into()
-                } else {
-                    format!("alias{}", i - 1)
-                },
-                format!("alias{i}"),
-            )
-        })
+        .map(|i| (if i == 0 { "root0".into() } else { format!("alias{}", i - 1) }, format!("alias{i}")))
         .collect();
     chain.reverse();
-    chain.extend([
-        ("absent".into(), "cycle".into()),
-        ("cycle".into(), "absent".into()),
-    ]);
+    chain.extend([("absent".into(), "cycle".into()), ("cycle".into(), "absent".into())]);
     let mut expected = FxHashSet::from_iter([roots[0].as_slice()]);
     let mut actual = expected.clone();
     reference::expand::expand_names(&mut expected, &chain);

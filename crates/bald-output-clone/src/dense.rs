@@ -24,10 +24,7 @@ pub(crate) fn write(file: &File, base: u64, pieces: &[Piece<'_>], zero: &[u8]) -
     // Darwin accepts up to 1024 vectors. A normal batch has 256 code pages.
     let mut vectors: Vec<libc::iovec> = pieces
         .iter()
-        .map(|piece| libc::iovec {
-            iov_base: piece.3.as_ptr().cast_mut().cast(),
-            iov_len: piece.3.len(),
-        })
+        .map(|piece| libc::iovec { iov_base: piece.3.as_ptr().cast_mut().cast(), iov_len: piece.3.len() })
         .collect();
     let mut first = 0;
     let mut at = i64::try_from(base).map_err(io::Error::other)?;
@@ -35,14 +32,7 @@ pub(crate) fn write(file: &File, base: u64, pieces: &[Piece<'_>], zero: &[u8]) -
         let count = (vectors.len() - first).min(1024);
         // SAFETY: all vectors point into live, immutable patch bytes. The
         // kernel reads at most their lengths; no mutable Rust view is made.
-        let written = unsafe {
-            libc::pwritev(
-                file.as_raw_fd(),
-                vectors[first..].as_ptr(),
-                count as i32,
-                at,
-            )
-        };
+        let written = unsafe { libc::pwritev(file.as_raw_fd(), vectors[first..].as_ptr(), count as i32, at) };
         if written < 0 {
             let error = io::Error::last_os_error();
             if error.kind() == io::ErrorKind::Interrupted {
@@ -54,9 +44,9 @@ pub(crate) fn write(file: &File, base: u64, pieces: &[Piece<'_>], zero: &[u8]) -
             return Err(io::ErrorKind::WriteZero.into());
         }
         let written = written as usize;
-        at = at.checked_add(written as i64).ok_or_else(|| {
-            io::Error::new(io::ErrorKind::InvalidInput, "patch offset exceeds off_t")
-        })?;
+        at = at
+            .checked_add(written as i64)
+            .ok_or_else(|| io::Error::new(io::ErrorKind::InvalidInput, "patch offset exceeds off_t"))?;
         let mut remaining = written;
         while first < vectors.len() && remaining >= vectors[first].iov_len {
             remaining -= vectors[first].iov_len;

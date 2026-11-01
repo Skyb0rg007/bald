@@ -19,20 +19,14 @@ pub fn needed<'link>(files: &[impl ExtractionInput<'link>], gnu: bool, order: &S
                 if !object.comdat_groups.is_empty()
                     || object.section_features.has_linkonce()
                     || object.symbols[object.first_global..].iter().any(|symbol| {
-                        symbol.is_common()
-                            || !symbol.is_undef() && symbol.binding() == bald_elf_types::STB_WEAK
+                        symbol.is_common() || !symbol.is_undef() && symbol.binding() == bald_elf_types::STB_WEAK
                     })
                 {
                     return true;
                 }
             }
-            ExtractionView::Summary {
-                syms, lazy: false, ..
-            } if archive => {
-                if syms
-                    .iter()
-                    .any(|symbol| matches!(symbol, LazySym::Def(_) | LazySym::Common(_)))
-                {
+            ExtractionView::Summary { syms, lazy: false, .. } if archive => {
+                if syms.iter().any(|symbol| matches!(symbol, LazySym::Def(_) | LazySym::Common(_))) {
                     return true;
                 }
             }
@@ -41,12 +35,10 @@ pub fn needed<'link>(files: &[impl ExtractionInput<'link>], gnu: bool, order: &S
             ExtractionView::Dso(dso) if gnu => {
                 uncertain_dso |= dso.grouped || !dso.refs.is_empty() || !dso.needed.is_empty();
                 if archive {
-                    return uncertain_dso
-                        || !eligibility::plain_native_inputs(files, order, unread.as_slice());
+                    return uncertain_dso || !eligibility::plain_native_inputs(files, order, unread.as_slice());
                 }
             }
-            ExtractionView::Object(_) | ExtractionView::Summary { .. } | ExtractionView::Dso(_) => {
-            }
+            ExtractionView::Object(_) | ExtractionView::Summary { .. } | ExtractionView::Dso(_) => {}
         }
     }
     false
@@ -58,10 +50,7 @@ pub fn ranks(
     gnu: Option<&[Visit]>,
     lld: Option<&[usize]>,
 ) -> anyhow::Result<Vec<u32>> {
-    anyhow::ensure!(
-        live.len() < 0x8000_0000,
-        "too many inputs for native load ranks"
-    );
+    anyhow::ensure!(live.len() < 0x8000_0000, "too many inputs for native load ranks");
     let mut ordinal = vec![0u32; live.len()];
     for (index, &file) in extracted.iter().enumerate() {
         ordinal[file] = index as u32 + 1;
@@ -70,34 +59,14 @@ pub fn ranks(
     if let Some(frontiers) = lld {
         // Depth-first extraction normally supplies its exact monotone stream.
         // Merge it with eager arrivals instead of sorting the same chronology.
-        let monotone = extracted
-            .iter()
-            .enumerate()
-            .all(|(index, &file)| ordinal[file] == index as u32 + 1)
-            && extracted
-                .iter()
-                .copied()
-                .filter(|&file| live[file])
-                .map(|file| frontiers[file])
-                .is_sorted()
-            && order
-                .iter()
-                .copied()
-                .filter(|&file| ordinal[file] == 0)
-                .map(|file| frontiers[file])
-                .is_sorted();
+        let monotone = extracted.iter().enumerate().all(|(index, &file)| ordinal[file] == index as u32 + 1)
+            && extracted.iter().copied().filter(|&file| live[file]).map(|file| frontiers[file]).is_sorted()
+            && order.iter().copied().filter(|&file| ordinal[file] == 0).map(|file| frontiers[file]).is_sorted();
         if monotone {
             order.clear();
-            let mut members = extracted
-                .iter()
-                .copied()
-                .filter(|&file| live[file])
-                .peekable();
+            let mut members = extracted.iter().copied().filter(|&file| live[file]).peekable();
             for file in (0..live.len()).filter(|&file| live[file] && ordinal[file] == 0) {
-                while members
-                    .peek()
-                    .is_some_and(|&member| frontiers[member] < frontiers[file])
-                {
+                while members.peek().is_some_and(|&member| frontiers[member] < frontiers[file]) {
                     order.push(members.next().unwrap());
                 }
                 order.push(file);
@@ -105,9 +74,7 @@ pub fn ranks(
             order.extend(members);
         } else {
             order.sort_unstable_by_key(|&file| {
-                (frontiers[file] as u128) << 64
-                    | (u128::from(ordinal[file] != 0) << 63)
-                    | u128::from(ordinal[file])
+                (frontiers[file] as u128) << 64 | (u128::from(ordinal[file] != 0) << 63) | u128::from(ordinal[file])
             });
         }
     } else {
@@ -125,21 +92,12 @@ pub fn ranks(
 /// Without exact eager frontiers, only the archive slots change order: any
 /// eager ownership-sensitive input after them would have requested frontiers.
 pub fn group_files(files: &[FileRef<'_>]) -> Option<Vec<usize>> {
-    let exact = files
-        .iter()
-        .any(|file| file.origin.extraction_order() == 0 && file.origin.load_order() != 0);
-    let sensitive = |file: usize| {
-        !files[file].comdat_groups.is_empty() || files[file].section_features.has_linkonce()
-    };
+    let exact = files.iter().any(|file| file.origin.extraction_order() == 0 && file.origin.load_order() != 0);
+    let sensitive = |file: usize| !files[file].comdat_groups.is_empty() || files[file].section_features.has_linkonce();
     let key = |file: usize| {
-        if exact {
-            files[file].origin.load_order()
-        } else {
-            files[file].origin.extraction_order()
-        }
+        if exact { files[file].origin.load_order() } else { files[file].origin.extraction_order() }
     };
-    let selected =
-        |file: usize| sensitive(file) && (exact || files[file].origin.extraction_order() != 0);
+    let selected = |file: usize| sensitive(file) && (exact || files[file].origin.extraction_order() != 0);
     let mut previous = 0;
     if (0..files.len()).filter(|&file| selected(file)).all(|file| {
         let rank = key(file);
@@ -164,9 +122,7 @@ pub fn group_files(files: &[FileRef<'_>]) -> Option<Vec<usize>> {
 pub fn positions(ranks: Option<Vec<u32>>, files: &mut [usize], dsos: &mut [usize]) {
     if let Some(ranks) = ranks {
         for position in files.iter_mut().chain(dsos) {
-            *position = ranks
-                .get(*position)
-                .map_or(ranks.len() + *position, |&rank| rank as usize);
+            *position = ranks.get(*position).map_or(ranks.len() + *position, |&rank| rank as usize);
         }
     }
 }
@@ -181,11 +137,7 @@ pub struct Arrival {
 }
 impl Arrival {
     pub fn new(eager: Vec<bool>) -> Self {
-        Self {
-            events: Vec::with_capacity(eager.len()),
-            eager,
-            next: 0,
-        }
+        Self { events: Vec::with_capacity(eager.len()), eager, next: 0 }
     }
     pub fn advance(&mut self, input: usize) {
         let stop = input.saturating_add(1).min(self.eager.len());
@@ -211,11 +163,7 @@ pub fn gnu_order(live: &[bool], visits: &[Visit], members: &[usize]) -> Vec<usiz
     for (position, &member) in members.iter().enumerate() {
         sequence[member] = position + 1;
     }
-    let mut events: Vec<_> = live
-        .iter()
-        .enumerate()
-        .filter_map(|(i, &yes)| yes.then_some(i))
-        .collect();
+    let mut events: Vec<_> = live.iter().enumerate().filter_map(|(i, &yes)| yes.then_some(i)).collect();
     events.sort_unstable_by_key(|&i| (visits[i], sequence[i]));
     events
 }

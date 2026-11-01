@@ -13,10 +13,7 @@ pub fn before(
 ) -> (Option<Memory>, Vec<(PathBuf, Vec<u8>)>) {
     let mut memory = seed.cloned();
     let mut files = Vec::new();
-    for input in inputs
-        .iter()
-        .filter(|input| !input.script_applied && !input.binary)
-    {
+    for input in inputs.iter().filter(|input| !input.script_applied && !input.binary) {
         let path = match &input.kind {
             InputKind::File(path) => PathBuf::from(path.as_ref()),
             InputKind::NativeFile(path) => path.clone(),
@@ -33,8 +30,7 @@ pub fn before(
         files.push((path, bytes));
         let bytes = &files.last().unwrap().1;
         // Normal loading still diagnoses invalid scripts, in input order.
-        if let Ok(Some(script)) =
-            bald_input_script::parse_with_memory(bytes, load, true, pages, memory.as_ref())
+        if let Ok(Some(script)) = bald_input_script::parse_with_memory(bytes, load, true, pages, memory.as_ref())
             && let Some(sections) = script.sections
         {
             memory.get_or_insert_default().observe(&sections);

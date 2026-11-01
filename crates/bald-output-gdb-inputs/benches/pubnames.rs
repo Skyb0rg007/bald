@@ -17,16 +17,9 @@ fn object(units: usize, order: &str) -> Vec<u8> {
     let relas = symbols + 24;
     let mut bytes = vec![0; relas + units * 24];
     bytes[..7].copy_from_slice(b"\x7fELF\x02\x01\x01");
-    for (at, width, value) in [
-        (16, 2, 1),
-        (18, 2, 62),
-        (20, 4, 1),
-        (40, 8, 64),
-        (52, 2, 64),
-        (58, 2, 64),
-        (60, 2, 5),
-        (62, 2, 1),
-    ] {
+    for (at, width, value) in
+        [(16, 2, 1), (18, 2, 62), (20, 4, 1), (40, 8, 64), (52, 2, 64), (58, 2, 64), (60, 2, 5), (62, 2, 1)]
+    {
         put(&mut bytes, at, width, value);
     }
     bytes[384..384 + strings.len()].copy_from_slice(strings);
@@ -83,10 +76,7 @@ fn main() {
     let files = [&*obj];
     let values = [SymbolValue::ZERO];
     let values = [&values[..]];
-    let pool = rayon::ThreadPoolBuilder::new()
-        .num_threads(1)
-        .build()
-        .unwrap();
+    let pool = rayon::ThreadPoolBuilder::new().num_threads(1).build().unwrap();
     pool.install(|| {
         let result = collect(&files, &[], &values, &[&[0]], Arch::X86_64).unwrap();
         assert_eq!(result.names.len(), units);
@@ -100,6 +90,10 @@ fn main() {
         for _ in 0..iterations {
             black_box(collect(black_box(&files), &[], &values, &[&[0]], Arch::X86_64).unwrap());
         }
-        println!("{{\"case\":\"{case}\",\"iterations\":{iterations},\"ns\":{},\"units\":{units},\"last_offset\":{}}}", start.elapsed().as_nanos(), result.names.last().unwrap().unit_offset);
+        println!(
+            "{{\"case\":\"{case}\",\"iterations\":{iterations},\"ns\":{},\"units\":{units},\"last_offset\":{}}}",
+            start.elapsed().as_nanos(),
+            result.names.last().unwrap().unit_offset
+        );
     });
 }

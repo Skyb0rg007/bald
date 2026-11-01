@@ -23,10 +23,6 @@ impl Scope {
         Ok(())
     }
     pub fn finish(&self, position: usize, lld: bool) -> Result<(), &'static str> {
-        if !lld && self.state != 0 && position == self.start {
-            Err("empty version-script scope")
-        } else {
-            Ok(())
-        }
+        if !lld && self.state != 0 && position == self.start { Err("empty version-script scope") } else { Ok(()) }
     }
 }

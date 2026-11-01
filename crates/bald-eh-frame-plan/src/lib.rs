@@ -4,9 +4,8 @@ use bald_args_diagnostics::Diagnostics;
 use bald_eh_frame_policy::Policy;
 use bald_elf_arm::R_ARM_REL32;
 use bald_elf_types::{
-    EM_386, EM_AARCH64, EM_ARM, EM_X86_64, R_386_32, R_386_PC32, R_386_PLT32, R_AARCH64_ABS64,
-    R_AARCH64_PREL32, R_AARCH64_PREL64, R_ARM_ABS32, R_X86_64_64, R_X86_64_PC32, R_X86_64_PC64,
-    R_X86_64_PLT32, STT_GNU_IFUNC,
+    EM_386, EM_AARCH64, EM_ARM, EM_X86_64, R_386_32, R_386_PC32, R_386_PLT32, R_AARCH64_ABS64, R_AARCH64_PREL32,
+    R_AARCH64_PREL64, R_ARM_ABS32, R_X86_64_64, R_X86_64_PC32, R_X86_64_PC64, R_X86_64_PLT32, STT_GNU_IFUNC,
 };
 use bald_input_types::{FileRef, InputSectionId};
 use bald_layout_placement::Placement;
@@ -16,8 +15,7 @@ use bald_resolve_types::Resolution;
 
 fn direct(machine: u16, relocation: u32, encoding: u8, converted: bool) -> usize {
     match (machine, relocation, encoding) {
-        (EM_X86_64, R_X86_64_PC32 | R_X86_64_PLT32, 0x1b)
-        | (EM_AARCH64, R_AARCH64_PREL32, 0x1b) => 4,
+        (EM_X86_64, R_X86_64_PC32 | R_X86_64_PLT32, 0x1b) | (EM_AARCH64, R_AARCH64_PREL32, 0x1b) => 4,
         (EM_X86_64, R_X86_64_PC64, 0x1c) | (EM_AARCH64, R_AARCH64_PREL64, 0x1c) => 8,
         (EM_386, R_386_PC32 | R_386_PLT32, 0x10 | 0x13 | 0x18 | 0x1b)
         | (EM_ARM, R_ARM_REL32, 0x10 | 0x13 | 0x18 | 0x1b) => 4,
@@ -64,32 +62,12 @@ impl<'a, 'link> Context<'a, 'link> {
         policy: Policy,
         unsorted: bool,
     ) -> Self {
-        Self {
-            files,
-            resolution,
-            placements,
-            section,
-            data,
-            policy,
-            unsorted,
-        }
+        Self { files, resolution, placements, section, data, policy, unsorted }
     }
 }
 
-fn classify(
-    context: &Context<'_, '_>,
-    relocation: bald_elf_abi::Rela,
-    pc_enc: u8,
-    converted: bool,
-) -> Target {
-    let Context {
-        files,
-        resolution,
-        placements,
-        section: input_section,
-        policy,
-        ..
-    } = context;
+fn classify(context: &Context<'_, '_>, relocation: bald_elf_abi::Rela, pc_enc: u8, converted: bool) -> Target {
+    let Context { files, resolution, placements, section: input_section, policy, .. } = context;
     let object = files[input_section.file().index()];
     let symbol = relocation.sym() as usize;
     let input = &object.symbols[symbol];
@@ -97,33 +75,20 @@ fn classify(
         && (input.is_undef()
             || symbol >= object.first_global
                 && object.sym_real_section(symbol).is_some_and(|own| {
-                    placements[input_section.file().index()][own.index()].out_sec
-                        == bald_layout_placement::DROPPED
+                    placements[input_section.file().index()][own.index()].out_sec == bald_layout_placement::DROPPED
                 }))
     {
         return Target::Omit;
     }
     let target = if symbol < object.first_global {
-        object.sym_real_section(symbol).map(|section| {
-            (
-                InputSectionId::new(input_section.file(), section),
-                input.st_value,
-            )
-        })
+        object
+            .sym_real_section(symbol)
+            .map(|section| (InputSectionId::new(input_section.file(), section), input.st_value))
     } else {
-        bald_eh_frame_policy::section_target(
-            files,
-            resolution,
-            input_section.file(),
-            relocation.sym(),
-        )
+        bald_eh_frame_policy::section_target(files, resolution, input_section.file(), relocation.sym())
     };
     let Some((section, value)) = target else {
-        return if policy.lld {
-            Target::Unknown
-        } else {
-            Target::Omit
-        };
+        return if policy.lld { Target::Unknown } else { Target::Omit };
     };
     let placement = placements[section.file().index()][section.section().index()];
     let Some(output) = placement.out_sec.output_section() else {
@@ -229,20 +194,11 @@ impl Tracker {
         let range = at + self.width as u64;
         self.exact |= (relas.len() > 1
             && (relas.iter().any(|row| {
-                row.r_offset >= at
-                    && row.r_offset < range + self.width as u64
-                    && row.r_offset != relocation.r_offset
-            }) || relas
-                .iter()
-                .filter(|row| row.r_offset == at)
-                .take(2)
-                .count()
-                > 1))
+                row.r_offset >= at && row.r_offset < range + self.width as u64 && row.r_offset != relocation.r_offset
+            }) || relas.iter().filter(|row| row.r_offset == at).take(2).count() > 1))
             || match self.width {
-                4 => bald_binary_read::read_u32_le(context.data, range as usize)
-                    .is_none_or(|v| v == 0),
-                8 => bald_binary_read::read_u64_le(context.data, range as usize)
-                    .is_none_or(|v| v == 0),
+                4 => bald_binary_read::read_u32_le(context.data, range as usize).is_none_or(|v| v == 0),
+                8 => bald_binary_read::read_u64_le(context.data, range as usize).is_none_or(|v| v == 0),
                 _ => true,
             };
         self.uncertain |= self.exact;
@@ -252,9 +208,7 @@ impl Tracker {
         if self.count == 0 {
             return;
         }
-        let Some(Target::Known(coordinate)) = self.cached else {
-            unreachable!("known PC run")
-        };
+        let Some(Target::Known(coordinate)) = self.cached else { unreachable!("known PC run") };
         // With a constant symbol/placement, signed-monotonic addends remain
         // inside the same disjoint input byte interval if both endpoints do.
         // Any reversal or endpoint, overflow, or end label uses writer replay.
@@ -262,9 +216,7 @@ impl Tracker {
             coordinate
                 .value
                 .checked_add_signed(addend)
-                .is_none_or(|offset| {
-                    offset >= coordinate.size || coordinate.base.checked_add(offset).is_none()
-                })
+                .is_none_or(|offset| offset >= coordinate.size || coordinate.base.checked_add(offset).is_none())
         };
         let exact = self.exact || self.unordered || outside(self.first) || outside(self.last);
         self.uncertain |= exact;
@@ -272,14 +224,8 @@ impl Tracker {
             self.count,
             bald_eh_frame_policy::Span {
                 section: coordinate.output,
-                low: coordinate
-                    .base
-                    .wrapping_add(coordinate.value)
-                    .wrapping_add_signed(self.first),
-                high: coordinate
-                    .base
-                    .wrapping_add(coordinate.value)
-                    .wrapping_add_signed(self.last),
+                low: coordinate.base.wrapping_add(coordinate.value).wrapping_add_signed(self.first),
+                high: coordinate.base.wrapping_add(coordinate.value).wrapping_add_signed(self.last),
             },
             exact,
             self.unordered,
@@ -306,15 +252,10 @@ pub fn plan(
     if plan.table == bald_eh_frame_policy::Table::Omit {
         eh.fde_count = 0;
     }
-    eh.header_proof = Some(Box::new(bald_eh_frame_policy::HeaderProof {
-        rewrites: None,
-        spans: plan.spans,
-        exact: plan.exact,
-    }));
+    eh.header_proof =
+        Some(Box::new(bald_eh_frame_policy::HeaderProof { rewrites: None, spans: plan.spans, exact: plan.exact }));
     if eh.table == bald_eh_frame_policy::Table::Omit {
-        diagnostics.warn(format_args!(
-            "error in .eh_frame; no .eh_frame_hdr table will be created"
-        ));
+        diagnostics.warn(format_args!("error in .eh_frame; no .eh_frame_hdr table will be created"));
     }
     Ok(())
 }

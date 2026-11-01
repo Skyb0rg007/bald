@@ -245,9 +245,7 @@ pub fn fingerprint(opts: &PeOptions) -> [u8; 16] {
         dll_name,
         pdb_names,
     );
-    let mut inputs = incremental_inputs
-        .as_ref()
-        .map(|set| set.iter().collect::<Vec<_>>());
+    let mut inputs = incremental_inputs.as_ref().map(|set| set.iter().collect::<Vec<_>>());
     if let Some(inputs) = &mut inputs {
         inputs.sort_unstable();
     }
@@ -303,11 +301,6 @@ pub fn apply(debug: Option<&mut DebugPlan>, opts: &PeOptions) {
         debug.guid = bald_pe_guid::codec::mix_policy(debug.guid, fingerprint(opts));
     }
 }
-pub fn records(
-    imports: Option<&[bald_coff_archive::ShortImport]>,
-    opts: &PeOptions,
-) -> Option<Vec<Vec<u8>>> {
-    imports.map(|imports| {
-        bald_pe_guid::codec::with_policy(bald_pe_guid::codec::fields(imports), fingerprint(opts))
-    })
+pub fn records(imports: Option<&[bald_coff_archive::ShortImport]>, opts: &PeOptions) -> Option<Vec<Vec<u8>>> {
+    imports.map(|imports| bald_pe_guid::codec::with_policy(bald_pe_guid::codec::fields(imports), fingerprint(opts)))
 }

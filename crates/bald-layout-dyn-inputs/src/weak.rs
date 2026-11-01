@@ -18,10 +18,7 @@ pub fn direct_zero(
         if flags[id.index()] & GF_UNDEFINED_WEAK != 0
             && (if pie {
                 (refs.0 & bald_layout_dyn_select::RefFlags::WEAK_CODE_ZERO != 0)
-                    || (settle_data
-                        && !refs.direct()
-                        && !refs.got()
-                        && !refs.plt_call() && !refs.tls())
+                    || (settle_data && !refs.direct() && !refs.got() && !refs.plt_call() && !refs.tls())
             } else {
                 refs.direct() || refs.0 & bald_layout_dyn_select::RefFlags::WEAK_CODE_ZERO != 0
             })
@@ -44,33 +41,22 @@ pub fn localize(
 ) {
     for (&id, metadata) in &selection.effective_dynamic {
         if metadata.source.dso().is_none()
-            && matches!(
-                resolution.globals[id.index()].def,
-                Definition::Dynamic { weak: true, .. }
-            )
+            && matches!(resolution.globals[id.index()].def, Definition::Dynamic { weak: true, .. })
         {
             flags[id.index()] = GF_UNDEFINED_WEAK;
         }
     }
     imports.retain(|id| flags[id.index()] != GF_UNDEFINED_WEAK);
-    selection
-        .participating_naked
-        .retain(|id| flags[id.index()] != GF_UNDEFINED_WEAK);
+    selection.participating_naked.retain(|id| flags[id.index()] != GF_UNDEFINED_WEAK);
 }
 /// Publish the final binding once parallel layout readers have joined.
 /// Iterate the existing undefined candidates, not the whole symbol table.
 pub fn settle(resolution: &mut Resolution<'_>, flags: &[u8]) {
-    for index in resolution
-        .undefined
-        .iter()
-        .map(|id| id.index())
-        .chain(resolution.undefined_tail..resolution.globals.len())
+    for index in
+        resolution.undefined.iter().map(|id| id.index()).chain(resolution.undefined_tail..resolution.globals.len())
     {
         if flags[index] == GF_UNDEFINED_WEAK
-            && matches!(
-                resolution.globals[index].def,
-                Definition::Dynamic { weak: true, .. }
-            )
+            && matches!(resolution.globals[index].def, Definition::Dynamic { weak: true, .. })
         {
             resolution.globals[index].def = Definition::WeakUndef;
         }
@@ -98,10 +84,7 @@ pub fn settle_dropped<'link>(
         .undefined
         .iter()
         .copied()
-        .chain(
-            (resolution.undefined_tail..resolution.globals.len())
-                .map(GlobalId::from_usize_unchecked),
-        )
+        .chain((resolution.undefined_tail..resolution.globals.len()).map(GlobalId::from_usize_unchecked))
         .filter(|id| {
             matches!(
                 resolution.globals[id.index()].def,
@@ -122,12 +105,7 @@ pub fn settle_dropped<'link>(
         bald_layout_dyn_select::ImportFlags::Sparse(
             candidates
                 .iter()
-                .map(|&id| {
-                    (
-                        id,
-                        bald_layout_dyn_select::RefFlags(bald_layout_dyn_select::RefFlags::DIRECT),
-                    )
-                })
+                .map(|&id| (id, bald_layout_dyn_select::RefFlags(bald_layout_dyn_select::RefFlags::DIRECT)))
                 .collect(),
         )
     } else {
@@ -143,11 +121,7 @@ pub fn settle_dropped<'link>(
         &resolution.strong_dynamic_references,
     )?;
     for id in candidates {
-        if selected
-            .effective_dynamic
-            .get(&id)
-            .is_some_and(|metadata| metadata.source.dso().is_none())
-        {
+        if selected.effective_dynamic.get(&id).is_some_and(|metadata| metadata.source.dso().is_none()) {
             let global = &mut resolution.globals[id.index()];
             let weak = matches!(global.def, Definition::Dynamic { weak: true, .. });
             if (!weak || options.lld || options.unresolved.shared || dynamic_weak == Some(true))

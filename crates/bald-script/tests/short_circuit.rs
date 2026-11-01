@@ -3,11 +3,7 @@ use bald_script_expr::{ConstEnv, eval};
 
 #[test]
 fn lld_does_not_evaluate_untaken_constant_branches() {
-    let env = ConstEnv {
-        lld: true,
-        max_page_size: 4096,
-        common_page_size: 4096,
-    };
+    let env = ConstEnv { lld: true, max_page_size: 4096, common_page_size: 4096 };
     for (text, value) in [
         ("0 && (1 / 0)", 0),
         ("1 || (1 / 0)", 1),

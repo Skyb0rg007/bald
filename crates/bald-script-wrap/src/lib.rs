@@ -16,11 +16,7 @@ use rustc_hash::FxHashSet;
 
 /// Rename the symbol reads of `sections` and the targets of `aliases` the
 /// way `--wrap` renames an undefined reference.
-pub fn rename_references(
-    sections: Option<&mut Sections>,
-    aliases: &mut [(String, String)],
-    wrap: &[String],
-) {
+pub fn rename_references(sections: Option<&mut Sections>, aliases: &mut [(String, String)], wrap: &[String]) {
     if wrap.is_empty() {
         return;
     }
@@ -56,30 +52,19 @@ pub fn rename_implicit(script: &mut ImplicitScript, wrap: &[String]) {
     }
 }
 
-fn rename_sections<'a>(
-    wrapped: &FxHashSet<&str>,
-    commands: &'a mut [Command],
-    pending: &mut Vec<&'a mut Expr>,
-) {
+fn rename_sections<'a>(wrapped: &FxHashSet<&str>, commands: &'a mut [Command], pending: &mut Vec<&'a mut Expr>) {
     for command in commands {
         match command {
             Command::Assign(assign) => rename_expr(wrapped, &mut assign.expr, pending),
             Command::Assert(expr, _) => rename_expr(wrapped, expr, pending),
             Command::Output(output) => {
-                let heads = [
-                    &mut output.addr,
-                    &mut output.align,
-                    &mut output.subalign,
-                    &mut output.at,
-                ];
+                let heads = [&mut output.addr, &mut output.align, &mut output.subalign, &mut output.at];
                 for expr in heads.into_iter().flatten() {
                     rename_expr(wrapped, expr, pending);
                 }
                 for command in &mut output.body {
                     match command {
-                        SecCommand::Assign(assign) => {
-                            rename_expr(wrapped, &mut assign.expr, pending)
-                        }
+                        SecCommand::Assign(assign) => rename_expr(wrapped, &mut assign.expr, pending),
                         SecCommand::Data(data) => rename_expr(wrapped, &mut data.expr, pending),
                         SecCommand::Input(_) | SecCommand::Fill(_) => {}
                     }
@@ -91,11 +76,7 @@ fn rename_sections<'a>(
 }
 
 /// LLD redirects assigned names through the same symbol table as reads.
-pub fn rename_assignments(
-    sections: Option<&mut Sections>,
-    aliases: &mut [(String, String)],
-    wrap: &[String],
-) {
+pub fn rename_assignments(sections: Option<&mut Sections>, aliases: &mut [(String, String)], wrap: &[String]) {
     if wrap.is_empty() {
         return;
     }
@@ -242,7 +223,8 @@ mod tests {
 
     #[test]
     fn wrap_renames_reads_but_not_assigned_names() {
-        let script = "foo = 1; a = foo + __real_foo; SECTIONS { .t : { b = DEFINED(foo) ? bar : (foo); LONG(__real_foo) } }";
+        let script =
+            "foo = 1; a = foo + __real_foo; SECTIONS { .t : { b = DEFINED(foo) ? bar : (foo); LONG(__real_foo) } }";
         let mut sections = bald_script::parse(script).unwrap().sections.unwrap();
         let mut aliases = vec![
             ("x".to_string(), "foo".to_string()),
@@ -254,20 +236,9 @@ mod tests {
         assert_eq!(targets, ["__wrap_foo", "foo", "__real_bar"]);
         assert_eq!(
             sections.symbol_refs(),
-            [
-                b"__wrap_foo".as_slice(),
-                b"foo",
-                b"__wrap_foo",
-                b"bar",
-                b"__wrap_foo",
-                b"foo"
-            ]
+            [b"__wrap_foo".as_slice(), b"foo", b"__wrap_foo", b"bar", b"__wrap_foo", b"foo"]
         );
-        let names: Vec<_> = sections
-            .symbols()
-            .into_iter()
-            .map(|(name, ..)| name)
-            .collect();
+        let names: Vec<_> = sections.symbols().into_iter().map(|(name, ..)| name).collect();
         assert_eq!(names, [b"foo".as_slice(), b"a", b"b"]);
     }
 }
@@ -276,26 +247,13 @@ mod tests {
 mod assignment_tests {
     #[test]
     fn lld_redirects_assignment_names_including_provide_and_hidden() {
-        let mut sections = bald_script::parse("foo = 1; PROVIDE(__real_foo = 2); HIDDEN(foo = 3);")
-            .unwrap()
-            .sections
-            .unwrap();
+        let mut sections =
+            bald_script::parse("foo = 1; PROVIDE(__real_foo = 2); HIDDEN(foo = 3);").unwrap().sections.unwrap();
         let mut aliases = vec![("foo".to_string(), "target".to_string())];
         super::rename_assignments(Some(&mut sections), &mut aliases, &["foo".to_string()]);
         assert_eq!(aliases[0].0, "__wrap_foo");
-        let names: Vec<_> = sections
-            .symbols()
-            .into_iter()
-            .map(|(name, ..)| name.to_vec())
-            .collect();
-        assert_eq!(
-            names,
-            [
-                b"__wrap_foo".to_vec(),
-                b"foo".to_vec(),
-                b"__wrap_foo".to_vec()
-            ]
-        );
+        let names: Vec<_> = sections.symbols().into_iter().map(|(name, ..)| name.to_vec()).collect();
+        assert_eq!(names, [b"__wrap_foo".to_vec(), b"foo".to_vec(), b"__wrap_foo".to_vec()]);
     }
 }
 
@@ -326,11 +284,7 @@ pub fn restore_assignments(sections: Option<&mut std::sync::Arc<Sections>>, acti
     let active: FxHashSet<_> = active.iter().map(|s| s.as_bytes()).collect();
     let needed = |a: &bald_script_expr::Assign| {
         a.wrapped_name.as_ref().is_some_and(|original| {
-            let cause = if original.1 {
-                &original.0["__real_".len()..]
-            } else {
-                original.0.as_bytes()
-            };
+            let cause = if original.1 { &original.0["__real_".len()..] } else { original.0.as_bytes() };
             !active.contains(cause)
         })
     };
@@ -372,8 +326,11 @@ mod provenance_tests {
     #[test]
     fn dropped_wrap_restores_only_renamed_definitions() {
         let mut sections = bald_script::parse(
-            "foo = 1; __wrap_foo = 2; PROVIDE(bar = 3); SECTIONS { .t : { __real_foo = .; foo = .; } }"
-        ).unwrap().sections.unwrap();
+            "foo = 1; __wrap_foo = 2; PROVIDE(bar = 3); SECTIONS { .t : { __real_foo = .; foo = .; } }",
+        )
+        .unwrap()
+        .sections
+        .unwrap();
         let mut aliases = Vec::new();
         let wrap = vec!["foo".into(), "bar".into()];
         rename_assignments(Some(&mut sections), &mut aliases, &wrap);
@@ -386,20 +343,10 @@ mod provenance_tests {
         });
         let mut sections = std::sync::Arc::new(sections);
         restore_assignments(Some(&mut sections), &["bar".into()]);
-        let names: Vec<_> = sections
-            .symbols()
-            .into_iter()
-            .map(|(n, ..)| n.to_vec())
-            .collect();
+        let names: Vec<_> = sections.symbols().into_iter().map(|(n, ..)| n.to_vec()).collect();
         assert_eq!(
             names,
-            [
-                b"foo".to_vec(),
-                b"__wrap_foo".to_vec(),
-                b"__wrap_bar".to_vec(),
-                b"__real_foo".to_vec(),
-                b"foo".to_vec()
-            ]
+            [b"foo".to_vec(), b"__wrap_foo".to_vec(), b"__wrap_bar".to_vec(), b"__real_foo".to_vec(), b"foo".to_vec()]
         );
     }
 }

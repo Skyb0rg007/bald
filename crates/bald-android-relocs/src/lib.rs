@@ -19,9 +19,7 @@ pub fn bound(count: u64) -> u64 {
 fn read_sleb(bytes: &[u8], cursor: &mut usize) -> Result<i64> {
     let mut value = 0u64;
     for shift in (0..70).step_by(7) {
-        let byte = *bytes
-            .get(*cursor)
-            .context("truncated APS2 relocation table")?;
+        let byte = *bytes.get(*cursor).context("truncated APS2 relocation table")?;
         *cursor += 1;
         if shift == 63 {
             ensure!(byte == 0 || byte == 0x7f, "overflowing APS2 integer");
@@ -41,9 +39,7 @@ fn read_sleb(bytes: &[u8], cursor: &mut usize) -> Result<i64> {
 // bit in a bounded word; only a tenth byte needs signed-overflow validation.
 #[inline]
 fn skip_sleb(bytes: &[u8], cursor: &mut usize) -> Result<()> {
-    let tail = bytes
-        .get(*cursor..)
-        .context("truncated APS2 relocation table")?;
+    let tail = bytes.get(*cursor..).context("truncated APS2 relocation table")?;
     let first = *tail.first().context("truncated APS2 relocation table")?;
     if first & 0x80 == 0 {
         *cursor += 1;
@@ -65,16 +61,12 @@ fn skip_sleb(bytes: &[u8], cursor: &mut usize) -> Result<()> {
 #[inline]
 fn skip_long_sleb(bytes: &[u8], cursor: &mut usize) -> Result<()> {
     *cursor += 8;
-    let ninth = *bytes
-        .get(*cursor)
-        .context("truncated APS2 relocation table")?;
+    let ninth = *bytes.get(*cursor).context("truncated APS2 relocation table")?;
     *cursor += 1;
     if ninth & 0x80 == 0 {
         return Ok(());
     }
-    let tenth = *bytes
-        .get(*cursor)
-        .context("truncated APS2 relocation table")?;
+    let tenth = *bytes.get(*cursor).context("truncated APS2 relocation table")?;
     *cursor += 1;
     ensure!(tenth == 0 || tenth == 0x7f, "overflowing APS2 integer");
     Ok(())
@@ -93,10 +85,7 @@ fn word(bytes: &[u8], at: usize, width: usize) -> u64 {
 pub fn encode(raw: &[u8], wide: bool, rela: bool) -> Result<Vec<u8>> {
     let width = if wide { 8 } else { 4 };
     let stride = width * if rela { 3 } else { 2 };
-    ensure!(
-        raw.len().is_multiple_of(stride),
-        "partial Android relocation"
-    );
+    ensure!(raw.len().is_multiple_of(stride), "partial Android relocation");
     let count = raw.len() / stride;
     let mut out = Vec::with_capacity(raw.len());
     out.extend_from_slice(b"APS2");
@@ -131,21 +120,10 @@ pub fn encoded_len(bytes: &[u8], rela: bool) -> Result<usize> {
     let mut cursor = 4;
     let count = read_sleb(bytes, &mut cursor)?;
     read_sleb(bytes, &mut cursor)?;
-    ensure!(
-        read_sleb(bytes, &mut cursor)? == count,
-        "invalid APS2 group size"
-    );
-    ensure!(
-        read_sleb(bytes, &mut cursor)? == if rela { 8 } else { 0 },
-        "invalid APS2 flags"
-    );
-    ensure!(
-        count >= 0 && count as usize <= bytes.len(),
-        "invalid APS2 relocation count"
-    );
-    let mut fields = (count as usize)
-        .checked_mul(if rela { 3 } else { 2 })
-        .context("invalid APS2 relocation count")?;
+    ensure!(read_sleb(bytes, &mut cursor)? == count, "invalid APS2 group size");
+    ensure!(read_sleb(bytes, &mut cursor)? == if rela { 8 } else { 0 }, "invalid APS2 flags");
+    ensure!(count >= 0 && count as usize <= bytes.len(), "invalid APS2 relocation count");
+    let mut fields = (count as usize).checked_mul(if rela { 3 } else { 2 }).context("invalid APS2 relocation count")?;
     let mut pending = 0usize;
     while fields >= 8 {
         let Some(word) = bytes[cursor..].first_chunk::<8>() else {
@@ -158,10 +136,7 @@ pub fn encoded_len(bytes: &[u8], rela: bool) -> Result<usize> {
                 ensure!(length <= 10, "overflowing APS2 integer");
                 if length == 10 {
                     let terminal = word[9 - pending];
-                    ensure!(
-                        terminal == 0 || terminal == 0x7f,
-                        "overflowing APS2 integer"
-                    );
+                    ensure!(terminal == 0 || terminal == 0x7f, "overflowing APS2 integer");
                 }
             }
             // Every integer wholly inside this word fits in i64. Count
@@ -190,50 +165,27 @@ pub fn encoded_len(bytes: &[u8], rela: bool) -> Result<usize> {
 }
 
 /// Repair the final ELF section header once its encoded size is known.
-pub fn set_section_size(
-    image: &mut [u8],
-    shoff: usize,
-    index: usize,
-    wide: bool,
-    big: bool,
-    size: u64,
-) -> Result<()> {
+pub fn set_section_size(image: &mut [u8], shoff: usize, index: usize, wide: bool, big: bool, size: u64) -> Result<()> {
     let stride = if wide { 64 } else { 40 };
     let field = if wide { 32 } else { 20 };
     let width = if wide { 8 } else { 4 };
     let at = shoff
-        .checked_add(
-            index
-                .checked_mul(stride)
-                .context("section header overflow")?,
-        )
+        .checked_add(index.checked_mul(stride).context("section header overflow")?)
         .and_then(|at| at.checked_add(field))
         .context("section header overflow")?;
-    let bytes = image
-        .get_mut(at..at + width)
-        .context("missing packed relocation header")?;
+    let bytes = image.get_mut(at..at + width).context("missing packed relocation header")?;
     for (i, byte) in bytes.iter_mut().enumerate() {
         *byte = (size >> ((if big { width - i - 1 } else { i }) * 8)) as u8;
     }
     Ok(())
 }
 
-pub fn pack_into(
-    image: &mut [u8],
-    offset: u64,
-    reservation: u64,
-    count: u64,
-    wide: bool,
-    rela: bool,
-) -> Result<u64> {
+pub fn pack_into(image: &mut [u8], offset: u64, reservation: u64, count: u64, wide: bool, rela: bool) -> Result<u64> {
     let stride = (if wide { 8 } else { 4 }) * if rela { 3 } else { 2 };
     let start = offset as usize;
     let end = start + count as usize * stride;
     let packed = encode(&image[start..end], wide, rela)?;
-    ensure!(
-        packed.len() as u64 <= reservation,
-        "APS2 reservation exceeded"
-    );
+    ensure!(packed.len() as u64 <= reservation, "APS2 reservation exceeded");
     let destination = &mut image[start..start + reservation as usize];
     let (encoded, padding) = destination.split_at_mut(packed.len());
     encoded.copy_from_slice(&packed);
@@ -251,10 +203,7 @@ pub fn finalize_header(
     rela: bool,
 ) -> Result<()> {
     let (offset, reservation) = section;
-    let size = encoded_len(
-        &image[offset as usize..(offset + reservation) as usize],
-        rela,
-    )?;
+    let size = encoded_len(&image[offset as usize..(offset + reservation) as usize], rela)?;
     set_section_size(image, shoff, index, wide, big, size as u64)
 }
 
@@ -273,15 +222,7 @@ pub fn finalize_headers(
     for (index, id) in order.iter().enumerate() {
         let section = &sections[id.index()];
         if matches!(section.sh_type, SHT_REL | SHT_RELA) {
-            finalize_header(
-                image,
-                (section.offset.get(), section.size),
-                shoff,
-                index + 1,
-                wide,
-                big,
-                rela,
-            )?;
+            finalize_header(image, (section.offset.get(), section.size), shoff, index + 1, wide, big, rela)?;
         }
     }
     Ok(())
@@ -293,11 +234,7 @@ mod tests {
     #[test]
     fn negative_deltas_and_extreme_addends_round_trip() {
         let mut raw = Vec::new();
-        for (address, info, addend) in [
-            (4096u64, 8u64, i64::MAX),
-            (8, 0x0001_0000_0001, i64::MIN),
-            (16, 8, 0),
-        ] {
+        for (address, info, addend) in [(4096u64, 8u64, i64::MAX), (8, 0x0001_0000_0001, i64::MIN), (16, 8, 0)] {
             raw.extend_from_slice(&address.to_le_bytes());
             raw.extend_from_slice(&info.to_le_bytes());
             raw.extend_from_slice(&addend.to_le_bytes());
@@ -313,10 +250,7 @@ mod tests {
         for record in raw.as_chunks::<24>().0 {
             address = address.wrapping_add(read_sleb(&encoded, &mut cursor).unwrap() as u64);
             assert_eq!(address, word(record, 0, 8));
-            assert_eq!(
-                read_sleb(&encoded, &mut cursor).unwrap() as u64,
-                word(record, 8, 8)
-            );
+            assert_eq!(read_sleb(&encoded, &mut cursor).unwrap() as u64, word(record, 8, 8));
             addend = addend.wrapping_add(read_sleb(&encoded, &mut cursor).unwrap());
             assert_eq!(addend as u64, word(record, 16, 8));
         }

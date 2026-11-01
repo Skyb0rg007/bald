@@ -9,11 +9,7 @@ use std::process::Command;
 
 fn debugger(image: &Path) {
     let gdb = std::env::var_os("BALD_TEST_GDB").unwrap_or_else(|| "gdb".into());
-    if !Command::new(&gdb)
-        .arg("--version")
-        .output()
-        .is_ok_and(|out| out.status.success())
-    {
+    if !Command::new(&gdb).arg("--version").output().is_ok_and(|out| out.status.success()) {
         return;
     }
     let out = output_ok(
@@ -34,10 +30,7 @@ fn debugger(image: &Path) {
     );
     let text = String::from_utf8_lossy(&out.stdout);
     assert!(text.contains("long value;"), "{text}");
-    assert!(
-        text.contains("assembly.S") && text.contains("asm_probe"),
-        "{text}"
-    );
+    assert!(text.contains("assembly.S") && text.contains("asm_probe"), "{text}");
     assert!(!text.contains("No line number"), "{text}");
 }
 
@@ -62,24 +55,13 @@ fn label_only_assembly_preserves_a_complete_mixed_gdb_index() {
         );
         for reverse in [false, true] {
             for compressed in [false, true] {
-                let inputs = if reverse {
-                    [&assembly, &c]
-                } else {
-                    [&c, &assembly]
-                };
+                let inputs = if reverse { [&assembly, &c] } else { [&c, &assembly] };
                 let cache = t.path(&format!("gdb-{version}-{reverse}-{compressed}.cache"));
                 for (attempt, cached) in [false, true, true].into_iter().enumerate() {
                     let image = t.path("mixed.so");
                     let mut command = Command::new(bald_executable());
                     command
-                        .env(
-                            "BALD_CACHE",
-                            if cached {
-                                cache.as_path()
-                            } else {
-                                Path::new("0")
-                            },
-                        )
+                        .env("BALD_CACHE", if cached { cache.as_path() } else { Path::new("0") })
                         .args([
                             "--no-fork",
                             "-shared",
@@ -95,10 +77,7 @@ fn label_only_assembly_preserves_a_complete_mixed_gdb_index() {
                     if compressed {
                         command.arg("--compress-debug-sections=zlib");
                     }
-                    output_ok(
-                        &mut command,
-                        "link mixed C/assembly index without incomplete-index warnings",
-                    );
+                    output_ok(&mut command, "link mixed C/assembly index without incomplete-index warnings");
                     assert!(readelf_stdout(&["-SW"], &image).contains(" .gdb_index "));
                     let index = readelf_stdout(&["--debug-dump=gdb_index"], &image);
                     assert!(index.contains("Indexed"), "{index}");

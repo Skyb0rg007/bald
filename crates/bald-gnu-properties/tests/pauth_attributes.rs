@@ -9,14 +9,8 @@ fn output_attributes_include_required_pauth_without_changing_architectural_featu
         let ordinary = aarch64_attributes(&[features], big);
         assert_eq!(pauth::attributes(&ordinary, big).unwrap(), None);
         for core in [
-            CoreInfo {
-                platform: 0x1234_5678_9abc_def0,
-                version: 0xfedc_ba98_7654_3210,
-            },
-            CoreInfo {
-                platform: 0,
-                version: 0,
-            },
+            CoreInfo { platform: 0x1234_5678_9abc_def0, version: 0xfedc_ba98_7654_3210 },
+            CoreInfo { platform: 0, version: 0 },
         ] {
             let out = aarch64_attributes(&[features, core.property()], big);
             assert!(out.starts_with(&ordinary));

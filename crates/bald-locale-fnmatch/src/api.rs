@@ -21,11 +21,7 @@ pub(super) struct Api {
 fn symbol(name: &CStr) -> Result<*mut c_void, &'static str> {
     // SAFETY: RTLD_DEFAULT searches the live process and name is terminated.
     let address = unsafe { libc::dlsym(libc::RTLD_DEFAULT, name.as_ptr()) };
-    if address.is_null() {
-        Err("POSIX filename-pattern API unavailable")
-    } else {
-        Ok(address)
-    }
+    if address.is_null() { Err("POSIX filename-pattern API unavailable") } else { Ok(address) }
 }
 
 #[cfg(not(target_feature = "crt-static"))]
@@ -56,7 +52,5 @@ fn load() -> Result<Api, &'static str> {
 
 pub(super) fn get() -> anyhow::Result<&'static Api> {
     static API: OnceLock<Result<Api, &'static str>> = OnceLock::new();
-    API.get_or_init(load)
-        .as_ref()
-        .map_err(|why| anyhow::anyhow!("{why}"))
+    API.get_or_init(load).as_ref().map_err(|why| anyhow::anyhow!("{why}"))
 }

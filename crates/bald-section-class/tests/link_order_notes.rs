@@ -6,11 +6,7 @@ use bytemuck::Zeroable;
 #[test]
 fn link_order_notes_are_graph_sources_but_not_implicit_roots() {
     for allocated in [0, SHF_ALLOC] {
-        let mut header = Shdr {
-            sh_type: SHT_NOTE,
-            sh_flags: allocated | SHF_LINK_ORDER,
-            ..Shdr::zeroed()
-        };
+        let mut header = Shdr { sh_type: SHT_NOTE, sh_flags: allocated | SHF_LINK_ORDER, ..Shdr::zeroed() };
         let class = SectionClass::of(&header).with_gc_name(b".note.x", &header);
         assert!(class.gc_graph());
         assert!(class.gc_candidate(&header));

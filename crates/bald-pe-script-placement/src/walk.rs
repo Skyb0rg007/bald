@@ -66,32 +66,19 @@ pub fn run<'a>(
     let mut references: FxHashSet<_> = script.value_refs().into_iter().collect();
     for output in script.commands().iter().filter_map(Command::output) {
         let mut extra = Vec::new();
-        for expr in output
-            .subalign
-            .iter()
-            .chain(output.type_expression.as_deref())
-        {
+        for expr in output.subalign.iter().chain(output.type_expression.as_deref()) {
             expr.value_refs(&mut extra);
         }
         references.extend(extra);
     }
     let mut values = FxHashMap::default();
     let limit = script.commands().len()
-        + script
-            .commands()
-            .iter()
-            .filter_map(Command::output)
-            .map(|o| o.body.len())
-            .sum::<usize>()
+        + script.commands().iter().filter_map(Command::output).map(|o| o.body.len()).sum::<usize>()
         + 2;
     // Without assignments, no script-defined values can change between walks.
     // Validate immediately rather than replaying an identical strict pass.
     let mut settled = script_names.is_empty();
-    let mut live = if p.script_outputs.iter().any(Option::is_some) {
-        vec![false; p.outsecs.len()]
-    } else {
-        Vec::new()
-    };
+    let mut live = if p.script_outputs.iter().any(Option::is_some) { vec![false; p.outsecs.len()] } else { Vec::new() };
     if !live.is_empty() {
         for id in &p.order {
             live[id.index()] = true;
@@ -109,17 +96,10 @@ pub fn run<'a>(
             tables: Vec::new(),
             sizes: FxHashMap::default(),
         };
-        let mut dot = if script.default_precedes {
-            0
-        } else {
-            opts.image_base + headers
-        };
+        let mut dot = if script.default_precedes { 0 } else { opts.image_base + headers };
         let mut image_dot = opts.image_base + headers;
         let mut current = None;
-        let mut claimed: Vec<Vec<bool>> = objects
-            .iter()
-            .map(|o| vec![false; o.sections.len()])
-            .collect();
+        let mut claimed: Vec<Vec<bool>> = objects.iter().map(|o| vec![false; o.sections.len()]).collect();
         let mut synthetic_claimed = [false; 3];
         let mut cursors = FxHashMap::default();
         for command in crate::statements::ordered(p, script) {
@@ -128,11 +108,7 @@ pub fn run<'a>(
                 Err(id) => {
                     let section = &p.outsecs[id.index()];
                     let address = bald_pe_script_plan::environment::align(
-                        if script.default_precedes {
-                            image_dot
-                        } else {
-                            dot
-                        },
+                        if script.default_precedes { image_dot } else { dot },
                         p.sect_align.max(section.align),
                     )?;
                     program.starts.push((id, address));
@@ -165,15 +141,9 @@ pub fn run<'a>(
                     }
                 }
                 Command::Assign(a) => {
-                    if let Some(value) = assign(
-                        a,
-                        &env,
-                        None,
-                        objects,
-                        &references,
-                        strict && (settled || final_pass),
-                        &mut program,
-                    )? {
+                    if let Some(value) =
+                        assign(a, &env, None, objects, &references, strict && (settled || final_pass), &mut program)?
+                    {
                         values.insert(a.name.as_bytes().to_vec(), value);
                         defined.insert(a.name.as_bytes().to_vec());
                     }
@@ -204,22 +174,14 @@ pub fn run<'a>(
                         .transpose()?
                         .unwrap_or(section.align);
                     ensure!(alignment.is_power_of_two(), "invalid PE script alignment");
-                    let value = output
-                        .addr
-                        .as_ref()
-                        .map(|e| bald_script_expr::eval(e, &env))
-                        .transpose()?;
+                    let value = output.addr.as_ref().map(|e| bald_script_expr::eval(e, &env)).transpose()?;
                     let address = if repeated {
                         opts.image_base + section.rva
                     } else if let Some(value) = value {
                         bald_pe_script_plan::environment::align(value, p.sect_align)?
                     } else {
                         bald_pe_script_plan::environment::align(
-                            if script.default_precedes {
-                                dot.max(image_dot)
-                            } else {
-                                dot
-                            },
+                            if script.default_precedes { dot.max(image_dot) } else { dot },
                             p.sect_align.max(alignment),
                         )?
                     };
@@ -231,11 +193,7 @@ pub fn run<'a>(
                     let mut fill = output.fill.as_ref().map_or_else(
                         || {
                             if section.chars & 0x20 != 0 {
-                                if opts.machine == 0xaa64 {
-                                    vec![0x1f, 0x20, 0x03, 0xd5]
-                                } else {
-                                    vec![0x90]
-                                }
+                                if opts.machine == 0xaa64 { vec![0x1f, 0x20, 0x03, 0xd5] } else { vec![0x90] }
                             } else {
                                 vec![0]
                             }
@@ -255,27 +213,21 @@ pub fn run<'a>(
                         };
                         let context = SectionRef::Output(id.index() as u32);
                         match body {
-                            SecCommand::Assign(a) if a.is_dot() => {
-                                match eval_dot(&a.expr, &env, Some(&context)) {
-                                    Ok((next, _)) => {
-                                        let next = next
-                                            .checked_sub(start)
-                                            .context("PE script dot is before section start")?;
-                                        ensure!(
-                                            next >= cursor,
-                                            "PE script dot exceeds planned section storage"
-                                        );
-                                        if strict {
-                                            padding(&mut program, id, cursor, next, &fill);
-                                        }
-                                        cursor = next;
+                            SecCommand::Assign(a) if a.is_dot() => match eval_dot(&a.expr, &env, Some(&context)) {
+                                Ok((next, _)) => {
+                                    let next =
+                                        next.checked_sub(start).context("PE script dot is before section start")?;
+                                    ensure!(next >= cursor, "PE script dot exceeds planned section storage");
+                                    if strict {
+                                        padding(&mut program, id, cursor, next, &fill);
                                     }
-                                    Err(error) if strict && (settled || final_pass) => {
-                                        return Err(error.into());
-                                    }
-                                    Err(_) => {}
+                                    cursor = next;
                                 }
-                            }
+                                Err(error) if strict && (settled || final_pass) => {
+                                    return Err(error.into());
+                                }
+                                Err(_) => {}
+                            },
                             SecCommand::Assign(a) => {
                                 if let Some(value) = assign(
                                     a,
@@ -307,11 +259,8 @@ pub fn run<'a>(
                             }
                             SecCommand::Input(spec) => {
                                 let mut end = cursor;
-                                let subalign = output
-                                    .subalign
-                                    .as_ref()
-                                    .map(|e| bald_script_expr::eval(e, &env))
-                                    .transpose()?;
+                                let subalign =
+                                    output.subalign.as_ref().map(|e| bald_script_expr::eval(e, &env)).transpose()?;
                                 let mut ranges = Vec::new();
                                 for (oi, object) in objects.iter().enumerate() {
                                     for (si, header) in object.sections.iter().enumerate() {
@@ -332,9 +281,7 @@ pub fn run<'a>(
                                             pl.script_sequence,
                                             oi,
                                             si,
-                                            u64::from(
-                                                header.size_of_raw_data.max(header.virtual_size),
-                                            ),
+                                            u64::from(header.size_of_raw_data.max(header.virtual_size)),
                                         ));
                                     }
                                 }
@@ -346,21 +293,17 @@ pub fn run<'a>(
                                             objects[oi].sections[si].characteristics,
                                         )
                                     });
-                                    let next = bald_pe_script_plan::environment::align(
-                                        start + end,
-                                        alignment,
-                                    )? - start;
+                                    let next = bald_pe_script_plan::environment::align(start + end, alignment)? - start;
                                     program.offsets.push((oi, si, next));
                                     packed.push((next, next + size));
                                     end = next + size;
                                 }
                                 let mut ranges = packed;
                                 let tables = [
-                                    p.runtime_pseudo_reloc
-                                        .map(|t| (b".rdata_runtime_pseudo_reloc".as_slice(), t)),
-                                    p.edata_idx.zip(p.edata_plan.as_ref()).map(|(id, plan)| {
-                                        (b".edata".as_slice(), (id, p.edata_offset, plan.size))
-                                    }),
+                                    p.runtime_pseudo_reloc.map(|t| (b".rdata_runtime_pseudo_reloc".as_slice(), t)),
+                                    p.edata_idx
+                                        .zip(p.edata_plan.as_ref())
+                                        .map(|(id, plan)| (b".edata".as_slice(), (id, p.edata_offset, plan.size))),
                                     p.script_reloc.map(|t| (b".reloc".as_slice(), t)),
                                 ];
                                 for (ti, table) in tables.into_iter().enumerate() {
@@ -370,10 +313,7 @@ pub fn run<'a>(
                                         && spec.matches("<linker>".into(), name, 0)
                                     {
                                         synthetic_claimed[ti] = true;
-                                        let next = bald_pe_script_plan::environment::align(
-                                            start + end,
-                                            4,
-                                        )? - start;
+                                        let next = bald_pe_script_plan::environment::align(start + end, 4)? - start;
                                         program.tables.push((ti, id, next, size));
                                         ranges.push((next, next + size));
                                         end = next + size;
@@ -391,13 +331,8 @@ pub fn run<'a>(
                                     end = end.max(finish);
                                 }
                                 if spec.common && p.common_out == Some(id) {
-                                    end = end.max(
-                                        p.common_spans
-                                            .iter()
-                                            .map(|(off, size)| off + size)
-                                            .max()
-                                            .unwrap_or(end),
-                                    );
+                                    end = end
+                                        .max(p.common_spans.iter().map(|(off, size)| off + size).max().unwrap_or(end));
                                 }
                                 cursor = end;
                             }
@@ -408,23 +343,16 @@ pub fn run<'a>(
                         for (si, h) in object.sections.iter().enumerate() {
                             let pl = p.placements[oi][si];
                             if !claimed[oi][si] && !pl.dropped && pl.out == id {
-                                size = size.max(
-                                    pl.off + u64::from(h.size_of_raw_data.max(h.virtual_size)),
-                                );
+                                size = size.max(pl.off + u64::from(h.size_of_raw_data.max(h.virtual_size)));
                             }
                         }
                     }
                     if p.common_out == Some(id) {
-                        size =
-                            size.max(p.common_spans.iter().map(|(o, s)| o + s).max().unwrap_or(0));
+                        size = size.max(p.common_spans.iter().map(|(o, s)| o + s).max().unwrap_or(0));
                     }
                     program.sizes.insert(id, (size, alignment));
                     cursors.insert(id, cursor);
-                    dot = if repeated {
-                        dot.max(address + size)
-                    } else {
-                        address + size
-                    };
+                    dot = if repeated { dot.max(address + size) } else { address + size };
                     current = Some(id);
                 }
             }
@@ -454,11 +382,9 @@ fn assign<'a>(
     if a.provide
         && (env.symbol(a.name.as_bytes()).is_some() && !env.values.contains_key(a.name.as_bytes())
             || !(references.contains(a.name.as_bytes())
-                || objects.iter().any(|o| {
-                    o.symbols
-                        .iter()
-                        .any(|s| s.section_number == 0 && o.symbol_name(s) == a.name.as_bytes())
-                })))
+                || objects
+                    .iter()
+                    .any(|o| o.symbols.iter().any(|s| s.section_number == 0 && o.symbol_name(s) == a.name.as_bytes()))))
     {
         return Ok(None);
     }
@@ -473,36 +399,20 @@ fn assign<'a>(
         SymbolSection::DotIn(SectionRef::Output(id))
         | SymbolSection::BodyDot(SectionRef::Output(id))
         | SymbolSection::Section(SectionRef::Output(id))
-        | SymbolSection::Input(SectionRef::Output(id)) => {
-            Some(OutputSectionId::from_usize_unchecked(id as usize))
-        }
+        | SymbolSection::Input(SectionRef::Output(id)) => Some(OutputSectionId::from_usize_unchecked(id as usize)),
         SymbolSection::DotIn(SectionRef::Name(name))
         | SymbolSection::BodyDot(SectionRef::Name(name))
         | SymbolSection::Section(SectionRef::Name(name))
-        | SymbolSection::Input(SectionRef::Name(name)) => {
-            env.prepared.out_index.get(name.as_bytes()).copied()
+        | SymbolSection::Input(SectionRef::Name(name)) => env.prepared.out_index.get(name.as_bytes()).copied(),
+        SymbolSection::DotIn(_) | SymbolSection::Section(_) | SymbolSection::BodyDot(_) | SymbolSection::Input(_) => {
+            None
         }
-        SymbolSection::DotIn(_)
-        | SymbolSection::Section(_)
-        | SymbolSection::BodyDot(_)
-        | SymbolSection::Input(_) => None,
     };
-    program.assignments.push(Assignment {
-        name: a.name.as_bytes(),
-        value,
-        out,
-        provide: a.provide,
-    });
+    program.assignments.push(Assignment { name: a.name.as_bytes(), value, out, provide: a.provide });
     Ok(Some(Value { value, out }))
 }
 fn padding(program: &mut Program<'_>, out: OutputSectionId, start: u64, end: u64, fill: &[u8]) {
     if end > start && !fill.is_empty() {
-        program.data.push((
-            out,
-            start,
-            (0..end - start)
-                .map(|i| fill[i as usize % fill.len()])
-                .collect(),
-        ));
+        program.data.push((out, start, (0..end - start).map(|i| fill[i as usize % fill.len()]).collect()));
     }
 }

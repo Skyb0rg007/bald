@@ -9,9 +9,9 @@ use rayon::prelude::*;
 
 use bald_elf_abi::{Ehdr, Ehdr32, Phdr, Phdr32};
 use bald_elf_types::{
-    Arch, EI_OSABI, ELF_MAGIC, ELFCLASS64, ELFDATA2LSB, ET_EXEC, EV_CURRENT, PF_R, PF_W, PF_X,
-    PT_DYNAMIC, PT_GNU_EH_FRAME, PT_GNU_PROPERTY, PT_GNU_RELRO, PT_GNU_SFRAME, PT_GNU_STACK,
-    PT_INTERP, PT_LOAD, PT_NOTE, PT_NULL, PT_PHDR, PT_TLS, SHN_LORESERVE, SHN_XINDEX,
+    Arch, EI_OSABI, ELF_MAGIC, ELFCLASS64, ELFDATA2LSB, ET_EXEC, EV_CURRENT, PF_R, PF_W, PF_X, PT_DYNAMIC,
+    PT_GNU_EH_FRAME, PT_GNU_PROPERTY, PT_GNU_RELRO, PT_GNU_SFRAME, PT_GNU_STACK, PT_INTERP, PT_LOAD, PT_NOTE, PT_NULL,
+    PT_PHDR, PT_TLS, SHN_LORESERVE, SHN_XINDEX,
 };
 use bald_layout_merge_types::{OutputSection, OutputSectionId};
 use bald_layout_placement::Segment;
@@ -23,9 +23,7 @@ use bald_layout_types::TlsInfo;
 use bald_output_digest::{
     DIGEST_CHUNK, DIGEST_LEN, DigestPartial, build_id_digest, digest_chunk_partial, digest_finish,
 };
-use bald_output_patch_validate::{
-    ValidatedPatchOperation, ValidatedWrite, patched_exec_ranges, validate_patch_plan,
-};
+use bald_output_patch_validate::{ValidatedPatchOperation, ValidatedWrite, patched_exec_ranges, validate_patch_plan};
 
 const PT_RISCV_ATTRIBUTES: u32 = 0x7000_0003;
 
@@ -76,24 +74,16 @@ pub struct ElfHeaderLayout<'a> {
     pub s390_pgste: bool,
 }
 
-pub fn write_elf_headers(
-    out: &mut [u8],
-    layout: ElfHeaderLayout<'_>,
-    shoff: u64,
-    shnum: u64,
-) -> Result<()> {
+pub fn write_elf_headers(out: &mut [u8], layout: ElfHeaderLayout<'_>, shoff: u64, shnum: u64) -> Result<()> {
     // Everything below is built as 64-bit ELF and narrowed on the way out,
     // so there is one description of the image and one place where its class
     // is decided.
     let arch = layout.arch;
     let (ehdr_len, phdr_len) = (ehdr_size(arch), phdr_size(arch));
-    let phnum =
-        u16::try_from(layout.phnum).map_err(|e| int_context(e, "too many ELF program headers"))?;
+    let phnum = u16::try_from(layout.phnum).map_err(|e| int_context(e, "too many ELF program headers"))?;
     let (header_shnum, header_shstrndx) = encoded_section_counts(shnum)?;
     if (shnum == 0) != (shoff == 0) {
-        return Err(bald_error::internal(
-            "internal error: section-header offset and count disagree",
-        ));
+        return Err(bald_error::internal("internal error: section-header offset and count disagree"));
     }
     let mut ident = [0u8; 16];
     ident[..4].copy_from_slice(&ELF_MAGIC);
@@ -112,13 +102,11 @@ pub fn write_elf_headers(
         e_phoff: if phnum == 0 { 0 } else { ehdr_len },
         e_shoff: shoff,
         e_flags: layout.e_flags,
-        e_ehsize: u16::try_from(ehdr_len)
-            .map_err(|e| int_context(e, "ELF header size exceeds u16"))?,
+        e_ehsize: u16::try_from(ehdr_len).map_err(|e| int_context(e, "ELF header size exceeds u16"))?,
         e_phentsize: if phnum == 0 {
             0
         } else {
-            u16::try_from(phdr_len)
-                .map_err(|e| int_context(e, "program-header size exceeds u16"))?
+            u16::try_from(phdr_len).map_err(|e| int_context(e, "program-header size exceeds u16"))?
         },
         e_phnum: phnum,
         // With no section header table there is nothing to describe: the
@@ -127,8 +115,7 @@ pub fn write_elf_headers(
         e_shentsize: if shnum == 0 {
             0
         } else {
-            u16::try_from(shdr_size(arch))
-                .map_err(|e| int_context(e, "section-header size exceeds u16"))?
+            u16::try_from(shdr_size(arch)).map_err(|e| int_context(e, "section-header size exceeds u16"))?
         },
         e_shnum: header_shnum,
         e_shstrndx: header_shstrndx,
@@ -137,34 +124,22 @@ pub fn write_elf_headers(
     // A script's PHDRS command replaces the whole table: it named the
     // segments, their types, their order and what goes in them.
     if let Some(script) = layout.script_phdrs {
-        return write_headers(
-            out,
-            (arch, layout.gnu_pie_executable),
-            &ehdr,
-            layout.phnum,
-            script,
-        );
+        return write_headers(out, (arch, layout.gnu_pie_executable), &ehdr, layout.phnum, script);
     }
     // PT_PHDR and PT_INTERP must precede the LOADs.
     let mut phdrs: Vec<Phdr> = Vec::with_capacity(
-        usize::try_from(layout.phnum)
-            .map_err(|e| int_context(e, "program-header count exceeds address space"))?,
+        usize::try_from(layout.phnum).map_err(|e| int_context(e, "program-header count exceeds address space"))?,
     );
     let interp = layout.dynamic.and_then(|dynamic| dynamic.interp);
     if layout.phdr {
-        let table_size = layout
-            .phnum
-            .checked_mul(phdr_len)
-            .context("program-header table size overflows")?;
+        let table_size = layout.phnum.checked_mul(phdr_len).context("program-header table size overflows")?;
         // The table is wherever the LOAD that maps it puts it. A script
         // may leave the headers out of every LOAD, and then there is no
         // address to give: an image with an interpreter needs one, which ld
         // reports as this error; anything else goes without PT_PHDR, as
         // GNU ld and lld leave it out (layout counted no slot for it). Which
         // images have one at all is `has_phdr_header`'s rule.
-        let table_end = ehdr_len
-            .checked_add(table_size)
-            .context("program-header table size overflows")?;
+        let table_end = ehdr_len.checked_add(table_size).context("program-header table size overflows")?;
         match bald_layout_placement::header_segment(layout.segments, ehdr_len, table_end) {
             Some(seg) => phdrs.push(readonly_phdr(
                 PT_PHDR,
@@ -183,35 +158,21 @@ pub fn write_elf_headers(
         }
     }
     if let Some(is) = interp {
-        phdrs.push(section_phdr(
-            layout.outsecs,
-            is,
-            "interpreter",
-            PT_INTERP,
-            1,
-        )?);
+        phdrs.push(section_phdr(layout.outsecs, is, "interpreter", PT_INTERP, 1)?);
     }
     phdrs.extend(layout.segments.iter().map(|seg| {
         // Under -N/-n nothing in the image is page-separated, and saying
         // otherwise would claim an alignment the file does not have: 1, or
         // a script's widest section alignment, as GNU ld and lld give. A
         // section aligned beyond the page raises it, as in lld.
-        let p_align = if layout.load_align == 1 {
-            seg.align.max(1)
-        } else {
-            layout.load_align.max(seg.align)
-        };
+        let p_align = if layout.load_align == 1 { seg.align.max(1) } else { layout.load_align.max(seg.align) };
         Phdr {
             p_type: PT_LOAD,
             p_flags: seg.flags,
             // A LOAD with nothing in the file (NOBITS alone) still names a
             // place in it, the lowest congruent to its address, as GNU ld
             // does: past the end, llvm-objcopy refuses the image.
-            p_offset: if seg.filesz == 0 {
-                seg.vaddr % p_align.max(1)
-            } else {
-                seg.offset
-            },
+            p_offset: if seg.filesz == 0 { seg.vaddr % p_align.max(1) } else { seg.offset },
             p_vaddr: seg.vaddr,
             // Only a script's AT separates the two: firmware runs .data from
             // RAM and is flashed with it sitting in ROM.
@@ -228,14 +189,10 @@ pub fn write_elf_headers(
         // it than of that LOAD, as in lld. Past the end of the file,
         // llvm-objcopy refuses the image.
         if !layout.lld
-            && let Some(seg) = layout
-                .segments
-                .iter()
-                .find(|seg| seg.vaddr <= relro.addr && relro.addr < seg.vaddr + seg.memsz)
+            && let Some(seg) =
+                layout.segments.iter().find(|seg| seg.vaddr <= relro.addr && relro.addr < seg.vaddr + seg.memsz)
         {
-            phdr.p_filesz = relro
-                .size
-                .min((seg.vaddr + seg.filesz).saturating_sub(relro.addr));
+            phdr.p_filesz = relro.size.min((seg.vaddr + seg.filesz).saturating_sub(relro.addr));
         }
         phdr
     });
@@ -249,12 +206,7 @@ pub fn write_elf_headers(
                 p_type: PT_DYNAMIC,
                 // glibc relocates the table in place unless PT_DYNAMIC says
                 // it is read-only, which `-z rodynamic` needs it to say.
-                p_flags: PF_R
-                    | if dynsec.flags & bald_elf_types::SHF_WRITE != 0 {
-                        PF_W
-                    } else {
-                        0
-                    },
+                p_flags: PF_R | if dynsec.flags & bald_elf_types::SHF_WRITE != 0 { PF_W } else { 0 },
                 p_offset: dynsec.offset.get(),
                 p_vaddr: dynsec.addr,
                 p_paddr: dynsec.addr,
@@ -271,15 +223,10 @@ pub fn write_elf_headers(
             section_phdr(layout.outsecs, gp, "GNU property", PT_GNU_PROPERTY, align)
         })
         .transpose()?;
-    let notes = layout.note_segments.iter().map(|segment| {
-        readonly_phdr(
-            PT_NOTE,
-            segment.offset,
-            segment.address,
-            segment.size,
-            segment.align,
-        )
-    });
+    let notes = layout
+        .note_segments
+        .iter()
+        .map(|segment| readonly_phdr(PT_NOTE, segment.offset, segment.address, segment.size, segment.align));
     let eh_frame = (layout.eh_hdr_sec)
         .map(|hdr| section_phdr(layout.outsecs, hdr, "EH-frame header", PT_GNU_EH_FRAME, 4))
         .transpose()?;
@@ -297,13 +244,10 @@ pub fn write_elf_headers(
         p_align: tls.align,
     });
     // The unwind index table, which the EHABI unwinder finds through this.
-    let exidx = (arch.is_arm())
-        .then(|| bald_arm_exidx::segment(layout.outsecs))
-        .flatten()
-        .map(|exidx| {
-            let (offset, size) = (exidx.offset.get(), exidx.size);
-            readonly_phdr(bald_elf_arm::PT_ARM_EXIDX, offset, exidx.addr, size, 4)
-        });
+    let exidx = (arch.is_arm()).then(|| bald_arm_exidx::segment(layout.outsecs)).flatten().map(|exidx| {
+        let (offset, size) = (exidx.offset.get(), exidx.size);
+        readonly_phdr(bald_elf_arm::PT_ARM_EXIDX, offset, exidx.addr, size, 4)
+    });
     // Binutils reconstructs this segment when stripping RISC-V images. It
     // must have a program-header slot even though the attributes are not loaded.
     let riscv = (layout.outsecs.iter())
@@ -333,9 +277,7 @@ pub fn write_elf_headers(
         phdrs.extend(sframe.into_iter().chain(stack).chain(property).chain(notes));
         phdrs.extend(exidx.into_iter().chain(riscv));
     } else {
-        let lead = (phdrs.iter())
-            .take_while(|p| matches!(p.p_type, PT_PHDR | PT_INTERP))
-            .count();
+        let lead = (phdrs.iter()).take_while(|p| matches!(p.p_type, PT_PHDR | PT_INTERP)).count();
         phdrs.splice(lead..lead, riscv);
         phdrs.extend(dynamic.into_iter().chain(notes).chain(tls).chain(property));
         phdrs.extend(eh_frame.into_iter().chain(sframe).chain(exidx).chain(stack));
@@ -343,26 +285,14 @@ pub fn write_elf_headers(
         phdrs.extend(relro);
     }
     if layout.s390_pgste {
-        phdrs.push(Phdr {
-            p_type: 0x7000_0000,
-            p_align: 8,
-            ..bytemuck::Zeroable::zeroed()
-        });
+        phdrs.push(Phdr { p_type: 0x7000_0000, p_align: 8, ..bytemuck::Zeroable::zeroed() });
     }
     // A segment that describes sections inside a LOAD is loaded where they
     // are: its p_paddr follows the LOAD's, which a script's AT can move.
-    let loads: Vec<(u64, u64, u64)> = layout
-        .segments
-        .iter()
-        .map(|seg| (seg.vaddr, seg.memsz, seg.paddr))
-        .collect();
-    for phdr in phdrs
-        .iter_mut()
-        .filter(|p| !matches!(p.p_type, PT_LOAD | PT_GNU_STACK | PT_NULL | 0x7000_0000))
-    {
-        if let Some(&(vaddr, _, paddr)) = loads
-            .iter()
-            .find(|&&(vaddr, memsz, _)| (vaddr..vaddr + memsz.max(1)).contains(&phdr.p_vaddr))
+    let loads: Vec<(u64, u64, u64)> = layout.segments.iter().map(|seg| (seg.vaddr, seg.memsz, seg.paddr)).collect();
+    for phdr in phdrs.iter_mut().filter(|p| !matches!(p.p_type, PT_LOAD | PT_GNU_STACK | PT_NULL | 0x7000_0000)) {
+        if let Some(&(vaddr, _, paddr)) =
+            loads.iter().find(|&&(vaddr, memsz, _)| (vaddr..vaddr + memsz.max(1)).contains(&phdr.p_vaddr))
         {
             phdr.p_paddr = paddr + (phdr.p_vaddr - vaddr);
         }
@@ -371,26 +301,13 @@ pub fn write_elf_headers(
         .phnum
         .checked_sub(layout.spare_program_headers)
         .context("spare program-header count exceeds total count")?;
-    if u64::try_from(phdrs.len()).map_err(|e| int_context(e, "program-header count exceeds u64"))?
-        != real_phnum
-    {
-        return Err(bald_error::internal(
-            "internal error: planned and emitted real program-header counts differ",
-        ));
+    if u64::try_from(phdrs.len()).map_err(|e| int_context(e, "program-header count exceeds u64"))? != real_phnum {
+        return Err(bald_error::internal("internal error: planned and emitted real program-header counts differ"));
     }
     for _ in 0..layout.spare_program_headers {
-        phdrs.push(Phdr {
-            p_type: PT_NULL,
-            ..bytemuck::Zeroable::zeroed()
-        });
+        phdrs.push(Phdr { p_type: PT_NULL, ..bytemuck::Zeroable::zeroed() });
     }
-    write_headers(
-        out,
-        (arch, layout.gnu_pie_executable),
-        &ehdr,
-        layout.phnum,
-        &phdrs,
-    )
+    write_headers(out, (arch, layout.gnu_pie_executable), &ehdr, layout.phnum, &phdrs)
 }
 
 /// PT_GNU_STACK's p_align: BFD's `elf_backend_stack_align`, 16 unless a
@@ -439,23 +356,10 @@ fn readonly_phdr(p_type: u32, offset: u64, addr: u64, size: u64, align: u64) -> 
 
 /// A read-only segment covering exactly the output section `id`, which
 /// layout promised holds `what`.
-fn section_phdr(
-    outsecs: &[OutputSection],
-    id: OutputSectionId,
-    what: &str,
-    p_type: u32,
-    align: u64,
-) -> Result<Phdr> {
-    let sec = outsecs
-        .get(id.index())
-        .with_internal_context(|| format!("internal error: missing {what} output section"))?;
-    Ok(readonly_phdr(
-        p_type,
-        sec.offset.get(),
-        sec.addr,
-        sec.size,
-        align,
-    ))
+fn section_phdr(outsecs: &[OutputSection], id: OutputSectionId, what: &str, p_type: u32, align: u64) -> Result<Phdr> {
+    let sec =
+        outsecs.get(id.index()).with_internal_context(|| format!("internal error: missing {what} output section"))?;
+    Ok(readonly_phdr(p_type, sec.offset.get(), sec.addr, sec.size, align))
 }
 
 fn encoded_section_counts(shnum: u64) -> Result<(u16, u16)> {
@@ -472,8 +376,7 @@ fn encoded_section_counts(shnum: u64) -> Result<(u16, u16)> {
     let header_shstrndx = if shstrndx >= u64::from(SHN_LORESERVE) {
         SHN_XINDEX
     } else {
-        u16::try_from(shstrndx)
-            .map_err(|e| int_context(e, "section-name table index exceeds u16"))?
+        u16::try_from(shstrndx).map_err(|e| int_context(e, "section-name table index exceeds u16"))?
     };
     Ok((header_shnum, header_shstrndx))
 }
@@ -491,20 +394,13 @@ fn write_headers(
     // p_vaddr is non-zero cannot be relocated as a whole, so it is ET_EXEC.
     let mut ehdr = *ehdr;
     if gnu_pie_executable
-        && (phdrs.iter().filter(|p| p.p_type == PT_LOAD))
-            .map(|p| p.p_vaddr)
-            .min()
-            .is_some_and(|vaddr| vaddr != 0)
+        && (phdrs.iter().filter(|p| p.p_type == PT_LOAD)).map(|p| p.p_vaddr).min().is_some_and(|vaddr| vaddr != 0)
     {
         ehdr.e_type = ET_EXEC;
     }
     let ehdr = &ehdr;
-    if u64::try_from(phdrs.len()).map_err(|e| int_context(e, "program-header count exceeds u64"))?
-        != expected_phnum
-    {
-        return Err(bald_error::internal(
-            "internal error: planned and emitted program-header counts differ",
-        ));
+    if u64::try_from(phdrs.len()).map_err(|e| int_context(e, "program-header count exceeds u64"))? != expected_phnum {
+        return Err(bald_error::internal("internal error: planned and emitted program-header counts differ"));
     }
     let narrowed_ehdr: Ehdr32;
     let ehdr_bytes: &[u8] = if arch.is_32bit() {
@@ -515,27 +411,18 @@ fn write_headers(
     };
     let narrowed_phdrs: Vec<Phdr32>;
     let phdr_bytes: &[u8] = if arch.is_32bit() {
-        narrowed_phdrs = phdrs
-            .iter()
-            .map(Phdr32::try_from)
-            .collect::<std::result::Result<_, _>>()?;
+        narrowed_phdrs = phdrs.iter().map(Phdr32::try_from).collect::<std::result::Result<_, _>>()?;
         bytemuck::cast_slice(&narrowed_phdrs)
     } else {
         bytemuck::cast_slice(phdrs)
     };
-    let header_len = usize::try_from(ehdr_size(arch))
-        .map_err(|e| int_context(e, "ELF header exceeds address space"))?;
+    let header_len =
+        usize::try_from(ehdr_size(arch)).map_err(|e| int_context(e, "ELF header exceeds address space"))?;
     if ehdr_bytes.len() != header_len {
-        return Err(bald_error::internal(
-            "internal error: ELF header width does not match its class",
-        ));
+        return Err(bald_error::internal("internal error: ELF header width does not match its class"));
     }
-    let end = header_len
-        .checked_add(phdr_bytes.len())
-        .context("ELF header-table range overflows")?;
-    let destination = out
-        .get_mut(..end)
-        .context("ELF header tables exceed the output image")?;
+    let end = header_len.checked_add(phdr_bytes.len()).context("ELF header-table range overflows")?;
+    let destination = out.get_mut(..end).context("ELF header tables exceed the output image")?;
     let (ehdr_out, phdr_out) = destination.split_at_mut(header_len);
     ehdr_out.copy_from_slice(ehdr_bytes);
     phdr_out.copy_from_slice(phdr_bytes);
@@ -609,9 +496,7 @@ pub fn patch_output_mode(
     for operation in &operations {
         match operation {
             ValidatedPatchOperation::CodeRewrites(rewrite) => {
-                rewrite
-                    .observe(&map)
-                    .context("code transformation was already observed or exceeded the output")?;
+                rewrite.observe(&map).context("code transformation was already observed or exceeded the output")?;
             }
             ValidatedPatchOperation::Window(patch) => {
                 if parallel {
@@ -624,10 +509,7 @@ pub fn patch_output_mode(
             }
             ValidatedPatchOperation::Gaps(patch) => {
                 for copy in patch.copies() {
-                    bald_output_bytes::copy_streaming(
-                        &mut map[copy.output().as_range()],
-                        copy.input(),
-                    );
+                    bald_output_bytes::copy_streaming(&mut map[copy.output().as_range()], copy.input());
                     dirty.push(copy.output().as_range());
                 }
                 refill(&mut map, patch.output().end(), patch.slot().end());
@@ -638,10 +520,7 @@ pub fn patch_output_mode(
                 dirty.push(write.output().as_range());
             }
             ValidatedPatchOperation::Resize(patch) => {
-                bald_output_bytes::copy_streaming(
-                    &mut map[patch.output().as_range()],
-                    patch.input(),
-                );
+                bald_output_bytes::copy_streaming(&mut map[patch.output().as_range()], patch.input());
                 refill(&mut map, patch.output().end(), patch.slot().end());
                 dirty.extend([patch.output().as_range(), patch.slot().as_range()]);
                 for write in patch.writes() {
@@ -653,15 +532,8 @@ pub fn patch_output_mode(
     }
     for operation in &operations {
         if let ValidatedPatchOperation::CodeRewrites(rewrite) = operation {
-            rewrite
-                .apply_observed(&mut map)
-                .context("landing-pad observations were unavailable")?;
-            dirty.extend(
-                rewrite
-                    .sites
-                    .iter()
-                    .map(|&(at, _)| at as usize..at as usize + 4),
-            );
+            rewrite.apply_observed(&mut map).context("landing-pad observations were unavailable")?;
+            dirty.extend(rewrite.sites.iter().map(|&(at, _)| at as usize..at as usize + 4));
         }
     }
     if let Some(range) = build_id_range {
@@ -677,12 +549,7 @@ pub fn patch_output_mode(
     drop(map);
     // Match a full link's observable result: the file was written to.
     file.set_times(std::fs::FileTimes::new().set_modified(std::time::SystemTime::now()))
-        .with_context(|| {
-            format!(
-                "cannot update patched output timestamp for {}",
-                path.display()
-            )
-        })?;
+        .with_context(|| format!("cannot update patched output timestamp for {}", path.display()))?;
     Ok(dirty)
 }
 
@@ -718,8 +585,7 @@ impl RetainedBuildId {
             let range = k * DIGEST_CHUNK..((k + 1) * DIGEST_CHUNK).min(file.len());
             if range.start < descriptor.end && descriptor.start < range.end {
                 let mut owned = file[range.clone()].to_vec();
-                let zero = descriptor.start.max(range.start) - range.start
-                    ..descriptor.end.min(range.end) - range.start;
+                let zero = descriptor.start.max(range.start) - range.start..descriptor.end.min(range.end) - range.start;
                 owned[zero].fill(0);
                 digest_chunk_partial(k, &owned)
             } else {
@@ -732,8 +598,7 @@ impl RetainedBuildId {
             self.partials[0] = chunk(0);
         }
         let chunks = file.len().div_ceil(DIGEST_CHUNK);
-        self.partials
-            .par_extend((keep..chunks).into_par_iter().map(chunk));
+        self.partials.par_extend((keep..chunks).into_par_iter().map(chunk));
         digest_finish(&self.partials, file.len())[..self.len].to_vec()
     }
 }

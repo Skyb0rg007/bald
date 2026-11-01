@@ -1,7 +1,5 @@
 //! Plan changed contribution repairs from a bounded preview of native writes.
-use bald_elf_incr_errata_state::{
-    Rewrite, Section, decode_section, decode_stub, encode_section, stub_key, stub_value,
-};
+use bald_elf_incr_errata_state::{Rewrite, Section, decode_section, decode_stub, encode_section, stub_key, stub_value};
 use bald_fast_relink_plan::FastPatchPlan;
 use bald_input_cache_patch::{FieldWrite, PatchMode};
 use bald_input_cache_state::CacheRead;
@@ -64,10 +62,7 @@ fn read(preview: &Preview<'_>, repairs: &[FieldWrite], at: u64, len: usize) -> O
     let start = usize::try_from(at).ok()?;
     let mut bytes = preview.read(start..start.checked_add(len)?)?;
     for repair in repairs {
-        for (i, byte) in repair.value.to_le_bytes()[..usize::from(repair.width)]
-            .iter()
-            .enumerate()
-        {
+        for (i, byte) in repair.value.to_le_bytes()[..usize::from(repair.width)].iter().enumerate() {
             let offset = repair.output_offset.checked_add(i as u64)?;
             if let Some(index) = offset.checked_sub(at).filter(|&offset| offset < len as u64) {
                 bytes[index as usize] = *byte;
@@ -88,9 +83,7 @@ fn sites(section: &Section, rows: &[(u64, bool)], bytes: &[u8], options: Options
     for run in mapping[first..].chunks(2) {
         let (start, end) = (run[0].0, run.get(1).map_or(bytes.len(), |&(at, _)| at));
         if options.page {
-            bald_aarch64_errata::scan_843419(bytes, section.address, start, end, |_, moved| {
-                sites.push(moved)
-            });
+            bald_aarch64_errata::scan_843419(bytes, section.address, start, end, |_, moved| sites.push(moved));
         }
         if options.multiply {
             bald_aarch64_errata::scan_835769(bytes, start, end, |moved| sites.push(moved));
@@ -116,9 +109,7 @@ pub fn prepare(
     let mut miss = Miss::State;
     let result = (|| {
         let before_root = tree.root();
-        if tree
-            .get(bald_elf_incr_errata_state::COVERAGE_KEY)?
-            .as_deref()
+        if tree.get(bald_elf_incr_errata_state::COVERAGE_KEY)?.as_deref()
             != Some(bald_elf_incr_errata_state::COVERAGE.as_slice())
         {
             return None;
@@ -139,18 +130,12 @@ pub fn prepare(
                 .rename
                 .as_ref()
                 .and_then(|rename| {
-                    rename
-                        .renamed
-                        .iter()
-                        .find(|(_, new)| new == &file.path)
-                        .map(|(old, _)| old.as_str())
+                    rename.renamed.iter().find(|(_, new)| new == &file.path).map(|(old, _)| old.as_str())
                 })
                 .unwrap_or(&file.path);
             let placement = bald_elf_incr_geometry::current_with_slots(cache, old, file, true)?;
             let objects = if file.data.starts_with(b"!<arch>\n") {
-                bald_elf_incr_geometry::members(
-                    file.data.get(..usize::try_from(file.input_size).ok()?)?,
-                )?
+                bald_elf_incr_geometry::members(file.data.get(..usize::try_from(file.input_size).ok()?)?)?
             } else {
                 [("", &file.data[..])].into_iter().collect()
             };
@@ -163,10 +148,7 @@ pub fn prepare(
                 for (member, jobs) in &placement.members {
                     for (&input, &(offset, size)) in jobs {
                         if offset == base
-                            && crate::view::executable(
-                                objects.get(member.as_str())?,
-                                input.index() as u32,
-                            )?
+                            && crate::view::executable(objects.get(member.as_str())?, input.index() as u32)?
                         {
                             if found.is_some() {
                                 return None;
@@ -179,10 +161,7 @@ pub fn prepare(
                     continue;
                 };
                 if !mappings.contains_key(member) {
-                    mappings.insert(
-                        member,
-                        crate::view::mappings(objects.get(member.as_str())?)?,
-                    );
+                    mappings.insert(member, crate::view::mappings(objects.get(member.as_str())?)?);
                 }
                 let address = crate::view::address(&image, base)?;
                 let room = placement
@@ -210,11 +189,7 @@ pub fn prepare(
                             let end = usize::try_from(base.checked_add(room)?).ok()?;
                             let tail = image.get(start..end)?;
                             if !tail.len().is_multiple_of(4)
-                                || tail
-                                    .as_chunks::<4>()
-                                    .0
-                                    .iter()
-                                    .any(|word| u32::from_le_bytes(*word) != 0)
+                                || tail.as_chunks::<4>().0.iter().any(|word| u32::from_le_bytes(*word) != 0)
                             {
                                 return None;
                             }
@@ -241,11 +216,7 @@ pub fn prepare(
                     section,
                     len,
                     room,
-                    mapping: mappings
-                        .get(member)?
-                        .get(&(input.index() as u32))
-                        .cloned()
-                        .unwrap_or_default(),
+                    mapping: mappings.get(member)?.get(&(input.index() as u32)).cloned().unwrap_or_default(),
                 });
             }
         }
@@ -255,9 +226,7 @@ pub fn prepare(
             for rewrite in &work.section.rewrites {
                 if let Some(stub) = rewrite.stub {
                     verify_stub(&image, &work.section, rewrite)?;
-                    if decode_stub(&tree.get(stub_key(stub))??)?
-                        != (work.section.offset, rewrite.offset)
-                    {
+                    if decode_stub(&tree.get(stub_key(stub))??)? != (work.section.offset, rewrite.offset) {
                         return None;
                     }
                     tree.set(stub_key(stub), None)?;
@@ -265,9 +234,7 @@ pub fn prepare(
                 if crate::record::word(&image, rewrite.offset)? != rewrite.applied {
                     return None;
                 }
-                plan.output
-                    .originals
-                    .push(write(rewrite.offset, rewrite.original));
+                plan.output.originals.push(write(rewrite.offset, rewrite.original));
             }
         }
         let mut live = Vec::new();
@@ -293,32 +260,18 @@ pub fn prepare(
                 };
                 // A full link would move stubs after a body that changed size.
                 if intersects((base, slot_end), (stub, stub_end))
-                    && works
-                        .iter()
-                        .any(|w| w.section.offset == base && w.len != w.section.len)
+                    && works.iter().any(|w| w.section.offset == base && w.len != w.section.len)
                 {
                     return None;
                 }
                 if intersects((base, body_end), (stub, stub_end)) {
                     let row = tree.get(u128::from(owner))??;
                     let mut provider = decode_section(&row)?;
-                    let index = provider
-                        .rewrites
-                        .iter()
-                        .position(|r| r.offset == site && r.stub == Some(stub))?;
+                    let index = provider.rewrites.iter().position(|r| r.offset == site && r.stub == Some(stub))?;
                     let old = &provider.rewrites[index];
                     verify_stub(&image, &provider, old)?;
-                    let slots = std::iter::once((
-                        provider.offset,
-                        provider.address,
-                        provider.len,
-                        provider.capacity,
-                    ))
-                    .chain(
-                        works
-                            .iter()
-                            .map(|w| (w.section.offset, w.section.address, w.len, w.room)),
-                    );
+                    let slots = std::iter::once((provider.offset, provider.address, provider.len, provider.capacity))
+                        .chain(works.iter().map(|w| (w.section.offset, w.section.address, w.len, w.room)));
                     let mut found = None;
                     for (offset, address, len, capacity) in slots {
                         let mut next = offset.checked_add(len)?.checked_add(3)? & !3;
@@ -329,27 +282,21 @@ pub fn prepare(
                                 .filter_map(|w| {
                                     let start = w.section.offset;
                                     let end = start.checked_add(w.len)?;
-                                    intersects((next, next + 8), (start, end))
-                                        .then_some((start, end))
+                                    intersects((next, next + 8), (start, end)).then_some((start, end))
                                 })
                                 .next()
                             {
                                 next = body_end.checked_add(3)? & !3;
                                 continue;
                             }
-                            let busy =
-                                tree.range(stub_key(next.saturating_sub(7)), stub_key(next + 8))?;
+                            let busy = tree.range(stub_key(next.saturating_sub(7)), stub_key(next + 8))?;
                             if let Some((key, _)) = busy.last() {
                                 next = (*key as u64).checked_add(8)?;
                                 continue;
                             }
                             let va = address.checked_add(next.checked_sub(offset)?)?;
-                            let site_va = provider
-                                .address
-                                .checked_add(site.checked_sub(provider.offset)?)?;
-                            if let (Some(to), Some(back)) =
-                                (branch(site_va, va), branch(va + 4, site_va + 4))
-                            {
+                            let site_va = provider.address.checked_add(site.checked_sub(provider.offset)?)?;
+                            if let (Some(to), Some(back)) = (branch(site_va, va), branch(va + 4, site_va + 4)) {
                                 found = Some((next, to, back));
                                 break;
                             }
@@ -363,11 +310,7 @@ pub fn prepare(
                         miss = Miss::Capacity;
                         return None;
                     };
-                    repairs.extend([
-                        write(site, applied),
-                        write(next, old.original),
-                        write(next + 4, back),
-                    ]);
+                    repairs.extend([write(site, applied), write(next, old.original), write(next + 4, back)]);
                     provider.rewrites[index].applied = applied;
                     provider.rewrites[index].stub = Some(next);
                     tree.set(stub_key(stub), None)?;
@@ -377,10 +320,7 @@ pub fn prepare(
                     // where the native body copy supplies its final bytes.
                     for at in [stub, stub + 4] {
                         let value = u32::from_le_bytes(
-                            preview
-                                .read(usize::try_from(at).ok()?..usize::try_from(at + 4).ok()?)?
-                                .try_into()
-                                .ok()?,
+                            preview.read(usize::try_from(at).ok()?..usize::try_from(at + 4).ok()?)?.try_into().ok()?,
                         );
                         repairs.push(write(at, value));
                     }
@@ -395,12 +335,7 @@ pub fn prepare(
         let mut checked = 0;
         for mut work in works {
             let section = &mut work.section;
-            let code = read(
-                &preview,
-                &repairs,
-                section.offset,
-                usize::try_from(work.len).ok()?,
-            )?;
+            let code = read(&preview, &repairs, section.offset, usize::try_from(work.len).ok()?)?;
             checked += work.len;
             let candidates = sites(section, &work.mapping, &code, options);
             // A full link places stubs in groups after the output section's
@@ -408,10 +343,7 @@ pub fn prepare(
             // reserves room for every site. Only a site set and body length
             // a full link would lay out the same way keeps its old stubs.
             let old = std::mem::take(&mut section.rewrites);
-            if !section.pool
-                && work.len != section.len
-                && old.iter().any(|rewrite| rewrite.stub.is_some())
-            {
+            if !section.pool && work.len != section.len && old.iter().any(|rewrite| rewrite.stub.is_some()) {
                 return None;
             }
             // Unused stub room after the body reads as zeros, where the slot
@@ -434,10 +366,7 @@ pub fn prepare(
                     return None;
                 }
                 let end = section.offset.checked_add(work.room)?;
-                if !tree
-                    .range(stub_key(cursor.saturating_sub(7)), stub_key(end))?
-                    .is_empty()
-                {
+                if !tree.range(stub_key(cursor.saturating_sub(7)), stub_key(end))?.is_empty() {
                     return None;
                 }
                 for at in (cursor..end).step_by(4) {
@@ -445,8 +374,7 @@ pub fn prepare(
                 }
             }
             if section.pool
-                && cursor.checked_add(candidates.len() as u64 * 8)?
-                    > section.offset.checked_add(work.room)?
+                && cursor.checked_add(candidates.len() as u64 * 8)? > section.offset.checked_add(work.room)?
             {
                 miss = Miss::Capacity;
                 return None;
@@ -465,24 +393,15 @@ pub fn prepare(
                     let mut code = read(&preview, &repairs, start, 16)?;
                     let before = code.clone();
                     if bald_aarch64_errata::adr_fix(&mut code, 12, address) {
-                        for (index, (old, new)) in before
-                            .as_chunks::<4>()
-                            .0
-                            .iter()
-                            .zip(code.as_chunks::<4>().0)
-                            .enumerate()
+                        for (index, (old, new)) in
+                            before.as_chunks::<4>().0.iter().zip(code.as_chunks::<4>().0).enumerate()
                         {
                             if old != new {
                                 let offset = start + index as u64 * 4;
                                 let original = u32::from_le_bytes(*old);
                                 let applied = u32::from_le_bytes(*new);
                                 repairs.push(write(offset, applied));
-                                section.rewrites.push(Rewrite {
-                                    offset,
-                                    original,
-                                    applied,
-                                    stub: None,
-                                });
+                                section.rewrites.push(Rewrite { offset, original, applied, stub: None });
                             }
                         }
                         // The full writer reserves every candidate's two
@@ -497,25 +416,17 @@ pub fn prepare(
                 let next = if section.pool {
                     pool_stub
                 } else {
-                    old.iter()
-                        .find(|rewrite| rewrite.offset == site)
-                        .and_then(|rewrite| rewrite.stub)?
+                    old.iter().find(|rewrite| rewrite.offset == site).and_then(|rewrite| rewrite.stub)?
                 };
                 let stub_address = crate::view::address(&image, next)?;
-                let original =
-                    u32::from_le_bytes(read(&preview, &repairs, site, 4)?.try_into().ok()?);
+                let original = u32::from_le_bytes(read(&preview, &repairs, site, 4)?.try_into().ok()?);
                 let applied = branch(address, stub_address)?;
                 repairs.extend([
                     write(site, applied),
                     write(next, original),
                     write(next + 4, branch(stub_address + 4, address + 4)?),
                 ]);
-                section.rewrites.push(Rewrite {
-                    offset: site,
-                    original,
-                    applied,
-                    stub: Some(next),
-                });
+                section.rewrites.push(Rewrite { offset: site, original, applied, stub: Some(next) });
                 tree.set(stub_key(next), Some(&stub_value(section.offset, site)))?;
             }
             let key = |rewrites: &[Rewrite]| {
@@ -534,25 +445,18 @@ pub fn prepare(
         drop(preview);
         // Later repairs replace earlier preview/preservation words. Publish
         // one final write per instruction, retaining the loader overlap proof.
-        let final_words: std::collections::BTreeMap<_, _> = repairs
-            .into_iter()
-            .map(|word| (word.output_offset, word))
-            .collect();
+        let final_words: std::collections::BTreeMap<_, _> =
+            repairs.into_iter().map(|word| (word.output_offset, word)).collect();
         plan.output.repairs.extend(final_words.into_values());
         let changed = tree.root() != before_root;
-        Some(Pending {
-            bytes: checked,
-            changed,
-        })
+        Some(Pending { bytes: checked, changed })
     })();
     result.ok_or(miss)
 }
 
 pub(crate) fn verify_stub(image: &[u8], section: &Section, rewrite: &Rewrite) -> Option<()> {
     let stub = rewrite.stub?;
-    let site_va = section
-        .address
-        .checked_add(rewrite.offset.checked_sub(section.offset)?)?;
+    let site_va = section.address.checked_add(rewrite.offset.checked_sub(section.offset)?)?;
     let stub_va = crate::view::address(image, stub)?;
     (crate::record::word(image, rewrite.offset)? == rewrite.applied
         && rewrite.applied == branch(site_va, stub_va)?

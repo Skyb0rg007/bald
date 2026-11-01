@@ -1,7 +1,7 @@
 use bald_script_decls::{Insert, MemoryAttributes, MemoryRegion};
 use bald_script_parse_directives::{
-    parse_extern, parse_ld_feature, parse_no_cross_refs, parse_output_arch, parse_output_format,
-    parse_phdrs, parse_target,
+    parse_extern, parse_ld_feature, parse_no_cross_refs, parse_output_arch, parse_output_format, parse_phdrs,
+    parse_target,
 };
 use bald_script_parse_expr::{AssignmentOrName, ExprParser};
 use bald_script_parse_state::{Acc, Parser, Result};
@@ -40,7 +40,10 @@ impl<'a> TopParser for Parser<'a> {
             if command != "ASSERT" {
                 let end = self.pos;
                 self.pos = save;
-                if let Some(a) = self.lld_assignment()? { acc.commands.push(Command::Assign(a)); continue; }
+                if let Some(a) = self.lld_assignment()? {
+                    acc.commands.push(Command::Assign(a));
+                    continue;
+                }
                 self.pos = end;
             }
             match if quoted { "" } else { command } {
@@ -75,28 +78,21 @@ impl<'a> TopParser for Parser<'a> {
                     self.expect("(")?;
                     let name = self.symbol_name()?;
                     let lld = self.st.lld;
-                    let _discarded = bald_script_clause_policy::Repeated::Entry
-                        .keep(lld)
-                        .offer(&mut self.st.entry, name);
+                    let _discarded =
+                        bald_script_clause_policy::Repeated::Entry.keep(lld).offer(&mut self.st.entry, name);
                     self.expect(")")?;
                 }
                 "INPUT" => {
                     self.file_group(&mut acc.script.inputs, false)?;
-                    acc.script
-                        .input_command_ends
-                        .resize(acc.script.inputs.len(), acc.commands.len());
+                    acc.script.input_command_ends.resize(acc.script.inputs.len(), acc.commands.len());
                 }
                 "GROUP" => {
                     let inputs = &mut acc.script.inputs;
                     let group = inputs.iter().map(|input| input.group).max().unwrap_or(0);
                     let start = inputs.len();
                     self.file_group(inputs, false)?;
-                    inputs[start..]
-                        .iter_mut()
-                        .for_each(|input| input.group = group + 1);
-                    acc.script
-                        .input_command_ends
-                        .resize(acc.script.inputs.len(), acc.commands.len());
+                    inputs[start..].iter_mut().for_each(|input| input.group = group + 1);
+                    acc.script.input_command_ends.resize(acc.script.inputs.len(), acc.commands.len());
                 }
                 "SEARCH_DIR" => {
                     self.expect("(")?;
@@ -166,9 +162,7 @@ impl<'a> TopParser for Parser<'a> {
                 // says on the command line: `binary` wraps each in an
                 // object, an ELF name (or `default`) reads them as ELF again.
                 "TARGET" => parse_target(self, acc)?,
-                "NOCROSSREFS" | "NOCROSSREFS_TO" => {
-                    parse_no_cross_refs(self, acc, command == "NOCROSSREFS_TO")?
-                }
+                "NOCROSSREFS" | "NOCROSSREFS_TO" => parse_no_cross_refs(self, acc, command == "NOCROSSREFS_TO")?,
                 "ASSERT" => {
                     let (e, msg) = self.assert_call()?;
                     acc.commands.push(Command::Assert(e, msg));
@@ -215,33 +209,19 @@ impl<'a> TopParser for Parser<'a> {
             ));
         };
         if self.st.include_depth >= 128 {
-            return Err(format!(
-                "maximum include depth exceeded while reading {}",
-                path.display()
-            )
-            .into());
+            return Err(format!("maximum include depth exceeded while reading {}", path.display()).into());
         }
         let text = load(path)?;
         let first = acc.script.inputs.len();
         self.st.include_depth += 1;
-        let mut sub = Parser {
-            src: &text,
-            pos: 0,
-            st: self.st,
-            load: self.load,
-            include_eof: false,
-            output_address: false,
-        };
+        let mut sub =
+            Parser { src: &text, pos: 0, st: self.st, load: self.load, include_eof: false, output_address: false };
         let result = parse(&mut sub, acc)
             .and_then(|()| match sub.st.lex_error.take() {
                 Some(error) => Err(error),
                 None => Ok(()),
             })
-            .map_err(|error| {
-                error
-                    .at_if_missing(sub.pos)
-                    .context(format_args!("in {}", path.display()))
-            });
+            .map_err(|error| error.at_if_missing(sub.pos).context(format_args!("in {}", path.display())));
         let source = std::sync::Arc::<std::path::Path>::from(path);
         for input in &mut acc.script.inputs[first..] {
             if input.include.is_none() {
@@ -308,10 +288,7 @@ impl<'a> TopParser for Parser<'a> {
                 name.push(w);
                 w = name.into();
             }
-            if !quoted
-                && !rooted
-                && (!self.st.lld || !as_needed)
-                && w.as_os_str() == std::ffi::OsStr::new("AS_NEEDED")
+            if !quoted && !rooted && (!self.st.lld || !as_needed) && w.as_os_str() == std::ffi::OsStr::new("AS_NEEDED")
             {
                 self.file_group(out, true)?;
                 continue;
@@ -353,15 +330,14 @@ impl<'a> TopParser for Parser<'a> {
             }
             let save = self.pos;
             let raw_word = self.command_bytes()?;
-            let w = if quoted {
-                ""
-            } else {
-                std::str::from_utf8(raw_word).unwrap_or("")
-            };
+            let w = if quoted { "" } else { std::str::from_utf8(raw_word).unwrap_or("") };
             if !matches!(w, "ASSERT" | "OVERLAY" | "INCLUDE") {
                 let end = self.pos;
                 self.pos = save;
-                if let Some(a) = self.lld_assignment()? { out.push(Command::Assign(a)); continue; }
+                if let Some(a) = self.lld_assignment()? {
+                    out.push(Command::Assign(a));
+                    continue;
+                }
                 self.pos = end;
             }
             match w {
@@ -381,9 +357,8 @@ impl<'a> TopParser for Parser<'a> {
                     self.expect("(")?;
                     let name = self.symbol_name()?;
                     let lld = self.st.lld;
-                    let _discarded = bald_script_clause_policy::Repeated::Entry
-                        .keep(lld)
-                        .offer(&mut self.st.entry, name);
+                    let _discarded =
+                        bald_script_clause_policy::Repeated::Entry.keep(lld).offer(&mut self.st.entry, name);
                     self.expect(")")?;
                 }
                 "/DISCARD/" => {
@@ -393,11 +368,7 @@ impl<'a> TopParser for Parser<'a> {
                 "INCLUDE" => {
                     let path = self.file_word()?;
                     let mut acc = Acc::default();
-                    self.include(
-                        &path,
-                        |p, a| p.sections_body_until_eof(&mut a.commands),
-                        &mut acc,
-                    )?;
+                    self.include(&path, |p, a| p.sections_body_until_eof(&mut a.commands), &mut acc)?;
                     out.append(&mut acc.commands);
                 }
                 // OVERLAY [addr] : [AT(lma)] { name { ... } ... } [>region]
@@ -415,9 +386,7 @@ impl<'a> TopParser for Parser<'a> {
                             self.assignment_end()?;
                             out.push(Command::Assign(assignment))
                         }
-                        AssignmentOrName::Name(name) => {
-                            out.push(Command::Output(Box::new(self.output_section(name)?)))
-                        }
+                        AssignmentOrName::Name(name) => out.push(Command::Output(Box::new(self.output_section(name)?))),
                     }
                 }
             }
@@ -425,12 +394,7 @@ impl<'a> TopParser for Parser<'a> {
     }
     /// `OVERLAY`: one run address, consecutive load addresses.
     fn overlay_command(&mut self, out: &mut Vec<Command>) -> Result<()> {
-        bald_script_parse_overlay::parse(
-            self,
-            out,
-            |parser, name| parser.output_section_body(name),
-            section_trailer,
-        )
+        bald_script_parse_overlay::parse(self, out, |parser, name| parser.output_section_body(name), section_trailer)
     }
     /// The `{ ... }` of an output section description.
     fn section_contents(&mut self, sec: &mut OutputSection) -> Result<()> {
@@ -441,10 +405,7 @@ impl<'a> TopParser for Parser<'a> {
     }
     /// One `OVERLAY` member: `name { contents } [:phdr] [=fill]`.
     fn output_section_body(&mut self, name: bald_script_name::Name) -> Result<OutputSection> {
-        let mut sec = OutputSection {
-            name,
-            ..OutputSection::default()
-        };
+        let mut sec = OutputSection { name, ..OutputSection::default() };
         self.expect("{")?;
         self.section_contents(&mut sec)?;
         // Member trailers: PHDR memberships (repeatable), then one GNU fill.
@@ -478,10 +439,7 @@ impl<'a> TopParser for Parser<'a> {
         Ok(sec)
     }
     fn output_section(&mut self, name: bald_script_name::Name) -> Result<OutputSection> {
-        let mut sec = OutputSection {
-            name,
-            ..OutputSection::default()
-        };
+        let mut sec = OutputSection { name, ..OutputSection::default() };
         // Between the name and the `:` come an optional address expression
         // and an optional `(TYPE)`.
         loop {
@@ -493,11 +451,7 @@ impl<'a> TopParser for Parser<'a> {
             if self.peek() == Some(b'(') {
                 let save = self.pos;
                 self.pos += 1;
-                let mut t = if self.peek() == Some(b'"') {
-                    String::new()
-                } else {
-                    self.ident().unwrap_or_default()
-                };
+                let mut t = if self.peek() == Some(b'"') { String::new() } else { self.ident().unwrap_or_default() };
                 if self.st.lld && matches!(t.as_str(), "READONLY" | "DSECT") {
                     t.clear();
                 }
@@ -554,12 +508,7 @@ impl<'a> TopParser for Parser<'a> {
                 self.pos = save;
             }
             if sec.addr.is_some() {
-                return Err(format!(
-                    "expected `:` after the address of section {} {}",
-                    sec.name,
-                    self.here()
-                )
-                .into());
+                return Err(format!("expected `:` after the address of section {} {}", sec.name, self.here()).into());
             }
             let previous = self.output_address;
             self.output_address = true;
@@ -587,9 +536,7 @@ impl<'a> TopParser for Parser<'a> {
                 _ => return Err(format!("unexpected `{w}` before the body of {}", sec.name).into()),
             };
             if !header.advance(stage, false) {
-                if w == "ALIGN" && sec.align_with_input
-                    || w == "ALIGN_WITH_INPUT" && sec.align.is_some()
-                {
+                if w == "ALIGN" && sec.align_with_input || w == "ALIGN_WITH_INPUT" && sec.align.is_some() {
                     return Err("ALIGN_WITH_INPUT and ALIGN(...) cannot be combined".into());
                 }
                 return Err(format!("repeated or misordered output-section option `{w}`").into());
@@ -613,10 +560,7 @@ impl<'a> TopParser for Parser<'a> {
     }
 }
 /// Discard input patterns while validating optional section layout clauses.
-fn discard_section(
-    p: &mut Parser<'_>,
-    out: &mut Vec<Command>,
-) -> Result<Vec<bald_script_sections::InputSpec>> {
+fn discard_section(p: &mut Parser<'_>, out: &mut Vec<Command>) -> Result<Vec<bald_script_sections::InputSpec>> {
     let lld = p.st.lld;
     let mut only_input = |item| match item {
         SecCommand::Input(spec) => Ok(Some(spec)),
@@ -654,11 +598,7 @@ fn discard_section(
     p.pos = start;
     // Header/trailer grammar still applies; discarded layout fields have no
     // allocation or late undefined-symbol effects after parsing/folding.
-    p.output_section("/DISCARD/".into())?
-        .body
-        .into_iter()
-        .filter_map(|item| only_input(item).transpose())
-        .collect()
+    p.output_section("/DISCARD/".into())?.body.into_iter().filter_map(|item| only_input(item).transpose()).collect()
 }
 /// The trailer of a section or OVERLAY: `>region`, `AT>region`, `:phdr`, `=fill`.
 fn section_trailer(p: &mut Parser<'_>, sec: &mut OutputSection) -> Result<()> {
@@ -705,11 +645,7 @@ fn section_trailer(p: &mut Parser<'_>, sec: &mut OutputSection) -> Result<()> {
 fn trailer_name(p: &mut Parser<'_>) -> Result<bald_script_name::Name> {
     p.script_name_bytes()
 }
-fn trailer_stage(
-    stage: &mut bald_script_clause_policy::Sequence,
-    next: u8,
-    repeated: bool,
-) -> Result<()> {
+fn trailer_stage(stage: &mut bald_script_clause_policy::Sequence, next: u8, repeated: bool) -> Result<()> {
     if !stage.advance(next, repeated) {
         return Err("repeated or misordered output-section trailer".into());
     }
@@ -736,15 +672,14 @@ fn section_items(
             return Err(format!("unterminated body of section {name}").into());
         }
         let save = p.pos;
-        if let Some(a) = p.lld_assignment()? { body.push(SecCommand::Assign(a)); continue; }
+        if let Some(a) = p.lld_assignment()? {
+            body.push(SecCommand::Assign(a));
+            continue;
+        }
         if p.unquoted_word_is("INCLUDE") {
             let path = p.file_word()?;
             p.eat(";");
-            p.include(
-                &path,
-                |p, _| section_items(p, name, body, true),
-                &mut Acc::default(),
-            )?;
+            p.include(&path, |p, _| section_items(p, name, body, true), &mut Acc::default())?;
             continue;
         }
         p.pos = save;
@@ -797,21 +732,14 @@ fn memory_regions(parser: &mut Parser<'_>, acc: &mut Acc, included: bool) -> Res
             memory_separator(parser)?;
             continue;
         }
-        let attributes = if parser.peek() == Some(b'(') {
-            Some(parse_memory_attributes(parser)?)
-        } else {
-            None
-        };
+        let attributes = if parser.peek() == Some(b'(') { Some(parse_memory_attributes(parser)?) } else { None };
         parser.expect(":")?;
         let mut region = parse_memory_region(parser, name, attributes)?;
         region.command_index = acc.commands.len();
         // GNU ld warns and takes the new ORIGIN and LENGTH, with the
         // attributes of both, for the region where it was first declared,
         // also when the new declaration names it through a REGION_ALIAS.
-        let target = acc
-            .aliases
-            .get(region.name.as_bytes())
-            .map_or(region.name.as_bytes(), |target| target.as_ref());
+        let target = acc.aliases.get(region.name.as_bytes()).map_or(region.name.as_bytes(), |target| target.as_ref());
         let mut snapshot = region.clone();
         snapshot.name = target.into();
         parser.st.fill_regions.push(snapshot);
@@ -820,8 +748,7 @@ fn memory_regions(parser: &mut Parser<'_>, acc: &mut Acc, included: bool) -> Res
                 return Err(format!("memory region `{}` already defined", region.name).into());
             }
             Some(earlier) => {
-                (acc.script.warnings)
-                    .push(format!("redeclaration of memory region `{}`", region.name));
+                (acc.script.warnings).push(format!("redeclaration of memory region `{}`", region.name));
                 earlier.attributes = match (earlier.attributes, region.attributes) {
                     (Some(old), Some(new)) => Some(old.union(new)),
                     (old, new) => old.or(new),
@@ -905,18 +832,10 @@ fn parse_memory_region(
     let length = parser.expr()?;
     // GNU lexes the next token before leaving expression mode. An unseparated
     // `bad` or `faceh` is therefore an integer, not the next region's NAME.
-    if !parser.st.lld
-        && bald_script_parse_policy::numeric_region_lookahead(&parser.src[parser.pos..])
-    {
+    if !parser.st.lld && bald_script_parse_policy::numeric_region_lookahead(&parser.src[parser.pos..]) {
         return Err("expected MEMORY region name, found a numeric expression token".into());
     }
-    Ok(MemoryRegion {
-        command_index: 0,
-        name,
-        attributes,
-        origin,
-        length,
-    })
+    Ok(MemoryRegion { command_index: 0, name, attributes, origin, length })
 }
 fn parse_top_include(parser: &mut Parser<'_>, acc: &mut Acc) -> Result<()> {
     let path = parser.file_word()?;
@@ -936,12 +855,7 @@ fn parse_region_alias(parser: &mut Parser<'_>, acc: &mut Acc) -> Result<()> {
     parser.st.fill_aliases.push((alias, target));
     Ok(())
 }
-fn parse_top_assignment(
-    parser: &mut Parser<'_>,
-    acc: &mut Acc,
-    command_start: usize,
-    command: &str,
-) -> Result<()> {
+fn parse_top_assignment(parser: &mut Parser<'_>, acc: &mut Acc, command_start: usize, command: &str) -> Result<()> {
     let command = &command[..command.floor_char_boundary(80.min(command.len()))];
     parser.pos = command_start;
     let name = parser.output_name()?;
@@ -959,23 +873,13 @@ fn memory_equals(parser: &mut Parser<'_>) -> Result<()> {
         return Err("MEMORY field keyword must be separated from `=`".into());
     }
     parser.skip_ws();
-    if parser.st.lld
-        && parser
-            .src
-            .get(parser.pos + 1)
-            .is_some_and(|b| bald_script_name_lex::lld_script(*b))
-    {
+    if parser.st.lld && parser.src.get(parser.pos + 1).is_some_and(|b| bald_script_name_lex::lld_script(*b)) {
         return Err("MEMORY `=` must be a separate token".into());
     }
     parser.expect("=")
 }
 fn header_colon(parser: &Parser<'_>) -> Result<()> {
-    if parser.st.lld
-        && parser
-            .src
-            .get(parser.pos)
-            .is_some_and(|b| bald_script_name_lex::lld_script(*b))
-    {
+    if parser.st.lld && parser.src.get(parser.pos).is_some_and(|b| bald_script_name_lex::lld_script(*b)) {
         return Err("output section `:` must be a separate token".into());
     }
     Ok(())

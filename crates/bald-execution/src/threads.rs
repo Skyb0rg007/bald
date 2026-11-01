@@ -19,17 +19,9 @@ impl<'scope, 'env> Threads<'scope, 'env> {
         T: Send + 'scope,
     {
         if crate::embedded() {
-            Join {
-                native: None,
-                inline: Some(std::panic::catch_unwind(std::panic::AssertUnwindSafe(
-                    operation,
-                ))),
-            }
+            Join { native: None, inline: Some(std::panic::catch_unwind(std::panic::AssertUnwindSafe(operation))) }
         } else {
-            Join {
-                native: Some(self.native.spawn(operation)),
-                inline: None,
-            }
+            Join { native: Some(self.native.spawn(operation)), inline: None }
         }
     }
 }

@@ -1,25 +1,13 @@
 use super::{Image, Tls};
 use bald_elf_replace_elf::{SECTION_SIZE, STV_HIDDEN, SYMBOL_SIZE, Section, Symbol};
-use bald_elf_types::{
-    SHN_XINDEX, SHT_STRTAB, SHT_SYMTAB, SHT_SYMTAB_SHNDX, STB_GLOBAL, STB_LOCAL, STB_WEAK, STT_TLS,
-};
+use bald_elf_types::{SHN_XINDEX, SHT_STRTAB, SHT_SYMTAB, SHT_SYMTAB_SHNDX, STB_GLOBAL, STB_LOCAL, STB_WEAK, STT_TLS};
 use rustc_hash::FxHashSet;
 
 fn fixture(entries: &[(&str, u8, u8, u32, u64)], extended: Option<&[u32]>) -> Vec<u8> {
     let mut strings = vec![0];
     let mut symbols = vec![0; SYMBOL_SIZE];
     for &(name, info, other, shndx, value) in entries {
-        symbols.extend(
-            Symbol {
-                name: strings.len() as u32,
-                info,
-                other,
-                shndx,
-                value,
-                size: 1,
-            }
-            .encode(),
-        );
+        symbols.extend(Symbol { name: strings.len() as u32, info, other, shndx, value, size: 1 }.encode());
         strings.extend(name.bytes());
         strings.push(0);
     }
@@ -33,27 +21,13 @@ fn fixture(entries: &[(&str, u8, u8, u32, u64)], extended: Option<&[u32]>) -> Ve
     for (index, kind, payload, link) in [
         (1, SHT_STRTAB, strings, 0),
         (2, SHT_SYMTAB, symbols, 1),
-        (
-            3,
-            SHT_SYMTAB_SHNDX,
-            extended
-                .unwrap_or_default()
-                .iter()
-                .flat_map(|v| v.to_le_bytes())
-                .collect(),
-            2,
-        ),
+        (3, SHT_SYMTAB_SHNDX, extended.unwrap_or_default().iter().flat_map(|v| v.to_le_bytes()).collect(), 2),
     ]
     .into_iter()
     .take(count - 1)
     {
-        let section = Section {
-            kind,
-            offset: bytes.len() as u64,
-            size: payload.len() as u64,
-            link,
-            ..Section::default()
-        };
+        let section =
+            Section { kind, offset: bytes.len() as u64, size: payload.len() as u64, link, ..Section::default() };
         let at = 64 + index * SECTION_SIZE;
         bytes[at..at + SECTION_SIZE].copy_from_slice(&section.encode());
         bytes.extend(payload);
@@ -95,11 +69,7 @@ fn repeated_queries_keep_hidden_duplicate_tls_and_extended_symbols() {
         Some(&[0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 70_001]),
     );
     let mut image = Image::parse(&bytes).unwrap();
-    image.tls = Some(Tls {
-        start: 0x1000,
-        initialized: 0x1008,
-        end: 0x1010,
-    });
+    image.tls = Some(Tls { start: 0x1000, initialized: 0x1008, end: 0x1010 });
     let names = names();
     let globals = image.globals(&names);
     for name in [b"local".as_slice(), b"undefined", b"glob"] {
@@ -113,10 +83,7 @@ fn repeated_queries_keep_hidden_duplicate_tls_and_extended_symbols() {
     assert_eq!(globals[b"extended".as_slice()].unwrap().shndx, 70_001);
     let decoded = image.symbols().unwrap();
     assert_eq!(decoded, image.elf.symbols(image.symtab.unwrap()).unwrap());
-    assert_eq!(
-        image.thread_locals(&names),
-        [(b"tls".to_vec(), 0x1007)].into_iter().collect()
-    );
+    assert_eq!(image.thread_locals(&names), [(b"tls".to_vec(), 0x1007)].into_iter().collect());
     assert_eq!(image.globals(&names), globals);
     assert_eq!(decoded.as_ptr(), image.symbols().unwrap().as_ptr());
 }
@@ -135,18 +102,12 @@ fn empty_queries_do_not_decode_the_output_symbols() {
 
 #[test]
 fn malformed_extended_indices_never_expose_partial_query_results() {
-    let entries = [
-        ("tls", STB_GLOBAL << 4 | STT_TLS, 0, 1, 7),
-        ("global", STB_GLOBAL << 4, 0, u32::from(SHN_XINDEX), 17),
-    ];
+    let entries =
+        [("tls", STB_GLOBAL << 4 | STT_TLS, 0, 1, 7), ("global", STB_GLOBAL << 4, 0, u32::from(SHN_XINDEX), 17)];
     for extended in [None, Some([0u32].as_slice())] {
         let bytes = fixture(&entries, extended);
         let mut image = Image::parse(&bytes).unwrap();
-        image.tls = Some(Tls {
-            start: 0x1000,
-            initialized: 0x1008,
-            end: 0x1010,
-        });
+        image.tls = Some(Tls { start: 0x1000, initialized: 0x1008, end: 0x1010 });
         assert!(image.globals(&names()).is_empty());
         assert!(image.thread_locals(&names()).is_empty());
         assert_eq!(image.symbols.get(), Some(&None));
@@ -158,9 +119,6 @@ fn each_output_image_decodes_its_own_symbol_values() {
     for value in [17, 91] {
         let bytes = fixture(&[("global", STB_GLOBAL << 4, 0, 1, value)], None);
         let image = Image::parse(&bytes).unwrap();
-        assert_eq!(
-            image.globals(&names())[b"global".as_slice()].unwrap().value,
-            value
-        );
+        assert_eq!(image.globals(&names())[b"global".as_slice()].unwrap().value, value);
     }
 }

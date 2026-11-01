@@ -28,9 +28,7 @@ impl Default for ScanSketches<'_> {
         Self {
             names: Default::default(),
             adding: Mutex::new(()),
-            registers: (0..NAMES * LARGE_MERGE_SHARDS * REGISTERS)
-                .map(|_| AtomicU8::new(0))
-                .collect(),
+            registers: (0..NAMES * LARGE_MERGE_SHARDS * REGISTERS).map(|_| AtomicU8::new(0)).collect(),
             complete: AtomicBool::new(true),
         }
     }
@@ -40,12 +38,8 @@ impl<'link> ScanSketches<'link> {
     /// The sketch slot of a canonical output name. Past the slot limit the
     /// sketches are incomplete and dedup estimates with its own pass.
     pub fn slot(&self, name: &'link [u8]) -> Option<usize> {
-        let find = || {
-            self.names
-                .iter()
-                .map_while(OnceLock::get)
-                .position(|&known| std::ptr::eq(known, name) || known == name)
-        };
+        let find =
+            || self.names.iter().map_while(OnceLock::get).position(|&known| std::ptr::eq(known, name) || known == name);
         if let Some(slot) = find() {
             return Some(slot);
         }

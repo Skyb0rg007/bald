@@ -28,10 +28,7 @@ fn link(t: &Md, object: &Path, cache: bool) -> (PathBuf, String) {
         ])
         .arg(&image)
         .arg(object)
-        .env(
-            "BALD_CACHE",
-            if cache { t.path("cache") } else { "0".into() },
-        )
+        .env("BALD_CACHE", if cache { t.path("cache") } else { "0".into() })
         .output()
         .unwrap();
     assert_success(&out, "dead-strip displaced literal");
@@ -77,10 +74,7 @@ fn edited_implicit_addends_invalidate_retained_liveness() {
     let (image, stats) = link(&t, &object, true);
     assert_eq!(pointer_target(&image), b"def\0", "{stats}");
     let (fresh, _) = link(&t, &object, false);
-    assert!(
-        std::fs::read(image).unwrap() == std::fs::read(fresh).unwrap(),
-        "cached image differs from a scratch link"
-    );
+    assert!(std::fs::read(image).unwrap() == std::fs::read(fresh).unwrap(), "cached image differs from a scratch link");
     let (image, _) = link(&t, &object, true);
     assert_eq!(pointer_target(&image), b"def\0");
 }
@@ -102,8 +96,7 @@ fn negative_explicit_addends_keep_earlier_literal_atoms() {
                 let at = s.reloff as usize + i * 8 + 4;
                 let info = le32(&data, at);
                 if info >> 28 == 10 {
-                    data[at..at + 4]
-                        .copy_from_slice(&((info & 0xff00_0000) | 0x00ff_fffc).to_le_bytes());
+                    data[at..at + 4].copy_from_slice(&((info & 0xff00_0000) | 0x00ff_fffc).to_le_bytes());
                     changed += 1;
                 }
             }
@@ -117,10 +110,6 @@ fn negative_explicit_addends_keep_earlier_literal_atoms() {
     let at = text.file_offset as usize;
     let adrp = le32(&data, at);
     let pages = bald_aarch64_encoding::adr_immediate(adrp) << 12;
-    let address = (text.address & !0xfff).wrapping_add_signed(pages)
-        + u64::from((le32(&data, at + 4) >> 10) & 0xfff);
-    assert_eq!(
-        read_at_vmaddr(&data, address, 4).as_deref(),
-        Some(&b"XYZ\0"[..])
-    );
+    let address = (text.address & !0xfff).wrapping_add_signed(pages) + u64::from((le32(&data, at + 4) >> 10) & 0xfff);
+    assert_eq!(read_at_vmaddr(&data, address, 4).as_deref(), Some(&b"XYZ\0"[..]));
 }

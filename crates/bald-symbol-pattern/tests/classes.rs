@@ -158,12 +158,7 @@ fn yes_byte_xdigit() -> u8 {
 
 #[test]
 fn escaped_metacharacters_are_literal() {
-    for (pattern, name) in [
-        (r"foo\*", "foo*"),
-        (r"foo\?", "foo?"),
-        (r"foo\[", "foo["),
-        (r"foo\\bar", r"foo\bar"),
-    ] {
+    for (pattern, name) in [(r"foo\*", "foo*"), (r"foo\?", "foo?"), (r"foo\[", "foo["), (r"foo\\bar", r"foo\bar")] {
         assert!(Pattern::parse(pattern).matches(name.as_bytes()));
         assert!(!Pattern::parse(pattern).matches(b"foobar"));
     }

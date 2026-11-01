@@ -9,17 +9,8 @@ const FLAGS: &[&str] = &["--no-fork", "--stats", "--incremental"];
 
 fn check(t: &TestDir, flags: &[&str], exit: i32) {
     let (image, output) = t.link(flags);
-    assert!(
-        output.status.success(),
-        "{}",
-        String::from_utf8_lossy(&output.stderr)
-    );
-    assert_eq!(
-        run(&image).status.code(),
-        Some(exit),
-        "{}",
-        String::from_utf8_lossy(&output.stderr)
-    );
+    assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
+    assert_eq!(run(&image).status.code(), Some(exit), "{}", String::from_utf8_lossy(&output.stderr));
     assert!(
         std::fs::read(image).unwrap() == link_image(t, "scratch", flags, &[("BALD_CACHE", "0")]),
         "cached bytes differ from a fresh link: {}",
@@ -63,11 +54,7 @@ fn branch_chain_opcode_edits_refresh_unchanged_callers() {
         return;
     }
     let mut t = TestDir::new();
-    t.compile(
-        "start.s",
-        ".text\n.globl _start\n_start: call foo; mov %eax,%edi; mov $60,%eax; syscall\n",
-        &[],
-    );
+    t.compile("start.s", ".text\n.globl _start\n_start: call foo; mov %eax,%edi; mov $60,%eax; syscall\n", &[]);
     t.compile("bar.s", ".text\n.globl bar\nbar: mov $42,%eax; ret\n", &[]);
     for mode in ["--branch-to-branch", "--no-branch-to-branch"] {
         let flags = [FLAGS, &[mode, "--no-relax"]].concat();
@@ -100,26 +87,14 @@ fn unchanged_branch_chains_keep_ordinary_body_patches() {
         return;
     }
     let mut t = TestDir::new();
-    t.compile(
-        "start.s",
-        ".text\n.globl _start\n_start: call foo; mov %eax,%edi; mov $60,%eax; syscall\n",
-        &[],
-    );
-    t.compile(
-        "foo.s",
-        ".text\n.globl foo,bar\n.hidden foo,bar\nfoo: jmp bar\n",
-        &[],
-    );
+    t.compile("start.s", ".text\n.globl _start\n_start: call foo; mov %eax,%edi; mov $60,%eax; syscall\n", &[]);
+    t.compile("foo.s", ".text\n.globl foo,bar\n.hidden foo,bar\nfoo: jmp bar\n", &[]);
     let flags = [FLAGS, &["--branch-to-branch", "--no-relax"]].concat();
     for (step, value) in [42, 43, 44].into_iter().enumerate() {
         if t.objects.len() == 3 {
             t.objects.pop();
         }
-        t.compile(
-            "bar.s",
-            &format!(".text\n.globl bar\nbar: mov ${value},%eax; ret\n"),
-            &[],
-        );
+        t.compile("bar.s", &format!(".text\n.globl bar\nbar: mov ${value},%eax; ret\n"), &[]);
         if step > 0 {
             let (_, output) = t.link(&flags);
             assert_verdict(&output, "patch");
@@ -135,11 +110,7 @@ fn moved_jump_edges_and_small_target_eligibility_refresh_callers() {
     }
     for resized_symbol in [false, true] {
         let mut t = TestDir::new();
-        t.compile(
-            "start.s",
-            ".text\n.globl _start\n_start: call foo; mov %eax,%edi; mov $60,%eax; syscall\n",
-            &[],
-        );
+        t.compile("start.s", ".text\n.globl _start\n_start: call foo; mov %eax,%edi; mov $60,%eax; syscall\n", &[]);
         t.compile("bar.s", ".text\n.globl bar\nbar: mov $42,%eax; ret\n", &[]);
         let flags = [FLAGS, &["--branch-to-branch", "--no-relax"]].concat();
         for step in 0..4 {
@@ -150,21 +121,18 @@ fn moved_jump_edges_and_small_target_eligibility_refresh_callers() {
             let (before, after, size) = if resized_symbol {
                 // The chain planner only inspects entries <= 8 bytes. Changing
                 // this heuristic's eligibility can enable routing in other files.
-                (
-                    "",
-                    if alternate { ".byte 1" } else { ".byte 0" },
-                    if alternate { 8 } else { 9 },
-                )
+                ("", if alternate { ".byte 1" } else { ".byte 0" }, if alternate { 8 } else { 9 })
             } else {
-                (
-                    if alternate { "nop" } else { "" },
-                    if alternate { "" } else { "nop" },
-                    0,
-                )
+                (if alternate { "nop" } else { "" }, if alternate { "" } else { "nop" }, 0)
             };
-            t.compile("foo.s", &format!(
-                ".section .text.foo,\"ax\",@progbits\n.globl foo,bar\n.hidden foo,bar\n\
-                 .type foo,@function\nfoo: {before}\njmp bar\n{after}\n.space 16-(.-foo)\n.size foo,{size}\n"), &[]);
+            t.compile(
+                "foo.s",
+                &format!(
+                    ".section .text.foo,\"ax\",@progbits\n.globl foo,bar\n.hidden foo,bar\n\
+                 .type foo,@function\nfoo: {before}\njmp bar\n{after}\n.space 16-(.-foo)\n.size foo,{size}\n"
+                ),
+                &[],
+            );
             check(&t, &flags, 42);
         }
     }
@@ -176,18 +144,11 @@ fn archive_branch_changes_are_combined_across_members() {
         return;
     }
     let mut t = TestDir::new();
-    t.compile(
-        "start.s",
-        ".text\n.globl _start\n_start: call foo; mov %eax,%edi; mov $60,%eax; syscall\n",
-        &[],
-    );
+    t.compile("start.s", ".text\n.globl _start\n_start: call foo; mov %eax,%edi; mov $60,%eax; syscall\n", &[]);
     let flags = [FLAGS, &["--branch-to-branch", "--no-relax"]].concat();
     for op in ["jmp", "call", "jmp"] {
-        let foo = t.obj(
-            "foo.s",
-            &format!(".text\n.globl foo,bar\n.hidden foo,bar\nfoo: {op} bar; add $1,%eax; ret\n"),
-            &[],
-        );
+        let foo =
+            t.obj("foo.s", &format!(".text\n.globl foo,bar\n.hidden foo,bar\nfoo: {op} bar; add $1,%eax; ret\n"), &[]);
         let bar = t.obj("bar.s", ".text\n.globl bar\nbar: mov $42,%eax; ret\n", &[]);
         if t.objects.len() == 2 {
             t.objects.pop();
@@ -205,11 +166,7 @@ fn unrelocated_jump_edits_recheck_the_branch_planners_fast_gate() {
     }
     for incremental in [false, true] {
         let mut t = TestDir::new();
-        t.compile(
-            "start.s",
-            ".text\n.globl _start\n_start: call foo; mov %eax,%edi; mov $60,%eax; syscall\n",
-            &[],
-        );
+        t.compile("start.s", ".text\n.globl _start\n_start: call foo; mov %eax,%edi; mov $60,%eax; syscall\n", &[]);
         t.compile("foo.s", ".section .text.foo,\"ax\",@progbits\n.globl foo,bar\n.hidden foo,bar\n.type foo,@function\nfoo: jmp bar; add $1,%eax; ret\n.size foo,.-foo\n", &[]);
         t.compile("bar.s", ".text\n.globl bar\nbar: mov $42,%eax; ret\n", &[]);
         let base = if incremental { FLAGS } else { &FLAGS[..2] };
@@ -220,7 +177,11 @@ fn unrelocated_jump_edits_recheck_the_branch_planners_fast_gate() {
             }
             // Its bytes alone control whether the planner searches for edges
             // anywhere in the link, even though this helper has no relocations.
-            t.compile("helper.s", &format!(".section .text.helper,\"ax\",@progbits\n.globl helper\nhelper: .byte {opcode},0,0,0,0\n"), &[]);
+            t.compile(
+                "helper.s",
+                &format!(".section .text.helper,\"ax\",@progbits\n.globl helper\nhelper: .byte {opcode},0,0,0,0\n"),
+                &[],
+            );
             check(&t, &flags, 42);
         }
     }
@@ -232,15 +193,13 @@ fn branch_cycles_and_code_data_reclassification_match_fresh_graphs() {
         return;
     }
     let mut t = TestDir::new();
-    t.compile("start.s", ".text\n.globl _start\n_start: mov $42,%edi; mov $60,%eax; syscall\n.data\n.quad foo,bridge\n", &[]);
+    t.compile(
+        "start.s",
+        ".text\n.globl _start\n_start: mov $42,%edi; mov $60,%eax; syscall\n.data\n.quad foo,bridge\n",
+        &[],
+    );
     let flags = [FLAGS, &["--branch-to-branch", "--no-relax"]].concat();
-    for (attributes, target) in [
-        ("ax", "bridge"),
-        ("ax", "foo"),
-        ("aw", "foo"),
-        ("ax", "bridge"),
-        ("ax", "foo"),
-    ] {
+    for (attributes, target) in [("ax", "bridge"), ("ax", "foo"), ("aw", "foo"), ("ax", "bridge"), ("ax", "foo")] {
         t.objects.truncate(1);
         t.compile("graph.s", &format!(".section .graph,\"{attributes}\",@progbits\n.globl foo,bridge\n.hidden foo,bridge\n.type foo,@function\n.type bridge,@function\nfoo: jmp {target}\n.size foo,.-foo\nbridge: jmp foo\n.size bridge,.-bridge\n"), &[]);
         // The graph itself is cyclic. A separate entry executes, while linking

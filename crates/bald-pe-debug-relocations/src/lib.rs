@@ -2,10 +2,9 @@
 use anyhow::{Context as _, Result};
 use bald_coff::CoffObject;
 use bald_coff_types::{
-    IMAGE_FILE_MACHINE_AMD64, IMAGE_FILE_MACHINE_ARM64, IMAGE_FILE_MACHINE_I386,
-    IMAGE_REL_AMD64_ADDR32NB, IMAGE_REL_AMD64_SECREL, IMAGE_REL_AMD64_SECTION,
-    IMAGE_REL_ARM64_ADDR32NB, IMAGE_REL_ARM64_SECREL, IMAGE_REL_ARM64_SECTION,
-    IMAGE_REL_I386_DIR32NB, IMAGE_REL_I386_SECREL, IMAGE_REL_I386_SECTION, Reloc,
+    IMAGE_FILE_MACHINE_AMD64, IMAGE_FILE_MACHINE_ARM64, IMAGE_FILE_MACHINE_I386, IMAGE_REL_AMD64_ADDR32NB,
+    IMAGE_REL_AMD64_SECREL, IMAGE_REL_AMD64_SECTION, IMAGE_REL_ARM64_ADDR32NB, IMAGE_REL_ARM64_SECREL,
+    IMAGE_REL_ARM64_SECTION, IMAGE_REL_I386_DIR32NB, IMAGE_REL_I386_SECREL, IMAGE_REL_I386_SECTION, Reloc,
 };
 use bald_error::implementation::integer_context as int_context;
 use bald_output_field::Field;
@@ -21,8 +20,7 @@ fn relocation_field<'a, const N: usize>(
     object_name: &str,
     name: &str,
 ) -> Result<Field<'a, N>> {
-    Field::at(debug, at)
-        .with_context(|| format!("{object_name}: debug {name} field is out of bounds"))
+    Field::at(debug, at).with_context(|| format!("{object_name}: debug {name} field is out of bounds"))
 }
 
 pub struct Context<'a, 'data> {
@@ -44,18 +42,14 @@ impl<'a> Context<'a, '_> {
         object_index: usize,
         state: &str,
     ) -> Result<(&'a [u64], &'a [Placement])> {
-        let rvas = self.local_rvas.get(object_index).with_context(|| {
-            format!(
-                "{}: {state} symbol state is missing object {object_index}",
-                object.name
-            )
-        })?;
-        let placements = self.placements.get(object_index).with_context(|| {
-            format!(
-                "{}: {state} placement state is missing object {object_index}",
-                object.name
-            )
-        })?;
+        let rvas = self
+            .local_rvas
+            .get(object_index)
+            .with_context(|| format!("{}: {state} symbol state is missing object {object_index}", object.name))?;
+        let placements = self
+            .placements
+            .get(object_index)
+            .with_context(|| format!("{}: {state} placement state is missing object {object_index}", object.name))?;
         Ok((rvas, placements))
     }
 }
@@ -87,45 +81,26 @@ pub fn relocate(
                 )
             })?;
             let local_rva = *local_rvas.get(reloc.symbol.index()).with_context(|| {
-                format!(
-                    "{}: debug symbol state is missing symbol {}",
-                    object.name,
-                    reloc.symbol.get()
-                )
+                format!("{}: debug symbol state is missing symbol {}", object.name, reloc.symbol.get())
             })?;
             let target = if local_rva != NO_RVA {
                 let input = sym
                     .section_number
                     .checked_sub(1)
                     .and_then(|section| usize::try_from(section).ok())
-                    .with_context(|| {
-                        format!("{}: local debug target has no section", object.name)
-                    })?;
+                    .with_context(|| format!("{}: local debug target has no section", object.name))?;
                 let out = placements
                     .get(input)
                     .with_context(|| {
-                        format!(
-                            "{}: local debug target names missing section {}",
-                            object.name, sym.section_number
-                        )
+                        format!("{}: local debug target names missing section {}", object.name, sym.section_number)
                     })?
                     .out;
-                Some(RelocTarget {
-                    unresolved: false,
-                    absolute: false,
-                    rva: local_rva,
-                    out: Some(out),
-                })
+                Some(RelocTarget { unresolved: false, absolute: false, rva: local_rva, out: Some(out) })
             } else {
                 context
                     .definitions
                     .get(object.symbol_name(sym))
-                    .map(|d| RelocTarget {
-                        unresolved: false,
-                        absolute: false,
-                        rva: d.rva,
-                        out: Some(d.out),
-                    })
+                    .map(|d| RelocTarget { unresolved: false, absolute: false, rva: d.rva, out: Some(d.out) })
                     .or_else(|| (context.fallback)(object_index, reloc))
             };
             cached_target = Some((reloc.symbol, target));
@@ -138,11 +113,7 @@ pub fn relocate(
         let out = target.out.or_else(|| {
             (!target.absolute)
                 .then(|| {
-                    bald_pe_write_plan::section_at_rva(
-                        context.output_sections,
-                        context.pe_section_numbers,
-                        target.rva,
-                    )
+                    bald_pe_write_plan::section_at_rva(context.output_sections, context.pe_section_numbers, target.rva)
                 })
                 .flatten()
         });
@@ -156,16 +127,7 @@ pub fn relocate(
                         .context("debug relocation target precedes its PE section")?,
                 ),
             ),
-            None => (
-                context
-                    .pe_section_numbers
-                    .iter()
-                    .copied()
-                    .max()
-                    .unwrap_or(0)
-                    .wrapping_add(1),
-                None,
-            ),
+            None => (context.pe_section_numbers.iter().copied().max().unwrap_or(0).wrapping_add(1), None),
         };
         match (object.header.machine, reloc.rtype) {
             (IMAGE_FILE_MACHINE_AMD64, IMAGE_REL_AMD64_SECREL)
@@ -176,9 +138,8 @@ pub fn relocate(
                     continue;
                 };
                 let mut field = relocation_field::<4>(debug, at, &object.name, "SECREL")?;
-                let offset = u32::try_from(section_offset).map_err(|error| {
-                    int_context(error, "debug SECREL target offset exceeds 32 bits")
-                })?;
+                let offset = u32::try_from(section_offset)
+                    .map_err(|error| int_context(error, "debug SECREL target offset exceeds 32 bits"))?;
                 field.write_le(field.read_le().wrapping_add(offset));
             }
             (IMAGE_FILE_MACHINE_AMD64, IMAGE_REL_AMD64_SECTION)
@@ -193,13 +154,10 @@ pub fn relocate(
                 let mut field = relocation_field::<4>(debug, at, &object.name, "ADDR32NB")?;
                 let addend = field.read_signed_le();
                 let value = if target.absolute {
-                    field
-                        .read_le()
-                        .wrapping_add(target.rva.wrapping_sub(context.image_base) as u32)
+                    field.read_le().wrapping_add(target.rva.wrapping_sub(context.image_base) as u32)
                 } else {
-                    u32::try_from(i128::from(target.rva) + i128::from(addend)).map_err(|error| {
-                        int_context(error, "debug ADDR32NB relocation value exceeds 32 bits")
-                    })?
+                    u32::try_from(i128::from(target.rva) + i128::from(addend))
+                        .map_err(|error| int_context(error, "debug ADDR32NB relocation value exceeds 32 bits"))?
                 };
                 field.write_le(value);
             }
@@ -255,13 +213,7 @@ pub fn record_missing(
                         .then(|| bald_pe_write_plan::section_at_rva(outputs, numbers, target.rva))
                         .flatten()
                 })
-                .unwrap_or_else(|| {
-                    OutputSectionId::from_u32(if target.absolute {
-                        ABSOLUTE_OUT
-                    } else {
-                        HEADER_OUT
-                    })
-                });
+                .unwrap_or_else(|| OutputSectionId::from_u32(if target.absolute { ABSOLUTE_OUT } else { HEADER_OUT }));
             *definition = Some((target.rva, out));
         }
     }

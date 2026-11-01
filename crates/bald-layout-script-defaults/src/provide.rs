@@ -19,18 +19,11 @@ pub fn initial(
                 && (cursor.queries.explicit(name)
                     || cursor.queries.user(name)
                     || cursor.queries.input(name)
-                    || inputs
-                        .layout
-                        .object_symbols
-                        .get(name)
-                        .is_some_and(|symbol| !matches!(symbol, ObjSym::Bound(_))))
+                    || inputs.layout.object_symbols.get(name).is_some_and(|symbol| !matches!(symbol, ObjSym::Bound(_))))
             {
                 continue;
             }
-            values.insert(
-                name.to_vec(),
-                cursor.binding(name, true).expect("default bound").value,
-            );
+            values.insert(name.to_vec(), cursor.binding(name, true).expect("default bound").value);
             sections.insert(name.to_vec(), SymbolSection::Absolute);
         }
     }
@@ -80,11 +73,7 @@ pub fn enter(
         if fact.assignment.is_some() {
             continue;
         }
-        let FactKind::Default {
-            command: entry,
-            phase,
-        } = fact.kind
-        else {
+        let FactKind::Default { command: entry, phase } = fact.kind else {
             continue;
         };
         if entry != command {
@@ -96,11 +85,7 @@ pub fn enter(
                 || cursor.queries.explicit(name)
                 || cursor.queries.user(name)
                 || cursor.queries.input(name)
-                || inputs
-                    .layout
-                    .object_symbols
-                    .get(name)
-                    .is_some_and(|symbol| !matches!(symbol, ObjSym::Bound(_))))
+                || inputs.layout.object_symbols.get(name).is_some_and(|symbol| !matches!(symbol, ObjSym::Bound(_))))
         {
             continue;
         }
@@ -134,8 +119,7 @@ pub fn address(
         };
         if saved.iter().any(|(prior, _, _)| prior == name)
             || cursor.queries.explicit(name)
-            || !script.default_overrides(name)
-                && (cursor.queries.user(name) || cursor.queries.input(name))
+            || !script.default_overrides(name) && (cursor.queries.user(name) || cursor.queries.input(name))
         {
             continue;
         }

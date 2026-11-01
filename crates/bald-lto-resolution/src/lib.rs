@@ -10,10 +10,9 @@ use std::ffi::c_int;
 use bald_elf_types::{STB_GLOBAL, STB_GNU_UNIQUE, STB_WEAK};
 use bald_input_types::{LazySym, ObjectFile};
 use bald_lto_abi::{
-    LDPK_COMMON, LDPK_DEF, LDPK_UNDEF, LDPK_WEAKDEF, LDPK_WEAKUNDEF, LDPR_PREEMPTED_IR,
-    LDPR_PREEMPTED_REG, LDPR_PREVAILING_DEF, LDPR_PREVAILING_DEF_IRONLY,
-    LDPR_PREVAILING_DEF_IRONLY_EXP, LDPR_RESOLVED_DYN, LDPR_RESOLVED_EXEC, LDPR_RESOLVED_IR,
-    LDPR_UNDEF, PluginSym,
+    LDPK_COMMON, LDPK_DEF, LDPK_UNDEF, LDPK_WEAKDEF, LDPK_WEAKUNDEF, LDPR_PREEMPTED_IR, LDPR_PREEMPTED_REG,
+    LDPR_PREVAILING_DEF, LDPR_PREVAILING_DEF_IRONLY, LDPR_PREVAILING_DEF_IRONLY_EXP, LDPR_RESOLVED_DYN,
+    LDPR_RESOLVED_EXEC, LDPR_RESOLVED_IR, LDPR_UNDEF, PluginSym,
 };
 use bald_lto_comdat::{Place, Selection};
 use bald_resolve_types::merge_visibility;
@@ -106,21 +105,12 @@ impl<'a> NativeSymbols<'a> {
     ) {
         for (index, symbol) in object.symbols.iter().enumerate().skip(object.first_global) {
             let name = object.sym_name(symbol);
-            if discarded.is_some_and(|mask| {
-                object
-                    .sym_real_section(index)
-                    .is_some_and(|section| mask[section.index()])
-            }) {
+            if discarded.is_some_and(|mask| object.sym_real_section(index).is_some_and(|section| mask[section.index()]))
+            {
                 // A losing strong declaration still preempts weak IR in LLD;
                 // its absent value diagnoses only if a live reference needs it.
                 if self.lld && symbol.binding() == STB_GLOBAL {
-                    self.record_binding(
-                        LazySym::StrongDef(name),
-                        object.name,
-                        position,
-                        true,
-                        false,
-                    );
+                    self.record_binding(LazySym::StrongDef(name), object.name, position, true, false);
                 }
                 if preserve(name) {
                     self.references.insert(name);
@@ -131,11 +121,7 @@ impl<'a> NativeSymbols<'a> {
                 self.absolute.insert(name);
             }
             let summary = if symbol.is_undef() {
-                if symbol.binding() == STB_WEAK {
-                    LazySym::WeakUndef(name)
-                } else {
-                    LazySym::StrongUndef(name)
-                }
+                if symbol.binding() == STB_WEAK { LazySym::WeakUndef(name) } else { LazySym::StrongUndef(name) }
             } else if symbol.is_common() {
                 LazySym::Common(name)
             } else if symbol.binding() == STB_WEAK {
@@ -143,24 +129,11 @@ impl<'a> NativeSymbols<'a> {
             } else {
                 LazySym::StrongDef(name)
             };
-            self.record_binding(
-                summary,
-                object.name,
-                position,
-                true,
-                self.lld && symbol.binding() == STB_GNU_UNIQUE,
-            );
+            self.record_binding(summary, object.name, position, true, self.lld && symbol.binding() == STB_GNU_UNIQUE);
         }
     }
 
-    fn record_binding(
-        &mut self,
-        symbol: LazySym<'a>,
-        file: &'a str,
-        position: Place,
-        loaded: bool,
-        unique: bool,
-    ) {
+    fn record_binding(&mut self, symbol: LazySym<'a>, file: &'a str, position: Place, loaded: bool, unique: bool) {
         let (name, rank) = match symbol {
             LazySym::StrongDef(name) => (name, RANK_STRONG),
             LazySym::Common(name) => (name, RANK_COMMON),
@@ -176,12 +149,7 @@ impl<'a> NativeSymbols<'a> {
             return;
         }
         let rank = if unique { RANK_WEAK } else { rank };
-        let incoming = NativeDefinition {
-            rank,
-            file,
-            position,
-            unique,
-        };
+        let incoming = NativeDefinition { rank, file, position, unique };
         match self.definitions.entry(name) {
             Entry::Vacant(slot) => {
                 slot.insert(incoming);
@@ -195,9 +163,7 @@ impl<'a> NativeSymbols<'a> {
                         self.unique_history.insert(name, vec![*current, incoming]);
                     }
                 }
-                if rank > current.rank
-                    || (rank == current.rank && position.before(current.position))
-                {
+                if rank > current.rank || (rank == current.rank && position.before(current.position)) {
                     *current = incoming;
                 }
             }
@@ -252,16 +218,12 @@ fn settle(
     };
     let mut errors = Vec::new();
     // The strongest IR definition per name, the first one among equals.
-    let first =
-        |claim: usize, other: usize| claimed[claim].position.before(claimed[other].position);
+    let first = |claim: usize, other: usize| claimed[claim].position.before(claimed[other].position);
     let mut best: FxHashMap<&[u8], (usize, usize)> = Default::default();
     let mut unique_ir: FxHashMap<&[u8], Vec<(usize, usize)>> = Default::default();
     for (claim, file) in claimed.iter().enumerate() {
         for (index, symbol) in file.symbols.iter().enumerate() {
-            if options
-                .comdats
-                .is_some_and(|groups| groups.ir_lost(claim, index))
-            {
+            if options.comdats.is_some_and(|groups| groups.ir_lost(claim, index)) {
                 continue;
             }
             let Some(rank) = ir_rank(symbol) else {
@@ -274,24 +236,15 @@ fn settle(
             if let Some(history) = unique_ir.get_mut(symbol.name.as_slice()) {
                 history.push((claim, index));
             } else if native.unique_history.contains_key(symbol.name.as_slice())
-                || native
-                    .definitions
-                    .get(symbol.name.as_slice())
-                    .is_some_and(|d| d.unique)
+                || native.definitions.get(symbol.name.as_slice()).is_some_and(|d| d.unique)
             {
-                unique_ir.insert(
-                    &symbol.name,
-                    vec![(current_claim, current_index), (claim, index)],
-                );
+                unique_ir.insert(&symbol.name, vec![(current_claim, current_index), (claim, index)]);
             }
             let current = &claimed[current_claim].symbols[current_index];
             let current_rank = ir_rank(current).unwrap_or(0);
             if rank > current_rank {
                 best.insert(&symbol.name, (claim, index));
-            } else if rank == RANK_STRONG
-                && current_rank == RANK_STRONG
-                && !options.allow_multiple_definitions
-            {
+            } else if rank == RANK_STRONG && current_rank == RANK_STRONG && !options.allow_multiple_definitions {
                 bald_args_diagnostics::report_duplicate(
                     options.duplicate_warnings,
                     &mut errors,
@@ -319,20 +272,14 @@ fn settle(
             .unique_history
             .get(name)
             .map(Vec::as_slice)
-            .or_else(|| {
-                definition
-                    .filter(|d| d.unique && unique_ir.contains_key(name))
-                    .map(std::slice::from_ref)
-            });
+            .or_else(|| definition.filter(|d| d.unique && unique_ir.contains_key(name)).map(std::slice::from_ref));
         if let Some(history) = history {
             winners.insert(
                 name.to_vec(),
                 settle_unique(
                     name,
                     history,
-                    unique_ir
-                        .get(name)
-                        .map_or(std::slice::from_ref(&(claim, index)), Vec::as_slice),
+                    unique_ir.get(name).map_or(std::slice::from_ref(&(claim, index)), Vec::as_slice),
                     claimed,
                     options,
                 )?,
@@ -369,11 +316,7 @@ fn settle(
             }
             definition.position.before(claimed[claim].position)
         });
-        let winner = if native_wins {
-            Winner::Native
-        } else {
-            Winner::Ir(claim, index)
-        };
+        let winner = if native_wins { Winner::Native } else { Winner::Ir(claim, index) };
         winners.insert(name.to_vec(), winner);
     }
     if !errors.is_empty() {
@@ -403,11 +346,7 @@ fn settle_unique(
         )
     };
     let mut history = Vec::with_capacity(native.len() + ir.len());
-    history.extend(
-        native
-            .iter()
-            .map(|&definition| (definition, Winner::Native)),
-    );
+    history.extend(native.iter().map(|&definition| (definition, Winner::Native)));
     history.extend(ir.iter().copied().map(event));
     history.sort_by_key(|(definition, _)| definition.position.index);
     settle_unique_history(name, history.into_iter(), options)
@@ -457,9 +396,7 @@ fn settle_unique_history<'a>(
         }
         if current.rank > previous.rank
             || (current.unique && previous.rank == RANK_COMMON)
-            || (current.rank == RANK_WEAK
-                && previous.rank == RANK_WEAK
-                && current.position.before(previous.position))
+            || (current.rank == RANK_WEAK && previous.rank == RANK_WEAK && current.position.before(previous.position))
         {
             selected = incoming;
         } else if current.unique && previous.rank == RANK_WEAK && losing_unique.is_none() {
@@ -491,9 +428,7 @@ pub fn build_resolutions(
                 && (options.allow_multiple_definitions || options.duplicate_warnings.is_some())
                 && symbol.kind == LDPK_DEF
                 && winners.get(symbol.name.as_slice()) != Some(&Winner::Ir(claim, index))
-                && !options
-                    .comdats
-                    .is_some_and(|groups| groups.ir_lost(claim, index))
+                && !options.comdats.is_some_and(|groups| groups.ir_lost(claim, index))
             {
                 continue;
             }
@@ -533,9 +468,7 @@ fn resolve_one(
     visibility: &FxHashMap<Vec<u8>, u8>,
 ) -> c_int {
     if matches!(symbol.kind, LDPK_DEF | LDPK_WEAKDEF | LDPK_COMMON)
-        && options
-            .comdats
-            .is_some_and(|groups| groups.ir_lost(claim, index))
+        && options.comdats.is_some_and(|groups| groups.ir_lost(claim, index))
     {
         return LDPR_PREEMPTED_REG;
     }
@@ -551,9 +484,7 @@ fn resolve_one(
         LDPK_UNDEF | LDPK_WEAKUNDEF => match winner {
             Some(Winner::Native) => LDPR_RESOLVED_EXEC,
             None if native.redefined.contains(name) => LDPR_RESOLVED_EXEC,
-            Some(Winner::Ir(owner, _)) if claimed[owner].plugin != claimed[claim].plugin => {
-                LDPR_RESOLVED_EXEC
-            }
+            Some(Winner::Ir(owner, _)) if claimed[owner].plugin != claimed[claim].plugin => LDPR_RESOLVED_EXEC,
             Some(Winner::Ir(..)) => LDPR_RESOLVED_IR,
             None if native.definitions.contains_key(name) => LDPR_RESOLVED_EXEC,
             None if native.dynamic.contains(name) => LDPR_RESOLVED_DYN,
@@ -561,27 +492,18 @@ fn resolve_one(
         },
         LDPK_DEF | LDPK_WEAKDEF | LDPK_COMMON => match winner {
             Some(Winner::Native) => LDPR_PREEMPTED_REG,
-            Some(Winner::Ir(winning_claim, winning_index))
-                if (winning_claim, winning_index) == (claim, index) =>
-            {
+            Some(Winner::Ir(winning_claim, winning_index)) if (winning_claim, winning_index) == (claim, index) => {
                 // Native references, a losing native copy (which must not
                 // outlive an internalized winner) and partial links need the
                 // original symbol. Dynamic roots apply only to symbols the
                 // output can export.
                 // LLD lets a matching version-script global override
                 // --exclude-libs. GNU keeps the archive localized.
-                let explicit_export = excluded
-                    && options
-                        .version_script
-                        .is_some_and(|script| script.overrides_archive_exclusion(name));
+                let explicit_export =
+                    excluded && options.version_script.is_some_and(|script| script.overrides_archive_exclusion(name));
                 let exportable = (!excluded || explicit_export)
-                    && !matches!(
-                        visibility.get(name).copied().unwrap_or(symbol.visibility),
-                        1 | 2
-                    )
-                    && options
-                        .version_script
-                        .is_none_or(|script| script.classify(name).is_some());
+                    && !matches!(visibility.get(name).copied().unwrap_or(symbol.visibility), 1 | 2)
+                    && options.version_script.is_none_or(|script| script.classify(name).is_some());
                 if options.preserve_all
                     || native.references.contains(name)
                     || native.definitions.contains_key(name)
@@ -591,18 +513,14 @@ fn resolve_one(
                 } else if exportable
                     && (native.dynamic.contains(name)
                         || options.exports_all
-                        || options
-                            .dynamic_list
-                            .is_some_and(|list| list.matches(name, false)))
+                        || options.dynamic_list.is_some_and(|list| list.matches(name, false)))
                 {
                     LDPR_PREVAILING_DEF_IRONLY_EXP
                 } else {
                     LDPR_PREVAILING_DEF_IRONLY
                 }
             }
-            Some(Winner::Ir(owner, _)) if claimed[owner].plugin != claimed[claim].plugin => {
-                LDPR_PREEMPTED_REG
-            }
+            Some(Winner::Ir(owner, _)) if claimed[owner].plugin != claimed[claim].plugin => LDPR_PREEMPTED_REG,
             _ => LDPR_PREEMPTED_IR,
         },
         _ => LDPR_UNDEF,
@@ -623,9 +541,7 @@ pub fn strong_references<'a>(claimed: &'a [ClaimedFile<'_>]) -> (Vec<&'a [u8]>, 
         .filter(|symbol| symbol.kind == LDPK_UNDEF && seen.insert(symbol.name.as_slice()))
         .map(|symbol| symbol.name.as_slice())
         .collect();
-    let undefined = (references.iter().copied())
-        .filter(|name| !defined.contains(name))
-        .collect();
+    let undefined = (references.iter().copied()).filter(|name| !defined.contains(name)).collect();
     (references, undefined)
 }
 
@@ -634,13 +550,7 @@ mod tests {
     use super::*;
 
     fn symbol(name: &str, kind: u8) -> PluginSym {
-        PluginSym {
-            name: name.as_bytes().to_vec(),
-            kind,
-            visibility: 0,
-            size: 0,
-            has_comdat: false,
-        }
+        PluginSym { name: name.as_bytes().to_vec(), kind, visibility: 0, size: 0, has_comdat: false }
     }
 
     fn options() -> ResolutionOptions<'static> {
@@ -683,62 +593,27 @@ mod tests {
             symbols: vec![symbol("x", LDPK_DEF)],
             excluded: false,
         }];
-        let mut native = NativeSymbols {
-            lld: true,
-            ..NativeSymbols::default()
-        };
-        native.record_binding(
-            LazySym::StrongDef(b"x"),
-            "unique.o",
-            Place::at(0),
-            true,
-            true,
-        );
+        let mut native = NativeSymbols { lld: true, ..NativeSymbols::default() };
+        native.record_binding(LazySym::StrongDef(b"x"), "unique.o", Place::at(0), true, true);
         native.record(LazySym::StrongDef(b"x"), "tail.o", Place::at(2), true);
-        let opts = ResolutionOptions {
-            lld: true,
-            allow_multiple_definitions: true,
-            ..options()
-        };
-        assert_eq!(
-            build_resolutions(&claimed, &native, opts).unwrap().values[0].1,
-            [LDPR_PREVAILING_DEF]
-        );
+        let opts = ResolutionOptions { lld: true, allow_multiple_definitions: true, ..options() };
+        assert_eq!(build_resolutions(&claimed, &native, opts).unwrap().values[0].1, [LDPR_PREVAILING_DEF]);
         assert!(
             build_resolutions(
                 &claimed,
                 &native,
-                ResolutionOptions {
-                    allow_multiple_definitions: false,
-                    duplicate_warnings: None,
-                    ..opts
-                }
+                ResolutionOptions { allow_multiple_definitions: false, duplicate_warnings: None, ..opts }
             )
             .is_err()
         );
         native.redefined.insert(b"x");
-        assert_eq!(
-            build_resolutions(&claimed, &native, opts).unwrap().values[0].1,
-            [LDPR_PREEMPTED_REG]
-        );
+        assert_eq!(build_resolutions(&claimed, &native, opts).unwrap().values[0].1, [LDPR_PREEMPTED_REG]);
         native.redefined.clear();
         claimed[0].symbols[0].kind = LDPK_COMMON;
         // The native tail is strong; remove it to isolate UNIQUE/IR-COMMON.
-        let mut native = NativeSymbols {
-            lld: true,
-            ..NativeSymbols::default()
-        };
-        native.record_binding(
-            LazySym::StrongDef(b"x"),
-            "unique.o",
-            Place::at(0),
-            true,
-            true,
-        );
-        assert_eq!(
-            build_resolutions(&claimed, &native, opts).unwrap().values[0].1,
-            [LDPR_PREEMPTED_REG]
-        );
+        let mut native = NativeSymbols { lld: true, ..NativeSymbols::default() };
+        native.record_binding(LazySym::StrongDef(b"x"), "unique.o", Place::at(0), true, true);
+        assert_eq!(build_resolutions(&claimed, &native, opts).unwrap().values[0].1, [LDPR_PREEMPTED_REG]);
     }
 
     #[test]
@@ -761,21 +636,9 @@ mod tests {
                 excluded: false,
             },
         ];
-        let mut native = NativeSymbols {
-            lld: true,
-            ..NativeSymbols::default()
-        };
-        native.record_binding(
-            LazySym::StrongDef(b"x"),
-            "unique.o",
-            Place::at(1),
-            true,
-            true,
-        );
-        let opts = ResolutionOptions {
-            lld: true,
-            ..options()
-        };
+        let mut native = NativeSymbols { lld: true, ..NativeSymbols::default() };
+        native.record_binding(LazySym::StrongDef(b"x"), "unique.o", Place::at(1), true, true);
+        let opts = ResolutionOptions { lld: true, ..options() };
         let result = build_resolutions(&claimed, &native, opts).unwrap();
         assert_eq!(result.values[0].1, [LDPR_PREEMPTED_IR]);
         assert_eq!(result.values[1].1, [LDPR_PREVAILING_DEF]);
@@ -848,10 +711,7 @@ mod tests {
     #[test]
     fn strong_duplicates_are_multiple_definitions() {
         let error = resolve(LDPK_DEF, Some(LazySym::StrongDef(b"x"))).unwrap_err();
-        assert_eq!(
-            error.to_string(),
-            "duplicate symbol: x defined in both ir.o and native.o"
-        );
+        assert_eq!(error.to_string(), "duplicate symbol: x defined in both ir.o and native.o");
         let claimed = [
             ClaimedFile {
                 handle: 0,
@@ -872,14 +732,8 @@ mod tests {
         ];
         let native = NativeSymbols::default();
         let error = build_resolutions(&claimed, &native, options()).unwrap_err();
-        assert_eq!(
-            error.to_string(),
-            "duplicate symbol: x defined in both a.o and b.o"
-        );
-        let allowed = ResolutionOptions {
-            allow_multiple_definitions: true,
-            ..options()
-        };
+        assert_eq!(error.to_string(), "duplicate symbol: x defined in both a.o and b.o");
+        let allowed = ResolutionOptions { allow_multiple_definitions: true, ..options() };
         let resolutions = build_resolutions(&claimed, &native, allowed).unwrap();
         assert_eq!(resolutions.values[0].1, [LDPR_PREVAILING_DEF_IRONLY]);
         assert_eq!(resolutions.values[1].1, [LDPR_PREEMPTED_IR]);
@@ -935,14 +789,10 @@ mod tests {
 
         let mut native = NativeSymbols::default();
         native.record(LazySym::Def(b"x"), "lib.a(n.o)", member(0, 3), true);
-        let values = build_resolutions(&claimed[..1], &native, options())
-            .unwrap()
-            .values;
+        let values = build_resolutions(&claimed[..1], &native, options()).unwrap().values;
         assert_eq!(values[0].1, [LDPR_PREVAILING_DEF]);
         native.record(LazySym::Def(b"x"), "lib.a(m.o)", member(3, 1), true);
-        let values = build_resolutions(&claimed[..1], &native, options())
-            .unwrap()
-            .values;
+        let values = build_resolutions(&claimed[..1], &native, options()).unwrap().values;
         assert_eq!(values[0].1, [LDPR_PREEMPTED_REG]);
     }
 
@@ -959,10 +809,7 @@ mod tests {
         let mut native = NativeSymbols::default();
         native.redefined.extend([&b"x"[..], b"y"]);
         let resolutions = build_resolutions(&claimed, &native, options()).unwrap();
-        assert_eq!(
-            resolutions.values[0].1,
-            [LDPR_PREEMPTED_REG, LDPR_RESOLVED_EXEC]
-        );
+        assert_eq!(resolutions.values[0].1, [LDPR_PREEMPTED_REG, LDPR_RESOLVED_EXEC]);
     }
 
     #[test]
@@ -975,26 +822,17 @@ mod tests {
             symbols: vec![symbol("x", LDPK_DEF)],
             excluded: true,
         }];
-        let exports_all = ResolutionOptions {
-            exports_all: true,
-            ..options()
-        };
+        let exports_all = ResolutionOptions { exports_all: true, ..options() };
         let mut native = NativeSymbols::default();
         native.dynamic.insert(b"x");
-        let values = build_resolutions(&claimed, &native, exports_all)
-            .unwrap()
-            .values;
+        let values = build_resolutions(&claimed, &native, exports_all).unwrap().values;
         assert_eq!(values[0].1, [LDPR_PREVAILING_DEF_IRONLY]);
         native.references.insert(b"x");
-        let values = build_resolutions(&claimed, &native, exports_all)
-            .unwrap()
-            .values;
+        let values = build_resolutions(&claimed, &native, exports_all).unwrap().values;
         assert_eq!(values[0].1, [LDPR_PREVAILING_DEF]);
         native.references.clear();
         claimed[0].excluded = false;
-        let values = build_resolutions(&claimed, &native, exports_all)
-            .unwrap()
-            .values;
+        let values = build_resolutions(&claimed, &native, exports_all).unwrap().values;
         assert_eq!(values[0].1, [LDPR_PREVAILING_DEF_IRONLY_EXP]);
     }
 }

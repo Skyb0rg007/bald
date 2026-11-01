@@ -3,10 +3,8 @@ use bald_test_support_lld::{Flavor, reference_lld_path};
 
 #[test]
 fn shared_gc_keeps_exported_definitions_live() {
-    if !bald_test_support_dynamic::prerequisites::runtime_host(
-        glibc_static_available,
-        "skipping: glibc not installed",
-    ) {
+    if !bald_test_support_dynamic::prerequisites::runtime_host(glibc_static_available, "skipping: glibc not installed")
+    {
         return;
     }
     let t = TestDir::new();
@@ -18,26 +16,15 @@ fn shared_gc_keeps_exported_definitions_live() {
         &["-ffunction-sections", "-Wl,--gc-sections"],
     );
     let mainsrc = t.path("main.c");
-    std::fs::write(
-        &mainsrc,
-        "int kept_export(void); int main(void) { return kept_export(); }\n",
-    )
-    .unwrap();
+    std::fs::write(&mainsrc, "int kept_export(void); int main(void) { return kept_export(); }\n").unwrap();
     let res = run_against(&t, &mainsrc, "keep");
-    assert_eq!(
-        res.status.code(),
-        Some(42),
-        "stderr: {}",
-        String::from_utf8_lossy(&res.stderr)
-    );
+    assert_eq!(res.status.code(), Some(42), "stderr: {}", String::from_utf8_lossy(&res.stderr));
 }
 
 #[test]
 fn shared_library_exports_are_interposable() {
-    if !bald_test_support_dynamic::prerequisites::runtime_host(
-        glibc_static_available,
-        "skipping: glibc not installed",
-    ) {
+    if !bald_test_support_dynamic::prerequisites::runtime_host(glibc_static_available, "skipping: glibc not installed")
+    {
         return;
     }
     // Default ELF semantics: LD_PRELOAD definitions win even for the
@@ -47,10 +34,8 @@ fn shared_library_exports_are_interposable() {
 
 #[test]
 fn bsymbolic_binds_intra_library_references_directly() {
-    if !bald_test_support_dynamic::prerequisites::runtime_host(
-        glibc_static_available,
-        "skipping: glibc not installed",
-    ) {
+    if !bald_test_support_dynamic::prerequisites::runtime_host(glibc_static_available, "skipping: glibc not installed")
+    {
         return;
     }
     // -Bsymbolic: internal references ignore the interposer entirely.
@@ -59,18 +44,13 @@ fn bsymbolic_binds_intra_library_references_directly() {
 
 #[test]
 fn bsymbolic_functions_binds_only_functions() {
-    if !bald_test_support_dynamic::prerequisites::runtime_host(
-        glibc_static_available,
-        "skipping: glibc not installed",
-    ) {
+    if !bald_test_support_dynamic::prerequisites::runtime_host(glibc_static_available, "skipping: glibc not installed")
+    {
         return;
     }
     // -Bsymbolic-functions: the internal call stays direct (hook() == 1),
     // the data reference remains interposable (tunable == 20).
-    assert_eq!(
-        interposition_outcome(&["-Wl,-Bsymbolic-functions"]),
-        (20, 30)
-    );
+    assert_eq!(interposition_outcome(&["-Wl,-Bsymbolic-functions"]), (20, 30));
 }
 
 /// What an executable exports because a shared library names it goes
@@ -114,11 +94,7 @@ fn executable_exports_for_shared_libraries_follow_the_version_script() {
     assert!(!dynsyms.contains(" foo"), "{dynsyms}");
 
     let mut lib = TestDir::new();
-    lib.compile(
-        "u.s",
-        ".text\n.globl lf\n.type lf,@function\nlf:\n jmp foo@PLT\n",
-        &[],
-    );
+    lib.compile("u.s", ".text\n.globl lf\n.type lf,@function\nlf:\n jmp foo@PLT\n", &[]);
     let library = lib.link_ok(&["-shared"]).display().to_string();
     // A `.symver` default stays exported whatever `local:` another node
     // has, here too, even when an object names it plainly.
@@ -142,24 +118,10 @@ fn executable_exports_for_shared_libraries_follow_the_version_script() {
         ".text\n.globl _start\n_start:\n call lf@PLT\n mov %eax, %edi\n mov $60, %eax\n syscall\n",
         &[],
     );
-    let member = t.obj(
-        "foo.s",
-        ".text\n.globl foo\n.type foo,@function\nfoo:\n mov $1, %eax\n ret\n",
-        &[],
-    );
+    let member = t.obj("foo.s", ".text\n.globl foo\n.type foo,@function\nfoo:\n mov $1, %eax\n ret\n", &[]);
     t.archive("libfoo.a", &[&member], "rcs");
-    let (_, out) = t.link(&[
-        "-dynamic-linker",
-        interpreter,
-        "--exclude-libs=ALL",
-        "-u",
-        "foo",
-        &library,
-    ]);
-    assert!(
-        !out.status.success(),
-        "linked an excluded foo a library needs"
-    );
+    let (_, out) = t.link(&["-dynamic-linker", interpreter, "--exclude-libs=ALL", "-u", "foo", &library]);
+    assert!(!out.status.success(), "linked an excluded foo a library needs");
     assert!(
         String::from_utf8_lossy(&out.stderr).contains("non-exported symbol 'foo'"),
         "{}",
@@ -174,11 +136,7 @@ fn executable_exports_for_shared_libraries_follow_the_version_script() {
         "foo",
         &library,
     ]);
-    assert!(
-        out.status.success(),
-        "{}",
-        String::from_utf8_lossy(&out.stderr)
-    );
+    assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
 }
 
 /// --exclude-libs hides a COMMON an excluded member declares as it hides
@@ -201,27 +159,12 @@ fn exclude_libs_hides_common_symbols() {
     );
     let library = lib.link_ok(&["-shared"]).display().to_string();
     let mut t = TestDir::new();
-    t.compile(
-        "main.s",
-        ".text\n.globl _start\n_start:\n call lf@PLT\n call af\n mov $60, %eax\n syscall\n",
-        &[],
-    );
-    let member = t.obj(
-        "a.s",
-        ".text\n.globl af\n.type af,@function\naf:\n mov c(%rip), %eax\n ret\n.comm c,4,4\n",
-        &[],
-    );
+    t.compile("main.s", ".text\n.globl _start\n_start:\n call lf@PLT\n call af\n mov $60, %eax\n syscall\n", &[]);
+    let member =
+        t.obj("a.s", ".text\n.globl af\n.type af,@function\naf:\n mov c(%rip), %eax\n ret\n.comm c,4,4\n", &[]);
     t.archive("liba.a", &[&member], "rcs");
-    let (_, out) = t.link(&[
-        "-dynamic-linker",
-        interpreter,
-        "--exclude-libs=ALL",
-        &library,
-    ]);
-    assert!(
-        !out.status.success(),
-        "linked an excluded c a library needs"
-    );
+    let (_, out) = t.link(&["-dynamic-linker", interpreter, "--exclude-libs=ALL", &library]);
+    assert!(!out.status.success(), "linked an excluded c a library needs");
     assert!(
         String::from_utf8_lossy(&out.stderr).contains("non-exported symbol 'c'"),
         "{}",
@@ -245,11 +188,7 @@ fn a_dropped_as_needed_librarys_reference_to_an_excluded_definition_links() {
         return;
     }
     let mut lib = TestDir::new();
-    lib.compile(
-        "l.s",
-        ".text\n.globl lf\n.type lf,@function\nlf:\n jmp cb@PLT\n",
-        &[],
-    );
+    lib.compile("l.s", ".text\n.globl lf\n.type lf,@function\nlf:\n jmp cb@PLT\n", &[]);
     let library = lib.link_ok(&["-shared"]).display().to_string();
     let mut t = TestDir::new();
     let main = t.obj(
@@ -264,10 +203,7 @@ fn a_dropped_as_needed_librarys_reference_to_an_excluded_definition_links() {
         &[],
     );
     let archive = t.path("libcb.a");
-    output_ok(
-        Command::new("ar").arg("rcs").arg(&archive).arg(&member),
-        "ar",
-    );
+    output_ok(Command::new("ar").arg("rcs").arg(&archive).arg(&member), "ar");
     let (main, archive) = (main.display().to_string(), archive.display().to_string());
     let exe = t.link_ok(&[
         "-pie",
@@ -301,32 +237,16 @@ fn a_dropped_as_needed_library_exports_nothing_under_gnu_ld() {
         let path = t.path(&format!("lib{name}.so"));
         let soname = format!("-soname=lib{name}.so");
         output_ok(
-            Command::new(bald_executable())
-                .args(["-shared", &soname, "-o"])
-                .arg(&path)
-                .arg(object)
-                .args(extra),
+            Command::new(bald_executable()).args(["-shared", &soname, "-o"]).arg(&path).arg(object).args(extra),
             "bald -shared",
         );
         path.display().to_string()
     };
     // libl references cb; liba defines af and needs libl; libd defines
     // helper, which the executable defines too.
-    let libl = library(
-        "l",
-        ".text\n.globl lf\n.type lf,@function\nlf:\n jmp cb@PLT\n",
-        &[],
-    );
-    let liba = library(
-        "a",
-        ".text\n.globl af\n.type af,@function\naf:\n ret\n",
-        &[&libl],
-    );
-    let libd = library(
-        "d",
-        ".text\n.globl helper\n.type helper,@function\nhelper:\n ret\n",
-        &[],
-    );
+    let libl = library("l", ".text\n.globl lf\n.type lf,@function\nlf:\n jmp cb@PLT\n", &[]);
+    let liba = library("a", ".text\n.globl af\n.type af,@function\naf:\n ret\n", &[&libl]);
+    let libd = library("d", ".text\n.globl helper\n.type helper,@function\nhelper:\n ret\n", &[]);
     let start = ".text\n.globl _start\n_start:\n call helper\n mov $60, %eax\n syscall\n";
     let main = t.obj("main.s", start, &[]).display().to_string();
     let main_af = t.obj("main_af.s", &format!("{start} call af@PLT\n"), &[]);
@@ -338,10 +258,7 @@ fn a_dropped_as_needed_library_exports_nothing_under_gnu_ld() {
         &[],
     );
     let archive = t.path("libcb.a");
-    output_ok(
-        Command::new("ar").arg("rcs").arg(&archive).arg(&member),
-        "ar",
-    );
+    output_ok(Command::new("ar").arg("rcs").arg(&archive).arg(&member), "ar");
     let archive = archive.display().to_string();
     let lld_driver = t.path("ld.lld");
     std::os::unix::fs::symlink(bald_executable(), &lld_driver).unwrap();
@@ -354,11 +271,7 @@ fn a_dropped_as_needed_library_exports_nothing_under_gnu_ld() {
     // (inputs, GNU ld's exports, ld.lld's exports)
     let cases: [(Vec<String>, &str, &str); 4] = [
         (as_needed(&main, &[&libl]), "", "cb"),
-        (
-            vec![main.clone(), archive.clone(), libl.clone()],
-            "cb",
-            "cb",
-        ),
+        (vec![main.clone(), archive.clone(), libl.clone()], "cb", "cb"),
         (as_needed(&main_af, &[&liba, &libl]), "cb", "cb"),
         (as_needed(&main, &[&libd]), "", "helper"),
     ];
@@ -366,12 +279,7 @@ fn a_dropped_as_needed_library_exports_nothing_under_gnu_ld() {
         let exe = t.path("out");
         output_ok(
             Command::new(linker)
-                .args([
-                    "-pie",
-                    "-dynamic-linker",
-                    "/lib64/ld-linux-x86-64.so.2",
-                    "-o",
-                ])
+                .args(["-pie", "-dynamic-linker", "/lib64/ld-linux-x86-64.so.2", "-o"])
                 .arg(&exe)
                 .args(inputs),
             &linker.display().to_string(),
@@ -380,8 +288,7 @@ fn a_dropped_as_needed_library_exports_nothing_under_gnu_ld() {
             .lines()
             .filter_map(|line| {
                 let fields: Vec<&str> = line.split_whitespace().collect();
-                (fields.len() >= 8 && fields[6] != "UND" && fields[6] != "Ndx")
-                    .then(|| fields[7].to_string())
+                (fields.len() >= 8 && fields[6] != "UND" && fields[6] != "Ndx").then(|| fields[7].to_string())
             })
             .collect();
         names.sort();
@@ -392,16 +299,8 @@ fn a_dropped_as_needed_library_exports_nothing_under_gnu_ld() {
         assert_eq!(exported(&bald_executable(), inputs), *gnu, "{inputs:?}");
         assert_eq!(exported(&lld_driver, inputs), *lld, "ld.lld {inputs:?}");
         if installed("ld.bfd") {
-            assert_eq!(
-                exported(Path::new("ld.bfd"), inputs),
-                *gnu,
-                "ld.bfd {inputs:?}"
-            );
+            assert_eq!(exported(Path::new("ld.bfd"), inputs), *gnu, "ld.bfd {inputs:?}");
         }
-        assert_eq!(
-            exported(&reference_lld_path(Flavor::LdLld), inputs),
-            *lld,
-            "real {inputs:?}"
-        );
+        assert_eq!(exported(&reference_lld_path(Flavor::LdLld), inputs), *lld, "real {inputs:?}");
     }
 }

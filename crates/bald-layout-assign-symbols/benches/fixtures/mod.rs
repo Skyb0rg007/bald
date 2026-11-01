@@ -37,14 +37,7 @@ pub fn resolution<'a>(keys: &'a NameHashKeys, globals: Vec<Global<'a>>) -> Resol
     }
 }
 
-pub fn section(
-    name: &[u8],
-    flags: u64,
-    sh_type: u32,
-    size: u64,
-    align: u64,
-    addr: u64,
-) -> OutputSection {
+pub fn section(name: &[u8], flags: u64, sh_type: u32, size: u64, align: u64, addr: u64) -> OutputSection {
     OutputSection {
         mbind_node: 0,
         name: name.into(),

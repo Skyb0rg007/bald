@@ -3,9 +3,7 @@
 use anyhow::{Result, bail};
 use bald_error::{ErrorKind, ResultExt as _};
 use bald_macho_read::{array_bounds, command_iter, is_macho, read_at, validate_string_table};
-use bald_macho_types::{
-    LC_LINKER_OPTION, LC_SYMTAB, MH_OBJECT, MachHeader64, Nlist64, SymtabCommand,
-};
+use bald_macho_types::{LC_LINKER_OPTION, LC_SYMTAB, MH_OBJECT, MachHeader64, Nlist64, SymtabCommand};
 
 pub struct ArchiveSymbols<'data> {
     pub defined: Vec<&'data [u8]>,
@@ -15,10 +13,7 @@ pub struct ArchiveSymbols<'data> {
 /// Borrow external names without allocating sections, relocations or local
 /// symbols. Autolink commands need the ordinary parser before extraction;
 /// unusual symbol-table layouts use it too, keeping their existing semantics.
-pub fn scan_archive_symbols<'data>(
-    name: &str,
-    data: &'data [u8],
-) -> bald_error::Result<Option<ArchiveSymbols<'data>>> {
+pub fn scan_archive_symbols<'data>(name: &str, data: &'data [u8]) -> bald_error::Result<Option<ArchiveSymbols<'data>>> {
     scan(name, data).with_kind(ErrorKind::MalformedInput)
 }
 
@@ -28,10 +23,7 @@ fn scan<'data>(name: &str, data: &'data [u8]) -> Result<Option<ArchiveSymbols<'d
     }
     let header: MachHeader64 = read_at(data, 0, "Mach-O header")?;
     if header.filetype != MH_OBJECT {
-        bail!(
-            "{name}: not a Mach-O relocatable object (filetype {})",
-            header.filetype
-        );
+        bail!("{name}: not a Mach-O relocatable object (filetype {})", header.filetype);
     }
     let mut symtab = None;
     for (off, command, bytes) in command_iter(data, &header)? {
@@ -50,26 +42,11 @@ fn scan<'data>(name: &str, data: &'data [u8]) -> Result<Option<ArchiveSymbols<'d
     let Some(table) = symtab else {
         return Ok(None);
     };
-    let symbols_end = array_bounds(
-        data,
-        table.symoff as usize,
-        table.nsyms as usize,
-        16,
-        "symbol table",
-    )?;
-    let strings_end = array_bounds(
-        data,
-        table.stroff as usize,
-        table.strsize as usize,
-        1,
-        "string table",
-    )?;
+    let symbols_end = array_bounds(data, table.symoff as usize, table.nsyms as usize, 16, "symbol table")?;
+    let strings_end = array_bounds(data, table.stroff as usize, table.strsize as usize, 1, "string table")?;
     let strings = &data[table.stroff as usize..strings_end];
     validate_string_table(name, strings, "string table")?;
-    let mut result = ArchiveSymbols {
-        defined: Vec::new(),
-        undefined: Vec::new(),
-    };
+    let mut result = ArchiveSymbols { defined: Vec::new(), undefined: Vec::new() };
     for record in data[table.symoff as usize..symbols_end].as_chunks::<16>().0 {
         let symbol: Nlist64 = bytemuck::pod_read_unaligned(record);
         let offset = symbol.n_strx as usize;
@@ -98,15 +75,9 @@ fn scan<'data>(name: &str, data: &'data [u8]) -> Result<Option<ArchiveSymbols<'d
                 let target = usize::try_from(symbol.n_value)
                     .ok()
                     .filter(|&offset| offset != 0 && offset < strings.len())
-                    .ok_or_else(|| {
-                        anyhow::anyhow!(
-                            "{name}: indirect symbol target is outside its string table"
-                        )
-                    })?;
+                    .ok_or_else(|| anyhow::anyhow!("{name}: indirect symbol target is outside its string table"))?;
                 let rest = &strings[target..];
-                result
-                    .undefined
-                    .push(&rest[..memchr::memchr(0, rest).unwrap()]);
+                result.undefined.push(&rest[..memchr::memchr(0, rest).unwrap()]);
             }
         } else {
             result.undefined.push(symbol_name);

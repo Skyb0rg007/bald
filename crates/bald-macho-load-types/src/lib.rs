@@ -15,10 +15,7 @@ pub struct ArchiveName<'a> {
 
 impl<'a> ArchiveName<'a> {
     pub fn new(bytes: &'a [u8]) -> Self {
-        Self {
-            bytes,
-            hash: bald_name_table::hash_bytes(bytes),
-        }
+        Self { bytes, hash: bald_name_table::hash_bytes(bytes) }
     }
 }
 
@@ -44,11 +41,7 @@ pub fn macho_archive_symbols<'a>(
         if s.is_stab() || !s.is_ext() {
             continue;
         }
-        if s.is_defined_sect()
-            || s.is_common()
-            || s.is_absolute()
-            || s.n_type_field() == bald_macho_types::N_INDR
-        {
+        if s.is_defined_sect() || s.is_common() || s.is_absolute() || s.n_type_field() == bald_macho_types::N_INDR {
             let (bytes, hash) = o.sym_name_hashed(s);
             symbols.defined.push(ArchiveName { bytes, hash });
         } else if s.is_undef() {
@@ -57,43 +50,27 @@ pub fn macho_archive_symbols<'a>(
         }
     }
     if o.has_indirect_symbols {
-        for symbol in o
-            .symbols
-            .iter()
-            .filter(|s| !s.is_stab() && s.is_ext() && s.n_type_field() == bald_macho_types::N_INDR)
+        for symbol in
+            o.symbols.iter().filter(|s| !s.is_stab() && s.is_ext() && s.n_type_field() == bald_macho_types::N_INDR)
         {
             // N_INDR carries an implicit reference even when the assembler
             // omitted a separate undefined nlist for its target.
-            symbols
-                .undefined
-                .push(ArchiveName::new(o.indirect_target(symbol)));
+            symbols.undefined.push(ArchiveName::new(o.indirect_target(symbol)));
         }
     }
     symbols
 }
 
 pub enum ArchiveMember<'link> {
-    Lazy {
-        name: String,
-        data: &'link [u8],
-        symbols: bald_macho_input::archive::ArchiveSymbols<'link>,
-    },
+    Lazy { name: String, data: &'link [u8], symbols: bald_macho_input::archive::ArchiveSymbols<'link> },
     Parsed(macho_input::MachoObject<'link>),
 }
 
 impl<'link> ArchiveMember<'link> {
     pub fn scan(name: String, data: &'link [u8]) -> Result<Self> {
-        match bald_macho_input::archive::scan_archive_symbols(&name, data)
-            .map_err(bald_error::Error::into_anyhow)?
-        {
-            Some(symbols) => Ok(Self::Lazy {
-                name,
-                data,
-                symbols,
-            }),
-            None => Ok(Self::Parsed(
-                macho_input::parse_bytes(name, data).map_err(bald_error::Error::into_anyhow)?,
-            )),
+        match bald_macho_input::archive::scan_archive_symbols(&name, data).map_err(bald_error::Error::into_anyhow)? {
+            Some(symbols) => Ok(Self::Lazy { name, data, symbols }),
+            None => Ok(Self::Parsed(macho_input::parse_bytes(name, data).map_err(bald_error::Error::into_anyhow)?)),
         }
     }
 
@@ -107,18 +84,8 @@ impl<'link> ArchiveMember<'link> {
     pub fn symbols(&self) -> bald_archive_providers::Symbols<ArchiveName<'_>> {
         match self {
             Self::Lazy { symbols, .. } => bald_archive_providers::Symbols {
-                defined: symbols
-                    .defined
-                    .iter()
-                    .copied()
-                    .map(ArchiveName::new)
-                    .collect(),
-                undefined: symbols
-                    .undefined
-                    .iter()
-                    .copied()
-                    .map(ArchiveName::new)
-                    .collect(),
+                defined: symbols.defined.iter().copied().map(ArchiveName::new).collect(),
+                undefined: symbols.undefined.iter().copied().map(ArchiveName::new).collect(),
             },
             Self::Parsed(object) => macho_archive_symbols(object),
         }
@@ -186,10 +153,7 @@ pub enum LoadedInput<'link> {
     Dylib(PathBuf, DylibKind, bool, &'link [u8]),
     Archive(Vec<ArchiveMember<'link>>),
     WholeArchive(Vec<macho_input::MachoObject<'link>>),
-    ObjcArchive(
-        Vec<macho_input::MachoObject<'link>>,
-        Vec<ArchiveMember<'link>>,
-    ),
+    ObjcArchive(Vec<macho_input::MachoObject<'link>>, Vec<ArchiveMember<'link>>),
     /// A bitcode input, with its path.
     Bitcode(String, &'link [u8]),
     ArchiveBitcode {
@@ -237,15 +201,11 @@ mod archive_hash_tests {
             }
             defines.entry(keys[0]).or_insert(2);
             let mut order = Vec::new();
-            let pulled =
-                archive_extract::extract(Default::default(), [keys[0]], &defines, |i, reason| {
-                    order.push((i, reason.bytes.to_vec()));
-                    Ok(bald_archive_providers::Symbols {
-                        defined: vec![keys[i]],
-                        undefined: vec![keys[1 - i]],
-                    })
-                })
-                .unwrap();
+            let pulled = archive_extract::extract(Default::default(), [keys[0]], &defines, |i, reason| {
+                order.push((i, reason.bytes.to_vec()));
+                Ok(bald_archive_providers::Symbols { defined: vec![keys[i]], undefined: vec![keys[1 - i]] })
+            })
+            .unwrap();
             assert_eq!(pulled.len(), 2);
             assert!(!pulled.contains(&2));
             order

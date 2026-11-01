@@ -24,16 +24,9 @@ pub fn rewrite(
         Some((symbol, extra)) => Rela {
             r_offset: offset,
             r_info: ((symbol as u64) << 32) | u64::from(source.rtype()),
-            r_addend: source
-                .r_addend
-                .checked_add(extra)
-                .context("relocation addend overflows i64")?,
+            r_addend: source.r_addend.checked_add(extra).context("relocation addend overflows i64")?,
         },
-        None => Rela {
-            r_offset: offset,
-            r_info: 0,
-            r_addend: 0,
-        },
+        None => Rela { r_offset: offset, r_info: 0, r_addend: 0 },
     };
     if let Some((reuse, key)) = reuse.zip(key) {
         reuse.record(key, bytemuck::bytes_of(&result));
@@ -44,10 +37,7 @@ pub fn rewrite(
 fn adjustment(target: Option<(u32, i64)>, got2: i64) -> Result<Option<(u32, i64)>> {
     target
         .map(|(symbol, extra)| {
-            extra
-                .checked_add(got2)
-                .map(|extra| (symbol, extra))
-                .context("relocation addend overflows i64")
+            extra.checked_add(got2).map(|extra| (symbol, extra)).context("relocation addend overflows i64")
         })
         .transpose()
 }

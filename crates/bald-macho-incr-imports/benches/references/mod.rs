@@ -11,10 +11,7 @@ use std::{hint::black_box, time::Instant};
 
 pub fn run() {
     let args: Vec<_> = std::env::args().filter(|a| a != "--bench").collect();
-    let case = args
-        .get(1)
-        .map(String::as_str)
-        .unwrap_or("disjoint-4096-0-16");
+    let case = args.get(1).map(String::as_str).unwrap_or("disjoint-4096-0-16");
     let iterations: usize = args.get(2).map(|a| a.parse().unwrap()).unwrap_or(1);
     let p: Vec<_> = case.split('-').collect();
     let shape = p[0];
@@ -28,11 +25,8 @@ pub fn run() {
             name
         })
         .collect();
-    let new: FxHashMap<String, i64> = names
-        .iter()
-        .enumerate()
-        .map(|(i, n)| (n.clone(), if i % 2 == 0 { 0 } else { -2 }))
-        .collect();
+    let new: FxHashMap<String, i64> =
+        names.iter().enumerate().map(|(i, n)| (n.clone(), if i % 2 == 0 { 0 } else { -2 })).collect();
     let slots: Vec<_> = (0..slot_count)
         .map(|i| {
             let name = if shape == "overlap" && count != 0 {
@@ -82,21 +76,8 @@ pub fn run() {
         uuid_field: 0,
         segments: vec![],
         sections: vec![],
-        symtab: Symtab {
-            command: 0,
-            symoff: 0,
-            nsyms: 0,
-            stroff: 0,
-            strsize: 0,
-        },
-        dysymtab: Dysymtab {
-            command: 0,
-            nlocal: 0,
-            ndef: 0,
-            nundef: 0,
-            indirect_offset: 0,
-            indirect_count: 0,
-        },
+        symtab: Symtab { command: 0, symoff: 0, nsyms: 0, stroff: 0, strsize: 0 },
+        dysymtab: Dysymtab { command: 0, nlocal: 0, ndef: 0, nundef: 0, indirect_offset: 0, indirect_count: 0 },
         chained: LinkeditData::default(),
         dyld_info: None,
         exports: LinkeditData::default(),
@@ -108,21 +89,10 @@ pub fn run() {
     };
     let root = [];
     let search = DylibSearch::new(&root, &[], false, 1);
-    let run = || {
-        validate_types(
-            &context,
-            &image,
-            &search,
-            black_box(&slots),
-            &state,
-            black_box(&new),
-        )
-    };
+    let run = || validate_types(&context, &image, &search, black_box(&slots), &state, black_box(&new));
     run().unwrap();
-    let fingerprint = names
-        .iter()
-        .flat_map(|n| n.bytes())
-        .fold(0u64, |h, b| h.wrapping_mul(31).wrapping_add(u64::from(b)));
+    let fingerprint =
+        names.iter().flat_map(|n| n.bytes()).fold(0u64, |h, b| h.wrapping_mul(31).wrapping_add(u64::from(b)));
     for _ in 0..3 {
         black_box(run()).unwrap();
     }

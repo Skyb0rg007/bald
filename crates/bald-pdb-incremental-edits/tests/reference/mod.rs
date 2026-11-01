@@ -3,27 +3,14 @@ use bald_codeview_types::u32_at;
 use bald_pdb_model::{hash_string_v1, push32};
 use rustc_hash::FxHashMap;
 
-pub fn extend_names<'a>(
-    stream: &[u8],
-    wanted: impl IntoIterator<Item = &'a str>,
-) -> Result<Option<Vec<u8>>> {
-    ensure!(
-        u32_at(stream, 0)? == 0xeffe_effe && u32_at(stream, 4)? == 1,
-        "unsupported names stream"
-    );
+pub fn extend_names<'a>(stream: &[u8], wanted: impl IntoIterator<Item = &'a str>) -> Result<Option<Vec<u8>>> {
+    ensure!(u32_at(stream, 0)? == 0xeffe_effe && u32_at(stream, 4)? == 1, "unsupported names stream");
     let len = u32_at(stream, 8)? as usize;
-    let mut buffer = stream
-        .get(12..12 + len)
-        .context("truncated names")?
-        .to_vec();
+    let mut buffer = stream.get(12..12 + len).context("truncated names")?.to_vec();
     let mut ids: FxHashMap<Vec<u8>, u32> = FxHashMap::default();
     let mut at = 1;
     while at < buffer.len() {
-        let end = at
-            + buffer[at..]
-                .iter()
-                .position(|&b| b == 0)
-                .context("unterminated name")?;
+        let end = at + buffer[at..].iter().position(|&b| b == 0).context("unterminated name")?;
         ids.entry(buffer[at..end].to_vec()).or_insert(at as u32);
         at = end + 1;
     }

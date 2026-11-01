@@ -163,19 +163,12 @@ impl CallRoutes {
         {
             return Self::from_dense(dense);
         }
-        Self {
-            routes: Routes::Maps(VeneerRoutes::from_parts(parts)),
-        }
+        Self { routes: Routes::Maps(VeneerRoutes::from_parts(parts)) }
     }
 
     #[cfg(any(test, all(target_os = "linux", target_arch = "x86_64")))]
     fn from_dense(dense: dense::DenseRoutes) -> Self {
-        Self {
-            routes: Routes::Dense(Ranked {
-                dense: Box::new(dense),
-                aliased: FxHashMap::default(),
-            }),
-        }
+        Self { routes: Routes::Dense(Ranked { dense: Box::new(dense), aliased: FxHashMap::default() }) }
     }
 
     /// Add file-offset routes for sites shared by OVERLAY members.
@@ -232,9 +225,7 @@ impl CallRoutes {
                 Routes::Maps(maps) => (Some(maps), None),
                 Routes::Dense(ranked) => (None, Some(ranked.dense.as_ref())),
             };
-            maps.into_iter()
-                .flat_map(VeneerRoutes::iter)
-                .chain(dense.into_iter().flat_map(dense::DenseRoutes::iter))
+            maps.into_iter().flat_map(VeneerRoutes::iter).chain(dense.into_iter().flat_map(dense::DenseRoutes::iter))
         }
         #[cfg(not(any(test, all(target_os = "linux", target_arch = "x86_64"))))]
         {
@@ -249,17 +240,12 @@ impl CallRoutes {
             Routes::Maps(maps) => maps.filter_map(f),
             #[cfg(any(test, all(target_os = "linux", target_arch = "x86_64")))]
             Routes::Dense(ranked) => {
-                let pairs: Vec<_> = ranked
-                    .dense
-                    .iter()
-                    .filter_map(|(site, value)| f(site, value).map(|value| (site, value)))
-                    .collect();
+                let pairs: Vec<_> =
+                    ranked.dense.iter().filter_map(|(site, value)| f(site, value).map(|value| (site, value))).collect();
                 VeneerRoutes::from_pairs(&pairs)
             }
         };
-        Self {
-            routes: Routes::Maps(maps),
-        }
+        Self { routes: Routes::Maps(maps) }
     }
 }
 
@@ -290,11 +276,8 @@ mod tests {
         assert_eq!(std::mem::size_of::<super::RankedBackend>(), 0);
         let mut pairs: Vec<_> = (0..70_000u64).map(|site| (site * 4, site)).collect();
         pairs[0].1 = ALIASED;
-        let maps = CallRoutes {
-            routes: super::Routes::Maps(crate::VeneerRoutes::from_pairs(&pairs)),
-        };
-        let ranked =
-            CallRoutes::from_dense(super::dense::DenseRoutes::from_parts(&[&pairs]).unwrap());
+        let maps = CallRoutes { routes: super::Routes::Maps(crate::VeneerRoutes::from_pairs(&pairs)) };
+        let ranked = CallRoutes::from_dense(super::dense::DenseRoutes::from_parts(&[&pairs]).unwrap());
         assert!(super::Maps.prepare(&ranked).is_none());
         assert!(super::RankedBackend.prepare(&maps).is_none());
         for routes in [maps, ranked] {
@@ -309,41 +292,24 @@ mod tests {
     #[test]
     fn optional_dense_backend_preserves_the_legacy_container_footprint() {
         type Map = rustc_hash::FxHashMap<u64, u64>;
-        assert_eq!(
-            std::mem::size_of::<CallRoutes>(),
-            std::mem::size_of::<(Vec<Map>, Map)>()
-        );
+        assert_eq!(std::mem::size_of::<CallRoutes>(), std::mem::size_of::<(Vec<Map>, Map)>());
     }
 
     #[test]
     fn dense_calls_preserve_duplicates_holes_aliases_and_filtering() {
-        let mut pairs: Vec<_> = (0..200_003u64)
-            .map(|i| (0x40_0000 + (i % 70_001) * 8, i))
-            .collect();
+        let mut pairs: Vec<_> = (0..200_003u64).map(|i| (0x40_0000 + (i % 70_001) * 8, i)).collect();
         pairs.push((0x40_0000, ALIASED));
-        let parts = [
-            &pairs[..1],
-            &pairs[1..1007],
-            &pairs[0..0],
-            &pairs[1007..70_003],
-            &pairs[70_003..],
-        ];
+        let parts = [&pairs[..1], &pairs[1..1007], &pairs[0..0], &pairs[1007..70_003], &pairs[70_003..]];
         let expected: std::collections::HashMap<_, _> = pairs.iter().copied().collect();
         for workers in [1, 4, 16] {
-            let pool = rayon::ThreadPoolBuilder::new()
-                .num_threads(workers)
-                .build()
-                .unwrap();
+            let pool = rayon::ThreadPoolBuilder::new().num_threads(workers).build().unwrap();
             pool.install(|| {
                 let dense = super::dense::DenseRoutes::from_parts(&parts).unwrap();
                 let routes = CallRoutes::from_dense(dense).with_aliased([(99, 123)]);
                 assert!(matches!(&routes.routes, super::Routes::Dense(_)));
                 assert_eq!(routes.len(), expected.len());
                 assert!(!routes.is_empty());
-                assert_eq!(
-                    routes.iter().collect::<std::collections::HashMap<_, _>>(),
-                    expected
-                );
+                assert_eq!(routes.iter().collect::<std::collections::HashMap<_, _>>(), expected);
                 for (&site, &target) in &expected {
                     assert_eq!(routes.get(site), Some(target));
                 }
@@ -352,19 +318,15 @@ mod tests {
                 }
                 assert_eq!(routes.get_at(0x40_0000, || 99), Some(123));
                 assert_eq!(routes.get_at(0x40_0000, || 100), None);
-                let filtered = routes.filter_map(|_, target| {
-                    (target != ALIASED && target & 1 == 0).then_some(target ^ 0x55)
-                });
+                let filtered =
+                    routes.filter_map(|_, target| (target != ALIASED && target & 1 == 0).then_some(target ^ 0x55));
                 let expected: std::collections::HashMap<_, _> = expected
                     .iter()
                     .filter_map(|(&site, &target)| {
                         (target != ALIASED && target & 1 == 0).then_some((site, target ^ 0x55))
                     })
                     .collect();
-                assert_eq!(
-                    filtered.iter().collect::<std::collections::HashMap<_, _>>(),
-                    expected
-                );
+                assert_eq!(filtered.iter().collect::<std::collections::HashMap<_, _>>(), expected);
             });
         }
     }
@@ -372,21 +334,14 @@ mod tests {
     #[test]
     fn sparse_or_unaligned_call_sites_keep_bounded_maps() {
         for pairs in [
-            (0..70_000u64)
-                .map(|i| ((i % 3) << 60, i))
-                .collect::<Vec<_>>(),
-            (0..70_000u64)
-                .map(|i| (i * 4 + u64::from(i == 3), i))
-                .collect(),
+            (0..70_000u64).map(|i| ((i % 3) << 60, i)).collect::<Vec<_>>(),
+            (0..70_000u64).map(|i| (i * 4 + u64::from(i == 3), i)).collect(),
         ] {
             assert!(super::dense::DenseRoutes::from_parts(&[&pairs]).is_none());
             let routes = CallRoutes::from_parts(&[&pairs]);
             assert!(matches!(&routes.routes, super::Routes::Maps(_)));
             let expected: std::collections::HashMap<_, _> = pairs.into_iter().collect();
-            assert_eq!(
-                routes.iter().collect::<std::collections::HashMap<_, _>>(),
-                expected
-            );
+            assert_eq!(routes.iter().collect::<std::collections::HashMap<_, _>>(), expected);
         }
     }
 
@@ -411,12 +366,8 @@ mod tests {
                     )
                 })
                 .collect();
-            let routes =
-                CallRoutes::from_dense(super::dense::DenseRoutes::from_parts(&[&pairs]).unwrap());
-            assert_eq!(
-                routes.iter().collect::<std::collections::HashMap<_, _>>(),
-                pairs.iter().copied().collect()
-            );
+            let routes = CallRoutes::from_dense(super::dense::DenseRoutes::from_parts(&[&pairs]).unwrap());
+            assert_eq!(routes.iter().collect::<std::collections::HashMap<_, _>>(), pairs.iter().copied().collect());
             for &(site, target) in &pairs {
                 assert_eq!(routes.get(site), Some(target));
             }

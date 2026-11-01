@@ -8,17 +8,9 @@ pub struct ReferenceOrder {
 }
 impl ReferenceOrder {
     pub fn new(events: &[ReadDefinition<'_>]) -> Self {
-        let mut out = Self {
-            small: [(0, 0, 0); 4],
-            len: 0,
-            many: Vec::new(),
-        };
+        let mut out = Self { small: [(0, 0, 0); 4], len: 0, many: Vec::new() };
         for event in events.iter().filter(|event| event.reference) {
-            let row = (
-                event.input,
-                std::ptr::from_ref(event.state) as usize,
-                event.symbol,
-            );
+            let row = (event.input, std::ptr::from_ref(event.state) as usize, event.symbol);
             if out.len < 4 {
                 out.small[out.len] = row;
             } else {
@@ -39,14 +31,9 @@ impl ReferenceOrder {
     pub fn get(&self, input: usize, state: &std::sync::atomic::AtomicU8) -> u32 {
         let key = (input, std::ptr::from_ref(state) as usize);
         if self.len <= 4 {
-            self.small[..self.len]
-                .iter()
-                .find(|row| (row.0, row.1) == key)
-                .map_or(0, |row| row.2)
+            self.small[..self.len].iter().find(|row| (row.0, row.1) == key).map_or(0, |row| row.2)
         } else {
-            self.many
-                .binary_search_by_key(&key, |row| (row.0, row.1))
-                .map_or(0, |at| self.many[at].2)
+            self.many.binary_search_by_key(&key, |row| (row.0, row.1)).map_or(0, |at| self.many[at].2)
         }
     }
 }

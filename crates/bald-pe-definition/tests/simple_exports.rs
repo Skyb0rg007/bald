@@ -2,21 +2,11 @@ use bald_pe_definition::{parse_module_definition, simple_gnu_export};
 
 #[test]
 fn simple_gnu_lowering_matches_the_full_checked_model() {
-    for value in [
-        b"pub0=step0".as_slice(),
-        b"foo",
-        b"_Z3foov=_Z4realv",
-        b"foo=private",
-        b"data",
-    ] {
+    for value in [b"pub0=step0".as_slice(), b"foo", b"_Z3foov=_Z4realv", b"foo=private", b"data"] {
         let fast = simple_gnu_export("test", value).unwrap();
         let text = [b"EXPORTS\n".as_slice(), value, b"\n"].concat();
         let full = parse_module_definition("test", &text, true);
-        assert_eq!(
-            fast.ok(),
-            full.ok().and_then(|mut def| def.exports.pop()),
-            "{value:?}"
-        );
+        assert_eq!(fast.ok(), full.ok().and_then(|mut def| def.exports.pop()), "{value:?}");
     }
 }
 

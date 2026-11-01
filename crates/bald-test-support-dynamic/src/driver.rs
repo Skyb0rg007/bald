@@ -24,31 +24,17 @@ pub fn with_bald(driver: &str, t: &TestDir) -> Command {
 
 /// Run `driver -B<bald> <args>` inside the test directory, asserting success.
 pub fn with_bald_in_dir(t: &TestDir, driver: &str, args: &[&str]) -> Output {
-    output_ok(
-        with_bald(driver, t).args(args).current_dir(t.dir.path()),
-        driver,
-    )
+    output_ok(with_bald(driver, t).args(args).current_dir(t.dir.path()), driver)
 }
 
 /// Write `source` to `name` and compile it with `compiler <flags> -c`,
 /// returning the object beside it.
-pub fn compile_with(
-    t: &TestDir,
-    compiler: &str,
-    flags: &[&str],
-    name: &str,
-    source: &str,
-) -> PathBuf {
+pub fn compile_with(t: &TestDir, compiler: &str, flags: &[&str], name: &str, source: &str) -> PathBuf {
     let src = t.path(name);
     std::fs::write(&src, source).unwrap();
     let obj = src.with_extension("o");
     output_ok(
-        Command::new(compiler)
-            .args(flags)
-            .arg("-c")
-            .arg(&src)
-            .arg("-o")
-            .arg(&obj),
+        Command::new(compiler).args(flags).arg("-c").arg(&src).arg("-o").arg(&obj),
         &format!("{compiler} {name}"),
     );
     obj
@@ -56,21 +42,14 @@ pub fn compile_with(
 
 /// Run `exe` with `dir` as its `LD_LIBRARY_PATH`.
 pub fn run_with_library_path(exe: &Path, dir: impl AsRef<OsStr>) -> Output {
-    Command::new(exe)
-        .env("LD_LIBRARY_PATH", dir)
-        .output()
-        .expect("run linked executable")
+    Command::new(exe).env("LD_LIBRARY_PATH", dir).output().expect("run linked executable")
 }
 
 /// The standard output of `readelf <args> <image>`, asserting that readelf
 /// accepted the file.
 #[track_caller]
 pub fn readelf_ok(args: &[&str], image: &Path) -> String {
-    let out = Command::new(readelf())
-        .args(args)
-        .arg(image)
-        .output()
-        .expect("run readelf");
+    let out = Command::new(readelf()).args(args).arg(image).output().expect("run readelf");
     assert!(
         out.status.success(),
         "readelf {args:?} {} failed:\n{}",

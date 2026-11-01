@@ -7,9 +7,7 @@ pub mod rewrite;
 
 use bald_elf_replace_elf::{u16_at, u32_at};
 use bald_elf_replace_object::Object;
-use bald_elf_types::{
-    R_X86_64_32, R_X86_64_64, R_X86_64_DTPOFF32, R_X86_64_DTPOFF64, R_X86_64_NONE, STT_SECTION,
-};
+use bald_elf_types::{R_X86_64_32, R_X86_64_64, R_X86_64_DTPOFF32, R_X86_64_DTPOFF64, R_X86_64_NONE, STT_SECTION};
 
 /// One object's bytes in a debug section: where they start, how many.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -72,9 +70,7 @@ pub fn relocate(
         let at = usize::try_from(rela.offset).map_err(|_| "bad debug relocation")?;
         let resolved = resolve(rela.sym as usize)?;
         let mut value = match resolved {
-            Resolved::Address(address) | Resolved::Offset(address) => {
-                address.wrapping_add(rela.addend as u64)
-            }
+            Resolved::Address(address) | Resolved::Offset(address) => address.wrapping_add(rela.addend as u64),
             Resolved::Discarded => tombstone(name, lld),
         };
         let thread_local = matches!(rela.kind, R_X86_64_DTPOFF64 | R_X86_64_DTPOFF32);
@@ -85,8 +81,7 @@ pub fn relocate(
         match rela.kind {
             R_X86_64_NONE => {}
             R_X86_64_DTPOFF32 => {
-                let value =
-                    i32::try_from(value as i64).map_err(|_| "a TLS offset is out of range")?;
+                let value = i32::try_from(value as i64).map_err(|_| "a TLS offset is out of range")?;
                 bytes
                     .get_mut(at..at + 4)
                     .ok_or("a debug relocation is outside its section")?

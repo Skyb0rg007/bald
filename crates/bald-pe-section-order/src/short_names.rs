@@ -9,12 +9,9 @@ pub(super) fn sort(
     roles: &[u8],
 ) -> bool {
     if contributions.len() < 64
-        || !contributions.iter().all(|&(input, _, _)| {
-            objects[input.object().index()]
-                .section_name_at(input.section().index())
-                .len()
-                <= 8
-        })
+        || !contributions
+            .iter()
+            .all(|&(input, _, _)| objects[input.object().index()].section_name_at(input.section().index()).len() <= 8)
     {
         return false;
     }
@@ -27,22 +24,17 @@ pub(super) fn sort(
         .iter()
         .zip(roles)
         .map(|(group, role)| {
-            let rank = group.as_deref().map_or(0, |name| {
-                1 + names.binary_search(&name).expect("every group was indexed")
-            });
+            let rank =
+                group.as_deref().map_or(0, |name| 1 + names.binary_search(&name).expect("every group was indexed"));
             rank * 3 + usize::from(*role)
         })
         .collect();
     let mut scratch = vec![contributions[0]; contributions.len()];
     let first = contributions[0].1.get();
-    let difference = contributions[1..]
-        .iter()
-        .fold(0, |diff, value| diff | (value.1.get() ^ first));
+    let difference = contributions[1..].iter().fold(0, |diff, value| diff | (value.1.get() ^ first));
     for shift in (0..32).step_by(8) {
         if (difference >> shift) as u8 != 0 {
-            super::radix_pass(contributions, &mut scratch, |value| {
-                (value.1.get() >> shift) as u8
-            });
+            super::radix_pass(contributions, &mut scratch, |value| (value.1.get() >> shift) as u8);
             std::mem::swap(contributions, &mut scratch);
         }
     }
@@ -54,21 +46,14 @@ pub(super) fn sort(
         while end < contributions.len() && contributions[end].1 == contributions[start].1 {
             end += 1;
         }
-        sort_names(
-            &mut contributions[start..end],
-            &mut scratch[..end - start],
-            &order,
-        );
+        sort_names(&mut contributions[start..end], &mut scratch[..end - start], &order);
         start = end;
     }
     true
 }
 
 fn group(value: &Contribution, order: &[usize]) -> usize {
-    if matches!(
-        value.2,
-        super::IDATA_2_KEY | super::IDATA_4_KEY | super::IDATA_5_KEY
-    ) {
+    if matches!(value.2, super::IDATA_2_KEY | super::IDATA_4_KEY | super::IDATA_5_KEY) {
         order[value.0.object().index()]
     } else {
         0
@@ -89,9 +74,7 @@ fn sort_names(values: &mut [Contribution], scratch: &mut [Contribution], order: 
     let mut flipped = false;
     for shift in (0..usize::BITS).step_by(8) {
         if (groups >> shift) as u8 != 0 {
-            super::radix_pass(source, destination, |value| {
-                (group(value, order) >> shift) as u8
-            });
+            super::radix_pass(source, destination, |value| (group(value, order) >> shift) as u8);
             std::mem::swap(&mut source, &mut destination);
             flipped = !flipped;
         }
@@ -139,12 +122,9 @@ mod tests {
     #[test]
     fn cached_order_matches_full_names_groups_roles_and_stable_ties() {
         let data = object_bytes(&[b".idata$4", b".idata$5", b".text", b".rdata"]);
-        let objects: Vec<_> = (0..300)
-            .map(|i| CoffObject::parse(i.to_string(), &data).unwrap())
-            .collect();
-        let groups: Vec<_> = (0..300)
-            .map(|i| (i % 17 != 0).then(|| format!("{:03}.dll", i / 2).into_bytes()))
-            .collect();
+        let objects: Vec<_> = (0..300).map(|i| CoffObject::parse(i.to_string(), &data).unwrap()).collect();
+        let groups: Vec<_> =
+            (0..300).map(|i| (i % 17 != 0).then(|| format!("{:03}.dll", i / 2).into_bytes())).collect();
         let roles: Vec<_> = (0..300).map(|i| (i % 3) as u8).collect();
         let mut actual: Vec<_> = (0..1200)
             .map(|i| {
@@ -154,11 +134,7 @@ mod tests {
                 (
                     InputSectionRef::from_indices_unchecked(object, section),
                     OutputSectionId::from_u32((i % 3) as u32),
-                    if i % 11 == 0 {
-                        1
-                    } else {
-                        crate::name_key(name)
-                    },
+                    if i % 11 == 0 { 1 } else { crate::name_key(name) },
                 )
             })
             .collect();
@@ -174,15 +150,10 @@ mod tests {
                     })
                 })
                 .then_with(|| {
-                    if matches!(
-                        a.2,
-                        crate::IDATA_2_KEY | crate::IDATA_4_KEY | crate::IDATA_5_KEY
-                    ) {
+                    if matches!(a.2, crate::IDATA_2_KEY | crate::IDATA_4_KEY | crate::IDATA_5_KEY) {
                         groups[a.0.object().index()]
                             .cmp(&groups[b.0.object().index()])
-                            .then_with(|| {
-                                roles[a.0.object().index()].cmp(&roles[b.0.object().index()])
-                            })
+                            .then_with(|| roles[a.0.object().index()].cmp(&roles[b.0.object().index()]))
                     } else {
                         std::cmp::Ordering::Equal
                     }
@@ -192,14 +163,8 @@ mod tests {
         assert_eq!(actual, expected);
         let long = object_bytes(&[b".idata$4-long"]);
         let objects = [CoffObject::parse("long", &long).unwrap()];
-        let mut contributions = vec![
-            (
-                InputSectionRef::from_indices_unchecked(0, 0),
-                OutputSectionId::from_u32(0),
-                crate::IDATA_4_KEY
-            );
-            64
-        ];
+        let mut contributions =
+            vec![(InputSectionRef::from_indices_unchecked(0, 0), OutputSectionId::from_u32(0), crate::IDATA_4_KEY); 64];
         let unchanged = contributions.clone();
         assert!(!sort(&mut contributions, &objects, &[None], &[1]));
         assert_eq!(contributions, unchanged);

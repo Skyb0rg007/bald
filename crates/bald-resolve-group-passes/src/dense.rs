@@ -35,11 +35,7 @@ impl<'link> DensePasses<'link> {
         let mut states = Vec::with_capacity(names.len());
         for (name, hash) in names {
             let id = states.len();
-            states.push(State {
-                name,
-                hash,
-                flags: 0,
-            });
+            states.push(State { name, hash, flags: 0 });
             lookup.insert_unique(hash, id, |&id| states[id].hash);
         }
         let mut result = Self {
@@ -59,9 +55,7 @@ impl<'link> DensePasses<'link> {
         // The caller has already sorted the complete original event stream.
         // Removing irrelevant events here preserves every equal-visit tie.
         let resolve = |(visit, name, kind): (Visit, EagerName<'link>, u8)| {
-            result
-                .find(name.confirm, name.bytes)
-                .map(|id| (visit, id, kind))
+            result.find(name.confirm, name.bytes).map(|id| (visit, id, kind))
         };
         // This lookup only reads the completed name table. Rayon preserves
         // input order when collecting, including events with equal visits.
@@ -75,9 +69,7 @@ impl<'link> DensePasses<'link> {
         result
     }
     pub(super) fn find(&self, hash: u64, name: &[u8]) -> Option<usize> {
-        self.lookup
-            .find(hash, |&id| self.states[id].name == name)
-            .copied()
+        self.lookup.find(hash, |&id| self.states[id].name == name).copied()
     }
     pub(super) fn allows(&mut self, visit: Visit) -> bool {
         while let Some(&(at, id, kind)) = self.eager.get(self.read) {
@@ -105,11 +97,8 @@ impl<'link> DensePasses<'link> {
         rename: &R,
     ) {
         let keys = self.keys;
-        let hash = |index: usize, name: &[u8]| {
-            metadata
-                .get(index)
-                .map_or_else(|| name_confirm(keys, name), |meta| meta.c)
-        };
+        let hash =
+            |index: usize, name: &[u8]| metadata.get(index).map_or_else(|| name_confirm(keys, name), |meta| meta.c);
         for symbol in symbols {
             if let LazySym::WeakUndef(name) = symbol {
                 let name = rename(name).unwrap_or(name);
@@ -128,17 +117,11 @@ impl<'link> DensePasses<'link> {
                 LazySym::Common(name) => (*name, false),
                 LazySym::WeakUndef(_) | LazySym::Def(_) | LazySym::StrongDef(_) => continue,
             };
-            let confirm = if renamed {
-                name_confirm(keys, name)
-            } else {
-                hash(index, name)
-            };
+            let confirm = if renamed { name_confirm(keys, name) } else { hash(index, name) };
             if let Some(id) = self.find(confirm, name) {
                 let flags = &mut self.states[id].flags;
                 let common = matches!(symbol, LazySym::Common(_));
-                if (common
-                    || *flags & WEAK_ONLY != 0
-                    || entry.is_none_or(|entry| entry.definition_state(lazy) == 0))
+                if (common || *flags & WEAK_ONLY != 0 || entry.is_none_or(|entry| entry.definition_state(lazy) == 0))
                     && note_reference(flags, u8::from(common))
                 {
                     self.changed.insert(visit.group_pass());
@@ -149,10 +132,7 @@ impl<'link> DensePasses<'link> {
             if let LazySym::Def(name) | LazySym::StrongDef(name) = symbol
                 && let Some(id) = self.find(hash(index, name), name)
             {
-                note_definition(
-                    &mut self.states[id].flags,
-                    matches!(symbol, LazySym::Def(_)),
-                );
+                note_definition(&mut self.states[id].flags, matches!(symbol, LazySym::Def(_)));
             }
         }
     }
@@ -189,9 +169,7 @@ impl<'link> DensePasses<'link> {
         for &(id, symbol, common) in &actions.references {
             if let Some(entry) = entries.get(symbol) {
                 let flags = &mut self.states[id].flags;
-                if (common
-                    || *flags & WEAK_ONLY != 0
-                    || entry.is_none_or(|entry| entry.definition_state(lazy) == 0))
+                if (common || *flags & WEAK_ONLY != 0 || entry.is_none_or(|entry| entry.definition_state(lazy) == 0))
                     && note_reference(flags, u8::from(common))
                 {
                     grew = true;

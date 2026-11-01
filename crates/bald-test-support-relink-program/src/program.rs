@@ -120,27 +120,16 @@ fn definition(global: &Global) -> String {
     };
     match global.kind {
         Kind::Data => format!("{attrs}unsigned {}[{length}]{};\n", global.name, init()),
-        Kind::Rodata => format!(
-            "{attrs}const unsigned {}[{length}]{};\n",
-            global.name,
-            init()
-        ),
+        Kind::Rodata => format!("{attrs}const unsigned {}[{length}]{};\n", global.name, init()),
         Kind::Bss => format!("{attrs}unsigned {}[{length}];\n", global.name),
-        Kind::Tls => format!(
-            "{attrs}__thread unsigned {}[{length}]{};\n",
-            global.name,
-            init()
-        ),
+        Kind::Tls => format!("{attrs}__thread unsigned {}[{length}]{};\n", global.name, init()),
     }
 }
 
 impl Program {
     /// A fresh program of a few units.
     pub fn generate(rng: &mut Rng, dialect: &Dialect) -> Program {
-        let mut program = Program {
-            units: Vec::new(),
-            next_id: 0,
-        };
+        let mut program = Program { units: Vec::new(), next_id: 0 };
         for _ in 0..rng.range(2, 5) {
             program.add_unit(rng, dialect);
         }
@@ -165,9 +154,7 @@ impl Program {
         Func {
             name,
             base: rng.range(1, 100),
-            ops: (0..rng.range(1, 6))
-                .map(|_| (rng.below(5) as u8, rng.range(1, 100)))
-                .collect(),
+            ops: (0..rng.range(1, 6)).map(|_| (rng.below(5) as u8, rng.range(1, 100))).collect(),
             weak: false,
             vis: Vis::Default,
             calls: (!calls.is_empty() && rng.chance(60)).then(|| rng.pick(&calls).clone()),
@@ -214,31 +201,22 @@ impl Program {
 
     /// Every defined function name, once each, sorted.
     pub fn func_names(&self) -> Vec<String> {
-        let mut names: Vec<String> = self
-            .units
-            .iter()
-            .flat_map(|unit| unit.funcs.iter().map(|func| func.name.clone()))
-            .collect();
+        let mut names: Vec<String> =
+            self.units.iter().flat_map(|unit| unit.funcs.iter().map(|func| func.name.clone())).collect();
         names.sort();
         names.dedup();
         names
     }
 
     pub fn global_names(&self) -> Vec<String> {
-        let mut names: Vec<String> = self
-            .units
-            .iter()
-            .flat_map(|unit| unit.globals.iter().map(|global| global.name.clone()))
-            .collect();
+        let mut names: Vec<String> =
+            self.units.iter().flat_map(|unit| unit.globals.iter().map(|global| global.name.clone())).collect();
         names.sort();
         names
     }
 
     pub fn global(&self, name: &str) -> Option<&Global> {
-        self.units
-            .iter()
-            .flat_map(|unit| unit.globals.iter())
-            .find(|global| global.name == name)
+        self.units.iter().flat_map(|unit| unit.globals.iter()).find(|global| global.name == name)
     }
 
     fn func_definitions(&self) -> impl Iterator<Item = &Func> {
@@ -255,18 +233,10 @@ impl Program {
         let funcs = self.func_names();
         let globals = self.global_names();
         for func in self.units.iter_mut().flat_map(|unit| unit.funcs.iter_mut()) {
-            if func
-                .calls
-                .as_ref()
-                .is_some_and(|name| !funcs.contains(name))
-            {
+            if func.calls.as_ref().is_some_and(|name| !funcs.contains(name)) {
                 func.calls = None;
             }
-            if func
-                .uses
-                .as_ref()
-                .is_some_and(|name| !globals.contains(name))
-            {
+            if func.uses.as_ref().is_some_and(|name| !globals.contains(name)) {
                 func.uses = None;
             }
         }
@@ -275,22 +245,14 @@ impl Program {
     pub fn unit_source(&self, unit: &Unit, dialect: &Dialect) -> String {
         let mut text = format!("/* unit {} */\n", unit.id);
         let own: Vec<&str> = unit.funcs.iter().map(|f| f.name.as_str()).collect();
-        let mut extern_funcs: Vec<&str> = unit
-            .funcs
-            .iter()
-            .filter_map(|f| f.calls.as_deref())
-            .filter(|name| !own.contains(name))
-            .collect();
+        let mut extern_funcs: Vec<&str> =
+            unit.funcs.iter().filter_map(|f| f.calls.as_deref()).filter(|name| !own.contains(name)).collect();
         extern_funcs.sort();
         extern_funcs.dedup();
         for name in extern_funcs {
             text.push_str(&format!("unsigned {name}(unsigned, int);\n"));
         }
-        let mut used: Vec<&str> = unit
-            .funcs
-            .iter()
-            .filter_map(|f| f.uses.as_deref())
-            .collect();
+        let mut used: Vec<&str> = unit.funcs.iter().filter_map(|f| f.uses.as_deref()).collect();
         used.sort();
         used.dedup();
         for name in used {

@@ -1,8 +1,7 @@
 use bald_dynamic::SharedObject;
 use bald_elf_abi::{Ehdr, Shdr, Sym};
 use bald_elf_types::{
-    DT_NEEDED, DT_NULL, DT_SONAME, SHT_DYNAMIC, SHT_DYNSYM, SHT_GNU_VERDEF, SHT_GNU_VERSYM,
-    SHT_STRTAB,
+    DT_NEEDED, DT_NULL, DT_SONAME, SHT_DYNAMIC, SHT_DYNSYM, SHT_GNU_VERDEF, SHT_GNU_VERSYM, SHT_STRTAB,
 };
 use bald_input_storage::LinkStorage;
 use bytemuck::Zeroable;
@@ -95,8 +94,7 @@ fn hidden_and_internal_definitions_are_not_exports() {
     for visibility in [1, 2] {
         let bytes = image(None, visibility);
         let storage = LinkStorage::new();
-        let dso =
-            SharedObject::parse(&storage, "hidden.so".into(), "hidden.so", &bytes, false).unwrap();
+        let dso = SharedObject::parse(&storage, "hidden.so".into(), "hidden.so", &bytes, false).unwrap();
         assert!(!dso.defs.contains_key(b"foo".as_slice()));
     }
 }
@@ -106,17 +104,7 @@ fn local_version_definitions_follow_frontend_policy() {
     let storage = LinkStorage::new();
     let dso = SharedObject::parse(&storage, "local.so".into(), "local.so", &bytes, false).unwrap();
     assert!(dso.defs.contains_key(b"foo".as_slice()));
-    assert!(
-        SharedObject::parse_with_policy(
-            &storage,
-            "local.so".into(),
-            b"local.so",
-            &bytes,
-            false,
-            true
-        )
-        .is_err()
-    );
+    assert!(SharedObject::parse_with_policy(&storage, "local.so".into(), b"local.so", &bytes, false, true).is_err());
 }
 #[test]
 fn dynamic_null_terminates_metadata() {
@@ -127,8 +115,7 @@ fn dynamic_null_terminates_metadata() {
     }
     let bytes = image(Some((SHT_DYNAMIC, 16, &records)), 0);
     let storage = LinkStorage::new();
-    let dso =
-        SharedObject::parse(&storage, "actual.so".into(), "actual.so", &bytes, false).unwrap();
+    let dso = SharedObject::parse(&storage, "actual.so".into(), "actual.so", &bytes, false).unwrap();
     assert_eq!(dso.soname, b"actual.so");
     assert!(dso.needed.is_empty());
 }
@@ -170,8 +157,7 @@ fn empty_dynamic_string_tables_allow_only_the_null_name() {
         for offset in [0u32, 1, u32::MAX] {
             bytes[360..364].copy_from_slice(&offset.to_le_bytes());
             let storage = LinkStorage::new();
-            let result =
-                SharedObject::parse(&storage, "empty.so".into(), "empty.so", &bytes, false);
+            let result = SharedObject::parse(&storage, "empty.so".into(), "empty.so", &bytes, false);
             if offset == 0 {
                 let dso = result.unwrap();
                 assert!(dso.defs.is_empty());
@@ -187,8 +173,7 @@ fn empty_dynamic_string_tables_allow_only_the_null_name() {
 #[test]
 fn typed_zero_sized_nobits_definitions_displace_common_without_changing_weak_or_function_policy() {
     use bald_elf_types::{
-        SHT_NOBITS, SHT_PROGBITS, STB_GLOBAL, STB_WEAK, STT_FUNC, STT_GNU_IFUNC, STT_NOTYPE,
-        STT_OBJECT,
+        SHT_NOBITS, SHT_PROGBITS, STB_GLOBAL, STB_WEAK, STT_FUNC, STT_GNU_IFUNC, STT_NOTYPE, STT_OBJECT,
     };
     for (kind, binding, sym_type, size, displaces) in [
         (SHT_NOBITS, STB_GLOBAL, STT_OBJECT, 0, true),
@@ -215,8 +200,7 @@ fn typed_zero_sized_nobits_definitions_displace_common_without_changing_weak_or_
         symbol.st_size = size;
         bytes[360..384].copy_from_slice(bytemuck::bytes_of(&symbol));
         let storage = LinkStorage::new();
-        let dso =
-            SharedObject::parse(&storage, "common.so".into(), "common.so", &bytes, false).unwrap();
+        let dso = SharedObject::parse(&storage, "common.so".into(), "common.so", &bytes, false).unwrap();
         assert_eq!(
             dso.displaces_common(dso.defs[b"foo".as_slice()]),
             displaces,

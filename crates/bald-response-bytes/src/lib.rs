@@ -25,13 +25,7 @@ pub fn read(bytes: Vec<u8>, gnu: bool, infer_quoting: bool) -> Result<Content> {
             .as_chunks::<2>()
             .0
             .iter()
-            .map(|b| {
-                if little {
-                    u16::from_le_bytes([b[0], b[1]])
-                } else {
-                    u16::from_be_bytes([b[0], b[1]])
-                }
-            })
+            .map(|b| if little { u16::from_le_bytes([b[0], b[1]]) } else { u16::from_be_bytes([b[0], b[1]]) })
             .collect();
         Ok(Content::Text(String::from_utf16(&words)?, false))
     } else {
@@ -42,8 +36,7 @@ pub fn read(bytes: Vec<u8>, gnu: bool, infer_quoting: bool) -> Result<Content> {
                     && nul_len(error.as_bytes()) < error.utf8_error().valid_up_to()
                     && !(infer_quoting
                         && error.as_bytes().windows(5).any(|head| {
-                            head.eq_ignore_ascii_case(b"/out:")
-                                || head.eq_ignore_ascii_case(b"-out:")
+                            head.eq_ignore_ascii_case(b"/out:") || head.eq_ignore_ascii_case(b"-out:")
                         })) =>
             {
                 let mut bytes = error.into_bytes();
@@ -63,11 +56,7 @@ pub fn read(bytes: Vec<u8>, gnu: bool, infer_quoting: bool) -> Result<Content> {
 pub fn nul_len(bytes: &[u8]) -> usize {
     // SAFETY: memchr reads only the supplied slice, and its result is within it.
     let nul = unsafe { libc::memchr(bytes.as_ptr().cast(), 0, bytes.len()) };
-    if nul.is_null() {
-        bytes.len()
-    } else {
-        nul as usize - bytes.as_ptr() as usize
-    }
+    if nul.is_null() { bytes.len() } else { nul as usize - bytes.as_ptr() as usize }
 }
 
 #[inline]
@@ -91,11 +80,7 @@ pub fn response_whitespace(byte: u8, gnu: bool) -> bool {
 pub fn tokens(bytes: &[u8], windows: bool, gnu: bool) -> Result<Vec<String>> {
     let bytes = if gnu { &bytes[..nul_len(bytes)] } else { bytes };
     let whitespace = |b: u8| {
-        if windows {
-            windows_response_whitespace(b)
-        } else {
-            response_whitespace(b, gnu)
-        }
+        if windows { windows_response_whitespace(b) } else { response_whitespace(b, gnu) }
     };
     let mut tokens = Vec::new();
     let mut at = 0;
@@ -174,18 +159,10 @@ mod tests {
     #[test]
     fn raw_quoted_paths_and_transport_lookalikes_keep_distinct_meanings() {
         for windows in [false, true] {
-            let args = tokens(
-                b"\"a \xff.o\" \"--bald-internal-native-file=ff\"",
-                windows,
-                false,
-            )
-            .unwrap();
+            let args = tokens(b"\"a \xff.o\" \"--bald-internal-native-file=ff\"", windows, false).unwrap();
             let mut argv: Vec<_> = args.iter().map(String::as_str).collect();
             let mut parse = Parse::prepare(&mut argv);
-            assert_eq!(
-                parse.file(argv[0]).unwrap().unwrap().as_os_str().as_bytes(),
-                b"a \xff.o"
-            );
+            assert_eq!(parse.file(argv[0]).unwrap().unwrap().as_os_str().as_bytes(), b"a \xff.o");
             assert_eq!(argv[1], "--bald-internal-native-file=ff");
             assert!(parse.file(argv[1]).unwrap().is_none());
             parse.finish().unwrap();
@@ -199,9 +176,6 @@ mod tests {
         let windows = tokens(b"\"a\xff.o\"\x0bnext.o", true, false).unwrap();
         let mut args: Vec<_> = windows.iter().map(String::as_str).collect();
         let mut parse = Parse::prepare(&mut args);
-        assert_eq!(
-            parse.file(args[0]).unwrap().unwrap().as_os_str().as_bytes(),
-            b"a\xff.o\x0bnext.o"
-        );
+        assert_eq!(parse.file(args[0]).unwrap().unwrap().as_os_str().as_bytes(), b"a\xff.o\x0bnext.o");
     }
 }

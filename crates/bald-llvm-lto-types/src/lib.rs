@@ -18,11 +18,7 @@ impl<Name> ModuleMetadata<Name> {
             adapter_symbols_ordered: self.adapter_symbols_ordered,
             triple: self.triple,
             linker_options: self.linker_options,
-            symbols: self
-                .symbols
-                .into_iter()
-                .map(|(name, flags)| (convert(name), flags))
-                .collect(),
+            symbols: self.symbols.into_iter().map(|(name, flags)| (convert(name), flags)).collect(),
         }
     }
 }
@@ -151,11 +147,7 @@ pub fn temporary_path(output: &Path, module: &Path, task: u32, extension: &str) 
         let mut name = output.file_name().unwrap_or_default().to_os_string();
         name.push(".lto.");
         name.push(module.file_stem().unwrap_or_default());
-        module
-            .parent()
-            .unwrap_or(Path::new(""))
-            .join(name)
-            .into_os_string()
+        module.parent().unwrap_or(Path::new("")).join(name).into_os_string()
     };
     name.push(format!(".{extension}"));
     let mut normalized = PathBuf::new();
@@ -163,12 +155,7 @@ pub fn temporary_path(output: &Path, module: &Path, task: u32, extension: &str) 
         use std::path::Component;
         match component {
             Component::CurDir => {}
-            Component::ParentDir
-                if matches!(
-                    normalized.components().next_back(),
-                    Some(Component::Normal(_))
-                ) =>
-            {
+            Component::ParentDir if matches!(normalized.components().next_back(), Some(Component::Normal(_))) => {
                 normalized.pop();
             }
             other => normalized.push(other),

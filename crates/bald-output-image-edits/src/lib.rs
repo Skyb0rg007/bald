@@ -27,10 +27,7 @@ impl ImageEdits {
     /// edits finish. The main cache commits exactly one shared state root.
     pub fn record_state(
         self,
-        recording: (
-            bald_input_cache_state::CacheRecorder<'_>,
-            Option<&bald_relink_reuse::Session>,
-        ),
+        recording: (bald_input_cache_state::CacheRecorder<'_>, Option<&bald_relink_reuse::Session>),
     ) {
         if !(self.record_a53 || self.rewrite_endbr) {
             return;
@@ -95,10 +92,7 @@ impl ImageEdits {
         resolution: &Resolution<'link>,
         layout: &Layout<'link>,
         prepared: &Prepared,
-        recording: (
-            bald_input_cache_state::CacheRecorder<'_>,
-            Option<&bald_relink_reuse::Session>,
-        ),
+        recording: (bald_input_cache_state::CacheRecorder<'_>, Option<&bald_relink_reuse::Session>),
     ) -> Result<()> {
         let (cache, reuse) = recording;
         if self.rewrite_endbr {
@@ -112,20 +106,9 @@ impl ImageEdits {
             let (placements, outsecs) = (&sections.placements, &sections.outsecs);
             let thunks: Vec<u64> = (layout.relocations.veneers.iter())
                 .map(|veneer| veneer.address)
-                .chain(
-                    layout
-                        .relocations
-                        .erratum_patches
-                        .iter()
-                        .filter(|patch| !patch.adr)
-                        .map(|patch| patch.stub),
-                )
+                .chain(layout.relocations.erratum_patches.iter().filter(|patch| !patch.adr).map(|patch| patch.stub))
                 .collect();
-            let track = layout
-                .relocations
-                .emit_relocs
-                .iter()
-                .any(|r| outsecs[r.target].sh_type == 0x7000_0001);
+            let track = layout.relocations.emit_relocs.iter().any(|r| outsecs[r.target].sh_type == 0x7000_0001);
             let offsets = bald_arm_exidx::finish(
                 out,
                 (files, &sections.icf_folded),

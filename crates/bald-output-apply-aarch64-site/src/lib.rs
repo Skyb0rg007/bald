@@ -4,18 +4,15 @@
 
 use anyhow::{Error, Result};
 use bald_elf_types::{
-    R_AARCH64_ADR_GOT_PAGE, R_AARCH64_ADR_PREL_LO21, R_AARCH64_ADR_PREL_PG_HI21,
-    R_AARCH64_ADR_PREL_PG_HI21_NC, R_AARCH64_CALL26, R_AARCH64_GOT_LD_PREL19, R_AARCH64_GOTPCREL32,
-    R_AARCH64_JUMP26, R_AARCH64_LD_PREL_LO19, R_AARCH64_LD64_GOT_LO12_NC,
-    R_AARCH64_LD64_GOTPAGE_LO15, R_AARCH64_PLT32, R_AARCH64_PREL16, R_AARCH64_PREL64,
-    R_AARCH64_TLSDESC_ADD_LO12, R_AARCH64_TLSDESC_ADR_PAGE21, R_AARCH64_TLSDESC_CALL,
-    R_AARCH64_TLSDESC_LD64_LO12, R_AARCH64_TLSGD_ADD_LO12_NC, R_AARCH64_TLSGD_ADR_PAGE21,
-    R_AARCH64_TLSGD_ADR_PREL21, R_AARCH64_TLSGD_MOVW_G0_NC, R_AARCH64_TLSGD_MOVW_G1,
-    R_AARCH64_TLSIE_LD_GOTTPREL_PREL19, R_AARCH64_TLSIE_MOVW_GOTTPREL_G1,
+    R_AARCH64_ADR_GOT_PAGE, R_AARCH64_ADR_PREL_LO21, R_AARCH64_ADR_PREL_PG_HI21, R_AARCH64_ADR_PREL_PG_HI21_NC,
+    R_AARCH64_CALL26, R_AARCH64_GOT_LD_PREL19, R_AARCH64_GOTPCREL32, R_AARCH64_JUMP26, R_AARCH64_LD_PREL_LO19,
+    R_AARCH64_LD64_GOT_LO12_NC, R_AARCH64_LD64_GOTPAGE_LO15, R_AARCH64_PLT32, R_AARCH64_PREL16, R_AARCH64_PREL64,
+    R_AARCH64_TLSDESC_ADD_LO12, R_AARCH64_TLSDESC_ADR_PAGE21, R_AARCH64_TLSDESC_CALL, R_AARCH64_TLSDESC_LD64_LO12,
+    R_AARCH64_TLSGD_ADD_LO12_NC, R_AARCH64_TLSGD_ADR_PAGE21, R_AARCH64_TLSGD_ADR_PREL21, R_AARCH64_TLSGD_MOVW_G0_NC,
+    R_AARCH64_TLSGD_MOVW_G1, R_AARCH64_TLSIE_LD_GOTTPREL_PREL19, R_AARCH64_TLSIE_MOVW_GOTTPREL_G1,
     R_AARCH64_TLSLD_ADD_LO12_NC, R_AARCH64_TLSLD_ADR_PREL21, R_AARCH64_TLSLD_LDST64_DTPREL_LO12_NC,
-    R_AARCH64_TLSLD_LDST128_DTPREL_LO12, R_AARCH64_TLSLD_LDST128_DTPREL_LO12_NC,
-    R_AARCH64_TLSLD_MOVW_DTPREL_G2, R_AARCH64_TLSLE_LDST64_TPREL_LO12_NC,
-    R_AARCH64_TLSLE_LDST128_TPREL_LO12, R_AARCH64_TLSLE_LDST128_TPREL_LO12_NC,
+    R_AARCH64_TLSLD_LDST128_DTPREL_LO12, R_AARCH64_TLSLD_LDST128_DTPREL_LO12_NC, R_AARCH64_TLSLD_MOVW_DTPREL_G2,
+    R_AARCH64_TLSLE_LDST64_TPREL_LO12_NC, R_AARCH64_TLSLE_LDST128_TPREL_LO12, R_AARCH64_TLSLE_LDST128_TPREL_LO12_NC,
     R_AARCH64_TLSLE_MOVW_TPREL_G2,
 };
 use bald_got_types::GotEntry;
@@ -39,28 +36,11 @@ pub fn apply_site<const BE: bool>(
 ) -> Result<bool> {
     if (580..=598).contains(&site.rela.rtype()) {
         if site.rela.rtype() == bald_aarch64_pauth::R_AARCH64_AUTH_ABS64 {
-            return apply_authenticated(
-                dst,
-                site.job,
-                site.obj,
-                site.resolution,
-                site.layout,
-                site.rela,
-                err,
-            );
+            return apply_authenticated(dst, site.job, site.obj, site.resolution, site.layout, site.rela, err);
         }
         return bald_output_apply_aarch64_auth::apply_site::<BE>(dst, &site, err);
     }
-    let Site {
-        job,
-        obj,
-        resolution,
-        layout,
-        rela,
-        shared_dyn: _,
-        mut symbol,
-        mut addend,
-    } = site;
+    let Site { job, obj, resolution, layout, rela, shared_dyn: _, mut symbol, mut addend } = site;
     let mut rtype = rela.rtype();
     let off = rela.r_offset as usize;
     let place = (job.addr + rela.r_offset) as i64;
@@ -83,17 +63,9 @@ pub fn apply_site<const BE: bool>(
         symbol = thread_pointer;
     }
     if rtype == bald_elf_types::R_AARCH64_TLS_DTPREL64 {
-        let value = symbol
-            .wrapping_add(addend)
-            .wrapping_sub(layout.tls_vaddr as i64);
-        let bytes = if BE {
-            value.to_be_bytes()
-        } else {
-            value.to_le_bytes()
-        };
-        dst.get_mut(off..off.wrapping_add(8))
-            .ok_or_else(|| err("has out-of-bounds offset"))?
-            .copy_from_slice(&bytes);
+        let value = symbol.wrapping_add(addend).wrapping_sub(layout.tls_vaddr as i64);
+        let bytes = if BE { value.to_be_bytes() } else { value.to_le_bytes() };
+        dst.get_mut(off..off.wrapping_add(8)).ok_or_else(|| err("has out-of-bounds offset"))?.copy_from_slice(&bytes);
         return Ok(false);
     }
     let target_id = InputSymbolId::new(job.section.file(), SymbolId::from_u32(rela.sym()));
@@ -107,24 +79,20 @@ pub fn apply_site<const BE: bool>(
         && !layout.shared
         && matches!(
             rtype,
-            bald_elf_types::R_AARCH64_TLSIE_ADR_GOTTPREL_PAGE21
-                | bald_elf_types::R_AARCH64_TLSIE_LD64_GOTTPREL_LO12_NC
+            bald_elf_types::R_AARCH64_TLSIE_ADR_GOTTPREL_PAGE21 | bald_elf_types::R_AARCH64_TLSIE_LD64_GOTTPREL_LO12_NC
         )
         && !layout.tls_loader_bound(obj, resolution, target_id)
     {
         let high = rtype == bald_elf_types::R_AARCH64_TLSIE_ADR_GOTTPREL_PAGE21;
-        let offset = if symbol == 0
-            && bald_output_apply_routing::undefined_weak(obj, resolution, job, sym_idx).is_some()
-        {
-            0
-        } else {
-            symbol.wrapping_sub(thread_pointer)
-        }
-        .wrapping_add(addend);
+        let offset =
+            if symbol == 0 && bald_output_apply_routing::undefined_weak(obj, resolution, job, sym_idx).is_some() {
+                0
+            } else {
+                symbol.wrapping_sub(thread_pointer)
+            }
+            .wrapping_add(addend);
         if u32::try_from(offset).is_ok() {
-            let word = dst
-                .get_mut(off..off + 4)
-                .ok_or_else(|| err("has out-of-bounds offset"))?;
+            let word = dst.get_mut(off..off + 4).ok_or_else(|| err("has out-of-bounds offset"))?;
             let register = u32::from_le_bytes(word.try_into().unwrap()) & 31;
             let insn = if high {
                 0xd2a0_0000 | (((offset as u32 >> 16) & 0xffff) << 5)
@@ -145,9 +113,9 @@ pub fn apply_site<const BE: bool>(
             let offset = layout.got.get(&GotEntry::Addr(target));
             match offset {
                 Some(offset) => Some(layout.got_addr + offset),
-                None if layout.pie || !layout.lld => bald_output_apply_routing::ifunc_address_slot(
-                    obj, resolution, layout, target_id,
-                )?,
+                None if layout.pie || !layout.lld => {
+                    bald_output_apply_routing::ifunc_address_slot(obj, resolution, layout, target_id)?
+                }
                 None => None,
             }
         }
@@ -212,14 +180,10 @@ pub fn apply_site<const BE: bool>(
     // The caller has resolved preemptible PLT targets. Calls beyond the
     // architectural branch range route through a layout-created veneer.
     let branch = matches!(rtype, R_AARCH64_CALL26 | R_AARCH64_JUMP26);
-    let page = matches!(
-        rtype,
-        R_AARCH64_ADR_PREL_PG_HI21 | R_AARCH64_ADR_PREL_PG_HI21_NC
-    );
+    let page = matches!(rtype, R_AARCH64_ADR_PREL_PG_HI21 | R_AARCH64_ADR_PREL_PG_HI21_NC);
     let relative = matches!(
         rtype,
-        R_AARCH64_ADR_PREL_LO21 | R_AARCH64_LD_PREL_LO19 | R_AARCH64_PREL64
-            ..=R_AARCH64_PREL16 | R_AARCH64_PLT32
+        R_AARCH64_ADR_PREL_LO21 | R_AARCH64_LD_PREL_LO19 | R_AARCH64_PREL64..=R_AARCH64_PREL16 | R_AARCH64_PLT32
     );
     let (mut branch_symbol, mut branch_addend) = (symbol, addend);
     // An undefined weak symbol nothing bound — no PLT entry took it, so it
@@ -230,8 +194,7 @@ pub fn apply_site<const BE: bool>(
         && symbol == 0
         && (bald_output_apply_routing::undefined_weak(obj, resolution, job, sym_idx).is_some()
             || (layout.lld && !page && sym_idx >= obj.first_global && {
-                let global =
-                    resolution.file_globals[job.section.file().index()][sym_idx - obj.first_global];
+                let global = resolution.file_globals[job.section.file().index()][sym_idx - obj.first_global];
                 resolution.globals[global.index()].is_undefined_weak()
             }))
     {
@@ -257,9 +220,7 @@ pub fn apply_site<const BE: bool>(
         // A direct in-range destination supersedes a veneer for the old chain.
         branch_symbol = target as i64;
         branch_addend = 0;
-    } else if branch
-        && let Some(veneer) = routes.get_at(place as u64, || (job.output.start() + off) as u64)
-    {
+    } else if branch && let Some(veneer) = routes.get_at(place as u64, || (job.output.start() + off) as u64) {
         branch_symbol = veneer as i64;
         branch_addend = 0;
     }
@@ -287,20 +248,8 @@ pub fn apply_site<const BE: bool>(
 /// as a TLSDESC sequence is, with `symbol` as S. Out of line: the hot path
 /// never builds its input.
 #[inline(never)]
-fn general_dynamic(
-    dst: &mut [u8],
-    site: &Site<'_, '_>,
-    symbol: i64,
-    err: &dyn Fn(&str) -> Error,
-) -> Result<bool> {
-    let &Site {
-        job,
-        obj,
-        resolution,
-        layout,
-        rela,
-        ..
-    } = site;
+fn general_dynamic(dst: &mut [u8], site: &Site<'_, '_>, symbol: i64, err: &dyn Fn(&str) -> Error) -> Result<bool> {
+    let &Site { job, obj, resolution, layout, rela, .. } = site;
     in_bounds(dst, rela.r_offset, err)?;
     let target_id = InputSymbolId::new(job.section.file(), SymbolId::from_u32(rela.sym()));
     let got_slot = layout.general_dynamic_slot(obj, resolution, target_id, GotEntry::TlsIndex)?;
@@ -323,15 +272,10 @@ fn general_dynamic(
 /// with S as the TLS block's start. Out of line, as `general_dynamic`.
 #[inline(never)]
 fn local_dynamic(dst: &mut [u8], site: &Site<'_, '_>, err: &dyn Fn(&str) -> Error) -> Result<bool> {
-    let &Site {
-        job, layout, rela, ..
-    } = site;
+    let &Site { job, layout, rela, .. } = site;
     in_bounds(dst, rela.r_offset, err)?;
-    let got_slot = if layout.shared {
-        Some(layout.got_addr + layout.got.offset_of(GotEntry::TlsLdIndex)?)
-    } else {
-        None
-    };
+    let got_slot =
+        if layout.shared { Some(layout.got_addr + layout.got.offset_of(GotEntry::TlsLdIndex)?) } else { None };
     let input = aarch64::ApplyInput {
         offset: rela.r_offset as usize,
         rtype: rela.rtype(),
@@ -349,10 +293,7 @@ fn local_dynamic(dst: &mut [u8], site: &Site<'_, '_>, err: &dyn Fn(&str) -> Erro
 /// Refuse a sequence's instruction at or past the section's end, before
 /// the TLS writers index it.
 fn in_bounds(dst: &[u8], offset: u64, err: &dyn Fn(&str) -> Error) -> Result<()> {
-    if offset
-        .checked_add(4)
-        .is_none_or(|end| end > dst.len() as u64)
-    {
+    if offset.checked_add(4).is_none_or(|end| end > dst.len() as u64) {
         return Err(err("has out-of-bounds offset"));
     }
     Ok(())
@@ -363,20 +304,8 @@ fn in_bounds(dst: &[u8], offset: u64, err: &dyn Fn(&str) -> Error) -> Result<()>
 /// one as the small model's sequence. Out of line, as `general_dynamic`.
 #[cold]
 #[inline(never)]
-fn rare_form(
-    dst: &mut [u8],
-    site: &Site<'_, '_>,
-    symbol: i64,
-    err: &dyn Fn(&str) -> Error,
-) -> Result<bool> {
-    let &Site {
-        job,
-        obj,
-        resolution,
-        layout,
-        rela,
-        ..
-    } = site;
+fn rare_form(dst: &mut [u8], site: &Site<'_, '_>, symbol: i64, err: &dyn Fn(&str) -> Error) -> Result<bool> {
+    let &Site { job, obj, resolution, layout, rela, .. } = site;
     let rtype = rela.rtype();
     let target_id = InputSymbolId::new(job.section.file(), SymbolId::from_u32(rela.sym()));
     let got_slot = if rtype < rare::R_AARCH64_TLSDESC_LD_PREL19 {
@@ -428,29 +357,15 @@ fn apply_authenticated<'link>(
         files: layout.files,
         resolution,
         global_flags: layout.global_flags,
-        preemptible: layout
-            .dynamic
-            .as_ref()
-            .map_or(&empty, |dynamic| dynamic.preemptible),
+        preemptible: layout.dynamic.as_ref().map_or(&empty, |dynamic| dynamic.preemptible),
     };
     let field = dst
-        .get_mut(
-            off..off
-                .checked_add(8)
-                .ok_or_else(|| err("has out-of-bounds offset"))?,
-        )
+        .get_mut(off..off.checked_add(8).ok_or_else(|| err("has out-of-bounds offset"))?)
         .ok_or_else(|| err("has out-of-bounds offset"))?;
     if binding.classify(target) == bald_pauth_data::Kind::Null {
-        field.copy_from_slice(&if obj.big_endian {
-            rela.r_addend.to_be_bytes()
-        } else {
-            rela.r_addend.to_le_bytes()
-        });
-    } else if obj.sections[job.section.section().index()].sh_flags & bald_elf_types::SHF_ALLOC == 0
-    {
-        return Err(err(
-            "authenticated data pointer requires an allocated section",
-        ));
+        field.copy_from_slice(&if obj.big_endian { rela.r_addend.to_be_bytes() } else { rela.r_addend.to_le_bytes() });
+    } else if obj.sections[job.section.section().index()].sh_flags & bald_elf_types::SHF_ALLOC == 0 {
+        return Err(err("authenticated data pointer requires an allocated section"));
     }
     Ok(false)
 }

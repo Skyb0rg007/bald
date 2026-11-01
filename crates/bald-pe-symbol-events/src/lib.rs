@@ -23,21 +23,13 @@ fn fresh<'a, const EMPTY: bool, const WIDE: bool>(
     let mut events = Vec::new();
     for (symbol_index, symbol) in object.symbols.iter().enumerate() {
         if symbol.section_number <= 0 {
-            if symbol.section_number == 0
-                && symbol.storage_class == bald_coff_types::IMAGE_SYM_CLASS_SECTION
-            {
+            if symbol.section_number == 0 && symbol.storage_class == bald_coff_types::IMAGE_SYM_CLASS_SECTION {
                 events.push(Definition::Section(object.symbol_name(symbol)));
             }
-            if symbol.section_number == IMAGE_SYM_ABSOLUTE
-                && symbol.storage_class == IMAGE_SYM_CLASS_EXTERNAL
-            {
+            if symbol.section_number == IMAGE_SYM_ABSOLUTE && symbol.storage_class == IMAGE_SYM_CLASS_EXTERNAL {
                 events.push(Definition::Absolute(
                     object.symbol_name(symbol),
-                    if WIDE {
-                        absolute_values[symbol_index]
-                    } else {
-                        u64::from(symbol.value)
-                    },
+                    if WIDE { absolute_values[symbol_index] } else { u64::from(symbol.value) },
                     symbol_index,
                 ));
             }
@@ -76,11 +68,8 @@ fn fresh<'a, const EMPTY: bool, const WIDE: bool>(
         if EMPTY && prepared.outsecs[placement.out.index()].size == 0 {
             continue;
         }
-        let value = if symbol.storage_class == bald_coff_types::IMAGE_SYM_CLASS_SECTION {
-            0
-        } else {
-            symbol.value as u64
-        };
+        let value =
+            if symbol.storage_class == bald_coff_types::IMAGE_SYM_CLASS_SECTION { 0 } else { symbol.value as u64 };
         let rva = prepared.outsecs[placement.out.index()].rva + placement.off + value;
         local[symbol_index] = rva;
         if symbol.storage_class == IMAGE_SYM_CLASS_EXTERNAL {

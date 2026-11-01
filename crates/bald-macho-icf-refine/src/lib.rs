@@ -12,11 +12,7 @@ pub fn fold_reusing(
     candidates: Candidates,
     reuse: Option<&bald_relink_reuse::Session>,
 ) -> Folds {
-    let Candidates {
-        atoms,
-        prepared,
-        unwind,
-    } = candidates;
+    let Candidates { atoms, prepared, unwind } = candidates;
     let mut folds = Folds::default();
     let has_plain = unwind.iter().any(|object| !object.plain.is_empty());
     let coarse = vec![0; atoms.len()];
@@ -37,11 +33,9 @@ pub fn fold_reusing(
     );
     // The exact initial partition is final when every dependency has a
     // static identity. Exception type-info imports commonly take this path.
-    let dynamic = prepared.iter().any(|(_, targets)| {
-        targets
-            .iter()
-            .any(|target| matches!(target, RefinementTarget::Candidate(_, _)))
-    });
+    let dynamic = prepared
+        .iter()
+        .any(|(_, targets)| targets.iter().any(|target| matches!(target, RefinementTarget::Candidate(_, _))));
     let classes = if !dynamic {
         initial
     } else {
@@ -59,18 +53,15 @@ pub fn fold_reusing(
                 })
             },
             |i, classes| {
-                prepared[i]
-                    .1
-                    .iter()
-                    .fold(classes[i] as u64, |h, t| match t {
-                        RefinementTarget::Candidate(id, _) => hash(h, classes[*id] as u64),
-                        RefinementTarget::Local(..)
-                        | RefinementTarget::Name(_)
-                        | RefinementTarget::Slot(_)
-                        | RefinementTarget::Constant(_)
-                        | RefinementTarget::Metadata(_)
-                        | RefinementTarget::Missing => h,
-                    })
+                prepared[i].1.iter().fold(classes[i] as u64, |h, t| match t {
+                    RefinementTarget::Candidate(id, _) => hash(h, classes[*id] as u64),
+                    RefinementTarget::Local(..)
+                    | RefinementTarget::Name(_)
+                    | RefinementTarget::Slot(_)
+                    | RefinementTarget::Constant(_)
+                    | RefinementTarget::Metadata(_)
+                    | RefinementTarget::Missing => h,
+                })
             },
             |a, b, classes| {
                 prepared[a].1.iter().zip(&prepared[b].1).all(|(a, b)| {

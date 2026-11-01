@@ -6,22 +6,12 @@ use anyhow::{Context, Result, ensure};
 use bald_input_archive::display_name as member;
 use bald_wasm_binary::Ref;
 use bald_wasm_definitions::definitions::Definitions;
-use bald_wasm_resolution::link::{
-    function_type_index, resolve, same_function_type, signature_mismatch,
-};
+use bald_wasm_resolution::link::{function_type_index, resolve, same_function_type, signature_mismatch};
 use hashbrown::{HashMap, HashSet};
 use std::collections::BTreeMap;
 
-pub fn select_comdats<'a>(
-    objects: &mut [Object<'a>],
-    active: &[bool],
-    selected: &mut HashSet<&'a str>,
-) {
-    for (o, _) in objects
-        .iter_mut()
-        .zip(active)
-        .filter(|(_, active)| **active)
-    {
+pub fn select_comdats<'a>(objects: &mut [Object<'a>], active: &[bool], selected: &mut HashSet<&'a str>) {
+    for (o, _) in objects.iter_mut().zip(active).filter(|(_, active)| **active) {
         if o.comdats.is_empty() {
             continue;
         }
@@ -65,18 +55,9 @@ pub fn definitions<'a>(
     lto: &crate::lto::Lto,
     pool: Option<&rayon::ThreadPool>,
     first: &[Ref],
-) -> Result<(
-    Definitions<'a>,
-    BTreeMap<String, crate::variants::Resolution>,
-)> {
+) -> Result<(Definitions<'a>, BTreeMap<String, crate::variants::Resolution>)> {
     let key = opts.replan.as_ref().and_then(|_| {
-        bald_wasm_definition_cache::selection::proof(
-            objects,
-            active,
-            opts,
-            &lto.generated,
-            lto.winning_bitcode.iter(),
-        )
+        bald_wasm_definition_cache::selection::proof(objects, active, opts, &lto.generated, lto.winning_bitcode.iter())
     });
     if let Some((session, key)) = opts.replan.as_deref().zip(key.as_ref())
         && let Some(defs) = bald_wasm_definition_cache::selection::load(session, key, objects)
@@ -102,10 +83,7 @@ fn definitions_fresh<'a>(
     lto: &crate::lto::Lto,
     pool: Option<&rayon::ThreadPool>,
     first: &[Ref],
-) -> Result<(
-    Definitions<'a>,
-    BTreeMap<String, crate::variants::Resolution>,
-)> {
+) -> Result<(Definitions<'a>, BTreeMap<String, crate::variants::Resolution>)> {
     if let Some(pool) = pool.filter(|pool| {
         pool.current_num_threads() > 1
             && !opts.relocatable
@@ -138,9 +116,7 @@ fn ordinary_winner(
 ) -> Option<Ref> {
     let prev = &objects[old.0].symbols[old.1];
     let symbol = &objects[new.0].symbols[new.1];
-    if prev.kind != symbol.kind
-        || (symbol.kind == 0 && !same_function_type(objects, old, new).unwrap_or(false))
-    {
+    if prev.kind != symbol.kind || (symbol.kind == 0 && !same_function_type(objects, old, new).unwrap_or(false)) {
         return None;
     }
     if bitcode.0.contains(symbol.name) {
@@ -150,12 +126,7 @@ fn ordinary_winner(
             return Some(if new_lto { new } else { old });
         }
     }
-    if !prev.weak()
-        && !symbol.weak()
-        && !prev.common()
-        && !symbol.common()
-        && !opts.allow_multiple_definition
-    {
+    if !prev.weak() && !symbol.weak() && !prev.common() && !symbol.common() && !opts.allow_multiple_definition {
         return None;
     }
     Some(if rank(symbol) > rank(prev) { new } else { old })
@@ -218,13 +189,7 @@ pub fn record_definition<'a>(
     }
     match &mut slots[id] {
         Some((_, old)) => {
-            *old = ordinary_winner(
-                objects,
-                opts,
-                (&lto.winning_bitcode, &lto.generated),
-                *old,
-                new,
-            )?;
+            *old = ordinary_winner(objects, opts, (&lto.winning_bitcode, &lto.generated), *old, new)?;
         }
         slot @ None => *slot = Some((objects[new.0].symbols[new.1].name, new)),
     }
@@ -248,11 +213,7 @@ fn parallel_definitions<'a>(
         .enumerate()
         .filter(|(oi, _)| active[*oi])
         .flat_map(|(oi, object)| {
-            object
-                .symbols
-                .chunks(8192)
-                .enumerate()
-                .map(move |(chunk, symbols)| (oi, chunk * 8192, symbols))
+            object.symbols.chunks(8192).enumerate().map(move |(chunk, symbols)| (oi, chunk * 8192, symbols))
         })
         .collect();
     // Amortize hash buckets across adjacent small objects. One bucket set
@@ -277,21 +238,14 @@ fn parallel_definitions<'a>(
             .into_par_iter()
             .map(|group| {
                 let size: usize = group.iter().map(|(_, _, symbols)| symbols.len()).sum();
-                let mut buckets: Vec<_> = (0..count)
-                    .map(|_| Vec::with_capacity(size.div_ceil(count) + 16))
-                    .collect();
+                let mut buckets: Vec<_> = (0..count).map(|_| Vec::with_capacity(size.div_ceil(count) + 16)).collect();
                 for &(oi, start, symbols) in group {
                     for (offset, symbol) in symbols.iter().enumerate() {
-                        if symbol.undefined()
-                            || symbol.local()
-                            || symbol.kind == 3
-                            || objects[oi].discarded(symbol)
-                        {
+                        if symbol.undefined() || symbol.local() || symbol.kind == 3 || objects[oi].discarded(symbol) {
                             continue;
                         }
                         let hash = hasher.hash_one(symbol.name);
-                        buckets[crate::definitions::bucket(hash, count)]
-                            .push((hash, (oi, start + offset)));
+                        buckets[crate::definitions::bucket(hash, count)].push((hash, (oi, start + offset)));
                     }
                 }
                 buckets
@@ -307,8 +261,7 @@ fn parallel_definitions<'a>(
                         let name = objects[r.0].symbols[r.1].name;
                         match table.raw_entry_mut().from_key_hashed_nocheck(hash, name) {
                             hashbrown::hash_map::RawEntryMut::Occupied(mut entry) => {
-                                let winner =
-                                    ordinary_winner(objects, opts, bitcode, *entry.get(), r)?;
+                                let winner = ordinary_winner(objects, opts, bitcode, *entry.get(), r)?;
                                 entry.insert(winner);
                             }
                             hashbrown::hash_map::RawEntryMut::Vacant(entry) => {
@@ -343,24 +296,16 @@ fn select_definitions<'a>(
             .enumerate()
             .filter(|(i, _)| active[*i])
             .map(|(_, o)| {
-                o.symbols
-                    .iter()
-                    .filter(|s| !s.undefined() && !s.local() && s.kind != 3 && !o.discarded(s))
-                    .count()
+                o.symbols.iter().filter(|s| !s.undefined() && !s.local() && s.kind != 3 && !o.discarded(s)).count()
             })
             .sum();
         defs.reserve(count);
     }
     for (oi, o) in objects.iter().enumerate().filter(|(i, _)| active[*i]) {
-        for (si, s) in o
-            .symbols
-            .iter()
-            .enumerate()
-            .filter(|(_, s)| !s.undefined() && !s.local() && s.kind != 3 && !o.discarded(s))
+        for (si, s) in
+            o.symbols.iter().enumerate().filter(|(_, s)| !s.undefined() && !s.local() && s.kind != 3 && !o.discarded(s))
         {
-            let variant = variants
-                .filter(|_| s.kind == 0)
-                .and_then(|variants| variants.get(s.name));
+            let variant = variants.filter(|_| s.kind == 0).and_then(|variants| variants.get(s.name));
             let mut entry = match defs.entry(s.name) {
                 hashbrown::hash_map::Entry::Occupied(entry) => entry,
                 hashbrown::hash_map::Entry::Vacant(entry) => {
@@ -371,13 +316,9 @@ fn select_definitions<'a>(
             let (pi, ps) = *entry.get();
             let prev = &objects[pi].symbols[ps];
             if variants.is_none() {
-                let Some(winner) = ordinary_winner(
-                    objects,
-                    opts,
-                    (&lto.winning_bitcode, &lto.generated),
-                    (pi, ps),
-                    (oi, si),
-                ) else {
+                let Some(winner) =
+                    ordinary_winner(objects, opts, (&lto.winning_bitcode, &lto.generated), (pi, ps), (oi, si))
+                else {
                     return Ok(None);
                 };
                 entry.insert(winner);
@@ -410,9 +351,7 @@ fn select_definitions<'a>(
                 ensure!(opts.no_inhibit_exec, "{message}");
                 warnings.push(message);
             }
-            if rank(s) > rank(prev)
-                || (duplicate && opts.no_inhibit_exec && !opts.allow_multiple_definition)
-            {
+            if rank(s) > rank(prev) || (duplicate && opts.no_inhibit_exec && !opts.allow_multiple_definition) {
                 entry.insert((oi, si));
             }
         }
@@ -428,20 +367,14 @@ pub fn add_export(exports: &mut BTreeMap<String, Ref>, name: String, target: Ref
 }
 
 pub fn function_signature_is(objects: &[Object<'_>], r: Ref, params: &[u32]) -> Result<bool> {
-    let ty = objects[r.0]
-        .type_info
-        .function(function_type_index(objects, r)?)?;
+    let ty = objects[r.0].type_info.function(function_type_index(objects, r)?)?;
     Ok(ty.params() == params && ty.results().is_empty())
 }
 // An unresolved function's direct calls determine its import signature.
 // Address-only declarations can use that signature too, without changing the
 // independent call_indirect types at their use sites. Normalize the input import
 // types so final and partial output share the existing import/resolution paths.
-pub fn normalize_import_signatures(
-    objects: &mut [Object<'_>],
-    active: &[bool],
-    defs: &Definitions<'_>,
-) -> Result<()> {
+pub fn normalize_import_signatures(objects: &mut [Object<'_>], active: &[bool], defs: &Definitions<'_>) -> Result<()> {
     let mut groups = HashMap::<&str, Vec<Ref>>::new();
     for (oi, object) in objects.iter().enumerate().filter(|(i, _)| active[*i]) {
         for (si, s) in object.symbols.iter().enumerate() {
@@ -452,17 +385,10 @@ pub fn normalize_import_signatures(
     }
     let mut changes = Vec::new();
     for refs in groups.values() {
-        if refs
-            .iter()
-            .all(|&r| same_function_type(objects, r, refs[0]).unwrap_or(false))
-        {
+        if refs.iter().all(|&r| same_function_type(objects, r, refs[0]).unwrap_or(false)) {
             continue;
         }
-        let selected = refs
-            .iter()
-            .copied()
-            .find(|&(oi, si)| objects[oi].is_called_directly(si))
-            .unwrap_or(refs[0]);
+        let selected = refs.iter().copied().find(|&(oi, si)| objects[oi].is_called_directly(si)).unwrap_or(refs[0]);
         for &r in refs {
             if !objects[r.0].is_called_directly(r.1) && !same_function_type(objects, r, selected)? {
                 changes.push((r, selected));
@@ -474,11 +400,8 @@ pub fn normalize_import_signatures(
         let source = &objects[selected.0];
         let import = &source.imports[source.symbols[selected.1].index as usize];
         let source_ty = import.ty;
-        let existing = (0..objects[oi].type_info.len()).find(|&i| {
-            objects[oi]
-                .type_info
-                .equivalent(i as u32, &source.type_info, source_ty)
-        });
+        let existing = (0..objects[oi].type_info.len())
+            .find(|&i| objects[oi].type_info.equivalent(i as u32, &source.type_info, source_ty));
         let ty = if let Some(ty) = existing {
             ty
         } else {
@@ -525,17 +448,12 @@ pub fn recover_signature_mismatches<'a>(
             if !s.undefined() && s.name.starts_with("__wrap_") {
                 return Ok(());
             }
-            ensure!(
-                s.undefined() && !other.undefined(),
-                "function signature mismatch for {}",
-                s.name
-            );
+            ensure!(s.undefined() && !other.undefined(), "function signature mismatch for {}", s.name);
             if !o.is_called_directly(si) {
                 return Ok(());
             }
             if !(warned.iter()).any(|&r| {
-                objects[r.0].symbols[r.1].name == s.name
-                    && same_function_type(objects, r, (i, si)).unwrap_or(false)
+                objects[r.0].symbols[r.1].name == s.name && same_function_type(objects, r, (i, si)).unwrap_or(false)
             }) {
                 warned.push((i, si));
                 let message = signature_mismatch(objects, s.name, (i, si), target)?;
@@ -557,12 +475,7 @@ pub fn recover_signature_mismatches<'a>(
         }
         None => {
             for (i, object) in objects.iter().enumerate().filter(|(i, _)| active[*i]) {
-                for (si, symbol) in object
-                    .symbols
-                    .iter()
-                    .enumerate()
-                    .filter(|(_, symbol)| !symbol.local())
-                {
+                for (si, symbol) in object.symbols.iter().enumerate().filter(|(_, symbol)| !symbol.local()) {
                     inspect(i, si, object, symbol)?;
                 }
             }
@@ -589,9 +502,7 @@ pub fn make_signature_stub<'a>(
     let object = &mut objects[oi];
     let old_index = object.symbols[si].index;
     let initializer = object.global_refs.iter().flatten().any(|reference| {
-        reference.kind == 0
-            && reference.index == old_index
-            && object.initializer_symbol(reference).ok() == Some(si)
+        reference.kind == 0 && reference.index == old_index && object.initializer_symbol(reference).ok() == Some(si)
     });
     object.initializer_symbols.take();
     let symbol = &mut object.symbols[si];
@@ -628,17 +539,11 @@ mod tests {
 
     #[test]
     fn parallel_definition_buckets_preserve_winners_and_conflict_fallback() {
-        for (mode, symbols_per_object) in
-            (0..7).flat_map(|mode| [17, 257, 2057, 8193].map(|size| (mode, size)))
-        {
+        for (mode, symbols_per_object) in (0..7).flat_map(|mode| [17, 257, 2057, 8193].map(|size| (mode, size))) {
             let inputs: Vec<_> = (0..8)
                 .map(|oi| {
                     let mut bytes = b"\0asm\x01\0\0\0".to_vec();
-                    let ty = if mode == 5 && oi % 2 == 1 {
-                        &[1, 0x60, 1, 0x7f, 0][..]
-                    } else {
-                        &[1, 0x60, 0, 0][..]
-                    };
+                    let ty = if mode == 5 && oi % 2 == 1 { &[1, 0x60, 1, 0x7f, 0][..] } else { &[1, 0x60, 0, 0][..] };
                     section(&mut bytes, 1, ty);
                     section(&mut bytes, 3, &[1, 0]);
                     section(&mut bytes, 10, &[1, 2, 0, 0x0b]);
@@ -649,11 +554,7 @@ mod tests {
                         symbols.extend([0, u8::from(weak), 0]);
                         name(
                             &mut symbols,
-                            &if mode == 0 {
-                                format!("symbol-{oi}-{si}")
-                            } else {
-                                format!("symbol-{si}")
-                            },
+                            &if mode == 0 { format!("symbol-{oi}-{si}") } else { format!("symbol-{si}") },
                         );
                     }
                     let mut linking = Vec::new();
@@ -670,23 +571,14 @@ mod tests {
                 .map(|(oi, bytes)| crate::parse::parse(format!("{oi}.o"), bytes).unwrap())
                 .collect();
             let active = [true; 8];
-            let opts = Options {
-                allow_multiple_definition: mode == 3,
-                ..Options::default()
-            };
+            let opts = Options { allow_multiple_definition: mode == 3, ..Options::default() };
             let mut lto = crate::lto::Lto::new();
             if mode == 6 {
                 lto.generated.push(1);
-                lto.winning_bitcode
-                    .extend((0..symbols_per_object).map(|si| format!("symbol-{si}")));
+                lto.winning_bitcode.extend((0..symbols_per_object).map(|si| format!("symbol-{si}")));
             }
-            let serial =
-                select_definitions(&objects, &active, &opts, &mut vec![], &lto, None).unwrap();
-            let expected = serial.as_ref().map(|defs| {
-                defs.iter()
-                    .map(|(&k, &v)| (k, v))
-                    .collect::<BTreeMap<_, _>>()
-            });
+            let serial = select_definitions(&objects, &active, &opts, &mut vec![], &lto, None).unwrap();
+            let expected = serial.as_ref().map(|defs| defs.iter().map(|(&k, &v)| (k, v)).collect::<BTreeMap<_, _>>());
             let mut names = crate::names::Names::default();
             // Provider IDs need not follow selected definition order.
             for object in objects.iter().rev() {
@@ -697,42 +589,20 @@ mod tests {
             let mut slots = Vec::new();
             let complete = objects.iter().enumerate().all(|(oi, object)| {
                 object.symbols.iter().enumerate().all(|(si, symbol)| {
-                    record_definition(
-                        &mut slots,
-                        names.find(symbol.name).unwrap(),
-                        &objects,
-                        &opts,
-                        &lto,
-                        (oi, si),
-                    )
-                    .is_some()
+                    record_definition(&mut slots, names.find(symbol.name).unwrap(), &objects, &opts, &lto, (oi, si))
+                        .is_some()
                 })
             });
-            assert_eq!(
-                complete,
-                expected.is_some(),
-                "retained fallback, mode {mode}"
-            );
+            assert_eq!(complete, expected.is_some(), "retained fallback, mode {mode}");
             if complete {
                 let defs = Definitions::Interned { names, slots };
-                assert_eq!(
-                    defs.iter()
-                        .map(|(&k, &v)| (k, v))
-                        .collect::<BTreeMap<_, _>>(),
-                    expected.clone().unwrap(),
-                );
+                assert_eq!(defs.iter().map(|(&k, &v)| (k, v)).collect::<BTreeMap<_, _>>(), expected.clone().unwrap(),);
             }
             for threads in [1, 2, 8] {
-                let pool = rayon::ThreadPoolBuilder::new()
-                    .num_threads(threads)
-                    .build()
-                    .unwrap();
+                let pool = rayon::ThreadPoolBuilder::new().num_threads(threads).build().unwrap();
                 let parallel = parallel_definitions(&objects, &active, &opts, &lto, &pool);
                 assert_eq!(
-                    parallel.as_ref().map(|defs| defs
-                        .iter()
-                        .map(|(&k, &v)| (k, v))
-                        .collect::<BTreeMap<_, _>>()),
+                    parallel.as_ref().map(|defs| defs.iter().map(|(&k, &v)| (k, v)).collect::<BTreeMap<_, _>>()),
                     expected,
                     "mode {mode}, threads {threads}"
                 );
@@ -771,22 +641,12 @@ mod tests {
         objects[0].symbols[1].name = storage.retain("owned".to_owned());
         let generated_name = objects[0].symbols[1].name.as_ptr();
         let input_name = objects[0].symbols[0].name.as_ptr();
-        let (defs, _) = definitions(
-            &objects,
-            &[true],
-            &Options::default(),
-            &mut vec![],
-            &crate::lto::Lto::new(),
-            None,
-            &[],
-        )
-        .unwrap();
+        let (defs, _) =
+            definitions(&objects, &[true], &Options::default(), &mut vec![], &crate::lto::Lto::new(), None, &[])
+                .unwrap();
         let key = defs.get_key_value("borrowed").unwrap().0;
         assert_eq!(key.as_ptr(), input_name);
-        assert_eq!(
-            defs.get_key_value("owned").unwrap().0.as_ptr(),
-            generated_name
-        );
+        assert_eq!(defs.get_key_value("owned").unwrap().0.as_ptr(), generated_name);
         objects[0].symbols[1].name = storage.retain("owned.changed".to_owned());
         drop(objects);
         assert_eq!(defs["borrowed"], (0, 0));
@@ -798,25 +658,15 @@ mod tests {
         let small = vec![0; 16];
         let large = vec![0; 256 * 1024];
         for threads in [1, 2, 8] {
-            let opts = Options {
-                threads: Some(threads),
-                ..Options::default()
-            };
+            let opts = Options { threads: Some(threads), ..Options::default() };
             let environment = bald_env::WorkerConfig::default();
             for (bytes, count) in [(&small, 2), (&large, 1), (&large, 2)] {
                 let mut pool = None;
-                let mut batch = EagerInputs(
-                    (0..count)
-                        .map(|i| (format!("bad-{i}.o"), bytes.as_slice()))
-                        .collect(),
-                );
+                let mut batch = EagerInputs((0..count).map(|i| (format!("bad-{i}.o"), bytes.as_slice())).collect());
                 let error = batch.parse(&opts, environment, &mut pool).err().unwrap();
                 assert!(format!("{error:#}").contains("bad-0.o"));
                 assert!(!format!("{error:#}").contains("bad-1.o"));
-                assert_eq!(
-                    pool.is_some(),
-                    threads > 1 && count > 1 && bytes.len() >= 256 * 1024
-                );
+                assert_eq!(pool.is_some(), threads > 1 && count > 1 && bytes.len() >= 256 * 1024);
                 if let Some(pool) = &pool {
                     assert_eq!(pool.current_num_threads(), threads);
                 }
@@ -840,15 +690,11 @@ mod tests {
     fn wasm_refinement_preserves_wider_input_pool_budgets() {
         let environment = bald_env::WorkerConfig::default();
         for inputs in [129, 256, 512] {
-            let opts = Options {
-                inputs: vec![(std::path::PathBuf::new(), false); inputs],
-                ..Options::default()
-            };
+            let opts = Options { inputs: vec![(std::path::PathBuf::new(), false); inputs], ..Options::default() };
             let bytes = 6 * 1024 * 1024;
-            let expected =
-                bald_pool::build_sized(environment, None, inputs, Some(bytes as u64), false, false)
-                    .unwrap()
-                    .current_num_threads();
+            let expected = bald_pool::build_sized(environment, None, inputs, Some(bytes as u64), false, false)
+                .unwrap()
+                .current_num_threads();
             let actual = ArchivePool::new(&opts, environment, bytes).unwrap();
             assert_eq!(actual.current_num_threads(), expected);
         }
@@ -858,25 +704,18 @@ mod tests {
     fn archive_pool_lifetime_and_worker_budget() {
         // Caller registration is thread-local and deliberately lasts until
         // thread exit. Isolate each one-shot invocation from the test runner.
-        for (threads, bytes) in [1, 2, 4, 8]
-            .into_iter()
-            .flat_map(|threads| [1024, 6 * 1024 * 1024].map(|bytes| (threads, bytes)))
+        for (threads, bytes) in
+            [1, 2, 4, 8].into_iter().flat_map(|threads| [1024, 6 * 1024 * 1024].map(|bytes| (threads, bytes)))
         {
             std::thread::spawn(move || {
-                let mut opts = Options {
-                    threads: Some(threads),
-                    ..Options::default()
-                };
+                let mut opts = Options { threads: Some(threads), ..Options::default() };
                 let environment = bald_env::WorkerConfig::default();
                 for _ in 0..3 {
                     let pool = ArchivePool::new(&opts, environment, bytes).unwrap();
                     assert!(matches!(pool, ArchivePool::Scoped(_)));
                     assert_eq!(pool.current_num_threads(), threads);
                     assert_eq!(rayon::current_thread_index(), None);
-                    assert_ne!(
-                        pool.install(|| std::thread::current().id()),
-                        std::thread::current().id()
-                    );
+                    assert_ne!(pool.install(|| std::thread::current().id()), std::thread::current().id());
                 }
                 assert_eq!(rayon::current_thread_index(), None);
                 opts.lto_adapter.process_lifetime = true;
@@ -895,14 +734,9 @@ mod tests {
             .join()
             .unwrap();
         }
-        for bytes in [
-            1024,
-            4 * 1024 * 1024 - 1,
-            4 * 1024 * 1024,
-            8 * 1024 * 1024 - 1,
-            8 * 1024 * 1024,
-            64 * 1024 * 1024,
-        ] {
+        for bytes in
+            [1024, 4 * 1024 * 1024 - 1, 4 * 1024 * 1024, 8 * 1024 * 1024 - 1, 8 * 1024 * 1024, 64 * 1024 * 1024]
+        {
             std::thread::spawn(move || {
                 let mut opts = Options::default();
                 let environment = bald_env::WorkerConfig::default();

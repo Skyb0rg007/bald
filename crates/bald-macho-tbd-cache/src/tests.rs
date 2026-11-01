@@ -7,18 +7,8 @@ fn row() -> MachoDylib {
         warnings: vec!["test warning".into()],
         dead_strippable: true,
         install_name: "/usr/lib/libouter.dylib".into(),
-        exports: [
-            b"_a".as_slice(),
-            b"_weak",
-            b"_tls",
-            b"_inner",
-            b"_inner_weak",
-        ]
-        .map(Vec::from)
-        .to_vec(),
-        weak_exports: [b"_weak".as_slice(), b"_inner_weak"]
-            .map(Vec::from)
-            .to_vec(),
+        exports: [b"_a".as_slice(), b"_weak", b"_tls", b"_inner", b"_inner_weak"].map(Vec::from).to_vec(),
+        weak_exports: [b"_weak".as_slice(), b"_inner_weak"].map(Vec::from).to_vec(),
         thread_local_exports: vec![b"_tls".to_vec()],
         reexported: vec!["/usr/lib/libmore.dylib".into()],
         compatibility_version: 0x10203,

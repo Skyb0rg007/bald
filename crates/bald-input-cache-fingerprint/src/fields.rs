@@ -8,9 +8,7 @@ pub fn independent(ranges: impl Iterator<Item = (u64, u64)> + Clone) -> bool {
         if start < end {
             let mut sorted: Vec<_> = ranges.collect();
             sorted.sort_unstable();
-            return sorted
-                .windows(2)
-                .all(|pair| pair[0].0 + pair[0].1 <= pair[1].0);
+            return sorted.windows(2).all(|pair| pair[0].0 + pair[0].1 <= pair[1].0);
         }
         end = start + width;
     }

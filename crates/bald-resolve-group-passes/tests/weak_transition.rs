@@ -26,16 +26,8 @@ fn transition(growing_only: bool) {
     let context = NameHashContext::default();
     let keys = context.keys();
     let symbols = [LazySym::StrongDef(b"hook")];
-    let metadata = [GsymMeta {
-        h: name_bytes_hash(b"hook"),
-        c: name_confirm(keys, b"hook"),
-        len: 4,
-        flags: 0,
-    }];
-    let files = [Input {
-        symbols: &symbols,
-        metadata: &metadata,
-    }];
+    let metadata = [GsymMeta { h: name_bytes_hash(b"hook"), c: name_confirm(keys, b"hook"), len: 4, flags: 0 }];
+    let files = [Input { symbols: &symbols, metadata: &metadata }];
     let lazy = build_lazy_table(keys, &files, &[(&metadata, 1)]);
     let entry = lazy.entry_by_name(keys, b"hook").unwrap();
     let first = Visit::default();
@@ -76,13 +68,7 @@ struct GroupInput<'a> {
 }
 impl<'a> ExtractionInput<'a> for GroupInput<'a> {
     fn extraction_view(&self) -> ExtractionView<'_, 'a> {
-        ExtractionView::Summary {
-            name: self.name,
-            data: &[],
-            syms: self.symbols,
-            meta: self.metadata,
-            lazy: self.lazy,
-        }
+        ExtractionView::Summary { name: self.name, data: &[], syms: self.symbols, meta: self.metadata, lazy: self.lazy }
     }
     fn rank(&self) -> u32 {
         2
@@ -97,10 +83,7 @@ fn dense_prepared_member_actions_preserve_the_transition() {
     let context = NameHashContext::default();
     let keys = context.keys();
     let names: Vec<_> = (0..20_000).map(|i| format!("unused_{i}")).collect();
-    let mut definitions: Vec<_> = names
-        .iter()
-        .map(|name| LazySym::StrongDef(name.as_bytes()))
-        .collect();
+    let mut definitions: Vec<_> = names.iter().map(|name| LazySym::StrongDef(name.as_bytes())).collect();
     definitions.push(LazySym::StrongDef(b"hook"));
     let meta = |name: &[u8]| GsymMeta {
         h: name_bytes_hash(name),
@@ -114,34 +97,11 @@ fn dense_prepared_member_actions_preserve_the_transition() {
     let weak = [LazySym::WeakUndef(b"hook")];
     let strong = [LazySym::StrongUndef(b"hook")];
     let files = [
-        GroupInput {
-            name: "main.o",
-            symbols: &weak,
-            metadata: &hook_meta,
-            lazy: false,
-        },
-        GroupInput {
-            name: "first.a(provider)",
-            symbols: &definitions,
-            metadata: &definitions_meta,
-            lazy: true,
-        },
-        GroupInput {
-            name: "second.a(referrer)",
-            symbols: &strong,
-            metadata: &hook_meta,
-            lazy: true,
-        },
+        GroupInput { name: "main.o", symbols: &weak, metadata: &hook_meta, lazy: false },
+        GroupInput { name: "first.a(provider)", symbols: &definitions, metadata: &definitions_meta, lazy: true },
+        GroupInput { name: "second.a(referrer)", symbols: &strong, metadata: &hook_meta, lazy: true },
     ];
-    let lazy = build_lazy_table(
-        keys,
-        &files,
-        &[
-            (&[], 0),
-            (&definitions_meta, definitions.len()),
-            (&hook_meta, 0),
-        ],
-    );
+    let lazy = build_lazy_table(keys, &files, &[(&[], 0), (&definitions_meta, definitions.len()), (&hook_meta, 0)]);
     assert!(lazy.is_partitioned());
     assert!(lazy.order().needs_group_tracking());
     let first = lazy.order().read(2);
@@ -152,13 +112,6 @@ fn dense_prepared_member_actions_preserve_the_transition() {
     assert!(tracker.allows(first));
     assert!(!tracker.allows(next));
     raise_definition_state(entry.state(&lazy), 3);
-    tracker.extracted(
-        &lazy,
-        (2, first),
-        &strong,
-        &hook_meta,
-        &[Some(entry)],
-        &|_| None,
-    );
+    tracker.extracted(&lazy, (2, first), &strong, &hook_meta, &[Some(entry)], &|_| None);
     assert!(tracker.allows(next));
 }

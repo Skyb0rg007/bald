@@ -74,10 +74,7 @@ struct Gain {
     kind: MergeType,
 }
 
-const NO_GAIN: Gain = Gain {
-    score: -1.0,
-    kind: MergeType::XY,
-};
+const NO_GAIN: Gain = Gain { score: -1.0, kind: MergeType::XY };
 
 struct ChainEdge {
     src: usize,
@@ -109,11 +106,7 @@ impl PartialOrd for Key {
 
 impl Ord for Key {
     fn cmp(&self, other: &Self) -> Ordering {
-        (-self.0)
-            .total_cmp(&-other.0)
-            .then(self.1.cmp(&other.1))
-            .then(self.2.cmp(&other.2))
-            .then(self.3.cmp(&other.3))
+        (-self.0).total_cmp(&-other.0).then(self.1.cmp(&other.1)).then(self.2.cmp(&other.2)).then(self.3.cmp(&other.3))
     }
 }
 
@@ -161,10 +154,7 @@ pub fn sort(sizes: &[u64], edges: &[Edge]) -> Vec<NodeId> {
     }
     let mut sort = CdSort::new(&node_sizes, &counts, &calls);
     sort.merge_chain_pairs();
-    sort.concat_chains()
-        .into_iter()
-        .map(|node| global[node])
-        .collect()
+    sort.concat_chains().into_iter().map(|node| global[node]).collect()
 }
 
 impl CdSort {
@@ -178,12 +168,7 @@ impl CdSort {
                 if counts[i] > 0 {
                     total_size = total_size.wrapping_add(size);
                 }
-                Node {
-                    size,
-                    count: counts[i],
-                    chain: i,
-                    address: Cell::new(0),
-                }
+                Node { size, count: counts[i], chain: i, address: Cell::new(0) }
             })
             .collect();
         let mut out_jumps: Vec<Vec<usize>> = vec![Vec::new(); nodes.len()];
@@ -192,12 +177,7 @@ impl CdSort {
         let mut jumps = Vec::with_capacity(calls.len());
         for &(source, target, count, offset) in calls {
             out_jumps[source].push(jumps.len());
-            jumps.push(Jump {
-                source,
-                target,
-                count,
-                offset,
-            });
+            jumps.push(Jump { source, target, count, offset });
             in_count[target] = in_count[target].wrapping_add(count);
             out_count[source] = out_count[source].wrapping_add(count);
             nodes[source].count = nodes[source].count.max(count);
@@ -208,13 +188,7 @@ impl CdSort {
             .enumerate()
             .map(|(i, node)| {
                 node.count = node.count.max(in_count[i]).max(out_count[i]);
-                Chain {
-                    id: i as u64,
-                    count: node.count as f64,
-                    size: node.size,
-                    nodes: vec![i],
-                    edges: Vec::new(),
-                }
+                Chain { id: i as u64, count: node.count as f64, size: node.size, nodes: vec![i], edges: Vec::new() }
             })
             .collect();
         let mut edges: Vec<ChainEdge> = Vec::with_capacity(jumps.len());
@@ -250,13 +224,7 @@ impl CdSort {
                 }
                 chains[pred].edges.push((succ, edges.len()));
                 chains[succ].edges.push((pred, edges.len()));
-                edges.push(ChainEdge {
-                    src: pred,
-                    dst: succ,
-                    jumps: vec![jump],
-                    gain: NO_GAIN,
-                    queued: None,
-                });
+                edges.push(ChainEdge { src: pred, dst: succ, jumps: vec![jump], gain: NO_GAIN, queued: None });
             }
             if indexed {
                 for &(succ, _) in &chains[pred].edges {
@@ -264,24 +232,12 @@ impl CdSort {
                 }
             }
         }
-        CdSort {
-            nodes,
-            jumps,
-            chains,
-            edges,
-            total_samples,
-            total_size,
-        }
+        CdSort { nodes, jumps, chains, edges, total_samples, total_size }
     }
 
     fn key(&self, edge: usize) -> Key {
         let e = &self.edges[edge];
-        Key(
-            e.gain.score,
-            self.chains[e.src].id,
-            self.chains[e.dst].id,
-            edge,
-        )
+        Key(e.gain.score, self.chains[e.src].id, self.chains[e.dst].id, edge)
     }
 
     fn enqueue(&mut self, queue: &mut BTreeSet<Key>, edge: usize) {
@@ -326,10 +282,7 @@ impl CdSort {
             for i in 0..self.chains[src].edges.len() {
                 let edge = self.chains[src].edges[i].1;
                 let e = &self.edges[edge];
-                if e.src == e.dst
-                    || self.chains[e.src].nodes.len() + self.chains[e.dst].nodes.len()
-                        > MAX_CHAIN_SIZE
-                {
+                if e.src == e.dst || self.chains[e.src].nodes.len() + self.chains[e.dst].nodes.len() > MAX_CHAIN_SIZE {
                     continue;
                 }
                 self.enqueue(&mut queue, edge);
@@ -345,9 +298,7 @@ impl CdSort {
             let new = self.merge_gain(src, dst, &e.jumps, kind);
             // On a tie, keep the functions' original order.
             if (gain.score - new.score).abs() < EPS {
-                if (kind == MergeType::XY && src.id < dst.id)
-                    || (kind == MergeType::YX && src.id > dst.id)
-                {
+                if (kind == MergeType::XY && src.id < dst.id) || (kind == MergeType::YX && src.id > dst.id) {
                     gain = new;
                 }
             } else if new.score > gain.score + EPS {
@@ -402,11 +353,7 @@ impl CdSort {
         let (mut current, mut new) = (0.0, 0.0);
         for &jump in jumps {
             let j = &self.jumps[jump];
-            new += score(
-                address(j.source).wrapping_add(j.offset),
-                address(j.target),
-                j.count,
-            );
+            new += score(address(j.source).wrapping_add(j.offset), address(j.target), j.count);
             current += score(0, self.total_size, j.count);
         }
         new - current
@@ -478,9 +425,7 @@ impl CdSort {
             })
             .collect();
         live.sort_by(|a, b| (-a.0).total_cmp(&-b.0).then(a.1.cmp(&b.1)));
-        live.iter()
-            .flat_map(|&(.., chain)| self.chains[chain].nodes.iter().copied())
-            .collect()
+        live.iter().flat_map(|&(.., chain)| self.chains[chain].nodes.iter().copied()).collect()
     }
 }
 
@@ -509,21 +454,10 @@ mod tests {
     #[test]
     fn matches_lld() {
         let sizes = [16, 300, 64, 1000, 4, 100, 5000, 1];
-        let edges = graph(&[
-            (7, 7, 1000),
-            (3, 6, 100),
-            (1, 2, 5),
-            (2, 1, 7),
-            (4, 5, 1000),
-            (5, 0, 900),
-            (0, 3, 10),
-            (6, 6, 3),
-        ]);
+        let edges =
+            graph(&[(7, 7, 1000), (3, 6, 100), (1, 2, 5), (2, 1, 7), (4, 5, 1000), (5, 0, 900), (0, 3, 10), (6, 6, 3)]);
         assert_eq!(indices(sort(&sizes, &edges)), [4, 5, 0, 3, 6, 2, 1, 7]);
-        assert_eq!(
-            indices(crate::sort(&sizes, &edges)),
-            [7, 4, 5, 0, 1, 2, 3, 6]
-        );
+        assert_eq!(indices(crate::sort(&sizes, &edges)), [7, 4, 5, 0, 1, 2, 3, 6]);
     }
 
     #[test]
@@ -540,27 +474,17 @@ mod construction_bench {
     #[test]
     #[ignore = "component performance diagnostic"]
     fn measure() {
-        for (case, n, repeats, iterations) in [
-            ("fan", 4096, 1, 20),
-            ("duplicates", 512, 32, 20),
-            ("chain", 4096, 1, 50),
-            ("tiny", 16, 1, 2000),
-        ] {
+        for (case, n, repeats, iterations) in
+            [("fan", 4096, 1, 20), ("duplicates", 512, 32, 20), ("chain", 4096, 1, 50), ("tiny", 16, 1, 2000)]
+        {
             let sizes = vec![64; n];
             let counts = vec![100; n];
             let calls: Vec<_> = (1..n)
-                .flat_map(|to| {
-                    (0..repeats)
-                        .map(move |_| (if case == "chain" { to - 1 } else { 0 }, to, 100, 32))
-                })
+                .flat_map(|to| (0..repeats).map(move |_| (if case == "chain" { to - 1 } else { 0 }, to, 100, 32)))
                 .collect();
             let start = Instant::now();
             for _ in 0..iterations {
-                black_box(CdSort::new(
-                    black_box(&sizes),
-                    black_box(&counts),
-                    black_box(&calls),
-                ));
+                black_box(CdSort::new(black_box(&sizes), black_box(&counts), black_box(&calls)));
             }
             println!(
                 "BENCH {{\"case\":\"{case}\",\"iterations\":{iterations},\"nodes\":{n},\"calls\":{},\"ns\":{}}}",

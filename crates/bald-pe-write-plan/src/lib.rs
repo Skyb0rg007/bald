@@ -1,8 +1,6 @@
 //! Shared PE32/PE32+ writer options, layouts, symbol roots and import plans.
 
-use bald_error::implementation::{
-    integer_context as int_context, integer_context_message as int_context_message,
-};
+use bald_error::implementation::{integer_context as int_context, integer_context_message as int_context_message};
 use bald_pe_guid::{GuidHash, GuidImports};
 use bstr::BString;
 
@@ -15,9 +13,7 @@ use bald_pe_write_types::{ExportSymbol, OutputSectionId};
 use anyhow::{Context, Result, bail};
 use bald_coff::CoffObject;
 use bald_coff_archive::{IMPORT_NAME_ORDINAL, IMPORT_TYPE_CODE, ShortImport};
-use bald_coff_types::{
-    IMAGE_FILE_MACHINE_AMD64, IMAGE_FILE_MACHINE_ARM64, IMAGE_SCN_CNT_UNINITIALIZED_DATA,
-};
+use bald_coff_types::{IMAGE_FILE_MACHINE_AMD64, IMAGE_FILE_MACHINE_ARM64, IMAGE_SCN_CNT_UNINITIALIZED_DATA};
 use rayon::prelude::*;
 use rustc_hash::{FxHashMap, FxHashSet};
 
@@ -40,23 +36,15 @@ pub fn validate_options<'a>(
     opts: ValidationOptions,
 ) -> Result<(u64, u64, bool, u64)> {
     let total_sections = objects.iter().try_fold(0usize, |total, object| {
-        u32::try_from(object.sections.len())
-            .map_err(|e| int_context(e, "PE object section count exceeds u32"))?;
-        total
-            .checked_add(object.sections.len())
-            .context("aggregate PE section count overflows usize")
+        u32::try_from(object.sections.len()).map_err(|e| int_context(e, "PE object section count exceeds u32"))?;
+        total.checked_add(object.sections.len()).context("aggregate PE section count overflows usize")
     })?;
     validate_id_capacities(objects.len(), total_sections)?;
     if !matches!(
         opts.machine,
-        IMAGE_FILE_MACHINE_AMD64
-            | IMAGE_FILE_MACHINE_ARM64
-            | bald_coff_types::IMAGE_FILE_MACHINE_I386
+        IMAGE_FILE_MACHINE_AMD64 | IMAGE_FILE_MACHINE_ARM64 | bald_coff_types::IMAGE_FILE_MACHINE_I386
     ) {
-        return Err(bald_error::unsupported(format!(
-            "unsupported PE machine {:#06x}",
-            opts.machine
-        )));
+        return Err(bald_error::unsupported(format!("unsupported PE machine {:#06x}", opts.machine)));
     }
     if opts.machine == bald_coff_types::IMAGE_FILE_MACHINE_I386 {
         for (name, value) in [
@@ -66,9 +54,7 @@ pub fn validate_options<'a>(
             ("/HEAP commit", opts.heap_commit),
         ] {
             if value > u64::from(u32::MAX) {
-                return Err(bald_error::invalid_invocation(format!(
-                    "{name} {value:#x} does not fit a 32-bit image"
-                )));
+                return Err(bald_error::invalid_invocation(format!("{name} {value:#x} does not fit a 32-bit image")));
             }
         }
     }
@@ -115,11 +101,8 @@ fn validate_id_capacities(objects: usize, input_sections: usize) -> Result<()> {
     // Preparation can add at most the ctor/dtor/common sections plus five
     // import/export/debug/thunk sections. Reserve all eight up front so every
     // subsequent ID construction is a branch-free cast.
-    let output_section_bound = input_sections
-        .checked_add(8)
-        .context("PE output-section bound overflows usize")?;
-    u32::try_from(output_section_bound)
-        .map_err(|e| int_context(e, "PE output-section count exceeds u32"))?;
+    let output_section_bound = input_sections.checked_add(8).context("PE output-section bound overflows usize")?;
+    u32::try_from(output_section_bound).map_err(|e| int_context(e, "PE output-section count exceeds u32"))?;
     Ok(())
 }
 
@@ -515,10 +498,7 @@ impl Default for PeOptions {
 /// Deterministic identity shared by the PE CodeView record and PDB stream 1,
 /// and the per-object digests it mixes, which an incremental snapshot records
 /// too.
-pub fn codeview_guid_and_digests(
-    objects: &[CoffObject],
-    imports: &[ShortImport],
-) -> ([u8; 16], Vec<[u8; 16]>) {
+pub fn codeview_guid_and_digests(objects: &[CoffObject], imports: &[ShortImport]) -> ([u8; 16], Vec<[u8; 16]>) {
     // Objects dominate the work and are independent. Hashing each one's
     // semantic content separately lets the linker use its worker pool without
     // making the final identity depend on scheduling: `collect` retains input
@@ -555,10 +535,7 @@ pub fn coff_content_digest(object: &CoffObject<'_>) -> [u8; 16] {
 pub fn coff_bytes_digest(data: &[u8]) -> Option<[u8; 16]> {
     if bald_coff_archive::is_bigobj(data) {
         let header_identity = u64::from_le_bytes(data.get(..8)?.try_into().ok()?);
-        return Some(
-            twox_hash::XxHash3_128::oneshot_with_seed(header_identity, data.get(12..)?)
-                .to_le_bytes(),
-        );
+        return Some(twox_hash::XxHash3_128::oneshot_with_seed(header_identity, data.get(12..)?).to_le_bytes());
     }
     // Hash the file's representation directly (past a complete 20-byte file
     // header) instead of revisiting every parsed section and symbol. Besides
@@ -600,20 +577,13 @@ mod guid_hash_tests {
         let mut bytes = vec![0; 56];
         bytes[..8].copy_from_slice(&[0, 0, 255, 255, 2, 0, 0x64, 0x86]);
         bytes[12..28].copy_from_slice(&[
-            0xc7, 0xa1, 0xba, 0xd1, 0xee, 0xba, 0xa9, 0x4b, 0xaf, 0x20, 0xfa, 0xf6, 0x6a, 0xa4,
-            0xdc, 0xb8,
+            0xc7, 0xa1, 0xba, 0xd1, 0xee, 0xba, 0xa9, 0x4b, 0xaf, 0x20, 0xfa, 0xf6, 0x6a, 0xa4, 0xdc, 0xb8,
         ]);
         let initial = coff_content_digest(&CoffObject::parse("big", &bytes).unwrap());
         bytes[8..12].copy_from_slice(&123u32.to_le_bytes());
-        assert_eq!(
-            initial,
-            coff_content_digest(&CoffObject::parse("big", &bytes).unwrap())
-        );
+        assert_eq!(initial, coff_content_digest(&CoffObject::parse("big", &bytes).unwrap()));
         bytes[6..8].copy_from_slice(&IMAGE_FILE_MACHINE_ARM64.to_le_bytes());
-        assert_ne!(
-            initial,
-            coff_content_digest(&CoffObject::parse("big", &bytes).unwrap())
-        );
+        assert_ne!(initial, coff_content_digest(&CoffObject::parse("big", &bytes).unwrap()));
     }
 
     #[test]
@@ -701,10 +671,7 @@ pub fn select_import(name: &[u8], selection: &mut ImportSelection<'_>) -> bool {
             // A bare code reference (no __imp_ prefix) needs a thunk. A forced
             // data import has no relocation to resolve, but still keeps its
             // IAT entry and import descriptor live.
-            if !slot
-                && import.import_type == IMPORT_TYPE_CODE
-                && !selection.thunk_seen.contains(base)
-            {
+            if !slot && import.import_type == IMPORT_TYPE_CODE && !selection.thunk_seen.contains(base) {
                 selection.thunk_seen.insert(BString::from(base));
                 selection.thunk_symbols.push(BString::from(base));
             }
@@ -742,11 +709,7 @@ pub struct OutSec {
 }
 impl OutSec {
     pub fn raw_size(&self) -> u64 {
-        if self.has_raw {
-            self.initialized_size.unwrap_or(self.size)
-        } else {
-            0
-        }
+        if self.has_raw { self.initialized_size.unwrap_or(self.size) } else { 0 }
     }
 }
 
@@ -839,19 +802,11 @@ impl Def {
 
     pub fn from_input(rva: u64, out: OutputSectionId, object: usize, symbol: usize) -> Self {
         debug_assert!(object < u32::MAX as usize && symbol < u32::MAX as usize);
-        Self {
-            rva,
-            out,
-            source: ((object as u64) << 32) | symbol as u64,
-        }
+        Self { rva, out, source: ((object as u64) << 32) | symbol as u64 }
     }
 
     pub fn synthetic(rva: u64, out: OutputSectionId) -> Self {
-        Self {
-            rva,
-            out,
-            source: Self::NO_SOURCE,
-        }
+        Self { rva, out, source: Self::NO_SOURCE }
     }
 
     pub fn is_source(self, object: usize, symbol: usize) -> bool {
@@ -860,8 +815,7 @@ impl Def {
 
     /// The defining input's (object, symbol-table index).
     pub fn source(self) -> Option<(usize, usize)> {
-        (self.source != Self::NO_SOURCE)
-            .then_some(((self.source >> 32) as usize, self.source as u32 as usize))
+        (self.source != Self::NO_SOURCE).then_some(((self.source >> 32) as usize, self.source as u32 as usize))
     }
 
     pub fn source_object(self) -> Option<usize> {
@@ -887,9 +841,7 @@ pub fn section_at_rva(sections: &[OutSec], numbers: &[u16], rva: u64) -> Option<
         .iter()
         .zip(numbers)
         .enumerate()
-        .filter(|(_, (section, number))| {
-            **number != 0 && section.rva <= rva && rva - section.rva < section.size
-        })
+        .filter(|(_, (section, number))| **number != 0 && section.rva <= rva && rva - section.rva < section.size)
         .min_by_key(|(_, (section, _))| section.rva)
         .map(|(index, _)| OutputSectionId::from_usize_unchecked(index))
 }
@@ -900,12 +852,7 @@ pub fn incremental_slot(object: &CoffObject<'_>, index: usize) -> u64 {
     let name = object.section_name_at(index);
     let eligible = [b".text".as_slice(), b".data", b".rdata", b".xdata"]
         .iter()
-        .any(|prefix| {
-            name == *prefix
-                || name
-                    .strip_prefix(*prefix)
-                    .is_some_and(|tail| tail.starts_with(b"$"))
-        });
+        .any(|prefix| name == *prefix || name.strip_prefix(*prefix).is_some_and(|tail| tail.starts_with(b"$")));
     if eligible && section.characteristics & IMAGE_SCN_CNT_UNINITIALIZED_DATA == 0 {
         bald_input_types::incremental_slot_of(section.size_of_raw_data as u64)
     } else if section.characteristics & IMAGE_SCN_CNT_UNINITIALIZED_DATA != 0 {
@@ -915,18 +862,11 @@ pub fn incremental_slot(object: &CoffObject<'_>, index: usize) -> u64 {
     }
 }
 
-pub fn output_range(
-    file_len: usize,
-    offset: u64,
-    width: usize,
-    field: &str,
-) -> Result<std::ops::Range<usize>> {
+pub fn output_range(file_len: usize, offset: u64, width: usize, field: &str) -> Result<std::ops::Range<usize>> {
     let start = usize::try_from(offset).map_err(|conversion_error| {
         int_context_message(conversion_error, format!("PE {field} offset exceeds usize"))
     })?;
-    let end = start
-        .checked_add(width)
-        .with_context(|| format!("PE {field} range overflows usize"))?;
+    let end = start.checked_add(width).with_context(|| format!("PE {field} range overflows usize"))?;
     if end > file_len {
         anyhow::bail!("PE {field} range {start:#x}..{end:#x} exceeds the {file_len:#x}-byte image");
     }
@@ -934,8 +874,7 @@ pub fn output_range(
 }
 
 pub fn aligned_size(value: u64, alignment: u64) -> Result<u64> {
-    bald_arithmetic::checked_align_up(value, alignment)
-        .context("PE section size overflows while aligning")
+    bald_arithmetic::checked_align_up(value, alignment).context("PE section size overflows while aligning")
 }
 
 /// Caller-owned destination for an immutable, completed PE image.

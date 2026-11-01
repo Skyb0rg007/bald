@@ -2,8 +2,8 @@ use anyhow::{Context, Result};
 use bald_elf_abi::Sym;
 use bald_elf_ppc64::plt_notoc_shift;
 use bald_elf_types::{
-    Arch, SHF_ALLOC, SHF_TLS, SHN_ABS, SHN_LORESERVE, SHN_UNDEF, STB_GLOBAL, STB_LOCAL, STB_WEAK,
-    STT_FUNC, STT_GNU_IFUNC, STT_NOTYPE, STT_OBJECT, STT_TLS, plain_binding,
+    Arch, SHF_ALLOC, SHF_TLS, SHN_ABS, SHN_LORESERVE, SHN_UNDEF, STB_GLOBAL, STB_LOCAL, STB_WEAK, STT_FUNC,
+    STT_GNU_IFUNC, STT_NOTYPE, STT_OBJECT, STT_TLS, plain_binding,
 };
 use bald_folded_sections::FoldedSections;
 use bald_got_types::GotTarget;
@@ -35,8 +35,7 @@ pub struct FastGlobalOut<'link> {
     pub symbol: Sym,
     pub name: &'link [u8],
 }
-const _: [(); std::mem::size_of::<(Sym, &'static [u8])>()] =
-    [(); std::mem::size_of::<FastGlobalOut<'static>>()];
+const _: [(); std::mem::size_of::<(Sym, &'static [u8])>()] = [(); std::mem::size_of::<FastGlobalOut<'static>>()];
 pub enum GlobalRecords<'link> {
     General(Vec<Option<GlobalOut<'link>>>),
     Fast(Vec<Option<FastGlobalOut<'link>>>),
@@ -146,20 +145,15 @@ impl<'a, 'link> GlobalResolveContext<'a, 'link> {
                 Definition::LinkerDefined => continue,
                 Definition::Common { .. } | Definition::DiscardedCommon { .. } => STT_OBJECT,
                 Definition::Dynamic { sym_type, .. } => sym_type,
-                Definition::Section(r) => {
-                    self.files[r.file.index()].symbols[r.sym.index()].sym_type()
-                }
-                Definition::Absolute { .. } | Definition::WeakUndef | Definition::DeferredUndef => {
-                    STT_NOTYPE
-                }
+                Definition::Section(r) => self.files[r.file.index()].symbols[r.sym.index()].sym_type(),
+                Definition::Absolute { .. } | Definition::WeakUndef | Definition::DeferredUndef => STT_NOTYPE,
             };
             let mut copy = Global { ..*global };
             self.resolve_general(index.index(), &mut copy)?;
             let dynamic = self.layout.synthetic.dyn_info.as_ref();
             if !self.lld
                 && matches!(global.def, Definition::Dynamic { .. })
-                && let Some(address) =
-                    dynamic.and_then(|d| d.plt_addr(&self.layout.sections.outsecs, index))
+                && let Some(address) = dynamic.and_then(|d| d.plt_addr(&self.layout.sections.outsecs, index))
             {
                 copy.value = SymbolValue::resolved(address);
             }
@@ -173,18 +167,10 @@ impl<'a, 'link> GlobalResolveContext<'a, 'link> {
             if let Definition::Dynamic { weak, source, .. } = global.def
                 && !self.layout.synthetic.dyn_info.as_ref().is_some_and(|d| {
                     (bulk.unwrap_or(&d.metadata.copies).iter()).any(|c| c.global == index)
-                        || d.link_storage(
-                            index,
-                            weak && (self.lld || source.dso().is_none()),
-                            |_| None,
-                        )
-                        .is_some()
+                        || d.link_storage(index, weak && (self.lld || source.dso().is_none()), |_| None).is_some()
                 })
             {
-                anyhow::bail!(
-                    "--defsym target `{}` has no link-time address",
-                    String::from_utf8_lossy(target)
-                );
+                anyhow::bail!("--defsym target `{}` has no link-time address", String::from_utf8_lossy(target));
             }
             (self.alias_targets).insert(target, (copy.value.resolved_value(), sym_type));
         }
@@ -225,9 +211,19 @@ impl<'a, 'link> GlobalResolveContext<'a, 'link> {
         if let Some(&(value, _)) = self.alias_targets.get(name) {
             return Ok(value);
         }
-        if let Some(value) = self.prep.insert_bounds.as_ref().and_then(|bounds| bounds.value(name)) { return Ok(value); }
+        if let Some(value) = self.prep.insert_bounds.as_ref().and_then(|bounds| bounds.value(name)) {
+            return Ok(value);
+        }
         if let Some((section, end)) = bald_elf_reserved_symbols::gnu_bound(name) {
-            let value = match self.init_array_bounds(section) { (start, stop) => if end { stop } else { start } };
+            let value = match self.init_array_bounds(section) {
+                (start, stop) => {
+                    if end {
+                        stop
+                    } else {
+                        start
+                    }
+                }
+            };
             return Ok(if end && section == b".bss" {
                 value.next_multiple_of(self.prep.arch.word_size())
             } else {
@@ -236,27 +232,18 @@ impl<'a, 'link> GlobalResolveContext<'a, 'link> {
         }
         Ok(match name {
             b"__ehdr_start" => self.headers.address.unwrap_or(0),
-            b"__executable_start" | b"__dso_handle" if self.lld => {
-                self.headers.address.unwrap_or(0)
-            }
+            b"__executable_start" | b"__dso_handle" if self.lld => self.headers.address.unwrap_or(0),
             b"__executable_start" | b"__dso_handle" => self.layout.image.base,
-            b"__GNU_EH_FRAME_HDR" => self
-                .layout
-                .synthetic
-                .eh_hdr_sec
-                .map_or(0, |section| self.layout.sections.outsecs[section].addr),
+            b"__GNU_EH_FRAME_HDR" => {
+                self.layout.synthetic.eh_hdr_sec.map_or(0, |section| self.layout.sections.outsecs[section].addr)
+            }
             b"_edata" | b"edata" => self.prep.file_backed_end,
             b"etext" | b"_etext" | b"__etext" => self.prep.exec_end,
-            b"__bss_start" if self.lld => {
-                self.bounds(self.prep.bss_section(&self.symbols.by_name), false)
-                    .0
-            }
+            b"__bss_start" if self.lld => self.bounds(self.prep.bss_section(&self.symbols.by_name), false).0,
             b"__bss_start" => self.prep.bss_start,
-            b"_end" | b"end" => bald_layout_symbol_range::end_value(
-                self.prep.image_end,
-                self.prep.arch.word_size(),
-                self.prep.gnu_end,
-            ),
+            b"_end" | b"end" => {
+                bald_layout_symbol_range::end_value(self.prep.image_end, self.prep.arch.word_size(), self.prep.gnu_end)
+            }
             b"_GLOBAL_OFFSET_TABLE_" => self.layout.synthetic.got_base,
             b"_TLS_MODULE_BASE_" => self.prep.tls_vaddr,
             b"__global_pointer$" => self.prep.gp_anchor,
@@ -274,35 +261,18 @@ impl<'a, 'link> GlobalResolveContext<'a, 'link> {
             b"__preinit_array_end" => self.init_array_bounds(b".preinit_array").1,
             b"__exidx_start" => self.bounds(b".ARM.exidx", false).0,
             b"__exidx_end" => self.bounds(b".ARM.exidx", false).1,
-            b"__rela_iplt_start" if !self.lld && self.prep.arch.is_arm() => {
-                self.symbols.rela_iplt_bounds.1
-            }
+            b"__rela_iplt_start" if !self.lld && self.prep.arch.is_arm() => self.symbols.rela_iplt_bounds.1,
             b"__rela_iplt_start" | b"__rel_iplt_start" => self.symbols.rela_iplt_bounds.0,
             b"__rela_iplt_end" | b"__rel_iplt_end" => self.symbols.rela_iplt_bounds.1,
             name if name.starts_with(b"__start_") => {
-                self.bounds(
-                    start_stop_section_name(self.start_stop_renamed, &name[b"__start_".len()..]),
-                    false,
-                )
-                .0
+                self.bounds(start_stop_section_name(self.start_stop_renamed, &name[b"__start_".len()..]), false).0
             }
             name if name.starts_with(b"__stop_") => {
-                self.bounds(
-                    start_stop_section_name(self.start_stop_renamed, &name[b"__stop_".len()..]),
-                    false,
-                )
-                .1
+                self.bounds(start_stop_section_name(self.start_stop_renamed, &name[b"__stop_".len()..]), false).1
             }
-            name if name.starts_with(b"__phys_start_") => {
-                self.bounds(&name[b"__phys_start_".len()..], true).0
-            }
-            name if name.starts_with(b"__phys_stop_") => {
-                self.bounds(&name[b"__phys_stop_".len()..], true).1
-            }
-            _ => anyhow::bail!(
-                "undefined or cyclic linker alias `{}`",
-                String::from_utf8_lossy(name)
-            ),
+            name if name.starts_with(b"__phys_start_") => self.bounds(&name[b"__phys_start_".len()..], true).0,
+            name if name.starts_with(b"__phys_stop_") => self.bounds(&name[b"__phys_stop_".len()..], true).1,
+            _ => anyhow::bail!("undefined or cyclic linker alias `{}`", String::from_utf8_lossy(name)),
         })
     }
     fn bounds(&self, name: &[u8], load: bool) -> (u64, u64) {
@@ -323,8 +293,7 @@ impl<'a, 'link> GlobalResolveContext<'a, 'link> {
         match self.symbols.by_name.get(name) {
             Some(_) => self.bounds(name, false),
             None if self.gnu_arrays => {
-                let value =
-                    array_fallback(name, &self.layout.sections.outsecs, self.prep.image_end);
+                let value = array_fallback(name, &self.layout.sections.outsecs, self.prep.image_end);
                 (value, value)
             }
             None => (self.layout.image.base, self.layout.image.base),
@@ -355,11 +324,18 @@ impl<'a, 'link> GlobalResolveContext<'a, 'link> {
     }
     fn script_symbol_shndx(&self, name: &[u8], value: u64) -> (u16, u32) {
         let by_value = || {
-            self.prep.empty_bound_section(name, value)
+            self.prep
+                .empty_bound_section(name, value)
                 .filter(|_| !self.symbols.script_syms.contains_key(name))
-                .or_else(|| self.section_of_value(bald_layout_symbol_range::lookup_address(
-                    name, value, self.prep.image_end, self.prep.arch.word_size(), self.prep.gnu_end,
-                )))
+                .or_else(|| {
+                    self.section_of_value(bald_layout_symbol_range::lookup_address(
+                        name,
+                        value,
+                        self.prep.image_end,
+                        self.prep.arch.word_size(),
+                        self.prep.gnu_end,
+                    ))
+                })
                 .map_or((SHN_ABS, 0), symbol_section)
         };
         match self.symbols.script_sym_sections.get(name) {
@@ -404,19 +380,15 @@ impl<'a, 'link> GlobalResolveContext<'a, 'link> {
         match stage {
             PrefetchStage::Object | PrefetchStage::Symbol => prefetch_read(symbol),
             PrefetchStage::Placement => {
-                if let Some(placement) = self.layout.sections.placements[reference.file.index()]
-                    .get(usize::from(symbol.st_shndx))
+                if let Some(placement) =
+                    self.layout.sections.placements[reference.file.index()].get(usize::from(symbol.st_shndx))
                 {
                     prefetch_read(placement);
                 }
             }
         }
     }
-    pub fn resolve_general(
-        &self,
-        global_index: usize,
-        global: &mut Global<'link>,
-    ) -> Result<Option<GlobalOut<'link>>> {
+    pub fn resolve_general(&self, global_index: usize, global: &mut Global<'link>) -> Result<Option<GlobalOut<'link>>> {
         let outsecs = &self.layout.sections.outsecs;
         let placements = &self.layout.sections.placements;
         let merge = &self.layout.sections.merge;
@@ -425,13 +397,9 @@ impl<'a, 'link> GlobalResolveContext<'a, 'link> {
             Definition::Section(reference) => {
                 let object = &self.files[reference.file.index()];
                 let symbol = &object.symbols[reference.sym.index()];
-                let placed = object
-                    .sym_real_section(reference.sym.index())
-                    .and_then(|index| {
-                        placements[reference.file.index()]
-                            .get(index.index())
-                            .map(|placement| (index, placement))
-                    });
+                let placed = object.sym_real_section(reference.sym.index()).and_then(|index| {
+                    placements[reference.file.index()].get(index.index()).map(|placement| (index, placement))
+                });
                 self.prep.note_merge_section(symbol, placed.map(|(_, p)| p));
                 if placed.is_some_and(|(_, placement)| {
                     placement.out_sec == DROPPED
@@ -445,20 +413,12 @@ impl<'a, 'link> GlobalResolveContext<'a, 'link> {
                     && placement.out_sec == EH_FRAME_SEC
                 {
                     self.layout
-                        .eh_frame_label(
-                            InputSectionId::new(reference.file, section),
-                            symbol.st_value,
-                        )
+                        .eh_frame_label(InputSectionId::new(reference.file, section), symbol.st_value)
                         .context("unwind symbol has no output section")?
                 } else {
-                    section_sym_value(object, reference, placed, outsecs, merge, self.deletions)
-                        .with_context(|| {
-                            format!(
-                                "resolving symbol {} in {}",
-                                String::from_utf8_lossy(global.name),
-                                object.name
-                            )
-                        })?
+                    section_sym_value(object, reference, placed, outsecs, merge, self.deletions).with_context(|| {
+                        format!("resolving symbol {} in {}", String::from_utf8_lossy(global.name), object.name)
+                    })?
                 };
                 let ifunc_target = GotTarget::global(GlobalId::from_usize_unchecked(global_index));
                 let canonical_ifunc = self.prep.canonical_ifunc(symbol, iplt, ifunc_target);
@@ -476,8 +436,7 @@ impl<'a, 'link> GlobalResolveContext<'a, 'link> {
                     None
                 } else {
                     let (shndx, index) = if canonical_ifunc {
-                        self.prep
-                            .ifunc_section(self.layout.synthetic.ifunc_sections)?
+                        self.prep.ifunc_section(self.layout.synthetic.ifunc_sections)?
                     } else if symbol.is_abs() {
                         (SHN_ABS, 0)
                     } else {
@@ -491,12 +450,8 @@ impl<'a, 'link> GlobalResolveContext<'a, 'link> {
                             let fragment = &merge[placement.merge_map().index()];
                             self.prep.sec_shndx[fragment.outsec.index()]
                         } else if placement.out_sec == EH_FRAME_SEC {
-                            self.prep.sec_shndx[self
-                                .layout
-                                .synthetic
-                                .eh_sec
-                                .context("unwind symbol has no output section")?
-                                .index()]
+                            self.prep.sec_shndx
+                                [self.layout.synthetic.eh_sec.context("unwind symbol has no output section")?.index()]
                         } else {
                             self.prep.sec_shndx[placement.out_sec.output_index()]
                         })
@@ -538,36 +493,24 @@ impl<'a, 'link> GlobalResolveContext<'a, 'link> {
                     } else {
                         self.prep.common_shndx.1
                     },
-                    st_info: (STB_GLOBAL << 4)
-                        | if global.tls & TLS_COMMON != 0 {
-                            STT_TLS
-                        } else {
-                            STT_OBJECT
-                        },
+                    st_info: (STB_GLOBAL << 4) | if global.tls & TLS_COMMON != 0 { STT_TLS } else { STT_OBJECT },
                     st_other: global.visibility() | (u8::from(global.variant_cc) << 7),
                     st_shndx: if global.tls & TLS_COMMON != 0 {
                         self.prep.tls_common_shndx.0
                     } else {
                         self.prep.common_shndx.0
                     },
-                    st_value: global.value.resolved_value().wrapping_sub(
-                        if global.tls & TLS_COMMON != 0 {
-                            self.prep.tls_vaddr
-                        } else {
-                            0
-                        },
-                    ),
+                    st_value: global.value.resolved_value().wrapping_sub(if global.tls & TLS_COMMON != 0 {
+                        self.prep.tls_vaddr
+                    } else {
+                        0
+                    }),
                     st_size: size,
                 },
                 name: global.name,
                 origin: None,
             }),
-            Definition::Absolute {
-                value,
-                size,
-                sym_type,
-                ..
-            } => {
+            Definition::Absolute { value, size, sym_type, .. } => {
                 global.value = SymbolValue::resolved(value);
                 self.prep.emit_symtab.then_some(GlobalOut {
                     symbol: Sym {
@@ -591,31 +534,20 @@ impl<'a, 'link> GlobalResolveContext<'a, 'link> {
                     global.value = SymbolValue::ZERO;
                     return Ok(None);
                 }
-                if global.name == b"_DYNAMIC"
-                    && self.prep.arch.is_aarch64()
-                    && self.layout.synthetic.dyn_info.is_some()
+                if global.name == b"_DYNAMIC" && self.prep.arch.is_aarch64() && self.layout.synthetic.dyn_info.is_some()
                 {
                     global.def = Definition::LinkerDefined;
                     return self.resolve_general(global_index, global);
                 }
                 global.value = SymbolValue::ZERO;
-                if (!self.lld
-                    && global.strong_ref.is_some()
-                    && self.relocation_needed.get(global_index) != Some(&true))
+                if (!self.lld && global.strong_ref.is_some() && self.relocation_needed.get(global_index) != Some(&true))
                     || self.unused_discarded_copy(global_index, global)
                 {
                     return Ok(None);
                 }
-                let binding = if self.lld {
-                    global.unresolved_binding()
-                } else {
-                    STB_WEAK
-                };
-                let symbol_type = if global.lost_copy == LostCopy::None {
-                    STT_NOTYPE
-                } else {
-                    global.unresolved_type()
-                };
+                let binding = if self.lld { global.unresolved_binding() } else { STB_WEAK };
+                let symbol_type =
+                    if global.lost_copy == LostCopy::None { STT_NOTYPE } else { global.unresolved_type() };
                 self.prep.emit_symtab.then_some(GlobalOut {
                     symbol: Sym {
                         st_name: 0,
@@ -647,56 +579,38 @@ impl<'a, 'link> GlobalResolveContext<'a, 'link> {
                     origin: None,
                 })
             }
-            Definition::Dynamic {
-                sym_type,
-                size,
-                mut weak,
-                source,
-            } => {
+            Definition::Dynamic { sym_type, size, mut weak, source } => {
                 if source.dso().is_none() && self.unused_discarded_copy(global_index, global) {
                     global.value = SymbolValue::ZERO;
                     return Ok(None);
                 }
                 global.value = SymbolValue::ZERO;
-                let (mut copied, mut canonical, mut sym_type, mut size) =
-                    (false, false, sym_type, size);
+                let (mut copied, mut canonical, mut sym_type, mut size) = (false, false, sym_type, size);
                 let mut listed = true;
                 if let Some(dynamic) = &self.layout.synthetic.dyn_info {
                     let global_id = GlobalId::from_usize_unchecked(global_index);
-                    listed = (!self.lld
-                        && self.shared
-                        && global.strong_ref == Some(StrongReference::Forced))
+                    listed = (!self.lld && self.shared && global.strong_ref == Some(StrongReference::Forced))
                         || dynamic.metadata.dynsym_map.get(global_id).is_some()
                         || self.relocation_needed.get(global_index).copied() == Some(true);
                     // Keep relocation values independent of the zero value
                     // published for noncanonical imports in .dynsym.
                     if let Some(address) = dynamic.plt_addr(outsecs, global_id) {
-                        canonical = !dynamic.metadata.shared
-                            && dynamic.metadata.canonical_plts.contains(&global_id);
+                        canonical = !dynamic.metadata.shared && dynamic.metadata.canonical_plts.contains(&global_id);
                         if canonical
                             || (!self.lld
                                 && !dynamic.metadata.shared
                                 && (dynamic.metadata.arch == Arch::X86_64
-                                    || (dynamic.metadata.arch == Arch::X86
-                                        || dynamic.metadata.arch.is_aarch64())
-                                        && dynamic.layout.dt_flags_1 & bald_elf_types::DF_1_PIE
-                                            == 0))
+                                    || (dynamic.metadata.arch == Arch::X86 || dynamic.metadata.arch.is_aarch64())
+                                        && dynamic.layout.dt_flags_1 & bald_elf_types::DF_1_PIE == 0))
                         {
-                            let address = if canonical
-                                && matches!(dynamic.metadata.arch, Arch::Ppc64 | Arch::Ppc64Be)
-                            {
+                            let address = if canonical && matches!(dynamic.metadata.arch, Arch::Ppc64 | Arch::Ppc64Be) {
                                 address + plt_notoc_shift(dynamic.metadata.plt_syms.len() as u64)
                             } else {
                                 address
                             };
                             global.value = SymbolValue::resolved(address);
                         }
-                    } else if let Some(copy) = dynamic
-                        .metadata
-                        .copies
-                        .iter()
-                        .find(|copy| copy.global == global_id)
-                    {
+                    } else if let Some(copy) = dynamic.metadata.copies.iter().find(|copy| copy.global == global_id) {
                         global.value = SymbolValue::resolved(copy.address);
                         copied = true;
                         if !self.lld {
@@ -704,8 +618,7 @@ impl<'a, 'link> GlobalResolveContext<'a, 'link> {
                         }
                     }
                     if !dynamic.metadata.dynsym_undef_overrides.is_empty()
-                        && let Some(&(t, s)) =
-                            dynamic.metadata.dynsym_undef_overrides.get(&global_id)
+                        && let Some(&(t, s)) = dynamic.metadata.dynsym_undef_overrides.get(&global_id)
                     {
                         (sym_type, size) = (t, s);
                     }
@@ -743,11 +656,7 @@ impl<'a, 'link> GlobalResolveContext<'a, 'link> {
                 })
             }
             Definition::LinkerDefined => {
-                if self.headers.missing(
-                    global,
-                    self.relocation_needed.get(global_index) == Some(&true),
-                    false,
-                )? {
+                if self.headers.missing(global, self.relocation_needed.get(global_index) == Some(&true), false)? {
                     global.value = SymbolValue::ZERO;
                     return Ok(None);
                 }
@@ -762,47 +671,25 @@ impl<'a, 'link> GlobalResolveContext<'a, 'link> {
                     );
                 }
                 let toc = global.name == b".TOC."
-                    && self
-                        .files
-                        .first()
-                        .is_some_and(|file| file.e_machine == bald_elf_types::EM_PPC64);
-                let script_hidden = !self.lld
-                    && global.visibility() == 2
-                    && self.symbols.script_syms.contains_key(global.name);
+                    && self.files.first().is_some_and(|file| file.e_machine == bald_elf_types::EM_PPC64);
+                let script_hidden =
+                    !self.lld && global.visibility() == 2 && self.symbols.script_syms.contains_key(global.name);
                 let value = self.linker_value(global.name)?;
-                let stub = iplt
-                    .slots
-                    .get(&GotTarget::global(GlobalId::from_usize_unchecked(
-                        global_index,
-                    )));
+                let stub = iplt.slots.get(&GotTarget::global(GlobalId::from_usize_unchecked(global_index)));
                 let value = stub.map_or(value, |&slot| {
-                    self.prep.ifunc_address(
-                        slot,
-                        self.layout.synthetic.iplt_addr,
-                        self.layout.synthetic.igot_addr,
-                    )
+                    self.prep.ifunc_address(slot, self.layout.synthetic.iplt_addr, self.layout.synthetic.igot_addr)
                 });
                 global.value = SymbolValue::resolved(value);
-                let original = self
-                    .rejected
-                    .get(&GlobalId::from_usize_unchecked(global_index));
+                let original = self.rejected.get(&GlobalId::from_usize_unchecked(global_index));
                 let (shndx, index) = if ehdr || (!self.lld && global.name == b"_TLS_MODULE_BASE_") {
                     self.layout
                         .sections
                         .order
                         .iter()
-                        .find(|s| {
-                            self.layout.sections.outsecs[**s].flags
-                                & if ehdr { SHF_ALLOC } else { SHF_TLS }
-                                != 0
-                        })
-                        .map(|s| {
-                            symbol_section(self.prep.sec_shndx.get(s.index()).copied().unwrap_or(0))
-                        })
+                        .find(|s| self.layout.sections.outsecs[**s].flags & if ehdr { SHF_ALLOC } else { SHF_TLS } != 0)
+                        .map(|s| symbol_section(self.prep.sec_shndx.get(s.index()).copied().unwrap_or(0)))
                         .unwrap_or((SHN_ABS, 0))
-                } else if global.name == b"__GNU_EH_FRAME_HDR"
-                    && !self.symbols.script_syms.contains_key(global.name)
-                {
+                } else if global.name == b"__GNU_EH_FRAME_HDR" && !self.symbols.script_syms.contains_key(global.name) {
                     self.layout
                         .synthetic
                         .eh_hdr_sec
@@ -812,7 +699,9 @@ impl<'a, 'link> GlobalResolveContext<'a, 'link> {
                     && global.name == b"__global_pointer$"
                     && !self.symbols.script_syms.contains_key(global.name)
                 {
-                    self.symbols.by_name.get(b".sdata".as_slice())
+                    self.symbols
+                        .by_name
+                        .get(b".sdata".as_slice())
                         .and_then(|section| self.prep.sec_shndx.get(section.index()).copied())
                         .filter(|&index| index != 0)
                         .map_or((1, 0), symbol_section)
@@ -836,8 +725,7 @@ impl<'a, 'link> GlobalResolveContext<'a, 'link> {
                         .map(|i| symbol_section(self.prep.sec_shndx.get(i).copied().unwrap_or(0)))
                         .unwrap_or((SHN_ABS, 0))
                 } else if stub.is_some() {
-                    self.section_of_value(value)
-                        .map_or((SHN_ABS, 0), symbol_section)
+                    self.section_of_value(value).map_or((SHN_ABS, 0), symbol_section)
                 } else if let Some(suffix) = bald_layout_symbol_range::bound_suffix(global.name)
                     .filter(|_| !self.symbols.script_syms.contains_key(global.name))
                 {
@@ -852,16 +740,13 @@ impl<'a, 'link> GlobalResolveContext<'a, 'link> {
                 let emit = shndx != SHN_UNDEF
                     || original.is_some_and(|o| {
                         (!o.hidden && o.original.is_some() && self.shared)
-                            || self
-                                .relocation_needed
-                                .get(global_index)
-                                .copied()
-                                .unwrap_or(false)
+                            || self.relocation_needed.get(global_index).copied().unwrap_or(false)
                     });
                 (self.prep.emit_symtab && emit).then(|| {
-                    let metadata = self.script_metadata.as_deref().and_then(|values| {
-                        values.get(&GlobalId::from_usize_unchecked(global_index))
-                    });
+                    let metadata = self
+                        .script_metadata
+                        .as_deref()
+                        .and_then(|values| values.get(&GlobalId::from_usize_unchecked(global_index)));
                     GlobalOut {
                         symbol: Sym {
                             st_name: index,
@@ -933,28 +818,19 @@ impl<'a, 'link> GlobalResolveContext<'a, 'link> {
             if shndx != SHN_UNDEF
                 && shndx < SHN_LORESERVE
                 && symbol.sym_type() != STT_GNU_IFUNC
-                && let Some(placement) =
-                    self.layout.sections.placements[reference.file.index()].get(shndx as usize)
+                && let Some(placement) = self.layout.sections.placements[reference.file.index()].get(shndx as usize)
                 && placement.out_sec.output_section().is_some()
             {
-                let section =
-                    InputSectionId::from_usize_unchecked(reference.file.index(), shndx as usize);
-                let offset = if RELAXED {
-                    self.deletions.remap(section, symbol.st_value)
-                } else {
-                    symbol.st_value
-                };
-                let value = self.layout.sections.outsecs[placement.out_sec.output_index()].addr
-                    + placement.offset
-                    + offset;
+                let section = InputSectionId::from_usize_unchecked(reference.file.index(), shndx as usize);
+                let offset = if RELAXED { self.deletions.remap(section, symbol.st_value) } else { symbol.st_value };
+                let value =
+                    self.layout.sections.outsecs[placement.out_sec.output_index()].addr + placement.offset + offset;
                 global.value = SymbolValue::resolved(value);
-                let (out_shndx, index) =
-                    symbol_section(self.prep.sec_shndx[placement.out_sec.output_index()]);
+                let (out_shndx, index) = symbol_section(self.prep.sec_shndx[placement.out_sec.output_index()]);
                 return Ok(Some(FastGlobalOut {
                     symbol: Sym {
                         st_name: index,
-                        st_info: global
-                            .defined_info(plain_binding(symbol.st_info, self.gnu_unique)),
+                        st_info: global.defined_info(plain_binding(symbol.st_info, self.gnu_unique)),
                         st_other: global.visibility()
                             | (u8::from(global.variant_cc) << 7)
                             | (symbol.st_other & self.prep.other_mask),
@@ -964,22 +840,14 @@ impl<'a, 'link> GlobalResolveContext<'a, 'link> {
                         } else {
                             value
                         },
-                        st_size: self.deletions.remap_size(
-                            section,
-                            symbol.st_value,
-                            symbol.st_size,
-                        ),
+                        st_size: self.deletions.remap_size(section, symbol.st_value, symbol.st_size),
                     },
                     name: global.name,
                 }));
             }
         }
-        self.resolve_general(global_index, global).map(|record| {
-            record.map(|record| FastGlobalOut {
-                symbol: record.symbol,
-                name: record.name,
-            })
-        })
+        self.resolve_general(global_index, global)
+            .map(|record| record.map(|record| FastGlobalOut { symbol: record.symbol, name: record.name }))
     }
 }
 fn defining_section(files: &[FileRef], global: &Global) -> Option<InputSectionId> {

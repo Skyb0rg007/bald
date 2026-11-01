@@ -3,8 +3,7 @@
 //! definition other objects may reference kept at its old address.
 use bald_coff::CoffObject;
 use bald_coff_types::{
-    IMAGE_SCN_CNT_CODE, IMAGE_SCN_CNT_UNINITIALIZED_DATA, IMAGE_SYM_CLASS_EXTERNAL,
-    align_of_characteristics,
+    IMAGE_SCN_CNT_CODE, IMAGE_SCN_CNT_UNINITIALIZED_DATA, IMAGE_SYM_CLASS_EXTERNAL, align_of_characteristics,
 };
 use bald_pe_comdat::Comdat;
 use bald_pe_incr_model::{ObjectDetail, Pinned, Resolved, SectionState};
@@ -67,10 +66,7 @@ fn alias_over_member<'o>(state: &State, oi: usize, object: &'o CoffObject<'_>) -
         let Some(bald_pe_incr_model::Resolved::Defined { rva, .. }) = state.resolve(name) else {
             return None;
         };
-        if (state.kept_aliases)
-            .binary_search(&(oi as u32, key(name)))
-            .is_ok()
-        {
+        if (state.kept_aliases).binary_search(&(oi as u32, key(name))).is_ok() {
             return None;
         }
         let definer = state.owner_of(rva)?;
@@ -95,9 +91,7 @@ fn chain_change(state: &State, oi: usize, object: &CoffObject<'_>) -> Option<Str
         let name = object.symbol_name(symbol);
         let k = key(name);
         if symbol.storage_class == IMAGE_SYM_CLASS_EXTERNAL
-            && (state.chain_names)
-                .binary_search_by(|&(n, o, _)| (n, o).cmp(&(k, u32::MAX)))
-                .is_ok()
+            && (state.chain_names).binary_search_by(|&(n, o, _)| (n, o).cmp(&(k, u32::MAX))).is_ok()
         {
             now.entry(k).or_insert((name, 0)).1 |= if symbol.section_number > 0 { 2 } else { 1 };
         }
@@ -126,25 +120,15 @@ pub fn place(
     }
     let roles = bald_pe_comdat::comdat_info(object).map_err(|e| e.to_string())?;
     let keys = bald_pe_incr_model::keys::section_keys(object, &roles);
-    let detail = state.objects[oi]
-        .detail
-        .as_ref()
-        .ok_or_else(|| format!("{} has no patch record yet", object.name))?;
+    let detail = state.objects[oi].detail.as_ref().ok_or_else(|| format!("{} has no patch record yet", object.name))?;
     // A patch leaves kept DWARF out (`CoffObject::keep_dwarf` is the full
     // link's): it would clear the object's units, leaving holes in `.debug_*`.
     let dwarf = |name: &[u8]| name.starts_with(b".debug_");
-    if detail
-        .sections
-        .iter()
-        .any(|s| dwarf(&state.outputs[s.out as usize].name))
+    if detail.sections.iter().any(|s| dwarf(&state.outputs[s.out as usize].name))
         || state.outputs.iter().any(|o| dwarf(&o.name))
             && (0..object.sections.len()).any(|si| dwarf(object.section_name_at(si)))
     {
-        return Err(format!(
-            "{} has DWARF sections a patch would not rewrite",
-            object.name
-        )
-        .into());
+        return Err(format!("{} has DWARF sections a patch would not rewrite", object.name).into());
     }
     // A link without /ENTRY infers its entry point and subsystem from which
     // of these the image defines (`main_definitions`); a patch keeps both.
@@ -167,21 +151,13 @@ pub fn place(
             return Err(format!(
                 "{} {} `{}`, which can choose the entry point and subsystem",
                 object.name,
-                if now {
-                    "now defines"
-                } else {
-                    "no longer defines"
-                },
+                if now { "now defines" } else { "no longer defines" },
                 String::from_utf8_lossy(name)
             )
             .into());
         }
     }
-    let old: FxHashMap<&[u8], &SectionState> = detail
-        .sections
-        .iter()
-        .map(|s| (s.key.as_slice(), s))
-        .collect();
+    let old: FxHashMap<&[u8], &SectionState> = detail.sections.iter().map(|s| (s.key.as_slice(), s)).collect();
     // Only definitions something else uses keep their addresses.
     // Pinned definitions by their names' keys.
     let key = bald_pe_incr_state::state::name_key;
@@ -211,9 +187,8 @@ pub fn place(
                 }
                 let key = key(object.symbol_name(symbol));
                 let &rva = code_roots.get(&key)?;
-                (symbol.value != 0
-                    || rva.is_multiple_of(align_of_characteristics(section.characteristics)))
-                .then_some(key)
+                (symbol.value != 0 || rva.is_multiple_of(align_of_characteristics(section.characteristics)))
+                    .then_some(key)
             })
             .collect();
         code_roots.retain(|key, _| current.contains(key));
@@ -225,12 +200,8 @@ pub fn place(
         .map(|p| p.key)
         .collect();
     let unused = |key: u128| unused_names.contains(&key);
-    let pinned: FxHashMap<u128, &Pinned> = detail
-        .pinned
-        .iter()
-        .filter(|p| !unused(p.key))
-        .map(|p| (p.key, p))
-        .collect();
+    let pinned: FxHashMap<u128, &Pinned> =
+        detail.pinned.iter().filter(|p| !unused(p.key)).map(|p| (p.key, p)).collect();
     let own: rustc_hash::FxHashSet<u128> = detail.pinned.iter().map(|p| p.key).collect();
     if let Some(name) = chain_change(state, oi, object) {
         return Err(format!(
@@ -259,12 +230,8 @@ pub fn place(
         (s.section_number == 0
             && s.storage_class == IMAGE_SYM_CLASS_EXTERNAL
             && (state.local_imports).binary_search(&(k, u32::MAX)).is_ok()
-            && (state.local_imports)
-                .binary_search(&(k, u32::MAX - 1))
-                .is_err()
-            && (state.local_imports)
-                .binary_search(&(k, oi as u32))
-                .is_err())
+            && (state.local_imports).binary_search(&(k, u32::MAX - 1)).is_err()
+            && (state.local_imports).binary_search(&(k, oi as u32)).is_err())
         .then_some(name)
     }) {
         return Err(format!(
@@ -276,9 +243,7 @@ pub fn place(
     }
     if let Some(entry) = state.missing_entry
         && (object.symbols.iter()).any(|s| {
-            s.storage_class == IMAGE_SYM_CLASS_EXTERNAL
-                && s.section_number > 0
-                && key(object.symbol_name(s)) == entry
+            s.storage_class == IMAGE_SYM_CLASS_EXTERNAL && s.section_number > 0 && key(object.symbol_name(s)) == entry
         })
     {
         return Err(format!("{} defines the entry point the image lacks", object.name).into());
@@ -291,23 +256,16 @@ pub fn place(
         return Err(format!("{} has a COMDAT selected by its contents", object.name).into());
     }
     let keep = bald_pe_incr_select::selection(object, &roles, &keys, &old, &own, state)?;
-    if bald_pe_incr_refs::policy::discarded_comdats_digest(
-        object,
-        &roles,
-        |si| keep[si] == Some(false),
-        |_| true,
-    ) != state.objects[oi].discarded_comdats
+    if bald_pe_incr_refs::policy::discarded_comdats_digest(object, &roles, |si| keep[si] == Some(false), |_| true)
+        != state.objects[oi].discarded_comdats
     {
         return Err(format!("{} changes discarded COMDAT definitions", object.name).into());
     }
     let jump_len = state.jump_len();
     let spare = state.spare_initializers();
     let mut spare_used = state.spare_used;
-    let guard_name: &[u8] = if state.machine == bald_coff_types::IMAGE_FILE_MACHINE_I386 {
-        b"___guard_flags"
-    } else {
-        b"__guard_flags"
-    };
+    let guard_name: &[u8] =
+        if state.machine == bald_coff_types::IMAGE_FILE_MACHINE_I386 { b"___guard_flags" } else { b"__guard_flags" };
     let guard = matches!(
         state.resolve(guard_name),
         Some(bald_pe_incr_model::Resolved::Absolute(flags)) if flags & 0x400 != 0
@@ -344,53 +302,28 @@ pub fn place(
         }
         let len = u64::from(header.size_of_raw_data);
         // /GUARD:CF aligns code to 16 bytes, as a full link does.
-        let align = align_of_characteristics(header.characteristics).max(
-            if guard && header.characteristics & bald_coff_types::IMAGE_SCN_MEM_EXECUTE != 0 {
-                16
-            } else {
-                1
-            },
-        );
+        let align = align_of_characteristics(header.characteristics)
+            .max(if guard && header.characteristics & bald_coff_types::IMAGE_SCN_MEM_EXECUTE != 0 { 16 } else { 1 });
         let bss = header.characteristics & IMAGE_SCN_CNT_UNINITIALIZED_DATA != 0;
         // Its old self, unless that lies in another output section than the
         // one its name goes to: a slot there cannot hold it.
-        let named = bald_pe_incr_model::output_for(
-            &state.outputs,
-            &state.merges,
-            name,
-            header.characteristics,
-        );
+        let named = bald_pe_incr_model::output_for(&state.outputs, &state.merges, name, header.characteristics);
         if named.is_none() && bald_pe_incr_refs::policy::unanchored_empty(object, si) {
             continue;
         }
-        let previous = old
-            .get(keys[si].as_slice())
-            .copied()
-            .filter(|previous| named.is_none_or(|named| named == previous.out));
+        let previous =
+            old.get(keys[si].as_slice()).copied().filter(|previous| named.is_none_or(|named| named == previous.out));
         let out = match previous {
             Some(previous) => previous.out,
             None => named.ok_or_else(|| {
-                format!(
-                    "{} has no output section for {}",
-                    object.name,
-                    String::from_utf8_lossy(name)
-                )
+                format!("{} has no output section for {}", object.name, String::from_utf8_lossy(name))
             })?,
         };
-        let size = if bss {
-            u64::from(header.virtual_size).max(len)
-        } else {
-            len
-        };
+        let size = if bss { u64::from(header.virtual_size).max(len) } else { len };
         // An output section no input filled in the full link is not in the
         // image: it has no address, so only empty sections may join it.
         if size != 0 && state.outputs[out as usize].rva == 0 {
-            return Err(format!(
-                "{} has no output section for {}",
-                object.name,
-                String::from_utf8_lossy(name)
-            )
-            .into());
+            return Err(format!("{} has no output section for {}", object.name, String::from_utf8_lossy(name)).into());
         }
         // A section stays put only if its pinned definitions do: a jump at an
         // old address cannot share a slot with the code that replaced it.
@@ -399,48 +332,35 @@ pub fn place(
         let pins_hold = |p: &SectionState| {
             let start = state.outputs[p.out as usize].rva + p.off;
             section_pins.get(&si).is_none_or(|pins| {
-                pins.iter().all(|&(value, rva)| {
-                    rva == start + value || !(start..start + p.capacity.max(1)).contains(&rva)
-                })
+                pins.iter()
+                    .all(|&(value, rva)| rva == start + value || !(start..start + p.capacity.max(1)).contains(&rva))
             })
         };
         let code = header.characteristics & IMAGE_SCN_CNT_CODE != 0;
         // An entry of a table between markers keeps its place in the table.
         let fixed = bald_pe_incr_refs::policy::fixed_position(name)
             || (!code
-                && bald_pe_incr_refs::policy::group_of(name).is_some_and(|group| {
-                    state
-                        .groups
-                        .binary_search_by(|g| g.as_slice().cmp(group))
-                        .is_ok()
-                }));
+                && bald_pe_incr_refs::policy::group_of(name)
+                    .is_some_and(|group| state.groups.binary_search_by(|g| g.as_slice().cmp(group)).is_ok()));
         // Data holding a name another object gave up keeps the name's
         // address in that object's old slot, if it fits there.
-        let adopted = section_pins
-            .get(&si)
-            .into_iter()
-            .flatten()
-            .find_map(|&(value, rva)| {
-                let &(_, _, slot_off, slot_capacity) =
-                    state.vacated.iter().find(|v| v.0 == rva && v.1 == out)?;
-                let off = rva
-                    .checked_sub(state.outputs[out as usize].rva)?
-                    .checked_sub(value)?;
-                let fits = off >= slot_off
-                    && off + size <= slot_off + slot_capacity
-                    && (state.outputs[out as usize].rva + off).is_multiple_of(align);
-                let capacity = slot_off + slot_capacity - off;
-                let start = state.outputs[out as usize].rva + off;
-                let holds = section_pins[&si].iter().all(|&(value, rva)| {
-                    rva == start + value || !(start..start + capacity).contains(&rva)
-                });
-                (!code && !fixed && fits && holds).then_some((off, capacity))
-            });
-        let projected = state.ordered.as_ref().and_then(|g| {
-            g.projected
+        let adopted = section_pins.get(&si).into_iter().flatten().find_map(|&(value, rva)| {
+            let &(_, _, slot_off, slot_capacity) = state.vacated.iter().find(|v| v.0 == rva && v.1 == out)?;
+            let off = rva.checked_sub(state.outputs[out as usize].rva)?.checked_sub(value)?;
+            let fits = off >= slot_off
+                && off + size <= slot_off + slot_capacity
+                && (state.outputs[out as usize].rva + off).is_multiple_of(align);
+            let capacity = slot_off + slot_capacity - off;
+            let start = state.outputs[out as usize].rva + off;
+            let holds = section_pins[&si]
                 .iter()
-                .find(|r| r.owner as usize == oi && r.key == keys[si])
+                .all(|&(value, rva)| rva == start + value || !(start..start + capacity).contains(&rva));
+            (!code && !fixed && fits && holds).then_some((off, capacity))
         });
+        let projected = state
+            .ordered
+            .as_ref()
+            .and_then(|g| g.projected.iter().find(|r| r.owner as usize == oi && r.key == keys[si]));
         let (off, capacity) = match previous {
             _ if projected.is_some() => {
                 let row = projected.unwrap();
@@ -472,11 +392,7 @@ pub fn place(
                 }) =>
             {
                 let (spare_out, off, _) = spare.unwrap();
-                let at = aligned_offset(
-                    state.outputs[spare_out as usize].rva + off,
-                    spare_used,
-                    align,
-                );
+                let at = aligned_offset(state.outputs[spare_out as usize].rva + off, spare_used, align);
                 spare_used = at + size;
                 (off + at, size)
             }
@@ -498,12 +414,10 @@ pub fn place(
                             object.name,
                             String::from_utf8_lossy(&output.name),
                             String::from_utf8_lossy(name),
-                            previous.map_or("no old slot".into(), |p| format!(
-                                "{} before at {:#x}",
-                                p.capacity, p.off
-                            )),
+                            previous.map_or("no old slot".into(), |p| format!("{} before at {:#x}", p.capacity, p.off)),
                         ),
-                    ).into());
+                    )
+                    .into());
                 }
                 let at = aligned_offset(output.rva, cursors[out as usize], align);
                 // Room to grow in the reserve: the slot ladder's half again
@@ -524,26 +438,15 @@ pub fn place(
                             output.reserve.1 - output.reserve.0,
                             String::from_utf8_lossy(name),
                         ),
-                    ).into());
+                    )
+                    .into());
                 }
                 cursors[out as usize] = at + capacity;
                 (at, capacity)
             }
         };
-        sections.push(SectionState {
-            key: keys[si].clone(),
-            out,
-            off,
-            len,
-            capacity,
-        });
-        placed.push(Placed {
-            section: si,
-            out,
-            off,
-            capacity,
-            code: header.characteristics & IMAGE_SCN_CNT_CODE != 0,
-        });
+        sections.push(SectionState { key: keys[si].clone(), out, off, len, capacity });
+        placed.push(Placed { section: si, out, off, capacity, code: header.characteristics & IMAGE_SCN_CNT_CODE != 0 });
     }
     for (output, cursor) in state.outputs.iter_mut().zip(cursors) {
         output.cursor = cursor;
@@ -554,9 +457,7 @@ pub fn place(
     let mut actual = vec![NO_RVA; object.symbols.len()];
     let mut features = 0;
     for (i, symbol) in object.symbols.iter().enumerate() {
-        if symbol.section_number == bald_coff_types::IMAGE_SYM_ABSOLUTE
-            && object.symbol_name(symbol) == b"@feat.00"
-        {
+        if symbol.section_number == bald_coff_types::IMAGE_SYM_ABSOLUTE && object.symbol_name(symbol) == b"@feat.00" {
             features |= symbol.value;
         }
         if symbol.section_number > 0
@@ -609,14 +510,10 @@ pub fn place(
                     if !at[&si].code
                         || pin.thunk_room < jump_len
                         || symbol.value == 0
-                            && !pin.rva.is_multiple_of(align_of_characteristics(
-                                object.sections[si].characteristics,
-                            ))
+                            && !pin.rva.is_multiple_of(align_of_characteristics(object.sections[si].characteristics))
                         || state.code.entry.binary_search(&pin.rva).is_ok()
                         || *implicit.get_or_insert_with(|| vec![None; object.sections.len()])[si]
-                            .get_or_insert_with(|| {
-                                bald_pe_incr_refs::implicit::addresses(object, si)
-                            })
+                            .get_or_insert_with(|| bald_pe_incr_refs::implicit::addresses(object, si))
                         || blocked
                             .partition_point(|range| range.0 <= pin.rva)
                             .checked_sub(1)
@@ -678,11 +575,9 @@ pub fn place(
         // there, so the slot must not be reused.
         if state.moved.contains_key(&gone.key) {
             if slot_of(gone.rva).is_some_and(|s| reused.contains(&s.key)) {
-                return Err(format!(
-                    "{} reuses the place a name it gave up had, at {:#x}",
-                    object.name, gone.rva
-                )
-                .into());
+                return Err(
+                    format!("{} reuses the place a name it gave up had, at {:#x}", object.name, gone.rva).into()
+                );
             }
             continue;
         }
@@ -707,18 +602,10 @@ pub fn place(
             || detail.sections.iter().any(|slot| {
                 let base = state.outputs[slot.out as usize].rva + slot.off;
                 let at = state.code.retained.partition_point(|&rva| rva < base);
-                state
-                    .code
-                    .retained
-                    .get(at)
-                    .is_some_and(|&rva| rva - base < slot.capacity)
+                state.code.retained.get(at).is_some_and(|&rva| rva - base < slot.capacity)
             }))
     {
-        return Err(format!(
-            "{} retains a COMDAT with private contribution dependencies",
-            object.name
-        )
-        .into());
+        return Err(format!("{} retains a COMDAT with private contribution dependencies", object.name).into());
     }
     externals.sort_unstable_by_key(|e| (e.0, e.1));
     let mut new_pinned: Vec<Pinned> = externals
@@ -731,18 +618,11 @@ pub fn place(
                 _ if !p.code => 0,
                 _ => {
                     let end = state.outputs[p.out as usize].rva + p.off + p.capacity;
-                    let next = externals
-                        .get(n + 1)
-                        .filter(|next| next.0 == si)
-                        .map_or(end, |next| next.1);
+                    let next = externals.get(n + 1).filter(|next| next.0 == si).map_or(end, |next| next.1);
                     next.min(end).saturating_sub(rva)
                 }
             };
-            Pinned {
-                key: key(object.symbol_name(&object.symbols[i])),
-                rva: public[i],
-                thunk_room,
-            }
+            Pinned { key: key(object.symbol_name(&object.symbols[i])), rva: public[i], thunk_room }
         })
         .collect();
     new_pinned.extend(kept_pins);
@@ -768,10 +648,7 @@ pub fn place(
     // A jump goes in a freed slot, or where an earlier patch left one.
     let within = |ranges: &[(u64, u64)], old: u64| ranges.iter().any(|r| r.0 <= old && old < r.1);
     if let Some(&(old, _)) = thunks.iter().find(|&&(old, _)| {
-        within(&old_ranges, old)
-            && !freed_ranges
-                .iter()
-                .any(|r| r.0 <= old && old + jump_len <= r.1)
+        within(&old_ranges, old) && !freed_ranges.iter().any(|r| r.0 <= old && old + jump_len <= r.1)
     }) {
         return Err(format!("{} has no room for a jump at {old:#x}", object.name).into());
     }

@@ -20,13 +20,7 @@ impl Cursor {
         page: u64,
         common_page: u64,
     ) -> Self {
-        Self {
-            arch,
-            magic,
-            separate: control.builtin_separate_code(arch, false),
-            page,
-            common_page,
-        }
+        Self { arch, magic, separate: control.builtin_separate_code(arch, false), page, common_page }
     }
 
     pub fn at(self, address: u64, previous_flags: u32) -> u64 {
@@ -38,16 +32,11 @@ impl Cursor {
             // GNU's empty x86 data run is replayed at the common-page
             // boundary selected by DATA_SEGMENT_END's page-saving pass.
             let common = self.common_page.max(1).min(page);
-            return align_up(address, page)
-                + ((address.wrapping_add(common - 1)) & (page - common));
+            return align_up(address, page) + ((address.wrapping_add(common - 1)) & (page - common));
         }
         // Use the same permission transition as a real data section. NMAGIC
         // also preserves dot's offset when it advances to the data page.
-        let separate = if self.magic == Magic::NMagic {
-            SeparateCode::Off
-        } else {
-            self.separate
-        };
+        let separate = if self.magic == Magic::NMagic { SeparateCode::Off } else { self.separate };
         super::next_segment_start(separate, previous_flags, PF_R | PF_W, address, 0, page).0
     }
 }

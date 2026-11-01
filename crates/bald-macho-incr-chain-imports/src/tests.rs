@@ -11,12 +11,7 @@ fn initial() -> Vec<u8> {
     blob
 }
 fn request(addend: i64, inline: bool) -> Request<'static> {
-    Request {
-        name: b"_x",
-        ordinal: 1,
-        weak: false,
-        record_addend: if inline { 0 } else { addend },
-    }
+    Request { name: b"_x", ordinal: 1, weak: false, record_addend: if inline { 0 } else { addend } }
 }
 #[test]
 fn strength_changes_preserve_indices_in_all_addend_formats() {
@@ -26,10 +21,7 @@ fn strength_changes_preserve_indices_in_all_addend_formats() {
         let original = blob.clone();
         let changes = rustc_hash::FxHashMap::from_iter([("_x".to_owned(), true)]);
         set_strengths(&mut blob, &changes).unwrap();
-        let weak = Request {
-            weak: true,
-            ..request(addend, false)
-        };
+        let weak = Request { weak: true, ..request(addend, false) };
         assert_eq!(extend(&mut blob, &[weak]).unwrap(), indices);
         assert_eq!(read_u32_le(&blob, 16), read_u32_le(&original, 16));
         let changes = rustc_hash::FxHashMap::from_iter([("_x".to_owned(), false)]);
@@ -53,15 +45,7 @@ fn addend_upgrades_preserve_existing_pointer_indices() {
     assert_eq!(bindings[0], 1);
     assert_eq!(bindings[1], 2);
     assert_eq!(read_u32_le(&blob, 20), Some(2));
-    let bindings = extend(
-        &mut blob,
-        &[
-            request(300, false),
-            request(1 << 40, false),
-            request(0, true),
-        ],
-    )
-    .unwrap();
+    let bindings = extend(&mut blob, &[request(300, false), request(1 << 40, false), request(0, true)]).unwrap();
     assert_eq!(bindings[0], 1);
     assert_eq!(bindings[1], 3);
     assert_eq!(bindings[2], 0);
@@ -74,35 +58,15 @@ fn addend_upgrades_preserve_existing_pointer_indices() {
 #[test]
 fn binding_strength_and_library_are_part_of_the_record_identity() {
     let mut blob = initial();
-    let weak = Request {
-        weak: true,
-        ..request(0, true)
-    };
-    let special = Request {
-        ordinal: -2,
-        ..request(0, true)
-    };
-    let wide = Request {
-        ordinal: 241,
-        name: b"_y",
-        ..request(0, true)
-    };
+    let weak = Request { weak: true, ..request(0, true) };
+    let special = Request { ordinal: -2, ..request(0, true) };
+    let wide = Request { ordinal: 241, name: b"_y", ..request(0, true) };
     let bindings = extend(&mut blob, &[weak, special, wide]).unwrap();
     assert_eq!(bindings, vec![1, 2, 3]);
     assert_eq!(read_u32_le(&blob, 20), Some(3));
     let bindings = extend(
         &mut blob,
-        &[
-            Request {
-                ordinal: -2,
-                ..request(0, true)
-            },
-            Request {
-                ordinal: 241,
-                name: b"_y",
-                ..request(0, true)
-            },
-        ],
+        &[Request { ordinal: -2, ..request(0, true) }, Request { ordinal: 241, name: b"_y", ..request(0, true) }],
     )
     .unwrap();
     assert_eq!(bindings[0], 2);

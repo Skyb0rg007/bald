@@ -34,38 +34,26 @@ fn run(arm: bool) {
     let tmp = tempfile::tempdir().unwrap();
     let dir = tmp.path();
     std::fs::create_dir(dir.join("scratch")).unwrap();
-    std::fs::write(dir.join("fixed.s"), ".text\n.globl _fixed\n_fixed: ret\n.data_region jt8\n.byte 0x22\n.end_data_region\n.subsections_via_symbols\n").unwrap();
+    std::fs::write(
+        dir.join("fixed.s"),
+        ".text\n.globl _fixed\n_fixed: ret\n.data_region jt8\n.byte 0x22\n.end_data_region\n.subsections_via_symbols\n",
+    )
+    .unwrap();
     checked(Command::new("clang").current_dir(dir).args([
         "-target",
-        if arm {
-            "arm64-apple-macos11"
-        } else {
-            "x86_64-apple-macos11"
-        },
+        if arm { "arm64-apple-macos11" } else { "x86_64-apple-macos11" },
         "-c",
         "fixed.s",
         "-o",
         "fixed.o",
     ]));
-    for (step, (region, count)) in [
-        ("", 0),
-        ("jt32", 1),
-        ("jt16", 2),
-        ("jt32", 3),
-        ("jt32", 17),
-        ("", 0),
-        ("jt32", 1),
-    ]
-    .into_iter()
-    .enumerate()
+    for (step, (region, count)) in
+        [("", 0), ("jt32", 1), ("jt16", 2), ("jt32", 3), ("jt32", 17), ("", 0), ("jt32", 1)].into_iter().enumerate()
     {
         let data = if count == 0 {
             String::new()
         } else {
-            format!(
-                ".data_region {region}\n{}.end_data_region\n",
-                ".long 0x11111111\n".repeat(count)
-            )
+            format!(".data_region {region}\n{}.end_data_region\n", ".long 0x11111111\n".repeat(count))
         };
         std::fs::write(
             dir.join("input.s"),
@@ -74,11 +62,7 @@ fn run(arm: bool) {
         .unwrap();
         checked(Command::new("clang").current_dir(dir).args([
             "-target",
-            if arm {
-                "arm64-apple-macos11"
-            } else {
-                "x86_64-apple-macos11"
-            },
+            if arm { "arm64-apple-macos11" } else { "x86_64-apple-macos11" },
             "-c",
             "input.s",
             "-o",

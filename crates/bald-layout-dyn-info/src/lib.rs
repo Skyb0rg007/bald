@@ -83,10 +83,8 @@ pub fn build_dyn_info(request: DynInfoRequest<'_>) -> Result<DynamicMetadata> {
         participating_naked,
         effective_dynamic,
     } = selection;
-    let script_dso_definitions = options
-        .script
-        .filter(|_| !options.lld && !retained_dsos.is_empty())
-        .map_or_else(Vec::new, |script| {
+    let script_dso_definitions =
+        options.script.filter(|_| !options.lld && !retained_dsos.is_empty()).map_or_else(Vec::new, |script| {
             let mut names = script.symbol_refs();
             names.sort_unstable();
             names.dedup();
@@ -96,13 +94,7 @@ pub fn build_dyn_info(request: DynInfoRequest<'_>) -> Result<DynamicMetadata> {
                     retained_dsos
                         .iter()
                         .filter(|id| dsos[id.index()].defs.contains_key(name))
-                        .map(|id| {
-                            options
-                                .dso_positions
-                                .get(id.index())
-                                .copied()
-                                .unwrap_or(usize::MAX)
-                        })
+                        .map(|id| options.dso_positions.get(id.index()).copied().unwrap_or(usize::MAX))
                         .min()
                         .map(|position| (name.to_vec(), position))
                 })
@@ -129,15 +121,13 @@ pub fn build_dyn_info(request: DynInfoRequest<'_>) -> Result<DynamicMetadata> {
         &effective_dynamic,
     )?;
     if let Some(sites) = &mut direct_sites {
-        let recovered: rustc_hash::FxHashSet<_> =
-            imports.recovered_direct.iter().copied().collect();
+        let recovered: rustc_hash::FxHashSet<_> = imports.recovered_direct.iter().copied().collect();
         sites.retain(|site| recovered.contains(&site.global));
         if sites.rows().is_empty() {
             direct_sites = None;
         }
     }
-    u32::try_from(imports.copies.len())
-        .map_err(|error| integer_context(error, "COPY relocation count exceeds u32"))?;
+    u32::try_from(imports.copies.len()).map_err(|error| integer_context(error, "COPY relocation count exceeds u32"))?;
     let mut dynstr = vec![0];
     let definitions = versions::build_definitions(
         &mut dynstr,
@@ -184,17 +174,13 @@ pub fn build_dyn_info(request: DynInfoRequest<'_>) -> Result<DynamicMetadata> {
     let displaced = bald_layout_dyn_copies::displaced_commons(&imports.copies, resolution);
     let aliases = aliases::build_copy_aliases(
         &imports.copies,
-        aliases::AliasTables {
-            dynstr: &mut symbols.dynstr,
-            hashes: &mut symbols.hashes,
-        },
+        aliases::AliasTables { dynstr: &mut symbols.dynstr, hashes: &mut symbols.hashes },
         dsos,
         resolution,
         &effective_dynamic,
         aliases::AliasPolicy {
             allow_protected: options.lld && options.ignore_data_address_equality
-                || !options.lld
-                    && bald_layout_dyn_imports::protected::gnu(options.arch).copy_with_warning,
+                || !options.lld && bald_layout_dyn_imports::protected::gnu(options.arch).copy_with_warning,
             lld: options.lld,
             hash_style: options.hash_style,
             cache_hashes: symbols.cached_hashes,
@@ -209,17 +195,15 @@ pub fn build_dyn_info(request: DynInfoRequest<'_>) -> Result<DynamicMetadata> {
         .checked_add(definitions.exports.len() - symbols.unhashed_exports)
         .and_then(|count| count.checked_add(symbols.canonical_dynsyms as usize))
         .ok_or_else(|| missing("defined dynamic-symbol count overflows usize"))?;
-    let gnu_hash_nexports = defined
-        .checked_add(aliases.records.len())
-        .ok_or_else(|| missing("GNU hash export count overflows usize"))?;
+    let gnu_hash_nexports =
+        defined.checked_add(aliases.records.len()).ok_or_else(|| missing("GNU hash export count overflows usize"))?;
     let total_dynamic_symbols = symbols
         .dynsyms
         .len()
         .checked_add(aliases.records.len())
         .and_then(|count| count.checked_add(1))
         .ok_or_else(|| missing("dynamic-symbol count overflows usize"))?;
-    u32::try_from(total_dynamic_symbols)
-        .map_err(|error| integer_context(error, "dynamic-symbol count exceeds u32"))?;
+    u32::try_from(total_dynamic_symbols).map_err(|error| integer_context(error, "dynamic-symbol count exceeds u32"))?;
     let gnu_hash_symoffset = symbols
         .dynsyms
         .len()
@@ -274,23 +258,14 @@ pub fn build_dyn_info(request: DynInfoRequest<'_>) -> Result<DynamicMetadata> {
         (options.lld, aliases.weak_copies),
     )?;
     let sparc_registers = if options.arch == bald_elf_types::Arch::Sparc64 {
-        registers::build(
-            files,
-            resolution,
-            &mut symbols,
-            copy_aliases.len(),
-            dsos,
-            &retained_dsos,
-        )?
+        registers::build(files, resolution, &mut symbols, copy_aliases.len(), dsos, &retained_dsos)?
     } else {
         Vec::new()
     };
     if let Some((index, _)) = sparc_registers.last()
         && !requirements.symbols.is_empty()
     {
-        requirements
-            .symbols
-            .resize(requirements.symbols.len().max(index.index() + 1), 1);
+        requirements.symbols.resize(requirements.symbols.len().max(index.index() + 1), 1);
     }
     Ok(DynamicMetadata {
         recovered_direct: direct_sites,

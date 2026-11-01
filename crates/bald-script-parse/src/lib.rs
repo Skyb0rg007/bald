@@ -13,11 +13,7 @@ pub fn parse_with(text: &str, load: Option<&IncludeLoader<'_>>) -> bald_error::R
 
 /// Parse a script with the link's options so far: `linker_version` says
 /// whether `--enable-linker-version` came before it.
-pub fn parse_linking(
-    text: &str,
-    load: Option<&IncludeLoader<'_>>,
-    linker_version: bool,
-) -> bald_error::Result<Script> {
+pub fn parse_linking(text: &str, load: Option<&IncludeLoader<'_>>, linker_version: bool) -> bald_error::Result<Script> {
     parse_linking_for(text, load, linker_version, false)
 }
 
@@ -47,15 +43,7 @@ pub fn parse_linking_bytes_with_pages(
     pages: (Option<u64>, Option<u64>),
     default_max_page_size: u64,
 ) -> bald_error::Result<Script> {
-    parse_linking_bytes_with_memory(
-        text,
-        load,
-        linker_version,
-        lld,
-        pages,
-        default_max_page_size,
-        None,
-    )
+    parse_linking_bytes_with_memory(text, load, linker_version, lld, pages, default_max_page_size, None)
 }
 
 pub fn parse_linking_bytes_with_memory(
@@ -74,13 +62,7 @@ pub fn parse_linking_bytes_with_memory(
         lld,
         pages,
         default_max_page_size,
-        Context {
-            memory,
-            classes: None,
-            defer_classes: false,
-            defer_inserts: false,
-            search_dirs: None,
-        },
+        Context { memory, classes: None, defer_classes: false, defer_inserts: false, search_dirs: None },
     )
 }
 
@@ -100,13 +82,7 @@ impl<'a> Context<'a> {
         memory: Option<&'a bald_script_types::memory::Memory>,
         classes: Option<&'a bald_script_sections::Classes>,
     ) -> Self {
-        Self {
-            search_dirs,
-            memory,
-            classes,
-            defer_classes: true,
-            defer_inserts: true,
-        }
+        Self { search_dirs, memory, classes, defer_classes: true, defer_inserts: true }
     }
 }
 
@@ -119,16 +95,8 @@ pub fn parse_linking_bytes_with_context(
     default_max_page_size: u64,
     context: Context<'_>,
 ) -> bald_error::Result<Script> {
-    parse_with_inner(
-        text,
-        load,
-        linker_version,
-        lld,
-        pages,
-        default_max_page_size,
-        context,
-    )
-    .map_err(|diagnostic| bald_error::categorize(bald_error::ErrorKind::MalformedInput, diagnostic))
+    parse_with_inner(text, load, linker_version, lld, pages, default_max_page_size, context)
+        .map_err(|diagnostic| bald_error::categorize(bald_error::ErrorKind::MalformedInput, diagnostic))
 }
 
 /// One expression with nothing after it: the value of a `--defsym
@@ -138,18 +106,9 @@ pub fn parse_expression(text: &str) -> bald_error::Result<bald_script_expr::Expr
 }
 
 pub fn parse_expression_for(text: &str, lld: bool) -> bald_error::Result<bald_script_expr::Expr> {
-    let mut state = State {
-        lld,
-        ..State::default()
-    };
-    let mut parser = Parser {
-        src: text.as_bytes(),
-        pos: 0,
-        st: &mut state,
-        load: None,
-        include_eof: false,
-        output_address: false,
-    };
+    let mut state = State { lld, ..State::default() };
+    let mut parser =
+        Parser { src: text.as_bytes(), pos: 0, st: &mut state, load: None, include_eof: false, output_address: false };
     let expr = parser.expr().and_then(|expr| match parser.eof() {
         true => match parser.st.lex_error.take() {
             Some(error) => Err(error),
@@ -157,9 +116,7 @@ pub fn parse_expression_for(text: &str, lld: bool) -> bald_error::Result<bald_sc
         },
         false => Err(format!("unexpected text {}", parser.here()).into()),
     });
-    expr.map_err(|diagnostic| {
-        bald_error::categorize(bald_error::ErrorKind::InvalidInvocation, diagnostic)
-    })
+    expr.map_err(|diagnostic| bald_error::categorize(bald_error::ErrorKind::InvalidInvocation, diagnostic))
 }
 
 fn parse_with_inner(
@@ -171,13 +128,7 @@ fn parse_with_inner(
     default_max_page_size: u64,
     context: Context<'_>,
 ) -> std::result::Result<Script, bald_error::Diagnostic> {
-    let Context {
-        memory,
-        classes,
-        defer_classes,
-        defer_inserts,
-        search_dirs,
-    } = context;
+    let Context { memory, classes, defer_classes, defer_inserts, search_dirs } = context;
     let mut state = State {
         search_dirs,
         classes: classes.cloned().unwrap_or_default(),
@@ -191,41 +142,23 @@ fn parse_with_inner(
         ..State::default()
     };
     if classes.is_some() {
-        let mut specs: Vec<_> = state
-            .classes
-            .values_mut()
-            .flat_map(|class| class.inputs.iter_mut())
-            .collect();
+        let mut specs: Vec<_> = state.classes.values_mut().flat_map(|class| class.inputs.iter_mut()).collect();
         specs.sort_unstable_by_key(|spec| spec.rank);
         for spec in specs {
-            spec.rank =
-                bald_script_sections::InputSpecId::from_usize_unchecked(state.spec_flags.len());
-            state
-                .spec_flags
-                .push((spec.keep, spec.sort, spec.file_sort));
+            spec.rank = bald_script_sections::InputSpecId::from_usize_unchecked(state.spec_flags.len());
+            state.spec_flags.push((spec.keep, spec.sort, spec.file_sort));
         }
     }
     let mut acc = Acc::default();
     if let Some(memory) = memory {
         acc.regions = memory.regions.clone();
-        acc.aliases.extend(
-            memory
-                .aliases
-                .iter()
-                .map(|(alias, target)| (alias.as_bytes().into(), target.as_bytes().into())),
-        );
+        acc.aliases
+            .extend(memory.aliases.iter().map(|(alias, target)| (alias.as_bytes().into(), target.as_bytes().into())));
         state.fill_regions = memory.regions.clone();
         state.fill_aliases = memory.aliases.clone();
     }
     {
-        let mut parser = Parser {
-            src: text,
-            pos: 0,
-            st: &mut state,
-            load,
-            include_eof: false,
-            output_address: false,
-        };
+        let mut parser = Parser { src: text, pos: 0, st: &mut state, load, include_eof: false, output_address: false };
         if let Err(error) = parser.script_into(&mut acc) {
             return Err(error.at_if_missing(parser.pos));
         }
@@ -237,9 +170,7 @@ fn parse_with_inner(
             acc.regions == memory.regions
                 && acc.aliases.len() == memory.aliases.len()
                 && memory.aliases.iter().all(|(alias, target)| {
-                    acc.aliases
-                        .get(alias.as_bytes())
-                        .is_some_and(|name| name.as_ref() == target.as_bytes())
+                    acc.aliases.get(alias.as_bytes()).is_some_and(|name| name.as_ref() == target.as_bytes())
                 })
         })
     {
@@ -264,12 +195,8 @@ mod tests {
 
     #[test]
     fn include_loader_category_survives_parser_context() {
-        let load = |_path: &std::path::Path| {
-            Err(bald_error::message(
-                ErrorKind::Environment,
-                "include storage unavailable",
-            ))
-        };
+        let load =
+            |_path: &std::path::Path| Err(bald_error::message(ErrorKind::Environment, "include storage unavailable"));
         let error = parse_with("INCLUDE child.ld", Some(&load)).unwrap_err();
 
         assert_eq!(bald_error::kind(&error), ErrorKind::Environment);

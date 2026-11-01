@@ -20,8 +20,7 @@ pub fn input_manifest(cache: CacheRead<'_>) -> Option<u64> {
             return None;
         }
         let loaded = cache.loaded()?;
-        let mut notes =
-            bald_input_cache_notes::DecodedCacheNotes::decode(loaded.notes, loaded.notes_off)?;
+        let mut notes = bald_input_cache_notes::DecodedCacheNotes::decode(loaded.notes, loaded.notes_off)?;
         for _ in 0..notes.counts.notes {
             let note = notes.cursor.next_note()?;
             if note.content_hash == 0 {
@@ -33,11 +32,7 @@ pub fn input_manifest(cache: CacheRead<'_>) -> Option<u64> {
         for note in notes {
             inputs.insert(
                 note.path,
-                (
-                    note.size,
-                    note.content_hash
-                        .unwrap_or_else(|| bald_input_fingerprint::probe_hash(note.data)),
-                ),
+                (note.size, note.content_hash.unwrap_or_else(|| bald_input_fingerprint::probe_hash(note.data))),
             );
         }
     }
@@ -117,9 +112,7 @@ pub fn save_payload(cache: &Path, output: &Path, payload: &[u8], manifest: u64) 
             return None;
         }
         let mut bytes = b"BRLMAP\0\x02".to_vec();
-        let mut sealed = bald_input_cache_io::output_digest::take(output, None, None)?
-            .bytes()
-            .to_vec();
+        let mut sealed = bald_input_cache_io::output_digest::take(output, None, None)?.bytes().to_vec();
         sealed.extend_from_slice(&manifest.to_le_bytes());
         sealed.extend_from_slice(payload);
         bytes.extend_from_slice(&bald_input_fingerprint::probe_hash(&sealed).to_le_bytes());
@@ -133,12 +126,7 @@ pub fn save_payload(cache: &Path, output: &Path, payload: &[u8], manifest: u64) 
     result
 }
 
-pub fn after_publish(
-    cache: CacheRead<'_>,
-    output: &Path,
-    map: &Path,
-    transaction: &bald_output_io::OutputTransaction,
-) {
+pub fn after_publish(cache: CacheRead<'_>, output: &Path, map: &Path, transaction: &bald_output_io::OutputTransaction) {
     let cache_read = cache;
     if let Some(cache) = cache.cache_path() {
         let (cache, output, map) = (cache.to_owned(), output.to_owned(), map.to_owned());

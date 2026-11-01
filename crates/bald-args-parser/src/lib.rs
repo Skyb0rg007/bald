@@ -14,13 +14,7 @@ use std::path::PathBuf;
 pub type OptionsOutcome<'arg> = ControlFlow<PrintRequest, ParseState<'arg>>;
 pub fn parse_options<'arg, I: Iterator<Item = &'arg str> + Clone>(
     diagnostics: &Diagnostics,
-    (chroot, pe_gnu, mut pe_flags, lld, driver): (
-        Option<PathBuf>,
-        bool,
-        slash::Flags,
-        bool,
-        Driver,
-    ),
+    (chroot, pe_gnu, mut pe_flags, lld, driver): (Option<PathBuf>, bool, slash::Flags, bool, Driver),
     native_argv: bald_native_argv::Parse,
     script_remap: Option<bald_args_elf::InputRemap>,
     argv: &mut bald_args_spelling::JoinedValues<'_, 'arg, I>,
@@ -59,9 +53,7 @@ pub fn parse_options<'arg, I: Iterator<Item = &'arg str> + Clone>(
             state.input.push_file(arg);
             continue;
         }
-        let normalized = (driver == Driver::Coff)
-            .then(|| bald_driver_options::normalize_coff(arg))
-            .flatten();
+        let normalized = (driver == Driver::Coff).then(|| bald_driver_options::normalize_coff(arg)).flatten();
         let arg = normalized.map_or(arg, |text| &*Box::leak(text.into_boxed_str()));
         let Some(option) = bald_driver_options::validate(driver, arg) else {
             if driver == Driver::Coff {
@@ -83,10 +75,8 @@ pub fn parse_options<'arg, I: Iterator<Item = &'arg str> + Clone>(
             continue;
         }
         // Record token identity after operands/`--`: text alone cannot classify a switch.
-        if matches!(
-            arg,
-            "--stats" | "-stats" | "-print_statistics" | "--no-fork"
-        ) || arg.starts_with("-plugin-opt=-fresolution=")
+        if matches!(arg, "--stats" | "-stats" | "-print_statistics" | "--no-fork")
+            || arg.starts_with("-plugin-opt=-fresolution=")
         {
             state.relink_ignored_args.push(arg);
         }
@@ -108,8 +98,7 @@ pub fn parse_options<'arg, I: Iterator<Item = &'arg str> + Clone>(
         let arg = canonical.as_deref().unwrap_or(arg);
         if pe_gnu && !lld && (arg == "-Ttext-segment" || arg.starts_with("-Ttext-segment=")) {
             if arg == "-Ttext-segment" {
-                argv.next()
-                    .ok_or_else(|| anyhow::anyhow!("-Ttext-segment requires an argument"))?;
+                argv.next().ok_or_else(|| anyhow::anyhow!("-Ttext-segment requires an argument"))?;
             }
             continue;
         }
@@ -141,10 +130,7 @@ pub fn parse_options<'arg, I: Iterator<Item = &'arg str> + Clone>(
             state.macho.demangle = on;
             continue;
         }
-        if matches!(arg, "-soname" | "--soname" | "-h")
-            || arg.starts_with("-soname=")
-            || arg.starts_with("--soname=")
-        {
+        if matches!(arg, "-soname" | "--soname" | "-h") || arg.starts_with("-soname=") || arg.starts_with("--soname=") {
             let name = match arg.split_once('=') {
                 Some((_, name)) => name,
                 None => bald_args_values::required_value(argv, arg)?,
@@ -165,9 +151,7 @@ pub fn parse_options<'arg, I: Iterator<Item = &'arg str> + Clone>(
             state.pe.stdcall.mingw = true;
             continue;
         }
-        if let Some(options) =
-            bald_args_pe_compat::mingw_option(arg, pe_gnu, || argv.next(), &mut state.pe)?
-        {
+        if let Some(options) = bald_args_pe_compat::mingw_option(arg, pe_gnu, || argv.next(), &mut state.pe)? {
             pe_flags.gnu_option(arg);
             for option in options.into_iter().map(|o| &*Box::leak(o.into_boxed_str())) {
                 if !slash::handle(option, &mut state, diagnostics, &mut pe_flags)? {
@@ -198,10 +182,7 @@ pub fn parse_options<'arg, I: Iterator<Item = &'arg str> + Clone>(
             && (!original_arg.starts_with("--") || pe_gnu)
             && original_arg.len() > 2
             && let Some(expanded) = (if pe_gnu {
-                bald_args_spelling::gnu_abbreviation_iter(
-                    original_arg,
-                    bald_args_pe_gnu::long_options(),
-                )
+                bald_args_spelling::gnu_abbreviation_iter(original_arg, bald_args_pe_gnu::long_options())
             } else {
                 bald_args_spelling::gnu_abbreviation(original_arg)
             })
@@ -219,9 +200,7 @@ pub fn parse_options<'arg, I: Iterator<Item = &'arg str> + Clone>(
         {
             for flag in &flags[1..] {
                 if flag.as_bytes()[1] != arg.as_bytes()[1] {
-                    diagnostics.warn(format_args!(
-                        "grouped short command line options are deprecated: {arg}"
-                    ));
+                    diagnostics.warn(format_args!("grouped short command line options are deprecated: {arg}"));
                 }
             }
             short_options.extend(flags.into_iter().rev());
@@ -307,8 +286,8 @@ pub fn parse_options<'arg, I: Iterator<Item = &'arg str> + Clone>(
                 && !pe_gnu
                 && !state.macho.ld64_syntax
                 && error.to_string().starts_with("unknown flag:")
-                && let Some(expanded) = bald_args_spelling::gnu_abbreviation(original_arg)
-                    .map_err(anyhow::Error::msg)?
+                && let Some(expanded) =
+                    bald_args_spelling::gnu_abbreviation(original_arg).map_err(anyhow::Error::msg)?
             {
                 argv.prepend(Box::leak(expanded.into_boxed_str()));
                 continue;
@@ -316,10 +295,7 @@ pub fn parse_options<'arg, I: Iterator<Item = &'arg str> + Clone>(
             return Err(error);
         }
     }
-    anyhow::ensure!(
-        !(lld && state.common.shared && state.elf_layout.pie),
-        "-shared and -pie may not be used together"
-    );
+    anyhow::ensure!(!(lld && state.common.shared && state.elf_layout.pie), "-shared and -pie may not be used together");
     bald_args_script_command::finish_default(&mut state)?;
     slash::finish(&mut state, pe_flags)?;
     if state.pe.lld_link && !state.pe.lld_mingw {
@@ -331,10 +307,8 @@ pub fn parse_options<'arg, I: Iterator<Item = &'arg str> + Clone>(
     if pe_gnu && lld {
         // The MinGW driver adds -build-id by default, including with a
         // PDB; stripping suppresses only that default, not an explicit ID.
-        state.pe.build_id = mingw_build_id.finish(
-            !state.common.strip_all && !state.common.strip_debug || state.pe.pdb.is_some(),
-            diagnostics,
-        );
+        state.pe.build_id = mingw_build_id
+            .finish(!state.common.strip_all && !state.common.strip_debug || state.pe.pdb.is_some(), diagnostics);
     }
     if driver == Driver::Coff && state.common.fatal_warnings && diagnostics.warnings() != 0 {
         bail!("warnings being treated as errors");

@@ -2,9 +2,12 @@ use bald_script_parse_state::Parser;
 pub struct Original<'a, 'b>(pub &'a mut Parser<'b>);
 impl Original<'_, '_> {
     pub fn skip_ws(&mut self) {
-        if self.0.src.get(self.0.pos).is_some_and(|byte| {
-            !(byte.is_ascii_whitespace() || *byte == 0x0b) && !matches!(*byte, b'/' | b'#')
-        }) {
+        if self
+            .0
+            .src
+            .get(self.0.pos)
+            .is_some_and(|byte| !(byte.is_ascii_whitespace() || *byte == 0x0b) && !matches!(*byte, b'/' | b'#'))
+        {
             return;
         }
         self.skip_ws_and_comments();
@@ -18,10 +21,7 @@ impl Original<'_, '_> {
                 self.0.pos += 1;
             }
             if self.0.src[self.0.pos..].starts_with(b"/*") {
-                match self.0.src[self.0.pos + 2..]
-                    .windows(2)
-                    .position(|w| w == b"*/")
-                {
+                match self.0.src[self.0.pos + 2..].windows(2).position(|w| w == b"*/") {
                     Some(i) => self.0.pos += 2 + i + 2,
                     None => {
                         self.0.st.lex_error.get_or_insert_with(|| {

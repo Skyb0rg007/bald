@@ -19,20 +19,13 @@ impl<'link> Survivors<'link> {
     ) -> Option<(u32, u64)> {
         let object = files[fi];
         let section = &object.sections[target.index()];
-        if section.sh_flags & SHF_GROUP != 0
-            || object.section_name(section).starts_with(b".gnu.linkonce.")
-        {
+        if section.sh_flags & SHF_GROUP != 0 || object.section_name(section).starts_with(b".gnu.linkonce.") {
             let twins = self.twins.get_or_insert_with(|| {
                 crate::index::TwinIndex::new(files, false, |file, section| {
-                    placements[file]
-                        .get(section)
-                        .is_none_or(|p| p.out_sec == DROPPED)
+                    placements[file].get(section).is_none_or(|p| p.out_sec == DROPPED)
                 })
             });
-            let twin = twins.get(&InputSectionId::new(
-                FileId::from_usize_unchecked(fi),
-                target,
-            ))?;
+            let twin = twins.get(&InputSectionId::new(FileId::from_usize_unchecked(fi), target))?;
             let p = placements[twin.file().index()][twin.section().index()];
             return Some((p.out_sec.output_section()?.get(), p.offset));
         }
@@ -41,9 +34,7 @@ impl<'link> Survivors<'link> {
             for (file, object) in files.iter().enumerate() {
                 for (section, p) in placements[file].iter().enumerate() {
                     if let Some(output) = p.out_sec.output_section() {
-                        names
-                            .entry(object.section_name(&object.sections[section]))
-                            .or_insert((output.get(), p.offset));
+                        names.entry(object.section_name(&object.sections[section])).or_insert((output.get(), p.offset));
                     }
                 }
             }

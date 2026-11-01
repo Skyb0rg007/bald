@@ -5,21 +5,9 @@ use bald_input_storage::LinkStorage;
 use std::path::Path;
 fn session(dir: &Path) -> Arc<Session> {
     let storage = LinkStorage::new();
-    let state = open_for_output(
-        &storage,
-        &CacheMode::Path(dir.join("cache")),
-        &dir.join("out"),
-        1,
-        1,
-        0,
-        true,
-    )
-    .unwrap();
-    Session::open_proven(
-        CacheHandles::new(Some(&state)).commit().read(),
-        "paged-map-test",
-    )
-    .unwrap()
+    let state =
+        open_for_output(&storage, &CacheMode::Path(dir.join("cache")), &dir.join("out"), 1, 1, 0, true).unwrap();
+    Session::open_proven(CacheHandles::new(Some(&state)).commit().read(), "paged-map-test").unwrap()
 }
 fn loaded(tree: &Tree<'_>) -> usize {
     tree.verified.borrow().values().map(|v| v.bytes.len()).sum()
@@ -28,29 +16,17 @@ fn loaded(tree: &Tree<'_>) -> usize {
 fn large_directory_point_and_narrow_range_proofs_are_bounded_after_reopen() {
     let dir = tempfile::tempdir().unwrap();
     let s = session(dir.path());
-    let root = initial(
-        &s,
-        (0u128..100_000)
-            .map(|n| (n * 2, vec![(n % 251) as u8; 64]))
-            .collect(),
-    )
-    .unwrap();
+    let root = initial(&s, (0u128..100_000).map(|n| (n * 2, vec![(n % 251) as u8; 64])).collect()).unwrap();
     s.save();
     let s = session(dir.path());
     let mut tree = Tree::new(&s, root).unwrap();
     assert!(loaded(&tree) < pages::SIZE);
-    assert_eq!(
-        tree.get(100_002).unwrap().unwrap().as_ref(),
-        &[(50_001 % 251) as u8; 64]
-    );
+    assert_eq!(tree.get(100_002).unwrap().unwrap().as_ref(), &[(50_001 % 251) as u8; 64]);
     assert!(tree.get(100_003).unwrap().is_none());
     assert!(tree.get(u128::MAX).unwrap().is_none());
     assert!(loaded(&tree) < 2 * pages::SIZE);
     let rows = tree.range(100_000, 100_006).unwrap();
-    assert_eq!(
-        rows.iter().map(|v| v.0).collect::<Vec<_>>(),
-        [100_000, 100_002, 100_004]
-    );
+    assert_eq!(rows.iter().map(|v| v.0).collect::<Vec<_>>(), [100_000, 100_002, 100_004]);
     assert!(loaded(&tree) < 3 * pages::SIZE);
     tree.set(100_002, None).unwrap();
     tree.set(100_003, Some(&[9])).unwrap();
@@ -127,23 +103,12 @@ fn nested_indexes_preserve_extreme_keys_and_overlay_ranges() {
     let s = session(dir.path());
     let mut tree = Tree::new(&s, root).unwrap();
     assert_eq!(tree.get(u128::MAX).unwrap().unwrap().as_ref(), &[4]);
-    assert_eq!(
-        tree.first_at_or_after(19).unwrap().unwrap().0,
-        u128::MAX - 1
-    );
+    assert_eq!(tree.first_at_or_after(19).unwrap().unwrap().0, u128::MAX - 1);
     assert!(tree.get(19).unwrap().is_none());
     tree.set(2, None).unwrap();
     tree.set(19, Some(&[8])).unwrap();
-    let actual: Vec<_> = tree
-        .range(1, u128::MAX)
-        .unwrap()
-        .into_iter()
-        .map(|(k, v)| (k, v.to_vec()))
-        .collect();
+    let actual: Vec<_> = tree.range(1, u128::MAX).unwrap().into_iter().map(|(k, v)| (k, v.to_vec())).collect();
     assert_eq!(actual, [(19, vec![8]), (u128::MAX - 1, vec![3])]);
     assert_eq!(tree.first_at_or_after(2).unwrap().unwrap().0, 19);
-    assert_eq!(
-        tree.first_at_or_after(u128::MAX).unwrap().unwrap().0,
-        u128::MAX
-    );
+    assert_eq!(tree.first_at_or_after(u128::MAX).unwrap().unwrap().0, u128::MAX);
 }

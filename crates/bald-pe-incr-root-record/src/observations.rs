@@ -12,19 +12,10 @@ pub struct Batch<'r, 'a> {
 }
 impl<'r, 'a> Batch<'r, 'a> {
     pub fn new(store: &'r Mutex<Vec<(&'a [u8], Def)>>) -> Self {
-        Self {
-            store,
-            pending: Vec::new(),
-        }
+        Self { store, pending: Vec::new() }
     }
     #[inline]
-    pub fn observe(
-        &mut self,
-        objects: &[CoffObject<'_>],
-        direct: bool,
-        name: &'a [u8],
-        definition: Def,
-    ) {
+    pub fn observe(&mut self, objects: &[CoffObject<'_>], direct: bool, name: &'a [u8], definition: Def) {
         if crate::observes(objects, direct, name, definition) {
             self.pending.push((name, definition));
         }
@@ -39,10 +30,7 @@ impl Clone for Batch<'_, '_> {
 impl Drop for Batch<'_, '_> {
     fn drop(&mut self) {
         if !self.pending.is_empty() {
-            self.store
-                .lock()
-                .unwrap()
-                .extend(std::mem::take(&mut self.pending));
+            self.store.lock().unwrap().extend(std::mem::take(&mut self.pending));
         }
     }
 }
@@ -62,10 +50,7 @@ pub fn collect<'a, R: Send>(
         }
         rows
     } else {
-        definitions
-            .par_iter()
-            .map_with(Batch::new(observed), visit)
-            .collect()
+        definitions.par_iter().map_with(Batch::new(observed), visit).collect()
     }
 }
 
@@ -79,34 +64,19 @@ mod tests {
     fn serial_and_parallel_collection_preserve_pairs_and_sparse_root_obligations() {
         for count in [0usize, 17, 4097] {
             let names: Vec<_> = (0..count)
-                .map(|index| {
-                    format!(
-                        "{}_{index}",
-                        if index % 37 == 0 { "__imp" } else { "ordinary" }
-                    )
-                })
+                .map(|index| format!("{}_{index}", if index % 37 == 0 { "__imp" } else { "ordinary" }))
                 .collect();
             let groups = vec![
                 names
                     .iter()
                     .enumerate()
-                    .map(|(index, name)| {
-                        (
-                            name.as_bytes(),
-                            Def::synthetic(index as u64 + 1, Default::default()),
-                        )
-                    })
+                    .map(|(index, name)| (name.as_bytes(), Def::synthetic(index as u64 + 1, Default::default())))
                     .collect(),
             ];
-            let definitions = bald_pe_names::names::NameMap::from_groups(&groups, |_, _| {
-                panic!("duplicate test name")
-            });
+            let definitions = bald_pe_names::names::NameMap::from_groups(&groups, |_, _| panic!("duplicate test name"));
             let mut prior = None;
             for threads in [1, 4] {
-                let pool = rayon::ThreadPoolBuilder::new()
-                    .num_threads(threads)
-                    .build()
-                    .unwrap();
+                let pool = rayon::ThreadPoolBuilder::new().num_threads(threads).build().unwrap();
                 let observed = Mutex::new(Vec::new());
                 let mut pairs = pool.install(|| {
                     super::collect(&definitions, &observed, |batch, (name, def)| {
@@ -116,12 +86,8 @@ mod tests {
                 });
                 pairs.sort_unstable();
                 assert_eq!(pairs.len(), count);
-                let mut roots: Vec<_> = observed
-                    .into_inner()
-                    .unwrap()
-                    .into_iter()
-                    .map(|(name, def)| (name.to_vec(), def.rva))
-                    .collect();
+                let mut roots: Vec<_> =
+                    observed.into_inner().unwrap().into_iter().map(|(name, def)| (name.to_vec(), def.rva)).collect();
                 roots.sort_unstable();
                 assert_eq!(
                     roots,

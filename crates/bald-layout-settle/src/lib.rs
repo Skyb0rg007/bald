@@ -31,11 +31,7 @@ impl SizeHints {
     pub const NONE: Self = Self {
         relr: 0,
         wide_eh_frame_hdr: false,
-        auth_relr: bald_aarch64_auth_relr::Hints {
-            bytes: 0,
-            packed: 0,
-            fallback: false,
-        },
+        auth_relr: bald_aarch64_auth_relr::Hints { bytes: 0, packed: 0, fallback: false },
         eh_count: None,
         plt_unwind: bald_plt_unwind_types::Hints::NONE,
     };
@@ -57,20 +53,9 @@ pub fn settle<'link>(
     for _ in 0..PASSES {
         let auth = bald_pauth_relr::plan(files, resolution, &layout)?;
         let auth_fits = if let Some(plan) = &auth {
-            let state = layout
-                .dynamic
-                .info
-                .as_ref()
-                .unwrap()
-                .layout
-                .auth_relr
-                .as_ref()
-                .unwrap();
-            let available = state
-                .section
-                .map_or(0, |id| layout.sections.outsecs[id].size);
-            let (next, fits) =
-                state.next_hints(available, plan.words.len() as u64 * 8, plan.packed);
+            let state = layout.dynamic.info.as_ref().unwrap().layout.auth_relr.as_ref().unwrap();
+            let available = state.section.map_or(0, |id| layout.sections.outsecs[id].size);
+            let (next, fits) = state.next_hints(available, plan.words.len() as u64 * 8, plan.packed);
             hints.auth_relr = next;
             fits
         } else {
@@ -90,14 +75,9 @@ pub fn settle<'link>(
         };
         // Once wide, a table stays wide: the loop cannot oscillate.
         let wide = hints.wide_eh_frame_hdr || wide_eh_frame_hdr(files, &layout)?;
-        let count = if unwind::needed(&layout) {
-            unwind::count(files, resolution, &layout)?
-        } else {
-            None
-        };
+        let count = if unwind::needed(&layout) { unwind::count(files, resolution, &layout)? } else { None };
         let eh_fits = count.is_none_or(|n| n == layout.synthetic.eh.fde_count);
-        let plt_unwind = if let (Some(plan), Some(section)) =
-            (&layout.synthetic.eh.generated, layout.synthetic.eh_sec)
+        let plt_unwind = if let (Some(plan), Some(section)) = (&layout.synthetic.eh.generated, layout.synthetic.eh_sec)
         {
             plan.hints(
                 layout.sections.outsecs[section].addr + layout.synthetic.eh.base,
@@ -106,12 +86,7 @@ pub fn settle<'link>(
         } else {
             hints.plt_unwind
         };
-        if relr_fits
-            && auth_fits
-            && eh_fits
-            && wide == hints.wide_eh_frame_hdr
-            && plt_unwind == hints.plt_unwind
-        {
+        if relr_fits && auth_fits && eh_fits && wide == hints.wide_eh_frame_hdr && plt_unwind == hints.plt_unwind {
             // Only the settled image's ASSERTs count.
             if let Some(message) = &layout.script.assertion_failure {
                 return Err(bald_error::message_bytes(
@@ -123,16 +98,7 @@ pub fn settle<'link>(
             }
             layout.relocations.relr = words;
             if let Some(plan) = auth {
-                layout
-                    .dynamic
-                    .info
-                    .as_mut()
-                    .unwrap()
-                    .layout
-                    .auth_relr
-                    .as_mut()
-                    .unwrap()
-                    .words = Some(plan.words);
+                layout.dynamic.info.as_mut().unwrap().layout.auth_relr.as_mut().unwrap().words = Some(plan.words);
             }
             return Ok(layout);
         }
@@ -141,9 +107,7 @@ pub fn settle<'link>(
         hints.eh_count = count;
         layout = relayout(resolution, hints)?;
     }
-    bail!(
-        "internal error: .relr.dyn and .eh_frame_hdr sizes did not converge after {PASSES} layouts"
-    )
+    bail!("internal error: .relr.dyn and .eh_frame_hdr sizes did not converge after {PASSES} layouts")
 }
 
 /// Whether `.eh_frame_hdr` needs lld's sdata8 table: its `.eh_frame`
@@ -160,9 +124,7 @@ pub fn wide_eh_frame_hdr(files: &[FileRef<'_>], layout: &Layout<'_>) -> Result<b
     let fits = |address: u64| i32::try_from(address.wrapping_sub(hdr) as i64).is_ok();
     let (low, high) = (outsecs.iter())
         .filter(|section| section.flags & SHF_ALLOC != 0 && section.size != 0)
-        .fold((hdr, hdr), |(low, high), section| {
-            (low.min(section.addr), high.max(section.addr + section.size))
-        });
+        .fold((hdr, hdr), |(low, high), section| (low.min(section.addr), high.max(section.addr + section.size)));
     if fits(low) && fits(high.saturating_sub(1)) {
         return Ok(false);
     }
@@ -196,9 +158,8 @@ pub fn wide_eh_frame_hdr(files: &[FileRef<'_>], layout: &Layout<'_>) -> Result<b
         };
         // The function is pc_begin's target: a section and an offset in it.
         let at = u64::from(frag.in_off) + 8;
-        let pc = (bald_eh_frame::relas_for_frag(&relas, frag).iter())
-            .find(|rela| rela.r_offset == at)
-            .and_then(|rela| {
+        let pc =
+            (bald_eh_frame::relas_for_frag(&relas, frag).iter()).find(|rela| rela.r_offset == at).and_then(|rela| {
                 let symbol = rela.sym() as usize;
                 let section = obj.sym_real_section(symbol)?;
                 let placement = layout.sections.placements[file].get(section.index())?;

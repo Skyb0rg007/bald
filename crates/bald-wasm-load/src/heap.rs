@@ -17,12 +17,7 @@ pub fn preload<'a>(
     }
     // Explicitly serial LLVM cannot contend with another codegen worker.
     // Preserve its old heap policy and streaming input path without a census.
-    if opts
-        .lto_threads
-        .or(opts.threads)
-        .or_else(|| environment.threads())
-        == Some(1)
-    {
+    if opts.lto_threads.or(opts.threads).or_else(|| environment.threads()) == Some(1) {
         bald_alloc_pages::system_heap::limit_native_arenas();
         return None;
     }
@@ -35,10 +30,7 @@ pub fn preload<'a>(
             break;
         }
     }
-    if inputs
-        .iter()
-        .all(|input| input.as_ref().is_ok_and(|bytes| !may_use_llvm(bytes)))
-    {
+    if inputs.iter().all(|input| input.as_ref().is_ok_and(|bytes| !may_use_llvm(bytes))) {
         bald_alloc_pages::system_heap::limit_native_arenas();
     }
     Some(inputs.into_iter())
@@ -90,17 +82,8 @@ mod tests {
     use super::may_use_llvm;
 
     fn member(archive: &mut Vec<u8>, name: &str, body: &[u8]) {
-        archive.extend_from_slice(
-            format!(
-                "{name:<16}{:<12}{:<6}{:<6}{:<8}{:<10}`\n",
-                0,
-                0,
-                0,
-                0,
-                body.len()
-            )
-            .as_bytes(),
-        );
+        archive
+            .extend_from_slice(format!("{name:<16}{:<12}{:<6}{:<6}{:<8}{:<10}`\n", 0, 0, 0, 0, body.len()).as_bytes());
         archive.extend_from_slice(body);
         if !body.len().is_multiple_of(2) {
             archive.push(b'\n');

@@ -22,11 +22,7 @@ fn bsd_ranlib_indices_support_both_widths_and_byte_orders() {
             table.extend(word(4));
             table.extend(b"foo\0");
             let mut bytes = b"!<arch>\n".to_vec();
-            member(
-                &mut bytes,
-                if wide { "__.SYMDEF_64" } else { "__.SYMDEF" },
-                &table,
-            );
+            member(&mut bytes, if wide { "__.SYMDEF_64" } else { "__.SYMDEF" }, &table);
             member(&mut bytes, "foo.obj/", b"object");
             let archive = Archive::parse(&bytes).unwrap();
             assert!(matches!(archive.members[0].1, Member::Meta));
@@ -113,11 +109,7 @@ fn arm64x_libraries_keep_their_native_imports() {
     index.extend_from_slice(&[0; 4]);
     index.extend_from_slice(b"__imp_FooFn\0");
     member(&mut bytes, "/", &index);
-    member(
-        &mut bytes,
-        "/<ECSYMBOLS>/",
-        &[1, 0, 0, 0, 1, 0, b'#', b'F', 0],
-    );
+    member(&mut bytes, "/<ECSYMBOLS>/", &[1, 0, 0, 0, 1, 0, b'#', b'F', 0]);
     member(&mut bytes, "k32.dll/", &short_import(0xA641));
     let native = bytes.len() as u32;
     member(&mut bytes, "k32.dll/", &short_import(0xAA64));
@@ -133,10 +125,7 @@ fn arm64x_libraries_keep_their_native_imports() {
         })
         .collect();
     assert_eq!(machines, [0, 0, 0, 0xAA64]);
-    assert_eq!(
-        archive.index,
-        [(b"__imp_FooFn".as_slice(), u64::from(native))]
-    );
+    assert_eq!(archive.index, [(b"__imp_FooFn".as_slice(), u64::from(native))]);
 }
 
 #[test]
@@ -156,18 +145,12 @@ fn mixed_long_name_terminators_preserve_names_and_member_order() {
     }
     let archive = Archive::parse(&bytes).unwrap();
     assert_eq!(&archive.names[1..], expected);
-    assert!(
-        archive.members[1..]
-            .iter()
-            .all(|(_, body)| { matches!(body, Member::Coff(data) if *data == b"object") })
-    );
+    assert!(archive.members[1..].iter().all(|(_, body)| { matches!(body, Member::Coff(data) if *data == b"object") }));
 }
 
 #[test]
 fn large_gnu_long_name_table_resolves_each_member() {
-    let expected: Vec<_> = (0..2048)
-        .map(|i| format!("directory/subdirectory/object_{i:08}.obj"))
-        .collect();
+    let expected: Vec<_> = (0..2048).map(|i| format!("directory/subdirectory/object_{i:08}.obj")).collect();
     let mut names = Vec::new();
     let mut offsets = Vec::new();
     for name in &expected {

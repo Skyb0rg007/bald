@@ -68,11 +68,7 @@ fn lld_local_patterns_hide_non_default_symver_definitions() {
          .symver foo_old, foo@V1\n.symver foo_new, foo@@V2\n",
         &[],
     );
-    let ver = script(
-        &t,
-        "lib.ver",
-        "V1 { local: *; };\nV2 { global: foo; } V1;\n",
-    );
+    let ver = script(&t, "lib.ver", "V1 { local: *; };\nV2 { global: foo; } V1;\n");
     for lld in [false, true] {
         success(&link(&t, lld, "lib.so", &["-shared", &ver], &[&object]));
         let syms = dynsym(&t, "lib.so");
@@ -90,18 +86,11 @@ fn lld_warns_about_a_name_both_local_and_global() {
     }
     let mut t = TestDir::new();
     let object = t.obj("a.s", ".text\n.globl foo, bar\nfoo: ret\nbar: ret\n", &[]);
-    let ver = script(
-        &t,
-        "a.ver",
-        "V1 { local: foo; };\nV2 { global: foo; bar; };\n",
-    );
+    let ver = script(&t, "a.ver", "V1 { local: foo; };\nV2 { global: foo; bar; };\n");
     let error = failure(&link(&t, false, "a.so", &["-shared", &ver], &[&object]));
     assert!(error.contains("duplicate expression `foo'"), "{error}");
     let stderr = success(&link(&t, true, "a.so", &["-shared", &ver], &[&object]));
-    assert!(
-        stderr.contains("attempt to reassign symbol 'foo' of VER_NDX_LOCAL to version 'V2'"),
-        "{stderr}"
-    );
+    assert!(stderr.contains("attempt to reassign symbol 'foo' of VER_NDX_LOCAL to version 'V2'"), "{stderr}");
     let syms = dynsym(&t, "a.so");
     assert!(syms.contains("bar@@V2"), "{syms}");
     assert!(!syms.contains(" foo"), "{syms}");
@@ -121,21 +110,13 @@ fn lld_local_names_may_have_only_versioned_definitions() {
          .symver a1, foo@V1\n.symver a2, foo@V2\n",
         &[],
     );
-    let ver = script(
-        &t,
-        "t.ver",
-        "V1 { global: bar; local: foo; };\nV2 { global: baz; };\n",
-    );
+    let ver = script(&t, "t.ver", "V1 { global: bar; local: foo; };\nV2 { global: baz; };\n");
     success(&link(&t, true, "t.so", &["-shared", &ver], &[&object]));
     let syms = dynsym(&t, "t.so");
     assert!(syms.contains("foo@V2"), "{syms}");
     assert!(!syms.contains("foo@V1"), "{syms}");
     // A name nothing defines in any form is still refused.
-    let ver = script(
-        &t,
-        "u.ver",
-        "V1 { global: bar; local: nosuch; };\nV2 { global: baz; };\n",
-    );
+    let ver = script(&t, "u.ver", "V1 { global: bar; local: nosuch; };\nV2 { global: baz; };\n");
     let error = failure(&link(&t, true, "t.so", &["-shared", &ver], &[&object]));
     assert!(error.contains("nosuch"), "{error}");
 }
@@ -163,11 +144,7 @@ fn gnu_unique_objects_stay_preemptible_under_symbolic_binding() {
             let relocs = readelf_stdout(&["-rW"], &t.path("u.so"));
             // -Bsymbolic-functions leaves data preemptible in both.
             let preemptible = !lld || flag == "-Bsymbolic-functions";
-            assert_eq!(
-                relocs.contains("uvar"),
-                preemptible,
-                "{flag} lld={lld}: {relocs}"
-            );
+            assert_eq!(relocs.contains("uvar"), preemptible, "{flag} lld={lld}: {relocs}");
         }
     }
 }
@@ -194,10 +171,7 @@ fn non_pie_undefined_weak_words_resolve_to_zero() {
     for lld in [false, true] {
         success(&link(&t, lld, "m", &[], &[&main, &library]));
         let relocs = readelf_stdout(&["-rW"], &t.path("m"));
-        assert!(
-            !relocs.contains("wfn") && !relocs.contains("wvar"),
-            "lld={lld}: {relocs}"
-        );
+        assert!(!relocs.contains("wfn") && !relocs.contains("wvar"), "lld={lld}: {relocs}");
         assert!(relocs.contains("wgot"), "lld={lld}: {relocs}");
     }
 }
@@ -213,33 +187,15 @@ fn command_line_roots_find_an_as_needed_definition_an_object_needs() {
     let mut t = TestDir::new();
     let dso = t.obj("d.s", ".data\n.globl y\ny: .long 1\n", &[]);
     let library = shared(&t, "libd.so", &dso);
-    let member = t.obj(
-        "a.s",
-        ".data\n.globl y, other_arc\ny: .long 3\nother_arc: .long 3\n",
-        &[],
-    );
+    let member = t.obj("a.s", ".data\n.globl y, other_arc\ny: .long 3\nother_arc: .long 3\n", &[]);
     let archive = t.path("liba.a");
-    let ar = Command::new("ar")
-        .arg("rc")
-        .arg(&archive)
-        .arg(&member)
-        .status();
+    let ar = Command::new("ar").arg("rc").arg(&archive).arg(&member).status();
     assert!(ar.unwrap().success());
-    let refers = t.obj(
-        "m.s",
-        ".text\n.globl _start\n_start: movq y@GOTPCREL(%rip), %rax\n ret\n",
-        &[],
-    );
+    let refers = t.obj("m.s", ".text\n.globl _start\n_start: movq y@GOTPCREL(%rip), %rax\n ret\n", &[]);
     let alone = t.obj("n.s", ".text\n.globl _start\n_start: ret\n", &[]);
     for (main, extracted) in [(&refers, false), (&alone, true)] {
         let args = ["-pie", "--as-needed"];
-        let inputs = [
-            main.as_path(),
-            &library,
-            Path::new("-u"),
-            Path::new("y"),
-            &archive,
-        ];
+        let inputs = [main.as_path(), &library, Path::new("-u"), Path::new("y"), &archive];
         success(&link(&t, false, "m", &args, &inputs));
         let symtab = readelf_stdout(&["-sW"], &t.path("m"));
         assert_eq!(symtab.contains("other_arc"), extracted, "{symtab}");
@@ -262,11 +218,7 @@ fn lld_executable_weak_reference_covers_a_library_reference() {
          movq foo@GOTPCREL(%rip), %rax\n ret\n",
         &[],
     );
-    let none = t.obj(
-        "n.s",
-        ".text\n.globl _start\n_start: call maybe@PLT\n ret\n",
-        &[],
-    );
+    let none = t.obj("n.s", ".text\n.globl _start\n_start: call maybe@PLT\n ret\n", &[]);
     success(&link(&t, true, "m", &["-pie"], &[&weak, &library]));
     let error = failure(&link(&t, false, "m", &["-pie"], &[&weak, &library]));
     assert!(error.contains("undefined reference to `foo'"), "{error}");
@@ -297,11 +249,7 @@ fn gnu_export_dynamic_preserves_explicit_shared_versions() {
             success(&link(&t, lld, "versions.so", &args, &[&object]));
             let syms = dynsym(&t, "versions.so");
             for name in ["foo@V1", "foo@@V2"] {
-                assert_eq!(
-                    syms.contains(name),
-                    (!lld && export) || (lld && name == "foo@@V2"),
-                    "{syms}"
-                );
+                assert_eq!(syms.contains(name), (!lld && export) || (lld && name == "foo@@V2"), "{syms}");
             }
         }
     }
@@ -313,11 +261,8 @@ fn gnu_anonymous_script_hides_explicit_executable_versions() {
         return;
     }
     let mut t = TestDir::new();
-    let object = t.obj(
-        "anon.s",
-        ".text\n.globl _start,old,bar\n_start: ret\nold: ret\nbar: ret\n.symver old,foo@V0\n",
-        &[],
-    );
+    let object =
+        t.obj("anon.s", ".text\n.globl _start,old,bar\n_start: ret\nold: ret\nbar: ret\n.symver old,foo@V0\n", &[]);
     let ver = script(&t, "anon.ver", "{ global: bar; local: *; };");
     success(&link(&t, false, "anon", &["-pie", "-E", &ver], &[&object]));
     let syms = dynsym(&t, "anon");
@@ -344,23 +289,12 @@ fn gnu_got_definitions_export_only_on_riscv_and_s390() {
             .arg(t.path("got.o"))
             .output()
             .unwrap();
-        assert!(
-            status.status.success(),
-            "{}",
-            String::from_utf8_lossy(&status.stderr)
-        );
+        assert!(status.status.success(), "{}", String::from_utf8_lossy(&status.stderr));
         for lld in [false, true] {
-            success(&link(
-                &t,
-                lld,
-                "got",
-                &["-pie", "-e", "get", "--dynamic-linker=/lib/ld.so"],
-                &[&t.path("got.o")],
-            ));
+            success(&link(&t, lld, "got", &["-pie", "-e", "get", "--dynamic-linker=/lib/ld.so"], &[&t.path("got.o")]));
             let syms = dynsym(&t, "got");
             assert_eq!(
-                syms.lines()
-                    .any(|l| l.split_whitespace().last() == Some("gv")),
+                syms.lines().any(|l| l.split_whitespace().last() == Some("gv")),
                 expected && !lld,
                 "{target} lld={lld}: {syms}"
             );
@@ -379,11 +313,7 @@ fn gnu_symbolic_tls_binding_follows_backend() {
         ("riscv64-linux-gnu", false),
         ("s390x-linux-gnu", false),
     ] {
-        std::fs::write(
-            t.path("tls.c"),
-            "__thread int tlsvar=4; int get(void){return tlsvar;}",
-        )
-        .unwrap();
+        std::fs::write(t.path("tls.c"), "__thread int tlsvar=4; int get(void){return tlsvar;}").unwrap();
         let status = Command::new("clang")
             .args(["-target", target, "-fPIC", "-O1", "-c"])
             .arg(t.path("tls.c"))
@@ -391,11 +321,7 @@ fn gnu_symbolic_tls_binding_follows_backend() {
             .arg(t.path("tls.o"))
             .output()
             .unwrap();
-        assert!(
-            status.status.success(),
-            "{}",
-            String::from_utf8_lossy(&status.stderr)
-        );
+        assert!(status.status.success(), "{}", String::from_utf8_lossy(&status.stderr));
         let list = t.path("list");
         std::fs::write(&list, "{ get; };").unwrap();
         for flag in [
@@ -403,19 +329,9 @@ fn gnu_symbolic_tls_binding_follows_backend() {
             format!("--dynamic-list={}", list.display()),
             "--dynamic-list-data".to_owned(),
         ] {
-            success(&link(
-                &t,
-                false,
-                "tls.so",
-                &["-shared", &flag],
-                &[&t.path("tls.o")],
-            ));
+            success(&link(&t, false, "tls.so", &["-shared", &flag], &[&t.path("tls.o")]));
             let relocs = readelf_stdout(&["-rW"], &t.path("tls.so"));
-            assert_eq!(
-                relocs.contains("tlsvar"),
-                !local,
-                "{target} {flag}: {relocs}"
-            );
+            assert_eq!(relocs.contains("tlsvar"), !local, "{target} {flag}: {relocs}");
         }
     }
 }
@@ -447,11 +363,7 @@ fn exported_executable_tls_requires_loader_and_uses_ie_on_both_x86_backends() {
             let rels = readelf_stdout(&["-rW"], &t.path("tls-exe"));
             assert_eq!(rels.contains("tv"), loader, "{target}: {rels}");
             if !loader {
-                let dis = Command::new("objdump")
-                    .arg("-d")
-                    .arg(t.path("tls-exe"))
-                    .output()
-                    .unwrap();
+                let dis = Command::new("objdump").arg("-d").arg(t.path("tls-exe")).output().unwrap();
                 let text = String::from_utf8_lossy(&dis.stdout);
                 assert!(!text.contains("__tls_get_addr"), "{text}");
             }
@@ -463,11 +375,8 @@ fn exported_executable_tls_requires_loader_and_uses_ie_on_both_x86_backends() {
 fn exported_weak_tls_is_loader_bound_on_x86() {
     let t = TestDir::new();
     for target in ["x86_64-linux-gnu", "i386-linux-gnu"] {
-        let obj = compile_target(
-            &t,
-            target,
-            "extern __thread int tv __attribute__((weak)); int *get(void){return &tv;}",
-        );
+        let obj =
+            compile_target(&t, target, "extern __thread int tv __attribute__((weak)); int *get(void){return &tv;}");
         let list = t.path("tls.list");
         std::fs::write(&list, "{ tv; };").unwrap();
         let dynamic_list = format!("--dynamic-list={}", list.display());
@@ -487,11 +396,8 @@ fn exported_weak_tls_is_loader_bound_on_x86() {
 fn dso_referenced_weak_tls_receives_dynamic_binding() {
     let t = TestDir::new();
     for target in ["x86_64-linux-gnu", "i386-linux-gnu"] {
-        let obj = compile_target(
-            &t,
-            target,
-            "extern __thread int tv __attribute__((weak)); int *get(void){return &tv;}",
-        );
+        let obj =
+            compile_target(&t, target, "extern __thread int tv __attribute__((weak)); int *get(void){return &tv;}");
         let library = shared(&t, "ref.so", &obj);
         let main = compile_target(
             &t,
@@ -511,10 +417,9 @@ fn dso_referenced_weak_tls_receives_dynamic_binding() {
             assert!(!rels.contains("other"), "{target}: {rels}");
             let symbols = dynsym(&t, "weak-dso");
             assert!(
-                symbols.lines().any(|s| s.contains("TLS")
-                    && s.contains("WEAK")
-                    && s.contains("UND")
-                    && s.ends_with(" tv")),
+                symbols
+                    .lines()
+                    .any(|s| s.contains("TLS") && s.contains("WEAK") && s.contains("UND") && s.ends_with(" tv")),
                 "{symbols}"
             );
         }
@@ -529,7 +434,11 @@ fn dso_referenced_weak_tls_binds_to_preload_at_runtime() {
     let mut t = TestDir::new();
     let reader = t.obj("reader.s", ".text\n.globl lread\n.type lread,@function\nlread: mov tv@gottpoff(%rip),%rax\nmov %fs:(%rax),%eax\nret\n.weak tv\n.type tv,@tls_object\n", &[]);
     let library = shared(&t, "reader.so", &reader);
-    let definition = t.obj("definition.s", ".section .tdata,\"awT\",@progbits\n.globl tv\n.type tv,@tls_object\n.size tv,4\ntv: .long 77\n", &[]);
+    let definition = t.obj(
+        "definition.s",
+        ".section .tdata,\"awT\",@progbits\n.globl tv\n.type tv,@tls_object\n.size tv,4\ntv: .long 77\n",
+        &[],
+    );
     let preload = shared(&t, "definition.so", &definition);
     let main = t.obj("main.s", ".text\n.globl _start\n_start: mov tv@gottpoff(%rip),%rax\nmov %fs:(%rax),%edi\ncall lread@PLT\ncmp $77,%eax\njne 1f\ncmp $77,%edi\njne 1f\nxor %edi,%edi\njmp 2f\n1: mov $1,%edi\n2: mov $60,%eax\nsyscall\n.weak tv\n.type tv,@tls_object\n", &[]);
     for output in ["-pie", "-no-pie"] {
@@ -540,10 +449,7 @@ fn dso_referenced_weak_tls_binds_to_preload_at_runtime() {
             &[output, "--dynamic-linker=/lib64/ld-linux-x86-64.so.2"],
             &[&main, &library],
         ));
-        let ran = Command::new(t.path("runtime"))
-            .env("LD_PRELOAD", &preload)
-            .output()
-            .unwrap();
+        let ran = Command::new(t.path("runtime")).env("LD_PRELOAD", &preload).output().unwrap();
         assert!(ran.status.success(), "{ran:?}");
     }
 }
@@ -559,13 +465,7 @@ fn aarch64_gnu_weak_tls_keeps_descriptor() {
         };
         let obj = compile_target(&t, "aarch64-linux-gnu", source);
         for lld in [false, true] {
-            success(&link(
-                &t,
-                lld,
-                "desc",
-                &["-pie", "-e", "get", "--dynamic-linker=/lib/ld.so"],
-                &[&obj],
-            ));
+            success(&link(&t, lld, "desc", &["-pie", "-e", "get", "--dynamic-linker=/lib/ld.so"], &[&obj]));
             let rels = readelf_stdout(&["-rW"], &t.path("desc"));
             assert_eq!(rels.contains("R_AARCH64_TLSDESC"), weak && !lld, "{rels}");
         }
@@ -588,20 +488,10 @@ fn riscv_got_exports_cover_tls_protected_and_script_definitions() {
             std::fs::write(&script, alias).unwrap();
             script.to_str().unwrap().to_owned()
         };
-        success(&link(
-            &t,
-            false,
-            "exports",
-            &["-pie", "-e", "get", "--dynamic-linker=/lib/ld.so", &flag],
-            &[&obj],
-        ));
+        success(&link(&t, false, "exports", &["-pie", "-e", "get", "--dynamic-linker=/lib/ld.so", &flag], &[&obj]));
         let syms = dynsym(&t, "exports");
         for name in ["tv", "ie", "gv", "al"] {
-            assert!(
-                syms.lines()
-                    .any(|l| l.split_whitespace().last() == Some(name)),
-                "{alias} {name}: {syms}"
-            );
+            assert!(syms.lines().any(|l| l.split_whitespace().last() == Some(name)), "{alias} {name}: {syms}");
         }
     }
 }
@@ -617,29 +507,14 @@ fn riscv_got_exports_survive_as_needed_and_exclude_ifunc() {
         "int gv=5; static int impl(void){return 1;} static void *res(void){return impl;} int fun(void) __attribute__((ifunc(\"res\"))); int *get(void){return &gv;} void *fn(void){return fun;}",
     );
     for export in [false, true] {
-        let mut args = vec![
-            "-pie",
-            "-e",
-            "get",
-            "--dynamic-linker=/lib/ld.so",
-            "--as-needed",
-        ];
+        let mut args = vec!["-pie", "-e", "get", "--dynamic-linker=/lib/ld.so", "--as-needed"];
         if export {
             args.push("-E");
         }
         success(&link(&t, false, "got", &args, &[&obj, &lib]));
         let syms = dynsym(&t, "got");
-        assert!(
-            syms.lines()
-                .any(|l| l.split_whitespace().last() == Some("gv")),
-            "{syms}"
-        );
-        assert_eq!(
-            syms.lines()
-                .any(|l| l.split_whitespace().last() == Some("fun")),
-            export,
-            "{syms}"
-        );
+        assert!(syms.lines().any(|l| l.split_whitespace().last() == Some("gv")), "{syms}");
+        assert_eq!(syms.lines().any(|l| l.split_whitespace().last() == Some("fun")), export, "{syms}");
         let dynamic = readelf_stdout(&["-dW"], &t.path("got"));
         assert!(!dynamic.contains("unused.so"), "{dynamic}");
     }
@@ -657,16 +532,16 @@ fn x86_static_exported_tls_and_preloaded_exported_weak_tls_run() {
     let provider = t.obj("provider.c", "__thread int tv=42;", &["-fPIC"]);
     let library = shared(&t, "provider.so", &provider);
     for weak in [false, true] {
-        let main = t.obj("main.c", if weak {
-            "extern int *get(void); int main(void){return *get()!=42;}"
-        } else {
-            "__thread int tv=9; extern int *get(void); int main(void){return *get()!=9 || get()!=&tv;}"
-        }, &["-O2"]);
-        for dialect in [
-            "-ftls-model=initial-exec",
-            "-ftls-model=global-dynamic",
-            "-mtls-dialect=gnu2",
-        ] {
+        let main = t.obj(
+            "main.c",
+            if weak {
+                "extern int *get(void); int main(void){return *get()!=42;}"
+            } else {
+                "__thread int tv=9; extern int *get(void); int main(void){return *get()!=9 || get()!=&tv;}"
+            },
+            &["-O2"],
+        );
+        for dialect in ["-ftls-model=initial-exec", "-ftls-model=global-dynamic", "-mtls-dialect=gnu2"] {
             let getter = t.obj(
                 "getter.c",
                 if weak {
@@ -678,11 +553,7 @@ fn x86_static_exported_tls_and_preloaded_exported_weak_tls_run() {
             );
             let out = Command::new("cc")
                 .arg(format!("-B{}", driver.display()))
-                .args([
-                    "-Wl,--no-fork",
-                    "-Wl,-E",
-                    if weak { "-pie" } else { "-static" },
-                ])
+                .args(["-Wl,--no-fork", "-Wl,-E", if weak { "-pie" } else { "-static" }])
                 .arg(&main)
                 .arg(&getter)
                 .arg("-o")

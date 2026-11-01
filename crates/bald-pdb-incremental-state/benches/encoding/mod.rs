@@ -16,14 +16,7 @@ pub fn run() {
     };
     let raw = vec![0x51; if shape == "prefix" { count } else { 32 }];
     let names = vec![0x79; if shape == "both" { count } else { 0 }];
-    let base = vec![
-        0x37;
-        if matches!(shape, "base" | "both") {
-            count
-        } else {
-            0
-        }
-    ];
+    let base = vec![0x37; if matches!(shape, "base" | "both") { count } else { 0 }];
     let mappings: [Vec<u32>; 2] = std::array::from_fn(|space| {
         let len = match shape {
             "maps" | "both" => {
@@ -36,9 +29,7 @@ pub fn run() {
             "prefix" => count.min(16) / (space + 1),
             _ => 0,
         };
-        (0..len)
-            .map(|i| FIRST + (i as u32).wrapping_mul(17 + space as u32))
-            .collect()
+        (0..len).map(|i| FIRST + (i as u32).wrapping_mul(17 + space as u32)).collect()
     });
     let s = State {
         types: b"unused predecessor raw types",
@@ -46,10 +37,7 @@ pub fn run() {
         fresh: false,
         map: Map::embedded(
             (0..entries)
-                .map(|i| Index {
-                    space: if i % 3 == 0 { Space::Id } else { Space::Type },
-                    value: FIRST + i as u32,
-                })
+                .map(|i| Index { space: if i % 3 == 0 { Space::Id } else { Space::Type }, value: FIRST + i as u32 })
                 .collect(),
         ),
         owned: (0..entries).map(|i| i % 2 == 0).collect(),
@@ -57,10 +45,7 @@ pub fn run() {
         after: [entries, entries],
         total: [entries, entries],
         can_change_types: true,
-        history: (shape != "none").then_some(History {
-            base,
-            mapping: mappings,
-        }),
+        history: (shape != "none").then_some(History { base, mapping: mappings }),
     };
     let output = serialize_state(&raw, &s);
     let parsed = state(&output).unwrap();
@@ -81,9 +66,7 @@ pub fn run() {
     assert_eq!(parsed.can_change_types, s.can_change_types);
     drop(parsed);
     let bytes = output.len();
-    let fingerprint = output
-        .iter()
-        .fold(0u64, |h, &b| h.wrapping_mul(31).wrapping_add(u64::from(b)));
+    let fingerprint = output.iter().fold(0u64, |h, &b| h.wrapping_mul(31).wrapping_add(u64::from(b)));
     drop(output);
     for _ in 0..3 {
         black_box(serialize_state(&raw, &s));

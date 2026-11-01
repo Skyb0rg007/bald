@@ -4,9 +4,7 @@ use bald_elf_types::Arch;
 
 #[test]
 fn inferred_abi_loaders_and_explicit_overrides() {
-    let std::ops::ControlFlow::Continue(parsed) =
-        bald_args::parse(["input.o"].into_iter()).unwrap()
-    else {
+    let std::ops::ControlFlow::Continue(parsed) = bald_args::parse(["input.o"].into_iter()).unwrap() else {
         panic!("expected link arguments")
     };
     let common = parsed.common;
@@ -35,39 +33,21 @@ fn inferred_abi_loaders_and_explicit_overrides() {
         (Arch::LoongArch64, 1, "/lib64/ld-linux-loongarch-lp64s.so.1"),
         (Arch::LoongArch64, 2, "/lib64/ld-linux-loongarch-lp64f.so.1"),
         (Arch::LoongArch64, 3, "/lib64/ld-linux-loongarch-lp64d.so.1"),
-        (
-            Arch::LoongArch32,
-            1,
-            "/lib32/ld-linux-loongarch-ilp32s.so.1",
-        ),
-        (
-            Arch::LoongArch32,
-            2,
-            "/lib32/ld-linux-loongarch-ilp32f.so.1",
-        ),
-        (
-            Arch::LoongArch32,
-            3,
-            "/lib32/ld-linux-loongarch-ilp32d.so.1",
-        ),
+        (Arch::LoongArch32, 1, "/lib32/ld-linux-loongarch-ilp32s.so.1"),
+        (Arch::LoongArch32, 2, "/lib32/ld-linux-loongarch-ilp32f.so.1"),
+        (Arch::LoongArch32, 3, "/lib32/ld-linux-loongarch-ilp32d.so.1"),
         (Arch::Sparc64, 0, "/lib64/ld-linux.so.2"),
         (Arch::Sh4, 0, "/lib/ld-linux.so.2"),
         (Arch::Sh4Be, 0, "/lib/ld-linux.so.2"),
     ];
     for (arch, flags, expected) in cases {
-        let args = LinkArgs {
-            common: &common,
-            elf: &elf,
-        };
+        let args = LinkArgs { common: &common, elf: &elf };
         assert_eq!(dynamic_linker(&args, arch, flags), expected);
         let mut explicit = elf.clone();
         explicit.layout.dynamic_linker_given = true;
         for value in ["/custom/loader", ""] {
             explicit.layout.dynamic_linker = value.into();
-            let args = LinkArgs {
-                common: &common,
-                elf: &explicit,
-            };
+            let args = LinkArgs { common: &common, elf: &explicit };
             assert_eq!(dynamic_linker(&args, arch, flags), value);
         }
     }
@@ -75,19 +55,12 @@ fn inferred_abi_loaders_and_explicit_overrides() {
 
 #[test]
 fn freebsd_output_format_brands_the_image() {
-    let std::ops::ControlFlow::Continue(parsed) =
-        bald_args::parse(["input.o"].into_iter()).unwrap()
-    else {
+    let std::ops::ControlFlow::Continue(parsed) = bald_args::parse(["input.o"].into_iter()).unwrap() else {
         panic!("expected arguments")
     };
     let mut elf = parsed.elf;
     elf.linking.ld_lld = true;
-    elf.script
-        .script_targets
-        .push("elf64-littleaarch64-freebsd".into());
-    let args = LinkArgs {
-        common: &parsed.common,
-        elf: &elf,
-    };
+    elf.script.script_targets.push("elf64-littleaarch64-freebsd".into());
+    let args = LinkArgs { common: &parsed.common, elf: &elf };
     assert_eq!(super::osabi(&args, &[], &[], &[], &[]), 9);
 }

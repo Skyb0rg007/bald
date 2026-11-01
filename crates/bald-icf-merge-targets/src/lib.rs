@@ -24,28 +24,19 @@ impl<'a> MergeTargets<'a> {
     }
 
     pub fn target(&self, section: InputSectionId, offset: u64, extra: u64) -> Target {
-        let mapped = self
-            .index
-            .get(section.file().index(), section.section().index())
-            .zip(self.prescan)
-            .and_then(|(input, prescan)| match &prescan.dedup {
+        let mapped = self.index.get(section.file().index(), section.section().index()).zip(self.prescan).and_then(
+            |(input, prescan)| match &prescan.dedup {
                 PreDedup::Small(pd) => target(pd, input.index(), offset, extra),
                 PreDedup::Large(pd) => target(pd, input.index(), offset, extra),
-            });
+            },
+        );
         mapped.unwrap_or(Target::UnmappedMerge(section, offset, extra))
     }
 }
 
-fn target<const OFFSETS: usize>(
-    pd: &PreDedupN<'_, OFFSETS>,
-    input: usize,
-    offset: u64,
-    extra: u64,
-) -> Option<Target> {
+fn target<const OFFSETS: usize>(pd: &PreDedupN<'_, OFFSETS>, input: usize, offset: u64, extra: u64) -> Option<Target> {
     let fragments = pd.fragments(input);
-    let index = fragments
-        .partition_point(|f| u64::from(f.in_off) <= offset)
-        .checked_sub(1)?;
+    let index = fragments.partition_point(|f| u64::from(f.in_off) <= offset).checked_sub(1)?;
     let fragment = fragments[index];
     let delta = offset - u64::from(fragment.in_off);
     if delta >= u64::from(fragment.len) {
@@ -54,9 +45,5 @@ fn target<const OFFSETS: usize>(
     // Shard-local offsets remain distinct through liveness compaction and
     // rebasing. Identical bytes can occupy several offsets for alignment.
     let namespace = (pd.sec_ni[input].index() as u64) << 8 | u64::from(fragment.shard);
-    Some(Target::Merge(
-        namespace,
-        u64::from(fragment.out_off) + delta,
-        extra,
-    ))
+    Some(Target::Merge(namespace, u64::from(fragment.out_off) + delta, extra))
 }

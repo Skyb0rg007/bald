@@ -6,13 +6,11 @@ struct Locale {
     dependency: String,
 }
 #[cfg(unix)]
-type NewLocale =
-    unsafe extern "C" fn(libc::c_int, *const libc::c_char, libc::locale_t) -> libc::locale_t;
+type NewLocale = unsafe extern "C" fn(libc::c_int, *const libc::c_char, libc::locale_t) -> libc::locale_t;
 #[cfg(unix)]
 type UseLocale = unsafe extern "C" fn(libc::locale_t) -> libc::locale_t;
 #[cfg(unix)]
-type FnMatch =
-    unsafe extern "C" fn(*const libc::c_char, *const libc::c_char, libc::c_int) -> libc::c_int;
+type FnMatch = unsafe extern "C" fn(*const libc::c_char, *const libc::c_char, libc::c_int) -> libc::c_int;
 
 #[cfg(unix)]
 struct Api {
@@ -26,10 +24,7 @@ fn symbol(name: &std::ffi::CStr) -> *mut libc::c_void {
     // POSIX permits a function pointer returned by dlsym to be called with
     // that export's signature. Missing exports fail closed before evaluation.
     let address = unsafe { libc::dlsym(libc::RTLD_DEFAULT, name.as_ptr()) };
-    assert!(
-        !address.is_null(),
-        "required libc filename-locale export missing: {name:?}"
-    );
+    assert!(!address.is_null(), "required libc filename-locale export missing: {name:?}");
     address
 }
 
@@ -47,11 +42,7 @@ impl Api {
             }
         }
         #[cfg(not(all(target_env = "gnu", not(target_feature = "crt-static"))))]
-        Self {
-            new: libc::newlocale,
-            set: libc::uselocale,
-            matches: libc::fnmatch,
-        }
+        Self { new: libc::newlocale, set: libc::uselocale, matches: libc::fnmatch }
     }
 }
 
@@ -82,16 +73,11 @@ fn snapshot() -> &'static Locale {
         // uselocale changes only a worker's thread-local locale; none is freed
         // while another worker may still use it.
         let api = Api::load();
-        let mut locale =
-            unsafe { (api.new)(libc::LC_ALL_MASK, c"".as_ptr(), std::ptr::null_mut()) };
+        let mut locale = unsafe { (api.new)(libc::LC_ALL_MASK, c"".as_ptr(), std::ptr::null_mut()) };
         if locale.is_null() {
             locale = unsafe { (api.new)(libc::LC_ALL_MASK, c"C".as_ptr(), std::ptr::null_mut()) };
         }
-        Locale {
-            api,
-            handle: locale as usize,
-            dependency,
-        }
+        Locale { api, handle: locale as usize, dependency }
     })
 }
 

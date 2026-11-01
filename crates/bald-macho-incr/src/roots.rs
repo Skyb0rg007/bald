@@ -19,10 +19,7 @@ pub(crate) struct Roots<'a> {
 }
 impl<'a> Roots<'a> {
     pub(crate) fn new(aliases: &'a [(String, String)], names: &[&'a str]) -> Self {
-        let aliases: Aliases<'a> = aliases
-            .iter()
-            .map(|(real, alias)| (alias.as_str(), real.as_str()))
-            .collect();
+        let aliases: Aliases<'a> = aliases.iter().map(|(real, alias)| (alias.as_str(), real.as_str())).collect();
         let required = names.iter().map(|&name| target(name, &aliases)).collect();
         Self { aliases, required }
     }

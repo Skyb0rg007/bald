@@ -43,8 +43,7 @@ fn entry(name: &str, data: &[u8], bsd: bool) -> Vec<u8> {
         format!("{name}/")
     };
     let size = data.len() + if bsd { name.len() } else { 0 };
-    let mut bytes =
-        format!("{field:<16}{:<12}{:<6}{:<6}{:<8}{size:<10}`\n", 0, 0, 0, 0).into_bytes();
+    let mut bytes = format!("{field:<16}{:<12}{:<6}{:<6}{:<8}{size:<10}`\n", 0, 0, 0, 0).into_bytes();
     if bsd {
         bytes.extend_from_slice(name.as_bytes());
     }

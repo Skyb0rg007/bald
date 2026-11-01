@@ -21,11 +21,7 @@ impl<'c> Transaction<'c> {
     pub fn open(cache: CacheCommit<'c>) -> Option<Self> {
         let loaded = cache.read().loaded()?;
         let file = open_loaded_cache(cache.cache_path()?, loaded.file)?;
-        Some(Self {
-            cache,
-            file,
-            mapped: None,
-        })
+        Some(Self { cache, file, mapped: None })
     }
 
     /// The cache file, for fields a caller writes itself.
@@ -39,9 +35,7 @@ impl<'c> Transaction<'c> {
         let Some(loaded) = self.cache.read().loaded() else {
             return false;
         };
-        self.write_header(&CacheHeader::output_identity_patch(
-            loaded.output().disowned(),
-        ))
+        self.write_header(&CacheHeader::output_identity_patch(loaded.output().disowned()))
     }
 
     /// Write fields through a writable mapping from here on. A mapping wins

@@ -74,18 +74,7 @@ fn pdb_replay_refreshes_a_new_inode_only_after_verifying_its_bytes() {
         let original = std::fs::metadata(&pdb).unwrap();
         let storage = LinkStorage::new();
         let (metadata, identity) = bald_input_cache_io::stat_path(&output).unwrap();
-        let open = || {
-            open_for_output(
-                &storage,
-                &CacheMode::Path(cache_path.clone()),
-                &output,
-                7,
-                8,
-                0,
-                true,
-            )
-            .unwrap()
-        };
+        let open = || open_for_output(&storage, &CacheMode::Path(cache_path.clone()), &output, 7, 8, 0, true).unwrap();
         let initial = open();
         let arguments = args_identity(CacheHandles::new(Some(&initial)).recorder().read()).unwrap();
         let mut header = vec![0; CacheHeader::data_offset(0).unwrap()];
@@ -113,10 +102,7 @@ fn pdb_replay_refreshes_a_new_inode_only_after_verifying_its_bytes() {
             handles.recorder(),
             "input.o",
             b"input generation",
-            NoteTime {
-                mtime_ns: 10,
-                stamp: 1,
-            },
+            NoteTime { mtime_ns: 10, stamp: 1 },
             false,
             None,
         );
@@ -138,10 +124,7 @@ fn pdb_replay_refreshes_a_new_inode_only_after_verifying_its_bytes() {
         std::fs::rename(&pdb, dir.path().join("old.pdb")).unwrap();
         let transaction = OutputTransaction::default();
         let diagnostics = Diagnostics::default();
-        let options = PeArgs {
-            pdb: Some(pdb.clone()),
-            ..Default::default()
-        };
+        let options = PeArgs { pdb: Some(pdb.clone()), ..Default::default() };
         let request = request(&output, &transaction, &options, &diagnostics);
         // Raw argv identities cannot authorize replay in a bound namespace.
         let unbound = encode(&captured, 7).unwrap();
@@ -162,17 +145,8 @@ fn pdb_replay_refreshes_a_new_inode_only_after_verifying_its_bytes() {
         .unwrap();
         let proof = Proof::read(cache, &request).expect("missing PDB has sealed replay bytes");
         // Model clonefile's result with an ordinary copy, regardless of host.
-        std::io::copy(
-            &mut proof.maps[0].1.source().unwrap(),
-            &mut std::fs::File::create(&pdb).unwrap(),
-        )
-        .unwrap();
-        std::fs::File::options()
-            .write(true)
-            .open(&pdb)
-            .unwrap()
-            .set_modified(original.modified().unwrap())
-            .unwrap();
+        std::io::copy(&mut proof.maps[0].1.source().unwrap(), &mut std::fs::File::create(&pdb).unwrap()).unwrap();
+        std::fs::File::options().write(true).open(&pdb).unwrap().set_modified(original.modified().unwrap()).unwrap();
         #[cfg(unix)]
         {
             use std::os::unix::fs::MetadataExt as _;
@@ -187,12 +161,8 @@ fn pdb_replay_refreshes_a_new_inode_only_after_verifying_its_bytes() {
             assert_eq!(std::fs::read(&proof_file).unwrap(), old_proof);
             assert!(Proof::read(cache, &request).is_none());
         } else {
-            assert_eq!(
-                std::fs::read(&proof_file).unwrap(),
-                output_proof(&paths).unwrap()
-            );
-            let next = Proof::read(cache, &request)
-                .expect("refreshed identity must support the next null link");
+            assert_eq!(std::fs::read(&proof_file).unwrap(), output_proof(&paths).unwrap());
+            let next = Proof::read(cache, &request).expect("refreshed identity must support the next null link");
             assert!(next.finish(cache, &request, Update::Null));
         }
     }
@@ -209,18 +179,7 @@ fn a_deleted_implicit_manifest_requires_its_sealed_generation() {
         std::fs::write(&manifest, b"dependency generation").unwrap();
         let storage = LinkStorage::new();
         let (metadata, identity) = bald_input_cache_io::stat_path(&output).unwrap();
-        let open = || {
-            open_for_output(
-                &storage,
-                &CacheMode::Path(cache_path.clone()),
-                &output,
-                7,
-                8,
-                0,
-                true,
-            )
-            .unwrap()
-        };
+        let open = || open_for_output(&storage, &CacheMode::Path(cache_path.clone()), &output, 7, 8, 0, true).unwrap();
         let initial = open();
         let arguments = args_identity(CacheHandles::new(Some(&initial)).recorder().read()).unwrap();
         let mut bytes = vec![0; CacheHeader::data_offset(0).unwrap()];
@@ -248,10 +207,7 @@ fn a_deleted_implicit_manifest_requires_its_sealed_generation() {
             handles.recorder(),
             "input.obj",
             b"input generation",
-            NoteTime {
-                mtime_ns: 10,
-                stamp: 1,
-            },
+            NoteTime { mtime_ns: 10, stamp: 1 },
             false,
             None,
         );
@@ -259,11 +215,7 @@ fn a_deleted_implicit_manifest_requires_its_sealed_generation() {
         let paths = vec![manifest.clone()];
         save_bytes(&proof_path(cache).unwrap(), &output_proof(&paths).unwrap()).unwrap();
         if sealed {
-            let payload = encode(
-                &capture(&paths, &cache_path).unwrap(),
-                arguments.args_hash(),
-            )
-            .unwrap();
+            let payload = encode(&capture(&paths, &cache_path).unwrap(), arguments.args_hash()).unwrap();
             bald_relink_artifact::save_payload(
                 &cache_path,
                 &output,
@@ -275,10 +227,7 @@ fn a_deleted_implicit_manifest_requires_its_sealed_generation() {
         std::fs::remove_file(&manifest).unwrap();
         let transaction = OutputTransaction::default();
         let diagnostics = Diagnostics::default();
-        let options = PeArgs {
-            lld_link: true,
-            ..Default::default()
-        };
+        let options = PeArgs { lld_link: true, ..Default::default() };
         let request = request(&output, &transaction, &options, &diagnostics);
         assert_eq!(request.cache_side_outputs(), paths);
         let proof = Proof::read(cache, &request);

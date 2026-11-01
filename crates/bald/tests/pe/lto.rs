@@ -15,12 +15,7 @@ fn library() -> Option<PathBuf> {
     }
     let paths = std::env::var_os("PATH")?;
     for dir in std::env::split_paths(&paths) {
-        for name in [
-            "LTO.dll",
-            "../lib/libLTO.dylib",
-            "../lib/libLTO.so",
-            "libLTO.so",
-        ] {
+        for name in ["LTO.dll", "../lib/libLTO.dylib", "../lib/libLTO.so", "libLTO.so"] {
             let p = dir.join(name);
             if p.is_file() {
                 return with_helper(p);
@@ -40,10 +35,7 @@ fn library() -> Option<PathBuf> {
             }
         }
     }
-    assert!(
-        std::env::var_os("BALD_REQUIRE_PE_LTO").is_none(),
-        "required compiler libLTO unavailable"
-    );
+    assert!(std::env::var_os("BALD_REQUIRE_PE_LTO").is_none(), "required compiler libLTO unavailable");
     eprintln!("skipping: PE LTO: no compiler libLTO on PATH");
     None
 }
@@ -53,26 +45,15 @@ fn with_helper(library: PathBuf) -> Option<PathBuf> {
     if helper_for_library(bald, &library) {
         return Some(library);
     }
-    assert!(
-        std::env::var_os("BALD_REQUIRE_PE_LTO").is_none(),
-        "required native LTO helper unavailable"
-    );
+    assert!(std::env::var_os("BALD_REQUIRE_PE_LTO").is_none(), "required native LTO helper unavailable");
     None
 }
 fn cc(t: &P, stem: &str, source: &str, target: &str, mode: &str) -> PathBuf {
-    t.cc_flags(
-        target,
-        &format!("{stem}.c"),
-        source,
-        &[mode, "-O2", "-g", "-gcodeview", "-fno-stack-protector"],
-    )
+    t.cc_flags(target, &format!("{stem}.c"), source, &[mode, "-O2", "-g", "-gcodeview", "-fno-stack-protector"])
 }
 fn archive(t: &P, stem: &str, objects: &[&Path], thin: bool) -> PathBuf {
     let path = t.path(&format!("{stem}.lib"));
-    run(Command::new("llvm-ar")
-        .arg(if thin { "crsT" } else { "crs" })
-        .arg(&path)
-        .args(objects));
+    run(Command::new("llvm-ar").arg(if thin { "crsT" } else { "crs" }).arg(&path).args(objects));
     path
 }
 fn command(t: &P, library: &Path, machine: &str) -> Command {
@@ -105,10 +86,7 @@ fn disassemble(path: &Path) -> String {
 fn excluded_bitcode_archives_export_as_gnu_ld_does() {
     let Some(lto) = library() else { return };
     let t = P::new();
-    let main = t.cc(
-        "main.c",
-        "int helper(void); int entry(void) { return helper(); }",
-    );
+    let main = t.cc("main.c", "int helper(void); int entry(void) { return helper(); }");
     let helper = cc(
         &t,
         "helper",
@@ -119,24 +97,14 @@ fn excluded_bitcode_archives_export_as_gnu_ld_does() {
     for thin in [false, true] {
         let lib = archive(&t, if thin { "thin" } else { "regular" }, &[&helper], thin);
         let exports = |extra: &[&str]| {
-            run(command(&t, &lto, "x64")
-                .args(["/dll", "--export-all-symbols"])
-                .args(extra)
-                .arg(&main)
-                .arg(&lib));
+            run(command(&t, &lto, "x64").args(["/dll", "--export-all-symbols"]).args(extra).arg(&main).arg(&lib));
             let table = readobj(&["--coff-exports"], &t.path("app.exe"));
-            let mut names: Vec<String> = table
-                .lines()
-                .filter_map(|line| line.trim().strip_prefix("Name: "))
-                .map(str::to_owned)
-                .collect();
+            let mut names: Vec<String> =
+                table.lines().filter_map(|line| line.trim().strip_prefix("Name: ")).map(str::to_owned).collect();
             names.sort();
             names
         };
-        assert_eq!(
-            exports(&["--exclude-libs=ALL"]),
-            ["entry", "helper", "unused"]
-        );
+        assert_eq!(exports(&["--exclude-libs=ALL"]), ["entry", "helper", "unused"]);
         assert_eq!(exports(&["--exclude-symbols=helper"]), ["entry", "unused"]);
     }
 }
@@ -146,10 +114,9 @@ fn full_and_thin_bitcode_link_mixed_archives_and_preserve_exports() {
     let Some(library) = library() else {
         return;
     };
-    for (target, machine, immediate) in [
-        ("x86_64-pc-windows-msvc", "x64", "$0x2a"),
-        ("aarch64-pc-windows-msvc", "arm64", "#0x2a"),
-    ] {
+    for (target, machine, immediate) in
+        [("x86_64-pc-windows-msvc", "x64", "$0x2a"), ("aarch64-pc-windows-msvc", "arm64", "#0x2a")]
+    {
         for (mode, thin_archive) in [("-flto", false), ("-flto=thin", true)] {
             let t = P::new();
             let entry = cc(
@@ -166,25 +133,11 @@ fn full_and_thin_bitcode_link_mixed_archives_and_preserve_exports() {
                 target,
                 mode,
             );
-            let native = cc(
-                &t,
-                "native",
-                "int native(void){return 20;}",
-                target,
-                "-fno-lto",
-            );
-            let dead = cc(
-                &t,
-                "dead",
-                "extern int missing(void); int entry(void){return missing();}",
-                target,
-                mode,
-            );
+            let native = cc(&t, "native", "int native(void){return 20;}", target, "-fno-lto");
+            let dead = cc(&t, "dead", "extern int missing(void); int entry(void){return missing();}", target, mode);
             let lib = archive(&t, "mixed", &[&helper, &native, &dead], thin_archive);
             let mut c = command(&t, &library, machine);
-            c.args(["/export:kept_alias=kept", "/include:kept"])
-                .arg(&entry)
-                .arg(&lib);
+            c.args(["/export:kept_alias=kept", "/include:kept"]).arg(&entry).arg(&lib);
             let cold = link_log(&mut c);
             assert!(cold.contains("pe-lto"), "{cold}");
             let exports = readobj(&["--coff-exports"], &t.path("app.exe"));
@@ -246,30 +199,18 @@ fn full_and_thin_bitcode_link_mixed_archives_and_preserve_exports() {
                 archive(&t, "mixed", &[&helper, &native, &dead], false);
             }
             let switched = link_log(&mut c);
-            assert!(
-                switched.contains("pe-lto"),
-                "{machine} IR-to-native: {switched}"
-            );
+            assert!(switched.contains("pe-lto"), "{machine} IR-to-native: {switched}");
             let switched_image = fs::read(t.path("app.exe")).unwrap();
             let switched_pdb = fs::read(t.path("app.pdb")).unwrap();
             run(c.env("BALD_CACHE", "0"));
-            assert!(
-                switched_image == fs::read(t.path("app.exe")).unwrap(),
-                "IR-to-native image differs from fresh"
-            );
-            assert!(
-                switched_pdb == fs::read(t.path("app.pdb")).unwrap(),
-                "IR-to-native PDB differs from fresh"
-            );
+            assert!(switched_image == fs::read(t.path("app.exe")).unwrap(), "IR-to-native image differs from fresh");
+            assert!(switched_pdb == fs::read(t.path("app.pdb")).unwrap(), "IR-to-native PDB differs from fresh");
             // Two IR modules really optimize together: the call disappears.
             let constant = cc(&t, "constant", "int helper(void){return 42;}", target, mode);
             run(command(&t, &library, machine).arg(&entry).arg(&constant));
             let asm = disassemble(&t.path("app.exe"));
             assert!(asm.contains(immediate), "{asm}");
-            assert!(
-                !asm.contains("callq") && !asm.contains("\tbl\t"),
-                "cross-module call survived: {asm}"
-            );
+            assert!(!asm.contains("callq") && !asm.contains("\tbl\t"), "cross-module call survived: {asm}");
         }
     }
 }
@@ -279,22 +220,13 @@ fn lto_discovers_codegen_runtime_bitcode_and_default_libraries() {
     let Some(library) = library() else {
         return;
     };
-    for (entry_mode, runtime_mode) in [
-        ("-flto", "-flto"),
-        ("-flto=thin", "-flto=thin"),
-        ("-flto=thin", "-flto"),
-    ] {
+    for (entry_mode, runtime_mode) in [("-flto", "-flto"), ("-flto=thin", "-flto=thin"), ("-flto=thin", "-flto")] {
         let t = P::new();
         let target = "x86_64-pc-windows-msvc";
         // Plain compiler defaults: mixed full/ThinLTO inputs differ in
         // EnableSplitLTOUnit.
         let compile = |stem: &str, source: &str, mode: &str| {
-            t.cc_flags(
-                target,
-                &format!("{stem}.c"),
-                source,
-                &[mode, "-O2", "-g", "-gcodeview"],
-            )
+            t.cc_flags(target, &format!("{stem}.c"), source, &[mode, "-O2", "-g", "-gcodeview"])
         };
         let entry = compile(
             "entry",
@@ -340,18 +272,9 @@ fn lto_rejects_wrong_targets_duplicate_inputs_and_missing_libraries() {
     let target = "x86_64-pc-windows-msvc";
     let input = cc(&t, "entry", "int entry(void){return 42;}", target, "-flto");
     let duplicate = run_err(command(&t, &library, "x64").arg(&input).arg(&input));
-    assert!(
-        duplicate.contains("duplicate LLVM bitcode input"),
-        "{duplicate}"
-    );
+    assert!(duplicate.contains("duplicate LLVM bitcode input"), "{duplicate}");
     run_err(command(&t, &t.path("missing-library"), "x64").arg(&input));
-    let wrong = cc(
-        &t,
-        "wrong",
-        "int entry(void){return 42;}",
-        "x86_64-unknown-linux-gnu",
-        "-flto",
-    );
+    let wrong = cc(&t, "wrong", "int entry(void){return 42;}", "x86_64-unknown-linux-gnu", "-flto");
     let wrong = run_err(command(&t, &library, "x64").arg(wrong));
     assert!(wrong.contains("not PE/COFF"), "{wrong}");
 }
@@ -361,11 +284,7 @@ fn native_definitions_override_weak_bitcode_and_library_discovery_works() {
     let Some(_) = library() else {
         return;
     };
-    for (weak_mode, strong_mode) in [
-        ("-flto", "-fno-lto"),
-        ("-flto=thin", "-flto"),
-        ("-flto", "-flto=thin"),
-    ] {
+    for (weak_mode, strong_mode) in [("-flto", "-fno-lto"), ("-flto=thin", "-flto"), ("-flto", "-flto=thin")] {
         let t = P::new();
         let target = "x86_64-pc-windows-msvc";
         let weak = cc(
@@ -375,13 +294,7 @@ fn native_definitions_override_weak_bitcode_and_library_discovery_works() {
             target,
             weak_mode,
         );
-        let native = cc(
-            &t,
-            "native",
-            "int choose(void){return 42;}",
-            target,
-            strong_mode,
-        );
+        let native = cc(&t, "native", "int choose(void){return 42;}", target, strong_mode);
         let mut c = Command::new(env!("CARGO_BIN_EXE_bald"));
         c.args([
             "--no-fork",
@@ -443,24 +356,13 @@ fn thinlto_cache_reuses_objects_across_parallel_and_edited_links() {
         );
         let cache = t.path("thin-cache");
         let mut c = command(&t, &library, "x64");
-        c.args([&root, &changing, &stable])
-            .arg("--lto-cache-dir")
-            .arg(&cache)
-            .env("BALD_CACHE", "0");
+        c.args([&root, &changing, &stable]).arg("--lto-cache-dir").arg(&cache).env("BALD_CACHE", "0");
         run(c.arg("--threads=1"));
         let cold = cache_snapshot(&cache);
-        assert_eq!(
-            cold.len(),
-            if mixed { 2 } else { 3 },
-            "ThinLTO must cache separate module objects"
-        );
+        assert_eq!(cold.len(), if mixed { 2 } else { 3 }, "ThinLTO must cache separate module objects");
         let first = fs::read(t.path("app.exe")).unwrap();
         run(c.arg("--threads=4"));
-        assert_eq!(
-            cache_snapshot(&cache),
-            cold,
-            "warm link must reuse backend objects"
-        );
+        assert_eq!(cache_snapshot(&cache), cold, "warm link must reuse backend objects");
         assert_eq!(fs::read(t.path("app.exe")).unwrap(), first);
         cc(
             &t,
@@ -474,10 +376,7 @@ fn thinlto_cache_reuses_objects_across_parallel_and_edited_links() {
         assert_ne!(edited, first);
         let warm = cache_snapshot(&cache);
         if mixed {
-            assert_eq!(
-                warm, cold,
-                "editing full-LTO code must reuse the ThinLTO objects"
-            );
+            assert_eq!(warm, cold, "editing full-LTO code must reuse the ThinLTO objects");
         } else {
             assert!(warm.len() > cold.len() && warm.len() < cold.len() * 2);
         }
@@ -506,37 +405,18 @@ fn mixed_lto_comdat_order_and_duplicate_strong_definitions_are_preserved() {
     };
     let t = P::new();
     let target = "x86_64-pc-windows-msvc";
-    let entry = cc(
-        &t,
-        "entry",
-        "extern int choose; int entry(void){return choose;}",
-        target,
-        "-fno-lto",
-    );
+    let entry = cc(&t, "entry", "extern int choose; int entry(void){return choose;}", target, "-fno-lto");
     for weak in [true, false] {
         let attribute = if weak { "__declspec(selectany)" } else { "" };
-        let a = cc(
-            &t,
-            "a",
-            &format!("{attribute} int choose = 7;"),
-            target,
-            "-flto=thin",
-        );
-        let b = cc(
-            &t,
-            "b",
-            &format!("{attribute} int choose = 11;"),
-            target,
-            "-flto",
-        );
+        let a = cc(&t, "a", &format!("{attribute} int choose = 7;"), target, "-flto=thin");
+        let b = cc(&t, "b", &format!("{attribute} int choose = 11;"), target, "-flto");
         for (first, second, expected) in [(&a, &b, 7), (&b, &a, 11)] {
             let mut link = command(&t, &library, "x64");
             link.args([&entry, first, second]);
             if !weak {
                 let error = run_err(&mut link);
                 assert!(
-                    error.contains("duplicate symbol `choose`")
-                        || error.contains("duplicate LLVM symbol: choose"),
+                    error.contains("duplicate symbol `choose`") || error.contains("duplicate LLVM symbol: choose"),
                     "{error}"
                 );
                 continue;
@@ -558,17 +438,16 @@ fn lto_backend_options_change_codegen_and_separate_thin_cache_entries() {
     };
     for mode in ["-flto", "-flto=thin"] {
         let t = P::new();
-        let object = t.cc_flags("x86_64-pc-windows-msvc", "code.c",
+        let object = t.cc_flags(
+            "x86_64-pc-windows-msvc",
+            "code.c",
             "int value(int x){return x+1;} __declspec(dllexport) int entry(void){return value(41);}",
-            &[mode, "-O0", "-Xclang", "-disable-O0-optnone"]);
+            &[mode, "-O0", "-Xclang", "-disable-O0-optnone"],
+        );
         let cache = t.path("cache");
         let link = |option: &str| {
             let mut c = command(&t, &library, "x64");
-            c.arg(&object)
-                .arg(option)
-                .arg("--lto-cache-dir")
-                .arg(&cache)
-                .env("BALD_CACHE", "0");
+            c.arg(&object).arg(option).arg("--lto-cache-dir").arg(&cache).env("BALD_CACHE", "0");
             run(&mut c);
             pe_section_bytes(&t.path("app.exe"), b".text")
         };
@@ -583,25 +462,15 @@ fn lto_backend_options_change_codegen_and_separate_thin_cache_entries() {
                 .map(Result::unwrap)
                 .filter(|entry| entry.file_type().unwrap().is_dir())
                 .collect();
-            assert_eq!(
-                directories.len(),
-                2,
-                "backend settings require independent cache namespaces"
-            );
+            assert_eq!(directories.len(), 2, "backend settings require independent cache namespaces");
             for directory in directories {
                 assert!(!cache_snapshot(&directory.path()).is_empty());
             }
         }
         fs::write(t.path("app.exe"), b"previous image").unwrap();
-        let failed = run_err(
-            command(&t, &library, "x64")
-                .arg(&object)
-                .args(["-mllvm", "-bald-nonexistent-backend-option"]),
-        );
-        assert!(
-            failed.contains("bald-nonexistent-backend-option"),
-            "{failed}"
-        );
+        let failed =
+            run_err(command(&t, &library, "x64").arg(&object).args(["-mllvm", "-bald-nonexistent-backend-option"]));
+        assert!(failed.contains("bald-nonexistent-backend-option"), "{failed}");
         assert_eq!(fs::read(t.path("app.exe")).unwrap(), b"previous image");
     }
 }
@@ -620,18 +489,9 @@ fn forced_duplicate_native_comdats_link_beside_bitcode() {
     let sections = ["-O0", "-ffunction-sections"];
     // A COMDAT both the bitcode and a native object define has LLVM ask
     // for a native selection.
-    let first = t.cc_flags(
-        target,
-        "first.c",
-        "__declspec(selectany) int zero = 0;\nint dup(void){ return 1; }\n",
-        &sections,
-    );
-    let second = t.cc_flags(
-        target,
-        "second.c",
-        "int dup(void){ return 2; }\n",
-        &sections,
-    );
+    let first =
+        t.cc_flags(target, "first.c", "__declspec(selectany) int zero = 0;\nint dup(void){ return 1; }\n", &sections);
+    let second = t.cc_flags(target, "second.c", "int dup(void){ return 2; }\n", &sections);
     let entry = cc(
         &t,
         "entry",
@@ -645,11 +505,7 @@ fn forced_duplicate_native_comdats_link_beside_bitcode() {
     assert!(run_err(&mut refused).contains("dup"));
     for force in ["/force:multiple", "--allow-multiple-definition"] {
         let mut link = command(&t, &library, "x64");
-        let output = link
-            .arg(force)
-            .args([&entry, &first, &second])
-            .output()
-            .unwrap();
+        let output = link.arg(force).args([&entry, &first, &second]).output().unwrap();
         let stderr = String::from_utf8_lossy(&output.stderr);
         assert!(output.status.success(), "{force}: {stderr}");
         // lld-link warns of it under /FORCE:MULTIPLE; GNU ld is silent.
@@ -670,22 +526,16 @@ fn wrap_redirects_references_from_bitcode() {
     let Some(library) = library() else {
         return;
     };
-    for (target, emulation, c) in [
-        ("x86_64-w64-mingw32", "i386pep", ""),
-        ("i686-w64-mingw32", "i386pe", "_"),
-    ] {
+    for (target, emulation, c) in [("x86_64-w64-mingw32", "i386pep", ""), ("i686-w64-mingw32", "i386pe", "_")] {
         let t = P::new();
         let entry_source = "int foo(void); int entry(void) { return foo(); }";
         let wrapped = "int foo(void) { return 2; }\n\
                        int __real_foo(void);\n\
                        int __wrap_foo(void) { return __real_foo() + 40; }";
         let native = t.cc_flags(target, "native.c", wrapped, &["-O2"]);
-        for (entry_mode, foo_mode) in [
-            ("-flto", None),
-            ("-flto", Some("-flto")),
-            ("-flto=thin", Some("-flto=thin")),
-            ("-O2", Some("-flto")),
-        ] {
+        for (entry_mode, foo_mode) in
+            [("-flto", None), ("-flto", Some("-flto")), ("-flto=thin", Some("-flto=thin")), ("-O2", Some("-flto"))]
+        {
             let entry = cc(&t, "entry", entry_source, target, entry_mode);
             let foo = match foo_mode {
                 Some(mode) => cc(&t, "foo", wrapped, target, mode),
@@ -720,12 +570,7 @@ fn lld_link_lto_tuning_options_take_effect() {
         __declspec(noinline) int square(int x){ return x * x + (x >> 2); }\n\
         __declspec(noinline) int work(int n){ int s = 0; for (int i = 0; i < n; i++) s += square(i) ^ (s >> 3); return s; }\n\
         int entry(void){ return work(seed) & 0x7f; }\n";
-    let full = t.cc_flags(
-        "x86_64-pc-windows-msvc",
-        "full.c",
-        source,
-        &["-flto", "-O2"],
-    );
+    let full = t.cc_flags("x86_64-pc-windows-msvc", "full.c", source, &["-flto", "-O2"]);
     let link = |object: &Path, options: &[&str]| {
         let mut c = command(&t, &library, "x64");
         c.arg(object).args(options).env("BALD_CACHE", "0");
@@ -737,14 +582,7 @@ fn lld_link_lto_tuning_options_take_effect() {
     assert_ne!(level0, default, "/opt:lldltocgo=0 changed nothing");
     assert_eq!(link(&full, &["/OPT:LLDLTOCGO=2"]), default);
     assert_eq!(
-        link(
-            &full,
-            &[
-                "/opt:lldltojobs=all",
-                "/opt:lldltopartitions=2",
-                "-mllvm:-import-instr-limit=5"
-            ]
-        ),
+        link(&full, &["/opt:lldltojobs=all", "/opt:lldltopartitions=2", "-mllvm:-import-instr-limit=5"]),
         link(&full, &["/opt:lldltopartitions=2"])
     );
     for (option, message) in [
@@ -757,48 +595,26 @@ fn lld_link_lto_tuning_options_take_effect() {
         assert!(error.contains(message), "{option}: {error}");
     }
     // The policy prunes the ThinLTO cache to one file, as lld-link's does.
-    let thin = t.cc_flags(
-        "x86_64-pc-windows-msvc",
-        "thin.c",
-        source,
-        &["-flto=thin", "-O2"],
-    );
-    let other = t.cc_flags(
-        "x86_64-pc-windows-msvc",
-        "other.c",
-        "int other(int x){ return x + 1; }\n",
-        &["-flto=thin", "-O2"],
-    );
+    let thin = t.cc_flags("x86_64-pc-windows-msvc", "thin.c", source, &["-flto=thin", "-O2"]);
+    let other =
+        t.cc_flags("x86_64-pc-windows-msvc", "other.c", "int other(int x){ return x + 1; }\n", &["-flto=thin", "-O2"]);
     let cached = |policy: &[&str]| {
         let cache = t.path("policy-cache");
         let _ = fs::remove_dir_all(&cache);
         let mut c = command(&t, &library, "x64");
-        c.args([&thin, &other])
-            .arg(format!("/lldltocache:{}", cache.display()))
-            .args(policy)
-            .env("BALD_CACHE", "0");
+        c.args([&thin, &other]).arg(format!("/lldltocache:{}", cache.display())).args(policy).env("BALD_CACHE", "0");
         run(&mut c);
         let mut files = 0;
         for namespace in fs::read_dir(&cache).unwrap() {
             files += fs::read_dir(namespace.unwrap().path())
                 .unwrap()
-                .filter(|entry| {
-                    entry
-                        .as_ref()
-                        .unwrap()
-                        .file_name()
-                        .to_string_lossy()
-                        .starts_with("llvmcache-")
-                })
+                .filter(|entry| entry.as_ref().unwrap().file_name().to_string_lossy().starts_with("llvmcache-"))
                 .count();
         }
         files
     };
     assert_eq!(cached(&[]), 2);
-    assert_eq!(
-        cached(&["/lldltocachepolicy:prune_interval=0s:cache_size_files=1"]),
-        1
-    );
+    assert_eq!(cached(&["/lldltocachepolicy:prune_interval=0s:cache_size_files=1"]), 1);
 }
 
 /// clang's MinGW driver passes ld.lld's LTO options (`-plugin-opt=O0`,
@@ -819,10 +635,7 @@ fn mingw_links_take_ld_lld_lto_options() {
     let link = |options: &[&str]| mingw_text(&t, &library, &object, options);
     let unoptimized = link(&["-plugin-opt=O0", "-plugin-opt=thinlto"]);
     assert_eq!(unoptimized, link(&["--lto-O0"]));
-    assert_ne!(
-        unoptimized,
-        link(&["-plugin-opt=O3", "-plugin-opt=mcpu=x86-64"])
-    );
+    assert_ne!(unoptimized, link(&["-plugin-opt=O3", "-plugin-opt=mcpu=x86-64"]));
     let cache = t.path("thin-cache");
     link(&[
         &format!("--thinlto-cache-dir={}", cache.display()),
@@ -868,25 +681,16 @@ fn i386_lto_links_keep_safeseh() {
         "__declspec(noinline) int value(int x){ return x + 1; }\nint entry(void){ return value(41); }\n",
         &["-flto", "-O2"],
     );
-    let native = t.cc_target(
-        "i686-pc-windows-msvc",
-        "native.c",
-        "int helper(void){ return 1; }\n",
-    );
+    let native = t.cc_target("i686-pc-windows-msvc", "native.c", "int helper(void){ return 1; }\n");
     for inputs in [&[&bitcode][..], &[&bitcode, &native]] {
         let mut c = Command::new(env!("CARGO_BIN_EXE_bald"));
-        c.args([
-            "--no-fork",
-            "/entry:entry",
-            "/nodefaultlib",
-            "/subsystem:console",
-        ])
-        .arg("--lto-library")
-        .arg(&library)
-        .arg("/machine:x86")
-        .arg(format!("/out:{}", t.path("app.exe").display()))
-        .args(inputs)
-        .env("BALD_CACHE", "0");
+        c.args(["--no-fork", "/entry:entry", "/nodefaultlib", "/subsystem:console"])
+            .arg("--lto-library")
+            .arg(&library)
+            .arg("/machine:x86")
+            .arg(format!("/out:{}", t.path("app.exe").display()))
+            .args(inputs)
+            .env("BALD_CACHE", "0");
         run(&mut c);
         assert_runs_42(&t.path("app.exe"));
     }
@@ -900,33 +704,18 @@ fn bitcode_only_lld_link_links_infer_the_machine() {
         return;
     }
     let t = P::new();
-    for (target, machine) in [
-        ("x86_64-pc-windows-msvc", "AMD64"),
-        ("aarch64-pc-windows-msvc", "ARM64"),
-        ("i686-pc-windows-msvc", "I386"),
-    ] {
-        let bitcode = t.cc_flags(
-            target,
-            &format!("{machine}.c"),
-            "int entry(void){ return 42; }\n",
-            &["-flto", "-O2"],
-        );
+    for (target, machine) in
+        [("x86_64-pc-windows-msvc", "AMD64"), ("aarch64-pc-windows-msvc", "ARM64"), ("i686-pc-windows-msvc", "I386")]
+    {
+        let bitcode = t.cc_flags(target, &format!("{machine}.c"), "int entry(void){ return 42; }\n", &["-flto", "-O2"]);
         let image = t.path(&format!("{machine}.exe"));
         run(Command::new(env!("CARGO_BIN_EXE_bald"))
-            .args([
-                "--no-fork",
-                "/entry:entry",
-                "/nodefaultlib",
-                "/subsystem:console",
-            ])
+            .args(["--no-fork", "/entry:entry", "/nodefaultlib", "/subsystem:console"])
             .arg(format!("/out:{}", image.display()))
             .arg(&bitcode)
             .env("BALD_CACHE", "0"));
         let header = readobj(&["--file-headers"], &image);
-        assert!(
-            header.contains(&format!("IMAGE_FILE_MACHINE_{machine}")),
-            "{header}"
-        );
+        assert!(header.contains(&format!("IMAGE_FILE_MACHINE_{machine}")), "{header}");
     }
 }
 
@@ -958,10 +747,7 @@ fn mingw_links_take_lto_cgo() {
             .arg(&object)
             .arg("--lto-CGO4"),
     );
-    assert!(
-        error.contains("invalid codegen optimization level: 4"),
-        "{error}"
-    );
+    assert!(error.contains("invalid codegen optimization level: 4"), "{error}");
 }
 
 /// lld-link 23 writes `/lto-obj-path:`'s object only for
@@ -973,12 +759,7 @@ fn lto_obj_path_changes_nothing_without_index_only() {
         return;
     };
     let t = P::new();
-    let object = t.cc_flags(
-        "x86_64-pc-windows-msvc",
-        "code.c",
-        "int entry(void){ return 42; }\n",
-        &["-flto", "-O2"],
-    );
+    let object = t.cc_flags("x86_64-pc-windows-msvc", "code.c", "int entry(void){ return 42; }\n", &["-flto", "-O2"]);
     let link = |options: &[String]| {
         let mut c = command(&t, &library, "x64");
         c.arg(&object).args(options).env("BALD_CACHE", "0");
@@ -986,10 +767,7 @@ fn lto_obj_path_changes_nothing_without_index_only() {
         pe_section_bytes(&t.path("app.exe"), b".text")
     };
     let path = t.path("native.obj");
-    assert_eq!(
-        link(&[format!("/lto-obj-path:{}", path.display())]),
-        link(&[])
-    );
+    assert_eq!(link(&[format!("/lto-obj-path:{}", path.display())]), link(&[]));
     assert!(!path.exists());
 }
 
@@ -1007,36 +785,21 @@ fn fat_lto_objects_link_their_bitcode() {
     }
     let t = P::new();
     let native = t.cc("native.c", "int value(void){ return 41; }\n");
-    let bitcode = t.cc_flags(
-        "x86_64-pc-windows-msvc",
-        "bitcode.c",
-        "int value(void){ return 42; }\n",
-        &["-flto", "-O2"],
-    );
+    let bitcode =
+        t.cc_flags("x86_64-pc-windows-msvc", "bitcode.c", "int value(void){ return 42; }\n", &["-flto", "-O2"]);
     let fat = t.path("fat.obj");
     run(Command::new("llvm-objcopy")
         .arg(format!("--add-section=.llvm.lto={}", bitcode.display()))
         .args(["--set-section-flags", ".llvm.lto=exclude"])
         .arg(&native)
         .arg(&fat));
-    let main = t.cc(
-        "main.c",
-        "int value(void);\nint entry(void){ return value(); }\n",
-    );
+    let main = t.cc("main.c", "int value(void);\nint entry(void){ return value(); }\n");
     let lib = archive(&t, "fat", &[&fat], false);
-    for inputs in [
-        vec![main.clone(), fat.clone()],
-        vec![main.clone(), lib.clone()],
-    ] {
+    for inputs in [vec![main.clone(), fat.clone()], vec![main.clone(), lib.clone()]] {
         for (option, expected) in [(None, 41), (Some("/fat-lto-objects"), 42)] {
             let image = t.path("app.exe");
             run(Command::new(env!("CARGO_BIN_EXE_bald"))
-                .args([
-                    "--no-fork",
-                    "/entry:entry",
-                    "/nodefaultlib",
-                    "/subsystem:console",
-                ])
+                .args(["--no-fork", "/entry:entry", "/nodefaultlib", "/subsystem:console"])
                 .arg("--lto-library")
                 .arg(&library)
                 .arg(format!("/out:{}", image.display()))
@@ -1044,11 +807,7 @@ fn fat_lto_objects_link_their_bitcode() {
                 .args(option)
                 .env("BALD_CACHE", "0"));
             if let Some(mut runner) = pe_command(&image) {
-                assert_eq!(
-                    runner.status().unwrap().code(),
-                    Some(expected),
-                    "{option:?}"
-                );
+                assert_eq!(runner.status().unwrap().code(), Some(expected), "{option:?}");
             }
         }
     }
@@ -1072,20 +831,12 @@ fn edited_fat_objects_recompile_the_embedded_bitcode() {
     let Some(library) = library() else { return };
     for storage in [None, Some(false), Some(true)] {
         let t = P::new();
-        let entry = t.cc(
-            "entry.c",
-            "int value(void); int entry(void){return value();}",
-        );
+        let entry = t.cc("entry.c", "int value(void); int entry(void){return value();}");
         let native = t.cc("native.c", "int value(void){return 41;}");
         let fat = t.path("fat.obj");
         let compile = |value| {
-            let ir = cc(
-                &t,
-                "ir",
-                &format!("int value(void){{return {value};}}"),
-                "x86_64-pc-windows-msvc",
-                "-flto=thin",
-            );
+            let ir =
+                cc(&t, "ir", &format!("int value(void){{return {value};}}"), "x86_64-pc-windows-msvc", "-flto=thin");
             run(Command::new("llvm-objcopy")
                 .arg(format!("--add-section=.llvm.lto={}", ir.display()))
                 .args(["--set-section-flags", ".llvm.lto=exclude"])
@@ -1107,14 +858,8 @@ fn edited_fat_objects_recompile_the_embedded_bitcode() {
         let image = fs::read(t.path("app.exe")).unwrap();
         let pdb = fs::read(t.path("app.pdb")).unwrap();
         run(cmd.env("BALD_CACHE", "0"));
-        assert!(
-            image == fs::read(t.path("app.exe")).unwrap(),
-            "fat ThinLTO executable differs from a fresh link"
-        );
-        assert!(
-            pdb == fs::read(t.path("app.pdb")).unwrap(),
-            "fat ThinLTO PDB differs from a fresh link"
-        );
+        assert!(image == fs::read(t.path("app.exe")).unwrap(), "fat ThinLTO executable differs from a fresh link");
+        assert!(pdb == fs::read(t.path("app.pdb")).unwrap(), "fat ThinLTO PDB differs from a fresh link");
         cmd.env_remove("BALD_CACHE");
         run(&mut cmd);
         fs::copy(&native, &fat).unwrap();

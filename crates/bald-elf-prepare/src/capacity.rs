@@ -9,37 +9,27 @@ pub fn validate(
     script: Option<&bald_script_sections::Sections>,
     emit_relocs: bool,
 ) -> Result<()> {
-    let input_sections = files.iter().try_fold(0u64, |total, file| {
-        total.checked_add(file.sections.len() as u64)
-    });
+    let input_sections = files.iter().try_fold(0u64, |total, file| total.checked_add(file.sections.len() as u64));
     let input_sections = input_sections.context("input-section count overflows u64")?;
     let script_commands = script.map_or(0, |script| script.commands().len() as u64);
     validate_elf_id_counts(input_sections, script_commands, emit_relocs)
 }
-fn validate_elf_id_counts(
-    input_sections: u64,
-    script_commands: u64,
-    emit_relocs: bool,
-) -> Result<()> {
+fn validate_elf_id_counts(input_sections: u64, script_commands: u64, emit_relocs: bool) -> Result<()> {
     const SYNTHETIC_OUTPUT_SECTION_RESERVE: u64 = 256;
     if u32::try_from(input_sections).is_err() {
-        return Err(bald_error::unsupported(
-            "aggregate input-section count exceeds u32",
-        ));
+        return Err(bald_error::unsupported("aggregate input-section count exceeds u32"));
     }
     let mut output_bound = input_sections
         .checked_add(script_commands)
         .and_then(|count| count.checked_add(SYNTHETIC_OUTPUT_SECTION_RESERVE))
         .ok_or_else(|| bald_error::unsupported("output-section capacity bound overflows u64"))?;
     if emit_relocs {
-        output_bound = output_bound.checked_mul(2).ok_or_else(|| {
-            bald_error::unsupported("output-section capacity bound overflows u64")
-        })?;
+        output_bound = output_bound
+            .checked_mul(2)
+            .ok_or_else(|| bald_error::unsupported("output-section capacity bound overflows u64"))?;
     }
     if output_bound > bald_layout_placement::PlacementTarget::OUTPUT_SECTION_CAPACITY {
-        return Err(bald_error::unsupported(
-            "potential output-section count exceeds compact placement capacity",
-        ));
+        return Err(bald_error::unsupported("potential output-section count exceeds compact placement capacity"));
     }
     Ok(())
 }
@@ -58,12 +48,7 @@ mod capacity_tests {
         );
         assert!(validate_elf_id_counts(u64::from(u32::MAX) / 2, 0, true).is_err());
         assert!(
-            validate_elf_id_counts(
-                bald_layout_placement::PlacementTarget::OUTPUT_SECTION_CAPACITY,
-                0,
-                false
-            )
-            .is_err()
+            validate_elf_id_counts(bald_layout_placement::PlacementTarget::OUTPUT_SECTION_CAPACITY, 0, false).is_err()
         );
     }
 }

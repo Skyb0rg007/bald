@@ -4,25 +4,14 @@ use bald_script_sections::{Command, Sections};
 use rustc_hash::FxHashSet;
 
 #[derive(Default)]
-pub struct Retention(
-    std::cell::OnceCell<Vec<bool>>,
-    std::cell::OnceCell<Vec<bool>>,
-);
+pub struct Retention(std::cell::OnceCell<Vec<bool>>, std::cell::OnceCell<Vec<bool>>);
 impl Retention {
     /// Selectors alone do not create a GNU output section; body statements do.
     pub fn has_statements(&self, output: &bald_script_sections::OutputSection) -> bool {
-        output
-            .body
-            .iter()
-            .any(|c| !matches!(c, bald_script_sections::SecCommand::Input(_)))
+        output.body.iter().any(|c| !matches!(c, bald_script_sections::SecCommand::Input(_)))
     }
 
-    pub fn address_referenced(
-        &self,
-        script: &Sections,
-        command: usize,
-        kept: impl Iterator<Item = usize>,
-    ) -> bool {
+    pub fn address_referenced(&self, script: &Sections, command: usize, kept: impl Iterator<Item = usize>) -> bool {
         self.1
             .get_or_init(|| {
                 let kept: FxHashSet<_> = kept.collect();
@@ -41,22 +30,14 @@ impl Retention {
                         Command::Assign(a) => section_refs(&a.expr, &mut names),
                         Command::Assert(e, _) => section_refs(e, &mut names),
                         Command::Output(o) => {
-                            for e in o
-                                .addr
-                                .iter()
-                                .chain(&o.align)
-                                .chain(o.at.iter().filter(|_| kept.contains(&index)))
+                            for e in o.addr.iter().chain(&o.align).chain(o.at.iter().filter(|_| kept.contains(&index)))
                             {
                                 section_refs(e, &mut names);
                             }
                             for c in &o.body {
                                 match c {
-                                    bald_script_sections::SecCommand::Assign(a) => {
-                                        section_refs(&a.expr, &mut names)
-                                    }
-                                    bald_script_sections::SecCommand::Data(d) => {
-                                        section_refs(&d.expr, &mut names)
-                                    }
+                                    bald_script_sections::SecCommand::Assign(a) => section_refs(&a.expr, &mut names),
+                                    bald_script_sections::SecCommand::Data(d) => section_refs(&d.expr, &mut names),
                                     bald_script_sections::SecCommand::Input(_)
                                     | bald_script_sections::SecCommand::Fill(_) => {}
                                 }
@@ -78,11 +59,7 @@ impl Retention {
     }
 
     pub fn keeps(&self, script: &Sections, command: usize) -> bool {
-        self.0
-            .get_or_init(|| retained(script))
-            .get(command)
-            .copied()
-            .unwrap_or(false)
+        self.0.get_or_init(|| retained(script)).get(command).copied().unwrap_or(false)
     }
 }
 fn retained(script: &Sections) -> Vec<bool> {
@@ -130,12 +107,7 @@ mod tests {
     fn script(expression: Expr) -> Sections {
         let mut commands: Vec<_> = [".condition", ".yes", ".no", ".unreferenced"]
             .into_iter()
-            .map(|name| {
-                Command::Output(Box::new(OutputSection {
-                    name: name.into(),
-                    ..Default::default()
-                }))
-            })
+            .map(|name| Command::Output(Box::new(OutputSection { name: name.into(), ..Default::default() })))
             .collect();
         commands.push(Command::Assert(expression, "retention observation".into()));
         Sections::from_parsed(commands, vec![], vec![], vec![], vec![], vec![])
@@ -150,9 +122,7 @@ mod tests {
         ));
         let retention = Retention::default();
         assert_eq!(
-            (0..4)
-                .map(|command| retention.keeps(&script, command))
-                .collect::<Vec<_>>(),
+            (0..4).map(|command| retention.keeps(&script, command)).collect::<Vec<_>>(),
             [true, true, true, false]
         );
     }
@@ -169,9 +139,7 @@ mod tests {
         ));
         let retention = Retention::default();
         assert_eq!(
-            (0..4)
-                .map(|command| retention.keeps(&script, command))
-                .collect::<Vec<_>>(),
+            (0..4).map(|command| retention.keeps(&script, command)).collect::<Vec<_>>(),
             [false, true, true, false]
         );
     }
@@ -189,11 +157,20 @@ mod tests {
 }
 
 /// GNU creates descriptions with body statements or address references before layout.
-pub fn forward_alignment(sc: &Sections, name: &[u8], env: &dyn bald_script_env::Env, kept: impl Iterator<Item = usize>) -> Option<u64> {
-    if sc.lld { return None; }
+pub fn forward_alignment(
+    sc: &Sections,
+    name: &[u8],
+    env: &dyn bald_script_env::Env,
+    kept: impl Iterator<Item = usize>,
+) -> Option<u64> {
+    if sc.lld {
+        return None;
+    }
     let output = sc.output(name)?;
     let retention = Retention::default();
     let index = sc.commands().iter().position(|c| c.output().is_some_and(|o| o.name.as_bytes() == name))?;
-    if !retention.has_statements(output) && !retention.address_referenced(sc, index, kept) { return None; }
+    if !retention.has_statements(output) && !retention.address_referenced(sc, index, kept) {
+        return None;
+    }
     Some(output.align.as_ref().and_then(|e| bald_script_expr::eval(e, env).ok()).unwrap_or(1))
 }

@@ -37,10 +37,7 @@ impl<'a> View<'a> {
     pub(crate) fn parse(bytes: &'a [u8], start: usize, count: usize) -> Option<(Self, usize)> {
         let middle = start.checked_add(count.checked_mul(ROW)?)?;
         let end = middle.checked_add(count.checked_mul(INDEX)?)?;
-        let view = Self {
-            rows: bytes.get(start..middle)?,
-            bases: bytes.get(middle..end)?,
-        };
+        let view = Self { rows: bytes.get(start..middle)?, bases: bytes.get(middle..end)? };
         let mut previous = None;
         for row in view.rows.as_chunks::<ROW>().0 {
             let alias = read(row);
@@ -80,35 +77,25 @@ impl<'a> View<'a> {
     pub fn for_base(self, base: u128) -> impl Iterator<Item = Alias> + 'a {
         let rows = self.bases.as_chunks::<INDEX>().0;
         let start = rows.partition_point(|row| key(row) < base);
-        rows[start..]
-            .iter()
-            .take_while(move |row| key(*row) == base)
-            .map(move |row| {
-                let index = word(row, 16).unwrap() as usize;
-                read(&self.rows[index * ROW..(index + 1) * ROW])
-            })
+        rows[start..].iter().take_while(move |row| key(*row) == base).map(move |row| {
+            let index = word(row, 16).unwrap() as usize;
+            read(&self.rows[index * ROW..(index + 1) * ROW])
+        })
     }
 }
 pub(crate) fn encode(aliases: &[Alias]) -> Option<Vec<u8>> {
     let mut aliases = aliases.to_vec();
     aliases.sort_unstable_by_key(|alias| alias.source);
-    if aliases
-        .windows(2)
-        .any(|pair| pair[0].source == pair[1].source)
-    {
+    if aliases.windows(2).any(|pair| pair[0].source == pair[1].source) {
         return None;
     }
     let mut bytes = Vec::new();
-    bytes
-        .try_reserve_exact(aliases.len().checked_mul(ROW + INDEX)?)
-        .ok()?;
+    bytes.try_reserve_exact(aliases.len().checked_mul(ROW + INDEX)?).ok()?;
     for alias in &aliases {
         for key in [alias.source, alias.base, alias.import] {
             bytes.extend_from_slice(&key.to_le_bytes());
         }
-        bytes.extend_from_slice(
-            &(u64::from(alias.owned) | (u64::from(alias.pinned) << 1)).to_le_bytes(),
-        );
+        bytes.extend_from_slice(&(u64::from(alias.owned) | (u64::from(alias.pinned) << 1)).to_le_bytes());
     }
     let mut bases = aliases
         .iter()

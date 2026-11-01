@@ -101,11 +101,7 @@ fn large_cross_file_plain_cies_preserve_signal_and_personality_distinctions() {
     }
     let mut t = TestDir::new();
     t.compile("a.s", &format!(".set number,0\n{LEAVES}{SIGNAL}"), &[]);
-    t.compile(
-        "b.s",
-        &format!(".set number,32768\n{LEAVES}{PERSONALITIES}{START}"),
-        &[],
-    );
+    t.compile("b.s", &format!(".set number,32768\n{LEAVES}{PERSONALITIES}{START}"), &[]);
     let image = t.link_ok(&["--no-fork", "--icf=all"]);
     let result = output_ok(&mut Command::new(image), "run CIE identity fixture");
     assert!(result.stdout.is_empty());
@@ -124,10 +120,7 @@ fn large_cross_file_plain_cies_preserve_signal_and_personality_distinctions() {
         if let Some(original) = &original {
             assert_eq!(&bytes, original, "cached CIE identities changed the image");
             let stats = String::from_utf8_lossy(&linked.stderr);
-            assert!(
-                stats.contains("incremental icf-candidates: reused"),
-                "{stats}"
-            );
+            assert!(stats.contains("incremental icf-candidates: reused"), "{stats}");
         } else {
             original = Some(bytes);
         }

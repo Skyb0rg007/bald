@@ -38,9 +38,7 @@ fn fixture() -> (Vec<u8>, PatchPlan, Vec<u8>) {
     let mut files = Vec::new();
     for index in 0..40 {
         let at = 0x400 + index * (SIZE + 17);
-        let data: Vec<u8> = (0..SIZE)
-            .map(|j| ((index * 17 + j * 29) % 251) as u8)
-            .collect();
+        let data: Vec<u8> = (0..SIZE).map(|j| ((index * 17 + j * 29) % 251) as u8).collect();
         for (j, &value) in data.iter().enumerate() {
             // Independent byte mask, including both boundary windows and a
             // window crossing the middle of the contribution.
@@ -64,14 +62,8 @@ fn fixture() -> (Vec<u8>, PatchPlan, Vec<u8>) {
                 mode: PatchMode::Window {
                     windows: vec![
                         PatchWindow { start: 0, end: 8 },
-                        PatchWindow {
-                            start: SIZE / 2 - 7,
-                            end: SIZE / 2 + 9,
-                        },
-                        PatchWindow {
-                            start: SIZE - 8,
-                            end: SIZE,
-                        },
+                        PatchWindow { start: SIZE / 2 - 7, end: SIZE / 2 + 9 },
+                        PatchWindow { start: SIZE - 8, end: SIZE },
                     ]
                     .into(),
                     zero_to: 0,
@@ -114,13 +106,9 @@ fn serial_and_parallel_copies_preserve_every_protected_and_surrounding_byte() {
     assert!(!parallel_windows(&mut unscheduled, &operations));
     assert_eq!(unscheduled, image, "do not create an implicit global pool");
     let mut serial = image.clone();
-    ThreadPoolBuilder::new()
-        .num_threads(1)
-        .build()
-        .unwrap()
-        .install(|| {
-            assert!(!parallel_windows(&mut serial, &operations));
-        });
+    ThreadPoolBuilder::new().num_threads(1).build().unwrap().install(|| {
+        assert!(!parallel_windows(&mut serial, &operations));
+    });
     assert_eq!(serial, image, "abstaining must not mutate any bytes");
     for operation in &operations {
         if let ValidatedPatchOperation::Window(patch) = operation {
@@ -130,13 +118,9 @@ fn serial_and_parallel_copies_preserve_every_protected_and_surrounding_byte() {
     assert_eq!(serial, expected);
     for threads in [2, 4] {
         let mut actual = image.clone();
-        ThreadPoolBuilder::new()
-            .num_threads(threads)
-            .build()
-            .unwrap()
-            .install(|| {
-                assert!(parallel_windows(&mut actual, &operations));
-            });
+        ThreadPoolBuilder::new().num_threads(threads).build().unwrap().install(|| {
+            assert!(parallel_windows(&mut actual, &operations));
+        });
         assert_eq!(actual, expected, "workers={threads}");
     }
 }
@@ -165,10 +149,7 @@ fn overlaps_short_outputs_mixed_programs_and_slack_fills_abstain_without_mutatio
     assert!(!pool.install(|| parallel_windows(&mut actual, &operations)));
     assert_eq!(actual, image);
     drop(operations);
-    plan.files[0].secs[0].mode = PatchMode::Gaps {
-        copies: Vec::new(),
-        zero_to: 0,
-    };
+    plan.files[0].secs[0].mode = PatchMode::Gaps { copies: Vec::new(), zero_to: 0 };
     let (operations, _) = validate_patch_plan(&image, &plan).unwrap().into_parts();
     assert!(!pool.install(|| parallel_windows(&mut actual, &operations)));
     assert_eq!(actual, image);
@@ -186,10 +167,7 @@ fn small_unaligned_gaps_match_the_whole_image_oracle_in_serial_and_parallel() {
                 .map(|i| {
                     let start = 3 + i * (width + gap);
                     protected[start..start + width].fill(true);
-                    PatchWindow {
-                        start,
-                        end: start + width,
-                    }
+                    PatchWindow { start, end: start + width }
                 })
                 .collect();
             let mut expected = image.clone();
@@ -202,9 +180,7 @@ fn small_unaligned_gaps_match_the_whole_image_oracle_in_serial_and_parallel() {
                 }
                 file.secs[0].mode = PatchMode::Window {
                     windows: if compact {
-                        WindowUnion::Regular(
-                            RegularWindows::with_width(3, width + gap, 32, width, len).unwrap(),
-                        )
+                        WindowUnion::Regular(RegularWindows::with_width(3, width + gap, 32, width, len).unwrap())
                     } else {
                         windows.clone().into()
                     },

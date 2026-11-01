@@ -14,10 +14,7 @@ pub fn link(argv: &[&str], invocation: Invocation) -> Result<Completion, CliFail
 pub struct Backend;
 
 impl NativeBackend for Backend {
-    fn link<'arg: 'link, 'link>(
-        &self,
-        request: LinkRequest<'arg, 'link, '_>,
-    ) -> bald_error::Result<()> {
+    fn link<'arg: 'link, 'link>(&self, request: LinkRequest<'arg, 'link, '_>) -> bald_error::Result<()> {
         let LinkRequest {
             input_context,
             diagnostics,
@@ -41,39 +38,33 @@ impl NativeBackend for Backend {
         let defsyms = if args.elf.script.defsyms_only
             && let Some(sections) = &args.elf.script.script_sections
         {
-            repeated = (!lld).then(|| bald_pe_command_symbols::absolute::numeric_assignments(sections)).flatten()
-                .ok_or_else(|| bald_error::message(ErrorKind::UnsupportedFeature,
-                    "--defsym takes only numeric assignments or a unique symbol name in a PE link"))?;
+            repeated = (!lld)
+                .then(|| bald_pe_command_symbols::absolute::numeric_assignments(sections))
+                .flatten()
+                .ok_or_else(|| {
+                    bald_error::message(
+                        ErrorKind::UnsupportedFeature,
+                        "--defsym takes only numeric assignments or a unique symbol name in a PE link",
+                    )
+                })?;
             repeated.as_slice()
         } else {
             args.elf.dynamic.defsyms.as_slice()
         };
-        if lld
-            && let Some((name, _)) = defsyms
-                .iter()
-                .find(|(_, value)| *value > u64::from(u32::MAX))
-        {
+        if lld && let Some((name, _)) = defsyms.iter().find(|(_, value)| *value > u64::from(u32::MAX)) {
             return Err(bald_error::message(
                 ErrorKind::UnsupportedFeature,
-                format!(
-                    "--defsym {name}: a PE absolute symbol is a nonempty name with a 32-bit value"
-                ),
+                format!("--defsym {name}: a PE absolute symbol is a nonempty name with a 32-bit value"),
             ));
         }
         let mut request = bald_pe_driver_types::LinkRequest {
             section_starts: &args.elf.layout.section_start,
-            script_sections: args
-                .elf
-                .script
-                .script_sections
-                .as_deref()
-                .filter(|_| !args.elf.script.defsyms_only),
+            script_sections: args.elf.script.script_sections.as_deref().filter(|_| !args.elf.script.defsyms_only),
             script_targets: &args.elf.script.script_targets,
             script_arch: args.elf.script.script_output_arch.as_deref(),
             ignore_ir_undefined: matches!(
                 args.elf.linking.unresolved,
-                bald_args_elf::Unresolved::IgnoreAll
-                    | bald_args_elf::Unresolved::IgnoreInObjectFiles
+                bald_args_elf::Unresolved::IgnoreAll | bald_args_elf::Unresolved::IgnoreInObjectFiles
             ),
             stats: args.common.stats,
             retry_archive_selection: false,
@@ -134,8 +125,7 @@ impl NativeBackend for Backend {
                 bald_args_common::InputKind::File(path) => path.to_string(),
                 bald_args_common::InputKind::NativeFile(path) => path.display().to_string(),
                 bald_args_common::InputKind::ScriptFile(file) => file.path.display().to_string(),
-                bald_args_common::InputKind::Lib(name)
-                | bald_args_common::InputKind::Framework(name) => name.clone(),
+                bald_args_common::InputKind::Lib(name) | bald_args_common::InputKind::Framework(name) => name.clone(),
             };
             return Err(bald_error::message(
                 ErrorKind::UnsupportedFeature,
@@ -215,10 +205,7 @@ mod tests {
     #[test]
     fn hex_build_ids_become_guids_as_gnu_ld_writes_them() {
         let hex = BuildId::Hex((1..=18).collect());
-        assert_eq!(
-            gnu_build_id_guid(&hex),
-            Some([4, 3, 2, 1, 6, 5, 8, 7, 9, 10, 11, 12, 13, 14, 15, 16])
-        );
+        assert_eq!(gnu_build_id_guid(&hex), Some([4, 3, 2, 1, 6, 5, 8, 7, 9, 10, 11, 12, 13, 14, 15, 16]));
         let short = BuildId::Hex(vec![0x12, 0x34]);
         let mut guid = [0u8; 16];
         guid[2..4].copy_from_slice(&[0x34, 0x12]);

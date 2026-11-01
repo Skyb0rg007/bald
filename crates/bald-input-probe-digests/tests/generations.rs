@@ -28,17 +28,7 @@ fn only_the_bound_whole_view_and_time_can_use_a_probe() {
     let separate = bytes.to_vec();
     assert_eq!(digests.get(&path, &separate, time), None);
     assert_eq!(digests.get(&path, &bytes[1..], time), None);
-    assert_eq!(
-        digests.get(
-            &path,
-            bytes,
-            bald_input_name::NoteTime {
-                stamp: !time.stamp,
-                ..time
-            }
-        ),
-        None
-    );
+    assert_eq!(digests.get(&path, bytes, bald_input_name::NoteTime { stamp: !time.stamp, ..time }), None);
     std::fs::remove_file(&path).unwrap();
     assert_eq!(digests.get(&path, bytes, time), None);
 }
@@ -56,15 +46,9 @@ fn equal_size_and_restored_mtime_do_not_certify_a_replacement_inode() {
     digests.bind(&old, &before, bytes, time);
     let replacement = directory.path().join("replacement");
     std::fs::write(&replacement, b"!<arch>\nnew archive").unwrap();
-    File::open(&replacement)
-        .unwrap()
-        .set_times(FileTimes::new().set_modified(before.modified().unwrap()))
-        .unwrap();
+    File::open(&replacement).unwrap().set_times(FileTimes::new().set_modified(before.modified().unwrap())).unwrap();
     std::fs::rename(&replacement, &path).unwrap();
-    assert_eq!(
-        std::fs::metadata(&path).unwrap().modified().unwrap(),
-        before.modified().unwrap()
-    );
+    assert_eq!(std::fs::metadata(&path).unwrap().modified().unwrap(), before.modified().unwrap());
     assert_eq!(digests.get(&path, bytes, time), None);
     let new_data = std::fs::read(&path).unwrap();
     let file = File::open(&path).unwrap();
@@ -90,9 +74,7 @@ fn restored_mtime_does_not_hide_writes_before_or_after_loader_admission() {
         let mut writer = std::fs::OpenOptions::new().write(true).open(&path).unwrap();
         writer.seek(SeekFrom::Start(8)).unwrap();
         writer.write_all(b"new archive").unwrap();
-        writer
-            .set_times(FileTimes::new().set_modified(before.modified().unwrap()))
-            .unwrap();
+        writer.set_times(FileTimes::new().set_modified(before.modified().unwrap())).unwrap();
         if !after_bind {
             digests.bind(&file, &before, bytes, time);
         }
@@ -112,12 +94,7 @@ fn a_probe_cannot_be_registered_for_a_generation_that_already_moved() {
     std::fs::write(&path, b"!<arch>\nnew archive").unwrap();
     let digests = Digests::default();
     digests.record(&path, Some(generation), 123);
-    digests.bind(
-        &File::open(&path).unwrap(),
-        &before,
-        bytes,
-        note_time(&before),
-    );
+    digests.bind(&File::open(&path).unwrap(), &before, bytes, note_time(&before));
     assert_eq!(digests.get(&path, bytes, note_time(&before)), None);
 }
 

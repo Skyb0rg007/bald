@@ -16,9 +16,7 @@ impl BuildId {
             Self::Enabled => true,
             Self::Disabled => false,
             Self::Style(style) => {
-                diagnostics.warn(format_args!(
-                    "unsupported build id hashing: {style}, using default hashing."
-                ));
+                diagnostics.warn(format_args!("unsupported build id hashing: {style}, using default hashing."));
                 true
             }
         }
@@ -31,19 +29,12 @@ pub fn handle(arg: &str, original: &str, build_id: &mut BuildId) -> Result<bool>
         return Ok(true);
     }
     if let Some(style) = arg.strip_prefix("--build-id=") {
-        *build_id = if style == "none" {
-            BuildId::Disabled
-        } else {
-            BuildId::Style(style.to_owned())
-        };
+        *build_id = if style == "none" { BuildId::Disabled } else { BuildId::Style(style.to_owned()) };
         return Ok(true);
     }
     let name = arg.split('=').next().unwrap_or(arg);
     let original_name = original.split('=').next().unwrap_or(original);
-    if matches!(
-        name,
-        "--start-group" | "--end-group" | "-(" | "-)" | "--full-shutdown"
-    ) {
+    if matches!(name, "--start-group" | "--end-group" | "-(" | "-)" | "--full-shutdown") {
         return Ok(true);
     }
     let refused = |name| {
@@ -71,27 +62,13 @@ pub fn handle(arg: &str, original: &str, build_id: &mut BuildId) -> Result<bool>
     if refused(name) || refused(original_name) {
         bail!("unknown argument: {original}");
     }
-    if let Some(option) = arg
-        .strip_prefix("--plugin-opt=")
-        .or_else(|| arg.strip_prefix("-plugin-opt="))
-    {
+    if let Some(option) = arg.strip_prefix("--plugin-opt=").or_else(|| arg.strip_prefix("-plugin-opt=")) {
         let known = option.starts_with('-')
             || option.ends_with("lto-wrapper")
-            || matches!(
-                option,
-                "emit-asm" | "emit-llvm" | "disable-verify" | "save-temps" | "thinlto"
-            )
-            || [
-                "O",
-                "mcpu=",
-                "jobs=",
-                "cache-dir=",
-                "cache-policy=",
-                "lto-partitions=",
-                "lto-wrapper=",
-            ]
-            .iter()
-            .any(|prefix| option.starts_with(prefix));
+            || matches!(option, "emit-asm" | "emit-llvm" | "disable-verify" | "save-temps" | "thinlto")
+            || ["O", "mcpu=", "jobs=", "cache-dir=", "cache-policy=", "lto-partitions=", "lto-wrapper="]
+                .iter()
+                .any(|prefix| option.starts_with(prefix));
         if !known {
             bail!("unknown plugin option '{option}'");
         }

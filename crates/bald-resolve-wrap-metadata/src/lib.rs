@@ -2,8 +2,7 @@
 use bald_input_name::NameHashKeys;
 use bald_input_types::{FileId, FileRef, GlobalId};
 use bald_resolve_types::{
-    Global, RANK_UNDEF, RANK_WEAK, Shard, StrongReference, intern_extra, lookup_gidx,
-    merge_visibility,
+    Global, RANK_UNDEF, RANK_WEAK, Shard, StrongReference, intern_extra, lookup_gidx, merge_visibility,
 };
 
 pub fn apply<'link>(
@@ -21,13 +20,10 @@ pub fn apply<'link>(
             if symbol.is_undef() && wrapped.contains(file.sym_name(symbol)) {
                 let id = intern_extra(shards, globals, keys, file.sym_name(symbol));
                 if symbol.binding() != 2 && globals[id.index()].rank == RANK_UNDEF {
-                    globals[id.index()].strong_ref = Some(StrongReference::File(
-                        FileId::from_usize_unchecked(file_index),
-                    ));
+                    globals[id.index()].strong_ref =
+                        Some(StrongReference::File(FileId::from_usize_unchecked(file_index)));
                 }
-                *original_bindings
-                    .entry(file.sym_name(symbol))
-                    .or_insert(false) |= symbol.binding() != 2;
+                *original_bindings.entry(file.sym_name(symbol)).or_insert(false) |= symbol.binding() != 2;
             }
         }
     }
@@ -49,9 +45,7 @@ pub fn apply<'link>(
             if original_name.starts_with(b"__real_") && symbol.binding() != 2 {
                 let global = &mut globals[target.index()];
                 if global.rank == RANK_UNDEF {
-                    global.strong_ref = Some(StrongReference::File(FileId::from_usize_unchecked(
-                        file_index,
-                    )));
+                    global.strong_ref = Some(StrongReference::File(FileId::from_usize_unchecked(file_index)));
                 }
             }
             let Some(original) = lookup_gidx(shards, keys, original_name) else {
@@ -67,10 +61,7 @@ pub fn apply<'link>(
             }
             let original = &globals[original.index()];
             let strong = if original.rank == RANK_UNDEF {
-                original_bindings
-                    .get(original_name)
-                    .copied()
-                    .unwrap_or(false)
+                original_bindings.get(original_name).copied().unwrap_or(false)
                     || matches!(original.strong_ref, Some(StrongReference::Forced))
             } else {
                 original.rank > RANK_WEAK
@@ -90,8 +81,7 @@ pub fn apply<'link>(
         {
             continue;
         }
-        global.strong_ref =
-            strong.then(|| StrongReference::File(FileId::from_usize_unchecked(file)));
+        global.strong_ref = strong.then(|| StrongReference::File(FileId::from_usize_unchecked(file)));
     }
 }
 
@@ -155,8 +145,7 @@ pub fn real_bindings(files: &[FileRef], wrap: &[String]) -> rustc_hash::FxHashMa
                 && let Some(original) = file.sym_name(sym).strip_prefix(b"__real_")
                 && wrapped.contains(original)
             {
-                *bindings.entry(original.to_vec()).or_insert(false) |=
-                    sym.binding() != bald_elf_types::STB_WEAK;
+                *bindings.entry(original.to_vec()).or_insert(false) |= sym.binding() != bald_elf_types::STB_WEAK;
             }
         }
     }

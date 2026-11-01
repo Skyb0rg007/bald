@@ -6,15 +6,9 @@ use bald_pe_write_plan::OutSec;
 const PERMISSIONS: u32 = 0xfe00_0000;
 
 pub fn parse(value: &[u8]) -> Result<(&[u8], u32)> {
-    let comma = value
-        .iter()
-        .position(|&c| c == b',')
-        .context("/SECTION requires name,attributes")?;
+    let comma = value.iter().position(|&c| c == b',').context("/SECTION requires name,attributes")?;
     let (name, attributes) = (&value[..comma], &value[comma + 1..]);
-    ensure!(
-        !name.is_empty() && !attributes.is_empty(),
-        "/SECTION requires nonempty name and attributes"
-    );
+    ensure!(!name.is_empty() && !attributes.is_empty(), "/SECTION requires nonempty name and attributes");
     let mut permissions = 0;
     for c in attributes {
         permissions |= match c.to_ascii_uppercase() {
@@ -54,13 +48,7 @@ mod tests {
     fn parses_all_memory_attributes_and_rejects_malformed_values() {
         assert_eq!(parse(b"prot,r").unwrap(), (b"prot".as_slice(), 0x4000_0000));
         assert_eq!(parse(b".custom,DEKPRSW").unwrap().1, PERMISSIONS);
-        for value in [
-            b"prot".as_slice(),
-            b",R",
-            b"prot,",
-            b"prot,RX",
-            b"prot,R,align=16",
-        ] {
+        for value in [b"prot".as_slice(), b",R", b"prot,", b"prot,RX", b"prot,R,align=16"] {
             assert!(parse(value).is_err());
         }
     }

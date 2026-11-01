@@ -33,38 +33,17 @@ fn restored_null_commits_the_new_file_identity() {
     }
     .encode_into(storage.name_hash().keys(), &mut bytes);
     std::fs::write(&cache, bytes).unwrap();
-    let session = open_for_output(
-        &storage,
-        &CacheMode::Path(cache.clone()),
-        &output,
-        1,
-        1,
-        0,
-        false,
-    )
-    .unwrap();
+    let session = open_for_output(&storage, &CacheMode::Path(cache.clone()), &output, 1, 1, 0, false).unwrap();
     let handles = CacheHandles::new(Some(&session));
     assert!(handles.commit().read().loaded().is_some());
     // A clonefile restoration has the old bytes and mtime but a new inode.
     // Keep the original alive so this also works on inode-reusing filesystems.
     std::fs::rename(&output, dir.path().join("original")).unwrap();
     std::fs::write(&output, b"linked bytes").unwrap();
-    std::fs::File::options()
-        .write(true)
-        .open(&output)
-        .unwrap()
-        .set_modified(md.modified().unwrap())
-        .unwrap();
+    std::fs::File::options().write(true).open(&output).unwrap().set_modified(md.modified().unwrap()).unwrap();
     let restored = stat_path(&output).unwrap().1;
     assert_ne!(restored.inode, original.inode);
-    commit_null(
-        handles.commit(),
-        &CacheUpdatePlan {
-            output_restored: true,
-            ..Default::default()
-        },
-    )
-    .unwrap();
+    commit_null(handles.commit(), &CacheUpdatePlan { output_restored: true, ..Default::default() }).unwrap();
     let next_storage = LinkStorage::new();
     let loaded = load(&next_storage, &cache).unwrap();
     let (md, current) = stat_path(&output).unwrap();

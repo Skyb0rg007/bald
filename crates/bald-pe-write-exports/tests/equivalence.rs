@@ -32,14 +32,7 @@ fn snapshot(
                     r.name,
                     r.target,
                     r.ordinal,
-                    [
-                        r.forwarder,
-                        r.explicit_ordinal,
-                        r.noname,
-                        r.data,
-                        r.private,
-                        r.constant,
-                    ],
+                    [r.forwarder, r.explicit_ordinal, r.noname, r.data, r.private, r.constant],
                     // Import-library naming annotations do not change the
                     // export table or the original merge-policy contract.
                     r.renames
@@ -57,13 +50,7 @@ fn snapshot(
     }
 }
 
-fn compare(
-    input: &[ExportRequest],
-    prefix: usize,
-    stdcall: StdcallExports,
-    i386: bool,
-    literal: bool,
-) -> bool {
+fn compare(input: &[ExportRequest], prefix: usize, stdcall: StdcallExports, i386: bool, literal: bool) -> bool {
     let command_line = vec![request("unused".into()); input.len() - prefix];
     let opts = ExportOptions {
         requests: &command_line,
@@ -76,9 +63,7 @@ fn compare(
         .iter()
         .flat_map(|r| [&r.name, &r.target])
         .map(|name| {
-            let hash = name.bytes().fold(0u32, |hash, b| {
-                hash.wrapping_mul(31).wrapping_add(u32::from(b))
-            });
+            let hash = name.bytes().fold(0u32, |hash, b| hash.wrapping_mul(31).wrapping_add(u32::from(b)));
             (name.clone(), 0x2000 + u64::from(hash & 0x0fff_ffff))
         })
         .collect();
@@ -104,10 +89,7 @@ fn compare(
     .map(|p| snapshot(p.requests, p.edata, p.warnings, p.dropped, &rvas))
     .map_err(|error| format!("{error:#}"));
     let success = actual.is_ok();
-    assert_eq!(
-        actual, expected,
-        "prefix {prefix}, {stdcall:?}, i386 {i386}, literal {literal}"
-    );
+    assert_eq!(actual, expected, "prefix {prefix}, {stdcall:?}, i386 {i386}, literal {literal}");
     success
 }
 
@@ -132,13 +114,7 @@ fn identical_keys_keep_the_first_request_from_the_preferred_source() {
     second.data = true;
     second.private = true;
     for prefix in 0..=2 {
-        compare(
-            &[first.clone(), second.clone()],
-            prefix,
-            StdcallExports::default(),
-            false,
-            false,
-        );
+        compare(&[first.clone(), second.clone()], prefix, StdcallExports::default(), false, false);
         let command_line = vec![request("unused".into()); 2 - prefix];
         let result = plan(
             &[],
@@ -193,10 +169,8 @@ fn keys_flags_diagnostics_and_encoded_tables_match_original() {
                 r.constant = value & 64 != 0;
                 if value & 128 != 0 {
                     r.renames = Some(Box::new(ExportRenames {
-                        export_as: (value & 256 != 0)
-                            .then(|| format!("listed_{}", value % 7).into()),
-                        import_name: (value & 512 != 0)
-                            .then(|| format!("import_{}", value % 3).into()),
+                        export_as: (value & 256 != 0).then(|| format!("listed_{}", value % 7).into()),
+                        import_name: (value & 512 != 0).then(|| format!("import_{}", value % 3).into()),
                         mangled_from: None,
                         killed: false,
                         unprefixed: value & 1024 != 0,
@@ -212,11 +186,7 @@ fn keys_flags_diagnostics_and_encoded_tables_match_original() {
                         successes += usize::from(compare(
                             &input,
                             prefix,
-                            StdcallExports {
-                                msvc,
-                                warn_duplicates,
-                                ..Default::default()
-                            },
+                            StdcallExports { msvc, warn_duplicates, ..Default::default() },
                             false,
                             literal,
                         ));
@@ -225,14 +195,8 @@ fn keys_flags_diagnostics_and_encoded_tables_match_original() {
             }
         }
     }
-    assert!(
-        successes > 1000 && successes < 11288,
-        "successes: {successes}"
-    );
-    println!(
-        "random comparisons: {successes} complete plans, {} matching errors",
-        12288 - successes
-    );
+    assert!(successes > 1000 && successes < 11288, "successes: {successes}");
+    println!("random comparisons: {successes} complete plans, {} matching errors", 12288 - successes);
 }
 
 #[test]
@@ -253,17 +217,7 @@ fn stdcall_renames_and_large_reverse_sorted_lists_match_original() {
     input.extend(input.clone());
     for prefix in [0, input.len() / 2, input.len()] {
         for (kill_at, add_alias) in [(false, false), (true, false), (false, true)] {
-            compare(
-                &input,
-                prefix,
-                StdcallExports {
-                    kill_at,
-                    add_alias,
-                    ..Default::default()
-                },
-                true,
-                false,
-            );
+            compare(&input, prefix, StdcallExports { kill_at, add_alias, ..Default::default() }, true, false);
         }
     }
 }

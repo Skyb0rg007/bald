@@ -18,11 +18,7 @@ fn fixture() -> Guard<'static> {
         ..Guard::default()
     };
     guard.origins[3] = Some((7, 0x7000, 2));
-    guard.tables[0] = Table {
-        rva: 0x6000,
-        count: 2,
-        capacity: 8,
-    };
+    guard.tables[0] = Table { rva: 0x6000, count: 2, capacity: 8 };
     guard.owners[0].insert(3, Rows::new(vec![0x1100, 0x1100]));
     guard.counts[0].insert(0x1000, 1);
     guard.counts[0].insert(0x1100, 2);
@@ -37,17 +33,13 @@ fn contributor_overlays_and_tombstones_round_trip_with_borrowed_seed() {
     let mut bytes = Vec::new();
     Guard::encode_option(Some(&guard), &mut bytes);
     let mut cursor = Cursor::new(&bytes);
-    let restored = Guard::decode_option(&mut cursor, guard.proof.bytes())
-        .unwrap()
-        .unwrap();
+    let restored = Guard::decode_option(&mut cursor, guard.proof.bytes()).unwrap().unwrap();
     assert!(cursor.is_done());
     assert_eq!(restored, guard);
     assert_eq!(restored.owners[0][&3].values(), Some(vec![0x1100, 0x1100]));
     assert_eq!(restored.counts[1][&0x2000], 0);
     for end in 0..bytes.len() {
-        assert!(
-            Guard::decode_option(&mut Cursor::new(&bytes[..end]), guard.proof.bytes()).is_none()
-        );
+        assert!(Guard::decode_option(&mut Cursor::new(&bytes[..end]), guard.proof.bytes()).is_none());
     }
 }
 
@@ -77,10 +69,7 @@ fn malformed_masks_capacity_and_contributor_order_are_rejected() {
 
 #[test]
 fn iat_ranges_merge_without_losing_their_alignment_origin() {
-    let mut guard = Guard {
-        slots: vec![(0x2010, 0x2020), (0x3000, 0x3010), (0x2000, 0x2010)],
-        ..Guard::default()
-    };
+    let mut guard = Guard { slots: vec![(0x2010, 0x2020), (0x3000, 0x3010), (0x2000, 0x2010)], ..Guard::default() };
     guard.merge_slots();
     assert_eq!(guard.slots, vec![(0x2000, 0x2020), (0x3000, 0x3010)]);
 }
@@ -88,26 +77,11 @@ fn iat_ranges_merge_without_losing_their_alignment_origin() {
 #[test]
 fn retiring_iat_cells_preserves_surviving_ranges_and_rejects_invalid_cells() {
     for width in [4, 8] {
-        let mut guard = Guard {
-            slots: vec![(0x2000, 0x2000 + 5 * width)],
-            ..Guard::default()
-        };
+        let mut guard = Guard { slots: vec![(0x2000, 0x2000 + 5 * width)], ..Guard::default() };
         assert_eq!(guard.retire_slot(0x2000 + 2 * width, width), Some(()));
-        assert_eq!(
-            guard.slots,
-            [
-                (0x2000, 0x2000 + 2 * width),
-                (0x2000 + 3 * width, 0x2000 + 5 * width)
-            ]
-        );
+        assert_eq!(guard.slots, [(0x2000, 0x2000 + 2 * width), (0x2000 + 3 * width, 0x2000 + 5 * width)]);
         let old = guard.slots.clone();
-        for (at, size) in [
-            (0x2001, width),
-            (0x2000, 0),
-            (0x2000, 16),
-            (0x2000 + 2 * width, width),
-            (u32::MAX, width),
-        ] {
+        for (at, size) in [(0x2001, width), (0x2000, 0), (0x2000, 16), (0x2000 + 2 * width, width), (u32::MAX, width)] {
             assert_eq!(guard.retire_slot(at, size), None);
             assert_eq!(guard.slots, old);
         }

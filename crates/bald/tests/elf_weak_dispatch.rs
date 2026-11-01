@@ -49,45 +49,27 @@ fn branch_threading_preserves_dispatch_literals_and_their_retained_relocations()
                             threads,
                             // GNU-mode -O2 leaves branches alone (as ld does);
                             // ask for threading explicitly.
-                            if optimized {
-                                "--branch-to-branch"
-                            } else {
-                                "--no-branch-to-branch"
-                            },
+                            if optimized { "--branch-to-branch" } else { "--no-branch-to-branch" },
                         ]);
                     }
-                    output_ok(
-                        command.arg(&object).arg("-o").arg(&image),
-                        "link chain table",
-                    );
+                    output_ok(command.arg(&object).arg("-o").arg(&image), "link chain table");
                     let output = Command::new(&image).output().unwrap();
-                    assert_eq!(
-                        output.status.code(),
-                        Some(0),
-                        "{linker:?}/{section}/{threads}/{optimized}: {output:?}"
-                    );
+                    assert_eq!(output.status.code(), Some(0), "{linker:?}/{section}/{threads}/{optimized}: {output:?}");
                     let slot = sym_addr(&image, "slot");
                     let first = sym_addr(&image, "first");
                     let chain = sym_addr(&image, "chain");
                     assert_eq!(chain, first + 4, "fixture needs the adjacent branch");
                     let entries = read_at_va(&image, slot, 8);
                     for (index, target, bias) in [(0, first, 0), (1, chain, 4)] {
-                        let entry = i32::from_le_bytes(
-                            entries[index * 4..index * 4 + 4].try_into().unwrap(),
-                        );
-                        assert_eq!(
-                            (slot + index as u64 * 4 + bias).wrapping_add_signed(i64::from(entry)),
-                            target
-                        );
+                        let entry = i32::from_le_bytes(entries[index * 4..index * 4 + 4].try_into().unwrap());
+                        assert_eq!((slot + index as u64 * 4 + bias).wrapping_add_signed(i64::from(entry)), target);
                     }
                     let records = readelf_stdout(&["-rW"], &image);
                     for (offset, name) in [(slot, "first + 0"), (slot + 4, "chain - 4")] {
                         let record = records
                             .lines()
                             .find(|line| {
-                                line.split_whitespace()
-                                    .next()
-                                    .and_then(|s| u64::from_str_radix(s, 16).ok())
+                                line.split_whitespace().next().and_then(|s| u64::from_str_radix(s, 16).ok())
                                     == Some(offset)
                             })
                             .unwrap();
@@ -97,11 +79,8 @@ fn branch_threading_preserves_dispatch_literals_and_their_retained_relocations()
                     let call = read_at_va(&image, site, 5);
                     assert_eq!(call[0], 0xe8);
                     let delta = i32::from_le_bytes(call[1..].try_into().unwrap());
-                    let expected = if optimized && linker == bald_executable() {
-                        sym_addr(&image, "answer")
-                    } else {
-                        chain
-                    };
+                    let expected =
+                        if optimized && linker == bald_executable() { sym_addr(&image, "answer") } else { chain };
                     assert_eq!((site + 5).wrapping_add_signed(i64::from(delta)), expected);
                 }
             }
@@ -125,14 +104,7 @@ fn weak_plt_relative_dispatch_tables_reach_the_loader_bound_function() {
         &[],
     );
     let library = t.path("provider.so");
-    output_ok(
-        Command::new("ld")
-            .arg("-shared")
-            .arg(&provider)
-            .arg("-o")
-            .arg(&library),
-        "link provider",
-    );
+    output_ok(Command::new("ld").arg("-shared").arg(&provider).arg("-o").arg(&library), "link provider");
     for section in [".rodata,\"a\"", ".data,\"aw\"", ".text.table,\"ax\""] {
         let object = t.obj(
             "dispatch.s",
@@ -164,11 +136,7 @@ fn weak_plt_relative_dispatch_tables_reach_the_loader_bound_function() {
                     for linker in [Path::new("ld").to_path_buf(), bald_executable()] {
                         let image = t.path("dispatch");
                         let mut command = Command::new(&linker);
-                        command.env("BALD_CACHE", "off").args([
-                            pie,
-                            "--dynamic-linker",
-                            "/lib64/ld-linux-x86-64.so.2",
-                        ]);
+                        command.env("BALD_CACHE", "off").args([pie, "--dynamic-linker", "/lib64/ld-linux-x86-64.so.2"]);
                         if linker == bald_executable() {
                             command.args(["--no-fork", threads]);
                         }
@@ -177,10 +145,7 @@ fn weak_plt_relative_dispatch_tables_reach_the_loader_bound_function() {
                             command.arg(&library);
                         }
                         output_ok(command.arg("-o").arg(&image), "link weak dispatch table");
-                        let output = Command::new(&image)
-                            .env("LD_PRELOAD", &library)
-                            .output()
-                            .unwrap();
+                        let output = Command::new(&image).env("LD_PRELOAD", &library).output().unwrap();
                         assert_eq!(
                             output.status.code(),
                             Some(0),
@@ -189,14 +154,8 @@ fn weak_plt_relative_dispatch_tables_reach_the_loader_bound_function() {
                         // Neither a dispatch-table entry nor an ordinary call
                         // grants the weak symbol a canonical nonzero address.
                         let symbols = readelf_stdout(&["--dyn-syms", "-W"], &image);
-                        let symbol = symbols
-                            .lines()
-                            .find(|line| line.ends_with(" hook"))
-                            .unwrap();
-                        assert!(
-                            symbol.contains("0000000000000000") && symbol.contains(" UND "),
-                            "{symbol}"
-                        );
+                        let symbol = symbols.lines().find(|line| line.ends_with(" hook")).unwrap();
+                        assert!(symbol.contains("0000000000000000") && symbol.contains(" UND "), "{symbol}");
                     }
                 }
             }
@@ -222,11 +181,7 @@ fn i386_weak_dispatch_table_entries_name_the_plt_and_keep_rel_addends() {
     );
     let library = t.path("provider32.so");
     output_ok(
-        Command::new("ld")
-            .args(["-m", "elf_i386", "-shared"])
-            .arg(&provider)
-            .arg("-o")
-            .arg(&library),
+        Command::new("ld").args(["-m", "elf_i386", "-shared"]).arg(&provider).arg("-o").arg(&library),
         "link i386 provider",
     );
     for section in [".rodata,\"a\"", ".data,\"aw\"", ".text.table,\"ax\""] {
@@ -246,16 +201,11 @@ fn i386_weak_dispatch_table_entries_name_the_plt_and_keep_rel_addends() {
                 for linker in [Path::new("ld").to_path_buf(), bald_executable()] {
                     let image = t.path("dispatch32");
                     let mut command = Command::new(&linker);
-                    command
-                        .env("BALD_CACHE", "off")
-                        .args(["-m", "elf_i386", pie]);
+                    command.env("BALD_CACHE", "off").args(["-m", "elf_i386", pie]);
                     if linker == bald_executable() {
                         command.args(["--no-fork", threads]);
                     }
-                    output_ok(
-                        command.arg(&object).arg(&library).arg("-o").arg(&image),
-                        "link i386 dispatch table",
-                    );
+                    output_ok(command.arg(&object).arg(&library).arg("-o").arg(&image), "link i386 dispatch table");
                     let sections = readelf_stdout(&["-SW"], &image);
                     let plt = sections
                         .lines()
@@ -269,8 +219,7 @@ fn i386_weak_dispatch_table_entries_name_the_plt_and_keep_rel_addends() {
                     let slot = sym_addr(&image, "slot");
                     let bytes = read_at_va(&image, slot, 8);
                     for (index, bias) in [(0, 0), (1, 4)] {
-                        let entry =
-                            u32::from_le_bytes(bytes[index * 4..index * 4 + 4].try_into().unwrap());
+                        let entry = u32::from_le_bytes(bytes[index * 4..index * 4 + 4].try_into().unwrap());
                         assert_eq!(
                             (slot as u32 + index as u32 * 4 + bias).wrapping_add(entry),
                             plt,

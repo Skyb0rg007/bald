@@ -24,10 +24,8 @@ unsafe impl GlobalAlloc for Counted {
 static GLOBAL: Counted = Counted;
 
 fn main() {
-    let repeats: usize = std::env::var("BALD_PARSER_BENCH_REPEATS")
-        .ok()
-        .and_then(|value| value.parse().ok())
-        .unwrap_or(100);
+    let repeats: usize =
+        std::env::var("BALD_PARSER_BENCH_REPEATS").ok().and_then(|value| value.parse().ok()).unwrap_or(100);
     let mut source = b"SECTIONS { .text : { ".to_vec();
     for index in 0..1000 {
         source.extend_from_slice(format!("obj{index:04}.o(.text) ").as_bytes());
@@ -40,22 +38,12 @@ fn main() {
                 source.splice(20..20, b"\"raw-\xff.o\"(.text) ".iter().copied());
             }
             let before = ALLOCATIONS.load(Ordering::Relaxed);
-            let parsed =
-                bald_script_parse::parse_linking_bytes_for(black_box(&source), None, false, lld)
-                    .unwrap();
+            let parsed = bald_script_parse::parse_linking_bytes_for(black_box(&source), None, false, lld).unwrap();
             let allocations = ALLOCATIONS.load(Ordering::Relaxed) - before;
             black_box(&parsed);
             let start = Instant::now();
             for _ in 0..repeats {
-                black_box(
-                    bald_script_parse::parse_linking_bytes_for(
-                        black_box(&source),
-                        None,
-                        false,
-                        lld,
-                    )
-                    .unwrap(),
-                );
+                black_box(bald_script_parse::parse_linking_bytes_for(black_box(&source), None, false, lld).unwrap());
             }
             println!(
                 "lld={lld} raw={raw} specifications={} allocations={allocations} repeats={repeats} nanoseconds={}",

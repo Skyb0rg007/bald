@@ -20,11 +20,7 @@ fn main() {
     };
     let mut built = Records::default();
     for i in 0..count {
-        let len = if shape == "long" {
-            1024
-        } else {
-            12 + 4 * (i % 9)
-        };
+        let len = if shape == "long" { 1024 } else { 12 + 4 * (i % 9) };
         let mut record = vec![0; len];
         record[..2].copy_from_slice(&((len - 2) as u16).to_le_bytes());
         record[2..4].copy_from_slice(&0x1002u16.to_le_bytes());
@@ -35,16 +31,13 @@ fn main() {
     if shape == "fallback" {
         hashes.clear();
     }
-    let pool = ThreadPoolBuilder::new()
-        .num_threads(threads)
-        .build()
-        .unwrap();
+    let pool = ThreadPoolBuilder::new().num_threads(threads).build().unwrap();
     let (ns, fingerprint) = pool.install(|| {
         let output = records(bytes.clone(), &hashes).unwrap();
-        let fingerprint = output.offsets.iter().fold(0u64, |h, &offset| {
-            h.wrapping_mul(0x100000001b3)
-                .wrapping_add(u64::from(offset))
-        });
+        let fingerprint = output
+            .offsets
+            .iter()
+            .fold(0u64, |h, &offset| h.wrapping_mul(0x100000001b3).wrapping_add(u64::from(offset)));
         let mut elapsed = Duration::ZERO;
         for _ in 0..iterations {
             let input = bytes.clone();
@@ -55,7 +48,5 @@ fn main() {
         }
         (elapsed.as_nanos(), fingerprint)
     });
-    println!(
-        "{{\"ns\":{ns},\"records\":{count},\"threads\":{threads},\"fingerprint\":{fingerprint}}}"
-    );
+    println!("{{\"ns\":{ns},\"records\":{count},\"threads\":{threads},\"fingerprint\":{fingerprint}}}");
 }

@@ -5,8 +5,7 @@
 //! preserve the scalar merger's first-encounter ordering, including forward edges.
 use anyhow::{Context, Result, ensure};
 use bald_codeview_types::{
-    FIRST, Index, Map, Merged, Record, Records, Reference, Space, is_precompiled_end, parse_record,
-    record_iter, u32_at,
+    FIRST, Index, Map, Merged, Record, Records, Reference, Space, is_precompiled_end, parse_record, record_iter, u32_at,
 };
 use bald_error::implementation::integer_context as int_context;
 use bald_parallel_write::{SharedMut, UninitVec};
@@ -41,12 +40,7 @@ struct Entry {
 }
 
 fn dependency(value: u32, space: Space, id_start: Option<usize>) -> usize {
-    (value - FIRST) as usize
-        + if space == Space::Id {
-            id_start.unwrap_or(0)
-        } else {
-            0
-        }
+    (value - FIRST) as usize + if space == Space::Id { id_start.unwrap_or(0) } else { 0 }
 }
 
 fn normalized(record: &Record<'_>, bytes: &mut Vec<u8>) -> Result<()> {
@@ -56,8 +50,7 @@ fn normalized(record: &Record<'_>, bytes: &mut Vec<u8>) -> Result<()> {
     for n in (1..=padding).rev() {
         bytes.push(0xf0 + n as u8);
     }
-    let length = u16::try_from(bytes.len() - 2)
-        .map_err(|e| int_context(e, "PDB type record is too large"))?;
+    let length = u16::try_from(bytes.len() - 2).map_err(|e| int_context(e, "PDB type record is too large"))?;
     put16(bytes, 0, length);
     Ok(())
 }
@@ -81,21 +74,12 @@ fn fingerprint(parsed: &mut Parsed<'_>) -> Result<()> {
                 *next_ref += 1;
                 let value = u32_at(record.bytes, reference.at as usize)?;
                 if value < FIRST {
-                    ensure!(
-                        reference.space == Space::Type || value == 0,
-                        "nonzero simple item ID {value:#x}"
-                    );
+                    ensure!(reference.space == Space::Type || value == 0, "nonzero simple item ID {value:#x}");
                     continue;
                 }
                 let target = dependency(value, reference.space, parsed.id_start);
-                let target_record = parsed
-                    .records
-                    .get(target)
-                    .context("CodeView type index is out of range")?;
-                ensure!(
-                    target_record.space == reference.space,
-                    "CodeView type/item index namespace mismatch"
-                );
+                let target_record = parsed.records.get(target).context("CodeView type index is out of range")?;
+                ensure!(target_record.space == reference.space, "CodeView type/item index namespace mismatch");
                 ensure!(states[target] != 1, "CodeView type graph contains a cycle");
                 if states[target] == 0 {
                     states[target] = 1;
@@ -122,8 +106,7 @@ fn fingerprint(parsed: &mut Parsed<'_>) -> Result<()> {
                 if value < FIRST {
                     value.hash(&mut hash);
                 } else {
-                    parsed.hashes[dependency(value, reference.space, parsed.id_start)]
-                        .hash(&mut hash);
+                    parsed.hashes[dependency(value, reference.space, parsed.id_start)].hash(&mut hash);
                 }
                 at = offset + 4;
             }
@@ -143,10 +126,7 @@ fn parse<'a>(source: &'a Source<'a>) -> Result<Option<Parsed<'a>>> {
     let mut references = Vec::new();
     let (records, id_start) = match &source.input {
         Input::Embedded(bytes) => {
-            ensure!(
-                u32_at(bytes, 0)? == 4,
-                "unsupported CodeView type signature"
-            );
+            ensure!(u32_at(bytes, 0)? == 4, "unsupported CodeView type signature");
             let mut records = Vec::new();
             for bytes in record_iter(&bytes[4..]) {
                 let bytes = bytes?;
@@ -157,28 +137,14 @@ fn parse<'a>(source: &'a Source<'a>) -> Result<Option<Parsed<'a>>> {
             }
             (records, None)
         }
-        Input::Server(server) => (
-            server.parse_records(&mut references)?,
-            Some(server.types.len()),
-        ),
+        Input::Server(server) => (server.parse_records(&mut references)?, Some(server.types.len())),
     };
-    let mut parsed = Parsed {
-        records,
-        references,
-        id_start,
-        order: Vec::new(),
-        hashes: Vec::new(),
-    };
+    let mut parsed = Parsed { records, references, id_start, order: Vec::new(), hashes: Vec::new() };
     fingerprint(&mut parsed)?;
     Ok(Some(parsed))
 }
 
-fn remap_record(
-    record: &Record<'_>,
-    references: &[Reference],
-    map: &Map,
-    bytes: &mut Vec<u8>,
-) -> Result<()> {
+fn remap_record(record: &Record<'_>, references: &[Reference], map: &Map, bytes: &mut Vec<u8>) -> Result<()> {
     normalized(record, bytes)?;
     for reference in record.references(references) {
         let value = map.remap(u32_at(bytes, reference.at as usize)?, reference.space)?;
@@ -189,15 +155,9 @@ fn remap_record(
 
 /// Compare the normalized/remapped record without first copying it into a
 /// scratch buffer. Parsed references are ordered, disjoint four-byte fields.
-fn matches_remapped(
-    record: &Record<'_>,
-    references: &[Reference],
-    map: &Map,
-    expected: &[u8],
-) -> Result<bool> {
+fn matches_remapped(record: &Record<'_>, references: &[Reference], map: &Map, expected: &[u8]) -> Result<bool> {
     let size = record.bytes.len().next_multiple_of(4);
-    let length =
-        u16::try_from(size - 2).map_err(|e| int_context(e, "PDB type record is too large"))?;
+    let length = u16::try_from(size - 2).map_err(|e| int_context(e, "PDB type record is too large"))?;
     if expected.len() != size || expected[..2] != length.to_le_bytes() {
         return Ok(false);
     }
@@ -206,8 +166,7 @@ fn matches_remapped(
         let offset = usize::from(reference.at);
         debug_assert!(offset >= at);
         if record.bytes[at..offset] != expected[at..offset]
-            || map.remap(u32_at(record.bytes, offset)?, reference.space)?
-                != u32_at(expected, offset)?
+            || map.remap(u32_at(record.bytes, offset)?, reference.space)? != u32_at(expected, offset)?
         {
             return Ok(false);
         }
@@ -222,18 +181,12 @@ fn matches_remapped(
         .all(|(i, &byte)| byte == 0xf0 + (size - record.bytes.len() - i) as u8))
 }
 
-fn grouped(
-    parsed: &[Parsed<'_>],
-    force_collision: bool,
-    phase: &mut dyn FnMut(&str),
-) -> Result<Option<Merged>> {
+fn grouped(parsed: &[Parsed<'_>], force_collision: bool, phase: &mut dyn FnMut(&str)) -> Result<Option<Merged>> {
     let mut starts = Vec::with_capacity(parsed.len());
     let mut total = 0usize;
     for source in parsed {
         starts.push(total);
-        total = total
-            .checked_add(source.records.len())
-            .context("input type count overflow")?;
+        total = total.checked_add(source.records.len()).context("input type count overflow")?;
     }
     // The scalar path supports a larger total input count without a flattened
     // rank array. Output type-index limits apply independently in both paths.
@@ -293,11 +246,8 @@ fn grouped(
                 {
                     previous.1
                 } else {
-                    table.insert_unique(
-                        table_hash(entry.hash),
-                        (entry.hash, entry.rank),
-                        |&(hash, _)| table_hash(hash),
-                    );
+                    table
+                        .insert_unique(table_hash(entry.hash), (entry.hash, entry.rank), |&(hash, _)| table_hash(hash));
                     entry.rank
                 };
                 // SAFETY: each unique input rank belongs to exactly one shard.
@@ -317,15 +267,12 @@ fn grouped(
         .enumerate()
         .flat_map(|(source, parsed)| {
             let len = parsed.order.len();
-            (0..len)
-                .step_by(CHUNK)
-                .map(move |at| (source, at..(at + CHUNK).min(len)))
+            (0..len).step_by(CHUNK).map(move |at| (source, at..(at + CHUNK).min(len)))
         })
         .collect();
     let canonical = |source: usize, rank: usize| {
         let start = starts[source] + rank;
-        (representatives[start] as usize == start)
-            .then(|| &parsed[source].records[parsed[source].order[rank]])
+        (representatives[start] as usize == start).then(|| &parsed[source].records[parsed[source].order[rank]])
     };
     // Per chunk and namespace (types, then IDs): record count and bytes.
     let sizes: Vec<[(usize, usize); 2]> = chunks
@@ -355,11 +302,7 @@ fn grouped(
         .collect();
     ensure!(
         next.iter().all(|&(count, _)| {
-            count == 0
-                || u32::try_from(count - 1)
-                    .ok()
-                    .and_then(|count| FIRST.checked_add(count))
-                    .is_some()
+            count == 0 || u32::try_from(count - 1).ok().and_then(|count| FIRST.checked_add(count)).is_some()
         }),
         "PDB type index overflow"
     );
@@ -368,51 +311,36 @@ fn grouped(
     let mut indices = vec![0u32; total];
     {
         let indices = SharedMut::new(&mut indices);
-        chunks
-            .par_iter()
-            .zip(&positions)
-            .for_each(|((source, ranks), &position)| {
-                let mut next = position.map(|(count, _)| count);
-                for rank in ranks.clone() {
-                    if let Some(record) = canonical(*source, rank) {
-                        let next = &mut next[usize::from(record.space == Space::Id)];
-                        // SAFETY: every input rank belongs to exactly one chunk.
-                        // The overflow check above bounds every value.
-                        unsafe { indices.write(starts[*source] + rank, FIRST + *next as u32) };
-                        *next += 1;
-                    }
+        chunks.par_iter().zip(&positions).for_each(|((source, ranks), &position)| {
+            let mut next = position.map(|(count, _)| count);
+            for rank in ranks.clone() {
+                if let Some(record) = canonical(*source, rank) {
+                    let next = &mut next[usize::from(record.space == Space::Id)];
+                    // SAFETY: every input rank belongs to exactly one chunk.
+                    // The overflow check above bounds every value.
+                    unsafe { indices.write(starts[*source] + rank, FIRST + *next as u32) };
+                    *next += 1;
                 }
-            });
+            }
+        });
     }
     let maps: Vec<Map> = parsed
         .par_iter()
         .zip(&starts)
         .map(|(source, &start)| {
-            let mut records = vec![
-                Index {
-                    space: Space::Type,
-                    value: 0
-                };
-                source.records.len()
-            ];
+            let mut records = vec![Index { space: Space::Type, value: 0 }; source.records.len()];
             for (rank, &index) in source.order.iter().enumerate() {
                 records[index] = Index {
                     space: source.records[index].space,
                     value: indices[representatives[start + rank] as usize],
                 };
             }
-            Map {
-                records: records.into(),
-                id_start: source.id_start,
-            }
+            Map { records: records.into(), id_start: source.id_start }
         })
         .collect();
     drop(indices);
     phase("pe-pdb-types-map");
-    ensure!(
-        next.iter().all(|&(_, bytes)| bytes <= u32::MAX as usize),
-        "PDB type stream exceeds 4 GiB"
-    );
+    ensure!(next.iter().all(|&(_, bytes)| bytes <= u32::MAX as usize), "PDB type stream exceeds 4 GiB");
     let mut bytes = next.map(|(_, size)| vec![0u8; size]);
     let mut offsets = next.map(|(count, _)| vec![0u32; count]);
     {
@@ -427,20 +355,13 @@ fn grouped(
                 let mut position = position;
                 let mut scratch = Vec::new();
                 for record in ranks.clone().filter_map(|rank| canonical(*source, rank)) {
-                    remap_record(
-                        record,
-                        &parsed[*source].references,
-                        &maps[*source],
-                        &mut scratch,
-                    )?;
+                    remap_record(record, &parsed[*source].references, &maps[*source], &mut scratch)?;
                     let space = usize::from(record.space == Space::Id);
                     let (count, at) = &mut position[space];
                     // SAFETY: prefix sums give every chunk disjoint record and
                     // byte ranges in each stream, sized from these records.
                     unsafe {
-                        bytes[space]
-                            .range(*at..*at + scratch.len())
-                            .copy_from_slice(&scratch);
+                        bytes[space].range(*at..*at + scratch.len()).copy_from_slice(&scratch);
                         offsets[space].write(*count, *at as u32);
                     }
                     *count += 1;
@@ -454,14 +375,8 @@ fn grouped(
     drop(representatives);
     let [types, ids] = bytes;
     let [type_offsets, id_offsets] = offsets;
-    let types = Records {
-        bytes: types,
-        offsets: type_offsets,
-    };
-    let ids = Records {
-        bytes: ids,
-        offsets: id_offsets,
-    };
+    let types = Records { bytes: types, offsets: type_offsets };
+    let ids = Records { bytes: ids, offsets: id_offsets };
     phase("pe-pdb-types-remap");
     // Exact validation is essential: fingerprints are not evidence of equal
     // types. Compare every fully remapped input against its proposed canonical
@@ -472,11 +387,7 @@ fn grouped(
         .map(|(source, map)| {
             for (index, record) in source.records.iter().enumerate() {
                 let mapped = map.records[index];
-                let table = if mapped.space == Space::Type {
-                    &types
-                } else {
-                    &ids
-                };
+                let table = if mapped.space == Space::Type { &types } else { &ids };
                 let Some(expected) = table.get((mapped.value - FIRST) as usize) else {
                     return Ok(false);
                 };
@@ -493,12 +404,7 @@ fn grouped(
         }
     }
     phase("pe-pdb-types-check");
-    Ok(Some(Merged {
-        maps,
-        types,
-        ids,
-        unusable: Vec::new(),
-    }))
+    Ok(Some(Merged { maps, types, ids, unusable: Vec::new() }))
 }
 
 pub fn merge(
@@ -527,22 +433,13 @@ pub fn merge_with_servers(
             let source = (|| -> Result<usize> {
                 let path = dependency.resolve_with_inputs(module.name, output_dir, inputs)?;
                 if let Some(&index) = servers.get(&path) {
-                    let Source {
-                        input: Input::Server(server),
-                        ..
-                    } = &sources[index]
-                    else {
-                        unreachable!()
-                    };
+                    let Source { input: Input::Server(server), .. } = &sources[index] else { unreachable!() };
                     dependency.validate(server.guid, server.age)?;
                     return Ok(index);
                 }
                 let server = Server::load(&path)?;
                 dependency.validate(server.guid, server.age)?;
-                sources.push(Source {
-                    name: module.name,
-                    input: Input::Server(server),
-                });
+                sources.push(Source { name: module.name, input: Input::Server(server) });
                 servers.insert(path, sources.len() - 1);
                 Ok(sources.len() - 1)
             })();
@@ -557,19 +454,14 @@ pub fn merge_with_servers(
             }
         } else {
             let index = sources.len();
-            sources.push(Source {
-                name: module.name,
-                input: Input::Embedded(module.types),
-            });
+            sources.push(Source { name: module.name, input: Input::Embedded(module.types) });
             index
         };
         module_sources.push(Some(source));
     }
     let parsed: Vec<Result<Option<Parsed<'_>>>> = sources
         .par_iter()
-        .map(|source| {
-            parse(source).with_context(|| format!("{}: merging CodeView types", source.name))
-        })
+        .map(|source| parse(source).with_context(|| format!("{}: merging CodeView types", source.name)))
         .collect();
     let parsed: Vec<_> = parsed.into_iter().collect::<Result<_>>()?;
     let Some(parsed) = parsed.into_iter().collect::<Option<Vec<_>>>() else {
@@ -595,36 +487,16 @@ mod tests {
     fn direct_comparison_checks_references_payload_lengths_and_padding() {
         let map = Map {
             records: vec![
-                Index {
-                    space: Space::Type,
-                    value: FIRST + 7,
-                },
-                Index {
-                    space: Space::Id,
-                    value: FIRST + 11,
-                },
+                Index { space: Space::Type, value: FIRST + 7 },
+                Index { space: Space::Id, value: FIRST + 11 },
             ]
             .into(),
             id_start: None,
         };
         for (kind, payload) in [
-            (
-                0x1001u16,
-                [FIRST.to_le_bytes().as_slice(), &[1, 0]].concat(),
-            ),
-            (
-                0x1601,
-                [
-                    (FIRST + 1).to_le_bytes().as_slice(),
-                    &FIRST.to_le_bytes(),
-                    b"f\0",
-                ]
-                .concat(),
-            ),
-            (
-                0x1605,
-                [(FIRST + 1).to_le_bytes().as_slice(), b"name\0"].concat(),
-            ),
+            (0x1001u16, [FIRST.to_le_bytes().as_slice(), &[1, 0]].concat()),
+            (0x1601, [(FIRST + 1).to_le_bytes().as_slice(), &FIRST.to_le_bytes(), b"f\0"].concat()),
+            (0x1605, [(FIRST + 1).to_le_bytes().as_slice(), b"name\0"].concat()),
         ] {
             let mut raw = ((payload.len() + 2) as u16).to_le_bytes().to_vec();
             raw.extend_from_slice(&kind.to_le_bytes());
@@ -651,21 +523,11 @@ mod tests {
         let record = parse_record(&raw, &mut Vec::new()).unwrap();
         let mut padded = Vec::new();
         normalized(&record, &mut padded).unwrap();
-        let inputs: Vec<_> = [&raw[..], &padded]
-            .into_iter()
-            .map(|bytes| [4u32.to_le_bytes().as_slice(), bytes].concat())
-            .collect();
-        let sources: Vec<_> = inputs
-            .iter()
-            .map(|bytes| Source {
-                name: "padding.obj",
-                input: Input::Embedded(bytes),
-            })
-            .collect();
-        let parsed: Vec<_> = sources
-            .iter()
-            .map(|source| parse(source).unwrap().unwrap())
-            .collect();
+        let inputs: Vec<_> =
+            [&raw[..], &padded].into_iter().map(|bytes| [4u32.to_le_bytes().as_slice(), bytes].concat()).collect();
+        let sources: Vec<_> =
+            inputs.iter().map(|bytes| Source { name: "padding.obj", input: Input::Embedded(bytes) }).collect();
+        let parsed: Vec<_> = sources.iter().map(|source| parse(source).unwrap().unwrap()).collect();
         assert_eq!(parsed[0].hashes, parsed[1].hashes);
         let merged = grouped(&parsed, false, &mut |_| {}).unwrap().unwrap();
         assert_eq!(merged.types.len(), 1);
@@ -676,10 +538,7 @@ mod tests {
         let mut bytes = vec![4, 0, 0, 0];
         bytes.extend_from_slice(&[10, 0, 2, 16, 0x74, 0, 0, 0, 12, 0, 1, 0]);
         bytes.extend_from_slice(&[10, 0, 2, 16, 0x75, 0, 0, 0, 12, 0, 1, 0]);
-        let source = Source {
-            name: "collision.obj",
-            input: Input::Embedded(&bytes),
-        };
+        let source = Source { name: "collision.obj", input: Input::Embedded(&bytes) };
         let parsed = parse(&source).unwrap().unwrap();
         assert!(grouped(&[parsed], true, &mut |_| {}).unwrap().is_none());
     }

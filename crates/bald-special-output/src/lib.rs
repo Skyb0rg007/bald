@@ -49,9 +49,8 @@ pub fn redirect(output: &mut PathBuf, follow: bool) -> Result<Option<Redirect>> 
     // Unique among this process's links, which may start in one nanosecond.
     static SEQUENCE: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
     let sequence = SEQUENCE.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-    let nanos = std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map_or(0, |elapsed| elapsed.as_nanos());
+    let nanos =
+        std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |elapsed| elapsed.as_nanos());
     let name = match sequence {
         0 => format!("bald-output-{}-{nanos}", std::process::id()),
         n => format!("bald-output-{}-{nanos}-{n}", std::process::id()),
@@ -59,12 +58,7 @@ pub fn redirect(output: &mut PathBuf, follow: bool) -> Result<Option<Redirect>> 
     let temporary = std::env::temp_dir().join(name);
     let target = std::mem::replace(output, temporary.clone());
     let null = is_null(&target);
-    Ok(Some(Redirect {
-        target,
-        temporary,
-        null,
-        stdout,
-    }))
+    Ok(Some(Redirect { target, temporary, null, stdout }))
 }
 
 /// `/dev/null` itself, under whatever name: the same device node.
@@ -88,9 +82,7 @@ fn is_null(_: &Path) -> bool {
 /// `/proc/self/fd/1`): it names a file this process holds open, which may
 /// be regular (a shell's `> file`) but is the open file's, not a name's.
 pub fn is_special(path: &Path) -> bool {
-    path.as_os_str() == "-"
-        || follow_links(path).is_ok_and(|(_, special)| special)
-        || is_special_file(path)
+    path.as_os_str() == "-" || follow_links(path).is_ok_and(|(_, special)| special) || is_special_file(path)
 }
 
 /// An existing file that is neither regular nor a directory.
@@ -121,10 +113,7 @@ fn follow_links(output: &Path) -> Result<(PathBuf, bool)> {
             None => target,
         };
     }
-    anyhow::bail!(
-        "cannot open output file {}: Too many levels of symbolic links",
-        output.display()
-    )
+    anyhow::bail!("cannot open output file {}: Too many levels of symbolic links", output.display())
 }
 
 /// Whether the link `path` is in `/proc`, under whatever directory name.
@@ -156,10 +145,7 @@ impl OutputFile {
     /// `None` when `output` does not exist yet.
     pub fn existing(output: &Path) -> Option<Self> {
         let canonical = std::fs::canonicalize(output).ok()?;
-        let names = [
-            output.file_name()?.to_owned(),
-            canonical.file_name()?.to_owned(),
-        ];
+        let names = [output.file_name()?.to_owned(), canonical.file_name()?.to_owned()];
         #[cfg(unix)]
         let identity = {
             use std::os::unix::fs::MetadataExt as _;
@@ -190,22 +176,15 @@ impl OutputFile {
             let bytes = input.as_os_str().as_encoded_bytes();
             // Ordinary file names need only a suffix and separator check.
             // Keep Path's component rules for trailing slashes and dots.
-            if bytes
-                .last()
-                .is_some_and(|last| !matches!(last, b'/' | b'.'))
-            {
+            if bytes.last().is_some_and(|last| !matches!(last, b'/' | b'.')) {
                 return self.names.iter().any(|name| {
                     let name = name.as_encoded_bytes();
                     bytes.ends_with(name)
-                        && (bytes.len() == name.len()
-                            || bytes.get(bytes.len() - name.len() - 1) == Some(&b'/'))
+                        && (bytes.len() == name.len() || bytes.get(bytes.len() - name.len() - 1) == Some(&b'/'))
                 }) && self.is(input);
             }
         }
-        input
-            .file_name()
-            .is_some_and(|name| self.names.iter().any(|output| output == name))
-            && self.is(input)
+        input.file_name().is_some_and(|name| self.names.iter().any(|output| output == name)) && self.is(input)
     }
 
     /// The same-output test when the caller already has a path identity.
@@ -226,12 +205,7 @@ impl OutputFile {
     /// file. Its identity rules out every other file without a path lookup
     /// (`metadata` when the caller has it, else one `fstat`); the real path
     /// then tells a hard link, which is another file to GNU ld.
-    pub fn is_opened(
-        &self,
-        input: &Path,
-        file: &std::fs::File,
-        metadata: Option<&std::fs::Metadata>,
-    ) -> bool {
+    pub fn is_opened(&self, input: &Path, file: &std::fs::File, metadata: Option<&std::fs::Metadata>) -> bool {
         #[cfg(unix)]
         {
             let fetched;
@@ -280,8 +254,7 @@ impl Redirect {
             return Ok(());
         }
         if self.stdout {
-            let mut source =
-                std::fs::File::open(&self.temporary).context("cannot read linked stdout output")?;
+            let mut source = std::fs::File::open(&self.temporary).context("cannot read linked stdout output")?;
             std::io::copy(&mut source, &mut std::io::stdout().lock())
                 .context("cannot write linked output to stdout")?;
             return Ok(());
@@ -315,23 +288,21 @@ impl Redirect {
 pub fn copy_into(from: &Path, to: &Path) -> Result<()> {
     if to.as_os_str() == "-" {
         let mut source = std::fs::File::open(from).context("cannot read linked stdout output")?;
-        std::io::copy(&mut source, &mut std::io::stdout().lock())
-            .context("cannot write linked output to stdout")?;
+        std::io::copy(&mut source, &mut std::io::stdout().lock()).context("cannot write linked output to stdout")?;
         return Ok(());
     }
     write_through(from, to).map(drop)
 }
 
 fn write_through(from: &Path, to: &Path) -> Result<std::fs::File> {
-    let mut source = std::fs::File::open(from)
-        .with_context(|| format!("cannot read linked output {}", from.display()))?;
+    let mut source =
+        std::fs::File::open(from).with_context(|| format!("cannot read linked output {}", from.display()))?;
     let mut sink = std::fs::OpenOptions::new()
         .write(true)
         .truncate(true)
         .open(to)
         .with_context(|| format!("cannot open output {}", to.display()))?;
-    std::io::copy(&mut source, &mut sink)
-        .with_context(|| format!("cannot write output {}", to.display()))?;
+    std::io::copy(&mut source, &mut sink).with_context(|| format!("cannot write output {}", to.display()))?;
     Ok(sink)
 }
 

@@ -10,14 +10,8 @@ struct Counters {
 
 impl Counters {
     fn new(observations: usize) -> Option<Self> {
-        let buckets = observations
-            .checked_mul(8)?
-            .checked_next_power_of_two()?
-            .max(32);
-        Some(Self {
-            words: vec![0; buckets.checked_mul(2)? / 32],
-            mask: buckets - 1,
-        })
+        let buckets = observations.checked_mul(8)?.checked_next_power_of_two()?.max(32);
+        Some(Self { words: vec![0; buckets.checked_mul(2)? / 32], mask: buckets - 1 })
     }
 
     fn increment(&mut self, index: usize) {
@@ -33,12 +27,9 @@ impl Counters {
     }
 
     fn repeated(&self, hash: u64) -> bool {
-        [
-            hash as usize & self.mask,
-            ((hash >> 32) as usize & self.mask) + self.mask + 1,
-        ]
-        .into_iter()
-        .all(|index| self.words[index / 32] & (2 << ((index % 32) * 2)) != 0)
+        [hash as usize & self.mask, ((hash >> 32) as usize & self.mask) + self.mask + 1]
+            .into_iter()
+            .all(|index| self.words[index / 32] & (2 << ((index % 32) * 2)) != 0)
     }
 }
 
@@ -73,10 +64,7 @@ pub(super) fn repeated(hashes: &[u64]) -> Vec<bool> {
         .map(|&hash| {
             // Counter collisions can only keep extra candidates. Full record
             // equality and refinement, never this filter, decide whether to fold.
-            hash == 0
-                || counts[(hash >> 56) as usize]
-                    .as_ref()
-                    .is_none_or(|counts| counts.repeated(hash))
+            hash == 0 || counts[(hash >> 56) as usize].as_ref().is_none_or(|counts| counts.repeated(hash))
         })
         .collect()
 }
@@ -87,9 +75,7 @@ mod tests {
 
     #[test]
     fn saturated_collisions_never_remove_a_true_repeat() {
-        let mut hashes: Vec<_> = (1u64..40_000)
-            .map(|i| i.wrapping_mul(0x9e3779b97f4a7c15))
-            .collect();
+        let mut hashes: Vec<_> = (1u64..40_000).map(|i| i.wrapping_mul(0x9e3779b97f4a7c15)).collect();
         let duplicates = hashes.iter().step_by(19).copied().collect::<Vec<_>>();
         hashes.extend_from_slice(&duplicates);
         let keep = repeated(&hashes);

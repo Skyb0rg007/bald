@@ -11,13 +11,8 @@ pub struct Header {
 }
 /// An already-written output's ELF header and section-header table.
 pub fn section_table(map: &[u8]) -> Result<(Header, Vec<Shdr>)> {
-    let ident = map
-        .get(..16)
-        .context("patched output has a truncated ELF header")?;
-    anyhow::ensure!(
-        ident[..4] == ELF_MAGIC && ident[6] == EV_CURRENT,
-        "patched output has an invalid ELF header"
-    );
+    let ident = map.get(..16).context("patched output has a truncated ELF header")?;
+    anyhow::ensure!(ident[..4] == ELF_MAGIC && ident[6] == EV_CURRENT, "patched output has an invalid ELF header");
     let wide = match ident[4] {
         ELFCLASS64 => true,
         ELFCLASS32 => false,
@@ -29,9 +24,7 @@ pub fn section_table(map: &[u8]) -> Result<(Header, Vec<Shdr>)> {
         _ => anyhow::bail!("invalid ELF encoding"),
     };
     let value = |at: usize, width: usize| -> Result<u64> {
-        let bytes = map
-            .get(at..at.checked_add(width).context("ELF field overflow")?)
-            .context("truncated ELF field")?;
+        let bytes = map.get(at..at.checked_add(width).context("ELF field overflow")?).context("truncated ELF field")?;
         Ok(if be {
             bytes.iter().fold(0, |v, b| (v << 8) | u64::from(*b))
         } else {
@@ -43,10 +36,7 @@ pub fn section_table(map: &[u8]) -> Result<(Header, Vec<Shdr>)> {
     let entsize = value(if wide { 58 } else { 46 }, 2)? as usize;
     let count = value(if wide { 60 } else { 48 }, 2)? as usize;
     let shstr = value(if wide { 62 } else { 50 }, 2)? as u16;
-    anyhow::ensure!(
-        shoff != 0 && entsize == if wide { 64 } else { 40 },
-        "invalid section header table"
-    );
+    anyhow::ensure!(shoff != 0 && entsize == if wide { 64 } else { 40 }, "invalid section header table");
     let section = |i: usize| -> Result<Shdr> {
         let at = shoff
             .checked_add(i.checked_mul(entsize).context("section table overflow")?)
@@ -68,15 +58,8 @@ pub fn section_table(map: &[u8]) -> Result<(Header, Vec<Shdr>)> {
             sh_entsize: field(if wide { 56 } else { 36 }, word)?,
         })
     };
-    let count = if count == 0 {
-        usize::try_from(section(0)?.sh_size)?
-    } else {
-        count
-    };
-    anyhow::ensure!(
-        count > 0 && count <= map.len().saturating_sub(shoff) / entsize,
-        "invalid ELF section count"
-    );
+    let count = if count == 0 { usize::try_from(section(0)?.sh_size)? } else { count };
+    anyhow::ensure!(count > 0 && count <= map.len().saturating_sub(shoff) / entsize, "invalid ELF section count");
     let header = Header {
         file_type: value(16, 2)? as u16,
         ident: ident.try_into()?,

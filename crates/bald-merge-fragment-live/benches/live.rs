@@ -11,9 +11,7 @@ fn main() {
         "none" => (0..count).map(|_| (17, false)).collect(),
         "bits" => (0..count).map(|i| (1, i % 2 == 0)).collect(),
         "short" => (0..count).map(|i| (17, i % 2 == 0)).collect(),
-        "mixed" => (0..count)
-            .map(|i| ([0, 1, 63, 64, 65, 257, 1024][i % 7], i % 3 != 0))
-            .collect(),
+        "mixed" => (0..count).map(|i| ([0, 1, 63, 64, 65, 257, 1024][i % 7], i % 3 != 0)).collect(),
         "large" => (0..count).map(|i| (65537, i % 2 == 0)).collect(),
         _ => panic!("unknown shape"),
     };

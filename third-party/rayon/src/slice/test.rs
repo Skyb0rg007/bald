@@ -209,8 +209,6 @@ fn slice_chunk_by_mut() {
         .collect();
     assert_eq!(count.into_inner(), v2.len() - 1);
 
-    let seq: Vec<_> = v2
-        .chunk_by_mut(|x, y| (x % 10 < 3) == (y % 10 < 3))
-        .collect();
+    let seq: Vec<_> = v2.chunk_by_mut(|x, y| (x % 10 < 3) == (y % 10 < 3)).collect();
     assert_eq!(par, seq);
 }

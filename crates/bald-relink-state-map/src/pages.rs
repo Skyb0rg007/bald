@@ -49,10 +49,8 @@ pub(crate) fn initial(session: &Session, items: Vec<(u128, Vec<u8>)>, page: usiz
     }
     // An index also bounds absence queries around a single oversized value.
     while entries.len() > FANOUT {
-        entries = entries
-            .chunks(FANOUT)
-            .map(|chunk| (chunk[0].0, chunk[chunk.len() - 1].1, index(session, chunk)))
-            .collect();
+        entries =
+            entries.chunks(FANOUT).map(|chunk| (chunk[0].0, chunk[chunk.len() - 1].1, index(session, chunk))).collect();
     }
     Some(index(session, &entries))
 }

@@ -17,13 +17,9 @@ const _: [(); 32] = [(); std::mem::size_of::<BinOptions<'static>>()];
 impl BinOptions<'_> {
     #[inline]
     pub fn naming(self) -> bald_layout_bin_names::OrphanNaming {
-        bald_layout_bin_names::OrphanNaming::of(
-            self.keep_text_section_prefix,
-            self.script,
-            self.mode.lld(),
-        )
-        .with_shared(self.mode.shared())
-        .with_relocatable(self.mode.relocatable())
-        .with_merge_sections(self.mode.merge_sections())
+        bald_layout_bin_names::OrphanNaming::of(self.keep_text_section_prefix, self.script, self.mode.lld())
+            .with_shared(self.mode.shared())
+            .with_relocatable(self.mode.relocatable())
+            .with_merge_sections(self.mode.merge_sections())
     }
 }

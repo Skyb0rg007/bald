@@ -32,34 +32,21 @@ pub struct CodeFillLayout<'view, 'link> {
 /// Fill the padding between an executable section's contributions with
 /// no-ops, and under `--filler` the gaps between sections with its byte. A
 /// reused output already has the first: its copy jobs rewrite that padding.
-pub fn write_code_fill(
-    out: &mut [u8],
-    files: &[FileRef],
-    layout: CodeFillLayout<'_, '_>,
-    reused: bool,
-) {
+pub fn write_code_fill(out: &mut [u8], files: &[FileRef], layout: CodeFillLayout<'_, '_>, reused: bool) {
     if let Some(byte) = layout.image.filler {
         write_filler(out, &layout, byte);
     }
-    let relaxed_x86 = layout.lld
-        && matches!(layout.arch, Arch::X86 | Arch::X86_64)
-        && !layout.deletions.is_empty();
+    let relaxed_x86 = layout.lld && matches!(layout.arch, Arch::X86 | Arch::X86_64) && !layout.deletions.is_empty();
     if reused && !relaxed_x86 {
         return;
     }
-    let exec: Vec<bool> = layout
-        .outsecs
-        .iter()
-        .map(|o| o.flags & SHF_EXECINSTR != 0 && !o.is_nobits() && o.size > 0)
-        .collect();
+    let exec: Vec<bool> =
+        layout.outsecs.iter().map(|o| o.flags & SHF_EXECINSTR != 0 && !o.is_nobits() && o.size > 0).collect();
     if !exec.iter().any(|&e| e) {
         return;
     }
     let size_of = |fi: usize, shndx: usize| {
-        files[fi].section_geometry(shndx).0
-            - layout
-                .deletions
-                .total(InputSectionId::from_usize_unchecked(fi, shndx))
+        files[fi].section_geometry(shndx).0 - layout.deletions.total(InputSectionId::from_usize_unchecked(fi, shndx))
     };
     // Reading each contribution's size touches its section header again,
     // which is the expensive half. Files are walked in parallel and find the
@@ -72,10 +59,7 @@ pub fn write_code_fill(
         .map(|(fi, file)| {
             // At most one contribution per section; sizing up front avoids
             // the growth copies.
-            let mut fill = FileFill {
-                found: Vec::with_capacity(file.len()),
-                ..FileFill::default()
-            };
+            let mut fill = FileFill { found: Vec::with_capacity(file.len()), ..FileFill::default() };
             for (shndx, p) in file.iter().enumerate() {
                 let Some(section) = p.out_sec.output_section() else {
                     continue;
@@ -115,11 +99,7 @@ pub fn write_code_fill(
     // and their bytes are written by the code that knows what they are.
     for (i, at) in cursor.iter().enumerate() {
         if exec[i] && *at > 0 && layout.outsecs[i].size > *at && !jumbled[i] {
-            fills.push((
-                OutputSectionId::from_usize_unchecked(i),
-                *at,
-                layout.outsecs[i].size - *at,
-            ));
+            fills.push((OutputSectionId::from_usize_unchecked(i), *at, layout.outsecs[i].size - *at));
         }
     }
     let mut jumbled_fills = Vec::new();
@@ -127,9 +107,7 @@ pub fn write_code_fill(
         fills.retain(|&(sec, _, _)| !jumbled[sec.index()]);
         // Keyed by file position: sections occupy disjoint file ranges, so
         // each section's pieces stay together, in offset order.
-        let mut pieces: Vec<(FileOffset, u64, OutputSectionId)> = if rayon::current_num_threads()
-            == 1
-        {
+        let mut pieces: Vec<(FileOffset, u64, OutputSectionId)> = if rayon::current_num_threads() == 1 {
             let mut pieces = Vec::with_capacity(per_file.iter().map(|file| file.found.len()).sum());
             for file in &per_file {
                 for &(section, offset, size) in &file.found {
@@ -166,19 +144,15 @@ pub fn write_code_fill(
     let mut veneer_spans: Vec<(usize, usize)> = stubs.chain(patches).collect();
     // A linker-made section a script pattern put inside an executable one
     // (`.plt` in `.text`) is no gap either: its own writer fills it.
-    let mut by_offset: Vec<&OutputSection> = layout
-        .outsecs
-        .iter()
-        .filter(|s| s.flags & SHF_ALLOC != 0 && !s.is_nobits() && s.size > 0)
-        .collect();
+    let mut by_offset: Vec<&OutputSection> =
+        layout.outsecs.iter().filter(|s| s.flags & SHF_ALLOC != 0 && !s.is_nobits() && s.size > 0).collect();
     by_offset.sort_unstable_by_key(|s| (s.offset, std::cmp::Reverse(s.size)));
     let mut host: Option<&OutputSection> = None;
     for s in by_offset {
         match host {
             Some(h) if s.offset + s.size <= h.offset + h.size => {
                 if h.flags & SHF_EXECINSTR != 0 {
-                    veneer_spans
-                        .push((s.offset.get() as usize, (s.offset + s.size).get() as usize));
+                    veneer_spans.push((s.offset.get() as usize, (s.offset + s.size).get() as usize));
                 }
             }
             _ => host = Some(s),
@@ -211,9 +185,8 @@ pub fn write_code_fill(
     // too, rather than running on into the alignment padding that follows.
     // Only x86's no-ops vary in length; elsewhere the split changes nothing.
     if layout.image.incremental && matches!(layout.arch, Arch::X86_64 | Arch::X86) {
-        let slotted = |section: OutputSectionId| {
-            exec[section.index()] && layout.outsecs[section].name.starts_with(b".text")
-        };
+        let slotted =
+            |section: OutputSectionId| exec[section.index()] && layout.outsecs[section].name.starts_with(b".text");
         let ends = (per_file.iter().flat_map(|file| &file.found))
             .filter(|&&(section, _, size)| size > 0 && slotted(section))
             .map(|&(section, offset, size)| {
@@ -232,9 +205,7 @@ pub fn write_code_fill(
         keep
     });
     let local_gaps = per_file.iter().flat_map(|file| &file.gaps);
-    let local_gaps: Vec<_> = local_gaps
-        .filter(|&&(sec, _, _)| !jumbled[sec.index()])
-        .collect();
+    let local_gaps: Vec<_> = local_gaps.filter(|&&(sec, _, _)| !jumbled[sec.index()]).collect();
     // Only relaxed x86 tails can fall through into an alignment gap.
     let mut fallthrough = Vec::new();
     if relaxed_x86 {
@@ -295,12 +266,7 @@ pub fn write_code_fill(
         fill(at, end);
     };
     rayon::join(
-        || {
-            fills
-                .par_iter()
-                .chain(jumbled_fills.par_iter().flatten())
-                .for_each(fill_gap)
-        },
+        || fills.par_iter().chain(jumbled_fills.par_iter().flatten()).for_each(fill_gap),
         || local_gaps.par_iter().for_each(|gap| fill_gap(gap)),
     );
 }
@@ -316,10 +282,7 @@ fn jumbled_gaps(
     if rayon::current_num_threads() == 1 {
         return vec![serial_gaps(pieces, outsecs)];
     }
-    let chunk = pieces
-        .len()
-        .div_ceil(rayon::current_num_threads() * 4)
-        .max(1 << 12);
+    let chunk = pieces.len().div_ceil(rayon::current_num_threads() * 4).max(1 << 12);
     let chunks: Vec<_> = pieces.chunks(chunk).collect();
     // Each chunk's last section and how far that section's pieces in the
     // chunk reach, as an offset in the section. Sections occupy disjoint
@@ -534,61 +497,33 @@ mod tests {
     fn single_and_multiple_workers_fill_exactly_the_unoccupied_bytes() {
         let outsecs = sections(&[41, 128, 3]);
         let mut pieces = Vec::new();
-        for (index, ranges) in [
-            vec![(3, 7), (7, 10), (30, 5)],
-            vec![(1, 4), (12, 9), (90, 5), (93, 12)],
-            vec![(1, 1)],
-        ]
-        .into_iter()
-        .enumerate()
+        for (index, ranges) in [vec![(3, 7), (7, 10), (30, 5)], vec![(1, 4), (12, 9), (90, 5), (93, 12)], vec![(1, 1)]]
+            .into_iter()
+            .enumerate()
         {
             let section = OutputSectionId::from_usize_unchecked(index);
-            pieces.extend(
-                ranges
-                    .into_iter()
-                    .map(|(offset, size)| (outsecs[section].offset + offset, size, section)),
-            );
+            pieces.extend(ranges.into_iter().map(|(offset, size)| (outsecs[section].offset + offset, size, section)));
         }
         pieces.sort_unstable();
-        let mut occupied: Vec<Vec<bool>> = outsecs
-            .iter()
-            .map(|section| vec![false; section.size as usize])
-            .collect();
+        let mut occupied: Vec<Vec<bool>> = outsecs.iter().map(|section| vec![false; section.size as usize]).collect();
         for &(at, size, section) in &pieces {
             let offset = (at - outsecs[section].offset) as usize;
             occupied[section.index()][offset..offset + size as usize].fill(true);
         }
         for threads in [1, 2, 8] {
-            let pool = rayon::ThreadPoolBuilder::new()
-                .num_threads(threads)
-                .build()
-                .unwrap();
+            let pool = rayon::ThreadPoolBuilder::new().num_threads(threads).build().unwrap();
             let gaps = pool.install(|| jumbled_gaps(&pieces, &outsecs));
-            let mut filled: Vec<Vec<bool>> = outsecs
-                .iter()
-                .map(|section| vec![false; section.size as usize])
-                .collect();
+            let mut filled: Vec<Vec<bool>> = outsecs.iter().map(|section| vec![false; section.size as usize]).collect();
             for &(section, offset, length) in gaps.iter().flatten() {
-                for byte in
-                    &mut filled[section.index()][offset as usize..(offset + length) as usize]
-                {
+                for byte in &mut filled[section.index()][offset as usize..(offset + length) as usize] {
                     assert!(!*byte, "gap filled twice");
                     *byte = true;
                 }
             }
             for (filled, occupied) in filled.iter().zip(&occupied) {
-                assert!(
-                    filled
-                        .iter()
-                        .zip(occupied)
-                        .all(|(filled, occupied)| *filled != *occupied)
-                );
+                assert!(filled.iter().zip(occupied).all(|(filled, occupied)| *filled != *occupied));
             }
-            assert!(
-                pool.install(|| jumbled_gaps(&[], &outsecs))
-                    .iter()
-                    .all(Vec::is_empty)
-            );
+            assert!(pool.install(|| jumbled_gaps(&[], &outsecs)).iter().all(Vec::is_empty));
         }
     }
 

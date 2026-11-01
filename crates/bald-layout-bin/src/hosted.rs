@@ -16,12 +16,7 @@ pub fn set_aside(outsecs: &mut OutSecs) -> Vec<HostedInputs> {
         if osec.size == 0 {
             continue;
         }
-        hosted.push(HostedInputs {
-            section,
-            size: osec.size,
-            align: osec.align.max(1),
-            contents: 0,
-        });
+        hosted.push(HostedInputs { section, size: osec.size, align: osec.align.max(1), contents: 0 });
         osec.size = 0;
     }
     hosted
@@ -56,10 +51,7 @@ pub fn place_after(bin: &mut Bin<'_>) {
 /// Under a script, the output sections a description of their own name holds the linker's contents of. The walk reads a linker-made section's
 /// size as its contents' (`linker_made`); for one of these, that is the
 /// section's size only while its inputs are not counted in it.
-fn own_hosts<'a>(
-    outsecs: &'a OutSecs,
-    plans: &'a [ScriptSecPlan],
-) -> impl Iterator<Item = OutputSectionId> + 'a {
+fn own_hosts<'a>(outsecs: &'a OutSecs, plans: &'a [ScriptSecPlan]) -> impl Iterator<Item = OutputSectionId> + 'a {
     plans.iter().filter_map(|plan| {
         let name = &outsecs.secs[plan.out_sec].name;
         plan.items
@@ -78,9 +70,7 @@ pub fn clear_own(outsecs: &mut OutSecs, plans: &[ScriptSecPlan]) {
 }
 /// The sizes of the linker's contents in those sections so far.
 pub fn own_contents(outsecs: &OutSecs, plans: &[ScriptSecPlan]) -> Vec<(OutputSectionId, u64)> {
-    own_hosts(outsecs, plans)
-        .map(|section| (section, outsecs.secs[section].size))
-        .collect()
+    own_hosts(outsecs, plans).map(|section| (section, outsecs.secs[section].size)).collect()
 }
 /// Put those sizes back after binning's replay sized the sections whole;
 /// the walk sizes them again around the contents.

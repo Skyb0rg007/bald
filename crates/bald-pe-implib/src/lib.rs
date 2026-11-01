@@ -4,12 +4,10 @@
 
 use anyhow::{Context, Result, bail};
 use bald_coff_archive::{
-    IMPORT_NAME_EXPORTAS, IMPORT_NAME_NAME, IMPORT_NAME_NOPREFIX, IMPORT_NAME_ORDINAL,
-    IMPORT_TYPE_CODE, IMPORT_TYPE_DATA,
+    IMPORT_NAME_EXPORTAS, IMPORT_NAME_NAME, IMPORT_NAME_NOPREFIX, IMPORT_NAME_ORDINAL, IMPORT_TYPE_CODE,
+    IMPORT_TYPE_DATA,
 };
-use bald_coff_types::{
-    IMAGE_FILE_MACHINE_AMD64, IMAGE_FILE_MACHINE_ARM64, IMAGE_FILE_MACHINE_I386,
-};
+use bald_coff_types::{IMAGE_FILE_MACHINE_AMD64, IMAGE_FILE_MACHINE_ARM64, IMAGE_FILE_MACHINE_I386};
 use bald_error::implementation::integer_context as int_context;
 use bald_pe_write_types::ExportSymbol;
 use bstr::{BStr, BString, ByteSlice, ByteVec};
@@ -29,11 +27,7 @@ use bald_pe_implib_names::renames;
 /// its name (`--kill-at`, `--add-stdcall-alias`, a `.def` rename) names it,
 /// `name = internal`, by its C name, so tools reading the file import the
 /// symbol it really is.
-pub fn definition_file(
-    dll_name: Option<&[u8]>,
-    exports: &[ExportSymbol],
-    internal: Option<bool>,
-) -> Vec<u8> {
+pub fn definition_file(dll_name: Option<&[u8]>, exports: &[ExportSymbol], internal: Option<bool>) -> Vec<u8> {
     let size = definition_capacity(dll_name, exports, internal);
     let mut out = Vec::with_capacity(size);
     if let Some(name) = dll_name {
@@ -107,26 +101,14 @@ pub fn gnu_definition_file(
 fn internal_name(symbol: &ExportSymbol, internal: Option<bool>) -> Option<&[u8]> {
     let i386 = internal?;
     let local = symbol.symbol.as_deref()?;
-    Some(if i386 {
-        local.strip_prefix(b"_").unwrap_or(local)
-    } else {
-        local
-    })
+    Some(if i386 { local.strip_prefix(b"_").unwrap_or(local) } else { local })
 }
 
 // Count bytes without formatting or allocating each line. The size pass also
 // keeps small files with long names on one allocation under the CLI allocator.
-fn definition_capacity(
-    dll: Option<&[u8]>,
-    exports: &[ExportSymbol],
-    internal: Option<bool>,
-) -> usize {
+fn definition_capacity(dll: Option<&[u8]>, exports: &[ExportSymbol], internal: Option<bool>) -> usize {
     let mut size = 8usize; // EXPORTS and newline
-    let mut add = |n| {
-        size = size
-            .checked_add(n)
-            .expect("PE definition file exceeds address space")
-    };
+    let mut add = |n| size = size.checked_add(n).expect("PE definition file exceeds address space");
     if let Some(name) = dll {
         add(9); // LIBRARY, space and newline
         add(name.len());
@@ -134,10 +116,7 @@ fn definition_capacity(
     for symbol in exports {
         add(5); // indentation, space-at and newline
         add(symbol.name.len());
-        add(symbol
-            .ordinal
-            .checked_ilog10()
-            .map_or(1, |n| n as usize + 1));
+        add(symbol.ordinal.checked_ilog10().map_or(1, |n| n as usize + 1));
         if let Some(forwarder) = &symbol.forwarder {
             add(1);
             add(forwarder.len());
@@ -147,9 +126,7 @@ fn definition_capacity(
             add(3);
             add(local.len());
         }
-        add(usize::from(symbol.noname) * 7
-            + usize::from(symbol.is_data) * 5
-            + usize::from(symbol.private) * 8);
+        add(usize::from(symbol.noname) * 7 + usize::from(symbol.is_data) * 5 + usize::from(symbol.private) * 8);
     }
     size
 }
@@ -162,13 +139,7 @@ pub fn lld_link_definition_file(exports: &[ExportSymbol]) -> Vec<u8> {
     for symbol in exports {
         out.extend_from_slice(b"    ");
         out.extend_from_slice(symbol.export_as().unwrap_or(symbol.name.as_bstr()));
-        writeln!(
-            out,
-            " @{}{}",
-            symbol.ordinal,
-            if symbol.is_data { " DATA" } else { "" }
-        )
-        .unwrap();
+        writeln!(out, " @{}{}", symbol.ordinal, if symbol.is_data { " DATA" } else { "" }).unwrap();
     }
     out
 }
@@ -210,17 +181,10 @@ pub fn gnu_import_library(
     exports: &[ExportSymbol],
     extras: GnuExtras<'_>,
 ) -> Result<Vec<u8>> {
-    let (mut members, mut index_symbols) = compat::members(
-        machine,
-        dll_name,
-        exports,
-        extras.leading_underscore,
-        extras.compat,
-    )?;
-    let stem: String = String::from_utf8_lossy(dll_name)
-        .chars()
-        .map(|c| if c.is_ascii_alphanumeric() { c } else { '_' })
-        .collect();
+    let (mut members, mut index_symbols) =
+        compat::members(machine, dll_name, exports, extras.leading_underscore, extras.compat)?;
+    let stem: String =
+        String::from_utf8_lossy(dll_name).chars().map(|c| if c.is_ascii_alphanumeric() { c } else { '_' }).collect();
     let mut names: Vec<_> = (0..members.len())
         .map(|index| {
             let order = if index == 2 {
@@ -246,11 +210,7 @@ pub fn gnu_import_library(
 
 /// The import library GNU ld makes of a DLL it links against directly.
 /// Each export's `ordinal` is its hint: its index in the DLL's name table.
-pub fn dll_import_library(
-    machine: u16,
-    dll_name: &[u8],
-    exports: &[ExportSymbol],
-) -> Result<Vec<u8>> {
+pub fn dll_import_library(machine: u16, dll_name: &[u8], exports: &[ExportSymbol]) -> Result<Vec<u8>> {
     write_import_library(machine, dll_name, exports, Naming::Dll)
 }
 
@@ -265,12 +225,7 @@ pub fn lld_link_import_library(
     write_import_library(machine, dll_name, exports, Naming::Msvc { mingw })
 }
 
-fn write_import_library(
-    machine: u16,
-    dll_name: &[u8],
-    exports: &[ExportSymbol],
-    naming: Naming,
-) -> Result<Vec<u8>> {
+fn write_import_library(machine: u16, dll_name: &[u8], exports: &[ExportSymbol], naming: Naming) -> Result<Vec<u8>> {
     let (members, index_symbols) = import_members(machine, dll_name, exports, naming)?;
     bald_pe_implib_archive::write(dll_name, &members, &index_symbols)
 }
@@ -278,19 +233,9 @@ fn write_import_library(
 type Members = (Vec<Vec<u8>>, Vec<(Vec<u8>, usize)>);
 
 /// The import library's members and its index: (symbol, member).
-fn import_members(
-    machine: u16,
-    dll_name: &[u8],
-    exports: &[ExportSymbol],
-    naming: Naming,
-) -> Result<Members> {
-    if !matches!(
-        machine,
-        IMAGE_FILE_MACHINE_AMD64 | IMAGE_FILE_MACHINE_ARM64 | IMAGE_FILE_MACHINE_I386
-    ) {
-        return Err(bald_error::unsupported(format!(
-            "unsupported PE import-library machine 0x{machine:04x}"
-        )));
+fn import_members(machine: u16, dll_name: &[u8], exports: &[ExportSymbol], naming: Naming) -> Result<Members> {
+    if !matches!(machine, IMAGE_FILE_MACHINE_AMD64 | IMAGE_FILE_MACHINE_ARM64 | IMAGE_FILE_MACHINE_I386) {
+        return Err(bald_error::unsupported(format!("unsupported PE import-library machine 0x{machine:04x}")));
     }
     if dll_name.as_bytes().contains(&0) {
         bail!("PE import-library DLL name contains a NUL byte");
@@ -302,10 +247,7 @@ fn import_members(
             // pe_process_import_defs: `U("")` prefixes all but a fastcall
             // `@name@N`, and the hint/name entry carries the export name.
             Naming::Dll if machine == IMAGE_FILE_MACHINE_I386 && !symbol.name.starts_with(b"@") => {
-                (
-                    BString::from(bstr::concat([b"_".as_slice(), symbol.name.as_slice()])),
-                    IMPORT_NAME_NOPREFIX,
-                )
+                (BString::from(bstr::concat([b"_".as_slice(), symbol.name.as_slice()])), IMPORT_NAME_NOPREFIX)
             }
             Naming::Dll => (symbol.name.clone(), IMPORT_NAME_NAME),
             Naming::Msvc { mingw } => lld_link_import_symbol(machine, symbol, mingw),
@@ -324,11 +266,7 @@ fn import_members(
     // export named (its import library comes before ordinals are
     // assigned), GNU ld every export's ordinal.
     let hint = |symbol: &ExportSymbol| {
-        if matches!(naming, Naming::Msvc { .. }) && !symbol.explicit_ordinal {
-            0
-        } else {
-            symbol.ordinal
-        }
+        if matches!(naming, Naming::Msvc { .. }) && !symbol.explicit_ordinal { 0 } else { symbol.ordinal }
     };
     // lld-link's CONSTANT makes an IMPORT_OBJECT_CONST member (even with
     // DATA), which GNU ld's import libraries have no form for.
@@ -353,12 +291,8 @@ fn import_members(
             // lld-link names EXPORTAS's export by its string; GNU-style
             // links name it by a name type where one gives it, as GNU ld
             // 2.42 reads no IMPORT_NAME_EXPORTAS member.
-            (Some(export_as), _) if matches!(naming, Naming::Msvc { .. }) => {
-                (IMPORT_NAME_EXPORTAS, Some(export_as))
-            }
-            (Some(export_as), _) if renames::applied(*name_type, name) == export_as => {
-                (*name_type, None)
-            }
+            (Some(export_as), _) if matches!(naming, Naming::Msvc { .. }) => (IMPORT_NAME_EXPORTAS, Some(export_as)),
+            (Some(export_as), _) if renames::applied(*name_type, name) == export_as => (*name_type, None),
             (Some(export_as), _) => match renames::expressed(name, i386, export_as) {
                 Some(name_type) => (name_type, None),
                 None => (IMPORT_NAME_EXPORTAS, Some(export_as)),
@@ -423,10 +357,7 @@ fn push_short_import(
         index_symbols.push((name.as_bytes().to_vec(), members.len()));
     }
     index_symbols.push((bstr::concat([b"__imp_".as_slice(), name]), members.len()));
-    members.push(short_import(
-        (machine, dll_name, symbol, hint, import_type),
-        (name, name_type, export_name),
-    )?);
+    members.push(short_import((machine, dll_name, symbol, hint, import_type), (name, name_type, export_name))?);
     Ok(())
 }
 
@@ -438,10 +369,7 @@ fn short_import(
 ) -> Result<Vec<u8>> {
     for text in [name, export_name.unwrap_or_default()] {
         if text.as_bytes().contains(&0) {
-            bail!(
-                "PE import-library symbol `{}` contains a NUL byte",
-                text.as_bstr().escape_bytes()
-            );
+            bail!("PE import-library symbol `{}` contains a NUL byte", text.as_bstr().escape_bytes());
         }
     }
     let data_size = name
@@ -451,11 +379,9 @@ fn short_import(
         .and_then(|size| size.checked_add(1))
         .and_then(|size| size.checked_add(export_name.map_or(0, |name| name.len() + 1)))
         .context("PE short-import name storage overflows usize")?;
-    let data_size_u32 = u32::try_from(data_size)
-        .map_err(|e| int_context(e, "PE short-import name storage exceeds u32"))?;
-    let capacity = 20usize
-        .checked_add(data_size)
-        .context("PE short-import member size overflows usize")?;
+    let data_size_u32 =
+        u32::try_from(data_size).map_err(|e| int_context(e, "PE short-import name storage exceeds u32"))?;
+    let capacity = 20usize.checked_add(data_size).context("PE short-import member size overflows usize")?;
     let mut out = Vec::with_capacity(capacity);
     out.extend_from_slice(&0u16.to_le_bytes());
     out.extend_from_slice(&0xffffu16.to_le_bytes());
@@ -464,20 +390,9 @@ fn short_import(
     out.extend_from_slice(&0u32.to_le_bytes()); // deterministic timestamp
     out.extend_from_slice(&data_size_u32.to_le_bytes());
     out.extend_from_slice(&hint.to_le_bytes());
-    let name_type = if symbol.noname {
-        IMPORT_NAME_ORDINAL
-    } else {
-        name_type
-    };
+    let name_type = if symbol.noname { IMPORT_NAME_ORDINAL } else { name_type };
     out.extend_from_slice(&(import_type | (name_type << 2)).to_le_bytes());
-    for text in [
-        Some(name),
-        Some(dll_name),
-        export_name.map(|s| s.as_bytes()),
-    ]
-    .into_iter()
-    .flatten()
-    {
+    for text in [Some(name), Some(dll_name), export_name.map(|s| s.as_bytes())].into_iter().flatten() {
         out.extend_from_slice(text.as_bytes());
         out.push(0);
     }
@@ -506,23 +421,13 @@ mod tests {
 
     #[test]
     fn gnu_definition_files_name_renamed_exports_internal_symbols() {
-        let export = |name: &str, local: &str| ExportSymbol {
-            symbol: Some(local.to_owned().into()),
-            ..symbol(name)
-        };
-        let exports = [
-            export("Add", "_Add@8"),
-            export("Fmul", "@Fmul@8"),
-            export("plain", "_plain"),
-        ];
+        let export = |name: &str, local: &str| ExportSymbol { symbol: Some(local.to_owned().into()), ..symbol(name) };
+        let exports = [export("Add", "_Add@8"), export("Fmul", "@Fmul@8"), export("plain", "_plain")];
         assert_eq!(
             String::from_utf8(definition_file(None, &exports, Some(true))).unwrap(),
             "EXPORTS\n  Add = Add@8 @1\n  Fmul = @Fmul@8 @1\n  plain @1\n"
         );
-        assert_eq!(
-            String::from_utf8(definition_file(None, &exports[2..], None)).unwrap(),
-            "EXPORTS\n  plain @1\n"
-        );
+        assert_eq!(String::from_utf8(definition_file(None, &exports[2..], None)).unwrap(), "EXPORTS\n  plain @1\n");
         let x64 = [export("alias1", "f2"), export("f1", "f1")];
         assert_eq!(
             String::from_utf8(definition_file(None, &x64, Some(false))).unwrap(),
@@ -532,8 +437,7 @@ mod tests {
 
     #[test]
     fn builds_archive_with_public_symbol_pair() {
-        let archive =
-            import_library(IMAGE_FILE_MACHINE_AMD64, b"example.dll", &[symbol("run")]).unwrap();
+        let archive = import_library(IMAGE_FILE_MACHINE_AMD64, b"example.dll", &[symbol("run")]).unwrap();
         assert!(archive.starts_with(b"!<arch>\n"));
         assert!(archive.windows(4).any(|bytes| bytes == b"run\0"));
         assert!(archive.windows(10).any(|bytes| bytes == b"__imp_run\0"));
@@ -545,13 +449,10 @@ mod tests {
             let mut export = symbol(name);
             export.symbol = Some(target.to_owned().into());
             if unprefixed {
-                export.renames = Some(Box::new(bald_pe_write_types::ExportRenames {
-                    unprefixed,
-                    ..Default::default()
-                }));
+                export.renames =
+                    Some(Box::new(bald_pe_write_types::ExportRenames { unprefixed, ..Default::default() }));
             }
-            let (symbol, name_type) =
-                lld_link_import_symbol(IMAGE_FILE_MACHINE_I386, &export, false);
+            let (symbol, name_type) = lld_link_import_symbol(IMAGE_FILE_MACHINE_I386, &export, false);
             assert_eq!(renames::applied(name_type, &symbol), name, "{symbol}");
             (symbol, name_type)
         };
@@ -559,19 +460,13 @@ mod tests {
         let undecorate = |symbol: &str| (BString::from(symbol), IMPORT_NAME_UNDECORATE);
         assert_eq!(import("baz", "_std@4", false), undecorate("_baz@4"));
         assert_eq!(import("baz", "@fast@8", false), undecorate("@baz@8"));
-        assert_eq!(
-            import("baz", "?cpp@@YAXXZ", false),
-            undecorate("?baz@@YAXXZ")
-        );
+        assert_eq!(import("baz", "?cpp@@YAXXZ", false), undecorate("?baz@@YAXXZ"));
         let named = (BString::from("_b20@4"), IMPORT_NAME_NAME);
         assert_eq!(import("_b20@4", "_foo", false), named);
         let prefixed = (BString::from("__b22"), IMPORT_NAME_NOPREFIX);
         assert_eq!(import("_b22", "vec@@8", false), prefixed);
         // Where lld-link's binds, Bald's is the same.
-        assert_eq!(
-            import("d1", "_std@4", true),
-            (BString::from("d1"), IMPORT_NAME_NAME)
-        );
+        assert_eq!(import("d1", "_std@4", true), (BString::from("d1"), IMPORT_NAME_NAME));
         let cdecl = (BString::from("_b7"), IMPORT_NAME_NOPREFIX);
         assert_eq!(import("b7", "_foo", false), cdecl);
     }
@@ -587,12 +482,7 @@ mod tests {
         let error = import_library(IMAGE_FILE_MACHINE_AMD64, b"bad\0.dll", &[]).unwrap_err();
         assert!(error.to_string().contains("DLL name contains a NUL"));
 
-        let error = import_library(
-            IMAGE_FILE_MACHINE_AMD64,
-            b"example.dll",
-            &[symbol("bad\0name")],
-        )
-        .unwrap_err();
+        let error = import_library(IMAGE_FILE_MACHINE_AMD64, b"example.dll", &[symbol("bad\0name")]).unwrap_err();
         assert!(error.to_string().contains("contains a NUL byte"));
     }
 }

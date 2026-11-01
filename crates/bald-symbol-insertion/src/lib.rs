@@ -1,18 +1,11 @@
 //! Preserve parse-time names before extraction and wrapping rewrite file maps.
 use bald_input_types::{LazySym, RawInput};
-pub fn names<'a>(
-    storage: &'a bald_input_storage::LinkStorage,
-    raw: &[RawInput<'a>],
-) -> Vec<&'a [u8]> {
+pub fn names<'a>(storage: &'a bald_input_storage::LinkStorage, raw: &[RawInput<'a>]) -> Vec<&'a [u8]> {
     let mut names = Vec::new();
     let mut archives = std::collections::HashSet::new();
     for unit in raw {
         match unit {
-            RawInput::Object(file) => names.extend(
-                file.symbols[file.first_global..]
-                    .iter()
-                    .map(|s| file.sym_name(s)),
-            ),
+            RawInput::Object(file) => names.extend(file.symbols[file.first_global..].iter().map(|s| file.sym_name(s))),
             RawInput::Member(member) => {
                 let archive = &member.name[..member.archive_name_len as usize];
                 if !archive.is_empty() {
@@ -41,10 +34,7 @@ pub fn names<'a>(
     names
 }
 
-pub fn ranks<'a>(
-    resolution: &bald_resolve_types::Resolution<'_>,
-    names: impl Iterator<Item = &'a [u8]>,
-) -> Vec<usize> {
+pub fn ranks<'a>(resolution: &bald_resolve_types::Resolution<'_>, names: impl Iterator<Item = &'a [u8]>) -> Vec<usize> {
     let mut ranks = vec![usize::MAX; resolution.globals.len()];
     let mut next = 0;
     for name in names {

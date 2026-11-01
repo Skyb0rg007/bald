@@ -19,8 +19,7 @@ pub fn merge(
     outsecs: &mut OutSecs,
     relocation: Option<u32>,
 ) -> Result<Option<MetadataSection<bald_sframe::Plan>>> {
-    let (Some(relocation), Some(&output)) = (relocation, outsecs.by_name.get(&b".sframe"[..]))
-    else {
+    let (Some(relocation), Some(&output)) = (relocation, outsecs.by_name.get(&b".sframe"[..])) else {
         return Ok(None);
     };
     let inputs: Vec<InputSectionId> = (placements.par_iter().enumerate())

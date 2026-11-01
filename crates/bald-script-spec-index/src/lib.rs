@@ -51,10 +51,7 @@ pub fn literal_prefix(pattern: &Pattern) -> &[u8] {
         | Pattern::Glob(_)
         | Pattern::LlvmGlob(_) => pattern.text().as_bytes(),
     };
-    let literal = text
-        .iter()
-        .position(|b| matches!(b, b'*' | b'?' | b'[' | b'\\'))
-        .unwrap_or(text.len());
+    let literal = text.iter().position(|b| matches!(b, b'*' | b'?' | b'[' | b'\\')).unwrap_or(text.len());
     &text[..literal]
 }
 
@@ -119,19 +116,9 @@ impl SpecIndex {
 
     #[inline]
     pub fn candidates(&self, name: &[u8]) -> Candidates<'_> {
-        let exact = if self.exact.is_empty() {
-            &[][..]
-        } else {
-            self.exact_candidates(name)
-        };
-        let bucket = bucket_key(name)
-            .and_then(|key| self.buckets.get(&key))
-            .map_or(&[][..], Vec::as_slice);
-        Candidates {
-            exact,
-            bucket,
-            always: &self.always,
-        }
+        let exact = if self.exact.is_empty() { &[][..] } else { self.exact_candidates(name) };
+        let bucket = bucket_key(name).and_then(|key| self.buckets.get(&key)).map_or(&[][..], Vec::as_slice);
+        Candidates { exact, bucket, always: &self.always }
     }
 }
 
@@ -166,9 +153,7 @@ impl Iterator for Candidates<'_> {
         let next = match (a, b, c) {
             (None, None, None) => return None,
             (Some(at), None, None) | (None, Some(at), None) | (None, None, Some(at)) => at,
-            (Some(a), Some(b), None) | (Some(a), None, Some(b)) | (None, Some(a), Some(b)) => {
-                a.min(b)
-            }
+            (Some(a), Some(b), None) | (Some(a), None, Some(b)) | (None, Some(a), Some(b)) => a.min(b),
             (Some(a), Some(b), Some(c)) => a.min(b).min(c),
         };
         if a == Some(next) {
@@ -220,12 +205,7 @@ mod tests {
 
     #[test]
     fn exact_ranges_keep_all_hash_collisions_and_merge_in_document_order() {
-        let at = |i| SpecAt {
-            ordinary: true,
-            priority: i,
-            cmd_index: i as u32,
-            item_index: 0,
-        };
+        let at = |i| SpecAt { ordinary: true, priority: i, cmd_index: i as u32, item_index: 0 };
         for name in [b"".as_slice(), b"x", b".debug_case", b".\xffz"] {
             let key = hash(name);
             for count in [0, 1, 2, 3, 32, 4096] {
@@ -240,12 +220,8 @@ mod tests {
                             index.exact.extend((0..after).map(|i| (upper, at(i))));
                         }
                         index.always = vec![at(1), at(5), at(9)];
-                        let mut expected: Vec<_> = index
-                            .exact
-                            .iter()
-                            .filter(|&&(hash, _)| hash == key)
-                            .map(|&(_, at)| at)
-                            .collect();
+                        let mut expected: Vec<_> =
+                            index.exact.iter().filter(|&&(hash, _)| hash == key).map(|&(_, at)| at).collect();
                         expected.extend_from_slice(&index.always);
                         if let Some(bucket) = bucket_key(name) {
                             let candidates = vec![at(2), at(5), at(10)];
@@ -284,31 +260,14 @@ mod tests {
         let mut index = SpecIndex::default();
         for (cmd_index, patterns) in patterns.iter().enumerate() {
             index.add(
-                SpecAt {
-                    ordinary: true,
-                    priority: cmd_index,
-                    cmd_index: cmd_index as u32,
-                    item_index: 0,
-                },
+                SpecAt { ordinary: true, priority: cmd_index, cmd_index: cmd_index as u32, item_index: 0 },
                 patterns,
             );
         }
         index.finish();
-        for name in [
-            ".debug_case17",
-            ".debug_case7",
-            ".text",
-            ".text.hot",
-            "x",
-            "δ",
-            ".literal",
-            "unclaimed",
-        ] {
-            let matches = |at: &SpecAt| {
-                patterns[at.cmd_index as usize]
-                    .iter()
-                    .any(|pattern| pattern.matches(name.as_bytes()))
-            };
+        for name in [".debug_case17", ".debug_case7", ".text", ".text.hot", "x", "δ", ".literal", "unclaimed"] {
+            let matches =
+                |at: &SpecAt| patterns[at.cmd_index as usize].iter().any(|pattern| pattern.matches(name.as_bytes()));
             let naive: Vec<_> = (0..patterns.len())
                 .map(|cmd_index| SpecAt {
                     ordinary: true,

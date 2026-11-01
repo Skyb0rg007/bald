@@ -18,11 +18,7 @@ pub struct Added {
 
 /// The selector names are linker synthetics. Their actual dylib dependency
 /// is _objc_msgSend, which must also enter each source object's reference ledger.
-pub fn prepare(
-    mini: &mut Mini,
-    state: &StateView<'_>,
-    new: &FxHashMap<String, i64>,
-) -> Result<(), String> {
+pub fn prepare(mini: &mut Mini, state: &StateView<'_>, new: &FxHashMap<String, i64>) -> Result<(), String> {
     let selectors: rustc_hash::FxHashSet<_> = mini
         .imports
         .names
@@ -40,11 +36,7 @@ pub fn prepare(
     let mut called = rustc_hash::FxHashSet::default();
     for (oi, object) in mini.objects.iter().enumerate() {
         for (ai, section) in object.sections.iter().enumerate() {
-            if mini
-                .placements
-                .get(bald_macho_ids::AtomId::from_indices_unchecked(oi, ai))
-                .is_none()
-            {
+            if mini.placements.get(bald_macho_ids::AtomId::from_indices_unchecked(oi, ai)).is_none() {
                 continue;
             }
             for r in &section.relocs {
@@ -56,12 +48,9 @@ pub fn prepare(
                 {
                     continue;
                 }
-                let name =
-                    mini.object_names
-                        .get(bald_macho_ids::InputSymbolId::from_indices_unchecked(
-                            oi,
-                            r.symbolnum() as usize,
-                        ));
+                let name = mini
+                    .object_names
+                    .get(bald_macho_ids::InputSymbolId::from_indices_unchecked(oi, r.symbolnum() as usize));
                 if selectors.contains(&name) {
                     called.insert(name);
                 }
@@ -84,8 +73,7 @@ pub fn prepare(
         .or_else(|| new.get("_objc_msgSend").copied())
         .ok_or("selector stubs have no _objc_msgSend provider")?;
     mini.imports.names.insert(name);
-    mini.import_ordinal
-        .insert(name, bald_macho_ids::DylibOrdinal::from_raw(ordinal));
+    mini.import_ordinal.insert(name, bald_macho_ids::DylibOrdinal::from_raw(ordinal));
     if let Some(import) = old
         && import.got != 0
     {
@@ -96,10 +84,7 @@ pub fn prepare(
 
 fn take(mini: &mut Mini, index: usize, size: u64, align: u64) -> Result<u64, String> {
     let at = mini.cursors[index].next_multiple_of(align);
-    if at
-        .checked_add(size)
-        .is_none_or(|end| end > mini.out_secs[index].size)
-    {
+    if at.checked_add(size).is_none_or(|end| end > mini.out_secs[index].size) {
         return Err("synthetic section reserve is exhausted".into());
     }
     mini.cursors[index] = at + size;
@@ -117,10 +102,7 @@ fn section(mini: &Mini, seg: &str, name: &str) -> Result<usize, String> {
 fn selector(mini: &mut Mini) -> Result<(u64, u64), String> {
     let data = section(mini, "__DATA", "__data")?;
     let refs = section(mini, "__DATA", "__objc_selrefs")?;
-    let span = 1u64
-        .checked_shl(mini.out_secs[refs].align_pow2)
-        .ok_or("selector alignment exceeds u64")?
-        .max(8);
+    let span = 1u64.checked_shl(mini.out_secs[refs].align_pow2).ok_or("selector alignment exceeds u64")?.max(8);
     if mini.out_secs[data].addr + mini.out_secs[data].size != mini.out_secs[refs].addr
         || mini.out_secs[data].size < mini.cursors[data] + span
     {
@@ -137,11 +119,7 @@ fn selector(mini: &mut Mini) -> Result<(u64, u64), String> {
     Ok((mini.out_secs[refs].addr, span))
 }
 fn image_info(mini: &mut Mini) -> Result<(), String> {
-    let Some(info) = mini
-        .out_secs
-        .iter()
-        .position(|out| out.sectname == "__const_objcinfo")
-    else {
+    let Some(info) = mini.out_secs.iter().position(|out| out.sectname == "__const_objcinfo") else {
         return Ok(());
     };
     if mini.out_secs[info].size != 0 || mini.cursors[info] != 0 {
@@ -151,9 +129,7 @@ fn image_info(mini: &mut Mini) -> Result<(), String> {
     let storage = section(mini, &seg, "__const")?;
     let limit = mini.out_secs[storage].addr + mini.out_secs[storage].size;
     let at = limit.checked_sub(8).ok_or("image-info reserve is empty")? & !7;
-    let size = at
-        .checked_sub(mini.out_secs[storage].addr)
-        .ok_or("image-info reserve is empty")?;
+    let size = at.checked_sub(mini.out_secs[storage].addr).ok_or("image-info reserve is empty")?;
     if size < mini.cursors[storage] {
         return Err("image-info reserve is exhausted".into());
     }
@@ -172,45 +148,20 @@ pub fn allocate(mini: &mut Mini, names: &[NameId]) -> Result<Vec<Added>, String>
     image_info(mini)?;
     let text = section(mini, "__TEXT", "__text")?;
     let strings = section(mini, "__TEXT", "__cstring")?;
-    let root = mini
-        .names
-        .find(b"_objc_msgSend")
-        .ok_or("missing _objc_msgSend name")?;
-    let got = *mini
-        .imports
-        .got
-        .get(&root)
-        .ok_or("missing _objc_msgSend GOT cell")?;
+    let root = mini.names.find(b"_objc_msgSend").ok_or("missing _objc_msgSend name")?;
+    let got = *mini.imports.got.get(&root).ok_or("missing _objc_msgSend GOT cell")?;
     let width = match mini.arch {
         Arch::Arm64 => bald_macho_link_synthetics::OBJC_STUB_SIZE,
         Arch::X86_64 => bald_macho_link_synthetics::OBJC_STUB_SIZE_X86_64,
     } as u64;
     let mut added = Vec::with_capacity(names.len());
     for &name in names {
-        let method = mini
-            .names
-            .get(name)
-            .strip_prefix(b"_objc_msgSend$")
-            .ok_or("invalid selector stub name")?
-            .to_vec();
-        let stub = take(
-            mini,
-            text,
-            width,
-            if mini.arch == Arch::Arm64 { 32 } else { 1 },
-        )?;
+        let method = mini.names.get(name).strip_prefix(b"_objc_msgSend$").ok_or("invalid selector stub name")?.to_vec();
+        let stub = take(mini, text, width, if mini.arch == Arch::Arm64 { 32 } else { 1 })?;
         let string = take(mini, strings, method.len() as u64 + 1, 1)?;
         let (selref, span) = selector(mini)?;
         mini.imports.objc_stub.insert(name, stub);
-        added.push(Added {
-            name: mini.names.get(name).to_vec(),
-            stub,
-            selref,
-            string,
-            method,
-            got,
-            span,
-        });
+        added.push(Added { name: mini.names.get(name).to_vec(), stub, selref, string, method, got, span });
     }
     Ok(added)
 }

@@ -12,10 +12,7 @@ use std::ffi::{c_char, c_uint, c_void};
 /// `LLVMGetVersion` must implement the LLVM C API's exact signature.
 pub unsafe fn prepare<'a>(handle: *mut c_void, options: &'a [String]) -> Result<Cow<'a, [String]>> {
     let selection = Selection::read(options)?;
-    if selection.sections != Some("labels")
-        && selection.map.is_none()
-        && selection.unified.is_none()
-    {
+    if selection.sections != Some("labels") && selection.map.is_none() && selection.unified.is_none() {
         return Ok(Cow::Borrowed(options));
     }
     // SAFETY: the caller retains the dlopen handle through this function.
@@ -34,11 +31,7 @@ pub unsafe fn prepare<'a>(handle: *mut c_void, options: &'a [String]) -> Result<
         bail!(
             "{} require an identifiable LLVM gold plugin through LLVMGetVersion or the LLVM 14/15 \
              shared ABI; cannot safely choose this plugin's spelling",
-            if selection.unified.is_some() {
-                "unified LTO modes"
-            } else {
-                "basic-block address maps"
-            }
+            if selection.unified.is_some() { "unified LTO modes" } else { "basic-block address maps" }
         );
     };
     selection.adapt(options, major)
@@ -78,10 +71,7 @@ struct Selection<'a> {
 }
 
 fn backend_name(option: &str) -> &str {
-    option
-        .strip_prefix("--")
-        .or_else(|| option.strip_prefix('-'))
-        .unwrap_or("")
+    option.strip_prefix("--").or_else(|| option.strip_prefix('-')).unwrap_or("")
 }
 
 impl<'a> Selection<'a> {
@@ -135,8 +125,7 @@ impl<'a> Selection<'a> {
         while let Some(option) = options.next() {
             let name = backend_name(option);
             if self.unified.is_some()
-                && (option.starts_with("bald-unified-lto=")
-                    || matches!(option.as_str(), "unifiedlto" | "thinlto"))
+                && (option.starts_with("bald-unified-lto=") || matches!(option.as_str(), "unifiedlto" | "thinlto"))
             {
                 continue;
             }
@@ -176,40 +165,22 @@ mod tests {
 
     fn map(major: u32, options: &[&str]) -> Vec<String> {
         let options: Vec<_> = options.iter().map(|value| (*value).to_owned()).collect();
-        Selection::read(&options)
-            .unwrap()
-            .adapt(&options, major)
-            .unwrap()
-            .into_owned()
+        Selection::read(&options).unwrap().adapt(&options, major).unwrap().into_owned()
     }
 
     #[test]
     fn unified_mode_uses_final_choice_and_preserves_other_options() {
         assert_eq!(
-            map(
-                20,
-                &["jobs=2", "bald-unified-lto=full", "bald-unified-lto=thin"]
-            ),
+            map(20, &["jobs=2", "bald-unified-lto=full", "bald-unified-lto=thin"]),
             ["jobs=2", "unifiedlto", "thinlto"]
         );
+        assert_eq!(map(23, &["bald-unified-lto=thin", "bald-unified-lto=full"]), ["unifiedlto"]);
         assert_eq!(
-            map(23, &["bald-unified-lto=thin", "bald-unified-lto=full"]),
-            ["unifiedlto"]
-        );
-        assert_eq!(
-            map(
-                23,
-                &["bald-unified-lto=full", "-basic-block-sections=labels"]
-            ),
+            map(23, &["bald-unified-lto=full", "-basic-block-sections=labels"]),
             ["-basic-block-address-map", "unifiedlto"]
         );
         let options = ["bald-unified-lto=full".into()];
-        assert!(
-            Selection::read(&options)
-                .unwrap()
-                .adapt(&options, 19)
-                .is_err()
-        );
+        assert!(Selection::read(&options).unwrap().adapt(&options, 19).is_err());
     }
 
     #[test]
@@ -226,20 +197,14 @@ mod tests {
             }
         }
         for major in [15, 18] {
-            assert_eq!(
-                map(major, &["-basic-block-address-map"]),
-                ["-basic-block-sections=labels"]
-            );
+            assert_eq!(map(major, &["-basic-block-address-map"]), ["-basic-block-sections=labels"]);
         }
     }
 
     #[test]
     fn final_scalar_and_independent_boolean_keep_their_meanings() {
         assert_eq!(
-            map(
-                23,
-                &["-basic-block-sections=all", "-basic-block-sections=labels"]
-            ),
+            map(23, &["-basic-block-sections=all", "-basic-block-sections=labels"]),
             ["-basic-block-address-map"]
         );
         for major in [18, 19, 23] {
@@ -248,41 +213,16 @@ mod tests {
             } else {
                 vec!["-basic-block-sections=none", "-basic-block-address-map"]
             };
+            assert_eq!(map(major, &["-basic-block-address-map", "-basic-block-sections=none"]), expected);
+            assert!(map(major, &["-basic-block-address-map", "-basic-block-address-map=false"]).is_empty());
             assert_eq!(
-                map(
-                    major,
-                    &["-basic-block-address-map", "-basic-block-sections=none"]
-                ),
-                expected
-            );
-            assert!(
-                map(
-                    major,
-                    &["-basic-block-address-map", "-basic-block-address-map=false"]
-                )
-                .is_empty()
-            );
-            assert_eq!(
-                map(
-                    major,
-                    &[
-                        "-basic-block-address-map=false",
-                        "-basic-block-sections=labels"
-                    ]
-                ),
-                [if major == 18 {
-                    "-basic-block-sections=labels"
-                } else {
-                    "-basic-block-address-map"
-                }]
+                map(major, &["-basic-block-address-map=false", "-basic-block-sections=labels"]),
+                [if major == 18 { "-basic-block-sections=labels" } else { "-basic-block-address-map" }]
             );
         }
         for major in [19, 20, 23] {
             assert_eq!(
-                map(
-                    major,
-                    &["-basic-block-address-map", "-basic-block-sections=all"]
-                ),
+                map(major, &["-basic-block-address-map", "-basic-block-sections=all"]),
                 ["-basic-block-sections=all", "-basic-block-address-map"]
             );
         }
@@ -292,33 +232,19 @@ mod tests {
     fn ordinary_or_overridden_labels_do_not_query_the_plugin() {
         for options in [
             vec![],
-            vec![
-                "-basic-block-sections=all",
-                "-basic-block-sections=labels.txt",
-            ],
+            vec!["-basic-block-sections=all", "-basic-block-sections=labels.txt"],
             vec!["-basic-block-sections=labels", "-basic-block-sections=none"],
         ] {
             let options: Vec<_> = options.into_iter().map(str::to_owned).collect();
             // The handle is never accessed on these paths.
-            assert!(matches!(
-                unsafe { super::prepare(std::ptr::null_mut(), &options) }.unwrap(),
-                Cow::Borrowed(_)
-            ));
+            assert!(matches!(unsafe { super::prepare(std::ptr::null_mut(), &options) }.unwrap(), Cow::Borrowed(_)));
         }
     }
 
     #[test]
     fn old_plugins_reject_unrepresentable_independent_features() {
-        let options = [
-            "-basic-block-address-map".into(),
-            "-basic-block-sections=all".into(),
-        ];
-        assert!(
-            Selection::read(&options)
-                .unwrap()
-                .adapt(&options, 18)
-                .is_err()
-        );
+        let options = ["-basic-block-address-map".into(), "-basic-block-sections=all".into()];
+        assert!(Selection::read(&options).unwrap().adapt(&options, 18).is_err());
         assert!(Selection::read(&["-basic-block-address-map=maybe".into()]).is_err());
     }
 }

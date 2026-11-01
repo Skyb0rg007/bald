@@ -4,10 +4,8 @@ use bald_script_pattern_order::{first_matches_all, specs};
 fn cached_prefixes_match_byte_slice_semantics_at_every_short_boundary() {
     for prefix_length in 0..=10 {
         let prefix = "a".repeat(prefix_length);
-        let parsed = bald_script_parse::parse(&format!("SECTIONS {{ .out : {{ *({prefix}*) }} }}"))
-            .unwrap()
-            .sections
-            .unwrap();
+        let parsed =
+            bald_script_parse::parse(&format!("SECTIONS {{ .out : {{ *({prefix}*) }} }}")).unwrap().sections.unwrap();
         let inputs = specs(&parsed);
         let spec = inputs[0].unwrap();
         for length in 0..=12 {

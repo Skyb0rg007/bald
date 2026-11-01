@@ -10,38 +10,26 @@ pub fn check<'link>(
     (discarded, folds): (&[Option<Vec<bool>>], &[SectionFold]),
     (gc, dynamic): (bool, &bald_layout_dyn_options::DynamicOptions<'_>),
 ) -> Result<()> {
-    scan.check_collected_exports(
-        files,
-        resolution,
-        discarded,
-        folds,
-        (gc, dynamic.scan.prepare),
-        || {
-            let output = &dynamic.output;
-            if output.lld
-                || output.shared
-                || output.pie
-                || output.pie_loader
-                || output.force_dynamic
-            {
-                return Ok(false);
-            }
-            if dsos.is_empty() {
-                return Ok(true);
-            }
-            // GNU dependency decisions precede GC. Reuse the same selector and
-            // its recorded strong-reference chronology only on this cold path.
-            let selection = dynamic.selection;
-            let needed = bald_layout_dyn_select::selection::select_needed(
-                files,
-                dsos,
-                resolution,
-                selection,
-                &bald_layout_dyn_select::ImportFlags::default(),
-                &[],
-                &[],
-            )?;
-            Ok(needed.used_dsos.is_empty())
-        },
-    )
+    scan.check_collected_exports(files, resolution, discarded, folds, (gc, dynamic.scan.prepare), || {
+        let output = &dynamic.output;
+        if output.lld || output.shared || output.pie || output.pie_loader || output.force_dynamic {
+            return Ok(false);
+        }
+        if dsos.is_empty() {
+            return Ok(true);
+        }
+        // GNU dependency decisions precede GC. Reuse the same selector and
+        // its recorded strong-reference chronology only on this cold path.
+        let selection = dynamic.selection;
+        let needed = bald_layout_dyn_select::selection::select_needed(
+            files,
+            dsos,
+            resolution,
+            selection,
+            &bald_layout_dyn_select::ImportFlags::default(),
+            &[],
+            &[],
+        )?;
+        Ok(needed.used_dsos.is_empty())
+    })
 }

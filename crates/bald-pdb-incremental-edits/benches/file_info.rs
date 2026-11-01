@@ -16,11 +16,7 @@ fn main() {
     let long = fields[3] == "long";
     let mode = fields[4];
     let iterations: usize = args[2].parse().unwrap();
-    let prefix = if long {
-        "directory/".repeat(25)
-    } else {
-        "include/".to_owned()
-    };
+    let prefix = if long { "directory/".repeat(25) } else { "include/".to_owned() };
     let sources: Vec<Vec<String>> = (0..count)
         .map(|i| {
             (0..per)
@@ -53,10 +49,7 @@ fn main() {
         old_fpo: None,
     };
     let mut fixture = dbi_stream(0x8664, &modules, &extra).unwrap();
-    let changed = vec![
-        format!("{prefix}header00000000.h"),
-        format!("{prefix}added.cpp"),
-    ];
+    let changed = vec![format!("{prefix}header00000000.h"), format!("{prefix}added.cpp")];
     if mode == "add" {
         add_modules(&mut fixture, &[(("new.obj", "new.obj"), u16::MAX, 2)]).unwrap();
     }
@@ -71,9 +64,7 @@ fn main() {
     };
     let mut output = fixture.clone();
     update(&mut output);
-    let fingerprint = output
-        .iter()
-        .fold(0u64, |h, &b| h.wrapping_mul(31).wrapping_add(u64::from(b)));
+    let fingerprint = output.iter().fold(0u64, |h, &b| h.wrapping_mul(31).wrapping_add(u64::from(b)));
     for _ in 0..3 {
         let mut out = fixture.clone();
         update(&mut out);
@@ -87,8 +78,5 @@ fn main() {
         elapsed += start.elapsed();
         black_box(out);
     }
-    println!(
-        "case={case} iterations={iterations} fingerprint={fingerprint} ns={}",
-        elapsed.as_nanos()
-    );
+    println!("case={case} iterations={iterations} fingerprint={fingerprint} ns={}", elapsed.as_nanos());
 }

@@ -51,15 +51,11 @@ fn seed() -> Vec<u8> {
 /// This reaches group validation and the GC relocation contract on every run.
 fn gc_seed() -> Vec<u8> {
     let mut wasm = b"\0asm\x01\0\0\0".to_vec();
-    section(
-        &mut wasm,
-        1,
-        &[2, 0x4e, 1, 0x5f, 1, 0x63, 0, 0, 0x60, 0, 1, 0x7f],
-    );
+    section(&mut wasm, 1, &[2, 0x4e, 1, 0x5f, 1, 0x63, 0, 0, 0x60, 0, 1, 0x7f]);
     section(&mut wasm, 3, &[1, 1]);
     let body = [
-        0, 0xd0, 0x80, 0x80, 0x80, 0x80, 0, 0xfb, 0, 0x80, 0x80, 0x80, 0x80, 0, 0xfb, 2, 0x80,
-        0x80, 0x80, 0x80, 0, 0, 0xd1, 0x41, 41, 0x6a, 0x0b,
+        0, 0xd0, 0x80, 0x80, 0x80, 0x80, 0, 0xfb, 0, 0x80, 0x80, 0x80, 0x80, 0, 0xfb, 2, 0x80, 0x80, 0x80, 0x80, 0, 0,
+        0xd1, 0x41, 41, 0x6a, 0x0b,
     ];
     let mut code = vec![1];
     blob(&mut code, &body);
@@ -100,11 +96,7 @@ fn passive_gc_seed() -> Vec<u8> {
 /// Constructed passive elements exercise nested type and symbol references.
 fn element_gc_seed() -> Vec<u8> {
     let mut wasm = b"\0asm\x01\0\0\0".to_vec();
-    section(
-        &mut wasm,
-        1,
-        &[3, 0x60, 0, 1, 0x7f, 0x5f, 1, 0x63, 0, 0, 0x5e, 0x63, 1, 1],
-    );
+    section(&mut wasm, 1, &[3, 0x60, 0, 1, 0x7f, 0x5f, 1, 0x63, 0, 0, 0x5e, 0x63, 1, 1]);
     section(&mut wasm, 3, &[2, 0, 0]);
     section(&mut wasm, 9, &[1, 5, 0x63, 1, 1, 0xd2, 0, 0xfb, 0, 1, 0x0b]);
     let mut body = vec![0, 0x41, 0, 0x41, 1, 0xfb, 10];

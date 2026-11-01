@@ -99,13 +99,8 @@ fn rounded_density_ties_and_saturating_merges_match_reference() {
     // tie ordering must remain exactly as in the uncached comparator.
     for count in [32, 257, 4096] {
         let sizes = vec![1u64 << 53; count];
-        let edges: Vec<_> = (0..count)
-            .map(|i| Edge {
-                from: node(i),
-                to: node(i),
-                weight: (1u64 << 53) + (i % 2) as u64,
-            })
-            .collect();
+        let edges: Vec<_> =
+            (0..count).map(|i| Edge { from: node(i), to: node(i), weight: (1u64 << 53) + (i % 2) as u64 }).collect();
         assert_eq!(sort(&sizes, &edges), reference::sort(&sizes, &edges));
     }
 }

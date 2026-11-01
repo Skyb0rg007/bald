@@ -13,20 +13,8 @@ use bald_llvm_wasm_metadata::wasm_metadata::Reader;
 use bald_test_support_lto::audit::Toolchain;
 
 /// Runs `clang <args> <source> -o <output>` and requires success.
-fn clang<S: AsRef<OsStr>>(
-    clang: &OsStr,
-    args: impl IntoIterator<Item = S>,
-    source: &Path,
-    output: &Path,
-) {
-    assert!(Command::new(clang)
-        .args(args)
-        .arg(source)
-        .arg("-o")
-        .arg(output)
-        .status()
-        .unwrap()
-        .success());
+fn clang<S: AsRef<OsStr>>(clang: &OsStr, args: impl IntoIterator<Item = S>, source: &Path, output: &Path) {
+    assert!(Command::new(clang).args(args).arg(source).arg("-o").arg(output).status().unwrap().success());
 }
 
 /// A two-thread, non-PIC adapter request with no skipped modules or LLVM args.
@@ -37,25 +25,11 @@ fn request<'a>(
     optimize: u8,
     cache: Option<&'a Path>,
 ) -> Request<'a> {
-    Request {
-        options,
-        modules,
-        skipped: &[],
-        output,
-        optimize,
-        threads: 2,
-        pic: false,
-        cache,
-        llvm_args: &[],
-    }
+    Request { options, modules, skipped: &[], output, optimize, threads: 2, pic: false, cache, llvm_args: &[] }
 }
 
 fn file_name_starts_with(path: &Path, prefix: &str) -> bool {
-    path.file_name()
-        .unwrap()
-        .to_str()
-        .unwrap()
-        .starts_with(prefix)
+    path.file_name().unwrap().to_str().unwrap().starts_with(prefix)
 }
 
 /// `llvmcache-*` objects and their modification times under `cache`.
@@ -84,40 +58,25 @@ fn fields<Name: AsRef<[u8]>>(metadata: &ModuleMetadata<Name>) -> BTreeMap<Vec<u8
         .symbols
         .iter()
         .filter(|(_, flags)| flags & 0x3800 != 0x800)
-        .map(|(name, flags)| {
-            (
-                name.as_ref().to_vec(),
-                (flags & 0x700, flags & 0x3800 == 0x1000),
-            )
-        })
+        .map(|(name, flags)| (name.as_ref().to_vec(), (flags & 0x700, flags & 0x3800 == 0x1000)))
         .collect()
 }
 
 #[test]
 fn resolution_fields_match_liblto_reader() {
-    let (library, helper, clang_path) =
-        if let Some(directory) = std::env::var_os("BALD_TEST_WASM_METADATA_BACKEND") {
-            let backend = Backend::discover(Some(Path::new(&directory)), false)
-                .unwrap()
-                .unwrap();
-            let clang = std::env::var_os("BALD_TEST_CLANG").expect("matching Clang required");
-            (backend.library, backend.helper, clang)
-        } else {
-            let Some(toolchain) = Toolchain::discover() else {
-                return;
-            };
-            (
-                toolchain.library,
-                toolchain.helper,
-                toolchain.clang.into_os_string(),
-            )
+    let (library, helper, clang_path) = if let Some(directory) = std::env::var_os("BALD_TEST_WASM_METADATA_BACKEND") {
+        let backend = Backend::discover(Some(Path::new(&directory)), false).unwrap().unwrap();
+        let clang = std::env::var_os("BALD_TEST_CLANG").expect("matching Clang required");
+        (backend.library, backend.helper, clang)
+    } else {
+        let Some(toolchain) = Toolchain::discover() else {
+            return;
         };
+        (toolchain.library, toolchain.helper, toolchain.clang.into_os_string())
+    };
     let liblto = Session::open(&library).unwrap();
     let reader = Reader::open(&helper, liblto.runtime()).unwrap();
-    for triple in [
-        b"wasm32-unknown-emscripten".as_slice(),
-        b"wasm64-unknown-emscripten",
-    ] {
+    for triple in [b"wasm32-unknown-emscripten".as_slice(), b"wasm64-unknown-emscripten"] {
         let symbols = reader.runtime_libcalls(triple, &[]).unwrap();
         assert!(symbols.iter().any(|name| name == "memcpy"));
         assert!(symbols.iter().any(|name| name == "__divti3"));
@@ -135,53 +94,28 @@ fn resolution_fields_match_liblto_reader() {
         }
     "#).unwrap();
     let constrained_bc = constrained.with_extension("bc");
-    clang(
-        &clang_path,
-        ["--target=wasm32", "-emit-llvm", "-c"],
-        &constrained,
-        &constrained_bc,
-    );
+    clang(&clang_path, ["--target=wasm32", "-emit-llvm", "-c"], &constrained, &constrained_bc);
     let constrained_bytes = fs::read(&constrained_bc).unwrap();
     assert_eq!(
-        reader
-            .runtime_libcalls(b"wasm32-unknown-emscripten", &[&constrained_bytes])
-            .unwrap(),
-        reader
-            .runtime_libcalls(b"wasm32-unknown-emscripten", &[])
-            .unwrap()
+        reader.runtime_libcalls(b"wasm32-unknown-emscripten", &[&constrained_bytes]).unwrap(),
+        reader.runtime_libcalls(b"wasm32-unknown-emscripten", &[]).unwrap()
     );
     {
         let compiler = Compiler::open(&helper, liblto.runtime()).unwrap();
         let encode = |modules: &[Module<'_>]| {
             let records: Vec<_> = modules
                 .iter()
-                .map(|m| bald_lto_request::Module {
-                    identifier: Cow::Borrowed(m.identifier),
-                    symbols: &m.resolutions,
-                })
+                .map(|m| bald_lto_request::Module { identifier: Cow::Borrowed(m.identifier), symbols: &m.resolutions })
                 .collect();
             bald_lto_request::encode(
-                &bald_lto_request::Config {
-                    opt: 2,
-                    cgo: 2,
-                    threads: 2,
-                    partitions: 1,
-                    ..Default::default()
-                },
+                &bald_lto_request::Config { opt: 2, cgo: 2, threads: 2, partitions: 1, ..Default::default() },
                 &records,
             )
             .unwrap()
         };
-        let invalid = [Module {
-            identifier: "bad.o",
-            bytes: b"not bitcode",
-            resolutions: Resolutions::Ordered(vec![]),
-        }];
-        assert!(compiler
-            .run(&encode(&invalid), &[])
-            .unwrap_err()
-            .to_string()
-            .contains("input count"));
+        let invalid =
+            [Module { identifier: "bad.o", bytes: b"not bitcode", resolutions: Resolutions::Ordered(vec![]) }];
+        assert!(compiler.run(&encode(&invalid), &[]).unwrap_err().to_string().contains("input count"));
         assert!(compiler.run(&encode(&invalid), &invalid).is_err());
         let source = directory.path().join("configured.c");
         let object = source.with_extension("o");
@@ -191,12 +125,7 @@ fn resolution_fields_match_liblto_reader() {
             for mode in ["full", "thin"] {
                 clang(
                     &clang_path,
-                    [
-                        format!("--target=wasm{width}"),
-                        format!("-flto={mode}"),
-                        "-O2".into(),
-                        "-c".into(),
-                    ],
+                    [format!("--target=wasm{width}"), format!("-flto={mode}"), "-O2".into(), "-c".into()],
                     &source,
                     &object,
                 );
@@ -211,8 +140,7 @@ fn resolution_fields_match_liblto_reader() {
                 let cache = directory.path().join(format!("cache-{width}-{mode}"));
                 let cache_dir = (mode == "thin").then_some(cache.as_path());
                 let run = |modules: &[Module<'_>]| {
-                    adapter::compile(&compiler, request(&opts, modules, &output, 2, cache_dir))
-                        .unwrap()
+                    adapter::compile(&compiler, request(&opts, modules, &output, 2, cache_dir)).unwrap()
                 };
                 let first = run(&modules);
                 let initial_cache = cache_objects(&cache);
@@ -223,11 +151,7 @@ fn resolution_fields_match_liblto_reader() {
                 assert_eq!(run(&modules), first);
                 if mode == "thin" {
                     assert!(!initial_cache.is_empty(), "missing ThinLTO cache objects");
-                    assert_eq!(
-                        initial_cache,
-                        cache_objects(&cache),
-                        "warm compilation rewrote cache objects"
-                    );
+                    assert_eq!(initial_cache, cache_objects(&cache), "warm compilation rewrote cache objects");
                     let list = directory.path().join(format!("linked-{width}.txt"));
                     let identifier = object.to_str().unwrap().to_owned();
                     let index_modules = [Module {
@@ -235,26 +159,14 @@ fn resolution_fields_match_liblto_reader() {
                         bytes: &bytes,
                         resolutions: Resolutions::Ordered(vec![7; metadata.symbols.len()]),
                     }];
-                    let options = Options {
-                        index_only: true,
-                        linked_objects: Some(list.clone()),
-                        ..Default::default()
-                    };
+                    let options =
+                        Options { index_only: true, linked_objects: Some(list.clone()), ..Default::default() };
                     let index_run = |options: &Options| {
-                        adapter::compile(
-                            &compiler,
-                            request(options, &index_modules, &output, 2, None),
-                        )
+                        adapter::compile(&compiler, request(options, &index_modules, &output, 2, None))
                     };
                     assert!(index_run(&options).unwrap().is_empty());
-                    assert_eq!(
-                        fs::read(&list).unwrap(),
-                        format!("{identifier}\n").as_bytes()
-                    );
-                    let invalid = Options {
-                        linked_objects: Some(directory.path().to_owned()),
-                        ..options
-                    };
+                    assert_eq!(fs::read(&list).unwrap(), format!("{identifier}\n").as_bytes());
+                    let invalid = Options { linked_objects: Some(directory.path().to_owned()), ..options };
                     assert!(index_run(&invalid).is_err());
                 }
                 let request = encode(&modules);
@@ -278,21 +190,10 @@ fn resolution_fields_match_liblto_reader() {
         let compiler = Compiler::open(&helper, liblto.runtime()).unwrap();
         let source = directory.path().join("repeated.c");
         let object = source.with_extension("bc");
-        fs::write(
-            &source,
-            "int helper(int x){return x+1;} int result(void){return helper(41);}",
-        )
-        .unwrap();
+        fs::write(&source, "int helper(int x){return x+1;} int result(void){return helper(41);}").unwrap();
         clang(
             &clang_path,
-            [
-                "--target=wasm32",
-                "-flto",
-                "-O0",
-                "-Xclang",
-                "-disable-O0-optnone",
-                "-c",
-            ],
+            ["--target=wasm32", "-flto", "-O0", "-Xclang", "-disable-O0-optnone", "-c"],
             &source,
             &object,
         );
@@ -302,17 +203,11 @@ fn resolution_fields_match_liblto_reader() {
             identifier: "repeated.bc",
             bytes: &bytes,
             resolutions: Resolutions::Ordered(
-                metadata
-                    .symbols
-                    .iter()
-                    .map(|(name, _)| if name.as_ref() == b"result" { 7 } else { 5 })
-                    .collect(),
+                metadata.symbols.iter().map(|(name, _)| if name.as_ref() == b"result" { 7 } else { 5 }).collect(),
             ),
         }];
         let options = Options::default();
-        let compile = |level| {
-            adapter::compile(&compiler, request(&options, &modules, &object, level, None)).unwrap()
-        };
+        let compile = |level| adapter::compile(&compiler, request(&options, &modules, &object, level, None)).unwrap();
         let optimized = compile(2);
         let unoptimized = compile(0);
         assert_ne!(optimized, unoptimized);
@@ -361,16 +256,12 @@ fn resolution_fields_match_liblto_reader() {
                 let bytes = fs::read(object).unwrap();
                 let old = liblto.metadata(&bytes).unwrap();
                 let hints = reader.runtime_libcalls(&old.triple, &[&bytes]).unwrap();
-                for required in [
-                    "memcpy", "memmove", "memset", "__divti3", "sin", "sinf", "fma",
-                ] {
+                for required in ["memcpy", "memmove", "memset", "__divti3", "sin", "sinf", "fma"] {
                     assert!(hints.iter().any(|name| name == required), "{required}");
                 }
                 assert!(!hints.iter().any(|name| name == "cos" || name == "cosf"));
                 assert_eq!(
-                    reader
-                        .runtime_libcalls(&old.triple, &[&bytes[..8]])
-                        .unwrap(),
+                    reader.runtime_libcalls(&old.triple, &[&bytes[..8]]).unwrap(),
                     reader.runtime_libcalls(&old.triple, &[]).unwrap(),
                     "unreadable hints retain conservative speculation"
                 );
@@ -395,26 +286,15 @@ fn resolution_fields_match_liblto_reader() {
 
                 if let Some(metadata) = &new {
                     assert!(metadata.adapter_symbols_ordered);
-                    assert!(metadata
-                        .symbols
-                        .iter()
-                        .all(|(name, _)| matches!(name, Cow::Borrowed(_))));
+                    assert!(metadata.symbols.iter().all(|(name, _)| matches!(name, Cow::Borrowed(_))));
                 }
-                let new =
-                    new.unwrap_or_else(|| liblto.metadata(&bytes).unwrap().map_names(Cow::Owned));
+                let new = new.unwrap_or_else(|| liblto.metadata(&bytes).unwrap().map_names(Cow::Owned));
                 assert_eq!(new.triple, old.triple);
-                assert_eq!(
-                    fields(&new),
-                    fields(&old),
-                    "wasm{width} {mode} mismatch={mismatch}"
-                );
+                assert_eq!(fields(&new), fields(&old), "wasm{width} {mode} mismatch={mismatch}");
                 // Truncation reports an error rather than yielding partial
                 // metadata; the adapter retains no module between calls.
                 assert!(!matches!(reader.read(&bytes[..8]), Ok(Some(_))));
-                assert!(!matches!(
-                    reader.read(&bytes[..bytes.len() / 2]),
-                    Ok(Some(_))
-                ));
+                assert!(!matches!(reader.read(&bytes[..bytes.len() / 2]), Ok(Some(_))));
                 let again = reader
                     .read(&bytes)
                     .unwrap()

@@ -1,8 +1,6 @@
 //! Complete foreign-input manifests after native membership/path changes.
 use bald_input_cache_format::{CacheHeader, seal_notes};
-use bald_input_cache_notes::{
-    CacheNoteRecord, DecodedCacheNotes, cache_notes_encoded_len, encode_cache_notes,
-};
+use bald_input_cache_notes::{CacheNoteRecord, DecodedCacheNotes, cache_notes_encoded_len, encode_cache_notes};
 use bald_input_cache_state::CacheRead;
 use bald_input_name::{NameHashContext, NoteTime, stable_input_name};
 use std::collections::{BTreeMap, BTreeSet};
@@ -33,31 +31,18 @@ impl Source {
 }
 /// A newly selected external input, held for the complete native transaction.
 pub fn read(path: &str) -> Option<Source> {
-    use bald_input_cache_io::{
-        open_stable_patch_candidate, read_stable_patch_candidate, stat_path,
-    };
+    use bald_input_cache_io::{open_stable_patch_candidate, read_stable_patch_candidate, stat_path};
     let (_, before) = stat_path(std::path::Path::new(path))?;
     let (data, time) = if before.size > 4 << 20 {
         let (file, time) = open_stable_patch_candidate(path, before)?;
         // SAFETY: a read-only regular input mapping, retained for all uses.
         // Check its identity again after hashing, as for other native inputs.
-        (
-            Data::Mapped(unsafe { memmap2::Mmap::map(&file).ok()? }),
-            time,
-        )
+        (Data::Mapped(unsafe { memmap2::Mmap::map(&file).ok()? }), time)
     } else {
         let (bytes, time) = read_stable_patch_candidate(path, before, before.size)?;
         (Data::Owned(bytes), time)
     };
-    let mut source = Source {
-        data,
-        note: Note {
-            path: path.into(),
-            size: before.size,
-            time,
-            content_hash: 0,
-        },
-    };
+    let mut source = Source { data, note: Note { path: path.into(), size: before.size, time, content_hash: 0 } };
     source.note.content_hash = match &source.data {
         Data::Owned(bytes) => bald_input_fingerprint::probe_hash(bytes),
         Data::Mapped(_) => bald_input_fingerprint::UNKNOWN_CONTENT_HASH,
@@ -135,15 +120,10 @@ fn rebuild(
         }
     }
     let removed: BTreeSet<_> = removed.iter().map(String::as_str).collect();
-    let decoded =
-        DecodedCacheNotes::decode(data.get(header.notes_offset..end)?, header.notes_offset)?;
+    let decoded = DecodedCacheNotes::decode(data.get(header.notes_offset..end)?, header.notes_offset)?;
     let mut cursor = decoded.cursor;
-    let recorded = (0..decoded.counts.notes)
-        .map(|_| cursor.next_note())
-        .collect::<Option<Vec<_>>>()?;
-    let misses = (0..decoded.counts.misses)
-        .map(|_| cursor.next_path().map(|p| p.path))
-        .collect::<Option<Vec<_>>>()?;
+    let recorded = (0..decoded.counts.notes).map(|_| cursor.next_note()).collect::<Option<Vec<_>>>()?;
+    let misses = (0..decoded.counts.misses).map(|_| cursor.next_path().map(|p| p.path)).collect::<Option<Vec<_>>>()?;
     let old_direct = (0..decoded.counts.direct_inputs)
         .map(|_| cursor.next_path().map(|p| p.path))
         .collect::<Option<BTreeSet<_>>>()?;
@@ -157,22 +137,14 @@ fn rebuild(
         if direct && removed.contains(name.as_ref()) {
             continue;
         }
-        let path = if direct {
-            current.get(name.as_ref()).copied().unwrap_or(note.path)
-        } else {
-            note.path
-        }
-        .to_owned();
+        let path = if direct { current.get(name.as_ref()).copied().unwrap_or(note.path) } else { note.path }.to_owned();
         if notes
             .insert(
                 path.clone(),
                 Note {
                     path,
                     size: note.size,
-                    time: NoteTime {
-                        mtime_ns: note.mtime_ns,
-                        stamp: note.stamp,
-                    },
+                    time: NoteTime { mtime_ns: note.mtime_ns, stamp: note.stamp },
                     content_hash: note.content_hash,
                 },
             )
@@ -184,9 +156,7 @@ fn rebuild(
     for note in extra {
         let mut note = note.clone();
         if let Some(old) = notes.get(&note.path) {
-            if old.size != note.size
-                || old.time.mtime_ns != note.time.mtime_ns
-                || old.content_hash != note.content_hash
+            if old.size != note.size || old.time.mtime_ns != note.time.mtime_ns || old.content_hash != note.content_hash
             {
                 return None;
             }

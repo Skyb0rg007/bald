@@ -30,13 +30,8 @@ struct Node {
 
 fn root(name: &[u8]) -> &[u8] {
     let name = name.strip_suffix(b".Tgm").unwrap_or(name);
-    let name = name
-        .windows(6)
-        .rposition(|s| s == b".llvm.")
-        .map_or(name, |p| &name[..p]);
-    name.windows(8)
-        .rposition(|s| s == b".__uniq.")
-        .map_or(name, |p| &name[..p])
+    let name = name.windows(6).rposition(|s| s == b".llvm.").map_or(name, |p| &name[..p]);
+    name.windows(8).rposition(|s| s == b".__uniq.").map_or(name, |p| &name[..p])
 }
 
 fn profile_name(name: &[u8]) -> &[u8] {
@@ -49,9 +44,7 @@ fn profile_name(name: &[u8]) -> &[u8] {
 }
 
 fn utility(next: &mut u32) -> Result<u32> {
-    *next = next
-        .checked_add(1)
-        .ok_or_else(|| anyhow::anyhow!("too many section-ordering utilities"))?;
+    *next = next.checked_add(1).ok_or_else(|| anyhow::anyhow!("too many section-ordering utilities"))?;
     Ok(*next)
 }
 
@@ -79,10 +72,7 @@ pub fn order(input: Input<'_, '_>) -> Result<Vec<InputSectionId>> {
             };
             let id = InputSectionId::from_usize_unchecked(fi, section.index());
             let header = &file.sections[section.index()];
-            let Some(out) = input.placements[fi][section.index()]
-                .out_sec
-                .output_section()
-            else {
+            let Some(out) = input.placements[fi][section.index()].out_sec.output_section() else {
                 continue;
             };
             if !placement::movable(file, section.index(), &input.outsecs[out]) {
@@ -99,10 +89,7 @@ pub fn order(input: Input<'_, '_>) -> Result<Vec<InputSectionId>> {
                 });
                 index
             });
-            names
-                .entry(root(file.sym_name(symbol)))
-                .or_default()
-                .push(index);
+            names.entry(root(file.sym_name(symbol))).or_default().push(index);
         }
     }
     for indices in names.values_mut() {
@@ -131,11 +118,7 @@ pub fn order(input: Input<'_, '_>) -> Result<Vec<InputSectionId>> {
                     if !nodes[index].code {
                         continue;
                     }
-                    nodes[index].timestamp = Some(
-                        nodes[index]
-                            .timestamp
-                            .map_or(timestamp, |old| old.min(timestamp)),
-                    );
+                    nodes[index].timestamp = Some(nodes[index].timestamp.map_or(timestamp, |old| old.min(timestamp)));
                     first.entry(index).or_insert(next_utility);
                 }
             }
@@ -145,14 +128,10 @@ pub fn order(input: Input<'_, '_>) -> Result<Vec<InputSectionId>> {
             utility(&mut next_utility)?;
         }
     }
-    let mut startup: Vec<_> = (0..nodes.len())
-        .filter(|&i| nodes[i].timestamp.is_some())
-        .collect();
+    let mut startup: Vec<_> = (0..nodes.len()).filter(|&i| nodes[i].timestamp.is_some()).collect();
     startup.sort_by_key(|&i| (nodes[i].timestamp, i));
     if input.options.startup && startup.is_empty() {
-        input
-            .diagnostics
-            .warn(format_args!("temporal profile matches no live functions"));
+        input.diagnostics.warn(format_args!("temporal profile matches no live functions"));
     }
     let compression = input.options.compression;
     let functions: Vec<_> = (0..nodes.len())
@@ -190,28 +169,16 @@ pub fn order(input: Input<'_, '_>) -> Result<Vec<InputSectionId>> {
                 list
             })
             .collect();
-        result.extend(
-            bald_balanced_partition::order(&utilities)
-                .into_iter()
-                .map(|i| nodes[group[i]].section),
-        );
+        result.extend(bald_balanced_partition::order(&utilities).into_iter().map(|i| nodes[group[i]].section));
     }
     Ok(result)
 }
 
-fn compression_utilities(
-    files: &[FileRef],
-    nodes: &mut [Node],
-    group: &[usize],
-    next: &mut u32,
-) -> Result<()> {
+fn compression_utilities(files: &[FileRef], nodes: &mut [Node], group: &[usize], next: &mut u32) -> Result<()> {
     if group.is_empty() {
         return Ok(());
     }
-    ensure!(
-        group.len() <= u32::MAX as usize,
-        "too many compression sections"
-    );
+    ensure!(group.len() <= u32::MAX as usize, "too many compression sections");
     let mut frequencies = FxHashMap::<u32, (usize, Option<u32>)>::default();
     let mut hashes = Vec::with_capacity(group.len());
     for &index in group {

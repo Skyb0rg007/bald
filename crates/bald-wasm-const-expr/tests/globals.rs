@@ -64,30 +64,15 @@ fn global_encodings_and_offsets_match_previous_scanner() {
 
 #[test]
 fn padded_reference_spans_remain_relative_to_the_initializer() {
-    let bytes = [
-        99, 99, 0xd2, 0x80, 0x80, 0x80, 0x80, 0, 0xfb, 8, 0x83, 0, 0x85, 0, 0x0b, 99,
-    ];
-    let mut reader = Reader {
-        bytes: &bytes,
-        pos: 2,
-    };
+    let bytes = [99, 99, 0xd2, 0x80, 0x80, 0x80, 0x80, 0, 0xfb, 8, 0x83, 0, 0x85, 0, 0x0b, 99];
+    let mut reader = Reader { bytes: &bytes, pos: 2 };
     let refs = global::read(&mut reader).unwrap();
     assert_eq!(reader.pos, 15);
     assert_eq!(
         refs,
         vec![
-            global::GlobalRef {
-                start: 1,
-                end: 6,
-                kind: 0,
-                index: 0
-            },
-            global::GlobalRef {
-                start: 8,
-                end: 10,
-                kind: 6,
-                index: 3
-            }
+            global::GlobalRef { start: 1, end: 6, kind: 0, index: 0 },
+            global::GlobalRef { start: 8, end: 10, kind: 6, index: 3 }
         ]
     );
 }
@@ -108,17 +93,8 @@ fn signed33_boundaries_and_legacy_global_reference_classification() {
     previous::compare(&bytes);
     assert_eq!(
         global::read(&mut Reader::new(&bytes)).unwrap(),
-        vec![global::GlobalRef {
-            start: 1,
-            end: 6,
-            kind: 6,
-            index: u32::MAX,
-        }]
+        vec![global::GlobalRef { start: 1, end: 6, kind: 6, index: u32::MAX }]
     );
     // Six bytes exceed the s33 encoding width even when the number fits.
-    assert!(
-        Reader::new(&[0x80, 0x80, 0x80, 0x80, 0x80, 0])
-            .i33()
-            .is_err()
-    );
+    assert!(Reader::new(&[0x80, 0x80, 0x80, 0x80, 0x80, 0]).i33().is_err());
 }

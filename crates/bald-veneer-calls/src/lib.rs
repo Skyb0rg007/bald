@@ -53,19 +53,11 @@ impl VeneerLayout<'_, '_> {
     /// Keep short veneers in ordinary images. Spans beyond 2 GiB reserve
     /// room for a literal delta, including the possible call-to-stub drift.
     pub fn wide_aarch64(&self, calls: &[Vec<Call>]) -> bool {
-        self.ppc64.is_none()
-            && calls
-                .iter()
-                .flatten()
-                .any(|c| c.target.abs_diff(c.site) >= 1 << 31)
+        self.ppc64.is_none() && calls.iter().flatten().any(|c| c.target.abs_diff(c.site) >= 1 << 31)
     }
 
     /// Anchor an insertion independently of provisional script offsets.
-    pub fn insertion_anchor(
-        &self,
-        output: OutputSectionId,
-        position: u64,
-    ) -> Option<(usize, usize, u64)> {
+    pub fn insertion_anchor(&self, output: OutputSectionId, position: u64) -> Option<(usize, usize, u64)> {
         self.placements
             .iter()
             .enumerate()
@@ -136,11 +128,7 @@ impl VeneerLayout<'_, '_> {
 #[must_use]
 pub fn group_bytes(position: u64, count: usize, stride: u64) -> u64 {
     let slots = count as u64 * stride;
-    if slots == 0 || position.is_multiple_of(4) {
-        slots
-    } else {
-        slots + 4
-    }
+    if slots == 0 || position.is_multiple_of(4) { slots } else { slots + 4 }
 }
 
 /// Whether another code section shares addresses with `section`, as the
@@ -166,21 +154,15 @@ impl<'view, 'link> SharedPlt<'view, 'link> {
     /// Dynamic call routing. PPC64 and PPC32 use their own call plans.
     pub fn of(resolution: &'view Resolution<'link>, layout: &'view Layout<'link>) -> Option<Self> {
         let dynamic = layout.dynamic.info.as_ref()?;
-        Some(Self {
-            resolution,
-            dynamic,
-            shared: layout.dynamic.shared,
-        })
+        Some(Self { resolution, dynamic, shared: layout.dynamic.shared })
     }
 
     /// The PLT destination for an import or a shared preemptible export.
     #[inline]
     pub fn entry(&self, outsecs: &[OutputSection], file: usize, global: usize) -> Option<u64> {
         let global = self.resolution.file_globals[file][global];
-        if !matches!(
-            self.resolution.globals[global.index()].def,
-            Definition::Dynamic { .. }
-        ) && !(self.shared && self.dynamic.metadata.preemptible.contains(&global))
+        if !matches!(self.resolution.globals[global.index()].def, Definition::Dynamic { .. })
+            && !(self.shared && self.dynamic.metadata.preemptible.contains(&global))
         {
             return None;
         }
@@ -196,26 +178,16 @@ pub struct WeakPlt<'view, 'link> {
 
 impl<'view, 'link> WeakPlt<'view, 'link> {
     pub fn of(resolution: &'view Resolution<'link>, layout: &'view Layout<'link>) -> Option<Self> {
-        if !(layout.target.arch.is_aarch64() || layout.target.arch.is_arm())
-            || layout.dynamic.shared
-        {
+        if !(layout.target.arch.is_aarch64() || layout.target.arch.is_arm()) || layout.dynamic.shared {
             return None;
         }
-        Some(Self {
-            resolution,
-            dynamic: layout.dynamic.info.as_ref()?,
-        })
+        Some(Self { resolution, dynamic: layout.dynamic.info.as_ref()? })
     }
 
     #[cold]
     fn entry(&self, outsecs: &[OutputSection], file: usize, symbol: usize) -> Option<u64> {
         let global = *self.resolution.file_globals.get(file)?.get(symbol)?;
-        if !self
-            .resolution
-            .globals
-            .get(global.index())?
-            .is_unbound_weak()
-        {
+        if !self.resolution.globals.get(global.index())?.is_unbound_weak() {
             return None;
         }
         self.dynamic.plt_addr(outsecs, global)
@@ -245,16 +217,10 @@ pub fn file_calls(
             let placements = &layout.placements[file_idx];
             let values = &layout.values[file_idx];
             for (shndx, placement) in placements.iter().enumerate() {
-                if placement.out_sec == DROPPED
-                    || placement.out_sec == MERGE_SEC
-                    || placement.out_sec == EH_FRAME_SEC
-                {
+                if placement.out_sec == DROPPED || placement.out_sec == MERGE_SEC || placement.out_sec == EH_FRAME_SEC {
                     continue;
                 }
-                let out_sec = placement
-                    .out_sec
-                    .output_section()
-                    .expect("non-output placements were filtered above");
+                let out_sec = placement.out_sec.output_section().expect("non-output placements were filtered above");
                 let osec = &layout.outsecs[out_sec];
                 if osec.flags & SHF_EXECINSTR == 0 {
                     continue;
@@ -267,9 +233,8 @@ pub fn file_calls(
                             continue;
                         };
                         let sym = SymbolId::from_u32(rela.sym()).index();
-                        let Some(value) = values
-                            .get(sym)
-                            .and_then(|value| value.get(layout.symbol_flags[file_idx][sym]))
+                        let Some(value) =
+                            values.get(sym).and_then(|value| value.get(layout.symbol_flags[file_idx][sym]))
                         else {
                             continue;
                         };
@@ -326,30 +291,20 @@ pub fn file_calls(
                         if !matches!(rela.rtype(), R_AARCH64_CALL26 | R_AARCH64_JUMP26) {
                             continue;
                         }
-                        let Some(target) =
-                            aarch64_target(layout, obj, file_idx, shndx, sym, rela.r_addend)
-                        else {
+                        let Some(target) = aarch64_target(layout, obj, file_idx, shndx, sym, rela.r_addend) else {
                             continue;
                         };
                         let origin = (u32::try_from(shndx).ok())
                             .zip(u32::try_from(rela.r_offset).ok())
                             .zip(u32::try_from(sym).ok().and_then(NonMaxU32::new))
                             .zip(i32::try_from(rela.r_addend).ok())
-                            .map_or(Origin::UNKNOWN, |(((shndx, at), sym), addend)| {
-                                Origin::Known {
-                                    shndx,
-                                    at,
-                                    sym,
-                                    addend,
-                                }
+                            .map_or(Origin::UNKNOWN, |(((shndx, at), sym), addend)| Origin::Known {
+                                shndx,
+                                at,
+                                sym,
+                                addend,
                             });
-                        calls(Call {
-                            index: 0,
-                            out_sec,
-                            site,
-                            target,
-                            origin,
-                        });
+                        calls(Call { index: 0, out_sec, site, target, origin });
                         continue;
                     };
                     // Data relocations cannot request an ARM thunk or need
@@ -357,9 +312,8 @@ pub fn file_calls(
                     if !is_thunk_reloc(rela.rtype()) {
                         continue;
                     }
-                    let Some(mut value) = values
-                        .get(sym)
-                        .and_then(|value| value.get(layout.symbol_flags[file_idx][sym]))
+                    let Some(mut value) =
+                        values.get(sym).and_then(|value| value.get(layout.symbol_flags[file_idx][sym]))
                     else {
                         continue;
                     };
@@ -378,33 +332,23 @@ pub fn file_calls(
                     }
                     // ARM keeps its pipeline bias for a PLT entry too.
                     let plt = layout.shared_plt.zip(sym.checked_sub(obj.first_global));
-                    let plt = plt
-                        .and_then(|(plt, at)| plt.entry(layout.outsecs, file_idx, at))
-                        .or_else(|| {
-                            (value == 0)
-                                .then(|| {
-                                    layout
-                                        .weak_plt
-                                        .zip(sym.checked_sub(obj.first_global))
-                                        .and_then(|(plt, at)| {
-                                            plt.entry(layout.outsecs, file_idx, at)
-                                        })
-                                })
-                                .flatten()
-                        });
+                    let plt = plt.and_then(|(plt, at)| plt.entry(layout.outsecs, file_idx, at)).or_else(|| {
+                        (value == 0)
+                            .then(|| {
+                                layout
+                                    .weak_plt
+                                    .zip(sym.checked_sub(obj.first_global))
+                                    .and_then(|(plt, at)| plt.entry(layout.outsecs, file_idx, at))
+                            })
+                            .flatten()
+                    });
                     if let Some(entry) = plt {
                         value = entry;
                     }
                     let place = plt
                         .is_none()
                         .then(|| {
-                            bald_arm_symbol_state::place_policy(
-                                files,
-                                layout.resolution,
-                                layout.lld,
-                                file_idx,
-                                sym,
-                            )
+                            bald_arm_symbol_state::place_policy(files, layout.resolution, layout.lld, file_idx, sym)
                         })
                         .flatten()
                         .map(|caller| {
@@ -417,35 +361,24 @@ pub fn file_calls(
                                     place_state::<false>(bytes, at, rela.rtype())
                                 }
                         });
-                    let place =
-                        if layout.lld && arm.no_blx && rela.rtype() == bald_elf_arm::R_ARM_THM_CALL
-                        {
-                            None
-                        } else {
-                            place
-                        };
+                    let place = if layout.lld && arm.no_blx && rela.rtype() == bald_elf_arm::R_ARM_THM_CALL {
+                        None
+                    } else {
+                        place
+                    };
                     let undef_weak = value == 0
                         && sym >= obj.first_global
                         && layout.resolution.is_some_and(|resolution| {
                             let global = resolution.file_globals[file_idx][sym - obj.first_global];
                             resolution.globals[global.index()].is_unbound_weak()
                         });
-                    let Some(target) =
-                        thunk_target(arm, rela.rtype(), value, rela.r_addend, place, undef_weak)
-                    else {
+                    let Some(target) = thunk_target(arm, rela.rtype(), value, rela.r_addend, place, undef_weak) else {
                         continue;
                     };
                     // Direct untyped branches retain the caller's state. A range
                     // thunk in LLD uses the symbol VA's state instead.
-                    let target = if layout.lld && place.is_some() {
-                        (target & !1) | (value & 1)
-                    } else {
-                        target
-                    };
-                    let wide = matches!(
-                        rela.rtype(),
-                        R_ARM_CALL | R_ARM_JUMP24 | R_ARM_PC24 | R_ARM_PLT32
-                    );
+                    let target = if layout.lld && place.is_some() { (target & !1) | (value & 1) } else { target };
+                    let wide = matches!(rela.rtype(), R_ARM_CALL | R_ARM_JUMP24 | R_ARM_PC24 | R_ARM_PLT32);
                     calls(Call {
                         index: 0,
                         out_sec,
@@ -480,17 +413,12 @@ pub fn aarch64_target(
 ) -> Option<u64> {
     if let Some(shared_plt) = layout.shared_plt
         && sym >= obj.first_global
-        && layout.values[file_idx]
-            .get(sym)?
-            .get(layout.symbol_flags[file_idx][sym])
-            .is_some()
+        && layout.values[file_idx].get(sym)?.get(layout.symbol_flags[file_idx][sym]).is_some()
         && let Some(entry) = shared_plt.entry(layout.outsecs, file_idx, sym - obj.first_global)
     {
         return Some(entry.wrapping_add_signed(addend) & !3);
     }
-    let value = layout.values[file_idx]
-        .get(sym)?
-        .get(layout.symbol_flags[file_idx][sym])?;
+    let value = layout.values[file_idx].get(sym)?.get(layout.symbol_flags[file_idx][sym])?;
     if value == 0
         && sym >= obj.first_global
         && obj.sections.get(section)?.sh_flags & SHF_EXECINSTR != 0

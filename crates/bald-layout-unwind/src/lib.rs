@@ -26,9 +26,7 @@ pub fn attach_eh_frame(
         && eh.generated.is_none()
         && resolution
             .lookup(b"__GNU_EH_FRAME_HDR")
-            .is_some_and(|global| {
-                matches!(global.def, bald_resolve_types::Definition::LinkerDefined)
-            });
+            .is_some_and(|global| matches!(global.def, bald_resolve_types::Definition::LinkerDefined));
     if eh.size == 0 && !empty_header {
         return (None, None);
     }

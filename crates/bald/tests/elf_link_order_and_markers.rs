@@ -68,11 +68,7 @@ fn icf_drops_the_link_order_metadata_of_folded_functions() {
                     "link folded functions with metadata",
                 );
                 assert_eq!(run(&output).status.code(), Some(7));
-                assert_eq!(
-                    section_size(&output, "__patchable_function_entries"),
-                    Some(8),
-                    "{flavor}"
-                );
+                assert_eq!(section_size(&output, "__patchable_function_entries"), Some(8), "{flavor}");
                 assert_eq!(section_size(&output, ".stack_sizes"), Some(9), "{flavor}");
             }
         }
@@ -206,11 +202,7 @@ fn lld_wrap_redirects_references_to_a_files_own_definition() {
                 off => off.into(),
             };
             let mut command = Command::new(bald(&t, flavor));
-            command
-                .env("BALD_CACHE", cache)
-                .args(["--wrap=foo", "-o"])
-                .arg(&output)
-                .args(&t.objects);
+            command.env("BALD_CACHE", cache).args(["--wrap=foo", "-o"]).arg(&output).args(&t.objects);
             if gc {
                 command.arg("--gc-sections");
             }
@@ -238,21 +230,8 @@ fn icf_on_arm_drops_the_unwind_entries_of_folded_functions() {
     .unwrap();
     let object = t.path("m.o");
     let target = "--target=armv7a-linux-gnueabi";
-    let flags = [
-        "-ffreestanding",
-        "-nostdlib",
-        "-O2",
-        "-ffunction-sections",
-        "-c",
-    ];
-    let built = clang(
-        &[
-            &[target][..],
-            &flags,
-            &[source.to_str().unwrap(), "-o", object.to_str().unwrap()],
-        ]
-        .concat(),
-    );
+    let flags = ["-ffreestanding", "-nostdlib", "-O2", "-ffunction-sections", "-c"];
+    let built = clang(&[&[target][..], &flags, &[source.to_str().unwrap(), "-o", object.to_str().unwrap()]].concat());
     if !built.is_ok_and(|output| output.status.success()) {
         eprintln!("skipping: clang cannot target armv7a");
         return;
@@ -288,11 +267,7 @@ fn meta_records(t: &TestDir, flavor: &str, args: &[&str], objects: &[&Path]) -> 
         .args(objects)
         .output()
         .unwrap();
-    assert!(
-        result.status.success(),
-        "{flavor} {args:?}: {}",
-        String::from_utf8_lossy(&result.stderr)
-    );
+    assert!(result.status.success(), "{flavor} {args:?}: {}", String::from_utf8_lossy(&result.stderr));
     run(&output).status.code()
 }
 
@@ -317,22 +292,14 @@ fn discarding_a_section_drops_its_link_order_metadata() {
         ));
     }
     let object = t.obj("lo.s", &source, &[]);
-    std::fs::write(
-        t.path("dd.ld"),
-        "SECTIONS { /DISCARD/ : { *(.text.drop1) } } INSERT AFTER .text;",
-    )
-    .unwrap();
+    std::fs::write(t.path("dd.ld"), "SECTIONS { /DISCARD/ : { *(.text.drop1) } } INSERT AFTER .text;").unwrap();
     let script = t.path("dd.ld");
     for flavor in ["ld", "ld.lld"] {
         for gc in [&[][..], &["--gc-sections", "-z", "nostart-stop-gc"]] {
             let mut args = vec!["-T", script.to_str().unwrap()];
             args.extend_from_slice(gc);
             // GNU ld and ld.lld drop drop1's record with drop1.
-            assert_eq!(
-                meta_records(&t, flavor, &args, &[&object]),
-                Some(1),
-                "{flavor} {gc:?}"
-            );
+            assert_eq!(meta_records(&t, flavor, &args, &[&object]), Some(1), "{flavor} {gc:?}");
         }
     }
 }
@@ -377,19 +344,7 @@ fn link_order_metadata_of_a_losing_comdat_copy_goes_with_it() {
             .args(&objects[1..])
             .output()
             .unwrap();
-        assert!(
-            result.status.success(),
-            "{}",
-            String::from_utf8_lossy(&result.stderr)
-        );
-        assert_eq!(
-            meta_records(
-                &t,
-                "ld",
-                &["-z", "notext"],
-                &[main.as_path(), partial.as_path()]
-            ),
-            Some(3)
-        );
+        assert!(result.status.success(), "{}", String::from_utf8_lossy(&result.stderr));
+        assert_eq!(meta_records(&t, "ld", &["-z", "notext"], &[main.as_path(), partial.as_path()]), Some(3));
     }
 }

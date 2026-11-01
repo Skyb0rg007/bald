@@ -34,10 +34,7 @@ fn loader(t: &TestDir, definitions: &str) -> PathBuf {
     .unwrap();
     let exe = t.path("loader");
     output_ok(
-        Command::new("cc")
-            .arg(&source)
-            .args(["-Wl,--export-dynamic", "-ldl", "-o"])
-            .arg(&exe),
+        Command::new("cc").arg(&source).args(["-Wl,--export-dynamic", "-ldl", "-o"]).arg(&exe),
         "compile interposer and loader",
     );
     exe
@@ -45,10 +42,7 @@ fn loader(t: &TestDir, definitions: &str) -> PathBuf {
 
 fn check_runtime(loader: &Path, library: &Path, name: &str, expected: i32) {
     output_ok(
-        Command::new(loader)
-            .arg(library)
-            .arg(name)
-            .arg(expected.to_string()),
+        Command::new(loader).arg(library).arg(name).arg(expected.to_string()),
         &format!("{name} should return {expected}"),
     );
 }
@@ -71,10 +65,7 @@ fn protected_common_references_bind_locally() {
     if !host() {
         return;
     }
-    for reference in [
-        "mov target(%rip), %eax",
-        "mov target@GOTPCREL(%rip), %rax\n mov (%rax), %eax",
-    ] {
+    for reference in ["mov target(%rip), %eax", "mov target@GOTPCREL(%rip), %rax\n mov (%rax), %eax"] {
         let mut t = TestDir::new();
         t.compile(
             "common.s",
@@ -88,12 +79,7 @@ fn protected_common_references_bind_locally() {
         let loader = loader(&t, "int target = 99;");
         for threads in ["--threads=1", "--threads=8"] {
             let library = t.path("common.so");
-            cold_link(
-                &t,
-                &bald_executable(),
-                &library,
-                &["--gc-sections", threads],
-            );
+            cold_link(&t, &bald_executable(), &library, &["--gc-sections", threads]);
             check_runtime(&loader, &library, "get", 0);
             let relocations = readelf_stdout(&["-rW"], &library);
             assert!(!relocations.contains("target"), "{relocations}");
@@ -107,27 +93,13 @@ fn protected_common_cross_references_bind_locally() {
         eprintln!("skipping: clang required for cross assembly");
         return;
     }
-    let targets = output_ok(
-        Command::new("clang").arg("--print-targets"),
-        "list clang targets",
-    );
+    let targets = output_ok(Command::new("clang").arg("--print-targets"), "list clang targets");
     let targets = String::from_utf8_lossy(&targets.stdout);
     for (target, backend, body) in [
-        (
-            "aarch64-linux-gnu",
-            "aarch64",
-            "adrp x0,target\n ldr w0,[x0,:lo12:target]\n ret",
-        ),
-        (
-            "riscv64-linux-gnu",
-            "riscv64",
-            ".option norelax\n lla a0,target\n lw a0,0(a0)\n ret",
-        ),
+        ("aarch64-linux-gnu", "aarch64", "adrp x0,target\n ldr w0,[x0,:lo12:target]\n ret"),
+        ("riscv64-linux-gnu", "riscv64", ".option norelax\n lla a0,target\n lw a0,0(a0)\n ret"),
     ] {
-        if !targets
-            .lines()
-            .any(|line| line.split_whitespace().next() == Some(backend))
-        {
+        if !targets.lines().any(|line| line.split_whitespace().next() == Some(backend)) {
             eprintln!("skipping: clang has no {backend} target");
             continue;
         }
@@ -140,12 +112,7 @@ fn protected_common_cross_references_bind_locally() {
         .unwrap();
         let object = t.path("cross.o");
         output_ok(
-            Command::new("clang")
-                .arg(format!("--target={target}"))
-                .arg("-c")
-                .arg(&source)
-                .arg("-o")
-                .arg(&object),
+            Command::new("clang").arg(format!("--target={target}")).arg("-c").arg(&source).arg("-o").arg(&object),
             &format!("assemble {target}"),
         );
         t.objects.push(object);
@@ -163,11 +130,7 @@ fn defsym_aliases_inherit_gnu_visibility() {
     }
     for visibility in ["default", "protected", "hidden", "internal"] {
         let mut t = TestDir::new();
-        let directive = if visibility == "default" {
-            String::new()
-        } else {
-            format!(".{visibility} target\n")
-        };
+        let directive = if visibility == "default" { String::new() } else { format!(".{visibility} target\n") };
         t.compile(
             "alias.s",
             &format!(
@@ -191,12 +154,7 @@ fn defsym_aliases_inherit_gnu_visibility() {
                     &t,
                     &linker,
                     &library,
-                    &[
-                        "--gc-sections",
-                        threads,
-                        "--defsym=alias=middle",
-                        "--defsym=middle=target",
-                    ],
+                    &["--gc-sections", threads, "--defsym=alias=middle", "--defsym=middle=target"],
                 );
                 let local = gnu && visibility != "default";
                 check_runtime(&loader, &library, "get", if local { 7 } else { 99 });
@@ -206,11 +164,7 @@ fn defsym_aliases_inherit_gnu_visibility() {
                     assert!(alias.is_none(), "private alias exported:\n{dynsyms}");
                 } else {
                     let alias = alias.unwrap_or_else(|| panic!("missing alias:\n{dynsyms}"));
-                    assert_eq!(
-                        alias.contains("PROTECTED"),
-                        gnu && visibility == "protected",
-                        "{alias}"
-                    );
+                    assert_eq!(alias.contains("PROTECTED"), gnu && visibility == "protected", "{alias}");
                 }
             }
         }
@@ -231,10 +185,7 @@ fn strong_defsym_aliases_of_weak_functions_bind_symbolically() {
          .section .note.GNU-stack,\"\",@progbits\n",
         &[],
     );
-    let loader = loader(
-        &t,
-        "int alias(void) { return 99; } int target(void) { return 93; }",
-    );
+    let loader = loader(&t, "int alias(void) { return 99; } int target(void) { return 93; }");
     for (binding, alias_value, target_value) in [
         ("-Bno-symbolic", 99, 93),
         ("-Bsymbolic-non-weak", 7, 93),
@@ -243,12 +194,7 @@ fn strong_defsym_aliases_of_weak_functions_bind_symbolically() {
     ] {
         for threads in ["--threads=1", "--threads=8"] {
             let library = t.path("weak.so");
-            cold_link(
-                &t,
-                &bald_executable(),
-                &library,
-                &[binding, threads, "--defsym=alias=target"],
-            );
+            cold_link(&t, &bald_executable(), &library, &[binding, threads, "--defsym=alias=target"]);
             check_runtime(&loader, &library, "get", alias_value);
             check_runtime(&loader, &library, "get_weak", target_value);
         }

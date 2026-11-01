@@ -73,40 +73,22 @@ impl<'a> WindowProofs<'a> {
 
     /// Raw table equality and protected-byte equality prove the original hash.
     /// This never substitutes a mutable hash later refreshed in the patch blob.
-    pub fn probe(
-        &self,
-        section: usize,
-        arch: Arch,
-        flags: u64,
-        body: &[u8],
-        records: &[u8],
-    ) -> Option<ReusedWindows> {
+    pub fn probe(&self, section: usize, arch: Arch, flags: u64, body: &[u8], records: &[u8]) -> Option<ReusedWindows> {
         if arch != Arch::X86_64 {
             return None;
         }
         let key = u32::try_from(section).ok()?;
         let entries = self.entries.as_chunks::<ENTRY>().0;
-        let index = entries
-            .binary_search_by_key(&key, |bytes| u32_at(bytes, 0).unwrap_or(u32::MAX))
-            .ok()?;
+        let index = entries.binary_search_by_key(&key, |bytes| u32_at(bytes, 0).unwrap_or(u32::MAX)).ok()?;
         let bytes = &entries[index];
         let descriptor = Descriptor::read(bytes)?;
-        if flags != descriptor.flags
-            || body.len() != descriptor.len
-            || records.len() != descriptor.table_len
-        {
+        if flags != descriptor.flags || body.len() != descriptor.len || records.len() != descriptor.table_len {
             return None;
         }
         // Refuse a changed tail before hashing the table or scanning the prefix.
         let last = descriptor.first + (descriptor.count - 1) * descriptor.stride;
-        let tail = if descriptor.width == 4 {
-            word::<4>(body, last)
-        } else {
-            word::<8>(body, last)
-        };
-        if tail? != descriptor.value
-            || twox_hash::XxHash3_128::oneshot(records) != descriptor.table_hash
-        {
+        let tail = if descriptor.width == 4 { word::<4>(body, last) } else { word::<8>(body, last) };
+        if tail? != descriptor.value || twox_hash::XxHash3_128::oneshot(records) != descriptor.table_hash {
             return None;
         }
         let same = if descriptor.width == 4 {
@@ -153,11 +135,7 @@ impl Descriptor {
         let stride = u32_at(bytes, 12)? as usize;
         let tagged_count = u32_at(bytes, 16)?;
         let count = (tagged_count & !(SIZE_FLAG | WIDTH4_FLAG)) as usize;
-        let width = if tagged_count & WIDTH4_FLAG == 0 {
-            8
-        } else {
-            4
-        };
+        let width = if tagged_count & WIDTH4_FLAG == 0 { 8 } else { 4 };
         let value = u64_at(bytes, 24)?;
         let table_len = u32_at(bytes, 20)? as usize;
         let flags = u64_at(bytes, 56)?;
@@ -167,10 +145,7 @@ impl Descriptor {
             || !table_len.is_multiple_of(24)
             || count > table_len / 24
             || flags & (SHF_ALLOC | SHF_EXECINSTR | SHF_COMPRESSED | SHF_MERGE) != SHF_ALLOC
-            || first
-                .checked_add(stride.checked_mul(count.checked_sub(1)?)?)?
-                .checked_add(width)?
-                > len
+            || first.checked_add(stride.checked_mul(count.checked_sub(1)?)?)?.checked_add(width)? > len
         {
             return None;
         }
@@ -201,9 +176,8 @@ fn word<const WIDTH: usize>(body: &[u8], at: usize) -> Option<u64> {
 
 #[inline]
 fn prefix_matches<const WIDTH: usize>(descriptor: &Descriptor, body: &[u8]) -> bool {
-    (0..descriptor.count - 1).all(|i| {
-        word::<WIDTH>(body, descriptor.first + i * descriptor.stride) == Some(descriptor.value)
-    })
+    (0..descriptor.count - 1)
+        .all(|i| word::<WIDTH>(body, descriptor.first + i * descriptor.stride) == Some(descriptor.value))
 }
 
 /// Finish a bounded sequence of descriptors; empty proof sets have no suffix.

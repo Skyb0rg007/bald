@@ -47,15 +47,7 @@ fn glibc_c_programs_run_static_dynamic_and_pie() {
     // Scrt1.o's literal pool holds R_SH_DIR32 words in .text, so SH-4
     // defaults to -z notext, as GNU ld links it; an explicit -z text still
     // refuses them.
-    let error = t.fails(&[
-        "-O2",
-        "-fPIE",
-        "-pie",
-        "-Wl,-z,text",
-        "-o",
-        "refused",
-        "hello.c",
-    ]);
+    let error = t.fails(&["-O2", "-fPIE", "-pie", "-Wl,-z,text", "-o", "refused", "hello.c"]);
     assert!(
         error.contains("Scrt1.o:(.text+")
             && error.contains("relocation R_SH_DIR32 cannot be used against symbol `main'"),
@@ -73,11 +65,7 @@ fn glibc_c_programs_run_static_dynamic_and_pie() {
     assert!(header.contains("DYN (Position-Independent"), "{header}");
     // GNU ld's shlelf_linux image base and 64 KiB segment alignment.
     let fixed = t.readelf(&["-l"], "dynamic");
-    assert!(
-        fixed.contains("LOAD           0x000000 0x00400000 0x00400000")
-            && fixed.contains("0x10000"),
-        "{fixed}"
-    );
+    assert!(fixed.contains("LOAD           0x000000 0x00400000 0x00400000") && fixed.contains("0x10000"), "{fixed}");
     // e_flags merge as GNU ld does: static glibc's objects are a mix of
     // sh1, sh2, sh2e and the sh2a-or-sh* variants.
     t.gnu(&["-O2", "-static", "-o", "static-gnu", "hello.c"]);
@@ -93,31 +81,10 @@ fn shared_libraries_copy_relocations_and_unwinding() {
     t.write("main.c", &main_c());
     std::fs::create_dir_all(t.path("bald")).unwrap();
     std::fs::create_dir_all(t.path("gnu")).unwrap();
-    t.cc(&[
-        "-O2",
-        "-fPIC",
-        "-fexceptions",
-        "-shared",
-        "-pthread",
-        "-o",
-        "bald/libsh.so",
-        "lib.c",
-    ]);
-    t.gnu(&[
-        "-O2",
-        "-fPIC",
-        "-fexceptions",
-        "-shared",
-        "-pthread",
-        "-o",
-        "gnu/libsh.so",
-        "lib.c",
-    ]);
+    t.cc(&["-O2", "-fPIC", "-fexceptions", "-shared", "-pthread", "-o", "bald/libsh.so", "lib.c"]);
+    t.gnu(&["-O2", "-fPIC", "-fexceptions", "-shared", "-pthread", "-o", "gnu/libsh.so", "lib.c"]);
     // The same dynamic relocations, against the same symbols, as GNU ld.
-    assert_eq!(
-        t.dynamic_relocations("bald/libsh.so", "R_SH_"),
-        t.dynamic_relocations("gnu/libsh.so", "R_SH_")
-    );
+    assert_eq!(t.dynamic_relocations("bald/libsh.so", "R_SH_"), t.dynamic_relocations("gnu/libsh.so", "R_SH_"));
     let want = "ok 7 100 8\n";
     // Cover copy relocations, canonical PLT entries, and eager/lazy binding.
     for &(exe, flags) in bald_test_support_base::cross::DSO_MODES {
@@ -140,10 +107,7 @@ fn shared_libraries_copy_relocations_and_unwinding() {
     let dynamic = t.readelf(&["-d"], "pie");
     assert!(dynamic.contains("TEXTREL"), "Scrt1.o's pool: {dynamic}");
     let relocations = t.readelf(&["-r"], "pie");
-    assert!(
-        relocations.contains("R_SH_DIR32") && relocations.contains("__libc_start_main"),
-        "{relocations}"
-    );
+    assert!(relocations.contains("R_SH_DIR32") && relocations.contains("__libc_start_main"), "{relocations}");
 }
 
 #[test]
@@ -152,12 +116,7 @@ fn every_tls_model_matches_gnu_ld() {
         return;
     };
     t.write("tls.c", TLS);
-    for model in [
-        "global-dynamic",
-        "local-dynamic",
-        "initial-exec",
-        "local-exec",
-    ] {
+    for model in ["global-dynamic", "local-dynamic", "initial-exec", "local-exec"] {
         for (kind, flags) in [
             ("exe", &["-no-pie"][..]),
             ("pie", &["-fPIE", "-pie"][..]),
@@ -170,11 +129,8 @@ fn every_tls_model_matches_gnu_ld() {
     // An executable keeps general-dynamic accesses (mold relaxes nothing on
     // SH-4; GNU ld rewrites the code), and the loader fills in the
     // executable's own module id: symbol-less DTPMOD32s and nothing else.
-    let tls: Vec<String> = t
-        .dynamic_relocations("global-dynamic-pic", "R_SH_")
-        .into_iter()
-        .filter(|r| r.contains("TLS"))
-        .collect();
+    let tls: Vec<String> =
+        t.dynamic_relocations("global-dynamic-pic", "R_SH_").into_iter().filter(|r| r.contains("TLS")).collect();
     assert!(!tls.is_empty());
     assert!(tls.iter().all(|r| r == "R_SH_TLS_DTPMOD32 "), "{tls:?}");
 }
@@ -216,15 +172,7 @@ fn gc_sections_icf_and_emit_relocs() {
         return;
     };
     t.write("gc.c", include_str!("fixtures/glibc/gc_icf.c"));
-    t.cc(&[
-        "-O2",
-        "-ffunction-sections",
-        "-static",
-        "-o",
-        "gc",
-        "gc.c",
-        "-Wl,--gc-sections,--icf=all,--emit-relocs",
-    ]);
+    t.cc(&["-O2", "-ffunction-sections", "-static", "-o", "gc", "gc.c", "-Wl,--gc-sections,--icf=all,--emit-relocs"]);
     t.expect("gc", "6 43\n");
     let addr = |name: &str| t.symbol("gc", name);
     assert_eq!(addr("unused"), None, "--gc-sections kept it");
@@ -237,10 +185,7 @@ fn gc_sections_icf_and_emit_relocs() {
         .filter(|line| line.contains("R_SH_"))
         .collect();
     assert!(!text.is_empty(), "{relocations}");
-    assert!(
-        text.iter()
-            .all(|line| line.split_whitespace().last() == Some("0"))
-    );
+    assert!(text.iter().all(|line| line.split_whitespace().last() == Some("0")));
 }
 
 #[test]
@@ -271,10 +216,7 @@ fn unsupported_forms_are_refused_by_name() {
     let err = String::from_utf8_lossy(&out.stderr);
     assert!(err.contains("R_SH_IND12W is not supported"), "{err}");
     // `-mrelax`'s markers are named too, as readelf names them.
-    asm(
-        "code",
-        "\t.text\n\t.globl _start\n_start:\n\t.reloc ., R_SH_CODE, 0\n\trts\n\tnop\n",
-    );
+    asm("code", "\t.text\n\t.globl _start\n_start:\n\t.reloc ., R_SH_CODE, 0\n\trts\n\tnop\n");
     let out = t.bald(&["-m", "shlelf_linux", "code.o", "-o", "code"]);
     let err = String::from_utf8_lossy(&out.stderr);
     assert!(err.contains("R_SH_CODE is not supported"), "{err}");
@@ -316,20 +258,9 @@ fn pc_relative_references_to_absolute_symbols_are_refused_in_pic_output() {
     }
     source("got", ".long abs1@GOT");
     t.bald_ok(&["-pie", "-e", "f", "got.o", "-o", "got"]);
-    t.write(
-        "defsym.s",
-        "\t.text\n\t.globl f\nf:\n\trts\n\tnop\n\t.align 2\n\t.long dabs - .\n",
-    );
+    t.write("defsym.s", "\t.text\n\t.globl f\nf:\n\trts\n\tnop\n\t.align 2\n\t.long dabs - .\n");
     t.tool("as", &["defsym.s", "-o", "defsym.o"]);
-    t.bald_ok(&[
-        "-pie",
-        "-e",
-        "f",
-        "--defsym=dabs=0x5000",
-        "defsym.o",
-        "-o",
-        "defsym",
-    ]);
+    t.bald_ok(&["-pie", "-e", "f", "--defsym=dabs=0x5000", "defsym.o", "-o", "defsym"]);
 }
 
 /// In a shared library a PC-relative word or an offset from the GOT cannot
@@ -343,26 +274,13 @@ fn pc_relative_references_to_preemptible_symbols_are_refused_in_shared_libraries
         return;
     };
     let assemble = |src: &Path| bald_test_support_elf::cross_cases::assemble(&t, src);
-    let target = Target {
-        header: "",
-        ret: "rts\nnop",
-        call: ".align 2\n.long fn@PLT",
-        assemble: &assemble,
-    };
+    let target = Target { header: "", ret: "rts\nnop", call: ".align 2\n.long fn@PLT", assemble: &assemble };
     check_preemptible_references(
         t.dir.path(),
         &target,
         &[
-            Reference {
-                name: "rel32",
-                body: ".align 2\n.long SYM - .",
-                rtype: "R_SH_REL32",
-            },
-            Reference {
-                name: "gotoff",
-                body: ".align 2\n.long SYM@GOTOFF",
-                rtype: "R_SH_GOTOFF",
-            },
+            Reference { name: "rel32", body: ".align 2\n.long SYM - .", rtype: "R_SH_REL32" },
+            Reference { name: "gotoff", body: ".align 2\n.long SYM@GOTOFF", rtype: "R_SH_GOTOFF" },
         ],
     );
 }

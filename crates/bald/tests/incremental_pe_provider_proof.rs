@@ -14,14 +14,8 @@ fn derived_store(dir: &Path) -> PathBuf {
             let path = entry.unwrap().path();
             if path.is_dir() {
                 pending.push(path);
-            } else if path
-                .file_name()
-                .unwrap()
-                .to_string_lossy()
-                .ends_with(".pe-reuse")
-                && !path
-                    .components()
-                    .any(|part| part.as_os_str().to_string_lossy().starts_with("fresh-"))
+            } else if path.file_name().unwrap().to_string_lossy().ends_with(".pe-reuse")
+                && !path.components().any(|part| part.as_os_str().to_string_lossy().starts_with("fresh-"))
             {
                 found.push(path);
             }
@@ -45,10 +39,7 @@ fn corrupt_unneeded_owner(path: &Path) {
             let offset = word(&entry[16..24]);
             let size = word(&entry[24..32]);
             let row = Owner::decode(&bytes[offset..offset + size])?;
-            row.bindings
-                .iter()
-                .any(|b| b.key == name_key(b"values") && b.kind == 3 && b.value == 32)
-                .then_some(offset)
+            row.bindings.iter().any(|b| b.key == name_key(b"values") && b.kind == 3 && b.value == 32).then_some(offset)
         })
         .collect();
     assert_eq!(owners.len(), 1);
@@ -63,11 +54,7 @@ fn unchanged_definer_uses_its_name_proof_and_changed_owner_requires_its_complete
         return;
     }
     let t = P::new();
-    std::fs::write(
-        t.path("provider.def"),
-        "LIBRARY provider.dll\nEXPORTS\nvalues DATA\n",
-    )
-    .unwrap();
+    std::fs::write(t.path("provider.def"), "LIBRARY provider.dll\nEXPORTS\nvalues DATA\n").unwrap();
     run(Command::new("llvm-dlltool")
         .args(["-m", "i386:x86-64", "-d"])
         .arg(t.path("provider.def"))
@@ -83,11 +70,7 @@ fn unchanged_definer_uses_its_name_proof_and_changed_owner_requires_its_complete
     };
     compile("consumer",".text\n.globl entry,_pei386_runtime_relocator\nentry:\n_pei386_runtime_relocator: ret\n.data\n.globl pointer\npointer: .quad values+12\n".into());
     let link = |fresh: bool, generation: usize| {
-        let prefix = if fresh {
-            format!("fresh-{generation}")
-        } else {
-            "warm".into()
-        };
+        let prefix = if fresh { format!("fresh-{generation}") } else { "warm".into() };
         let mut command = Command::new(bald_executable());
         command
             .args([
@@ -103,21 +86,14 @@ fn unchanged_definer_uses_its_name_proof_and_changed_owner_requires_its_complete
                 "/safeseh:no",
                 "/machine:x64",
             ])
-            .arg(format!(
-                "/out:{}",
-                t.path(&format!("{prefix}.exe")).display()
-            ))
+            .arg(format!("/out:{}", t.path(&format!("{prefix}.exe")).display()))
             .arg(t.path("consumer.obj"))
             .arg(t.path("one.obj"))
             .arg(t.path("two.obj"))
             .arg(t.path("provider.lib"))
             .env("BALD_CACHE", t.path(&format!("{prefix}.cache")));
         let output = command.output().unwrap();
-        assert!(
-            output.status.success(),
-            "{}",
-            String::from_utf8_lossy(&output.stderr)
-        );
+        assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
         let log = String::from_utf8(output.stderr).unwrap();
         let bytes = std::fs::read(t.path(&format!("{prefix}.cache.pe-incr"))).unwrap();
         let state = State::decode(&bytes).unwrap();
@@ -128,16 +104,10 @@ fn unchanged_definer_uses_its_name_proof_and_changed_owner_requires_its_complete
         let Some(Resolved::Defined { rva, .. }) = state.resolve(b"pointer") else {
             panic!("consumer missing");
         };
-        assert_eq!(
-            read_at_rva(&t.path(&format!("{prefix}.exe")), rva, 8),
-            expected.to_le_bytes()
-        );
+        assert_eq!(read_at_rva(&t.path(&format!("{prefix}.exe")), rva, 8), expected.to_le_bytes());
         log
     };
-    for (generation, (one, two)) in [(64, 32), (128, 32), (128, 256), (512, 256)]
-        .into_iter()
-        .enumerate()
-    {
+    for (generation, (one, two)) in [(64, 32), (128, 32), (128, 256), (512, 256)].into_iter().enumerate() {
         for (name, size) in [("one", one), ("two", two)] {
             compile(name, format!(".comm values,{size},2\n"));
         }
@@ -146,16 +116,10 @@ fn unchanged_definer_uses_its_name_proof_and_changed_owner_requires_its_complete
         }
         let log = link(false, generation);
         if matches!(generation, 1 | 3) {
-            assert!(
-                log.contains("patch-link:"),
-                "generation={generation}: {log}"
-            );
+            assert!(log.contains("patch-link:"), "generation={generation}: {log}");
         }
         if generation == 2 {
-            assert!(
-                !log.contains("patch-link:"),
-                "changed owner bypassed missing proof: {log}"
-            );
+            assert!(!log.contains("patch-link:"), "changed owner bypassed missing proof: {log}");
         }
         link(true, generation);
         let before = std::fs::read(t.path("warm.exe")).unwrap();

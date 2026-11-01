@@ -21,27 +21,14 @@ fn stack_align(image: &Path) -> String {
 /// Link `object` into `t`/`name` with `program` and `args`.
 fn link(t: &TestDir, program: &Path, args: &[&str], object: &Path, name: &str) -> PathBuf {
     let image = t.path(name);
-    let out = Command::new(program)
-        .env("BALD_CACHE", "off")
-        .args(args)
-        .arg(object)
-        .arg("-o")
-        .arg(&image)
-        .output()
-        .unwrap();
-    assert!(
-        out.status.success(),
-        "{program:?} {args:?}: {}",
-        String::from_utf8_lossy(&out.stderr)
-    );
+    let out =
+        Command::new(program).env("BALD_CACHE", "off").args(args).arg(object).arg("-o").arg(&image).output().unwrap();
+    assert!(out.status.success(), "{program:?} {args:?}: {}", String::from_utf8_lossy(&out.stderr));
     image
 }
 
 fn has(program: &str) -> bool {
-    Command::new(program)
-        .arg("--version")
-        .output()
-        .is_ok_and(|out| out.status.success())
+    Command::new(program).arg("--version").output().is_ok_and(|out| out.status.success())
 }
 
 /// GNU ld gives PT_GNU_STACK BFD's `elf_backend_stack_align`, 16 on every
@@ -64,16 +51,8 @@ fn gnu_stack_alignment_follows_each_personality() {
     let targets: [(&str, &str, Option<&str>); 4] = [
         ("x86_64-linux-gnu", "elf_x86_64", gnu),
         ("i386-linux-gnu", "elf_i386", gnu),
-        (
-            "aarch64-linux-gnu",
-            "aarch64linux",
-            Some("aarch64-linux-gnu-ld"),
-        ),
-        (
-            "riscv64-linux-gnu",
-            "elf64lriscv",
-            Some("riscv64-linux-gnu-ld"),
-        ),
+        ("aarch64-linux-gnu", "aarch64linux", Some("aarch64-linux-gnu-ld")),
+        ("riscv64-linux-gnu", "elf64lriscv", Some("riscv64-linux-gnu-ld")),
     ];
     for (target, emulation, gnu) in targets {
         let object = clang_object(
@@ -82,10 +61,7 @@ fn gnu_stack_alignment_follows_each_personality() {
             &["-target", target],
         );
         for kind in [&[][..], &["-pie"][..], &["-shared"][..]] {
-            let args: Vec<&str> = ["-m", emulation]
-                .into_iter()
-                .chain(kind.iter().copied())
-                .collect();
+            let args: Vec<&str> = ["-m", emulation].into_iter().chain(kind.iter().copied()).collect();
             let ours = link(&t, &bald_executable(), &args, &object, "bald");
             assert_eq!(stack_align(&ours), "0x10", "bald {target} {kind:?}");
             let ours = link(&t, &ld_lld, &args, &object, "bald-lld");

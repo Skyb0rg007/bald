@@ -8,9 +8,7 @@ use anyhow::{Context, Result, bail};
 use bald_binary_read::{array_end, slice_u64};
 use bald_error::implementation::integer_context as int_context;
 pub mod format;
-use bald_elf_types::{
-    SHN_LORESERVE, SHN_XINDEX, SHT_NOBITS, SHT_NULL, SHT_PROGBITS, SHT_REL, SHT_RELA, SHT_STRTAB,
-};
+use bald_elf_types::{SHN_LORESERVE, SHN_XINDEX, SHT_NOBITS, SHT_NULL, SHT_PROGBITS, SHT_REL, SHT_RELA, SHT_STRTAB};
 
 pub const EHDR_SIZE: usize = 64;
 pub const SHDR_SIZE: usize = 64;
@@ -54,37 +52,14 @@ pub fn parse(data: &[u8]) -> Result<Image> {
     if data.len() < format.ehdr_size() {
         bail!("truncated ELF header");
     }
-    let e_phoff = usize::try_from(
-        format
-            .word(data, if format.is64 { 32 } else { 28 })
-            .context("truncated ELF header")?,
-    )?;
-    let e_shoff = usize::try_from(
-        format
-            .word(data, format.shoff_at())
-            .context("truncated ELF header")?,
-    )?;
-    let e_phentsize = usize::from(
-        endian
-            .read16(data, format.shnum_at() - 6)
-            .context("truncated ELF header")?,
-    );
-    let e_phnum = usize::from(
-        endian
-            .read16(data, format.shnum_at() - 4)
-            .context("truncated ELF header")?,
-    );
-    let e_shentsize = usize::from(
-        endian
-            .read16(data, format.shnum_at() - 2)
-            .context("truncated ELF header")?,
-    );
-    let e_shnum = endian
-        .read16(data, format.shnum_at())
-        .context("truncated ELF header")?;
-    let e_shstrndx = endian
-        .read16(data, format.shstrndx_at())
-        .context("truncated ELF header")?;
+    let e_phoff =
+        usize::try_from(format.word(data, if format.is64 { 32 } else { 28 }).context("truncated ELF header")?)?;
+    let e_shoff = usize::try_from(format.word(data, format.shoff_at()).context("truncated ELF header")?)?;
+    let e_phentsize = usize::from(endian.read16(data, format.shnum_at() - 6).context("truncated ELF header")?);
+    let e_phnum = usize::from(endian.read16(data, format.shnum_at() - 4).context("truncated ELF header")?);
+    let e_shentsize = usize::from(endian.read16(data, format.shnum_at() - 2).context("truncated ELF header")?);
+    let e_shnum = endian.read16(data, format.shnum_at()).context("truncated ELF header")?;
+    let e_shstrndx = endian.read16(data, format.shstrndx_at()).context("truncated ELF header")?;
     if e_shoff == 0 {
         bail!("--separate-debug-file: the output has no section headers");
     }
@@ -96,24 +71,14 @@ pub fn parse(data: &[u8]) -> Result<Image> {
     let e_shnum = match e_shnum {
         0 => usize::try_from(
             format
-                .word(
-                    data,
-                    e_shoff
-                        .checked_add(format.sh_size_at())
-                        .context("section offset overflows")?,
-                )
+                .word(data, e_shoff.checked_add(format.sh_size_at()).context("section offset overflows")?)
                 .context("truncated section header")?,
         )?,
         count => usize::from(count),
     };
     let e_shstrndx = match e_shstrndx {
         SHN_XINDEX => endian
-            .read32(
-                data,
-                e_shoff
-                    .checked_add(format.sh_link_at())
-                    .context("section offset overflows")?,
-            )
+            .read32(data, e_shoff.checked_add(format.sh_link_at()).context("section offset overflows")?)
             .context("truncated section header")? as usize,
         index => usize::from(index),
     };
@@ -131,9 +96,7 @@ pub fn parse(data: &[u8]) -> Result<Image> {
         .map(|i| {
             let o = e_phoff + i * format.phdr_size();
             Ok(Phdr {
-                p_offset: format
-                    .word(data, o + if format.is64 { 8 } else { 4 })
-                    .context("truncated program header")?,
+                p_offset: format.word(data, o + if format.is64 { 8 } else { 4 }).context("truncated program header")?,
                 p_filesz: format
                     .word(data, o + if format.is64 { 32 } else { 16 })
                     .context("truncated program header")?,
@@ -145,40 +108,24 @@ pub fn parse(data: &[u8]) -> Result<Image> {
     // adds a name.
     let strtab = {
         let o = e_shoff + e_shstrndx * format.shdr_size();
-        let off = format
-            .word(data, o + if format.is64 { 24 } else { 16 })
-            .context("truncated section-name header")?;
-        let size = format
-            .word(data, o + format.sh_size_at())
-            .context("truncated section-name header")?;
+        let off = format.word(data, o + if format.is64 { 24 } else { 16 }).context("truncated section-name header")?;
+        let size = format.word(data, o + format.sh_size_at()).context("truncated section-name header")?;
         slice_u64(data, off, size).context("section-name table is outside the image")?
     };
     let name_at = |idx: usize| -> Result<Vec<u8>> {
-        let tail = strtab
-            .get(idx..)
-            .context("section name offset is outside the string table")?;
-        let length = tail
-            .iter()
-            .position(|&b| b == 0)
-            .context("unterminated section name")?;
+        let tail = strtab.get(idx..).context("section name offset is outside the string table")?;
+        let length = tail.iter().position(|&b| b == 0).context("unterminated section name")?;
         Ok(tail[..length].to_vec())
     };
     let shdrs = (0..e_shnum)
         .map(|i| {
             let o = e_shoff + i * format.shdr_size();
-            let name_index =
-                usize::try_from(endian.read32(data, o).context("truncated section header")?)
-                    .map_err(|error| {
-                        int_context(error, "section-name offset does not fit this host")
-                    })?;
+            let name_index = usize::try_from(endian.read32(data, o).context("truncated section header")?)
+                .map_err(|error| int_context(error, "section-name offset does not fit this host"))?;
             Ok(Shdr {
                 name: name_at(name_index)?,
-                sh_type: endian
-                    .read32(data, o + 4)
-                    .context("truncated section header")?,
-                sh_flags: format
-                    .word(data, o + 8)
-                    .context("truncated section header")?,
+                sh_type: endian.read32(data, o + 4).context("truncated section header")?,
+                sh_flags: format.word(data, o + 8).context("truncated section header")?,
                 sh_addr: format
                     .word(data, o + if format.is64 { 16 } else { 12 })
                     .context("truncated section header")?,
@@ -207,36 +154,20 @@ pub fn parse(data: &[u8]) -> Result<Image> {
         if shdr.sh_addralign != 0 && !shdr.sh_addralign.is_power_of_two() {
             bail!("--separate-debug-file: section alignment is not a power of two");
         }
-        if shdr.sh_link != 0
-            && usize::try_from(shdr.sh_link)
-                .ok()
-                .filter(|&index| index < shdrs.len())
-                .is_none()
-        {
+        if shdr.sh_link != 0 && usize::try_from(shdr.sh_link).ok().filter(|&index| index < shdrs.len()).is_none() {
             bail!("--separate-debug-file: invalid linked-section index");
         }
         if matches!(shdr.sh_type, SHT_RELA | SHT_REL)
             && shdr.sh_info != 0
-            && usize::try_from(shdr.sh_info)
-                .ok()
-                .filter(|&index| index < shdrs.len())
-                .is_none()
+            && usize::try_from(shdr.sh_info).ok().filter(|&index| index < shdrs.len()).is_none()
         {
             bail!("--separate-debug-file: invalid relocation target-section index");
         }
         if !matches!(shdr.sh_type, SHT_NOBITS | SHT_NULL) {
-            slice_u64(data, shdr.sh_offset, shdr.sh_size)
-                .context("section contents are outside the image")?;
+            slice_u64(data, shdr.sh_offset, shdr.sh_size).context("section contents are outside the image")?;
         }
     }
-    Ok(Image {
-        format,
-        phoff: e_phoff,
-        ehdr: data[..format.ehdr_size()].to_vec(),
-        phdrs,
-        shdrs,
-        shstrndx: e_shstrndx,
-    })
+    Ok(Image { format, phoff: e_phoff, ehdr: data[..format.ehdr_size()].to_vec(), phdrs, shdrs, shstrndx: e_shstrndx })
 }
 
 /// Append one section header in the image's class and byte order.
@@ -301,8 +232,7 @@ pub fn write_trailing_shdrs(
         0,
         0,
         shstrtab_offset,
-        u64::try_from(shstrtab_len)
-            .map_err(|e| int_context(e, "ELF section-name table size exceeds u64"))?,
+        u64::try_from(shstrtab_len).map_err(|e| int_context(e, "ELF section-name table size exceeds u64"))?,
         0,
         0,
         1,
@@ -323,10 +253,8 @@ pub struct Numbering {
 
 impl Numbering {
     pub fn new(count: usize, names: usize) -> Result<Self> {
-        let count =
-            u64::try_from(count).map_err(|e| int_context(e, "ELF section count exceeds u64"))?;
-        let names = u32::try_from(names)
-            .map_err(|e| int_context(e, "ELF section-name index exceeds u32"))?;
+        let count = u64::try_from(count).map_err(|e| int_context(e, "ELF section count exceeds u64"))?;
+        let names = u32::try_from(names).map_err(|e| int_context(e, "ELF section-name index exceeds u32"))?;
         let small = |value: u64| u16::try_from(value).ok().filter(|&v| v < SHN_LORESERVE);
         Ok(Self {
             e_shnum: small(count).unwrap_or(0),
@@ -340,11 +268,7 @@ impl Numbering {
     /// not.
     pub fn write_null(&self, format: Format, out: &mut Vec<u8>) -> Result<()> {
         let size = if self.e_shnum == 0 { self.count } else { 0 };
-        let link = if self.e_shstrndx == SHN_XINDEX {
-            self.names
-        } else {
-            0
-        };
+        let link = if self.e_shstrndx == SHN_XINDEX { self.names } else { 0 };
         write_shdr(format, out, 0, SHT_NULL, 0, 0, 0, size, link, 0, 0, 0)
     }
 }
@@ -352,32 +276,16 @@ impl Numbering {
 /// Set a newly appended section's flags and alignment after its body is encoded.
 pub fn set_section_metadata(data: &mut [u8], name: &[u8], flags: u64, align: u64) -> Result<()> {
     let image = parse(data)?;
-    let index = image
-        .shdrs
-        .iter()
-        .position(|section| section.name == name)
-        .context("missing appended ELF section")?;
+    let index = image.shdrs.iter().position(|section| section.name == name).context("missing appended ELF section")?;
     let format = image.format;
-    let table = usize::try_from(
-        format
-            .word(data, format.shoff_at())
-            .context("truncated ELF header")?,
-    )?;
+    let table = usize::try_from(format.word(data, format.shoff_at()).context("truncated ELF header")?)?;
     let at = table
-        .checked_add(
-            index
-                .checked_mul(format.shdr_size())
-                .context("ELF section offset overflows")?,
-        )
+        .checked_add(index.checked_mul(format.shdr_size()).context("ELF section offset overflows")?)
         .context("ELF section offset overflows")?;
     for (field, value) in [(8, flags), (if format.is64 { 48 } else { 32 }, align)] {
         let bytes = format.word_bytes(value)?;
-        let start = at
-            .checked_add(field)
-            .context("ELF section field overflows")?;
-        data.get_mut(start..start + bytes.len())
-            .context("truncated ELF section header")?
-            .copy_from_slice(&bytes);
+        let start = at.checked_add(field).context("ELF section field overflows")?;
+        data.get_mut(start..start + bytes.len()).context("truncated ELF section header")?.copy_from_slice(&bytes);
     }
     Ok(())
 }
@@ -414,9 +322,7 @@ mod tests {
         elf.extend_from_slice(b"\0.shstrtab\0");
         elf.resize(elf.len().next_multiple_of(8), 0);
         let shoff = elf.len() as u64;
-        format
-            .patch_header(&mut elf, shoff, numbering.e_shnum, numbering.e_shstrndx)
-            .unwrap();
+        format.patch_header(&mut elf, shoff, numbering.e_shnum, numbering.e_shstrndx).unwrap();
         numbering.write_null(format, &mut elf).unwrap();
         for _ in 1..count - 1 {
             write_shdr(format, &mut elf, 0, SHT_NULL, 0, 0, 0, 0, 0, 0, 0, 0).unwrap();

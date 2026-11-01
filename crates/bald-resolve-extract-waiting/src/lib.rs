@@ -33,23 +33,13 @@ impl Waiting {
             }
             words = words.div_ceil(64);
         }
-        Self {
-            ends: vec![(NONE, NONE); inputs],
-            levels,
-            nodes: Vec::new(),
-            free: NONE,
-            minimum: None,
-            len: 0,
-        }
+        Self { ends: vec![(NONE, NONE); inputs], levels, nodes: Vec::new(), free: NONE, minimum: None, len: 0 }
     }
 
     #[inline]
     pub fn push(&mut self, (input, position): (usize, usize)) {
         let (head, tail) = self.ends[input];
-        let node = Node {
-            position,
-            next: NONE,
-        };
+        let node = Node { position, next: NONE };
         let index = if self.free == NONE {
             self.nodes.push(node);
             self.nodes.len() - 1

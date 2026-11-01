@@ -103,15 +103,9 @@ fn repeated_dsos_are_deduplicated_and_can_be_retained_late() {
     let duplicate = fixture.link(
         "duplicate",
         "extern int carry(void); int main(void){ return carry()==42 ? 0 : 1; }\n",
-        &[
-            ("--no-as-needed", carrier.as_path()),
-            ("--no-as-needed", alias.as_path()),
-        ],
+        &[("--no-as-needed", carrier.as_path()), ("--no-as-needed", alias.as_path())],
     );
-    assert_eq!(
-        fixture.dynamic(&duplicate).matches("libcarrier.so").count(),
-        1
-    );
+    assert_eq!(fixture.dynamic(&duplicate).matches("libcarrier.so").count(), 1);
     fixture.assert_runs(&duplicate);
 
     let retained = fixture.link(
@@ -123,9 +117,6 @@ fn repeated_dsos_are_deduplicated_and_can_be_retained_late() {
             ("--as-needed", provider.as_path()),
         ],
     );
-    assert_eq!(
-        fixture.dynamic(&retained).matches("libprovider.so").count(),
-        1
-    );
+    assert_eq!(fixture.dynamic(&retained).matches("libprovider.so").count(), 1);
     fixture.assert_runs(&retained);
 }

@@ -20,16 +20,9 @@ pub fn object(machine: u16, directives: &[u8], symbols: &[(&[u8], i16, u32)]) ->
     // An i386 view stays in the link (for its directives) once compiled: an
     // absolute @feat.00 with bit 0 marks it, which has no code, as
     // /SAFESEH-compatible, as LLVM marks the object it generates.
-    let feature = (machine == bald_coff_types::IMAGE_FILE_MACHINE_I386).then_some((
-        &b"@feat.00"[..],
-        -1i16,
-        1u32,
-        3u8,
-    ));
-    let symbols = symbols
-        .iter()
-        .map(|&(name, section, value)| (name, section, value, IMAGE_SYM_CLASS_EXTERNAL))
-        .chain(feature);
+    let feature = (machine == bald_coff_types::IMAGE_FILE_MACHINE_I386).then_some((&b"@feat.00"[..], -1i16, 1u32, 3u8));
+    let symbols =
+        symbols.iter().map(|&(name, section, value)| (name, section, value, IMAGE_SYM_CLASS_EXTERNAL)).chain(feature);
     let mut count = 0u32;
     let mut strings = vec![0; 4];
     for (name, section, value, class) in symbols {

@@ -11,57 +11,29 @@ static CHANGES: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize:
 #[cfg(unix)]
 const INTERRUPTING: usize = 1 << (usize::BITS - 1);
 
-#[cfg(all(
-    target_os = "linux",
-    any(target_arch = "x86_64", target_arch = "aarch64")
-))]
+#[cfg(all(target_os = "linux", any(target_arch = "x86_64", target_arch = "aarch64")))]
 mod mask {
     pub type Mask = libc::c_ulong;
-    const BLOCKED: Mask = (1 << (libc::SIGINT - 1))
-        | (1 << (libc::SIGTERM - 1))
-        | (1 << (libc::SIGHUP - 1))
-        | (1 << (libc::SIGBUS - 1));
+    const BLOCKED: Mask =
+        (1 << (libc::SIGINT - 1)) | (1 << (libc::SIGTERM - 1)) | (1 << (libc::SIGHUP - 1)) | (1 << (libc::SIGBUS - 1));
 
     pub fn block() -> std::io::Result<Mask> {
         let mut previous = 0;
         // SAFETY: these Linux ABIs use an eight-byte kernel signal set. Both
         // pointers address initialized masks, and only this thread changes.
-        let result = unsafe {
-            libc::syscall(
-                libc::SYS_rt_sigprocmask,
-                libc::SIG_BLOCK,
-                &BLOCKED,
-                &mut previous,
-                8usize,
-            )
-        };
-        if result == -1 {
-            Err(std::io::Error::last_os_error())
-        } else {
-            Ok(previous)
-        }
+        let result =
+            unsafe { libc::syscall(libc::SYS_rt_sigprocmask, libc::SIG_BLOCK, &BLOCKED, &mut previous, 8usize) };
+        if result == -1 { Err(std::io::Error::last_os_error()) } else { Ok(previous) }
     }
     pub fn restore(previous: &Mask) {
         // SAFETY: restore this thread's previously saved kernel signal set.
         unsafe {
-            libc::syscall(
-                libc::SYS_rt_sigprocmask,
-                libc::SIG_SETMASK,
-                previous,
-                std::ptr::null_mut::<Mask>(),
-                8usize,
-            );
+            libc::syscall(libc::SYS_rt_sigprocmask, libc::SIG_SETMASK, previous, std::ptr::null_mut::<Mask>(), 8usize);
         }
     }
 }
 
-#[cfg(all(
-    unix,
-    not(all(
-        target_os = "linux",
-        any(target_arch = "x86_64", target_arch = "aarch64")
-    ))
-))]
+#[cfg(all(unix, not(all(target_os = "linux", any(target_arch = "x86_64", target_arch = "aarch64")))))]
 mod mask {
     pub type Mask = libc::sigset_t;
     pub fn block() -> std::io::Result<Mask> {
@@ -77,11 +49,7 @@ mod mask {
         }
         // SAFETY: pthread_sigmask affects this thread and saves its old mask.
         let error = unsafe { libc::pthread_sigmask(libc::SIG_BLOCK, &signals, &mut previous) };
-        if error == 0 {
-            Ok(previous)
-        } else {
-            Err(std::io::Error::from_raw_os_error(error))
-        }
+        if error == 0 { Ok(previous) } else { Err(std::io::Error::from_raw_os_error(error)) }
     }
     pub fn restore(previous: &Mask) {
         // SAFETY: restore this thread's initialized saved mask.
@@ -104,10 +72,7 @@ impl WorkingFileGuard {
         #[cfg(unix)]
         {
             use std::sync::atomic::Ordering;
-            let guard = Self {
-                previous: mask::block()?,
-                _thread: std::marker::PhantomData,
-            };
+            let guard = Self { previous: mask::block()?, _thread: std::marker::PhantomData };
             if CHANGES.fetch_add(1, Ordering::AcqRel) & INTERRUPTING != 0 {
                 drop(guard);
                 return Err(std::io::ErrorKind::Interrupted.into());
@@ -115,9 +80,7 @@ impl WorkingFileGuard {
             Ok(guard)
         }
         #[cfg(not(unix))]
-        Ok(Self {
-            _thread: std::marker::PhantomData,
-        })
+        Ok(Self { _thread: std::marker::PhantomData })
     }
 }
 
@@ -140,8 +103,7 @@ mod slots {
     use std::sync::atomic::{AtomicPtr, Ordering};
 
     const SLOTS: usize = 64;
-    static WORKING: [AtomicPtr<c_char>; SLOTS] =
-        [const { AtomicPtr::new(std::ptr::null_mut()) }; SLOTS];
+    static WORKING: [AtomicPtr<c_char>; SLOTS] = [const { AtomicPtr::new(std::ptr::null_mut()) }; SLOTS];
 
     pub fn remember(working: &std::path::Path) {
         use std::os::unix::ffi::OsStrExt as _;
@@ -150,15 +112,7 @@ mod slots {
         };
         let path = path.into_raw();
         for slot in &WORKING {
-            if slot
-                .compare_exchange(
-                    std::ptr::null_mut(),
-                    path,
-                    Ordering::AcqRel,
-                    Ordering::Relaxed,
-                )
-                .is_ok()
-            {
+            if slot.compare_exchange(std::ptr::null_mut(), path, Ordering::AcqRel, Ordering::Relaxed).is_ok() {
                 return;
             }
         }
@@ -253,11 +207,7 @@ pub fn sweep_leftovers(paths: &[std::path::PathBuf]) {
         let (Some(directory), Some(name)) = (path.parent(), path.file_name()) else {
             continue;
         };
-        let directory = if directory.as_os_str().is_empty() {
-            Path::new(".")
-        } else {
-            directory
-        };
+        let directory = if directory.as_os_str().is_empty() { Path::new(".") } else { directory };
         let mut prefix = std::ffi::OsString::from(".");
         prefix.push(name);
         prefix.push(".bald-");
@@ -306,15 +256,8 @@ fn names_with_prefix(directory: &Path, prefix: &str) -> Vec<String> {
     #[cfg(windows)]
     {
         use std::os::windows::ffi::OsStrExt as _;
-        use windows_sys::Win32::Storage::FileSystem::{
-            FindClose, FindFirstFileW, FindNextFileW, WIN32_FIND_DATAW,
-        };
-        let pattern: Vec<u16> = directory
-            .join(format!("{prefix}*"))
-            .as_os_str()
-            .encode_wide()
-            .chain(Some(0))
-            .collect();
+        use windows_sys::Win32::Storage::FileSystem::{FindClose, FindFirstFileW, FindNextFileW, WIN32_FIND_DATAW};
+        let pattern: Vec<u16> = directory.join(format!("{prefix}*")).as_os_str().encode_wide().chain(Some(0)).collect();
         let mut names = Vec::new();
         // SAFETY: a NUL-terminated pattern and a zeroed find-data record the
         // calls fill; the handle is closed below.
@@ -386,9 +329,7 @@ mod tests {
     /// The pid of a process that has exited.
     fn dead_pid() -> u32 {
         let mut child = if cfg!(windows) {
-            std::process::Command::new("cmd")
-                .args(["/c", "exit"])
-                .spawn()
+            std::process::Command::new("cmd").args(["/c", "exit"]).spawn()
         } else {
             std::process::Command::new("true").spawn()
         }
@@ -405,10 +346,7 @@ mod tests {
             // SAFETY: query into an initialized signal set without changing it.
             unsafe {
                 let mut set = std::mem::zeroed();
-                assert_eq!(
-                    libc::pthread_sigmask(libc::SIG_SETMASK, std::ptr::null(), &mut set),
-                    0
-                );
+                assert_eq!(libc::pthread_sigmask(libc::SIG_SETMASK, std::ptr::null(), &mut set), 0);
                 set
             }
         }
@@ -417,10 +355,7 @@ mod tests {
         // SAFETY: initialized sets; SIGUSR1 is valid and this changes our thread.
         unsafe {
             libc::sigaddset(&mut wanted, libc::SIGUSR1);
-            assert_eq!(
-                libc::pthread_sigmask(libc::SIG_SETMASK, &wanted, std::ptr::null_mut()),
-                0
-            );
+            assert_eq!(libc::pthread_sigmask(libc::SIG_SETMASK, &wanted, std::ptr::null_mut()), 0);
         }
         let outer = super::WorkingFileGuard::new().unwrap();
         let inner = super::WorkingFileGuard::new().unwrap();
@@ -437,10 +372,7 @@ mod tests {
             assert_eq!(libc::sigismember(&during, libc::SIGTERM), 1);
             assert_eq!(libc::sigismember(&during, libc::SIGUSR1), 1);
             for signal in 1..=31 {
-                assert_eq!(
-                    libc::sigismember(&after, signal),
-                    libc::sigismember(&wanted, signal)
-                );
+                assert_eq!(libc::sigismember(&after, signal), libc::sigismember(&wanted, signal));
             }
         }
     }
@@ -455,12 +387,7 @@ mod tests {
         let write_old = |path: &Path, bytes: &[u8]| {
             std::fs::write(path, bytes).unwrap();
             let hour_ago = std::time::SystemTime::now() - std::time::Duration::from_secs(3600);
-            std::fs::File::options()
-                .write(true)
-                .open(path)
-                .unwrap()
-                .set_modified(hour_ago)
-                .unwrap();
+            std::fs::File::options().write(true).open(path).unwrap().set_modified(hour_ago).unwrap();
         };
         // A dead link's leftover written moments ago may belong to a live link
         // in another pid namespace: it is kept until it goes stale.

@@ -8,10 +8,7 @@ use std::time::Duration;
 
 #[test]
 fn image_write_overlaps_pdb_and_joins_before_error() {
-    let pool = rayon::ThreadPoolBuilder::new()
-        .num_threads(2)
-        .build()
-        .unwrap();
+    let pool = rayon::ThreadPoolBuilder::new().num_threads(2).build().unwrap();
     let done = Arc::new(AtomicBool::new(false));
     let (started_tx, started_rx) = mpsc::channel();
     let (finish_tx, finish_rx) = mpsc::channel();
@@ -39,10 +36,7 @@ fn image_write_overlaps_pdb_and_joins_before_error() {
 
 #[test]
 fn image_errors_propagate_in_single_worker_pool() {
-    let pool = rayon::ThreadPoolBuilder::new()
-        .num_threads(1)
-        .build()
-        .unwrap();
+    let pool = rayon::ThreadPoolBuilder::new().num_threads(1).build().unwrap();
     let result = pool.install(|| alongside_image(|| anyhow::bail!("image failure"), || Ok(42)));
     assert_eq!(result.unwrap_err().to_string(), "image failure");
 }

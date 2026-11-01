@@ -20,12 +20,8 @@ pub struct Directory {
 
 /// The descriptors of an import directory, up to its null terminator.
 pub fn descriptors(directory: &[u8]) -> &[u8] {
-    let n = directory
-        .as_chunks::<20>()
-        .0
-        .iter()
-        .position(|d| d.iter().all(|&b| b == 0))
-        .unwrap_or(directory.len() / 20);
+    let n =
+        directory.as_chunks::<20>().0.iter().position(|d| d.iter().all(|&b| b == 0)).unwrap_or(directory.len() / 20);
     &directory[..n * 20]
 }
 
@@ -81,11 +77,7 @@ pub fn directory(existing: &[u8], added: &[Added<'_>], rva: u64, pe32: bool) -> 
         bytes[descriptor + 12..descriptor + 16].copy_from_slice(&at(name)?.to_le_bytes());
         bytes[descriptor + 16..descriptor + 20].copy_from_slice(&at(address)?.to_le_bytes());
     }
-    Some(Directory {
-        bytes,
-        size: u32::try_from(size).ok()?,
-        slots,
-    })
+    Some(Directory { bytes, size: u32::try_from(size).ok()?, slots })
 }
 
 #[cfg(test)]
@@ -96,21 +88,9 @@ mod tests {
     fn added_imports_follow_the_existing_descriptors() {
         let existing = [7u8; 20];
         let added = [
-            Added {
-                dll: b"a.dll",
-                name: Some(b"F"),
-                hint: 5,
-            },
-            Added {
-                dll: b"b.dll",
-                name: None,
-                hint: 9,
-            },
-            Added {
-                dll: b"a.dll",
-                name: Some(b"G"),
-                hint: 6,
-            },
+            Added { dll: b"a.dll", name: Some(b"F"), hint: 5 },
+            Added { dll: b"b.dll", name: None, hint: 9 },
+            Added { dll: b"a.dll", name: Some(b"G"), hint: 6 },
         ];
         let d = directory(&existing, &added, 0x1000, false).unwrap();
         assert_eq!(d.size, 80);

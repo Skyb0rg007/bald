@@ -32,12 +32,8 @@ fn only_a_disabled_recorder_consumes_routing_bytes_and_dependencies_survive() {
             .unwrap()
         });
         let handles = CacheHandles::new(cache.as_ref());
-        let context =
-            InputContext::new(&storage, handles.recorder(), true, false, None).with_opened(inputs);
-        assert_eq!(
-            mmap_input(&context, &path).unwrap(),
-            [if recording { 2 } else { 1 }; 64]
-        );
+        let context = InputContext::new(&storage, handles.recorder(), true, false, None).with_opened(inputs);
+        assert_eq!(mmap_input(&context, &path).unwrap(), [if recording { 2 } else { 1 }; 64]);
         assert_eq!(context.dependencies(), [path]);
     }
 }
@@ -55,9 +51,7 @@ fn a_preopened_named_output_is_still_rejected() {
     let context = InputContext::new(&storage, handles.recorder(), false, false, None)
         .with_opened(inputs)
         .with_output(OutputFile::existing(&path));
-    let error = mmap_input_meta_mode(&context, &path, true, true, 0)
-        .err()
-        .unwrap();
+    let error = mmap_input_meta_mode(&context, &path, true, true, 0).err().unwrap();
     assert!(error.to_string().contains("output file"), "{error:#}");
 }
 
@@ -72,28 +66,17 @@ fn input_only_routing_mapping_freezes_racy_generations_before_consumption() {
     let (file, metadata) = inputs.inspect(&path).unwrap();
     let time = note_time(&metadata);
     inputs.header(&path, &file, metadata, &storage).unwrap();
-    let session = open_for_output(
-        &storage,
-        &CacheMode::Path(dir.path().join("cache")),
-        &dir.path().join("out"),
-        1,
-        1,
-        0,
-        true,
-    )
-    .unwrap();
+    let session =
+        open_for_output(&storage, &CacheMode::Path(dir.path().join("cache")), &dir.path().join("out"), 1, 1, 0, true)
+            .unwrap();
     let handles = CacheHandles::new(Some(&session)).inputs_only();
-    let context =
-        InputContext::new(&storage, handles.recorder(), false, false, None).with_opened(inputs);
+    let context = InputContext::new(&storage, handles.recorder(), false, false, None).with_opened(inputs);
     let consumed = mmap_input(&context, &path).unwrap();
     assert_eq!(consumed, [3; 64]);
     let notes = context.cache_read().recorded_inputs();
     assert_eq!(notes.len(), 1);
     assert_eq!(notes[0].time, time);
-    assert!(
-        notes[0].stable || !notes[0].racy,
-        "racy borrowed bytes cannot certify a null output"
-    );
+    assert!(notes[0].stable || !notes[0].racy, "racy borrowed bytes cannot certify a null output");
     assert!(notes[0].content_hash.verified_raw().is_none());
     if notes[0].racy {
         fs::write(&path, [4; 64]).unwrap();

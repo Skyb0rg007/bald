@@ -1,6 +1,5 @@
 use bald_elf_types::{
-    Arch, R_RISCV_ALIGN, R_RISCV_CALL_PLT, R_RISCV_RELAX, R_RISCV_RVC_JUMP, R_RISCV_SET_ULEB128,
-    R_RISCV_SUB_ULEB128,
+    Arch, R_RISCV_ALIGN, R_RISCV_CALL_PLT, R_RISCV_RELAX, R_RISCV_RVC_JUMP, R_RISCV_SET_ULEB128, R_RISCV_SUB_ULEB128,
 };
 use bald_input_fingerprint::{probe_hash, relocation_windows};
 
@@ -34,10 +33,7 @@ fn coalescing_preserves_every_protected_byte_and_every_gap() {
                 for &(start, end) in &merged {
                     actual[start..end].fill(true);
                 }
-                assert_eq!(
-                    actual, expected,
-                    "{arch:?}, alloc={alloc}, offsets={offsets:?}"
-                );
+                assert_eq!(actual, expected, "{arch:?}, alloc={alloc}, offsets={offsets:?}");
                 assert!(merged.windows(2).all(|pair| pair[0].1 < pair[1].0));
             }
         }
@@ -47,26 +43,13 @@ fn coalescing_preserves_every_protected_byte_and_every_gap() {
 #[test]
 fn adjacent_fields_form_one_run_but_a_single_byte_gap_survives() {
     let field = bald_elf_types::R_X86_64_64;
-    assert_eq!(
-        windows(
-            Arch::X86_64,
-            &[(16, field, 0), (0, field, 0), (8, field, 0)],
-            true
-        )
-        .unwrap(),
-        [(0, 24)]
-    );
-    assert_eq!(
-        windows(Arch::X86_64, &[(0, field, 0), (9, field, 0)], true).unwrap(),
-        [(0, 8), (9, 17)]
-    );
+    assert_eq!(windows(Arch::X86_64, &[(16, field, 0), (0, field, 0), (8, field, 0)], true).unwrap(), [(0, 24)]);
+    assert_eq!(windows(Arch::X86_64, &[(0, field, 0), (9, field, 0)], true).unwrap(), [(0, 8), (9, 17)]);
 }
 
 #[test]
 fn probe_hash_sees_paired_top_bit_flips() {
-    let original: Vec<u8> = (0..4080u32)
-        .map(|i| (i.wrapping_mul(2_654_435_761) >> 13) as u8)
-        .collect();
+    let original: Vec<u8> = (0..4080u32).map(|i| (i.wrapping_mul(2_654_435_761) >> 13) as u8).collect();
     let mut edited = original.clone();
     // Bytes 7 and 31 are the top bytes of words 0 and 3: one lane of the
     // old three-lane hash, whose two flips cancelled.
@@ -75,16 +58,10 @@ fn probe_hash_sees_paired_top_bit_flips() {
     assert_ne!(probe_hash(&original), probe_hash(&edited));
 }
 
-fn windows(
-    arch: Arch,
-    relocations: &[(u64, u32, u64)],
-    alloc: bool,
-) -> Option<Vec<(usize, usize)>> {
+fn windows(arch: Arch, relocations: &[(u64, u32, u64)], alloc: bool) -> Option<Vec<(usize, usize)>> {
     let records: Vec<u8> = relocations
         .iter()
-        .flat_map(|&(offset, rtype, addend)| {
-            [offset, u64::from(rtype), addend].map(u64::to_le_bytes)
-        })
+        .flat_map(|&(offset, rtype, addend)| [offset, u64::from(rtype), addend].map(u64::to_le_bytes))
         .flatten()
         .collect();
     relocation_windows(arch, &records, 64, alloc)
@@ -109,10 +86,7 @@ fn riscv64_windows_cover_exactly_what_linking_touches() {
         (24, bald_elf_types::R_X86_64_REX_GOTPCRELX, 0),
         (40, bald_elf_types::R_X86_64_TLSGD, 0),
     ];
-    assert_eq!(
-        windows(Arch::X86_64, &x86_64, true).unwrap(),
-        [(8, 12), (20, 28), (32, 56)]
-    );
+    assert_eq!(windows(Arch::X86_64, &x86_64, true).unwrap(), [(8, 12), (20, 28), (32, 56)]);
     // ALIGN padding past the section end is malformed.
     assert!(windows(Arch::Riscv64, &[(60, R_RISCV_ALIGN, 6)], true).is_none());
 }

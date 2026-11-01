@@ -88,11 +88,7 @@ pub fn prefetch_job_source(files: &[FileRef<'_>], jobs: &[Job], index: usize, so
     let headers = |job: &Job| {
         let file = file(job)?;
         let index = job.section.section().index();
-        Some((
-            file,
-            file.sections.get(index)?,
-            file.sections.get(index + 1),
-        ))
+        Some((file, file.sections.get(index)?, file.sections.get(index + 1)))
     };
     if let Some(file) = jobs.get(index + 24).and_then(file) {
         prefetch_read(&file.sections);
@@ -125,11 +121,7 @@ pub struct JobSpan {
 impl JobSpan {
     #[inline]
     pub const fn new(output_section: OutputSectionId, start: u32, len: u32) -> Self {
-        Self {
-            output_section,
-            start,
-            len,
-        }
+        Self { output_section, start, len }
     }
 
     #[inline]
@@ -209,11 +201,7 @@ impl DynamicLayout<'_> {
     /// can interpose it.
     #[inline]
     pub fn preemptible_plt(&self, outsecs: &[OutputSection], global: GlobalId) -> Option<u64> {
-        if self.shared || self.preemptible.contains(&global) {
-            self.plt_addr(outsecs, global)
-        } else {
-            None
-        }
+        if self.shared || self.preemptible.contains(&global) { self.plt_addr(outsecs, global) } else { None }
     }
 }
 
@@ -343,23 +331,20 @@ impl<'a, 'link> RelocationLayout<'a, 'link> {
                 preemptible: &dynamic.metadata.preemptible,
                 plt_map: &dynamic.metadata.plt_map,
                 plt_sec: dynamic.layout.plt.entries().map(|plt| plt.code),
-                plt_header_size: dynamic
-                    .layout
-                    .plt
-                    .entries()
-                    .map_or(0, |plt| plt.header_size | u64::from(plt.thumb)),
+                plt_header_size: dynamic.layout.plt.entries().map_or(0, |plt| plt.header_size | u64::from(plt.thumb)),
                 plt_entry_size: dynamic.layout.plt.entries().map_or(0, |plt| plt.entry_size),
                 loader: dynamic.metadata.shared || dynamic.layout.interp_sec.is_some(),
             }),
             deletions: &layout.relocations.deletions,
             gp_addr: layout.synthetic.gp_addr,
             x86_jump_flips: &layout.relocations.x86_jump_flips,
-            branch_routes: (!layout.relocations.branch_routes.is_empty())
-                .then_some(&layout.relocations.branch_routes),
+            branch_routes: (!layout.relocations.branch_routes.is_empty()).then_some(&layout.relocations.branch_routes),
             veneer_route: &layout.relocations.veneer_route,
-            dynamic_addr: layout.dynamic.info.as_ref().map_or(0, |dynamic| {
-                layout.sections.outsecs[dynamic.layout.dynamic_sec].addr
-            }),
+            dynamic_addr: layout
+                .dynamic
+                .info
+                .as_ref()
+                .map_or(0, |dynamic| layout.sections.outsecs[dynamic.layout.dynamic_sec].addr),
             global_flags: &layout.relocations.global_flags,
             files,
             pie: layout.image.pie,
@@ -385,12 +370,7 @@ impl<'a, 'link> RelocationLayout<'a, 'link> {
     /// Whether resolution left this symbol undefined and weak. A weak
     /// input declaration may instead bind to a definition in another file.
     #[inline(always)]
-    pub fn undefined_weak(
-        &self,
-        obj: &ObjectFile<'_>,
-        resolution: &Resolution<'_>,
-        symbol: InputSymbolId,
-    ) -> bool {
+    pub fn undefined_weak(&self, obj: &ObjectFile<'_>, resolution: &Resolution<'_>, symbol: InputSymbolId) -> bool {
         let Some(index) = symbol.sym.index().checked_sub(obj.first_global) else {
             return false;
         };
@@ -400,18 +380,12 @@ impl<'a, 'link> RelocationLayout<'a, 'link> {
     }
 
     #[inline(always)]
-    pub fn weak_tls(
-        &self,
-        obj: &ObjectFile<'_>,
-        resolution: &Resolution<'_>,
-        symbol: InputSymbolId,
-    ) -> bool {
+    pub fn weak_tls(&self, obj: &ObjectFile<'_>, resolution: &Resolution<'_>, symbol: InputSymbolId) -> bool {
         let Some(index) = symbol.sym.index().checked_sub(obj.first_global) else {
             return false;
         };
         let global = resolution.file_globals[symbol.file.index()][index];
-        self.global_flags[global.index()]
-            & (bald_reloc_scan::GF_UNDEFINED_WEAK | bald_reloc_scan::GF_INTERPOSABLE)
+        self.global_flags[global.index()] & (bald_reloc_scan::GF_UNDEFINED_WEAK | bald_reloc_scan::GF_INTERPOSABLE)
             == bald_reloc_scan::GF_UNDEFINED_WEAK
             && resolution.globals[global.index()].is_unbound_weak()
     }
@@ -425,11 +399,7 @@ impl<'a, 'link> RelocationLayout<'a, 'link> {
         symbol: InputSymbolId,
         value: i64,
     ) -> i64 {
-        if value == 0 && self.lld && self.weak_tls(obj, resolution, symbol) {
-            self.tp_addr as i64
-        } else {
-            value
-        }
+        if value == 0 && self.lld && self.weak_tls(obj, resolution, symbol) { self.tp_addr as i64 } else { value }
     }
 
     /// The address of `symbol`'s GOT entry of one kind (allocated in scan).
@@ -460,15 +430,11 @@ impl<'a, 'link> RelocationLayout<'a, 'link> {
         symbol: i64,
     ) -> bool {
         obj.sections[job.section.section().index()].sh_flags & bald_elf_types::SHF_ALLOC != 0
-            && global
-                .zip(self.dynamic.as_ref())
-                .is_some_and(|(global, dynamic)| {
-                    dynamic.preemptible.contains(&global)
-                        || matches!(
-                            resolution.globals[global.index()].def,
-                            bald_resolve_types::Definition::Dynamic { .. }
-                        ) && (dynamic.shared || symbol == 0)
-                })
+            && global.zip(self.dynamic.as_ref()).is_some_and(|(global, dynamic)| {
+                dynamic.preemptible.contains(&global)
+                    || matches!(resolution.globals[global.index()].def, bald_resolve_types::Definition::Dynamic { .. })
+                        && (dynamic.shared || symbol == 0)
+            })
     }
 
     /// The value `symbolic_word` weighs for a word naming `global`: none
@@ -493,10 +459,7 @@ impl<'a, 'link> RelocationLayout<'a, 'link> {
         index: usize,
     ) -> bool {
         let section = job.section.section().index();
-        let symbol = InputSymbolId::new(
-            job.section.file(),
-            bald_input_types::SymbolId::from_usize_unchecked(index),
-        );
+        let symbol = InputSymbolId::new(job.section.file(), bald_input_types::SymbolId::from_usize_unchecked(index));
         self.pie
             && obj.sections[section].sh_flags & bald_elf_types::SHF_ALLOC != 0
             && self.dynamic.as_ref().is_some_and(|dynamic| {
@@ -573,58 +536,31 @@ impl<'a, 'link> RelocationLayout<'a, 'link> {
                 {
                     return Some(0);
                 }
-                return Some(bald_reloc::symbol_size(
-                    self.files,
-                    obj,
-                    resolution,
-                    symbol,
-                    Some(self.deletions),
-                ));
+                return Some(bald_reloc::symbol_size(self.files, obj, resolution, symbol, Some(self.deletions)));
             }
             if flags & bald_reloc_scan::GF_STATIC_SIZE != 0 || copied {
                 return Some(if self.lld {
-                    bald_reloc::symbol_size(
-                        self.files,
-                        obj,
-                        resolution,
-                        symbol,
-                        Some(self.deletions),
-                    )
+                    bald_reloc::symbol_size(self.files, obj, resolution, symbol, Some(self.deletions))
                 } else {
                     0
                 });
             }
         }
         let preemptible = self.dynamic.as_ref().map(|dynamic| dynamic.preemptible);
-        bald_reloc::size_in_place(
-            self.files,
-            obj,
-            resolution,
-            preemptible,
-            self.deletions,
-            alloc,
-            symbol,
-        )
+        bald_reloc::size_in_place(self.files, obj, resolution, preemptible, self.deletions, alloc, symbol)
     }
 
     /// Match the scan's loader-binding decision, including undefined weak
     /// TLS that a preloaded library can supply. Hidden/static weak symbols
     /// and `-z nodynamic-undefined-weak` remain locally resolved.
     #[inline]
-    pub fn tls_loader_bound(
-        &self,
-        obj: &ObjectFile<'_>,
-        resolution: &Resolution<'_>,
-        symbol: InputSymbolId,
-    ) -> bool {
+    pub fn tls_loader_bound(&self, obj: &ObjectFile<'_>, resolution: &Resolution<'_>, symbol: InputSymbolId) -> bool {
         symbol
             .sym
             .index()
             .checked_sub(obj.first_global)
             .and_then(|index| resolution.file_globals[symbol.file.index()].get(index))
-            .is_some_and(|global| {
-                self.global_flags[global.index()] & bald_reloc_scan::GF_INTERPOSABLE != 0
-            })
+            .is_some_and(|global| self.global_flags[global.index()] & bald_reloc_scan::GF_INTERPOSABLE != 0)
     }
 
     /// The GOT slot of a general-dynamic TLS access (a TLSDESC descriptor or
@@ -660,8 +596,7 @@ impl RelocationLayout<'_, '_> {
                 self.outsecs
                     .iter()
                     .find(|section| {
-                        (section.addr..section.addr.saturating_add(section.size))
-                            .contains(&(symbol as u64))
+                        (section.addr..section.addr.saturating_add(section.size)).contains(&(symbol as u64))
                     })
                     .map_or(0, |section| section.addr as i64)
             } else {

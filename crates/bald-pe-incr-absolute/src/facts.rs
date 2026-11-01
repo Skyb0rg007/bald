@@ -29,11 +29,7 @@ pub(crate) fn bindings(object: &CoffObject<'_>, view: View<'_>) -> Option<Vec<Bi
                 key: name_key(name),
                 value: symbol.value,
                 ty: symbol.sym_type,
-                kind: if symbol.section_number == IMAGE_SYM_ABSOLUTE {
-                    1
-                } else {
-                    3
-                },
+                kind: if symbol.section_number == IMAGE_SYM_ABSOLUTE { 1 } else { 3 },
             });
         }
     }
@@ -49,19 +45,13 @@ pub(crate) fn bindings(object: &CoffObject<'_>, view: View<'_>) -> Option<Vec<Bi
 pub(crate) fn alignments(object: &CoffObject<'_>, view: View<'_>) -> Vec<Alignment> {
     let mut values = BTreeMap::<u128, u64>::new();
     for value in object.directive_values(b"aligncomm") {
-        if let Some((name, alignment)) = bald_pe_write_symbols::symbols::common_alignment(value)
-            .filter(|(name, _)| eligible(view, name))
+        if let Some((name, alignment)) =
+            bald_pe_write_symbols::symbols::common_alignment(value).filter(|(name, _)| eligible(view, name))
         {
-            values
-                .entry(name_key(name))
-                .and_modify(|old| *old = (*old).max(alignment))
-                .or_insert(alignment);
+            values.entry(name_key(name)).and_modify(|old| *old = (*old).max(alignment)).or_insert(alignment);
         }
     }
-    values
-        .into_iter()
-        .map(|(key, value)| Alignment { key, value })
-        .collect()
+    values.into_iter().map(|(key, value)| Alignment { key, value }).collect()
 }
 pub(crate) fn fixed(object: &CoffObject<'_>, view: View<'_>) -> u64 {
     let directives: Vec<_> = object
@@ -76,25 +66,17 @@ pub(crate) fn fixed(object: &CoffObject<'_>, view: View<'_>) -> u64 {
     bald_pe_incr_refs::policy::invariants_scoped(
         object,
         |symbol, name| {
-            (symbol.section_number != IMAGE_SYM_ABSOLUTE && symbol.common_size().is_none())
-                || !eligible(view, name)
+            (symbol.section_number != IMAGE_SYM_ABSOLUTE && symbol.common_size().is_none()) || !eligible(view, name)
         },
         &directives,
     )
 }
-pub(crate) fn definitions(
-    object: &CoffObject<'_>,
-    owner: u32,
-    view: View<'_>,
-    guard: u64,
-) -> BTreeMap<u128, Definer> {
+pub(crate) fn definitions(object: &CoffObject<'_>, owner: u32, view: View<'_>, guard: u64) -> BTreeMap<u128, Definer> {
     let mut rows = BTreeMap::<u128, Definer>::new();
     for s in &object.symbols {
         let name = object.symbol_name(s);
         if s.storage_class != IMAGE_SYM_CLASS_EXTERNAL
-            || !(s.section_number > 0
-                || s.section_number == IMAGE_SYM_ABSOLUTE
-                || s.common_size().is_some())
+            || !(s.section_number > 0 || s.section_number == IMAGE_SYM_ABSOLUTE || s.common_size().is_some())
             || !eligible(view, name)
         {
             continue;
@@ -128,13 +110,7 @@ fn differences<T: PartialEq>(old: &[T], new: &[T], key: impl Fn(&T) -> u128) -> 
     let (mut before, mut after) = (old.iter().peekable(), new.iter().peekable());
     let mut changed = Vec::new();
     while before.peek().is_some() || after.peek().is_some() {
-        let name = before
-            .peek()
-            .map(|b| key(b))
-            .into_iter()
-            .chain(after.peek().map(|b| key(b)))
-            .min()
-            .unwrap();
+        let name = before.peek().map(|b| key(b)).into_iter().chain(after.peek().map(|b| key(b))).min().unwrap();
         let old = before.next_if(|b| key(b) == name);
         let new = after.next_if(|b| key(b) == name);
         if old != new {
@@ -147,10 +123,7 @@ pub(crate) fn delta(old: &[Binding], new: &[Binding]) -> Vec<(u128, bool)> {
     differences(old, new, |b| b.key)
 }
 pub(crate) fn alignment_delta(old: &[Alignment], new: &[Alignment]) -> Vec<u128> {
-    differences(old, new, |b| b.key)
-        .into_iter()
-        .map(|(key, _)| key)
-        .collect()
+    differences(old, new, |b| b.key).into_iter().map(|(key, _)| key).collect()
 }
 
 #[cfg(test)]
@@ -159,24 +132,12 @@ mod tests {
     use bald_pe_incr_provider_facts::codec::Binding;
     #[test]
     fn coalescing_looks_up_only_actual_changed_binding_names() {
-        let before: Vec<_> = (0..16384u128)
-            .map(|key| Binding {
-                key,
-                value: 64,
-                ty: 0,
-                kind: 3,
-            })
-            .collect();
+        let before: Vec<_> = (0..16384u128).map(|key| Binding { key, value: 64, ty: 0, kind: 3 }).collect();
         let mut after = before.clone();
         after[8191].value = 128;
         assert_eq!(delta(&before, &after), vec![(8191, true)]);
         after.remove(8191);
-        after.push(Binding {
-            key: 20000,
-            value: 1,
-            ty: 0,
-            kind: 1,
-        });
+        after.push(Binding { key: 20000, value: 1, ty: 0, kind: 1 });
         assert_eq!(delta(&before, &after), vec![(8191, true), (20000, false)]);
         assert!(delta(&before, &before).is_empty());
     }

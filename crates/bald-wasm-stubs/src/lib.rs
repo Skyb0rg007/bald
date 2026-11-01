@@ -24,20 +24,14 @@ pub fn order_stubs(
     let symbol = |r: (usize, usize)| &objects[r.0].symbols[r.1];
     let live_chunks = |oi: usize| {
         let object = &objects[oi];
-        let code = (0..object.code.len())
-            .filter(move |&ci| live_code.contains(&(oi, ci)))
-            .map(|ci| &object.code[ci]);
-        let data = (0..object.data.len())
-            .filter(move |&di| live_data.contains(&(oi, di)))
-            .map(|di| &object.data[di]);
+        let code = (0..object.code.len()).filter(move |&ci| live_code.contains(&(oi, ci))).map(|ci| &object.code[ci]);
+        let data = (0..object.data.len()).filter(move |&di| live_data.contains(&(oi, di))).map(|di| &object.data[di]);
         code.chain(data)
     };
     // wasm-ld collects a weak stub unless a live relocation other than a
     // table index, which only takes its (null) address, reaches it.
-    let weak_names: HashSet<&str> = (references.iter())
-        .filter(|&&(_, _, weak)| weak)
-        .map(|&(r, _, _)| symbol(r).name)
-        .collect();
+    let weak_names: HashSet<&str> =
+        (references.iter()).filter(|&&(_, _, weak)| weak).map(|&(r, _, _)| symbol(r).name).collect();
     let mut called = HashSet::new();
     for (oi, object) in objects.iter().enumerate() {
         if weak_names.is_empty() {
@@ -58,11 +52,8 @@ pub fn order_stubs(
             }
         }
     }
-    let strong: HashSet<&str> = references
-        .iter()
-        .filter(|(r, _, _)| !symbol(*r).weak())
-        .map(|(r, _, _)| symbol(*r).name)
-        .collect();
+    let strong: HashSet<&str> =
+        references.iter().filter(|(r, _, _)| !symbol(*r).weak()).map(|(r, _, _)| symbol(*r).name).collect();
     let mut seen = HashSet::new();
     let mut stubs: Vec<Stub> = references
         .into_iter()
@@ -72,12 +63,7 @@ pub fn order_stubs(
                 && (!weak || called.contains(s.name) || function_index(r))
                 && seen.insert(s.name)
         })
-        .map(|(symbol, ty, weak)| Stub {
-            symbol,
-            ty,
-            weak,
-            slot: false,
-        })
+        .map(|(symbol, ty, weak)| Stub { symbol, ty, weak, slot: false })
         .collect();
     let mut pending: HashMap<&str, usize> = (stubs.iter().enumerate())
         .filter(|(_, stub)| !stub.weak)

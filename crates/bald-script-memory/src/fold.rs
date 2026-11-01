@@ -13,11 +13,7 @@ pub(super) fn evaluate(expression: &Expr, env: &dyn Env, symbol: bool, cursor: u
         _ => false,
     }) {
         let mut expression = expression.clone();
-        fold(
-            &mut expression,
-            dot,
-            lld.then_some(if symbol { 0 } else { cursor }),
-        );
+        fold(&mut expression, dot, lld.then_some(if symbol { 0 } else { cursor }));
         bald_script_expr::eval(&expression, env).map_err(Into::into)
     } else {
         bald_script_expr::eval(expression, env).map_err(Into::into)

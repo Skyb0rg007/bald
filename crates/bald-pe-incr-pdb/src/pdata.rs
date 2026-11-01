@@ -21,10 +21,8 @@ pub fn contributions(
         return Vec::new();
     };
     let o = &state.outputs[out as usize];
-    let (Some(table), Some(&section)) = (
-        image.read(o.file_off as usize, used as usize),
-        numbers.get(out as usize),
-    ) else {
+    let (Some(table), Some(&section)) = (image.read(o.file_off as usize, used as usize), numbers.get(out as usize))
+    else {
         return Vec::new();
     };
     let record = state.pdata_record();
@@ -33,15 +31,12 @@ pub fn contributions(
     for &si in &layout.pdata {
         let header = &object.sections[si];
         // The first record's function: what its BeginAddress relocates to.
-        let first = object
-            .relocs(si)
-            .find(|r| r.virtual_address == 0)
-            .and_then(|r| {
-                let rva = *layout.actual.get(r.symbol.index())?;
-                let addend = object.section_data(header).get(..4)?;
-                let addend = u32::from_le_bytes(addend.try_into().ok()?);
-                u32::try_from(rva).ok()?.checked_add(addend)
-            });
+        let first = object.relocs(si).find(|r| r.virtual_address == 0).and_then(|r| {
+            let rva = *layout.actual.get(r.symbol.index())?;
+            let addend = object.section_data(header).get(..4)?;
+            let addend = u32::from_le_bytes(addend.try_into().ok()?);
+            u32::try_from(rva).ok()?.checked_add(addend)
+        });
         let Some(at) = first.and_then(|begin| begins.binary_search(&begin).ok()) else {
             continue;
         };
@@ -54,11 +49,7 @@ pub fn contributions(
             offset: (at * record) as u32,
             size: header.size_of_raw_data,
             characteristics: header.characteristics,
-            data_crc: bald_pdb_model::data_crc(
-                object.data,
-                header.pointer_to_raw_data,
-                header.size_of_raw_data,
-            ),
+            data_crc: bald_pdb_model::data_crc(object.data, header.pointer_to_raw_data, header.size_of_raw_data),
         });
     }
     out
@@ -73,12 +64,7 @@ fn begin(record: &[u8]) -> u32 {
 /// section number and (old offset, new offset) for each record that moved,
 /// by old offset. Kept objects' functions keep their addresses, so each
 /// record is found again by its BeginAddress.
-pub fn moved(
-    state: &State,
-    headers: &Headers,
-    image: &Image<'_>,
-    numbers: &[u16],
-) -> Option<(u16, Vec<(u32, u32)>)> {
+pub fn moved(state: &State, headers: &Headers, image: &Image<'_>, numbers: &[u16]) -> Option<(u16, Vec<(u32, u32)>)> {
     let (out, used) = state.pdata?;
     let section = *numbers.get(out as usize)?;
     let o = &state.outputs[out as usize];

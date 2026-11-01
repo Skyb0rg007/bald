@@ -5,13 +5,7 @@ use bald_wasm_object::object::{
 };
 use std::{hint::black_box, time::Instant};
 
-fn run<R: Representation>(
-    case: &str,
-    functions: usize,
-    refs: usize,
-    shape: &str,
-    iterations: usize,
-) {
+fn run<R: Representation>(case: &str, functions: usize, refs: usize, shape: &str, iterations: usize) {
     let mut object = Object::default();
     let mut records = Vec::new();
     if shape == "prefix" {

@@ -78,11 +78,7 @@ where
         CB: ProducerCallback<Self::Item>,
     {
         let a_len = self.a.len();
-        return self.a.with_producer(CallbackA {
-            callback,
-            a_len,
-            b: self.b,
-        });
+        return self.a.with_producer(CallbackA { callback, a_len, b: self.b });
 
         struct CallbackA<CB, B> {
             callback: CB,
@@ -101,11 +97,7 @@ where
             where
                 A: Producer<Item = B::Item>,
             {
-                self.b.with_producer(CallbackB {
-                    callback: self.callback,
-                    a_len: self.a_len,
-                    a_producer,
-                })
+                self.b.with_producer(CallbackB { callback: self.callback, a_len: self.a_len, a_producer })
             }
         }
 
@@ -180,17 +172,11 @@ where
             let a_rem = self.a_len - index;
             let (a_left, a_right) = self.a.split_at(index);
             let (b_left, b_right) = self.b.split_at(0);
-            (
-                ChainProducer::new(index, a_left, b_left),
-                ChainProducer::new(a_rem, a_right, b_right),
-            )
+            (ChainProducer::new(index, a_left, b_left), ChainProducer::new(a_rem, a_right, b_right))
         } else {
             let (a_left, a_right) = self.a.split_at(self.a_len);
             let (b_left, b_right) = self.b.split_at(index - self.a_len);
-            (
-                ChainProducer::new(self.a_len, a_left, b_left),
-                ChainProducer::new(0, a_right, b_right),
-            )
+            (ChainProducer::new(self.a_len, a_left, b_left), ChainProducer::new(0, a_right, b_right))
         }
     }
 

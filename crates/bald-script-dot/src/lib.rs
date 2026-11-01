@@ -54,11 +54,7 @@ mod tests {
     use bald_script_expr::{Assign, AssignId, ConstEnv};
 
     fn step(expr: Expr) -> Option<DotStep> {
-        let env = ConstEnv {
-            lld: false,
-            max_page_size: 0x1000,
-            common_page_size: 0x1000,
-        };
+        let env = ConstEnv { lld: false, max_page_size: 0x1000, common_page_size: 0x1000 };
         let assignment = Assign {
             wrapped_name: None,
             id: AssignId::from_u32(0),
@@ -74,10 +70,7 @@ mod tests {
     #[test]
     fn align_of_dot_is_left_to_layout() {
         let n = || Box::new(Expr::Num(16));
-        assert!(matches!(
-            step(Expr::Align(None, n())),
-            Some(DotStep::Align(16))
-        ));
+        assert!(matches!(step(Expr::Align(None, n())), Some(DotStep::Align(16))));
         assert!(step(Expr::Align(Some(Box::new(Expr::Dot)), n())).is_none());
     }
 }

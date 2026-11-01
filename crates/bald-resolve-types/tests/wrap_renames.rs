@@ -9,9 +9,7 @@ fn length_rejections_preserve_exact_wraps_and_removals() {
         vec!["malloc".to_owned(), "free".to_owned()],
         vec!["foo".to_owned(), "__real_foo".to_owned(), "foo".to_owned()],
         vec![String::new(), "é".repeat(32)],
-        [1, 63, 64, 65, 127, 128, 129, 256]
-            .map(|length| "x".repeat(length))
-            .to_vec(),
+        [1, 63, 64, 65, 127, 128, 129, 256].map(|length| "x".repeat(length)).to_vec(),
     ] {
         let storage = LinkStorage::new();
         let mut actual = build_wrap_rename(&storage, &wraps);
@@ -26,8 +24,7 @@ fn length_rejections_preserve_exact_wraps_and_removals() {
             expected.entry(real).or_insert(original);
         }
         queries.extend([b"not_wrapped".to_vec(), vec![0xff; 64]]);
-        let check = |actual: &bald_resolve_types::WrapRenames<'_>,
-                     expected: &HashMap<Vec<u8>, Vec<u8>>| {
+        let check = |actual: &bald_resolve_types::WrapRenames<'_>, expected: &HashMap<Vec<u8>, Vec<u8>>| {
             assert_eq!(actual.is_empty(), expected.is_empty());
             for query in &queries {
                 assert_eq!(
@@ -52,22 +49,16 @@ fn explicit_wrap_precedes_real_alias_in_either_order() {
         let storage = LinkStorage::new();
         let names = wraps.map(str::to_owned);
         let renames = build_wrap_rename(&storage, &names);
-        assert_eq!(
-            renames.get(b"__real_x").copied(),
-            Some(b"__wrap___real_x".as_slice())
-        );
+        assert_eq!(renames.get(b"__real_x").copied(), Some(b"__wrap___real_x".as_slice()));
     }
 }
 #[test]
 fn lld_real_alias_uses_option_order() {
-    for (wraps, expected) in [
-        (["__real_x", "x"], b"x".as_slice()),
-        (["x", "__real_x"], b"__wrap___real_x".as_slice()),
-    ] {
+    for (wraps, expected) in [(["__real_x", "x"], b"x".as_slice()), (["x", "__real_x"], b"__wrap___real_x".as_slice())]
+    {
         let storage = LinkStorage::new();
         let names = wraps.map(str::to_owned);
-        let renames =
-            bald_resolve_types::wrap_rename::build_wrap_rename_mode(&storage, &names, true);
+        let renames = bald_resolve_types::wrap_rename::build_wrap_rename_mode(&storage, &names, true);
         assert_eq!(renames.get(b"__real_x").copied(), Some(expected));
     }
 }

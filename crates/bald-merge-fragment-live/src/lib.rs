@@ -27,11 +27,7 @@ impl FragLive {
             total += count;
         }
         let words: Vec<AtomicU64> = (0..total.div_ceil(64)).map(|_| AtomicU64::new(0)).collect();
-        let mut live = Self {
-            base,
-            words,
-            fragments: total,
-        };
+        let mut live = Self { base, words, fragments: total };
         if !whole.is_empty() {
             live.initialize_whole(&whole);
         }
@@ -77,10 +73,7 @@ impl FragLive {
     /// Call after marking workers have joined, like individual `get` reads.
     pub fn all_live(&self) -> bool {
         let full = self.fragments / 64;
-        if !self.words[..full]
-            .iter()
-            .all(|word| word.load(Ordering::Relaxed) == u64::MAX)
-        {
+        if !self.words[..full].iter().all(|word| word.load(Ordering::Relaxed) == u64::MAX) {
             return false;
         }
         let tail = self.fragments % 64;

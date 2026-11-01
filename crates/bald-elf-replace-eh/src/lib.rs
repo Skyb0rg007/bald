@@ -115,10 +115,7 @@ fn parse_cie(data: &[u8], body: usize, end: usize) -> Option<Cie> {
     } else {
         uleb(data, &mut at)?;
     }
-    let mut cie = Cie {
-        fde: 0,
-        ..Cie::default()
-    };
+    let mut cie = Cie { fde: 0, ..Cie::default() };
     if augmentation.first() != Some(&b'z') {
         return (augmentation.is_empty() && at <= end).then_some(cie);
     }
@@ -159,11 +156,7 @@ pub fn parse(data: &[u8]) -> Result<Frames, String> {
     while at + 4 <= data.len() {
         let length = u32_at(data, at).ok_or("eh_frame truncated")? as usize;
         if length == 0 {
-            return Ok(Frames {
-                cies,
-                fdes,
-                end: at,
-            });
+            return Ok(Frames { cies, fdes, end: at });
         }
         if length == 0xffff_ffff {
             return Err("64-bit eh_frame records are not re-placed".into());
@@ -199,9 +192,8 @@ pub fn parse(data: &[u8]) -> Result<Frames, String> {
             let mut after = range + w;
             let mut lsda = None;
             if cie.augmented {
-                let length =
-                    usize::try_from(uleb(&data[..end], &mut after).ok_or("eh_frame truncated")?)
-                        .map_err(|_| "an FDE augmentation length exceeds usize")?;
+                let length = usize::try_from(uleb(&data[..end], &mut after).ok_or("eh_frame truncated")?)
+                    .map_err(|_| "an FDE augmentation length exceeds usize")?;
                 if length > end - after {
                     return Err("an FDE augmentation exceeds its record".into());
                 }
@@ -213,23 +205,11 @@ pub fn parse(data: &[u8]) -> Result<Frames, String> {
                     lsda = Some((after, encoding));
                 }
             }
-            fdes.push(Fde {
-                start: at,
-                end,
-                cie: cie_at,
-                begin,
-                range,
-                encoding: cie.fde,
-                lsda,
-            });
+            fdes.push(Fde { start: at, end, cie: cie_at, begin, range, encoding: cie.fde, lsda });
         }
         at = end;
     }
-    Ok(Frames {
-        cies,
-        fdes,
-        end: at,
-    })
+    Ok(Frames { cies, fdes, end: at })
 }
 
 /// `frames`' section `data` loaded at `to` instead of `from`: every
@@ -298,26 +278,17 @@ pub fn select(
 ) -> Result<Selected, String> {
     let frames = parse(data)?;
     // `R_X86_64_NONE` relocates nothing.
-    let by_offset: FxHashMap<u64, &Rela> = (relocations.iter())
-        .filter(|r| r.kind != 0)
-        .map(|r| (r.offset, r))
-        .collect();
-    let mut selected = Selected {
-        bytes: Vec::new(),
-        relocations: Vec::new(),
-        functions: Vec::new(),
-        lsdas: Vec::new(),
-    };
+    let by_offset: FxHashMap<u64, &Rela> =
+        (relocations.iter()).filter(|r| r.kind != 0).map(|r| (r.offset, r)).collect();
+    let mut selected =
+        Selected { bytes: Vec::new(), relocations: Vec::new(), functions: Vec::new(), lsdas: Vec::new() };
     let mut placed_cies: FxHashMap<usize, usize> = FxHashMap::default();
     let copy = |selected: &mut Selected, start: usize, end: usize| -> usize {
         let at = selected.bytes.len();
         selected.bytes.extend_from_slice(&data[start..end]);
         for offset in start..end {
             if let Some(&&rela) = by_offset.get(&(offset as u64)) {
-                selected.relocations.push(Rela {
-                    offset: (at + offset - start) as u64,
-                    ..rela
-                });
+                selected.relocations.push(Rela { offset: (at + offset - start) as u64, ..rela });
             }
         }
         at
@@ -366,12 +337,7 @@ pub fn header(data: &[u8], frames: &Frames, frame_address: u64, address: u64) ->
         .fdes
         .iter()
         .filter(|fde| range_of(data, fde).is_some_and(|range| range != 0))
-        .map(|fde| {
-            Some((
-                initial_location(data, fde, frame_address)?,
-                frame_address + fde.start as u64,
-            ))
-        })
+        .map(|fde| Some((initial_location(data, fde, frame_address)?, frame_address + fde.start as u64)))
         .collect::<Option<_>>()?;
     table.sort_unstable();
     let mut out = vec![1, 0x1b, 0x03, 0x3b];

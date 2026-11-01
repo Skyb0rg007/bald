@@ -6,11 +6,7 @@ use std::process::Command;
 
 pub fn checked(command: &mut Command) -> String {
     let output = command.env("DEBUGINFOD_URLS", "").output().unwrap();
-    assert!(
-        output.status.success(),
-        "{}",
-        String::from_utf8_lossy(&output.stderr)
-    );
+    assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
     String::from_utf8(output.stderr).unwrap()
 }
 
@@ -42,10 +38,7 @@ pub fn link(dir: &Path, args: &[&str], fresh: bool) -> String {
 
 pub fn fresh_equal(dir: &Path, args: &[&str]) {
     link(dir, args, true);
-    assert_eq!(
-        std::fs::read(dir.join("out")).unwrap(),
-        std::fs::read(dir.join("scratch/out")).unwrap()
-    );
+    assert_eq!(std::fs::read(dir.join("out")).unwrap(), std::fs::read(dir.join("scratch/out")).unwrap());
 }
 
 pub fn relocated(log: &str) -> usize {
@@ -70,11 +63,7 @@ pub fn hits(log: &str, phase: &str) -> usize {
 
 /// Select an isolated warm cache or disable caching for the reference link.
 pub fn cache(dir: &Path, fresh: bool) -> OsString {
-    if fresh {
-        "0".into()
-    } else {
-        dir.join("cache").into_os_string()
-    }
+    if fresh { "0".into() } else { dir.join("cache").into_os_string() }
 }
 
 /// Assemble without adding the C compiler options used by `compile`.
@@ -103,9 +92,7 @@ pub fn constant_return_value(mut address: u64, arm: bool, read: impl Fn(u64) -> 
             return (word >> 5) & 0xffff;
         }
         if code[0] == 0xe9 {
-            address = address.wrapping_add_signed(
-                5 + i64::from(i32::from_le_bytes(code[1..5].try_into().unwrap())),
-            );
+            address = address.wrapping_add_signed(5 + i64::from(i32::from_le_bytes(code[1..5].try_into().unwrap())));
             continue;
         }
         assert_eq!(code[0], 0xb8);
@@ -151,9 +138,5 @@ pub fn macho_library(
     if incremental {
         command.arg("--incremental");
     }
-    command
-        .args(arguments)
-        .env("BALD_CACHE", cache(dir, fresh))
-        .output()
-        .unwrap()
+    command.args(arguments).env("BALD_CACHE", cache(dir, fresh)).output().unwrap()
 }

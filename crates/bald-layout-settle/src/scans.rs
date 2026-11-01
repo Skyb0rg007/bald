@@ -21,13 +21,7 @@ pub fn collect(
         serial,
         || {
             if unwind {
-                bald_eh_frame::collect_with_policy(
-                    diagnostics,
-                    files,
-                    resolution,
-                    placements,
-                    policy,
-                )
+                bald_eh_frame::collect_with_policy(diagnostics, files, resolution, placements, policy)
             } else {
                 Ok(Default::default())
             }
@@ -43,11 +37,7 @@ pub fn collect(
             if !branches || !targets()? {
                 return Ok(Vec::new());
             }
-            files
-                .par_iter()
-                .zip(placements)
-                .map(|(obj, placed)| bald_reloc::jump_sites(arch, obj, placed))
-                .collect()
+            files.par_iter().zip(placements).map(|(obj, placed)| bald_reloc::jump_sites(arch, obj, placed)).collect()
         },
     )
 }

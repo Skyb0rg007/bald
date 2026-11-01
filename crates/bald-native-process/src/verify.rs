@@ -18,13 +18,8 @@ pub(crate) fn link_then_verify(verifier: &OsString) -> ! {
     let mut args = std::env::args_os();
     let program = args.next().unwrap_or_default();
     let args: Vec<OsString> = args.collect();
-    let linked = std::env::current_exe().and_then(|exe| {
-        Command::new(exe)
-            .arg0(&program)
-            .args(&args)
-            .env_remove(bald_env::VERIFY_OUTPUT)
-            .status()
-    });
+    let linked = std::env::current_exe()
+        .and_then(|exe| Command::new(exe).arg0(&program).args(&args).env_remove(bald_env::VERIFY_OUTPUT).status());
     match linked {
         Ok(status) if status.success() => {}
         Ok(status) => exit(exit_code(status)),
@@ -33,25 +28,14 @@ pub(crate) fn link_then_verify(verifier: &OsString) -> ! {
             exit(1);
         }
     }
-    match Command::new(verifier)
-        .arg("--")
-        .arg(&program)
-        .args(&args)
-        .status()
-    {
+    match Command::new(verifier).arg("--").arg(&program).args(&args).status() {
         Ok(status) if status.success() => exit(0),
         Ok(status) => {
-            eprintln!(
-                "bald: {} rejected the output ({status})",
-                verifier.to_string_lossy()
-            );
+            eprintln!("bald: {} rejected the output ({status})", verifier.to_string_lossy());
             exit(exit_code(status).max(1));
         }
         Err(error) => {
-            eprintln!(
-                "bald: cannot run output verifier {}: {error}",
-                verifier.to_string_lossy()
-            );
+            eprintln!("bald: cannot run output verifier {}: {error}", verifier.to_string_lossy());
             exit(1);
         }
     }
@@ -59,7 +43,5 @@ pub(crate) fn link_then_verify(verifier: &OsString) -> ! {
 
 /// A child's exit code, with a signal reported as a shell does (128 + N).
 fn exit_code(status: ExitStatus) -> i32 {
-    status
-        .code()
-        .unwrap_or_else(|| 128 + status.signal().unwrap_or(0))
+    status.code().unwrap_or_else(|| 128 + status.signal().unwrap_or(0))
 }

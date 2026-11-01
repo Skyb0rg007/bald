@@ -37,11 +37,7 @@ fn link(tools: &str, fuse: &str, args: &[&str], out: &Path) {
         .arg(out)
         .output()
         .unwrap();
-    assert!(
-        output.status.success(),
-        "{tools} {fuse} {args:?}: {}",
-        String::from_utf8_lossy(&output.stderr)
-    );
+    assert!(output.status.success(), "{tools} {fuse} {args:?}: {}", String::from_utf8_lossy(&output.stderr));
 }
 
 /// The read-only data, unwind tables and script-placed notes of the LOAD
@@ -67,9 +63,7 @@ fn unwind_segment(image: &Path, gnu: bool) -> Vec<String> {
     let sections = mapping.lines().skip(1).map(|line| {
         let names = line.split_whitespace().skip(1);
         let names = names.filter(|n| data.iter().any(|d| n.starts_with(d)));
-        let orphan = |n: &&str| {
-            n.starts_with(".note") || n.starts_with(".stapsdt") || n.starts_with("rodata.")
-        };
+        let orphan = |n: &&str| n.starts_with(".note") || n.starts_with(".stapsdt") || n.starts_with("rodata.");
         let names = names.filter(|n| gnu || !orphan(n));
         names.map(str::to_owned).collect::<Vec<_>>()
     });
@@ -119,44 +113,25 @@ fn unwind_tables_follow_the_reference_order_and_still_unwind() {
          int main(int argc, char **) { std::printf(\"%d\\n\", f(argc)); }\n",
     )
     .unwrap();
-    let (program, library, user) = (
-        program.to_str().unwrap(),
-        library.to_str().unwrap(),
-        user.to_str().unwrap(),
-    );
+    let (program, library, user) = (program.to_str().unwrap(), library.to_str().unwrap(), user.to_str().unwrap());
     let ours = tool_dir(&t, "bald", &bald_executable());
-    let mut references = vec![(
-        tool_dir(&t, "lld", &reference_lld_path(Flavor::LdLld)),
-        "-fuse-ld=lld",
-    )];
+    let mut references = vec![(tool_dir(&t, "lld", &reference_lld_path(Flavor::LdLld)), "-fuse-ld=lld")];
     if script_is_2_44(gnu) {
         references.push((tool_dir(&t, "gnu", Path::new(gnu)), "-fuse-ld=bfd"));
     }
-    let configs: [&[&str]; 4] = [
-        &["-static", program],
-        &["-no-pie", program],
-        &["-pie", "-fPIE", program],
-        &["-static-pie", "-fPIE", program],
-    ];
+    let configs: [&[&str]; 4] =
+        [&["-static", program], &["-no-pie", program], &["-pie", "-fPIE", program], &["-static-pie", "-fPIE", program]];
     let dir = t.path("").display().to_string();
     let shared: &[&str] = &["-shared", "-fPIC", library];
     for (tools, fuse) in &references {
         for config in configs.iter().copied().chain([shared]) {
-            let name = if config[0] == "-shared" {
-                "libours.so"
-            } else {
-                "ours"
-            };
+            let name = if config[0] == "-shared" { "libours.so" } else { "ours" };
             let (theirs, mine) = (t.path("theirs"), t.path(name));
             link(tools, fuse, config, &theirs);
             link(&ours, fuse, config, &mine);
             let what = format!("{fuse} {config:?}");
             let gnu = fuse.ends_with("bfd");
-            assert_eq!(
-                unwind_segment(&mine, gnu),
-                unwind_segment(&theirs, gnu),
-                "{what}"
-            );
+            assert_eq!(unwind_segment(&mine, gnu), unwind_segment(&theirs, gnu), "{what}");
             let (run, expected) = if config[0] == "-shared" {
                 let user_image = t.path("user");
                 let args = [user, "-L", &dir, "-lours", "-Wl,-rpath", &dir];

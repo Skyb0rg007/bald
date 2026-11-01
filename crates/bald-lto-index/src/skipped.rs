@@ -7,7 +7,8 @@ use std::path::Path;
 // (version=9, flags=2). Flag 2 tells the distributed backend to skip this
 // module. Summary version 9 is readable by LLVM 18 and subsequent releases;
 // there are no module IDs, symbol references, or version-dependent records.
-const SKIP_INDEX: &[u8] = b"BC\xc0\xde\x21\x0c\0\0\x06\0\0\0\x0b\x02\x21\x14\x04\0\0\0\x02\0\0\0\xa3\x04\xc9\x50\x81\0\0\0\0\0\0\0";
+const SKIP_INDEX: &[u8] =
+    b"BC\xc0\xde\x21\x0c\0\0\x06\0\0\0\x0b\x02\x21\x14\x04\0\0\0\x02\0\0\0\xa3\x04\xc9\x50\x81\0\0\0\0\0\0\0";
 
 pub fn enabled(options: &[String]) -> bool {
     options.iter().any(|option| {
@@ -19,37 +20,24 @@ pub fn enabled(options: &[String]) -> bool {
 
 pub fn emit(name: &str, options: &[String]) -> Result<()> {
     let mut name = name.to_owned();
-    if let Some(mapping) = options
-        .iter()
-        .rev()
-        .find_map(|option| option.strip_prefix("thinlto-prefix-replace="))
+    if let Some(mapping) = options.iter().rev().find_map(|option| option.strip_prefix("thinlto-prefix-replace="))
         && let Some((old, new)) = mapping.split_once(';')
         && let Some(suffix) = name.strip_prefix(old)
     {
         name = format!("{}{suffix}", new.split(';').next().unwrap_or(new));
     }
-    if let Some(mapping) = options
-        .iter()
-        .rev()
-        .find_map(|option| option.strip_prefix("thinlto-object-suffix-replace="))
+    if let Some(mapping) = options.iter().rev().find_map(|option| option.strip_prefix("thinlto-object-suffix-replace="))
         && let Some((old, new)) = mapping.split_once(';')
         && let Some(prefix) = name.strip_suffix(old)
     {
         name = format!("{prefix}{new}");
     }
     let path = format!("{name}.thinlto.bc");
-    if let Some(parent) = Path::new(&path)
-        .parent()
-        .filter(|path| !path.as_os_str().is_empty())
-    {
-        std::fs::create_dir_all(parent)
-            .map_err(|error| io_msg(error, format!("creating {}", parent.display())))?;
+    if let Some(parent) = Path::new(&path).parent().filter(|path| !path.as_os_str().is_empty()) {
+        std::fs::create_dir_all(parent).map_err(|error| io_msg(error, format!("creating {}", parent.display())))?;
     }
     std::fs::write(&path, SKIP_INDEX).map_err(|error| io_msg(error, format!("writing {path}")))?;
-    if options
-        .iter()
-        .any(|option| option == "thinlto-emit-imports-files")
-    {
+    if options.iter().any(|option| option == "thinlto-emit-imports-files") {
         let path = format!("{name}.imports");
         std::fs::write(&path, []).map_err(|error| io_msg(error, format!("writing {path}")))?;
     }

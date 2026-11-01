@@ -94,16 +94,9 @@ pub fn open_and_plan(request: OpenPlanRequest<'_, '_>) -> Result<OpenPlan> {
         slots,
     } = request;
     // A preparation whose reservation failed hands back nothing.
-    let prepared = prepared_output
-        .map(|prepared| prepared.finish(output_transaction))
-        .transpose()
-        .map(Option::flatten);
+    let prepared = prepared_output.map(|prepared| prepared.finish(output_transaction)).transpose().map(Option::flatten);
     let output = match prepared {
-        Ok(Some((file, map, reused))) => Ok(OpenedOutput {
-            file,
-            reused,
-            prepared_map: Some(map),
-        }),
+        Ok(Some((file, map, reused))) => Ok(OpenedOutput { file, reused, prepared_map: Some(map) }),
         Ok(None) => open_output(path, output_transaction).map(|(file, reused)| OpenedOutput {
             file,
             reused,
@@ -113,14 +106,7 @@ pub fn open_and_plan(request: OpenPlanRequest<'_, '_>) -> Result<OpenPlan> {
     };
     let reused = output.as_ref().is_ok_and(|output| output.reused);
     let (mut jobs, spans) = if reused || ordered_chunk_bytes.is_some() {
-        build_jobs(
-            storage,
-            cache,
-            files,
-            job_layout,
-            true,
-            streaming_write && !giant_write,
-        )?
+        build_jobs(storage, cache, files, job_layout, true, streaming_write && !giant_write)?
     } else {
         (Vec::new(), Vec::new())
     };
@@ -151,9 +137,7 @@ pub fn open_and_plan(request: OpenPlanRequest<'_, '_>) -> Result<OpenPlan> {
             let start = output.offset + write.offset;
             let contents = (start.get(), (start + write.len).get());
             let at = nested.partition_point(|&range| range < contents);
-            if nested.get(at).is_none_or(|next| next.0 >= contents.1)
-                && (at == 0 || nested[at - 1].1 <= contents.0)
-            {
+            if nested.get(at).is_none_or(|next| next.0 >= contents.1) && (at == 0 || nested[at - 1].1 <= contents.0) {
                 nested.insert(at, contents);
             }
         }
@@ -163,28 +147,20 @@ pub fn open_and_plan(request: OpenPlanRequest<'_, '_>) -> Result<OpenPlan> {
     };
     for &span in &spans {
         let range = span.range();
-        let section_jobs = jobs
-            .get_mut(range)
-            .internal_context("internal error: copy-job span exceeds the job table")?;
+        let section_jobs =
+            jobs.get_mut(range).internal_context("internal error: copy-job span exceeds the job table")?;
         // Debug links have millions of jobs: check their order in parallel.
-        if section_jobs
-            .par_windows(2)
-            .any(|pair| pair[0].output.start() > pair[1].output.start())
-        {
+        if section_jobs.par_windows(2).any(|pair| pair[0].output.start() > pair[1].output.start()) {
             // ClickHouse orders a million jobs: sorting them on one thread
             // took 13 ms.
             bald_bucket_sort::sort_slice_by_key(section_jobs, |job| job.output.start() as u64);
         }
         if reused {
             let output = &job_layout.outsecs[span.output_section];
-            let pieces_to = if output.flags & bald_elf_types::SHF_EXECINSTR != 0 {
-                &mut upfront_code
-            } else {
-                &mut upfront
-            };
-            let mut previous_end = usize::try_from(output.offset).map_err(|error| {
-                int_context(error, "output-section offset exceeds address space")
-            })?;
+            let pieces_to =
+                if output.flags & bald_elf_types::SHF_EXECINSTR != 0 { &mut upfront_code } else { &mut upfront };
+            let mut previous_end = usize::try_from(output.offset)
+                .map_err(|error| int_context(error, "output-section offset exceeds address space"))?;
             let output_end = output
                 .offset
                 .checked_add(output.size)
@@ -199,9 +175,7 @@ pub fn open_and_plan(request: OpenPlanRequest<'_, '_>) -> Result<OpenPlan> {
             for job in section_jobs.iter() {
                 let start = job.output.start();
                 if start < previous_end {
-                    return Err(bald_error::internal(
-                        "internal error: reused copy jobs overlap",
-                    ));
+                    return Err(bald_error::internal("internal error: reused copy jobs overlap"));
                 }
                 let leading = if let Some(split) = slot_end.filter(|&end| end < start) {
                     pieces_to.push((previous_end as u64, split as u64));
@@ -221,32 +195,22 @@ pub fn open_and_plan(request: OpenPlanRequest<'_, '_>) -> Result<OpenPlan> {
                     leading
                 };
                 job_gaps.push(JobGap::new(
-                    u32::try_from(leading).map_err(|error| {
-                        int_context(error, "reused output gap exceeds the supported 4 GiB limit")
-                    })?,
+                    u32::try_from(leading)
+                        .map_err(|error| int_context(error, "reused output gap exceeds the supported 4 GiB limit"))?,
                     0,
                 ));
                 previous_end = job.output.end();
                 slot_end = slotted
-                    .then(|| {
-                        start
-                            + bald_input_types::incremental_slot_of(job.output.len() as u64)
-                                as usize
-                    })
+                    .then(|| start + bald_input_types::incremental_slot_of(job.output.len() as u64) as usize)
                     .filter(|&end| end > previous_end);
             }
             if let Some(last) = job_gaps.last_mut() {
                 if output_end < previous_end {
-                    return Err(bald_error::internal(
-                        "internal error: copy job exceeds its output section",
-                    ));
+                    return Err(bald_error::internal("internal error: copy job exceeds its output section"));
                 }
                 let mut pieces = uncovered(previous_end as u64, output_end as u64, &nested);
                 if let Some(split) = slot_end.filter(|&end| end < output_end) {
-                    pieces = vec![
-                        (previous_end as u64, split as u64),
-                        (split as u64, output_end as u64),
-                    ];
+                    pieces = vec![(previous_end as u64, split as u64), (split as u64, output_end as u64)];
                 }
                 let trailing = match pieces.first() {
                     Some(&(from, to)) if from == previous_end as u64 => {
@@ -256,9 +220,10 @@ pub fn open_and_plan(request: OpenPlanRequest<'_, '_>) -> Result<OpenPlan> {
                     _ => 0,
                 };
                 pieces_to.extend(pieces);
-                last.set_trailing(u32::try_from(trailing).map_err(|error| {
-                    int_context(error, "reused output gap exceeds the supported 4 GiB limit")
-                })?);
+                last.set_trailing(
+                    u32::try_from(trailing)
+                        .map_err(|error| int_context(error, "reused output gap exceeds the supported 4 GiB limit"))?,
+                );
             }
         }
     }
@@ -279,10 +244,7 @@ pub fn open_and_plan(request: OpenPlanRequest<'_, '_>) -> Result<OpenPlan> {
         // The tail writer starts at the aligned symbol-table offset. Clear
         // the intervening padding too: reused files otherwise retain old
         // bytes there, which also makes the content build ID nondeterministic.
-        let tail_start = file_data_end
-            .checked_add(7)
-            .context("output tail alignment overflows")?
-            & !7;
+        let tail_start = file_data_end.checked_add(7).context("output tail alignment overflows")? & !7;
         if tail_start > cursor {
             upfront.push((cursor, tail_start));
         }
@@ -301,23 +263,13 @@ pub fn open_and_plan(request: OpenPlanRequest<'_, '_>) -> Result<OpenPlan> {
                     return None;
                 }
                 let (start, end) = group.contiguous_range()?;
-                Some((
-                    (section.offset + u64::from(start)).get(),
-                    (section.offset + u64::from(end)).get(),
-                ))
+                Some(((section.offset + u64::from(start)).get(), (section.offset + u64::from(end)).get()))
             })
             .collect();
         upfront = subtract_covered(upfront, covered);
         upfront_code.sort_unstable();
     }
-    Ok(OpenPlan {
-        output,
-        jobs,
-        spans,
-        job_gaps,
-        upfront,
-        upfront_code,
-    })
+    Ok(OpenPlan { output, jobs, spans, job_gaps, upfront, upfront_code })
 }
 
 // The file ranges of the loaded sections lying inside another section's.
@@ -360,10 +312,7 @@ fn uncovered(mut start: u64, end: u64, nested: &[(u64, u64)]) -> Vec<(u64, u64)>
 // Both lists describe file ranges. Coalesce clear ranges, then omit only
 // bytes covered by validated, contiguous merge writes.
 /// Remove fully owned writer ranges after the final image policy is known.
-pub fn subtract_covered(
-    mut clear: Vec<(u64, u64)>,
-    mut covered: Vec<(u64, u64)>,
-) -> Vec<(u64, u64)> {
+pub fn subtract_covered(mut clear: Vec<(u64, u64)>, mut covered: Vec<(u64, u64)>) -> Vec<(u64, u64)> {
     clear.sort_unstable();
     covered.sort_unstable();
     let mut merged: Vec<(u64, u64)> = Vec::new();
@@ -404,19 +353,14 @@ const SPARSE_PADDING: u64 = 256 << 20;
 
 /// The bytes the output sections occupy in the file.
 pub fn section_file_bytes(outsecs: &[bald_layout_merge_types::OutputSection]) -> u64 {
-    (outsecs.iter())
-        .filter(|section| !section.is_nobits())
-        .fold(0, |bytes, section| bytes.saturating_add(section.size))
+    (outsecs.iter()).filter(|section| !section.is_nobits()).fold(0, |bytes, section| bytes.saturating_add(section.size))
 }
 
 /// The output bytes the merge write groups span.
 pub fn retained_merge_output_bytes(groups: &[bald_layout_merge_types::MergeWriteGroup<'_>]) -> u64 {
     groups.iter().fold(0u64, |bytes, group| {
         let (first, last) = group.first_and_last();
-        let span = last
-            .out_off
-            .saturating_add(last.bytes().len() as u32)
-            .saturating_sub(first.out_off) as u64;
+        let span = last.out_off.saturating_add(last.bytes().len() as u32).saturating_sub(first.out_off) as u64;
         bytes.saturating_add(span)
     })
 }
@@ -447,9 +391,7 @@ impl Population {
     pub fn stop(self) -> Result<()> {
         self.stop.store(true, std::sync::atomic::Ordering::Relaxed);
         if let Some(handle) = self.handle {
-            handle
-                .join()
-                .map_err(|_| anyhow::anyhow!("output population worker panicked"))?;
+            handle.join().map_err(|_| anyhow::anyhow!("output population worker panicked"))?;
         }
         Ok(())
     }
@@ -476,71 +418,47 @@ pub fn map_output(request: MapRequest<'_>) -> Result<MappedOutput> {
         upfront,
         upfront_code: (upfront_code, arch, lld),
     } = request;
-    let mapped_len = usize::try_from(total_size)
-        .map_err(|e| int_context(e, "output file exceeds address space"))?;
-    let content_len = usize::try_from(symtab_off)
-        .map_err(|e| int_context(e, "symbol table exceeds address space"))?;
+    let mapped_len = usize::try_from(total_size).map_err(|e| int_context(e, "output file exceeds address space"))?;
+    let content_len = usize::try_from(symtab_off).map_err(|e| int_context(e, "symbol table exceeds address space"))?;
     if content_len > mapped_len {
-        return Err(bald_error::internal(
-            "internal error: symbol table starts past the output file",
-        ));
+        return Err(bald_error::internal("internal error: symbol table starts past the output file"));
     }
-    let upfront_ranges = reused
-        .then(|| validate_upfront_ranges(upfront, mapped_len))
-        .transpose()?;
-    let code_ranges = reused
-        .then(|| validate_upfront_ranges(upfront_code, mapped_len))
-        .transpose()?;
-    let prepared_covers_output = prepared_map
-        .as_ref()
-        .is_some_and(|map| map.len() >= mapped_len);
+    let upfront_ranges = reused.then(|| validate_upfront_ranges(upfront, mapped_len)).transpose()?;
+    let code_ranges = reused.then(|| validate_upfront_ranges(upfront_code, mapped_len)).transpose()?;
+    let prepared_covers_output = prepared_map.as_ref().is_some_and(|map| map.len() >= mapped_len);
 
     // As with speculative reservation, tmpfs fallocate would zero the whole
     // image serially before the output workers can fault their own pages.
     // An image mostly made of alignment padding (a section aligned to
     // 2 GiB) stays sparse, as lld leaves it: allocating or prefaulting it
     // would write gigabytes of zeros.
-    let sparse = sparse_output
-        || (total_size.saturating_sub(section_bytes) >= SPARSE_PADDING
-            && total_size / 2 > section_bytes);
+    let sparse =
+        sparse_output || (total_size.saturating_sub(section_bytes) >= SPARSE_PADDING && total_size / 2 > section_bytes);
     #[cfg(target_os = "linux")]
     if !sparse
-        && bald_output_policy::output::PRODUCTION.late_fallocate(
-            reused,
-            prepared_covers_output,
-            total_size,
-        )
+        && bald_output_policy::output::PRODUCTION.late_fallocate(reused, prepared_covers_output, total_size)
         && bald_output_prepopulate::prepopulate_supported_on_file_system(file)
     {
-        let allocation_len = libc::off_t::try_from(total_size)
-            .context("output file exceeds the platform file-offset limit")?;
+        let allocation_len =
+            libc::off_t::try_from(total_size).context("output file exceeds the platform file-offset limit")?;
         unsafe { libc::fallocate(file.as_raw_fd(), 0, 0, allocation_len) };
     }
 
     let mut map = match prepared_map {
         Some(map) if prepared_covers_output => map,
         Some(map) => grow_prepared_mapping(map, file, path, mapped_len)?,
-        None => unsafe { MmapMut::map_mut(file) }
-            .with_context(|| format!("cannot mmap output file {}", path.display()))?,
+        None => {
+            unsafe { MmapMut::map_mut(file) }.with_context(|| format!("cannot mmap output file {}", path.display()))?
+        }
     };
     if map.len() < mapped_len {
-        return Err(bald_error::internal(
-            "internal error: output mapping is shorter than the requested output size",
-        ));
+        return Err(bald_error::internal("internal error: output mapping is shorter than the requested output size"));
     }
     #[cfg(target_os = "linux")]
     if streaming_write {
         unsafe {
-            libc::madvise(
-                map.as_mut_ptr().cast::<libc::c_void>(),
-                map.len(),
-                libc::MADV_HUGEPAGE,
-            );
-            libc::madvise(
-                map.as_mut_ptr().cast::<libc::c_void>(),
-                map.len(),
-                libc::MADV_RANDOM,
-            );
+            libc::madvise(map.as_mut_ptr().cast::<libc::c_void>(), map.len(), libc::MADV_HUGEPAGE);
+            libc::madvise(map.as_mut_ptr().cast::<libc::c_void>(), map.len(), libc::MADV_RANDOM);
         }
     }
 
@@ -559,12 +477,7 @@ pub fn map_output(request: MapRequest<'_>) -> Result<MappedOutput> {
         // SAFETY: Population joins the worker before map is dropped or resized;
         // the map preflight proved content_len<=mapped_len.
         Some(unsafe {
-            bald_output_populate::spawn_tail_write(
-                map.as_ptr() as usize,
-                mapped_len,
-                content_len & !4095,
-                stop.clone(),
-            )
+            bald_output_populate::spawn_tail_write(map.as_ptr() as usize, mapped_len, content_len & !4095, stop.clone())
         })
     } else if populate && mapped_len <= 64 << 20 && single_worker_cpu() {
         // A helper inherits this worker's sole CPU and cannot prepare pages
@@ -603,18 +516,15 @@ pub fn map_output(request: MapRequest<'_>) -> Result<MappedOutput> {
 
     if reused {
         const ZERO_CHUNK: usize = 2 << 20;
-        let ranges = upfront_ranges.internal_context(
-            "internal error: reused output is missing its validated clear ranges",
-        )?;
+        let ranges =
+            upfront_ranges.internal_context("internal error: reused output is missing its validated clear ranges")?;
         // A large gap (an `--incremental` link's room after a debug
         // section) becomes a hole rather than written zeros.
         let pieces: Vec<(usize, usize)> = ranges
             .into_iter()
             .flat_map(|(start, end)| punch(file, start, end))
             .flat_map(|(start, end)| {
-                (start..end)
-                    .step_by(ZERO_CHUNK)
-                    .map(move |offset| (offset, offset.saturating_add(ZERO_CHUNK).min(end)))
+                (start..end).step_by(ZERO_CHUNK).map(move |offset| (offset, offset.saturating_add(ZERO_CHUNK).min(end)))
             })
             .collect();
         let output = bald_parallel_write::SharedMut::new(&mut map);
@@ -628,11 +538,7 @@ pub fn map_output(request: MapRequest<'_>) -> Result<MappedOutput> {
         }
     }
 
-    Ok(MappedOutput {
-        map,
-        prepared_covers_output,
-        population: Population { stop, handle },
-    })
+    Ok(MappedOutput { map, prepared_covers_output, population: Population { stop, handle } })
 }
 
 /// The parts of `start..end` still to clear by writing: all of it, or the
@@ -662,12 +568,7 @@ fn punch_hole(_file: &std::fs::File, _at: usize, _len: usize) -> bool {
     false
 }
 
-fn grow_prepared_mapping(
-    map: MmapMut,
-    file: &std::fs::File,
-    path: &Path,
-    len: usize,
-) -> Result<MmapMut> {
+fn grow_prepared_mapping(map: MmapMut, file: &std::fs::File, path: &Path, len: usize) -> Result<MmapMut> {
     #[cfg(target_os = "linux")]
     {
         let mut map = map;
@@ -685,25 +586,17 @@ fn grow_prepared_mapping(
         let _ = len;
         drop(map);
     }
-    unsafe { MmapMut::map_mut(file) }
-        .with_context(|| format!("cannot mmap output file {}", path.display()))
+    unsafe { MmapMut::map_mut(file) }.with_context(|| format!("cannot mmap output file {}", path.display()))
 }
 
-fn validate_upfront_ranges(
-    ranges: &[(u64, u64)],
-    output_len: usize,
-) -> Result<Vec<(usize, usize)>> {
+fn validate_upfront_ranges(ranges: &[(u64, u64)], output_len: usize) -> Result<Vec<(usize, usize)>> {
     let mut checked = Vec::with_capacity(ranges.len());
     let mut previous_end = 0usize;
     for &(start, end) in ranges {
-        let start = usize::try_from(start)
-            .map_err(|e| int_context(e, "output clear range exceeds address space"))?;
-        let end = usize::try_from(end)
-            .map_err(|e| int_context(e, "output clear range exceeds address space"))?;
+        let start = usize::try_from(start).map_err(|e| int_context(e, "output clear range exceeds address space"))?;
+        let end = usize::try_from(end).map_err(|e| int_context(e, "output clear range exceeds address space"))?;
         if start < previous_end || end < start || end > output_len {
-            return Err(bald_error::internal(
-                "internal error: output clear ranges overlap or exceed the output image",
-            ));
+            return Err(bald_error::internal("internal error: output clear ranges overlap or exceed the output image"));
         }
         checked.push((start, end));
         previous_end = end;
@@ -725,39 +618,24 @@ mod tests {
                 unsafe { libc::sched_setaffinity(0, std::mem::size_of_val(&self.0), &self.0) };
             }
         }
-        let pool = rayon::ThreadPoolBuilder::new()
-            .num_threads(1)
-            .build()
-            .unwrap();
+        let pool = rayon::ThreadPoolBuilder::new().num_threads(1).build().unwrap();
         pool.install(|| {
             // SAFETY: both CPU sets have the kernel's exact advertised size;
             // the chosen CPU belongs to this thread's captured affinity.
             let restore = unsafe {
                 let mut saved: libc::cpu_set_t = std::mem::zeroed();
-                assert_eq!(
-                    libc::sched_getaffinity(0, std::mem::size_of_val(&saved), &mut saved),
-                    0
-                );
-                let cpu = (0..libc::CPU_SETSIZE as usize)
-                    .find(|&cpu| libc::CPU_ISSET(cpu, &saved))
-                    .unwrap();
+                assert_eq!(libc::sched_getaffinity(0, std::mem::size_of_val(&saved), &mut saved), 0);
+                let cpu = (0..libc::CPU_SETSIZE as usize).find(|&cpu| libc::CPU_ISSET(cpu, &saved)).unwrap();
                 let mut chosen: libc::cpu_set_t = std::mem::zeroed();
                 libc::CPU_SET(cpu, &mut chosen);
-                assert_eq!(
-                    libc::sched_setaffinity(0, std::mem::size_of_val(&chosen), &chosen),
-                    0
-                );
+                assert_eq!(libc::sched_setaffinity(0, std::mem::size_of_val(&chosen), &chosen), 0);
                 Restore(saved)
             };
             assert!(single_worker_cpu());
             let file = tempfile::NamedTempFile::new().unwrap();
             let bytes = vec![91; 1 << 20];
             std::fs::write(file.path(), &bytes).unwrap();
-            let MappedOutput {
-                mut map,
-                population,
-                ..
-            } = map_output(MapRequest {
+            let MappedOutput { mut map, population, .. } = map_output(MapRequest {
                 compare_reused: false,
                 path: file.path(),
                 file: file.as_file(),
@@ -800,11 +678,7 @@ mod tests {
         let mut map = unsafe { MmapMut::map_mut(file.as_file()) }.unwrap();
         map[8191] = 42;
         file.as_file().set_len(32768).unwrap();
-        let MappedOutput {
-            mut map,
-            population,
-            ..
-        } = map_output(MapRequest {
+        let MappedOutput { mut map, population, .. } = map_output(MapRequest {
             compare_reused: false,
             path: file.path(),
             file: file.as_file(),
@@ -851,10 +725,7 @@ mod tests {
     #[test]
     fn reused_output_clears_large_unaligned_gaps_and_preserves_neighbors() {
         for workers in [1, 4] {
-            let pool = rayon::ThreadPoolBuilder::new()
-                .num_threads(workers)
-                .build()
-                .unwrap();
+            let pool = rayon::ThreadPoolBuilder::new().num_threads(workers).build().unwrap();
             pool.install(|| {
                 let file = tempfile::NamedTempFile::new().unwrap();
                 let mut expected = vec![91; 20 << 20];
@@ -863,9 +734,7 @@ mod tests {
                 for &(start, end) in &ranges {
                     expected[start..end].fill(0);
                 }
-                let MappedOutput {
-                    map, population, ..
-                } = map_output(MapRequest {
+                let MappedOutput { map, population, .. } = map_output(MapRequest {
                     compare_reused: false,
                     path: file.path(),
                     file: file.as_file(),
@@ -895,9 +764,6 @@ mod tests {
             handle: Some(std::thread::spawn(|| panic!("population failed"))),
         };
 
-        assert_eq!(
-            population.stop().unwrap_err().to_string(),
-            "output population worker panicked"
-        );
+        assert_eq!(population.stop().unwrap_err().to_string(), "output population worker panicked");
     }
 }

@@ -12,11 +12,7 @@ impl Resolution<'_> {
     pub fn resolve(&self, objects: &[Object<'_>], r: Ref) -> Ref {
         self.cache.resolve(r, || {
             let s = &objects[r.0].symbols[r.1];
-            if s.local() || s.kind == 3 {
-                r
-            } else {
-                self.canonical[s.name]
-            }
+            if s.local() || s.kind == 3 { r } else { self.canonical[s.name] }
         })
     }
 }

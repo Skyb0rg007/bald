@@ -21,14 +21,11 @@ pub fn split_nobits(core: &mut BinCore<'_>, files: &[FileRef<'_>], deletions: &D
     // Each placed input section with the NOBITS-ness of its input header.
     let placed = || {
         files.iter().enumerate().flat_map(|(file, obj)| {
-            core.placements[file]
-                .iter()
-                .enumerate()
-                .filter_map(move |(shndx, placement)| {
-                    let out = placement.out_sec.output_section()?;
-                    let nobits = obj.sections[shndx].sh_type == SHT_NOBITS;
-                    Some((out, placement.offset, file, shndx, nobits))
-                })
+            core.placements[file].iter().enumerate().filter_map(move |(shndx, placement)| {
+                let out = placement.out_sec.output_section()?;
+                let nobits = obj.sections[shndx].sh_type == SHT_NOBITS;
+                Some((out, placement.offset, file, shndx, nobits))
+            })
         })
     };
     let mut mixed = vec![false; secs.len()];
@@ -77,6 +74,5 @@ pub fn split_nobits(core: &mut BinCore<'_>, files: &[FileRef<'_>], deletions: &D
 }
 
 fn is_c_identifier(name: &[u8]) -> bool {
-    name.first().is_some_and(|b| !b.is_ascii_digit())
-        && name.iter().all(|&b| b.is_ascii_alphanumeric() || b == b'_')
+    name.first().is_some_and(|b| !b.is_ascii_digit()) && name.iter().all(|&b| b.is_ascii_alphanumeric() || b == b'_')
 }

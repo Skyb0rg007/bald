@@ -11,11 +11,7 @@ fn anonymous_wildcards_rank_before_named_nodes() {
         for reverse in [false, true] {
             let named = format!("V1 {{ {named} }};");
             let anonymous = format!("{{ {anonymous} }};");
-            let (first, second) = if reverse {
-                (&anonymous, &named)
-            } else {
-                (&named, &anonymous)
-            };
+            let (first, second) = if reverse { (&anonymous, &named) } else { (&named, &anonymous) };
             let text = format!("{first}{second}");
             let mut script = VersionScript::parse_with(first, true).unwrap();
             script.append_text(second).unwrap();

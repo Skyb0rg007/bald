@@ -1,7 +1,7 @@
 use bald_macho_input::{archive::scan_archive_symbols, parse_bytes};
 use bald_macho_types::{
-    CPU_TYPE_ARM64, LC_LINKER_OPTION, LC_SYMTAB, MH_MAGIC_64, MH_OBJECT, MachHeader64, N_ABS,
-    N_EXT, N_UNDF, N_WEAK_REF, Nlist64, SymtabCommand,
+    CPU_TYPE_ARM64, LC_LINKER_OPTION, LC_SYMTAB, MH_MAGIC_64, MH_OBJECT, MachHeader64, N_ABS, N_EXT, N_UNDF,
+    N_WEAK_REF, Nlist64, SymtabCommand,
 };
 
 fn object() -> Vec<u8> {
@@ -17,41 +17,11 @@ fn object() -> Vec<u8> {
     };
     let strings = b"\0_common\0_undefined\0_weak\0_local\0_absolute\0";
     let symbols = [
-        Nlist64 {
-            n_strx: 1,
-            n_type: N_UNDF | N_EXT,
-            n_sect: 0,
-            n_desc: 0,
-            n_value: 8,
-        },
-        Nlist64 {
-            n_strx: 9,
-            n_type: N_UNDF | N_EXT,
-            n_sect: 0,
-            n_desc: 0,
-            n_value: 0,
-        },
-        Nlist64 {
-            n_strx: 20,
-            n_type: N_UNDF | N_EXT,
-            n_sect: 0,
-            n_desc: N_WEAK_REF,
-            n_value: 0,
-        },
-        Nlist64 {
-            n_strx: 26,
-            n_type: N_UNDF,
-            n_sect: 0,
-            n_desc: 0,
-            n_value: 0,
-        },
-        Nlist64 {
-            n_strx: 33,
-            n_type: N_ABS | N_EXT,
-            n_sect: 0,
-            n_desc: 0,
-            n_value: 42,
-        },
+        Nlist64 { n_strx: 1, n_type: N_UNDF | N_EXT, n_sect: 0, n_desc: 0, n_value: 8 },
+        Nlist64 { n_strx: 9, n_type: N_UNDF | N_EXT, n_sect: 0, n_desc: 0, n_value: 0 },
+        Nlist64 { n_strx: 20, n_type: N_UNDF | N_EXT, n_sect: 0, n_desc: N_WEAK_REF, n_value: 0 },
+        Nlist64 { n_strx: 26, n_type: N_UNDF, n_sect: 0, n_desc: 0, n_value: 0 },
+        Nlist64 { n_strx: 33, n_type: N_ABS | N_EXT, n_sect: 0, n_desc: 0, n_value: 42 },
     ];
     let table = SymtabCommand {
         cmd: LC_SYMTAB,
@@ -88,10 +58,7 @@ fn summary_matches_full_parser_and_borrows_names() {
     assert_eq!(summary.defined, defined);
     assert_eq!(summary.undefined, undefined);
     assert_eq!(summary.defined, [b"_common".as_slice(), b"_absolute"]);
-    assert_eq!(
-        summary.undefined,
-        [b"_undefined".as_slice(), b"_weak".as_slice()]
-    );
+    assert_eq!(summary.undefined, [b"_undefined".as_slice(), b"_weak".as_slice()]);
     assert!(data.as_ptr_range().contains(&summary.defined[0].as_ptr()));
 }
 
@@ -100,10 +67,7 @@ fn summary_checks_untrusted_counts_offsets_and_terminators() {
     for offset in [40, 44, 48, 52, 56] {
         let mut data = object();
         data[offset..offset + 4].copy_from_slice(&u32::MAX.to_le_bytes());
-        assert!(
-            scan_archive_symbols("bad", &data).is_err(),
-            "offset {offset}"
-        );
+        assert!(scan_archive_symbols("bad", &data).is_err(), "offset {offset}");
     }
     let mut data = object();
     *data.last_mut().unwrap() = b'x';

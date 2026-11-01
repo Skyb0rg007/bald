@@ -16,11 +16,7 @@ fn main() {
                 _ => case.parse().unwrap(),
             };
             let prefix = if case == "unaligned" { i % 8 } else { 0 };
-            let suffix = if matches!(case, "empty" | "unterminated") {
-                0
-            } else {
-                65
-            };
+            let suffix = if matches!(case, "empty" | "unterminated") { 0 } else { 65 };
             let mut bytes = vec![0x5a; prefix + length + suffix];
             for j in 0..length {
                 bytes[prefix + j] = ((i * 73 + j * 19) % 63 + 64) as u8;
@@ -31,15 +27,10 @@ fn main() {
             bytes
         })
         .collect();
-    let names: Vec<&[u8]> = storage
-        .iter()
-        .enumerate()
-        .map(|(i, bytes)| &bytes[if case == "unaligned" { i % 8 } else { 0 }..])
-        .collect();
-    let fingerprint = names.iter().fold(0u64, |h, name| {
-        h.wrapping_mul(0x100000001b3)
-            .wrapping_add(u64::from(elf_hash_cstr(name)))
-    });
+    let names: Vec<&[u8]> =
+        storage.iter().enumerate().map(|(i, bytes)| &bytes[if case == "unaligned" { i % 8 } else { 0 }..]).collect();
+    let fingerprint =
+        names.iter().fold(0u64, |h, name| h.wrapping_mul(0x100000001b3).wrapping_add(u64::from(elf_hash_cstr(name))));
     for name in &names {
         black_box(elf_hash_cstr(black_box(name)));
     }
@@ -49,8 +40,5 @@ fn main() {
             black_box(elf_hash_cstr(black_box(name)));
         }
     }
-    println!(
-        "{{\"ns\":{},\"names\":4096,\"fingerprint\":{fingerprint}}}",
-        start.elapsed().as_nanos()
-    );
+    println!("{{\"ns\":{},\"names\":4096,\"fingerprint\":{fingerprint}}}", start.elapsed().as_nanos());
 }

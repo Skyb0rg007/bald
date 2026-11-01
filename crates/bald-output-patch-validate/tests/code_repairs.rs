@@ -1,15 +1,11 @@
-use bald_input_cache_patch::{
-    BuildIdDescriptor, FieldWrite, PatchFile, PatchMode, PatchPlan, PatchSec,
-};
+use bald_input_cache_patch::{BuildIdDescriptor, FieldWrite, PatchFile, PatchMode, PatchPlan, PatchSec};
 use bald_input_patch_relocs::{PatchReloc, RelocTransplant};
 use bald_output_patch_validate::{ValidatedPatchOperation, validate_patch_plan};
 
 fn image(big: bool) -> Vec<u8> {
     let mut bytes = vec![0; 0x220];
     bytes[..7].copy_from_slice(&[0x7f, b'E', b'L', b'F', 2, if big { 2 } else { 1 }, 1]);
-    let mut put = |at, width, value| {
-        bald_test_support_base::bytes::write_word(&mut bytes, at, width, value, big)
-    };
+    let mut put = |at, width, value| bald_test_support_base::bytes::write_word(&mut bytes, at, width, value, big);
     put(18, 2, if big { 183 } else { 62 });
     put(40, 8, 64);
     put(58, 2, 64);
@@ -36,12 +32,7 @@ fn empty_plan() -> PatchPlan {
 fn transplant(map: &[u8], originals: &[FieldWrite], reloc: PatchReloc) -> Vec<u8> {
     transplant_to(map, originals, reloc, 8)
 }
-fn transplant_to(
-    map: &[u8],
-    originals: &[FieldWrite],
-    reloc: PatchReloc,
-    new_offset: u32,
-) -> Vec<u8> {
+fn transplant_to(map: &[u8], originals: &[FieldWrite], reloc: PatchReloc, new_offset: u32) -> Vec<u8> {
     transplant_from(map, originals, reloc, new_offset, vec![0; 16]).unwrap()
 }
 fn transplant_from(
@@ -57,9 +48,7 @@ fn transplant_from(
     let names_offset = map.len();
     map.extend(names);
     let big = map[5] == 2;
-    let mut put = |at, width, value| {
-        bald_test_support_base::bytes::write_word(&mut map, at, width, value, big)
-    };
+    let mut put = |at, width, value| bald_test_support_base::bytes::write_word(&mut map, at, width, value, big);
     put(60, 2, 3);
     put(62, 2, 2);
     put(128, 4, 1);
@@ -85,11 +74,7 @@ fn transplant_from(
             mode: PatchMode::Resize {
                 new_size: 16,
                 slot: 32,
-                transplants: vec![RelocTransplant {
-                    old_offset: 0,
-                    new_offset,
-                    reloc,
-                }],
+                transplants: vec![RelocTransplant { old_offset: 0, new_offset, reloc }],
                 snapshot_file_off: 0,
                 new_rela: Vec::new(),
             },
@@ -133,11 +118,7 @@ fn moved_fields_read_original_landing_pads_including_adjacent_bytes() {
             [0xf3, 0x0f, 0x1e, 0xfa, 0x44, 0x33, 0x22, 0x11]
         };
         map[0x200..0x208].copy_from_slice(&raw);
-        map[0x200..0x204].copy_from_slice(if big {
-            &[0x1f, 0x20, 0x03, 0xd5]
-        } else {
-            &[0x0f, 0x1f, 0x40, 0]
-        });
+        map[0x200..0x204].copy_from_slice(if big { &[0x1f, 0x20, 0x03, 0xd5] } else { &[0x0f, 0x1f, 0x40, 0] });
         let original = FieldWrite {
             target: bald_input_cache_patch::FieldTarget::Section,
             output_offset: 0x200,
@@ -147,20 +128,8 @@ fn moved_fields_read_original_landing_pads_including_adjacent_bytes() {
         let copied = transplant(&map, &[original], PatchReloc::Abs(8));
         assert_eq!(copied.as_slice(), raw);
         let moved = transplant(&map, &[original], PatchReloc::Pc(8));
-        let value = if big {
-            i64::from_be_bytes(raw)
-        } else {
-            i64::from_le_bytes(raw)
-        }
-        .wrapping_sub(8);
-        assert_eq!(
-            moved.as_slice(),
-            if big {
-                value.to_be_bytes()
-            } else {
-                value.to_le_bytes()
-            }
-        );
+        let value = if big { i64::from_be_bytes(raw) } else { i64::from_le_bytes(raw) }.wrapping_sub(8);
+        assert_eq!(moved.as_slice(), if big { value.to_be_bytes() } else { value.to_le_bytes() });
         assert_ne!(transplant(&map, &[], PatchReloc::Abs(8)), raw);
     }
 }
@@ -188,18 +157,10 @@ fn original_and_final_writes_are_ordered_and_build_id_never_overlaps() {
     };
     let (operations, _) = validate_patch_plan(&map, &plan).unwrap().into_parts();
     assert_eq!(operations.len(), 2);
-    let ValidatedPatchOperation::FieldWrite(write) = &operations[0] else {
-        panic!("missing original")
-    };
+    let ValidatedPatchOperation::FieldWrite(write) = &operations[0] else { panic!("missing original") };
     assert_eq!(write.bytes(), [0xf3, 0x0f, 0x1e, 0xfa]);
-    assert!(matches!(
-        operations[1],
-        ValidatedPatchOperation::CodeRewrites(_)
-    ));
-    plan.build_id = Some(BuildIdDescriptor {
-        output_offset: 0x202,
-        len: 4,
-    });
+    assert!(matches!(operations[1], ValidatedPatchOperation::CodeRewrites(_)));
+    plan.build_id = Some(BuildIdDescriptor { output_offset: 0x202, len: 4 });
     assert!(validate_patch_plan(&map, &plan).is_err());
 }
 
@@ -246,11 +207,7 @@ fn untrusted_repairs_cannot_overlap_or_leave_executable_sections() {
             },
         ],
     ] {
-        let plan = PatchPlan {
-            lld: false,
-            repairs: writes,
-            ..empty_plan()
-        };
+        let plan = PatchPlan { lld: false, repairs: writes, ..empty_plan() };
         assert!(validate_patch_plan(&map, &plan).is_err());
     }
 }
@@ -296,9 +253,7 @@ fn filename_repairs_are_confined_to_symbol_string_tables_in_both_byte_orders() {
     for big in [false, true] {
         let mut map = image(big);
         map.resize(0x300, 0);
-        let mut put = |at, width, value| {
-            bald_test_support_base::bytes::write_word(&mut map, at, width, value, big)
-        };
+        let mut put = |at, width, value| bald_test_support_base::bytes::write_word(&mut map, at, width, value, big);
         put(60, 2, 4);
         put(192 + 4, 4, 2); // SHT_SYMTAB
         put(192 + 24, 8, 0x240);
@@ -315,10 +270,8 @@ fn filename_repairs_are_confined_to_symbol_string_tables_in_both_byte_orders() {
             width: 1,
         });
         let (operations, _) = validate_patch_plan(&map, &plan).unwrap().into_parts();
-        assert!(
-            matches!(&operations[..], [ValidatedPatchOperation::FieldWrite(write)]
-            if write.output().as_range() == (0x281..0x282) && write.bytes() == b"x")
-        );
+        assert!(matches!(&operations[..], [ValidatedPatchOperation::FieldWrite(write)]
+            if write.output().as_range() == (0x281..0x282) && write.bytes() == b"x"));
         for (offset, width) in [(0x200, 1), (0x270, 1), (0x290, 1), (0x281, 4)] {
             plan.repairs[0].output_offset = offset;
             plan.repairs[0].width = width;
@@ -341,10 +294,7 @@ fn fixed_windows_preserve_instruction_bytes_and_original_repairs_in_both_byte_or
         let raw = [0x00, 0x00, 0x00, 0x94, 0x5f, 0x24, 0x03, 0xd5];
         map[0x200..0x208].copy_from_slice(&raw);
         for width in [1, 2, 4, 8] {
-            assert_eq!(
-                transplant_to(&map, &[], PatchReloc::Fixed(width), 0),
-                raw[..usize::from(width)]
-            );
+            assert_eq!(transplant_to(&map, &[], PatchReloc::Fixed(width), 0), raw[..usize::from(width)]);
         }
         map[0x200..0x204].copy_from_slice(&[5, 0, 0, 0x14]);
         let original = FieldWrite {
@@ -353,10 +303,7 @@ fn fixed_windows_preserve_instruction_bytes_and_original_repairs_in_both_byte_or
             value: u64::from(u32::from_le_bytes(raw[..4].try_into().unwrap())),
             width: 4,
         };
-        assert_eq!(
-            transplant_to(&map, &[original], PatchReloc::Fixed(8), 0),
-            raw
-        );
+        assert_eq!(transplant_to(&map, &[original], PatchReloc::Fixed(8), 0), raw);
     }
 }
 #[test]
@@ -370,11 +317,7 @@ fn branch_transplants_independently_reject_wrong_machine_relaxation_and_movement
     for big in [false, true] {
         for call in [false, true] {
             let mut map = image(big);
-            let machine = if big {
-                183u16.to_be_bytes()
-            } else {
-                183u16.to_le_bytes()
-            };
+            let machine = if big { 183u16.to_be_bytes() } else { 183u16.to_le_bytes() };
             map[18..20].copy_from_slice(&machine);
             let opcode = if call { 0x94000000u32 } else { 0x14000000 };
             let old = opcode | 17;
@@ -387,10 +330,7 @@ fn branch_transplants_independently_reject_wrong_machine_relaxation_and_movement
             );
             let mut relaxed = map.clone();
             relaxed[0x200..0x204].copy_from_slice(&0xd503201fu32.to_le_bytes());
-            assert!(
-                transplant_from(&relaxed, &[], PatchReloc::Branch26(call), 0, input.clone())
-                    .is_err()
-            );
+            assert!(transplant_from(&relaxed, &[], PatchReloc::Branch26(call), 0, input.clone()).is_err());
             let mut wrong = input.clone();
             wrong[..4].copy_from_slice(&(opcode ^ 0x80000000).to_le_bytes());
             assert!(transplant_from(&map, &[], PatchReloc::Branch26(call), 0, wrong).is_err());
@@ -413,48 +353,28 @@ fn scalar_projection_matrix_preserves_endian_signed_limits_and_unaligned_fields(
             for old in [min, min + 8, -1, 0, 1, max - 8, max] {
                 for new_offset in [0u32, 1, 3, 8] {
                     let mut map = image(big);
-                    let raw = if big {
-                        (old as i64).to_be_bytes()
-                    } else {
-                        (old as i64).to_le_bytes()
-                    };
-                    let raw = if big {
-                        &raw[8 - width as usize..]
-                    } else {
-                        &raw[..width as usize]
-                    };
+                    let raw = if big { (old as i64).to_be_bytes() } else { (old as i64).to_le_bytes() };
+                    let raw = if big { &raw[8 - width as usize..] } else { &raw[..width as usize] };
                     map[0x200..0x200 + width as usize].copy_from_slice(raw);
                     let before = map.clone();
-                    let result =
-                        transplant_from(&map, &[], PatchReloc::Pc(width), new_offset, vec![0; 16]);
+                    let result = transplant_from(&map, &[], PatchReloc::Pc(width), new_offset, vec![0; 16]);
                     let projected = old - i128::from(new_offset);
                     if width != 8 && !(min..=max).contains(&projected) {
                         assert!(result.is_err());
                     } else {
                         let bytes = result.unwrap();
                         let mut expanded =
-                            [if bytes[if big { 0 } else { bytes.len() - 1 }] & 128 != 0 {
-                                255
-                            } else {
-                                0
-                            }; 8];
+                            [if bytes[if big { 0 } else { bytes.len() - 1 }] & 128 != 0 { 255 } else { 0 }; 8];
                         if big {
                             expanded[8 - bytes.len()..].copy_from_slice(&bytes);
                         } else {
                             expanded[..bytes.len()].copy_from_slice(&bytes);
                         }
-                        let actual = if big {
-                            i64::from_be_bytes(expanded)
-                        } else {
-                            i64::from_le_bytes(expanded)
-                        };
+                        let actual = if big { i64::from_be_bytes(expanded) } else { i64::from_le_bytes(expanded) };
                         assert_eq!(actual, (old as i64).wrapping_sub(i64::from(new_offset)));
                     }
                     assert_eq!(map, before, "validation must not mutate the original image");
-                    assert_eq!(
-                        transplant_to(&map, &[], PatchReloc::Abs(width), new_offset),
-                        raw
-                    );
+                    assert_eq!(transplant_to(&map, &[], PatchReloc::Abs(width), new_offset), raw);
                 }
             }
         }

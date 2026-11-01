@@ -32,12 +32,7 @@ pub enum Flavor {
     Ld64Lld,
 }
 
-const FLAVORS: [Flavor; 4] = [
-    Flavor::LdLld,
-    Flavor::LldLink,
-    Flavor::WasmLd,
-    Flavor::Ld64Lld,
-];
+const FLAVORS: [Flavor; 4] = [Flavor::LdLld, Flavor::LldLink, Flavor::WasmLd, Flavor::Ld64Lld];
 
 impl Flavor {
     /// The driver's executable name, without a host suffix.
@@ -80,25 +75,14 @@ pub fn reference_lld_dir() -> &'static Path {
 /// gcc or clang flags that make the driver link with the reference LLD: the
 /// flavor directory as a program prefix, then `-fuse-ld=lld`.
 pub fn fuse_ld_lld() -> [String; 2] {
-    [
-        format!(
-            "-B{}{}",
-            reference_lld_dir().display(),
-            std::path::MAIN_SEPARATOR
-        ),
-        "-fuse-ld=lld".to_string(),
-    ]
+    [format!("-B{}{}", reference_lld_dir().display(), std::path::MAIN_SEPARATOR), "-fuse-ld=lld".to_string()]
 }
 
 /// `BALD_REFERENCE_LLD`, else the pinned toolchain's `rust-lld`.
 fn rust_lld() -> PathBuf {
     if let Some(path) = std::env::var_os("BALD_REFERENCE_LLD") {
         let path = reference_lld_override(&path);
-        assert!(
-            path.is_file(),
-            "BALD_REFERENCE_LLD={} is not a file",
-            path.display()
-        );
+        assert!(path.is_file(), "BALD_REFERENCE_LLD={} is not a file", path.display());
         return path;
     }
     let sysroot = rustc(&["--print", "sysroot"]);
@@ -136,12 +120,7 @@ fn rustc(args: &[&str]) -> String {
         .args(args)
         .output()
         .unwrap_or_else(|error| panic!("run {} {args:?}: {error}", rustc.display()));
-    assert!(
-        output.status.success(),
-        "{} {args:?}: {}",
-        rustc.display(),
-        String::from_utf8_lossy(&output.stderr)
-    );
+    assert!(output.status.success(), "{} {args:?}: {}", rustc.display(), String::from_utf8_lossy(&output.stderr));
     String::from_utf8(output.stdout).expect("rustc prints UTF-8")
 }
 
@@ -159,28 +138,19 @@ fn flavor_dir(rust_lld: &Path) -> PathBuf {
     if dir.is_dir() {
         return dir;
     }
-    std::fs::create_dir_all(&root)
-        .unwrap_or_else(|error| panic!("create {}: {error}", root.display()));
-    let nanos = SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .map_or(0, |elapsed| elapsed.subsec_nanos());
+    std::fs::create_dir_all(&root).unwrap_or_else(|error| panic!("create {}: {error}", root.display()));
+    let nanos = SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |elapsed| elapsed.subsec_nanos());
     let staging = root.join(format!(".staging-{}-{nanos}", std::process::id()));
-    std::fs::create_dir(&staging)
-        .unwrap_or_else(|error| panic!("create {}: {error}", staging.display()));
+    std::fs::create_dir(&staging).unwrap_or_else(|error| panic!("create {}: {error}", staging.display()));
     for flavor in FLAVORS {
         let link = staging.join(flavor.file_name());
-        link_file(rust_lld, &link).unwrap_or_else(|error| {
-            panic!("link {} to {}: {error}", link.display(), rust_lld.display())
-        });
+        link_file(rust_lld, &link)
+            .unwrap_or_else(|error| panic!("link {} to {}: {error}", link.display(), rust_lld.display()));
     }
     if std::fs::rename(&staging, &dir).is_err() {
         // Another process published the directory first.
         let _ = std::fs::remove_dir_all(&staging);
-        assert!(
-            dir.is_dir(),
-            "publish the reference LLD directory {}",
-            dir.display()
-        );
+        assert!(dir.is_dir(), "publish the reference LLD directory {}", dir.display());
     }
     dir
 }
@@ -194,10 +164,7 @@ fn parent_dir() -> PathBuf {
             let deps = exe.parent()?;
             (deps.file_name()? == "deps").then(|| deps.parent().map(Path::to_path_buf))?
         })
-        .map_or_else(
-            || std::env::temp_dir().join("bald-reference-lld"),
-            |profile| profile.join("reference-lld"),
-        )
+        .map_or_else(|| std::env::temp_dir().join("bald-reference-lld"), |profile| profile.join("reference-lld"))
 }
 
 fn link_file(original: &Path, link: &Path) -> std::io::Result<()> {
@@ -238,12 +205,7 @@ mod tests {
 
     #[test]
     fn every_flavor_runs_the_reference_lld() {
-        for flavor in [
-            Flavor::LdLld,
-            Flavor::LldLink,
-            Flavor::WasmLd,
-            Flavor::Ld64Lld,
-        ] {
+        for flavor in [Flavor::LdLld, Flavor::LldLink, Flavor::WasmLd, Flavor::Ld64Lld] {
             let output = reference_lld(flavor).arg("--version").output().unwrap();
             assert!(output.status.success(), "{}", flavor.name());
             assert!(String::from_utf8_lossy(&output.stdout).starts_with("LLD "));
@@ -255,13 +217,7 @@ mod tests {
         let workspace = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
         let resolved = reference_lld_override("rust-toolchain.toml".as_ref());
         assert!(resolved.is_absolute());
-        assert_eq!(
-            resolved.canonicalize().unwrap(),
-            workspace
-                .join("rust-toolchain.toml")
-                .canonicalize()
-                .unwrap()
-        );
+        assert_eq!(resolved.canonicalize().unwrap(), workspace.join("rust-toolchain.toml").canonicalize().unwrap());
         let absolute = workspace.canonicalize().unwrap().join("Cargo.toml");
         assert_eq!(reference_lld_override(absolute.as_os_str()), absolute);
     }

@@ -61,11 +61,7 @@ fn arm(files: &[FileRef]) -> bool {
 fn exidx_section(outsecs: &[OutputSection]) -> Option<usize> {
     let mut tables = (outsecs.iter().enumerate()).filter(|(_, section)| is_table(section));
     let first = tables.clone().next()?.0;
-    Some(
-        tables
-            .find(|(_, section)| &*section.name == NAME)
-            .map_or(first, |(index, _)| index),
-    )
+    Some(tables.find(|(_, section)| &*section.name == NAME).map_or(first, |(index, _)| index))
 }
 
 /// Each `SHT_ARM_EXIDX` input placed in a table, as (file, section index,
@@ -75,17 +71,12 @@ fn inputs<'a>(
     placements: &'a [&mut [Placement]],
     outsecs: &'a [OutputSection],
 ) -> impl Iterator<Item = (usize, usize, usize)> + 'a {
-    files
-        .iter()
-        .zip(placements)
-        .enumerate()
-        .flat_map(move |(file, (obj, placements))| {
-            (obj.sections.iter().enumerate()).filter_map(move |(index, section)| {
-                let output = placements[index].out_sec.output_section()?.index();
-                (section.sh_type == SHT_ARM_EXIDX && is_table(&outsecs[output]))
-                    .then_some((file, index, output))
-            })
+    files.iter().zip(placements).enumerate().flat_map(move |(file, (obj, placements))| {
+        (obj.sections.iter().enumerate()).filter_map(move |(index, section)| {
+            let output = placements[index].out_sec.output_section()?.index();
+            (section.sh_type == SHT_ARM_EXIDX && is_table(&outsecs[output])).then_some((file, index, output))
         })
+    })
 }
 
 /// Executable input sections no `.ARM.exidx` input describes, as (output
@@ -115,14 +106,12 @@ fn uncovered(
                 .iter()
                 .enumerate()
                 .filter_map(move |(index, placement)| {
-                    if folded.is_some_and(|folded| {
-                        folded.contains(&InputSectionId::from_usize_unchecked(file, index))
-                    }) {
+                    if folded.is_some_and(|folded| folded.contains(&InputSectionId::from_usize_unchecked(file, index)))
+                    {
                         return None;
                     }
                     let output = placement.out_sec.output_section()?.index();
-                    let code = outsecs[output].flags & (SHF_ALLOC | SHF_EXECINSTR)
-                        == SHF_ALLOC | SHF_EXECINSTR;
+                    let code = outsecs[output].flags & (SHF_ALLOC | SHF_EXECINSTR) == SHF_ALLOC | SHF_EXECINSTR;
                     (code && !covered[index] && obj.section_geometry(index).0 != 0).then(|| {
                         (
                             output,
@@ -229,10 +218,7 @@ fn table_entries(
             Some((
                 placement.out_sec.output_section()?.index(),
                 order
-                    .get(&InputSectionId::from_usize_unchecked(
-                        file,
-                        obj.sections[index].sh_link as usize,
-                    ))
+                    .get(&InputSectionId::from_usize_unchecked(file, obj.sections[index].sh_link as usize))
                     .copied()
                     .unwrap_or(placement.offset),
             ))
@@ -242,20 +228,13 @@ fn table_entries(
         let bytes = obj.section_bytes(index).unwrap_or_default();
         let references = table_references(
             count,
-            obj.relas_for(index)
-                .into_iter()
-                .flat_map(|rows| rows.iter())
-                .map(|rela| rela.r_offset),
+            obj.relas_for(index).into_iter().flat_map(|rows| rows.iter()).map(|rela| rela.r_offset),
         );
         for (entry, referenced) in references.into_iter().enumerate() {
             let at = entry * 8 + 4;
             let word = bytes.get(at..at + 4).map_or(0, |b| {
                 let b = b.try_into().unwrap();
-                if obj.big_endian {
-                    u32::from_be_bytes(b)
-                } else {
-                    u32::from_le_bytes(b)
-                }
+                if obj.big_endian { u32::from_be_bytes(b) } else { u32::from_le_bytes(b) }
             });
             let kind = unwind_kind(word, referenced);
             tables[table].0.push((output, offset, entry, kind));
@@ -338,19 +317,12 @@ pub fn reserve_thunks(files: &[FileRef], bin: &mut Bin<'_>, groups: &[(OutputSec
     };
     let (entries, copied) = std::mem::take(&mut tables[exidx]);
     // A group goes before the input section at its offset.
-    let thunks = groups
-        .iter()
-        .map(|&(output, offset)| (output.index(), offset, 0, Description::CantUnwind));
+    let thunks = groups.iter().map(|&(output, offset)| (output.index(), offset, 0, Description::CantUnwind));
     let with: Entries = thunks.chain(entries.iter().copied()).collect();
     let bytes = [false, true]
         .into_iter()
         .map(|merge| {
-            room(&mut with.clone(), copied, true, merge).saturating_sub(room(
-                &mut entries.clone(),
-                copied,
-                true,
-                merge,
-            ))
+            room(&mut with.clone(), copied, true, merge).saturating_sub(room(&mut entries.clone(), copied, true, merge))
         })
         .max()
         .unwrap_or(0)
@@ -414,16 +386,12 @@ pub fn refine(
         return false;
     }
     outsecs[exidx].size -= bytes;
-    if let Some(advance) = plans
-        .iter_mut()
-        .find(|p| p.out_sec.index() == exidx)
-        .and_then(|plan| {
-            plan.items.iter_mut().rev().find_map(|item| match item {
-                ScriptItem::Input { advance, .. } => Some(advance),
-                _ => None,
-            })
+    if let Some(advance) = plans.iter_mut().find(|p| p.out_sec.index() == exidx).and_then(|plan| {
+        plan.items.iter_mut().rev().find_map(|item| match item {
+            ScriptItem::Input { advance, .. } => Some(advance),
+            _ => None,
         })
-    {
+    }) {
         *advance -= bytes;
     }
     true
@@ -449,11 +417,7 @@ pub fn finish(
 ) -> Result<RelocationOffsets> {
     let word = |bytes: &[u8]| {
         let bytes = bytes[..4].try_into().unwrap();
-        if big {
-            u32::from_be_bytes(bytes)
-        } else {
-            u32::from_le_bytes(bytes)
-        }
+        if big { u32::from_be_bytes(bytes) } else { u32::from_le_bytes(bytes) }
     };
     let Some(exidx) = exidx_section(outsecs).filter(|_| arm(files)) else {
         return Ok(Vec::new());
@@ -474,38 +438,25 @@ pub fn finish(
             .get(start..start + size as usize)
             .filter(|_| offset + size <= section.size)
             .ok_or_else(|| bald_error::internal(".ARM.exidx input is outside its table"))?;
-        tables[table].extend(
-            entries
-                .as_chunks::<8>()
-                .0
-                .iter()
-                .enumerate()
-                .map(|(i, entry)| {
-                    let at = section.addr + offset + i as u64 * 8;
-                    let function = prel31(word(&entry[..4]), at);
-                    let unwind = word(&entry[4..]);
-                    let inline = unwind == EXIDX_CANTUNWIND || unwind & 0x8000_0000 != 0;
-                    let extab = (!inline).then(|| prel31(unwind, at + 4));
-                    if track {
-                        originals.push((at, function, unwind, extab));
-                    }
-                    (function, unwind, extab, true)
-                }),
-        );
+        tables[table].extend(entries.as_chunks::<8>().0.iter().enumerate().map(|(i, entry)| {
+            let at = section.addr + offset + i as u64 * 8;
+            let function = prel31(word(&entry[..4]), at);
+            let unwind = word(&entry[4..]);
+            let inline = unwind == EXIDX_CANTUNWIND || unwind & 0x8000_0000 != 0;
+            let extab = (!inline).then(|| prel31(unwind, at + 4));
+            if track {
+                originals.push((at, function, unwind, extab));
+            }
+            (function, unwind, extab, true)
+        }));
     }
     let table_address = lld.then_some(outsecs[exidx].addr);
     tables[exidx].extend(
-        uncovered(
-            files,
-            placements,
-            outsecs,
-            &FxHashMap::default(),
-            (!folded.is_empty()).then_some(folded),
-        )
-        .iter()
-        .map(|&(output, offset)| (outsecs[output].addr + offset, EXIDX_CANTUNWIND, None, false))
-        .chain((thunks.iter()).map(|&thunk| (thunk & !1, EXIDX_CANTUNWIND, None, false)))
-        .filter(|&(function, ..)| table_address.is_none_or(|at| in_prel31(function, at))),
+        uncovered(files, placements, outsecs, &FxHashMap::default(), (!folded.is_empty()).then_some(folded))
+            .iter()
+            .map(|&(output, offset)| (outsecs[output].addr + offset, EXIDX_CANTUNWIND, None, false))
+            .chain((thunks.iter()).map(|&thunk| (thunk & !1, EXIDX_CANTUNWIND, None, false)))
+            .filter(|&(function, ..)| table_address.is_none_or(|at| in_prel31(function, at))),
     );
     let text_end = text_end(outsecs, table_address);
     for (table, mut entries) in tables.into_iter().enumerate() {
@@ -526,22 +477,11 @@ pub fn finish(
         let mut start = 0;
         while start < entries.len() {
             let end = start + entries[start..].partition_point(|e| e.0 == entries[start].0);
-            let winner = entries[start..end]
-                .iter()
-                .rfind(|e| e.3)
-                .copied()
-                .unwrap_or(entries[end - 1]);
+            let winner = entries[start..end].iter().rfind(|e| e.3).copied().unwrap_or(entries[end - 1]);
             entries[start..end].fill(winner);
             start = end;
         }
-        write_table(
-            out,
-            &outsecs[table],
-            entries,
-            big,
-            merge,
-            track.then_some(&mut written),
-        )?;
+        write_table(out, &outsecs[table], entries, big, merge, track.then_some(&mut written))?;
     }
     written.sort_by_key(|e: &(u64, u64, u32, Option<u64>)| e.0);
     let mut offsets = Vec::with_capacity(originals.len() * 2);
@@ -549,12 +489,7 @@ pub fn finish(
         let index = written.partition_point(|e| e.0 <= function);
         let entry = index.checked_sub(1).and_then(|i| written.get(i));
         offsets.push((old, entry.map(|e| e.1)));
-        offsets.push((
-            old + 4,
-            entry
-                .filter(|e| e.2 == unwind && e.3 == extab)
-                .map(|e| e.1 + 4),
-        ));
+        offsets.push((old + 4, entry.filter(|e| e.2 == unwind && e.3 == extab).map(|e| e.1 + 4)));
     }
     offsets.sort_unstable_by_key(|e| e.0);
     Ok(offsets)
@@ -591,9 +526,7 @@ fn write_table(
         return Err(bald_error::internal(".ARM.exidx outgrew its reservation"));
     }
     if entries.len() < slots {
-        return Err(bald_error::internal(
-            ".ARM.exidx reservation has no distinct coverage entries",
-        ));
+        return Err(bald_error::internal(".ARM.exidx reservation has no distinct coverage entries"));
     }
     let mut spare = slots - kept;
     let mut i = 0;
@@ -617,11 +550,7 @@ fn write_table(
             None => unwind,
         };
         let put = |v: u32| {
-            if big {
-                v.to_be_bytes()
-            } else {
-                v.to_le_bytes()
-            }
+            if big { v.to_be_bytes() } else { v.to_le_bytes() }
         };
         table[i * 8..i * 8 + 4].copy_from_slice(&put(word0));
         table[i * 8 + 4..i * 8 + 8].copy_from_slice(&put(word1));

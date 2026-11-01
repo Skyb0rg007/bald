@@ -15,10 +15,7 @@ fn link(linker: &Path, objects: &[PathBuf], image: &Path, threads: &str, relax: 
         command.args(["--no-fork", threads]);
     }
     command.arg(if relax { "--relax" } else { "--no-relax" });
-    output_ok(
-        command.args(objects).arg("-o").arg(image),
-        "link unwind fixture",
-    );
+    output_ok(command.args(objects).arg("-o").arg(image), "link unwind fixture");
 }
 
 #[test]
@@ -82,13 +79,7 @@ fde_end:
     for linker in [PathBuf::from("ld"), bald_executable()] {
         for threads in ["--threads=1", "--threads=4"] {
             let image = t.path("lsda");
-            link(
-                &linker,
-                std::slice::from_ref(&object),
-                &image,
-                threads,
-                true,
-            );
+            link(&linker, std::slice::from_ref(&object), &image, threads, true);
             assert_eq!(run(&image).status.code(), Some(0), "{linker:?}/{threads}");
         }
     }
@@ -157,13 +148,7 @@ fde2_end:
             }
             for threads in ["--threads=1", "--threads=4"] {
                 let image = t.path("coordinates");
-                link(
-                    &linker,
-                    std::slice::from_ref(&object),
-                    &image,
-                    threads,
-                    relax,
-                );
+                link(&linker, std::slice::from_ref(&object), &image, threads, relax);
                 let start = sym_addr(&image, "_start");
                 let second = sym_addr(&image, "second");
                 if linker == bald_executable() {
@@ -233,18 +218,9 @@ fde_end:
         // A singleton reference link independently checks each relocated rule.
         // LLD currently folds the two operations together in a combined link.
         let image = t.path("singleton");
-        link(
-            &reference_lld_path(Flavor::LdLld),
-            &[object.clone(), delta.clone()],
-            &image,
-            "--threads=1",
-            true,
-        );
+        link(&reference_lld_path(Flavor::LdLld), &[object.clone(), delta.clone()], &image, "--threads=1", true);
         let frames = readelf_stdout(&["--debug-dump=frames"], &image);
-        assert!(
-            frames.contains(&format!("DW_CFA_def_cfa: r2 (sp) ofs {expected}")),
-            "{frames}"
-        );
+        assert!(frames.contains(&format!("DW_CFA_def_cfa: r2 (sp) ofs {expected}")), "{frames}");
         objects.push(object);
     }
     objects.push(delta);
@@ -254,10 +230,7 @@ fde_end:
         let frames = readelf_stdout(&["--debug-dump=frames"], &image);
         assert_eq!(frames.matches(" CIE\n").count(), 2, "{frames}");
         for expected in [24, 8] {
-            assert!(
-                frames.contains(&format!("DW_CFA_def_cfa: r2 (sp) ofs {expected}")),
-                "{frames}"
-            );
+            assert!(frames.contains(&format!("DW_CFA_def_cfa: r2 (sp) ofs {expected}")), "{frames}");
         }
     }
 }

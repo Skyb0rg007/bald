@@ -31,8 +31,7 @@ impl State {
             packed: if fallback { 0 } else { packed },
             fallback,
         };
-        let fits =
-            hints.packed == self.packed && hints.fallback == self.fallback && required <= available;
+        let fits = hints.packed == self.packed && hints.fallback == self.fallback && required <= available;
         (hints, fits)
     }
 }
@@ -62,20 +61,11 @@ mod tests {
         let (first, fits) = State::default().next_hints(0, 8, 1);
         assert!(!fits);
         assert_eq!((first.bytes, first.packed, first.fallback), (8, 1, false));
-        let packed = State {
-            packed: 1,
-            ..State::default()
-        };
+        let packed = State { packed: 1, ..State::default() };
         let (fallback, fits) = packed.next_hints(8, 0, 0);
         assert!(!fits);
-        assert_eq!(
-            (fallback.bytes, fallback.packed, fallback.fallback),
-            (0, 0, true)
-        );
-        let state = State {
-            fallback: true,
-            ..State::default()
-        };
+        assert_eq!((fallback.bytes, fallback.packed, fallback.fallback), (0, 0, true));
+        let state = State { fallback: true, ..State::default() };
         let (settled, fits) = state.next_hints(0, 0, 0);
         assert!(fits);
         assert_eq!(settled, fallback);

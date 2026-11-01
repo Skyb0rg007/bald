@@ -40,12 +40,7 @@ impl Split {
     where
         I: IntoParallelIterator<Iter: IndexedParallelIterator, Item: PartialEq + Debug>,
     {
-        let result = iter.into_par_iter().with_producer(Split {
-            i,
-            j,
-            k,
-            reverse: false,
-        });
+        let result = iter.into_par_iter().with_producer(Split { i, j, k, reverse: false });
         assert_eq!(result, expected);
     }
 
@@ -53,12 +48,7 @@ impl Split {
     where
         I: IntoParallelIterator<Iter: IndexedParallelIterator, Item: PartialEq + Debug>,
     {
-        let result = iter.into_par_iter().with_producer(Split {
-            i,
-            j,
-            k,
-            reverse: true,
-        });
+        let result = iter.into_par_iter().with_producer(Split { i, j, k, reverse: true });
         assert!(result.iter().eq(expected.iter().rev()));
     }
 }

@@ -16,21 +16,17 @@ pub fn materialize(
     headerless: bool,
     magic: bald_args_elf::Magic,
 ) {
-    let Some(script) = script.filter(|s| !s.lld && (s.default_precedes || s.insert().is_some()))
-    else {
+    let Some(script) = script.filter(|s| !s.lld && (s.default_precedes || s.insert().is_some())) else {
         return;
     };
     let addressed = RefCell::new(FxHashSet::default());
-    let names =
-        script.refs(|expression, names| collect(expression, names, &mut addressed.borrow_mut()));
+    let names = script.refs(|expression, names| collect(expression, names, &mut addressed.borrow_mut()));
     let addressed = addressed.into_inner();
     for name in names {
         if outputs.by_name.contains_key(name) {
             continue;
         }
-        let Some((flags, kind, alignment)) =
-            policy::description(arch, name, shared, headerless, magic)
-        else {
+        let Some((flags, kind, alignment)) = policy::description(arch, name, shared, headerless, magic) else {
             continue;
         };
         // ADDR/LOADADDR instantiate the description before expression evaluation,
@@ -101,15 +97,12 @@ pub fn finish_empty(
     magic: bald_args_elf::Magic,
 ) {
     let Some(index) = outputs.iter().position(|output| {
-        output.name.as_ref() == b".gnu.build.attributes"
-            && output.backend_metadata.description_alignment().is_some()
+        output.name.as_ref() == b".gnu.build.attributes" && output.backend_metadata.description_alignment().is_some()
     }) else {
         return;
     };
     let address = if magic == bald_args_elf::Magic::Normal {
-        bald_layout_script_defaults::cursor(outputs, order, (arch, page, separate))
-            .tail
-            .value
+        bald_layout_script_defaults::cursor(outputs, order, (arch, page, separate)).tail.value
     } else {
         let end = outputs
             .iter()

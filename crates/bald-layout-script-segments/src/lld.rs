@@ -26,10 +26,7 @@ pub(super) fn offsets(
             if first == i {
                 congruent(off, outputs[i].addr, policy.page.max(outputs[i].align))
             } else {
-                outputs[first]
-                    .offset
-                    .get()
-                    .wrapping_add(outputs[i].addr.wrapping_sub(outputs[first].addr))
+                outputs[first].offset.get().wrapping_add(outputs[i].addr.wrapping_sub(outputs[first].addr))
             }
         } else {
             congruent(off, 0, outputs[i].align.max(1))
@@ -58,22 +55,17 @@ pub fn header_loads(
     let mut relro = crate::relro::Run::default();
     for &id in order {
         let sec = &outputs[id];
-        if sec.flags & SHF_ALLOC == 0 || sec.is_nobits() && sec.flags & bald_elf_types::SHF_TLS != 0
-        {
+        if sec.flags & SHF_ALLOC == 0 || sec.is_nobits() && sec.flags & bald_elf_types::SHF_TLS != 0 {
             continue;
         }
         let next = sec.perm_for(true);
-        let description = sec
-            .script_index()
-            .and_then(|i| match &script.commands()[i] {
-                bald_script_sections::Command::Output(o) => Some(o),
-                _ => None,
-            });
-        let regions = description
-            .map(|o| (o.region.as_deref(), o.lma_region.as_deref()))
-            .unwrap_or_default();
-        let changed = previous.is_some_and(|p| p != regions)
-            || previous.is_some() && description.is_some_and(|o| o.at.is_some());
+        let description = sec.script_index().and_then(|i| match &script.commands()[i] {
+            bald_script_sections::Command::Output(o) => Some(o),
+            _ => None,
+        });
+        let regions = description.map(|o| (o.region.as_deref(), o.lma_region.as_deref())).unwrap_or_default();
+        let changed =
+            previous.is_some_and(|p| p != regions) || previous.is_some() && description.is_some_and(|o| o.at.is_some());
         let relro_end = lld.relro.is_some_and(|now| relro.step(sec, now));
         if lld.breaks(flags, next) || changed || relro_end {
             count += 1;

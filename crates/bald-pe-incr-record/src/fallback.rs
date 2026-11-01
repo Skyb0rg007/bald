@@ -1,8 +1,6 @@
 //! Retain legacy contribution proofs only where they can add capabilities.
 use bald_coff::CoffObject;
-use bald_coff_types::{
-    IMAGE_FILE_MACHINE_I386, IMAGE_REL_I386_REL32, IMAGE_SYM_CLASS_WEAK_EXTERNAL,
-};
+use bald_coff_types::{IMAGE_FILE_MACHINE_I386, IMAGE_REL_I386_REL32, IMAGE_SYM_CLASS_WEAK_EXTERNAL};
 use bald_pe_write_plan::PeOptions;
 use bald_pe_write_prepare::Prepared;
 use rustc_hash::FxHashSet;
@@ -36,9 +34,7 @@ pub fn inputs(
             .iter()
             .enumerate()
             .filter(|(oi, object)| {
-                opts.incremental_inputs
-                    .as_ref()
-                    .is_none_or(|hot| hot.contains(&object.name))
+                opts.incremental_inputs.as_ref().is_none_or(|hot| hot.contains(&object.name))
                     && needs_legacy(object, &prepared.comdats[*oi])
             })
             .map(|(_, object)| object.name.clone())
@@ -68,8 +64,7 @@ fn needs_legacy(object: &CoffObject<'_>, roles: &[Option<bald_pe_comdat::Comdat<
         let data = object.section_data(&object.sections[index]);
         if object.relocs(index).any(|relocation| {
             relocation.rtype == IMAGE_REL_I386_REL32
-                && (object.sections[index].characteristics & bald_coff_types::IMAGE_SCN_CNT_CODE
-                    == 0
+                && (object.sections[index].characteristics & bald_coff_types::IMAGE_SCN_CNT_CODE == 0
                     || relocation
                         .virtual_address
                         .checked_sub(1)
@@ -82,20 +77,12 @@ fn needs_legacy(object: &CoffObject<'_>, roles: &[Option<bald_pe_comdat::Comdat<
         // C13 and ordinary type records use the same PDB rebuilding engine
         // in both paths. Precompiled/server and other debug sections retain
         // their legacy proofs.
-        if matches!(
-            name,
-            b".llvm_addrsig" | b".debug$S" | b".debug$T" | b".debug$H"
-        ) {
+        if matches!(name, b".llvm_addrsig" | b".debug$S" | b".debug$T" | b".debug$H") {
             continue;
         }
         if ![b".text".as_slice(), b".data", b".rdata", b".bss"]
             .into_iter()
-            .any(|prefix| {
-                name == prefix
-                    || name
-                        .strip_prefix(prefix)
-                        .is_some_and(|tail| tail.starts_with(b"$"))
-            })
+            .any(|prefix| name == prefix || name.strip_prefix(prefix).is_some_and(|tail| tail.starts_with(b"$")))
         {
             return true;
         }

@@ -5,9 +5,7 @@ fn expected(blob: &[u8], base: usize, writes: &[(usize, &[u8])]) -> Option<u32> 
     let mut bytes = blob.to_vec();
     for &(offset, replacement) in writes {
         let at = offset.checked_sub(base)?;
-        bytes
-            .get_mut(at..at.checked_add(replacement.len())?)?
-            .copy_from_slice(replacement);
+        bytes.get_mut(at..at.checked_add(replacement.len())?)?.copy_from_slice(replacement);
     }
     Some(blob_check(&bytes))
 }
@@ -15,8 +13,8 @@ fn expected(blob: &[u8], base: usize, writes: &[(usize, &[u8])]) -> Option<u32> 
 #[test]
 fn streamed_checks_match_the_wire_hash_across_stripes_and_short_input_cutoffs() {
     for len in [
-        0, 1, 8, 16, 17, 31, 32, 64, 127, 128, 129, 239, 240, 241, 255, 256, 257, 511, 512, 1023,
-        1024, 1025, 4096, 16384, 65536,
+        0, 1, 8, 16, 17, 31, 32, 64, 127, 128, 129, 239, 240, 241, 255, 256, 257, 511, 512, 1023, 1024, 1025, 4096,
+        16384, 65536,
     ] {
         let blob: Vec<_> = (0..len).map(|i| (i * 37) as u8).collect();
         let replacement: Vec<_> = blob.iter().map(|&b| b ^ 165).collect();
@@ -26,10 +24,7 @@ fn streamed_checks_match_the_wire_hash_across_stripes_and_short_input_cutoffs() 
                 vec![],
                 vec![(73 + split, &replacement[split..])],
                 vec![(73, &replacement[..split])],
-                vec![
-                    (73 + split, &replacement[split..]),
-                    (73, &replacement[..split]),
-                ],
+                vec![(73 + split, &replacement[split..]), (73, &replacement[..split])],
                 vec![(73 + len, &[][..]), (73, &replacement[..])],
             ] {
                 assert_eq!(
@@ -55,10 +50,7 @@ fn arbitrary_write_order_and_overlaps_preserve_last_write_wins() {
             let count = (random as usize % 65).min(len - at);
             writes.push((at + 31, vec![i as u8; count]));
         }
-        let writes: Vec<_> = writes
-            .iter()
-            .map(|(at, bytes)| (*at, bytes.as_slice()))
-            .collect();
+        let writes: Vec<_> = writes.iter().map(|(at, bytes)| (*at, bytes.as_slice())).collect();
         assert_eq!(
             rewritten_blob_check(&blob, 31, writes.iter().copied()),
             expected(&blob, 31, &writes),
@@ -66,10 +58,7 @@ fn arbitrary_write_order_and_overlaps_preserve_last_write_wins() {
         );
     }
     let writes: &[(usize, &[u8])] = &[(107, b"one"), (105, b"second"), (107, b"last")];
-    assert_eq!(
-        rewritten_blob_check(&[0; 16], 100, writes.iter().copied()),
-        expected(&[0; 16], 100, writes)
-    );
+    assert_eq!(rewritten_blob_check(&[0; 16], 100, writes.iter().copied()), expected(&[0; 16], 100, writes));
 }
 
 #[test]
@@ -82,18 +71,12 @@ fn invalid_and_empty_writes_keep_the_original_bounds_contract() {
         (100, vec![(100, &b"ok"[..]), (117, &[][..])]),
         (usize::MAX - 5, vec![(usize::MAX, &b"valid"[..])]),
     ] {
-        assert_eq!(
-            rewritten_blob_check(&[0; 16], base, writes.iter().copied()),
-            expected(&[0; 16], base, &writes)
-        );
+        assert_eq!(rewritten_blob_check(&[0; 16], base, writes.iter().copied()), expected(&[0; 16], base, &writes));
     }
     let blob: Vec<_> = (0..4096).map(|i| (i * 17) as u8).collect();
     let writes: &[(usize, &[u8])] = &[(127, b"replacement")];
     let check = rewritten_blob_check(&blob, 73, writes.iter().copied()).unwrap();
     let mut damaged = blob.clone();
     damaged[1024] ^= 128;
-    assert_ne!(
-        rewritten_blob_check(&damaged, 73, writes.iter().copied()),
-        Some(check)
-    );
+    assert_ne!(rewritten_blob_check(&damaged, 73, writes.iter().copied()), Some(check));
 }

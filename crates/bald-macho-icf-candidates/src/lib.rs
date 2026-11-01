@@ -3,8 +3,8 @@ use bald_macho_ids::{AtomId, InputSectionId, InputSymbolId, ObjectId, SymbolId};
 use bald_macho_input::{MachoObject, MachoSection};
 use bald_macho_names::ObjectNames;
 use bald_macho_types::{
-    ARM64_RELOC_ADDEND, ARM64_RELOC_POINTER_TO_GOT, CPU_TYPE_ARM64, CPU_TYPE_X86_64,
-    MH_SUBSECTIONS_VIA_SYMBOLS, N_WEAK_REF, RelocationInfo, X86_64_RELOC_GOT,
+    ARM64_RELOC_ADDEND, ARM64_RELOC_POINTER_TO_GOT, CPU_TYPE_ARM64, CPU_TYPE_X86_64, MH_SUBSECTIONS_VIA_SYMBOLS,
+    N_WEAK_REF, RelocationInfo, X86_64_RELOC_GOT,
 };
 use rayon::prelude::*;
 use rustc_hash::FxHashSet;
@@ -37,10 +37,7 @@ pub(crate) fn target_of(
     if obj.cputype == CPU_TYPE_ARM64 && r.r_type() == ARM64_RELOC_ADDEND {
         return Some(RefinementTarget::Constant(r.arm64_addend() as u64));
     }
-    let local = |section: InputSectionId, offset| match ids
-        .get(section.index())
-        .filter(|&&id| id != u32::MAX)
-    {
+    let local = |section: InputSectionId, offset| match ids.get(section.index()).filter(|&&id| id != u32::MAX) {
         Some(&id) => RefinementTarget::Candidate(id as usize, offset),
         None => RefinementTarget::Local(section, offset),
     };
@@ -50,11 +47,7 @@ pub(crate) fn target_of(
         // equal displacements at different places can name different data.
         let section_id = InputSectionId::from_macho_ordinal(r.symbolnum())?;
         let correction = if obj.cputype == CPU_TYPE_X86_64 {
-            let place = if r.pcrel() {
-                source?.addr.wrapping_add(r.r_address as u32 as u64)
-            } else {
-                0
-            };
+            let place = if r.pcrel() { source?.addr.wrapping_add(r.r_address as u32 as u64) } else { 0 };
             place.wrapping_sub(obj.sections.get(section_id.index())?.addr)
         } else {
             0
@@ -69,30 +62,24 @@ pub(crate) fn target_of(
         || (obj.cputype == CPU_TYPE_ARM64 && r.r_type() == ARM64_RELOC_POINTER_TO_GOT)
     {
         let symbol = InputSymbolId::new(oi, symbol_id);
-        return Some(
-            if (sym.is_defined_sect() || sym.is_absolute()) && !sym.is_ext() {
-                RefinementTarget::Slot(symbol)
-            } else {
-                RefinementTarget::Name(bindings.names.get(symbol))
-            },
-        );
+        return Some(if (sym.is_defined_sect() || sym.is_absolute()) && !sym.is_ext() {
+            RefinementTarget::Slot(symbol)
+        } else {
+            RefinementTarget::Name(bindings.names.get(symbol))
+        });
     }
     if sym.is_absolute() {
         return Some(RefinementTarget::Constant(sym.n_value));
     }
     if sym.is_ext() && (sym.is_weak_def() || bindings.flat_namespace && !sym.is_private_ext()) {
-        return Some(RefinementTarget::Name(
-            bindings.names.get(InputSymbolId::new(oi, symbol_id)),
-        ));
+        return Some(RefinementTarget::Name(bindings.names.get(InputSymbolId::new(oi, symbol_id))));
     }
     if sym.is_defined_sect() {
         let section = *obj.sym_sect.get(symbol_id.index())?;
         let sec = obj.sections.get(section.index())?;
         Some(local(section, sym.n_value.saturating_sub(sec.addr)))
     } else {
-        Some(RefinementTarget::Name(
-            bindings.names.get(InputSymbolId::new(oi, symbol_id)),
-        ))
+        Some(RefinementTarget::Name(bindings.names.get(InputSymbolId::new(oi, symbol_id))))
     }
 }
 
@@ -134,10 +121,7 @@ fn shape(obj: &MachoObject, sec: &MachoSection, targets: &[RefinementTarget]) ->
     for (r, target) in sec.relocs.iter().zip(targets) {
         // The high byte carries every relocation-shape bit; the low
         // 24 bits name its target, which is compared separately.
-        h = hash(
-            h,
-            u64::from(r.r_info & 0xff00_0000) | ((r.r_address as u32 as u64) << 32),
-        );
+        h = hash(h, u64::from(r.r_info & 0xff00_0000) | ((r.r_address as u32 as u64) << 32));
         if let RefinementTarget::Name(n) = target {
             h = hash(h, n.index() as u64);
         }
@@ -166,12 +150,8 @@ pub fn build_reusing(
     flat_namespace: bool,
     reuse: Option<&bald_relink_reuse::Session>,
 ) -> Option<Candidates> {
-    let bindings = Bindings {
-        names: object_names,
-        flat_namespace,
-    };
-    let significant =
-        (mode == IcfMode::Safe).then(|| addrsig::significant_names(objects, object_names));
+    let bindings = Bindings { names: object_names, flat_namespace };
+    let significant = (mode == IcfMode::Safe).then(|| addrsig::significant_names(objects, object_names));
     // Candidates: code atoms out of objects that allowed splitting, each
     // object's found in parallel and concatenated in object order.
     let per_object: Vec<Vec<usize>> = (objects.par_iter().enumerate())
@@ -186,9 +166,7 @@ pub fn build_reusing(
                     .unwrap_or_else(|| unobservable_atoms(obj))
             });
             (obj.sections.iter().enumerate())
-                .filter(|&(si, sec)| {
-                    splittable(sec) && foldable.as_ref().is_none_or(|atoms| atoms[si])
-                })
+                .filter(|&(si, sec)| splittable(sec) && foldable.as_ref().is_none_or(|atoms| atoms[si]))
                 .map(|(si, _)| si)
                 .collect()
         })
@@ -208,11 +186,7 @@ pub fn build_reusing(
         return None;
     }
     let atoms: Vec<AtomId> = (per_object.iter().enumerate())
-        .flat_map(|(oi, sections)| {
-            sections
-                .iter()
-                .map(move |&si| AtomId::from_indices_unchecked(oi, si))
-        })
+        .flat_map(|(oi, sections)| sections.iter().map(move |&si| AtomId::from_indices_unchecked(oi, si)))
         .collect();
     let ids: Vec<Vec<u32>> = (per_object.par_iter().enumerate())
         .map(|(oi, sections)| {
@@ -229,16 +203,9 @@ pub fn build_reusing(
         .map(|object| {
             let mut present = false;
             let mut exceptions = false;
-            for section in object
-                .sections
-                .iter()
-                .filter(|section| section.sectname == "__compact_unwind")
-            {
+            for section in object.sections.iter().filter(|section| section.sectname == "__compact_unwind") {
                 present = true;
-                exceptions |= section
-                    .relocs
-                    .iter()
-                    .any(|r| matches!(r.r_address % 32, 16 | 24));
+                exceptions |= section.relocs.iter().any(|r| matches!(r.r_address % 32, 16 | 24));
             }
             (present, exceptions)
         })
@@ -251,26 +218,15 @@ pub fn build_reusing(
         .map(|&atom| {
             let object = &objects[atom.object().index()];
             let section = &object.sections[atom.section().index()];
-            let mut targets = Vec::with_capacity(
-                section.relocs.len() + usize::from(metadata[atom.object().index()].1),
-            );
+            let mut targets = Vec::with_capacity(section.relocs.len() + usize::from(metadata[atom.object().index()].1));
             targets.extend(section.relocs.iter().map(|relocation| {
                 let ids = &ids[atom.object().index()];
-                let target = target_of(
-                    object,
-                    atom.object(),
-                    bindings,
-                    ids,
-                    relocation,
-                    Some(section),
-                );
+                let target = target_of(object, atom.object(), bindings, ids, relocation, Some(section));
                 target.unwrap_or(RefinementTarget::Missing)
             }));
             let seed = retained::seed(reuse, object, section, atom.object(), &targets, || {
                 let shape = shape(object, section, &targets);
-                targets.iter().fold(shape, |h, t| {
-                    hash(h, target_hash(atom.object(), t, |_| unreachable!()))
-                })
+                targets.iter().fold(shape, |h, t| hash(h, target_hash(atom.object(), t, |_| unreachable!())))
             });
             (seed, targets)
         })
@@ -297,11 +253,7 @@ pub fn build_reusing(
             .par_iter()
             .enumerate()
             .map(|(oi, object)| {
-                if uniform
-                    || per_object[oi]
-                        .iter()
-                        .all(|&si| shared.contains(&prepared[ids[oi][si] as usize].0))
-                {
+                if uniform || per_object[oi].iter().all(|&si| shared.contains(&prepared[ids[oi][si] as usize].0)) {
                     return unwind::scan(
                         object,
                         &per_object[oi],
@@ -316,102 +268,68 @@ pub fn build_reusing(
                     .copied()
                     .filter(|&si| shared.contains(&prepared[ids[oi][si] as usize].0))
                     .collect();
-                unwind::scan(
-                    object,
-                    &code,
-                    ObjectId::from_usize_unchecked(oi),
-                    bindings,
-                    &ids[oi],
-                    true,
-                )
+                unwind::scan(object, &code, ObjectId::from_usize_unchecked(oi), bindings, &ids[oi], true)
             })
             .collect();
         let has_plain = unwind.iter().any(|object| !object.plain.is_empty());
-        prepared
-            .par_iter_mut()
-            .enumerate()
-            .for_each(|(index, (seed, targets))| {
-                let atom = atoms[index];
-                let object = &objects[atom.object().index()];
-                let metadata = &unwind[atom.object().index()];
-                if has_plain {
-                    for &[offset, encoding] in metadata.plain(atom.section().index()) {
-                        *seed = hash(*seed, hash(hash(0x0050_4c41_494e, offset), encoding));
-                    }
+        prepared.par_iter_mut().enumerate().for_each(|(index, (seed, targets))| {
+            let atom = atoms[index];
+            let object = &objects[atom.object().index()];
+            let metadata = &unwind[atom.object().index()];
+            if has_plain {
+                for &[offset, encoding] in metadata.plain(atom.section().index()) {
+                    *seed = hash(*seed, hash(hash(0x0050_4c41_494e, offset), encoding));
                 }
-                let all = metadata.exceptions.as_slice();
-                if all.is_empty() {
-                    return;
-                }
-                let local = index - first_id[atom.object().index()];
-                let (from, count) = if all
-                    .get(local)
-                    .is_some_and(|record| record.function == atom.section().index())
-                    && (local == 0 || all[local - 1].function != atom.section().index())
-                    && all
-                        .get(local + 1)
-                        .is_none_or(|record| record.function != atom.section().index())
-                {
-                    (local, 1)
-                } else {
-                    let from =
-                        all.partition_point(|record| record.function < atom.section().index());
-                    let count = all[from..]
-                        .partition_point(|record| record.function == atom.section().index());
-                    (from, count)
-                };
-                let records = &all[from..from + count];
-                let extra: usize = records
-                    .iter()
-                    .map(|record| unwind::target_count(object, record))
-                    .sum();
-                targets.reserve(extra);
-                let old_len = targets.len();
-                for (i, record) in records.iter().enumerate() {
-                    unwind::append(
-                        object,
-                        atom.object(),
-                        bindings,
-                        &ids[atom.object().index()],
-                        record,
-                        (from + i) as u32,
-                        targets,
-                    );
-                }
-                *seed = targets[old_len..].iter().fold(*seed, |h, t| {
-                    hash(
-                        h,
-                        target_hash(atom.object(), t, |index| all[index as usize].shape(object)),
-                    )
-                });
-            });
+            }
+            let all = metadata.exceptions.as_slice();
+            if all.is_empty() {
+                return;
+            }
+            let local = index - first_id[atom.object().index()];
+            let (from, count) = if all.get(local).is_some_and(|record| record.function == atom.section().index())
+                && (local == 0 || all[local - 1].function != atom.section().index())
+                && all.get(local + 1).is_none_or(|record| record.function != atom.section().index())
+            {
+                (local, 1)
+            } else {
+                let from = all.partition_point(|record| record.function < atom.section().index());
+                let count = all[from..].partition_point(|record| record.function == atom.section().index());
+                (from, count)
+            };
+            let records = &all[from..from + count];
+            let extra: usize = records.iter().map(|record| unwind::target_count(object, record)).sum();
+            targets.reserve(extra);
+            let old_len = targets.len();
+            for (i, record) in records.iter().enumerate() {
+                unwind::append(
+                    object,
+                    atom.object(),
+                    bindings,
+                    &ids[atom.object().index()],
+                    record,
+                    (from + i) as u32,
+                    targets,
+                );
+            }
+            *seed = targets[old_len..]
+                .iter()
+                .fold(*seed, |h, t| hash(h, target_hash(atom.object(), t, |index| all[index as usize].shape(object))));
+        });
         unwind
     } else {
         Vec::new()
     };
-    Some(Candidates {
-        atoms,
-        prepared,
-        unwind,
-    })
+    Some(Candidates { atoms, prepared, unwind })
 }
 
-fn target_hash(
-    object: ObjectId,
-    target: &RefinementTarget,
-    metadata: impl FnOnce(u32) -> u64,
-) -> u64 {
+fn target_hash(object: ObjectId, target: &RefinementTarget, metadata: impl FnOnce(u32) -> u64) -> u64 {
     match *target {
         RefinementTarget::Candidate(_, offset) => hash(1, offset),
-        RefinementTarget::Local(section, offset) => hash(
-            hash(hash(2, object.index() as u64), section.index() as u64),
-            offset,
-        ),
+        RefinementTarget::Local(section, offset) => {
+            hash(hash(hash(2, object.index() as u64), section.index() as u64), offset)
+        }
         RefinementTarget::Name(name) => hash(3, name.index() as u64),
-        RefinementTarget::Slot(id) => hash(
-            hash(6, id.object().index() as u64),
-            id.symbol().index() as u64,
-        ),
+        RefinementTarget::Slot(id) => hash(hash(6, id.object().index() as u64), id.symbol().index() as u64),
         RefinementTarget::Constant(value) => hash(5, value),
         RefinementTarget::Metadata(index) => metadata(index),
         RefinementTarget::Missing => 4,

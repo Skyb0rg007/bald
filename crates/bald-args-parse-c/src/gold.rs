@@ -16,20 +16,16 @@ pub(super) fn handle<'arg, I: Iterator<Item = &'arg str>>(
     match arg {
         "--no-pic-executable" => state.elf_layout.pie = false,
         "--thread-count" => {
-            state.common.threads = Some(
-                parse_u64(next(arg)?).map_err(|e| anyhow::anyhow!("--thread-count: {e}"))? as usize,
-            );
+            state.common.threads =
+                Some(parse_u64(next(arg)?).map_err(|e| anyhow::anyhow!("--thread-count: {e}"))? as usize);
         }
         s if s.starts_with("--thread-count=") => {
-            state.common.threads = Some(
-                parse_u64(&s["--thread-count=".len()..])
-                    .map_err(|e| anyhow::anyhow!("--thread-count: {e}"))? as usize,
-            );
+            state.common.threads =
+                Some(parse_u64(&s["--thread-count=".len()..]).map_err(|e| anyhow::anyhow!("--thread-count: {e}"))?
+                    as usize);
         }
         "--spare-dynamic-tags" => {
-            state.elf_link.spare_dynamic_tags = bald_args_spelling::numbers::strtoul(next(arg)?)
-                .0
-                .unwrap_or(0);
+            state.elf_link.spare_dynamic_tags = bald_args_spelling::numbers::strtoul(next(arg)?).0.unwrap_or(0);
         }
         // Advisory, or a description of what bald does anyway: gold's
         // per-phase thread counts (bald sizes one pool), its build-id
@@ -122,9 +118,7 @@ pub(super) fn handle<'arg, I: Iterator<Item = &'arg str>>(
         // `--no-fat-lto-objects` (lld's default): a fat object links from
         // its machine code, ignoring its `.llvm.lto` bitcode.
         // `--no-mmap-output-file`: gold's way of writing the same bytes.
-        "--ignore-function-address-equality" => {
-            state.elf_layout.ignore_function_address_equality = true
-        }
+        "--ignore-function-address-equality" => state.elf_layout.ignore_function_address_equality = true,
         "--mmap-output-file" | "--no-mmap-output-file" | "--no-warn-ifunc-textrel" => {}
         // lld 18 and 23 accept it and warn of nothing: the glibc 2.28
         // warning it once enabled is gone.

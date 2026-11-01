@@ -1,7 +1,6 @@
 use anyhow::{Context, Error};
 use bald_error::implementation::{
-    anyhow_context, anyhow_context_message, integer_context, integer_context_message, io_context,
-    io_context_message,
+    anyhow_context, anyhow_context_message, integer_context, integer_context_message, io_context, io_context_message,
 };
 use std::alloc::{GlobalAlloc, Layout, System};
 use std::cell::Cell;
@@ -82,33 +81,19 @@ fn compare(original: Error, shared: Error, owned: bool, io: bool) {
     assert_eq!(original.to_string(), shared.to_string());
     assert_eq!(format!("{original:#}"), format!("{shared:#}"));
     assert_eq!(
-        original
-            .chain()
-            .map(ToString::to_string)
-            .collect::<Vec<_>>(),
+        original.chain().map(ToString::to_string).collect::<Vec<_>>(),
         shared.chain().map(ToString::to_string).collect::<Vec<_>>()
     );
     for error in [&original, &shared] {
         if owned {
             assert_eq!(error.downcast_ref::<String>().unwrap(), "outer context");
         } else {
-            assert_eq!(
-                *error.downcast_ref::<&'static str>().unwrap(),
-                "outer context"
-            );
+            assert_eq!(*error.downcast_ref::<&'static str>().unwrap(), "outer context");
         }
         if io {
             let source = error.downcast_ref::<std::io::Error>().unwrap();
             assert_eq!(source.kind(), std::io::ErrorKind::PermissionDenied);
-            assert_eq!(
-                source
-                    .get_ref()
-                    .unwrap()
-                    .downcast_ref::<Witness>()
-                    .unwrap()
-                    .0,
-                42
-            );
+            assert_eq!(source.get_ref().unwrap().downcast_ref::<Witness>().unwrap().0, 42);
         } else {
             assert_eq!(error.downcast_ref::<Witness>().unwrap().0, 42);
         }
@@ -117,33 +102,25 @@ fn compare(original: Error, shared: Error, owned: bool, io: bool) {
 #[test]
 fn typed_sources_context_payloads_and_display_match() {
     compare(
-        Err::<(), _>(io_source())
-            .context("outer context")
-            .unwrap_err(),
+        Err::<(), _>(io_source()).context("outer context").unwrap_err(),
         io_context(io_source(), "outer context"),
         false,
         true,
     );
     compare(
-        Err::<(), _>(io_source())
-            .context(String::from("outer context"))
-            .unwrap_err(),
+        Err::<(), _>(io_source()).context(String::from("outer context")).unwrap_err(),
         io_context_message(io_source(), String::from("outer context")),
         true,
         true,
     );
     compare(
-        Err::<(), _>(anyhow_source())
-            .context("outer context")
-            .unwrap_err(),
+        Err::<(), _>(anyhow_source()).context("outer context").unwrap_err(),
         anyhow_context(anyhow_source(), "outer context"),
         false,
         false,
     );
     compare(
-        Err::<(), _>(anyhow_source())
-            .context(String::from("outer context"))
-            .unwrap_err(),
+        Err::<(), _>(anyhow_source()).context(String::from("outer context")).unwrap_err(),
         anyhow_context_message(anyhow_source(), String::from("outer context")),
         true,
         false,
@@ -153,10 +130,7 @@ fn typed_sources_context_payloads_and_display_match() {
 fn structured_categories_survive_anyhow_context() {
     let error = anyhow_context_message(bald_error::unsupported("inner"), String::from("outer"));
     let categorized = bald_error::categorize(bald_error::ErrorKind::MalformedInput, error);
-    assert_eq!(
-        bald_error::kind(&categorized),
-        bald_error::ErrorKind::UnsupportedFeature
-    );
+    assert_eq!(bald_error::kind(&categorized), bald_error::ErrorKind::UnsupportedFeature);
 }
 fn counted(make: impl FnOnce() -> Error) -> (Error, Counts) {
     COUNTS.with(|c| c.set(Counts::default()));
@@ -170,12 +144,7 @@ fn allocation_counts_match_original_constructors() {
     // Disable backtrace collection only in the isolated probe process, without
     // changing this process's environment while other tests can be running.
     let status = std::process::Command::new(std::env::current_exe().unwrap())
-        .args([
-            "--exact",
-            "allocation_probe_child",
-            "--nocapture",
-            "--test-threads=1",
-        ])
+        .args(["--exact", "allocation_probe_child", "--nocapture", "--test-threads=1"])
         .env("BALD_CONTEXT_ALLOCATION_PROBE", "1")
         .env("RUST_LIB_BACKTRACE", "0")
         .status()
@@ -199,11 +168,7 @@ fn allocation_probe_child() {
     let b = io_source();
     let am = String::from("outer context");
     let bm = am.clone();
-    check_allocation(
-        "io/owned",
-        || Err::<(), _>(a).context(am).unwrap_err(),
-        || io_context_message(b, bm),
-    );
+    check_allocation("io/owned", || Err::<(), _>(a).context(am).unwrap_err(), || io_context_message(b, bm));
     let a = anyhow_source();
     let b = anyhow_source();
     check_allocation(
@@ -215,11 +180,7 @@ fn allocation_probe_child() {
     let b = anyhow_source();
     let am = String::from("outer context");
     let bm = am.clone();
-    check_allocation(
-        "anyhow/owned",
-        || Err::<(), _>(a).context(am).unwrap_err(),
-        || anyhow_context_message(b, bm),
-    );
+    check_allocation("anyhow/owned", || Err::<(), _>(a).context(am).unwrap_err(), || anyhow_context_message(b, bm));
     let a = u8::try_from(u16::MAX).unwrap_err();
     let b = a;
     check_allocation(
@@ -231,23 +192,13 @@ fn allocation_probe_child() {
     let b = a;
     let am = String::from("outer context");
     let bm = am.clone();
-    check_allocation(
-        "integer/owned",
-        || Err::<(), _>(a).context(am).unwrap_err(),
-        || integer_context_message(b, bm),
-    );
+    check_allocation("integer/owned", || Err::<(), _>(a).context(am).unwrap_err(), || integer_context_message(b, bm));
 }
 fn check_allocation(name: &str, original: impl FnOnce() -> Error, shared: impl FnOnce() -> Error) {
     let (a, before) = counted(original);
     let (b, after) = counted(shared);
-    assert_eq!(
-        before, after,
-        "{name}: extra allocation or changed allocation size"
-    );
-    assert_eq!(
-        before.allocations, 1,
-        "{name}: context must allocate exactly once"
-    );
+    assert_eq!(before, after, "{name}: extra allocation or changed allocation size");
+    assert_eq!(before.allocations, 1, "{name}: context must allocate exactly once");
     assert_eq!(before.reallocations, 0);
     assert_eq!(before.deallocations, 0);
     assert_eq!(format!("{a:#}"), format!("{b:#}"));

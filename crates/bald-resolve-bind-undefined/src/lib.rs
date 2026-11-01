@@ -6,8 +6,8 @@ use bald_resolve_section_names as section_names;
 use bald_resolve_section_names::alloc_output_names;
 use bald_resolve_shard_state::UndefinedClassification;
 use bald_resolve_types::{
-    Definition, DynamicSource, Global, RANK_UNDEF, StrongReference, phys_start_stop_target,
-    start_stop_spells, start_stop_suffix, start_stop_target, tls_mismatch,
+    Definition, DynamicSource, Global, RANK_UNDEF, StrongReference, phys_start_stop_target, start_stop_spells,
+    start_stop_suffix, start_stop_target, tls_mismatch,
 };
 use rustc_hash::FxHashSet;
 #[derive(Clone, Copy)]
@@ -57,10 +57,7 @@ pub fn classify<'link, const HEADER_START: bool>(
         .filter(|&index| globals[index].rank == RANK_UNDEF && !globals[index].version_alias)
         .inspect(|&index| {
             let name = globals[index].name;
-            let physical = inputs
-                .phys_start_stop
-                .then(|| phys_start_stop_target(name))
-                .flatten();
+            let physical = inputs.phys_start_stop.then(|| phys_start_stop_target(name)).flatten();
             for section in [start_stop_target(name), physical].into_iter().flatten() {
                 marker_names.push(section);
             }
@@ -71,9 +68,7 @@ pub fn classify<'link, const HEADER_START: bool>(
         if inputs.symbols.ld_lld && section_names::script_present(inputs.script_layout, name) {
             return true;
         }
-        alloc_section_names
-            .get_or_insert_with(|| section_names::present(inputs.files, &marker_names))
-            .contains(name)
+        alloc_section_names.get_or_insert_with(|| section_names::present(inputs.files, &marker_names)).contains(name)
     };
     let mut start_stop_defined = Vec::new();
     let mut start_stop_renamed = Vec::new();
@@ -90,32 +85,17 @@ pub fn classify<'link, const HEADER_START: bool>(
         arch,
         lld: inputs.symbols.ld_lld,
         standard: inputs.standard_symbols,
-        tls: undefined
-            .iter()
-            .any(|&i| globals[i].name == b"_TLS_MODULE_BASE_")
-            && inputs.files.iter().any(|f| {
-                f.sections
-                    .iter()
-                    .any(|s| s.sh_flags & bald_elf_types::SHF_TLS != 0)
-            }),
+        tls: undefined.iter().any(|&i| globals[i].name == b"_TLS_MODULE_BASE_")
+            && inputs.files.iter().any(|f| f.sections.iter().any(|s| s.sh_flags & bald_elf_types::SHF_TLS != 0)),
     };
     if !inputs.symbols.ld_lld {
-        reference_lost_strong(
-            globals,
-            &undefined,
-            inputs.files,
-            inputs.discarded,
-            inputs.relocatable,
-        );
+        reference_lost_strong(globals, &undefined, inputs.files, inputs.discarded, inputs.relocatable);
     }
     for index in undefined {
         let global = &mut globals[index];
         if inputs.symbols.ld_lld
             && global.lost_copy == bald_resolve_types::LostCopy::Weak
-            && !matches!(
-                global.strong_ref,
-                Some(StrongReference::Forced | StrongReference::Expression)
-            )
+            && !matches!(global.strong_ref, Some(StrongReference::Forced | StrongReference::Expression))
         {
             global.strong_ref = None;
         }
@@ -127,18 +107,12 @@ pub fn classify<'link, const HEADER_START: bool>(
         {
             global.def = Definition::LinkerDefined;
             if global.name == b"__tdata_start" && global.visibility == 0
-                || inputs.symbols.ld_lld
-                    && global.name == b"__ehdr_start"
-                    && matches!(global.visibility, 0 | 3)
+                || inputs.symbols.ld_lld && global.name == b"__ehdr_start" && matches!(global.visibility, 0 | 3)
             {
                 global.visibility = 2;
             }
         } else if start_stop_target(global.name).is_some_and(&mut have_section)
-            && !(inputs.symbols.ld_lld
-                && inputs
-                    .script_symbols
-                    .iter()
-                    .any(|&(name, _, _)| name == global.name))
+            && !(inputs.symbols.ld_lld && inputs.script_symbols.iter().any(|&(name, _, _)| name == global.name))
         {
             global.def = Definition::LinkerDefined;
             if !inputs.relocatable {
@@ -146,11 +120,7 @@ pub fn classify<'link, const HEADER_START: bool>(
             }
             start_stop_defined.push(index);
         } else if inputs.symbols.start_stop_all
-            && !(inputs.symbols.ld_lld
-                && inputs
-                    .script_symbols
-                    .iter()
-                    .any(|&(name, _, _)| name == global.name))
+            && !(inputs.symbols.ld_lld && inputs.script_symbols.iter().any(|&(name, _, _)| name == global.name))
             && let Some(suffix) = start_stop_suffix(global.name)
             && let Some(&section) = output_names
                 .get_or_insert_with(|| alloc_output_names(inputs.files))
@@ -166,9 +136,7 @@ pub fn classify<'link, const HEADER_START: bool>(
             if section != suffix {
                 start_stop_renamed.push((suffix, section));
             }
-        } else if inputs.phys_start_stop
-            && phys_start_stop_target(global.name).is_some_and(&mut have_section)
-        {
+        } else if inputs.phys_start_stop && phys_start_stop_target(global.name).is_some_and(&mut have_section) {
             // Bounds like `__start_`, but of the load image; nothing for the
             // collector to keep alive through them.
             global.def = Definition::LinkerDefined;
@@ -223,9 +191,7 @@ pub fn classify<'link, const HEADER_START: bool>(
             };
             if weak_unresolved {
                 global.strong_ref = None;
-            } else if global.strong_ref.is_some()
-                || global.lost_copy == bald_resolve_types::LostCopy::Weak
-            {
+            } else if global.strong_ref.is_some() || global.lost_copy == bald_resolve_types::LostCopy::Weak {
                 strong_dynamic_references.push(index);
             }
         } else if weak_unresolved {
@@ -233,12 +199,7 @@ pub fn classify<'link, const HEADER_START: bool>(
             global.strong_ref = None;
         }
     }
-    UndefinedClassification {
-        start_stop_defined,
-        strong_dynamic_references,
-        start_stop_renamed,
-        tls_candidates,
-    }
+    UndefinedClassification { start_stop_defined, strong_dynamic_references, start_stop_renamed, tls_candidates }
 }
 
 /// Only unmatched lost strong definitions need this scan. Batch their uses
@@ -253,10 +214,7 @@ fn reference_lost_strong<'link>(
     let wanted: rustc_hash::FxHashMap<&'link [u8], usize> = undefined
         .iter()
         .copied()
-        .filter(|&i| {
-            globals[i].lost_copy == bald_resolve_types::LostCopy::Strong
-                && globals[i].strong_ref.is_none()
-        })
+        .filter(|&i| globals[i].lost_copy == bald_resolve_types::LostCopy::Strong && globals[i].strong_ref.is_none())
         .map(|i| (globals[i].name, i))
         .collect();
     if wanted.is_empty() {
@@ -277,10 +235,7 @@ fn reference_lost_strong<'link>(
         for (section, header) in obj.sections.iter().enumerate() {
             if header.sh_flags & bald_elf_types::SHF_ALLOC == 0
                 || !relocatable && header.sh_flags & bald_elf_types::SHF_EXCLUDE != 0
-                || discarded
-                    .get(file)
-                    .and_then(Option::as_ref)
-                    .is_some_and(|mask| mask[section])
+                || discarded.get(file).and_then(Option::as_ref).is_some_and(|mask| mask[section])
             {
                 continue;
             }
@@ -291,9 +246,7 @@ fn reference_lost_strong<'link>(
                 if let Some(&global) = symbols.get(&(rela.sym() as usize)) {
                     globals[global]
                         .strong_ref
-                        .get_or_insert(StrongReference::File(
-                            bald_input_types::FileId::from_usize_unchecked(file),
-                        ));
+                        .get_or_insert(StrongReference::File(bald_input_types::FileId::from_usize_unchecked(file)));
                 }
             }
         }

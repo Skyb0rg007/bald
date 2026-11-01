@@ -3,11 +3,7 @@ fn prefix(size: u64) -> u64 {
     u64::from((64 - size.leading_zeros()).max(1).div_ceil(7))
 }
 
-fn framed_body(
-    layout: &bald_wasm_incr_reframe::Layout,
-    offset: u64,
-    size: u64,
-) -> Option<(u64, u64)> {
+fn framed_body(layout: &bald_wasm_incr_reframe::Layout, offset: u64, size: u64) -> Option<(u64, u64)> {
     // Final bodies have a canonical u32 size prefix. The placement proof
     // names their contents; LLD's map rows include the prefix too.
     let (&old, &(relative, span, old_span)) = layout
@@ -17,13 +13,7 @@ fn framed_body(
     if old_span.checked_add(old.checked_sub(offset)?)? != size {
         return None;
     }
-    Some((
-        layout
-            .code_base
-            .checked_add(relative)?
-            .checked_sub(prefix(span))?,
-        span.checked_add(prefix(span))?,
-    ))
+    Some((layout.code_base.checked_add(relative)?.checked_sub(prefix(span))?, span.checked_add(prefix(span))?))
 }
 
 pub fn rewrite(bytes: &[u8], layout: &bald_wasm_incr_reframe::Layout) -> Result<Vec<u8>, String> {
@@ -42,19 +32,11 @@ pub fn rewrite(bytes: &[u8], layout: &bald_wasm_incr_reframe::Layout) -> Result<
         let mut fields = [0u64; 3];
         let mut no_address = false;
         for (index, field) in fields.iter_mut().enumerate() {
-            while line
-                .as_bytes()
-                .get(cursor)
-                .is_some_and(u8::is_ascii_whitespace)
-            {
+            while line.as_bytes().get(cursor).is_some_and(u8::is_ascii_whitespace) {
                 cursor += 1;
             }
             let begin = cursor;
-            while line
-                .as_bytes()
-                .get(cursor)
-                .is_some_and(|b| !b.is_ascii_whitespace())
-            {
+            while line.as_bytes().get(cursor).is_some_and(|b| !b.is_ascii_whitespace()) {
                 cursor += 1;
             }
             let token = line.get(begin..cursor).ok_or(BAD)?;
@@ -81,10 +63,7 @@ pub fn rewrite(bytes: &[u8], layout: &bald_wasm_incr_reframe::Layout) -> Result<
             }
             offset = layout.code_base.checked_add(relative).ok_or(BAD)?;
             size = span;
-        } else if let Some((start, span)) = no_address
-            .then(|| framed_body(layout, offset, size))
-            .flatten()
-        {
+        } else if let Some((start, span)) = no_address.then(|| framed_body(layout, offset, size)).flatten() {
             offset = start;
             size = span;
         } else if offset != 0 {

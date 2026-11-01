@@ -18,10 +18,7 @@ fn sorted_unique_users_match_the_original_tree_encoder_byte_for_byte() {
                     .collect();
                 let count = n * 3 + 3;
                 let actual = record(count, scopes.clone()).unwrap();
-                assert_eq!(
-                    Some(actual.clone()),
-                    reference::record(count, scopes.clone())
-                );
+                assert_eq!(Some(actual.clone()), reference::record(count, scopes.clone()));
                 let view = View::parse(&actual).unwrap();
                 let mut users: BTreeMap<u128, Vec<u32>> = BTreeMap::new();
                 for (&owner, keys) in &scopes {

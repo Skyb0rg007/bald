@@ -20,11 +20,7 @@ fn omitting_one_body_hash_keeps_other_hashes_windows_and_structure() {
     let temp = tempfile::tempdir().unwrap();
     let mut data = assemble(temp.path(), "base", 7, "");
     let full = fingerprint(&data).unwrap();
-    let body = full
-        .secs
-        .iter()
-        .position(|s| s.alloc && s.body.len > 4096)
-        .unwrap();
+    let body = full.secs.iter().position(|s| s.alloc && s.body.len > 4096).unwrap();
     let selective = fingerprint_for_patch(&data, &|i| i == body).unwrap();
     assert_eq!(selective.arch, full.arch);
     assert_eq!(selective.shdr_hash, full.shdr_hash);
@@ -36,10 +32,7 @@ fn omitting_one_body_hash_keeps_other_hashes_windows_and_structure() {
     assert_eq!(selective.size_relocations, full.size_relocations);
     assert_eq!(selective.sym_sizes, full.sym_sizes);
     for (i, (selected, original)) in selective.secs.iter().zip(&full.secs).enumerate() {
-        assert_eq!(
-            selected.sechash,
-            if i == body { 0 } else { original.sechash }
-        );
+        assert_eq!(selected.sechash, if i == body { 0 } else { original.sechash });
         assert_eq!(selected.winhash, original.winhash);
         assert_eq!(selected.body.offset, original.body.offset);
         assert_eq!(selected.body.len, original.body.len);
@@ -62,40 +55,20 @@ fn body_patch_and_new_section_fallback_agree_with_cold_output() {
     for incremental in [false, true] {
         let temp = tempfile::tempdir().unwrap();
         let dir = temp.path();
-        for (name, value, extra) in [
-            ("base", 7, ""),
-            ("body", 9, ""),
-            ("extra", 11, ".section .new_tail,\"a\",@progbits\n.quad 77"),
-        ] {
+        for (name, value, extra) in
+            [("base", 7, ""), ("body", 9, ""), ("extra", 11, ".section .new_tail,\"a\",@progbits\n.quad 77")]
+        {
             assemble(dir, name, value, extra);
         }
         let link = |cold: bool| {
             let result = Command::new(env!("CARGO_BIN_EXE_bald"))
                 .current_dir(dir)
                 .env("BALD_CACHE", if cold { "0" } else { "cache" })
-                .args(if incremental {
-                    &["--incremental"][..]
-                } else {
-                    &[][..]
-                })
-                .args([
-                    "--no-fork",
-                    "--threads=1",
-                    "--stats",
-                    "--build-id=none",
-                    "-e",
-                    "entry",
-                    "input.o",
-                    "-o",
-                    "out",
-                ])
+                .args(if incremental { &["--incremental"][..] } else { &[][..] })
+                .args(["--no-fork", "--threads=1", "--stats", "--build-id=none", "-e", "entry", "input.o", "-o", "out"])
                 .output()
                 .unwrap();
-            assert!(
-                result.status.success(),
-                "{}",
-                String::from_utf8_lossy(&result.stderr)
-            );
+            assert!(result.status.success(), "{}", String::from_utf8_lossy(&result.stderr));
             String::from_utf8(result.stderr).unwrap()
         };
         std::fs::copy(dir.join("base.o"), dir.join("input.o")).unwrap();

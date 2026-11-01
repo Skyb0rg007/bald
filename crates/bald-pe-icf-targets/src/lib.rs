@@ -15,12 +15,7 @@ pub fn resolve<'a>(
     phase: &mut dyn FnMut(&str),
     command_absolute_values: &[u64],
 ) -> Vec<Target<'a>> {
-    let Candidates {
-        ids,
-        nodes,
-        classes,
-        ..
-    } = candidates;
+    let Candidates { ids, nodes, classes, .. } = candidates;
     // Initial singleton classes can never fold or change representative.
     // Their outgoing relocations cannot influence another class, so resolve
     // targets only for candidates that still need an exact refinement pass.
@@ -30,21 +25,13 @@ pub fn resolve<'a>(
     }
     let mut target_count = 0;
     for (index, node) in nodes.iter_mut().enumerate() {
-        let count = if sizes[classes[index] as usize] > 1 {
-            node.targets.len()
-        } else {
-            0
-        };
+        let count = if sizes[classes[index] as usize] > 1 { node.targets.len() } else { 0 };
         node.targets = target_count..target_count + count;
         target_count += count;
     }
     let section_target = |input: InputSectionRef, value| {
         let id = ids[input.object().index()][input.section().index()];
-        if id == u32::MAX {
-            Target::Section(input, value)
-        } else {
-            Target::Candidate(id, value)
-        }
+        if id == u32::MAX { Target::Section(input, value) } else { Target::Candidate(id, value) }
     };
     let mut definitions = if let Some(shared) = shared_definitions {
         let definitions = shared.into_icf(kept, |definition| match definition {
@@ -73,17 +60,12 @@ pub fn resolve<'a>(
                             // A section past the table is malformed input,
                             // which relocation resolution reports.
                             if !kept[oi].get(si).copied().unwrap_or(false)
-                                || roles[oi][si].is_some_and(|role| {
-                                    role.replaces_name(object.symbol_name(symbol))
-                                })
+                                || roles[oi][si].is_some_and(|role| role.replaces_name(object.symbol_name(symbol)))
                                 || object.is_droppable_section(si)
                             {
                                 return None;
                             }
-                            section_target(
-                                InputSectionRef::from_indices_unchecked(oi, si),
-                                symbol.value,
-                            )
+                            section_target(InputSectionRef::from_indices_unchecked(oi, si), symbol.value)
                         } else if symbol.section_number == IMAGE_SYM_ABSOLUTE {
                             Target::Absolute(u64::from(symbol.value))
                         } else {
@@ -94,12 +76,11 @@ pub fn resolve<'a>(
                     .collect()
             })
             .collect();
-        let definitions =
-            bald_pe_names::names::NameMap::from_groups(&definition_groups, |old, new| {
-                if matches!(old, Target::Absolute(_)) && !matches!(new, Target::Absolute(_)) {
-                    *old = new;
-                }
-            });
+        let definitions = bald_pe_names::names::NameMap::from_groups(&definition_groups, |old, new| {
+            if matches!(old, Target::Absolute(_)) && !matches!(new, Target::Absolute(_)) {
+                *old = new;
+            }
+        });
         drop(definition_groups);
         definitions
     };
@@ -110,82 +91,64 @@ pub fn resolve<'a>(
     if let Some(command) = objects.first().filter(|object| object.name == "<defsym>") {
         for (index, symbol) in command.symbols.iter().enumerate() {
             let name = command.symbol_name(symbol);
-            let value = command_absolute_values
-                .get(index)
-                .copied()
-                .unwrap_or(u64::from(symbol.value));
+            let value = command_absolute_values.get(index).copied().unwrap_or(u64::from(symbol.value));
             let target = Target::Absolute(value);
             if definitions.get(name) != Some(&target) {
-                overrides_inputs |= matches!(
-                    definitions.get(name),
-                    Some(Target::Section(..) | Target::Candidate(..))
-                );
+                overrides_inputs |= matches!(definitions.get(name), Some(Target::Section(..) | Target::Candidate(..)));
                 definitions.insert(name, target);
             }
         }
     }
     let mut targets = UninitVec::new(target_count);
     let writer = targets.writer();
-    nodes
-        .par_iter()
-        .with_min_len(256)
-        .filter(|node| !node.targets.is_empty())
-        .for_each(|node| {
-            let oi = node.input.object().index();
-            let object = &objects[oi];
-            let resolved = object.relocs(node.input.section().index()).map(|reloc| {
-                // Malformed indices, which relocation resolution reports,
-                // name nothing.
-                let Some(symbol) = object.symbols.get(reloc.symbol.index()) else {
-                    return Target::Name(b"");
-                };
-                if symbol.section_number > 0 {
-                    if overrides_inputs
-                        && symbol.storage_class == IMAGE_SYM_CLASS_EXTERNAL
-                        && let Some(target @ Target::Absolute(_)) =
-                            definitions.get(object.symbol_name(symbol))
-                    {
-                        return *target;
-                    }
-                    let si = symbol.section_number as usize - 1;
-                    // Match relocation resolution's object-local definition first.
-                    if kept[oi].get(si).copied().unwrap_or(false)
-                        && !(symbol.storage_class == IMAGE_SYM_CLASS_EXTERNAL
-                            && roles[oi][si]
-                                .is_some_and(|role| role.replaces_name(object.symbol_name(symbol))))
-                        && !object.is_droppable_section(si)
-                    {
-                        return section_target(
-                            InputSectionRef::from_indices_unchecked(oi, si),
-                            symbol.value,
-                        );
-                    }
-                } else if symbol.section_number == IMAGE_SYM_ABSOLUTE
-                    && symbol.storage_class != IMAGE_SYM_CLASS_EXTERNAL
+    nodes.par_iter().with_min_len(256).filter(|node| !node.targets.is_empty()).for_each(|node| {
+        let oi = node.input.object().index();
+        let object = &objects[oi];
+        let resolved = object.relocs(node.input.section().index()).map(|reloc| {
+            // Malformed indices, which relocation resolution reports,
+            // name nothing.
+            let Some(symbol) = object.symbols.get(reloc.symbol.index()) else {
+                return Target::Name(b"");
+            };
+            if symbol.section_number > 0 {
+                if overrides_inputs
+                    && symbol.storage_class == IMAGE_SYM_CLASS_EXTERNAL
+                    && let Some(target @ Target::Absolute(_)) = definitions.get(object.symbol_name(symbol))
                 {
-                    return Target::Absolute(u64::from(symbol.value));
+                    return *target;
                 }
-                let name = object.symbol_name(symbol);
-                if let Some(&target) = definitions.get(name) {
-                    return target;
-                }
-                // A weak name may have a different absolute fallback in each
-                // object, even when its external spelling is identical.
-                if let Some(fallback) = object
-                    .weak_fallback_index(reloc.symbol)
-                    .and_then(|id| object.symbols.get(id.index()))
-                    && fallback.section_number == IMAGE_SYM_ABSOLUTE
+                let si = symbol.section_number as usize - 1;
+                // Match relocation resolution's object-local definition first.
+                if kept[oi].get(si).copied().unwrap_or(false)
+                    && !(symbol.storage_class == IMAGE_SYM_CLASS_EXTERNAL
+                        && roles[oi][si].is_some_and(|role| role.replaces_name(object.symbol_name(symbol))))
+                    && !object.is_droppable_section(si)
                 {
-                    return Target::Absolute(u64::from(fallback.value));
+                    return section_target(InputSectionRef::from_indices_unchecked(oi, si), symbol.value);
                 }
-                Target::Name(name)
-            });
-            for (index, target) in resolved.enumerate() {
-                // SAFETY: checked prefix sums assign one range per node; the
-                // immutable relocation iterator initializes every slot exactly once.
-                unsafe { writer.write(node.targets.start + index, target) };
+            } else if symbol.section_number == IMAGE_SYM_ABSOLUTE && symbol.storage_class != IMAGE_SYM_CLASS_EXTERNAL {
+                return Target::Absolute(u64::from(symbol.value));
             }
+            let name = object.symbol_name(symbol);
+            if let Some(&target) = definitions.get(name) {
+                return target;
+            }
+            // A weak name may have a different absolute fallback in each
+            // object, even when its external spelling is identical.
+            if let Some(fallback) =
+                object.weak_fallback_index(reloc.symbol).and_then(|id| object.symbols.get(id.index()))
+                && fallback.section_number == IMAGE_SYM_ABSOLUTE
+            {
+                return Target::Absolute(u64::from(fallback.value));
+            }
+            Target::Name(name)
         });
+        for (index, target) in resolved.enumerate() {
+            // SAFETY: checked prefix sums assign one range per node; the
+            // immutable relocation iterator initializes every slot exactly once.
+            unsafe { writer.write(node.targets.start + index, target) };
+        }
+    });
     // SAFETY: each relocation range has been initialized above.
     let targets = unsafe { targets.assume_init() };
     drop(definitions);
@@ -206,10 +169,7 @@ pub fn resolve<'a>(
             {
                 continue;
             }
-            nodes[parent_id as usize].children.push(section_target(
-                InputSectionRef::from_indices_unchecked(oi, si),
-                0,
-            ));
+            nodes[parent_id as usize].children.push(section_target(InputSectionRef::from_indices_unchecked(oi, si), 0));
         }
     }
     drop(sizes);

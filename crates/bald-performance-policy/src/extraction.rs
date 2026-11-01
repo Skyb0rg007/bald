@@ -47,12 +47,7 @@ impl ExtractionPolicy {
     /// Wider, SMT and hybrid hosts retain the existing parsing warm-up: its
     /// overlap needs separate cross-host qualification before cancellation.
     #[inline]
-    pub fn restart_on_conflict(
-        self,
-        cpus: usize,
-        siblings: usize,
-        performance: Option<usize>,
-    ) -> bool {
+    pub fn restart_on_conflict(self, cpus: usize, siblings: usize, performance: Option<usize>) -> bool {
         (1..=16).contains(&cpus) && siblings == 1 && performance.is_none()
     }
 
@@ -110,11 +105,7 @@ impl ExtractionPolicy {
 
     #[inline]
     pub fn lazy_shards(self, definitions: usize, wide_shards: usize) -> usize {
-        if definitions >= self.lazy_shard_min_definitions {
-            wide_shards
-        } else {
-            1
-        }
+        if definitions >= self.lazy_shard_min_definitions { wide_shards } else { 1 }
     }
 
     #[inline]
@@ -139,8 +130,7 @@ impl ExtractionPolicy {
 
     #[inline]
     pub fn spawn_parsed_member(self, archive_bytes: usize, member_bytes: usize) -> bool {
-        archive_bytes >= self.parsed_spawn_min_extracted_bytes
-            && member_bytes >= self.parsed_spawn_min_member_bytes
+        archive_bytes >= self.parsed_spawn_min_extracted_bytes && member_bytes >= self.parsed_spawn_min_member_bytes
     }
 }
 
@@ -194,13 +184,7 @@ mod tests {
         assert!(PRODUCTION.eager_member_resolution(1 << 16));
         assert!(!PRODUCTION.parallel_seed_merge((1 << 16) - 1));
         assert!(PRODUCTION.parallel_seed_merge(1 << 16));
-        assert_eq!(
-            PRODUCTION.archive_parse(false, 63, 0, || 64),
-            ArchiveParseRoute::Serial
-        );
-        assert_eq!(
-            PRODUCTION.archive_parse(true, 8, 0, || 64),
-            ArchiveParseRoute::Parallel
-        );
+        assert_eq!(PRODUCTION.archive_parse(false, 63, 0, || 64), ArchiveParseRoute::Serial);
+        assert_eq!(PRODUCTION.archive_parse(true, 8, 0, || 64), ArchiveParseRoute::Parallel);
     }
 }

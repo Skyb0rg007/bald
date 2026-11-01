@@ -23,10 +23,7 @@ fn text_preserves_byte_names_with_ascii_padding_and_multiple_traces() {
         bytes.extend_from_slice(b"\n0\n1\n1\n");
         assert_eq!(
             read(&bytes).unwrap(),
-            vec![
-                vec![name.to_vec(), b"bar".to_vec()],
-                vec![b"bar".to_vec(), name.to_vec()],
-            ]
+            vec![vec![name.to_vec(), b"bar".to_vec()], vec![b"bar".to_vec(), name.to_vec()],]
         );
     }
 }

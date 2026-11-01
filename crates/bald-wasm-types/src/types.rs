@@ -55,10 +55,7 @@ impl InputTypes {
             let (members, modern) = read_group(&mut reader)?;
             self.modern |= modern;
             let start = self.positions.len() as u32;
-            ensure!(
-                self.positions.len() + members.len() <= 1_000_000,
-                "too many WebAssembly types"
-            );
+            ensure!(self.positions.len() + members.len() <= 1_000_000, "too many WebAssembly types");
             for i in 0..members.len() {
                 self.positions.push((self.groups.len(), i));
             }
@@ -74,27 +71,15 @@ impl InputTypes {
                     // A key only: never emitted as a module type index.
                     Ok(0x8000_0000 | (index - start))
                 } else {
-                    Err(format!(
-                        "type index {index} refers outside its recursion group"
-                    ))
+                    Err(format!("type index {index} refers outside its recursion group"))
                 }
             })?;
-            self.groups.push(Group {
-                start,
-                members,
-                shape,
-                dependencies,
-                relocates,
-            });
+            self.groups.push(Group { start, members, shape, dependencies, relocates });
         }
         ensure!(reader.done(), "trailing bytes in type section");
         // Canonical group identity is shared with the output interner. Subtyping
         // compares canonical members, never coincidentally equal local indices.
-        if self
-            .groups
-            .iter()
-            .any(|g| g.members.iter().any(|t| t.parent.is_some()))
-        {
+        if self.groups.iter().any(|g| g.members.iter().any(|t| t.parent.is_some())) {
             let mut ids = Vec::with_capacity(self.len());
             let mut groups = hashbrown::HashMap::new();
             for group in &self.groups {
@@ -143,21 +128,13 @@ impl InputTypes {
             if a.shape != b.shape || a.dependencies.len() != b.dependencies.len() {
                 return false;
             }
-            pending.extend(
-                a.dependencies
-                    .iter()
-                    .copied()
-                    .zip(b.dependencies.iter().copied()),
-            );
+            pending.extend(a.dependencies.iter().copied().zip(b.dependencies.iter().copied()));
         }
         true
     }
 
     pub fn function(&self, index: u32) -> Result<&FuncType> {
-        let &(group, member) = self
-            .positions
-            .get(index as usize)
-            .context("invalid function type index")?;
+        let &(group, member) = self.positions.get(index as usize).context("invalid function type index")?;
         match &self.groups[group].members[member].composite {
             Composite::Func(ty) => Ok(ty),
             Composite::Struct(_) | Composite::Array(_) => {
@@ -180,8 +157,7 @@ impl InputTypes {
                 continue;
             }
             bytes.extend(encode_group(&group.members, &mut |i: u32| {
-                i.checked_add(base)
-                    .ok_or_else(|| "type index overflow".into())
+                i.checked_add(base).ok_or_else(|| "type index overflow".into())
             })?);
         }
         Ok(bytes)
@@ -220,20 +196,14 @@ impl Types {
                 map.extend((0..group.members.len() as u32).map(|i| base + i));
             } else {
                 let base = self.count;
-                self.count = self
-                    .count
-                    .checked_add(group.members.len() as u32)
-                    .context("too many WebAssembly types")?;
+                self.count =
+                    self.count.checked_add(group.members.len() as u32).context("too many WebAssembly types")?;
                 ensure!(self.count <= 1_000_000, "too many WebAssembly types");
                 let bytes = if !group.relocates {
                     group.shape.clone()
                 } else {
                     encode_group(&group.members, &mut |i| {
-                        if i < group.start {
-                            Ok(map[i as usize])
-                        } else {
-                            Ok(base + i - group.start)
-                        }
+                        if i < group.start { Ok(map[i as usize]) } else { Ok(base + i - group.start) }
                     })?
                 };
                 self.values.push(bytes);
@@ -247,9 +217,7 @@ impl Types {
 
 pub fn same_value(a: u32, at: &InputTypes, b: u32, bt: &InputTypes) -> bool {
     match (concrete(a), concrete(b)) {
-        (Some(a_index), Some(b_index)) => {
-            a & 0x1ff == b & 0x1ff && at.equivalent(a_index, bt, b_index)
-        }
+        (Some(a_index), Some(b_index)) => a & 0x1ff == b & 0x1ff && at.equivalent(a_index, bt, b_index),
         (None, None) => a == b,
         _ => false,
     }
@@ -272,10 +240,7 @@ mod tests {
         let b = input(&[1, 0x4e, 1, 0x60, 0, 0]);
         assert!(a.equivalent(0, &b, 0));
         let mut types = Types::default();
-        assert_eq!(
-            types.intern_input(&a).unwrap(),
-            types.intern_input(&b).unwrap()
-        );
+        assert_eq!(types.intern_input(&a).unwrap(), types.intern_input(&b).unwrap());
         assert_eq!(types.intern(&[0x60, 0, 0]).unwrap(), 0);
         assert_eq!(types.values.len(), 1);
     }
@@ -283,9 +248,7 @@ mod tests {
     #[test]
     fn recursive_group_indices_are_relative_and_members_are_distinct() {
         let a = input(&[1, 0x4e, 2, 0x5f, 1, 0x63, 1, 0, 0x5f, 1, 0x63, 0, 0]);
-        let b = input(&[
-            2, 0x60, 0, 0, 0x4e, 2, 0x5f, 1, 0x63, 2, 0, 0x5f, 1, 0x63, 1, 0,
-        ]);
+        let b = input(&[2, 0x60, 0, 0, 0x4e, 2, 0x5f, 1, 0x63, 2, 0, 0x5f, 1, 0x63, 1, 0]);
         assert!(a.equivalent(0, &b, 1));
         assert!(a.equivalent(1, &b, 2));
         assert!(!a.equivalent(0, &b, 2));

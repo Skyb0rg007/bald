@@ -48,11 +48,7 @@ pub fn native(arch: Arch) -> bool {
             Arch::Arm => cfg!(target_arch = "arm"),
             Arch::LoongArch64 => cfg!(target_arch = "loongarch64"),
             Arch::Ppc64 => cfg!(all(target_arch = "powerpc64", target_endian = "little")),
-            Arch::Ppc64Be => cfg!(all(
-                target_arch = "powerpc64",
-                target_endian = "big",
-                target_env = "musl"
-            )),
+            Arch::Ppc64Be => cfg!(all(target_arch = "powerpc64", target_endian = "big", target_env = "musl")),
             Arch::S390x => cfg!(target_arch = "s390x"),
             _ => false,
         }
@@ -62,20 +58,8 @@ pub fn native(arch: Arch) -> bool {
 pub fn ld_so_conf(context: &InputContext<'_>, sysroot: &str) -> anyhow::Result<Vec<PathBuf>> {
     let mut dirs = Vec::new();
     let mut budget = 65536usize;
-    if !parse_conf(
-        context,
-        Path::new(&format!("{sysroot}/usr/etc/ld.so.conf")),
-        &mut dirs,
-        0,
-        &mut budget,
-    )? {
-        parse_conf(
-            context,
-            Path::new(&format!("{sysroot}/etc/ld.so.conf")),
-            &mut dirs,
-            0,
-            &mut budget,
-        )?;
+    if !parse_conf(context, Path::new(&format!("{sysroot}/usr/etc/ld.so.conf")), &mut dirs, 0, &mut budget)? {
+        parse_conf(context, Path::new(&format!("{sysroot}/etc/ld.so.conf")), &mut dirs, 0, &mut budget)?;
     }
     Ok(dirs
         .into_iter()
@@ -89,9 +73,8 @@ pub fn ld_so_conf(context: &InputContext<'_>, sysroot: &str) -> anyhow::Result<V
         .collect())
 }
 fn spend(budget: &mut usize) -> anyhow::Result<()> {
-    *budget = budget
-        .checked_sub(1)
-        .ok_or_else(|| anyhow::anyhow!("ld.so.conf include expansion exceeds 65536 paths"))?;
+    *budget =
+        budget.checked_sub(1).ok_or_else(|| anyhow::anyhow!("ld.so.conf include expansion exceeds 65536 paths"))?;
     Ok(())
 }
 fn parse_conf(
@@ -102,10 +85,7 @@ fn parse_conf(
     budget: &mut usize,
 ) -> anyhow::Result<bool> {
     if depth > 128 {
-        anyhow::bail!(
-            "ld.so.conf includes exceed 128 levels at {}",
-            filename.display()
-        );
+        anyhow::bail!("ld.so.conf includes exceed 128 levels at {}", filename.display());
     }
     spend(budget)?;
     note_native(context, filename);
@@ -122,18 +102,12 @@ fn parse_conf(
         if let Some(rest) = line.strip_prefix(b"include")
             && rest.first().is_some_and(u8::is_ascii_whitespace)
         {
-            for pattern in rest
-                .split(u8::is_ascii_whitespace)
-                .filter(|word| !word.is_empty())
-            {
+            for pattern in rest.split(u8::is_ascii_whitespace).filter(|word| !word.is_empty()) {
                 include(context, filename, pattern, dirs, depth + 1, budget)?;
             }
             continue;
         }
-        let end = line
-            .iter()
-            .position(|b| *b == b'=' || b.is_ascii_whitespace())
-            .unwrap_or(line.len());
+        let end = line.iter().position(|b| *b == b'=' || b.is_ascii_whitespace()).unwrap_or(line.len());
         for dir in line[..end].split(|&b| b == b':') {
             let end = dir.iter().rposition(|&b| b != b'/').map_or(0, |at| at + 1);
             dirs.push(bald_script_text::native_path(&dir[..end]).map_err(anyhow::Error::msg)?);
@@ -150,17 +124,8 @@ fn include(
     budget: &mut usize,
 ) -> anyhow::Result<()> {
     let native = bald_script_text::native_path(pattern).map_err(anyhow::Error::msg)?;
-    let pattern = if native.is_absolute() {
-        native
-    } else {
-        filename.parent().unwrap_or(Path::new("")).join(native)
-    };
-    if !pattern
-        .as_os_str()
-        .as_encoded_bytes()
-        .iter()
-        .any(|b| matches!(b, b'*' | b'?' | b'[' | b'\\'))
-    {
+    let pattern = if native.is_absolute() { native } else { filename.parent().unwrap_or(Path::new("")).join(native) };
+    if !pattern.as_os_str().as_encoded_bytes().iter().any(|b| matches!(b, b'*' | b'?' | b'[' | b'\\')) {
         parse_conf(context, &pattern, dirs, depth, budget)?;
         return Ok(());
     }
@@ -169,16 +134,8 @@ fn include(
     }
     Ok(())
 }
-fn expand(
-    context: &InputContext<'_>,
-    pattern: &Path,
-    budget: &mut usize,
-) -> anyhow::Result<Vec<PathBuf>> {
-    let mut paths = vec![if pattern.is_absolute() {
-        PathBuf::from("/")
-    } else {
-        PathBuf::new()
-    }];
+fn expand(context: &InputContext<'_>, pattern: &Path, budget: &mut usize) -> anyhow::Result<Vec<PathBuf>> {
+    let mut paths = vec![if pattern.is_absolute() { PathBuf::from("/") } else { PathBuf::new() }];
     let bytes = pattern.as_os_str().as_encoded_bytes();
     for part in bytes.split(|&b| b == b'/').filter(|part| !part.is_empty()) {
         // An escaped separator is still a separator in glob(3).
@@ -193,14 +150,9 @@ fn expand(
         let mut next = Vec::new();
         for base in paths {
             if wildcard {
-                let dir = if base.as_os_str().is_empty() {
-                    Path::new(".")
-                } else {
-                    &base
-                };
+                let dir = if base.as_os_str().is_empty() { Path::new(".") } else { &base };
                 note_native(context, dir);
-                let Ok(listing) = bald_input_cache_notes::directory::read(&context.resolve(dir))
-                else {
+                let Ok(listing) = bald_input_cache_notes::directory::read(&context.resolve(dir)) else {
                     bald_input_cache_state::note_miss(context.cache_recorder(), dir);
                     continue;
                 };
@@ -212,9 +164,7 @@ fn expand(
                     }
                 }
             } else {
-                next.push(
-                    base.join(bald_script_text::native_path(part).map_err(anyhow::Error::msg)?),
-                );
+                next.push(base.join(bald_script_text::native_path(part).map_err(anyhow::Error::msg)?));
             }
         }
         paths = next;
@@ -230,10 +180,7 @@ pub(super) fn note_native(context: &InputContext<'_>, path: &Path) {
             context.cache_recorder(),
             "\0non-UTF8 ld.so.conf path",
             &[],
-            bald_input_name::NoteTime {
-                mtime_ns: 0,
-                stamp: 0,
-            },
+            bald_input_name::NoteTime { mtime_ns: 0, stamp: 0 },
             false,
             None,
         );
@@ -252,8 +199,7 @@ fn note_listing(context: &InputContext<'_>, path: &Path, listing: &Listing) {
     let size = bald_input_cache_notes::directory::SIZE;
     let changed = context.cache_read().with_recorded_inputs(|notes| {
         notes.iter().any(|note| {
-            note.path == path
-                && (note.size != size || note.content_hash.unwrap_or_else(|| 0) != listing.hash)
+            note.path == path && (note.size != size || note.content_hash.unwrap_or_else(|| 0) != listing.hash)
         })
     });
     if changed || listing.hash == 0 {
@@ -271,25 +217,13 @@ fn note_listing(context: &InputContext<'_>, path: &Path, listing: &Listing) {
 }
 /// Replace loader tokens only when present; ordinary candidate paths retain
 /// their existing allocation. Raw origin directories never pass through UTF-8.
-pub fn expand_native(
-    mut filename: PathBuf,
-    origin: impl Fn() -> PathBuf,
-    lib: &str,
-) -> anyhow::Result<PathBuf> {
+pub fn expand_native(mut filename: PathBuf, origin: impl Fn() -> PathBuf, lib: &str) -> anyhow::Result<PathBuf> {
     let mut offset = 0;
-    while let Some(at) = filename.as_os_str().as_encoded_bytes()[offset..]
-        .iter()
-        .position(|&b| b == b'$')
-    {
+    while let Some(at) = filename.as_os_str().as_encoded_bytes()[offset..].iter().position(|&b| b == b'$') {
         let bytes = filename.as_os_str().as_encoded_bytes();
         let var = offset + at;
-        let end = bytes[var..]
-            .iter()
-            .position(|&b| b == b'/')
-            .map_or(bytes.len(), |at| var + at);
-        let token = bytes[var + 1..end]
-            .strip_prefix(b"{")
-            .unwrap_or(&bytes[var + 1..end]);
+        let end = bytes[var..].iter().position(|&b| b == b'/').map_or(bytes.len(), |at| var + at);
+        let token = bytes[var + 1..end].strip_prefix(b"{").unwrap_or(&bytes[var + 1..end]);
         let replacement = match token {
             b"ORIGIN" | b"ORIGIN}" => origin(),
             b"LIB" | b"LIB}" => lib.into(),
@@ -320,22 +254,13 @@ mod tests {
             ("/a/$PLATFORM/libx.so", "/a/$PLATFORM/libx.so"),
             ("$ORIGIN", "/o"),
         ] {
-            assert_eq!(
-                expand_native(input.into(), || "/o".into(), "lib64").unwrap(),
-                std::path::Path::new(expected)
-            );
+            assert_eq!(expand_native(input.into(), || "/o".into(), "lib64").unwrap(), std::path::Path::new(expected));
         }
     }
     #[test]
     fn sysroot_prefixes_absolute_entries() {
-        assert_eq!(
-            native_list(b"/a:b:/c", "/s").unwrap(),
-            ["/s/a", "b", "/s/c"].map(std::path::PathBuf::from)
-        );
-        assert_eq!(
-            native_list(b"/a", "").unwrap(),
-            [std::path::PathBuf::from("/a")]
-        );
+        assert_eq!(native_list(b"/a:b:/c", "/s").unwrap(), ["/s/a", "b", "/s/c"].map(std::path::PathBuf::from));
+        assert_eq!(native_list(b"/a", "").unwrap(), [std::path::PathBuf::from("/a")]);
     }
     #[test]
     fn globs_match_like_fnmatch() {
@@ -358,11 +283,7 @@ mod tests {
         for dir in ["sys/etc/conf.b", "sys/etc/conf.a"] {
             std::fs::create_dir_all(root.path().join(dir)).unwrap();
         }
-        std::fs::write(
-            root.path().join("sys/etc/ld.so.conf"),
-            b"include conf.*/[a-z].conf\n",
-        )
-        .unwrap();
+        std::fs::write(root.path().join("sys/etc/ld.so.conf"), b"include conf.*/[a-z].conf\n").unwrap();
         std::fs::write(root.path().join("sys/etc/conf.b/b.conf"), b"/beta\n").unwrap();
         let storage = LinkStorage::new();
         let session = open_for_output(
@@ -375,21 +296,15 @@ mod tests {
             true,
         );
         let handles = CacheHandles::new(session.as_ref());
-        let context = InputContext::new(&storage, handles.recorder(), false, false, None)
-            .with_chroot(Some(root.path()));
-        assert_eq!(
-            super::ld_so_conf(&context, "/sys").unwrap(),
-            [Path::new("/sys/beta")]
-        );
+        let context =
+            InputContext::new(&storage, handles.recorder(), false, false, None).with_chroot(Some(root.path()));
+        assert_eq!(super::ld_so_conf(&context, "/sys").unwrap(), [Path::new("/sys/beta")]);
         let notes = handles.recorder().read().recorded_inputs();
         for dir in ["/sys/etc", "/sys/etc/conf.a", "/sys/etc/conf.b"] {
             assert!(notes.iter().any(|note| note.path == dir), "{dir}");
         }
         std::fs::write(root.path().join("sys/etc/conf.a/a.conf"), b"/alpha\n").unwrap();
-        assert_eq!(
-            super::ld_so_conf(&context, "/sys").unwrap(),
-            [Path::new("/sys/alpha"), Path::new("/sys/beta")]
-        );
+        assert_eq!(super::ld_so_conf(&context, "/sys").unwrap(), [Path::new("/sys/alpha"), Path::new("/sys/beta")]);
     }
     #[test]
     #[cfg(unix)]
@@ -401,22 +316,13 @@ mod tests {
         let root = tempfile::tempdir().unwrap();
         let etc = root.path().join("etc");
         std::fs::create_dir(&etc).unwrap();
-        std::fs::write(
-            etc.join("ld.so.conf"),
-            b"/raw\xff\ninclude a\xff.conf\ninclude .\\/literal\\[x\\].conf\n",
-        )
-        .unwrap();
+        std::fs::write(etc.join("ld.so.conf"), b"/raw\xff\ninclude a\xff.conf\ninclude .\\/literal\\[x\\].conf\n")
+            .unwrap();
         std::fs::write(etc.join(native_path(b"a\xff.conf").unwrap()), b"/raw\xc3\n").unwrap();
         std::fs::write(etc.join("a\u{fffd}.conf"), b"/decoy\n").unwrap();
         std::fs::write(etc.join("literal[x].conf"), b"/literal\n").unwrap();
         let storage = LinkStorage::new();
-        let context = InputContext::new(
-            &storage,
-            CacheHandles::new(None).recorder(),
-            false,
-            false,
-            None,
-        );
+        let context = InputContext::new(&storage, CacheHandles::new(None).recorder(), false, false, None);
         let prefix = root.path().to_str().unwrap();
         let dirs = super::ld_so_conf(&context, prefix).unwrap();
         assert_eq!(
@@ -429,8 +335,7 @@ mod tests {
         );
         let origin = root.path().join(native_path(b"raw\xff").unwrap());
         assert_eq!(
-            super::expand_native("$ORIGIN/$LIB/libx.so".into(), || origin.clone(), "lib64")
-                .unwrap(),
+            super::expand_native("$ORIGIN/$LIB/libx.so".into(), || origin.clone(), "lib64").unwrap(),
             origin.join("lib64/libx.so")
         );
     }
@@ -443,37 +348,16 @@ mod tests {
         std::fs::create_dir(root.path().join("etc")).unwrap();
         std::fs::write(root.path().join("etc/ld.so.conf"), b"include 0.conf\n").unwrap();
         for n in 0..24 {
-            std::fs::write(
-                root.path().join(format!("etc/{n}.conf")),
-                format!("include {}.conf\n", n + 1),
-            )
-            .unwrap();
+            std::fs::write(root.path().join(format!("etc/{n}.conf")), format!("include {}.conf\n", n + 1)).unwrap();
         }
         std::fs::write(root.path().join("etc/24.conf"), b"/last\n").unwrap();
         let storage = LinkStorage::new();
-        let context = InputContext::new(
-            &storage,
-            CacheHandles::new(None).recorder(),
-            false,
-            false,
-            None,
-        );
-        assert_eq!(
-            super::ld_so_conf(&context, root.path().to_str().unwrap()).unwrap(),
-            [root.path().join("last")]
-        );
+        let context = InputContext::new(&storage, CacheHandles::new(None).recorder(), false, false, None);
+        assert_eq!(super::ld_so_conf(&context, root.path().to_str().unwrap()).unwrap(), [root.path().join("last")]);
         std::fs::write(root.path().join("etc/24.conf"), b"include 0.conf\n").unwrap();
         assert!(
-            super::ld_so_conf(&context, root.path().to_str().unwrap())
-                .unwrap_err()
-                .to_string()
-                .contains("128 levels")
+            super::ld_so_conf(&context, root.path().to_str().unwrap()).unwrap_err().to_string().contains("128 levels")
         );
-        assert!(
-            super::spend(&mut 0)
-                .unwrap_err()
-                .to_string()
-                .contains("65536 paths")
-        );
+        assert!(super::spend(&mut 0).unwrap_err().to_string().contains("65536 paths"));
     }
 }

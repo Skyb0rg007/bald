@@ -19,9 +19,8 @@ fn lossy(name: &[u8]) -> String {
 }
 fn tls_runtime(object: &Object<'_>, index: usize) -> bool {
     object.symbol_name(index) == b"__tls_get_addr"
-        && !(0..object.elf.sections.len()).any(|section| {
-            (object.applied_relocations_of(section).iter()).any(|r| r.sym as usize == index)
-        })
+        && !(0..object.elf.sections.len())
+            .any(|section| (object.applied_relocations_of(section).iter()).any(|r| r.sym as usize == index))
 }
 type Missing = (Vec<Vec<u8>>, Vec<(Vec<u8>, bool)>);
 fn missing(image: &Image<'_>, changed: &[Changed<'_>]) -> Missing {
@@ -35,10 +34,7 @@ fn missing(image: &Image<'_>, changed: &[Changed<'_>]) -> Missing {
             let name = c.object.symbol_name(i);
             if symbol.in_section() {
                 defined.insert(name);
-            } else if symbol.shndx == u32::from(SHN_UNDEF)
-                && !name.is_empty()
-                && !tls_runtime(&c.object, i)
-            {
+            } else if symbol.shndx == u32::from(SHN_UNDEF) && !name.is_empty() && !tls_runtime(&c.object, i) {
                 undefined.push((name, symbol.binding() == STB_WEAK));
             }
         }
@@ -48,9 +44,7 @@ fn missing(image: &Image<'_>, changed: &[Changed<'_>]) -> Missing {
     loop {
         reached(changed, &wanted, &mut memo);
         let before = wanted.len();
-        wanted.extend(
-            (memo.iter().flatten()).flat_map(|(_, (_, uses))| uses.iter().map(|&(name, _)| name)),
-        );
+        wanted.extend((memo.iter().flatten()).flat_map(|(_, (_, uses))| uses.iter().map(|&(name, _)| name)));
         if wanted.len() == before {
             break;
         }
@@ -77,8 +71,7 @@ fn missing(image: &Image<'_>, changed: &[Changed<'_>]) -> Missing {
     let imports = image.imports(&names);
     let mut needed: Vec<(Vec<u8>, bool)> = (weak_only.into_iter())
         .filter(|(name, weak)| {
-            !globals.contains_key(*name)
-                && imports.get(*name).is_none_or(|import| import.weak && !weak)
+            !globals.contains_key(*name) && imports.get(*name).is_none_or(|import| import.weak && !weak)
         })
         .map(|(name, weak)| (name.to_vec(), weak))
         .collect();
@@ -89,53 +82,48 @@ type Reached<'a> = (Vec<&'a [u8]>, Vec<(&'a [u8], bool)>);
 type Memo<'a> = Option<(Vec<usize>, Reached<'a>)>;
 fn reached<'a>(changed: &'a [Changed<'_>], wanted: &FxHashSet<&[u8]>, memo: &mut Vec<Memo<'a>>) {
     memo.resize(changed.len(), None);
-    (changed.par_iter().zip(memo.par_iter_mut()))
-        .filter(|(c, _)| c.old.present.is_some())
-        .for_each(|(c, memo)| {
-            let object = &c.object;
-            let present = |i: usize| c.old.present.as_ref().is_some_and(|p| p.contains_key(&i));
-            let mut roots = Vec::new();
-            for (i, symbol) in object.symbols.iter().enumerate() {
-                if symbol.binding() == STB_LOCAL || !symbol.in_section() {
-                    continue;
-                }
-                if !present(symbol.shndx as usize) && wanted.contains(object.symbol_name(i)) {
-                    roots.push(symbol.shndx as usize);
-                }
+    (changed.par_iter().zip(memo.par_iter_mut())).filter(|(c, _)| c.old.present.is_some()).for_each(|(c, memo)| {
+        let object = &c.object;
+        let present = |i: usize| c.old.present.as_ref().is_some_and(|p| p.contains_key(&i));
+        let mut roots = Vec::new();
+        for (i, symbol) in object.symbols.iter().enumerate() {
+            if symbol.binding() == STB_LOCAL || !symbol.in_section() {
+                continue;
             }
-            roots.sort_unstable();
-            roots.dedup();
-            if memo.as_ref().is_some_and(|(before, _)| *before == roots) {
-                return;
+            if !present(symbol.shndx as usize) && wanted.contains(object.symbol_name(i)) {
+                roots.push(symbol.shndx as usize);
             }
-            let defines: Vec<&[u8]> = match memo.take() {
-                Some((_, (defines, _))) => defines,
-                None => (object.symbols.iter().enumerate())
-                    .filter(|(_, s)| s.binding() != STB_LOCAL && s.in_section())
-                    .map(|(i, _)| object.symbol_name(i))
-                    .collect(),
-            };
-            let mut uses = Vec::new();
-            if !roots.is_empty() {
-                let live = object.live(roots.clone(), &present);
-                for section in (0..live.len()).filter(|&i| live[i]) {
-                    for rela in object.applied_relocations_of(section) {
-                        let index = rela.sym as usize;
-                        let Some(symbol) = object.symbols.get(index) else {
-                            continue;
-                        };
-                        let name = object.symbol_name(index);
-                        if symbol.binding() != STB_LOCAL
-                            && symbol.shndx == u32::from(SHN_UNDEF)
-                            && !name.is_empty()
-                        {
-                            uses.push((name, symbol.binding() == STB_WEAK));
-                        }
+        }
+        roots.sort_unstable();
+        roots.dedup();
+        if memo.as_ref().is_some_and(|(before, _)| *before == roots) {
+            return;
+        }
+        let defines: Vec<&[u8]> = match memo.take() {
+            Some((_, (defines, _))) => defines,
+            None => (object.symbols.iter().enumerate())
+                .filter(|(_, s)| s.binding() != STB_LOCAL && s.in_section())
+                .map(|(i, _)| object.symbol_name(i))
+                .collect(),
+        };
+        let mut uses = Vec::new();
+        if !roots.is_empty() {
+            let live = object.live(roots.clone(), &present);
+            for section in (0..live.len()).filter(|&i| live[i]) {
+                for rela in object.applied_relocations_of(section) {
+                    let index = rela.sym as usize;
+                    let Some(symbol) = object.symbols.get(index) else {
+                        continue;
+                    };
+                    let name = object.symbol_name(index);
+                    if symbol.binding() != STB_LOCAL && symbol.shndx == u32::from(SHN_UNDEF) && !name.is_empty() {
+                        uses.push((name, symbol.binding() == STB_WEAK));
                     }
                 }
             }
-            *memo = Some((roots, (defines, uses)));
-        });
+        }
+        *memo = Some((roots, (defines, uses)));
+    });
 }
 /// `changed` with the unchanged objects its new uses need, and the globals
 /// it may stop defining.
@@ -166,17 +154,11 @@ pub fn complete<'a>(
         }
         asked.extend(fresh.iter().cloned());
         let keys: FxHashSet<String> = changed.iter().map(|c| c.key.clone()).collect();
-        let skip: FxHashSet<usize> = (changed.iter())
-            .map(|c| c.object.elf.data.as_ptr() as usize)
-            .collect();
+        let skip: FxHashSet<usize> = (changed.iter()).map(|c| c.object.elf.data.as_ptr() as usize).collect();
         let tables = tables.get_or_init(|| shelf.tables());
         let (seen, held) = shelf.scan(tables, &fresh, &skip);
-        let candidates: FxHashSet<Vec<u8>> = seen
-            .defined
-            .iter()
-            .filter(|(_, i)| !held[**i].selected)
-            .map(|(name, _)| name.clone())
-            .collect();
+        let candidates: FxHashSet<Vec<u8>> =
+            seen.defined.iter().filter(|(_, i)| !held[**i].selected).map(|(name, _)| name.clone()).collect();
         if candidates.iter().any(|name| seen.competing.contains(name)) {
             return Err("competing archive providers need command-line resolution".into());
         }
@@ -189,10 +171,7 @@ pub fn complete<'a>(
                 return Err(format!("{} goes, and {input} is unreadable", lossy(name)));
             }
             if seen.defined.get(name).is_some_and(|&i| held[i].selected) {
-                return Err(format!(
-                    "{} goes, and an unchanged definition would replace it",
-                    lossy(name)
-                ));
+                return Err(format!("{} goes, and an unchanged definition would replace it", lossy(name)));
             }
             if !seen.used.contains(name) {
                 unused.insert(name.clone());
@@ -201,10 +180,7 @@ pub fn complete<'a>(
             // Still used: what defines it now takes its place, as rustc moves
             // an item to a new codegen unit.
             let Some(&index) = seen.defined.get(name) else {
-                return Err(format!(
-                    "{} goes, and an unchanged object uses it",
-                    lossy(name)
-                ));
+                return Err(format!("{} goes, and an unchanged object uses it", lossy(name)));
             };
             if !pulled.contains(&index) {
                 pulled.push(index);
@@ -246,17 +222,10 @@ pub fn complete<'a>(
             let object = Object::parse(held.data)?;
             let old = match state.and_then(|s| from_state(s, &key)) {
                 Some(old) => old,
-                None if held.selected => {
-                    from_cache(loaded, image, state, &held.key, Some(&object))?
-                }
+                None if held.selected => from_cache(loaded, image, state, &held.key, Some(&object))?,
                 None => Old::default(),
             };
-            changed.push(Changed {
-                key,
-                hash: bald_input_fingerprint::probe_hash(held.data),
-                object,
-                old,
-            });
+            changed.push(Changed { key, hash: bald_input_fingerprint::probe_hash(held.data), object, old });
         }
     }
 }
@@ -267,38 +236,22 @@ pub(super) fn transitions<'s>(
     shelf: &'s Shelf<'_, '_, '_>,
     tables: &std::cell::OnceCell<Tables<'s>>,
 ) -> Result<(), String> {
-    let old_names = changed
-        .iter()
-        .flat_map(|c| c.old.globals.keys().map(Vec::as_slice))
-        .collect();
-    if image
-        .globals(&old_names)
-        .values()
-        .any(|s| s.is_some_and(|s| s.kind() == bald_elf_types::STT_GNU_IFUNC))
-    {
+    let old_names = changed.iter().flat_map(|c| c.old.globals.keys().map(Vec::as_slice)).collect();
+    if image.globals(&old_names).values().any(|s| s.is_some_and(|s| s.kind() == bald_elf_types::STT_GNU_IFUNC)) {
         return Err("an old indirect function needs a full link".into());
     }
     let mut new = FxHashSet::default();
     let mut visible = FxHashSet::default();
     let mut undefined = FxHashSet::default();
     for c in changed.iter().filter(|c| c.old.present.is_none()) {
-        for (i, symbol) in c
-            .object
-            .symbols
-            .iter()
-            .enumerate()
-            .filter(|(_, s)| s.binding() != STB_LOCAL)
-        {
+        for (i, symbol) in c.object.symbols.iter().enumerate().filter(|(_, s)| s.binding() != STB_LOCAL) {
             let name = c.object.symbol_name(i);
             if symbol.in_section() && !c.old.globals.contains_key(name) {
                 new.insert(name.to_vec());
                 if matches!(symbol.visibility(), 0 | 3) {
                     visible.insert(name.to_vec());
                 }
-            } else if symbol.shndx == u32::from(SHN_UNDEF)
-                && !name.is_empty()
-                && !tls_runtime(&c.object, i)
-            {
+            } else if symbol.shndx == u32::from(SHN_UNDEF) && !name.is_empty() && !tls_runtime(&c.object, i) {
                 undefined.insert(name.to_vec());
             }
         }
@@ -309,44 +262,26 @@ pub(super) fn transitions<'s>(
         .into_iter()
         .filter(|name| {
             !undefined.contains(*name)
-                && changed
-                    .iter()
-                    .any(|c| c.old.present.is_none() && shelf.previously_named(&c.key, name))
+                && changed.iter().any(|c| c.old.present.is_none() && shelf.previously_named(&c.key, name))
         })
         .map(<[u8]>::to_vec)
         .collect();
     if !possibly_lost.is_empty() {
         let tables = tables.get_or_init(|| shelf.tables());
-        let skip = changed
-            .iter()
-            .map(|c| c.object.elf.data.as_ptr() as usize)
-            .collect();
-        let used = tables
-            .references(&possibly_lost, &skip)
-            .ok_or("cannot prove existing import references")?;
+        let skip = changed.iter().map(|c| c.object.elf.data.as_ptr() as usize).collect();
+        let used = tables.references(&possibly_lost, &skip).ok_or("cannot prove existing import references")?;
         if let Some(name) = possibly_lost.iter().find(|name| !used.contains(*name)) {
             return Err(format!("{} loses its last import reference", lossy(name)));
         }
     }
-    let known = if new.is_empty() {
-        FxHashMap::default()
-    } else {
-        image.globals(&new.iter().map(Vec::as_slice).collect())
-    };
+    let known =
+        if new.is_empty() { FxHashMap::default() } else { image.globals(&new.iter().map(Vec::as_slice).collect()) };
     new.retain(|name| !known.contains_key(name));
     visible.retain(|name| new.contains(name));
-    let bounds: FxHashSet<&[u8]> = [
-        b"_edata".as_slice(),
-        b"edata",
-        b"_end",
-        b"end",
-        b"etext",
-        b"_etext",
-        b"__bss_start",
-        b"__data_start",
-    ]
-    .into_iter()
-    .collect();
+    let bounds: FxHashSet<&[u8]> =
+        [b"_edata".as_slice(), b"edata", b"_end", b"end", b"etext", b"_etext", b"__bss_start", b"__data_start"]
+            .into_iter()
+            .collect();
     let bounds = image.globals(&bounds);
     // Unchanged code bound a name the changed objects newly define to a
     // shared library, or left it undefined; any other use of it is in code
@@ -358,13 +293,8 @@ pub(super) fn transitions<'s>(
     let queried: FxHashSet<Vec<u8>> = bounds.keys().cloned().collect();
     if !queried.is_empty() {
         let tables = tables.get_or_init(|| shelf.tables());
-        let skip = changed
-            .iter()
-            .map(|c| c.object.elf.data.as_ptr() as usize)
-            .collect();
-        let used = tables
-            .references(&queried, &skip)
-            .ok_or("an unchanged binding input is unreadable")?;
+        let skip = changed.iter().map(|c| c.object.elf.data.as_ptr() as usize).collect();
+        let used = tables.references(&queried, &skip).ok_or("an unchanged binding input is unreadable")?;
         if let Some(name) = used.iter().find(|n| queried.contains(*n)) {
             return Err(format!("{} is bound in unchanged code", lossy(name)));
         }
@@ -372,11 +302,7 @@ pub(super) fn transitions<'s>(
     if !new.is_empty()
         && let Some(table) = image.symtab
     {
-        for symbol in image
-            .elf
-            .symbols(table)
-            .ok_or("the image symbols are unreadable")?
-        {
+        for symbol in image.elf.symbols(table).ok_or("the image symbols are unreadable")? {
             if symbol.shndx == u32::from(SHN_UNDEF)
                 && let Some(name) = image.elf.symbol_name(table, symbol)
                 && new.contains(name)
@@ -398,25 +324,16 @@ pub(super) fn transitions<'s>(
     let dsos = shelf.dsos(&queried)?;
     for name in &visible {
         if dsos.undefined.contains(name) {
-            return Err(format!(
-                "the image would export {} to a shared library",
-                lossy(name)
-            ));
+            return Err(format!("the image would export {} to a shared library", lossy(name)));
         }
     }
     for (name, version) in dsos.defined {
         if let Some(import) = imports.get(&name) {
             if image.import_version(import.index)? != version.as_deref() {
-                return Err(format!(
-                    "{} would bind to a different default version",
-                    lossy(&name)
-                ));
+                return Err(format!("{} would bind to a different default version", lossy(&name)));
             }
         } else if queried.contains(&name) && !new.contains(&name) {
-            return Err(format!(
-                "{} would need a new shared-library import",
-                lossy(&name)
-            ));
+            return Err(format!("{} would need a new shared-library import", lossy(&name)));
         }
     }
     Ok(())

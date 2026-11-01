@@ -3,20 +3,20 @@
 //! lookups, and the definitions that follow an archive's provider.
 pub mod activation;
 pub mod shadows;
-use bald_resolve_extract_shadows::common_names::Names;
-use bald_resolve_lazy_providers::MemberIndex;
-use rayon::prelude::*;
-use rustc_hash::FxHashMap;
 use bald_dynamic::{DsoRef, DsoRefKind};
 use bald_elf_abi::Sym;
 use bald_elf_types::STB_WEAK;
 use bald_input_name::NameHashKeys;
 use bald_input_types::{GsymMeta, LazySym, ObjectFile};
-use bald_resolve_extract_queue::{COMMON_DEF, NO_DEF, QueueEntry, REAL_DEF, WEAK_DEF};
-use bald_resolve_extract_types::{ExtractionInput, ExtractionView};
 use bald_resolve_extract_demand::DemandScan;
+use bald_resolve_extract_queue::{COMMON_DEF, NO_DEF, QueueEntry, REAL_DEF, WEAK_DEF};
+use bald_resolve_extract_shadows::common_names::Names;
+use bald_resolve_extract_types::{ExtractionInput, ExtractionView};
+use bald_resolve_lazy_providers::MemberIndex;
 use bald_resolve_lazy_table::{EntryRef, LazyMatch, LazyTable, raise_definition_state};
 use bald_resolve_types::{name_confirm, name_hash};
+use rayon::prelude::*;
+use rustc_hash::FxHashMap;
 #[derive(Clone, Copy)]
 pub struct DefinitionSeed<'table> {
     symbol: u32,
@@ -26,22 +26,12 @@ pub struct DefinitionSeed<'table> {
 }
 impl<'table> DefinitionSeed<'table> {
     pub fn new(target: LazyMatch<'table>, state: u8) -> Self {
-        Self {
-            symbol: 0,
-            reference: false,
-            target: target.state,
-            state,
-        }
+        Self { symbol: 0, reference: false, target: target.state, state }
     }
     /// A shared library's definition, which only default-visibility
     /// references bind to.
     fn shared(lazy: &'table LazyTable, target: EntryRef<'table>, state: u8) -> Self {
-        Self {
-            symbol: 0,
-            reference: false,
-            target: target.shared_state(lazy),
-            state,
-        }
+        Self { symbol: 0, reference: false, target: target.shared_state(lazy), state }
     }
     pub fn read_at(&self, input: usize) -> bald_resolve_extract_queue::ReadDefinition<'table> {
         bald_resolve_extract_queue::ReadDefinition {
@@ -113,18 +103,12 @@ where
     R: Fn(&[u8]) -> Option<&'link [u8]> + Sync,
 {
     let lld = lazy.order().is_lld();
-    let track_weak = !lld
-        || files
-            .iter()
-            .any(|file| matches!(file.extraction_view(), ExtractionView::Dso(_)));
+    let track_weak = !lld || files.iter().any(|file| matches!(file.extraction_view(), ExtractionView::Dso(_)));
     let mut seeds: Vec<_> = files
         .par_iter()
         .enumerate()
         .map(|(file_index, file)| {
-            let mut seed = FileSeed {
-                track_weak,
-                ..Default::default()
-            };
+            let mut seed = FileSeed { track_weak, ..Default::default() };
             match file.extraction_view() {
                 ExtractionView::Object(object) => {
                     if object.e_machine == bald_elf_types::EM_SPARCV9 {
@@ -154,12 +138,7 @@ where
                         demand.note_object(name_hash_keys, object, &mut seed.demand_hits);
                     }
                 }
-                ExtractionView::Summary {
-                    syms,
-                    meta,
-                    lazy: false,
-                    ..
-                } => {
+                ExtractionView::Summary { syms, meta, lazy: false, .. } => {
                     collect_summary_seed(
                         name_hash_keys,
                         file_index,
@@ -178,29 +157,18 @@ where
                 ExtractionView::Dso(dso) => {
                     seed.dso = true;
                     seed.as_needed = dso.as_needed;
-                    collect_dso_definitions(
-                        name_hash_keys,
-                        dso,
-                        file_index,
-                        lazy,
-                        lld,
-                        commons,
-                        &mut seed,
-                    );
+                    collect_dso_definitions(name_hash_keys, dso, file_index, lazy, lld, commons, &mut seed);
                     // GNU ld extracts archive members for what a shared
                     // library needs defined, as for an object's references.
                     // A versioned need never extracts a plain definition.
                     // LLD can extract the exact qualified name below.
                     let strong = dso.refs.iter().filter(|reference| {
-                        matches!(reference.kind, DsoRefKind::Strong)
-                            && (lld || !reference.versioned)
+                        matches!(reference.kind, DsoRefKind::Strong) && (lld || !reference.versioned)
                     });
-                    for &DsoRef {
-                        name, symbol_index, ..
-                    } in strong
-                    {
+                    for &DsoRef { name, symbol_index, .. } in strong {
                         if let Some(target) = lazy.entry_by_name(name_hash_keys, name) {
-                            if !lld && dso.extraction_resolved.contains(name)
+                            if !lld
+                                && dso.extraction_resolved.contains(name)
                                 && lazy.order().backward(target.as_match(lazy).member.index(), file_index)
                             {
                                 continue;
@@ -208,8 +176,7 @@ where
                             seed.queue.push(dso_reference(lazy, target, file_index));
                             if lld {
                                 seed.ordered_dso.push(
-                                    DefinitionSeed::new(target.as_match(lazy), NO_DEF)
-                                        .ordered(symbol_index, true),
+                                    DefinitionSeed::new(target.as_match(lazy), NO_DEF).ordered(symbol_index, true),
                                 );
                             }
                             if want_why {
@@ -219,11 +186,9 @@ where
                     }
                     {
                         let mut qualified = Vec::new();
-                        for &(name, version) in dso.strong_undefs.iter().take(if lld {
-                            0
-                        } else {
-                            dso.strong_undefs.len()
-                        }) {
+                        for &(name, version) in
+                            dso.strong_undefs.iter().take(if lld { 0 } else { dso.strong_undefs.len() })
+                        {
                             let Some(version) = version else {
                                 continue;
                             };
@@ -232,16 +197,17 @@ where
                             qualified.push(b'@');
                             qualified.extend_from_slice(version.name);
                             let resolved = dso.extraction_resolved.contains(qualified.as_slice());
-                            let target =
-                                lazy.entry_by_name(name_hash_keys, &qualified).or_else(|| {
-                                    if lld {
-                                        return None;
-                                    }
-                                    qualified.insert(name.len(), b'@');
-                                    lazy.entry_by_name(name_hash_keys, &qualified)
-                                });
+                            let target = lazy.entry_by_name(name_hash_keys, &qualified).or_else(|| {
+                                if lld {
+                                    return None;
+                                }
+                                qualified.insert(name.len(), b'@');
+                                lazy.entry_by_name(name_hash_keys, &qualified)
+                            });
                             if let Some(target) = target {
-                                if resolved && lazy.order().backward(target.as_match(lazy).member.index(), file_index) { continue; }
+                                if resolved && lazy.order().backward(target.as_match(lazy).member.index(), file_index) {
+                                    continue;
+                                }
                                 seed.queue.push(dso_reference(lazy, target, file_index));
                                 if want_why {
                                     seed.names.push(name);
@@ -257,16 +223,13 @@ where
         })
         .collect();
     if lld && track_weak {
-        let weak: rustc_hash::FxHashSet<_> = seeds
-            .iter()
-            .flat_map(|seed| seed.weak_undefined.iter().map(|entry| entry.key()))
-            .collect();
+        let weak: rustc_hash::FxHashSet<_> =
+            seeds.iter().flat_map(|seed| seed.weak_undefined.iter().map(|entry| entry.key())).collect();
         for (file, seed) in seeds.iter_mut().enumerate().filter(|(_, seed)| seed.dso) {
             let mut index = 0;
             let mut kept = 0;
             seed.queue.retain(|entry| {
-                let keep = lazy.order().precedes(entry.target(), file)
-                    || !weak.contains(&entry.entry.key());
+                let keep = lazy.order().precedes(entry.target(), file) || !weak.contains(&entry.entry.key());
                 if keep && want_why {
                     seed.names[kept] = seed.names[index];
                 }
@@ -283,8 +246,7 @@ where
         // Each late common shadows its provider like any later definition.
         for seed in &mut seeds {
             let late = std::mem::take(&mut seed.late_commons);
-            seed.shadows
-                .extend(late.into_iter().map(|(target, _)| target));
+            seed.shadows.extend(late.into_iter().map(|(target, _)| target));
         }
     } else if seeds.iter().any(|seed| !seed.late_commons.is_empty()) {
         settle_late_commons(name_hash_keys, files, lazy, &mut seeds, want_why);
@@ -321,13 +283,7 @@ fn settle_late_commons<'link, 'table, T: ExtractionInput<'link>>(
     }
     let earliest = late.iter().map(|late| late.1).min().unwrap_or(0);
     for (member, file) in files.iter().enumerate() {
-        let ExtractionView::Summary {
-            syms,
-            meta,
-            lazy: true,
-            ..
-        } = file.extraction_view()
-        else {
+        let ExtractionView::Summary { syms, meta, lazy: true, .. } = file.extraction_view() else {
             continue;
         };
         let (rank, until) = (file.rank(), file.read_until());
@@ -342,10 +298,7 @@ fn settle_late_commons<'link, 'table, T: ExtractionInput<'link>>(
                 {
                     name
                 }
-                LazySym::StrongUndef(_)
-                | LazySym::WeakUndef(_)
-                | LazySym::Def(_)
-                | LazySym::Common(_) => continue,
+                LazySym::StrongUndef(_) | LazySym::WeakUndef(_) | LazySym::Def(_) | LazySym::Common(_) => continue,
             };
             for &index in wanted.get(&meta.c).into_iter().flatten() {
                 let (file, common, _, common_name, upgrade) = &mut late[index];
@@ -376,13 +329,7 @@ fn settle_late_commons<'link, 'table, T: ExtractionInput<'link>>(
 
 /// A late common (input, rank, entry, name, upgrade) and the first rescan
 /// that upgrades it, with the member it extracts.
-type LateCommon<'link, 'table> = (
-    usize,
-    u32,
-    EntryRef<'table>,
-    &'link [u8],
-    Option<((u8, u32, usize), usize)>,
-);
+type LateCommon<'link, 'table> = (usize, u32, EntryRef<'table>, &'link [u8], Option<((u8, u32, usize), usize)>);
 
 /// Drop the upgrade of a late common where an object read before the rescan
 /// defines the name strongly: GNU ld then finds it defined, not common, and
@@ -436,8 +383,9 @@ fn defines_strongly<'link, T: ExtractionInput<'link>>(file: &T, name: &[u8]) -> 
                     && object.sym_name(symbol) == name
             })
         }
-        ExtractionView::Summary { syms, .. } => (syms.iter())
-            .any(|symbol| matches!(*symbol, LazySym::StrongDef(defined) if defined == name)),
+        ExtractionView::Summary { syms, .. } => {
+            (syms.iter()).any(|symbol| matches!(*symbol, LazySym::StrongDef(defined) if defined == name))
+        }
         ExtractionView::Dso(_) => false,
     }
 }
@@ -447,11 +395,7 @@ fn defines_strongly<'link, T: ExtractionInput<'link>>(file: &T, name: &[u8]) -> 
 /// ranked `common`: in its group's next pass, or at the later rank where
 /// its archive is read (again). `None` if it never does. Earlier compares
 /// less.
-fn rescan(
-    member: usize,
-    (rank, until): (u32, u32),
-    (file, common): (usize, u32),
-) -> Option<(u8, u32, usize)> {
+fn rescan(member: usize, (rank, until): (u32, u32), (file, common): (usize, u32)) -> Option<(u8, u32, usize)> {
     if common == 0 {
         None
     } else if rank == common {
@@ -490,18 +434,13 @@ fn collect_object_seed<'link, 'table, const SPARC: bool, R>(
         for index in 0..object.symbols.len() - first_global {
             let hash = match metadata.get(index) {
                 Some(meta) => meta.h,
-                None => {
-                    object
-                        .sym_name_hashed2_at(name_hash_keys, first_global + index)
-                        .1
-                }
+                None => object.sym_name_hashed2_at(name_hash_keys, first_global + index).1,
             };
             if !lazy.may_contain(hash) {
                 continue;
             }
             let symbol = &object.symbols[first_global + index];
-            let (name, hash, confirm) =
-                object.sym_name_hashed2_at(name_hash_keys, first_global + index);
+            let (name, hash, confirm) = object.sym_name_hashed2_at(name_hash_keys, first_global + index);
             let Some(target) = lazy.entry(hash, confirm, name.len()) else {
                 continue;
             };
@@ -511,8 +450,7 @@ fn collect_object_seed<'link, 'table, const SPARC: bool, R>(
     }
     for index in 0..object.symbols.len() - first_global {
         let symbol = &object.symbols[first_global + index];
-        let (mut name, mut hash, mut confirm) =
-            object.sym_name_hashed2_at(name_hash_keys, first_global + index);
+        let (mut name, mut hash, mut confirm) = object.sym_name_hashed2_at(name_hash_keys, first_global + index);
         if symbol.is_undef()
             && let Some(renamed) = rename(name)
         {
@@ -553,26 +491,15 @@ fn define_default_versions<'table>(
         let Some(target) = lazy.entry_by_name(name_hash_keys, &name[..at]) else {
             continue;
         };
-        let state = if symbol.binding() == STB_WEAK {
-            WEAK_DEF
-        } else {
-            REAL_DEF
-        };
+        let state = if symbol.binding() == STB_WEAK { WEAK_DEF } else { REAL_DEF };
         define(lazy, file_index, target, state, seed);
     }
 }
 
 /// A reference from the shared library at position `file`.
-fn dso_reference<'table>(
-    lazy: &'table LazyTable,
-    target: EntryRef<'table>,
-    file: usize,
-) -> QueueEntry<'table> {
+fn dso_reference<'table>(lazy: &'table LazyTable, target: EntryRef<'table>, file: usize) -> QueueEntry<'table> {
     let entry = QueueEntry::reference_from(lazy, target, file);
-    QueueEntry {
-        blocked: lazy.order().blocks_from_dso(entry.target(), file),
-        ..entry
-    }
+    QueueEntry { blocked: lazy.order().blocks_from_dso(entry.target(), file), ..entry }
 }
 
 #[inline(always)]
@@ -605,25 +532,15 @@ fn record_object_hit<'link, 'table, const SPARC: bool>(
     } else if symbol.is_common() {
         common(lazy, file_index, target, name, want_why, seed);
     } else {
-        let state = if symbol.binding() == STB_WEAK {
-            WEAK_DEF
-        } else {
-            REAL_DEF
-        };
+        let state = if symbol.binding() == STB_WEAK { WEAK_DEF } else { REAL_DEF };
         define(lazy, file_index, target, state, seed);
     }
 }
 
-fn weak_reference<'table>(
-    lazy: &LazyTable,
-    file: usize,
-    target: EntryRef<'table>,
-    seed: &mut FileSeed<'_, 'table>,
-) {
+fn weak_reference<'table>(lazy: &LazyTable, file: usize, target: EntryRef<'table>, seed: &mut FileSeed<'_, 'table>) {
     if seed.track_weak
         && if lazy.order().is_lld() {
-            lazy.order()
-                .precedes(file, target.as_match(lazy).member.index())
+            lazy.order().precedes(file, target.as_match(lazy).member.index())
         } else {
             target.state_and_members(lazy).2.is_some()
         }
@@ -650,8 +567,7 @@ fn define<'table>(
         seed.strong_shadows.push(target);
     }
     if file_index < target_match.member.index() {
-        seed.definitions
-            .push(DefinitionSeed::new(target_match, state));
+        seed.definitions.push(DefinitionSeed::new(target_match, state));
     } else {
         seed.shadows.push(target);
     }
@@ -726,8 +642,7 @@ fn collect_summary_seed<'link, 'table, R>(
         {
             let (hash, confirm) = (name_hash(renamed), name_confirm(name_hash_keys, renamed));
             if let Some(entry) = lazy.entry(hash, confirm, renamed.len()) {
-                seed.queue
-                    .push(QueueEntry::reference_from(lazy, entry, file_index));
+                seed.queue.push(QueueEntry::reference_from(lazy, entry, file_index));
                 if want_why {
                     seed.names.push(renamed);
                 }
@@ -758,8 +673,7 @@ fn collect_summary_seed<'link, 'table, R>(
         } else if state != NO_DEF {
             define(lazy, file_index, target, state, seed);
         } else {
-            seed.queue
-                .push(QueueEntry::reference_from(lazy, target, file_index));
+            seed.queue.push(QueueEntry::reference_from(lazy, target, file_index));
             if want_why {
                 seed.names.push(name);
             }
@@ -782,16 +696,13 @@ fn collect_dso_definitions<'link, 'table>(
     let mut record = |target: EntryRef<'table>, name: &[u8]| {
         if ordered {
             seed.ordered_dso.push(
-                DefinitionSeed::shared(lazy, target, REAL_DEF)
-                    .ordered(dso.definition_index(dso.defs[name]), false),
+                DefinitionSeed::shared(lazy, target, REAL_DEF).ordered(dso.definition_index(dso.defs[name]), false),
             );
             return;
         }
         if !lld
             && commons.contains(target.key())
-            && dso
-                .definition(name)
-                .is_some_and(|symbol| dso.displaces_common(symbol))
+            && dso.definition(name).is_some_and(|symbol| dso.displaces_common(symbol))
         {
             seed.strong_shadows.push(target);
         }
@@ -803,29 +714,21 @@ fn collect_dso_definitions<'link, 'table>(
         if (!dso.as_needed || lld) && file_index < target.as_match(lazy).member.index() {
             // Ordinary DSO references are settled by any shared definition.
             // COMMON upgrades use the visibility/activation-aware sidecar.
-            seed.definitions.push(DefinitionSeed::shared(
-                lazy,
-                target,
-                if lld { REAL_DEF } else { WEAK_DEF },
-            ));
+            seed.definitions.push(DefinitionSeed::shared(lazy, target, if lld { REAL_DEF } else { WEAK_DEF }));
         } else if !dso.as_needed || lld {
             seed.shadows.push(target);
         } else {
             seed.codegen_shadows.push(target);
         }
     };
-    if bald_performance_policy::extraction::PRODUCTION
-        .parallel_dso_seeds(dso.defs.len(), rayon::current_num_threads())
+    if bald_performance_policy::extraction::PRODUCTION.parallel_dso_seeds(dso.defs.len(), rayon::current_num_threads())
     {
         // Parallel probes preserve key order; states are applied in order.
         let names: Vec<_> = dso.defs.keys().copied().collect();
         let targets: Vec<_> = names
             .par_iter()
             .with_min_len(1024)
-            .filter_map(|name| {
-                lazy.entry_by_name(name_hash_keys, name)
-                    .map(|target| (target, *name))
-            })
+            .filter_map(|name| lazy.entry_by_name(name_hash_keys, name).map(|target| (target, *name)))
             .collect();
         for (target, name) in targets {
             record(target, name);

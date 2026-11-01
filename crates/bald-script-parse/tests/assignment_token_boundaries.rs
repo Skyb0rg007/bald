@@ -38,13 +38,7 @@ fn script_assignments_require_a_complete_name_token() {
                 assert_eq!(parsed.is_ok(), accepted, "lld={lld}: {text}");
                 if accepted {
                     assert!(
-                        parsed
-                            .unwrap()
-                            .sections
-                            .unwrap()
-                            .symbols()
-                            .iter()
-                            .any(|symbol| symbol.0 == b"foo"),
+                        parsed.unwrap().sections.unwrap().symbols().iter().any(|symbol| symbol.0 == b"foo"),
                         "lld={lld}: {text}"
                     );
                 }
@@ -64,11 +58,7 @@ fn location_counter_uses_the_same_script_token_boundaries() {
                 (". /*x*/=0x400000;", true),
             ] {
                 let text = source(statement, inside);
-                assert_eq!(
-                    parse_linking_for(&text, None, false, lld).is_ok(),
-                    accepted,
-                    "lld={lld}: {text}"
-                );
+                assert_eq!(parse_linking_for(&text, None, false, lld).is_ok(), accepted, "lld={lld}: {text}");
             }
         }
     }
@@ -80,10 +70,7 @@ fn provide_and_hidden_keep_their_separate_assignment_grammar() {
         for inside in [false, true] {
             for statement in ["PROVIDE(foo =7);", "HIDDEN(foo =7);"] {
                 let text = source(statement, inside);
-                assert!(
-                    parse_linking_for(&text, None, false, lld).is_ok(),
-                    "lld={lld}: {text}"
-                );
+                assert!(parse_linking_for(&text, None, false, lld).is_ok(), "lld={lld}: {text}");
             }
             if lld {
                 for statement in ["PROVIDE(foo=7);", "HIDDEN(foo=7);"] {
@@ -129,14 +116,8 @@ fn output_section_assignments_follow_the_filename_lexer() {
     ] {
         for (frontend, assigns) in [(false, gnu), (true, lld)] {
             let text = format!("SECTIONS {{ .text : {{ *(.text) {statement} }} }}");
-            let defined = parse_linking_for(&text, None, false, frontend).is_ok_and(|script| {
-                script
-                    .sections
-                    .unwrap()
-                    .symbols()
-                    .iter()
-                    .any(|symbol| symbol.0 == b"foo")
-            });
+            let defined = parse_linking_for(&text, None, false, frontend)
+                .is_ok_and(|script| script.sections.unwrap().symbols().iter().any(|symbol| symbol.0 == b"foo"));
             assert_eq!(defined, assigns, "lld={frontend}: {text}");
         }
     }

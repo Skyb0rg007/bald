@@ -29,11 +29,8 @@ pub fn validate_lld(
     // ordinary links out of the indexed validation path entirely.
     if !files.iter().any(|file| {
         file.sections.iter().any(|section| {
-            section.sh_flags
-                & (SHF_TLS | bald_elf_types::SHF_MERGE | bald_elf_types::SHF_LINK_ORDER)
-                != 0
-                || section.sh_type >= 0x6000_0000
-                    && !bald_layout_bin_names::name_irrelevant_type(section.sh_type)
+            section.sh_flags & (SHF_TLS | bald_elf_types::SHF_MERGE | bald_elf_types::SHF_LINK_ORDER) != 0
+                || section.sh_type >= 0x6000_0000 && !bald_layout_bin_names::name_irrelevant_type(section.sh_type)
         })
     }) {
         return Ok(());
@@ -42,9 +39,7 @@ pub fn validate_lld(
     for (fi, file) in files.iter().enumerate() {
         for (si, section) in file.sections.iter().enumerate() {
             if section.sh_type >= 0x8000_0000 && section.sh_flags & SHF_ALLOC != 0 {
-                bail!("{}: unknown section type {:#x}", file.name, {
-                    section.sh_type
-                });
+                bail!("{}: unknown section type {:#x}", file.name, { section.sh_type });
             }
             if discarded[fi].as_ref().is_some_and(|mask| mask[si])
                 || bald_layout_bin_names::name_irrelevant_type(section.sh_type)
@@ -80,34 +75,21 @@ pub fn validate_lld(
                     String::from_utf8_lossy(file.section_name(target))
                 );
             }
-            let place = script.and_then(|script| {
-                script.place(file.origin.source(file.name), name, section.sh_flags)
-            });
+            let place = script.and_then(|script| script.place(file.origin.source(file.name), name, section.sh_flags));
             let name = match place {
                 Some(Place::Discard) => continue,
                 Some(Place::Into { name, .. }) => name,
-                None if !relocatable => bald_layout_bin_names::orphan_output_name(
-                    file.name,
-                    name,
-                    keep_text_prefix,
-                    true,
-                ),
+                None if !relocatable => {
+                    bald_layout_bin_names::orphan_output_name(file.name, name, keep_text_prefix, true)
+                }
                 None => name,
             };
             if let Some(&(flags, kind)) = seen.get(name) {
                 if (flags ^ section.sh_flags) & SHF_TLS != 0 {
-                    bail!(
-                        "{}: incompatible section flags for {}",
-                        file.name,
-                        String::from_utf8_lossy(name)
-                    );
+                    bail!("{}: incompatible section flags for {}", file.name, String::from_utf8_lossy(name));
                 }
                 if kind != section.sh_type && !(can_merge(kind) && can_merge(section.sh_type)) {
-                    bail!(
-                        "{}: section type mismatch for {}",
-                        file.name,
-                        String::from_utf8_lossy(name)
-                    );
+                    bail!("{}: section type mismatch for {}", file.name, String::from_utf8_lossy(name));
                 }
             } else {
                 seen.insert(name, (section.sh_flags, section.sh_type));
@@ -123,10 +105,7 @@ pub fn empty_arm_exidx(obj: &ObjectFile<'_>, index: usize) -> bool {
     let section = &obj.sections[index];
     section.sh_type == 0x7000_0001
         && obj.e_machine == bald_elf_types::EM_ARM
-        && obj
-            .sections
-            .get(section.sh_link as usize)
-            .is_some_and(|code| code.sh_size == 0)
+        && obj.sections.get(section.sh_link as usize).is_some_and(|code| code.sh_size == 0)
 }
 
 /// An LLD image base bounds every allocated section in the built-in layout.

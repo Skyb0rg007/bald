@@ -1,12 +1,8 @@
 //! Build a [`Snapshot`] from a finished link.
 
-use crate::fingerprint::{
-    can_omit_member_hash, content, plain, structure, supported, window_bytes,
-};
+use crate::fingerprint::{can_omit_member_hash, content, plain, structure, supported, window_bytes};
 use crate::providers::Providers;
-use crate::{
-    AtomRecord, FileRecord, MemberKind, MemberRecord, ObjectRecord, SectionRecord, Snapshot,
-};
+use crate::{AtomRecord, FileRecord, MemberKind, MemberRecord, ObjectRecord, SectionRecord, Snapshot};
 use bald_input_fingerprint::probe_hash;
 use bald_macho_atoms::Folds;
 use bald_macho_core::MachoPlacements;
@@ -64,19 +60,12 @@ impl<'link> PatchSource<'link> {
 
     /// The output sections without their atom lists, which placements hold.
     pub fn sections(sections: &[bald_macho_core::OutSec]) -> Vec<bald_macho_core::OutSec> {
-        (sections.iter())
-            .map(|section| bald_macho_core::OutSec {
-                parts: Vec::new(),
-                ..section.clone()
-            })
-            .collect()
+        (sections.iter()).map(|section| bald_macho_core::OutSec { parts: Vec::new(), ..section.clone() }).collect()
     }
 
     /// Each output section's file offset.
     pub fn offsets(sections: &[bald_macho_core::OutSec]) -> Vec<u64> {
-        (sections.iter())
-            .map(|section| u64::from(section.offset))
-            .collect()
+        (sections.iter()).map(|section| u64::from(section.offset)).collect()
     }
 }
 
@@ -99,35 +88,24 @@ pub fn record(
     let mut by_name: FxHashMap<&str, Option<usize>> =
         FxHashMap::with_capacity_and_hasher(linked.objects.len(), Default::default());
     for (index, object) in linked.objects.iter().enumerate() {
-        by_name
-            .entry(object.name.as_str())
-            .and_modify(|index| *index = None)
-            .or_insert(Some(index));
+        by_name.entry(object.name.as_str()).and_modify(|index| *index = None).or_insert(Some(index));
     }
-    let folded: FxHashSet<AtomId> = (linked.folds.iter())
-        .flat_map(|(&atom, &representative)| [atom, representative])
-        .collect();
+    let folded: FxHashSet<AtomId> =
+        (linked.folds.iter()).flat_map(|(&atom, &representative)| [atom, representative]).collect();
     let member = |name: &str, member: String, data: &[u8], archive: bool| -> MemberRecord {
         let mut providers = Providers::default();
         let kind = match by_name.get(name) {
             Some(&Some(index)) => MemberKind::Linked(object_record(index, linked, &folded)),
             // One input name cannot identify multiple output contributions.
             // Unchanged copies can still null-link; an edit must replan all.
-            Some(None) => MemberKind::Linked(ObjectRecord {
-                structure: 0,
-                sections: Vec::new(),
-            }),
-            None => MemberKind::Unlinked {
-                symbols: selection_symbols(name, data, Some(&mut providers)),
-            },
+            Some(None) => MemberKind::Linked(ObjectRecord { structure: 0, sections: Vec::new() }),
+            None => MemberKind::Unlinked { symbols: selection_symbols(name, data, Some(&mut providers)) },
         };
         MemberRecord {
             name: member,
             // Inspection already identifies changed loose files. Only the
             // general archive placer needs a member-level equality shortcut.
-            content: if !archive
-                || (linked.incremental.is_none() && can_omit_member_hash(&kind, data))
-            {
+            content: if !archive || (linked.incremental.is_none() && can_omit_member_hash(&kind, data)) {
                 0
             } else {
                 probe_hash(data)
@@ -153,12 +131,7 @@ pub fn record(
             },
         })
         .collect();
-    Snapshot {
-        uuid,
-        generation,
-        direct_files,
-        files,
-    }
+    Snapshot { uuid, generation, direct_files, files }
 }
 
 /// A member's own name, inside the archive's `path(...)`.
@@ -216,16 +189,9 @@ pub fn selection_symbols(name: &str, data: &[u8], mut providers: Option<&mut Pro
     hash
 }
 
-fn object_record(
-    index: usize,
-    linked: &PatchSource<'_>,
-    folded: &FxHashSet<AtomId>,
-) -> ObjectRecord {
+fn object_record(index: usize, linked: &PatchSource<'_>, folded: &FxHashSet<AtomId>) -> ObjectRecord {
     let object = &linked.objects[index];
-    let unpatchable = ObjectRecord {
-        structure: 0,
-        sections: Vec::new(),
-    };
+    let unpatchable = ObjectRecord { structure: 0, sections: Vec::new() };
     let Ok(original) = bald_macho_input::parse_bytes(object.name.clone(), object.data) else {
         return unpatchable;
     };
@@ -276,8 +242,5 @@ fn object_record(
             recorded.content = content(&original, section);
         }
     }
-    ObjectRecord {
-        structure: structure(&original),
-        sections,
-    }
+    ObjectRecord { structure: structure(&original), sections }
 }

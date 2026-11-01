@@ -8,22 +8,14 @@ pub fn body(data: &[u8]) -> Option<Range<usize>> {
     if !(4 << 20..=64 << 20).contains(&data.len()) {
         return None;
     }
-    let (base, object) = if data.starts_with(bald_ar::ARCHIVE_MAGIC) {
-        sole_object(data)?
-    } else {
-        (0, data)
-    };
+    let (base, object) = if data.starts_with(bald_ar::ARCHIVE_MAGIC) { sole_object(data)? } else { (0, data) };
     let body = object_body(object)?;
     let body = base.checked_add(body.start)?..base.checked_add(body.end)?;
-    (body.len() >= 4 << 20 && body.start.checked_add(data.len() - body.end)? <= 64 << 10)
-        .then_some(body)
+    (body.len() >= 4 << 20 && body.start.checked_add(data.len() - body.end)? <= 64 << 10).then_some(body)
 }
 
 fn object_body(data: &[u8]) -> Option<Range<usize>> {
-    if word(data, 0)? != MH_MAGIC_64
-        || word(data, 4)? != CPU_TYPE_ARM64 as u32
-        || word(data, 12)? != MH_OBJECT
-    {
+    if word(data, 0)? != MH_MAGIC_64 || word(data, 4)? != CPU_TYPE_ARM64 as u32 || word(data, 12)? != MH_OBJECT {
         return None;
     }
     let count = word(data, 16)? as usize;
@@ -67,17 +59,9 @@ fn object_body(data: &[u8]) -> Option<Range<usize>> {
                     let range = start..start.checked_add(len)?;
                     if range.end > data.len()
                         || word(data, section + 64)? != 0
-                        || !matches!(
-                            name(data.get(section..section + 16)?),
-                            b"__data" | b"__const"
-                        )
-                        || !matches!(
-                            name(data.get(section + 16..section + 32)?),
-                            b"__DATA" | b"__DATA_CONST"
-                        )
-                        || body
-                            .replace((range, ordinal, wide(data, section + 32)?))
-                            .is_some()
+                        || !matches!(name(data.get(section..section + 16)?), b"__data" | b"__const")
+                        || !matches!(name(data.get(section + 16..section + 32)?), b"__DATA" | b"__DATA_CONST")
+                        || body.replace((range, ordinal, wide(data, section + 32)?)).is_some()
                     {
                         return None;
                     }
@@ -101,11 +85,7 @@ fn object_body(data: &[u8]) -> Option<Range<usize>> {
                 symtab = Some((symbols, string_len, symbols_count));
             }
             LC_DYSYMTAB => {
-                if size != 80
-                    || [36, 44, 52, 60, 68, 76]
-                        .into_iter()
-                        .any(|offset| word(data, at + offset) != Some(0))
-                {
+                if size != 80 || [36, 44, 52, 60, 68, 76].into_iter().any(|offset| word(data, at + offset) != Some(0)) {
                     return None;
                 }
             }
@@ -119,10 +99,7 @@ fn object_body(data: &[u8]) -> Option<Range<usize>> {
     }
     let (body, ordinal, address) = body?;
     let (symbols, string_len, symbols_count) = symtab?;
-    if metadata
-        .iter()
-        .any(|range| range.start < body.end && body.start < range.end)
-    {
+    if metadata.iter().any(|range| range.start < body.end && body.start < range.end) {
         return None;
     }
     let mut global = false;
@@ -178,12 +155,7 @@ fn sole_object(data: &[u8]) -> Option<(usize, &[u8])> {
             if member.data.len() > 64 << 10 {
                 return None;
             }
-            for row in member
-                .data
-                .get(4..4usize.checked_add(count.checked_mul(4)?)?)?
-                .as_chunks::<4>()
-                .0
-            {
+            for row in member.data.get(4..4usize.checked_add(count.checked_mul(4)?)?)?.as_chunks::<4>().0 {
                 references.push(u32::from_be_bytes(*row) as usize);
             }
         } else if header.name_field().starts_with(b"/SYM64/") {
@@ -216,18 +188,11 @@ fn bsd_index(data: &[u8], references: &mut Vec<usize>) -> Option<()> {
     Some(())
 }
 fn word(data: &[u8], at: usize) -> Option<u32> {
-    Some(u32::from_le_bytes(
-        data.get(at..at.checked_add(4)?)?.try_into().ok()?,
-    ))
+    Some(u32::from_le_bytes(data.get(at..at.checked_add(4)?)?.try_into().ok()?))
 }
 fn wide(data: &[u8], at: usize) -> Option<u64> {
-    Some(u64::from_le_bytes(
-        data.get(at..at.checked_add(8)?)?.try_into().ok()?,
-    ))
+    Some(u64::from_le_bytes(data.get(at..at.checked_add(8)?)?.try_into().ok()?))
 }
 fn name(bytes: &[u8]) -> &[u8] {
-    &bytes[..bytes
-        .iter()
-        .position(|&byte| byte == 0)
-        .unwrap_or(bytes.len())]
+    &bytes[..bytes.iter().position(|&byte| byte == 0).unwrap_or(bytes.len())]
 }

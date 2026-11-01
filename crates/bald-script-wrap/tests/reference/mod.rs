@@ -14,11 +14,7 @@ use rustc_hash::FxHashSet;
 
 /// Rename the symbol reads of `sections` and the targets of `aliases` the
 /// way `--wrap` renames an undefined reference.
-pub fn rename_references(
-    sections: Option<&mut Sections>,
-    aliases: &mut [(String, String)],
-    wrap: &[String],
-) {
+pub fn rename_references(sections: Option<&mut Sections>, aliases: &mut [(String, String)], wrap: &[String]) {
     if wrap.is_empty() {
         return;
     }
@@ -53,12 +49,7 @@ fn rename_sections(wrapped: &FxHashSet<&str>, sections: &mut Sections) {
                 Command::Assign(assign) => rename_expr(wrapped, &mut assign.expr),
                 Command::Assert(expr, _) => rename_expr(wrapped, expr),
                 Command::Output(output) => {
-                    let heads = [
-                        &mut output.addr,
-                        &mut output.align,
-                        &mut output.subalign,
-                        &mut output.at,
-                    ];
+                    let heads = [&mut output.addr, &mut output.align, &mut output.subalign, &mut output.at];
                     for expr in heads.into_iter().flatten() {
                         rename_expr(wrapped, expr);
                     }

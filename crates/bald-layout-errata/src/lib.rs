@@ -74,10 +74,7 @@ impl<'view, 'link> ErrataLayout<'view, 'link> {
 
     /// Whether ICF folded the section away: its representative is scanned.
     fn folded(&self, file: usize, section: usize) -> bool {
-        !self.icf_folded.is_empty()
-            && self
-                .icf_folded
-                .contains(&InputSectionId::from_usize_unchecked(file, section))
+        !self.icf_folded.is_empty() && self.icf_folded.contains(&InputSectionId::from_usize_unchecked(file, section))
     }
 }
 
@@ -96,12 +93,7 @@ impl Site {
     }
 
     fn of(kind: PatchKind, file: usize, section: usize, offset: usize) -> Self {
-        Self {
-            file: file as u32,
-            section: section as u32,
-            offset: offset as u32,
-            kind,
-        }
+        Self { file: file as u32, section: section as u32, offset: offset as u32, kind }
     }
 }
 
@@ -138,12 +130,7 @@ impl Patches {
     /// Record the sites of `layout` not yet patched. `false` means `layout`
     /// needs no further stub; otherwise `plan` places the stubs. The scan
     /// needs no binning, so a link without a site never keeps one.
-    pub fn scan(
-        &mut self,
-        files: &[FileRef],
-        layout: ErrataLayout<'_, '_>,
-        errata: Errata,
-    ) -> Result<bool> {
+    pub fn scan(&mut self, files: &[FileRef], layout: ErrataLayout<'_, '_>, errata: Errata) -> Result<bool> {
         let full = errata.a53_835769 && !self.scanned_835769;
         self.scanned_835769 |= errata.a53_835769;
         self.arm = errata.arm();
@@ -168,9 +155,7 @@ impl Patches {
                         |section| layout.folded(file, section),
                     )?
                     .into_iter()
-                    .map(|(section, offset, global)| {
-                        Site::of(PatchKind::PpcGot(global), file, section, offset)
-                    })
+                    .map(|(section, offset, global)| Site::of(PatchKind::PpcGot(global), file, section, offset))
                     .collect())
                 } else if errata.arm() {
                     let mut sites = Vec::new();
@@ -205,19 +190,14 @@ impl Patches {
 
     /// Place the stubs of every site found so far. `binned` is the binning
     /// `layout` was built from, before any stubs.
-    pub fn plan(
-        &mut self,
-        files: &[FileRef],
-        layout: ErrataLayout<'_, '_>,
-        binned: &Bin,
-        range: i64,
-    ) -> Result<()> {
+    pub fn plan(&mut self, files: &[FileRef], layout: ErrataLayout<'_, '_>, binned: &Bin, range: i64) -> Result<()> {
         let mut sites: Vec<(OutputSectionId, u64, Site)> = Vec::with_capacity(self.sites.len());
         for &site in &self.sites {
             let placement = layout.placements[site.file as usize][site.section as usize];
-            let output = placement.out_sec.output_section().ok_or_else(|| {
-                bald_error::internal("a Cortex-A53 erratum site left its output section")
-            })?;
+            let output = placement
+                .out_sec
+                .output_section()
+                .ok_or_else(|| bald_error::internal("a Cortex-A53 erratum site left its output section"))?;
             let address = layout.outsecs[output].addr + placement.offset + u64::from(site.offset);
             sites.push((output, address, site));
         }
@@ -238,15 +218,12 @@ impl Patches {
                 let (file, section) = (site.file as usize, site.section as usize);
                 let size = files[file].section_geometry(section).0;
                 let capacity = pool_capacity(files, layout, file, section);
-                let used = bald_arithmetic::align_up_pow2(size, 4) - size
-                    + run.len() as u64 * self.stub_size;
+                let used = bald_arithmetic::align_up_pow2(size, 4) - size + run.len() as u64 * self.stub_size;
                 let reachable = run.iter().enumerate().all(|(i, &(_, _, site))| {
                     let stub = bald_arithmetic::align_up_pow2(size, 4) + i as u64 * self.stub_size;
                     stub.abs_diff(u64::from(site.offset)) < reach
                 });
-                if let Some(capacity) =
-                    capacity.filter(|&capacity| reachable && used <= capacity - size)
-                {
+                if let Some(capacity) = capacity.filter(|&capacity| reachable && used <= capacity - size) {
                     self.groups.push(Group {
                         anchor: InputSectionId::from_usize_unchecked(file, section),
                         output: run[0].0,
@@ -274,9 +251,8 @@ impl Patches {
             if here.is_empty() {
                 continue;
             }
-            let (anchor_end, anchor) = last.ok_or_else(|| {
-                bald_error::internal("a Cortex-A53 erratum site has no input section after it")
-            })?;
+            let (anchor_end, anchor) =
+                last.ok_or_else(|| bald_error::internal("a Cortex-A53 erratum site has no input section after it"))?;
             // Nothing but script data and empty sections follows the last
             // input section, so the group at the end needs no padding.
             let (file, section) = (anchor.file().index(), anchor.section().index());
@@ -285,10 +261,7 @@ impl Patches {
             let binned_end = binned.placements[file][section].offset + group_start;
             let size = padding(binned_end) + here.len() as u64 * self.stub_size;
             let tail = osec.addr + anchor_end + (group_start - anchor_size) + size;
-            if here
-                .iter()
-                .all(|&(_, address, _)| tail.abs_diff(address) < reach)
-            {
+            if here.iter().all(|&(_, address, _)| tail.abs_diff(address) < reach) {
                 self.groups.push(Group {
                     anchor,
                     output,
@@ -305,8 +278,8 @@ impl Patches {
             for run in here.chunk_by(|a, b| (a.2.file, a.2.section) == (b.2.file, b.2.section)) {
                 let site = run[0].2;
                 let (file, section) = (site.file as usize, site.section as usize);
-                let group_start = pool_capacity(files, layout, file, section)
-                    .unwrap_or(files[file].section_geometry(section).0);
+                let group_start =
+                    pool_capacity(files, layout, file, section).unwrap_or(files[file].section_geometry(section).0);
                 let end = binned.placements[file][section].offset + group_start;
                 self.groups.push(Group {
                     anchor: InputSectionId::from_u32(site.file, site.section),
@@ -366,8 +339,7 @@ impl Patches {
                 let Some(output) = placement.out_sec.output_section() else {
                     continue;
                 };
-                let Some((_, positions, shifts)) = sections.iter().find(|(o, ..)| *o == output)
-                else {
+                let Some((_, positions, shifts)) = sections.iter().find(|(o, ..)| *o == output) else {
                     continue;
                 };
                 placement.offset += shifts[positions.partition_point(|&p| p <= placement.offset)];
@@ -376,11 +348,7 @@ impl Patches {
     }
 
     /// Starts of patch groups after applying them, before thunk islands move them.
-    pub fn stub_starts(
-        &self,
-        _files: &[FileRef],
-        placements: &[&mut [Placement]],
-    ) -> Vec<(OutputSectionId, u64)> {
+    pub fn stub_starts(&self, _files: &[FileRef], placements: &[&mut [Placement]]) -> Vec<(OutputSectionId, u64)> {
         self.groups
             .iter()
             .map(|group| {
@@ -395,11 +363,7 @@ impl Patches {
     /// layout these patches were applied to, by output section. A thunk
     /// group after the last input section goes past the stubs there, as one
     /// at any other boundary follows the stubs before the next input section.
-    pub fn stub_ends(
-        &self,
-        _files: &[FileRef],
-        placements: &[&mut [Placement]],
-    ) -> Vec<(OutputSectionId, u64)> {
+    pub fn stub_ends(&self, _files: &[FileRef], placements: &[&mut [Placement]]) -> Vec<(OutputSectionId, u64)> {
         (self.groups.iter())
             .map(|group| {
                 let (file, section) = (group.anchor.file().index(), group.anchor.section().index());
@@ -411,12 +375,7 @@ impl Patches {
 
     /// Final site and stub addresses, sorted by site.
     /// `adr` asks for erratum 843419's ADR form where one reaches.
-    pub fn resolve(
-        &self,
-        _files: &[FileRef],
-        layout: ErrataLayout<'_, '_>,
-        adr: bool,
-    ) -> Result<Vec<Patch>> {
+    pub fn resolve(&self, _files: &[FileRef], layout: ErrataLayout<'_, '_>, adr: bool) -> Result<Vec<Patch>> {
         let mut patches = Vec::with_capacity(self.sites.len());
         for group in &self.groups {
             let (file, section) = (group.anchor.file().index(), group.anchor.section().index());
@@ -455,13 +414,10 @@ impl Patches {
                     stub,
                     adr,
                     kind: if let PatchKind::PpcGot(global) = site.kind {
-                        let key =
-                            bald_got_types::GotEntry::Addr(bald_got_types::GotTarget::global(
-                                bald_input_types::GlobalId::from_u32(global),
-                            ));
-                        PatchKind::PpcGot(u32::try_from(
-                            layout.got_addr + layout.got.offset_of(key)?,
-                        )?)
+                        let key = bald_got_types::GotEntry::Addr(bald_got_types::GotTarget::global(
+                            bald_input_types::GlobalId::from_u32(global),
+                        ));
+                        PatchKind::PpcGot(u32::try_from(layout.got_addr + layout.got.offset_of(key)?)?)
                     } else {
                         site.kind
                     },
@@ -481,11 +437,7 @@ impl Patches {
 /// itself move by less than a word, so it keeps room for any padding;
 /// `resolve` aligns the final address within it.
 fn stub_padding(align: u64, position: u64) -> u64 {
-    if align >= 4 {
-        position.wrapping_neg() & 3
-    } else {
-        3
-    }
+    if align >= 4 { position.wrapping_neg() & 3 } else { 3 }
 }
 
 /// Whether a 32-bit ARM stub at `stub` (of `size` bytes) is reached from
@@ -496,8 +448,7 @@ fn arm_stub_reaches(kind: PatchKind, site: u64, stub: u64, size: u64) -> bool {
         PatchKind::PpcGot(_) => return false,
         PatchKind::Vfp11 | PatchKind::V4bx => bald_arm_a8::arm_reaches,
         PatchKind::Moved | PatchKind::Stm32l4xx => |from, to| {
-            (-bald_arm_a8::BRANCH_RANGE..bald_arm_a8::BRANCH_RANGE)
-                .contains(&(to.wrapping_sub(from + 4) as i64))
+            (-bald_arm_a8::BRANCH_RANGE..bald_arm_a8::BRANCH_RANGE).contains(&(to.wrapping_sub(from + 4) as i64))
         },
     };
     reaches(site, stub) && reaches(stub + size - 4, site + 4)
@@ -616,9 +567,7 @@ fn scan_file(
     if a53_835769 {
         for &(section, start, end) in &ranges {
             let bytes = obj.section_bytes(section)?;
-            scan_835769(bytes, start, end, |moved| {
-                sites.push(Site::new(file, section, moved))
-            });
+            scan_835769(bytes, start, end, |moved| sites.push(Site::new(file, section, moved)));
         }
     }
     Ok(sites)
@@ -639,13 +588,7 @@ fn code_ranges_by(
     mapping: fn(&[u8]) -> Option<bool>,
 ) -> Result<Vec<(usize, usize, usize)>> {
     let mut symbols: Vec<(usize, u64, bool)> = Vec::new();
-    for (index, symbol) in obj
-        .symbols
-        .iter()
-        .enumerate()
-        .take(obj.first_global)
-        .skip(1)
-    {
+    for (index, symbol) in obj.symbols.iter().enumerate().take(obj.first_global).skip(1) {
         if obj.sym_name_tail(symbol).first() != Some(&b'$') {
             continue;
         }
@@ -738,24 +681,17 @@ fn scan_file_a8(file: usize, obj: FileRef, layout: ErrataLayout<'_, '_>) -> Resu
             let insn = bald_arm_a8::thumb32(bytes, offset, big);
             // A relocated branch goes to its symbol (the addend carries the
             // pipeline bias); a resolved one to what it encodes.
-            let target = match relocations
-                .iter()
-                .find(|rela| rela.r_offset == offset as u64)
-            {
+            let target = match relocations.iter().find(|rela| rela.r_offset == offset as u64) {
                 Some(rela) => {
                     use bald_elf_arm::{R_ARM_THM_CALL, R_ARM_THM_JUMP19, R_ARM_THM_JUMP24};
                     const R_ARM_THM_XPC22: u32 = 16;
                     let rtype = rela.rtype();
-                    if !matches!(
-                        rtype,
-                        R_ARM_THM_CALL | R_ARM_THM_JUMP24 | R_ARM_THM_JUMP19 | R_ARM_THM_XPC22
-                    ) {
+                    if !matches!(rtype, R_ARM_THM_CALL | R_ARM_THM_JUMP24 | R_ARM_THM_JUMP19 | R_ARM_THM_XPC22) {
                         return;
                     }
                     let sym = rela.sym() as usize;
-                    let Some(mut value) = layout.values[file]
-                        .get(sym)
-                        .and_then(|v| v.get(layout.symbol_flags[file][sym]))
+                    let Some(mut value) =
+                        layout.values[file].get(sym).and_then(|v| v.get(layout.symbol_flags[file][sym]))
                     else {
                         return;
                     };
@@ -768,9 +704,7 @@ fn scan_file_a8(file: usize, obj: FileRef, layout: ErrataLayout<'_, '_>) -> Resu
                     // Thumb branches enter a PLT entry through its Thumb
                     // stub, as the writer sends them.
                     if matches!(rtype, R_ARM_THM_JUMP24 | R_ARM_THM_JUMP19)
-                        && layout
-                            .plt
-                            .is_some_and(|(at, size)| value.wrapping_sub(at) < size)
+                        && layout.plt.is_some_and(|(at, size)| value.wrapping_sub(at) < size)
                     {
                         value -= 4;
                     }
@@ -791,16 +725,8 @@ fn scan_file_a8(file: usize, obj: FileRef, layout: ErrataLayout<'_, '_>) -> Resu
 
 /// The errata a link asks to fix, and its `--[no-]fix-cortex-a8`: none in
 /// a relocatable link.
-pub fn requested(
-    relocatable: bool,
-    errata: Errata,
-    cortex_a8: Option<bool>,
-) -> (Errata, Option<bool>) {
-    if relocatable {
-        (Errata::default(), Some(false))
-    } else {
-        (errata, cortex_a8)
-    }
+pub fn requested(relocatable: bool, errata: Errata, cortex_a8: Option<bool>) -> (Errata, Option<bool>) {
+    if relocatable { (Errata::default(), Some(false)) } else { (errata, cortex_a8) }
 }
 
 /// The errata a layout of `arch` keeps the binning for. 32-bit ARM's
@@ -808,11 +734,7 @@ pub fn requested(
 /// out, so it counts unless it is off.
 #[expect(clippy::wildcard_enum_match_arm)]
 pub fn selected(
-    (arch, dsos, resolution): (
-        bald_elf_types::Arch,
-        &[bald_dynamic::SharedObject<'_>],
-        &Resolution<'_>,
-    ),
+    (arch, dsos, resolution): (bald_elf_types::Arch, &[bald_dynamic::SharedObject<'_>], &Resolution<'_>),
     errata: Errata,
     cortex_a8: Option<bool>,
 ) -> Errata {
@@ -837,10 +759,7 @@ pub fn selected(
 /// `selected`, once the layout says whether the image is ARMv7-A: GNU ld's
 /// default fixes the Cortex-A8 erratum only there.
 pub fn settled(errata: Errata, cortex_a8: Option<bool>, v7a: bool) -> Errata {
-    Errata {
-        cortex_a8: errata.cortex_a8 && cortex_a8.unwrap_or(v7a),
-        ..errata
-    }
+    Errata { cortex_a8: errata.cortex_a8 && cortex_a8.unwrap_or(v7a), ..errata }
 }
 
 /// How far a stub may be from its site: a Thumb-2 `b.w` for the Cortex-A8
@@ -874,9 +793,7 @@ fn scan_file_v4bx(file: usize, obj: FileRef, layout: ErrataLayout<'_, '_>) -> Re
         let bytes = obj.section_bytes(section)?;
         for rela in relocations.iter().filter(|rela| rela.rtype() == R_ARM_V4BX) {
             let at = rela.r_offset as usize;
-            if bytes.len() >= at + 4
-                && bald_arm_a8::is_v4bx_site(bald_arm_a8::word(bytes, at, layout.big_endian))
-            {
+            if bytes.len() >= at + 4 && bald_arm_a8::is_v4bx_site(bald_arm_a8::word(bytes, at, layout.big_endian)) {
                 sites.push(Site::of(PatchKind::V4bx, file, section, at));
             }
         }
@@ -907,12 +824,7 @@ fn arm_mapping_symbol(name: &[u8]) -> Option<bool> {
 
 /// VFP11 sites in ARM code and STM32L4xx sites in Thumb code, which depend
 /// on no address: GNU ld scans each object's code sections once.
-fn scan_file_loads(
-    file: usize,
-    obj: FileRef,
-    layout: ErrataLayout<'_, '_>,
-    errata: Errata,
-) -> Result<Vec<Site>> {
+fn scan_file_loads(file: usize, obj: FileRef, layout: ErrataLayout<'_, '_>, errata: Errata) -> Result<Vec<Site>> {
     let mut code = Vec::new();
     for (section, placement) in layout.placements[file].iter().enumerate() {
         let shdr = &obj.sections[section];
@@ -960,12 +872,7 @@ fn scan_file_loads(
     Ok(sites)
 }
 
-fn pool_capacity(
-    files: &[FileRef],
-    layout: ErrataLayout<'_, '_>,
-    file: usize,
-    section: usize,
-) -> Option<u64> {
+fn pool_capacity(files: &[FileRef], layout: ErrataLayout<'_, '_>, file: usize, section: usize) -> Option<u64> {
     if !layout.incremental {
         return None;
     }

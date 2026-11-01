@@ -30,25 +30,20 @@ pub fn fuzz_input(bytes: &[u8]) {
 /// by process exit.
 pub fn run_one_shot(args: &[&str]) -> Result<()> {
     use std::io::IsTerminal;
-    let color = args
-        .iter()
-        .take_while(|arg| **arg != "--")
-        .fold(false, |color, arg| match *arg {
-            "--color-diagnostics" | "--color-diagnostics=always" => true,
-            "-color-diagnostics" | "-color-diagnostics=always" => true,
-            "--no-color-diagnostics" | "--color-diagnostics=never" => false,
-            "-no-color-diagnostics" | "-color-diagnostics=never" => false,
-            "--color-diagnostics=auto" => std::io::stderr().is_terminal(),
-            "-color-diagnostics=auto" => std::io::stderr().is_terminal(),
-            _ => color,
-        });
-    run_impl(args, true).map_err(|error| {
-        if color {
-            anyhow::anyhow!("\x1b[1;31merror:\x1b[0m {error:#}")
-        } else {
-            error
-        }
-    })
+    let color = args.iter().take_while(|arg| **arg != "--").fold(false, |color, arg| match *arg {
+        "--color-diagnostics" | "--color-diagnostics=always" => true,
+        "-color-diagnostics" | "-color-diagnostics=always" => true,
+        "--no-color-diagnostics" | "--color-diagnostics=never" => false,
+        "-no-color-diagnostics" | "-color-diagnostics=never" => false,
+        "--color-diagnostics=auto" => std::io::stderr().is_terminal(),
+        "-color-diagnostics=auto" => std::io::stderr().is_terminal(),
+        _ => color,
+    });
+    run_impl(args, true).map_err(
+        |error| {
+            if color { anyhow::anyhow!("\x1b[1;31merror:\x1b[0m {error:#}") } else { error }
+        },
+    )
 }
 
 pub fn run_impl(args: &[&str], process: bool) -> Result<()> {
@@ -58,8 +53,7 @@ pub fn run_impl(args: &[&str], process: bool) -> Result<()> {
         return Ok(());
     };
     opts.record_patch = relink::records_patches(&opts);
-    opts.input_trace = (opts.trace || !opts.trace_symbols.is_empty())
-        .then(|| std::sync::Arc::new(Default::default()));
+    opts.input_trace = (opts.trace || !opts.trace_symbols.is_empty()).then(|| std::sync::Arc::new(Default::default()));
     // A link that records patch state returns to the build once the output
     // is written; the state is recorded in a child, as native links do.
     // Fork before any thread exists.
@@ -67,12 +61,9 @@ pub fn run_impl(args: &[&str], process: bool) -> Result<()> {
     // The child holds this lock until it has recorded: a relink of the same
     // output waits for it rather than read a cache still being written.
     let _recording = forks.then(|| recording_lock(&opts.output)).flatten();
-    let done = forks
-        .then(|| bald_subprocess::fork_early_exit(&opts.output))
-        .flatten();
-    let result = link::link(&opts, &diagnostics, args, done, |linked, digests| {
-        publish(&opts, &diagnostics, linked, digests)
-    });
+    let done = forks.then(|| bald_subprocess::fork_early_exit(&opts.output)).flatten();
+    let result =
+        link::link(&opts, &diagnostics, args, done, |linked, digests| publish(&opts, &diagnostics, linked, digests));
     if let Some(trace) = &opts.input_trace {
         trace.flush();
     }
@@ -84,12 +75,7 @@ pub fn run_impl(args: &[&str], process: bool) -> Result<()> {
 fn recording_lock(output: &std::path::Path) -> Option<std::fs::File> {
     let mut path = output.as_os_str().to_owned();
     path.push(".bald-cache.lock");
-    let file = std::fs::File::options()
-        .create(true)
-        .truncate(false)
-        .write(true)
-        .open(path)
-        .ok()?;
+    let file = std::fs::File::options().create(true).truncate(false).write(true).open(path).ok()?;
     file.lock().ok()?;
     Some(file)
 }
@@ -101,9 +87,7 @@ fn publish(
     linked: bald_wasm_output::output::Linked,
     digests: Option<&OutputDigests>,
 ) -> Result<()> {
-    let bald_wasm_output::output::Linked {
-        mut bytes, staged, ..
-    } = linked;
+    let bald_wasm_output::output::Linked { mut bytes, staged, .. } = linked;
     if opts.lto_adapter.index_only {
         return Ok(());
     }
@@ -121,10 +105,7 @@ fn publish(
     }
     if opts.output.as_os_str() == "-" {
         use std::io::Write;
-        return std::io::stdout()
-            .lock()
-            .write_all(&bytes)
-            .map_err(Into::into);
+        return std::io::stdout().lock().write_all(&bytes).map_err(Into::into);
     }
     // Atomic publication also preserves an existing output on any earlier failure.
     let mut tmp = bald_wasm_output::output::temporary_for(&opts.output)?;

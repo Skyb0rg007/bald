@@ -12,10 +12,7 @@ fn check(exports: &[ExportSymbol]) {
             );
         }
     }
-    assert_eq!(
-        lld_link_definition_file(exports),
-        reference::lld_link_definition_file(exports)
-    );
+    assert_eq!(lld_link_definition_file(exports), reference::lld_link_definition_file(exports));
 }
 
 fn symbol(i: usize, name: &str) -> ExportSymbol {
@@ -40,11 +37,7 @@ fn symbol(i: usize, name: &str) -> ExportSymbol {
         },
         renames: (i.is_multiple_of(3)).then(|| {
             Box::new(ExportRenames {
-                export_as: Some(if i.is_multiple_of(2) {
-                    String::new().into()
-                } else {
-                    format!("visible_{i}").into()
-                }),
+                export_as: Some(if i.is_multiple_of(2) { String::new().into() } else { format!("visible_{i}").into() }),
                 import_name: Some(format!("import_{i}").into()),
                 mangled_from: Some(format!("original_{i}").into()),
                 killed: false,
@@ -56,32 +49,18 @@ fn symbol(i: usize, name: &str) -> ExportSymbol {
 
 #[test]
 fn every_ordinal_and_export_flag_matches_original_text() {
-    let exports: Vec<_> = (0..=u16::MAX)
-        .map(|i| symbol(usize::from(i), &format!("export_{i:05}")))
-        .collect();
+    let exports: Vec<_> = (0..=u16::MAX).map(|i| symbol(usize::from(i), &format!("export_{i:05}"))).collect();
     check(&exports);
 }
 
 #[test]
 fn empty_lists_and_unusual_names_keep_verbatim_output() {
     check(&[]);
-    let names = [
-        "",
-        "λ_é",
-        "a b",
-        "quoted\"name",
-        "x\0y",
-        "line\nbreak",
-        "_stdcall@8",
-        "__double",
-        "?Class@@Y",
-        "@fastcall@8",
-    ];
+    let names =
+        ["", "λ_é", "a b", "quoted\"name", "x\0y", "line\nbreak", "_stdcall@8", "__double", "?Class@@Y", "@fastcall@8"];
     for count in [1, 2, 17, 257, 4096] {
         for seed in [0, 1, 7] {
-            let exports: Vec<_> = (0..count)
-                .map(|i| symbol(i + seed, names[(i + seed) % names.len()]))
-                .collect();
+            let exports: Vec<_> = (0..count).map(|i| symbol(i + seed, names[(i + seed) % names.len()])).collect();
             check(&exports);
         }
     }

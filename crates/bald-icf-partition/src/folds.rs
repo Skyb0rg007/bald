@@ -26,10 +26,7 @@ pub fn reuse<I: Copy + Eq + Hash>(
         && let Some(rows) = decode(&bytes)
         && rows.iter().all(|&[a, b, c, d]| valid(a, b) && valid(c, d))
     {
-        let result = rows
-            .into_iter()
-            .map(|[a, b, c, d]| (make_id(a, b), make_id(c, d)))
-            .collect();
+        let result = rows.into_iter().map(|[a, b, c, d]| (make_id(a, b), make_id(c, d))).collect();
         session.accept_plan("icf", key, bytes);
         return result;
     }
@@ -73,18 +70,11 @@ mod tests {
         let tmp = tempfile::tempdir().unwrap();
         let storage = LinkStorage::new();
         let mode = bald_env::CacheMode::Path(tmp.path().join("cache"));
-        let cache =
-            open_for_output(&storage, &mode, &tmp.path().join("out"), 1, 1, 1, true).unwrap();
+        let cache = open_for_output(&storage, &mode, &tmp.path().join("out"), 1, 1, 1, true).unwrap();
         let read = CacheHandles::new(Some(&cache)).commit().read();
         let expected: FxHashMap<_, _> = [((0, 0), (0, 1)), ((0, 3), (0, 2))].into_iter().collect();
         let encoded = b"[[0,0,0,1],[0,3,0,2]]";
-        let records: [&[u8]; 5] = [
-            encoded,
-            b"not json",
-            b"[[1,0,0,1]]",
-            b"[[0,4,0,1]]",
-            b"[[0,0,0,4]]",
-        ];
+        let records: [&[u8]; 5] = [encoded, b"not json", b"[[1,0,0,1]]", b"[[0,4,0,1]]", b"[[0,0,0,4]]"];
         let session = Session::open_proven(read, "test-folds").unwrap();
         for (index, bytes) in records.iter().enumerate() {
             session.record([index as u8; 16], bytes);

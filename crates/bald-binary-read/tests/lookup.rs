@@ -27,14 +27,8 @@ fn arbitrary_input_and_query_orders_keep_the_first_matching_item() {
         vec![(3, 13), (0, 10), (2, 12), (1, 11)],
         vec![(0, 10), (1, 11), (1, 99), (0, 98), (2, 12)],
     ] {
-        for queries in [
-            vec![0, 1, 2, 3, 4],
-            vec![3, 2, 1, 0],
-            vec![1, 1, 0, 3, 4, 2],
-            vec![0, 0, 2, 0],
-        ] {
-            let mut lookup =
-                ForwardLookup::new(|| rows.iter().copied(), |row: &(usize, usize)| row.0);
+        for queries in [vec![0, 1, 2, 3, 4], vec![3, 2, 1, 0], vec![1, 1, 0, 3, 4, 2], vec![0, 0, 2, 0]] {
+            let mut lookup = ForwardLookup::new(|| rows.iter().copied(), |row: &(usize, usize)| row.0);
             for key in queries {
                 assert_eq!(lookup.find(key), rows.iter().copied().find(|r| r.0 == key));
             }

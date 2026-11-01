@@ -70,16 +70,11 @@ pub struct OutputTransaction {
 
 impl OutputTransaction {
     fn path_key(&self, path: &Path) -> Result<PathBuf> {
-        self.staging
-            .claimed_path(path)
-            .map(Ok)
-            .unwrap_or_else(|| path_key(path))
+        self.staging.claimed_path(path).map(Ok).unwrap_or_else(|| path_key(path))
     }
 
     fn state(&self) -> std::sync::MutexGuard<'_, TransactionState> {
-        self.state
-            .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner())
+        self.state.lock().unwrap_or_else(|poisoned| poisoned.into_inner())
     }
     /// This link's staged outputs (see `bald_output_stage::staging`).
     pub fn staging(&self) -> &Staging {
@@ -113,10 +108,7 @@ impl OutputTransaction {
         let key = self.path_key(path)?;
         let state = self.state();
         if state.touched.iter().any(|output| output.key == key) {
-            bail!(
-                "output artifact path {} is used more than once",
-                path.display()
-            );
+            bail!("output artifact path {} is used more than once", path.display());
         }
         Ok(())
     }
@@ -131,30 +123,20 @@ impl OutputTransaction {
     }
 
     fn track(&self, path: &Path, working: Option<PathBuf>, file: &std::fs::File) -> Result<()> {
-        let metadata = file.metadata().map_err(|error| {
-            io_msg(
-                error,
-                format!("cannot inspect opened output file {}", path.display()),
-            )
-        })?;
+        let metadata = file
+            .metadata()
+            .map_err(|error| io_msg(error, format!("cannot inspect opened output file {}", path.display())))?;
         let identity = bald_output_stage::file_identity(file, &metadata)
             .with_context(|| format!("cannot identify opened output file {}", path.display()))?;
         let key = self.path_key(path)?;
         let mut state = self.state();
         if let Some(existing) = state.touched.iter().find(|output| output.key == key) {
             if existing.identity != identity {
-                return Err(bald_error::internal(
-                    "internal error: output path was reopened as a different file",
-                ));
+                return Err(bald_error::internal("internal error: output path was reopened as a different file"));
             }
             return Ok(());
         }
-        state.touched.push(TrackedOutput {
-            path: path.to_owned(),
-            key,
-            identity,
-            working,
-        });
+        state.touched.push(TrackedOutput { path: path.to_owned(), key, identity, working });
         Ok(())
     }
     /// Drop `path` after a patch that staged it failed: its working file may
@@ -176,22 +158,13 @@ impl OutputTransaction {
     /// rollback can still put them back.
     pub fn publish(&self) -> Result<()> {
         let mut state = self.state();
-        let TransactionState {
-            touched,
-            displaced,
-            after_publish,
-            ..
-        } = &mut *state;
+        let TransactionState { touched, displaced, after_publish, .. } = &mut *state;
         for output in touched.iter_mut() {
             let Some(working) = output.working.take() else {
                 continue;
             };
-            let previous = bald_output_stage::publish(&working, &output.path).map_err(|error| {
-                io_msg(
-                    error,
-                    format!("cannot publish output file {}", output.path.display()),
-                )
-            });
+            let previous = bald_output_stage::publish(&working, &output.path)
+                .map_err(|error| io_msg(error, format!("cannot publish output file {}", output.path.display())));
             self.staging.unstage(&output.path);
             match previous {
                 Ok(Some(aside)) => displaced.push(DisplacedOutput {
@@ -225,14 +198,8 @@ impl OutputTransaction {
     /// invocation's success, so a rollback after `record` ran runs `retract`
     /// (newest first, before outputs are restored) to withdraw what `record`
     /// wrote; a rollback before it drops both. Commit discards `retract`.
-    pub fn after_publish(
-        &self,
-        record: impl FnOnce() + Send + 'static,
-        retract: impl FnOnce() + Send + 'static,
-    ) {
-        self.state()
-            .after_publish
-            .push((Box::new(record), Box::new(retract)));
+    pub fn after_publish(&self, record: impl FnOnce() + Send + 'static, retract: impl FnOnce() + Send + 'static) {
+        self.state().after_publish.push((Box::new(record), Box::new(retract)));
     }
     /// Publish every tracked output and make it durable from the
     /// transaction's perspective. Superseded inodes remain available for
@@ -240,17 +207,11 @@ impl OutputTransaction {
     /// publication hands the transaction back, still open, for rollback.
     pub fn commit(mut self) -> Result<CommittedOutputs, CommitFailure> {
         if let Err(error) = self.publish() {
-            return Err(CommitFailure {
-                error,
-                transaction: self,
-            });
+            return Err(CommitFailure { error, transaction: self });
         }
         // Emptied, the dropped transaction has nothing left to roll back.
         let state = std::mem::take(self.state.get_mut().unwrap_or_else(|p| p.into_inner()));
-        Ok(CommittedOutputs {
-            displaced: state.displaced,
-            _staging: std::mem::take(&mut self.staging),
-        })
+        Ok(CommittedOutputs { displaced: state.displaced, _staging: std::mem::take(&mut self.staging) })
     }
     /// Remove outputs this link touched and restore any predecessor which was
     /// renamed aside. Identity checks prevent deleting an unrelated file that
@@ -260,12 +221,8 @@ impl OutputTransaction {
     }
 
     fn roll_back(&mut self) -> Result<()> {
-        let TransactionState {
-            touched,
-            displaced,
-            published,
-            ..
-        } = std::mem::take(self.state.get_mut().unwrap_or_else(|p| p.into_inner()));
+        let TransactionState { touched, displaced, published, .. } =
+            std::mem::take(self.state.get_mut().unwrap_or_else(|p| p.into_inner()));
         // Withdraw records of the abandoned generation before its files go.
         for retract in published.into_iter().rev() {
             retract();
@@ -278,9 +235,7 @@ impl OutputTransaction {
             }
         }
         for old in displaced.into_iter().rev() {
-            if old.identity.is_none()
-                || bald_output_stage::entry_identity(&old.aside).ok() != old.identity
-            {
+            if old.identity.is_none() || bald_output_stage::entry_identity(&old.aside).ok() != old.identity {
                 failures.push(format!(
                     "cannot restore previous output {}: saved entry changed ({})",
                     old.original.display(),
@@ -306,19 +261,11 @@ impl OutputTransaction {
                 ));
             }
         }
-        if failures.is_empty() {
-            Ok(())
-        } else {
-            bail!("{}", failures.join("; "))
-        }
+        if failures.is_empty() { Ok(()) } else { bail!("{}", failures.join("; ")) }
     }
     /// The final paths of the outputs this transaction tracks.
     pub fn paths(&self) -> Vec<PathBuf> {
-        self.state()
-            .touched
-            .iter()
-            .map(|output| output.path.clone())
-            .collect()
+        self.state().touched.iter().map(|output| output.path.clone()).collect()
     }
 }
 
@@ -330,10 +277,7 @@ pub struct CommitFailure {
 
 impl std::fmt::Debug for CommitFailure {
     fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        formatter
-            .debug_struct("CommitFailure")
-            .field("error", &self.error)
-            .finish_non_exhaustive()
+        formatter.debug_struct("CommitFailure").field("error", &self.error).finish_non_exhaustive()
     }
 }
 
@@ -358,8 +302,7 @@ impl CommittedOutputs {
         self.displaced
             .into_iter()
             .filter(|output| {
-                output.identity.is_some()
-                    && bald_output_stage::entry_identity(&output.aside).ok() == output.identity
+                output.identity.is_some() && bald_output_stage::entry_identity(&output.aside).ok() == output.identity
             })
             .map(|output| output.aside)
             .collect()
@@ -385,23 +328,11 @@ fn remove_tracked_output(staging: &Staging, output: &TrackedOutput) -> Result<()
     };
     // A removed regular file's inode number can be reused by a replacement
     // symlink. The owned output was regular; never remove another file kind.
-    if identity != output.identity
-        || !output
-            .path
-            .symlink_metadata()
-            .is_ok_and(|metadata| metadata.is_file())
-    {
-        bail!(
-            "cannot remove failed output {}: the path now names a different file",
-            output.path.display()
-        );
+    if identity != output.identity || !output.path.symlink_metadata().is_ok_and(|metadata| metadata.is_file()) {
+        bail!("cannot remove failed output {}: the path now names a different file", output.path.display());
     }
-    std::fs::remove_file(&output.path).map_err(|error| {
-        io_msg(
-            error,
-            format!("cannot remove failed output {}", output.path.display()),
-        )
-    })
+    std::fs::remove_file(&output.path)
+        .map_err(|error| io_msg(error, format!("cannot remove failed output {}", output.path.display())))
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -417,23 +348,13 @@ pub enum OutputMode {
 /// and parallel buffer assembly 8.9% slower. A writable output mmap was byte-correct but macOS
 /// refused to execute the signed vnode. Keep the single-allocation, single- write path on those
 /// hosts.
-pub fn write_file(
-    path: &Path,
-    bytes: &[u8],
-    transaction: &OutputTransaction,
-    mode: OutputMode,
-) -> Result<()> {
+pub fn write_file(path: &Path, bytes: &[u8], transaction: &OutputTransaction, mode: OutputMode) -> Result<()> {
     write_file_mode(path, bytes, transaction, mode, true)
 }
 /// Write independently of any previous inode, which may still back an input
 /// mapping. Required when image output overlaps readers in PDB generation.
 /// The transaction restores the predecessor if either parallel job fails.
-pub fn write_fresh_file(
-    path: &Path,
-    bytes: &[u8],
-    transaction: &OutputTransaction,
-    mode: OutputMode,
-) -> Result<()> {
+pub fn write_fresh_file(path: &Path, bytes: &[u8], transaction: &OutputTransaction, mode: OutputMode) -> Result<()> {
     write_file_mode(path, bytes, transaction, mode, false)
 }
 
@@ -445,9 +366,7 @@ fn write_file_mode(
     reuse: bool,
 ) -> Result<()> {
     if let Some(mut file) = open_special(path)? {
-        return file
-            .write_all(bytes)
-            .map_err(|error| io_msg(error, format!("cannot write {}", path.display())));
+        return file.write_all(bytes).map_err(|error| io_msg(error, format!("cannot write {}", path.display())));
     }
     let (mut file, _) = open_output_mode(path, transaction, mode, reuse)?;
     #[cfg(windows)]
@@ -466,26 +385,13 @@ fn write_file_mode(
         drop(map);
         return Ok(());
     }
-    file.set_len(0).map_err(|error| {
-        io_msg(
-            error,
-            format!("cannot truncate output file {}", path.display()),
-        )
-    })?;
-    file.write_all(bytes)
-        .map_err(|error| io_msg(error, format!("cannot write {}", path.display())))?;
+    file.set_len(0).map_err(|error| io_msg(error, format!("cannot truncate output file {}", path.display())))?;
+    file.write_all(bytes).map_err(|error| io_msg(error, format!("cannot write {}", path.display())))?;
     #[cfg(unix)]
     if mode == OutputMode::Executable {
         use std::os::unix::fs::PermissionsExt;
-        file.set_permissions(std::fs::Permissions::from_mode(
-            bald_output_stage::output_mode(true),
-        ))
-        .map_err(|error| {
-            io_msg(
-                error,
-                format!("cannot set permissions on {}", path.display()),
-            )
-        })?;
+        file.set_permissions(std::fs::Permissions::from_mode(bald_output_stage::output_mode(true)))
+            .map_err(|error| io_msg(error, format!("cannot set permissions on {}", path.display())))?;
     }
     Ok(())
 }
@@ -509,16 +415,12 @@ pub fn create_artifact(path: &Path, transaction: &OutputTransaction) -> Result<s
 /// This process's standard output as a file of its own. Whatever the
 /// process printed before is flushed first, so the two stay in order.
 fn standard_output() -> Result<std::fs::File> {
-    std::io::stdout()
-        .flush()
-        .map_err(|error| io_lit(error, "cannot write standard output"))?;
+    std::io::stdout().flush().map_err(|error| io_lit(error, "cannot write standard output"))?;
     #[cfg(unix)]
     let handle = std::os::fd::AsFd::as_fd(&std::io::stdout()).try_clone_to_owned();
     #[cfg(windows)]
     let handle = std::os::windows::io::AsHandle::as_handle(&std::io::stdout()).try_clone_to_owned();
-    Ok(std::fs::File::from(handle.map_err(|error| {
-        io_lit(error, "cannot write standard output")
-    })?))
+    Ok(std::fs::File::from(handle.map_err(|error| io_lit(error, "cannot write standard output"))?))
 }
 
 /// A path naming a device, FIFO or `/dev/stdout` (see
@@ -542,12 +444,7 @@ fn open_special(path: &Path) -> Result<Option<std::fs::File>> {
 /// until the whole link commits.
 pub fn write_artifact(path: &Path, bytes: &[u8], transaction: &OutputTransaction) -> Result<()> {
     let mut file = create_artifact(path, transaction)?;
-    file.write_all(bytes).map_err(|error| {
-        io_msg(
-            error,
-            format!("cannot write output artifact {}", path.display()),
-        )
-    })
+    file.write_all(bytes).map_err(|error| io_msg(error, format!("cannot write output artifact {}", path.display())))
 }
 
 /// Adopt a private clone only after its caller has proven the patch or payload.
@@ -603,12 +500,7 @@ pub fn prepare_signed_patch(
             return Ok(None);
         };
         transaction.staging.clear_leftovers(path, &working);
-        Ok(Some(bald_output_clone::Pending::start(
-            source,
-            working,
-            true,
-            transaction.staging.clone(),
-        )?))
+        Ok(Some(bald_output_clone::Pending::start(source, working, true, transaction.staging.clone())?))
     }
     #[cfg(not(target_os = "macos"))]
     {
@@ -642,10 +534,9 @@ pub fn stage_prepared_signed_patch(
     #[cfg(target_os = "macos")]
     {
         let cloned = match prepared {
-            Some(pending) => pending
-                .finish()?
-                .map(|ready| adopt_prepared_artifact(path, ready, transaction))
-                .transpose()?,
+            Some(pending) => {
+                pending.finish()?.map(|ready| adopt_prepared_artifact(path, ready, transaction)).transpose()?
+            }
             None => clone_artifact(path, file, transaction, OutputMode::Executable)?,
         };
         if let Some(cloned) = cloned {
@@ -677,9 +568,7 @@ pub fn write_pdb_artifact(
 ) -> Result<()> {
     let mut file = create_artifact(path, transaction)?;
     #[cfg(windows)]
-    if size >= 4 * 1024 * 1024
-        && bald_output_windows_map::local_mapping(&transaction.resolve(path), &file)
-    {
+    if size >= 4 * 1024 * 1024 && bald_output_windows_map::local_mapping(&transaction.resolve(path), &file) {
         file.set_len(size as u64)?;
         // SAFETY: a fresh, zero-filled transaction-owned file, with its exact
         // length fixed before mapping and no concurrent file writers.
@@ -690,8 +579,7 @@ pub fn write_pdb_artifact(
     }
     let mut bytes = vec![0; size];
     populate(&mut bytes)?;
-    file.write_all(&bytes)
-        .map_err(|error| io_msg(error, format!("cannot write PDB {}", path.display())))
+    file.write_all(&bytes).map_err(|error| io_msg(error, format!("cannot write PDB {}", path.display())))
 }
 
 fn path_key(path: &Path) -> Result<PathBuf> {
@@ -699,29 +587,16 @@ fn path_key(path: &Path) -> Result<PathBuf> {
         path.to_owned()
     } else {
         std::env::current_dir()
-            .map_err(|error| {
-                io_lit(
-                    error,
-                    "cannot resolve output artifact path from the current directory",
-                )
-            })?
+            .map_err(|error| io_lit(error, "cannot resolve output artifact path from the current directory"))?
             .join(path)
     };
     let Some(parent) = absolute.parent() else {
         return Ok(absolute);
     };
     let parent = std::fs::canonicalize(parent).map_err(|error| {
-        io_msg(
-            error,
-            format!(
-                "cannot resolve parent directory for output file {}",
-                absolute.display()
-            ),
-        )
+        io_msg(error, format!("cannot resolve parent directory for output file {}", absolute.display()))
     })?;
-    Ok(absolute
-        .file_name()
-        .map_or(parent.clone(), |name| parent.join(name)))
+    Ok(absolute.file_name().map_or(parent.clone(), |name| parent.join(name)))
 }
 
 /// Open the output at its working file: the existing output when it may be reused, else a fresh
@@ -732,10 +607,7 @@ pub fn open_output(path: &Path, transaction: &OutputTransaction) -> Result<(std:
     open_output_mode(path, transaction, OutputMode::Executable, true)
 }
 
-pub fn open_regular_output(
-    path: &Path,
-    transaction: &OutputTransaction,
-) -> Result<(std::fs::File, bool)> {
+pub fn open_regular_output(path: &Path, transaction: &OutputTransaction) -> Result<(std::fs::File, bool)> {
     open_output_mode(path, transaction, OutputMode::Regular, true)
 }
 
@@ -788,12 +660,8 @@ fn open_output_mode(
         transaction.ensure_path_untracked(path)?;
         if !metadata.is_dir() {
             let temporary = displaced_path(path);
-            std::fs::rename(path, &temporary).map_err(|error| {
-                io_msg(
-                    error,
-                    format!("cannot replace output file {}", path.display()),
-                )
-            })?;
+            std::fs::rename(path, &temporary)
+                .map_err(|error| io_msg(error, format!("cannot replace output file {}", path.display())))?;
             transaction.record_displaced(path, temporary);
         }
     } else {
@@ -802,17 +670,9 @@ fn open_output_mode(
     let mut options = OpenOptions::new();
     options.read(true).write(true).create(true).truncate(true);
     #[cfg(unix)]
-    options.mode(if mode == OutputMode::Executable {
-        0o777
-    } else {
-        0o666
-    });
-    let file = options.open(path).map_err(|error| {
-        io_msg(
-            error,
-            format!("cannot create output file {}", path.display()),
-        )
-    })?;
+    options.mode(if mode == OutputMode::Executable { 0o777 } else { 0o666 });
+    let file =
+        options.open(path).map_err(|error| io_msg(error, format!("cannot create output file {}", path.display())))?;
     transaction.track_opened(path, &file)?;
     Ok((file, false))
 }
@@ -820,10 +680,8 @@ fn open_output_mode(
 /// After renaming `path` to `working`: the file moved must be `file`, the one
 /// opened and probed; else the rename is undone.
 fn check_moved(path: &Path, working: &Path, file: &std::fs::File) -> Result<()> {
-    let identity = |md: std::io::Result<std::fs::Metadata>| {
-        md.ok()
-            .and_then(|md| bald_output_stage::file_identity(file, &md))
-    };
+    let identity =
+        |md: std::io::Result<std::fs::Metadata>| md.ok().and_then(|md| bald_output_stage::file_identity(file, &md));
     let moved = identity(std::fs::symlink_metadata(working));
     if moved.is_none() || moved != identity(file.metadata()) {
         let _ = std::fs::rename(working, path);
@@ -851,9 +709,9 @@ pub fn stage_for_patch(
     if cfg!(target_os = "linux") && !transaction.staging.may_overwrite(file) {
         bail!("{} is loaded by another process", path.display());
     }
-    if !std::fs::symlink_metadata(path).is_ok_and(|metadata| {
-        bald_output_stage::reusable_metadata(&metadata, mode == OutputMode::Executable)
-    }) || !bald_output_stage::reusable_handle(file)
+    if !std::fs::symlink_metadata(path)
+        .is_ok_and(|metadata| bald_output_stage::reusable_metadata(&metadata, mode == OutputMode::Executable))
+        || !bald_output_stage::reusable_handle(file)
     {
         bail!("{} is not reused in place", path.display());
     }
@@ -889,10 +747,7 @@ fn open_staged(
     transaction.staging.clear_leftovers(path, &working);
     let existing = std::fs::symlink_metadata(path).ok();
     if existing.as_ref().is_some_and(std::fs::Metadata::is_dir) {
-        bail!(
-            "cannot replace output file {}: it is a directory",
-            path.display()
-        );
+        bail!("cannot replace output file {}: it is a directory", path.display());
     }
     let change = bald_output_stage::cleanup::WorkingFileGuard::new()?;
     if let Some(metadata) = &existing
@@ -912,11 +767,7 @@ fn open_staged(
     let mut options = OpenOptions::new();
     options.read(true).write(true).create(true).truncate(true);
     #[cfg(unix)]
-    options.mode(if mode == OutputMode::Executable {
-        0o777
-    } else {
-        0o666
-    });
+    options.mode(if mode == OutputMode::Executable { 0o777 } else { 0o666 });
     let Ok(file) = options.open(&working) else {
         return Ok(None);
     };

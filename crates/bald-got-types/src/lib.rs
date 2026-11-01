@@ -83,9 +83,7 @@ impl Hash for GotEntry {
                     9
                 };
                 state.write_u64((kind << 32) | u64::from(file.get()));
-                state.write_u64(
-                    (u64::from(site.section().get()) << 32) | u64::from(site.relocation().get()),
-                );
+                state.write_u64((u64::from(site.section().get()) << 32) | u64::from(site.relocation().get()));
                 return;
             }
             Self::TlsLdIndex => {
@@ -116,10 +114,7 @@ impl GotEntry {
             | GotEntry::DtpOff(_)
             | GotEntry::DtpOffAt(..)
             | GotEntry::AuthAddr(_) => word,
-            GotEntry::TlsIndex(_)
-            | GotEntry::TlsLdIndex
-            | GotEntry::TlsDesc(_)
-            | GotEntry::AuthTlsDesc(_) => word * 2,
+            GotEntry::TlsIndex(_) | GotEntry::TlsLdIndex | GotEntry::TlsDesc(_) | GotEntry::AuthTlsDesc(_) => word * 2,
         }
     }
 }
@@ -128,10 +123,7 @@ impl GotEntry {
 pub struct GotTable {
     /// Byte offset of each entry within .got.
     offsets: FxHashMap<GotEntry, u64>,
-    #[expect(
-        clippy::box_collection,
-        reason = "ordinary tables retain only a nullable pointer"
-    )]
+    #[expect(clippy::box_collection, reason = "ordinary tables retain only a nullable pointer")]
     global_addr: Option<Box<Vec<Option<u64>>>>,
     /// Entries with their offsets, in allocation order.
     pub entries: Vec<(GotEntry, u64)>,
@@ -180,10 +172,7 @@ fn missing_got_entry() -> anyhow::Error {
 
 impl GotTable {
     pub fn new(arch: Arch) -> GotTable {
-        GotTable {
-            word: arch.word_size(),
-            ..Default::default()
-        }
+        GotTable { word: arch.word_size(), ..Default::default() }
     }
     /// Move GNU ppc32's four-word header between the negative and positive
     /// signed-16-bit windows. Never split a multiword TLS entry.
@@ -220,9 +209,7 @@ impl GotTable {
         if self.entries.is_empty()
             && sample.len() >= 64
             && num_globals <= sample.len().saturating_mul(2)
-            && sample
-                .iter()
-                .all(|key| matches!(key, GotEntry::Addr(GotTarget::Global(_))))
+            && sample.iter().all(|key| matches!(key, GotEntry::Addr(GotTarget::Global(_))))
         {
             self.global_addr = Some(Box::new(vec![None; num_globals]));
         } else {
@@ -234,10 +221,7 @@ impl GotTable {
     #[inline]
     pub fn get(&self, entry: &GotEntry) -> Option<&u64> {
         if let GotEntry::Addr(GotTarget::Global(global)) = entry
-            && let Some(slot) = self
-                .global_addr
-                .as_ref()
-                .and_then(|slots| slots.get(global.index()))
+            && let Some(slot) = self.global_addr.as_ref().and_then(|slots| slots.get(global.index()))
         {
             return slot.as_ref();
         }
@@ -267,10 +251,7 @@ impl GotTable {
     #[inline]
     pub fn add(&mut self, entry: GotEntry) {
         let inserted = if let GotEntry::Addr(GotTarget::Global(global)) = entry
-            && let Some(slot) = self
-                .global_addr
-                .as_mut()
-                .and_then(|slots| slots.get_mut(global.index()))
+            && let Some(slot) = self.global_addr.as_mut().and_then(|slots| slots.get_mut(global.index()))
         {
             if slot.is_some() {
                 false
@@ -287,9 +268,7 @@ impl GotTable {
         if inserted {
             self.entries.push((entry, self.size));
             if matches!(entry, GotEntry::AuthAddr(_) | GotEntry::AuthTlsDesc(_)) {
-                self.authenticated
-                    .get_or_insert_with(Default::default)
-                    .push((entry, self.size));
+                self.authenticated.get_or_insert_with(Default::default).push((entry, self.size));
             }
             self.size += entry.size(self.word);
         }
@@ -330,11 +309,7 @@ impl GotTable {
         }
         self.addends
             .as_ref()
-            .and_then(|entries| {
-                entries
-                    .offsets
-                    .get(&(AddendKind::ThreadOffset, target, addend))
-            })
+            .and_then(|entries| entries.offsets.get(&(AddendKind::ThreadOffset, target, addend)))
             .copied()
             .ok_or_else(missing_got_entry)
     }
@@ -385,11 +360,7 @@ impl GotTable {
         }
         self.addends
             .as_ref()
-            .and_then(|entries| {
-                entries
-                    .offsets
-                    .get(&(AddendKind::ModuleOffset, target, addend))
-            })
+            .and_then(|entries| entries.offsets.get(&(AddendKind::ModuleOffset, target, addend)))
             .copied()
             .ok_or_else(missing_got_entry)
     }
@@ -441,10 +412,7 @@ const _: [(); 4] = [(); std::mem::size_of::<Option<GotOffset>>()];
 impl GotOffset {
     #[inline]
     fn try_new(offset: u64) -> Option<Self> {
-        let encoded = u32::try_from(offset)
-            .ok()?
-            .checked_add(1)
-            .and_then(std::num::NonZeroU32::new)?;
+        let encoded = u32::try_from(offset).ok()?.checked_add(1).and_then(std::num::NonZeroU32::new)?;
         Some(Self(encoded))
     }
 

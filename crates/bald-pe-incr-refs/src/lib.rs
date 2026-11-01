@@ -7,13 +7,12 @@ pub mod policy;
 
 use bald_binary_read::{read_u32_le, read_u64_le};
 use bald_coff_types::{
-    IMAGE_FILE_MACHINE_ARM64, IMAGE_REL_AMD64_ABSOLUTE, IMAGE_REL_AMD64_ADDR64,
-    IMAGE_REL_AMD64_SECTION, IMAGE_REL_ARM64_ABSOLUTE, IMAGE_REL_ARM64_ADDR32,
-    IMAGE_REL_ARM64_ADDR32NB, IMAGE_REL_ARM64_ADDR64, IMAGE_REL_ARM64_BRANCH14,
-    IMAGE_REL_ARM64_BRANCH19, IMAGE_REL_ARM64_BRANCH26, IMAGE_REL_ARM64_PAGEBASE_REL21,
-    IMAGE_REL_ARM64_PAGEOFFSET_12A, IMAGE_REL_ARM64_PAGEOFFSET_12L, IMAGE_REL_ARM64_REL21,
-    IMAGE_REL_ARM64_REL32, IMAGE_REL_ARM64_SECREL, IMAGE_REL_ARM64_SECREL_HIGH12A,
-    IMAGE_REL_ARM64_SECREL_LOW12A, IMAGE_REL_ARM64_SECREL_LOW12L, IMAGE_REL_ARM64_SECTION, Reloc,
+    IMAGE_FILE_MACHINE_ARM64, IMAGE_REL_AMD64_ABSOLUTE, IMAGE_REL_AMD64_ADDR64, IMAGE_REL_AMD64_SECTION,
+    IMAGE_REL_ARM64_ABSOLUTE, IMAGE_REL_ARM64_ADDR32, IMAGE_REL_ARM64_ADDR32NB, IMAGE_REL_ARM64_ADDR64,
+    IMAGE_REL_ARM64_BRANCH14, IMAGE_REL_ARM64_BRANCH19, IMAGE_REL_ARM64_BRANCH26, IMAGE_REL_ARM64_PAGEBASE_REL21,
+    IMAGE_REL_ARM64_PAGEOFFSET_12A, IMAGE_REL_ARM64_PAGEOFFSET_12L, IMAGE_REL_ARM64_REL21, IMAGE_REL_ARM64_REL32,
+    IMAGE_REL_ARM64_SECREL, IMAGE_REL_ARM64_SECREL_HIGH12A, IMAGE_REL_ARM64_SECREL_LOW12A,
+    IMAGE_REL_ARM64_SECREL_LOW12L, IMAGE_REL_ARM64_SECTION, Reloc,
 };
 
 /// Optional proofs collected by the full image's existing relocation pass.
@@ -52,12 +51,8 @@ impl InteriorTargets {
         for object in self.retained {
             targets.retained.extend(object.into_inner().unwrap());
         }
-        targets.data_objects = self
-            .data
-            .into_iter()
-            .enumerate()
-            .filter_map(|(oi, flag)| flag.into_inner().then_some(oi as u64))
-            .collect();
+        targets.data_objects =
+            self.data.into_iter().enumerate().filter_map(|(oi, flag)| flag.into_inner().then_some(oi as u64)).collect();
         targets.normalize();
         targets
     }
@@ -106,9 +101,8 @@ impl SectionProof<'_, '_> {
         if own && self.unwind {
             return;
         }
-        let private = own
-            && self.symbols[relocation.symbol.index()].storage_class
-                != bald_coff_types::IMAGE_SYM_CLASS_EXTERNAL;
+        let private =
+            own && self.symbols[relocation.symbol.index()].storage_class != bald_coff_types::IMAGE_SYM_CLASS_EXTERNAL;
         if private {
             // One data dependency proves the object must not retain a shared
             // contribution. Avoid recording every relocation to the same pool.
@@ -120,14 +114,12 @@ impl SectionProof<'_, '_> {
                 // Leader classification already proves an external definition;
                 // only associative sections need a symbol-table search.
                 shareable(self.roles, self.si)
-                    && (matches!(
-                        self.roles[self.si],
-                        Some(bald_pe_comdat::Comdat::Leader { .. })
-                    ) || self.symbols.iter().any(|symbol| {
-                        symbol.storage_class == bald_coff_types::IMAGE_SYM_CLASS_EXTERNAL
-                            && symbol.section_number > 0
-                            && symbol.section_number as usize - 1 == self.si
-                    }))
+                    && (matches!(self.roles[self.si], Some(bald_pe_comdat::Comdat::Leader { .. }))
+                        || self.symbols.iter().any(|symbol| {
+                            symbol.storage_class == bald_coff_types::IMAGE_SYM_CLASS_EXTERNAL
+                                && symbol.section_number > 0
+                                && symbol.section_number as usize - 1 == self.si
+                        }))
             });
             if *shared {
                 // Independent objects must not serialize on the entry proof.
@@ -196,16 +188,11 @@ impl CodeReferences {
     pub fn decode(bytes: &[u8]) -> Option<Self> {
         let mut c = bald_cache_codec::Cursor::new(bytes);
         let mut read = || {
-            let targets = (0..c.count(8)?)
-                .map(|_| Some(u64::from_le_bytes(c.array::<8>()?)))
-                .collect::<Option<Vec<_>>>()?;
+            let targets =
+                (0..c.count(8)?).map(|_| Some(u64::from_le_bytes(c.array::<8>()?))).collect::<Option<Vec<_>>>()?;
             targets.is_sorted().then_some(targets)
         };
-        let refs = Self {
-            entry: read()?,
-            retained: read()?,
-            data_objects: read()?,
-        };
+        let refs = Self { entry: read()?, retained: read()?, data_objects: read()? };
         c.is_done().then_some(refs)
     }
 }
@@ -236,10 +223,7 @@ pub fn has_addend(machine: u16, relocation: Reloc, data: &[u8]) -> bool {
     let mask = match kind {
         IMAGE_REL_ARM64_ABSOLUTE | IMAGE_REL_ARM64_SECTION => return false,
         IMAGE_REL_ARM64_ADDR64 => return read_u64_le(data, at).is_none_or(|v| v != 0),
-        IMAGE_REL_ARM64_ADDR32
-        | IMAGE_REL_ARM64_ADDR32NB
-        | IMAGE_REL_ARM64_REL32
-        | IMAGE_REL_ARM64_SECREL => u32::MAX,
+        IMAGE_REL_ARM64_ADDR32 | IMAGE_REL_ARM64_ADDR32NB | IMAGE_REL_ARM64_REL32 | IMAGE_REL_ARM64_SECREL => u32::MAX,
         IMAGE_REL_ARM64_BRANCH26 => 0x03ff_ffff,
         IMAGE_REL_ARM64_BRANCH19 => 0x00ff_ffe0,
         IMAGE_REL_ARM64_BRANCH14 => 0x0007_ffe0,
@@ -255,19 +239,18 @@ pub fn has_addend(machine: u16, relocation: Reloc, data: &[u8]) -> bool {
 }
 
 pub fn unwind(name: &[u8]) -> bool {
-    [b".pdata".as_slice(), b".xdata"].iter().any(|prefix| {
-        name.strip_prefix(*prefix)
-            .is_some_and(|tail| tail.is_empty() || tail[0] == b'$')
-    })
+    [b".pdata".as_slice(), b".xdata"]
+        .iter()
+        .any(|prefix| name.strip_prefix(*prefix).is_some_and(|tail| tail.is_empty() || tail[0] == b'$'))
 }
 
 #[cfg(test)]
 mod tests {
     use super::has_addend;
     use bald_coff_types::{
-        IMAGE_FILE_MACHINE_AMD64, IMAGE_FILE_MACHINE_ARM64, IMAGE_REL_AMD64_ADDR64,
-        IMAGE_REL_ARM64_BRANCH14, IMAGE_REL_ARM64_BRANCH19, IMAGE_REL_ARM64_BRANCH26,
-        IMAGE_REL_ARM64_PAGEBASE_REL21, IMAGE_REL_ARM64_PAGEOFFSET_12L, Reloc, SymbolId,
+        IMAGE_FILE_MACHINE_AMD64, IMAGE_FILE_MACHINE_ARM64, IMAGE_REL_AMD64_ADDR64, IMAGE_REL_ARM64_BRANCH14,
+        IMAGE_REL_ARM64_BRANCH19, IMAGE_REL_ARM64_BRANCH26, IMAGE_REL_ARM64_PAGEBASE_REL21,
+        IMAGE_REL_ARM64_PAGEOFFSET_12L, Reloc, SymbolId,
     };
 
     #[test]
@@ -279,37 +262,17 @@ mod tests {
             (IMAGE_REL_ARM64_PAGEBASE_REL21, 0x9000_0007, 1 << 29),
             (IMAGE_REL_ARM64_PAGEOFFSET_12L, 0xf940_00e7, 1 << 10),
         ] {
-            let relocation = Reloc {
-                virtual_address: 0,
-                symbol: SymbolId::from_u32(0),
-                rtype,
-            };
-            assert!(!has_addend(
-                IMAGE_FILE_MACHINE_ARM64,
-                relocation,
-                &instruction.to_le_bytes()
-            ));
-            assert!(has_addend(
-                IMAGE_FILE_MACHINE_ARM64,
-                relocation,
-                &(instruction | displacement).to_le_bytes()
-            ));
+            let relocation = Reloc { virtual_address: 0, symbol: SymbolId::from_u32(0), rtype };
+            assert!(!has_addend(IMAGE_FILE_MACHINE_ARM64, relocation, &instruction.to_le_bytes()));
+            assert!(has_addend(IMAGE_FILE_MACHINE_ARM64, relocation, &(instruction | displacement).to_le_bytes()));
         }
     }
 
     #[test]
     fn wide_and_truncated_fields_are_not_lost() {
-        let relocation = Reloc {
-            virtual_address: 0,
-            symbol: SymbolId::from_u32(0),
-            rtype: IMAGE_REL_AMD64_ADDR64,
-        };
+        let relocation = Reloc { virtual_address: 0, symbol: SymbolId::from_u32(0), rtype: IMAGE_REL_AMD64_ADDR64 };
         assert!(!has_addend(IMAGE_FILE_MACHINE_AMD64, relocation, &[0; 8]));
-        assert!(has_addend(
-            IMAGE_FILE_MACHINE_AMD64,
-            relocation,
-            &0x1_0000_0000u64.to_le_bytes()
-        ));
+        assert!(has_addend(IMAGE_FILE_MACHINE_AMD64, relocation, &0x1_0000_0000u64.to_le_bytes()));
         assert!(has_addend(IMAGE_FILE_MACHINE_AMD64, relocation, &[0; 4]));
     }
 }

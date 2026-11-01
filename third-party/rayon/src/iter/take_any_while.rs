@@ -17,9 +17,7 @@ pub struct TakeAnyWhile<I, P> {
 
 impl<I: fmt::Debug, P> fmt::Debug for TakeAnyWhile<I, P> {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.debug_struct("TakeAnyWhile")
-            .field("base", &self.base)
-            .finish()
+        f.debug_struct("TakeAnyWhile").field("base", &self.base).finish()
     }
 }
 
@@ -41,11 +39,8 @@ where
     where
         C: UnindexedConsumer<Self::Item>,
     {
-        let consumer1 = TakeAnyWhileConsumer {
-            base: consumer,
-            predicate: &self.predicate,
-            taking: &AtomicBool::new(true),
-        };
+        let consumer1 =
+            TakeAnyWhileConsumer { base: consumer, predicate: &self.predicate, taking: &AtomicBool::new(true) };
         self.base.drive_unindexed(consumer1)
     }
 }
@@ -70,22 +65,11 @@ where
 
     fn split_at(self, index: usize) -> (Self, Self, Self::Reducer) {
         let (left, right, reducer) = self.base.split_at(index);
-        (
-            TakeAnyWhileConsumer { base: left, ..self },
-            TakeAnyWhileConsumer {
-                base: right,
-                ..self
-            },
-            reducer,
-        )
+        (TakeAnyWhileConsumer { base: left, ..self }, TakeAnyWhileConsumer { base: right, ..self }, reducer)
     }
 
     fn into_folder(self) -> Self::Folder {
-        TakeAnyWhileFolder {
-            base: self.base.into_folder(),
-            predicate: self.predicate,
-            taking: self.taking,
-        }
+        TakeAnyWhileFolder { base: self.base.into_folder(), predicate: self.predicate, taking: self.taking }
     }
 
     fn full(&self) -> bool {
@@ -99,10 +83,7 @@ where
     P: Fn(&T) -> bool + Sync,
 {
     fn split_off_left(&self) -> Self {
-        TakeAnyWhileConsumer {
-            base: self.base.split_off_left(),
-            ..*self
-        }
+        TakeAnyWhileConsumer { base: self.base.split_off_left(), ..*self }
     }
 
     fn to_reducer(&self) -> Self::Reducer {
@@ -145,10 +126,7 @@ where
     where
         I: IntoIterator<Item = T>,
     {
-        self.base = self.base.consume_iter(
-            iter.into_iter()
-                .take_while(move |x| take(x, self.taking, self.predicate)),
-        );
+        self.base = self.base.consume_iter(iter.into_iter().take_while(move |x| take(x, self.taking, self.predicate)));
         self
     }
 

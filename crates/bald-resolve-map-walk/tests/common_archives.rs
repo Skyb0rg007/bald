@@ -12,21 +12,13 @@ fn common_history_keeps_all_provider_members_and_skips_unrelated_archives() {
         for has_common in [false, true] {
             let context = NameHashContext::default();
             let keys = context.keys();
-            let definition = if versioned {
-                b"common@@V".as_slice()
-            } else {
-                b"common".as_slice()
-            };
+            let definition = if versioned { b"common@@V".as_slice() } else { b"common".as_slice() };
             let symbols = [
                 vec![LazySym::StrongDef(definition)],
                 vec![LazySym::StrongDef(definition)],
                 vec![LazySym::StrongDef(b"unrelated")],
                 vec![LazySym::Def(definition)],
-                vec![if has_common {
-                    LazySym::Common(b"common")
-                } else {
-                    LazySym::StrongUndef(b"other")
-                }],
+                vec![if has_common { LazySym::Common(b"common") } else { LazySym::StrongUndef(b"other") }],
             ];
             let metadata: Vec<Vec<_>> = symbols
                 .iter()
@@ -55,13 +47,7 @@ fn common_history_keeps_all_provider_members_and_skips_unrelated_archives() {
                         .collect()
                 })
                 .collect();
-            let names = [
-                "a.a(first)",
-                "a.a(duplicate)",
-                "b.a(noise)",
-                "c.a(weak)",
-                "d.a(latent)",
-            ];
+            let names = ["a.a(first)", "a.a(duplicate)", "b.a(noise)", "c.a(weak)", "d.a(latent)"];
             let members: Vec<_> = names
                 .iter()
                 .enumerate()
@@ -86,30 +72,17 @@ fn common_history_keeps_all_provider_members_and_skips_unrelated_archives() {
             let lazy = build_lazy_table(keys, &files, &counts);
             let resolved: Vec<Vec<_>> = metadata
                 .iter()
-                .map(|meta| {
-                    meta.iter()
-                        .map(|meta| lazy.entry(meta.h, meta.c, meta.len as usize))
-                        .collect()
-                })
+                .map(|meta| meta.iter().map(|meta| lazy.entry(meta.h, meta.c, meta.len as usize)).collect())
                 .collect();
             let common = lazy.entry_by_name(keys, b"common").unwrap();
             common.state(&lazy).store(REAL_DEF, Ordering::Relaxed);
             let calls: Vec<_> = (0..files.len()).map(|_| Cell::new(0)).collect();
             let tracked_members = |index: usize| {
                 calls[index].set(calls[index].get() + 1);
-                Some((
-                    members[index].syms,
-                    members[index].meta,
-                    resolved[index].as_slice(),
-                ))
+                Some((members[index].syms, members[index].meta, resolved[index].as_slice()))
             };
-            let original_members = |index: usize| {
-                Some((
-                    members[index].syms,
-                    members[index].meta,
-                    resolved[index].as_slice(),
-                ))
-            };
+            let original_members =
+                |index: usize| Some((members[index].syms, members[index].meta, resolved[index].as_slice()));
             let mut tracked = MapWalk::default();
             tracked.track_commons(keys, &files, &lazy, &|_| None);
             let mut original = MapWalk::default();

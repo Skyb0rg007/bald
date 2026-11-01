@@ -23,10 +23,7 @@ fn ascii_lowercasing_and_separator_replacement_commute_for_utf8_names() {
     ] {
         check(name);
     }
-    assert_eq!(
-        virtual_name("目录/Ä/VIEW.Σ.Natvis"),
-        "目录\\Ä\\view.Σ.natvis"
-    );
+    assert_eq!(virtual_name("目录/Ä/VIEW.Σ.Natvis"), "目录\\Ä\\view.Σ.natvis");
     for code in 0..128 {
         let c = char::from_u32(code).unwrap();
         check(&format!("PREFIX/{c}/Ä/VIEW.NATVIS/.."));

@@ -37,10 +37,7 @@ fn dynamic_relocations(t: &Cross, name: &str) -> Vec<String> {
 /// A shared object's non-local dynamic symbols as sorted (type, binding,
 /// name) triples.
 fn dynamic_symbols(t: &Cross, name: &str) -> Vec<String> {
-    bald_test_support_elf::elf_metadata::dynamic_symbols(
-        &t.readelf(&["--dyn-syms"], name),
-        str::to_string,
-    )
+    bald_test_support_elf::elf_metadata::dynamic_symbols(&t.readelf(&["--dyn-syms"], name), str::to_string)
 }
 
 /// The program header types, in order, and PT_TLS's sizes and alignment.
@@ -52,10 +49,7 @@ fn segments(t: &Cross, name: &str) -> (Vec<String>, Option<String>) {
         .filter(|w| w.len() >= 7 && w[1].starts_with("0x"))
         .collect();
     let types = rows.iter().map(|w| w[0].to_string()).collect();
-    let tls = rows
-        .iter()
-        .find(|w| w[0] == "TLS")
-        .map(|w| format!("{} {} {}", w[4], w[5], w[w.len() - 1]));
+    let tls = rows.iter().find(|w| w[0] == "TLS").map(|w| format!("{} {} {}", w[4], w[5], w[w.len() - 1]));
     (types, tls)
 }
 
@@ -92,15 +86,9 @@ fn glibc_c_programs_run_static_dynamic_and_pie() {
     assert!(header.contains("DYN (Position-Independent"), "{header}");
     // GNU ld's m68kelf image base and 8 KiB segment alignment.
     let fixed = t.readelf(&["-l"], "dynamic");
-    assert!(
-        fixed.contains("LOAD           0x000000 0x80000000 0x80000000") && fixed.contains("0x2000"),
-        "{fixed}"
-    );
+    assert!(fixed.contains("LOAD           0x000000 0x80000000 0x80000000") && fixed.contains("0x2000"), "{fixed}");
     // mold's PLT: an 18-byte PLT0 and 14-byte entries.
-    assert_eq!(
-        t.section_size("lazy", ".plt"),
-        18 + t.section_size("lazy", ".rela.plt") / 12 * 14
-    );
+    assert_eq!(t.section_size("lazy", ".plt"), 18 + t.section_size("lazy", ".rela.plt") / 12 * 14);
     // The same header flags and segment kinds as GNU ld.
     t.gnu(&["-O2", "-static", "-o", "static-gnu", "hello.c"]);
     t.gnu(&["-O2", "-no-pie", "-o", "dynamic-gnu", "hello.c"]);
@@ -115,20 +103,10 @@ fn glibc_c_programs_run_static_dynamic_and_pie() {
         assert!(kinds("dynamic").contains(&kind), "no {kind} segment");
     }
     // Compressed debug sections carry an Elf32_Chdr in the target's order.
-    t.cc(&[
-        "-O2",
-        "-g",
-        "-o",
-        "debug",
-        "hello.c",
-        "-Wl,--compress-debug-sections=zlib",
-    ]);
+    t.cc(&["-O2", "-g", "-o", "debug", "hello.c", "-Wl,--compress-debug-sections=zlib"]);
     t.expect("debug", "m68k ok 12345 3\n");
     let info = t.readelf(&["--debug-dump=info"], "debug");
-    assert!(
-        info.contains("hello.c") && !info.contains("Warning"),
-        "{info}"
-    );
+    assert!(info.contains("hello.c") && !info.contains("Warning"), "{info}");
 }
 
 #[test]
@@ -147,28 +125,12 @@ fn shared_libraries_match_gnu_ld_and_mold_and_unwind() {
         for &(dir, ld) in &linkers {
             std::fs::create_dir_all(t.path(dir)).unwrap();
             let out = format!("{dir}/libm6.so");
-            t.ok(
-                "gcc",
-                ld,
-                &[
-                    "-O2",
-                    pic,
-                    "-fexceptions",
-                    "-shared",
-                    "-pthread",
-                    "-o",
-                    &out,
-                    "lib.c",
-                ],
-            );
+            t.ok("gcc", ld, &["-O2", pic, "-fexceptions", "-shared", "-pthread", "-o", &out, "lib.c"]);
         }
         let (bald_lib, gnu_lib) = ("bald/libm6.so", "gnu/libm6.so");
         // The same dynamic relocations, against the same symbols, and the
         // same exports and imports as GNU ld.
-        assert_eq!(
-            dynamic_relocations(&t, bald_lib),
-            dynamic_relocations(&t, gnu_lib)
-        );
+        assert_eq!(dynamic_relocations(&t, bald_lib), dynamic_relocations(&t, gnu_lib));
         assert_eq!(dynamic_symbols(&t, bald_lib), dynamic_symbols(&t, gnu_lib));
         assert_eq!(segments(&t, bald_lib).1, segments(&t, gnu_lib).1, "PT_TLS");
         let want = "ok 7 100 8\n";
@@ -190,10 +152,7 @@ fn shared_libraries_match_gnu_ld_and_mold_and_unwind() {
         }
     }
     let relocations = t.readelf(&["-r"], "nopie");
-    assert!(
-        relocations.contains("R_68K_COPY") && relocations.contains("R_68K_JMP_SLOT"),
-        "{relocations}"
-    );
+    assert!(relocations.contains("R_68K_COPY") && relocations.contains("R_68K_JMP_SLOT"), "{relocations}");
 }
 
 #[test]
@@ -201,10 +160,7 @@ fn a_library_call_to_its_own_export_can_be_interposed() {
     let Some(t) = setup() else {
         return;
     };
-    t.write(
-        "lib.c",
-        "int helper(int x) { return x + 1; }\nint compute(int x) { return helper(x) * 10; }\n",
-    );
+    t.write("lib.c", "int helper(int x) { return x + 1; }\nint compute(int x) { return helper(x) * 10; }\n");
     t.write("pre.c", "int helper(int x) { return x + 5; }\n");
     t.write(
         "main.c",
@@ -219,15 +175,7 @@ fn a_library_call_to_its_own_export_can_be_interposed() {
     let (out, code) = t.run("main", &[("LD_PRELOAD", &preload)]);
     assert_eq!((out.as_str(), code), ("60\n", Some(0)));
     // -Bsymbolic binds the call inside the library.
-    t.cc(&[
-        "-O2",
-        "-fPIC",
-        "-shared",
-        "-Wl,-Bsymbolic",
-        "-o",
-        "libc1.so",
-        "lib.c",
-    ]);
+    t.cc(&["-O2", "-fPIC", "-shared", "-Wl,-Bsymbolic", "-o", "libc1.so", "lib.c"]);
     let (out, code) = t.run("main", &[("LD_PRELOAD", &preload)]);
     assert_eq!((out.as_str(), code), ("20\n", Some(0)));
 }
@@ -238,12 +186,7 @@ fn every_tls_model_runs_everywhere() {
         return;
     };
     t.write("tls.c", TLS);
-    for model in [
-        "global-dynamic",
-        "local-dynamic",
-        "initial-exec",
-        "local-exec",
-    ] {
+    for model in ["global-dynamic", "local-dynamic", "initial-exec", "local-exec"] {
         for (kind, flags) in [
             ("exe", &["-no-pie"][..]),
             ("pie", &["-fPIE", "-pie"][..]),
@@ -258,25 +201,13 @@ fn every_tls_model_runs_everywhere() {
     // accesses, and the loader fills in its own module id, which the
     // symbol-less DTPMOD32s ask for (the offsets are link-time constants,
     // biased by 0x8000).
-    let tls: Vec<String> = dynamic_relocations(&t, "global-dynamic-pic")
-        .into_iter()
-        .filter(|r| r.contains("TLS"))
-        .collect();
+    let tls: Vec<String> =
+        dynamic_relocations(&t, "global-dynamic-pic").into_iter().filter(|r| r.contains("TLS")).collect();
     assert!(!tls.is_empty());
     assert!(tls.iter().all(|r| r == "R_68K_TLS_DTPMOD32 "), "{tls:?}");
     // A static executable's TLS segment is GNU ld's.
-    t.gnu(&[
-        "-O2",
-        "-ftls-model=global-dynamic",
-        "-static",
-        "-o",
-        "gnu-static",
-        "tls.c",
-    ]);
-    assert_eq!(
-        segments(&t, "global-dynamic-static").1,
-        segments(&t, "gnu-static").1
-    );
+    t.gnu(&["-O2", "-ftls-model=global-dynamic", "-static", "-o", "gnu-static", "tls.c"]);
+    assert_eq!(segments(&t, "global-dynamic-static").1, segments(&t, "gnu-static").1);
 }
 
 /// Every narrow and GOT/PLT-relative relocation form, which GCC rarely or
@@ -308,10 +239,7 @@ fn relocatable_output_gc_icf_and_emit_relocs() {
     t.tool("ld", &["-r", "main.o", "lib.o", "-o", "gnu.o"]);
     // Big-endian RELA records, and section bytes identical to GNU ld's.
     let relocations = t.readelf(&["-r"], "r.o");
-    assert!(
-        relocations.contains("R_68K_TLS_LE32") && relocations.contains("lib_exit_through"),
-        "{relocations}"
-    );
+    assert!(relocations.contains("R_68K_TLS_LE32") && relocations.contains("lib_exit_through"), "{relocations}");
     // Not /dev/stdout: objcopy renames a temporary file over its output,
     // which as root replaces the /dev/stdout symlink.
     let text = |path: &str| {
@@ -326,19 +254,9 @@ fn relocatable_output_gc_icf_and_emit_relocs() {
     t.expect("linked-static", "ok 7 100 8\n");
 
     t.write("gc.c", include_str!("fixtures/glibc/gc_icf.c"));
-    for (exe, flags) in [
-        ("gc-static", &["-static"][..]),
-        ("gc-pie", &["-fPIE", "-pie"][..]),
-    ] {
-        let mut args = vec![
-            "-O2",
-            "-g",
-            "-ffunction-sections",
-            "-o",
-            exe,
-            "gc.c",
-            "-Wl,--gc-sections,--icf=all,--emit-relocs",
-        ];
+    for (exe, flags) in [("gc-static", &["-static"][..]), ("gc-pie", &["-fPIE", "-pie"][..])] {
+        let mut args =
+            vec!["-O2", "-g", "-ffunction-sections", "-o", exe, "gc.c", "-Wl,--gc-sections,--icf=all,--emit-relocs"];
         args.extend_from_slice(flags);
         t.cc(&args);
         t.expect(exe, "6 43\n");
@@ -346,10 +264,7 @@ fn relocatable_output_gc_icf_and_emit_relocs() {
         assert_eq!(addr("unused"), None, "--gc-sections kept it");
         assert_eq!(addr("twin1"), addr("twin2"), "--icf=all did not fold");
         let relocations = t.readelf(&["-r"], exe);
-        assert!(
-            relocations.contains("'.rela.text'") && relocations.contains("R_68K_PLT32"),
-            "{relocations}"
-        );
+        assert!(relocations.contains("'.rela.text'") && relocations.contains("R_68K_PLT32"), "{relocations}");
     }
 }
 
@@ -367,26 +282,11 @@ fn unsupported_forms_are_refused_by_name() {
     t.tool("as", &["ifunc.s", "-o", "ifunc.o"]);
     let out = t.bald(&["-m", "m68kelf", "ifunc.o", "-o", "ifunc"]);
     let err = String::from_utf8_lossy(&out.stderr);
-    assert!(
-        !out.status.success() && err.contains("not supported on m68k"),
-        "{err}"
-    );
+    assert!(!out.status.success() && err.contains("not supported on m68k"), "{err}");
     // Local-exec in a shared library, and a byte order that is not this
     // target's.
     t.write("tls.c", TLS);
-    let out = t.driver(
-        "gcc",
-        Ld::Bald,
-        &[
-            "-O2",
-            "-ftls-model=local-exec",
-            "-fPIC",
-            "-shared",
-            "-o",
-            "le.so",
-            "tls.c",
-        ],
-    );
+    let out = t.driver("gcc", Ld::Bald, &["-O2", "-ftls-model=local-exec", "-fPIC", "-shared", "-o", "le.so", "tls.c"]);
     let err = String::from_utf8_lossy(&out.stderr);
     assert!(err.contains("R_68K_TLS_LE32"), "{err}");
     let out = t.bald(&["-EL", "-m", "m68kelf", "ifunc.o", "-o", "x"]);

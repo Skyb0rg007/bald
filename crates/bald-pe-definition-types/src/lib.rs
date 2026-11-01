@@ -28,9 +28,7 @@ pub struct DefImport {
 }
 impl DefImport {
     pub fn symbol(&self) -> &BStr {
-        (self.internal.as_ref().map(|s| s.as_bstr()))
-            .or(self.name.as_ref().map(|s| s.as_bstr()))
-            .unwrap_or_default()
+        (self.internal.as_ref().map(|s| s.as_bstr())).or(self.name.as_ref().map(|s| s.as_bstr())).unwrap_or_default()
     }
 }
 impl ModuleDefinition {
@@ -65,9 +63,7 @@ impl ModuleDefinition {
     /// extension.
     pub fn output_name(&self) -> Option<BString> {
         let name = self.name.as_ref()?;
-        let base = name
-            .rsplit(|&b| b == b'/' || cfg!(windows) && b == b'\\')
-            .next()?;
+        let base = name.rsplit(|&b| b == b'/' || cfg!(windows) && b == b'\\').next()?;
         let mut result = name.clone();
         if !base.contains(&b'.') {
             result.extend_from_slice(if self.library { b".dll" } else { b".exe" });
@@ -83,28 +79,17 @@ impl ModuleDefinition {
     /// (def_image_name).
     pub fn image_name(&self, gnu: bool, dll: bool) -> Option<BString> {
         let name = self.name.as_ref()?;
-        let base = name
-            .rsplit(|&b| b == b'/' || (gnu || cfg!(windows)) && b == b'\\')
-            .next()?;
+        let base = name.rsplit(|&b| b == b'/' || (gnu || cfg!(windows)) && b == b'\\').next()?;
         let mut result = BString::from(base);
         if !base.contains(&b'.') {
-            result.extend_from_slice(if if gnu { self.library } else { dll } {
-                b".dll"
-            } else {
-                b".exe"
-            });
+            result.extend_from_slice(if if gnu { self.library } else { dll } { b".dll" } else { b".exe" });
         }
         Some(result)
     }
 }
 
 /// Apply DEF sizes, preserving GNU explicit zero commits.
-pub fn override_sizes(
-    sizes: Option<(u64, Option<u64>)>,
-    reserve: &mut u64,
-    commit: &mut u64,
-    zero_commit: bool,
-) {
+pub fn override_sizes(sizes: Option<(u64, Option<u64>)>, reserve: &mut u64, commit: &mut u64, zero_commit: bool) {
     let Some((new_reserve, new_commit)) = sizes else {
         return;
     };

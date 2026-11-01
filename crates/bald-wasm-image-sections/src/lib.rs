@@ -96,10 +96,7 @@ pub fn emit(input: Input<'_, '_>) -> Result<usize> {
     let is_stub = |v| patcher.is_stub(v);
     let mut export_rows = Vec::new();
     if let Some(name) = &opts.export_memory {
-        ensure!(
-            !exports.contains_key(name) && !runtime_exports.contains(name),
-            "conflicting export name: {name}"
-        );
+        ensure!(!exports.contains_key(name) && !runtime_exports.contains(name), "conflicting export name: {name}");
         export_rows.push((name.clone(), 2, 0));
     }
     // --export-all exports the table wasm-ld defines (not one imported).
@@ -127,25 +124,11 @@ pub fn emit(input: Input<'_, '_>) -> Result<usize> {
             // the main thread's TLS block, or 0 without TLS, as in wasm-ld.
             "__init_stack_pointer" => (false, stack_top),
             // PIC output sets it at startup.
-            "__init_tls_base" => (
-                true,
-                if tls_size == 0 || opts.pic() {
-                    0
-                } else {
-                    tls_base
-                },
-            ),
+            "__init_tls_base" => (true, if tls_size == 0 || opts.pic() { 0 } else { tls_base }),
             "__memory_base" => (mutable, 0),
             "__table_base" => (mutable, opts.table_base),
             // Set at startup with shared memory and for PIC TLS.
-            "__tls_base" => (
-                mutable,
-                if opts.shared_memory || startup_tls_base {
-                    0
-                } else {
-                    tls_base
-                },
-            ),
+            "__tls_base" => (mutable, if opts.shared_memory || startup_tls_base { 0 } else { tls_base }),
             "__tls_size" => (false, tls_size),
             // As in wasm-ld, a TLS segment sets it even when it is empty.
             "__tls_align" => (false, tls_alignment.map_or(0, |log2| 1u64 << log2)),
@@ -160,11 +143,7 @@ pub fn emit(input: Input<'_, '_>) -> Result<usize> {
         let patched = patcher.patch(oi, chunk, None, None, code_offsets)?;
         let mut init = Vec::new();
         let mut last = 0;
-        let relocated: HashSet<_> = objects[oi]
-            .relocs(chunk)
-            .iter()
-            .map(|rel| rel.offset)
-            .collect();
+        let relocated: HashSet<_> = objects[oi].relocs(chunk).iter().map(|rel| rel.offset).collect();
         for reference in &objects[oi].global_refs[gi] {
             if relocated.contains(&reference.start) {
                 continue;
@@ -173,19 +152,13 @@ pub fn emit(input: Input<'_, '_>) -> Result<usize> {
             if reference.kind == 6 {
                 bald_binary_write::write_sleb128(
                     &mut init,
-                    i64::from(
-                        *type_maps[oi]
-                            .get(reference.index as usize)
-                            .context("invalid initializer type index")?,
-                    ),
+                    i64::from(*type_maps[oi].get(reference.index as usize).context("invalid initializer type index")?),
                 );
             } else {
                 let si = objects[oi].initializer_symbol(reference)?;
                 let target = resolve((oi, si));
                 let value = if objects[target.0].symbols[target.1].kind == 0 {
-                    patcher
-                        .function_value(target)
-                        .context("missing initializer function")?
+                    patcher.function_value(target).context("missing initializer function")?
                 } else {
                     values[&target]
                 };
@@ -194,15 +167,9 @@ pub fn emit(input: Input<'_, '_>) -> Result<usize> {
             last = reference.end;
         }
         init.extend_from_slice(&patched[last..]);
-        globals.push((
-            bald_wasm_value_types::remap_value(objects[oi].global_types[gi], &type_maps[oi])?,
-            init,
-        ));
+        globals.push((bald_wasm_value_types::remap_value(objects[oi].global_types[gi], &type_maps[oi])?, init));
     }
-    let mut got_rows: Vec<_> = got
-        .iter()
-        .filter(|(r, _)| !dynamic_got.contains_key(r))
-        .collect();
+    let mut got_rows: Vec<_> = got.iter().filter(|(r, _)| !dynamic_got.contains_key(r)).collect();
     got_rows.sort_unstable_by_key(|(_, index)| **index);
     for (&r, _) in got_rows {
         let mut value = values[&r];
@@ -210,19 +177,14 @@ pub fn emit(input: Input<'_, '_>) -> Result<usize> {
             value = if is_stub(value) {
                 0
             } else {
-                *table_ids
-                    .for_symbol(Some(r), value)
-                    .expect("missing function table index")
+                *table_ids.for_symbol(Some(r), value).expect("missing function table index")
             };
         }
         let mut init = Vec::new();
         pointer(&mut init, value, memory64);
         globals.push((
             u32::from(pointer_type)
-                | (u32::from(
-                    opts.pic()
-                        || (opts.shared_memory && objects[r.0].symbols[r.1].flags & 0x100 != 0),
-                ) << 8),
+                | (u32::from(opts.pic() || (opts.shared_memory && objects[r.0].symbols[r.1].flags & 0x100 != 0)) << 8),
             init,
         ));
     }
@@ -239,40 +201,23 @@ pub fn emit(input: Input<'_, '_>) -> Result<usize> {
         + usize::from(emit_data_relocs)
         + usize::from(opts.export_all && (emit_global_relocs || emit_memory_init));
     let order = export_order::ExportOrder::new(opts, objects, active, ordered_exports > 1);
-    let symbol_rank = |r: Ref| {
-        order.rank(bald_wasm_wrap::wrap::output_name(
-            opts,
-            objects[r.0].symbols[r.1].name,
-        ))
-    };
+    let symbol_rank = |r: Ref| order.rank(bald_wasm_wrap::wrap::output_name(opts, objects[r.0].symbols[r.1].name));
     let mut exports: Vec<_> = exports.into_iter().collect();
     exports.sort_by_key(|&(_, r)| symbol_rank(r));
-    let export_ranks: hashbrown::HashMap<String, _> = (exports.iter())
-        .map(|(name, r)| (name.clone(), symbol_rank(*r)))
-        .collect();
+    let export_ranks: hashbrown::HashMap<String, _> =
+        (exports.iter()).map(|(name, r)| (name.clone(), symbol_rank(*r))).collect();
     for (name, r) in exports {
         let s = &objects[r.0].symbols[r.1];
         let value = *values.get(&r).context("missing export value")?;
         match s.kind {
-            0 => export_rows.push((
-                name,
-                0,
-                wrapper_ids.get(&r).copied().unwrap_or(value.try_into()?),
-            )),
+            0 => export_rows.push((name, 0, wrapper_ids.get(&r).copied().unwrap_or(value.try_into()?))),
             1 => {
                 let id = global_imports.len() as u32 + globals.len() as u32;
                 let mut init = Vec::new();
                 // As in wasm-ld, TLS exports are offsets from __tls_base,
                 // with or without a per-thread TLS block.
-                let value = if s.flags & 0x100 != 0 {
-                    value.wrapping_sub(tls_base)
-                } else {
-                    value
-                };
-                ensure!(
-                    memory64 || u32::try_from(value).is_ok(),
-                    "export {name} address does not fit wasm32"
-                );
+                let value = if s.flags & 0x100 != 0 { value.wrapping_sub(tls_base) } else { value };
+                ensure!(memory64 || u32::try_from(value).is_ok(), "export {name} address does not fit wasm32");
                 pointer(&mut init, value, memory64);
                 globals.push((u32::from(pointer_type), init));
                 export_rows.push((name, 3, id));
@@ -283,36 +228,21 @@ pub fn emit(input: Input<'_, '_>) -> Result<usize> {
             _ => bail!("unsupported export {name}"),
         }
     }
-    let synthetic_export =
-        |rows: &mut Vec<(String, u8, u32)>, name: &str, kind, index| -> Result<()> {
-            ensure!(
-                !export_ranks.contains_key(name) && opts.export_memory.as_deref() != Some(name),
-                "conflicting export name: {name}"
-            );
-            let index = if kind == 0 {
-                synthetic_wrapper_ids.get(name).copied().unwrap_or(index)
-            } else {
-                index
-            };
-            rows.push((name.into(), kind, index));
-            Ok(())
-        };
+    let synthetic_export = |rows: &mut Vec<(String, u8, u32)>, name: &str, kind, index| -> Result<()> {
+        ensure!(
+            !export_ranks.contains_key(name) && opts.export_memory.as_deref() != Some(name),
+            "conflicting export name: {name}"
+        );
+        let index = if kind == 0 { synthetic_wrapper_ids.get(name).copied().unwrap_or(index) } else { index };
+        rows.push((name.into(), kind, index));
+        Ok(())
+    };
     if emit_data_relocs {
-        synthetic_export(
-            &mut export_rows,
-            "__wasm_apply_data_relocs",
-            0,
-            data_relocs_id,
-        )?;
+        synthetic_export(&mut export_rows, "__wasm_apply_data_relocs", 0, data_relocs_id)?;
     }
     // wasm-ld's synthetic functions are exported by --export-all.
     if emit_global_relocs && opts.export_all {
-        synthetic_export(
-            &mut export_rows,
-            "__wasm_apply_global_relocs",
-            0,
-            global_relocs_id,
-        )?;
+        synthetic_export(&mut export_rows, "__wasm_apply_global_relocs", 0, global_relocs_id)?;
     }
     let start_id = global_relocs_id + 1;
     if emit_memory_init && emit_global_relocs && opts.export_all {
@@ -332,27 +262,18 @@ pub fn emit(input: Input<'_, '_>) -> Result<usize> {
     // the entry (a shared library's default), or by name. Code calling
     // __wasm_call_ctors (a reactor's _initialize) does not export it.
     if want_ctors && asked {
-        ensure!(
-            opts.export_memory.as_deref() != Some(ctors),
-            "conflicting export name: {ctors}"
-        );
+        ensure!(opts.export_memory.as_deref() != Some(ctors), "conflicting export name: {ctors}");
         if !export_rows.iter().any(|(n, _, _)| n == ctors) {
             export_rows.push(("__wasm_call_ctors".into(), 0, ctors_id));
         }
     }
     for name in runtime_exports {
         let (kind, index) = if name == "__wasm_init_tls" {
-            (
-                0,
-                tls_id.context("__wasm_init_tls is exported but not defined")?,
-            )
+            (0, tls_id.context("__wasm_init_tls is exported but not defined")?)
         } else if name == "__indirect_function_table" {
             // As in wasm-ld, only a module with a table can export it.
             let Some(table) = tables.indirect else {
-                ensure!(
-                    !opts.exports.contains(&name),
-                    "symbol exported via --export not found: {name}"
-                );
+                ensure!(!opts.exports.contains(&name), "symbol exported via --export not found: {name}");
                 continue;
             };
             if export_table {
@@ -372,14 +293,7 @@ pub fn emit(input: Input<'_, '_>) -> Result<usize> {
             }
             (3, global_imports.len() as u32 + id)
         };
-        let index = if kind == 0 {
-            synthetic_wrapper_ids
-                .get(name.as_str())
-                .copied()
-                .unwrap_or(index)
-        } else {
-            index
-        };
+        let index = if kind == 0 { synthetic_wrapper_ids.get(name.as_str()).copied().unwrap_or(index) } else { index };
         export_rows.push((name, kind, index));
     }
     // As in wasm-ld, a mutable global crosses the module boundary only
@@ -417,14 +331,7 @@ pub fn emit(input: Input<'_, '_>) -> Result<usize> {
         section(output, 6, p);
     }
     let export_rank = |(name, kind, _): &(String, u8, u32)| {
-        if *kind == 2 {
-            (0, 0, 0)
-        } else {
-            export_ranks
-                .get(name)
-                .copied()
-                .unwrap_or_else(|| order.rank(name))
-        }
+        if *kind == 2 { (0, 0, 0) } else { export_ranks.get(name).copied().unwrap_or_else(|| order.rank(name)) }
     };
     if wrapper_ids.is_empty() {
         export_rows.sort_by_key(export_rank);
@@ -456,18 +363,10 @@ pub fn emit(input: Input<'_, '_>) -> Result<usize> {
         uint(p, start);
         section(output, 8, p);
     }
-    let declare_functions = objects
-        .iter()
-        .enumerate()
-        .any(|(i, o)| active[i] && o.declares_functions());
+    let declare_functions = objects.iter().enumerate().any(|(i, o)| active[i] && o.declares_functions());
     if !table_functions.is_empty() || declare_functions || !passive_elements.is_empty() {
         p.clear();
-        uint(
-            p,
-            passive_elements.len() as u32
-                + u32::from(!table_functions.is_empty())
-                + u32::from(declare_functions),
-        );
+        uint(p, passive_elements.len() as u32 + u32::from(!table_functions.is_empty()) + u32::from(declare_functions));
         for &(oi, _, element) in passive_elements {
             element.write(p, &type_maps[oi], |si| {
                 Ok(u32::try_from(
@@ -485,15 +384,11 @@ pub fn emit(input: Input<'_, '_>) -> Result<usize> {
             }
             if opts.pic() {
                 p.push(0x23);
-                let table_base32 = global_imports
-                    .iter()
-                    .position(|i| i.name == "__table_base32");
+                let table_base32 = global_imports.iter().position(|i| i.name == "__table_base32");
                 uint(
                     p,
                     if memory64 && !table64 {
-                        table_base32
-                            .context("wasm64 table32 PIC element segment requires __table_base32")?
-                            as u32
+                        table_base32.context("wasm64 table32 PIC element segment requires __table_base32")? as u32
                     } else {
                         1
                     },

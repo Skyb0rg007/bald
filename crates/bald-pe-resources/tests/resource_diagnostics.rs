@@ -30,23 +30,11 @@ fn stream(entries: &[(&[u16], u16, &[u8])]) -> Vec<u8> {
     bytes
 }
 fn emit(files: &[PathBuf], machine: u16) -> (Vec<u8>, Vec<String>) {
-    let opts = PeArgs {
-        force_multiple_res: true,
-        timestamp: 0x12345678,
-        ..Default::default()
-    };
+    let opts = PeArgs { force_multiple_res: true, timestamp: 0x12345678, ..Default::default() };
     let mut warnings = Vec::new();
-    let object = build(
-        files,
-        &mut [],
-        &opts,
-        machine,
-        (false, false),
-        CacheRecorder::default(),
-        &mut warnings,
-    )
-    .unwrap()
-    .unwrap();
+    let object = build(files, &mut [], &opts, machine, (false, false), CacheRecorder::default(), &mut warnings)
+        .unwrap()
+        .unwrap();
     (object, warnings)
 }
 fn leaves(bytes: &[u8]) -> Vec<(Vec<u16>, u16, Vec<u8>)> {
@@ -59,9 +47,7 @@ fn leaves(bytes: &[u8]) -> Vec<(Vec<u16>, u16, Vec<u8>)> {
     (0..usize::from(half(names + 12)) + usize::from(half(names + 14)))
         .flat_map(|i| {
             let at = word(names + 16 + i * 8) & 0x7fff_ffff;
-            let name: Vec<_> = (0..usize::from(half(at)))
-                .map(|i| half(at + 2 + i * 2))
-                .collect();
+            let name: Vec<_> = (0..usize::from(half(at))).map(|i| half(at + 2 + i * 2)).collect();
             let languages = word(names + 20 + i * 8) & 0x7fff_ffff;
             (0..usize::from(half(languages + 14))).map(move |j| {
                 let lang = word(languages + 16 + j * 8) as u16;
@@ -69,11 +55,7 @@ fn leaves(bytes: &[u8]) -> Vec<(Vec<u16>, u16, Vec<u8>)> {
                 let start = word(entry);
                 assert_eq!(start % 8, 0);
                 assert_eq!(word(entry + 8), 0);
-                (
-                    name.clone(),
-                    lang,
-                    tree[start..start + word(entry + 4)].to_vec(),
-                )
+                (name.clone(), lang, tree[start..start + word(entry + 4)].to_vec())
             })
         })
         .collect()
@@ -83,60 +65,46 @@ fn ordinary_sources_keep_first_payload_and_diagnostic_order() {
     let dir = tempfile::tempdir().unwrap();
     let alpha: Vec<_> = "alpha".encode_utf16().collect();
     let beta: Vec<_> = "beta".encode_utf16().collect();
-    let files: Vec<_> = ["first.res", "second.res", "third.res"]
-        .map(|f| dir.path().join(f))
-        .into();
+    let files: Vec<_> = ["first.res", "second.res", "third.res"].map(|f| dir.path().join(f)).into();
     for (path, records) in files.iter().zip([
         vec![(alpha.as_slice(), 0x409, b"first-a".as_slice())],
         vec![(beta.as_slice(), 0x409, b"first-b".as_slice())],
-        vec![
-            (alpha.as_slice(), 0x409, b"discard-a".as_slice()),
-            (beta.as_slice(), 0x409, b"discard-b".as_slice()),
-        ],
+        vec![(alpha.as_slice(), 0x409, b"discard-a".as_slice()), (beta.as_slice(), 0x409, b"discard-b".as_slice())],
     ]) {
         std::fs::write(path, stream(&records)).unwrap();
     }
     let (bytes, warnings) = emit(&files, 0x8664);
+    assert_eq!(leaves(&bytes), vec![(alpha, 0x409, b"first-a".to_vec()), (beta, 0x409, b"first-b".to_vec())]);
     assert_eq!(
-        leaves(&bytes),
-        vec![
-            (alpha, 0x409, b"first-a".to_vec()),
-            (beta, 0x409, b"first-b".to_vec())
-        ]
+        warnings,
+        ["alpha", "beta"]
+            .into_iter()
+            .enumerate()
+            .map(|(i, name)| format!(
+                "duplicate resource: type RCDATA (ID 10)/name \"{name}\"/language 1033, in {} and in {}",
+                files[i].display(),
+                files[2].display()
+            ))
+            .collect::<Vec<_>>()
     );
-    assert_eq!(warnings, ["alpha", "beta"].into_iter().enumerate().map(|(i, name)| format!(
-        "duplicate resource: type RCDATA (ID 10)/name \"{name}\"/language 1033, in {} and in {}", files[i].display(), files[2].display())).collect::<Vec<_>>());
 }
 #[test]
 fn unicode_case_languages_and_machine_fields_remain_intact() {
     let dir = tempfile::tempdir().unwrap();
     let files = [dir.path().join("unicode.res")];
-    let names: Vec<Vec<_>> = ["Alpha", "alpha", "λ_日本語_🦀"]
-        .map(|n| n.encode_utf16().collect())
-        .into();
+    let names: Vec<Vec<_>> = ["Alpha", "alpha", "λ_日本語_🦀"].map(|n| n.encode_utf16().collect()).into();
     let records: Vec<_> = names
         .iter()
-        .flat_map(|n| {
-            [
-                (n.as_slice(), 0x409, b"payload".as_slice()),
-                (n.as_slice(), 0x411, b"".as_slice()),
-            ]
-        })
+        .flat_map(|n| [(n.as_slice(), 0x409, b"payload".as_slice()), (n.as_slice(), 0x411, b"".as_slice())])
         .collect();
     std::fs::write(&files[0], stream(&records)).unwrap();
-    let mut expected: Vec<_> = records
-        .iter()
-        .map(|&(n, l, d)| (n.to_vec(), l, d.to_vec()))
-        .collect();
+    let mut expected: Vec<_> = records.iter().map(|&(n, l, d)| (n.to_vec(), l, d.to_vec())).collect();
     expected.sort();
     for machine in [0x8664, 0xaa64, 0x14c] {
         let (bytes, warnings) = emit(&files, machine);
         assert!(warnings.is_empty());
         assert_eq!(u16::from_le_bytes(bytes[..2].try_into().unwrap()), machine);
-        assert_eq!(
-            u32::from_le_bytes(bytes[4..8].try_into().unwrap()),
-            0x12345678
-        );
+        assert_eq!(u32::from_le_bytes(bytes[4..8].try_into().unwrap()), 0x12345678);
         assert_eq!(leaves(&bytes), expected);
     }
 }
@@ -173,13 +141,7 @@ fn numeric_type_boundaries_and_numeric_names_keep_their_labels() {
         std::fs::write(file, &bytes).unwrap();
     }
     let (object, warnings) = emit(&files, 0x8664);
-    assert_eq!(
-        CoffObject::parse("r.obj", &object)
-            .unwrap()
-            .relocs(0)
-            .count(),
-        types.len()
-    );
+    assert_eq!(CoffObject::parse("r.obj", &object).unwrap().relocs(0).count(), types.len());
     assert_eq!(
         warnings,
         types
@@ -202,21 +164,10 @@ fn precompiled_resources_round_trip_and_leave_the_original_image() {
     let (bytes, warnings) = emit(&files, 0x8664);
     assert!(warnings.is_empty());
     let mut objects = [CoffObject::parse("r.obj", &bytes).unwrap()];
-    let opts = PeArgs {
-        manifest_embed: true,
-        ..Default::default()
-    };
-    let merged = build(
-        &[],
-        &mut objects,
-        &opts,
-        0x8664,
-        (false, false),
-        CacheRecorder::default(),
-        &mut Vec::new(),
-    )
-    .unwrap()
-    .unwrap();
+    let opts = PeArgs { manifest_embed: true, ..Default::default() };
+    let merged = build(&[], &mut objects, &opts, 0x8664, (false, false), CacheRecorder::default(), &mut Vec::new())
+        .unwrap()
+        .unwrap();
     assert!(objects[0].is_droppable_section(0));
     assert_eq!(leaves(&merged), vec![(name, 0x409, b"<xml/>".to_vec())]);
 }
@@ -240,11 +191,7 @@ fn res_version_and_characteristics_do_not_require_an_external_converter() {
     let actual = build(
         &[file],
         &mut objects,
-        &PeArgs {
-            force_multiple_res: true,
-            timestamp: 0x12345678,
-            ..Default::default()
-        },
+        &PeArgs { force_multiple_res: true, timestamp: 0x12345678, ..Default::default() },
         0x8664,
         (true, false),
         CacheRecorder::default(),

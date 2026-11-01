@@ -11,11 +11,7 @@ fn fresh_sparse_output_preserves_predecessor_until_commit_or_rollback() {
         let directory = tempfile::tempdir().unwrap();
         let path = directory.path().join("image");
         std::fs::write(&path, b"previous image").unwrap();
-        std::fs::set_permissions(
-            &path,
-            std::fs::Permissions::from_mode(bald_output_stage::output_mode(true)),
-        )
-        .unwrap();
+        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(bald_output_stage::output_mode(true))).unwrap();
         let previous = std::fs::metadata(&path).unwrap().ino();
         let reader = std::fs::File::open(&path).unwrap();
         // SAFETY: the fresh-output policy must leave the previous inode intact.

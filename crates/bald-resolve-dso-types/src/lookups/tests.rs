@@ -17,10 +17,9 @@ fn image() -> Vec<u8> {
     data[58..60].copy_from_slice(&64u16.to_le_bytes());
     data[60..62].copy_from_slice(&3u16.to_le_bytes());
     data[256..256 + strings.len()].copy_from_slice(strings);
-    for (section, kind, offset, len, link, first, entry) in [
-        (1, 3u32, 256, strings.len(), 0u32, 0u32, 0u64),
-        (2, 11, symbols, 72, 1, 1, 24),
-    ] {
+    for (section, kind, offset, len, link, first, entry) in
+        [(1, 3u32, 256, strings.len(), 0u32, 0u32, 0u64), (2, 11, symbols, 72, 1, 1, 24)]
+    {
         let at = 64 + section * 64;
         data[at + 4..at + 8].copy_from_slice(&kind.to_le_bytes());
         data[at + 24..at + 32].copy_from_slice(&(offset as u64).to_le_bytes());
@@ -40,14 +39,7 @@ fn image() -> Vec<u8> {
 }
 
 fn reference(name: &'static [u8], kind: DsoRefKind) -> DsoRef<'static> {
-    DsoRef {
-        variant_cc: false,
-        name,
-        kind,
-        sym_type: 0,
-        versioned: name.contains(&b'@'),
-        symbol_index: 0,
-    }
+    DsoRef { variant_cc: false, name, kind, sym_type: 0, versioned: name.contains(&b'@'), symbol_index: 0 }
 }
 
 #[test]
@@ -77,10 +69,7 @@ fn one_and_two_workers_keep_definition_reference_and_needed_slots() {
         _ => None,
     };
     for workers in [1, 2] {
-        let pool = rayon::ThreadPoolBuilder::new()
-            .num_threads(workers)
-            .build()
-            .unwrap();
+        let pool = rayon::ThreadPoolBuilder::new().num_threads(workers).build().unwrap();
         pool.install(|| {
             for (direct, needed) in [(direct, needed), (&[][..], &[][..])] {
                 let expected_names = export_candidate_names(direct, needed);
@@ -100,16 +89,12 @@ fn one_and_two_workers_keep_definition_reference_and_needed_slots() {
                     assert_eq!(found, expected);
                     assert_eq!(regular, expected.iter().copied().flatten().any(native));
                     let mut seen = calls.into_inner().unwrap();
-                    let mut names: Vec<_> =
-                        expected_names.iter().map(|name| name.to_vec()).collect();
+                    let mut names: Vec<_> = expected_names.iter().map(|name| name.to_vec()).collect();
                     if workers != 1 {
                         seen.sort();
                         names.sort();
                     }
-                    assert_eq!(
-                        seen, names,
-                        "each name looked up once, including misses and duplicates"
-                    );
+                    assert_eq!(seen, names, "each name looked up once, including misses and duplicates");
                 }
             }
         });

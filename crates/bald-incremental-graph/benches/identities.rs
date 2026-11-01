@@ -3,11 +3,7 @@ use bald_incremental_graph::{Id, identity, section_identities, solve};
 use std::{hint::black_box, time::Instant};
 
 fn sections(objects: &[(Vec<u8>, usize)]) -> (Vec<Id>, Vec<usize>) {
-    section_identities(
-        objects
-            .iter()
-            .map(|(origin, count)| (origin.as_slice(), *count)),
-    )
+    section_identities(objects.iter().map(|(origin, count)| (origin.as_slice(), *count)))
 }
 
 fn main() {
@@ -43,9 +39,7 @@ fn main() {
             "flat" => (
                 objects
                     .iter()
-                    .flat_map(|(origin, n)| {
-                        (0..*n).map(|i| identity(black_box(origin), black_box(i)))
-                    })
+                    .flat_map(|(origin, n)| (0..*n).map(|i| identity(black_box(origin), black_box(i))))
                     .collect(),
                 Vec::new(),
             ),
@@ -54,18 +48,8 @@ fn main() {
             _ => panic!("unknown mode"),
         };
         let (live, reused) = if mode.starts_with("solve") {
-            let input = if mode == "solve-only" {
-                &precomputed
-            } else {
-                &ids
-            };
-            let result = solve(
-                None,
-                "identity-benchmark",
-                black_box(input),
-                black_box(&edges),
-                black_box(&roots),
-            );
+            let input = if mode == "solve-only" { &precomputed } else { &ids };
+            let result = solve(None, "identity-benchmark", black_box(input), black_box(&edges), black_box(&roots));
             assert_eq!(result.reused, 0);
             (result.live, result.reused)
         } else {
@@ -75,25 +59,17 @@ fn main() {
     };
     let output = run();
     if mode.starts_with("solve") {
-        assert_eq!(
-            output.2,
-            (0..count).map(|i| i % 64 < 32).collect::<Vec<_>>()
-        );
+        assert_eq!(output.2, (0..count).map(|i| i % 64 < 32).collect::<Vec<_>>());
     }
     let bytes = serde_json::to_vec(&output).unwrap();
     if let Some(path) = args.get(5) {
         std::fs::write(path, &bytes).unwrap();
     }
-    let fingerprint = bytes.iter().fold(0u64, |h, &b| {
-        h.wrapping_mul(0x100000001b3).wrapping_add(u64::from(b))
-    });
+    let fingerprint = bytes.iter().fold(0u64, |h, &b| h.wrapping_mul(0x100000001b3).wrapping_add(u64::from(b)));
     drop(output);
     let start = Instant::now();
     for _ in 0..iterations {
         black_box(run());
     }
-    println!(
-        "{{\"ns\":{},\"nodes\":{count},\"fingerprint\":{fingerprint}}}",
-        start.elapsed().as_nanos()
-    );
+    println!("{{\"ns\":{},\"nodes\":{count},\"fingerprint\":{fingerprint}}}", start.elapsed().as_nanos());
 }

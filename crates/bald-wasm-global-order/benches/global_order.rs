@@ -10,10 +10,7 @@ fn main() {
     let (count, shape) = case.split_once('-').unwrap();
     let count: usize = count.parse().unwrap();
     let iterations: usize = args.get(2).map(|s| s.parse().unwrap()).unwrap_or(50);
-    let mut object = Object {
-        name: "globals.o".into(),
-        ..Object::default()
-    };
+    let mut object = Object { name: "globals.o".into(), ..Object::default() };
     for i in 0..count {
         object.defined_globals.push(Chunk::new(&[], 0));
         object.symbols.push(Symbol {
@@ -47,9 +44,7 @@ fn main() {
     let mut output = original.clone();
     order(&objects, &mut output, |r| r).unwrap();
     assert_eq!(output, (0..count).map(|i| (0, i)).collect::<Vec<_>>());
-    let fingerprint = output
-        .iter()
-        .fold(0u64, |h, &(_, i)| h.wrapping_mul(31).wrapping_add(i as u64));
+    let fingerprint = output.iter().fold(0u64, |h, &(_, i)| h.wrapping_mul(31).wrapping_add(i as u64));
     let start = Instant::now();
     for _ in 0..iterations {
         let mut globals = original.clone();

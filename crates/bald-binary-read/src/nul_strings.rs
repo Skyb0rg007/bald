@@ -21,11 +21,7 @@ impl<'a> NulStrings<'a> {
     /// Locate the first NUL at or after start. Panics if start is out of bounds.
     #[inline]
     pub fn first_nul_from(self, start: usize) -> usize {
-        start
-            + self.0[start..]
-                .iter()
-                .position(|&b| b == 0)
-                .expect("validated NUL string suffix")
+        start + self.0[start..].iter().position(|&b| b == 0).expect("validated NUL string suffix")
     }
     #[inline]
     #[cfg(test)]
@@ -36,10 +32,7 @@ impl<'a> NulStrings<'a> {
     /// Iterate using the caller's NUL scanner, keeping runtime dispatch out of
     /// this no_std crate. The scanner receives only validated nonempty suffixes.
     #[inline]
-    pub fn strings_with(
-        self,
-        mut find_nul: impl FnMut(&[u8]) -> Option<usize>,
-    ) -> impl Iterator<Item = &'a [u8]> {
+    pub fn strings_with(self, mut find_nul: impl FnMut(&[u8]) -> Option<usize>) -> impl Iterator<Item = &'a [u8]> {
         let mut remaining = self.0;
         core::iter::from_fn(move || {
             if remaining.is_empty() {

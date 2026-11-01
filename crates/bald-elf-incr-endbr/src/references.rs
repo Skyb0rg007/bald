@@ -6,9 +6,8 @@ pub fn direct(arch: Arch, rtype: u32, executable: bool, source: &[u8], offset: u
         && match arch {
             Arch::X86_64 => {
                 rtype == R_X86_64_PLT32
-                    && usize::try_from(offset).is_ok_and(|offset| {
-                        bald_output_apply_util::x86_branch_field(source, offset)
-                    })
+                    && usize::try_from(offset)
+                        .is_ok_and(|offset| bald_output_apply_util::x86_branch_field(source, offset))
             }
             _ => matches!(rtype, R_AARCH64_CALL26 | R_AARCH64_JUMP26),
         }

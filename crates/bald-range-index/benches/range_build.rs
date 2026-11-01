@@ -9,26 +9,17 @@ fn main() {
     let iterations: usize = args.get(2).map(|s| s.parse().unwrap()).unwrap_or(100);
     let mut ranges: Vec<_> = (0..count)
         .map(|i| {
-            let range = if shape == "nested" {
-                i..count * 4 - i
-            } else {
-                i * 8..i * 8 + 4
-            };
+            let range = if shape == "nested" { i..count * 4 - i } else { i * 8..i * 8 + 4 };
             (range, i)
         })
         .collect();
     if shape == "native" {
-        let text = std::fs::read_to_string(format!(
-            "target/component-range-build-2026-10-24/native-{count}.txt"
-        ))
-        .unwrap();
+        let text =
+            std::fs::read_to_string(format!("target/component-range-build-2026-10-24/native-{count}.txt")).unwrap();
         ranges = text
             .lines()
             .map(|line| {
-                let values: Vec<usize> = line
-                    .split_whitespace()
-                    .map(|v| v.parse().unwrap())
-                    .collect();
+                let values: Vec<usize> = line.split_whitespace().map(|v| v.parse().unwrap()).collect();
                 (values[0]..values[1], values[2])
             })
             .collect();
@@ -46,24 +37,15 @@ fn main() {
     let index = Index::new(ranges.iter().cloned());
     let mut fingerprint = 0u64;
     for i in 0..32 {
-        let start = if shape == "native" {
-            ranges[i * 811 % count].0.start
-        } else {
-            i * count / 4
-        };
+        let start = if shape == "native" { ranges[i * 811 % count].0.start } else { i * count / 4 };
         let query = start..start + 3;
-        let mut expected: Vec<_> = ranges
-            .iter()
-            .filter(|(r, _)| r.start < query.end && query.start < r.end)
-            .map(|(_, id)| *id)
-            .collect();
+        let mut expected: Vec<_> =
+            ranges.iter().filter(|(r, _)| r.start < query.end && query.start < r.end).map(|(_, id)| *id).collect();
         expected.sort_unstable();
         expected.dedup();
         let hits = index.overlapping(query);
         assert_eq!(hits, expected);
-        fingerprint = hits.iter().fold(fingerprint, |h, &id| {
-            h.wrapping_mul(31).wrapping_add(id as u64)
-        });
+        fingerprint = hits.iter().fold(fingerprint, |h, &id| h.wrapping_mul(31).wrapping_add(id as u64));
     }
     let start = Instant::now();
     for _ in 0..iterations {

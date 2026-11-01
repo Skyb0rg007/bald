@@ -7,9 +7,7 @@ use bald_pe_write_plan::Def;
 use rayon::prelude::*;
 use rustc_hash::FxHashSet;
 fn u32_at(bytes: &[u8], at: usize) -> Option<u32> {
-    Some(u32::from_le_bytes(
-        bytes.get(at..at.checked_add(4)?)?.try_into().ok()?,
-    ))
+    Some(u32::from_le_bytes(bytes.get(at..at.checked_add(4)?)?.try_into().ok()?))
 }
 /// Symbol-table options needed when replacing individual contributions.
 /// No policy payload is needed when the output has no symbol table.
@@ -94,17 +92,9 @@ pub struct Policy<'a> {
 }
 fn keys(rest: &mut &[u8]) -> Result<FxHashSet<u128>, String> {
     let count = u32_at(rest, 0).ok_or("short COFF identity count")? as usize;
-    let end = count
-        .checked_mul(16)
-        .and_then(|n| n.checked_add(4))
-        .ok_or("COFF identities overflow")?;
+    let end = count.checked_mul(16).and_then(|n| n.checked_add(4)).ok_or("COFF identities overflow")?;
     let bytes = rest.get(4..end).ok_or("short COFF identities")?;
-    let keys = bytes
-        .as_chunks::<16>()
-        .0
-        .iter()
-        .map(|key| u128::from_le_bytes(*key))
-        .collect();
+    let keys = bytes.as_chunks::<16>().0.iter().map(|key| u128::from_le_bytes(*key)).collect();
     *rest = &rest[end..];
     Ok(keys)
 }
@@ -134,12 +124,7 @@ pub fn decode(bytes: &[u8]) -> Result<Policy<'_>, String> {
     if !rest.is_empty() {
         return Err("trailing COFF symbol policy bytes".into());
     }
-    Ok(Policy {
-        flags,
-        retain,
-        linker,
-        absolute,
-    })
+    Ok(Policy { flags, retain, linker, absolute })
 }
 
 /// The source symbols which can appear in a COFF debugger overlay. Code and
@@ -151,11 +136,8 @@ pub fn symbol_shape(object: &CoffObject<'_>) -> [u8; 16] {
     while at < object.symbols.len() {
         let symbol = &object.symbols[at];
         at += 1 + usize::from(symbol.aux_count);
-        if !matches!(
-            symbol.storage_class,
-            IMAGE_SYM_CLASS_EXTERNAL | bald_coff_types::IMAGE_SYM_CLASS_WEAK_EXTERNAL
-        ) && !(symbol.section_number > 0
-            && symbol.storage_class == bald_coff_types::IMAGE_SYM_CLASS_STATIC)
+        if !matches!(symbol.storage_class, IMAGE_SYM_CLASS_EXTERNAL | bald_coff_types::IMAGE_SYM_CLASS_WEAK_EXTERNAL)
+            && !(symbol.section_number > 0 && symbol.storage_class == bald_coff_types::IMAGE_SYM_CLASS_STATIC)
         {
             continue;
         }
@@ -181,11 +163,7 @@ pub fn write_shapes(out: &mut Vec<u8>, policy: &[u8], shapes: &[[u8; 16]]) {
         }
     }
 }
-pub fn read_shapes(
-    cursor: &mut Cursor<'_>,
-    policy: &[u8],
-    expected: usize,
-) -> Option<Vec<[u8; 16]>> {
+pub fn read_shapes(cursor: &mut Cursor<'_>, policy: &[u8], expected: usize) -> Option<Vec<[u8; 16]>> {
     if policy.first().is_some_and(|flags| flags & 1 != 0) {
         let count = cursor.count(16)?;
         if count != expected {

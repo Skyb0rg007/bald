@@ -81,9 +81,7 @@ impl OutputImage {
         let directory = code_limit + u32_be(&blob, 16)?;
         let mut header = [0u8; 40];
         file.read_exact_at(&mut header, directory as u64).ok()?;
-        let sha256_pages = header[36] == 32
-            && header[37] == 2
-            && header[39] as usize == PAGE.trailing_zeros() as usize;
+        let sha256_pages = header[36] == 32 && header[37] == 2 && header[39] as usize == PAGE.trailing_zeros() as usize;
         if u32_be(&header, 0)? != 0xfade_0c02
             || u32_be(&header, 24)? != 0
             || u32_be(&header, 32)? != code_limit
@@ -112,13 +110,8 @@ impl<'a, 'input> Pages<'a, 'input> {
     pub(crate) fn new(file: &'a File, image: &OutputImage, borrow_inputs: bool) -> Self {
         // SAFETY: a read-only view of the validated source inode, held
         // until publication, as for the linker's mapped inputs.
-        let mapped = (image.code_limit >= 1 << 20)
-            .then(|| unsafe { memmap2::Mmap::map(file) }.ok())
-            .flatten();
-        Self {
-            overlay: Overlay::with_map(file, image.code_limit as u64, mapped, true),
-            borrow_inputs,
-        }
+        let mapped = (image.code_limit >= 1 << 20).then(|| unsafe { memmap2::Mmap::map(file) }.ok()).flatten();
+        Self { overlay: Overlay::with_map(file, image.code_limit as u64, mapped, true), borrow_inputs }
     }
 
     /// Put `bytes` at file offset `at`, which must lie in the signed prefix.
@@ -144,20 +137,13 @@ impl<'a, 'input> Pages<'a, 'input> {
     /// Derive the new UUID as a full link would, from page hashes taken
     /// with the UUID zero, then re-sign. Returns every file write, page and
     /// hash slot, and the UUID.
-    pub(crate) fn sign(
-        mut self,
-        image: &OutputImage,
-        early: Option<&crate::EarlyBody<'_>>,
-    ) -> Option<Signed<'input>> {
+    pub(crate) fn sign(mut self, image: &OutputImage, early: Option<&crate::EarlyBody<'_>>) -> Option<Signed<'input>> {
         let uuid_pages = image.uuid_field / PAGE..=(image.uuid_field + 15) / PAGE;
         for index in uuid_pages.clone() {
             self.overlay.page_mut(index as u64)?;
         }
         let mut slots = vec![0u8; image.slots.checked_mul(32)?];
-        self.overlay
-            .file()
-            .read_exact_at(&mut slots, image.slots_at as u64)
-            .ok()?;
+        self.overlay.file().read_exact_at(&mut slots, image.slots_at as u64).ok()?;
         let original: &[[u8; 32]] = slots.as_chunks::<32>().0;
         let mut hashes = original.to_vec();
         if hashes.len() != image.code_limit.div_ceil(PAGE) {
@@ -178,10 +164,7 @@ impl<'a, 'input> Pages<'a, 'input> {
             .collect();
         let hash_pages = || {
             use rayon::prelude::*;
-            changed
-                .par_iter()
-                .map(|&(index, bytes)| (index, bald_sha256::sha256(bytes)))
-                .collect::<Vec<_>>()
+            changed.par_iter().map(|&(index, bytes)| (index, bald_sha256::sha256(bytes))).collect::<Vec<_>>()
         };
         let mut prewritten = None;
         let fresh = if changed.len() * PAGE >= 1 << 20 {
@@ -195,17 +178,12 @@ impl<'a, 'input> Pages<'a, 'input> {
                     && changed.iter().map(|(_, b)| b.len()).sum::<usize>() > image.code_limit / 4
                     && let Some(early) = early
                 {
-                    let untouched_zero =
-                        bald_macho_sign::pages::zero_ranges(original, image.code_limit as u64)
-                            .into_iter()
-                            .flat_map(|(from, to)| (from..to).step_by(PAGE))
-                            .filter(|&offset| {
-                                changed
-                                    .binary_search_by_key(&(offset as usize / PAGE), |&(i, _)| i)
-                                    .is_err()
-                            })
-                            .count()
-                            * PAGE;
+                    let untouched_zero = bald_macho_sign::pages::zero_ranges(original, image.code_limit as u64)
+                        .into_iter()
+                        .flat_map(|(from, to)| (from..to).step_by(PAGE))
+                        .filter(|&offset| changed.binary_search_by_key(&(offset as usize / PAGE), |&(i, _)| i).is_err())
+                        .count()
+                        * PAGE;
                     // Keep the verified-zero writer when reserves dominate.
                     if untouched_zero <= 1 << 20 {
                         let body: Vec<_> = changed
@@ -224,10 +202,7 @@ impl<'a, 'input> Pages<'a, 'input> {
                 hashing.join().expect("page hashing panicked")
             })
         } else {
-            changed
-                .iter()
-                .map(|&(index, bytes)| (index, bald_sha256::sha256(bytes)))
-                .collect()
+            changed.iter().map(|&(index, bytes)| (index, bald_sha256::sha256(bytes))).collect()
         };
         for &(index, hash) in &fresh {
             hashes[index] = hash;
@@ -257,10 +232,7 @@ impl<'a, 'input> Pages<'a, 'input> {
             while end < hashes.len() && hashes[end] != original[end] {
                 end += 1;
             }
-            writes.push((
-                image.slots_at + start * 32,
-                Cow::Owned(hashes[start..end].as_flattened().to_vec()),
-            ));
+            writes.push((image.slots_at + start * 32, Cow::Owned(hashes[start..end].as_flattened().to_vec())));
             start = end;
         }
         let zeros = if cfg!(target_os = "macos") {
@@ -268,11 +240,6 @@ impl<'a, 'input> Pages<'a, 'input> {
         } else {
             Vec::new()
         };
-        Some(Signed {
-            writes,
-            uuid,
-            zeros,
-            prewritten,
-        })
+        Some(Signed { writes, uuid, zeros, prewritten })
     }
 }

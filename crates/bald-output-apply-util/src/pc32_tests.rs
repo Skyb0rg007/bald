@@ -21,16 +21,8 @@ fn wrapped_pc32_fields_match_independent_wide_arithmetic_at_signed_boundaries() 
     ] {
         let wide = i128::from(symbol) + i128::from(addend) - i128::from(place);
         let bits = wide.rem_euclid(1i128 << 64);
-        let signed = if bits >= 1i128 << 63 {
-            bits - (1i128 << 64)
-        } else {
-            bits
-        };
+        let signed = if bits >= 1i128 << 63 { bits - (1i128 << 64) } else { bits };
         let expected = i32::try_from(signed).ok().map(|value| value as u32);
-        assert_eq!(
-            pc32_value(symbol, addend, place).ok(),
-            expected,
-            "symbol={symbol}, addend={addend}, place={place}"
-        );
+        assert_eq!(pc32_value(symbol, addend, place).ok(), expected, "symbol={symbol}, addend={addend}, place={place}");
     }
 }

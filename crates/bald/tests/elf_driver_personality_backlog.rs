@@ -29,11 +29,7 @@ fn link(t: &TestDir, lld: bool, inputs: &[&Path], flags: &[&str]) -> Output {
 }
 
 fn success(out: &Output) {
-    assert!(
-        out.status.success(),
-        "{}",
-        String::from_utf8_lossy(&out.stderr)
-    );
+    assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
 }
 
 fn x86_64(t: &TestDir, name: &str, source: &str) -> PathBuf {
@@ -61,29 +57,18 @@ fn gnu_no_warn_mismatch_links_mixed_riscv_float_abis() {
     let header = readelf_stdout(&["-h"], &t.path("image"));
     assert!(header.contains("0x4, double-float ABI"), "{header}");
     // ld.lld refuses it either way.
-    assert!(
-        !link(&t, true, &inputs, &["--no-warn-mismatch"])
-            .status
-            .success()
-    );
+    assert!(!link(&t, true, &inputs, &["--no-warn-mismatch"]).status.success());
 }
 
 #[test]
 fn lld_does_not_define_etext_with_two_underscores() {
     let t = TestDir::new();
-    let object = x86_64(
-        &t,
-        "e.s",
-        ".globl _start\n_start: ret\n.data\n.quad __etext\n.quad _etext\n",
-    );
+    let object = x86_64(&t, "e.s", ".globl _start\n_start: ret\n.data\n.quad __etext\n.quad _etext\n");
     success(&link(&t, false, &[&object], &[]));
     let lld = link(&t, true, &[&object], &[]);
     assert!(!lld.status.success());
     let stderr = String::from_utf8_lossy(&lld.stderr);
-    assert!(
-        stderr.contains("__etext") && !stderr.contains(" _etext"),
-        "{stderr}"
-    );
+    assert!(stderr.contains("__etext") && !stderr.contains(" _etext"), "{stderr}");
 }
 
 #[test]
@@ -133,79 +118,40 @@ fn lld_searches_every_library_path_for_scripts() {
     let inc = t.path("inc");
     std::fs::create_dir(&inc).unwrap();
     std::fs::write(inc.join("lld-top.ld"), "lld_top = 0x99;\n").unwrap();
-    std::fs::write(
-        inc.join("lld-only-script.ld"),
-        "SECTIONS { .text : { *(.text) } }\n",
-    )
-    .unwrap();
+    std::fs::write(inc.join("lld-only-script.ld"), "SECTIONS { .text : { *(.text) } }\n").unwrap();
     let main = t.path("main.ld");
-    std::fs::write(
-        &main,
-        "INCLUDE lld-top.ld\nSECTIONS { .text : { *(.text) } }\n",
-    )
-    .unwrap();
+    std::fs::write(&main, "INCLUDE lld-top.ld\nSECTIONS { .text : { *(.text) } }\n").unwrap();
     let main = main.to_str().unwrap();
     let inc = inc.to_str().unwrap();
     // ld.lld reads every -L before the first -T: one given after the script
     // finds it and its INCLUDEs. GNU ld searches only the earlier ones.
     for script in [main, "lld-only-script.ld"] {
         success(&link(&t, true, &[&object], &["-T", script, "-L", inc]));
-        assert!(
-            !link(&t, false, &[&object], &["-T", script, "-L", inc])
-                .status
-                .success()
-        );
+        assert!(!link(&t, false, &[&object], &["-T", script, "-L", inc]).status.success());
     }
-    success(&link(
-        &t,
-        true,
-        &[&object],
-        &["-T", main, &format!("--library-path={inc}")],
-    ));
+    success(&link(&t, true, &[&object], &["-T", main, &format!("--library-path={inc}")]));
     let symtab = readelf_stdout(&["-sW"], &t.path("image"));
     let top = symtab.lines().find(|line| line.ends_with(" lld_top"));
-    assert!(
-        top.is_some_and(|line| line.contains("0000000000000099")),
-        "{symtab}"
-    );
+    assert!(top.is_some_and(|line| line.contains("0000000000000099")), "{symtab}");
 }
 
 #[test]
 fn unused_lld_wrap_preserves_assignment_and_provide_names() {
     let t = TestDir::new();
     let input = x86_64(&t, "entry.s", ".globl _start\n_start: ret\n");
-    for source in [
-        "s0 = 42;",
-        "PROVIDE(s0 = missing);",
-        "SECTIONS { .text : { *(.text) s0 = .; } }",
-    ] {
+    for source in ["s0 = 42;", "PROVIDE(s0 = missing);", "SECTIONS { .text : { *(.text) s0 = .; } }"] {
         std::fs::write(t.path("script.ld"), source).unwrap();
         let script = t.path("script.ld");
-        success(&link(
-            &t,
-            true,
-            &[&input],
-            &["--wrap=s0", "-T", script.to_str().unwrap()],
-        ));
+        success(&link(&t, true, &[&input], &["--wrap=s0", "-T", script.to_str().unwrap()]));
         let table = readelf_stdout(&["-sW"], &t.path("image"));
         assert!(!table.contains("__wrap_s0"), "{table}");
         if !source.starts_with("PROVIDE") {
-            assert!(
-                table
-                    .lines()
-                    .any(|l| l.split_whitespace().last() == Some("s0")),
-                "{table}"
-            );
+            assert!(table.lines().any(|l| l.split_whitespace().last() == Some("s0")), "{table}");
         }
     }
     success(&link(&t, true, &[&input], &["--wrap=s0", "--defsym=s0=42"]));
     let table = readelf_stdout(&["-sW"], &t.path("image"));
-    assert!(
-        table
-            .lines()
-            .any(|l| l.split_whitespace().last() == Some("s0")),
-        "{table}"
-    );
+    assert!(table.lines().any(|l| l.split_whitespace().last() == Some("s0")), "{table}");
     assert!(!table.contains("__wrap_s0"), "{table}");
 }
 
@@ -215,20 +161,10 @@ fn unused_wrap_keeps_literal_wrapper_assignments() {
     let input = x86_64(&t, "entry.s", ".globl _start\n_start: ret\n");
     let script = t.path("script.ld");
     std::fs::write(&script, "__wrap_s0 = 7; s0 = 42;").unwrap();
-    success(&link(
-        &t,
-        true,
-        &[&input],
-        &["--wrap=s0", "-T", script.to_str().unwrap()],
-    ));
+    success(&link(&t, true, &[&input], &["--wrap=s0", "-T", script.to_str().unwrap()]));
     let table = readelf_stdout(&["-sW"], &t.path("image"));
     for name in ["s0", "__wrap_s0"] {
-        assert!(
-            table
-                .lines()
-                .any(|l| l.split_whitespace().last() == Some(name)),
-            "{table}"
-        );
+        assert!(table.lines().any(|l| l.split_whitespace().last() == Some(name)), "{table}");
     }
 }
 
@@ -238,22 +174,10 @@ fn unused_wrap_provide_does_not_extract_wrapper_archive_member() {
     let input = x86_64(&t, "entry.s", ".globl _start\n_start: ret\n");
     let wrapper = x86_64(&t, "wrapper.s", ".globl __wrap_s0\n__wrap_s0: ret\n");
     let archive = t.path("wrapper.a");
-    success(
-        &Command::new("ar")
-            .arg("crs")
-            .arg(&archive)
-            .arg(wrapper)
-            .output()
-            .unwrap(),
-    );
+    success(&Command::new("ar").arg("crs").arg(&archive).arg(wrapper).output().unwrap());
     let script = t.path("script.ld");
     std::fs::write(&script, "PROVIDE(s0 = missing);").unwrap();
-    success(&link(
-        &t,
-        true,
-        &[&input, &archive],
-        &["--wrap=s0", "-T", script.to_str().unwrap()],
-    ));
+    success(&link(&t, true, &[&input, &archive], &["--wrap=s0", "-T", script.to_str().unwrap()]));
     let table = readelf_stdout(&["-sW"], &t.path("image"));
     assert!(!table.contains("__wrap_s0"), "{table}");
 }
@@ -266,63 +190,30 @@ fn unused_wrap_survives_implicit_script_assignment_renumbering() {
     let implicit = t.path("implicit.ld");
     std::fs::write(&explicit, "first = 7;").unwrap();
     std::fs::write(&implicit, "s0 = 42; __wrap_s0 = 9;").unwrap();
-    success(&link(
-        &t,
-        true,
-        &[&input, &implicit],
-        &["--wrap=s0", "-T", explicit.to_str().unwrap()],
-    ));
+    success(&link(&t, true, &[&input, &implicit], &["--wrap=s0", "-T", explicit.to_str().unwrap()]));
     let table = readelf_stdout(&["-sW"], &t.path("image"));
     for name in ["first", "s0", "__wrap_s0"] {
-        assert!(
-            table
-                .lines()
-                .any(|l| l.split_whitespace().last() == Some(name)),
-            "{table}"
-        );
+        assert!(table.lines().any(|l| l.split_whitespace().last() == Some(name)), "{table}");
     }
     success(&link(
         &t,
         true,
         &[&input, &implicit],
-        &[
-            "--wrap=s0",
-            "--defsym=s0=first",
-            "-T",
-            explicit.to_str().unwrap(),
-        ],
+        &["--wrap=s0", "--defsym=s0=first", "-T", explicit.to_str().unwrap()],
     ));
 }
 
 #[test]
 fn active_wrap_preserves_command_definition_order() {
     let t = TestDir::new();
-    let input = x86_64(
-        &t,
-        "entry.s",
-        ".globl _start\n_start: ret\n.globl s0\ns0: ret\n",
-    );
+    let input = x86_64(&t, "entry.s", ".globl _start\n_start: ret\n.globl s0\ns0: ret\n");
     for (definitions, expected) in [
-        (
-            ["--defsym=__wrap_s0=7", "--defsym=s0=42"],
-            "000000000000002a",
-        ),
-        (
-            ["--defsym=s0=42", "--defsym=__wrap_s0=7"],
-            "0000000000000007",
-        ),
+        (["--defsym=__wrap_s0=7", "--defsym=s0=42"], "000000000000002a"),
+        (["--defsym=s0=42", "--defsym=__wrap_s0=7"], "0000000000000007"),
     ] {
-        success(&link(
-            &t,
-            true,
-            &[&input],
-            &["--wrap=s0", definitions[0], definitions[1]],
-        ));
+        success(&link(&t, true, &[&input], &["--wrap=s0", definitions[0], definitions[1]]));
         let table = readelf_stdout(&["-sW"], &t.path("image"));
-        let row = table
-            .lines()
-            .find(|l| l.split_whitespace().last() == Some("__wrap_s0"))
-            .unwrap();
+        let row = table.lines().find(|l| l.split_whitespace().last() == Some("__wrap_s0")).unwrap();
         assert!(row.contains(expected), "{table}");
     }
 }
@@ -333,21 +224,12 @@ fn unused_wrap_exports_original_names_from_shared_outputs() {
     let input = x86_64(&t, "entry.s", ".globl other\nother: ret\n");
     let script = t.path("script.ld");
     std::fs::write(&script, "s0 = 42;").unwrap();
-    for definitions in [
-        vec!["--defsym=s0=42"],
-        vec!["--defsym=s0=other"],
-        vec!["-T", script.to_str().unwrap()],
-    ] {
+    for definitions in [vec!["--defsym=s0=42"], vec!["--defsym=s0=other"], vec!["-T", script.to_str().unwrap()]] {
         let mut flags = vec!["-shared", "--wrap=s0"];
         flags.extend(definitions);
         success(&link(&t, true, &[&input], &flags));
         let table = readelf_stdout(&["--dyn-syms", "-W"], &t.path("image"));
-        assert!(
-            table
-                .lines()
-                .any(|l| l.split_whitespace().last() == Some("s0")),
-            "{table}"
-        );
+        assert!(table.lines().any(|l| l.split_whitespace().last() == Some("s0")), "{table}");
         assert!(!table.contains("__wrap_s0"), "{table}");
     }
 }

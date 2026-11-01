@@ -22,8 +22,7 @@ fn fixed_vma_keeps_frontend_memory_eligibility_and_explicit_region_controls() {
                         if fixed { "0x400000 " } else { "" },
                         if explicit { ">RAM" } else { "" },
                     );
-                    let context =
-                        format!("lld={lld}, {attributes}, fixed={fixed}, explicit={explicit}");
+                    let context = format!("lld={lld}, {attributes}, fixed={fixed}, explicit={explicit}");
                     let Ok(parsed) = parse_linking_for(&text, None, false, lld) else {
                         assert!(!expected, "{context}");
                         continue;

@@ -36,11 +36,7 @@ pub struct Old {
 impl Old {
     /// The loaded ranges a patch rewrites: an unchanged object's stay.
     pub fn replaced(&self) -> &[(u64, u64, bool)] {
-        if self.present.is_some() {
-            &[]
-        } else {
-            &self.ranges
-        }
+        if self.present.is_some() { &[] } else { &self.ranges }
     }
 }
 /// The ranges a patch rewrites of `objects`; with `code`, only code.
@@ -139,9 +135,7 @@ pub fn plan(
                     && name.iter().all(|b| b.is_ascii_alphanumeric() || *b == b'_');
                 let ordered = matches!(
                     section.kind,
-                    bald_elf_types::SHT_INIT_ARRAY
-                        | bald_elf_types::SHT_FINI_ARRAY
-                        | bald_elf_types::SHT_PREINIT_ARRAY
+                    bald_elf_types::SHT_INIT_ARRAY | bald_elf_types::SHT_FINI_ARRAY | bald_elf_types::SHT_PREINIT_ARRAY
                 ) || name.starts_with(b".ctors")
                     || name.starts_with(b".dtors")
                     || name.starts_with(b".init")
@@ -154,9 +148,7 @@ pub fn plan(
                             && section.addr < at.saturating_add(size)
                     })
                 {
-                    return Err(
-                        "a removed contribution belongs to an ordered output section".into(),
-                    );
+                    return Err("a removed contribution belongs to an ordered output section".into());
                 }
             }
         }
@@ -174,8 +166,7 @@ pub fn plan(
     // Multiple providers require a full link: the image does not record the winner.
     let mut image_globals = FxHashMap::default();
     for (name, symbol) in image.globals(&names) {
-        let symbol = symbol
-            .ok_or_else(|| format!("{} has several definitions", String::from_utf8_lossy(&name)))?;
+        let symbol = symbol.ok_or_else(|| format!("{} has several definitions", String::from_utf8_lossy(&name)))?;
         image_globals.insert(name, symbol);
     }
     for (object, _) in objects {
@@ -196,17 +187,10 @@ pub fn plan(
                 && !old.globals.contains_key(object.symbol_name(*i))
         });
         if let Some((i, _)) = new {
-            return Err(format!(
-                "the image would export {}",
-                String::from_utf8_lossy(object.symbol_name(i))
-            ));
+            return Err(format!("the image would export {}", String::from_utf8_lossy(object.symbol_name(i))));
         }
     }
-    let owned = Spans::new(
-        (objects.iter())
-            .flat_map(|(_, old)| &old.ranges)
-            .map(|&(start, size, _)| (start, size)),
-    );
+    let owned = Spans::new((objects.iter()).flat_map(|(_, old)| &old.ranges).map(|&(start, size, _)| (start, size)));
     let in_old = |address: u64| owned.contains(address);
     // Each kept group's signature, so that a later object's copy is discarded.
     let mut kept_groups: FxHashSet<&[u8]> = FxHashSet::default();
@@ -217,9 +201,7 @@ pub fn plan(
             if !group.comdat {
                 continue;
             }
-            let elsewhere = image_globals
-                .get(group.signature)
-                .is_some_and(|symbol| !in_old(symbol.value));
+            let elsewhere = image_globals.get(group.signature).is_some_and(|symbol| !in_old(symbol.value));
             if elsewhere || !kept_groups.insert(group.signature) {
                 for &member in &group.members {
                     discarded[member] = true;
@@ -237,10 +219,7 @@ pub fn plan(
                 .filter(move |(_, symbol)| {
                     symbol.binding() != bald_elf_types::STB_LOCAL
                         && symbol.in_section()
-                        && !discarded
-                            .get(symbol.shndx as usize)
-                            .copied()
-                            .unwrap_or(true)
+                        && !discarded.get(symbol.shndx as usize).copied().unwrap_or(true)
                 })
                 .map(move |(i, _)| object.symbol_name(i))
                 .collect()
@@ -257,10 +236,7 @@ pub fn plan(
     }
     for name in pinned.keys() {
         if !defines.iter().any(|d| d.contains(name.as_slice())) && !options.unused.contains(name) {
-            return Err(format!(
-                "a changed object no longer defines {}",
-                String::from_utf8_lossy(name)
-            ));
+            return Err(format!("a changed object no longer defines {}", String::from_utf8_lossy(name)));
         }
     }
     let mut plan = Plan {
@@ -275,11 +251,7 @@ pub fn plan(
     let mut claimed = FxHashSet::default();
     for (k, ((object, _), discarded)) in objects.iter().zip(&discarded_sections).enumerate() {
         // A name the object that had it still defines stays that object's.
-        let elsewhere = |name: &[u8]| {
-            owner
-                .get(name)
-                .is_some_and(|&o| o != k && defines[o].contains(name))
-        };
+        let elsewhere = |name: &[u8]| owner.get(name).is_some_and(|&o| o != k && defines[o].contains(name));
         definitions.push(definitions_of(
             (object, objects[k].1.present.as_ref()),
             discarded,
@@ -290,44 +262,17 @@ pub fn plan(
             &in_old,
         )?);
     }
-    let lives = liveness(
-        objects,
-        &discarded_sections,
-        &definitions,
-        options,
-        image.pie,
-    )?;
+    let lives = liveness(objects, &discarded_sections, &definitions, options, image.pie)?;
     let mut reused: Vec<(u64, u64)> = Vec::new();
     for (((object, old), definitions), (live, eh)) in objects.iter().zip(definitions).zip(lives) {
-        let laid = lay_out(
-            (object, old),
-            &pinned,
-            definitions,
-            live,
-            eh,
-            areas,
-            &mut plan,
-            &mut reused,
-            image,
-        )?;
+        let laid = lay_out((object, old), &pinned, definitions, live, eh, areas, &mut plan, &mut reused, image)?;
         plan.objects.push(laid);
     }
-    resolve::resolve(
-        image,
-        objects,
-        &image_globals,
-        &imports,
-        areas,
-        options,
-        &mut plan,
-    )?;
+    resolve::resolve(image, objects, &image_globals, &imports, areas, options, &mut plan)?;
     // What the new layout no longer uses of the old one.
     for (_, old) in objects {
         for &(start, size, executable) in old.replaced() {
-            if !reused
-                .iter()
-                .any(|&(at, len)| at <= start && start + size <= at + len)
-            {
+            if !reused.iter().any(|&(at, len)| at <= start && start + size <= at + len) {
                 plan.freed.push((start, size, executable));
             }
         }
@@ -386,25 +331,14 @@ fn definitions_of<'o>(
         if let Some(&base) = present.and_then(|p| p.get(&section)) {
             let at = base.wrapping_add(symbol.value);
             if image_globals.get(name).is_none_or(|g| g.value == at) && claimed.insert(name) {
-                defined.insert(
-                    name.to_vec(),
-                    (
-                        section,
-                        symbol.value,
-                        symbol.kind() == STT_FUNC,
-                        symbol.size,
-                    ),
-                );
+                defined.insert(name.to_vec(), (section, symbol.value, symbol.kind() == STT_FUNC, symbol.size));
             }
             continue;
         }
         // Another changed object's copy, or an earlier one's, wins.
         if elsewhere(name) || !claimed.insert(name) {
             if symbol.binding() != STB_WEAK {
-                return Err(format!(
-                    "{} is defined by two changed objects",
-                    String::from_utf8_lossy(name)
-                ));
+                return Err(format!("{} is defined by two changed objects", String::from_utf8_lossy(name)));
             }
             continue;
         }
@@ -421,8 +355,7 @@ fn definitions_of<'o>(
                     ));
                 }
                 // Input order selects weak copies; COMDAT copies share one definition.
-                let grouped = (object.groups.iter())
-                    .any(|group| group.comdat && group.members.contains(&section));
+                let grouped = (object.groups.iter()).any(|group| group.comdat && group.members.contains(&section));
                 // So are identical copies, as rustc gives each codegen unit.
                 let identical = || {
                     let mine = object.elf.bytes(section).and_then(|bytes| {
@@ -451,24 +384,13 @@ fn definitions_of<'o>(
                 String::from_utf8_lossy(name)
             ));
         }
-        defined.insert(
-            name.to_vec(),
-            (
-                section,
-                symbol.value,
-                symbol.kind() == STT_FUNC,
-                symbol.size,
-            ),
-        );
+        defined.insert(name.to_vec(), (section, symbol.value, symbol.kind() == STT_FUNC, symbol.size));
     }
     let mut aliases = FxHashMap::default();
     for (section, names) in pinned_in.iter().enumerate() {
         for &(value, pinned) in names {
             let at = (section, value);
-            if aliases
-                .insert(pinned.address, at)
-                .is_some_and(|previous| previous != at)
-            {
+            if aliases.insert(pinned.address, at).is_some_and(|previous| previous != at) {
                 return Err("pinned aliases no longer identify the same definition".into());
             }
         }
@@ -487,13 +409,8 @@ fn live_from(
     let sections = object.elf.sections.len();
     let eh_section = (0..sections).find(|&i| object.section_name(i) == b".eh_frame");
     // An unchanged object's sections the image has are there already.
-    let present = |section: usize| {
-        old.present
-            .as_ref()
-            .is_some_and(|p| p.contains_key(&section))
-    };
-    let skip =
-        |section: usize| discarded[section] || Some(section) == eh_section || present(section);
+    let present = |section: usize| old.present.as_ref().is_some_and(|p| p.contains_key(&section));
+    let skip = |section: usize| discarded[section] || Some(section) == eh_section || present(section);
     let mut live = object.live(roots, &skip);
     let Some(eh_index) = eh_section else {
         return Ok((live, None));
@@ -511,9 +428,7 @@ fn live_from(
             &|section| live.get(section).copied().unwrap_or(false),
             pic,
         )?;
-        let missing: Vec<usize> = (selected.lsdas.iter().copied())
-            .filter(|&lsda| !live[lsda])
-            .collect();
+        let missing: Vec<usize> = (selected.lsdas.iter().copied()).filter(|&lsda| !live[lsda]).collect();
         if missing.is_empty() {
             return Ok((live, Some(selected)));
         }
@@ -533,9 +448,7 @@ fn liveness(
     for (k, (object, old)) in objects.iter().enumerate() {
         roots.push(
             (0..object.elf.sections.len())
-                .filter(|&i| {
-                    !object.ignored_by_patch(i) && !discarded[k][i] && old.present.is_none()
-                })
+                .filter(|&i| !object.ignored_by_patch(i) && !discarded[k][i] && old.present.is_none())
                 .filter(|&i| {
                     !options.gc
                         || !definitions[k].pinned_in[i].is_empty()
@@ -560,9 +473,7 @@ fn liveness(
     }
     loop {
         let lives = (objects.iter().zip(discarded).zip(&roots))
-            .map(|((&(object, old), discarded), roots)| {
-                live_from((object, old), discarded, roots.clone(), pic)
-            })
+            .map(|((&(object, old), discarded), roots)| live_from((object, old), discarded, roots.clone(), pic))
             .collect::<Result<Vec<_>, String>>()?;
         let mut grew = false;
         for (k, (object, _)) in objects.iter().enumerate() {
@@ -607,11 +518,10 @@ fn lay_out(
     let sections = object.elf.sections.len();
     let eh_section = (0..sections).find(|&i| object.section_name(i) == b".eh_frame");
     let Definitions { pinned_in, defined } = definitions;
-    if pinned_in.iter().any(|pins| {
-        bald_elf_replace_object::aliases::conflict(
-            pins.iter().map(|&(value, pin)| (value, pin.address)),
-        )
-    }) {
+    if pinned_in
+        .iter()
+        .any(|pins| bald_elf_replace_object::aliases::conflict(pins.iter().map(|&(value, pin)| (value, pin.address))))
+    {
         return Err("new aliases had distinct addresses in the image".into());
     }
     let identity = bald_elf_replace_object::identity::Proof::default();
@@ -632,15 +542,10 @@ fn lay_out(
             if old.present.is_some() {
                 return Err("an unchanged object's thread-local data would be added".into());
             }
-            let pins: Vec<(u64, u64, u64)> = (pinned_in[i].iter())
-                .map(|&(v, p)| (v, p.address, p.room))
-                .collect();
-            let owned: Vec<(u64, u64, bool)> = (old.ranges.iter().copied())
-                .chain(old.tls.iter().map(|&(at, size)| (at, size, false)))
-                .collect();
-            address[i] = Some(bald_elf_replace_tls::place(
-                object, i, &owned, &pins, image,
-            )?);
+            let pins: Vec<(u64, u64, u64)> = (pinned_in[i].iter()).map(|&(v, p)| (v, p.address, p.room)).collect();
+            let owned: Vec<(u64, u64, bool)> =
+                (old.ranges.iter().copied()).chain(old.tls.iter().map(|&(at, size)| (at, size, false))).collect();
+            address[i] = Some(bald_elf_replace_tls::place(object, i, &owned, &pins, image)?);
             continue;
         }
         let name = object.section_name(i);
@@ -666,33 +571,24 @@ fn lay_out(
         }
         if let Some(&(value, pinned)) = pinned_in[i].first() {
             let base = pinned.address.wrapping_sub(value);
-            let consistent = pinned_in[i]
-                .iter()
-                .all(|&(v, p)| p.address == base.wrapping_add(v));
+            let consistent = pinned_in[i].iter().all(|&(v, p)| p.address == base.wrapping_add(v));
             let permits = image.elf.segments.iter().any(|segment| {
                 segment.kind == bald_elf_types::PT_LOAD
                     && segment.vaddr <= base
-                    && base.saturating_add(section.size)
-                        <= segment.vaddr.saturating_add(segment.memsz)
+                    && base.saturating_add(section.size) <= segment.vaddr.saturating_add(segment.memsz)
                     && (section.flags & SHF_WRITE == 0 || segment.flags & bald_elf_types::PF_W != 0)
                     && (!executable || segment.flags & bald_elf_types::PF_X != 0)
             });
             let owned = old.ranges.iter().any(|&(at, size, _)| {
-                at <= base
-                    && base
-                        .checked_add(section.size)
-                        .is_some_and(|end| end <= at.saturating_add(size))
+                at <= base && base.checked_add(section.size).is_some_and(|end| end <= at.saturating_add(size))
             });
             let fits = bald_elf_replace_object::identity::protection(object, i, base, &image.elf)
                 && consistent
                 && owned
                 && base % section.align.max(1) == 0
                 && permits
-                && pinned_in[i]
-                    .iter()
-                    .all(|&(v, p)| v <= section.size && section.size - v <= p.room);
-            let free =
-                !(reused.iter()).any(|&(at, len)| base < at + len && at < base + section.size);
+                && pinned_in[i].iter().all(|&(v, p)| v <= section.size && section.size - v <= p.room);
+            let free = !(reused.iter()).any(|&(at, len)| base < at + len && at < base + section.size);
             if fits && free {
                 address[i] = Some(base);
                 reused.push((base, section.size));
@@ -717,8 +613,7 @@ fn lay_out(
                 return Err("a changed object's data moved, and something may refer to it".into());
             }
             if reused.iter().any(|&(start, size)| {
-                pinned.address < start.saturating_add(size)
-                    && start < pinned.address.saturating_add(thunk_size)
+                pinned.address < start.saturating_add(size) && start < pinned.address.saturating_add(thunk_size)
             }) {
                 return Err("a pinned function has no room for a disjoint thunk".into());
             }
@@ -733,29 +628,11 @@ fn lay_out(
             continue;
         };
         // Pinned names keep their address and room; new names follow their section.
-        let (address, room) = pinned.get(&name).map_or(
-            (
-                base + value,
-                object.elf.sections[section].size.saturating_sub(value),
-            ),
-            |p| (p.address, p.room),
-        );
-        names.insert(
-            name,
-            Pinned {
-                address,
-                room,
-                function,
-                size,
-            },
-        );
+        let (address, room) = pinned
+            .get(&name)
+            .map_or((base + value, object.elf.sections[section].size.saturating_sub(value)), |p| (p.address, p.room));
+        names.insert(name, Pinned { address, room, function, size });
     }
     plan.defined.push(names);
-    Ok(Laid {
-        live,
-        address,
-        targets: Vec::new(),
-        eh,
-        eh_section,
-    })
+    Ok(Laid { live, address, targets: Vec::new(), eh, eh_section })
 }

@@ -12,18 +12,12 @@ struct Fixture {
 }
 
 fn imported_address(image: &Path, name: &str) -> u64 {
-    bald_test_support_elf::elf_metadata::dynamic_symbol_address(
-        &readelf_stdout(&["--dyn-syms", "-W"], image),
-        name,
-    )
+    bald_test_support_elf::elf_metadata::dynamic_symbol_address(&readelf_stdout(&["--dyn-syms", "-W"], image), name)
 }
 
 impl Fixture {
     fn new(arch: &'static str) -> Option<Self> {
-        let fixture = Self {
-            dir: tempfile::tempdir().unwrap(),
-            arch,
-        };
+        let fixture = Self { dir: tempfile::tempdir().unwrap(), arch };
         let source = fixture.dir.path().join("probe.s");
         std::fs::write(&source, ".text\nret\n").unwrap();
         let ok = Command::new("clang")
@@ -50,20 +44,19 @@ impl Fixture {
     }
 
     fn provider(&self, protected: bool) -> PathBuf {
-        let object = self.compile("provider", &format!(
-            ".text\n.option norvc\n.globl func\n.type func,@function\n{}\n\
+        let object = self.compile(
+            "provider",
+            &format!(
+                ".text\n.option norvc\n.globl func\n.type func,@function\n{}\n\
              func: li a0,42\nret\n.data\n.globl data\n.type data,@object\n.size data,4\ndata: .word 42\n",
-            if protected { ".protected func" } else { "" }
-        ));
+                if protected { ".protected func" } else { "" }
+            ),
+        );
         let library = self.dir.path().join("libprovider.so");
         let output = reference_lld(Flavor::LdLld)
             .args([
                 "-m",
-                if self.arch == "riscv32" {
-                    "elf32lriscv"
-                } else {
-                    "elf64lriscv"
-                },
+                if self.arch == "riscv32" { "elf32lriscv" } else { "elf64lriscv" },
                 "-shared",
                 "-soname",
                 "libprovider.so",
@@ -112,14 +105,8 @@ fn pcrel_address_loads_create_canonical_function_and_data_copy_addresses() {
                 assert!(output.status.success(), "{arch} {mode}: {output:?}");
                 let image = t.dir.path().join("out.elf");
                 let relocs = readelf_stdout(&["-rW"], &image);
-                assert!(
-                    relocs.contains("R_RISCV_COPY") && relocs.contains("data"),
-                    "{relocs}"
-                );
-                assert!(
-                    relocs.contains("R_RISCV_JUMP_SLOT") && relocs.contains("func"),
-                    "{relocs}"
-                );
+                assert!(relocs.contains("R_RISCV_COPY") && relocs.contains("data"), "{relocs}");
+                assert!(relocs.contains("R_RISCV_JUMP_SLOT") && relocs.contains("func"), "{relocs}");
                 let dynsyms = readelf_stdout(&["--dyn-syms", "-W"], &image);
                 let canonical = dynsyms.lines().any(|line| {
                     let fields: Vec<_> = line.split_whitespace().collect();
@@ -135,10 +122,7 @@ fn pcrel_address_loads_create_canonical_function_and_data_copy_addresses() {
                     let high = u32::from_le_bytes(bytes[..4].try_into().unwrap());
                     let low = u32::from_le_bytes(bytes[4..].try_into().unwrap());
                     let delta = (high & 0xffff_f000) as i32 as i64 + (low as i32 >> 20) as i64;
-                    assert_eq!(
-                        start as i64 + offset as i64 + delta,
-                        imported_address(&image, symbol) as i64
-                    );
+                    assert_eq!(start as i64 + offset as i64 + delta, imported_address(&image, symbol) as i64);
                     assert_ne!(imported_address(&image, symbol), 0);
                 }
             }
@@ -160,38 +144,21 @@ fn direct_branches_call_protected_imports_without_taking_their_address() {
                 ".reloc .,R_RISCV_RVC_BRANCH,func\n.2byte 0xc101",
                 ".reloc .,R_RISCV_RVC_JUMP,func\n.2byte 0xa001",
             ] {
-                let object = t.compile(
-                    "call",
-                    &format!(".text\n.option norvc\n.globl _start\n_start:\n{instruction}\nret\n"),
-                );
+                let object =
+                    t.compile("call", &format!(".text\n.option norvc\n.globl _start\n_start:\n{instruction}\nret\n"));
                 for mode in ["--no-pie", "-pie"] {
                     let output = t.link(&[&object, &library], &[mode]);
-                    assert!(
-                        output.status.success(),
-                        "{arch} {mode} protected={protected}: {output:?}"
-                    );
+                    assert!(output.status.success(), "{arch} {mode} protected={protected}: {output:?}");
                     let image = t.dir.path().join("out.elf");
                     let relocs = readelf_stdout(&["-rW"], &image);
-                    assert!(
-                        relocs.contains("R_RISCV_JUMP_SLOT") && relocs.contains("func"),
-                        "{relocs}"
-                    );
+                    assert!(relocs.contains("R_RISCV_JUMP_SLOT") && relocs.contains("func"), "{relocs}");
                 }
             }
             if protected {
-                let object = t.compile(
-                    "address",
-                    ".text\n.globl _start\n_start: lla a0,func\nret\n",
-                );
+                let object = t.compile("address", ".text\n.globl _start\n_start: lla a0,func\nret\n");
                 let output = t.link(&[&object, &library], &["--no-pie"]);
-                assert!(
-                    !output.status.success(),
-                    "protected function address was accepted"
-                );
-                assert!(
-                    String::from_utf8_lossy(&output.stderr)
-                        .contains("cannot preempt symbol `func'")
-                );
+                assert!(!output.status.success(), "protected function address was accepted");
+                assert!(String::from_utf8_lossy(&output.stderr).contains("cannot preempt symbol `func'"));
             }
         }
     }
@@ -218,10 +185,7 @@ fn relative_words_point_at_the_copy_and_canonical_plt() {
             for (offset, name) in [(0, "data"), (4, "func")] {
                 let value = read_at_va(&image, fields + offset, 4);
                 let value = i32::from_le_bytes(value.try_into().unwrap()) as i64;
-                assert_eq!(
-                    fields as i64 + offset as i64 + value,
-                    imported_address(&image, name) as i64
-                );
+                assert_eq!(fields as i64 + offset as i64 + value, imported_address(&image, name) as i64);
                 assert_ne!(imported_address(&image, name), 0);
             }
         }

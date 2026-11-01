@@ -21,10 +21,7 @@ pub(super) fn validate(files: &[FileRef<'_>], args: &LinkArgs<'_, '_>) -> Result
             if let Some(previous) = names[register]
                 && previous != name
             {
-                bail!(
-                    "{}: conflicting SPARC register reservations for %g{register}",
-                    object.name
-                );
+                bail!("{}: conflicting SPARC register reservations for %g{register}", object.name);
             }
             names[register] = Some(name);
         }
@@ -33,9 +30,7 @@ pub(super) fn validate(files: &[FileRef<'_>], args: &LinkArgs<'_, '_>) -> Result
     if !names.iter().flatten().any(|name| !name.is_empty()) {
         return Ok(());
     }
-    let registered = |name: &[u8]| {
-        !name.is_empty() && names.iter().flatten().any(|registered| *registered == name)
-    };
+    let registered = |name: &[u8]| !name.is_empty() && names.iter().flatten().any(|registered| *registered == name);
     for object in files {
         for symbol in object.symbols {
             if symbol.sym_type() == 13 || symbol.binding() == 0 {
@@ -57,13 +52,7 @@ pub(super) fn validate(files: &[FileRef<'_>], args: &LinkArgs<'_, '_>) -> Result
         .defsyms
         .iter()
         .map(|(name, _)| name.as_bytes())
-        .chain(
-            args.elf
-                .dynamic
-                .defsym_aliases
-                .iter()
-                .map(|(name, _)| name.as_bytes()),
-        )
+        .chain(args.elf.dynamic.defsym_aliases.iter().map(|(name, _)| name.as_bytes()))
         .chain(
             args.elf
                 .script
@@ -75,10 +64,7 @@ pub(super) fn validate(files: &[FileRef<'_>], args: &LinkArgs<'_, '_>) -> Result
         );
     for name in defined {
         if registered(name) {
-            bail!(
-                "SPARC register {} also has an ordinary linker definition",
-                String::from_utf8_lossy(name)
-            );
+            bail!("SPARC register {} also has an ordinary linker definition", String::from_utf8_lossy(name));
         }
     }
     Ok(())

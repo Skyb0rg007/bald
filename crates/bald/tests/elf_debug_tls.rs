@@ -29,11 +29,7 @@ fn link(t: &TestDir, flavor: &str, inputs: &[&Path], flags: &[&str]) -> PathBuf 
         .args(inputs)
         .output()
         .unwrap();
-    assert!(
-        out.status.success(),
-        "{}",
-        String::from_utf8_lossy(&out.stderr)
-    );
+    assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
     image
 }
 
@@ -60,18 +56,8 @@ fn section_word(image: &Path, name: &str, at: usize, width: usize, big: bool) ->
 
 fn tls_vaddr(image: &Path) -> u64 {
     let rows = readelf_stdout(&["-lW"], image);
-    let row = rows
-        .lines()
-        .find(|row| row.trim_start().starts_with("TLS"))
-        .unwrap();
-    u64::from_str_radix(
-        row.split_whitespace()
-            .nth(2)
-            .unwrap()
-            .trim_start_matches("0x"),
-        16,
-    )
-    .unwrap()
+    let row = rows.lines().find(|row| row.trim_start().starts_with("TLS")).unwrap();
+    u64::from_str_radix(row.split_whitespace().nth(2).unwrap().trim_start_matches("0x"), 16).unwrap()
 }
 
 fn ready(tools: &[&str]) -> bool {
@@ -105,21 +91,9 @@ fn dtp_offsets_to_collected_variables_are_tombstoned() {
     let a = object(&t, "a.s", "x86_64-linux-gnu", &source);
     for flavor in ["ld", "ld.lld"] {
         let image = link(&t, flavor, &[&a], &["--gc-sections"]);
-        assert_eq!(
-            section_word(&image, ".debug_info", 0, 8, false),
-            0,
-            "{flavor}"
-        );
-        assert_eq!(
-            section_word(&image, ".debug_info", 8, 4, false),
-            0,
-            "{flavor}"
-        );
-        assert_eq!(
-            section_word(&image, ".debug_info", 12, 8, false),
-            8,
-            "{flavor}"
-        );
+        assert_eq!(section_word(&image, ".debug_info", 0, 8, false), 0, "{flavor}");
+        assert_eq!(section_word(&image, ".debug_info", 8, 4, false), 0, "{flavor}");
+        assert_eq!(section_word(&image, ".debug_info", 12, 8, false), 8, "{flavor}");
     }
 }
 
@@ -141,18 +115,10 @@ fn absolute_debug_references_to_tls_follow_the_mode() {
         let source = format!("{TLS}.section .debug_info,\"\",@progbits\n.quad live\n");
         let a = object(&t, "a.s", triple, &source);
         let image = link(&t, "ld.lld", &[&a], &[]);
-        assert_eq!(
-            section_word(&image, ".debug_info", 0, 8, big),
-            8,
-            "{triple}"
-        );
+        assert_eq!(section_word(&image, ".debug_info", 0, 8, big), 8, "{triple}");
         let image = link(&t, "ld", &[&a], &[]);
         let address = tls_vaddr(&image) + 8;
-        assert_eq!(
-            section_word(&image, ".debug_info", 0, 8, big),
-            address,
-            "{triple}"
-        );
+        assert_eq!(section_word(&image, ".debug_info", 0, 8, big), address, "{triple}");
     }
 }
 
@@ -171,12 +137,8 @@ fn zdebug_ranges_take_the_debug_ranges_tombstone() {
         .section .debug_info,\"\",@progbits\n.quad dead\n.fill 256,1,0\n";
     let plain = object(&t, "a.s", "x86_64-linux-gnu", source);
     let packed = t.path("z.o");
-    let status = Command::new("objcopy")
-        .arg("--compress-debug-sections=zlib-gnu")
-        .arg(&plain)
-        .arg(&packed)
-        .status()
-        .unwrap();
+    let status =
+        Command::new("objcopy").arg("--compress-debug-sections=zlib-gnu").arg(&plain).arg(&packed).status().unwrap();
     assert!(status.success());
     let names = readelf_stdout(&["-SW"], &packed);
     assert!(names.contains(".zdebug_ranges"), "{names}");
@@ -184,16 +146,7 @@ fn zdebug_ranges_take_the_debug_ranges_tombstone() {
     assert_eq!(section_word(&image, ".debug_ranges", 0, 8, false), 1);
     assert_eq!(section_word(&image, ".debug_ranges", 8, 8, false), 1);
     assert_eq!(section_word(&image, ".debug_info", 0, 8, false), 0);
-    let image = link(
-        &t,
-        "ld",
-        &[&packed],
-        &[
-            "--gc-sections",
-            "-z",
-            "dead-reloc-in-nonalloc=.debug_info=7",
-        ],
-    );
+    let image = link(&t, "ld", &[&packed], &["--gc-sections", "-z", "dead-reloc-in-nonalloc=.debug_info=7"]);
     assert_eq!(section_word(&image, ".debug_info", 0, 8, false), 7);
 }
 
@@ -212,20 +165,13 @@ fn compressed_strings_merge_at_their_content_alignment() {
     );
     let plain = object(&t, "a.s", "x86_64-linux-gnu", &source);
     let packed = t.path("z.o");
-    let status = Command::new("objcopy")
-        .arg("--compress-debug-sections=zlib")
-        .arg(&plain)
-        .arg(&packed)
-        .status()
-        .unwrap();
+    let status =
+        Command::new("objcopy").arg("--compress-debug-sections=zlib").arg(&plain).arg(&packed).status().unwrap();
     assert!(status.success());
     let size = |input: &Path| {
         let image = link(&t, "ld", &[input], &[]);
         let rows = readelf_stdout(&["-SW"], &image);
-        let row = rows
-            .lines()
-            .find(|row| row.contains(" .debug_str "))
-            .unwrap();
+        let row = rows.lines().find(|row| row.contains(" .debug_str ")).unwrap();
         let fields: Vec<_> = row.split_whitespace().collect();
         let at = fields.iter().position(|v| *v == ".debug_str").unwrap();
         u64::from_str_radix(fields[at + 4], 16).unwrap()
@@ -242,15 +188,7 @@ fn strip_debug_drops_each_flavors_debugging_sections() {
         return;
     }
     let t = TestDir::new();
-    let names = [
-        ".debug_info",
-        ".debug.custom",
-        ".debugfoo",
-        ".line",
-        ".gnu.linkonce.wi.x",
-        ".gdb_index",
-        ".zdebugx",
-    ];
+    let names = [".debug_info", ".debug.custom", ".debugfoo", ".line", ".gnu.linkonce.wi.x", ".gdb_index", ".zdebugx"];
     let mut source = String::from(".globl _start\n.text\n_start: ret\n");
     for name in names {
         source.push_str(&format!(".section {name},\"\",@progbits\n.byte 1\n"));
@@ -268,8 +206,5 @@ fn strip_debug_drops_each_flavors_debugging_sections() {
     assert_eq!(kept(&link(&t, "ld", &[&a], &["-S"])), Vec::<String>::new());
     // LLD preserves the linkonce section's name and does not classify it
     // as a .debug* input for stripping.
-    assert_eq!(
-        kept(&link(&t, "ld.lld", &[&a], &["-S"])),
-        [".line", ".gnu.linkonce.wi.x", ".gdb_index", ".zdebugx"]
-    );
+    assert_eq!(kept(&link(&t, "ld.lld", &[&a], &["-S"])), [".line", ".gnu.linkonce.wi.x", ".gdb_index", ".zdebugx"]);
 }

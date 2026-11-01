@@ -50,26 +50,12 @@ fn fixture() -> Option<Fixture> {
          add %eax, %edi\nsub $7, %edi\nmov $60, %eax\nsyscall\n",
         &[],
     );
-    let call = t.obj(
-        "call.s",
-        ".text\n.globl touch\ntouch: call dfunc\nmov dvar(%rip), %eax\nret\n",
-        &[],
-    );
-    let canonical = t.obj(
-        "canonical.s",
-        ".text\n.globl touch\ntouch: movq $dfunc, %rax\nmov dvar(%rip), %eax\nret\n",
-        &[],
-    );
+    let call = t.obj("call.s", ".text\n.globl touch\ntouch: call dfunc\nmov dvar(%rip), %eax\nret\n", &[]);
+    let canonical =
+        t.obj("canonical.s", ".text\n.globl touch\ntouch: movq $dfunc, %rax\nmov dvar(%rip), %eax\nret\n", &[]);
     let bald_lld = t.path("ld.lld");
     make_file_link(bald_executable(), &bald_lld).unwrap();
-    Some(Fixture {
-        t,
-        main,
-        library,
-        call,
-        canonical,
-        bald_lld,
-    })
+    Some(Fixture { t, main, library, call, canonical, bald_lld })
 }
 
 impl Fixture {
@@ -106,11 +92,7 @@ impl Fixture {
     /// The alias runs and has the substituted symbol's link-time address.
     fn assert_runs(&self, linker: &Path, name: &str, script: &str, extra: &Path) {
         let (out, output) = self.link(linker, name, script, extra);
-        assert!(
-            output.status.success(),
-            "{name}: {}",
-            String::from_utf8_lossy(&output.stderr)
-        );
+        assert!(output.status.success(), "{name}: {}", String::from_utf8_lossy(&output.stderr));
         let status = Command::new(&out).status().unwrap();
         assert_eq!(status.code(), Some(7), "{name}");
         for (alias, target) in [("valias", "dvar"), ("falias", "dfunc")] {
@@ -146,10 +128,7 @@ fn script_aliases_read_borrowed_dso_definitions_link_time_storage() {
     };
     let scripts = [
         ("plain", "valias = dvar; falias = dfunc;"),
-        (
-            "provide",
-            "PROVIDE(valias = dvar); PROVIDE(falias = dfunc);",
-        ),
+        ("provide", "PROVIDE(valias = dvar); PROVIDE(falias = dfunc);"),
         ("hidden", "HIDDEN(valias = dvar); HIDDEN(falias = dfunc);"),
         ("chain", "b = dvar; valias = b; c = dfunc; falias = c;"),
         ("offset", "valias = dvar + 0; falias = dfunc;"),
@@ -168,13 +147,7 @@ fn script_aliases_read_borrowed_dso_definitions_link_time_storage() {
     for linker in [f.bald_lld.clone(), reference_lld_path(Flavor::LdLld)] {
         for (name, script) in scripts {
             f.assert_runs(&linker, &format!("lld-{name}"), script, &f.canonical);
-            f.assert_rejects(
-                &linker,
-                &format!("lld-{name}-call"),
-                script,
-                &f.call,
-                "dfunc",
-            );
+            f.assert_rejects(&linker, &format!("lld-{name}-call"), script, &f.call, "dfunc");
         }
     }
 }
@@ -189,9 +162,8 @@ fn cross_references_own_imports_by_their_link_time_storage() {
         return;
     };
     // Prohibited links name only the import; controls read it through an alias.
-    let script = |restricted: &str, data: &str| {
-        format!("NOCROSSREFS(.text {restricted})\nvalias = {data}; falias = touch;\n")
-    };
+    let script =
+        |restricted: &str, data: &str| format!("NOCROSSREFS(.text {restricted})\nvalias = {data}; falias = touch;\n");
     let mut linkers = vec![(bald_executable(), false)];
     linkers.extend(system_ld().map(|ld| (PathBuf::from(ld), false)));
     linkers.push((f.bald_lld.clone(), true));
@@ -199,11 +171,9 @@ fn cross_references_own_imports_by_their_link_time_storage() {
     for (linker, lld) in &linkers {
         for (kind, extra) in [("call", &f.call), ("canonical", &f.canonical)] {
             let prohibited_plt = !lld || kind == "canonical";
-            for (restricted, prohibited, symbol) in [
-                (".bss", true, "dvar"),
-                (".plt", prohibited_plt, "dfunc"),
-                (".data", false, ""),
-            ] {
+            for (restricted, prohibited, symbol) in
+                [(".bss", true, "dvar"), (".plt", prohibited_plt, "dfunc"), (".data", false, "")]
+            {
                 let name = format!("xref-{lld}-{kind}{restricted}");
                 let script = script(restricted, if prohibited { "touch" } else { "dvar" });
                 if prohibited {
@@ -211,16 +181,8 @@ fn cross_references_own_imports_by_their_link_time_storage() {
                     continue;
                 }
                 let (out, output) = f.link(linker, &name, &script, extra);
-                assert!(
-                    output.status.success(),
-                    "{name}: {}",
-                    String::from_utf8_lossy(&output.stderr)
-                );
-                assert_eq!(
-                    Command::new(&out).status().unwrap().code(),
-                    Some(7),
-                    "{name}"
-                );
+                assert!(output.status.success(), "{name}: {}", String::from_utf8_lossy(&output.stderr));
+                assert_eq!(Command::new(&out).status().unwrap().code(), Some(7), "{name}");
             }
         }
     }
@@ -249,11 +211,7 @@ fn icf_keeps_script_output_section_ownership() {
         ("direct", t.obj("icf.s", source, &[])),
         (
             "prescan",
-            t.obj(
-                "icf_merge.s",
-                &format!("{source}.section .rodata.str1.1,\"aMS\",@progbits,1\n.asciz \"x\"\n"),
-                &[],
-            ),
+            t.obj("icf_merge.s", &format!("{source}.section .rodata.str1.1,\"aMS\",@progbits,1\n.asciz \"x\"\n"), &[]),
         ),
     ];
     let bald_lld = t.path("ld.lld");
@@ -268,14 +226,9 @@ fn icf_keeps_script_output_section_ownership() {
         ("same", same.to_string(), Some(99)),
         ("xref", format!("NOCROSSREFS(.text .other)\n{split}"), None),
     ];
-    for linker in [
-        bald_executable(),
-        bald_lld,
-        reference_lld_path(Flavor::LdLld),
-    ] {
-        for ((name, script, expected), (route, object)) in cases
-            .iter()
-            .flat_map(|case| objects.iter().map(move |object| (case, object)))
+    for linker in [bald_executable(), bald_lld, reference_lld_path(Flavor::LdLld)] {
+        for ((name, script, expected), (route, object)) in
+            cases.iter().flat_map(|case| objects.iter().map(move |object| (case, object)))
         {
             let name = format!("{name}-{route}");
             let script_path = t.path(&format!("{name}.ld"));
@@ -294,11 +247,7 @@ fn icf_keeps_script_output_section_ownership() {
             let context = format!("{} {name}", linker.display());
             match expected {
                 Some(code) => {
-                    assert!(
-                        output.status.success(),
-                        "{context}: {}",
-                        String::from_utf8_lossy(&output.stderr)
-                    );
+                    assert!(output.status.success(), "{context}: {}", String::from_utf8_lossy(&output.stderr));
                     let status = Command::new(&out).status().unwrap();
                     assert_eq!(status.code(), Some(*code), "{context}");
                 }

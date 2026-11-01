@@ -8,17 +8,11 @@ trait ChunkBySlice<T>: AsRef<[T]> + Default + Send {
     fn chunk_by(self, pred: &impl Fn(&T, &T) -> bool) -> impl Iterator<Item = Self>;
 
     fn find(&self, pred: &impl Fn(&T, &T) -> bool, start: usize, end: usize) -> Option<usize> {
-        self.as_ref()[start..end]
-            .windows(2)
-            .position(move |w| !pred(&w[0], &w[1]))
-            .map(|i| i + 1)
+        self.as_ref()[start..end].windows(2).position(move |w| !pred(&w[0], &w[1])).map(|i| i + 1)
     }
 
     fn rfind(&self, pred: &impl Fn(&T, &T) -> bool, end: usize) -> Option<usize> {
-        self.as_ref()[..end]
-            .windows(2)
-            .rposition(move |w| !pred(&w[0], &w[1]))
-            .map(|i| i + 1)
+        self.as_ref()[..end].windows(2).rposition(move |w| !pred(&w[0], &w[1])).map(|i| i + 1)
     }
 }
 
@@ -81,18 +75,10 @@ where
             };
 
             // Create the left split before the separator.
-            let left = Self {
-                slice: left,
-                tail: left_tail,
-                ..self
-            };
+            let left = Self { slice: left, tail: left_tail, ..self };
 
             // Create the right split following the separator.
-            let right = Self {
-                slice: right,
-                tail: right_tail,
-                ..self
-            };
+            let right = Self { slice: right, tail: right_tail, ..self };
 
             (left, Some(right))
         } else {
@@ -105,9 +91,7 @@ where
     where
         F: Folder<Self::Item>,
     {
-        let Self {
-            slice, pred, tail, ..
-        } = self;
+        let Self { slice, pred, tail, .. } = self;
 
         let (slice, tail) = if tail == slice.as_ref().len() {
             // No tail section, so just let `consume_iter` do it all.
@@ -146,18 +130,13 @@ pub struct ChunkBy<'data, T, P> {
 
 impl<T, P: Clone> Clone for ChunkBy<'_, T, P> {
     fn clone(&self) -> Self {
-        ChunkBy {
-            pred: self.pred.clone(),
-            slice: self.slice,
-        }
+        ChunkBy { pred: self.pred.clone(), slice: self.slice }
     }
 }
 
 impl<T: fmt::Debug, P> fmt::Debug for ChunkBy<'_, T, P> {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.debug_struct("ChunkBy")
-            .field("slice", &self.slice)
-            .finish()
+        f.debug_struct("ChunkBy").field("slice", &self.slice).finish()
     }
 }
 
@@ -179,12 +158,7 @@ where
         C: UnindexedConsumer<Self::Item>,
     {
         bridge_unindexed(
-            ChunkByProducer {
-                tail: self.slice.len(),
-                slice: self.slice,
-                pred: &self.pred,
-                marker: PhantomData,
-            },
+            ChunkByProducer { tail: self.slice.len(), slice: self.slice, pred: &self.pred, marker: PhantomData },
             consumer,
         )
     }
@@ -203,9 +177,7 @@ pub struct ChunkByMut<'data, T, P> {
 
 impl<T: fmt::Debug, P> fmt::Debug for ChunkByMut<'_, T, P> {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.debug_struct("ChunkByMut")
-            .field("slice", &self.slice)
-            .finish()
+        f.debug_struct("ChunkByMut").field("slice", &self.slice).finish()
     }
 }
 
@@ -227,12 +199,7 @@ where
         C: UnindexedConsumer<Self::Item>,
     {
         bridge_unindexed(
-            ChunkByProducer {
-                tail: self.slice.len(),
-                slice: self.slice,
-                pred: &self.pred,
-                marker: PhantomData,
-            },
+            ChunkByProducer { tail: self.slice.len(), slice: self.slice, pred: &self.pred, marker: PhantomData },
             consumer,
         )
     }

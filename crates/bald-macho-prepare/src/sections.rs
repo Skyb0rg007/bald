@@ -78,11 +78,7 @@ fn merge_impl<const ROUTED: bool>(
         .par_iter()
         .fold(rustc_hash::FxHashSet::default, |mut keys, object| {
             for section in &object.sections {
-                keys.insert(section_names::<ROUTED>(
-                    section,
-                    separate_cstring_literals,
-                    routing,
-                ));
+                keys.insert(section_names::<ROUTED>(section, separate_cstring_literals, routing));
             }
             keys
         })
@@ -92,11 +88,7 @@ fn merge_impl<const ROUTED: bool>(
         })
         .into_iter()
         .collect();
-    let key_ids: FxHashMap<(&str, &str), usize> = keys
-        .iter()
-        .enumerate()
-        .map(|(id, &key)| (key, id))
-        .collect();
+    let key_ids: FxHashMap<(&str, &str), usize> = keys.iter().enumerate().map(|(id, &key)| (key, id)).collect();
     // With what layout reads, so the serial pass need not stream every
     // section record again.
     let kept: Vec<Kept> = visit
@@ -117,8 +109,7 @@ fn merge_impl<const ROUTED: bool>(
     // unwind to name, which the recorded state decides the same way.
     let frames: u64 = (kept.iter())
         .filter(|kept| {
-            let section =
-                &objects[kept.atom.object().index()].sections[kept.atom.section().index()];
+            let section = &objects[kept.atom.object().index()].sections[kept.atom.section().index()];
             section.segname == "__TEXT" && section.sectname == "__eh_frame"
         })
         .map(|kept| kept.size)
@@ -127,24 +118,12 @@ fn merge_impl<const ROUTED: bool>(
     let mut output = Vec::new();
     let mut output_of_key: Vec<Option<usize>> = vec![None; keys.len()];
     let mut placements = MachoPlacements::new(objects.iter().map(|object| object.sections.len()));
-    for Kept {
-        atom,
-        key,
-        size,
-        align_pow2,
-        align_modulus,
-        flags,
-    } in kept
-    {
+    for Kept { atom, key, size, align_pow2, align_modulus, flags } in kept {
         let index = *output_of_key[key].get_or_insert_with(|| {
             let section = &objects[atom.object().index()].sections[atom.section().index()];
             output.push(OutSec {
-                segname: section_names::<ROUTED>(section, separate_cstring_literals, routing)
-                    .0
-                    .to_owned(),
-                sectname: section_names::<ROUTED>(section, separate_cstring_literals, routing)
-                    .1
-                    .to_owned(),
+                segname: section_names::<ROUTED>(section, separate_cstring_literals, routing).0.to_owned(),
+                sectname: section_names::<ROUTED>(section, separate_cstring_literals, routing).1.to_owned(),
                 flags: section.flags,
                 align_pow2: section.align_pow2,
                 size: 0,
@@ -159,8 +138,7 @@ fn merge_impl<const ROUTED: bool>(
         });
         let out = &mut output[index];
         if out.flags & bald_macho_types::SECTION_TYPE != flags & bald_macho_types::SECTION_TYPE
-            && !objects[atom.object().index()].sections[atom.section().index()]
-                .compatible_type(out.flags)
+            && !objects[atom.object().index()].sections[atom.section().index()].compatible_type(out.flags)
         {
             anyhow::bail!(
                 "{}: section ({},{}) has conflicting section types {:#x} and {:#x}",
@@ -172,12 +150,8 @@ fn merge_impl<const ROUTED: bool>(
             );
         }
         out.align_pow2 = out.align_pow2.max(align_pow2);
-        out.flags |= flags
-            & (bald_macho_types::S_ATTR_PURE_INSTRUCTIONS
-                | bald_macho_types::S_ATTR_SOME_INSTRUCTIONS);
-        let alignment = 1u64
-            .checked_shl(align_pow2)
-            .context("Mach-O input-section alignment exponent is too large")?;
+        out.flags |= flags & (bald_macho_types::S_ATTR_PURE_INSTRUCTIONS | bald_macho_types::S_ATTR_SOME_INSTRUCTIONS);
+        let alignment = 1u64.checked_shl(align_pow2).context("Mach-O input-section alignment exponent is too large")?;
         out.size = out
             .size
             .checked_add(align_modulus.wrapping_sub(out.size) & (alignment - 1))
@@ -186,29 +160,13 @@ fn merge_impl<const ROUTED: bool>(
         out.parts.push((atom, offset));
         // An incremental image gives atoms a slot to grow into, except in a
         // section whose `section$` bounds would then span the gaps.
-        let slot =
-            if incremental && !bounded.contains(&(out.segname.as_str(), out.sectname.as_str())) {
-                bald_macho_core::incremental_atom_slot(
-                    &out.segname,
-                    &out.sectname,
-                    flags,
-                    size,
-                    frames_slack,
-                )
-            } else {
-                size
-            };
-        out.size = out
-            .size
-            .checked_add(slot)
-            .context("merged Mach-O output section exceeds u64")?;
-        placements.set(
-            atom,
-            Some(Placement {
-                out_sec: OutputSectionId::from_usize_unchecked(index),
-                offset,
-            }),
-        );
+        let slot = if incremental && !bounded.contains(&(out.segname.as_str(), out.sectname.as_str())) {
+            bald_macho_core::incremental_atom_slot(&out.segname, &out.sectname, flags, size, frames_slack)
+        } else {
+            size
+        };
+        out.size = out.size.checked_add(slot).context("merged Mach-O output section exceeds u64")?;
+        placements.set(atom, Some(Placement { out_sec: OutputSectionId::from_usize_unchecked(index), offset }));
     }
     for (&atom, &representative) in folds {
         placements.set(atom, placements.get(representative));
@@ -237,27 +195,21 @@ fn visit_order(order_file: Option<&[BytePattern]>, objects: &[MachoObject]) -> V
             .iter()
             .enumerate()
             .flat_map(|(object, input)| {
-                (0..input.sections.len())
-                    .map(move |section| AtomId::from_indices_unchecked(object, section))
+                (0..input.sections.len()).map(move |section| AtomId::from_indices_unchecked(object, section))
             })
             .collect()
     };
     let Some(order) = order_file else {
         return default();
     };
-    let mut rank: FxHashMap<&[u8], usize> =
-        FxHashMap::with_capacity_and_hasher(order.len(), Default::default());
+    let mut rank: FxHashMap<&[u8], usize> = FxHashMap::with_capacity_and_hasher(order.len(), Default::default());
     let mut qualified: FxHashMap<(&[u8], &[u8]), usize> = FxHashMap::default();
     for (index, record) in order.iter().enumerate() {
         let line = record.as_bytes();
         let qualifier = if line.contains(&b':') {
             [b".o:".as_slice(), b".o):".as_slice()]
                 .into_iter()
-                .find_map(|end| {
-                    line.windows(end.len())
-                        .position(|part| part == end)
-                        .map(|at| at + end.len() - 1)
-                })
+                .find_map(|end| line.windows(end.len()).position(|part| part == end).map(|at| at + end.len() - 1))
         } else {
             None
         };
@@ -293,11 +245,8 @@ fn visit_order(order_file: Option<&[BytePattern]>, objects: &[MachoObject]) -> V
             }
             let name = object.sym_name(symbol);
             let listed = rank.get(name).copied();
-            let constrained = if qualified.is_empty() {
-                None
-            } else {
-                qualified.get(&(object_key.as_bytes(), name)).copied()
-            };
+            let constrained =
+                if qualified.is_empty() { None } else { qualified.get(&(object_key.as_bytes(), name)).copied() };
             if let Some(symbol_rank) = listed.into_iter().chain(constrained).min() {
                 let section = object.sym_sect[symbol_index];
                 let current = best.entry(section).or_insert(symbol_rank);
@@ -306,20 +255,15 @@ fn visit_order(order_file: Option<&[BytePattern]>, objects: &[MachoObject]) -> V
         }
         for section in 0..object.sections.len() {
             match best.get(&InputSectionId::from_usize_unchecked(section)) {
-                Some(&section_rank) => ranked.push((
-                    section_rank,
-                    AtomId::from_indices_unchecked(object_index, section),
-                )),
+                Some(&section_rank) => {
+                    ranked.push((section_rank, AtomId::from_indices_unchecked(object_index, section)))
+                }
                 None => rest.push(AtomId::from_indices_unchecked(object_index, section)),
             }
         }
     }
     ranked.sort_unstable();
-    ranked
-        .into_iter()
-        .map(|(_, atom)| atom)
-        .chain(rest)
-        .collect()
+    ranked.into_iter().map(|(_, atom)| atom).chain(rest).collect()
 }
 
 fn section_names<'a, const ROUTED: bool>(
@@ -335,9 +279,5 @@ fn section_names<'a, const ROUTED: bool>(
         }
         names => names,
     };
-    if ROUTED {
-        routing.input(names.0, names.1)
-    } else {
-        names
-    }
+    if ROUTED { routing.input(names.0, names.1) } else { names }
 }

@@ -3,12 +3,7 @@ use bald_input_archive::{display_name, lto_module_name};
 #[test]
 fn port_identifiers_retain_exact_member_names_offsets_and_internal_identity() {
     for (input, elf, macho, display) in [
-        (
-            "lib.a(at 88:b.o)",
-            "lib.a(b.o at 88)",
-            "lib.a(b.o)88",
-            "lib.a(b.o)",
-        ),
+        ("lib.a(at 88:b.o)", "lib.a(b.o at 88)", "lib.a(b.o)88", "lib.a(b.o)"),
         (
             "x.a(at 456:path/long name.o)",
             "x.a(path/long name.o at 456)",
@@ -21,10 +16,7 @@ fn port_identifiers_retain_exact_member_names_offsets_and_internal_identity() {
         assert_eq!(lto_module_name(input, true), macho);
         assert_eq!(display_name(input), display);
     }
-    assert_ne!(
-        lto_module_name("a.a(at 8:a.o)", false),
-        lto_module_name("a.a(at 80:a.o)", false)
-    );
+    assert_ne!(lto_module_name("a.a(at 8:a.o)", false), lto_module_name("a.a(at 80:a.o)", false));
 }
 
 #[test]

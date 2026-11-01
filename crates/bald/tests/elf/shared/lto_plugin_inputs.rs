@@ -35,10 +35,7 @@ int main(void) {
 }
 "#,
     );
-    let file1 = ir(
-        "f1.c",
-        "int s1(void); extern int s1_v;\nint file1(void) { return s1() * 1000 + s1_v; }\n",
-    );
+    let file1 = ir("f1.c", "int s1(void); extern int s1_v;\nint file1(void) { return s1() * 1000 + s1_v; }\n");
     let file0 = compile_with(
         &t,
         "gcc",
@@ -49,10 +46,7 @@ int main(void) {
     let lib = archive(&t, "libz.a", &[&file0]);
     let exe = t.path("weakened.out");
     output_ok(
-        with_bald("gcc", &t)
-            .args(["-flto", "-Wl,--gc-sections", "-o"])
-            .arg(&exe)
-            .args([&main, &file1, &lib]),
+        with_bald("gcc", &t).args(["-flto", "-Wl,--gc-sections", "-o"]).arg(&exe).args([&main, &file1, &lib]),
         "LTO link",
     );
     let res = run(&exe);
@@ -69,29 +63,13 @@ fn gcc_ir_members_with_several_symbol_tables_extract_for_each() {
     let ir = |name: &str, src: &str| compile_with(&t, "gcc", &["-O2", "-flto"], name, src);
     let a = ir("a.c", "int first(void) { return 1; }\n");
     let b = ir("b.c", "int second(void) { return 2; }\n");
-    let main = ir(
-        "m.c",
-        "#include <stdio.h>\nint second(void);\nint main(void) { printf(\"%d\\n\", second()); return 0; }\n",
-    );
+    let main =
+        ir("m.c", "#include <stdio.h>\nint second(void);\nint main(void) { printf(\"%d\\n\", second()); return 0; }\n");
     let combined = t.path("cat.o");
-    output_ok(
-        Command::new("ld")
-            .arg("-r")
-            .arg(&a)
-            .arg(&b)
-            .arg("-o")
-            .arg(&combined),
-        "ld -r",
-    );
+    output_ok(Command::new("ld").arg("-r").arg(&a).arg(&b).arg("-o").arg(&combined), "ld -r");
     let lib = archive(&t, "l.a", &[&combined]);
     let exe = t.path("second.out");
-    output_ok(
-        with_bald("gcc", &t)
-            .args(["-O2", "-flto", "-o"])
-            .arg(&exe)
-            .args([&main, &lib]),
-        "LTO link",
-    );
+    output_ok(with_bald("gcc", &t).args(["-O2", "-flto", "-o"]).arg(&exe).args([&main, &lib]), "LTO link");
     assert_eq!(String::from_utf8_lossy(&run(&exe).stdout), "2\n");
 }
 
@@ -110,13 +88,7 @@ fn plugin_pass_through_libraries_add_no_unneeded_dt_needed() {
         "#include <stdio.h>\nint main(void) { puts(\"hi\"); return 0; }\n",
     );
     let exe = t.path("needed.out");
-    output_ok(
-        with_bald("gcc", &t)
-            .args(["-O2", "-flto", "-o"])
-            .arg(&exe)
-            .arg(&main),
-        "LTO link",
-    );
+    output_ok(with_bald("gcc", &t).args(["-O2", "-flto", "-o"]).arg(&exe).arg(&main), "LTO link");
     let dynamic = readelf_stdout(&["-dW"], &exe);
     assert!(!dynamic.contains("libgcc_s"), "{dynamic}");
     assert!(dynamic.contains("libc.so"), "{dynamic}");
@@ -141,11 +113,7 @@ fn exclude_libs_hides_symver_aliases_of_gcc_ir() {
     );
     let lib = archive(&t, "l.a", &[&member]);
     let map = t.path("v.map");
-    std::fs::write(
-        &map,
-        "VER_1 { global: *; };\nVER_2 { global: api; } VER_1;\n",
-    )
-    .unwrap();
+    std::fs::write(&map, "VER_1 { global: *; };\nVER_2 { global: api; } VER_1;\n").unwrap();
     let so = t.path("o.so");
     output_ok(
         with_bald("gcc", &t)
@@ -160,8 +128,9 @@ fn exclude_libs_hides_symver_aliases_of_gcc_ir() {
     let symbols = readelf_stdout(&["--dyn-syms", "-W"], &so);
     for name in ["api", "impl_v1"] {
         assert!(
-            !symbols.lines().any(|line| line.contains(" FUNC ")
-                && line.split_whitespace().last().unwrap().starts_with(name)),
+            !symbols
+                .lines()
+                .any(|line| line.contains(" FUNC ") && line.split_whitespace().last().unwrap().starts_with(name)),
             "{symbols}"
         );
     }
@@ -176,10 +145,7 @@ fn equal_weak_ir_definitions_go_to_the_first_extracted_member() {
     // although f0 comes first in the archive.
     let t = TestDir::new();
     let ir = |name: &str, src: &str| compile_with(&t, "clang", &["-O2", "-flto"], name, src);
-    let f0 = ir(
-        "f0.c",
-        "__attribute__((weak)) int pick(void) { return 0; }\nint dep(void) { return 100; }\n",
-    );
+    let f0 = ir("f0.c", "__attribute__((weak)) int pick(void) { return 0; }\nint dep(void) { return 100; }\n");
     let f1 = ir(
         "f1.c",
         "__attribute__((weak)) int pick(void) { return 1; }\n\
@@ -211,22 +177,16 @@ fn ld_lld_defsym_and_script_assignments_preempt_ir_definitions() {
     }
     let t = TestDir::new();
     let ir = |name: &str, src: &str| compile_with(&t, "clang", &["-O2", "-flto"], name, src);
-    let f = ir(
-        "f.c",
-        "int foo(void) { return 1; }\nint bar(void) { return 2; }\n",
-    );
-    let main = ir(
-        "m.c",
-        "#include <stdio.h>\nint foo(void);\nint main(void) { printf(\"%d\\n\", foo()); return 0; }\n",
-    );
+    let f = ir("f.c", "int foo(void) { return 1; }\nint bar(void) { return 2; }\n");
+    let main =
+        ir("m.c", "#include <stdio.h>\nint foo(void);\nint main(void) { printf(\"%d\\n\", foo()); return 0; }\n");
     let lld = t.path("ld.lld");
     std::os::unix::fs::symlink(bald_executable(), &lld).unwrap();
     let script = t.path("s.lds");
     std::fs::write(&script, "foo = bar;\n").unwrap();
-    for (name, option) in [
-        ("defsym", "-Wl,--defsym,foo=bar".to_string()),
-        ("script", format!("-Wl,{}", script.display())),
-    ] {
+    for (name, option) in
+        [("defsym", "-Wl,--defsym,foo=bar".to_string()), ("script", format!("-Wl,{}", script.display()))]
+    {
         let exe = t.path(&format!("{name}.out"));
         output_ok(
             Command::new("clang")

@@ -50,18 +50,13 @@ pub fn prepare(
                 .enumerate()
                 .find_map(|(index, segment)| {
                     let end = segment.vmaddr.checked_add(segment.filesize)?;
-                    (segment.vmaddr <= address && address < end).then_some((
-                        index,
-                        segment.vmaddr,
-                        end,
-                    ))
+                    (segment.vmaddr <= address && address < end).then_some((index, segment.vmaddr, end))
                 })
                 .ok_or("new fixup is outside the file-backed image")?,
         };
         previous = Some((index, start, end));
         let pages = ((address - start) >> shifts[index]) + 1;
-        required[index] =
-            required[index].max(u16::try_from(pages).map_err(|_| "too many chained pages")?);
+        required[index] = required[index].max(u16::try_from(pages).map_err(|_| "too many chained pages")?);
     }
     if required == old_counts {
         return Ok(segments);
@@ -76,10 +71,7 @@ pub fn prepare(
                 blob,
                 index,
                 pages,
-                image.segments[index]
-                    .vmaddr
-                    .checked_sub(image.base())
-                    .ok_or("fixup is before image base")?,
+                image.segments[index].vmaddr.checked_sub(image.base()).ok_or("fixup is before image base")?,
                 old.map_or(image.arch.page(), |segment| segment.page_size),
                 old.map_or(arm64e, |segment| segment.arm64e),
             )?;
@@ -97,11 +89,7 @@ fn parse(blob: &[u8], image: &OutputImage) -> Result<Vec<SegmentStarts>, String>
         .checked_add(4)
         .and_then(|at| count.checked_mul(4)?.checked_add(at))
         .ok_or("chained segment index overflows")?;
-    if count != image.segments.len()
-        || root_end > imports
-        || imports > symbols
-        || symbols > blob.len()
-    {
+    if count != image.segments.len() || root_end > imports || imports > symbols || symbols > blob.len() {
         return Err("chained segment index does not describe the image".into());
     }
     let mut segments = Vec::new();
@@ -110,9 +98,7 @@ fn parse(blob: &[u8], image: &OutputImage) -> Result<Vec<SegmentStarts>, String>
         if info == 0 {
             continue;
         }
-        let at = starts
-            .checked_add(info)
-            .ok_or("chained segment offset overflows")?;
+        let at = starts.checked_add(info).ok_or("chained segment offset overflows")?;
         let size = read_u32_le(blob, at).ok_or("bad chained segment")? as usize;
         let page_size = u64::from(read_u16_le(blob, at + 4).ok_or("bad chained page size")?);
         let pages = usize::from(read_u16_le(blob, at + 20).ok_or("bad chained page count")?);
@@ -139,10 +125,7 @@ fn parse(blob: &[u8], image: &OutputImage) -> Result<Vec<SegmentStarts>, String>
             shift: page_size.trailing_zeros(),
         });
     }
-    let mut spans: Vec<_> = segments
-        .iter()
-        .map(|segment| (segment.starts - 22, segment.end))
-        .collect();
+    let mut spans: Vec<_> = segments.iter().map(|segment| (segment.starts - 22, segment.end)).collect();
     spans.sort_unstable();
     if spans.windows(2).any(|pair| pair[0].1 > pair[1].0) {
         return Err("chained segment records overlap".into());
@@ -184,12 +167,7 @@ impl SegmentStarts {
             return Err("chain page is outside its segment".into());
         }
         let value = read_u16_le(blob, self.starts + page * 2).ok_or("bad chained page start")?;
-        let mut result = PageChains {
-            blob,
-            single: None,
-            overflow: None,
-            end: self.end,
-        };
+        let mut result = PageChains { blob, single: None, overflow: None, end: self.end };
         if value == DYLD_CHAINED_PTR_START_NONE {
             return Ok(result);
         }

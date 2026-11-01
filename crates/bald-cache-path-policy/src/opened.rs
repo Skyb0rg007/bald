@@ -23,10 +23,7 @@ impl<'a> Inputs<'a> {
         self.files.is_empty()
     }
     pub fn new(policy: Option<&CachePaths>) -> Self {
-        Self {
-            policy: policy.cloned(),
-            ..Self::default()
-        }
+        Self { policy: policy.cloned(), ..Self::default() }
     }
 
     /// Open and stat once, under the loader's namespace policy. Nonblocking
@@ -46,12 +43,7 @@ impl<'a> Inputs<'a> {
                     use std::os::unix::fs::OpenOptionsExt as _;
                     options.custom_flags(libc::O_NONBLOCK);
                 }
-                (
-                    options
-                        .open(path)
-                        .with_context(|| format!("cannot open {}", path.display()))?,
-                    None,
-                )
+                (options.open(path).with_context(|| format!("cannot open {}", path.display()))?, None)
             }
         };
         let metadata = metadata.map_or_else(|| file.metadata(), Ok)?;
@@ -65,18 +57,9 @@ impl<'a> Inputs<'a> {
     }
 
     /// A mapped header and the later input body share one guarded opening.
-    pub fn header(
-        &mut self,
-        path: &Path,
-        file: &File,
-        now: Metadata,
-        storage: &'a LinkStorage,
-    ) -> Result<[u8; 20]> {
+    pub fn header(&mut self, path: &Path, file: &File, now: Metadata, storage: &'a LinkStorage) -> Result<[u8; 20]> {
         let mut header = [0; 20];
-        if now.len() < 20
-            || now.len() > MAX_ITEM
-            || self.bytes.saturating_add(now.len()) > MAX_BYTES
-        {
+        if now.len() < 20 || now.len() > MAX_ITEM || self.bytes.saturating_add(now.len()) > MAX_BYTES {
             if bald_input_io::read_full(file, &mut header)? != header.len() {
                 anyhow::bail!("truncated input header");
             }
@@ -87,35 +70,17 @@ impl<'a> Inputs<'a> {
         let map = unsafe { MmapOptions::new().len(now.len() as usize).map(file) }?;
         header.copy_from_slice(&map[..20]);
         self.bytes += now.len();
-        self.files.insert(
-            path.to_owned(),
-            Read {
-                stable: false,
-                hash: 0,
-                data: storage.retain(map),
-                metadata: now,
-            },
-        );
+        self.files.insert(path.to_owned(), Read { stable: false, hash: 0, data: storage.retain(map), metadata: now });
         Ok(header)
     }
 
     /// No metadata from this handoff may authorize cache reuse or publication.
     /// Cached invocations and changed namespace policies use the normal loader.
-    pub fn read_cold(
-        &self,
-        path: &Path,
-        policy: Option<&CachePaths>,
-        cached: bool,
-    ) -> Option<Read<'a>> {
+    pub fn read_cold(&self, path: &Path, policy: Option<&CachePaths>, cached: bool) -> Option<Read<'a>> {
         if cached || self.policy.as_ref() != policy {
             return None;
         }
         let read = self.files.get(path)?;
-        Some(Read {
-            stable: false,
-            hash: 0,
-            data: read.data,
-            metadata: read.metadata.clone(),
-        })
+        Some(Read { stable: false, hash: 0, data: read.data, metadata: read.metadata.clone() })
     }
 }

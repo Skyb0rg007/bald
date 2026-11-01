@@ -5,33 +5,14 @@ use crate::{CandidateId, Target};
 
 fn cases() -> Vec<(Target, u64)> {
     vec![
-        (
-            Target::Cand(CandidateId::from_usize_unchecked(123), u64::MAX),
-            14092058500660421566u64,
-        ),
-        (
-            Target::Absolute(0x1122334455667788, u64::MAX - 2),
-            17760638851840679715u64,
-        ),
+        (Target::Cand(CandidateId::from_usize_unchecked(123), u64::MAX), 14092058500660421566u64),
+        (Target::Absolute(0x1122334455667788, u64::MAX - 2), 17760638851840679715u64),
         (Target::Global(u32::MAX, u64::MAX), 12596756981839198540u64),
+        (Target::Section(InputSectionId::from_usize_unchecked(3, 2), u64::MAX), 7410110971431343158u64),
+        (Target::Merge(31, u64::MAX, u64::MAX - 1), 2052670125978087545u64),
+        (Target::Merge(u64::from(u32::MAX) + 1, u64::MAX, u64::MAX), 14946260228691693608u64),
         (
-            Target::Section(InputSectionId::from_usize_unchecked(3, 2), u64::MAX),
-            7410110971431343158u64,
-        ),
-        (
-            Target::Merge(31, u64::MAX, u64::MAX - 1),
-            2052670125978087545u64,
-        ),
-        (
-            Target::Merge(u64::from(u32::MAX) + 1, u64::MAX, u64::MAX),
-            14946260228691693608u64,
-        ),
-        (
-            Target::UnmappedMerge(
-                InputSectionId::from_usize_unchecked(3, 2),
-                u64::MAX,
-                u64::MAX - 2,
-            ),
+            Target::UnmappedMerge(InputSectionId::from_usize_unchecked(3, 2), u64::MAX, u64::MAX - 2),
             16821031899124240650u64,
         ),
         (
@@ -43,17 +24,11 @@ fn cases() -> Vec<(Target, u64)> {
             17407269484550525839u64,
         ),
         (
-            Target::Indirect(
-                InputSymbolId::from_usize_unchecked(u32::MAX as usize, u32::MAX as usize),
-                u64::MAX,
-            ),
+            Target::Indirect(InputSymbolId::from_usize_unchecked(u32::MAX as usize, u32::MAX as usize), u64::MAX),
             9255218984618080469u64,
         ),
         (Target::Lsda(u64::MAX), 1028001815872769784u64),
-        (
-            Target::Merge(u64::MAX, u64::from(u32::MAX) + 1, 0),
-            17553106648712107254u64,
-        ),
+        (Target::Merge(u64::MAX, u64::from(u32::MAX) + 1, 0), 17553106648712107254u64),
     ]
 }
 
@@ -100,17 +75,10 @@ fn separate_wide_indices_and_concurrent_inserts_use_full_identity() {
     let second = CompactTarget::from_view(view, &context);
     assert_ne!(first.head, second.head);
     assert!(first.same_static(second, &context));
-    let different = CompactTarget::from_view(
-        Target::Merge(u64::MAX, u64::MAX - 2, u64::MAX - 1),
-        &context,
-    );
+    let different = CompactTarget::from_view(Target::Merge(u64::MAX, u64::MAX - 2, u64::MAX - 1), &context);
     assert!(!first.same_static(different, &context));
     let other_kind = CompactTarget::from_view(
-        Target::UnmappedMerge(
-            InputSectionId::from_usize_unchecked(0, 0),
-            u64::MAX - 1,
-            u64::MAX - 2,
-        ),
+        Target::UnmappedMerge(InputSectionId::from_usize_unchecked(0, 0), u64::MAX - 1, u64::MAX - 2),
         &context,
     );
     assert!(!first.same_static(other_kind, &context));
@@ -118,11 +86,7 @@ fn separate_wide_indices_and_concurrent_inserts_use_full_identity() {
         let handles: Vec<_> = (0..4)
             .map(|_| {
                 let context = &context;
-                scope.spawn(move || {
-                    (0..128)
-                        .map(|_| CompactTarget::from_view(view, context))
-                        .collect::<Vec<_>>()
-                })
+                scope.spawn(move || (0..128).map(|_| CompactTarget::from_view(view, context)).collect::<Vec<_>>())
             })
             .collect();
         for handle in handles {
@@ -139,11 +103,7 @@ fn separate_wide_indices_and_concurrent_inserts_use_full_identity() {
 fn original_fields_rebind_to_new_section_ordinals_and_pool_indices() {
     let old = TargetContext::new([1, 3]).unwrap();
     let new = TargetContext::new([17, 3]).unwrap();
-    let view = Target::UnmappedMerge(
-        InputSectionId::from_usize_unchecked(1, 2),
-        u64::MAX,
-        u64::MAX - 2,
-    );
+    let view = Target::UnmappedMerge(InputSectionId::from_usize_unchecked(1, 2), u64::MAX, u64::MAX - 2);
     let before = CompactTarget::from_view(view, &old);
     let after = CompactTarget::from_view(before.identity(&old), &new);
     assert_ne!(before.head, after.head);
@@ -185,53 +145,22 @@ fn inline_boundaries_and_pool_fallback_keep_every_original_bit() {
         for item in [0, u32::MAX] {
             let section = InputSectionId::from_u32(file, item);
             views.push(Target::Section(section, u64::MAX));
-            views.push(Target::Indirect(
-                InputSymbolId::from_usize_unchecked(file as usize, item as usize),
-                u64::MAX,
-            ));
+            views.push(Target::Indirect(InputSymbolId::from_usize_unchecked(file as usize, item as usize), u64::MAX));
         }
     }
-    for extra in [
-        i64::MIN,
-        -(1i64 << 27) - 1,
-        -(1 << 27),
-        -1,
-        0,
-        (1 << 27) - 1,
-        1 << 27,
-        i64::MAX,
-    ] {
+    for extra in [i64::MIN, -(1i64 << 27) - 1, -(1 << 27), -1, 0, (1 << 27) - 1, 1 << 27, i64::MAX] {
         for namespace in [0, u64::from(u32::MAX), u64::from(u32::MAX) + 1, u64::MAX] {
             views.push(Target::Merge(namespace, u64::MAX, extra as u64));
         }
-        views.push(Target::UnmappedMerge(
-            InputSectionId::from_u32(3, 2),
-            u64::MAX,
-            extra as u64,
-        ));
+        views.push(Target::UnmappedMerge(InputSectionId::from_u32(3, 2), u64::MAX, extra as u64));
     }
-    for addend in [
-        i64::MIN,
-        -(1i64 << 59) - 1,
-        -(1 << 59),
-        -1,
-        0,
-        (1 << 59) - 1,
-        1 << 59,
-        i64::MAX,
-    ] {
+    for addend in [i64::MIN, -(1i64 << 59) - 1, -(1 << 59), -1, 0, (1 << 59) - 1, 1 << 59, i64::MAX] {
         let view = Target::Absolute(u64::MAX, addend as u64);
         let record = CompactTarget::from_view(view, &context);
-        assert_eq!(
-            record.is_wide(),
-            !(-(1i64 << 59)..(1i64 << 59)).contains(&addend)
-        );
+        assert_eq!(record.is_wide(), !(-(1i64 << 59)..(1i64 << 59)).contains(&addend));
         views.push(view);
     }
-    views.push(Target::Cand(
-        CandidateId::from_usize_unchecked(u32::MAX as usize),
-        u64::MAX,
-    ));
+    views.push(Target::Cand(CandidateId::from_usize_unchecked(u32::MAX as usize), u64::MAX));
     for view in views {
         let record = CompactTarget::from_view(view, &context);
         assert!(record.identity(&context) == view);
@@ -272,10 +201,7 @@ fn full_width_generated_targets_match_the_original_enum() {
             3 => Target::Section(section, b),
             4 => Target::Merge(a, b, c),
             5 => Target::UnmappedMerge(section, b, c),
-            6 => Target::Indirect(
-                InputSymbolId::from_usize_unchecked(a as u32 as usize, (a >> 32) as u32 as usize),
-                b,
-            ),
+            6 => Target::Indirect(InputSymbolId::from_usize_unchecked(a as u32 as usize, (a >> 32) as u32 as usize), b),
             _ => Target::Lsda(a),
         };
         let record = CompactTarget::from_view(view, &context);

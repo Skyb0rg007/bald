@@ -7,12 +7,8 @@ use std::process::Command;
 
 /// Whether `tool` runs, and a PE runner is at hand.
 fn have(tool: &str) -> bool {
-    let runs = |program: &str| {
-        Command::new(program)
-            .arg("--version")
-            .output()
-            .is_ok_and(|output| output.status.success())
-    };
+    let runs =
+        |program: &str| Command::new(program).arg("--version").output().is_ok_and(|output| output.status.success());
     if !runs(tool) || (cfg!(not(windows)) && !runs("wine")) {
         eprintln!("skipping: {tool} and/or a PE runner not installed");
         return false;
@@ -23,10 +19,7 @@ fn have(tool: &str) -> bool {
 /// Compile `source` (named `name`) with `compiler` and its `flags` in `t`.
 fn compile(t: &P, compiler: &str, name: &str, source: &str, flags: &[&str]) {
     std::fs::write(t.path(name), source).unwrap();
-    run(Command::new(compiler)
-        .current_dir(t.dir.path())
-        .args(flags)
-        .args(["-c", name]));
+    run(Command::new(compiler).current_dir(t.dir.path()).args(flags).args(["-c", name]));
 }
 
 /// The standard output of `image` run in `t`'s own Wine prefix.
@@ -69,11 +62,7 @@ fn gcc_and_clang_typeinfo_comdats_merge() {
         ),
         &["--target=x86_64-w64-mingw32", "-O1"],
     );
-    run(&mut gcc_bald(
-        "x86_64-w64-mingw32-g++",
-        t.dir.path(),
-        &["-static", "a.o", "b.o", "-o", "m.exe"],
-    ));
+    run(&mut gcc_bald("x86_64-w64-mingw32-g++", t.dir.path(), &["-static", "a.o", "b.o", "-o", "m.exe"]));
     assert_eq!(output(&t, "m.exe"), "4Poly 4Poly\r\n");
 }
 
@@ -90,24 +79,10 @@ fn dlltool_delay_import_libraries_keep_their_tables_in_order() {
             continue;
         }
         let t = P::new();
-        compile(
-            &t,
-            &gcc,
-            "d.c",
-            "int dfunc(int x) { return x * 11; }\nint dfunc2(void) { return 5; }\n",
-            &[],
-        );
-        run(Command::new(&gcc)
-            .current_dir(t.dir.path())
-            .args(["-shared", "d.o", "-o", "d.dll"]));
-        std::fs::write(
-            t.path("d.def"),
-            "LIBRARY d.dll\nEXPORTS\n  dfunc\n  dfunc2\n",
-        )
-        .unwrap();
-        run(Command::new(&dlltool)
-            .current_dir(t.dir.path())
-            .args(["-d", "d.def", "-y", "libdd.a"]));
+        compile(&t, &gcc, "d.c", "int dfunc(int x) { return x * 11; }\nint dfunc2(void) { return 5; }\n", &[]);
+        run(Command::new(&gcc).current_dir(t.dir.path()).args(["-shared", "d.o", "-o", "d.dll"]));
+        std::fs::write(t.path("d.def"), "LIBRARY d.dll\nEXPORTS\n  dfunc\n  dfunc2\n").unwrap();
+        run(Command::new(&dlltool).current_dir(t.dir.path()).args(["-d", "d.def", "-y", "libdd.a"]));
         compile(
             &t,
             &gcc,
@@ -116,11 +91,7 @@ fn dlltool_delay_import_libraries_keep_their_tables_in_order() {
              int main() { printf(\"%d %d\\n\", dfunc(2), dfunc2()); return 0; }\n",
             &[],
         );
-        run(&mut gcc_bald(
-            &gcc,
-            t.dir.path(),
-            &["m.o", "-L.", "-ldd", "-o", "m.exe"],
-        ));
+        run(&mut gcc_bald(&gcc, t.dir.path(), &["m.o", "-L.", "-ldd", "-o", "m.exe"]));
         assert_eq!(output(&t, "m.exe"), "22 5\r\n", "{arch}");
     }
 }
@@ -138,16 +109,8 @@ fn resource_objects_merge_into_one_directory() {
     }
     let t = P::new();
     for (name, text) in [("a", "1 \"one\""), ("b", "33 \"thirty-three\"")] {
-        std::fs::write(
-            t.path(&format!("{name}.rc")),
-            format!("STRINGTABLE {{ {text} }}\n"),
-        )
-        .unwrap();
-        run(Command::new(windres).current_dir(t.dir.path()).args([
-            &format!("{name}.rc"),
-            "-o",
-            &format!("{name}.o"),
-        ]));
+        std::fs::write(t.path(&format!("{name}.rc")), format!("STRINGTABLE {{ {text} }}\n")).unwrap();
+        run(Command::new(windres).current_dir(t.dir.path()).args([&format!("{name}.rc"), "-o", &format!("{name}.o")]));
     }
     compile(
         &t,
@@ -159,30 +122,17 @@ fn resource_objects_merge_into_one_directory() {
          return 0; }\n",
         &[],
     );
-    run(&mut gcc_bald(
-        gcc,
-        t.dir.path(),
-        &["m.o", "a.o", "b.o", "-o", "m.exe"],
-    ));
+    run(&mut gcc_bald(gcc, t.dir.path(), &["m.o", "a.o", "b.o", "-o", "m.exe"]));
     assert_eq!(output(&t, "m.exe"), "1:one 33:thirty-three\r\n");
-    let error = gcc_bald(gcc, t.dir.path(), &["m.o", "a.o", "a.o", "-o", "d.exe"])
-        .output()
-        .unwrap();
+    let error = gcc_bald(gcc, t.dir.path(), &["m.o", "a.o", "a.o", "-o", "d.exe"]).output().unwrap();
     assert!(
-        String::from_utf8_lossy(&error.stderr).contains(
-            "duplicate resource: type STRINGTABLE (ID 6)/name ID 1/language 1033, in a.o and in a.o"
-        ),
+        String::from_utf8_lossy(&error.stderr)
+            .contains("duplicate resource: type STRINGTABLE (ID 6)/name ID 1/language 1033, in a.o and in a.o"),
         "{error:?}"
     );
     let error = Command::new(bald_executable())
         .current_dir(t.dir.path())
-        .args([
-            "/entry:main",
-            "/subsystem:console",
-            "/out:l.exe",
-            "a.o",
-            "b.o",
-        ])
+        .args(["/entry:main", "/subsystem:console", "/out:l.exe", "a.o", "b.o"])
         .output()
         .unwrap();
     assert!(
@@ -216,9 +166,7 @@ fn undefined_wrap_and_defsym_options_apply_to_pe() {
              int member_fn(void) { return 1; }\nint foo(void) { return 1; }\n",
             &[],
         );
-        run(Command::new(&ar)
-            .current_dir(t.dir.path())
-            .args(["rc", "libm.a", "member.o"]));
+        run(Command::new(&ar).current_dir(t.dir.path()).args(["rc", "libm.a", "member.o"]));
         compile(
             &t,
             &gcc,
@@ -235,44 +183,19 @@ fn undefined_wrap_and_defsym_options_apply_to_pe() {
         run(&mut gcc_bald(
             &gcc,
             t.dir.path(),
-            &[
-                "m.o",
-                "-L.",
-                "-lm",
-                "-Wl,--wrap,foo",
-                &alias,
-                &absolute,
-                "-Wl,-u,unknown_name",
-                "-o",
-                "m.exe",
-            ],
+            &["m.o", "-L.", "-lm", "-Wl,--wrap,foo", &alias, &absolute, "-Wl,-u,unknown_name", "-o", "m.exe"],
         ));
         assert_eq!(output(&t, "m.exe"), "member\r\n101 10 0x1234\r\n", "{arch}");
         // Without `-u` nothing pulls the member, and its constructor stays out.
         compile(&t, &gcc, "e.c", "int main() { return 0; }\n", &[]);
         let member_fn = format!("-Wl,-u,{c}member_fn");
-        for (args, expected) in [
-            (vec!["e.o", "-L.", "-lm"], ""),
-            (vec!["e.o", "-L.", &member_fn, "-lm"], "member\r\n"),
-        ] {
-            run(&mut gcc_bald(
-                &gcc,
-                t.dir.path(),
-                &[args.as_slice(), &["-o", "e.exe"]].concat(),
-            ));
+        for (args, expected) in [(vec!["e.o", "-L.", "-lm"], ""), (vec!["e.o", "-L.", &member_fn, "-lm"], "member\r\n")]
+        {
+            run(&mut gcc_bald(&gcc, t.dir.path(), &[args.as_slice(), &["-o", "e.exe"]].concat()));
             assert_eq!(output(&t, "e.exe"), expected, "{arch}");
         }
-        let error = gcc_bald(
-            &gcc,
-            t.dir.path(),
-            &["e.o", "-Wl,--defsym,x=main+1", "-o", "x.exe"],
-        )
-        .output()
-        .unwrap();
-        assert!(
-            String::from_utf8_lossy(&error.stderr).contains("--defsym takes only a number"),
-            "{error:?}"
-        );
+        let error = gcc_bald(&gcc, t.dir.path(), &["e.o", "-Wl,--defsym,x=main+1", "-o", "x.exe"]).output().unwrap();
+        assert!(String::from_utf8_lossy(&error.stderr).contains("--defsym takes only a number"), "{error:?}");
     }
 }
 
@@ -296,21 +219,9 @@ fn executables_export_all_symbols() {
          return 0; }\n",
         &[],
     );
-    run(&mut gcc_bald(
-        gcc,
-        t.dir.path(),
-        &[
-            "m.o",
-            "-Wl,--export-all-symbols,--output-def,m.def",
-            "-o",
-            "m.exe",
-        ],
-    ));
+    run(&mut gcc_bald(gcc, t.dir.path(), &["m.o", "-Wl,--export-all-symbols,--output-def,m.def", "-o", "m.exe"]));
     assert_eq!(output(&t, "m.exe"), "1\r\n");
-    assert_eq!(
-        std::fs::read_to_string(t.path("m.def")).unwrap(),
-        "EXPORTS\n  main @1\n  plugin_api @2\n"
-    );
+    assert_eq!(std::fs::read_to_string(t.path("m.def")).unwrap(), "EXPORTS\n  main @1\n  plugin_api @2\n");
 }
 
 /// A GCC `-flto` object holds only GIMPLE, which bald cannot compile for
@@ -326,9 +237,7 @@ fn gcc_lto_objects_are_reported() {
         let t = P::new();
         let source = "#include <stdio.h>\nint main() { puts(\"lto\"); return 0; }\n";
         compile(&t, gcc, "m.c", source, &["-flto"]);
-        let error = gcc_bald(gcc, t.dir.path(), &["m.o", "-o", "m.exe"])
-            .output()
-            .unwrap();
+        let error = gcc_bald(gcc, t.dir.path(), &["m.o", "-o", "m.exe"]).output().unwrap();
         assert!(
             String::from_utf8_lossy(&error.stderr)
                 .contains("m.o: GCC LTO (-flto) input, but no linker plugin is available for PE"),
@@ -352,9 +261,7 @@ fn weak_externals_do_not_keep_archive_members_out() {
     }
     let t = P::new();
     compile(&t, gcc, "mem.c", "int chosen(void) { return 7; }\n", &[]);
-    run(Command::new(ar)
-        .current_dir(t.dir.path())
-        .args(["rc", "libchosen.a", "mem.o"]));
+    run(Command::new(ar).current_dir(t.dir.path()).args(["rc", "libchosen.a", "mem.o"]));
     compile(
         &t,
         gcc,
@@ -415,9 +322,7 @@ fn archive_members_load_in_index_order() {
          int main() { printf(\"%d %d %d\\n\", fb(), fa(), shared_val); return 0; }\n",
         &[],
     );
-    run(Command::new(ar)
-        .current_dir(t.dir.path())
-        .args(["rc", "libsel.a", "ga.o", "gb.o"]));
+    run(Command::new(ar).current_dir(t.dir.path()).args(["rc", "libsel.a", "ga.o", "gb.o"]));
     let args = ["main.o", "-L.", "-lsel", "-o", "gnu.exe"];
     run(Command::new(gcc).current_dir(t.dir.path()).args(args));
     let gnu = output(&t, "gnu.exe");
@@ -493,10 +398,7 @@ fn default_entries_are_gnu_lds() {
         for linker in ["bald", ld.as_str()] {
             let dll = format!("{linker}-f.dll");
             let lib = format!("{linker}-f.lib");
-            link(
-                linker,
-                &["--shared", "-o", &dll, "--out-implib", &lib, "dll.o"],
-            );
+            link(linker, &["--shared", "-o", &dll, "--out-implib", &lib, "dll.o"]);
             let exe = format!("{linker}-dll.exe");
             link(linker, &["-o", &exe, "exe.o", &lib]);
             assert_eq!(exit_code(&t, &exe), Some(42), "{arch} {linker} DLL entry");
@@ -528,13 +430,16 @@ fn ld_lld_mingw_options_apply() {
     // in lld, only short import members (llvm-dlltool's, not GNU ld's) can
     // be delay-loaded.
     compile(&t, gcc, "d.c", "int dfunc(int x) { return x * 11; }\n", &[]);
-    run(Command::new(gcc)
-        .current_dir(t.dir.path())
-        .args(["-shared", "d.o", "-o", "d.dll"]));
+    run(Command::new(gcc).current_dir(t.dir.path()).args(["-shared", "d.o", "-o", "d.dll"]));
     std::fs::write(t.path("d.def"), "LIBRARY d.dll\nEXPORTS\n  dfunc\n").unwrap();
-    run(Command::new("llvm-dlltool")
-        .current_dir(t.dir.path())
-        .args(["-m", "i386:x86-64", "-d", "d.def", "-l", "libd.dll.a"]));
+    run(Command::new("llvm-dlltool").current_dir(t.dir.path()).args([
+        "-m",
+        "i386:x86-64",
+        "-d",
+        "d.def",
+        "-l",
+        "libd.dll.a",
+    ]));
     compile(
         &t,
         gcc,
@@ -546,11 +451,7 @@ fn ld_lld_mingw_options_apply() {
     let link = |image: &str, options: &[&str]| {
         let mut command = gcc_bald(gcc, t.dir.path(), &["m.o", "-L.", "-ld", "-o", image]);
         let output = command.args(options).output().unwrap();
-        assert!(
-            output.status.success(),
-            "{options:?}: {}",
-            String::from_utf8_lossy(&output.stderr)
-        );
+        assert!(output.status.success(), "{options:?}: {}", String::from_utf8_lossy(&output.stderr));
         String::from_utf8_lossy(&output.stderr).into_owned()
     };
     for (image, options) in [
@@ -559,9 +460,7 @@ fn ld_lld_mingw_options_apply() {
         ("d3.exe", &["--Xlink=-delayload:d.dll"]),
     ] {
         link(image, options);
-        let imports = run(Command::new("llvm-readobj")
-            .arg("--coff-imports")
-            .arg(t.path(image)));
+        let imports = run(Command::new("llvm-readobj").arg("--coff-imports").arg(t.path(image)));
         assert!(imports.contains("DelayImport {"), "{options:?}: {imports}");
         let o = pe_command(&t.path(image))
             .unwrap()
@@ -569,11 +468,7 @@ fn ld_lld_mingw_options_apply() {
             .current_dir(t.dir.path())
             .output()
             .unwrap();
-        eprintln!(
-            "DEBUG {:?} {}",
-            o.status,
-            String::from_utf8_lossy(&o.stderr)
-        );
+        eprintln!("DEBUG {:?} {}", o.status, String::from_utf8_lossy(&o.stderr));
         assert_eq!(output(&t, image), "22\r\n", "{options:?}");
     }
     // Without a load configuration, lld-link warns for each as it applies.
@@ -585,18 +480,12 @@ fn ld_lld_mingw_options_apply() {
         link("g4.exe", &["--guard-longjmp"])
             .contains("parameter --guard-longjmp only takes effect when used with --guard-cf")
     );
-    assert!(
-        link("l.exe", &["--dependent-load-flag=0x800"])
-            .contains("/dependentloadflag will have no effect")
-    );
+    assert!(link("l.exe", &["--dependent-load-flag=0x800"]).contains("/dependentloadflag will have no effect"));
     // `--functionpadmin` is lld-link's `/functionpadmin`, which pads no
     // function of GCC's objects there either.
     link("p0.exe", &[]);
     link("p1.exe", &["--functionpadmin"]);
-    link(
-        "p2.exe",
-        &["--functionpadmin=16", "--Xlink=/functionpadmin:5"],
-    );
+    link("p2.exe", &["--functionpadmin=16", "--Xlink=/functionpadmin:5"]);
     let text = |image: &str| bald_test_support_pe::pe::pe_section_bytes(&t.path(image), b".text");
     assert_eq!(text("p0.exe"), text("p1.exe"));
     assert_eq!(text("p0.exe"), text("p2.exe"));
@@ -632,9 +521,7 @@ fn gnu_long_section_names_and_duplicate_export_warnings() {
             .current_dir(t.dir.path())
             .args(["-m", "i386pep", "-e", "mainCRTStartup", "-o", image, "s.o"])
             .args(option));
-        let headers = run(Command::new("x86_64-w64-mingw32-objdump")
-            .arg("-h")
-            .arg(t.path(image)));
+        let headers = run(Command::new("x86_64-w64-mingw32-objdump").arg("-h").arg(t.path(image)));
         let mut names: Vec<String> = headers
             .lines()
             .filter_map(|line| line.split_whitespace().nth(1))
@@ -646,43 +533,28 @@ fn gnu_long_section_names_and_duplicate_export_warnings() {
         names
     };
     let bald = bald_executable().to_str().unwrap().to_owned();
-    for option in [
-        &[][..],
-        &["--enable-long-section-names"],
-        &["--disable-long-section-names"],
-    ] {
-        assert_eq!(
-            names(&bald, "b.exe", option),
-            names(ld, "l.exe", option),
-            "{option:?}"
-        );
+    for option in [&[][..], &["--enable-long-section-names"], &["--disable-long-section-names"]] {
+        assert_eq!(names(&bald, "b.exe", option), names(ld, "l.exe", option), "{option:?}");
     }
     assert!(names(&bald, "b.exe", &["--disable-long-section-names"]).contains(&".mylongs".into()));
     // Duplicates merge either way; only the warning is new.
     std::fs::write(t.path("dup.def"), "EXPORTS\n foo\n foo @3\n").unwrap();
     std::fs::write(t.path("ord.def"), "EXPORTS\n foo @3\n foo @4\n").unwrap();
-    for (definition, warning) in [
-        ("dup.def", "duplicate EXPORT: foo"),
-        ("ord.def", "duplicate EXPORT with ordinals: foo (3 vs 4)"),
-    ] {
+    for (definition, warning) in
+        [("dup.def", "duplicate EXPORT: foo"), ("ord.def", "duplicate EXPORT with ordinals: foo (3 vs 4)")]
+    {
         for linker in [bald.as_str(), ld] {
             let mut command = Command::new(linker);
             let output = command
                 .current_dir(t.dir.path())
-                .args([
-                    "-m", "i386pep", "--shared", "-o", "d.dll", "s.o", definition,
-                ])
+                .args(["-m", "i386pep", "--shared", "-o", "d.dll", "s.o", definition])
                 .output()
                 .unwrap();
             assert!(output.status.success(), "{linker} {definition}");
             assert!(!String::from_utf8_lossy(&output.stderr).contains(warning));
             let output = command.arg("--warn-duplicate-exports").output().unwrap();
             // Two explicit ordinals fail the link then.
-            assert_eq!(
-                output.status.success(),
-                definition == "dup.def",
-                "{linker} {definition}"
-            );
+            assert_eq!(output.status.success(), definition == "dup.def", "{linker} {definition}");
             let stderr = String::from_utf8_lossy(&output.stderr);
             assert!(stderr.contains(warning), "{linker} {definition}: {stderr}");
         }
@@ -704,34 +576,13 @@ fn leading_underscore_options_match_the_default_or_are_refused() {
     compile(&t, gcc, "x.c", source, &["-o", "x.o"]);
     compile(&t, "i686-w64-mingw32-gcc", "i.c", source, &["-o", "i.o"]);
     for (emulation, object, entry, same, other) in [
-        (
-            "i386pep",
-            "x.o",
-            "mainCRTStartup",
-            "--no-leading-underscore",
-            "--leading-underscore",
-        ),
-        (
-            "i386pe",
-            "i.o",
-            "_mainCRTStartup",
-            "--leading-underscore",
-            "--no-leading-underscore",
-        ),
+        ("i386pep", "x.o", "mainCRTStartup", "--no-leading-underscore", "--leading-underscore"),
+        ("i386pe", "i.o", "_mainCRTStartup", "--leading-underscore", "--no-leading-underscore"),
     ] {
         let link = |image: &str, option: &[&str]| {
             Command::new(bald_executable())
                 .current_dir(t.dir.path())
-                .args([
-                    "--no-fork",
-                    "-m",
-                    emulation,
-                    "-e",
-                    entry,
-                    "-o",
-                    image,
-                    object,
-                ])
+                .args(["--no-fork", "-m", emulation, "-e", entry, "-o", image, object])
                 .args(option)
                 .output()
                 .unwrap()
@@ -764,16 +615,8 @@ fn exclude_modules_for_implib_ship_the_objects_in_the_import_library() {
     let t = P::new();
     compile(&t, gcc, "d.c", "int foo(void){ return 1; }\n", &[]);
     compile(&t, gcc, "hm.c", "int helper(void){ return 7; }\n", &[]);
-    compile(
-        &t,
-        gcc,
-        "u.c",
-        "int helper(void);\nint useh(void){ return helper(); }\n",
-        &[],
-    );
-    run(Command::new("x86_64-w64-mingw32-ar")
-        .current_dir(t.dir.path())
-        .args(["rcs", "libh.a", "hm.o"]));
+    compile(&t, gcc, "u.c", "int helper(void);\nint useh(void){ return helper(); }\n", &[]);
+    run(Command::new("x86_64-w64-mingw32-ar").current_dir(t.dir.path()).args(["rcs", "libh.a", "hm.o"]));
     compile(
         &t,
         gcc,
@@ -788,41 +631,15 @@ fn exclude_modules_for_implib_ship_the_objects_in_the_import_library() {
         for linker in [bald.as_str(), ld] {
             run(Command::new(linker)
                 .current_dir(t.dir.path())
-                .args([
-                    "-m",
-                    "i386pep",
-                    "--shared",
-                    "-o",
-                    "d.dll",
-                    "--out-implib",
-                    "libd.a",
-                ])
-                .args([
-                    "--exclude-modules-for-implib=hm.o",
-                    "--use-nul-prefixed-import-tables",
-                ])
+                .args(["-m", "i386pep", "--shared", "-o", "d.dll", "--out-implib", "libd.a"])
+                .args(["--exclude-modules-for-implib=hm.o", "--use-nul-prefixed-import-tables"])
                 .args(inputs));
-            let table = run(Command::new("llvm-readobj")
-                .arg("--coff-exports")
-                .arg(t.path("d.dll")));
-            exports.push(
-                table
-                    .lines()
-                    .filter(|line| line.contains("Name:"))
-                    .map(str::to_owned)
-                    .collect::<Vec<_>>(),
-            );
-            let members = run(Command::new("x86_64-w64-mingw32-ar")
-                .current_dir(t.dir.path())
-                .args(["t", "libd.a"]));
-            assert!(
-                members.lines().any(|member| member == "hm.o"),
-                "{linker}: {members}"
-            );
+            let table = run(Command::new("llvm-readobj").arg("--coff-exports").arg(t.path("d.dll")));
+            exports.push(table.lines().filter(|line| line.contains("Name:")).map(str::to_owned).collect::<Vec<_>>());
+            let members = run(Command::new("x86_64-w64-mingw32-ar").current_dir(t.dir.path()).args(["t", "libd.a"]));
+            assert!(members.lines().any(|member| member == "hm.o"), "{linker}: {members}");
             if inputs.len() == 2 {
-                run(Command::new(gcc)
-                    .current_dir(t.dir.path())
-                    .args(["c.o", "libd.a", "-o", "c.exe"]));
+                run(Command::new(gcc).current_dir(t.dir.path()).args(["c.o", "libd.a", "-o", "c.exe"]));
                 assert_eq!(output(&t, "c.exe"), "8\r\n", "{linker}");
             }
         }
@@ -847,14 +664,8 @@ fn definition_imports_import_as_gnu_ld_does() {
             "int foo(void){ return 1; }\nint bar(void){ return 20; }\nint qux(void){ return 300; }\n",
         )
         .unwrap();
-        std::fs::write(
-            t.path("d.def"),
-            "LIBRARY d.dll\nEXPORTS\n foo @1\n bar @2\n qux @3\n",
-        )
-        .unwrap();
-        run(Command::new(&gcc)
-            .current_dir(t.dir.path())
-            .args(["-shared", "d.c", "d.def", "-o", "d.dll"]));
+        std::fs::write(t.path("d.def"), "LIBRARY d.dll\nEXPORTS\n foo @1\n bar @2\n qux @3\n").unwrap();
+        run(Command::new(&gcc).current_dir(t.dir.path()).args(["-shared", "d.c", "d.def", "-o", "d.dll"]));
         compile(
             &t,
             &gcc,
@@ -863,16 +674,8 @@ fn definition_imports_import_as_gnu_ld_does() {
              int main(){ printf(\"%d\\n\", myfoo() + bar() + baz()); return 0; }\n",
             &[],
         );
-        std::fs::write(
-            t.path("m.def"),
-            "IMPORTS\n myfoo = d.foo\n d.bar\n baz = d.3\n",
-        )
-        .unwrap();
-        run(&mut gcc_bald(
-            &gcc,
-            t.dir.path(),
-            &["m.o", "m.def", "-o", "m.exe"],
-        ));
+        std::fs::write(t.path("m.def"), "IMPORTS\n myfoo = d.foo\n d.bar\n baz = d.3\n").unwrap();
+        run(&mut gcc_bald(&gcc, t.dir.path(), &["m.o", "m.def", "-o", "m.exe"]));
         assert_eq!(output(&t, "m.exe"), "321\r\n", "{arch}");
     }
 }
@@ -889,20 +692,10 @@ fn gnu_refuses_truncated_absolute_relocations() {
     let t = P::new();
     let assemble = |name: &str, source: &str| {
         std::fs::write(t.path(name), source).unwrap();
-        run(Command::new(gas).current_dir(t.dir.path()).args([
-            name,
-            "-o",
-            &name.replace(".s", ".o"),
-        ]));
+        run(Command::new(gas).current_dir(t.dir.path()).args([name, "-o", &name.replace(".s", ".o")]));
     };
-    assemble(
-        "rel.s",
-        ".globl mainCRTStartup\n.text\nmainCRTStartup: call far\n ret\n",
-    );
-    assemble(
-        "rva.s",
-        ".globl mainCRTStartup\n.text\nmainCRTStartup: ret\n.data\n.rva far\n",
-    );
+    assemble("rel.s", ".globl mainCRTStartup\n.text\nmainCRTStartup: call far\n ret\n");
+    assemble("rva.s", ".globl mainCRTStartup\n.text\nmainCRTStartup: ret\n.data\n.rva far\n");
     // COFF symbol values are 32 bits: far is far below the image base.
     assemble("abs.s", ".globl far\n.set far, 0x0\n");
     // Reachable from the image at 0x140000000 (as a 32-bit value wrapped).
@@ -910,53 +703,25 @@ fn gnu_refuses_truncated_absolute_relocations() {
     let link = |gnu: bool, inputs: &[&str]| {
         let mut command = if gnu {
             let mut command = Command::new(bald_executable());
-            command.args([
-                "--no-fork",
-                "-m",
-                "i386pep",
-                "-e",
-                "mainCRTStartup",
-                "-o",
-                "g.exe",
-            ]);
+            command.args(["--no-fork", "-m", "i386pep", "-e", "mainCRTStartup", "-o", "g.exe"]);
             command
         } else {
             let mut command = bald_as_lld_link(t.dir.path());
             command.args(["/entry:mainCRTStartup", "/subsystem:console", "/out:l.exe"]);
             command
         };
-        command
-            .current_dir(t.dir.path())
-            .args(inputs)
-            .output()
-            .unwrap()
+        command.current_dir(t.dir.path()).args(inputs).output().unwrap()
     };
-    for (object, name) in [
-        ("rel.o", "IMAGE_REL_AMD64_REL32"),
-        ("rva.o", "IMAGE_REL_AMD64_ADDR32NB"),
-    ] {
+    for (object, name) in [("rel.o", "IMAGE_REL_AMD64_REL32"), ("rva.o", "IMAGE_REL_AMD64_ADDR32NB")] {
         let out = link(true, &[object, "abs.o"]);
         let stderr = String::from_utf8_lossy(&out.stderr);
         assert!(!out.status.success(), "{object} linked");
-        assert!(
-            stderr.contains(&format!(
-                "relocation truncated to fit: {name} against symbol `far'"
-            )),
-            "{stderr}"
-        );
+        assert!(stderr.contains(&format!("relocation truncated to fit: {name} against symbol `far'")), "{stderr}");
         let out = link(false, &[object, "abs.o"]);
-        assert!(
-            out.status.success(),
-            "{}",
-            String::from_utf8_lossy(&out.stderr)
-        );
+        assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
     }
     let out = link(true, &["rel.o", "near.o"]);
-    assert!(
-        out.status.success(),
-        "{}",
-        String::from_utf8_lossy(&out.stderr)
-    );
+    assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
 }
 
 /// A call to an unresolved weak function (`if (f) f();`) reaches GCC's
@@ -1011,26 +776,15 @@ fn gnu_relocation_reach_follows_bfd() {
     program("weak_rel", "lea wu(%rip), %rax\n.weak wu\n");
     program("rva_max", ".data\n.rva abs_sym+0x7fffffff\n");
     program("rva_low", ".data\n.rva abs_sym-0x10\n");
-    program(
-        "secrel",
-        ".data\n.secrel32 abs_sym+5\n.secidx abs_sym\n.short 0\n",
-    );
+    program("secrel", ".data\n.secrel32 abs_sym+5\n.secidx abs_sym\n.short 0\n");
     let i386 = ".text\n.globl _start\n_start:\n call _far+0x7ffffff0\n ret\n";
     t.assemble("disp", x86, i386);
-    t.assemble(
-        "far",
-        x86,
-        ".text\n.fill 32,1,0x90\n.globl _far\n_far: ret\n",
-    );
+    t.assemble("far", x86, ".text\n.fill 32,1,0x90\n.globl _far\n_far: ret\n");
     let secrel32 = ".text\n.globl _start\n_start: ret\n.data\n.secrel32 _abs_sym+5\n.secidx _abs_sym\n.short 0\n";
     t.assemble("secrel32", x86, secrel32);
     let link = |program: &str, gnu: bool, inputs: &[&str]| {
         let i386 = inputs[0].ends_with("32") || inputs[0] == "disp";
-        let mut command = Command::new(if gnu {
-            bald_executable()
-        } else {
-            t.path("ld.lld")
-        });
+        let mut command = Command::new(if gnu { bald_executable() } else { t.path("ld.lld") });
         command
             .current_dir(t.dir.path())
             .args(["--no-fork", "-m", if i386 { "i386pe" } else { "i386pep" }])
@@ -1040,18 +794,9 @@ fn gnu_relocation_reach_follows_bfd() {
         command.output().unwrap()
     };
     for (inputs, refusal) in [
-        (
-            &["rel", "abs"][..],
-            "IMAGE_REL_AMD64_REL32 against symbol `abs_sym' defined in *ABS*",
-        ),
-        (
-            &["weak_rva"],
-            "IMAGE_REL_AMD64_ADDR32NB against undefined symbol `wu'",
-        ),
-        (
-            &["rva_max", "abs"],
-            "IMAGE_REL_AMD64_ADDR32NB against symbol `abs_sym'",
-        ),
+        (&["rel", "abs"][..], "IMAGE_REL_AMD64_REL32 against symbol `abs_sym' defined in *ABS*"),
+        (&["weak_rva"], "IMAGE_REL_AMD64_ADDR32NB against undefined symbol `wu'"),
+        (&["rva_max", "abs"], "IMAGE_REL_AMD64_ADDR32NB against symbol `abs_sym'"),
         (&["disp", "far"], "DISP32 against symbol `far'"),
     ] {
         let out = link("g", true, inputs);
@@ -1070,11 +815,7 @@ fn gnu_relocation_reach_follows_bfd() {
     let data = |image: &str| bald_test_support_pe::pe::pe_section_bytes(&t.path(image), b".data");
     for inputs in [&["secrel", "abs"], &["secrel32", "abs32"]] {
         assert_ok(&link("s", true, inputs));
-        assert_eq!(
-            data("s.exe")[..8],
-            [0x39, 0x12, 0, 0, 0, 0, 0, 0],
-            "{inputs:?}"
-        );
+        assert_eq!(data("s.exe")[..8], [0x39, 0x12, 0, 0, 0, 0, 0, 0], "{inputs:?}");
     }
 }
 
@@ -1085,11 +826,7 @@ fn gnu_relocation_reach_follows_bfd() {
 /// refusals of `-r`, `--section-start` and `-b binary`.
 #[test]
 fn gnu_pe_option_semantics() {
-    let (gcc, gcc32, objdump) = (
-        "x86_64-w64-mingw32-gcc",
-        "i686-w64-mingw32-gcc",
-        "x86_64-w64-mingw32-objdump",
-    );
+    let (gcc, gcc32, objdump) = ("x86_64-w64-mingw32-gcc", "i686-w64-mingw32-gcc", "x86_64-w64-mingw32-objdump");
     if !has(gcc) || !has(gcc32) || !has(objdump) {
         eprintln!("skipping: MinGW toolchains unavailable");
         return;
@@ -1098,10 +835,7 @@ fn gnu_pe_option_semantics() {
     let dump = |image: &str| run(Command::new(objdump).arg("-p").arg(t.path(image)));
     let exports = |image: &str| {
         let text = dump(image);
-        let table = text
-            .split("[Ordinal/Name Pointer] Table")
-            .nth(1)
-            .unwrap_or("");
+        let table = text.split("[Ordinal/Name Pointer] Table").nth(1).unwrap_or("");
         (table.lines().skip(1))
             .take_while(|line| !line.trim().is_empty())
             .filter_map(|line| line.split_whitespace().last())
@@ -1117,12 +851,7 @@ fn gnu_pe_option_semantics() {
             .unwrap_or_default()
     };
     let bald = |args: &[&str]| {
-        Command::new(bald_executable())
-            .current_dir(t.dir.path())
-            .arg("--no-fork")
-            .args(args)
-            .output()
-            .unwrap()
+        Command::new(bald_executable()).current_dir(t.dir.path()).arg("--no-fork").args(args).output().unwrap()
     };
     let lib = "int api_open(void){ return 1; }\nint api_close(void){ return 2; }\n\
                int internal_helper(void){ return 3; }\nint internal_table = 4;\n\
@@ -1146,57 +875,20 @@ fn gnu_pe_option_semantics() {
         ]);
         assert_ok(&out);
         assert_eq!(exports("v.dll"), "api_close api_open explicit_internal");
-        assert_eq!(
-            field("v.dll", "AddressOfEntryPoint"),
-            "0".repeat(if emulation == "i386pe" { 8 } else { 16 })
-        );
+        assert_eq!(field("v.dll", "AddressOfEntryPoint"), "0".repeat(if emulation == "i386pe" { 8 } else { 16 }));
     }
     // --require-defined.
-    let out = bald(&[
-        "-m",
-        "i386pep",
-        "--dll",
-        "--require-defined=missing_sym",
-        "lib.o",
-        "-o",
-        "r.dll",
-    ]);
+    let out = bald(&["-m", "i386pep", "--dll", "--require-defined=missing_sym", "lib.o", "-o", "r.dll"]);
     assert!(!out.status.success());
     assert!(stderr(&out).contains("missing_sym"), "{}", stderr(&out));
-    assert_ok(&bald(&[
-        "-m",
-        "i386pep",
-        "--dll",
-        "--require-defined=api_open",
-        "lib.o",
-        "-o",
-        "r.dll",
-    ]));
+    assert_ok(&bald(&["-m", "i386pep", "--dll", "--require-defined=api_open", "lib.o", "-o", "r.dll"]));
     // Refusals.
     std::fs::write(t.path("blob.txt"), "blob").unwrap();
     for (args, message) in [
         (&["-r", "lib.o", "-o", "r.o"][..], "relocatable output"),
-        (
-            &["--section-start=.data=0x140100000", "lib.o", "-o", "s.exe"],
-            "--section-start",
-        ),
-        (
-            &["-Tdata=0x140100000", "lib.o", "-o", "s.exe"],
-            "--section-start",
-        ),
-        (
-            &[
-                "lib.o",
-                "-b",
-                "binary",
-                "blob.txt",
-                "-b",
-                "pe-x86-64",
-                "-o",
-                "b.exe",
-            ],
-            "-b binary",
-        ),
+        (&["--section-start=.data=0x140100000", "lib.o", "-o", "s.exe"], "--section-start"),
+        (&["-Tdata=0x140100000", "lib.o", "-o", "s.exe"], "--section-start"),
+        (&["lib.o", "-b", "binary", "blob.txt", "-b", "pe-x86-64", "-o", "b.exe"], "-b binary"),
     ] {
         let out = bald(&[&["-m", "i386pep"][..], args].concat());
         assert!(!out.status.success(), "{args:?}");
@@ -1208,51 +900,22 @@ fn gnu_pe_option_semantics() {
         "NAME foo.exe\nSTACKSIZE 0x300000,0x3000\nHEAPSIZE 0x400000\nVERSION 2.5\nEXPORTS\napi_open\n",
     )
     .unwrap();
-    assert_ok(&bald(&[
-        "-m", "i386pep", "--stack", "0x500000", "lib.o", "e.def", "-o", "e.exe", "-e", "api_open",
-    ]));
+    assert_ok(&bald(&["-m", "i386pep", "--stack", "0x500000", "lib.o", "e.def", "-o", "e.exe", "-e", "api_open"]));
     assert_eq!(field("e.exe", "SizeOfStackReserve"), "0000000000500000");
     assert_eq!(field("e.exe", "SizeOfHeapReserve"), "0000000000400000");
     assert_eq!(field("e.exe", "MajorImageVersion"), "0");
-    assert_ok(&bald(&[
-        "-m", "i386pep", "--heap", "0x600000", "lib.o", "e.def", "-o", "e.exe", "-e", "api_open",
-    ]));
+    assert_ok(&bald(&["-m", "i386pep", "--heap", "0x600000", "lib.o", "e.def", "-o", "e.exe", "-e", "api_open"]));
     assert_eq!(field("e.exe", "SizeOfStackReserve"), "0000000000300000");
     assert_eq!(field("e.exe", "SizeOfStackCommit"), "0000000000003000");
     assert_eq!(field("e.exe", "SizeOfHeapReserve"), "0000000000600000");
     // A numeric entry is an address.
-    assert_ok(&bald(&[
-        "-m",
-        "i386pep",
-        "lib.o",
-        "-o",
-        "n.exe",
-        "-e",
-        "0x140001010",
-    ]));
+    assert_ok(&bald(&["-m", "i386pep", "lib.o", "-o", "n.exe", "-e", "0x140001010"]));
     assert_eq!(field("n.exe", "AddressOfEntryPoint"), "0000000000001010");
     // Native images carry a checksum.
-    assert_ok(&bald(&[
-        "-m",
-        "i386pep",
-        "--subsystem",
-        "native",
-        "--dll",
-        "-e",
-        "api_open",
-        "lib.o",
-        "-o",
-        "d.sys",
-    ]));
+    assert_ok(&bald(&["-m", "i386pep", "--subsystem", "native", "--dll", "-e", "api_open", "lib.o", "-o", "d.sys"]));
     assert_ne!(field("d.sys", "CheckSum"), "00000000");
     // i386: --kill-at's --output-def names the stdcall symbol.
-    compile(
-        &t,
-        gcc32,
-        "sc.c",
-        "__attribute__((stdcall)) int Add(int a, int b) { return a + b; }\n",
-        &["-o", "sc.o"],
-    );
+    compile(&t, gcc32, "sc.c", "__attribute__((stdcall)) int Add(int a, int b) { return a + b; }\n", &["-o", "sc.o"]);
     assert_ok(&bald(&[
         "-m",
         "i386pe",

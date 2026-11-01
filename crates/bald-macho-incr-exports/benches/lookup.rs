@@ -50,11 +50,7 @@ fn main() {
     let mut expected = 0u64;
     for (i, name) in queries.iter().enumerate() {
         let want = if count > 0 && fields[1] == "hit" {
-            Some(if ((i * 137) % count).is_multiple_of(3) {
-                4
-            } else {
-                0
-            })
+            Some(if ((i * 137) % count).is_multiple_of(3) { 4 } else { 0 })
         } else {
             None
         };
@@ -64,11 +60,7 @@ fn main() {
     let run = || {
         let mut checksum = 0u64;
         for query in &queries {
-            checksum = checksum.wrapping_add(
-                flags(black_box(&trie), black_box(query))
-                    .unwrap()
-                    .unwrap_or(16),
-            );
+            checksum = checksum.wrapping_add(flags(black_box(&trie), black_box(query)).unwrap().unwrap_or(16));
         }
         checksum
     };

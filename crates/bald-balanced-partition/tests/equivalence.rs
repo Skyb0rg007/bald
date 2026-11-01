@@ -26,10 +26,6 @@ fn candidate_tracking_preserves_complete_orders_and_ties() {
             values.dedup();
             utilities.push(values);
         }
-        assert_eq!(
-            order(&utilities),
-            reference::order(&utilities),
-            "case {case}"
-        );
+        assert_eq!(order(&utilities), reference::order(&utilities), "case {case}");
     }
 }

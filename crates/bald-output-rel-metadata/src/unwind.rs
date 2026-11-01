@@ -13,11 +13,7 @@ pub fn deletions(
     discarded: &[Option<Vec<bool>>],
 ) -> Result<Deletions> {
     let mut result = Deletions::default();
-    if !discarded
-        .iter()
-        .flatten()
-        .any(|mask| mask.iter().any(|&dead| dead))
-    {
+    if !discarded.iter().flatten().any(|mask| mask.iter().any(|&dead| dead)) {
         return Ok(result);
     }
     for (file, object) in files.iter().enumerate() {
@@ -36,8 +32,7 @@ pub fn deletions(
                 .filter(|row| row.rtype() != 0)
                 .map(|row| (row.r_offset, row.sym()))
                 .collect();
-            let records: Vec<_> =
-                records_in(data, object.big_endian).collect::<std::result::Result<Vec<_>, _>>()?;
+            let records: Vec<_> = records_in(data, object.big_endian).collect::<std::result::Result<Vec<_>, _>>()?;
             let mut kept_cies = rustc_hash::FxHashSet::default();
             let mut dead = rustc_hash::FxHashSet::default();
             for entry in &records {
@@ -50,18 +45,14 @@ pub fn deletions(
                 let pc = record.end() - record.body().len();
                 let target = rows.get(&(pc as u64)).and_then(|&symbol| {
                     let symbol = symbol as usize;
-                    if object.sym_real_section(symbol).is_some_and(|section| {
-                        discarded[file]
-                            .as_ref()
-                            .is_some_and(|mask| mask[section.index()])
-                    }) || symbol < object.first_global
+                    if object
+                        .sym_real_section(symbol)
+                        .is_some_and(|section| discarded[file].as_ref().is_some_and(|mask| mask[section.index()]))
+                        || symbol < object.first_global
                     {
-                        object
-                            .sym_real_section(symbol)
-                            .map(|section| (file, section.index()))
+                        object.sym_real_section(symbol).map(|section| (file, section.index()))
                     } else {
-                        let global =
-                            resolution.file_globals[file].get(symbol - object.first_global)?;
+                        let global = resolution.file_globals[file].get(symbol - object.first_global)?;
                         match resolution.globals[global.index()].def {
                             Definition::Section(reference) => files[reference.file.index()]
                                 .sym_real_section(reference.sym.index())
@@ -70,15 +61,12 @@ pub fn deletions(
                         }
                     }
                 });
-                if target.is_some_and(|(file, section)| {
-                    discarded[file].as_ref().is_some_and(|mask| mask[section])
-                }) {
+                if target.is_some_and(|(file, section)| discarded[file].as_ref().is_some_and(|mask| mask[section])) {
                     dead.insert(record.offset());
                 } else {
                     kept_cies.insert(
-                        (record.id_offset() as u64)
-                            .checked_sub(record.id())
-                            .context("invalid FDE CIE reference")? as usize,
+                        (record.id_offset() as u64).checked_sub(record.id()).context("invalid FDE CIE reference")?
+                            as usize,
                     );
                 }
             }
@@ -87,20 +75,12 @@ pub fn deletions(
                 let Entry::Record(record) = entry else {
                     continue;
                 };
-                if dead.contains(&record.offset())
-                    || record.is_cie() && !kept_cies.contains(&record.offset())
-                {
-                    ranges.push((
-                        u32::try_from(record.offset())?,
-                        u32::try_from(record.total_len())?,
-                    ));
+                if dead.contains(&record.offset()) || record.is_cie() && !kept_cies.contains(&record.offset()) {
+                    ranges.push((u32::try_from(record.offset())?, u32::try_from(record.total_len())?));
                 }
             }
             if !ranges.is_empty() {
-                result.insert(
-                    InputSectionId::from_usize_unchecked(file, section),
-                    SectionDels::new(ranges),
-                );
+                result.insert(InputSectionId::from_usize_unchecked(file, section), SectionDels::new(ranges));
             }
         }
     }
@@ -126,27 +106,15 @@ pub fn bytes<'a>(
         if !record.is_fde() || deletions.deleted_at(id, record.offset() as u64) {
             continue;
         }
-        let old_cie = (record.id_offset() as u64)
-            .checked_sub(record.id())
-            .context("invalid FDE CIE reference")?;
+        let old_cie = (record.id_offset() as u64).checked_sub(record.id()).context("invalid FDE CIE reference")?;
         let at = deletions.remap(id, record.id_offset() as u64);
         let distance = at - deletions.remap(id, old_cie);
         let encoded = match record.format() {
             Format::Dwarf32 => {
                 let value = u32::try_from(distance)?;
-                if object.big_endian {
-                    value.to_be_bytes()
-                } else {
-                    value.to_le_bytes()
-                }
-                .to_vec()
+                if object.big_endian { value.to_be_bytes() } else { value.to_le_bytes() }.to_vec()
             }
-            Format::Dwarf64 => if object.big_endian {
-                distance.to_be_bytes()
-            } else {
-                distance.to_le_bytes()
-            }
-            .to_vec(),
+            Format::Dwarf64 => if object.big_endian { distance.to_be_bytes() } else { distance.to_le_bytes() }.to_vec(),
         };
         bytes.to_mut()[at as usize..at as usize + encoded.len()].copy_from_slice(&encoded);
     }
@@ -182,22 +150,13 @@ pub fn bridge(mut spans: Vec<BridgeSpan<'_>>, offsets: &[u64], output: &mut [u8]
         let Some(record) = last_record_span(&span.data, span.big)? else {
             continue;
         };
-        let (last, end, format, big) = (
-            record.offset as u64,
-            record.end as u64,
-            record.format,
-            span.big,
-        );
+        let (last, end, format, big) = (record.offset as u64, record.end as u64, record.format, span.big);
         if start + end == next {
             continue;
         }
         let at = usize::try_from(offsets[section] + start + last)?;
-        let padding = usize::try_from(offsets[section] + start + end)?
-            ..usize::try_from(offsets[section] + next)?;
-        output
-            .get_mut(padding)
-            .context("unwind alignment exceeds output")?
-            .fill(0);
+        let padding = usize::try_from(offsets[section] + start + end)?..usize::try_from(offsets[section] + next)?;
+        output.get_mut(padding).context("unwind alignment exceeds output")?.fill(0);
         let length = next
             - start
             - last
@@ -208,17 +167,11 @@ pub fn bridge(mut spans: Vec<BridgeSpan<'_>>, offsets: &[u64], output: &mut [u8]
         match format {
             Format::Dwarf32 => {
                 let value = u32::try_from(length)?;
-                output[at..at + 4].copy_from_slice(&if big {
-                    value.to_be_bytes()
-                } else {
-                    value.to_le_bytes()
-                });
+                output[at..at + 4].copy_from_slice(&if big { value.to_be_bytes() } else { value.to_le_bytes() });
             }
-            Format::Dwarf64 => output[at + 4..at + 12].copy_from_slice(&if big {
-                length.to_be_bytes()
-            } else {
-                length.to_le_bytes()
-            }),
+            Format::Dwarf64 => {
+                output[at + 4..at + 12].copy_from_slice(&if big { length.to_be_bytes() } else { length.to_le_bytes() })
+            }
         }
     }
     Ok(())

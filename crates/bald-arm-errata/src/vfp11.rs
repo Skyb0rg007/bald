@@ -37,11 +37,7 @@ fn write_mask(mask: &mut u32, reg: u32) {
 
 fn antidependency(mask: u32, regs: &[u32]) -> bool {
     regs.iter().any(|&reg| {
-        if reg < 32 {
-            mask & (1 << reg) != 0
-        } else {
-            reg - 32 < 16 && mask & (3 << ((reg - 32) * 2)) != 0
-        }
+        if reg < 32 { mask & (1 << reg) != 0 } else { reg - 32 < 16 && mask & (3 << ((reg - 32) * 2)) != 0 }
     })
 }
 
@@ -52,8 +48,7 @@ fn decode(insn: u32, mask: &mut u32, regs: &mut [u32; 3], count: &mut usize) -> 
     if insn & 0x0f00_0e10 == 0x0e00_0a00 {
         let fd = regno(insn, double, 12, 22);
         let fm = regno(insn, double, 0, 5);
-        let pqrs =
-            ((insn & 0x0080_0000) >> 20) | ((insn & 0x0030_0000) >> 19) | ((insn & 0x40) >> 6);
+        let pqrs = ((insn & 0x0080_0000) >> 20) | ((insn & 0x0030_0000) >> 19) | ((insn & 0x40) >> 6);
         match pqrs {
             0..=3 => {
                 write_mask(mask, fd);
@@ -103,11 +98,7 @@ fn decode(insn: u32, mask: &mut u32, regs: &mut [u32; 3], count: &mut usize) -> 
         let fd = regno(insn, double, 12, 22);
         match ((insn >> 21) & 1) | (((insn >> 23) & 3) << 1) {
             2 | 3 | 5 => {
-                let words = if double {
-                    (insn & 0xff) >> 1
-                } else {
-                    insn & 0xff
-                };
+                let words = if double { (insn & 0xff) >> 1 } else { insn & 0xff };
                 for reg in fd..fd + words {
                     write_mask(mask, reg);
                 }
@@ -128,13 +119,7 @@ fn decode(insn: u32, mask: &mut u32, regs: &mut [u32; 3], count: &mut usize) -> 
 
 /// Call `f` with each offset in the ARM code `bytes[start..end]` whose
 /// instruction needs a veneer, as GNU ld's state machine finds them.
-pub fn scan(
-    bytes: &[u8],
-    (start, end): (usize, usize),
-    vector: bool,
-    big: bool,
-    mut f: impl FnMut(usize),
-) {
+pub fn scan(bytes: &[u8], (start, end): (usize, usize), vector: bool, big: bool, mut f: impl FnMut(usize)) {
     let end = end.min(bytes.len());
     let (mut state, mut first, mut regs, mut count) = (0, 0, [0; 3], 0);
     let mut i = start;
@@ -178,13 +163,10 @@ pub fn write(
     (stub, stub_address): (usize, u64),
     big: bool,
 ) -> bool {
-    let reach = |from: u64, to: u64| {
-        arm_reaches(from, to).then_some((to.wrapping_sub(from + 8) as u32 >> 2) & 0xff_ffff)
-    };
-    let (Some(there), Some(back)) = (
-        reach(site_address, stub_address),
-        reach(stub_address + 4, site_address + 4),
-    ) else {
+    let reach =
+        |from: u64, to: u64| arm_reaches(from, to).then_some((to.wrapping_sub(from + 8) as u32 >> 2) & 0xff_ffff);
+    let (Some(there), Some(back)) = (reach(site_address, stub_address), reach(stub_address + 4, site_address + 4))
+    else {
         return false;
     };
     let insn = word(out, site, big);
@@ -232,17 +214,8 @@ mod tests {
         let mut out = [0u8; 32];
         out[..4].copy_from_slice(&0x0e20_0a81u32.to_le_bytes());
         assert!(write(&mut out, (0, 0x1000), (16, 0x1010), false));
-        assert_eq!(
-            u32::from_le_bytes(out[..4].try_into().unwrap()),
-            0x0a00_0002
-        );
-        assert_eq!(
-            u32::from_le_bytes(out[16..20].try_into().unwrap()),
-            0x0e20_0a81
-        );
-        assert_eq!(
-            u32::from_le_bytes(out[20..24].try_into().unwrap()),
-            0xeaff_fffa
-        );
+        assert_eq!(u32::from_le_bytes(out[..4].try_into().unwrap()), 0x0a00_0002);
+        assert_eq!(u32::from_le_bytes(out[16..20].try_into().unwrap()), 0x0e20_0a81);
+        assert_eq!(u32::from_le_bytes(out[20..24].try_into().unwrap()), 0xeaff_fffa);
     }
 }

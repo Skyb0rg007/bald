@@ -5,10 +5,7 @@ use bald_test_support_macho::macho::{Md, assert_success, have_tools, ld64, sym_a
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
-const TARGETS: [(&str, &str); 2] = [
-    ("arm64", "arm64-apple-macos11"),
-    ("x86_64", "x86_64-apple-macos11"),
-];
+const TARGETS: [(&str, &str); 2] = [("arm64", "arm64-apple-macos11"), ("x86_64", "x86_64-apple-macos11")];
 
 #[test]
 fn pruned_frames_keep_their_cies_and_function_pointers() {
@@ -24,11 +21,7 @@ fn pruned_frames_keep_their_cies_and_function_pointers() {
         }
         source += "ret\n.globl _personality\n_personality: ret\n";
         // A CFA expression forces DWARF frames instead of compact unwind.
-        let cfa = if arch == "arm64" {
-            "0x8f,0x00"
-        } else {
-            "0x77,0x08"
-        };
+        let cfa = if arch == "arm64" { "0x8f,0x00" } else { "0x77,0x08" };
         for i in 0..8 {
             source += &format!(
                 ".p2align 2\n.globl _f{i}\n_f{i}:\n.cfi_startproc\n\
@@ -43,13 +36,7 @@ fn pruned_frames_keep_their_cies_and_function_pointers() {
         source += ".subsections_via_symbols\n";
         let object = t.cc_for(target, "frames.s", &source);
         for threads in [1, 4] {
-            let image = link(
-                &t,
-                arch,
-                &[&object],
-                &["-dead_strip", "-no_deduplicate"],
-                threads,
-            );
+            let image = link(&t, arch, &[&object], &["-dead_strip", "-no_deduplicate"], threads);
             let data = std::fs::read(&image).unwrap();
             let eh = section(&data, "__eh_frame").expect("live functions have frames");
             let bytes = &data[eh.file_offset as usize..][..eh.size as usize];
@@ -82,19 +69,7 @@ fn pruned_frames_keep_their_cies_and_function_pointers() {
 fn link(t: &Md, arch: &str, objects: &[&Path], options: &[&str], threads: usize) -> PathBuf {
     let image = t.path("app");
     let out = Command::new(bald_executable())
-        .args([
-            "--no-fork",
-            "-arch",
-            arch,
-            "-static",
-            "-platform_version",
-            "macos",
-            "11",
-            "11",
-            "-e",
-            "_main",
-            "-o",
-        ])
+        .args(["--no-fork", "-arch", arch, "-static", "-platform_version", "macos", "11", "11", "-e", "_main", "-o"])
         .arg(&image)
         .args(options)
         .args(objects)
@@ -121,9 +96,7 @@ fn coalescing_follows_transitive_local_references_without_retaining_dead_cycles(
              _d: .quad 4\n_e: .quad 5\n.subsections_via_symbols\n",
         );
         for reverse in [false, true] {
-            let mut source = String::from(
-                ".text\n.globl _main\n_main: ret\n.data\n.globl _root\n_root: .quad l_a\n",
-            );
+            let mut source = String::from(".text\n.globl _main\n_main: ret\n.data\n.globl _root\n_root: .quad l_a\n");
             let mut edges = vec![("a", "b"), ("b", "c"), ("c", "a"), ("d", "e"), ("e", "d")];
             if reverse {
                 edges.reverse();
@@ -148,10 +121,7 @@ fn coalescing_follows_transitive_local_references_without_retaining_dead_cycles(
                     (b.address, c.address),
                     (c.address, a.address),
                 ] {
-                    assert_eq!(
-                        le64(&read_at_vmaddr(&data, address, 8).unwrap(), 0),
-                        expected
-                    );
+                    assert_eq!(le64(&read_at_vmaddr(&data, address, 8).unwrap(), 0), expected);
                 }
                 for name in ["__weak_d", "__weak_e"] {
                     assert!(section(&data, name).is_none(), "unreached cycle survived");
@@ -206,17 +176,7 @@ fn literal_folding_keeps_segment_and_section_identity() {
         // canonicalizes __cstring's segment, so only compare section names.
         let reference = t.path("reference");
         let out = Command::new(ld64())
-            .args([
-                "-arch",
-                arch,
-                "-platform_version",
-                "macos",
-                "11",
-                "11",
-                "-e",
-                "_main",
-                "-o",
-            ])
+            .args(["-arch", arch, "-platform_version", "macos", "11", "11", "-e", "_main", "-o"])
             .arg(&reference)
             .arg(&object)
             .output()
@@ -242,11 +202,7 @@ fn interior_symbols_do_not_split_c_string_fragments() {
              .data\n.globl _pointers\n_pointers: .quad _full,_mid\n.subsections_via_symbols\n",
         );
         for threads in [1, 4] {
-            for options in [
-                vec!["--deduplicate-strings"],
-                vec!["--icf=all"],
-                vec!["-dead_strip", "-u", "_pointers"],
-            ] {
+            for options in [vec!["--deduplicate-strings"], vec!["--icf=all"], vec!["-dead_strip", "-u", "_pointers"]] {
                 let image = link(&t, arch, &[&object], &options, threads);
                 let data = std::fs::read(&image).unwrap();
                 let full = sym_addr(&image, "_full");

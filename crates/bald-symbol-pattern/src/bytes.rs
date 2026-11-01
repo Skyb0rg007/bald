@@ -7,17 +7,12 @@ pub struct BytePattern {
 impl BytePattern {
     pub fn new(bytes: Vec<u8>) -> Self {
         let wildcard = bald_llvm_glob::has_wildcards(&bytes);
-        Self {
-            bytes: bytes.into_boxed_slice(),
-            wildcard,
-        }
+        Self { bytes: bytes.into_boxed_slice(), wildcard }
     }
     /// Compile and validate LLVM symbol-list syntax once at ingestion. Exact
     /// identities keep their bytes, including literal backslashes.
     pub fn parse(bytes: Vec<u8>) -> Result<Self, &'static str> {
-        Ok(Self::new(
-            bald_llvm_glob::normalize(&bytes)?.unwrap_or(bytes),
-        ))
+        Ok(Self::new(bald_llvm_glob::normalize(&bytes)?.unwrap_or(bytes)))
     }
     pub fn into_bytes(self) -> Vec<u8> {
         self.bytes.into_vec()
@@ -28,11 +23,7 @@ impl BytePattern {
     /// Match an ingested LLVM policy without rescanning its wildcard syntax.
     #[inline(always)]
     pub fn matches(&self, name: &[u8]) -> bool {
-        if self.wildcard {
-            crate::matches_wildcard_bytes(&self.bytes, name)
-        } else {
-            self.bytes.as_ref() == name
-        }
+        if self.wildcard { crate::matches_wildcard_bytes(&self.bytes, name) } else { self.bytes.as_ref() == name }
     }
     pub fn bytes(&self) -> impl Iterator<Item = u8> + '_ {
         self.bytes.iter().copied()
@@ -69,11 +60,7 @@ pub struct PatternSet<'a> {
 impl<'a> PatternSet<'a> {
     pub fn new(patterns: &'a [BytePattern]) -> Self {
         if patterns.len() <= 8 {
-            return Self {
-                small: Some(patterns),
-                exact: Default::default(),
-                globs: Vec::new(),
-            };
+            return Self { small: Some(patterns), exact: Default::default(), globs: Vec::new() };
         }
         let mut exact = rustc_hash::FxHashSet::default();
         let mut globs = Vec::new();
@@ -84,11 +71,7 @@ impl<'a> PatternSet<'a> {
                 exact.insert(pattern.as_bytes());
             }
         }
-        Self {
-            small: None,
-            exact,
-            globs,
-        }
+        Self { small: None, exact, globs }
     }
     #[inline]
     pub fn matches(&self, name: &[u8]) -> bool {

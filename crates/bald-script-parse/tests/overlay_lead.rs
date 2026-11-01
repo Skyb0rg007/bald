@@ -16,23 +16,11 @@ fn only_the_first_member_leads_an_overlay_group() {
             .commands()
             .iter()
             .filter_map(|command| match command {
-                Command::Output(output) => Some((
-                    output.overlay_lead,
-                    output.addr.is_some(),
-                    output.at.is_some(),
-                )),
+                Command::Output(output) => Some((output.overlay_lead, output.addr.is_some(), output.at.is_some())),
                 Command::Assign(_) | Command::Discard(_) | Command::Assert(..) => None,
             })
             .collect();
         // The lead carries the group's address and load address.
-        assert_eq!(
-            members,
-            [
-                (true, true, true),
-                (false, false, false),
-                (false, false, false)
-            ],
-            "lld={lld}"
-        );
+        assert_eq!(members, [(true, true, true), (false, false, false), (false, false, false)], "lld={lld}");
     }
 }

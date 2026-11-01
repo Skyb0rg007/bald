@@ -22,16 +22,9 @@ fn predecessor() -> (tempfile::NamedTempFile, Vec<u8>) {
     let size = bald_macho_sign::signature_size("reuse-test", count).unwrap();
     image[44..48].copy_from_slice(&(size as u32).to_le_bytes());
     let hashes = bald_macho_sign::page_hashes(&image);
-    let signature = bald_macho_sign::build_with_hashes(
-        "reuse-test",
-        image.len(),
-        limit as u64,
-        0,
-        PAGE as u64,
-        true,
-        &hashes,
-    )
-    .unwrap();
+    let signature =
+        bald_macho_sign::build_with_hashes("reuse-test", image.len(), limit as u64, 0, PAGE as u64, true, &hashes)
+            .unwrap();
     image.extend(signature);
     let mut file = tempfile::NamedTempFile::new().unwrap();
     file.write_all(&image).unwrap();
@@ -47,16 +40,10 @@ fn unchanged_pages_and_partial_extents_match_full_signing() {
         let mut tail = image[PAGE..limit].to_vec();
         tail.resize(length - PAGE, 37);
         tail[PAGE + 17] ^= 1;
-        assert_eq!(
-            reuse.page_hashes(&tail, PAGE),
-            bald_macho_sign::page_hashes(&tail)
-        );
+        assert_eq!(reuse.page_hashes(&tail, PAGE), bald_macho_sign::page_hashes(&tail));
     }
     assert!(reuse.reused() > 0);
-    assert_eq!(
-        reuse.page_hashes(&image[3..limit], 3),
-        bald_macho_sign::page_hashes(&image[3..limit])
-    );
+    assert_eq!(reuse.page_hashes(&image[3..limit], 3), bald_macho_sign::page_hashes(&image[3..limit]));
 }
 #[cfg(unix)]
 #[test]
@@ -68,10 +55,7 @@ fn later_source_edits_cannot_supply_cached_hashes() {
     file.as_file().write_all_at(&[99], PAGE as u64).unwrap();
     let mut tail = image[PAGE..16 * PAGE + 31].to_vec();
     tail[0] = 99;
-    assert_eq!(
-        reuse.page_hashes(&tail, PAGE),
-        bald_macho_sign::page_hashes(&tail)
-    );
+    assert_eq!(reuse.page_hashes(&tail, PAGE), bald_macho_sign::page_hashes(&tail));
     assert_eq!(reuse.reused(), 0);
     assert!(Reuse::from_file(file.reopen().unwrap(), identity).is_none());
 }
@@ -80,13 +64,7 @@ fn malformed_and_unsupported_directories_are_rejected() {
     let (_, image) = predecessor();
     let limit = 16 * PAGE + 31;
     let cd = limit + 20;
-    for (at, value) in [
-        (cd + 37, 1),
-        (cd + 39, 14),
-        (cd + 16, 255),
-        (limit + 12, 1),
-        (36, 8),
-    ] {
+    for (at, value) in [(cd + 37, 1), (cd + 39, 14), (cd + 16, 255), (limit + 12, 1), (36, 8)] {
         let mut changed = image.clone();
         changed[at] = value;
         assert!(decode(&changed).is_none(), "byte {at}");

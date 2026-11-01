@@ -42,8 +42,7 @@ impl std::error::Error for Malformed {}
 pub fn count(bytes: &[u8]) -> Result<usize> {
     let mut pos = 0;
     let header = leb(bytes, &mut pos, false)?;
-    let count = usize::try_from(header >> 3)
-        .map_err(|e| int_context(e, "CREL count exceeds address space"))?;
+    let count = usize::try_from(header >> 3).map_err(|e| int_context(e, "CREL count exceeds address space"))?;
     // Every record consumes at least one byte. Check before allocating.
     if count > bytes.len() - pos {
         return Err(Malformed::TruncatedRecords.into());
@@ -58,8 +57,7 @@ pub fn count(bytes: &[u8]) -> Result<usize> {
 pub fn decode_into(bytes: &[u8], out: &mut [MaybeUninit<Rela>]) -> Result<u32> {
     let mut pos = 0;
     let header = leb(bytes, &mut pos, false)?;
-    let count = usize::try_from(header >> 3)
-        .map_err(|e| int_context(e, "CREL count exceeds address space"))?;
+    let count = usize::try_from(header >> 3).map_err(|e| int_context(e, "CREL count exceeds address space"))?;
     if count != out.len() {
         return Err(Malformed::CountChanged.into());
     }
@@ -68,20 +66,14 @@ pub fn decode_into(bytes: &[u8], out: &mut [MaybeUninit<Rela>]) -> Result<u32> {
 
 /// Try compact output. `None` requires decoding the complete original table
 /// with `decode_into`; it never authorizes accepting a partially checked table.
-pub fn try_decode_compact_into(
-    bytes: &[u8],
-    out: &mut [MaybeUninit<CompactRela>],
-) -> Result<Option<u32>> {
+pub fn try_decode_compact_into(bytes: &[u8], out: &mut [MaybeUninit<CompactRela>]) -> Result<Option<u32>> {
     let mut pos = 0;
     let header = leb(bytes, &mut pos, false)?;
-    let count = usize::try_from(header >> 3)
-        .map_err(|e| int_context(e, "CREL count exceeds address space"))?;
+    let count = usize::try_from(header >> 3).map_err(|e| int_context(e, "CREL count exceeds address space"))?;
     if count != out.len() {
         return Err(Malformed::CountChanged.into());
     }
-    match decode_records(bytes, pos, header, out, |record| {
-        CompactRela::encode(record).ok_or(Malformed::WideRecord)
-    }) {
+    match decode_records(bytes, pos, header, out, |record| CompactRela::encode(record).ok_or(Malformed::WideRecord)) {
         Ok(maximum) => Ok(Some(maximum)),
         Err(Malformed::WideRecord) => Ok(None),
         Err(error) => Err(error.into()),
@@ -146,10 +138,7 @@ pub fn decode(bytes: &[u8]) -> Result<Vec<Rela>> {
     let mut out = vec![MaybeUninit::uninit(); count(bytes)?];
     decode_into(bytes, &mut out)?;
     // SAFETY: decode_into initialized every record or returned an error.
-    Ok(out
-        .into_iter()
-        .map(|rela| unsafe { rela.assume_init() })
-        .collect())
+    Ok(out.into_iter().map(|rela| unsafe { rela.assume_init() }).collect())
 }
 
 /// Read one LEB128 value at `pos`, advancing it. Most deltas fit one byte.
@@ -163,13 +152,7 @@ fn leb(bytes: &[u8], pos: &mut usize, signed: bool) -> Result<u64, Malformed> {
         };
         *pos += 1;
         let payload = byte & 0x7f;
-        if shift == 63
-            && if signed {
-                payload != 0 && payload != 0x7f
-            } else {
-                payload > 1
-            }
-        {
+        if shift == 63 && if signed { payload != 0 && payload != 0x7f } else { payload > 1 } {
             return Err(Malformed::LebOverflow);
         }
         value |= u64::from(payload) << shift;
@@ -218,11 +201,7 @@ mod tests {
                             "stable" | "unsigned" => (1, 8, -4),
                             "long" => (state as u32, (state >> 32) as u32, i64::from(state as i32)),
                             "wide" => (state as u32, (state >> 32) as u32, state as i64),
-                            _ => (
-                                i as u32,
-                                (i % 7) as u32,
-                                if i.is_multiple_of(2) { -4 } else { 4 },
-                            ),
+                            _ => (i as u32, (i % 7) as u32, if i.is_multiple_of(2) { -4 } else { 4 }),
                         };
                         (offset, sym, kind, if addends { addend } else { 0 })
                     })
@@ -237,9 +216,7 @@ mod tests {
                     let mut small = vec![MaybeUninit::uninit(); if compact { count } else { 0 }];
                     let mut run = || {
                         if compact {
-                            try_decode_compact_into(black_box(&bytes), black_box(&mut small))
-                                .unwrap()
-                                .unwrap()
+                            try_decode_compact_into(black_box(&bytes), black_box(&mut small)).unwrap().unwrap()
                         } else {
                             decode_into(black_box(&bytes), black_box(&mut full)).unwrap()
                         }
@@ -272,9 +249,7 @@ mod tests {
                     let start = Instant::now();
                     for _ in 0..iterations {
                         black_box(if compact {
-                            try_decode_compact_into(black_box(&bytes), black_box(&mut small))
-                                .unwrap()
-                                .unwrap()
+                            try_decode_compact_into(black_box(&bytes), black_box(&mut small)).unwrap().unwrap()
                         } else {
                             decode_into(black_box(&bytes), black_box(&mut full)).unwrap()
                         });
@@ -294,33 +269,20 @@ mod tests {
         // Three addend-bearing records, offsets scaled by four.
         let relas = decode(&[30, 7, 2, 4, 0x7c, 9, 0x7f, 0x8e, 1, 0x7d, 8]).unwrap();
         assert_eq!(
-            relas
-                .iter()
-                .map(|r| (r.r_offset, r.sym(), r.rtype(), r.r_addend))
-                .collect::<Vec<_>>(),
+            relas.iter().map(|r| (r.r_offset, r.sym(), r.rtype(), r.r_addend)).collect::<Vec<_>>(),
             [(0, 2, 4, -4), (4, 1, 4, -4), (72, 1, 1, 4)]
         );
     }
     #[test]
     fn malformed_counts_and_leb_values_are_errors() {
-        for bytes in [
-            &[][..],
-            &[0x80],
-            &[20, 7],
-            &[12, 7, 0x80],
-            &[0, 1],
-            &[0xff; 11],
-        ] {
+        for bytes in [&[][..], &[0x80], &[20, 7], &[12, 7, 0x80], &[0, 1], &[0xff; 11]] {
             assert!(decode(bytes).is_err(), "{bytes:?}");
         }
     }
     #[test]
     fn no_addends_and_wrapping_symbol_deltas() {
         let r = decode(&[16, 3, 0x7f, 1, 5, 1]).unwrap();
-        assert_eq!(
-            (r[0].sym(), r[1].sym(), r[1].r_offset, r[1].r_addend),
-            (u32::MAX, 0, 1, 0)
-        );
+        assert_eq!((r[0].sym(), r[1].sym(), r[1].r_offset, r[1].r_addend), (u32::MAX, 0, 1, 0));
     }
 
     fn uleb(out: &mut Vec<u8>, mut value: u64) {
@@ -350,10 +312,7 @@ mod tests {
     /// LLVM's `encodeCrel`, for round trips through every LEB128 width.
     fn encode(relas: &[(u64, u32, u32, i64)], addends: bool, shift: u64) -> Vec<u8> {
         let mut out = Vec::new();
-        uleb(
-            &mut out,
-            (relas.len() as u64) << 3 | u64::from(addends) << 2 | shift,
-        );
+        uleb(&mut out, (relas.len() as u64) << 3 | u64::from(addends) << 2 | shift);
         let flags = if addends { 3 } else { 2 };
         let (mut offset, mut symbol, mut kind, mut addend) = (0u64, 0u32, 0u32, 0i64);
         for &(r_offset, sym, rtype, r_addend) in relas {
@@ -362,8 +321,7 @@ mod tests {
             let sym_delta = sym.wrapping_sub(symbol) as i32;
             let type_delta = rtype.wrapping_sub(kind) as i32;
             let addend_delta = r_addend.wrapping_sub(addend);
-            let mut first =
-                delta << flags | u64::from(sym_delta != 0) | u64::from(type_delta != 0) << 1;
+            let mut first = delta << flags | u64::from(sym_delta != 0) | u64::from(type_delta != 0) << 1;
             if addends {
                 first |= u64::from(addend_delta != 0) << 2;
             }
@@ -410,42 +368,22 @@ mod tests {
                         1 => next() as i64,
                         _ => (next() % 512) as i64 - 256,
                     };
-                    let sym = if next() % 8 == 0 {
-                        next() as u32
-                    } else {
-                        (next() % 300) as u32
-                    };
-                    (
-                        offset >> shift << shift,
-                        sym,
-                        (next() % 42) as u32,
-                        if addends { addend } else { 0 },
-                    )
+                    let sym = if next() % 8 == 0 { next() as u32 } else { (next() % 300) as u32 };
+                    (offset >> shift << shift, sym, (next() % 42) as u32, if addends { addend } else { 0 })
                 })
                 .collect();
             let decoded = decode(&encode(&relas, addends, shift)).unwrap();
-            let got: Vec<_> = decoded
-                .iter()
-                .map(|r| (r.r_offset, r.sym(), r.rtype(), r.r_addend))
-                .collect();
+            let got: Vec<_> = decoded.iter().map(|r| (r.r_offset, r.sym(), r.rtype(), r.r_addend)).collect();
             assert_eq!(got, relas, "addends={addends} shift={shift}");
         }
     }
 
     #[test]
     fn compact_decode_preserves_full_fields_and_requires_full_fallback() {
-        for rows in [
-            vec![],
-            vec![
-                (0, u32::MAX, u32::MAX, i32::MIN as i64),
-                (u32::MAX as u64, 0, 0, i32::MAX as i64),
-            ],
-        ] {
+        for rows in [vec![], vec![(0, u32::MAX, u32::MAX, i32::MIN as i64), (u32::MAX as u64, 0, 0, i32::MAX as i64)]] {
             let bytes = encode(&rows, true, 0);
             let mut compact = vec![MaybeUninit::uninit(); rows.len()];
-            let maximum = try_decode_compact_into(&bytes, &mut compact)
-                .unwrap()
-                .unwrap();
+            let maximum = try_decode_compact_into(&bytes, &mut compact).unwrap().unwrap();
             assert_eq!(maximum, rows.iter().map(|row| row.1).max().unwrap_or(0));
             let got: Vec<_> = compact
                 .into_iter()
@@ -465,27 +403,13 @@ mod tests {
             (0, 0, 0, i64::MAX),
         ] {
             let bytes = encode(&[row], true, 0);
-            assert_eq!(
-                try_decode_compact_into(&bytes, &mut [MaybeUninit::uninit()]).unwrap(),
-                None
-            );
+            assert_eq!(try_decode_compact_into(&bytes, &mut [MaybeUninit::uninit()]).unwrap(), None);
             let full = decode(&bytes).unwrap();
-            assert_eq!(
-                (
-                    full[0].r_offset,
-                    full[0].sym(),
-                    full[0].rtype(),
-                    full[0].r_addend
-                ),
-                row
-            );
+            assert_eq!((full[0].r_offset, full[0].sym(), full[0].rtype(), full[0].r_addend), row);
             let mut trailing = bytes.clone();
             trailing.push(0);
             // The caller MUST fully decode after None, including trailing checks.
-            assert_eq!(
-                try_decode_compact_into(&trailing, &mut [MaybeUninit::uninit()]).unwrap(),
-                None
-            );
+            assert_eq!(try_decode_compact_into(&trailing, &mut [MaybeUninit::uninit()]).unwrap(), None);
             assert!(decode(&trailing).is_err());
         }
         assert!(try_decode_compact_into(&[8, 0], &mut []).is_err());

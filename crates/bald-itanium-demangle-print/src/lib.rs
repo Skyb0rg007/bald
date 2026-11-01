@@ -128,20 +128,12 @@ impl<'t, 'a> Printer<'t, 'a> {
         self.tree.right(id)
     }
     fn push_mod(&mut self, node: Id) -> usize {
-        self.mods.push(Mod {
-            node,
-            printed: false,
-            templates: self.templates,
-            next: self.modifiers,
-        });
+        self.mods.push(Mod { node, printed: false, templates: self.templates, next: self.modifiers });
         self.modifiers = Some(self.mods.len() - 1);
         self.mods.len() - 1
     }
     fn push_scope(&mut self, decl: Option<Id>) {
-        self.scopes.push(Scope {
-            decl,
-            next: self.templates,
-        });
+        self.scopes.push(Scope { decl, next: self.templates });
         self.templates = Some(self.scopes.len() - 1);
     }
     pub fn comp(&mut self, id: Option<Id>) {
@@ -152,10 +144,7 @@ impl<'t, 'a> Printer<'t, 'a> {
         if self.failed {
             return;
         }
-        if self.printing[id as usize] > 1
-            || self.stack.len() > MAX_RECURSION
-            || self.out.len() > MAX_OUTPUT
-        {
+        if self.printing[id as usize] > 1 || self.stack.len() > MAX_RECURSION || self.out.len() > MAX_OUTPUT {
             self.failed = true;
             return;
         }
@@ -269,21 +258,11 @@ impl<'t, 'a> Printer<'t, 'a> {
             Kind::JavaClass => self.special("java Class for ", id),
             Kind::Guard => self.special("guard variable for ", id),
             Kind::TlsInit => self.special(
-                if self.llvm {
-                    "thread-local initialization routine for "
-                } else {
-                    "TLS init function for "
-                },
+                if self.llvm { "thread-local initialization routine for " } else { "TLS init function for " },
                 id,
             ),
-            Kind::TlsWrapper => self.special(
-                if self.llvm {
-                    "thread-local wrapper routine for "
-                } else {
-                    "TLS wrapper function for "
-                },
-                id,
-            ),
+            Kind::TlsWrapper => self
+                .special(if self.llvm { "thread-local wrapper routine for " } else { "TLS wrapper function for " }, id),
             Kind::Reftemp if self.llvm => self.special("reference temporary for ", id),
             Kind::Reftemp => {
                 self.s("reference temporary #");
@@ -334,11 +313,7 @@ impl<'t, 'a> Printer<'t, 'a> {
             | Kind::ThrowSpec => self.modifier(id, None),
             Kind::Builtin => {
                 let text = builtin_info(node.num as usize).0;
-                self.s(if self.llvm && text == "decltype(nullptr)" {
-                    "std::nullptr_t"
-                } else {
-                    text
-                });
+                self.s(if self.llvm && text == "decltype(nullptr)" { "std::nullptr_t" } else { text });
             }
             Kind::ExtendedBuiltin => {
                 if self.llvm && !self.tree.text(id).is_empty() {
@@ -538,11 +513,7 @@ impl<'t, 'a> Printer<'t, 'a> {
             _ => return self.fail(),
         };
         self.s(prefix);
-        let index = if self.llvm {
-            parm.map_or(index, |id| self.tree.node(id).num as u32)
-        } else {
-            index
-        };
+        let index = if self.llvm { parm.map_or(index, |id| self.tree.node(id).num as u32) } else { index };
         if !self.llvm || index > 0 {
             self.num(i64::from(index) - i64::from(self.llvm));
         }
@@ -599,10 +570,7 @@ impl<'t, 'a> Printer<'t, 'a> {
             let mut current = Some(local);
             while let Some(q) = current.filter(|&q| self.kind(q).is_function_qualifier()) {
                 let top = *pushed.last().expect("pushed the name");
-                let copy = Mod {
-                    next: Some(top),
-                    ..self.mods[top]
-                };
+                let copy = Mod { next: Some(top), ..self.mods[top] };
                 self.mods.push(copy);
                 let new = self.mods.len() - 1;
                 self.modifiers = Some(new);
@@ -662,8 +630,7 @@ impl<'t, 'a> Printer<'t, 'a> {
                     // Reentered as a substitution outside its own subtree:
                     // resolve with the templates of its first traversal.
                     let top = self.stack.len() - 1;
-                    let found = (self.stack.iter().enumerate())
-                        .any(|(i, &d)| d == sub || (d == dc && i != top));
+                    let found = (self.stack.iter().enumerate()).any(|(i, &d)| d == sub || (d == dc && i != top));
                     if !found {
                         restore = Some(self.templates);
                         self.templates = scope;
@@ -734,10 +701,7 @@ impl<'t, 'a> Printer<'t, 'a> {
                 break;
             }
             if !entry.printed {
-                let copy = Mod {
-                    next: self.modifiers,
-                    ..entry
-                };
+                let copy = Mod { next: self.modifiers, ..entry };
                 self.mods.push(copy);
                 self.modifiers = Some(self.mods.len() - 1);
                 self.mods[index].printed = true;
@@ -820,11 +784,7 @@ impl<'t, 'a> Printer<'t, 'a> {
             Kind::Const | Kind::ConstThis => self.s(" const"),
             Kind::TransactionSafe => self.s(" transaction_safe"),
             Kind::Noexcept | Kind::ThrowSpec => {
-                self.s(if self.kind(id) == Kind::Noexcept {
-                    " noexcept"
-                } else {
-                    " throw"
-                });
+                self.s(if self.kind(id) == Kind::Noexcept { " noexcept" } else { " throw" });
                 if let Some(right) = self.right(id) {
                     self.c(b'(');
                     self.comp(Some(right));
@@ -842,11 +802,7 @@ impl<'t, 'a> Printer<'t, 'a> {
             Kind::RvalueReference => self.s("&&"),
             Kind::XobjMemberFunction => {}
             Kind::Complex => self.s(if self.llvm { " complex" } else { " _Complex" }),
-            Kind::Imaginary => self.s(if self.llvm {
-                " imaginary"
-            } else {
-                " _Imaginary"
-            }),
+            Kind::Imaginary => self.s(if self.llvm { " imaginary" } else { " _Imaginary" }),
             Kind::PtrmemType => {
                 if self.last() != b'(' {
                     self.c(b' ');

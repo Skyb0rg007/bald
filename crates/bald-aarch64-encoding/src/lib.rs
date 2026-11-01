@@ -40,11 +40,7 @@ pub const fn imm12_scale(instruction: u32) -> u32 {
         return 0;
     }
     let size = (instruction >> 30) & 3;
-    if (instruction >> 26) & 1 == 1 {
-        (((instruction >> 23) & 1) << 2) | size
-    } else {
-        size
-    }
+    if (instruction >> 26) & 1 == 1 { (((instruction >> 23) & 1) << 2) | size } else { size }
 }
 
 /// `bti c`: a landing pad for calls and for `br x16`/`br x17`.
@@ -57,10 +53,7 @@ pub const NOP: u32 = 0xd503_201f;
 /// `bti c`, `bti j`, `bti jc`, or `paciasp`/`pacibsp`, which Linux runs as
 /// implicit `bti c` (SCTLR_EL1.BT0 clear).
 pub const fn is_landing_pad(instruction: u32) -> bool {
-    matches!(
-        instruction,
-        BTI_C | 0xd503_249f | 0xd503_24df | 0xd503_233f | 0xd503_237f
-    )
+    matches!(instruction, BTI_C | 0xd503_249f | 0xd503_24df | 0xd503_233f | 0xd503_237f)
 }
 
 // AArch64 `.note.gnu.property` feature bits and the PLT's dynamic tags.

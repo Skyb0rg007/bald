@@ -7,16 +7,8 @@ use anyhow::{Context, Result, ensure};
 /// more, as link.exe requires.
 pub fn dos_stub(path: &std::path::Path) -> Result<Vec<u8>> {
     let stub = std::fs::read(path).with_context(|| format!("could not open {}", path.display()))?;
-    ensure!(
-        stub.len() >= 64,
-        "/stub: stub must be greater than or equal to 64 bytes: {}",
-        path.display()
-    );
-    ensure!(
-        stub.starts_with(b"MZ"),
-        "/stub: invalid DOS signature: {}",
-        path.display()
-    );
+    ensure!(stub.len() >= 64, "/stub: stub must be greater than or equal to 64 bytes: {}", path.display());
+    ensure!(stub.starts_with(b"MZ"), "/stub: invalid DOS signature: {}", path.display());
     Ok(stub)
 }
 
@@ -26,11 +18,7 @@ pub fn implib_modules<'a>(
     objects: &[bald_coff::CoffObject<'a>],
     modules: &[String],
 ) -> Vec<bald_pe_implib::ImplibModule<'a>> {
-    let filter = bald_pe_auto_export::filter::AutoExportFilter {
-        raw_symbols: None,
-        modules,
-        ..Default::default()
-    };
+    let filter = bald_pe_auto_export::filter::AutoExportFilter { raw_symbols: None, modules, ..Default::default() };
     (objects.iter())
         .filter(|object| !modules.is_empty() && filter.module(&object.name))
         .map(|object| {
@@ -39,8 +27,7 @@ pub fn implib_modules<'a>(
                 .unwrap_or(&object.name);
             let defined = (object.symbols.iter())
                 .filter(|symbol| {
-                    symbol.storage_class == bald_coff_types::IMAGE_SYM_CLASS_EXTERNAL
-                        && symbol.section_number != 0
+                    symbol.storage_class == bald_coff_types::IMAGE_SYM_CLASS_EXTERNAL && symbol.section_number != 0
                 })
                 .map(|symbol| object.symbol_name(symbol).to_vec())
                 .collect();
@@ -62,14 +49,8 @@ pub fn section_layout(path: &std::path::Path, warnings: &mut Vec<String>) -> Res
         // LLVM trims only its six ASCII whitespace bytes. Unicode whitespace
         // and invalid UTF-8 remain part of the exact output-section identity.
         let space = |byte: &u8| matches!(byte, b' ' | b'\t' | b'\r' | b'\n' | 0x0b | 0x0c);
-        let start = line
-            .iter()
-            .position(|byte| !space(byte))
-            .unwrap_or(line.len());
-        let end = line
-            .iter()
-            .rposition(|byte| !space(byte))
-            .map_or(start, |i| i + 1);
+        let start = line.iter().position(|byte| !space(byte)).unwrap_or(line.len());
+        let end = line.iter().rposition(|byte| !space(byte)).map_or(start, |i| i + 1);
         let line = &line[start..end];
         if line.is_empty() {
             continue;

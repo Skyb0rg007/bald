@@ -18,9 +18,7 @@
 use anyhow::{Context, Result, bail};
 use bald_binary_read::endian::Endian;
 use bald_dwarf_read::{Reader, short};
-use bald_error::implementation::{
-    integer_context as int_context, integer_context_message as int_context_message,
-};
+use bald_error::implementation::{integer_context as int_context, integer_context_message as int_context_message};
 use bald_output_gdb_inputs::InputPubs;
 use bald_output_gdb_symbols::table;
 use bald_output_gdb_units::{DebugSections, Unit, units};
@@ -49,18 +47,16 @@ pub fn read_pubs(section: &[u8], endian: Endian) -> Result<Vec<PubUnit<'_>>> {
         if length == 0 {
             break;
         }
-        let end =
-            reader
-                .bytes
-                .position()
-                .checked_add(usize::try_from(length).map_err(|error| {
-                    int_context(error, "DWARF pubnames unit length exceeds usize")
-                })?)
-                .ok_or_else(short)?;
+        let end = reader
+            .bytes
+            .position()
+            .checked_add(
+                usize::try_from(length)
+                    .map_err(|error| int_context(error, "DWARF pubnames unit length exceeds usize"))?,
+            )
+            .ok_or_else(short)?;
         chunks.push((
-            section
-                .get(start..end)
-                .context("malformed DWARF: pubnames unit extends past the end of its section")?,
+            section.get(start..end).context("malformed DWARF: pubnames unit extends past the end of its section")?,
             None,
         ));
         start = end;
@@ -69,10 +65,7 @@ pub fn read_pubs(section: &[u8], endian: Endian) -> Result<Vec<PubUnit<'_>>> {
 }
 
 /// Build the `.gdb_index` payload, or `None` when there is no DWARF to index.
-pub fn build(
-    sections: &DebugSections<'_>,
-    input_pubs: Option<&InputPubs<'_>>,
-) -> Result<Option<Vec<u8>>> {
+pub fn build(sections: &DebugSections<'_>, input_pubs: Option<&InputPubs<'_>>) -> Result<Option<Vec<u8>>> {
     Ok(prepare(sections, input_pubs, &|_| {})?.map(Index::into_vec))
 }
 
@@ -106,15 +99,7 @@ impl Index<'_> {
 
     /// Serialize into `out`, exactly [`Self::len`] bytes, whatever it held.
     pub fn write(self, out: &mut [u8]) {
-        let Index {
-            units,
-            address_batches,
-            symbols,
-            plan,
-            sym_offset,
-            pool_offset,
-            size,
-        } = self;
+        let Index { units, address_batches, symbols, plan, sym_offset, pool_offset, size } = self;
         assert_eq!(out.len(), size, ".gdb_index buffer has the wrong size");
         let (units_out, rest) = out.split_at_mut(units.len());
         units_out.copy_from_slice(&units);
@@ -130,9 +115,7 @@ impl Index<'_> {
         rayon::join(
             || {
                 address_parts.into_par_iter().for_each(|(part, batch)| {
-                    for (entry, (low, high, cu)) in
-                        part.as_chunks_mut::<20>().0.iter_mut().zip(batch)
-                    {
+                    for (entry, (low, high, cu)) in part.as_chunks_mut::<20>().0.iter_mut().zip(batch) {
                         entry[..8].copy_from_slice(&low.to_le_bytes());
                         entry[8..16].copy_from_slice(&high.to_le_bytes());
                         entry[16..].copy_from_slice(&cu.to_le_bytes());
@@ -168,10 +151,8 @@ pub fn prepare_reusing<'a>(
     if sections.info.is_empty() {
         return Ok(None);
     }
-    let (info_units, type_units) = rayon::join(
-        || units(sections.info, false, sections.endian),
-        || units(sections.types, true, sections.endian),
-    );
+    let (info_units, type_units) =
+        rayon::join(|| units(sections.info, false, sections.endian), || units(sections.types, true, sections.endian));
     let info_units = info_units?;
     let type_units = type_units?;
 
@@ -198,9 +179,8 @@ pub fn prepare_reusing<'a>(
         .map(|(i, u)| {
             Ok((
                 u.offset,
-                u32::try_from(i).map_err(|error| {
-                    int_context(error, ".gdb_index compilation-unit index exceeds u32")
-                })?,
+                u32::try_from(i)
+                    .map_err(|error| int_context(error, ".gdb_index compilation-unit index exceeds u32"))?,
             ))
         })
         .collect::<Result<_>>()?;
@@ -209,15 +189,10 @@ pub fn prepare_reusing<'a>(
         .enumerate()
         .filter(|(_, (_, from_types))| !from_types)
         .map(|(i, (u, _))| {
-            let index = cus
-                .len()
-                .checked_add(i)
-                .context(".gdb_index type-unit index overflows usize")?;
+            let index = cus.len().checked_add(i).context(".gdb_index type-unit index overflows usize")?;
             Ok((
                 u.offset,
-                u32::try_from(index).map_err(|error| {
-                    int_context(error, ".gdb_index type-unit index exceeds u32")
-                })?,
+                u32::try_from(index).map_err(|error| int_context(error, ".gdb_index type-unit index exceeds u32"))?,
             ))
         })
         .collect::<Result<_>>()?;
@@ -230,24 +205,15 @@ pub fn prepare_reusing<'a>(
                 .enumerate()
                 .map(|(i, unit)| -> Result<Vec<(u64, u64, u32)>> {
                     let merged = bald_output_gdb_units::reuse::ranges(sections, unit, reuse)?;
-                    let cu = u32::try_from(i).map_err(|error| {
-                        int_context(error, ".gdb_index compilation-unit index exceeds u32")
-                    })?;
-                    Ok(merged
-                        .into_iter()
-                        .map(|(low, high)| (low, high, cu))
-                        .collect())
+                    let cu = u32::try_from(i)
+                        .map_err(|error| int_context(error, ".gdb_index compilation-unit index exceeds u32"))?;
+                    Ok(merged.into_iter().map(|(low, high)| (low, high, cu)).collect())
                 })
                 .collect::<Result<Vec<_>>>()
         },
         || {
             let pubs: Vec<PubUnit<'_>> = if let Some(input) = input_pubs {
-                input
-                    .names
-                    .iter()
-                    .chain(&input.types)
-                    .map(|unit| (unit.bytes, Some(unit.unit_offset)))
-                    .collect()
+                input.names.iter().chain(&input.types).map(|unit| (unit.bytes, Some(unit.unit_offset))).collect()
             } else {
                 let mut pubs = read_pubs(sections.pubnames, sections.endian)?;
                 pubs.extend(read_pubs(sections.pubtypes, sections.endian)?);
@@ -255,10 +221,7 @@ pub fn prepare_reusing<'a>(
             };
             let mut symbols = bald_output_gdb_symbols::collect(
                 &bald_output_gdb_pub_reuse::ReusingUnits {
-                    encoded: bald_output_gdb_symbols::units::EncodedUnits {
-                        units: &pubs,
-                        endian: sections.endian,
-                    },
+                    encoded: bald_output_gdb_symbols::units::EncodedUnits { units: &pubs, endian: sections.endian },
                     reuse,
                 },
                 &unit_index,
@@ -287,16 +250,11 @@ pub fn prepare_reusing<'a>(
     let addr_offset = table_end(tu_offset, tus.len(), 24, "type-unit table")?;
     let sym_offset = table_end(addr_offset, address_count, 20, "address table")?;
     let pool_offset = table_end(sym_offset, plan.table_size(), 8, "symbol table")?;
-    let total_size = pool_offset
-        .checked_add(plan.pool_size())
-        .context(".gdb_index size overflows usize")?;
+    let total_size = pool_offset.checked_add(plan.pool_size()).context(".gdb_index size overflows usize")?;
     size_hint(total_size);
     let offset_u32 = |offset, what| {
         u32::try_from(offset).map_err(|conversion_error| {
-            int_context_message(
-                conversion_error,
-                format!(".gdb_index {what} offset exceeds u32"),
-            )
+            int_context_message(conversion_error, format!(".gdb_index {what} offset exceeds u32"))
         })
     };
 
@@ -322,15 +280,7 @@ pub fn prepare_reusing<'a>(
         put(&unit.type_signature.unwrap_or(0).to_le_bytes());
     }
     debug_assert_eq!(units.len(), addr_offset);
-    Ok(Some(Index {
-        units,
-        address_batches,
-        symbols,
-        plan,
-        sym_offset,
-        pool_offset,
-        size: total_size,
-    }))
+    Ok(Some(Index { units, address_batches, symbols, plan, sym_offset, pool_offset, size: total_size }))
 }
 
 #[cfg(test)]
@@ -346,10 +296,7 @@ mod tests {
         let units = read_pubs(section, Endian::Little)?;
         let none = rustc_hash::FxHashMap::default();
         bald_output_gdb_symbols::collect(
-            &bald_output_gdb_symbols::units::EncodedUnits {
-                units: &units,
-                endian: Endian::Little,
-            },
+            &bald_output_gdb_symbols::units::EncodedUnits { units: &units, endian: Endian::Little },
             &none,
             &none,
         )
@@ -369,9 +316,7 @@ mod tests {
         // Cross the small-vector boundary and reuse the scratch set between
         // vectors with overlapping entries, as build does for shared types.
         for count in [0, 1, 16, 17, 128, 16, 128] {
-            let mut vector: Vec<u32> = (0..count)
-                .map(|i| ((i % 3) << 24) | ((count - i) % 7))
-                .collect();
+            let mut vector: Vec<u32> = (0..count).map(|i| ((i % 3) << 24) | ((count - i) % 7)).collect();
             let mut expected = Vec::new();
             for &value in &vector {
                 if !expected.contains(&value) {
@@ -416,12 +361,8 @@ mod tests {
         pubtypes.extend(pub_unit(39, 0x90)); // Same CU, different flags.
         pubtypes.extend(pub_unit(40, 0x10)); // Stale unit, omitted.
         expected.push(0x9000_0000 | 39);
-        let sections = DebugSections {
-            info: &info,
-            pubnames: &pubnames,
-            pubtypes: &pubtypes,
-            ..DebugSections::default()
-        };
+        let sections =
+            DebugSections { info: &info, pubnames: &pubnames, pubtypes: &pubtypes, ..DebugSections::default() };
         let index = build(&sections, None).unwrap().unwrap();
         // Input units carry their relocated offset beside unrelocated bytes.
         let unrelocated = |section: &[u8]| {
@@ -439,26 +380,11 @@ mod tests {
         };
         let (names, types) = (unrelocated(&pubnames), unrelocated(&pubtypes));
         fn units(units: &[(Vec<u8>, u64)]) -> Vec<PubUnit<'_>> {
-            units
-                .iter()
-                .map(|(bytes, unit_offset)| PubUnit {
-                    bytes,
-                    unit_offset: *unit_offset,
-                })
-                .collect()
+            units.iter().map(|(bytes, unit_offset)| PubUnit { bytes, unit_offset: *unit_offset }).collect()
         }
-        let input = InputPubs {
-            names: units(&names),
-            types: units(&types),
-        };
-        let without_sections = DebugSections {
-            info: &info,
-            ..DebugSections::default()
-        };
-        assert_eq!(
-            build(&without_sections, Some(&input)).unwrap().unwrap(),
-            index
-        );
+        let input = InputPubs { names: units(&names), types: units(&types) };
+        let without_sections = DebugSections { info: &info, ..DebugSections::default() };
+        assert_eq!(build(&without_sections, Some(&input)).unwrap().unwrap(), index);
         // A reused output's pages hold old bytes: every byte must be written.
         let planned = prepare(&sections, None, &|_| {}).unwrap().unwrap();
         let mut stale = vec![0xff; planned.len()];
@@ -471,9 +397,7 @@ mod tests {
         assert_eq!(&index[name..name + 7], b"shared\0");
         let vector = pool + word(slot + 4);
         assert_eq!(word(vector), expected.len());
-        let values: Vec<_> = (0..expected.len())
-            .map(|i| word(vector + 4 + i * 4) as u32)
-            .collect();
+        let values: Vec<_> = (0..expected.len()).map(|i| word(vector + 4 + i * 4) as u32).collect();
         assert_eq!(values, expected);
     }
 
@@ -481,18 +405,8 @@ mod tests {
     /// checked against the slots lld's index puts them in.
     #[test]
     fn symbol_hash_matches_gdb() {
-        for (name, slot) in [
-            (&b"bar"[..], 202),
-            (&b"baz"[..], 210),
-            (&b"main"[..], 489),
-            (&b"int"[..], 754),
-        ] {
-            assert_eq!(
-                symbol_hash(name) & 1023,
-                slot,
-                "{}",
-                String::from_utf8_lossy(name)
-            );
+        for (name, slot) in [(&b"bar"[..], 202), (&b"baz"[..], 210), (&b"main"[..], 489), (&b"int"[..], 754)] {
+            assert_eq!(symbol_hash(name) & 1023, slot, "{}", String::from_utf8_lossy(name));
         }
     }
 
@@ -523,13 +437,7 @@ mod tests {
         let mut truncated = Vec::new();
         truncated.extend_from_slice(&20u32.to_le_bytes());
         truncated.extend_from_slice(&[0; 8]);
-        assert!(
-            units(&truncated, false, Endian::Little)
-                .err()
-                .unwrap()
-                .to_string()
-                .contains("extends past")
-        );
+        assert!(units(&truncated, false, Endian::Little).err().unwrap().to_string().contains("extends past"));
 
         // A declared length that is smaller than the DWARF 4 unit header must
         // not let header reads bleed into the following unit.
@@ -538,13 +446,7 @@ mod tests {
         short_header.extend_from_slice(&4u16.to_le_bytes());
         short_header.extend_from_slice(&0u32.to_le_bytes());
         short_header.push(8);
-        assert!(
-            units(&short_header, false, Endian::Little)
-                .err()
-                .unwrap()
-                .to_string()
-                .contains("section ends")
-        );
+        assert!(units(&short_header, false, Endian::Little).err().unwrap().to_string().contains("section ends"));
     }
 
     #[test]
@@ -566,11 +468,7 @@ mod tests {
         info.push(1);
         let units = units(&info, false, Endian::Little).unwrap();
         info.extend_from_slice(&0x1234u64.to_le_bytes());
-        let sections = DebugSections {
-            info: &info,
-            abbrev: &abbrev,
-            ..DebugSections::default()
-        };
+        let sections = DebugSections { info: &info, abbrev: &abbrev, ..DebugSections::default() };
 
         let error = unit_ranges(&sections, &units[0]).unwrap_err();
         assert!(error.to_string().contains("section ends"), "{error}");

@@ -285,9 +285,7 @@ fn left_produces_fewer_items_drops() {
             let mut left_folder = left_consumer.into_folder();
             let mut right_folder = right_consumer.into_folder();
             left_folder = left_folder.consume(counter.element());
-            right_folder = right_folder
-                .consume(counter.element())
-                .consume(counter.element());
+            right_folder = right_folder.consume(counter.element()).consume(counter.element());
             let left_result = left_folder.complete();
             let right_result = right_folder.complete();
             reducer.reduce(left_result, right_result)
@@ -353,15 +351,11 @@ where
             let message_string = error.downcast_ref::<String>().map(String::as_str);
             if let Some(message) = message_str.or(message_string) {
                 if !message.contains(expected) {
-                    panic!(
-                        "assertion failure: Expected {expected:?}, but found panic with {message:?}"
-                    );
+                    panic!("assertion failure: Expected {expected:?}, but found panic with {message:?}");
                 }
             // assertion passes
             } else {
-                panic!(
-                    "assertion failure: Expected {expected:?}, but found panic with unknown value"
-                );
+                panic!("assertion failure: Expected {expected:?}, but found panic with unknown value");
             }
         }
     }

@@ -22,11 +22,7 @@ pub(super) fn query(lib: &Lib) -> Result<Option<Vec<Vec<u8>>>> {
     // SAFETY: creating a generator initializes libLTO's target registry; both
     // entry points belong to this live runtime and the handle is released below.
     let generator = unsafe { create() };
-    ensure!(
-        !generator.is_null(),
-        "libLTO could not initialize runtime symbols: {}",
-        lib.err()
-    );
+    ensure!(!generator.is_null(), "libLTO could not initialize runtime symbols: {}", lib.err());
     let mut count = 0;
     // SAFETY: count is writable, and returned strings remain library-owned.
     let data = unsafe { list(&mut count) };

@@ -23,12 +23,7 @@ fn link(linker: &Path, t: &TestDir, name: &str, script: &str, args: &[&str]) -> 
         .arg(&out)
         .output()
         .unwrap();
-    assert!(
-        output.status.success(),
-        "{}: {}",
-        linker.display(),
-        String::from_utf8_lossy(&output.stderr)
-    );
+    assert!(output.status.success(), "{}: {}", linker.display(), String::from_utf8_lossy(&output.stderr));
     out
 }
 
@@ -44,10 +39,7 @@ fn memory_origins_read_command_line_segment_starts() {
                   SECTIONS { .text : { *(.text) } > ram .data : { *(.data) } > ram\n\
                   start = SEGMENT_START(\"text-segment\", 0x10000); }\n";
     let bald = bald_test_support_base::bald_executable();
-    for (name, args, want) in [
-        ("defaults", &[][..], 0x10000),
-        ("given", &["-Ttext-segment=0x400000"][..], 0x400000),
-    ] {
+    for (name, args, want) in [("defaults", &[][..], 0x10000), ("given", &["-Ttext-segment=0x400000"][..], 0x400000)] {
         let image = link(Path::new(&bald), &t, name, script, args);
         for symbol in ["origin", "start", "_start"] {
             assert_eq!(symbol_value(&image, symbol), Some(want), "{name} {symbol}");
@@ -55,11 +47,7 @@ fn memory_origins_read_command_line_segment_starts() {
         if let Some(ld) = system_ld() {
             let reference = link(Path::new(ld), &t, &format!("{name}-gnu"), script, args);
             for symbol in ["origin", "start", "_start"] {
-                assert_eq!(
-                    symbol_value(&reference, symbol),
-                    Some(want),
-                    "GNU {name} {symbol}"
-                );
+                assert_eq!(symbol_value(&reference, symbol), Some(want), "GNU {name} {symbol}");
             }
         }
     }

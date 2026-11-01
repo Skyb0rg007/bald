@@ -40,15 +40,9 @@ impl Owner {
                     || symbol.section_number == IMAGE_SYM_ABSOLUTE
                     || symbol.common_size().is_some())
             {
-                let row = public
-                    .entry(name_key(object.symbol_name(symbol)))
-                    .or_default();
+                let row = public.entry(name_key(object.symbol_name(symbol))).or_default();
                 row.word(symbol.section_number.min(1) as u64);
-                row.word(if symbol.section_number > 0 {
-                    0
-                } else {
-                    u64::from(symbol.value != 0)
-                });
+                row.word(if symbol.section_number > 0 { 0 } else { u64::from(symbol.value != 0) });
             }
             let Some(alias) = bald_pe_weak::Alias::at(object, owner as usize, i).ok()? else {
                 continue;
@@ -61,22 +55,16 @@ impl Owner {
             let target = object.symbols.get(alias.target.index())?;
             let source = if target.section_number == IMAGE_SYM_ABSOLUTE {
                 Source::Absolute(target.value)
-            } else if target.section_number > 0 && target.storage_class != IMAGE_SYM_CLASS_EXTERNAL
-            {
+            } else if target.section_number > 0 && target.storage_class != IMAGE_SYM_CLASS_EXTERNAL {
                 let si = target.section_number as usize - 1;
-                if object.sections.get(si)?.characteristics & bald_coff_types::IMAGE_SCN_LNK_COMDAT
-                    != 0
-                {
+                if object.sections.get(si)?.characteristics & bald_coff_types::IMAGE_SCN_LNK_COMDAT != 0 {
                     return None;
                 }
                 let keys = keys.get_or_init(|| {
                     let roles = vec![None; object.sections.len()];
                     bald_pe_incr_model::keys::section_keys(object, &roles)
                 });
-                Source::Section {
-                    section: name_key(keys.get(si)?),
-                    offset: target.value,
-                }
+                Source::Section { section: name_key(keys.get(si)?), offset: target.value }
             } else {
                 return None;
             };
@@ -93,11 +81,9 @@ impl Owner {
             frozen.target = 0;
             frozen.source = match source {
                 Source::Section { section, .. } => Source::Section { section, offset: 0 },
-                Source::Absolute(_) | Source::Undefined => Source::Absolute(if candidate.public {
-                    u32::from(target.value != 0)
-                } else {
-                    0
-                }),
+                Source::Absolute(_) | Source::Undefined => {
+                    Source::Absolute(if candidate.public { u32::from(target.value != 0) } else { 0 })
+                }
             };
             fixed.word(u64::from(symbol.sym_type));
             fixed.word(symbol.section_number as u64);
@@ -108,20 +94,14 @@ impl Owner {
             fixed.word(u64::from(target.sym_type));
             fixed.word(u64::from(target.storage_class));
             fixed.bytes(object.first_aux_record(i)?.get(4..8)?);
-            declarations.push(Declaration {
-                key: name_key(alias.name),
-                candidate,
-            });
+            declarations.push(Declaration { key: name_key(alias.name), candidate });
         }
         drop(keys);
         Some(Self {
             digest: bald_pe_write_plan::coff_content_digest(object),
             fixed: fixed.finish(),
             masked: bald_pe_incr_refs::policy::weak_fixed_invariants(object),
-            public: public
-                .into_iter()
-                .map(|(key, row)| (key, row.finish()))
-                .collect(),
+            public: public.into_iter().map(|(key, row)| (key, row.finish())).collect(),
             rank,
             declarations,
         })
@@ -150,29 +130,17 @@ impl Owner {
         let fixed = c.array::<16>()?;
         let rank = c.word()?;
         let masked = c.word()?;
-        let public = c.list(32, |c| {
-            Some((u128::from_le_bytes(c.array::<16>()?), c.array::<16>()?))
-        })?;
+        let public = c.list(32, |c| Some((u128::from_le_bytes(c.array::<16>()?), c.array::<16>()?)))?;
         if public.windows(2).any(|p| p[0].0 >= p[1].0) {
             return None;
         }
         let declarations = c.list(74, |c| {
-            Some(Declaration {
-                key: u128::from_le_bytes(c.array::<16>()?),
-                candidate: Candidate::decode(c.take(58)?)?,
-            })
+            Some(Declaration { key: u128::from_le_bytes(c.array::<16>()?), candidate: Candidate::decode(c.take(58)?)? })
         })?;
         if !c.is_done() {
             return None;
         }
-        Some(Self {
-            digest,
-            fixed,
-            masked,
-            public,
-            rank,
-            declarations,
-        })
+        Some(Self { digest, fixed, masked, public, rank, declarations })
     }
 }
 

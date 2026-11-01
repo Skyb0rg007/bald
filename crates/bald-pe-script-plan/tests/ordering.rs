@@ -20,10 +20,7 @@ fn bytes(names: &[&[u8]]) -> Vec<u8> {
 }
 fn check(script: &str, archive: bool, reverse: bool) -> Vec<Vec<Placement>> {
     let data = bytes(&[b".ta", b".tb"]);
-    let mut objects = vec![
-        CoffObject::parse("lib.a(a.o)", &data).unwrap(),
-        CoffObject::parse("b.o", &data).unwrap(),
-    ];
+    let mut objects = vec![CoffObject::parse("lib.a(a.o)", &data).unwrap(), CoffObject::parse("b.o", &data).unwrap()];
     if archive {
         objects[0].origin = objects[0].origin.with_archive_name_len(5);
     }
@@ -52,59 +49,29 @@ fn check(script: &str, archive: bool, reverse: bool) -> Vec<Vec<Placement>> {
             initialized_size: None,
         }],
         out_index: [(b".out".as_slice(), id)].into_iter().collect(),
-        placements: vec![
-            vec![
-                Placement {
-                    out: id,
-                    ..Default::default()
-                };
-                2
-            ];
-            2
-        ],
+        placements: vec![vec![Placement { out: id, ..Default::default() }; 2]; 2],
         traditional_import: None,
         warnings: vec![],
         deferred_merges: vec![],
     };
     let script = bald_script::parse(script).unwrap();
-    bald_pe_script_plan::apply(
-        &objects,
-        script.sections.as_ref().unwrap(),
-        &mut plan,
-        4096,
-        0x140000000,
-    )
-    .unwrap();
+    bald_pe_script_plan::apply(&objects, script.sections.as_ref().unwrap(), &mut plan, 4096, 0x140000000).unwrap();
     plan.placements
 }
 #[test]
 fn unsorted_patterns_interleave_in_section_order() {
     let p = check("SECTIONS { .out : { *(.tb .ta) } }", false, false);
-    assert_eq!(
-        [p[0][0].off, p[0][1].off, p[1][0].off, p[1][1].off],
-        [0, 1, 2, 3]
-    );
+    assert_eq!([p[0][0].off, p[0][1].off, p[1][0].off, p[1][1].off], [0, 1, 2, 3]);
 }
 #[test]
 fn archive_members_and_exclusions_use_provenance() {
-    for selector in [
-        "lib.a:a.o(.ta .tb)",
-        "*:a.o(.ta .tb)",
-        "*(EXCLUDE_FILE(*b.o) .ta .tb)",
-    ] {
-        let p = check(
-            &format!("SECTIONS {{ .out : {{ {selector} }} }}"),
-            true,
-            true,
-        );
+    for selector in ["lib.a:a.o(.ta .tb)", "*:a.o(.ta .tb)", "*(EXCLUDE_FILE(*b.o) .ta .tb)"] {
+        let p = check(&format!("SECTIONS {{ .out : {{ {selector} }} }}"), true, true);
         assert_eq!([p[0][0].off, p[0][1].off], [0, 1]);
     }
 }
 #[test]
 fn orphans_retain_placement_sequence_even_at_equal_offsets() {
     let p = check("SECTIONS { .out : { *(.absent) } }", false, true);
-    assert_eq!(
-        [p[0][0].off, p[0][1].off, p[1][0].off, p[1][1].off],
-        [3, 2, 1, 0]
-    );
+    assert_eq!([p[0][0].off, p[0][1].off, p[1][0].off, p[1][1].off], [3, 2, 1, 0]);
 }

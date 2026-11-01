@@ -77,12 +77,7 @@ fn short_and_shared_prefix_names_keep_full_namespace_checks() {
         let base = dir.path().join(name);
         let guard = CachePaths::explicit(&CacheMode::Path(base.clone())).unwrap();
         assert!(guard.check(&base).is_err(), "{name}");
-        assert!(
-            guard
-                .check(&dir.path().join(format!("{name}.render")))
-                .is_err(),
-            "{name}"
-        );
+        assert!(guard.check(&dir.path().join(format!("{name}.render"))).is_err(), "{name}");
         guard.check(&dir.path().join(format!("{name}d.o"))).unwrap();
         guard.check(&dir.path().join("c00000.o")).unwrap();
     }

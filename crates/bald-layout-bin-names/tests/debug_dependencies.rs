@@ -18,17 +18,9 @@ fn selective_stripping_retains_modern_unit_dependencies_and_supplementary_identi
     for suffix in ["line_str", "loclists", "rnglists", "sup"] {
         for prefix in [".debug_", ".zdebug_"] {
             let name = format!("{prefix}{suffix}");
-            assert!(is_placed(
-                &section,
-                name.as_bytes(),
-                DebugOutput::StripNonGdb
-            ));
+            assert!(is_placed(&section, name.as_bytes(), DebugOutput::StripNonGdb));
             assert!(!is_placed(&section, name.as_bytes(), DebugOutput::Strip));
         }
     }
-    assert!(!is_placed(
-        &section,
-        b".debug_aranges",
-        DebugOutput::StripNonGdb
-    ));
+    assert!(!is_placed(&section, b".debug_aranges", DebugOutput::StripNonGdb));
 }

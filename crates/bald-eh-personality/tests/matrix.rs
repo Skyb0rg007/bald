@@ -31,12 +31,7 @@ fn absolute_fields_follow_augmentation_order_version_and_endianness() {
                     }
                     body[size_at] = (body.len() - size_at - 1) as u8;
                     let len = (body.len() + 4) as u32;
-                    let mut cie = if big {
-                        len.to_be_bytes()
-                    } else {
-                        len.to_le_bytes()
-                    }
-                    .to_vec();
+                    let mut cie = if big { len.to_be_bytes() } else { len.to_le_bytes() }.to_vec();
                     cie.extend_from_slice(&[0; 4]);
                     cie.extend_from_slice(&body);
                     assert_eq!(absolute(&cie), Some((pointer + 7, pointer + 8)));
@@ -44,10 +39,7 @@ fn absolute_fields_follow_augmentation_order_version_and_endianness() {
                     section.extend_from_slice(&cie);
                     assert_eq!(
                         fields(&section, big),
-                        [
-                            (pointer + 8, pointer + 7),
-                            (cie.len() + pointer + 8, cie.len() + pointer + 7)
-                        ]
+                        [(pointer + 8, pointer + 7), (cie.len() + pointer + 8, cie.len() + pointer + 7)]
                     );
                     cie[pointer + 7] = 0x9c;
                     assert_eq!(absolute(&cie), None);

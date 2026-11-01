@@ -28,16 +28,10 @@ pub(super) fn merge(
     let compression = if scheme == DebugCompress::None {
         bald_debug_compress::reuse::Cache::disabled()
     } else {
-        bald_debug_compress::reuse::Cache::new(
-            cache.0,
-            cache.1,
-            "elf-debug-name-compression",
-            args.linking.incremental,
-        )
+        bald_debug_compress::reuse::Cache::new(cache.0, cache.1, "elf-debug-name-compression", args.linking.incremental)
     };
     let (body, flags, align) = compress(merged, scheme, format, &compression)?;
-    let mut image =
-        bald_output_debug_split::add_section(image, &[b".debug_names"], b".debug_names", &body)?;
+    let mut image = bald_output_debug_split::add_section(image, &[b".debug_names"], b".debug_names", &body)?;
     bald_elf_section_table::set_section_metadata(&mut image, b".debug_names", flags, align)?;
     Ok(Some(image))
 }
@@ -57,11 +51,7 @@ fn compress(
     if stream.len() + header >= bytes.len() {
         return Ok((bytes, 0, 4));
     }
-    let kind = if scheme == DebugCompress::Zstd {
-        ELFCOMPRESS_ZSTD
-    } else {
-        ELFCOMPRESS_ZLIB
-    };
+    let kind = if scheme == DebugCompress::Zstd { ELFCOMPRESS_ZSTD } else { ELFCOMPRESS_ZLIB };
     let mut body = Vec::with_capacity(header + stream.len());
     body.extend_from_slice(&format.endian.bytes32(kind));
     if format.is64 {

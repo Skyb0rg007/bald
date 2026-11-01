@@ -30,8 +30,9 @@ fn read_uleb(blob: &[u8], pos: &mut usize) -> Result<u64> {
     }
     bald_binary_read::leb128::read_uleb128(blob, pos).map_err(|error| match error {
         bald_binary_read::leb128::Leb128Error::Truncated => anyhow::anyhow!("truncated ULEB"),
-        bald_binary_read::leb128::Leb128Error::Overflow
-        | bald_binary_read::leb128::Leb128Error::TooLong => anyhow::anyhow!("overflowing ULEB"),
+        bald_binary_read::leb128::Leb128Error::Overflow | bald_binary_read::leb128::Leb128Error::TooLong => {
+            anyhow::anyhow!("overflowing ULEB")
+        }
     })
 }
 
@@ -44,13 +45,7 @@ struct Expansion {
 impl Expansion {
     #[cold]
     #[inline(never)]
-    fn revisit(
-        &mut self,
-        blob: &[u8],
-        node: usize,
-        ancestors: &[Frame],
-        prefix_len: usize,
-    ) -> Result<()> {
+    fn revisit(&mut self, blob: &[u8], node: usize, ancestors: &[Frame], prefix_len: usize) -> Result<()> {
         // Charge the ancestor comparisons as work, not just the node visit:
         // a deeply shared DAG must not turn the rare scan into quadratic work.
         self.visits = self.visits.saturating_add(ancestors.len() + 1);
@@ -83,12 +78,8 @@ pub fn decode(blob: &[u8]) -> Result<TrieNames> {
     // Retain the original fast path for unshared encodings. A revisit checks
     // the active frame stack before accepting a completed shared node.
     let mut visited = vec![false; blob.len()];
-    let mut expansion = Expansion {
-        visits: 0,
-        limit: blob.len().saturating_mul(1024).min(1 << 24),
-        names: 0,
-        bytes: 0,
-    };
+    let mut expansion =
+        Expansion { visits: 0, limit: blob.len().saturating_mul(1024).min(1 << 24), names: 0, bytes: 0 };
     let mut pending = Vec::<Frame>::new();
     let mut prefix = Vec::new();
     let mut node = 0;
@@ -117,8 +108,7 @@ pub fn decode(blob: &[u8]) -> Result<TrieNames> {
             let flags = read_uleb(terminal, &mut cursor)?;
             read_uleb(terminal, &mut cursor)?; // address, or re-export ordinal
             if flags & 0x08 != 0 {
-                let length = memchr::memchr(0, &terminal[cursor..])
-                    .context("unterminated export-trie import name")?;
+                let length = memchr::memchr(0, &terminal[cursor..]).context("unterminated export-trie import name")?;
                 cursor += length + 1;
             } else if flags & 0x10 != 0 {
                 read_uleb(terminal, &mut cursor)?; // resolver address
@@ -134,13 +124,10 @@ pub fn decode(blob: &[u8]) -> Result<TrieNames> {
             }
             out.all.push(prefix.clone());
         }
-        let child_count = *blob
-            .get(after_term)
-            .context("export-trie node is missing its child count")?;
+        let child_count = *blob.get(after_term).context("export-trie node is missing its child count")?;
         if child_count != 0 {
             pending.push(Frame {
-                node: u32::try_from(node)
-                    .map_err(|e| int_context(e, "export-trie node offset exceeds u32"))?,
+                node: u32::try_from(node).map_err(|e| int_context(e, "export-trie node offset exceeds u32"))?,
                 cursor: after_term + 1,
                 remaining: child_count,
                 prefix_len: prefix.len(),
@@ -159,8 +146,7 @@ pub fn decode(blob: &[u8]) -> Result<TrieNames> {
             prefix.truncate(frame.prefix_len);
             frame.remaining -= 1;
             let start = frame.cursor;
-            let length =
-                memchr::memchr(0, &blob[start..]).context("unterminated export-trie edge")?;
+            let length = memchr::memchr(0, &blob[start..]).context("unterminated export-trie edge")?;
             frame.cursor += length + 1;
             node = usize::try_from(read_uleb(blob, &mut frame.cursor)?)
                 .map_err(|e| int_context(e, "export-trie child offset exceeds memory"))?;
@@ -203,9 +189,7 @@ mod export_trie_tests {
     #[test]
     fn shared_terminal_and_subtree_preserve_every_prefix() {
         for subtree in [false, true] {
-            let mut blob = vec![
-                0, 2, b'_', b'f', b'o', b'o', 0, 14, b'_', b'b', b'a', b'r', 0, 14,
-            ];
+            let mut blob = vec![0, 2, b'_', b'f', b'o', b'o', 0, 14, b'_', b'b', b'a', b'r', 0, 14];
             if subtree {
                 blob.extend_from_slice(&[0, 1, b'T', b'a', b'i', b'l', 0, 22]);
             }
@@ -213,10 +197,7 @@ mod export_trie_tests {
             blob.extend_from_slice(&[2, 5, 0, 0]);
             let out = decode_export_trie(&blob).unwrap();
             let suffix = if subtree { "Tail" } else { "" };
-            let expected = [
-                format!("_foo{suffix}").into_bytes(),
-                format!("_bar{suffix}").into_bytes(),
-            ];
+            let expected = [format!("_foo{suffix}").into_bytes(), format!("_bar{suffix}").into_bytes()];
             assert_eq!(out.all, expected);
             assert_eq!(out.weak, expected);
             assert_eq!(out.tlv, expected);
@@ -234,11 +215,8 @@ mod export_trie_tests {
         let mut blob = vec![0; levels * 16 + 4];
         for depth in 0..levels {
             let child = (depth + 1) * 16;
-            let offset = if child < 128 {
-                vec![child as u8]
-            } else {
-                vec![(child as u8 & 127) | 128, (child >> 7) as u8]
-            };
+            let offset =
+                if child < 128 { vec![child as u8] } else { vec![(child as u8 & 127) | 128, (child >> 7) as u8] };
             let mut node = vec![0, 2, b'a', 0];
             node.extend_from_slice(&offset);
             node.extend_from_slice(&[b'b', 0]);

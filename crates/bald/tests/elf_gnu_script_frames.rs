@@ -10,39 +10,19 @@ fn replacing_gnu_script_must_keep_unwind_before_gc_edges_fire() {
     // when it sweeps the unwind input. Match both behaviors.
     std::fs::write(&source, ".section .text.start,\"ax\"\n.globl _start\n_start:\n.cfi_startproc\n.cfi_personality 0x1b, personality\n.cfi_lsda 0x1b, exception_table\nret\n.cfi_endproc\n.section .text.dead,\"ax\"\ndead:\n.cfi_startproc\nret\n.cfi_endproc\n.section .text.personality,\"ax\"\npersonality: ret\n.section .text.dependency,\"ax\"\ndependency: ret\n.section .gcc_except_table,\"a\"\nexception_table: .quad dependency\n").unwrap();
     let object = t.path("frames.o");
-    assert!(
-        Command::new("as")
-            .arg(&source)
-            .arg("-o")
-            .arg(&object)
-            .status()
-            .unwrap()
-            .success()
-    );
+    assert!(Command::new("as").arg(&source).arg("-o").arg(&object).status().unwrap().success());
     let script = t.path("frames.ld");
-    for (body, keep) in [
-        ("", false),
-        (".eh_frame : { *(.eh_frame) }", false),
-        (".eh_frame : { KEEP(*(.eh_frame)) }", true),
-    ] {
-        std::fs::write(
-            &script,
-            format!("ENTRY(_start) SECTIONS {{ . = 0x10000; .text : {{ *(.text*) }} {body} }}"),
-        )
-        .unwrap();
+    for (body, keep) in
+        [("", false), (".eh_frame : { *(.eh_frame) }", false), (".eh_frame : { KEEP(*(.eh_frame)) }", true)]
+    {
+        std::fs::write(&script, format!("ENTRY(_start) SECTIONS {{ . = 0x10000; .text : {{ *(.text*) }} {body} }}"))
+            .unwrap();
         for linker in [std::path::PathBuf::from("ld"), bald_executable()] {
             for cache in ["0", "cache"] {
                 for _ in 0..2 {
                     let image = t.path("out");
                     let out = Command::new(&linker)
-                        .env(
-                            "BALD_CACHE",
-                            if cache == "0" {
-                                std::path::PathBuf::from("0")
-                            } else {
-                                t.path("cache")
-                            },
-                        )
+                        .env("BALD_CACHE", if cache == "0" { std::path::PathBuf::from("0") } else { t.path("cache") })
                         .args(["--gc-sections", "--eh-frame-hdr", "-T"])
                         .arg(&script)
                         .arg(&object)
@@ -52,11 +32,7 @@ fn replacing_gnu_script_must_keep_unwind_before_gc_edges_fire() {
                         .unwrap();
                     assert!(out.status.success(), "{linker:?}: {out:?}");
                     let sections = readelf_stdout(&["-SW"], &image);
-                    assert_eq!(
-                        sections.contains(" .eh_frame "),
-                        keep,
-                        "{linker:?}: {sections}"
-                    );
+                    assert_eq!(sections.contains(" .eh_frame "), keep, "{linker:?}: {sections}");
                     let symbols = readelf_stdout(&["-sW"], &image);
                     assert!(symbols.contains(" personality"), "{linker:?}: {symbols}");
                     assert!(symbols.contains(" dependency"), "{linker:?}: {symbols}");
@@ -78,7 +54,11 @@ fn replacing_gnu_script_must_keep_unwind_before_gc_edges_fire() {
             .unwrap()
             .success()
     );
-    std::fs::write(&script, "ENTRY(_start) SECTIONS { . = 0x10000; .text : { *(.text*) } .eh_frame : { *(.eh_frame) } }").unwrap();
+    std::fs::write(
+        &script,
+        "ENTRY(_start) SECTIONS { . = 0x10000; .text : { *(.text*) } .eh_frame : { *(.eh_frame) } }",
+    )
+    .unwrap();
     for linker in [std::path::PathBuf::from("ld"), bald_executable()] {
         let image = t.path("rooted");
         let out = Command::new(linker)
@@ -96,11 +76,7 @@ fn replacing_gnu_script_must_keep_unwind_before_gc_edges_fire() {
     // Default GNU scripts, INSERT augmentations and LLD mode retain unwind.
     std::fs::write(&script, "SECTIONS { . = 0x10000; .text : { *(.text*) } }").unwrap();
     let insert = t.path("insert.ld");
-    std::fs::write(
-        &insert,
-        "SECTIONS { .marker : { BYTE(0) } } INSERT AFTER .text;",
-    )
-    .unwrap();
+    std::fs::write(&insert, "SECTIONS { .marker : { BYTE(0) } } INSERT AFTER .text;").unwrap();
     let script_arg = script.to_str().unwrap();
     let insert_arg = insert.to_str().unwrap();
     for flags in [
@@ -120,12 +96,13 @@ fn replacing_gnu_script_must_keep_unwind_before_gc_edges_fire() {
             .output()
             .unwrap();
         assert!(out.status.success(), "{flags:?}: {out:?}");
-        assert!(
-            readelf_stdout(&["-SW"], &image).contains(" .eh_frame "),
-            "{flags:?}"
-        );
+        assert!(readelf_stdout(&["-SW"], &image).contains(" .eh_frame "), "{flags:?}");
     }
-    std::fs::write(&script, "ENTRY(_start) MEMORY { rom (rx) : ORIGIN = 0x10000, LENGTH = 0x10 } SECTIONS { .text : { *(.text*) } > rom }").unwrap();
+    std::fs::write(
+        &script,
+        "ENTRY(_start) MEMORY { rom (rx) : ORIGIN = 0x10000, LENGTH = 0x10 } SECTIONS { .text : { *(.text*) } > rom }",
+    )
+    .unwrap();
     let out = Command::new(bald_executable())
         .args(["--gc-sections", "-T"])
         .arg(&script)

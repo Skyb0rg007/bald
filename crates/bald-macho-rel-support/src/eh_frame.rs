@@ -43,9 +43,7 @@ pub fn extern_eh_frame_pairs(
             && minuend.r_address == sub.r_address
     };
     let relocs = &out[eh].relocs;
-    let pairs: Vec<usize> = (0..relocs.len().saturating_sub(1))
-        .filter(|&i| section_based_pair(relocs, i))
-        .collect();
+    let pairs: Vec<usize> = (0..relocs.len().saturating_sub(1)).filter(|&i| section_based_pair(relocs, i)).collect();
     if pairs.is_empty() {
         return Ok(());
     }
@@ -81,32 +79,21 @@ pub fn extern_eh_frame_pairs(
         at.insert((sect, value), index);
         Ok(index)
     };
-    let eh_sect = u8::try_from(out_number[eh])
-        .map_err(|e| int_context(e, "-r output has over 255 sections"))?;
+    let eh_sect = u8::try_from(out_number[eh]).map_err(|e| int_context(e, "-r output has over 255 sections"))?;
     let eh_addr = out[eh].addr;
     let mut rewrites = Vec::with_capacity(pairs.len());
     for &i in &pairs {
         let sub = out[eh].relocs[i];
         let minuend = out[eh].relocs[i + 1];
-        let field = usize::try_from(sub.r_address)
-            .map_err(|e| int_context(e, "negative relocation address"))?;
-        let Some(&fde) = starts.get(
-            starts
-                .partition_point(|&start| start <= field)
-                .wrapping_sub(1),
-        ) else {
+        let field = usize::try_from(sub.r_address).map_err(|e| int_context(e, "negative relocation address"))?;
+        let Some(&fde) = starts.get(starts.partition_point(|&start| start <= field).wrapping_sub(1)) else {
             continue;
         };
         let width = sub.field_width();
         let raw = read_field(&out[eh].bytes, field, width);
-        let distance = if width == 8 {
-            raw as i64
-        } else {
-            i64::from(raw as u32 as i32)
-        };
+        let distance = if width == 8 { raw as i64 } else { i64::from(raw as u32 as i32) };
         let target = (eh_addr + field as u64).wrapping_add_signed(distance);
-        let target_sect =
-            u8::try_from(minuend.symbolnum()).map_err(|e| int_context(e, "section number"))?;
+        let target_sect = u8::try_from(minuend.symbolnum()).map_err(|e| int_context(e, "section number"))?;
         let pc = local(eh_sect, eh_addr + fde as u64, &mut at)?;
         let to = local(target_sect, target, &mut at)?;
         rewrites.push((i, pc, to, field, width, -((field - fde) as i64)));

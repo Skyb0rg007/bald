@@ -10,11 +10,7 @@ type PathsBySource = FxHashMap<usize, Vec<(String, PathBuf)>>;
 pub struct Registry(OnceLock<Mutex<PathsBySource>>);
 impl Registry {
     pub fn note(&self, identity: usize, name: &str, path: &Path) {
-        let mut paths = self
-            .0
-            .get_or_init(Mutex::default)
-            .lock()
-            .unwrap_or_else(|e| e.into_inner());
+        let mut paths = self.0.get_or_init(Mutex::default).lock().unwrap_or_else(|e| e.into_inner());
         let entries = paths.entry(identity).or_default();
         if !entries.iter().any(|(old, _)| old == name) {
             entries.push((name.to_owned(), path.to_owned()));
@@ -22,11 +18,7 @@ impl Registry {
     }
     pub fn get(&self, identity: usize, name: &str) -> Option<PathBuf> {
         let paths = self.0.get()?.lock().unwrap_or_else(|e| e.into_inner());
-        paths
-            .get(&identity)?
-            .iter()
-            .find(|(old, _)| old == name)
-            .map(|(_, path)| path.clone())
+        paths.get(&identity)?.iter().find(|(old, _)| old == name).map(|(_, path)| path.clone())
     }
 }
 
@@ -41,9 +33,6 @@ mod tests {
         registry.note(1, "same", Path::new("first"));
         registry.note(2, "same", Path::new("second"));
         assert_eq!(registry.get(1, "same").as_deref(), Some(Path::new("first")));
-        assert_eq!(
-            registry.get(2, "same").as_deref(),
-            Some(Path::new("second"))
-        );
+        assert_eq!(registry.get(2, "same").as_deref(), Some(Path::new("second")));
     }
 }

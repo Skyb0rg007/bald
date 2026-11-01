@@ -45,12 +45,7 @@ fn dso_definition_has_presence_without_numeric_value() {
         assert_eq!(env.symbol(name), None);
         assert_eq!(env.symbol_section(name), None);
         let defined = Expr::Defined(name.into());
-        assert_eq!(
-            bald_script_expr::eval::eval_in_section(&defined, &env, None)
-                .unwrap()
-                .0,
-            1
-        );
+        assert_eq!(bald_script_expr::eval::eval_in_section(&defined, &env, None).unwrap().0, 1);
         let numeric = Expr::Sym(name.into());
         assert!(bald_script_expr::eval::eval_in_section(&numeric, &env, None).is_err());
     }
@@ -76,12 +71,6 @@ fn memory_defined_reads_dso_presence_without_requiring_a_number() {
         vec![],
     );
     let symbols = FxHashMap::from_iter([(b"provider".to_vec(), ObjSym::DefinedOnly)]);
-    assert_eq!(
-        evaluate_memory_regions(&sections, 4096, &symbols).unwrap()[0].origin,
-        1
-    );
-    assert_eq!(
-        evaluate_memory_regions(&sections, 4096, &Default::default()).unwrap()[0].origin,
-        0
-    );
+    assert_eq!(evaluate_memory_regions(&sections, 4096, &symbols).unwrap()[0].origin, 1);
+    assert_eq!(evaluate_memory_regions(&sections, 4096, &Default::default()).unwrap()[0].origin, 0);
 }

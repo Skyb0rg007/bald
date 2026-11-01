@@ -12,11 +12,7 @@ pub(super) fn collect(
     native: impl Fn(GlobalId) -> bool + Sync,
 ) -> (Vec<Option<GlobalId>>, bool) {
     if rayon::current_num_threads() == 1 {
-        let capacity = dsos
-            .iter()
-            .chain(needed)
-            .map(|library| library.defs.len() + library.refs.len())
-            .sum();
+        let capacity = dsos.iter().chain(needed).map(|library| library.defs.len() + library.refs.len()).sum();
         let mut found = Vec::with_capacity(capacity);
         let mut regular = false;
         for library in dsos.iter().chain(needed) {

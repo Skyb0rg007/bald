@@ -34,14 +34,8 @@ fn initialized_growth_does_not_materialize_a_two_gigabyte_virtual_tail() {
             raw_size: 512,
         }],
     };
-    assert!(
-        ensure(&mut output, &headers, 0, 512, true, &mut image)
-            .unwrap()
-            .is_none()
-    );
-    let updated = ensure(&mut output, &headers, 0, 513, true, &mut image)
-        .unwrap()
-        .unwrap();
+    assert!(ensure(&mut output, &headers, 0, 512, true, &mut image).unwrap().is_none());
+    let updated = ensure(&mut output, &headers, 0, 513, true, &mut image).unwrap().unwrap();
     assert_eq!(updated.sections[0].raw_size, 64 << 10);
     assert_eq!(updated.sections[0].virtual_size, 0x80000000);
     assert_eq!(output.rva, 4096);

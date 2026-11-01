@@ -96,25 +96,14 @@ fn others_asleep(discard: &Discard) -> bool {
         return false;
     };
     tasks.flatten().all(|task| {
-        let Some(tid) = task
-            .file_name()
-            .to_str()
-            .and_then(|t| t.parse::<usize>().ok())
-        else {
+        let Some(tid) = task.file_name().to_str().and_then(|t| t.parse::<usize>().ok()) else {
             return false;
         };
-        if tid == me
-            || discard
-                .tids
-                .iter()
-                .any(|t| t.load(Ordering::Acquire) == tid)
-        {
+        if tid == me || discard.tids.iter().any(|t| t.load(Ordering::Acquire) == tid) {
             return true;
         }
-        std::fs::read_to_string(task.path().join("stat")).is_ok_and(|stat| {
-            stat.rsplit_once(") ")
-                .is_some_and(|(_, rest)| rest.starts_with('S'))
-        })
+        std::fs::read_to_string(task.path().join("stat"))
+            .is_ok_and(|stat| stat.rsplit_once(") ").is_some_and(|(_, rest)| rest.starts_with('S')))
     })
 }
 
@@ -157,10 +146,7 @@ pub(crate) unsafe fn discard_and_exit(
     };
     let mut handles = [0 as libc::pthread_t; MAX_WORKERS];
     let mut spawned = 0;
-    for handle in handles
-        .iter_mut()
-        .take(discard.threads.load(Ordering::Relaxed))
-    {
+    for handle in handles.iter_mut().take(discard.threads.load(Ordering::Relaxed)) {
         let arg = (&raw const discard).cast_mut().cast();
         // SAFETY: `discard` outlives every worker, which is joined below.
         if unsafe { libc::pthread_create(handle, std::ptr::null(), worker, arg) } != 0 {

@@ -6,10 +6,7 @@ fn encodings_match_llvm_assembler() {
     match Command::new("llvm-mc").arg("--version").output() {
         Ok(output) => assert!(output.status.success(), "llvm-mc failed: {output:?}"),
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
-            assert!(
-                std::env::var_os("BALD_REQUIRE_LLVM_MC").is_none(),
-                "required llvm-mc not found"
-            );
+            assert!(std::env::var_os("BALD_REQUIRE_LLVM_MC").is_none(), "required llvm-mc not found");
             eprintln!("skipping: llvm-mc unavailable");
             return;
         }
@@ -32,39 +29,16 @@ fn encodings_match_llvm_assembler() {
             // Start with a dirty immediate so this catches accidental OR-only
             // patching as well as wrong scaling or field placement.
             let dirty = patch_field(base, lsb, width, u32::MAX);
-            cases.push((
-                format!("{mnemonic} #{offset}"),
-                patch_field(dirty, lsb, width, (offset / 4) as u32),
-            ));
+            cases.push((format!("{mnemonic} #{offset}"), patch_field(dirty, lsb, width, (offset / 4) as u32)));
         }
     }
     for register in 0..32 {
-        let name = if register == 31 {
-            "xzr".to_owned()
-        } else {
-            format!("x{register}")
-        };
+        let name = if register == 31 { "xzr".to_owned() } else { format!("x{register}") };
         for (mnemonic, base, scale) in [("adr", 0x1000_0000, 1), ("adrp", 0x9000_0000, 4096)] {
-            for immediate in [
-                -(1i64 << 20),
-                -(1 << 20) + 1,
-                -4,
-                -3,
-                -2,
-                -1,
-                0,
-                1,
-                2,
-                3,
-                4,
-                (1 << 20) - 1,
-            ] {
+            for immediate in [-(1i64 << 20), -(1 << 20) + 1, -4, -3, -2, -1, 0, 1, 2, 3, 4, (1 << 20) - 1] {
                 let encoded = patch_adr(patch_adr(base | register, -1), immediate);
                 assert_eq!(adr_immediate(encoded), immediate);
-                cases.push((
-                    format!("{mnemonic} {name}, #{}", immediate * scale),
-                    encoded,
-                ));
+                cases.push((format!("{mnemonic} {name}, #{}", immediate * scale), encoded));
             }
         }
     }
@@ -80,10 +54,7 @@ fn encodings_match_llvm_assembler() {
         for immediate in [0, 1, 2, 2047, 2048, 4095] {
             let suffix = if mnemonic.contains('[') { "]" } else { "" };
             let encoded = patch_field(patch_field(base, 10, 12, u32::MAX), 10, 12, immediate);
-            cases.push((
-                format!("{mnemonic} #{}{suffix}", immediate * scale),
-                encoded,
-            ));
+            cases.push((format!("{mnemonic} #{}{suffix}", immediate * scale), encoded));
         }
     }
     for (mnemonic, base) in [("movz", 0xd280_0011), ("movk", 0xf280_0011)] {
@@ -106,16 +77,8 @@ fn encodings_match_llvm_assembler() {
         writeln!(assembly, "{instruction}").unwrap();
     }
     std::fs::write(&source, assembly).unwrap();
-    let output = Command::new("llvm-mc")
-        .args(["-triple=aarch64", "-show-encoding"])
-        .arg(source)
-        .output()
-        .unwrap();
-    assert!(
-        output.status.success(),
-        "llvm-mc: {}",
-        String::from_utf8_lossy(&output.stderr)
-    );
+    let output = Command::new("llvm-mc").args(["-triple=aarch64", "-show-encoding"]).arg(source).output().unwrap();
+    assert!(output.status.success(), "llvm-mc: {}", String::from_utf8_lossy(&output.stderr));
     let text = String::from_utf8(output.stdout).unwrap();
     let words: Vec<u32> = text
         .lines()
@@ -127,26 +90,15 @@ fn encodings_match_llvm_assembler() {
                 .0
                 .split(',')
                 .map(|byte| {
-                    u8::from_str_radix(
-                        byte.trim()
-                            .strip_prefix("0x")
-                            .expect("unresolved LLVM fixup"),
-                        16,
-                    )
-                    .unwrap()
+                    u8::from_str_radix(byte.trim().strip_prefix("0x").expect("unresolved LLVM fixup"), 16).unwrap()
                 })
                 .collect();
-            Some(u32::from_le_bytes(
-                bytes.try_into().expect("expected one 4-byte instruction"),
-            ))
+            Some(u32::from_le_bytes(bytes.try_into().expect("expected one 4-byte instruction")))
         })
         .collect();
     assert_eq!(words.len(), cases.len());
     for ((instruction, actual), expected) in cases.iter().zip(words) {
-        assert_eq!(
-            *actual, expected,
-            "{instruction}: got {actual:#010x}, LLVM {expected:#010x}"
-        );
+        assert_eq!(*actual, expected, "{instruction}: got {actual:#010x}, LLVM {expected:#010x}");
     }
     eprintln!("Compared {} ARM64 encodings against LLVM", cases.len());
 }

@@ -17,38 +17,18 @@ use std::{
 };
 
 fn hash(path: &Path) -> Result<String> {
-    let identity = |m: fs::Metadata| {
-        (
-            m.dev(),
-            m.ino(),
-            m.len(),
-            m.mtime(),
-            m.mtime_nsec(),
-            m.ctime(),
-            m.ctime_nsec(),
-        )
-    };
+    let identity = |m: fs::Metadata| (m.dev(), m.ino(), m.len(), m.mtime(), m.mtime_nsec(), m.ctime(), m.ctime_nsec());
     let mut file = File::open(path).with_context(|| format!("open {}", path.display()))?;
     let before = identity(file.metadata()?);
     let mut bytes = Vec::new();
     file.read_to_end(&mut bytes)?;
-    ensure!(
-        before == identity(fs::metadata(path)?),
-        "file changed while hashing: {}",
-        path.display()
-    );
-    Ok(bald_sha256::sha256(&bytes)
-        .iter()
-        .map(|b| format!("{b:02x}"))
-        .collect())
+    ensure!(before == identity(fs::metadata(path)?), "file changed while hashing: {}", path.display());
+    Ok(bald_sha256::sha256(&bytes).iter().map(|b| format!("{b:02x}")).collect())
 }
 
 fn copy(source: &Path, destination: &Path, expected: &str) -> Result<Value> {
     let mut reader = File::open(source)?;
-    let mut writer = OpenOptions::new()
-        .write(true)
-        .create_new(true)
-        .open(destination)?;
+    let mut writer = OpenOptions::new().write(true).create_new(true).open(destination)?;
     let mut buffer = [0_u8; 65536];
     loop {
         let n = reader.read(&mut buffer)?;
@@ -102,12 +82,7 @@ fn environment(plan: &Plan) -> BTreeMap<OsString, OsString> {
             !prefixes.iter().any(|p| k.starts_with(p)) && !exact.contains(&k.as_ref())
         })
         .collect();
-    for (key, value) in [
-        ("LANG", "C"),
-        ("LC_ALL", "C"),
-        ("TZ", "UTC"),
-        ("BALD_CACHE", "0"),
-    ] {
+    for (key, value) in [("LANG", "C"), ("LC_ALL", "C"), ("TZ", "UTC"), ("BALD_CACHE", "0")] {
         env.insert(key.into(), value.into());
     }
     if plan.threads != "auto" {
@@ -121,10 +96,7 @@ fn affinity(requested: &Option<Vec<usize>>) -> Result<Value> {
     unsafe {
         let mut set: libc::cpu_set_t = std::mem::zeroed();
         if let Some(cpus) = requested {
-            ensure!(
-                !cpus.is_empty() && cpus.iter().all(|n| *n < libc::CPU_SETSIZE as usize),
-                "invalid affinity"
-            );
+            ensure!(!cpus.is_empty() && cpus.iter().all(|n| *n < libc::CPU_SETSIZE as usize), "invalid affinity");
             for cpu in cpus {
                 libc::CPU_SET(*cpu, &mut set);
             }
@@ -134,15 +106,8 @@ fn affinity(requested: &Option<Vec<usize>>) -> Result<Value> {
                 std::io::Error::last_os_error()
             );
         }
-        ensure!(
-            libc::sched_getaffinity(0, std::mem::size_of_val(&set), &mut set) == 0,
-            "read CPU affinity"
-        );
-        Ok(json!(
-            (0..libc::CPU_SETSIZE as usize)
-                .filter(|n| libc::CPU_ISSET(*n, &set))
-                .collect::<Vec<_>>()
-        ))
+        ensure!(libc::sched_getaffinity(0, std::mem::size_of_val(&set), &mut set) == 0, "read CPU affinity");
+        Ok(json!((0..libc::CPU_SETSIZE as usize).filter(|n| libc::CPU_ISSET(*n, &set)).collect::<Vec<_>>()))
     }
     #[cfg(target_os = "macos")]
     {
@@ -168,18 +133,10 @@ fn host() -> Value {
         let root = Path::new("/sys/fs/cgroup");
         let mut current = root.join(path.trim_start_matches('/'));
         while current.starts_with(root) {
-            for name in [
-                "cpu.max",
-                "cpu.stat",
-                "cpu.pressure",
-                "cpuset.cpus.effective",
-                "memory.max",
-                "memory.pressure",
-            ] {
-                files.insert(
-                    current.join(name).display().to_string(),
-                    fs::read_to_string(current.join(name)).ok(),
-                );
+            for name in
+                ["cpu.max", "cpu.stat", "cpu.pressure", "cpuset.cpus.effective", "memory.max", "memory.pressure"]
+            {
+                files.insert(current.join(name).display().to_string(), fs::read_to_string(current.join(name)).ok());
             }
             if !current.pop() {
                 break;
@@ -224,12 +181,8 @@ struct Block {
 }
 
 fn summary(blocks: &[Block], plan: &Plan, acceptance: bool) -> Value {
-    let tails = plan.workloads.len()
-        * plan
-            .comparisons
-            .iter()
-            .map(|c| if c.equivalence { 2 } else { 1 })
-            .sum::<usize>();
+    let tails =
+        plan.workloads.len() * plan.comparisons.iter().map(|c| if c.equivalence { 2 } else { 1 }).sum::<usize>();
     let alpha = (1.0 - plan.confidence) / tails as f64;
     let mut rows = BTreeMap::new();
     let mut all_pass = acceptance && !blocks.is_empty();
@@ -241,11 +194,7 @@ fn summary(blocks: &[Block], plan: &Plan, acceptance: bool) -> Value {
                 .map(|b| {
                     let times = &b.rows[&w.name].times_ms;
                     stats::median(
-                        &times[&c.before]
-                            .iter()
-                            .zip(&times[&c.after])
-                            .map(|(a, b)| (b / a).ln())
-                            .collect::<Vec<_>>(),
+                        &times[&c.before].iter().zip(&times[&c.after]).map(|(a, b)| (b / a).ln()).collect::<Vec<_>>(),
                     )
                 })
                 .collect();
@@ -256,11 +205,7 @@ fn summary(blocks: &[Block], plan: &Plan, acceptance: bool) -> Value {
                     && (!c.equivalence || low > 1.0 - plan.budget_percent / 100.0);
                 all_pass &= passes;
                 row["lower_percent"] = json!(100.0 * (low - 1.0));
-                row["upper_percent"] = json!(if high.is_finite() {
-                    Some(100.0 * (high - 1.0))
-                } else {
-                    None
-                });
+                row["upper_percent"] = json!(if high.is_finite() { Some(100.0 * (high - 1.0)) } else { None });
                 row["passes"] = json!(passes);
             }
             comparisons.insert(format!("{}/{}", c.after, c.before), row);
@@ -284,22 +229,14 @@ fn sample(
     let mut command = vec![binary.display().to_string()];
     command.extend(w.args.clone());
     command.extend(["-o".into(), output.display().to_string()]);
-    let (ms, code, errors) =
-        process::run(&command, &w.cwd, env, Duration::from_secs_f64(plan.timeout))?;
-    ensure!(
-        code == 0 && ms.is_finite() && ms > 0.0,
-        "{} link failed ({code}): {errors}",
-        w.name
-    );
+    let (ms, code, errors) = process::run(&command, &w.cwd, env, Duration::from_secs_f64(plan.timeout))?;
+    ensure!(code == 0 && ms.is_finite() && ms > 0.0, "{} link failed ({code}): {errors}", w.name);
     let digest = hash(output)?; // Every output, including execute-mode timed outputs.
     if let Some(expected) = reference {
         ensure!(*expected == digest, "{} output bytes differ", w.name);
     }
     if check {
-        let mut command = w
-            .check_command
-            .clone()
-            .unwrap_or_else(|| vec![output.display().to_string()]);
+        let mut command = w.check_command.clone().unwrap_or_else(|| vec![output.display().to_string()]);
         for arg in &mut command {
             if arg == "{output}" {
                 *arg = output.display().to_string();
@@ -308,13 +245,8 @@ fn sample(
         if w.expected == "version" {
             command.push("--version".into());
         }
-        let (_, code, errors) =
-            process::run(&command, &w.cwd, env, Duration::from_secs_f64(plan.timeout))?;
-        ensure!(
-            code as i64 == w.expected.as_i64().unwrap_or(0),
-            "{} output check failed ({code}): {errors}",
-            w.name
-        );
+        let (_, code, errors) = process::run(&command, &w.cwd, env, Duration::from_secs_f64(plan.timeout))?;
+        ensure!(code as i64 == w.expected.as_i64().unwrap_or(0), "{} output check failed ({code}): {errors}", w.name);
         ensure!(hash(output)? == digest, "checker modified output");
     }
     *reference = Some(digest);
@@ -326,10 +258,7 @@ fn run(options: &Options, plan: &Plan) -> Result<i32> {
     let started = Instant::now();
     let report_path = std::path::absolute(options.report.as_ref().unwrap())?;
     // Reserve exclusively before doing any benchmark work. Never overwrite a report.
-    OpenOptions::new()
-        .write(true)
-        .create_new(true)
-        .open(&report_path)?;
+    OpenOptions::new().write(true).create_new(true).open(&report_path)?;
     let mut report = json!({"schema":"bald-bench","status":"incomplete","mode":if options.screen {"screen"} else {"confirm"},
         "timing_boundary":"release-to-exit-observed",
         "plan":plan,"max_seconds":options.seconds,"acceptance_eligible":false,"blocks":[],
@@ -370,28 +299,20 @@ fn run(options: &Options, plan: &Plan) -> Result<i32> {
             }
         }
         save(&report_path, &report)?;
-        let mut rng = stats::Schedule(u64::from_le_bytes(
-            bald_sha256::sha256(plan.seed.as_bytes())[..8]
-                .try_into()
-                .unwrap(),
-        ));
+        let mut rng =
+            stats::Schedule(u64::from_le_bytes(bald_sha256::sha256(plan.seed.as_bytes())[..8].try_into().unwrap()));
         let arms: Vec<_> = plan.binaries.keys().cloned().collect();
         let mut references = BTreeMap::<String, Option<String>>::new();
         let mut checked = BTreeSet::new();
-        let output_dir =
-            tempfile::tempdir_in(plan.output_root.as_deref().unwrap_or(&env::temp_dir()))?;
+        let output_dir = tempfile::tempdir_in(plan.output_root.as_deref().unwrap_or(&env::temp_dir()))?;
         let output = output_dir.path().join("linked.out");
         for index in 0..options.blocks {
             process::check_interrupted()?;
-            if options
-                .seconds
-                .is_some_and(|s| started.elapsed().as_secs_f64() >= s)
-            {
+            if options.seconds.is_some_and(|s| started.elapsed().as_secs_f64() >= s) {
                 break;
             }
             let block_start = Instant::now();
-            let copies =
-                tempfile::tempdir_in(plan.replica_root.as_deref().unwrap_or(&env::temp_dir()))?;
+            let copies = tempfile::tempdir_in(plan.replica_root.as_deref().unwrap_or(&env::temp_dir()))?;
             let mut block = Block {
                 index,
                 replicas: BTreeMap::new(),
@@ -419,8 +340,7 @@ fn run(options: &Options, plan: &Plan) -> Result<i32> {
                 rng.shuffle(&mut warm);
                 for _ in 0..3 {
                     for arm in &warm {
-                        let check = plan.validation != "reference"
-                            || !checked.contains(&(w.name.clone(), arm.clone()));
+                        let check = plan.validation != "reference" || !checked.contains(&(w.name.clone(), arm.clone()));
                         sample(w, &binaries[arm], &output, plan, &env, check, reference)?;
                         checked.insert((w.name.clone(), arm.clone()));
                     }
@@ -430,62 +350,33 @@ fn run(options: &Options, plan: &Plan) -> Result<i32> {
                     .iter()
                     .map(|o| o.iter().map(|i| arms[*i].clone()).collect())
                     .collect();
-                let mut times_ms: BTreeMap<_, Vec<f64>> =
-                    arms.iter().map(|a| (a.clone(), vec![])).collect();
+                let mut times_ms: BTreeMap<_, Vec<f64>> = arms.iter().map(|a| (a.clone(), vec![])).collect();
                 for order in &orders {
                     for arm in order {
-                        let ms = sample(
-                            w,
-                            &binaries[arm],
-                            &output,
-                            plan,
-                            &env,
-                            plan.validation == "execute",
-                            reference,
-                        )?;
+                        let ms =
+                            sample(w, &binaries[arm], &output, plan, &env, plan.validation == "execute", reference)?;
                         times_ms.get_mut(arm).unwrap().push(ms);
                     }
                 }
                 block.rows.insert(
                     w.name.clone(),
-                    Row {
-                        times_ms,
-                        orders,
-                        warm_order: warm,
-                        output_sha256: reference.clone().unwrap(),
-                    },
+                    Row { times_ms, orders, warm_order: warm, output_sha256: reference.clone().unwrap() },
                 );
             }
             block.elapsed_seconds = block_start.elapsed().as_secs_f64();
-            report["blocks"]
-                .as_array_mut()
-                .unwrap()
-                .push(serde_json::to_value(&block)?);
+            report["blocks"].as_array_mut().unwrap().push(serde_json::to_value(&block)?);
             blocks.push(block);
             save(&report_path, &report)?;
-            println!(
-                "block {}/{}; {:.1}s",
-                index + 1,
-                options.blocks,
-                started.elapsed().as_secs_f64()
-            );
+            println!("block {}/{}; {:.1}s", index + 1, options.blocks, started.elapsed().as_secs_f64());
         }
         for (path, expected) in &identities {
-            ensure!(
-                &hash(path)? == expected,
-                "file changed during measurement: {}",
-                path.display()
-            );
+            ensure!(&hash(path)? == expected, "file changed during measurement: {}", path.display());
         }
         process::check_interrupted()?;
         let complete = blocks.len() == options.blocks;
         report["summary"] = summary(&blocks, plan, complete && !options.screen);
         report["status"] = json!(if complete { "complete" } else { "incomplete" });
-        report["stop_reason"] = json!(if complete {
-            "block_limit"
-        } else {
-            "time_limit"
-        });
+        report["stop_reason"] = json!(if complete { "block_limit" } else { "time_limit" });
         report["acceptance_eligible"] = json!(complete && !options.screen);
         report["elapsed_seconds"] = json!(started.elapsed().as_secs_f64());
         report["host_after"] = host();
@@ -504,14 +395,7 @@ fn run(options: &Options, plan: &Plan) -> Result<i32> {
             Ok(if complete { 0 } else { 1 })
         } else {
             let passes = report["summary"]["passes"] == true;
-            println!(
-                "{}",
-                if passes {
-                    "PASS"
-                } else {
-                    "INCONCLUSIVE / OVER BUDGET"
-                }
-            );
+            println!("{}", if passes { "PASS" } else { "INCONCLUSIVE / OVER BUDGET" });
             Ok(if passes { 0 } else { 1 })
         }
     })();
@@ -541,9 +425,7 @@ pub fn main() -> Result<i32> {
         .checked_mul(
             plan.workloads
                 .iter()
-                .try_fold(0_usize, |total, w| {
-                    total.checked_add(w.rounds)?.checked_add(3)
-                })
+                .try_fold(0_usize, |total, w| total.checked_add(w.rounds)?.checked_add(3))
                 .context("launch count overflow")?,
         )
         .context("launch count overflow")?;
@@ -552,12 +434,8 @@ pub fn main() -> Result<i32> {
         options.blocks,
         plan.binaries.len(),
         plan.workloads.len(),
-        per_block
-            .checked_mul(options.blocks)
-            .context("launch count overflow")?,
-        options
-            .seconds
-            .map_or_else(|| "none".into(), |s| format!("{s}s"))
+        per_block.checked_mul(options.blocks).context("launch count overflow")?,
+        options.seconds.map_or_else(|| "none".into(), |s| format!("{s}s"))
     );
     if options.estimate {
         return Ok(0);
@@ -574,16 +452,13 @@ mod tests {
         serde_json::from_value(json!({"binaries":{"a":"/bin/sh","b":"/bin/sh","sham":"/bin/sh"},
             "comparisons":[{"before":"a","after":"b"},{"before":"a","after":"sham","equivalence":true}],
             "seed":"test", "blocks":32,
-            "workloads":[{"name":"row","cwd":"/","args":[],"expected":0,"rounds":6}]})).unwrap()
+            "workloads":[{"name":"row","cwd":"/","args":[],"expected":0,"rounds":6}]}))
+        .unwrap()
     }
 
     #[test]
     fn rejects_staged_and_misspelled_plans() {
-        for (key, value) in [
-            ("checkpoints", json!([16, 32])),
-            ("confidnce", json!(0.9)),
-            ("mode", json!("confirm")),
-        ] {
+        for (key, value) in [("checkpoints", json!([16, 32])), ("confidnce", json!(0.9)), ("mode", json!("confirm"))] {
             let mut p = serde_json::to_value(plan()).unwrap();
             p[key] = value;
             assert!(serde_json::from_value::<Plan>(p).is_err());
@@ -602,12 +477,8 @@ mod tests {
             p.workloads[0].expected = bad;
             assert!(validate(&p).is_err());
         }
-        for command in [
-            vec![],
-            vec!["relative", "{output}"],
-            vec!["/bin/sh"],
-            vec!["/bin/sh", "{output}", "{output}"],
-        ] {
+        for command in [vec![], vec!["relative", "{output}"], vec!["/bin/sh"], vec!["/bin/sh", "{output}", "{output}"]]
+        {
             let mut p = plan();
             p.workloads[0].check_command = Some(command.iter().map(|s| s.to_string()).collect());
             assert!(validate(&p).is_err());
@@ -621,31 +492,18 @@ mod tests {
 
     #[test]
     fn screen_selects_in_memory_without_changing_budget() {
-        let args = "screen plan report --before a --after b --workload row"
-            .split_whitespace()
-            .map(String::from)
-            .collect();
+        let args =
+            "screen plan report --before a --after b --workload row".split_whitespace().map(String::from).collect();
         let options = Options::parse(args).unwrap();
         let p = options.prepare(plan()).unwrap();
         assert_eq!(options.blocks, 8);
         assert_eq!(p.binaries.len(), 2);
         assert_eq!(p.workloads[0].rounds, 4);
         assert_eq!(p.budget_percent, 0.5);
+        assert!(Options::parse("confirm plan report".split_whitespace().map(String::from).collect()).is_err());
         assert!(
             Options::parse(
-                "confirm plan report"
-                    .split_whitespace()
-                    .map(String::from)
-                    .collect()
-            )
-            .is_err()
-        );
-        assert!(
-            Options::parse(
-                "confirm plan report --blocks 16 --workload row"
-                    .split_whitespace()
-                    .map(String::from)
-                    .collect()
+                "confirm plan report --blocks 16 --workload row".split_whitespace().map(String::from).collect()
             )
             .is_err()
         );
@@ -687,13 +545,7 @@ mod tests {
         assert!(screen["rows"]["row"]["b/a"].get("upper_percent").is_none());
         let mut blocks = make(1.0, 1.0);
         for (i, b) in blocks.iter_mut().enumerate() {
-            b.rows
-                .get_mut("row")
-                .unwrap()
-                .times_ms
-                .get_mut("b")
-                .unwrap()
-                .fill(if i % 2 == 0 { 0.96 } else { 1.04 });
+            b.rows.get_mut("row").unwrap().times_ms.get_mut("b").unwrap().fill(if i % 2 == 0 { 0.96 } else { 1.04 });
         }
         let first = summary(&blocks, &p, true);
         for b in &mut blocks {
@@ -713,10 +565,7 @@ mod tests {
         fs::write(&source, b"original").unwrap();
         let digest = hash(&source).unwrap();
         let identity = copy(&source, &dest, &digest).unwrap();
-        assert_ne!(
-            identity["inode"].as_u64().unwrap(),
-            fs::metadata(&source).unwrap().ino()
-        );
+        assert_ne!(identity["inode"].as_u64().unwrap(), fs::metadata(&source).unwrap().ino());
         fs::write(&source, b"changed").unwrap();
         assert_eq!(fs::read(&dest).unwrap(), b"original");
         assert!(copy(&source, &dir.path().join("bad"), &digest).is_err());

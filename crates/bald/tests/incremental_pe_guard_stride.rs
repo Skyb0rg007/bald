@@ -16,13 +16,7 @@ fn compile(dir: &Path, triple: &str, name: &str, source: &str, cf: bool) {
         &format!("{name}.{}", if cf { "s" } else { "o" }),
     ]);
     if cf {
-        cmd.args([
-            "-O1",
-            "-ffunction-sections",
-            "-fdata-sections",
-            "-Xclang",
-            "-cfguard",
-        ]);
+        cmd.args(["-O1", "-ffunction-sections", "-fdata-sections", "-Xclang", "-cfguard"]);
     }
     checked(&mut cmd);
     if cf {
@@ -80,11 +74,7 @@ fn link_flags(dir: &Path, fresh: bool, flags: &[&str]) -> String {
                 "/timestamp:0",
                 "code.o",
                 "config.o",
-                if fresh {
-                    "/out:scratch/out.exe"
-                } else {
-                    "/out:out.exe"
-                },
+                if fresh { "/out:scratch/out.exe" } else { "/out:out.exe" },
             ])
             .args(flags)
             .env("BALD_CACHE", cache(dir, fresh)),
@@ -117,22 +107,13 @@ fn rows(path: &Path, triple: &str, field: usize) -> Vec<(Vec<u8>, Vec<u8>)> {
             u64::from_le_bytes(data[at..at + 8].try_into().unwrap())
         }
     };
-    let extra = if pe32 && field == 0x40 {
-        0
-    } else {
-        (word(if pe32 { 0x58 } else { 0x90 }) as u32 >> 28) as usize
-    };
+    let extra = if pe32 && field == 0x40 { 0 } else { (word(if pe32 { 0x58 } else { 0x90 }) as u32 >> 28) as usize };
     let count = word(field + width) as usize;
     let base = if pe32 { 0x400000 } else { 0x140000000 };
     let raw = read_at_rva(path, word(field) - base, count * (4 + extra));
     let rows: Vec<_> = raw
         .chunks_exact(4 + extra)
-        .map(|entry| {
-            (
-                u32::from_le_bytes(entry[..4].try_into().unwrap()),
-                entry[4..].to_vec(),
-            )
-        })
+        .map(|entry| (u32::from_le_bytes(entry[..4].try_into().unwrap()), entry[4..].to_vec()))
         .collect();
     assert!(
         rows.windows(2).all(|pair| pair[0].0 < pair[1].0),
@@ -145,14 +126,7 @@ fn rows(path: &Path, triple: &str, field: usize) -> Vec<(Vec<u8>, Vec<u8>)> {
         .map(|(rva, metadata)| {
             let bytes = read_at_rva(path, rva as u64, 4096);
             let end = if triple.starts_with("aarch64") {
-                bytes
-                    .as_chunks::<4>()
-                    .0
-                    .iter()
-                    .position(|insn| *insn == [0xc0, 3, 0x5f, 0xd6])
-                    .unwrap()
-                    * 4
-                    + 4
+                bytes.as_chunks::<4>().0.iter().position(|insn| *insn == [0xc0, 3, 0x5f, 0xd6]).unwrap() * 4 + 4
             } else {
                 bytes.iter().position(|&byte| byte == 0xc3).unwrap() + 1
             };
@@ -178,23 +152,13 @@ fn run(triple: &str, extra: usize) {
         )
     };
     compile(dir, triple, "config", &asm, false);
-    for (step, (value, added, grow)) in [
-        (3, false, false),
-        (4, false, false),
-        (5, true, false),
-        (6, true, true),
-        (7, false, true),
-        (3, false, false),
-    ]
-    .into_iter()
-    .enumerate()
+    for (step, (value, added, grow)) in
+        [(3, false, false), (4, false, false), (5, true, false), (6, true, true), (7, false, true), (3, false, false)]
+            .into_iter()
+            .enumerate()
     {
         let metadata = |byte| {
-            if extra == 0 {
-                String::new()
-            } else {
-                format!(".byte {byte}\n.zero {}\n", extra - 1)
-            }
+            if extra == 0 { String::new() } else { format!(".byte {byte}\n.zero {}\n", extra - 1) }
         };
         let mut table = format!(
             ".section .rdata,\"dr\"\n.globl manual_table\nmanual_table:\n.rva entry\n{zero}.rva helper\n{suppressed}{}\n{zero}",
@@ -203,7 +167,10 @@ fn run(triple: &str, extra: usize) {
             suppressed = metadata(1),
         );
         for name in ["manual_jump", "manual_eh"] {
-            table.push_str(&format!(".section .rdata,\"dr\"\n.globl {name}\n{name}:\n.rva helper\n.zero {extra}\n{}\n.zero {extra}\n", if added { ".rva other" } else { ".long 0" }));
+            table.push_str(&format!(
+                ".section .rdata,\"dr\"\n.globl {name}\n{name}:\n.rva helper\n.zero {extra}\n{}\n.zero {extra}\n",
+                if added { ".rva other" } else { ".long 0" }
+            ));
         }
         for name in [".gljmp$y", ".gehcont$y"] {
             table.push_str(&format!(
@@ -217,16 +184,8 @@ fn run(triple: &str, extra: usize) {
                 table = table.replace(&format!(".symidx {name}"), &format!(".symidx _{name}"));
             }
         }
-        let other = if added {
-            "static int other(void){return 42;} int(*volatile gp)(void)=other;"
-        } else {
-            ""
-        };
-        let nops = if grow {
-            "__asm__ __volatile__(\".rept 256\\n nop\\n.endr\");"
-        } else {
-            ""
-        };
+        let other = if added { "static int other(void){return 42;} int(*volatile gp)(void)=other;" } else { "" };
+        let nops = if grow { "__asm__ __volatile__(\".rept 256\\n nop\\n.endr\");" } else { "" };
         compile(
             dir,
             triple,
@@ -247,14 +206,8 @@ fn run(triple: &str, extra: usize) {
         for field in [0x80, 0xb0, 0x108] {
             let warm = rows(&dir.join("out.exe"), triple, field);
             let fresh = rows(&dir.join("scratch/out.exe"), triple, field);
-            assert!(
-                warm == fresh,
-                "{triple} extra={extra} step={step} field={field:x}"
-            );
-            assert_eq!(
-                warm.len(),
-                usize::from(added) + if field == 0x80 { 2 } else { 1 }
-            );
+            assert!(warm == fresh, "{triple} extra={extra} step={step} field={field:x}");
+            assert_eq!(warm.len(), usize::from(added) + if field == 0x80 { 2 } else { 1 });
             if field == 0x80 && extra != 0 {
                 assert_eq!(
                     warm.iter().filter(|(_, metadata)| metadata[0] == 1).count(),
@@ -262,10 +215,7 @@ fn run(triple: &str, extra: usize) {
                     "suppression metadata lost"
                 );
             } else {
-                assert!(
-                    warm.iter()
-                        .all(|(_, metadata)| metadata.iter().all(|&byte| byte == 0))
-                );
+                assert!(warm.iter().all(|(_, metadata)| metadata.iter().all(|&byte| byte == 0)));
             }
         }
         assert!(link(dir, false).contains("null-link:"));
@@ -306,15 +256,8 @@ fn i386_custom_safe_seh_targets_stay_sorted() {
         ),
         false,
     );
-    for (step, (added, grow)) in [
-        (false, false),
-        (true, false),
-        (true, true),
-        (false, true),
-        (false, false),
-    ]
-    .into_iter()
-    .enumerate()
+    for (step, (added, grow)) in
+        [(false, false), (true, false), (true, true), (false, true), (false, false)].into_iter().enumerate()
     {
         let mut source = format!(
             "{features}.section .text$e,\"xr\"\n.globl _entry\n_entry: mov $42,%eax; ret\n.section .text$h,\"xr\"\n.def _helper; .scl 3; .type 32; .endef\n_helper:\n"
@@ -324,14 +267,15 @@ fn i386_custom_safe_seh_targets_stay_sorted() {
         }
         source.push_str("mov $41,%eax; ret\n");
         if added {
-            source.push_str(".section .text$o,\"xr\"\n.def _other; .scl 3; .type 32; .endef\n_other: mov $43,%eax; ret\n");
+            source.push_str(
+                ".section .text$o,\"xr\"\n.def _other; .scl 3; .type 32; .endef\n_other: mov $43,%eax; ret\n",
+            );
         }
         source.push_str(".section .sxdata,\"dr\"\n.symidx _helper\n");
         if added {
             source.push_str(".symidx _other\n");
         }
-        source
-            .push_str(".section .rdata,\"dr\"\n.globl manual_table\nmanual_table:\n.rva _helper\n");
+        source.push_str(".section .rdata,\"dr\"\n.globl manual_table\nmanual_table:\n.rva _helper\n");
         source.push_str(if added { ".rva _other\n" } else { ".long 0\n" });
         compile(dir, triple, "code", &source, false);
         let log = link_flags(dir, false, &["/safeseh"]);

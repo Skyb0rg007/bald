@@ -31,21 +31,16 @@ impl Pending {
         let bytes = if self.commands.is_empty() {
             None
         } else {
-            let bytes =
-                bald_pe_driver_directives::object(objects[0].header.machine, &self.commands)?;
+            let bytes = bald_pe_driver_directives::object(objects[0].header.machine, &self.commands)?;
             Some(context.storage().retain(bytes).as_slice())
         };
         if !self.restart {
             for import in &mut self.imports {
-                import.library =
-                    bald_input_file_name::of_path(&paths[import.member.0]).into_owned();
+                import.library = bald_input_file_name::of_path(&paths[import.member.0]).into_owned();
             }
             imports.extend(self.imports);
             if let Some(bytes) = bytes {
-                objects.push(Arc::new(bald_coff::CoffObject::parse(
-                    "<wrap imports>",
-                    bytes,
-                )?));
+                objects.push(Arc::new(bald_coff::CoffObject::parse("<wrap imports>", bytes)?));
             }
         }
         if let Some(bytes) = bytes {
@@ -82,19 +77,11 @@ impl Roots {
             return Ok(None);
         }
         let prefix = if i386 { "_" } else { "" };
-        let mut pending = Pending {
-            commands: Vec::new(),
-            imports: Vec::new(),
-            restart: false,
-        };
+        let mut pending = Pending { commands: Vec::new(), imports: Vec::new(), restart: false };
         for name in wrap {
             let target = format!("{prefix}__wrap_{name}");
             let slot = format!("__imp_{target}");
-            if self.decided.contains(slot.as_bytes())
-                || imports
-                    .iter()
-                    .any(|import| import.name == target.as_bytes())
-            {
+            if self.decided.contains(slot.as_bytes()) || imports.iter().any(|import| import.name == target.as_bytes()) {
                 continue;
             }
             let mut referenced = false;
@@ -122,11 +109,7 @@ impl Roots {
                 continue;
             }
             self.decided.insert(slot.as_bytes().to_vec());
-            if cache
-                .names
-                .lookup(target.as_bytes())
-                .and_then(|id| cache.definers.get(id))
-                .is_some_and(Option::is_some)
+            if cache.names.lookup(target.as_bytes()).and_then(|id| cache.definers.get(id)).is_some_and(Option::is_some)
             {
                 // A native wrapper's archive provides its body, not an IAT slot.
                 pending.commands.push(format!("/include:{target}"));
@@ -134,9 +117,7 @@ impl Roots {
             } else {
                 let original = format!("__imp_{prefix}{name}");
                 let original_name = format!("{prefix}{name}");
-                let selected = imports
-                    .iter()
-                    .any(|import| import.name == original_name.as_bytes());
+                let selected = imports.iter().any(|import| import.name == original_name.as_bytes());
                 let provider = cache
                     .names
                     .lookup(original.as_bytes())
@@ -144,10 +125,7 @@ impl Roots {
                     .and_then(Option::as_ref)
                     .and_then(|&(input, offset)| {
                         let archive = cache.archives.get(&input)?;
-                        let index = archive
-                            .members
-                            .binary_search_by_key(&offset, |(offset, _)| *offset)
-                            .ok()?;
+                        let index = archive.members.binary_search_by_key(&offset, |(offset, _)| *offset).ok()?;
                         if let Member::Import(bytes) = archive.members[index].1 {
                             Some((input, offset, bytes))
                         } else {
@@ -162,9 +140,7 @@ impl Roots {
                         && cache.names.lookup(target.as_bytes()).is_none()
                         && !bald_coff::alternate_names(objects.iter().map(Arc::as_ref))?
                             .iter()
-                            .any(|&(from, to)| {
-                                from == target.as_bytes() || to == target.as_bytes()
-                            });
+                            .any(|&(from, to)| from == target.as_bytes() || to == target.as_bytes());
                     if slot_only {
                         // No bare wrapper demand exists in the closed native
                         // graph. Alias only its IAT name; the DLL lookup keeps
@@ -179,9 +155,7 @@ impl Roots {
                 // do: that thunk creates a strong __wrap_foo demand, so LLD
                 // refuses a missing wrapper rather than falling back.
                 if selected || provider.is_some() {
-                    pending
-                        .commands
-                        .push(format!("/alternatename:{slot}={original}"));
+                    pending.commands.push(format!("/alternatename:{slot}={original}"));
                 }
             }
         }

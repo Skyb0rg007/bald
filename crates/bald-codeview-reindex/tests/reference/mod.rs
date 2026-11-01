@@ -1,9 +1,7 @@
 //! Replay additions against a fixed baseline while preserving every baseline
 //! type identity. The baseline's allocation order determines later indices.
 use anyhow::{Context, Result, ensure};
-use bald_codeview_types::{
-    FIRST, Map, Records, Reference, Space, Table, embedded_map, parse_record, u32_at,
-};
+use bald_codeview_types::{FIRST, Map, Records, Reference, Space, Table, embedded_map, parse_record, u32_at};
 use bald_pdb_model::put32;
 
 pub struct Replay {
@@ -13,12 +11,7 @@ pub struct Replay {
     pub after: [usize; 2],
 }
 
-fn translate_into(
-    record: &[u8],
-    mapping: &[Vec<u32>; 2],
-    out: &mut Vec<u8>,
-    refs: &mut Vec<Reference>,
-) -> Result<()> {
+fn translate_into(record: &[u8], mapping: &[Vec<u32>; 2], out: &mut Vec<u8>, refs: &mut Vec<Reference>) -> Result<()> {
     refs.clear();
     parse_record(record, refs)?;
     out.clear();
@@ -42,9 +35,7 @@ fn inverse(mapping: &[Vec<u32>; 2], counts: [usize; 2]) -> Result<[Vec<u32>; 2]>
     for space in 0..2 {
         for (i, &value) in mapping[space].iter().enumerate() {
             let at = value.checked_sub(FIRST).context("invalid baseline index")? as usize;
-            let slot = inverse[space]
-                .get_mut(at)
-                .context("baseline index out of range")?;
+            let slot = inverse[space].get_mut(at).context("baseline index out of range")?;
             ensure!(*slot == 0, "baseline type identities merged");
             *slot = FIRST + u32::try_from(i)?;
         }
@@ -81,23 +72,14 @@ pub fn replay(
             ensure!(index == FIRST + i as u32, "type prefix moved");
             dense[space][i] = index;
             let r = old[space].get(i).context("missing baseline prefix")?;
-            ensure!(
-                table.insert(r)? == FIRST + i as u32,
-                "duplicate baseline type"
-            );
+            ensure!(table.insert(r)? == FIRST + i as u32, "duplicate baseline type");
         }
     }
     let local = embedded_map(raw, &mut tpi, &mut ipi)?;
     let new_after = [tpi.records.len(), ipi.records.len()];
     let probe = embedded_map(baseline_raw, &mut tpi, &mut ipi)?;
-    ensure!(
-        new_after == [tpi.records.len(), ipi.records.len()],
-        "edit removes or changes a baseline type"
-    );
-    ensure!(
-        probe.records.len() == baseline_map.records.len(),
-        "baseline map mismatch"
-    );
+    ensure!(new_after == [tpi.records.len(), ipi.records.len()], "edit removes or changes a baseline type");
+    ensure!(probe.records.len() == baseline_map.records.len(), "baseline map mismatch");
     let mut mapping = [vec![0; previous[0].len()], vec![0; previous[1].len()]];
     for space in 0..2 {
         for (i, value) in mapping[space].iter_mut().take(before[space]).enumerate() {
@@ -107,9 +89,7 @@ pub fn replay(
     for (a, b) in baseline_map.records.iter().zip(probe.records.iter()) {
         ensure!(a.space == b.space, "baseline namespace changed");
         let space = usize::from(a.space == Space::Id);
-        let slot = mapping[space]
-            .get_mut((a.value - FIRST) as usize)
-            .context("baseline index out of range")?;
+        let slot = mapping[space].get_mut((a.value - FIRST) as usize).context("baseline index out of range")?;
         ensure!(*slot == 0 || *slot == b.value, "baseline alias split");
         *slot = b.value;
         dense[space][(previous[space][(a.value - FIRST) as usize] - FIRST) as usize] = b.value;
@@ -119,18 +99,10 @@ pub fn replay(
     let mut bytes = Vec::new();
     let mut refs = Vec::new();
     for (space, table) in [&mut tpi, &mut ipi].into_iter().enumerate() {
-        ensure!(
-            mapping[space][..after[space]].iter().all(|v| *v >= FIRST),
-            "incomplete baseline module map"
-        );
+        ensure!(mapping[space][..after[space]].iter().all(|v| *v >= FIRST), "incomplete baseline module map");
         for i in after[space]..previous[space].len() {
             let current = (previous[space][i] - FIRST) as usize;
-            translate_into(
-                old[space].get(current).context("missing baseline type")?,
-                &dense,
-                &mut bytes,
-                &mut refs,
-            )?;
+            translate_into(old[space].get(current).context("missing baseline type")?, &dense, &mut bytes, &mut refs)?;
             let index = table.insert(&bytes)?;
             mapping[space][i] = index;
             dense[space][current] = index;
@@ -138,10 +110,5 @@ pub fn replay(
     }
     let records = [tpi.records, ipi.records];
     inverse(&mapping, [records[0].len(), records[1].len()])?;
-    Ok(Replay {
-        local,
-        records,
-        mapping,
-        after: new_after,
-    })
+    Ok(Replay { local, records, mapping, after: new_after })
 }

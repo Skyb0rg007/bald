@@ -21,10 +21,7 @@ pub fn allocate(objects: &mut [MachoObject], demangle: bool, max_default_align: 
                 let id = merged.global_of[object.sym_name(symbol)];
                 let global = &merged.globals[id.index()];
                 if global.def.is_none() && seen.insert(id) {
-                    assignments.push((
-                        InputSymbolId::from_indices_unchecked(oi, si),
-                        global.common.unwrap(),
-                    ));
+                    assignments.push((InputSymbolId::from_indices_unchecked(oi, si), global.common.unwrap()));
                 }
             }
         }
@@ -56,9 +53,7 @@ pub fn allocate(objects: &mut [MachoObject], demangle: bool, max_default_align: 
         };
         let output = &mut object.sections[section];
         let offset = checked_align_up(output.size, 1u64 << align, "Mach-O common allocation")?;
-        output.size = offset
-            .checked_add(size)
-            .context("Mach-O common allocation overflows")?;
+        output.size = offset.checked_add(size).context("Mach-O common allocation overflows")?;
         output.align_pow2 = output.align_pow2.max(align);
         let symbol = &mut object.symbols[id.symbol().index()];
         symbol.n_type = N_SECT | N_EXT | if private { N_PEXT } else { 0 };

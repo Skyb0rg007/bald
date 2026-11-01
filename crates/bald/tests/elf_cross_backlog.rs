@@ -1,9 +1,7 @@
 //! Cross-target backlog regressions. LLVM supplies objects; GNU binutils
 //! and QEMU add rewrite/runtime checks when installed.
 use bald_test_support_base::elf_core::output_ok;
-use bald_test_support_base::elf_tools::{
-    available, clang_object, read_at_va, readelf_stdout, sym_addr,
-};
+use bald_test_support_base::elf_tools::{available, clang_object, read_at_va, readelf_stdout, sym_addr};
 use bald_test_support_base::fs::make_file_link;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
@@ -17,10 +15,7 @@ impl T {
         if !available("clang") || !available("llvm-objdump") {
             return None;
         }
-        let t = Self {
-            dir: tempfile::tempdir().unwrap(),
-            target,
-        };
+        let t = Self { dir: tempfile::tempdir().unwrap(), target };
         let probe = Command::new("clang")
             .args(["-target", target, "-x", "assembler", "-c", "-", "-o"])
             .arg(t.path("probe.o"))
@@ -52,26 +47,15 @@ impl T {
     }
     fn ok(&self, name: &str, args: &[&str], files: &[&Path]) -> PathBuf {
         let out = self.link("ld", name, args, files);
-        assert!(
-            out.status.success(),
-            "{}",
-            String::from_utf8_lossy(&out.stderr)
-        );
+        assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
         self.path(name)
     }
     fn word(&self, exe: &Path, symbol: &str, delta: u64) -> u32 {
-        u32::from_le_bytes(
-            read_at_va(exe, sym_addr(exe, symbol) + delta, 4)
-                .try_into()
-                .unwrap(),
-        )
+        u32::from_le_bytes(read_at_va(exe, sym_addr(exe, symbol) + delta, 4).try_into().unwrap())
     }
     fn run(&self, qemu: &str, exe: &Path, code: i32) {
         if available(qemu) {
-            assert_eq!(
-                Command::new(qemu).arg(exe).status().unwrap().code(),
-                Some(code)
-            );
+            assert_eq!(Command::new(qemu).arg(exe).status().unwrap().code(), Some(code));
         }
     }
 }
@@ -81,16 +65,10 @@ fn riscv_attributes_segment_survives_binutils_rewrites() {
     let Some(t) = T::new("riscv64-linux-gnu") else {
         return;
     };
-    let obj = t.asm(
-        "start.s",
-        ".globl _start\n_start: li a0,42; li a7,93; ecall\n",
-    );
+    let obj = t.asm("start.s", ".globl _start\n_start: li a0,42; li a7,93; ecall\n");
     let has_attributes = |headers: &str| {
         headers.lines().any(|line| {
-            matches!(
-                line.split_whitespace().next(),
-                Some("RISCV_ATTRIBUT" | "RISCV_ATTRIBUTES" | "ATTRIBUTES")
-            )
+            matches!(line.split_whitespace().next(), Some("RISCV_ATTRIBUT" | "RISCV_ATTRIBUTES" | "ATTRIBUTES"))
         })
     };
     for flags in [&[][..], &["-pie"][..]] {
@@ -121,7 +99,10 @@ fn future_riscv_attributes_do_not_confuse_values_with_tags() {
     let Some(t) = T::new("riscv64-linux-gnu") else {
         return;
     };
-    let obj = t.asm("attrs.s", ".attribute stack_align,16\n.attribute 40,5\n.attribute 41,\"future\"\n.globl _start\n_start: ret\n");
+    let obj = t.asm(
+        "attrs.s",
+        ".attribute stack_align,16\n.attribute 40,5\n.attribute 41,\"future\"\n.globl _start\n_start: ret\n",
+    );
     for args in [&[][..], &["-r"][..]] {
         let exe = t.ok("exe", args, &[&obj]);
         let attrs = readelf_stdout(&["-A"], &exe);
@@ -155,20 +136,14 @@ fn riscv_tail_compression_and_map_use_final_sizes() {
         return;
     };
     let start = t.asm("start.s", ".option rvc\n.globl _start\n_start: tail body\n");
-    let body = t.asm(
-        "body.s",
-        ".option rvc\n.globl body\nbody: li a0,42; li a7,93; ecall\n",
-    );
+    let body = t.asm("body.s", ".option rvc\n.globl body\nbody: li a0,42; li a7,93; ecall\n");
     let map = t.path("out.map");
     let exe = t.ok("exe", &["-Map", map.to_str().unwrap()], &[&start, &body]);
     let address = sym_addr(&exe, "_start");
     let insn = u16::from_le_bytes(read_at_va(&exe, address, 2).try_into().unwrap());
     assert_eq!(insn & 0xe003, 0xa001, "tail must be c.j");
     let text = std::fs::read_to_string(map).unwrap();
-    let line = text
-        .lines()
-        .find(|l| l.starts_with("    .text ") && l.ends_with("start.o"))
-        .unwrap();
+    let line = text.lines().find(|l| l.starts_with("    .text ") && l.ends_with("start.o")).unwrap();
     assert_eq!(line.split_whitespace().nth(2), Some("0x2"), "{line}");
     t.run("qemu-riscv64", &exe, 42);
     let retained = t.ok("retained", &["--emit-relocs"], &[&start, &body]);
@@ -182,10 +157,7 @@ fn riscv_non_rvc_tail_keeps_full_width_jump() {
     let Some(t) = T::new("riscv64-linux-gnu") else {
         return;
     };
-    let obj = t.asm(
-        "start.s",
-        ".option norvc\n.globl _start\n_start: tail body\nbody: ret\n",
-    );
+    let obj = t.asm("start.s", ".option norvc\n.globl _start\n_start: tail body\nbody: ret\n");
     // ELF flags are the linker's advertised compressed-instruction contract.
     let mut data = std::fs::read(&obj).unwrap();
     data[48] &= !1;
@@ -199,12 +171,9 @@ fn riscv_pcrel_falls_back_to_absolute_lui_out_of_range() {
     let Some(t) = T::new("riscv64-linux-gnu") else {
         return;
     };
-    let obj=t.asm("start.s", ".globl _start\n_start:\n.Lhi: auipc a0,%pcrel_hi(target)\naddi a0,a0,%pcrel_lo(.Lhi)\nret\n");
-    let exe = t.ok(
-        "exe",
-        &["-Ttext=0x90000000", "--defsym=target=0x12345"],
-        &[&obj],
-    );
+    let obj =
+        t.asm("start.s", ".globl _start\n_start:\n.Lhi: auipc a0,%pcrel_hi(target)\naddi a0,a0,%pcrel_lo(.Lhi)\nret\n");
+    let exe = t.ok("exe", &["-Ttext=0x90000000", "--defsym=target=0x12345"], &[&obj]);
     assert_eq!(t.word(&exe, "_start", 0) & 0x7f, 0x37);
     assert_eq!(t.word(&exe, "_start", 0) & 0xfffff000, 0x12000);
     assert_eq!(t.word(&exe, "_start", 4) >> 20, 0x345);
@@ -223,10 +192,7 @@ fn aarch64_ie_relaxes_only_a_local_standard_pair() {
     let retained = t.ok("retained", &["--emit-relocs"], &[&obj]);
     let relocs = readelf_stdout(&["-Wr"], &retained);
     assert!(relocs.contains("R_AARCH64_TLSLE_MOVW_TPREL_G1"), "{relocs}");
-    assert!(
-        relocs.contains("R_AARCH64_TLSLE_MOVW_TPREL_G0_NC"),
-        "{relocs}"
-    );
+    assert!(relocs.contains("R_AARCH64_TLSLE_MOVW_TPREL_G0_NC"), "{relocs}");
     assert!(!relocs.contains("R_AARCH64_TLSIE_"), "{relocs}");
     let plain = t.ok("plain", &["--no-relax"], &[&obj]);
     assert_eq!(t.word(&plain, "_start", 4) & 0xffc00000, 0xf9400000);
@@ -251,14 +217,13 @@ fn aarch64_gnu_shared_le_fields_match_fixed_tls_offsets() {
     let Some(t) = T::new("aarch64-linux-gnu") else {
         return;
     };
-    let obj=t.asm("le.s", ".globl f\nf: movz x0,#:tprel_g1:x\nmovk x0,#:tprel_g0_nc:x\nret\n.section .tbss,\"awT\",@nobits\nx: .zero 4\n");
+    let obj = t.asm(
+        "le.s",
+        ".globl f\nf: movz x0,#:tprel_g1:x\nmovk x0,#:tprel_g0_nc:x\nret\n.section .tbss,\"awT\",@nobits\nx: .zero 4\n",
+    );
     let exe = t.ok("shared", &["-shared"], &[&obj]);
     assert_eq!(t.word(&exe, "f", 4), 0xf2800200);
-    assert!(
-        !t.link("ld.lld", "bad", &["-shared"], &[&obj])
-            .status
-            .success()
-    );
+    assert!(!t.link("ld.lld", "bad", &["-shared"], &[&obj]).status.success());
 }
 
 #[test]
@@ -267,15 +232,8 @@ fn ignored_strong_aarch64_calls_keep_zero_target_while_weak_calls_nop() {
         return;
     };
     for weak in [false, true] {
-        let declaration = if weak {
-            ".weak missing\n"
-        } else {
-            ".globl missing\n"
-        };
-        let obj = t.asm(
-            "call.s",
-            &format!("{declaration}.globl _start\n_start: bl missing\nret\n"),
-        );
+        let declaration = if weak { ".weak missing\n" } else { ".globl missing\n" };
+        let obj = t.asm("call.s", &format!("{declaration}.globl _start\n_start: bl missing\nret\n"));
         let exe = t.ok("exe", &["--unresolved-symbols=ignore-all"], &[&obj]);
         let insn = t.word(&exe, "_start", 0);
         if weak {
@@ -293,15 +251,8 @@ fn aarch64_literal_got_load_reaches_slot_after_reserved_word() {
     let Some(t) = T::new("aarch64-linux-gnu") else {
         return;
     };
-    let obj = t.asm(
-        "got.s",
-        ".comm src,1,8\n.globl _start\n_start: nop\nldr x0,:got:src\n",
-    );
-    let exe = t.ok(
-        "exe",
-        &["-Ttext=0x100004", "--section-start=.got=0x0"],
-        &[&obj],
-    );
+    let obj = t.asm("got.s", ".comm src,1,8\n.globl _start\n_start: nop\nldr x0,:got:src\n");
+    let exe = t.ok("exe", &["-Ttext=0x100004", "--section-start=.got=0x0"], &[&obj]);
     assert_eq!(t.word(&exe, "_start", 4), 0x58800000); // loads .got + 8.
 }
 
@@ -311,20 +262,9 @@ fn lld_explicit_interpreter_and_high_image_base_are_both_preserved() {
         return;
     };
     let obj = t.asm("start.s", ".globl _start\n_start: ret\n");
-    let result = t.link(
-        "ld.lld",
-        "exe",
-        &[
-            "--image-base=0xffffffff80000000",
-            "--dynamic-linker=/lib/test-loader",
-        ],
-        &[&obj],
-    );
-    assert!(
-        result.status.success(),
-        "{}",
-        String::from_utf8_lossy(&result.stderr)
-    );
+    let result =
+        t.link("ld.lld", "exe", &["--image-base=0xffffffff80000000", "--dynamic-linker=/lib/test-loader"], &[&obj]);
+    assert!(result.status.success(), "{}", String::from_utf8_lossy(&result.stderr));
     let exe = t.path("exe");
     assert!(sym_addr(&exe, "_start") >= 0xffffffff80000000);
     assert!(readelf_stdout(&["-Wl"], &exe).contains("/lib/test-loader"));
@@ -345,34 +285,15 @@ fn loongarch_pinned_got_load_rebases_without_deleting_bytes() {
          ld.d $a0, $a0, 0\nld.w $a0, $a0, 0\nret\n",
     );
     let data = t.asm("data.s", ".data\n.globl foo\nfoo: .word 42\n");
-    let exe = t.ok(
-        "exe",
-        &["-Ttext=0x1000000", "-Tdata=0x2000000"],
-        &[&obj, &data],
-    );
+    let exe = t.ok("exe", &["-Ttext=0x1000000", "-Tdata=0x2000000"], &[&obj, &data]);
     assert_eq!(t.word(&exe, "_start", 4) & 0xffc00000, 0x02c00000); // addi.d
     // --emit-relocs deliberately keeps LoongArch instructions unrelaxed.
-    let retained = t.ok(
-        "retained",
-        &["--emit-relocs", "-Ttext=0x1000000", "-Tdata=0x2000000"],
-        &[&obj, &data],
-    );
+    let retained = t.ok("retained", &["--emit-relocs", "-Ttext=0x1000000", "-Tdata=0x2000000"], &[&obj, &data]);
     assert_eq!(t.word(&retained, "_start", 4) & 0xffc00000, 0x28c00000);
-    let far = t.ok(
-        "far-data",
-        &[
-            "-Ttext=0x1000000",
-            "-Tdata=0x400000000",
-            "--section-start=.got=0x10000",
-        ],
-        &[&obj, &data],
-    );
+    let far =
+        t.ok("far-data", &["-Ttext=0x1000000", "-Tdata=0x400000000", "--section-start=.got=0x10000"], &[&obj, &data]);
     assert_eq!(t.word(&far, "_start", 4) & 0xffc00000, 0x28c00000);
-    let plain = t.ok(
-        "plain",
-        &["--no-relax", "-Ttext=0x1000000", "-Tdata=0x2000000"],
-        &[&obj, &data],
-    );
+    let plain = t.ok("plain", &["--no-relax", "-Ttext=0x1000000", "-Tdata=0x2000000"], &[&obj, &data]);
     assert_eq!(t.word(&plain, "_start", 4) & 0xffc00000, 0x28c00000); // ld.d
 }
 
@@ -381,27 +302,17 @@ fn loongarch_allocated_word_overflow_is_diagnosed_but_debug_words_truncate() {
     let Some(t) = T::new("loongarch64-linux-gnu") else {
         return;
     };
-    let obj = t.asm(
-        "word.s",
-        ".globl _start\n_start: jr $ra\n.data\n.globl p\np: .long target\n",
-    );
+    let obj = t.asm("word.s", ".globl _start\n_start: jr $ra\n.data\n.globl p\np: .long target\n");
     let output = t.link("ld", "bad", &["--defsym=target=0x100000007"], &[&obj]);
     assert!(!output.status.success());
     assert!(String::from_utf8_lossy(&output.stderr).contains("32-bit address field"));
     // A signed 32-bit address/sentinel is representable too, as on RISC-V.
-    for (value, bits) in [
-        ("-1", u32::MAX),
-        ("-0x80000000", 0x80000000),
-        ("0xffffffff", u32::MAX),
-    ] {
+    for (value, bits) in [("-1", u32::MAX), ("-0x80000000", 0x80000000), ("0xffffffff", u32::MAX)] {
         let flag = format!("--defsym=target={value}");
         let valid = t.ok("representable", &[&flag], &[&obj]);
         assert_eq!(t.word(&valid, "p", 0), bits);
     }
-    let debug = t.asm(
-        "debug.s",
-        ".globl _start\n_start: jr $ra\n.section .debug_info\n.long target\n",
-    );
+    let debug = t.asm("debug.s", ".globl _start\n_start: jr $ra\n.section .debug_info\n.long target\n");
     t.ok("debug", &["--defsym=target=0x100000007"], &[&debug]);
 }
 
@@ -412,11 +323,7 @@ fn far_aarch64_pie_veneer_executes_beyond_four_gib() {
     };
     for padding in ["", "nop\n"] {
         let obj = t.asm("far.s", &format!(".globl _start\n_start: bl far\nmov x8,#93\nsvc #0\n{padding}.section .far,\"ax\"\n.globl far\nfar: mov x0,#42\nret\n"));
-        let exe = t.ok(
-            "exe",
-            &["-pie", "--section-start=.far=0x400000000"],
-            &[&obj],
-        );
+        let exe = t.ok("exe", &["-pie", "--section-start=.far=0x400000000"], &[&obj]);
         let start = sym_addr(&exe, "_start");
         let call = t.word(&exe, "_start", 0);
         let stub = start.wrapping_add_signed(i64::from((call as i32) << 6 >> 4));
@@ -425,10 +332,7 @@ fn far_aarch64_pie_veneer_executes_beyond_four_gib() {
         let literal = stub.wrapping_add_signed(i64::from((load as i32) << 8 >> 13) * 4);
         assert_eq!(literal & 7, 0, "veneer literal must be naturally aligned");
         let delta = u64::from_le_bytes(read_at_va(&exe, literal, 8).try_into().unwrap());
-        assert_eq!(
-            stub.wrapping_add(4).wrapping_add(delta),
-            sym_addr(&exe, "far")
-        );
+        assert_eq!(stub.wrapping_add(4).wrapping_add(delta), sym_addr(&exe, "far"));
         t.run("qemu-aarch64", &exe, 42);
     }
 }
@@ -438,15 +342,9 @@ fn loongarch_copy_addresses_must_fit_the_allocated_word() {
     let Some(t) = T::new("loongarch64-linux-gnu") else {
         return;
     };
-    let definition = t.asm(
-        "definition.s",
-        ".data\n.globl v\n.type v,@object\n.size v,4\nv: .word 7\n",
-    );
+    let definition = t.asm("definition.s", ".data\n.globl v\n.type v,@object\n.size v,4\nv: .word 7\n");
     let library = t.ok("lib.so", &["-shared"], &[&definition]);
-    let user = t.asm(
-        "user.s",
-        ".globl _start\n_start: jr $ra\n.data\n.globl p\np: .long v\n.quad v\n",
-    );
+    let user = t.asm("user.s", ".globl _start\n_start: jr $ra\n.data\n.globl p\np: .long v\n.quad v\n");
     let bad = t.link("ld", "bad", &[], &[&user, &library]);
     assert!(!bad.status.success());
     assert!(String::from_utf8_lossy(&bad.stderr).contains("32-bit address field"));
@@ -470,19 +368,10 @@ fn loongarch_align_with_a_maximum_skip() {
         let source = t.path(&format!("align{nops}.s"));
         let object = source.with_extension("o");
         let body = " nop\n".repeat(nops);
-        std::fs::write(
-            &source,
-            format!(".globl _start\n_start:\n{body} .p2align 4,,8\n li.w $a0, 5\n ret\n"),
-        )
-        .unwrap();
+        std::fs::write(&source, format!(".globl _start\n_start:\n{body} .p2align 4,,8\n li.w $a0, 5\n ret\n")).unwrap();
         output_ok(
             Command::new("llvm-mc")
-                .args([
-                    "-triple=loongarch64",
-                    "-mattr=+relax",
-                    "-filetype=obj",
-                    "-o",
-                ])
+                .args(["-triple=loongarch64", "-mattr=+relax", "-filetype=obj", "-o"])
                 .arg(&object)
                 .arg(&source),
             "llvm-mc",

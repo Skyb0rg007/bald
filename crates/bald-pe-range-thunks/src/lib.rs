@@ -10,15 +10,13 @@ use rustc_hash::FxHashMap;
 
 use bald_arithmetic::align_up_pow2 as align_up;
 use bald_coff::CoffObject;
-use bald_coff_types::{
-    IMAGE_SYM_CLASS_EXTERNAL, IMAGE_SYM_CLASS_WEAK_EXTERNAL, align_of_characteristics,
-};
+use bald_coff_types::{IMAGE_SYM_CLASS_EXTERNAL, IMAGE_SYM_CLASS_WEAK_EXTERNAL, align_of_characteristics};
 use bald_parallel_write::SharedMut;
 use bald_pe_section_plan::SectionPlan;
 use bald_pe_write_plan::OutSec;
 use bald_pe_write_reloc::{
-    arm64_branch_addend, arm64_branch_bits, arm64_branch_offset_fits, fits_signed,
-    write_arm64_absolute_thunk, write_arm64_range_thunk,
+    arm64_branch_addend, arm64_branch_bits, arm64_branch_offset_fits, fits_signed, write_arm64_absolute_thunk,
+    write_arm64_range_thunk,
 };
 use bald_pe_write_types::{OutputSectionId, RangeThunk, RelocationSite};
 
@@ -52,9 +50,7 @@ impl Site<'_> {
         #[cfg(not(target_pointer_width = "64"))]
         {
             match self.target {
-                Target::Name(_, addend)
-                | Target::Local(_, _, addend)
-                | Target::Absolute(_, addend) => addend as i32,
+                Target::Name(_, addend) | Target::Local(_, _, addend) | Target::Absolute(_, addend) => addend as i32,
                 Target::Unique(_) => 0,
             }
         }
@@ -96,15 +92,9 @@ pub fn sites<'a>(
                     continue;
                 };
                 let at = relocation.virtual_address as usize;
-                let instruction = data
-                    .get(at..at + 4)
-                    .map_or(0, |bytes| u32::from_le_bytes(bytes.try_into().unwrap()));
+                let instruction = data.get(at..at + 4).map_or(0, |bytes| u32::from_le_bytes(bytes.try_into().unwrap()));
                 let immediate = arm64_branch_addend(instruction, bits) as u32;
-                let site = RelocationSite::from_indices_unchecked(
-                    object_index,
-                    section_index,
-                    relocation_index,
-                );
+                let site = RelocationSite::from_indices_unchecked(object_index, section_index, relocation_index);
                 let index = relocation.symbol.index();
                 let target = match object.symbols.get(index) {
                     Some(symbol)
@@ -114,10 +104,7 @@ pub fn sites<'a>(
                         Target::Absolute(symbol.value, immediate)
                     }
                     Some(symbol)
-                        if matches!(
-                            symbol.storage_class,
-                            IMAGE_SYM_CLASS_EXTERNAL | IMAGE_SYM_CLASS_WEAK_EXTERNAL
-                        ) =>
+                        if matches!(symbol.storage_class, IMAGE_SYM_CLASS_EXTERNAL | IMAGE_SYM_CLASS_WEAK_EXTERNAL) =>
                     {
                         Target::Name(object.symbol_name(symbol), immediate)
                     }
@@ -140,28 +127,20 @@ pub fn sites<'a>(
     if sites.is_empty() {
         return Ok(sites);
     }
-    let thunk_bytes = (sites.len() as u64)
-        .checked_mul(THUNK_SIZE * 2)
-        .context("too many ARM64 range-extension thunks")?;
-    let upper =
-        sections
-            .outsecs
-            .iter()
-            .try_fold(thunk_bytes.saturating_add(extra), |span, section| {
-                span.checked_add(section.size)
-                    .and_then(|value| value.checked_add(section_align.max(section.align)))
-                    .context("PE virtual image size overflow")
-            })?;
+    let thunk_bytes =
+        (sites.len() as u64).checked_mul(THUNK_SIZE * 2).context("too many ARM64 range-extension thunks")?;
+    let upper = sections.outsecs.iter().try_fold(thunk_bytes.saturating_add(extra), |span, section| {
+        span.checked_add(section.size)
+            .and_then(|value| value.checked_add(section_align.max(section.align)))
+            .context("PE virtual image size overflow")
+    })?;
     // The span already charges each contribution a full alignment quantum.
     // Concatenating deferred merges consumes at most that padding; the mere
     // presence of a default directory merge does not require a thunk.
     sites.retain(|site| {
         matches!(site.target, Target::Absolute(..))
-            || upper.saturating_add(u64::from(site.addend().unsigned_abs()))
-                >= 1u64 << (site.bits - 1)
-            || unresolved.is_some_and(
-                |unresolved| matches!(site.target, Target::Name(name, _) if unresolved(name)),
-            )
+            || upper.saturating_add(u64::from(site.addend().unsigned_abs())) >= 1u64 << (site.bits - 1)
+            || unresolved.is_some_and(|unresolved| matches!(site.target, Target::Name(name, _) if unresolved(name)))
     });
     Ok(sites)
 }
@@ -185,10 +164,7 @@ pub fn place(
     for site in sites {
         let placement = sections.placements[site.object][site.section];
         if placement.out == text {
-            by_section
-                .entry((site.object, site.section))
-                .or_default()
-                .push(site);
+            by_section.entry((site.object, site.section)).or_default().push(site);
         } else {
             elsewhere.push(site);
         }
@@ -224,8 +200,7 @@ pub fn place(
             let at = start + site.offset;
             // Keep a margin for the islands this one's reuse cannot see.
             let reach = (1u64 << (site.bits - 1)) - (1u64 << (site.bits - 4));
-            let key =
-                RelocationSite::from_indices_unchecked(site.object, site.section, site.relocation);
+            let key = RelocationSite::from_indices_unchecked(site.object, site.section, site.relocation);
             if let Some(&slot) = latest.get(&site.target)
                 && at - slot < reach
                 && !slots.contains_key(&site.target)
@@ -235,10 +210,7 @@ pub fn place(
             }
             let next = island + slots.len() as u64 * THUNK_SIZE;
             let slot = *slots.entry(site.target).or_insert(next);
-            thunks.insert(
-                key,
-                RangeThunk::new(text, slot, site.addend(), slot == next),
-            );
+            thunks.insert(key, RangeThunk::new(text, slot, site.addend(), slot == next));
         }
         if slots.is_empty() {
             continue;
@@ -249,19 +221,11 @@ pub fn place(
             latest.insert(target, slot);
         }
         islands.push((end, inserted));
-        shift = shift
-            .checked_add(inserted)
-            .context("ARM64 range-extension thunks overflow .text")?;
+        shift = shift.checked_add(inserted).context("ARM64 range-extension thunks overflow .text")?;
     }
 
     if !islands.is_empty() {
-        let moved = |off: u64| -> u64 {
-            islands
-                .iter()
-                .take_while(|&&(at, _)| at <= off)
-                .map(|&(_, size)| size)
-                .sum()
-        };
+        let moved = |off: u64| -> u64 { islands.iter().take_while(|&&(at, _)| at <= off).map(|&(_, size)| size).sum() };
         for placements in &mut sections.placements {
             for placement in placements {
                 if !placement.dropped && placement.out == text {
@@ -272,10 +236,7 @@ pub fn place(
         *tail += moved(*tail);
     }
     let output = &mut sections.outsecs[text.index()];
-    output.size = output
-        .size
-        .checked_add(shift)
-        .context("ARM64 range-extension thunks overflow .text")?;
+    output.size = output.size.checked_add(shift).context("ARM64 range-extension thunks overflow .text")?;
 
     // Other executable outputs need their own islands: .text may itself be
     // outside their branches' reach. Keep the common single-output path free
@@ -318,8 +279,7 @@ pub fn route(
     if delta & 3 != 0 || fits_signed(delta, bits) {
         return Ok(target_rva);
     }
-    let &RangeThunk { out, off, .. } =
-        thunk.context("ARM64 branch relocation is out of range and has no thunk")?;
+    let &RangeThunk { out, off, .. } = thunk.context("ARM64 branch relocation is out of range and has no thunk")?;
     let thunk_rva = outsecs[out.index()].rva + off;
     let thunk_delta = i64::try_from(i128::from(thunk_rva) - i128::from(site_rva))
         .map_err(|e| int_context(e, "PE ARM64 range-thunk delta exceeds i64"))?;
@@ -342,9 +302,7 @@ pub fn route_absolute(
     location: RelocationSite,
     value: u64,
 ) -> Result<u64> {
-    let &thunk = thunks
-        .get(&location)
-        .context("ARM64 branch to an absolute symbol has no thunk")?;
+    let &thunk = thunks.get(&location).context("ARM64 branch to an absolute symbol has no thunk")?;
     let thunk_rva = outsecs[thunk.out.index()].rva + thunk.off;
     if thunk.writes() {
         let (_, bytes) = thunk_bytes(file, outsecs, thunk)?;
@@ -362,10 +320,7 @@ fn thunk_bytes<'f>(
 ) -> Result<(u64, &'f mut [u8])> {
     let thunk_rva = outsecs[out.index()].rva + off;
     let thunk_file = usize::try_from(
-        outsecs[out.index()]
-            .file_off
-            .checked_add(off)
-            .context("PE range-thunk file offset overflows u64")?,
+        outsecs[out.index()].file_off.checked_add(off).context("PE range-thunk file offset overflows u64")?,
     )
     .map_err(|e| int_context(e, "PE range-thunk file offset exceeds usize"))?;
     let thunk_end = thunk_file
@@ -405,17 +360,14 @@ mod tests {
         let objects = [CoffObject::parse("small-merged-image", &bytes).unwrap()];
         let text = OutputSectionId::from_usize_unchecked(0);
         let mut sections = SectionPlan {
-        script_outputs: Vec::new(),
+            script_outputs: Vec::new(),
             contribution_order: Vec::new(),
             comdats: Vec::new(),
             out_index: FxHashMap::default(),
             traditional_import: None,
             warnings: Vec::new(),
             deferred_merges: vec![(b".idata", b".rdata")],
-            placements: vec![vec![Placement {
-                out: text,
-                ..Placement::default()
-            }]],
+            placements: vec![vec![Placement { out: text, ..Placement::default() }]],
             outsecs: vec![OutSec {
                 name: b".text".to_vec(),
                 chars: 0x60000020,
@@ -427,18 +379,9 @@ mod tests {
                 initialized_size: None,
             }],
         };
-        assert!(
-            sites(&objects, &sections, 0, 4096, None)
-                .unwrap()
-                .is_empty()
-        );
+        assert!(sites(&objects, &sections, 0, 4096, None).unwrap().is_empty());
         let unresolved = |name: &[u8]| name == b"target";
-        assert_eq!(
-            sites(&objects, &sections, 0, 4096, Some(&unresolved))
-                .unwrap()
-                .len(),
-            1
-        );
+        assert_eq!(sites(&objects, &sections, 0, 4096, Some(&unresolved)).unwrap().len(), 1);
         sections.outsecs[0].size = 0x9000000;
         assert_eq!(sites(&objects, &sections, 0, 4096, None).unwrap().len(), 1);
         // A genuinely local absolute target still requires its island even
@@ -462,26 +405,16 @@ mod tests {
             bytes[at + 36..at + 40].copy_from_slice(&0x60300020u32.to_le_bytes());
         }
         let objects = [CoffObject::parse("two-outputs", &bytes).unwrap()];
-        let ids = [
-            OutputSectionId::from_usize_unchecked(0),
-            OutputSectionId::from_usize_unchecked(1),
-        ];
+        let ids = [OutputSectionId::from_usize_unchecked(0), OutputSectionId::from_usize_unchecked(1)];
         let mut sections = SectionPlan {
-        script_outputs: Vec::new(),
+            script_outputs: Vec::new(),
             contribution_order: Vec::new(),
             comdats: Vec::new(),
             out_index: FxHashMap::default(),
             traditional_import: None,
             warnings: Vec::new(),
             deferred_merges: Vec::new(),
-            placements: vec![
-                ids.iter()
-                    .map(|&out| Placement {
-                        out,
-                        ..Placement::default()
-                    })
-                    .collect(),
-            ],
+            placements: vec![ids.iter().map(|&out| Placement { out, ..Placement::default() }).collect()],
             outsecs: [b".text".as_slice(), b".far"]
                 .iter()
                 .enumerate()

@@ -83,19 +83,14 @@ fn usage(who: i32) -> Usage {
         let mut ru: libc::rusage = std::mem::zeroed();
         libc::getrusage(who, &mut ru);
         let t = |tv: libc::timeval| tv.tv_sec as f64 + tv.tv_usec as f64 * 1e-6;
-        Usage {
-            cpu_secs: t(ru.ru_utime) + t(ru.ru_stime),
-            minor_faults: ru.ru_minflt,
-        }
+        Usage { cpu_secs: t(ru.ru_utime) + t(ru.ru_stime), minor_faults: ru.ru_minflt }
     }
 }
 
 #[cfg(windows)]
 fn usage(who: i32) -> Usage {
     use windows_sys::Win32::Foundation::FILETIME;
-    use windows_sys::Win32::System::ProcessStatus::{
-        K32GetProcessMemoryInfo, PROCESS_MEMORY_COUNTERS,
-    };
+    use windows_sys::Win32::System::ProcessStatus::{K32GetProcessMemoryInfo, PROCESS_MEMORY_COUNTERS};
     use windows_sys::Win32::System::Threading::{GetCurrentProcess, GetProcessTimes};
 
     // Windows has no fork descendants in this process model. Keep the same
@@ -110,28 +105,21 @@ fn usage(who: i32) -> Usage {
         let mut exit = FILETIME::default();
         let mut kernel = FILETIME::default();
         let mut user = FILETIME::default();
-        let cpu_secs = if GetProcessTimes(process, &mut creation, &mut exit, &mut kernel, &mut user)
-            != 0
-        {
+        let cpu_secs = if GetProcessTimes(process, &mut creation, &mut exit, &mut kernel, &mut user) != 0 {
             let ticks = |t: FILETIME| ((t.dwHighDateTime as u64) << 32) | t.dwLowDateTime as u64;
             (ticks(kernel) + ticks(user)) as f64 * 1e-7
         } else {
             0.0
         };
 
-        let mut memory = PROCESS_MEMORY_COUNTERS {
-            cb: std::mem::size_of::<PROCESS_MEMORY_COUNTERS>() as u32,
-            ..Default::default()
-        };
+        let mut memory =
+            PROCESS_MEMORY_COUNTERS { cb: std::mem::size_of::<PROCESS_MEMORY_COUNTERS>() as u32, ..Default::default() };
         let minor_faults = if K32GetProcessMemoryInfo(process, &mut memory, memory.cb) != 0 {
             memory.PageFaultCount as i64
         } else {
             0
         };
-        Usage {
-            cpu_secs,
-            minor_faults,
-        }
+        Usage { cpu_secs, minor_faults }
     }
 }
 
@@ -141,10 +129,7 @@ pub fn own_usage() -> Usage {
 }
 
 fn resource_usage() -> ResourceUsage {
-    ResourceUsage {
-        own: usage(USAGE_SELF),
-        children: usage(USAGE_CHILDREN),
-    }
+    ResourceUsage { own: usage(USAGE_SELF), children: usage(USAGE_CHILDREN) }
 }
 
 impl Timer {
@@ -173,16 +158,7 @@ impl Timer {
             last_usage.own.cpu_secs = -startup.cpu_secs;
             last_usage.own.minor_faults = -startup.minor_faults;
         }
-        Timer {
-            print,
-            trace,
-            start,
-            last: start,
-            last_usage,
-            last_arena: 0,
-            samples: Vec::new(),
-            arena_total,
-        }
+        Timer { print, trace, start, last: start, last_usage, last_arena: 0, samples: Vec::new(), arena_total }
     }
 
     pub fn samples(&self) -> &[PhaseSample] {
@@ -262,23 +238,15 @@ impl Timer {
         let elapsed = before_wall.elapsed();
         self.start += elapsed;
         self.last += elapsed;
-        self.last_usage
-            .own
-            .add(after_usage.own.since(before_usage.own));
-        self.last_usage
-            .children
-            .add(after_usage.children.since(before_usage.children));
-        self.last_arena = self
-            .last_arena
-            .saturating_add(arena_after.saturating_sub(before_arena));
+        self.last_usage.own.add(after_usage.own.since(before_usage.own));
+        self.last_usage.children.add(after_usage.children.since(before_usage.children));
+        self.last_arena = self.last_arena.saturating_add(arena_after.saturating_sub(before_arena));
         result
     }
 
     #[inline]
     fn arena_total(&self) -> usize {
-        self.arena_total
-            .as_ref()
-            .map_or(0, |counter| counter.total())
+        self.arena_total.as_ref().map_or(0, |counter| counter.total())
     }
 }
 
@@ -292,34 +260,28 @@ pub fn write_time_trace(
 ) -> Result<()> {
     use std::io::Write as _;
     let pid = std::process::id();
-    let epoch_us = std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map(|d| d.as_micros() as u64)
-        .unwrap_or(0);
+    let epoch_us =
+        std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_micros() as u64).unwrap_or(0);
     let mut out = std::io::BufWriter::new(
         bald_output_io::create_artifact(path, output_transaction)
             .with_context(|| format!("cannot write --time-trace {}", path.display()))?,
     );
     write!(out, "{{\"traceEvents\":[")?;
     let mut first = true;
-    let event = |out: &mut std::io::BufWriter<std::fs::File>,
-                 first: &mut bool,
-                 body: std::fmt::Arguments|
-     -> Result<()> {
-        if !*first {
-            write!(out, ",")?;
-        }
-        *first = false;
-        write!(out, "{body}")?;
-        Ok(())
-    };
+    let event =
+        |out: &mut std::io::BufWriter<std::fs::File>, first: &mut bool, body: std::fmt::Arguments| -> Result<()> {
+            if !*first {
+                write!(out, ",")?;
+            }
+            *first = false;
+            write!(out, "{body}")?;
+            Ok(())
+        };
     let total_us = samples.last().map_or(0, |s| s.total_wall_ns / 1000);
     event(
         &mut out,
         &mut first,
-        format_args!(
-            "{{\"pid\":{pid},\"tid\":{pid},\"ph\":\"X\",\"ts\":0,\"dur\":{total_us},\"name\":\"link\"}}"
-        ),
+        format_args!("{{\"pid\":{pid},\"tid\":{pid},\"ph\":\"X\",\"ts\":0,\"dur\":{total_us},\"name\":\"link\"}}"),
     )?;
     for s in samples {
         let dur_us = s.wall_ns / 1000;

@@ -16,12 +16,7 @@ pub struct CliFailure {
 
 impl CliFailure {
     pub fn new(error: bald_error::Error) -> Self {
-        Self {
-            error,
-            exit_code: 1,
-            color: false,
-            note: None,
-        }
+        Self { error, exit_code: 1, color: false, note: None }
     }
 
     pub fn categorized(kind: ErrorKind, error: impl Into<anyhow::Error>, exit_code: i32) -> Self {
@@ -50,10 +45,7 @@ impl CliFailure {
 
     /// Add `note` after the error.
     pub fn with_note(self, note: &'static str) -> Self {
-        Self {
-            note: Some(note),
-            ..self
-        }
+        Self { note: Some(note), ..self }
     }
 
     /// Print the error to stderr, as the command line reports it.
@@ -115,12 +107,7 @@ impl<'program> Invocation<'program> {
     /// and CPU placement policy, leave its storage and worker pools to
     /// process exit, and end with a quick exit (`Completion`).
     pub fn one_shot_process(start: std::time::Instant) -> Self {
-        Self {
-            one_shot: true,
-            maximum: None,
-            start,
-            program: None,
-        }
+        Self { one_shot: true, maximum: None, start, program: None }
     }
 
     /// One of any number of links in this process, concurrent or in turn:
@@ -128,12 +115,7 @@ impl<'program> Invocation<'program> {
     /// and releases link-owned resources before returning. LLVM runtime images
     /// and their immutable backend-option registries may remain process-owned.
     pub fn embedded() -> Self {
-        Self {
-            one_shot: false,
-            maximum: None,
-            start: std::time::Instant::now(),
-            program: None,
-        }
+        Self { one_shot: false, maximum: None, start: std::time::Instant::now(), program: None }
     }
 }
 
@@ -151,9 +133,7 @@ pub type QuickExit = (bald_input_storage::LinkStorage, usize, Vec<(usize, usize)
 fn report_error(color: bool, error: &bald_error::Error) {
     use std::io::Write;
     let kind = bald_error::kind(error);
-    let bytes = error
-        .display_bytes()
-        .unwrap_or_else(|| format!("{error:#}").into_bytes());
+    let bytes = error.display_bytes().unwrap_or_else(|| format!("{error:#}").into_bytes());
     let mut stderr = std::io::stderr().lock();
     if color {
         let _ = write!(stderr, "bald: \x1b[1;31merror[{}]:\x1b[0m ", kind.code());
@@ -199,10 +179,7 @@ pub struct LinkRequest<'arg, 'link, 'call> {
 
 /// A callable format frontend; the invocation runtime owns shared setup.
 pub trait NativeBackend: Sync {
-    fn link<'arg: 'link, 'link>(
-        &self,
-        request: LinkRequest<'arg, 'link, '_>,
-    ) -> bald_error::Result<()>;
+    fn link<'arg: 'link, 'link>(&self, request: LinkRequest<'arg, 'link, '_>) -> bald_error::Result<()>;
 }
 
 /// `--help` names the executable, says which formats it links and whose

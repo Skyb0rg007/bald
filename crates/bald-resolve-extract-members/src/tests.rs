@@ -23,12 +23,7 @@ fn recording_multiply_provided_definitions_preserves_states_and_symbol_order() {
     let metadata = |names: &[&[u8]]| {
         names
             .iter()
-            .map(|name| GsymMeta {
-                len: name.len() as u32,
-                flags: 0,
-                h: name_hash(name),
-                c: name_confirm(keys, name),
-            })
+            .map(|name| GsymMeta { len: name.len() as u32, flags: 0, h: name_hash(name), c: name_confirm(keys, name) })
             .collect::<Vec<_>>()
     };
     let a = metadata(&[b"unique", b"dup", b"many", b"common", b"dup", b"many"]);
@@ -66,31 +61,16 @@ fn recording_multiply_provided_definitions_preserves_states_and_symbol_order() {
         },
     );
     let symbols = (first.as_slice(), a.as_slice(), resolved.member(0));
-    let states = || {
-        resolved
-            .member(0)
-            .iter()
-            .map(|entry| entry.map(|entry| entry.regular_state(&table)))
-            .collect::<Vec<_>>()
-    };
+    let states =
+        || resolved.member(0).iter().map(|entry| entry.map(|entry| entry.regular_state(&table))).collect::<Vec<_>>();
     raise_definitions(&table, symbols).unwrap();
     let expected_states = states();
     table.reset_states();
     let mut recorded = Vec::new();
-    raise_and_record_definitions(&table, symbols, |entry, _| {
-        recorded.push((entry.key(), entry.dup()))
-    })
-    .unwrap();
+    raise_and_record_definitions(&table, symbols, |entry, _| recorded.push((entry.key(), entry.dup()))).unwrap();
     assert_eq!(states(), expected_states);
     let key = |name| table.entry_by_name(keys, name).unwrap().key();
-    assert_eq!(
-        recorded,
-        [
-            (key(b"dup"), true),
-            (key(b"many"), false),
-            (key(b"common"), false)
-        ]
-    );
+    assert_eq!(recorded, [(key(b"dup"), true), (key(b"many"), false), (key(b"common"), false)]);
     // Provider claims use only immutable metadata in ordered mode. Check
     // both a first-provider pick and a scan pick after state updates move
     // into the same walk, including strong/weak duplicates and COMMON.
@@ -99,12 +79,7 @@ fn recording_multiply_provided_definitions_preserves_states_and_symbol_order() {
         table.reset_states();
         let mut original = Chosen::in_scan_order(&table, files.len());
         let mut fused = Chosen::in_scan_order(&table, files.len());
-        original.claim_names(
-            &table,
-            &reference,
-            member,
-            Chosen::multi_names(&table, symbols),
-        );
+        original.claim_names(&table, &reference, member, Chosen::multi_names(&table, symbols));
         raise_definitions(&table, symbols).unwrap();
         let original_states = states();
         table.reset_states();
@@ -119,10 +94,7 @@ fn recording_multiply_provided_definitions_preserves_states_and_symbol_order() {
         for name in [b"unique".as_slice(), b"dup", b"many", b"common"] {
             let entry = QueueEntry::new(&table, table.entry_by_name(keys, name).unwrap(), false);
             for next in 0..files.len() {
-                assert_eq!(
-                    original.admits(&table, &entry, next),
-                    fused.admits(&table, &entry, next)
-                );
+                assert_eq!(original.admits(&table, &entry, next), fused.admits(&table, &entry, next));
             }
         }
         assert_eq!(original.contested(), fused.contested());
@@ -131,12 +103,7 @@ fn recording_multiply_provided_definitions_preserves_states_and_symbol_order() {
     missing[0] = None;
     let invalid = (first.as_slice(), a.as_slice(), missing.as_slice());
     let original_error = raise_definitions(&table, invalid).unwrap_err().to_string();
-    assert_eq!(
-        raise_and_record_definitions(&table, invalid, |_, _| {})
-            .unwrap_err()
-            .to_string(),
-        original_error
-    );
+    assert_eq!(raise_and_record_definitions(&table, invalid, |_, _| {}).unwrap_err().to_string(), original_error);
 }
 
 /// Members resolved on demand, as small archive sets are, match the eager
@@ -145,12 +112,8 @@ fn recording_multiply_provided_definitions_preserves_states_and_symbol_order() {
 fn on_demand_member_resolution_matches_eager_across_state_reset() {
     let context = NameHashContext::default();
     let keys = context.keys();
-    let meta = |name: &[u8]| GsymMeta {
-        len: name.len() as u32,
-        flags: 0,
-        h: name_hash(name),
-        c: name_confirm(keys, name),
-    };
+    let meta =
+        |name: &[u8]| GsymMeta { len: name.len() as u32, flags: 0, h: name_hash(name), c: name_confirm(keys, name) };
     let first_syms = [
         LazySym::StrongDef(b"alpha"),
         LazySym::StrongUndef(b"beta"),
@@ -158,14 +121,9 @@ fn on_demand_member_resolution_matches_eager_across_state_reset() {
         LazySym::StrongUndef(b"wrapped"),
     ];
     let second_syms = [LazySym::StrongDef(b"beta"), LazySym::Def(b"__wrap_wrapped")];
-    let first_meta: Vec<GsymMeta> = [&b"alpha"[..], b"beta", b"gamma", b"wrapped"]
-        .iter()
-        .map(|name| meta(name))
-        .collect();
-    let second_meta: Vec<GsymMeta> = [&b"beta"[..], b"__wrap_wrapped"]
-        .iter()
-        .map(|name| meta(name))
-        .collect();
+    let first_meta: Vec<GsymMeta> =
+        [&b"alpha"[..], b"beta", b"gamma", b"wrapped"].iter().map(|name| meta(name)).collect();
+    let second_meta: Vec<GsymMeta> = [&b"beta"[..], b"__wrap_wrapped"].iter().map(|name| meta(name)).collect();
     let members = [
         MemberUnit {
             grouped: false.into(),
@@ -208,16 +166,10 @@ fn on_demand_member_resolution_matches_eager_across_state_reset() {
     // A handful of symbols is the on-demand route's territory.
     assert!(resolve_lazy_members(&files, resolver()).on_demand.is_some());
     let keys_of = |members: &[Option<EntryRef<'_>>]| -> Vec<Option<usize>> {
-        members
-            .iter()
-            .map(|entry| entry.map(EntryRef::key))
-            .collect()
+        members.iter().map(|entry| entry.map(EntryRef::key)).collect()
     };
     for index in 0..files.len() {
-        assert_eq!(
-            keys_of(on_demand.member(index)),
-            keys_of(eager.member(index))
-        );
+        assert_eq!(keys_of(on_demand.member(index)), keys_of(eager.member(index)));
     }
     let first = keys_of(eager.member(0));
     // The weak reference resolves to nothing; the wrapped one to its
@@ -233,10 +185,7 @@ fn on_demand_member_resolution_matches_eager_across_state_reset() {
     // identity as a cached one. Neither may capture the mutable state.
     let while_defined = resolve_on_demand(&files, resolver());
     for index in 0..files.len() {
-        assert_eq!(
-            keys_of(while_defined.member(index)),
-            keys_of(eager.member(index))
-        );
+        assert_eq!(keys_of(while_defined.member(index)), keys_of(eager.member(index)));
     }
     table.reset_states();
     for resolved in [&eager, &on_demand, &while_defined] {
@@ -252,11 +201,7 @@ fn on_demand_member_resolution_matches_eager_across_state_reset() {
 fn shared_shadows_filter_member_references_in_both_resolution_routes() {
     let context = NameHashContext::default();
     let keys = context.keys();
-    let providers = [
-        LazySym::StrongDef(b"alpha"),
-        LazySym::StrongDef(b"beta"),
-        LazySym::StrongDef(b"__wrap_wrapped"),
-    ];
+    let providers = [LazySym::StrongDef(b"alpha"), LazySym::StrongDef(b"beta"), LazySym::StrongDef(b"__wrap_wrapped")];
     let users = [
         LazySym::StrongUndef(b"alpha"),
         LazySym::StrongUndef(b"beta"),
@@ -266,12 +211,7 @@ fn shared_shadows_filter_member_references_in_both_resolution_routes() {
     let metadata = |names: &[&[u8]]| {
         names
             .iter()
-            .map(|name| GsymMeta {
-                len: name.len() as u32,
-                flags: 0,
-                h: name_hash(name),
-                c: name_confirm(keys, name),
-            })
+            .map(|name| GsymMeta { len: name.len() as u32, flags: 0, h: name_hash(name), c: name_confirm(keys, name) })
             .collect::<Vec<_>>()
     };
     let definitions = metadata(&[b"alpha", b"beta", b"__wrap_wrapped"]);
@@ -305,9 +245,7 @@ fn shared_shadows_filter_member_references_in_both_resolution_routes() {
     let table = build_lazy_table(keys, &files, &lazy_metadata);
     let mut shadows = DsoShadows::default();
     for name in [b"alpha".as_slice(), b"__wrap_wrapped"] {
-        shadows
-            .first
-            .insert(table.entry_by_name(keys, name).unwrap().key(), 0);
+        shadows.first.insert(table.entry_by_name(keys, name).unwrap().key(), 0);
     }
     let rename = |name: &[u8]| (name == b"wrapped").then_some(&b"__wrap_wrapped"[..]);
     let resolver = || MemberResolver {
@@ -318,10 +256,7 @@ fn shared_shadows_filter_member_references_in_both_resolution_routes() {
         has_wrap: true,
         shadows: &shadows,
     };
-    for resolved in [
-        resolve_eagerly(&files, resolver()),
-        resolve_on_demand(&files, resolver()),
-    ] {
+    for resolved in [resolve_eagerly(&files, resolver()), resolve_on_demand(&files, resolver())] {
         // Definitions and COMMON upgrades remain in the table. Only the
         // later member's undefined references to shared providers disappear.
         assert!(resolved.member(0).iter().all(Option::is_some));
@@ -342,12 +277,7 @@ fn fused_walk_settles_a_forward_wrapped_self_reference() {
     let names: [&[u8]; 2] = [b"original", b"__wrap_original"];
     let metadata: Vec<GsymMeta> = names
         .iter()
-        .map(|name| GsymMeta {
-            len: name.len() as u32,
-            flags: 0,
-            h: name_hash(name),
-            c: name_confirm(keys, name),
-        })
+        .map(|name| GsymMeta { len: name.len() as u32, flags: 0, h: name_hash(name), c: name_confirm(keys, name) })
         .collect();
     let first = [LazySym::StrongDef(names[1])];
     let second = [LazySym::StrongUndef(names[0]), LazySym::Def(names[1])];
@@ -422,10 +352,7 @@ fn gnu_definition_walk_skips_only_proven_unused_names() {
     let context = NameHashContext::default();
     let keys = context.keys();
     let names: Vec<_> = (0..16_384).map(|i| format!("unused_{i}")).collect();
-    let mut syms: Vec<_> = names
-        .iter()
-        .map(|name| LazySym::StrongDef(name.as_bytes()))
-        .collect();
+    let mut syms: Vec<_> = names.iter().map(|name| LazySym::StrongDef(name.as_bytes())).collect();
     syms.extend([
         LazySym::StrongDef(b"live"),
         LazySym::StrongUndef(b"live"),
@@ -440,12 +367,7 @@ fn gnu_definition_walk_skips_only_proven_unused_names() {
             | LazySym::StrongUndef(name)
             | LazySym::WeakUndef(name)
             | LazySym::Common(name)) = symbol;
-            GsymMeta {
-                len: name.len() as u32,
-                h: name_hash(name),
-                c: name_confirm(keys, name),
-                flags: 0,
-            }
+            GsymMeta { len: name.len() as u32, h: name_hash(name), c: name_confirm(keys, name), flags: 0 }
         })
         .collect();
     let member = MemberUnit {

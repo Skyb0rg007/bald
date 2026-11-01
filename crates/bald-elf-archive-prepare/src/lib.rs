@@ -4,8 +4,7 @@ use anyhow::Result;
 use bald_elf_driver_inputs::expand_undefined_globs;
 use bald_elf_driver_state::PreparedLink;
 use bald_elf_reports::{
-    ExtractionReports, loaded_unit_name, raw_unit_name, warn_backward_references,
-    write_extraction_reports,
+    ExtractionReports, loaded_unit_name, raw_unit_name, warn_backward_references, write_extraction_reports,
 };
 use bald_input_cache_state::CacheRecorder;
 use bald_input_materialize::{self as materialize, MaterializedInputs, PreParsed};
@@ -206,11 +205,10 @@ fn parse_pipelines<'link>(
     Option<bald_gc_pre::GcPipeline<'link>>,
 ) {
     let pre = (lazy_bytes >= (8 << 20)).then(|| PreParsed::new(units));
-    let merge = (pre.is_some() && options.merge).then(|| {
-        bald_layout_bin_merge_scan::MergePipeline::new(units, options.debug, lazy_bytes as u64)
-    });
-    let gc = (pre.is_some() && options.gc && rayon::current_num_threads() >= 8)
-        .then(|| bald_gc_pre::GcPipeline::new(units));
+    let merge = (pre.is_some() && options.merge)
+        .then(|| bald_layout_bin_merge_scan::MergePipeline::new(units, options.debug, lazy_bytes as u64));
+    let gc =
+        (pre.is_some() && options.gc && rayon::current_num_threads() >= 8).then(|| bald_gc_pre::GcPipeline::new(units));
     (pre, merge, gc)
 }
 
@@ -233,8 +231,7 @@ fn prepare_population<'link, P: ArchivePopulation<'link>>(
     layout_prepopulate: Option<LayoutPrepopulate>,
 ) -> Result<PreparedLink<'link>> {
     let lazy_bytes = population.units().iter().map(P::lazy_bytes).sum();
-    let (pre, merge_pipeline, gc_pipeline) =
-        parse_pipelines(population.units().len(), lazy_bytes, options.pipelines);
+    let (pre, merge_pipeline, gc_pipeline) = parse_pipelines(population.units().len(), lazy_bytes, options.pipelines);
     let analyze = |idx: usize, object: &'link ObjectFile<'link>| {
         if let Some(pipeline) = merge_pipeline.as_ref() {
             pipeline.fill(storage, cache.read(), idx, object);
@@ -260,11 +257,8 @@ fn prepare_population<'link, P: ArchivePopulation<'link>>(
         options.roots.lto.references,
         expression_key
     );
-    let closure =
-        bald_elf_archive_reuse::Plan::open(cache.read(), population.units(), policy.as_bytes());
-    let retained = closure
-        .as_ref()
-        .and_then(|plan| plan.load(storage, population.units().len()));
+    let closure = bald_elf_archive_reuse::Plan::open(cache.read(), population.units(), policy.as_bytes());
+    let retained = closure.as_ref().and_then(|plan| plan.load(storage, population.units().len()));
     let mut why_records = Vec::new();
     let want_why = closure.is_some()
         || options.reports.why_extract.is_some()
@@ -276,10 +270,7 @@ fn prepare_population<'link, P: ArchivePopulation<'link>>(
         options.roots.undefined_glob,
         population.units().iter().filter_map(P::lazy_symbols),
     );
-    let roots: Vec<_> = (undefined.iter())
-        .chain(options.roots.extract_only)
-        .cloned()
-        .collect();
+    let roots: Vec<_> = (undefined.iter()).chain(options.roots.extract_only).cloned().collect();
     // `take` makes the selector closure own a mutable slot rather than the
     // borrow itself, so it can run beside the eager-object GC scan.
     let mut select = || {
@@ -307,37 +298,28 @@ fn prepare_population<'link, P: ArchivePopulation<'link>>(
     // Eager objects are already parsed. Their edge scan shares the extraction
     // window, whose serial reachability drain would otherwise leave workers
     // idle. Both population adapters expose only their eager object variant.
-    let bald_resolve_extract_types::Selection {
-        live,
-        order,
-        load_order,
-        load_at,
-        script_undefined,
-    } = if let Some(retained) = retained {
-        why_records = retained.why;
-        bald_resolve_extract_types::Selection {
-            live: retained.live,
-            order: retained.order,
-            load_order: retained.load_order,
-            load_at: retained.load_at,
-            script_undefined: retained.script_undefined,
-        }
-    } else if let Some(pipeline) = gc_pipeline.as_ref() {
-        rayon::join(select, || {
-            population
-                .units()
-                .par_iter()
-                .enumerate()
-                .for_each(|(idx, unit)| {
+    let bald_resolve_extract_types::Selection { live, order, load_order, load_at, script_undefined } =
+        if let Some(retained) = retained {
+            why_records = retained.why;
+            bald_resolve_extract_types::Selection {
+                live: retained.live,
+                order: retained.order,
+                load_order: retained.load_order,
+                load_at: retained.load_at,
+                script_undefined: retained.script_undefined,
+            }
+        } else if let Some(pipeline) = gc_pipeline.as_ref() {
+            rayon::join(select, || {
+                population.units().par_iter().enumerate().for_each(|(idx, unit)| {
                     if let Some(object) = P::eager_object(unit) {
                         pipeline.fill(storage, cache, idx, object);
                     }
                 })
-        })
-        .0?
-    } else {
-        select()?
-    };
+            })
+            .0?
+        } else {
+            select()?
+        };
     if let Some(closure) = closure {
         closure.finish(
             &live,
@@ -348,15 +330,12 @@ fn prepare_population<'link, P: ArchivePopulation<'link>>(
             timer.prints_stats(),
         );
     }
-    let name_of =
-        |index: bald_input_types::FileId| P::unit_name(&population.units()[index.index()]);
+    let name_of = |index: bald_input_types::FileId| P::unit_name(&population.units()[index.index()]);
     if let Some(diagnostics) = options.reports.backrefs {
         let order = bald_resolve_scan_order::ScanOrder::new(population.units());
         let weak = |member: bald_input_types::FileId, symbol: &[u8]| {
             P::lazy_symbols(&population.units()[member.index()]).is_some_and(|symbols| {
-                symbols
-                    .iter()
-                    .any(|defined| matches!(defined, LazySym::Def(name) if *name == symbol))
+                symbols.iter().any(|defined| matches!(defined, LazySym::Def(name) if *name == symbol))
             })
         };
         // Built on the first backward record only: the latest lazy unit
@@ -366,17 +345,11 @@ fn prepare_population<'link, P: ArchivePopulation<'link>>(
             let latest = latest.get_or_init(|| {
                 let mut latest = rustc_hash::FxHashMap::<&[u8], usize>::default();
                 for (index, unit) in population.units().iter().enumerate() {
-                    let ExtractionView::Summary {
-                        syms, lazy: true, ..
-                    } = unit.extraction_view()
-                    else {
+                    let ExtractionView::Summary { syms, lazy: true, .. } = unit.extraction_view() else {
                         continue;
                     };
                     for defined in syms {
-                        if let LazySym::Def(name)
-                        | LazySym::StrongDef(name)
-                        | LazySym::Common(name) = *defined
-                        {
+                        if let LazySym::Def(name) | LazySym::StrongDef(name) | LazySym::Common(name) = *defined {
                             let best = latest.entry(name).or_insert(index);
                             if order.backward(*best, index) {
                                 *best = index;
@@ -404,32 +377,20 @@ fn prepare_population<'link, P: ArchivePopulation<'link>>(
                 .collect(),
             &live,
             &why_records,
-            options
-                .trace_inputs
-                .map_or(0..0, |(start, count)| start..start + count),
+            options.trace_inputs.map_or(0..0, |(start, count)| start..start + count),
         )
     });
-    let report_live = merged
-        .as_ref()
-        .map_or(live.as_slice(), |m| m.live.as_slice());
-    let report_why = merged
-        .as_ref()
-        .map_or(why_records.as_slice(), |m| m.why.as_slice());
-    let report_name = |index: bald_input_types::FileId| {
-        merged
-            .as_ref()
-            .map_or_else(|| name_of(index), |m| m.sources[index.index()])
-    };
-    let archive_members = options
-        .reports
-        .map
-        .then(|| bald_elf_reports::render_archive_members(report_why, &report_name));
+    let report_live = merged.as_ref().map_or(live.as_slice(), |m| m.live.as_slice());
+    let report_why = merged.as_ref().map_or(why_records.as_slice(), |m| m.why.as_slice());
+    let report_name =
+        |index: bald_input_types::FileId| merged.as_ref().map_or_else(|| name_of(index), |m| m.sources[index.index()]);
+    let archive_members =
+        options.reports.map.then(|| bald_elf_reports::render_archive_members(report_why, &report_name));
     let archive_counts = timer.exclude(|| -> Result<Vec<(String, usize, usize)>> {
         write_extraction_reports(
             ExtractionReports {
                 entry: options.reports.entry.filter(|entry| {
-                    options.reports.why_extract.is_some()
-                        && !undefined.iter().any(|name| name == entry)
+                    options.reports.why_extract.is_some() && !undefined.iter().any(|name| name == entry)
                 }),
                 ..options.reports
             },
@@ -441,9 +402,7 @@ fn prepare_population<'link, P: ArchivePopulation<'link>>(
         )
     })?;
     timer.phase("extract");
-    let (start, count) = options
-        .trace_inputs
-        .unwrap_or((0, population.units().len()));
+    let (start, count) = options.trace_inputs.unwrap_or((0, population.units().len()));
     bald_elf_reports::symbol_trace::report(
         &population.units()[start..start + count],
         &live[start..start + count],
@@ -459,31 +418,21 @@ fn prepare_population<'link, P: ArchivePopulation<'link>>(
         let mut previous = None;
         for (input, unit) in population.units().iter().enumerate() {
             let archive = match unit.extraction_view() {
-                ExtractionView::Summary {
-                    name, lazy: true, ..
-                } => name
-                    .get(..unit.archive_name_len() as usize)
-                    .filter(|name| !name.is_empty()),
-                ExtractionView::Object(_)
-                | ExtractionView::Summary { .. }
-                | ExtractionView::Dso(_) => None,
+                ExtractionView::Summary { name, lazy: true, .. } => {
+                    name.get(..unit.archive_name_len() as usize).filter(|name| !name.is_empty())
+                }
+                ExtractionView::Object(_) | ExtractionView::Summary { .. } | ExtractionView::Dso(_) => None,
             };
             let start = match (archive, previous) {
-                (Some(name), Some((old, rank, start))) if name == old && rank == unit.rank() => {
-                    start
-                }
+                (Some(name), Some((old, rank, start))) if name == old && rank == unit.rank() => start,
                 _ => input,
             };
             loaded_at.push(start);
             previous = archive.map(|name| (name, unit.rank(), start));
         }
     }
-    let MaterializedInputs {
-        mut files,
-        dsos,
-        mut file_indices,
-        dso_indices,
-    } = population.materialize(storage, &live, pre.as_ref())?;
+    let MaterializedInputs { mut files, dsos, mut file_indices, dso_indices } =
+        population.materialize(storage, &live, pre.as_ref())?;
     bald_elf_archive_patch::record_members(storage, cache, &mut files);
     anyhow::ensure!(order.len() < 0x8000_0000, "too many archive extractions");
     let mut extracted = vec![0u32; live.len()];
@@ -494,29 +443,19 @@ fn prepare_population<'link, P: ArchivePopulation<'link>>(
         extracted[member] = position as u32 + 1;
     }
     let load_key = |input: usize| (loaded_at[input], extracted[input]);
-    if !loaded_at.is_empty()
-        && file_indices
-            .windows(2)
-            .any(|pair| load_key(pair[0]) > load_key(pair[1]))
-    {
+    if !loaded_at.is_empty() && file_indices.windows(2).any(|pair| load_key(pair[0]) > load_key(pair[1])) {
         let mut indexed: Vec<_> = files.into_iter().zip(file_indices).collect();
         indexed.sort_by_key(|&(_, input)| load_key(input));
         (files, file_indices) = indexed.into_iter().unzip();
     }
     for (position, (object, &input)) in files.iter_mut().zip(&file_indices).enumerate() {
         if extracted[input] != 0 || load_order.is_some() {
-            let extraction_order = if options.roots.ld_lld {
-                position as u32 + 1
-            } else {
-                extracted[input]
-            };
+            let extraction_order = if options.roots.ld_lld { position as u32 + 1 } else { extracted[input] };
             // SAFETY: metadata teardown drops owned containers without reading borrowed input.
             *object = unsafe {
                 storage.retain_borrowed(bald_input_types::ObjectFile {
                     origin: match &load_order {
-                        Some(ranks) => object
-                            .origin
-                            .with_load_order(ranks[input], extracted[input] != 0),
+                        Some(ranks) => object.origin.with_load_order(ranks[input], extracted[input] != 0),
                         None => object.origin.with_extraction_order(extraction_order),
                     },
                     ..(**object).clone()
@@ -524,11 +463,7 @@ fn prepare_population<'link, P: ArchivePopulation<'link>>(
             };
         }
     }
-    let mut undefined = if options.roots.ld_lld {
-        options.roots.undefined.to_vec()
-    } else {
-        undefined
-    };
+    let mut undefined = if options.roots.ld_lld { options.roots.undefined.to_vec() } else { undefined };
     undefined.extend(script_undefined.into_iter().flatten());
     Ok(PreparedLink {
         lld_symbol_names: Vec::new(),
@@ -553,10 +488,7 @@ fn prepare_population<'link, P: ArchivePopulation<'link>>(
     })
 }
 
-#[expect(
-    clippy::too_many_arguments,
-    reason = "raw archive preparation keeps independent phase inputs explicit"
-)]
+#[expect(clippy::too_many_arguments, reason = "raw archive preparation keeps independent phase inputs explicit")]
 #[inline(always)]
 pub fn prepare_raw<'link>(
     storage: &'link LinkStorage,
@@ -635,10 +567,7 @@ mod tests {
 
         let raw_unit = &raw.units()[0];
         let loaded_unit = &loaded.units()[0];
-        assert_eq!(
-            RawArchivePopulation::lazy_bytes(raw_unit),
-            LoadedArchivePopulation::lazy_bytes(loaded_unit)
-        );
+        assert_eq!(RawArchivePopulation::lazy_bytes(raw_unit), LoadedArchivePopulation::lazy_bytes(loaded_unit));
         let raw_symbols = RawArchivePopulation::lazy_symbols(raw_unit).unwrap();
         let loaded_symbols = LoadedArchivePopulation::lazy_symbols(loaded_unit).unwrap();
         assert!(std::ptr::eq(raw_symbols, loaded_symbols));

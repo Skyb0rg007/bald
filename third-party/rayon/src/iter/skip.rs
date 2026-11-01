@@ -58,10 +58,7 @@ where
     where
         CB: ProducerCallback<Self::Item>,
     {
-        return self.base.with_producer(Callback {
-            callback,
-            n: self.n,
-        });
+        return self.base.with_producer(Callback { callback, n: self.n });
 
         struct Callback<CB> {
             callback: CB,

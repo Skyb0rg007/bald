@@ -4,11 +4,7 @@ use std::path::Path;
 use std::process::{Command, Output};
 
 fn success(output: Output) -> String {
-    assert!(
-        output.status.success(),
-        "{}",
-        String::from_utf8_lossy(&output.stderr)
-    );
+    assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
     String::from_utf8(output.stderr).unwrap()
 }
 
@@ -19,15 +15,7 @@ fn compile(dir: &Path, triple: &str, data: i32, constant: i32) {
     std::fs::write(dir.join("a.c"), source).unwrap();
     success(
         Command::new("clang")
-            .args([
-                "-target",
-                triple,
-                "-O1",
-                "-c",
-                "-fno-stack-protector",
-                "-fno-pic",
-                "-fno-pie",
-            ])
+            .args(["-target", triple, "-O1", "-c", "-fno-stack-protector", "-fno-pic", "-fno-pie"])
             .arg(dir.join("a.c"))
             .arg("-o")
             .arg(dir.join("a.o"))
@@ -42,17 +30,10 @@ fn link(dir: &Path, pe: bool, scratch: bool) -> String {
     command.args(["--no-fork", "--stats"]);
     if pe {
         command
-            .args([
-                "/incremental",
-                "/entry:run",
-                "/subsystem:console",
-                "/nodefaultlib",
-            ])
+            .args(["/incremental", "/entry:run", "/subsystem:console", "/nodefaultlib"])
             .arg(format!("/out:{}", output.display()));
     } else {
-        command
-            .args(["--incremental", "-e", "run", "-o"])
-            .arg(output);
+        command.args(["--incremental", "-e", "run", "-o"]).arg(output);
     }
     command.arg(dir.join("a.o"));
     if scratch {
@@ -102,15 +83,7 @@ fn writable_data_edits_preserve_elf_icf_but_candidate_edits_recompute_it() {
         )).unwrap();
         success(
             Command::new("clang")
-                .args([
-                    "-target",
-                    "x86_64-linux-gnu",
-                    "-O1",
-                    "-c",
-                    "-ffunction-sections",
-                    "-fno-pic",
-                    "-fno-pie",
-                ])
+                .args(["-target", "x86_64-linux-gnu", "-O1", "-c", "-ffunction-sections", "-fno-pic", "-fno-pie"])
                 .arg(dir.join("a.c"))
                 .arg("-o")
                 .arg(dir.join("a.o"))
@@ -120,17 +93,9 @@ fn writable_data_edits_preserve_elf_icf_but_candidate_edits_recompute_it() {
     };
     let link = |scratch| {
         let mut cmd = Command::new(env!("CARGO_BIN_EXE_bald"));
-        cmd.args([
-            "--no-fork",
-            "--stats",
-            "--incremental",
-            "--icf=all",
-            "-e",
-            "run",
-            "-o",
-        ])
-        .arg(dir.join(if scratch { "scratch" } else { "out" }))
-        .arg(dir.join("a.o"));
+        cmd.args(["--no-fork", "--stats", "--incremental", "--icf=all", "-e", "run", "-o"])
+            .arg(dir.join(if scratch { "scratch" } else { "out" }))
+            .arg(dir.join("a.o"));
         if scratch {
             cmd.env("BALD_CACHE", "0");
         } else {
@@ -140,25 +105,13 @@ fn writable_data_edits_preserve_elf_icf_but_candidate_edits_recompute_it() {
     };
     compile(11, 7);
     link(false);
-    for (value, other, patch) in [
-        (12, 7, true),
-        (13, 7, true),
-        (13, 8, false),
-        (14, 8, true),
-        (14, 7, false),
-    ] {
+    for (value, other, patch) in [(12, 7, true), (13, 7, true), (13, 8, false), (14, 8, true), (14, 7, false)] {
         compile(value, other);
         let result = link(false);
         assert_eq!(result.contains("patch-link:"), patch, "{result}");
         link(true);
-        assert_eq!(
-            std::fs::read(dir.join("out")).unwrap(),
-            std::fs::read(dir.join("scratch")).unwrap()
-        );
-        let symbols = Command::new("llvm-nm")
-            .arg(dir.join("out"))
-            .output()
-            .unwrap();
+        assert_eq!(std::fs::read(dir.join("out")).unwrap(), std::fs::read(dir.join("scratch")).unwrap());
+        let symbols = Command::new("llvm-nm").arg(dir.join("out")).output().unwrap();
         assert!(symbols.status.success());
         let symbols = String::from_utf8(symbols.stdout).unwrap();
         let address = |name| {
@@ -183,10 +136,8 @@ fn writable_data_edits_preserve_elf_icf_but_candidate_edits_recompute_it() {
             .find_map(|i| {
                 let h = headers + i * stride;
                 let vma = u64_at(h + 16);
-                (bytes[h..h + 4] == [1, 0, 0, 0]
-                    && pointer >= vma
-                    && pointer + 16 <= vma + u64_at(h + 32))
-                .then(|| (u64_at(h + 8) + pointer - vma) as usize)
+                (bytes[h..h + 4] == [1, 0, 0, 0] && pointer >= vma && pointer + 16 <= vma + u64_at(h + 32))
+                    .then(|| (u64_at(h + 8) + pointer - vma) as usize)
             })
             .unwrap();
         assert_eq!(u64_at(at) == u64_at(at + 8), other == 7);

@@ -31,9 +31,7 @@ fn fold(wide: u128) -> u32 {
 
 /// Bind ordered immutable descriptor fields without allocating a concatenation.
 pub fn fields_check<const N: usize>(fields: [&[u8]; N]) -> u32 {
-    fields.into_iter().fold(0x91e1_0da5, |check, field| {
-        check.rotate_left(7) ^ blob_check(field)
-    })
+    fields.into_iter().fold(0x91e1_0da5, |check, field| check.rotate_left(7) ^ blob_check(field))
 }
 
 /// `blob_check` of `blob`, mapped at file offset `blob_offset`, once
@@ -59,10 +57,7 @@ pub fn rewritten_blob_check<'a>(
         return Some(blob_check(blob));
     }
     writes.sort_unstable_by_key(|&(_, start, _)| start);
-    if writes
-        .windows(2)
-        .any(|pair| pair[0].1 + pair[0].2.len() > pair[1].1)
-    {
+    if writes.windows(2).any(|pair| pair[0].1 + pair[0].2.len() > pair[1].1) {
         // Overlapping writes keep their original last-write-wins semantics.
         writes.sort_unstable_by_key(|&(order, _, _)| order);
         let mut rewritten = blob.to_vec();
@@ -71,8 +66,7 @@ pub fn rewritten_blob_check<'a>(
         }
         return Some(blob_check(&rewritten));
     }
-    let mut hasher =
-        twox_hash::xxhash3_128::RawHasher::new(twox_hash::xxhash3_128::SecretBuffer::default());
+    let mut hasher = twox_hash::xxhash3_128::RawHasher::new(twox_hash::xxhash3_128::SecretBuffer::default());
     let mut at = 0;
     for (_, start, bytes) in writes {
         hasher.write(&blob[at..start]);
@@ -93,21 +87,12 @@ mod tests {
         let seed = key_check(&words);
         assert_eq!(seed, blob_check(bytes.as_flattened()));
         let tables: [&[u8]; 5] = [b"globals", b"signatures", b"lengths", b"gc", b"merges"];
-        assert_eq!(
-            table_check(bytes.as_flattened(), tables),
-            table_check_seed(seed, tables)
-        );
+        assert_eq!(table_check(bytes.as_flattened(), tables), table_check_seed(seed, tables));
         for i in 0..5 {
             let mut changed = tables;
             changed[i] = b"corrupt";
-            assert_ne!(
-                table_check_seed(seed, changed),
-                table_check_seed(seed, tables)
-            );
+            assert_ne!(table_check_seed(seed, changed), table_check_seed(seed, tables));
         }
-        assert_ne!(
-            table_check_seed(seed ^ 1, tables),
-            table_check_seed(seed, tables)
-        );
+        assert_ne!(table_check_seed(seed ^ 1, tables), table_check_seed(seed, tables));
     }
 }

@@ -55,25 +55,15 @@ pub fn crc32(data: &[u8]) -> u32 {
 /// The addresses in `__patchable_function_entries`, in file order.
 pub fn link_order_table(exe: &Path) -> Vec<u64> {
     let text = readelf_stdout(&["-SW"], exe);
-    let row = text
-        .lines()
-        .find(|l| l.contains("__patchable_function_entries"))
-        .expect("no __patchable_function_entries");
+    let row =
+        text.lines().find(|l| l.contains("__patchable_function_entries")).expect("no __patchable_function_entries");
     // [nr] name type addr off size ... — with the brackets split off, the
     // offset and size are fields 4 and 5.
     let cleaned = row.replace(['[', ']'], " ");
     let f: Vec<&str> = cleaned.split_whitespace().collect();
-    let (off, size) = (
-        usize::from_str_radix(f[4], 16).unwrap(),
-        usize::from_str_radix(f[5], 16).unwrap(),
-    );
+    let (off, size) = (usize::from_str_radix(f[4], 16).unwrap(), usize::from_str_radix(f[5], 16).unwrap());
     let data = std::fs::read(exe).unwrap();
-    data[off..off + size]
-        .as_chunks::<8>()
-        .0
-        .iter()
-        .map(|c| u64::from_le_bytes(*c))
-        .collect()
+    data[off..off + size].as_chunks::<8>().0.iter().map(|c| u64::from_le_bytes(*c)).collect()
 }
 
 pub fn dynamic_symbols(text: &str, normalize: impl Fn(&str) -> String) -> Vec<String> {
@@ -93,11 +83,7 @@ pub fn assert_dso_exports(image: &Path, soname: &str, exports: &[&str]) {
     let text = readelf_stdout(&["-hd", "-W"], image);
     assert!(text.contains("DYN"), "not ET_DYN:\n{text}");
     assert!(text.contains(soname), "no SONAME:\n{text}");
-    let output = std::process::Command::new("llvm-nm")
-        .arg("-D")
-        .arg(image)
-        .output()
-        .unwrap();
+    let output = std::process::Command::new("llvm-nm").arg("-D").arg(image).output().unwrap();
     let symbols = String::from_utf8_lossy(&output.stdout);
     for symbol in exports {
         assert!(symbols.contains(symbol), "exports missing:\n{symbols}");
@@ -147,11 +133,7 @@ pub fn relocation_symbol_shape(text: &str, prefix: &str) -> Vec<String> {
             if f.len() < 3 || !f[2].starts_with(prefix) {
                 return None;
             }
-            let symbol = if f.len() >= 5 && !f[2].ends_with("RELATIVE") {
-                f[4]
-            } else {
-                ""
-            };
+            let symbol = if f.len() >= 5 && !f[2].ends_with("RELATIVE") { f[4] } else { "" };
             Some(format!("rel {} {symbol}", f[2]))
         })
         .collect()
@@ -161,8 +143,7 @@ pub fn dynamic_symbol_address(text: &str, name: &str) -> u64 {
     text.lines()
         .find_map(|line| {
             let fields: Vec<_> = line.split_whitespace().collect();
-            (fields.len() >= 8 && fields[7] == name)
-                .then(|| u64::from_str_radix(fields[1], 16).unwrap())
+            (fields.len() >= 8 && fields[7] == name).then(|| u64::from_str_radix(fields[1], 16).unwrap())
         })
         .unwrap_or_else(|| panic!("missing dynamic symbol {name}"))
 }

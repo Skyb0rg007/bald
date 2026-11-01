@@ -6,10 +6,7 @@ fn node(index: usize) -> Option<ExportVersion> {
 
 #[test]
 fn prefix_and_suffix_patterns_are_distinct_expressions() {
-    for script in [
-        "V1 { global: foo*; }; V2 { local: *foo; };",
-        "V1 { global: *foo; }; V2 { local: foo*; };",
-    ] {
+    for script in ["V1 { global: foo*; }; V2 { local: *foo; };", "V1 { global: *foo; }; V2 { local: foo*; };"] {
         assert!(VersionScript::parse(script).is_ok(), "{script}");
     }
     let error = VersionScript::parse("V1 { global: foo*; }; V2 { local: foo*; };").unwrap_err();
@@ -20,14 +17,8 @@ fn prefix_and_suffix_patterns_are_distinct_expressions() {
 fn unterminated_comments_are_errors_even_after_a_complete_node() {
     for script in ["V { foo; }; /*", "V { foo; }; /* no end", "V { foo; }; /**"] {
         let error = VersionScript::parse(script).unwrap_err();
-        assert_eq!(
-            bald_error::kind(&error),
-            bald_error::ErrorKind::MalformedInput
-        );
-        assert!(
-            error.to_string().contains("unterminated comment"),
-            "{error}"
-        );
+        assert_eq!(bald_error::kind(&error), bald_error::ErrorKind::MalformedInput);
+        assert!(error.to_string().contains("unterminated comment"), "{error}");
         assert!(VersionScript::check_syntax(script).is_err());
         assert!(bald_version_script::DynamicList::parse_file(script).is_err());
     }
@@ -52,10 +43,7 @@ fn symbols_and_version_nodes_require_their_semicolons() {
         r#"V { extern "C" { foo; } };"#,
         r#"V { extern "C" { foo bar }; };"#,
     ] {
-        assert!(
-            VersionScript::check_syntax(script).is_err(),
-            "accepted {script}"
-        );
+        assert!(VersionScript::check_syntax(script).is_err(), "accepted {script}");
     }
     // GNU allows the last pattern inside an extern block to omit its ';'.
     assert!(VersionScript::parse(r#"V { extern "C" { foo; bar }; };"#).is_ok());
@@ -65,10 +53,7 @@ fn symbols_and_version_nodes_require_their_semicolons() {
 fn unsupported_extern_language_is_categorized() {
     let error = VersionScript::parse("V { global: extern \"Rust\" { api; }; };").unwrap_err();
 
-    assert_eq!(
-        bald_error::kind(&error),
-        bald_error::ErrorKind::UnsupportedFeature
-    );
+    assert_eq!(bald_error::kind(&error), bald_error::ErrorKind::UnsupportedFeature);
 }
 
 #[test]
@@ -117,17 +102,14 @@ fn global_wildcard_beats_more_specific_local_wildcard() {
 
 #[test]
 fn later_global_wildcard_selects_version() {
-    let vs = VersionScript::parse("V1 { global: api_a*; }; V2 { global: api_*; local: *; } V1;")
-        .unwrap();
+    let vs = VersionScript::parse("V1 { global: api_a*; }; V2 { global: api_*; local: *; } V1;").unwrap();
     assert_eq!(vs.classify(b"api_alpha"), node(1));
     assert_eq!(vs.classify(b"api_beta"), node(1));
 }
 
 #[test]
 fn specific_local_wildcard_beats_global_star() {
-    let vs =
-        VersionScript::parse("V1 { global: *; }; V2 { global: helper_one; local: [ahp]*; } V1;")
-            .unwrap();
+    let vs = VersionScript::parse("V1 { global: *; }; V2 { global: helper_one; local: [ahp]*; } V1;").unwrap();
     assert_eq!(vs.classify(b"helper_one"), node(1));
     assert_eq!(vs.classify(b"helper_two"), None);
     assert_eq!(vs.classify(b"private_hidden"), None);
@@ -135,8 +117,7 @@ fn specific_local_wildcard_beats_global_star() {
 
 #[test]
 fn specific_global_wildcard_beats_local_star() {
-    let vs = VersionScript::parse("V1 { global: api_*; }; V2 { global: api_a*; local: *; } V1;")
-        .unwrap();
+    let vs = VersionScript::parse("V1 { global: api_*; }; V2 { global: api_a*; local: *; } V1;").unwrap();
     assert_eq!(vs.classify(b"api_alpha"), node(1));
     assert_eq!(vs.classify(b"api_beta"), node(0));
     assert_eq!(vs.classify(b"api_gamma"), node(0));
@@ -176,10 +157,7 @@ fn extern_cpp_patterns_match_demangled_itanium_names() {
 
 #[test]
 fn extern_cpp_patterns_match_names_that_do_not_demangle() {
-    let vs = VersionScript::parse(
-        r#"V { global: extern "C++" { main; "c_api"; plain_*; }; local: *; };"#,
-    )
-    .unwrap();
+    let vs = VersionScript::parse(r#"V { global: extern "C++" { main; "c_api"; plain_*; }; local: *; };"#).unwrap();
     assert_eq!(vs.classify(b"main"), node(0));
     assert_eq!(vs.classify(b"c_api"), node(0));
     assert_eq!(vs.classify(b"plain_one"), node(0));
@@ -199,19 +177,10 @@ fn symver_names_match_only_their_own_node() {
 fn malformed_node_sets_are_refused_like_gnu_ld() {
     for (script, message) in [
         ("V1 { foo; }; V1 { };", "duplicate version tag `V1'"),
-        (
-            "V1 { foo; }; V2 { } V9;",
-            "unable to find version dependency `V9'",
-        ),
-        (
-            "V2 { } V1; V1 { foo; };",
-            "unable to find version dependency `V1'",
-        ),
+        ("V1 { foo; }; V2 { } V9;", "unable to find version dependency `V9'"),
+        ("V2 { } V1; V1 { foo; };", "unable to find version dependency `V1'"),
         ("V1 { foo; }; { local: *; };", "anonymous version tag"),
-        (
-            "V1 { foo; }; V2 { local: foo; };",
-            "duplicate expression `foo'",
-        ),
+        ("V1 { foo; }; V2 { local: foo; };", "duplicate expression `foo'"),
     ] {
         let error = VersionScript::parse(script).err().unwrap();
         assert!(error.to_string().contains(message), "{script}: {error}");
@@ -228,9 +197,8 @@ fn quoted_utf8_names_keep_their_encoding() {
 
 #[test]
 fn default_version_takes_unmatched_globals_only() {
-    let vs = VersionScript::parse("V1 { global: foo; }; V2 { local: h*; } V1;")
-        .unwrap()
-        .with_default_version("libx.so");
+    let vs =
+        VersionScript::parse("V1 { global: foo; }; V2 { local: h*; } V1;").unwrap().with_default_version("libx.so");
     assert_eq!(vs.classify(b"foo"), node(1));
     assert_eq!(vs.classify(b"hidden"), None);
     assert_eq!(vs.classify(b"other"), node(0));
@@ -247,8 +215,7 @@ fn extern_c_patterns_still_match_raw_names() {
 fn escaped_names_without_wildcards_are_exact() {
     // ld's realsymbol: `a\*b` names `a*b` alone, and an exact name beats
     // the later node's wildcard.
-    let vs =
-        VersionScript::parse(r"V1 { global: a\*b; fo\o; }; V2 { global: a*; fo*; } V1;").unwrap();
+    let vs = VersionScript::parse(r"V1 { global: a\*b; fo\o; }; V2 { global: a*; fo*; } V1;").unwrap();
     assert_eq!(vs.classify(b"a*b"), node(0));
     assert_eq!(vs.classify(b"foo"), node(0));
     assert_eq!(vs.classify(b"foobar"), node(1));
@@ -266,12 +233,7 @@ fn several_dependencies_are_kept_and_each_must_precede_the_child() {
 #[test]
 fn dynamic_lists_reject_version_nodes_dependencies_and_visibility_scopes() {
     use bald_version_script::DynamicList;
-    for text in [
-        "V { foo; };",
-        "{ foo; } V;",
-        "{ global: foo; };",
-        "{ local: foo; };",
-    ] {
+    for text in ["V { foo; };", "{ foo; } V;", "{ global: foo; };", "{ local: foo; };"] {
         assert!(DynamicList::parse_file(text).is_err(), "{text}");
         assert!(DynamicList::default().add_file(text).is_err(), "{text}");
     }

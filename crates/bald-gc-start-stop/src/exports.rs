@@ -10,10 +10,7 @@ pub fn dynamic_reference_roots(
     resolution: &Resolution,
     globals: &[Option<GlobalId>],
 ) -> Vec<InputSectionId> {
-    globals
-        .par_iter()
-        .filter_map(|&global| export_root(files, &resolution.globals[global?.index()], None))
-        .collect()
+    globals.par_iter().filter_map(|&global| export_root(files, &resolution.globals[global?.index()], None)).collect()
 }
 
 /// Explicit dynamic-list matches are roots. Only LLD also roots implicit data exports.
@@ -23,11 +20,7 @@ pub fn dynamic_list_roots(
     list: &bald_version_script::DynamicList,
     lld: bool,
 ) -> Vec<InputSectionId> {
-    resolution
-        .globals
-        .par_iter()
-        .filter_map(|g| export_root(files, g, Some((list, lld))))
-        .collect()
+    resolution.globals.par_iter().filter_map(|g| export_root(files, g, Some((list, lld)))).collect()
 }
 
 /// The allocated section of a default/protected definition, if `list` (when
@@ -51,8 +44,7 @@ fn export_root(
         }
     }
     let si = obj.sym_real_section(r.sym.index())?;
-    (obj.sections.get(si.index())?.sh_flags & SHF_ALLOC != 0)
-        .then_some(InputSectionId::new(r.file, si))
+    (obj.sections.get(si.index())?.sh_flags & SHF_ALLOC != 0).then_some(InputSectionId::new(r.file, si))
 }
 
 /// Exported default/protected definitions are shared-library roots, even without
@@ -73,17 +65,13 @@ pub fn exported_section_roots(
             let obj = &files[r.file.index()];
             obj.symbols.get(r.sym.index())?;
             if !matches!(g.visibility(), 0 | 3)
-                || version_script.is_some_and(|script| {
-                    script
-                        .classify_global(&resolution.globals, index, g.name, true)
-                        .is_none()
-                })
+                || version_script
+                    .is_some_and(|script| script.classify_global(&resolution.globals, index, g.name, true).is_none())
             {
                 return None;
             }
             let si = obj.sym_real_section(r.sym.index())?;
-            (obj.sections.get(si.index())?.sh_flags & SHF_ALLOC != 0)
-                .then_some(InputSectionId::new(r.file, si))
+            (obj.sections.get(si.index())?.sh_flags & SHF_ALLOC != 0).then_some(InputSectionId::new(r.file, si))
         })
         .collect()
 }

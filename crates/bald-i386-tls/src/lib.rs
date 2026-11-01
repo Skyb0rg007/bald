@@ -9,9 +9,7 @@
 //! no GOT entry and leaves the call's symbol alone) and the applier decide
 //! with the same function, so they cannot disagree.
 
-use bald_elf_types::{
-    R_386_GOT32, R_386_GOT32X, R_386_PC32, R_386_PLT32, R_386_TLS_GD, R_386_TLS_LDM,
-};
+use bald_elf_types::{R_386_GOT32, R_386_GOT32X, R_386_PC32, R_386_PLT32, R_386_TLS_GD, R_386_TLS_LDM};
 use bald_reloc_records::Relocations;
 
 /// How the sequence calls `___tls_get_addr`.
@@ -55,9 +53,7 @@ pub fn relaxable(
     // and only if its entire displacement is present. A matching opcode
     // alone can also be a user call or the start of a truncated sequence.
     let expected_addend = if call == Call::Indirect { 0 } else { -4 };
-    if next.r_addend != expected_addend
-        || !resolver(next.sym())
-        || (next.r_offset as usize).checked_add(4)? > sec.len()
+    if next.r_addend != expected_addend || !resolver(next.sym()) || (next.r_offset as usize).checked_add(4)? > sec.len()
     {
         return None;
     }
@@ -66,19 +62,13 @@ pub fn relaxable(
     // Compilers keep the GOT base in any register (`%edx` as often as
     // `%ebx`); the GD form ahead of a direct call is the SIB `lea` of
     // `x@tlsgd(,%ebx,1)`.
-    let base_lea = |start: usize| {
-        at(start, &[0x8d])
-            && sec
-                .get(start + 1)
-                .is_some_and(|m| m & 0xf8 == 0x80 && m & 7 != 4)
-    };
+    let base_lea =
+        |start: usize| at(start, &[0x8d]) && sec.get(start + 1).is_some_and(|m| m & 0xf8 == 0x80 && m & 7 != 4);
     let call = match (gd, call) {
         (true, Call::Direct) if off >= 3 && at(off - 3, &[0x8d, 0x04, 0x1d]) => call,
         // GNU ld relaxes the base-register GD form only with the `nop`
         // that pads it to the SIB form's length.
-        (true, Call::Direct) if off >= 2 && base_lea(off - 2) && at(off + 9, &[0x90]) => {
-            Call::DirectNop
-        }
+        (true, Call::Direct) if off >= 2 && base_lea(off - 2) && at(off + 9, &[0x90]) => Call::DirectNop,
         (true, Call::Direct) => return None,
         _ if off >= 2 && base_lea(off - 2) => call,
         _ => return None,
@@ -152,10 +142,7 @@ mod tests {
         // leal x@tlsgd(,%ebx,1), %eax; call ___tls_get_addr@PLT
         let mut sib = [0x8d, 0x04, 0x1d, 0, 0, 0, 0, 0xe8, 0, 0, 0, 0];
         gd_to_ie(&mut sib, 3, Call::Direct, -4);
-        assert_eq!(
-            sib,
-            [0x65, 0xa1, 0, 0, 0, 0, 0x2b, 0x83, 0xfc, 0xff, 0xff, 0xff]
-        );
+        assert_eq!(sib, [0x65, 0xa1, 0, 0, 0, 0, 0x2b, 0x83, 0xfc, 0xff, 0xff, 0xff]);
         // leal x@tlsgd(%edx), %eax; call ___tls_get_addr@PLT; nop
         let mut nop = [0x8d, 0x82, 0, 0, 0, 0, 0xe8, 0, 0, 0, 0, 0x90];
         gd_to_ie(&mut nop, 2, Call::DirectNop, 8);
@@ -163,9 +150,6 @@ mod tests {
         // leal x@tlsgd(%ebx), %eax; call *___tls_get_addr@GOT(%ebx)
         let mut ind = [0x8d, 0x83, 0, 0, 0, 0, 0xff, 0x93, 0, 0, 0, 0];
         gd_to_ie(&mut ind, 2, Call::Indirect, -8);
-        assert_eq!(
-            ind,
-            [0x65, 0xa1, 0, 0, 0, 0, 0x2b, 0x83, 0xf8, 0xff, 0xff, 0xff]
-        );
+        assert_eq!(ind, [0x65, 0xa1, 0, 0, 0, 0, 0x2b, 0x83, 0xf8, 0xff, 0xff, 0xff]);
     }
 }

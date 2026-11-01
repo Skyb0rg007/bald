@@ -39,12 +39,7 @@ fn fixture(tables: usize, length: usize, comdat: usize, count: usize) -> Vec<u8>
     bytes[60..62].copy_from_slice(&(shnum as u16).to_le_bytes());
     bytes[62..64].copy_from_slice(&1u16.to_le_bytes());
     for (i, (name, kind, payload)) in std::iter::once((1, 3u32, names))
-        .chain(
-            offsets
-                .into_iter()
-                .zip(payloads)
-                .map(|(name, payload)| (name, 1, payload)),
-        )
+        .chain(offsets.into_iter().zip(payloads).map(|(name, payload)| (name, 1, payload)))
         .enumerate()
     {
         let at = 64 + (i + 1) * 64;

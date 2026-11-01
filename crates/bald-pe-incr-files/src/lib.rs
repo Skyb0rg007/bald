@@ -30,19 +30,13 @@ fn parse_scales(text: &str) -> Vec<(Vec<u8>, u32)> {
         .filter_map(|line| {
             let (name, scale) = line.rsplit_once(' ')?;
             let scale = scale.parse::<u32>().ok()?;
-            (1..=16)
-                .contains(&scale)
-                .then(|| (name.as_bytes().to_vec(), scale))
+            (1..=16).contains(&scale).then(|| (name.as_bytes().to_vec(), scale))
         })
         .collect()
 }
 
 pub fn grow_reserve(context: &InputContext<'_>, reason: &str) {
-    let Some(name) = reason
-        .split("the reserve of ")
-        .nth(1)
-        .and_then(|rest| rest.split(' ').next())
-    else {
+    let Some(name) = reason.split("the reserve of ").nth(1).and_then(|rest| rest.split(' ').next()) else {
         return;
     };
     let Some(path) = reserve_path(context.cache_read()) else {
@@ -53,10 +47,7 @@ pub fn grow_reserve(context: &InputContext<'_>, reason: &str) {
         Some((_, scale)) => *scale = scale.saturating_mul(2).min(16),
         None => scales.push((name.as_bytes().to_vec(), 2)),
     }
-    let text: String = scales
-        .iter()
-        .map(|(n, s)| format!("{} {s}\n", String::from_utf8_lossy(n)))
-        .collect();
+    let text: String = scales.iter().map(|(n, s)| format!("{} {s}\n", String::from_utf8_lossy(n))).collect();
     let _ = save_bytes(&path, text.as_bytes());
 }
 
@@ -79,9 +70,7 @@ pub fn mark_hot(context: &InputContext<'_>, names: &[String]) {
     let Some(path) = hot_path(context.cache_read()) else {
         return;
     };
-    let old = read_bounded(&path, 1 << 20)
-        .and_then(|bytes| String::from_utf8(bytes).ok())
-        .unwrap_or_default();
+    let old = read_bounded(&path, 1 << 20).and_then(|bytes| String::from_utf8(bytes).ok()).unwrap_or_default();
     let mut seen = rustc_hash::FxHashSet::default();
     let mut text = String::new();
     for name in names.iter().map(String::as_str).chain(old.lines()) {
@@ -122,9 +111,8 @@ pub fn state_path(cache: bald_input_cache_state::CacheRead<'_>) -> Option<PathBu
 pub fn forget_state(context: &InputContext<'_>) {
     bald_pe_relink_artifact::forget(context);
     (context.cache_read().cache_path().into_iter()).for_each(bald_pe_relink_warnings::forget);
-    for path in state_path(context.cache_read())
-        .into_iter()
-        .chain(uses_paths(context.cache_read()).into_iter().flatten())
+    for path in
+        state_path(context.cache_read()).into_iter().chain(uses_paths(context.cache_read()).into_iter().flatten())
     {
         let _ = std::fs::remove_file(path);
     }
@@ -147,8 +135,7 @@ pub fn save_state(
     uses: Option<&[Vec<u8>; 2]>,
     snapshot: Option<&[u8]>,
 ) -> Result<bool, String> {
-    let churn = bald_input_cache_state::args_identity(context.cache_read())
-        .map_or(0, |args| args.churn_args_hash());
+    let churn = bald_input_cache_state::args_identity(context.cache_read()).map_or(0, |args| args.churn_args_hash());
     if let Some(packed) = snapshot.and_then(|s| bald_pe_incr_container::pack(bytes, s, uses, churn))
         && let Some(path) = state_path(context.cache_read())
     {
@@ -173,9 +160,7 @@ pub fn save_state(
     if let Some(paths) = uses_paths(context.cache_read()) {
         let saved = match uses {
             Some(uses) => (paths.iter().zip(uses)).all(|(p, b)| save_bytes(p, b).is_some()),
-            None => paths
-                .iter()
-                .all(|path| std::fs::remove_file(path).is_ok() || !path.exists()),
+            None => paths.iter().all(|path| std::fs::remove_file(path).is_ok() || !path.exists()),
         };
         if !saved {
             forget_state(context);
@@ -187,10 +172,7 @@ pub fn save_state(
             let _ = std::fs::remove_file(&path);
         } else if save_bytes(&path, bytes).is_none() {
             let _ = std::fs::remove_file(&path);
-            return Err(format!(
-                "cannot write the incremental link state {}",
-                path.display()
-            ));
+            return Err(format!("cannot write the incremental link state {}", path.display()));
         }
     }
     if let Some(path) = churn_path(context.cache_read())
@@ -221,10 +203,8 @@ pub fn load(cache: bald_input_cache_state::CacheRead<'_>) -> (Option<Vec<u8>>, O
         return (Some(snapshot), None);
     }
     let state = state_path(cache).and_then(|p| read_bounded(&p, STATE_LIMIT));
-    let snapshot = state
-        .as_deref()
-        .and_then(bald_pe_incr_container::View::parse)
-        .and_then(|p| p.snapshot().map(<[u8]>::to_vec));
+    let snapshot =
+        state.as_deref().and_then(bald_pe_incr_container::View::parse).and_then(|p| p.snapshot().map(<[u8]>::to_vec));
     (snapshot, state)
 }
 pub fn churn_hash(cache: bald_input_cache_state::CacheRead<'_>) -> Option<[u8; 8]> {
@@ -245,9 +225,7 @@ pub fn churn_hash(cache: bald_input_cache_state::CacheRead<'_>) -> Option<[u8; 8
 mod tests {
     #[test]
     fn corrupt_reserve_scales_cannot_overflow_or_disable_growth() {
-        let scales = super::parse_scales(
-            ".text 0\n.data 4294967295\n.rdata 2147483648\n.pdata 17\n.tls 1\n.CRT 16\n",
-        );
+        let scales = super::parse_scales(".text 0\n.data 4294967295\n.rdata 2147483648\n.pdata 17\n.tls 1\n.CRT 16\n");
         assert_eq!(scales, vec![(b".tls".to_vec(), 1), (b".CRT".to_vec(), 16)]);
         for scale in 1..=16 {
             assert_eq!(super::parse_scales(&format!(".text {scale}"))[0].1, scale);

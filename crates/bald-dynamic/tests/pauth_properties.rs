@@ -49,22 +49,13 @@ fn aarch64_dso_loader_properties_are_checked_without_section_headers() {
     let good = image(&note(false), false);
     SharedObject::parse(&storage, "valid.so".into(), "valid.so", &good, false).unwrap();
     for bad in [image(&note(true), false), image(&note(false), true)] {
-        let error = SharedObject::parse(&storage, "bad.so".into(), "bad.so", &bad, true)
-            .err()
-            .unwrap();
-        assert!(
-            error.to_string().to_ascii_lowercase().contains("pauth"),
-            "{error}"
-        );
+        let error = SharedObject::parse(&storage, "bad.so".into(), "bad.so", &bad, true).err().unwrap();
+        assert!(error.to_string().to_ascii_lowercase().contains("pauth"), "{error}");
     }
     let mut outside = good.clone();
     outside[64 + 8..64 + 16].copy_from_slice(&u64::MAX.to_le_bytes());
-    assert!(
-        SharedObject::parse(&storage, "outside.so".into(), "outside.so", &outside, true).is_err()
-    );
+    assert!(SharedObject::parse(&storage, "outside.so".into(), "outside.so", &outside, true).is_err());
     let mut truncated = good;
     truncated.pop();
-    assert!(
-        SharedObject::parse(&storage, "short.so".into(), "short.so", &truncated, false).is_err()
-    );
+    assert!(SharedObject::parse(&storage, "short.so".into(), "short.so", &truncated, false).is_err());
 }

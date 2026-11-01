@@ -70,10 +70,7 @@ fn plan(
     arch: bald_elf_types::Arch,
 ) -> Vec<Entry> {
     let marked = |ci: usize| matches!(&sc.commands()[ci], Command::Output(o) if o.overwrite_orphan);
-    let mut list: Vec<Entry> = (0..sc.commands().len())
-        .filter(|&ci| !marked(ci))
-        .map(Entry::Command)
-        .collect();
+    let mut list: Vec<Entry> = (0..sc.commands().len()).filter(|&ci| !marked(ci)).map(Entry::Command).collect();
     let mut orphans: Vec<Entry> = outsecs
         .iter()
         .enumerate()
@@ -83,9 +80,7 @@ fn plan(
             None if sc.claim_linker_made(&output.name).is_none()
                 && (!output.backend_metadata.produced()
                     || sc.default_precedes
-                    || !outsecs
-                        .iter()
-                        .any(|host| host.name == output.name && host.script_index().is_some())) =>
+                    || !outsecs.iter().any(|host| host.name == output.name && host.script_index().is_some())) =>
             {
                 Some(Entry::Orphan(oi))
             }
@@ -122,11 +117,7 @@ fn plan(
                     }
                 }
             } else if output.overwrite_orphan {
-                let value = if output.nonalloc {
-                    (1 << 27) | (1 << 26)
-                } else {
-                    inherited
-                };
+                let value = if output.nonalloc { (1 << 27) | (1 << 26) } else { inherited };
                 orphans.push(Entry::Empty(ci, value));
             }
         }
@@ -134,11 +125,21 @@ fn plan(
     // Cache generated-input ranks by command, including mixed and renamed hosts.
     let mut generated = vec![None; sc.commands().len()];
     for input in outsecs.iter().filter(|s| s.backend_metadata.produced() && s.size != 0) {
-        if let Some(bald_script_sections::Place::Into { rank: spec, .. }) = sc.claim_linker_made(&input.name).or_else(|| sc.place(sc.linker_file(), &input.name, input.flags)) {
+        if let Some(bald_script_sections::Place::Into { rank: spec, .. }) =
+            sc.claim_linker_made(&input.name).or_else(|| sc.place(sc.linker_file(), &input.name, input.flags))
+        {
             for (ci, command) in sc.commands().iter().enumerate() {
-                if matches!(command, Command::Output(o) if o.body.iter().any(|c| matches!(c, SecCommand::Input(i) if i.rank == spec))) {
+                if matches!(command, Command::Output(o) if o.body.iter().any(|c| matches!(c, SecCommand::Input(i) if i.rank == spec)))
+                {
                     let mut flags = input.flags | by_command[ci].map_or(0, |oi| outsecs[oi].flags);
-                    if let Command::Output(o) = command { if o.nonalloc { flags &= !SHF_ALLOC; } if o.readonly { flags &= !SHF_WRITE; } }
+                    if let Command::Output(o) = command {
+                        if o.nonalloc {
+                            flags &= !SHF_ALLOC;
+                        }
+                        if o.readonly {
+                            flags &= !SHF_WRITE;
+                        }
+                    }
                     let value = rank(input, arch, sc, false, flags);
                     generated[ci] = Some(generated[ci].map_or(value, |old: u32| old.min(value)));
                     break;
@@ -147,13 +148,7 @@ fn plan(
         }
     }
     let section_rank = |section: &OutputSection| {
-        rank(
-            section,
-            arch,
-            sc,
-            lld && sc.overrides().section(&section.name).is_some(),
-            section.flags,
-        )
+        rank(section, arch, sc, lld && sc.overrides().section(&section.name).is_some(), section.flags)
     };
     let rank_of = |entry: Entry| match entry {
         Entry::Orphan(oi) => inherits
@@ -197,19 +192,11 @@ fn plan(
             Entry::Orphan(oi) if lld => sc.overrides().section(&outsecs[oi].name),
             Entry::Command(_) | Entry::Orphan(_) | Entry::Empty(..) => None,
         };
-        (
-            address.is_none(),
-            address.unwrap_or(0),
-            rank_of(entry),
-            ci,
-            synthetic,
-        )
+        (address.is_none(), address.unwrap_or(0), rank_of(entry), ci, synthetic)
     });
     let output_of = |entry: Entry| match entry {
         Entry::Orphan(oi) => Some(oi),
-        Entry::Command(ci)
-            if !sc.dropped(ci) && matches!(&sc.commands()[ci], Command::Output(_)) =>
-        {
+        Entry::Command(ci) if !sc.dropped(ci) && matches!(&sc.commands()[ci], Command::Output(_)) => {
             by_command.get(ci).copied().flatten()
         }
         Entry::Command(_) | Entry::Empty(_, _) => None,
@@ -221,7 +208,9 @@ fn plan(
     let anchor_rank = |entry: Entry| {
         let oi = output_of(entry)?;
         let output = &outsecs[oi];
-        if let Some(value) = output.script_index().and_then(|ci| generated[ci]) { return Some(value); }
+        if let Some(value) = output.script_index().and_then(|ci| generated[ci]) {
+            return Some(value);
+        }
         (fed.get(oi).copied().unwrap_or(false)
             || output.backend_metadata.produced()
             || output.inputs.merged()
@@ -230,10 +219,15 @@ fn plan(
         .then(|| section_rank(output))
     };
     // LLD leaves the initial image-start assignment ahead of every orphan.
-    let begin = list.iter().position(|entry| match entry {
-        Entry::Command(ci) => !matches!(&sc.commands()[*ci], Command::Assign(a) if !a.is_dot()),
-        Entry::Orphan(_) | Entry::Empty(_, _) => true,
-    }).map_or(0, |at| at + usize::from(matches!(list[at], Entry::Command(ci) if matches!(&sc.commands()[ci], Command::Assign(_)))));
+    let begin = list
+        .iter()
+        .position(|entry| match entry {
+            Entry::Command(ci) => !matches!(&sc.commands()[*ci], Command::Assign(a) if !a.is_dot()),
+            Entry::Orphan(_) | Entry::Empty(_, _) => true,
+        })
+        .map_or(0, |at| {
+            at + usize::from(matches!(list[at], Entry::Command(ci) if matches!(&sc.commands()[ci], Command::Assign(_))))
+        });
     let must_after = !sc.phdrs().is_empty() || !sc.regions().is_empty();
     let mut next = 0;
     while next < orphans.len() {
@@ -279,18 +273,16 @@ fn plan(
                         .iter()
                         .enumerate()
                         .skip(at)
-                        .find_map(|(index, entry)| {
-                            matches!(entry, Entry::Orphan(_)).then_some(index)
-                        })
+                        .find_map(|(index, entry)| matches!(entry, Entry::Orphan(_)).then_some(index))
                         .unwrap_or(list.len());
                 } else {
                     // ld.lld has removed the descriptions that came out
                     // empty with nothing to keep them, so the trailing
                     // assignments behind one are skipped too.
                     let removed = |ci: usize| {
-                        lld && by_command[ci].is_none_or(|oi| {
-                            anchor_rank(Entry::Command(ci)).is_none() && outsecs[oi].size == 0
-                        }) && matches!(&sc.commands()[ci], Command::Output(o) if !o.overwrite_orphan
+                        lld && by_command[ci]
+                            .is_none_or(|oi| anchor_rank(Entry::Command(ci)).is_none() && outsecs[oi].size == 0)
+                            && matches!(&sc.commands()[ci], Command::Output(o) if !o.overwrite_orphan
                                 && o.body.iter().all(|c| matches!(c, SecCommand::Input(spec) if !spec.keep)))
                     };
                     while at < list.len()
@@ -313,13 +305,7 @@ fn plan(
 /// has meaning on x86-64; other supported ELF targets do not use it here.
 /// Under `-z norelro` no section ranks as RELRO; under `-z now` `.got.plt`
 /// does.
-fn rank(
-    section: &OutputSection,
-    arch: bald_elf_types::Arch,
-    script: &Sections,
-    addressed: bool,
-    flags: u64,
-) -> u32 {
+fn rank(section: &OutputSection, arch: bald_elf_types::Arch, script: &Sections, addressed: bool, flags: u64) -> u32 {
     let z = script.z;
     let mut rank = if addressed { 0 } else { 1 << 27 };
     if flags & SHF_ALLOC == 0 {
@@ -358,9 +344,7 @@ fn rank(
             && (flags & SHF_TLS != 0
                 || matches!(
                     section.sh_type,
-                    bald_elf_types::SHT_INIT_ARRAY
-                        | bald_elf_types::SHT_FINI_ARRAY
-                        | bald_elf_types::SHT_PREINIT_ARRAY
+                    bald_elf_types::SHT_INIT_ARRAY | bald_elf_types::SHT_FINI_ARRAY | bald_elf_types::SHT_PREINIT_ARRAY
                 )
                 || z.now && name == b".got.plt"
                 || matches!(

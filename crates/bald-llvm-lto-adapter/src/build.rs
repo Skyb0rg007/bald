@@ -16,10 +16,7 @@ use std::path::{Path, PathBuf};
 
 /// The helper for `library` (whose LLVM is `runtime`), built now or by an
 /// earlier link; `Ok(Err(why))` when this LLVM installation cannot build one.
-pub(crate) fn helper(
-    library: &Path,
-    runtime: &Runtime,
-) -> Result<std::result::Result<PathBuf, String>> {
+pub(crate) fn helper(library: &Path, runtime: &Runtime) -> Result<std::result::Result<PathBuf, String>> {
     let version = runtime.version();
     let release = version.strip_prefix("LLVM version ").unwrap_or(version);
     let major = crate::adapter::llvm_major(version).context("cannot determine libLTO version")?;
@@ -30,15 +27,8 @@ pub(crate) fn helper(
         key.push(0);
         key.extend_from_slice(text.as_bytes());
     }
-    let hash: String = bald_sha256::sha256(&key)[..8]
-        .iter()
-        .map(|byte| format!("{byte:02x}"))
-        .collect();
-    let name = format!(
-        "{}bald-lto-{major}{}",
-        std::env::consts::DLL_PREFIX,
-        std::env::consts::DLL_SUFFIX
-    );
+    let hash: String = bald_sha256::sha256(&key)[..8].iter().map(|byte| format!("{byte:02x}")).collect();
+    let name = format!("{}bald-lto-{major}{}", std::env::consts::DLL_PREFIX, std::env::consts::DLL_SUFFIX);
     // Defer cache errors until an SDK is available: Mach-O can use libLTO
     // without a helper when neither a cached helper nor an SDK is available.
     let path = (|| -> Result<PathBuf> {
@@ -53,31 +43,21 @@ pub(crate) fn helper(
             return Ok(Ok(path.clone()));
         }
     }
-    let (config, cxx) =
-        match bald_lto_build_lib::sdk::runtime_toolchain(&library, runtime.image(), release, major)
-        {
-            Ok(toolchain) => toolchain,
-            Err(why) => return Ok(Err(why)),
-        };
+    let (config, cxx) = match bald_lto_build_lib::sdk::runtime_toolchain(&library, runtime.image(), release, major) {
+        Ok(toolchain) => toolchain,
+        Err(why) => return Ok(Err(why)),
+    };
     let path = match path {
         Ok(path) => path,
-        Err(error) => {
-            return Ok(Err(format!(
-                "cannot prepare the LTO helper cache: {error:#}"
-            )))
-        }
+        Err(error) => return Ok(Err(format!("cannot prepare the LTO helper cache: {error:#}"))),
     };
     let directory = path.parent().unwrap();
     let lock = std::fs::File::create(directory.join("lock"))?;
-    lock.lock()
-        .with_context(|| format!("locking {}", directory.display()))?;
+    lock.lock().with_context(|| format!("locking {}", directory.display()))?;
     if path.is_file() && Compiler::open(&path, runtime).is_ok() {
         return Ok(Ok(path));
     }
-    eprintln!(
-        "bald: building the LTO helper for LLVM {release} into {} (once)",
-        directory.display()
-    );
+    eprintln!("bald: building the LTO helper for LLVM {release} into {} (once)", directory.display());
     let options = bald_lto_build_lib::options::Options {
         llvm_config: config.into_os_string(),
         cxx: Some(cxx.into_os_string()),
@@ -90,7 +70,6 @@ pub(crate) fn helper(
     // Loading it below checks it against this very LLVM runtime.
     bald_lto_build_lib::build::helper(&options, |_, _, _| Ok(()))
         .with_context(|| format!("building the LTO helper for LLVM {release}"))?;
-    Compiler::open(&path, runtime)
-        .with_context(|| format!("loading the LTO helper built at {}", path.display()))?;
+    Compiler::open(&path, runtime).with_context(|| format!("loading the LTO helper built at {}", path.display()))?;
     Ok(Ok(path))
 }

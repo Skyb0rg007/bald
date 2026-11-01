@@ -44,10 +44,7 @@ fn section_groups_alone_do_not_require_file_matching() {
 fn scoped_section_and_common_exclusions_remain_file_sensitive() {
     let mut input = spec();
     input.file.scopes_mut().add_group(0, 2);
-    input
-        .file
-        .scopes_mut()
-        .add_section(1, vec![FilePattern::parse("skip.o")]);
+    input.file.scopes_mut().add_section(1, vec![FilePattern::parse("skip.o")]);
     assert!(input.matches("skip.o".into(), b".text", 0));
     assert!(!input.matches("skip.o".into(), b".data", 0));
     assert!(sensitive(input));
@@ -86,16 +83,10 @@ fn unrestricted_and_registered_matches_never_inspect_filename_parts() {
     let mut input = spec();
     input.file.scopes_mut().add_group(0, 2);
     assert!(input.matches(source, b".text", 0));
-    input
-        .file
-        .bind_registration(std::sync::Arc::from([(name.as_ptr() as usize, name.len())]));
+    input.file.bind_registration(std::sync::Arc::from([(name.as_ptr() as usize, name.len())]));
     assert!(input.matches(source, b".text", 0));
     let alias = name.clone();
-    assert!(!input.matches(
-        Origin::default().with_archive_name_len(100).source(&alias),
-        b".text",
-        0
-    ));
+    assert!(!input.matches(Origin::default().with_archive_name_len(100).source(&alias), b".text", 0));
     input.file.bind_registration(std::sync::Arc::from([]));
     assert!(!input.matches(source, b".text", 0));
 }

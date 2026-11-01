@@ -6,33 +6,29 @@ use anyhow::{Result, bail};
 use bald_elf_abi::Rela;
 use bald_elf_ppc64::field::{branch14, ds_alignment, patch, put_ds, write16, write32, write64};
 use bald_elf_ppc64::{
-    Abi, DTP_OFFSET, R_PPC64_ADDR14, R_PPC64_ADDR14_BRNTAKEN, R_PPC64_ADDR14_BRTAKEN,
-    R_PPC64_ADDR16, R_PPC64_ADDR16_DS, R_PPC64_ADDR16_HA, R_PPC64_ADDR16_HI, R_PPC64_ADDR16_HIGH,
-    R_PPC64_ADDR16_HIGHA, R_PPC64_ADDR16_HIGHER, R_PPC64_ADDR16_HIGHERA, R_PPC64_ADDR16_HIGHEST,
-    R_PPC64_ADDR16_HIGHESTA, R_PPC64_ADDR16_LO, R_PPC64_ADDR16_LO_DS, R_PPC64_ADDR24,
-    R_PPC64_ADDR32, R_PPC64_DTPMOD64, R_PPC64_DTPREL16, R_PPC64_DTPREL16_DS, R_PPC64_DTPREL16_HA,
-    R_PPC64_DTPREL16_HI, R_PPC64_DTPREL16_HIGH, R_PPC64_DTPREL16_HIGHA, R_PPC64_DTPREL16_HIGHER,
-    R_PPC64_DTPREL16_HIGHERA, R_PPC64_DTPREL16_HIGHEST, R_PPC64_DTPREL16_HIGHESTA,
-    R_PPC64_DTPREL16_LO, R_PPC64_DTPREL16_LO_DS, R_PPC64_DTPREL34, R_PPC64_DTPREL64, R_PPC64_ENTRY,
-    R_PPC64_GOT_DTPREL16_DS, R_PPC64_GOT_DTPREL16_HA, R_PPC64_GOT_DTPREL16_HI,
-    R_PPC64_GOT_DTPREL16_LO_DS, R_PPC64_GOT_PCREL34, R_PPC64_GOT_TLSGD_PCREL34,
-    R_PPC64_GOT_TLSGD16, R_PPC64_GOT_TLSGD16_HA, R_PPC64_GOT_TLSGD16_HI, R_PPC64_GOT_TLSGD16_LO,
-    R_PPC64_GOT_TLSLD_PCREL34, R_PPC64_GOT_TLSLD16, R_PPC64_GOT_TLSLD16_HA, R_PPC64_GOT_TLSLD16_HI,
-    R_PPC64_GOT_TLSLD16_LO, R_PPC64_GOT_TPREL_PCREL34, R_PPC64_GOT_TPREL16_DS,
-    R_PPC64_GOT_TPREL16_HA, R_PPC64_GOT_TPREL16_HI, R_PPC64_GOT_TPREL16_LO_DS, R_PPC64_GOT16,
-    R_PPC64_GOT16_DS, R_PPC64_GOT16_HA, R_PPC64_GOT16_HI, R_PPC64_GOT16_LO, R_PPC64_GOT16_LO_DS,
-    R_PPC64_NONE, R_PPC64_PCREL_OPT, R_PPC64_PCREL34, R_PPC64_PLT_PCREL34,
-    R_PPC64_PLT_PCREL34_NOTOC, R_PPC64_PLT16_HA, R_PPC64_PLT16_HI, R_PPC64_PLT16_LO,
-    R_PPC64_PLT16_LO_DS, R_PPC64_PLTCALL, R_PPC64_PLTCALL_NOTOC, R_PPC64_PLTSEQ,
-    R_PPC64_PLTSEQ_NOTOC, R_PPC64_REL14, R_PPC64_REL14_BRNTAKEN, R_PPC64_REL14_BRTAKEN,
-    R_PPC64_REL16, R_PPC64_REL16_HA, R_PPC64_REL16_HI, R_PPC64_REL16_LO, R_PPC64_REL24,
-    R_PPC64_REL24_NOTOC, R_PPC64_REL32, R_PPC64_REL64, R_PPC64_TLS, R_PPC64_TLSGD, R_PPC64_TLSLD,
-    R_PPC64_TOC16, R_PPC64_TOC16_DS, R_PPC64_TOC16_HA, R_PPC64_TOC16_HI, R_PPC64_TOC16_LO,
-    R_PPC64_TOC16_LO_DS, R_PPC64_TPREL16, R_PPC64_TPREL16_DS, R_PPC64_TPREL16_HA,
-    R_PPC64_TPREL16_HI, R_PPC64_TPREL16_HIGH, R_PPC64_TPREL16_HIGHA, R_PPC64_TPREL16_HIGHER,
-    R_PPC64_TPREL16_HIGHERA, R_PPC64_TPREL16_HIGHEST, R_PPC64_TPREL16_HIGHESTA, R_PPC64_TPREL16_LO,
-    R_PPC64_TPREL16_LO_DS, R_PPC64_TPREL34, R_PPC64_TPREL64, V1, V2, V2Be, ha, halfword_field, hi,
-    higher, highera, highest, highesta, lo, pld_to_paddi, rtype_name, toc_relative16,
+    Abi, DTP_OFFSET, R_PPC64_ADDR14, R_PPC64_ADDR14_BRNTAKEN, R_PPC64_ADDR14_BRTAKEN, R_PPC64_ADDR16,
+    R_PPC64_ADDR16_DS, R_PPC64_ADDR16_HA, R_PPC64_ADDR16_HI, R_PPC64_ADDR16_HIGH, R_PPC64_ADDR16_HIGHA,
+    R_PPC64_ADDR16_HIGHER, R_PPC64_ADDR16_HIGHERA, R_PPC64_ADDR16_HIGHEST, R_PPC64_ADDR16_HIGHESTA, R_PPC64_ADDR16_LO,
+    R_PPC64_ADDR16_LO_DS, R_PPC64_ADDR24, R_PPC64_ADDR32, R_PPC64_DTPMOD64, R_PPC64_DTPREL16, R_PPC64_DTPREL16_DS,
+    R_PPC64_DTPREL16_HA, R_PPC64_DTPREL16_HI, R_PPC64_DTPREL16_HIGH, R_PPC64_DTPREL16_HIGHA, R_PPC64_DTPREL16_HIGHER,
+    R_PPC64_DTPREL16_HIGHERA, R_PPC64_DTPREL16_HIGHEST, R_PPC64_DTPREL16_HIGHESTA, R_PPC64_DTPREL16_LO,
+    R_PPC64_DTPREL16_LO_DS, R_PPC64_DTPREL34, R_PPC64_DTPREL64, R_PPC64_ENTRY, R_PPC64_GOT_DTPREL16_DS,
+    R_PPC64_GOT_DTPREL16_HA, R_PPC64_GOT_DTPREL16_HI, R_PPC64_GOT_DTPREL16_LO_DS, R_PPC64_GOT_PCREL34,
+    R_PPC64_GOT_TLSGD_PCREL34, R_PPC64_GOT_TLSGD16, R_PPC64_GOT_TLSGD16_HA, R_PPC64_GOT_TLSGD16_HI,
+    R_PPC64_GOT_TLSGD16_LO, R_PPC64_GOT_TLSLD_PCREL34, R_PPC64_GOT_TLSLD16, R_PPC64_GOT_TLSLD16_HA,
+    R_PPC64_GOT_TLSLD16_HI, R_PPC64_GOT_TLSLD16_LO, R_PPC64_GOT_TPREL_PCREL34, R_PPC64_GOT_TPREL16_DS,
+    R_PPC64_GOT_TPREL16_HA, R_PPC64_GOT_TPREL16_HI, R_PPC64_GOT_TPREL16_LO_DS, R_PPC64_GOT16, R_PPC64_GOT16_DS,
+    R_PPC64_GOT16_HA, R_PPC64_GOT16_HI, R_PPC64_GOT16_LO, R_PPC64_GOT16_LO_DS, R_PPC64_NONE, R_PPC64_PCREL_OPT,
+    R_PPC64_PCREL34, R_PPC64_PLT_PCREL34, R_PPC64_PLT_PCREL34_NOTOC, R_PPC64_PLT16_HA, R_PPC64_PLT16_HI,
+    R_PPC64_PLT16_LO, R_PPC64_PLT16_LO_DS, R_PPC64_PLTCALL, R_PPC64_PLTCALL_NOTOC, R_PPC64_PLTSEQ,
+    R_PPC64_PLTSEQ_NOTOC, R_PPC64_REL14, R_PPC64_REL14_BRNTAKEN, R_PPC64_REL14_BRTAKEN, R_PPC64_REL16,
+    R_PPC64_REL16_HA, R_PPC64_REL16_HI, R_PPC64_REL16_LO, R_PPC64_REL24, R_PPC64_REL24_NOTOC, R_PPC64_REL32,
+    R_PPC64_REL64, R_PPC64_TLS, R_PPC64_TLSGD, R_PPC64_TLSLD, R_PPC64_TOC16, R_PPC64_TOC16_DS, R_PPC64_TOC16_HA,
+    R_PPC64_TOC16_HI, R_PPC64_TOC16_LO, R_PPC64_TOC16_LO_DS, R_PPC64_TPREL16, R_PPC64_TPREL16_DS, R_PPC64_TPREL16_HA,
+    R_PPC64_TPREL16_HI, R_PPC64_TPREL16_HIGH, R_PPC64_TPREL16_HIGHA, R_PPC64_TPREL16_HIGHER, R_PPC64_TPREL16_HIGHERA,
+    R_PPC64_TPREL16_HIGHEST, R_PPC64_TPREL16_HIGHESTA, R_PPC64_TPREL16_LO, R_PPC64_TPREL16_LO_DS, R_PPC64_TPREL34,
+    R_PPC64_TPREL64, V1, V2, V2Be, ha, halfword_field, hi, higher, highera, highest, highesta, lo, pld_to_paddi,
+    rtype_name, toc_relative16,
 };
 use bald_elf_ppc64_abi::{R_PPC64_ADDR64, R_PPC64_TOC};
 use bald_elf_types::Arch;
@@ -43,8 +39,7 @@ use bald_ppc64_calls::Calls;
 use bald_reloc::got_target;
 use bald_reloc_scan::GF_INTERPOSABLE;
 use bald_reloc_scan_ppc64::{
-    TlsForm, gd_form, ie_form, ld_form, marker_insn, section_has_ie_markers,
-    section_has_tls_markers,
+    TlsForm, gd_form, ie_form, ld_form, marker_insn, section_has_ie_markers, section_has_tls_markers,
 };
 use bald_resolve_types::Resolution;
 pub(crate) struct Section<'a, 'link> {
@@ -60,11 +55,7 @@ pub(crate) struct Section<'a, 'link> {
 impl Section<'_, '_> {
     fn err(&self, rtype: u32, sym: usize, what: &str) -> anyhow::Error {
         let name = rtype_name(rtype).map_or_else(|| format!("type {rtype}"), str::to_owned);
-        anyhow::anyhow!(
-            "{}: relocation {name} against {} {what}",
-            self.obj.name,
-            self.describe(sym)
-        )
+        anyhow::anyhow!("{}: relocation {name} against {} {what}", self.obj.name, self.describe(sym))
     }
     fn describe(&self, sym: usize) -> String {
         format!("`{}`", self.obj.sym_display_name(sym))
@@ -86,11 +77,7 @@ impl Section<'_, '_> {
         } else {
             ""
         };
-        self.err(
-            rtype,
-            sym,
-            &format!("is out of range: {v} is not in [{lo}, {hi}]{hint}"),
-        )
+        self.err(rtype, sym, &format!("is out of range: {v} is not in [{lo}, {hi}]{hint}"))
     }
     #[inline]
     fn check_biased(
@@ -107,13 +94,7 @@ impl Section<'_, '_> {
         Err(self.range_err(rtype, sym, v, bias, range))
     }
     #[inline]
-    pub(crate) fn check(
-        &self,
-        rtype: u32,
-        sym: usize,
-        v: i64,
-        range: std::ops::RangeInclusive<i64>,
-    ) -> Result<()> {
+    pub(crate) fn check(&self, rtype: u32, sym: usize, v: i64, range: std::ops::RangeInclusive<i64>) -> Result<()> {
         self.check_biased(rtype, sym, v, 0, range)
     }
     #[inline]
@@ -126,23 +107,14 @@ impl Section<'_, '_> {
     }
     #[inline]
     pub(crate) fn check_ha(&self, rtype: u32, sym: usize, v: i64) -> Result<()> {
-        self.check_biased(
-            rtype,
-            sym,
-            v,
-            0x8000,
-            i64::from(i32::MIN)..=i64::from(i32::MAX),
-        )
+        self.check_biased(rtype, sym, v, 0x8000, i64::from(i32::MIN)..=i64::from(i32::MAX))
     }
     fn global(&self, sym: usize) -> Option<bald_input_types::GlobalId> {
-        (sym >= self.obj.first_global).then(|| {
-            self.resolution.file_globals[self.job.section.file().index()]
-                [sym - self.obj.first_global]
-        })
+        (sym >= self.obj.first_global)
+            .then(|| self.resolution.file_globals[self.job.section.file().index()][sym - self.obj.first_global])
     }
     fn flags(&self, sym: usize) -> u8 {
-        self.global(sym)
-            .map_or(0, |g| self.layout.global_flags[g.index()])
+        self.global(sym).map_or(0, |g| self.layout.global_flags[g.index()])
     }
     fn interposable(&self, sym: usize) -> bool {
         self.flags(sym) & GF_INTERPOSABLE != 0
@@ -153,19 +125,12 @@ impl Section<'_, '_> {
         let zero = (self.layout.lld || gnu_le)
             && value == rela.r_addend
             && self.layout.weak_tls(self.obj, self.resolution, id);
-        Ok(if zero {
-            rela.r_addend
-        } else {
-            value.wrapping_sub(self.tp)
-        })
+        Ok(if zero { rela.r_addend } else { value.wrapping_sub(self.tp) })
     }
     fn value_of(&self, rela: &Rela, sym: usize) -> Result<i64> {
         use bald_input_types::symbol_flags::{DISCARDED, MERGE};
         let file = self.job.section.file().index();
-        let flags = self.layout.symbol_flags[file]
-            .get(sym)
-            .copied()
-            .unwrap_or(0);
+        let flags = self.layout.symbol_flags[file].get(sym).copied().unwrap_or(0);
         if flags & (DISCARDED | MERGE) != 0 {
             if flags & DISCARDED != 0 {
                 return Ok(bald_output_apply_routing::discarded::nonalloc_value(
@@ -177,17 +142,10 @@ impl Section<'_, '_> {
                     rela.r_addend,
                 )? as i64);
             }
-            return bald_output_apply_merge::merge_value(
-                self.job,
-                self.obj,
-                self.layout,
-                sym,
-                rela.r_addend,
-            )
-            .map(|value| value as i64);
+            return bald_output_apply_merge::merge_value(self.job, self.obj, self.layout, sym, rela.r_addend)
+                .map(|value| value as i64);
         }
-        let Some(value) = self.layout.values[file][sym].get(self.layout.symbol_flags[file][sym])
-        else {
+        let Some(value) = self.layout.values[file][sym].get(self.layout.symbol_flags[file][sym]) else {
             bail!(
                 "{}: undefined symbol {}",
                 self.obj.name,
@@ -197,8 +155,7 @@ impl Section<'_, '_> {
         Ok((value as i64).wrapping_add(rela.r_addend))
     }
     fn slot(&self, sym: usize, kind: fn(GotTarget) -> GotEntry) -> Result<i64> {
-        if self.layout.symbol_flags[self.job.section.file().index()][sym]
-            & bald_input_types::symbol_flags::DISCARDED
+        if self.layout.symbol_flags[self.job.section.file().index()][sym] & bald_input_types::symbol_flags::DISCARDED
             != 0
         {
             discarded::value(self.job, self.obj, self.layout, sym, 0, 0)?;
@@ -233,14 +190,9 @@ impl Section<'_, '_> {
             } else {
                 bald_got_types::tls::Addend::ThreadOffset
             };
-            self.layout
-                .got
-                .tls_offset(target, GotEntry::TpOff, addend, policy)?
+            self.layout.got.tls_offset(target, GotEntry::TpOff, addend, policy)?
         } else if self.layout.lld {
-            self.layout
-                .got
-                .offset_of(GotEntry::DtpOff(target))?
-                .wrapping_add_signed(addend)
+            self.layout.got.offset_of(GotEntry::DtpOff(target))?.wrapping_add_signed(addend)
         } else {
             self.layout.got.dtpoff_offset(target, addend)?
         };
@@ -326,8 +278,7 @@ fn apply_in<'link, A: Abi>(
             continue;
         }
         let p = (job.addr + rela.r_offset) as i64;
-        let mut markers =
-            || *has_markers.get_or_insert_with(|| section_has_tls_markers(obj, relas));
+        let mut markers = || *has_markers.get_or_insert_with(|| section_has_tls_markers(obj, relas));
         match rtype {
             R_PPC64_ADDR64 | R_PPC64_TOC => {
                 let v = s.value_of(rela, sym)?;
@@ -372,52 +323,30 @@ fn apply_in<'link, A: Abi>(
                 apply_call::<A>(&s, dst, rela, sym, p)?;
             }
             R_PPC64_REL14 | R_PPC64_REL14_BRTAKEN | R_PPC64_REL14_BRNTAKEN => {
-                let target = s.calls.local_branch(
-                    job.section.file().index(),
-                    obj,
-                    rela,
-                    sym,
-                    s.value_of(rela, sym)? as u64,
-                )?;
-                let v = s
-                    .layout
-                    .veneer_route
-                    .get_at(p as u64, || (s.job.output.start() + off) as u64)
-                    .unwrap_or(target) as i64;
+                let target =
+                    s.calls.local_branch(job.section.file().index(), obj, rela, sym, s.value_of(rela, sym)? as u64)?;
+                let v = s.layout.veneer_route.get_at(p as u64, || (s.job.output.start() + off) as u64).unwrap_or(target)
+                    as i64;
                 let v = v.wrapping_sub(p);
                 if !(-0x8000..0x8000).contains(&v) || v & 3 != 0 {
                     return Err(s.err(rtype, sym, "branch is out of range"));
                 }
-                if let Some(plan) = s.calls.plan(
-                    job.section.file().index(),
-                    obj,
-                    rela,
-                    sym,
-                    s.value_of(rela, sym)? as u64,
-                ) && plan.restore_r2
+                if let Some(plan) =
+                    s.calls.plan(job.section.file().index(), obj, rela, sym, s.value_of(rela, sym)? as u64)
+                    && plan.restore_r2
                     && off + 8 <= dst.len()
                     && bald_elf_ppc64::field::read32::<A>(dst, off + 4) == bald_elf_ppc64::NOP
                 {
                     write32::<A>(dst, off + 4, A::RESTORE_R2);
                 }
-                branch14::<A>(
-                    dst,
-                    off,
-                    v,
-                    (rtype != R_PPC64_REL14).then_some(rtype == R_PPC64_REL14_BRTAKEN),
-                );
+                branch14::<A>(dst, off, v, (rtype != R_PPC64_REL14).then_some(rtype == R_PPC64_REL14_BRTAKEN));
             }
             R_PPC64_ADDR14 | R_PPC64_ADDR14_BRTAKEN | R_PPC64_ADDR14_BRNTAKEN => {
                 let v = s.value_of(rela, sym)?;
                 if !(-0x8000..0x8000).contains(&v) || v & 3 != 0 {
                     return Err(s.err(rtype, sym, "is out of range"));
                 }
-                branch14::<A>(
-                    dst,
-                    off,
-                    v,
-                    (rtype != R_PPC64_ADDR14).then_some(rtype == R_PPC64_ADDR14_BRTAKEN),
-                );
+                branch14::<A>(dst, off, v, (rtype != R_PPC64_ADDR14).then_some(rtype == R_PPC64_ADDR14_BRTAKEN));
             }
             R_PPC64_ADDR24 => {
                 let v = s.value_of(rela, sym)?;
@@ -444,9 +373,7 @@ fn apply_in<'link, A: Abi>(
             | R_PPC64_PLT_PCREL34_NOTOC
                 if relaxed_call == Some(insn as u64) => {}
             R_PPC64_GOT_PCREL34
-                if rela.r_addend != 0
-                    && !s.interposable(sym)
-                    && pld_to_paddi::<A>(&mut dst[off..off + 8]) =>
+                if rela.r_addend != 0 && !s.interposable(sym) && pld_to_paddi::<A>(&mut dst[off..off + 8]) =>
             {
                 let v = s.value_of(rela, sym)?.wrapping_sub(p);
                 put34::<A>(&s, dst, off, v, rtype, sym)?;
@@ -526,28 +453,20 @@ fn apply_in<'link, A: Abi>(
                     | R_PPC64_ADDR16_HIGHESTA
                     | R_PPC64_ADDR16_DS
                     | R_PPC64_ADDR16_LO_DS => s.value_of(rela, sym)?,
-                    R_PPC64_TOC16 | R_PPC64_TOC16_LO | R_PPC64_TOC16_HI | R_PPC64_TOC16_HA
-                    | R_PPC64_TOC16_DS | R_PPC64_TOC16_LO_DS => {
-                        s.value_of(rela, sym)?.wrapping_sub(s.toc)
-                    }
+                    R_PPC64_TOC16 | R_PPC64_TOC16_LO | R_PPC64_TOC16_HI | R_PPC64_TOC16_HA | R_PPC64_TOC16_DS
+                    | R_PPC64_TOC16_LO_DS => s.value_of(rela, sym)?.wrapping_sub(s.toc),
                     R_PPC64_REL16 | R_PPC64_REL16_LO | R_PPC64_REL16_HI | R_PPC64_REL16_HA => {
                         s.value_of(rela, sym)?.wrapping_sub(p)
                     }
-                    R_PPC64_GOT16 | R_PPC64_GOT16_LO | R_PPC64_GOT16_HI | R_PPC64_GOT16_HA
-                    | R_PPC64_GOT16_DS | R_PPC64_GOT16_LO_DS => {
-                        s.address_slot(sym, rela.r_addend)?.wrapping_sub(s.toc)
+                    R_PPC64_GOT16 | R_PPC64_GOT16_LO | R_PPC64_GOT16_HI | R_PPC64_GOT16_HA | R_PPC64_GOT16_DS
+                    | R_PPC64_GOT16_LO_DS => s.address_slot(sym, rela.r_addend)?.wrapping_sub(s.toc),
+                    R_PPC64_PLT16_LO | R_PPC64_PLT16_HI | R_PPC64_PLT16_HA | R_PPC64_PLT16_LO_DS => {
+                        s.slot(sym, GotEntry::Addr)?.wrapping_add(rela.r_addend).wrapping_sub(s.toc)
                     }
-                    R_PPC64_PLT16_LO | R_PPC64_PLT16_HI | R_PPC64_PLT16_HA
-                    | R_PPC64_PLT16_LO_DS => s
-                        .slot(sym, GotEntry::Addr)?
-                        .wrapping_add(rela.r_addend)
-                        .wrapping_sub(s.toc),
                     R_PPC64_GOT_DTPREL16_DS
                     | R_PPC64_GOT_DTPREL16_LO_DS
                     | R_PPC64_GOT_DTPREL16_HI
-                    | R_PPC64_GOT_DTPREL16_HA => s
-                        .tls_offset_slot(sym, rela.r_addend, false)?
-                        .wrapping_sub(s.toc),
+                    | R_PPC64_GOT_DTPREL16_HA => s.tls_offset_slot(sym, rela.r_addend, false)?.wrapping_sub(s.toc),
                     R_PPC64_TPREL16
                     | R_PPC64_TPREL16_LO
                     | R_PPC64_TPREL16_HI
@@ -584,8 +503,7 @@ fn apply_in<'link, A: Abi>(
                         s.check(rtype, sym, v, -0x8000..=0xffff)?;
                         write16::<A>(dst, off, lo(u));
                     }
-                    R_PPC64_TOC16 | R_PPC64_REL16 | R_PPC64_GOT16 | R_PPC64_TPREL16
-                    | R_PPC64_DTPREL16 => {
+                    R_PPC64_TOC16 | R_PPC64_REL16 | R_PPC64_GOT16 | R_PPC64_TPREL16 | R_PPC64_DTPREL16 => {
                         s.check16(rtype, sym, v)?;
                         write16::<A>(dst, off, lo(u));
                     }
@@ -598,11 +516,7 @@ fn apply_in<'link, A: Abi>(
                         s.check16(rtype, sym, v)?;
                         let alignment = ds_alignment::<A>(dst, off);
                         if u & (alignment - 1) != 0 {
-                            return Err(s.err(
-                                rtype,
-                                sym,
-                                &format!("is not {alignment}-byte aligned"),
-                            ));
+                            return Err(s.err(rtype, sym, &format!("is not {alignment}-byte aligned")));
                         }
                         put_ds::<A>(dst, off, u, alignment);
                     }
@@ -615,18 +529,12 @@ fn apply_in<'link, A: Abi>(
                     | R_PPC64_GOT_DTPREL16_LO_DS => {
                         let alignment = ds_alignment::<A>(dst, off);
                         if u & (alignment - 1) != 0 {
-                            return Err(s.err(
-                                rtype,
-                                sym,
-                                &format!("is not {alignment}-byte aligned"),
-                            ));
+                            return Err(s.err(rtype, sym, &format!("is not {alignment}-byte aligned")));
                         }
                         put_ds::<A>(dst, off, u, alignment);
                     }
-                    R_PPC64_ADDR16_LO | R_PPC64_TOC16_LO | R_PPC64_REL16_LO | R_PPC64_GOT16_LO
-                    | R_PPC64_PLT16_LO | R_PPC64_TPREL16_LO | R_PPC64_DTPREL16_LO => {
-                        write16::<A>(dst, off, lo(u))
-                    }
+                    R_PPC64_ADDR16_LO | R_PPC64_TOC16_LO | R_PPC64_REL16_LO | R_PPC64_GOT16_LO | R_PPC64_PLT16_LO
+                    | R_PPC64_TPREL16_LO | R_PPC64_DTPREL16_LO => write16::<A>(dst, off, lo(u)),
                     R_PPC64_ADDR16_HI
                     | R_PPC64_TOC16_HI
                     | R_PPC64_REL16_HI
@@ -651,9 +559,7 @@ fn apply_in<'link, A: Abi>(
                     }
                     // The `_HIGH` forms are bits 16-31 of a wider value,
                     // whose other halves other relocations supply.
-                    R_PPC64_ADDR16_HIGH | R_PPC64_TPREL16_HIGH | R_PPC64_DTPREL16_HIGH => {
-                        write16::<A>(dst, off, hi(u))
-                    }
+                    R_PPC64_ADDR16_HIGH | R_PPC64_TPREL16_HIGH | R_PPC64_DTPREL16_HIGH => write16::<A>(dst, off, hi(u)),
                     R_PPC64_ADDR16_HIGHA | R_PPC64_TPREL16_HIGHA | R_PPC64_DTPREL16_HIGHA => {
                         write16::<A>(dst, off, ha(u))
                     }
@@ -679,33 +585,13 @@ impl bald_output_apply_util::ppc64::RelocationError for Section<'_, '_> {
     }
 }
 /// A call through its local entry, descriptor, or TOC interworking stub.
-fn apply_call<A: Abi>(
-    s: &Section<'_, '_>,
-    dst: &mut [u8],
-    rela: &Rela,
-    sym: usize,
-    p: i64,
-) -> Result<()> {
-    bald_output_apply_routing::ppc64::Call {
-        obj: s.obj,
-        job: s.job,
-        layout: s.layout,
-        calls: &s.calls,
-    }
-    .apply::<A>(
+fn apply_call<A: Abi>(s: &Section<'_, '_>, dst: &mut [u8], rela: &Rela, sym: usize, p: i64) -> Result<()> {
+    bald_output_apply_routing::ppc64::Call { obj: s.obj, job: s.job, layout: s.layout, calls: &s.calls }.apply::<A>(
         dst,
         rela,
         sym,
         (s.value_of(rela, sym)?, p),
-        || {
-            bald_output_apply_routing::ppc64::recursive_call(
-                s.obj,
-                s.resolution,
-                s.job,
-                sym,
-                rela.r_offset,
-            )
-        },
+        || bald_output_apply_routing::ppc64::recursive_call(s.obj, s.resolution, s.job, sym, rela.r_offset),
         |message| s.err(rela.rtype(), sym, message),
     )
 }

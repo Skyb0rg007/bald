@@ -10,13 +10,11 @@ mod tests;
 
 use anyhow::{Context, Result, bail};
 use bald_elf_abi::Rela;
-use bald_elf_types::{
-    Arch, R_AARCH64_ABS32, R_AARCH64_ABS64, R_RISCV_32, R_RISCV_64, R_X86_64_32, R_X86_64_64,
-};
+use bald_elf_types::{Arch, R_AARCH64_ABS32, R_AARCH64_ABS64, R_RISCV_32, R_RISCV_64, R_X86_64_32, R_X86_64_64};
 use bald_input_types::{FileRef, ObjectFile, SymbolId, SymbolValue};
 use bald_layout_bin_names::{
-    DebugOutput, SectionDisposition, decompressed_debug_suffix, is_gnu_pubnames_section,
-    name_irrelevant_type, section_disposition,
+    DebugOutput, SectionDisposition, decompressed_debug_suffix, is_gnu_pubnames_section, name_irrelevant_type,
+    section_disposition,
 };
 use bald_reloc_records::Relocations;
 use rayon::prelude::*;
@@ -86,11 +84,7 @@ fn file_units<'link>(
     for (index, shdr) in obj.sections.iter().enumerate() {
         // The omission policy keeps allocated sections. Cached classes also
         // reject ELF metadata without fetching every cold section header.
-        if obj
-            .sec_class
-            .get(index)
-            .is_some_and(|class| class.alloc() || !class.named())
-        {
+        if obj.sec_class.get(index).is_some_and(|class| class.alloc() || !class.named()) {
             continue;
         }
         if name_irrelevant_type(shdr.sh_type) || discarded.is_some_and(|mask| mask[index]) {
@@ -105,19 +99,14 @@ fn file_units<'link>(
             None if is_gnu_pubnames_section(raw) => raw == b".debug_gnu_pubtypes",
             None => continue,
         };
-        let name: &[u8] = if is_types {
-            b".debug_gnu_pubtypes"
-        } else {
-            b".debug_gnu_pubnames"
-        };
+        let name: &[u8] = if is_types { b".debug_gnu_pubtypes" } else { b".debug_gnu_pubnames" };
         // Exactly the sections that the omission policy dropped from layout.
-        if !matches!(
-            section_disposition(shdr, name, DebugOutput::Keep, false),
-            SectionDisposition::Placed
-        ) || !matches!(
-            section_disposition(shdr, name, DebugOutput::OmitGnuPubnames, false),
-            SectionDisposition::Dropped
-        ) {
+        if !matches!(section_disposition(shdr, name, DebugOutput::Keep, false), SectionDisposition::Placed)
+            || !matches!(
+                section_disposition(shdr, name, DebugOutput::OmitGnuPubnames, false),
+                SectionDisposition::Dropped
+            )
+        {
             continue;
         }
         let bytes = obj.section_bytes(index)?;
@@ -159,9 +148,7 @@ fn read_units<'link, const SORTED: bool>(
     let mut start = 0usize;
     while bytes.len().saturating_sub(start) >= 14 {
         let word = |at: usize, width: usize| -> Result<u64> {
-            let field = bytes
-                .get(at..at + width)
-                .context("malformed DWARF: truncated pubnames unit header")?;
+            let field = bytes.get(at..at + width).context("malformed DWARF: truncated pubnames unit header")?;
             let mut raw = [0u8; 8];
             raw[..width].copy_from_slice(field);
             Ok(u64::from_le_bytes(raw))
@@ -188,10 +175,7 @@ fn read_units<'link, const SORTED: bool>(
             Some(rela) => relocated(obj, &rela, values, flags, arch, width)?,
             None => raw,
         };
-        out.push(PubUnit {
-            bytes: &bytes[start..end],
-            unit_offset,
-        });
+        out.push(PubUnit { bytes: &bytes[start..end], unit_offset });
         start = end;
     }
     Ok(())
@@ -235,9 +219,7 @@ fn find_position<T>(rows: &[T], offset: u64, key: impl Fn(&T) -> u64) -> Option<
             return Some(index * 4 + matches.trailing_zeros() as usize);
         }
     }
-    tail.iter()
-        .position(|row| key(row) == offset)
-        .map(|index| groups.len() * 4 + index)
+    tail.iter().position(|row| key(row) == offset).map(|index| groups.len() * 4 + index)
 }
 
 fn relocated(

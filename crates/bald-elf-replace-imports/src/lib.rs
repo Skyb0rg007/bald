@@ -20,11 +20,7 @@ pub fn prove<'s>(
                 .symbols
                 .iter()
                 .enumerate()
-                .filter(|(_, s)| {
-                    s.shndx == u32::from(SHN_UNDEF)
-                        && s.binding() != STB_LOCAL
-                        && s.binding() != STB_WEAK
-                })
+                .filter(|(_, s)| s.shndx == u32::from(SHN_UNDEF) && s.binding() != STB_LOCAL && s.binding() != STB_WEAK)
                 .map(|(i, _)| c.object.symbol_name(i))
         })
         .collect();
@@ -32,17 +28,12 @@ pub fn prove<'s>(
         .import_names()
         .into_iter()
         .filter(|name| {
-            changed
-                .iter()
-                .any(|c| c.old.present.is_none() && shelf.previously_named(&c.key, name))
+            changed.iter().any(|c| c.old.present.is_none() && shelf.previously_named(&c.key, name))
                 || undefined.contains(*name)
         })
         .collect();
     let imports = image.imports(&affected);
-    if imports
-        .iter()
-        .any(|(name, import)| import.weak && strong.contains(name.as_slice()))
-    {
+    if imports.iter().any(|(name, import)| import.weak && strong.contains(name.as_slice())) {
         return Err("an import gained a strong reference".into());
     }
     let candidates: FxHashSet<Vec<u8>> = imports
@@ -51,10 +42,7 @@ pub fn prove<'s>(
         .map(|(name, _)| name.clone())
         .collect();
     if !candidates.is_empty() {
-        let skip = changed
-            .iter()
-            .map(|c| c.object.elf.data.as_ptr() as usize)
-            .collect();
+        let skip = changed.iter().map(|c| c.object.elf.data.as_ptr() as usize).collect();
         let remaining = tables
             .get_or_init(|| shelf.tables())
             .reference_strength(&candidates, &skip, true)

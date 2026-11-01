@@ -17,24 +17,20 @@ pub struct Fixture {
 impl Fixture {
     pub fn new(cies: usize, fdes: usize, shape: &str) -> Self {
         assert!(cies > 0 || fdes == 0);
-        let (mut frame, mut records, mut keys, mut offsets) =
-            (Vec::new(), Vec::new(), BTreeMap::new(), Vec::new());
-        let cie = |frame: &mut Vec<u8>,
-                   records: &mut Vec<_>,
-                   keys: &mut BTreeMap<_, _>,
-                   offsets: &mut Vec<_>,
-                   id: usize| {
-            let at = frame.len() as u32;
-            let key = if shape == "duplicates" { id % 5 } else { id } as u32;
-            offsets.push(at);
-            keys.insert(at, key);
-            records.push((at, None));
-            frame.extend_from_slice(&20u32.to_le_bytes());
-            frame.extend_from_slice(&0u32.to_le_bytes());
-            frame.extend_from_slice(&[1, b'z', b'R', 0, 1, 0x78, 16, 1, 0x1b, 4]);
-            frame.extend_from_slice(&key.to_le_bytes());
-            frame.extend_from_slice(&[0; 2]);
-        };
+        let (mut frame, mut records, mut keys, mut offsets) = (Vec::new(), Vec::new(), BTreeMap::new(), Vec::new());
+        let cie =
+            |frame: &mut Vec<u8>, records: &mut Vec<_>, keys: &mut BTreeMap<_, _>, offsets: &mut Vec<_>, id: usize| {
+                let at = frame.len() as u32;
+                let key = if shape == "duplicates" { id % 5 } else { id } as u32;
+                offsets.push(at);
+                keys.insert(at, key);
+                records.push((at, None));
+                frame.extend_from_slice(&20u32.to_le_bytes());
+                frame.extend_from_slice(&0u32.to_le_bytes());
+                frame.extend_from_slice(&[1, b'z', b'R', 0, 1, 0x78, 16, 1, 0x1b, 4]);
+                frame.extend_from_slice(&key.to_le_bytes());
+                frame.extend_from_slice(&[0; 2]);
+            };
         let fde = |frame: &mut Vec<u8>, records: &mut Vec<_>, owner: u32| {
             let at = frame.len() as u32;
             records.push((at, Some(owner)));
@@ -67,11 +63,7 @@ impl Fixture {
             }
         }
         frame.extend_from_slice(&[0; 4]);
-        Self {
-            bytes: elf(&frame),
-            records,
-            keys,
-        }
+        Self { bytes: elf(&frame), records, keys }
     }
 
     pub fn with_inputs<R>(
@@ -80,13 +72,7 @@ impl Fixture {
     ) -> R {
         let storage = LinkStorage::default();
         let obj = bald_input_parse::parse_object(&storage, "fixture.o", &self.bytes).unwrap();
-        let mut placements = vec![
-            Placement {
-                out_sec: DROPPED,
-                offset: 0
-            };
-            obj.sections.len()
-        ];
+        let mut placements = vec![Placement { out_sec: DROPPED, offset: 0 }; obj.sections.len()];
         placements[1].out_sec = EH_FRAME_SEC;
         let resolution = Resolution {
             lld_symbol_ranks: Vec::new(),
@@ -117,12 +103,7 @@ impl Fixture {
             cross_ref_sections: None,
             lazy_definitions: Vec::new(),
         };
-        f(
-            &Diagnostics::default(),
-            &[obj],
-            &resolution,
-            &[&mut placements],
-        )
+        f(&Diagnostics::default(), &[obj], &resolution, &[&mut placements])
     }
 
     /// Derive canonical owners independently from record keys and input order.
@@ -143,10 +124,7 @@ impl Fixture {
                 None
             };
             let frag = &eh.frags[index];
-            assert_eq!(
-                (frag.in_off, frag.len, frag.out_off),
-                (at, 24, index as u64 * 24)
-            );
+            assert_eq!((frag.in_off, frag.len, frag.out_off), (at, 24, index as u64 * 24));
             let actual_owner = match frag.kind {
                 FragKind::Cie { .. } => None,
                 FragKind::Fde { cie, pc_enc } => {

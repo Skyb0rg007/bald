@@ -79,9 +79,8 @@ impl<'input> Names<'input> {
                 .par_chunks(8192)
                 .enumerate()
                 .map(|(chunk, names)| {
-                    let mut buckets: Vec<Vec<(u64, usize)>> = (0..count)
-                        .map(|_| Vec::with_capacity(names.len().div_ceil(count) + 16))
-                        .collect();
+                    let mut buckets: Vec<Vec<(u64, usize)>> =
+                        (0..count).map(|_| Vec::with_capacity(names.len().div_ceil(count) + 16)).collect();
                     for (offset, name) in names.iter().enumerate() {
                         let hash = bald_name_table::hash_bytes(name.as_bytes());
                         buckets[shard(hash, count)].push((hash, chunk * 8192 + offset));
@@ -90,9 +89,7 @@ impl<'input> Names<'input> {
                 })
                 .collect()
         });
-        let mut columns: Vec<Vec<Vec<(u64, usize)>>> = (0..count)
-            .map(|_| Vec::with_capacity(batches.len()))
-            .collect();
+        let mut columns: Vec<Vec<Vec<(u64, usize)>>> = (0..count).map(|_| Vec::with_capacity(batches.len())).collect();
         for batch in batches {
             for (column, bucket) in columns.iter_mut().zip(batch) {
                 column.push(bucket);
@@ -108,13 +105,10 @@ impl<'input> Names<'input> {
                     // Retain only exceptions instead of one mapping per name.
                     let mut mappings = Vec::new();
                     for (hash, index) in column.into_iter().flatten() {
-                        if let Some(entry) =
-                            table.find(hash, |entry| values[entry.id] == values[index])
-                        {
+                        if let Some(entry) = table.find(hash, |entry| values[entry.id] == values[index]) {
                             mappings.push((index, entry.id));
                         } else {
-                            table
-                                .insert_unique(hash, Entry { id: index, hash }, |entry| entry.hash);
+                            table.insert_unique(hash, Entry { id: index, hash }, |entry| entry.hash);
                         }
                     }
                     (table, mappings)
@@ -157,13 +151,7 @@ impl<'input> Names<'input> {
                 })
             });
         }
-        (
-            Self {
-                table: Tables::Sharded(tables.into_boxed_slice()),
-                values,
-            },
-            aliases,
-        )
+        (Self { table: Tables::Sharded(tables.into_boxed_slice()), values }, aliases)
     }
 
     pub fn reserve(&mut self, additional: usize) {
@@ -179,9 +167,7 @@ impl<'input> Names<'input> {
             Tables::Single(table) => table,
             Tables::Sharded(tables) => &tables[shard(hash, tables.len())],
         };
-        table
-            .find(hash, |entry| self.values[entry.id] == name)
-            .map(|entry| entry.id)
+        table.find(hash, |entry| self.values[entry.id] == name).map(|entry| entry.id)
     }
     pub fn intern(&mut self, name: &str) -> usize {
         self.intern_with(name, || Cow::Owned(name.to_owned()))
@@ -193,17 +179,11 @@ impl<'input> Names<'input> {
     }
     fn intern_with(&mut self, name: &str, store: impl FnOnce() -> Cow<'input, str>) -> usize {
         let hash = bald_name_table::hash_bytes(name.as_bytes());
-        bald_name_table::intern(
-            self.table.for_hash(hash),
-            &mut self.values,
-            hash,
-            name,
-            |values, _, _| {
-                let id = values.len();
-                values.push(store());
-                Some(Entry { id, hash })
-            },
-        )
+        bald_name_table::intern(self.table.for_hash(hash), &mut self.values, hash, name, |values, _, _| {
+            let id = values.len();
+            values.push(store());
+            Some(Entry { id, hash })
+        })
         .expect("usize symbol IDs cannot be exhausted before allocation")
     }
     pub fn get(&self, id: usize) -> &str {
@@ -227,14 +207,10 @@ mod tests {
             .collect();
         let refs: Vec<_> = input.iter().map(String::as_str).collect();
         for threads in [1, 2, 8] {
-            let pool = rayon::ThreadPoolBuilder::new()
-                .num_threads(threads)
-                .build()
-                .unwrap();
+            let pool = rayon::ThreadPoolBuilder::new().num_threads(threads).build().unwrap();
             let mut serial = Names::default();
             let expected: Vec<_> = refs.iter().map(|name| serial.intern_input(name)).collect();
-            let (mut parallel, actual) =
-                Names::parallel_inputs(refs.iter().copied(), refs.len(), &pool);
+            let (mut parallel, actual) = Names::parallel_inputs(refs.iter().copied(), refs.len(), &pool);
             assert_eq!(actual, expected);
             assert_eq!(parallel.symbol_count(), serial.symbol_count());
             parallel.reserve(5000);
@@ -256,12 +232,8 @@ mod tests {
     fn unique_parallel_providers_keep_dense_ids_and_later_growth() {
         let input: Vec<_> = (0..70000).map(|i| format!("unique-{i}-λ")).collect();
         for threads in [2, 8] {
-            let pool = rayon::ThreadPoolBuilder::new()
-                .num_threads(threads)
-                .build()
-                .unwrap();
-            let (mut names, ids) =
-                Names::parallel_inputs(input.iter().map(String::as_str), input.len(), &pool);
+            let pool = rayon::ThreadPoolBuilder::new().num_threads(threads).build().unwrap();
+            let (mut names, ids) = Names::parallel_inputs(input.iter().map(String::as_str), input.len(), &pool);
             assert_eq!(ids, (0..input.len()).collect::<Vec<_>>());
             assert_eq!(names.symbol_count(), input.len());
             for (id, name) in input.iter().enumerate() {

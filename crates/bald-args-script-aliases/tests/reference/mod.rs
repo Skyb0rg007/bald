@@ -4,10 +4,7 @@ use bald_script_expr::{Assign, AssignId, Expr};
 use bald_script_sections::Sections;
 
 /// Promote aliases read by an implicit script, discovered after CLI parsing.
-pub fn implicit_assignments(
-    script: Option<&Sections>,
-    aliases: &mut Vec<(String, String)>,
-) -> Vec<Assign> {
+pub fn implicit_assignments(script: Option<&Sections>, aliases: &mut Vec<(String, String)>) -> Vec<Assign> {
     if aliases.is_empty() {
         return Vec::new();
     }
@@ -18,16 +15,9 @@ pub fn implicit_assignments(
     if reads.is_empty() {
         return Vec::new();
     }
-    let assigned: rustc_hash::FxHashSet<_> = script
-        .symbols()
-        .into_iter()
-        .map(|(name, ..)| name)
-        .collect();
-    let by_name: rustc_hash::FxHashMap<_, _> = aliases
-        .iter()
-        .enumerate()
-        .map(|(i, (name, _))| (name.as_bytes(), i))
-        .collect();
+    let assigned: rustc_hash::FxHashSet<_> = script.symbols().into_iter().map(|(name, ..)| name).collect();
+    let by_name: rustc_hash::FxHashMap<_, _> =
+        aliases.iter().enumerate().map(|(i, (name, _))| (name.as_bytes(), i)).collect();
     let mut needed = rustc_hash::FxHashSet::default();
     let mut assigns = Vec::new();
     for mut name in reads {

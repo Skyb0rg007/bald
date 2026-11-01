@@ -29,13 +29,7 @@ fn fixture() -> State<'static> {
         }],
         roots: None,
         names: vec![
-            (
-                1,
-                Resolved::Defined {
-                    rva: 0x1010,
-                    out: 0,
-                },
-            ),
+            (1, Resolved::Defined { rva: 0x1010, out: 0 }),
             (2, Resolved::Absolute(5)),
             (3, Resolved::Address(0x5000)),
         ]
@@ -71,11 +65,7 @@ fn fixture() -> State<'static> {
                         len: 5,
                         capacity: 64,
                     }],
-                    pinned: vec![Pinned {
-                        key: name_key(b"f"),
-                        rva: 0x1010,
-                        thunk_room: 64,
-                    }],
+                    pinned: vec![Pinned { key: name_key(b"f"), rva: 0x1010, thunk_room: 64 }],
                     pdb_state: vec![9; 3],
                 }),
                 ranges: Vec::new(),
@@ -205,13 +195,7 @@ fn root_updates_without_an_owning_directory_are_rejected() {
     use bald_pe_incr_roots::{Action, Root, Roots};
     for update in 0..3 {
         let mut state = fixture();
-        let mut roots = Roots::record(
-            [Root {
-                key: 1,
-                action: Action::Entry,
-            }]
-            .into_iter(),
-        );
+        let mut roots = Roots::record([Root { key: 1, action: Action::Entry }].into_iter());
         match update {
             0 => roots.suppress(1, true),
             1 => roots.set_boundary(1, 0, 0),
@@ -234,26 +218,18 @@ fn compact_section_keys_preserve_fixed_position_in_state_and_patch_tails() {
         assert!(State::decode(&previous).is_none());
     }
     let key = &state.objects[0].detail.as_ref().unwrap().sections[0].key;
-    let at = encoded
-        .windows(key.len())
-        .position(|bytes| bytes == key)
-        .unwrap()
-        + key.len();
+    let at = encoded.windows(key.len()).position(|bytes| bytes == key).unwrap() + key.len();
     let mut malformed = encoded.clone();
     malformed[at..at + 8].copy_from_slice(&(1u64 << 32).to_le_bytes());
     assert!(State::decode(&malformed).is_none());
     let mut decoded = State::decode(&encoded).unwrap();
-    assert!(bald_pe_incr_model::keys::fixed_position(
-        &decoded.objects[0].detail.as_ref().unwrap().sections[0].key
-    ));
+    assert!(bald_pe_incr_model::keys::fixed_position(&decoded.objects[0].detail.as_ref().unwrap().sections[0].key));
     decoded.objects[0].detail.as_mut().unwrap().sections[0].key[2] = 0;
     let (at, tail) = decoded.tail();
     let mut spliced = encoded[..at].to_vec();
     spliced.extend_from_slice(&tail);
     let decoded = State::decode(&spliced).unwrap();
-    assert!(!bald_pe_incr_model::keys::fixed_position(
-        &decoded.objects[0].detail.as_ref().unwrap().sections[0].key
-    ));
+    assert!(!bald_pe_incr_model::keys::fixed_position(&decoded.objects[0].detail.as_ref().unwrap().sections[0].key));
 }
 
 #[test]
@@ -349,12 +325,7 @@ fn pseudo(owner: u32, output: u32, rva: u32, capacity: u32) -> Vec<u8> {
         ordinal: 0,
     };
     bald_pe_incr_pseudo_state::record(
-        bald_pe_incr_pseudo_state::Table {
-            output,
-            rva,
-            used: 1,
-            capacity,
-        },
+        bald_pe_incr_pseudo_state::Table { output, rva, used: 1, capacity },
         [91, 92],
         127,
         &std::collections::BTreeMap::from([(owner, vec![site])]),
@@ -370,15 +341,9 @@ fn pseudo_state_is_optional_checked_and_published_in_the_mutable_tail() {
     state.pseudo = Some(pseudo(0, 0, 0x1800, 3));
     let encoded = state.encode();
     assert_eq!(&encoded[..8], b"BPEINC14");
-    assert_eq!(
-        &encoded[8..ordinary.len() - 2],
-        &ordinary[8..ordinary.len() - 2]
-    );
+    assert_eq!(&encoded[8..ordinary.len() - 2], &ordinary[8..ordinary.len() - 2]);
     // The optional GUID mode and optional binding root terminate both tails.
-    assert_eq!(
-        &encoded[encoded.len() - 2..],
-        &ordinary[ordinary.len() - 2..]
-    );
+    assert_eq!(&encoded[encoded.len() - 2..], &ordinary[ordinary.len() - 2..]);
     assert_eq!(State::recorded_generation(&encoded), Some(state.generation));
     assert_eq!(State::recorded_revision(&encoded), Some(state.revision));
     let mut decoded = State::decode(&encoded).unwrap();
@@ -390,12 +355,7 @@ fn pseudo_state_is_optional_checked_and_published_in_the_mutable_tail() {
     let again = State::decode(&updated).unwrap();
     assert_eq!(again.pseudo, decoded.pseudo);
     assert_eq!(again.encode(), decoded.encode());
-    for bad in [
-        pseudo(2, 0, 0x1800, 1),
-        pseudo(0, 1, 0x1800, 1),
-        pseudo(0, 0, 0x0fff, 1),
-        pseudo(0, 0, 0x3ffc, 1),
-    ] {
+    for bad in [pseudo(2, 0, 0x1800, 1), pseudo(0, 1, 0x1800, 1), pseudo(0, 0, 0x0fff, 1), pseudo(0, 0, 0x3ffc, 1)] {
         state.pseudo = Some(bad);
         assert!(State::decode(&state.encode()).is_none());
     }
@@ -471,14 +431,7 @@ fn current_guid_import_membership_is_atomic_with_the_mutable_tail() {
     let mut current = original.clone();
     for count in [0, 14, 7] {
         let mut state = State::decode(&current).unwrap();
-        state.guid_imports = Some(
-            original_imports
-                .iter()
-                .cycle()
-                .take(count)
-                .cloned()
-                .collect(),
-        );
+        state.guid_imports = Some(original_imports.iter().cycle().take(count).cloned().collect());
         state.guid_imports_updated = true;
         let (at, tail) = state.tail();
         let mut next = original[..at].to_vec();
@@ -498,13 +451,7 @@ fn current_guid_import_membership_is_atomic_with_the_mutable_tail() {
 
 #[test]
 fn old_import_roles_are_not_reused() {
-    for magic in [
-        b"BPEINCRR",
-        b"BPEINCRS",
-        b"BPEINCRT",
-        b"BPEINCRU",
-        b"BPEINCRV",
-    ] {
+    for magic in [b"BPEINCRR", b"BPEINCRS", b"BPEINCRT", b"BPEINCRU", b"BPEINCRV"] {
         let mut bytes = fixture().encode();
         bytes[..8].copy_from_slice(magic);
         assert!(State::decode(&bytes).is_none());

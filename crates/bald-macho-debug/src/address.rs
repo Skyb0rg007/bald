@@ -15,22 +15,17 @@ pub fn translate_input_address(
     value: u64,
 ) -> Result<Option<(u8, u64)>> {
     for (section_index, section) in object.sections.iter().enumerate() {
-        let end = section
-            .addr
-            .checked_add(section.size)
-            .context("Mach-O input section address range overflows u64")?;
+        let end = section.addr.checked_add(section.size).context("Mach-O input section address range overflows u64")?;
         if value < section.addr || (value >= end && section.size != 0) {
             continue;
         }
-        let Some(placement) = placements.get(AtomId::new(
-            object_id,
-            InputSectionId::from_usize_unchecked(section_index),
-        )) else {
+        let Some(placement) =
+            placements.get(AtomId::new(object_id, InputSectionId::from_usize_unchecked(section_index)))
+        else {
             return Ok(None);
         };
-        let output = out_secs
-            .get(placement.out_sec.index())
-            .context("Mach-O placement references a missing output section")?;
+        let output =
+            out_secs.get(placement.out_sec.index()).context("Mach-O placement references a missing output section")?;
         let address = output
             .addr
             .checked_add(placement.offset)

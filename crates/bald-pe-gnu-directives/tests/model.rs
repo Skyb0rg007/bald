@@ -18,12 +18,7 @@ fn object(data: &[u8]) -> Vec<u8> {
 #[test]
 fn gnu_exports_use_def_ordinal_rename_and_recovery_grammar() {
     for (text, name, ordinal, noname) in [
-        (
-            b" -export:foo @3 NONAME".as_slice(),
-            b"foo".as_slice(),
-            Some(3),
-            true,
-        ),
+        (b" -export:foo @3 NONAME".as_slice(), b"foo".as_slice(), Some(3), true),
         (b" -export:foo,@3", b"foo", None, false),
         (b" -export:foo==bar", b"bar", None, false),
     ] {
@@ -40,8 +35,7 @@ fn gnu_exports_use_def_ordinal_rename_and_recovery_grammar() {
 
 #[test]
 fn image_settings_keep_commits_and_section_permissions_in_order() {
-    let data =
-        object(b" -stack 0x300000,0x5000 -heap 7340032,0x6000 -stack 0x400000 -attr .mydata READ");
+    let data = object(b" -stack 0x300000,0x5000 -heap 7340032,0x6000 -stack 0x400000 -attr .mydata READ");
     let object = CoffObject::parse("test.obj", &data).unwrap();
     let parsed = settings([&object]);
     assert_eq!(parsed.stack, Some((0x400000, Some(0x5000))));
@@ -55,12 +49,7 @@ fn image_settings_keep_commits_and_section_permissions_in_order() {
 #[test]
 fn partial_exports_keep_attributes_ordinals_and_renames() {
     for (text, ordinal, noname, listed) in [
-        (
-            b"-export:foo,NONAME,@3".as_slice(),
-            None,
-            true,
-            b"foo".as_slice(),
-        ),
+        (b"-export:foo,NONAME,@3".as_slice(), None, true, b"foo".as_slice()),
         (b"-export:foo @3 @4", Some(3), false, b"foo"),
         (b"-export:foo @3 NONAME @4", Some(3), true, b"foo"),
         (b"-export:foo @3 ==bar NONAME", Some(3), false, b"bar"),
@@ -103,11 +92,7 @@ fn bfd_size_scanner_uses_c_prefixes_and_int_narrowing() {
 
 #[test]
 fn gnu_frontend_ignores_windows_producer_exports() {
-    for text in [
-        b" /EXPORT:foo,@3,NONAME".as_slice(),
-        b" /export:foo,@3,NONAME",
-        b" -EXPORT:foo,@3,NONAME",
-    ] {
+    for text in [b" /EXPORT:foo,@3,NONAME".as_slice(), b" /export:foo,@3,NONAME", b" -EXPORT:foo,@3,NONAME"] {
         let bytes = object(text);
         let object = CoffObject::parse("windows.obj", &bytes).unwrap();
         let requests = exports(&object).unwrap();
@@ -126,10 +111,7 @@ fn mixed_producer_directives_preserve_order_and_independent_grammars() {
     let bytes = object(b"-export:foo @3 NONAME /EXPORT:bar,@4 -export:baz @5");
     let object = CoffObject::parse("mixed.obj", &bytes).unwrap();
     let requests = exports(&object).unwrap();
-    assert_eq!(
-        requests.iter().map(|r| r.ordinal).collect::<Vec<_>>(),
-        [Some(3), Some(5)]
-    );
+    assert_eq!(requests.iter().map(|r| r.ordinal).collect::<Vec<_>>(), [Some(3), Some(5)]);
     assert!(requests[0].noname);
     assert_eq!(requests[1].name.as_slice(), b"baz");
 }
@@ -157,25 +139,12 @@ fn sections(parts: &[&[u8]]) -> Vec<u8> {
 #[test]
 fn multiple_directive_sections_keep_all_settings_and_producer_order() {
     for tail in [b"".as_slice(), b" /EXPORT:windows,@5", b" -stack 0x400000"] {
-        let bytes = sections(&[
-            b"-stack 0x300000,0x5000 -heap 0x700000 -export:gnu @3",
-            tail,
-        ]);
+        let bytes = sections(&[b"-stack 0x300000,0x5000 -heap 0x700000 -export:gnu @3", tail]);
         let object = CoffObject::parse("multiple.obj", &bytes).unwrap();
         assert_eq!(object.raw_directives().count(), 2);
         let model = settings([&object]);
         assert_eq!(model.heap, Some((0x700000, None)));
-        assert_eq!(
-            model.stack,
-            Some((
-                if tail.starts_with(b" -stack") {
-                    0x400000
-                } else {
-                    0x300000
-                },
-                Some(0x5000)
-            ))
-        );
+        assert_eq!(model.stack, Some((if tail.starts_with(b" -stack") { 0x400000 } else { 0x300000 }, Some(0x5000))));
         let requests = exports(&object).unwrap();
         assert_eq!(requests[0].name.as_slice(), b"gnu");
         assert_eq!(requests[0].ordinal, Some(3));
@@ -187,10 +156,7 @@ fn multiple_directive_sections_keep_all_settings_and_producer_order() {
 fn overlapping_raw_sections_do_not_truncate_each_others_exports() {
     let raw = b"-export:foo=lib-export:bar";
     let mut bytes = sections(&[raw, b""]);
-    let offset = raw
-        .windows(8)
-        .rposition(|part| part == b"-export:")
-        .unwrap();
+    let offset = raw.windows(8).rposition(|part| part == b"-export:").unwrap();
     let header = 60;
     bytes[header + 16..header + 20].copy_from_slice(&((raw.len() - offset) as u32).to_le_bytes());
     bytes[header + 20..header + 24].copy_from_slice(&((100 + offset) as u32).to_le_bytes());

@@ -16,8 +16,7 @@ impl Node {
     fn get(&self, key: &str) -> Option<&Node> {
         match self {
             Self::Mapping(nodes) => nodes.as_chunks::<2>().0.iter().find_map(|pair| {
-                matches!(pair[0].as_ref(), Self::Scalar(name) if name == key)
-                    .then_some(pair[1].as_ref())
+                matches!(pair[0].as_ref(), Self::Scalar(name) if name == key).then_some(pair[1].as_ref())
             }),
             Self::Scalar(_) | Self::Sequence(_) => None,
         }
@@ -104,10 +103,7 @@ impl MarkedEventReceiver for Tree {
             Event::MappingStart(anchor, tag) => {
                 if self.stack.is_empty() {
                     self.version = tag.as_ref().map_or(1, |tag| {
-                        tag.suffix
-                            .strip_prefix("tapi-tbd-v")
-                            .and_then(|n| n.parse().ok())
-                            .unwrap_or(4)
+                        tag.suffix.strip_prefix("tapi-tbd-v").and_then(|n| n.parse().ok()).unwrap_or(4)
                     });
                 }
                 self.stack.push((Vec::new(), anchor, true));
@@ -118,11 +114,7 @@ impl MarkedEventReceiver for Tree {
                         self.invalid = true;
                     } else {
                         self.insert(
-                            Arc::new(if mapping {
-                                Node::Mapping(nodes)
-                            } else {
-                                Node::Sequence(nodes)
-                            }),
+                            Arc::new(if mapping { Node::Mapping(nodes) } else { Node::Sequence(nodes) }),
                             anchor,
                         );
                     }
@@ -141,15 +133,12 @@ pub fn has_properties(text: &str) -> bool {
     // The usual document tag cannot be a scalar property. Skip its known
     // spelling without running the candidate-only context scanner over it.
     let header = b"--- !tapi-tbd";
-    let begin = if bytes.starts_with(header)
-        && bytes.get(header.len()).is_some_and(u8::is_ascii_whitespace)
-    {
+    let begin = if bytes.starts_with(header) && bytes.get(header.len()).is_some_and(u8::is_ascii_whitespace) {
         header.len()
     } else {
         0
     };
-    let (mut start, mut checked, mut quote, mut comment, mut scalar_start) =
-        (begin, begin, 0, false, true);
+    let (mut start, mut checked, mut quote, mut comment, mut scalar_start) = (begin, begin, 0, false, true);
     let mut flow = 0usize;
     while let Some(relative) = memchr::memchr3(b'&', b'*', b'!', &bytes[start..]) {
         let at = start + relative;
@@ -175,9 +164,7 @@ pub fn has_properties(text: &str) -> bool {
                 }
             } else {
                 match byte {
-                    b'#' if checked == 0 || bytes[checked - 1].is_ascii_whitespace() => {
-                        comment = true
-                    }
+                    b'#' if checked == 0 || bytes[checked - 1].is_ascii_whitespace() => comment = true,
                     b'\'' | b'"' if scalar_start => quote = byte,
                     b' ' | b'\t' => {}
                     b'[' | b'{' => {
@@ -197,10 +184,7 @@ pub fn has_properties(text: &str) -> bool {
             checked += 1;
         }
         let header_tag = text[at..].starts_with("!tapi-tbd")
-            && text[..at]
-                .rsplit(['\n', '\r'])
-                .next()
-                .is_some_and(|prefix| prefix.trim_ascii() == "---");
+            && text[..at].rsplit(['\n', '\r']).next().is_some_and(|prefix| prefix.trim_ascii() == "---");
         if !comment
             && quote == 0
             && scalar_start
@@ -212,10 +196,7 @@ pub fn has_properties(text: &str) -> bool {
         if !comment && quote == 0 && scalar_start && header_tag {
             // Document tags are properties too; a following anchor still
             // precedes the root mapping rather than continuing a plain scalar.
-            checked = at
-                + text[at..]
-                    .find(char::is_whitespace)
-                    .unwrap_or(text.len() - at);
+            checked = at + text[at..].find(char::is_whitespace).unwrap_or(text.len() - at);
             scalar_start = true;
         }
         start = at + 1;
@@ -226,12 +207,7 @@ pub fn has_properties(text: &str) -> bool {
 fn strings(node: Option<&Node>) -> Result<Vec<Value>> {
     node.map_or_else(
         || Ok(Vec::new()),
-        |node| {
-            node.sequence()?
-                .iter()
-                .map(|n| Ok(Value::String(n.scalar()?.to_owned())))
-                .collect()
-        },
+        |node| node.sequence()?.iter().map(|n| Ok(Value::String(n.scalar()?.to_owned()))).collect(),
     )
 }
 fn entries(node: Option<&Node>) -> Result<&[Arc<Node>]> {
@@ -264,19 +240,11 @@ pub fn as_json_with_policy(
     relaxed: impl Fn(usize, &str, &str) -> bool,
 ) -> Result<Value> {
     let mut tree = Tree::default();
-    Parser::new(text.chars())
-        .load(&mut tree, true)
-        .context("invalid text stub YAML")?;
-    ensure!(
-        !tree.invalid && !tree.documents.is_empty(),
-        "invalid text stub YAML aliases or nesting"
-    );
+    Parser::new(text.chars()).load(&mut tree, true).context("invalid text stub YAML")?;
+    ensure!(!tree.invalid && !tree.documents.is_empty(), "invalid text stub YAML aliases or nesting");
     let mut libraries = Vec::new();
     for (index, (node, initial_version)) in tree.documents.into_iter().enumerate() {
-        ensure!(
-            matches!(node.as_ref(), Node::Mapping(_)),
-            "text stub expected document mapping"
-        );
+        ensure!(matches!(node.as_ref(), Node::Mapping(_)), "text stub expected document mapping");
         let format = node
             .get("tbd-version")
             .map(|n| n.scalar()?.parse::<u32>().context("invalid tbd-version"))
@@ -284,15 +252,11 @@ pub fn as_json_with_policy(
             .unwrap_or(initial_version);
         node.validate_keys(format, "")?;
         let selected = targets(&node)?;
-        let install = node
-            .get("install-name")
-            .context("text stub has no install-name")?
-            .scalar()?;
+        let install = node.get("install-name").context("text stub has no install-name")?.scalar()?;
         let live = arch.is_none_or(|arch| {
             (selected.is_empty()
                 || selected.iter().any(|t| {
-                    super::matches_target(arch, t.as_str().unwrap())
-                        || relaxed(index, install, t.as_str().unwrap())
+                    super::matches_target(arch, t.as_str().unwrap()) || relaxed(index, install, t.as_str().unwrap())
                 }))
                 && node.get("platform").is_none_or(|p| {
                     arch.split_once('-').is_none_or(|(_, platform)| {
@@ -301,10 +265,7 @@ pub fn as_json_with_policy(
                                 || relaxed(
                                     index,
                                     install,
-                                    &format!(
-                                        "{}-{p}",
-                                        arch.split_once('-').map_or(arch, |(cpu, _)| cpu)
-                                    ),
+                                    &format!("{}-{p}", arch.split_once('-').map_or(arch, |(cpu, _)| cpu)),
                                 )
                         })
                     })
@@ -314,10 +275,8 @@ pub fn as_json_with_policy(
         if !live {
             library["target_info"] = json!([{ "target": "__excluded__" }]);
         }
-        for (from, to) in [
-            ("current-version", "current_versions"),
-            ("compatibility-version", "compatibility_versions"),
-        ] {
+        for (from, to) in [("current-version", "current_versions"), ("compatibility-version", "compatibility_versions")]
+        {
             if let Some(version) = version(&node, from)? {
                 library[to] = version;
             }
@@ -343,11 +302,7 @@ pub fn as_json_with_policy(
                     if format <= 2 && from.starts_with("objc-") {
                         for name in &mut names {
                             *name = Value::String(
-                                name.as_str()
-                                    .unwrap()
-                                    .strip_prefix('_')
-                                    .unwrap_or(name.as_str().unwrap())
-                                    .to_owned(),
+                                name.as_str().unwrap().strip_prefix('_').unwrap_or(name.as_str().unwrap()).to_owned(),
                             );
                         }
                     }
@@ -368,8 +323,7 @@ pub fn as_json_with_policy(
                     }
                 }
                 if let Some(names) = entry.get("re-exports") {
-                    reexports
-                        .push(json!({"targets": targets(entry)?, "names": strings(Some(names))?}));
+                    reexports.push(json!({"targets": targets(entry)?, "names": strings(Some(names))?}));
                 }
             }
         }
@@ -408,11 +362,8 @@ pub fn as_json_with_policy(
             }
         }
         library["exported_symbols"] = json!(symbols);
-        library["allowable_clients"] = if clients.is_empty() && !client_policy {
-            json!([])
-        } else {
-            json!([{ "clients": clients }])
-        };
+        library["allowable_clients"] =
+            if clients.is_empty() && !client_policy { json!([]) } else { json!([{ "clients": clients }]) };
         library["reexported_libraries"] = json!(reexports);
         libraries.push(library);
     }
@@ -422,8 +373,5 @@ pub fn as_json_with_policy(
 
 // Client selectors are library-wide, but an explicit empty target list is inactive.
 fn client_record_live(entry: &Node) -> Result<bool> {
-    entry
-        .get("targets")
-        .or_else(|| entry.get("archs"))
-        .map_or(Ok(true), |targets| Ok(!targets.sequence()?.is_empty()))
+    entry.get("targets").or_else(|| entry.get("archs")).map_or(Ok(true), |targets| Ok(!targets.sequence()?.is_empty()))
 }

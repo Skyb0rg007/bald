@@ -17,13 +17,10 @@ fn cached_candidates_keep_folding_when_the_prefilter_switches_on_and_off() {
         ".section .text.h,\"ax\",@progbits\n.globl h\nh:.cfi_startproc\nmov $42,%eax\nret\n.fill 58,1,0x90\n.cfi_endproc\n.section .text.d,\"ax\",@progbits\n.globl d\nd:.cfi_startproc\n.cfi_def_cfa_offset 16\nmov $42,%eax\nret\n.fill 58,1,0x90\n.cfi_endproc\n",
     );
     for i in 0..65_536 {
-        source.push_str(&format!(
-            ".section .text.unique{i},\"ax\",@progbits\n.byte 0xc3\n.long {i}\n.fill 59,1,0x90\n"
-        ));
+        source
+            .push_str(&format!(".section .text.unique{i},\"ax\",@progbits\n.byte 0xc3\n.long {i}\n.fill 59,1,0x90\n"));
     }
-    source.push_str(
-        ".data\n.globl probes\nprobes:.quad f,h,d\n.section .note.GNU-stack,\"\",@progbits\n",
-    );
+    source.push_str(".data\n.globl probes\nprobes:.quad f,h,d\n.section .note.GNU-stack,\"\",@progbits\n");
     let large = t.obj("large.s", &source, &[]);
     let lld = t.path("ld.lld");
     make_file_link(bald_executable(), &lld).unwrap();
@@ -35,9 +32,7 @@ fn cached_candidates_keep_folding_when_the_prefilter_switches_on_and_off() {
                 for cached in [true, false] {
                     let image = t.path(if cached { "cached" } else { "scratch" });
                     let mut command = Command::new(&linker);
-                    command
-                        .args(["--no-fork", "--icf=all", "--build-id=uuid", threads])
-                        .arg(&small);
+                    command.args(["--no-fork", "--icf=all", "--build-id=uuid", threads]).arg(&small);
                     if expanded {
                         command.arg(&large);
                     }
@@ -53,10 +48,7 @@ fn cached_candidates_keep_folding_when_the_prefilter_switches_on_and_off() {
                         let probes = read_at_va(&image, sym_addr(&image, "probes"), 24);
                         let f = u64::from_le_bytes(probes[..8].try_into().unwrap());
                         let h = u64::from_le_bytes(probes[8..16].try_into().unwrap());
-                        assert_eq!(
-                            f, h,
-                            "step={step}, cached={cached}, flavor={flavor}, {threads}"
-                        );
+                        assert_eq!(f, h, "step={step}, cached={cached}, flavor={flavor}, {threads}");
                         let d = u64::from_le_bytes(probes[16..24].try_into().unwrap());
                         assert_ne!(f, d, "different unwind rules must stay distinct");
                         match expected {

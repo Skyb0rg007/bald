@@ -19,11 +19,7 @@ fn memory_fields_are_ordered_unique_and_frontend_separated() {
             ] {
                 let declaration = format!("MEMORY {{ RAM : {fields} }}");
                 let load = |_: &std::path::Path| Ok(declaration.as_bytes().to_vec());
-                let source = if included {
-                    "INCLUDE child.ld"
-                } else {
-                    &declaration
-                };
+                let source = if included { "INCLUDE child.ld" } else { &declaration };
                 assert_eq!(
                     parse_linking_for(source, Some(&load), false, lld).is_ok(),
                     valid,

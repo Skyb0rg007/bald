@@ -8,20 +8,7 @@ fn unit(endian: Endian, cu: u32) -> Vec<u8> {
     bytes.extend_from_slice(&endian.bytes16(5));
     bytes.extend_from_slice(&[0, 0]);
     // One CU, bucket, name and entry; no type units or augmentation.
-    for value in [
-        1,
-        0,
-        0,
-        1,
-        1,
-        abbreviation.len() as u32,
-        0,
-        cu,
-        1,
-        0x7c9b_0c46,
-        1,
-        0,
-    ] {
+    for value in [1, 0, 0, 1, 1, abbreviation.len() as u32, 0, cu, 1, 0x7c9b_0c46, 1, 0] {
         bytes.extend_from_slice(&endian.bytes32(value));
     }
     bytes.extend_from_slice(&abbreviation);
@@ -52,24 +39,12 @@ fn rejects_truncation_bad_counts_and_unsupported_units() {
     for endian in [Endian::Little, Endian::Big] {
         let original = unit(endian, 12);
         for length in 1..original.len() {
-            assert!(
-                merge(&original[..length], b"\0name\0", endian).is_err(),
-                "{endian:?}: {length}"
-            );
+            assert!(merge(&original[..length], b"\0name\0", endian).is_err(), "{endian:?}: {length}");
         }
-        for (at, value) in [
-            (0, u32::MAX),
-            (8, u32::MAX),
-            (12, 1),
-            (24, u32::MAX),
-            (28, u32::MAX),
-        ] {
+        for (at, value) in [(0, u32::MAX), (8, u32::MAX), (12, 1), (24, u32::MAX), (28, u32::MAX)] {
             let mut bad = original.clone();
             bad[at..at + 4].copy_from_slice(&endian.bytes32(value));
-            assert!(
-                merge(&bad, b"\0name\0", endian).is_err(),
-                "{endian:?}: {at}"
-            );
+            assert!(merge(&bad, b"\0name\0", endian).is_err(), "{endian:?}: {at}");
         }
         assert!(merge(&original, b"\0unterminated", endian).is_err());
     }
@@ -154,9 +129,6 @@ fn accepts_type_unit_tables_and_preserves_compile_unit_entries() {
         input.splice(40..40, [0u8; 12]);
         let length = input.len() as u32 - 4;
         input[..4].copy_from_slice(&endian.bytes32(length));
-        assert_eq!(
-            merge(&input, b"\0name\0", endian).unwrap(),
-            merge(&original, b"\0name\0", endian).unwrap()
-        );
+        assert_eq!(merge(&input, b"\0name\0", endian).unwrap(), merge(&original, b"\0name\0", endian).unwrap());
     }
 }

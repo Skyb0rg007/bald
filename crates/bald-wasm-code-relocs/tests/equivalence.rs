@@ -20,15 +20,7 @@ fn object<'a>(bodies: &[(&'a [u8], Vec<Reloc>)]) -> Object<'a> {
         relocations: Wide::finish(rows),
         data: vec![Chunk::new(&[], 0)],
         runtime_data_segments: vec![true],
-        symbols: vec![Symbol {
-            kind: 0,
-            flags: 0,
-            index: 0,
-            offset: 0,
-            size: 0,
-            alignment: 0,
-            name: "function",
-        }],
+        symbols: vec![Symbol { kind: 0, flags: 0, index: 0, offset: 0, size: 0, alignment: 0, name: "function" }],
         code_data_refs: vec![vec![(99, 99)]],
         code_element_refs: vec![vec![(88, 88)]],
         ..Object::default()
@@ -39,12 +31,7 @@ fn object<'a>(bodies: &[(&'a [u8], Vec<Reloc>)]) -> Object<'a> {
 
 #[test]
 fn deferred_maps_match_the_original_across_bodies_errors_and_duplicate_starts() {
-    let relocation = |kind, offset, index| Reloc {
-        kind,
-        offset,
-        index,
-        addend: 0,
-    };
+    let relocation = |kind, offset, index| Reloc { kind, offset, index, addend: 0 };
     let ordinary = &[0, 0x10, 0x80, 0x80, 0x80, 0x80, 0, 0x0b][..];
     let typed = &[0, 0x02, 0x80, 0x80, 0x80, 0x80, 0, 0x0b, 0x0b][..];
     let function = &[0, 0xd2, 0x80, 0x80, 0x80, 0x80, 0, 0x1a, 0x0b][..];

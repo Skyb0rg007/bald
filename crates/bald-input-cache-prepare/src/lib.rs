@@ -13,10 +13,7 @@ pub struct OutputGeometry {
 
 pub enum Prepared {
     Encoded(Vec<u8>),
-    Deferred {
-        fingerprint: Box<Fingerprint>,
-        len: usize,
-    },
+    Deferred { fingerprint: Box<Fingerprint>, len: usize },
 }
 
 impl Prepared {
@@ -27,12 +24,7 @@ impl Prepared {
         }
     }
 
-    pub fn encode_into(
-        &self,
-        record: &Record<'_>,
-        output: OutputGeometry,
-        bytes: &mut [u8],
-    ) -> Option<()> {
+    pub fn encode_into(&self, record: &Record<'_>, output: OutputGeometry, bytes: &mut [u8]) -> Option<()> {
         match self {
             Self::Encoded(encoded) if encoded.len() == bytes.len() => {
                 bytes.copy_from_slice(encoded);
@@ -47,11 +39,7 @@ impl Prepared {
     }
 }
 
-fn plan<'a>(
-    record: &'a Record<'_>,
-    fingerprint: &'a Fingerprint,
-    output: OutputGeometry,
-) -> Option<PatchBlobPlan<'a>> {
+fn plan<'a>(record: &'a Record<'_>, fingerprint: &'a Fingerprint, output: OutputGeometry) -> Option<PatchBlobPlan<'a>> {
     PatchBlobPlan::new(PatchBlobInputs {
         fingerprint,
         jobs: &record.jobs,
@@ -83,12 +71,9 @@ pub fn fresh(
         }
         placed[index] = true;
     }
-    let Some(fingerprint) = fingerprint_for_cache(
-        data,
-        output.incremental,
-        &|i| placed.get(i) == Some(&true),
-        &record.opaque,
-    ) else {
+    let Some(fingerprint) =
+        fingerprint_for_cache(data, output.incremental, &|i| placed.get(i) == Some(&true), &record.opaque)
+    else {
         return Ok((None, size_dependencies(record.data) != Some(false)));
     };
     let sized = fingerprint.size_relocations;
@@ -97,10 +82,7 @@ pub fn fresh(
     };
     let len = plan.encoded_len();
     let prepared = if immutable && retained_bytes(&fingerprint) <= len {
-        Prepared::Deferred {
-            fingerprint: Box::new(fingerprint),
-            len,
-        }
+        Prepared::Deferred { fingerprint: Box::new(fingerprint), len }
     } else {
         let mut bytes = vec![0; len];
         plan.encode_into(&mut bytes)
@@ -114,19 +96,10 @@ pub fn fresh(
 fn retained_bytes(fp: &Fingerprint) -> usize {
     let mut bytes = std::mem::size_of::<Fingerprint>() + 16;
     for (capacity, width) in [
-        (
-            fp.secs.capacity(),
-            std::mem::size_of::<bald_input_fingerprint::SecFp>(),
-        ),
+        (fp.secs.capacity(), std::mem::size_of::<bald_input_fingerprint::SecFp>()),
         (fp.sym_sizes.capacity(), std::mem::size_of::<u32>()),
-        (
-            fp.rela_target.capacity(),
-            std::mem::size_of::<Option<bald_input_types::SectionId>>(),
-        ),
-        (
-            fp.eh.as_ref().map_or(0, |eh| eh.fdes.capacity()),
-            std::mem::size_of::<bald_input_fingerprint::FdeRec>(),
-        ),
+        (fp.rela_target.capacity(), std::mem::size_of::<Option<bald_input_types::SectionId>>()),
+        (fp.eh.as_ref().map_or(0, |eh| eh.fdes.capacity()), std::mem::size_of::<bald_input_fingerprint::FdeRec>()),
     ] {
         bytes = bytes.saturating_add(capacity.saturating_mul(width));
     }

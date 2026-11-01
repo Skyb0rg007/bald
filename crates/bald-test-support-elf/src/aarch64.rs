@@ -9,10 +9,7 @@ pub fn tools() -> bool {
     // through the picker so a host with neither binutils nor llvm-readelf
     // skips visibly instead of panicking on NotFound mid-test.
     Command::new("clang").arg("--version").output().is_ok()
-        && Command::new("llvm-objdump")
-            .arg("--version")
-            .output()
-            .is_ok()
+        && Command::new("llvm-objdump").arg("--version").output().is_ok()
         && Command::new("llvm-nm").arg("--version").output().is_ok()
         && Command::new(readelf()).arg("--version").output().is_ok()
 }
@@ -27,9 +24,7 @@ impl Default for A {
 }
 impl A {
     pub fn new() -> Self {
-        A {
-            dir: tempfile::tempdir().unwrap(),
-        }
+        A { dir: tempfile::tempdir().unwrap() }
     }
     pub fn path(&self, n: &str) -> PathBuf {
         self.dir.path().join(n)
@@ -56,12 +51,7 @@ impl A {
         );
         o
     }
-    pub fn link_bald(
-        &self,
-        out: &str,
-        entry: &str,
-        objs: &[&Path],
-    ) -> (PathBuf, std::process::Output) {
+    pub fn link_bald(&self, out: &str, entry: &str, objs: &[&Path]) -> (PathBuf, std::process::Output) {
         let exe = self.path(out);
         let o = Command::new(crate::bald_executable())
             .args(["--no-fork", "-o"])

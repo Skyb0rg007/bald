@@ -11,19 +11,10 @@ impl<F: FnMut(u32) -> Result<u32, String>> Reencode for Remap<F> {
         (self.0)(i).map_err(wasm_encoder::reencode::Error::UserError)
     }
 }
-fn operand(
-    r: &mut wasmparser::BinaryReader<'_>,
-    kind: Kind,
-    output: &RefCell<Vec<Operand>>,
-) -> Result<()> {
+fn operand(r: &mut wasmparser::BinaryReader<'_>, kind: Kind, output: &RefCell<Vec<Operand>>) -> Result<()> {
     let start = r.original_position() as usize;
     let index = r.read_var_u32()?;
-    output.borrow_mut().push(Operand {
-        kind,
-        start,
-        end: r.original_position() as usize,
-        index,
-    });
+    output.borrow_mut().push(Operand { kind, start, end: r.original_position() as usize, index });
     Ok(())
 }
 pub fn scan(bytes: &[u8]) -> Result<Vec<Operand>> {
@@ -31,11 +22,7 @@ pub fn scan(bytes: &[u8]) -> Result<Vec<Operand>> {
     let checked = std::cell::Cell::new(0usize);
     let check = |r: &mut wasmparser::BinaryReader<'_>, signed: bool| -> Result<()> {
         let start = r.original_position() as usize;
-        let index = if signed {
-            r.read_var_s33()?
-        } else {
-            i64::from(r.read_var_u32()?)
-        };
+        let index = if signed { r.read_var_s33()? } else { i64::from(r.read_var_u32()?) };
         if index >= 0 {
             checked.set(checked.get() + 1);
             output.borrow_mut().push(Operand {
@@ -123,10 +110,7 @@ pub fn scan(bytes: &[u8]) -> Result<Vec<Operand>> {
             },
             _ => {}
         }
-        ensure!(
-            expected == checked.get(),
-            "unsupported type-bearing instruction in GC object"
-        );
+        ensure!(expected == checked.get(), "unsupported type-bearing instruction in GC object");
     }
     Ok(output.into_inner())
 }
@@ -137,13 +121,7 @@ pub fn compare(bytes: &[u8]) {
         refs.push(r);
         Ok(())
     });
-    assert_eq!(
-        old.is_ok(),
-        new.is_ok(),
-        "{bytes:?}: old={:?} new={:?}",
-        old.as_ref().err(),
-        new.as_ref().err()
-    );
+    assert_eq!(old.is_ok(), new.is_ok(), "{bytes:?}: old={:?} new={:?}", old.as_ref().err(), new.as_ref().err());
     if let Ok(expected) = old {
         assert_eq!(expected, refs, "{bytes:?}");
     }

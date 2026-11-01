@@ -31,23 +31,19 @@ pub(super) fn build(
             let name = object.sym_name(symbol);
             if let Some(previous) = reservations[register] {
                 if previous != name {
-                    bail!(
-                        "{}: conflicting SPARC register reservations for %g{register}",
-                        object.name
-                    );
+                    bail!("{}: conflicting SPARC register reservations for %g{register}", object.name);
                 }
                 continue;
             }
             reservations[register] = Some(name);
             if !name.is_empty() {
                 for &id in retained {
-                    let library = dsos
-                        .get(id.index())
-                        .context("SPARC retained DSO index is out of range")?;
+                    let library = dsos.get(id.index()).context("SPARC retained DSO index is out of range")?;
                     if library.defs.contains_key(name)
-                        || library.refs.iter().any(|reference| {
-                            reference.kind != DsoRefKind::Needed && reference.name == name
-                        })
+                        || library
+                            .refs
+                            .iter()
+                            .any(|reference| reference.kind != DsoRefKind::Needed && reference.name == name)
                     {
                         bail!(
                             "{}: symbol {} has both SPARC register and ordinary types",
@@ -69,20 +65,17 @@ pub(super) fn build(
                     .context("SPARC register has no dynamic global")?;
                 (index, symbols.name_offsets[global].get())
             } else {
-                let index = DynamicSymbolId::from_u32(u32::try_from(next).map_err(|error| {
-                    int_context(error, "SPARC dynamic-symbol count exceeds u32")
-                })?);
+                let index = DynamicSymbolId::from_u32(
+                    u32::try_from(next)
+                        .map_err(|error| int_context(error, "SPARC dynamic-symbol count exceeds u32"))?,
+                );
                 next += 1;
-                let offset = u32::try_from(symbols.dynstr.len()).map_err(|error| {
-                    int_context(error, "SPARC dynamic string table exceeds 4 GiB")
-                })?;
+                let offset = u32::try_from(symbols.dynstr.len())
+                    .map_err(|error| int_context(error, "SPARC dynamic string table exceeds 4 GiB"))?;
                 symbols.dynstr.extend_from_slice(name);
                 symbols.dynstr.push(0);
                 if !symbols.hashes.is_empty() {
-                    let hashes = bald_layout_dyn_common::dynamic_symbol_hashes(
-                        name,
-                        bald_args_elf::HashStyle::Both,
-                    );
+                    let hashes = bald_layout_dyn_common::dynamic_symbol_hashes(name, bald_args_elf::HashStyle::Both);
                     symbols.hashes.push(DynamicSymbolHash::from(hashes));
                 }
                 (index, offset)

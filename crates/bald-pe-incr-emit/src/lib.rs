@@ -48,9 +48,10 @@ pub struct Emitted {
 
 /// The file offset of `rva` in the recorded output sections.
 pub fn file_offset(state: &State, rva: u64) -> Option<usize> {
-    state.outputs.iter().find_map(|o| {
-        (rva >= o.rva && rva < o.rva + o.size).then(|| (o.file_off + rva - o.rva) as usize)
-    })
+    state
+        .outputs
+        .iter()
+        .find_map(|o| (rva >= o.rva && rva < o.rva + o.size).then(|| (o.file_off + rva - o.rva) as usize))
 }
 
 struct Target {
@@ -66,83 +67,46 @@ fn resolve(
     index: usize,
     unwind: bool,
 ) -> Result<Target, String> {
-    let symbol = object
-        .symbols
-        .get(index)
-        .ok_or_else(|| format!("{}: a relocation names a missing symbol", object.name))?;
+    let symbol =
+        object.symbols.get(index).ok_or_else(|| format!("{}: a relocation names a missing symbol", object.name))?;
     if symbol.section_number > 0 {
-        let rva = if unwind {
-            layout.actual[index]
-        } else {
-            layout.public[index]
-        };
+        let rva = if unwind { layout.actual[index] } else { layout.public[index] };
         if rva != NO_RVA {
             let si = symbol.section_number as usize - 1;
             let out = layout.outs.get(si).copied().flatten();
-            return Ok(Target {
-                absolute: false,
-                rva,
-                out,
-            });
+            return Ok(Target { absolute: false, rva, out });
         }
         if symbol.storage_class != bald_coff_types::IMAGE_SYM_CLASS_EXTERNAL {
-            return Err(format!(
-                "{}: a relocation refers to a section this link leaves out",
-                object.name
-            ));
+            return Err(format!("{}: a relocation refers to a section this link leaves out", object.name));
         }
     } else if symbol.section_number == IMAGE_SYM_ABSOLUTE
         && symbol.storage_class != bald_coff_types::IMAGE_SYM_CLASS_EXTERNAL
     {
-        return Ok(Target {
-            absolute: true,
-            rva: u64::from(symbol.value),
-            out: None,
-        });
+        return Ok(Target { absolute: true, rva: u64::from(symbol.value), out: None });
     }
     let mut name = object.symbol_name(symbol);
     let mut fallback = object.weak_fallback_index(SymbolId::from_usize_unchecked(index));
     loop {
         match state.resolve(name) {
             Some(Resolved::Defined { rva, out }) => {
-                return Ok(Target {
-                    absolute: false,
-                    rva,
-                    out: Some(out),
-                });
+                return Ok(Target { absolute: false, rva, out: Some(out) });
             }
             Some(Resolved::Absolute(value)) => {
-                return Ok(Target {
-                    absolute: true,
-                    rva: value,
-                    out: None,
-                });
+                return Ok(Target { absolute: true, rva: value, out: None });
             }
             Some(Resolved::Address(rva)) => {
-                return Ok(Target {
-                    absolute: false,
-                    rva,
-                    out: None,
-                });
+                return Ok(Target { absolute: false, rva, out: None });
             }
             Some(Resolved::Gone) | None => {}
         }
         if matches!(name, b"__ImageBase" | b"___ImageBase" | b"__image_base__") {
-            return Ok(Target {
-                absolute: false,
-                rva: 0,
-                out: None,
-            });
+            return Ok(Target { absolute: false, rva: 0, out: None });
         }
         match fallback.take() {
             Some(next) => {
                 let next = &object.symbols[next.index()];
                 if next.section_number == IMAGE_SYM_ABSOLUTE {
-                    return Ok(Target {
-                        absolute: true,
-                        rva: u64::from(next.value),
-                        out: None,
-                    });
+                    return Ok(Target { absolute: true, rva: u64::from(next.value), out: None });
                 }
                 name = object.symbol_name(next);
             }
@@ -169,9 +133,7 @@ pub fn debug_target(
         unresolved: false,
         absolute: target.absolute,
         rva: target.rva,
-        out: target
-            .out
-            .map(bald_pe_write_types::OutputSectionId::from_u32),
+        out: target.out.map(bald_pe_write_types::OutputSectionId::from_u32),
     })
 }
 
@@ -187,11 +149,7 @@ fn unchanged_entry(state: &State, name: &[u8], rva: u64) -> bool {
     }
     state.objects[owner].detail.as_ref().is_none_or(|detail| {
         let key = bald_pe_incr_state::state::name_key(name);
-        detail
-            .pinned
-            .iter()
-            .any(|pin| pin.key == key && pin.rva == rva)
-            && state.slot_of(detail, rva).is_some()
+        detail.pinned.iter().any(|pin| pin.key == key && pin.rva == rva) && state.slot_of(detail, rva).is_some()
     })
 }
 
@@ -219,15 +177,13 @@ fn relocate(
             && r.rtype == 6
             && !layout.thunks.is_empty()
             && !unwind
-            && object.symbols[r.symbol.index()].storage_class
-                != bald_coff_types::IMAGE_SYM_CLASS_EXTERNAL
+            && object.symbols[r.symbol.index()].storage_class != bald_coff_types::IMAGE_SYM_CLASS_EXTERNAL
         {
             let at = r.virtual_address as usize;
             if let Some(field) = bytes.get(at..at + 4) {
                 let addend = u32::from_le_bytes(field.try_into().unwrap()) as u64;
                 let address = target.rva.wrapping_add(addend);
-                if let Some(&(public, _)) = layout.thunks.iter().find(|&&(_, body)| body == address)
-                {
+                if let Some(&(public, _)) = layout.thunks.iter().find(|&&(_, body)| body == address) {
                     target.rva = public.wrapping_sub(addend);
                 }
             }
@@ -235,42 +191,37 @@ fn relocate(
         if bald_pe_incr_refs::is_address(state.machine, r.rtype) {
             let index = r.symbol.index();
             let own = layout.actual[index] != NO_RVA;
-            let private =
-                object.symbols[index].storage_class != bald_coff_types::IMAGE_SYM_CLASS_EXTERNAL;
+            let private = object.symbols[index].storage_class != bald_coff_types::IMAGE_SYM_CLASS_EXTERNAL;
             if own && private && !unwind && layout.shared[si] {
-                if target.out.is_some_and(|out| {
-                    state.outputs[out as usize].chars & bald_coff_types::IMAGE_SCN_CNT_CODE != 0
-                }) {
+                if target
+                    .out
+                    .is_some_and(|out| state.outputs[out as usize].chars & bald_coff_types::IMAGE_SCN_CNT_CODE != 0)
+                {
                     if state.code.retained.binary_search(&target.rva).is_err() {
                         emitted.code.retained.push(target.rva);
                     }
                 } else {
                     emitted.private_data = true;
                 }
-            } else if target.out.is_some_and(|out| {
-                state.outputs[out as usize].chars & bald_coff_types::IMAGE_SCN_CNT_CODE != 0
-            }) && !(own && (unwind || private))
+            } else if target
+                .out
+                .is_some_and(|out| state.outputs[out as usize].chars & bald_coff_types::IMAGE_SCN_CNT_CODE != 0)
+                && !(own && (unwind || private))
                 && bald_pe_incr_refs::has_addend(state.machine, r, &bytes)
                 && state.code.entry.binary_search(&target.rva).is_err()
             {
                 let direct = own && layout.actual[index] == layout.public[index]
                     || state.machine == bald_coff_types::IMAGE_FILE_MACHINE_I386
                         && (layouts.iter().any(|l| {
-                            l.actual.iter().zip(&l.public).any(|(&actual, &public)| {
-                                actual == target.rva && public == target.rva
-                            })
-                        }) || unchanged_entry(
-                            state,
-                            object.symbol_name(&object.symbols[index]),
-                            target.rva,
-                        ));
+                            l.actual
+                                .iter()
+                                .zip(&l.public)
+                                .any(|(&actual, &public)| actual == target.rva && public == target.rva)
+                        }) || unchanged_entry(state, object.symbol_name(&object.symbols[index]), target.rva));
                 if direct {
                     emitted.code.entry.push(target.rva);
                 } else {
-                    return Err(format!(
-                        "{} has a displaced code reference requiring a full link",
-                        object.name
-                    ));
+                    return Err(format!("{} has a displaced code reference requiring a full link", object.name));
                 }
             }
         }
@@ -296,18 +247,12 @@ fn relocate(
                 object.name
             ));
         }
-        let number = out
-            .and_then(|out| numbers.get(out as usize).copied())
-            .filter(|&n| n != 0);
+        let number = out.and_then(|out| numbers.get(out as usize).copied()).filter(|&n| n != 0);
         if section_relative(state.arm64(), r.rtype) && number.is_none() {
-            return Err(format!(
-                "{} has a section-relative relocation to a symbol outside any section",
-                object.name
-            ));
+            return Err(format!("{} has a section-relative relocation to a symbol outside any section", object.name));
         }
-        let section_offset = out
-            .and_then(|out| state.outputs.get(out as usize))
-            .map(|o| target.rva.wrapping_sub(o.rva));
+        let section_offset =
+            out.and_then(|out| state.outputs.get(out as usize)).map(|o| target.rva.wrapping_sub(o.rva));
         apply_reloc(
             &mut bytes,
             RelocInput {
@@ -335,11 +280,8 @@ fn backed(
     offset: u64,
     len: u64,
 ) -> Result<(usize, usize), String> {
-    let header = headers
-        .sections
-        .iter()
-        .find(|h| u64::from(h.rva) == output.rva)
-        .ok_or("zero fill has no output header")?;
+    let header =
+        headers.sections.iter().find(|h| u64::from(h.rva) == output.rva).ok_or("zero fill has no output header")?;
     if output.file_off != u64::from(header.raw_offset) {
         return Err("zero fill has foreign file backing".into());
     }
@@ -349,10 +291,7 @@ fn backed(
         .checked_add(offset.min(u64::from(header.raw_size)))
         .and_then(|n| usize::try_from(n).ok())
         .ok_or("zero fill file coordinate overflows")?;
-    Ok((
-        at,
-        usize::try_from(len).map_err(|_| "zero fill length exceeds usize")?,
-    ))
+    Ok((at, usize::try_from(len).map_err(|_| "zero fill length exceeds usize")?))
 }
 
 /// Fill the slots the re-placed object freed: traps in code, zeros in data.
@@ -364,10 +303,7 @@ pub fn clear(
 ) -> Result<(), String> {
     for &(out, off, capacity, code) in &layout.freed {
         let o = &state.outputs[out as usize];
-        if o.file_off != 0
-            && o.chars & bald_coff_types::IMAGE_SCN_CNT_UNINITIALIZED_DATA == 0
-            && capacity > 0
-        {
+        if o.file_off != 0 && o.chars & bald_coff_types::IMAGE_SCN_CNT_UNINITIALIZED_DATA == 0 && capacity > 0 {
             let (at, capacity) = if o.size > o.reserve.1 {
                 backed(o, headers, off, capacity)?
             } else {
@@ -396,16 +332,10 @@ pub fn emit(
     let mut emitted = Emitted::default();
     for p in &layout.placed {
         let o = &state.outputs[p.out as usize];
-        if object.sections[p.section].characteristics
-            & bald_coff_types::IMAGE_SCN_CNT_UNINITIALIZED_DATA
-            != 0
-        {
+        if object.sections[p.section].characteristics & bald_coff_types::IMAGE_SCN_CNT_UNINITIALIZED_DATA != 0 {
             if o.file_off != 0 {
-                let size = u64::from(
-                    object.sections[p.section]
-                        .size_of_raw_data
-                        .max(object.sections[p.section].virtual_size),
-                );
+                let size =
+                    u64::from(object.sections[p.section].size_of_raw_data.max(object.sections[p.section].virtual_size));
                 let (at, len) = backed(o, headers, p.off, size)?;
                 if len != 0 {
                     image.fill(at, len, 0)?;
@@ -413,23 +343,8 @@ pub fn emit(
             }
             continue;
         }
-        let mut bytes = relocate(
-            state,
-            numbers,
-            object,
-            layout,
-            layouts,
-            p.section,
-            o.rva + p.off,
-            &mut emitted,
-        )?;
-        pad(
-            &mut bytes,
-            p.capacity as usize,
-            p.off,
-            p.code,
-            state.arm64(),
-        );
+        let mut bytes = relocate(state, numbers, object, layout, layouts, p.section, o.rva + p.off, &mut emitted)?;
+        pad(&mut bytes, p.capacity as usize, p.off, p.code, state.arm64());
         image.write((o.file_off + p.off) as usize, &bytes)?;
     }
     for &si in &layout.pdata {
@@ -445,11 +360,7 @@ pub fn emit(
 /// Write the layout's jumps at moved functions' old addresses. Run after
 /// every object is emitted: a name another object gave up has its jump in
 /// that object's freed space, which its emission fills with traps.
-pub fn jumps(
-    state: &State,
-    layout: &Layout,
-    image: &mut bald_pe_incr_image::image::Image<'_>,
-) -> Result<(), String> {
+pub fn jumps(state: &State, layout: &Layout, image: &mut bald_pe_incr_image::image::Image<'_>) -> Result<(), String> {
     for &(old, new) in &layout.thunks {
         let at = file_offset(state, old).ok_or("a jump's address is outside the image")?;
         image.write(at, &jump(state.arm64(), old, new)?)?;

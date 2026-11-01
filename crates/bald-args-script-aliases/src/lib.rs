@@ -11,21 +11,21 @@ pub fn section_overrides(script: &Sections, starts: &[(String, u64)]) -> Vec<(St
     starts
         .iter()
         .filter(|(name, _)| {
-            !matches!(name.as_str(), ".text" | ".data" | ".bss") || script.refs(|expr, found| {
-            if expr.any(&|e| matches!(e, Expr::SegmentStart(segment, _) if segment == &name[1..])) {
-                found.push(b"".as_slice());
-            }
-        }).is_empty()
+            !matches!(name.as_str(), ".text" | ".data" | ".bss")
+                || script
+                    .refs(|expr, found| {
+                        if expr.any(&|e| matches!(e, Expr::SegmentStart(segment, _) if segment == &name[1..])) {
+                            found.push(b"".as_slice());
+                        }
+                    })
+                    .is_empty()
         })
         .cloned()
         .collect()
 }
 
 /// Promote aliases read by an implicit script, discovered after CLI parsing.
-pub fn implicit_assignments(
-    script: Option<&Sections>,
-    aliases: &mut Vec<(String, String)>,
-) -> Vec<Assign> {
+pub fn implicit_assignments(script: Option<&Sections>, aliases: &mut Vec<(String, String)>) -> Vec<Assign> {
     if aliases.is_empty() {
         return Vec::new();
     }
@@ -36,11 +36,7 @@ pub fn implicit_assignments(
     if reads.is_empty() {
         return Vec::new();
     }
-    let assigned: rustc_hash::FxHashSet<_> = script
-        .symbols()
-        .into_iter()
-        .map(|(name, ..)| name)
-        .collect();
+    let assigned: rustc_hash::FxHashSet<_> = script.symbols().into_iter().map(|(name, ..)| name).collect();
     // One alias cannot have an intermediate dependency. Move its strings into
     // the assignment instead of building traversal tables and cloning them.
     if let [(name, target)] = aliases.as_slice() {
@@ -61,15 +57,10 @@ pub fn implicit_assignments(
         }
         return Vec::new();
     }
-    let by_name: rustc_hash::FxHashMap<_, _> = aliases
-        .iter()
-        .enumerate()
-        .map(|(i, (name, _))| (name.as_bytes(), i))
-        .collect();
-    let mut roots = reads
-        .into_iter()
-        .filter(|name| !assigned.contains(*name))
-        .filter_map(|name| by_name.get(name).copied());
+    let by_name: rustc_hash::FxHashMap<_, _> =
+        aliases.iter().enumerate().map(|(i, (name, _))| (name.as_bytes(), i)).collect();
+    let mut roots =
+        reads.into_iter().filter(|name| !assigned.contains(*name)).filter_map(|name| by_name.get(name).copied());
     let Some(first) = roots.next() else {
         return Vec::new();
     };

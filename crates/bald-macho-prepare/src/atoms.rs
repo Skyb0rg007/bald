@@ -47,9 +47,10 @@ pub fn split(opts: AtomOptions<'_>, objects: &mut [MachoObject]) -> Split {
     let large_arm64 = objects.iter().any(|object| {
         object.cputype == bald_macho_types::CPU_TYPE_ARM64
             && object.flags & bald_macho_types::MH_SUBSECTIONS_VIA_SYMBOLS != 0
-            && object.sections.iter().any(|section| {
-                bald_macho_atoms::splittable(section) && section.size >= (1 << 27) - (1 << 24)
-            })
+            && object
+                .sections
+                .iter()
+                .any(|section| bald_macho_atoms::splittable(section) && section.size >= (1 << 27) - (1 << 24))
     });
     // Without dead stripping, only weak functions need atoms: to coalesce
     // their copies, and for deduplication to fold them.
@@ -70,11 +71,7 @@ pub fn split(opts: AtomOptions<'_>, objects: &mut [MachoObject]) -> Split {
             literal_folds: if opts.deduplicate_strings == Some(false) {
                 Folds::default()
             } else {
-                bald_macho_literal_fold::fold_literals_routed(
-                    objects,
-                    opts.separate_cstring_literals,
-                    opts.routing,
-                )
+                bald_macho_literal_fold::fold_literals_routed(objects, opts.separate_cstring_literals, opts.routing)
             },
             unwind_edges: None,
         };
@@ -94,15 +91,9 @@ pub fn split(opts: AtomOptions<'_>, objects: &mut [MachoObject]) -> Split {
         literal_folds: if opts.deduplicate_strings == Some(false) {
             Folds::default()
         } else {
-            bald_macho_literal_fold::fold_literals_routed(
-                objects,
-                opts.separate_cstring_literals,
-                opts.routing,
-            )
+            bald_macho_literal_fold::fold_literals_routed(objects, opts.separate_cstring_literals, opts.routing)
         },
-        unwind_edges: opts
-            .dead_strip
-            .then(|| bald_macho_live::unwind_edges(objects)),
+        unwind_edges: opts.dead_strip.then(|| bald_macho_live::unwind_edges(objects)),
     }
 }
 pub fn plan(
@@ -152,19 +143,12 @@ pub fn plan(
                 // Explicit exports root executable definitions too. Export
                 // lists localize the other dylib definitions, which may die.
                 let listed = opts.exported.is_some() || opts.unexported.is_some();
-                let policy = bald_macho_link_synthetics::common::IndexedVisibility::new(
-                    opts.exported,
-                    opts.unexported,
-                    None,
-                );
+                let policy =
+                    bald_macho_link_synthetics::common::IndexedVisibility::new(opts.exported, opts.unexported, None);
                 let exported = |name: &[u8]| policy.is_exported(name);
                 let globals = bald_macho_live::roots::Globals {
                     all: dylib && !listed,
-                    exported: if listed && (dylib || opts.exported.is_some()) {
-                        Some(&exported)
-                    } else {
-                        None
-                    },
+                    exported: if listed && (dylib || opts.exported.is_some()) { Some(&exported) } else { None },
                 };
                 roots.extend(opts.aliases.iter().filter_map(|(_, alias)| {
                     (globals.all || globals.exported.is_some_and(|keep| keep(alias.as_bytes())))
@@ -180,31 +164,22 @@ pub fn plan(
                     opts.aliases,
                 ))
             }
-            None if !opts.dead_strip => bald_macho_coalesce::coalesce_with_aliases(
-                objects_view,
-                names,
-                object_names,
-                opts.aliases,
-            ),
+            None if !opts.dead_strip => {
+                bald_macho_coalesce::coalesce_with_aliases(objects_view, names, object_names, opts.aliases)
+            }
             None => None,
         },
     );
     if let Some(live) = &live
         && !opts.why_live.is_empty()
     {
-        eprint!(
-            "{}",
-            bald_macho_why_live::report(objects, live, opts.why_live)
-        );
+        eprint!("{}", bald_macho_why_live::report(objects, live, opts.why_live));
     }
     if live.is_some() || !weak_folds.is_empty() {
         bald_macho_coalesce::rehome_folds(&mut folds, live.as_ref(), &weak_folds);
         bald_macho_eh_prune::prune_eh_frame(objects, |atom| {
-            live.as_ref()
-                .is_none_or(|live| live.get(atom).unwrap_or(true))
-                && weak_folds
-                    .binary_search_by_key(&atom, |&(from, _)| from)
-                    .is_err()
+            live.as_ref().is_none_or(|live| live.get(atom).unwrap_or(true))
+                && weak_folds.binary_search_by_key(&atom, |&(from, _)| from).is_err()
         });
     }
     // Coalescing preserves selected bodies even when a local alias reached a loser.
@@ -219,18 +194,14 @@ pub fn plan(
     // strongest alignment even when the more aligned atom was folded away.
     // Do this after rehoming so a discarded representative cannot lose it.
     for (&atom, &representative) in &folds {
-        if live
-            .as_ref()
-            .is_some_and(|live| live.get(atom) == Some(false))
-        {
+        if live.as_ref().is_some_and(|live| live.get(atom) == Some(false)) {
             continue;
         }
         let align = objects[atom.object().index()].sections[atom.section().index()].align_pow2;
         if align == 0 {
             continue;
         }
-        let kept = &mut objects[representative.object().index()].sections
-            [representative.section().index()];
+        let kept = &mut objects[representative.object().index()].sections[representative.section().index()];
         if align > kept.align_pow2 {
             kept.align_pow2 = align;
         }

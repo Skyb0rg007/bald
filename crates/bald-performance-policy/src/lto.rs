@@ -5,9 +5,7 @@ pub struct LtoPolicy {
     parallel_generated_objects: usize,
 }
 
-pub const PRODUCTION: LtoPolicy = LtoPolicy {
-    parallel_generated_objects: 4,
-};
+pub const PRODUCTION: LtoPolicy = LtoPolicy { parallel_generated_objects: 4 };
 
 impl LtoPolicy {
     #[inline]

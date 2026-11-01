@@ -19,11 +19,7 @@ impl Array {
         };
         let section = &obj.sections[index];
         let name = obj.section_name(section);
-        if name != prefix
-            && name
-                .strip_prefix(prefix)
-                .is_none_or(|rest| !rest.starts_with(b"."))
-        {
+        if name != prefix && name.strip_prefix(prefix).is_none_or(|rest| !rest.starts_with(b".")) {
             return Ok(None);
         }
         let word = if obj.elf32 { 4 } else { 8 };
@@ -32,10 +28,7 @@ impl Array {
             "{}: legacy constructor/destructor array has a partial pointer entry",
             obj.name
         );
-        Ok(Some(Self {
-            size: section.sh_size,
-            word,
-        }))
+        Ok(Some(Self { size: section.sh_size, word }))
     }
 
     /// Move the whole pointer while retaining byte order inside it.
@@ -68,10 +61,7 @@ mod tests {
     #[test]
     fn pointer_permutation_preserves_each_byte_and_both_word_widths() {
         for word in [4, 8] {
-            let array = Array {
-                size: 3 * word as u64,
-                word,
-            };
+            let array = Array { size: 3 * word as u64, word };
             let original: Vec<_> = (0..array.size as u8).collect();
             let mut bytes = original.clone();
             array.reverse(&mut bytes);

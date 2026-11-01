@@ -15,11 +15,7 @@ fn object(machine: u16, delta: u32) -> Vec<u8> {
     bytes[12..16].copy_from_slice(&((aliases * 3) as u32).to_le_bytes());
     for si in 0..sections {
         let at = 20 + si * 40;
-        let name = if si % 3 == 0 {
-            b".rdata".as_slice()
-        } else {
-            b".data"
-        };
+        let name = if si % 3 == 0 { b".rdata".as_slice() } else { b".data" };
         bytes[at..at + name.len()].copy_from_slice(name);
         bytes[at + 16..at + 20].copy_from_slice(&64u32.to_le_bytes());
         let data = 20 + sections * 40 + si * 64;
@@ -55,10 +51,7 @@ fn many_private_defaults_keep_duplicate_section_identities_across_edits() {
     if !tools() {
         return;
     }
-    for (target, machine) in [
-        ("x86_64-pc-windows-msvc", 0x8664),
-        ("aarch64-pc-windows-msvc", 0xaa64),
-    ] {
+    for (target, machine) in [("x86_64-pc-windows-msvc", 0x8664), ("aarch64-pc-windows-msvc", 0xaa64)] {
         let t = P::new();
         let mut source = String::from("int entry(void){return 42;}\n");
         for i in 0..16 {
@@ -86,20 +79,10 @@ fn many_private_defaults_keep_duplicate_section_identities_across_edits() {
                         "/entry:entry",
                         "/subsystem:console",
                     ])
-                    .arg(format!(
-                        "/out:{}",
-                        t.path(&format!("{prefix}.exe")).display()
-                    ))
+                    .arg(format!("/out:{}", t.path(&format!("{prefix}.exe")).display()))
                     .arg(&entry)
                     .arg(&owner)
-                    .env(
-                        "BALD_CACHE",
-                        if fresh {
-                            "0".into()
-                        } else {
-                            t.path("warm.cache").into_os_string()
-                        },
-                    )
+                    .env("BALD_CACHE", if fresh { "0".into() } else { t.path("warm.cache").into_os_string() })
                     .output()
                     .unwrap();
                 let log = String::from_utf8(output.stderr).unwrap();
@@ -121,10 +104,7 @@ fn many_private_defaults_keep_duplicate_section_identities_across_edits() {
             for i in 0..16 {
                 let value = u64::from_le_bytes(pointers[i * 8..i * 8 + 8].try_into().unwrap());
                 let expected = ((i * 7 % 24) * 3 + (i + delta as usize) % 64) % 251;
-                assert_eq!(
-                    read_at_rva(&image, value - state.image_base, 1),
-                    [expected as u8]
-                );
+                assert_eq!(read_at_rva(&image, value - state.image_base, 1), [expected as u8]);
             }
             assert!(link(false).contains("null-link"));
         }

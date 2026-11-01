@@ -76,11 +76,7 @@ where
         CB: ProducerCallback<Self::Item>,
     {
         let len = self.len();
-        return self.base.with_producer(Callback {
-            callback,
-            item: self.item,
-            len,
-        });
+        return self.base.with_producer(Callback { callback, item: self.item, len });
 
         struct Callback<CB, T> {
             callback: CB,
@@ -121,12 +117,7 @@ where
     P: Producer,
 {
     fn new(base: P, item: P::Item, len: usize) -> Self {
-        IntersperseProducer {
-            base,
-            item,
-            len,
-            clone_first: false,
-        }
+        IntersperseProducer { base, item, len, clone_first: false }
     }
 }
 
@@ -166,12 +157,8 @@ where
         let base_index = (index + !self.clone_first as usize) / 2;
         let (left_base, right_base) = self.base.split_at(base_index);
 
-        let left = IntersperseProducer {
-            base: left_base,
-            item: self.item.clone(),
-            len: index,
-            clone_first: self.clone_first,
-        };
+        let left =
+            IntersperseProducer { base: left_base, item: self.item.clone(), len: index, clone_first: self.clone_first };
 
         let right = IntersperseProducer {
             base: right_base,
@@ -189,11 +176,7 @@ where
     where
         F: Folder<Self::Item>,
     {
-        let folder1 = IntersperseFolder {
-            base: folder,
-            item: self.item,
-            clone_first: self.clone_first,
-        };
+        let folder1 = IntersperseFolder { base: folder, item: self.item, clone_first: self.clone_first };
         self.base.fold_with(folder1).base
     }
 }
@@ -278,11 +261,7 @@ where
     C: Consumer<T>,
 {
     fn new(base: C, item: T) -> Self {
-        IntersperseConsumer {
-            base,
-            item,
-            clone_first: false.into(),
-        }
+        IntersperseConsumer { base, item, clone_first: false.into() }
     }
 }
 
@@ -301,21 +280,13 @@ where
         let base_index = index + index.saturating_sub(!self.clone_first.get() as usize);
         let (left, right, reducer) = self.base.split_at(base_index);
 
-        let right = IntersperseConsumer {
-            base: right,
-            item: self.item.clone(),
-            clone_first: true.into(),
-        };
+        let right = IntersperseConsumer { base: right, item: self.item.clone(), clone_first: true.into() };
         self.base = left;
         (self, right, reducer)
     }
 
     fn into_folder(self) -> Self::Folder {
-        IntersperseFolder {
-            base: self.base.into_folder(),
-            item: self.item,
-            clone_first: self.clone_first.get(),
-        }
+        IntersperseFolder { base: self.base.into_folder(), item: self.item, clone_first: self.clone_first.get() }
     }
 
     fn full(&self) -> bool {
@@ -384,11 +355,7 @@ where
             };
             first.into_iter().chain(iter::once(item))
         }));
-        IntersperseFolder {
-            base,
-            item: between_item,
-            clone_first,
-        }
+        IntersperseFolder { base, item: between_item, clone_first }
     }
 
     fn complete(self) -> C::Result {

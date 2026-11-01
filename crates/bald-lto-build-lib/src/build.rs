@@ -29,27 +29,16 @@ impl Sdk<'_> {
     }
 }
 
-pub fn helper(
-    options: &Options,
-    verify: impl FnOnce(&Path, &str, &Path) -> Result<()>,
-) -> Result<Built> {
+pub fn helper(options: &Options, verify: impl FnOnce(&Path, &str, &Path) -> Result<()>) -> Result<Built> {
     let sdk = Sdk(options);
     let version = sdk.config(&["--version"])?;
-    let major: u32 = version
-        .split('.')
-        .next()
-        .context("missing LLVM version")?
-        .parse()
-        .context("invalid LLVM major version")?;
+    let major: u32 =
+        version.split('.').next().context("missing LLVM version")?.parse().context("invalid LLVM major version")?;
     ensure!(
         sdk.config(&["--shared-mode", "lto", "all-targets"])? == "shared",
         "the helper must share the LLVM runtime with libLTO; use a shared LLVM SDK"
     );
-    let name = format!(
-        "{}bald-lto-{major}{}",
-        std::env::consts::DLL_PREFIX,
-        std::env::consts::DLL_SUFFIX
-    );
+    let name = format!("{}bald-lto-{major}{}", std::env::consts::DLL_PREFIX, std::env::consts::DLL_SUFFIX);
     let output = match &options.install_dir {
         Some(dir) => dir.join(&name),
         None => options.output.clone().unwrap_or_else(|| {
@@ -61,29 +50,18 @@ pub fn helper(
         }),
     };
     let output = std::path::absolute(output)?;
-    let parent = output
-        .parent()
-        .context("helper output has no parent directory")?;
+    let parent = output.parent().context("helper output has no parent directory")?;
     std::fs::create_dir_all(parent)?;
     let output = if output.exists() {
         output.canonicalize()?
     } else {
-        parent.canonicalize()?.join(
-            output
-                .file_name()
-                .context("helper output has no file name")?,
-        )
+        parent.canonicalize()?.join(output.file_name().context("helper output has no file name")?)
     };
-    let temporary_dir = tempfile::Builder::new()
-        .prefix(".bald-lto-build-")
-        .tempdir_in(output.parent().unwrap())?;
+    let temporary_dir = tempfile::Builder::new().prefix(".bald-lto-build-").tempdir_in(output.parent().unwrap())?;
     let temporary = temporary_dir.path().join(&name);
     let bindir = PathBuf::from(sdk.config(&["--bindir"])?);
-    let compiler = options.cxx.clone().unwrap_or_else(|| {
-        bindir
-            .join(format!("clang++{}", std::env::consts::EXE_SUFFIX))
-            .into()
-    });
+    let compiler =
+        options.cxx.clone().unwrap_or_else(|| bindir.join(format!("clang++{}", std::env::consts::EXE_SUFFIX)).into());
     let sources = match &options.sources {
         Some(sources) => sources.clone(),
         None => {
@@ -94,14 +72,9 @@ pub fn helper(
     };
     let mut command = Command::new(&compiler);
     command.args(["main.cpp", "metadata.cpp"].map(|name| crate::flags::path(&sources.join(name))));
-    command
-        .args(crate::flags::compiler(&options.llvm_config)?)
-        .args(["-std=c++17", "-O2"]);
+    command.args(crate::flags::compiler(&options.llvm_config)?).args(["-std=c++17", "-O2"]);
     if cfg!(target_os = "macos") {
-        command
-            .arg("-dynamiclib")
-            .arg("-fPIC")
-            .arg(format!("-Wl,-install_name,@rpath/{name}"));
+        command.arg("-dynamiclib").arg("-fPIC").arg(format!("-Wl,-install_name,@rpath/{name}"));
     } else {
         command.arg("-shared");
         if !cfg!(windows) {
@@ -125,10 +98,6 @@ pub fn helper(
         if diagnostics.is_empty() { "" } else { ":\n" }
     );
     verify(&temporary, &version, &bindir)?;
-    std::fs::rename(&temporary, &output)
-        .with_context(|| format!("cannot install {}", output.display()))?;
-    Ok(Built {
-        path: output,
-        version,
-    })
+    std::fs::rename(&temporary, &output).with_context(|| format!("cannot install {}", output.display()))?;
+    Ok(Built { path: output, version })
 }

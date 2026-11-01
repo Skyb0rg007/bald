@@ -22,18 +22,14 @@ pub struct GcFileEdges<'link> {
 }
 
 impl<'link> GcFileEdges<'link> {
-    pub fn validated(
-        edges: &'link [GcEdge],
-        offsets: &'link [u32],
-        section_count: usize,
-    ) -> Option<Self> {
+    pub fn validated(edges: &'link [GcEdge], offsets: &'link [u32], section_count: usize) -> Option<Self> {
         if offsets.len() != section_count + 1
             || offsets.first().copied()? != 0
             || offsets.last().copied()? as usize != edges.len()
             || offsets.windows(2).any(|pair| pair[0] > pair[1])
-            || edges.iter().any(|&edge| {
-                matches!(edge.target(), GcEdgeTarget::Local(section) if section.index() >= section_count)
-            })
+            || edges
+                .iter()
+                .any(|&edge| matches!(edge.target(), GcEdgeTarget::Local(section) if section.index() >= section_count))
         {
             return None;
         }
@@ -43,17 +39,10 @@ impl<'link> GcFileEdges<'link> {
     /// # Safety
     /// Offsets must partition the edges by input section and every local
     /// target must identify a section in this file.
-    pub unsafe fn built(
-        edges: &'link [GcEdge],
-        offsets: &'link [u32],
-        section_count: usize,
-    ) -> Self {
+    pub unsafe fn built(edges: &'link [GcEdge], offsets: &'link [u32], section_count: usize) -> Self {
         debug_assert_eq!(offsets.len(), section_count + 1);
         debug_assert_eq!(offsets.first(), Some(&0));
-        debug_assert_eq!(
-            offsets.last().copied().map(|n| n as usize),
-            Some(edges.len())
-        );
+        debug_assert_eq!(offsets.last().copied().map(|n| n as usize), Some(edges.len()));
         Self { edges, offsets }
     }
 
@@ -130,12 +119,8 @@ impl GcEdge {
 
     #[inline]
     pub fn merge_parts(self) -> Option<(SectionId, MergeOffset)> {
-        (self.global_index().is_none() && self.0 > u64::from(u32::MAX)).then(|| {
-            (
-                SectionId::from_u32((self.0 >> 32) as u32),
-                MergeOffset(self.0 as u32),
-            )
-        })
+        (self.global_index().is_none() && self.0 > u64::from(u32::MAX))
+            .then(|| (SectionId::from_u32((self.0 >> 32) as u32), MergeOffset(self.0 as u32)))
     }
 
     #[inline]
@@ -160,9 +145,7 @@ impl MergeOffset {
 
     #[inline]
     pub fn from_relocation(value: i128) -> Option<Self> {
-        (0..=u64::MAX as i128)
-            .contains(&value)
-            .then(|| u32::try_from(value).map(Self).unwrap_or(Self::OVERFLOW))
+        (0..=u64::MAX as i128).contains(&value).then(|| u32::try_from(value).map(Self).unwrap_or(Self::OVERFLOW))
     }
 
     #[inline]

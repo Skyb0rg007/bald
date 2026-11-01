@@ -13,18 +13,12 @@ struct Abbrev {
 }
 
 fn take<'a>(reader: &mut Reader<'a>, count: usize) -> Result<&'a [u8]> {
-    reader
-        .bytes
-        .take(count)
-        .context("truncated .debug_names table")
+    reader.bytes.take(count).context("truncated .debug_names table")
 }
 
 fn words<'a>(reader: &mut Reader<'a>, count: u32) -> Result<&'a [[u8; 4]]> {
     let count = count as usize;
-    ensure!(
-        count <= reader.left() / 4,
-        ".debug_names count exceeds its unit"
-    );
+    ensure!(count <= reader.left() / 4, ".debug_names count exceeds its unit");
     // The division check also proves the multiplication cannot overflow.
     Ok(take(reader, count * 4)?.as_chunks::<4>().0)
 }
@@ -52,24 +46,12 @@ fn abbrevs(bytes: &[u8]) -> Result<FxHashMap<u64, Abbrev>> {
                 break;
             }
             ensure!(index != 0 && form != 0, "invalid .debug_names abbreviation");
-            ensure!(
-                index != 4 || matches!(form, 0x13 | 0x19),
-                "invalid .debug_names parent form"
-            );
+            ensure!(index != 4 || matches!(form, 0x13 | 0x19), "invalid .debug_names parent form");
             attrs.push((index, form));
         }
         let implicit_cu = !attrs.iter().any(|&(index, _)| index == 1);
         ensure!(
-            result
-                .insert(
-                    code,
-                    Abbrev {
-                        tag,
-                        attrs,
-                        implicit_cu
-                    }
-                )
-                .is_none(),
+            result.insert(code, Abbrev { tag, attrs, implicit_cu }).is_none(),
             "duplicate .debug_names abbreviation"
         );
     }
@@ -96,28 +78,16 @@ fn ascii_hash(bytes: &[u8]) -> u32 {
     for &[a, b, c, d] in groups {
         let first = u32::from(a.to_ascii_lowercase()) * 33 + u32::from(b.to_ascii_lowercase());
         let second = u32::from(c.to_ascii_lowercase()) * 33 + u32::from(d.to_ascii_lowercase());
-        hash = hash
-            .wrapping_mul(1_185_921)
-            .wrapping_add(first * 1_089 + second);
+        hash = hash.wrapping_mul(1_185_921).wrapping_add(first * 1_089 + second);
     }
     for &byte in tail {
-        hash = hash
-            .wrapping_mul(33)
-            .wrapping_add(u32::from(byte.to_ascii_lowercase()));
+        hash = hash.wrapping_mul(33).wrapping_add(u32::from(byte.to_ascii_lowercase()));
     }
     hash
 }
 
-pub(super) fn unit<'a>(
-    out: &mut Index<'a>,
-    reader: &mut Reader<'_>,
-    strings: &'a [u8],
-    ordinal: usize,
-) -> Result<()> {
-    ensure!(
-        reader.u16()? == 5 && reader.u16()? == 0,
-        "--debug-names: unsupported version or padding"
-    );
+pub(super) fn unit<'a>(out: &mut Index<'a>, reader: &mut Reader<'_>, strings: &'a [u8], ordinal: usize) -> Result<()> {
+    ensure!(reader.u16()? == 5 && reader.u16()? == 0, "--debug-names: unsupported version or padding");
     let cu_count = reader.u32()?;
     let local_types = reader.u32()?;
     let foreign_types = reader.u32()?;
@@ -134,28 +104,15 @@ pub(super) fn unit<'a>(
     } else if out.augmentation != augmentation {
         out.augmentation.clear();
     }
-    let base_cu = u32::try_from(out.units.len())
-        .map_err(|e| int_context(e, "too many .debug_names compilation units"))?;
+    let base_cu =
+        u32::try_from(out.units.len()).map_err(|e| int_context(e, "too many .debug_names compilation units"))?;
     let endian = reader.endian;
-    out.units.extend(
-        words(reader, cu_count)?
-            .iter()
-            .map(|bytes| word(bytes, endian)),
-    );
+    out.units.extend(words(reader, cu_count)?.iter().map(|bytes| word(bytes, endian)));
     words(reader, local_types)?;
     take(reader, foreign_types as usize * 8)?;
     let buckets = words(reader, bucket_count)?;
-    ensure!(
-        buckets
-            .iter()
-            .all(|bytes| word(bytes, endian) <= name_count),
-        "invalid .debug_names bucket index"
-    );
-    let hashes = if bucket_count == 0 {
-        &[][..]
-    } else {
-        words(reader, name_count)?
-    };
+    ensure!(buckets.iter().all(|bytes| word(bytes, endian) <= name_count), "invalid .debug_names bucket index");
+    let hashes = if bucket_count == 0 { &[][..] } else { words(reader, name_count)? };
     let string_offsets = words(reader, name_count)?;
     let entry_offsets = words(reader, name_count)?;
     let abbreviations = abbrevs(take(reader, abbrev_size as usize)?)?;
@@ -165,9 +122,7 @@ pub(super) fn unit<'a>(
     for (row, (string, offset)) in string_offsets.iter().zip(entry_offsets).enumerate() {
         let string = word(string, endian);
         let offset = word(offset, endian);
-        let tail = strings
-            .get(string as usize..)
-            .context(".debug_names string offset exceeds .debug_str")?;
+        let tail = strings.get(string as usize..).context(".debug_names string offset exceeds .debug_str")?;
         // Empty and one-byte names avoid the library call; longer names use
         // the existing bounded byte-search dispatch.
         let length = match tail {
@@ -181,26 +136,16 @@ pub(super) fn unit<'a>(
             ascii_hash(bytes)
         } else {
             word(
-                hashes.get(row).context(
-                    "--debug-names: a hashless index with non-ASCII names is unsupported",
-                )?,
+                hashes.get(row).context("--debug-names: a hashless index with non-ASCII names is unsupported")?,
                 endian,
             )
         };
         let name = *out.by_name.entry(bytes).or_insert_with(|| {
             let index = out.names.len();
-            out.names.push(Name {
-                bytes,
-                string,
-                hash,
-                entries: Vec::new(),
-            });
+            out.names.push(Name { bytes, string, hash, entries: Vec::new() });
             index
         });
-        ensure!(
-            out.names[name].hash == hash,
-            "inconsistent .debug_names hashes for the same name"
-        );
+        ensure!(out.names[name].hash == hash, "inconsistent .debug_names hashes for the same name");
         let mut entry = Reader::at(pool, offset as usize)?.with_endian(endian);
         loop {
             let offset = entry.bytes.position();
@@ -208,23 +153,17 @@ pub(super) fn unit<'a>(
             if code == 0 {
                 break;
             }
-            let abbrev = abbreviations
-                .get(&code)
-                .context("unknown .debug_names abbreviation")?;
+            let abbrev = abbreviations.get(&code).context("unknown .debug_names abbreviation")?;
             // The abbreviation determines the exact attribute count, including
             // the CU attribute supplied below for single-CU input indexes.
-            let mut attrs =
-                Vec::with_capacity(abbrev.attrs.len() + usize::from(abbrev.implicit_cu));
+            let mut attrs = Vec::with_capacity(abbrev.attrs.len() + usize::from(abbrev.implicit_cu));
             let mut parent = None;
             let mut cu = None;
             let mut type_unit = false;
             for &(index, form) in &abbrev.attrs {
                 let mut value = value(&mut entry, form)?;
                 if index == 1 {
-                    ensure!(
-                        cu.is_none() && value < u64::from(cu_count),
-                        "invalid .debug_names compilation-unit index"
-                    );
+                    ensure!(cu.is_none() && value < u64::from(cu_count), "invalid .debug_names compilation-unit index");
                     value += u64::from(base_cu);
                     cu = Some(value);
                 }
@@ -240,23 +179,12 @@ pub(super) fn unit<'a>(
                 continue;
             }
             if cu.is_none() {
-                ensure!(
-                    cu_count == 1,
-                    ".debug_names entry has no compilation-unit index"
-                );
-                attrs.push(Attr {
-                    index: 1,
-                    form: 0x0b,
-                    value: u64::from(base_cu),
-                });
+                ensure!(cu_count == 1, ".debug_names entry has no compilation-unit index");
+                attrs.push(Attr { index: 1, form: 0x0b, value: u64::from(base_cu) });
             }
             let id = *by_offset.entry(offset).or_insert_with(|| {
                 let id = out.entries.len();
-                out.entries.push(Entry {
-                    tag: abbrev.tag,
-                    attrs,
-                    parent: None,
-                });
+                out.entries.push(Entry { tag: abbrev.tag, attrs, parent: None });
                 if let Some(parent) = parent {
                     parents.push((id, parent));
                 }
@@ -266,11 +194,8 @@ pub(super) fn unit<'a>(
         }
     }
     for (entry, parent) in parents {
-        out.entries[entry].parent = Some(
-            *by_offset
-                .get(&parent)
-                .context(".debug_names parent does not name an index entry")?,
-        );
+        out.entries[entry].parent =
+            Some(*by_offset.get(&parent).context(".debug_names parent does not name an index entry")?);
     }
     Ok(())
 }
@@ -284,9 +209,7 @@ mod hash_tests {
             let mut expected = 5381u32;
             assert_eq!(super::ascii_hash(&[]), expected);
             for end in start..bytes.len() {
-                expected = expected
-                    .wrapping_mul(33)
-                    .wrapping_add(u32::from(bytes[end].to_ascii_lowercase()));
+                expected = expected.wrapping_mul(33).wrapping_add(u32::from(bytes[end].to_ascii_lowercase()));
                 assert_eq!(super::ascii_hash(&bytes[start..=end]), expected);
             }
         }

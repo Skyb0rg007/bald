@@ -15,39 +15,22 @@ pub fn scan(data: &[u8], names: &FxHashSet<Vec<u8>>) -> Result<Option<Facts>, St
     let Some(elf) = Elf::parse(data).filter(|e| e.header.kind == ET_DYN) else {
         return Ok(None);
     };
-    let table = elf
-        .sections
-        .iter()
-        .position(|s| s.kind == SHT_DYNSYM)
-        .ok_or("a DSO has no dynamic symbols")?;
-    let symbols = elf
-        .symbols(table)
-        .ok_or("a DSO's dynamic symbols are unreadable")?;
-    let versions = elf
-        .find(b".gnu.version")
-        .map(|i| elf.bytes(i).ok_or("a DSO's symbol versions are unreadable"))
-        .transpose()?;
+    let table = elf.sections.iter().position(|s| s.kind == SHT_DYNSYM).ok_or("a DSO has no dynamic symbols")?;
+    let symbols = elf.symbols(table).ok_or("a DSO's dynamic symbols are unreadable")?;
+    let versions =
+        elf.find(b".gnu.version").map(|i| elf.bytes(i).ok_or("a DSO's symbol versions are unreadable")).transpose()?;
     let mut definitions = FxHashMap::default();
     if let Some(i) = elf.find(b".gnu.version_d") {
-        let bytes = elf
-            .bytes(i)
-            .ok_or("a DSO's version definitions are unreadable")?;
-        let strings = elf
-            .bytes(elf.sections[i].link as usize)
-            .ok_or("a DSO's version strings are unreadable")?;
+        let bytes = elf.bytes(i).ok_or("a DSO's version definitions are unreadable")?;
+        let strings = elf.bytes(elf.sections[i].link as usize).ok_or("a DSO's version strings are unreadable")?;
         let mut at = 0;
         while at < bytes.len() {
             let index = u16_at(bytes, at + 4).ok_or("a DSO's version definition is truncated")?;
-            let aux =
-                u32_at(bytes, at + 12).ok_or("a DSO's version definition is truncated")? as usize;
-            let next =
-                u32_at(bytes, at + 16).ok_or("a DSO's version definition is truncated")? as usize;
-            let aux = at
-                .checked_add(aux)
-                .ok_or("a DSO's version auxiliary overflows")?;
-            let name = u32_at(bytes, aux)
-                .and_then(|n| string(strings, n))
-                .ok_or("a DSO's version name is unreadable")?;
+            let aux = u32_at(bytes, at + 12).ok_or("a DSO's version definition is truncated")? as usize;
+            let next = u32_at(bytes, at + 16).ok_or("a DSO's version definition is truncated")? as usize;
+            let aux = at.checked_add(aux).ok_or("a DSO's version auxiliary overflows")?;
+            let name =
+                u32_at(bytes, aux).and_then(|n| string(strings, n)).ok_or("a DSO's version name is unreadable")?;
             definitions.insert(index & 0x7fff, name);
             if next == 0 {
                 break;
@@ -55,23 +38,16 @@ pub fn scan(data: &[u8], names: &FxHashSet<Vec<u8>>) -> Result<Option<Facts>, St
             if next < 20 {
                 return Err("a DSO's version chain overlaps itself".into());
             }
-            at = at
-                .checked_add(next)
-                .ok_or("a DSO's version chain overflows")?;
+            at = at.checked_add(next).ok_or("a DSO's version chain overflows")?;
         }
     }
-    let bases: FxHashSet<&[u8]> = names
-        .iter()
-        .map(|n| n.split(|&c| c == b'@').next().unwrap())
-        .collect();
+    let bases: FxHashSet<&[u8]> = names.iter().map(|n| n.split(|&c| c == b'@').next().unwrap()).collect();
     let mut facts = Facts::default();
     for (index, symbol) in symbols.into_iter().enumerate().skip(1) {
         if symbol.binding() == STB_LOCAL || matches!(symbol.visibility(), 1 | 2) {
             continue;
         }
-        let name = elf
-            .symbol_name(table, symbol)
-            .ok_or("a DSO's dynamic name is unreadable")?;
+        let name = elf.symbol_name(table, symbol).ok_or("a DSO's dynamic name is unreadable")?;
         if !bases.contains(name) {
             continue;
         }
@@ -86,18 +62,12 @@ pub fn scan(data: &[u8], names: &FxHashSet<Vec<u8>>) -> Result<Option<Facts>, St
             .transpose()?
             .unwrap_or(1);
         let version_name = if version & 0x7fff > 1 {
-            Some(
-                *definitions
-                    .get(&(version & 0x7fff))
-                    .ok_or("a DSO's symbol has no version definition")?,
-            )
+            Some(*definitions.get(&(version & 0x7fff)).ok_or("a DSO's symbol has no version definition")?)
         } else {
             None
         };
         if version & 0x8000 == 0 && names.contains(name) {
-            facts
-                .defined
-                .insert(name.to_vec(), version_name.map(<[u8]>::to_vec));
+            facts.defined.insert(name.to_vec(), version_name.map(<[u8]>::to_vec));
         }
         if let Some(version_name) = version_name {
             let mut explicit = name.to_vec();

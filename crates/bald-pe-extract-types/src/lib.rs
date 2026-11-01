@@ -1,9 +1,7 @@
 use bald_archive_extract as archive_extract;
 use bald_coff as coff;
 use bald_coff_archive as coff_archive;
-use bald_coff_types::{
-    IMAGE_SYM_ABSOLUTE, IMAGE_SYM_CLASS_EXTERNAL, IMAGE_SYM_UNDEFINED, SymbolId,
-};
+use bald_coff_types::{IMAGE_SYM_ABSOLUTE, IMAGE_SYM_CLASS_EXTERNAL, IMAGE_SYM_UNDEFINED, SymbolId};
 use rayon::prelude::*;
 use std::borrow::Cow;
 use std::sync::Arc;
@@ -48,9 +46,7 @@ pub fn coff_local_export_target(value: &[u8]) -> Option<&[u8]> {
 }
 
 /// A structured DEF request's byte-exact native root, excluding forwarders.
-pub fn explicit_local_export_target(
-    request: &bald_pe_export_request::ExportRequest,
-) -> Option<&[u8]> {
+pub fn explicit_local_export_target(request: &bald_pe_export_request::ExportRequest) -> Option<&[u8]> {
     (!request.forwarder).then_some(request.target.as_slice())
 }
 
@@ -71,8 +67,7 @@ impl CachedArchive<'_> {
     /// which stays the same when the archive is rebuilt around it.
     pub fn object_name(&self, archive: &std::path::Path, offset: u64) -> String {
         if self.lazy_object {
-            return bald_input_name::stable_input_name(&bald_input_file_name::of_path(archive))
-                .into_owned();
+            return bald_input_name::stable_input_name(&bald_input_file_name::of_path(archive)).into_owned();
         }
         let name = self
             .members
@@ -82,10 +77,7 @@ impl CachedArchive<'_> {
             .filter(|name| !name.is_empty());
         match name {
             Some(name) => format!("{}({name})", bald_input_file_name::of_path(archive)),
-            None => format!(
-                "{}(member at {offset:#x})",
-                bald_input_file_name::of_path(archive)
-            ),
+            None => format!("{}(member at {offset:#x})", bald_input_file_name::of_path(archive)),
         }
     }
 }
@@ -180,19 +172,13 @@ pub fn cached_archive_symbols<'a>(
         Some(planned) => {
             let ids = (planned.plan.names.iter().zip(planned.hashes))
                 .zip(planned.known)
-                .map(|((name, hash), known)| {
-                    known.unwrap_or_else(|| names.intern_hashed(name.clone(), hash))
-                })
+                .map(|((name, hash), known)| known.unwrap_or_else(|| names.intern_hashed(name.clone(), hash)))
                 .collect();
             planned.plan.into_symbols(ids)
         }
         None => {
             let plan = SymbolPlan::new(object, gnu);
-            let ids = plan
-                .names
-                .iter()
-                .map(|name| names.intern_cow(name.clone()))
-                .collect();
+            let ids = plan.names.iter().map(|name| names.intern_cow(name.clone())).collect();
             plan.into_symbols(ids)
         }
     };
@@ -216,11 +202,7 @@ pub fn cached_archive_symbols_all<'a>(
                 .then(|| SymbolPlan::new(object, gnu))
         })
         .collect();
-    let batch = plans
-        .iter()
-        .flatten()
-        .flat_map(|plan| plan.names.iter().cloned())
-        .collect();
+    let batch = plans.iter().flatten().flat_map(|plan| plan.names.iter().cloned()).collect();
     let mut ids = names.intern_all(batch).into_iter();
     for (plan, &(_, key)) in plans.into_iter().zip(objects) {
         if let Some(plan) = plan {
@@ -229,10 +211,7 @@ pub fn cached_archive_symbols_all<'a>(
             cache.summaries.insert(key, symbols);
         }
     }
-    objects
-        .iter()
-        .map(|&(object, key)| cached_archive_symbols(object, key, names, cache, gnu))
-        .collect()
+    objects.iter().map(|&(object, key)| cached_archive_symbols(object, key, names, cache, gnu)).collect()
 }
 
 /// Per-object symbol summaries, plus plans made ahead of selection.
@@ -253,19 +232,12 @@ impl<'a> PlannedSymbols<'a> {
     pub fn new(object: &coff::CoffObject<'a>, names: &ArchiveNames<'a>, gnu: bool) -> Self {
         let plan = SymbolPlan::new(object, gnu);
         let hashes: Vec<u64> = plan.names.iter().map(|n| ArchiveNames::hash(n)).collect();
-        let known = (plan.names.iter().zip(&hashes))
-            .map(|(name, &hash)| names.lookup_hashed(name, hash))
-            .collect();
-        Self {
-            plan,
-            hashes,
-            known,
-        }
+        let known = (plan.names.iter().zip(&hashes)).map(|(name, &hash)| names.lookup_hashed(name, hash)).collect();
+        Self { plan, hashes, known }
     }
     /// Referenced names that already have IDs; only those can have definers.
     pub fn known_references(&self) -> impl Iterator<Item = usize> + '_ {
-        (self.known.iter().zip(&self.plan.defined))
-            .filter_map(|(&known, &defined)| known.filter(|_| !defined))
+        (self.known.iter().zip(&self.plan.defined)).filter_map(|(&known, &defined)| known.filter(|_| !defined))
     }
 }
 
@@ -314,10 +286,7 @@ impl<'a> SymbolPlan<'a> {
                 }
                 continue;
             }
-            if s.section_number > 0
-                || s.section_number == IMAGE_SYM_ABSOLUTE
-                || s.common_size().is_some()
-            {
+            if s.section_number > 0 || s.section_number == IMAGE_SYM_ABSOLUTE || s.common_size().is_some() {
                 push(Cow::Borrowed(o.symbol_name_at(id)), true);
             } else if s.section_number == IMAGE_SYM_UNDEFINED {
                 push(Cow::Borrowed(o.symbol_name_at(id)), false);
@@ -328,10 +297,7 @@ impl<'a> SymbolPlan<'a> {
         // code relocation names. Directives in a newly extracted member
         // participate in the same fixpoint, so forced references can be
         // transitive.
-        for name in o
-            .directive_values(b"include")
-            .filter(|name| !name.is_empty())
-        {
+        for name in o.directive_values(b"include").filter(|name| !name.is_empty()) {
             push(Cow::Owned(name.to_vec()), false);
         }
         // A local `/EXPORT:public=target` is also a reachability root. This
@@ -340,10 +306,7 @@ impl<'a> SymbolPlan<'a> {
         // references it. Forwarded exports deliberately do not create a local
         // undefined reference.
         // GNU processes .drectve exports after archive extraction.
-        for name in o
-            .export_directives(gnu)
-            .filter_map(coff_local_export_target)
-        {
+        for name in o.export_directives(gnu).filter_map(coff_local_export_target) {
             push(Cow::Owned(name.to_vec()), false);
         }
         plan
@@ -367,13 +330,8 @@ impl<'a> SymbolPlan<'a> {
 }
 
 #[cfg(test)]
-fn coff_archive_symbols<'a>(
-    o: &coff::CoffObject<'a>,
-    names: &mut ArchiveNames<'a>,
-) -> ArchiveSymbols {
-    cached_archive_symbols(o, (0, 0), names, &mut SymbolCache::default(), false)
-        .as_ref()
-        .clone()
+fn coff_archive_symbols<'a>(o: &coff::CoffObject<'a>, names: &mut ArchiveNames<'a>) -> ArchiveSymbols {
+    cached_archive_symbols(o, (0, 0), names, &mut SymbolCache::default(), false).as_ref().clone()
 }
 #[cfg(test)]
 mod tests {
@@ -393,12 +351,7 @@ mod tests {
             assert_eq!(names.lookup(&name), Some(id));
             assert_eq!(names.intern(&name), id);
         }
-        let entry = names
-            .shards
-            .iter()
-            .flat_map(|shard| shard.iter())
-            .find(|entry| entry.id == id)
-            .unwrap();
+        let entry = names.shards.iter().flat_map(|shard| shard.iter()).find(|entry| entry.id == id).unwrap();
         assert!(matches!(entry.name, std::borrow::Cow::Borrowed(_)));
         assert_eq!(entry.name.as_ptr(), borrowed.as_ptr());
         assert_eq!(names.symbol_count(), 1025);
@@ -423,11 +376,7 @@ mod tests {
         let object = coff::CoffObject::parse("summary", &bytes).unwrap();
         let mut names = ArchiveNames::default();
         let symbols = coff_archive_symbols(&object, &mut names);
-        for name in [
-            b"ordinary_definition".as_slice(),
-            b"common",
-            b"weak_definition",
-        ] {
+        for name in [b"ordinary_definition".as_slice(), b"common", b"weak_definition"] {
             assert!(symbols.defined.contains(&names.lookup(name).unwrap()));
         }
         for name in [b"undefined".as_slice(), b"root"] {
@@ -435,9 +384,6 @@ mod tests {
         }
         assert!(names.lookup(b"weak_undefined").is_none());
         assert!(names.lookup(b"internal").is_none());
-        assert_eq!(
-            object.directive_values(b"defaultlib").next().unwrap(),
-            b"runtime"
-        );
+        assert_eq!(object.directive_values(b"defaultlib").next().unwrap(), b"runtime");
     }
 }

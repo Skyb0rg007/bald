@@ -67,8 +67,7 @@ impl Origin {
         match self {
             Self::Unknown(Unknown::ArmShort) => Some(ARM_CONDITIONAL_RANGE),
             Self::Unknown(Unknown::Ppc64Short) => Some(PPC64_CONDITIONAL_RANGE),
-            Self::Known { .. }
-            | Self::Unknown(Unknown::Branch | Unknown::Wide | Unknown::Forced) => None,
+            Self::Known { .. } | Self::Unknown(Unknown::Branch | Unknown::Wide | Unknown::Forced) => None,
         }
     }
 
@@ -93,15 +92,9 @@ impl Call {
         if o == Origin::UNKNOWN_FORCED {
             return false;
         }
-        let range = o
-            .conditional_range()
-            .map_or(range, |short| range.min(short));
+        let range = o.conditional_range().map_or(range, |short| range.min(short));
         let wide = o == Origin::UNKNOWN_WIDE;
-        let (back, ahead) = if wide {
-            (2 * range + 56, 2 * range + 68)
-        } else {
-            (range, range - 1)
-        };
+        let (back, ahead) = if wide { (2 * range + 56, 2 * range + 68) } else { (range, range - 1) };
         let distance = i128::from(self.target) - i128::from(self.site);
         (-i128::from(back)..=i128::from(ahead)).contains(&distance)
     }
@@ -114,9 +107,7 @@ impl Call {
     #[inline]
     #[must_use]
     pub fn short_at_risk(&self, every: bool) -> bool {
-        self.origin
-            .conditional_range()
-            .is_some_and(|range| every || !self.in_reach(range - (range >> 3)))
+        self.origin.conditional_range().is_some_and(|range| every || !self.in_reach(range - (range >> 3)))
     }
 }
 
@@ -158,11 +149,7 @@ pub struct Bins {
 
 impl Bins {
     #[must_use]
-    pub fn new(
-        by_file: &[Vec<Call>],
-        outputs: &[OutputSectionId],
-        outsecs: &[OutputSection],
-    ) -> Self {
+    pub fn new(by_file: &[Vec<Call>], outputs: &[OutputSectionId], outsecs: &[OutputSection]) -> Self {
         let mut ranks = vec![u32::MAX; outsecs.len()];
         let mut runs = Vec::with_capacity(outputs.len());
         let mut bins = 0usize;
@@ -210,31 +197,19 @@ impl Bins {
         let kept = at;
         let mut order: Vec<Binned> = Vec::with_capacity(kept);
         let out = bald_parallel_write::SharedInit::new(&mut order.spare_capacity_mut()[..kept]);
-        chunks
-            .par_iter()
-            .zip(cursors)
-            .for_each(|(files, mut cursor)| {
-                for call in by_file[files.clone()].iter().flatten() {
-                    let slot = &mut cursor[bin(call)];
-                    let binned = Binned {
-                        site: call.site,
-                        target: call.target,
-                        index: call.index,
-                    };
-                    // SAFETY: each chunk owns its cursor ranges, which
-                    // partition `order`.
-                    unsafe { out.write(*slot, binned) };
-                    *slot += 1;
-                }
-            });
+        chunks.par_iter().zip(cursors).for_each(|(files, mut cursor)| {
+            for call in by_file[files.clone()].iter().flatten() {
+                let slot = &mut cursor[bin(call)];
+                let binned = Binned { site: call.site, target: call.target, index: call.index };
+                // SAFETY: each chunk owns its cursor ranges, which
+                // partition `order`.
+                unsafe { out.write(*slot, binned) };
+                *slot += 1;
+            }
+        });
         // SAFETY: the cursor ranges cover every slot, each written once.
         unsafe { order.set_len(kept) };
-        Self {
-            runs,
-            ranks,
-            bounds,
-            order,
-        }
+        Self { runs, ranks, bounds, order }
     }
 
     fn bin(&self, output: OutputSectionId, offset: u64) -> usize {
@@ -250,14 +225,9 @@ impl Bins {
     }
 
     /// Bins of `output` from the one holding `lower` onwards, in address order.
-    pub fn from(
-        &self,
-        output: OutputSectionId,
-        lower: u64,
-    ) -> impl Iterator<Item = &[Binned]> + '_ {
+    pub fn from(&self, output: OutputSectionId, lower: u64) -> impl Iterator<Item = &[Binned]> + '_ {
         let (first, count) = self.runs[self.ranks[output.index()] as usize];
-        (self.bin(output, lower)..first + count)
-            .map(|b| &self.order[self.bounds[b]..self.bounds[b + 1]])
+        (self.bin(output, lower)..first + count).map(|b| &self.order[self.bounds[b]..self.bounds[b + 1]])
     }
 }
 
@@ -294,11 +264,7 @@ impl FileWalk {
         if short || !in_reach || call.target.abs_diff(call.site) >= near_limit {
             call.index = self.count as u32;
             self.exact &= call.origin.known();
-            if self
-                .far
-                .last()
-                .is_none_or(|last| last.out_sec != call.out_sec)
-                && !self.outputs.contains(&call.out_sec)
+            if self.far.last().is_none_or(|last| last.out_sec != call.out_sec) && !self.outputs.contains(&call.out_sec)
             {
                 self.outputs.push(call.out_sec);
             }
@@ -314,13 +280,7 @@ mod tests {
     use bald_layout_merge_types::OutputSectionId;
 
     fn call(origin: Origin, distance: u64) -> Call {
-        Call {
-            out_sec: OutputSectionId::from_u32(0),
-            index: 0,
-            site: 0x1_0000,
-            target: 0x1_0000 + distance,
-            origin,
-        }
+        Call { out_sec: OutputSectionId::from_u32(0), index: 0, site: 0x1_0000, target: 0x1_0000 + distance, origin }
     }
 
     #[test]

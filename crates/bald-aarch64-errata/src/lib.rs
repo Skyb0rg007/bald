@@ -24,12 +24,7 @@ pub const BRANCH_RANGE: i64 = 1 << 27;
 /// `b` from `from` to `to`; callers check the range.
 #[inline]
 fn branch(from: u64, to: u64) -> u32 {
-    patch_field(
-        0x1400_0000,
-        0,
-        26,
-        (to.wrapping_sub(from) as i64 >> 2) as u32,
-    )
+    patch_field(0x1400_0000, 0, 26, (to.wrapping_sub(from) as i64 >> 2) as u32)
 }
 
 #[inline]
@@ -54,9 +49,7 @@ pub fn write(out: &mut [u8], site: usize, stub: usize, patch: Patch) {
 /// the register, and no ADRP left to trip the erratum. Whether it did.
 pub fn adr_fix(out: &mut [u8], site: usize, address: u64) -> bool {
     for back in [8, 12] {
-        let (Some(at), Some(adrp_address)) =
-            (site.checked_sub(back), address.checked_sub(back as u64))
-        else {
+        let (Some(at), Some(adrp_address)) = (site.checked_sub(back), address.checked_sub(back as u64)) else {
             continue;
         };
         let adrp = word(out, at);
@@ -125,10 +118,7 @@ const fn is_st1_single_post(insn: u32) -> bool {
 }
 
 const fn is_st1(insn: u32) -> bool {
-    is_st1_multiple(insn)
-        || is_st1_multiple_post(insn)
-        || is_st1_single(insn)
-        || is_st1_single_post(insn)
+    is_st1_multiple(insn) || is_st1_multiple_post(insn) || is_st1_single(insn) || is_st1_single_post(insn)
 }
 
 const fn is_load_store_exclusive(insn: u32) -> bool {
@@ -263,13 +253,7 @@ const fn is_843419_sequence(adrp: u32, second: u32, last: u32) -> bool {
 /// 843419 sequence in the code range `start..end` of `bytes`, whose first
 /// byte is at `address`. Only ADRPs at page offsets 0xff8 and 0xffc are
 /// decoded, as in lld.
-pub fn scan_843419(
-    bytes: &[u8],
-    address: u64,
-    start: usize,
-    end: usize,
-    mut f: impl FnMut(usize, usize),
-) {
+pub fn scan_843419(bytes: &[u8], address: u64, start: usize, end: usize, mut f: impl FnMut(usize, usize)) {
     let end = end.min(bytes.len());
     let mut off = start;
     while off < end {
@@ -283,26 +267,17 @@ pub fn scan_843419(
         let (first, second, third) = (word(bytes, off), word(bytes, off + 4), word(bytes, off + 8));
         if is_843419_sequence(first, second, third) {
             f(off, off + 8);
-        } else if end - off >= 16
-            && !is_branch(third)
-            && is_843419_sequence(first, second, word(bytes, off + 12))
-        {
+        } else if end - off >= 16 && !is_branch(third) && is_843419_sequence(first, second, word(bytes, off + 12)) {
             f(off, off + 12);
         }
-        off += if (address.wrapping_add(off as u64) & 0xfff) == 0xff8 {
-            4
-        } else {
-            0xffc
-        };
+        off += if (address.wrapping_add(off as u64) & 0xfff) == 0xff8 { 4 } else { 0xffc };
     }
 }
 
 /// A 64-bit multiply-accumulate or -subtract: MADD, MSUB, SMADDL, SMSUBL,
 /// UMADDL or UMSUBL, but not a MUL (Ra = XZR).
 const fn is_multiply_accumulate(insn: u32) -> bool {
-    insn & 0xff00_0000 == 0x9b00_0000
-        && matches!((insn >> 21) & 7, 0 | 1 | 5)
-        && (insn >> 10) & 0x1f != 0x1f
+    insn & 0xff00_0000 == 0x9b00_0000 && matches!((insn >> 21) & 7, 0 | 1 | 5) && (insn >> 10) & 0x1f != 0x1f
 }
 
 /// A memory operation's first and last transfer registers, whether it is a
@@ -318,17 +293,11 @@ fn memory_operation(insn: u32) -> Option<(u32, u32, bool, bool)> {
         let pair = bit(21) == 1;
         return Some((rt, if pair { rt2 } else { rt }, pair, bit(22) == 1));
     }
-    if matches!(
-        insn & 0x3b80_0000,
-        0x2800_0000 | 0x2880_0000 | 0x2900_0000 | 0x2980_0000
-    ) {
+    if matches!(insn & 0x3b80_0000, 0x2800_0000 | 0x2880_0000 | 0x2900_0000 | 0x2980_0000) {
         return Some((rt, rt2, true, bit(22) == 1));
     }
     if insn & 0x3b00_0000 == 0x1800_0000
-        || matches!(
-            insn & 0x3b20_0c00,
-            0x3800_0000 | 0x3800_0400 | 0x3800_0800 | 0x3800_0c00 | 0x3820_0800
-        )
+        || matches!(insn & 0x3b20_0c00, 0x3800_0000 | 0x3800_0400 | 0x3800_0800 | 0x3800_0c00 | 0x3820_0800)
         || insn & 0x3b00_0000 == 0x3900_0000
     {
         let opc_v = ((insn >> 22) & 3) | (bit(26) << 2);
@@ -368,11 +337,7 @@ fn is_835769_sequence(memory: u32, multiply: u32) -> bool {
     if (memory >> 26) & 1 == 1 {
         return true;
     }
-    let (rn, ra, rm) = (
-        rn(multiply),
-        (multiply >> 10) & 0x1f,
-        (multiply >> 16) & 0x1f,
-    );
+    let (rn, ra, rm) = (rn(multiply), (multiply >> 10) & 0x1f, (multiply >> 16) & 0x1f);
     // A load the multiply reads (a true dependency) is safe.
     let feeds = |register: u32| register == rn || register == rm || register == ra;
     !(load && (feeds(rt) || (pair && feeds(rt2))))
@@ -469,16 +434,7 @@ mod tests {
     fn prefiltered_scan_matches_decoding_every_word() {
         // Memory operations, multiply-accumulates and 0x9b bytes in every
         // position, scanned from each alignment and to ragged ends.
-        let pool = [
-            0xf940_0041,
-            0xf900_0044,
-            0xfd40_0044,
-            0x9b05_1883,
-            0x9b05_7c83,
-            0x1b05_1883,
-            0x9b9b_9b9b,
-            NOP,
-        ];
+        let pool = [0xf940_0041, 0xf900_0044, 0xfd40_0044, 0x9b05_1883, 0x9b05_7c83, 0x1b05_1883, 0x9b9b_9b9b, NOP];
         let mut state = 0x2545_f491_u32;
         let bytes: Vec<u8> = (0..4096)
             .flat_map(|_| {

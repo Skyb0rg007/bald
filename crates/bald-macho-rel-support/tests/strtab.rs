@@ -28,19 +28,12 @@ fn indexed_names_preserve_the_original_offsets_through_edits_and_growth() {
                 transient.fill(0xa5);
             }
             for id in (0..1024usize).rev() {
-                let mut name = if long {
-                    b"_ZN17component_name".repeat(12)
-                } else {
-                    vec![]
-                };
+                let mut name = if long { b"_ZN17component_name".repeat(12) } else { vec![] };
                 name.extend_from_slice(format!("symbol_{id}").as_bytes());
                 if id.is_multiple_of(7) {
                     name.extend_from_slice(&[0, 0xff, 0]);
                 }
-                assert_eq!(
-                    actual.intern(&name).unwrap(),
-                    expected.intern(&name).unwrap()
-                );
+                assert_eq!(actual.intern(&name).unwrap(), expected.intern(&name).unwrap());
             }
         }
     }
@@ -51,15 +44,7 @@ fn singleton_empty_and_prefix_names_preserve_ids() {
     for first in [b"a".as_slice(), b"ab", b"\0", b"a\0b", b"\xff\xfe"] {
         let mut actual = Strtab::default();
         let mut expected = reference::Strtab::default();
-        for name in [
-            &[][..],
-            first,
-            first,
-            &first[..first.len() - 1],
-            b"next",
-            first,
-            &[][..],
-        ] {
+        for name in [&[][..], first, first, &first[..first.len() - 1], b"next", first, &[][..]] {
             assert_eq!(actual.intern(name).unwrap(), expected.intern(name).unwrap());
         }
     }

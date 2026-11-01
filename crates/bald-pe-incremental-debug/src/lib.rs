@@ -2,12 +2,11 @@
 use bald_cache_codec::{Cursor, write_blob as blob, write_usize as put};
 use bald_coff::CoffObject;
 use bald_coff_types::{
-    IMAGE_COMDAT_SELECT_ANY, IMAGE_COMDAT_SELECT_NODUPLICATES, IMAGE_FILE_MACHINE_AMD64,
-    IMAGE_FILE_MACHINE_ARM64, IMAGE_FILE_MACHINE_I386, IMAGE_REL_AMD64_ADDR32NB,
-    IMAGE_REL_AMD64_REL32, IMAGE_REL_AMD64_REL32_5, IMAGE_REL_AMD64_SECREL,
-    IMAGE_REL_AMD64_SECTION, IMAGE_REL_ARM64_ADDR32, IMAGE_REL_ARM64_ADDR64,
-    IMAGE_REL_ARM64_BRANCH26, IMAGE_REL_I386_REL32, IMAGE_SCN_CNT_CODE,
-    IMAGE_SCN_CNT_UNINITIALIZED_DATA, IMAGE_SYM_CLASS_STATIC, SectionHeader,
+    IMAGE_COMDAT_SELECT_ANY, IMAGE_COMDAT_SELECT_NODUPLICATES, IMAGE_FILE_MACHINE_AMD64, IMAGE_FILE_MACHINE_ARM64,
+    IMAGE_FILE_MACHINE_I386, IMAGE_REL_AMD64_ADDR32NB, IMAGE_REL_AMD64_REL32, IMAGE_REL_AMD64_REL32_5,
+    IMAGE_REL_AMD64_SECREL, IMAGE_REL_AMD64_SECTION, IMAGE_REL_ARM64_ADDR32, IMAGE_REL_ARM64_ADDR64,
+    IMAGE_REL_ARM64_BRANCH26, IMAGE_REL_I386_REL32, IMAGE_SCN_CNT_CODE, IMAGE_SCN_CNT_UNINITIALIZED_DATA,
+    IMAGE_SYM_CLASS_STATIC, SectionHeader,
 };
 use bald_pdb_incremental::incremental;
 use bald_pe_comdat::Comdat;
@@ -59,24 +58,16 @@ fn hash(bytes: &[u8]) -> u128 {
     twox_hash::XxHash3_128::oneshot_with_seed(0, bytes)
 }
 fn is(name: &[u8], prefix: &[u8]) -> bool {
-    name == prefix
-        || name
-            .strip_prefix(prefix)
-            .is_some_and(|v| v.starts_with(b"$"))
+    name == prefix || name.strip_prefix(prefix).is_some_and(|v| v.starts_with(b"$"))
 }
 fn pc_relative(machine: u16, kind: u16) -> bool {
     match machine {
         IMAGE_FILE_MACHINE_I386 => kind == IMAGE_REL_I386_REL32,
         IMAGE_FILE_MACHINE_AMD64 => {
             matches!(kind, IMAGE_REL_AMD64_REL32..=IMAGE_REL_AMD64_REL32_5)
-                || matches!(
-                    kind,
-                    IMAGE_REL_AMD64_ADDR32NB | IMAGE_REL_AMD64_SECTION | IMAGE_REL_AMD64_SECREL
-                )
+                || matches!(kind, IMAGE_REL_AMD64_ADDR32NB | IMAGE_REL_AMD64_SECTION | IMAGE_REL_AMD64_SECREL)
         }
-        IMAGE_FILE_MACHINE_ARM64 => {
-            !matches!(kind, IMAGE_REL_ARM64_ADDR64 | IMAGE_REL_ARM64_ADDR32)
-        }
+        IMAGE_FILE_MACHINE_ARM64 => !matches!(kind, IMAGE_REL_ARM64_ADDR64 | IMAGE_REL_ARM64_ADDR32),
         _ => false,
     }
 }
@@ -98,10 +89,7 @@ fn call(machine: u16, bytes: &[u8], at: usize, kind: u16) -> bool {
     }
 }
 fn binding(c: &Context, symbol: usize, kind: u16) -> Option<&Reloc> {
-    c.sections
-        .iter()
-        .flat_map(|s| &s.relocs)
-        .find(|r| r.symbol == symbol && r.kind == kind)
+    c.sections.iter().flat_map(|s| &s.relocs).find(|r| r.symbol == symbol && r.kind == kind)
 }
 pub fn prove_header(out: &mut Vec<u8>, o: &CoffObject<'_>) {
     for n in [
@@ -149,10 +137,7 @@ pub fn prove_symbols(
         if sym.aux_count != 0 {
             let first = o.first_aux_record(i)?;
             let at = (first.as_ptr() as usize).checked_sub(o.data.as_ptr() as usize)?;
-            let mut aux = o
-                .data
-                .get(at..at.checked_add(first.len() * sym.aux_count as usize)?)?
-                .to_vec();
+            let mut aux = o.data.get(at..at.checked_add(first.len() * sym.aux_count as usize)?)?.to_vec();
             if sym.storage_class == IMAGE_SYM_CLASS_STATIC
                 && sym.value == 0
                 && sym.sym_type == 0
@@ -176,12 +161,7 @@ fn shape(o: &CoffObject<'_>, c: &Context) -> Result<([u8; 16], Vec<[u8; 16]>), &
     if o.symbols.len() != c.locals.len() {
         return Err("its symbol count changed");
     }
-    let known: FxHashSet<_> = c
-        .sections
-        .iter()
-        .flat_map(|s| &s.relocs)
-        .map(|r| (r.symbol, r.kind))
-        .collect();
+    let known: FxHashSet<_> = c.sections.iter().flat_map(|s| &s.relocs).map(|r| (r.symbol, r.kind)).collect();
     let mut head = Vec::from(b"pe-debug-bindings-v2".as_slice());
     prove_header(&mut head, o);
     let mut proofs = Vec::with_capacity(o.sections.len());
@@ -197,11 +177,8 @@ fn shape(o: &CoffObject<'_>, c: &Context) -> Result<([u8; 16], Vec<[u8; 16]>), &
         let size = if cached.debug {
             0
         } else if cached.editable {
-            let capacity = if is(o.section_name_at(si), b".pdata") {
-                bytes.len()
-            } else {
-                plan::incremental_slot(o, si) as usize
-            };
+            let capacity =
+                if is(o.section_name_at(si), b".pdata") { bytes.len() } else { plan::incremental_slot(o, si) as usize };
             if bytes.is_empty() {
                 return Err("an editable section became empty");
             }
@@ -220,8 +197,7 @@ fn shape(o: &CoffObject<'_>, c: &Context) -> Result<([u8; 16], Vec<[u8; 16]>), &
         let mut bindings = Vec::new();
         let mut calls = FxHashSet::default();
         for r in o.relocs(si) {
-            if cached.editable && call(o.header.machine, bytes, r.virtual_address as usize, r.rtype)
-            {
+            if cached.editable && call(o.header.machine, bytes, r.virtual_address as usize, r.rtype) {
                 if !known.contains(&(r.symbol.index(), r.rtype)) {
                     return Err("it calls a symbol the last link did not bind");
                 }
@@ -233,18 +209,12 @@ fn shape(o: &CoffObject<'_>, c: &Context) -> Result<([u8; 16], Vec<[u8; 16]>), &
                 put(&mut out, r.virtual_address as usize);
                 if cached.editable {
                     let at = r.virtual_address as usize;
-                    let (start, end) =
-                        relocation_window(o.header.machine, r.rtype, at, bytes.len());
+                    let (start, end) = relocation_window(o.header.machine, r.rtype, at, bytes.len());
                     blob(&mut out, bytes.get(start..end).ok_or(RANGE)?);
                 }
             }
         }
-        let mut required: Vec<_> = cached
-            .relocs
-            .iter()
-            .filter(|r| r.call)
-            .map(|r| (r.symbol, r.kind))
-            .collect();
+        let mut required: Vec<_> = cached.relocs.iter().filter(|r| r.call).map(|r| (r.symbol, r.kind)).collect();
         required.sort_unstable();
         required.dedup();
         if required.iter().any(|r| !calls.contains(r)) {
@@ -271,8 +241,7 @@ fn shape(o: &CoffObject<'_>, c: &Context) -> Result<([u8; 16], Vec<[u8; 16]>), &
     prove_symbols(&mut head, o, |section, aux| {
         let s = c.sections.get(section)?;
         if s.editable || s.debug {
-            aux.get_mut(..4)?
-                .copy_from_slice(&(if s.debug { 0 } else { s.capacity as u32 }).to_le_bytes());
+            aux.get_mut(..4)?.copy_from_slice(&(if s.debug { 0 } else { s.capacity as u32 }).to_le_bytes());
             aux.get_mut(8..12)?.fill(0);
             if s.debug || o.sections[section].characteristics & IMAGE_SCN_CNT_CODE != 0 {
                 aux.get_mut(4..6)?.fill(0);
@@ -289,19 +258,11 @@ fn apply(o: &CoffObject<'_>, si: usize, c: &Context) -> Option<Vec<u8>> {
     let mut bytes = o.section_data(o.sections.get(si)?).to_vec();
     let mut bases = Vec::new();
     for r in o.relocs(si) {
-        let target = section
-            .relocs
-            .iter()
-            .find(|t| t.symbol == r.symbol.index() && t.kind == r.rtype)
-            .or_else(|| {
-                call(
-                    o.header.machine,
-                    o.section_data(&o.sections[si]),
-                    r.virtual_address as usize,
-                    r.rtype,
-                )
-                .then(|| binding(c, r.symbol.index(), r.rtype))
-                .flatten()
+        let target =
+            section.relocs.iter().find(|t| t.symbol == r.symbol.index() && t.kind == r.rtype).or_else(|| {
+                call(o.header.machine, o.section_data(&o.sections[si]), r.virtual_address as usize, r.rtype)
+                    .then(|| binding(c, r.symbol.index(), r.rtype))
+                    .flatten()
             })?;
         apply_reloc(
             &mut bytes,
@@ -401,26 +362,12 @@ pub fn record(
             && !placement.folded
             && sh.size_of_raw_data != 0
             && sh.characteristics & IMAGE_SCN_CNT_UNINITIALIZED_DATA == 0
-            && [
-                b".text".as_slice(),
-                b".data",
-                b".rdata",
-                b".xdata",
-                b".pdata",
-            ]
-            .iter()
-            .any(|prefix| is(name, prefix));
+            && [b".text".as_slice(), b".data", b".rdata", b".xdata", b".pdata"].iter().any(|prefix| is(name, prefix));
         // `.debug$H` holds the compiler's type-record hashes, which no link
         // output reads; it changes whenever `.debug$T` does.
-        let debug = has_pdb
-            && !sensitive
-            && matches!(name, b".debug$S" | b".debug$T" | b".debug$P" | b".debug$H");
+        let debug = has_pdb && !sensitive && matches!(name, b".debug$S" | b".debug$T" | b".debug$P" | b".debug$H");
         let len = sh.size_of_raw_data as usize;
-        let capacity = if editable && !is(name, b".pdata") {
-            plan::incremental_slot(o, si) as usize
-        } else {
-            len
-        };
+        let capacity = if editable && !is(name, b".pdata") { plan::incremental_slot(o, si) as usize } else { len };
         let mut relocs = Vec::new();
         if editable {
             for r in o.relocs(si) {
@@ -435,34 +382,20 @@ pub fn record(
                 {
                     return None;
                 }
-                let target = resolve_target(
-                    o,
-                    symbol,
-                    r.symbol,
-                    &targets,
-                    bald_pe_resolve_target::DiscardedLocal::Winner,
-                )
-                .ok()?;
+                let target =
+                    resolve_target(o, symbol, r.symbol, &targets, bald_pe_resolve_target::DiscardedLocal::Winner)
+                        .ok()?;
                 let (offset, number) = if let Some(id) = target.out {
-                    (
-                        Some(target.rva.checked_sub(p.outsecs[id.index()].rva)?),
-                        Some(numbers[id.index()]),
-                    )
+                    (Some(target.rva.checked_sub(p.outsecs[id.index()].rva)?), Some(numbers[id.index()]))
                 } else {
                     (
                         None,
-                        matches!(r.rtype, 10 | 13)
-                            .then(|| numbers.iter().copied().max().unwrap_or(0).wrapping_add(1)),
+                        matches!(r.rtype, 10 | 13).then(|| numbers.iter().copied().max().unwrap_or(0).wrapping_add(1)),
                     )
                 };
                 relocs.push(Reloc {
                     call: sh.characteristics & IMAGE_SCN_CNT_CODE != 0
-                        && call(
-                            o.header.machine,
-                            o.section_data(sh),
-                            r.virtual_address as usize,
-                            r.rtype,
-                        ),
+                        && call(o.header.machine, o.section_data(sh), r.virtual_address as usize, r.rtype),
                     symbol: r.symbol.index(),
                     kind: r.rtype,
                     absolute: target.absolute,
@@ -479,16 +412,9 @@ pub fn record(
             && protected < at + len
             && protected + 4 > at
         {
-            windows.push((
-                protected.saturating_sub(at),
-                (protected + 4).min(at + len) - at,
-            ));
+            windows.push((protected.saturating_sub(at), (protected + 4).min(at + len) - at));
         }
-        let chunks = if editable {
-            vec![(0, at, capacity)]
-        } else {
-            Vec::new()
-        };
+        let chunks = if editable { vec![(0, at, capacity)] } else { Vec::new() };
         c.sections.push(Section {
             placement,
             len,
@@ -521,11 +447,7 @@ pub fn record(
         }
         let out_index = c.sections[si].placement.out.index();
         let out = &c.outputs[out_index];
-        let size = p
-            .reserves
-            .get(out_index)
-            .filter(|reserve| reserve.1 != 0)
-            .map_or(out.size, |reserve| reserve.0);
+        let size = p.reserves.get(out_index).filter(|reserve| reserve.1 != 0).map_or(out.size, |reserve| reserve.0);
         let all = image.get(out.file_off as usize..(out.file_off + size) as usize)?;
         if !all.len().is_multiple_of(width) {
             return None;
@@ -547,9 +469,7 @@ pub fn record(
             }
             let index = lo;
             if all.get(index * width..(index + 1) * width) != Some(record)
-                || all
-                    .get((index + 1) * width..(index + 2) * width)
-                    .is_some_and(|r| key(r) == begin)
+                || all.get((index + 1) * width..(index + 2) * width).is_some_and(|r| key(r) == begin)
             {
                 return None;
             }
@@ -666,16 +586,7 @@ fn decode(bytes: &[u8]) -> Option<Context> {
             n => Some(n as u64),
         };
         numbers.push(u16::try_from(c.num()?).ok()?);
-        outputs.push(OutSec {
-            name,
-            chars,
-            align,
-            size,
-            rva,
-            file_off,
-            has_raw,
-            initialized_size,
-        });
+        outputs.push(OutSec { name, chars, align, size, rva, file_off, has_raw, initialized_size });
     }
     let n = c.count(24)?;
     let mut locals = Vec::with_capacity(n);
@@ -688,18 +599,12 @@ fn decode(bytes: &[u8]) -> Option<Context> {
             None
         } else {
             if out >= outputs.len()
-                && ![
-                    bald_pe_debug_relocations::HEADER_OUT as usize,
-                    bald_pe_debug_relocations::ABSOLUTE_OUT as usize,
-                ]
-                .contains(&out)
+                && ![bald_pe_debug_relocations::HEADER_OUT as usize, bald_pe_debug_relocations::ABSOLUTE_OUT as usize]
+                    .contains(&out)
             {
                 return None;
             }
-            Some((
-                rva as u64,
-                OutputSectionId::from_u32(u32::try_from(out).ok()?),
-            ))
+            Some((rva as u64, OutputSectionId::from_u32(u32::try_from(out).ok()?)))
         });
     }
     let publics = c.list(8, |c| {
@@ -724,7 +629,8 @@ fn decode(bytes: &[u8]) -> Option<Context> {
             dropped,
             collected: false,
             folded: flags & 1 != 0,
-            local_only: flags & 2 != 0, script_sequence: 0,
+            local_only: flags & 2 != 0,
+            script_sequence: 0,
         };
         let len = c.num()?;
         let capacity = c.num()?;
@@ -756,27 +662,12 @@ fn decode(bytes: &[u8]) -> Option<Context> {
                 absolute,
                 rva,
                 offset: (offset != usize::MAX).then_some(offset as u64),
-                number: if number == usize::MAX {
-                    None
-                } else {
-                    Some(u16::try_from(number).ok()?)
-                },
+                number: if number == usize::MAX { None } else { Some(u16::try_from(number).ok()?) },
             })
         })?;
         let protected = c.ranges(len)?;
         let proof = c.array::<16>()?;
-        Some(Section {
-            placement,
-            len,
-            capacity,
-            editable,
-            debug,
-            fill,
-            chunks,
-            relocs,
-            protected,
-            proof,
-        })
+        Some(Section { placement, len, capacity, editable, debug, fill, chunks, relocs, protected, proof })
     })?;
     if !c.is_done() {
         return None;
@@ -809,12 +700,7 @@ pub struct Patch {
     pub change: Change,
 }
 /// Plan a patch of one changed object, or say why it must link in full.
-pub fn prepare(
-    module: usize,
-    o: &CoffObject<'_>,
-    encoded: &[u8],
-    image: &[u8],
-) -> Result<Patch, String> {
+pub fn prepare(module: usize, o: &CoffObject<'_>, encoded: &[u8], image: &[u8]) -> Result<Patch, String> {
     const RANGE: &str = "a recorded contribution is out of range";
     let mut context = decode(encoded).ok_or("it has no recorded patch state")?;
     let (head, sections) = shape(o, &context)?;
@@ -848,20 +734,12 @@ pub fn prepare(
         let len = bytes.len();
         bytes.resize(s.capacity, 0);
         for (i, byte) in bytes.iter_mut().enumerate().skip(len) {
-            *byte = s.fill.to_le_bytes()[((context.outputs[s.placement.out.index()].file_off
-                + s.placement.off) as usize
-                + i)
-                % 4];
+            *byte = s.fill.to_le_bytes()
+                [((context.outputs[s.placement.out.index()].file_off + s.placement.off) as usize + i) % 4];
         }
         for &(input, output, length) in &s.chunks {
-            let before = output
-                .checked_add(length)
-                .and_then(|end| image.get(output..end))
-                .ok_or(RANGE)?;
-            let replacement = input
-                .checked_add(length)
-                .and_then(|end| bytes.get(input..end))
-                .ok_or(RANGE)?;
+            let before = output.checked_add(length).and_then(|end| image.get(output..end)).ok_or(RANGE)?;
+            let replacement = input.checked_add(length).and_then(|end| bytes.get(input..end)).ok_or(RANGE)?;
             if is(o.section_name_at(si), b".pdata") && before.get(..4) != replacement.get(..4) {
                 return Err("an unwind record's function moved".into());
             }
@@ -884,11 +762,7 @@ pub fn prepare(
                 number,
                 u32::try_from(s.placement.off).map_err(|_| RANGE)?,
                 u32::try_from(len).map_err(|_| RANGE)?,
-                bald_pdb_model::data_crc(
-                    o.data,
-                    header.pointer_to_raw_data,
-                    header.size_of_raw_data,
-                ),
+                bald_pdb_model::data_crc(o.data, header.pointer_to_raw_data, header.size_of_raw_data),
             ));
         }
         context.sections[si].len = len;
@@ -909,14 +783,7 @@ pub fn prepare(
     Ok(Patch {
         writes,
         encoded,
-        change: Change {
-            object: o.data.to_vec(),
-            name: o.name.clone(),
-            context,
-            sizes,
-            data_crcs,
-            module,
-        },
+        change: Change { object: o.data.to_vec(), name: o.name.clone(), context, sizes, data_crcs, module },
     })
 }
 impl Change {
@@ -946,9 +813,7 @@ impl Change {
             bald_pe_write_debug::ModuleMetadata {
                 record_patches: false,
                 relocation_target: &|_, reloc| {
-                    c.defs
-                        .get(reloc.symbol.index())?
-                        .map(|(rva, out)| bald_pe_debug_relocations::retained(rva, out))
+                    c.defs.get(reloc.symbol.index())?.map(|(rva, out)| bald_pe_debug_relocations::retained(rva, out))
                 },
                 image_base: c.image_base,
                 patch_inputs: None,

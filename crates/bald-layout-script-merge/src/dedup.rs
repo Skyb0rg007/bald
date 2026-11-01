@@ -4,9 +4,7 @@
 //! ld's insertion order: the order their first copies occur in.
 
 use hashbrown::HashTable;
-use rayon::prelude::{
-    IndexedParallelIterator, IntoParallelIterator, IntoParallelRefMutIterator, ParallelIterator,
-};
+use rayon::prelude::{IndexedParallelIterator, IntoParallelIterator, IntoParallelRefMutIterator, ParallelIterator};
 use std::hash::Hasher as _;
 
 /// Bytes per segment: big enough that a segment's bookkeeping is noise.
@@ -43,12 +41,7 @@ pub struct Found<'link> {
     pub segments: Vec<Segment<'link>>,
 }
 
-pub fn find<'link>(
-    inputs: &[&'link [u8]],
-    entsize: u64,
-    align: u64,
-    strings: bool,
-) -> Found<'link> {
+pub fn find<'link>(inputs: &[&'link [u8]], entsize: u64, align: u64, strings: bool) -> Found<'link> {
     let mut segments = Vec::new();
     for (input, &data) in inputs.iter().enumerate() {
         let mut start = 0;
@@ -67,10 +60,7 @@ pub fn find<'link>(
             start = end;
         }
     }
-    let by_shard: Vec<Vec<Vec<u32>>> = segments
-        .par_iter_mut()
-        .map(|s| hash_segment(s, entsize, strings))
-        .collect();
+    let by_shard: Vec<Vec<Vec<u32>>> = segments.par_iter_mut().map(|s| hash_segment(s, entsize, strings)).collect();
     let mut total = 0;
     for segment in &mut segments {
         segment.base = total;
@@ -97,9 +87,7 @@ pub fn find<'link>(
                     // up to the input's alignment.
                     let low = u64::from(at) & u64::from(at).wrapping_neg();
                     let elt = if low == 0 || low > align { align } else { low };
-                    let local = match table.find(hash, |&(h, id)| {
-                        h == hash && distinct[id as usize].bytes == bytes
-                    }) {
+                    let local = match table.find(hash, |&(h, id)| h == hash && distinct[id as usize].bytes == bytes) {
                         Some(&(_, id)) => {
                             let entry = &mut distinct[id as usize];
                             entry.align = entry.align.max(elt);
@@ -107,11 +95,7 @@ pub fn find<'link>(
                         }
                         None => {
                             let id = distinct.len() as u32;
-                            distinct.push(Distinct {
-                                bytes,
-                                align: elt,
-                                first: segment.base + i,
-                            });
+                            distinct.push(Distinct { bytes, align: elt, first: segment.base + i });
                             table.insert_unique(hash, (hash, id), |&(h, _)| h);
                             id
                         }
@@ -128,10 +112,7 @@ pub fn find<'link>(
         .iter()
         .enumerate()
         .flat_map(|(shard, (distinct, _))| {
-            distinct
-                .iter()
-                .enumerate()
-                .map(move |(local, d)| (d.first, shard as u32, local as u32))
+            distinct.iter().enumerate().map(move |(local, d)| (d.first, shard as u32, local as u32))
         })
         .collect();
     order.sort_unstable();
@@ -140,21 +121,17 @@ pub fn find<'link>(
         renumber[shard as usize][local as usize] = global as u32;
     }
     let (renumber_ref, shards_ref) = (&renumber, &shards);
-    segments
-        .par_iter_mut()
-        .zip(by_shard)
-        .enumerate()
-        .for_each(|(index, (segment, lists))| {
-            let mut entries = vec![0u32; segment.copies.len()];
-            for (shard, list) in lists.iter().enumerate() {
-                let locals = &shards_ref[shard].1[index];
-                for (&i, &local) in list.iter().zip(locals) {
-                    entries[i as usize] = renumber_ref[shard][local as usize];
-                }
+    segments.par_iter_mut().zip(by_shard).enumerate().for_each(|(index, (segment, lists))| {
+        let mut entries = vec![0u32; segment.copies.len()];
+        for (shard, list) in lists.iter().enumerate() {
+            let locals = &shards_ref[shard].1[index];
+            for (&i, &local) in list.iter().zip(locals) {
+                entries[i as usize] = renumber_ref[shard][local as usize];
             }
-            segment.entries = entries;
-            segment.hashes = Vec::new();
-        });
+        }
+        segment.entries = entries;
+        segment.hashes = Vec::new();
+    });
     let mut slots: Vec<Option<Distinct<'link>>> = Vec::new();
     slots.resize_with(order.len(), || None);
     for (shard, (distinct, _)) in shards.into_iter().enumerate() {
@@ -187,16 +164,10 @@ fn hash_segment(segment: &mut Segment<'_>, entsize: u64, strings: bool) -> Vec<V
     let guess = (segment.end - segment.start) / width;
     let mut copies = Vec::with_capacity(guess);
     let mut hashes = Vec::with_capacity(guess);
-    let mut by_shard: Vec<Vec<u32>> = (0..SHARDS)
-        .map(|_| Vec::with_capacity(guess / SHARDS))
-        .collect();
+    let mut by_shard: Vec<Vec<u32>> = (0..SHARDS).map(|_| Vec::with_capacity(guess / SHARDS)).collect();
     let mut at = segment.start;
     while at < segment.end {
-        let len = if strings {
-            string_end(data, at, entsize as usize) - at
-        } else {
-            entsize as usize
-        };
+        let len = if strings { string_end(data, at, entsize as usize) - at } else { entsize as usize };
         let mut hasher = rustc_hash::FxHasher::default();
         hasher.write(&data[at..at + len]);
         // FxHash's high bits pick the shard; mix them with the low ones.
@@ -217,8 +188,5 @@ fn string_end(data: &[u8], at: usize, unit: usize) -> usize {
     if unit == 1 {
         return memchr::memchr(0, &data[at..]).map_or(data.len(), |n| at + n + 1);
     }
-    data[at..]
-        .chunks_exact(unit)
-        .position(|c| c.iter().all(|&b| b == 0))
-        .map_or(data.len(), |n| at + (n + 1) * unit)
+    data[at..].chunks_exact(unit).position(|c| c.iter().all(|&b| b == 0)).map_or(data.len(), |n| at + (n + 1) * unit)
 }

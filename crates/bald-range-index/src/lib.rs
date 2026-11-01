@@ -18,12 +18,7 @@ impl Index {
         let mut entries: Vec<_> = ranges
             .into_iter()
             .filter(|(range, _)| !range.is_empty())
-            .map(|(range, id)| Entry {
-                start: range.start,
-                end: range.end,
-                id,
-                maximum: 0,
-            })
+            .map(|(range, id)| Entry { start: range.start, end: range.end, id, maximum: 0 })
             .collect();
         entries.sort_unstable_by_key(|e| (e.start, e.id));
         let mut index = Self {
@@ -101,16 +96,11 @@ mod tests {
     use super::Index;
     #[test]
     fn an_enclosing_write_does_not_make_point_reads_scan_prior_writes() {
-        let ranges = std::iter::once((0..usize::MAX, 0))
-            .chain((0..16384).map(|i| (i * 8..i * 8 + 4, i + 1)));
+        let ranges = std::iter::once((0..usize::MAX, 0)).chain((0..16384).map(|i| (i * 8..i * 8 + 4, i + 1)));
         let index = Index::new(ranges);
         for i in [0, 1, 8191, 16383] {
             assert_eq!(index.overlapping(i * 8..i * 8 + 1), vec![0, i + 1]);
-            assert!(
-                index.visited.get() < 96,
-                "visited {} nodes",
-                index.visited.get()
-            );
+            assert!(index.visited.get() < 96, "visited {} nodes", index.visited.get());
         }
         assert_eq!(index.overlapping(usize::MAX - 1..usize::MAX), vec![0]);
     }
@@ -128,25 +118,13 @@ mod tests {
                 let range = start..start + length;
                 let expected: Vec<_> = ranges
                     .iter()
-                    .filter(|(r, _)| {
-                        !r.is_empty()
-                            && !range.is_empty()
-                            && r.start < range.end
-                            && range.start < r.end
-                    })
+                    .filter(|(r, _)| !r.is_empty() && !range.is_empty() && r.start < range.end && range.start < r.end)
                     .map(|(_, id)| *id)
                     .collect();
                 assert_eq!(index.overlapping(range), expected);
             }
         }
-        assert!(
-            Index::new([(0..0, 0), (0..4, 1), (4..8, 2)])
-                .overlapping(8..9)
-                .is_empty()
-        );
-        assert_eq!(
-            Index::new([(0..4, 3), (2..9, 3), (1..7, 1)]).overlapping(2..3),
-            vec![1, 3]
-        );
+        assert!(Index::new([(0..0, 0), (0..4, 1), (4..8, 2)]).overlapping(8..9).is_empty());
+        assert_eq!(Index::new([(0..4, 3), (2..9, 3), (1..7, 1)]).overlapping(2..3), vec![1, 3]);
     }
 }

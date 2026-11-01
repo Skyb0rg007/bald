@@ -43,37 +43,14 @@ fn fixture(
     }
     word(&mut info, body.len() as u64, width, endian);
     info.extend(body);
-    let abbrev = vec![
-        1,
-        0x11,
-        1,
-        0x13,
-        5,
-        0,
-        0,
-        2,
-        tag,
-        u8::from(children),
-        3,
-        8,
-        0x11,
-        1,
-        0,
-        0,
-        0,
-    ];
+    let abbrev = vec![1, 0x11, 1, 0x13, 5, 0, 0, 2, tag, u8::from(children), 3, 8, 0x11, 1, 0, 0, 0];
     (info, abbrev)
 }
 
 fn proof(info: &[u8], abbrev: &[u8], endian: Endian) -> bool {
     let parsed = units(info, false, endian).unwrap();
     assert_eq!(parsed.len(), 1);
-    let sections = DebugSections {
-        endian,
-        info,
-        abbrev,
-        ..DebugSections::default()
-    };
+    let sections = DebugSections { endian, info, abbrev, ..DebugSections::default() };
     label_only_assembler(&sections, &parsed[0])
 }
 
@@ -123,10 +100,6 @@ fn malformed_or_indirect_metadata_fails_closed() {
     split_name.splice(3..4, [0xb0, 0x42]); // DW_AT_GNU_dwo_name.
     assert!(!proof(&info, &split_name, endian));
     let parsed = units(&info, false, endian).unwrap();
-    let short = DebugSections {
-        info: &info[..info.len() - 1],
-        abbrev: &abbrev,
-        ..DebugSections::default()
-    };
+    let short = DebugSections { info: &info[..info.len() - 1], abbrev: &abbrev, ..DebugSections::default() };
     assert!(!label_only_assembler(&short, &parsed[0]));
 }

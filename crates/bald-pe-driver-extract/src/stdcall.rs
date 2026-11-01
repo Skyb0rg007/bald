@@ -33,11 +33,7 @@ fn cdecl(name: &[u8], x64: bool) -> Option<Vec<u8>> {
     }
     let body = name.strip_prefix(b"@").unwrap_or(name);
     let at = body.iter().position(|&c| c == b'@')?;
-    let mut out = if body.len() < name.len() {
-        b"_".to_vec()
-    } else {
-        Vec::new()
-    };
+    let mut out = if body.len() < name.len() { b"_".to_vec() } else { Vec::new() };
     out.extend_from_slice(&body[..at]);
     (!out.is_empty()).then_some(out)
 }
@@ -73,9 +69,10 @@ impl Fixups {
         // symbol name in the ordinary x64 path, including import-slot users.
         if self.x64
             && objects.iter().any(|object| {
-                object.symbols.iter().any(|symbol| {
-                    symbol.section_number > 0 && object.symbol_name(symbol) == entry.as_bytes()
-                })
+                object
+                    .symbols
+                    .iter()
+                    .any(|symbol| symbol.section_number > 0 && object.symbol_name(symbol) == entry.as_bytes())
             })
             && exports.clone().next().is_none()
             && !objects.iter().any(|object| {
@@ -95,8 +92,7 @@ impl Fixups {
             && !imports.iter().any(|import| import.name.contains(&b'@'))
             && !objects.iter().any(|object| {
                 object.symbols.iter().any(|symbol| {
-                    symbol.storage_class == IMAGE_SYM_CLASS_EXTERNAL
-                        && object.symbol_name(symbol).contains(&b'@')
+                    symbol.storage_class == IMAGE_SYM_CLASS_EXTERNAL && object.symbol_name(symbol).contains(&b'@')
                 })
             })
         {
@@ -112,10 +108,7 @@ impl Fixups {
             })
         };
         let import_slots: Vec<Vec<u8>> = if self.undecorated_only {
-            imports
-                .iter()
-                .map(|i| [b"__imp_".as_slice(), i.name.as_slice()].concat())
-                .collect()
+            imports.iter().map(|i| [b"__imp_".as_slice(), i.name.as_slice()].concat()).collect()
         } else {
             Vec::new()
         };
@@ -130,9 +123,9 @@ impl Fixups {
             .iter()
             .map(|&(from, _)| from)
             .chain(objects.iter().flat_map(|o| {
-                o.symbols.iter().filter_map(|s| {
-                    (s.storage_class == IMAGE_SYM_CLASS_WEAK_EXTERNAL).then_some(o.symbol_name(s))
-                })
+                o.symbols
+                    .iter()
+                    .filter_map(|s| (s.storage_class == IMAGE_SYM_CLASS_WEAK_EXTERNAL).then_some(o.symbol_name(s)))
             }))
             .collect();
         // Each decorated definition by its cdecl name, the first in name
@@ -146,10 +139,7 @@ impl Fixups {
         let mut seen: FxHashSet<&[u8]> = FxHashSet::default();
         let mut directives = Vec::new();
         let roots: Vec<&[u8]> = if self.undecorated_only {
-            objects
-                .iter()
-                .flat_map(|object| object.directive_values(b"include"))
-                .collect()
+            objects.iter().flat_map(|object| object.directive_values(b"include")).collect()
         } else {
             Vec::new()
         };
@@ -175,10 +165,7 @@ impl Fixups {
                 continue;
             }
             let plain = if self.undecorated_only {
-                let body = name
-                    .strip_prefix(b"_")
-                    .or_else(|| name.strip_prefix(b"@"))
-                    .unwrap_or(name);
+                let body = name.strip_prefix(b"_").or_else(|| name.strip_prefix(b"@")).unwrap_or(name);
                 let body = body.split(|&byte| byte == b'@').next().unwrap_or_default();
                 Some([b"_".as_slice(), body].concat())
             } else {
@@ -200,10 +187,8 @@ impl Fixups {
             let Some(target) = target else {
                 continue;
             };
-            let (name, target) = (
-                String::from_utf8_lossy(name).into_owned(),
-                String::from_utf8_lossy(&target).into_owned(),
-            );
+            let (name, target) =
+                (String::from_utf8_lossy(name).into_owned(), String::from_utf8_lossy(&target).into_owned());
             directives.push(format!("/alternatename:{name}={target}"));
             self.made.push((name, target));
         }

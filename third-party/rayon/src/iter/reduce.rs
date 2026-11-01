@@ -8,10 +8,7 @@ where
     ID: Fn() -> T + Sync,
     T: Send,
 {
-    let consumer = ReduceConsumer {
-        identity: &identity,
-        reduce_op: &reduce_op,
-    };
+    let consumer = ReduceConsumer { identity: &identity, reduce_op: &reduce_op };
     pi.drive_unindexed(consumer)
 }
 
@@ -43,10 +40,7 @@ where
     }
 
     fn into_folder(self) -> Self::Folder {
-        ReduceFolder {
-            reduce_op: self.reduce_op,
-            item: (self.identity)(),
-        }
+        ReduceFolder { reduce_op: self.reduce_op, item: (self.identity)() }
     }
 
     fn full(&self) -> bool {
@@ -90,20 +84,14 @@ where
     type Result = T;
 
     fn consume(self, item: T) -> Self {
-        ReduceFolder {
-            reduce_op: self.reduce_op,
-            item: (self.reduce_op)(self.item, item),
-        }
+        ReduceFolder { reduce_op: self.reduce_op, item: (self.reduce_op)(self.item, item) }
     }
 
     fn consume_iter<I>(self, iter: I) -> Self
     where
         I: IntoIterator<Item = T>,
     {
-        ReduceFolder {
-            reduce_op: self.reduce_op,
-            item: iter.into_iter().fold(self.item, self.reduce_op),
-        }
+        ReduceFolder { reduce_op: self.reduce_op, item: iter.into_iter().fold(self.item, self.reduce_op) }
     }
 
     fn complete(self) -> T {

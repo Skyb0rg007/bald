@@ -23,10 +23,7 @@ fn full_state_components_move_into_one_root_and_drain_once() {
     assert_eq!(s.take_state_items(), Some(Vec::new()));
     s.stage_state_items(vec![(3, vec![5])]);
     s.stage_state_items(vec![(7, vec![11])]);
-    assert_eq!(
-        s.take_state_items(),
-        Some(vec![(3, vec![5]), (7, vec![11])])
-    );
+    assert_eq!(s.take_state_items(), Some(vec![(3, vec![5]), (7, vec![11])]));
     assert!(s.take_state_items().is_none());
 }
 fn key(format: &[u8], source: &[u8], target: u64) -> [u8; 16] {
@@ -112,20 +109,12 @@ fn generated_metadata_skips_the_builder_and_never_retains_errors() {
     let tmp = tempfile::tempdir().unwrap();
     let path = tmp.path().join("reuse");
     let first = session(path.clone(), Store::default());
-    let bytes = first
-        .generate("metadata", [1; 16], || Ok::<_, ()>(b"encoded".to_vec()))
-        .unwrap();
+    let bytes = first.generate("metadata", [1; 16], || Ok::<_, ()>(b"encoded".to_vec())).unwrap();
     assert_eq!(&*bytes, b"encoded");
-    assert!(
-        first
-            .generate("metadata", [2; 16], || Err::<Vec<u8>, _>("failed"))
-            .is_err()
-    );
+    assert!(first.generate("metadata", [2; 16], || Err::<Vec<u8>, _>("failed")).is_err());
     first.save();
     let second = session(path.clone(), Store::open(&path, [7; 16]).unwrap());
-    let bytes = second
-        .generate::<()>("metadata", [1; 16], || panic!("a hit must skip generation"))
-        .unwrap();
+    let bytes = second.generate::<()>("metadata", [1; 16], || panic!("a hit must skip generation")).unwrap();
     assert_eq!(&*bytes, b"encoded");
     assert!(second.probe([2; 16]).is_none());
 }
@@ -256,10 +245,7 @@ fn cached_words_rebuild_invalid_widths_and_preserve_full_values() {
         assert_eq!(built.get(), width != 8);
         second.save();
         let third = session(path.clone(), Store::open(&path, [7; 16]).unwrap());
-        assert_eq!(
-            third.cached_word("word", key, || panic!("rebuilt a valid word")),
-            u64::MAX
-        );
+        assert_eq!(third.cached_word("word", key, || panic!("rebuilt a valid word")), u64::MAX);
     }
 }
 
@@ -337,8 +323,7 @@ fn concurrent_large_recordings_keep_the_final_budget_check() {
     let path = tmp.path().join("reuse");
     let s = session(path.clone(), Store::default());
     let bytes: Arc<[u8]> = Arc::from(vec![0xa5; 6 << 20]);
-    s.retained
-        .store(LIMIT - 56 - 2 * (48 + bytes.len()), Ordering::Relaxed);
+    s.retained.store(LIMIT - 56 - 2 * (48 + bytes.len()), Ordering::Relaxed);
     std::thread::scope(|scope| {
         for worker in 0..8u8 {
             let s = &s;

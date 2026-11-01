@@ -12,10 +12,7 @@ pub struct Symbols<K> {
 
 impl<K> Default for Symbols<K> {
     fn default() -> Self {
-        Self {
-            defined: Vec::new(),
-            undefined: Vec::new(),
-        }
+        Self { defined: Vec::new(), undefined: Vec::new() }
     }
 }
 
@@ -35,10 +32,7 @@ impl<K: Eq + Hash, S: BuildHasher + Default> Default for SymbolState<K, S> {
 
 impl<K: Eq + Hash, S: BuildHasher + Default> SymbolState<K, S> {
     pub fn from_definitions(defined: HashSet<K, S>) -> Self {
-        Self {
-            defined,
-            referenced: HashSet::with_hasher(S::default()),
-        }
+        Self { defined, referenced: HashSet::with_hasher(S::default()) }
     }
 
     pub fn define(&mut self, name: K) {
@@ -103,10 +97,7 @@ impl<K: Eq + Hash, S: BuildHasher + Default> MemberOrder<K, S> {
                 claims.push((row, index));
             }
         }
-        Self {
-            by_name,
-            order: IdMemberOrder::from_claims(counts, claims, selected),
-        }
+        Self { by_name, order: IdMemberOrder::from_claims(counts, claims, selected) }
     }
 
     /// Select one member, then let the caller update live symbols before the
@@ -116,16 +107,14 @@ impl<K: Eq + Hash, S: BuildHasher + Default> MemberOrder<K, S> {
     where
         K: 'a,
     {
-        self.order
-            .select(needed.into_iter().filter_map(|name| self.by_name.get(name)))
+        self.order.select(needed.into_iter().filter_map(|name| self.by_name.get(name)))
     }
 
     /// Inspect the ordered winner without selecting it. Format-specific callers
     /// can price or classify a possible extraction without skipping an earlier
     /// provider of a different kind.
     pub fn first_unselected_provider(&self, name: &K) -> Option<usize> {
-        self.order
-            .first_unselected_provider(self.by_name.get(name)?)
+        self.order.first_unselected_provider(self.by_name.get(name)?)
     }
 
     pub fn is_selected(&self, index: usize) -> bool {
@@ -162,20 +151,12 @@ impl IdMemberOrder {
         providers.resize(symbol_count, usize::MAX);
         for (member, definitions) in members.iter().enumerate() {
             for &id in definitions.as_ref() {
-                let slot = providers
-                    .get_mut(id)
-                    .context("archive symbol ID outside initial domain")?;
-                anyhow::ensure!(
-                    *slot == usize::MAX,
-                    "duplicate archive symbol ID in unique index"
-                );
+                let slot = providers.get_mut(id).context("archive symbol ID outside initial domain")?;
+                anyhow::ensure!(*slot == usize::MAX, "duplicate archive symbol ID in unique index");
                 *slot = member;
             }
         }
-        Ok(Self {
-            providers: IdProviders::Single(providers),
-            selected: vec![false; members.len()],
-        })
+        Ok(Self { providers: IdProviders::Single(providers), selected: vec![false; members.len()] })
     }
 
     pub fn new<D>(symbol_count: usize, members: impl AsRef<[D]>) -> Result<Self>
@@ -188,9 +169,7 @@ impl IdMemberOrder {
         counts.resize(symbol_count, 0);
         for definitions in members {
             for &id in definitions.as_ref() {
-                *counts
-                    .get_mut(id)
-                    .context("archive symbol ID outside initial domain")? += 1;
+                *counts.get_mut(id).context("archive symbol ID outside initial domain")? += 1;
             }
         }
         if counts.iter().all(|&count| count <= 1) {
@@ -200,10 +179,7 @@ impl IdMemberOrder {
                     counts[id] = member;
                 }
             }
-            return Ok(Self {
-                providers: IdProviders::Single(counts),
-                selected: vec![false; members.len()],
-            });
+            return Ok(Self { providers: IdProviders::Single(counts), selected: vec![false; members.len()] });
         }
         // Revisit the caller's compact member lists, avoiding another full
         // (symbol, member) claim array just to transpose already-interned IDs.
@@ -215,17 +191,10 @@ impl IdMemberOrder {
                 counts[id] += 1;
             }
         }
-        Ok(Self {
-            providers: IdProviders::Multiple(providers),
-            selected: vec![false; members.len()],
-        })
+        Ok(Self { providers: IdProviders::Multiple(providers), selected: vec![false; members.len()] })
     }
 
-    fn from_claims(
-        mut counts: Vec<usize>,
-        claims: Vec<(usize, usize)>,
-        selected: Vec<bool>,
-    ) -> Self {
+    fn from_claims(mut counts: Vec<usize>, claims: Vec<(usize, usize)>, selected: Vec<bool>) -> Self {
         // Transpose member claims into one provider allocation. Preserve the
         // original member order, including duplicate and discarded claims.
         let mut providers = RaggedTable::filled(counts.iter().copied(), 0);
@@ -234,17 +203,11 @@ impl IdMemberOrder {
             providers[row][counts[row]] = member;
             counts[row] += 1;
         }
-        Self {
-            providers: IdProviders::Multiple(providers),
-            selected,
-        }
+        Self { providers: IdProviders::Multiple(providers), selected }
     }
 
     pub fn select<'a>(&mut self, needed: impl IntoIterator<Item = &'a usize>) -> Option<usize> {
-        let index = needed
-            .into_iter()
-            .filter_map(|id| self.first_unselected_provider(id))
-            .min()?;
+        let index = needed.into_iter().filter_map(|id| self.first_unselected_provider(id)).min()?;
         self.selected[index] = true;
         Some(index)
     }
@@ -265,11 +228,9 @@ impl IdMemberOrder {
                 let &index = providers.get(*id)?;
                 (index != usize::MAX && !self.selected[index]).then_some(index)
             }
-            IdProviders::Multiple(providers) => providers
-                .get(*id)?
-                .iter()
-                .copied()
-                .find(|&index| !self.selected[index]),
+            IdProviders::Multiple(providers) => {
+                providers.get(*id)?.iter().copied().find(|&index| !self.selected[index])
+            }
         }
     }
 
@@ -306,10 +267,7 @@ impl IdProviderQueue {
     pub fn rebuild<'a>(&mut self, order: &IdMemberOrder, ids: impl IntoIterator<Item = &'a usize>) {
         let mut entries = std::mem::take(&mut self.heap).into_vec();
         entries.clear();
-        entries.extend(
-            ids.into_iter()
-                .filter_map(|&id| Some(Reverse((order.first_unselected_provider(&id)?, id)))),
-        );
+        entries.extend(ids.into_iter().filter_map(|&id| Some(Reverse((order.first_unselected_provider(&id)?, id)))));
         self.live = entries.len();
         self.heap = BinaryHeap::from(entries);
         self.exact = true;
@@ -346,11 +304,7 @@ impl IdProviderQueue {
     }
 
     /// Select the earliest unselected provider of any ID still in the set.
-    pub fn select(
-        &mut self,
-        order: &mut IdMemberOrder,
-        contains: impl Fn(usize) -> bool,
-    ) -> Option<usize> {
+    pub fn select(&mut self, order: &mut IdMemberOrder, contains: impl Fn(usize) -> bool) -> Option<usize> {
         debug_assert!(self.exact, "provider queue needs a rebuild");
         self.compact(order, &contains);
         while let Some(Reverse((member, id))) = self.heap.pop() {
@@ -410,16 +364,13 @@ mod tests {
     fn queue_matches_full_scan() {
         let mut seed = 0x9e37_79b9_u64;
         let mut next = move |bound: usize| {
-            seed = seed
-                .wrapping_mul(6_364_136_223_846_793_005)
-                .wrapping_add(1_442_695_040_888_963_407);
+            seed = seed.wrapping_mul(6_364_136_223_846_793_005).wrapping_add(1_442_695_040_888_963_407);
             (seed >> 33) as usize % bound
         };
         for _ in 0..300 {
             let ids = 1 + next(40);
-            let members: Vec<Vec<usize>> = (0..1 + next(20))
-                .map(|_| (0..next(6)).map(|_| next(ids)).collect())
-                .collect();
+            let members: Vec<Vec<usize>> =
+                (0..1 + next(20)).map(|_| (0..next(6)).map(|_| next(ids)).collect()).collect();
             let mut scan = IdMemberOrder::new(ids, &members).unwrap();
             let mut queued = IdMemberOrder::new(ids, &members).unwrap();
             let mut needed = HashSet::new();

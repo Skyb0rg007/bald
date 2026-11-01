@@ -50,11 +50,7 @@ fn absolute_pointer_edits_keep_the_eight_byte_arithmetic_family() {
 
 #[test]
 fn additional_scalar_widths_keep_exact_arithmetic_kinds_and_fixed_coordinates() {
-    for kind in [
-        bald_elf_types::R_X86_64_32,
-        bald_elf_types::R_X86_64_32S,
-        bald_elf_types::R_X86_64_PC64,
-    ] {
+    for kind in [bald_elf_types::R_X86_64_32, bald_elf_types::R_X86_64_32S, bald_elf_types::R_X86_64_PC64] {
         let old = row(kind, 7, 0);
         let new = row(kind, 11, -5);
         let changes = scalar_changes(Arch::X86_64, &old, &new).unwrap();

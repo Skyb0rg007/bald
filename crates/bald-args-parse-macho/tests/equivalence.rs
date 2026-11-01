@@ -28,16 +28,10 @@ fn current_model<'a>(name: &str, arg: &str, operands: &[&'a str]) -> Option<Outc
         | "--disable_verify"
         | "--cs-profile-generate"
         | "--pgo-warn-mismatch"
-        | "--no-pgo-warn-mismatch" => Some(unchanged_operands(
-            arg == name || arg == format!("{name}=value"),
-        )),
+        | "--no-pgo-warn-mismatch" => Some(unchanged_operands(arg == name || arg == format!("{name}=value"))),
         "--cs-profile-path" if arg == name => Some(match operands.split_first() {
             Some((_, remaining)) => (Ok(true), remaining.to_vec(), Vec::new()),
-            None => (
-                Err("--cs-profile-path requires an argument".into()),
-                Vec::new(),
-                Vec::new(),
-            ),
+            None => (Err("--cs-profile-path requires an argument".into()), Vec::new(), Vec::new()),
         }),
         "--cs-profile-path" => Some(unchanged_operands(arg == "--cs-profile-path=value")),
         _ => None,
@@ -46,36 +40,23 @@ fn current_model<'a>(name: &str, arg: &str, operands: &[&'a str]) -> Option<Outc
 
 #[test]
 fn frozen_macho_membership_messages_and_operand_consumption_agree() {
-    let source = include_str!("frozen/mod.rs")
-        .split("pub(crate) fn handle")
-        .next()
-        .unwrap();
+    let source = include_str!("frozen/mod.rs").split("pub(crate) fn handle").next().unwrap();
     let names = source.split('"').skip(1).step_by(2).filter(|name| {
-        name.starts_with('-')
-            && name
-                .bytes()
-                .all(|byte| byte.is_ascii_alphanumeric() || b"-_".contains(&byte))
+        name.starts_with('-') && name.bytes().all(|byte| byte.is_ascii_alphanumeric() || b"-_".contains(&byte))
     });
     for name in names {
         if matches!(name, "-mcpu" | "-save-temps" | "-init_offsets") {
             continue;
         }
-        for arg in [
-            name.to_owned(),
-            format!("-{}", name),
-            format!("{name}=value"),
-        ] {
+        for arg in [name.to_owned(), format!("-{}", name), format!("{name}=value")] {
             for lld in [false, true] {
                 for operands in [&[][..], &["one"][..], &["one", "two", "sentinel"][..]] {
                     let run = |legacy: bool| {
                         let mut state = ParseState::default();
                         state.macho.ld64_syntax = lld;
                         let mut argv = operands.iter().copied();
-                        let mut view = State {
-                            common: &mut state.common,
-                            elf_link: &mut state.elf_link,
-                            macho: &mut state.macho,
-                        };
+                        let mut view =
+                            State { common: &mut state.common, elf_link: &mut state.elf_link, macho: &mut state.macho };
                         let result = if legacy {
                             frozen::handle(&arg, &mut argv, &mut view).and_then(|handled| {
                                 if !handled {
@@ -86,11 +67,7 @@ fn frozen_macho_membership_messages_and_operand_consumption_agree() {
                         } else {
                             bald_args_parse_macho::handle(&arg, &mut argv, view)
                         };
-                        (
-                            result.map_err(|error| error.to_string()),
-                            argv.collect::<Vec<_>>(),
-                            state.macho.warnings,
-                        )
+                        (result.map_err(|error| error.to_string()), argv.collect::<Vec<_>>(), state.macho.warnings)
                     };
                     let expected = current_model(name, &arg, operands).unwrap_or_else(|| run(true));
                     assert_eq!(run(false), expected, "{arg:?}, ld64={lld}, {operands:?}");
@@ -117,11 +94,7 @@ fn encryption_options_preserve_operands_and_last_value() {
                     bald_args_parse_macho::handle(
                         flag,
                         &mut operands,
-                        State {
-                            common: &mut state.common,
-                            elf_link: &mut state.elf_link,
-                            macho: &mut state.macho,
-                        },
+                        State { common: &mut state.common, elf_link: &mut state.elf_link, macho: &mut state.macho },
                     )
                     .unwrap()
                 );
@@ -137,11 +110,7 @@ fn encryption_options_preserve_operands_and_last_value() {
             let result = bald_args_parse_macho::handle(
                 flag,
                 &mut operands,
-                State {
-                    common: &mut state.common,
-                    elf_link: &mut state.elf_link,
-                    macho: &mut state.macho,
-                },
+                State { common: &mut state.common, elf_link: &mut state.elf_link, macho: &mut state.macho },
             );
             assert!(!matches!(result, Ok(true)), "{flag}");
             assert_eq!(state.macho.encryptable, None);
@@ -171,21 +140,14 @@ fn current_llvm_policies_preserve_values_and_operand_consumption() {
                 bald_args_parse_macho::handle(
                     flag,
                     &mut operands,
-                    State {
-                        common: &mut state.common,
-                        elf_link: &mut state.elf_link,
-                        macho: &mut state.macho,
-                    },
+                    State { common: &mut state.common, elf_link: &mut state.elf_link, macho: &mut state.macho },
                 )
                 .unwrap(),
                 "{flag}"
             );
             assert_eq!(operands.next(), Some("sentinel"), "{flag}");
             if flag.contains("cstring") {
-                assert_eq!(
-                    state.macho.separate_cstring_literals,
-                    flag == "--separate-cstring-literal-sections"
-                );
+                assert_eq!(state.macho.separate_cstring_literals, flag == "--separate-cstring-literal-sections");
             }
         }
         assert!(state.macho.keep_icf_stabs);
@@ -195,11 +157,7 @@ fn current_llvm_policies_preserve_values_and_operand_consumption() {
             let result = bald_args_parse_macho::handle(
                 "--cs-profile-path",
                 &mut operands,
-                State {
-                    common: &mut state.common,
-                    elf_link: &mut state.elf_link,
-                    macho: &mut state.macho,
-                },
+                State { common: &mut state.common, elf_link: &mut state.elf_link, macho: &mut state.macho },
             );
             assert_eq!(result.is_ok(), !values.is_empty());
             if !values.is_empty() {
@@ -214,11 +172,7 @@ fn current_llvm_policies_preserve_values_and_operand_consumption() {
                 !bald_args_parse_macho::handle(
                     flag,
                     &mut operands,
-                    State {
-                        common: &mut state.common,
-                        elf_link: &mut state.elf_link,
-                        macho: &mut state.macho,
-                    },
+                    State { common: &mut state.common, elf_link: &mut state.elf_link, macho: &mut state.macho },
                 )
                 .unwrap()
             );

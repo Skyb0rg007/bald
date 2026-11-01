@@ -18,16 +18,9 @@ use bald_reloc_records::Relocations;
 /// from the code, not preemptible and not an IFUNC; with `None` the target is
 /// the local `symbol`, which qualifies when defined, not absolute and not an
 /// IFUNC.
-pub fn relaxed(
-    relas: &Relocations<'_>,
-    index: usize,
-    section: &[u8],
-    symbol: &Sym,
-    global: Option<bool>,
-) -> bool {
-    global.unwrap_or_else(|| {
-        !symbol.is_undef() && !symbol.is_abs() && symbol.sym_type() != STT_GNU_IFUNC
-    }) && in_relaxable_pair(relas, index, section)
+pub fn relaxed(relas: &Relocations<'_>, index: usize, section: &[u8], symbol: &Sym, global: Option<bool>) -> bool {
+    global.unwrap_or_else(|| !symbol.is_undef() && !symbol.is_abs() && symbol.sym_type() != STT_GNU_IFUNC)
+        && in_relaxable_pair(relas, index, section)
 }
 
 /// Whether relocation `index` is half of a relaxable pair: an ADR_GOT_PAGE
@@ -55,18 +48,14 @@ fn in_relaxable_pair(relas: &Relocations<'_>, index: usize, section: &[u8]) -> b
         && load.sym() == page.sym()
         && page.r_addend == 0
         && load.r_addend == 0
-        && word(page.r_offset)
-            .zip(word(load.r_offset))
-            .is_some_and(|(adrp, ldr)| got_load(adrp, ldr))
+        && word(page.r_offset).zip(word(load.r_offset)).is_some_and(|(adrp, ldr)| got_load(adrp, ldr))
 }
 
 /// A standard initial-exec pair at relocation `index`. The caller already
 /// has its position, so validation takes constant time without a search.
 /// Both halves name the same `v+A` (GNU ld and lld relax that too).
 pub fn tls_ie_pair(relas: &Relocations<'_>, index: usize, section: &[u8]) -> bool {
-    use bald_elf_types::{
-        R_AARCH64_TLSIE_ADR_GOTTPREL_PAGE21, R_AARCH64_TLSIE_LD64_GOTTPREL_LO12_NC,
-    };
+    use bald_elf_types::{R_AARCH64_TLSIE_ADR_GOTTPREL_PAGE21, R_AARCH64_TLSIE_LD64_GOTTPREL_LO12_NC};
     let start = match relas.get(index).map(|r| r.rtype()) {
         Some(R_AARCH64_TLSIE_ADR_GOTTPREL_PAGE21) => index,
         Some(R_AARCH64_TLSIE_LD64_GOTTPREL_LO12_NC) if index > 0 => index - 1,
@@ -82,14 +71,12 @@ pub fn tls_ie_pair(relas: &Relocations<'_>, index: usize, section: &[u8]) -> boo
         && load.r_offset == offset.wrapping_add(4)
         && page.sym() == load.sym()
         && page.r_addend == load.r_addend
-        && at
-            .and_then(|at| section.get(at..at.checked_add(8)?))
-            .is_some_and(|bytes| {
-                got_load(
-                    u32::from_le_bytes(bytes[..4].try_into().unwrap()),
-                    u32::from_le_bytes(bytes[4..].try_into().unwrap()),
-                )
-            })
+        && at.and_then(|at| section.get(at..at.checked_add(8)?)).is_some_and(|bytes| {
+            got_load(
+                u32::from_le_bytes(bytes[..4].try_into().unwrap()),
+                u32::from_le_bytes(bytes[4..].try_into().unwrap()),
+            )
+        })
 }
 
 /// `adrp xN, ...` then `ldr xN, [xN, #imm]` (64-bit, unsigned offset).
@@ -113,25 +100,16 @@ mod tests {
     use bald_elf_abi::Rela;
 
     fn rela(offset: u64, rtype: u32, sym: u32, addend: i64) -> Rela {
-        Rela {
-            r_offset: offset,
-            r_info: (u64::from(sym) << 32) | u64::from(rtype),
-            r_addend: addend,
-        }
+        Rela { r_offset: offset, r_info: (u64::from(sym) << 32) | u64::from(rtype), r_addend: addend }
     }
 
     // adrp x3, 0; ldr x3, [x3]; adrp x1, 0; ldr x2, [x1]
-    const CODE: [u8; 16] = [
-        0x03, 0x00, 0x00, 0x90, 0x63, 0x00, 0x40, 0xf9, 0x01, 0x00, 0x00, 0x90, 0x22, 0x00, 0x40,
-        0xf9,
-    ];
+    const CODE: [u8; 16] =
+        [0x03, 0x00, 0x00, 0x90, 0x63, 0x00, 0x40, 0xf9, 0x01, 0x00, 0x00, 0x90, 0x22, 0x00, 0x40, 0xf9];
 
     #[test]
     fn only_a_matching_pair_relaxes() {
-        let pair = [
-            rela(0, R_AARCH64_ADR_GOT_PAGE, 7, 0),
-            rela(4, R_AARCH64_LD64_GOT_LO12_NC, 7, 0),
-        ];
+        let pair = [rela(0, R_AARCH64_ADR_GOT_PAGE, 7, 0), rela(4, R_AARCH64_LD64_GOT_LO12_NC, 7, 0)];
         assert!(in_relaxable_pair(&Relocations::Full(&pair), 0, &CODE));
         assert!(in_relaxable_pair(&Relocations::Full(&pair), 1, &CODE));
         // A different symbol, a nonzero addend, a gap, or an LDR into
@@ -144,15 +122,8 @@ mod tests {
             assert!(!in_relaxable_pair(&Relocations::Full(&broken), 0, &CODE));
             assert!(!in_relaxable_pair(&Relocations::Full(&broken), 1, &CODE));
         }
-        let other_register = [
-            rela(8, R_AARCH64_ADR_GOT_PAGE, 7, 0),
-            rela(12, R_AARCH64_LD64_GOT_LO12_NC, 7, 0),
-        ];
-        assert!(!in_relaxable_pair(
-            &Relocations::Full(&other_register),
-            0,
-            &CODE
-        ));
+        let other_register = [rela(8, R_AARCH64_ADR_GOT_PAGE, 7, 0), rela(12, R_AARCH64_LD64_GOT_LO12_NC, 7, 0)];
+        assert!(!in_relaxable_pair(&Relocations::Full(&other_register), 0, &CODE));
         // A lone load, or a pair running off the section.
         assert!(!in_relaxable_pair(&Relocations::Full(&pair[1..]), 0, &CODE));
         assert!(!in_relaxable_pair(&Relocations::Full(&pair), 0, &CODE[..6]));
@@ -160,29 +131,20 @@ mod tests {
 
     #[test]
     fn initial_exec_pair_at_the_end_of_the_offset_range_is_no_pair() {
-        use bald_elf_types::{
-            R_AARCH64_TLSIE_ADR_GOTTPREL_PAGE21, R_AARCH64_TLSIE_LD64_GOTTPREL_LO12_NC,
-        };
+        use bald_elf_types::{R_AARCH64_TLSIE_ADR_GOTTPREL_PAGE21, R_AARCH64_TLSIE_LD64_GOTTPREL_LO12_NC};
         let pair = [
             rela(u64::MAX, R_AARCH64_TLSIE_ADR_GOTTPREL_PAGE21, 7, 0),
             rela(3, R_AARCH64_TLSIE_LD64_GOTTPREL_LO12_NC, 7, 0),
         ];
         assert!(!tls_ie_pair(&Relocations::Full(&pair), 0, &CODE));
-        let pair = [
-            rela(0, R_AARCH64_TLSIE_ADR_GOTTPREL_PAGE21, 7, 0),
-            rela(4, R_AARCH64_TLSIE_LD64_GOTTPREL_LO12_NC, 7, 0),
-        ];
+        let pair =
+            [rela(0, R_AARCH64_TLSIE_ADR_GOTTPREL_PAGE21, 7, 0), rela(4, R_AARCH64_TLSIE_LD64_GOTTPREL_LO12_NC, 7, 0)];
         assert!(tls_ie_pair(&Relocations::Full(&pair), 1, &CODE));
         // `:gottprel:v+8` on both halves is a pair; different addends not.
-        let pair = [
-            rela(0, R_AARCH64_TLSIE_ADR_GOTTPREL_PAGE21, 7, 8),
-            rela(4, R_AARCH64_TLSIE_LD64_GOTTPREL_LO12_NC, 7, 8),
-        ];
+        let pair =
+            [rela(0, R_AARCH64_TLSIE_ADR_GOTTPREL_PAGE21, 7, 8), rela(4, R_AARCH64_TLSIE_LD64_GOTTPREL_LO12_NC, 7, 8)];
         assert!(tls_ie_pair(&Relocations::Full(&pair), 0, &CODE));
-        let pair = [
-            pair[0],
-            rela(4, R_AARCH64_TLSIE_LD64_GOTTPREL_LO12_NC, 7, 0),
-        ];
+        let pair = [pair[0], rela(4, R_AARCH64_TLSIE_LD64_GOTTPREL_LO12_NC, 7, 0)];
         assert!(!tls_ie_pair(&Relocations::Full(&pair), 0, &CODE));
     }
 

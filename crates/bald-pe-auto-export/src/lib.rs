@@ -13,9 +13,7 @@ fn entries((at, len): (usize, usize)) -> &'static [(u16, u8)] {
     &NAMES[at..at + len]
 }
 fn contains(range: (usize, usize), name: &str) -> bool {
-    entries(range)
-        .binary_search_by(|&span| text(span).cmp(name))
-        .is_ok()
+    entries(range).binary_search_by(|&span| text(span).cmp(name)).is_ok()
 }
 fn names(range: (usize, usize)) -> impl Iterator<Item = &'static str> {
     entries(range).iter().copied().map(text)
@@ -31,11 +29,7 @@ fn default_allows_for(object: &str, symbol: &[u8], i386: bool, eager: bool) -> b
     let Ok(symbol) = std::str::from_utf8(symbol) else {
         return true;
     };
-    let excluded = if i386 {
-        EXCLUDED_I386_SYMBOLS
-    } else {
-        EXCLUDED_SYMBOLS
-    };
+    let excluded = if i386 { EXCLUDED_I386_SYMBOLS } else { EXCLUDED_SYMBOLS };
     if contains(excluded, symbol)
         || symbol.starts_with(if i386 { "__head_" } else { "_head_" })
         || names(EXCLUDED_PREFIXES).any(|p| symbol.starts_with(p))
@@ -70,23 +64,13 @@ mod packed_tests {
             .chain(reference::EXCLUDED_PREFIXES)
             .chain(reference::EXCLUDED_SUFFIXES)
         {
-            for value in [
-                name.to_string(),
-                format!("_{name}"),
-                format!("{name}x"),
-                format!("x{name}"),
-            ] {
+            for value in [name.to_string(), format!("_{name}"), format!("{name}x"), format!("x{name}")] {
                 symbols.push(value.into_bytes());
             }
         }
         let mut objects = vec!["user.o".to_owned(), "user.a(member.o)".to_owned()];
         for name in reference::EXCLUDED_OBJECTS {
-            objects.extend([
-                name.to_string(),
-                format!("dir/{name}"),
-                format!("dir\\{name}"),
-                name.to_uppercase(),
-            ]);
+            objects.extend([name.to_string(), format!("dir/{name}"), format!("dir\\{name}"), name.to_uppercase()]);
         }
         for name in reference::EXCLUDED_LIBRARIES {
             for suffix in ["a", "lib", "so"] {
@@ -101,10 +85,7 @@ mod packed_tests {
         for object in objects {
             for symbol in &symbols {
                 for i386 in [false, true] {
-                    assert_eq!(
-                        default_allows(&object, symbol, i386),
-                        reference::default_allows(&object, symbol, i386),
-                    );
+                    assert_eq!(default_allows(&object, symbol, i386), reference::default_allows(&object, symbol, i386),);
                     for eager in [false, true] {
                         assert_eq!(
                             default_allows_for(&object, symbol, i386, eager),

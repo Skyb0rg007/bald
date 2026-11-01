@@ -55,12 +55,7 @@ fn moved_absolute_fields_keep_loader_relocation_sites_current() {
     if !x86_64_host() {
         return;
     }
-    for (pack, writable) in [
-        ("none", false),
-        ("relr", false),
-        ("none", true),
-        ("relr", true),
-    ] {
+    for (pack, writable) in [("none", false), ("relr", false), ("none", true), ("relr", true)] {
         let mut t = TestDir::new();
         let attributes = if writable { "awx" } else { "ax" };
         let packing = format!("--pack-dyn-relocs={pack}");
@@ -101,7 +96,11 @@ fn fde_search_table_dependencies_survive_body_patches() {
     }
     for unrelocated_pc in [false, true] {
         let mut t = TestDir::new();
-        let object = t.compile("frame.s", ".text\n.globl _start\n_start:\n.cfi_startproc\nnop\n.cfi_endproc\nmov $60,%eax; xor %edi,%edi; syscall\n", &[]);
+        let object = t.compile(
+            "frame.s",
+            ".text\n.globl _start\n_start:\n.cfi_startproc\nnop\n.cfi_endproc\nmov $60,%eax; xor %edi,%edi; syscall\n",
+            &[],
+        );
         let mut bytes = std::fs::read(&object).unwrap();
         let view = bald_elf64_view::Elf64View::parse(&bytes).unwrap();
         let eh = (0..view.section_count())
@@ -147,8 +146,7 @@ fn fde_search_table_dependencies_survive_body_patches() {
                         line.contains(" FDE ")
                             && line.split("pc=").nth(1).and_then(|range| {
                                 // `a..b` (GNU) or `a...b` (LLVM).
-                                let (from, to) =
-                                    range.split_whitespace().next()?.split_once("..")?;
+                                let (from, to) = range.split_whitespace().next()?.split_once("..")?;
                                 let to = to.trim_start_matches('.');
                                 let at = |hex: &str| u64::from_str_radix(hex, 16).ok();
                                 Some(at(to)? - at(from)? == u64::from(value))
@@ -173,14 +171,10 @@ fn symbol_size_relocations_follow_resized_definitions() {
     if !x86_64_host() {
         return;
     }
-    for (kind, instruction) in [
-        ("SIZE32", "mov $foo@SIZE, %edi"),
-        ("SIZE64", "movabs $foo@SIZE, %rdi"),
-    ] {
+    for (kind, instruction) in [("SIZE32", "mov $foo@SIZE, %edi"), ("SIZE64", "movabs $foo@SIZE, %rdi")] {
         for placement in ["same object", "separate object", "archive"] {
             let mut t = TestDir::new();
-            let caller =
-                format!(".text\n.globl _start\n_start: {instruction}; mov $60,%eax; syscall\n");
+            let caller = format!(".text\n.globl _start\n_start: {instruction}; mov $60,%eax; syscall\n");
             let definition = ".section .text.foo,\"ax\",@progbits\n.globl foo\n.type foo,@function\nfoo: mov $1,%eax; ret\n.size foo,.-foo\n";
             let body = if placement != "same object" {
                 t.compile("start.s", &caller, &[]);
@@ -209,20 +203,13 @@ fn symbol_size_relocations_follow_resized_definitions() {
             assert_eq!(run(&exe).status.code(), Some(6));
             // Keep addresses stable while growing the function within its slot.
             t.objects.pop();
-            assert_eq!(
-                t.compile("foo.s", &edited.replace("; ret", "; nop; ret"), &[]),
-                object
-            );
+            assert_eq!(t.compile("foo.s", &edited.replace("; ret", "; nop; ret"), &[]), object);
             if placement == "archive" {
                 t.objects.pop();
                 t.archive("libfoo.a", &[&object], "rcs");
             }
             let (exe, output) = t.link(FLAGS);
-            assert_eq!(
-                run(&exe).status.code(),
-                Some(7),
-                "{kind}, placement={placement}"
-            );
+            assert_eq!(run(&exe).status.code(), Some(7), "{kind}, placement={placement}");
             assert!(
                 std::fs::read(&exe).unwrap() == link_image(&t, "fresh", FLAGS, UNCACHED),
                 "cached image differs from a scratch link"
@@ -292,11 +279,7 @@ foo: ret
     assert_verdict(&output, "full");
     let before = readelf_ok(&["-wf"], &exe);
     t.objects.pop();
-    t.compile(
-        "unwind.s",
-        &source.replace(".long . - .Lcie1", ".long . - .Lcie2"),
-        &[],
-    );
+    t.compile("unwind.s", &source.replace(".long . - .Lcie1", ".long . - .Lcie2"), &[]);
     let (exe, output) = t.link(FLAGS);
     assert_ne!(readelf_ok(&["-wf"], &exe), before);
     assert!(
@@ -317,11 +300,7 @@ fn large_symbol_sizes_are_not_lost_to_cache_saturation() {
     let (_, output) = t.link(FLAGS);
     assert_verdict(&output, "full");
     t.objects.pop();
-    t.compile(
-        "large.s",
-        &source.replace("0x100000001", "0x100000002"),
-        &[],
-    );
+    t.compile("large.s", &source.replace("0x100000001", "0x100000002"), &[]);
     let (exe, output) = t.link(FLAGS);
     assert!(
         std::fs::read(&exe).unwrap() == link_image(&t, "fresh", FLAGS, UNCACHED),

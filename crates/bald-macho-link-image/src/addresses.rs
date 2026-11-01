@@ -71,21 +71,8 @@ pub fn section_addr(out_secs: &[OutSec], section: Option<OutputSectionId>) -> u6
 
 pub fn resolve(request: AddressRequest<'_>) -> Result<ResolvedAddresses> {
     let AddressRequest {
-        options:
-            AddressOptions {
-                dylib,
-                static_executable,
-                entry,
-                demangle,
-                stub_size,
-            },
-        image:
-            AddressImage {
-                out_secs,
-                placements,
-                objects,
-                synthetic,
-            },
+        options: AddressOptions { dylib, static_executable, entry, demangle, stub_size },
+        image: AddressImage { out_secs, placements, objects, synthetic },
         imports:
             AddressImports {
                 stub_names,
@@ -97,21 +84,12 @@ pub fn resolve(request: AddressRequest<'_>) -> Result<ResolvedAddresses> {
                 tlvp_owner,
                 all: import_all,
             },
-        symbols:
-            AddressSymbols {
-                names,
-                alias_common_targets,
-                section_boundaries,
-                segments,
-                globals,
-            },
+        symbols: AddressSymbols { names, alias_common_targets, section_boundaries, segments, globals },
         section_order: (text_out, data_out),
     } = request;
     let stubs = section_addr(out_secs, synthetic.stubs);
-    let objc_stubs = synthetic
-        .objc_stubs
-        .map(|index| out_secs[index.index()].addr + synthetic.objc_stubs_base)
-        .unwrap_or(0);
+    let objc_stubs =
+        synthetic.objc_stubs.map(|index| out_secs[index.index()].addr + synthetic.objc_stubs_base).unwrap_or(0);
     let got = section_addr(out_secs, synthetic.got);
     let mut imports = Imports::default();
     for (index, name) in stub_names.iter().enumerate() {
@@ -123,10 +101,7 @@ pub fn resolve(request: AddressRequest<'_>) -> Result<ResolvedAddresses> {
         }
     }
     for (index, name) in objc_stub_names.iter().enumerate() {
-        imports.objc_stub.insert(
-            *name,
-            objc_stubs + (index * synthetic.objc_stub_size) as u64,
-        );
+        imports.objc_stub.insert(*name, objc_stubs + (index * synthetic.objc_stub_size) as u64);
     }
     for (index, name) in got_names.iter().enumerate() {
         imports.got.insert(*name, got + (index * 8) as u64);
@@ -159,13 +134,7 @@ pub fn resolve(request: AddressRequest<'_>) -> Result<ResolvedAddresses> {
         for &(name, offset, private, object) in &synthetic.common_layout {
             let address = base + offset;
             globals.insert(name, Def::Common { addr: address });
-            common_symbols.push(CommonSymbol {
-                object,
-                name,
-                address,
-                section: section_number,
-                private,
-            });
+            common_symbols.push(CommonSymbol { object, name, address, section: section_number, private });
         }
     }
     for (alias, target) in alias_common_targets {
@@ -174,12 +143,7 @@ pub fn resolve(request: AddressRequest<'_>) -> Result<ResolvedAddresses> {
         };
         globals.insert(alias, Def::Common { addr });
     }
-    bald_macho_link_synthetics::boundaries::resolve(
-        section_boundaries,
-        out_secs,
-        segments,
-        globals,
-    )?;
+    bald_macho_link_synthetics::boundaries::resolve(section_boundaries, out_secs, segments, globals)?;
     let entry = if dylib {
         0
     } else {
@@ -194,19 +158,8 @@ pub fn resolve(request: AddressRequest<'_>) -> Result<ResolvedAddresses> {
                     .or_else(|| imports.stub.get(&name).copied())
             })
             .ok_or_else(|| {
-                anyhow::anyhow!(
-                    "entry symbol `{}` not found",
-                    diagnostic_symbol(candidates[0].as_bytes(), demangle)
-                )
+                anyhow::anyhow!("entry symbol `{}` not found", diagnostic_symbol(candidates[0].as_bytes(), demangle))
             })?
     };
-    Ok(ResolvedAddresses {
-        imports,
-        common_symbols,
-        section_order,
-        entry,
-        stubs,
-        local_got,
-        tlvp,
-    })
+    Ok(ResolvedAddresses { imports, common_symbols, section_order, entry, stubs, local_got, tlvp })
 }

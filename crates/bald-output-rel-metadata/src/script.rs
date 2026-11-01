@@ -20,27 +20,17 @@ pub struct Inputs<'a, 'link> {
 }
 
 pub fn symbol(input: Inputs<'_, '_>, global: GlobalId, value: u64) -> Result<(Record, bool)> {
-    let Inputs {
-        files,
-        resolution,
-        outputs,
-        indices,
-        symbols,
-        options,
-    } = input;
+    let Inputs { files, resolution, outputs, indices, symbols, options } = input;
     let g = &resolution.globals[global.index()];
     let kind = symbols.sections.get(g.name);
     let section = kind.and_then(|kind| match kind {
-        Kind::Section(section)
-        | Kind::Input(section)
-        | Kind::BodyDot(section)
-        | Kind::DotIn(section) => match section {
-            SectionRef::Undefined => None,
-            SectionRef::Name(name) => outputs
-                .iter()
-                .position(|output| output.name.as_ref() == name.as_bytes()),
-            SectionRef::Output(index) => Some(*index as usize),
-        },
+        Kind::Section(section) | Kind::Input(section) | Kind::BodyDot(section) | Kind::DotIn(section) => {
+            match section {
+                SectionRef::Undefined => None,
+                SectionRef::Name(name) => outputs.iter().position(|output| output.name.as_ref() == name.as_bytes()),
+                SectionRef::Output(index) => Some(*index as usize),
+            }
+        }
         Kind::Absolute | Kind::Dot => None,
     });
     let undefined = matches!(
@@ -51,45 +41,23 @@ pub fn symbol(input: Inputs<'_, '_>, global: GlobalId, value: u64) -> Result<(Re
                 | Kind::BodyDot(SectionRef::Undefined)
         )
     );
-    let binding = resolution
-        .rejected_symbols
-        .get(&global)
-        .map_or(STB_GLOBAL, |original| {
-            bald_script_rejected::binding(
-                original,
-                files,
-                g.strong_reference().is_some() || !undefined,
-            )
-        });
+    let binding = resolution.rejected_symbols.get(&global).map_or(STB_GLOBAL, |original| {
+        bald_script_rejected::binding(original, files, g.strong_reference().is_some() || !undefined)
+    });
     let localized = !options.lld && g.visibility() == 2 && !undefined;
     let binding = if localized { STB_LOCAL } else { binding };
-    let sym_type = resolution
-        .script_symbol(global)
-        .map_or(STT_NOTYPE, |symbol| symbol.sym_type);
-    let visibility = if binding == STB_LOCAL {
-        0
-    } else {
-        g.visibility()
-    };
+    let sym_type = resolution.script_symbol(global).map_or(STT_NOTYPE, |symbol| symbol.sym_type);
+    let visibility = if binding == STB_LOCAL { 0 } else { g.visibility() };
     let record = match section {
         Some(index) => {
             // DotIn captured before placement is already an output offset.
-            let base = if options.lld && matches!(kind, Some(Kind::DotIn(_))) {
-                0
-            } else {
-                outputs[index].addr
-            };
+            let base = if options.lld && matches!(kind, Some(Kind::DotIn(_))) { 0 } else { outputs[index].addr };
             let offset = value.wrapping_sub(base);
-            let offset =
-                if options.lld && !matches!(kind, Some(Kind::Input(_))) && offset == u64::MAX {
-                    if matches!(kind, Some(Kind::DotIn(_))) {
-                        0
-                    } else {
-                        outputs[index].size
-                    }
-                } else {
-                    offset
-                };
+            let offset = if options.lld && !matches!(kind, Some(Kind::Input(_))) && offset == u64::MAX {
+                if matches!(kind, Some(Kind::DotIn(_))) { 0 } else { outputs[index].size }
+            } else {
+                offset
+            };
             (
                 (binding << 4) | sym_type,
                 visibility,
@@ -102,11 +70,7 @@ pub fn symbol(input: Inputs<'_, '_>, global: GlobalId, value: u64) -> Result<(Re
             (binding << 4) | sym_type,
             visibility,
             SymbolSection::Reserved(if undefined { SHN_UNDEF } else { SHN_ABS }),
-            if options.elf32 {
-                u64::from(value as u32)
-            } else {
-                value
-            },
+            if options.elf32 { u64::from(value as u32) } else { value },
             0,
         ),
     };

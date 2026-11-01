@@ -27,9 +27,7 @@ fn fixture(count: usize, shape: &str) -> (Vec<u8>, Vec<RelocationInfo>) {
         for kind in [X86_64_RELOC_SUBTRACTOR, 0] {
             relocs.push(RelocationInfo {
                 r_address: (start + 8) as i32,
-                r_info: (if kind == 0 { i as u32 + 2 } else { 1 })
-                    | (3 << 25)
-                    | (u32::from(kind) << 28),
+                r_info: (if kind == 0 { i as u32 + 2 } else { 1 }) | (3 << 25) | (u32::from(kind) << 28),
             });
         }
     }
@@ -74,10 +72,7 @@ fn main() {
         _ => 16_384,
     };
     let (bytes, relocs) = fixture(count, shape);
-    let pool = rayon::ThreadPoolBuilder::new()
-        .num_threads(1)
-        .build()
-        .unwrap();
+    let pool = rayon::ThreadPoolBuilder::new().num_threads(1).build().unwrap();
     pool.install(|| {
         let mut elapsed = Duration::ZERO;
         let mut fingerprint = 0u64;
@@ -99,9 +94,7 @@ fn main() {
             fingerprint = objects[0]
                 .section_bytes(section)
                 .iter()
-                .fold(0u64, |h, &b| {
-                    h.wrapping_mul(0x100000001b3).wrapping_add(u64::from(b))
-                });
+                .fold(0u64, |h, &b| h.wrapping_mul(0x100000001b3).wrapping_add(u64::from(b)));
             for r in &section.relocs {
                 fingerprint = fingerprint
                     .wrapping_mul(0x100000001b3)

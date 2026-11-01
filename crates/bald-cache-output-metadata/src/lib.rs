@@ -54,10 +54,7 @@ impl OutputMetadata {
         kind: OutputMetadataKind,
         set: impl FnOnce(&mut OutputMetadataSnapshot) -> bool,
     ) -> Result<(), CacheInvariantError> {
-        let mut state = self
-            .state
-            .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        let mut state = self.state.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
         ensure_recording(finished)?;
         if set(&mut state) {
             return Err(CacheInvariantError::DuplicateOutputMetadata(kind));
@@ -65,51 +62,30 @@ impl OutputMetadata {
         Ok(())
     }
 
-    pub fn record_build_id(
-        &self,
-        finished: &AtomicBool,
-        record: BuildIdRecord,
-    ) -> Result<(), CacheInvariantError> {
-        self.publish(finished, OutputMetadataKind::BuildId, |state| {
-            state.build_id.replace(record).is_some()
-        })
+    pub fn record_build_id(&self, finished: &AtomicBool, record: BuildIdRecord) -> Result<(), CacheInvariantError> {
+        self.publish(finished, OutputMetadataKind::BuildId, |state| state.build_id.replace(record).is_some())
     }
 
-    pub fn record_symtab(
-        &self,
-        finished: &AtomicBool,
-        offset: u64,
-    ) -> Result<(), CacheInvariantError> {
+    pub fn record_symtab(&self, finished: &AtomicBool, offset: u64) -> Result<(), CacheInvariantError> {
         self.publish(finished, OutputMetadataKind::SymbolTable, |state| {
             state.symbol_tables.symtab_offset.replace(offset).is_some()
         })
     }
 
-    pub fn record_dynsym(
-        &self,
-        finished: &AtomicBool,
-        offset: u64,
-    ) -> Result<(), CacheInvariantError> {
+    pub fn record_dynsym(&self, finished: &AtomicBool, offset: u64) -> Result<(), CacheInvariantError> {
         self.publish(finished, OutputMetadataKind::DynamicSymbolTable, |state| {
             state.symbol_tables.dynsym_offset.replace(offset).is_some()
         })
     }
 
     pub fn snapshot(&self) -> OutputMetadataSnapshot {
-        *self
-            .state
-            .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner())
+        *self.state.lock().unwrap_or_else(|poisoned| poisoned.into_inner())
     }
 }
 
 #[inline]
 pub fn ensure_recording(finished: &AtomicBool) -> Result<(), CacheInvariantError> {
-    if finished.load(Ordering::Acquire) {
-        Err(CacheInvariantError::RecordingAlreadyFinished)
-    } else {
-        Ok(())
-    }
+    if finished.load(Ordering::Acquire) { Err(CacheInvariantError::RecordingAlreadyFinished) } else { Ok(()) }
 }
 
 #[cfg(test)]

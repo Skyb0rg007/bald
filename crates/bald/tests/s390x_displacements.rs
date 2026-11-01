@@ -82,12 +82,7 @@ fn source(rtype: &str, addend: i64) -> String {
 #[test]
 fn all_long_displacements_obey_signed_boundaries() {
     let Some(t) = Fixture::new() else { return };
-    for rtype in [
-        "R_390_20",
-        "R_390_GOT20",
-        "R_390_GOTPLT20",
-        "R_390_TLS_GOTIE20",
-    ] {
+    for rtype in ["R_390_20", "R_390_GOT20", "R_390_GOTPLT20", "R_390_TLS_GOTIE20"] {
         for flags in [&[][..], &["-pie"][..]] {
             // GOT headers and slot order affect the effective displacement.
             // Measure the zero-addend slot before choosing boundary addends.
@@ -104,10 +99,7 @@ fn all_long_displacements_obey_signed_boundaries() {
                 } else {
                     assert!(!out.status.success(), "{rtype} accepted {value}");
                     let error = String::from_utf8_lossy(&out.stderr);
-                    assert!(
-                        error.contains(rtype) && error.contains("out of range"),
-                        "{error}"
-                    );
+                    assert!(error.contains(rtype) && error.contains("out of range"), "{error}");
                     assert!(!error.contains("panicked"), "{error}");
                 }
             }
@@ -118,11 +110,7 @@ fn all_long_displacements_obey_signed_boundaries() {
 #[test]
 fn negative_absolute_and_got_displacements_execute() {
     let Some(t) = Fixture::new() else { return };
-    if !Command::new("qemu-s390x-static")
-        .arg("--version")
-        .output()
-        .is_ok_and(|out| out.status.success())
-    {
+    if !Command::new("qemu-s390x-static").arg("--version").output().is_ok_and(|out| out.status.success()) {
         eprintln!("skip: qemu-s390x-static unavailable");
         return;
     }
@@ -141,10 +129,7 @@ fn negative_absolute_and_got_displacements_execute() {
         ));
         let out = t.link(&object, &[]);
         assert!(out.status.success(), "{out:?}");
-        let out = Command::new("qemu-s390x-static")
-            .arg(t.image())
-            .output()
-            .unwrap();
+        let out = Command::new("qemu-s390x-static").arg(t.image()).output().unwrap();
         assert_eq!(out.status.code(), Some(42), "{out:?}");
     }
 }

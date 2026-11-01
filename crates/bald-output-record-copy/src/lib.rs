@@ -32,11 +32,7 @@ mod tests {
     fn exact_records_and_changed_cross_page_records_keep_surrounding_bytes() {
         for count in [0, 1, 170, 171, 172, 1000, 21846] {
             let records: Vec<Rela> = (0..count)
-                .map(|i| Rela {
-                    r_offset: i as u64 * 17,
-                    r_info: i as u64 * 23,
-                    r_addend: -(i as i64) - 9,
-                })
+                .map(|i| Rela { r_offset: i as u64 * 17, r_info: i as u64 * 23, r_addend: -(i as i64) - 9 })
                 .collect();
             let source: &[u8] = bytemuck::cast_slice(&records);
             for compare in [false, true] {
@@ -61,14 +57,7 @@ mod tests {
     fn unchanged_mapped_records_do_not_dirty_the_output() {
         use std::io::Write;
         use std::time::{Duration, UNIX_EPOCH};
-        let records = vec![
-            Rela {
-                r_offset: 19,
-                r_info: 27,
-                r_addend: -35
-            };
-            1000
-        ];
+        let records = vec![Rela { r_offset: 19, r_info: 27, r_addend: -35 }; 1000];
         let source: &[u8] = bytemuck::cast_slice(&records);
         let mut file = tempfile::tempfile().unwrap();
         file.write_all(source).unwrap();
@@ -76,8 +65,7 @@ mod tests {
         // SAFETY: the exclusively owned file stays mapped and is never resized.
         let mut map = unsafe { memmap2::MmapMut::map_mut(&file).unwrap() };
         let old = UNIX_EPOCH + Duration::from_secs(1_000_000_000);
-        file.set_times(std::fs::FileTimes::new().set_modified(old))
-            .unwrap();
+        file.set_times(std::fs::FileTimes::new().set_modified(old)).unwrap();
         write(vec![(&mut map, &records)], true);
         assert_eq!(&map[..], source);
         assert_eq!(file.metadata().unwrap().modified().unwrap(), old);

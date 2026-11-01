@@ -3,11 +3,7 @@ use bald_pe_extract_types::coff_local_export_target;
 use std::{hint::black_box, time::Instant};
 
 fn fingerprint(target: Option<&[u8]>) -> u64 {
-    target.map_or(0, |bytes| {
-        bytes
-            .iter()
-            .fold(1u64, |h, &b| h.wrapping_mul(31).wrapping_add(u64::from(b)))
-    })
+    target.map_or(0, |bytes| bytes.iter().fold(1u64, |h, &b| h.wrapping_mul(31).wrapping_add(u64::from(b))))
 }
 
 fn main() {

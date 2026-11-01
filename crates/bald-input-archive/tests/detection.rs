@@ -5,13 +5,8 @@ use bald_input_storage::LinkStorage;
 #[test]
 fn detection_keeps_member_data_and_names_without_registering_codegen_coordinates() {
     let mut archive = b"!<arch>\n".to_vec();
-    archive.extend_from_slice(
-        format!(
-            "{:<16}{:<12}{:<6}{:<6}{:<8}{:<10}`\n",
-            "unit.o/", 0, 0, 0, "100644", 4
-        )
-        .as_bytes(),
-    );
+    archive
+        .extend_from_slice(format!("{:<16}{:<12}{:<6}{:<6}{:<8}{:<10}`\n", "unit.o/", 0, 0, 0, "100644", 4).as_bytes());
     archive.extend_from_slice(b"BC\xc0\xde");
     let storage = LinkStorage::new();
     let data = storage.retain(archive);

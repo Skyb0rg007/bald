@@ -21,10 +21,7 @@ impl MemberIndex {
 
     /// Input `index`, unless it is past what the table can index.
     pub fn new(index: usize) -> Option<Self> {
-        u32::try_from(index + 1)
-            .ok()
-            .and_then(NonZeroU32::new)
-            .map(Self)
+        u32::try_from(index + 1).ok().and_then(NonZeroU32::new).map(Self)
     }
 
     #[inline]
@@ -49,12 +46,7 @@ pub struct Provider {
 /// Add a provider in input order, preserving the first member of each archive.
 /// The boolean records multiple providers inside one archive.
 #[inline]
-pub fn insert(
-    order: &ScanOrder,
-    list: &mut Vec<Provider>,
-    member: MemberIndex,
-    real: bool,
-) -> bool {
+pub fn insert(order: &ScanOrder, list: &mut Vec<Provider>, member: MemberIndex, real: bool) -> bool {
     let archive = order.archive_start(member.index());
     // Ordinary construction appends archives in order. Only late aliases
     // need a search or insertion before the tail.
@@ -82,34 +74,22 @@ pub fn insert(
             duplicate
         }
         Err(index) => {
-            list.insert(
-                index,
-                Provider {
-                    member,
-                    strong: real.then_some(member),
-                },
-            );
+            list.insert(index, Provider { member, strong: real.then_some(member) });
             false
         }
     }
 }
 
 pub fn metadata(list: &[Provider]) -> Metadata {
-    Metadata {
-        any_member: list[0].member,
-        real_member: list
-            .iter()
-            .filter_map(|p| p.strong)
-            .min_by_key(|m| m.index()),
-    }
+    Metadata { any_member: list[0].member, real_member: list.iter().filter_map(|p| p.strong).min_by_key(|m| m.index()) }
 }
 
 #[inline]
 pub fn first(order: &ScanOrder, metadata: Metadata) -> Provider {
     Provider {
         member: metadata.any_member,
-        strong: metadata.real_member.filter(|real| {
-            order.archive_start(real.index()) == order.archive_start(metadata.any_member.index())
-        }),
+        strong: metadata
+            .real_member
+            .filter(|real| order.archive_start(real.index()) == order.archive_start(metadata.any_member.index())),
     }
 }

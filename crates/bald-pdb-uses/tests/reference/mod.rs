@@ -42,10 +42,7 @@ pub fn count_types(maps: &[Map], len: usize) -> Vec<u16> {
             }
         }
     });
-    counts
-        .into_par_iter()
-        .map(|count| count.into_inner().min(u32::from(SATURATED)) as u16)
-        .collect()
+    counts.into_par_iter().map(|count| count.into_inner().min(u32::from(SATURATED)) as u16).collect()
 }
 
 fn header(guid: &[u8; 16], len: usize) -> Vec<u8> {
@@ -127,11 +124,7 @@ impl<'a> Uses<'a> {
         match self.changed_types.get(&i) {
             Some(&count) => count,
             None if i < self.types.len() => u16::from_le_bytes(self.types[i]),
-            None => self
-                .new_types
-                .get(i - self.types.len())
-                .copied()
-                .unwrap_or(0),
+            None => self.new_types.get(i - self.types.len()).copied().unwrap_or(0),
         }
     }
 
@@ -161,9 +154,7 @@ impl<'a> Uses<'a> {
             ensure!((index as usize) < end, "a type use is out of range");
             let count = self.type_count(index);
             if count != SATURATED {
-                let count = count
-                    .checked_sub(1)
-                    .context("a type use count underflows")?;
+                let count = count.checked_sub(1).context("a type use count underflows")?;
                 self.set_type((index - FIRST) as usize, count);
             }
         }
@@ -172,10 +163,7 @@ impl<'a> Uses<'a> {
             let count = self.type_count(index).saturating_add(1);
             self.set_type((index - FIRST) as usize, count);
         }
-        Ok(old
-            .into_iter()
-            .filter(|&index| self.type_count(index) == 0)
-            .collect())
+        Ok(old.into_iter().filter(|&index| self.type_count(index) == 0).collect())
     }
 
     fn global(&self, at: usize) -> (u32, u32) {
@@ -191,8 +179,7 @@ impl<'a> Uses<'a> {
     }
 
     fn find_global(&self, offset: u32) -> Option<usize> {
-        let read = (self.globals)
-            .binary_search_by_key(&offset, |e| u32::from_le_bytes(e[..4].try_into().unwrap()));
+        let read = (self.globals).binary_search_by_key(&offset, |e| u32::from_le_bytes(e[..4].try_into().unwrap()));
         read.ok().or_else(|| {
             let at = (self.new_globals.binary_search_by_key(&offset, |g| g.0)).ok()?;
             Some(self.globals.len() + at)
@@ -222,17 +209,11 @@ impl<'a> Uses<'a> {
             }
             // A record the patch appended follows every counted one.
             let last = self.globals.len() + self.new_globals.len();
-            ensure!(
-                last == 0 || self.global(last - 1).0 < offset,
-                "a new global precedes counted ones"
-            );
+            ensure!(last == 0 || self.global(last - 1).0 < offset, "a new global precedes counted ones");
             self.new_globals.push((offset, 1));
         }
         let mut gone: Vec<u32> = (old.iter().copied())
-            .filter(|&offset| {
-                self.find_global(offset)
-                    .is_some_and(|at| self.global(at).1 == 0)
-            })
+            .filter(|&offset| self.find_global(offset).is_some_and(|at| self.global(at).1 == 0))
             .collect();
         gone.sort_unstable();
         gone.dedup();
@@ -253,10 +234,7 @@ impl<'a> Uses<'a> {
         );
         let globals = runs(
             &self.guid,
-            [
-                self.globals.len(),
-                self.globals.len() + self.new_globals.len(),
-            ],
+            [self.globals.len(), self.globals.len() + self.new_globals.len()],
             self.changed_globals.keys().copied().collect(),
             8,
             |at| {

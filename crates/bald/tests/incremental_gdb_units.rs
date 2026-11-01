@@ -52,13 +52,7 @@ fn run(triple: &str, dwarf: &str, edited_first: bool) {
     );
     compile(dir, triple, dwarf, "fixed1", "int fixed1(void){return 7;}");
     for (step, value) in [3, 4, 40000, 3, 5].into_iter().enumerate() {
-        compile(
-            dir,
-            triple,
-            dwarf,
-            "edit",
-            &format!("int change(void){{const int n={value};return n;}}"),
-        );
+        compile(dir, triple, dwarf, "edit", &format!("int change(void){{const int n={value};return n;}}"));
         let log = link(dir, false, edited_first);
         if step > 0 && !log.contains("incremental debug-index: reused 1 groups, rebuilt 0 groups") {
             for phase in ["debug-cu-ranges", "debug-cu-symbols"] {
@@ -74,8 +68,7 @@ fn run(triple: &str, dwarf: &str, edited_first: bool) {
         }
         link(dir, true, edited_first);
         assert!(
-            std::fs::read(dir.join("out")).unwrap()
-                == std::fs::read(dir.join("scratch/out")).unwrap(),
+            std::fs::read(dir.join("out")).unwrap() == std::fs::read(dir.join("scratch/out")).unwrap(),
             "fresh image differs: {triple} {dwarf} {step}"
         );
     }
@@ -122,42 +115,15 @@ fn cached_public_names_follow_current_cu_indices_after_insertion_and_removal() {
         "fixed0",
         "int fixed1(void); int change(void); int entry(void){return fixed1()+change();}",
     );
-    compile(
-        dir,
-        "x86_64-linux-gnu",
-        "-gdwarf-4",
-        "fixed1",
-        "int fixed1(void){return 7;}",
-    );
-    compile(
-        dir,
-        "x86_64-linux-gnu",
-        "-gdwarf-4",
-        "part",
-        "int change(void){return 3;}",
-    );
-    compile(
-        dir,
-        "x86_64-linux-gnu",
-        "-gdwarf-4",
-        "extra",
-        "int extra_unit(void){return 11;}",
-    );
+    compile(dir, "x86_64-linux-gnu", "-gdwarf-4", "fixed1", "int fixed1(void){return 7;}");
+    compile(dir, "x86_64-linux-gnu", "-gdwarf-4", "part", "int change(void){return 3;}");
+    compile(dir, "x86_64-linux-gnu", "-gdwarf-4", "extra", "int extra_unit(void){return 11;}");
     for (step, insert) in [false, true, false].into_iter().enumerate() {
         if insert {
             checked(
                 Command::new(env!("CARGO_BIN_EXE_bald"))
                     .current_dir(dir)
-                    .args([
-                        "--no-fork",
-                        "--threads=1",
-                        "-r",
-                        "--build-id=none",
-                        "part.o",
-                        "extra.o",
-                        "-o",
-                        "edit.o",
-                    ])
+                    .args(["--no-fork", "--threads=1", "-r", "--build-id=none", "part.o", "extra.o", "-o", "edit.o"])
                     .env("BALD_CACHE", "0"),
             );
         } else {
@@ -175,8 +141,7 @@ fn cached_public_names_follow_current_cu_indices_after_insertion_and_removal() {
         }
         link(dir, true, true);
         assert!(
-            std::fs::read(dir.join("out")).unwrap()
-                == std::fs::read(dir.join("scratch/out")).unwrap(),
+            std::fs::read(dir.join("out")).unwrap() == std::fs::read(dir.join("scratch/out")).unwrap(),
             "CU insertion changed the current index"
         );
     }

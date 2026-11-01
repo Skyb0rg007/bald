@@ -57,18 +57,11 @@ where
 
     fn split_at(self, index: usize) -> (Self, Self, C::Reducer) {
         let (left, right, reducer) = self.base.split_at(index);
-        (
-            FlattenConsumer::new(left),
-            FlattenConsumer::new(right),
-            reducer,
-        )
+        (FlattenConsumer::new(left), FlattenConsumer::new(right), reducer)
     }
 
     fn into_folder(self) -> Self::Folder {
-        FlattenFolder {
-            base: self.base,
-            previous: None,
-        }
+        FlattenFolder { base: self.base, previous: None }
     }
 
     fn full(&self) -> bool {
@@ -115,10 +108,7 @@ where
             }
         };
 
-        FlattenFolder {
-            base: self.base,
-            previous,
-        }
+        FlattenFolder { base: self.base, previous }
     }
 
     fn complete(self) -> Self::Result {

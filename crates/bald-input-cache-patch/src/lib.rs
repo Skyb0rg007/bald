@@ -12,14 +12,11 @@
 
 use bald_binary_read::{read_u32_le as rd_u32, read_u64_le as rd_u64};
 use bald_elf_types::{
-    Arch, R_AARCH64_ABS32, R_AARCH64_ABS64, R_AARCH64_PREL32, R_AARCH64_PREL64, R_RISCV_32,
-    R_RISCV_32_PCREL, R_RISCV_64, R_X86_64_32, R_X86_64_32S, R_X86_64_64, R_X86_64_PC32,
-    R_X86_64_PC64, R_X86_64_PLT32,
+    Arch, R_AARCH64_ABS32, R_AARCH64_ABS64, R_AARCH64_PREL32, R_AARCH64_PREL64, R_RISCV_32, R_RISCV_32_PCREL,
+    R_RISCV_64, R_X86_64_32, R_X86_64_32S, R_X86_64_64, R_X86_64_PC32, R_X86_64_PC64, R_X86_64_PLT32,
 };
 use bald_input_cache_fingerprint::{PatchBlobView, decode_patch_blob};
-use bald_input_fingerprint::{
-    Fingerprint, SectionCheck, aggregate_hash, fingerprint_for_patch_reusing,
-};
+use bald_input_fingerprint::{Fingerprint, SectionCheck, aggregate_hash, fingerprint_for_patch_reusing};
 use bald_input_patch_bytes::InputBytes;
 use bald_input_patch_compare::{Comparison, compare_output};
 use bald_input_patch_spans::union::WindowUnion;
@@ -104,10 +101,7 @@ impl PatchSec {
             out_off: None,
             size: 0,
             src_off: 0,
-            mode: PatchMode::Window {
-                windows: WindowUnion::default(),
-                zero_to: 0,
-            },
+            mode: PatchMode::Window { windows: WindowUnion::default(), zero_to: 0 },
             sechash_field_off,
             new_sechash,
             winhash_field_off,
@@ -168,16 +162,8 @@ pub struct BuildIdDescriptor {
 const _: [(); std::mem::size_of::<(u64, u32)>()] = [(); std::mem::size_of::<BuildIdDescriptor>()];
 
 /// The DWARF sections `.gdb_index` is built from, without `.debug_`.
-const GDB_INDEX_SOURCES: [&[u8]; 8] = [
-    b"info",
-    b"abbrev",
-    b"ranges",
-    b"rnglists",
-    b"addr",
-    b"types",
-    b"gnu_pubnames",
-    b"gnu_pubtypes",
-];
+const GDB_INDEX_SOURCES: [&[u8]; 8] =
+    [b"info", b"abbrev", b"ranges", b"rnglists", b"addr", b"types", b"gnu_pubnames", b"gnu_pubtypes"];
 
 /// Output sections consumed by the DWARF address and public-name index.
 pub fn is_gdb_index_source(name: &[u8]) -> bool {
@@ -208,14 +194,10 @@ impl PatchFile {
         match self.member_drifts.as_deref() {
             Some(members) => members.iter().any(|member| {
                 self.data.get(member.data.clone()).is_none_or(|data| {
-                    bald_elf_drift::matches(data, &member.sections, |name, flags| {
-                        matches(&member.path, name, flags)
-                    })
+                    bald_elf_drift::matches(data, &member.sections, |name, flags| matches(&member.path, name, flags))
                 })
             }),
-            None => bald_elf_drift::matches(&self.data, &self.drifted, |name, flags| {
-                matches(&self.path, name, flags)
-            }),
+            None => bald_elf_drift::matches(&self.data, &self.drifted, |name, flags| matches(&self.path, name, flags)),
         }
     }
 }
@@ -252,8 +234,7 @@ impl PatchPlan {
     /// Whether the plan resizes a section in its slot, which moves the
     /// relocations past the resize that `--emit-relocs` wrote out.
     pub fn resizes(&self) -> bool {
-        (self.files.iter().flat_map(|file| &file.secs))
-            .any(|section| matches!(section.mode, PatchMode::Resize { .. }))
+        (self.files.iter().flat_map(|file| &file.secs)).any(|section| matches!(section.mode, PatchMode::Resize { .. }))
     }
 }
 
@@ -286,41 +267,26 @@ pub struct PatchCandidate<'a> {
 
 /// Cache-file pwrites refreshing the stored per-symbol sizes after a
 /// SymSizes patch: (absolute file offset, new value).
-fn secs_symsize_commits(
-    blob_file_off: usize,
-    pb: &PatchBlobView,
-    fp: &Fingerprint,
-) -> Option<Vec<SymbolSizeCommit>> {
+fn secs_symsize_commits(blob_file_off: usize, pb: &PatchBlobView, fp: &Fingerprint) -> Option<Vec<SymbolSizeCommit>> {
     fp.sym_sizes
         .iter()
         .enumerate()
         .filter(|&(k, &sz)| pb.sym_sizes.get(k).is_some_and(|&old| old != sz))
         .map(|(k, &size)| {
             let symbol = SymbolId::from_usize_unchecked(k);
-            Some(SymbolSizeCommit {
-                cache_offset: blob_file_off + pb.symbol_size_field_offset(symbol)?,
-                size,
-            })
+            Some(SymbolSizeCommit { cache_offset: blob_file_off + pb.symbol_size_field_offset(symbol)?, size })
         })
         .collect()
 }
 
 /// A bounded rejection hint; accepted proofs keep their original hash order.
 /// Large raw x86-64 inputs with compact fingerprints amortize the extra decode.
-pub fn rejects_ordinary_resize(
-    loaded: &bald_input_cache_format::Loaded<'_>,
-    path: &str,
-    data: &[u8],
-) -> bool {
+pub fn rejects_ordinary_resize(loaded: &bald_input_cache_format::Loaded<'_>, path: &str, data: &[u8]) -> bool {
     rejects_ordinary_geometry(loaded, path, data)
 }
 
 /// Refusal-only geometry check; callers bound their own input scan.
-pub fn rejects_ordinary_geometry(
-    loaded: &bald_input_cache_format::Loaded<'_>,
-    path: &str,
-    data: &[u8],
-) -> bool {
+pub fn rejects_ordinary_geometry(loaded: &bald_input_cache_format::Loaded<'_>, path: &str, data: &[u8]) -> bool {
     if loaded.incremental || data.get(..6) != Some(b"\x7fELF\x02\x01") {
         return false;
     }
@@ -330,10 +296,8 @@ pub fn rejects_ordinary_geometry(
     if view.machine() != bald_elf_types::EM_X86_64 || view.section_count() > 64 {
         return false;
     }
-    let Some(entry) = loaded
-        .index
-        .get(path.as_bytes())
-        .filter(|entry| entry.patch.len() <= 1024 && entry.patch_intact())
+    let Some(entry) =
+        loaded.index.get(path.as_bytes()).filter(|entry| entry.patch.len() <= 1024 && entry.patch_intact())
     else {
         return false;
     };
@@ -344,16 +308,11 @@ pub fn rejects_ordinary_geometry(
         return false;
     }
     old.jobs.keys().any(|&section| {
-        matches!(
-            old.check(section),
-            SectionCheck::Hashed | SectionCheck::Output
-        ) && view.section(section.index()).is_some_and(|current| {
-            current.section_type() != bald_elf_types::SHT_NOBITS
-                && old
-                    .sizes
-                    .get(section.index())
-                    .is_some_and(|&size| current.size() != u64::from(size))
-        })
+        matches!(old.check(section), SectionCheck::Hashed | SectionCheck::Output)
+            && view.section(section.index()).is_some_and(|current| {
+                current.section_type() != bald_elf_types::SHT_NOBITS
+                    && old.sizes.get(section.index()).is_some_and(|&size| current.size() != u64::from(size))
+            })
     })
 }
 
@@ -474,10 +433,8 @@ pub fn build_patch_file(
             return None;
         }
         let hash_fields = pb.hash_field_offsets(section)?;
-        let sechash_field_off = hash_fields
-            .section
-            .filter(|_| sec.sechash != pb.sechash[i])
-            .map(|offset| patch_blob_file_off + offset);
+        let sechash_field_off =
+            hash_fields.section.filter(|_| sec.sechash != pb.sechash[i]).map(|offset| patch_blob_file_off + offset);
         let winhash_field_off = hash_fields
             .relocation_window
             .filter(|_| sec.winhash != pb.winhash[i])
@@ -486,12 +443,7 @@ pub fn build_patch_file(
             // Not in the output (gc'd or stripped): the drift is
             // irrelevant, but refresh the stored hash on commit. Size
             // drift of an unplaced section never moves the layout.
-            secs.push(PatchSec::refresh_only(
-                sechash_field_off,
-                sec.sechash,
-                winhash_field_off,
-                sec.winhash,
-            ));
+            secs.push(PatchSec::refresh_only(sechash_field_off, sec.sechash, winhash_field_off, sec.winhash));
             continue;
         };
         if !size_drift && sec.winhash == pb.winhash[i] {
@@ -511,10 +463,7 @@ pub fn build_patch_file(
                     out_off: Some(out_off),
                     size: job_size,
                     src_off: sec.body.offset,
-                    mode: PatchMode::Gaps {
-                        copies: gap_copies(&windows, deletions, sec.body.len)?,
-                        zero_to: 0,
-                    },
+                    mode: PatchMode::Gaps { copies: gap_copies(&windows, deletions, sec.body.len)?, zero_to: 0 },
                     sechash_field_off,
                     new_sechash: sec.sechash,
                     winhash_field_off,
@@ -540,10 +489,7 @@ pub fn build_patch_file(
                 src_off: sec.body.offset,
                 mode: match comparison {
                     Comparison::Gaps(copies) => PatchMode::Gaps { copies, zero_to: 0 },
-                    Comparison::Unchanged | Comparison::Changed => PatchMode::Window {
-                        windows,
-                        zero_to: 0,
-                    },
+                    Comparison::Unchanged | Comparison::Changed => PatchMode::Window { windows, zero_to: 0 },
                 },
                 sechash_field_off,
                 new_sechash: sec.sechash,
@@ -592,10 +538,8 @@ pub fn build_patch_file(
         };
         bald_elf_code_fill::code_fill(fp.arch, fill, tail_at as u64);
         // Trap-only slot slack, like NOP slack, contains no thunk to protect.
-        if matches!(
-            fp.arch,
-            bald_elf_types::Arch::X86_64 | bald_elf_types::Arch::X86
-        ) && tail.iter().all(|&b| b == 0xcc)
+        if matches!(fp.arch, bald_elf_types::Arch::X86_64 | bald_elf_types::Arch::X86)
+            && tail.iter().all(|&b| b == 0xcc)
         {
             fill.fill(0xcc);
         }
@@ -607,8 +551,7 @@ pub fn build_patch_file(
                 capacity: slot,
             });
         }
-        if incremental_slot_of(job_size) != slot || incremental_slot_of(sec.body.len as u64) != slot
-        {
+        if incremental_slot_of(job_size) != slot || incremental_slot_of(sec.body.len as u64) != slot {
             return None;
         }
         let snapshot = pb.relocation_snapshot(section)?;
@@ -640,10 +583,8 @@ pub fn build_patch_file(
         )?;
         route_changes.extend(relocation_plan.route_changes);
         let transplants = relocation_plan.transplants;
-        symsize_commits.push(SymbolSizeCommit {
-            cache_offset: patch_blob_file_off + size_field,
-            size: sec.body.len as u32,
-        });
+        symsize_commits
+            .push(SymbolSizeCommit { cache_offset: patch_blob_file_off + size_field, size: sec.body.len as u32 });
         resized[i] = true;
         patched[i] = true;
         secs.push(PatchSec {
@@ -677,10 +618,7 @@ pub fn build_patch_file(
                 || sec.body.len as u64 != u64::from(pb.sizes[target])
                 || sec.winhash != pb.winhash[target]
                 || pb.deletions.contains_key(&id)
-                || pb
-                    .jobs
-                    .get(&id)
-                    .is_none_or(|&(_, size)| size != sec.body.len as u64)
+                || pb.jobs.get(&id).is_none_or(|&(_, size)| size != sec.body.len as u64)
             {
                 return None;
             }
@@ -712,22 +650,16 @@ pub fn build_patch_file(
         }
         let hash_fields = pb.hash_field_offsets(section)?;
         secs.push(PatchSec::refresh_only(
-            hash_fields
-                .section
-                .map(|offset| patch_blob_file_off + offset),
+            hash_fields.section.map(|offset| patch_blob_file_off + offset),
             fp.secs[i].sechash,
-            hash_fields
-                .relocation_window
-                .map(|offset| patch_blob_file_off + offset),
+            hash_fields.relocation_window.map(|offset| patch_blob_file_off + offset),
             fp.secs[i].winhash,
         ));
     }
     if defer_symtab {
         let symtab_section = pb.symtab_idx?;
         let i = symtab_section.index();
-        if !pb.incremental
-            || fp.masked_symtab_hash != pb.masked_symtab_hash
-            || fp.sym_sizes.len() != pb.sym_sizes.len()
+        if !pb.incremental || fp.masked_symtab_hash != pb.masked_symtab_hash || fp.sym_sizes.len() != pb.sym_sizes.len()
         {
             return None;
         }
@@ -739,8 +671,7 @@ pub fn build_patch_file(
             let view = bald_elf64_view::Elf64View::parse(&data).ok()?;
             (0..nsec).find_map(|index| {
                 let section = view.section(index)?;
-                (section.section_type() == bald_elf_types::SHT_SYMTAB_SHNDX
-                    && section.link() as usize == i)
+                (section.section_type() == bald_elf_types::SHT_SYMTAB_SHNDX && section.link() as usize == i)
                     .then(|| data.get(section.file_range(data.len())?))
                     .flatten()
             })
@@ -775,9 +706,7 @@ pub fn build_patch_file(
                 // Match Deletions::remap_size: the tables describe the relaxed
                 // output, while st_size and deletion coordinates name the input.
                 // Skip unrelated predecessors without scanning them per symbol.
-                let first = ranges.partition_point(|&(offset, count)| {
-                    u64::from(offset) + u64::from(count) <= start
-                });
+                let first = ranges.partition_point(|&(offset, count)| u64::from(offset) + u64::from(count) <= start);
                 let removed = ranges[first..]
                     .iter()
                     .take_while(|&&(offset, count)| u64::from(offset) + u64::from(count) <= end)
@@ -841,11 +770,7 @@ pub fn build_patch_file(
     if defer_eh {
         // Instruction deletion also rewrites constant FDE ranges. Such bodies
         // need the layout pass; restoring only pointer relocations is unsafe.
-        if pb
-            .jobs
-            .keys()
-            .any(|section| pb.flags[section.index()] & 64 != 0)
-        {
+        if pb.jobs.keys().any(|section| pb.flags[section.index()] & 64 != 0) {
             return None;
         }
         let eh_shndx = pb.eh_shndx?;
@@ -873,8 +798,7 @@ pub fn build_patch_file(
         // Relocation identity: the .rela.eh_frame section must be
         // byte-identical to the recorded generation (its own sechash is
         // judged here, not in the main loop — RELA sections are deferred).
-        if let Some(j) =
-            (0..nsec).find(|&j| fp.rela_target[j].is_some_and(|target| target.index() == i))
+        if let Some(j) = (0..nsec).find(|&j| fp.rela_target[j].is_some_and(|target| target.index() == i))
             && fp.secs[j].sechash != pb.sechash[j]
         {
             return None;
@@ -887,9 +811,7 @@ pub fn build_patch_file(
                 let rtype = rd_u32(r, 8)?;
                 let width = match (fp.arch, rtype) {
                     (Arch::X86_64, R_X86_64_64 | R_X86_64_PC64) => 8,
-                    (Arch::X86_64, R_X86_64_PC32 | R_X86_64_PLT32 | R_X86_64_32 | R_X86_64_32S) => {
-                        4
-                    }
+                    (Arch::X86_64, R_X86_64_PC32 | R_X86_64_PLT32 | R_X86_64_32 | R_X86_64_32S) => 4,
                     (Arch::Aarch64, R_AARCH64_ABS64 | R_AARCH64_PREL64) => 8,
                     (Arch::Aarch64, R_AARCH64_ABS32 | R_AARCH64_PREL32) => 4,
                     (Arch::Riscv64, R_RISCV_64) => 8,
@@ -918,19 +840,13 @@ pub fn build_patch_file(
                 if rel + width as usize > len {
                     return None;
                 }
-                windows.push(PatchWindow {
-                    start: rel,
-                    end: rel + width as usize,
-                });
+                windows.push(PatchWindow { start: rel, end: rel + width as usize });
             }
             secs.push(PatchSec {
                 out_off: Some(out_off),
                 size: len as u64,
                 src_off: sec.body.offset + in_off,
-                mode: PatchMode::Window {
-                    windows: windows.into(),
-                    zero_to: 0,
-                },
+                mode: PatchMode::Window { windows: windows.into(), zero_to: 0 },
                 sechash_field_off: hash_fields
                     .section
                     .filter(|_| sec.sechash != pb.sechash[i])
@@ -945,10 +861,7 @@ pub fn build_patch_file(
         }
         // All FDEs skipped (nothing emitted): still refresh the hashes.
         secs.push(PatchSec::refresh_only(
-            hash_fields
-                .section
-                .filter(|_| sec.sechash != pb.sechash[i])
-                .map(|offset| patch_blob_file_off + offset),
+            hash_fields.section.filter(|_| sec.sechash != pb.sechash[i]).map(|offset| patch_blob_file_off + offset),
             sec.sechash,
             hash_fields
                 .relocation_window

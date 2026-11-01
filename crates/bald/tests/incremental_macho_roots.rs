@@ -53,11 +53,7 @@ impl Project {
     }
     fn ok(&self, flags: &[&str], fresh: bool) -> String {
         let output = self.link(flags, fresh);
-        assert!(
-            output.status.success(),
-            "{}",
-            String::from_utf8_lossy(&output.stderr)
-        );
+        assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
         String::from_utf8(output.stderr).unwrap()
     }
     fn value(&self, fresh: bool, name: &str) -> Option<Vec<u8>> {
@@ -75,18 +71,7 @@ fn removing_required_names_cannot_leave_stale_entry_or_initializer_metadata() {
         [DYLIB, &["-init", "_required"]].concat(),
         [DYLIB, &["-u", "_required"]].concat(),
         [DYLIB, &["-alias", "_required", "_alias"]].concat(),
-        [
-            DYLIB,
-            &[
-                "-alias",
-                "_alias",
-                "_chain",
-                "-alias",
-                "_required",
-                "_alias",
-            ],
-        ]
-        .concat(),
+        [DYLIB, &["-alias", "_alias", "_chain", "-alias", "_required", "_alias"]].concat(),
     ] {
         let p = Project::new();
         p.compile("edit", ".text\n.globl _required\n_required: ret\n");
@@ -99,11 +84,7 @@ fn removing_required_names_cannot_leave_stale_entry_or_initializer_metadata() {
                 "removed required symbol was accepted: {requirement:?}\n{}",
                 String::from_utf8_lossy(&output.stderr)
             );
-            let diagnostic = if requirement.contains(&"_chain") {
-                "_alias"
-            } else {
-                "_required"
-            };
+            let diagnostic = if requirement.contains(&"_chain") { "_alias" } else { "_required" };
             assert!(String::from_utf8_lossy(&output.stderr).contains(diagnostic));
         }
     }
@@ -124,10 +105,7 @@ fn added_exports_and_retained_symbols_are_live_across_repeated_patches() {
         ),
     ] {
         let p = Project::new();
-        p.compile(
-            "edit",
-            ".text\n.globl _old\n_old: ret\n.subsections_via_symbols\n",
-        );
+        p.compile("edit", ".text\n.globl _old\n_old: ret\n.subsections_via_symbols\n");
         p.ok(&flags, false);
         for value in [42, 43, 44] {
             p.compile("edit", &format!(".text\n.globl _old\n_old: ret\n{attributes}\n_new: mov w0,#{value}\nret\n.subsections_via_symbols\n"));
@@ -135,10 +113,7 @@ fn added_exports_and_retained_symbols_are_live_across_repeated_patches() {
             assert!(log.contains("patch-link:"), "{log}");
             p.ok(&flags, true);
             let current = p.value(false, "_new");
-            assert!(
-                current.is_some(),
-                "patch lost a current root: {attributes}\n{log}"
-            );
+            assert!(current.is_some(), "patch lost a current root: {attributes}\n{log}");
             assert_eq!(current, p.value(true, "_new"));
             assert!(p.ok(&flags, false).contains("null-link:"));
         }
@@ -156,10 +131,7 @@ fn new_live_support_atoms_follow_current_dependencies() {
         let log = p.ok(&flags, false);
         assert!(log.contains("patch-link:"), "{log}");
         p.ok(&flags, true);
-        assert!(
-            p.value(false, "_support").is_some(),
-            "patch lost live_support to {target}: {log}"
-        );
+        assert!(p.value(false, "_support").is_some(), "patch lost live_support to {target}: {log}");
         assert!(p.value(true, "_support").is_some());
     }
 }
@@ -170,18 +142,11 @@ fn executable_entry_candidates_cannot_disappear_or_change_silently() {
     use bald_test_support_macho::macho::Sdk;
     let sdk = Sdk::stand_in();
     let entry_word = |image: &[u8]| {
-        let base = segments(image)
-            .into_iter()
-            .find(|s| s.name == "__TEXT")
-            .unwrap()
-            .vmaddr;
+        let base = segments(image).into_iter().find(|s| s.name == "__TEXT").unwrap().vmaddr;
         let mut at = 32;
         loop {
             if le32(image, at) == 0x8000_0028 {
-                return le32(
-                    &read_at_vmaddr(image, base + le64(image, at + 8), 4).unwrap(),
-                    0,
-                );
+                return le32(&read_at_vmaddr(image, base + le64(image, at + 8), 4).unwrap(), 0);
             }
             at += le32(image, at + 4) as usize;
             assert!(at < image.len(), "missing LC_MAIN");
@@ -190,18 +155,11 @@ fn executable_entry_candidates_cannot_disappear_or_change_silently() {
     for (extra, name, diagnostic) in [
         (vec![], "_main", "main"),
         (vec!["-e", "required"], "_required", "required"),
-        (
-            vec!["-e", "alias", "-alias", "_required", "_alias"],
-            "_required",
-            "required",
-        ),
+        (vec!["-e", "alias", "-alias", "_required", "_alias"], "_required", "required"),
     ] {
         let p = Project::new();
         let flags = [&["-L", sdk.lib_dir(), "-lSystem"][..], &extra].concat();
-        p.compile(
-            "edit",
-            &format!(".text\n.globl {name}\n{name}: ret\n.subsections_via_symbols\n"),
-        );
+        p.compile("edit", &format!(".text\n.globl {name}\n{name}: ret\n.subsections_via_symbols\n"));
         p.ok(&flags, false);
         p.compile("edit", ".text\n.globl _replacement\n_replacement: ret\n");
         for fresh in [false, true] {
@@ -216,12 +174,12 @@ fn executable_entry_candidates_cannot_disappear_or_change_silently() {
     }
     let p = Project::new();
     let flags = ["-L", sdk.lib_dir(), "-lSystem"];
+    p.compile("edit", ".text\n.globl _main\n_main: mov w0,#42\nret\n.subsections_via_symbols\n");
+    p.ok(&flags, false);
     p.compile(
         "edit",
-        ".text\n.globl _main\n_main: mov w0,#42\nret\n.subsections_via_symbols\n",
+        ".text\n.globl __start,_main\n__start: mov w0,#43\nret\n_main: mov w0,#42\nret\n.subsections_via_symbols\n",
     );
-    p.ok(&flags, false);
-    p.compile("edit", ".text\n.globl __start,_main\n__start: mov w0,#43\nret\n_main: mov w0,#42\nret\n.subsections_via_symbols\n");
     let log = p.ok(&flags, false);
     p.ok(&flags, true);
     let word = |name| entry_word(&std::fs::read(p.dir().join(name)).unwrap());

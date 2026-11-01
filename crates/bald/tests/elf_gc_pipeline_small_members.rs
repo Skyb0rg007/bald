@@ -23,11 +23,7 @@ fn small_member_edges_keep_file_ids_across_pipeline_and_cache_paths() {
                 ".section .text.never_{i},\"ax\",@progbits\n.globl never_{i}\nnever_{i}: ret\n.section .note.GNU-stack,\"\",@progbits\n"
             ), &[]));
         }
-        let body = if i == 31 {
-            "mov $42,%eax".into()
-        } else {
-            format!("call member_{}", i + 1)
-        };
+        let body = if i == 31 { "mov $42,%eax".into() } else { format!("call member_{}", i + 1) };
         let source = format!(
             ".section .text.live_{i},\"ax\",@progbits\n.globl member_{i}\nmember_{i}: .cfi_startproc\n{body}\nret\n.cfi_endproc\n\
              .section .text.dead_{i},\"ax\",@progbits\n.globl dead_{i}\ndead_{i}: ret\n\
@@ -39,7 +35,11 @@ fn small_member_edges_keep_file_ids_across_pipeline_and_cache_paths() {
     }
     // Unselected bytes enable the large-archive pipeline without changing
     // the selected members' deliberately small parse work.
-    members.push(t.obj("padding.s", ".section .padding,\"\",@progbits\n.zero 8388608\n.globl unused_padding\nunused_padding: .byte 0\n", &[]));
+    members.push(t.obj(
+        "padding.s",
+        ".section .padding,\"\",@progbits\n.zero 8388608\n.globl unused_padding\nunused_padding: .byte 0\n",
+        &[],
+    ));
     let refs: Vec<_> = members.iter().map(|p| p.as_path()).collect();
     t.archive("members.a", &refs, "rcs");
     let lld = t.path("ld.lld");
@@ -60,11 +60,7 @@ fn small_member_edges_keep_file_ids_across_pipeline_and_cache_paths() {
                 );
                 assert_eq!(run(&image).status.code(), Some(42));
                 let symbols = readelf_stdout(&["-sW"], &image);
-                assert!(
-                    symbols
-                        .lines()
-                        .any(|line| { line.split_whitespace().last() == Some("member_31") })
-                );
+                assert!(symbols.lines().any(|line| { line.split_whitespace().last() == Some("member_31") }));
                 assert!(!symbols.lines().any(|line| {
                     line.split_whitespace()
                         .last()

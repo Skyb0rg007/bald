@@ -15,18 +15,12 @@ pub fn pc_fields(bytes: &[u8], word: usize, big: bool) -> Result<Vec<u64>> {
             continue;
         }
         if record.is_cie() {
-            cies.push((
-                record.offset(),
-                parse_cie(record.bytes(), word)?.absolute_at().is_some(),
-            ));
+            cies.push((record.offset(), parse_cie(record.bytes(), word)?.absolute_at().is_some()));
         } else {
             let owner = (record.offset() + 4)
                 .checked_sub(record.id() as usize)
                 .ok_or_else(|| missing("FDE CIE pointer underflows"))?;
-            if cies
-                .binary_search_by_key(&owner, |&(offset, _)| offset)
-                .is_ok_and(|index| cies[index].1)
-            {
+            if cies.binary_search_by_key(&owner, |&(offset, _)| offset).is_ok_and(|index| cies[index].1) {
                 fields.push((record.offset() + 8) as u64);
             }
         }

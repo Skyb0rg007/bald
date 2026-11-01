@@ -3,17 +3,13 @@
 //! the merged-fragment maps, and the final Layout.
 use bald_elf_abi::{Phdr, Rela, Sym};
 use bald_elf_types::Arch;
-use bald_input_types::{
-    DynamicSymbolId, GlobalId, InputSectionId, InputSymbolId, SectionRelocationId, SymbolValue,
-};
-use bald_layout_merge_types::{
-    FragMap, LinkOrderTarget, MergeWritePlan, OutputSection, OutputSectionId,
-};
+use bald_got_types::{GotOffset, GotTable, GotTarget};
+use bald_input_types::{DynamicSymbolId, GlobalId, InputSectionId, InputSymbolId, SectionRelocationId, SymbolValue};
+use bald_layout_merge_types::{FragMap, LinkOrderTarget, MergeWritePlan, OutputSection, OutputSectionId};
 use bald_layout_placement::{Deletions, Placement, Segment};
 use bald_layout_script_types::EhFrames;
 use bald_layout_script_types::{MemoryRegionUsage, ScriptWrite};
 use rustc_hash::{FxHashMap, FxHashSet};
-use bald_got_types::{GotOffset, GotTable, GotTarget};
 use std::collections::hash_map::Entry;
 bald_id::define_u32_id! {
     /// Slot in the IFUNC canonical-address table (`.iplt`/`.igot`).
@@ -347,11 +343,8 @@ pub struct DynamicMetadata {
 
 impl DynamicMetadata {
     pub fn dynsym_len(&self) -> usize {
-        (1 + self.dynsyms.len() + self.copy_aliases.len()).max(
-            self.sparc_registers
-                .last()
-                .map_or(0, |(index, _)| index.index() + 1),
-        )
+        (1 + self.dynsyms.len() + self.copy_aliases.len())
+            .max(self.sparc_registers.last().map_or(0, |(index, _)| index.index() + 1))
     }
 }
 
@@ -475,13 +468,12 @@ impl GlobalSet {
     pub fn iter(&self) -> Box<dyn Iterator<Item = GlobalId> + '_> {
         match self {
             Self::Sparse(set) => Box::new(set.iter().copied()),
-            Self::Dense(flags) => {
-                Box::new(flags.iter().enumerate().filter_map(|(index, &member)| {
-                    member
-                        .ne(&0)
-                        .then_some(GlobalId::from_usize_unchecked(index))
-                }))
-            }
+            Self::Dense(flags) => Box::new(
+                flags
+                    .iter()
+                    .enumerate()
+                    .filter_map(|(index, &member)| member.ne(&0).then_some(GlobalId::from_usize_unchecked(index))),
+            ),
         }
     }
 }
@@ -609,16 +601,11 @@ impl DynInfo {
         let metadata = &self.metadata;
         let canonical = metadata.canonical_plts.contains(&gidx);
         if let Some(entry) = self.plt_entry(gidx) {
-            let calls_only =
-                weak && !metadata.shared && matches!(metadata.arch, Arch::X86_64 | Arch::X86);
+            let calls_only = weak && !metadata.shared && matches!(metadata.arch, Arch::X86_64 | Arch::X86);
             return (canonical || !(calls_only || metadata.lld)).then_some(entry);
         }
         let copy = metadata.copies.iter().find(|copy| copy.global == gidx)?;
-        let name: &[u8] = if copy.readonly {
-            b".data.rel.ro"
-        } else {
-            b".bss"
-        };
+        let name: &[u8] = if copy.readonly { b".data.rel.ro" } else { b".bss" };
         let storage = if !copy.readonly { section(b".dynbss").or_else(|| section(name)) } else { section(name) };
         Some((storage?, copy.address))
     }
@@ -665,8 +652,7 @@ pub struct OutputRelocationPlan {
     pub count: usize,
 }
 
-const _: [(); std::mem::size_of::<(u32, u32, usize)>()] =
-    [(); std::mem::size_of::<OutputRelocationPlan>()];
+const _: [(); std::mem::size_of::<(u32, u32, usize)>()] = [(); std::mem::size_of::<OutputRelocationPlan>()];
 
 /// A completed `--emit-relocs` output section and the output section its
 /// entries describe. Both identities index `Layout::sections.outsecs`.
@@ -954,10 +940,7 @@ pub struct MetadataLayout {
 
 impl MetadataLayout {
     pub fn arm_thumb(&self, arch: Arch) -> bool {
-        arch.is_arm()
-            && self
-                .arm_attributes
-                .is_some_and(|attributes| attributes.thumb_only)
+        arch.is_arm() && self.arm_attributes.is_some_and(|attributes| attributes.thumb_only)
     }
 }
 
@@ -980,11 +963,7 @@ pub const BUILD_ID_LEN: usize = 20;
 pub const SHA256_BUILD_ID_LEN: usize = 32;
 
 /// Address of the ELF header when an actual LOAD covers its file bytes.
-pub fn loaded_header_address(
-    headers: Option<&[Phdr]>,
-    segments: &[Segment],
-    word_size: u64,
-) -> Option<u64> {
+pub fn loaded_header_address(headers: Option<&[Phdr]>, segments: &[Segment], word_size: u64) -> Option<u64> {
     let size = if word_size == 8 { 64 } else { 52 };
     if let Some(headers) = headers {
         headers
@@ -992,9 +971,6 @@ pub fn loaded_header_address(
             .find(|p| p.p_type == bald_elf_types::PT_LOAD && p.p_offset == 0 && p.p_filesz >= size)
             .map(|p| p.p_vaddr)
     } else {
-        segments
-            .iter()
-            .find(|p| p.offset == 0 && p.filesz >= size)
-            .map(|p| p.vaddr)
+        segments.iter().find(|p| p.offset == 0 && p.filesz >= size).map(|p| p.vaddr)
     }
 }

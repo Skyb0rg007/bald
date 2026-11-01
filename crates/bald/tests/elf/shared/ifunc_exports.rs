@@ -33,12 +33,7 @@ fn check_preemptible_ifunc(flags: &[&str]) {
     .unwrap();
     let library = t.path("libifunc_export.so");
     output_ok(
-        with_bald("gcc", &t)
-            .args(["-O2", "-fPIC", "-shared"])
-            .args(flags)
-            .arg("-o")
-            .arg(&library)
-            .arg(&lib_src),
+        with_bald("gcc", &t).args(["-O2", "-fPIC", "-shared"]).args(flags).arg("-o").arg(&library).arg(&lib_src),
         "gcc",
     );
     let main_src = t.path("main.c");
@@ -61,18 +56,9 @@ fn check_preemptible_ifunc(flags: &[&str]) {
         "gcc",
     );
     let output = run(&program);
-    assert_eq!(
-        String::from_utf8_lossy(&output.stdout),
-        "6 7 9 1\n",
-        "{output:?}"
-    );
+    assert_eq!(String::from_utf8_lossy(&output.stdout), "6 7 9 1\n", "{output:?}");
     let symbols = readelf_stdout(&["--dyn-syms", "-W"], &library);
-    assert!(
-        symbols
-            .lines()
-            .any(|line| line.ends_with(" f") && line.contains(" IFUNC ")),
-        "{symbols}"
-    );
+    assert!(symbols.lines().any(|line| line.ends_with(" f") && line.contains(" IFUNC ")), "{symbols}");
 }
 
 #[test]
@@ -93,12 +79,7 @@ fn symbolic_functions_keeps_ifunc_data_words_symbolic() {
         "link IFUNC word",
     );
     let relocs = readelf_stdout(&["-rW"], &library);
-    assert!(
-        relocs
-            .lines()
-            .any(|line| line.contains("R_X86_64_64") && line.contains("ifn")),
-        "{relocs}"
-    );
+    assert!(relocs.lines().any(|line| line.contains("R_X86_64_64") && line.contains("ifn")), "{relocs}");
     assert!(!relocs.contains("IRELATIVE"), "{relocs}");
 }
 
@@ -120,11 +101,6 @@ fn symbolic_functions_splits_ifunc_got_and_data_binding() {
         "link mixed IFUNC references",
     );
     let relocs = readelf_stdout(&["-rW"], &library);
-    assert!(
-        relocs
-            .lines()
-            .any(|line| line.contains("R_X86_64_64") && line.contains("ifn")),
-        "{relocs}"
-    );
+    assert!(relocs.lines().any(|line| line.contains("R_X86_64_64") && line.contains("ifn")), "{relocs}");
     assert_eq!(relocs.matches("IRELATIVE").count(), 1, "{relocs}");
 }

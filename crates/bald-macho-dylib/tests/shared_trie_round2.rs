@@ -1,10 +1,7 @@
 use bald_macho_dylib::parse_dylib_bytes;
 
 fn words(values: &[u32]) -> Vec<u8> {
-    values
-        .iter()
-        .flat_map(|value| value.to_le_bytes())
-        .collect()
+    values.iter().flat_map(|value| value.to_le_bytes()).collect()
 }
 fn fixture(arm64: bool, info: bool, shared: bool, subtree: bool) -> (Vec<u8>, usize) {
     let name = b"/usr/lib/libTest.dylib\0";
@@ -13,19 +10,9 @@ fn fixture(arm64: bool, info: bool, shared: bool, subtree: bool) -> (Vec<u8>, us
     id.extend_from_slice(name);
     id.resize(id_size, 0);
     let first = 14;
-    let second = if shared {
-        first
-    } else {
-        first + if subtree { 12 } else { 4 }
-    };
-    let mut trie = vec![
-        0, 2, b'_', b'f', b'o', b'o', 0, first, b'_', b'b', b'a', b'r', 0, second,
-    ];
-    for offset in if shared {
-        vec![first]
-    } else {
-        vec![first, second]
-    } {
+    let second = if shared { first } else { first + if subtree { 12 } else { 4 } };
+    let mut trie = vec![0, 2, b'_', b'f', b'o', b'o', 0, first, b'_', b'b', b'a', b'r', 0, second];
+    for offset in if shared { vec![first] } else { vec![first, second] } {
         if subtree {
             trie.extend_from_slice(&[0, 1, b'T', b'a', b'i', b'l', 0, offset + 8]);
         }
@@ -34,20 +21,7 @@ fn fixture(arm64: bool, info: bool, shared: bool, subtree: bool) -> (Vec<u8>, us
     let command_size = if info { 48 } else { 16 };
     let start = 32 + id_size + command_size;
     let export = if info {
-        words(&[
-            0x80000022,
-            48,
-            0,
-            0,
-            0,
-            0,
-            0,
-            0,
-            0,
-            0,
-            start as u32,
-            trie.len() as u32,
-        ])
+        words(&[0x80000022, 48, 0, 0, 0, 0, 0, 0, 0, 0, start as u32, trie.len() as u32])
     } else {
         words(&[0x80000033, 16, start as u32, trie.len() as u32])
     };
@@ -79,17 +53,12 @@ fn binary_api_accepts_shared_export_paths_and_rejects_ancestor_cycles() {
                     let suffix = if subtree { "Tail" } else { "" };
                     assert_eq!(
                         lib.exports,
-                        [
-                            format!("_foo{suffix}").into_bytes(),
-                            format!("_bar{suffix}").into_bytes()
-                        ]
+                        [format!("_foo{suffix}").into_bytes(), format!("_bar{suffix}").into_bytes()]
                     );
                 }
                 let (mut data, start) = fixture(arm64, info, true, subtree);
                 data[start + 13] = 0;
-                let error = parse_dylib_bytes("cycle.dylib", &data, cpu, None)
-                    .err()
-                    .unwrap();
+                let error = parse_dylib_bytes("cycle.dylib", &data, cpu, None).err().unwrap();
                 assert!(error.to_string().contains("cycle"), "{error}");
             }
         }

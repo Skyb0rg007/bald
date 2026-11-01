@@ -23,9 +23,7 @@ fn address(start: u32, removed: &[(usize, i64)], addend: i64) -> Result<u64> {
         let end = removed.partition_point(|&(end, _)| end <= addend as usize);
         end.checked_sub(1).map_or(0, |i| removed[i].1)
     };
-    (i128::from(start) + i128::from(addend) - removed as i128)
-        .try_into()
-        .context("function offset relocation overflow")
+    (i128::from(start) + i128::from(addend) - removed as i128).try_into().context("function offset relocation overflow")
 }
 
 pub type Edit = (usize, usize, Vec<u8>);
@@ -43,21 +41,13 @@ pub fn rewrite(
     edits: Vec<Edit>,
     compress: bool,
 ) -> Result<(Vec<u8>, Location)> {
-    let mut edits: Vec<_> = edits
-        .into_iter()
-        .map(|(start, end, bytes)| (start, end, Encoding::Bytes(bytes)))
-        .collect();
+    let mut edits: Vec<_> = edits.into_iter().map(|(start, end, bytes)| (start, end, Encoding::Bytes(bytes))).collect();
     for r in relocs.into_iter().filter(|_| compress) {
         if matches!(r.width(), 4 | 8) {
             continue;
         }
-        let end = r
-            .offset
-            .checked_add(r.width())
-            .context("invalid compression relocation range")?;
-        let input = bytes
-            .get(r.offset..end)
-            .context("invalid compression relocation range")?;
+        let end = r.offset.checked_add(r.width()).context("invalid compression relocation range")?;
+        let input = bytes.get(r.offset..end).context("invalid compression relocation range")?;
         let mut reader = Reader::new(input);
         let encoded = if r.width() != 10 && !r.signed() {
             Encoding::U32(reader.u32()?)
@@ -82,10 +72,7 @@ pub fn rewrite(
     let mut removed = Vec::with_capacity(edits.len());
     let mut previous = 0;
     for (start, end, encoded) in edits {
-        ensure!(
-            start >= previous && end >= start && end <= bytes.len(),
-            "invalid compression relocation range"
-        );
+        ensure!(start >= previous && end >= start && end <= bytes.len(), "invalid compression relocation range");
         out.extend_from_slice(&bytes[previous..start]);
         match encoded {
             Encoding::U32(value) => {
@@ -98,11 +85,5 @@ pub fn rewrite(
         removed.push((previous, previous as i64 - out.len() as i64));
     }
     out.extend_from_slice(&bytes[previous..]);
-    Ok((
-        out,
-        Location {
-            start: 0,
-            removed: removed.into_boxed_slice(),
-        },
-    ))
+    Ok((out, Location { start: 0, removed: removed.into_boxed_slice() }))
 }

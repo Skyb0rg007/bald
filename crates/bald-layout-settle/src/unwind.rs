@@ -30,8 +30,7 @@ pub(super) fn needed(layout: &Layout<'_>) -> bool {
         if section.flags & bald_elf_types::SHF_ALLOC == 0 {
             return true;
         }
-        let (low, high) = if section.script_index().is_some() || section.backend_metadata.produced()
-        {
+        let (low, high) = if section.script_index().is_some() || section.backend_metadata.produced() {
             (0, section.size)
         } else {
             (span.low, span.high)
@@ -79,17 +78,12 @@ pub(super) fn count<'link>(
     if layout.synthetic.eh_hdr_sec.is_none() || layout.synthetic.eh.table == Table::Omit {
         return Ok(None);
     }
-    let mut seen =
-        FxHashSet::with_capacity_and_hasher(layout.synthetic.eh.fde_count, Default::default());
-    bald_output_apply_eh::fde_locations(
-        files,
-        bald_output_apply_eh::EhLayout::new(layout, resolution),
-        |pc, _| {
-            if !seen.insert(pc) && !layout.target.lld {
-                bail!("overlapping FDEs in .eh_frame");
-            }
-            Ok(())
-        },
-    )?;
+    let mut seen = FxHashSet::with_capacity_and_hasher(layout.synthetic.eh.fde_count, Default::default());
+    bald_output_apply_eh::fde_locations(files, bald_output_apply_eh::EhLayout::new(layout, resolution), |pc, _| {
+        if !seen.insert(pc) && !layout.target.lld {
+            bail!("overlapping FDEs in .eh_frame");
+        }
+        Ok(())
+    })?;
     Ok(Some(seen.len()))
 }

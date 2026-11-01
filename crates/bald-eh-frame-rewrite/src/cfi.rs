@@ -3,9 +3,7 @@ use anyhow::Result;
 fn leb(bytes: &[u8], at: &mut usize) -> Result<usize> {
     let mut result = 0usize;
     for shift in (0..usize::BITS).step_by(7) {
-        let byte = *bytes
-            .get(*at)
-            .ok_or_else(|| bald_error::implementation::missing("eh_frame: truncated CFI LEB"))?;
+        let byte = *bytes.get(*at).ok_or_else(|| bald_error::implementation::missing("eh_frame: truncated CFI LEB"))?;
         *at += 1;
         result |= usize::from(byte & 127)
             .checked_shl(shift)
@@ -14,9 +12,7 @@ fn leb(bytes: &[u8], at: &mut usize) -> Result<usize> {
             return Ok(result);
         }
     }
-    Err(bald_error::implementation::literal(
-        "eh_frame: CFI LEB overflow",
-    ))
+    Err(bald_error::implementation::literal("eh_frame: CFI LEB overflow"))
 }
 pub fn locations(bytes: &[u8], mut at: usize, width: usize) -> Result<Vec<usize>> {
     let mut fields = Vec::new();
@@ -46,16 +42,16 @@ pub fn locations(bytes: &[u8], mut at: usize, width: usize) -> Result<Vec<usize>
             }
             0x0f => {
                 let size = leb(bytes, &mut at)?;
-                at = at.checked_add(size).ok_or_else(|| {
-                    bald_error::implementation::missing("eh_frame: CFI expression offset overflow")
-                })?;
+                at = at
+                    .checked_add(size)
+                    .ok_or_else(|| bald_error::implementation::missing("eh_frame: CFI expression offset overflow"))?;
             }
             0x10 | 0x16 => {
                 leb(bytes, &mut at)?;
                 let size = leb(bytes, &mut at)?;
-                at = at.checked_add(size).ok_or_else(|| {
-                    bald_error::implementation::missing("eh_frame: CFI expression offset overflow")
-                })?;
+                at = at
+                    .checked_add(size)
+                    .ok_or_else(|| bald_error::implementation::missing("eh_frame: CFI expression offset overflow"))?;
             }
             _ => {
                 return Err(bald_error::implementation::message(format!(
@@ -64,9 +60,7 @@ pub fn locations(bytes: &[u8], mut at: usize, width: usize) -> Result<Vec<usize>
             }
         }
         if at > bytes.len() {
-            return Err(bald_error::implementation::literal(
-                "eh_frame: truncated CFI instruction",
-            ));
+            return Err(bald_error::implementation::literal("eh_frame: truncated CFI instruction"));
         }
     }
     Ok(fields)

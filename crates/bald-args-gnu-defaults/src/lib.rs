@@ -51,13 +51,11 @@ pub fn program_emulation(program: Option<&OsStr>) -> Option<String> {
         "sh4eb" => "shelf_linux",
         _ => return None,
     };
-    Some(
-        if triple.split('-').any(|part| part.starts_with("freebsd")) {
-            format!("{emulation}_fbsd")
-        } else {
-            emulation.to_owned()
-        },
-    )
+    Some(if triple.split('-').any(|part| part.starts_with("freebsd")) {
+        format!("{emulation}_fbsd")
+    } else {
+        emulation.to_owned()
+    })
 }
 
 pub fn search_paths(arch: Arch, sysroot: &str) -> Vec<String> {
@@ -83,39 +81,26 @@ pub fn search_paths(arch: Arch, sysroot: &str) -> Vec<String> {
         Arch::Sh4 => ("sh4-linux-gnu", &[]),
         Arch::Sh4Be => ("sh4eb-linux-gnu", &[]),
     };
-    let mut dirs: Vec<String> = ["/usr/local/lib/", "/lib/", "/usr/lib/"]
-        .iter()
-        .map(|prefix| format!("{prefix}{triple}"))
-        .collect();
+    let mut dirs: Vec<String> =
+        ["/usr/local/lib/", "/lib/", "/usr/lib/"].iter().map(|prefix| format!("{prefix}{triple}")).collect();
     for prefix in ["/usr/local/lib", "/lib", "/usr/lib"] {
         dirs.extend(suffixes.iter().map(|suffix| format!("{prefix}{suffix}")));
     }
     dirs.extend(["/usr/local/lib", "/lib", "/usr/lib"].map(String::from));
     dirs.extend((suffixes.iter()).map(|suffix| format!("/usr/{triple}/lib{suffix}")));
     dirs.push(format!("/usr/{triple}/lib"));
-    dirs.into_iter()
-        .map(|dir| format!("{sysroot}{dir}"))
-        .collect()
+    dirs.into_iter().map(|dir| format!("{sysroot}{dir}")).collect()
 }
 
 pub fn search_dirs(arch: Arch) -> Vec<PathBuf> {
-    search_paths(arch, "=")
-        .into_iter()
-        .map(PathBuf::from)
-        .collect()
+    search_paths(arch, "=").into_iter().map(PathBuf::from).collect()
 }
 
 pub fn version(lld: bool) -> String {
     if lld {
-        format!(
-            "bald LLD 23.1.1 compatible (bald-{}) (compatible with GNU linkers)\n",
-            env!("CARGO_PKG_VERSION")
-        )
+        format!("bald LLD 23.1.1 compatible (bald-{}) (compatible with GNU linkers)\n", env!("CARGO_PKG_VERSION"))
     } else {
-        format!(
-            "GNU ld (bald-{}; GNU Binutils compatible) 2.44\n",
-            env!("CARGO_PKG_VERSION")
-        )
+        format!("GNU ld (bald-{}; GNU Binutils compatible) 2.44\n", env!("CARGO_PKG_VERSION"))
     }
 }
 
@@ -139,9 +124,7 @@ pub fn map_path(path: &Path, output: &Path) -> PathBuf {
 
 pub fn verbose(format: &str, base: u64, dirs: &[PathBuf]) -> String {
     let mut text = version(false);
-    text.push_str(
-        "using internal linker script:\n==================================================\n",
-    );
+    text.push_str("using internal linker script:\n==================================================\n");
     text.push_str(&format!("OUTPUT_FORMAT(\"{format}\")\nENTRY(_start)\n"));
     for dir in dirs {
         text.push_str(&format!("SEARCH_DIR(\"{}\");\n", dir.display()));
@@ -153,6 +136,5 @@ pub fn verbose(format: &str, base: u64, dirs: &[PathBuf]) -> String {
 
 /// An implicit emulation follows an explicit byte-order selection.
 pub fn implicit_byte_order(arch: Arch, big: Option<bool>) -> Arch {
-    big.and_then(|big| Arch::from_ident(arch.e_machine(), arch.is_32bit(), big))
-        .unwrap_or(arch)
+    big.and_then(|big| Arch::from_ident(arch.e_machine(), arch.is_32bit(), big)).unwrap_or(arch)
 }

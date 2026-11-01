@@ -1,7 +1,7 @@
 use crate::relocations::DynamicRelocCounts;
 use bald_elf_types::{
-    Arch, DF_TEXTREL, SHF_ALLOC, SHT_ANDROID_RELR, SHT_DYNSYM, SHT_GNU_HASH, SHT_GNU_VERDEF,
-    SHT_GNU_VERNEED, SHT_GNU_VERSYM, SHT_HASH, SHT_REL, SHT_RELA, SHT_RELR, SHT_STRTAB,
+    Arch, DF_TEXTREL, SHF_ALLOC, SHT_ANDROID_RELR, SHT_DYNSYM, SHT_GNU_HASH, SHT_GNU_VERDEF, SHT_GNU_VERNEED,
+    SHT_GNU_VERSYM, SHT_HASH, SHT_REL, SHT_RELA, SHT_RELR, SHT_STRTAB,
 };
 use bald_got_types::{GotTable, GotTarget};
 use bald_layout_dyn_got::IfuncRouting;
@@ -67,8 +67,7 @@ pub(super) fn configure_dynamic_sections(
         outsecs,
         (plan.has_dsos || opts.pie_loader || opts.force_dynamic)
             && !plan.script.is_some_and(|script| {
-                script.place(script.linker_file(), b".interp", SHF_ALLOC)
-                    == Some(bald_script_sections::Place::Discard)
+                script.place(script.linker_file(), b".interp", SHF_ALLOC) == Some(bald_script_sections::Place::Discard)
             }),
         opts.shared,
         opts.interp,
@@ -76,28 +75,17 @@ pub(super) fn configure_dynamic_sections(
     let symbols = configure_symbol_tables(&metadata, outsecs, nsym, opts);
     let versions = configure_version_sections(&metadata, outsecs, nsym, word);
     let loader = interp.is_some() || opts.shared;
-    let tls_reloc_count =
-        bald_layout_dyn_got::count_tls_relocations(got, opts.shared, loader, |target| {
-            matches!(target, GotTarget::Global(gidx)
+    let tls_reloc_count = bald_layout_dyn_got::count_tls_relocations(got, opts.shared, loader, |target| {
+        matches!(target, GotTarget::Global(gidx)
             if plan.global_flags[gidx.index()] & bald_reloc_scan::GF_INTERPOSABLE != 0)
-        });
+    });
     let packable = plan.counts.relative - plan.counts.relative_unpackable;
     let use_relr = plan.relr_ok && packable > 0;
     let relr_relative = if use_relr { packable } else { 0 };
-    let irelative_count = if plan.ifunc.in_rela_dyn {
-        iplt.keys.len() as u64
-    } else {
-        0
-    };
+    let irelative_count = if plan.ifunc.in_rela_dyn { iplt.keys.len() as u64 } else { 0 };
     let relacount = plan.counts.relative - relr_relative;
-    let copy_records = metadata
-        .copies
-        .iter()
-        .filter(|copy| !copy.duplicate)
-        .count()
-        + (metadata.copy_aliases.iter())
-            .filter(|alias| alias.copy_record)
-            .count();
+    let copy_records = metadata.copies.iter().filter(|copy| !copy.duplicate).count()
+        + (metadata.copy_aliases.iter()).filter(|alias| alias.copy_record).count();
     let dynamic_reloc_count = (got.import_slot_count(&metadata.glob_dat) + copy_records) as u64
         + tls_reloc_count
         + bald_aarch64_pauth_got::count(got, resolution, plan.files, plan.global_flags)
@@ -160,20 +148,14 @@ pub(super) fn configure_dynamic_sections(
         (opts.shared, opts.pie, opts.lld),
         opts.bind_now,
         opts.symbolic,
-        opts.dt_flags
-            | (u64::from(plan.counts.first_textrel.is_some() || opts.lld && !opts.text)
-                * DF_TEXTREL),
+        opts.dt_flags | (u64::from(plan.counts.first_textrel.is_some() || opts.lld && !opts.text) * DF_TEXTREL),
         opts.dt_flags_1,
     );
     let (dynamic, dyn_count) = bald_layout_dyn_init::table::configure_dynamic_table(
         &metadata,
         outsecs,
         (symbols.hash, symbols.gnu_hash),
-        (
-            versions.symbol_versions,
-            versions.requirements,
-            versions.definitions,
-        ),
+        (versions.symbol_versions, versions.requirements, versions.definitions),
         plt.sections.is_some(),
         dynamic_reloc_count,
         use_relr,
@@ -187,23 +169,14 @@ pub(super) fn configure_dynamic_sections(
         opts.spare_dynamic_tags
             + metadata.sparc_registers.len() as u64
             + u64::from(
-                matches!(
-                    opts.arch,
-                    Arch::Aarch64 | Arch::Aarch64Be | Arch::Riscv64 | Arch::Riscv32
-                ) && metadata
-                    .plt_syms
-                    .iter()
-                    .any(|id| resolution.globals[id.index()].variant_cc),
+                matches!(opts.arch, Arch::Aarch64 | Arch::Aarch64Be | Arch::Riscv64 | Arch::Riscv32)
+                    && metadata.plt_syms.iter().any(|id| resolution.globals[id.index()].variant_cc),
             )
             + u64::from(opts.gnu_flags_1 != 0)
             + 3 * u64::from(opts.memtag.is_some())
             + plt.sections.map_or(0, |plt| {
                 bald_layout_dyn_got::plt_tags(opts.arch, plt.ibt, plt.pac)
-                    + if opts.mark_plt && opts.arch == bald_elf_types::Arch::X86_64 {
-                        3
-                    } else {
-                        0
-                    }
+                    + if opts.mark_plt && opts.arch == bald_elf_types::Arch::X86_64 { 3 } else { 0 }
             }),
     );
     DynInfo {
@@ -213,11 +186,7 @@ pub(super) fn configure_dynamic_sections(
             dt_flags_1,
             gnu_flags_1: opts.gnu_flags_1,
             relacount,
-            android_reloc_count: if opts.android_packed_relocs {
-                dynamic_reloc_count
-            } else {
-                0
-            },
+            android_reloc_count: if opts.android_packed_relocs { dynamic_reloc_count } else { 0 },
             interp_sec: interp,
             // GNU ld describes any `.interp` with PT_INTERP.
             interp_phdr: interp.or_else(|| {
@@ -258,9 +227,7 @@ fn configure_symbol_tables(
     nsym: u64,
     opts: DynamicOutputOptions<'_>,
 ) -> SymbolSections {
-    let DynamicOutputOptions {
-        arch, hash_style, ..
-    } = opts;
+    let DynamicOutputOptions { arch, hash_style, .. } = opts;
     let word = arch.word_size();
     let dynsym = outsecs.get_sec(b".dynsym", SHF_ALLOC, SHT_DYNSYM);
     let section = &mut outsecs.secs[dynsym];
@@ -284,20 +251,14 @@ fn configure_symbol_tables(
     let gnu_hash = if hash_style != bald_args_elf::HashStyle::Sysv {
         let hash = outsecs.get_sec(b".gnu.hash", SHF_ALLOC, SHT_GNU_HASH);
         let section = &mut outsecs.secs[hash];
-        section.size =
-            bald_elf_hash::GnuHashShape::new(metadata.gnu_hash_nexports, word as u32 * 8)
-                .table_size(metadata.gnu_hash_nexports, word);
+        section.size = bald_elf_hash::GnuHashShape::new(metadata.gnu_hash_nexports, word as u32 * 8)
+            .table_size(metadata.gnu_hash_nexports, word);
         section.set_generated_alignment(word);
         Some(hash)
     } else {
         None
     };
-    SymbolSections {
-        dynsym,
-        dynstr,
-        hash,
-        gnu_hash,
-    }
+    SymbolSections { dynsym, dynstr, hash, gnu_hash }
 }
 fn configure_version_sections(
     metadata: &DynamicMetadata,
@@ -317,11 +278,7 @@ fn configure_version_sections(
     };
     let requirements = if !metadata.verneeds.is_empty() {
         let verneed = outsecs.get_sec(b".gnu.version_r", SHF_ALLOC, SHT_GNU_VERNEED);
-        let size = metadata
-            .verneeds
-            .iter()
-            .map(|version| 16 + version.auxes.len() as u64 * 16)
-            .sum();
+        let size = metadata.verneeds.iter().map(|version| 16 + version.auxes.len() as u64 * 16).sum();
         let section = &mut outsecs.secs[verneed];
         let payload_alignment = word;
         section.size = size;
@@ -332,11 +289,7 @@ fn configure_version_sections(
     };
     let definitions = if !metadata.verdefs.is_empty() {
         let verdef = outsecs.get_sec(b".gnu.version_d", SHF_ALLOC, SHT_GNU_VERDEF);
-        let size = metadata
-            .verdefs
-            .iter()
-            .map(|version| 20 + 8 + version.parent_name_offsets.len() as u64 * 8)
-            .sum();
+        let size = metadata.verdefs.iter().map(|version| 20 + 8 + version.parent_name_offsets.len() as u64 * 8).sum();
         let section = &mut outsecs.secs[verdef];
         let payload_alignment = 4;
         section.size = size;
@@ -345,22 +298,12 @@ fn configure_version_sections(
     } else {
         None
     };
-    VersionSections {
-        symbol_versions,
-        requirements,
-        definitions,
-    }
+    VersionSections { symbol_versions, requirements, definitions }
 }
-fn configure_dynamic_relocations(
-    outsecs: &mut OutSecs,
-    plan: DynamicRelocationPlan,
-) -> RelocationSections {
+fn configure_dynamic_relocations(outsecs: &mut OutSecs, plan: DynamicRelocationPlan) -> RelocationSections {
     let dynamic = if plan.count > 0 {
-        let (name, section_type) = if plan.arch.uses_rela() {
-            (b".rela.dyn".as_slice(), SHT_RELA)
-        } else {
-            (b".rel.dyn".as_slice(), SHT_REL)
-        };
+        let (name, section_type) =
+            if plan.arch.uses_rela() { (b".rela.dyn".as_slice(), SHT_RELA) } else { (b".rel.dyn".as_slice(), SHT_REL) };
         let entry_size = plan.arch.reloc_entry_size();
         let section_type = if plan.android_packed_relocs {
             bald_android_relocs::section_type(plan.arch.uses_rela())
@@ -370,11 +313,8 @@ fn configure_dynamic_relocations(
         let index = outsecs.get_payload_sec(name, SHF_ALLOC, section_type);
         let section = &mut outsecs.secs[index];
         let payload_alignment = plan.arch.word_size();
-        section.size = if plan.android_packed_relocs {
-            bald_android_relocs::bound(plan.count)
-        } else {
-            plan.count * entry_size
-        };
+        section.size =
+            if plan.android_packed_relocs { bald_android_relocs::bound(plan.count) } else { plan.count * entry_size };
         section.set_generated_alignment(payload_alignment);
         Some(index)
     } else {
@@ -383,19 +323,12 @@ fn configure_dynamic_relocations(
     let relative = configure_relative_relocations(outsecs, plan);
     RelocationSections { dynamic, relative }
 }
-fn configure_relative_relocations(
-    outsecs: &mut OutSecs,
-    plan: DynamicRelocationPlan,
-) -> Option<OutputSectionId> {
+fn configure_relative_relocations(outsecs: &mut OutSecs, plan: DynamicRelocationPlan) -> Option<OutputSectionId> {
     if let Some(relr_size) = plan.relr_size {
         let index = outsecs.get_payload_sec(
             b".relr.dyn",
             SHF_ALLOC,
-            if plan.android_relr_tags {
-                SHT_ANDROID_RELR
-            } else {
-                SHT_RELR
-            },
+            if plan.android_relr_tags { SHT_ANDROID_RELR } else { SHT_RELR },
         );
         let section = &mut outsecs.secs[index];
         let payload_alignment = plan.arch.word_size();
@@ -413,10 +346,7 @@ pub(super) fn has_inputs(outsecs: &OutSecs, placements: &[&mut [Placement]], nam
         return false;
     };
     outsecs.secs[section].size > 0
-        || placements.iter().any(|file| {
-            file.iter()
-                .any(|p| p.out_sec.output_section() == Some(section))
-        })
+        || placements.iter().any(|file| file.iter().any(|p| p.out_sec.output_section() == Some(section)))
 }
 
 /// LLD's explicit interpreter is independent of dynamic symbol/relocation tables.
@@ -429,8 +359,7 @@ pub(super) fn configure_static_interpreter(
         && opts.interp_given
         && !opts.shared
         && !script.is_some_and(|script| {
-            script.place(script.linker_file(), b".interp", SHF_ALLOC)
-                == Some(bald_script_sections::Place::Discard)
+            script.place(script.linker_file(), b".interp", SHF_ALLOC) == Some(bald_script_sections::Place::Discard)
         })
     {
         configure_interpreter(outsecs, true, false, opts.interp);

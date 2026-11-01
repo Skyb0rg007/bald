@@ -30,15 +30,7 @@ pub fn try_selected(
     timer: &mut bald_timing::Timer,
     selected: bald_pe_incr_selection::Selected,
 ) -> Option<bald_error::Result<()>> {
-    attempt(
-        context,
-        cache,
-        request,
-        request.stats,
-        timer,
-        Some(selected),
-        &mut false,
-    )
+    attempt(context, cache, request, request.stats, timer, Some(selected), &mut false)
 }
 /// Prove all PE side outputs before allowing the shared cache to reuse an image.
 fn attempt(
@@ -77,10 +69,7 @@ fn attempt(
     if !request.options.lld_link && !request.ld_lld {
         use std::io::Read;
         let mut header = [0u8; 512];
-        let count = std::fs::File::open(request.output)
-            .ok()?
-            .read(&mut header)
-            .ok()?;
+        let count = std::fs::File::open(request.output).ok()?.read(&mut header).ok()?;
         let pe = u32::from_le_bytes(header.get(60..64)?.try_into().ok()?) as usize;
         let at = pe.checked_add(88)?;
         let checksum: [u8; 4] = if at.checked_add(4)? <= count {
@@ -129,8 +118,7 @@ fn attempt(
         }
         return None;
     }
-    if matches!(&verdict, FastVerdict::Full(miss) if miss.kind() == bald_relink_reason::Kind::Performance)
-    {
+    if matches!(&verdict, FastVerdict::Full(miss) if miss.kind() == bald_relink_reason::Kind::Performance) {
         bald_input_cache_state::veto_replan(context.cache_read());
     }
     if patchable {
@@ -146,9 +134,7 @@ fn attempt(
                 *retry_selection = miss.kind == bald_relink_reason::Kind::Proof
                     && (miss.reason.contains("may now select different members")
                         || miss.reason.contains("a new import changes the build ID")
-                        || miss
-                            .reason
-                            .contains("archive selection dependencies changed"));
+                        || miss.reason.contains("archive selection dependencies changed"));
                 mark_hot(context, &miss.changed);
                 grow_reserve(context, &miss.reason);
                 if stats {
@@ -165,11 +151,8 @@ fn attempt(
         context.record_cached_dependencies();
     }
     let relinked = !matches!(verdict, FastVerdict::Full(_));
-    let update = if matches!(&verdict, FastVerdict::Null(plan) if plan.rename.is_none()) {
-        Update::Null
-    } else {
-        Update::Image
-    };
+    let update =
+        if matches!(&verdict, FastVerdict::Null(plan) if plan.rename.is_none()) { Update::Null } else { Update::Image };
     let mut result = bald_fast_relink::complete_fast_relink(
         cache,
         verdict,
@@ -180,9 +163,7 @@ fn attempt(
         timer,
     );
     if relinked && matches!(result, Some(Ok(()))) {
-        let replay = proof
-            .stage(request)
-            .and_then(|()| request.output_transaction.publish());
+        let replay = proof.stage(request).and_then(|()| request.output_transaction.publish());
         if let Err(error) = replay {
             result = Some(Err(error));
         } else if !proof.finish(cache.read(), request, update) {
@@ -193,16 +174,10 @@ fn attempt(
         match bald_pe_relink_warnings::refresh_metadata(
             &warned,
             request.options.dependent_load_flags.is_some(),
-            [
-                request.options.guard_cf,
-                request.options.guard_longjmp,
-                request.options.guard_ehcont,
-            ],
+            [request.options.guard_cf, request.options.guard_longjmp, request.options.guard_ehcont],
             request.output,
         ) {
-            Ok(warnings) => warnings
-                .iter()
-                .for_each(|w| request.diagnostics.warn(format_args!("{w}"))),
+            Ok(warnings) => warnings.iter().for_each(|w| request.diagnostics.warn(format_args!("{w}"))),
             Err(error) => result = Some(Err(error.into())),
         }
     }
@@ -288,10 +263,8 @@ fn patch(
     let old_order = (0..notes.counts.direct_inputs)
         .map(|_| notes.cursor.next_path().map(|p| p.path).ok_or(CACHE))
         .collect::<Result<Vec<_>, _>>()?;
-    let old_direct: rustc_hash::FxHashMap<_, _> = old_order
-        .iter()
-        .map(|p| (bald_input_name::stable_input_name(p), *p))
-        .collect();
+    let old_direct: rustc_hash::FxHashMap<_, _> =
+        old_order.iter().map(|p| (bald_input_name::stable_input_name(p), *p)).collect();
     let was: Vec<_> = old_order
         .iter()
         .map(|p| bald_input_name::stable_input_name(p))
@@ -302,9 +275,7 @@ fn patch(
         .iter()
         .filter_map(|input| match &input.kind {
             bald_args_common::InputKind::File(p) => Some(bald_input_name::stable_input_name(p)),
-            bald_args_common::InputKind::ScriptFile(f) => {
-                f.path.to_str().map(bald_input_name::stable_input_name)
-            }
+            bald_args_common::InputKind::ScriptFile(f) => f.path.to_str().map(bald_input_name::stable_input_name),
             bald_args_common::InputKind::NativeFile(_)
             | bald_args_common::InputKind::Lib(_)
             | bald_args_common::InputKind::Framework(_) => None,
@@ -329,30 +300,17 @@ fn patch(
             .par_iter()
             .map(|note| {
                 let stable = bald_input_name::stable_input_name(note.path);
-                let direct = old_direct
-                    .get(stable.as_ref())
-                    .is_some_and(|path| *path == note.path);
-                let name = if direct {
-                    stable
-                } else {
-                    std::borrow::Cow::Borrowed(note.path)
-                };
-                if churn_matches
-                    && name.ends_with(".rcgu.o")
-                    && direct
-                    && !current.contains_key(name.as_ref())
-                {
+                let direct = old_direct.get(stable.as_ref()).is_some_and(|path| *path == note.path);
+                let name = if direct { stable } else { std::borrow::Cow::Borrowed(note.path) };
+                if churn_matches && name.ends_with(".rcgu.o") && direct && !current.contains_key(name.as_ref()) {
                     return (name, None);
                 }
                 let path = current.get(name.as_ref()).copied().unwrap_or(note.path);
                 // An input whose attributes by path match its note is
                 // unchanged; only the others are opened and stat-ed.
-                let unchanged =
-                    bald_input_name::path_note_time(Path::new(path)).is_some_and(|(size, time)| {
-                        size == note.size
-                            && time.mtime_ns == note.mtime_ns
-                            && time.stamp == note.stamp
-                    });
+                let unchanged = bald_input_name::path_note_time(Path::new(path)).is_some_and(|(size, time)| {
+                    size == note.size && time.mtime_ns == note.mtime_ns && time.stamp == note.stamp
+                });
                 let stat = (!unchanged).then(|| stat_path(Path::new(path)));
                 (name, Some((path, stat)))
             })
@@ -369,10 +327,7 @@ fn patch(
         };
         let (metadata, id) = stat.ok_or_else(|| format!("{path} is gone"))?;
         let stat_time = bald_input_name::note_time(&metadata);
-        if id.size == note.size
-            && stat_time.mtime_ns == note.mtime_ns
-            && stat_time.stamp == note.stamp
-        {
+        if id.size == note.size && stat_time.mtime_ns == note.mtime_ns && stat_time.stamp == note.stamp {
             continue;
         }
         // Rebuilt Debug static libraries run to hundreds of MiB each.
@@ -393,11 +348,7 @@ fn patch(
                 // checked; the patch only reads it.
                 .and_then(|(file, time)| Some((unsafe { memmap2::Mmap::map(&file) }.ok()?, time)))
                 .ok_or_else(|| format!("{path} changed while it was read"))?;
-            (
-                InputBytes::Mapped(map),
-                time,
-                bald_input_fingerprint::UNKNOWN_CONTENT_HASH,
-            )
+            (InputBytes::Mapped(map), time, bald_input_fingerprint::UNKNOWN_CONTENT_HASH)
         } else {
             let (data, time) = read_stable_patch_candidate(path, id, BUDGET)
                 .ok_or_else(|| format!("{path} changed while it was read"))?;
@@ -406,18 +357,9 @@ fn patch(
         };
         let size = data.as_ref().len() as u64;
         repairs.push((note.size_field_offset, size.to_le_bytes().to_vec()));
-        repairs.push((
-            note.mtime_field_offset,
-            time.mtime_ns.to_le_bytes().to_vec(),
-        ));
-        repairs.push((
-            note_stamp_field_offset(note.mtime_field_offset),
-            time.stamp.to_le_bytes().to_vec(),
-        ));
-        repairs.push((
-            note.content_hash_field_offset,
-            digest.to_le_bytes().to_vec(),
-        ));
+        repairs.push((note.mtime_field_offset, time.mtime_ns.to_le_bytes().to_vec()));
+        repairs.push((note_stamp_field_offset(note.mtime_field_offset), time.stamp.to_le_bytes().to_vec()));
+        repairs.push((note.content_hash_field_offset, digest.to_le_bytes().to_vec()));
         // An unknown hash (an unhashed large input) proves nothing.
         if digest == bald_input_fingerprint::UNKNOWN_CONTENT_HASH || digest != note.content_hash {
             changed.insert(name.into_owned(), data);
@@ -429,17 +371,15 @@ fn patch(
     for (name, path) in &current {
         if churn_matches && name.ends_with(".rcgu.o") && !old_direct.contains_key(name.as_str()) {
             added = true;
-            let source = bald_input_cache_manifest::read(path)
-                .ok_or_else(|| format!("{path} changed while it was read"))?;
+            let source =
+                bald_input_cache_manifest::read(path).ok_or_else(|| format!("{path} changed while it was read"))?;
             extra_inputs.push(source.note.clone());
             changed.insert(name.clone(), InputBytes::Source(source));
         }
     }
     // A successful membership change will publish a complete current manifest.
-    let removed_paths: Vec<_> = removed
-        .iter()
-        .filter_map(|name| old_direct.get(name.as_str()).map(|path| (*path).to_owned()))
-        .collect();
+    let removed_paths: Vec<_> =
+        removed.iter().filter_map(|name| old_direct.get(name.as_str()).map(|path| (*path).to_owned())).collect();
     let churned = added || !removed.is_empty();
     renamed |= churned;
     if changed.is_empty() && removed.is_empty() {
@@ -455,14 +395,9 @@ fn patch(
     let snapshot_path = patch_path(context.cache_read()).ok_or(CACHE)?;
     let (encoded, recorded) = bald_pe_incr_files::load(context.cache_read());
     if loaded.code_root == [0; 16]
-        || !(recorded
-            .as_deref()
-            .and_then(bald_pe_incr_state::state::State::recorded_revision)
+        || !(recorded.as_deref().and_then(bald_pe_incr_state::state::State::recorded_revision)
             == Some(loaded.code_root)
-            || encoded
-                .as_deref()
-                .and_then(incremental::recorded_generation)
-                == Some(loaded.code_root))
+            || encoded.as_deref().and_then(incremental::recorded_generation) == Some(loaded.code_root))
     {
         return Err(bald_relink_reason::Decline::new(
             bald_relink_reason::Kind::State,
@@ -475,9 +410,7 @@ fn patch(
     // Re-placing first: it covers nearly every edit the in-place patch
     // does, and more. The in-place patch, with its own snapshot, is the
     // fallback; whichever commits retires the other's state.
-    let pseudo = recorded
-        .as_deref()
-        .is_some_and(|state| bald_pe_incr_container::recorded_pseudo(state) == Some(true));
+    let pseudo = recorded.as_deref().is_some_and(|state| bald_pe_incr_container::recorded_pseudo(state) == Some(true));
     let replacing = if preserve_geometry {
         Err("the map or base file requires fixed contribution geometry".into())
     } else {
@@ -521,17 +454,12 @@ fn patch(
         || request.options.auto_import
         || pseudo
         || replace_miss.reason.contains("input manifest")
-        || replace_miss
-            .reason
-            .contains("archive selection dependencies changed")
+        || replace_miss.reason.contains("archive selection dependencies changed")
     {
         return Err(replace_miss);
     }
     if stats {
-        eprintln!(
-            "bald: incremental patch tries in place: {}",
-            replace_miss.reason
-        );
+        eprintln!("bald: incremental patch tries in place: {}", replace_miss.reason);
     }
     let both = |miss: incremental::Miss| {
         let mut changed = miss.changed;
@@ -543,13 +471,9 @@ fn patch(
         }
     };
     let Some(encoded) = &encoded else {
-        return Err(both(
-            "the patch snapshot is missing or larger than 128 MiB".into(),
-        ));
+        return Err(both("the patch snapshot is missing or larger than 128 MiB".into()));
     };
-    if loaded.generation == [0; 16]
-        || incremental::recorded_generation(encoded) != Some(loaded.code_root)
-    {
+    if loaded.generation == [0; 16] || incremental::recorded_generation(encoded) != Some(loaded.code_root) {
         return Err(both(
             bald_relink_reason::Decline::new(
                 bald_relink_reason::Kind::State,
@@ -590,18 +514,12 @@ fn patch(
     let pdb = if let Some(path) = &request.options.pdb {
         let unreadable = "the PDB is missing, larger than 4 GiB or changing";
         let (_, id) = stat_path(path).ok_or(unreadable)?;
-        let (bytes, _) = path
-            .to_str()
-            .and_then(|path| read_stable_patch_candidate(path, id, 4u64 << 30))
-            .ok_or(unreadable)?;
+        let (bytes, _) =
+            path.to_str().and_then(|path| read_stable_patch_candidate(path, id, 4u64 << 30)).ok_or(unreadable)?;
         timer.phase("pe-patch-pdb-load");
-        let writes = incremental::prepare_pdb(
-            &mut plan,
-            &bytes,
-            request.options.pdb_page_size,
-            &mut |name| timer.phase(name),
-        )
-        .map_err(|why| both(why.into()))?;
+        let writes =
+            incremental::prepare_pdb(&mut plan, &bytes, request.options.pdb_page_size, &mut |name| timer.phase(name))
+                .map_err(|why| both(why.into()))?;
         timer.phase("pe-patch-pdb-prepare");
         Some((path, id, writes))
     } else {
@@ -612,9 +530,7 @@ fn patch(
         overlay.write(*at, bytes).map_err(|why| both(why.into()))?;
     }
     overlay.discard_unchanged_pages();
-    let checksum = overlay
-        .refresh_pe_checksum()
-        .map_err(|why| both(why.into()))?;
+    let checksum = overlay.refresh_pe_checksum().map_err(|why| both(why.into()))?;
     drop(overlay);
     if let Some(write) = checksum {
         plan.writes.push(write);
@@ -627,8 +543,7 @@ fn patch(
     }
     let revision = bald_cache_generation::fresh();
     let mut snapshot = plan.snapshot;
-    incremental::bind_revision(&mut snapshot, revision)
-        .ok_or("cannot commit the patch snapshot revision")?;
+    incremental::bind_revision(&mut snapshot, revision).ok_or("cannot commit the patch snapshot revision")?;
     let snapshot = incremental::finish_snapshot(snapshot, &image);
     commit(
         &Commit {
@@ -679,16 +594,12 @@ fn replace(
     if !c.request.options.discard_sections.is_empty() || !c.request.wrap.is_empty() {
         return Err("re-placing applies neither /DISCARD-SECTION nor --wrap".into());
     }
-    let Some((state_path, state)) = state_path(c.context.cache_read()).and_then(|path| {
-        preloaded
-            .or_else(|| read_bounded(&path, STATE_LIMIT))
-            .map(|state| (path, state))
-    }) else {
+    let Some((state_path, state)) = state_path(c.context.cache_read())
+        .and_then(|path| preloaded.or_else(|| read_bounded(&path, STATE_LIMIT)).map(|state| (path, state)))
+    else {
         return Err("the re-placing state is missing".into());
     };
-    if c.request.options.auto_import
-        && bald_pe_incr_container::recorded_pseudo(&state) != Some(true)
-    {
+    if c.request.options.auto_import && bald_pe_incr_container::recorded_pseudo(&state) != Some(true) {
         return Err("auto-import link lacks its runtime source ledger".into());
     }
     let generation = c
@@ -705,12 +616,8 @@ fn replace(
         )
         .into());
     }
-    let revision = c
-        .context
-        .cache_read()
-        .loaded()
-        .map(|loaded| loaded.code_root)
-        .ok_or("missing PE commit revision")?;
+    let revision =
+        c.context.cache_read().loaded().map(|loaded| loaded.code_root).ok_or("missing PE commit revision")?;
     if bald_pe_incr_state::state::State::recorded_revision(&state) != Some(revision) {
         return Err(bald_relink_reason::Decline::new(
             bald_relink_reason::Kind::State,
@@ -718,9 +625,8 @@ fn replace(
         )
         .into());
     }
-    let snapshot = snapshot.filter(|bytes| {
-        bald_pe_incremental::incremental::recorded_generation(bytes) == Some(revision)
-    });
+    let snapshot =
+        snapshot.filter(|bytes| bald_pe_incremental::incremental::recorded_generation(bytes) == Some(revision));
     // Map the output and PDB: a patch reads only what it changes. The maps
     // close before the commit, which may resize the files.
     let map = |path: &Path, id: bald_input_name::MetadataIdentity| -> Option<memmap2::Mmap> {
@@ -759,30 +665,18 @@ fn replace(
             })
             .collect()
     };
-    let source_path =
-        (c.request.options.pdb_source_path.as_ref()).map(|p| bald_input_file_name::of_path(p));
-    let input = pdb
-        .as_ref()
-        .map(|(_, _, bytes)| bald_pe_incr_pdb::PdbInput {
-            bytes,
-            page_size: c.request.options.pdb_page_size,
-            code_publics: !c.request.options.lld_link,
-            uses: packed_uses.or_else(|| {
-                uses.as_deref()
-                    .and_then(|uses| Some([&uses.first()?[..], &uses.get(1)?[..]]))
-            }),
-            source_path: source_path.as_deref(),
-            fixed_guid: !c.request.options.lld_link && c.request.gnu_build_id.flatten().is_some(),
-        });
-    let narrow = bald_pe_incr_narrow::patch(
-        &state,
-        snapshot,
-        changed,
-        removed,
-        &output,
-        input.as_ref(),
-        &mut |name| timer.phase(name),
-    );
+    let source_path = (c.request.options.pdb_source_path.as_ref()).map(|p| bald_input_file_name::of_path(p));
+    let input = pdb.as_ref().map(|(_, _, bytes)| bald_pe_incr_pdb::PdbInput {
+        bytes,
+        page_size: c.request.options.pdb_page_size,
+        code_publics: !c.request.options.lld_link,
+        uses: packed_uses.or_else(|| uses.as_deref().and_then(|uses| Some([&uses.first()?[..], &uses.get(1)?[..]]))),
+        source_path: source_path.as_deref(),
+        fixed_guid: !c.request.options.lld_link && c.request.gnu_build_id.flatten().is_some(),
+    });
+    let narrow = bald_pe_incr_narrow::patch(&state, snapshot, changed, removed, &output, input.as_ref(), &mut |name| {
+        timer.phase(name)
+    });
     let mut next_snapshot = None;
     let patched = if let Some((patched, snapshot)) = narrow {
         if packed.is_some() {
@@ -800,18 +694,13 @@ fn replace(
                     .inputs
                     .iter()
                     .filter_map(|input| match &input.kind {
-                        bald_args_common::InputKind::File(path) => Some((
-                            bald_input_name::stable_input_name(path).into_owned(),
-                            path.to_string(),
-                        )),
-                        bald_args_common::InputKind::ScriptFile(file) => {
-                            file.path.to_str().map(|path| {
-                                (
-                                    bald_input_name::stable_input_name(path).into_owned(),
-                                    path.to_owned(),
-                                )
-                            })
+                        bald_args_common::InputKind::File(path) => {
+                            Some((bald_input_name::stable_input_name(path).into_owned(), path.to_string()))
                         }
+                        bald_args_common::InputKind::ScriptFile(file) => file
+                            .path
+                            .to_str()
+                            .map(|path| (bald_input_name::stable_input_name(path).into_owned(), path.to_owned())),
                         bald_args_common::InputKind::NativeFile(_)
                         | bald_args_common::InputKind::Lib(_)
                         | bald_args_common::InputKind::Framework(_) => None,
@@ -821,23 +710,11 @@ fn replace(
             paths.get(name).cloned().unwrap_or_else(|| name.to_owned())
         };
         let mut source = bald_pe_incr::replay::Output::new(&output, c.cache.read());
-        source.added_units = Some(
-            c.extra_inputs
-                .iter()
-                .map(|n| bald_input_name::stable_input_name(&n.path).into_owned())
-                .collect(),
-        );
+        source.added_units =
+            Some(c.extra_inputs.iter().map(|n| bald_input_name::stable_input_name(&n.path).into_owned()).collect());
         source.removed_paths = c.removed_paths.clone();
         source.selected = selected;
-        bald_pe_incr::replay::patch(
-            &state,
-            changed,
-            removed,
-            source,
-            input,
-            &resolve,
-            &mut |name| timer.phase(name),
-        )
+        bald_pe_incr::replay::patch(&state, changed, removed, source, input, &resolve, &mut |name| timer.phase(name))
     }
     .map_err(|miss| bald_pe_incremental::incremental::Miss {
         kind: miss.kind,
@@ -847,21 +724,12 @@ fn replace(
     let prefix = packed
         .as_ref()
         .map(|p| {
-            p.update(
-                next_snapshot.as_deref(),
-                patched.pdb.as_ref().and_then(|p| p.uses.as_ref()),
-            )
-            .ok_or("packed state update exceeds its proof")
+            p.update(next_snapshot.as_deref(), patched.pdb.as_ref().and_then(|p| p.uses.as_ref()))
+                .ok_or("packed state update exceeds its proof")
         })
         .transpose()?;
     if let Some(tables) = prefix.as_ref().and_then(|p| p.spill.as_ref()) {
-        c.saves.extend(
-            uses_paths
-                .iter()
-                .flatten()
-                .cloned()
-                .zip(tables.iter().cloned()),
-        );
+        c.saves.extend(uses_paths.iter().flatten().cloned().zip(tables.iter().cloned()));
     }
     timer.phase("pe-replace");
     c.len = (patched.len != output.len()).then_some(patched.len as u64);
@@ -878,14 +746,7 @@ fn replace(
         if packed_uses.is_none() {
             c.tails.extend(paths.zip(written));
         }
-        c.pdb = Some((
-            path,
-            id,
-            bald_pe_incremental::incremental::PdbPlan {
-                writes: writes.writes,
-                len: writes.len,
-            },
-        ));
+        c.pdb = Some((path, id, bald_pe_incremental::incremental::PdbPlan { writes: writes.writes, len: writes.len }));
     }
     // The state's name tables are the full link's; rewrite only the rest,
     // in place, rather than a whole new file of tens of MiB.

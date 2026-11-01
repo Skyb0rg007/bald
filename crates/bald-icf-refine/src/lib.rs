@@ -20,9 +20,7 @@ pub fn refine_classes_reusing(
     let equal = |a: usize, b: usize| {
         a == b
             || match (&candidates[a], &candidates[b]) {
-                (Some(a), Some(b)) => {
-                    candidates_equal(files, fde_indexes, &coarse, arch, a, b, target_context)
-                }
+                (Some(a), Some(b)) => candidates_equal(files, fde_indexes, &coarse, arch, a, b, target_context),
                 _ => false,
             }
     };
@@ -33,21 +31,11 @@ pub fn refine_classes_reusing(
     };
     bald_icf_partition::retained::refine(
         initial,
-        |i| {
-            candidates[i]
-                .iter()
-                .flat_map(|c| c.targets.iter())
-                .filter_map(|t| t.candidate().map(|(id, _)| id.index()))
-        },
+        |i| candidates[i].iter().flat_map(|c| c.targets.iter()).filter_map(|t| t.candidate().map(|(id, _)| id.index())),
         |i, classes| {
-            candidates[i].iter().flat_map(|c| c.targets.iter()).fold(
-                classes[i] as u64,
-                |hash, target| {
-                    target
-                        .candidate()
-                        .map_or(hash, |(id, _)| h(hash, classes[id.index()] as u64))
-                },
-            )
+            candidates[i].iter().flat_map(|c| c.targets.iter()).fold(classes[i] as u64, |hash, target| {
+                target.candidate().map_or(hash, |(id, _)| h(hash, classes[id.index()] as u64))
+            })
         },
         |a, b, classes| match (&candidates[a], &candidates[b]) {
             (Some(a), Some(b)) => a.targets.iter().zip(&b.targets).all(|(a, b)| {
@@ -70,16 +58,14 @@ fn streams_equal(
     right_section: SectionId,
     arch: Arch,
 ) -> bool {
-    let (Ok(left_bytes), Ok(right_bytes)) = (
-        left.section_bytes(left_section.index()),
-        right.section_bytes(right_section.index()),
-    ) else {
+    let (Ok(left_bytes), Ok(right_bytes)) =
+        (left.section_bytes(left_section.index()), right.section_bytes(right_section.index()))
+    else {
         return false;
     };
-    let (Ok(left_relas), Ok(right_relas)) = (
-        left.relas_for(left_section.index()),
-        right.relas_for(right_section.index()),
-    ) else {
+    let (Ok(left_relas), Ok(right_relas)) =
+        (left.relas_for(left_section.index()), right.relas_for(right_section.index()))
+    else {
         return false;
     };
     if left_bytes.len() != right_bytes.len() || left_relas.len() != right_relas.len() {
@@ -103,8 +89,7 @@ fn streams_equal(
         }
         position = position.max(offset + field(arch, left_rela.rtype()).0);
     }
-    left_bytes.get(position.min(left_bytes.len())..)
-        == right_bytes.get(position.min(right_bytes.len())..)
+    left_bytes.get(position.min(left_bytes.len())..) == right_bytes.get(position.min(right_bytes.len())..)
 }
 
 /// The relocations of `relas` inside one record's bytes `start..end`.
@@ -113,9 +98,7 @@ fn within(
     start: usize,
     end: usize,
 ) -> impl Iterator<Item = bald_elf_abi::Rela> {
-    relas
-        .iter()
-        .filter(move |rela| (start..end).contains(&(rela.r_offset as usize)))
+    relas.iter().filter(move |rela| (start..end).contains(&(rela.r_offset as usize)))
 }
 
 /// Whether two CFI records are readable and equal once each relocated field
@@ -125,10 +108,7 @@ fn within(
 /// 0..4, which counts padding), its CIE pointer (4..8, which depends on
 /// section layout) and its trailing `DW_CFA_nop` padding are not compared.
 /// Compared in place: ICF compares hundreds of thousands of records.
-#[expect(
-    clippy::too_many_arguments,
-    reason = "both records keep their object, FDE and extent explicit"
-)]
+#[expect(clippy::too_many_arguments, reason = "both records keep their object, FDE and extent explicit")]
 fn cfi_records_equal(
     (left_object, left_index): (&ObjectFile, &FdeIndex),
     left_fde: &FdeRef,
@@ -140,11 +120,7 @@ fn cfi_records_equal(
     arch: Arch,
 ) -> bool {
     // Candidates of one file mostly share a CIE.
-    if !is_fde
-        && std::ptr::eq(left_object, right_object)
-        && left_fde.eh_shndx == right_fde.eh_shndx
-        && left == right
-    {
+    if !is_fde && std::ptr::eq(left_object, right_object) && left_fde.eh_shndx == right_fde.eh_shndx && left == right {
         return true;
     }
     let (Ok(left_bytes), Some(left_relas), Ok(right_bytes), Some(right_relas)) = (
@@ -158,16 +134,8 @@ fn cfi_records_equal(
     let (left_start, right_start) = (left.0 as usize, right.0 as usize);
     let left_end = (left_start + left.1 as usize).min(left_bytes.len());
     let right_end = (right_start + right.1 as usize).min(right_bytes.len());
-    let mut left_fields = within(
-        left_fde.record_relocations(&left_relas, !is_fde),
-        left_start,
-        left_end,
-    );
-    let mut right_fields = within(
-        right_fde.record_relocations(&right_relas, !is_fde),
-        right_start,
-        right_end,
-    );
+    let mut left_fields = within(left_fde.record_relocations(&left_relas, !is_fde), left_start, left_end);
+    let mut right_fields = within(right_fde.record_relocations(&right_relas, !is_fde), right_start, right_end);
     // Offsets from each record's start; relocated fields sit at the same
     // offsets in equal records, so the bytes between them line up.
     let mut position = if is_fde { 8 } else { 0 };
@@ -183,10 +151,7 @@ fn cfi_records_equal(
             let symbol = object.symbols.get(rela.sym() as usize)?;
             Some(symbol.st_value.wrapping_add(rela.r_addend as u64))
         };
-        if is_fde
-            && offset == 8
-            && anchor(left_object, &left_rela) != anchor(right_object, &right_rela)
-        {
+        if is_fde && offset == 8 && anchor(left_object, &left_rela) != anchor(right_object, &right_rela) {
             return false;
         }
         if offset != right_rela.r_offset as usize - right_start
@@ -212,12 +177,7 @@ fn cfi_records_equal(
         == right_bytes.get((right_start + position).min(right_end)..right_end)
 }
 
-fn targets_equal(
-    classes: &[u32],
-    left: &CompactTarget,
-    right: &CompactTarget,
-    context: &TargetContext,
-) -> bool {
+fn targets_equal(classes: &[u32], left: &CompactTarget, right: &CompactTarget, context: &TargetContext) -> bool {
     match (left.candidate(), right.candidate()) {
         (Some((left, left_offset)), Some((right, right_offset))) => {
             classes[left.index()] == classes[right.index()] && left_offset == right_offset
@@ -248,13 +208,7 @@ fn candidates_equal(
     {
         return false;
     }
-    if !streams_equal(
-        left_object,
-        left.section.section(),
-        right_object,
-        right.section.section(),
-        arch,
-    ) {
+    if !streams_equal(left_object, left.section.section(), right_object, right.section.section(), arch) {
         return false;
     }
     if let (Some(left_lsda), Some(right_lsda)) = (left.lsda, right.lsda)
@@ -262,10 +216,9 @@ fn candidates_equal(
     {
         return false;
     }
-    let (Some(left_index), Some(right_index)) = (
-        &fde_indexes[left.section.file().index()],
-        &fde_indexes[right.section.file().index()],
-    ) else {
+    let (Some(left_index), Some(right_index)) =
+        (&fde_indexes[left.section.file().index()], &fde_indexes[right.section.file().index()])
+    else {
         return false;
     };
     let left_fdes = left_index.records(&left.fdes);
@@ -296,10 +249,7 @@ fn candidates_equal(
             return false;
         }
     }
-    left.targets
-        .iter()
-        .zip(&right.targets)
-        .all(|(left, right)| targets_equal(classes, left, right, target_context))
+    left.targets.iter().zip(&right.targets).all(|(left, right)| targets_equal(classes, left, right, target_context))
 }
 
 #[cfg(test)]
@@ -310,18 +260,12 @@ mod tests {
         use bald_icf_types::target_record::{CompactTarget, TargetContext};
         use bald_icf_types::{Target, h};
         let context = TargetContext::new([]).unwrap();
-        let record =
-            |value, extra| CompactTarget::from_view(Target::Absolute(value, extra), &context);
+        let record = |value, extra| CompactTarget::from_view(Target::Absolute(value, extra), &context);
         let a = 17;
         let b = 29;
         let addend = h(2, a) ^ h(2, b);
         assert_eq!(h(h(2, a), 0), h(h(2, b), addend));
-        assert!(!targets_equal(
-            &[],
-            &record(a, 0),
-            &record(b, addend),
-            &context
-        ));
+        assert!(!targets_equal(&[], &record(a, 0), &record(b, addend), &context));
         assert!(targets_equal(&[], &record(a, 0), &record(a, 0), &context));
     }
 }

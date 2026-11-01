@@ -1,7 +1,5 @@
 use bald_elf_drift::Facts;
-use bald_elf_types::{
-    SHF_ALLOC, SHF_EXECINSTR, SHF_TLS, SHF_WRITE, SHT_PROGBITS, SHT_RELA, SHT_STRTAB, SHT_SYMTAB,
-};
+use bald_elf_types::{SHF_ALLOC, SHF_EXECINSTR, SHF_TLS, SHF_WRITE, SHT_PROGBITS, SHT_RELA, SHT_STRTAB, SHT_SYMTAB};
 use bald_input_types::SectionId;
 
 fn object(name: &str, kind: u32, flags: u64) -> Vec<u8> {

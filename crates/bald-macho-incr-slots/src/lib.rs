@@ -54,8 +54,7 @@ pub fn allocate(
             for relocation in &atom.relocs {
                 let r_type = relocation.r_type();
                 if !relocation.is_extern()
-                    || (mini.arch == bald_macho_core::Arch::Arm64
-                        && r_type == bald_macho_types::ARM64_RELOC_ADDEND)
+                    || (mini.arch == bald_macho_core::Arch::Arm64 && r_type == bald_macho_types::ARM64_RELOC_ADDEND)
                 {
                     continue;
                 }
@@ -63,22 +62,13 @@ pub fn allocate(
                 let Some(symbol) = object.symbols.get(symbol_index) else {
                     continue;
                 };
-                let got_load = matches!(
-                    bald_macho_core::import_ref_kind(mini.arch, r_type),
-                    Some(ImportRef::Got)
-                );
-                let name: NameId =
-                    mini.object_names
-                        .get(bald_macho_ids::InputSymbolId::from_indices_unchecked(
-                            object_index,
-                            symbol_index,
-                        ));
+                let got_load = matches!(bald_macho_core::import_ref_kind(mini.arch, r_type), Some(ImportRef::Got));
+                let name: NameId = mini
+                    .object_names
+                    .get(bald_macho_ids::InputSymbolId::from_indices_unchecked(object_index, symbol_index));
                 // A name this image defines, loaded through a GOT entry it
                 // does not have yet (a C++ catch clause's type, say).
-                if got_load
-                    && !mini.imports.names.contains(&name)
-                    && !mini.imports.local_got.contains_key(&name)
-                {
+                if got_load && !mini.imports.names.contains(&name) && !mini.imports.local_got.contains_key(&name) {
                     if symbol.is_defined_sect() && !symbol.is_ext() {
                         continue;
                     }
@@ -94,8 +84,7 @@ pub fn allocate(
                     continue;
                 }
                 if symbol.is_defined_sect()
-                    || (!mini.imports.names.contains(&name)
-                        && !mini.imports.objc_stub.contains_key(&name))
+                    || (!mini.imports.names.contains(&name) && !mini.imports.objc_stub.contains_key(&name))
                 {
                     continue;
                 }
@@ -109,11 +98,7 @@ pub fn allocate(
                 match bald_macho_core::import_ref_kind(mini.arch, r_type) {
                     Some(ImportRef::Call) if !imports.stub.contains_key(&name) => {
                         if mini.imports.objc_stub.contains_key(&name) {
-                            if mini
-                                .imports
-                                .objc_stub
-                                .get(&name)
-                                .is_none_or(|&stub| stub == 0)
+                            if mini.imports.objc_stub.get(&name).is_none_or(|&stub| stub == 0)
                                 && seen_calls.insert(name)
                             {
                                 objc_calls.push(name);
@@ -124,9 +109,7 @@ pub fn allocate(
                             calls.push(name);
                         }
                     }
-                    Some(ImportRef::Got)
-                        if !imports.got.contains_key(&name) && seen_loads.insert(name) =>
-                    {
+                    Some(ImportRef::Got) if !imports.got.contains_key(&name) && seen_loads.insert(name) => {
                         loads.push(name);
                     }
                     _ => {}
@@ -135,20 +118,12 @@ pub fn allocate(
         }
     }
     if !objc_calls.is_empty() {
-        let root = mini
-            .names
-            .find(b"_objc_msgSend")
-            .ok_or("selector stubs have no runtime name")?;
+        let root = mini.names.find(b"_objc_msgSend").ok_or("selector stubs have no runtime name")?;
         if !mini.imports.got.contains_key(&root) && seen_loads.insert(root) {
             loads.push(root);
         }
     }
-    if calls.is_empty()
-        && loads.is_empty()
-        && local_loads.is_empty()
-        && tlv_loads.is_empty()
-        && objc_calls.is_empty()
-    {
+    if calls.is_empty() && loads.is_empty() && local_loads.is_empty() && tlv_loads.is_empty() && objc_calls.is_empty() {
         return Ok(added);
     }
     let section = |name: &str| {
@@ -157,9 +132,7 @@ pub fn allocate(
             .ok_or_else(|| format!("the image has no {name}"))
     };
     let (stubs, got) = (section("__stubs")?, section("__got")?);
-    for (name, wants_stub) in
-        (calls.iter().map(|&name| (name, true))).chain(loads.iter().map(|&name| (name, false)))
-    {
+    for (name, wants_stub) in (calls.iter().map(|&name| (name, true))).chain(loads.iter().map(|&name| (name, false))) {
         if !wants_stub && mini.imports.got.contains_key(&name) {
             // A call above already gave it one.
             continue;
@@ -168,11 +141,7 @@ pub fn allocate(
             Some(&slot) => (slot, false),
             None => (take(mini, got, 8)?, true),
         };
-        let stub_slot = if wants_stub {
-            Some(take(mini, stubs, mini.arch.stub_size() as u64)?)
-        } else {
-            None
-        };
+        let stub_slot = if wants_stub { Some(take(mini, stubs, mini.arch.stub_size() as u64)?) } else { None };
         mini.imports.got.insert(name, got_slot);
         if let Some(slot) = stub_slot {
             mini.imports.stub.insert(name, slot);
@@ -181,10 +150,7 @@ pub fn allocate(
         added.push(NewSlots {
             known: known(&spelled),
             name: spelled,
-            ordinal: mini
-                .import_ordinal
-                .get(&name)
-                .map_or(0, |ordinal| ordinal.raw()),
+            ordinal: mini.import_ordinal.get(&name).map_or(0, |ordinal| ordinal.raw()),
             weak: mini.weak_imports.contains(&name),
             stub: stub_slot,
             got: got_slot,
@@ -212,10 +178,7 @@ pub fn allocate(
         added.push(NewSlots {
             known: known(&spelled),
             name: spelled,
-            ordinal: mini
-                .import_ordinal
-                .get(&name)
-                .map_or(0, |ordinal| ordinal.raw()),
+            ordinal: mini.import_ordinal.get(&name).map_or(0, |ordinal| ordinal.raw()),
             weak: mini.weak_imports.contains(&name),
             stub: None,
             got: slot,
@@ -237,16 +200,8 @@ pub fn allocate(
             Some(thunk) => (thunk.at, true),
             None => {
                 let def = mini.globals[&name];
-                let target = bald_macho_reloc_target::final_addr(
-                    &mini.out_secs,
-                    &mini.placements,
-                    &mini.objects,
-                    def,
-                );
-                (
-                    target,
-                    !matches!(def, bald_macho_core::Def::Absolute { .. }),
-                )
+                let target = bald_macho_reloc_target::final_addr(&mini.out_secs, &mini.placements, &mini.objects, def);
+                (target, !matches!(def, bald_macho_core::Def::Absolute { .. }))
             }
         };
         added.push(NewSlots {

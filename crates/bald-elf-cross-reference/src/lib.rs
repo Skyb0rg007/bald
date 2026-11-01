@@ -32,16 +32,8 @@ pub fn render(
             }
             let defines = !symbol.is_undef();
             if traced.contains(name) {
-                let what = if defines {
-                    "definition of"
-                } else {
-                    "reference to"
-                };
-                eprintln!(
-                    "bald: {}: {what} {}",
-                    obj.name,
-                    String::from_utf8_lossy(name)
-                );
+                let what = if defines { "definition of" } else { "reference to" };
+                eprintln!("bald: {}: {what} {}", obj.name, String::from_utf8_lossy(name));
             }
             if cref {
                 let entry = table.entry(name.to_vec()).or_default();
@@ -60,10 +52,7 @@ pub fn render(
             let file = bald_input_file_name::decode(&dso.name);
             for reference in &dso.refs {
                 if reference.kind != DsoRefKind::Needed {
-                    append(
-                        &mut table.entry(reference.name.to_vec()).or_default().1,
-                        &file,
-                    );
+                    append(&mut table.entry(reference.name.to_vec()).or_default().1, &file);
                 }
             }
         }
@@ -71,11 +60,8 @@ pub fn render(
     for dso in dsos {
         let file = bald_input_file_name::decode(&dso.name);
         for (&name, &symbol) in &dso.defs {
-            let version_node = !lld
-                && symbol.is_absolute()
-                && symbol.version == Some(name)
-                && symbol.value == 0
-                && symbol.size == 0;
+            let version_node =
+                !lld && symbol.is_absolute() && symbol.version == Some(name) && symbol.value == 0 && symbol.size == 0;
             if !table.contains_key(name) && !version_node {
                 continue;
             }
@@ -90,36 +76,22 @@ pub fn render(
                 continue;
             };
             let base = name.split(|&byte| byte == b'@').next().unwrap();
-            if dso
-                .definition(base)
-                .is_some_and(|default| std::ptr::eq(*default, symbol))
-            {
+            if dso.definition(base).is_some_and(|default| std::ptr::eq(*default, symbol)) {
                 // GNU exposes both spellings of a selected default version.
                 // Unreferenced exports and compat-only definitions add none.
-                for alias in [
-                    [base, b"@", version].concat(),
-                    [base, b"@@", version].concat(),
-                ] {
+                for alias in [[base, b"@", version].concat(), [base, b"@@", version].concat()] {
                     append(&mut table.entry(alias).or_default().0, &file);
                 }
             }
         }
     }
-    let mut out =
-        b"\nCross Reference Table\n\nSymbol                                            File\n"
-            .to_vec();
+    let mut out = b"\nCross Reference Table\n\nSymbol                                            File\n".to_vec();
     for (name, (definitions, references)) in table {
         let mut first = true;
         for file in definitions.iter().chain(&references) {
             if first {
                 let demangled = demangle
-                    .then(|| {
-                        if lld {
-                            bald_demangle::llvm(&name)
-                        } else {
-                            bald_demangle::gnu(&name)
-                        }
-                    })
+                    .then(|| if lld { bald_demangle::llvm(&name) } else { bald_demangle::gnu(&name) })
                     .flatten();
                 let display = demangled.as_ref().map_or(name.as_slice(), |s| s.as_bytes());
                 out.extend_from_slice(display);

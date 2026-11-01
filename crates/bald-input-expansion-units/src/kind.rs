@@ -24,13 +24,7 @@ pub fn detect_kind(data: &[u8]) -> Kind {
     if data.starts_with(&ELF_MAGIC)
         && let Some(e_type) = bald_binary_read::read_u16_le(data, 16)
             // e_type in a big-endian file's own order.
-            .map(|e_type| {
-                if data[5] == bald_elf_types::ELFDATA2MSB {
-                    e_type.swap_bytes()
-                } else {
-                    e_type
-                }
-            })
+            .map(|e_type| if data[5] == bald_elf_types::ELFDATA2MSB { e_type.swap_bytes() } else { e_type })
     {
         return match e_type {
             ET_REL => Kind::Object,

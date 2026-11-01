@@ -23,15 +23,7 @@ fn check(bytes: &[u8], skip: usize, limit: usize) {
 }
 #[test]
 fn values_limits_truncations_and_alignments_preserve_cursor_state() {
-    let values = [
-        0,
-        1,
-        3,
-        4,
-        u64::from(u32::MAX),
-        u64::from(u32::MAX) + 1,
-        u64::MAX,
-    ];
+    let values = [0, 1, 3, 4, u64::from(u32::MAX), u64::from(u32::MAX) + 1, u64::MAX];
     for padding in 0..16 {
         for &start in &values {
             for &end in &values {
@@ -61,11 +53,7 @@ fn many_records_and_corrupt_counts_match_original() {
                 seed ^= seed >> 7;
                 seed ^= seed << 17;
                 let start = seed % 1_000_000;
-                let end = if corrupt == Some(i) {
-                    start.saturating_sub(1)
-                } else {
-                    start + 17
-                };
+                let end = if corrupt == Some(i) { start.saturating_sub(1) } else { start + 17 };
                 write_u64(&mut bytes, start);
                 write_u64(&mut bytes, end);
             }

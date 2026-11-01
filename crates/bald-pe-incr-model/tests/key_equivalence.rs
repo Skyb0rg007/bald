@@ -34,23 +34,15 @@ fn complete_keys_match_original_for_arbitrary_forward_and_cyclic_associations() 
                             },
                         }),
                         _ => Some(Comdat::Associative {
-                            parent: InputSectionId::from_usize_unchecked(
-                                (seed >> 16) as usize % count,
-                            ),
+                            parent: InputSectionId::from_usize_unchecked((seed >> 16) as usize % count),
                         }),
                     }
                 })
                 .collect();
-            assert_eq!(
-                section_keys(&object, &roles),
-                reference::section_keys(&object, &roles)
-            );
+            assert_eq!(section_keys(&object, &roles), reference::section_keys(&object, &roles));
             if count != 0 {
                 let index = (seed as usize) % count;
-                assert_eq!(
-                    section_key(&object, &roles, index, 42),
-                    reference::section_key(&object, &roles, index, 42)
-                );
+                assert_eq!(section_key(&object, &roles, index, 42), reference::section_key(&object, &roles, index, 42));
             }
         }
     }
@@ -63,20 +55,7 @@ fn decimal_suffixes_keep_original_bytes_and_capacity_at_width_boundaries() {
     data[2..4].copy_from_slice(&1u16.to_le_bytes());
     data[20..25].copy_from_slice(b".text");
     let object = CoffObject::parse("ordinal.obj", &data).unwrap();
-    for ordinal in [
-        0,
-        1,
-        9,
-        10,
-        99,
-        100,
-        999,
-        1000,
-        9999,
-        10000,
-        u32::MAX as usize,
-        usize::MAX,
-    ] {
+    for ordinal in [0, 1, 9, 10, 99, 100, 999, 1000, 9999, 10000, u32::MAX as usize, usize::MAX] {
         for roles in [[None], [Some(Comdat::Discarded)]] {
             let actual = section_key(&object, &roles, 0, ordinal);
             let expected = reference::section_key(&object, &roles, 0, ordinal);

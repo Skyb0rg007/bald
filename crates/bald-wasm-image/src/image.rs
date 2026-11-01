@@ -104,9 +104,7 @@ pub fn image(input: Image<'_, '_>) -> Result<Linked> {
             .into_iter()
             .filter(|&feature| !(opts.cooperative_threading && feature == "atomics"))
             .filter(|feature| !features.contains_key(*feature))
-            .map(|feature| {
-                format!("'{feature}' feature must be used in order to use thread-local storage")
-            })
+            .map(|feature| format!("'{feature}' feature must be used in order to use thread-local storage"))
             .collect();
         ensure!(missing.is_empty(), "{}", missing.join("\n"));
     }
@@ -140,9 +138,7 @@ pub fn image(input: Image<'_, '_>) -> Result<Linked> {
         .filter(|(_, import)| import.module == "env")
         .map(|(index, import)| (import.name.to_owned(), index as u64))
         .chain(
-            synthetic_global_ids
-                .iter()
-                .map(|(name, &id)| (name.clone(), global_imports.len() as u64 + u64::from(id))),
+            synthetic_global_ids.iter().map(|(name, &id)| (name.clone(), global_imports.len() as u64 + u64::from(id))),
         )
         .collect();
     let call_imports = if opts.shared {
@@ -151,10 +147,8 @@ pub fn image(input: Image<'_, '_>) -> Result<Linked> {
         hashbrown::HashMap::new()
     };
     if !call_imports.is_empty() {
-        let indices: hashbrown::HashMap<_, _> = call_imports
-            .iter()
-            .map(|(r, &index)| (values[r], u64::from(index)))
-            .collect();
+        let indices: hashbrown::HashMap<_, _> =
+            call_imports.iter().map(|(r, &index)| (values[r], u64::from(index))).collect();
         for function in &mut table_functions {
             if let Some(&index) = indices.get(function) {
                 *function = index;
@@ -177,8 +171,7 @@ pub fn image(input: Image<'_, '_>) -> Result<Linked> {
         tls_base,
         // As in wasm-ld, PIC output without shared memory locates TLS
         // variables relative to __memory_base in debug info.
-        tls_debug: (opts.multithreaded() || !opts.pic())
-            && data.iter().any(|&(oi, di)| objects[oi].data[di].tls),
+        tls_debug: (opts.multithreaded() || !opts.pic()) && data.iter().any(|&(oi, di)| objects[oi].data[di].tls),
         data_addrs: &data_addrs,
         function_ids: &function_ids,
         defs: &defs,
@@ -194,16 +187,12 @@ pub fn image(input: Image<'_, '_>) -> Result<Linked> {
         let mut offset = Vec::new();
         uint(&mut offset, function_count);
         let mut position = offset.len() as u32;
-        let mut locations = bald_wasm_compress::compress::locations::Locations::new(
-            objects.iter().map(|object| object.code.len()),
-        );
+        let mut locations =
+            bald_wasm_compress::compress::locations::Locations::new(objects.iter().map(|object| object.code.len()));
         for &(oi, ci) in &functions {
             let chunk = &objects[oi].code[ci];
             ensure!(
-                !objects[oi]
-                    .relocs(chunk)
-                    .iter()
-                    .any(|r| matches!(r.kind, 8 | 22)),
+                !objects[oi].relocs(chunk).iter().any(|r| matches!(r.kind, 8 | 22)),
                 "function-offset relocation in compressed code is unsupported"
             );
             let patched = patcher.patch(oi, chunk, None, None, &code_offsets)?;
@@ -217,14 +206,10 @@ pub fn image(input: Image<'_, '_>) -> Result<Linked> {
             )?;
             offset.clear();
             uint(&mut offset, bytes.len().try_into()?);
-            position = position
-                .checked_add(offset.len().try_into()?)
-                .context("code section overflow")?;
+            position = position.checked_add(offset.len().try_into()?).context("code section overflow")?;
             location.start = position;
             locations.insert((oi, ci), location);
-            position = position
-                .checked_add(bytes.len().try_into()?)
-                .context("code section overflow")?;
+            position = position.checked_add(bytes.len().try_into()?).context("code section overflow")?;
             compressed_bodies.push(bytes.into_owned());
         }
         code_offsets = locations;
@@ -271,8 +256,7 @@ pub fn image(input: Image<'_, '_>) -> Result<Linked> {
         pointer_type,
         tls_base,
         tls_size,
-        tls_alignment: (data.iter().any(|&(oi, di)| objects[oi].data[di].tls))
-            .then_some(tls_alignment),
+        tls_alignment: (data.iter().any(|&(oi, di)| objects[oi].data[di].tls)).then_some(tls_alignment),
         live_globals: &live_globals,
         code_offsets: &code_offsets,
         exports,
@@ -311,21 +295,12 @@ pub fn image(input: Image<'_, '_>) -> Result<Linked> {
             if patcher.is_stub(values[&r]) {
                 (None, 0)
             } else {
-                (
-                    Some(1),
-                    *table_ids
-                        .for_symbol(Some(r), values[&r])
-                        .expect("missing function table index"),
-                )
+                (Some(1), *table_ids.for_symbol(Some(r), values[&r]).expect("missing function table index"))
             }
         } else {
             // Undefined data not imported (hidden weak) is at address zero,
             // not relative to __memory_base.
-            (
-                ((!symbol.absolute() && !symbol.undefined()) || r.0 == synthetic_object)
-                    .then_some(0),
-                values[&r],
-            )
+            (((!symbol.absolute() && !symbol.undefined()) || r.0 == synthetic_object).then_some(0), values[&r])
         };
         let mut offset = value.wrapping_add(addend as u64);
         if symbol.kind == 1 && !symbol.undefined() && !symbol.common() && !symbol.absolute() {
@@ -334,11 +309,7 @@ pub fn image(input: Image<'_, '_>) -> Result<Linked> {
                 .and_then(|offset| strings.address((r.0, symbol.index as usize), offset))
                 .unwrap_or(offset);
         }
-        bald_wasm_shared::shared::Address {
-            global,
-            offset: offset & address_limit,
-            got: dynamic_got.contains_key(&r),
-        }
+        bald_wasm_shared::shared::Address { global, offset: offset & address_limit, got: dynamic_got.contains_key(&r) }
     };
     // Ordinary data acquired addresses monotonically in layout order. Pooled
     // strings and common symbols are appended separately and still need sorting.
@@ -353,11 +324,7 @@ pub fn image(input: Image<'_, '_>) -> Result<Linked> {
             continue;
         }
         let d = &objects[oi].data[di];
-        let name = bald_wasm_segments::segments::name(
-            objects[oi].data_names[di],
-            d.tls,
-            opts.merge_data_segments,
-        );
+        let name = bald_wasm_segments::segments::name(objects[oi].data_names[di], d.tls, opts.merge_data_segments);
         pending_segments.push((
             name,
             data_addrs[oi][di].expect("missing data address"),
@@ -371,13 +338,7 @@ pub fn image(input: Image<'_, '_>) -> Result<Linked> {
         ));
     }
     for &(address, size) in commons.values() {
-        pending_segments.push((
-            ".bss",
-            address,
-            Cow::Owned(vec![0; usize::try_from(size)?]),
-            false,
-            zero_fill,
-        ));
+        pending_segments.push((".bss", address, Cow::Owned(vec![0; usize::try_from(size)?]), false, zero_fill));
     }
     for pool in &strings.pools {
         pending_segments.push((
@@ -401,9 +362,7 @@ pub fn image(input: Image<'_, '_>) -> Result<Linked> {
     // it, passive, as in wasm-ld.
     let pic_templates = opts.pic() && opts.cooperative_threading;
     let combined_data = if pic_templates || opts.pie {
-        output_segments
-            .iter()
-            .any(|s| s.runtime.index.is_some() && !(pic_templates && s.runtime.tls))
+        output_segments.iter().any(|s| s.runtime.index.is_some() && !(pic_templates && s.runtime.tls))
     } else {
         data_end != 0
     };
@@ -442,8 +401,7 @@ pub fn image(input: Image<'_, '_>) -> Result<Linked> {
                         "dynamic data relocation width does not match memory width"
                     );
                     tls_stores.push((
-                        data_addrs[oi][di].expect("missing data address") - tls_base
-                            + rel.offset as u64,
+                        data_addrs[oi][di].expect("missing data address") - tls_base + rel.offset as u64,
                         target_address(resolve((oi, rel.index())), rel.addend),
                     ));
                 }
@@ -454,22 +412,16 @@ pub fn image(input: Image<'_, '_>) -> Result<Linked> {
     // __wasm_set_tls_base: an import, or an input's definition.
     let set_tls_base = opts.cooperative_threading.then(|| {
         let name = "__wasm_set_tls_base";
-        (imports
-            .iter()
-            .position(|(import, _)| import.module == "env" && import.name == name))
-        .map(|index| index as u32)
-        .or_else(|| (defs.get(name).and_then(|r| values.get(r))).map(|&value| value as u32))
-        .expect("cooperative TLS base setter")
+        (imports.iter().position(|(import, _)| import.module == "env" && import.name == name))
+            .map(|index| index as u32)
+            .or_else(|| (defs.get(name).and_then(|r| values.get(r))).map(|&value| value as u32))
+            .expect("cooperative TLS base setter")
     });
     let tls = bald_wasm_runtime::runtime::Tls {
         base: tls_base,
         size: tls_size,
         set: set_tls_base,
-        global: global_imports.len() as u32
-            + synthetic_global_ids
-                .get(opts.tls_base_name())
-                .copied()
-                .unwrap_or(0),
+        global: global_imports.len() as u32 + synthetic_global_ids.get(opts.tls_base_name()).copied().unwrap_or(0),
         got: &tls_got,
         stores: &tls_stores,
     };
@@ -477,9 +429,7 @@ pub fn image(input: Image<'_, '_>) -> Result<Linked> {
         passive_data.len() as u32
             + u32::from(combined_data)
             + if pic_templates {
-                (output_segments.iter())
-                    .filter(|s| s.runtime.tls && s.runtime.index.is_some())
-                    .count() as u32
+                (output_segments.iter()).filter(|s| s.runtime.tls && s.runtime.index.is_some()).count() as u32
             } else {
                 0
             }
@@ -488,9 +438,7 @@ pub fn image(input: Image<'_, '_>) -> Result<Linked> {
     };
     // As in wasm-ld, threads need the data count for their TLS templates;
     // without data segments there is no count section.
-    if output_data_count != 0
-        && (opts.shared_memory || !passive_data.is_empty() || opts.cooperative_threading)
-    {
+    if output_data_count != 0 && (opts.shared_memory || !passive_data.is_empty() || opts.cooperative_threading) {
         p.clear();
         uint(&mut p, output_data_count);
         section(&mut output, 12, &p);
@@ -506,10 +454,7 @@ pub fn image(input: Image<'_, '_>) -> Result<Linked> {
             blob(&mut tail, TRAP_BODY);
         }
         if tls_id.is_some() {
-            blob(
-                &mut tail,
-                &bald_wasm_runtime::runtime::init_tls(&segments, &tls, memory64),
-            );
+            blob(&mut tail, &bald_wasm_runtime::runtime::init_tls(&segments, &tls, memory64));
         }
         if emit_ctors {
             let mut body = vec![0];
@@ -517,9 +462,7 @@ pub fn image(input: Image<'_, '_>) -> Result<Linked> {
                 body.push(0x10);
                 uint(&mut body, values[&r].try_into()?);
                 // Like wasm-ld, drop whatever a constructor returns.
-                let ty = objects[r.0]
-                    .type_info
-                    .function(function_type_index(objects, r)?)?;
+                let ty = objects[r.0].type_info.function(function_type_index(objects, r)?)?;
                 body.extend(ty.results().iter().map(|_| 0x1a));
             }
             body.push(0x0b);
@@ -531,13 +474,7 @@ pub fn image(input: Image<'_, '_>) -> Result<Linked> {
         if opts.shared_memory && emit_memory_init {
             blob(
                 &mut tail,
-                &bald_wasm_runtime::runtime::init_memory(
-                    &segments,
-                    init_flag,
-                    &tls,
-                    memory64,
-                    opts.pic().then_some(0),
-                ),
+                &bald_wasm_runtime::runtime::init_memory(&segments, init_flag, &tls, memory64, opts.pic().then_some(0)),
             );
         }
         if opts.cooperative_threading && emit_memory_init {
@@ -552,27 +489,19 @@ pub fn image(input: Image<'_, '_>) -> Result<Linked> {
                 ),
             );
         } else if initialize_imported_bss && !opts.shared_memory {
-            blob(
-                &mut tail,
-                &bald_wasm_runtime::runtime::init_bss(&segments, memory64, opts.pic().then_some(0)),
-            );
+            blob(&mut tail, &bald_wasm_runtime::runtime::init_bss(&segments, memory64, opts.pic().then_some(0)));
         }
         if opts.pic() {
             // Without shared memory the TLS block is ordinary module data:
             // __tls_base and TLS GOT entries are __memory_base-relative.
-            let tls_base = bald_wasm_shared::shared::Address {
-                global: Some(0),
-                offset: tls_base,
-                got: false,
-            };
+            let tls_base = bald_wasm_shared::shared::Address { global: Some(0), offset: tls_base, got: false };
             let initializers: Vec<_> = (startup_tls_base.then_some((tls.global, tls_base)))
                 .into_iter()
                 .chain(
                     got.iter()
                         .filter(|(r, _)| {
                             !dynamic_got.contains_key(r)
-                                && (!opts.multithreaded()
-                                    || objects[r.0].symbols[r.1].flags & 0x100 == 0)
+                                && (!opts.multithreaded() || objects[r.0].symbols[r.1].flags & 0x100 == 0)
                         })
                         .map(|(&r, &index)| (index, target_address(r, 0))),
                 )
@@ -594,28 +523,14 @@ pub fn image(input: Image<'_, '_>) -> Result<Linked> {
                 }
             }
             if emit_data_relocs {
-                blob(
-                    &mut tail,
-                    &bald_wasm_shared::shared::apply_relocations(&[], &stores, Some(0), memory64),
-                );
+                blob(&mut tail, &bald_wasm_shared::shared::apply_relocations(&[], &stores, Some(0), memory64));
             }
             if emit_global_relocs {
-                blob(
-                    &mut tail,
-                    &bald_wasm_shared::shared::apply_relocations(
-                        &initializers,
-                        &[],
-                        Some(0),
-                        memory64,
-                    ),
-                );
+                blob(&mut tail, &bald_wasm_shared::shared::apply_relocations(&initializers, &[], Some(0), memory64));
                 // As in wasm-ld, __wasm_start applies the global relocations,
                 // then initializes memory.
                 if emit_memory_init {
-                    blob(
-                        &mut tail,
-                        &bald_wasm_runtime::runtime::start(&[global_relocs_id, init_memory_id]),
-                    );
+                    blob(&mut tail, &bald_wasm_runtime::runtime::start(&[global_relocs_id, init_memory_id]));
                 }
             }
         } else if emit_data_relocs {
@@ -642,10 +557,7 @@ pub fn image(input: Image<'_, '_>) -> Result<Linked> {
                     }
                 }
             }
-            blob(
-                &mut tail,
-                &bald_wasm_shared::shared::apply_relocations(&[], &stores, None, memory64),
-            );
+            blob(&mut tail, &bald_wasm_shared::shared::apply_relocations(&[], &stores, None, memory64));
         }
         Ok(tail)
     })();
@@ -668,21 +580,16 @@ pub fn image(input: Image<'_, '_>) -> Result<Linked> {
     })?;
     let mut staged = None;
     if !opts.pic() || opts.shared_memory {
-        let segments = passive_data
-            .iter()
-            .map(|&(oi, di)| (None, objects[oi].data[di].bytes))
-            .chain(output_segments.iter().filter_map(|segment| {
+        let segments = passive_data.iter().map(|&(oi, di)| (None, objects[oi].data[di].bytes)).chain(
+            output_segments.iter().filter_map(|segment| {
                 segment.runtime.index.map(|_| {
                     // Shared memory's data, and the TLS templates of
                     // cooperative threading, are passive.
-                    let passive =
-                        opts.shared_memory || (opts.cooperative_threading && segment.runtime.tls);
-                    (
-                        (!passive).then_some(segment.runtime.address),
-                        segment.bytes.as_ref(),
-                    )
+                    let passive = opts.shared_memory || (opts.cooperative_threading && segment.runtime.tls);
+                    ((!passive).then_some(segment.runtime.address), segment.bytes.as_ref())
                 })
-            }));
+            }),
+        );
         // Stream large literal data instead of copying it into the module.
         // Code-heavy links and consumers of the complete in-memory module
         // keep the contiguous path.
@@ -691,18 +598,9 @@ pub fn image(input: Image<'_, '_>) -> Result<Linked> {
             && !opts.print_map
             && opts.map.is_none()
             && opts.build_id.is_none()
-            && segments
-                .clone()
-                .map(|(_, bytes)| bytes.len())
-                .sum::<usize>()
-                >= 1024 * 1024;
+            && segments.clone().map(|(_, bytes)| bytes.len()).sum::<usize>() >= 1024 * 1024;
         if stream {
-            staged = Some(bald_wasm_output::output::Staged::new(
-                &opts.output,
-                &output,
-                segments,
-                memory64,
-            )?);
+            staged = Some(bald_wasm_output::output::Staged::new(&opts.output, &output, segments, memory64)?);
             output.clear();
         } else {
             bald_wasm_segments::segments::emit_data(&mut output, segments, memory64)?;
@@ -714,15 +612,10 @@ pub fn image(input: Image<'_, '_>) -> Result<Linked> {
             p.push(1);
             blob(&mut p, objects[oi].data[di].bytes);
         }
-        let combined = || {
-            (output_segments.iter())
-                .filter(|s| s.runtime.index.is_some() && !(pic_templates && s.runtime.tls))
-        };
+        let combined =
+            || (output_segments.iter()).filter(|s| s.runtime.index.is_some() && !(pic_templates && s.runtime.tls));
         if combined_data {
-            let stored_end = combined()
-                .map(|s| s.runtime.address + s.bytes.len() as u64)
-                .max()
-                .unwrap_or(0);
+            let stored_end = combined().map(|s| s.runtime.address + s.bytes.len() as u64).max().unwrap_or(0);
             let mut merged = vec![0; usize::try_from(stored_end)?];
             for segment in combined() {
                 let start = segment.runtime.address as usize;
@@ -808,14 +701,7 @@ pub fn image(input: Image<'_, '_>) -> Result<Linked> {
             custom_strings: &custom_strings,
             strings: &strings,
             segments: &output_segments,
-            imported: [
-                imports.len(),
-                0,
-                global_imports.len(),
-                0,
-                tag_imports.len(),
-                tables.imports.len(),
-            ],
+            imported: [imports.len(), 0, global_imports.len(), 0, tag_imports.len(), tables.imports.len()],
             dynamic_got: &dynamic_got,
             indirect_table: tables.indirect,
             wrapper_ids: &wrapper_ids,
@@ -827,12 +713,9 @@ pub fn image(input: Image<'_, '_>) -> Result<Linked> {
     let placed = opts.record_patch.then(|| {
         use bald_wasm_incr_snapshot::record::{Spot, place_mapped};
         use rayon::prelude::*;
-        let bodies: std::collections::HashMap<(usize, usize), u32> = (functions.iter().enumerate())
-            .map(|(position, &chunk)| (chunk, position as u32))
-            .collect();
-        let linked: Vec<usize> = (0..objects.len())
-            .filter(|&oi| active[oi] && oi != synthetic_object)
-            .collect();
+        let bodies: std::collections::HashMap<(usize, usize), u32> =
+            (functions.iter().enumerate()).map(|(position, &chunk)| (chunk, position as u32)).collect();
+        let linked: Vec<usize> = (0..objects.len()).filter(|&oi| active[oi] && oi != synthetic_object).collect();
         let placed = |oi: usize| {
             let object = &objects[oi];
             // Passive payloads and TLS templates use their segment positions.
@@ -847,11 +730,8 @@ pub fn image(input: Image<'_, '_>) -> Result<Linked> {
                     return Spot::Fixed;
                 }
                 if opts.shared_memory || (object.data[di].tls && (!opts.pic() || pic_templates)) {
-                    return bald_wasm_incr_state::segments::data_position(
-                        Some(address),
-                        &output_segments,
-                    )
-                    .map_or(Spot::Fixed, Spot::Segment);
+                    return bald_wasm_incr_state::segments::data_position(Some(address), &output_segments)
+                        .map_or(Spot::Fixed, Spot::Segment);
                 }
                 Spot::Address(address)
             };

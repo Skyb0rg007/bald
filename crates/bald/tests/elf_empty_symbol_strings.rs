@@ -29,10 +29,7 @@ fn empty_symbol_strings_keep_local_relocation_targets() {
     bytes[strings + 32..strings + 40].fill(0);
     std::fs::write(&object, bytes).unwrap();
     let archive = t.path("empty.a");
-    output_ok(
-        Command::new("ar").arg("rcs").arg(&archive).arg(&object),
-        "archive unnamed section symbols",
-    );
+    output_ok(Command::new("ar").arg("rcs").arg(&archive).arg(&object), "archive unnamed section symbols");
     for threads in ["--threads=1", "--threads=4"] {
         for archive_input in [false, true] {
             for partial in [false, true] {
@@ -40,36 +37,21 @@ fn empty_symbol_strings_keep_local_relocation_targets() {
                 let intermediate = t.path("partial.o");
                 if partial {
                     let mut command = Command::new(bald_executable());
-                    command
-                        .env("BALD_CACHE", "off")
-                        .args(["--no-fork", threads, "-r"]);
+                    command.env("BALD_CACHE", "off").args(["--no-fork", threads, "-r"]);
                     if archive_input {
                         command.arg("--whole-archive");
                     }
-                    output_ok(
-                        command.arg(input).arg("-o").arg(&intermediate),
-                        "partial link empty symbol strings",
-                    );
+                    output_ok(command.arg(input).arg("-o").arg(&intermediate), "partial link empty symbol strings");
                     input = &intermediate;
                 }
                 let executable = t.path("image");
                 let mut command = Command::new(bald_executable());
-                command.env("BALD_CACHE", "off").args([
-                    "--no-fork",
-                    threads,
-                    "--defsym=_start=ADDR(.text)",
-                ]);
+                command.env("BALD_CACHE", "off").args(["--no-fork", threads, "--defsym=_start=ADDR(.text)"]);
                 if archive_input && !partial {
                     command.arg("--whole-archive");
                 }
-                output_ok(
-                    command.arg(input).arg("-o").arg(&executable),
-                    "final link empty symbol strings",
-                );
-                output_ok(
-                    &mut Command::new(&executable),
-                    "execute local section-relative relocations",
-                );
+                output_ok(command.arg(input).arg("-o").arg(&executable), "final link empty symbol strings");
+                output_ok(&mut Command::new(&executable), "execute local section-relative relocations");
             }
         }
     }

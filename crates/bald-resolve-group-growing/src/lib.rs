@@ -75,19 +75,13 @@ impl<'link> EagerName<'link> {
         renamed: Option<&'link [u8]>,
     ) -> Self {
         let bytes = renamed.unwrap_or(original);
-        let confirm = keys.map_or(0, |keys| {
-            cached
-                .filter(|_| renamed.is_none())
-                .unwrap_or_else(|| name_confirm(keys, bytes))
-        });
+        let confirm =
+            keys.map_or(0, |keys| cached.filter(|_| renamed.is_none()).unwrap_or_else(|| name_confirm(keys, bytes)));
         Self { bytes, confirm }
     }
 
     pub fn hashed(keys: &NameHashKeys, bytes: &'link [u8]) -> Self {
-        Self {
-            bytes,
-            confirm: name_confirm(keys, bytes),
-        }
+        Self { bytes, confirm: name_confirm(keys, bytes) }
     }
 }
 type EagerEvent<'link> = (Visit, EagerName<'link>, u8);
@@ -110,9 +104,8 @@ impl<'link> GrowingPasses<'link> {
     ) -> Self {
         // The caller already sorted the original events. Indexed collection
         // preserves the order of every retained equal-visit event.
-        let prepare = |(visit, name, kind): EagerEvent<'link>| {
-            lazy.may_query(name.confirm).then_some((visit, name, kind))
-        };
+        let prepare =
+            |(visit, name, kind): EagerEvent<'link>| lazy.may_query(name.confirm).then_some((visit, name, kind));
         let eager = if eager.len() >= 16_384 && rayon::current_num_threads() > 1 {
             eager.into_par_iter().filter_map(prepare).collect()
         } else {
@@ -135,22 +128,9 @@ impl<'link> GrowingPasses<'link> {
 
     #[inline]
     fn state(&mut self, hash: u64, name: Cow<'link, [u8]>) -> &mut u8 {
-        match self.names.entry(
-            hash,
-            |prior| prior.name.as_ref() == name.as_ref(),
-            |prior| prior.confirm,
-        ) {
+        match self.names.entry(hash, |prior| prior.name.as_ref() == name.as_ref(), |prior| prior.confirm) {
             Entry::Occupied(entry) => &mut entry.into_mut().flags,
-            Entry::Vacant(entry) => {
-                &mut entry
-                    .insert(State {
-                        name,
-                        confirm: hash,
-                        flags: 0,
-                    })
-                    .into_mut()
-                    .flags
-            }
+            Entry::Vacant(entry) => &mut entry.insert(State { name, confirm: hash, flags: 0 }).into_mut().flags,
         }
     }
 
@@ -186,9 +166,7 @@ impl<'link> GrowingPasses<'link> {
             if renamed {
                 name_confirm(keys, name)
             } else {
-                metadata
-                    .get(index)
-                    .map_or_else(|| name_confirm(keys, name), |m| m.c)
+                metadata.get(index).map_or_else(|| name_confirm(keys, name), |m| m.c)
             }
         };
         // Weak names precede references; definitions follow them, as in the
@@ -217,9 +195,7 @@ impl<'link> GrowingPasses<'link> {
             let hash = hash(index, name, renamed);
             if lazy.may_query(hash) {
                 let flags = self.state(hash, Cow::Borrowed(name));
-                if (common
-                    || *flags & WEAK_ONLY != 0
-                    || entry.is_none_or(|entry| entry.definition_state(lazy) == 0))
+                if (common || *flags & WEAK_ONLY != 0 || entry.is_none_or(|entry| entry.definition_state(lazy) == 0))
                     && note_reference(flags, u8::from(common))
                 {
                     self.changed.insert(visit.group_pass());
@@ -235,9 +211,7 @@ impl<'link> GrowingPasses<'link> {
                 || symbols.iter().zip(entries).enumerate().all(|(i, (s, e))| {
                     !matches!(s, LazySym::Def(_) | LazySym::StrongDef(_))
                         || e.is_some_and(|e| e.regular_state(lazy) != 0)
-                        || metadata
-                            .get(i)
-                            .is_some_and(|m| lazy.definition_is_unused(m))
+                        || metadata.get(i).is_some_and(|m| lazy.definition_is_unused(m))
                 })
         );
         if !self.commons {
@@ -247,10 +221,7 @@ impl<'link> GrowingPasses<'link> {
             if let LazySym::Def(name) | LazySym::StrongDef(name) = symbol {
                 let hash = hash(index, name, false);
                 if lazy.may_query(hash) && lazy.may_query_common(hash) {
-                    note_definition(
-                        self.state(hash, Cow::Borrowed(name)),
-                        matches!(symbol, LazySym::Def(_)),
-                    );
+                    note_definition(self.state(hash, Cow::Borrowed(name)), matches!(symbol, LazySym::Def(_)));
                 }
             }
         }

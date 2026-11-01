@@ -31,11 +31,7 @@ pub fn build(
     headers: &Headers,
 ) -> Result<Plan, Decline> {
     if state.pseudo.is_none() {
-        return Ok(Plan {
-            headers: None,
-            invariants: Vec::new(),
-            bindings: Prepared::default(),
-        });
+        return Ok(Plan { headers: None, invariants: Vec::new(), bindings: Prepared::default() });
     }
     build_present(state, objects, cache, image, headers)
 }
@@ -53,10 +49,7 @@ fn build_present(
         .and_then(bald_pe_incr_pseudo_state::View::parse)
         .is_some_and(|view| view.aliases().rows().len() != 0)
     {
-        objects
-            .iter()
-            .map(|(_, object)| bald_pe_incr_refs::policy::invariants_digest(object))
-            .collect()
+        objects.iter().map(|(_, object)| bald_pe_incr_refs::policy::invariants_digest(object)).collect()
     } else {
         Vec::new()
     };
@@ -68,17 +61,12 @@ fn build_present(
         .iter()
         .filter_map(|&(key, value)| (state.resolve_key(key) != Some(value)).then_some(key))
         .collect();
-    Ok(Plan {
-        headers,
-        invariants,
-        bindings,
-    })
+    Ok(Plan { headers, invariants, bindings })
 }
 impl Prepared {
     /// A coalescing change may leave the selected address and class intact.
     pub fn value_is_unchanged(&self, key: u128) -> bool {
-        self.values.binary_search_by_key(&key, |row| row.0).is_ok()
-            && self.replay.binary_search(&key).is_err()
+        self.values.binary_search_by_key(&key, |row| row.0).is_ok() && self.replay.binary_search(&key).is_err()
     }
     fn materialize(
         &mut self,
@@ -108,13 +96,8 @@ impl Prepared {
             )?
         };
         let headers = changed.as_ref().unwrap_or(headers);
-        let out =
-            output_named(&state.outputs, &state.merges, b".bss").ok_or("a COMMON has no output")?;
-        let session = self
-            .pending
-            .as_ref()
-            .ok_or("COMMON selection lacks publication facts")?
-            .session();
+        let out = output_named(&state.outputs, &state.merges, b".bss").ok_or("a COMMON has no output")?;
+        let session = self.pending.as_ref().ok_or("COMMON selection lacks publication facts")?.session();
         for request in std::mem::take(&mut self.common) {
             let prior = bald_pe_incr_common::load(&session, state.generation, request.key);
             let allocation = bald_pe_incr_common::allocate(
@@ -139,37 +122,20 @@ impl Prepared {
             {
                 state.code.entry.insert(at, allocation.rva);
             }
-            let after = Span {
-                rva: allocation.rva,
-                output: out,
-                size: request.size,
-            };
+            let after = Span { rva: allocation.rva, output: out, size: request.size };
             self.pending.as_mut().unwrap().push((
                 bald_pe_incr_common::key(state.generation, request.key),
-                bald_pe_incr_common::codec::encode(allocation.arena)
-                    .ok_or("invalid COMMON arena")?,
+                bald_pe_incr_common::codec::encode(allocation.arena).ok_or("invalid COMMON arena")?,
             ));
-            self.values.push((
-                request.key,
-                Resolved::Defined {
-                    rva: allocation.rva,
-                    out,
-                },
-            ));
+            self.values.push((request.key, Resolved::Defined { rva: allocation.rva, out }));
             self.publics.push((request.name, allocation.rva, out));
-            self.common_changes.push(Change {
-                before: request.before,
-                after: Some(after),
-            });
+            self.common_changes.push(Change { before: request.before, after: Some(after) });
         }
         Ok(changed)
     }
     /// Borrow the ordinary list; allocation is limited to changed COMMONs.
     #[inline(always)]
-    pub fn debug_bindings<'a>(
-        &self,
-        imports: &'a [(Vec<u8>, u64, u32)],
-    ) -> Cow<'a, [(Vec<u8>, u64, u32)]> {
+    pub fn debug_bindings<'a>(&self, imports: &'a [(Vec<u8>, u64, u32)]) -> Cow<'a, [(Vec<u8>, u64, u32)]> {
         if self.publics.is_empty() {
             return Cow::Borrowed(imports);
         }

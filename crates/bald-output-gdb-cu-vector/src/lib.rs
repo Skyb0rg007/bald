@@ -15,10 +15,7 @@ pub struct CuVector(Storage);
 
 impl Default for CuVector {
     fn default() -> Self {
-        Self(Storage::Inline {
-            values: [0; 3],
-            len: 0,
-        })
+        Self(Storage::Inline { values: [0; 3], len: 0 })
     }
 }
 
@@ -162,12 +159,7 @@ fn first_break(vector: &[u32]) -> Option<usize> {
     let mut previous = first.rotate_left(8);
     let mut at = 1;
     for &[a, b, c, d] in blocks {
-        let (a, b, c, d) = (
-            a.rotate_left(8),
-            b.rotate_left(8),
-            c.rotate_left(8),
-            d.rotate_left(8),
-        );
+        let (a, b, c, d) = (a.rotate_left(8), b.rotate_left(8), c.rotate_left(8), d.rotate_left(8));
         if (a <= previous) | (b <= a) | (c <= b) | (d <= c) {
             return Some(if a <= previous {
                 at

@@ -41,15 +41,10 @@ impl Layout {
             return Some(section.new_start);
         }
         if !section.code {
-            return section
-                .new_payload
-                .checked_add(at.checked_sub(section.old_payload)?);
+            return section.new_payload.checked_add(at.checked_sub(section.old_payload)?);
         }
         if let Some(&(body, relative)) = self.fields.get(&at) {
-            return self
-                .code_base
-                .checked_add(self.bodies.get(&body)?.0)?
-                .checked_add(relative);
+            return self.code_base.checked_add(self.bodies.get(&body)?.0)?.checked_add(relative);
         }
         let (&body, &(relative, _, old_span)) = self.bodies.range(..=at).next_back()?;
         (at - body < old_span).then(|| self.code_base + relative + at - body)
@@ -79,19 +74,8 @@ fn inputs(image: &[u8]) -> Result<Vec<Input<'_>>> {
         let id = r.byte()?;
         let bytes = r.blob()?;
         let payload = r.pos - bytes.len();
-        let label = if id == 0 {
-            Some(Reader::new(bytes).name()?)
-        } else {
-            None
-        };
-        result.push(Input {
-            id,
-            label,
-            bytes,
-            start,
-            payload,
-            end: r.pos,
-        });
+        let label = if id == 0 { Some(Reader::new(bytes).name()?) } else { None };
+        result.push(Input { id, label, bytes, start, payload, end: r.pos });
     }
     Ok(result)
 }
@@ -104,12 +88,7 @@ fn read_reloc(r: &mut Reader<'_>) -> Result<Reloc> {
         14..=17 | 22 | 25 | 27 => r.i64()?,
         _ => 0,
     };
-    Ok(Reloc {
-        kind,
-        offset,
-        index,
-        addend,
-    })
+    Ok(Reloc { kind, offset, index, addend })
 }
 
 /// `code` is the new CODE payload. `bodies` and `fields` describe proven
@@ -124,17 +103,9 @@ pub fn rebuild(
     offsets: &[bald_wasm_incr_state::offsets::Reference],
 ) -> Result<(Vec<u8>, Layout)> {
     let input = inputs(image)?;
-    let code_index = input
-        .iter()
-        .position(|s| s.id == 10)
-        .context("missing CODE")?;
+    let code_index = input.iter().position(|s| s.id == 10).context("missing CODE")?;
     let old_base = input[code_index].payload as u64;
-    let mut layout = Layout {
-        sections: Vec::new(),
-        bodies,
-        fields,
-        code_base: 0,
-    };
+    let mut layout = Layout { sections: Vec::new(), bodies, fields, code_base: 0 };
     // CODE remains at its old section position, so its payload base is known
     // before following relocation tables are rebuilt.
     let mut header = vec![10];
@@ -155,9 +126,7 @@ pub fn rebuild(
     if opts.emit_relocs || opts.relocatable {
         for r in offsets {
             ensure!(
-                addends
-                    .insert((r.body, r.previous_delta), r.delta)
-                    .is_none_or(|old| old == r.delta),
+                addends.insert((r.body, r.previous_delta), r.delta).is_none_or(|old| old == r.delta),
                 "ambiguous function offset addend"
             );
         }
@@ -175,9 +144,7 @@ pub fn rebuild(
         let mut r = Reader::new(s.bytes);
         let label = r.name()?;
         let target = r.u32()?;
-        let target_section = input
-            .get(target as usize)
-            .context("invalid relocation target section")?;
+        let target_section = input.get(target as usize).context("invalid relocation target section")?;
         let target_base = if target_section.id == 0 {
             let mut custom = Reader::new(target_section.bytes);
             custom.name_ref()?;
@@ -200,13 +167,9 @@ pub fn rebuild(
             let old_addend = rel.addend;
             if matches!(rel.kind, 8 | 22)
                 && let Some(functions) = &retained_functions
-                && let Some(body) = *functions
-                    .get(rel.index())
-                    .context("invalid partial function offset symbol")?
+                && let Some(body) = *functions.get(rel.index()).context("invalid partial function offset symbol")?
             {
-                rel.addend = *addends
-                    .get(&(body, rel.addend))
-                    .context("unrecorded function offset binding")?;
+                rel.addend = *addends.get(&(body, rel.addend)).context("unrecorded function offset binding")?;
             }
             if !opts.relocatable && matches!(rel.kind, 8 | 22) {
                 function_fields.push((original, rel.clone(), old_addend));
@@ -224,11 +187,7 @@ pub fn rebuild(
     layout.sections.clear();
     let mut output = image[..8].to_vec();
     for (index, s) in input.iter().enumerate() {
-        let payload = if s.id == 10 {
-            code
-        } else {
-            tables.get(&index).map_or(s.bytes, Vec::as_slice)
-        };
+        let payload = if s.id == 10 { code } else { tables.get(&index).map_or(s.bytes, Vec::as_slice) };
         let start = output.len();
         section(&mut output, s.id, payload);
         layout.sections.push(Section {
@@ -247,38 +206,23 @@ pub fn rebuild(
             None => targets::functions(image, opts.memory64.unwrap_or(false))?,
         };
         for (old_at, rel, old_addend) in function_fields {
-            let Some(old_body) = *functions
-                .get(rel.index())
-                .context("invalid retained function-offset symbol")?
-            else {
+            let Some(old_body) = *functions.get(rel.index()).context("invalid retained function-offset symbol")? else {
                 continue;
             };
             let new_body = layout.offset(old_body).context("function outside CODE")?;
             let value = i128::from(new_body - layout.code_base) + i128::from(rel.addend);
             let old_value = i128::from(old_body - old_base) + i128::from(old_addend);
             let width = rel.width();
-            let old = image
-                .get(old_at as usize..old_at as usize + width)
-                .context("invalid function offset field")?;
+            let old = image.get(old_at as usize..old_at as usize + width).context("invalid function offset field")?;
             let recorded = if width == 4 {
                 u32::from_le_bytes(old.try_into()?) as u64
             } else {
                 u64::from_le_bytes(old.try_into()?)
             };
-            ensure!(
-                u64::try_from(old_value)? == recorded,
-                "function offset field disagrees with its relocation"
-            );
-            let at: usize = layout
-                .offset(old_at)
-                .context("relocation place is outside retained sections")?
-                .try_into()?;
-            rel.write_value(
-                output
-                    .get_mut(at..at + width)
-                    .context("relocation exceeds output")?,
-                value.try_into()?,
-            )?;
+            ensure!(u64::try_from(old_value)? == recorded, "function offset field disagrees with its relocation");
+            let at: usize =
+                layout.offset(old_at).context("relocation place is outside retained sections")?.try_into()?;
+            rel.write_value(output.get_mut(at..at + width).context("relocation exceeds output")?, value.try_into()?)?;
         }
     }
     Ok((output, layout))

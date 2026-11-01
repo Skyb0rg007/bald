@@ -8,11 +8,7 @@ fn default_aliases_and_generated_exports_keep_native_patch_proofs() {
     if !tools() {
         return;
     }
-    for target in [
-        "x86_64-pc-windows-msvc",
-        "i686-pc-windows-msvc",
-        "aarch64-pc-windows-msvc",
-    ] {
+    for target in ["x86_64-pc-windows-msvc", "i686-pc-windows-msvc", "aarch64-pc-windows-msvc"] {
         let t = P::new();
         for (step, value) in [0u32, 7, 13].into_iter().enumerate() {
             let object = t.cc_flags(target, "code.c", &format!(
@@ -39,23 +35,12 @@ fn default_aliases_and_generated_exports_keep_native_patch_proofs() {
                     ])
                     .arg(format!("/out:{}", image.display()))
                     .arg(&object)
-                    .env(
-                        "BALD_CACHE",
-                        if fresh {
-                            "0".into()
-                        } else {
-                            t.path("cache").into_os_string()
-                        },
-                    )
+                    .env("BALD_CACHE", if fresh { "0".into() } else { t.path("cache").into_os_string() })
                     .output()
                     .unwrap();
                 assert_ok(&output);
                 if step != 0 && !fresh {
-                    assert!(
-                        stderr(&output).contains("patch-link:"),
-                        "{target}: {}",
-                        stderr(&output)
-                    );
+                    assert!(stderr(&output).contains("patch-link:"), "{target}: {}", stderr(&output));
                 }
                 let rva = export_rva(&image, "state");
                 if value != 0 {

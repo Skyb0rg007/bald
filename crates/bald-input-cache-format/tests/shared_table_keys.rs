@@ -1,8 +1,6 @@
 //! Shared key checksums preserve wire bytes and independent corruption checks.
 use bald_input_cache_check::key_check;
-use bald_input_cache_format::{
-    CacheEntryRecord, CacheHeader, CacheOutputIdentity, load, seal_notes,
-};
+use bald_input_cache_format::{CacheEntryRecord, CacheHeader, CacheOutputIdentity, load, seal_notes};
 use bald_input_name::NameHashContext;
 use bald_input_storage::LinkStorage;
 use bald_input_types::GsymMeta;
@@ -32,11 +30,9 @@ fn image() -> (Vec<u8>, usize) {
     for index in 0..3 {
         let at = base + index * 256;
         data[at..at + 3].copy_from_slice(&[b'a' + index as u8, b'.', b'o']);
-        for range in [
-            at + 16..at + 16 + size_of::<GsymMeta>(),
-            at + 64..at + 64 + size_of::<GsymMeta>(),
-            at + 96..at + 128,
-        ] {
+        for range in
+            [at + 16..at + 16 + size_of::<GsymMeta>(), at + 64..at + 64 + size_of::<GsymMeta>(), at + 96..at + 128]
+        {
             data[range].fill(index as u8 + 7);
         }
         CacheEntryRecord {
@@ -131,12 +127,7 @@ fn sharing_the_key_checksum_still_rejects_each_damaged_table_and_key_block() {
     let mut damaged = data.clone();
     damaged[CacheHeader::PREFIX_LEN + 4097] ^= 1;
     inspect(&damaged, |loaded| {
-        assert!(
-            loaded
-                .index
-                .values()
-                .all(|entry| !entry.tables_intact(loaded.key_check))
-        );
+        assert!(loaded.index.values().all(|entry| !entry.tables_intact(loaded.key_check)));
     });
     let mut damaged = data;
     damaged[base + 120] ^= 1;

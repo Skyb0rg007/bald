@@ -9,10 +9,7 @@ use std::process::Command;
 #[test]
 fn empty_code_unwind_entries_never_shadow_live_arm_functions() {
     let t = TestDir::new();
-    for (target, big) in [
-        ("armv7-linux-gnueabi", false),
-        ("armebv7-linux-gnueabi", true),
-    ] {
+    for (target, big) in [("armv7-linux-gnueabi", false), ("armebv7-linux-gnueabi", true)] {
         for large in [false, true] {
             let mut source = String::from(
                 ".syntax unified\n.section .text.empty,\"ax\",%progbits\n.globl empty\nempty:\n.fnstart\n.cantunwind\n.fnend\n",
@@ -30,23 +27,13 @@ fn empty_code_unwind_entries_never_shadow_live_arm_functions() {
                     source.push_str(&format!(".section .scratch{i},\"\",%progbits\n.byte 0\n"));
                 }
             }
-            let object = clang_object(
-                &t.path("unwind.s"),
-                &source,
-                &[&format!("--target={target}")],
-            );
+            let object = clang_object(&t.path("unwind.s"), &source, &[&format!("--target={target}")]);
             for merge in ["--merge-exidx-entries", "--no-merge-exidx-entries"] {
                 for mode in ["-shared", "-pie", "-static"] {
                     for linker in [bald_executable(), reference_lld_path(Flavor::LdLld)] {
                         let image = t.path("image");
                         let mut command = Command::new(&linker);
-                        command.env("BALD_CACHE", "0").args([
-                            mode,
-                            merge,
-                            "--threads=4",
-                            "-e",
-                            "f0",
-                        ]);
+                        command.env("BALD_CACHE", "0").args([mode, merge, "--threads=4", "-e", "f0"]);
                         if big {
                             command.arg("--be8");
                         }
@@ -63,21 +50,14 @@ fn empty_code_unwind_entries_never_shadow_live_arm_functions() {
                             .unwrap()
                             .split_whitespace()
                             .collect();
-                        let at = fields
-                            .iter()
-                            .position(|field| *field == ".ARM.exidx")
-                            .unwrap();
+                        let at = fields.iter().position(|field| *field == ".ARM.exidx").unwrap();
                         let address = u64::from_str_radix(fields[at + 2], 16).unwrap();
                         let offset = usize::from_str_radix(fields[at + 3], 16).unwrap();
                         let size = usize::from_str_radix(fields[at + 4], 16).unwrap();
                         let bytes = std::fs::read(&image).unwrap();
                         let word = |data: &[u8]| {
                             let data = data.try_into().unwrap();
-                            if big {
-                                u32::from_be_bytes(data)
-                            } else {
-                                u32::from_le_bytes(data)
-                            }
+                            if big { u32::from_be_bytes(data) } else { u32::from_le_bytes(data) }
                         };
                         let entries: Vec<_> = bytes[offset..offset + size]
                             .as_chunks::<8>()
@@ -86,9 +66,7 @@ fn empty_code_unwind_entries_never_shadow_live_arm_functions() {
                             .enumerate()
                             .map(|(i, entry)| {
                                 let delta = ((word(&entry[..4]) << 1) as i32) >> 1;
-                                let function = (address + i as u64 * 8)
-                                    .wrapping_add_signed(delta as i64)
-                                    as u32 as u64;
+                                let function = (address + i as u64 * 8).wrapping_add_signed(delta as i64) as u32 as u64;
                                 (function, word(&entry[4..]))
                             })
                             .collect();
@@ -192,10 +170,7 @@ near: .word 1, 2
 .globl far
 far: .word 3
 ";
-    for (target, big) in [
-        ("armv7-linux-gnueabi", false),
-        ("armebv7-linux-gnueabi", true),
-    ] {
+    for (target, big) in [("armv7-linux-gnueabi", false), ("armebv7-linux-gnueabi", true)] {
         let object = clang_object(&t.path("pcrel.s"), source, &[&format!("--target={target}")]);
         let relocatable = t.path("pcrel.r.o");
         let mut outputs = Vec::new();
@@ -212,11 +187,7 @@ far: .word 3
                     .arg(&object)
                     .output()
                     .unwrap();
-                assert!(
-                    out.status.success(),
-                    "{}",
-                    String::from_utf8_lossy(&out.stderr)
-                );
+                assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
             }
             let image = t.path("pcrel");
             let mut command = Command::new(&linker);
@@ -225,11 +196,7 @@ far: .word 3
                 command.arg("--be8");
             }
             let out = command.arg(input).arg("-o").arg(&image).output().unwrap();
-            assert!(
-                out.status.success(),
-                "{target} {name}: {}",
-                String::from_utf8_lossy(&out.stderr)
-            );
+            assert!(out.status.success(), "{target} {name}: {}", String::from_utf8_lossy(&out.stderr));
             let arm = read_at_va(&image, sym_addr(&image, "_start"), 0x58);
             let thumb = read_at_va(&image, sym_addr(&image, "tstart") & !1, 0x20);
             outputs.push((name, arm, thumb));

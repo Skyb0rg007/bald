@@ -13,23 +13,11 @@ struct Project {
 
 impl Project {
     fn new(arch: &'static str, chained: bool) -> Self {
-        Self {
-            t: Md::new(),
-            arch,
-            chained,
-        }
+        Self { t: Md::new(), arch, chained }
     }
 
     fn object(&self, name: &str, source: &str) {
-        self.t.cc_for(
-            if self.arch == "arm64" {
-                "arm64-apple-macos11"
-            } else {
-                "x86_64-apple-macos11"
-            },
-            name,
-            source,
-        );
+        self.t.cc_for(if self.arch == "arm64" { "arm64-apple-macos11" } else { "x86_64-apple-macos11" }, name, source);
     }
 
     fn helper(&self, grow: bool, own_offset: Option<u32>) {
@@ -38,18 +26,13 @@ impl Project {
         } else {
             "nop\n".repeat(8) + "mov $42,%eax\nretq\n"
         };
-        let pointer = own_offset.map_or_else(String::new, |offset| {
-            format!(".data\n.globl _own\n_own: .quad _helper+{offset}\n")
-        });
+        let pointer =
+            own_offset.map_or_else(String::new, |offset| format!(".data\n.globl _own\n_own: .quad _helper+{offset}\n"));
         self.object(
             "helper.s",
             &format!(
                 ".text\n.globl _helper\n_helper:\n{body}{}{pointer}.subsections_via_symbols\n",
-                if grow {
-                    "nop\n".repeat(160)
-                } else {
-                    String::new()
-                },
+                if grow { "nop\n".repeat(160) } else { String::new() },
             ),
         );
     }
@@ -92,26 +75,11 @@ impl Project {
                 version,
                 version,
             ])
-            .arg(if self.chained {
-                "-fixup_chains"
-            } else {
-                "-no_fixup_chains"
-            })
+            .arg(if self.chained { "-fixup_chains" } else { "-no_fixup_chains" })
             .args(["-o"])
             .arg(&out)
-            .args([
-                self.t.path("helper.o"),
-                self.t.path("anchor.o"),
-                self.t.path("caller.o"),
-            ])
-            .env(
-                "BALD_CACHE",
-                if fresh {
-                    PathBuf::from("0")
-                } else {
-                    self.t.path("cache")
-                },
-            )
+            .args([self.t.path("helper.o"), self.t.path("anchor.o"), self.t.path("caller.o")])
+            .env("BALD_CACHE", if fresh { PathBuf::from("0") } else { self.t.path("cache") })
             .output()
             .unwrap();
         assert_success(&result, "incremental interior-reference link");
@@ -132,16 +100,9 @@ impl Project {
         let target = if pointer || own {
             // Classic images hold absolute pointers; chained pointers hold
             // an image-relative target in their low 36 bits.
-            let value = le64(
-                &bytes,
-                at(sym_addr(image, if own { "_own" } else { "_ptr" })),
-            );
+            let value = le64(&bytes, at(sym_addr(image, if own { "_own" } else { "_ptr" })));
             if self.chained {
-                let base = segments(&bytes)
-                    .iter()
-                    .find(|s| s.name == "__TEXT")
-                    .unwrap()
-                    .vmaddr;
+                let base = segments(&bytes).iter().find(|s| s.name == "__TEXT").unwrap().vmaddr;
                 base + (value & ((1 << 36) - 1))
             } else {
                 value
@@ -157,11 +118,8 @@ impl Project {
                 site.wrapping_add_signed(5 + i64::from(le32(&bytes, field + 1) as i32))
             }
         };
-        let expected = if self.arch == "arm64" {
-            0x5280_0540u32.to_le_bytes().to_vec()
-        } else {
-            vec![0xb8, 42, 0, 0, 0]
-        };
+        let expected =
+            if self.arch == "arm64" { 0x5280_0540u32.to_le_bytes().to_vec() } else { vec![0xb8, 42, 0, 0, 0] };
         assert_eq!(
             &bytes[at(target)..at(target) + expected.len()],
             expected,
@@ -178,8 +136,7 @@ impl Project {
         let (fresh, _) = self.link(true);
         self.verify(&fresh, pointer, own);
         assert!(
-            stats.contains("patch-link")
-                || std::fs::read(image).unwrap() == std::fs::read(fresh).unwrap(),
+            stats.contains("patch-link") || std::fs::read(image).unwrap() == std::fs::read(fresh).unwrap(),
             "full fallback differs from a fresh link: {stats}"
         );
     }
@@ -222,10 +179,7 @@ fn adding_a_displaced_reference_to_an_existing_thunk_relinks() {
             p.link(false);
             p.helper(true, None);
             let (_, stats) = p.link(false);
-            assert!(
-                stats.contains("patch-link"),
-                "ordinary entry reference: {stats}"
-            );
+            assert!(stats.contains("patch-link"), "ordinary entry reference: {stats}");
             p.caller(8, pointer);
             p.matches_fresh(pointer, false);
         });
@@ -242,10 +196,7 @@ fn offsets_added_by_a_patch_pin_the_body_in_later_patches() {
             p.link(false);
             p.caller(8, pointer);
             let (image, stats) = p.link(false);
-            assert!(
-                stats.contains("patch-link"),
-                "reference to an unmoved body: {stats}"
-            );
+            assert!(stats.contains("patch-link"), "reference to an unmoved body: {stats}");
             p.verify(&image, pointer, false);
             p.helper(true, None);
             p.matches_fresh(pointer, false);
@@ -279,9 +230,6 @@ fn entry_references_with_trailing_immediates_still_allow_thunks() {
         p.link(false);
         p.helper(true, None);
         let (_, stats) = p.link(false);
-        assert!(
-            stats.contains("patch-link"),
-            "zero displacement became an interior reference: {stats}"
-        );
+        assert!(stats.contains("patch-link"), "zero displacement became an interior reference: {stats}");
     }
 }

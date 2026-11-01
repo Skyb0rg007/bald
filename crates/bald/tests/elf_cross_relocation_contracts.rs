@@ -3,9 +3,7 @@
 
 use bald_test_support_base::bald_executable;
 use bald_test_support_base::elf_core::{TestDir, output_ok};
-use bald_test_support_base::elf_tools::{
-    available, clang_object, read_at_va, readelf_stdout, sym_addr,
-};
+use bald_test_support_base::elf_tools::{available, clang_object, read_at_va, readelf_stdout, sym_addr};
 use bald_test_support_elf_rewrite::retype_relocations;
 use bald_test_support_lld::{Flavor, reference_lld_path};
 use std::path::Path;
@@ -33,19 +31,12 @@ fn link(image: &Path, objects: &[&Path], flags: &[&str], threads: &str) -> Outpu
 }
 
 fn success(output: Output) {
-    assert!(
-        output.status.success(),
-        "{}",
-        String::from_utf8_lossy(&output.stderr)
-    );
+    assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
 }
 
 fn section_address(image: &Path, name: &str) -> u64 {
     let rows = readelf_stdout(&["-SW"], image);
-    let row = rows
-        .lines()
-        .find(|row| row.split_whitespace().any(|s| s == name))
-        .unwrap();
+    let row = rows.lines().find(|row| row.split_whitespace().any(|s| s == name)).unwrap();
     let fields: Vec<_> = row.split_whitespace().collect();
     let at = fields.iter().position(|s| *s == name).unwrap();
     u64::from_str_radix(fields[at + 2], 16).unwrap()
@@ -77,14 +68,7 @@ fn s390x_absolute_globals_keep_their_got_load_in_moving_images() {
                 let image = t.path("image");
                 success(link(&image, &[&object, &provider], &[mode], threads));
                 let op = read_at_va(&image, sym_addr(&image, "_start"), 2);
-                assert_eq!(
-                    op,
-                    if absolute && mode != "-no-pie" {
-                        [0xc4, 0x28]
-                    } else {
-                        [0xc0, 0x20]
-                    }
-                );
+                assert_eq!(op, if absolute && mode != "-no-pie" { [0xc4, 0x28] } else { [0xc0, 0x20] });
             }
         }
     }
@@ -96,21 +80,15 @@ fn ppc32_absolute_branches_accept_sign_extended_high_addresses() {
         return;
     }
     let t = TestDir::new();
-    for (kind, opcode, mask, bits) in [
-        ("R_PPC_ADDR24", 0x48000002u32, 0x03fffffc, 26),
-        ("R_PPC_ADDR14", 0x41820002, 0xfffc, 16),
-    ] {
+    for (kind, opcode, mask, bits) in
+        [("R_PPC_ADDR24", 0x48000002u32, 0x03fffffc, 26), ("R_PPC_ADDR14", 0x41820002, 0xfffc, 16)]
+    {
         let object = clang_object(
             &t.path("branch.s"),
             &format!(".text\n.globl _start\n_start:\n.reloc .,{kind},value\n.long {opcode}\n"),
             &["--target=powerpc-linux-gnu"],
         );
-        for value in [
-            -4i64,
-            -(1 << (bits - 1)),
-            (1 << (bits - 1)) - 4,
-            -(1 << (bits - 1)) - 4,
-        ] {
+        for value in [-4i64, -(1 << (bits - 1)), (1 << (bits - 1)) - 4, -(1 << (bits - 1)) - 4] {
             let provider = clang_object(
                 &t.path("provider.s"),
                 &format!(".globl value\n.set value,{}\n", value as u32),
@@ -122,11 +100,8 @@ fn ppc32_absolute_branches_accept_sign_extended_high_addresses() {
                 let valid = value >= -(1 << (bits - 1));
                 assert_eq!(out.status.success(), valid, "{kind}/{value}: {out:?}");
                 if valid {
-                    let word = u32::from_be_bytes(
-                        read_at_va(&image, sym_addr(&image, "_start"), 4)
-                            .try_into()
-                            .unwrap(),
-                    );
+                    let word =
+                        u32::from_be_bytes(read_at_va(&image, sym_addr(&image, "_start"), 4).try_into().unwrap());
                     assert_eq!(word, opcode | (value as u32 & mask));
                 }
             }
@@ -144,11 +119,7 @@ fn thumb_branch_target(code: &[u8], pc: u64) -> u64 {
         | ((hi & 1023) << 12)
         | ((lo & 2047) << 1);
     let displacement = ((imm << 7) as i32 >> 7) as i64;
-    let base = if lo & 0x1000 == 0 {
-        (pc + 4) & !3
-    } else {
-        pc + 4
-    };
+    let base = if lo & 0x1000 == 0 { (pc + 4) & !3 } else { pc + 4 };
     base.wrapping_add_signed(displacement)
 }
 
@@ -165,11 +136,7 @@ fn arm_and_thumb_runtime_weak_calls_reach_the_plt() {
     );
     let library = t.path("runtime.so");
     output_ok(
-        Command::new(reference_lld_path(Flavor::LdLld))
-            .arg("-shared")
-            .arg(&helper)
-            .arg("-o")
-            .arg(&library),
+        Command::new(reference_lld_path(Flavor::LdLld)).arg("-shared").arg(&helper).arg("-o").arg(&library),
         "link runtime provider",
     );
     for thumb in [false, true] {
@@ -196,21 +163,15 @@ fn arm_and_thumb_runtime_weak_calls_reach_the_plt() {
                             mode,
                             "--dynamic-linker=/runtime/loader",
                             "-z",
-                            if dynamic {
-                                "dynamic-undefined-weak"
-                            } else {
-                                "nodynamic-undefined-weak"
-                            },
+                            if dynamic { "dynamic-undefined-weak" } else { "nodynamic-undefined-weak" },
                         ],
                         threads,
                     ));
                     let pc = sym_addr(&image, "_start") & !1;
                     let code = read_at_va(&image, pc, 4);
                     let personality = sym_addr(&image, "personality");
-                    let field =
-                        u32::from_le_bytes(read_at_va(&image, personality, 4).try_into().unwrap());
-                    let personality_target =
-                        personality.wrapping_add_signed(((field << 1) as i32 >> 1) as i64);
+                    let field = u32::from_le_bytes(read_at_va(&image, personality, 4).try_into().unwrap());
+                    let personality_target = personality.wrapping_add_signed(((field << 1) as i32 >> 1) as i64);
                     if dynamic {
                         let target = if thumb {
                             thumb_branch_target(&code, pc)
@@ -224,14 +185,7 @@ fn arm_and_thumb_runtime_weak_calls_reach_the_plt() {
                         assert!((plt..plt + 36).contains(&personality_target));
                     } else {
                         assert_eq!(personality_target, 0);
-                        assert_eq!(
-                            code,
-                            if thumb {
-                                [0xaf, 0xf3, 0, 0x80]
-                            } else {
-                                [0, 0xf0, 0x20, 0xe3]
-                            }
-                        );
+                        assert_eq!(code, if thumb { [0xaf, 0xf3, 0, 0x80] } else { [0, 0xf0, 0x20, 0xe3] });
                     }
                 }
             }
@@ -249,10 +203,7 @@ fn weak_plt_literal(arch: &str, kind: &str, big: bool, entry: u64) {
     let src = t.path("literal.s");
     std::fs::write(&src, format!(".text\n.globl _start\n_start: nop\n.section .rodata\n.globl field\nfield:.long 0\n.reloc field,{kind},hook\n.weak hook\n.type hook,@function\n")).unwrap();
     let object = t.path("literal.o");
-    output_ok(
-        Command::new(assembler).arg(&src).arg("-o").arg(&object),
-        "assemble PLT literal",
-    );
+    output_ok(Command::new(assembler).arg(&src).arg("-o").arg(&object), "assemble PLT literal");
     for threads in ["--threads=1", "--threads=4"] {
         for dynamic in [true, false] {
             let image = t.path("image");
@@ -263,30 +214,15 @@ fn weak_plt_literal(arch: &str, kind: &str, big: bool, entry: u64) {
                     "-pie",
                     "--dynamic-linker=/runtime/loader",
                     "-z",
-                    if dynamic {
-                        "dynamic-undefined-weak"
-                    } else {
-                        "nodynamic-undefined-weak"
-                    },
+                    if dynamic { "dynamic-undefined-weak" } else { "nodynamic-undefined-weak" },
                 ],
                 threads,
             ));
             let field = sym_addr(&image, "field");
             let bytes = read_at_va(&image, field, 4).try_into().unwrap();
-            let offset = if big {
-                i32::from_be_bytes(bytes)
-            } else {
-                i32::from_le_bytes(bytes)
-            };
+            let offset = if big { i32::from_be_bytes(bytes) } else { i32::from_le_bytes(bytes) };
             let target = (field as u32).wrapping_add_signed(offset) as u64;
-            assert_eq!(
-                target,
-                if dynamic {
-                    section_address(&image, ".plt") + entry
-                } else {
-                    0
-                }
-            );
+            assert_eq!(target, if dynamic { section_address(&image, ".plt") + entry } else { 0 });
         }
     }
 }
@@ -308,12 +244,9 @@ fn riscv_pic_direct_relocations_refuse_loader_bound_weak_symbols() {
     }
     let t = TestDir::new();
     for bits in [32, 64] {
-        for (kind, word) in [
-            ("R_RISCV_JAL", 0xef),
-            ("R_RISCV_BRANCH", 0x63),
-            ("R_RISCV_PCREL_HI20", 0x517),
-            ("R_RISCV_32_PCREL", 0),
-        ] {
+        for (kind, word) in
+            [("R_RISCV_JAL", 0xef), ("R_RISCV_BRANCH", 0x63), ("R_RISCV_PCREL_HI20", 0x517), ("R_RISCV_32_PCREL", 0)]
+        {
             let target = format!("--target=riscv{bits}-linux-gnu");
             let object = clang_object(
                 &t.path("direct.s"),
@@ -329,19 +262,12 @@ fn riscv_pic_direct_relocations_refuse_loader_bound_weak_symbols() {
                         "-pie",
                         "--dynamic-linker=/runtime/loader",
                         "-z",
-                        if dynamic {
-                            "dynamic-undefined-weak"
-                        } else {
-                            "nodynamic-undefined-weak"
-                        },
+                        if dynamic { "dynamic-undefined-weak" } else { "nodynamic-undefined-weak" },
                     ];
                     let out = link(&image, &[&object], &flags, threads);
                     assert_eq!(out.status.success(), !dynamic, "{kind}/{bits}: {out:?}");
                     if dynamic {
-                        assert!(
-                            String::from_utf8_lossy(&out.stderr).contains("loader-bound"),
-                            "{out:?}"
-                        );
+                        assert!(String::from_utf8_lossy(&out.stderr).contains("loader-bound"), "{out:?}");
                     }
                 }
             }
@@ -354,11 +280,7 @@ fn desc_source(call_first: bool, gap: usize) -> String {
     format!(
         ".text\n.globl _start\n_start:\n.Ltls:\n.reloc .,R_RISCV_TLSDESC_HI20,hook\n.word 0x517\n.reloc .,R_RISCV_TLSDESC_LOAD_LO12,.Ltls\n.word 0x53583\n{}\n.reloc .,R_RISCV_TLSDESC_ADD_LO12,.Ltls\n.word 0x50513\n.space {gap}\n{}\n.word 0x582e7\n.weak hook\n.type hook,@tls_object\n",
         if call_first { call.as_str() } else { "" },
-        if call_first {
-            ""
-        } else {
-            ".reloc .,R_RISCV_TLSDESC_CALL,.Ltls"
-        }
+        if call_first { "" } else { ".reloc .,R_RISCV_TLSDESC_CALL,.Ltls" }
     )
 }
 
@@ -371,19 +293,11 @@ fn riscv_tlsdesc_initial_exec_uses_the_add_site_in_any_record_order() {
     for gap in [0, 4, 20] {
         let mut expected = None;
         for call_first in [false, true] {
-            let object = clang_object(
-                &t.path("desc.s"),
-                &desc_source(call_first, gap),
-                &["--target=riscv64-linux-gnu"],
-            );
+            let object =
+                clang_object(&t.path("desc.s"), &desc_source(call_first, gap), &["--target=riscv64-linux-gnu"]);
             for threads in ["--threads=1", "--threads=4"] {
                 let image = t.path("image");
-                success(link(
-                    &image,
-                    &[&object],
-                    &["-pie", "--dynamic-linker=/runtime/loader"],
-                    threads,
-                ));
+                success(link(&image, &[&object], &["-pie", "--dynamic-linker=/runtime/loader"], threads));
                 let start = sym_addr(&image, "_start");
                 let code = read_at_va(&image, start, 16 + gap);
                 if let Some(ref expected) = expected {
@@ -392,18 +306,11 @@ fn riscv_tlsdesc_initial_exec_uses_the_add_site_in_any_record_order() {
                     expected = Some(code.clone());
                 }
                 let hi = u32::from_le_bytes(code[8..12].try_into().unwrap()) as i32 & !4095;
-                let lo =
-                    u32::from_le_bytes(code[12 + gap..16 + gap].try_into().unwrap()) as i32 >> 20;
+                let lo = u32::from_le_bytes(code[12 + gap..16 + gap].try_into().unwrap()) as i32 >> 20;
                 let slot = (start + 8).wrapping_add_signed(hi as i64 + lo as i64);
                 let records = readelf_stdout(&["-rW"], &image);
-                let record = records
-                    .lines()
-                    .find(|r| r.contains("R_RISCV_TLS_TPREL64"))
-                    .unwrap();
-                assert_eq!(
-                    slot,
-                    u64::from_str_radix(record.split_whitespace().next().unwrap(), 16).unwrap()
-                );
+                let record = records.lines().find(|r| r.contains("R_RISCV_TLS_TPREL64")).unwrap();
+                assert_eq!(slot, u64::from_str_radix(record.split_whitespace().next().unwrap(), 16).unwrap());
             }
         }
     }
@@ -422,11 +329,7 @@ fn riscv_tlsdesc_local_exec_checks_the_rounded_high_part() {
         let object = clang_object(&t.path("far.s"), &source, &["--target=riscv64-linux-gnu"]);
         for threads in ["--threads=1", "--threads=4"] {
             let out = link(&t.path("image"), &[&object], &["--no-relax"], threads);
-            assert_eq!(
-                out.status.success(),
-                offset < 0x7ffff800,
-                "{offset:#x}: {out:?}"
-            );
+            assert_eq!(out.status.success(), offset < 0x7ffff800, "{offset:#x}: {out:?}");
         }
     }
 }
@@ -457,12 +360,9 @@ fn loongarch_pcadd_checks_high_part_carry_before_truncation() {
                 let bytes = read_at_va(&image, pc, 8);
                 let high = u32::from_le_bytes(bytes[..4].try_into().unwrap());
                 let low = u32::from_le_bytes(bytes[4..].try_into().unwrap());
-                let reconstructed = (((high >> 5) as i32) << 12) as i64
-                    + (((low >> 10 & 4095) as i32) << 20 >> 20) as i64;
-                assert_eq!(
-                    pc.wrapping_add_signed(reconstructed),
-                    sym_addr(&image, "value")
-                );
+                let reconstructed =
+                    (((high >> 5) as i32) << 12) as i64 + (((low >> 10 & 4095) as i32) << 20 >> 20) as i64;
+                assert_eq!(pc.wrapping_add_signed(reconstructed), sym_addr(&image, "value"));
             }
         }
     }
@@ -491,14 +391,7 @@ fn sparc_olo10_checks_signed_secondary_addend_and_low_part_sum() {
         return;
     }
     let t = TestDir::new();
-    for (secondary, low) in [
-        (4095, 0),
-        (4096, 0),
-        (-4096, 0),
-        (-4097, 0),
-        (4095, 1),
-        (-4097, 1),
-    ] {
+    for (secondary, low) in [(4095, 0), (4096, 0), (-4096, 0), (-4097, 0), (4095, 1), (-4097, 1)] {
         let object = clang_object(
             &t.path("olo.s"),
             &format!(
@@ -513,11 +406,7 @@ fn sparc_olo10_checks_signed_secondary_addend_and_low_part_sum() {
             let out = link(&image, &[&object], &[], threads);
             assert_eq!(out.status.success(), valid, "{secondary}/{low}: {out:?}");
             if valid {
-                let word = u32::from_be_bytes(
-                    read_at_va(&image, sym_addr(&image, "_start"), 4)
-                        .try_into()
-                        .unwrap(),
-                );
+                let word = u32::from_be_bytes(read_at_va(&image, sym_addr(&image, "_start"), 4).try_into().unwrap());
                 assert_eq!(word, 0x90102000 | ((secondary + low) as u32 & 8191));
             }
         }
@@ -544,19 +433,10 @@ fn arm_defined_zero_is_a_thunk_target_but_undefined_weak_falls_through() {
             &["--target=armv7-linux-gnueabihf"],
         );
         let script = t.path("zero.ld");
-        std::fs::write(
-            &script,
-            "SECTIONS { .zero 0 : { *(.zero) } .caller 0x10000 : { *(.caller) } }",
-        )
-        .unwrap();
+        std::fs::write(&script, "SECTIONS { .zero 0 : { *(.zero) } .caller 0x10000 : { *(.caller) } }").unwrap();
         for threads in ["--threads=1", "--threads=4"] {
             let image = t.path("image");
-            success(link(
-                &image,
-                &[&object],
-                &["-T", script.to_str().unwrap()],
-                threads,
-            ));
+            success(link(&image, &[&object], &["-T", script.to_str().unwrap()], threads));
             let pc = sym_addr(&image, "_start") & !1;
             let code = read_at_va(&image, pc, 4);
             if weak {
@@ -590,11 +470,7 @@ fn arm_erratum_veneers_stop_the_preceding_unwind_description() {
             success(link(
                 &image,
                 &[&object],
-                &[
-                    "--vfp11-denorm-fix=scalar",
-                    "--unresolved-symbols=ignore-all",
-                    merge,
-                ],
+                &["--vfp11-denorm-fix=scalar", "--unresolved-symbols=ignore-all", merge],
                 threads,
             ));
             let start = sym_addr(&image, "_start");
@@ -606,16 +482,9 @@ fn arm_erratum_veneers_stop_the_preceding_unwind_description() {
             let rows = readelf_stdout(&["-uW"], &image);
             assert!(rows.contains("cantunwind"), "{rows}");
             let sections = readelf_stdout(&["-SW"], &image);
-            let fields: Vec<_> = sections
-                .lines()
-                .find(|line| line.contains(".ARM.exidx"))
-                .unwrap()
-                .split_whitespace()
-                .collect();
-            let index = fields
-                .iter()
-                .position(|field| *field == ".ARM.exidx")
-                .unwrap();
+            let fields: Vec<_> =
+                sections.lines().find(|line| line.contains(".ARM.exidx")).unwrap().split_whitespace().collect();
+            let index = fields.iter().position(|field| *field == ".ARM.exidx").unwrap();
             let hex = |at| usize::from_str_radix(fields[at], 16).unwrap();
             let bytes = std::fs::read(&image).unwrap();
             let entries = &bytes[hex(index + 3)..hex(index + 3) + hex(index + 4)];
@@ -652,18 +521,11 @@ fn generic_relative_words_refuse_loader_bound_weak_symbols_in_pie() {
     ] {
         let object = clang_object(
             &t.path("weak.s"),
-            &format!(
-                ".data\n.globl _start\n_start:\n.reloc ., {rtype}, missing\n.long 0\n.weak missing\n"
-            ),
+            &format!(".data\n.globl _start\n_start:\n.reloc ., {rtype}, missing\n.long 0\n.weak missing\n"),
             &[&format!("--target={triple}")],
         );
         for threads in ["--threads=1", "--threads=4"] {
-            let out = link(
-                &t.path("image"),
-                &[&object],
-                &["-pie", "--dynamic-linker=/lib/ld.so"],
-                threads,
-            );
+            let out = link(&t.path("image"), &[&object], &["-pie", "--dynamic-linker=/lib/ld.so"], threads);
             if triple.starts_with("i386") || triple.starts_with("powerpc-") {
                 // i386 and PPC32 have loader-supported dynamic displacements.
                 // GNU ld emits R_386_PC32 / R_PPC_REL32 for these weak refs.
@@ -671,20 +533,9 @@ fn generic_relative_words_refuse_loader_bound_weak_symbols_in_pie() {
                 assert!(readelf_stdout(&["-rW"], &t.path("image")).contains(rtype));
                 continue;
             }
-            assert!(
-                !out.status.success(),
-                "{triple}: link must refuse an unfixable runtime displacement"
-            );
-            assert!(
-                String::from_utf8_lossy(&out.stderr).contains("loader-bound weak"),
-                "{triple}: {out:?}"
-            );
-            success(link(
-                &t.path("image"),
-                &[&object],
-                &["-static", "-no-pie", "--image-base=0x10000"],
-                threads,
-            ));
+            assert!(!out.status.success(), "{triple}: link must refuse an unfixable runtime displacement");
+            assert!(String::from_utf8_lossy(&out.stderr).contains("loader-bound weak"), "{triple}: {out:?}");
+            success(link(&t.path("image"), &[&object], &["-static", "-no-pie", "--image-base=0x10000"], threads));
         }
     }
 }
@@ -699,10 +550,7 @@ fn aarch64_prel_unsigned_positive_values_are_refused_by_both_drivers() {
     let t = TestDir::new();
     let lld = t.path("ld.lld");
     std::os::unix::fs::symlink(bald_executable(), &lld).unwrap();
-    for (rtype, width, value) in [
-        ("R_AARCH64_PREL16", 2, 0x9000u64),
-        ("R_AARCH64_PREL32", 4, 0x90000000),
-    ] {
+    for (rtype, width, value) in [("R_AARCH64_PREL16", 2, 0x9000u64), ("R_AARCH64_PREL32", 4, 0x90000000)] {
         let object = clang_object(
             &t.path("prel.s"),
             &format!(
@@ -741,16 +589,8 @@ fn aarch64_executable_tls_ie_nonzero_addends_are_diagnosed() {
     );
     let out = link(&t.path("tls"), &[&object], &[], "--threads=1");
     assert!(!out.status.success());
-    assert!(
-        String::from_utf8_lossy(&out.stderr).contains("symbol plus addend"),
-        "{out:?}"
-    );
-    success(link(
-        &t.path("tls.so"),
-        &[&object],
-        &["-shared"],
-        "--threads=1",
-    ));
+    assert!(String::from_utf8_lossy(&out.stderr).contains("symbol plus addend"), "{out:?}");
+    success(link(&t.path("tls.so"), &[&object], &["-shared"], "--threads=1"));
 }
 
 #[test]
@@ -759,10 +599,7 @@ fn ppc64_toc_words_ignore_the_encoded_symbol_in_both_byte_orders() {
         return;
     }
     let t = TestDir::new();
-    for (triple, big) in [
-        ("powerpc64le-linux-gnu", false),
-        ("powerpc64-linux-gnu", true),
-    ] {
+    for (triple, big) in [("powerpc64le-linux-gnu", false), ("powerpc64-linux-gnu", true)] {
         let object = clang_object(
             &t.path("toc.s"),
             ".abiversion 2\n.text\n.globl _start\n_start: blr\n.data\n.globl records\nrecords:\n.reloc .,R_PPC64_TOC,other+8\n.quad 0\n.reloc .,R_PPC64_TOC\n.quad 0\n.globl other\nother: .quad 0\n",
@@ -776,11 +613,7 @@ fn ppc64_toc_words_ignore_the_encoded_symbol_in_both_byte_orders() {
                 let words = read_at_va(&image, sym_addr(&image, "records"), 16);
                 for (index, expected) in [toc + 8, toc].into_iter().enumerate() {
                     let bytes = words[index * 8..index * 8 + 8].try_into().unwrap();
-                    let value = if big {
-                        u64::from_be_bytes(bytes)
-                    } else {
-                        u64::from_le_bytes(bytes)
-                    };
+                    let value = if big { u64::from_be_bytes(bytes) } else { u64::from_le_bytes(bytes) };
                     assert_eq!(value, expected, "{triple}");
                 }
             } else {
@@ -788,9 +621,7 @@ fn ppc64_toc_words_ignore_the_encoded_symbol_in_both_byte_orders() {
                 let values: Vec<_> = rows
                     .lines()
                     .filter(|line| line.contains("R_PPC64_RELATIVE"))
-                    .map(|line| {
-                        u64::from_str_radix(line.split_whitespace().last().unwrap(), 16).unwrap()
-                    })
+                    .map(|line| u64::from_str_radix(line.split_whitespace().last().unwrap(), 16).unwrap())
                     .collect();
                 assert_eq!(values, [toc + 8, toc], "{rows}");
             }
@@ -824,12 +655,7 @@ fn thumb_conditional_branches_get_reachable_state_changing_and_far_thunks() {
         .unwrap();
         for threads in ["--threads=1", "--threads=4"] {
             let image = t.path("conditional");
-            success(link(
-                &image,
-                &[&object],
-                &["-T", script.to_str().unwrap()],
-                threads,
-            ));
+            success(link(&image, &[&object], &["-T", script.to_str().unwrap()], threads));
             let pc = sym_addr(&image, "_start") & !1;
             let code = read_at_va(&image, pc, 4);
             let lo = u16::from_le_bytes(code[..2].try_into().unwrap()) as u32;
@@ -844,10 +670,7 @@ fn thumb_conditional_branches_get_reachable_state_changing_and_far_thunks() {
             let thunk = (pc + 4).wrapping_add_signed(displacement);
             let bytes = read_at_va(&image, thunk, 16);
             let delta = u32::from_le_bytes(bytes[12..16].try_into().unwrap());
-            assert_eq!(
-                (thunk as u32 + 16).wrapping_add(delta),
-                sym_addr(&image, "target") as u32 | u32::from(thumb)
-            );
+            assert_eq!((thunk as u32 + 16).wrapping_add(delta), sym_addr(&image, "target") as u32 | u32::from(thumb));
         }
     }
 }

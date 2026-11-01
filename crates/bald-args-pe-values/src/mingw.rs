@@ -29,10 +29,9 @@ pub fn size_pair(text: &str, option: &str, lld: bool) -> Result<(u64, Option<u64
     .map_err(|_| anyhow::anyhow!("{option}: invalid reserve size `{reserve_text}`"))?;
     let commit = match fields.next() {
         Some("") => bail!("{option}: missing commit size after comma"),
-        Some(value) => Some(
-            address(value, lld)
-                .map_err(|_| anyhow::anyhow!("{option}: invalid commit size `{value}`"))?,
-        ),
+        Some(value) => {
+            Some(address(value, lld).map_err(|_| anyhow::anyhow!("{option}: invalid commit size `{value}`"))?)
+        }
         None => None,
     };
     if lld && fields.next().is_some() {
@@ -51,10 +50,8 @@ pub fn version_component(text: &str, option: &str, lld: bool) -> Result<u16> {
 }
 
 pub fn alignment(text: &str, option: &str, lld: bool) -> Result<u32> {
-    let value =
-        address(text, lld).map_err(|_| anyhow::anyhow!("{option}: invalid alignment `{text}`"))?;
-    let value = u32::try_from(value)
-        .map_err(|_| anyhow::anyhow!("{option}: alignment {value} exceeds 32 bits"))?;
+    let value = address(text, lld).map_err(|_| anyhow::anyhow!("{option}: invalid alignment `{text}`"))?;
+    let value = u32::try_from(value).map_err(|_| anyhow::anyhow!("{option}: alignment {value} exceeds 32 bits"))?;
     if value == 0 || !value.is_power_of_two() {
         bail!("{option}: alignment must be a nonzero power of two");
     }
@@ -75,17 +72,9 @@ pub fn subsystem(text: &str, lld: bool) -> Result<(String, Option<u16>, Option<u
         None => (text, None),
     };
     if lld {
-        let value = version
-            .filter(|v| !v.is_empty())
-            .map(super::version_pair)
-            .transpose()?;
+        let value = version.filter(|v| !v.is_empty()).map(super::version_pair).transpose()?;
         let (name, _) = super::subsystem(name)?;
-        return Ok((
-            name.unwrap_or_else(|| "0".into()),
-            value.map(|v| v.0),
-            value.map(|v| v.1),
-            false,
-        ));
+        return Ok((name.unwrap_or_else(|| "0".into()), value.map(|v| v.0), value.map(|v| v.1), false));
     }
     let canonical = match name {
         "wince" => "windowsce".to_string(),
@@ -142,12 +131,7 @@ pub fn set_subsystem(
     Ok(())
 }
 /// MinGW LLD forwards OS/subsystem versions but ignores image versions.
-pub fn set_version(
-    pe: &mut bald_args_pe::PeArgs,
-    option: &str,
-    value: &str,
-    lld: bool,
-) -> Result<()> {
+pub fn set_version(pe: &mut bald_args_pe::PeArgs, option: &str, value: &str, lld: bool) -> Result<()> {
     if lld && matches!(option, "--major-image-version" | "--minor-image-version") {
         return Ok(());
     }

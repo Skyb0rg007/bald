@@ -1,9 +1,7 @@
 // Frozen main 44cc169c5 pruning implementation: differential oracle.
 use bald_macho_ids::{AtomId, InputSectionId, ObjectId, SymbolId};
 use bald_macho_input::MachoObject;
-use bald_macho_types::{
-    ARM64_RELOC_SUBTRACTOR, CPU_TYPE_X86_64, RelocationInfo, X86_64_RELOC_SUBTRACTOR,
-};
+use bald_macho_types::{ARM64_RELOC_SUBTRACTOR, CPU_TYPE_X86_64, RelocationInfo, X86_64_RELOC_SUBTRACTOR};
 use rayon::prelude::*;
 use rustc_hash::FxHashMap;
 
@@ -49,11 +47,7 @@ pub fn prune_eh_frame(objects: &mut [MachoObject], is_live: impl Fn(AtomId) -> b
         };
         let bytes = obj.section_bytes(&obj.sections[si]).to_vec();
         let relocs = std::mem::take(&mut obj.sections[si].relocs);
-        let subtractor = if obj.cputype == CPU_TYPE_X86_64 {
-            X86_64_RELOC_SUBTRACTOR
-        } else {
-            ARM64_RELOC_SUBTRACTOR
-        };
+        let subtractor = if obj.cputype == CPU_TYPE_X86_64 { X86_64_RELOC_SUBTRACTOR } else { ARM64_RELOC_SUBTRACTOR };
 
         // Entry boundaries, and for each whether it is a CIE.
         let mut entries: Vec<(usize, usize, bool)> = Vec::new();
@@ -153,12 +147,7 @@ pub fn prune_eh_frame(objects: &mut [MachoObject], is_live: impl Fn(AtomId) -> b
         let align = 1usize << obj.sections[si].align_pow2.max(2);
         let pad = (align - out.len() % align) % align;
         if pad != 0
-            && let Some(&(last_start, _, _)) = entries
-                .iter()
-                .zip(&keep)
-                .rev()
-                .find(|(_, k)| **k)
-                .map(|(e, _)| e)
+            && let Some(&(last_start, _, _)) = entries.iter().zip(&keep).rev().find(|(_, k)| **k).map(|(e, _)| e)
             && let Some(&new_start) = moved.get(&last_start)
         {
             let len = u32::from_le_bytes(out[new_start..new_start + 4].try_into().unwrap());

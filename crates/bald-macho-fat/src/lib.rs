@@ -3,9 +3,7 @@
 use anyhow::{Context, Result, bail};
 #[cfg(test)]
 use bald_macho_types::MH_MAGIC_64;
-use bald_macho_types::{
-    CPU_SUBTYPE_ARM64_ALL, CPU_SUBTYPE_X86_64_ALL, CPU_TYPE_ARM64, CPU_TYPE_X86_64,
-};
+use bald_macho_types::{CPU_SUBTYPE_ARM64_ALL, CPU_SUBTYPE_X86_64_ALL, CPU_TYPE_ARM64, CPU_TYPE_X86_64};
 
 pub const FAT_MAGIC: u32 = 0xcafe_babe;
 const FAT_MAGIC_64: u32 = 0xcafe_babf;
@@ -13,13 +11,11 @@ const FAT_MAGIC_64: u32 = 0xcafe_babf;
 const CPU_SUBTYPE_MASK: i32 = 0xff00_0000u32 as i32;
 
 fn be32(data: &[u8], off: usize) -> Result<u32> {
-    bald_binary_read::read_u32_be(data, off)
-        .with_context(|| format!("truncated universal header at {off:#x}"))
+    bald_binary_read::read_u32_be(data, off).with_context(|| format!("truncated universal header at {off:#x}"))
 }
 
 fn be64(data: &[u8], off: usize) -> Result<u64> {
-    bald_binary_read::read_u64_be(data, off)
-        .with_context(|| format!("truncated universal header at {off:#x}"))
+    bald_binary_read::read_u64_be(data, off).with_context(|| format!("truncated universal header at {off:#x}"))
 }
 
 /// Does this begin with a universal-file magic?
@@ -29,11 +25,7 @@ fn be64(data: &[u8], off: usize) -> Result<u64> {
 /// bounds-checked, so a misidentified file produces an error naming the file
 /// rather than a panic or a wrong slice.
 pub fn is_fat(data: &[u8]) -> bool {
-    data.len() >= 8
-        && matches!(
-            bald_binary_read::read_u32_be(data, 0),
-            Some(FAT_MAGIC | FAT_MAGIC_64)
-        )
+    data.len() >= 8 && matches!(bald_binary_read::read_u32_be(data, 0), Some(FAT_MAGIC | FAT_MAGIC_64))
 }
 
 fn cputype_name(ct: i32) -> String {
@@ -57,12 +49,7 @@ pub fn fat_slice<'a>(name: &str, data: &'a [u8], cputype: i32) -> Result<&'a [u8
 /// `fat_slice`, preferring the `cpusubtype` slice over the baseline one when
 /// the link targets a non-baseline ABI: an arm64e link takes an archive's
 /// arm64e objects, falling back to arm64 only if the file has none.
-pub fn fat_slice_for<'a>(
-    name: &str,
-    data: &'a [u8],
-    cputype: i32,
-    cpusubtype: Option<i32>,
-) -> Result<&'a [u8]> {
+pub fn fat_slice_for<'a>(name: &str, data: &'a [u8], cputype: i32, cpusubtype: Option<i32>) -> Result<&'a [u8]> {
     let is64 = match be32(data, 0)? {
         FAT_MAGIC => false,
         FAT_MAGIC_64 => true,
@@ -77,8 +64,7 @@ pub fn fat_slice_for<'a>(
     }
     let esize = if is64 { 32 } else { 20 };
     let index_end = 8 + nfat * esize;
-    data.get(..index_end)
-        .with_context(|| format!("{name}: truncated universal architecture table"))?;
+    data.get(..index_end).with_context(|| format!("{name}: truncated universal architecture table"))?;
     let want_sub = match (cpusubtype, cputype) {
         (Some(sub), _) => sub & !CPU_SUBTYPE_MASK,
         (None, CPU_TYPE_ARM64) => CPU_SUBTYPE_ARM64_ALL,
@@ -103,8 +89,7 @@ pub fn fat_slice_for<'a>(
         if off < index_end || size == 0 {
             bail!("{name}: universal slice overlaps its index or is empty");
         }
-        let end = bald_binary_read::array_end(data, off, size, 1)
-            .with_context(|| "truncated universal slice")?;
+        let end = bald_binary_read::array_end(data, off, size, 1).with_context(|| "truncated universal slice")?;
         let slice = &data[off..end];
         if sub & !CPU_SUBTYPE_MASK == want_sub {
             return Ok(slice);
@@ -115,11 +100,7 @@ pub fn fat_slice_for<'a>(
         format!(
             "{name}: universal file has no {} slice (has {})",
             cputype_name(cputype),
-            if present.is_empty() {
-                "none".to_string()
-            } else {
-                present.join(", ")
-            }
+            if present.is_empty() { "none".to_string() } else { present.join(", ") }
         )
     })
 }
@@ -167,10 +148,7 @@ mod fat_tests {
     fn universal_slice_is_chosen_by_cputype_not_by_position() {
         let f = fat(
             false,
-            &[
-                (CPU_TYPE_X86_64, CPU_SUBTYPE_X86_64_ALL, b"intel"),
-                (CPU_TYPE_ARM64, CPU_SUBTYPE_ARM64_ALL, b"apple"),
-            ],
+            &[(CPU_TYPE_X86_64, CPU_SUBTYPE_X86_64_ALL, b"intel"), (CPU_TYPE_ARM64, CPU_SUBTYPE_ARM64_ALL, b"apple")],
         );
         assert!(is_fat(&f));
         assert_eq!(fat_slice("u", &f, CPU_TYPE_ARM64).unwrap(), b"apple");
@@ -187,10 +165,7 @@ mod fat_tests {
         let e_first = fat(false, &[pac, base]);
         let base_first = fat(false, &[base, pac]);
         assert_eq!(fat_slice("u", &e_first, CPU_TYPE_ARM64).unwrap(), b"base");
-        assert_eq!(
-            fat_slice("u", &base_first, CPU_TYPE_ARM64).unwrap(),
-            b"base"
-        );
+        assert_eq!(fat_slice("u", &base_first, CPU_TYPE_ARM64).unwrap(), b"base");
         let f = fat(
             false,
             &[
@@ -207,15 +182,9 @@ mod fat_tests {
         let base = (CPU_TYPE_ARM64, CPU_SUBTYPE_ARM64_ALL, &b"base"[..]);
         let both = fat(false, &[base, pac]);
         let arm64e = Some(CPU_SUBTYPE_ARM64E);
-        assert_eq!(
-            fat_slice_for("u", &both, CPU_TYPE_ARM64, arm64e).unwrap(),
-            b"pac"
-        );
+        assert_eq!(fat_slice_for("u", &both, CPU_TYPE_ARM64, arm64e).unwrap(), b"pac");
         let only_base = fat(false, &[base]);
-        assert_eq!(
-            fat_slice_for("u", &only_base, CPU_TYPE_ARM64, arm64e).unwrap(),
-            b"base"
-        );
+        assert_eq!(fat_slice_for("u", &only_base, CPU_TYPE_ARM64, arm64e).unwrap(), b"base");
     }
 
     #[test]
@@ -240,18 +209,10 @@ mod fat_tests {
 
     #[test]
     fn universal_file_without_the_target_arch_names_what_it_has() {
-        let f = fat(
-            false,
-            &[(CPU_TYPE_X86_64, CPU_SUBTYPE_X86_64_ALL, &b"intel"[..])],
-        );
-        let e = fat_slice("lib.a", &f, CPU_TYPE_ARM64)
-            .unwrap_err()
-            .to_string();
+        let f = fat(false, &[(CPU_TYPE_X86_64, CPU_SUBTYPE_X86_64_ALL, &b"intel"[..])]);
+        let e = fat_slice("lib.a", &f, CPU_TYPE_ARM64).unwrap_err().to_string();
         // The message must say what is missing AND what the file holds.
-        assert!(
-            e.contains("lib.a") && e.contains("arm64") && e.contains("x86_64"),
-            "{e}"
-        );
+        assert!(e.contains("lib.a") && e.contains("arm64") && e.contains("x86_64"), "{e}");
     }
 
     /// A slice starts wherever the index says — including at an ODD offset,
@@ -262,11 +223,7 @@ mod fat_tests {
 
         let s = fat_slice("odd.a", &f, CPU_TYPE_ARM64).unwrap();
         // If this were even, the test would prove nothing.
-        assert_eq!(
-            s.as_ptr() as usize % 4,
-            1,
-            "the slice must actually be misaligned"
-        );
+        assert_eq!(s.as_ptr() as usize % 4, 1, "the slice must actually be misaligned");
         assert_eq!(&s[..4], &MH_MAGIC_64.to_le_bytes());
     }
 
@@ -275,18 +232,12 @@ mod fat_tests {
     #[test]
     fn a_lying_universal_header_errors_instead_of_panicking() {
         // Slice offset/size past the end of the file.
-        let mut f = fat(
-            false,
-            &[(CPU_TYPE_ARM64, CPU_SUBTYPE_ARM64_ALL, &b"apple"[..])],
-        );
+        let mut f = fat(false, &[(CPU_TYPE_ARM64, CPU_SUBTYPE_ARM64_ALL, &b"apple"[..])]);
         f[8 + 8..8 + 12].copy_from_slice(&0xffff_0000u32.to_be_bytes());
         assert!(fat_slice("u", &f, CPU_TYPE_ARM64).is_err());
 
         // An index claiming more slices than any real file has.
-        let mut f = fat(
-            false,
-            &[(CPU_TYPE_ARM64, CPU_SUBTYPE_ARM64_ALL, &b"apple"[..])],
-        );
+        let mut f = fat(false, &[(CPU_TYPE_ARM64, CPU_SUBTYPE_ARM64_ALL, &b"apple"[..])]);
         f[4..8].copy_from_slice(&0xffff_ffffu32.to_be_bytes());
         assert!(fat_slice("u", &f, CPU_TYPE_ARM64).is_err());
 

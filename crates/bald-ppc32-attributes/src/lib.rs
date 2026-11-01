@@ -29,9 +29,7 @@ fn field(out: u64, input: u64, mask: u64, what: &str, name: &str) -> Result<u64>
     if a == 0 || b == 0 || a == b {
         return Ok((out & !mask) | a.max(b));
     }
-    bail!(
-        "{name} uses a different {what} ABI (attribute value {b:#x}) than earlier inputs ({a:#x})"
-    )
+    bail!("{name} uses a different {what} ABI (attribute value {b:#x}) than earlier inputs ({a:#x})")
 }
 
 /// Merge Tag_GNU_Power_ABI_Vector as GNU ld does: generic (1) code only
@@ -44,37 +42,20 @@ fn vector(out: u64, input: u64, name: &str) -> Result<u64> {
     } else if a <= 1 {
         Ok(b)
     } else {
-        bail!(
-            "{name} uses a different vector ABI (attribute value {b:#x}) than earlier inputs ({a:#x})"
-        )
+        bail!("{name} uses a different vector ABI (attribute value {b:#x}) than earlier inputs ({a:#x})")
     }
 }
 
 fn merge(out: &mut BTreeMap<u64, Value>, input: BTreeMap<u64, Value>, name: &str) -> Result<()> {
-    let fp = field(
-        int(out, TAG_FP),
-        int(&input, TAG_FP),
-        3,
-        "floating-point",
-        name,
-    )?;
+    let fp = field(int(out, TAG_FP), int(&input, TAG_FP), 3, "floating-point", name)?;
     let fp = field(fp, int(&input, TAG_FP), 0xc, "long double", name)?;
     let vector = vector(int(out, TAG_VECTOR), int(&input, TAG_VECTOR), name)?;
-    let struct_return = field(
-        int(out, TAG_STRUCT_RETURN),
-        int(&input, TAG_STRUCT_RETURN),
-        u64::MAX,
-        "small-struct return",
-        name,
-    )?;
+    let struct_return =
+        field(int(out, TAG_STRUCT_RETURN), int(&input, TAG_STRUCT_RETURN), u64::MAX, "small-struct return", name)?;
     for (tag, value) in input {
         out.entry(tag).or_insert(value);
     }
-    for (tag, value) in [
-        (TAG_FP, fp),
-        (TAG_VECTOR, vector),
-        (TAG_STRUCT_RETURN, struct_return),
-    ] {
+    for (tag, value) in [(TAG_FP, fp), (TAG_VECTOR, vector), (TAG_STRUCT_RETURN, struct_return)] {
         if value != 0 {
             out.insert(tag, Value::Int(value));
         }
@@ -88,19 +69,13 @@ pub fn merge_attributes(
     inputs: &[InputSectionId],
     warn: impl Fn(&str, &anyhow::Error),
 ) -> Result<Vec<u8>> {
-    let big = inputs
-        .first()
-        .is_none_or(|section| files[section.file().index()].big_endian);
+    let big = inputs.first().is_none_or(|section| files[section.file().index()].big_endian);
     let mut file = BTreeMap::new();
     let mut vendors = BTreeMap::new();
     for &section in inputs {
         let obj = files[section.file().index()];
         let mut extra = BTreeMap::new();
-        let mut parsed = match parse(
-            obj.section_bytes(section.section().index())?,
-            big,
-            &mut extra,
-        ) {
+        let mut parsed = match parse(obj.section_bytes(section.section().index())?, big, &mut extra) {
             Ok(parsed) => parsed,
             Err(error) => {
                 warn(obj.name, &error);
@@ -119,11 +94,7 @@ pub fn merge_attributes(
 
 /// One input's file-scope "gnu" tags. Other vendors' subsections are kept
 /// whole, first seen wins.
-fn parse(
-    data: &[u8],
-    big: bool,
-    vendors: &mut object_attributes::Vendors,
-) -> Result<BTreeMap<u64, Value>> {
+fn parse(data: &[u8], big: bool, vendors: &mut object_attributes::Vendors) -> Result<BTreeMap<u64, Value>> {
     object_attributes::parse(data, b"gnu", big, object_attributes::is_string, vendors)
 }
 
@@ -154,12 +125,7 @@ mod tests {
         for big in [false, true] {
             let vendor = |payload: u8| {
                 let length = 10u32;
-                let mut block = if big {
-                    length.to_be_bytes()
-                } else {
-                    length.to_le_bytes()
-                }
-                .to_vec();
+                let mut block = if big { length.to_be_bytes() } else { length.to_le_bytes() }.to_vec();
                 block.extend_from_slice(b"test\0");
                 block.push(payload);
                 BTreeMap::from([(b"test".to_vec(), block)])
@@ -181,9 +147,7 @@ mod tests {
         // possible partial intermediates, then compare acceptance and tags.
         for (tag, end) in [(TAG_FP, 16), (TAG_VECTOR, 4), (TAG_STRUCT_RETURN, 3)] {
             for big in [false, true] {
-                let roundtrip = |map| {
-                    parse(&write(map, big, BTreeMap::new()), big, &mut BTreeMap::new()).unwrap()
-                };
+                let roundtrip = |map| parse(&write(map, big, BTreeMap::new()), big, &mut BTreeMap::new()).unwrap();
                 for a in 0..end {
                     for b in 0..end {
                         for c in 0..end {
@@ -192,12 +156,9 @@ mod tests {
                                 let mut out = a;
                                 merge(&mut out, b, "input").map(|()| out)
                             };
-                            let direct =
-                                combine(input(a), input(b)).and_then(|ab| combine(ab, input(c)));
-                            let left = combine(input(a), input(b))
-                                .and_then(|ab| combine(roundtrip(ab), input(c)));
-                            let right = combine(input(b), input(c))
-                                .and_then(|bc| combine(input(a), roundtrip(bc)));
+                            let direct = combine(input(a), input(b)).and_then(|ab| combine(ab, input(c)));
+                            let left = combine(input(a), input(b)).and_then(|ab| combine(roundtrip(ab), input(c)));
+                            let right = combine(input(b), input(c)).and_then(|bc| combine(input(a), roundtrip(bc)));
                             let expected = direct.ok();
                             assert_eq!(left.ok(), expected, "{big} {tag}: {a}/{b}/{c}");
                             assert_eq!(right.ok(), expected, "{big} {tag}: {a}/{b}/{c}");
@@ -215,25 +176,14 @@ mod tests {
         assert_eq!(int(&out, TAG_FP), 5);
         assert_eq!(int(&out, TAG_STRUCT_RETURN), 1);
         // Round trip through the writer.
-        let again = parse(
-            &write(out, true, BTreeMap::new()),
-            true,
-            &mut BTreeMap::new(),
-        )
-        .unwrap();
+        let again = parse(&write(out, true, BTreeMap::new()), true, &mut BTreeMap::new()).unwrap();
         assert_eq!(int(&again, TAG_FP), 5);
         // Soft float against hard float, and 64-bit against IBM long double.
         assert!(merged(&[&[(4, 1)], &[(4, 2)]]).is_err());
         assert!(merged(&[&[(4, 5)], &[(4, 9)]]).is_err());
         assert!(merged(&[&[(8, 2)], &[(8, 3)]]).is_err());
         // Generic vector code agrees with AltiVec or SPE code, either order.
-        assert_eq!(
-            int(&merged(&[&[(8, 1)], &[(8, 2)]]).unwrap(), TAG_VECTOR),
-            2
-        );
-        assert_eq!(
-            int(&merged(&[&[(8, 3)], &[(8, 1)]]).unwrap(), TAG_VECTOR),
-            3
-        );
+        assert_eq!(int(&merged(&[&[(8, 1)], &[(8, 2)]]).unwrap(), TAG_VECTOR), 2);
+        assert_eq!(int(&merged(&[&[(8, 3)], &[(8, 1)]]).unwrap(), TAG_VECTOR), 3);
     }
 }

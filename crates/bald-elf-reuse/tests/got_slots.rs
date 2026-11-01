@@ -8,17 +8,8 @@ use bald_input_types::{FileId, GlobalId, SectionRelocationId};
 #[test]
 fn every_got_slot_kind_is_bound_by_the_proofs() {
     let target = GotTarget::Global(GlobalId::from_usize_unchecked(3));
-    let site = (
-        FileId::from_usize_unchecked(1),
-        SectionRelocationId::from_usize_unchecked(2, 0),
-    );
-    let arches = [
-        Arch::X86,
-        Arch::X86_64,
-        Arch::Aarch64,
-        Arch::Ppc64,
-        Arch::Arm,
-    ];
+    let site = (FileId::from_usize_unchecked(1), SectionRelocationId::from_usize_unchecked(2, 0));
+    let arches = [Arch::X86, Arch::X86_64, Arch::Aarch64, Arch::Ppc64, Arch::Arm];
     let entries = [
         GotEntry::Addr(target),
         GotEntry::AuthAddr(target),
@@ -36,18 +27,12 @@ fn every_got_slot_kind_is_bound_by_the_proofs() {
         for arch in arches {
             let keyed = per_target(arch).iter().any(|slot| slot(target) == entry);
             let expected = match entry {
-                GotEntry::Addr(_)
-                | GotEntry::TpOff(_)
-                | GotEntry::TlsIndex(_)
-                | GotEntry::TlsDesc(_) => true,
+                GotEntry::Addr(_) | GotEntry::TpOff(_) | GotEntry::TlsIndex(_) | GotEntry::TlsDesc(_) => true,
                 GotEntry::AuthAddr(_) | GotEntry::AuthTlsDesc(_) => arch.is_aarch64(),
                 GotEntry::NegTpOff(_) => arch == Arch::X86,
                 GotEntry::DtpOff(_) => arch.is_ppc64(),
                 // Bound by the module word and by Scope::complete.
-                GotEntry::TlsLdIndex
-                | GotEntry::AddrAt(..)
-                | GotEntry::DtpOffAt(..)
-                | GotEntry::TpOffAt(..) => false,
+                GotEntry::TlsLdIndex | GotEntry::AddrAt(..) | GotEntry::DtpOffAt(..) | GotEntry::TpOffAt(..) => false,
             };
             assert_eq!(keyed, expected, "entry {index} on {arch:?}");
         }

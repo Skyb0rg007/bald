@@ -29,38 +29,21 @@ fn main() {
             data_crcs: None,
             interiors: Some(&targets),
         };
-        let mut proof = options
-            .proof(black_box(&object), 0, 0, black_box(&roles))
-            .unwrap();
+        let mut proof = options.proof(black_box(&object), 0, 0, black_box(&roles)).unwrap();
         for i in 0..count {
             let relocation = Reloc {
                 virtual_address: 0,
                 symbol: SymbolId::from_u32(u32::from(mode == "external")),
                 rtype: IMAGE_REL_AMD64_ADDR64,
             };
-            let target = 0x4000
-                + if mode == "duplicate" {
-                    0
-                } else {
-                    i as u64 * 16
-                };
-            proof.record(
-                black_box(relocation),
-                black_box(0),
-                black_box(target),
-                black_box(mode != "data"),
-            );
+            let target = 0x4000 + if mode == "duplicate" { 0 } else { i as u64 * 16 };
+            proof.record(black_box(relocation), black_box(0), black_box(target), black_box(mode != "data"));
         }
         targets.into_targets()
     };
     let mut expected = CodeReferences::default();
-    let values: Vec<_> = (0..if mode == "duplicate" {
-        count.min(1)
-    } else {
-        count
-    })
-        .map(|i| 0x4000 + i as u64 * 16)
-        .collect();
+    let values: Vec<_> =
+        (0..if mode == "duplicate" { count.min(1) } else { count }).map(|i| 0x4000 + i as u64 * 16).collect();
     if mode == "external" {
         expected.entry = values;
     } else if mode == "data" && count != 0 {

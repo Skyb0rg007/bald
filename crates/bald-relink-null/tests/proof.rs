@@ -22,16 +22,7 @@ fn recording(change: impl FnOnce(&Path), probe: Option<String>, private: bool) -
     let storage = LinkStorage::new();
     let out = dir.path().join("out");
     std::fs::write(&out, b"linked output").unwrap();
-    let session = open_for_output(
-        &storage,
-        &CacheMode::Path(dir.path().join("cache")),
-        &out,
-        42,
-        42,
-        0,
-        true,
-    )
-    .unwrap();
+    let session = open_for_output(&storage, &CacheMode::Path(dir.path().join("cache")), &out, 42, 42, 0, true).unwrap();
     let arguments = session.arguments().args_hash();
     let handles = CacheHandles::new(Some(&session)).inputs_only();
     for i in 0..129 {
@@ -58,11 +49,7 @@ fn recording(change: impl FnOnce(&Path), probe: Option<String>, private: bool) -
     change(dir.path());
     let finalized = finish_recording(handles.commit(), Vec::new()).unwrap();
     let published = bald_relink_null::publish::publish(finalized).is_ok();
-    Fixture {
-        dir,
-        arguments,
-        published,
-    }
+    Fixture { dir, arguments, published }
 }
 fn proof(f: &Fixture, arguments: u64) -> Option<FastVerdict> {
     proof_kind(f, arguments, false)
@@ -70,23 +57,11 @@ fn proof(f: &Fixture, arguments: u64) -> Option<FastVerdict> {
 fn proof_kind(f: &Fixture, arguments: u64, null_only: bool) -> Option<FastVerdict> {
     let storage = LinkStorage::new();
     let side = bald_relink_null::path(&f.dir.path().join("cache"));
-    let session = open_for_output(
-        &storage,
-        &CacheMode::Path(side),
-        &f.dir.path().join("out"),
-        arguments,
-        1,
-        0,
-        false,
-    )
-    .unwrap();
+    let session =
+        open_for_output(&storage, &CacheMode::Path(side), &f.dir.path().join("out"), arguments, 1, 0, false).unwrap();
     let handles = CacheHandles::new(Some(&session));
     Some(if null_only {
-        bald_fast_relink_cache::null_relink(
-            handles.commit().read(),
-            &Vec::new,
-            FastRelinkMiss::OrderingInputsChanged,
-        )
+        bald_fast_relink_cache::null_relink(handles.commit().read(), &Vec::new, FastRelinkMiss::OrderingInputsChanged)
     } else {
         bald_fast_relink_cache::fast_relink(handles.commit().read(), &Vec::new)
     })
@@ -104,10 +79,7 @@ fn compact_manifest_has_no_patch_tables_and_reuses_the_existing_null_verifier() 
         FastVerdict::Null(plan) => assert_eq!(plan.warnings, ["replay this warning"]),
         FastVerdict::Patch(_) | FastVerdict::Full(_) => panic!("expected null proof"),
     }
-    assert!(!matches!(
-        proof(&f, f.arguments ^ 1),
-        Some(FastVerdict::Null(_))
-    ));
+    assert!(!matches!(proof(&f, f.arguments ^ 1), Some(FastVerdict::Null(_))));
 }
 #[test]
 fn new_misses_output_rewrites_and_corruption_cannot_prove_null() {
@@ -135,10 +107,7 @@ fn new_misses_output_rewrites_and_corruption_cannot_prove_null() {
                 std::fs::rename(dir.join("new"), dir.join("out")).unwrap();
             }
         }
-        assert!(
-            !matches!(proof(&f, f.arguments), Some(FastVerdict::Null(_))),
-            "{damage}"
-        );
+        assert!(!matches!(proof(&f, f.arguments), Some(FastVerdict::Null(_))), "{damage}");
     }
 }
 #[test]
@@ -166,10 +135,7 @@ fn environment_records_remain_part_of_the_proof_even_with_a_valid_checksum() {
     probe[i] = if probe[i] == b'f' { b'0' } else { b'f' };
     let f = fixture(|_| {}, Some(String::from_utf8(probe).unwrap()));
     assert!(f.published);
-    assert!(!matches!(
-        proof(&f, f.arguments),
-        Some(FastVerdict::Null(_))
-    ));
+    assert!(!matches!(proof(&f, f.arguments), Some(FastVerdict::Null(_))));
 }
 #[test]
 fn published_output_identity_precedes_teardown_and_does_not_certify_a_late_rewrite() {
@@ -180,10 +146,7 @@ fn published_output_identity_precedes_teardown_and_does_not_certify_a_late_rewri
         None,
     );
     assert!(f.published);
-    assert!(!matches!(
-        proof(&f, f.arguments),
-        Some(FastVerdict::Null(_))
-    ));
+    assert!(!matches!(proof(&f, f.arguments), Some(FastVerdict::Null(_))));
 }
 
 #[test]

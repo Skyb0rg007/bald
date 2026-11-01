@@ -38,10 +38,7 @@ fn source_command_indices_do_not_alias_assignment_identities() {
     use bald_script_early::{DefaultPhase, default_provided};
     let assignment = AssignId::from_u32(0);
     let mut facts = vec![Defined {
-        kind: FactKind::Default {
-            command: 0,
-            phase: DefaultPhase::After,
-        },
+        kind: FactKind::Default { command: 0, phase: DefaultPhase::After },
         assignment: None,
         boundary: 0,
         name: b"_end".to_vec(),
@@ -50,10 +47,7 @@ fn source_command_indices_do_not_alias_assignment_identities() {
     assert!(!default_provided(Some(&facts), assignment));
     assert!(!input_provided(Some(&facts), assignment));
     facts.push(Defined {
-        kind: FactKind::Default {
-            command: 2,
-            phase: DefaultPhase::After,
-        },
+        kind: FactKind::Default { command: 2, phase: DefaultPhase::After },
         assignment: Some(assignment),
         boundary: 1,
         name: b"_end".to_vec(),
@@ -61,9 +55,6 @@ fn source_command_indices_do_not_alias_assignment_identities() {
     });
     assert!(default_provided(Some(&facts), assignment));
     assert!(!input_provided(Some(&facts), assignment));
-    facts[1].kind = FactKind::Default {
-        command: 2,
-        phase: DefaultPhase::Before,
-    };
+    facts[1].kind = FactKind::Default { command: 2, phase: DefaultPhase::Before };
     assert!(!default_provided(Some(&facts), assignment));
 }

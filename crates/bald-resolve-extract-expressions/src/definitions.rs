@@ -30,9 +30,7 @@ pub fn observations<'link, T: ExtractionInput<'link>>(
                 for symbol in syms {
                     let (symbol_name, defined) = match symbol {
                         LazySym::StrongUndef(name) | LazySym::WeakUndef(name) => (*name, false),
-                        LazySym::Def(name) | LazySym::StrongDef(name) | LazySym::Common(name) => {
-                            (*name, true)
-                        }
+                        LazySym::Def(name) | LazySym::StrongDef(name) | LazySym::Common(name) => (*name, true),
                     };
                     if symbol_name == name {
                         if lazy && live.is_none() {
@@ -72,15 +70,12 @@ pub fn prepare<'link, T: ExtractionInput<'link>>(
             let prefix = &files[..position.min(files.len())];
             let (mut reference, mut defined, pending) = observations(prefix, None, &name);
             if pending && !defined {
-                let preceding: Vec<_> = accepted
-                    .iter()
-                    .map(|(name, position, _)| (name.clone(), *position, false))
-                    .collect();
+                let preceding: Vec<_> =
+                    accepted.iter().map(|(name, position, _)| (name.clone(), *position, false)).collect();
                 if plain_prefix
                     && preceding.is_empty()
                     && expressions.is_none_or(|plan| plan.reads.is_empty())
-                    && let Some(observed) =
-                        crate::prefix::observations(prefix, undefined, forced, &name)
+                    && let Some(observed) = crate::prefix::observations(prefix, undefined, forced, &name)
                 {
                     (reference, defined) = observed;
                 } else {
@@ -90,9 +85,7 @@ pub fn prepare<'link, T: ExtractionInput<'link>>(
             }
             reference |= forced.iter().any(|forced| forced.as_bytes() == name)
                 || expressions.is_some_and(|plan| {
-                    plan.reads
-                        .iter()
-                        .any(|read| read.position <= position && read.name.as_bytes() == name)
+                    plan.reads.iter().any(|read| read.position <= position && read.name.as_bytes() == name)
                 });
             defined |= accepted.iter().any(|(prior, _, _)| *prior == name);
             if !reference || defined {

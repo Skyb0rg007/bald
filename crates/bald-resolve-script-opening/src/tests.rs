@@ -35,12 +35,7 @@ fn deferred_opening_keeps_actual_reads_and_late_extern_cause_suppression() {
     let context = NameHashContext::default();
     let keys = context.keys();
     let symbols = [LazySym::StrongDef(b"x")];
-    let metadata = [GsymMeta {
-        h: name_bytes_hash(b"x"),
-        c: name_confirm(keys, b"x"),
-        len: 1,
-        flags: 0,
-    }];
+    let metadata = [GsymMeta { h: name_bytes_hash(b"x"), c: name_confirm(keys, b"x"), len: 1, flags: 0 }];
     let member = MemberUnit {
         has_deplibs: false,
         grouped: Default::default(),
@@ -66,14 +61,7 @@ fn deferred_opening_keeps_actual_reads_and_late_extern_cause_suppression() {
             state.facts.ensure(key);
         }
         state.extracted(before, &[LazySym::StrongUndef(b"x")], &[Some(entry)]);
-        assert!(
-            state
-                .facts
-                .get(&missing)
-                .unwrap()
-                .member_reference
-                .is_none()
-        );
+        assert!(state.facts.get(&missing).unwrap().member_reference.is_none());
         state.extracted(before, &[LazySym::WeakUndef(b"x")], &[None]);
         state.extracted(before, &[LazySym::StrongUndef(b"x")], &[None]);
         state.extracted(before, &[LazySym::Common(b"x")], &[None]);

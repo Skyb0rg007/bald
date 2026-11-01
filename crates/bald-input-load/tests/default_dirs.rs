@@ -19,17 +19,8 @@ fn inferred_defaults_respect_explicit_target_and_empty_sysroot() {
         Path::new("/usr/lib/libfoo.so")
     );
     let context = context.with_default_library_dirs(true, Some(Arch::X86));
-    assert!(
-        context
-            .default_library_dirs(Some(Arch::Aarch64))
-            .contains(&PathBuf::from("/usr/lib/i386-linux-gnu"))
-    );
-    assert!(
-        context
-            .with_default_library_dirs(false, None)
-            .default_library_dirs(Some(Arch::X86))
-            .is_empty()
-    );
+    assert!(context.default_library_dirs(Some(Arch::Aarch64)).contains(&PathBuf::from("/usr/lib/i386-linux-gnu")));
+    assert!(context.with_default_library_dirs(false, None).default_library_dirs(Some(Arch::X86)).is_empty());
 }
 
 #[cfg(unix)]
@@ -59,16 +50,9 @@ fn script_sysroot_markers_follow_personality() {
             .with_lld(lld)
             .with_sysroot(Some(Path::new("/sdk")));
         for marker in ["$SYSROOT/lib", "${SYSROOT}/lib", "=/lib"] {
-            let expected = if lld && marker.starts_with('$') {
-                Path::new(marker)
-            } else {
-                Path::new("/sdk/lib")
-            };
+            let expected = if lld && marker.starts_with('$') { Path::new(marker) } else { Path::new("/sdk/lib") };
             assert_eq!(context.expand_search_dir(Path::new(marker)), expected);
-            assert_eq!(
-                context.script_input_path(Path::new("a.ld"), Path::new(marker)),
-                expected
-            );
+            assert_eq!(context.script_input_path(Path::new("a.ld"), Path::new(marker)), expected);
         }
     }
 }

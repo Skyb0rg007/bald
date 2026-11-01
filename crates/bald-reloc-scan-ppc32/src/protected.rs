@@ -15,15 +15,9 @@ pub fn imported(flags: u8) -> bool {
 /// protected data imports whose address-forming pair can load a GOT slot.
 pub fn mark(dsos: &[SharedObject<'_>], resolution: &Resolution<'_>, flags: &mut [u8]) {
     for (global, flag) in resolution.globals.iter().zip(flags) {
-        if let Definition::Dynamic {
-            source,
-            sym_type: STT_OBJECT,
-            ..
-        } = global.def
+        if let Definition::Dynamic { source, sym_type: STT_OBJECT, .. } = global.def
             && let Some(dso) = source.dso().and_then(|id| dsos.get(id.index()))
-            && dso
-                .definition(global.name)
-                .is_some_and(|symbol| symbol.protected)
+            && dso.definition(global.name).is_some_and(|symbol| symbol.protected)
         {
             *flag |= GF_DYNAMIC | GF_RELAXABLE;
         }
@@ -73,19 +67,12 @@ pub fn sites(
             if !imported(flags[global.index()]) {
                 continue;
             }
-            let offset = rela
-                .r_offset
-                .checked_sub(2)
-                .ok_or_else(|| anyhow::anyhow!("invalid PPC32 high-half offset"))?
-                as usize;
-            let instruction = bytes
-                .get(offset..offset + 4)
-                .ok_or_else(|| anyhow::anyhow!("invalid PPC32 high-half instruction"))?;
+            let offset =
+                rela.r_offset.checked_sub(2).ok_or_else(|| anyhow::anyhow!("invalid PPC32 high-half offset"))? as usize;
+            let instruction =
+                bytes.get(offset..offset + 4).ok_or_else(|| anyhow::anyhow!("invalid PPC32 high-half instruction"))?;
             let instruction = u32::from_be_bytes(instruction.try_into().unwrap());
-            anyhow::ensure!(
-                rela.r_offset & 3 == 2,
-                "unaligned protected PPC32 address sequence"
-            );
+            anyhow::ensure!(rela.r_offset & 3 == 2, "unaligned protected PPC32 address sequence");
             if rela.rtype() == R_PPC_ADDR16_LO {
                 let base = instruction >> 16 & 31;
                 // A stub replaces the matching lis with the full address;
@@ -93,9 +80,7 @@ pub fn sites(
                 anyhow::ensure!(
                     (instruction >> 26 == 14 || (32..=55).contains(&(instruction >> 26)))
                         && base != 0
-                        && high_registers
-                            .get(&(rela.sym(), base))
-                            .is_some_and(|&offset| offset < rela.r_offset),
+                        && high_registers.get(&(rela.sym(), base)).is_some_and(|&offset| offset < rela.r_offset),
                     "unsupported protected PPC32 low-half sequence"
                 );
                 continue;
@@ -117,12 +102,7 @@ pub fn sites(
 }
 
 /// Write a load-and-return stub while preserving the lis destination.
-pub fn write_stub(
-    output: &mut [u8],
-    site: (usize, u64),
-    stub: (usize, u64),
-    got: u32,
-) -> anyhow::Result<()> {
+pub fn write_stub(output: &mut [u8], site: (usize, u64), stub: (usize, u64), got: u32) -> anyhow::Result<()> {
     let register = u32::from_be_bytes(output[site.0..site.0 + 4].try_into().unwrap()) >> 21 & 31;
     let branch = |from: u64, to: u64| -> anyhow::Result<u32> {
         let distance = to.wrapping_sub(from) as i64;
@@ -139,12 +119,7 @@ pub fn write_stub(
         branch(stub.1 + 8, site.1 + 4)?,
         0x6000_0000,
     ];
-    for (bytes, word) in output[stub.0..stub.0 + 16]
-        .as_chunks_mut::<4>()
-        .0
-        .iter_mut()
-        .zip(words)
-    {
+    for (bytes, word) in output[stub.0..stub.0 + 16].as_chunks_mut::<4>().0.iter_mut().zip(words) {
         bytes.copy_from_slice(&word.to_be_bytes());
     }
     Ok(())
@@ -174,11 +149,7 @@ pub fn pair(bytes: &[u8], relas: &Relocations<'_>, index: usize) -> bool {
     {
         return false;
     }
-    let Some(start) = a
-        .r_offset
-        .checked_sub(2)
-        .and_then(|o| usize::try_from(o).ok())
-    else {
+    let Some(start) = a.r_offset.checked_sub(2).and_then(|o| usize::try_from(o).ok()) else {
         return false;
     };
     let Some(words) = bytes.get(start..).and_then(|b| b.get(..8)) else {

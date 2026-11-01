@@ -1,8 +1,6 @@
 //! Stable import-record indices while a chained-fixup patch adds bindings.
 use bald_binary_read::{read_u32_le, read_u64_le};
-use bald_macho_chain_encoding::{
-    DYLD_CHAINED_IMPORT, DYLD_CHAINED_IMPORT_ADDEND, DYLD_CHAINED_IMPORT_ADDEND64,
-};
+use bald_macho_chain_encoding::{DYLD_CHAINED_IMPORT, DYLD_CHAINED_IMPORT_ADDEND, DYLD_CHAINED_IMPORT_ADDEND64};
 use rustc_hash::FxHashMap;
 
 #[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
@@ -39,10 +37,7 @@ pub fn set_strengths(blob: &mut [u8], strengths: &FxHashMap<String, bool>) -> Re
         DYLD_CHAINED_IMPORT_ADDEND64 => (16, 2),
         _ => return Err("unsupported chained-import format".into()),
     };
-    let end = count
-        .checked_mul(width)
-        .and_then(|n| imports.checked_add(n))
-        .ok_or("chained import size overflows")?;
+    let end = count.checked_mul(width).and_then(|n| imports.checked_add(n)).ok_or("chained import size overflows")?;
     if imports < 28 || end > symbols || symbols > blob.len() {
         return Err("chained-import ranges overlap".into());
     }
@@ -53,14 +48,9 @@ pub fn set_strengths(blob: &mut [u8], strengths: &FxHashMap<String, bool>) -> Re
         } else {
             (read_u32_le(blob, at).ok_or("bad chained imports")? >> 9) as usize
         };
-        let start = symbols
-            .checked_add(name_offset)
-            .ok_or("chained import name overflows")?;
+        let start = symbols.checked_add(name_offset).ok_or("chained import name overflows")?;
         let rest = blob.get(start..).ok_or("bad chained import name")?;
-        let end = rest
-            .iter()
-            .position(|&b| b == 0)
-            .ok_or("unterminated chained import name")?;
+        let end = rest.iter().position(|&b| b == 0).ok_or("unterminated chained import name")?;
         let name = std::str::from_utf8(&rest[..end]).map_err(|_| "invalid chained import name")?;
         if let Some(&weak) = strengths.get(name) {
             blob[at + byte] = (blob[at + byte] & !1) | u8::from(weak);
@@ -87,19 +77,14 @@ pub fn extend(blob: &mut Vec<u8>, requests: &[Request<'_>]) -> Result<Vec<u32>, 
         DYLD_CHAINED_IMPORT_ADDEND64 => 16,
         _ => return Err("unsupported chained-import format".into()),
     };
-    let end = count
-        .checked_mul(width)
-        .and_then(|n| imports.checked_add(n))
-        .ok_or("chained import size overflows")?;
+    let end = count.checked_mul(width).and_then(|n| imports.checked_add(n)).ok_or("chained import size overflows")?;
     if imports < 28 || end > symbols || symbols > blob.len() {
         return Err("chained-import ranges overlap".into());
     }
     if requests.is_empty() {
         return Ok(Vec::new());
     }
-    let capacity = count
-        .checked_add(requests.len())
-        .ok_or("chained import capacity overflows")?;
+    let capacity = count.checked_add(requests.len()).ok_or("chained import capacity overflows")?;
     let mut records = Vec::with_capacity(capacity);
     let mut index = FxHashMap::default();
     let mut names = FxHashMap::default();
@@ -108,11 +93,7 @@ pub fn extend(blob: &mut Vec<u8>, requests: &[Request<'_>]) -> Result<Vec<u32>, 
         let (ordinal, weak, name_offset, addend) = if old_format == DYLD_CHAINED_IMPORT_ADDEND64 {
             let field = read_u64_le(blob, at).ok_or("bad chained imports")?;
             let raw = field & 0xffff;
-            let ordinal = if raw > 65520 {
-                raw as i64 - 65536
-            } else {
-                raw as i64
-            };
+            let ordinal = if raw > 65520 { raw as i64 - 65536 } else { raw as i64 };
             (
                 ordinal,
                 field & (1 << 16) != 0,
@@ -122,11 +103,7 @@ pub fn extend(blob: &mut Vec<u8>, requests: &[Request<'_>]) -> Result<Vec<u32>, 
         } else {
             let field = read_u32_le(blob, at).ok_or("bad chained imports")?;
             let raw = field & 0xff;
-            let ordinal = if raw > 240 {
-                i64::from(raw) - 256
-            } else {
-                i64::from(raw)
-            };
+            let ordinal = if raw > 240 { i64::from(raw) - 256 } else { i64::from(raw) };
             let addend = if old_format == DYLD_CHAINED_IMPORT_ADDEND {
                 i64::from(read_u32_le(blob, at + 4).ok_or("bad chained import addend")? as i32)
             } else {
@@ -134,27 +111,14 @@ pub fn extend(blob: &mut Vec<u8>, requests: &[Request<'_>]) -> Result<Vec<u32>, 
             };
             (ordinal, field & (1 << 8) != 0, field >> 9, addend)
         };
-        let at = symbols
-            .checked_add(name_offset as usize)
-            .ok_or("chained import name overflows")?;
+        let at = symbols.checked_add(name_offset as usize).ok_or("chained import name overflows")?;
         let rest = blob.get(at..).ok_or("bad chained import name")?;
-        let end = rest
-            .iter()
-            .position(|&v| v == 0)
-            .ok_or("unterminated chained import name")?;
+        let end = rest.iter().position(|&v| v == 0).ok_or("unterminated chained import name")?;
         let name = &rest[..end];
         names.entry(name).or_insert(name_offset);
-        let identity = Identity {
-            name,
-            ordinal,
-            weak,
-            addend,
-        };
+        let identity = Identity { name, ordinal, weak, addend };
         index.entry(identity).or_insert(i as u32);
-        records.push(Record {
-            identity,
-            name_offset,
-        });
+        records.push(Record { identity, name_offset });
     }
     let mut appended = Vec::new();
     let mut result = Vec::with_capacity(requests.len());
@@ -175,9 +139,7 @@ pub fn extend(blob: &mut Vec<u8>, requests: &[Request<'_>]) -> Result<Vec<u32>, 
                 offset
             } else {
                 let offset = u32::try_from(
-                    (blob.len() - symbols)
-                        .checked_add(appended.len())
-                        .ok_or("chained import names overflow")?,
+                    (blob.len() - symbols).checked_add(appended.len()).ok_or("chained import names overflow")?,
                 )
                 .map_err(|_| "chained import names exceed 4 GiB")?;
                 appended.extend_from_slice(request.name);
@@ -187,10 +149,7 @@ pub fn extend(blob: &mut Vec<u8>, requests: &[Request<'_>]) -> Result<Vec<u32>, 
             };
             let record = u32::try_from(records.len()).map_err(|_| "too many chained imports")?;
             index.insert(identity, record);
-            records.push(Record {
-                identity,
-                name_offset,
-            });
+            records.push(Record { identity, name_offset });
             record
         };
         result.push(record);
@@ -205,9 +164,7 @@ pub fn extend(blob: &mut Vec<u8>, requests: &[Request<'_>]) -> Result<Vec<u32>, 
     });
     let format = if old_format == DYLD_CHAINED_IMPORT_ADDEND64 || !compact {
         DYLD_CHAINED_IMPORT_ADDEND64
-    } else if old_format == DYLD_CHAINED_IMPORT_ADDEND
-        || records.iter().any(|r| r.identity.addend != 0)
-    {
+    } else if old_format == DYLD_CHAINED_IMPORT_ADDEND || records.iter().any(|r| r.identity.addend != 0) {
         DYLD_CHAINED_IMPORT_ADDEND
     } else {
         DYLD_CHAINED_IMPORT
@@ -221,21 +178,15 @@ pub fn extend(blob: &mut Vec<u8>, requests: &[Request<'_>]) -> Result<Vec<u32>, 
             bytes.extend_from_slice(&field.to_le_bytes());
             bytes.extend_from_slice(&r.identity.addend.to_le_bytes());
         } else {
-            let field = u32::from(r.identity.ordinal as u8)
-                | (u32::from(r.identity.weak) << 8)
-                | (r.name_offset << 9);
+            let field = u32::from(r.identity.ordinal as u8) | (u32::from(r.identity.weak) << 8) | (r.name_offset << 9);
             bytes.extend_from_slice(&field.to_le_bytes());
             if format == DYLD_CHAINED_IMPORT_ADDEND {
                 bytes.extend_from_slice(&(r.identity.addend as i32).to_le_bytes());
             }
         }
     }
-    let new_symbols = u32::try_from(
-        imports
-            .checked_add(bytes.len())
-            .ok_or("chained imports overflow")?,
-    )
-    .map_err(|_| "chained imports exceed 4 GiB")?;
+    let new_symbols = u32::try_from(imports.checked_add(bytes.len()).ok_or("chained imports overflow")?)
+        .map_err(|_| "chained imports exceed 4 GiB")?;
     let new_count = u32::try_from(records.len()).map_err(|_| "too many chained imports")?;
     drop(records);
     drop(index);

@@ -43,45 +43,36 @@ impl Roots<'_> {
                     .map(|symbol| object.symbol_name(symbol))
             })
         };
-        let mut export =
-            |export: bald_pe_export_request::ExportRequest, directive: bool| -> Result<()> {
-                if export.forwarder {
-                    return Ok(());
-                }
-                let target = std::str::from_utf8(&export.target)
-                    .context("non-UTF-8 LTO export target is unsupported")?;
-                // MSVC directives already name their COFF symbols. The writer
-                // decorates command-line/.def names and MinGW i386 directives.
-                if directive && self.stdcall.msvc && (!self.i386 || !self.stdcall.mingw) {
-                    roots.insert(target.to_owned());
-                    return Ok(());
-                }
-                let as_written = !self.i386
-                    || if self.stdcall.msvc {
-                        lld_decorated(export.target.as_bytes(), self.stdcall.mingw)
-                    } else {
-                        export.target.starts_with(b"@")
-                    };
-                let symbol = if as_written {
-                    target.to_owned()
+        let mut export = |export: bald_pe_export_request::ExportRequest, directive: bool| -> Result<()> {
+            if export.forwarder {
+                return Ok(());
+            }
+            let target = std::str::from_utf8(&export.target).context("non-UTF-8 LTO export target is unsupported")?;
+            // MSVC directives already name their COFF symbols. The writer
+            // decorates command-line/.def names and MinGW i386 directives.
+            if directive && self.stdcall.msvc && (!self.i386 || !self.stdcall.mingw) {
+                roots.insert(target.to_owned());
+                return Ok(());
+            }
+            let as_written = !self.i386
+                || if self.stdcall.msvc {
+                    lld_decorated(export.target.as_bytes(), self.stdcall.mingw)
                 } else {
-                    format!("_{target}")
+                    export.target.starts_with(b"@")
                 };
-                roots.insert(symbol.clone());
-                if (self.i386 && self.stdcall.msvc && as_written)
-                    || !(self.stdcall.msvc || self.stdcall.fixup)
-                {
-                    return Ok(());
-                }
-                let exact: &FxHashSet<&[u8]> = definitions.get_or_init(|| defined().collect());
-                if !exact.contains(symbol.as_bytes())
-                    && let Some(mangled) =
-                        find_mangle(&symbol, self.i386, !self.stdcall.msvc, defined())
-                {
-                    roots.insert(String::from_utf8_lossy(mangled).into_owned());
-                }
-                Ok(())
-            };
+            let symbol = if as_written { target.to_owned() } else { format!("_{target}") };
+            roots.insert(symbol.clone());
+            if (self.i386 && self.stdcall.msvc && as_written) || !(self.stdcall.msvc || self.stdcall.fixup) {
+                return Ok(());
+            }
+            let exact: &FxHashSet<&[u8]> = definitions.get_or_init(|| defined().collect());
+            if !exact.contains(symbol.as_bytes())
+                && let Some(mangled) = find_mangle(&symbol, self.i386, !self.stdcall.msvc, defined())
+            {
+                roots.insert(String::from_utf8_lossy(mangled).into_owned());
+            }
+            Ok(())
+        };
         for value in self.exports {
             export(value.clone(), false)?;
         }

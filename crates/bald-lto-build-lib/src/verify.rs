@@ -14,8 +14,7 @@ impl SearchDirectory {
         use std::os::windows::ffi::OsStrExt;
         let name: Vec<u16> = path.as_os_str().encode_wide().chain(Some(0)).collect();
         // SAFETY: the UTF-16 path is terminated and lives through this call.
-        let cookie =
-            unsafe { windows_sys::Win32::System::LibraryLoader::AddDllDirectory(name.as_ptr()) };
+        let cookie = unsafe { windows_sys::Win32::System::LibraryLoader::AddDllDirectory(name.as_ptr()) };
         ensure!(
             !cookie.is_null(),
             "cannot add DLL search directory {}: {}",
@@ -39,11 +38,7 @@ impl Drop for SearchDirectory {
 fn symbol(library: &DynamicLibrary, name: &CStr) -> Result<*mut c_void> {
     // SAFETY: the C string is terminated and the library remains loaded.
     let address = unsafe { library.symbol(name.as_ptr()) };
-    ensure!(
-        !address.is_null(),
-        "helper has no {}",
-        name.to_string_lossy()
-    );
+    ensure!(!address.is_null(), "helper has no {}", name.to_string_lossy());
     Ok(address)
 }
 
@@ -57,13 +52,8 @@ pub fn check(path: &Path, expected: &str, _sdk_bin: &Path) -> Result<()> {
         unsafe { std::mem::transmute(symbol(&library, c"bald_lto_version")?) };
     let actual = unsafe { version() };
     ensure!(!actual.is_null(), "helper returned a null LLVM version");
-    let actual = unsafe { CStr::from_ptr(actual) }
-        .to_str()
-        .context("helper version is not UTF-8")?;
-    ensure!(
-        actual == expected,
-        "LLVM helper version {actual} does not match SDK {expected}"
-    );
+    let actual = unsafe { CStr::from_ptr(actual) }.to_str().context("helper version is not UTF-8")?;
+    ensure!(actual == expected, "LLVM helper version {actual} does not match SDK {expected}");
     for name in [
         c"bald_lto_runtime_identity",
         c"bald_lto_run_configured",
@@ -82,17 +72,10 @@ pub fn check(path: &Path, expected: &str, _sdk_bin: &Path) -> Result<()> {
     // SAFETY: this exported data symbol contains LLVM's C function pointer.
     let address = unsafe { exported.cast::<*const c_void>().read() };
     ensure!(!address.is_null(), "missing LLVM intrinsic lookup address");
-    let lookup: unsafe extern "C" fn(*const c_char, usize) -> u32 =
-        unsafe { std::mem::transmute(address) };
+    let lookup: unsafe extern "C" fn(*const c_char, usize) -> u32 = unsafe { std::mem::transmute(address) };
     // SAFETY: LLVM's lookup function accepts a borrowed byte string and length.
-    ensure!(
-        unsafe { lookup(c"llvm.memcpy".as_ptr(), 11) } != 0,
-        "LLVM intrinsic lookup rejected llvm.memcpy"
-    );
-    ensure!(
-        unsafe { lookup(c"not.an.intrinsic".as_ptr(), 15) } == 0,
-        "LLVM intrinsic lookup accepted an invalid name"
-    );
+    ensure!(unsafe { lookup(c"llvm.memcpy".as_ptr(), 11) } != 0, "LLVM intrinsic lookup rejected llvm.memcpy");
+    ensure!(unsafe { lookup(c"not.an.intrinsic".as_ptr(), 15) } == 0, "LLVM intrinsic lookup accepted an invalid name");
     Ok(())
 }
 
@@ -103,8 +86,7 @@ pub fn pair(helper: &Path, library: &Path) -> Result<()> {
     type Identity = unsafe extern "C" fn() -> *const c_char;
     // SAFETY: both entry points return LLVM-owned static strings with this ABI.
     let lto_version: Identity = unsafe { std::mem::transmute(symbol(&lto, c"lto_get_version")?) };
-    let helper_version: Identity =
-        unsafe { std::mem::transmute(symbol(&helper, c"bald_lto_runtime_identity")?) };
+    let helper_version: Identity = unsafe { std::mem::transmute(symbol(&helper, c"bald_lto_runtime_identity")?) };
     let identity = unsafe { lto_version() };
     ensure!(
         !identity.is_null() && identity == unsafe { helper_version() },

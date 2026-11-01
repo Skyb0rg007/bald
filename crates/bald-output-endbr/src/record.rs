@@ -1,8 +1,6 @@
 //! Build exact cold target facts without per-head map nodes or owner vectors.
 use anyhow::{Result, anyhow};
-use bald_elf_incr_cet_state::{
-    COVERAGE, COVERAGE_KEY, OVERRIDES_KEY, Record, Target, empty_overrides, key,
-};
+use bald_elf_incr_cet_state::{COVERAGE, COVERAGE_KEY, OVERRIDES_KEY, Record, Target, empty_overrides, key};
 use bald_elf_incr_endbr::Source;
 use bald_relink_reuse::Session;
 
@@ -65,9 +63,7 @@ pub(super) fn stage(
 ) -> Result<()> {
     let count = sources
         .iter()
-        .try_fold(0usize, |count, source| {
-            count.checked_add(source.heads.len())
-        })
+        .try_fold(0usize, |count, source| count.checked_add(source.heads.len()))
         .ok_or_else(|| anyhow!("landing-pad target directory is too large"))?;
     let mut rows = Vec::with_capacity(count);
     for source in sources.iter() {
@@ -95,27 +91,21 @@ pub(super) fn stage(
     });
     for source in sources.iter_mut() {
         for reference in &mut source.references {
-            reference
-                .targets
-                .retain(|at| rows.binary_search_by_key(at, |row| row.offset).is_ok());
+            reference.targets.retain(|at| rows.binary_search_by_key(at, |row| row.offset).is_ok());
         }
         source.references.retain(|r| !r.targets.is_empty());
         for reference in source.references.iter().filter(|r| !r.direct) {
             for at in reference.targets.iter() {
                 let index = rows.binary_search_by_key(at, |row| row.offset).unwrap();
                 let row = &mut rows[index];
-                row.target.count = row
-                    .target
-                    .count
-                    .checked_add(1)
-                    .ok_or_else(|| anyhow!("landing-pad reference count overflow"))?;
+                row.target.count =
+                    row.target.count.checked_add(1).ok_or_else(|| anyhow!("landing-pad reference count overflow"))?;
             }
         }
     }
     for source in sources {
-        let owner = (source.heads.len() > 8)
-            .then(|| source.record.and_then(|r| u32::try_from(r.index()).ok()))
-            .flatten();
+        let owner =
+            (source.heads.len() > 8).then(|| source.record.and_then(|r| u32::try_from(r.index()).ok())).flatten();
         let mut next = 0;
         for head in &mut source.heads {
             let index = row_index(&rows, head.offset, &mut next).unwrap();
@@ -126,17 +116,12 @@ pub(super) fn stage(
             }
         }
     }
-    let capacity = rows
-        .len()
-        .checked_add(2)
-        .ok_or_else(|| anyhow!("landing-pad target directory is too large"))?;
+    let capacity = rows.len().checked_add(2).ok_or_else(|| anyhow!("landing-pad target directory is too large"))?;
     let mut items = Vec::with_capacity(capacity);
     for row in rows {
         items.push((
             key(row.offset),
-            row.owners
-                .encode(row.target)
-                .ok_or_else(|| anyhow!("invalid landing-pad owner facts"))?,
+            row.owners.encode(row.target).ok_or_else(|| anyhow!("invalid landing-pad owner facts"))?,
         ));
     }
     items.push((OVERRIDES_KEY, empty_overrides()));

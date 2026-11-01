@@ -29,10 +29,7 @@ pub fn materialize_raw<'link>(
     lld: bool,
 ) -> Result<Vec<LoadedFile<'link>>> {
     if raw.iter().any(|u| matches!(u, RawInput::Lto(_))) {
-        return raw
-            .into_par_iter()
-            .map(|unit| materialize_one(storage, unit, lld))
-            .collect();
+        return raw.into_par_iter().map(|unit| materialize_one(storage, unit, lld)).collect();
     }
     // Reserve up front: collecting into `Result<Vec<_>>` discards the size
     // hint, and `LoadedFile` is wide enough that the doubling re-copies show
@@ -44,11 +41,7 @@ pub fn materialize_raw<'link>(
     Ok(out)
 }
 
-fn materialize_one<'link>(
-    storage: &'link LinkStorage,
-    raw: RawInput<'link>,
-    lld: bool,
-) -> Result<LoadedFile<'link>> {
+fn materialize_one<'link>(storage: &'link LinkStorage, raw: RawInput<'link>, lld: bool) -> Result<LoadedFile<'link>> {
     match raw {
         RawInput::Object(obj) => Ok(LoadedFile::Eager(obj)),
         // An LTO candidate no plugin claimed. A command-line unit parses like
@@ -65,10 +58,7 @@ fn materialize_one<'link>(
                         // exactly as GNU's plugin archive scan treats it.
                         return Ok(LoadedFile::Lazy(storage.with_arena(|arena| unsafe {
                             arena.boxed_borrowed(MemberUnit {
-                                grouped: u
-                                    .grouped
-                                    .load(std::sync::atomic::Ordering::Relaxed)
-                                    .into(),
+                                grouped: u.grouped.load(std::sync::atomic::Ordering::Relaxed).into(),
                                 has_deplibs: false,
                                 name,
                                 data,
@@ -105,10 +95,7 @@ fn materialize_one<'link>(
             } else {
                 let object = parse_object(storage, name, data)?;
                 object.origin = object.origin.with_rank(u.rank);
-                Ok(LoadedFile::Eager(with_archive_origin(
-                    object,
-                    (u.archive_name_len, u.rank),
-                )))
+                Ok(LoadedFile::Eager(with_archive_origin(object, (u.archive_name_len, u.rank))))
             }
         }
         RawInput::Member(u) => Ok(LoadedFile::Lazy(u)),
@@ -136,22 +123,14 @@ pub struct PreParsed<'link>(Vec<PreSlot<'link>>);
 
 impl<'link> PreParsed<'link> {
     pub fn new(n: usize) -> Self {
-        PreParsed(
-            (0..n)
-                .map(|_| PreSlot {
-                    object: OnceLock::new(),
-                    globals: OnceLock::new(),
-                })
-                .collect(),
-        )
+        PreParsed((0..n).map(|_| PreSlot { object: OnceLock::new(), globals: OnceLock::new() }).collect())
     }
     /// Retain the extraction pass's parser-native metadata for a lazy member.
     /// Rows are exactly parallel to that member's global symbol table.
     pub fn remember_globals(&self, idx: usize, globals: &'link [GsymMeta]) {
         let remembered = self.0[idx].globals.get_or_init(|| globals);
         assert!(
-            remembered.len() == globals.len()
-                && std::ptr::eq(remembered.as_ptr(), globals.as_ptr()),
+            remembered.len() == globals.len() && std::ptr::eq(remembered.as_ptr(), globals.as_ptr()),
             "file {idx} received two different prehashed global tables"
         );
     }
@@ -199,12 +178,7 @@ impl<'link> MaterializedInputs<'link> {
         dso_indices: Vec<usize>,
     ) -> Self {
         let (file_indices, files) = indexed.into_iter().unzip();
-        Self {
-            files,
-            dsos,
-            file_indices,
-            dso_indices,
-        }
+        Self { files, dsos, file_indices, dso_indices }
     }
 }
 
@@ -240,10 +214,7 @@ pub fn materialize_pre_indexed<'link>(
     // common object-only link) skips the parallel pass and its barrier.
     // The dense table holds borrows of the arena-resident objects — nothing
     // is moved or copied out of the arena.
-    let indexed: Vec<(usize, FileRef<'link>)> = if objs
-        .iter()
-        .any(|(_, f)| matches!(f, LoadedFile::Lazy(_)))
-    {
+    let indexed: Vec<(usize, FileRef<'link>)> = if objs.iter().any(|(_, f)| matches!(f, LoadedFile::Lazy(_))) {
         par_collect_ok(objs.into_par_iter().map(|(i, f)| {
             let obj = match f {
                 LoadedFile::Eager(obj) => Ok(obj),
@@ -302,29 +273,24 @@ pub fn materialize_selected_raw<'link>(
             other => objs.push((i, other)),
         }
     }
-    let indexed: Vec<(usize, FileRef<'link>)> =
-        par_collect_ok(objs.into_par_iter().map(|(i, unit)| {
-            let obj = match unit {
-                RawInput::Object(obj) => Ok(obj),
-                RawInput::Member(member) => match pre.and_then(|p| p.take(i)) {
-                    Some(result) => result,
-                    None => parse_object_prehashed(storage, member.name, member.data, member.meta)
-                        .map(|obj| {
-                            with_archive_origin(obj, (member.archive_name_len, member.rank))
-                        }),
-                },
-                // The driver only selects this path after proving no LTO unit
-                // remains, but keep the failure explicit if that invariant is
-                // ever weakened.
-                RawInput::Lto(_) => {
-                    return Err(bald_error::internal(
-                        "internal error: LTO unit in raw materialization",
-                    ));
-                }
-                RawInput::Dso(_) => unreachable!(),
-            }?;
-            Ok((i, obj))
-        }))?;
+    let indexed: Vec<(usize, FileRef<'link>)> = par_collect_ok(objs.into_par_iter().map(|(i, unit)| {
+        let obj = match unit {
+            RawInput::Object(obj) => Ok(obj),
+            RawInput::Member(member) => match pre.and_then(|p| p.take(i)) {
+                Some(result) => result,
+                None => parse_object_prehashed(storage, member.name, member.data, member.meta)
+                    .map(|obj| with_archive_origin(obj, (member.archive_name_len, member.rank))),
+            },
+            // The driver only selects this path after proving no LTO unit
+            // remains, but keep the failure explicit if that invariant is
+            // ever weakened.
+            RawInput::Lto(_) => {
+                return Err(bald_error::internal("internal error: LTO unit in raw materialization"));
+            }
+            RawInput::Dso(_) => unreachable!(),
+        }?;
+        Ok((i, obj))
+    }))?;
     Ok(MaterializedInputs::new(indexed, dsos, dso_indices))
 }
 

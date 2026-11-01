@@ -38,9 +38,7 @@ fn debug_name_refusals_rebuild_current_names_and_keep_timestamp_nulls() {
         );
         let link = |cold| {
             let mut command = Command::new(env!("CARGO_BIN_EXE_bald"));
-            command
-                .current_dir(dir)
-                .env("BALD_CACHE", if cold { "0" } else { "cache" });
+            command.current_dir(dir).env("BALD_CACHE", if cold { "0" } else { "cache" });
             if incremental {
                 command.arg("--incremental");
             }
@@ -65,18 +63,12 @@ fn debug_name_refusals_rebuild_current_names_and_keep_timestamp_nulls() {
                 .arg("out")
                 .output()
                 .unwrap();
-            assert!(
-                out.status.success(),
-                "{}",
-                String::from_utf8_lossy(&out.stderr)
-            );
+            assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
             String::from_utf8(out.stdout).unwrap()
         };
-        for (step, name, value, old) in [
-            (0, "before", 11, None),
-            (1, "afterr", 19, Some("before")),
-            (2, "before", 11, Some("afterr")),
-        ] {
+        for (step, name, value, old) in
+            [(0, "before", 11, None), (1, "afterr", 19, Some("before")), (2, "before", 11, Some("afterr"))]
+        {
             compile(
                 "edit",
                 &format!(
@@ -85,25 +77,12 @@ fn debug_name_refusals_rebuild_current_names_and_keep_timestamp_nulls() {
             );
             let log = link(false);
             if step != 0 {
-                assert!(
-                    !log.contains("null-link") && !log.contains("patch-link"),
-                    "{log}"
-                );
+                assert!(!log.contains("null-link") && !log.contains("patch-link"), "{log}");
             }
-            assert_eq!(
-                Command::new(dir.join("out")).status().unwrap().code(),
-                Some(value + 2)
-            );
-            checked(
-                Command::new("llvm-dwarfdump")
-                    .current_dir(dir)
-                    .args(["--verify", "out"]),
-            );
-            let names = Command::new("llvm-dwarfdump")
-                .current_dir(dir)
-                .args(["--debug-names", "out"])
-                .output()
-                .unwrap();
+            assert_eq!(Command::new(dir.join("out")).status().unwrap().code(), Some(value + 2));
+            checked(Command::new("llvm-dwarfdump").current_dir(dir).args(["--verify", "out"]));
+            let names =
+                Command::new("llvm-dwarfdump").current_dir(dir).args(["--debug-names", "out"]).output().unwrap();
             assert!(names.status.success());
             let names = String::from_utf8(names.stdout).unwrap();
             assert_eq!(names.matches("Name Index @").count(), 1, "{names}");

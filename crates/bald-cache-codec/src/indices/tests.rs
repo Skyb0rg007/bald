@@ -31,15 +31,9 @@ fn tuples_have_a_stable_header_and_checked_varints() {
 #[test]
 fn tuple_widths_and_full_host_values_roundtrip() {
     let values = [0, 1, 127, 128, 16383, 16384, usize::MAX];
-    let rows: Vec<_> = values
-        .iter()
-        .map(|&v| [v, v / 2, v.wrapping_add(1), !v])
-        .collect();
+    let rows: Vec<_> = values.iter().map(|&v| [v, v / 2, v.wrapping_add(1), !v]).collect();
     assert_eq!(decode::<4>(&encode(&rows).unwrap()), Some(rows));
-    assert_eq!(
-        decode::<1>(&encode(&[[usize::MAX]]).unwrap()),
-        Some(vec![[usize::MAX]])
-    );
+    assert_eq!(decode::<1>(&encode(&[[usize::MAX]]).unwrap()), Some(vec![[usize::MAX]]));
     assert_eq!(decode::<8>(&encode(&[[0; 8]]).unwrap()), Some(vec![[0; 8]]));
     assert_eq!(decode::<4>(&encode::<4>(&[]).unwrap()), Some(Vec::new()));
     let mut random = 0x123456789abcdef0u64;

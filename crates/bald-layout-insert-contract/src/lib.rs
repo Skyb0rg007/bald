@@ -7,21 +7,11 @@ use std::ops::Range;
 // Missing and self-owned anchors are rare; keep their lookup off the hot loop.
 #[cold]
 #[inline(never)]
-pub fn validate(
-    sc: &Sections,
-    arch: Arch,
-    anchor: &[u8],
-    commands: Range<usize>,
-) -> anyhow::Result<()> {
-    let describes =
-        |cmd: &Command| matches!(cmd, Command::Output(os) if os.name.as_bytes() == anchor);
+pub fn validate(sc: &Sections, arch: Arch, anchor: &[u8], commands: Range<usize>) -> anyhow::Result<()> {
+    let describes = |cmd: &Command| matches!(cmd, Command::Output(os) if os.name.as_bytes() == anchor);
     if sc.commands()[commands.clone()].iter().any(describes)
         && (sc.lld || !default_anchor(arch, anchor))
-        && !sc
-            .commands()
-            .iter()
-            .enumerate()
-            .any(|(index, cmd)| !commands.contains(&index) && describes(cmd))
+        && !sc.commands().iter().enumerate().any(|(index, cmd)| !commands.contains(&index) && describes(cmd))
     {
         anyhow::bail!(
             "cannot INSERT relative to the group's own section {}: no external anchor",
@@ -78,17 +68,10 @@ pub fn default_anchor(arch: Arch, name: &[u8]) -> bool {
     if matches!(name, b".relr.dyn" | b".relr.auth.dyn") {
         return true;
     }
-    if let Some(rel) = name.strip_prefix(if arch.uses_rela() {
-        b".rela.".as_slice()
-    } else {
-        b".rel.".as_slice()
-    }) {
+    if let Some(rel) = name.strip_prefix(if arch.uses_rela() { b".rela.".as_slice() } else { b".rel.".as_slice() }) {
         return matches!(rel, b"dyn" | b"plt");
     }
-    let ppc = matches!(
-        arch,
-        Arch::Ppc32 | Arch::Ppc64 | Arch::Ppc64Be | Arch::Ppc64V1
-    );
+    let ppc = matches!(arch, Arch::Ppc32 | Arch::Ppc64 | Arch::Ppc64Be | Arch::Ppc64V1);
     let small = ppc || arch.is_riscv() || arch.is_loongarch() || arch.is_sh4();
     if matches!(name, b".sdata" | b".sbss" | b".sdata2" | b".sbss2") {
         return small;
@@ -100,9 +83,7 @@ pub fn default_anchor(arch: Arch, name: &[u8]) -> bool {
         b".ARM.attributes" | b".note.gnu.arm.ident" => arch.is_arm() || arch.is_aarch64(),
         b".fixup" | b".got1" | b".got2" => arch == Arch::Ppc32,
         b".toc" | b".toc1" | b".tocbss" | b".opd" | b".branch_lt" => ppc && arch != Arch::Ppc32,
-        b".iplt" => {
-            ppc || arch.is_arm() || arch.is_sh4() || matches!(arch, Arch::Sparc64 | Arch::M68k)
-        }
+        b".iplt" => ppc || arch.is_arm() || arch.is_sh4() || matches!(arch, Arch::Sparc64 | Arch::M68k),
         b".stack" => arch.is_sh4(),
         _ => false,
     }
@@ -111,10 +92,7 @@ pub fn default_anchor(arch: Arch, name: &[u8]) -> bool {
 /// An INSERT group cannot establish its own anchor through a cycle of groups.
 /// Default-script anchors are independent in the GNU personality. Keep this
 /// work on INSERT-only links, outside ordinary output-section ordering.
-pub fn group_order(
-    sc: &Sections,
-    arch: Arch,
-) -> anyhow::Result<std::borrow::Cow<'static, [usize]>> {
+pub fn group_order(sc: &Sections, arch: Arch) -> anyhow::Result<std::borrow::Cow<'static, [usize]>> {
     if sc.insert().is_none() {
         return Ok(std::borrow::Cow::Borrowed(&[]));
     }
@@ -129,13 +107,10 @@ pub fn group_order(
             continue;
         }
         let external = sc.commands().iter().enumerate().rfind(|(ci, command)| {
-            !own.contains(ci)
-                && matches!(command, Command::Output(os) if os.name.as_bytes() == anchor)
+            !own.contains(ci) && matches!(command, Command::Output(os) if os.name.as_bytes() == anchor)
         });
         if let Some((command, _)) = external {
-            edges[i] = groups
-                .iter()
-                .position(|(_, range)| range.contains(&command));
+            edges[i] = groups.iter().position(|(_, range)| range.contains(&command));
         }
     }
     let mut state = vec![0u8; groups.len()];
@@ -160,11 +135,7 @@ pub fn group_order(
     }
     // LLD applies valid INSERT commands in document order. GNU forward
     // dependencies can otherwise detach an explicitly described section.
-    Ok(std::borrow::Cow::Owned(if sc.lld {
-        (0..groups.len()).collect()
-    } else {
-        order
-    }))
+    Ok(std::borrow::Cow::Owned(if sc.lld { (0..groups.len()).collect() } else { order }))
 }
 /// Empty descriptions still mark positions within an INSERT group. Resolve
 /// them to a neighboring emitted description, or their group's own anchor.
@@ -176,24 +147,17 @@ pub fn effective_anchor<'a>(
 ) -> (&'a [u8], bool) {
     for _ in sc.insert_groups() {
         let Some(ci) = sc.commands().iter().enumerate().find_map(|(ci, command)| {
-            (!sc.dropped(ci)
-                && matches!(command, Command::Output(os) if os.name.as_bytes() == anchor))
-            .then_some(ci)
+            (!sc.dropped(ci) && matches!(command, Command::Output(os) if os.name.as_bytes() == anchor)).then_some(ci)
         }) else {
             break;
         };
         if present(ci) {
             break;
         }
-        let Some((insert, mut range)) = sc.insert_groups().find(|(_, range)| range.contains(&ci))
-        else {
+        let Some((insert, mut range)) = sc.insert_groups().find(|(_, range)| range.contains(&ci)) else {
             break;
         };
-        let preceding = range
-            .clone()
-            .take_while(|&i| i < ci)
-            .filter(|&i| present(i))
-            .last();
+        let preceding = range.clone().take_while(|&i| i < ci).filter(|&i| present(i)).last();
         let following = range.find(|&i| i > ci && present(i));
         if let Some(neighbor) = preceding.or(following) {
             let Command::Output(output) = &sc.commands()[neighbor] else {
@@ -250,8 +214,7 @@ pub fn lld_synthetic(arch: Arch, anchor: &[u8]) -> bool {
 pub fn permits_absent(sc: &Sections, arch: Arch, anchor: &[u8]) -> bool {
     ((!sc.lld && default_anchor(arch, anchor)) || (sc.lld && lld_synthetic(arch, anchor)))
         || sc.commands().iter().enumerate().any(|(ci, command)| {
-            !sc.dropped(ci)
-                && matches!(command, Command::Output(os) if os.name.as_bytes() == anchor)
+            !sc.dropped(ci) && matches!(command, Command::Output(os) if os.name.as_bytes() == anchor)
         })
 }
 
@@ -404,52 +367,30 @@ pub fn default_order(name: &[u8], flags: u64, sh_type: u32) -> u16 {
     } else if flags & SHF_ALLOC == 0 {
         b".debug".as_slice()
     } else if flags & SHF_TLS != 0 {
-        if sh_type == SHT_NOBITS {
-            b".tbss"
-        } else {
-            b".tdata"
-        }
+        if sh_type == SHT_NOBITS { b".tbss" } else { b".tdata" }
     } else if flags & SHF_WRITE != 0 {
-        if sh_type == SHT_NOBITS {
-            b".bss"
-        } else {
-            b".data"
-        }
+        if sh_type == SHT_NOBITS { b".bss" } else { b".data" }
     } else if flags & SHF_EXECINSTR != 0 {
         b".text"
     } else {
         b".rodata"
     };
-    STATEMENTS
-        .iter()
-        .position(|&statement| statement == class)
-        .unwrap() as u16
+    STATEMENTS.iter().position(|&statement| statement == class).unwrap() as u16
 }
 
 pub fn duplicate_unwind(name: &[u8]) -> bool {
-    matches!(
-        name,
-        b".eh_frame" | b".sframe" | b".gnu_extab" | b".gcc_except_table" | b".exception_ranges"
-    )
+    matches!(name, b".eh_frame" | b".sframe" | b".gnu_extab" | b".gcc_except_table" | b".exception_ranges")
 }
 /// BEFORE inserts after the previous surviving output statement, ahead of
 /// the data-alignment assignment before a writable unwind description.
 pub fn anchor_order(name: &[u8], after: bool, flags: u64, sh_type: u32) -> u16 {
-    let flags = if duplicate_unwind(name) && !after {
-        flags & !bald_elf_types::SHF_WRITE
-    } else {
-        flags
-    };
+    let flags = if duplicate_unwind(name) && !after { flags & !bald_elf_types::SHF_WRITE } else { flags };
     default_order(name, flags, sh_type)
 }
 
 /// The default-script statement containing an inserted output. Follow other
 /// INSERT groups' anchors without making empty descriptions disappear.
-pub fn inserted_order(
-    sc: &Sections,
-    command: usize,
-    existing: impl Fn(&[u8]) -> Option<u16>,
-) -> Option<u16> {
+pub fn inserted_order(sc: &Sections, command: usize, existing: impl Fn(&[u8]) -> Option<u16>) -> Option<u16> {
     inserted_position(sc, command, existing).map(|(order, _)| order)
 }
 
@@ -461,28 +402,20 @@ pub fn inserted_position(
 ) -> Option<(u16, bool)> {
     let mut command = command;
     for _ in sc.insert_groups() {
-        let (insert, _) = sc
-            .insert_groups()
-            .find(|(_, range)| range.contains(&command))?;
+        let (insert, _) = sc.insert_groups().find(|(_, range)| range.contains(&command))?;
         let name = insert.section.as_bytes();
         if let Some((other, _)) = sc.commands().iter().enumerate().find(|(index, entry)| {
-            *index != command
-                && matches!(entry, Command::Output(output) if output.name.as_bytes() == name)
+            *index != command && matches!(entry, Command::Output(output) if output.name.as_bytes() == name)
         }) {
             command = other;
         } else {
             if !sc.lld && name == b".tdata" && !insert.after {
-                let preceding = [
-                    b".eh_frame".as_slice(),
-                    b".sframe",
-                    b".gnu_extab",
-                    b".gcc_except_table",
-                    b".exception_ranges",
-                ]
-                .into_iter()
-                .filter_map(&existing)
-                .filter(|&rank| rank >= DATA_START_ORDER)
-                .max();
+                let preceding =
+                    [b".eh_frame".as_slice(), b".sframe", b".gnu_extab", b".gcc_except_table", b".exception_ranges"]
+                        .into_iter()
+                        .filter_map(&existing)
+                        .filter(|&rank| rank >= DATA_START_ORDER)
+                        .max();
                 return Some((preceding.unwrap_or(DATA_START_ORDER - 1), true));
             }
             let order = if duplicate_unwind(name) && !insert.after {
@@ -513,15 +446,7 @@ pub fn lld_synthetic_header(name: &[u8], now: bool) -> (&[u8], u64, u32) {
         b".got.plt" if !now => b".data.tail",
         _ => name,
     };
-    (
-        order_name,
-        flags,
-        if matches!(name, b".bss" | b".bss.rel.ro") {
-            SHT_NOBITS
-        } else {
-            SHT_PROGBITS
-        },
-    )
+    (order_name, flags, if matches!(name, b".bss" | b".bss.rel.ro") { SHT_NOBITS } else { SHT_PROGBITS })
 }
 
 /// LLD's empty unwind table ends the read-only run before executable code.

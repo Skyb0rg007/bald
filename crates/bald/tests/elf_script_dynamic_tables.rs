@@ -10,9 +10,7 @@ fn word(bytes: &[u8], at: usize) -> u64 {
 fn sections(bytes: &[u8]) -> Vec<&[u8]> {
     let start = word(bytes, 40) as usize;
     let count = u16::from_le_bytes(bytes[60..62].try_into().unwrap()) as usize;
-    (0..count)
-        .map(|i| &bytes[start + i * 64..start + (i + 1) * 64])
-        .collect()
+    (0..count).map(|i| &bytes[start + i * 64..start + (i + 1) * 64]).collect()
 }
 fn kind(s: &[u8]) -> u32 {
     u32::from_le_bytes(s[4..8].try_into().unwrap())
@@ -42,11 +40,7 @@ fn link(script: &str, lld: bool, extra: &[&str]) -> Vec<u8> {
         .arg(t.path("out"))
         .output()
         .unwrap();
-    assert!(
-        out.status.success(),
-        "{}",
-        String::from_utf8_lossy(&out.stderr)
-    );
+    assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
     std::fs::read(t.path("out")).unwrap()
 }
 #[test]
@@ -61,41 +55,20 @@ fn scripted_dynamic_table_spans() {
         (false, ".rela.dyn : { *(.rela.data.*) }"),
         (false, ".rela.dyn : { *(.rela.got) }"),
         (true, ".rela.dyn : { *(.rela*) }"),
-        (
-            true,
-            ".rela.dyn : { *(.rela.plt) } .rela.dyn2 : { *(.rela.dyn) }",
-        ),
-        (
-            true,
-            ".rela.dyn : { *(.rela.plt) } .rela.plt : { *(.rela.dyn) }",
-        ),
+        (true, ".rela.dyn : { *(.rela.plt) } .rela.dyn2 : { *(.rela.dyn) }"),
+        (true, ".rela.dyn : { *(.rela.plt) } .rela.plt : { *(.rela.dyn) }"),
         (true, ".rela.dyn : { *(.rela.plt) *(.rela.dyn) }"),
     ] {
-        let bytes = link(
-            &format!("SECTIONS {{ . = SIZEOF_HEADERS; {host} }}"),
-            lld,
-            &[],
-        );
+        let bytes = link(&format!("SECTIONS {{ . = SIZEOF_HEADERS; {host} }}"), lld, &[]);
         let secs = sections(&bytes);
         let dynamic = secs.iter().find(|s| kind(s) == 6).unwrap();
         let entries = body(&bytes, dynamic);
-        let tag = |tag| {
-            entries
-                .chunks_exact(16)
-                .find(|e| word(e, 0) == tag)
-                .map(|e| word(e, 8))
-                .unwrap()
-        };
+        let tag = |tag| entries.chunks_exact(16).find(|e| word(e, 0) == tag).map(|e| word(e, 8)).unwrap();
         assert_eq!(tag(2), 24); // One PLT record, regardless of foreign inputs.
         let addr = tag(23);
         let host = secs
             .iter()
-            .find(|s| {
-                word(s, 16) <= addr
-                    && addr < word(s, 16) + word(s, 32)
-                    && word(s, 8) & 2 != 0
-                    && kind(s) != 8
-            })
+            .find(|s| word(s, 16) <= addr && addr < word(s, 16) + word(s, 32) && word(s, 8) & 2 != 0 && kind(s) != 8)
             .unwrap_or_else(|| panic!("missing PLT span: lld={lld}, {host}, address={addr:x}"));
         let offset = (word(host, 24) + addr - word(host, 16)) as usize;
         assert_eq!(word(&bytes, offset + 8) as u32, 7); // JUMP_SLOT
@@ -103,12 +76,7 @@ fn scripted_dynamic_table_spans() {
         assert_ne!(addr, 0);
         let host = secs
             .iter()
-            .find(|s| {
-                word(s, 16) <= addr
-                    && addr < word(s, 16) + word(s, 32)
-                    && word(s, 8) & 2 != 0
-                    && kind(s) != 8
-            })
+            .find(|s| word(s, 16) <= addr && addr < word(s, 16) + word(s, 32) && word(s, 8) & 2 != 0 && kind(s) != 8)
             .unwrap();
         let offset = (word(host, 24) + addr - word(host, 16)) as usize;
         assert_ne!(word(&bytes, offset + 8) as u32, 7); // Dynamic records never alias JMPREL.
@@ -119,10 +87,9 @@ fn info_packed_relocation_tables() {
     if !elf_x86_64_host() {
         return;
     }
-    for (input, option, expected) in [
-        (".relr.dyn", "--pack-dyn-relocs=relr", 19),
-        (".rela.dyn", "--pack-dyn-relocs=android", 0x60000002),
-    ] {
+    for (input, option, expected) in
+        [(".relr.dyn", "--pack-dyn-relocs=relr", 19), (".rela.dyn", "--pack-dyn-relocs=android", 0x60000002)]
+    {
         let bytes = link(
             &format!(
                 "SECTIONS {{ . = 0x1000; .text : {{ *(.text) }} .data : {{ *(.data .data.*) }} .foo (INFO) : {{ *({input}) }} }}"
@@ -131,10 +98,7 @@ fn info_packed_relocation_tables() {
             &[option],
         );
         let secs = sections(&bytes);
-        let section = secs
-            .iter()
-            .find(|s| kind(s) == expected)
-            .expect("packed section type");
+        let section = secs.iter().find(|s| kind(s) == expected).expect("packed section type");
         assert_eq!(word(section, 8) & 2, 0);
         let contents = body(&bytes, section);
         assert!(contents.iter().any(|b| *b != 0));

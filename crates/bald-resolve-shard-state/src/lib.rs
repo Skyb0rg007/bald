@@ -2,9 +2,7 @@
 pub mod undefined;
 use bald_input_name::NameHashKeys;
 use bald_input_types::{FileId, FileRef, GlobalId};
-use bald_resolve_types::{
-    FileOccurrences, Global, NSHARDS, OccName, PositionalHistory, Shard, WrappedOccurrence,
-};
+use bald_resolve_types::{FileOccurrences, Global, NSHARDS, OccName, PositionalHistory, Shard, WrappedOccurrence};
 use rustc_hash::FxHashMap;
 /// Per-shard phase-2 output, held between `resolve_mid` and
 /// `resolve_finish` so gc can peek at section definitions mid-resolution.
@@ -51,18 +49,13 @@ pub enum UnrebasedPositionalHistory {
 impl UnrebasedPositionalHistory {
     pub fn rebase(self, base: u32) -> PositionalHistory {
         match self {
-            Self::Demand { global, file } => PositionalHistory::Demand {
-                global: global.rebase(base),
-                file,
-            },
-            Self::WeakDefinition { global, file } => PositionalHistory::WeakDefinition {
-                global: global.rebase(base),
-                file,
-            },
-            Self::CommonDefinition { global } => PositionalHistory::CommonDefinition {
-                global: global.rebase(base),
-                copy_alignment: 0,
-            },
+            Self::Demand { global, file } => PositionalHistory::Demand { global: global.rebase(base), file },
+            Self::WeakDefinition { global, file } => {
+                PositionalHistory::WeakDefinition { global: global.rebase(base), file }
+            }
+            Self::CommonDefinition { global } => {
+                PositionalHistory::CommonDefinition { global: global.rebase(base), copy_alignment: 0 }
+            }
         }
     }
 }
@@ -74,10 +67,8 @@ pub const LOCAL_MASK: u32 = (1 << SHARD_SHIFT) - 1;
 // lowering SHARD_SHIFT silently overwrites the index field — release builds
 // have only a debug_assert to catch it, and it manifests as an out-of-bounds
 // panic far from the cause. Fail the build instead.
-const _: () = assert!(
-    NSHARDS <= 1 << (32 - SHARD_SHIFT),
-    "NSHARDS exceeds the shard bits above SHARD_SHIFT: lower SHARD_SHIFT"
-);
+const _: () =
+    assert!(NSHARDS <= 1 << (32 - SHARD_SHIFT), "NSHARDS exceeds the shard bits above SHARD_SHIFT: lower SHARD_SHIFT");
 
 /// Index of a global within one resolution shard, before the shard tables
 /// are concatenated into the final global table.
@@ -195,11 +186,7 @@ pub fn unique_sources<'a>(
                 || sym.is_common()
                 || obj
                     .sym_real_section(occ.sym as usize)
-                    .is_some_and(|section| {
-                        discarded[file]
-                            .as_ref()
-                            .is_some_and(|mask| mask[section.index()])
-                    })
+                    .is_some_and(|section| discarded[file].as_ref().is_some_and(|mask| mask[section.index()]))
             {
                 continue;
             }

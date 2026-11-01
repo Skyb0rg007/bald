@@ -27,9 +27,7 @@ pub fn intern<'a>(lazy: &[Lazy<'a>], archive_pool: Option<&ArchivePool>) -> Prov
     });
     let mut member_lengths = Vec::with_capacity(lazy.len());
     let member_ids = if let Some(pool) = parallel_names {
-        let inputs = lazy
-            .iter()
-            .flat_map(|member| member.definitions.iter().copied());
+        let inputs = lazy.iter().flat_map(|member| member.definitions.iter().copied());
         let (built, ids) = Names::parallel_inputs(inputs, provider_names, pool);
         names = built;
         member_lengths.extend(lazy.iter().map(|member| member.definitions.len()));
@@ -42,12 +40,7 @@ pub fn intern<'a>(lazy: &[Lazy<'a>], archive_pool: Option<&ArchivePool>) -> Prov
         for member in lazy {
             let start = ids.len();
             if member.bitcode_metadata.is_none() {
-                ids.extend(
-                    member
-                        .definitions
-                        .iter()
-                        .map(|&name| names.intern_input(name)),
-                );
+                ids.extend(member.definitions.iter().map(|&name| names.intern_input(name)));
             } else {
                 ids.extend(member.definitions().map(|name| names.intern(name)));
             }
@@ -55,12 +48,7 @@ pub fn intern<'a>(lazy: &[Lazy<'a>], archive_pool: Option<&ArchivePool>) -> Prov
         }
         ids
     };
-    Providers {
-        names,
-        ids: member_ids,
-        lengths: member_lengths,
-        count: provider_names,
-    }
+    Providers { names, ids: member_ids, lengths: member_lengths, count: provider_names }
 }
 pub fn order(
     names: &Names<'_>,
@@ -68,9 +56,7 @@ pub fn order(
     lazy: &[Lazy<'_>],
     member_definitions: &[&[usize]],
 ) -> Result<IdMemberOrder> {
-    if provider_names == names.symbol_count()
-        && lazy.iter().all(|member| member.bitcode_metadata.is_none())
-    {
+    if provider_names == names.symbol_count() && lazy.iter().all(|member| member.bitcode_metadata.is_none()) {
         IdMemberOrder::new_unique(names.symbol_count(), member_definitions)
     } else {
         IdMemberOrder::new(names.symbol_count(), member_definitions)

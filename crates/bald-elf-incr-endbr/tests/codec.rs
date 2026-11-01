@@ -3,13 +3,7 @@ use bald_elf_incr_endbr_codec::{Head, Member, Targets, decode, encode};
 #[test]
 fn members_preserve_pre_rewrite_bytes_and_source_guards() {
     let members = vec![
-        Member {
-            bindings: Vec::new(),
-            owner: None,
-            references: Vec::new(),
-            name: String::new(),
-            heads: Vec::new(),
-        },
+        Member { bindings: Vec::new(), owner: None, references: Vec::new(), name: String::new(), heads: Vec::new() },
         Member {
             bindings: Vec::new(),
             owner: None,
@@ -22,11 +16,7 @@ fn members_preserve_pre_rewrite_bytes_and_source_guards() {
                     value: 4,
                     rewritten: true,
                     complete: true,
-                    baseline: bald_elf_incr_cet_state::Target {
-                        count: 0,
-                        hard: false,
-                        raw: true,
-                    },
+                    baseline: bald_elf_incr_cet_state::Target { count: 0, hard: false, raw: true },
                 },
                 Head {
                     offset: 0x210,
@@ -34,11 +24,7 @@ fn members_preserve_pre_rewrite_bytes_and_source_guards() {
                     value: 0,
                     rewritten: false,
                     complete: true,
-                    baseline: bald_elf_incr_cet_state::Target {
-                        count: 0,
-                        hard: false,
-                        raw: true,
-                    },
+                    baseline: bald_elf_incr_cet_state::Target { count: 0, hard: false, raw: true },
                 },
             ],
         },
@@ -74,11 +60,7 @@ fn compact_and_wide_coordinates_preserve_every_bit() {
                         value: if values { u64::MAX } else { 0 },
                         rewritten: true,
                         complete: true,
-                        baseline: bald_elf_incr_cet_state::Target {
-                            count: 0,
-                            hard: false,
-                            raw: true,
-                        },
+                        baseline: bald_elf_incr_cet_state::Target { count: 0, hard: false, raw: true },
                     },
                     Head {
                         offset: if wide { u64::MAX } else { 17 },
@@ -86,11 +68,7 @@ fn compact_and_wide_coordinates_preserve_every_bit() {
                         value: 0,
                         rewritten: false,
                         complete: true,
-                        baseline: bald_elf_incr_cet_state::Target {
-                            count: 0,
-                            hard: false,
-                            raw: true,
-                        },
+                        baseline: bald_elf_incr_cet_state::Target { count: 0, hard: false, raw: true },
                     },
                 ],
             }];
@@ -109,11 +87,7 @@ fn compact_and_wide_coordinates_preserve_every_bit() {
                 value: 0,
                 rewritten: i % 2 == 0,
                 complete: true,
-                baseline: bald_elf_incr_cet_state::Target {
-                    count: 0,
-                    hard: false,
-                    raw: true,
-                },
+                baseline: bald_elf_incr_cet_state::Target { count: 0, hard: false, raw: true },
             })
             .collect(),
     }];
@@ -132,11 +106,7 @@ fn compact_and_wide_coordinates_preserve_every_bit() {
                 value: 0,
                 rewritten: false,
                 complete: true,
-                baseline: bald_elf_incr_cet_state::Target {
-                    count: 0,
-                    hard: false,
-                    raw: true,
-                },
+                baseline: bald_elf_incr_cet_state::Target { count: 0, hard: false, raw: true },
             },
             Head {
                 offset: 2,
@@ -144,11 +114,7 @@ fn compact_and_wide_coordinates_preserve_every_bit() {
                 value: 0,
                 rewritten: false,
                 complete: true,
-                baseline: bald_elf_incr_cet_state::Target {
-                    count: 0,
-                    hard: false,
-                    raw: true,
-                },
+                baseline: bald_elf_incr_cet_state::Target { count: 0, hard: false, raw: true },
             },
         ],
     }]);
@@ -213,12 +179,7 @@ fn raw_landing_pads_only_rewrite_without_indirect_or_hard_roots() {
     }
     assert!(Target::decode(&[0; 8]).is_none());
     assert!(Target::decode(&[0; 10]).is_none());
-    let mut unknown = Target {
-        raw: false,
-        hard: false,
-        count: 0,
-    }
-    .encode();
+    let mut unknown = Target { raw: false, hard: false, count: 0 }.encode();
     unknown[8] = 4;
     assert!(Target::decode(&unknown).is_none());
 }
@@ -237,11 +198,7 @@ fn owner_baselines_preserve_nonzero_counts_and_owner_extremes() {
                 value: 0,
                 complete: true,
                 rewritten: false,
-                baseline: bald_elf_incr_cet_state::Target {
-                    count: u64::MAX,
-                    hard: true,
-                    raw: true,
-                },
+                baseline: bald_elf_incr_cet_state::Target { count: u64::MAX, hard: true, raw: true },
             }],
         }];
         let bytes = encode(&members);
@@ -260,16 +217,7 @@ fn selected_binding_directory_roundtrips_and_rejects_duplicate_or_unsorted_indic
         owner: None,
         heads: Vec::new(),
         references: Vec::new(),
-        bindings: vec![
-            Binding {
-                index: 3,
-                address: 0,
-            },
-            Binding {
-                index: 9,
-                address: u64::MAX,
-            },
-        ],
+        bindings: vec![Binding { index: 3, address: 0 }, Binding { index: 9, address: u64::MAX }],
     }];
     assert_eq!(decode(&encode(&members)), Some(members.clone()));
     members[0].bindings[1].index = 3;

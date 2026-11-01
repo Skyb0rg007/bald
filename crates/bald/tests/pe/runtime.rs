@@ -48,21 +48,14 @@ int entry(void){ return pick(1) + pfn(2) + table[0]; }
 #[test]
 #[cfg(windows)]
 fn rust_gnullvm_standard_library_program_links_and_runs() {
-    let version = Command::new("rustc")
-        .args(["--version", "--verbose"])
-        .output()
-        .expect("run rustc --version");
+    let version = Command::new("rustc").args(["--version", "--verbose"]).output().expect("run rustc --version");
     let version = String::from_utf8_lossy(&version.stdout);
     if !version.contains("host: x86_64-pc-windows-gnullvm") {
         eprintln!("skipping: rustc host is not x86_64-pc-windows-gnullvm");
         return;
     }
 
-    if !Command::new("clang")
-        .arg("--version")
-        .output()
-        .is_ok_and(|output| output.status.success())
-    {
+    if !Command::new("clang").arg("--version").output().is_ok_and(|output| output.status.success()) {
         eprintln!("skipping: clang is unavailable");
         return;
     }
@@ -71,11 +64,8 @@ fn rust_gnullvm_standard_library_program_links_and_runs() {
     // clang stays the driver (it supplies the CRT and libraries); bald is its linker.
     let driver = t.path("bald-clang.cmd");
     let bald = env!("CARGO_BIN_EXE_bald").replace('%', "%%");
-    std::fs::write(
-        &driver,
-        format!("@echo off\r\nclang --target=x86_64-w64-windows-gnu --ld-path=\"{bald}\" %*\r\n"),
-    )
-    .unwrap();
+    std::fs::write(&driver, format!("@echo off\r\nclang --target=x86_64-w64-windows-gnu --ld-path=\"{bald}\" %*\r\n"))
+        .unwrap();
     let source = t.path("rust_windows.rs");
     std::fs::write(
         &source,
@@ -112,8 +102,5 @@ fn main() {
     let (output, timed_out) = output_with_timeout(&mut command, Duration::from_secs(15));
     assert!(!timed_out, "Rust executable timed out");
     assert_eq!(output.status.code(), Some(0), "{}", stderr(&output));
-    assert_eq!(
-        String::from_utf8_lossy(&output.stdout),
-        "rust-win 42 true\n"
-    );
+    assert_eq!(String::from_utf8_lossy(&output.stdout), "rust-win 42 true\n");
 }

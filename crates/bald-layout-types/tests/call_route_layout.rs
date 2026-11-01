@@ -2,8 +2,8 @@
 use bald_input_types::{InputSectionId, SectionRelocationId};
 use bald_layout_placement::Deletions;
 use bald_layout_types::{
-    DynamicState, ImageLayout, Layout, MetadataLayout, OutputRelocationSection, RelocationLayout,
-    ScriptLayout, SectionLayout, SymbolLayout, SyntheticLayout, TargetLayout, X86JumpFlip,
+    DynamicState, ImageLayout, Layout, MetadataLayout, OutputRelocationSection, RelocationLayout, ScriptLayout,
+    SectionLayout, SymbolLayout, SyntheticLayout, TargetLayout, X86JumpFlip,
 };
 use bald_veneer_routes::VeneerRoutes;
 use rustc_hash::FxHashMap;
@@ -53,10 +53,7 @@ fn specialized_calls_preserve_legacy_hot_field_offsets() {
         size_of::<LegacyRelocations>() + size_of::<Option<Box<bald_layout_types::AuthDataSites>>>(),
         size_of::<RelocationLayout>()
     );
-    assert_eq!(
-        align_of::<LegacyRelocations>(),
-        align_of::<RelocationLayout>()
-    );
+    assert_eq!(align_of::<LegacyRelocations>(), align_of::<RelocationLayout>());
     same_offsets!(LegacyRelocations, RelocationLayout;
         emit_relocs, abs64_sites, global_flags, deletions, veneers,
         veneer_route, erratum_patches, jump_sites, branch_routes, x86_jump_flips, relr);

@@ -15,11 +15,7 @@ pub struct SegmentLimits {
 }
 
 impl SegmentLimits {
-    pub fn new(
-        objects: &[Object],
-        functions: &[(usize, usize)],
-        protected: &[bool],
-    ) -> anyhow::Result<Self> {
+    pub fn new(objects: &[Object], functions: &[(usize, usize)], protected: &[bool]) -> anyhow::Result<Self> {
         let mut limits = Self::default();
         for &(oi, ci) in functions {
             if !protected[oi] {
@@ -33,10 +29,7 @@ impl SegmentLimits {
                     let mut reader = Reader::new(&objects[oi].code[ci].bytes[offset..]);
                     reader.u32()?;
                     let max = ((1u64 << (7 * reader.pos)) - 1).min(u64::from(u32::MAX)) as u32;
-                    bounds
-                        .entry((oi, index))
-                        .and_modify(|old| *old = (*old).min(max))
-                        .or_insert(max);
+                    bounds.entry((oi, index)).and_modify(|old| *old = (*old).min(max)).or_insert(max);
                 }
             }
         }
@@ -45,16 +38,9 @@ impl SegmentLimits {
 
     /// Assign passive element IDs in the same width-preserving order for
     /// both relocatable and final output.
-    pub fn assign_elements<T>(
-        &self,
-        elements: &mut [(usize, usize, T)],
-    ) -> HashMap<(usize, usize), u32> {
+    pub fn assign_elements<T>(&self, elements: &mut [(usize, usize, T)]) -> HashMap<(usize, usize), u32> {
         order_segments(elements, |&(oi, ei, _)| self.element(&(oi, ei)));
-        elements
-            .iter()
-            .enumerate()
-            .map(|(index, &(oi, ei, _))| ((oi, ei), index as u32))
-            .collect()
+        elements.iter().enumerate().map(|(index, &(oi, ei, _))| ((oi, ei), index as u32)).collect()
     }
 
     pub fn data(&self, key: &(usize, usize)) -> u32 {
@@ -70,11 +56,7 @@ impl SegmentLimits {
 /// exists. Preserve input order when it already fits, and break ties stably.
 /// If the limits are infeasible, the code-growth guard still rejects the link.
 pub fn order_segments<T>(items: &mut [T], limit: impl Fn(&T) -> u32) {
-    if items
-        .iter()
-        .enumerate()
-        .any(|(i, item)| i as u64 > u64::from(limit(item)))
-    {
+    if items.iter().enumerate().any(|(i, item)| i as u64 > u64::from(limit(item))) {
         items.sort_by_key(limit);
     }
 }
@@ -88,10 +70,7 @@ pub fn protected_objects(
     let mut protected = vec![false; objects.len()];
     for oi in active {
         for custom in &objects[oi].custom {
-            if custom.chunk.discarded
-                || !custom.name.starts_with(".debug_")
-                || !opts.keep_custom(&custom.name)
-            {
+            if custom.chunk.discarded || !custom.name.starts_with(".debug_") || !opts.keep_custom(&custom.name) {
                 continue;
             }
             protected[oi] = true;
@@ -121,11 +100,6 @@ mod tests {
         let mut items = [(0, u32::MAX), (1, 3), (2, 1), (3, 1), (4, 3)];
         order_segments(&mut items, |item| item.1);
         assert_eq!(items.map(|item| item.0), [2, 3, 1, 4, 0]);
-        assert!(
-            items
-                .iter()
-                .enumerate()
-                .all(|(i, item)| i <= item.1 as usize)
-        );
+        assert!(items.iter().enumerate().all(|(i, item)| i <= item.1 as usize));
     }
 }

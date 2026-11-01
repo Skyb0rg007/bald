@@ -4,8 +4,8 @@ mod map;
 
 use bald_test_support_lld::{Flavor, reference_lld};
 use bald_test_support_pe::pe::{
-    P, assert_exit_in_prefix, assert_ok, bald, bald_as_lld_link, file_has_u64, has, header_field,
-    lld_link, output_with_timeout, pe_section_bytes, readobj, run, run_err, stderr, tools,
+    P, assert_exit_in_prefix, assert_ok, bald, bald_as_lld_link, file_has_u64, has, header_field, lld_link,
+    output_with_timeout, pe_section_bytes, readobj, run, run_err, stderr, tools,
 };
 use std::{
     path::{Path, PathBuf},
@@ -39,10 +39,7 @@ fn common_symbols_are_allocated_not_undefined() {
     let exe = t.link_bald("common.exe", "entry", &[&a, &b]);
 
     let secs = readobj(&["--sections"], &exe);
-    assert!(
-        secs.contains(".bss"),
-        "no .bss section for the common symbols:\n{secs}"
-    );
+    assert!(secs.contains(".bss"), "no .bss section for the common symbols:\n{secs}");
     // 4 bytes for shared_common and 8 for the widened other_common, plus
     // alignment: not a per-object copy of both.
     let vsize = secs
@@ -68,13 +65,9 @@ fn duplicate_external_definitions_are_rejected_unless_allowed() {
     let t = P::new();
     let first = t.cc("first.c", "int clash(void){return 1;}\n");
     let second = t.cc("second.c", "int clash(void){return 2;}\n");
-    let entry = t.cc(
-        "entry.c",
-        "int clash(void); int mainCRTStartup(void){return clash();}\n",
-    );
+    let entry = t.cc("entry.c", "int clash(void); int mainCRTStartup(void){return clash();}\n");
 
-    let error =
-        run_err(bald("mainCRTStartup", &t.path("duplicate.exe")).args([&entry, &first, &second]));
+    let error = run_err(bald("mainCRTStartup", &t.path("duplicate.exe")).args([&entry, &first, &second]));
     assert!(error.contains("duplicate symbol `clash`"), "{error}");
 
     run(bald("mainCRTStartup", &t.path("multiple.exe"))
@@ -93,14 +86,8 @@ fn weak_external_uses_its_auxiliary_fallback() {
         return;
     }
     let t = P::new();
-    let weak = t.cc(
-        "weak.c",
-        "__attribute__((weak)) int chosen(void){ return 41; }\n",
-    );
-    let main_obj = t.cc(
-        "weak_main.c",
-        "int chosen(void); int mainCRTStartup(void){ return chosen()+1; }\n",
-    );
+    let weak = t.cc("weak.c", "__attribute__((weak)) int chosen(void){ return 41; }\n");
+    let main_obj = t.cc("weak_main.c", "int chosen(void); int mainCRTStartup(void){ return chosen()+1; }\n");
     let bald = t.link_bald("weak.exe", "mainCRTStartup", &[&weak, &main_obj]);
     let lld = t.link_lld("weak_lld.exe", "mainCRTStartup", &[&weak, &main_obj]);
     let prefix = t.path("wineprefix-weak");
@@ -124,21 +111,13 @@ fn absolute_definitions_take_precedence_over_fallback_aliases() {
         let entry_name = if width == 8 { "entry" } else { "_entry" };
         let absolute = t.cc_flags(target, "absolute.s", ".globl chosen\nchosen = 42\n", &[]);
         for weak in [false, true] {
-            let alias = if weak {
-                ".weak chosen\n.set chosen, fallback\n"
-            } else {
-                ""
-            };
+            let alias = if weak { ".weak chosen\n.set chosen, fallback\n" } else { "" };
             let source = t.cc_flags(target, "use.s", &format!(
                 "{alias}.text\n.globl {entry_name}\n{entry_name}:\n{entry_body}\n.data\n.globl fallback\nfallback: .long 99\nprobe: {} chosen\n",
                 if width == 8 { ".quad" } else { ".long" }
             ), &[]);
             for reverse in [false, true] {
-                let inputs = if reverse {
-                    [&source, &absolute]
-                } else {
-                    [&absolute, &source]
-                };
+                let inputs = if reverse { [&source, &absolute] } else { [&absolute, &source] };
                 for (tag, mut linker) in [
                     ("bald", bald(entry_name, &t.path("absolute.exe"))),
                     ("lld", lld_link("entry", &t.path("absolute_lld.exe"))),
@@ -150,11 +129,7 @@ fn absolute_definitions_take_precedence_over_fallback_aliases() {
                         linker.arg("/alternatename:chosen=fallback");
                     }
                     run(linker.args(inputs));
-                    let image = t.path(if tag == "bald" {
-                        "absolute.exe"
-                    } else {
-                        "absolute_lld.exe"
-                    });
+                    let image = t.path(if tag == "bald" { "absolute.exe" } else { "absolute_lld.exe" });
                     let data = pe_section_bytes(&image, b".data");
                     assert_eq!(
                         &data[4..4 + width],
@@ -185,18 +160,16 @@ fn include_accepts_fallback_aliases_to_absolute_symbols() {
     let t = P::new();
     for weak in [false, true] {
         for value in [0, 42] {
-            let alias = if weak {
-                ".weak chosen\n.set chosen, fallback\n"
-            } else {
-                ""
-            };
-            let object = t.cc_flags("x86_64-pc-windows-msvc", "forced.s", &format!(
-                "{alias}.globl fallback\nfallback = {value}\n.text\n.globl entry\nentry:\nxorl %eax, %eax\nretq\n"
-            ), &[]);
-            for mut linker in [
-                bald("entry", &t.path("forced.exe")),
-                lld_link("entry", &t.path("forced_lld.exe")),
-            ] {
+            let alias = if weak { ".weak chosen\n.set chosen, fallback\n" } else { "" };
+            let object = t.cc_flags(
+                "x86_64-pc-windows-msvc",
+                "forced.s",
+                &format!(
+                    "{alias}.globl fallback\nfallback = {value}\n.text\n.globl entry\nentry:\nxorl %eax, %eax\nretq\n"
+                ),
+                &[],
+            );
+            for mut linker in [bald("entry", &t.path("forced.exe")), lld_link("entry", &t.path("forced_lld.exe"))] {
                 linker.arg("/include:chosen");
                 if !weak {
                     linker.arg("/alternatename:chosen=fallback");
@@ -228,30 +201,16 @@ fn image_base_aliases_and_forced_roots_resolve_to_the_header() {
         let probe = t.cc_flags(
             target,
             "probe.s",
-            &format!(
-                ".data\nprobe: {} chosen + 7\n",
-                if width == 8 { ".quad" } else { ".long" }
-            ),
+            &format!(".data\nprobe: {} chosen + 7\n", if width == 8 { ".quad" } else { ".long" }),
             &[],
         );
-        let weak = t.cc_flags(
-            target,
-            "weak.s",
-            &format!(".weak optional\n.set optional, {base_symbol}\n"),
-            &[],
-        );
+        let weak = t.cc_flags(target, "weak.s", &format!(".weak optional\n.set optional, {base_symbol}\n"), &[]);
         for (coff_weak, reverse, chain) in
             (0..12).map(|i| (i & 1 != 0, i & 2 != 0, ["", "middle", "base_alias"][i / 4]))
         {
             for (tag, mut linker) in [
                 // A GNU-style command line keeps following the chain.
-                (
-                    "gnu",
-                    bald(
-                        if width == 4 { "_entry" } else { "entry" },
-                        &t.path("base.exe"),
-                    ),
-                ),
+                ("gnu", bald(if width == 4 { "_entry" } else { "entry" }, &t.path("base.exe"))),
                 ("bald", bald_lld_link(&t, "entry", &t.path("base.exe"))),
                 ("lld", lld_link("entry", &t.path("base_lld.exe"))),
             ] {
@@ -273,11 +232,7 @@ fn image_base_aliases_and_forced_roots_resolve_to_the_header() {
                 if width == 4 {
                     linker.arg("/safeseh:no");
                 }
-                let inputs = if reverse {
-                    [&weak, &probe, &entry]
-                } else {
-                    [&entry, &probe, &weak]
-                };
+                let inputs = if reverse { [&weak, &probe, &entry] } else { [&entry, &probe, &weak] };
                 if chain == "middle" && tag != "gnu" {
                     let output = linker.args(inputs).output().unwrap();
                     let error = stderr(&output);
@@ -288,11 +243,7 @@ fn image_base_aliases_and_forced_roots_resolve_to_the_header() {
                     continue;
                 }
                 run(linker.args(inputs));
-                let image = t.path(if tag == "lld" {
-                    "base_lld.exe"
-                } else {
-                    "base.exe"
-                });
+                let image = t.path(if tag == "lld" { "base_lld.exe" } else { "base.exe" });
                 assert_eq!(header_field(&image, "ImageBase"), format!("0x{base:X}"));
                 assert_eq!(
                     &pe_section_bytes(&image, b".data")[..width],
@@ -300,10 +251,7 @@ fn image_base_aliases_and_forced_roots_resolve_to_the_header() {
                     "{target}/{coff_weak}/{reverse}/{chain}/{tag}"
                 );
                 let relocations = readobj(&["--coff-basereloc"], &image);
-                assert!(
-                    relocations.contains(if width == 8 { "DIR64" } else { "HIGHLOW" }),
-                    "{relocations}"
-                );
+                assert!(relocations.contains(if width == 8 { "DIR64" } else { "HIGHLOW" }), "{relocations}");
             }
         }
     }
@@ -346,10 +294,7 @@ unsigned long long other_marker = 0x8877665544332211ULL;
 int other(void){ return 7; }
 ",
     );
-    let unused = t.cc(
-        "alternate_unused.c",
-        "unsigned long long alternate_unused = 0x0f1e2d3c4b5a6978ULL;\n",
-    );
+    let unused = t.cc("alternate_unused.c", "unsigned long long alternate_unused = 0x0f1e2d3c4b5a6978ULL;\n");
     let library = t.llvm_lib("alternates.lib", &[&fallback, &other, &unused]);
 
     let link_pair = |name: &str, inputs: &[&Path]| -> [PathBuf; 2] {
@@ -392,21 +337,12 @@ int mainCRTStartup(void){ return chosen(); }
     // lld-link 23 applies one /alternatename hop here: `middle` is still a
     // bare undefined name when `chosen=middle` is considered.
     for (tag, mut linker) in [
-        (
-            "bald",
-            bald_lld_link(&t, "mainCRTStartup", &t.path("alternate_chain.exe")),
-        ),
-        (
-            "lld",
-            lld_link("mainCRTStartup", &t.path("alternate_chain_lld.exe")),
-        ),
+        ("bald", bald_lld_link(&t, "mainCRTStartup", &t.path("alternate_chain.exe"))),
+        ("lld", lld_link("mainCRTStartup", &t.path("alternate_chain_lld.exe"))),
     ] {
         let linked = linker.args([&chain, &library]).output().unwrap();
         let error = stderr(&linked);
-        assert!(
-            !linked.status.success() && error.contains("chosen"),
-            "{tag} alternate_chain: {error}"
-        );
+        assert!(!linked.status.success() && error.contains("chosen"), "{tag} alternate_chain: {error}");
     }
 
     let strong = t.cc("alternate_strong.c", "int chosen(void){ return 19; }\n");
@@ -420,10 +356,7 @@ int mainCRTStartup(void){ return chosen(); }
         );
     }
 
-    let weak = t.cc(
-        "alternate_weak.c",
-        "__attribute__((weak)) int chosen(void){ return 41; }\n",
-    );
+    let weak = t.cc("alternate_weak.c", "__attribute__((weak)) int chosen(void){ return 41; }\n");
     let weak_root = t.cc(
         "alternate_weak_root.c",
         r#"
@@ -460,16 +393,9 @@ fn assemble(t: &P, name: &str, source: &str) -> PathBuf {
 /// `.text`.
 fn same_as_lld_link(t: &P, name: &str, args: &[std::ffi::OsString], error: Option<&str>) {
     let mut texts = Vec::new();
-    for (tag, mut linker) in [
-        ("bald", bald_as_lld_link(t.dir.path())),
-        ("lld", reference_lld(Flavor::LldLink)),
-    ] {
+    for (tag, mut linker) in [("bald", bald_as_lld_link(t.dir.path())), ("lld", reference_lld(Flavor::LldLink))] {
         let out = t.path(&format!("{name}_{tag}.dll"));
-        let linked = linker
-            .args(args)
-            .arg(format!("/out:{}", out.display()))
-            .output()
-            .unwrap();
+        let linked = linker.args(args).arg(format!("/out:{}", out.display())).output().unwrap();
         match error {
             Some(error) => assert!(
                 !linked.status.success() && stderr(&linked).contains(error),
@@ -482,10 +408,7 @@ fn same_as_lld_link(t: &P, name: &str, args: &[std::ffi::OsString], error: Optio
             }
         }
     }
-    assert!(
-        texts.is_empty() || texts[0] == texts[1],
-        "{name}: .text differs"
-    );
+    assert!(texts.is_empty() || texts[0] == texts[1], "{name}: .text differs");
 }
 
 /// lld-link 23 applies `/ALTERNATENAME:z=c` when `c` is by then more than a
@@ -501,9 +424,7 @@ fn alternatename_chains_through_exports_entries_and_import_libraries() {
     let t = P::new();
     let body = "  .text\n  .globl d\nd: ret\n  .globl f\nf: call z\n  ret\n";
     let drectve = |extra: &str| {
-        format!(
-            "{body}  .section .drectve,\"yn\"\n  .ascii \" /alternatename:z=c /alternatename:c=d{extra}\"\n"
-        )
+        format!("{body}  .section .drectve,\"yn\"\n  .ascii \" /alternatename:z=c /alternatename:c=d{extra}\"\n")
     };
     let exported = assemble(&t, "chain_export", &drectve(" /export:c"));
     let plain = assemble(&t, "chain_plain", &drectve(""));
@@ -516,11 +437,7 @@ fn alternatename_chains_through_exports_entries_and_import_libraries() {
     let def = t.path("chain.def");
     std::fs::write(&def, "LIBRARY foo.dll\nEXPORTS\n c\n").unwrap();
     let library = t.path("chain_foo.lib");
-    run(Command::new("llvm-dlltool")
-        .args(["-m", "i386:x86-64", "-d"])
-        .arg(&def)
-        .arg("-l")
-        .arg(&library));
+    run(Command::new("llvm-dlltool").args(["-m", "i386:x86-64", "-d"]).arg(&def).arg("-l").arg(&library));
     let dll = |inputs: &[&Path], extra: &[&str]| -> Vec<std::ffi::OsString> {
         let flags = ["/dll", "/noentry", "/nodefaultlib", "/include:f"];
         (flags.iter().chain(extra).map(Into::into))
@@ -549,27 +466,20 @@ fn alternatename_targets_in_loaded_members_load_nothing_more() {
     }
     let t = P::new();
     let member = |name: &str, target: &str| {
-        let source =
-            format!("  .text\n  .globl d\nd: .quad 1\n  .globl {target}\n{target}: .quad 2\n");
+        let source = format!("  .text\n  .globl d\nd: .quad 1\n  .globl {target}\n{target}: .quad 2\n");
         let object = assemble(&t, name, &source);
         t.llvm_lib(&format!("{name}.lib"), &[&object])
     };
     let lib_z = member("member_z", "z");
     let lib_a = member("member_a", "a");
-    for (name, refs, aliases, library) in [
-        ("chain", "d e c", "c=z b=c e=c", &lib_z),
-        ("cycle", "d e", "b=e e=a a=e", &lib_a),
-    ] {
+    for (name, refs, aliases, library) in
+        [("chain", "d e c", "c=z b=c e=c", &lib_z), ("cycle", "d e", "b=e e=a a=e", &lib_a)]
+    {
         for loaded in [true, false] {
-            let quads: String = (refs.split(' '))
-                .filter(|&r| loaded || r != "d")
-                .map(|r| format!("  .quad {r}\n"))
-                .collect();
-            let directives: String = (aliases.split(' '))
-                .map(|pair| format!(" /alternatename:{pair}"))
-                .collect();
-            let source =
-                format!("  .text\n{quads}  .section .drectve,\"yn\"\n  .ascii \"{directives}\"\n");
+            let quads: String =
+                (refs.split(' ')).filter(|&r| loaded || r != "d").map(|r| format!("  .quad {r}\n")).collect();
+            let directives: String = (aliases.split(' ')).map(|pair| format!(" /alternatename:{pair}")).collect();
+            let source = format!("  .text\n{quads}  .section .drectve,\"yn\"\n  .ascii \"{directives}\"\n");
             let tag = format!("{name}_{loaded}");
             let object = assemble(&t, &tag, &source);
             let args: Vec<std::ffi::OsString> = ["/dll", "/noentry", "/nodefaultlib", "/include:b"]
@@ -612,10 +522,7 @@ int late(void) { return 42; }
     );
     let library = t.llvm_lib("late.lib", &[&member]);
     let error = run_err(bald("mainCRTStartup", &t.path("late.exe")).args([root, library]));
-    assert!(
-        error.contains("conflicting /ALTERNATENAME for `unused`: `first` and `second`"),
-        "{error}"
-    );
+    assert!(error.contains("conflicting /ALTERNATENAME for `unused`: `first` and `second`"), "{error}");
 }
 
 #[test]
@@ -625,10 +532,7 @@ fn conflicting_alternatenames_are_rejected() {
         return;
     }
     let t = P::new();
-    let root = t.cc(
-        "alternate_conflict_root.c",
-        "int mainCRTStartup(void){ return 0; }\n",
-    );
+    let root = t.cc("alternate_conflict_root.c", "int mainCRTStartup(void){ return 0; }\n");
     let first = t.cc(
         "alternate_conflict_first.c",
         "#pragma comment(linker, \"/alternatename:unused_name=one\")\nint one(void){return 1;}\n",
@@ -679,11 +583,7 @@ int pulled_mode(void){ return 2; }
             {
                 let mut command = bald_as_lld_link(t.dir.path());
                 command
-                    .args([
-                        "/entry:mainCRTStartup",
-                        "/subsystem:console",
-                        "/nodefaultlib",
-                    ])
+                    .args(["/entry:mainCRTStartup", "/subsystem:console", "/nodefaultlib"])
                     .arg(format!("/out:{}", t.path(&format!("{name}.exe")).display()));
                 command
             },
@@ -732,11 +632,7 @@ int mainCRTStartup(void){ return 0; }
     );
     let [bald, lld] = link("mismatch_malformed", &[&malformed]);
     assert!(!bald.status.success());
-    assert!(
-        stderr(&bald).contains("invalid argument"),
-        "{}",
-        stderr(&bald)
-    );
+    assert!(stderr(&bald).contains("invalid argument"), "{}", stderr(&bald));
     assert!(!lld.status.success());
 }
 
@@ -797,10 +693,7 @@ fn default_library_directives_are_live_transitive_and_ordered() {
         let mut lld = reference_lld(Flavor::LldLink);
         lld.args(["/entry:mainCRTStartup", "/subsystem:console"])
             .arg(format!("/libpath:{}", t.dir.path().display()))
-            .arg(format!(
-                "/out:{}",
-                t.path(&format!("{name}_lld.exe")).display()
-            ));
+            .arg(format!("/out:{}", t.path(&format!("{name}_lld.exe")).display()));
         if nostdlib {
             lld.arg("/nodefaultlib");
         }
@@ -844,19 +737,13 @@ int mainCRTStartup(void){ return default_middle(); }
     let [bald, lld] = link("default_transitive", &[&root, &dormant_library], false);
     assert_ok(&bald);
     assert_ok(&lld);
-    for image in [
-        t.path("default_transitive.exe"),
-        t.path("default_transitive_lld.exe"),
-    ] {
+    for image in [t.path("default_transitive.exe"), t.path("default_transitive_lld.exe")] {
         assert!(file_has_u64(&image, 0x1029_3847_56ab_cdef));
         assert!(!file_has_u64(&image, 0xfedc_ba98_7654_3210));
         assert_exit_in_prefix(&image, &t.path("wineprefix-defaultlib"), 42);
     }
 
-    let requested = t.cc(
-        "default_requested.c",
-        "int default_requested(void){ return 17; }\n",
-    );
+    let requested = t.cc("default_requested.c", "int default_requested(void){ return 17; }\n");
     let requested_library = t.llvm_lib("default_requested.lib", &[&requested]);
     let default_first = t.cc(
         "default_first.c",
@@ -905,11 +792,7 @@ int mainCRTStartup(void){ return 0; }
     );
     let [bald, lld] = link("missing_default", &[&missing], false);
     assert!(!bald.status.success());
-    assert!(
-        stderr(&bald).contains("cannot find default library"),
-        "{}",
-        stderr(&bald)
-    );
+    assert!(stderr(&bald).contains("cannot find default library"), "{}", stderr(&bald));
     assert!(!lld.status.success());
 
     // Found only through directives, never named on the command line.
@@ -970,10 +853,7 @@ fn malformed_archive_claim_cannot_repeat_across_fixpoint_rounds() {
     };
     let mut bytes = std::fs::read(&library).unwrap();
     let needle = b"ExitProcess\0kernel32.dll\0";
-    let at = bytes
-        .windows(needle.len())
-        .rposition(|window| window == needle)
-        .expect("short-import payload");
+    let at = bytes.windows(needle.len()).rposition(|window| window == needle).expect("short-import payload");
     bytes[at + b"ExitProcess".len() - 1] = b'X';
     let corrupt = t.path("corrupt-index.lib");
     std::fs::write(&corrupt, bytes).unwrap();
@@ -987,14 +867,8 @@ int mainCRTStartup(void){ ExitProcess(0); return 1; }
     let mut command = bald("mainCRTStartup", &t.path("corrupt-index.exe"));
     command.args([&root, &corrupt]);
     let (linked, timed_out) = output_with_timeout(&mut command, Duration::from_secs(5));
-    assert!(
-        !timed_out,
-        "linker repeated the malformed archive member until timeout"
-    );
+    assert!(!timed_out, "linker repeated the malformed archive member until timeout");
     assert!(!linked.status.success());
     let error = stderr(&linked);
-    assert!(
-        error.contains("undefined symbol `__imp_ExitProcess`"),
-        "{error}"
-    );
+    assert!(error.contains("undefined symbol `__imp_ExitProcess`"), "{error}");
 }

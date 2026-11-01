@@ -17,16 +17,12 @@ pub fn static_output(args: &bald_args_elf::LinkArgs<'_, '_>) -> bool {
         && !args.elf.layout.dynamic_linker.is_empty()
 }
 
-pub fn load_just_symbols(
-    input_context: &InputContext<'_>,
-    paths: &[String],
-) -> Result<Vec<JustSymbol>> {
+pub fn load_just_symbols(input_context: &InputContext<'_>, paths: &[String]) -> Result<Vec<JustSymbol>> {
     use std::path::Path;
     let mut out = Vec::new();
     for path in paths {
         let p = Path::new(path);
-        let data =
-            mmap_input(input_context, p).with_context(|| format!("--just-symbols {path}"))?;
+        let data = mmap_input(input_context, p).with_context(|| format!("--just-symbols {path}"))?;
         // ELF32 and big-endian files are read as the 64-bit little-endian
         // form every other input is turned into.
         let data = if bald_input_elf32::needs_transcoding(data) {
@@ -43,13 +39,10 @@ pub fn load_just_symbols(
 /// Each global's name, address, type, size, visibility and source section class.
 fn parse_just_symbols(path: &str, data: &[u8], lld: bool) -> Result<Vec<JustSymbol>> {
     use bald_elf_abi::{Ehdr, Shdr, Sym};
-    use bald_elf_types::{
-        ELF_MAGIC, ELFCLASS64, ELFDATA2LSB, EV_CURRENT, SHT_DYNSYM, SHT_SYMTAB, STB_LOCAL,
-    };
+    use bald_elf_types::{ELF_MAGIC, ELFCLASS64, ELFDATA2LSB, EV_CURRENT, SHT_DYNSYM, SHT_SYMTAB, STB_LOCAL};
 
-    let header_bytes = data
-        .get(..std::mem::size_of::<Ehdr>())
-        .with_context(|| format!("--just-symbols {path}: not an ELF file"))?;
+    let header_bytes =
+        data.get(..std::mem::size_of::<Ehdr>()).with_context(|| format!("--just-symbols {path}: not an ELF file"))?;
     let ehdr: Ehdr = bytemuck::try_pod_read_unaligned(header_bytes)
         .map_err(|_| anyhow::anyhow!("--just-symbols {path}: invalid ELF header"))?;
     if ehdr.e_ident[..4] != ELF_MAGIC
@@ -78,10 +71,8 @@ fn parse_just_symbols(path: &str, data: &[u8], lld: bool) -> Result<Vec<JustSymb
         .map_err(|_| anyhow::anyhow!("--just-symbols {path}: bad section headers"))?;
     // A stripped executable still names its exports through .dynsym,
     // which is the only table it has left to offer.
-    let Some(table) = sections
-        .iter()
-        .find(|s| s.sh_type == SHT_SYMTAB)
-        .or_else(|| sections.iter().find(|s| s.sh_type == SHT_DYNSYM))
+    let Some(table) =
+        sections.iter().find(|s| s.sh_type == SHT_SYMTAB).or_else(|| sections.iter().find(|s| s.sh_type == SHT_DYNSYM))
     else {
         return Ok(Vec::new());
     };
@@ -100,10 +91,7 @@ fn parse_just_symbols(path: &str, data: &[u8], lld: bool) -> Result<Vec<JustSymb
 
     let mut out = Vec::new();
     for symbol in symbols {
-        if symbol.is_undef()
-            || symbol.binding() == STB_LOCAL
-            || !lld && symbol.sym_type() == bald_elf_types::STT_TLS
-        {
+        if symbol.is_undef() || symbol.binding() == STB_LOCAL || !lld && symbol.sym_type() == bald_elf_types::STT_TLS {
             continue;
         }
         let tail = strtab
@@ -151,11 +139,7 @@ fn parse_just_symbols(path: &str, data: &[u8], lld: bool) -> Result<Vec<JustSymb
 pub fn check_shlib_undefined<'link>(
     diagnostics: &bald_args_diagnostics::Diagnostics,
     dynamic_linker: &str,
-    (dsos, kept, lld): (
-        &[bald_dynamic::SharedObject<'link>],
-        &[&bald_dynamic::SharedObject<'link>],
-        bool,
-    ),
+    (dsos, kept, lld): (&[bald_dynamic::SharedObject<'link>], &[&bald_dynamic::SharedObject<'link>], bool),
     resolution: &resolve::Resolution<'link>,
     (gc_sections, ignore_regular): (bool, bool),
     warn: bool,
@@ -166,18 +150,12 @@ pub fn check_shlib_undefined<'link>(
     // AS_NEEDED input. Positional selection correctly omits a duplicate
     // DT_NEEDED entry, but the interpreter is still in the process-wide
     // lookup scope and satisfies libc's private `_dl_*` imports.
-    let interpreter_soname = Path::new(dynamic_linker)
-        .file_name()
-        .map(|name| name.as_encoded_bytes());
+    let interpreter_soname = Path::new(dynamic_linker).file_name().map(|name| name.as_encoded_bytes());
     let interpreter = (dsos.iter())
         .filter(|dso| interpreter_soname == Some(dso.soname.as_slice()))
         .filter(|dso| !kept.iter().any(|kept| std::ptr::eq(*kept, *dso)));
     // LLD takes a definition from any library on the line, checked or not.
-    let providers: Vec<_> = if lld {
-        dsos.iter().collect()
-    } else {
-        kept.iter().copied().chain(interpreter).collect()
-    };
+    let providers: Vec<_> = if lld { dsos.iter().collect() } else { kept.iter().copied().chain(interpreter).collect() };
 
     // What is still unaccounted for after the cheap answers: a name another
     // library on the line defines, or one this link defines itself. Almost
@@ -206,25 +184,17 @@ pub fn check_shlib_undefined<'link>(
                 g.def,
                 resolve::Definition::WeakUndef
                     | resolve::Definition::DeferredUndef
-                    | resolve::Definition::Dynamic {
-                        source: resolve::DynamicSource::UNRESOLVED,
-                        ..
-                    }
+                    | resolve::Definition::Dynamic { source: resolve::DynamicSource::UNRESOLVED, .. }
             ) || (lld && g.strong_reference().is_none() && !collected_markers.contains(name))
                 || (!lld && !gc_sections && g.strong_reference().is_some())
                 || (!lld
                     && ignore_regular
-                    && resolution.lookup_idx(name).is_some_and(|id| {
-                        resolution
-                            .file_globals
-                            .iter()
-                            .any(|globals| globals.contains(&id))
-                    }))
+                    && resolution
+                        .lookup_idx(name)
+                        .is_some_and(|id| resolution.file_globals.iter().any(|globals| globals.contains(&id))))
         }) || providers.iter().any(|d| d.defs.contains_key(name))
             || (lld
-                && resolution
-                    .lookup(name)
-                    .is_none_or(|g| g.strong_reference().is_none())
+                && resolution.lookup(name).is_none_or(|g| g.strong_reference().is_none())
                 && dsos
                     .iter()
                     .flat_map(|dso| &dso.refs)
@@ -266,8 +236,7 @@ pub fn check_shlib_undefined<'link>(
                 // LLD 23 reads a version only from a library on the line
                 // named as `.gnu.version_r` names it, and checks nothing
                 // else: the reference may bind to any `name` at run time.
-                Some(version)
-                    if lld && !dsos.iter().any(|d| d.soname.as_slice() == version.file) => {}
+                Some(version) if lld && !dsos.iter().any(|d| d.soname.as_slice() == version.file) => {}
                 Some(version) => {
                     if let Some(key) = versioned(name, version.name) {
                         open.push((key.into(), &dso.name));
@@ -291,12 +260,7 @@ fn report_shlib_undefined(
     }
     let mut missing: Vec<String> = open
         .iter()
-        .map(|(name, from)| {
-            format!(
-                "{from}: undefined reference to `{}'",
-                diagnostics.symbol(name)
-            )
-        })
+        .map(|(name, from)| format!("{from}: undefined reference to `{}'", diagnostics.symbol(name)))
         .collect();
     missing.sort();
     missing.dedup();
@@ -338,9 +302,7 @@ fn dependent_library_inputs<'link>(
     for (index, unit) in raw.iter().enumerate() {
         let obj = match unit {
             RawInput::Object(obj) if obj.has_deplibs => *obj,
-            RawInput::Member(member)
-                if member.has_deplibs && live.is_some_and(|live| live[index]) =>
-            {
+            RawInput::Member(member) if member.has_deplibs && live.is_some_and(|live| live[index]) => {
                 let data = if bald_input_elf32::needs_transcoding(member.data) {
                     bald_input_elf32::transcode(storage, member.name, member.data)?
                 } else {
@@ -350,9 +312,8 @@ fn dependent_library_inputs<'link>(
             }
             RawInput::Lto(unit) if !unit.lazy || live.is_some_and(|live| live[index]) => {
                 for name in bald_llvm_deplibs::dependent_libraries(unit.data).unwrap_or_default() {
-                    let name = std::str::from_utf8(name).with_context(|| {
-                        format!("{}: dependent library holds a non-UTF-8 name", unit.name)
-                    })?;
+                    let name = std::str::from_utf8(name)
+                        .with_context(|| format!("{}: dependent library holds a non-UTF-8 name", unit.name))?;
                     if !name.is_empty() && !named.iter().any(|n| n == name) {
                         named.push(name.to_owned());
                     }
@@ -384,24 +345,21 @@ fn dependent_library_inputs<'link>(
     // A name the command line already carries is not added twice: `-lm`
     // beside an object asking for `m` is one library, in the position the
     // command line gave it.
-    let already =
-        |name: &str| -> bool {
-            command_inputs.iter().any(|input| match &input.kind {
-                InputKind::Lib(lib) => lib == name,
-                InputKind::File(path) => std::path::Path::new(path.as_ref())
-                    .file_name()
-                    .is_some_and(|f| {
-                        let f = f.to_string_lossy();
-                        f == name || f.starts_with(&format!("lib{name}."))
-                    }),
-                InputKind::ScriptFile(file) => file
-                    .path
-                    .file_name()
-                    .and_then(|name| name.to_str())
-                    .is_some_and(|file| file == name || file.starts_with(&format!("lib{name}."))),
-                InputKind::NativeFile(_) | InputKind::Framework(_) => false,
-            })
-        };
+    let already = |name: &str| -> bool {
+        command_inputs.iter().any(|input| match &input.kind {
+            InputKind::Lib(lib) => lib == name,
+            InputKind::File(path) => std::path::Path::new(path.as_ref()).file_name().is_some_and(|f| {
+                let f = f.to_string_lossy();
+                f == name || f.starts_with(&format!("lib{name}."))
+            }),
+            InputKind::ScriptFile(file) => file
+                .path
+                .file_name()
+                .and_then(|name| name.to_str())
+                .is_some_and(|file| file == name || file.starts_with(&format!("lib{name}."))),
+            InputKind::NativeFile(_) | InputKind::Framework(_) => false,
+        })
+    };
     Ok(named
         .into_iter()
         .filter(|name| !already(name))
@@ -479,37 +437,24 @@ impl DependentLibraries {
             }),
         );
         undefined.extend_from_slice(roots.undefined);
-        let roots = bald_resolve_extract_types::Roots {
-            undefined: &undefined,
-            ..roots
-        };
+        let roots = bald_resolve_extract_types::Roots { undefined: &undefined, ..roots };
         let command_inputs = &args.common.inputs;
         let link_static = args.elf.linking.late_static;
         let verbose = args.elf.linking.verbose;
         // The input scripts' SEARCH_DIRs, read by now, extend the path for
         // these as for a later `-l`, as in ld.lld.
-        let library_directories = &(args.common.lib_dirs.iter().cloned())
-            .chain(input_context.search_dirs())
-            .collect::<Vec<_>>();
+        let library_directories =
+            &(args.common.lib_dirs.iter().cloned()).chain(input_context.search_dirs()).collect::<Vec<_>>();
         loop {
             let scan = source.take().unwrap_or(raw);
             let live = bald_resolve_extract::select_live_raw(input_context.storage(), scan, roots)?;
-            let mut extra = dependent_library_inputs(
-                input_context.storage(),
-                live.as_deref(),
-                command_inputs,
-                link_static,
-                scan,
-            )?;
+            let mut extra =
+                dependent_library_inputs(input_context.storage(), live.as_deref(), command_inputs, link_static, scan)?;
             extra.retain(|input| match &input.kind {
-                InputKind::Lib(name) => self
-                    .seen
-                    .get_or_insert_with(Default::default)
-                    .insert(name.clone()),
-                InputKind::File(_)
-                | InputKind::NativeFile(_)
-                | InputKind::ScriptFile(_)
-                | InputKind::Framework(_) => true,
+                InputKind::Lib(name) => self.seen.get_or_insert_with(Default::default).insert(name.clone()),
+                InputKind::File(_) | InputKind::NativeFile(_) | InputKind::ScriptFile(_) | InputKind::Framework(_) => {
+                    true
+                }
             });
             if extra.is_empty() {
                 return Ok(raw.len() - original_len);
@@ -530,9 +475,7 @@ impl DependentLibraries {
                     let what = match &input.kind {
                         InputKind::Lib(name) => format!("-l{name}"),
                         InputKind::File(path) => path.to_string(),
-                        InputKind::NativeFile(_)
-                        | InputKind::ScriptFile(_)
-                        | InputKind::Framework(_) => continue,
+                        InputKind::NativeFile(_) | InputKind::ScriptFile(_) | InputKind::Framework(_) => continue,
                     };
                     eprintln!("bald: adding {what}, asked for through .deplibs");
                 }
@@ -562,21 +505,14 @@ pub fn expand_inputs<'arg: 'link, 'link>(
     args: &bald_args_elf::LinkArgs<'_, 'arg>,
     known_lengths: bool,
 ) -> bald_error::Result<ExpandedInputs<'link>> {
-    input_context
-        .script_format
-        .configure_modes(&args.elf.script.input_format_events);
+    input_context.script_format.configure_modes(&args.elf.script.input_format_events);
     input_context.script_format.configure(
         args.elf
             .script
             .script_targets
             .first()
             .map(String::as_str)
-            .or_else(|| {
-                args.elf
-                    .optimization
-                    .emulation
-                    .map(bald_script_targets::canonical_format)
-            }),
+            .or_else(|| args.elf.optimization.emulation.map(bald_script_targets::canonical_format)),
         args.elf.optimization.big_endian,
     );
     let (inputs, lib_dirs) = (&args.common.inputs, &args.common.lib_dirs);
@@ -593,12 +529,7 @@ pub fn expand_inputs<'arg: 'link, 'link>(
             &args.elf.script.format_events,
         )
     } else if known_lengths {
-        bald_input::expand_inputs_known_lengths_with_stats(
-            input_context,
-            inputs,
-            lib_dirs,
-            static_mode,
-        )
+        bald_input::expand_inputs_known_lengths_with_stats(input_context, inputs, lib_dirs, static_mode)
     } else {
         bald_input::expand_inputs_with_stats(input_context, inputs, lib_dirs, static_mode)
     }?;
@@ -612,9 +543,7 @@ pub fn expand_inputs<'arg: 'link, 'link>(
 mod just_symbols_tests {
     use super::parse_just_symbols;
     use bald_elf_abi::{Ehdr, Shdr, Sym};
-    use bald_elf_types::{
-        ELF_MAGIC, ELFCLASS64, ELFDATA2LSB, EV_CURRENT, SHN_ABS, SHT_STRTAB, SHT_SYMTAB, STB_GLOBAL,
-    };
+    use bald_elf_types::{ELF_MAGIC, ELFCLASS64, ELFDATA2LSB, EV_CURRENT, SHN_ABS, SHT_STRTAB, SHT_SYMTAB, STB_GLOBAL};
     use bald_resolve_defsym::JustSymbol;
     use bytemuck::Zeroable;
 
@@ -642,12 +571,7 @@ mod just_symbols_tests {
 
         let sections = [
             Shdr::zeroed(),
-            Shdr {
-                sh_type: SHT_STRTAB,
-                sh_offset: string_offset as u64,
-                sh_size: 4,
-                ..Shdr::zeroed()
-            },
+            Shdr { sh_type: SHT_STRTAB, sh_offset: string_offset as u64, sh_size: 4, ..Shdr::zeroed() },
             Shdr {
                 sh_type: SHT_SYMTAB,
                 sh_offset: symbol_offset as u64,
@@ -662,13 +586,7 @@ mod just_symbols_tests {
 
         let symbols = [
             Sym::zeroed(),
-            Sym {
-                st_name: 1,
-                st_info: STB_GLOBAL << 4,
-                st_shndx: SHN_ABS,
-                st_value: 42,
-                ..Sym::zeroed()
-            },
+            Sym { st_name: 1, st_info: STB_GLOBAL << 4, st_shndx: SHN_ABS, st_value: 42, ..Sym::zeroed() },
         ];
         data[symbol_offset..].copy_from_slice(bytemuck::cast_slice(&symbols));
         data
@@ -685,30 +603,13 @@ mod just_symbols_tests {
         data[18..20].copy_from_slice(&183u16.to_le_bytes());
         data[20..24].copy_from_slice(&1u32.to_le_bytes());
         data[52..54].copy_from_slice(&64u16.to_le_bytes());
-        for (at, width) in [
-            (16, 2),
-            (18, 2),
-            (20, 4),
-            (40, 8),
-            (52, 2),
-            (58, 2),
-            (60, 2),
-        ] {
+        for (at, width) in [(16, 2), (18, 2), (20, 4), (40, 8), (52, 2), (58, 2), (60, 2)] {
             data[at..at + width].reverse();
         }
         for index in 0..3 {
-            for (field, width) in [
-                (0, 4),
-                (4, 4),
-                (8, 8),
-                (16, 8),
-                (24, 8),
-                (32, 8),
-                (40, 4),
-                (44, 4),
-                (48, 8),
-                (56, 8),
-            ] {
+            for (field, width) in
+                [(0, 4), (4, 4), (8, 8), (16, 8), (24, 8), (32, 8), (40, 4), (44, 4), (48, 8), (56, 8)]
+            {
                 let at = 64 + index * 64 + field;
                 data[at..at + width].reverse();
             }
@@ -722,24 +623,13 @@ mod just_symbols_tests {
         let path = std::env::temp_dir().join(format!("bald-be-donor-{}.o", std::process::id()));
         std::fs::write(&path, data).unwrap();
         let storage = LinkStorage::new();
-        let context = InputContext::new(
-            &storage,
-            CacheHandles::new(None).recorder(),
-            false,
-            false,
-            None,
-        );
+        let context = InputContext::new(&storage, CacheHandles::new(None).recorder(), false, false, None);
         // The small-input reader transcodes before donor construction sees it.
         let staged = mmap_input(&context, &path).unwrap();
         assert_eq!(staged[5], 1);
         assert_eq!(staged[bald_elf_types::EI_TRANSCODED_MSB], 2);
-        let file = super::donors::object(&context, path.to_str().unwrap(), true, None)
-            .unwrap()
-            .unwrap();
-        assert_eq!(
-            (file.e_machine, file.elf32, file.big_endian),
-            (183, false, true)
-        );
+        let file = super::donors::object(&context, path.to_str().unwrap(), true, None).unwrap().unwrap();
+        assert_eq!((file.e_machine, file.elf32, file.big_endian), (183, false, true));
         assert_eq!(file.gsym_meta_all().len(), 1);
         std::fs::remove_file(path).unwrap();
     }
@@ -777,11 +667,7 @@ mod tests {
     use bald_args_common::InputKind;
 
     fn kind(name: &str, files: &[&str], in_dirs: &[&str]) -> String {
-        let kind = dependent_library_kind(
-            name.into(),
-            |path| files.contains(&path),
-            |spec| in_dirs.contains(&spec),
-        );
+        let kind = dependent_library_kind(name.into(), |path| files.contains(&path), |spec| in_dirs.contains(&spec));
         match kind {
             InputKind::File(path) => format!("file {path}"),
             InputKind::Lib(name) => format!("-l{name}"),

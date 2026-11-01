@@ -37,17 +37,14 @@ use bald_elf_byteorder::{
     ELF32, get32, record_size, swap_gnu_hash, swap_records, swap_verdef, swap_verneed, swap_words,
 };
 use bald_elf_i386::i386_rel_addend_width;
-use bald_elf_loongarch::{
-    R_LARCH_TLS_GD_PCADD_HI20, R_LARCH_TLS_IE_PCADD_HI20, R_LARCH_TLS_LD_PCADD_HI20,
-};
+use bald_elf_loongarch::{R_LARCH_TLS_GD_PCADD_HI20, R_LARCH_TLS_IE_PCADD_HI20, R_LARCH_TLS_LD_PCADD_HI20};
 use bald_elf_sh4::addend_in_place;
 use bald_elf_types::{
-    DT_RELAENT, DT_RELENT, DT_SYMENT, EI_OSABI, EI_TRANSCODED_MSB, EI_WIDENED_ELF32, ELF_MAGIC,
-    ELFCLASS32, ELFCLASS64, ELFDATA2LSB, ELFDATA2MSB, EM_68K, EM_386, EM_ARM, EM_LOONGARCH, EM_PPC,
-    EM_RISCV, EM_SH, ET_DYN, ET_EXEC, ET_REL, EV_CURRENT, SHF_COMPRESSED, SHN_LORESERVE,
-    SHN_XINDEX, SHT_CREL, SHT_DYNAMIC, SHT_DYNSYM, SHT_GNU_HASH, SHT_GNU_VERDEF, SHT_GNU_VERNEED,
-    SHT_GNU_VERSYM, SHT_GROUP, SHT_HASH, SHT_LLVM_CALL_GRAPH_PROFILE, SHT_NOBITS, SHT_REL,
-    SHT_RELA, SHT_SYMTAB, SHT_SYMTAB_SHNDX,
+    DT_RELAENT, DT_RELENT, DT_SYMENT, EI_OSABI, EI_TRANSCODED_MSB, EI_WIDENED_ELF32, ELF_MAGIC, ELFCLASS32, ELFCLASS64,
+    ELFDATA2LSB, ELFDATA2MSB, EM_68K, EM_386, EM_ARM, EM_LOONGARCH, EM_PPC, EM_RISCV, EM_SH, ET_DYN, ET_EXEC, ET_REL,
+    EV_CURRENT, SHF_COMPRESSED, SHN_LORESERVE, SHN_XINDEX, SHT_CREL, SHT_DYNAMIC, SHT_DYNSYM, SHT_GNU_HASH,
+    SHT_GNU_VERDEF, SHT_GNU_VERNEED, SHT_GNU_VERSYM, SHT_GROUP, SHT_HASH, SHT_LLVM_CALL_GRAPH_PROFILE, SHT_NOBITS,
+    SHT_REL, SHT_RELA, SHT_SYMTAB, SHT_SYMTAB_SHNDX,
 };
 use bald_input_be64::{Partial, Section, keeps};
 use bald_input_storage::LinkStorage;
@@ -59,18 +56,12 @@ use bald_input_storage::LinkStorage;
 pub fn needs_transcoding(data: &[u8]) -> bool {
     data.len() > 5
         && data[..4] == ELF_MAGIC
-        && (data[4] == ELFCLASS32
-            || data[5] == ELFDATA2MSB
-            || bald_input_ppc64_opd::needs_toc_normalization(data))
+        && (data[4] == ELFCLASS32 || data[5] == ELFDATA2MSB || bald_input_ppc64_opd::needs_toc_normalization(data))
 }
 
 /// Transcode a file `needs_transcoding` accepted into the little-endian
 /// ELFCLASS64 image the parser reads.
-pub fn transcode<'link>(
-    storage: &'link LinkStorage,
-    name: &str,
-    data: &'link [u8],
-) -> Result<&'link [u8]> {
+pub fn transcode<'link>(storage: &'link LinkStorage, name: &str, data: &'link [u8]) -> Result<&'link [u8]> {
     if data.get(4) == Some(&ELFCLASS32) {
         widen(storage, name, data, false)
     } else if data.get(5) == Some(&ELFDATA2MSB) {
@@ -82,11 +73,7 @@ pub fn transcode<'link>(
 
 /// `transcode`, for scanning an archive member's symbols: the image holds
 /// only the tables the scan reads (see `bald_input_be64::summary`).
-pub fn transcode_summary<'link>(
-    storage: &'link LinkStorage,
-    name: &str,
-    data: &'link [u8],
-) -> Result<&'link [u8]> {
+pub fn transcode_summary<'link>(storage: &'link LinkStorage, name: &str, data: &'link [u8]) -> Result<&'link [u8]> {
     if data.get(4) == Some(&ELFCLASS32) {
         widen(storage, name, data, true)
     } else if data.get(5) == Some(&ELFDATA2MSB) {
@@ -120,12 +107,7 @@ fn inflate<const BE: bool>(raw: &[u8]) -> Option<Vec<u8>> {
 
 /// Widen a 32-bit ELF file into the 64-bit one bald reads, whole or
 /// (`summary`) for an archive member's symbol scan.
-fn widen<'link>(
-    storage: &'link LinkStorage,
-    name: &str,
-    data: &'link [u8],
-    summary: bool,
-) -> Result<&'link [u8]> {
+fn widen<'link>(storage: &'link LinkStorage, name: &str, data: &'link [u8], summary: bool) -> Result<&'link [u8]> {
     // One instantiation per byte order: the little-endian targets' widening
     // does not test the order per field.
     if data.len() > 5 && data[5] == ELFDATA2MSB {
@@ -160,10 +142,7 @@ fn widen_in<'link, const BE: bool>(
         bail!("{name}: unexpected ELF32 header size");
     }
     if !BE && data[5] != ELFDATA2LSB {
-        return Err(bald_error::unsupported(format!(
-            "{name}: unknown ELF byte order {}",
-            data[5]
-        )));
+        return Err(bald_error::unsupported(format!("{name}: unknown ELF byte order {}", data[5])));
     }
     let e_type = u16_at::<BE>(data, 16)?;
     // Objects to link, and shared objects to link AGAINST: the reader for
@@ -181,10 +160,7 @@ fn widen_in<'link, const BE: bool>(
              (only m68k, ppc32, ARM, riscv32 and sh4)"
         )));
     }
-    if !matches!(
-        e_machine,
-        EM_386 | EM_RISCV | EM_ARM | EM_SH | EM_LOONGARCH | EM_68K | EM_PPC | 0
-    ) {
+    if !matches!(e_machine, EM_386 | EM_RISCV | EM_ARM | EM_SH | EM_LOONGARCH | EM_68K | EM_PPC | 0) {
         return Err(bald_error::unsupported(format!(
             "{name}: unsupported 32-bit machine {e_machine} \
              (only i386, riscv32, ARM, sh4, loongarch32, m68k and ppc32)"
@@ -205,10 +181,7 @@ fn widen_in<'link, const BE: bool>(
         bail!("{name}: unexpected 32-bit section header size {e_shentsize}");
     }
     let shdr = |i: usize| -> Result<[u32; 10]> {
-        let Some(o) = i
-            .checked_mul(SHDR32)
-            .and_then(|offset| e_shoff.checked_add(offset))
-        else {
+        let Some(o) = i.checked_mul(SHDR32).and_then(|offset| e_shoff.checked_add(offset)) else {
             bail!("{name}: section header {i} offset overflows");
         };
         if bald_binary_read::range_end(data, o, SHDR32).is_none() {
@@ -240,8 +213,7 @@ fn widen_in<'link, const BE: bool>(
             return Ok(&[]);
         }
         let (off, size) = (h[4] as usize, h[5] as usize);
-        bald_binary_read::slice(data, off, size)
-            .ok_or_else(|| anyhow!("{name}: section content is outside the file"))
+        bald_binary_read::slice(data, off, size).ok_or_else(|| anyhow!("{name}: section content is outside the file"))
     };
 
     // Lay the 64-bit image out: header, then each section's content in the
@@ -256,11 +228,7 @@ fn widen_in<'link, const BE: bool>(
         ET_REL if summary => Some(Partial::Summary),
         _ => None,
     };
-    let names = headers
-        .get(shstrndx)
-        .map(content)
-        .transpose()?
-        .unwrap_or(&[]);
+    let names = headers.get(shstrndx).map(content).transpose()?.unwrap_or(&[]);
     let keep = match partial {
         Some(partial) => {
             let sections: Vec<Section> = headers
@@ -268,9 +236,7 @@ fn widen_in<'link, const BE: bool>(
                 .map(|h| Section {
                     sh_type: h[1],
                     sh_link: h[6],
-                    lto: names
-                        .get(h[0] as usize..)
-                        .is_some_and(|name| name.starts_with(b".gnu.lto_")),
+                    lto: names.get(h[0] as usize..).is_some_and(|name| name.starts_with(b".gnu.lto_")),
                 })
                 .collect();
             keeps(&sections, shstrndx, partial)
@@ -282,12 +248,9 @@ fn widen_in<'link, const BE: bool>(
         let count = u16_at::<BE>(data, 44)? as usize;
         let start = u32_at::<BE>(data, 28)? as usize;
         if count > 0 {
-            anyhow::ensure!(
-                u16_at::<BE>(data, 42)? == 32,
-                "{name}: invalid program header entry size"
-            );
-            let end = bald_binary_read::array_end(data, start, count, 32)
-                .context("program headers outside the file")?;
+            anyhow::ensure!(u16_at::<BE>(data, 42)? == 32, "{name}: invalid program header entry size");
+            let end =
+                bald_binary_read::array_end(data, start, count, 32).context("program headers outside the file")?;
             for p in data[start..end].as_chunks::<32>().0 {
                 if u32_at::<BE>(p, 0)? == bald_elf_types::PT_GNU_RELRO {
                     relro.push(Phdr {
@@ -352,11 +315,7 @@ fn widen_in<'link, const BE: bool>(
             _ => (raw, h[9] as u64),
         };
         new_entsize[i] = entsize;
-        new_size[i] = if sh_type == SHT_NOBITS {
-            h[5] as u64
-        } else {
-            size as u64
-        };
+        new_size[i] = if sh_type == SHT_NOBITS { h[5] as u64 } else { size as u64 };
         len += size;
     }
     let shoff = len.next_multiple_of(8);
@@ -372,12 +331,7 @@ fn widen_in<'link, const BE: bool>(
         let dst = &mut out[at..at + new_size[i] as usize];
         match h[1] {
             SHT_SYMTAB | SHT_DYNSYM => {
-                for (e, d) in raw
-                    .as_chunks::<SYM32>()
-                    .0
-                    .iter()
-                    .zip(dst.as_chunks_mut::<24>().0)
-                {
+                for (e, d) in raw.as_chunks::<SYM32>().0.iter().zip(dst.as_chunks_mut::<24>().0) {
                     let sym = Sym {
                         st_name: u32_at::<BE>(e, 0)?,
                         st_info: e[12],
@@ -401,21 +355,16 @@ fn widen_in<'link, const BE: bool>(
                 if (stride == 8 || sh_addends)
                     && target_header.is_some_and(|t| {
                         u64::from(t[2]) & SHF_COMPRESSED != 0
-                            || names
-                                .get(t[0] as usize..)
-                                .is_some_and(|n| n.starts_with(b".zdebug_"))
+                            || names.get(t[0] as usize..).is_some_and(|n| n.starts_with(b".zdebug_"))
                     })
                 {
-                    inflated =
-                        if target_header.is_some_and(|t| u64::from(t[2]) & SHF_COMPRESSED != 0) {
-                            inflate::<BE>(target).unwrap_or_default()
-                        } else {
-                            bald_binary_read::read_u64_be(target, 4)
-                                .and_then(|size| {
-                                    bald_input_decompress::inflate(1, size, target.get(12..)?).ok()
-                                })
-                                .unwrap_or_default()
-                        };
+                    inflated = if target_header.is_some_and(|t| u64::from(t[2]) & SHF_COMPRESSED != 0) {
+                        inflate::<BE>(target).unwrap_or_default()
+                    } else {
+                        bald_binary_read::read_u64_be(target, 4)
+                            .and_then(|size| bald_input_decompress::inflate(1, size, target.get(12..)?).ok())
+                            .unwrap_or_default()
+                    };
                     target = &inflated;
                 }
                 for (e, d) in raw.chunks_exact(stride).zip(dst.as_chunks_mut::<24>().0) {
@@ -444,12 +393,8 @@ fn widen_in<'link, const BE: bool>(
                         let at = r_offset as usize;
                         match i386_rel_addend_width(rtype) {
                             Some(1) => target.get(at).map_or(0, |&b| b as i8 as i64),
-                            Some(2) => {
-                                bald_binary_read::read_i16_le(target, at).map_or(0, i64::from)
-                            }
-                            Some(4) => {
-                                bald_binary_read::read_i32_le(target, at).map_or(0, i64::from)
-                            }
+                            Some(2) => bald_binary_read::read_i16_le(target, at).map_or(0, i64::from),
+                            Some(4) => bald_binary_read::read_i32_le(target, at).map_or(0, i64::from),
                             _ => 0,
                         }
                     };
@@ -465,12 +410,7 @@ fn widen_in<'link, const BE: bool>(
             // tags whose VALUE is a structure size have to be restated at
             // the width they now describe.
             SHT_DYNAMIC => {
-                for (e, d) in raw
-                    .as_chunks::<8>()
-                    .0
-                    .iter()
-                    .zip(dst.as_chunks_mut::<16>().0)
-                {
+                for (e, d) in raw.as_chunks::<8>().0.iter().zip(dst.as_chunks_mut::<16>().0) {
                     let tag = u32_at::<BE>(e, 0)? as i32 as i64;
                     let mut val = u32_at::<BE>(e, 4)? as u64;
                     if tag == DT_SYMENT {
@@ -478,10 +418,7 @@ fn widen_in<'link, const BE: bool>(
                     } else if tag == DT_RELENT || tag == DT_RELAENT {
                         val = size_of::<Rela>() as u64;
                     }
-                    let entry = Dyn {
-                        d_tag: tag,
-                        d_val: val,
-                    };
+                    let entry = Dyn { d_tag: tag, d_val: val };
                     d.copy_from_slice(bytemuck::bytes_of(&entry));
                 }
             }
@@ -526,27 +463,15 @@ fn widen_in<'link, const BE: bool>(
         e_machine,
         e_version: 1,
         e_entry: 0,
-        e_phoff: if relro.is_empty() {
-            0
-        } else {
-            size_of::<Ehdr>() as u64
-        },
+        e_phoff: if relro.is_empty() { 0 } else { size_of::<Ehdr>() as u64 },
         e_shoff: shoff,
         e_flags,
         e_ehsize: size_of::<Ehdr>() as u16,
         e_phentsize: size_of::<Phdr>() as u16,
         e_phnum: relro.len() as u16,
         e_shentsize: size_of::<Shdr>() as u16,
-        e_shnum: if shnum < SHN_LORESERVE as usize {
-            shnum as u16
-        } else {
-            0
-        },
-        e_shstrndx: if shstrndx < SHN_LORESERVE as usize {
-            shstrndx as u16
-        } else {
-            SHN_XINDEX
-        },
+        e_shnum: if shnum < SHN_LORESERVE as usize { shnum as u16 } else { 0 },
+        e_shstrndx: if shstrndx < SHN_LORESERVE as usize { shstrndx as u16 } else { SHN_XINDEX },
     };
     out[..size_of::<Ehdr>()].copy_from_slice(bytemuck::bytes_of(&ehdr));
     out[size_of::<Ehdr>()..size_of::<Ehdr>() + relro.len() * size_of::<Phdr>()]
@@ -574,9 +499,7 @@ fn widen_in<'link, const BE: bool>(
                 let info = u32_at::<BE>(record, 4)?;
                 if !matches!(
                     info & 255,
-                    R_LARCH_TLS_IE_PCADD_HI20
-                        | R_LARCH_TLS_LD_PCADD_HI20
-                        | R_LARCH_TLS_GD_PCADD_HI20
+                    R_LARCH_TLS_IE_PCADD_HI20 | R_LARCH_TLS_LD_PCADD_HI20 | R_LARCH_TLS_GD_PCADD_HI20
                 ) {
                     continue;
                 }
@@ -635,20 +558,14 @@ mod tests {
         // e_shnum == 0 selects section zero's sh_size as the real count.
         data[52 + 20..52 + 24].copy_from_slice(&u32::MAX.to_le_bytes());
         let storage = LinkStorage::new();
-        let error = widen(&storage, "huge.o", &data, false)
-            .unwrap_err()
-            .to_string();
+        let error = widen(&storage, "huge.o", &data, false).unwrap_err().to_string();
         assert!(error.contains("section header table"), "{error}");
     }
 
     /// A big-endian object with a symbol table and one RELA record: `order`
     /// writes each field, so one builder makes both classes' inputs.
     fn big_endian_object(class32: bool) -> Vec<u8> {
-        let (ehdr, shdr, sym, rela) = if class32 {
-            (52, 40, 16, 12)
-        } else {
-            (64, 64, 24, 24)
-        };
+        let (ehdr, shdr, sym, rela) = if class32 { (52, 40, 16, 12) } else { (64, 64, 24, 24) };
         let mut d = vec![0u8; ehdr];
         d[..6].copy_from_slice(&[0x7f, b'E', b'L', b'F', if class32 { 1 } else { 2 }, 2]);
         let put = |d: &mut Vec<u8>, at: usize, width: usize, v: u64| {
@@ -685,15 +602,14 @@ mod tests {
         }
         let shoff = d.len();
         d.resize(shoff + 3 * shdr, 0);
-        let header =
-            |d: &mut Vec<u8>, i: usize, ty: u32, off: usize, size: usize, entsize: usize| {
-                let h = shoff + i * shdr;
-                put(d, h + 4, 4, u64::from(ty));
-                let fields = if class32 { [16, 20, 36] } else { [24, 32, 56] };
-                put(d, h + fields[0], word, off as u64);
-                put(d, h + fields[1], word, size as u64);
-                put(d, h + fields[2], word, entsize as u64);
-            };
+        let header = |d: &mut Vec<u8>, i: usize, ty: u32, off: usize, size: usize, entsize: usize| {
+            let h = shoff + i * shdr;
+            put(d, h + 4, 4, u64::from(ty));
+            let fields = if class32 { [16, 20, 36] } else { [24, 32, 56] };
+            put(d, h + fields[0], word, off as u64);
+            put(d, h + fields[1], word, size as u64);
+            put(d, h + fields[2], word, entsize as u64);
+        };
         header(&mut d, 1, SHT_SYMTAB, symtab, 2 * sym, sym);
         header(&mut d, 2, SHT_RELA, relas, rela, rela);
         let (shoff_at, shentsize_at) = if class32 { (32, 46) } else { (40, 58) };
@@ -718,21 +634,15 @@ mod tests {
             assert_eq!(ehdr.e_ident[EI_TRANSCODED_MSB], ELFDATA2MSB);
             assert_eq!({ ehdr.e_type }, ET_REL);
             let shoff = ehdr.e_shoff as usize;
-            let section = |i: usize| -> Shdr {
-                bytemuck::pod_read_unaligned(&image[shoff + i * 64..shoff + i * 64 + 64])
-            };
+            let section =
+                |i: usize| -> Shdr { bytemuck::pod_read_unaligned(&image[shoff + i * 64..shoff + i * 64 + 64]) };
             let (symtab, relas) = (section(1), section(2));
-            let sym: Sym = bytemuck::pod_read_unaligned(
-                &image[symtab.sh_offset as usize + 24..symtab.sh_offset as usize + 48],
-            );
-            assert_eq!(
-                ({ sym.st_name }, sym.st_info, { sym.st_shndx }),
-                (1, 0x12, 1)
-            );
+            let sym: Sym =
+                bytemuck::pod_read_unaligned(&image[symtab.sh_offset as usize + 24..symtab.sh_offset as usize + 48]);
+            assert_eq!(({ sym.st_name }, sym.st_info, { sym.st_shndx }), (1, 0x12, 1));
             assert_eq!({ sym.st_value }, 0x1234);
-            let rela: Rela = bytemuck::pod_read_unaligned(
-                &image[relas.sh_offset as usize..relas.sh_offset as usize + 24],
-            );
+            let rela: Rela =
+                bytemuck::pod_read_unaligned(&image[relas.sh_offset as usize..relas.sh_offset as usize + 24]);
             assert_eq!({ rela.r_offset }, 8);
             assert_eq!({ rela.r_info }, (1 << 32) | 20);
             assert_eq!({ rela.r_addend }, 2);

@@ -80,8 +80,7 @@ pub fn prepare<'link>(
 ) -> Result<Prepared<'link>> {
     let splits_atoms = opts.icf.folds_code() || opts.dead_strip || opts.order_file.is_some();
     let total_sections = objects.iter().try_fold(0usize, |total, object| {
-        u32::try_from(object.sections.len())
-            .map_err(|e| int_context(e, "Mach-O object section count exceeds u32"))?;
+        u32::try_from(object.sections.len()).map_err(|e| int_context(e, "Mach-O object section count exceeds u32"))?;
         let section_bound = if splits_atoms {
             object
                 .sections
@@ -91,47 +90,30 @@ pub fn prepare<'link>(
         } else {
             object.sections.len()
         };
-        u32::try_from(section_bound)
-            .map_err(|e| int_context(e, "Mach-O split-section count exceeds u32"))?;
-        total
-            .checked_add(section_bound)
-            .context("aggregate Mach-O section count overflows usize")
+        u32::try_from(section_bound).map_err(|e| int_context(e, "Mach-O split-section count exceeds u32"))?;
+        total.checked_add(section_bound).context("aggregate Mach-O section count overflows usize")
     })?;
     let total_symbols = objects.iter().try_fold(0usize, |total, object| {
-        u32::try_from(object.symbols.len())
-            .map_err(|e| int_context(e, "Mach-O object symbol count exceeds u32"))?;
-        total
-            .checked_add(object.symbols.len())
-            .context("aggregate Mach-O symbol count overflows usize")
+        u32::try_from(object.symbols.len()).map_err(|e| int_context(e, "Mach-O object symbol count exceeds u32"))?;
+        total.checked_add(object.symbols.len()).context("aggregate Mach-O symbol count overflows usize")
     })?;
     let dylib_exports = dylibs.iter().try_fold(0usize, |total, dylib| {
-        total
-            .checked_add(dylib.exports.len())
-            .context("aggregate Mach-O dylib-export count overflows usize")
+        total.checked_add(dylib.exports.len()).context("aggregate Mach-O dylib-export count overflows usize")
     })?;
     validate_id_capacities(
         objects.len(),
         total_sections,
         total_symbols,
         dylib_exports,
-        opts.aliases
-            .len()
-            .checked_add(opts.undefined.len())
-            .context("Mach-O command-line name count exceeds usize")?,
+        opts.aliases.len().checked_add(opts.undefined.len()).context("Mach-O command-line name count exceeds usize")?,
         dylibs.len(),
     )?;
-    let arch = validate_architecture(
-        objects
-            .iter()
-            .map(|object| (object.name.as_str(), object.cputype)),
-    )?;
+    let arch = validate_architecture(objects.iter().map(|object| (object.name.as_str(), object.cputype)))?;
     let mode = OutputMode::resolve(opts.kind, !dylibs.is_empty());
     // As Apple ld: without libSystem an executable is static, which macOS
     // runs only when that is what was asked for.
     if matches!(mode, OutputMode::StaticExecutable) && !opts.static_executable {
-        anyhow::bail!(
-            "an executable must link with libSystem (-lSystem); pass -static for a static executable"
-        );
+        anyhow::bail!("an executable must link with libSystem (-lSystem); pass -static for a static executable");
     }
     let dylib = mode.is_dylib_like();
     let base = opts.header.base(mode);
@@ -203,12 +185,8 @@ pub fn prepare<'link>(
     }
     names.intern_unchecked(b"___dso_handle");
     names.intern_unchecked(opts.kind.header_symbol());
-    let mut dylib_plan = bald_macho_dylib_plan::plan(
-        dylibs,
-        dylib_uses,
-        (opts.loader_exports, opts.dynamic_lookup),
-        &mut names,
-    );
+    let mut dylib_plan =
+        bald_macho_dylib_plan::plan(dylibs, dylib_uses, (opts.loader_exports, opts.dynamic_lookup), &mut names);
 
     let atoms::Plan { folds, live } = atoms::plan(
         atom_options,
@@ -230,20 +208,13 @@ pub fn prepare<'link>(
         .filter_map(|&(_, name)| bald_macho_link_synthetics::boundaries::parse(name))
         .map(|(segment, section, _)| (segment, section))
         .chain(opts.sectcreate.iter().map(|(segment, section, _)| {
-            if routing.active() {
-                routing.input(segment, section)
-            } else {
-                (segment.as_str(), section.as_str())
-            }
+            if routing.active() { routing.input(segment, section) } else { (segment.as_str(), section.as_str()) }
         }))
         .collect();
     if opts.header.init_offsets {
         bounded.push(("__TEXT", "__init_offsets"));
     }
-    let sections::Plan {
-        output: mut out_secs,
-        placements,
-    } = sections::merge(
+    let sections::Plan { output: mut out_secs, placements } = sections::merge(
         opts.order_file,
         &objects,
         &folds,
@@ -276,38 +247,28 @@ pub fn prepare<'link>(
     })?;
     if !import_aliases.is_empty() {
         object_names.remap(|id| import_aliases.get(&id).copied().unwrap_or(id));
-        weak_imports = symbols::weak_imports(
-            &objects,
-            &dylib_plan.uses,
-            &dylib_plan.import_ordinal,
-            &object_names,
-        );
+        weak_imports = symbols::weak_imports(&objects, &dylib_plan.uses, &dylib_plan.import_ordinal, &object_names);
     }
     let section_boundaries =
         bald_macho_link_synthetics::boundaries::plan(&boundary_names, &mut out_secs, &mut globals)?;
     // Initial undefined names follow the same policy as object references.
     for name in opts.undefined {
         let id = names.find(name.as_bytes()).unwrap();
-        if globals.contains_key(&id)
-            || commons.contains_key(&id)
-            || import_aliases.contains_key(&id)
-        {
+        if globals.contains_key(&id) || commons.contains_key(&id) || import_aliases.contains_key(&id) {
             continue;
         }
-        if let std::collections::hash_map::Entry::Vacant(slot) = dylib_plan.import_ordinal.entry(id)
-        {
+        if let std::collections::hash_map::Entry::Vacant(slot) = dylib_plan.import_ordinal.entry(id) {
             if !opts.undefined_dynamic {
                 anyhow::bail!("undefined symbol {name}, referenced from -u");
             }
-            slot.insert(DylibOrdinal::from_raw(i64::from(
-                bald_macho_types::BIND_SPECIAL_DYLIB_FLAT_LOOKUP,
-            )));
+            slot.insert(DylibOrdinal::from_raw(i64::from(bald_macho_types::BIND_SPECIAL_DYLIB_FLAT_LOOKUP)));
         }
     }
-    for name in
-        opts.exported.into_iter().flatten().filter(|name| {
-            !opts.undefined_dynamic && !name.bytes().any(|byte| b"*?[".contains(&byte))
-        })
+    for name in opts
+        .exported
+        .into_iter()
+        .flatten()
+        .filter(|name| !opts.undefined_dynamic && !name.bytes().any(|byte| b"*?[".contains(&byte)))
     {
         if !names.find(name.as_bytes()).is_some_and(|id| {
             globals.contains_key(&id)
@@ -359,19 +320,13 @@ fn validate_id_capacities(
     u32::try_from(objects).map_err(|e| int_context(e, "Mach-O object count exceeds u32"))?;
     // Every merged output section and every section-derived slot is a subset
     // of the input sections. Prove that shared bound before those phases run.
-    u32::try_from(sections)
-        .map_err(|e| int_context(e, "aggregate Mach-O section count exceeds u32"))?;
+    u32::try_from(sections).map_err(|e| int_context(e, "aggregate Mach-O section count exceeds u32"))?;
     let name_bound = symbols
         .checked_add(dylib_exports)
-        .and_then(|count| {
-            aliases
-                .checked_mul(2)
-                .and_then(|aliases| count.checked_add(aliases))
-        })
+        .and_then(|count| aliases.checked_mul(2).and_then(|aliases| count.checked_add(aliases)))
         .and_then(|count| count.checked_add(2))
         .context("Mach-O interned-name bound overflows usize")?;
-    u32::try_from(name_bound)
-        .map_err(|e| int_context(e, "Mach-O interned-name count exceeds u32"))?;
+    u32::try_from(name_bound).map_err(|e| int_context(e, "Mach-O interned-name count exceeds u32"))?;
     if dylibs >= i64::MAX as usize {
         anyhow::bail!("Mach-O dylib load-command count exceeds i64");
     }

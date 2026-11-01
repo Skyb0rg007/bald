@@ -9,9 +9,7 @@ use bald_layout_options::Options;
 
 /// Translate the root linker configuration at the orchestration boundary;
 /// binning itself never receives the unrelated layout options.
-pub fn bin_options<'a, 'opts>(
-    opts: &'a Options<'opts>,
-) -> bald_layout_bin_types::options::BinOptions<'a>
+pub fn bin_options<'a, 'opts>(opts: &'a Options<'opts>) -> bald_layout_bin_types::options::BinOptions<'a>
 where
     'opts: 'a,
 {
@@ -22,12 +20,9 @@ where
             opts.dynamic.lld_exports,
         )
         .with_gdb_only(opts.sections.strip_debug_gdb),
-        mode: bald_layout_default_names::LinkMode::new(
-            opts.image.relocatable,
-            opts.dynamic.lld_exports,
-        )
-        .with_shared(opts.image.shared)
-        .with_merge_sections(opts.sections.merge_sections),
+        mode: bald_layout_default_names::LinkMode::new(opts.image.relocatable, opts.dynamic.lld_exports)
+            .with_shared(opts.image.shared)
+            .with_merge_sections(opts.sections.merge_sections),
         notes: bald_layout_bin_names::NotePolicy::new(
             if opts.image.relocatable {
                 if opts.dynamic.lld_exports {
@@ -74,9 +69,7 @@ where
     }
 }
 
-pub fn bin_finish_options<'opts>(
-    opts: &'opts Options<'opts>,
-) -> bald_layout_bin::BinFinishOptions<'opts> {
+pub fn bin_finish_options<'opts>(opts: &'opts Options<'opts>) -> bald_layout_bin::BinFinishOptions<'opts> {
     bald_layout_bin::BinFinishOptions {
         linker_version: opts.image.control.linker_version && !opts.dynamic.lld_exports,
         relocatable: opts.image.relocatable,
@@ -99,10 +92,7 @@ pub fn bin_finish_options<'opts>(
         memtag: opts.image.memtag,
         cet: opts.image.cet,
         property_stack_size: opts.image.property_stack_size,
-        x86: matches!(
-            opts.target.arch,
-            bald_elf_types::Arch::X86_64 | bald_elf_types::Arch::X86
-        ),
+        x86: matches!(opts.target.arch, bald_elf_types::Arch::X86_64 | bald_elf_types::Arch::X86),
         aarch64: opts.target.arch.is_aarch64(),
         just_symbols: opts.image.just_symbols,
         sframe_relocation: bald_sframe::start_relocation(opts.target.arch)
@@ -279,10 +269,7 @@ where
             rodynamic: opts.dynamic.rodynamic,
             // `-z ibtplt` is x86's; AArch64's pads follow the merged BTI bit.
             ibt_plt: opts.image.cet.ibt_plt
-                && matches!(
-                    opts.target.arch,
-                    bald_elf_types::Arch::X86_64 | bald_elf_types::Arch::X86
-                ),
+                && matches!(opts.target.arch, bald_elf_types::Arch::X86_64 | bald_elf_types::Arch::X86),
             pac_plt: opts.image.cet.pac_plt && opts.target.arch.is_aarch64(),
             retpoline_plt: opts.image.cet.retpoline_plt,
             spare_dynamic_tags: opts.dynamic.spare_dynamic_tags,
@@ -308,10 +295,7 @@ pub struct BuildOptions<'a> {
 /// A PIE whose interpreter `-dynamic-linker` named (see
 /// `DynamicOutputOptions::pie_loader`).
 fn pie_loader(opts: &Options<'_>) -> bool {
-    opts.image.pie
-        && !opts.image.shared
-        && opts.dynamic.interp_given
-        && !opts.dynamic.interp.is_empty()
+    opts.image.pie && !opts.image.shared && opts.dynamic.interp_given && !opts.dynamic.interp.is_empty()
 }
 
 pub fn build_options<'a, 'opts>(opts: &'a Options<'opts>) -> BuildOptions<'a>
@@ -319,12 +303,8 @@ where
     'opts: 'a,
 {
     let pic = opts.image.pie || opts.image.shared;
-    let notext_words = bald_reloc_scan::notext_words(
-        opts.target.arch,
-        !opts.dynamic.text,
-        opts.dynamic.lld_exports,
-        pic,
-    );
+    let notext_words =
+        bald_reloc_scan::notext_words(opts.target.arch, !opts.dynamic.text, opts.dynamic.lld_exports, pic);
     let scan = bald_layout_dyn_scan::ScanOptions {
         noinhibit_exec: opts.image.noinhibit_exec,
         arch: opts.target.arch,
@@ -365,12 +345,7 @@ where
             // Under `-z text` too: the word is then refused as a text
             // relocation, as the references do, rather than settled to 0.
             notext_weak_words: pic
-                && bald_reloc_scan::notext_words(
-                    opts.target.arch,
-                    true,
-                    opts.dynamic.lld_exports,
-                    pic,
-                ),
+                && bald_reloc_scan::notext_words(opts.target.arch, true, opts.dynamic.lld_exports, pic),
         },
     };
     BuildOptions {
@@ -383,19 +358,14 @@ where
         plt_unwind: !opts.image.relocatable
             && !opts.dynamic.lld_exports
             && !opts.sections.no_ld_generated_unwind_info
-            && matches!(
-                opts.target.arch,
-                bald_elf_types::Arch::X86 | bald_elf_types::Arch::X86_64
-            )
+            && matches!(opts.target.arch, bald_elf_types::Arch::X86 | bald_elf_types::Arch::X86_64)
             && !bald_layout_bin_names::discarded_note(opts.script.sections, b".eh_frame"),
         branch_sites: opts.target.branch_to_branch && !opts.image.relocatable,
     }
 }
 
 /// Binding policy for a cold script-type reclassification check.
-pub fn binding_policy<'a>(
-    opts: &'a Options<'_>,
-) -> bald_layout_dyn_common::binding::BindingPolicy<'a> {
+pub fn binding_policy<'a>(opts: &'a Options<'_>) -> bald_layout_dyn_common::binding::BindingPolicy<'a> {
     bald_layout_dyn_common::binding::BindingPolicy {
         shared: opts.image.shared,
         bsymbolic: opts.symbols.bsymbolic,

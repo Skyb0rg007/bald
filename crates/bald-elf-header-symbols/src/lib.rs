@@ -20,8 +20,7 @@ pub fn compute<'link>(
             && inputs.options.script.sections.is_none()
             && inputs.options.image.magic == bald_args_elf::Magic::Normal)
     {
-        return compute_layout(diagnostics, cache, inputs, resolution, pre)
-            .map_err(bald_error::Error::into_anyhow);
+        return compute_layout(diagnostics, cache, inputs, resolution, pre).map_err(bald_error::Error::into_anyhow);
     }
     compute_optional(diagnostics, cache, inputs, resolution, pre, args)
 }
@@ -34,38 +33,23 @@ fn compute_optional<'link>(
     pre: Option<bald_layout_bin_types::PreLayout<'link>>,
     args: &LinkArgs<'_, '_>,
 ) -> Result<Layout<'link>> {
-    let candidate =
-        (!args.elf.linking.ld_lld
-            && (inputs.options.image.headerless
-                || inputs.options.script.sections.is_some()
-                || inputs.options.image.magic != bald_args_elf::Magic::Normal))
-            .then(|| resolution.lookup_idx(NAME))
-            .flatten()
-            .filter(|id| {
-                matches!(
-                    resolution.globals[id.index()].def,
-                    Definition::LinkerDefined
-                )
-            })
-            .filter(|_| {
-                !args
-                    .elf
-                    .dynamic
-                    .defsyms
-                    .iter()
-                    .any(|(name, _)| name.as_bytes() == NAME)
-                    && !args
-                        .elf
-                        .dynamic
-                        .defsym_aliases
-                        .iter()
-                        .any(|(name, _)| name.as_bytes() == NAME)
-                    && !inputs.options.script.sections.is_some_and(|script| {
-                        script.symbols().iter().any(|&(name, _, _)| name == NAME)
-                    })
-            });
-    let layout = compute_layout(diagnostics, cache, inputs, resolution, pre)
-        .map_err(bald_error::Error::into_anyhow)?;
+    let candidate = (!args.elf.linking.ld_lld
+        && (inputs.options.image.headerless
+            || inputs.options.script.sections.is_some()
+            || inputs.options.image.magic != bald_args_elf::Magic::Normal))
+        .then(|| resolution.lookup_idx(NAME))
+        .flatten()
+        .filter(|id| matches!(resolution.globals[id.index()].def, Definition::LinkerDefined))
+        .filter(|_| {
+            !args.elf.dynamic.defsyms.iter().any(|(name, _)| name.as_bytes() == NAME)
+                && !args.elf.dynamic.defsym_aliases.iter().any(|(name, _)| name.as_bytes() == NAME)
+                && !inputs
+                    .options
+                    .script
+                    .sections
+                    .is_some_and(|script| script.symbols().iter().any(|&(name, _, _)| name == NAME))
+        });
+    let layout = compute_layout(diagnostics, cache, inputs, resolution, pre).map_err(bald_error::Error::into_anyhow)?;
     let Some(id) = candidate.filter(|_| {
         inputs.options.image.headerless
             || bald_layout_types::loaded_header_address(
@@ -79,8 +63,7 @@ fn compute_optional<'link>(
     };
     drop(layout);
     rebind_missing(diagnostics, inputs, resolution, id, args, true)?;
-    compute_layout(diagnostics, cache, inputs, resolution, None)
-        .map_err(bald_error::Error::into_anyhow)
+    compute_layout(diagnostics, cache, inputs, resolution, None).map_err(bald_error::Error::into_anyhow)
 }
 #[cold]
 pub fn rebind_missing<'link>(
@@ -94,12 +77,7 @@ pub fn rebind_missing<'link>(
     resolution.globals[id.index()].def = Definition::WeakUndef;
     resolution.globals[id.index()].rank = bald_resolve_types::RANK_UNDEF;
     resolution.globals[id.index()].value = bald_input_types::SymbolValue::ZERO;
-    let script_symbols = inputs
-        .options
-        .script
-        .sections
-        .map(|s| s.symbols())
-        .unwrap_or_default();
+    let script_symbols = inputs.options.script.sections.map(|s| s.symbols()).unwrap_or_default();
     let classification = bald_resolve_bind_undefined::classify::<false>(
         &mut resolution.globals,
         &[id],
@@ -112,9 +90,7 @@ pub fn rebind_missing<'link>(
             // BFD's unavailable optional header symbol is not an unresolved
             // shared-output import, though a real DSO can still provide it.
             shared: !strict && args.elf.output_kind.is_shared(),
-            dynamic: args.elf.output_kind.is_shared()
-                || args.elf.output_kind.is_pie()
-                || !inputs.dsos.is_empty(),
+            dynamic: args.elf.output_kind.is_shared() || args.elf.output_kind.is_pie() || !inputs.dsos.is_empty(),
             pic: args.elf.output_kind.is_shared() || args.elf.output_kind.is_pie(),
             relocatable: false,
             no_undefined: args.elf.linking.no_undefined,
@@ -125,9 +101,7 @@ pub fn rebind_missing<'link>(
             standard_symbols: true,
         },
     );
-    resolution
-        .strong_dynamic_references
-        .extend(classification.strong_dynamic_references);
+    resolution.strong_dynamic_references.extend(classification.strong_dynamic_references);
     // Recheck this newly missing optional definition, without repeating warnings
     // already emitted for unrelated unresolved names during initial resolution.
     let undefined = std::mem::replace(&mut resolution.undefined, vec![id]);
@@ -142,14 +116,8 @@ pub fn rebind_missing<'link>(
             script: inputs.options.script.sections,
             discarded: inputs.discarded,
             files: inputs.files,
-            unresolved: if strict {
-                bald_args_elf::Unresolved::ReportAll
-            } else {
-                args.elf.linking.unresolved
-            },
-            undef_action: if !strict
-                || args.elf.linking.undef_action == bald_args_elf::UndefAction::ReportOnly
-            {
+            unresolved: if strict { bald_args_elf::Unresolved::ReportAll } else { args.elf.linking.unresolved },
+            undef_action: if !strict || args.elf.linking.undef_action == bald_args_elf::UndefAction::ReportOnly {
                 args.elf.linking.undef_action
             } else {
                 bald_args_elf::UndefAction::Fail
@@ -170,10 +138,7 @@ pub fn rebind_missing<'link>(
     }
     // Bind real providers and diagnose using the input visibility first. Only
     // an unavailable automatic anchor is omitted from the rebuilt dynamic table.
-    if strict
-        && result.is_ok()
-        && matches!(resolution.globals[id.index()].def, Definition::WeakUndef)
-    {
+    if strict && result.is_ok() && matches!(resolution.globals[id.index()].def, Definition::WeakUndef) {
         resolution.globals[id.index()].visibility = 2;
     }
     result

@@ -52,12 +52,7 @@ impl Small {
         {
             return None;
         }
-        Some(Self {
-            flags,
-            ceiling,
-            order,
-            rows,
-        })
+        Some(Self { flags, ceiling, order, rows })
     }
     fn encode(&self, generation: [u8; 16]) -> Option<Vec<u8>> {
         if self.order.len() > OWNERS || self.rows.len() > OWNERS {
@@ -77,13 +72,7 @@ impl Small {
         (out.len() <= INLINE_LIMIT).then_some(out)
     }
     fn map(&self, session: &Session, generation: [u8; 16]) -> Option<[u8; 16]> {
-        let owners = initial(
-            session,
-            self.rows
-                .iter()
-                .map(|(k, v)| (u128::from(*k), v.to_vec()))
-                .collect(),
-        )?;
+        let owners = initial(session, self.rows.iter().map(|(k, v)| (u128::from(*k), v.to_vec())).collect())?;
         initial(
             session,
             vec![
@@ -107,18 +96,9 @@ impl Small {
         cache: CacheRead<'_>,
         pending: &mut Option<Pending>,
     ) -> Result<(), String> {
-        let session = Pending::ensure(cache, pending)
-            .ok_or("selected order publication session is unavailable")?;
-        let root = self
-            .map(&session, state.generation)
-            .ok_or("selected order promotion failed")?;
-        let order = state
-            .roots
-            .as_mut()
-            .unwrap()
-            .selection_order
-            .as_mut()
-            .unwrap();
+        let session = Pending::ensure(cache, pending).ok_or("selected order publication session is unavailable")?;
+        let root = self.map(&session, state.generation).ok_or("selected order promotion failed")?;
+        let order = state.roots.as_mut().unwrap().selection_order.as_mut().unwrap();
         order.root = root;
         order.inline.clear();
         Ok(())
@@ -136,9 +116,7 @@ pub(super) fn record(
         return None;
     }
     Small {
-        flags: IDENTITY
-            | if commutative { COMMUTATIVE } else { 0 }
-            | if native { NATIVE } else { 0 },
+        flags: IDENTITY | if commutative { COMMUTATIVE } else { 0 } | if native { NATIVE } else { 0 },
         ceiling: ceiling as u64,
         order: order.to_vec(),
         rows: rows
@@ -151,10 +129,7 @@ pub(super) fn record(
 pub(super) fn prior(state: &State<'_>) -> Option<(Vec<u32>, bool)> {
     let order = state.roots.as_ref()?.selection_order.as_ref()?;
     let small = Small::read(&order.inline, state.generation)?;
-    Some((
-        decode(&encode(&small.order), state)?,
-        small.flags & COMMUTATIVE != 0,
-    ))
+    Some((decode(&encode(&small.order), state)?, small.flags & COMMUTATIVE != 0))
 }
 /// False means the bounded proof was promoted before any dirty rows were read;
 /// the existing paged path must perform the same dependency checks afterward.
@@ -166,27 +141,13 @@ pub(super) fn prepare(
     needs_guid_order: bool,
     pending: &mut Option<Pending>,
 ) -> Result<bool, String> {
-    let mut small = Small::read(
-        &state
-            .roots
-            .as_ref()
-            .unwrap()
-            .selection_order
-            .as_ref()
-            .unwrap()
-            .inline,
-        state.generation,
-    )
-    .ok_or("inline selected order proof is unavailable")?;
+    let mut small =
+        Small::read(&state.roots.as_ref().unwrap().selection_order.as_ref().unwrap().inline, state.generation)
+            .ok_or("inline selected order proof is unavailable")?;
     let additions = objects
         .iter()
         .filter(|(oi, _)| semantic(&state.objects[*oi].name))
-        .filter(|(oi, _)| {
-            small
-                .rows
-                .binary_search_by_key(&(*oi as u32), |r| r.0)
-                .is_err()
-        })
+        .filter(|(oi, _)| small.rows.binary_search_by_key(&(*oi as u32), |r| r.0).is_err())
         .count();
     if small.rows.len().saturating_add(additions) > OWNERS {
         small.promote(state, cache, pending)?;
@@ -196,10 +157,7 @@ pub(super) fn prepare(
     let native_selection = !needs_guid_order && independent && small.flags & NATIVE != 0;
     let mut valid = small.flags & COMMUTATIVE != 0 && !retired;
     let mut born = false;
-    for (oi, object) in objects
-        .iter()
-        .filter(|(oi, _)| semantic(&state.objects[*oi].name))
-    {
+    for (oi, object) in objects.iter().filter(|(oi, _)| semantic(&state.objects[*oi].name)) {
         let digest = bald_pe_write_plan::coff_content_digest(object);
         let at = small.rows.binary_search_by_key(&(*oi as u32), |r| r.0);
         let previous = at.ok().map(|i| small.rows[i].1);
@@ -213,10 +171,7 @@ pub(super) fn prepare(
             valid = false;
         }
         let dependencies = namespace::dependencies(object);
-        if previous.as_ref().is_some_and(|p| p[32..] != dependencies)
-            && !selection_proven
-            && !native_selection
-        {
+        if previous.as_ref().is_some_and(|p| p[32..] != dependencies) && !selection_proven && !native_selection {
             return Err("archive selection dependencies changed".into());
         }
         let mut guard = [0; 16];
@@ -268,29 +223,13 @@ pub(super) fn prepare(
     if !independent {
         small.flags &= !NATIVE;
     }
-    if let Some(order) = state
-        .roots
-        .as_ref()
-        .unwrap()
-        .selection_order
-        .as_ref()
-        .unwrap()
-        .owners
-        .as_deref()
-    {
+    if let Some(order) = state.roots.as_ref().unwrap().selection_order.as_ref().unwrap().owners.as_deref() {
         small.order = order.to_vec();
         let physical = indices(state).ok_or("physical owner index overflows")?;
         small.flags = (small.flags & !IDENTITY) | u8::from(order == physical.as_slice());
     }
     if let Some(bytes) = small.encode(state.generation) {
-        state
-            .roots
-            .as_mut()
-            .unwrap()
-            .selection_order
-            .as_mut()
-            .unwrap()
-            .inline = bytes;
+        state.roots.as_mut().unwrap().selection_order.as_mut().unwrap().inline = bytes;
     } else {
         small.promote(state, cache, pending)?;
     }
@@ -309,16 +248,8 @@ mod tests {
     use std::sync::Arc;
     fn session(dir: &Path) -> Arc<Session> {
         let storage = LinkStorage::new();
-        let state = open_for_output(
-            &storage,
-            &CacheMode::Path(dir.join("cache")),
-            &dir.join("out"),
-            1,
-            1,
-            0,
-            true,
-        )
-        .unwrap();
+        let state =
+            open_for_output(&storage, &CacheMode::Path(dir.join("cache")), &dir.join("out"), 1, 1, 0, true).unwrap();
         Session::open_proven(CacheHandles::new(Some(&state)).commit().read(), "pe").unwrap()
     }
     #[test]
@@ -363,21 +294,12 @@ mod tests {
         s.save();
         let s = session(dir.path());
         let tree = Tree::new(&s, root).unwrap();
-        for (key, expected) in [
-            (1, vec![7; 16]),
-            (5, vec![1]),
-            (6, vec![0]),
-            (8, vec![1]),
-            (9, vec![1]),
-            (10, vec![1]),
-        ] {
+        for (key, expected) in [(1, vec![7; 16]), (5, vec![1]), (6, vec![0]), (8, vec![1]), (9, vec![1]), (10, vec![1])]
+        {
             assert_eq!(tree.get(key).unwrap().unwrap().as_ref(), expected);
         }
         assert_eq!(tree.get(7).unwrap().unwrap().as_ref(), 42u64.to_le_bytes());
-        assert_eq!(
-            tree.get(4).unwrap().unwrap().as_ref(),
-            super::encode(&[3, 1])
-        );
+        assert_eq!(tree.get(4).unwrap().unwrap().as_ref(), super::encode(&[3, 1]));
         let owners = tree.get(2).unwrap().unwrap();
         let owners = Tree::new(&s, owners.as_ref().try_into().unwrap()).unwrap();
         for i in 0u128..17 {

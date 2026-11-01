@@ -9,11 +9,8 @@ fn original(object: &Object<'_>, edits: &mut Vec<(Reloc, usize)>) -> Result<()> 
         if edits.iter().any(|(r, _)| r.offset == reference.start) {
             continue;
         }
-        let index = if reference.kind == 6 {
-            reference.index as usize
-        } else {
-            object.initializer_symbol(reference)?
-        };
+        let index =
+            if reference.kind == 6 { reference.index as usize } else { object.initializer_symbol(reference)? };
         edits.push((
             Reloc {
                 kind: match reference.kind {
@@ -32,10 +29,7 @@ fn original(object: &Object<'_>, edits: &mut Vec<(Reloc, usize)>) -> Result<()> 
 }
 
 fn snapshot(edits: &[(Reloc, usize)]) -> Vec<(u8, usize, u32, i64, usize)> {
-    edits
-        .iter()
-        .map(|(r, width)| (r.kind, r.offset, r.index, r.addend, *width))
-        .collect()
+    edits.iter().map(|(r, width)| (r.kind, r.offset, r.index, r.addend, *width)).collect()
 }
 
 fn symbols() -> Vec<Symbol<'static>> {
@@ -74,69 +68,25 @@ fn cursor_keeps_original_prefix_duplicates_widths_and_reference_order() {
                             start: i * 7 + 1,
                             end: i * 7 + 2 + i % 5,
                             kind,
-                            index: if kind == 6 {
-                                i as u32 * 17
-                            } else {
-                                (i % 2) as u32
-                            },
+                            index: if kind == 6 { i as u32 * 17 } else { (i % 2) as u32 },
                         };
                         refs.push(reference());
                         if duplicates {
                             refs.push(reference());
                         }
-                        if coverage == 1 || (coverage == 2 && i.is_multiple_of(2)) || coverage == 5
-                        {
-                            edits.push((
-                                Reloc {
-                                    offset: i * 7 + 1,
-                                    kind: 9,
-                                    index: 99,
-                                    addend: i as i64,
-                                },
-                                4,
-                            ));
+                        if coverage == 1 || (coverage == 2 && i.is_multiple_of(2)) || coverage == 5 {
+                            edits.push((Reloc { offset: i * 7 + 1, kind: 9, index: 99, addend: i as i64 }, 4));
                             if coverage == 5 {
-                                edits.push((
-                                    Reloc {
-                                        offset: i * 7 + 1,
-                                        kind: 6,
-                                        index: 13,
-                                        addend: -7,
-                                    },
-                                    8,
-                                ));
+                                edits.push((Reloc { offset: i * 7 + 1, kind: 6, index: 13, addend: -7 }, 8));
                             }
                         }
                     }
                     if coverage == 3 {
-                        edits.insert(
-                            0,
-                            (
-                                Reloc {
-                                    offset: 0,
-                                    kind: 7,
-                                    index: 2,
-                                    addend: 3,
-                                },
-                                5,
-                            ),
-                        );
+                        edits.insert(0, (Reloc { offset: 0, kind: 7, index: 2, addend: 3 }, 5));
                     } else if coverage == 4 {
-                        edits.push((
-                            Reloc {
-                                offset: usize::MAX,
-                                kind: 7,
-                                index: 2,
-                                addend: 3,
-                            },
-                            5,
-                        ));
+                        edits.push((Reloc { offset: usize::MAX, kind: 7, index: 2, addend: 3 }, 5));
                     }
-                    let object = Object {
-                        symbols: symbols(),
-                        global_refs: vec![refs],
-                        ..Object::default()
-                    };
+                    let object = Object { symbols: symbols(), global_refs: vec![refs], ..Object::default() };
                     let mut expected = edits.clone();
                     original(&object, &mut expected).unwrap();
                     ordered_global_edits(&object, 0, &mut edits).unwrap();
@@ -166,28 +116,15 @@ fn cursor_keeps_missing_symbol_errors_and_ignores_covered_invalid_references() {
                         })
                     })
                     .collect();
-                let object = Object {
-                    symbols: symbols(),
-                    global_refs: vec![refs],
-                    ..Object::default()
-                };
+                let object = Object { symbols: symbols(), global_refs: vec![refs], ..Object::default() };
                 let mut edits = if covered {
-                    vec![(
-                        Reloc {
-                            offset: position * 7 + 1,
-                            kind: 7,
-                            index: 0,
-                            addend: 0,
-                        },
-                        5,
-                    )]
+                    vec![(Reloc { offset: position * 7 + 1, kind: 7, index: 0, addend: 0 }, 5)]
                 } else {
                     vec![]
                 };
                 let mut expected = edits.clone();
                 let old = original(&object, &mut expected).map_err(|e| format!("{e:#}"));
-                let new =
-                    ordered_global_edits(&object, 0, &mut edits).map_err(|e| format!("{e:#}"));
+                let new = ordered_global_edits(&object, 0, &mut edits).map_err(|e| format!("{e:#}"));
                 assert_eq!(new, old);
                 assert_eq!(new.is_ok(), covered);
                 assert_eq!(snapshot(&edits), snapshot(&expected));

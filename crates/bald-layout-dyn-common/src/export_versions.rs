@@ -13,20 +13,13 @@ pub fn exported_spelling(files: &[FileRef], resolution: &Resolution, gidx: Globa
         return gidx;
     }
     if let Definition::Section(r) = resolution.globals[gidx.index()].def
-        && (resolution.globals[gidx.index()].version_alias
-            || files[r.file.index()].versioned_globals)
+        && (resolution.globals[gidx.index()].version_alias || files[r.file.index()].versioned_globals)
         && let Some(&canonical) = (r.sym.index())
             .checked_sub(files[r.file.index()].first_global)
             .and_then(|index| resolution.file_globals[r.file.index()].get(index))
         && matches!(resolution.globals[canonical.index()].def, Definition::Section(other) if other == r)
-        && resolution.globals[canonical.index()]
-            .name
-            .split(|&b| b == b'@')
-            .next()
-            == resolution.globals[gidx.index()]
-                .name
-                .split(|&b| b == b'@')
-                .next()
+        && resolution.globals[canonical.index()].name.split(|&b| b == b'@').next()
+            == resolution.globals[gidx.index()].name.split(|&b| b == b'@').next()
     {
         return canonical;
     }
@@ -43,11 +36,7 @@ fn versioned_only(dsos: &[&SharedObject<'_>], name: &[u8]) -> bool {
             }
             versioned = true;
         }
-        if dso
-            .refs
-            .iter()
-            .any(|r| !r.versioned && r.kind != DsoRefKind::Needed && r.name == name)
-        {
+        if dso.refs.iter().any(|r| !r.versioned && r.kind != DsoRefKind::Needed && r.name == name) {
             return false;
         }
     }
@@ -66,10 +55,7 @@ pub fn finish(
             let implicit = index >= library_exports;
             index += 1;
             let remove = implicit
-                && matches!(
-                    resolution.original_script_defs.get(id),
-                    Some(Definition::Dynamic { .. })
-                )
+                && matches!(resolution.original_script_defs.get(id), Some(Definition::Dynamic { .. }))
                 && versioned_only(dsos, resolution.globals[id.index()].name);
             if remove {
                 versions.remove(id);
@@ -78,11 +64,8 @@ pub fn finish(
         });
     }
     if let Some(script) = script {
-        let provides: FxHashSet<_> = script
-            .symbols()
-            .into_iter()
-            .filter_map(|(name, provide, _)| provide.then_some(name))
-            .collect();
+        let provides: FxHashSet<_> =
+            script.symbols().into_iter().filter_map(|(name, provide, _)| provide.then_some(name)).collect();
         let mut local: FxHashSet<_> = exports[library_exports..]
             .iter()
             .copied()
@@ -120,11 +103,7 @@ pub fn finish(
                 continue;
             }
             let name = resolution.globals[id.index()].name;
-            if let Some(version) = dsos
-                .iter()
-                .find_map(|dso| dso.definition(name))
-                .and_then(|sym| sym.version)
-            {
+            if let Some(version) = dsos.iter().find_map(|dso| dso.definition(name)).and_then(|sym| sym.version) {
                 versions.insert(id, (version.to_vec(), true));
             }
         }

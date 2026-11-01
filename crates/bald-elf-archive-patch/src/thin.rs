@@ -21,17 +21,12 @@ struct Paths<'a> {
     sources: FxHashMap<&'a str, Option<Identity<'a>>>,
     archives: FxHashSet<&'a str>,
 }
-fn path_identities<'a>(
-    identities: impl Iterator<Item = Identity<'a>>,
-) -> FxHashMap<&'a str, Option<Identity<'a>>> {
+fn path_identities<'a>(identities: impl Iterator<Item = Identity<'a>>) -> FxHashMap<&'a str, Option<Identity<'a>>> {
     let mut paths = FxHashMap::default();
     for identity in identities {
         // Independent mappings cannot identify which normalized image was
         // parsed. Preserve ambiguity even when their timestamps agree.
-        paths
-            .entry(identity.path)
-            .and_modify(|old| *old = None)
-            .or_insert(Some(identity));
+        paths.entry(identity.path).and_modify(|old| *old = None).or_insert(Some(identity));
     }
     paths
 }
@@ -43,10 +38,7 @@ impl<'a> Sources<'a> {
         cache: CacheRecorder<'a>,
         storage: &'a LinkStorage,
     ) -> Option<Identity<'a>> {
-        if let Some(identity) = self
-            .data
-            .get(&(file.data.as_ptr() as usize, file.data.len()))
-        {
+        if let Some(identity) = self.data.get(&(file.data.as_ptr() as usize, file.data.len())) {
             return Some(*identity);
         }
         if !file.elf32 && !file.big_endian {
@@ -87,10 +79,7 @@ impl<'a> Sources<'a> {
 
 pub(super) fn sources<'a>(cache: CacheRecorder<'a>, storage: &'a LinkStorage) -> Sources<'a> {
     let data = cache.read().with_recorded_inputs(|notes| {
-        if !notes
-            .iter()
-            .any(|note| note.data.starts_with(bald_ar::THIN_MAGIC))
-        {
+        if !notes.iter().any(|note| note.data.starts_with(bald_ar::THIN_MAGIC)) {
             return FxHashMap::default();
         }
         notes
@@ -104,11 +93,7 @@ pub(super) fn sources<'a>(cache: CacheRecorder<'a>, storage: &'a LinkStorage) ->
                         path,
                         size: note.size,
                         time: NoteTime {
-                            stamp: if note.racy {
-                                !note.time.stamp
-                            } else {
-                                note.time.stamp
-                            },
+                            stamp: if note.racy { !note.time.stamp } else { note.time.stamp },
                             ..note.time
                         },
                     },
@@ -179,9 +164,7 @@ pub(super) fn build(
         note_size_off: c.size_field_off,
         note_mtime_off: c.mtime_field_off,
         note_chash_off: c.chash_field_off,
-        entry_mtime_off: bald_input_cache_format::CacheEntryRecord::mtime_field_offset(
-            entry.entry_off,
-        )?,
+        entry_mtime_off: bald_input_cache_format::CacheEntryRecord::mtime_field_offset(entry.entry_off)?,
         new_chash: hash,
         new_patch_check: bald_input_cache_check::blob_check(entry.patch),
         additional_checks: Vec::new(),

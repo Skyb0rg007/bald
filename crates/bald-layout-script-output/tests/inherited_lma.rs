@@ -27,11 +27,18 @@ fn lld_inherits_the_exact_delta_while_gnu_aligns_and_resets_backwards() {
     // A preceding AT> region resets LLD's offset for every permission class.
     for flags in [2, 3, 6, 7] {
         section.flags = flags;
-        assert_eq!(load_address(
-            (&section, None), &Overlay::default(), &[],
-            (None, None, true), (None, Some((0x8000, 0x1001)), None),
-            (false, true), (0, 1),
-        ), section.addr);
+        assert_eq!(
+            load_address(
+                (&section, None),
+                &Overlay::default(),
+                &[],
+                (None, None, true),
+                (None, Some((0x8000, 0x1001)), None),
+                (false, true),
+                (0, 1),
+            ),
+            section.addr
+        );
     }
     section.flags = 3;
     for (address, gnu, lld) in [(0x8008, 0x1010, 0x1009), (0x7ff8, 0x7ff8, 0xff9)] {
@@ -89,46 +96,22 @@ fn backwards_warning_is_deduplicated_and_requires_inherited_non_overlay_placemen
     };
     let script = bald_script_sections::Sections::default();
     for _ in 0..3 {
-        warn_inherited_backwards(
-            &script,
-            (&section, None),
-            &Overlay::default(),
-            (None, None, Some((0x20008, 0x1108))),
-        );
+        warn_inherited_backwards(&script, (&section, None), &Overlay::default(), (None, None, Some((0x20008, 0x1108))));
     }
-    assert_eq!(
-        script.lazy_warnings.take(),
-        ["dot moved backwards before `.data'"]
-    );
-    warn_inherited_backwards(
-        &script,
-        (&section, None),
-        &Overlay::default(),
-        (None, None, Some((0x20008, 0x20008))),
-    );
+    assert_eq!(script.lazy_warnings.take(), ["dot moved backwards before `.data'"]);
+    warn_inherited_backwards(&script, (&section, None), &Overlay::default(), (None, None, Some((0x20008, 0x20008))));
     warn_inherited_backwards(
         &script,
         (&section, None),
         &Overlay::default(),
         (Some(0x30000), None, Some((0x20008, 0x1108))),
     );
-    warn_inherited_backwards(
-        &script,
-        (&section, None),
-        &Overlay::default(),
-        (None, Some(0), Some((0x20008, 0x1108))),
-    );
-    let output = bald_script_sections::OutputSection {
-        overlay: Some(7),
-        ..Default::default()
-    };
+    warn_inherited_backwards(&script, (&section, None), &Overlay::default(), (None, Some(0), Some((0x20008, 0x1108))));
+    let output = bald_script_sections::OutputSection { overlay: Some(7), ..Default::default() };
     warn_inherited_backwards(
         &script,
         (&section, Some(&output)),
-        &Overlay {
-            group: Some(7),
-            ..Default::default()
-        },
+        &Overlay { group: Some(7), ..Default::default() },
         (None, None, Some((0x20008, 0x1108))),
     );
     assert!(script.lazy_warnings.take().is_empty());

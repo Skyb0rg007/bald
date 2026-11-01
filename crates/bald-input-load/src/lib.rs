@@ -130,10 +130,7 @@ impl<'a> InputContext<'a> {
             return;
         }
         let mut noted = self.search_dirs.lock_ignoring_poison();
-        noted.extend(
-            dirs.iter()
-                .map(|dir| (rank, position, self.expand_search_dir(dir))),
-        );
+        noted.extend(dirs.iter().map(|dir| (rank, position, self.expand_search_dir(dir))));
     }
     pub fn forget_search_dirs(&self, position: usize) {
         let mut noted = self.search_dirs.lock_ignoring_poison();
@@ -146,29 +143,18 @@ impl<'a> InputContext<'a> {
     pub fn script_search_dirs(&self) -> Vec<(usize, PathBuf)> {
         let mut noted = self.search_dirs.lock_ignoring_poison().clone();
         noted.sort_by_key(|&(rank, position, _)| (position, rank));
-        noted
-            .into_iter()
-            .map(|(_, position, dir)| (position, dir))
-            .collect()
+        noted.into_iter().map(|(_, position, dir)| (position, dir)).collect()
     }
     /// Best-effort work after completion, waiter release and cache persistence; never required for correctness.
     pub fn defer(&self, job: impl FnOnce(&InputContext<'a>) + Send + 'a) {
-        self.deferred
-            .lock_ignoring_poison()
-            .push((false, Box::new(job)));
+        self.deferred.lock_ignoring_poison().push((false, Box::new(job)));
     }
     /// Deferred proofs that need the original input ledger before persistence.
     pub fn defer_before_cache(&self, job: impl FnOnce(&InputContext<'a>) + Send + 'a) {
-        self.deferred
-            .lock_ignoring_poison()
-            .push((true, Box::new(job)));
+        self.deferred.lock_ignoring_poison().push((true, Box::new(job)));
     }
     pub fn run_before_cache(&self) {
-        let jobs: Vec<_> = self
-            .deferred
-            .lock_ignoring_poison()
-            .extract_if(.., |(before, _)| *before)
-            .collect();
+        let jobs: Vec<_> = self.deferred.lock_ignoring_poison().extract_if(.., |(before, _)| *before).collect();
         for (_, job) in jobs {
             job(self);
         }
@@ -181,21 +167,13 @@ impl<'a> InputContext<'a> {
         }
     }
     /// Size the read-versus-map cutoff from total input bytes and worker count.
-    pub fn with_read_cutoff(
-        mut self,
-        total_input_bytes: Option<u64>,
-        workers: Option<usize>,
-    ) -> Self {
-        self.read_cutoff =
-            bald_performance_policy::input::PRODUCTION.read_cutoff(total_input_bytes, workers);
+    pub fn with_read_cutoff(mut self, total_input_bytes: Option<u64>, workers: Option<usize>) -> Self {
+        self.read_cutoff = bald_performance_policy::input::PRODUCTION.read_cutoff(total_input_bytes, workers);
         self
     }
     /// Skip racy digests above the consumer's budget; it must reject their untrusted proofs.
     pub fn set_racy_hash_limit(&self, bytes: u64) {
-        self.racy_hash_limit.store(
-            usize::try_from(bytes).unwrap_or(usize::MAX),
-            Ordering::Relaxed,
-        );
+        self.racy_hash_limit.store(usize::try_from(bytes).unwrap_or(usize::MAX), Ordering::Relaxed);
     }
     #[inline]
     pub fn cache_read(&self) -> cache::CacheRead<'a> {
@@ -210,22 +188,15 @@ impl<'a> InputContext<'a> {
         self
     }
     pub fn with_wrap(mut self, wrap: &[String]) -> Self {
-        self.wrap = (!self.lld && !wrap.is_empty()).then(|| {
-            Box::new(bald_resolve_types::wrap_rename::build_wrap_rename(
-                self.storage,
-                wrap,
-            ))
-        });
+        self.wrap = (!self.lld && !wrap.is_empty())
+            .then(|| Box::new(bald_resolve_types::wrap_rename::build_wrap_rename(self.storage, wrap)));
         self
     }
     pub fn wraps_shared_references(&self) -> bool {
         self.wrap.is_some()
     }
     pub fn shared_reference(&self, name: &'a [u8]) -> &'a [u8] {
-        self.wrap
-            .as_ref()
-            .and_then(|map| map.get(name).copied())
-            .unwrap_or(name)
+        self.wrap.as_ref().and_then(|map| map.get(name).copied()).unwrap_or(name)
     }
     pub fn with_script_pages(mut self, pages: (Option<u64>, Option<u64>)) -> Self {
         self.script_pages = (pages != (None, None)).then(|| Box::new(pages));
@@ -244,14 +215,9 @@ impl<'a> InputContext<'a> {
     pub fn lld(&self) -> bool {
         self.lld
     }
-    pub fn with_literal_input_mode(
-        mut self,
-        mode: Option<bald_args_common::NamedFilePosition>,
-    ) -> Self {
+    pub fn with_literal_input_mode(mut self, mode: Option<bald_args_common::NamedFilePosition>) -> Self {
         self.literal_input_mode = mode
-            .filter(|mode| {
-                mode.as_needed || mode.whole_archive || mode.lazy || mode.binary || mode.link_static
-            })
+            .filter(|mode| mode.as_needed || mode.whole_archive || mode.lazy || mode.binary || mode.link_static)
             .map(Box::new);
         self
     }
@@ -263,9 +229,7 @@ impl<'a> InputContext<'a> {
     }
     /// Configure GNU linker-script path resolution without changing direct inputs.
     pub fn with_sysroot(mut self, root: Option<&Path>) -> Self {
-        self.sysroot = root
-            .filter(|root| !root.as_os_str().is_empty())
-            .map(Path::to_path_buf);
+        self.sysroot = root.filter(|root| !root.as_os_str().is_empty()).map(Path::to_path_buf);
         self
     }
     /// GNU defaults are chosen after the existing library-target probe.
@@ -280,11 +244,7 @@ impl<'a> InputContext<'a> {
         if !self.default_library_target.0 {
             return Vec::new();
         }
-        let arch = self
-            .default_library_target
-            .1
-            .or(inferred)
-            .unwrap_or_else(bald_args_gnu_defaults::host);
+        let arch = self.default_library_target.1.or(inferred).unwrap_or_else(bald_args_gnu_defaults::host);
         bald_args_gnu_defaults::search_paths(arch, "")
             .into_iter()
             .map(|dir| match &self.sysroot {
@@ -306,9 +266,7 @@ impl<'a> InputContext<'a> {
     /// Fail if the script input `name`, found at `path`, is the output file.
     pub fn check_not_output(&self, name: &str, path: &Path) -> Result<()> {
         match &self.output {
-            Some(output) if output.is(&self.resolve(path)) => {
-                Err(bald_special_output::OutputFile::error(name))
-            }
+            Some(output) if output.is(&self.resolve(path)) => Err(bald_special_output::OutputFile::error(name)),
             _ => Ok(()),
         }
     }
@@ -320,23 +278,12 @@ impl<'a> InputContext<'a> {
     /// Absolute INPUT/GROUP names in scripts inside the sysroot are rooted there. Explicit `=` and `$SYSROOT` names request this even in outside scripts.
     pub fn script_input_path(&self, script: &Path, input: &Path) -> PathBuf {
         if self.lld
-            && (input
-                .as_os_str()
-                .as_encoded_bytes()
-                .starts_with(b"$SYSROOT")
-                || input
-                    .as_os_str()
-                    .as_encoded_bytes()
-                    .starts_with(b"${SYSROOT}"))
+            && (input.as_os_str().as_encoded_bytes().starts_with(b"$SYSROOT")
+                || input.as_os_str().as_encoded_bytes().starts_with(b"${SYSROOT}"))
         {
             return input.to_path_buf();
         }
-        bald_script_text::sysroot_input_path(
-            self.sysroot.as_deref(),
-            self.chroot.as_deref(),
-            script,
-            input,
-        )
+        bald_script_text::sysroot_input_path(self.sysroot.as_deref(), self.chroot.as_deref(), script, input)
     }
     /// Retain a completed link's executor so input cleanup can reuse its workers.
     pub fn retain_executor(&self, pool: rayon::ThreadPool) -> &'a rayon::ThreadPool {
@@ -350,9 +297,7 @@ impl<'a> InputContext<'a> {
     }
     /// Reuse Darwin's link workers without starting a global teardown pool.
     pub fn mac_cleanup_executor(&self) -> Option<&'a rayon::ThreadPool> {
-        cfg!(target_os = "macos")
-            .then(|| self.retention_executor())
-            .flatten()
+        cfg!(target_os = "macos").then(|| self.retention_executor()).flatten()
     }
     /// The mapped inputs as page-discard ranges, or nothing when they are too small for parallel discard to beat ordinary teardown.
     #[cfg(target_os = "linux")]
@@ -360,15 +305,10 @@ impl<'a> InputContext<'a> {
         if !self.has_mapped_inputs.load(Ordering::Acquire) {
             return (Vec::new(), 0);
         }
-        let mappings: Vec<&Mmap> = self
-            .mapped_inputs
-            .iter()
-            .flat_map(|shard| shard.lock_ignoring_poison().clone())
-            .collect();
+        let mappings: Vec<&Mmap> =
+            self.mapped_inputs.iter().flat_map(|shard| shard.lock_ignoring_poison().clone()).collect();
         // Below this scale, extra madvise calls and worker startup can cost more than the ordinary teardown they replace.
-        let mapped_bytes = mappings
-            .iter()
-            .fold(0usize, |n, map| n.saturating_add(map.len()));
+        let mapped_bytes = mappings.iter().fold(0usize, |n, map| n.saturating_add(map.len()));
         if mapped_bytes < 256 << 20 {
             return (Vec::new(), mapped_bytes);
         }
@@ -377,10 +317,7 @@ impl<'a> InputContext<'a> {
         // Thousands of separate calls slowed compact-host no-fork exits.
         // SAFETY: sysconf reads a scalar process property without pointers.
         let page = usize::try_from(unsafe { libc::sysconf(libc::_SC_PAGESIZE) }).unwrap_or(0);
-        let ranges = mappings
-            .iter()
-            .map(|map| (map.as_ptr() as usize, map.len()))
-            .collect();
+        let ranges = mappings.iter().map(|map| (map.as_ptr() as usize, map.len())).collect();
         let chunks = input_discard_chunks(ranges, page);
         (chunks, mapped_bytes)
     }
@@ -420,10 +357,7 @@ impl<'a> InputContext<'a> {
             let pool = *self.cleanup_pool.lock_ignoring_poison();
             if let Some(pool) = pool {
                 use rayon::prelude::*;
-                let workers = requested_workers
-                    .clamp(1, 32)
-                    .min(pool.current_num_threads())
-                    .min(chunks.len());
+                let workers = requested_workers.clamp(1, 32).min(pool.current_num_threads()).min(chunks.len());
                 pool.install(|| (0..workers).into_par_iter().for_each(|_| discard()));
             } else {
                 bald_execution::threads::scope(|scope| {
@@ -439,8 +373,7 @@ impl<'a> InputContext<'a> {
     /// staging medium inputs in owned buffers reduces mapped-page faults and
     /// address-space teardown cost; very large archives remain lazily mapped.
     pub fn read_medium_windows_inputs(&self) {
-        self.read_medium_windows_inputs
-            .store(true, Ordering::Relaxed);
+        self.read_medium_windows_inputs.store(true, Ordering::Relaxed);
     }
     /// Record every file the cached link read as a dependency of this one:
     /// a null link or patch opens none of them, yet depends on them all.
@@ -468,8 +401,7 @@ impl<'a> InputContext<'a> {
     pub fn note_dependency_order(&self, path: &Path, group: (usize, usize)) {
         if self.record_dependencies {
             let mapped = self.remap.as_ref().and_then(|remap| remap(path, group.1));
-            self.dependencies
-                .note(mapped.as_deref().unwrap_or(path), group);
+            self.dependencies.note(mapped.as_deref().unwrap_or(path), group);
         }
     }
     /// Resolve an archive's native parent without opening it or chaining rules.
@@ -477,10 +409,7 @@ impl<'a> InputContext<'a> {
         self.remap_path_at(path, 0)
     }
     pub fn remap_path_at<'p>(&self, path: &'p Path, position: usize) -> Cow<'p, Path> {
-        self.remap
-            .as_ref()
-            .and_then(|remap| remap(path, position))
-            .map_or(Cow::Borrowed(path), Cow::Owned)
+        self.remap.as_ref().and_then(|remap| remap(path, position)).map_or(Cow::Borrowed(path), Cow::Owned)
     }
     /// Every opened path once, in input order followed by other discovered paths.
     pub fn dependencies(&self) -> Vec<PathBuf> {
@@ -497,10 +426,7 @@ pub struct InputTime {
     pub racy: bool,
 }
 /// Load bytes and cache timestamps, reusing fd metadata for mmap sizing.
-pub fn mmap_input_meta<'link>(
-    context: &InputContext<'link>,
-    path: &Path,
-) -> Result<(&'link [u8], InputTime)> {
+pub fn mmap_input_meta<'link>(context: &InputContext<'link>, path: &Path) -> Result<(&'link [u8], InputTime)> {
     mmap_input_meta_impl::<true>(context, path, false, None, false, 0)
 }
 /// `named`: the command line names `path`, which must not be the existing output file (see `bald_special_output::OutputFile`).
@@ -540,11 +466,7 @@ fn mmap_input_meta_impl<'link, const REMAP: bool>(
     named: bool,
     position: usize,
 ) -> Result<(&'link [u8], InputTime)> {
-    let mapped = if REMAP {
-        remapped(context, path, position)
-    } else {
-        Cow::Borrowed(path)
-    };
+    let mapped = if REMAP { remapped(context, path, position) } else { Cow::Borrowed(path) };
     let path = &*mapped;
     if let Some(paths) = &context.cache_paths {
         paths.check(&context.resolve(path))?;
@@ -552,11 +474,7 @@ fn mmap_input_meta_impl<'link, const REMAP: bool>(
     if let Some(name) = path.to_str()
         && let Some(hit) = context
             .opened
-            .read_cold(
-                &context.resolve(path),
-                context.cache_paths.as_deref(),
-                context.cache_recorder().is_enabled(),
-            )
+            .read_cold(&context.resolve(path), context.cache_paths.as_deref(), context.cache_recorder().is_enabled())
             .or_else(|| {
                 context
                     .cache_read()
@@ -569,10 +487,7 @@ fn mmap_input_meta_impl<'link, const REMAP: bool>(
             paths.check_opened(&context.resolve(path), None, Some(&hit.metadata))?;
         }
         if named
-            && context
-                .output
-                .as_ref()
-                .is_some_and(|output| output.is_metadata(&context.resolve(path), &hit.metadata))
+            && context.output.as_ref().is_some_and(|output| output.is_metadata(&context.resolve(path), &hit.metadata))
         {
             return Err(bald_special_output::OutputFile::error(name));
         }
@@ -587,15 +502,7 @@ fn mmap_input_meta_impl<'link, const REMAP: bool>(
         let time = note_time(&hit.metadata);
         let racy = hit.racy();
         let data = hit.data;
-        cache::note_input_with_size(
-            context.cache_recorder(),
-            name,
-            hit.source(),
-            data.len() as u64,
-            time,
-            racy,
-            None,
-        );
+        cache::note_input_with_size(context.cache_recorder(), name, hit.source(), data.len() as u64, time, racy, None);
         return Ok((data, InputTime { time, racy }));
     }
     let (file, guarded_meta) = match &context.cache_paths {
@@ -607,9 +514,7 @@ fn mmap_input_meta_impl<'link, const REMAP: bool>(
         ),
     };
     let meta = guarded_meta.or_else(|| {
-        (context.cache_recorder().captures_inputs() || prefer_known_len)
-            .then(|| file.metadata().ok())
-            .flatten()
+        (context.cache_recorder().captures_inputs() || prefer_known_len).then(|| file.metadata().ok()).flatten()
     });
     if let Some(paths) = &context.cache_paths {
         paths.check_opened(&context.resolve(path), Some(&file), meta.as_ref())?;
@@ -617,32 +522,17 @@ fn mmap_input_meta_impl<'link, const REMAP: bool>(
     if let Some(output) = context.output.as_ref().filter(|_| named)
         && output.is_opened(&context.resolve(path), &file, meta.as_ref())
     {
-        return Err(bald_special_output::OutputFile::error(
-            &path.to_string_lossy(),
-        ));
+        return Err(bald_special_output::OutputFile::error(&path.to_string_lossy()));
     }
     let (time, racy) = match meta.as_ref() {
         Some(metadata) if context.cache_recorder().captures_inputs() => {
             (note_time(metadata), changed_recently(metadata))
         }
-        _ => (
-            NoteTime {
-                mtime_ns: 0,
-                stamp: 0,
-            },
-            false,
-        ),
+        _ => (NoteTime { mtime_ns: 0, stamp: 0 }, false),
     };
-    let known_len = meta
-        .as_ref()
-        .filter(|m| m.is_file())
-        .and_then(|m| usize::try_from(m.len()).ok());
-    let (data, content_hash, stable) =
-        mmap_opened_hinted(context, path, &file, known_len, meta.as_ref(), size_hint)?;
-    let source_size = meta
-        .as_ref()
-        .filter(|m| m.is_file())
-        .map_or(data.len() as u64, |m| m.len());
+    let known_len = meta.as_ref().filter(|m| m.is_file()).and_then(|m| usize::try_from(m.len()).ok());
+    let (data, content_hash, stable) = mmap_opened_hinted(context, path, &file, known_len, meta.as_ref(), size_hint)?;
+    let source_size = meta.as_ref().filter(|m| m.is_file()).map_or(data.len() as u64, |m| m.len());
     let content_hash = content_hash.or_else(|| {
         (racy && source_size > context.racy_hash_limit.load(Ordering::Relaxed) as u64)
             .then_some(bald_input_fingerprint::UNKNOWN_CONTENT_HASH)
@@ -666,25 +556,12 @@ fn mmap_input_meta_impl<'link, const REMAP: bool>(
         content_hash,
     );
     // A write may land in this timestamp tick: racy identities cannot match.
-    let key_time = NoteTime {
-        stamp: if racy { !time.stamp } else { time.stamp },
-        ..time
-    };
-    Ok((
-        data,
-        InputTime {
-            time: key_time,
-            racy,
-        },
-    ))
+    let key_time = NoteTime { stamp: if racy { !time.stamp } else { time.stamp }, ..time };
+    Ok((data, InputTime { time: key_time, racy }))
 }
 /// Apply positional remaps before opening; dependency/diagnostic names stay logical until chroot.
 fn remapped<'a>(context: &InputContext<'_>, path: &'a Path, position: usize) -> Cow<'a, Path> {
-    match context
-        .remap
-        .as_ref()
-        .and_then(|remap| remap(path, position))
-    {
+    match context.remap.as_ref().and_then(|remap| remap(path, position)) {
         Some(to) => {
             if context.verbose {
                 eprintln!("bald: remapping {} to {}", path.display(), to.display());
@@ -696,11 +573,7 @@ fn remapped<'a>(context: &InputContext<'_>, path: &'a Path, position: usize) -> 
 }
 
 /// Unrecorded tool-selection peek; input loading reports any error suppressed here.
-pub fn peek_input<R>(
-    context: &InputContext<'_>,
-    path: &Path,
-    look: impl FnOnce(&[u8]) -> R,
-) -> Option<R> {
+pub fn peek_input<R>(context: &InputContext<'_>, path: &Path, look: impl FnOnce(&[u8]) -> R) -> Option<R> {
     let remapped = context.remap.as_ref().and_then(|remap| remap(path, 0));
     let file = File::open(context.resolve(remapped.as_deref().unwrap_or(path))).ok()?;
     // SAFETY: as for inputs, the mapping is only read, and dropped here.
@@ -711,11 +584,7 @@ pub fn peek_input<R>(
 pub fn mmap_input<'link>(context: &InputContext<'link>, path: &Path) -> Result<&'link [u8]> {
     mmap_input_at(context, path, 0)
 }
-pub fn mmap_input_at<'link>(
-    context: &InputContext<'link>,
-    path: &Path,
-    position: usize,
-) -> Result<&'link [u8]> {
+pub fn mmap_input_at<'link>(context: &InputContext<'link>, path: &Path, position: usize) -> Result<&'link [u8]> {
     if context.output.is_some()
         || context.cache_recorder().captures_inputs()
         || context.cache_paths.is_some()
@@ -724,14 +593,13 @@ pub fn mmap_input_at<'link>(
         return mmap_input_meta_mode(context, path, false, true, position).map(|(data, _)| data);
     }
     let path = &*remapped(context, path, position);
-    let file = File::open(context.resolve(path))
-        .map_err(|error| io_msg(error, format!("cannot open {}", path.display())))?;
+    let file =
+        File::open(context.resolve(path)).map_err(|error| io_msg(error, format!("cannot open {}", path.display())))?;
     mmap_opened(context, path, &file, None, None)
 }
 /// Linker-owned compiler output uses host paths and is not an input dependency.
 pub fn mmap_host_input<'link>(context: &InputContext<'link>, path: &Path) -> Result<&'link [u8]> {
-    let file = File::open(path)
-        .map_err(|error| io_msg(error, format!("cannot open {}", path.display())))?;
+    let file = File::open(path).map_err(|error| io_msg(error, format!("cannot open {}", path.display())))?;
     mmap_opened(context, path, &file, None, None)
 }
 
@@ -754,10 +622,7 @@ fn transcode_staged<'link>(
     let Some(job) = bald_input_be64::InPlace::new(buf) else {
         return (buf, None);
     };
-    let hash = context
-        .cache_recorder()
-        .is_enabled()
-        .then(|| bald_input_fingerprint::probe_hash(buf));
+    let hash = context.cache_recorder().is_enabled().then(|| bald_input_fingerprint::probe_hash(buf));
     let len = buf.len();
     if job.room() == 0 {
         job.apply(buf, len);
@@ -792,11 +657,7 @@ fn mmap_opened_hinted<'link>(
     #[cfg(windows)]
     if context.read_medium_windows_inputs.load(Ordering::Relaxed) {
         use std::io::Read;
-        let len = known_len.or_else(|| {
-            file.metadata()
-                .ok()
-                .and_then(|meta| usize::try_from(meta.len()).ok())
-        });
+        let len = known_len.or_else(|| file.metadata().ok().and_then(|meta| usize::try_from(meta.len()).ok()));
         if let Some(len) = len.filter(|len| (8 * 1024 * 1024..=512 * 1024 * 1024).contains(len)) {
             let bytes = if len >= 2 * READ_CHUNK {
                 read_in_chunks(context.chroot.as_deref(), path, len)
@@ -832,9 +693,7 @@ fn mmap_opened_hinted<'link>(
             let policy = bald_performance_policy::input::PRODUCTION;
             let probe = size_hint
                 .filter(|&hint| hint <= context.read_cutoff)
-                .map_or(policy.optimistic_read_bytes(), |hint| {
-                    hint.max(policy.optimistic_read_bytes())
-                });
+                .map_or(policy.optimistic_read_bytes(), |hint| hint.max(policy.optimistic_read_bytes()));
             let buf = arena.alloc(probe + 1);
             let n = read_full(file, buf)?;
             if n <= probe {
@@ -856,8 +715,7 @@ fn mmap_opened_hinted<'link>(
         }
         Err(error) => return Err(io_msg(error, format!("cannot read {}", path.display()))),
     }
-    shared::map(context, path, file, known_len, _metadata, 64 << 10)
-        .map(|bytes| (bytes, None, false))
+    shared::map(context, path, file, known_len, _metadata, 64 << 10).map(|bytes| (bytes, None, false))
 }
 
 fn map_large<'link>(
@@ -887,9 +745,7 @@ fn map_large<'link>(
     let mmap = context.storage().retain(mmap);
     #[cfg(target_os = "linux")]
     if mmap.len() >= 64 << 10 {
-        context.mapped_inputs[mapping::index(&(mmap.as_ptr() as usize))]
-            .lock_ignoring_poison()
-            .push(mmap);
+        context.mapped_inputs[mapping::index(&(mmap.as_ptr() as usize))].lock_ignoring_poison().push(mmap);
     }
     Ok(mmap)
 }

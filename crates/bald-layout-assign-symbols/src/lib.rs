@@ -7,9 +7,7 @@ use rayon::prelude::*;
 
 use bald_elf_abi::Sym;
 use bald_input_storage::par_collect_ok;
-use bald_input_types::{
-    FileRef, GlobalId, InputSectionId, InputSymbolId, ObjectFile, SectionId, SymbolId,
-};
+use bald_input_types::{FileRef, GlobalId, InputSectionId, InputSymbolId, ObjectFile, SectionId, SymbolId};
 use bald_layout_merge_types::{FragMap, OutputSection};
 use bald_layout_placement::{DROPPED, Deletions, EH_FRAME_SEC, MERGE_SEC, Placement};
 use bald_parallel_write::{UninitVec, prefetch_ahead};
@@ -17,10 +15,7 @@ use bald_resolve_types::{Definition, Global, Resolution};
 
 /// Only these records consult relocation liveness during GC-only filtering.
 /// Imports already in .dynsym are listed independently of this bitmap.
-pub fn gc_relocation_candidates(
-    resolution: &Resolution,
-    dynsym: Option<&bald_layout_types::DynsymMap>,
-) -> Vec<bool> {
+pub fn gc_relocation_candidates(resolution: &Resolution, dynsym: Option<&bald_layout_types::DynsymMap>) -> Vec<bool> {
     resolution
         .globals
         .iter()
@@ -29,8 +24,7 @@ pub fn gc_relocation_candidates(
             Definition::WeakUndef | Definition::DeferredUndef => true,
             Definition::Dynamic { source, .. } => {
                 source.dso().is_none()
-                    || dynsym
-                        .is_some_and(|map| map.get(GlobalId::from_usize_unchecked(index)).is_none())
+                    || dynsym.is_some_and(|map| map.get(GlobalId::from_usize_unchecked(index)).is_none())
             }
             Definition::Section(_)
             | Definition::Common { .. }
@@ -71,56 +65,44 @@ pub fn relocation_globals(
     candidates: Option<Vec<bool>>,
 ) -> Result<Vec<bool>> {
     let filter = candidates.as_deref();
-    let per_file: Vec<Vec<GlobalId>> =
-        par_collect_ok(files.par_iter().enumerate().map(|(fi, obj)| -> Result<_> {
-            let mut named = Vec::new();
-            if filter.is_some_and(|wanted| {
-                !resolution.file_globals[fi]
-                    .iter()
-                    .any(|g| wanted[g.index()])
-            }) {
-                return Ok(named);
+    let per_file: Vec<Vec<GlobalId>> = par_collect_ok(files.par_iter().enumerate().map(|(fi, obj)| -> Result<_> {
+        let mut named = Vec::new();
+        if filter.is_some_and(|wanted| !resolution.file_globals[fi].iter().any(|g| wanted[g.index()])) {
+            return Ok(named);
+        }
+        for (shndx, p) in placements[fi].iter().enumerate() {
+            if p.out_sec == DROPPED {
+                continue;
             }
-            for (shndx, p) in placements[fi].iter().enumerate() {
-                if p.out_sec == DROPPED {
-                    continue;
-                }
-                for rela in obj.relas_for(shndx)? {
-                    let si = SymbolId::from_u32(rela.sym()).index();
-                    if si >= obj.first_global {
-                        let Some(&global) = resolution.file_globals[fi].get(si - obj.first_global)
-                        else {
-                            if p.out_sec == EH_FRAME_SEC
-                                && eh
-                                    .relocation_offset(
-                                        InputSectionId::from_usize_unchecked(fi, shndx),
-                                        rela.r_offset,
-                                    )
-                                    .is_none()
-                            {
-                                continue;
-                            }
-                            bail!("{}: relocation references bad symbol index {si}", obj.name);
-                        };
-                        if filter.is_some_and(|wanted| !wanted[global.index()]) {
-                            continue;
-                        }
+            for rela in obj.relas_for(shndx)? {
+                let si = SymbolId::from_u32(rela.sym()).index();
+                if si >= obj.first_global {
+                    let Some(&global) = resolution.file_globals[fi].get(si - obj.first_global) else {
                         if p.out_sec == EH_FRAME_SEC
                             && eh
-                                .relocation_offset(
-                                    InputSectionId::from_usize_unchecked(fi, shndx),
-                                    rela.r_offset,
-                                )
+                                .relocation_offset(InputSectionId::from_usize_unchecked(fi, shndx), rela.r_offset)
                                 .is_none()
                         {
                             continue;
                         }
-                        named.push(global);
+                        bail!("{}: relocation references bad symbol index {si}", obj.name);
+                    };
+                    if filter.is_some_and(|wanted| !wanted[global.index()]) {
+                        continue;
                     }
+                    if p.out_sec == EH_FRAME_SEC
+                        && eh
+                            .relocation_offset(InputSectionId::from_usize_unchecked(fi, shndx), rela.r_offset)
+                            .is_none()
+                    {
+                        continue;
+                    }
+                    named.push(global);
                 }
             }
-            Ok(named)
-        }))?;
+        }
+        Ok(named)
+    }))?;
     let mut needed = match candidates {
         Some(mut wanted) => {
             wanted.fill(false);
@@ -156,51 +138,46 @@ where
     let mut records = UninitVec::<Option<T>>::new(globals.len());
     let out = records.writer();
     let ahead_on = prefetch_ahead();
-    globals
-        .par_chunks_mut(run)
-        .enumerate()
-        .for_each(|(chunk_index, chunk)| {
-            let base = chunk_index * run;
+    globals.par_chunks_mut(run).enumerate().for_each(|(chunk_index, chunk)| {
+        let base = chunk_index * run;
+        if ahead_on {
+            for global in chunk.iter().take(FARTHEST) {
+                prefetch(global, PrefetchStage::Object);
+            }
+            for global in chunk.iter().take(FAR) {
+                prefetch(global, PrefetchStage::Symbol);
+            }
+            for global in chunk.iter().take(NEAR) {
+                prefetch(global, PrefetchStage::Placement);
+            }
+        }
+        for index in 0..chunk.len() {
             if ahead_on {
-                for global in chunk.iter().take(FARTHEST) {
-                    prefetch(global, PrefetchStage::Object);
+                if let Some(ahead) = chunk.get(index + FARTHEST) {
+                    prefetch(ahead, PrefetchStage::Object);
                 }
-                for global in chunk.iter().take(FAR) {
-                    prefetch(global, PrefetchStage::Symbol);
+                if let Some(ahead) = chunk.get(index + FAR) {
+                    prefetch(ahead, PrefetchStage::Symbol);
                 }
-                for global in chunk.iter().take(NEAR) {
-                    prefetch(global, PrefetchStage::Placement);
+                if let Some(ahead) = chunk.get(index + NEAR) {
+                    prefetch(ahead, PrefetchStage::Placement);
                 }
             }
-            for index in 0..chunk.len() {
-                if ahead_on {
-                    if let Some(ahead) = chunk.get(index + FARTHEST) {
-                        prefetch(ahead, PrefetchStage::Object);
-                    }
-                    if let Some(ahead) = chunk.get(index + FAR) {
-                        prefetch(ahead, PrefetchStage::Symbol);
-                    }
-                    if let Some(ahead) = chunk.get(index + NEAR) {
-                        prefetch(ahead, PrefetchStage::Placement);
-                    }
+            let record = match resolve(base + index, &mut chunk[index]) {
+                Ok(record) => record,
+                Err(e) => {
+                    *err.lock().unwrap_or_else(|poisoned| poisoned.into_inner()) = Some(e);
+                    None
                 }
-                let record = match resolve(base + index, &mut chunk[index]) {
-                    Ok(record) => record,
-                    Err(e) => {
-                        *err.lock().unwrap_or_else(|poisoned| poisoned.into_inner()) = Some(e);
-                        None
-                    }
-                };
-                // SAFETY: chunks partition the globals, so each index is
-                // written exactly once.
-                unsafe { out.write(base + index, record) };
-            }
-        });
+            };
+            // SAFETY: chunks partition the globals, so each index is
+            // written exactly once.
+            unsafe { out.write(base + index, record) };
+        }
+    });
     // SAFETY: every slot was written above.
     let records = unsafe { records.assume_init() };
-    let error = err
-        .into_inner()
-        .unwrap_or_else(|poisoned| poisoned.into_inner());
+    let error = err.into_inner().unwrap_or_else(|poisoned| poisoned.into_inner());
     if let Some(e) = error {
         return Err(e);
     }
@@ -243,9 +220,7 @@ where
         .map(|c| {
             c.iter()
                 .flatten()
-                .fold((0, 0), |(present, locals), record| {
-                    (present + 1, locals + usize::from(local(record)))
-                })
+                .fold((0, 0), |(present, locals), record| (present + 1, locals + usize::from(local(record))))
         })
         .collect();
     let n_locals: usize = counts.iter().map(|&(_, locals)| locals).sum();
@@ -258,33 +233,30 @@ where
     }
     let n_globals = global_at;
     let mut syms = UninitVec::<NamedSymbol<'link>>::new(n_globals);
-    let mut origins =
-        UninitVec::<CachedSymbolOrigin>::new(if record_origins { n_globals } else { 0 });
+    let mut origins = UninitVec::<CachedSymbolOrigin>::new(if record_origins { n_globals } else { 0 });
     let sym_out = syms.writer();
     let origin_out = origins.writer();
-    records.par_chunks(CCHUNK).zip(starts.par_iter()).for_each(
-        |(chunk, &(mut local_at, mut global_at))| {
-            for entry in chunk.iter().flatten() {
-                let is_local = local(entry);
-                let i = if is_local {
-                    local_at += 1;
-                    local_at - 1
-                } else {
-                    global_at += 1;
-                    global_at - 1
-                };
-                let (sym, origin) = split(*entry, is_local);
-                // SAFETY: i stays inside this chunk's reserved runs, and the
-                // runs are disjoint.
-                unsafe {
-                    sym_out.write(i, sym);
-                    if record_origins {
-                        origin_out.write(i, origin);
-                    }
+    records.par_chunks(CCHUNK).zip(starts.par_iter()).for_each(|(chunk, &(mut local_at, mut global_at))| {
+        for entry in chunk.iter().flatten() {
+            let is_local = local(entry);
+            let i = if is_local {
+                local_at += 1;
+                local_at - 1
+            } else {
+                global_at += 1;
+                global_at - 1
+            };
+            let (sym, origin) = split(*entry, is_local);
+            // SAFETY: i stays inside this chunk's reserved runs, and the
+            // runs are disjoint.
+            unsafe {
+                sym_out.write(i, sym);
+                if record_origins {
+                    origin_out.write(i, origin);
                 }
             }
-        },
-    );
+        }
+    });
     // SAFETY: every symbol slot was initialized exactly once above; origins
     // has the same property when enabled and is empty otherwise.
     let syms = unsafe { syms.assume_init() };
@@ -335,16 +307,11 @@ pub fn section_sym_value(
         // is cheaper than allocating a radix solely to choose between one or
         // a handful of fragments.
         if bald_performance_policy::merge::PRODUCTION.direct_fragment_search(fm.fragment_count())
-            && let Some(f) = fm
-                .fragments()
-                .iter()
-                .rev()
-                .find(|f| f.in_off as u64 <= sym.st_value)
+            && let Some(f) = fm.fragments().iter().rev().find(|f| f.in_off as u64 <= sym.st_value)
         {
             let delta = sym.st_value - f.in_off as u64;
             if !f.discarded
-                && (delta < f.len as u64
-                    || (delta == f.len as u64 && sym.st_value == obj.sections[shndx].sh_size))
+                && (delta < f.len as u64 || (delta == f.len as u64 && sym.st_value == obj.sections[shndx].sh_size))
             {
                 return Ok(outsecs[fm.outsec].addr + f.out_off as u64 + delta);
             }
@@ -358,13 +325,9 @@ pub fn section_sym_value(
     // A symbol's position within a relaxed section moves down by the bytes
     // deleted before it (identity for every non-relaxed section).
     // A malformed st_value wraps, as it always did in release builds.
-    Ok(osec
-        .addr
-        .wrapping_add(p.offset)
-        .wrapping_add(deletions.remap(
-            InputSectionId::new(origin.file, SectionId::from_usize_unchecked(shndx)),
-            sym.st_value,
-        )))
+    Ok(osec.addr.wrapping_add(p.offset).wrapping_add(
+        deletions.remap(InputSectionId::new(origin.file, SectionId::from_usize_unchecked(shndx)), sym.st_value),
+    ))
 }
 
 /// Only special placement tags need collected-fragment lookup. Keep this
@@ -373,6 +336,5 @@ pub fn section_sym_value(
 #[inline(never)]
 pub fn discarded_special(placement: &Placement, merge: &[FragMap<'_>], offset: u64) -> bool {
     placement.out_sec == DROPPED
-        || (placement.out_sec == MERGE_SEC
-            && merge[placement.merge_map().index()].is_discarded(offset))
+        || (placement.out_sec == MERGE_SEC && merge[placement.merge_map().index()].is_discarded(offset))
 }

@@ -16,41 +16,23 @@ pub struct GnuProperty {
 impl GnuProperty {
     #[inline]
     pub const fn new(kind: u32, value: u32) -> Self {
-        Self {
-            kind,
-            value,
-            upper: 0,
-            size: 4,
-            tail: 0,
-        }
+        Self { kind, value, upper: 0, size: 4, tail: 0 }
     }
 
     /// Encode the record into its class-aligned, zero-padded output slice.
     pub fn encode_into(&self, out: &mut [u8], big: bool) {
         out.fill(0);
         let word = |value: u32| {
-            if big {
-                value.to_be_bytes()
-            } else {
-                value.to_le_bytes()
-            }
+            if big { value.to_be_bytes() } else { value.to_le_bytes() }
         };
         out[..4].copy_from_slice(&word(self.kind));
         out[4..8].copy_from_slice(&word(self.size));
         if self.size >= 8 {
-            let (first, second) = if big {
-                (self.upper, self.value)
-            } else {
-                (self.value, self.upper)
-            };
+            let (first, second) = if big { (self.upper, self.value) } else { (self.value, self.upper) };
             out[8..12].copy_from_slice(&word(first));
             out[12..16].copy_from_slice(&word(second));
             if self.size == 16 {
-                let tail = if big {
-                    self.tail.to_be_bytes()
-                } else {
-                    self.tail.to_le_bytes()
-                };
+                let tail = if big { self.tail.to_be_bytes() } else { self.tail.to_le_bytes() };
                 out[16..24].copy_from_slice(&tail);
             }
         } else if self.size != 0 {
@@ -80,21 +62,14 @@ pub struct Veneer {
 impl Veneer {
     #[inline]
     pub const fn new(address: u64, target: u64) -> Self {
-        Self {
-            address,
-            target,
-            section: u32::MAX,
-        }
+        Self { address, target, section: u32::MAX }
     }
 
     /// This veneer, held by output section `section`.
     #[inline]
     #[must_use]
     pub const fn in_section(self, section: usize) -> Self {
-        Self {
-            section: section as u32,
-            ..self
-        }
+        Self { section: section as u32, ..self }
     }
 }
 
@@ -113,12 +88,7 @@ pub struct NoteSegment {
 impl NoteSegment {
     #[inline]
     pub const fn new(offset: u64, address: u64, size: u64, align: u64) -> Self {
-        Self {
-            offset,
-            address,
-            size,
-            align,
-        }
+        Self { offset, address, size, align }
     }
 }
 

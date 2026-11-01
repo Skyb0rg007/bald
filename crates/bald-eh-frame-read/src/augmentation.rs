@@ -21,19 +21,13 @@ impl<'a> Reader<'a> {
         Reader(bald_binary_read::Cursor::new(data))
     }
     fn u8(&mut self) -> Result<u8> {
-        self.0
-            .read_u8()
-            .ok_or_else(|| missing("eh_frame: truncated"))
+        self.0.read_u8().ok_or_else(|| missing("eh_frame: truncated"))
     }
     fn uleb(&mut self) -> Result<u64> {
-        self.0
-            .read_uleb128()
-            .map_err(|error| leb_error(error, "unsigned", "u64"))
+        self.0.read_uleb128().map_err(|error| leb_error(error, "unsigned", "u64"))
     }
     fn sleb(&mut self) -> Result<i64> {
-        self.0
-            .read_sleb128()
-            .map_err(|error| leb_error(error, "signed", "i64"))
+        self.0.read_sleb128().map_err(|error| leb_error(error, "signed", "i64"))
     }
     fn skip(&mut self, n: usize) -> Result<()> {
         self.0.skip(n).ok_or_else(|| missing("eh_frame: truncated"))
@@ -43,10 +37,7 @@ impl<'a> Reader<'a> {
     }
     fn skip_cstr(&mut self) -> Result<&'a [u8]> {
         let rest = self.0.remaining();
-        let len = rest
-            .iter()
-            .position(|&b| b == 0)
-            .ok_or_else(|| missing("eh_frame: truncated"))?;
+        let len = rest.iter().position(|&b| b == 0).ok_or_else(|| missing("eh_frame: truncated"))?;
         self.skip(len + 1)?;
         Ok(&rest[..len])
     }
@@ -58,9 +49,7 @@ impl<'a> Reader<'a> {
             DW_EH_PE_UDATA4 | DW_EH_PE_SDATA4 => self.skip(4),
             DW_EH_PE_UDATA2 | DW_EH_PE_SDATA2 => self.skip(2),
             DW_EH_PE_ULEB128 | DW_EH_PE_SLEB128 => self.uleb().map(|_| ()),
-            f => Err(bald_error::unsupported(format!(
-                "eh_frame: unsupported pointer encoding 0x{f:02x}"
-            ))),
+            f => Err(bald_error::unsupported(format!("eh_frame: unsupported pointer encoding 0x{f:02x}"))),
         }
     }
 }
@@ -104,25 +93,17 @@ pub fn parse_cie(cie_bytes: &[u8], absptr: usize) -> Result<CieEncoding> {
         && prefix[5] & 0x80 == 0
         && prefix[7] == 1
     {
-        return Ok(CieEncoding(if prefix[8] == 0 {
-            16 << 8
-        } else {
-            u64::from(prefix[8])
-        }));
+        return Ok(CieEncoding(if prefix[8] == 0 { 16 << 8 } else { u64::from(prefix[8]) }));
     }
     parse_cie_full(cie_bytes, absptr)
 }
 fn parse_cie_full(cie_bytes: &[u8], absptr: usize) -> Result<CieEncoding> {
     // Skip length (4) + CIE id (4).
-    let body = cie_bytes
-        .get(8..)
-        .ok_or_else(|| missing("eh_frame: CIE is shorter than its header"))?;
+    let body = cie_bytes.get(8..).ok_or_else(|| missing("eh_frame: CIE is shorter than its header"))?;
     let mut r = Reader::new(body);
     let version = r.u8()?;
     if version != 1 && version != 3 {
-        return Err(bald_error::unsupported(format!(
-            "eh_frame: unsupported CIE version {version}"
-        )));
+        return Err(bald_error::unsupported(format!("eh_frame: unsupported CIE version {version}")));
     }
     let aug = r.skip_cstr()?;
     r.uleb()?; // code alignment factor
@@ -137,8 +118,8 @@ fn parse_cie_full(cie_bytes: &[u8], absptr: usize) -> Result<CieEncoding> {
     // Without the 'z' length prefix the data follows inline, as LLD reads it.
     let sized = aug.first() == Some(&b'z');
     let (mut augmentation, base) = if sized {
-        let augmentation_len = usize::try_from(r.uleb()?)
-            .map_err(|e| integer(e, "eh_frame: augmentation data length exceeds usize"))?;
+        let augmentation_len =
+            usize::try_from(r.uleb()?).map_err(|e| integer(e, "eh_frame: augmentation data length exceeds usize"))?;
         let base = 8 + r.0.position();
         (Reader::new(r.bytes(augmentation_len)?), base)
     } else {
@@ -157,10 +138,7 @@ fn parse_cie_full(cie_bytes: &[u8], absptr: usize) -> Result<CieEncoding> {
                 let position = base + augmentation.0.position();
                 fde_enc = augmentation.u8()?;
                 absolute_at = if fde_enc == DW_EH_PE_ABSPTR {
-                    Some(
-                        u32::try_from(position)
-                            .map_err(|e| integer(e, "CIE augmentation offset exceeds u32"))?,
-                    )
+                    Some(u32::try_from(position).map_err(|e| integer(e, "CIE augmentation offset exceeds u32"))?)
                 } else {
                     None
                 };
@@ -174,9 +152,7 @@ fn parse_cie_full(cie_bytes: &[u8], absptr: usize) -> Result<CieEncoding> {
             }
         }
     }
-    Ok(CieEncoding(
-        u64::from(fde_enc) | (u64::from(absolute_at.unwrap_or(0)) << 8),
-    ))
+    Ok(CieEncoding(u64::from(fde_enc) | (u64::from(absolute_at.unwrap_or(0)) << 8)))
 }
 
 #[cfg(test)]
@@ -190,10 +166,7 @@ mod tests {
                     let mut cie = vec![0; 8];
                     cie.extend_from_slice(&[1, b'z', b'R', 0, code, data, 16, 1, encoding]);
                     for word in [4, 8] {
-                        assert_eq!(
-                            parse_cie(&cie, word).unwrap().0,
-                            parse_cie_full(&cie, word).unwrap().0
-                        );
+                        assert_eq!(parse_cie(&cie, word).unwrap().0, parse_cie_full(&cie, word).unwrap().0);
                     }
                 }
             }
@@ -203,10 +176,9 @@ mod tests {
         for length in 0..cie.len() {
             assert!(parse_cie(&cie[..length], 8).is_err());
         }
-        for body in [
-            &[1, b'z', b'R', 0, 0x81, 0, 0x78, 16, 1, 0x1b][..],
-            &[1, b'z', b'R', 0, 1, 0x80, 0, 16, 1, 0x1b][..],
-        ] {
+        for body in
+            [&[1, b'z', b'R', 0, 0x81, 0, 0x78, 16, 1, 0x1b][..], &[1, b'z', b'R', 0, 1, 0x80, 0, 16, 1, 0x1b][..]]
+        {
             let mut cie = vec![0; 8];
             cie.extend_from_slice(body);
             assert_eq!(parse_cie(&cie, 8).unwrap().fde(), 0x1b);

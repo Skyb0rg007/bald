@@ -37,16 +37,10 @@ pub fn x86(bytes: &[u8], rip_relative: bool, mut relocated: impl FnMut(usize) ->
 /// address through LR. Without a relocation these can observe a moved body
 /// independently of the function's retained public entry.
 pub fn arm64(bytes: &[u8], mut relocated: impl FnMut(usize) -> bool) -> bool {
-    bytes
-        .as_chunks::<4>()
-        .0
-        .iter()
-        .enumerate()
-        .any(|(i, word)| {
-            let word = u32::from_le_bytes(*word);
-            (word & 0x1f00_0000 == 0x1000_0000 || word & 0xfc00_0000 == 0x9400_0000)
-                && !relocated(i * 4)
-        })
+    bytes.as_chunks::<4>().0.iter().enumerate().any(|(i, word)| {
+        let word = u32::from_le_bytes(*word);
+        (word & 0x1f00_0000 == 0x1000_0000 || word & 0xfc00_0000 == 0x9400_0000) && !relocated(i * 4)
+    })
 }
 
 /// Build the relocation index only when a capture candidate needs it. Scans

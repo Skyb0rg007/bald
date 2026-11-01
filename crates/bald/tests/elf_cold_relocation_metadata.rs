@@ -20,11 +20,7 @@ fn defsym_size_relocations_use_the_alias_size_and_preserve_addends() {
             } else {
                 ("mov %eax,%ebx\n mov $1,%eax\n int $0x80", vec!["-m32"])
             };
-            let wide = if bits == 64 {
-                "movabs $alias@SIZE+7,%rax\n cmp $7,%rax\n jne fail\n"
-            } else {
-                ""
-            };
+            let wide = if bits == 64 { "movabs $alias@SIZE+7,%rax\n cmp $7,%rax\n jne fail\n" } else { "" };
             let word = if bits == 64 { ".quad" } else { ".long" };
             t.compile(
                 "sizes.s",
@@ -50,13 +46,7 @@ fn defsym_size_relocations_use_the_alias_size_and_preserve_addends() {
                     output_ok(
                         Command::new(bald_executable())
                             .env("BALD_CACHE", "off")
-                            .args([
-                                "--no-fork",
-                                icf,
-                                threads,
-                                "--defsym=alias=target",
-                                "--defsym=chain=alias",
-                            ])
+                            .args(["--no-fork", icf, threads, "--defsym=alias=target", "--defsym=chain=alias"])
                             .args(&t.objects)
                             .arg("-o")
                             .arg(&image),
@@ -66,15 +56,11 @@ fn defsym_size_relocations_use_the_alias_size_and_preserve_addends() {
                     // check the linked SIZE32 fields and folding on those hosts.
                     match Command::new(&image).output() {
                         Err(error) if bits == 32 && error.raw_os_error() == Some(8) => {
-                            eprintln!(
-                                "skipping: native i386 execution unavailable; checking output fields"
-                            );
+                            eprintln!("skipping: native i386 execution unavailable; checking output fields");
                         }
-                        result => assert_eq!(
-                            result.unwrap().status.code(),
-                            Some(0),
-                            "{bits}/{binding}/{icf}/{threads}"
-                        ),
+                        result => {
+                            assert_eq!(result.unwrap().status.code(), Some(0), "{bits}/{binding}/{icf}/{threads}")
+                        }
                     }
                     let width = bits / 8;
                     let pointers = read_at_va(&image, sym_addr(&image, "probes"), width * 3);
@@ -115,14 +101,7 @@ fn gotoff_imports_get_copy_storage_and_canonical_function_addresses() {
         &[],
     );
     let library = t.path("provider.so");
-    output_ok(
-        Command::new("ld")
-            .arg("-shared")
-            .arg(&provider)
-            .arg("-o")
-            .arg(&library),
-        "link reference provider",
-    );
+    output_ok(Command::new("ld").arg("-shared").arg(&provider).arg("-o").arg(&library), "link reference provider");
     t.compile(
         "consumer.s",
         ".text\n.globl _start\n_start:\n\
@@ -171,11 +150,7 @@ fn shared_gotoff_references_require_local_binding() {
             assemble: &|source| {
                 let object = source.with_extension("o");
                 output_ok(
-                    Command::new("cc")
-                        .arg("-c")
-                        .arg(source)
-                        .arg("-o")
-                        .arg(&object),
+                    Command::new("cc").arg("-c").arg(source).arg("-o").arg(&object),
                     "assemble GOT-relative reference",
                 );
                 object
@@ -195,17 +170,11 @@ fn unrelated_absolute_symbols_do_not_allow_preemptible_pc_relative_references() 
         eprintln!("skipping: x86-64 ELF assembler required");
         return;
     }
-    for (field, relocation) in [
-        (".byte", "R_X86_64_PC8"),
-        (".word", "R_X86_64_PC16"),
-        (".long", "R_X86_64_PC32"),
-        (".quad", "R_X86_64_PC64"),
-    ] {
+    for (field, relocation) in
+        [(".byte", "R_X86_64_PC8"), (".word", "R_X86_64_PC16"), (".long", "R_X86_64_PC32"), (".quad", "R_X86_64_PC64")]
+    {
         for kind in ["@function", "@notype"] {
-            for absolute in [
-                "",
-                ".globl unrelated\n.hidden unrelated\n.set unrelated,42\n",
-            ] {
+            for absolute in ["", ".globl unrelated\n.hidden unrelated\n.set unrelated,42\n"] {
                 let mut t = TestDir::new();
                 t.compile(
                     "relative.s",
@@ -221,18 +190,11 @@ fn unrelated_absolute_symbols_do_not_allow_preemptible_pc_relative_references() 
                     let image = t.path("relative.so");
                     let link = |local| {
                         let mut command = Command::new(bald_executable());
-                        command
-                            .env("BALD_CACHE", "off")
-                            .args(["--no-fork", "-shared", threads]);
+                        command.env("BALD_CACHE", "off").args(["--no-fork", "-shared", threads]);
                         if local {
                             command.arg("-Bsymbolic");
                         }
-                        command
-                            .args(&t.objects)
-                            .arg("-o")
-                            .arg(&image)
-                            .output()
-                            .unwrap()
+                        command.args(&t.objects).arg("-o").arg(&image).output().unwrap()
                     };
                     let refused = link(false);
                     let diagnostic = String::from_utf8_lossy(&refused.stderr);
@@ -243,11 +205,7 @@ fn unrelated_absolute_symbols_do_not_allow_preemptible_pc_relative_references() 
                         "{kind}/{absolute:?}: {diagnostic}"
                     );
                     let accepted = link(true);
-                    assert!(
-                        accepted.status.success(),
-                        "{}",
-                        String::from_utf8_lossy(&accepted.stderr)
-                    );
+                    assert!(accepted.status.success(), "{}", String::from_utf8_lossy(&accepted.stderr));
                 }
             }
         }

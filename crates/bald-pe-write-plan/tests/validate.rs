@@ -53,19 +53,11 @@ fn file_and_section_alignments_are_independent_powers_of_two() {
         heap_reserve: 0x100000,
         heap_commit: 0x1000,
     };
-    for (file, section) in [
-        (0x2000, 0x1000),
-        (0x200, 0x10),
-        (0x10, 0x1000),
-        (0x20000, 0x1000),
-    ] {
+    for (file, section) in [(0x2000, 0x1000), (0x200, 0x10), (0x10, 0x1000), (0x20000, 0x1000)] {
         opts.file_alignment = file;
         opts.section_alignment = section;
         let (actual_file, actual_section, _, _) = validate_options(&[], &[], opts).unwrap();
-        assert_eq!(
-            (actual_file, actual_section),
-            (u64::from(file), u64::from(section))
-        );
+        assert_eq!((actual_file, actual_section), (u64::from(file), u64::from(section)));
     }
     for (file, section) in [(0, 0x1000), (0x200, 0), (0x300, 0x1000), (0x200, 0x30)] {
         opts.file_alignment = file;

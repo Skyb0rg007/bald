@@ -20,8 +20,7 @@ use anyhow::{Context, Result};
 use bald_llvm_lto_adapter::adapter;
 use bald_llvm_lto_bridge::{Compiler, Select};
 use bald_llvm_lto_core::{
-    Lib, Module, LTO_SYMBOL_DEFINITION_MASK, LTO_SYMBOL_DEFINITION_UNDEFINED,
-    LTO_SYMBOL_DEFINITION_WEAKUNDEF,
+    Lib, Module, LTO_SYMBOL_DEFINITION_MASK, LTO_SYMBOL_DEFINITION_UNDEFINED, LTO_SYMBOL_DEFINITION_WEAKUNDEF,
 };
 use bald_llvm_lto_types::{CompileOptions, ModuleMetadata, NativeSymbols, Resolutions};
 use native::{NativeInput, NativeLink};
@@ -96,9 +95,7 @@ impl Session {
             || adapter_options.emit_imports
             || adapter_options.emit_asm
             || adapter_options.save_temps
-            || options
-                .tuning
-                .is_some_and(|tuning| tuning.emit_asm || tuning.save_temps.is_some());
+            || options.tuning.is_some_and(|tuning| tuning.emit_asm || tuning.save_temps.is_some());
         let identifiers: Vec<_> = (0..modules.len())
             .map(|i| match names.get(i).copied().flatten() {
                 Some(name) if indexes => name.to_owned(),
@@ -119,10 +116,7 @@ impl Session {
             .backend
             .iter()
             .filter_map(|arg| {
-                if let Some(level) = arg
-                    .strip_prefix("-O")
-                    .filter(|level| matches!(*level, "0" | "1" | "2" | "3"))
-                {
+                if let Some(level) = arg.strip_prefix("-O").filter(|level| matches!(*level, "0" | "1" | "2" | "3")) {
                     optimize = level.parse().unwrap();
                     None
                 } else {
@@ -134,10 +128,7 @@ impl Session {
         let tuning = options.tuning.cloned().unwrap_or_default();
         let settings = adapter::Options {
             codegen_level: tuning.codegen_level.or(adapter_options.codegen_level),
-            profiles: tuning
-                .profiles
-                .clone()
-                .or_else(|| adapter_options.profiles.clone()),
+            profiles: tuning.profiles.clone().or_else(|| adapter_options.profiles.clone()),
             partitions: tuning.partitions.or(adapter_options.partitions),
             cache_policy: tuning.cache_policy.or(adapter_options.cache_policy.clone()),
             emit_llvm: tuning.emit_llvm || adapter_options.emit_llvm,
@@ -158,10 +149,7 @@ impl Session {
                 options: &settings,
                 modules: &modules,
                 skipped: &[],
-                output: tuning
-                    .save_temps
-                    .as_ref()
-                    .map_or(Path::new("bald-lto"), |temps| temps.output.as_path()),
+                output: tuning.save_temps.as_ref().map_or(Path::new("bald-lto"), |temps| temps.output.as_path()),
                 optimize,
                 threads: options.threads,
                 pic,
@@ -180,12 +168,7 @@ impl Session {
     }
 
     fn helper(&self, path: &Path) -> Result<Ref<'_, Compiler>> {
-        if self
-            .helper
-            .borrow()
-            .as_ref()
-            .is_none_or(|h| h.path() != path)
-        {
+        if self.helper.borrow().as_ref().is_none_or(|h| h.path() != path) {
             *self.helper.borrow_mut() = Some(Compiler::open(path, self.runtime())?);
         }
         Ok(Ref::map(self.helper.borrow(), |h| h.as_ref().unwrap()))
@@ -204,13 +187,9 @@ impl Session {
     /// Sessions sharing an LLVM runtime must agree on process-global backend
     /// options. Per-link optimization levels and scheduling remain independent.
     pub fn open_with_options(path: &Path, options: &[String]) -> Result<Self> {
-        let lib = Lib::open(path)
-            .with_context(|| format!("loading the LTO library {}", path.display()))?;
+        let lib = Lib::open(path).with_context(|| format!("loading the LTO library {}", path.display()))?;
         lib.configure(options)?;
-        Ok(Self {
-            lib,
-            helper: Default::default(),
-        })
+        Ok(Self { lib, helper: Default::default() })
     }
 
     pub fn has_objc(&self, data: &[u8]) -> Result<bool> {

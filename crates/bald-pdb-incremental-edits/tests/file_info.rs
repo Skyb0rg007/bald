@@ -34,11 +34,7 @@ fn replace_table(dbi: &mut Vec<u8>, bytes: Vec<u8>) {
     put32(dbi, 36, bytes.len());
     dbi.splice(start..start + length, bytes);
 }
-fn fixture(
-    linker: bool,
-    late_wins: bool,
-    invalid_utf8: bool,
-) -> (Vec<u8>, Vec<u16>, Vec<u32>, Vec<u8>, u32) {
+fn fixture(linker: bool, late_wins: bool, invalid_utf8: bool) -> (Vec<u8>, Vec<u16>, Vec<u32>, Vec<u8>, u32) {
     let sources = vec!["dup.h".to_owned(), "dup.h".to_owned(), "other.h".to_owned()];
     let mut modules = vec![DbiModule {
         module_name: "old.obj",
@@ -79,11 +75,7 @@ fn fixture(
     if invalid_utf8 {
         pool[6] = 0xff;
     }
-    let offsets = if late_wins {
-        vec![0, 16, 6]
-    } else {
-        vec![16, 0, 6]
-    };
+    let offsets = if late_wins { vec![0, 16, 6] } else { vec![16, 0, 6] };
     let selected = if late_wins { 16 } else { 0 };
     replace_table(&mut dbi, table(&counts, &offsets, &pool, 2));
     (dbi, counts, offsets, pool, selected)
@@ -100,8 +92,7 @@ fn file_updates_preserve_last_duplicate_offsets_and_raw_names() {
                             fixture(linker, late_wins, invalid_utf8);
                         let changed = vec!["dup.h".to_owned(), added.to_owned()];
                         if append {
-                            add_modules(&mut dbi, &[(("new.obj", "new.obj"), u16::MAX, 2)])
-                                .unwrap();
+                            add_modules(&mut dbi, &[(("new.obj", "new.obj"), u16::MAX, 2)]).unwrap();
                         }
                         let mut expected = dbi.clone();
                         let added_offset = pool.len() as u32;

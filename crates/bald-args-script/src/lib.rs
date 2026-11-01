@@ -4,10 +4,7 @@ pub struct LinkConfiguration<'view, 'arg> {
 }
 impl<'arg> LinkConfiguration<'_, 'arg> {
     pub fn view(&self) -> bald_args_elf::LinkArgs<'_, 'arg> {
-        bald_args_elf::LinkArgs {
-            common: self.common,
-            elf: self.elf,
-        }
+        bald_args_elf::LinkArgs { common: self.common, elf: self.elf }
     }
 }
 use anyhow::Result;
@@ -19,24 +16,14 @@ use bald_error::{ErrorKind, ResultExt as _};
 use bald_script_expr::{Assign, AssignId, Expr};
 use bald_script_sections::{Command, Sections};
 use std::path::{Path, PathBuf};
-fn chroot<'p, P: AsRef<Path> + ?Sized>(
-    root: Option<&Path>,
-    path: &'p P,
-) -> std::borrow::Cow<'p, Path> {
+fn chroot<'p, P: AsRef<Path> + ?Sized>(root: Option<&Path>, path: &'p P) -> std::borrow::Cow<'p, Path> {
     bald_chroot::resolve(root, path.as_ref())
 }
-fn find_command_file(
-    root: Option<&Path>,
-    path: &str,
-    lib_dirs: &[PathBuf],
-    aux_hash: &mut u64,
-) -> String {
+fn find_command_file(root: Option<&Path>, path: &str, lib_dirs: &[PathBuf], aux_hash: &mut u64) -> String {
     let found = if Path::new(path).is_absolute() || chroot(root, path).exists() {
         None
     } else {
-        (lib_dirs.iter())
-            .map(|dir| dir.join(path))
-            .find(|candidate| chroot(root, candidate).is_file())
+        (lib_dirs.iter()).map(|dir| dir.join(path)).find(|candidate| chroot(root, candidate).is_file())
     };
     let found = found.map_or_else(|| path.to_string(), |p| p.to_string_lossy().into_owned());
     *aux_hash = aux_hash.rotate_left(9) ^ fnv1a(found.as_bytes());
@@ -132,11 +119,7 @@ pub struct ScriptInputMode {
     pub lazy: bool,
 }
 /// Apply `-T` layout and directives, inserting INPUT/GROUP at the option position.
-pub fn apply_linker_script(
-    path: &str,
-    mut state: LinkerScriptState<'_, '_>,
-    mode: ScriptInputMode,
-) -> Result<()> {
+pub fn apply_linker_script(path: &str, mut state: LinkerScriptState<'_, '_>, mode: ScriptInputMode) -> Result<()> {
     match load_linker_script(path, &mut state)? {
         ScriptInputs::None => {}
         ScriptInputs::WholeScript(source) => state.inputs.push(Input {
@@ -152,9 +135,7 @@ pub fn apply_linker_script(
             lazy: mode.lazy,
             group: mode.group,
         }),
-        ScriptInputs::Entries(entries, script) => {
-            push_script_inputs(entries, &script, &mut state, mode)
-        }
+        ScriptInputs::Entries(entries, script) => push_script_inputs(entries, &script, &mut state, mode),
     }
     Ok(())
 }
@@ -179,10 +160,8 @@ fn load_linker_script(path: &str, state: &mut LinkerScriptState<'_, '_>) -> Resu
     let parsed_dirs = std::rc::Rc::new(std::cell::RefCell::new(Vec::<PathBuf>::new()));
     let replay = std::cell::RefCell::new(Vec::<Vec<u8>>::new().into_iter());
     let texts = std::cell::RefCell::new(Vec::<Vec<u8>>::new());
-    let included_files = std::cell::RefCell::new(std::collections::BTreeMap::<
-        std::ffi::OsString,
-        std::sync::Arc<Path>,
-    >::new());
+    let included_files =
+        std::cell::RefCell::new(std::collections::BTreeMap::<std::ffi::OsString, std::sync::Arc<Path>>::new());
     let include_hash = std::cell::Cell::new(*state.aux_hash);
     let load = |name: &Path| -> bald_error::Result<Vec<u8>> {
         if let Some(text) = replay.borrow_mut().next() {
@@ -192,24 +171,13 @@ fn load_linker_script(path: &str, state: &mut LinkerScriptState<'_, '_>) -> Resu
         let found = if chroot(root, &direct).exists() {
             Some(direct)
         } else {
-            dirs.iter()
-                .chain(parsed_dirs.borrow().iter())
-                .map(|d| d.join(name))
-                .find(|p| chroot(root, p).exists())
+            dirs.iter().chain(parsed_dirs.borrow().iter()).map(|d| d.join(name)).find(|p| chroot(root, p).exists())
         };
         let mapped = found.as_deref().and_then(|p| state.file_remap.and_then(|r| r(p, usize::MAX)));
         let found = mapped.or(found).unwrap_or_else(|| PathBuf::from(name));
-        included_files.borrow_mut().insert(
-            name.as_os_str().to_owned(),
-            std::sync::Arc::from(found.as_path()),
-        );
+        included_files.borrow_mut().insert(name.as_os_str().to_owned(), std::sync::Arc::from(found.as_path()));
         let bytes = std::fs::read(chroot(root, &found))
-            .map_err(|error| {
-                io_context_message(
-                    error,
-                    format!("cannot read INCLUDEd script {}", found.display()),
-                )
-            })
+            .map_err(|error| io_context_message(error, format!("cannot read INCLUDEd script {}", found.display())))
             .with_kind(ErrorKind::Environment)?;
         include_hash.set(include_hash.get().rotate_left(9) ^ fnv1a(&bytes));
         let text = bytes;
@@ -236,7 +204,8 @@ fn load_linker_script(path: &str, state: &mut LinkerScriptState<'_, '_>) -> Resu
             root,
             memory.as_ref(),
             state.pages,
-            Some(&load), state.file_remap.map(|r| r.as_ref()),
+            Some(&load),
+            state.file_remap.map(|r| r.as_ref()),
         );
         if prior.is_some() {
             memory = prior;
@@ -262,51 +231,28 @@ fn load_linker_script(path: &str, state: &mut LinkerScriptState<'_, '_>) -> Resu
     }
     let replay_memory = memory.as_ref().map(|memory| {
         memory.without_declarations(
-            state
-                .cli_script_order
-                .as_ref()
-                .and_then(|order| order.memory.last().map(|(_, memory)| memory)),
+            state.cli_script_order.as_ref().and_then(|order| order.memory.last().map(|(_, memory)| memory)),
         )
     });
-    let mut script = parsed.map_err(|error| {
-        boundary_context_message(error, format!("failed to parse linker script {path}"))
-    })?;
+    let mut script =
+        parsed.map_err(|error| boundary_context_message(error, format!("failed to parse linker script {path}")))?;
     if script.invalid_input_target {
         return Err(message(format!("{path}: INPUT uses an unsupported TARGET")));
     }
     if let Some(name) = script.invalid_target.as_ref() {
-        return Err(message(format!(
-            "{path}: unsupported script target `{name}`"
-        )));
+        return Err(message(format!("{path}: unsupported script target `{name}`")));
     }
     let mut includes = texts.take();
     (state.warnings).extend(script.warnings.drain(..).map(|w| format!("{path}: {w}")));
-    state.aux_files.extend(
-        included_files
-            .borrow()
-            .values()
-            .map(|path| path.to_path_buf()),
-    );
+    state.aux_files.extend(included_files.borrow().values().map(|path| path.to_path_buf()));
     *state.aux_hash = include_hash.get();
-    let inserting = |sections: &bald_script_sections::Sections| {
-        sections
-            .insert()
-            .is_some_and(|insert| !insert.section.is_empty())
-    };
+    let inserting =
+        |sections: &bald_script_sections::Sections| sections.insert().is_some_and(|insert| !insert.section.is_empty());
     let mut text = text;
-    let full = script
-        .sections
-        .as_ref()
-        .is_some_and(|new| new.inserts.is_empty())
-        || state
-            .sections
-            .as_ref()
-            .is_some_and(|old| old.inserts.is_empty() || old.pending_inserts);
+    let full = script.sections.as_ref().is_some_and(|new| new.inserts.is_empty())
+        || state.sections.as_ref().is_some_and(|old| old.inserts.is_empty() || old.pending_inserts);
     state.search_dirs.1 |= !script.sections.as_ref().is_some_and(inserting);
-    if !state.insert_text.text.is_empty()
-        && state.sections.as_ref().is_some()
-        && script.sections.is_some()
-    {
+    if !state.insert_text.text.is_empty() && state.sections.as_ref().is_some() && script.sections.is_some() {
         // Parse all fragments together; defer INSERT moves until every anchor exists.
         let earlier = std::mem::take(state.insert_text);
         text = [earlier.text, vec![b'\n'], text].concat();
@@ -320,25 +266,28 @@ fn load_linker_script(path: &str, state: &mut LinkerScriptState<'_, '_>) -> Resu
             state.lld,
             state.pages,
             state.default_max_page_size,
-            bald_script_parse::Context::deferred(
-                Some(parsed_dirs.clone()),
-                replay_memory.as_ref(),
-                None,
-            ),
+            bald_script_parse::Context::deferred(Some(parsed_dirs.clone()), replay_memory.as_ref(), None),
         )
-        .map_err(|error| {
-            boundary_context_message(error, format!("failed to parse linker script {path}"))
-        })?;
-        let prefix = state.sections.as_ref().map(|old| {
-            if old.inserts.is_empty() { old.commands().len() }
-            else { old.inserts.first().map_or(0, |insert| insert.start) }
-        }).unwrap_or(0);
+        .map_err(|error| boundary_context_message(error, format!("failed to parse linker script {path}")))?;
+        let prefix = state
+            .sections
+            .as_ref()
+            .map(|old| {
+                if old.inserts.is_empty() {
+                    old.commands().len()
+                } else {
+                    old.inserts.first().map_or(0, |insert| insert.start)
+                }
+            })
+            .unwrap_or(0);
         script.sections = joined.sections;
         if full
             && !state.lld
             && let Some(sections) = script.sections.as_mut()
         {
-            if let Some(first) = sections.inserts.first_mut() { first.start = prefix; }
+            if let Some(first) = sections.inserts.first_mut() {
+                first.start = prefix;
+            }
             sections.pending_inserts = true;
         }
         *state.sections = None;
@@ -354,9 +303,7 @@ fn load_linker_script(path: &str, state: &mut LinkerScriptState<'_, '_>) -> Resu
         // source text. It suppresses the default layout, but does not claim
         // SECTIONS; a later script can replace that synthetic placeholder.
         if state.sections.is_some() && !state.insert_text.text.is_empty() {
-            return Err(message(format!(
-                "{path}: a second linker script with a SECTIONS command"
-            )));
+            return Err(message(format!("{path}: a second linker script with a SECTIONS command")));
         }
         *state.insert_text = bald_script_text::replay::InsertScripts { text, includes };
         *state.sections = Some(new);
@@ -390,10 +337,7 @@ fn load_linker_script(path: &str, state: &mut LinkerScriptState<'_, '_>) -> Resu
     *state.force_group_allocation |= script.force_group_allocation;
     *state.inhibit_common |= script.inhibit_common;
     for group in script.no_cross_refs {
-        state.no_cross_refs.push((
-            group.to_only,
-            group.sections.into_iter().map(|s| s.into_bytes()).collect(),
-        ));
+        state.no_cross_refs.push((group.to_only, group.sections.into_iter().map(|s| s.into_bytes()).collect()));
     }
     for text in script.version {
         // Same grammar as --version-script, and it merges with one.
@@ -434,11 +378,7 @@ fn push_script_inputs<'arg>(
     mode: ScriptInputMode,
 ) {
     let groups = entries.iter().map(|e| e.group).max().unwrap_or(0);
-    let base = if groups != 0 && mode.group == 0 {
-        bald_args_common::fresh_groups(groups)
-    } else {
-        0
-    };
+    let base = if groups != 0 && mode.group == 0 { bald_args_common::fresh_groups(groups) } else { 0 };
     for e in entries {
         let group = bald_args_common::script_entry_group(mode.group, base, e.group);
         let kind = match e.path.to_str().and_then(|path| path.strip_prefix("-l")) {
@@ -513,11 +453,7 @@ pub fn load_dynamic_list(
     aux_hash: &mut u64,
     lld: bool,
 ) -> Result<()> {
-    let found = if lld {
-        path.to_owned()
-    } else {
-        find_command_file(root, path, lib_dirs, aux_hash)
-    };
+    let found = if lld { path.to_owned() } else { find_command_file(root, path, lib_dirs, aux_hash) };
     let path = found.as_str();
     aux_files.push(path.into());
     let bytes = std::fs::read(chroot(root, path))
@@ -563,8 +499,7 @@ pub fn add_defsym_assignments(
         .map(|(name, _, _)| name.to_vec())
         .chain(assigns.iter().map(|(name, _)| name.as_bytes().to_vec()))
         .collect();
-    while let Some(at) = (aliases.iter())
-        .position(|(_, target)| assigned.iter().any(|name| name == target.as_bytes()))
+    while let Some(at) = (aliases.iter()).position(|(_, target)| assigned.iter().any(|name| name == target.as_bytes()))
     {
         let (name, target) = aliases.remove(at);
         assigned.push(name.as_bytes().to_vec());
@@ -588,12 +523,7 @@ pub fn add_defsym_assignments(
 pub fn implicit_script_args<'view, 'arg>(
     args: &bald_args_elf::LinkArgs<'view, 'arg>,
     scripts: &mut Vec<bald_input_script::ImplicitScript>,
-) -> Result<
-    Option<(
-        std::borrow::Cow<'view, bald_args_common::CommonArgs<'arg>>,
-        bald_args_elf::ElfArgs,
-    )>,
-> {
+) -> Result<Option<(std::borrow::Cow<'view, bald_args_common::CommonArgs<'arg>>, bald_args_elf::ElfArgs)>> {
     implicit_script_args_for(args.common, args.elf, scripts)
 }
 /// Bind invocation-owned layouts without copying immutable argument groups.
@@ -602,12 +532,7 @@ pub fn implicit_script_args_mut<'view, 'arg>(
     common: &'view bald_args_common::CommonArgs<'arg>,
     elf: &mut bald_args_elf::ElfArgs,
     scripts: &mut Vec<bald_input_script::ImplicitScript>,
-) -> Result<
-    Option<(
-        std::borrow::Cow<'view, bald_args_common::CommonArgs<'arg>>,
-        bald_args_elf::ElfArgs,
-    )>,
-> {
+) -> Result<Option<(std::borrow::Cow<'view, bald_args_common::CommonArgs<'arg>>, bald_args_elf::ElfArgs)>> {
     scripts.retain(bald_input_script::ImplicitScript::has_directives);
     if !scripts.is_empty()
         && matches!(
@@ -620,32 +545,18 @@ pub fn implicit_script_args_mut<'view, 'arg>(
     }
     implicit_script_args_for(common, elf, scripts)
 }
-fn bind_implicit_inputs(
-    elf: &mut bald_args_elf::ElfArgs,
-    scripts: &mut Vec<bald_input_script::ImplicitScript>,
-) {
-    if let Some(bindings) = std::mem::take(scripts)
-        .into_iter()
-        .filter_map(|script| script.bindings)
-        .last()
+fn bind_implicit_inputs(elf: &mut bald_args_elf::ElfArgs, scripts: &mut Vec<bald_input_script::ImplicitScript>) {
+    if let Some(bindings) = std::mem::take(scripts).into_iter().filter_map(|script| script.bindings).last()
         && let Some(sections) = &mut elf.script.script_sections
     {
-        bald_input_script::registration::bind_sections(
-            std::sync::Arc::make_mut(sections),
-            &bindings,
-        );
+        bald_input_script::registration::bind_sections(std::sync::Arc::make_mut(sections), &bindings);
     }
 }
 fn implicit_script_args_for<'view, 'arg>(
     common: &'view bald_args_common::CommonArgs<'arg>,
     elf: &bald_args_elf::ElfArgs,
     scripts: &mut Vec<bald_input_script::ImplicitScript>,
-) -> Result<
-    Option<(
-        std::borrow::Cow<'view, bald_args_common::CommonArgs<'arg>>,
-        bald_args_elf::ElfArgs,
-    )>,
-> {
+) -> Result<Option<(std::borrow::Cow<'view, bald_args_common::CommonArgs<'arg>>, bald_args_elf::ElfArgs)>> {
     scripts.retain(bald_input_script::ImplicitScript::has_directives);
     if scripts.is_empty()
         && !elf.script.cli_script_order.as_ref().is_some_and(|order| {
@@ -709,12 +620,7 @@ pub fn apply_implicit_scripts(
         }
         if let Some(layout) = script.sections.take() {
             if let Some(capture) = &mut provides {
-                capture.layout(
-                    elf.script.script_sections.as_deref(),
-                    elf.script.defsyms_only,
-                    &layout,
-                    &script,
-                );
+                capture.layout(elf.script.script_sections.as_deref(), elf.script.defsyms_only, &layout, &script);
             }
             replace_layout(elf, common, &script.path, layout)?;
         }
@@ -747,12 +653,7 @@ pub fn apply_implicit_scripts(
             .map_err(bald_error::Error::into_anyhow)?;
             match folded {
                 Expr::Num(value) if !assign.provide && !assign.hidden => {
-                    bald_args_defsym_order::implicit_constant(
-                        assign,
-                        value,
-                        &mut elf.dynamic.defsyms,
-                        &mut assigns,
-                    );
+                    bald_args_defsym_order::implicit_constant(assign, value, &mut elf.dynamic.defsyms, &mut assigns);
                 }
                 _ => {
                     return Err(message(format!(
@@ -764,38 +665,22 @@ pub fn apply_implicit_scripts(
             }
         }
     }
-    let mut sections = elf
-        .script
-        .script_sections
-        .take()
-        .map(std::sync::Arc::unwrap_or_clone);
+    let mut sections = elf.script.script_sections.take().map(std::sync::Arc::unwrap_or_clone);
     if let Some(capture) = &mut provides {
         capture.before_append(sections.as_ref());
     }
     if append_assignments(&mut sections, assigns) {
         elf.script.defsyms_only = true;
         let starts = &elf.layout.section_start;
-        set_address_overrides(
-            sections.as_mut().unwrap(),
-            starts,
-            common.image_base,
-            &elf.layout.control,
-        );
+        set_address_overrides(sections.as_mut().unwrap(), starts, common.image_base, &elf.layout.control);
     }
-    let aliases = bald_args_script_aliases::implicit_assignments(
-        sections.as_ref(),
-        &mut elf.dynamic.defsym_aliases,
-    );
+    let aliases = bald_args_script_aliases::implicit_assignments(sections.as_ref(), &mut elf.dynamic.defsym_aliases);
     append_assignments(&mut sections, aliases);
     if let Some(layout) = sections.as_mut() {
         layout.lld = elf.linking.ld_lld;
         if layout.lld && elf.script.defsyms_only {
             let end = layout.commands().len();
-            for insert in layout
-                .inserts
-                .iter_mut()
-                .filter(|insert| insert.section.is_empty())
-            {
+            for insert in layout.inserts.iter_mut().filter(|insert| insert.section.is_empty()) {
                 insert.end = end;
             }
         }
@@ -806,16 +691,10 @@ pub fn apply_implicit_scripts(
     elf.script.script_sections = sections.map(std::sync::Arc::new);
     bald_args_defsym_order::implicit::finish(elf, ordered);
     if let (Some(bindings), Some(sections)) = (literal_bindings, &mut elf.script.script_sections) {
-        bald_input_script::registration::bind_sections(
-            std::sync::Arc::make_mut(sections),
-            &bindings,
-        );
+        bald_input_script::registration::bind_sections(std::sync::Arc::make_mut(sections), &bindings);
     }
     if let Some(capture) = provides {
-        capture.finish(
-            elf.script.script_sections.as_deref(),
-            &mut elf.script.cli_script_order,
-        )?;
+        capture.finish(elf.script.script_sections.as_deref(), &mut elf.script.cli_script_order)?;
     }
     Ok(())
 }
@@ -848,7 +727,9 @@ fn replace_layout(
             }
             let full = previous.insert().is_none() || layout.insert().is_none();
             layout = bald_script_append::append(previous, layout);
-            if full { layout.pending_inserts = true; }
+            if full {
+                layout.pending_inserts = true;
+            }
         } else {
             let assigns = previous
                 .commands()
@@ -883,13 +764,10 @@ fn replace_layout(
     }
     layout.lld = elf.linking.ld_lld;
     layout.default_bounds_provided = elf.output_kind.is_shared();
-    if let order @ (bald_args_elf::SectionOrder::SortByName
-    | bald_args_elf::SectionOrder::SortByAlignment) = &elf.layout.section_order
+    if let order @ (bald_args_elf::SectionOrder::SortByName | bald_args_elf::SectionOrder::SortByAlignment) =
+        &elf.layout.section_order
     {
-        bald_script_sort_section::apply(
-            &mut layout,
-            *order == bald_args_elf::SectionOrder::SortByAlignment,
-        );
+        bald_script_sort_section::apply(&mut layout, *order == bald_args_elf::SectionOrder::SortByAlignment);
     }
     elf.script.script_sections = Some(std::sync::Arc::new(layout));
     Ok(())
@@ -900,14 +778,10 @@ pub fn load_script_named_files(state: &mut bald_args_state::ParseState<'_>) -> R
         return Ok(());
     }
     state.script.literal_input_mode = Some(state.input.named_file_position(0));
-    let Some(sections) =
-        (state.script.script_sections.as_mut()).filter(|_| !state.script.defsyms_only)
-    else {
+    let Some(sections) = (state.script.script_sections.as_mut()).filter(|_| !state.script.defsyms_only) else {
         return Ok(());
     };
-    let position = state
-        .input
-        .named_file_position((state.script.script_position).unwrap_or(state.input.inputs.len()));
+    let position = state.input.named_file_position((state.script.script_position).unwrap_or(state.input.inputs.len()));
     let search = bald_args_script_files::named::Search {
         lib_dirs: &state.input.lib_dirs,
         sysroot: state.elf_link.sysroot.as_deref(),
@@ -936,8 +810,7 @@ pub fn apply_address_overrides(state: &mut bald_args_state::ParseState<'_>) {
         let starts = &state.elf_layout.section_start;
         let control = &state.elf_layout.control;
         sections.z = bald_script_relro_types::ZRelro::new(
-            state.elf_link.z.relro
-                && !(state.common.lld && state.elf_layout.magic != bald_args_elf::Magic::Normal),
+            state.elf_link.z.relro && !(state.common.lld && state.elf_layout.magic != bald_args_elf::Magic::Normal),
             state.elf_link.z.now,
         );
         set_address_overrides(sections, starts, state.common.image_base, control);
@@ -971,9 +844,7 @@ pub fn set_address_overrides(
 pub fn expand_sysroot_inputs(inputs: &mut [Input<'_>], sysroot: Option<&Path>) {
     for input in inputs {
         if let InputKind::File(path) = &mut input.kind
-            && (path.starts_with('=')
-                || path.starts_with("$SYSROOT")
-                || path.starts_with("${SYSROOT}"))
+            && (path.starts_with('=') || path.starts_with("$SYSROOT") || path.starts_with("${SYSROOT}"))
         {
             let value = if sysroot.is_some() {
                 bald_args_values::expand_sysroot_path(Path::new(path.as_ref()), sysroot)

@@ -29,10 +29,8 @@ fn record_sidecar(transaction: &OutputTransaction, log: &Log, name: &str, sideca
 }
 
 fn names(directory: &Path) -> Vec<String> {
-    let mut names: Vec<_> = std::fs::read_dir(directory)
-        .unwrap()
-        .map(|entry| entry.unwrap().file_name().into_string().unwrap())
-        .collect();
+    let mut names: Vec<_> =
+        std::fs::read_dir(directory).unwrap().map(|entry| entry.unwrap().file_name().into_string().unwrap()).collect();
     names.sort();
     names
 }
@@ -53,10 +51,7 @@ fn rollback_after_publication_retracts_records_then_restores_sentinels() {
     assert_eq!(std::fs::read(&image).unwrap(), b"image 2");
     assert!(directory.path().join("proof-b").exists());
     transaction.rollback().unwrap();
-    assert_eq!(
-        *log.lock().unwrap(),
-        ["record a", "record b", "retract b", "retract a"]
-    );
+    assert_eq!(*log.lock().unwrap(), ["record a", "record b", "retract b", "retract a"]);
     assert_eq!(std::fs::read(&image).unwrap(), b"image sentinel");
     assert_eq!(std::fs::read(&map).unwrap(), b"map sentinel");
     assert_eq!(names(directory.path()), ["image", "map"]);
@@ -92,9 +87,7 @@ fn failure_between_sibling_renames_runs_no_record_and_restores_both() {
     assert_eq!(std::fs::read(&image).unwrap(), b"image 2");
     assert!(log.lock().unwrap().is_empty());
     // Commit cannot certify the half-published generation.
-    let Err(failure) = transaction.commit() else {
-        panic!("commit published a torn generation")
-    };
+    let Err(failure) = transaction.commit() else { panic!("commit published a torn generation") };
     failure.transaction.rollback().unwrap();
     assert!(log.lock().unwrap().is_empty());
     assert_eq!(std::fs::read(&image).unwrap(), b"image sentinel");

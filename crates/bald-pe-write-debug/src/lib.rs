@@ -13,17 +13,14 @@ use bald_coff_types::{
 use bald_error::implementation::integer_context as int_context;
 use bald_pdb_model::{C13Patch, Module, PublicSymbol};
 use bald_pe_comdat::{Comdat, comdat_info};
-use bald_pe_debug_relocations::{
-    Context as DebugRelocationContext, relocate as relocate_debug_section,
-};
+use bald_pe_debug_relocations::{Context as DebugRelocationContext, relocate as relocate_debug_section};
 use bald_pe_names::names::NameMap;
 use bald_pe_write_plan::{Def, NO_RVA, OutSec, Placement};
 use rayon::prelude::*;
 use std::ops::Range;
 
 fn checked_range(start: usize, width: usize, what: &str) -> Result<Range<usize>> {
-    bald_arithmetic::checked_range(start, width)
-        .with_context(|| format!("{what} range overflows usize"))
+    bald_arithmetic::checked_range(start, width).with_context(|| format!("{what} range overflows usize"))
 }
 
 pub struct ModuleMetadata<'a, 'data> {
@@ -68,14 +65,9 @@ pub fn collect_pdb_modules_with_metadata<'a>(
                 object,
                 object_index,
                 &relocation_context,
-                metadata.record_patches
-                    && metadata
-                        .patch_inputs
-                        .is_none_or(|inputs| inputs.contains(&object.name)),
+                metadata.record_patches && metadata.patch_inputs.is_none_or(|inputs| inputs.contains(&object.name)),
                 metadata.comdats.map(|rows| rows[object_index].as_slice()),
-                metadata
-                    .public_sources
-                    .map(|rows| rows[object_index].as_slice()),
+                metadata.public_sources.map(|rows| rows[object_index].as_slice()),
                 metadata.code_publics,
             )
         })
@@ -93,8 +85,7 @@ fn collect_pdb_module<'a>(
     code_publics: bool,
 ) -> Result<Module<'a>> {
     let (object_rvas, object_placements) = context.object(object, object_index, "PDB")?;
-    let public_capacity =
-        public_sources.map_or_else(|| object.defined_external_count(), <[_]>::len);
+    let public_capacity = public_sources.map_or_else(|| object.defined_external_count(), <[_]>::len);
     let mut symbols = Vec::with_capacity(public_capacity);
     let count = public_sources.map_or(object.symbols.len(), <[_]>::len);
     for position in 0..count {
@@ -103,21 +94,16 @@ fn collect_pdb_module<'a>(
         if symbol.storage_class != IMAGE_SYM_CLASS_EXTERNAL || symbol.section_number <= 0 {
             continue;
         }
-        let rva = object_rvas.get(symbol_index).copied().with_context(|| {
-            format!(
-                "{}: PDB symbol state is missing symbol {symbol_index}",
-                object.name
-            )
-        })?;
+        let rva = object_rvas
+            .get(symbol_index)
+            .copied()
+            .with_context(|| format!("{}: PDB symbol state is missing symbol {symbol_index}", object.name))?;
         if rva == NO_RVA {
             continue;
         }
         let name = object.symbol_name(symbol);
         if public_sources.is_none()
-            && context
-                .definitions
-                .get(name)
-                .is_none_or(|def| !def.is_source(object_index, symbol_index))
+            && context.definitions.get(name).is_none_or(|def| !def.is_source(object_index, symbol_index))
         {
             continue;
         }
@@ -125,42 +111,21 @@ fn collect_pdb_module<'a>(
         let out = object_placements
             .get(input_section)
             .with_context(|| {
-                format!(
-                    "{}: PDB symbol names missing input section {}",
-                    object.name, symbol.section_number
-                )
+                format!("{}: PDB symbol names missing input section {}", object.name, symbol.section_number)
             })?
             .out;
-        let section = *context
-            .pe_section_numbers
-            .get(out.index())
-            .with_context(|| {
-                format!(
-                    "{}: PDB symbol references missing output section {}",
-                    object.name,
-                    out.index()
-                )
-            })?;
+        let section = *context.pe_section_numbers.get(out.index()).with_context(|| {
+            format!("{}: PDB symbol references missing output section {}", object.name, out.index())
+        })?;
         if section == 0 {
             continue;
         }
         let output = context.output_sections.get(out.index()).with_context(|| {
-            format!(
-                "{}: PDB symbol references missing output section {}",
-                object.name,
-                out.index()
-            )
+            format!("{}: PDB symbol references missing output section {}", object.name, out.index())
         })?;
-        let offset = rva
-            .checked_sub(output.rva)
-            .and_then(|value| u32::try_from(value).ok())
-            .with_context(|| {
-                format!(
-                    "{}: symbol `{}` has an invalid PDB section offset",
-                    object.name,
-                    String::from_utf8_lossy(name)
-                )
-            })?;
+        let offset = rva.checked_sub(output.rva).and_then(|value| u32::try_from(value).ok()).with_context(|| {
+            format!("{}: symbol `{}` has an invalid PDB section offset", object.name, String::from_utf8_lossy(name))
+        })?;
         symbols.push(PublicSymbol {
             name,
             section,
@@ -345,12 +310,7 @@ fn direct_c13_ranges(kind: u32, data: &[u8]) -> Option<Vec<Range<usize>>> {
     Some(ranges)
 }
 
-fn append_c13_records(
-    debug: &[u8],
-    strings: &[u8],
-    module: &mut Module<'_>,
-    section: Option<usize>,
-) -> Result<()> {
+fn append_c13_records(debug: &[u8], strings: &[u8], module: &mut Module<'_>, section: Option<usize>) -> Result<()> {
     if debug.get(..4) != Some(&4u32.to_le_bytes()) {
         return Ok(());
     }
@@ -368,10 +328,7 @@ fn append_c13_records(
             // size says it is there, and records relative to it.
             let (base, records) = match data.len() % 32 {
                 0 => (0, data),
-                4 => (
-                    read_u32_le(data, 0).context("truncated frame data")?,
-                    &data[4..],
-                ),
+                4 => (read_u32_le(data, 0).context("truncated frame data")?, &data[4..]),
                 _ => bail!("truncated CodeView frame data"),
             };
             for record in records.as_chunks::<32>().0 {
@@ -389,8 +346,7 @@ fn append_c13_records(
         }
         let record = module.c13.len();
         module.c13.extend_from_slice(&kind.to_le_bytes());
-        let data_len = u32::try_from(data.len())
-            .map_err(|e| int_context(e, "CodeView subsection exceeds 4 GiB"))?;
+        let data_len = u32::try_from(data.len()).map_err(|e| int_context(e, "CodeView subsection exceeds 4 GiB"))?;
         module.c13.extend_from_slice(&data_len.to_le_bytes());
         module.c13.extend_from_slice(data);
         while !module.c13.len().is_multiple_of(4) {
@@ -398,14 +354,12 @@ fn append_c13_records(
         }
         if let Some(section) = section {
             let ranges = direct_c13_ranges(kind, data);
-            module
-                .c13_patches
-                .extend(ranges.into_iter().flatten().map(|range| C13Patch {
-                    section,
-                    input: input + range.start,
-                    c13: record + 8 + range.start,
-                    len: range.len(),
-                }));
+            module.c13_patches.extend(ranges.into_iter().flatten().map(|range| C13Patch {
+                section,
+                input: input + range.start,
+                c13: record + 8 + range.start,
+                len: range.len(),
+            }));
         }
         if kind == 0xf6 {
             let signature = read_u32_le(data, 0).context("truncated inlinee lines")?;
@@ -414,18 +368,13 @@ fn append_c13_records(
             }
             let mut entry = 4;
             while entry < data.len() {
-                data.get(checked_range(entry, 12, "inlinee line")?)
-                    .context("truncated inlinee line")?;
+                data.get(checked_range(entry, 12, "inlinee line")?).context("truncated inlinee line")?;
                 module.inlinee_indices.push(record + 8 + entry);
                 entry += 12;
                 if signature == 1 {
-                    let count = read_u32_le(data, entry)
-                        .context("truncated inlinee extra file count")?
-                        as usize;
-                    let size = count
-                        .checked_mul(4)
-                        .and_then(|n| n.checked_add(4))
-                        .context("inlinee extra files overflow")?;
+                    let count = read_u32_le(data, entry).context("truncated inlinee extra file count")? as usize;
+                    let size =
+                        count.checked_mul(4).and_then(|n| n.checked_add(4)).context("inlinee extra files overflow")?;
                     data.get(checked_range(entry, size, "inlinee extra files")?)
                         .context("truncated inlinee extra files")?;
                     entry += size;
@@ -441,8 +390,7 @@ fn append_c13_records(
             let head = data
                 .get(checked_range(entry, 6, "CodeView file-checksum header")?)
                 .context("truncated CodeView file checksum")?;
-            let name_offset =
-                read_u32_le(head, 0).context("truncated CodeView file checksum")? as usize;
+            let name_offset = read_u32_le(head, 0).context("truncated CodeView file checksum")? as usize;
             let checksum_size = head[4] as usize;
             let entry_size = 6usize
                 .checked_add(checksum_size)
@@ -470,9 +418,7 @@ fn append_c13_records(
                     .context("CodeView checksum patch exceeds its subsection")?
                     .copy_from_slice(&0u32.to_le_bytes());
             }
-            entry = entry
-                .checked_add(entry_size)
-                .context("CodeView checksum offset overflows usize")?;
+            entry = entry.checked_add(entry_size).context("CodeView checksum offset overflows usize")?;
         }
     }
     Ok(())
@@ -485,9 +431,7 @@ fn append_symbols(data: &[u8], strings: &[u8], module: &mut Module<'_>) -> Resul
         if length < 4 {
             bail!("CodeView symbol is shorter than its header");
         }
-        let record = data
-            .get(checked_range(at, length, "CodeView symbol")?)
-            .context("truncated CodeView symbol")?;
+        let record = data.get(checked_range(at, length, "CodeView symbol")?).context("truncated CodeView symbol")?;
         let kind = read_u16_le(record, 2).context("truncated CodeView symbol kind")?;
         // FILESTATIC's module filename and DEFRANGE's program expression
         // address the object's string table, not its type table.
@@ -497,8 +441,7 @@ fn append_symbols(data: &[u8], strings: &[u8], module: &mut Module<'_>) -> Resul
             _ => None,
         };
         if let Some(field) = string_field {
-            let offset =
-                read_u32_le(record, field).context("truncated CodeView string reference")? as usize;
+            let offset = read_u32_le(record, field).context("truncated CodeView string reference")? as usize;
             let name = c13_string(strings, offset);
             if offset != 0 && name.is_empty() {
                 bail!("CodeView symbol references a missing string");
@@ -520,20 +463,13 @@ fn c13_subsection_at(debug: &[u8], at: usize) -> Result<(u32, &[u8], usize)> {
         .get(checked_range(at, 8, "CodeView debug subsection header")?)
         .context("truncated CodeView debug subsection header")?;
     let kind = read_u32_le(header, 0).context("truncated CodeView debug subsection header")?;
-    let len =
-        read_u32_le(header, 4).context("truncated CodeView debug subsection header")? as usize;
+    let len = read_u32_le(header, 4).context("truncated CodeView debug subsection header")? as usize;
     // The header range check above guarantees `at + 8` fits.
     let data_start = at + 8;
-    let end = data_start
-        .checked_add(len)
-        .context("CodeView debug subsection size overflow")?;
-    let next = end
-        .checked_add(3)
-        .map(|value| value & !3)
-        .context("CodeView debug subsection padding overflows usize")?;
-    let data = debug
-        .get(data_start..end)
-        .context("truncated CodeView debug subsection")?;
+    let end = data_start.checked_add(len).context("CodeView debug subsection size overflow")?;
+    let next =
+        end.checked_add(3).map(|value| value & !3).context("CodeView debug subsection padding overflows usize")?;
+    let data = debug.get(data_start..end).context("truncated CodeView debug subsection")?;
     Ok((kind, data, next))
 }
 
@@ -571,10 +507,7 @@ mod tests {
             bytes[start + 16] = class;
         }
         bytes.extend_from_slice(&4u32.to_le_bytes());
-        let objects = [
-            CoffObject::parse("first", &bytes).unwrap(),
-            CoffObject::parse("second", &bytes).unwrap(),
-        ];
+        let objects = [CoffObject::parse("first", &bytes).unwrap(), CoffObject::parse("second", &bytes).unwrap()];
         let placements = vec![vec![Placement::default()]; 2];
         let out = placements[0][0].out;
         let defs = NameMap::from_groups(
@@ -622,14 +555,7 @@ mod tests {
                 module
                     .symbols
                     .into_iter()
-                    .map(|symbol| {
-                        (
-                            symbol.name.to_vec(),
-                            symbol.section,
-                            symbol.offset,
-                            symbol.function,
-                        )
-                    })
+                    .map(|symbol| (symbol.name.to_vec(), symbol.section, symbol.offset, symbol.function))
                     .collect::<Vec<_>>()
             })
             .collect::<Vec<_>>()
@@ -637,10 +563,7 @@ mod tests {
         assert_eq!(collect(Some(&indices)), collect(None));
         assert_eq!(
             collect(Some(&indices)),
-            vec![
-                vec![(b"keep".to_vec(), 1, 1, true)],
-                vec![(b"dup".to_vec(), 1, 0, false)],
-            ]
+            vec![vec![(b"keep".to_vec(), 1, 1, true)], vec![(b"dup".to_vec(), 1, 0, false)],]
         );
     }
 
@@ -696,12 +619,7 @@ mod tests {
         debug.extend_from_slice(&u32::MAX.to_le_bytes());
 
         let error = append_c13_records(&debug, &[], &mut empty_module(), None).unwrap_err();
-        assert!(
-            error
-                .to_string()
-                .contains("truncated CodeView debug subsection"),
-            "{error}"
-        );
+        assert!(error.to_string().contains("truncated CodeView debug subsection"), "{error}");
     }
 
     #[test]
@@ -712,11 +630,6 @@ mod tests {
         debug.extend_from_slice(&[0, 0, 0, 0, u8::MAX, 0, 0, 0]);
 
         let error = append_c13_records(&debug, &[], &mut empty_module(), None).unwrap_err();
-        assert!(
-            error
-                .to_string()
-                .contains("truncated CodeView checksum bytes"),
-            "{error}"
-        );
+        assert!(error.to_string().contains("truncated CodeView checksum bytes"), "{error}");
     }
 }

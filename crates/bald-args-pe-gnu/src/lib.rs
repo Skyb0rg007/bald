@@ -22,16 +22,12 @@ include!(concat!(env!("OUT_DIR"), "/long_options.rs"));
 /// The long options GNU ld's PE emulations add (`ld/emultempl/pep.em`),
 /// with `out-implib`.
 pub fn long_options() -> impl Iterator<Item = &'static str> + Clone {
-    LONG_OPTIONS
-        .iter()
-        .map(|&(at, len)| &NAMES[usize::from(at)..usize::from(at) + usize::from(len)])
+    LONG_OPTIONS.iter().map(|&(at, len)| &NAMES[usize::from(at)..usize::from(at) + usize::from(len)])
 }
 
 fn long_option_name(name: &str) -> bool {
     LONG_OPTIONS
-        .binary_search_by(|&(at, len)| {
-            NAMES[usize::from(at)..usize::from(at) + usize::from(len)].cmp(name)
-        })
+        .binary_search_by(|&(at, len)| NAMES[usize::from(at)..usize::from(at) + usize::from(len)].cmp(name))
         .is_ok()
 }
 
@@ -43,12 +39,7 @@ pub fn emulation(program: Option<&std::ffi::OsStr>, argv: &[&str]) -> bool {
     let pe = |name: &str| matches!(name, "i386pep" | "i386pe" | "arm64pe" | "thumb2pe");
     let mut selected = None;
     let lld = program.is_some_and(bald_args_spelling::names_ld_lld);
-    for (index, arg) in argv
-        .iter()
-        .copied()
-        .take_while(|arg| *arg != "--")
-        .enumerate()
-    {
+    for (index, arg) in argv.iter().copied().take_while(|arg| *arg != "--").enumerate() {
         if arg == "-m" {
             selected = argv.get(index + 1).copied();
             if lld {
@@ -66,9 +57,7 @@ pub fn emulation(program: Option<&std::ffi::OsStr>, argv: &[&str]) -> bool {
 /// which tries a one-dash word as a long option before splitting it into
 /// short ones: `-heap 0x200000` is `--heap`, not `-h eap`.
 pub fn long_option(arg: &str) -> Option<String> {
-    let rest = arg
-        .strip_prefix('-')
-        .filter(|rest| !rest.starts_with('-'))?;
+    let rest = arg.strip_prefix('-').filter(|rest| !rest.starts_with('-'))?;
     let name = rest.split_once('=').map_or(rest, |(name, _)| name);
     long_option_name(name).then(|| format!("-{arg}"))
 }
@@ -131,9 +120,9 @@ pub fn header_switch(arg: &str, pe: &mut PeArgs) -> bool {
 fn now() -> u32 {
     match std::env::var_os("SOURCE_DATE_EPOCH") {
         Some(epoch) => strtoll(&epoch.to_string_lossy()) as u32,
-        None => std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
-            .map_or(0, |since| since.as_secs()) as u32,
+        None => {
+            std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |since| since.as_secs()) as u32
+        }
     }
 }
 
@@ -180,18 +169,8 @@ mod tests {
             assert!(header_switch(&format!("--no-{name}"), &mut alias));
             assert!(header_switch(&format!("--disable-{name}"), &mut disable));
             assert_eq!(
-                (
-                    alias.dynamic_base,
-                    alias.high_entropy_va,
-                    alias.nx_compat,
-                    alias.fixed
-                ),
-                (
-                    disable.dynamic_base,
-                    disable.high_entropy_va,
-                    disable.nx_compat,
-                    disable.fixed
-                )
+                (alias.dynamic_base, alias.high_entropy_va, alias.nx_compat, alias.fixed),
+                (disable.dynamic_base, disable.high_entropy_va, disable.nx_compat, disable.fixed)
             );
         }
     }
@@ -201,10 +180,7 @@ mod tests {
         assert!(!emulation(None, &["--", "-mi386pep"]));
         assert!(!emulation(None, &["--", "-m", "i386pe"]));
         assert!(emulation(None, &["-m", "i386pep", "--", "file.o"]));
-        assert!(emulation(
-            Some("x86_64-w64-mingw32-ld".as_ref()),
-            &["--", "a.o"]
-        ));
+        assert!(emulation(Some("x86_64-w64-mingw32-ld".as_ref()), &["--", "a.o"]));
     }
 
     #[test]
@@ -221,10 +197,7 @@ mod tests {
     fn one_dash_long_options_are_long_in_a_pe_emulation() {
         assert_eq!(long_option("-heap").as_deref(), Some("--heap"));
         assert_eq!(long_option("-pdb=").as_deref(), Some("--pdb="));
-        assert_eq!(
-            long_option("-high-entropy-va").as_deref(),
-            Some("--high-entropy-va")
-        );
+        assert_eq!(long_option("-high-entropy-va").as_deref(), Some("--high-entropy-va"));
         assert_eq!(long_option("--heap"), None);
         assert_eq!(long_option("-hfoo"), None);
         assert_eq!(long_option("-o"), None);
@@ -252,10 +225,7 @@ mod tests {
     #[test]
     fn auto_image_base_takes_a_start_and_default_excludes_can_go() {
         let mut pe = PeArgs::default();
-        assert!(header_switch(
-            "--enable-auto-image-base=0x60000000",
-            &mut pe
-        ));
+        assert!(header_switch("--enable-auto-image-base=0x60000000", &mut pe));
         assert!(pe.auto_image_base && pe.auto_image_base_start == Some(0x6000_0000));
         assert!(header_switch("--no-default-excludes", &mut pe));
         assert!(pe.no_default_excludes);

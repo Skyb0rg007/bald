@@ -3,14 +3,8 @@ use std::process::{Command, Output};
 
 /// Run `command`, panicking with its stderr unless it succeeds.
 pub fn output_ok(command: &mut Command, what: &str) -> Output {
-    let output = command
-        .output()
-        .unwrap_or_else(|error| panic!("cannot run {what}: {error}"));
-    assert!(
-        output.status.success(),
-        "{what} failed:\n{}",
-        String::from_utf8_lossy(&output.stderr)
-    );
+    let output = command.output().unwrap_or_else(|error| panic!("cannot run {what}: {error}"));
+    assert!(output.status.success(), "{what} failed:\n{}", String::from_utf8_lossy(&output.stderr));
     output
 }
 
@@ -26,12 +20,7 @@ pub fn elf_x86_64_host() -> bool {
             return false;
         };
         let s = d.path().join("probe.s");
-        if std::fs::write(
-            &s,
-            ".text\n.globl _start\n_start:\n mov $60, %rax\n syscall\n",
-        )
-        .is_err()
-        {
+        if std::fs::write(&s, ".text\n.globl _start\n_start:\n mov $60, %rax\n syscall\n").is_err() {
             return false;
         }
         Command::new("cc")
@@ -57,10 +46,7 @@ impl Default for TestDir {
 
 impl TestDir {
     pub fn new() -> Self {
-        TestDir {
-            dir: tempfile::tempdir().expect("create temp dir"),
-            objects: Vec::new(),
-        }
+        TestDir { dir: tempfile::tempdir().expect("create temp dir"), objects: Vec::new() }
     }
 
     pub fn path(&self, name: &str) -> PathBuf {
@@ -73,12 +59,7 @@ impl TestDir {
         std::fs::write(&src, source).expect("write source");
         let obj = src.with_extension("o");
         output_ok(
-            Command::new("cc")
-                .arg("-c")
-                .args(extra_flags)
-                .arg("-o")
-                .arg(&obj)
-                .arg(&src),
+            Command::new("cc").arg("-c").args(extra_flags).arg("-o").arg(&obj).arg(&src),
             &format!("cc for {name}"),
         );
         self.objects.push(obj.clone());
@@ -123,10 +104,7 @@ impl TestDir {
     /// Create an archive from member objects and add it to the link line.
     pub fn archive(&mut self, name: &str, members: &[&Path], ar_flags: &str) -> PathBuf {
         let path = self.path(name);
-        output_ok(
-            Command::new("ar").arg(ar_flags).arg(&path).args(members),
-            "ar",
-        );
+        output_ok(Command::new("ar").arg(ar_flags).arg(&path).args(members), "ar");
         self.objects.push(path.clone());
         path
     }
@@ -146,11 +124,7 @@ impl TestDir {
 
     pub fn link_ok(&self, extra_args: &[&str]) -> PathBuf {
         let (exe, out) = self.link(extra_args);
-        assert!(
-            out.status.success(),
-            "bald failed:\n{}",
-            String::from_utf8_lossy(&out.stderr)
-        );
+        assert!(out.status.success(), "bald failed:\n{}", String::from_utf8_lossy(&out.stderr));
         exe
     }
 }

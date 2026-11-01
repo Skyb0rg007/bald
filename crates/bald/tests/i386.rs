@@ -23,11 +23,7 @@ fn tools() -> bool {
         };
         let src = dir.path().join("probe.s");
         // exit(0) through the 32-bit syscall gate.
-        std::fs::write(
-            &src,
-            ".globl _start\n_start:\n movl $1, %eax\n xorl %ebx, %ebx\n int $0x80\n",
-        )
-        .is_ok()
+        std::fs::write(&src, ".globl _start\n_start:\n movl $1, %eax\n xorl %ebx, %ebx\n int $0x80\n").is_ok()
             && Command::new("cc")
                 .args(["-m32", "-c", "-o"])
                 .arg(dir.path().join("probe.o"))
@@ -42,10 +38,7 @@ fn tools() -> bool {
                 .output()
                 .map(|o| o.status.success())
                 .unwrap_or(false)
-            && Command::new(dir.path().join("probe"))
-                .output()
-                .map(|o| o.status.success())
-                .unwrap_or(false)
+            && Command::new(dir.path().join("probe")).output().map(|o| o.status.success()).unwrap_or(false)
     })
 }
 
@@ -56,10 +49,7 @@ struct T {
 
 impl T {
     fn new() -> T {
-        T {
-            dir: tempfile::tempdir().expect("tempdir"),
-            objects: Vec::new(),
-        }
+        T { dir: tempfile::tempdir().expect("tempdir"), objects: Vec::new() }
     }
     fn path(&self, name: &str) -> PathBuf {
         self.dir.path().join(name)
@@ -72,24 +62,14 @@ impl T {
         std::fs::write(&src, source).expect("write source");
         let obj = src.with_extension("o");
         let out = Command::new("cc")
-            .args([
-                "-m32",
-                "-c",
-                "-ffreestanding",
-                "-fno-asynchronous-unwind-tables",
-                "-fno-stack-protector",
-            ])
+            .args(["-m32", "-c", "-ffreestanding", "-fno-asynchronous-unwind-tables", "-fno-stack-protector"])
             .arg(if pic { "-fPIC" } else { "-fno-pic" })
             .arg("-o")
             .arg(&obj)
             .arg(&src)
             .output()
             .expect("run cc");
-        assert!(
-            out.status.success(),
-            "cc -m32 failed for {name}:\n{}",
-            String::from_utf8_lossy(&out.stderr)
-        );
+        assert!(out.status.success(), "cc -m32 failed for {name}:\n{}", String::from_utf8_lossy(&out.stderr));
         self.objects.push(obj.clone());
         obj
     }
@@ -106,11 +86,7 @@ impl T {
     }
     fn link_ok(&self, out_name: &str, extra: &[&str]) -> PathBuf {
         let (exe, out) = self.link(out_name, extra);
-        assert!(
-            out.status.success(),
-            "bald failed:\n{}",
-            String::from_utf8_lossy(&out.stderr)
-        );
+        assert!(out.status.success(), "bald failed:\n{}", String::from_utf8_lossy(&out.stderr));
         exe
     }
 }
@@ -121,38 +97,19 @@ fn run(exe: &Path) -> std::process::Output {
 
 /// readelf's view of `path`, which must come with no complaint.
 fn readelf_clean(args: &[&str], path: &Path) -> String {
-    let out = Command::new(readelf())
-        .args(args)
-        .arg(path)
-        .output()
-        .expect("readelf");
-    assert!(
-        out.stderr.is_empty(),
-        "readelf {args:?}: {}",
-        String::from_utf8_lossy(&out.stderr)
-    );
+    let out = Command::new(readelf()).args(args).arg(path).output().expect("readelf");
+    assert!(out.stderr.is_empty(), "readelf {args:?}: {}", String::from_utf8_lossy(&out.stderr));
     String::from_utf8_lossy(&out.stdout).into_owned()
 }
 
 /// `cc -m32` with `flags`, compiling `src` to `obj`.
 fn cc32(src: &Path, obj: &Path, flags: &[&str]) -> Output {
-    Command::new("cc")
-        .arg("-m32")
-        .args(flags)
-        .args(["-c", "-o"])
-        .arg(obj)
-        .arg(src)
-        .output()
-        .expect("cc")
+    Command::new("cc").arg("-m32").args(flags).args(["-c", "-o"]).arg(obj).arg(src).output().expect("cc")
 }
 
 fn object32(src: &Path, obj: &Path, flags: &[&str]) {
     let cc = cc32(src, obj, flags);
-    assert!(
-        cc.status.success(),
-        "{}",
-        String::from_utf8_lossy(&cc.stderr)
-    );
+    assert!(cc.status.success(), "{}", String::from_utf8_lossy(&cc.stderr));
 }
 
 /// Link bald's partial output `partial` into `exe` with bald (given
@@ -167,12 +124,7 @@ fn relink(linker: &str, bald_args: &[&str], partial: &Path, exe: &Path) {
         ld.args(["-m", "elf_i386"]);
         ld
     };
-    let out = command
-        .args(["-e", "_start", "-o"])
-        .arg(exe)
-        .arg(partial)
-        .output()
-        .expect("run the linker");
+    let out = command.args(["-e", "_start", "-o"]).arg(exe).arg(partial).output().expect("run the linker");
     assert!(
         out.status.success(),
         "{linker} could not link bald's partial output:\n{}",
@@ -182,13 +134,7 @@ fn relink(linker: &str, bald_args: &[&str], partial: &Path, exe: &Path) {
 
 /// Link `inputs` with bald into a dynamic 32-bit glibc program, the way
 /// `gcc -m32` would, with `options` besides.
-fn link_glibc32(
-    glibc: &(String, String),
-    exe: &Path,
-    pie: bool,
-    options: &[&str],
-    inputs: &[&Path],
-) {
+fn link_glibc32(glibc: &(String, String), exe: &Path, pie: bool, options: &[&str], inputs: &[&Path]) {
     let out = try_link_glibc32(glibc, exe, pie, options, inputs);
     assert!(
         out.status.success(),
@@ -206,11 +152,8 @@ fn try_link_glibc32(
     options: &[&str],
     inputs: &[&Path],
 ) -> Output {
-    let (crt1, begin, end) = if pie {
-        ("Scrt1.o", "crtbeginS.o", "crtendS.o")
-    } else {
-        ("crt1.o", "crtbegin.o", "crtend.o")
-    };
+    let (crt1, begin, end) =
+        if pie { ("Scrt1.o", "crtbeginS.o", "crtendS.o") } else { ("crt1.o", "crtbegin.o", "crtend.o") };
     Command::new(env!("CARGO_BIN_EXE_bald"))
         .args([
             "--no-fork",
@@ -239,11 +182,7 @@ fn try_link_glibc32(
 }
 
 fn sections(path: &Path) -> String {
-    let out = Command::new(readelf())
-        .args(["-S", "-W"])
-        .arg(path)
-        .output()
-        .expect("readelf");
+    let out = Command::new(readelf()).args(["-S", "-W"]).arg(path).output().expect("readelf");
     String::from_utf8_lossy(&out.stdout).into_owned()
 }
 
@@ -322,10 +261,7 @@ fn i386_position_independent_objects_link_through_the_got() {
     // A four-byte GOT. Eight-byte slots would make the code index past every
     // entry after the first.
     let text = sections(&exe);
-    let got = text
-        .lines()
-        .find(|l| l.contains(" .got "))
-        .unwrap_or_else(|| panic!("no .got in:\n{text}"));
+    let got = text.lines().find(|l| l.contains(" .got ")).unwrap_or_else(|| panic!("no .got in:\n{text}"));
     let size = usize::from_str_radix(got.split_whitespace().nth(5).unwrap(), 16).unwrap();
     assert!(size % 4 == 0 && size > 0, "{got}");
 }
@@ -358,11 +294,7 @@ fn i386_relocatable_output_is_rel_and_links_again() {
         let exe = t.path(&format!("from-{linker}"));
         relink(linker, &[], &partial, &exe);
         let run = run(&exe);
-        assert_eq!(
-            String::from_utf8_lossy(&run.stdout),
-            "i386 ok\n",
-            "{linker}"
-        );
+        assert_eq!(String::from_utf8_lossy(&run.stdout), "i386 ok\n", "{linker}");
         assert_eq!(run.status.code(), Some(42), "{linker}");
     }
 }
@@ -428,10 +360,7 @@ fn i386_linker_script_places_a_fixed_image() {
     assert_eq!(String::from_utf8_lossy(&out.stdout), "i386 ok\n");
     assert_eq!(out.status.code(), Some(42));
     let text = sections(&exe);
-    let line = text
-        .lines()
-        .find(|l| l.contains(" .text "))
-        .unwrap_or_else(|| panic!("{text}"));
+    let line = text.lines().find(|l| l.contains(" .text ")).unwrap_or_else(|| panic!("{text}"));
     assert!(line.contains("08100000"), "{line}");
 }
 
@@ -500,12 +429,7 @@ fn i386_dynamic_executable_runs_against_glibc() {
         let exe = t.path(if pie { "hello-pie" } else { "hello" });
         link_glibc32(&glibc, &exe, pie, &["-z", "now", "-z", "relro"], &[&obj]);
         let ran = run(&exe);
-        assert_eq!(
-            String::from_utf8_lossy(&ran.stdout),
-            "i386 dynamic\n",
-            "{}",
-            if pie { "pie" } else { "no-pie" }
-        );
+        assert_eq!(String::from_utf8_lossy(&ran.stdout), "i386 dynamic\n", "{}", if pie { "pie" } else { "no-pie" });
         assert_eq!(ran.status.code(), Some(0));
 
         // The tables the loader read to get there, in their 32-bit forms.
@@ -513,10 +437,7 @@ fn i386_dynamic_executable_runs_against_glibc() {
         assert!(dynamic.contains("(REL)"), "{dynamic}");
         assert!(dynamic.contains("(RELENT)"), "{dynamic}");
         assert!(dynamic.contains("(PLTREL)"), "{dynamic}");
-        assert!(
-            dynamic.contains("16 (bytes)"),
-            "no 16-byte SYMENT:\n{dynamic}"
-        );
+        assert!(dynamic.contains("16 (bytes)"), "no 16-byte SYMENT:\n{dynamic}");
     }
 }
 
@@ -535,19 +456,11 @@ fn i386_text_relocations_need_z_notext() {
     };
     let t = T::new();
     let get_src = t.path("get.c");
-    std::fs::write(
-        &get_src,
-        "int value = 5; int *get(void) { return &value; }\n",
-    )
-    .expect("write");
+    std::fs::write(&get_src, "int value = 5; int *get(void) { return &value; }\n").expect("write");
     let get = t.path("get.o");
     object32(&get_src, &get, &["-fno-pic"]);
     let main_src = t.path("main.c");
-    std::fs::write(
-        &main_src,
-        "int *get(void); int main(void) { return *get(); }\n",
-    )
-    .expect("write");
+    std::fs::write(&main_src, "int *get(void); int main(void) { return *get(); }\n").expect("write");
     let main = t.path("main.o");
     object32(&main_src, &main, &["-fPIE"]);
 
@@ -595,26 +508,14 @@ fn i386_shared_library_is_usable_by_both_linkers() {
     object32(&libsrc, &libobj, &["-fPIC"]);
     let lib = t.path("libbald32.so");
     let out = Command::new(env!("CARGO_BIN_EXE_bald"))
-        .args([
-            "--no-fork",
-            "-m",
-            "elf_i386",
-            "-shared",
-            "-soname",
-            "libbald32.so",
-            "-o",
-        ])
+        .args(["--no-fork", "-m", "elf_i386", "-shared", "-soname", "libbald32.so", "-o"])
         .arg(&lib)
         .arg(&libobj)
         .arg(format!("-L{lib32}"))
         .arg("-lc")
         .output()
         .expect("run bald");
-    assert!(
-        out.status.success(),
-        "bald failed:\n{}",
-        String::from_utf8_lossy(&out.stderr)
-    );
+    assert!(out.status.success(), "bald failed:\n{}", String::from_utf8_lossy(&out.stderr));
 
     let usesrc = t.path("use.c");
     std::fs::write(
@@ -635,11 +536,7 @@ fn i386_shared_library_is_usable_by_both_linkers() {
         .arg(format!("-Wl,-rpath,{}", t.dir.path().display()))
         .output()
         .expect("cc");
-    assert!(
-        cc.status.success(),
-        "{}",
-        String::from_utf8_lossy(&cc.stderr)
-    );
+    assert!(cc.status.success(), "{}", String::from_utf8_lossy(&cc.stderr));
     let ran = run(&exe);
     assert_eq!(String::from_utf8_lossy(&ran.stdout), "42 4 4\n");
     assert_eq!(ran.status.code(), Some(0));
@@ -677,10 +574,7 @@ fn i386_symbolic_words_in_a_shared_library_hold_only_their_addends() {
     let lib = t.link_ok("lib.so", &["-shared"]);
     let at = sym_addr(&lib, "words");
     let bytes = read_at_va(&lib, at, 16);
-    let words: Vec<u32> = bytes
-        .chunks(4)
-        .map(|word| u32::from_le_bytes(word.try_into().unwrap()))
-        .collect();
+    let words: Vec<u32> = bytes.chunks(4).map(|word| u32::from_le_bytes(word.try_into().unwrap())).collect();
     assert_eq!(words, [0, 0, 0, 8], "in-place addends of `words`");
 }
 
@@ -715,12 +609,7 @@ fn i386_unwinder_walks_the_stack() {
     let ran = run(&exe);
     assert_eq!(ran.status.code(), Some(0));
     let text = String::from_utf8_lossy(&ran.stdout);
-    let frames: u32 = text
-        .trim()
-        .rsplit(' ')
-        .next()
-        .and_then(|n| n.parse().ok())
-        .unwrap_or(0);
+    let frames: u32 = text.trim().rsplit(' ').next().and_then(|n| n.parse().ok()).unwrap_or(0);
     assert!(frames >= 3, "{text}");
 }
 
@@ -762,10 +651,7 @@ fn i386_ifunc_resolves_at_startup() {
     // In the PLT table, where the loader reads it after the JUMP_SLOTs — a
     // resolver may call through the PLT, and those slots must be live by
     // then.
-    let plt_table = relocs
-        .split("Relocation section")
-        .find(|s| s.contains(".rel.plt"))
-        .unwrap_or("");
+    let plt_table = relocs.split("Relocation section").find(|s| s.contains(".rel.plt")).unwrap_or("");
     assert!(plt_table.contains("R_386_IRELATIVE"), "{relocs}");
 
     // Static: glibc's startup walks __rel_iplt_start..end itself, and this
@@ -776,14 +662,7 @@ fn i386_ifunc_resolves_at_startup() {
     }
     let exe = t.path("ifunc-static");
     let out = Command::new(env!("CARGO_BIN_EXE_bald"))
-        .args([
-            "--no-fork",
-            "-m",
-            "elf_i386",
-            "--hash-style=gnu",
-            "-static",
-            "-o",
-        ])
+        .args(["--no-fork", "-m", "elf_i386", "--hash-style=gnu", "-static", "-o"])
         .arg(&exe)
         .arg(format!("{lib32}/crt1.o"))
         .arg(format!("{lib32}/crti.o"))
@@ -796,11 +675,7 @@ fn i386_ifunc_resolves_at_startup() {
         .arg(format!("{lib32}/crtn.o"))
         .output()
         .expect("run bald");
-    assert!(
-        out.status.success(),
-        "bald failed (static):\n{}",
-        String::from_utf8_lossy(&out.stderr)
-    );
+    assert!(out.status.success(), "bald failed (static):\n{}", String::from_utf8_lossy(&out.stderr));
     let ran = run(&exe);
     assert_eq!(String::from_utf8_lossy(&ran.stdout), "42\n");
     assert_eq!(ran.status.code(), Some(0));
@@ -831,11 +706,7 @@ fn i386_output_agrees_with_ld() {
         .args(&t.objects)
         .output()
         .expect("run ld");
-    assert!(
-        out.status.success(),
-        "ld failed:\n{}",
-        String::from_utf8_lossy(&out.stderr)
-    );
+    assert!(out.status.success(), "ld failed:\n{}", String::from_utf8_lossy(&out.stderr));
     let a = run(&ours);
     let b = run(&theirs);
     assert_eq!(a.stdout, b.stdout);
@@ -846,15 +717,8 @@ fn i386_output_agrees_with_ld() {
             .lines()
             .filter_map(|l| {
                 let l = l.trim_start();
-                l.starts_with('[').then(|| {
-                    l.split(']')
-                        .nth(1)
-                        .unwrap_or("")
-                        .split_whitespace()
-                        .next()
-                        .unwrap_or("")
-                        .to_string()
-                })
+                l.starts_with('[')
+                    .then(|| l.split(']').nth(1).unwrap_or("").split_whitespace().next().unwrap_or("").to_string())
             })
             .filter(|n| n.starts_with('.'))
             .collect()
@@ -862,11 +726,7 @@ fn i386_output_agrees_with_ld() {
     // The content sections have to match; the tables each linker adds for
     // itself (ld's .comment, bald's own) are not the claim.
     for name in [".text", ".rodata", ".data", ".symtab", ".strtab"] {
-        assert!(
-            names(&ours).iter().any(|n| n == name),
-            "bald's output has no {name}: {:?}",
-            names(&ours)
-        );
+        assert!(names(&ours).iter().any(|n| n == name), "bald's output has no {name}: {:?}", names(&ours));
     }
 }
 
@@ -916,24 +776,12 @@ int main(void) {
             let exe = t.path("tls");
             let output = Command::new("gcc")
                 .arg(format!("-B{}", bin.display()))
-                .args([
-                    "-m32",
-                    "-O1",
-                    "-fPIC",
-                    "-ftls-model=global-dynamic",
-                    plt,
-                    mode,
-                    "-o",
-                ])
+                .args(["-m32", "-O1", "-fPIC", "-ftls-model=global-dynamic", plt, mode, "-o"])
                 .arg(&exe)
                 .arg(&program)
                 .output()
                 .unwrap();
-            assert!(
-                output.status.success(),
-                "{plt} {mode}: {}",
-                String::from_utf8_lossy(&output.stderr)
-            );
+            assert!(output.status.success(), "{plt} {mode}: {}", String::from_utf8_lossy(&output.stderr));
             assert_eq!(run(&exe).status.code(), Some(0), "{plt} {mode}");
         }
     }
@@ -947,29 +795,15 @@ int main(void) {
     .unwrap();
     let output = Command::new("gcc")
         .arg(format!("-B{}", bin.display()))
-        .args([
-            "-m32",
-            "-O1",
-            "-fPIC",
-            "-ftls-model=local-dynamic",
-            "-shared",
-            "-o",
-        ])
+        .args(["-m32", "-O1", "-fPIC", "-ftls-model=local-dynamic", "-shared", "-o"])
         .arg(&library)
         .arg(&source)
         .output()
         .unwrap();
-    assert!(
-        output.status.success(),
-        "{}",
-        String::from_utf8_lossy(&output.stderr)
-    );
+    assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
     let main = t.path("main.c");
-    std::fs::write(
-        &main,
-        "int sum(void); void bump(int);\nint main(void) { bump(1); return sum() == 35 ? 0 : 1; }\n",
-    )
-    .unwrap();
+    std::fs::write(&main, "int sum(void); void bump(int);\nint main(void) { bump(1); return sum() == 35 ? 0 : 1; }\n")
+        .unwrap();
     let exe = t.path("uses-ldtls");
     let status = Command::new("gcc")
         .args(["-m32", "-o"])
@@ -997,11 +831,7 @@ fn i386_tls_descriptors_relax_in_executables_and_stay_in_libraries() {
     }
     let mut t = T::new();
     let desc = t.path("desc.c");
-    std::fs::write(
-        &desc,
-        "extern __thread int x;\nint *desc_addr(void) { return &x; }\n",
-    )
-    .unwrap();
+    std::fs::write(&desc, "extern __thread int x;\nint *desc_addr(void) { return &x; }\n").unwrap();
     let flags = [
         "-O1",
         "-fPIC",
@@ -1055,11 +885,7 @@ fn i386_tls_descriptors_relax_in_executables_and_stay_in_libraries() {
     )
     .unwrap();
     let def_obj = t.path("def.o");
-    object32(
-        &def,
-        &def_obj,
-        &[&flags[..], &["-ftls-model=global-dynamic"]].concat(),
-    );
+    object32(&def, &def_obj, &[&flags[..], &["-ftls-model=global-dynamic"]].concat());
     let library = t.path("libdesc.so");
     let bald = |args: &[&str], out: &Path, inputs: &[&Path]| {
         let output = Command::new(env!("CARGO_BIN_EXE_bald"))
@@ -1070,11 +896,7 @@ fn i386_tls_descriptors_relax_in_executables_and_stay_in_libraries() {
             .args(inputs)
             .output()
             .expect("run bald");
-        assert!(
-            output.status.success(),
-            "{}",
-            String::from_utf8_lossy(&output.stderr)
-        );
+        assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
     };
     bald(&["-shared"], &library, &[&def_obj]);
     let records = readelf_clean(&["-rW"], &library);
@@ -1083,11 +905,7 @@ fn i386_tls_descriptors_relax_in_executables_and_stay_in_libraries() {
         .find(|line| line.contains("R_386_TLS_DESC"))
         .unwrap_or_else(|| panic!("no R_386_TLS_DESC:\n{records}"));
     let slot = u64::from_str_radix(descriptor.split_whitespace().next().unwrap(), 16).unwrap();
-    assert_eq!(
-        read_at_va(&library, slot + 4, 4),
-        12u32.to_le_bytes(),
-        "{records}"
-    );
+    assert_eq!(read_at_va(&library, slot + 4, 4), 12u32.to_le_bytes(), "{records}");
 
     // An executable importing `x` from a library loads its TP offset.
     let import = t.path("import.c");
@@ -1095,28 +913,14 @@ fn i386_tls_descriptors_relax_in_executables_and_stay_in_libraries() {
     let import_obj = t.path("import.o");
     object32(&import, &import_obj, &["-fPIC"]);
     let provider = t.path("libx.so");
-    bald(
-        &["-shared", "-soname", "libx.so"],
-        &provider,
-        &[&import_obj],
-    );
+    bald(&["-shared", "-soname", "libx.so"], &provider, &[&import_obj]);
     let exe = t.path("ie");
     bald(&["-e", "desc_addr"], &exe, &[&desc_obj, &provider]);
     let records = readelf_clean(&["-rW"], &exe);
-    assert!(
-        records.contains("R_386_TLS_TPOFF") && !records.contains("R_386_TLS_DESC"),
-        "{records}"
-    );
-    let code = Command::new("objdump")
-        .arg("-d")
-        .arg(&exe)
-        .output()
-        .unwrap();
+    assert!(records.contains("R_386_TLS_TPOFF") && !records.contains("R_386_TLS_DESC"), "{records}");
+    let code = Command::new("objdump").arg("-d").arg(&exe).output().unwrap();
     let code = String::from_utf8_lossy(&code.stdout);
-    assert!(
-        code.contains("xchg   %ax,%ax") && !code.contains("call   *(%eax)"),
-        "{code}"
-    );
+    assert!(code.contains("xchg   %ax,%ax") && !code.contains("call   *(%eax)"), "{code}");
 }
 
 /// With enough merged strings the applier takes its merge-first loop; its
@@ -1141,15 +945,7 @@ fn i386_absolute_words_into_many_merged_strings_keep_their_neighbours() {
     let source = t.path("strings.s");
     std::fs::write(&source, asm).unwrap();
     let object = t.path("strings.o");
-    assert!(
-        Command::new("as")
-            .args(["--32", "-o"])
-            .arg(&object)
-            .arg(&source)
-            .status()
-            .unwrap()
-            .success()
-    );
+    assert!(Command::new("as").args(["--32", "-o"]).arg(&object).arg(&source).status().unwrap().success());
     let exe = t.path("strings");
     let output = Command::new(env!("CARGO_BIN_EXE_bald"))
         .args(["-m", "elf_i386", "-o"])
@@ -1157,11 +953,7 @@ fn i386_absolute_words_into_many_merged_strings_keep_their_neighbours() {
         .arg(&object)
         .output()
         .unwrap();
-    assert!(
-        output.status.success(),
-        "{}",
-        String::from_utf8_lossy(&output.stderr)
-    );
+    assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
     // Not /dev/stdout: objcopy replaces its output by renaming a temporary
     // file over it, which as root clobbers the /dev/stdout symlink.
     let data_path = t.path("strings.data");
@@ -1175,12 +967,7 @@ fn i386_absolute_words_into_many_merged_strings_keep_their_neighbours() {
             .success()
     );
     let data = std::fs::read(&data_path).unwrap();
-    let words: Vec<u32> = data
-        .as_chunks::<4>()
-        .0
-        .iter()
-        .map(|w| u32::from_le_bytes(*w))
-        .collect();
+    let words: Vec<u32> = data.as_chunks::<4>().0.iter().map(|w| u32::from_le_bytes(*w)).collect();
     assert_eq!(words.len(), 20);
     for pair in words.as_chunks::<2>().0 {
         assert_ne!(pair[0], 0);
@@ -1199,11 +986,8 @@ fn i386_pc_relative_references_to_absolute_symbols_are_refused_in_pic_output() {
         eprintln!("skipping: no 32-bit toolchain or no ia32 emulation on this host");
         return;
     }
-    let source = |body: &str| {
-        format!(
-            ".text\n.globl _start\n_start:\n{body}\nret\n.globl abs1\n.hidden abs1\nabs1 = 0x5000\n"
-        )
-    };
+    let source =
+        |body: &str| format!(".text\n.globl _start\n_start:\n{body}\nret\n.globl abs1\n.hidden abs1\nabs1 = 0x5000\n");
     for (name, body, rtype) in [
         ("pc32", ".long abs1 - .", "R_386_PC32"),
         ("call", "call abs1", "R_386_PC32"),
@@ -1216,8 +1000,7 @@ fn i386_pc_relative_references_to_absolute_symbols_are_refused_in_pic_output() {
             let (_, out) = t.link("out", &[kind]);
             let stderr = String::from_utf8_lossy(&out.stderr);
             assert!(
-                !out.status.success()
-                    && stderr.contains(&format!("{rtype} cannot refer to absolute symbol `abs1`")),
+                !out.status.success() && stderr.contains(&format!("{rtype} cannot refer to absolute symbol `abs1`")),
                 "{name} {kind}: {stderr}"
             );
         }
@@ -1227,11 +1010,7 @@ fn i386_pc_relative_references_to_absolute_symbols_are_refused_in_pic_output() {
     t.cc("got.s", &source("movl abs1@GOT(%ebx), %eax"), false);
     t.link_ok("got", &["-pie"]);
     let mut t = T::new();
-    t.cc(
-        "defsym.s",
-        ".text\n.globl _start\n_start:\ncall dabs\n.long dabs - .\nret\n",
-        false,
-    );
+    t.cc("defsym.s", ".text\n.globl _start\n_start:\ncall dabs\n.long dabs - .\nret\n", false);
     t.link_ok("defsym", &["-pie", "--defsym=dabs=0x5000"]);
 }
 
@@ -1248,25 +1027,11 @@ fn i386_pc_relative_references_to_preemptible_symbols_are_refused_in_shared_libr
     let t = T::new();
     let assemble = |src: &Path| {
         let obj = src.with_extension("o");
-        let out = Command::new("cc")
-            .args(["-m32", "-c", "-o"])
-            .arg(&obj)
-            .arg(src)
-            .output()
-            .expect("run cc");
-        assert!(
-            out.status.success(),
-            "{}",
-            String::from_utf8_lossy(&out.stderr)
-        );
+        let out = Command::new("cc").args(["-m32", "-c", "-o"]).arg(&obj).arg(src).output().expect("run cc");
+        assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
         obj
     };
-    let target = Target {
-        header: "",
-        ret: "ret",
-        call: "call fn@PLT",
-        assemble: &assemble,
-    };
+    let target = Target { header: "", ret: "ret", call: "call fn@PLT", assemble: &assemble };
     check_preemptible_references(
         t.dir.path(),
         &target,
@@ -1274,16 +1039,8 @@ fn i386_pc_relative_references_to_preemptible_symbols_are_refused_in_shared_libr
             // An R_386_PC32 is a dynamic record instead (see
             // `i386_shared_library_pc32_to_a_preemptible_symbol_is_a_dynamic_record`);
             // nothing fills a PC16.
-            Reference {
-                name: "pc16",
-                body: ".section .data.x, \"aw\"\n.word SYM - .\n.text",
-                rtype: "R_386_PC16",
-            },
-            Reference {
-                name: "gotoff",
-                body: "leal SYM@GOTOFF(%ebx), %eax",
-                rtype: "R_386_GOTOFF",
-            },
+            Reference { name: "pc16", body: ".section .data.x, \"aw\"\n.word SYM - .\n.text", rtype: "R_386_PC16" },
+            Reference { name: "gotoff", body: "leal SYM@GOTOFF(%ebx), %eax", rtype: "R_386_GOTOFF" },
         ],
     );
 }
@@ -1322,24 +1079,12 @@ fn i386_size32_and_got32_without_a_base_register_run_like_ld() {
     );
     let lib = t.path("libsz32.so");
     let out = Command::new(env!("CARGO_BIN_EXE_bald"))
-        .args([
-            "--no-fork",
-            "-m",
-            "elf_i386",
-            "-shared",
-            "-soname",
-            "libsz32.so",
-            "-o",
-        ])
+        .args(["--no-fork", "-m", "elf_i386", "-shared", "-soname", "libsz32.so", "-o"])
         .arg(&lib)
         .arg(&libobj)
         .output()
         .expect("run bald");
-    assert!(
-        out.status.success(),
-        "{}",
-        String::from_utf8_lossy(&out.stderr)
-    );
+    assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
     let main = write(
         "main.s",
         ".data\n.globl exe_obj\n.type exe_obj,@object\n.size exe_obj, 40\nexe_obj: .zero 40\n\
@@ -1366,13 +1111,7 @@ fn i386_size32_and_got32_without_a_base_register_run_like_ld() {
     let rpath = t.dir.path().to_str().unwrap();
     let expected = "40 39 24 26 33 1 1 1\n";
     let exe = t.path("check");
-    link_glibc32(
-        &glibc,
-        &exe,
-        false,
-        &["-rpath", rpath],
-        &[&checkobj, &main, &lib],
-    );
+    link_glibc32(&glibc, &exe, false, &["-rpath", rpath], &[&checkobj, &main, &lib]);
     let ran = run(&exe);
     assert_eq!(String::from_utf8_lossy(&ran.stdout), expected, "bald");
     let records = readelf_clean(&["-r", "-W"], &exe);
@@ -1387,16 +1126,8 @@ fn i386_size32_and_got32_without_a_base_register_run_like_ld() {
         .arg(format!("-Wl,-rpath,{rpath}"))
         .output()
         .expect("cc");
-    assert!(
-        cc.status.success(),
-        "{}",
-        String::from_utf8_lossy(&cc.stderr)
-    );
-    assert_eq!(
-        String::from_utf8_lossy(&run(&ld_exe).stdout),
-        expected,
-        "ld"
-    );
+    assert!(cc.status.success(), "{}", String::from_utf8_lossy(&cc.stderr));
+    assert_eq!(String::from_utf8_lossy(&run(&ld_exe).stdout), expected, "ld");
 
     // No absolute slot address in a PIC image.
     for kind in ["-pie", "-shared"] {
@@ -1409,8 +1140,7 @@ fn i386_size32_and_got32_without_a_base_register_run_like_ld() {
             .expect("run bald");
         let stderr = String::from_utf8_lossy(&out.stderr);
         assert!(
-            !out.status.success()
-                && stderr.contains("R_386_GOT32X against `exe_obj` without a base register"),
+            !out.status.success() && stderr.contains("R_386_GOT32X against `exe_obj` without a base register"),
             "{kind}: {stderr}"
         );
     }
@@ -1434,15 +1164,8 @@ fn driver_with_bald(
     let exe = src.with_extension(format!("{}.out", options.join("").replace(['-', ','], "")));
     // Compile alone first: only a link failure is bald's.
     let obj = exe.with_extension("o");
-    let compiled = Command::new(driver)
-        .arg("-m32")
-        .args(options)
-        .arg("-c")
-        .arg("-o")
-        .arg(&obj)
-        .arg(&src)
-        .output()
-        .ok()?;
+    let compiled =
+        Command::new(driver).arg("-m32").args(options).arg("-c").arg("-o").arg(&obj).arg(&src).output().ok()?;
     if !compiled.status.success() {
         return None;
     }
@@ -1457,11 +1180,7 @@ fn driver_with_bald(
         .arg(format!("-Wl,-rpath,{}", t.dir.path().display()))
         .output()
         .expect("run the compiler driver");
-    assert!(
-        out.status.success(),
-        "{driver} {options:?}: {}",
-        String::from_utf8_lossy(&out.stderr)
-    );
+    assert!(out.status.success(), "{driver} {options:?}: {}", String::from_utf8_lossy(&out.stderr));
     Some(exe)
 }
 
@@ -1493,26 +1212,17 @@ int main(void) {
     return 0;
 }
 "#;
-    for options in [
-        &["-O1", "-pie", "-fPIE"][..],
-        &["-O1", "-no-pie", "-fno-pie"],
-    ] {
-        let exe =
-            driver_with_bald(&t, "gcc", "callback.c", program, options, &[]).expect("cc -m32");
+    for options in [&["-O1", "-pie", "-fPIE"][..], &["-O1", "-no-pie", "-fno-pie"]] {
+        let exe = driver_with_bald(&t, "gcc", "callback.c", program, options, &[]).expect("cc -m32");
         let ran = run(&exe);
         assert_eq!(
-            (
-                String::from_utf8_lossy(&ran.stdout).as_ref(),
-                ran.status.code()
-            ),
+            (String::from_utf8_lossy(&ran.stdout).as_ref(), ran.status.code()),
             ("aa bb cc\n", Some(0)),
             "{options:?}"
         );
         let records = readelf_clean(&["-r", "-W"], &exe);
         assert!(
-            records
-                .lines()
-                .any(|line| line.contains("R_386_32") && line.contains("endpwent")),
+            records.lines().any(|line| line.contains("R_386_32") && line.contains("endpwent")),
             "{options:?}: {records}"
         );
     }
@@ -1526,17 +1236,9 @@ int main(void) {
          void *lib_addr(void) { return (void *)pfun; }\n",
     )
     .expect("write");
-    let cc = Command::new("cc")
-        .args(["-m32", "-O1", "-fPIC", "-shared", "-o"])
-        .arg(&lib)
-        .arg(&src)
-        .output()
-        .expect("cc");
-    assert!(
-        cc.status.success(),
-        "{}",
-        String::from_utf8_lossy(&cc.stderr)
-    );
+    let cc =
+        Command::new("cc").args(["-m32", "-O1", "-fPIC", "-shared", "-o"]).arg(&lib).arg(&src).output().expect("cc");
+    assert!(cc.status.success(), "{}", String::from_utf8_lossy(&cc.stderr));
     let exe = driver_with_bald(
         &t,
         "gcc",
@@ -1585,21 +1287,14 @@ int main() {
     return 1;
 }
 "#;
-    for options in [
-        &["-O1", "-pie", "-fPIE"][..],
-        &["-O1", "-no-pie", "-fno-pie"],
-        &["-O2", "-no-pie", "-fno-pie"],
-    ] {
+    for options in [&["-O1", "-pie", "-fPIE"][..], &["-O1", "-no-pie", "-fno-pie"], &["-O2", "-no-pie", "-fno-pie"]] {
         let Some(exe) = driver_with_bald(&t, "g++", "throw.cc", program, options, &[]) else {
             eprintln!("skipping: no 32-bit C++ compiler on this host");
             return;
         };
         let ran = run(&exe);
         assert_eq!(
-            (
-                String::from_utf8_lossy(&ran.stdout).as_ref(),
-                ran.status.code()
-            ),
+            (String::from_utf8_lossy(&ran.stdout).as_ref(), ran.status.code()),
             ("caught 7\n", Some(0)),
             "{options:?}"
         );
@@ -1635,18 +1330,10 @@ fn i386_debug_sections_take_pc_relative_words_in_pic_output() {
             .arg(&obj)
             .output()
             .expect("run bald");
-        assert!(
-            out.status.success(),
-            "{kind}: {}",
-            String::from_utf8_lossy(&out.stderr)
-        );
+        assert!(out.status.success(), "{kind}: {}", String::from_utf8_lossy(&out.stderr));
         let ld = t.path(&format!("ld{kind}"));
-        let status = Command::new("ld")
-            .args(["-m", "elf_i386", kind, "-e", "f", "-o"])
-            .arg(&ld)
-            .arg(&obj)
-            .status()
-            .expect("ld");
+        let status =
+            Command::new("ld").args(["-m", "elf_i386", kind, "-e", "f", "-o"]).arg(&ld).arg(&obj).status().expect("ld");
         assert!(status.success());
         let words = |path: &Path| readelf_clean(&["-x", ".debug_info"], path);
         assert_eq!(words(&bald), words(&ld), "{kind}");
@@ -1665,11 +1352,7 @@ fn i386_calls_to_preemptible_exports_go_through_the_plt() {
     }
     let t = T::new();
     let src = t.path("interp.c");
-    std::fs::write(
-        &src,
-        "int interp(void) { return 1; }\nint callinterp(void) { return interp(); }\n",
-    )
-    .expect("write");
+    std::fs::write(&src, "int interp(void) { return 1; }\nint callinterp(void) { return interp(); }\n").expect("write");
     let obj = t.path("interp.o");
     object32(&src, &obj, &["-O1", "-fPIC"]);
     for (options, expected) in [(&[][..], 2), (&["-Bsymbolic"][..], 1)] {
@@ -1681,11 +1364,7 @@ fn i386_calls_to_preemptible_exports_go_through_the_plt() {
             .arg(&obj)
             .output()
             .expect("run bald");
-        assert!(
-            out.status.success(),
-            "{}",
-            String::from_utf8_lossy(&out.stderr)
-        );
+        assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
         let exe = driver_with_bald(
             &t,
             "gcc",
@@ -1715,11 +1394,7 @@ fn i386_tls_offsets_take_the_sign_the_code_expects() {
         return;
     }
     let t = T::new();
-    let programs = [
-        ("offsets.s", TLS_OFFSETS),
-        ("indntpoff.s", TLS_INDNTPOFF),
-        ("gdbase.s", TLS_GD_BASE),
-    ];
+    let programs = [("offsets.s", TLS_OFFSETS), ("indntpoff.s", TLS_INDNTPOFF), ("gdbase.s", TLS_GD_BASE)];
     for (name, source) in programs {
         for mode in ["-pie", "-no-pie", "-static"] {
             let exe = driver_with_bald(&t, "gcc", name, source, &[mode], &[]).expect("cc -m32");
@@ -1754,11 +1429,7 @@ fn i386_tls_offsets_take_the_sign_the_code_expects() {
              .text\n.globl getle\ngetle: movl %gs:tv@ntpoff, %eax\nret\n",
             "R_386_TLS_LE against `tv` cannot be used with -shared",
         ),
-        (
-            "ie.s",
-            TLS_INDNTPOFF,
-            "R_386_TLS_IE against `tz` cannot be used in a position-independent output",
-        ),
+        ("ie.s", TLS_INDNTPOFF, "R_386_TLS_IE against `tz` cannot be used in a position-independent output"),
     ] {
         let src = t.path(name);
         std::fs::write(&src, source).expect("write");
@@ -1771,10 +1442,7 @@ fn i386_tls_offsets_take_the_sign_the_code_expects() {
             .output()
             .expect("run bald");
         let stderr = String::from_utf8_lossy(&out.stderr);
-        assert!(
-            !out.status.success() && stderr.contains(message),
-            "{name}: {stderr}"
-        );
+        assert!(!out.status.success() && stderr.contains(message), "{name}: {stderr}");
     }
 }
 
@@ -1925,10 +1593,8 @@ fn i386_pc_relative_calls_wrap_around_the_address_space() {
     .expect("write");
     let obj = t.path("far.o");
     object32(&src, &obj, &[]);
-    for layout in [
-        &["--section-start=.far=0xf0000000"][..],
-        &["-Ttext=0xf0000000", "--section-start=.far=0x08049000"],
-    ] {
+    for layout in [&["--section-start=.far=0xf0000000"][..], &["-Ttext=0xf0000000", "--section-start=.far=0x08049000"]]
+    {
         let bald = t.path("far-bald");
         let out = Command::new(env!("CARGO_BIN_EXE_bald"))
             .args(["--no-fork", "-m", "elf_i386", "-o"])
@@ -1937,25 +1603,12 @@ fn i386_pc_relative_calls_wrap_around_the_address_space() {
             .arg(&obj)
             .output()
             .expect("run bald");
-        assert!(
-            out.status.success(),
-            "{layout:?}: {}",
-            String::from_utf8_lossy(&out.stderr)
-        );
+        assert!(out.status.success(), "{layout:?}: {}", String::from_utf8_lossy(&out.stderr));
         let ld = t.path("far-ld");
-        let status = Command::new("ld")
-            .args(["-m", "elf_i386", "-o"])
-            .arg(&ld)
-            .args(layout)
-            .arg(&obj)
-            .status()
-            .expect("ld");
+        let status =
+            Command::new("ld").args(["-m", "elf_i386", "-o"]).arg(&ld).args(layout).arg(&obj).status().expect("ld");
         assert!(status.success());
-        assert_eq!(
-            sym_addr(&bald, "farfn"),
-            sym_addr(&ld, "farfn"),
-            "{layout:?}"
-        );
+        assert_eq!(sym_addr(&bald, "farfn"), sym_addr(&ld, "farfn"), "{layout:?}");
         // Each call lands on farfn, its displacement taken mod 2^32.
         for path in [&bald, &ld] {
             let start = sym_addr(path, "_start");
@@ -1967,13 +1620,7 @@ fn i386_pc_relative_calls_wrap_around_the_address_space() {
     }
     let exe = t.path("far-bald");
     let out = Command::new(env!("CARGO_BIN_EXE_bald"))
-        .args([
-            "--no-fork",
-            "-m",
-            "elf_i386",
-            "--section-start=.far=0xf0000000",
-            "-o",
-        ])
+        .args(["--no-fork", "-m", "elf_i386", "--section-start=.far=0xf0000000", "-o"])
         .arg(&exe)
         .arg(&obj)
         .output()
@@ -1992,11 +1639,7 @@ fn i386_negative_defsym_wraps_to_32_bits() {
     }
     let t = T::new();
     let src = t.path("defsym.s");
-    std::fs::write(
-        &src,
-        ".globl _start\n_start: ret\n.data\n.globl word\nword: .long x\n",
-    )
-    .expect("write");
+    std::fs::write(&src, ".globl _start\n_start: ret\n.data\n.globl word\nword: .long x\n").expect("write");
     let obj = t.path("defsym.o");
     object32(&src, &obj, &[]);
     let exe = t.path("defsym");
@@ -2006,16 +1649,9 @@ fn i386_negative_defsym_wraps_to_32_bits() {
         .arg(&obj)
         .output()
         .expect("run bald");
-    assert!(
-        out.status.success(),
-        "{}",
-        String::from_utf8_lossy(&out.stderr)
-    );
+    assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
     assert_eq!(sym_addr(&exe, "x"), 0xffff_fffc);
-    assert_eq!(
-        read_at_va(&exe, sym_addr(&exe, "word"), 4),
-        [0xfc, 0xff, 0xff, 0xff]
-    );
+    assert_eq!(read_at_va(&exe, sym_addr(&exe, "word"), 4), [0xfc, 0xff, 0xff, 0xff]);
 }
 
 /// A PIC image's pointer to its own IFUNC, in data or in a GOT slot, is the
@@ -2045,11 +1681,7 @@ fn i386_pointers_to_ifuncs_in_pic_output_hold_the_resolved_function() {
         .arg(&callee)
         .output()
         .expect("cc");
-    assert!(
-        cc.status.success(),
-        "{}",
-        String::from_utf8_lossy(&cc.stderr)
-    );
+    assert!(cc.status.success(), "{}", String::from_utf8_lossy(&cc.stderr));
     let ifunc = "static int impl(int x) { return x + 100; }\n\
                  static void *resolve(void) { return (void *)impl; }\n\
                  int ifn(int) __attribute__((ifunc(\"resolve\")));\n\
@@ -2060,18 +1692,10 @@ fn i386_pointers_to_ifuncs_in_pic_output_hold_the_resolved_function() {
          int main(void) {{ printf(\"%d %d %d\\n\", callit(data_ptr, 1), callit(got_ptr(), 2),\n\
          data_ptr == got_ptr()); return 0; }}\n"
     );
-    for options in [
-        &["-O1", "-pie", "-fPIE"][..],
-        &["-O1", "-no-pie", "-fno-pie"],
-    ] {
-        let exe = driver_with_bald(&t, "gcc", "ifunc.c", &program, options, &[&libcall])
-            .expect("cc -m32");
+    for options in [&["-O1", "-pie", "-fPIE"][..], &["-O1", "-no-pie", "-fno-pie"]] {
+        let exe = driver_with_bald(&t, "gcc", "ifunc.c", &program, options, &[&libcall]).expect("cc -m32");
         let ran = run(&exe);
-        assert_eq!(
-            String::from_utf8_lossy(&ran.stdout),
-            "101 102 1\n",
-            "{options:?}"
-        );
+        assert_eq!(String::from_utf8_lossy(&ran.stdout), "101 102 1\n", "{options:?}");
     }
 
     // The same pointers out of a bald-built library.
@@ -2102,11 +1726,7 @@ fn i386_pointers_to_ifuncs_in_pic_output_hold_the_resolved_function() {
         .arg(format!("-Wl,-rpath,{}", t.dir.path().display()))
         .output()
         .expect("cc");
-    assert!(
-        cc.status.success(),
-        "{}",
-        String::from_utf8_lossy(&cc.stderr)
-    );
+    assert!(cc.status.success(), "{}", String::from_utf8_lossy(&cc.stderr));
     assert_eq!(String::from_utf8_lossy(&run(&exe).stdout), "101 102 1\n");
 }
 
@@ -2152,8 +1772,7 @@ fn i386_gotoff_references_to_ifuncs_agree_with_data_or_are_refused() {
         let (_, out) = t.link("pic", &[kind]);
         let stderr = String::from_utf8_lossy(&out.stderr);
         assert!(
-            !out.status.success()
-                && stderr.contains("R_386_GOTOFF against STT_GNU_IFUNC symbol `ifn`"),
+            !out.status.success() && stderr.contains("R_386_GOTOFF against STT_GNU_IFUNC symbol `ifn`"),
             "{kind}: {stderr}"
         );
     }
@@ -2168,11 +1787,7 @@ fn i386_pc_relative_references_to_ifuncs_are_refused_in_pic() {
         eprintln!("skipping: no 32-bit toolchain or no ia32 emulation on this host");
         return;
     }
-    for (rtype, word) in [
-        ("R_386_PC32", ".long"),
-        ("R_386_PC16", ".word"),
-        ("R_386_PC8", ".byte"),
-    ] {
+    for (rtype, word) in [("R_386_PC32", ".long"), ("R_386_PC16", ".word"), ("R_386_PC8", ".byte")] {
         let mut t = T::new();
         t.cc(
             "ifunc.s",
@@ -2191,8 +1806,7 @@ fn i386_pc_relative_references_to_ifuncs_are_refused_in_pic() {
             let (_, out) = t.link("pic", &[kind]);
             let stderr = String::from_utf8_lossy(&out.stderr);
             assert!(
-                !out.status.success()
-                    && stderr.contains(&format!("{rtype} against STT_GNU_IFUNC symbol `ifn`")),
+                !out.status.success() && stderr.contains(&format!("{rtype} against STT_GNU_IFUNC symbol `ifn`")),
                 "{kind}: {stderr}"
             );
         }
@@ -2230,22 +1844,14 @@ fn i386_non_pic_calls_into_a_shared_library_are_text_relocations_in_a_pie() {
 
     let out = try_link_glibc32(&glibc, &t.path("bad"), true, &["-z", "text"], &[&nopie]);
     let stderr = String::from_utf8_lossy(&out.stderr);
-    assert!(
-        !out.status.success()
-            && stderr.contains("read-only section")
-            && stderr.contains("-z notext"),
-        "{stderr}"
-    );
+    assert!(!out.status.success() && stderr.contains("read-only section") && stderr.contains("-z notext"), "{stderr}");
     let textrel = t.path("textrel");
     let out = try_link_glibc32(&glibc, &textrel, true, &["-z", "notext"], &[&nopie]);
     assert!(out.status.success(), "{out:?}");
     let ran = run(&textrel);
     assert_eq!(String::from_utf8_lossy(&ran.stdout), "ok\n");
     let relocations = readelf_clean(&["-rW", "-d"], &textrel);
-    assert!(
-        relocations.contains("R_386_PC32") && relocations.contains("getenv"),
-        "{relocations}"
-    );
+    assert!(relocations.contains("R_386_PC32") && relocations.contains("getenv"), "{relocations}");
     assert!(relocations.contains("TEXTREL"), "{relocations}");
     for (exe, is_pie, obj) in [("fixed", false, &nopie), ("pie", true, &pie)] {
         let exe = t.path(exe);
@@ -2264,10 +1870,7 @@ fn i386_narrow_absolute_fields_are_refused_in_pic_output() {
         eprintln!("skipping: no 32-bit toolchain or no ia32 emulation on this host");
         return;
     }
-    for (name, insn, rtype) in [
-        ("abs16", "movw $foo, %ax", "R_386_16"),
-        ("abs8", "movb $foo, %al", "R_386_8"),
-    ] {
+    for (name, insn, rtype) in [("abs16", "movw $foo, %ax", "R_386_16"), ("abs8", "movb $foo, %al", "R_386_8")] {
         let mut t = T::new();
         t.cc(
             &format!("{name}.s"),
@@ -2279,9 +1882,8 @@ fn i386_narrow_absolute_fields_are_refused_in_pic_output() {
             let stderr = String::from_utf8_lossy(&out.stderr);
             assert!(
                 !out.status.success()
-                    && stderr.contains(&format!(
-                        "{rtype} against `.data` cannot be used in a position-independent output"
-                    )),
+                    && stderr
+                        .contains(&format!("{rtype} against `.data` cannot be used in a position-independent output")),
                 "{name} {kind}: {stderr}"
             );
         }
@@ -2307,9 +1909,7 @@ fn elf32_compressed_debug_sections_are_read() {
     let source = dir.path().join("m.c");
     // Enough DWARF that compressing it pays: bald keeps a section whose
     // compressed form would not be smaller.
-    let functions: String = (0..64)
-        .map(|i| format!("int compressed_fn{i}(int x) {{ return x + {i}; }}\n"))
-        .collect();
+    let functions: String = (0..64).map(|i| format!("int compressed_fn{i}(int x) {{ return x + {i}; }}\n")).collect();
     std::fs::write(&source, functions).unwrap();
     let bald = |emulation: &str, args: &[&str], input: &Path, output: &Path| {
         let out = Command::new(env!("CARGO_BIN_EXE_bald"))
@@ -2320,16 +1920,9 @@ fn elf32_compressed_debug_sections_are_read() {
             .arg(output)
             .output()
             .unwrap();
-        assert!(
-            out.status.success(),
-            "{emulation} {args:?}: {}",
-            String::from_utf8_lossy(&out.stderr)
-        );
+        assert!(out.status.success(), "{emulation} {args:?}: {}", String::from_utf8_lossy(&out.stderr));
     };
-    for (target, emulation) in [
-        ("i386-linux-gnu", "elf_i386"),
-        ("armv7-linux-gnueabihf", "armelf_linux_eabi"),
-    ] {
+    for (target, emulation) in [("i386-linux-gnu", "elf_i386"), ("armv7-linux-gnueabihf", "armelf_linux_eabi")] {
         let object = dir.path().join(format!("{target}.o"));
         let cc = Command::new("clang")
             .arg(format!("--target={target}"))
@@ -2338,17 +1931,9 @@ fn elf32_compressed_debug_sections_are_read() {
             .arg(&source)
             .output()
             .unwrap();
-        assert!(
-            cc.status.success(),
-            "{}",
-            String::from_utf8_lossy(&cc.stderr)
-        );
+        assert!(cc.status.success(), "{}", String::from_utf8_lossy(&cc.stderr));
         let has_debug_info = |path: &Path| {
-            let output = Command::new("llvm-dwarfdump")
-                .arg("--debug-info")
-                .arg(path)
-                .output()
-                .unwrap();
+            let output = Command::new("llvm-dwarfdump").arg("--debug-info").arg(path).output().unwrap();
             assert!(output.status.success(), "{output:?}");
             String::from_utf8_lossy(&output.stdout).contains("compressed_fn")
         };
@@ -2356,12 +1941,7 @@ fn elf32_compressed_debug_sections_are_read() {
         bald(emulation, &[], &object, &partial);
         assert!(has_debug_info(&partial), "{target}");
         let compressed = dir.path().join(format!("{target}-z.o"));
-        bald(
-            emulation,
-            &["--compress-debug-sections=zlib"],
-            &object,
-            &compressed,
-        );
+        bald(emulation, &["--compress-debug-sections=zlib"], &object, &compressed);
         assert!(
             readelf_stdout(&["-SW"], &compressed)
                 .lines()
@@ -2417,11 +1997,7 @@ fn shared32(library: &Path, object: &Path) {
         .arg(object)
         .output()
         .expect("run bald");
-    assert!(
-        output.status.success(),
-        "{}",
-        String::from_utf8_lossy(&output.stderr)
-    );
+    assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
 }
 
 /// coreboot's reset vector: `.reset` at 0xfffffff0 jumps back to 16-bit
@@ -2464,12 +2040,7 @@ fn i386_reset_vector_reaches_back_to_its_16_bit_entry() {
                 .args(&t.objects)
                 .output()
                 .expect("run bald");
-            assert!(
-                out.status.success(),
-                "{name} {}: {}",
-                linker.display(),
-                String::from_utf8_lossy(&out.stderr)
-            );
+            assert!(out.status.success(), "{name} {}: {}", linker.display(), String::from_utf8_lossy(&out.stderr));
             // jmp rel16: 0xffff0100 - (0xfffffff0 + 3), wrapped to 16 bits.
             assert_eq!(read_at_va(&exe, 0xffff_fff0, 3), [0xe9, 0x0d, 0x01]);
             let headers = sections(&exe);
@@ -2499,13 +2070,7 @@ fn asm_link(t: &T, args: &[&str], sources: &[(&str, &str)], out: &Path) -> Outpu
         })
         .collect();
     Command::new(env!("CARGO_BIN_EXE_bald"))
-        .args([
-            "--no-fork",
-            "-m",
-            "elf_i386",
-            "-dynamic-linker",
-            "/lib/ld-linux.so.2",
-        ])
+        .args(["--no-fork", "-m", "elf_i386", "-dynamic-linker", "/lib/ld-linux.so.2"])
         .args(args)
         .args(&objects)
         .arg("-o")
@@ -2516,21 +2081,12 @@ fn asm_link(t: &T, args: &[&str], sources: &[(&str, &str)], out: &Path) -> Outpu
 
 fn asm_link_ok(t: &T, args: &[&str], sources: &[(&str, &str)], out: &Path) {
     let linked = asm_link(t, args, sources, out);
-    assert!(
-        linked.status.success(),
-        "{args:?}: {}",
-        String::from_utf8_lossy(&linked.stderr)
-    );
+    assert!(linked.status.success(), "{args:?}: {}", String::from_utf8_lossy(&linked.stderr));
 }
 
 /// Run `exe` with the test directory on the library path; its exit code.
 fn run_in(t: &T, exe: &Path) -> Option<i32> {
-    Command::new(exe)
-        .env("LD_LIBRARY_PATH", t.dir.path())
-        .output()
-        .expect("run the linked program")
-        .status
-        .code()
+    Command::new(exe).env("LD_LIBRARY_PATH", t.dir.path()).output().expect("run the linked program").status.code()
 }
 
 /// An i386 PIC image's `.iplt` stub jumps through %ebx, which a caller in
@@ -2561,27 +2117,15 @@ fn i386_pic_ifuncs_are_exported_at_their_resolvers() {
     std::fs::write(t.path("main.s"), main).expect("write source");
     object32(&t.path("main.s"), &t.path("main.o"), &[]);
     let lib = t.path("libifunc.so");
-    for (name, source, options) in [
-        ("protected.s", &protected, &["-shared"][..]),
-        ("symbolic.s", &symbolic, &["-shared", "-Bsymbolic"]),
-    ] {
+    for (name, source, options) in
+        [("protected.s", &protected, &["-shared"][..]), ("symbolic.s", &symbolic, &["-shared", "-Bsymbolic"])]
+    {
         asm_link_ok(&t, options, &[(name, source)], &lib);
         let dynsym = readelf_clean(&["--dyn-syms", "-W"], &lib);
-        assert!(
-            dynsym
-                .lines()
-                .any(|l| l.contains("IFUNC") && l.ends_with(" gifn")),
-            "{name}: {dynsym}"
-        );
+        assert!(dynsym.lines().any(|l| l.contains("IFUNC") && l.ends_with(" gifn")), "{name}: {dynsym}");
         let exe = t.path("main");
         let linked = Command::new(env!("CARGO_BIN_EXE_bald"))
-            .args([
-                "--no-fork",
-                "-m",
-                "elf_i386",
-                "-dynamic-linker",
-                "/lib/ld-linux.so.2",
-            ])
+            .args(["--no-fork", "-m", "elf_i386", "-dynamic-linker", "/lib/ld-linux.so.2"])
             .arg(t.path("main.o"))
             .arg(&lib)
             .arg("-o")
@@ -2616,14 +2160,7 @@ fn i386_pic_ifuncs_are_exported_at_their_resolvers() {
     std::fs::write(&src, pie_main).expect("write source");
     object32(&src, &t.path("pie.o"), &[]);
     let linked = Command::new(env!("CARGO_BIN_EXE_bald"))
-        .args([
-            "--no-fork",
-            "-m",
-            "elf_i386",
-            "-pie",
-            "-dynamic-linker",
-            "/lib/ld-linux.so.2",
-        ])
+        .args(["--no-fork", "-m", "elf_i386", "-pie", "-dynamic-linker", "/lib/ld-linux.so.2"])
         .arg(t.path("pie.o"))
         .arg(&callit)
         .arg("-o")
@@ -2632,12 +2169,7 @@ fn i386_pic_ifuncs_are_exported_at_their_resolvers() {
         .expect("run bald");
     assert!(linked.status.success(), "{linked:?}");
     let dynsym = readelf_clean(&["--dyn-syms", "-W"], &pie);
-    assert!(
-        dynsym
-            .lines()
-            .any(|l| l.contains("IFUNC") && l.ends_with(" eifn")),
-        "{dynsym}"
-    );
+    assert!(dynsym.lines().any(|l| l.contains("IFUNC") && l.ends_with(" eifn")), "{dynsym}");
     assert_eq!(run_in(&t, &pie), Some(0x88));
 }
 
@@ -2674,18 +2206,9 @@ fn i386_executables_relax_imported_general_dynamic_tls_to_initial_exec() {
     };
     let main = t.path("main");
     for (name, sequence) in [
-        (
-            "sib",
-            "leal tother@tlsgd(,%ebx,1), %eax\ncall ___tls_get_addr@PLT",
-        ),
-        (
-            "nop",
-            "movl %ebx, %edx\nleal tother@tlsgd(%edx), %eax\ncall ___tls_get_addr@PLT\nnop",
-        ),
-        (
-            "noplt",
-            "leal tother@tlsgd(%ebx), %eax\ncall *___tls_get_addr@GOT(%ebx)",
-        ),
+        ("sib", "leal tother@tlsgd(,%ebx,1), %eax\ncall ___tls_get_addr@PLT"),
+        ("nop", "movl %ebx, %edx\nleal tother@tlsgd(%edx), %eax\ncall ___tls_get_addr@PLT\nnop"),
+        ("noplt", "leal tother@tlsgd(%ebx), %eax\ncall *___tls_get_addr@GOT(%ebx)"),
     ] {
         for pie in [false, true] {
             let mut options = vec![lib.to_str().unwrap()];
@@ -2693,12 +2216,7 @@ fn i386_executables_relax_imported_general_dynamic_tls_to_initial_exec() {
                 options.push("-pie");
             }
             // No ld-linux.so.2 on the line: nothing defines `___tls_get_addr`.
-            asm_link_ok(
-                &t,
-                &options,
-                &[(&format!("{name}.s"), &program(sequence))],
-                &main,
-            );
+            asm_link_ok(&t, &options, &[(&format!("{name}.s"), &program(sequence))], &main);
             let relocations = readelf_clean(&["-rW"], &main);
             assert!(
                 relocations.contains("R_386_TLS_TPOFF32") && relocations.contains("tother"),
@@ -2710,17 +2228,13 @@ fn i386_executables_relax_imported_general_dynamic_tls_to_initial_exec() {
     let kept = asm_link(
         &t,
         &[lib.to_str().unwrap()],
-        &[(
-            "kept.s",
-            &program("leal tother@tlsgd(%ebx), %eax\nnop\ncall *___tls_get_addr@GOT(%ebx)"),
-        )],
+        &[("kept.s", &program("leal tother@tlsgd(%ebx), %eax\nnop\ncall *___tls_get_addr@GOT(%ebx)"))],
         &main,
     );
     let stderr = String::from_utf8_lossy(&kept.stderr);
     assert!(
         !kept.status.success()
-            && stderr
-                .contains("undefined symbol ___tls_get_addr (reference survived TLS relaxation)"),
+            && stderr.contains("undefined symbol ___tls_get_addr (reference survived TLS relaxation)"),
         "{stderr}"
     );
 }
@@ -2756,36 +2270,19 @@ fn i386_shared_library_pc32_to_a_preemptible_symbol_is_a_dynamic_record() {
     let writable = library(".section .data.w, \"aw\"");
     asm_link_ok(&t, &["-shared"], &[("writable.s", &writable)], &lib);
     let relocations = readelf_clean(&["-rW"], &lib);
-    assert!(
-        relocations
-            .lines()
-            .any(|l| l.contains("R_386_PC32") && l.contains("dat")),
-        "{relocations}"
-    );
+    assert!(relocations.lines().any(|l| l.contains("R_386_PC32") && l.contains("dat")), "{relocations}");
     asm_link_ok(&t, &[lib.to_str().unwrap()], &[("main.s", main)], &exe);
     assert_eq!(run_in(&t, &exe), Some(0));
 
     let readonly = library(".section .rodata, \"a\"");
-    let refused = asm_link(
-        &t,
-        &["-shared", "-z", "text"],
-        &[("readonly.s", &readonly)],
-        &lib,
-    );
+    let refused = asm_link(&t, &["-shared", "-z", "text"], &[("readonly.s", &readonly)], &lib);
     let stderr = String::from_utf8_lossy(&refused.stderr);
     assert!(
         !refused.status.success()
-            && stderr.contains(
-                "relocation R_386_PC32 cannot be used against symbol `dat' in read-only section"
-            ),
+            && stderr.contains("relocation R_386_PC32 cannot be used against symbol `dat' in read-only section"),
         "{stderr}"
     );
-    asm_link_ok(
-        &t,
-        &["-shared", "-z", "notext"],
-        &[("readonly.s", &readonly)],
-        &lib,
-    );
+    asm_link_ok(&t, &["-shared", "-z", "notext"], &[("readonly.s", &readonly)], &lib);
     assert!(readelf_clean(&["-d", "-W"], &lib).contains("(TEXTREL)"));
     asm_link_ok(&t, &[lib.to_str().unwrap()], &[("main.s", main)], &exe);
     assert_eq!(run_in(&t, &exe), Some(0));

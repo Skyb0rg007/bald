@@ -8,12 +8,7 @@ fn put32(bytes: &mut [u8], at: usize, value: u32) {
 /// Wraps a `.rsrc` payload in a one-section COFF object with ADDR32NB
 /// relocations at `relocations` against the section symbol `$R000000`.
 /// i386's also has cvtres's `@feat.00` of 0x11, SafeSEH-compatible.
-pub fn wrap(
-    resource: &[u8],
-    relocations: &[usize],
-    machine: u16,
-    timestamp: u32,
-) -> Option<Vec<u8>> {
+pub fn wrap(resource: &[u8], relocations: &[usize], machine: u16, timestamp: u32) -> Option<Vec<u8>> {
     let i386 = machine == 0x14c;
     let reloc_table = 60usize.checked_add(resource.len())?;
     let symbols = reloc_table.checked_add(relocations.len() * 10)?;

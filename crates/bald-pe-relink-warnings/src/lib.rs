@@ -126,11 +126,7 @@ const GUARD_SIZE_WARNINGS: [&str; 3] = [
 ];
 
 fn guard_size_warning(size: u32, pe32: bool, guard: [bool; 3]) -> Option<&'static str> {
-    let ends = if pe32 {
-        [0x5c, 0x78, 0xac]
-    } else {
-        [0x94, 0xc0, 0x118]
-    };
+    let ends = if pe32 { [0x5c, 0x78, 0xac] } else { [0x94, 0xc0, 0x118] };
     guard[0]
         .then(|| {
             ends.into_iter()
@@ -151,9 +147,7 @@ pub fn refresh_metadata<'a>(
     guard: [bool; 3],
     output: &Path,
 ) -> std::io::Result<std::borrow::Cow<'a, [String]>> {
-    use bald_pe_write_headers::{
-        MISSING_GUARD_CONFIG_WARNING, MISSING_LOAD_CONFIG_WARNING, SMALL_LOAD_CONFIG_WARNING,
-    };
+    use bald_pe_write_headers::{MISSING_GUARD_CONFIG_WARNING, MISSING_LOAD_CONFIG_WARNING, SMALL_LOAD_CONFIG_WARNING};
     if !configured && !guard[0] {
         return Ok(std::borrow::Cow::Borrowed(recorded));
     }
@@ -172,24 +166,15 @@ pub fn refresh_metadata<'a>(
         return Err(std::io::Error::other("unreadable PE header"));
     }
     let mut directory = [0; 8];
-    bald_input_cache_io::read_exact_at(
-        &file,
-        &mut directory,
-        at + 24 + if pe32 { 96 } else { 112 } + 10 * 8,
-    )?;
+    bald_input_cache_io::read_exact_at(&file, &mut directory, at + 24 + if pe32 { 96 } else { 112 } + 10 * 8)?;
     let rva = u32::from_le_bytes(directory[..4].try_into().unwrap());
     let size = u32::from_le_bytes(directory[4..].try_into().unwrap());
     let mut warnings: Vec<_> = recorded
         .iter()
         .filter(|w| {
-            !(configured
-                && matches!(
-                    w.as_str(),
-                    MISSING_LOAD_CONFIG_WARNING | SMALL_LOAD_CONFIG_WARNING
-                ))
+            !(configured && matches!(w.as_str(), MISSING_LOAD_CONFIG_WARNING | SMALL_LOAD_CONFIG_WARNING))
                 && !(guard[0]
-                    && (w.as_str() == MISSING_GUARD_CONFIG_WARNING
-                        || GUARD_SIZE_WARNINGS.contains(&w.as_str())))
+                    && (w.as_str() == MISSING_GUARD_CONFIG_WARNING || GUARD_SIZE_WARNINGS.contains(&w.as_str())))
         })
         .cloned()
         .collect();
@@ -200,10 +185,7 @@ pub fn refresh_metadata<'a>(
         warnings.extend(guard_size_warning(size, pe32, guard).map(str::to_owned));
     }
     if configured {
-        warnings.extend(bald_pe_write_headers::dependent_load_warning(
-            (rva != 0).then_some(size),
-            pe32,
-        ));
+        warnings.extend(bald_pe_write_headers::dependent_load_warning((rva != 0).then_some(size), pe32));
     }
     Ok(std::borrow::Cow::Owned(warnings))
 }
@@ -215,18 +197,11 @@ mod tests {
     #[test]
     fn guard_warnings_follow_architecture_size_and_enabled_fields() {
         for pe32 in [false, true] {
-            let ends = if pe32 {
-                [0x5c, 0x78, 0xac]
-            } else {
-                [0x94, 0xc0, 0x118]
-            };
+            let ends = if pe32 { [0x5c, 0x78, 0xac] } else { [0x94, 0xc0, 0x118] };
             for (i, end) in ends.into_iter().enumerate() {
                 let mut enabled = [true, false, false];
                 enabled[i] = true;
-                assert_eq!(
-                    guard_size_warning(end - 1, pe32, enabled),
-                    Some(GUARD_SIZE_WARNINGS[i])
-                );
+                assert_eq!(guard_size_warning(end - 1, pe32, enabled), Some(GUARD_SIZE_WARNINGS[i]));
                 assert_eq!(guard_size_warning(end, pe32, enabled), None);
             }
             assert_eq!(guard_size_warning(0, pe32, [false; 3]), None);

@@ -19,11 +19,7 @@ impl Binding {
             Resolved::Address(value) => (2, value, 0),
             Resolved::Gone => (3, 0, 0),
         };
-        Self {
-            key,
-            value,
-            tag: kind | (u64::from(weak && kind != 3) << 4) | (section << 8),
-        }
+        Self { key, value, tag: kind | (u64::from(weak && kind != 3) << 4) | (section << 8) }
     }
     pub fn direct((key, value): (u128, Resolved)) -> Self {
         Self::new(key, value, false)
@@ -35,10 +31,7 @@ impl Binding {
     #[inline]
     pub fn resolved(&self) -> Resolved {
         match self.tag & 15 {
-            0 => Resolved::Defined {
-                rva: self.value,
-                out: (self.tag >> 8) as u32,
-            },
+            0 => Resolved::Defined { rva: self.value, out: (self.tag >> 8) as u32 },
             1 => Resolved::Absolute(self.value),
             2 => Resolved::Address(self.value),
             _ => Resolved::Gone,
@@ -95,10 +88,7 @@ fn read_present(c: &mut Cursor<'_>, count: usize) -> Option<Vec<Binding>> {
             c.take((index + 1) * 32)?;
             return None;
         };
-        if names
-            .last()
-            .is_some_and(|row: &Binding| row.key >= name.key)
-        {
+        if names.last().is_some_and(|row: &Binding| row.key >= name.key) {
             c.take((index + 1) * 32)?;
             return None;
         }

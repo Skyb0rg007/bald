@@ -39,14 +39,10 @@ fn observe(image: &Path) -> String {
     let output = Command::new("nm").arg(image).output().unwrap();
     let mut names: Vec<String> = String::from_utf8_lossy(&output.stdout)
         .lines()
-        .filter_map(
-            |line| match line.split_whitespace().collect::<Vec<_>>()[..] {
-                [_, "T" | "t", name] if !name.starts_with("__") && !name.starts_with("_e") => {
-                    Some(name.to_owned())
-                }
-                _ => None,
-            },
-        )
+        .filter_map(|line| match line.split_whitespace().collect::<Vec<_>>()[..] {
+            [_, "T" | "t", name] if !name.starts_with("__") && !name.starts_with("_e") => Some(name.to_owned()),
+            _ => None,
+        })
         .collect();
     names.sort();
     names.join(" ")
@@ -58,18 +54,9 @@ fn compare(t: &TestDir, lld: bool, args: &[&str]) -> Option<(String, String)> {
     for reference in [true, false] {
         let image = t.path(if reference { "reference" } else { "candidate" });
         let _ = std::fs::remove_file(&image);
-        let output = command(t, lld, reference)?
-            .current_dir(t.path(""))
-            .arg("-o")
-            .arg(&image)
-            .args(args)
-            .output()
-            .unwrap();
-        seen.push(if output.status.success() {
-            observe(&image)
-        } else {
-            "rejected".to_owned()
-        });
+        let output =
+            command(t, lld, reference)?.current_dir(t.path("")).arg("-o").arg(&image).args(args).output().unwrap();
+        seen.push(if output.status.success() { observe(&image) } else { "rejected".to_owned() });
     }
     let candidate = seen.pop().unwrap();
     Some((seen.pop().unwrap(), candidate))
@@ -104,12 +91,7 @@ fn positional_script_search_dir_reaches_later_libraries() {
     for dir in ["libdir", "d\u{ef}r"] {
         std::fs::create_dir(t.path(dir)).unwrap();
         let archive = t.path(&format!("{dir}/libfoo.a"));
-        let status = Command::new("ar")
-            .arg("rcs")
-            .arg(&archive)
-            .arg(&foo)
-            .status()
-            .unwrap();
+        let status = Command::new("ar").arg("rcs").arg(&archive).arg(&foo).status().unwrap();
         assert!(status.success());
     }
     std::fs::write(t.path("sd.ld"), "SEARCH_DIR(libdir)\n").unwrap();
@@ -137,19 +119,11 @@ fn positional_script_search_dir_reaches_dependent_libraries() {
     let dep = t.obj("dep.s", ".globl dep\ndep: ret\n", &[]);
     std::fs::create_dir(t.path("libdir")).unwrap();
     for (archive, member) in [("libwants.a", &wants), ("libdir/libdep.a", &dep)] {
-        let status = Command::new("ar")
-            .arg("rcs")
-            .arg(t.path(archive))
-            .arg(member)
-            .status()
-            .unwrap();
+        let status = Command::new("ar").arg("rcs").arg(t.path(archive)).arg(member).status().unwrap();
         assert!(status.success());
     }
     std::fs::write(t.path("sd.ld"), "SEARCH_DIR(libdir)\n").unwrap();
-    for args in [
-        ["main.o", "sd.ld", "libwants.a"],
-        ["sd.ld", "libwants.a", "main.o"],
-    ] {
+    for args in [["main.o", "sd.ld", "libwants.a"], ["sd.ld", "libwants.a", "main.o"]] {
         let Some((reference, candidate)) = compare(&t, true, &args) else {
             return;
         };

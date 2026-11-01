@@ -16,10 +16,7 @@ fn archive_relocations_are_validated_when_the_member_is_selected() {
         return;
     };
     let t = Md::new();
-    let member = t.cc(
-        "member.c",
-        "extern int missing(void); int member(void) { return missing(); }",
-    );
+    let member = t.cc("member.c", "extern int missing(void); int member(void) { return missing(); }");
     // Corrupt the first relocation of the first section that has any.
     let mut bytes = std::fs::read(&member).unwrap();
     let reloc = macho_sections(&bytes)
@@ -40,18 +37,13 @@ fn archive_relocations_are_validated_when_the_member_is_selected() {
             path
         })
         .collect();
-    let members: Vec<&Path> = std::iter::once(member.as_path())
-        .chain(padding.iter().map(PathBuf::as_path))
-        .collect();
+    let members: Vec<&Path> = std::iter::once(member.as_path()).chain(padding.iter().map(PathBuf::as_path)).collect();
     let archive = t.archive("libmember.a", &members);
     let main = t.cc("main.c", "int main(void) { return 42; }");
     let exe = t.link_ok(&[&main, &archive], &sdk.libs());
     assert_eq!(exit_code(&exe), Some(42));
 
-    let main = t.cc(
-        "needed.c",
-        "extern int member(void); int main(void) { return member(); }",
-    );
+    let main = t.cc("needed.c", "extern int member(void); int main(void) { return member(); }");
     let (_, linked) = t.link(&[&main, &archive], &sdk.libs());
     assert!(!linked.status.success());
     assert!(String::from_utf8_lossy(&linked.stderr).contains("relocation field"));
@@ -75,36 +67,20 @@ fn static_archive_members_are_pulled_lazily() {
                 "a_member_with_a_very_long_name.c",
                 "extern int b_side(int);\nint a_side(int x){ return x <= 0 ? 1 : b_side(x - 1) + 1; }",
             ),
-            (
-                "b.c",
-                "extern int a_side(int);\nint b_side(int x){ return x <= 0 ? 2 : a_side(x - 1) + 2; }",
-            ),
+            ("b.c", "extern int a_side(int);\nint b_side(int x){ return x <= 0 ? 2 : a_side(x - 1) + 2; }"),
             ("u1.c", "int never_used_1(void){ return 1; }"),
             ("u2.c", "int never_used_2(void){ return 2; }"),
         ],
     );
-    let m = t.cc(
-        "m.c",
-        "extern int a_side(int);\nint main(void){ return a_side(6); }",
-    );
+    let m = t.cc("m.c", "extern int a_side(int);\nint main(void){ return a_side(6); }");
     let exe = t.link_ok(&[&m, &archive], &sdk.libs());
 
     // a_side(6) folds through the mutual recursion to 10.
-    assert_eq!(
-        exit_code(&exe),
-        Some(10),
-        "archive members linked but computed wrongly"
-    );
+    assert_eq!(exit_code(&exe), Some(10), "archive members linked but computed wrongly");
 
     let n = nm(&exe);
-    assert!(
-        n.contains("_a_side") && n.contains("_b_side"),
-        "circular members not pulled:\n{n}"
-    );
-    assert!(
-        !n.contains("never_used_1") && !n.contains("never_used_2"),
-        "unreferenced members were pulled:\n{n}"
-    );
+    assert!(n.contains("_a_side") && n.contains("_b_side"), "circular members not pulled:\n{n}");
+    assert!(!n.contains("never_used_1") && !n.contains("never_used_2"), "unreferenced members were pulled:\n{n}");
 }
 
 /// `-l<name>` finds `lib<name>.a` in a -L directory, not just dylibs/stubs.
@@ -114,15 +90,8 @@ fn dash_l_finds_a_static_archive() {
         return;
     };
     let t = Md::new();
-    make_archive(
-        &t,
-        "libhelper.a",
-        &[("h.c", "int helper(int x){ return x * 7; }")],
-    );
-    let m = t.cc(
-        "mm.c",
-        "extern int helper(int);\nint main(void){ return helper(6); }",
-    );
+    make_archive(&t, "libhelper.a", &[("h.c", "int helper(int x){ return x * 7; }")]);
+    let m = t.cc("mm.c", "extern int helper(int);\nint main(void){ return helper(6); }");
     let dir = t.dir.path().to_str().unwrap().to_string();
     let exe = t.link_ok(&[&m], &sdk.with(&["-lhelper", "-L", &dir]));
     assert_eq!(exit_code(&exe), Some(42));
@@ -184,10 +153,7 @@ int main(){
 }
 ",
     );
-    let exe = t.link_ok(
-        &[&main_o, &archive],
-        &["-lSystem", "-lc++", "-lc++abi", "-L", sdk.lib_dir()],
-    );
+    let exe = t.link_ok(&[&main_o, &archive], &["-lSystem", "-lc++", "-lc++abi", "-L", sdk.lib_dir()]);
     let result = run(&exe);
     assert_eq!(
         result.status.code(),
@@ -195,8 +161,5 @@ int main(){
         "cross-TU typeinfo did not coalesce: {}",
         String::from_utf8_lossy(&result.stderr)
     );
-    assert!(
-        !nm(&exe).contains("unused_member"),
-        "unreferenced archive member was pulled"
-    );
+    assert!(!nm(&exe).contains("unused_member"), "unreferenced archive member was pulled");
 }

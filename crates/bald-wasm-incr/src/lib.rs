@@ -8,12 +8,9 @@ mod reflow;
 use bald_fast_relink_plan::{ChangedInput, ForeignChanges};
 use bald_input_cache_state::CacheCommit;
 use bald_input_load::InputContext;
-use bald_wasm_incr_fingerprint::{
-    code_relocations, content, definitions, padded, slot, structure_for, windows,
-};
+use bald_wasm_incr_fingerprint::{code_relocations, content, definitions, padded, slot, structure_for, windows};
 use bald_wasm_incr_snapshot::{
-    ChunkRecord, CodeRecord, FileKind, FileRecord, MemberKind, MemberRecord, ObjectRecord, Place,
-    Snapshot, path_beside,
+    ChunkRecord, CodeRecord, FileKind, FileRecord, MemberKind, MemberRecord, ObjectRecord, Place, Snapshot, path_beside,
 };
 use bald_wasm_object::object::{Chunk, Object, Reloc};
 use bald_wasm_options::Options;
@@ -32,9 +29,7 @@ pub fn patch(
     changes: &ForeignChanges,
     map: Option<&[u8]>,
 ) -> Result<Option<Vec<u8>>, bald_relink_reason::Decline> {
-    let cache_path = cache
-        .cache_path()
-        .ok_or_else(|| String::from("no relink cache"))?;
+    let cache_path = cache.cache_path().ok_or_else(|| String::from("no relink cache"))?;
     let snapshot_path = path_beside(cache_path);
     let mut snapshot = bald_input_cache_io::read_regular(&snapshot_path)
         .ok()
@@ -75,20 +70,9 @@ pub fn patch(
             return Err("a changed input is not one the snapshot recorded".into());
         }
     }
-    let reframed = reflow::finish(
-        &mut file,
-        &mut snapshot,
-        bodies,
-        &mut writes,
-        fields,
-        opts,
-        map,
-    )?;
+    let reframed = reflow::finish(&mut file, &mut snapshot, bodies, &mut writes, fields, opts, map)?;
     let output_size = reframed.size;
-    if writes
-        .iter()
-        .any(|(at, bytes)| at.saturating_add(bytes.len() as u64) > output_size)
-    {
+    if writes.iter().any(|(at, bytes)| at.saturating_add(bytes.len() as u64) > output_size) {
         return Err("a patch lies outside the output".into());
     }
     // A `-r` output carries its build ID last too, hashed over the whole
@@ -97,9 +81,7 @@ pub fn patch(
         build_id::refresh(id, &mut file, &mut writes, output_size)?;
     }
     write_staged(&opts.output, file, &writes, output_size)?;
-    let dirty: Vec<_> = (writes.iter())
-        .map(|(at, bytes)| *at as usize..*at as usize + bytes.len())
-        .collect();
+    let dirty: Vec<_> = (writes.iter()).map(|(at, bytes)| *at as usize..*at as usize + bytes.len()).collect();
     bald_fast_relink_commit::commit_foreign(cache, changes, &dirty);
     // The snapshot names the output as the commit left it.
     match bald_input_cache_io::stat_path(&opts.output) {
@@ -121,12 +103,7 @@ pub fn patch(
 /// a patch interrupted outright leaves no torn file at `path`; a failed one
 /// rolls back, removing the working file, and the fallback full link writes
 /// a fresh output.
-fn write_staged(
-    path: &std::path::Path,
-    file: std::fs::File,
-    writes: &Writes,
-    size: u64,
-) -> Result<(), String> {
+fn write_staged(path: &std::path::Path, file: std::fs::File, writes: &Writes, size: u64) -> Result<(), String> {
     let transaction = bald_output_io::OutputTransaction::default();
     bald_output_io::stage_for_patch(
         path,
@@ -136,18 +113,11 @@ fn write_staged(
         bald_output_io::OutputMode::Executable,
     )
     .map_err(|error| format!("the output cannot be staged: {error}"))?;
-    bald_output_patch_write::write_ranges(
-        &file,
-        writes.iter().map(|(at, bytes)| (*at, bytes.as_slice())),
-        Some(size),
-    )
-    .map_err(|_| String::from("the output cannot be written"))?;
+    bald_output_patch_write::write_ranges(&file, writes.iter().map(|(at, bytes)| (*at, bytes.as_slice())), Some(size))
+        .map_err(|_| String::from("the output cannot be written"))?;
     drop(file);
-    transaction
-        .commit()
-        .map_err(|failure| format!("the output cannot be published: {}", failure.error))?;
-    bald_input_cache_io::touch_modified(path)
-        .map_err(|_| String::from("the output cannot be touched"))
+    transaction.commit().map_err(|failure| format!("the output cannot be published: {}", failure.error))?;
+    bald_input_cache_io::touch_modified(path).map_err(|_| String::from("the output cannot be touched"))
 }
 
 /// What patching reads and accumulates: the old output, and the writes.
@@ -183,9 +153,7 @@ fn patch_file(
     changed: &ChangedInput,
 ) -> Result<(), String> {
     match record.kind {
-        FileKind::Opaque => Err(
-            "a changed input is a library, stub list or thin archive, or was given twice".into(),
-        ),
+        FileKind::Opaque => Err("a changed input is a library, stub list or thin archive, or was given twice".into()),
         FileKind::Object => {
             let [member] = record.members.as_mut_slice() else {
                 return Err("a changed object has no record".into());
@@ -198,13 +166,9 @@ fn patch_file(
             }
             // The link named members for its whole life; so does this.
             let name: &'static str = Box::leak(changed.path.clone().into_boxed_str());
-            let members = bald_input_archive::parse_archive_with_unique_names_serial(
-                context,
-                name,
-                changed.data,
-                false,
-            )
-            .map_err(|_| String::from("a changed archive does not parse"))?;
+            let members =
+                bald_input_archive::parse_archive_with_unique_names_serial(context, name, changed.data, false)
+                    .map_err(|_| String::from("a changed archive does not parse"))?;
             if members.len() != record.members.len() {
                 return Err("a changed archive gained or lost members".into());
             }
@@ -232,25 +196,14 @@ fn member_name<'n>(archive: &str, unique: &'n str) -> &'n str {
         .map_or(unique, |(_, member)| member)
 }
 
-fn patch_member(
-    patch: &mut Patch<'_>,
-    record: &mut MemberRecord,
-    name: &str,
-    data: &[u8],
-) -> Result<(), String> {
+fn patch_member(patch: &mut Patch<'_>, record: &mut MemberRecord, name: &str, data: &[u8]) -> Result<(), String> {
     // A loose object records no hash: the cache named it as changed.
-    let now = if record.content == 0 {
-        0
-    } else {
-        bald_input_fingerprint::probe_hash(data)
-    };
+    let now = if record.content == 0 { 0 } else { bald_input_fingerprint::probe_hash(data) };
     if now != 0 && now == record.content {
         return Ok(());
     }
     match &mut record.kind {
-        MemberKind::Unlinked {
-            definitions: recorded,
-        } => {
+        MemberKind::Unlinked { definitions: recorded } => {
             if definitions(name, data) != *recorded || *recorded == u64::MAX {
                 return Err("an input the link left out now defines other symbols".into());
             }
@@ -265,11 +218,7 @@ fn patch_member(
     Ok(())
 }
 
-fn patch_object(
-    patch: &mut Patch<'_>,
-    record: &mut ObjectRecord,
-    object: &Object<'_>,
-) -> Result<(), String> {
+fn patch_object(patch: &mut Patch<'_>, record: &mut ObjectRecord, object: &Object<'_>) -> Result<(), String> {
     if record.structure == 0 {
         return Err("a changed object is of a kind a patch cannot rewrite".into());
     }
@@ -281,15 +230,7 @@ fn patch_object(
     }
     let padded = padded(object, patch.opts.incremental && !patch.opts.relocatable);
     for (index, (chunk, recorded)) in object.code.iter().zip(&mut record.code).enumerate() {
-        patch_code(
-            patch,
-            object,
-            index,
-            chunk,
-            recorded,
-            &record.segments,
-            padded,
-        )?;
+        patch_code(patch, object, index, chunk, recorded, &record.segments, padded)?;
     }
     for (index, (chunk, recorded)) in object.data.iter().zip(&mut record.data).enumerate() {
         patch_chunk(patch, object, index, chunk, recorded)?;
@@ -312,25 +253,18 @@ fn patch_code(
 ) -> Result<(), String> {
     let output = match recorded.chunk.place {
         Place::Dead => {
-            if bald_wasm_incr_fingerprint::direct_call_relocations(object, chunk)
-                != recorded.relocations
-            {
+            if bald_wasm_incr_fingerprint::direct_call_relocations(object, chunk) != recorded.relocations {
                 return Err("a collected function's direct-call relocations changed".into());
             }
             return Ok(());
         }
         Place::Fixed if content(object, chunk) == recorded.chunk.content => return Ok(()),
         Place::Fixed => {
-            return Err(format!(
-                "changed code in {} is rewritten by the link, not copied",
-                object.name
-            ));
+            return Err(format!("changed code in {} is rewritten by the link, not copied", object.name));
         }
         Place::At(output) => output,
     };
-    let (rewritten, location) = segments
-        .rewrite(object, index, chunk.bytes)
-        .map_err(|e| e.to_string())?;
+    let (rewritten, location) = segments.rewrite(object, index, chunk.bytes).map_err(|e| e.to_string())?;
     let start = patch.offsets.partition_point(|r| r.body < output);
     let end = patch.offsets.partition_point(|r| r.body <= output);
     for reference in &mut patch.offsets[start..end] {
@@ -338,24 +272,15 @@ fn patch_code(
             reference.delta = reference.addend;
             continue;
         }
-        reference.delta = i64::try_from(
-            location
-                .address(reference.addend)
-                .map_err(|e| e.to_string())?,
-        )
-        .map_err(|_| "function addend overflow")?;
+        reference.delta = i64::try_from(location.address(reference.addend).map_err(|e| e.to_string())?)
+            .map_err(|_| "function addend overflow")?;
     }
     let bytes = rewritten.as_ref();
     let len = bytes.len() as u64;
     let span = if padded { slot(len) } else { len };
     let moved: Vec<_> = object.relocs(chunk).iter().collect();
-    if code_relocations(object, index, chunk) != recorded.relocations
-        || moved.len() != recorded.offsets.len()
-    {
-        return Err(format!(
-            "a function's relocations in {} changed",
-            object.name
-        ));
+    if code_relocations(object, index, chunk) != recorded.relocations || moved.len() != recorded.offsets.len() {
+        return Err(format!("a function's relocations in {} changed", object.name));
     }
     let span = usize::try_from(span).map_err(|_| String::from("a span is too large"))?;
     let mut body = vec![0x01; span];
@@ -367,18 +292,11 @@ fn patch_code(
     body[span - 1] = 0x0b;
     let current_offsets: Vec<u32> = moved
         .iter()
-        .map(|r| {
-            location
-                .address(r.offset as i64)
-                .and_then(|n| u32::try_from(n).map_err(Into::into))
-        })
+        .map(|r| location.address(r.offset as i64).and_then(|n| u32::try_from(n).map_err(Into::into)))
         .collect::<Result<_, _>>()
         .map_err(|e| e.to_string())?;
-    for ((relocation, &old), &current) in moved.iter().zip(&recorded.offsets).zip(&current_offsets)
-    {
-        patch
-            .fields
-            .insert(output + u64::from(old), (output, u64::from(current)));
+    for ((relocation, &old), &current) in moved.iter().zip(&recorded.offsets).zip(&current_offsets) {
+        patch.fields.insert(output + u64::from(old), (output, u64::from(current)));
         if patch.opts.relocatable && relocation.preserves_partial_field() {
             continue;
         }
@@ -409,10 +327,7 @@ fn patch_chunk(
         Place::Dead => {}
         Place::Fixed => {
             if content(object, chunk) != recorded.content {
-                return Err(format!(
-                    "changed bytes in {} are in a chunk a patch cannot rewrite",
-                    object.name
-                ));
+                return Err(format!("changed bytes in {} are in a chunk a patch cannot rewrite", object.name));
             }
         }
         Place::At(output) => {
@@ -436,10 +351,7 @@ fn patch_chunk(
                     if !zero {
                         break;
                     }
-                    zero &= patch
-                        .read(output + start as u64, end - start)?
-                        .iter()
-                        .all(|&b| b == 0);
+                    zero &= patch.read(output + start as u64, end - start)?.iter().all(|&b| b == 0);
                     at = end;
                 }
                 if zero && bytes[at..].iter().all(|&b| b == 0) {
@@ -449,16 +361,12 @@ fn patch_chunk(
             let mut at = 0;
             for (start, end) in ranges {
                 if start > at {
-                    patch
-                        .writes
-                        .push((output + at as u64, bytes[at..start].to_vec()));
+                    patch.writes.push((output + at as u64, bytes[at..start].to_vec()));
                 }
                 at = at.max(end);
             }
             if at < bytes.len() {
-                patch
-                    .writes
-                    .push((output + at as u64, bytes[at..].to_vec()));
+                patch.writes.push((output + at as u64, bytes[at..].to_vec()));
             }
         }
     }
@@ -473,9 +381,7 @@ pub fn follow_null(cache: CacheCommit<'_>, output: &std::path::Path, before: Out
     };
     let path = path_beside(cache_path);
     match bald_input_cache_io::stat_path(output) {
-        Some((metadata, after)) => {
-            bald_wasm_incr_snapshot::follow(&path, before, OutputStamp::of(&metadata, after))
-        }
+        Some((metadata, after)) => bald_wasm_incr_snapshot::follow(&path, before, OutputStamp::of(&metadata, after)),
         None => {
             let _ = std::fs::remove_file(&path);
         }
@@ -487,8 +393,7 @@ pub fn follow_null(cache: CacheCommit<'_>, output: &std::path::Path, before: Out
 /// hard links — writing in place would change those too, so the link runs
 /// in full.
 fn shared_output(output: &std::path::Path) -> Result<(), String> {
-    let metadata =
-        std::fs::symlink_metadata(output).map_err(|_| String::from("the output cannot be read"))?;
+    let metadata = std::fs::symlink_metadata(output).map_err(|_| String::from("the output cannot be read"))?;
     if metadata.file_type().is_symlink() {
         return Err("the output is a symlink".into());
     }
@@ -505,8 +410,7 @@ mod tests {
     use bald_input_name::MetadataIdentity;
 
     fn output(name: &str) -> (std::path::PathBuf, MetadataIdentity) {
-        let path =
-            std::env::temp_dir().join(format!("bald-wasm-patch-{name}-{}", std::process::id()));
+        let path = std::env::temp_dir().join(format!("bald-wasm-patch-{name}-{}", std::process::id()));
         std::fs::write(&path, b"\0asm-old-bytes").unwrap();
         // With the mode a full link creates it with, which a patch requires.
         #[cfg(unix)]

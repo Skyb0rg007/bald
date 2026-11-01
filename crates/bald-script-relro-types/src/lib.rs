@@ -20,9 +20,6 @@ pub struct ZRelro {
 impl ZRelro {
     /// The flags for `-z relro` (`relro`) or `-z norelro`, and `-z now`.
     pub fn new(relro: bool, now: bool) -> Self {
-        Self {
-            norelro: !relro,
-            now,
-        }
+        Self { norelro: !relro, now }
     }
 }

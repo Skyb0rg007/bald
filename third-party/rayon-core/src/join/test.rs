@@ -100,8 +100,7 @@ fn join_context_both() {
 fn join_context_neither() {
     // If we're already in a 1-thread pool, neither job should be stolen.
     let pool = ThreadPoolBuilder::new().num_threads(1).build().unwrap();
-    let (a_migrated, b_migrated) =
-        pool.install(|| join_context(|a| a.migrated(), |b| b.migrated()));
+    let (a_migrated, b_migrated) = pool.install(|| join_context(|a| a.migrated(), |b| b.migrated()));
     assert!(!a_migrated);
     assert!(!b_migrated);
 }

@@ -4,16 +4,12 @@
 
 use bald_test_support_base::bald_executable;
 use bald_test_support_base::elf_core::{TestDir, elf_x86_64_host, output_ok, run};
-use bald_test_support_base::elf_libc::{
-    GLIBC_DIR, bald_as_ld, glibc_static_available, link_via_gcc,
-};
+use bald_test_support_base::elf_libc::{GLIBC_DIR, bald_as_ld, glibc_static_available, link_via_gcc};
 use bald_test_support_base::elf_tools::readelf_stdout;
 use bald_test_support_dynamic::driver::{
     assert_success, compile_with, dynsym_defines, readelf_ok, run_with_library_path, with_bald,
 };
-use bald_test_support_dynamic::elf_dynamic::{
-    bald_shared_lib, clang_llvmgold_available, interposition_outcome,
-};
+use bald_test_support_dynamic::elf_dynamic::{bald_shared_lib, clang_llvmgold_available, interposition_outcome};
 use bald_test_support_elf::elf_fixtures::PLAIN;
 use std::{
     path::{Path, PathBuf},
@@ -56,11 +52,7 @@ mod z_keywords;
 /// Run `command`, asserting success with the command line in the message.
 fn checked(command: &mut Command) -> Output {
     let output = command.output().unwrap();
-    assert!(
-        output.status.success(),
-        "{command:?}: {}",
-        String::from_utf8_lossy(&output.stderr)
-    );
+    assert!(output.status.success(), "{command:?}: {}", String::from_utf8_lossy(&output.stderr));
     output
 }
 
@@ -68,14 +60,7 @@ fn checked(command: &mut Command) -> Output {
 fn run_against(t: &TestDir, mainsrc: &Path, lib: &str) -> Output {
     let dir = t.dir.path().to_str().unwrap();
     let exe = t.path("m.out");
-    output_ok(
-        Command::new("gcc")
-            .arg("-o")
-            .arg(&exe)
-            .arg(mainsrc)
-            .args(["-L", dir, &format!("-l{lib}")]),
-        "gcc",
-    );
+    output_ok(Command::new("gcc").arg("-o").arg(&exe).arg(mainsrc).args(["-L", dir, &format!("-l{lib}")]), "gcc");
     run_with_library_path(&exe, dir)
 }
 

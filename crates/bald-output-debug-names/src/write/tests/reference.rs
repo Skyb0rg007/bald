@@ -32,15 +32,13 @@ fn field_size(attr: &Attr) -> Result<usize> {
 }
 fn field(out: &mut Vec<u8>, attr: &Attr, value: u64, endian: Endian) -> Result<()> {
     match attr.form {
-        0x0b | 0x11 => out.push(
-            u8::try_from(value).map_err(|e| int_context(e, ".debug_names value exceeds u8"))?,
+        0x0b | 0x11 => out.push(u8::try_from(value).map_err(|e| int_context(e, ".debug_names value exceeds u8"))?),
+        0x05 | 0x12 => out.extend_from_slice(
+            &endian.bytes16(u16::try_from(value).map_err(|e| int_context(e, ".debug_names value exceeds u16"))?),
         ),
-        0x05 | 0x12 => out.extend_from_slice(&endian.bytes16(
-            u16::try_from(value).map_err(|e| int_context(e, ".debug_names value exceeds u16"))?,
-        )),
-        0x06 | 0x13 => out.extend_from_slice(&endian.bytes32(
-            u32::try_from(value).map_err(|e| int_context(e, ".debug_names value exceeds u32"))?,
-        )),
+        0x06 | 0x13 => out.extend_from_slice(
+            &endian.bytes32(u32::try_from(value).map_err(|e| int_context(e, ".debug_names value exceeds u32"))?),
+        ),
         0x07 | 0x14 => out.extend_from_slice(&endian.bytes64(value)),
         0x0f => leb(out, value),
         0x19 => {}
@@ -50,19 +48,12 @@ fn field(out: &mut Vec<u8>, attr: &Attr, value: u64, endian: Endian) -> Result<(
 }
 
 fn schema(entry: &Entry) -> Schema {
-    (
-        entry.tag,
-        entry
-            .attrs
-            .iter()
-            .map(|attr| (attr.index, attr.form))
-            .collect(),
-    )
+    (entry.tag, entry.attrs.iter().map(|attr| (attr.index, attr.form)).collect())
 }
 
 pub(super) fn index(mut index: Index<'_>, endian: Endian) -> Result<Vec<u8>> {
-    let cu_count = u32::try_from(index.units.len())
-        .map_err(|e| int_context(e, "too many .debug_names compilation units"))?;
+    let cu_count =
+        u32::try_from(index.units.len()).map_err(|e| int_context(e, "too many .debug_names compilation units"))?;
     let cu_form = if cu_count > 65535 {
         0x06
     } else if cu_count > 255 {
@@ -74,11 +65,7 @@ pub(super) fn index(mut index: Index<'_>, endian: Endian) -> Result<Vec<u8>> {
     let mut schemas = Vec::new();
     let mut by_schema = FxHashMap::default();
     for entry in &mut index.entries {
-        let cu = entry
-            .attrs
-            .iter()
-            .position(|attr| attr.index == 1)
-            .context("missing .debug_names CU")?;
+        let cu = entry.attrs.iter().position(|attr| attr.index == 1).context("missing .debug_names CU")?;
         let mut attr = entry.attrs.remove(cu);
         attr.form = cu_form;
         entry.attrs.push(attr);
@@ -100,11 +87,8 @@ pub(super) fn index(mut index: Index<'_>, endian: Endian) -> Result<Vec<u8>> {
         abbreviations.extend_from_slice(&[0, 0]);
     }
     abbreviations.push(0);
-    let name_count = u32::try_from(index.names.len())
-        .map_err(|e| int_context(e, "too many .debug_names names"))?;
-    let buckets = name_count
-        .checked_next_power_of_two()
-        .context("too many .debug_names buckets")?;
+    let name_count = u32::try_from(index.names.len()).map_err(|e| int_context(e, "too many .debug_names names"))?;
+    let buckets = name_count.checked_next_power_of_two().context("too many .debug_names buckets")?;
     let mut order: Vec<usize> = (0..index.names.len()).collect();
     order.sort_by(|&a, &b| {
         let a = &index.names[a];
@@ -115,28 +99,17 @@ pub(super) fn index(mut index: Index<'_>, endian: Endian) -> Result<Vec<u8>> {
     let mut offsets = vec![None; index.entries.len()];
     let mut lists = Vec::new();
     for &name in &order {
-        lists.push(
-            u32::try_from(size)
-                .map_err(|e| int_context(e, ".debug_names entry pool exceeds DWARF32"))?,
-        );
+        lists.push(u32::try_from(size).map_err(|e| int_context(e, ".debug_names entry pool exceeds DWARF32"))?);
         for &id in &index.names[name].entries {
             offsets[id].get_or_insert(
-                u32::try_from(size).map_err(|error| {
-                    int_context(error, ".debug_names entry pool exceeds DWARF32")
-                })?,
+                u32::try_from(size).map_err(|error| int_context(error, ".debug_names entry pool exceeds DWARF32"))?,
             );
-            size = size
-                .checked_add(leb_size(codes[id]))
-                .context(".debug_names entry pool overflows")?;
+            size = size.checked_add(leb_size(codes[id])).context(".debug_names entry pool overflows")?;
             for attr in &index.entries[id].attrs {
-                size = size
-                    .checked_add(field_size(attr)?)
-                    .context(".debug_names entry pool overflows")?;
+                size = size.checked_add(field_size(attr)?).context(".debug_names entry pool overflows")?;
             }
         }
-        size = size
-            .checked_add(1)
-            .context(".debug_names entry pool overflows")?;
+        size = size.checked_add(1).context(".debug_names entry pool overflows")?;
     }
     u32::try_from(size).map_err(|e| int_context(e, ".debug_names entry pool exceeds DWARF32"))?;
     let mut pool = Vec::with_capacity(size);
@@ -167,8 +140,7 @@ pub(super) fn index(mut index: Index<'_>, endian: Endian) -> Result<Vec<u8>> {
         name_count,
         u32::try_from(abbreviations.len())
             .map_err(|e| int_context(e, ".debug_names abbreviation table exceeds u32"))?,
-        u32::try_from(index.augmentation.len())
-            .map_err(|e| int_context(e, ".debug_names augmentation exceeds u32"))?,
+        u32::try_from(index.augmentation.len()).map_err(|e| int_context(e, ".debug_names augmentation exceeds u32"))?,
     ] {
         out.extend_from_slice(&endian.bytes32(word));
     }
@@ -198,8 +170,7 @@ pub(super) fn index(mut index: Index<'_>, endian: Endian) -> Result<Vec<u8>> {
     out.extend_from_slice(&abbreviations);
     out.extend_from_slice(&pool);
     out.resize(out.len().next_multiple_of(4), 0);
-    let length = u32::try_from(out.len() - 4)
-        .map_err(|e| int_context(e, "merged .debug_names exceeds DWARF32"))?;
+    let length = u32::try_from(out.len() - 4).map_err(|e| int_context(e, "merged .debug_names exceeds DWARF32"))?;
     out[..4].copy_from_slice(&endian.bytes32(length));
     Ok(out)
 }

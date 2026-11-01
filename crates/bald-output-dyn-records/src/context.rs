@@ -7,18 +7,12 @@ use bald_got_types::GotTable;
 use bald_input_types::{GlobalId, SectionRelocationId, SymbolValue};
 use bald_layout_merge_types::{FragMap, OutputSection, OutputSectionId};
 use bald_layout_placement::{Deletions, Placement};
-use bald_layout_types::{
-    CopyAlias, CopyRelocation, DynsymMap, GlobalSet, IfuncSections, IpltTable,
-};
+use bald_layout_types::{CopyAlias, CopyRelocation, DynsymMap, GlobalSet, IfuncSections, IpltTable};
 use bald_output_plt::{RelAddends, put_reloc};
 #[derive(Clone, Copy)]
 pub struct RelocationLayout<'view, 'link> {
     pub compare_reused: bool,
-    pub cet: Option<(
-        &'view bald_relink_reuse::Session,
-        [u8; 16],
-        bald_input_cache_state::CacheRead<'link>,
-    )>,
+    pub cet: Option<(&'view bald_relink_reuse::Session, [u8; 16], bald_input_cache_state::CacheRead<'link>)>,
     pub arch: Arch,
     pub lld: bool,
     pub outsecs: &'view [OutputSection],

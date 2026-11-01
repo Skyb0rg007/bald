@@ -128,11 +128,7 @@ impl<'a> Relocations<'a> {
     {
         match self {
             Self::Full(rows) => rows.get(index).expect("relocation index out of bounds"),
-            Self::Compact(rows) => scratch.write(
-                rows.get(index)
-                    .expect("relocation index out of bounds")
-                    .decode(),
-            ),
+            Self::Compact(rows) => scratch.write(rows.get(index).expect("relocation index out of bounds").decode()),
         }
     }
 
@@ -154,8 +150,7 @@ impl<'a> Relocations<'a> {
         R: std::slice::SliceIndex<[Rela], Output = [Rela]>
             + std::slice::SliceIndex<[CompactRela], Output = [CompactRela]>,
     {
-        self.get_range(range)
-            .expect("relocation range out of bounds")
+        self.get_range(range).expect("relocation range out of bounds")
     }
 
     #[inline]
@@ -174,11 +169,7 @@ impl<'a> Relocations<'a> {
         }
     }
 
-    pub fn binary_search_by_key<K: Ord>(
-        self,
-        key: &K,
-        mut f: impl FnMut(&Rela) -> K,
-    ) -> Result<usize, usize> {
+    pub fn binary_search_by_key<K: Ord>(self, key: &K, mut f: impl FnMut(&Rela) -> K) -> Result<usize, usize> {
         match self {
             Self::Full(rows) => rows.binary_search_by_key(key, f),
             Self::Compact(rows) => rows.binary_search_by_key(key, |row| f(&row.decode())),

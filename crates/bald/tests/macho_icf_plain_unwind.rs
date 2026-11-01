@@ -15,16 +15,10 @@ fn ordinary_unwind_encodings_and_missing_records_prevent_folding() {
             source += &format!(".globl _{name}\n.private_extern _{name}\n_{name}: ret\n");
         }
         source += ".section __LD,__compact_unwind,regular,debug\n.p2align 3\n";
-        let other = if arch == "arm64" {
-            0x04000000
-        } else {
-            0x01000000
-        };
+        let other = if arch == "arm64" { 0x04000000 } else { 0x01000000 };
         for (name, encoding) in [("a", 0x02000000), ("b", other), ("c", 0x02000000)] {
-            source += &format!(
-                ".quad _{name}\n.long {}\n.long {encoding}\n.quad 0,0\n",
-                if arch == "arm64" { 4 } else { 1 }
-            );
+            source +=
+                &format!(".quad _{name}\n.long {}\n.long {encoding}\n.quad 0,0\n", if arch == "arm64" { 4 } else { 1 });
         }
         for mode in ["--icf=all", "-O1"] {
             for revision in [1, 2, 3, 4] {
@@ -53,16 +47,8 @@ fn ordinary_unwind_encodings_and_missing_records_prevent_folding() {
                 );
                 let a = sym_addr(&image, "_a");
                 assert_eq!(a, sym_addr(&image, "_c"), "{arch}/{mode}: clones");
-                assert_eq!(
-                    a == sym_addr(&image, "_b"),
-                    revision == 3,
-                    "{arch}/{mode}/{revision}: unwind rules"
-                );
-                assert_ne!(
-                    a,
-                    sym_addr(&image, "_missing"),
-                    "{arch}/{mode}: missing frame"
-                );
+                assert_eq!(a == sym_addr(&image, "_b"), revision == 3, "{arch}/{mode}/{revision}: unwind rules");
+                assert_ne!(a, sym_addr(&image, "_missing"), "{arch}/{mode}: missing frame");
             }
         }
     }

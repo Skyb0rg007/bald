@@ -65,10 +65,7 @@ impl<'ctx, 'link> Lto<'ctx, 'link> {
         self.session.is_some()
     }
     /// Runtime definitions stay lazy unless this link has selected IR.
-    pub fn runtime_symbols(
-        &mut self,
-        objects: &[ParsedCoff<'_>],
-    ) -> Result<Option<rustc_hash::FxHashSet<Vec<u8>>>> {
+    pub fn runtime_symbols(&mut self, objects: &[ParsedCoff<'_>]) -> Result<Option<rustc_hash::FxHashSet<Vec<u8>>>> {
         if self.comdats.gnu_ld {
             return Ok(None);
         }
@@ -78,9 +75,7 @@ impl<'ctx, 'link> Lto<'ctx, 'link> {
         let selected: Vec<_> = objects
             .iter()
             .filter_map(|object| {
-                self.summaries
-                    .get(&(object.data.as_ptr() as usize))
-                    .and_then(|key| self.inputs.get(key))
+                self.summaries.get(&(object.data.as_ptr() as usize)).and_then(|key| self.inputs.get(key))
             })
             .collect();
         if selected.is_empty() {
@@ -152,11 +147,7 @@ impl<'ctx, 'link> Lto<'ctx, 'link> {
             worker,
             generated_data: Default::default(),
             visible: Default::default(),
-            comdats: crate::comdat::Selection {
-                mingw,
-                force_multiple,
-                ..Default::default()
-            },
+            comdats: crate::comdat::Selection { mingw, force_multiple, ..Default::default() },
             session: None,
             inputs: FxHashMap::default(),
             summaries: FxHashMap::default(),
@@ -177,17 +168,11 @@ impl<'ctx, 'link> Lto<'ctx, 'link> {
     pub fn with_wrap(mut self, wrap: &[String], i386: bool) -> Self {
         let prefix = if i386 { "_" } else { "" };
         self.wrap = Wrap {
-            renames: bald_pe_command_symbols::import_wrap::renames(
-                wrap,
-                i386,
-                !self.comdats.gnu_ld,
-            ),
+            renames: bald_pe_command_symbols::import_wrap::renames(wrap, i386, !self.comdats.gnu_ld),
             definitions: bald_pe_command_symbols::redirect::wrapped_definitions(wrap, i386),
             visible: wrap
                 .iter()
-                .flat_map(|name| {
-                    ["", "__wrap_", "__real_"].map(|kind| format!("{prefix}{kind}{name}"))
-                })
+                .flat_map(|name| ["", "__wrap_", "__real_"].map(|kind| format!("{prefix}{kind}{name}")))
                 .collect(),
         };
         self
@@ -208,19 +193,10 @@ impl<'ctx, 'link> Lto<'ctx, 'link> {
         self.thin_datas.insert(path.to_owned(), bytes);
         Ok(bytes)
     }
-    fn find_library(
-        &self,
-        producers: bald_llvm_lto_adapter::discovery::Producers,
-    ) -> Result<PathBuf> {
+    fn find_library(&self, producers: bald_llvm_lto_adapter::discovery::Producers) -> Result<PathBuf> {
         let found = bald_llvm_lto_adapter::discovery::find_default(
             &std::env::var_os("PATH").unwrap_or_default(),
-            &[
-                "LTO.dll",
-                "libLTO.dll",
-                "../lib/libLTO.dylib",
-                "../lib/libLTO.so",
-                "libLTO.so",
-            ],
+            &["LTO.dll", "libLTO.dll", "../lib/libLTO.dylib", "../lib/libLTO.so", "libLTO.so"],
             |path| bald_input_probe::is_file(self.context.cache_recorder(), path),
             |clang| {
                 if bald_input_probe::is_file(self.context.cache_recorder(), clang) {
@@ -248,11 +224,10 @@ impl<'ctx, 'link> Lto<'ctx, 'link> {
             let library = if let Some(path) = &self.library {
                 path.clone()
             } else {
-                let mut producers = bald_llvm_lto_adapter::discovery::Producers::of(
-                    self.link_inputs.iter().copied(),
-                );
+                let mut producers = bald_llvm_lto_adapter::discovery::Producers::of(self.link_inputs.iter().copied());
                 producers.add(bytes);
-                self.find_library(producers).context("LLVM bitcode requires libLTO; pass --lto-library with the compiler's LTO library")?
+                self.find_library(producers)
+                    .context("LLVM bitcode requires libLTO; pass --lto-library with the compiler's LTO library")?
             };
             // Profile inputs affect code and recorded cache dependencies.
             bald_pe_lto_support::profiles(self.context, &mut self.tuning)?;
@@ -269,10 +244,7 @@ impl<'ctx, 'link> Lto<'ctx, 'link> {
             return coff::CoffObject::parse(name, bytes)
                 .map(|mut object| {
                     if self.comdats.gnu_ld
-                        && !matches!(
-                            object.name.as_str(),
-                            "<command line>" | "<stdcall-fixup>" | "<auto-import>"
-                        )
+                        && !matches!(object.name.as_str(), "<command line>" | "<stdcall-fixup>" | "<auto-import>")
                     {
                         object.retain_gnu_directives();
                     }
@@ -296,9 +268,7 @@ impl<'ctx, 'link> Lto<'ctx, 'link> {
             })?;
             let triple = std::str::from_utf8(&metadata.triple)?;
             ensure!(
-                triple
-                    .split('-')
-                    .any(|part| part == "windows" || part == "win32"),
+                triple.split('-').any(|part| part == "windows" || part == "win32"),
                 "{name}: LLVM target `{triple}` is not PE/COFF"
             );
             let machine = match triple.split('-').next() {
@@ -318,24 +288,10 @@ impl<'ctx, 'link> Lto<'ctx, 'link> {
             let empty = self.context.storage().retain(empty).as_slice();
             self.summaries.insert(summary.as_ptr() as usize, key);
             self.summaries.insert(empty.as_ptr() as usize, key);
-            self.inputs.insert(
-                key,
-                Input {
-                    bitcode,
-                    name: name.clone(),
-                    summary,
-                    empty,
-                    machine,
-                    compiled: false,
-                },
-            );
+            self.inputs.insert(key, Input { bitcode, name: name.clone(), summary, empty, machine, compiled: false });
         }
         let input = &self.inputs[&key];
-        let data = if input.compiled {
-            input.empty
-        } else {
-            input.summary
-        };
+        let data = if input.compiled { input.empty } else { input.summary };
         coff::CoffObject::parse(name, data)
             .map(|mut object| {
                 if self.comdats.gnu_ld {
@@ -402,10 +358,7 @@ impl<'ctx, 'link> Lto<'ctx, 'link> {
         // definition X before optimization, whichever input holds the caller.
         let ir_definitions: rustc_hash::FxHashSet<&[u8]> = objects
             .iter()
-            .filter(|object| {
-                self.summaries
-                    .contains_key(&(object.data.as_ptr() as usize))
-            })
+            .filter(|object| self.summaries.contains_key(&(object.data.as_ptr() as usize)))
             .flat_map(|object| {
                 object.symbols.iter().filter_map(move |symbol| {
                     (symbol.storage_class == IMAGE_SYM_CLASS_EXTERNAL
@@ -432,22 +385,17 @@ impl<'ctx, 'link> Lto<'ctx, 'link> {
             }
             let generated = self.generated_data.contains(&address);
             for symbol in &object.symbols {
-                if matches!(
-                    symbol.storage_class,
-                    IMAGE_SYM_CLASS_EXTERNAL | IMAGE_SYM_CLASS_WEAK_EXTERNAL
-                ) && (!generated || symbol.section_number == 0)
+                if matches!(symbol.storage_class, IMAGE_SYM_CLASS_EXTERNAL | IMAGE_SYM_CLASS_WEAK_EXTERNAL)
+                    && (!generated || symbol.section_number == 0)
                 {
-                    self.visible
-                        .insert(std::str::from_utf8(object.symbol_name(symbol))?.to_owned());
+                    self.visible.insert(std::str::from_utf8(object.symbol_name(symbol))?.to_owned());
                 }
             }
         }
         if roots.export_all
             || (roots.auto_export
                 && roots.exports.is_empty()
-                && objects
-                    .iter()
-                    .all(|object| object.directive_values(b"export").next().is_none()))
+                && objects.iter().all(|object| object.directive_values(b"export").next().is_none()))
         {
             // GNU auto-export sees codegen definitions as regular objects;
             // --exclude-libs/--exclude-modules-for-implib cannot hide them.
@@ -462,11 +410,7 @@ impl<'ctx, 'link> Lto<'ctx, 'link> {
             };
             for key in &self.selected {
                 let input = &self.inputs[key];
-                for (name, flags) in &input
-                    .bitcode
-                    .metadata(self.session.as_ref().unwrap())?
-                    .symbols
-                {
+                for (name, flags) in &input.bitcode.metadata(self.session.as_ref().unwrap())?.symbols {
                     if !matches!(flags & 0x700, 0x400 | 0x500)
                         && flags & 0x3800 != 0x800
                         && filter.allows(&input.name, name)
@@ -478,15 +422,8 @@ impl<'ctx, 'link> Lto<'ctx, 'link> {
         }
         self.comdats.native.clear();
         let machine = self.inputs[&self.selected[0]].machine;
-        ensure!(
-            objects.iter().all(|o| o.header.machine == machine),
-            "incompatible machine types in PE LTO link"
-        );
-        let modules: Vec<_> = self
-            .selected
-            .iter()
-            .map(|key| &self.inputs[key].bitcode)
-            .collect();
+        ensure!(objects.iter().all(|o| o.header.machine == machine), "incompatible machine types in PE LTO link");
+        let modules: Vec<_> = self.selected.iter().map(|key| &self.inputs[key].bitcode).collect();
         let session = self.session.as_ref().unwrap();
         let options = bald_llvm_lto_types::CompileOptions {
             threads: self.tuning.threads(rayon::current_num_threads()),
@@ -504,29 +441,18 @@ impl<'ctx, 'link> Lto<'ctx, 'link> {
                     .metadata(session)?
                     .symbols
                     .iter()
-                    .filter_map(|(name, flags)| {
-                        (flags & 0x700 == 0x100 && flags & 0x4000 == 0).then_some(name.clone())
-                    })
+                    .filter_map(|(name, flags)| (flags & 0x700 == 0x100 && flags & 0x4000 == 0).then_some(name.clone()))
                     .collect();
                 modules.insert(input.summary.as_ptr() as usize, (module, strong));
             }
-            self.comdats.strong = bald_pe_lto_policy::select(
-                &objects.iter().map(Arc::as_ref).collect::<Vec<_>>(),
-                &modules,
-            )?;
-            adapter
-                .discarded_comdats
-                .clone_from(&self.comdats.strong.rejected);
+            self.comdats.strong =
+                bald_pe_lto_policy::select(&objects.iter().map(Arc::as_ref).collect::<Vec<_>>(), &modules)?;
+            adapter.discarded_comdats.clone_from(&self.comdats.strong.rejected);
         }
-        let mut compilation = session
-            .native_link(&modules, options)
-            .with_adapter_options(adapter);
-        let worker = compilation.adapter(
-            self.worker.as_deref(),
-            true,
-            self.context.verbose(),
-            |path| bald_input_probe::record_file_probe(self.context, path),
-        )?;
+        let mut compilation = session.native_link(&modules, options).with_adapter_options(adapter);
+        let worker = compilation.adapter(self.worker.as_deref(), true, self.context.verbose(), |path| {
+            bald_input_probe::record_file_probe(self.context, path)
+        })?;
         let mut native_positions = FxHashMap::default();
         let mut module_positions = FxHashMap::default();
         for (position, object) in objects.iter().enumerate() {
@@ -536,15 +462,10 @@ impl<'ctx, 'link> Lto<'ctx, 'link> {
                 module_positions.entry(key).or_insert(position);
             }
         }
-        let native_positions: Vec<_> = native_objects
-            .iter()
-            .map(|object| native_positions[&(object.data.as_ptr() as usize)])
-            .collect();
-        let module_positions: Vec<_> = self
-            .selected
-            .iter()
-            .map(|key| module_positions.get(key).copied().unwrap_or(usize::MAX))
-            .collect();
+        let native_positions: Vec<_> =
+            native_objects.iter().map(|object| native_positions[&(object.data.as_ptr() as usize)]).collect();
+        let module_positions: Vec<_> =
+            self.selected.iter().map(|key| module_positions.get(key).copied().unwrap_or(usize::MAX)).collect();
         let weak: Vec<rustc_hash::FxHashSet<Vec<u8>>> = modules
             .iter()
             .map(|input| {
@@ -552,9 +473,7 @@ impl<'ctx, 'link> Lto<'ctx, 'link> {
                     .metadata(session)?
                     .symbols
                     .iter()
-                    .filter_map(|(name, flags)| {
-                        (flags & 0x700 == 0x300 && flags & 0x4000 == 0).then_some(name.clone())
-                    })
+                    .filter_map(|(name, flags)| (flags & 0x700 == 0x300 && flags & 0x4000 == 0).then_some(name.clone()))
                     .collect())
             })
             .collect::<Result<_>>()?;
@@ -578,12 +497,7 @@ impl<'ctx, 'link> Lto<'ctx, 'link> {
                 }
             }
             let mut select = |probes: &[bald_llvm_lto_bridge::Probe<'_>]| {
-                self.comdats.select(
-                    &native_objects,
-                    probes,
-                    (&native_positions, &module_positions),
-                    &weak,
-                )
+                self.comdats.select(&native_objects, probes, (&native_positions, &module_positions), &weak)
             };
             compilation.compile_selected(
                 &worker,
@@ -602,32 +516,20 @@ impl<'ctx, 'link> Lto<'ctx, 'link> {
             return Ok(None);
         }
         if self.tuning.emit_llvm || self.tuning.emit_asm {
-            self.emitted = Some(bald_pe_lto_support::emit::files(
-                &self.output,
-                generated,
-                self.tuning.emit_asm,
-            ));
+            self.emitted = Some(bald_pe_lto_support::emit::files(&self.output, generated, self.tuning.emit_asm));
             return Ok(None);
         }
-        ensure!(
-            generated.iter().all(|object| coff::is_coff(object)),
-            "libLTO did not produce a supported COFF object"
-        );
+        ensure!(generated.iter().all(|object| coff::is_coff(object)), "libLTO did not produce a supported COFF object");
         Ok(Some(
             generated
                 .into_iter()
                 .map(|mut object| {
                     if let Some(redirected) =
-                        bald_pe_command_symbols::redirect::redirect_definitions(
-                            &object,
-                            &self.wrap.definitions,
-                        )
+                        bald_pe_command_symbols::redirect::redirect_definitions(&object, &self.wrap.definitions)
                     {
                         object = redirected;
                     }
-                    if let Some(renamed) =
-                        bald_pe_command_symbols::rewrite(&object, &self.wrap.renames)
-                    {
+                    if let Some(renamed) = bald_pe_command_symbols::rewrite(&object, &self.wrap.renames) {
                         object = renamed;
                     }
                     let bytes = self.context.storage().retain(object).as_slice();
@@ -647,11 +549,7 @@ pub fn summary(machine: u16, metadata: &ModuleMetadata) -> Result<Vec<u8>> {
         if attributes & 0x3800 == 0x800 || definition == 0x500 {
             continue;
         }
-        let section = if definition == 0x400 || definition == 0x200 {
-            0i16
-        } else {
-            1
-        };
+        let section = if definition == 0x400 || definition == 0x200 { 0i16 } else { 1 };
         // Tentative definitions satisfy roots.
         let value = u32::from(definition == 0x200);
         symbols.push((name.as_slice(), section, value));

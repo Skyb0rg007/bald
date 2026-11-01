@@ -26,14 +26,8 @@ fn signed_native_fde_offsets_are_sign_extended_in_both_byte_orders() {
             let mut bytes = vec![0xff; word];
             bytes.extend(std::iter::repeat_n(0, word));
             let mask = if word == 4 { u32::MAX as u64 } else { u64::MAX };
-            assert_eq!(
-                decode_pc_begin_in(&bytes, 0x08, 0, word, big).unwrap(),
-                (mask, true)
-            );
-            assert_eq!(
-                decode_pc_begin_in(&bytes, 0x18, 16, word, big).unwrap(),
-                (15, true)
-            );
+            assert_eq!(decode_pc_begin_in(&bytes, 0x08, 0, word, big).unwrap(), (mask, true));
+            assert_eq!(decode_pc_begin_in(&bytes, 0x18, 16, word, big).unwrap(), (15, true));
         }
     }
 }

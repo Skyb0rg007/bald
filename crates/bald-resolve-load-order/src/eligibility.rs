@@ -1,7 +1,5 @@
 //! A cold certificate that DSO load moments cannot change native ownership.
-use bald_elf_types::{
-    ET_REL, SHF_GROUP, SHT_GROUP, SHT_LLVM_DEPENDENT_LIBRARIES, SHT_SYMTAB, STB_GLOBAL,
-};
+use bald_elf_types::{ET_REL, SHF_GROUP, SHT_GROUP, SHT_LLVM_DEPENDENT_LIBRARIES, SHT_SYMTAB, STB_GLOBAL};
 use bald_elf64_view::{Elf64View, SymbolTable};
 use bald_input_types::{GsymMeta, LazySym};
 use bald_resolve_extract_types::{ExtractionInput, ExtractionView};
@@ -32,13 +30,7 @@ pub fn plain_native_inputs<'link, T: ExtractionInput<'link>>(
                     return false;
                 }
             }
-            ExtractionView::Summary {
-                data,
-                syms,
-                meta,
-                lazy: true,
-                ..
-            } => {
+            ExtractionView::Summary { data, syms, meta, lazy: true, .. } => {
                 if file.archive_name_len() == 0 || file.read_until() != file.rank() {
                     return false;
                 }
@@ -92,9 +84,7 @@ pub fn plain_object(object: &bald_input_types::ObjectFile<'_>) -> bool {
 #[inline]
 pub fn plain_member(data: &[u8], syms: &[LazySym<'_>], meta: &[GsymMeta]) -> bool {
     syms.len() == meta.len()
-        && (meta
-            .first()
-            .is_some_and(|row| row.flags & GsymMeta::PLAIN_NATIVE_MEMBER != 0)
+        && (meta.first().is_some_and(|row| row.flags & GsymMeta::PLAIN_NATIVE_MEMBER != 0)
             || unmarked_member(data, syms))
 }
 
@@ -116,10 +106,7 @@ fn unmarked_member(data: &[u8], syms: &[LazySym<'_>]) -> bool {
     let names = view.section_name_table();
     let mut symbol_table = None;
     for header in view.sections() {
-        if matches!(
-            header.section_type(),
-            SHT_GROUP | SHT_LLVM_DEPENDENT_LIBRARIES
-        ) || header.flags() & SHF_GROUP != 0
+        if matches!(header.section_type(), SHT_GROUP | SHT_LLVM_DEPENDENT_LIBRARIES) || header.flags() & SHF_GROUP != 0
         {
             return false;
         }
@@ -144,9 +131,7 @@ fn unmarked_member(data: &[u8], syms: &[LazySym<'_>]) -> bool {
         return false;
     };
     table.global_count() == syms.len()
-        && table
-            .globals()
-            .all(|symbol| symbol.info() >> 4 == STB_GLOBAL && symbol.info() & 15 <= 2)
+        && table.globals().all(|symbol| symbol.info() >> 4 == STB_GLOBAL && symbol.info() & 15 <= 2)
 }
 
 #[cfg(test)]
@@ -173,11 +158,9 @@ mod tests {
         let body = 64 + 4 * 64;
         data[body..body + names.len()].copy_from_slice(&names);
         let table = body + names.len();
-        for (index, name, kind, offset, size, entry) in [
-            (1, 1, 3, body, names.len(), 0),
-            (2, 11, 2, table, 48, 24),
-            (3, name_offset, section_type, 0, 0, 0),
-        ] {
+        for (index, name, kind, offset, size, entry) in
+            [(1, 1, 3, body, names.len(), 0), (2, 11, 2, table, 48, 24), (3, name_offset, section_type, 0, 0, 0)]
+        {
             let at = 64 + index * 64;
             data[at..at + 4].copy_from_slice(&(name as u32).to_le_bytes());
             data[at + 4..at + 8].copy_from_slice(&kind.to_le_bytes());
@@ -191,53 +174,28 @@ mod tests {
         data
     }
     fn metadata() -> GsymMeta {
-        GsymMeta {
-            len: 1,
-            flags: 0,
-            h: 0,
-            c: 0,
-        }
+        GsymMeta { len: 1, flags: 0, h: 0, c: 0 }
     }
 
     #[test]
     fn certifies_only_complete_plain_native_summaries() {
         let data = elf(b".text", 1, 6, 1);
-        assert!(plain_member(
-            &data,
-            &[LazySym::StrongDef(b"f")],
-            &[metadata()]
-        ));
+        assert!(plain_member(&data, &[LazySym::StrongDef(b"f")], &[metadata()]));
         let mut marked = metadata();
         marked.flags = GsymMeta::PLAIN_NATIVE_MEMBER;
         assert!(plain_member(&data, &[LazySym::StrongDef(b"f")], &[marked]));
         assert!(!plain_member(&data, &[], &[marked]));
-        assert!(plain_member(
-            &data,
-            &[LazySym::StrongUndef(b"f")],
-            &[metadata()]
-        ));
-        for symbol in [
-            LazySym::Def(b"f"),
-            LazySym::Common(b"f"),
-            LazySym::WeakUndef(b"f"),
-        ] {
+        assert!(plain_member(&data, &[LazySym::StrongUndef(b"f")], &[metadata()]));
+        for symbol in [LazySym::Def(b"f"), LazySym::Common(b"f"), LazySym::WeakUndef(b"f")] {
             assert!(!plain_member(&data, &[symbol], &[metadata()]));
         }
         assert!(!plain_member(&data, &[LazySym::StrongDef(b"f")], &[]));
         assert!(!plain_member(&data, &[], &[]));
-        assert!(!plain_member(
-            &data,
-            &[LazySym::StrongDef(b"f@V")],
-            &[metadata()]
-        ));
+        assert!(!plain_member(&data, &[LazySym::StrongDef(b"f@V")], &[metadata()]));
         let mut ifunc = data.clone();
         let info = ifunc.len() - 20;
         ifunc[info] |= 10;
-        assert!(!plain_member(
-            &ifunc,
-            &[LazySym::StrongDef(b"f")],
-            &[metadata()]
-        ));
+        assert!(!plain_member(&ifunc, &[LazySym::StrongDef(b"f")], &[metadata()]));
     }
 
     #[test]
@@ -252,11 +210,7 @@ mod tests {
             (b".deplibs", 0x6fff_4c04, 0, 1),
             (b".text", 1, 6, 10),
         ] {
-            assert!(!plain_member(
-                &elf(name, kind, flags, binding),
-                &[LazySym::StrongDef(b"f")],
-                &[metadata()]
-            ));
+            assert!(!plain_member(&elf(name, kind, flags, binding), &[LazySym::StrongDef(b"f")], &[metadata()]));
         }
     }
 
@@ -280,44 +234,23 @@ mod tests {
                 self.archive
             }
             fn extraction_view(&self) -> ExtractionView<'_, 'a> {
-                ExtractionView::Summary {
-                    name: self.name,
-                    data: self.data,
-                    syms: &[],
-                    meta: &[],
-                    lazy: true,
-                }
+                ExtractionView::Summary { name: self.name, data: self.data, syms: &[], meta: &[], lazy: true }
             }
         }
         // A known native object with no global symbol table is still a complete summary.
         let mut data = elf(b".text", 1, 6, 1);
         data[64 + 2 * 64 + 4..64 + 2 * 64 + 8].copy_from_slice(&1u32.to_le_bytes());
-        let member = |name, rank, until, archive| Member {
-            data: &data,
-            name,
-            rank,
-            until,
-            archive,
-        };
+        let member = |name, rank, until, archive| Member { data: &data, name, rank, until, archive };
         let check = |members: &[Member<'_>]| {
             let order = bald_resolve_scan_order::ScanOrder::new(members);
             plain_native_inputs(members, &order, members)
         };
-        assert!(check(&[
-            member("a.a(x)", 2, 2, 3),
-            member("a.a(y)", 2, 2, 3)
-        ]));
+        assert!(check(&[member("a.a(x)", 2, 2, 3), member("a.a(y)", 2, 2, 3)]));
         assert!(!check(&[member("a.a(x)", 2, 4, 3)]));
         assert!(!check(&[member("x", 2, 2, 0)]));
         assert!(!check(&[member("a.a(x)", 0, 0, 3)]));
-        assert!(!check(&[
-            member("a.a(x)", 2, 2, 3),
-            member("b.a(y)", 4, 4, 3)
-        ]));
-        assert!(!check(&[
-            member("a.a(x)", 2, 2, 3),
-            member("b.a(y)", 2, 2, 3)
-        ]));
+        assert!(!check(&[member("a.a(x)", 2, 2, 3), member("b.a(y)", 4, 4, 3)]));
+        assert!(!check(&[member("a.a(x)", 2, 2, 3), member("b.a(y)", 2, 2, 3)]));
     }
 
     #[test]
@@ -326,21 +259,13 @@ mod tests {
         for offset in [4, 5, 16] {
             let old = data[offset];
             data[offset] = 3;
-            assert!(!plain_member(
-                &data,
-                &[LazySym::StrongDef(b"f")],
-                &[metadata()]
-            ));
+            assert!(!plain_member(&data, &[LazySym::StrongDef(b"f")], &[metadata()]));
             data[offset] = old;
         }
         assert!(!plain_member(b"BC\xc0\xde", &[], &[]));
         let mut retired = metadata();
         retired.flags = 64;
-        assert!(!plain_member(
-            &elf(b".llvm.lto", 1, 0, 1),
-            &[LazySym::StrongDef(b"f")],
-            &[retired]
-        ));
+        assert!(!plain_member(&elf(b".llvm.lto", 1, 0, 1), &[LazySym::StrongDef(b"f")], &[retired]));
         struct Unknown;
         impl ExtractionInput<'static> for Unknown {
             fn extraction_queries_complete(&self) -> bool {
@@ -373,21 +298,13 @@ mod tests {
                 }
             }
             fn archive_name_len(&self) -> u32 {
-                if matches!(self, Self::Member(..)) {
-                    5
-                } else {
-                    0
-                }
+                if matches!(self, Self::Member(..)) { 5 } else { 0 }
             }
             fn extraction_view(&self) -> ExtractionView<'_, 'a> {
                 match self {
-                    Self::Member(data, _) => ExtractionView::Summary {
-                        name: "lib.a(x)",
-                        data,
-                        syms: &[],
-                        meta: &[],
-                        lazy: true,
-                    },
+                    Self::Member(data, _) => {
+                        ExtractionView::Summary { name: "lib.a(x)", data, syms: &[], meta: &[], lazy: true }
+                    }
                     Self::Dso(dso) => ExtractionView::Dso(dso),
                 }
             }
@@ -397,8 +314,7 @@ mod tests {
         let mut shared = native.clone();
         shared[16..18].copy_from_slice(&3u16.to_le_bytes());
         let storage = LinkStorage::new();
-        let clean =
-            SharedObject::parse(&storage, "lib.so".into(), "lib.so", &shared, true).unwrap();
+        let clean = SharedObject::parse(&storage, "lib.so".into(), "lib.so", &shared, true).unwrap();
         for position in 0..3 {
             for reason in 0..4 {
                 let mut dsos = [clean.clone(), clean.clone(), clean.clone()];
@@ -418,12 +334,8 @@ mod tests {
                         versioned: false,
                     }),
                 }
-                let files = [
-                    Input::Dso(&dsos[0]),
-                    Input::Member(&native, true),
-                    Input::Dso(&dsos[1]),
-                    Input::Dso(&dsos[2]),
-                ];
+                let files =
+                    [Input::Dso(&dsos[0]), Input::Member(&native, true), Input::Dso(&dsos[1]), Input::Dso(&dsos[2])];
                 let order = ScanOrder::new(&files);
                 assert_eq!(
                     crate::needed(&files, true, &order),

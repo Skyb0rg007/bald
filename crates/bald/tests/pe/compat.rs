@@ -2,9 +2,8 @@
 use bald_test_support_base::bald_executable;
 use bald_test_support_lld::{Flavor, reference_lld_path};
 use bald_test_support_pe::pe::{
-    P, assert_runs_42, assert_windows_exit, contains_bytes, has, header_field, pe_command,
-    pe_data_directory, pe_section_bytes, read_at_rva, read_u32, readobj, run,
-    run_arm64_pe_payload_on_macos, run_err, tools,
+    P, assert_runs_42, assert_windows_exit, contains_bytes, has, header_field, pe_command, pe_data_directory,
+    pe_section_bytes, read_at_rva, read_u32, readobj, run, run_arm64_pe_payload_on_macos, run_err, tools,
 };
 use std::path::{Path, PathBuf};
 use std::process::Command;
@@ -20,12 +19,7 @@ fn is_lld(linker: &Path) -> bool {
 
 /// The `llvm-readobj --sections` block of the section named `name`.
 fn section_block<'a>(dump: &'a str, name: &str) -> &'a str {
-    dump.split(&format!("Name: {name}"))
-        .nth(1)
-        .unwrap()
-        .split("Section {")
-        .next()
-        .unwrap()
+    dump.split(&format!("Name: {name}")).nth(1).unwrap().split("Section {").next().unwrap()
 }
 
 /// Characteristics of the image section whose NUL-padded header name is `name`.
@@ -34,10 +28,7 @@ fn section_characteristics(image: &Path, name: &[u8; 8]) -> u32 {
     let read16 = |at: usize| u16::from_le_bytes(bytes[at..at + 2].try_into().unwrap()) as usize;
     let pe = read_u32(&bytes, 0x3c) as usize;
     let first = pe + 24 + read16(pe + 20);
-    let header = (0..read16(pe + 6))
-        .map(|i| first + i * 40)
-        .find(|&at| bytes[at..at + 8] == *name)
-        .unwrap();
+    let header = (0..read16(pe + 6)).map(|i| first + i * 40).find(|&at| bytes[at..at + 8] == *name).unwrap();
     read_u32(&bytes, header + 36)
 }
 
@@ -72,42 +63,26 @@ int entry(void) {
 
 "#;
     for embedded in [false, true] {
-        let source = format!(
-            "{}\n{source}",
-            if embedded {
-                "#pragma comment(linker, \"/sEcTiOn:prot,r\")"
-            } else {
-                ""
-            }
-        );
+        let source =
+            format!("{}\n{source}", if embedded { "#pragma comment(linker, \"/sEcTiOn:prot,r\")" } else { "" });
         let object = t.cc("protected.c", &source);
         for linker in linkers() {
             let image = t.path("protected.exe");
             let mut command = Command::new(linker);
             command
-                .args([
-                    "/machine:x64",
-                    "/entry:entry",
-                    "/subsystem:console",
-                    "/nodefaultlib",
-                ])
+                .args(["/machine:x64", "/entry:entry", "/subsystem:console", "/nodefaultlib"])
                 .arg(format!("/out:{}", image.display()))
                 .args([&object, &imports]);
             if !embedded {
                 command.arg("/SECTION:prot,R");
             }
             run(&mut command);
-            assert_eq!(
-                section_characteristics(&image, b"prot\0\0\0\0") & 0xfe00_0000,
-                0x4000_0000
-            );
+            assert_eq!(section_characteristics(&image, b"prot\0\0\0\0") & 0xfe00_0000, 0x4000_0000);
             assert_runs_42(&image);
         }
     }
-    let object = t.cc(
-        "unknown.c",
-        "#pragma comment(linker, \"/bald_unknown_section:prot,r\")\nint entry(void){return 0;}\n",
-    );
+    let object =
+        t.cc("unknown.c", "#pragma comment(linker, \"/bald_unknown_section:prot,r\")\nint entry(void){return 0;}\n");
     let error = run_err(
         Command::new(bald_executable())
             .args(["/machine:x64", "/entry:entry", "/subsystem:console"])
@@ -143,31 +118,18 @@ int entry(void) {
     for linker in linkers() {
         let image = t.path("merged.exe");
         run(Command::new(linker)
-            .args([
-                "/machine:x64",
-                "/entry:entry",
-                "/subsystem:console",
-                "/nodefaultlib",
-            ])
+            .args(["/machine:x64", "/entry:entry", "/subsystem:console", "/nodefaultlib"])
             .arg(format!("/out:{}", image.display()))
             .arg(&object));
         let dump = readobj(&["--sections"], &image);
-        assert!(
-            !dump.contains("Name: source") && !dump.contains("Name: middle"),
-            "{dump}"
-        );
+        assert!(!dump.contains("Name: source") && !dump.contains("Name: middle"), "{dump}");
         let target = section_block(&dump, "target");
-        assert!(
-            target.contains("IMAGE_SCN_MEM_READ") && !target.contains("IMAGE_SCN_MEM_WRITE"),
-            "{target}"
-        );
+        assert!(target.contains("IMAGE_SCN_MEM_READ") && !target.contains("IMAGE_SCN_MEM_WRITE"), "{target}");
         assert_runs_42(&image);
     }
     for directive in ["/MERGE:a=b /MERGE:b=a", "/MERGE:source="] {
-        let bad = t.cc(
-            "badmerge.c",
-            &format!("#pragma comment(linker, \"{directive}\")\nint entry(void){{return 0;}}\n"),
-        );
+        let bad =
+            t.cc("badmerge.c", &format!("#pragma comment(linker, \"{directive}\")\nint entry(void){{return 0;}}\n"));
         run_err(
             Command::new(bald_executable())
                 .args(["/machine:x64", "/entry:entry", "/subsystem:console"])
@@ -211,12 +173,7 @@ fn missing_natvis_warns_and_links() {
     let missing = t.path("missing.natvis");
     for (debug, warns) in [("/DEBUG", true), ("/DEBUG:NONE", false)] {
         let output = Command::new(bald_executable())
-            .args([
-                "--no-fork",
-                "/ENTRY:mainCRTStartup",
-                "/SUBSYSTEM:CONSOLE",
-                debug,
-            ])
+            .args(["--no-fork", "/ENTRY:mainCRTStartup", "/SUBSYSTEM:CONSOLE", debug])
             .arg(format!("/NATVIS:{}", missing.display()))
             .arg(format!("/OUT:{}", t.path("natvis.exe").display()))
             .arg(&entry)
@@ -246,11 +203,7 @@ fn windows_response_directives_and_natvis_reach_the_image_and_pdb() {
 unsigned long long cookie = 0x2b992ddfa232;
 const struct { unsigned int size; char reserved[84]; unsigned long long *cookie; char rest[224]; }
 _load_config_used = {320, {0}, &cookie, {0}};",
-        &[
-            "-g",
-            "-gcodeview",
-            &format!("-fdebug-prefix-map={}=/source", t.dir.path().display()),
-        ],
+        &["-g", "-gcodeview", &format!("-fdebug-prefix-map={}=/source", t.dir.path().display())],
     );
     let helper = t.cc_flags(
         "x86_64-pc-windows-msvc",
@@ -260,10 +213,7 @@ _load_config_used = {320, {0}, &cookie, {0}};",
     );
     let helper_lib = t.llvm_ar("helper.lib", &[&helper]);
     // MSVC CRT archives contain machine-neutral weak-alias objects.
-    let neutral = t.cc(
-        "neutral.s",
-        ".weak neutral_alias\n.set neutral_alias, real\n",
-    );
+    let neutral = t.cc("neutral.s", ".weak neutral_alias\n.set neutral_alias, real\n");
     let mut bytes = std::fs::read(&neutral).unwrap();
     bytes[..2].copy_from_slice(&0u16.to_le_bytes());
     std::fs::write(&neutral, bytes).unwrap();
@@ -322,22 +272,12 @@ _load_config_used = {320, {0}, &cookie, {0}};",
     let unused = t.cc("unused.c", "int unneeded(void) { return 0; }");
     std::fs::create_dir(t.path("thin libraries")).unwrap();
     let thin = t.path("thin libraries/helpers.lib");
-    run(Command::new("llvm-ar")
-        .args(["rcsT", "--format=gnu"])
-        .arg(&thin)
-        .arg(&helper)
-        .arg(&unused));
+    run(Command::new("llvm-ar").args(["rcsT", "--format=gnu"]).arg(&thin).arg(&helper).arg(&unused));
     // Thin members must be resolved relative to the archive and read lazily.
     std::fs::remove_file(&unused).unwrap();
     let thin_output = t.path("thin.exe");
     run(Command::new(bald_executable())
-        .args([
-            "--no-fork",
-            "/MACHINE:X64",
-            "/ENTRY:mainCRTStartup",
-            "/SUBSYSTEM:CONSOLE",
-            "/ALTERNATENAME:alias=real",
-        ])
+        .args(["--no-fork", "/MACHINE:X64", "/ENTRY:mainCRTStartup", "/SUBSYSTEM:CONSOLE", "/ALTERNATENAME:alias=real"])
         .arg(format!("/OUT:{}", thin_output.display()))
         .arg(&entry)
         .arg(&thin));
@@ -351,17 +291,10 @@ _load_config_used = {320, {0}, &cookie, {0}};",
     assert!(debug.contains("PDBFileName: windows.pdb"), "{debug}");
     let export = readobj(&["--coff-exports"], &output);
     assert!(export.contains("Name: forced"), "{export}");
-    let names = run(Command::new("llvm-pdbutil")
-        .args(["dump", "-named-streams"])
-        .arg(&pdb));
+    let names = run(Command::new("llvm-pdbutil").args(["dump", "-named-streams"]).arg(&pdb));
     assert!(names.contains("/src/headerblock"), "{names}");
     let sources = run(Command::new("llvm-pdbutil")
-        .args([
-            "pretty",
-            "--native",
-            "--injected-sources",
-            "--injected-source-content",
-        ])
+        .args(["pretty", "--native", "--injected-sources", "--injected-source-content"])
         .arg(&pdb));
     assert!(sources.contains("embedded visualization"), "{sources}");
     if cfg!(windows) {
@@ -389,10 +322,7 @@ fn delayed_imports_preserve_arguments_unwind_and_optional_loading() {
         .arg(format!("/IMPLIB:{}", t.path("payload.lib").display()))
         .args(["/EXPORT:sum", "/EXPORT:mixed,@7,NONAME"])
         .arg(dll_obj));
-    let Some(kernel) = t.import_lib(
-        "kernel32",
-        &["LoadLibraryA", "GetProcAddress", "GetModuleHandleA"],
-    ) else {
+    let Some(kernel) = t.import_lib("kernel32", &["LoadLibraryA", "GetProcAddress", "GetModuleHandleA"]) else {
         return;
     };
     let entry = t.cc_flags(
@@ -431,13 +361,7 @@ int mainCRTStartup(void) {
     );
     let output = t.path("delay.exe");
     run(Command::new(bald_executable())
-        .args([
-            "--no-fork",
-            "/ENTRY:mainCRTStartup",
-            "/SUBSYSTEM:CONSOLE",
-            "/DELAYLOAD:PAYLOAD.DLL",
-            "/OPT:REF,ICF",
-        ])
+        .args(["--no-fork", "/ENTRY:mainCRTStartup", "/SUBSYSTEM:CONSOLE", "/DELAYLOAD:PAYLOAD.DLL", "/OPT:REF,ICF"])
         .arg(format!("/OUT:{}", output.display()))
         .arg(format!("/PDB:{}", t.path("delay.pdb").display()))
         .arg(entry)
@@ -446,24 +370,18 @@ int mainCRTStartup(void) {
     let dump = readobj(&["--coff-imports", "--unwind", "--coff-basereloc"], &output);
     assert!(dump.contains("DelayImport {"), "{dump}");
     let (eager, delayed) = dump.split_once("DelayImport {").unwrap();
-    assert!(
-        !eager.to_ascii_lowercase().contains("payload.dll"),
-        "{dump}"
-    );
+    assert!(!eager.to_ascii_lowercase().contains("payload.dll"), "{dump}");
     assert!(delayed.contains("payload.dll"), "{dump}");
     assert!(dump.contains("ALLOC_LARGE size=136"), "{dump}");
     let dir = pe_data_directory(&output, 13);
     assert_ne!(dir.0, 0);
     assert_eq!(dir.1, 64);
     if let Some(mut command) = pe_command(&output) {
-        assert_eq!(
-            command.current_dir(t.dir.path()).status().unwrap().code(),
-            Some(42)
-        );
+        assert_eq!(command.current_dir(t.dir.path()).status().unwrap().code(), Some(42));
     }
     if cfg!(windows) {
-        let cdb = PathBuf::from(std::env::var_os("ProgramFiles(x86)").unwrap())
-            .join("Windows Kits/10/Debuggers/x64/cdb.exe");
+        let cdb =
+            PathBuf::from(std::env::var_os("ProgramFiles(x86)").unwrap()).join("Windows Kits/10/Debuggers/x64/cdb.exe");
         if cdb.exists() {
             let stack = run(Command::new(cdb)
                 .arg("-y")
@@ -495,12 +413,7 @@ int (*volatile callback)(void)=live;
 int (*unused_callback)(void)=dead;
 int mainCRTStartup(void) { return callback(); }
 ",
-        &[
-            "-Xclang",
-            "-cfguard",
-            "-ffunction-sections",
-            "-fdata-sections",
-        ],
+        &["-Xclang", "-cfguard", "-ffunction-sections", "-fdata-sections"],
     );
     let config = t.cc(
         "cfg-config.s",
@@ -555,8 +468,7 @@ _load_config_used:
         .arg(&config);
         if pdb {
             // lld-link ignores /PDB without /DEBUG.
-            cmd.arg("/DEBUG")
-                .arg(format!("/PDB:{}", t.path("cfg.pdb").display()));
+            cmd.arg("/DEBUG").arg(format!("/PDB:{}", t.path("cfg.pdb").display()));
         }
         run(&mut cmd);
         let directory = pe_data_directory(&output, 10);
@@ -568,21 +480,10 @@ _load_config_used:
         assert_eq!(read_u64(&config, 168), 0);
         let table = read_u64(&config, 128) - 0x140000000;
         let fids = read_at_rva(&output, table, count as usize * 4);
-        let values: Vec<_> = (0..fids.len())
-            .step_by(4)
-            .map(|at| read_u32(&fids, at))
-            .collect();
+        let values: Vec<_> = (0..fids.len()).step_by(4).map(|at| read_u32(&fids, at)).collect();
         assert!(values.windows(2).all(|v| v[0] < v[1]));
         assert!(values.iter().all(|rva| rva % 16 == 0));
-        let dump = readobj(
-            &[
-                "--coff-load-config",
-                "--coff-debug-directory",
-                "--file-headers",
-                "--sections",
-            ],
-            &output,
-        );
+        let dump = readobj(&["--coff-load-config", "--coff-debug-directory", "--file-headers", "--sections"], &output);
         assert!(dump.contains("CF_INSTRUMENTED"), "{dump}");
         assert!(dump.contains("CET_COMPAT"), "{dump}");
         assert!(!dump.contains("Name: .gfids"), "{dump}");
@@ -598,20 +499,20 @@ fn executable_import_library_is_optional_without_exports() {
     }
     let t = P::new();
     for exported in [false, true] {
-        let obj = t.cc("exe-exports.c", if exported {
-            "__declspec(dllexport) int answer(void) { return 42; } int entry(void) { return answer(); }"
-        } else { "int entry(void) { return 42; }" });
+        let obj = t.cc(
+            "exe-exports.c",
+            if exported {
+                "__declspec(dllexport) int answer(void) { return 42; } int entry(void) { return answer(); }"
+            } else {
+                "int entry(void) { return 42; }"
+            },
+        );
         for (name, linker) in ["bald", "lld"].into_iter().zip(linkers()) {
             let image = t.path(&format!("{name}-exports.exe"));
             let library = t.path(&format!("{name}-exports.lib"));
             std::fs::write(&library, b"preserve if no exports").unwrap();
             run(Command::new(linker)
-                .args([
-                    "/ENTRY:entry",
-                    "/SUBSYSTEM:CONSOLE",
-                    "/NODEFAULTLIB",
-                    "/VERSION:7.42",
-                ])
+                .args(["/ENTRY:entry", "/SUBSYSTEM:CONSOLE", "/NODEFAULTLIB", "/VERSION:7.42"])
                 .arg(format!("/OUT:{}", image.display()))
                 .arg(format!("/IMPLIB:{}", library.display()))
                 .arg(&obj));
@@ -642,33 +543,19 @@ fn side_by_side_manifest_is_written_beside_or_at_manifestfile() {
     let obj = t.cc("manifest-entry.c", "int entry(void) { return 42; }");
     let link = |extra: &[String]| {
         run(Command::new(env!("CARGO_BIN_EXE_bald"))
-            .args([
-                "/ENTRY:entry",
-                "/SUBSYSTEM:CONSOLE",
-                "/NODEFAULTLIB",
-                "/MANIFEST",
-            ])
+            .args(["/ENTRY:entry", "/SUBSYSTEM:CONSOLE", "/NODEFAULTLIB", "/MANIFEST"])
             .args(extra)
             .arg(format!("/OUT:{}", t.path("app.exe").display()))
             .arg(&obj));
     };
     link(&["/MANIFESTDEPENDENCY:type='win32' name='Example.Assembly'".into()]);
     let beside = std::fs::read_to_string(t.path("app.exe.manifest")).unwrap();
-    assert!(
-        beside.contains("requestedExecutionLevel level=\"asInvoker\""),
-        "{beside}"
-    );
-    assert!(
-        beside.contains("<assemblyIdentity type='win32' name='Example.Assembly'/>"),
-        "{beside}"
-    );
+    assert!(beside.contains("requestedExecutionLevel level=\"asInvoker\""), "{beside}");
+    assert!(beside.contains("<assemblyIdentity type='win32' name='Example.Assembly'/>"), "{beside}");
     let dump = readobj(&["--coff-resources"], &t.path("app.exe"));
     assert!(!dump.contains("MANIFEST"), "{dump}");
     let named = t.path("intermediate.manifest");
-    link(&[
-        format!("/MANIFESTFILE:{}", named.display()),
-        "/MANIFESTUAC:NO".into(),
-    ]);
+    link(&[format!("/MANIFESTFILE:{}", named.display()), "/MANIFESTUAC:NO".into()]);
     let written = std::fs::read_to_string(&named).unwrap();
     assert!(!written.contains("trustInfo"), "{written}");
     link(&["/MANIFEST:NO".into()]);
@@ -703,33 +590,21 @@ fn explicit_manifest_resource_id_overrides_exe_and_dll_defaults() {
 
 #[test]
 fn resource_inputs_merge_and_manifests_are_embedded() {
-    let cvtres = if cfg!(windows) {
-        "cvtres.exe"
-    } else {
-        "llvm-cvtres"
-    };
+    let cvtres = if cfg!(windows) { "cvtres.exe" } else { "llvm-cvtres" };
     if !tools() || !has("llvm-rc") || !has(cvtres) {
         eprintln!("skipping: LLVM resource tools unavailable");
         return;
     }
     let t = P::new();
-    let obj = t.cc(
-        "resource-entry.c",
-        "int mainCRTStartup(void) { return 42; }",
-    );
+    let obj = t.cc("resource-entry.c", "int mainCRTStartup(void) { return 42; }");
     for (name, id, value) in [("first", 101, 171), ("second", 102, 187)] {
         let rc = t.path(&format!("{name}.rc"));
         std::fs::write(
             &rc,
-            format!(
-                "LANGUAGE 9,1\n{id} RCDATA {{ {value}, 2, 3 }}\n{name}_icon RCDATA {{ 7, 8, 9 }}\n"
-            ),
+            format!("LANGUAGE 9,1\n{id} RCDATA {{ {value}, 2, 3 }}\n{name}_icon RCDATA {{ 7, 8, 9 }}\n"),
         )
         .unwrap();
-        run(Command::new("llvm-rc")
-            .arg("/fo")
-            .arg(t.path(&format!("{name}.res")))
-            .arg(rc));
+        run(Command::new("llvm-rc").arg("/fo").arg(t.path(&format!("{name}.res"))).arg(rc));
     }
     std::fs::write(t.path("ui.manifest"),r#"<assembly xmlns="urn:schemas-microsoft-com:asm.v1" manifestVersion="1.0"><trustInfo xmlns="urn:schemas-microsoft-com:asm.v3"><security><requestedPrivileges><requestedExecutionLevel level="asInvoker" uiAccess="false"/></requestedPrivileges></security></trustInfo></assembly>"#).unwrap();
     std::fs::write(t.path("controls.manifest"),r#"<assembly xmlns="urn:schemas-microsoft-com:asm.v1" manifestVersion="1.0"><dependency><dependentAssembly><assemblyIdentity type="win32" name="Microsoft.Windows.Common-Controls" version="6.0.0.0" processorArchitecture="*" publicKeyToken="6595b64144ccf1df" language="*"/></dependentAssembly></dependency></assembly>"#).unwrap();
@@ -750,14 +625,8 @@ fn resource_inputs_merge_and_manifests_are_embedded() {
         ])
         .arg(format!("/OUT:{}", output.display()))
         .arg(format!("/PDB:{}", pdb.display()))
-        .arg(format!(
-            "/MANIFESTINPUT:{}",
-            t.path("ui.manifest").display()
-        ))
-        .arg(format!(
-            "/MANIFESTINPUT:{}",
-            t.path("controls.manifest").display()
-        ))
+        .arg(format!("/MANIFESTINPUT:{}", t.path("ui.manifest").display()))
+        .arg(format!("/MANIFESTINPUT:{}", t.path("controls.manifest").display()))
         .arg(obj)
         .arg(t.path("first.res"))
         .arg(t.path("second.obj"));
@@ -770,13 +639,7 @@ fn resource_inputs_merge_and_manifests_are_embedded() {
     assert_eq!(std::fs::read(&output).unwrap(), first_image);
     assert_eq!(std::fs::read(&pdb).unwrap(), first_pdb);
     let dump = readobj(&["--coff-resources"], &output);
-    for text in [
-        "(ID 101)",
-        "(ID 102)",
-        "MANIFEST",
-        "FIRST_ICON",
-        "SECOND_ICON",
-    ] {
+    for text in ["(ID 101)", "(ID 102)", "MANIFEST", "FIRST_ICON", "SECOND_ICON"] {
         assert!(dump.contains(text), "{dump}");
     }
     let resource = pe_section_bytes(&output, b".rsrc");
@@ -791,11 +654,7 @@ fn resource_inputs_merge_and_manifests_are_embedded() {
             .arg("/nologo")
             .arg(format!("/inputresource:{};#1", output.display()))
             .arg(format!("/out:{}", manifest.display())));
-        assert!(
-            std::fs::read_to_string(manifest)
-                .unwrap()
-                .contains("Microsoft.Windows.Common-Controls")
-        );
+        assert!(std::fs::read_to_string(manifest).unwrap().contains("Microsoft.Windows.Common-Controls"));
     }
 }
 
@@ -805,22 +664,13 @@ fn standalone_manifest_resources_are_readable_for_exes_dlls_and_arm64() {
         return;
     }
     let t = P::new();
-    for (machine, target) in [
-        ("X64", "x86_64-pc-windows-msvc"),
-        ("ARM64", "aarch64-pc-windows-msvc"),
-    ] {
+    for (machine, target) in [("X64", "x86_64-pc-windows-msvc"), ("ARM64", "aarch64-pc-windows-msvc")] {
         let object = t.cc_target(target, "manifest-entry.c", "int entry(void) { return 42; }");
         for dll in [false, true] {
             let output = t.path("manifest.exe");
             let mut command = Command::new(bald_executable());
             command
-                .args([
-                    "--no-fork",
-                    "/ENTRY:entry",
-                    "/SUBSYSTEM:CONSOLE",
-                    "/MANIFEST:EMBED",
-                    "/TIMESTAMP:123",
-                ])
+                .args(["--no-fork", "/ENTRY:entry", "/SUBSYSTEM:CONSOLE", "/MANIFEST:EMBED", "/TIMESTAMP:123"])
                 .arg(format!("/MACHINE:{machine}"))
                 .arg(format!("/OUT:{}", output.display()))
                 .arg(&object);
@@ -836,17 +686,9 @@ fn standalone_manifest_resources_are_readable_for_exes_dlls_and_arm64() {
                 let manifest = t.path("readback.xml");
                 run(Command::new("mt.exe")
                     .arg("/nologo")
-                    .arg(format!(
-                        "/inputresource:{};#{}",
-                        output.display(),
-                        if dll { 2 } else { 1 }
-                    ))
+                    .arg(format!("/inputresource:{};#{}", output.display(), if dll { 2 } else { 1 }))
                     .arg(format!("/out:{}", manifest.display())));
-                assert!(
-                    std::fs::read_to_string(manifest)
-                        .unwrap()
-                        .contains("asInvoker")
-                );
+                assert!(std::fs::read_to_string(manifest).unwrap().contains("asInvoker"));
             }
         }
     }
@@ -899,13 +741,7 @@ _load_config_used:
             for linker in linkers() {
                 let image = t.path("ehcont.exe");
                 run(Command::new(&linker)
-                    .args([
-                        "/ENTRY:entry",
-                        "/NODEFAULTLIB",
-                        "/SUBSYSTEM:CONSOLE",
-                        "/OPT:REF,NOICF",
-                        mode,
-                    ])
+                    .args(["/ENTRY:entry", "/NODEFAULTLIB", "/SUBSYSTEM:CONSOLE", "/OPT:REF,NOICF", mode])
                     .arg(format!("/OUT:{}", image.display()))
                     .arg(&object));
                 let (rva, size) = pe_data_directory(&image, 10);
@@ -926,19 +762,11 @@ _load_config_used:
                 }
             }
         }
-        let malformed = t.cc_target(
-            target,
-            "bad-ehcont.s",
-            &source.replace(".symidx continuation", ".long 0x7fffffff"),
-        );
+        let malformed =
+            t.cc_target(target, "bad-ehcont.s", &source.replace(".symidx continuation", ".long 0x7fffffff"));
         let error = run_err(
             Command::new(bald_executable())
-                .args([
-                    "--no-fork",
-                    "/ENTRY:entry",
-                    "/SUBSYSTEM:CONSOLE",
-                    "/GUARD:EHCONT",
-                ])
+                .args(["--no-fork", "/ENTRY:entry", "/SUBSYSTEM:CONSOLE", "/GUARD:EHCONT"])
                 .arg(format!("/OUT:{}", t.path("invalid.exe").display()))
                 .arg(malformed),
         );
@@ -986,10 +814,7 @@ addresses:
         let object = t.cc_target(target, "callgraph.s", source);
         let profile = t.path("calls.txt");
         std::fs::write(&profile, "cold hot 100000\n").unwrap();
-        for (mode, expected) in [
-            ("/call-graph-profile-sort", [0, 1, 2]),
-            ("/call-graph-profile-sort:no", [2, 1, 0]),
-        ] {
+        for (mode, expected) in [("/call-graph-profile-sort", [0, 1, 2]), ("/call-graph-profile-sort:no", [2, 1, 0])] {
             for linker in linkers() {
                 let image = t.path("callgraph.exe");
                 run(Command::new(&linker)
@@ -1003,10 +828,7 @@ addresses:
                     ])
                     .arg(format!("/out:{}", image.display()))
                     .arg(&object));
-                let dump = readobj(
-                    &["--sections", "--hex-dump=.rdata", "--hex-dump=.data"],
-                    &image,
-                );
+                let dump = readobj(&["--sections", "--hex-dump=.rdata", "--hex-dump=.data"], &image);
                 assert!(!dump.contains("Name: .llvm.call"), "{dump}");
                 let rdata = pe_section_bytes(&image, b".rdata");
                 let values = [0, 8, 16].map(|at| read_u64(&rdata, at));
@@ -1014,44 +836,21 @@ addresses:
                 order.sort_by_key(|&i| values[i]);
                 // LLD still counts the very hot edge from the discarded caller.
                 // bald builds its graph from live sections only.
-                let expected = if is_lld(&linker) && mode == "/call-graph-profile-sort" {
-                    [2, 0, 1]
-                } else {
-                    expected
-                };
+                let expected = if is_lld(&linker) && mode == "/call-graph-profile-sort" { [2, 0, 1] } else { expected };
                 assert_eq!(order, expected, "{linker:?} {mode}: {values:x?}");
-                assert_eq!(
-                    &pe_section_bytes(&image, b".data")[..8],
-                    &[11, 0, 0, 0, 22, 0, 0, 0]
-                );
+                assert_eq!(&pe_section_bytes(&image, b".data")[..8], &[11, 0, 0, 0, 22, 0, 0, 0]);
             }
         }
         let image = t.path("named-profile.exe");
         run(Command::new(bald_executable())
-            .args([
-                "--no-fork",
-                "/entry:entry",
-                "/subsystem:console",
-                "/opt:ref,noicf",
-                "/include:addresses",
-            ])
+            .args(["--no-fork", "/entry:entry", "/subsystem:console", "/opt:ref,noicf", "/include:addresses"])
             .arg(format!("/call-graph-ordering-file:{}", profile.display()))
             .arg(format!("/out:{}", image.display()))
             .arg(&object));
         let dump = run(Command::new("llvm-objdump").arg("-d").arg(&image));
         // The named cold->hot edge dominates the embedded entry->hot edge.
-        let first = dump
-            .lines()
-            .find(|line| line.contains(':') && line.contains("\tret"))
-            .unwrap();
-        assert!(
-            first.contains(if target.starts_with("aarch64") {
-                "1004:"
-            } else {
-                "1001:"
-            }),
-            "{dump}"
-        );
+        let first = dump.lines().find(|line| line.contains(':') && line.contains("\tret")).unwrap();
+        assert!(first.contains(if target.starts_with("aarch64") { "1004:" } else { "1001:" }), "{dump}");
         // Patch a valid object so only the profile's symbol index is malformed.
         let mut bad_bytes = std::fs::read(&object).unwrap();
         let profile_offset = {
@@ -1075,10 +874,7 @@ addresses:
                 .arg(format!("/out:{}", image.display()))
                 .arg(bad),
         );
-        assert!(
-            error.contains("call-graph symbol index is out of range"),
-            "{error}"
-        );
+        assert!(error.contains("call-graph symbol index is out of range"), "{error}");
     }
 }
 
@@ -1113,21 +909,13 @@ fn fixed_images_and_optional_security_flags_match_lld() {
                             .arg(&object),
                     );
                     assert!(
-                        error
-                            .to_ascii_lowercase()
-                            .contains("not compatible with arm64"),
+                        error.to_ascii_lowercase().contains("not compatible with arm64"),
                         "{linker:?}: {flags:?}: {error}"
                     );
                     continue;
                 }
                 run(Command::new(linker)
-                    .args([
-                        "/ENTRY:entry",
-                        "/NODEFAULTLIB",
-                        "/SUBSYSTEM:CONSOLE",
-                        "/ALIGN:16384",
-                        "/FILEALIGN:1024",
-                    ])
+                    .args(["/ENTRY:entry", "/NODEFAULTLIB", "/SUBSYSTEM:CONSOLE", "/ALIGN:16384", "/FILEALIGN:1024"])
                     .args(&flags)
                     .arg(format!("/OUT:{}", image.display()))
                     .arg(&object));
@@ -1185,10 +973,7 @@ int api(void){return 1;} int hidden(void){return 2;} int secret(void){return 3;}
         .arg(format!("/OUT:{}", image.display()))
         .arg(&object));
     let dump = readobj(&["--coff-exports"], &image);
-    let names: Vec<_> = dump
-        .lines()
-        .filter_map(|l| l.trim().strip_prefix("Name: "))
-        .collect();
+    let names: Vec<_> = dump.lines().filter_map(|l| l.trim().strip_prefix("Name: ")).collect();
     assert_eq!(names, ["api"], "{dump}");
 }
 
@@ -1204,12 +989,7 @@ fn aligncomm_directives_raise_common_symbol_alignment() {
         let source = format!(
             "#pragma comment(linker, \"{directive}\")\nchar a0; char buf[3];\nint api(void){{return a0+buf[0];}}\n"
         );
-        let object = t.cc_flags(
-            "x86_64-pc-windows-msvc",
-            "commons.c",
-            &source,
-            &["-fcommon"],
-        );
+        let object = t.cc_flags("x86_64-pc-windows-msvc", "commons.c", &source, &["-fcommon"]);
         let image = t.path("commons.dll");
         let output = Command::new(bald_executable())
             .args(["--no-fork", "/DLL", "/NOENTRY", "/EXPORT:buf,DATA"])
@@ -1231,10 +1011,7 @@ fn aligncomm_directives_raise_common_symbol_alignment() {
     assert_eq!(rva % 64, 0, "{dump}");
     let (output, _) = link("-aligncomm:buf");
     assert!(!output.status.success());
-    assert!(
-        String::from_utf8_lossy(&output.stderr).contains("invalid /ALIGNCOMM"),
-        "{output:?}"
-    );
+    assert!(String::from_utf8_lossy(&output.stderr).contains("invalid /ALIGNCOMM"), "{output:?}");
 }
 
 #[test]
@@ -1243,8 +1020,12 @@ fn mingw_export_filters_and_def_sections_share_native_semantics() {
         return;
     }
     let t = P::new();
-    let library_object=t.cc_flags("x86_64-pc-windows-msvc","private.c",
-        "int needed(void){return 40;} int keep_explicit(void){return 2;} int internal(void){return 99;}", &["-ffunction-sections"]);
+    let library_object = t.cc_flags(
+        "x86_64-pc-windows-msvc",
+        "private.c",
+        "int needed(void){return 40;} int keep_explicit(void){return 2;} int internal(void){return 99;}",
+        &["-ffunction-sections"],
+    );
     let object = t.cc_flags(
         "x86_64-pc-windows-msvc",
         "exports.c",
@@ -1258,17 +1039,18 @@ int hidden(void){return 11;}
         &["-ffunction-sections", "-fdata-sections"],
     );
     let definition = t.path("filtered.def");
-    std::fs::write(&definition,"LIBRARY filtered\nEXPORTS keep_explicit\nSECTIONS protect READ\nSEGMENTS\n.rdata CLASS ignored READ WRITE\n").unwrap();
+    std::fs::write(
+        &definition,
+        "LIBRARY filtered\nEXPORTS keep_explicit\nSECTIONS protect READ\nSEGMENTS\n.rdata CLASS ignored READ WRITE\n",
+    )
+    .unwrap();
     let consumer = t.cc(
         "filtered-consumer.c",
         "__declspec(dllimport) int api(void); __declspec(dllimport) int keep_explicit(void); int entry(void){return api()+keep_explicit();}",
     );
     for thin in [false, true] {
         let library = t.path(if thin { "thin.a" } else { "private.a" });
-        run(Command::new("llvm-ar")
-            .arg(if thin { "rcsT" } else { "rcs" })
-            .arg(&library)
-            .arg(&library_object));
+        run(Command::new("llvm-ar").arg(if thin { "rcsT" } else { "rcs" }).arg(&library).arg(&library_object));
         for exclude in [library.file_name().unwrap().to_str().unwrap(), "ALL"] {
             let image = t.path("filtered.dll");
             let implib = t.path("filtered.lib");
@@ -1287,10 +1069,7 @@ int hidden(void){return 11;}
                 .arg(format!("/IMPLIB:{}", implib.display()))
                 .args([&object, &library]));
             let dump = readobj(&["--coff-exports"], &image);
-            let names: Vec<_> = dump
-                .lines()
-                .filter_map(|l| l.trim().strip_prefix("Name: "))
-                .collect();
+            let names: Vec<_> = dump.lines().filter_map(|l| l.trim().strip_prefix("Name: ")).collect();
             assert_eq!(names, ["api", "keep_explicit"]);
             let section_dump = readobj(&["--sections"], &image);
             let protected = section_block(&section_dump, "protect");
@@ -1303,11 +1082,7 @@ int hidden(void){return 11;}
     }
     for text in ["SECTIONS .rdata\n", "SECTIONS .rdata INVALID\n"] {
         std::fs::write(&definition, text).unwrap();
-        let error = run_err(
-            Command::new(bald_executable())
-                .arg(format!("/DEF:{}", definition.display()))
-                .arg(&object),
-        );
+        let error = run_err(Command::new(bald_executable()).arg(format!("/DEF:{}", definition.display())).arg(&object));
         assert!(error.contains("section attribute"), "{error}");
     }
 }
@@ -1340,11 +1115,7 @@ fn tls_directory_carries_the_tls_alignment() {
     let ours = t.link_bald("tls.exe", "entry", &[&object]);
     let theirs = t.link_lld("tls_lld.exe", "entry", &[&object]);
     assert_eq!(flags(&ours), flags(&theirs));
-    assert!(
-        flags(&ours)[1].contains("IMAGE_SCN_ALIGN_64BYTES"),
-        "{:?}",
-        flags(&ours)
-    );
+    assert!(flags(&ours)[1].contains("IMAGE_SCN_ALIGN_64BYTES"), "{:?}", flags(&ours));
 }
 
 /// The PDB as lld-link writes it: publics for each import's `__imp_` slot
@@ -1358,9 +1129,7 @@ fn pdb_publics_and_module_names_match_lld_link() {
         return;
     }
     let t = P::new();
-    if t.import_lib("kernel32", &["ExitProcess", "GetLastError"])
-        .is_none()
-    {
+    if t.import_lib("kernel32", &["ExitProcess", "GetLastError"]).is_none() {
         eprintln!("skipping: llvm-dlltool unavailable");
         return;
     }
@@ -1383,28 +1152,19 @@ fn pdb_publics_and_module_names_match_lld_link() {
         let pdb = t.path(&format!("{name}.pdb"));
         run(Command::new(linker)
             .current_dir(t.dir.path())
-            .args([
-                "/entry:entry",
-                "/subsystem:console",
-                "/nodefaultlib",
-                "/debug",
-            ])
+            .args(["/entry:entry", "/subsystem:console", "/nodefaultlib", "/debug"])
             .arg(format!("/out:{}", exe.display()))
             .arg(format!("/pdb:{}", pdb.display()))
             // Relative inputs: the PDB names them absolutely.
             .args(["k.obj", "helper.lib", "kernel32.lib"]));
-        let publics: Vec<String> = run(Command::new("llvm-pdbutil")
-            .args(["dump", "--publics"])
-            .arg(&pdb))
-        .lines()
-        .filter_map(|line| {
-            let name = line.split('`').nth(1)?;
-            Some(name.to_owned())
-        })
-        .collect();
-        let modules = run(Command::new("llvm-pdbutil")
-            .args(["dump", "--modules"])
-            .arg(&pdb));
+        let publics: Vec<String> = run(Command::new("llvm-pdbutil").args(["dump", "--publics"]).arg(&pdb))
+            .lines()
+            .filter_map(|line| {
+                let name = line.split('`').nth(1)?;
+                Some(name.to_owned())
+            })
+            .collect();
+        let modules = run(Command::new("llvm-pdbutil").args(["dump", "--modules"]).arg(&pdb));
         (publics, modules)
     };
     let [bald, lld] = linkers();
@@ -1456,20 +1216,12 @@ fn lld_link_keeps_gnu_script_sections_apart() {
     };
     let image = t.path("gnu_sections.exe");
     run(Command::new(bald_executable())
-        .args([
-            "--no-fork",
-            "/entry:entry",
-            "/subsystem:console",
-            "/nodefaultlib",
-        ])
+        .args(["--no-fork", "/entry:entry", "/subsystem:console", "/nodefaultlib"])
         .arg(format!("/out:{}", image.display()))
         .arg(&object));
     let ours = sections(&image);
     assert!(ours.iter().any(|name| name == ".data2"), "{ours:?}");
-    assert!(
-        ours.iter().any(|name| name.starts_with(".gcc_exc")),
-        "{ours:?}"
-    );
+    assert!(ours.iter().any(|name| name.starts_with(".gcc_exc")), "{ours:?}");
     let theirs = sections(&t.link_lld("gnu_sections_lld.exe", "entry", &[&object]));
     assert_eq!(ours.len(), theirs.len(), "{ours:?} {theirs:?}");
 }
@@ -1489,12 +1241,7 @@ fn pe_images_are_created_executable() {
     for (name, extra) in [("plain.exe", None), ("debug.exe", Some("/debug"))] {
         let image = t.path(name);
         run(Command::new(bald_executable())
-            .args([
-                "--no-fork",
-                "/entry:entry",
-                "/subsystem:console",
-                "/nodefaultlib",
-            ])
+            .args(["--no-fork", "/entry:entry", "/subsystem:console", "/nodefaultlib"])
             .args(extra)
             .arg(format!("/out:{}", image.display()))
             .arg(&object));
@@ -1516,17 +1263,9 @@ fn lld_link_response_files_keep_backslashes() {
     let named = t.path("named.rsp");
     std::fs::write(&named, r"C:\nonexist\p.obj /entry:main /subsystem:console").unwrap();
     let whole = t.path("whole.rsp");
-    std::fs::write(
-        &whole,
-        format!(r"/out:{} C:\nonexist\p.obj /entry:main", out.display()),
-    )
-    .unwrap();
+    std::fs::write(&whole, format!(r"/out:{} C:\nonexist\p.obj /entry:main", out.display())).unwrap();
     for (program, response) in [(driver, named), (bald_executable(), whole)] {
-        let error = run_err(
-            Command::new(program)
-                .arg("--no-fork")
-                .arg(format!("@{}", response.display())),
-        );
+        let error = run_err(Command::new(program).arg("--no-fork").arg(format!("@{}", response.display())));
         assert!(error.contains(r"C:\nonexist\p.obj"), "{error}");
     }
 }
@@ -1574,10 +1313,7 @@ fn batched_ordinary_merges_preserve_thousands_of_relocated_subsections() {
         let first = read_u64(&data, 0);
         let last = read_u64(&data, 8);
         assert_eq!(last - first, 4095 * 4);
-        assert_eq!(
-            section_characteristics(&image, b"target\0\0") & 0x80000000,
-            0
-        );
+        assert_eq!(section_characteristics(&image, b"target\0\0") & 0x80000000, 0);
         assert_runs_42(&image);
         contents.push(bytes);
     }

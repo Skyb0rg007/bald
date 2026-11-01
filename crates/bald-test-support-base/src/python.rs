@@ -10,10 +10,7 @@ pub fn command() -> Command {
 }
 
 pub fn available() -> bool {
-    command()
-        .arg("--version")
-        .output()
-        .is_ok_and(|output| output.status.success())
+    command().arg("--version").output().is_ok_and(|output| output.status.success())
 }
 
 pub fn run(script: &str, arguments: &[&OsStr]) -> io::Result<Output> {

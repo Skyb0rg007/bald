@@ -37,14 +37,7 @@ fn identical_images_cannot_revive_snapshots_from_an_earlier_policy() {
             ])
             .arg(t.path("out"))
             .args([t.path("foo.o"), t.path("bar.o")])
-            .env(
-                "BALD_CACHE",
-                if fresh {
-                    "0".into()
-                } else {
-                    t.path("cache").into_os_string()
-                },
-            )
+            .env("BALD_CACHE", if fresh { "0".into() } else { t.path("cache").into_os_string() })
             .output()
             .unwrap();
         assert_success(&output, "policy transition");

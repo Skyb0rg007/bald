@@ -6,10 +6,7 @@ const N: usize = 100_000;
 #[test]
 #[cfg_attr(any(target_os = "emscripten", target_family = "wasm"), ignore)]
 fn par_bridge_recursion() {
-    let pool = rayon::ThreadPoolBuilder::new()
-        .num_threads(10)
-        .build()
-        .unwrap();
+    let pool = rayon::ThreadPoolBuilder::new().num_threads(10).build().unwrap();
 
     let seq: Vec<_> = (0..N).map(|i| (i, i.to_string())).collect();
 

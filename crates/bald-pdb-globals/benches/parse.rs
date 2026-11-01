@@ -14,9 +14,7 @@ fn baseline(gsi: &[u8]) -> Result<Vec<Vec<u32>>> {
         .0
         .iter()
         .map(|entry| {
-            u32::from_le_bytes(entry[..4].try_into().unwrap())
-                .checked_sub(1)
-                .context("invalid globals hash entry")
+            u32::from_le_bytes(entry[..4].try_into().unwrap()).checked_sub(1).context("invalid globals hash entry")
         })
         .collect::<Result<_>>()?;
     let bitmap = 16 + size;
@@ -32,10 +30,7 @@ fn baseline(gsi: &[u8]) -> Result<Vec<Vec<u32>>> {
     }
     for (i, &(b, first)) in present.iter().enumerate() {
         let last = present.get(i + 1).map_or(offsets.len(), |next| next.1);
-        buckets[b] = offsets
-            .get(first..last)
-            .context("invalid globals hash bucket")?
-            .to_vec();
+        buckets[b] = offsets.get(first..last).context("invalid globals hash bucket")?.to_vec();
     }
     Ok(buckets)
 }
@@ -43,14 +38,8 @@ fn baseline(gsi: &[u8]) -> Result<Vec<Vec<u32>>> {
 fn main() {
     for count in [0, 32, 16384, 262144] {
         let names: Vec<_> = (0..count).map(|i| format!("scope::{i}")).collect();
-        let entries: Vec<_> = names
-            .iter()
-            .enumerate()
-            .map(|(i, n)| Entry {
-                name: n.as_bytes(),
-                offset: (i * 4) as u32,
-            })
-            .collect();
+        let entries: Vec<_> =
+            names.iter().enumerate().map(|(i, n)| Entry { name: n.as_bytes(), offset: (i * 4) as u32 }).collect();
         let bytes = hash_stream(&entries).unwrap();
         let mut times = [Vec::new(), Vec::new()];
         for pair in 0..31 {

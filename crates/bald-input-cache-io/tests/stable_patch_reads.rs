@@ -9,15 +9,11 @@ fn known_size_reads_preserve_bytes_times_and_limits_at_buffer_boundaries() {
         let bytes: Vec<_> = (0..len).map(|i| (i * 37 + 11) as u8).collect();
         fs::write(&path, &bytes).unwrap();
         let before = stat_file(&File::open(&path).unwrap()).unwrap();
-        let (read, time) =
-            read_stable_patch_candidate(path.to_str().unwrap(), before, len as u64).unwrap();
+        let (read, time) = read_stable_patch_candidate(path.to_str().unwrap(), before, len as u64).unwrap();
         assert_eq!(read, bytes, "len={len}");
         assert_eq!(time.mtime_ns, before.mtime_ns);
         if len != 0 {
-            assert!(
-                read_stable_patch_candidate(path.to_str().unwrap(), before, len as u64 - 1)
-                    .is_none()
-            );
+            assert!(read_stable_patch_candidate(path.to_str().unwrap(), before, len as u64 - 1).is_none());
         }
     }
 }
@@ -30,10 +26,7 @@ fn known_size_reads_refuse_truncated_and_grown_files() {
         fs::write(&path, vec![1; 21160]).unwrap();
         let before = stat_file(&File::open(&path).unwrap()).unwrap();
         fs::write(&path, vec![2; new_len]).unwrap();
-        assert!(
-            read_stable_patch_candidate(path.to_str().unwrap(), before, 21160).is_none(),
-            "new_len={new_len}"
-        );
+        assert!(read_stable_patch_candidate(path.to_str().unwrap(), before, 21160).is_none(), "new_len={new_len}");
     }
 }
 
@@ -47,12 +40,7 @@ fn known_size_reads_refuse_same_length_replacement_with_the_old_timestamp() {
     let before = stat_file(&file).unwrap();
     let modified = file.metadata().unwrap().modified().unwrap();
     fs::write(&replacement, vec![2; 21160]).unwrap();
-    File::options()
-        .write(true)
-        .open(&replacement)
-        .unwrap()
-        .set_times(FileTimes::new().set_modified(modified))
-        .unwrap();
+    File::options().write(true).open(&replacement).unwrap().set_times(FileTimes::new().set_modified(modified)).unwrap();
     // Close the original handle before replacement, including on Windows.
     drop(file);
     fs::rename(&replacement, &path).unwrap();

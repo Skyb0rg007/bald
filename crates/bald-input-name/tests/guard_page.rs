@@ -9,14 +9,7 @@ fn terminated_and_unterminated_names_stop_at_the_mapping_boundary() {
     let page = usize::try_from(unsafe { libc::sysconf(libc::_SC_PAGESIZE) }).unwrap();
     // SAFETY: create an owned anonymous reservation; no live memory is replaced.
     let mapping = unsafe {
-        libc::mmap(
-            std::ptr::null_mut(),
-            page * 4,
-            libc::PROT_NONE,
-            libc::MAP_PRIVATE | libc::MAP_ANONYMOUS,
-            -1,
-            0,
-        )
+        libc::mmap(std::ptr::null_mut(), page * 4, libc::PROT_NONE, libc::MAP_PRIVATE | libc::MAP_ANONYMOUS, -1, 0)
     };
     assert_ne!(mapping, libc::MAP_FAILED);
     struct Reservation(*mut libc::c_void, usize);
@@ -30,10 +23,7 @@ fn terminated_and_unterminated_names_stop_at_the_mapping_boundary() {
     // SAFETY: the middle two pages is inside the owned reservation.
     let middle = unsafe { mapping.cast::<u8>().add(page) };
     // SAFETY: enable access only to the middle two pages, keeping both guards intact.
-    assert_eq!(
-        unsafe { libc::mprotect(middle.cast(), page * 2, libc::PROT_READ | libc::PROT_WRITE) },
-        0
-    );
+    assert_eq!(unsafe { libc::mprotect(middle.cast(), page * 2, libc::PROT_READ | libc::PROT_WRITE) }, 0);
     // SAFETY: this uniquely borrowed middle two pages is now readable and writable.
     let bytes = unsafe { std::slice::from_raw_parts_mut(middle, page * 2) };
     let end = bytes.len();

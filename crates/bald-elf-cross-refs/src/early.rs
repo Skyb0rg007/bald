@@ -24,62 +24,31 @@ pub(super) fn sections<'link>(
 ) -> Result<FxHashMap<Vec<u8>, SymbolSection>> {
     let assignments: Vec<_> = script
         .effective_assignments()
-        .filter(|assignment| {
-            final_symbols
-                .values
-                .contains_key(assignment.name.as_bytes())
-        })
+        .filter(|assignment| final_symbols.values.contains_key(assignment.name.as_bytes()))
         .collect();
     // declareSymbol gives every effective script name an absolute zero
     // placeholder. A forward read sees that placeholder, not its final value.
     let mut values: Values = assignments
         .iter()
-        .map(|assignment| {
-            (
-                assignment.name.as_bytes().to_vec(),
-                (0, SymbolSection::Absolute),
-            )
-        })
+        .map(|assignment| (assignment.name.as_bytes().to_vec(), (0, SymbolSection::Absolute)))
         .collect();
     let mut assigned = FxHashSet::default();
-    let output_index = OutputIndex {
-        script,
-        outputs: input.sections,
-        entries: OnceCell::new(),
-    };
-    let source = Source {
-        input,
-        resolution,
-        common_offsets: std::cell::OnceCell::new(),
-        owners,
-    };
+    let output_index = OutputIndex { script, outputs: input.sections, entries: OnceCell::new() };
+    let source = Source { input, resolution, common_offsets: std::cell::OnceCell::new(), owners };
     let regions = if script.regions().is_empty() {
         Vec::new()
     } else {
         let regions = bald_script_memory::evaluate_defined(
             script,
             input.page,
-            &|name| {
-                source
-                    .lookup(name, 0)
-                    .and_then(|(value, section)| section.is_none().then_some(value))
-            },
-            &|name| {
-                source
-                    .lookup(name, 0)
-                    .is_some_and(|(_, section)| section != Some(SectionRef::Undefined))
-            },
+            &|name| source.lookup(name, 0).and_then(|(value, section)| section.is_none().then_some(value)),
+            &|name| source.lookup(name, 0).is_some_and(|(_, section)| section != Some(SectionRef::Undefined)),
         )?;
         script
             .regions()
             .iter()
             .zip(regions)
-            .map(|(region, (origin, length))| Region {
-                name: region.name.clone(),
-                origin,
-                length,
-                cursor: origin,
-            })
+            .map(|(region, (origin, length))| Region { name: region.name.clone(), origin, length, cursor: origin })
             .collect()
     };
     for assignment in assignments {
@@ -94,15 +63,11 @@ pub(super) fn sections<'link>(
             page: input.page,
             headers: input.header_size,
         };
-        let (value, section) =
-            bald_script_expr::eval::eval_in_section(&assignment.expr, &env, None)?;
+        let (value, section) = bald_script_expr::eval::eval_in_section(&assignment.expr, &env, None)?;
         assigned.insert(assignment.name.as_bytes().to_vec());
         values.insert(assignment.name.as_bytes().to_vec(), (value, section));
     }
-    Ok(values
-        .into_iter()
-        .map(|(name, (_, section))| (name, section))
-        .collect())
+    Ok(values.into_iter().map(|(name, (_, section))| (name, section)).collect())
 }
 
 struct Phase<'a, 'script, 'link> {
@@ -133,11 +98,7 @@ impl OutputIndex<'_> {
                 .commands()
                 .iter()
                 .filter_map(|command| {
-                    if let Command::Output(output) = command {
-                        Some((output.name.as_bytes(), None))
-                    } else {
-                        None
-                    }
+                    if let Command::Output(output) = command { Some((output.name.as_bytes(), None)) } else { None }
                 })
                 .collect();
             for (at, output) in self.outputs.iter().enumerate() {
@@ -166,10 +127,7 @@ impl BaseEnv for Phase<'_, '_, '_> {
         (self.dot_section(), true)
     }
     fn symbol(&self, name: &[u8]) -> Option<u64> {
-        self.values
-            .get(name)
-            .map(|(value, _)| *value)
-            .or_else(|| self.source.lookup(name, 0).map(|(value, _)| value))
+        self.values.get(name).map(|(value, _)| *value).or_else(|| self.source.lookup(name, 0).map(|(value, _)| value))
     }
     fn symbol_section(&self, name: &[u8]) -> Option<SectionRef> {
         self.symbol_provenance(name).0
@@ -185,10 +143,7 @@ impl BaseEnv for Phase<'_, '_, '_> {
                 SymbolSection::Absolute => (None, SymbolOrigin::Ordinary),
             };
         }
-        (
-            self.source.lookup(name, 0).and_then(|(_, section)| section),
-            SymbolOrigin::Input,
-        )
+        (self.source.lookup(name, 0).and_then(|(_, section)| section), SymbolOrigin::Input)
     }
     fn defined(&self, name: &[u8]) -> bool {
         if self.script.cli_defined.contains(self.script.lld, name) {
@@ -197,9 +152,7 @@ impl BaseEnv for Phase<'_, '_, '_> {
         if self.values.contains_key(name) {
             self.assigned.contains(name)
         } else {
-            self.source
-                .lookup(name, 0)
-                .is_some_and(|(_, section)| section != Some(SectionRef::Undefined))
+            self.source.lookup(name, 0).is_some_and(|(_, section)| section != Some(SectionRef::Undefined))
         }
     }
     fn section(&self, name: &[u8]) -> Option<(u64, u64)> {
@@ -209,12 +162,7 @@ impl BaseEnv for Phase<'_, '_, '_> {
         self.output_index.get().contains_key(name)
     }
     fn section_identity(&self, name: &[u8]) -> SectionRef {
-        self.output_index
-            .get()
-            .get(name)
-            .copied()
-            .flatten()
-            .map_or_else(|| name.into(), SectionRef::Output)
+        self.output_index.get().get(name).copied().flatten().map_or_else(|| name.into(), SectionRef::Output)
     }
     fn section_ref(&self, section: &SectionRef) -> Option<(u64, u64)> {
         match section {
@@ -224,19 +172,11 @@ impl BaseEnv for Phase<'_, '_, '_> {
         }
     }
     fn section_align(&self, name: &[u8]) -> Option<u64> {
-        self.output_index
-            .get()
-            .get(name)
-            .copied()
-            .flatten()
-            .map(|index| self.outputs[index as usize].align)
+        self.output_index.get().get(name).copied().flatten().map(|index| self.outputs[index as usize].align)
     }
     fn region(&self, name: &[u8]) -> Option<(u64, u64)> {
         let name = self.script.region_of(name);
-        self.regions
-            .iter()
-            .find(|region| region.name == name)
-            .map(|region| (region.origin, region.length))
+        self.regions.iter().find(|region| region.name == name).map(|region| (region.origin, region.length))
     }
     fn headers_size(&self) -> u64 {
         self.headers
@@ -284,9 +224,7 @@ impl Source<'_, '_> {
                         .output_section();
                     (
                         symbol.st_value,
-                        Some(owner.map_or(SectionRef::Undefined, |section| {
-                            SectionRef::Output(section.get())
-                        })),
+                        Some(owner.map_or(SectionRef::Undefined, |section| SectionRef::Output(section.get()))),
                     )
                 }
             }
@@ -315,21 +253,11 @@ impl Source<'_, '_> {
                 (offset, section)
             }
             Definition::LinkerDefined => {
-                if let Some(&(_, target)) = self
-                    .resolution
-                    .linker_aliases
-                    .iter()
-                    .find(|(alias, _)| *alias == name)
-                {
+                if let Some(&(_, target)) = self.resolution.linker_aliases.iter().find(|(alias, _)| *alias == name) {
                     return self.lookup(target, depth + 1);
                 }
                 let bound = bald_layout_script_bounds::bound(name, self.input.sections, 0)?;
-                (
-                    0,
-                    bound
-                        .section(self.input.sections)
-                        .map(|section| SectionRef::Output(section.get())),
-                )
+                (0, bound.section(self.input.sections).map(|section| SectionRef::Output(section.get())))
             }
             Definition::Dynamic { .. } | Definition::DiscardedCommon { .. } => (0, None),
             Definition::WeakUndef | Definition::DeferredUndef => return None,
@@ -347,15 +275,11 @@ mod tests {
 
     #[test]
     fn output_queries_lazily_keep_declarations_and_last_primary_identity() {
-        let script = bald_script_parse::parse_linking_for(
-            "SECTIONS { .empty : {} .same : {} .same : {} }",
-            None,
-            false,
-            true,
-        )
-        .unwrap()
-        .sections
-        .unwrap();
+        let script =
+            bald_script_parse::parse_linking_for("SECTIONS { .empty : {} .same : {} .same : {} }", None, false, true)
+                .unwrap()
+                .sections
+                .unwrap();
         let outputs = [true, false, true, false].map(|primary| OutputSection {
             mbind_node: 0,
             name: b".same".as_slice().into(),
@@ -374,11 +298,7 @@ mod tests {
             backend_metadata: bald_output_section_bits::BackendMetadata::NONE,
             script_input_policy: bald_output_section_bits::ScriptInputPolicy::NONE,
         });
-        let index = OutputIndex {
-            script: &script,
-            outputs: &outputs,
-            entries: OnceCell::new(),
-        };
+        let index = OutputIndex { script: &script, outputs: &outputs, entries: OnceCell::new() };
         assert!(index.entries.get().is_none());
         assert_eq!(index.get().get(b".empty".as_slice()), Some(&None));
         assert_eq!(index.get().get(b".same".as_slice()), Some(&Some(2)));

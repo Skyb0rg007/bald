@@ -3,10 +3,7 @@ use std::{hint::black_box, io::Read, time::Instant};
 
 fn main() {
     let args: Vec<_> = std::env::args().filter(|arg| arg != "--bench").collect();
-    let case = args
-        .get(1)
-        .map(String::as_str)
-        .unwrap_or("zlib6-65536-words");
+    let case = args.get(1).map(String::as_str).unwrap_or("zlib6-65536-words");
     let iterations: usize = args.get(2).map(|arg| arg.parse().unwrap()).unwrap_or(100);
     let mut fields = case.split('-');
     let codec = fields.next().unwrap();
@@ -32,13 +29,8 @@ fn main() {
         data.truncate(length);
         data
     };
-    rayon::ThreadPoolBuilder::new()
-        .num_threads(1)
-        .build_global()
-        .unwrap();
-    let level = codec
-        .strip_prefix("zlib")
-        .map(|value| value.parse::<u8>().unwrap());
+    rayon::ThreadPoolBuilder::new().num_threads(1).build_global().unwrap();
+    let level = codec.strip_prefix("zlib").map(|value| value.parse::<u8>().unwrap());
     if level.is_none() {
         assert_eq!(codec, "zstd");
     }
@@ -48,19 +40,14 @@ fn main() {
     };
     let encoded = run();
     let size = encoded.len();
-    let fingerprint = encoded
-        .iter()
-        .fold(0u64, |h, &b| h.wrapping_mul(31).wrapping_add(u64::from(b)));
+    let fingerprint = encoded.iter().fold(0u64, |h, &b| h.wrapping_mul(31).wrapping_add(u64::from(b)));
     let decoded = if codec.starts_with("zlib") {
         miniz_oxide::inflate::decompress_to_vec_zlib(&encoded).unwrap()
     } else {
         let mut source = encoded.as_slice();
         let mut decoded = Vec::new();
         while !source.is_empty() {
-            ruzstd::decoding::StreamingDecoder::new(&mut source)
-                .unwrap()
-                .read_to_end(&mut decoded)
-                .unwrap();
+            ruzstd::decoding::StreamingDecoder::new(&mut source).unwrap().read_to_end(&mut decoded).unwrap();
         }
         decoded
     };

@@ -35,13 +35,7 @@ struct Trace<'a> {
     reusable: Cell<bool>,
 }
 impl Trace<'_> {
-    fn read<T: Serialize>(
-        &self,
-        query: Query,
-        name: Option<&[u8]>,
-        section: Option<&SectionRef>,
-        value: T,
-    ) -> T {
+    fn read<T: Serialize>(&self, query: Query, name: Option<&[u8]>, section: Option<&SectionRef>, value: T) -> T {
         match serde_json::to_value(&value) {
             Ok(encoded) => self.reads.borrow_mut().push(Read {
                 effects: self.effects.borrow().len(),
@@ -56,7 +50,10 @@ impl Trace<'_> {
     }
 }
 impl Env for Trace<'_> {
-    fn assignment_name(&self) -> Option<&[u8]> { self.reusable.set(false); self.env.assignment_name() }
+    fn assignment_name(&self) -> Option<&[u8]> {
+        self.reusable.set(false);
+        self.env.assignment_name()
+    }
     fn lld(&self) -> bool {
         self.read(Query::Lld, None, None, self.env.lld())
     }
@@ -72,32 +69,14 @@ impl Env for Trace<'_> {
     fn symbol(&self, name: &[u8]) -> Option<u64> {
         self.read(Query::Symbol, Some(name), None, self.env.symbol(name))
     }
-    fn symbol_provenance(
-        &self,
-        name: &[u8],
-    ) -> (Option<SectionRef>, bald_script_env::SymbolOrigin) {
-        self.read(
-            Query::SymbolProvenance,
-            Some(name),
-            None,
-            self.env.symbol_provenance(name),
-        )
+    fn symbol_provenance(&self, name: &[u8]) -> (Option<SectionRef>, bald_script_env::SymbolOrigin) {
+        self.read(Query::SymbolProvenance, Some(name), None, self.env.symbol_provenance(name))
     }
     fn symbol_from_dot(&self, name: &[u8]) -> bool {
-        self.read(
-            Query::SymbolFromDot,
-            Some(name),
-            None,
-            self.env.symbol_from_dot(name),
-        )
+        self.read(Query::SymbolFromDot, Some(name), None, self.env.symbol_from_dot(name))
     }
     fn symbol_section(&self, name: &[u8]) -> Option<SectionRef> {
-        self.read(
-            Query::SymbolSection,
-            Some(name),
-            None,
-            self.env.symbol_section(name),
-        )
+        self.read(Query::SymbolSection, Some(name), None, self.env.symbol_section(name))
     }
     fn sane_expr(&self) -> bool {
         self.read(Query::SaneExpr, None, None, self.env.sane_expr())
@@ -109,87 +88,37 @@ impl Env for Trace<'_> {
         self.read(Query::Section, Some(name), None, self.env.section(name))
     }
     fn section_identity(&self, name: &[u8]) -> SectionRef {
-        self.read(
-            Query::SectionIdentity,
-            Some(name),
-            None,
-            self.env.section_identity(name),
-        )
+        self.read(Query::SectionIdentity, Some(name), None, self.env.section_identity(name))
     }
     fn section_ref(&self, section: &SectionRef) -> Option<(u64, u64)> {
-        self.read(
-            Query::SectionRef,
-            None,
-            Some(section),
-            self.env.section_ref(section),
-        )
+        self.read(Query::SectionRef, None, Some(section), self.env.section_ref(section))
     }
     fn section_exists(&self, name: &[u8]) -> bool {
-        self.read(
-            Query::SectionExists,
-            Some(name),
-            None,
-            self.env.section_exists(name),
-        )
+        self.read(Query::SectionExists, Some(name), None, self.env.section_exists(name))
     }
     fn section_has_at(&self, name: &[u8]) -> bool {
-        self.read(
-            Query::SectionHasAt,
-            Some(name),
-            None,
-            self.env.section_has_at(name),
-        )
+        self.read(Query::SectionHasAt, Some(name), None, self.env.section_has_at(name))
     }
     fn section_vma_processed(&self, name: &[u8]) -> bool {
-        self.read(
-            Query::SectionVmaProcessed,
-            Some(name),
-            None,
-            self.env.section_vma_processed(name),
-        )
+        self.read(Query::SectionVmaProcessed, Some(name), None, self.env.section_vma_processed(name))
     }
     fn section_lma(&self, name: &[u8]) -> Option<u64> {
-        self.read(
-            Query::SectionLma,
-            Some(name),
-            None,
-            self.env.section_lma(name),
-        )
+        self.read(Query::SectionLma, Some(name), None, self.env.section_lma(name))
     }
     fn region(&self, name: &[u8]) -> Option<(u64, u64)> {
         self.read(Query::Region, Some(name), None, self.env.region(name))
     }
     fn region_origin(&self, name: &[u8]) -> Option<u64> {
-        self.read(
-            Query::RegionOrigin,
-            Some(name),
-            None,
-            self.env.region_origin(name),
-        )
+        self.read(Query::RegionOrigin, Some(name), None, self.env.region_origin(name))
     }
     fn region_length(&self, name: &[u8]) -> Option<u64> {
-        self.read(
-            Query::RegionLength,
-            Some(name),
-            None,
-            self.env.region_length(name),
-        )
+        self.read(Query::RegionLength, Some(name), None, self.env.region_length(name))
     }
     fn data_segment_page_size(&self) -> u64 {
-        self.read(
-            Query::DataSegmentPageSize,
-            None,
-            None,
-            self.env.data_segment_page_size(),
-        )
+        self.read(Query::DataSegmentPageSize, None, None, self.env.data_segment_page_size())
     }
     fn relro_adjustment(&self) -> Option<bald_script_relro_types::RelroAdjustment> {
-        self.read(
-            Query::RelroAdjustment,
-            None,
-            None,
-            self.env.relro_adjustment(),
-        )
+        self.read(Query::RelroAdjustment, None, None, self.env.relro_adjustment())
     }
     fn defers(&self, name: &[u8]) -> bool {
         self.read(Query::Defers, Some(name), None, self.env.defers(name))
@@ -201,37 +130,20 @@ impl Env for Trace<'_> {
         self.read(Query::MaxPageSize, None, None, self.env.max_page_size())
     }
     fn common_page_size(&self) -> u64 {
-        self.read(
-            Query::CommonPageSize,
-            None,
-            None,
-            self.env.common_page_size(),
-        )
+        self.read(Query::CommonPageSize, None, None, self.env.common_page_size())
     }
     fn segment_start(&self, name: &str) -> Option<u64> {
-        self.read(
-            Query::SegmentStart,
-            Some(name.as_bytes()),
-            None,
-            self.env.segment_start(name),
-        )
+        self.read(Query::SegmentStart, Some(name.as_bytes()), None, self.env.segment_start(name))
     }
     fn section_align(&self, name: &[u8]) -> Option<u64> {
-        self.read(
-            Query::SectionAlign,
-            Some(name),
-            None,
-            self.env.section_align(name),
-        )
+        self.read(Query::SectionAlign, Some(name), None, self.env.section_align(name))
     }
     fn relro_enabled(&self) -> bool {
         self.read(Query::RelroEnabled, None, None, self.env.relro_enabled())
     }
     fn note_relro_end(&self, raw: u64, rounded: u64, prefix_end: u64) {
         self.env.note_relro_end(raw, rounded, prefix_end);
-        self.effects
-            .borrow_mut()
-            .push(Effect::Relro(raw, rounded, prefix_end));
+        self.effects.borrow_mut().push(Effect::Relro(raw, rounded, prefix_end));
     }
     fn note_headers_read(&self) {
         self.env.note_headers_read();
@@ -254,12 +166,7 @@ impl Env for Trace<'_> {
 }
 /// Replay a recorded read through the reader shared with the conformance test.
 fn matches(read: &Read, env: &dyn Env) -> Option<bool> {
-    let value = observe(
-        env,
-        Query::from_id(read.method)?,
-        read.name.as_deref(),
-        read.section.as_ref(),
-    )?;
+    let value = observe(env, Query::from_id(read.method)?, read.name.as_deref(), read.section.as_ref())?;
     Some(value == read.value)
 }
 pub fn eval_in_section(
@@ -290,22 +197,13 @@ pub fn eval_in_section(
         session.accept_plan("script-expressions", key, bytes);
         return Ok(record.result);
     }
-    let trace = Trace {
-        env,
-        reads: RefCell::default(),
-        effects: RefCell::default(),
-        reusable: Cell::new(true),
-    };
+    let trace = Trace { env, reads: RefCell::default(), effects: RefCell::default(), reusable: Cell::new(true) };
     let result = bald_script_expr::eval::eval_in_section(expression, &trace, section)?;
     if trace.reusable.get()
-        && (trace.reads.borrow().iter().all(|r| r.effects == 0)
-            || env.effect_checkpoint().is_some())
+        && (trace.reads.borrow().iter().all(|r| r.effects == 0) || env.effect_checkpoint().is_some())
     {
-        let record = Record {
-            reads: trace.reads.into_inner(),
-            effects: trace.effects.into_inner(),
-            result: result.clone(),
-        };
+        let record =
+            Record { reads: trace.reads.into_inner(), effects: trace.effects.into_inner(), result: result.clone() };
         if let Ok(bytes) = serde_json::to_vec(&record) {
             session.record(key, &bytes);
         }

@@ -40,11 +40,7 @@ fn structured_object(data: &[u8]) -> Vec<u8> {
             for relocation in 0..relocations {
                 let at = object.len();
                 object.resize(at + 10, 0);
-                put32(
-                    &mut object,
-                    at,
-                    u32::from(byte(16 + section * 7 + relocation)) % size as u32,
-                );
+                put32(&mut object, at, u32::from(byte(16 + section * 7 + relocation)) % size as u32);
                 put32(&mut object, at + 4, (relocation % symbols) as u32);
                 put16(&mut object, at + 8, 1); // IMAGE_REL_AMD64_ADDR64
             }
@@ -61,11 +57,7 @@ fn structured_object(data: &[u8]) -> Vec<u8> {
         let name = format!("s{symbol}");
         object[at..at + name.len()].copy_from_slice(name.as_bytes());
         let section = symbol % sections;
-        put32(
-            &mut object,
-            at + 8,
-            u32::from(byte(32 + symbol)) % section_sizes[section] as u32,
-        );
+        put32(&mut object, at + 8, u32::from(byte(32 + symbol)) % section_sizes[section] as u32);
         put16(&mut object, at + 12, section as u16 + 1);
         object[at + 16] = 2; // IMAGE_SYM_CLASS_EXTERNAL
     }

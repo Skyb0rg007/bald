@@ -31,20 +31,14 @@ pub fn select(
     for object in objects {
         let address = object.data.as_ptr() as usize;
         let ir = modules.get(&address);
-        let roles = if ir.is_none() {
-            bald_pe_comdat::comdat_info(object)?
-        } else {
-            Vec::new()
-        };
+        let roles = if ir.is_none() { bald_pe_comdat::comdat_info(object)? } else { Vec::new() };
         for (index, symbol) in object.symbols.iter().enumerate() {
             if symbol.storage_class != IMAGE_SYM_CLASS_EXTERNAL || symbol.section_number <= 0 {
                 continue;
             }
             let name = object.symbol_name(symbol);
             if ir.is_some_and(|(_, strong)| !strong.contains(name))
-                || roles
-                    .get(symbol.section_number as usize - 1)
-                    .is_some_and(Option::is_some)
+                || roles.get(symbol.section_number as usize - 1).is_some_and(Option::is_some)
             {
                 continue;
             }
@@ -60,9 +54,7 @@ pub fn select(
                     object.name
                 ));
                 if let Some(module) = module {
-                    selection
-                        .rejected
-                        .push((module, [b"\0".as_slice(), name].concat()));
+                    selection.rejected.push((module, [b"\0".as_slice(), name].concat()));
                 } else {
                     selection.losers.entry(address).or_default().push(index);
                 }
@@ -91,8 +83,7 @@ pub fn undefined(
                 .symbols
                 .iter()
                 .filter(|s| {
-                    (s.storage_class == IMAGE_SYM_CLASS_EXTERNAL
-                        && (s.section_number != 0 || s.value != 0))
+                    (s.storage_class == IMAGE_SYM_CLASS_EXTERNAL && (s.section_number != 0 || s.value != 0))
                         || s.storage_class == IMAGE_SYM_CLASS_WEAK_EXTERNAL
                 })
                 .map(|s| object.symbol_name(s).to_vec())
@@ -120,27 +111,18 @@ pub fn undefined(
             continue;
         }
         for symbol in &object.symbols {
-            if symbol.storage_class != IMAGE_SYM_CLASS_EXTERNAL
-                || symbol.section_number != 0
-                || symbol.value != 0
-            {
+            if symbol.storage_class != IMAGE_SYM_CLASS_EXTERNAL || symbol.section_number != 0 || symbol.value != 0 {
                 continue;
             }
             let name = object.symbol_name(symbol);
             if defined.contains(name)
-                || name
-                    .strip_prefix(b"__imp_")
-                    .is_some_and(|local| defined.contains(local))
+                || name.strip_prefix(b"__imp_").is_some_and(|local| defined.contains(local))
                 || synthetic(name)
                 || !seen.insert(name)
             {
                 continue;
             }
-            let message = format!(
-                "undefined symbol `{}` referenced by {}",
-                String::from_utf8_lossy(name),
-                object.name
-            );
+            let message = format!("undefined symbol `{}` referenced by {}", String::from_utf8_lossy(name), object.name);
             bail!("{message}");
         }
     }

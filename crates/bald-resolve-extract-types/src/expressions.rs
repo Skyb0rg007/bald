@@ -35,13 +35,6 @@ pub fn split_reads(plan: Option<&Plan>) -> (std::borrow::Cow<'_, [Read]>, Vec<Na
         return (std::borrow::Cow::Borrowed(&plan.reads), Vec::new());
     }
     let late: rustc_hash::FxHashSet<_> = plan.late_names.iter().collect();
-    let (ordinary, deferred): (Vec<_>, Vec<_>) = plan
-        .reads
-        .iter()
-        .cloned()
-        .partition(|r| !late.contains(&r.name));
-    (
-        std::borrow::Cow::Owned(ordinary),
-        deferred.into_iter().map(|r| r.name).collect(),
-    )
+    let (ordinary, deferred): (Vec<_>, Vec<_>) = plan.reads.iter().cloned().partition(|r| !late.contains(&r.name));
+    (std::borrow::Cow::Owned(ordinary), deferred.into_iter().map(|r| r.name).collect())
 }

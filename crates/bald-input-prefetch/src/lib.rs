@@ -40,10 +40,7 @@ impl Drop for Prefetch {
 pub fn start(paths: Vec<PathBuf>) -> Prefetch {
     #[cfg(target_os = "linux")]
     {
-        Prefetch {
-            shared: (!bald_execution::embedded() && paths.len() >= MIN_INPUTS)
-                .then(|| linux::start(paths)),
-        }
+        Prefetch { shared: (!bald_execution::embedded() && paths.len() >= MIN_INPUTS).then(|| linux::start(paths)) }
     }
     #[cfg(not(target_os = "linux"))]
     {
@@ -104,20 +101,14 @@ mod linux {
             // Probing reads the magic without waiting: reading it outright
             // would page in a cold file's start, and it would look cached.
             let mut magic = [0u8; 8];
-            let iov = libc::iovec {
-                iov_base: magic.as_mut_ptr().cast(),
-                iov_len: magic.len(),
-            };
+            let iov = libc::iovec { iov_base: magic.as_mut_ptr().cast(), iov_len: magic.len() };
             // SAFETY: one valid iovec over a live buffer, on an owned descriptor.
             let read = unsafe { libc::preadv2(fd, &iov, 1, 0, libc::RWF_NOWAIT) };
             if read >= 0 {
-                if self.probed.fetch_add(1, Relaxed) + 1 >= WARM_PROBES && !self.cold.load(Relaxed)
-                {
+                if self.probed.fetch_add(1, Relaxed) + 1 >= WARM_PROBES && !self.cold.load(Relaxed) {
                     self.stop();
                 }
-                return (magic == *bald_ar::THIN_MAGIC)
-                    .then(|| std::fs::read(path).ok())
-                    .flatten();
+                return (magic == *bald_ar::THIN_MAGIC).then(|| std::fs::read(path).ok()).flatten();
             }
             // A filesystem without RWF_NOWAIT says nothing about the cache.
             if std::io::Error::last_os_error().raw_os_error() != Some(libc::EAGAIN) {
@@ -215,10 +206,7 @@ mod tests {
         thin.extend(header(b"short.o/", 99));
         assert_eq!(
             thin_members(&dir.path().join("lib.a"), &thin),
-            [
-                dir.path().join("objects/a_long_member_name.o"),
-                dir.path().join("short.o")
-            ]
+            [dir.path().join("objects/a_long_member_name.o"), dir.path().join("short.o")]
         );
     }
 

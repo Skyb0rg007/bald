@@ -8,8 +8,10 @@ pub fn mapped_name(root: Option<&Path>, found: &str, remap: Remap<'_>) -> Result
         .filter(|_| bald_chroot::resolve(root, Path::new(found)).exists())
         .and_then(|remap| remap(Path::new(found), usize::MAX));
     mapped
-        .map(|path| path.into_os_string().into_string().map_err(|_| {
-            anyhow::anyhow!("remapped linker script filename is not UTF-8")
-        }))
+        .map(|path| {
+            path.into_os_string()
+                .into_string()
+                .map_err(|_| anyhow::anyhow!("remapped linker script filename is not UTF-8"))
+        })
         .transpose()
 }

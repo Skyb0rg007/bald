@@ -32,16 +32,8 @@ impl<'a, 'link, T: ExtractionInput<'link>> DefinitionLookahead<'a, 'link, T> {
         routes: &'a [DefinitionRoutes],
         shard: usize,
     ) -> Self {
-        let mut ahead = Self {
-            files,
-            lazy_metadata,
-            routes,
-            shard,
-            file: usize::MAX,
-            rest: &[],
-            metadata: &[],
-            syms: &[],
-        };
+        let mut ahead =
+            Self { files, lazy_metadata, routes, shard, file: usize::MAX, rest: &[], metadata: &[], syms: &[] };
         for _ in 0..DEFINITION_AHEAD {
             ahead.step();
         }
@@ -71,11 +63,9 @@ impl<'a, 'link, T: ExtractionInput<'link>> DefinitionLookahead<'a, 'link, T> {
     fn next_file(&mut self) -> bool {
         loop {
             let file = self.file.wrapping_add(1);
-            let (Some(&(metadata, _)), Some(input), Some(routes)) = (
-                self.lazy_metadata.get(file),
-                self.files.get(file),
-                self.routes.get(file),
-            ) else {
+            let (Some(&(metadata, _)), Some(input), Some(routes)) =
+                (self.lazy_metadata.get(file), self.files.get(file), self.routes.get(file))
+            else {
                 self.file = self.lazy_metadata.len();
                 return false;
             };
@@ -90,10 +80,7 @@ impl<'a, 'link, T: ExtractionInput<'link>> DefinitionLookahead<'a, 'link, T> {
             {
                 prefetch_read(first);
             }
-            if let ExtractionView::Summary {
-                syms, lazy: true, ..
-            } = input.extraction_view()
-            {
+            if let ExtractionView::Summary { syms, lazy: true, .. } = input.extraction_view() {
                 self.rest = routes.shard(self.shard);
                 self.metadata = metadata;
                 self.syms = syms;

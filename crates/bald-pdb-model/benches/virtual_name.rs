@@ -23,17 +23,12 @@ fn main() {
     }
     name.truncate(end);
     let output = virtual_name(&name);
-    let fingerprint = output
-        .bytes()
-        .fold(0u64, |h, b| h.wrapping_mul(31).wrapping_add(u64::from(b)));
+    let fingerprint = output.bytes().fold(0u64, |h, b| h.wrapping_mul(31).wrapping_add(u64::from(b)));
     let capacity = output.capacity();
     drop(output);
     let start = Instant::now();
     for _ in 0..iterations {
         black_box(virtual_name(black_box(&name)));
     }
-    println!(
-        "{{\"ns\":{},\"fingerprint\":{fingerprint},\"capacity\":{capacity}}}",
-        start.elapsed().as_nanos()
-    );
+    println!("{{\"ns\":{},\"fingerprint\":{fingerprint},\"capacity\":{capacity}}}", start.elapsed().as_nanos());
 }

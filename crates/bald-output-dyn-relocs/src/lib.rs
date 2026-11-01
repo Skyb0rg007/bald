@@ -1,8 +1,6 @@
 use anyhow::{Result, bail};
 use bald_elf_abi::Rela;
-use bald_elf_arch_dynamic::{
-    irelative_in_rela_dyn, r_abs64, r_copy, r_glob_dat, r_irelative, r_relative, r_tpoff64,
-};
+use bald_elf_arch_dynamic::{irelative_in_rela_dyn, r_abs64, r_copy, r_glob_dat, r_irelative, r_relative, r_tpoff64};
 use bald_elf_types::{Arch, STT_SECTION};
 use bald_error::InternalErrorExt as _;
 use bald_got_types::{GotEntry, GotTarget};
@@ -14,11 +12,7 @@ use bald_output_dyn_records::context::{RelocationInfo, RelocationLayout};
 use bald_resolve_types::Resolution;
 use rayon::prelude::*;
 
-pub fn write_iplt(
-    out: &mut [u8],
-    layout: RelocationLayout<'_, '_>,
-    dynamic: RelocationInfo<'_>,
-) -> Result<()> {
+pub fn write_iplt(out: &mut [u8], layout: RelocationLayout<'_, '_>, dynamic: RelocationInfo<'_>) -> Result<()> {
     // IRELATIVE follows JUMP_SLOT so resolvers can call the PLT.
     let Some(rela_plt_sec) = dynamic.rela_plt_sec else {
         return Ok(());
@@ -82,14 +76,7 @@ fn write_dynamic_impl<'link, const INPUT_ONLY: bool>(
         // Only enabled CET needs a walk when RELR leaves no RELA section.
         if layout.cet.is_some() && layout.pie && dynamic.relr_dyn_sec.is_some() {
             let mut unused = 0;
-            write_pie_relative::<Track, INPUT_ONLY>(
-                out,
-                files,
-                resolution,
-                layout,
-                dynamic,
-                &mut unused,
-            )?;
+            write_pie_relative::<Track, INPUT_ONLY>(out, files, resolution, layout, dynamic, &mut unused)?;
         }
         return Ok(());
     };
@@ -103,13 +90,7 @@ fn write_dynamic_impl<'link, const INPUT_ONLY: bool>(
     let mut symbolic_offset = rela_dyn.offset.get() as usize + dynamic.relacount as usize * stride;
     if !INPUT_ONLY {
         write_imports_and_ifuncs(out, resolution, layout, dynamic, &mut symbolic_offset)?;
-        bald_output_dyn_records::tls::write(
-            out,
-            resolution,
-            layout,
-            dynamic,
-            &mut symbolic_offset,
-        )?;
+        bald_output_dyn_records::tls::write(out, resolution, layout, dynamic, &mut symbolic_offset)?;
     }
     let auth = bald_aarch64_pauth_got::DynamicGot {
         got: layout.got,
@@ -138,23 +119,9 @@ fn write_dynamic_impl<'link, const INPUT_ONLY: bool>(
     }
     let (symbolic, irelative, tp_words) = if layout.pie {
         if layout.cet.is_some() {
-            write_pie_relative::<Track, INPUT_ONLY>(
-                out,
-                files,
-                resolution,
-                layout,
-                dynamic,
-                &mut relative_offset,
-            )?
+            write_pie_relative::<Track, INPUT_ONLY>(out, files, resolution, layout, dynamic, &mut relative_offset)?
         } else {
-            write_pie_relative::<Ignore, INPUT_ONLY>(
-                out,
-                files,
-                resolution,
-                layout,
-                dynamic,
-                &mut relative_offset,
-            )?
+            write_pie_relative::<Ignore, INPUT_ONLY>(out, files, resolution, layout, dynamic, &mut relative_offset)?
         }
     } else {
         let symbolic = collect_non_pie_symbolic(files, resolution, layout, dynamic)?;
@@ -176,32 +143,15 @@ fn write_dynamic_impl<'link, const INPUT_ONLY: bool>(
                 })?
                 .get()
         };
-        let relocation = Rela {
-            r_offset: address,
-            r_info: ((symbol as u64) << 32) | kind as u64,
-            r_addend: addend,
-        };
+        let relocation = Rela { r_offset: address, r_info: ((symbol as u64) << 32) | kind as u64, r_addend: addend };
         layout.put(out, &mut symbolic_offset, relocation)?;
     }
     for (address, offset) in tp_words {
-        let relocation = Rela {
-            r_offset: address,
-            r_info: r_tpoff64(layout.arch) as u64,
-            r_addend: offset,
-        };
+        let relocation = Rela { r_offset: address, r_info: r_tpoff64(layout.arch) as u64, r_addend: offset };
         layout.put(out, &mut symbolic_offset, relocation)?;
     }
     if let Some(sites) = layout.auth_data_sites {
-        write_auth_data(
-            out,
-            files,
-            resolution,
-            layout,
-            dynamic,
-            sites,
-            &mut symbolic_offset,
-            false,
-        )?;
+        write_auth_data(out, files, resolution, layout, dynamic, sites, &mut symbolic_offset, false)?;
     }
     for (address, value) in irelative {
         let relocation = Rela {
@@ -222,16 +172,7 @@ fn write_dynamic_impl<'link, const INPUT_ONLY: bool>(
         })?;
     }
     if let Some(sites) = layout.auth_data_sites {
-        write_auth_data(
-            out,
-            files,
-            resolution,
-            layout,
-            dynamic,
-            sites,
-            &mut symbolic_offset,
-            true,
-        )?;
+        write_auth_data(out, files, resolution, layout, dynamic, sites, &mut symbolic_offset, true)?;
     }
     Ok(())
 }
@@ -249,8 +190,7 @@ fn write_imports_and_ifuncs(
             offset,
             Rela {
                 r_offset: layout.got_addr + slot,
-                r_info: ((dynamic.dynsym_map.index(global_index).get() as u64) << 32)
-                    | r_glob_dat(layout.arch) as u64,
+                r_info: ((dynamic.dynsym_map.index(global_index).get() as u64) << 32) | r_glob_dat(layout.arch) as u64,
                 r_addend: addend,
             },
         )
@@ -260,10 +200,7 @@ fn write_imports_and_ifuncs(
         match layout.got.get(&entry) {
             Some(&slot) => emit(global_index, slot, 0)?,
             None if layout.got.addends.is_some()
-                || layout
-                    .got
-                    .get(&GotEntry::AuthAddr(GotTarget::global(global_index)))
-                    .is_some() => {}
+                || layout.got.get(&GotEntry::AuthAddr(GotTarget::global(global_index))).is_some() => {}
             None => bail!(
                 "internal error: no GOT slot for import {}",
                 String::from_utf8_lossy(resolution.globals[global_index.index()].name)
@@ -281,21 +218,14 @@ fn write_imports_and_ifuncs(
             }
         }
     }
-    let copy = |r_offset, symbol: u64| Rela {
-        r_offset,
-        r_info: (symbol << 32) | r_copy(layout.arch) as u64,
-        r_addend: 0,
-    };
+    let copy =
+        |r_offset, symbol: u64| Rela { r_offset, r_info: (symbol << 32) | r_copy(layout.arch) as u64, r_addend: 0 };
     for record in dynamic.copies.iter().filter(|record| !record.duplicate) {
         let symbol = dynamic.dynsym_map.index(record.global).get() as u64;
         layout.put(out, offset, copy(record.address, symbol))?;
     }
     // A slot whose largest object only aliases the copied names is copied
-    for alias in dynamic
-        .copy_aliases
-        .iter()
-        .filter(|alias| alias.copy_record)
-    {
+    for alias in dynamic.copy_aliases.iter().filter(|alias| alias.copy_record) {
         let address = dynamic.copies[alias.copy.index()].address;
         layout.put(out, offset, copy(address, alias.index.get().into()))?;
     }
@@ -311,9 +241,7 @@ fn write_ifunc_records(
     offset: &mut usize,
 ) -> Result<()> {
     // Static PIE startup reads IFUNC records from .rela.dyn without JMPREL.
-    if (dynamic.rela_plt_sec.is_none() || irelative_in_rela_dyn(layout.arch))
-        && !layout.iplt_resolvers.is_empty()
-    {
+    if (dynamic.rela_plt_sec.is_none() || irelative_in_rela_dyn(layout.arch)) && !layout.iplt_resolvers.is_empty() {
         let Some(ifunc_sections) = layout.ifunc_sections else {
             return Ok(());
         };
@@ -340,11 +268,7 @@ fn write_ifunc_records(
             if let Some((target, 0)) = layout.got.address_entry(entry)
                 && bald_reloc::ifunc_got_target(files, layout.global_flags, target)
             {
-                let slot = layout
-                    .iplt
-                    .slots
-                    .get(&target)
-                    .internal_context("missing ELFv1 IFUNC resolver")?;
+                let slot = layout.iplt.slots.get(&target).internal_context("missing ELFv1 IFUNC resolver")?;
                 layout.put(
                     out,
                     offset,
@@ -370,11 +294,7 @@ type Irelative = (u64, i64);
 /// relocation, except that a SIZE relocation stays one (the loader stores
 /// the definition's `st_size`), and so does an i386 PIE's R_386_PC32.
 fn symbolic_type(arch: Arch, rtype: u32) -> u32 {
-    if bald_reloc::loader_type_site(arch, rtype) {
-        rtype
-    } else {
-        r_abs64(arch)
-    }
+    if bald_reloc::loader_type_site(arch, rtype) { rtype } else { r_abs64(arch) }
 }
 
 /// One input file's discoveries, in its own site order: base-relative
@@ -465,57 +385,38 @@ fn pie_file_relocations<C: Capture>(
             let Some((output, eh)) = layout.eh else {
                 continue;
             };
-            let relocation = object
-                .relas_for(section_index)?
-                .at(site.relocation().index());
-            let input =
-                InputSectionId::new(FileId::from_usize_unchecked(file_index), site.section());
+            let relocation = object.relas_for(section_index)?.at(site.relocation().index());
+            let input = InputSectionId::new(FileId::from_usize_unchecked(file_index), site.section());
             let Some(offset) = eh.relocation_offset(input, relocation.r_offset) else {
                 continue;
             };
             let target = InputSymbolId::new(input.file(), SymbolId::from_u32(relocation.sym()));
-            let (global, kind, addend) = if let Some(global) = bald_reloc::symbolic_word_gidx(
-                object,
-                resolution,
-                words,
-                section_index,
-                target,
-                true,
-            ) {
+            let (global, kind, addend) = if let Some(global) =
+                bald_reloc::symbolic_word_gidx(object, resolution, words, section_index, target, true)
+            {
                 (global.get(), r_abs64(layout.arch), relocation.r_addend)
             } else {
                 (
                     u32::MAX,
                     r_relative(layout.arch),
-                    layout.values[file_index][target.sym.index()]
-                        .resolved_value()
-                        .wrapping_add_signed(bald_reloc::relaxed_addend(
-                            object,
-                            layout.deletions,
-                            target,
-                            relocation.r_addend,
-                        )) as i64,
+                    layout.values[file_index][target.sym.index()].resolved_value().wrapping_add_signed(
+                        bald_reloc::relaxed_addend(object, layout.deletions, target, relocation.r_addend),
+                    ) as i64,
                 )
             };
-            found
-                .symbolic
-                .push((layout.outsecs[output].addr + offset, global, kind, addend));
+            found.symbolic.push((layout.outsecs[output].addr + offset, global, kind, addend));
             continue;
         }
         let output_section = &layout.outsecs[placement.out_sec.output_index()];
         let relas = object.relas_for(section_index)?;
         let relocation = &relas.at(site.relocation().index());
         let name = &output_section.name;
-        let r_offset = layout.deletions.remap(
-            InputSectionId::new(FileId::from_usize_unchecked(file_index), site.section()),
-            relocation.r_offset,
-        );
+        let r_offset = layout
+            .deletions
+            .remap(InputSectionId::new(FileId::from_usize_unchecked(file_index), site.section()), relocation.r_offset);
         let r_offset = legacy::offset(object, section_index, name, r_offset)?;
         let address = output_section.addr + placement.offset + r_offset;
-        let target = InputSymbolId::new(
-            FileId::from_usize_unchecked(file_index),
-            SymbolId::from_u32(relocation.sym()),
-        );
+        let target = InputSymbolId::new(FileId::from_usize_unchecked(file_index), SymbolId::from_u32(relocation.sym()));
         if bald_reloc::base_relative_site(
             object,
             resolution,
@@ -529,33 +430,21 @@ fn pie_file_relocations<C: Capture>(
             let effective_section = object.sym_real_section(symbol_id.index());
             let value = if bald_reloc::got_address_site(layout.arch, relocation.rtype()) {
                 let key = bald_reloc::got_target(object, resolution, target)?;
-                (layout.got_addr + layout.got.offset_of(GotEntry::TpOff(key))?)
-                    .wrapping_add_signed(relocation.r_addend)
+                (layout.got_addr + layout.got.offset_of(GotEntry::TpOff(key))?).wrapping_add_signed(relocation.r_addend)
             } else {
                 match effective_section {
                     Some(section_index)
                         if symbol.sym_type() == STT_SECTION
-                            && layout.placements[file_index][section_index.index()].out_sec
-                                == MERGE_SEC =>
+                            && layout.placements[file_index][section_index.index()].out_sec == MERGE_SEC =>
                     {
                         let placement = &layout.placements[file_index][section_index.index()];
                         layout.merge[placement.merge_map().index()]
-                            .map_addr(
-                                layout.outsecs,
-                                symbol.st_value.wrapping_add(relocation.r_addend as u64),
-                            )
+                            .map_addr(layout.outsecs, symbol.st_value.wrapping_add(relocation.r_addend as u64))
                             .map_err(|error| anyhow::anyhow!("{}: {error}", object.name))?
                     }
                     _ => {
-                        let addend = bald_reloc::relaxed_addend(
-                            object,
-                            layout.deletions,
-                            target,
-                            relocation.r_addend,
-                        );
-                        layout.values[file_index][symbol_id.index()]
-                            .resolved_value()
-                            .wrapping_add_signed(addend)
+                        let addend = bald_reloc::relaxed_addend(object, layout.deletions, target, relocation.r_addend);
+                        layout.values[file_index][symbol_id.index()].resolved_value().wrapping_add_signed(addend)
                     }
                 }
             };
@@ -597,9 +486,7 @@ fn pie_file_relocations<C: Capture>(
         } else if bald_reloc_scan::tp_word(layout.arch, relocation.rtype()) {
             let value = layout.values[file_index][relocation.sym() as usize].resolved_value();
             let value = value.wrapping_add_signed(relocation.r_addend);
-            found
-                .tp_words
-                .push((address, value.wrapping_sub(layout.tls_base) as i64));
+            found.tp_words.push((address, value.wrapping_sub(layout.tls_base) as i64));
         } else if (layout.arch.is_aarch64()
             || layout.arch.is_riscv()
             || matches!(layout.arch, Arch::X86 | Arch::X86_64 | Arch::Ppc64V1))
@@ -614,10 +501,7 @@ fn pie_file_relocations<C: Capture>(
             let resolver = resolver
                 .and_then(|slot| layout.iplt_resolvers.get(slot))
                 .internal_context("internal error: an IFUNC word without an .iplt stub")?;
-            found.irelative.push((
-                address,
-                (*resolver as i64).wrapping_add(relocation.r_addend),
-            ));
+            found.irelative.push((address, (*resolver as i64).wrapping_add(relocation.r_addend)));
         }
     }
     Ok(found)
@@ -702,14 +586,10 @@ fn write_pie_relative<C: Capture, const INPUT_ONLY: bool>(
             }
         });
     }
-    let irelative: Vec<Irelative> = runs
-        .iter()
-        .flat_map(|run| run.irelative.iter().copied())
-        .collect();
+    let irelative: Vec<Irelative> = runs.iter().flat_map(|run| run.irelative.iter().copied()).collect();
     let tp_words = runs.iter().flat_map(|run| run.tp_words.iter().copied());
     let tp_words: Vec<Irelative> = tp_words.collect();
-    let symbolic =
-        bald_parallel_write::par_flatten(runs.into_iter().map(|run| run.symbolic).collect());
+    let symbolic = bald_parallel_write::par_flatten(runs.into_iter().map(|run| run.symbolic).collect());
     if INPUT_ONLY {
         return Ok((symbolic, irelative, tp_words));
     }
@@ -734,9 +614,7 @@ fn write_pie_relative<C: Capture, const INPUT_ONLY: bool>(
                 {
                     continue;
                 }
-                resolution.globals[global_index.index()]
-                    .value
-                    .resolved_value()
+                resolution.globals[global_index.index()].value.resolved_value()
             }
             GotTarget::Local(file, symbol) => {
                 let input_symbol = &files[file.index()].symbols[symbol.index()];
@@ -776,10 +654,7 @@ fn non_pie_file_symbolic(
         let output_section = &layout.outsecs[placement.out_sec.output_index()];
         let relas = object.relas_for(section_index)?;
         let relocation = &relas.at(site.relocation().index());
-        let target = InputSymbolId::new(
-            FileId::from_usize_unchecked(file_index),
-            SymbolId::from_u32(relocation.sym()),
-        );
+        let target = InputSymbolId::new(FileId::from_usize_unchecked(file_index), SymbolId::from_u32(relocation.sym()));
         if layout.arch == Arch::Ppc64V1
             && relocation.r_addend == 0
             && let Some(ifunc) = bald_reloc::irelative_site(
@@ -789,11 +664,7 @@ fn non_pie_file_symbolic(
                 target,
             )
         {
-            let slot = layout
-                .iplt
-                .slots
-                .get(&ifunc)
-                .internal_context("missing ELFv1 IFUNC word resolver")?;
+            let slot = layout.iplt.slots.get(&ifunc).internal_context("missing ELFv1 IFUNC word resolver")?;
             symbolic.push((
                 output_section.addr + placement.offset + relocation.r_offset,
                 u32::MAX,
@@ -823,10 +694,9 @@ fn non_pie_file_symbolic(
             continue;
         }
         let name = &output_section.name;
-        let r_offset = layout.deletions.remap(
-            InputSectionId::new(FileId::from_usize_unchecked(file_index), site.section()),
-            relocation.r_offset,
-        );
+        let r_offset = layout
+            .deletions
+            .remap(InputSectionId::new(FileId::from_usize_unchecked(file_index), site.section()), relocation.r_offset);
         let r_offset = legacy::offset(object, section_index, name, r_offset)?;
         symbolic.push((
             output_section.addr + placement.offset + r_offset,
@@ -847,9 +717,7 @@ fn collect_non_pie_symbolic(
     let runs = files
         .par_iter()
         .enumerate()
-        .map(|(file_index, object)| {
-            non_pie_file_symbolic(file_index, object, resolution, layout, dynamic)
-        })
+        .map(|(file_index, object)| non_pie_file_symbolic(file_index, object, resolution, layout, dynamic))
         .collect::<Vec<_>>()
         .into_iter()
         .collect::<Result<Vec<_>>>()?;
@@ -891,10 +759,7 @@ pub fn write_relr(
 
 /// Authentication records are outside the ordinary RELACOUNT prefix.
 #[cold]
-#[expect(
-    clippy::too_many_arguments,
-    reason = "cold authentication phase uses the shared relocation view"
-)]
+#[expect(clippy::too_many_arguments, reason = "cold authentication phase uses the shared relocation view")]
 fn write_auth_data<'link>(
     out: &mut [u8],
     files: &[FileRef<'link>],
@@ -920,9 +785,7 @@ fn write_auth_data<'link>(
         deletions: layout.deletions,
     }
     .visit(sites, |record| {
-        if matches!(record.kind, bald_pauth_data::Kind::Ifunc(_)) != ifuncs
-            || dynamic.auth_relr && record.packable()
-        {
+        if matches!(record.kind, bald_pauth_data::Kind::Ifunc(_)) != ifuncs || dynamic.auth_relr && record.packable() {
             return Ok(());
         }
         if let Some(relocation) = record.relocation(dynamic.dynsym_map)? {

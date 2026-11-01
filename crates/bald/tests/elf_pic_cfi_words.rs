@@ -24,22 +24,10 @@ fn gnu_pic_absolute_personality_words_have_loader_relocations() {
         let object = clang_object(&t.path("cfi.s"), &source, &[&format!("--target={target}")]);
         for mode in ["-pie", "-shared"] {
             let image = t.path("out");
-            output_ok(
-                Command::new(bald_executable())
-                    .args(["--no-fork", mode, "-o"])
-                    .arg(&image)
-                    .arg(&object),
-                target,
-            );
+            output_ok(Command::new(bald_executable()).args(["--no-fork", mode, "-o"]).arg(&image).arg(&object), target);
             let records = readelf_stdout(&["-rW"], &image);
-            assert!(
-                records.matches(relocation).count() >= 2,
-                "{target}: {records}"
-            );
-            assert!(
-                readelf_stdout(&["-dW"], &image).contains("TEXTREL"),
-                "{target}"
-            );
+            assert!(records.matches(relocation).count() >= 2, "{target}: {records}");
+            assert!(readelf_stdout(&["-dW"], &image).contains("TEXTREL"), "{target}");
         }
     }
 }
@@ -54,13 +42,7 @@ fn i386_imported_personality_keeps_its_rel_addend_in_the_frame_word() {
         &["--target=i386-linux-gnu"],
     );
     let dso = t.path("libpersonality.so");
-    output_ok(
-        Command::new("ld")
-            .args(["-m", "elf_i386", "-shared", "-o"])
-            .arg(&dso)
-            .arg(provider),
-        "personality DSO",
-    );
+    output_ok(Command::new("ld").args(["-m", "elf_i386", "-shared", "-o"]).arg(&dso).arg(provider), "personality DSO");
     let caller = clang_object(
         &t.path("caller.s"),
         ".text\n.globl _start\n_start:\n.cfi_startproc\n.set pers_addend, personality+4\n.cfi_personality 0, pers_addend\nret\n.cfi_endproc\n",
@@ -68,22 +50,12 @@ fn i386_imported_personality_keeps_its_rel_addend_in_the_frame_word() {
     );
     let image = t.path("image");
     output_ok(
-        Command::new(bald_executable())
-            .args(["--no-fork", "-pie", "-o"])
-            .arg(&image)
-            .arg(caller)
-            .arg(dso),
+        Command::new(bald_executable()).args(["--no-fork", "-pie", "-o"]).arg(&image).arg(caller).arg(dso),
         "i386 PIE",
     );
     let relocations = readelf_stdout(&["-rW"], &image);
-    let record = relocations
-        .lines()
-        .find(|line| line.contains("R_386_32") && line.contains("personality"))
-        .unwrap();
+    let record = relocations.lines().find(|line| line.contains("R_386_32") && line.contains("personality")).unwrap();
     let address = u64::from_str_radix(record.split_whitespace().next().unwrap(), 16).unwrap();
-    assert_eq!(
-        u32::from_le_bytes(read_at_va(&image, address, 4).try_into().unwrap()),
-        4
-    );
+    assert_eq!(u32::from_le_bytes(read_at_va(&image, address, 4).try_into().unwrap()), 4);
     assert!(readelf_stdout(&["-dW"], &image).contains("TEXTREL"));
 }

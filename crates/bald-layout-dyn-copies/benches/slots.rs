@@ -50,17 +50,9 @@ fn main() {
     let iterations: usize = args.get(2).map(|s| s.parse().unwrap()).unwrap_or(100);
     let (count, shape) = case.split_once('-').unwrap();
     let count: usize = count.parse().unwrap();
-    let data =
-        std::fs::read(std::env::var("BALD_COPY_PROVIDER").expect("set provider DSO path")).unwrap();
+    let data = std::fs::read(std::env::var("BALD_COPY_PROVIDER").expect("set provider DSO path")).unwrap();
     let storage = LinkStorage::new_one_shot();
-    let provider = SharedObject::parse(
-        &storage,
-        "provider.so".to_string(),
-        "provider.so",
-        &data,
-        false,
-    )
-    .unwrap();
+    let provider = SharedObject::parse(&storage, "provider.so".to_string(), "provider.so", &data, false).unwrap();
     let dsos = [provider];
     let paired = matches!(shape, "paired" | "nonleading" | "displaced");
     let names: Vec<_> = (0..count)
@@ -88,10 +80,7 @@ fn main() {
             global.def = Definition::Dynamic {
                 source: DynamicSource::provider(DsoId::from_u32(0)),
                 sym_type: STT_OBJECT,
-                size: dsos[0]
-                    .defs
-                    .get(name.as_slice())
-                    .map_or(8, |symbol| symbol.size),
+                size: dsos[0].defs.get(name.as_slice()).map_or(8, |symbol| symbol.size),
                 weak: false,
             };
             global
@@ -159,10 +148,8 @@ fn main() {
             });
         }
     }
-    let displaced: FxHashSet<_> = (0..count)
-        .filter(|i| shape == "displaced" && i % 3 == 0)
-        .map(GlobalId::from_usize_unchecked)
-        .collect();
+    let displaced: FxHashSet<_> =
+        (0..count).filter(|i| shape == "displaced" && i % 3 == 0).map(GlobalId::from_usize_unchecked).collect();
     let mut outsecs = OutSecs::default();
     let bss = outsecs.get_sec(b".bss", SHF_ALLOC | SHF_WRITE, SHT_NOBITS);
     let relro = outsecs.get_sec(b".data.rel.ro", SHF_ALLOC | SHF_WRITE, SHT_PROGBITS);
@@ -182,24 +169,13 @@ fn main() {
         &effective,
     )
     .unwrap();
-    allocate(
-        (&mut copies, &mut aliases),
-        &displaced,
-        &dsos,
-        &resolution,
-        &mut outsecs,
-        &effective,
-        (true, false),
-    )
-    .unwrap();
+    allocate((&mut copies, &mut aliases), &displaced, &dsos, &resolution, &mut outsecs, &effective, (true, false))
+        .unwrap();
     assert_eq!(copies, expected_copies);
     assert_eq!(aliases, expected_aliases);
     assert_eq!(outsecs.by_name, expected_sections.by_name);
     let identity = fingerprint(&copies, &aliases, &outsecs);
-    assert_eq!(
-        identity,
-        fingerprint(&expected_copies, &expected_aliases, &expected_sections)
-    );
+    assert_eq!(identity, fingerprint(&expected_copies, &expected_aliases, &expected_sections));
     let start = Instant::now();
     for _ in 0..iterations {
         outsecs.secs[bss].size = 3;

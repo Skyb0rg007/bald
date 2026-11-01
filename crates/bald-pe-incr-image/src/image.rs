@@ -49,11 +49,7 @@ pub fn digest_of(len: usize, chunks: &[u128]) -> [u8; 16] {
 /// `bytes`' digest (`digest_of`).
 pub fn digest(bytes: &[u8]) -> [u8; 16] {
     if bytes.len() <= CHUNK {
-        return if bytes.is_empty() {
-            digest_of(0, &[])
-        } else {
-            digest_of(bytes.len(), &[hash(bytes)])
-        };
+        return if bytes.is_empty() { digest_of(0, &[]) } else { digest_of(bytes.len(), &[hash(bytes)]) };
     }
     digest_of(bytes.len(), &chunk_hashes(bytes))
 }
@@ -66,11 +62,7 @@ pub struct Image<'a> {
 
 impl<'a> Image<'a> {
     pub fn new(base: &'a [u8]) -> Self {
-        Image {
-            base,
-            len: base.len(),
-            pages: BTreeMap::new(),
-        }
+        Image { base, len: base.len(), pages: BTreeMap::new() }
     }
 
     /// The unpatched file.
@@ -126,9 +118,7 @@ impl<'a> Image<'a> {
             let take = (PAGE - within).min(end - pos);
             match self.pages.get(&index) {
                 Some(page) => out.extend_from_slice(&page[within..within + take]),
-                None if pos + take <= self.base.len() => {
-                    out.extend_from_slice(&self.base[pos..pos + take])
-                }
+                None if pos + take <= self.base.len() => out.extend_from_slice(&self.base[pos..pos + take]),
                 None => out.resize(out.len() + take, 0),
             }
             pos += take;
@@ -138,16 +128,12 @@ impl<'a> Image<'a> {
 
     /// The little-endian word at `at`, as patched so far.
     pub fn read_u32(&self, at: usize) -> Option<u32> {
-        Some(u32::from_le_bytes(
-            self.read(at, 4)?[..].try_into().unwrap(),
-        ))
+        Some(u32::from_le_bytes(self.read(at, 4)?[..].try_into().unwrap()))
     }
 
     pub fn write(&mut self, at: usize, bytes: &[u8]) -> Result<(), String> {
-        let end = at
-            .checked_add(bytes.len())
-            .filter(|&end| end <= self.len)
-            .ok_or("a patch write is outside the image")?;
+        let end =
+            at.checked_add(bytes.len()).filter(|&end| end <= self.len).ok_or("a patch write is outside the image")?;
         let mut pos = at;
         while pos < end {
             let within = pos % PAGE;
@@ -160,10 +146,7 @@ impl<'a> Image<'a> {
     }
 
     pub fn fill(&mut self, at: usize, len: usize, byte: u8) -> Result<(), String> {
-        let end = at
-            .checked_add(len)
-            .filter(|&end| end <= self.len)
-            .ok_or("a patch write is outside the image")?;
+        let end = at.checked_add(len).filter(|&end| end <= self.len).ok_or("a patch write is outside the image")?;
         let mut pos = at;
         while pos < end {
             let within = pos % PAGE;
@@ -176,10 +159,7 @@ impl<'a> Image<'a> {
 
     /// Fill a repeated instruction word, anchored at the image's byte zero.
     pub fn fill_word(&mut self, at: usize, len: usize, mut word: [u8; 4]) -> Result<(), String> {
-        let end = at
-            .checked_add(len)
-            .filter(|&end| end <= self.len)
-            .ok_or("a patch write is outside the image")?;
+        let end = at.checked_add(len).filter(|&end| end <= self.len).ok_or("a patch write is outside the image")?;
         word.rotate_left(at & 3);
         let mut pos = at;
         while pos < end {
@@ -226,8 +206,7 @@ impl<'a> Image<'a> {
     /// Hash disjoint base spans and changed pages without copying a whole
     /// digest chunk into a temporary allocation for a small edit.
     fn patched_chunk_hash(&self, start: usize, end: usize) -> u128 {
-        let mut hasher =
-            twox_hash::xxhash3_128::RawHasher::new(twox_hash::xxhash3_128::SecretBuffer::default());
+        let mut hasher = twox_hash::xxhash3_128::RawHasher::new(twox_hash::xxhash3_128::SecretBuffer::default());
         let mut at = start;
         for (&index, page) in self.pages.range(start / PAGE..end.div_ceil(PAGE)) {
             let from = (index * PAGE).max(start);
@@ -251,19 +230,10 @@ impl<'a> Image<'a> {
         let chunk = |index: usize| {
             let start = index * CHUNK;
             let end = (start + CHUNK).min(self.len);
-            let same_extent = end <= self.base.len()
-                && (start + CHUNK).min(self.base.len()) == end
-                && base_chunks.len() > index;
-            let untouched = self
-                .pages
-                .range(start / PAGE..end.div_ceil(PAGE))
-                .next()
-                .is_none();
-            if same_extent && untouched {
-                base_chunks[index]
-            } else {
-                self.patched_chunk_hash(start, end)
-            }
+            let same_extent =
+                end <= self.base.len() && (start + CHUNK).min(self.base.len()) == end && base_chunks.len() > index;
+            let untouched = self.pages.range(start / PAGE..end.div_ceil(PAGE)).next().is_none();
+            if same_extent && untouched { base_chunks[index] } else { self.patched_chunk_hash(start, end) }
         };
         match count {
             0 => return digest_of(self.len, &[]),
@@ -284,9 +254,7 @@ impl<'a> Image<'a> {
             }
             let bytes = &page[..(self.len - start).min(PAGE)];
             match writes.last_mut() {
-                Some((at, data)) if *at + data.len() == start && data.len() < 8 << 20 => {
-                    data.extend_from_slice(bytes)
-                }
+                Some((at, data)) if *at + data.len() == start && data.len() < 8 << 20 => data.extend_from_slice(bytes),
                 _ => writes.push((start, bytes.to_vec())),
             }
         }
@@ -319,9 +287,7 @@ mod tests {
         image.fill(10_000, 3, 0xbb).unwrap();
         assert_eq!(
             &image.read(4088, 14).unwrap()[..],
-            &[
-                248, 249, 0xaa, 0xaa, 0xaa, 0xaa, 0xaa, 0xaa, 0xaa, 0xaa, 0xaa, 0xaa, 4, 5
-            ][..]
+            &[248, 249, 0xaa, 0xaa, 0xaa, 0xaa, 0xaa, 0xaa, 0xaa, 0xaa, 0xaa, 0xaa, 4, 5][..]
         );
         image.resize(25_000);
         image.write(24_990, &[1; 10]).unwrap();
@@ -345,10 +311,7 @@ mod tests {
         for len in [0, 1, 17, 239, 240, 241, 4095, 4096, 4097, CHUNK - 1, CHUNK] {
             let base: Vec<u8> = (0..len).map(|i| i.wrapping_mul(71) as u8).collect();
             let hashes = chunk_hashes(&base);
-            assert_eq!(
-                hashes,
-                base.chunks(CHUNK).map(super::hash).collect::<Vec<_>>()
-            );
+            assert_eq!(hashes, base.chunks(CHUNK).map(super::hash).collect::<Vec<_>>());
             let mut image = Image::new(&base);
             let mut expected = base.clone();
             if len != 0 {
@@ -381,12 +344,9 @@ mod tests {
         let base: Vec<u8> = (0..3 * CHUNK as u32 + 77).map(|i| (i * 7) as u8).collect();
         let chunks = chunk_hashes(&base);
         assert_eq!(digest_of(base.len(), &chunks), digest(&base));
-        for (write, len) in [
-            (Some(CHUNK + 5), base.len()),
-            (None, base.len() + 9000),
-            (Some(10), 2 * CHUNK - 3),
-            (None, base.len()),
-        ] {
+        for (write, len) in
+            [(Some(CHUNK + 5), base.len()), (None, base.len() + 9000), (Some(10), 2 * CHUNK - 3), (None, base.len())]
+        {
             let mut image = Image::new(&base);
             image.resize(len);
             if let Some(at) = write {

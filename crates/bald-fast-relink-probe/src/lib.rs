@@ -9,15 +9,11 @@ use bald_script_sections::{Command, InputSpec, SecCommand, Sections};
 use bald_script_sort_kind::FileSort;
 use std::borrow::Cow;
 
-pub fn direct_input_paths<'view, 'arg: 'view>(
-    inputs: &'view [Input<'arg>],
-) -> impl Iterator<Item = &'arg str> + 'view {
-    inputs
-        .iter()
-        .filter_map(|input| match (&input.kind, input.direct) {
-            (InputKind::File(Cow::Borrowed(path)), true) => Some(*path),
-            _ => None,
-        })
+pub fn direct_input_paths<'view, 'arg: 'view>(inputs: &'view [Input<'arg>]) -> impl Iterator<Item = &'arg str> + 'view {
+    inputs.iter().filter_map(|input| match (&input.kind, input.direct) {
+        (InputKind::File(Cow::Borrowed(path)), true) => Some(*path),
+        _ => None,
+    })
 }
 
 pub fn cached_fast_relink(cache: CacheRead<'_>, inputs: &[Input<'_>]) -> FastVerdict {
@@ -30,19 +26,11 @@ pub fn cached_fast_relink_with_routes(
     inputs: &[Input<'_>],
     allow_deferred_routes: bool,
 ) -> FastVerdict {
-    fast_relink_with_routes(
-        cache,
-        &|| direct_input_paths(inputs).collect(),
-        allow_deferred_routes,
-    )
+    fast_relink_with_routes(cache, &|| direct_input_paths(inputs).collect(), allow_deferred_routes)
 }
 
 /// Prove unchanged inputs without constructing a patch after content drift.
-pub fn cached_null_relink(
-    cache: CacheRead<'_>,
-    inputs: &[Input<'_>],
-    changed: FastRelinkMiss,
-) -> FastVerdict {
+pub fn cached_null_relink(cache: CacheRead<'_>, inputs: &[Input<'_>], changed: FastRelinkMiss) -> FastVerdict {
     null_relink(cache, &|| direct_input_paths(inputs).collect(), changed)
 }
 
@@ -52,11 +40,7 @@ pub fn cached_foreign_relink(
     inputs: &[Input<'_>],
     fixed_macho_inputs: Option<&dyn bald_fast_relink_plan::ResizeProof>,
 ) -> ForeignVerdict {
-    foreign_relink(
-        cache,
-        &|| direct_input_paths(inputs).collect(),
-        fixed_macho_inputs,
-    )
+    foreign_relink(cache, &|| direct_input_paths(inputs).collect(), fixed_macho_inputs)
 }
 
 /// Whether an ELF link's output depends on its direct inputs' names through
@@ -70,9 +54,7 @@ pub fn elf_input_names_matter(
     remap_inputs: &[(Vec<u8>, std::path::PathBuf, usize)],
     inputs: &[Input<'_>],
 ) -> bool {
-    let named = |spec: &InputSpec| {
-        !spec.file.is_any() || !spec.exclude.is_empty() || spec.file_sort != FileSort::None
-    };
+    let named = |spec: &InputSpec| !spec.file.is_any() || !spec.exclude.is_empty() || spec.file_sort != FileSort::None;
     let script_names = script.is_some_and(|script| {
         script.commands().iter().any(|command| match command {
             Command::Discard(specs) => specs.iter().any(named),

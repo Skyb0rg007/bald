@@ -7,10 +7,7 @@ use bald_wasm_object::object::{Chunk, Object, Reloc, Symbol};
 use std::cell::RefCell;
 
 fn fixture(count: usize, width: usize, shape: usize) -> Object<'static> {
-    let mut object = Object {
-        name: "globals.o".into(),
-        ..Object::default()
-    };
+    let mut object = Object { name: "globals.o".into(), ..Object::default() };
     let mut all = Vec::new();
     for i in 0..count {
         object.symbols.push(Symbol {
@@ -36,25 +33,13 @@ fn fixture(count: usize, width: usize, shape: usize) -> Object<'static> {
             if shape == 3 && j % 2 != 0 {
                 continue;
             }
-            let reloc = Reloc {
-                kind: 7,
-                offset: start + usize::from(shape == 6),
-                index: target as u32,
-                addend: 0,
-            };
+            let reloc = Reloc { kind: 7, offset: start + usize::from(shape == 6), index: target as u32, addend: 0 };
             if shape == 5 {
-                relocs.push(Reloc {
-                    kind: 6,
-                    index: u32::MAX,
-                    ..reloc.clone()
-                });
+                relocs.push(Reloc { kind: 6, index: u32::MAX, ..reloc.clone() });
             }
             relocs.push(reloc.clone());
             if shape == 4 {
-                relocs.push(Reloc {
-                    index: i as u32,
-                    ..reloc
-                });
+                relocs.push(Reloc { index: i as u32, ..reloc });
             }
         }
         if shape == 1 {
@@ -74,9 +59,7 @@ fn fixture(count: usize, width: usize, shape: usize) -> Object<'static> {
         Wide::finish(all)
     } else {
         Narrow::finish(
-            all.iter()
-                .map(|r| Narrow::encode(r.kind, r.offset as u32, r.index, r.addend).unwrap())
-                .collect(),
+            all.iter().map(|r| Narrow::encode(r.kind, r.offset as u32, r.index, r.addend).unwrap()).collect(),
         )
     };
     object
@@ -128,14 +111,7 @@ fn repeated_queries_and_cycle_errors_keep_the_first_match() {
     let mut object = fixture(32, 16, 0);
     object.relocations = Wide::finish(
         (0..32)
-            .flat_map(|i| {
-                (0..i.min(16)).map(move |j| Reloc {
-                    kind: 7,
-                    offset: 1 + j * 6,
-                    index: i as u32,
-                    addend: 0,
-                })
-            })
+            .flat_map(|i| (0..i.min(16)).map(move |j| Reloc { kind: 7, offset: 1 + j * 6, index: i as u32, addend: 0 }))
             .collect(),
     );
     compare(&[object], (0..32).rev().map(|i| (0, i)).collect());
@@ -144,17 +120,7 @@ fn repeated_queries_and_cycle_errors_keep_the_first_match() {
 #[test]
 fn irrelevant_references_do_not_require_a_global_chunk() {
     let mut object = fixture(1, 0, 0);
-    object.global_refs[0].push(GlobalRef {
-        start: 1,
-        end: 6,
-        kind: 2,
-        index: 0,
-    });
-    object.global_refs.push(vec![GlobalRef {
-        start: 1,
-        end: 6,
-        kind: 0,
-        index: u32::MAX,
-    }]);
+    object.global_refs[0].push(GlobalRef { start: 1, end: 6, kind: 2, index: 0 });
+    object.global_refs.push(vec![GlobalRef { start: 1, end: 6, kind: 0, index: u32::MAX }]);
     compare(&[object], vec![(0, 0), (0, 1)]);
 }

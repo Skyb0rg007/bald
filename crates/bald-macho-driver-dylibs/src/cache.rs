@@ -19,41 +19,23 @@ pub(super) fn parse(request: DylibRequest<'_, '_>) -> anyhow::Result<ParsedDylib
                 && (64 << 10..=4 << 20).contains(&data.len())
                 && bald_macho_dylib::is_tbd(data)
         })
-        && request
-            .objects
-            .iter()
-            .map(|o| o.symbols.len())
-            .sum::<usize>()
-            <= 4096;
+        && request.objects.iter().map(|o| o.symbols.len()).sum::<usize>() <= 4096;
     if !eligible {
         return super::parse_uncached(request, &AtomicBool::new(false));
     }
     let context = request.input_context;
     let original = request.inputs;
-    let stamps: Vec<_> = original
-        .iter()
-        .map(|(p, _, _, d)| Stamp::capture(context, p, d))
-        .collect();
+    let stamps: Vec<_> = original.iter().map(|(p, _, _, d)| Stamp::capture(context, p, d)).collect();
     // Content keys share exactly the immutable bytes later parsed. Precise
     // generation keys avoid copying the SDK on a hit, and are checked again
     // after reading the row and before storing a miss.
     let sources: Vec<Cow<'_, [u8]>> = original
         .iter()
         .zip(&stamps)
-        .map(|((_, _, _, d), stamp)| {
-            if stamp.is_some() {
-                Cow::Borrowed(*d)
-            } else {
-                Cow::Owned(d.to_vec())
-            }
-        })
+        .map(|((_, _, _, d), stamp)| if stamp.is_some() { Cow::Borrowed(*d) } else { Cow::Owned(d.to_vec()) })
         .collect();
-    let intact = || {
-        original
-            .iter()
-            .zip(&stamps)
-            .all(|((p, _, _, _), stamp)| stamp.is_none_or(|s| s.matches(context, p)))
-    };
+    let intact =
+        || original.iter().zip(&stamps).all(|((p, _, _, _), stamp)| stamp.is_none_or(|s| s.matches(context, p)));
     let mut key = Vec::from(*b"BTBDRES2");
     for value in [
         request.target_cputype as u32,
@@ -108,19 +90,9 @@ pub(super) fn parse(request: DylibRequest<'_, '_>) -> anyhow::Result<ParsedDylib
             dependency_paths: Vec::new(),
         });
     }
-    let stable: Vec<&[u8]> = sources
-        .into_iter()
-        .map(|s| context.storage().retain(s.into_owned()).as_slice())
-        .collect();
-    let inputs: Vec<_> = original
-        .iter()
-        .zip(stable)
-        .map(|((p, k, f, _), data)| (p.clone(), *k, *f, data))
-        .collect();
-    let request = DylibRequest {
-        inputs: &inputs,
-        ..request
-    };
+    let stable: Vec<&[u8]> = sources.into_iter().map(|s| context.storage().retain(s.into_owned()).as_slice()).collect();
+    let inputs: Vec<_> = original.iter().zip(stable).map(|((p, k, f, _), data)| (p.clone(), *k, *f, data)).collect();
+    let request = DylibRequest { inputs: &inputs, ..request };
     let closed = AtomicBool::new(true);
     let result = super::parse_uncached(request, &closed)?;
     if closed.load(Ordering::Relaxed)

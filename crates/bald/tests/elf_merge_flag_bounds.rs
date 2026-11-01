@@ -26,10 +26,7 @@ fn global_section_symbols_still_remap_merge_addends() {
     let mut bytes = std::fs::read(&object).unwrap();
     let info = {
         let view = Elf64View::parse(&bytes).unwrap();
-        let symbols = view
-            .sections()
-            .find(|section| view.section_name(*section) == Some(b".symtab"))
-            .unwrap();
+        let symbols = view.sections().find(|section| view.section_name(*section) == Some(b".symtab")).unwrap();
         let names = view.section(symbols.link() as usize).unwrap();
         let names = &bytes[names.file_range(bytes.len()).unwrap()];
         let range = symbols.file_range(bytes.len()).unwrap();
@@ -51,9 +48,8 @@ fn global_section_symbols_still_remap_merge_addends() {
     let lld = t.path("ld.lld");
     std::os::unix::fs::symlink(bald_executable(), &lld).unwrap();
     for large in [false, true] {
-        let mut source = String::from(
-            ".section .rodata.str1.1,\"aMS\",@progbits,1\n.asciz \"target\"\n.asciz \"prefix\"\n",
-        );
+        let mut source =
+            String::from(".section .rodata.str1.1,\"aMS\",@progbits,1\n.asciz \"target\"\n.asciz \"prefix\"\n");
         if large {
             // Exercise both the ordinary and merge-first relocation loops.
             for index in 0..70_000 {
@@ -81,15 +77,8 @@ fn global_section_symbols_still_remap_merge_addends() {
                     .sections()
                     .find(|section| view.section_name(*section) == Some(b".debug_merge_bounds"))
                     .unwrap();
-                let value = u64::from_le_bytes(
-                    bytes[debug.file_range(bytes.len()).unwrap()]
-                        .try_into()
-                        .unwrap(),
-                );
-                let text = view
-                    .sections()
-                    .find(|section| view.section_name(*section) == Some(b".text"))
-                    .unwrap();
+                let value = u64::from_le_bytes(bytes[debug.file_range(bytes.len()).unwrap()].try_into().unwrap());
+                let text = view.sections().find(|section| view.section_name(*section) == Some(b".text")).unwrap();
                 let code = &bytes[text.file_range(bytes.len()).unwrap()];
                 assert!(code.starts_with(&[0x48, 0xb8])); // _start's movabs.
                 let target = u64::from_le_bytes(code[2..10].try_into().unwrap());

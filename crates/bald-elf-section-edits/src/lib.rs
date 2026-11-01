@@ -10,8 +10,8 @@ pub mod stabs;
 
 use bald_elf_abi::Shdr;
 use bald_elf_types::{
-    SHF_ALLOC, SHF_COMPRESSED, SHF_EXCLUDE, SHF_EXECINSTR, SHF_LINK_ORDER, SHF_MERGE, SHF_TLS,
-    SHF_WRITE, SHT_NOBITS, SHT_PROGBITS,
+    SHF_ALLOC, SHF_COMPRESSED, SHF_EXCLUDE, SHF_EXECINSTR, SHF_LINK_ORDER, SHF_MERGE, SHF_TLS, SHF_WRITE, SHT_NOBITS,
+    SHT_PROGBITS,
 };
 use bald_input_storage::LinkStorage;
 use bald_input_types::{FileRef, ObjectFile};
@@ -42,16 +42,11 @@ pub fn discard_common(
     }
     let mut need_owners = selected;
     if selected {
-        let mut inputs = files
-            .iter()
-            .filter(|file| file.symbols.iter().any(|symbol| symbol.is_common()));
+        let mut inputs = files.iter().filter(|file| file.symbols.iter().any(|symbol| symbol.is_common()));
         if let Some(first) = inputs.next()
             && inputs.next().is_none()
         {
-            if !matches!(
-                script.common_place_for(Some(first.origin.source(first.name))),
-                Some(Place::Discard)
-            ) {
+            if !matches!(script.common_place_for(Some(first.origin.source(first.name))), Some(Place::Discard)) {
                 return Ok(());
             }
             all = true;
@@ -63,11 +58,7 @@ pub fn discard_common(
     if let Some(owners) = owners {
         for (id, owner) in owners {
             if matches!(
-                script.common_place_for(Some(
-                    files[owner.file.index()]
-                        .origin
-                        .source(files[owner.file.index()].name)
-                )),
+                script.common_place_for(Some(files[owner.file.index()].origin.source(files[owner.file.index()].name))),
                 Some(Place::Discard)
             ) && let Definition::Common { size, .. } = resolution.globals[id.index()].def
             {
@@ -92,7 +83,11 @@ pub fn discard_common(
                 continue;
             }
             if bald_layout_script_flags::input_relocations_discarded(
-                script, file.origin.source(file.name), file.section_name(section), section.sh_flags) {
+                script,
+                file.origin.source(file.name),
+                file.section_name(section),
+                section.sh_flags,
+            ) {
                 continue;
             }
             for relocation in file.relas_for(si)? {
@@ -102,7 +97,9 @@ pub fn discard_common(
                 if matches!(global.def, Definition::DiscardedCommon { .. }) {
                     return Err(bald_error::invalid_invocation(format!(
                         "{}: `{}` referenced in section `{}`: defined in discarded section `COMMON'",
-                        file.name, diagnostics.symbol(global.name), String::from_utf8_lossy(file.section_name(section)),
+                        file.name,
+                        diagnostics.symbol(global.name),
+                        String::from_utf8_lossy(file.section_name(section)),
                     )));
                 }
             }
@@ -139,27 +136,17 @@ pub fn check_script_discarded_references(
         return Ok(());
     };
     let script = script.filter(|script| {
-        script
-            .commands()
-            .iter()
-            .any(|command| matches!(command, bald_script_sections::Command::Discard(_)))
+        script.commands().iter().any(|command| matches!(command, bald_script_sections::Command::Discard(_)))
     });
     let excluded = |file: &FileRef<'_>, shdr: &Shdr| {
         !relocatable
             && bald_section_class::features::excluded(
                 shdr,
-                file.shstrtab
-                    .get(shdr.sh_name as usize..)
-                    .unwrap_or_default(),
+                file.shstrtab.get(shdr.sh_name as usize..).unwrap_or_default(),
                 lld,
             )
     };
-    if script.is_none()
-        && (relocatable
-            || !files
-                .iter()
-                .any(|file| file.section_features.has_excluded(lld)))
-    {
+    if script.is_none() && (relocatable || !files.iter().any(|file| file.section_features.has_excluded(lld))) {
         return Ok(());
     }
     let dropped = |fi: usize, si: usize| discarded[fi].as_ref().is_some_and(|mask| mask[si]);
@@ -168,11 +155,8 @@ pub fn check_script_discarded_references(
             && (excluded(file, shdr)
                 || !dropped(fi, si)
                     && script.is_some_and(|script| {
-                        script.place(
-                            file.origin.source(file.name),
-                            file.section_name(shdr),
-                            shdr.sh_flags,
-                        ) == Some(Place::Discard)
+                        script.place(file.origin.source(file.name), file.section_name(shdr), shdr.sh_flags)
+                            == Some(Place::Discard)
                     }))
     };
     // Without script patterns, inspect winning definitions before allocating
@@ -188,9 +172,8 @@ pub fn check_script_discarded_references(
         && files.iter().enumerate().any(|(fi, file)| {
             file.section_features.has_excluded(lld)
                 && (0..file.first_global).any(|si| {
-                    file.sym_real_section(si).is_some_and(|section| {
-                        section_gone(fi, file, section.index(), &file.sections[section.index()])
-                    })
+                    file.sym_real_section(si)
+                        .is_some_and(|section| section_gone(fi, file, section.index(), &file.sections[section.index()]))
                 })
         });
     if definitions_checked
@@ -204,12 +187,11 @@ pub fn check_script_discarded_references(
             if file.common_storage.is_some() || !file.section_features.has_excluded(lld) {
                 return false;
             }
-            file.sym_real_section(id.sym.index())
-                .is_some_and(|section| {
-                    file.sections.get(section.index()).is_some_and(|shdr| {
-                        section_gone(id.file.index(), file, section.index(), shdr)
-                    })
-                })
+            file.sym_real_section(id.sym.index()).is_some_and(|section| {
+                file.sections
+                    .get(section.index())
+                    .is_some_and(|shdr| section_gone(id.file.index(), file, section.index(), shdr))
+            })
         })
     {
         return Ok(());
@@ -222,9 +204,7 @@ pub fn check_script_discarded_references(
                 return Vec::new();
             }
             let sections = file.sections.iter().enumerate();
-            sections
-                .map(|(si, shdr)| section_gone(fi, file, si, shdr))
-                .collect()
+            sections.map(|(si, shdr)| section_gone(fi, file, si, shdr)).collect()
         })
         .collect();
     excluded::restore_referenced(files, discarded, &gone, script, resolution, excluded)?;
@@ -240,20 +220,17 @@ pub fn check_script_discarded_references(
             };
             let object = &files[id.file.index()];
             let symbol = &object.symbols[id.sym.index()];
-            if object
-                .sym_real_section(id.sym.index())
-                .is_some_and(|section| {
-                    gone[id.file.index()].get(section.index()) == Some(&true)
-                        && object.sections[section.index()].sh_flags & SHF_EXCLUDE != 0
-                        && !script.is_some_and(|sc| {
-                            sc.place(
-                                object.origin.source(object.name),
-                                object.section_name(&object.sections[section.index()]),
-                                object.sections[section.index()].sh_flags,
-                            ) == Some(Place::Discard)
-                        })
-                })
-            {
+            if object.sym_real_section(id.sym.index()).is_some_and(|section| {
+                gone[id.file.index()].get(section.index()) == Some(&true)
+                    && object.sections[section.index()].sh_flags & SHF_EXCLUDE != 0
+                    && !script.is_some_and(|sc| {
+                        sc.place(
+                            object.origin.source(object.name),
+                            object.section_name(&object.sections[section.index()]),
+                            object.sections[section.index()].sh_flags,
+                        ) == Some(Place::Discard)
+                    })
+            }) {
                 global.def = Definition::Dynamic {
                     source: bald_resolve_types::DynamicSource::UNRESOLVED,
                     sym_type: symbol.sym_type(),
@@ -291,8 +268,7 @@ pub fn check_script_discarded_references(
                 || gone[fi].get(si) == Some(&true)
                 || is_eh_frame_section(name)
                 || name == b".gcc_except_table"
-                || (section.sh_flags & SHF_LINK_ORDER != 0
-                    && gone[fi].get(section.sh_link as usize) == Some(&true))
+                || (section.sh_flags & SHF_LINK_ORDER != 0 && gone[fi].get(section.sh_link as usize) == Some(&true))
                 || script.is_some_and(|script| {
                     bald_layout_script_flags::input_relocations_discarded(
                         script,
@@ -307,13 +283,15 @@ pub fn check_script_discarded_references(
             for relocation in file.relas_for(si)? {
                 let symbol = relocation.sym() as usize;
                 let Some(local) = symbol.checked_sub(file.first_global) else {
-                    if (local_partial || dropped_locals) && let Some(target) = file.sym_real_section(symbol)
+                    if (local_partial || dropped_locals)
+                        && let Some(target) = file.sym_real_section(symbol)
                         && gone[fi].get(target.index()) == Some(&true)
                     {
                         let text = format!(
                             "`{}' referenced in section `{}' of {}: defined in discarded section `{}'",
                             diagnostics.symbol(file.sym_name(&file.symbols[symbol])),
-                            String::from_utf8_lossy(name), file.name,
+                            String::from_utf8_lossy(name),
+                            file.name,
                             String::from_utf8_lossy(file.section_name(&file.sections[target.index()])),
                         );
                         if !report_only {
@@ -337,9 +315,7 @@ pub fn check_script_discarded_references(
                         diagnostics.symbol(global.name),
                         String::from_utf8_lossy(name),
                         file.name,
-                        String::from_utf8_lossy(
-                            owner.section_name(&owner.sections[target.index()])
-                        ),
+                        String::from_utf8_lossy(owner.section_name(&owner.sections[target.index()])),
                         owner.name,
                     );
                     if !report_only {
@@ -385,9 +361,7 @@ pub fn zero_to_bss<'link>(storage: &'link LinkStorage, files: &mut [FileRef<'lin
                 continue;
             }
             let name = object.section_name(section);
-            if name
-                .first()
-                .is_some_and(|b| b.is_ascii_alphabetic() || *b == b'_')
+            if name.first().is_some_and(|b| b.is_ascii_alphabetic() || *b == b'_')
                 && name.iter().all(|b| b.is_ascii_alphanumeric() || *b == b'_')
                 && !converts(object, index, section)?
             {
@@ -400,9 +374,7 @@ pub fn zero_to_bss<'link>(storage: &'link LinkStorage, files: &mut [FileRef<'lin
         .map(|obj| {
             let mut zero = Vec::new();
             for (index, shdr) in obj.sections.iter().enumerate() {
-                if converts(obj, index, shdr)?
-                    && !mixed_identifiers.contains(obj.section_name(shdr))
-                {
+                if converts(obj, index, shdr)? && !mixed_identifiers.contains(obj.section_name(shdr)) {
                     zero.push(index);
                 }
             }
@@ -415,8 +387,7 @@ pub fn zero_to_bss<'link>(storage: &'link LinkStorage, files: &mut [FileRef<'lin
             }
             let sections: &'link [Shdr] = storage.retain(sections).as_slice();
             // SAFETY: metadata teardown drops owned containers without reading borrowed input.
-            let edited: FileRef<'link> =
-                unsafe { storage.retain_borrowed(ObjectFile { sections, ..**obj }) };
+            let edited: FileRef<'link> = unsafe { storage.retain_borrowed(ObjectFile { sections, ..**obj }) };
             Ok(Some(edited))
         })
         .collect::<Vec<Result<_>>>();
@@ -442,10 +413,7 @@ fn converts(obj: &ObjectFile<'_>, index: usize, shdr: &Shdr) -> Result<bool> {
     // OR-folding a chunk vectorizes where a byte-at-a-time early exit
     // would not; data sections are small enough that finishing a chunk
     // past the first nonzero byte costs nothing.
-    Ok(obj
-        .section_bytes(index)?
-        .chunks(256)
-        .all(|chunk| chunk.iter().fold(0, |acc, &byte| acc | byte) == 0))
+    Ok(obj.section_bytes(index)?.chunks(256).all(|chunk| chunk.iter().fold(0, |acc, &byte| acc | byte) == 0))
 }
 
 /// `--discard-section=NAME`: input sections of exactly these names join the
@@ -460,31 +428,24 @@ pub fn discard_sections(
     script: Option<&Sections>,
     discarded: &mut [Option<Vec<bool>>],
 ) -> Result<()> {
-    files
-        .par_iter()
-        .zip(discarded.par_iter_mut())
-        .try_for_each(|(obj, mask)| {
-            for (index, shdr) in obj.sections.iter().enumerate() {
-                if name_irrelevant_type(shdr.sh_type) {
-                    continue;
-                }
-                let name = obj.section_name(shdr);
-                if names.iter().any(|wanted| wanted.as_bytes() == name) {
-                    mask.get_or_insert_with(|| vec![false; obj.sections.len()])[index] = true;
-                }
+    files.par_iter().zip(discarded.par_iter_mut()).try_for_each(|(obj, mask)| {
+        for (index, shdr) in obj.sections.iter().enumerate() {
+            if name_irrelevant_type(shdr.sh_type) {
+                continue;
             }
-            match mask {
-                Some(mask) => check_local_references(obj, mask, script),
-                None => Ok(()),
+            let name = obj.section_name(shdr);
+            if names.iter().any(|wanted| wanted.as_bytes() == name) {
+                mask.get_or_insert_with(|| vec![false; obj.sections.len()])[index] = true;
             }
-        })
+        }
+        match mask {
+            Some(mask) => check_local_references(obj, mask, script),
+            None => Ok(()),
+        }
+    })
 }
 
-fn check_local_references(
-    obj: &ObjectFile<'_>,
-    mask: &[bool],
-    script: Option<&Sections>,
-) -> Result<()> {
+fn check_local_references(obj: &ObjectFile<'_>, mask: &[bool], script: Option<&Sections>) -> Result<()> {
     for (index, shdr) in obj.sections.iter().enumerate() {
         if mask[index] || shdr.sh_flags & SHF_ALLOC == 0 || name_irrelevant_type(shdr.sh_type) {
             continue;
@@ -502,8 +463,7 @@ fn check_local_references(
         // `.eh_frame` drops the FDE of a discarded function, and a
         // SHF_LINK_ORDER section goes with the section it is linked to.
         if is_eh_frame_section(obj.section_name(shdr))
-            || (shdr.sh_flags & SHF_LINK_ORDER != 0
-                && mask.get(shdr.sh_link as usize).is_some_and(|&gone| gone))
+            || (shdr.sh_flags & SHF_LINK_ORDER != 0 && mask.get(shdr.sh_link as usize).is_some_and(|&gone| gone))
         {
             continue;
         }

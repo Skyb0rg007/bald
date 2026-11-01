@@ -1,14 +1,7 @@
 use bald_elf_abi::Shdr;
 use bald_input_storage::LinkStorage;
 
-fn decode(
-    machine: u16,
-    kind: u32,
-    field: &[u8],
-    big: bool,
-    offset: u64,
-    symbols: u32,
-) -> anyhow::Result<i64> {
+fn decode(machine: u16, kind: u32, field: &[u8], big: bool, offset: u64, symbols: u32) -> anyhow::Result<i64> {
     let storage = LinkStorage::new();
     storage.validate_lld_inputs(true);
     let mut data = vec![0; 64];

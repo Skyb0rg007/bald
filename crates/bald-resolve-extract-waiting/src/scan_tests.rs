@@ -15,8 +15,7 @@ impl Reference {
         assert_eq!(pair.0.sweep_key(pair.1), key);
         self.metadata.resize(position + 1, Default::default());
         self.metadata[position] = pair;
-        self.heap
-            .push(Reverse((key, (u64::from(target) << 32) | position as u64)));
+        self.heap.push(Reverse((key, (u64::from(target) << 32) | position as u64)));
         pair
     }
 

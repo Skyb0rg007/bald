@@ -14,12 +14,7 @@ pub fn section_of_value(by_addr: &[(u64, u64, u32)], value: u64) -> Option<u32> 
         .iter()
         .rev()
         .find(|&&(addr, end, _)| addr <= value && value < end)
-        .or_else(|| {
-            below
-                .iter()
-                .rev()
-                .find(|&&(addr, end, _)| end == value && addr < end)
-        })
+        .or_else(|| below.iter().rev().find(|&&(addr, end, _)| end == value && addr < end))
         .or_else(|| below.iter().rev().find(|&&(addr, _, _)| addr == value))
         .map(|&(_, _, shndx)| shndx)
 }
@@ -27,8 +22,7 @@ pub fn section_of_value(by_addr: &[(u64, u64, u32)], value: u64) -> Option<u32> 
 /// Auto-generated start/stop bounds carry section identity in their suffix.
 #[inline]
 pub fn bound_suffix(name: &[u8]) -> Option<&[u8]> {
-    name.strip_prefix(b"__start_")
-        .or_else(|| name.strip_prefix(b"__stop_"))
+    name.strip_prefix(b"__start_").or_else(|| name.strip_prefix(b"__stop_"))
 }
 
 #[inline]
@@ -37,26 +31,17 @@ pub fn is_local_record(symbol: &Sym, name: &[u8]) -> bool {
     let visibility = symbol.st_other & 3;
     visibility == 1
         || visibility == 2
-        || ((symbol.st_info >> 4 == STB_LOCAL
-            || (name.len() == 21 && name == b"_GLOBAL_OFFSET_TABLE_"))
+        || ((symbol.st_info >> 4 == STB_LOCAL || (name.len() == 21 && name == b"_GLOBAL_OFFSET_TABLE_"))
             && !symbol.is_undef())
 }
 
 /// The default GNU script supplies an absent array at its normal output rank.
-pub fn array_fallback(
-    name: &[u8],
-    outsecs: &[bald_layout_merge_types::OutputSection],
-    image_end: u64,
-) -> u64 {
+pub fn array_fallback(name: &[u8], outsecs: &[bald_layout_merge_types::OutputSection], image_end: u64) -> u64 {
     let rank = bald_layout_script_order::rank::section_rank(
         name,
         bald_elf_types::SHF_ALLOC
             | bald_elf_types::SHF_WRITE
-            | if name == b".tdata" {
-                bald_elf_types::SHF_TLS
-            } else {
-                0
-            },
+            | if name == b".tdata" { bald_elf_types::SHF_TLS } else { 0 },
         bald_elf_types::SHT_PROGBITS,
     );
     outsecs
@@ -82,11 +67,7 @@ pub fn section_index(
 /// GNU aligns its default end symbol even when no BSS bytes are present.
 #[inline]
 pub fn end_value(value: u64, word: u64, gnu: bool) -> u64 {
-    if gnu {
-        value.wrapping_add(word - 1) & !(word - 1)
-    } else {
-        value
-    }
+    if gnu { value.wrapping_add(word - 1) & !(word - 1) } else { value }
 }
 
 /// Alignment outside an output section keeps the preceding section's identity.
@@ -95,13 +76,7 @@ pub fn lookup_address(name: &[u8], value: u64, image_end: u64, word: u64, gnu: b
     if gnu
         && matches!(
             name,
-            b"_end"
-                | b"end"
-                | b"__bss_start"
-                | b"__bss_end__"
-                | b"_bss_end__"
-                | b"__end__"
-                | b"__BSS_END__"
+            b"_end" | b"end" | b"__bss_start" | b"__bss_end__" | b"_bss_end__" | b"__end__" | b"__BSS_END__"
         )
         && value == end_value(image_end, word, gnu)
     {

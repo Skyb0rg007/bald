@@ -24,11 +24,7 @@ fn dedup_remaps_unsorted_argv_and_nested_opening_boundaries() {
     let first = member("lib.a(a.o)", &bytes);
     let repeated = member("lib.a(a.o)", &bytes);
     let other = member("lib.a(b.o)", &other_bytes);
-    let mut units = vec![
-        RawInput::Member(&first),
-        RawInput::Member(&repeated),
-        RawInput::Member(&other),
-    ];
+    let mut units = vec![RawInput::Member(&first), RawInput::Member(&repeated), RawInput::Member(&other)];
     let mut positions = vec![2, 0, 3];
     let mut scripts = vec![
         ImplicitScript {
@@ -37,24 +33,11 @@ fn dedup_remaps_unsorted_argv_and_nested_opening_boundaries() {
             provide_positions: vec![(AssignId::from_u32(0), 2)],
             ..Default::default()
         },
-        ImplicitScript {
-            load_position: 2,
-            provide_positions: vec![(AssignId::from_u32(1), 0)],
-            ..Default::default()
-        },
+        ImplicitScript { load_position: 2, provide_positions: vec![(AssignId::from_u32(1), 0)], ..Default::default() },
     ];
-    assert_eq!(
-        deduplicate(false, &mut units, 256 << 20, &mut positions, &mut scripts),
-        3
-    );
+    assert_eq!(deduplicate(false, &mut units, 256 << 20, &mut positions, &mut scripts), 3);
     assert_eq!(positions, [1, 0, 2]);
-    assert_eq!(
-        scripts
-            .iter()
-            .map(|script| script.load_position)
-            .collect::<Vec<_>>(),
-        [1, 1]
-    );
+    assert_eq!(scripts.iter().map(|script| script.load_position).collect::<Vec<_>>(), [1, 1]);
     assert_eq!(units.len(), 2);
     assert_eq!(scripts[0].group_end, Some(2));
     assert_eq!(scripts[0].provide_positions[0].1, 1);
@@ -92,9 +75,7 @@ fn an_empty_deferred_script_does_not_extend_group_through_outside_objects() {
     ends.after(7, 0, 1);
     ends.after(0, 1, 2);
     ends.after(7, 2, 2);
-    let RawGroup::Script(_, _, restored, _) = groups.into_iter().next().unwrap().unwrap() else {
-        unreachable!()
-    };
+    let RawGroup::Script(_, _, restored, _) = groups.into_iter().next().unwrap().unwrap() else { unreachable!() };
     scripts = restored;
     ends.assign(&inputs, &mut scripts);
     assert_eq!(scripts[0].group_end, Some(1));

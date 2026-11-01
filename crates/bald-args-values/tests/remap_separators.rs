@@ -11,10 +11,7 @@ fn dialects_keep_replacement_equals_and_escaped_pattern_equals_distinct() {
     for lld in [false, true] {
         assert_eq!(
             parse_remap_bytes_for(br"glob\[\*\?\]\=asset.bin=stored", lld).unwrap(),
-            (
-                br"glob\[\*\?\]\=asset.bin".to_vec(),
-                PathBuf::from("stored")
-            )
+            (br"glob\[\*\?\]\=asset.bin".to_vec(), PathBuf::from("stored"))
         );
         assert_eq!(
             parse_remap_bytes_for(br"trailing\\=stored", lld).unwrap(),

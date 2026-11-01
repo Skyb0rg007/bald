@@ -9,11 +9,7 @@ use std::{
 
 fn fixture(count: usize, shape: &str) -> (Vec<PathBuf>, Vec<PathBuf>, PathBuf) {
     let path = |index: usize| {
-        let index = if shape == "duplicate" {
-            index % 8
-        } else {
-            index
-        };
+        let index = if shape == "duplicate" { index % 8 } else { index };
         let name = match shape {
             "long" => format!("{}unit_{index:08x}.o", "directory/".repeat(32)),
             "unicode" => format!("目录/成员_λ_{index}.o"),
@@ -40,12 +36,7 @@ fn fixture(count: usize, shape: &str) -> (Vec<PathBuf>, Vec<PathBuf>, PathBuf) {
     };
     let dependencies: Vec<_> = (0..count).map(path).collect();
     let aux = if shape == "aux" {
-        dependencies
-            .iter()
-            .take(4)
-            .cloned()
-            .chain(["script.ld".into(), "version.map".into()])
-            .collect()
+        dependencies.iter().take(4).cloned().chain(["script.ld".into(), "version.map".into()]).collect()
     } else {
         Vec::new()
     };
@@ -54,14 +45,7 @@ fn fixture(count: usize, shape: &str) -> (Vec<PathBuf>, Vec<PathBuf>, PathBuf) {
 
 #[inline(never)]
 fn run(path: &Path, output: &Path, deps: &[PathBuf], aux: &[PathBuf], tx: &OutputTransaction) {
-    write_dependency_file(
-        black_box(path),
-        black_box(output),
-        black_box(deps),
-        black_box(aux),
-        black_box(tx),
-    )
-    .unwrap();
+    write_dependency_file(black_box(path), black_box(output), black_box(deps), black_box(aux), black_box(tx)).unwrap();
 }
 #[inline(never)]
 fn escape(deps: &[PathBuf]) {
@@ -80,10 +64,7 @@ fn main() {
         deps.iter()
             .flat_map(|dep| {
                 let text = make_escape(&dep.to_string_lossy());
-                (text.len() as u64)
-                    .to_le_bytes()
-                    .into_iter()
-                    .chain(text.into_bytes())
+                (text.len() as u64).to_le_bytes().into_iter().chain(text.into_bytes())
             })
             .collect::<Vec<_>>()
     } else {
@@ -97,9 +78,7 @@ fn main() {
     if let Some(path) = args.get(5) {
         std::fs::write(path, &bytes).unwrap();
     }
-    let fingerprint = bytes
-        .iter()
-        .fold(0u64, |h, &b| h.wrapping_mul(31).wrapping_add(u64::from(b)));
+    let fingerprint = bytes.iter().fold(0u64, |h, &b| h.wrapping_mul(31).wrapping_add(u64::from(b)));
     let size = bytes.len();
     drop(bytes);
     let tx = OutputTransaction::default();
@@ -111,8 +90,5 @@ fn main() {
             run(Path::new("/dev/null"), &output, &deps, &aux, &tx);
         }
     }
-    println!(
-        "{{\"ns\":{},\"bytes\":{size},\"fingerprint\":{fingerprint}}}",
-        start.elapsed().as_nanos()
-    );
+    println!("{{\"ns\":{},\"bytes\":{size},\"fingerprint\":{fingerprint}}}", start.elapsed().as_nanos());
 }

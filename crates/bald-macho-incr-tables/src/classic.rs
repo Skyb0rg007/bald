@@ -73,18 +73,17 @@ pub fn decode_weak_binds(stream: &[u8]) -> Option<(Vec<Bind>, Vec<Vec<u8>>)> {
     let mut definitions = Vec::new();
     let (mut at, mut segment, mut offset) = (0, 0u8, 0u64);
     let (mut ordinal, mut name, mut addend, mut weak) = (0i64, Vec::new(), 0i64, false);
-    let mut bind =
-        |segment: u8, offset: u64, ordinal: i64, name: &[u8], addend: i64, weak: bool| {
-            out.push(Bind {
-                seg: OutputSegmentId::from_usize_unchecked(usize::from(segment)),
-                seg_off: offset,
-                dylib_ordinal: DylibOrdinal::from_raw(ordinal),
-                name: name.to_vec(),
-                addend,
-                weak,
-                auth: None,
-            });
-        };
+    let mut bind = |segment: u8, offset: u64, ordinal: i64, name: &[u8], addend: i64, weak: bool| {
+        out.push(Bind {
+            seg: OutputSegmentId::from_usize_unchecked(usize::from(segment)),
+            seg_off: offset,
+            dylib_ordinal: DylibOrdinal::from_raw(ordinal),
+            name: name.to_vec(),
+            addend,
+            weak,
+            auth: None,
+        });
+    };
     while at < stream.len() {
         let byte = stream[at];
         at += 1;
@@ -93,13 +92,7 @@ pub fn decode_weak_binds(stream: &[u8]) -> Option<(Vec<Bind>, Vec<Vec<u8>>)> {
             0x00 => {}
             0x10 => ordinal = i64::from(immediate),
             0x20 => ordinal = i64::try_from(uleb(stream, &mut at)?).ok()?,
-            0x30 => {
-                ordinal = if immediate == 0 {
-                    0
-                } else {
-                    i64::from(immediate as i8 | -16)
-                }
-            }
+            0x30 => ordinal = if immediate == 0 { 0 } else { i64::from(immediate as i8 | -16) },
             0x40 => {
                 weak = immediate & 1 != 0;
                 let end = at + stream[at..].iter().position(|&byte| byte == 0)?;
@@ -151,42 +144,29 @@ pub fn restream(
     fixups: &[(u64, Fixup)],
     strengths: &rustc_hash::FxHashMap<String, bool>,
 ) -> Result<(Vec<u8>, Vec<u8>), String> {
-    let address =
-        |segment: usize, offset: u64| image.segments.get(segment).map(|s| s.vmaddr + offset);
+    let address = |segment: usize, offset: u64| image.segments.get(segment).map(|s| s.vmaddr + offset);
     let freed = bald_macho_incr_image::ranges::Ranges::new(freed);
-    let kept = |segment: usize, offset: u64| {
-        address(segment, offset).is_some_and(|at| !freed.contains(at))
-    };
+    let kept = |segment: usize, offset: u64| address(segment, offset).is_some_and(|at| !freed.contains(at));
     let locate = |at: u64| -> Result<(OutputSegmentId, u64), String> {
         let (index, segment) = (image.segments.iter().enumerate())
             .find(|(_, segment)| at >= segment.vmaddr && at < segment.vmaddr + segment.vmsize)
             .ok_or("a pointer lies outside every segment")?;
-        Ok((
-            OutputSegmentId::from_usize_unchecked(index),
-            at - segment.vmaddr,
-        ))
+        Ok((OutputSegmentId::from_usize_unchecked(index), at - segment.vmaddr))
     };
-    let mut rebases: Vec<Rebase> = (decode_rebases(rebase)
-        .ok_or("the rebase stream is unreadable")?
-        .into_iter())
-    .filter(|&(segment, offset)| kept(usize::from(segment), offset))
-    .map(|(segment, offset)| Rebase {
-        seg: OutputSegmentId::from_usize_unchecked(usize::from(segment)),
-        seg_off: offset,
-        auth: None,
-    })
-    .collect();
-    let mut binds: Vec<Bind> = (decode_binds(bind)
-        .ok_or("the bind stream is unreadable")?
-        .into_iter())
-    .filter(|bind| kept(bind.seg.index(), bind.seg_off))
-    .collect();
+    let mut rebases: Vec<Rebase> = (decode_rebases(rebase).ok_or("the rebase stream is unreadable")?.into_iter())
+        .filter(|&(segment, offset)| kept(usize::from(segment), offset))
+        .map(|(segment, offset)| Rebase {
+            seg: OutputSegmentId::from_usize_unchecked(usize::from(segment)),
+            seg_off: offset,
+            auth: None,
+        })
+        .collect();
+    let mut binds: Vec<Bind> = (decode_binds(bind).ok_or("the bind stream is unreadable")?.into_iter())
+        .filter(|bind| kept(bind.seg.index(), bind.seg_off))
+        .collect();
     if !strengths.is_empty() {
         for bind in &mut binds {
-            if let Some(&weak) = std::str::from_utf8(&bind.name)
-                .ok()
-                .and_then(|name| strengths.get(name))
-            {
+            if let Some(&weak) = std::str::from_utf8(&bind.name).ok().and_then(|name| strengths.get(name)) {
                 bind.weak = weak;
             }
         }
@@ -200,18 +180,8 @@ pub fn restream(
             return Err("authenticated pointers require chained fixups".into());
         }
         match fixup {
-            Fixup::Rebase { auth, .. } => rebases.push(Rebase {
-                seg,
-                seg_off,
-                auth: *auth,
-            }),
-            Fixup::Bind {
-                name,
-                addend,
-                ordinal,
-                weak,
-                auth,
-            } => binds.push(Bind {
+            Fixup::Rebase { auth, .. } => rebases.push(Rebase { seg, seg_off, auth: *auth }),
+            Fixup::Bind { name, addend, ordinal, weak, auth } => binds.push(Bind {
                 seg,
                 seg_off,
                 dylib_ordinal: DylibOrdinal::from_raw(*ordinal),

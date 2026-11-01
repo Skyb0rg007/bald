@@ -38,11 +38,5 @@ fn main() {
         flag.push(linker);
         rustc.arg("-C").arg(flag);
     }
-    assert!(
-        rustc
-            .status()
-            .expect("cannot execute Cargo's rustc")
-            .success(),
-        "cannot build the Rust LD_PRELOAD shim"
-    );
+    assert!(rustc.status().expect("cannot execute Cargo's rustc").success(), "cannot build the Rust LD_PRELOAD shim");
 }

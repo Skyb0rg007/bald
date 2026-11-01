@@ -11,9 +11,7 @@ use bald_layout_merge_types::{OutputSection, OutputSectionId};
 use bald_layout_placement::{Segment, ehdr_size};
 use bald_layout_script_empty::EmptySections;
 use bald_layout_script_output::congruent;
-use bald_layout_script_phdr_members::{
-    load_members_with_anchors, phdr_members, phdr_members_with_anchors,
-};
+use bald_layout_script_phdr_members::{load_members_with_anchors, phdr_members, phdr_members_with_anchors};
 use bald_layout_script_state::{LayoutEnv, ObjSym, ScriptSymbols, evaluate_memory_regions};
 use bald_script_sections::{Command, Sections};
 use rustc_hash::FxHashMap;
@@ -45,12 +43,7 @@ impl LldLoadLmas {
         inputs: &bald_layout_script_state::PassInputs<'_>,
         outputs: &[OutputSection],
     ) -> Result<Option<Box<Self>>> {
-        Self::new(
-            inputs.layout.sections,
-            outputs,
-            inputs.layout.order,
-            inputs.relocatable,
-        )
+        Self::new(inputs.layout.sections, outputs, inputs.layout.order, inputs.relocatable)
     }
 
     pub fn new(
@@ -89,10 +82,7 @@ impl LldLoadLmas {
                 groups[section.index()] = load_binding(sc, command);
             }
         }
-        Ok(Some(Box::new(Self {
-            groups,
-            anchors: vec![None; sc.phdrs().len()],
-        })))
+        Ok(Some(Box::new(Self { groups, anchors: vec![None; sc.phdrs().len()] })))
     }
     pub fn place(&mut self, section: usize, address: u64, proposed: u64) -> u64 {
         let Some(group) = self.groups.get(section).copied().flatten() else {
@@ -110,17 +100,13 @@ impl LldLoadLmas {
 }
 fn load_binding(sc: &Sections, command: usize) -> Option<usize> {
     let output = sc.commands()[..=command].iter().rev().find_map(|command| {
-        if let Command::Output(output) = command {
-            (!output.phdrs.is_empty()).then_some(output)
-        } else {
-            None
-        }
+        if let Command::Output(output) = command { (!output.phdrs.is_empty()).then_some(output) } else { None }
     })?;
-    output.phdrs.iter().rev().find_map(|name| {
-        sc.phdrs()
-            .iter()
-            .position(|decl| decl.name == *name && decl.p_type == PT_LOAD)
-    })
+    output
+        .phdrs
+        .iter()
+        .rev()
+        .find_map(|name| sc.phdrs().iter().position(|decl| decl.name == *name && decl.p_type == PT_LOAD))
 }
 
 /// A LOAD declaration and its (file-order position, section index) members.
@@ -151,10 +137,7 @@ pub fn load_groups_at(
         let membership = load_members_with_anchors(sc, outsecs, order, anchors)?;
         (membership.members, membership.owners)
     } else {
-        (
-            phdr_members_with_anchors(sc, outsecs, order, anchors)?,
-            Vec::new(),
-        )
+        (phdr_members_with_anchors(sc, outsecs, order, anchors)?, Vec::new())
     };
     let mut position = vec![usize::MAX; outsecs.len()];
     for (at, section) in order.iter().enumerate() {
@@ -186,11 +169,7 @@ pub fn load_groups_at(
             if sc.lld {
                 group[0].0 as u64
             } else {
-                physical
-                    .get(*index)
-                    .copied()
-                    .flatten()
-                    .unwrap_or(outsecs[group[0].1].lma.get())
+                physical.get(*index).copied().flatten().unwrap_or(outsecs[group[0].1].lma.get())
             },
         )
     });
@@ -199,27 +178,15 @@ pub fn load_groups_at(
 
 fn omitted_load(sc: &Sections, index: usize, members: &[usize]) -> bool {
     let declaration = &sc.phdrs()[index];
-    sc.lld
-        && declaration.p_type == PT_LOAD
-        && members.is_empty()
-        && !declaration.filehdr
-        && !declaration.phdrs
+    sc.lld && declaration.p_type == PT_LOAD && members.is_empty() && !declaration.filehdr && !declaration.phdrs
 }
 
 /// Header expressions count declarations before unused LOADs are removed.
-pub fn phdr_count(
-    sc: &Sections,
-    outsecs: &[OutputSection],
-    order: &[OutputSectionId],
-) -> Result<u64> {
+pub fn phdr_count(sc: &Sections, outsecs: &[OutputSection], order: &[OutputSectionId]) -> Result<u64> {
     Ok(sc.phdrs().len() as u64 + implicit_phdrs(sc, outsecs, order).len() as u64)
 }
 
-fn implicit_phdrs(
-    sc: &Sections,
-    outputs: &[OutputSection],
-    order: &[OutputSectionId],
-) -> Vec<Phdr> {
+fn implicit_phdrs(sc: &Sections, outputs: &[OutputSection], order: &[OutputSectionId]) -> Vec<Phdr> {
     order
         .iter()
         .filter_map(|&id| {
@@ -273,9 +240,7 @@ pub fn declared_phdrs(inputs: &DeclaredPhdrInputs<'_>) -> Result<(Vec<Phdr>, Vec
     let first = load_segments
         .len()
         .checked_sub(groups.len())
-        .ok_or_else(|| {
-            bald_error::implementation::missing("PHDRS LOAD groups exceed placed segments")
-        })?;
+        .ok_or_else(|| bald_error::implementation::missing("PHDRS LOAD groups exceed placed segments"))?;
     let mut loads = vec![None; decls.len()];
     for ((index, _), segment) in groups.iter().zip(&load_segments[first..]) {
         if !lld {
@@ -337,18 +302,12 @@ pub fn declared_phdrs(inputs: &DeclaredPhdrInputs<'_>) -> Result<(Vec<Phdr>, Vec
             let (_, group) = groups
                 .iter()
                 .find(|(index, _)| *index == di)
-                .ok_or_else(|| {
-                    bald_error::implementation::missing(
-                        "PHDRS LOAD has no physical placement group",
-                    )
-                })?;
+                .ok_or_else(|| bald_error::implementation::missing("PHDRS LOAD has no physical placement group"))?;
             lma_end = group
                 .iter()
                 .map(|&(_, index)| &outsecs[index])
                 .filter(|section| section.flags & SHF_TLS == 0 || !section.is_nobits())
-                .fold(0, |end, section| {
-                    u128::from(section.lma.get()).max(end) + u128::from(section.size)
-                });
+                .fold(0, |end, section| u128::from(section.lma.get()).max(end) + u128::from(section.size));
         }
         if lld
             && d.p_type == PT_TLS
@@ -379,9 +338,7 @@ pub fn declared_phdrs(inputs: &DeclaredPhdrInputs<'_>) -> Result<(Vec<Phdr>, Vec
                 .filter(|o| !o.is_nobits())
                 .map(|o| {
                     (loads[di])
-                        .map_or(o.offset.get(), |segment| {
-                            segment.offset + (o.lma - Lma::new(segment.paddr))
-                        })
+                        .map_or(o.offset.get(), |segment| segment.offset + (o.lma - Lma::new(segment.paddr)))
                         .saturating_sub(o.lma - Lma::new(paddr))
                 })
                 .min()
@@ -396,35 +353,21 @@ pub fn declared_phdrs(inputs: &DeclaredPhdrInputs<'_>) -> Result<(Vec<Phdr>, Vec
             // With the headers, past them, which then go on the pages
             // below its sections rather than over them, as in ld.
             None if d.p_type == PT_LOAD && !secs.is_empty() && (d.filehdr || d.phdrs) => {
-                let headers_end = if d.phdrs {
-                    headers_size
-                } else {
-                    ehdr_size(arch)
-                };
+                let headers_end = if d.phdrs { headers_size } else { ehdr_size(arch) };
                 congruent(headers_end, vaddr, page.max(align).max(1))
             }
             None if d.p_type == PT_LOAD && !secs.is_empty() => vaddr % page.max(align).max(1),
             None if !lld && d.p_type == PT_LOAD && !d.filehdr && !d.phdrs => {
                 if d.at.is_some() {
-                    load_segments
-                        .iter()
-                        .map(|segment| segment.offset + segment.filesz)
-                        .max()
-                        .unwrap_or(headers_size)
+                    load_segments.iter().map(|segment| segment.offset + segment.filesz).max().unwrap_or(headers_size)
                 } else {
                     // ld.bfd's offset: the end of an earlier FILEHDR LOAD,
                     // the ELF header's after a PHDRS-only one, else the end
                     // of the headers.
                     (decls.iter().zip(&out))
-                        .rfind(|(decl, header)| {
-                            header.p_type == PT_LOAD && (decl.filehdr || decl.phdrs)
-                        })
+                        .rfind(|(decl, header)| header.p_type == PT_LOAD && (decl.filehdr || decl.phdrs))
                         .map_or(headers_size, |(decl, header)| {
-                            if decl.filehdr {
-                                header.p_offset + header.p_filesz
-                            } else {
-                                ehdr_size(arch)
-                            }
+                            if decl.filehdr { header.p_offset + header.p_filesz } else { ehdr_size(arch) }
                         })
                 }
             }
@@ -438,11 +381,7 @@ pub fn declared_phdrs(inputs: &DeclaredPhdrInputs<'_>) -> Result<(Vec<Phdr>, Vec
             headers_only.push(out.len());
         } else if d.filehdr || d.phdrs {
             let head_off = if d.filehdr { 0 } else { ehdr_size(arch) };
-            let head_len = if d.phdrs {
-                headers_size
-            } else {
-                ehdr_size(arch)
-            };
+            let head_len = if d.phdrs { headers_size } else { ehdr_size(arch) };
             let back = offset.min(head_off);
             let distance = offset - back;
             if d.p_type == PT_LOAD && (vaddr < distance || !lld && paddr < distance) {
@@ -456,11 +395,7 @@ pub fn declared_phdrs(inputs: &DeclaredPhdrInputs<'_>) -> Result<(Vec<Phdr>, Vec
                 lma_end += 1u128 << 64;
             }
             vaddr = vaddr.saturating_sub(distance);
-            paddr = if lld {
-                paddr.wrapping_sub(distance)
-            } else {
-                paddr.saturating_sub(distance)
-            };
+            paddr = if lld { paddr.wrapping_sub(distance) } else { paddr.saturating_sub(distance) };
             offset = back;
             file_end = file_end.max(head_len);
             mem_end = mem_end.max(vaddr + head_len - back);
@@ -551,10 +486,7 @@ pub fn declared_phdrs(inputs: &DeclaredPhdrInputs<'_>) -> Result<(Vec<Phdr>, Vec
         let vaddr = out[index].p_vaddr;
         let moved = (decls.iter().zip(&out))
             .find(|(load, p)| {
-                load.p_type == PT_LOAD
-                    && load.at.is_some()
-                    && p.p_vaddr <= vaddr
-                    && vaddr < p.p_vaddr + p.p_memsz
+                load.p_type == PT_LOAD && load.at.is_some() && p.p_vaddr <= vaddr && vaddr < p.p_vaddr + p.p_memsz
             })
             .map(|(_, load)| load.p_paddr + (vaddr - load.p_vaddr));
         if let Some(paddr) = moved {
@@ -568,11 +500,7 @@ pub fn declared_phdrs(inputs: &DeclaredPhdrInputs<'_>) -> Result<(Vec<Phdr>, Vec
     for index in headers_only {
         let d = &decls[index];
         let start = if d.filehdr { 0 } else { ehdr_size(arch) };
-        let end = if d.phdrs {
-            headers_size
-        } else {
-            ehdr_size(arch)
-        };
+        let end = if d.phdrs { headers_size } else { ehdr_size(arch) };
         let load = out.iter().enumerate().find_map(|(other, header)| {
             (other != index
                 && header.p_type == PT_LOAD
@@ -594,12 +522,8 @@ pub fn declared_phdrs(inputs: &DeclaredPhdrInputs<'_>) -> Result<(Vec<Phdr>, Vec
         } else {
             (0, 0)
         };
-        let (vaddr, paddr) = load.map_or(fallback, |load| {
-            (
-                load.p_vaddr + (start - load.p_offset),
-                load.p_paddr + (start - load.p_offset),
-            )
-        });
+        let (vaddr, paddr) = load
+            .map_or(fallback, |load| (load.p_vaddr + (start - load.p_offset), load.p_paddr + (start - load.p_offset)));
         let phdr = &mut out[index];
         if d.at.is_none() {
             phdr.p_paddr = paddr;
@@ -617,9 +541,7 @@ pub fn declared_phdrs(inputs: &DeclaredPhdrInputs<'_>) -> Result<(Vec<Phdr>, Vec
                     && u128::from(phdr.p_vaddr) + u128::from(phdr.p_memsz)
                         <= u128::from(load.p_vaddr) + u128::from(load.p_memsz)
             }) {
-                return Err(bald_error::implementation::literal(
-                    "PHDR segment not covered by LOAD segment",
-                ));
+                return Err(bald_error::implementation::literal("PHDR segment not covered by LOAD segment"));
             }
         }
         for (index, declaration) in decls.iter().enumerate() {
@@ -645,9 +567,7 @@ pub fn declared_phdrs(inputs: &DeclaredPhdrInputs<'_>) -> Result<(Vec<Phdr>, Vec
                 header.p_paddr = section.lma.get();
                 header.p_filesz = outsecs
                     .iter()
-                    .filter(|other| {
-                        !other.is_nobits() && other.addr >= section.addr && other.addr < end
-                    })
+                    .filter(|other| !other.is_nobits() && other.addr >= section.addr && other.addr < end)
                     .map(|other| (other.addr + other.size).min(end))
                     .max()
                     .unwrap_or(section.addr)
@@ -658,9 +578,7 @@ pub fn declared_phdrs(inputs: &DeclaredPhdrInputs<'_>) -> Result<(Vec<Phdr>, Vec
                     header.p_flags = PF_R;
                 }
             } else {
-                warnings
-                    .borrow_mut()
-                    .push("unable to allocate any sections to PT_GNU_RELRO segment".to_owned());
+                warnings.borrow_mut().push("unable to allocate any sections to PT_GNU_RELRO segment".to_owned());
                 out[index] = Phdr {
                     p_type: 0,
                     p_flags: 0,
@@ -739,14 +657,8 @@ pub fn validate_relocatable_flags(
     };
     for declaration in sc.phdrs() {
         if let Some(expression) = &declaration.flags {
-            phdr_expr::evaluate_partial_flags(
-                expression,
-                &env,
-                ehdr_size(arch),
-                Some(sc),
-                Some(&warnings),
-            )
-            .map_err(|m| bald_error::implementation::message(format!("PHDRS FLAGS: {m}")))?;
+            phdr_expr::evaluate_partial_flags(expression, &env, ehdr_size(arch), Some(sc), Some(&warnings))
+                .map_err(|m| bald_error::implementation::message(format!("PHDRS FLAGS: {m}")))?;
         }
     }
     Ok(warnings.into_inner())
@@ -764,14 +676,10 @@ pub fn refresh_nonallocated(
     };
     let members = phdr_members(sc, outputs, order)?;
     for (header, sections) in headers.iter_mut().zip(members) {
-        if header.p_type == PT_LOAD || !sections.iter().any(|&i| outputs[i].flags & SHF_ALLOC == 0)
-        {
+        if header.p_type == PT_LOAD || !sections.iter().any(|&i| outputs[i].flags & SHF_ALLOC == 0) {
             continue;
         }
-        let mut offsets = sections
-            .iter()
-            .map(|&i| &outputs[i])
-            .filter(|s| !s.is_nobits());
+        let mut offsets = sections.iter().map(|&i| &outputs[i]).filter(|s| !s.is_nobits());
         let Some(first) = offsets.next() else {
             continue;
         };

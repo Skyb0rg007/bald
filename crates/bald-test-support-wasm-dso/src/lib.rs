@@ -33,10 +33,7 @@ pub fn compare(bytes: &[u8]) {
             assert_eq!(old.exports.len(), new.exports.len());
             for (name, a) in old.exports {
                 let b = &new.exports[&name];
-                assert_eq!(
-                    (a.kind as u8, a.type_index, a.ty, a.flags),
-                    (b.kind as u8, b.type_index, b.ty, b.flags)
-                );
+                assert_eq!((a.kind as u8, a.type_index, a.ty, a.flags), (b.kind as u8, b.type_index, b.ty, b.flags));
             }
         }
     }

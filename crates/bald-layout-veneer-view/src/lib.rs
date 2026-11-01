@@ -61,11 +61,5 @@ pub fn of<'view, 'link>(
 pub fn arm_thunk_style(layout: &Layout<'_>) -> bald_elf_arm::branch::ThunkStyle {
     let (target, pic) = (&layout.target, layout.image.pie || layout.dynamic.shared);
     bald_elf_arm::branch::ThunkStyle::new(target.arm_cpu_arch, target.arm_m_profile, pic)
-        .without_literals(
-            layout
-                .sections
-                .outsecs
-                .iter()
-                .any(|s| s.flags & 0x2000_0000 != 0),
-        )
+        .without_literals(layout.sections.outsecs.iter().any(|s| s.flags & 0x2000_0000 != 0))
 }

@@ -50,34 +50,15 @@ fn aether_offsets_and_forced_offsets_keep_their_numeric_phase_through_arithmetic
         (Expr::Dot, 5, offset.clone()),
         (sym(), 7, offset.clone()),
         (bin(BinOp::Sub, Expr::Dot, Expr::Num(6)), 0, offset.clone()),
-        (
-            bin(
-                BinOp::Add,
-                bin(BinOp::Sub, Expr::Dot, Expr::Num(6)),
-                Expr::Num(1),
-            ),
-            1,
-            offset.clone(),
-        ),
+        (bin(BinOp::Add, bin(BinOp::Sub, Expr::Dot, Expr::Num(6)), Expr::Num(1)), 1, offset.clone()),
         (abs(sym()), 7, SymbolSection::Absolute),
         (bin(BinOp::Sub, abs(sym()), Expr::Num(1)), 6, offset.clone()),
-        (
-            bin(BinOp::Sub, abs(Expr::Dot), Expr::Num(1)),
-            4,
-            offset.clone(),
-        ),
+        (bin(BinOp::Sub, abs(Expr::Dot), Expr::Num(1)), 4, offset.clone()),
         (bin(BinOp::Add, Expr::Num(1), sym()), 8, offset.clone()),
         (bin(BinOp::Sub, sym(), sym()), 0, SymbolSection::Absolute),
-        (
-            bin(BinOp::Add, abs(sym()), Expr::Num(1)),
-            8,
-            SymbolSection::Absolute,
-        ),
+        (bin(BinOp::Add, abs(sym()), Expr::Num(1)), 8, SymbolSection::Absolute),
     ] {
-        assert_eq!(
-            eval_in_section(&expr, &Prefix, None).unwrap(),
-            (value, kind)
-        );
+        assert_eq!(eval_in_section(&expr, &Prefix, None).unwrap(), (value, kind));
     }
     assert!(eval_in_section(&bin(BinOp::Add, sym(), sym()), &Prefix, None).is_err());
 }

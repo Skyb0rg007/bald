@@ -54,10 +54,7 @@ impl PeRoute {
     pub const SMALL_INPUT_BYTES: u64 = 1 << 20;
 
     pub fn for_capacity(inputs: usize, capacity: usize) -> Option<Self> {
-        ((1..=128).contains(&inputs) && capacity > 8).then_some(Self {
-            bootstrap_workers: 8,
-            full_workers: capacity,
-        })
+        ((1..=128).contains(&inputs) && capacity > 8).then_some(Self { bootstrap_workers: 8, full_workers: capacity })
     }
 
     /// Conservative Linux cold-link admission; larger or unknown inputs keep
@@ -70,11 +67,7 @@ impl PeRoute {
     }
 
     pub fn finish_workers(self, selected_bytes: u64) -> usize {
-        if selected_bytes <= 128 << 20 {
-            self.bootstrap_workers
-        } else {
-            self.full_workers
-        }
+        if selected_bytes <= 128 << 20 { self.bootstrap_workers } else { self.full_workers }
     }
 }
 
@@ -98,15 +91,9 @@ pub struct LatePostRoute {
 
 impl LatePostRoute {
     #[inline]
-    pub fn applies(
-        self,
-        command_inputs: usize,
-        expanded_units: usize,
-        expanded_bytes: u64,
-    ) -> bool {
+    pub fn applies(self, command_inputs: usize, expanded_units: usize, expanded_bytes: u64) -> bool {
         expanded_units >= self.min_expanded_units
-            && ((command_inputs >= self.min_command_inputs
-                && expanded_bytes >= self.min_expanded_bytes)
+            && ((command_inputs >= self.min_command_inputs && expanded_bytes >= self.min_expanded_bytes)
                 || expanded_bytes >= self.volume_only_bytes)
     }
 }
@@ -201,11 +188,7 @@ pub const PRODUCTION: RoutingPolicy = RoutingPolicy {
         wide_pool: 32,
         moderate_wide_pool: 64,
     },
-    expanded: ExpandedThresholds {
-        min_command_inputs: 96,
-        min_units: 512,
-        min_bytes: 64 << 20,
-    },
+    expanded: ExpandedThresholds { min_command_inputs: 96, min_units: 512, min_bytes: 64 << 20 },
     late: LatePostThresholds {
         min_command_inputs: 336,
         min_units: 1_024,
@@ -234,9 +217,7 @@ impl RoutingPolicy {
 
     #[inline]
     fn byte_large(self, workload: Workload) -> bool {
-        workload
-            .estimated_bytes
-            .is_some_and(|bytes| self.is_byte_large(bytes))
+        workload.estimated_bytes.is_some_and(|bytes| self.is_byte_large(bytes))
     }
 
     #[inline]
@@ -253,18 +234,12 @@ impl RoutingPolicy {
     #[inline]
     fn dense_fan_in(self, workload: Workload) -> bool {
         workload.command_inputs >= self.pre.smt_min_inputs
-            && workload
-                .estimated_bytes
-                .is_some_and(|bytes| bytes >= self.dense_bytes(workload.command_inputs))
+            && workload.estimated_bytes.is_some_and(|bytes| bytes >= self.dense_bytes(workload.command_inputs))
     }
 
     /// Bound an explicitly very wide pool during input expansion.
     #[inline]
-    pub fn explicit_wide_route(
-        self,
-        requested_workers: Option<usize>,
-        workload: Workload,
-    ) -> Option<AutomaticRoute> {
+    pub fn explicit_wide_route(self, requested_workers: Option<usize>, workload: Workload) -> Option<AutomaticRoute> {
         if workload.command_inputs < self.explicit.min_inputs {
             return None;
         }
@@ -285,20 +260,11 @@ impl RoutingPolicy {
         let bootstrap_workers = if workload.command_inputs < self.explicit.moderate_inputs {
             self.widths.narrow
         } else if workload.command_inputs < self.explicit.large_inputs {
-            if self.byte_large(workload) {
-                self.widths.wide
-            } else {
-                self.widths.bootstrap
-            }
+            if self.byte_large(workload) { self.widths.wide } else { self.widths.bootstrap }
         } else {
-            let byte_light = workload
-                .estimated_bytes
-                .is_some_and(|bytes| bytes < self.dense_bytes(workload.command_inputs));
-            if byte_light {
-                self.widths.narrow
-            } else {
-                self.widths.smt_ceiling
-            }
+            let byte_light =
+                workload.estimated_bytes.is_some_and(|bytes| bytes < self.dense_bytes(workload.command_inputs));
+            if byte_light { self.widths.narrow } else { self.widths.smt_ceiling }
         }
         .min(post_workers);
         (bootstrap_workers < requested_workers).then_some(AutomaticRoute {
@@ -319,11 +285,7 @@ impl RoutingPolicy {
         if !moderate && !(byte_large && workload.command_inputs >= self.pre.min_byte_route_inputs) {
             return None;
         }
-        Some(if byte_large {
-            self.widths.wide
-        } else {
-            self.widths.narrow
-        })
+        Some(if byte_large { self.widths.wide } else { self.widths.narrow })
     }
 
     /// Whether a complete pre-estimate decision must precede archive rescue.
@@ -398,15 +360,8 @@ impl RoutingPolicy {
     /// A small archive pair can hide many objects behind two file operands.
     /// Above one MiB it repays the minimum pool instead of the two-file lane.
     #[inline]
-    pub fn archive_pair_workers(
-        self,
-        current: usize,
-        bytes: Option<u64>,
-        capacity: usize,
-    ) -> Option<usize> {
-        if current != 2
-            || !bytes.is_some_and(|bytes| bytes > 1 << 20 && bytes < self.pre.small_link_bytes / 2)
-        {
+    pub fn archive_pair_workers(self, current: usize, bytes: Option<u64>, capacity: usize) -> Option<usize> {
+        if current != 2 || !bytes.is_some_and(|bytes| bytes > 1 << 20 && bytes < self.pre.small_link_bytes / 2) {
             return None;
         }
         let workers = self.widths.minimum.min(capacity);
@@ -416,22 +371,13 @@ impl RoutingPolicy {
     /// A complete input census can repay one pool from the start, avoiding
     /// bootstrap/post transitions chosen from a short prefix.
     #[inline]
-    pub fn full_input_single_pool(
-        self,
-        bytes: u64,
-        inputs: usize,
-        capacity: usize,
-    ) -> Option<usize> {
+    pub fn full_input_single_pool(self, bytes: u64, inputs: usize, capacity: usize) -> Option<usize> {
         // Staged routing kept 1-2 GiB Chrome release links at 16 workers; 32
         // measured 15% faster. Tens of thousands of small objects keep 40
         // busy (1-7% faster); byte-heavy links of that shape lose to memory
         // bandwidth (Chrome debug, 5.6 GiB: 4-11% slower at 40).
         let workers = if bytes >= 1 << 30 {
-            if inputs >= 16_384 && bytes < 4 << 30 {
-                40
-            } else {
-                32
-            }
+            if inputs >= 16_384 && bytes < 4 << 30 { 40 } else { 32 }
         } else if bytes >= 512 << 20 {
             self.widths.expanded
         } else {
@@ -473,35 +419,20 @@ impl RoutingPolicy {
 
     #[inline]
     pub fn cap_default_workers(self, workers: usize, logical_per_core: usize) -> usize {
-        if logical_per_core > 1 {
-            workers.min(self.widths.smt_ceiling)
-        } else {
-            workers
-        }
+        if logical_per_core > 1 { workers.min(self.widths.smt_ceiling) } else { workers }
     }
 
     /// Select the fallback single-pool width for a known full width.
     #[inline]
     pub fn single_workers(self, shape: SinglePoolWorkload, full: usize) -> usize {
-        let Workload {
-            command_inputs: inputs,
-            estimated_bytes: bytes,
-        } = shape.workload;
-        if inputs == 2
-            && shape.two_direct_files
-            && bytes.is_some_and(|value| value < self.pre.small_link_bytes / 2)
-        {
+        let Workload { command_inputs: inputs, estimated_bytes: bytes } = shape.workload;
+        if inputs == 2 && shape.two_direct_files && bytes.is_some_and(|value| value < self.pre.small_link_bytes / 2) {
             return 2.min(full);
         }
         if shape.small_dynamic_link {
             // A small main object can still carry a substantial library list.
             // Do not serialize their loading and archive scans on four workers.
-            return if self.byte_large(shape.workload) {
-                self.widths.wide
-            } else {
-                self.widths.minimum
-            }
-            .min(full);
+            return if self.byte_large(shape.workload) { self.widths.wide } else { self.widths.minimum }.min(full);
         }
         if self.dense_fan_in(shape.workload) {
             return self.widths.dense_fan_in.min(full);
@@ -512,17 +443,11 @@ impl RoutingPolicy {
         if bytes.is_some_and(|value| value >= self.pre.small_link_bytes) {
             return full;
         }
-        if inputs < self.pre.moderate_min_inputs
-            && bytes.is_some_and(|value| value < self.pre.small_link_bytes / 2)
-        {
+        if inputs < self.pre.moderate_min_inputs && bytes.is_some_and(|value| value < self.pre.small_link_bytes / 2) {
             return self.widths.minimum.min(full);
         }
-        let workers = (inputs / self.pre.inputs_per_worker)
-            .max(self.widths.minimum)
-            .min(full);
-        if inputs >= self.pre.smt_min_inputs
-            && bytes.is_some_and(|value| value < self.dense_bytes(inputs))
-        {
+        let workers = (inputs / self.pre.inputs_per_worker).max(self.widths.minimum).min(full);
+        if inputs >= self.pre.smt_min_inputs && bytes.is_some_and(|value| value < self.dense_bytes(inputs)) {
             return workers.min(self.widths.narrow);
         }
         workers
@@ -560,16 +485,10 @@ mod tests {
             assert_eq!(super::PeRoute::small_for_capacity(1, bytes, 48), None);
         }
         for capacity in [1, 4, 8] {
-            assert_eq!(
-                super::PeRoute::small_for_capacity(1, Some(1024), capacity),
-                None
-            );
+            assert_eq!(super::PeRoute::small_for_capacity(1, Some(1024), capacity), None);
         }
         for inputs in [0, 129] {
-            assert_eq!(
-                super::PeRoute::small_for_capacity(inputs, Some(1024), 48),
-                None
-            );
+            assert_eq!(super::PeRoute::small_for_capacity(inputs, Some(1024), 48), None);
         }
         for bytes in [0, (1 << 20) - 1, 1 << 20] {
             let route = super::PeRoute::small_for_capacity(47, Some(bytes), 48).unwrap();
@@ -601,10 +520,7 @@ mod tests {
     use super::*;
 
     fn workload(command_inputs: usize, estimated_bytes: Option<u64>) -> Workload {
-        Workload {
-            command_inputs,
-            estimated_bytes,
-        }
+        Workload { command_inputs, estimated_bytes }
     }
 
     fn single(command_inputs: usize, bytes: u64, capacity: usize) -> usize {
@@ -630,11 +546,7 @@ mod tests {
         for (name, shape, expected) in shapes {
             for (capacity, workers) in [2, 4, 8, 12].into_iter().zip(expected) {
                 assert_eq!(
-                    single(
-                        shape.command_inputs,
-                        shape.estimated_bytes.unwrap(),
-                        capacity
-                    ),
+                    single(shape.command_inputs, shape.estimated_bytes.unwrap(), capacity),
                     workers,
                     "{name} at capacity {capacity}"
                 );
@@ -646,30 +558,16 @@ mod tests {
         for capacity in [2, 4, 8] {
             assert_eq!(PRODUCTION.automatic_route(w5, capacity), None);
             assert_eq!(PRODUCTION.automatic_route(w10, capacity), None);
-            assert_eq!(
-                single(w5.command_inputs, w5.estimated_bytes.unwrap(), capacity),
-                capacity
-            );
-            assert_eq!(
-                single(w10.command_inputs, w10.estimated_bytes.unwrap(), capacity),
-                capacity
-            );
+            assert_eq!(single(w5.command_inputs, w5.estimated_bytes.unwrap(), capacity), capacity);
+            assert_eq!(single(w10.command_inputs, w10.estimated_bytes.unwrap(), capacity), capacity);
         }
         assert_eq!(
             PRODUCTION.automatic_route(w5, 12),
-            Some(AutomaticRoute {
-                bootstrap_workers: 8,
-                post_workers: 8,
-                late_post: None,
-            })
+            Some(AutomaticRoute { bootstrap_workers: 8, post_workers: 8, late_post: None })
         );
         assert_eq!(
             PRODUCTION.automatic_route(w10, 12),
-            Some(AutomaticRoute {
-                bootstrap_workers: 8,
-                post_workers: 12,
-                late_post: None,
-            })
+            Some(AutomaticRoute { bootstrap_workers: 8, post_workers: 12, late_post: None })
         );
     }
 
@@ -709,19 +607,10 @@ mod tests {
     #[test]
     fn many_small_inputs_widen_the_full_input_pool() {
         for bytes in [1 << 30, (4 << 30) - 1] {
-            assert_eq!(
-                PRODUCTION.full_input_single_pool(bytes, 16_384, 48),
-                Some(40)
-            );
+            assert_eq!(PRODUCTION.full_input_single_pool(bytes, 16_384, 48), Some(40));
         }
-        assert_eq!(
-            PRODUCTION.full_input_single_pool(4 << 30, 19_000, 48),
-            Some(32)
-        );
-        assert_eq!(
-            PRODUCTION.full_input_single_pool(2 << 30, 16_383, 48),
-            Some(32)
-        );
+        assert_eq!(PRODUCTION.full_input_single_pool(4 << 30, 19_000, 48), Some(32));
+        assert_eq!(PRODUCTION.full_input_single_pool(2 << 30, 16_383, 48), Some(32));
         let narrow = [39, 23].map(|c| PRODUCTION.full_input_single_pool(2 << 30, 19_000, c));
         assert_eq!(narrow, [Some(39), None]);
     }
@@ -733,21 +622,12 @@ mod tests {
             assert_eq!(pool(bytes, 48), None);
         }
         for bytes in [512 << 20, (1 << 30) - 1] {
-            assert_eq!(
-                (pool(bytes, 15), pool(bytes, 16), pool(bytes, 48)),
-                (None, Some(16), Some(16))
-            );
+            assert_eq!((pool(bytes, 15), pool(bytes, 16), pool(bytes, 48)), (None, Some(16), Some(16)));
         }
         for bytes in [1 << 30, 2 << 30, (4 << 30) - 1, 4 << 30, u64::MAX] {
-            assert_eq!(
-                (pool(bytes, 23), pool(bytes, 32), pool(bytes, 48)),
-                (None, Some(32), Some(32))
-            );
+            assert_eq!((pool(bytes, 23), pool(bytes, 32), pool(bytes, 48)), (None, Some(32), Some(32)));
             let giant = bytes >= 4 << 30;
-            assert_eq!(
-                (pool(bytes, 24), pool(bytes, 31)),
-                (giant.then_some(24), giant.then_some(31))
-            );
+            assert_eq!((pool(bytes, 24), pool(bytes, 31)), (giant.then_some(24), giant.then_some(31)));
         }
     }
 
@@ -761,19 +641,13 @@ mod tests {
             assert_eq!(PRODUCTION.large_expansion(16, 2 << 30, capacity), None);
         }
         for capacity in [24, 32, 48, 96] {
-            assert_eq!(
-                PRODUCTION.large_expansion(16, 2 << 30, capacity),
-                Some(capacity.min(32))
-            );
+            assert_eq!(PRODUCTION.large_expansion(16, 2 << 30, capacity), Some(capacity.min(32)));
         }
     }
 
     #[test]
     fn moderate_and_dense_boundaries_keep_their_actions() {
-        assert_eq!(
-            PRODUCTION.automatic_route(workload(299, Some(12 << 20)), 48),
-            None
-        );
+        assert_eq!(PRODUCTION.automatic_route(workload(299, Some(12 << 20)), 48), None);
         assert_eq!(
             PRODUCTION.automatic_route(workload(300, Some(12 << 20)), 48),
             Some(AutomaticRoute {
@@ -788,22 +662,12 @@ mod tests {
                 }),
             })
         );
-        assert_eq!(
-            PRODUCTION.automatic_route(workload(499, Some(24 << 20)), 48),
-            None
-        );
+        assert_eq!(PRODUCTION.automatic_route(workload(499, Some(24 << 20)), 48), None);
         assert_eq!(
             PRODUCTION.automatic_route(workload(500, Some(24 << 20)), 12),
-            Some(AutomaticRoute {
-                bootstrap_workers: 8,
-                post_workers: 12,
-                late_post: None,
-            })
+            Some(AutomaticRoute { bootstrap_workers: 8, post_workers: 12, late_post: None })
         );
-        assert_eq!(
-            PRODUCTION.automatic_route(workload(512, Some(24 << 20)), 48),
-            None
-        );
+        assert_eq!(PRODUCTION.automatic_route(workload(512, Some(24 << 20)), 48), None);
     }
 
     #[test]
@@ -821,27 +685,14 @@ mod tests {
             (499, 24 << 20, 48),
             (512, 24 << 20, 48),
         ] {
-            assert_eq!(
-                PRODUCTION.automatic_route(workload(inputs, Some(bytes)), capacity),
-                None
-            );
+            assert_eq!(PRODUCTION.automatic_route(workload(inputs, Some(bytes)), capacity), None);
         }
 
-        for (inputs, capacity, post_workers) in [
-            (16, 48, 12),
-            (96, 48, 12),
-            (192, 48, 12),
-            (299, 48, 12),
-            (500, 48, 12),
-            (511, 48, 12),
-        ] {
-            let route = PRODUCTION
-                .automatic_route(workload(inputs, Some(24 << 20)), capacity)
-                .unwrap();
-            assert_eq!(
-                (route.bootstrap_workers, route.post_workers),
-                (8, post_workers)
-            );
+        for (inputs, capacity, post_workers) in
+            [(16, 48, 12), (96, 48, 12), (192, 48, 12), (299, 48, 12), (500, 48, 12), (511, 48, 12)]
+        {
+            let route = PRODUCTION.automatic_route(workload(inputs, Some(24 << 20)), capacity).unwrap();
+            assert_eq!((route.bootstrap_workers, route.post_workers), (8, post_workers));
             let late = route.late_post.unwrap();
             assert!(!late.applies(inputs, 10_000, (1 << 30) - 1));
             assert!(!late.applies(inputs, 1_023, 1 << 30));
@@ -850,11 +701,7 @@ mod tests {
         }
         assert_eq!(
             PRODUCTION.automatic_route(workload(499, None), 12),
-            Some(AutomaticRoute {
-                bootstrap_workers: 8,
-                post_workers: 8,
-                late_post: None,
-            })
+            Some(AutomaticRoute { bootstrap_workers: 8, post_workers: 8, late_post: None })
         );
         assert!(PRODUCTION.declines_archive_rescue(workload(300, Some(12 << 20))));
         assert!(PRODUCTION.declines_archive_rescue(workload(499, Some(24 << 20))));
@@ -866,13 +713,7 @@ mod tests {
     fn large_expansion_refinement_respects_capacity_and_explicit_widths() {
         let shape = workload(133, Some(24 << 20));
         for capacity in [12, 15] {
-            assert!(
-                PRODUCTION
-                    .automatic_route(shape, capacity)
-                    .unwrap()
-                    .late_post
-                    .is_none()
-            );
+            assert!(PRODUCTION.automatic_route(shape, capacity).unwrap().late_post.is_none());
         }
         let route = PRODUCTION.automatic_route(shape, 16).unwrap();
         assert_eq!(route.late_post.unwrap().workers, 16);
@@ -892,25 +733,12 @@ mod tests {
         for (inputs, bytes, bootstrap_workers, post_workers) in cases {
             assert_eq!(
                 PRODUCTION.explicit_wide_route(Some(96), workload(inputs, Some(bytes))),
-                Some(AutomaticRoute {
-                    bootstrap_workers,
-                    post_workers,
-                    late_post: None,
-                })
+                Some(AutomaticRoute { bootstrap_workers, post_workers, late_post: None })
             );
         }
-        assert_eq!(
-            PRODUCTION.explicit_wide_route(Some(32), workload(715, Some(5 << 20))),
-            None
-        );
-        assert_eq!(
-            PRODUCTION.explicit_wide_route(Some(64), workload(301, Some(5 << 20))),
-            None
-        );
-        assert_eq!(
-            PRODUCTION.explicit_wide_route(Some(96), workload(63, Some(24 << 20))),
-            None
-        );
+        assert_eq!(PRODUCTION.explicit_wide_route(Some(32), workload(715, Some(5 << 20))), None);
+        assert_eq!(PRODUCTION.explicit_wide_route(Some(64), workload(301, Some(5 << 20))), None);
+        assert_eq!(PRODUCTION.explicit_wide_route(Some(96), workload(63, Some(24 << 20))), None);
     }
 
     #[test]

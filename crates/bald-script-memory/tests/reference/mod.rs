@@ -32,17 +32,13 @@ impl<'a> MemoryEnv<'a> {
             bail!("cyclic or excessively deep MEMORY expression dependency");
         }
         let expression = match node {
-            Node::Symbol(name) => self
-                .assignments
-                .get(name)
-                .map(|&(_, expression)| expression),
+            Node::Symbol(name) => self.assignments.get(name).map(|&(_, expression)| expression),
             Node::Origin(index) => Some(&self.sections.regions()[index].origin),
             Node::Length(index) => Some(&self.sections.regions()[index].length),
         };
         let previous = self.symbol_position.get();
         if let Node::Symbol(name) = node {
-            self.symbol_position
-                .set(self.assignments.get(name).map(|&(index, _)| index));
+            self.symbol_position.set(self.assignments.get(name).map(|&(index, _)| index));
         }
         let result = expression
             .ok_or_else(|| anyhow!("undefined symbol in MEMORY expression"))
@@ -57,20 +53,13 @@ impl<'a> MemoryEnv<'a> {
     fn query(&self, node: Node<'a>) -> Option<u64> {
         self.value(node)
             .map_err(|error| {
-                self.failure
-                    .borrow_mut()
-                    .get_or_insert_with(|| error.to_string());
+                self.failure.borrow_mut().get_or_insert_with(|| error.to_string());
             })
             .ok()
     }
     fn region_node(&self, name: &[u8], origin: bool) -> Option<u64> {
         let name = self.sections.region_of(name);
-        let Some(index) = self
-            .sections
-            .regions()
-            .iter()
-            .position(|region| region.name == name)
-        else {
+        let Some(index) = self.sections.regions().iter().position(|region| region.name == name) else {
             // Policy update qualified against GNU ld: undefined names are
             // lazy default regions, distinct from cyclic existing fields.
             return (!self.sections.lld).then_some(if origin { 0 } else { u64::MAX });
@@ -80,19 +69,9 @@ impl<'a> MemoryEnv<'a> {
         if index > self.current.get() || (self.sections.lld && index == self.current.get()) {
             return (!self.sections.lld).then_some(if origin { 0 } else { u64::MAX });
         }
-        let node = if origin {
-            Node::Origin(index)
-        } else {
-            Node::Length(index)
-        };
+        let node = if origin { Node::Origin(index) } else { Node::Length(index) };
         if index == self.current.get() {
-            return Some(
-                self.values
-                    .borrow()
-                    .get(&node)
-                    .copied()
-                    .unwrap_or(if origin { 0 } else { u64::MAX }),
-            );
+            return Some(self.values.borrow().get(&node).copied().unwrap_or(if origin { 0 } else { u64::MAX }));
         }
         self.query(node)
     }
@@ -134,26 +113,21 @@ impl BaseEnv for MemoryEnv<'_> {
 }
 /// Each field is memoized independently: LENGTH may depend on its own ORIGIN.
 /// No dependency tables are built on links without MEMORY.
-pub fn evaluate(
-    sections: &Sections,
-    page: u64,
-    symbols: &dyn Fn(&[u8]) -> Option<u64>,
-) -> Result<Vec<(u64, u64)>> {
+pub fn evaluate(sections: &Sections, page: u64, symbols: &dyn Fn(&[u8]) -> Option<u64>) -> Result<Vec<(u64, u64)>> {
     if sections.regions().is_empty() {
         return Ok(Vec::new());
     }
     // Constant-only MEMORY is the common firmware path and needs no graph.
-    if sections.regions().iter().all(|region| {
-        matches!(region.origin, Expr::Num(_)) && matches!(region.length, Expr::Num(_))
-    }) {
+    if sections
+        .regions()
+        .iter()
+        .all(|region| matches!(region.origin, Expr::Num(_)) && matches!(region.length, Expr::Num(_)))
+    {
         return Ok(sections
             .regions()
             .iter()
             .map(|region| {
-                let (Expr::Num(origin), Expr::Num(length)) = (&region.origin, &region.length)
-                else {
-                    unreachable!()
-                };
+                let (Expr::Num(origin), Expr::Num(length)) = (&region.origin, &region.length) else { unreachable!() };
                 (*origin, *length)
             })
             .collect());
@@ -178,11 +152,7 @@ pub fn evaluate(
     }
     let environment = MemoryEnv {
         sections,
-        constants: ConstEnv {
-            lld: sections.lld,
-            max_page_size: page,
-            common_page_size: sections.common_page_size(),
-        },
+        constants: ConstEnv { lld: sections.lld, max_page_size: page, common_page_size: sections.common_page_size() },
         symbols,
         assignments,
         values: RefCell::default(),
@@ -203,10 +173,8 @@ pub fn evaluate(
                 bail!("memory region `{}`: {error}", region.name);
             }
             Ok((
-                origin
-                    .map_err(|error| anyhow!("memory region `{}` ORIGIN: {error}", region.name))?,
-                length
-                    .map_err(|error| anyhow!("memory region `{}` LENGTH: {error}", region.name))?,
+                origin.map_err(|error| anyhow!("memory region `{}` ORIGIN: {error}", region.name))?,
+                length.map_err(|error| anyhow!("memory region `{}` LENGTH: {error}", region.name))?,
             ))
         })
         .collect()

@@ -51,10 +51,7 @@ impl<T: Sync> IndexedParallelIterator for Chunks<'_, T> {
     where
         CB: ProducerCallback<Self::Item>,
     {
-        callback.callback(ChunksProducer {
-            chunk_size: self.chunk_size,
-            slice: self.slice,
-        })
+        callback.callback(ChunksProducer { chunk_size: self.chunk_size, slice: self.slice })
     }
 }
 
@@ -75,14 +72,8 @@ impl<'data, T: 'data + Sync> Producer for ChunksProducer<'data, T> {
         let elem_index = Ord::min(index * self.chunk_size, self.slice.len());
         let (left, right) = self.slice.split_at(elem_index);
         (
-            ChunksProducer {
-                chunk_size: self.chunk_size,
-                slice: left,
-            },
-            ChunksProducer {
-                chunk_size: self.chunk_size,
-                slice: right,
-            },
+            ChunksProducer { chunk_size: self.chunk_size, slice: left },
+            ChunksProducer { chunk_size: self.chunk_size, slice: right },
         )
     }
 }
@@ -100,11 +91,7 @@ impl<'data, T> ChunksExact<'data, T> {
         let rem_len = slice.len() % chunk_size;
         let len = slice.len() - rem_len;
         let (slice, rem) = slice.split_at(len);
-        Self {
-            chunk_size,
-            slice,
-            rem,
-        }
+        Self { chunk_size, slice, rem }
     }
 
     /// Return the remainder of the original slice that is not going to be
@@ -152,10 +139,7 @@ impl<T: Sync> IndexedParallelIterator for ChunksExact<'_, T> {
     where
         CB: ProducerCallback<Self::Item>,
     {
-        callback.callback(ChunksExactProducer {
-            chunk_size: self.chunk_size,
-            slice: self.slice,
-        })
+        callback.callback(ChunksExactProducer { chunk_size: self.chunk_size, slice: self.slice })
     }
 }
 
@@ -176,14 +160,8 @@ impl<'data, T: 'data + Sync> Producer for ChunksExactProducer<'data, T> {
         let elem_index = index * self.chunk_size;
         let (left, right) = self.slice.split_at(elem_index);
         (
-            ChunksExactProducer {
-                chunk_size: self.chunk_size,
-                slice: left,
-            },
-            ChunksExactProducer {
-                chunk_size: self.chunk_size,
-                slice: right,
-            },
+            ChunksExactProducer { chunk_size: self.chunk_size, slice: left },
+            ChunksExactProducer { chunk_size: self.chunk_size, slice: right },
         )
     }
 }
@@ -232,10 +210,7 @@ impl<T: Send> IndexedParallelIterator for ChunksMut<'_, T> {
     where
         CB: ProducerCallback<Self::Item>,
     {
-        callback.callback(ChunksMutProducer {
-            chunk_size: self.chunk_size,
-            slice: self.slice,
-        })
+        callback.callback(ChunksMutProducer { chunk_size: self.chunk_size, slice: self.slice })
     }
 }
 
@@ -256,14 +231,8 @@ impl<'data, T: 'data + Send> Producer for ChunksMutProducer<'data, T> {
         let elem_index = Ord::min(index * self.chunk_size, self.slice.len());
         let (left, right) = self.slice.split_at_mut(elem_index);
         (
-            ChunksMutProducer {
-                chunk_size: self.chunk_size,
-                slice: left,
-            },
-            ChunksMutProducer {
-                chunk_size: self.chunk_size,
-                slice: right,
-            },
+            ChunksMutProducer { chunk_size: self.chunk_size, slice: left },
+            ChunksMutProducer { chunk_size: self.chunk_size, slice: right },
         )
     }
 }
@@ -281,11 +250,7 @@ impl<'data, T> ChunksExactMut<'data, T> {
         let rem_len = slice.len() % chunk_size;
         let len = slice.len() - rem_len;
         let (slice, rem) = slice.split_at_mut(len);
-        Self {
-            chunk_size,
-            slice,
-            rem,
-        }
+        Self { chunk_size, slice, rem }
     }
 
     /// Return the remainder of the original slice that is not going to be
@@ -350,10 +315,7 @@ impl<T: Send> IndexedParallelIterator for ChunksExactMut<'_, T> {
     where
         CB: ProducerCallback<Self::Item>,
     {
-        callback.callback(ChunksExactMutProducer {
-            chunk_size: self.chunk_size,
-            slice: self.slice,
-        })
+        callback.callback(ChunksExactMutProducer { chunk_size: self.chunk_size, slice: self.slice })
     }
 }
 
@@ -374,14 +336,8 @@ impl<'data, T: 'data + Send> Producer for ChunksExactMutProducer<'data, T> {
         let elem_index = index * self.chunk_size;
         let (left, right) = self.slice.split_at_mut(elem_index);
         (
-            ChunksExactMutProducer {
-                chunk_size: self.chunk_size,
-                slice: left,
-            },
-            ChunksExactMutProducer {
-                chunk_size: self.chunk_size,
-                slice: right,
-            },
+            ChunksExactMutProducer { chunk_size: self.chunk_size, slice: left },
+            ChunksExactMutProducer { chunk_size: self.chunk_size, slice: right },
         )
     }
 }

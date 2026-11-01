@@ -70,9 +70,7 @@ fn main() {
     let snapshot = run();
     let bytes = snapshot.encode();
     let size = bytes.len();
-    let fingerprint = bytes.iter().fold(0u64, |hash, &byte| {
-        hash.wrapping_mul(31).wrapping_add(u64::from(byte))
-    });
+    let fingerprint = bytes.iter().fold(0u64, |hash, &byte| hash.wrapping_mul(31).wrapping_add(u64::from(byte)));
     drop(bytes);
     drop(snapshot);
     for _ in 0..3 {

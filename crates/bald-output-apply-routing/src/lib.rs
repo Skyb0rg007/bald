@@ -22,16 +22,9 @@ pub fn aarch64_call_plt(
     cache: &mut (usize, Option<i64>),
 ) -> Option<i64> {
     if cache.0 != sym_idx {
-        let global =
-            resolution.file_globals[job.section.file().index()][sym_idx - obj.first_global];
-        *cache = (
-            sym_idx,
-            layout
-                .dynamic
-                .as_ref()?
-                .preemptible_plt(layout.outsecs, global)
-                .map(|address| address as i64),
-        );
+        let global = resolution.file_globals[job.section.file().index()][sym_idx - obj.first_global];
+        *cache =
+            (sym_idx, layout.dynamic.as_ref()?.preemptible_plt(layout.outsecs, global).map(|address| address as i64));
     }
     cache.1
 }
@@ -80,14 +73,10 @@ pub fn weak_call_plt(
     let index = sym_idx.checked_sub(obj.first_global)?;
     let global = *resolution.file_globals[job.section.file().index()].get(index)?;
     let resolved = &resolution.globals[global.index()];
-    if !resolved.is_undefined_weak()
-        && !matches!(resolved.def, bald_resolve_types::Definition::Dynamic { .. })
-    {
+    if !resolved.is_undefined_weak() && !matches!(resolved.def, bald_resolve_types::Definition::Dynamic { .. }) {
         return None;
     }
-    dynamic
-        .plt_addr(layout.outsecs, global)
-        .map(|address| address as i64)
+    dynamic.plt_addr(layout.outsecs, global).map(|address| address as i64)
 }
 #[cold]
 pub fn undefined_weak(
@@ -96,8 +85,7 @@ pub fn undefined_weak(
     job: &Job,
     sym_idx: usize,
 ) -> Option<GlobalId> {
-    let global = resolution.file_globals[job.section.file().index()]
-        [sym_idx.checked_sub(obj.first_global)?];
+    let global = resolution.file_globals[job.section.file().index()][sym_idx.checked_sub(obj.first_global)?];
     let global_ref = &resolution.globals[global.index()];
     global_ref.is_unbound_weak().then_some(global)
 }
@@ -133,26 +121,16 @@ pub fn i386_relaxed_tls(
     }) else {
         return Ok(None);
     };
-    let target = bald_input_types::InputSymbolId::new(
-        job.section.file(),
-        bald_input_types::SymbolId::from_u32(rela.sym()),
-    );
+    let target =
+        bald_input_types::InputSymbolId::new(job.section.file(), bald_input_types::SymbolId::from_u32(rela.sym()));
     if rela.rtype() == bald_elf_types::R_386_TLS_GD
         && layout.dynamic.is_some()
         && layout.tls_loader_bound(obj, resolution, target)
     {
         let slot = layout.got_slot(obj, resolution, target, GotEntry::NegTpOff)?;
-        return Ok(Some((
-            call,
-            Some(slot.wrapping_sub(layout.got_base) as i32),
-            false,
-        )));
+        return Ok(Some((call, Some(slot.wrapping_sub(layout.got_base) as i32), false)));
     }
-    Ok(Some((
-        call,
-        None,
-        layout.undefined_weak(obj, resolution, target),
-    )))
+    Ok(Some((call, None, layout.undefined_weak(obj, resolution, target))))
 }
 /// it has no address. ld.bfd and lld refuse it rather than write 0. As in
 /// lld, ppc's `.got2` and `.toc` may, and debug info is tombstoned instead.
@@ -170,9 +148,9 @@ pub fn discarded_target(
     if recovered
         || sym.binding() == bald_elf_types::STB_WEAK && sym_idx >= obj.first_global
         || sym_idx >= obj.first_global
-            && !obj.sym_real_section(sym_idx).is_some_and(|target| {
-                obj.sections[target.index()].sh_flags & bald_elf_types::SHF_EXCLUDE != 0
-            })
+            && !obj
+                .sym_real_section(sym_idx)
+                .is_some_and(|target| obj.sections[target.index()].sh_flags & bald_elf_types::SHF_EXCLUDE != 0)
         || matches!(section, b".got2" | b".toc")
         || opd_tombstone(obj, shndx)
     {
@@ -209,30 +187,19 @@ pub fn opd_tombstone(obj: &ObjectFile<'_>, section: usize) -> bool {
 /// allocated code or data, so a discarded inline copy's DWARF still covers
 /// the kept one; lld tombstones those, as it does without a twin.
 #[cold]
-pub fn kept_twin(
-    obj: &ObjectFile<'_>,
-    layout: &RelocationLayout<'_, '_>,
-    job: &Job,
-    sym_idx: usize,
-) -> Option<u64> {
+pub fn kept_twin(obj: &ObjectFile<'_>, layout: &RelocationLayout<'_, '_>, job: &Job, sym_idx: usize) -> Option<u64> {
     let section = obj.sym_real_section(sym_idx)?;
     // Only PROGBITS members can be twin-map keys (allocated ones only for
     // GNU ld). Cached flags reject metadata without fetching a full header,
     // and avoid initializing a global map for a query that can never find
     // an entry.
-    if obj
-        .sec_class
-        .get(section.index())
-        .is_some_and(|class| (layout.lld && class.alloc()) || !class.copied())
-    {
+    if obj.sec_class.get(section.index()).is_some_and(|class| (layout.lld && class.alloc()) || !class.copied()) {
         return None;
     }
     let twins = layout.debug_twins.get_or_init(|| {
         let placements = layout.placements;
         bald_comdat_twins::index::TwinIndex::new(layout.files, layout.lld, |fi, shndx| {
-            placements[fi]
-                .get(shndx)
-                .is_none_or(|p| p.out_sec == DROPPED)
+            placements[fi].get(shndx).is_none_or(|p| p.out_sec == DROPPED)
         })
     });
     let twin = twins.get(&InputSectionId::new(job.section.file(), section))?;
@@ -250,30 +217,19 @@ pub struct KeptTwinCache<'a, 'data, 'link> {
     value: Option<u64>,
 }
 impl<'a, 'data, 'link> KeptTwinCache<'a, 'data, 'link> {
-    pub fn new(
-        obj: &'a ObjectFile<'link>,
-        layout: &'a RelocationLayout<'data, 'link>,
-        job: &'a Job,
-    ) -> Self {
-        Self {
-            obj,
-            layout,
-            job,
-            symbol: usize::MAX,
-            value: None,
-        }
+    pub fn new(obj: &'a ObjectFile<'link>, layout: &'a RelocationLayout<'data, 'link>, job: &'a Job) -> Self {
+        Self { obj, layout, job, symbol: usize::MAX, value: None }
     }
     #[inline]
     pub fn find(&mut self, symbol: usize, offset: u64) -> anyhow::Result<Option<u64>> {
         if self.symbol != symbol {
             let source = &self.obj.sections[self.job.section.section().index()];
-            self.value =
-                if !self.layout.lld && !discarded::gnu_ignored(self.obj.section_name(source)) {
-                    discarded::check(self.obj, self.job, self.layout, symbol, offset)?;
-                    None // GNU retains an error's null value, never a COMDAT twin.
-                } else {
-                    kept_twin(self.obj, self.layout, self.job, symbol)
-                };
+            self.value = if !self.layout.lld && !discarded::gnu_ignored(self.obj.section_name(source)) {
+                discarded::check(self.obj, self.job, self.layout, symbol, offset)?;
+                None // GNU retains an error's null value, never a COMDAT twin.
+            } else {
+                kept_twin(self.obj, self.layout, self.job, symbol)
+            };
             self.symbol = symbol;
         }
         Ok(self.value)
@@ -288,22 +244,20 @@ pub fn ifunc_address_slot(
     layout: &RelocationLayout<'_, '_>,
     target: bald_input_types::InputSymbolId,
 ) -> anyhow::Result<Option<u64>> {
-    let global = (target.sym.index() >= obj.first_global).then(|| {
-        resolution.file_globals[target.file.index()][target.sym.index() - obj.first_global]
-    });
-    let Some(ifunc) = bald_reloc_scan::ifunc_target(obj, layout.global_flags, global, target)
-    else {
+    let global = (target.sym.index() >= obj.first_global)
+        .then(|| resolution.file_globals[target.file.index()][target.sym.index() - obj.first_global]);
+    let Some(ifunc) = bald_reloc_scan::ifunc_target(obj, layout.global_flags, global, target) else {
         return Ok(None);
     };
     if layout.lld && layout.iplt.canonical.contains(&ifunc) {
         return Ok(None);
     }
-    let slot = layout.iplt.slots.get(&ifunc).ok_or_else(|| {
-        anyhow::anyhow!("internal error: an IFUNC reference without an .iplt slot")
-    })?;
-    Ok(Some(layout.igot_addr.wrapping_add(
-        slot.index() as u64 * layout.arch.word_size(),
-    )))
+    let slot = layout
+        .iplt
+        .slots
+        .get(&ifunc)
+        .ok_or_else(|| anyhow::anyhow!("internal error: an IFUNC reference without an .iplt slot"))?;
+    Ok(Some(layout.igot_addr.wrapping_add(slot.index() as u64 * layout.arch.word_size())))
 }
 /// The ordinary GOT offset, or an IFUNC resolver-result slot in a PIC image.
 #[inline(always)]
@@ -348,9 +302,6 @@ pub fn forced_import_field(
             .checked_sub(obj.first_global)
             .and_then(|index| resolution.file_globals[job.section.file().index()].get(index))
             .is_some_and(|g| {
-                matches!(
-                    resolution.globals[g.index()].def,
-                    bald_resolve_types::Definition::Dynamic { .. }
-                )
+                matches!(resolution.globals[g.index()].def, bald_resolve_types::Definition::Dynamic { .. })
             })
 }

@@ -39,11 +39,7 @@ fn version_folding_preserves_tls_type_conflicts() {
                      impl: .long 7\n.symver impl,foo@@V\n",
                     if tls_definition { ".tdata" } else { ".data" },
                     if tls_definition { "awT" } else { "aw" },
-                    if tls_definition {
-                        "tls_object"
-                    } else {
-                        "object"
-                    },
+                    if tls_definition { "tls_object" } else { "object" },
                 ),
                 &[],
             );
@@ -51,35 +47,17 @@ fn version_folding_preserves_tls_type_conflicts() {
                 "reference.s",
                 &format!(
                     ".globl foo\n.type foo,@{}\n{}\n.data\n.quad foo\n",
-                    if tls_definition {
-                        "object"
-                    } else {
-                        "tls_object"
-                    },
-                    if explicit_version {
-                        ".symver foo,foo@V"
-                    } else {
-                        ""
-                    },
+                    if tls_definition { "object" } else { "tls_object" },
+                    if explicit_version { ".symver foo,foo@V" } else { "" },
                 ),
                 &[],
             );
             for inputs in [[&reference, &provider], [&provider, &reference]] {
-                let out = link(
-                    &t,
-                    &[inputs[0], inputs[1]],
-                    &["-shared", &version_script(&t)],
-                );
+                let out = link(&t, &[inputs[0], inputs[1]], &["-shared", &version_script(&t)]);
                 let error = String::from_utf8_lossy(&out.stderr);
                 assert!(!out.status.success(), "accepted incompatible TLS types");
-                assert!(
-                    error.contains("TLS") && error.contains("mismatch"),
-                    "{error}"
-                );
-                assert!(
-                    error.contains("provider.s") || error.contains("provider.o"),
-                    "{error}"
-                );
+                assert!(error.contains("TLS") && error.contains("mismatch"), "{error}");
+                assert!(error.contains("provider.s") || error.contains("provider.o"), "{error}");
                 assert!(error.contains("reference.o"), "{error}");
             }
         }
@@ -108,18 +86,17 @@ fn matching_tls_versions_still_link() {
                 "reference.s",
                 &format!(
                     ".globl foo\n.type foo,@tls_object\n{}\n.data\n.quad foo@dtpoff\n",
-                    if explicit_version {
-                        ".symver foo,foo@V"
-                    } else {
-                        ""
-                    },
+                    if explicit_version { ".symver foo,foo@V" } else { "" },
                 ),
                 &[],
             );
             let out = link(&t, &[&reference, &provider], &["-shared", &script]);
             assert!(out.status.success(), "{out:?}");
             let symbols = readelf_stdout(&["--dyn-syms", "-W"], &t.path("out"));
-            assert!(symbols.lines().any(|line| line.contains(" TLS ") && line.ends_with(&format!(" foo{version}"))), "{symbols}");
+            assert!(
+                symbols.lines().any(|line| line.contains(" TLS ") && line.ends_with(&format!(" foo{version}"))),
+                "{symbols}"
+            );
         }
     }
 }
@@ -131,11 +108,7 @@ fn losing_default_version_still_constrains_visibility() {
         return;
     }
     let mut t = TestDir::new();
-    let plain = t.obj(
-        "plain.s",
-        ".text\n.globl foo\n.type foo,@function\nfoo: ret\n",
-        &[],
-    );
+    let plain = t.obj("plain.s", ".text\n.globl foo\n.type foo,@function\nfoo: ret\n", &[]);
     let script = version_script(&t);
     for visibility in ["hidden", "internal", "protected"] {
         let versioned = t.obj(
@@ -153,9 +126,7 @@ fn losing_default_version_still_constrains_visibility() {
             let foo: Vec<_> = symbols
                 .lines()
                 .filter(|line| {
-                    line.split_whitespace()
-                        .last()
-                        .is_some_and(|name| name == "foo" || name.starts_with("foo@"))
+                    line.split_whitespace().last().is_some_and(|name| name == "foo" || name.starts_with("foo@"))
                 })
                 .collect();
             if visibility == "protected" {
@@ -198,14 +169,8 @@ fn versioned_weak_definition_cannot_change_the_tls_model() {
             let out = link(&t, &[inputs[0], inputs[1]], &["-shared", &script]);
             let error = String::from_utf8_lossy(&out.stderr);
             assert!(!out.status.success(), "accepted conflicting definitions");
-            assert!(
-                error.contains("TLS") && error.contains("mismatch"),
-                "{error}"
-            );
-            assert!(
-                error.contains("plain.o") && error.contains("versioned.o"),
-                "{error}"
-            );
+            assert!(error.contains("TLS") && error.contains("mismatch"), "{error}");
+            assert!(error.contains("plain.o") && error.contains("versioned.o"), "{error}");
         }
     }
 }
@@ -221,9 +186,7 @@ fn absolute_defsym_overrides_default_version_export() {
     for binding in ["globl", "weak"] {
         let versioned = t.obj(
             "versioned.s",
-            &format!(
-                ".text\n.{binding} impl\n.type impl,@function\nimpl: ret\n.symver impl,foo@@V\n"
-            ),
+            &format!(".text\n.{binding} impl\n.type impl,@function\nimpl: ret\n.symver impl,foo@@V\n"),
             &[],
         );
         let out = link(&t, &[&versioned], &["-shared", &script, "--defsym=foo=123"]);
@@ -231,35 +194,18 @@ fn absolute_defsym_overrides_default_version_export() {
         let symbols = readelf_stdout(&["--dyn-syms", "-W"], &t.path("out"));
         let foo: Vec<_> = symbols
             .lines()
-            .filter(|line| {
-                line.split_whitespace()
-                    .last()
-                    .is_some_and(|name| name == "foo" || name.starts_with("foo@"))
-            })
+            .filter(|line| line.split_whitespace().last().is_some_and(|name| name == "foo" || name.starts_with("foo@")))
             .collect();
         assert_eq!(foo.len(), 1, "{symbols}");
         let columns: Vec<_> = foo[0].split_whitespace().collect();
-        assert_eq!(
-            u64::from_str_radix(columns[1], 16).unwrap(),
-            123,
-            "{symbols}"
-        );
+        assert_eq!(u64::from_str_radix(columns[1], 16).unwrap(), 123, "{symbols}");
         assert_eq!(columns[6], "ABS", "{symbols}");
     }
     // Also check the runtime loader's ordinary, unversioned lookup.
     let probe = t.path("probe");
     std::fs::write(t.path("probe.c"), "#include <dlfcn.h>\n#include <stdint.h>\nint main(int argc,char **argv){void *h=dlopen(argv[1],RTLD_NOW);return !h || (uintptr_t)dlsym(h,\"foo\")!=123;}\n").unwrap();
-    output_ok(
-        Command::new("cc")
-            .arg(t.path("probe.c"))
-            .args(["-ldl", "-o"])
-            .arg(&probe),
-        "build dlopen probe",
-    );
-    output_ok(
-        Command::new(probe).arg(t.path("out")),
-        "absolute symbol lookup",
-    );
+    output_ok(Command::new("cc").arg(t.path("probe.c")).args(["-ldl", "-o"]).arg(&probe), "build dlopen probe");
+    output_ok(Command::new(probe).arg(t.path("out")), "absolute symbol lookup");
 }
 
 #[test]
@@ -269,11 +215,7 @@ fn explicit_version_keeps_its_body_when_a_plain_definition_came_first() {
         return;
     }
     let mut t = TestDir::new();
-    let plain = t.obj(
-        "plain.s",
-        ".text\n.globl foo\n.type foo,@function\nfoo: mov $11,%eax\nret\n",
-        &[],
-    );
+    let plain = t.obj("plain.s", ".text\n.globl foo\n.type foo,@function\nfoo: mov $11,%eax\nret\n", &[]);
     let versioned = t.obj(
         "versioned.s",
         ".text\n.weak impl\n.type impl,@function\nimpl: mov $44,%eax\nret\n.symver impl,foo@@V\n",
@@ -297,20 +239,12 @@ fn multiple_version_dependencies_emit_complete_reversed_auxiliary_chains() {
         return;
     }
     let mut t = TestDir::new();
-    let object = t.obj(
-        "versions.s",
-        ".text\n.globl foo\n.type foo,@function\nfoo: ret\n",
-        &[],
-    );
+    let object = t.obj("versions.s", ".text\n.globl foo\n.type foo,@function\nfoo: ret\n", &[]);
     let script = t.path("versions.map");
     std::fs::write(&script, "V1 {}; V2 {}; V3 { foo; } V2 V1;").unwrap();
     let flag = format!("--version-script={}", script.display());
     let out = link(&t, &[&object], &["-shared", &flag]);
-    assert!(
-        out.status.success(),
-        "{}",
-        String::from_utf8_lossy(&out.stderr)
-    );
+    assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
     let versions = readelf_stdout(&["-VW"], &t.path("out"));
     let child = versions.split("Name: V3").nth(1).unwrap();
     assert!(child.contains("Parent 1: V1"), "{versions}");

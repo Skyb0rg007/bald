@@ -19,12 +19,7 @@ pub fn target(requested: &str, candidate: &str, install: &str, implicit: bool) -
         return false;
     };
     matches_target(arch, candidate)
-        && exempt(
-            install,
-            platform,
-            implicit,
-            candidate.split_once('-').map_or("", |(_, p)| p),
-        )
+        && exempt(install, platform, implicit, candidate.split_once('-').map_or("", |(_, p)| p))
 }
 
 /// Ordinary matching needs no second scan or allocation. Only an exempt
@@ -38,13 +33,7 @@ pub struct Yaml<'a> {
 }
 impl<'a> Yaml<'a> {
     pub fn new(text: &'a str, arch: Option<&'a str>, implicit: bool) -> Self {
-        Self {
-            text,
-            arch,
-            implicit,
-            names: OnceCell::new(),
-            exemptions: OnceCell::new(),
-        }
+        Self { text, arch, implicit, names: OnceCell::new(), exemptions: OnceCell::new() }
     }
     fn install(&self, index: i32) -> &str {
         self.names
@@ -81,15 +70,9 @@ impl<'a> Yaml<'a> {
                 matches_target(arch, candidate)
                     || matches_target(arch.split_once('-').map_or(arch, |(cpu, _)| cpu), candidate)
                         && *self.exemptions.get_or_init(|| {
-                            arch.ends_with("-maccatalyst")
-                                || self.text.contains("/usr/lib/system/libsystem_")
+                            arch.ends_with("-maccatalyst") || self.text.contains("/usr/lib/system/libsystem_")
                         })
-                        && target(
-                            arch,
-                            candidate,
-                            self.install(index),
-                            self.implicit || index > 0,
-                        )
+                        && target(arch, candidate, self.install(index), self.implicit || index > 0)
             })
         })
     }
@@ -98,12 +81,7 @@ impl<'a> Yaml<'a> {
             return true;
         };
         matches_platform(platform, candidate)
-            || exempt(
-                self.install(index),
-                platform,
-                self.implicit || index > 0,
-                candidate,
-            )
+            || exempt(self.install(index), platform, self.implicit || index > 0, candidate)
     }
 }
 
@@ -114,11 +92,7 @@ pub fn binary_rpaths(whole: &[u8], cputype: i32, subtype: Option<i32>) -> Vec<St
     use bald_macho_fat::{fat_slice_for, is_fat};
     use bald_macho_read::{command_iter, read_at};
     use bald_macho_types::{LC_RPATH, MH_MAGIC_64, MachHeader64};
-    let data = if is_fat(whole) {
-        fat_slice_for("", whole, cputype, subtype).unwrap_or(&[])
-    } else {
-        whole
-    };
+    let data = if is_fat(whole) { fat_slice_for("", whole, cputype, subtype).unwrap_or(&[]) } else { whole };
     let hdr = read_at::<MachHeader64>(data, 0, "Mach-O header").ok();
     let Some(hdr) = hdr.filter(|hdr| hdr.magic == MH_MAGIC_64) else {
         return Vec::new();
@@ -131,20 +105,13 @@ pub fn binary_rpaths(whole: &[u8], cputype: i32, subtype: Option<i32>) -> Vec<St
         .filter_map(|(_, _, command)| {
             let offset = u32::from_le_bytes(command.get(8..12)?.try_into().ok()?) as usize;
             let rest = command.get(offset..)?;
-            let end = rest
-                .iter()
-                .position(|&byte| byte == 0)
-                .unwrap_or(rest.len());
+            let end = rest.iter().position(|&byte| byte == 0).unwrap_or(rest.len());
             String::from_utf8(rest[..end].to_vec()).ok()
         })
         .collect()
 }
 
-pub fn property_json(
-    text: &str,
-    arch: Option<&str>,
-    implicit: bool,
-) -> anyhow::Result<serde_json::Value> {
+pub fn property_json(text: &str, arch: Option<&str>, implicit: bool) -> anyhow::Result<serde_json::Value> {
     bald_macho_tbd_syntax::properties::as_json_with_policy(text, arch, |index, name, candidate| {
         arch.is_some_and(|arch| target(arch, candidate, name, implicit || index > 0))
     })

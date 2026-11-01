@@ -5,35 +5,18 @@ use std::path::Path;
 use std::process::Command;
 
 fn dump(path: &Path) -> String {
-    let out = output_ok(
-        Command::new("llvm-objdump")
-            .args(["-d", "--no-show-raw-insn"])
-            .arg(path),
-        "llvm-objdump",
-    );
+    let out = output_ok(Command::new("llvm-objdump").args(["-d", "--no-show-raw-insn"]).arg(path), "llvm-objdump");
     String::from_utf8(out.stdout).unwrap()
 }
 
 /// The instruction after the `_start` label.
 fn first_start_instruction(disassembly: &str) -> &str {
-    disassembly
-        .split("<_start>:")
-        .nth(1)
-        .unwrap()
-        .lines()
-        .nth(1)
-        .unwrap()
+    disassembly.split("<_start>:").nth(1).unwrap().lines().nth(1).unwrap()
 }
 
 /// Run a Python check script over `image`.
 fn python_check(script: &str, image: &Path) {
-    output_ok(
-        bald_test_support_base::python::command()
-            .arg("-c")
-            .arg(script)
-            .arg(image),
-        "python check",
-    );
+    output_ok(bald_test_support_base::python::command().arg("-c").arg(script).arg(image), "python check");
 }
 
 #[test]
@@ -43,26 +26,14 @@ fn branch_chains_preserve_addresses_and_collapse_without_a_depth_limit() {
     }
     for aarch64 in [false, true] {
         let (jump, answer, start) = if aarch64 {
-            (
-                "b",
-                "mov w0, #42\nret\n",
-                "bl chain_0\nmov x8, #93\nsvc #0\n",
-            )
+            ("b", "mov w0, #42\nret\n", "bl chain_0\nmov x8, #93\nsvc #0\n")
         } else {
-            (
-                "jmp",
-                "mov $42, %eax\nret\n",
-                "call chain_0\nmov %eax, %edi\nmov $60, %eax\nsyscall\n",
-            )
+            ("jmp", "mov $42, %eax\nret\n", "call chain_0\nmov %eax, %edi\nmov $60, %eax\nsyscall\n")
         };
         let mut t = TestDir::new();
         let mut source = String::new();
         for i in 0..64 {
-            let next = if i == 63 {
-                "answer".to_owned()
-            } else {
-                format!("chain_{}", i + 1)
-            };
+            let next = if i == 63 { "answer".to_owned() } else { format!("chain_{}", i + 1) };
             source += &format!(
                 ".section .text.chain_{i},\"ax\"\n.globl chain_{i}\n.hidden chain_{i}\nchain_{i}: {jump} {next}\n"
             );
@@ -73,20 +44,14 @@ fn branch_chains_preserve_addresses_and_collapse_without_a_depth_limit() {
         source += start;
         // A cyclic component must terminate in the optimizer, and an ordinary
         // function pointer must retain the original function's address.
-        source +=
-            &format!(".section .text.cycle_a,\"ax\"\n.globl cycle_a\ncycle_a:\n{jump} cycle_b\n");
-        source +=
-            &format!(".section .text.cycle_b,\"ax\"\n.globl cycle_b\ncycle_b:\n{jump} cycle_a\n");
+        source += &format!(".section .text.cycle_a,\"ax\"\n.globl cycle_a\ncycle_a:\n{jump} cycle_b\n");
+        source += &format!(".section .text.cycle_b,\"ax\"\n.globl cycle_b\ncycle_b:\n{jump} cycle_a\n");
         source += ".data\n.globl pointer\npointer: .quad chain_0\n";
         if aarch64 {
             let src = write_file(&t, "chain.s", &source);
             let obj = t.path("chain.o");
             output_ok(
-                Command::new("clang")
-                    .args(["--target=aarch64-linux-gnu", "-c"])
-                    .arg(&src)
-                    .arg("-o")
-                    .arg(&obj),
+                Command::new("clang").args(["--target=aarch64-linux-gnu", "-c"]).arg(&src).arg("-o").arg(&obj),
                 "clang",
             );
             t.objects.push(obj);
@@ -107,28 +72,13 @@ fn branch_chains_preserve_addresses_and_collapse_without_a_depth_limit() {
         let optimized = t.link_ok(&["--branch-to-branch"]);
         let plain_dump = dump(&plain);
         let optimized_dump = dump(&optimized);
-        assert!(
-            first_start_instruction(&plain_dump).contains("<chain_0>"),
-            "{plain_dump}"
-        );
-        assert!(
-            first_start_instruction(&optimized_dump).contains("<answer>"),
-            "{optimized_dump}"
-        );
+        assert!(first_start_instruction(&plain_dump).contains("<chain_0>"), "{plain_dump}");
+        assert!(first_start_instruction(&optimized_dump).contains("<answer>"), "{optimized_dump}");
         for section in [".data", ".symtab"] {
             let read = |p: &Path| {
-                Command::new("llvm-readelf")
-                    .arg(format!("--hex-dump={section}"))
-                    .arg(p)
-                    .output()
-                    .unwrap()
-                    .stdout
+                Command::new("llvm-readelf").arg(format!("--hex-dump={section}")).arg(p).output().unwrap().stdout
             };
-            assert_eq!(
-                read(&plain),
-                read(&optimized),
-                "addresses changed: {section}"
-            );
+            assert_eq!(read(&plain), read(&optimized), "addresses changed: {section}");
         }
         let retained = t.link_ok(&["--emit-relocs"]);
         python_check(
@@ -159,14 +109,7 @@ assert checked >= 65, checked
             &retained,
         );
         if aarch64 {
-            assert_eq!(
-                Command::new("qemu-aarch64-static")
-                    .arg(&optimized)
-                    .status()
-                    .unwrap()
-                    .code(),
-                Some(42)
-            );
+            assert_eq!(Command::new("qemu-aarch64-static").arg(&optimized).status().unwrap().code(), Some(42));
         } else {
             assert_eq!(run(&optimized).status.code(), Some(42));
         }
@@ -197,17 +140,9 @@ ret
         &[],
     );
     let plain = t.path("plain.so");
-    t.link_ok(&[
-        "-shared",
-        "--no-branch-to-branch",
-        "-o",
-        plain.to_str().unwrap(),
-    ]);
+    t.link_ok(&["-shared", "--no-branch-to-branch", "-o", plain.to_str().unwrap()]);
     let optimized = t.link_ok(&["-shared"]);
-    assert_eq!(
-        dump(&plain),
-        dump(&optimized).replace(optimized.to_str().unwrap(), plain.to_str().unwrap())
-    );
+    assert_eq!(dump(&plain), dump(&optimized).replace(optimized.to_str().unwrap(), plain.to_str().unwrap()));
 }
 
 #[test]
@@ -241,10 +176,7 @@ ret
     let mut bytes = std::fs::read(&obj).unwrap();
     // Preserve the relocation table and every offset, changing only the
     // instruction: return immediately instead of jumping to answer.
-    let opcode = bytes
-        .windows(5)
-        .position(|b| b == [0xe9, 0, 0, 0, 0])
-        .unwrap();
+    let opcode = bytes.windows(5).position(|b| b == [0xe9, 0, 0, 0, 0]).unwrap();
     bytes[opcode] = 0xc3;
     std::fs::write(&obj, bytes).unwrap();
     touch_future(&obj);
@@ -317,21 +249,11 @@ syscall
     );
     let plain = t.path("plain");
     t.link_ok(&["--no-branch-to-branch", "-o", plain.to_str().unwrap()]);
-    let optimized = t.link_ok(&[
-        "--no-branch-to-branch",
-        "--optimize-bb-jumps",
-        "--emit-relocs",
-    ]);
+    let optimized = t.link_ok(&["--no-branch-to-branch", "--optimize-bb-jumps", "--emit-relocs"]);
     assert_eq!(run(&plain).status.code(), Some(0));
     assert_eq!(run(&optimized).status.code(), Some(0));
     let disassembly = dump(&optimized);
-    let body = disassembly
-        .split("<choose>:")
-        .nth(1)
-        .unwrap()
-        .split("\n\n")
-        .next()
-        .unwrap();
+    let body = disassembly.split("<choose>:").nth(1).unwrap().split("\n\n").next().unwrap();
     assert!(body.contains("je\t") && !body.contains("jmp"), "{body}");
     python_check(
         r"
@@ -380,10 +302,7 @@ for r in s:
 ",
         &optimized,
     );
-    output_ok(
-        Command::new("llvm-readelf").arg("--unwind").arg(&optimized),
-        "llvm-readelf --unwind",
-    );
+    output_ok(Command::new("llvm-readelf").arg("--unwind").arg(&optimized), "llvm-readelf --unwind");
 }
 
 #[test]
@@ -464,12 +383,7 @@ _start: call a
     let nm = Command::new("nm").args(["-S"]).arg(&out).output().unwrap();
     let text = String::from_utf8(nm.stdout).unwrap();
     let address = |name: &str| {
-        text.lines()
-            .find(|l| l.split_whitespace().last() == Some(name))
-            .unwrap()
-            .split_whitespace()
-            .next()
-            .unwrap()
+        text.lines().find(|l| l.split_whitespace().last() == Some(name)).unwrap().split_whitespace().next().unwrap()
     };
     assert_eq!(address("a"), address("b"));
     assert_eq!(address("a"), address("finish"));
@@ -495,11 +409,8 @@ syscall
 "#,
         &[],
     );
-    let script = write_file(
-        &t,
-        "gap.ld",
-        "SECTIONS { . = 0x400000; .text : { *(.text.start) BYTE(0xcc) *(.text.done) } }",
-    );
+    let script =
+        write_file(&t, "gap.ld", "SECTIONS { . = 0x400000; .text : { *(.text.start) BYTE(0xcc) *(.text.done) } }");
     let out = t.link_ok(&["--optimize-bb-jumps", "-T", script.to_str().unwrap()]);
     assert_eq!(run(&out).status.code(), Some(42));
 }
@@ -511,11 +422,7 @@ fn branch_chains_across_files_are_identical_at_one_and_many_workers() {
     }
     let mut t = TestDir::new();
     for index in 0..32 {
-        let target = if index == 31 {
-            "answer".to_owned()
-        } else {
-            format!("step_{}", index + 1)
-        };
+        let target = if index == 31 { "answer".to_owned() } else { format!("step_{}", index + 1) };
         t.compile(
             &format!("step_{index}.s"),
             &format!(
@@ -552,10 +459,7 @@ syscall
     assert_eq!(std::fs::read(&parallel).unwrap(), serial_bytes);
     assert_eq!(run(&parallel).status.code(), Some(42));
     let disassembly = dump(&parallel);
-    assert!(
-        first_start_instruction(&disassembly).contains("<answer>"),
-        "{disassembly}"
-    );
+    assert!(first_start_instruction(&disassembly).contains("<answer>"), "{disassembly}");
 }
 
 #[test]

@@ -49,19 +49,13 @@ fn offsets(bytes: &[u8], hashes: &[u8]) -> Option<Vec<u32>> {
         .collect();
     // Blocks start at the first record and only move forward.
     if pairs.first() != Some(&(0, 0))
-        || pairs
-            .windows(2)
-            .any(|w| w[1].0 <= w[0].0 || w[1].1 <= w[0].1)
+        || pairs.windows(2).any(|w| w[1].0 <= w[0].0 || w[1].1 <= w[0].1)
         || pairs.last()?.0 >= count.max(1)
         || pairs.last()?.1 >= payload.len().max(1)
     {
         return None;
     }
-    let ends = pairs
-        .iter()
-        .skip(1)
-        .copied()
-        .chain(std::iter::once((count, payload.len())));
+    let ends = pairs.iter().skip(1).copied().chain(std::iter::once((count, payload.len())));
     // Block record counts partition the final table. Lend each worker its
     // disjoint slice instead of allocating and concatenating per-block tables.
     let mut offsets = Vec::<u32>::with_capacity(count);
@@ -76,20 +70,16 @@ fn offsets(bytes: &[u8], hashes: &[u8]) -> Option<Vec<u32>> {
             (start, end, block)
         })
         .collect();
-    blocks
-        .into_par_iter()
-        .try_for_each(|(start, end, offsets)| {
-            let mut at = start;
-            let mut written = 0;
-            for record in record_iter(payload.get(start..end)?) {
-                offsets
-                    .get_mut(written)?
-                    .write(u32::try_from(56 + at).ok()?);
-                at += record.ok()?.len();
-                written += 1;
-            }
-            (written == offsets.len() && at == end).then_some(())
-        })?;
+    blocks.into_par_iter().try_for_each(|(start, end, offsets)| {
+        let mut at = start;
+        let mut written = 0;
+        for record in record_iter(payload.get(start..end)?) {
+            offsets.get_mut(written)?.write(u32::try_from(56 + at).ok()?);
+            at += record.ok()?.len();
+            written += 1;
+        }
+        (written == offsets.len() && at == end).then_some(())
+    })?;
     // SAFETY: the monotonic pairs partition 0..count into disjoint slices.
     // Every worker filled its entire slice before returning Some(()), and
     // try_for_each joined all workers successfully before exposing the table.
@@ -113,10 +103,7 @@ mod tests {
 
     #[test]
     fn parallel_offsets_match_a_serial_walk() {
-        let pool = rayon::ThreadPoolBuilder::new()
-            .num_threads(4)
-            .build()
-            .unwrap();
+        let pool = rayon::ThreadPoolBuilder::new().num_threads(4).build().unwrap();
         pool.install(|| {
             let mut built = Records::default();
             for i in 0..20_000 {

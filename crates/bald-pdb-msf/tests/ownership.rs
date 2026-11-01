@@ -47,11 +47,7 @@ fn ownership(file: &[u8], block: usize) -> Vec<Vec<u8>> {
         for slot in [1, 2] {
             let fpm = page / (block * 8) * block + slot;
             let byte = file[fpm * block + (page / 8) % block];
-            assert_eq!(
-                byte & (1 << (page % 8)) == 0,
-                used.contains(&page),
-                "FPM {slot}, page {page}"
-            );
+            assert_eq!(byte & (1 << (page % 8)) == 0, used.contains(&page), "FPM {slot}, page {page}");
         }
     }
     contents
@@ -69,36 +65,19 @@ fn repeated_growth_shrink_and_reuse_preserve_physical_ownership() {
         let allocated = allocate_blocks(&mut next, 7, block).unwrap();
         assert_eq!(
             allocated,
-            [
-                block - 1,
-                block,
-                block + 3,
-                block + 4,
-                block + 5,
-                block + 6,
-                block + 7
-            ]
-            .map(|v| v as u32)
+            [block - 1, block, block + 3, block + 4, block + 5, block + 6, block + 7].map(|v| v as u32)
         );
         let mut expected = vec![vec![17; pages * block + 3], vec![23; block + 1]];
         let mut file = build_msf_with_block_size(&expected, block).unwrap();
         assert_eq!(ownership(&file, block), expected);
-        for (stream, size) in [
-            (0, block / 2),
-            (1, pages * block),
-            (0, block * 3 + 7),
-            (1, 0),
-            (3, block + 19),
-            (3000, 3),
-        ] {
+        for (stream, size) in
+            [(0, block / 2), (1, pages * block), (0, block * 3 + 7), (1, 0), (3, block + 19), (3000, 3)]
+        {
             expected.resize_with(expected.len().max(stream + 1), Vec::new);
             expected[stream] = vec![(size % 251) as u8; size];
             let reader = Reader::new(&file).unwrap();
             let updates = BTreeMap::from([(stream, expected[stream].clone())]);
-            let (patch, length) = reader
-                .grow_streams(&updates, Some(block as u32))
-                .unwrap()
-                .unwrap();
+            let (patch, length) = reader.grow_streams(&updates, Some(block as u32)).unwrap().unwrap();
             file.resize(length, 0);
             for (at, bytes) in patch.writes {
                 file[at..at + bytes.len()].copy_from_slice(&bytes);

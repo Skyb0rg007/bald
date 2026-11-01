@@ -3,10 +3,9 @@
 use bald_macho_ids::{AtomId, InputSectionId};
 use bald_macho_input::{MachoObject, MachoSection};
 use bald_macho_types::{
-    ARM64_RELOC_ADDEND, CPU_TYPE_X86_64, MH_SUBSECTIONS_VIA_SYMBOLS, N_ALT_ENTRY, N_WEAK_REF,
-    RelocationInfo, S_4BYTE_LITERALS, S_8BYTE_LITERALS, S_16BYTE_LITERALS,
-    S_ATTR_PURE_INSTRUCTIONS, S_LITERAL_POINTERS, X86_64_RELOC_BRANCH, X86_64_RELOC_SIGNED,
-    X86_64_RELOC_SIGNED_1, X86_64_RELOC_SIGNED_2, X86_64_RELOC_SIGNED_4,
+    ARM64_RELOC_ADDEND, CPU_TYPE_X86_64, MH_SUBSECTIONS_VIA_SYMBOLS, N_ALT_ENTRY, N_WEAK_REF, RelocationInfo,
+    S_4BYTE_LITERALS, S_8BYTE_LITERALS, S_16BYTE_LITERALS, S_ATTR_PURE_INSTRUCTIONS, S_LITERAL_POINTERS,
+    X86_64_RELOC_BRANCH, X86_64_RELOC_SIGNED, X86_64_RELOC_SIGNED_1, X86_64_RELOC_SIGNED_2, X86_64_RELOC_SIGNED_4,
 };
 use rayon::prelude::*;
 use rustc_hash::FxHashMap;
@@ -72,12 +71,7 @@ const UNSIGNED_RELOC: u8 = 0;
 
 /// A section-based x86 displacement stores its target in the input object's
 /// address space. The field stays unchanged when we give that target an atom.
-fn x86_pcrel_target(
-    cputype: i32,
-    data: &[u8],
-    source: &MachoSection,
-    relocation: RelocationInfo,
-) -> Option<u64> {
+fn x86_pcrel_target(cputype: i32, data: &[u8], source: &MachoSection, relocation: RelocationInfo) -> Option<u64> {
     if cputype != CPU_TYPE_X86_64 || !relocation.pcrel() || relocation.length() != 2 {
         return None;
     }
@@ -111,27 +105,15 @@ fn find_piece(pieces: &[(u64, u64, usize)], offset: u64) -> Option<&(u64, u64, u
 }
 
 /// Populate newly created atoms, retaining relocation order and paired entries.
-fn distribute_relocations(
-    relocs: Vec<RelocationInfo>,
-    pieces: &[(u64, u64, usize)],
-    sections: &mut [MachoSection],
-) {
+fn distribute_relocations(relocs: Vec<RelocationInfo>, pieces: &[(u64, u64, usize)], sections: &mut [MachoSection]) {
     // With few relocations, searching just their targets is cheaper than
     // walking every atom. Otherwise exploit the usual descending order.
-    if relocs.len() >= pieces.len()
-        && relocs.is_sorted_by(|a, b| a.r_address as u64 >= b.r_address as u64)
-    {
+    if relocs.len() >= pieces.len() && relocs.is_sorted_by(|a, b| a.r_address as u64 >= b.r_address as u64) {
         let mut remaining = relocs.as_slice();
         for &(start, end, index) in pieces.iter().rev() {
-            let outside = remaining
-                .iter()
-                .take_while(|r| r.r_address as u64 >= end)
-                .count();
+            let outside = remaining.iter().take_while(|r| r.r_address as u64 >= end).count();
             remaining = &remaining[outside..];
-            let count = remaining
-                .iter()
-                .take_while(|r| r.r_address as u64 >= start)
-                .count();
+            let count = remaining.iter().take_while(|r| r.r_address as u64 >= start).count();
             sections[index].relocs = remaining[..count]
                 .iter()
                 .map(|&r| {
@@ -163,18 +145,14 @@ fn distribute_relocations(
 /// path keeps ordinary links byte-for-byte what they were.
 pub fn split_atoms(objects: &mut [MachoObject]) {
     // Each object splits independently.
-    objects
-        .par_iter_mut()
-        .for_each(|object| split_object(object, None, false));
+    objects.par_iter_mut().for_each(|object| split_object(object, None, false));
 }
 
 /// Full code folding needs code atoms, but can borrow intact exception
 /// tables. Avoid their data fragments when no stripping, ordering or patch
 /// slots require them; weak table definitions still receive normal atoms.
 pub fn split_icf_atoms(objects: &mut [MachoObject]) {
-    objects
-        .par_iter_mut()
-        .for_each(|object| split_object(object, None, true));
+    objects.par_iter_mut().for_each(|object| split_object(object, None, true));
 }
 
 /// Cut only around weak functions: each weak definition in a code section
@@ -185,13 +163,8 @@ pub fn split_icf_atoms(objects: &mut [MachoObject]) {
 /// With `unexported`, local and hidden functions get atoms too, for
 /// deduplication, which folds whatever no other image can see.
 pub fn split_weak_functions(objects: &mut [MachoObject], unexported: bool, literals: bool) {
-    let mode = Narrow {
-        unexported,
-        literals,
-    };
-    objects
-        .par_iter_mut()
-        .for_each(|object| split_object(object, Some(mode), false));
+    let mode = Narrow { unexported, literals };
+    objects.par_iter_mut().for_each(|object| split_object(object, Some(mode), false));
 }
 
 /// Which functions a narrow split gives atoms of their own.
@@ -207,9 +180,8 @@ impl Narrow {
         match self.unexported {
             false => weak,
             true => {
-                let exported = symbol.is_ext()
-                    && !symbol.is_private_ext()
-                    && !(weak && symbol.n_desc & N_WEAK_REF != 0);
+                let exported =
+                    symbol.is_ext() && !symbol.is_private_ext() && !(weak && symbol.n_desc & N_WEAK_REF != 0);
                 weak || !(exported || (!symbol.is_ext() && obj.sym_name(symbol).starts_with(b"l")))
             }
         }
@@ -220,16 +192,11 @@ fn split_object(obj: &mut MachoObject, narrow: Option<Narrow>, keep_lsda: bool) 
     let subsections = obj.flags & MH_SUBSECTIONS_VIA_SYMBOLS != 0;
     // ld64 allocates large zero-fill symbols individually even without
     // subsections_via_symbols, so small data stays within RIP-relative reach.
-    let large_bss = obj
+    let large_bss = obj.sections.iter().any(|section| section.is_zerofill() && section.size > i32::MAX as u64);
+    let literals = obj
         .sections
         .iter()
-        .any(|section| section.is_zerofill() && section.size > i32::MAX as u64);
-    let literals = obj.sections.iter().any(|section| {
-        matches!(
-            section.sect_type(),
-            0x2 | S_4BYTE_LITERALS | S_8BYTE_LITERALS | S_16BYTE_LITERALS
-        )
-    });
+        .any(|section| matches!(section.sect_type(), 0x2 | S_4BYTE_LITERALS | S_8BYTE_LITERALS | S_16BYTE_LITERALS));
     if !subsections && !large_bss && !literals {
         return;
     }
@@ -238,17 +205,11 @@ fn split_object(obj: &mut MachoObject, narrow: Option<Narrow>, keep_lsda: bool) 
     if let Some(narrow) = narrow
         && !large_bss
         && !(narrow.literals
-            && obj
-                .sections
-                .iter()
-                .any(|section| section.sect_type() == 0x2 || section.sectname == "__cfstring"))
+            && obj.sections.iter().any(|section| section.sect_type() == 0x2 || section.sectname == "__cfstring"))
         && !(obj.symbols.iter().enumerate()).any(|(index, symbol)| {
             narrow.wants(obj, symbol)
                 && symbol.is_defined_sect()
-                && obj
-                    .sections
-                    .get(obj.sym_sect[index].index())
-                    .is_some_and(can_split)
+                && obj.sections.get(obj.sym_sect[index].index()).is_some_and(can_split)
         })
     {
         return;
@@ -268,10 +229,7 @@ fn split_object(obj: &mut MachoObject, narrow: Option<Narrow>, keep_lsda: bool) 
             !can_split(sec)
                 || (!subsections
                     && !(sec.is_zerofill() && sec.size > i32::MAX as u64)
-                    && !matches!(
-                        sec.sect_type(),
-                        0x2 | S_4BYTE_LITERALS | S_8BYTE_LITERALS | S_16BYTE_LITERALS
-                    ))
+                    && !matches!(sec.sect_type(), 0x2 | S_4BYTE_LITERALS | S_8BYTE_LITERALS | S_16BYTE_LITERALS))
                 || (keep_lsda && sec.segname == "__TEXT" && sec.sectname == "__gcc_except_tab")
         })
         .collect();
@@ -314,10 +272,7 @@ fn split_object(obj: &mut MachoObject, narrow: Option<Narrow>, keep_lsda: bool) 
     for (si, sec) in old.iter().enumerate() {
         if !keep_whole[si]
             && narrow.is_none()
-            && matches!(
-                sec.sect_type(),
-                S_4BYTE_LITERALS | S_8BYTE_LITERALS | S_16BYTE_LITERALS
-            )
+            && matches!(sec.sect_type(), S_4BYTE_LITERALS | S_8BYTE_LITERALS | S_16BYTE_LITERALS)
         {
             let width = match sec.sect_type() {
                 S_4BYTE_LITERALS => 4,
@@ -360,10 +315,7 @@ fn split_object(obj: &mut MachoObject, narrow: Option<Narrow>, keep_lsda: bool) 
         // name an interior byte; cutting there would let folding or GC detach
         // the suffix from the string whose address the program uses.
         if keep_whole[si]
-            || matches!(
-                sec.sect_type(),
-                0x2 | S_4BYTE_LITERALS | S_8BYTE_LITERALS | S_16BYTE_LITERALS
-            )
+            || matches!(sec.sect_type(), 0x2 | S_4BYTE_LITERALS | S_8BYTE_LITERALS | S_16BYTE_LITERALS)
             || sec.sectname == "__cfstring"
         {
             continue;
@@ -480,9 +432,8 @@ fn split_object(obj: &mut MachoObject, narrow: Option<Narrow>, keep_lsda: bool) 
                         .saturating_sub(old[ts].addr),
                 }
             };
-            let &(start, _, idx) = find_piece(&pieces[ts], target)
-                .or_else(|| pieces[ts].last())
-                .unwrap_or(&pieces[ts][0]);
+            let &(start, _, idx) =
+                find_piece(&pieces[ts], target).or_else(|| pieces[ts].last()).unwrap_or(&pieces[ts][0]);
             fixed[i].r_info = with_symbolnum(fixed[i].r_info, idx as u32 + 1);
             // The addend was measured from the whole section's base; the
             // relocation now names a piece that starts later.
@@ -507,9 +458,7 @@ fn split_object(obj: &mut MachoObject, narrow: Option<Narrow>, keep_lsda: bool) 
             // Data atoms preserve their section's alignment and address
             // modulus. Functions and strings infer their own alignment.
             let addr = sec.addr + start;
-            let align = if addr == 0
-                || (sec.sect_type() != 0x2 && sec.flags & S_ATTR_PURE_INSTRUCTIONS == 0)
-            {
+            let align = if addr == 0 || (sec.sect_type() != 0x2 && sec.flags & S_ATTR_PURE_INSTRUCTIONS == 0) {
                 sec.align_pow2
             } else {
                 sec.align_pow2.min(addr.trailing_zeros())
@@ -520,11 +469,7 @@ fn split_object(obj: &mut MachoObject, narrow: Option<Narrow>, keep_lsda: bool) 
                 sectname: sec.sectname.clone(),
                 addr,
                 size: end - start,
-                offset: if sec.is_zerofill() {
-                    0
-                } else {
-                    sec.offset + start as u32
-                },
+                offset: if sec.is_zerofill() { 0 } else { sec.offset + start as u32 },
                 align_pow2: align,
                 flags: sec.flags,
                 alignment_offset: sec.alignment_offset + start,
@@ -555,10 +500,7 @@ fn split_object(obj: &mut MachoObject, narrow: Option<Narrow>, keep_lsda: bool) 
         // the first piece still carries.
         let base = new_secs[ps[0].2].addr - ps[0].0;
         let off = sym.n_value.saturating_sub(base);
-        let idx = find_piece(ps, off)
-            .or_else(|| ps.last())
-            .map(|&(_, _, i)| i)
-            .unwrap_or(0);
+        let idx = find_piece(ps, off).or_else(|| ps.last()).map(|&(_, _, i)| i).unwrap_or(0);
         obj.sym_sect[syi] = InputSectionId::from_usize_unchecked(idx);
     }
     obj.sections = new_secs;
@@ -606,11 +548,7 @@ fn weak_function_cuts(
         symbols.dedup_by(|next, kept| {
             let same = next.0 == kept.0;
             if same && (next.2 || !kept.2) {
-                kept.1 = if kept.2 == next.2 {
-                    kept.1 && next.1
-                } else {
-                    next.1
-                };
+                kept.1 = if kept.2 == next.2 { kept.1 && next.1 } else { next.1 };
                 kept.2 |= next.2;
             }
             same
@@ -638,23 +576,13 @@ mod tests {
             .enumerate()
             .map(|(i, r_address)| RelocationInfo {
                 r_address,
-                r_info: if i == 7 {
-                    (ARM64_RELOC_ADDEND as u32) << 28
-                } else {
-                    i as u32
-                },
+                r_info: if i == 7 { (ARM64_RELOC_ADDEND as u32) << 28 } else { i as u32 },
             })
             .collect();
         let reversed = ordered.iter().copied().rev().collect();
         let mut shuffled = ordered.clone();
         shuffled.rotate_left(3);
-        for relocs in [
-            ordered.clone(),
-            reversed,
-            shuffled,
-            vec![ordered[7]],
-            vec![],
-        ] {
+        for relocs in [ordered.clone(), reversed, shuffled, vec![ordered[7]], vec![]] {
             let mut sections: Vec<_> = (0..3)
                 .map(|_| MachoSection {
                     segname: "__TEXT".into(),
@@ -684,11 +612,7 @@ mod tests {
                 .collect();
             distribute_relocations(relocs, &pieces, &mut sections);
             for (piece, expected) in pieces.iter().zip(expected) {
-                let actual: Vec<_> = sections[piece.2]
-                    .relocs
-                    .iter()
-                    .map(|r| (r.r_address, r.r_info))
-                    .collect();
+                let actual: Vec<_> = sections[piece.2].relocs.iter().map(|r| (r.r_address, r.r_info)).collect();
                 assert_eq!(actual, expected);
             }
         }
@@ -698,9 +622,7 @@ mod tests {
     fn unsplit_aliases_preserve_relocations_and_allow_later_objects_to_split() {
         use super::*;
         use bald_macho_input::parse_bytes;
-        use bald_macho_types::{
-            CPU_TYPE_ARM64, MH_MAGIC_64, MH_OBJECT, N_EXT, N_SECT, Nlist64, RelocationInfo,
-        };
+        use bald_macho_types::{CPU_TYPE_ARM64, MH_MAGIC_64, MH_OBJECT, N_EXT, N_SECT, Nlist64, RelocationInfo};
 
         let mut data = [0u8; 48];
         data[..4].copy_from_slice(&MH_MAGIC_64.to_le_bytes());
@@ -719,21 +641,12 @@ mod tests {
                 flags: S_ATTR_PURE_INSTRUCTIONS,
                 alignment_offset: 0,
                 input_section: InputSectionId::from_u32(0),
-                relocs: vec![RelocationInfo {
-                    r_address: 8,
-                    r_info: 1 | (3 << 25),
-                }],
+                relocs: vec![RelocationInfo { r_address: 8, r_info: 1 | (3 << 25) }],
                 rewritten: None,
             });
             obj.symbols = values
                 .into_iter()
-                .map(|n_value| Nlist64 {
-                    n_strx: 0,
-                    n_type: N_SECT | N_EXT,
-                    n_sect: 1,
-                    n_desc: 0,
-                    n_value,
-                })
+                .map(|n_value| Nlist64 { n_strx: 0, n_type: N_SECT | N_EXT, n_sect: 1, n_desc: 0, n_value })
                 .collect();
             obj.sym_sect = vec![InputSectionId::from_usize_unchecked(0); 2];
             obj
@@ -746,12 +659,7 @@ mod tests {
         assert_eq!(unchanged.sections[0].size, 16);
         assert_eq!(unchanged.sections[0].relocs[0].r_address, 8);
         assert_eq!(unchanged.sections[0].relocs[0].r_info, 1 | (3 << 25));
-        assert!(
-            unchanged
-                .sym_sect
-                .iter()
-                .all(|section| section.index() == 0)
-        );
+        assert!(unchanged.sym_sect.iter().all(|section| section.index() == 0));
 
         let split = &objects[1];
         assert_eq!(split.sections.len(), 2);
@@ -767,10 +675,7 @@ mod tests {
     fn piece_boundaries_are_half_open() {
         let pieces = [(0, 4, 40), (4, 12, 9), (12, 16, 2)];
         for (offset, index) in [(0, 40), (3, 40), (4, 9), (11, 9), (12, 2), (15, 2)] {
-            assert_eq!(
-                find_piece(&pieces, offset).map(|piece| piece.2),
-                Some(index)
-            );
+            assert_eq!(find_piece(&pieces, offset).map(|piece| piece.2), Some(index));
         }
         assert_eq!(find_piece(&pieces, 16), None);
         assert_eq!(find_piece(&pieces, u64::MAX), None);

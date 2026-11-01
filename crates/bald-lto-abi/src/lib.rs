@@ -65,26 +65,11 @@ pub unsafe fn format_message(format: *const c_char, words: MessageWords) -> Stri
     loop {
         // SAFETY: `buffer` is writable for its length; the caller vouches
         // for the format and its arguments.
-        let written = unsafe {
-            libc::snprintf(
-                buffer.as_mut_ptr().cast(),
-                buffer.len(),
-                format,
-                a0,
-                a1,
-                a2,
-                a3,
-                a4,
-                a5,
-                a6,
-                a7,
-            )
-        };
+        let written =
+            unsafe { libc::snprintf(buffer.as_mut_ptr().cast(), buffer.len(), format, a0, a1, a2, a3, a4, a5, a6, a7) };
         let Ok(written) = usize::try_from(written) else {
             // SAFETY: as above, the format is NUL-terminated.
-            return unsafe { CStr::from_ptr(format) }
-                .to_string_lossy()
-                .into_owned();
+            return unsafe { CStr::from_ptr(format) }.to_string_lossy().into_owned();
         };
         if written < buffer.len() {
             buffer.truncate(written);
@@ -116,16 +101,7 @@ mod tests {
 
     #[test]
     fn plugin_symbol_kind_values_match_the_gnu_abi() {
-        assert_eq!(
-            [
-                LDPK_DEF,
-                LDPK_WEAKDEF,
-                LDPK_UNDEF,
-                LDPK_WEAKUNDEF,
-                LDPK_COMMON,
-            ],
-            [0, 1, 2, 3, 4]
-        );
+        assert_eq!([LDPK_DEF, LDPK_WEAKDEF, LDPK_UNDEF, LDPK_WEAKUNDEF, LDPK_COMMON,], [0, 1, 2, 3, 4]);
     }
 
     #[test]
@@ -133,16 +109,7 @@ mod tests {
     fn formats_messages_like_printf() {
         let name = c"x.o";
         let format = c"%s: %d %u %x %ld %lu %p %%";
-        let words = [
-            name.as_ptr() as usize,
-            -3i32 as u32 as usize,
-            7,
-            255,
-            -9i64 as usize,
-            42,
-            0,
-            0,
-        ];
+        let words = [name.as_ptr() as usize, -3i32 as u32 as usize, 7, 255, -9i64 as usize, 42, 0, 0];
         // SAFETY: every conversion takes an integer word or a live string.
         let text = unsafe { super::format_message(format.as_ptr(), words) };
         assert!(text.starts_with("x.o: -3 7 ff -9 42 "), "{text}");

@@ -30,11 +30,7 @@ fn scope_contents_order_and_separators_follow_the_frontend() {
         for named in [false, true] {
             let text = format!("{} {{ {body} }};", if named { "V1" } else { "" });
             for (is_lld, expected) in [(false, gnu), (true, lld)] {
-                assert_eq!(
-                    VersionScript::parse_with(&text, is_lld).is_ok(),
-                    expected,
-                    "lld={is_lld} {text}"
-                );
+                assert_eq!(VersionScript::parse_with(&text, is_lld).is_ok(), expected, "lld={is_lld} {text}");
             }
         }
     }
@@ -46,10 +42,7 @@ fn lld_extern_semicolon_is_a_required_literal_symbol_pattern() {
         let text = format!("V1 {{ global: extern \"C++\" {{ {body} }}; }};");
         let script = VersionScript::parse_with(&text, true).unwrap();
         assert!(
-            script.nodes[0]
-                .patterns(true, false)
-                .iter()
-                .any(|pattern| pattern.exact_name() == Some(b";".as_slice()))
+            script.nodes[0].patterns(true, false).iter().any(|pattern| pattern.exact_name() == Some(b";".as_slice()))
         );
         assert!(VersionScript::parse_with(&text, false).is_err());
     }

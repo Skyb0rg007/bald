@@ -6,15 +6,7 @@ use std::{hint::black_box, time::Instant};
 fn group(i: usize, long: bool) -> CoffGroup {
     CoffGroup {
         section: (1 + i % 3) as u16,
-        name: format!(
-            "{}.text$group{i:08}",
-            if long {
-                "section".repeat(36)
-            } else {
-                String::new()
-            }
-        )
-        .into_bytes(),
+        name: format!("{}.text$group{i:08}", if long { "section".repeat(36) } else { String::new() }).into_bytes(),
         characteristics: ((i % 2) as u32) << 29,
         offset: (i * 32) as u32,
         size: 16,
@@ -38,11 +30,7 @@ fn main() {
         stream.extend_from_slice(&record);
     }
     for i in 0..old {
-        let key = if shape == "duplicates" {
-            i % 128
-        } else {
-            i * 7919 % old
-        };
+        let key = if shape == "duplicates" { i % 128 } else { i * 7919 % old };
         bald_pdb_linker::group_record(&mut stream, &group(key, long)).unwrap();
     }
     let size = stream.len();
@@ -71,13 +59,8 @@ fn main() {
         })
         .collect();
     let result = linker_stream(&stream, size, None, &[], &groups).unwrap();
-    let (bytes, symbols) = result
-        .as_ref()
-        .map(|(b, s)| (b.as_slice(), *s as usize))
-        .unwrap_or((&stream, size));
-    let fingerprint = bytes.iter().fold(symbols as u64, |h, &b| {
-        h.wrapping_mul(31).wrapping_add(u64::from(b))
-    });
+    let (bytes, symbols) = result.as_ref().map(|(b, s)| (b.as_slice(), *s as usize)).unwrap_or((&stream, size));
+    let fingerprint = bytes.iter().fold(symbols as u64, |h, &b| h.wrapping_mul(31).wrapping_add(u64::from(b)));
     for _ in 0..3 {
         black_box(linker_stream(&stream, size, None, &[], &groups).unwrap());
     }
@@ -85,8 +68,5 @@ fn main() {
     for _ in 0..iterations {
         black_box(linker_stream(black_box(&stream), size, None, &[], black_box(&groups)).unwrap());
     }
-    println!(
-        "case={case} iterations={iterations} fingerprint={fingerprint} ns={}",
-        start.elapsed().as_nanos()
-    );
+    println!("case={case} iterations={iterations} fingerprint={fingerprint} ns={}", start.elapsed().as_nanos());
 }

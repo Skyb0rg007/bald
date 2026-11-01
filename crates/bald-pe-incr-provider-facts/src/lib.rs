@@ -53,13 +53,7 @@ fn page_key(generation: [u8; 16], owner: u32, page: u64) -> [u8; 16] {
     key.word(page);
     key.finish()
 }
-fn build(
-    rows: &[Fact],
-    records: &mut Vec<Record>,
-    generation: [u8; 16],
-    owner: u32,
-    page: u64,
-) -> Option<[u8; 16]> {
+fn build(rows: &[Fact], records: &mut Vec<Record>, generation: [u8; 16], owner: u32, page: u64) -> Option<[u8; 16]> {
     let mut bytes = Vec::new();
     if rows.len() <= PAGE {
         bytes.reserve_exact(16 + 25 * rows.len());
@@ -74,13 +68,7 @@ fn build(
         let middle = rows.len() / 2;
         let left_page = page.checked_mul(2)?;
         let left = build(&rows[..middle], records, generation, owner, left_page)?;
-        let right = build(
-            &rows[middle..],
-            records,
-            generation,
-            owner,
-            left_page.checked_add(1)?,
-        )?;
+        let right = build(&rows[middle..], records, generation, owner, left_page.checked_add(1)?)?;
         bytes.reserve_exact(57);
         bytes.extend_from_slice(BRANCH);
         bytes.extend_from_slice(&rows[middle].name.to_le_bytes());
@@ -94,12 +82,7 @@ fn build(
 }
 /// Stage the root together with its referenced pages after the main image
 /// commits. Missing pages can only fail a lookup, including partial publication.
-pub fn encode(
-    generation: [u8; 16],
-    owner: u32,
-    guard: u64,
-    mut rows: Vec<Fact>,
-) -> Option<Vec<Record>> {
+pub fn encode(generation: [u8; 16], owner: u32, guard: u64, mut rows: Vec<Fact>) -> Option<Vec<Record>> {
     if rows.is_empty() {
         return Some(Vec::new());
     }
@@ -149,11 +132,7 @@ pub fn lookup<D: AsRef<[u8]>>(
         match c.take(8)? {
             prefix if prefix == LEAF => {
                 let rows = c.list(25, |c| {
-                    Some(Fact {
-                        name: u128::from_le_bytes(c.array()?),
-                        kind: c.take(1)?[0],
-                        value: c.word()?,
-                    })
+                    Some(Fact { name: u128::from_le_bytes(c.array()?), kind: c.take(1)?[0], value: c.word()? })
                 })?;
                 if !c.is_done()
                     || rows.is_empty()
@@ -167,10 +146,7 @@ pub fn lookup<D: AsRef<[u8]>>(
                 {
                     return None;
                 }
-                return rows
-                    .binary_search_by_key(&target, |r| r.key())
-                    .ok()
-                    .map(|i| rows[i].value);
+                return rows.binary_search_by_key(&target, |r| r.key()).ok().map(|i| rows[i].value);
             }
             prefix if prefix == BRANCH => {
                 let pivot = (u128::from_le_bytes(c.array()?), c.take(1)?[0]);

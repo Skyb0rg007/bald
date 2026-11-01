@@ -1,14 +1,8 @@
-use bald_elf_types::{
-    Arch, R_AARCH64_ABS32, R_AARCH64_ABS64, R_RISCV_64, R_RISCV_ALIGN, R_X86_64_64, R_X86_64_TLSGD,
-};
+use bald_elf_types::{Arch, R_AARCH64_ABS32, R_AARCH64_ABS64, R_RISCV_64, R_RISCV_ALIGN, R_X86_64_64, R_X86_64_TLSGD};
 use bald_input_fingerprint::relocation_windows;
 
 fn table(records: &[(u64, u32, u64)]) -> Vec<u8> {
-    records
-        .iter()
-        .flat_map(|&(at, kind, addend)| [at, u64::from(kind), addend])
-        .flat_map(u64::to_le_bytes)
-        .collect()
+    records.iter().flat_map(|&(at, kind, addend)| [at, u64::from(kind), addend]).flat_map(u64::to_le_bytes).collect()
 }
 
 #[test]
@@ -32,10 +26,8 @@ fn every_short_order_matches_the_independent_protected_byte_union() {
                 (48, wide, 0),
                 (56, special, 12),
             ];
-            let singles: Vec<_> = alphabet
-                .iter()
-                .map(|record| relocation_windows(arch, &table(&[*record]), 64, alloc))
-                .collect();
+            let singles: Vec<_> =
+                alphabet.iter().map(|record| relocation_windows(arch, &table(&[*record]), 64, alloc)).collect();
             for count in 0..=4 {
                 for mut code in 0..8usize.pow(count) {
                     let mut records = Vec::new();

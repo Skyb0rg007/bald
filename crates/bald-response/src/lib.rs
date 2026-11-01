@@ -38,19 +38,11 @@ struct Span {
 
 impl Span {
     fn buffer(buffer: usize, start: usize, end: usize) -> Self {
-        Self {
-            source: Source::Buffer(buffer),
-            start,
-            end,
-        }
+        Self { source: Source::Buffer(buffer), start, end }
     }
 
     fn decoded(start: usize, end: usize) -> Self {
-        Self {
-            source: Source::Decoded,
-            start,
-            end,
-        }
+        Self { source: Source::Decoded, start, end }
     }
 }
 
@@ -84,22 +76,14 @@ pub struct Arguments {
 
 impl Arguments {
     /// Restore a process handoff's expanded tokens without reading response files.
-    pub fn from_expanded(
-        program: Option<std::ffi::OsString>,
-        data: Vec<u8>,
-    ) -> bald_error::Result<Self> {
+    pub fn from_expanded(program: Option<std::ffi::OsString>, data: Vec<u8>) -> bald_error::Result<Self> {
         (|| {
             if !data.is_empty() && data.last() != Some(&0) {
                 bail!("truncated expanded argument stream");
             }
             let text = String::from_utf8(data)?;
             let expanded = nul_separated_spans(0, text.as_bytes());
-            Ok(Self {
-                program: program.map(Program::Environment),
-                buffers: vec![text],
-                expanded,
-                ..Self::default()
-            })
+            Ok(Self { program: program.map(Program::Environment), buffers: vec![text], expanded, ..Self::default() })
         })()
         .with_kind(ErrorKind::InvalidInvocation)
     }
@@ -107,15 +91,12 @@ impl Arguments {
     /// Read the process command line and recursively expand GNU `@file`
     /// arguments. All I/O and syntax failures are returned to the caller.
     pub fn load() -> bald_error::Result<Self> {
-        Self::load_inner(None::<fn(Option<&str>) -> Result<()>>)
-            .with_kind(ErrorKind::InvalidInvocation)
+        Self::load_inner(None::<fn(Option<&str>) -> Result<()>>).with_kind(ErrorKind::InvalidInvocation)
     }
 
     /// Inspect the raw first argument before response expansion, reusing the
     /// same command-line buffer the linker will parse and hash.
-    pub fn load_with_raw_first(
-        before: impl FnOnce(Option<&str>) -> Result<()>,
-    ) -> bald_error::Result<Self> {
+    pub fn load_with_raw_first(before: impl FnOnce(Option<&str>) -> Result<()>) -> bald_error::Result<Self> {
         Self::load_inner(Some(before)).with_kind(ErrorKind::InvalidInvocation)
     }
 
@@ -140,12 +121,7 @@ impl Arguments {
             }
             _ => {
                 if let Some(before) = before {
-                    before(
-                        std::env::args_os()
-                            .nth(1)
-                            .as_deref()
-                            .and_then(|arg| arg.to_str()),
-                    )?;
+                    before(std::env::args_os().nth(1).as_deref().and_then(|arg| arg.to_str()))?;
                 }
                 arguments.push_environment_args()?
             }
@@ -153,24 +129,17 @@ impl Arguments {
         #[cfg(not(target_os = "linux"))]
         let mut unexpanded = {
             if let Some(before) = before {
-                before(
-                    std::env::args_os()
-                        .nth(1)
-                        .as_deref()
-                        .and_then(|arg| arg.to_str()),
-                )?;
+                before(std::env::args_os().nth(1).as_deref().and_then(|arg| arg.to_str()))?;
             }
             arguments.push_environment_args()?
         };
         let explicit_flavor = arguments.take_flavor(&mut unexpanded);
-        let program_is_link = bald_args_spelling::program::flavor(arguments.program())
-            == Some(bald_args_spelling::program::Flavor::Coff);
+        let program_is_link =
+            bald_args_spelling::program::flavor(arguments.program()) == Some(bald_args_spelling::program::Flavor::Coff);
         if program_is_link {
             // lld-link runs llvm-lib for a first `/lib`, which Bald lacks.
             if let Some(&first) = unexpanded.first()
-                && ["/lib", "-lib"]
-                    .iter()
-                    .any(|lib| arguments.text(first).eq_ignore_ascii_case(lib))
+                && ["/lib", "-lib"].iter().any(|lib| arguments.text(first).eq_ignore_ascii_case(lib))
             {
                 bail!("lld-link /lib (llvm-lib's librarian mode) is not supported; use llvm-lib");
             }
@@ -179,15 +148,11 @@ impl Arguments {
         arguments.windows_quoting = cfg!(windows)
             || program_is_link
             || (!explicit_flavor
-                && unexpanded
-                    .iter()
-                    .any(|&span| names_lld_link_output(arguments.text(span).as_bytes())));
+                && unexpanded.iter().any(|&span| names_lld_link_output(arguments.text(span).as_bytes())));
         arguments.quoting_open = !arguments.windows_quoting && !explicit_flavor;
         arguments.gnu_response = !explicit_flavor
             && !arguments.windows_quoting
-            && !arguments
-                .program()
-                .is_some_and(bald_args_spelling::names_ld_lld)
+            && !arguments.program().is_some_and(bald_args_spelling::names_ld_lld)
             && bald_args_spelling::program::flavor(arguments.program()).is_none()
             && bald_args_spelling::program::name(arguments.program()) != Some("bald-macho");
         let mut options = unexpanded.iter();
@@ -216,8 +181,8 @@ impl Arguments {
             let Some(value) = std::env::var_os(variable) else {
                 continue;
             };
-            let value = (value.into_string())
-                .map_err(|_| anyhow::anyhow!("non-UTF-8 {variable} environment variable"))?;
+            let value =
+                (value.into_string()).map_err(|_| anyhow::anyhow!("non-UTF-8 {variable} environment variable"))?;
             let buffer = self.buffers.len();
             self.buffers.push(value);
             let spans = self.tokenize_windows_response(buffer)?;
@@ -264,10 +229,7 @@ impl Arguments {
     #[cfg(feature = "fuzzing")]
     #[doc(hidden)]
     pub fn fuzz_tokenize(text: &str) {
-        let mut arguments = Self {
-            buffers: vec![text.to_owned()],
-            ..Self::default()
-        };
+        let mut arguments = Self { buffers: vec![text.to_owned()], ..Self::default() };
         let _ = arguments.tokenize_response(0);
     }
 
@@ -291,8 +253,7 @@ impl Arguments {
     fn push_environment_args(&mut self) -> Result<Vec<Span>> {
         let mut arguments = std::env::args_os();
         self.program = arguments.next().map(Program::Environment);
-        let (arguments, native) =
-            bald_native_argv::text_arguments(arguments.collect()).map_err(anyhow::Error::msg)?;
+        let (arguments, native) = bald_native_argv::text_arguments(arguments.collect()).map_err(anyhow::Error::msg)?;
         self.native_argv |= native;
         Ok(self.push_joined(&arguments))
     }
@@ -335,10 +296,7 @@ impl Arguments {
         // Copy ordinary runs together, with one capacity check and allocation
         // per run rather than repeated token-array growth on long commands.
         let mut remaining = spans.as_slice();
-        while let Some(index) = remaining
-            .iter()
-            .position(|&span| self.text(span).starts_with('@'))
-        {
+        while let Some(index) = remaining.iter().position(|&span| self.text(span).starts_with('@')) {
             self.expanded.extend_from_slice(&remaining[..index]);
             self.expand_response(remaining[index], response_depth)?;
             remaining = &remaining[index + 1..];
@@ -360,20 +318,16 @@ impl Arguments {
             return Ok(());
         };
         if response_depth >= MAX_RESPONSE_DEPTH {
-            bail!(
-                "response-file nesting exceeds {MAX_RESPONSE_DEPTH} levels at {}",
-                self.text(argument)
-            );
+            bail!("response-file nesting exceeds {MAX_RESPONSE_DEPTH} levels at {}", self.text(argument));
         }
-        let (data, truncated) =
-            match bald_response_bytes::read(bytes, self.gnu_response, self.quoting_open)
-                .with_context(|| format!("cannot decode {}", self.text(argument)))?
-            {
-                bald_response_bytes::Content::Text(data, truncated) => (data, truncated),
-                bald_response_bytes::Content::Native(bytes) => {
-                    return self.expand_native_response(&bytes, response_depth);
-                }
-            };
+        let (data, truncated) = match bald_response_bytes::read(bytes, self.gnu_response, self.quoting_open)
+            .with_context(|| format!("cannot decode {}", self.text(argument)))?
+        {
+            bald_response_bytes::Content::Text(data, truncated) => (data, truncated),
+            bald_response_bytes::Content::Native(bytes) => {
+                return self.expand_native_response(&bytes, response_depth);
+            }
+        };
         let buffer = self.buffers.len();
         self.buffers.push(data);
         // A command line all in a response file (`bald @link.rsp`): the first
@@ -383,8 +337,7 @@ impl Arguments {
         if std::mem::take(&mut self.quoting_open) {
             let decoded = self.decoded.len();
             let spans = self.tokenize_windows_response(buffer)?;
-            self.windows_quoting =
-                (spans.iter()).any(|&span| names_lld_link_output(self.text(span).as_bytes()));
+            self.windows_quoting = (spans.iter()).any(|&span| names_lld_link_output(self.text(span).as_bytes()));
             if self.windows_quoting {
                 anyhow::ensure!(!truncated, "non-UTF-8 argument in response file");
                 self.gnu_response = false;
@@ -407,18 +360,13 @@ impl Arguments {
                 .any(|arg| names_lld_link_output(arg.as_bytes()));
             self.gnu_response &= !self.windows_quoting;
         }
-        let mut tokens =
-            bald_response_bytes::tokens(bytes, self.windows_quoting, self.gnu_response)?;
-        let header = tokens
-            .iter()
-            .position(|token| token == bald_native_argv::HEADER)
-            .expect("native transport header");
+        let mut tokens = bald_response_bytes::tokens(bytes, self.windows_quoting, self.gnu_response)?;
+        let header =
+            tokens.iter().position(|token| token == bald_native_argv::HEADER).expect("native transport header");
         tokens.remove(header);
         if !self.native_argv {
             for index in 0..self.expanded.len() {
-                if let Some(literal) =
-                    bald_native_argv::escape_response(self.text(self.expanded[index]))
-                {
+                if let Some(literal) = bald_native_argv::escape_response(self.text(self.expanded[index])) {
                     self.expanded[index] = self.push_joined(&[literal])[0];
                 }
             }
@@ -453,9 +401,7 @@ impl Arguments {
         let data = &self.buffers[buffer];
         let bytes = &data.as_bytes()[..data_len];
         const RESPONSE_SYNTAX: &[u8] = b"\"'\\\x0b\0";
-        let needs_general = unsafe {
-            libc::strcspn(data.as_ptr().cast(), RESPONSE_SYNTAX.as_ptr().cast()) < data_len
-        };
+        let needs_general = unsafe { libc::strcspn(data.as_ptr().cast(), RESPONSE_SYNTAX.as_ptr().cast()) < data_len };
         let mut spans = Vec::new();
         let mut index = 0;
         if !needs_general {
@@ -477,11 +423,7 @@ impl Arguments {
 
         let nul = nul_len(bytes);
         let has_nul = !self.gnu_response && nul != bytes.len();
-        let bytes = if self.gnu_response {
-            &bytes[..nul]
-        } else {
-            bytes
-        };
+        let bytes = if self.gnu_response { &bytes[..nul] } else { bytes };
         while index < bytes.len() {
             while index < bytes.len() && response_whitespace(bytes[index], GNU) {
                 index += 1;
@@ -551,10 +493,7 @@ impl Arguments {
                 break;
             }
             let start = index;
-            while index < bytes.len()
-                && !windows_response_whitespace(bytes[index])
-                && bytes[index] != b'"'
-            {
+            while index < bytes.len() && !windows_response_whitespace(bytes[index]) && bytes[index] != b'"' {
                 index += 1;
             }
             if index == bytes.len() || bytes[index] != b'"' {
@@ -583,8 +522,7 @@ impl Arguments {
                     }
                 } else {
                     self.decoded.extend_from_slice(&bytes[slash_start..index]);
-                    if index < bytes.len() && (quoted || !windows_response_whitespace(bytes[index]))
-                    {
+                    if index < bytes.len() && (quoted || !windows_response_whitespace(bytes[index])) {
                         self.decoded.push(bytes[index]);
                         index += 1;
                     }
@@ -636,8 +574,7 @@ pub fn flavor_program(name: &str) -> Option<&'static str> {
 /// line all in a response file is read with Windows quoting when it holds
 /// one, so a writer of such files quotes by the same test.
 pub fn names_lld_link_output(text: &[u8]) -> bool {
-    text.len() >= 5
-        && (text[..5].eq_ignore_ascii_case(b"/out:") || text[..5].eq_ignore_ascii_case(b"-out:"))
+    text.len() >= 5 && (text[..5].eq_ignore_ascii_case(b"/out:") || text[..5].eq_ignore_ascii_case(b"-out:"))
 }
 
 fn nul_separated_spans(buffer: usize, bytes: &[u8]) -> Vec<Span> {
@@ -669,28 +606,20 @@ mod tests {
                 (format!("\"left{separator}right\""), true),
             ] {
                 for windows in [false, true] {
-                    let mut args = Arguments {
-                        buffers: vec![input.clone()],
-                        gnu_response: true,
-                        ..Arguments::default()
-                    };
+                    let mut args =
+                        Arguments { buffers: vec![input.clone()], gnu_response: true, ..Arguments::default() };
                     args.expanded = if windows {
                         args.tokenize_windows_response(0).unwrap()
                     } else {
                         args.tokenize_response(0).unwrap()
                     };
-                    let splits =
-                        !quoted && (!windows || matches!(separator, ' ' | '\t' | '\n' | '\r'));
+                    let splits = !quoted && (!windows || matches!(separator, ' ' | '\t' | '\n' | '\r'));
                     let expected = if splits {
                         vec!["left".to_owned(), "right".to_owned()]
                     } else {
                         vec![format!("left{separator}right")]
                     };
-                    assert_eq!(
-                        args.iter().collect::<Vec<_>>(),
-                        expected,
-                        "{input:?}/{windows}"
-                    );
+                    assert_eq!(args.iter().collect::<Vec<_>>(), expected, "{input:?}/{windows}");
                 }
             }
         }
@@ -714,28 +643,25 @@ mod tests {
     fn response_file(contents: &str) -> std::path::PathBuf {
         static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
         let sequence = NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-        let nonce = std::time::SystemTime::UNIX_EPOCH
-            .elapsed()
-            .unwrap()
-            .as_nanos();
-        let path = std::env::temp_dir().join(format!(
-            "bald-response-{}-{nonce}-{sequence}.rsp",
-            std::process::id()
-        ));
+        let nonce = std::time::SystemTime::UNIX_EPOCH.elapsed().unwrap().as_nanos();
+        let path = std::env::temp_dir().join(format!("bald-response-{}-{nonce}-{sequence}.rsp", std::process::id()));
         std::fs::write(&path, contents).unwrap();
         path
     }
     fn response_reference(path: &std::path::Path) -> String {
-        let escaped = path
-            .display()
-            .to_string()
-            .replace('\\', "\\\\")
-            .replace('"', "\\\"");
+        let escaped = path.display().to_string().replace('\\', "\\\\").replace('"', "\\\"");
         format!("\"@{escaped}\"")
     }
     #[test]
     fn windows_quoting_preserves_paths_and_apostrophes() {
-        let mut args = Arguments { buffers: vec![r#"/OUT:"C:\build path\app.dll" C:\obj\one.obj 'literal' "" a\\\"b "a""b" "trailing\\" C:\end\ next"#.into()], windows_quoting: true, ..Arguments::default() };
+        let mut args = Arguments {
+            buffers: vec![
+                r#"/OUT:"C:\build path\app.dll" C:\obj\one.obj 'literal' "" a\\\"b "a""b" "trailing\\" C:\end\ next"#
+                    .into(),
+            ],
+            windows_quoting: true,
+            ..Arguments::default()
+        };
         args.expanded = args.tokenize_windows_response(0).unwrap();
         assert_eq!(
             args.iter().collect::<Vec<_>>(),
@@ -757,25 +683,10 @@ mod tests {
         let link = response_file(r"/out:a.exe C:\nonexist\p.obj");
         let gnu = response_file(r"one\ two C:\q.obj");
         for (files, expected) in [
-            (
-                [&link, &gnu],
-                &[
-                    r"/out:a.exe",
-                    r"C:\nonexist\p.obj",
-                    r"one\",
-                    "two",
-                    r"C:\q.obj",
-                ][..],
-            ),
-            (
-                [&gnu, &link],
-                &["one two", "C:q.obj", "/out:a.exe", "C:nonexistp.obj"],
-            ),
+            ([&link, &gnu], &[r"/out:a.exe", r"C:\nonexist\p.obj", r"one\", "two", r"C:\q.obj"][..]),
+            ([&gnu, &link], &["one two", "C:q.obj", "/out:a.exe", "C:nonexistp.obj"]),
         ] {
-            let mut arguments = Arguments {
-                quoting_open: true,
-                ..Arguments::default()
-            };
+            let mut arguments = Arguments { quoting_open: true, ..Arguments::default() };
             let responses = files.map(|file| format!("@{}", file.display()));
             let spans = arguments.push_joined(&responses);
             arguments.expand_all(spans, 0).unwrap();
@@ -789,16 +700,10 @@ mod tests {
     #[test]
     fn quoted_lld_link_output_picks_windows_quoting() {
         let link = response_file(r#""/out:a b.exe" /entry:main x\y.obj "-OUT:c d.exe""#);
-        let mut arguments = Arguments {
-            quoting_open: true,
-            ..Arguments::default()
-        };
+        let mut arguments = Arguments { quoting_open: true, ..Arguments::default() };
         let spans = arguments.push_joined(&[format!("@{}", link.display())]);
         arguments.expand_all(spans, 0).unwrap();
-        assert_eq!(
-            arguments.iter().collect::<Vec<_>>(),
-            ["/out:a b.exe", "/entry:main", r"x\y.obj", "-OUT:c d.exe"]
-        );
+        assert_eq!(arguments.iter().collect::<Vec<_>>(), ["/out:a b.exe", "/entry:main", r"x\y.obj", "-OUT:c d.exe"]);
         std::fs::remove_file(link).unwrap();
     }
     #[test]
@@ -806,19 +711,13 @@ mod tests {
         let path = response_file("one \"two three\" four\\ five 'six seven'\x0b eight");
         let response = format!("@{}", path.display());
         let arguments = Arguments::from_strings(&[&response]).unwrap();
-        assert_eq!(
-            arguments.iter().collect::<Vec<_>>(),
-            ["one", "two three", "four five", "six seven\x0b", "eight"]
-        );
+        assert_eq!(arguments.iter().collect::<Vec<_>>(), ["one", "two three", "four five", "six seven\x0b", "eight"]);
         std::fs::remove_file(path).unwrap();
     }
     #[test]
     fn unreadable_response_files_stay_literal_arguments() {
         let arguments = Arguments::from_strings(&["@/no/such/bald/response.rsp", "a.o"]).unwrap();
-        assert_eq!(
-            arguments.iter().collect::<Vec<_>>(),
-            ["@/no/such/bald/response.rsp", "a.o"]
-        );
+        assert_eq!(arguments.iter().collect::<Vec<_>>(), ["@/no/such/bald/response.rsp", "a.o"]);
     }
     #[test]
     fn unreadable_at_values_stay_literal() {
@@ -826,21 +725,11 @@ mod tests {
             let arguments = Arguments::from_strings(&[flag, "@literal"]).unwrap();
             assert_eq!(arguments.iter().collect::<Vec<_>>(), [*flag, "@literal"]);
         }
-        let arguments = Arguments::from_strings(&[
-            "-install_name",
-            "@rpath/libfoo.dylib",
-            "-rpath",
-            "@loader_path",
-        ])
-        .unwrap();
+        let arguments =
+            Arguments::from_strings(&["-install_name", "@rpath/libfoo.dylib", "-rpath", "@loader_path"]).unwrap();
         assert_eq!(
             arguments.iter().collect::<Vec<_>>(),
-            [
-                "-install_name",
-                "@rpath/libfoo.dylib",
-                "-rpath",
-                "@loader_path"
-            ]
+            ["-install_name", "@rpath/libfoo.dylib", "-rpath", "@loader_path"]
         );
     }
     #[test]
@@ -867,30 +756,16 @@ mod tests {
     fn option_values_expand_multiple_tokens_and_empty_nested_files() {
         let values = response_file("chosen -rpath second");
         let empty = response_file("");
-        let nested = response_file(&format!(
-            "{} {}",
-            response_reference(&empty),
-            response_reference(&values)
-        ));
-        let arguments =
-            Arguments::from_strings(&["-rpath", &format!("@{}", nested.display())]).unwrap();
-        assert_eq!(
-            arguments.iter().collect::<Vec<_>>(),
-            ["-rpath", "chosen", "-rpath", "second"]
-        );
+        let nested = response_file(&format!("{} {}", response_reference(&empty), response_reference(&values)));
+        let arguments = Arguments::from_strings(&["-rpath", &format!("@{}", nested.display())]).unwrap();
+        assert_eq!(arguments.iter().collect::<Vec<_>>(), ["-rpath", "chosen", "-rpath", "second"]);
         // A process handoff is already expanded. It must neither re-open a
         // response file nor reinterpret an unreadable special path spelling.
-        let serialized = arguments
-            .iter()
-            .chain(["@loader_path"])
-            .flat_map(|s| s.bytes().chain([0]))
-            .collect::<Vec<_>>();
+        let serialized =
+            arguments.iter().chain(["@loader_path"]).flat_map(|s| s.bytes().chain([0])).collect::<Vec<_>>();
         std::fs::write(&values, "changed").unwrap();
         let restored = Arguments::from_expanded(None, serialized).unwrap();
-        assert_eq!(
-            restored.iter().collect::<Vec<_>>(),
-            ["-rpath", "chosen", "-rpath", "second", "@loader_path"]
-        );
+        assert_eq!(restored.iter().collect::<Vec<_>>(), ["-rpath", "chosen", "-rpath", "second", "@loader_path"]);
         for file in [values, empty, nested] {
             std::fs::remove_file(file).unwrap();
         }
@@ -900,10 +775,7 @@ mod tests {
         let path = response_file("input.o");
         let reference = format!("@{}", path.display());
         let arguments = Arguments::from_strings(&["-rpath", "-rpath", &reference]).unwrap();
-        assert_eq!(
-            arguments.iter().collect::<Vec<_>>(),
-            ["-rpath", "-rpath", "input.o"]
-        );
+        assert_eq!(arguments.iter().collect::<Vec<_>>(), ["-rpath", "-rpath", "input.o"]);
         std::fs::remove_file(path).unwrap();
     }
     #[test]
@@ -911,18 +783,11 @@ mod tests {
         let path = response_file("input.o");
         let reference = format!("@{}", path.display());
         let arguments = Arguments::from_strings(&["--", "-rpath", &reference]).unwrap();
-        assert_eq!(
-            arguments.iter().collect::<Vec<_>>(),
-            ["--", "-rpath", "input.o"]
-        );
+        assert_eq!(arguments.iter().collect::<Vec<_>>(), ["--", "-rpath", "input.o"]);
         let separator = response_file("--");
         let separator_reference = format!("@{}", separator.display());
-        let arguments =
-            Arguments::from_strings(&[&separator_reference, "-rpath", &reference]).unwrap();
-        assert_eq!(
-            arguments.iter().collect::<Vec<_>>(),
-            ["--", "-rpath", "input.o"]
-        );
+        let arguments = Arguments::from_strings(&[&separator_reference, "-rpath", &reference]).unwrap();
+        assert_eq!(arguments.iter().collect::<Vec<_>>(), ["--", "-rpath", "input.o"]);
         std::fs::remove_file(separator).unwrap();
         std::fs::remove_file(path).unwrap();
     }
@@ -939,9 +804,7 @@ mod tests {
     #[cfg(target_os = "linux")]
     fn proc_splitting_preserves_empty_arguments() {
         let mut arguments = Arguments::default();
-        let spans = arguments
-            .push_proc_cmdline(b"bald\0first\0\0last\0".to_vec())
-            .unwrap();
+        let spans = arguments.push_proc_cmdline(b"bald\0first\0\0last\0".to_vec()).unwrap();
         arguments.expand_all(spans, 0).unwrap();
         assert_eq!(arguments.program(), Some(std::ffi::OsStr::new("bald")));
         assert_eq!(arguments.iter().collect::<Vec<_>>(), ["first", "", "last"]);
@@ -954,10 +817,7 @@ mod tests {
         let mut arguments = Arguments::default();
         let spans = arguments.push_proc_cmdline(command.into_bytes()).unwrap();
         arguments.expand_all(spans, 0).unwrap();
-        assert_eq!(
-            arguments.program(),
-            Some(std::ffi::OsStr::new("/tools/wasm-ld"))
-        );
+        assert_eq!(arguments.program(), Some(std::ffi::OsStr::new("/tools/wasm-ld")));
         assert_eq!(arguments.iter().collect::<Vec<_>>(), ["first", "second"]);
         std::fs::remove_file(path).unwrap();
     }

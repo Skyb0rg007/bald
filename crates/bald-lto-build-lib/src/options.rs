@@ -37,19 +37,13 @@ impl Options {
             if matches!(text, "-h" | "--help") {
                 return Ok(Action::Help);
             }
-            let (name, inline) = text.split_once('=').map_or((text, None), |(name, value)| {
-                (name, Some(OsString::from(value)))
-            });
+            let (name, inline) =
+                text.split_once('=').map_or((text, None), |(name, value)| (name, Some(OsString::from(value))));
             ensure!(
-                matches!(
-                    name,
-                    "--llvm-config" | "--cxx" | "--output" | "--install-dir" | "--bundle-dir"
-                ),
+                matches!(name, "--llvm-config" | "--cxx" | "--output" | "--install-dir" | "--bundle-dir"),
                 "unknown option {name}"
             );
-            let value = inline
-                .or_else(|| args.next())
-                .with_context(|| format!("{name} requires a value"))?;
+            let value = inline.or_else(|| args.next()).with_context(|| format!("{name} requires a value"))?;
             ensure!(!value.is_empty(), "{name} requires a value");
             match name {
                 "--llvm-config" => options.llvm_config = value,
@@ -61,14 +55,10 @@ impl Options {
             }
         }
         ensure!(
-            [
-                options.output.is_some(),
-                options.install_dir.is_some(),
-                options.bundle_dir.is_some()
-            ]
-            .into_iter()
-            .filter(|selected| *selected)
-            .count()
+            [options.output.is_some(), options.install_dir.is_some(), options.bundle_dir.is_some()]
+                .into_iter()
+                .filter(|selected| *selected)
+                .count()
                 <= 1,
             "--output, --install-dir and --bundle-dir are mutually exclusive"
         );

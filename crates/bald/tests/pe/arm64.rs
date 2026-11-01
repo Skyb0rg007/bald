@@ -2,9 +2,9 @@
 
 use bald_test_support_base::bald_executable;
 use bald_test_support_pe::pe::{
-    P, arm64_veneer_target, bald, coff_relocation_offset, first_pointer_in, has, header_field, hex,
-    lld_link, pe_data_directory, pe_section, pe_section_bytes, read_at_rva, read_u32, readobj, run,
-    run_arm64_pe_payload, run_arm64_pe_payload_on_macos, run_err, tools,
+    P, arm64_veneer_target, bald, coff_relocation_offset, first_pointer_in, has, header_field, hex, lld_link,
+    pe_data_directory, pe_section, pe_section_bytes, read_at_rva, read_u32, readobj, run, run_arm64_pe_payload,
+    run_arm64_pe_payload_on_macos, run_err, tools,
 };
 use std::path::{Path, PathBuf};
 use std::process::Command;
@@ -12,9 +12,7 @@ use std::process::Command;
 /// An lld-link reference image for `/machine:<machine>` with entry `entry`.
 fn link_lld_machine(t: &P, out: &str, machine: &str, inputs: &[&Path]) -> PathBuf {
     let exe = t.path(out);
-    run(lld_link("entry", &exe)
-        .arg(format!("/machine:{machine}"))
-        .args(inputs));
+    run(lld_link("entry", &exe).arg(format!("/machine:{machine}")).args(inputs));
     exe
 }
 
@@ -40,24 +38,15 @@ int entry(void){ int r = helper(5); return fp(r) + global; }
     let exe = t.link_bald("ae.exe", "entry", &[&o]);
 
     // ARM64 PE32+ with the exception directory and a valid function pointer.
-    assert!(
-        header_field(&exe, "Machine").contains("ARM64"),
-        "not an ARM64 image"
-    );
+    assert!(header_field(&exe, "Machine").contains("ARM64"), "not an ARM64 image");
     assert_eq!(header_field(&exe, "Magic"), "0x20B");
     let image_base = 0x1_4000_0000u64;
     let text_rva = hex(&header_field(&exe, "BaseOfCode"));
     // fp (ADDR64) must resolve to ImageBase + a code RVA and carry a DIR64.
     let (data_rva, ptr) = first_pointer_in(&exe, b".data", image_base..image_base + 0x100000);
     let rva = ptr - image_base;
-    assert!(
-        rva >= text_rva && rva < data_rva,
-        "ADDR64 fn pointer {ptr:#x} not in .text"
-    );
-    assert!(
-        readobj(&["--coff-basereloc"], &exe).contains("DIR64"),
-        "no DIR64 base reloc"
-    );
+    assert!(rva >= text_rva && rva < data_rva, "ADDR64 fn pointer {ptr:#x} not in .text");
+    assert!(readobj(&["--coff-basereloc"], &exe).contains("DIR64"), "no DIR64 base reloc");
 }
 
 /// COFF `$` suffixes order contributions inside their canonical output
@@ -75,31 +64,21 @@ fn grouped_section_contributions_are_lexically_ordered() {
                 .section .rdata$MMM,\"dr\"\n.quad 0x1111111111111111\n";
     let early = ".section .rdata$AAA,\"dr\"\n.quad 0x4141414141414141\n\
                  .section .rdata$MMM,\"dr\"\n.quad 0x2222222222222222\n";
-    let expected: Vec<u8> = [
-        0x4141_4141_4141_4141u64,
-        0x1111_1111_1111_1111,
-        0x2222_2222_2222_2222,
-        0x5a5a_5a5a_5a5a_5a5a,
-    ]
-    .into_iter()
-    .flat_map(u64::to_le_bytes)
-    .collect();
+    let expected: Vec<u8> =
+        [0x4141_4141_4141_4141u64, 0x1111_1111_1111_1111, 0x2222_2222_2222_2222, 0x5a5a_5a5a_5a5a_5a5a]
+            .into_iter()
+            .flat_map(u64::to_le_bytes)
+            .collect();
 
-    for (tag, target, machine) in [
-        ("amd64", "x86_64-pc-windows-msvc", "x64"),
-        ("arm64", "aarch64-pc-windows-msvc", "arm64"),
-    ] {
+    for (tag, target, machine) in
+        [("amd64", "x86_64-pc-windows-msvc", "x64"), ("arm64", "aarch64-pc-windows-msvc", "arm64")]
+    {
         // Pass ZZZ before AAA on purpose. The two MMM contributions verify
         // stable input order within one same-name block.
         let late = t.cc_target(target, &format!("group_late_{tag}.s"), late);
         let early = t.cc_target(target, &format!("group_early_{tag}.s"), early);
         let bald = t.link_bald(&format!("grouped_{tag}.exe"), "entry", &[&late, &early]);
-        let lld = link_lld_machine(
-            &t,
-            &format!("grouped_{tag}_lld.exe"),
-            machine,
-            &[&late, &early],
-        );
+        let lld = link_lld_machine(&t, &format!("grouped_{tag}_lld.exe"), machine, &[&late, &early]);
         let bald_data = pe_section_bytes(&bald, b".rdata");
         let lld_data = pe_section_bytes(&lld, b".rdata");
         assert_eq!(bald_data, lld_data, "{tag} grouped order differs from lld");
@@ -117,10 +96,9 @@ fn allocated_section_relative_relocations_match_lld() {
         return;
     }
     let t = P::new();
-    for (tag, target, machine) in [
-        ("amd64", "x86_64-pc-windows-msvc", "x64"),
-        ("arm64", "aarch64-pc-windows-msvc", "arm64"),
-    ] {
+    for (tag, target, machine) in
+        [("amd64", "x86_64-pc-windows-msvc", "x64"), ("arm64", "aarch64-pc-windows-msvc", "arm64")]
+    {
         let object = t.cc_target(
             target,
             &format!("section_pair_{tag}.s"),
@@ -129,20 +107,11 @@ fn allocated_section_relative_relocations_match_lld() {
              .globl reloc_values\nreloc_values:\n.secidx target\n.secrel32 target\n",
         );
         let bald = t.link_bald(&format!("section_pair_{tag}.exe"), "entry", &[&object]);
-        let lld = link_lld_machine(
-            &t,
-            &format!("section_pair_{tag}_lld.exe"),
-            machine,
-            &[&object],
-        );
+        let lld = link_lld_machine(&t, &format!("section_pair_{tag}_lld.exe"), machine, &[&object]);
 
         let bald_data = pe_section_bytes(&bald, b".data");
         let lld_data = pe_section_bytes(&lld, b".data");
-        assert_eq!(
-            &bald_data[0x238..0x23e],
-            &lld_data[0x238..0x23e],
-            "{tag} SECTION/SECREL fields differ from lld"
-        );
+        assert_eq!(&bald_data[0x238..0x23e], &lld_data[0x238..0x23e], "{tag} SECTION/SECREL fields differ from lld");
         assert_ne!(
             u16::from_le_bytes(bald_data[0x238..0x23a].try_into().unwrap()),
             0,
@@ -174,19 +143,13 @@ fn clang_tls_section_relative_relocations_match_lld() {
                     .byte 1\n.space 0x511f\n.globl tls_value\n.p2align 2\n\
                     tls_value:\n.long 42\n";
 
-    for (tag, target, machine) in [
-        ("amd64", "x86_64-pc-windows-msvc", "x64"),
-        ("arm64", "aarch64-pc-windows-msvc", "arm64"),
-    ] {
+    for (tag, target, machine) in
+        [("amd64", "x86_64-pc-windows-msvc", "x64"), ("arm64", "aarch64-pc-windows-msvc", "arm64")]
+    {
         let code = t.cc_target(target, &format!("tls_code_{tag}.c"), source);
         let data = t.cc_target(target, &format!("tls_data_{tag}.s"), tls_data);
         let bald = t.link_bald(&format!("tls_reloc_{tag}.exe"), "entry", &[&code, &data]);
-        let lld = link_lld_machine(
-            &t,
-            &format!("tls_reloc_{tag}_lld.exe"),
-            machine,
-            &[&code, &data],
-        );
+        let lld = link_lld_machine(&t, &format!("tls_reloc_{tag}_lld.exe"), machine, &[&code, &data]);
         let bald_text = pe_section_bytes(&bald, b".text");
         let lld_text = pe_section_bytes(&lld, b".text");
 
@@ -203,10 +166,7 @@ fn clang_tls_section_relative_relocations_match_lld() {
             let lld_high = read_u32(&lld_text, high);
             let bald_low = read_u32(&bald_text, low);
             let lld_low = read_u32(&lld_text, low);
-            assert_eq!(
-                bald_high, lld_high,
-                "ARM64 high TLS SECREL differs from lld"
-            );
+            assert_eq!(bald_high, lld_high, "ARM64 high TLS SECREL differs from lld");
             assert_eq!(bald_low, lld_low, "ARM64 low TLS SECREL differs from lld");
             assert_eq!((bald_high >> 10) & 0xfff, 5);
             assert_eq!((bald_low >> 10) & 0xfff, 0x120 >> 2);
@@ -223,13 +183,7 @@ fn arm64_high_section_relative_addends_are_byte_offsets() {
         return;
     }
     let t = P::new();
-    for (offset, addend) in [
-        (0x5120, 1),
-        (0x5fff, 2),
-        (0x6000, 3),
-        (0x2ff8, 0x10),
-        (0x2000, 0xff0),
-    ] {
+    for (offset, addend) in [(0x5120, 1), (0x5fff, 2), (0x6000, 3), (0x2ff8, 0x10), (0x2000, 0xff0)] {
         let expected = (offset + addend) >> 12;
         let object = t.cc_target(
             "aarch64-pc-windows-msvc",
@@ -292,18 +246,10 @@ fn arm64_page_relocations_preserve_addends_and_vector_scale() {
         let encoded = (((adrp_word >> 29) & 0x3) | ((adrp_word >> 3) & 0x1f_fffc)) as i64;
         let page_delta = (encoded << 43) >> 43;
         let resolved_page = (((text_rva + adrp as u64) as i64 >> 12) + page_delta) << 12;
-        assert_eq!(
-            resolved_page as u64,
-            data_rva + 0x1000,
-            "{name} discarded ADRP's implicit +16 addend"
-        );
+        assert_eq!(resolved_page as u64, data_rva + 0x1000, "{name} discarded ADRP's implicit +16 addend");
 
         let ldr_word = read_u32(&text, ldr);
-        assert_eq!(
-            (ldr_word >> 10) & 0xfff,
-            0,
-            "{name} did not scale and page-wrap the LDR Q offset"
-        );
+        assert_eq!((ldr_word >> 10) & 0xfff, 0, "{name} did not scale and page-wrap the LDR Q offset");
     }
 }
 
@@ -316,11 +262,7 @@ fn arm64_branch_addends_reach_adjusted_bodies() {
         return;
     }
     let t = P::new();
-    for (kind, instruction, bits) in [
-        ("jump", "b", 28),
-        ("cond", "b.eq", 21),
-        ("test", "tbz w0,#3,", 16),
-    ] {
+    for (kind, instruction, bits) in [("jump", "b", 28), ("cond", "b.eq", 21), ("test", "tbz w0,#3,", 16)] {
         for (far, padding) in [(false, 0), (true, 1u32 << (bits - 1))] {
             if far && bits == 28 {
                 continue;
@@ -337,12 +279,7 @@ fn arm64_branch_addends_reach_adjusted_bodies() {
                 let field = object.sections[0].pointer_to_raw_data as usize + 8;
                 let original = read_u32(&bytes, field);
                 let lsb = if bits == 28 { 0 } else { 5 };
-                let patched = bald_aarch64_encoding::patch_field(
-                    original,
-                    lsb,
-                    bits - 2,
-                    (addend / 4) as u32,
-                );
+                let patched = bald_aarch64_encoding::patch_field(original, lsb, bits - 2, (addend / 4) as u32);
                 bytes[field..field + 4].copy_from_slice(&patched.to_le_bytes());
                 std::fs::write(&code, bytes).unwrap();
                 let target = t.cc_target(
@@ -357,8 +294,7 @@ fn arm64_branch_addends_reach_adjusted_bodies() {
                 // This direct positive case has disjoint fields, so it is
                 // also a valid independent linker control.
                 if !far && addend == 8 {
-                    let reference =
-                        link_lld_machine(&t, "adjusted_lld.exe", "arm64", &[&code, &target]);
+                    let reference = link_lld_machine(&t, "adjusted_lld.exe", "arm64", &[&code, &target]);
                     if let Some(status) = run_arm64_pe_payload(&t, &reference, false) {
                         assert_eq!(status, 42, "LLVM {kind}");
                     }
@@ -437,24 +373,9 @@ fn arm64_out_of_range_branches_use_veneers() {
     }
     let t = P::new();
     let cases = [
-        (
-            "branch26",
-            "b target",
-            "IMAGE_REL_ARM64_BRANCH26",
-            0x0800_0000u64,
-        ),
-        (
-            "branch19",
-            "b.eq target",
-            "IMAGE_REL_ARM64_BRANCH19",
-            0x0010_0000,
-        ),
-        (
-            "branch14",
-            "tbz w0, #0, target",
-            "IMAGE_REL_ARM64_BRANCH14",
-            0x0000_8000,
-        ),
+        ("branch26", "b target", "IMAGE_REL_ARM64_BRANCH26", 0x0800_0000u64),
+        ("branch19", "b.eq target", "IMAGE_REL_ARM64_BRANCH19", 0x0010_0000),
+        ("branch14", "tbz w0, #0, target", "IMAGE_REL_ARM64_BRANCH14", 0x0000_8000),
     ];
     for (name, instruction, relocation, padding) in cases {
         let object = t.cc_target(
@@ -470,9 +391,7 @@ fn arm64_out_of_range_branches_use_veneers() {
         let bald = t.link_bald(&format!("{name}.exe"), "entry", &[&object]);
         let lld = link_lld_machine(&t, &format!("{name}_lld.exe"), "arm64", &[&object]);
 
-        for (linker, exe, target_section) in
-            [("bald", &bald, b".bss".as_slice()), ("lld", &lld, b".data")]
-        {
+        for (linker, exe, target_section) in [("bald", &bald, b".bss".as_slice()), ("lld", &lld, b".data")] {
             let (text_rva, text) = pe_section(exe, b".text");
             assert!(text.len() >= 16, "{linker} emitted no {name} veneer");
             let branch = read_u32(&text, 0);
@@ -481,10 +400,7 @@ fn arm64_out_of_range_branches_use_veneers() {
                 "branch19" => (branch >> 5) & 0x0007_ffff,
                 _ => (branch >> 5) & 0x0000_3fff,
             };
-            assert_eq!(
-                encoded_words, 1,
-                "{linker} {name} does not target its veneer"
-            );
+            assert_eq!(encoded_words, 1, "{linker} {name} does not target its veneer");
             let (target_rva, _) = pe_section(exe, target_section);
             assert_eq!(
                 arm64_veneer_target(text_rva, &text, 4),
@@ -542,15 +458,9 @@ fn arm64_range_thunks_sit_next_to_their_branches() {
     let exe = t.link_bald("islands.exe", "entry", &[&object]);
     let (_, text) = pe_section(&exe, b".text");
     // entry's 20 bytes, then one shared thunk for far1.
-    let thunks = (0..text.len() / 4)
-        .filter(|&word| read_u32(&text, word * 4) == 0xd61f_0200)
-        .count();
+    let thunks = (0..text.len() / 4).filter(|&word| read_u32(&text, word * 4) == 0xd61f_0200).count();
     assert_eq!(thunks, 2, "one thunk per target per island");
-    assert_eq!(
-        read_u32(&text, 28),
-        0xd61f_0200,
-        "far1's thunk follows entry"
-    );
+    assert_eq!(read_u32(&text, 28), 0xd61f_0200, "far1's thunk follows entry");
     let Some(code) = run_arm64_pe_payload(&t, &exe, false) else {
         eprintln!("skipping: qemu-aarch64-static or cross-binutils unavailable");
         return;
@@ -568,11 +478,7 @@ fn arm64_effective_targets_cross_both_branch_limits_after_edits() {
         let limit = 1i64 << (bits - 1);
         for backwards in [false, true] {
             for addend in [-8i64, 8] {
-                let goals = if backwards {
-                    [-limit, -limit - 4]
-                } else {
-                    [limit - 4, limit]
-                };
+                let goals = if backwards { [-limit, -limit - 4] } else { [limit - 4, limit] };
                 for goal in goals {
                     let mut padding = goal.unsigned_abs() as i64 - 64;
                     let image = t.path("boundary.exe");
@@ -593,30 +499,18 @@ fn arm64_effective_targets_cross_both_branch_limits_after_edits() {
                         let field = coff.sections[index].pointer_to_raw_data as usize + 8;
                         let original = read_u32(&bytes, field);
                         drop(coff);
-                        let patched = bald_aarch64_encoding::patch_field(
-                            original,
-                            5,
-                            bits - 2,
-                            (addend / 4) as u32,
-                        );
+                        let patched = bald_aarch64_encoding::patch_field(original, 5, bits - 2, (addend / 4) as u32);
                         bytes[field..field + 4].copy_from_slice(&patched.to_le_bytes());
                         std::fs::write(&obj, bytes).unwrap();
                         run(bald("entry", &image).arg(&obj).env("BALD_CACHE", "0"));
                         let (text_rva, text) = pe_section(&image, b".text");
                         let entry = hex(&header_field(&image, "AddressOfEntryPoint"));
                         let site = entry + 8;
-                        let marker = (0..text.len())
-                            .step_by(4)
-                            .find(|&at| read_u32(&text, at) == 0x5280_0160)
-                            .unwrap();
+                        let marker = (0..text.len()).step_by(4).find(|&at| read_u32(&text, at) == 0x5280_0160).unwrap();
                         let effective = (text_rva + marker as u64).wrapping_add_signed(addend);
                         let actual = effective as i64 - site as i64;
                         if actual != goal {
-                            padding += if backwards {
-                                actual - goal
-                            } else {
-                                goal - actual
-                            };
+                            padding += if backwards { actual - goal } else { goal - actual };
                             assert!(
                                 padding >= 0,
                                 "{bits} backwards={backwards} goal={goal} actual={actual} addend={addend}"
@@ -631,11 +525,7 @@ fn arm64_effective_targets_cross_both_branch_limits_after_edits() {
                             assert_eq!(destination, effective);
                         } else {
                             assert_eq!(
-                                arm64_veneer_target(
-                                    text_rva,
-                                    &text,
-                                    (destination - text_rva) as usize
-                                ),
+                                arm64_veneer_target(text_rva, &text, (destination - text_rva) as usize),
                                 effective
                             );
                         }
@@ -651,12 +541,8 @@ fn arm64_effective_targets_cross_both_branch_limits_after_edits() {
                         run(bald("entry", &warm).arg("--incremental").arg(&obj));
                         let mut edited = std::fs::read(&obj).unwrap();
                         // Change an unexecuted fallback instruction in the same input.
-                        let fallback = edited
-                            .windows(4)
-                            .position(|b| b == 0x5280_0c60u32.to_le_bytes())
-                            .unwrap();
-                        edited[fallback..fallback + 4]
-                            .copy_from_slice(&0x5280_0c40u32.to_le_bytes());
+                        let fallback = edited.windows(4).position(|b| b == 0x5280_0c60u32.to_le_bytes()).unwrap();
+                        edited[fallback..fallback + 4].copy_from_slice(&0x5280_0c40u32.to_le_bytes());
                         std::fs::write(&obj, edited).unwrap();
                         run(bald("entry", &warm).arg("--incremental").arg(&obj));
                         if let Some(status) = run_arm64_pe_payload(&t, &warm, false) {
@@ -669,10 +555,7 @@ fn arm64_effective_targets_cross_both_branch_limits_after_edits() {
                         settled = true;
                         break;
                     }
-                    assert!(
-                        settled,
-                        "branch layout did not converge: {bits} {goal} {addend}"
-                    );
+                    assert!(settled, "branch layout did not converge: {bits} {goal} {addend}");
                 }
             }
         }
@@ -711,16 +594,9 @@ fn arm64_force_unresolved_branches_and_pages_target_null() {
         let instruction = read_u32(&text, word * 4);
         let target = word * 4 + ((instruction & field) >> field.trailing_zeros()) as usize * 4;
         let thunk: Vec<u32> = (0..3).map(|i| read_u32(&text, target + i * 4)).collect();
-        assert_eq!(
-            thunk, null_thunk,
-            "branch {word} does not reach a null thunk"
-        );
+        assert_eq!(thunk, null_thunk, "branch {word} does not reach a null thunk");
     }
-    assert_eq!(
-        read_u32(&text, 16),
-        0xd280_0001,
-        "ADRP is not `movz x1, #0`"
-    );
+    assert_eq!(read_u32(&text, 16), 0xd280_0001, "ADRP is not `movz x1, #0`");
     assert_eq!(read_u32(&text, 20), 0x9100_0021, "ADD keeps a zero offset");
     assert_eq!(read_u32(&text, 24), 0xf940_0022, "LDR keeps a zero offset");
 }
@@ -732,25 +608,12 @@ fn arm64_branch_to_misaligned_symbol_is_rejected() {
         return;
     }
     let t = P::new();
-    let code = t.cc_target(
-        "aarch64-pc-windows-msvc",
-        "misaligned_branch.s",
-        ".text\n.globl entry\nentry:\n b target\n",
-    );
-    let target = t.cc_target(
-        "aarch64-pc-windows-msvc",
-        "misaligned_target.s",
-        ".text\n.byte 0\n.globl target\ntarget:\n ret\n",
-    );
-    let error = run_err(
-        bald("entry", &t.path("misaligned.exe"))
-            .arg(&code)
-            .arg(&target),
-    );
-    assert!(
-        error.contains("BRANCH26") && error.contains("misaligned"),
-        "wrong diagnostic: {error}"
-    );
+    let code =
+        t.cc_target("aarch64-pc-windows-msvc", "misaligned_branch.s", ".text\n.globl entry\nentry:\n b target\n");
+    let target =
+        t.cc_target("aarch64-pc-windows-msvc", "misaligned_target.s", ".text\n.byte 0\n.globl target\ntarget:\n ret\n");
+    let error = run_err(bald("entry", &t.path("misaligned.exe")).arg(&code).arg(&target));
+    assert!(error.contains("BRANCH26") && error.contains("misaligned"), "wrong diagnostic: {error}");
 }
 
 #[test]
@@ -777,10 +640,7 @@ int entry(void) { return dispatch(33); }
     if code != 42 {
         let P { dir } = t;
         let kept = dir.keep();
-        panic!(
-            "ARM64 PE payload returned {code}, expected 42; retained carrier at {}",
-            kept.display()
-        );
+        panic!("ARM64 PE payload returned {code}, expected 42; retained carrier at {}", kept.display());
     }
 }
 
@@ -802,25 +662,16 @@ fn arm64_imports_from_a_dll() {
     let def = t.path("k.def");
     std::fs::write(&def, "LIBRARY kernel32.dll\nEXPORTS\nExitProcess\n").unwrap();
     let alib = t.path("kernel32_arm64.lib");
-    run(Command::new("llvm-dlltool")
-        .args(["-m", "arm64", "-d"])
-        .arg(&def)
-        .arg("-l")
-        .arg(&alib));
+    run(Command::new("llvm-dlltool").args(["-m", "arm64", "-d"]).arg(&def).arg("-l").arg(&alib));
     let o = t.cc_arm64(
         "ai.c",
         "__declspec(dllimport) void __stdcall ExitProcess(unsigned);\nvoid mainCRTStartup(void){ ExitProcess(42); }\n",
     );
     let exe = t.link_bald("ai.exe", "mainCRTStartup", &[&o, &alib]);
     let imp = readobj(&["--coff-imports"], &exe);
-    assert!(
-        imp.contains("kernel32.dll") && imp.contains("ExitProcess"),
-        "import missing:\n{imp}"
-    );
+    assert!(imp.contains("kernel32.dll") && imp.contains("ExitProcess"), "import missing:\n{imp}");
     // The code must reference the IAT via adrp/ldr and branch (br).
-    let dis = run(Command::new("llvm-objdump")
-        .args(["-d", "--section=.text"])
-        .arg(&exe));
+    let dis = run(Command::new("llvm-objdump").args(["-d", "--section=.text"]).arg(&exe));
     assert!(
         dis.contains("adrp") && dis.contains("ldr") && dis.contains("br"),
         "expected adrp/ldr/br to the IAT:\n{dis}"
@@ -829,10 +680,7 @@ fn arm64_imports_from_a_dll() {
         eprintln!("skipping: qemu-aarch64-static or cross-binutils unavailable");
         return;
     };
-    assert_eq!(
-        code, 42,
-        "ARM64 import thunk did not reach the resolved IAT target"
-    );
+    assert_eq!(code, 42, "ARM64 import thunk did not reach the resolved IAT target");
 }
 
 /// Two DLLs take three 20-byte import descriptors, which end at a multiple
@@ -851,11 +699,7 @@ fn arm64_import_tables_after_an_odd_descriptor_count_are_aligned() {
         let def = t.path(&format!("{dll}.def"));
         std::fs::write(&def, format!("LIBRARY {dll}.dll\nEXPORTS\n{export}\n")).unwrap();
         let library = t.path(&format!("{dll}_arm64.lib"));
-        run(Command::new("llvm-dlltool")
-            .args(["-m", "arm64", "-d"])
-            .arg(&def)
-            .arg("-l")
-            .arg(&library));
+        run(Command::new("llvm-dlltool").args(["-m", "arm64", "-d"]).arg(&def).arg("-l").arg(&library));
         libraries.push(library);
     }
     let object = t.cc_arm64(
@@ -864,18 +708,13 @@ fn arm64_import_tables_after_an_odd_descriptor_count_are_aligned() {
          __declspec(dllimport) unsigned Answer(void);\n\
          void mainCRTStartup(void){ ExitProcess(Answer()); }\n",
     );
-    let exe = t.link_bald(
-        "two_dlls.exe",
-        "mainCRTStartup",
-        &[&object, &libraries[0], &libraries[1]],
-    );
+    let exe = t.link_bald("two_dlls.exe", "mainCRTStartup", &[&object, &libraries[0], &libraries[1]]);
     let imports = readobj(&["--coff-imports"], &exe);
     let tables: Vec<u64> = imports
         .lines()
         .filter_map(|line| {
             let line = line.trim();
-            line.strip_prefix("ImportLookupTableRVA: ")
-                .or_else(|| line.strip_prefix("ImportAddressTableRVA: "))
+            line.strip_prefix("ImportLookupTableRVA: ").or_else(|| line.strip_prefix("ImportAddressTableRVA: "))
         })
         .map(hex)
         .collect();
@@ -898,29 +737,17 @@ fn duplicate_import_name_uses_the_first_library() {
         return;
     };
     let second = t.import_lib("second", &["same_name"]).unwrap();
-    let object = t.cc(
-        "ordered.c",
-        "__declspec(dllimport) int same_name(void);\nint mainCRTStartup(void){return same_name();}\n",
-    );
+    let object = t
+        .cc("ordered.c", "__declspec(dllimport) int same_name(void);\nint mainCRTStartup(void){return same_name();}\n");
     let exe = t.link_bald("ordered.exe", "mainCRTStartup", &[&object, &first, &second]);
     let imports = readobj(&["--coff-imports"], &exe);
     assert!(imports.contains("first.dll"), "{imports}");
     assert!(!imports.contains("second.dll"), "{imports}");
 
-    let reference = t.link_lld(
-        "ordered-lld.exe",
-        "mainCRTStartup",
-        &[&object, &first, &second],
-    );
+    let reference = t.link_lld("ordered-lld.exe", "mainCRTStartup", &[&object, &first, &second]);
     let reference_imports = readobj(&["--coff-imports"], &reference);
-    assert!(
-        reference_imports.contains("first.dll"),
-        "{reference_imports}"
-    );
-    assert!(
-        !reference_imports.contains("second.dll"),
-        "{reference_imports}"
-    );
+    assert!(reference_imports.contains("first.dll"), "{reference_imports}");
+    assert!(!reference_imports.contains("second.dll"), "{reference_imports}");
 }
 
 #[test]
@@ -931,17 +758,9 @@ fn ordinal_only_import_sets_the_pe32plus_ordinal_flag() {
     }
     let t = P::new();
     let definition = t.path("ordinal.def");
-    std::fs::write(
-        &definition,
-        "LIBRARY ordinal.dll\nEXPORTS\nOrdinalOnly @37 NONAME\n",
-    )
-    .unwrap();
+    std::fs::write(&definition, "LIBRARY ordinal.dll\nEXPORTS\nOrdinalOnly @37 NONAME\n").unwrap();
     let library = t.path("ordinal.lib");
-    run(Command::new("llvm-dlltool")
-        .args(["-m", "i386:x86-64", "-d"])
-        .arg(&definition)
-        .arg("-l")
-        .arg(&library));
+    run(Command::new("llvm-dlltool").args(["-m", "i386:x86-64", "-d"]).arg(&definition).arg("-l").arg(&library));
     let object = t.cc(
         "ordinal.c",
         "__declspec(dllimport) int OrdinalOnly(void);\nint mainCRTStartup(void){return OrdinalOnly();}\n",
@@ -953,11 +772,7 @@ fn ordinal_only_import_sets_the_pe32plus_ordinal_flag() {
     let descriptor = read_at_rva(&exe, import_rva, 20);
     let lookup_rva = u64::from(read_u32(&descriptor, 0));
     let lookup = u64::from_le_bytes(read_at_rva(&exe, lookup_rva, 8).try_into().unwrap());
-    assert_eq!(
-        lookup,
-        (1u64 << 63) | 37,
-        "wrong ordinal import lookup entry"
-    );
+    assert_eq!(lookup, (1u64 << 63) | 37, "wrong ordinal import lookup entry");
 }
 
 /// A PE image has one machine type, so AMD64 and ARM64 objects cannot mix.
@@ -971,10 +786,7 @@ fn mixed_coff_machines_are_rejected() {
     let amd64 = t.cc("x64.c", "int entry(void){return 1;}\n");
     let arm64 = t.cc_arm64("arm64.c", "int other(void){return 2;}\n");
     let error = run_err(bald("entry", &t.path("mixed.exe")).args([&amd64, &arm64]));
-    assert!(
-        error.contains("does not match output machine"),
-        "unexpected diagnostic: {error}"
-    );
+    assert!(error.contains("does not match output machine"), "unexpected diagnostic: {error}");
 }
 
 #[test]
@@ -989,14 +801,7 @@ fn delayed_imports_preserve_arm64_integer_vector_and_indirect_result_arguments()
     );
     let library = t.path("delay-provider.lib");
     run(Command::new(bald_executable())
-        .args([
-            "--no-fork",
-            "/DLL",
-            "/NOENTRY",
-            "/EXPORT:sum",
-            "/EXPORT:mixed,@7,NONAME",
-            "/EXPORT:aggregate",
-        ])
+        .args(["--no-fork", "/DLL", "/NOENTRY", "/EXPORT:sum", "/EXPORT:mixed,@7,NONAME", "/EXPORT:aggregate"])
         .arg(format!("/OUT:{}", t.path("delay-provider.dll").display()))
         .arg(format!("/IMPLIB:{}", library.display()))
         .arg(provider));
@@ -1044,22 +849,17 @@ int entry(void){
         .arg(format!("/OUT:{}", image.display()))
         .args([&object, &library]));
     let dump = readobj(&["--coff-imports", "--unwind", "--coff-basereloc"], &image);
-    for expected in [
-        "DelayImport {",
-        "delay-provider.dll",
-        "FunctionLength: 120",
-        "str x30, [sp, #72]",
-        "sub sp, #208",
-        "DIR64",
-    ] {
+    for expected in
+        ["DelayImport {", "delay-provider.dll", "FunctionLength: 120", "str x30, [sp, #72]", "sub sp, #208", "DIR64"]
+    {
         assert!(dump.contains(expected), "missing {expected}: {dump}");
     }
     assert_eq!(pe_data_directory(&image, 13).1, 64);
     assert_eq!(pe_data_directory(&image, 1), (0, 0));
     if cfg!(all(windows, target_arch = "aarch64")) {
         assert_eq!(Command::new(&image).status().unwrap().code(), Some(42));
-    } else if let Some(code) = run_arm64_pe_payload_on_macos(&t, &image)
-        .or_else(|| run_arm64_pe_payload(&t, &image, false))
+    } else if let Some(code) =
+        run_arm64_pe_payload_on_macos(&t, &image).or_else(|| run_arm64_pe_payload(&t, &image, false))
     {
         assert_eq!(code, 42);
     }
@@ -1085,11 +885,9 @@ fn ld_lld_arm64pe_emulation_links_arm64_mingw() {
         .arg(&object));
     assert!(header_field(&image, "Machine").contains("ARM64"));
     assert_eq!(header_field(&image, "SizeOfHeapReserve"), "2097152");
-    for (emulation, message) in [
-        ("thumb2pe", "32-bit ARM (Thumb-2) PE"),
-        ("arm64ecpe", "ARM64EC or ARM64X"),
-        ("arm64xpe", "ARM64EC or ARM64X"),
-    ] {
+    for (emulation, message) in
+        [("thumb2pe", "32-bit ARM (Thumb-2) PE"), ("arm64ecpe", "ARM64EC or ARM64X"), ("arm64xpe", "ARM64EC or ARM64X")]
+    {
         let error = run_err(
             Command::new(bald_executable())
                 .args(["--no-fork", "-m", emulation, "-o"])

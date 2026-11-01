@@ -5,9 +5,7 @@ pub fn first(byte: u8) -> bool {
 }
 #[inline]
 pub fn rest(byte: u8) -> bool {
-    first(byte)
-        || byte.is_ascii_digit()
-        || matches!(byte, b'-' | b'+' | b':' | b'[' | b']' | b',' | b'=')
+    first(byte) || byte.is_ascii_digit() || matches!(byte, b'-' | b'+' | b':' | b'[' | b']' | b',' | b'=')
 }
 
 #[inline]
@@ -30,10 +28,7 @@ fn dollar_number(name: &[u8]) -> bool {
     if end == 1 {
         return false;
     }
-    if name
-        .get(end)
-        .is_some_and(|b| matches!(b, b'K' | b'k' | b'M' | b'm'))
-    {
+    if name.get(end).is_some_and(|b| matches!(b, b'K' | b'k' | b'M' | b'm')) {
         end += 1;
     }
     end == name.len()
@@ -64,21 +59,7 @@ pub fn invalid_in<const AFTER: u8>(source: &[u8]) -> bool {
     };
     if first(byte)
         || byte.is_ascii_digit()
-        || matches!(
-            byte,
-            b'(' | b')'
-                | b'{'
-                | b'}'
-                | b';'
-                | b','
-                | b':'
-                | b'='
-                | b'!'
-                | b'+'
-                | b'-'
-                | b'>'
-                | b'"'
-        )
+        || matches!(byte, b'(' | b')' | b'{' | b'}' | b';' | b',' | b':' | b'=' | b'!' | b'+' | b'-' | b'>' | b'"')
     {
         return false;
     }
@@ -89,8 +70,7 @@ pub fn invalid_in<const AFTER: u8>(source: &[u8]) -> bool {
     } {
         return false;
     }
-    !((matches!(byte, b'*' | b'&' | b'|' | b'^') && source.get(1) == Some(&b'='))
-        || source.starts_with(b"<<="))
+    !((matches!(byte, b'*' | b'&' | b'|' | b'^') && source.get(1) == Some(&b'=')) || source.starts_with(b"<<="))
 }
 
 // Exact SCRIPT-state keyword ties. WILD-only words are ordinary names here.
@@ -201,9 +181,7 @@ pub fn lld_assignment_len(source: &[u8]) -> usize {
         return 3;
     }
     if source.get(1) == Some(&b'=')
-        && source.first().is_some_and(|byte| {
-            matches!(byte, b'+' | b'-' | b'*' | b'/' | b'!' | b'&' | b'^' | b'|')
-        })
+        && source.first().is_some_and(|byte| matches!(byte, b'+' | b'-' | b'*' | b'/' | b'!' | b'&' | b'^' | b'|'))
     {
         2
     } else {
@@ -216,10 +194,7 @@ pub fn lld_assignment_len(source: &[u8]) -> usize {
 #[inline(never)]
 pub fn ignored_warning(byte: u8) -> String {
     if byte.is_ascii_graphic() {
-        format!(
-            "ignoring invalid character `{}` in script",
-            char::from(byte)
-        )
+        format!("ignoring invalid character `{}` in script", char::from(byte))
     } else {
         format!("ignoring invalid character `\\{byte:03o}` in script")
     }

@@ -7,16 +7,8 @@ use bald_macho_patch_snapshot::fingerprint::{structure, supported};
 use bald_macho_patch_snapshot::{FileRecord, MemberKind, Snapshot};
 use std::sync::OnceLock;
 
-pub fn cached_foreign_relink(
-    cache: CacheRead<'_>,
-    inputs: &[Input<'_>],
-    fixed: bool,
-) -> ForeignVerdict {
-    let check = Check {
-        cache,
-        snapshot: OnceLock::new(),
-        fixed,
-    };
+pub fn cached_foreign_relink(cache: CacheRead<'_>, inputs: &[Input<'_>], fixed: bool) -> ForeignVerdict {
+    let check = Check { cache, snapshot: OnceLock::new(), fixed };
     bald_fast_relink_probe::cached_foreign_relink(cache, inputs, Some(&check))
 }
 
@@ -44,9 +36,7 @@ impl ResizeProof for Check<'_> {
             let snapshot = Snapshot::decode(&bytes)?;
             (snapshot.generation == loaded.generation).then_some(snapshot)
         });
-        let Some(file) = snapshot
-            .as_ref()
-            .and_then(|snapshot| snapshot.files.iter().find(|file| file.path == path))
+        let Some(file) = snapshot.as_ref().and_then(|snapshot| snapshot.files.iter().find(|file| file.path == path))
         else {
             return true;
         };
@@ -55,10 +45,7 @@ impl ResizeProof for Check<'_> {
         }
         // Header parsing must pay for itself: leave archives full of small
         // objects to the ordinary hash/proof path, whose work is parallel.
-        if !file.archive
-            || file.members.len() > 8
-            || data.len() / file.members.len().max(1) < 1 << 20
-        {
+        if !file.archive || file.members.len() > 8 || data.len() / file.members.len().max(1) < 1 << 20 {
             return true;
         }
         fits_archive(file, data)

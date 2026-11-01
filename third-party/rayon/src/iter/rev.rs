@@ -70,10 +70,7 @@ where
             where
                 P: Producer<Item = T>,
             {
-                let producer = RevProducer {
-                    base,
-                    len: self.len,
-                };
+                let producer = RevProducer { base, len: self.len };
                 self.callback.callback(producer)
             }
         }
@@ -105,15 +102,6 @@ where
 
     fn split_at(self, index: usize) -> (Self, Self) {
         let (left, right) = self.base.split_at(self.len - index);
-        (
-            RevProducer {
-                base: right,
-                len: index,
-            },
-            RevProducer {
-                base: left,
-                len: self.len - index,
-            },
-        )
+        (RevProducer { base: right, len: index }, RevProducer { base: left, len: self.len - index })
     }
 }

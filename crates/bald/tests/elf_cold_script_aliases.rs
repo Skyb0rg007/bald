@@ -34,13 +34,7 @@ fn loader(t: &TestDir) -> PathBuf {
     )
     .unwrap();
     let exe = t.path("loader");
-    output_ok(
-        Command::new("cc")
-            .arg(source)
-            .args(["-ldl", "-o"])
-            .arg(&exe),
-        "compile alias loader",
-    );
+    output_ok(Command::new("cc").arg(source).args(["-ldl", "-o"]).arg(&exe), "compile alias loader");
     exe
 }
 
@@ -103,17 +97,12 @@ fn marker_shaped_aliases_keep_the_target_section_in_dynsym() {
                     ],
                 );
                 output_ok(
-                    Command::new(&loader)
-                        .arg(&library)
-                        .args(["__start_items", alias]),
+                    Command::new(&loader).arg(&library).args(["__start_items", alias]),
                     "load marker-shaped alias",
                 );
                 for table in ["--dyn-syms", "--syms"] {
                     let symbols = readelf_stdout(&[table, "-W"], &library);
-                    assert_eq!(
-                        symbol_section(&symbols, alias),
-                        symbol_section(&symbols, "__start_items")
-                    );
+                    assert_eq!(symbol_section(&symbols, alias), symbol_section(&symbols, "__start_items"));
                 }
             }
         }
@@ -151,19 +140,11 @@ fn aliases_of_absolute_script_symbols_stay_absolute() {
                     &t,
                     &linker,
                     &library,
-                    &[
-                        threads,
-                        "-Bsymbolic",
-                        script_flag,
-                        "--defsym=alias=middle",
-                        "--defsym=middle=fixed",
-                    ],
+                    &[threads, "-Bsymbolic", script_flag, "--defsym=alias=middle", "--defsym=middle=fixed"],
                 );
                 // get returns alias+3; compare alias's export separately.
                 output_ok(
-                    Command::new(&loader)
-                        .arg(&library)
-                        .args(["fixed", "alias", "addend"]),
+                    Command::new(&loader).arg(&library).args(["fixed", "alias", "addend"]),
                     "load pointer to absolute alias",
                 );
                 for table in ["--dyn-syms", "--syms"] {
@@ -216,24 +197,14 @@ fn implicit_script_expressions_can_read_defsym_alias_chains() {
                     ],
                 );
                 output_ok(
-                    Command::new(&loader)
-                        .arg(&library)
-                        .args(["fixed", "through"]),
+                    Command::new(&loader).arg(&library).args(["fixed", "through"]),
                     "load script read through aliases",
                 );
                 let relocations = readelf_stdout(&["-rW"], &library);
-                assert_eq!(
-                    relocations.contains("R_X86_64_RELATIVE"),
-                    target == "data",
-                    "{target}: {relocations}"
-                );
+                assert_eq!(relocations.contains("R_X86_64_RELATIVE"), target == "data", "{target}: {relocations}");
                 for table in ["--dyn-syms", "--syms"] {
                     let symbols = readelf_stdout(&[table, "-W"], &library);
-                    assert_eq!(
-                        symbol_section(&symbols, "through"),
-                        symbol_section(&symbols, "fixed"),
-                        "{symbols}"
-                    );
+                    assert_eq!(symbol_section(&symbols, "through"), symbol_section(&symbols, "fixed"), "{symbols}");
                 }
             }
         }
@@ -261,11 +232,7 @@ fn implicit_script_alias_dependencies_settle_before_the_layout_pass_limit() {
             .map(|index| {
                 format!(
                     "--defsym=alias_{index}={}",
-                    if index == 63 {
-                        "fixed".to_owned()
-                    } else {
-                        format!("alias_{}", index + 1)
-                    }
+                    if index == 63 { "fixed".to_owned() } else { format!("alias_{}", index + 1) }
                 )
             })
             .collect();
@@ -276,9 +243,7 @@ fn implicit_script_alias_dependencies_settle_before_the_layout_pass_limit() {
         flags.extend(aliases.iter().map(String::as_str));
         link(&t, &bald_executable(), &library, &flags);
         output_ok(
-            Command::new(&loader)
-                .arg(&library)
-                .args(["fixed", "through"]),
+            Command::new(&loader).arg(&library).args(["fixed", "through"]),
             "load long implicit-script alias dependency",
         );
     }
@@ -304,26 +269,11 @@ fn an_implicit_script_can_override_an_alias_with_a_relative_assignment() {
     make_file_link(bald_executable(), &lld).unwrap();
     for linker in [bald_executable(), lld] {
         let library = t.path("override.so");
-        link(
-            &t,
-            &linker,
-            &library,
-            &[
-                "-Bsymbolic",
-                "--defsym=alias=fixed",
-                script.to_str().unwrap(),
-            ],
-        );
-        output_ok(
-            Command::new(&loader).arg(&library).args(["data", "alias"]),
-            "load script override of alias",
-        );
+        link(&t, &linker, &library, &["-Bsymbolic", "--defsym=alias=fixed", script.to_str().unwrap()]);
+        output_ok(Command::new(&loader).arg(&library).args(["data", "alias"]), "load script override of alias");
         for table in ["--dyn-syms", "--syms"] {
             let symbols = readelf_stdout(&[table, "-W"], &library);
-            assert_eq!(
-                symbol_section(&symbols, "alias"),
-                symbol_section(&symbols, "data")
-            );
+            assert_eq!(symbol_section(&symbols, "alias"), symbol_section(&symbols, "data"));
         }
     }
 }

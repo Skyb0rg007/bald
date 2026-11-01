@@ -42,17 +42,11 @@ pub struct Mode {
 
 impl Mode {
     pub fn from_env() -> Mode {
-        Mode {
-            long: std::env::var_os("BALD_DETERMINISM_LONG").is_some_and(|v| v != "0"),
-        }
+        Mode { long: std::env::var_os("BALD_DETERMINISM_LONG").is_some_and(|v| v != "0") }
     }
 
     fn thread_counts(&self) -> &'static [usize] {
-        if self.long {
-            &[1, 2, 3, 7, 16, 32, 64]
-        } else {
-            &[1, 2, 7, 32]
-        }
+        if self.long { &[1, 2, 3, 7, 16, 32, 64] } else { &[1, 2, 7, 32] }
     }
 
     fn repeats(&self) -> usize {
@@ -76,12 +70,7 @@ struct Run {
 
 impl Run {
     fn fresh(threads: Option<usize>) -> Run {
-        Run {
-            threads,
-            env_threads: false,
-            no_fork: false,
-            cache: Cache::Off,
-        }
+        Run { threads, env_threads: false, no_fork: false, cache: Cache::Off }
     }
 }
 
@@ -99,11 +88,7 @@ pub struct Findings {
 impl Findings {
     /// Panic with every finding, if any.
     pub fn check(self) {
-        eprintln!(
-            "determinism: {} links compared, {} differ",
-            self.compared,
-            self.failures.len()
-        );
+        eprintln!("determinism: {} links compared, {} differ", self.compared, self.failures.len());
         assert!(
             self.failures.is_empty(),
             "{} nondeterministic link(s):\n{}",
@@ -149,10 +134,7 @@ impl Link {
     fn link(&self, run: &Run) -> Outputs {
         let out = self.command(run).output().unwrap();
         if !out.status.success() {
-            return Err(format!(
-                "link failed: {}",
-                String::from_utf8_lossy(&out.stderr).trim()
-            ));
+            return Err(format!("link failed: {}", String::from_utf8_lossy(&out.stderr).trim()));
         }
         std::iter::once(&self.output)
             .chain(&self.extra)
@@ -183,36 +165,19 @@ impl Link {
     }
 
     /// Compare `got` with `reference`; keep both and a repro on a mismatch.
-    fn compare(
-        &self,
-        findings: &mut Findings,
-        variant: &str,
-        reference: &[Vec<u8>],
-        got: Outputs,
-        run: &Run,
-    ) {
+    fn compare(&self, findings: &mut Findings, variant: &str, reference: &[Vec<u8>], got: Outputs, run: &Run) {
         findings.compared += 1;
         let problem = match got {
             Err(error) => error,
             Ok(got) => {
-                let Some((index, (want, have))) = reference
-                    .iter()
-                    .zip(&got)
-                    .enumerate()
-                    .find(|(_, (want, have))| want != have)
+                let Some((index, (want, have))) =
+                    reference.iter().zip(&got).enumerate().find(|(_, (want, have))| want != have)
                 else {
                     return;
                 };
-                let file = if index == 0 {
-                    &self.output
-                } else {
-                    &self.extra[index - 1]
-                };
-                let first = want
-                    .iter()
-                    .zip(have.iter())
-                    .position(|(a, b)| a != b)
-                    .unwrap_or(want.len().min(have.len()));
+                let file = if index == 0 { &self.output } else { &self.extra[index - 1] };
+                let first =
+                    want.iter().zip(have.iter()).position(|(a, b)| a != b).unwrap_or(want.len().min(have.len()));
                 let keep = keep_dir(&self.name, variant);
                 let stem = file.file_name().unwrap().to_string_lossy().into_owned();
                 std::fs::write(keep.join(format!("{stem}.reference")), want).unwrap();
@@ -228,19 +193,13 @@ impl Link {
         let repro = self.repro(run);
         let keep = keep_dir(&self.name, variant);
         std::fs::write(keep.join("repro.sh"), format!("{repro}\n")).unwrap();
-        findings.failures.push(format!(
-            "[{}] {variant}: {problem}\n    repro: {repro}",
-            self.name
-        ));
+        findings.failures.push(format!("[{}] {variant}: {problem}\n    repro: {repro}", self.name));
     }
 }
 
 /// `$TMPDIR/bald-determinism/<case>/<variant>`, kept after the test.
 fn keep_dir(case: &str, variant: &str) -> PathBuf {
-    let dir = std::env::temp_dir()
-        .join("bald-determinism")
-        .join(case)
-        .join(variant.replace(['/', ' ', '='], "_"));
+    let dir = std::env::temp_dir().join("bald-determinism").join(case).join(variant.replace(['/', ' ', '='], "_"));
     std::fs::create_dir_all(&dir).unwrap();
     dir
 }
@@ -270,12 +229,7 @@ fn clobber(path: &Path, len: usize, keep_mtime: bool) {
     let mtime: Option<SystemTime> = std::fs::metadata(path).and_then(|m| m.modified()).ok();
     std::fs::write(path, garbage(len, len as u64)).unwrap();
     if keep_mtime && let Some(mtime) = mtime {
-        std::fs::File::options()
-            .write(true)
-            .open(path)
-            .unwrap()
-            .set_modified(mtime)
-            .unwrap();
+        std::fs::File::options().write(true).open(path).unwrap().set_modified(mtime).unwrap();
     }
 }
 
@@ -310,44 +264,23 @@ pub fn check(link: &Link, mode: &Mode, findings: &mut Findings) {
             } else {
                 "threads"
             };
-            link.compare(
-                findings,
-                &format!("{how}={n} #{repeat}"),
-                &reference,
-                got,
-                &run,
-            );
+            link.compare(findings, &format!("{how}={n} #{repeat}"), &reference, got, &run);
         }
     }
 
     let size = reference[0].len();
-    let sizes = [
-        ("same-size", size),
-        ("larger", size * 2 + 4097),
-        ("smaller", size / 3),
-    ];
+    let sizes = [("same-size", size), ("larger", size * 2 + 4097), ("smaller", size / 3)];
     // Over an existing file, with no cache to consult.
     for (what, len) in sizes {
         link.remove_outputs();
         clobber(&link.output, len, false);
         let run = Run::fresh(None);
         let got = link.link(&run);
-        link.compare(
-            findings,
-            &format!("over {what} garbage"),
-            &reference,
-            got,
-            &run,
-        );
+        link.compare(findings, &format!("over {what} garbage"), &reference, got, &run);
     }
     // Relinks through the cache after something else wrote the output.
     let cache = link.dir.join(format!("{}.cache", link.name));
-    let cached = || Run {
-        threads: None,
-        env_threads: false,
-        no_fork: false,
-        cache: Cache::At(cache.clone()),
-    };
+    let cached = || Run { threads: None, env_threads: false, no_fork: false, cache: Cache::At(cache.clone()) };
     let _ = std::fs::remove_file(&cache);
     let _ = std::fs::remove_dir_all(&cache);
     link.remove_outputs();
@@ -359,10 +292,7 @@ pub fn check(link: &Link, mode: &Mode, findings: &mut Findings) {
         for keep_mtime in [false, true] {
             clobber(&link.output, len, keep_mtime);
             let got = link.link(&cached());
-            let variant = format!(
-                "cached relink over {what} garbage{}",
-                if keep_mtime { " (mtime kept)" } else { "" }
-            );
+            let variant = format!("cached relink over {what} garbage{}", if keep_mtime { " (mtime kept)" } else { "" });
             link.compare(findings, &variant, &reference, got, &cached());
         }
     }
@@ -372,7 +302,5 @@ pub fn check(link: &Link, mode: &Mode, findings: &mut Findings) {
 
 /// The arguments as owned strings.
 pub fn strings<S: AsRef<std::ffi::OsStr>>(args: &[S]) -> Vec<String> {
-    args.iter()
-        .map(|arg| OsString::from(arg.as_ref()).into_string().unwrap())
-        .collect()
+    args.iter().map(|arg| OsString::from(arg.as_ref()).into_string().unwrap()).collect()
 }

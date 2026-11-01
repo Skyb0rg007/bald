@@ -63,10 +63,7 @@ fn independent_plugin_abi_descriptors_and_failure_cleanup() {
                 assert_eq!(added.objects, [std::path::PathBuf::from("generated.o")]);
                 if mode == 4 {
                     assert_eq!(added.libraries, ["first", "second", "first"]);
-                    assert_eq!(
-                        added.library_paths,
-                        [std::path::PathBuf::from("/probe/lib")]
-                    );
+                    assert_eq!(added.library_paths, [std::path::PathBuf::from("/probe/lib")]);
                 }
             }
         }

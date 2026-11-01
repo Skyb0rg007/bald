@@ -42,45 +42,29 @@ pub fn loader_scope(
                 loaded_dsos.iter().any(|loaded| {
                     let dso = &dsos[loaded.index()];
                     dso.defs.contains_key(name)
-                        || dso.refs.iter().any(|reference| {
-                            reference.kind != DsoRefKind::Needed && reference.name == name
-                        })
+                        || dso
+                            .refs
+                            .iter()
+                            .any(|reference| reference.kind != DsoRefKind::Needed && reference.name == name)
                 })
             })
             .collect()
     };
-    LoaderScope {
-        retained_dsos,
-        participating_naked,
-    }
+    LoaderScope { retained_dsos, participating_naked }
 }
 
 /// Some DSO in `providers` defines `name`.
-pub fn defined_by<'a>(
-    dsos: &[SharedObject],
-    providers: impl IntoIterator<Item = &'a DsoId>,
-    name: &[u8],
-) -> bool {
-    providers
-        .into_iter()
-        .any(|provider| dsos[provider.index()].defs.contains_key(name))
+pub fn defined_by<'a>(dsos: &[SharedObject], providers: impl IntoIterator<Item = &'a DsoId>, name: &[u8]) -> bool {
+    providers.into_iter().any(|provider| dsos[provider.index()].defs.contains_key(name))
 }
 
 /// The first DSO of each identity that the link uses.
-pub fn retained_direct(
-    dsos: &[SharedObject],
-    used_dsos: &FxHashSet<DsoId>,
-    identities: &[DsoId],
-) -> Vec<DsoId> {
+pub fn retained_direct(dsos: &[SharedObject], used_dsos: &FxHashSet<DsoId>, identities: &[DsoId]) -> Vec<DsoId> {
     let mut retained: Vec<DsoId> = Vec::new();
     for index in 0..dsos.len() {
         let identity = identities[index];
         let dso = DsoId::from_usize_unchecked(index);
-        if used_dsos.contains(&dso)
-            && !retained
-                .iter()
-                .any(|prior| identities[prior.index()] == identity)
-        {
+        if used_dsos.contains(&dso) && !retained.iter().any(|prior| identities[prior.index()] == identity) {
             retained.push(dso);
         }
     }
@@ -88,11 +72,7 @@ pub fn retained_direct(
 }
 
 /// The DSOs the loader maps from `retained`, following `DT_NEEDED`.
-pub fn loaded_closure(
-    dsos: &[SharedObject],
-    retained: &[DsoId],
-    identities: &[DsoId],
-) -> Vec<DsoId> {
+pub fn loaded_closure(dsos: &[SharedObject], retained: &[DsoId], identities: &[DsoId]) -> Vec<DsoId> {
     if retained.is_empty() {
         return Vec::new();
     }
@@ -111,11 +91,7 @@ fn indexed_closure(dsos: &[SharedObject], retained: &[DsoId], identities: &[DsoI
 // Inline the specialization into its entry point, leaving all indexing state
 // out of the small-input traversal.
 #[inline(always)]
-fn closure_impl<const INDEXED: bool>(
-    dsos: &[SharedObject],
-    retained: &[DsoId],
-    identities: &[DsoId],
-) -> Vec<DsoId> {
+fn closure_impl<const INDEXED: bool>(dsos: &[SharedObject], retained: &[DsoId], identities: &[DsoId]) -> Vec<DsoId> {
     let mut by_soname = None;
     let mut scanned = 0usize;
     let mut loaded_identities = FxHashSet::default();
@@ -142,10 +118,8 @@ fn closure_impl<const INDEXED: bool>(
                     names.get(reference.name).copied()
                 } else {
                     let from = usize::from(INDEXED);
-                    let provider = dsos[from..]
-                        .iter()
-                        .position(|dso| dso.soname.as_slice() == reference.name)
-                        .map(|at| at + from);
+                    let provider =
+                        dsos[from..].iter().position(|dso| dso.soname.as_slice() == reference.name).map(|at| at + from);
                     if INDEXED {
                         scanned = scanned.saturating_add(provider.map_or(dsos.len(), |at| at + 1));
                     }

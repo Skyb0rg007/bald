@@ -17,16 +17,10 @@ pub struct RaggedTable<T> {
 impl<T> RaggedTable<T> {
     /// Transform entries without rebuilding the row layout.
     pub fn map<U>(self, transform: impl FnMut(T) -> U) -> RaggedTable<U> {
-        RaggedTable {
-            starts: self.starts,
-            entries: self.entries.into_iter().map(transform).collect(),
-        }
+        RaggedTable { starts: self.starts, entries: self.entries.into_iter().map(transform).collect() }
     }
 
-    pub fn from_fn(
-        lengths: impl IntoIterator<Item = usize>,
-        mut create: impl FnMut(usize, usize) -> T,
-    ) -> Self {
+    pub fn from_fn(lengths: impl IntoIterator<Item = usize>, mut create: impl FnMut(usize, usize) -> T) -> Self {
         // Collect the prefix offsets directly, without retaining another
         // allocation of lengths. Consume all lengths before creating entries.
         let lengths = lengths.into_iter();
@@ -41,10 +35,7 @@ impl<T> RaggedTable<T> {
         for (row, range) in starts.windows(2).enumerate() {
             entries.extend((0..range[1] - range[0]).map(|column| create(row, column)));
         }
-        Self {
-            starts: starts.into_boxed_slice(),
-            entries,
-        }
+        Self { starts: starts.into_boxed_slice(), entries }
     }
 
     #[inline]
@@ -80,15 +71,15 @@ impl<T> RaggedTable<T> {
 
     #[inline]
     pub fn iter_mut(&mut self) -> impl Iterator<Item = &mut [T]> {
-        self.starts
-            .windows(2)
-            .map(|range| range[1] - range[0])
-            .scan(self.entries.as_mut_slice(), |remaining, length| {
+        self.starts.windows(2).map(|range| range[1] - range[0]).scan(
+            self.entries.as_mut_slice(),
+            |remaining, length| {
                 let slice = std::mem::take(remaining);
                 let (row, rest) = slice.split_at_mut(length);
                 *remaining = rest;
                 Some(row)
-            })
+            },
+        )
     }
 }
 
@@ -111,10 +102,7 @@ pub struct RaggedSet {
 
 impl RaggedSet {
     pub fn new(lengths: impl IntoIterator<Item = usize>) -> Self {
-        Self {
-            marks: RaggedTable::filled(lengths, false),
-            positions: Vec::new(),
-        }
+        Self { marks: RaggedTable::filled(lengths, false), positions: Vec::new() }
     }
 
     /// Insert a valid position, returning true only on its first visit.
@@ -129,11 +117,7 @@ impl RaggedSet {
 
     #[inline]
     pub fn contains(&self, &(row, column): &(usize, usize)) -> bool {
-        self.marks
-            .get(row)
-            .and_then(|row| row.get(column))
-            .copied()
-            .unwrap_or(false)
+        self.marks.get(row).and_then(|row| row.get(column)).copied().unwrap_or(false)
     }
 
     pub fn iter(&self) -> std::slice::Iter<'_, (usize, usize)> {
@@ -156,12 +140,8 @@ impl RaggedSet {
             // Reuse the insertion list's allocation; the mark count is exact.
             self.positions.clear();
             for (row, marks) in self.marks.iter().enumerate() {
-                self.positions.extend(
-                    marks
-                        .iter()
-                        .enumerate()
-                        .filter_map(|(column, &marked)| marked.then_some((row, column))),
-                );
+                self.positions
+                    .extend(marks.iter().enumerate().filter_map(|(column, &marked)| marked.then_some((row, column))));
             }
         }
         self.positions
@@ -236,10 +216,7 @@ mod tests {
         }
         for (row, entries) in edges.iter().enumerate() {
             for column in 0..entries.len() {
-                assert_eq!(
-                    dense.contains(&(row, column)),
-                    reference.contains(&(row, column))
-                );
+                assert_eq!(dense.contains(&(row, column)), reference.contains(&(row, column)));
             }
         }
         assert!(!dense.contains(&(1, 0)));
@@ -251,16 +228,7 @@ mod tests {
     #[test]
     fn sorted_positions_match_ordered_set_for_dense_and_sparse_membership() {
         use std::collections::BTreeSet;
-        let positions = [
-            (1, 0),
-            (1, 1),
-            (1, 2),
-            (3, 0),
-            (3, 1),
-            (3, 2),
-            (3, 3),
-            (3, 4),
-        ];
+        let positions = [(1, 0), (1, 1), (1, 2), (3, 0), (3, 1), (3, 2), (3, 3), (3, 4)];
         for mask in 0..256 {
             // Padding the rows forces the same memberships onto the sparse
             // route, while the compact layout exercises both paths.
@@ -274,10 +242,7 @@ mod tests {
                         expected.insert(position);
                     }
                 }
-                assert_eq!(
-                    set.into_sorted_positions(),
-                    expected.into_iter().collect::<Vec<_>>()
-                );
+                assert_eq!(set.into_sorted_positions(), expected.into_iter().collect::<Vec<_>>());
             }
         }
     }
@@ -290,10 +255,7 @@ mod tests {
         assert!(table[1].is_empty());
         assert_eq!(&table[2], &[20, 21, 22]);
         table[2][1] = 99;
-        assert_eq!(
-            table.iter().collect::<Vec<_>>(),
-            vec![&[0, 1][..], &[][..], &[20, 99, 22][..]]
-        );
+        assert_eq!(table.iter().collect::<Vec<_>>(), vec![&[0, 1][..], &[][..], &[20, 99, 22][..]]);
     }
 
     #[test]

@@ -13,11 +13,7 @@ where
     T: Try + Send,
 {
     let full = AtomicBool::new(false);
-    let consumer = TryReduceConsumer {
-        identity: &identity,
-        reduce_op: &reduce_op,
-        full: &full,
-    };
+    let consumer = TryReduceConsumer { identity: &identity, reduce_op: &reduce_op, full: &full };
     pi.drive_unindexed(consumer)
 }
 
@@ -50,11 +46,7 @@ where
     }
 
     fn into_folder(self) -> Self::Folder {
-        TryReduceFolder {
-            reduce_op: self.reduce_op,
-            control: Continue((self.identity)()),
-            full: self.full,
-        }
+        TryReduceFolder { reduce_op: self.reduce_op, control: Continue((self.identity)()), full: self.full }
     }
 
     fn full(&self) -> bool {

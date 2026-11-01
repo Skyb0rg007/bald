@@ -1,9 +1,7 @@
 #![cfg(target_os = "linux")]
 use bald_test_support_base::bald_executable;
 use bald_test_support_base::elf_core::TestDir;
-use bald_test_support_base::elf_tools::{
-    available, clang_object, read_at_va, readelf_stdout, sym_addr,
-};
+use bald_test_support_base::elf_tools::{available, clang_object, read_at_va, readelf_stdout, sym_addr};
 use std::path::Path;
 use std::process::{Command, Output};
 
@@ -27,11 +25,7 @@ fn link(image: &Path, objects: &[&Path], flags: &[&str]) -> Output {
         .unwrap()
 }
 fn success(out: Output) {
-    assert!(
-        out.status.success(),
-        "{}",
-        String::from_utf8_lossy(&out.stderr)
-    );
+    assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
 }
 #[test]
 fn arm_narrow_absolute_fields_use_elf32_arithmetic() {
@@ -40,11 +34,7 @@ fn arm_narrow_absolute_fields_use_elf32_arithmetic() {
     }
     let t = TestDir::new();
     for (target, big) in [("arm-linux-gnueabi", false), ("armeb-linux-gnueabi", true)] {
-        let provider = clang_object(
-            &t.path("provider.s"),
-            ".globl value\n.set value,-2\n",
-            &["-target", target],
-        );
+        let provider = clang_object(&t.path("provider.s"), ".globl value\n.set value,-2\n", &["-target", target]);
         let object = clang_object(
             &t.path("input.s"),
             ".text\n.globl _start\n_start: bx lr\n.data\n.globl field\nfield: .short value\n.byte value\n",
@@ -55,11 +45,7 @@ fn arm_narrow_absolute_fields_use_elf32_arithmetic() {
         success(link(&image, &[&object, &provider], flags));
         assert_eq!(
             read_at_va(&image, sym_addr(&image, "field"), 3),
-            if big {
-                [0xff, 0xfe, 0xfe]
-            } else {
-                [0xfe, 0xff, 0xfe]
-            }
+            if big { [0xff, 0xfe, 0xfe] } else { [0xfe, 0xff, 0xfe] }
         );
         for value in [-129i64, 256] {
             let provider = clang_object(
@@ -96,16 +82,10 @@ fn s390x_gotoff_requires_local_binding_and_imports_get_copies() {
     success(link(&image, &[&object, &library], &[]));
     let records = readelf_stdout(&["-rW"], &image);
     assert!(records.contains("R_390_COPY"), "{records}");
-    let field = u64::from_be_bytes(
-        read_at_va(&image, sym_addr(&image, "field"), 8)
-            .try_into()
-            .unwrap(),
-    );
+    let field = u64::from_be_bytes(read_at_va(&image, sym_addr(&image, "field"), 8).try_into().unwrap());
     assert_eq!(
         field,
-        sym_addr(&image, "value")
-            .wrapping_add(5)
-            .wrapping_sub(sym_addr(&image, "_GLOBAL_OFFSET_TABLE_"))
+        sym_addr(&image, "value").wrapping_add(5).wrapping_sub(sym_addr(&image, "_GLOBAL_OFFSET_TABLE_"))
     );
     let hidden = clang_object(&t.path("hidden.s"), ".hidden value\n", target);
     success(link(&image, &[&object, &provider, &hidden], &["-shared"]));
@@ -117,12 +97,7 @@ fn ppc64_bounds_follow_the_actual_integer_field_in_both_byte_orders() {
     }
     let t = TestDir::new();
     for target in ["powerpc64le-linux-gnu", "powerpc64-linux-gnu"] {
-        for (kind, width) in [
-            ("R_PPC64_ADDR64", 8),
-            ("R_PPC64_REL64", 8),
-            ("R_PPC64_ADDR32", 4),
-            ("R_PPC64_TOC", 8),
-        ] {
+        for (kind, width) in [("R_PPC64_ADDR64", 8), ("R_PPC64_REL64", 8), ("R_PPC64_ADDR32", 4), ("R_PPC64_TOC", 8)] {
             for offset in [0, 1, 3] {
                 for truncated in [false, true] {
                     let size = offset + width - usize::from(truncated);
@@ -133,11 +108,7 @@ fn ppc64_bounds_follow_the_actual_integer_field_in_both_byte_orders() {
                     let object = clang_object(&t.path("input.s"), &source, &["-target", target]);
                     let out = link(&t.path("image"), &[&object], &[]);
                     let error = String::from_utf8_lossy(&out.stderr);
-                    assert_eq!(
-                        out.status.success(),
-                        !truncated,
-                        "{target}/{kind}/{offset}/{size}: {error}"
-                    );
+                    assert_eq!(out.status.success(), !truncated, "{target}/{kind}/{offset}/{size}: {error}");
                     if truncated {
                         assert!(error.contains("out-of-bounds offset"), "{error}");
                         assert!(!error.contains("panicked"), "{error}");
@@ -163,22 +134,14 @@ fn extreme_addends_wrap_instead_of_overflowing() {
             &["-target", target],
         );
         let image = t.path("image");
-        success(link(
-            &image,
-            &[&object],
-            &["--defsym=foo=0x7fffffffffffffff"],
-        ));
+        success(link(&image, &[&object], &["--defsym=foo=0x7fffffffffffffff"]));
         let (start, field) = (sym_addr(&image, "_start"), sym_addr(&image, "field"));
         let bytes = read_at_va(&image, field, 24);
         let words: Vec<u64> = bytes
             .chunks(8)
             .map(|word| {
                 let word = word.try_into().unwrap();
-                if target.starts_with("aarch64_be") {
-                    u64::from_be_bytes(word)
-                } else {
-                    u64::from_le_bytes(word)
-                }
+                if target.starts_with("aarch64_be") { u64::from_be_bytes(word) } else { u64::from_le_bytes(word) }
             })
             .collect();
         let prel = start.wrapping_add(max).wrapping_sub(field + 16);
@@ -195,9 +158,7 @@ fn extreme_addends_wrap_instead_of_overflowing() {
     // The second word holds the GOT base, which `.symtab` may omit.
     let bytes = read_at_va(&image, sym_addr(&image, "field"), 16);
     let word = |at: usize| u64::from_le_bytes(bytes[at..at + 8].try_into().unwrap());
-    let value = sym_addr(&image, "_start")
-        .wrapping_add(max)
-        .wrapping_sub(word(8));
+    let value = sym_addr(&image, "_start").wrapping_add(max).wrapping_sub(word(8));
     assert_eq!(word(0), value);
 }
 #[test]
@@ -221,21 +182,13 @@ fn extreme_addends_wrap_on_riscv64_ppc64_and_s390x() {
             &["-target", target],
         );
         let image = t.path("image");
-        success(link(
-            &image,
-            &[&object],
-            &["--defsym=foo=0x7fffffffffffffff"],
-        ));
+        success(link(&image, &[&object], &["--defsym=foo=0x7fffffffffffffff"]));
         let (start, field) = (sym_addr(&image, "_start"), sym_addr(&image, "field"));
         let words: Vec<u64> = read_at_va(&image, field, 24)
             .chunks(8)
             .map(|word| {
                 let word = word.try_into().unwrap();
-                if big {
-                    u64::from_be_bytes(word)
-                } else {
-                    u64::from_le_bytes(word)
-                }
+                if big { u64::from_be_bytes(word) } else { u64::from_le_bytes(word) }
             })
             .collect();
         let prel = start.wrapping_add(max).wrapping_sub(field + 16);
@@ -266,11 +219,7 @@ fn ppc64_misaligned_instruction_fields_stay_in_bounds() {
             let out = link(&t.path("image"), &[&object], &[]);
             let error = String::from_utf8_lossy(&out.stderr);
             assert!(!error.contains("panicked"), "{target}/{kind}: {error}");
-            assert_eq!(
-                out.status.success(),
-                fits,
-                "{target}/{kind}/{offset}: {error}"
-            );
+            assert_eq!(out.status.success(), fits, "{target}/{kind}/{offset}: {error}");
             if !fits {
                 assert!(error.contains("out-of-bounds offset"), "{error}");
             }
@@ -300,13 +249,7 @@ fn x86_64_object(t: &TestDir, name: &str, source: &str) -> std::path::PathBuf {
     clang_object(&t.path(name), source, &["-target", "x86_64-linux-gnu"])
 }
 /// (relocation, directive, S+A-P or S+A, GNU ld's bytes, lld's bytes)
-type NarrowCase = (
-    &'static str,
-    &'static str,
-    i64,
-    Option<&'static [u8]>,
-    Option<&'static [u8]>,
-);
+type NarrowCase = (&'static str, &'static str, i64, Option<&'static [u8]>, Option<&'static [u8]>);
 /// GNU ld's bitfield check takes -2^n..2^n-1 for R_X86_64_16/8/PC16 (and
 /// wraps the field within it); lld takes the signed or unsigned range for
 /// the absolute fields and the signed one for PC16.
@@ -327,21 +270,11 @@ fn x86_64_narrow_fields_take_each_linkers_overflow_bounds() {
         ("R_X86_64_PC16", ".word", -0x8001, Some(&[0xff, 0x7f]), None),
         ("R_X86_64_PC16", ".word", 0xffff, Some(&[0xff, 0xff]), None),
         ("R_X86_64_PC16", ".word", 0x1_0000, None, None),
-        (
-            "R_X86_64_PC16",
-            ".word",
-            -0x8000,
-            Some(&[0, 0x80]),
-            Some(&[0, 0x80]),
-        ),
+        ("R_X86_64_PC16", ".word", -0x8000, Some(&[0, 0x80]), Some(&[0, 0x80])),
     ];
     for (relocation, directive, value, gnu, lld) in cases {
         // The field is the first byte of .data, placed at 0x500000.
-        let place = if relocation.contains("PC") {
-            0x50_0000
-        } else {
-            0
-        };
+        let place = if relocation.contains("PC") { 0x50_0000 } else { 0 };
         let object = x86_64_object(
             &t,
             "field.s",
@@ -353,13 +286,7 @@ fn x86_64_narrow_fields_take_each_linkers_overflow_bounds() {
             ),
         );
         for (lld_mode, expected) in [(false, gnu), (true, lld)] {
-            let out = link_as(
-                &t,
-                lld_mode,
-                &image,
-                &[&object],
-                &["-Ttext=0x401000", "-Tdata=0x500000"],
-            );
+            let out = link_as(&t, lld_mode, &image, &[&object], &["-Ttext=0x401000", "-Tdata=0x500000"]);
             let what = format!("{relocation} {value:#x} lld={lld_mode}");
             match expected {
                 Some(bytes) => {
@@ -385,11 +312,7 @@ fn x86_64_library(t: &TestDir) -> std::path::PathBuf {
          .size dso_pd,8\ndso_pd: .quad 1\n",
     );
     let library = t.path("libdef.so");
-    success(link(
-        &library,
-        &[&object],
-        &["-shared", "-soname", "libdef.so"],
-    ));
+    success(link(&library, &[&object], &["-shared", "-soname", "libdef.so"]));
     library
 }
 /// A narrow absolute field cannot hold a weak reference the loader may bind
@@ -403,12 +326,7 @@ fn x86_64_pie_narrow_absolute_fields_refuse_loader_bound_weak() {
     let t = TestDir::new();
     let library = x86_64_library(&t);
     let image = t.path("image");
-    for relocation in [
-        "movl $w, %eax",
-        "movq $w, %rax",
-        "movw $w, %ax",
-        "movb $w, %al",
-    ] {
+    for relocation in ["movl $w, %eax", "movq $w, %rax", "movw $w, %ax", "movb $w, %al"] {
         let object = x86_64_object(
             &t,
             "weak.s",
@@ -421,13 +339,7 @@ fn x86_64_pie_narrow_absolute_fields_refuse_loader_bound_weak() {
             assert!(stderr.contains("`w`"), "{relocation} lld={lld}: {stderr}");
         }
         // lld settles a weak reference the loader may not bind to zero.
-        success(link_as(
-            &t,
-            true,
-            &image,
-            &[&object, &library],
-            &["-pie", "-z", "nodynamic-undefined-weak"],
-        ));
+        success(link_as(&t, true, &image, &[&object, &library], &["-pie", "-z", "nodynamic-undefined-weak"]));
     }
 }
 /// GNU ld gives an undefined weak reference size 0 in a PIE too: a dynamic
@@ -449,10 +361,7 @@ fn x86_64_gnu_pie_size_of_undefined_weak_is_zero_in_place() {
     success(link(&image, &[&object, &library], &["-pie"]));
     let relocations = readelf_stdout(&["-rW"], &image);
     assert!(!relocations.contains("R_X86_64_SIZE64"), "{relocations}");
-    assert_eq!(
-        read_at_va(&image, sym_addr(&image, "field"), 8),
-        [3, 0, 0, 0, 0, 0, 0, 0]
-    );
+    assert_eq!(read_at_va(&image, sym_addr(&image, "field"), 8), [3, 0, 0, 0, 0, 0, 0, 0]);
 }
 /// Under `-z notext`, lld writes an import's absolute word in `.text` as a
 /// text relocation (as in a writable section) instead of a copy, which
@@ -464,29 +373,18 @@ fn x86_64_lld_notext_absolute_text_word_stays_dynamic() {
     }
     let t = TestDir::new();
     let library = x86_64_library(&t);
-    let object = x86_64_object(
-        &t,
-        "text.s",
-        ".text\n.globl _start\n_start: movabs $dso_pd, %rax\nret\n",
-    );
+    let object = x86_64_object(&t, "text.s", ".text\n.globl _start\n_start: movabs $dso_pd, %rax\nret\n");
     let image = t.path("image");
     let flags = ["-no-pie", "-z", "notext"];
     success(link_as(&t, true, &image, &[&object, &library], &flags));
     let relocations = readelf_stdout(&["-rW"], &image);
-    assert!(
-        relocations.contains("R_X86_64_64") && relocations.contains("dso_pd"),
-        "{relocations}"
-    );
+    assert!(relocations.contains("R_X86_64_64") && relocations.contains("dso_pd"), "{relocations}");
     assert!(!relocations.contains("R_X86_64_COPY"), "{relocations}");
     let out = link_as(&t, false, &image, &[&object, &library], &flags);
     assert!(!out.status.success());
     assert!(String::from_utf8_lossy(&out.stderr).contains("protected"));
     // ld.lld's default `-z text` keeps the copy and its refusal.
-    assert!(
-        !link_as(&t, true, &image, &[&object, &library], &["-no-pie"])
-            .status
-            .success()
-    );
+    assert!(!link_as(&t, true, &image, &[&object, &library], &["-no-pie"]).status.success());
 }
 fn cross_object(t: &TestDir, target: &str, name: &str, source: &str) -> std::path::PathBuf {
     clang_object(&t.path(name), source, &["-target", target])
@@ -501,20 +399,12 @@ fn cross_library(t: &TestDir, target: &str) -> std::path::PathBuf {
          .globl pd\n.protected pd\n.type pd,%object\n.size pd,8\npd: .quad 2\n",
     );
     let library = t.path("libdef.so");
-    success(link(
-        &library,
-        &[&object],
-        &["-shared", "-soname", "libdef.so"],
-    ));
+    success(link(&library, &[&object], &["-shared", "-soname", "libdef.so"]));
     library
 }
 /// The dynamic relocations of `image` whose line mentions `what`.
 fn records(image: &Path, what: &str) -> Vec<String> {
-    readelf_stdout(&["-rW"], image)
-        .lines()
-        .filter(|line| line.contains(what))
-        .map(str::to_owned)
-        .collect()
+    readelf_stdout(&["-rW"], image).lines().filter(|line| line.contains(what)).map(str::to_owned).collect()
 }
 /// A word naming this image's IFUNC with an addend is the canonical `.iplt`
 /// stub's address plus it (a RELATIVE record), as in lld: an IRELATIVE
@@ -542,18 +432,11 @@ fn x86_64_ifunc_word_with_addend_is_relative_to_its_stub() {
         let word = sym_addr(&image, "word");
         let relocations = readelf_stdout(&["-rW"], &image);
         let at = |address: u64| {
-            relocations
-                .lines()
-                .find(|line| line.starts_with(&format!("{address:016x}")))
-                .unwrap_or_default()
-                .to_owned()
+            relocations.lines().find(|line| line.starts_with(&format!("{address:016x}"))).unwrap_or_default().to_owned()
         };
         // The word with the addend: never IRELATIVE; the plain one still is.
         assert!(!at(word).contains("IRELATIVE"), "{flags:?}:\n{relocations}");
-        assert!(
-            at(word + 8).contains("IRELATIVE"),
-            "{flags:?}:\n{relocations}"
-        );
+        assert!(at(word + 8).contains("IRELATIVE"), "{flags:?}:\n{relocations}");
         if !flags.contains(&"pack-relative-relocs") {
             assert!(at(word).contains("R_X86_64_RELATIVE"), "{relocations}");
         }
@@ -606,11 +489,7 @@ fn riscv64_gnu_nopie_word_naming_library_ifunc_uses_canonical_plt() {
          .globl f\n.type f,@function\nf: ret\n",
     );
     let library = t.path("libdef.so");
-    success(link(
-        &library,
-        &[&lib],
-        &["-shared", "-soname", "libdef.so"],
-    ));
+    success(link(&library, &[&lib], &["-shared", "-soname", "libdef.so"]));
     let object = cross_object(
         &t,
         target,
@@ -618,13 +497,7 @@ fn riscv64_gnu_nopie_word_naming_library_ifunc_uses_canonical_plt() {
         ".text\n.globl _start\n_start: ret\n.data\n.globl word\nword: .dword i+8\n.dword f+8\n",
     );
     let image = t.path("image");
-    success(link_as(
-        &t,
-        false,
-        &image,
-        &[&object, &library],
-        &["-no-pie"],
-    ));
+    success(link_as(&t, false, &image, &[&object, &library], &["-no-pie"]));
     let symbolic = records(&image, "R_RISCV_64");
     assert_eq!(symbolic.len(), 1, "{symbolic:?}");
     assert!(symbolic[0].contains(" f + 8"), "{symbolic:?}");
@@ -632,13 +505,7 @@ fn riscv64_gnu_nopie_word_naming_library_ifunc_uses_canonical_plt() {
     let word = le_words(&image, "word", 1)[0].wrapping_sub(8);
     let plt = section_range(&image, ".plt");
     assert!(plt.contains(&word), "{word:#x} not in .plt {plt:x?}");
-    success(link_as(
-        &t,
-        true,
-        &image,
-        &[&object, &library],
-        &["-no-pie"],
-    ));
+    success(link_as(&t, true, &image, &[&object, &library], &["-no-pie"]));
     assert_eq!(records(&image, "R_RISCV_64").len(), 2);
 }
 /// ld.lld checks R_RISCV_SET32 as a signed 32-bit field, as LLD 23 does;
@@ -659,10 +526,7 @@ fn riscv64_lld_set32_is_range_checked() {
     );
     let image = t.path("image");
     success(link_as(&t, false, &image, &[&object], &["-static"]));
-    assert_eq!(
-        read_at_va(&image, sym_addr(&image, "word"), 8),
-        [0x33, 0x12, 0, 0x80, 0, 0, 0, 0x80]
-    );
+    assert_eq!(read_at_va(&image, sym_addr(&image, "word"), 8), [0x33, 0x12, 0, 0x80, 0, 0, 0, 0x80]);
     let out = link_as(&t, true, &image, &[&object], &["-static"]);
     assert!(!out.status.success());
     assert!(String::from_utf8_lossy(&out.stderr).contains("out of range: 0x80001233"));
@@ -677,11 +541,7 @@ fn x86_64_lld_notext_weak_text_word_stays_dynamic() {
     }
     let t = TestDir::new();
     let library = x86_64_library(&t);
-    let object = x86_64_object(
-        &t,
-        "weak.s",
-        ".text\n.globl _start\n_start: ret\nword: .quad w\n.weak w\n",
-    );
+    let object = x86_64_object(&t, "weak.s", ".text\n.globl _start\n_start: ret\nword: .quad w\n.weak w\n");
     let image = t.path("image");
     let flags = ["-pie", "-z", "notext"];
     success(link_as(&t, true, &image, &[&object, &library], &flags));
@@ -703,20 +563,8 @@ fn aarch64_riscv64_narrow_fields_refuse_loader_bound_symbols() {
     let cases = [
         ("aarch64-linux-gnu", ".word w", "-pie", false, false),
         ("aarch64-linux-gnu", ".hword w", "-pie", false, false),
-        (
-            "aarch64-linux-gnu",
-            "movz x0, #:abs_g0:w",
-            "-pie",
-            true,
-            false,
-        ),
-        (
-            "aarch64-linux-gnu",
-            "movk x0, #:abs_g0_nc:a",
-            "-pie",
-            false,
-            true,
-        ),
+        ("aarch64-linux-gnu", "movz x0, #:abs_g0:w", "-pie", true, false),
+        ("aarch64-linux-gnu", "movk x0, #:abs_g0_nc:a", "-pie", false, true),
         ("aarch64-linux-gnu", ".word a", "-shared", true, false),
         ("aarch64-linux-gnu", ".word a", "-pie", true, true),
         ("riscv64-linux-gnu", ".word w", "-pie", false, false),
@@ -726,30 +574,14 @@ fn aarch64_riscv64_narrow_fields_refuse_loader_bound_symbols() {
     let image = t.path("image");
     for (target, field, output, gnu, lld) in cases {
         let library = cross_library(&t, target);
-        let object = cross_object(
-            &t,
-            target,
-            "field.s",
-            &format!(".text\n.globl _start\n_start: {field}\n.weak w\n"),
-        );
+        let object = cross_object(&t, target, "field.s", &format!(".text\n.globl _start\n_start: {field}\n.weak w\n"));
         // In another object, so the assembler leaves the field to the link.
         let absolute = cross_object(&t, target, "abs.s", ".globl a\n.set a, 0x1234\n");
         for (personality, links) in [(false, gnu), (true, lld)] {
             let objects = [&object, &absolute, &library];
-            let out = link_as(
-                &t,
-                personality,
-                &image,
-                &objects.map(|p| p.as_path()),
-                &[output],
-            );
+            let out = link_as(&t, personality, &image, &objects.map(|p| p.as_path()), &[output]);
             let what = format!("{target} `{field}` {output} lld={personality}");
-            assert_eq!(
-                out.status.success(),
-                links,
-                "{what}: {}",
-                String::from_utf8_lossy(&out.stderr)
-            );
+            assert_eq!(out.status.success(), links, "{what}: {}", String::from_utf8_lossy(&out.stderr));
         }
     }
 }
@@ -762,10 +594,9 @@ fn aarch64_riscv64_notext_text_words_stay_symbolic() {
         return;
     }
     let t = TestDir::new();
-    for (target, word, record) in [
-        ("aarch64-linux-gnu", ".xword", "R_AARCH64_ABS64"),
-        ("riscv64-linux-gnu", ".dword", "R_RISCV_64"),
-    ] {
+    for (target, word, record) in
+        [("aarch64-linux-gnu", ".xword", "R_AARCH64_ABS64"), ("riscv64-linux-gnu", ".dword", "R_RISCV_64")]
+    {
         let library = cross_library(&t, target);
         let object = cross_object(
             &t,
@@ -797,11 +628,7 @@ fn aarch64_riscv64_notext_text_words_stay_symbolic() {
         success(link_as(&t, true, &image, &[&object, &library], &flags));
         assert_eq!(records(&image, record).len(), 2, "{target}");
         let out = link_as(&t, false, &image, &[&object, &library], &flags);
-        assert_eq!(
-            out.status.success(),
-            target.starts_with("riscv64"),
-            "{target}"
-        );
+        assert_eq!(out.status.success(), target.starts_with("riscv64"), "{target}");
         if out.status.success() {
             let symbolic = records(&image, record);
             assert_eq!(symbolic.len(), 1, "{symbolic:?}");
@@ -847,10 +674,7 @@ fn aarch64_gnu_pie_text_word_naming_protected_import_is_refused() {
             let flags = ["-pie", "-z", "notext"];
             let links = links || section == ".data";
             let out = link_as(&t, false, &image, &[&object, &library], &flags);
-            let what = format!(
-                "{word} in {section}: {}",
-                String::from_utf8_lossy(&out.stderr)
-            );
+            let what = format!("{word} in {section}: {}", String::from_utf8_lossy(&out.stderr));
             assert_eq!(out.status.success(), links, "{what}");
             if links {
                 assert_eq!(records(&image, "R_AARCH64_ABS64").len(), 1, "{what}");
@@ -870,10 +694,9 @@ fn gnu_nocopyreloc_text_word_naming_library_data_stays_symbolic() {
         return;
     }
     let t = TestDir::new();
-    for (target, word, record) in [
-        ("x86_64-linux-gnu", ".quad", "R_X86_64_64"),
-        ("aarch64-linux-gnu", ".xword", "R_AARCH64_ABS64"),
-    ] {
+    for (target, word, record) in
+        [("x86_64-linux-gnu", ".quad", "R_X86_64_64"), ("aarch64-linux-gnu", ".xword", "R_AARCH64_ABS64")]
+    {
         let library = cross_library(&t, target);
         let image = t.path("image");
         for output in ["-no-pie", "-pie"] {
@@ -887,10 +710,8 @@ fn gnu_nocopyreloc_text_word_naming_library_data_stays_symbolic() {
                 );
                 for lld in [false, true] {
                     let out = link_as(&t, lld, &image, &[&object, &library], &flags);
-                    let what = format!(
-                        "{target} {output} {symbol} lld={lld}: {}",
-                        String::from_utf8_lossy(&out.stderr)
-                    );
+                    let what =
+                        format!("{target} {output} {symbol} lld={lld}: {}", String::from_utf8_lossy(&out.stderr));
                     assert_eq!(out.status.success(), gnu_links || lld, "{what}");
                     if out.status.success() {
                         assert_eq!(records(&image, record).len(), 1, "{what}");
@@ -915,33 +736,16 @@ fn ztext_refuses_loader_bound_weak_text_word() {
     // (target, word, GNU ld links under -z text, GNU ld links by default)
     let cases = [
         ("x86_64-linux-gnu", ".quad w", true, true),
-        (
-            "x86_64-linux-gnu",
-            ".reloc ., R_X86_64_SIZE64, w\n.quad 0",
-            true,
-            true,
-        ),
-        (
-            "x86_64-linux-gnu",
-            ".reloc ., R_X86_64_SIZE32, w\n.long 0",
-            true,
-            true,
-        ),
+        ("x86_64-linux-gnu", ".reloc ., R_X86_64_SIZE64, w\n.quad 0", true, true),
+        ("x86_64-linux-gnu", ".reloc ., R_X86_64_SIZE32, w\n.long 0", true, true),
         ("aarch64-linux-gnu", ".xword w", false, true),
     ];
     let image = t.path("image");
     for (target, word, gnu_text, gnu_default) in cases {
         let library = cross_library(&t, target);
-        let object = cross_object(
-            &t,
-            target,
-            "weak.s",
-            &format!(".text\n.globl _start\n_start: ret\n{word}\n.weak w\n"),
-        );
-        for (flags, gnu) in [
-            (&["-pie", "-z", "text"][..], gnu_text),
-            (&["-pie"], gnu_default),
-        ] {
+        let object =
+            cross_object(&t, target, "weak.s", &format!(".text\n.globl _start\n_start: ret\n{word}\n.weak w\n"));
+        for (flags, gnu) in [(&["-pie", "-z", "text"][..], gnu_text), (&["-pie"], gnu_default)] {
             for (lld, links) in [(false, gnu), (true, false)] {
                 let out = link_as(&t, lld, &image, &[&object, &library], flags);
                 let error = String::from_utf8_lossy(&out.stderr);
@@ -985,11 +789,7 @@ fn x86_64_lld_ztext_size_of_library_data_takes_a_copy() {
             [11, 0, 0, 0, 0, 0, 0, 0, 8, 0, 0, 0],
             "{output}"
         );
-        assert!(
-            !link_as(&t, false, &image, &[&object, &library], &flags)
-                .status
-                .success()
-        );
+        assert!(!link_as(&t, false, &image, &[&object, &library], &flags).status.success());
     }
     // `-z notext`: a SIZE text relocation each.
     let flags = ["-no-pie", "-z", "notext"];
@@ -1005,12 +805,9 @@ fn riscv64_uleb128_difference_must_fit_its_bytes() {
     }
     let t = TestDir::new();
     let image = t.path("image");
-    for (set, sub, fits) in [
-        ("a+0xfffffff", "a", true),
-        ("a+0x10000000", "a", false),
-        ("a", "b", false),
-        ("b", "a", true),
-    ] {
+    for (set, sub, fits) in
+        [("a+0xfffffff", "a", true), ("a+0x10000000", "a", false), ("a", "b", false), ("b", "a", true)]
+    {
         let object = cross_object(
             &t,
             "riscv64-linux-gnu",
@@ -1025,18 +822,8 @@ fn riscv64_uleb128_difference_must_fit_its_bytes() {
         assert_eq!(out.status.success(), fits, "{set} - {sub}");
         if fits {
             let field = read_at_va(&image, sym_addr(&image, "a"), 4);
-            let value = field
-                .iter()
-                .enumerate()
-                .fold(0u64, |v, (i, b)| v | u64::from(b & 0x7f) << (7 * i));
-            assert_eq!(
-                value,
-                if sub == "a" && set != "b" {
-                    0xfffffff
-                } else {
-                    4
-                }
-            );
+            let value = field.iter().enumerate().fold(0u64, |v, (i, b)| v | u64::from(b & 0x7f) << (7 * i));
+            assert_eq!(value, if sub == "a" && set != "b" { 0xfffffff } else { 4 });
         } else {
             assert!(String::from_utf8_lossy(&out.stderr).contains("out of range"));
         }
@@ -1077,20 +864,10 @@ fn riscv64_label_difference_against_import_is_unresolvable() {
         let out = link_as(&t, lld, &t.path("lib.so"), &[&ifunc], &["-shared"]);
         assert!(!out.status.success(), "lld={lld}");
     }
-    success(link_as(
-        &t,
-        true,
-        &t.path("lib.so"),
-        &[&ifunc],
-        &["-shared", "-Bsymbolic"],
-    ));
+    success(link_as(&t, true, &t.path("lib.so"), &[&ifunc], &["-shared", "-Bsymbolic"]));
     // A weak name nothing defines is no import: its field is 0, as in GNU ld.
-    let weak = cross_object(
-        &t,
-        "riscv64-linux-gnu",
-        "weak.s",
-        ".data\nx: .reloc x, R_RISCV_SET32, w\n.word 0\n.weak w\n",
-    );
+    let weak =
+        cross_object(&t, "riscv64-linux-gnu", "weak.s", ".data\nx: .reloc x, R_RISCV_SET32, w\n.word 0\n.weak w\n");
     success(link_as(&t, false, &image, &[&weak], &["-shared"]));
 }
 /// A RISC-V position-dependent executable's writable word naming an
@@ -1113,10 +890,7 @@ fn riscv64_nopie_weak_word_keeps_its_addend() {
     for lld in [false, true] {
         success(link_as(&t, lld, &image, &[&object, &library], &["-no-pie"]));
         assert!(records(&image, "R_RISCV_64").is_empty(), "lld={lld}");
-        assert_eq!(
-            read_at_va(&image, sym_addr(&image, "word"), 8),
-            [8, 0, 0, 0, 0, 0, 0, 0]
-        );
+        assert_eq!(read_at_va(&image, sym_addr(&image, "word"), 8), [8, 0, 0, 0, 0, 0, 0, 0]);
     }
 }
 /// GNU ld applies R_RISCV_TLS_DTPREL64 in allocated data as the offset in
@@ -1139,11 +913,7 @@ fn riscv64_dtprel_in_allocated_data_is_gnu_only() {
     success(link_as(&t, false, &image, &[&object], &["-static"]));
     let value = (8u64 + 8).wrapping_sub(0x800).to_le_bytes();
     assert_eq!(read_at_va(&image, sym_addr(&image, "word"), 8), value);
-    assert!(
-        !link_as(&t, true, &image, &[&object], &["-static"])
-            .status
-            .success()
-    );
+    assert!(!link_as(&t, true, &image, &[&object], &["-static"]).status.success());
 }
 /// The words of `image`'s symbol `name`, little-endian.
 fn le_words(image: &Path, name: &str, count: usize) -> Vec<u64> {
@@ -1187,11 +957,7 @@ fn loongarch64_dtprel_in_allocated_data() {
     );
     success(link_as(&t, false, &image, &[&global], &["-shared"]));
     assert_eq!(records(&image, "R_LARCH_TLS_DTPREL64").len(), 1);
-    assert!(
-        !link_as(&t, true, &image, &[&global], &["-shared"])
-            .status
-            .success()
-    );
+    assert!(!link_as(&t, true, &image, &[&global], &["-shared"]).status.success());
 }
 /// LoongArch's narrow absolute fields against a symbol the loader may bind:
 /// R_LARCH_32 against an undefined weak symbol, `la.abs` against any
@@ -1215,12 +981,7 @@ fn loongarch64_narrow_fields_refuse_loader_bound_symbols() {
     let absolute = cross_object(&t, target, "abs.s", ".globl a\n.set a, 0x1234\n");
     let library = cross_library(&t, target);
     for (field, output, gnu, lld) in cases {
-        let object = cross_object(
-            &t,
-            target,
-            "field.s",
-            &format!(".text\n.globl _start\n_start: {field}\n.weak w\n"),
-        );
+        let object = cross_object(&t, target, "field.s", &format!(".text\n.globl _start\n_start: {field}\n.weak w\n"));
         for (personality, links) in [(false, gnu), (true, lld)] {
             let objects = [object.as_path(), absolute.as_path(), library.as_path()];
             let out = link_as(&t, personality, &image, &objects, &[output]);
@@ -1264,13 +1025,7 @@ fn loongarch64_notext_and_nopie_weak_words() {
             assert_eq!(symbolic.len(), count, "{output} lld={lld}: {symbolic:?}");
             assert!(records(&image, "COPY").is_empty(), "{output} lld={lld}");
         }
-        success(link_as(
-            &t,
-            lld,
-            &image,
-            &[&object, &library],
-            &["-no-pie", "-z", "notext"],
-        ));
+        success(link_as(&t, lld, &image, &[&object, &library], &["-no-pie", "-z", "notext"]));
         assert_eq!(le_words(&image, "word", 1), [8], "lld={lld}");
     }
 }
@@ -1297,10 +1052,7 @@ fn loongarch64_gnu_label_difference_to_preemptible_ifunc_uses_its_plt() {
         assert_eq!(records(&image, "R_LARCH_JUMP_SLOT").len(), 1);
         let target = sym_addr(&image, "word").wrapping_add(le_words(&image, "word", 1)[0]);
         let plt = section_range(&image, ".plt");
-        assert!(
-            plt.contains(&target),
-            "lld={lld}: {target:#x} not in .plt {plt:x?}"
-        );
+        assert!(plt.contains(&target), "lld={lld}: {target:#x} not in .plt {plt:x?}");
     }
 }
 /// A LoongArch label difference naming a shared library's symbol has no
@@ -1381,11 +1133,7 @@ fn loongarch64_lld_tls_descriptor_pcaddi() {
     assert_eq!(records(&image, "R_LARCH_TLS_DESC").len(), 1);
     let pcaddi = read_at_va(&image, sym_addr(&image, "_start"), 4);
     assert_eq!(u32::from_le_bytes(pcaddi.try_into().unwrap()) >> 25, 0x0c);
-    assert!(
-        !link_as(&t, false, &image, &[&object], &["-static"])
-            .status
-            .success()
-    );
+    assert!(!link_as(&t, false, &image, &[&object], &["-static"]).status.success());
 }
 /// GNU ld's dynamic R_PPC64_TPREL64: a shared library's word names its
 /// variable, or for its own non-preemptible one has no symbol and the
@@ -1411,20 +1159,9 @@ fn ppc64_gnu_thread_local_words_take_loader_records() {
     success(link_as(&t, false, &shared, &[&library], &["-shared"]));
     let tprel = records(&shared, "R_PPC64_TPREL64");
     assert_eq!(tprel.len(), 3, "{tprel:?}");
-    assert_eq!(
-        tprel
-            .iter()
-            .filter(|r| r.trim_end().ends_with(" 10"))
-            .count(),
-        2,
-        "{tprel:?}"
-    );
+    assert_eq!(tprel.iter().filter(|r| r.trim_end().ends_with(" 10")).count(), 2, "{tprel:?}");
     assert!(tprel.iter().any(|r| r.contains("tg + 8")), "{tprel:?}");
-    assert!(
-        !link_as(&t, true, &t.path("lld.so"), &[&library], &["-shared"])
-            .status
-            .success()
-    );
+    assert!(!link_as(&t, true, &t.path("lld.so"), &[&library], &["-shared"]).status.success());
     let exe = cross_object(
         &t,
         target,
@@ -1446,20 +1183,11 @@ fn ppc64_lld_dtprel64_against_imported_thread_local_is_refused() {
     }
     let t = TestDir::new();
     let target = "powerpc64le-linux-gnu";
-    let library = cross_object(
-        &t,
-        target,
-        "lib.s",
-        ".abiversion 2\n.section .tdata,\"awT\",@progbits\n.globl tg\ntg: .quad 3\n",
-    );
+    let library =
+        cross_object(&t, target, "lib.s", ".abiversion 2\n.section .tdata,\"awT\",@progbits\n.globl tg\ntg: .quad 3\n");
     let shared = t.path("libtls.so");
     success(link_as(&t, false, &shared, &[&library], &["-shared"]));
-    let exe = cross_object(
-        &t,
-        target,
-        "exe.s",
-        ".abiversion 2\n.globl _start\n_start: blr\n.data\n.quad tg@dtprel\n",
-    );
+    let exe = cross_object(&t, target, "exe.s", ".abiversion 2\n.globl _start\n_start: blr\n.data\n.quad tg@dtprel\n");
     let image = t.path("image");
     success(link_as(&t, false, &image, &[&exe, &shared], &["-no-pie"]));
     assert_eq!(records(&image, "R_PPC64_DTPREL64").len(), 1);
@@ -1469,13 +1197,7 @@ fn ppc64_lld_dtprel64_against_imported_thread_local_is_refused() {
         assert!(String::from_utf8_lossy(&out.stderr).contains("R_PPC64_DTPREL64 against `tg`"));
     }
     // The library's own thread-local is fine in both modes.
-    success(link_as(
-        &t,
-        true,
-        &t.path("own.so"),
-        &[&library],
-        &["-shared"],
-    ));
+    success(link_as(&t, true, &t.path("own.so"), &[&library], &["-shared"]));
 }
 /// GNU ld 2.44's ppc64 position-dependent executable gives a writable
 /// narrow or PC-relative field naming a weak reference the loader may bind
@@ -1488,18 +1210,9 @@ fn ppc64_gnu_nopie_weak_fields_take_loader_records() {
     }
     let t = TestDir::new();
     let target = "powerpc64le-linux-gnu";
-    let lib = cross_object(
-        &t,
-        target,
-        "lib.s",
-        ".abiversion 2\n.data\n.globl d\nd: .quad 1\n",
-    );
+    let lib = cross_object(&t, target, "lib.s", ".abiversion 2\n.data\n.globl d\nd: .quad 1\n");
     let library = t.path("libdef.so");
-    success(link(
-        &library,
-        &[&lib],
-        &["-shared", "-soname", "libdef.so"],
-    ));
+    success(link(&library, &[&lib], &["-shared", "-soname", "libdef.so"]));
     let object = cross_object(
         &t,
         target,
@@ -1510,13 +1223,7 @@ fn ppc64_gnu_nopie_weak_fields_take_loader_records() {
          .reloc ., R_PPC64_ADDR64, w\n.quad 0\n",
     );
     let image = t.path("image");
-    success(link_as(
-        &t,
-        false,
-        &image,
-        &[&object, &library],
-        &["-no-pie"],
-    ));
+    success(link_as(&t, false, &image, &[&object, &library], &["-no-pie"]));
     for (record, count) in [
         ("R_PPC64_ADDR32", 1),
         ("R_PPC64_ADDR16 ", 1),
@@ -1528,13 +1235,7 @@ fn ppc64_gnu_nopie_weak_fields_take_loader_records() {
         assert_eq!(found.len(), count, "{record}: {found:?}");
         assert!(found.iter().all(|r| r.contains(" w")), "{found:?}");
     }
-    success(link_as(
-        &t,
-        true,
-        &image,
-        &[&object, &library],
-        &["-no-pie"],
-    ));
+    success(link_as(&t, true, &image, &[&object, &library], &["-no-pie"]));
     assert!(records(&image, "R_PPC64_ADDR32").is_empty());
     assert!(records(&image, "R_PPC64_REL64").is_empty());
 }
@@ -1550,11 +1251,7 @@ fn ppc64_lld_narrow_fields_refuse_loader_bound_symbols() {
     let absolute = cross_object(&t, target, "abs.s", ".globl a\n.set a, 0x1234\n");
     let library = cross_library(&t, target);
     let image = t.path("image");
-    for (field, output) in [
-        (".long w", "-pie"),
-        (".long a", "-shared"),
-        ("lis 3, a@highest", "-shared"),
-    ] {
+    for (field, output) in [(".long w", "-pie"), (".long a", "-shared"), ("lis 3, a@highest", "-shared")] {
         let object = cross_object(
             &t,
             target,
@@ -1563,12 +1260,7 @@ fn ppc64_lld_narrow_fields_refuse_loader_bound_symbols() {
         );
         let objects = [object.as_path(), absolute.as_path(), library.as_path()];
         success(link_as(&t, false, &image, &objects, &[output]));
-        assert!(
-            !link_as(&t, true, &image, &objects, &[output])
-                .status
-                .success(),
-            "`{field}` {output}"
-        );
+        assert!(!link_as(&t, true, &image, &objects, &[output]).status.success(), "`{field}` {output}");
     }
 }
 /// A shared library's conditional branch to a preemptible function it
@@ -1581,8 +1273,7 @@ fn ppc64_conditional_branch_to_preemptible_function_uses_its_plt() {
     }
     let t = TestDir::new();
     let target = "powerpc64le-linux-gnu";
-    let caller =
-        ".abiversion 2\n.text\n.globl f\n.type f, @function\nf: cmpd 3, 3\nbeq 0, g\nblr\n";
+    let caller = ".abiversion 2\n.text\n.globl f\n.type f, @function\nf: cmpd 3, 3\nbeq 0, g\nblr\n";
     let callee = ".globl g\n.type g, @function\ng: li 3, 42\nblr\n";
     let same = cross_object(&t, target, "same.s", &format!("{caller}{callee}"));
     let image = t.path("lib.so");
@@ -1599,12 +1290,7 @@ fn ppc64_conditional_branch_to_preemptible_function_uses_its_plt() {
         );
     }
     let split = cross_object(&t, target, "caller.s", caller);
-    let other = cross_object(
-        &t,
-        target,
-        "callee.s",
-        &format!(".abiversion 2\n.text\n{callee}"),
-    );
+    let other = cross_object(&t, target, "callee.s", &format!(".abiversion 2\n.text\n{callee}"));
     for lld in [false, true] {
         let out = link_as(&t, lld, &image, &[&split, &other], &["-shared"]);
         assert!(!out.status.success(), "lld={lld}");

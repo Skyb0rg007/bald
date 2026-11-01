@@ -81,14 +81,7 @@ impl Format for Wasm {
     }
 
     fn archive(&self, archive: &Path, members: &[PathBuf]) -> Result<(), String> {
-        checked(
-            Command::new("llvm-ar")
-                .arg("rcs")
-                .arg(archive)
-                .args(members),
-            60,
-        )
-        .map(drop)
+        checked(Command::new("llvm-ar").arg("rcs").arg(archive).args(members), 60).map(drop)
     }
 
     fn link_flags(&self) -> &[&'static str] {
@@ -126,12 +119,7 @@ impl Format for Wasm {
         }
         let script = "const m = new WebAssembly.Module(require('fs').readFileSync(process.argv[1]));\
             console.log((new WebAssembly.Instance(m, {}).exports.run() >>> 0).toString(16))";
-        Some(checked(
-            Command::new("node")
-                .args(["-e", script])
-                .arg(out.join("prog.wasm")),
-            60,
-        ))
+        Some(checked(Command::new("node").args(["-e", script]).arg(out.join("prog.wasm")), 60))
     }
 }
 

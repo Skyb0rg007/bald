@@ -3,18 +3,14 @@ mod security;
 mod warnings;
 use anyhow::{Context, Result};
 use bald_aarch64_encoding::GNU_PROPERTY_AARCH64_FEATURE_1_AND;
-use bald_elf_abi::{
-    Dyn, Ehdr, Shdr, Sym, Verdaux, Verdef, Vernaux, Verneed, valid_section_header_entsize,
-};
+use bald_elf_abi::{Dyn, Ehdr, Shdr, Sym, Verdaux, Verdef, Vernaux, Verneed, valid_section_header_entsize};
 use bald_elf_types::{
-    Arch, DT_NEEDED, DT_RPATH, DT_RUNPATH, DT_SONAME, ELF_MAGIC, ELFCLASS64, ELFDATA2LSB,
-    EM_AARCH64, ET_DYN, SHT_DYNAMIC, SHT_DYNSYM, SHT_GNU_VERDEF, SHT_GNU_VERNEED, SHT_GNU_VERSYM,
-    SHT_NOBITS, SHT_NOTE, SHT_STRTAB, STB_LOCAL, STB_WEAK, STT_FUNC, STT_GNU_IFUNC, STT_NOTYPE,
-    STT_TLS, VER_NDX_GLOBAL, VERSYM_HIDDEN, parse_gnu_properties,
+    Arch, DT_NEEDED, DT_RPATH, DT_RUNPATH, DT_SONAME, ELF_MAGIC, ELFCLASS64, ELFDATA2LSB, EM_AARCH64, ET_DYN,
+    SHT_DYNAMIC, SHT_DYNSYM, SHT_GNU_VERDEF, SHT_GNU_VERNEED, SHT_GNU_VERSYM, SHT_NOBITS, SHT_NOTE, SHT_STRTAB,
+    STB_LOCAL, STB_WEAK, STT_FUNC, STT_GNU_IFUNC, STT_NOTYPE, STT_TLS, VER_NDX_GLOBAL, VERSYM_HIDDEN,
+    parse_gnu_properties,
 };
-use bald_error::implementation::{
-    integer_context_message, message as msg, missing, missing_message,
-};
+use bald_error::implementation::{integer_context_message, message as msg, missing, missing_message};
 use bald_input_storage::LinkStorage;
 use rustc_hash::FxHashMap;
 #[derive(Clone, Copy)]
@@ -49,11 +45,7 @@ impl DsoSym<'_> {
     /// Consumers import IFUNCs as FUNC; the loader reads provider semantics.
     #[inline]
     pub fn import_type(self) -> u8 {
-        if self.sym_type == STT_GNU_IFUNC {
-            STT_FUNC
-        } else {
-            self.sym_type
-        }
+        if self.sym_type == STT_GNU_IFUNC { STT_FUNC } else { self.sym_type }
     }
 }
 /// A version an undefined reference asks for, and the library its `.gnu.version_r` entry names (`vn_file`).
@@ -147,10 +139,7 @@ pub struct SharedObject<'link> {
 }
 /// DSO definition/reference nominations in library order; GNU's final policy
 /// filters incompatible late definitions before exporting regular symbols.
-pub fn export_candidate_names<'link>(
-    dsos: &[SharedObject<'link>],
-    needed: &[SharedObject<'link>],
-) -> Vec<&'link [u8]> {
+pub fn export_candidate_names<'link>(dsos: &[SharedObject<'link>], needed: &[SharedObject<'link>]) -> Vec<&'link [u8]> {
     (dsos.iter().chain(needed))
         .flat_map(|dso| {
             let refs = (dso.refs.iter())
@@ -173,8 +162,8 @@ impl<'link> SharedObject<'link> {
         (symbol.version == Some(&name[at + 2..])).then_some(symbol)
     }
     pub fn definition_index(&self, symbol: &DsoSym<'_>) -> u32 {
-        (((std::ptr::from_ref(symbol) as usize).saturating_sub(self.dynsym_base))
-            / std::mem::size_of::<DsoSym<'_>>()) as u32
+        (((std::ptr::from_ref(symbol) as usize).saturating_sub(self.dynsym_base)) / std::mem::size_of::<DsoSym<'_>>())
+            as u32
     }
     /// Original input ABI, retained outside the hot DSO record.
     pub fn osabi(&self) -> u8 {
@@ -189,11 +178,7 @@ impl<'link> SharedObject<'link> {
     }
     /// LLD copy alignment: trailing address zeros capped by section alignment.
     pub fn copy_alignment(&self, symbol: &DsoSym<'_>) -> u64 {
-        let mut log2 = if symbol.value == 0 {
-            u32::MAX
-        } else {
-            symbol.value.trailing_zeros()
-        };
+        let mut log2 = if symbol.value == 0 { u32::MAX } else { symbol.value.trailing_zeros() };
         if symbol.shndx != 0
             && let Some(section) = self.sections.headers.get(usize::from(symbol.shndx))
         {
@@ -213,16 +198,9 @@ impl<'link> SharedObject<'link> {
         !symbol.weak && !matches!(symbol.sym_type, STT_FUNC | STT_GNU_IFUNC | STT_TLS)
     }
 }
-fn cast_slice<'link, T: bytemuck::Pod>(
-    data: &'link [u8],
-    off: u64,
-    count: usize,
-    what: &str,
-) -> Result<&'link [T]> {
+fn cast_slice<'link, T: bytemuck::Pod>(data: &'link [u8], off: u64, count: usize, what: &str) -> Result<&'link [T]> {
     let start = off as usize;
-    let len = count
-        .checked_mul(std::mem::size_of::<T>())
-        .ok_or_else(|| missing("size overflow"))?;
+    let len = count.checked_mul(std::mem::size_of::<T>()).ok_or_else(|| missing("size overflow"))?;
     let end = start.checked_add(len).ok_or_else(|| missing("overflow"))?;
     if end > data.len() {
         return Err(msg(format!("{what} out of bounds")));
@@ -264,15 +242,11 @@ impl<'link> SharedObject<'link> {
             return Err(msg(format!("{name}: not an ELF file")));
         }
         if ehdr.e_ident[4] != ELFCLASS64 || ehdr.e_ident[5] != ELFDATA2LSB {
-            return Err(msg(format!(
-                "{name}: only 64-bit little-endian ELF shared objects are supported"
-            )));
+            return Err(msg(format!("{name}: only 64-bit little-endian ELF shared objects are supported")));
         }
         if ehdr.e_type != ET_DYN {
             let e_type = ehdr.e_type;
-            return Err(msg(format!(
-                "{name}: not a shared object (e_type={e_type})"
-            )));
+            return Err(msg(format!("{name}: not a shared object (e_type={e_type})")));
         }
         if Arch::from_machine(ehdr.e_machine).is_none() {
             let machine = ehdr.e_machine;
@@ -307,9 +281,7 @@ impl<'link> SharedObject<'link> {
         security::validate(data, phdrs, ehdr, lld)
             .with_context(|| format!("{name}: invalid AArch64 PAuth property"))?;
         let readonly = |sym: &Sym| {
-            sections
-                .get(sym.st_shndx as usize)
-                .is_some_and(|s| s.sh_flags & bald_elf_types::SHF_WRITE == 0)
+            sections.get(sym.st_shndx as usize).is_some_and(|s| s.sh_flags & bald_elf_types::SHF_WRITE == 0)
                 || phdrs.iter().any(|p| {
                     p.p_type == bald_elf_types::PT_GNU_RELRO
                         && sym.st_value >= p.p_vaddr
@@ -351,30 +323,18 @@ impl<'link> SharedObject<'link> {
                         return Err(msg(format!("{name}: dynsym contains a partial entry")));
                     }
                     let count = usize::try_from(shdr.sh_size / entry_size).map_err(|error| {
-                        integer_context_message(
-                            error,
-                            format!("{name}: dynsym has too many entries"),
-                        )
+                        integer_context_message(error, format!("{name}: dynsym has too many entries"))
                     })?;
                     if versym.is_some_and(|versions| versions.len() != count) {
                         return Err(msg(format!("{name}: versym count does not match dynsym")));
                     }
                     if shdr.sh_info as usize > count {
                         let first_global = shdr.sh_info;
-                        return Err(msg(format!(
-                            "{name}: dynsym sh_info {first_global} exceeds its {count} symbols"
-                        )));
+                        return Err(msg(format!("{name}: dynsym sh_info {first_global} exceeds its {count} symbols")));
                     }
                     let syms: &[Sym] = cast_slice(data, shdr.sh_offset, count, "dynsym")
                         .with_context(|| format!("{name}: bad dynsym"))?;
-                    let strtab = linked_strtab(
-                        data,
-                        sections,
-                        shdr.sh_link as usize,
-                        &name,
-                        "dynsym",
-                        "dynstr",
-                    )?;
+                    let strtab = linked_strtab(data, sections, shdr.sh_link as usize, &name, "dynsym", "dynstr")?;
                     let strtab = validate_elf_string_table(&name, strtab, ".dynstr")?;
                     // Pre-size to the dynsym count (libc etc. export thousands
                     // of symbols) so the maps don't grow-and-rehash repeatedly.
@@ -386,10 +346,8 @@ impl<'link> SharedObject<'link> {
                     // key. Rather than leak each key separately (thousands of
                     // tiny allocations for glibc), collect them and pack every
                     // key into one buffer below.
-                    let mut versioned: Vec<(&'link [u8], &'link [u8], &'link DsoSym<'link>)> =
-                        Vec::new();
-                    let entries =
-                        storage.with_arena(|arena| arena.slice_uninit::<DsoSym<'link>>(count));
+                    let mut versioned: Vec<(&'link [u8], &'link [u8], &'link DsoSym<'link>)> = Vec::new();
+                    let entries = storage.with_arena(|arena| arena.slice_uninit::<DsoSym<'link>>(count));
                     dynsym_base = entries.as_ptr() as usize;
                     for (i, (sym, entry_slot)) in syms.iter().zip(entries).enumerate().skip(1) {
                         // SPARC application-register reservations are ABI metadata,
@@ -409,16 +367,16 @@ impl<'link> SharedObject<'link> {
                             continue;
                         }
                         let name_offset = sym.st_name;
-                        let nm = c_str(strtab, name_offset as u64).ok_or_else(|| missing_message(format!(
+                        let nm = c_str(strtab, name_offset as u64).ok_or_else(|| {
+                            missing_message(format!(
                                 "{name}: dynsym name offset {name_offset} is outside its string table"
-                            )))?;
+                            ))
+                        })?;
                         if nm.is_empty() {
                             continue;
                         }
                         if sym.is_undef() {
-                            let index = versym
-                                .and_then(|v| v.get(i).copied())
-                                .map_or(0, |raw| raw & !VERSYM_HIDDEN);
+                            let index = versym.and_then(|v| v.get(i).copied()).map_or(0, |raw| raw & !VERSYM_HIDDEN);
                             let version = (index > VER_NDX_GLOBAL)
                                 .then(|| {
                                     verneed_names
@@ -433,13 +391,8 @@ impl<'link> SharedObject<'link> {
                             refs.push(DsoRef {
                                 symbol_index: i as u32,
                                 variant_cc: sym.st_other & 0x80 != 0,
-                                name: version
-                                    .map_or(nm, |v| storage.retain([nm, b"@", v.name].concat())),
-                                kind: if sym.binding() == STB_WEAK {
-                                    DsoRefKind::Weak
-                                } else {
-                                    DsoRefKind::Strong
-                                },
+                                name: version.map_or(nm, |v| storage.retain([nm, b"@", v.name].concat())),
+                                kind: if sym.binding() == STB_WEAK { DsoRefKind::Weak } else { DsoRefKind::Strong },
                                 sym_type: sym.sym_type(),
                                 versioned: versym
                                     .and_then(|versions| versions.get(i).copied())
@@ -505,10 +458,7 @@ impl<'link> SharedObject<'link> {
                         }
                     }
                     // Pack explicit-version keys into one buffer, first key winning.
-                    let total: usize = versioned
-                        .iter()
-                        .map(|(nm, v, _)| nm.len() + 1 + v.len())
-                        .sum();
+                    let total: usize = versioned.iter().map(|(nm, v, _)| nm.len() + 1 + v.len()).sum();
                     let mut buf: Vec<u8> = Vec::with_capacity(total);
                     for (nm, v, _) in &versioned {
                         buf.extend_from_slice(nm);
@@ -525,21 +475,13 @@ impl<'link> SharedObject<'link> {
                 }
                 SHT_DYNAMIC => {
                     if shdr.sh_entsize != 16 || !shdr.sh_size.is_multiple_of(16) {
-                        return Err(msg(format!(
-                            "{name}: invalid .dynamic entry size or partial entry"
-                        )));
+                        return Err(msg(format!("{name}: invalid .dynamic entry size or partial entry")));
                     }
                     let count = (shdr.sh_size / 16) as usize;
                     let dyns: &[Dyn] = cast_slice(data, shdr.sh_offset, count, ".dynamic")
                         .with_context(|| format!("{name}: bad .dynamic"))?;
-                    let strtab = linked_strtab(
-                        data,
-                        sections,
-                        shdr.sh_link as usize,
-                        &name,
-                        ".dynamic",
-                        ".dynamic strtab",
-                    )?;
+                    let strtab =
+                        linked_strtab(data, sections, shdr.sh_link as usize, &name, ".dynamic", ".dynamic strtab")?;
                     let strtab = validate_elf_string_table(&name, strtab, ".dynamic string table")?;
                     for d in dyns {
                         if d.d_tag == bald_elf_types::DT_NULL {
@@ -551,9 +493,11 @@ impl<'link> SharedObject<'link> {
                             }
                             DT_SONAME => {
                                 let string_offset = d.d_val;
-                                let value = c_str(strtab, string_offset).ok_or_else(|| missing_message(format!(
+                                let value = c_str(strtab, string_offset).ok_or_else(|| {
+                                    missing_message(format!(
                                         "{name}: DT_SONAME string offset {string_offset} is outside .dynstr"
-                                    )))?;
+                                    ))
+                                })?;
                                 soname = Some(value.to_vec());
                             }
                             bald_elf_types::DT_AUDIT => {
@@ -566,9 +510,11 @@ impl<'link> SharedObject<'link> {
                             }
                             DT_NEEDED => {
                                 let string_offset = d.d_val;
-                                let needed_name = c_str(strtab, string_offset).ok_or_else(|| missing_message(format!(
+                                let needed_name = c_str(strtab, string_offset).ok_or_else(|| {
+                                    missing_message(format!(
                                         "{name}: DT_NEEDED string offset {string_offset} is outside .dynstr"
-                                    )))?;
+                                    ))
+                                })?;
                                 if !needed_name.is_empty() {
                                     needed.push(needed_name);
                                     refs.push(DsoRef {
@@ -585,14 +531,12 @@ impl<'link> SharedObject<'link> {
                             // DT_RUNPATH makes GNU ld ignore DT_RPATH.
                             DT_RUNPATH | DT_RPATH => {
                                 let string_offset = d.d_val;
-                                let value = c_str(strtab, string_offset).ok_or_else(|| missing_message(format!(
+                                let value = c_str(strtab, string_offset).ok_or_else(|| {
+                                    missing_message(format!(
                                         "{name}: dynamic path string offset {string_offset} is outside .dynstr"
-                                    )))?;
-                                let list = if d.d_tag == DT_RUNPATH {
-                                    &mut runpath
-                                } else {
-                                    &mut rpath
-                                };
+                                    ))
+                                })?;
+                                let list = if d.d_tag == DT_RUNPATH { &mut runpath } else { &mut rpath };
                                 list.extend(value.split(|&b| b == b':'));
                             }
                             _ => {}
@@ -610,19 +554,14 @@ impl<'link> SharedObject<'link> {
         if runpath.is_empty() {
             runpath = rpath;
         }
-        let has_variant_cc = matches!(
-            ehdr.e_machine,
-            bald_elf_types::EM_AARCH64 | bald_elf_types::EM_RISCV
-        ) && (defs.values().any(|symbol| symbol.variant_cc)
-            || refs.iter().any(|symbol| symbol.variant_cc));
+        let has_variant_cc = matches!(ehdr.e_machine, bald_elf_types::EM_AARCH64 | bald_elf_types::EM_RISCV)
+            && (defs.values().any(|symbol| symbol.variant_cc) || refs.iter().any(|symbol| symbol.variant_cc));
         Ok(SharedObject {
             indirect: false,
             dynsym_base,
             has_variant_cc,
             has_tls_definitions: tls_definition
-                || sections
-                    .iter()
-                    .any(|header| header.sh_flags & bald_elf_types::SHF_TLS != 0),
+                || sections.iter().any(|header| header.sh_flags & bald_elf_types::SHF_TLS != 0),
             has_version_definitions: !verdef_names.is_empty(),
             name,
             soname,
@@ -630,8 +569,7 @@ impl<'link> SharedObject<'link> {
             is_pie,
             e_machine: ehdr.e_machine,
             elf32: ehdr.e_ident[bald_elf_types::EI_WIDENED_ELF32] == bald_elf_types::ELFCLASS32,
-            big_endian: ehdr.e_ident[bald_elf_types::EI_TRANSCODED_MSB]
-                == bald_elf_types::ELFDATA2MSB,
+            big_endian: ehdr.e_ident[bald_elf_types::EI_TRANSCODED_MSB] == bald_elf_types::ELFDATA2MSB,
             e_flags: ehdr.e_flags,
             aarch64_features: aarch64_features(data, sections, ehdr),
             sections: warnings::sections(storage, data, sections, ehdr, lld)?,
@@ -669,48 +607,32 @@ fn aarch64_features(data: &[u8], sections: &[Shdr], ehdr: &Ehdr) -> u32 {
         // A corrupt note is not trusted: the library then lacks the bits.
         // AArch64 libraries are LP64 (ELFCLASS64).
         .flat_map(|(note, align)| {
-            parse_gnu_properties(note, big, false, align, |kind| {
-                kind == GNU_PROPERTY_AARCH64_FEATURE_1_AND
-            })
-            .unwrap_or_default()
+            parse_gnu_properties(note, big, false, align, |kind| kind == GNU_PROPERTY_AARCH64_FEATURE_1_AND)
+                .unwrap_or_default()
         })
         .filter(|&(kind, _)| kind == GNU_PROPERTY_AARCH64_FEATURE_1_AND)
         .fold(0, |bits, (_, value)| bits | value)
 }
-fn parse_versym<'link>(
-    name: &str,
-    data: &'link [u8],
-    sections: &'link [Shdr],
-) -> Result<Option<&'link [u16]>> {
+fn parse_versym<'link>(name: &str, data: &'link [u8], sections: &'link [Shdr]) -> Result<Option<&'link [u16]>> {
     let Some(hdr) = sections.iter().find(|s| s.sh_type == SHT_GNU_VERSYM) else {
         return Ok(None);
     };
     if hdr.sh_entsize != std::mem::size_of::<u16>() as u64 {
         let size = hdr.sh_entsize;
-        return Err(msg(format!(
-            "{name}: invalid versym entry size {size} (expected {})",
-            std::mem::size_of::<u16>()
-        )));
+        return Err(msg(format!("{name}: invalid versym entry size {size} (expected {})", std::mem::size_of::<u16>())));
     }
     if !hdr.sh_size.is_multiple_of(2) {
         return Err(msg(format!("{name}: versym contains a partial entry")));
     }
-    let count =
-        usize::try_from(hdr.sh_size / std::mem::size_of::<u16>() as u64).map_err(|error| {
-            integer_context_message(error, format!("{name}: versym has too many entries"))
-        })?;
-    let entries = cast_slice(data, hdr.sh_offset, count, "versym")
-        .with_context(|| format!("{name}: bad versym"))?;
+    let count = usize::try_from(hdr.sh_size / std::mem::size_of::<u16>() as u64)
+        .map_err(|error| integer_context_message(error, format!("{name}: versym has too many entries")))?;
+    let entries = cast_slice(data, hdr.sh_offset, count, "versym").with_context(|| format!("{name}: bad versym"))?;
     Ok(Some(entries))
 }
 /// Parse a DSO's .gnu.version_d into a map from version index to version
 /// name. The first Verdaux of each Verdef holds the name; index 1 is the
 /// library's own base version (treated as unversioned).
-fn parse_verdef<'link>(
-    name: &str,
-    data: &'link [u8],
-    sections: &'link [Shdr],
-) -> Result<FxHashMap<u16, &'link [u8]>> {
+fn parse_verdef<'link>(name: &str, data: &'link [u8], sections: &'link [Shdr]) -> Result<FxHashMap<u16, &'link [u8]>> {
     let mut names = FxHashMap::default();
     let Some(vd_hdr) = sections.iter().find(|s| s.sh_type == SHT_GNU_VERDEF) else {
         return Ok(names);
@@ -741,29 +663,21 @@ fn parse_verdef<'link>(
     // definitions parsed before an out-of-section edge.
     while pos + std::mem::size_of::<Verdef>() <= end {
         let vd: &Verdef = &cast_slice(data, pos as u64, 1, "verdef")?[0];
-        if vd.vd_version != 1 || vd.vd_cnt == 0 || vd.vd_aux < std::mem::size_of::<Verdef>() as u32
-        {
+        if vd.vd_version != 1 || vd.vd_cnt == 0 || vd.vd_aux < std::mem::size_of::<Verdef>() as u32 {
             return Err(msg(format!("{name}: invalid version definition header")));
         }
         let aux_off = pos
             .checked_add(vd.vd_aux as usize)
             .ok_or_else(|| missing_message(format!("{name}: verdef vd_aux overflows")))?;
-        if aux_off
-            .checked_add(std::mem::size_of::<Verdaux>())
-            .is_none_or(|aux_end| aux_end > end)
-        {
+        if aux_off.checked_add(std::mem::size_of::<Verdaux>()).is_none_or(|aux_end| aux_end > end) {
             let offset = vd.vd_aux;
-            return Err(msg(format!(
-                "{name}: verdef vd_aux offset {offset} leaves its section"
-            )));
+            return Err(msg(format!("{name}: verdef vd_aux offset {offset} leaves its section")));
         }
         let aux: &Verdaux = &cast_slice(data, aux_off as u64, 1, "verdaux")?[0];
         let version_index = vd.vd_ndx;
         let name_offset = aux.vda_name;
         let version_name = c_str(strtab, name_offset as u64).ok_or_else(|| {
-            missing_message(format!(
-                "{name}: verdef name offset {name_offset} is outside its string table"
-            ))
+            missing_message(format!("{name}: verdef name offset {name_offset} is outside its string table"))
         })?;
         names.insert(version_index, version_name);
         if vd.vd_next == 0 {
@@ -772,14 +686,9 @@ fn parse_verdef<'link>(
         let next = pos
             .checked_add(vd.vd_next as usize)
             .ok_or_else(|| missing_message(format!("{name}: verdef vd_next overflows")))?;
-        if next
-            .checked_add(std::mem::size_of::<Verdef>())
-            .is_none_or(|next_end| next_end > end)
-        {
+        if next.checked_add(std::mem::size_of::<Verdef>()).is_none_or(|next_end| next_end > end) {
             let offset = vd.vd_next;
-            return Err(msg(format!(
-                "{name}: verdef vd_next offset {offset} leaves its section"
-            )));
+            return Err(msg(format!("{name}: verdef vd_next offset {offset} leaves its section")));
         }
         pos = next;
     }
@@ -788,10 +697,7 @@ fn parse_verdef<'link>(
 /// A DSO's .gnu.version_r as a map from version index (`vna_other`) to the
 /// version a reference asks for and its library. A malformed table yields what was
 /// read before the damage: the versions only sharpen a diagnostic.
-fn parse_verneed<'link>(
-    data: &'link [u8],
-    sections: &'link [Shdr],
-) -> FxHashMap<u16, NeededVersion<'link>> {
+fn parse_verneed<'link>(data: &'link [u8], sections: &'link [Shdr]) -> FxHashMap<u16, NeededVersion<'link>> {
     let mut names = FxHashMap::default();
     let Some(header) = sections.iter().find(|s| s.sh_type == SHT_GNU_VERNEED) else {
         return names;
@@ -816,10 +722,7 @@ fn parse_verneed<'link>(
             };
             if let Some(name) = c_str(strtab, u64::from(vernaux.vna_name)) {
                 let file = c_str(strtab, u64::from(verneed.vn_file)).unwrap_or_default();
-                names.insert(
-                    vernaux.vna_other & !VERSYM_HIDDEN,
-                    NeededVersion { name, file },
-                );
+                names.insert(vernaux.vna_other & !VERSYM_HIDDEN, NeededVersion { name, file });
             }
             if vernaux.vna_next == 0 {
                 break;
@@ -844,14 +747,10 @@ fn linked_strtab<'a>(
     source: &str,
     range_name: &str,
 ) -> Result<&'a [u8]> {
-    let header = sections
-        .get(link)
-        .ok_or_else(|| missing_message(format!("{name}: bad {source} strtab link")))?;
+    let header = sections.get(link).ok_or_else(|| missing_message(format!("{name}: bad {source} strtab link")))?;
     if header.sh_type != SHT_STRTAB {
         let sh_type = header.sh_type;
-        return Err(msg(format!(
-            "{name}: {source} string table has type {sh_type} (expected SHT_STRTAB)"
-        )));
+        return Err(msg(format!("{name}: {source} string table has type {sh_type} (expected SHT_STRTAB)")));
     }
     let start = header.sh_offset as usize;
     start
@@ -878,9 +777,7 @@ pub fn validate_elf_string_table<'a>(name: &str, table: &'a [u8], what: &str) ->
     if table.is_empty() {
         return Ok(b"\0");
     }
-    Err(msg(format!(
-        "{name}: {what} must begin and end with a NUL byte"
-    )))
+    Err(msg(format!("{name}: {what} must begin and end with a NUL byte")))
 }
 #[cfg(test)]
 mod string_tests {
@@ -892,12 +789,7 @@ mod string_tests {
                     .ok()
                     .and_then(|offset| table.get(offset..))
                     .filter(|rest| !rest.is_empty())
-                    .map(|rest| {
-                        &rest[..rest
-                            .iter()
-                            .position(|&byte| byte == 0)
-                            .unwrap_or(rest.len())]
-                    });
+                    .map(|rest| &rest[..rest.iter().position(|&byte| byte == 0).unwrap_or(rest.len())]);
                 assert_eq!(super::c_str(table, offset), expected);
             }
         }

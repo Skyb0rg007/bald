@@ -10,10 +10,9 @@
 use anyhow::{Result, anyhow};
 use bald_elf_abi::{Rela, Sym};
 use bald_elf_types::{
-    R_RISCV_ALIGN, R_RISCV_CALL, R_RISCV_CALL_PLT, R_RISCV_HI20, R_RISCV_LO12_I, R_RISCV_LO12_S,
-    R_RISCV_PCREL_HI20, R_RISCV_PCREL_LO12_I, R_RISCV_PCREL_LO12_S, R_RISCV_RELAX,
-    R_RISCV_TPREL_ADD, R_RISCV_TPREL_HI20, R_RISCV_TPREL_LO12_I, R_RISCV_TPREL_LO12_S, SHF_ALLOC,
-    SHF_EXECINSTR, SHF_TLS,
+    R_RISCV_ALIGN, R_RISCV_CALL, R_RISCV_CALL_PLT, R_RISCV_HI20, R_RISCV_LO12_I, R_RISCV_LO12_S, R_RISCV_PCREL_HI20,
+    R_RISCV_PCREL_LO12_I, R_RISCV_PCREL_LO12_S, R_RISCV_RELAX, R_RISCV_TPREL_ADD, R_RISCV_TPREL_HI20,
+    R_RISCV_TPREL_LO12_I, R_RISCV_TPREL_LO12_S, SHF_ALLOC, SHF_EXECINSTR, SHF_TLS,
 };
 use bald_input_types::{FileRef, InputSectionId, SectionFold, SymbolId, SymbolValue};
 use bald_layout_merge_types::OutputSection;
@@ -30,19 +29,13 @@ use std::collections::hash_map::Entry;
 /// Is `relas[i]` immediately followed by an `R_RISCV_RELAX` at the same
 /// offset — i.e. did the assembler bless this relocation as relaxable?
 fn relaxable(relas: &Relocations<'_>, i: usize) -> bool {
-    relas
-        .get(i + 1)
-        .is_some_and(|n| n.rtype() == R_RISCV_RELAX && n.r_offset == relas.at(i).r_offset)
+    relas.get(i + 1).is_some_and(|n| n.rtype() == R_RISCV_RELAX && n.r_offset == relas.at(i).r_offset)
 }
 #[cold]
 fn padding_error(name: &str, offset: u64, reason: &str) -> anyhow::Error {
     anyhow!("{name}: R_RISCV_ALIGN at {offset:#x} has {reason} padding")
 }
-fn pcrel_low_label(
-    rela: &Rela,
-    (symbols, extended): (&[Sym], &[u32]),
-    shndx: usize,
-) -> Option<u64> {
+fn pcrel_low_label(rela: &Rela, (symbols, extended): (&[Sym], &[u32]), shndx: usize) -> Option<u64> {
     if !matches!(rela.rtype(), R_RISCV_PCREL_LO12_I | R_RISCV_PCREL_LO12_S) {
         return None;
     }
@@ -50,10 +43,7 @@ fn pcrel_low_label(
         .get(rela.sym() as usize)
         .filter(|label| {
             let index = if label.st_shndx == bald_elf_types::SHN_XINDEX {
-                extended
-                    .get(rela.sym() as usize)
-                    .copied()
-                    .map(|index| index as usize)
+                extended.get(rela.sym() as usize).copied().map(|index| index as usize)
             } else {
                 Some(label.st_shndx as usize)
             };
@@ -87,15 +77,7 @@ impl<T: Copy> LabelIndex<T> {
         aligned
             .then(|| DenseRange::with_bounds(first / 2, last / 2, count.saturating_mul(8)))
             .flatten()
-            .map_or_else(
-                || {
-                    Self::Sparse(FxHashMap::with_capacity_and_hasher(
-                        count,
-                        Default::default(),
-                    ))
-                },
-                Self::Dense,
-            )
+            .map_or_else(|| Self::Sparse(FxHashMap::with_capacity_and_hasher(count, Default::default())), Self::Dense)
     }
     fn insert_first(&mut self, offset: u64, low: T) -> bool {
         match self {
@@ -155,19 +137,13 @@ impl PcRelPairs {
         // instruction sequences can span more than four halfwords per low.
         // Sparse/odd labels retain hashing; arbitrary offsets cannot grow
         // the membership-based slot budget.
-        let mut index = Self {
-            lows: LabelIndex::with_bounds(first, last, aligned, lows),
-            extras: FxHashMap::default(),
-        };
+        let mut index =
+            Self { lows: LabelIndex::with_bounds(first, last, aligned, lows), extras: FxHashMap::default() };
         for rela in relas {
             if let Some(label) = pcrel_low_label(&rela, symbols, shndx)
                 && !index.lows.insert_first(label, rela.r_offset as u32)
             {
-                index
-                    .extras
-                    .entry(label)
-                    .or_default()
-                    .push(rela.r_offset as u32);
+                index.extras.entry(label).or_default().push(rela.r_offset as u32);
             }
         }
         // Preserve the planner's conservative policy for adjacent high parts.
@@ -183,10 +159,7 @@ impl PcRelPairs {
         index
     }
     fn lows_at(&self, offset: u64) -> impl Iterator<Item = u32> + '_ {
-        self.lows
-            .get(offset)
-            .into_iter()
-            .chain(self.extras.get(&offset).into_iter().flatten().copied())
+        self.lows.get(offset).into_iter().chain(self.extras.get(&offset).into_iter().flatten().copied())
     }
 }
 // One or two pairs do not repay heap allocations for a hash index.
@@ -202,10 +175,7 @@ fn collect_pcrel_rebases(
 ) -> bool {
     let start = rebase.len();
     if relas.len() <= 8 {
-        if !relas
-            .iter()
-            .any(|rela| rela.r_offset == offset + 4 && is_pcrel_hi20(rela.rtype()))
-        {
+        if !relas.iter().any(|rela| rela.r_offset == offset + 4 && is_pcrel_hi20(rela.rtype())) {
             rebase.extend(
                 relas
                     .iter()
@@ -256,10 +226,7 @@ impl GpWindow {
     /// is not a bounded margin at all.
     fn new(layout: &RelaxLayout<'_, '_>) -> Self {
         let Some(gp) = layout.gp_addr else {
-            return Self {
-                gp: None,
-                secs: Vec::new(),
-            };
+            return Self { gp: None, secs: Vec::new() };
         };
         let outsecs = layout.outsecs;
         let anchor = gp.wrapping_sub(0x800);
@@ -292,19 +259,12 @@ impl GpWindow {
                     // Only the anchor itself follows gp wherever it is put.
                     _ if drift.pinned() => return None,
                     Some(a) => {
-                        let crosses_relro = layout
-                            .relro_end
-                            .is_some_and(|end| (s.addr < end) != (anchor < end));
+                        let crosses_relro = layout.relro_end.is_some_and(|end| (s.addr < end) != (anchor < end));
                         if segment.is_none() || drift.segment_of(i) != segment || crosses_relro {
                             return None;
                         }
                         let (lo, hi) = (k.min(a), k.max(a));
-                        near[lo..=hi]
-                            .iter()
-                            .skip(1)
-                            .map(|&j| outsecs[j].align)
-                            .max()
-                            .unwrap_or(0)
+                        near[lo..=hi].iter().skip(1).map(|&j| outsecs[j].align).max().unwrap_or(0)
                     }
                     // gp names no section start: hold back every boundary
                     // the segment has.
@@ -313,31 +273,17 @@ impl GpWindow {
                 Some((s.addr, s.addr + s.size, margin as i64))
             })
             .collect();
-        Self {
-            gp: Some(gp as i64),
-            secs,
-        }
+        Self { gp: Some(gp as i64), secs }
     }
     /// Is `values[sym] + addend` within reach of `gp` — the whole symbol,
     /// not just its first byte, and with its section's margin held back?
-    fn reaches(
-        &self,
-        obj: &FileRef,
-        values: &[SymbolValue],
-        flags: &[u8],
-        sym: u32,
-        addend: i64,
-    ) -> bool {
+    fn reaches(&self, obj: &FileRef, values: &[SymbolValue], flags: &[u8], sym: u32, addend: i64) -> bool {
         let Some(gp) = self.gp else { return false };
         let i = sym as usize;
         let Some(addr) = values.get(i).and_then(|value| value.get(*flags.get(i)?)) else {
             return false;
         };
-        let Some(&(_, _, margin)) = self
-            .secs
-            .iter()
-            .find(|&&(lo, hi, _)| addr >= lo && addr < hi)
-        else {
+        let Some(&(_, _, margin)) = self.secs.iter().find(|&&(lo, hi, _)| addr >= lo && addr < hi) else {
             return false;
         };
         let size = obj.symbols.get(i).map_or(0, |s| s.st_size) as i64;
@@ -424,8 +370,7 @@ pub fn plan_layout<'link>(
         gp_addr: layout.synthetic.gp_addr.filter(|_| relax),
         pcrel_gp: !layout.target.lld,
         tp_addr: layout.synthetic.tp_addr,
-        relro_end: (layout.dynamic.relro_size != 0)
-            .then(|| layout.dynamic.relro_addr + layout.dynamic.relro_size),
+        relro_end: (layout.dynamic.relro_size != 0).then(|| layout.dynamic.relro_addr + layout.dynamic.relro_size),
         drift: &drift,
         plt,
         icf: &icf,
@@ -437,20 +382,12 @@ pub fn plan_layout<'link>(
 fn plan(layout: RelaxLayout<'_, '_>) -> anyhow::Result<Deletions> {
     let files = layout.files;
     let gp = GpWindow::new(&layout);
-    let movable = if layout.relax {
-        movable_globals(&layout)
-    } else {
-        Vec::new()
-    };
+    let movable = if layout.relax { movable_globals(&layout) } else { Vec::new() };
     // A page or less of surviving code cannot repay parallel planning.
     // Keep tiny post-GC plans and small input sets in one task. A startup
     // object beside one substantial code object supplies no useful split.
-    let code_bytes: u64 = layout
-        .outsecs
-        .iter()
-        .filter(|section| section.flags & SHF_EXECINSTR != 0)
-        .map(|section| section.size)
-        .sum();
+    let code_bytes: u64 =
+        layout.outsecs.iter().filter(|section| section.flags & SHF_EXECINSTR != 0).map(|section| section.size).sum();
     let files_per_task = if code_bytes <= 4096 || files.len() <= 4 {
         files.len().max(1)
     } else {
@@ -465,10 +402,7 @@ fn plan(layout: RelaxLayout<'_, '_>) -> anyhow::Result<Deletions> {
         .map(|(file_idx, obj)| {
             let mut sections = Vec::new();
             for (shndx, placement) in layout.placements[file_idx].iter().enumerate() {
-                if placement.out_sec == DROPPED
-                    || placement.out_sec == MERGE_SEC
-                    || placement.out_sec == EH_FRAME_SEC
-                {
+                if placement.out_sec == DROPPED || placement.out_sec == MERGE_SEC || placement.out_sec == EH_FRAME_SEC {
                     continue;
                 }
                 let osec = &layout.outsecs[placement.out_sec.output_index()];
@@ -503,10 +437,7 @@ fn plan(layout: RelaxLayout<'_, '_>) -> anyhow::Result<Deletions> {
             let mut out = Vec::new();
             for (section, relas) in &sections {
                 if let Some(deletions) = section.plan(relas, &agree)? {
-                    out.push((
-                        InputSectionId::from_usize_unchecked(file_idx, section.shndx),
-                        deletions,
-                    ));
+                    out.push((InputSectionId::from_usize_unchecked(file_idx, section.shndx), deletions));
                 }
             }
             Ok(out)
@@ -539,18 +470,10 @@ impl Agreement {
             return;
         }
         for (i, r) in relas.iter().enumerate() {
-            if gp.gp.is_some()
-                && matches!(r.rtype(), R_RISCV_HI20 | R_RISCV_LO12_I | R_RISCV_LO12_S)
-            {
+            if gp.gp.is_some() && matches!(r.rtype(), R_RISCV_HI20 | R_RISCV_LO12_I | R_RISCV_LO12_S) {
                 let ok = relaxable(relas, i)
                     && section.movable(r.sym() as usize)
-                    && gp.reaches(
-                        section.obj,
-                        values,
-                        layout.symbol_flags[section.file_idx],
-                        r.sym(),
-                        r.r_addend,
-                    );
+                    && gp.reaches(section.obj, values, layout.symbol_flags[section.file_idx], r.sym(), r.r_addend);
                 let entry = self.gp_syms.entry(r.sym()).or_insert((true, false));
                 entry.0 &= ok;
                 entry.1 |= r.rtype() == R_RISCV_HI20;
@@ -561,8 +484,7 @@ impl Agreement {
                 // thread pointer — which is where nearly every one of them
                 // is — the high/add instructions are dead weight and every
                 // access can name `tp` directly.
-                R_RISCV_TPREL_HI20 | R_RISCV_TPREL_ADD | R_RISCV_TPREL_LO12_I
-                | R_RISCV_TPREL_LO12_S => {
+                R_RISCV_TPREL_HI20 | R_RISCV_TPREL_ADD | R_RISCV_TPREL_LO12_I | R_RISCV_TPREL_LO12_S => {
                     relaxable(relas, i)
                         && tp_reachable(
                             values,
@@ -610,10 +532,7 @@ impl Section<'_, '_, '_> {
     fn movable(&self, sym: usize) -> bool {
         let obj = self.obj;
         match sym.checked_sub(obj.first_global) {
-            None => obj
-                .symbols
-                .get(sym)
-                .is_some_and(|s| !s.is_abs() && !s.is_undef()),
+            None => obj.symbols.get(sym).is_some_and(|s| !s.is_abs() && !s.is_undef()),
             Some(global) => {
                 let g = self.layout.resolution.file_globals[self.file_idx][global];
                 self.movable[g.index()]
@@ -629,13 +548,12 @@ impl Section<'_, '_, '_> {
         let gp = self.gp;
         let mut pairs = None;
         let mut sorted = Vec::new();
-        let relas = &if obj.section_features.relocations_are_ordered()
-            && obj.sections[self.shndx].sh_flags & SHF_ALLOC != 0
-        {
-            *relas
-        } else {
-            relas.in_offset_order(&mut sorted)
-        };
+        let relas =
+            &if obj.section_features.relocations_are_ordered() && obj.sections[self.shndx].sh_flags & SHF_ALLOC != 0 {
+                *relas
+            } else {
+                relas.in_offset_order(&mut sorted)
+            };
         let mut dels: Vec<(u32, u32)> = Vec::new();
         // Low parts whose base register relaxation changed, with the
         // register: gp (x3) or tp (x4).
@@ -655,22 +573,11 @@ impl Section<'_, '_, '_> {
             }
             let reachable = gp.gp.is_some()
                 && self.movable(symbol as usize)
-                && gp.reaches(
-                    obj,
-                    values,
-                    layout.symbol_flags[self.file_idx],
-                    symbol,
-                    addend,
-                );
+                && gp.reaches(obj, values, layout.symbol_flags[self.file_idx], symbol, addend);
             previous_reach = Some((symbol, addend, reachable));
             reachable
         };
-        let tls_ok = |sym: u32| {
-            agree
-                .tls_syms
-                .get(&sym)
-                .is_some_and(|&(ok, hi, add)| ok && hi != 0 && hi == add)
-        };
+        let tls_ok = |sym: u32| agree.tls_syms.get(&sym).is_some_and(|&(ok, hi, add)| ok && hi != 0 && hi == add);
         let gp_ok = |sym: u32| agree.gp_syms.get(&sym) == Some(&(true, true));
         for (i, rela) in relas.iter().enumerate() {
             let off = rela.r_offset;
@@ -679,38 +586,24 @@ impl Section<'_, '_, '_> {
                     let sym = SymbolId::from_u32(rela.sym()).index();
                     let moving = self.movable(sym);
                     let fixed = !moving
-                        && bald_layout_relax_drift::fixed_target(
-                            layout.files,
-                            layout.resolution,
-                            self.file_idx,
-                            sym,
-                        );
+                        && bald_layout_relax_drift::fixed_target(layout.files, layout.resolution, self.file_idx, sym);
                     let plt = layout.plt.filter(|_| sym >= obj.first_global);
-                    let Some(value) = plt
-                        .and_then(|plt| plt(self.file_idx, sym - obj.first_global))
-                        .or_else(|| {
-                            (moving || fixed)
-                                .then(|| {
-                                    if sym == 0 {
-                                        Some(0)
-                                    } else {
-                                        values.get(sym).and_then(|value| {
-                                            value.get(layout.symbol_flags[self.file_idx][sym])
-                                        })
-                                    }
-                                })
-                                .flatten()
-                        })
-                    else {
+                    let Some(value) = plt.and_then(|plt| plt(self.file_idx, sym - obj.first_global)).or_else(|| {
+                        (moving || fixed)
+                            .then(|| {
+                                if sym == 0 {
+                                    Some(0)
+                                } else {
+                                    values.get(sym).and_then(|value| value.get(layout.symbol_flags[self.file_idx][sym]))
+                                }
+                            })
+                            .flatten()
+                    }) else {
                         continue;
                     };
                     let target = (value as i64).wrapping_add(rela.r_addend) as u64;
                     let Some(margin) = (if fixed {
-                        Some(
-                            layout
-                                .drift
-                                .fixed_margin(layout.outsecs, self.osec, base + off),
-                        )
+                        Some(layout.drift.fixed_margin(layout.outsecs, self.osec, base + off))
                     } else if (base..base + obj.sections[self.shndx].sh_size).contains(&target) {
                         Some(0)
                     } else {
@@ -720,13 +613,12 @@ impl Section<'_, '_, '_> {
                     };
                     // Growth slots keep later input bases fixed while this
                     // call moves back by the deletions already planned here.
-                    let margin = if layout.incremental
-                        && !(base..base + obj.sections[self.shndx].sh_size).contains(&target)
-                    {
-                        margin.saturating_add(deleted)
-                    } else {
-                        margin
-                    };
+                    let margin =
+                        if layout.incremental && !(base..base + obj.sections[self.shndx].sh_size).contains(&target) {
+                            margin.saturating_add(deleted)
+                        } else {
+                            margin
+                        };
                     // Both ends where the unrelaxed layout has them: the
                     // target has not moved back by the bytes deleted before
                     // it either, and the drift bound is from there.
@@ -737,9 +629,7 @@ impl Section<'_, '_, '_> {
                         && obj
                             .section_bytes(self.shndx)?
                             .get(off as usize + 4..off as usize + 8)
-                            .is_some_and(|b| {
-                                u32::from_le_bytes(b.try_into().unwrap()) & 0xfff == 0x67
-                            });
+                            .is_some_and(|b| u32::from_le_bytes(b.try_into().unwrap()) & 0xfff == 0x67);
                     if compressed_tail {
                         dels.push((off as u32 + 2, 6));
                         deleted += 6;
@@ -810,14 +700,8 @@ impl Section<'_, '_, '_> {
         dels.sort_unstable();
         rebase.sort_unstable();
         rebase.dedup();
-        if dels
-            .iter()
-            .any(|&(off, size)| u64::from(off) + u64::from(size) > section_size)
-        {
-            return Err(anyhow!(
-                "{}: relaxation deletion exceeds section size",
-                obj.name
-            ));
+        if dels.iter().any(|&(off, size)| u64::from(off) + u64::from(size) > section_size) {
+            return Err(anyhow!("{}: relaxation deletion exceeds section size", obj.name));
         }
         SectionDels::try_with_rebase(dels, rebase)
             .map(Some)
@@ -853,7 +737,7 @@ mod tests {
             rela(20, R_RISCV_TLS_GD_HI20, 0),
             rela(24, R_RISCV_PCREL_LO12_I, 0),
             rela(28, R_RISCV_PCREL_LO12_S, 1),
-            rela(32, R_RISCV_PCREL_LO12_I, 2), // label in another section
+            rela(32, R_RISCV_PCREL_LO12_I, 2),  // label in another section
             rela(36, R_RISCV_PCREL_LO12_I, 99), // invalid symbol is not indexed
             rela(44, R_RISCV_PCREL_LO12_I, 3),
             rela(48, R_RISCV_LO12_I, 0), // absolute low part is unrelated
@@ -884,14 +768,7 @@ mod tests {
         ] {
             let symbols: Vec<_> = labels
                 .iter()
-                .map(|&value| Sym {
-                    st_name: 0,
-                    st_info: 0,
-                    st_other: 0,
-                    st_shndx: 3,
-                    st_value: value,
-                    st_size: 0,
-                })
+                .map(|&value| Sym { st_name: 0, st_info: 0, st_other: 0, st_shndx: 3, st_value: value, st_size: 0 })
                 .collect();
             let rela = |offset, kind, symbol: u32| Rela {
                 r_offset: offset,
@@ -901,11 +778,7 @@ mod tests {
             let mut relas = Vec::new();
             for (symbol, &label) in labels.iter().enumerate() {
                 relas.push(rela(label, R_RISCV_PCREL_HI20, 0));
-                relas.push(rela(
-                    label.wrapping_add(4),
-                    R_RISCV_PCREL_LO12_I,
-                    symbol as u32,
-                ));
+                relas.push(rela(label.wrapping_add(4), R_RISCV_PCREL_LO12_I, symbol as u32));
             }
             relas.push(rela(128, R_RISCV_PCREL_LO12_S, 0));
             relas.push(rela(labels[1].wrapping_add(4), R_RISCV_GOT_HI20, 0));
@@ -916,14 +789,11 @@ mod tests {
                     assert!(matches!(&pairs.lows, LabelIndex::Dense(_)));
                 }
                 for query in labels.into_iter().flat_map(|label| [label, label ^ 1]) {
-                    let collision = relas
-                        .iter()
-                        .any(|r| r.r_offset == query.wrapping_add(4) && is_pcrel_hi20(r.rtype()));
+                    let collision =
+                        relas.iter().any(|r| r.r_offset == query.wrapping_add(4) && is_pcrel_hi20(r.rtype()));
                     let mut expected: Vec<_> = relas
                         .iter()
-                        .filter(|r| {
-                            !collision && pcrel_low_label(r, (&symbols, &[]), 3) == Some(query)
-                        })
+                        .filter(|r| !collision && pcrel_low_label(r, (&symbols, &[]), 3) == Some(query))
                         .map(|r| r.r_offset as u32)
                         .collect();
                     let mut actual: Vec<_> = pairs.lows_at(query).collect();
@@ -985,14 +855,7 @@ mod tests {
                         collision.is_none()
                     );
                     rebases.sort_unstable();
-                    assert_eq!(
-                        rebases,
-                        if collision.is_some() {
-                            vec![]
-                        } else {
-                            vec![(16, GP_REG), (20, GP_REG)]
-                        }
-                    );
+                    assert_eq!(rebases, if collision.is_some() { vec![] } else { vec![(16, GP_REG), (20, GP_REG)] });
                 }
             }
         }

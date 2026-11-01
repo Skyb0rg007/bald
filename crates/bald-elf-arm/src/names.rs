@@ -88,14 +88,8 @@ mod tests {
     fn names_follow_their_numbers() {
         assert_eq!(rtype_name(crate::R_ARM_THM_JUMP19), "R_ARM_THM_JUMP19");
         assert_eq!(rtype_name(crate::R_ARM_TLS_LE32), "R_ARM_TLS_LE32");
-        assert_eq!(
-            rtype_name(crate::R_ARM_THM_TLS_DESCSEQ32),
-            "R_ARM_THM_TLS_DESCSEQ32"
-        );
-        assert_eq!(
-            rtype_name(bald_elf_types::R_ARM_IRELATIVE),
-            "R_ARM_IRELATIVE"
-        );
+        assert_eq!(rtype_name(crate::R_ARM_THM_TLS_DESCSEQ32), "R_ARM_THM_TLS_DESCSEQ32");
+        assert_eq!(rtype_name(bald_elf_types::R_ARM_IRELATIVE), "R_ARM_IRELATIVE");
         assert_eq!(rtype_name(135), "R_ARM_THM_ALU_ABS_G3_NC");
         assert_eq!(rtype_name(200), "R_ARM_<200>");
     }

@@ -15,18 +15,12 @@ pub fn collect(
     let mut result = Vec::with_capacity(aliases.len());
     let mut generated: FxHashMap<&[u8], Nlist64> =
         FxHashMap::with_capacity_and_hasher(aliases.len(), Default::default());
-    let mut pending: Vec<_> = aliases
-        .iter()
-        .map(|(real, alias)| (real.as_str(), alias.as_str()))
-        .collect();
+    let mut pending: Vec<_> = aliases.iter().map(|(real, alias)| (real.as_str(), alias.as_str())).collect();
     while !pending.is_empty() {
         let mut next = Vec::new();
         let before = generated.len();
         for (real, alias) in pending {
-            let Some(mut symbol) = generated
-                .get(real.as_bytes())
-                .copied()
-                .or_else(|| definition(real.as_bytes()))
+            let Some(mut symbol) = generated.get(real.as_bytes()).copied().or_else(|| definition(real.as_bytes()))
             else {
                 next.push((real, alias));
                 continue;
@@ -77,8 +71,7 @@ pub fn expand_names<'a>(names: &mut FxHashSet<&'a [u8]>, aliases: &'a [(String, 
     // of rescanning the whole alias list for every link in a reversed chain.
     // Every still-missing target had an unresolved source in the last scan.
     // That count bounds both structures without another sizing pass.
-    let mut dependents: FxHashMap<&[u8], usize> =
-        FxHashMap::with_capacity_and_hasher(unresolved, Default::default());
+    let mut dependents: FxHashMap<&[u8], usize> = FxHashMap::with_capacity_and_hasher(unresolved, Default::default());
     let mut edges = Vec::with_capacity(unresolved);
     for (real, alias) in aliases {
         if !names.contains(alias.as_bytes()) {
@@ -86,11 +79,7 @@ pub fn expand_names<'a>(names: &mut FxHashSet<&'a [u8]>, aliases: &'a [(String, 
             edges.push((alias.as_bytes(), next.unwrap_or(usize::MAX)));
         }
     }
-    let mut ready: Vec<_> = dependents
-        .keys()
-        .copied()
-        .filter(|name| names.contains(name))
-        .collect();
+    let mut ready: Vec<_> = dependents.keys().copied().filter(|name| names.contains(name)).collect();
     while let Some(real) = ready.pop() {
         if let Some(mut edge) = dependents.remove(real) {
             while edge != usize::MAX {

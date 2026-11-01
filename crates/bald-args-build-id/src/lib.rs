@@ -33,15 +33,12 @@ pub fn parse_build_id(style: &str, lld: bool) -> Result<(Option<BuildId>, bool)>
             } else {
                 hex
             };
-            if (!lld && (hex.is_empty() || !hex.len().is_multiple_of(2)))
-                || !hex.bytes().all(|b| b.is_ascii_hexdigit())
+            if (!lld && (hex.is_empty() || !hex.len().is_multiple_of(2))) || !hex.bytes().all(|b| b.is_ascii_hexdigit())
             {
                 if !lld {
                     return Ok((None, true));
                 }
-                return Err(msg(format!(
-                    "--build-id={s}: expected an even-length hex string"
-                )));
+                return Err(msg(format!("--build-id={s}: expected an even-length hex string")));
             }
             let bytes = (0..hex.len())
                 .step_by(2)

@@ -4,8 +4,7 @@ use bald_pe_incr_model::Resolved;
 use bald_pe_incr_state::state::State;
 use bald_test_support_base::bald_executable;
 use bald_test_support_pe::pe::{
-    P, assert_exit_in_prefix, assert_ok, has, pe_data_directory, read_at_rva, read_u32, readobj,
-    stderr, tools,
+    P, assert_exit_in_prefix, assert_ok, has, pe_data_directory, read_at_rva, read_u32, readobj, stderr, tools,
 };
 use std::{
     fs,
@@ -18,14 +17,7 @@ const X64: &str = "x86_64-pc-windows-msvc";
 /// An incremental link of `objects` to `<name>.exe`, re-placing allowed.
 fn link_to(t: &P, name: &str, objects: &[&Path], extra: &[&str]) -> Output {
     let out = Command::new(bald_executable())
-        .args([
-            "--no-fork",
-            "--stats",
-            "/incremental",
-            "/entry:entry",
-            "/subsystem:console",
-            "/nodefaultlib",
-        ])
+        .args(["--no-fork", "--stats", "/incremental", "/entry:entry", "/subsystem:console", "/nodefaultlib"])
         .arg(format!("/out:{}", t.path(&format!("{name}.exe")).display()))
         .args(extra)
         .args(objects)
@@ -43,13 +35,7 @@ fn link(t: &P, objects: &[&Path]) -> Output {
 /// A cacheless full link of the same inputs, to `scratch.exe`.
 fn scratch(t: &P, objects: &[&Path], extra: &[&str]) -> PathBuf {
     let out = Command::new(bald_executable())
-        .args([
-            "--no-fork",
-            "/incremental",
-            "/entry:entry",
-            "/subsystem:console",
-            "/nodefaultlib",
-        ])
+        .args(["--no-fork", "/incremental", "/entry:entry", "/subsystem:console", "/nodefaultlib"])
         .arg(format!("/out:{}", t.path("scratch.exe").display()))
         .args(extra)
         .args(objects)
@@ -69,11 +55,7 @@ fn assert_patched(out: &Output, context: &str) {
 }
 
 fn assert_full(out: &Output, context: &str, reason: &str) {
-    assert!(
-        !patched(out) && stderr(out).contains(reason),
-        "{context}: {}",
-        stderr(out)
-    );
+    assert!(!patched(out) && stderr(out).contains(reason), "{context}: {}", stderr(out));
 }
 
 fn cc(t: &P, name: &str, src: &str) -> PathBuf {
@@ -84,12 +66,7 @@ fn cc(t: &P, name: &str, src: &str) -> PathBuf {
 fn exception_records(exe: &Path) -> Vec<(u32, u32, u32)> {
     let (rva, size) = pe_data_directory(exe, 3);
     let table = read_at_rva(exe, u64::from(rva), size as usize);
-    table
-        .as_chunks::<12>()
-        .0
-        .iter()
-        .map(|r| (read_u32(r, 0), read_u32(r, 4), read_u32(r, 8)))
-        .collect()
+    table.as_chunks::<12>().0.iter().map(|r| (read_u32(r, 0), read_u32(r, 4), read_u32(r, 8))).collect()
 }
 
 /// A first patch sorts the exception table again; a second, of another
@@ -129,12 +106,7 @@ fn second_patches_keep_other_objects_unwind_records() {
     object("a", 40);
     assert_patched(&link(&t, &objects), "second patch");
     let records = exception_records(&t.path("app.exe"));
-    assert!(
-        records
-            .iter()
-            .all(|&(begin, end, unwind)| begin != 0 && end > begin && unwind != 0),
-        "{records:x?}"
-    );
+    assert!(records.iter().all(|&(begin, end, unwind)| begin != 0 && end > begin && unwind != 0), "{records:x?}");
     assert!(records.is_sorted(), "{records:x?}");
     let fresh = exception_records(&scratch(&t, &objects, &[]));
     assert_eq!(records.len(), fresh.len(), "{records:x?}\n{fresh:x?}");
@@ -152,14 +124,8 @@ fn first_data_of_an_image_without_any_is_materialized() {
     let a = cc(&t, "a.c", "int f(int x){return x+1;}");
     link(&t, &[&main, &a]);
     for (source, what) in [
-        (
-            "static int tab[4]={11,22,33,44};int f(int x){tab[x&3]+=x;return x+tab[x&3];}",
-            ".data",
-        ),
-        (
-            "static int tab[64];int f(int x){tab[x&3]+=x;return x+tab[x&3];}",
-            ".bss",
-        ),
+        ("static int tab[4]={11,22,33,44};int f(int x){tab[x&3]+=x;return x+tab[x&3];}", ".data"),
+        ("static int tab[64];int f(int x){tab[x&3]+=x;return x+tab[x&3];}", ".bss"),
     ] {
         cc(&t, "a.c", "int f(int x){return x+1;}");
         link(&t, &[&main, &a]);
@@ -205,17 +171,9 @@ fn changed_directives_link_in_full() {
 
     let t = P::new();
     let main = cc(&t, "m.c", "int f(int);int entry(void){return f(3);}");
-    let a = cc(
-        &t,
-        "a.c",
-        "int f(int x){return x+1;}int h(int x){return x+2;}",
-    );
+    let a = cc(&t, "a.c", "int f(int x){return x+1;}int h(int x){return x+2;}");
     link(&t, &[&main, &a]);
-    cc(
-        &t,
-        "a.c",
-        "int f(int x){return x+1;}__declspec(dllexport) int h(int x){return x+2;}",
-    );
+    cc(&t, "a.c", "int f(int x){return x+1;}__declspec(dllexport) int h(int x){return x+2;}");
     assert_full(&link(&t, &[&main, &a]), "export", "directives changed");
     let exports = readobj(&["--coff-exports"], &t.path("app.exe"));
     assert!(exports.contains("Name: h"), "{exports}");
@@ -241,11 +199,7 @@ fn members_no_longer_needed_link_in_full() {
     ];
     for (case, provider) in cases {
         let t = P::new();
-        let main = cc(
-            &t,
-            "m.c",
-            "int f(int);int counter;int entry(void){return f(3);}",
-        );
+        let main = cc(&t, "m.c", "int f(int);int counter;int entry(void){return f(3);}");
         let caller = |body: &str| cc(&t, "a.c", &format!("int g(int);int f(int x){{{body}}}"));
         let a = caller("return g(x)+1;");
         let lib = t.llvm_ar("lib.a", &[&cc(&t, "b.c", provider)]);
@@ -287,18 +241,9 @@ fn members_left_unneeded_by_several_patches_link_in_full() {
             let t = P::new();
             let calls: String = (0..callers).map(|i| format!("+f{i}(3)")).collect();
             let decls: String = (0..callers).map(|i| format!("int f{i}(int);")).collect();
-            let main = cc(
-                &t,
-                "m.c",
-                &format!("{decls}int counter;int entry(void){{return counter{calls};}}"),
-            );
-            let caller = |i: usize, body: &str| {
-                cc(
-                    &t,
-                    &format!("a{i}.c"),
-                    &format!("int g(int);int f{i}(int x){{{body}}}"),
-                )
-            };
+            let main = cc(&t, "m.c", &format!("{decls}int counter;int entry(void){{return counter{calls};}}"));
+            let caller =
+                |i: usize, body: &str| cc(&t, &format!("a{i}.c"), &format!("int g(int);int f{i}(int x){{{body}}}"));
             let mut inputs: Vec<PathBuf> = vec![main];
             inputs.extend((0..callers).map(|i| caller(i, "return g(x)+1;")));
             inputs.push(t.llvm_ar("lib.a", &[&cc(&t, "b.c", provider)]));
@@ -341,9 +286,7 @@ fn grouped_table_entries_keep_their_place() {
     let entries = |n: usize| {
         let mut source = String::from("#pragma section(\".rdata$reg$m\", read)\n");
         for i in 1..=n {
-            source.push_str(&format!(
-                "__declspec(allocate(\".rdata$reg$m\")) const int e{i} = {i};\n"
-            ));
+            source.push_str(&format!("__declspec(allocate(\".rdata$reg$m\")) const int e{i} = {i};\n"));
         }
         source.push_str("int keep(void){return e1;}\n");
         cc(&t, "a.c", &source)
@@ -351,11 +294,7 @@ fn grouped_table_entries_keep_their_place() {
     let a = entries(2);
     link(&t, &[&main, &a]);
     entries(40);
-    assert_full(
-        &link(&t, &[&main, &a]),
-        "grown table entry",
-        "must keep its place in its table",
-    );
+    assert_full(&link(&t, &[&main, &a]), "grown table entry", "must keep its place in its table");
 }
 
 /// A re-placing state left from an earlier link (a full link that failed
@@ -367,11 +306,7 @@ fn stale_re_placing_states_are_refused() {
     }
     let t = P::new();
     let main = cc(&t, "m.c", "int f(int);int entry(void){return f(3);}");
-    let pad = cc(
-        &t,
-        "pad.c",
-        "int pad(int x){volatile int k=x;for(int i=0;i<9;i++)k+=i*x;return k;}",
-    );
+    let pad = cc(&t, "pad.c", "int pad(int x){volatile int k=x;for(int i=0;i<9;i++)k+=i*x;return k;}");
     let a = cc(&t, "a.c", "int f(int x){return x+1;}");
     link(&t, &[&main, &a]);
     let state = t.path("app.exe.bald-cache.pe-incr");
@@ -381,11 +316,7 @@ fn stale_re_placing_states_are_refused() {
     cc(&t, "a.c", "int f(int x){return x+8;}");
     // The in-place patch, whose snapshot proves the output, may still apply.
     let out = link(&t, &[&pad, &main, &a]);
-    assert!(
-        stderr(&out).contains("the re-placing state belongs to another cache generation"),
-        "{}",
-        stderr(&out)
-    );
+    assert!(stderr(&out).contains("the re-placing state belongs to another cache generation"), "{}", stderr(&out));
 }
 
 /// A name a patch's object stops defining loses its PDB public symbol.
@@ -398,26 +329,12 @@ fn removed_names_lose_their_public_symbols() {
     let pdb = format!("/pdb:{}", t.path("app.pdb").display());
     let extra = ["/debug:full", pdb.as_str()];
     let flags = ["-g", "-gcodeview", "-O0"];
-    let main = t.cc_flags(
-        X64,
-        "m.c",
-        "int f(int);int entry(void){return f(3);}",
-        &flags,
-    );
-    let a = t.cc_flags(
-        X64,
-        "a.c",
-        "int f(int x){return x+1;}int unused_name(int x){return x*3;}",
-        &flags,
-    );
+    let main = t.cc_flags(X64, "m.c", "int f(int);int entry(void){return f(3);}", &flags);
+    let a = t.cc_flags(X64, "a.c", "int f(int x){return x+1;}int unused_name(int x){return x*3;}", &flags);
     link_to(&t, "app", &[&main, &a], &extra);
     t.cc_flags(X64, "a.c", "int f(int x){return x+2;}", &flags);
     assert_patched(&link_to(&t, "app", &[&main, &a], &extra), "removed name");
-    let publics = Command::new("llvm-pdbutil")
-        .args(["dump", "-publics"])
-        .arg(t.path("app.pdb"))
-        .output()
-        .unwrap();
+    let publics = Command::new("llvm-pdbutil").args(["dump", "-publics"]).arg(t.path("app.pdb")).output().unwrap();
     assert_ok(&publics);
     let publics = String::from_utf8_lossy(&publics.stdout);
     assert!(publics.contains("`f`"), "{publics}");
@@ -463,23 +380,13 @@ fn gnu_style_patches_flag_code_publics_as_functions() {
     compile("m", "int f(int);int entry(void){return f(3);}");
     compile("a", "int f(int x){return x+1;}");
     link();
-    compile(
-        "a",
-        "int f(int x){return x+2;}\n__asm__(\".text\\n.globl untyped\\nuntyped: ret\\n\");",
-    );
+    compile("a", "int f(int x){return x+2;}\n__asm__(\".text\\n.globl untyped\\nuntyped: ret\\n\");");
     assert_patched(&link(), "new untyped name");
-    let publics = Command::new("llvm-pdbutil")
-        .args(["dump", "-publics"])
-        .arg(&pdb)
-        .output()
-        .unwrap();
+    let publics = Command::new("llvm-pdbutil").args(["dump", "-publics"]).arg(&pdb).output().unwrap();
     assert_ok(&publics);
     let publics = String::from_utf8_lossy(&publics.stdout);
     let lines: Vec<&str> = publics.lines().map(str::trim).collect();
-    let at = lines
-        .iter()
-        .position(|line| line.ends_with("`untyped`"))
-        .unwrap_or_else(|| panic!("{publics}"));
+    let at = lines.iter().position(|line| line.ends_with("`untyped`")).unwrap_or_else(|| panic!("{publics}"));
     assert!(lines[at + 1].starts_with("flags = function"), "{publics}");
 }
 
@@ -495,12 +402,7 @@ fn patches_that_drop_reloc_drop_it_from_the_pdb() {
     let pdb = format!("/pdb:{}", t.path("app.pdb").display());
     let extra = ["/debug:full", pdb.as_str()];
     let flags = ["-g", "-gcodeview", "-O0"];
-    let a = t.cc_flags(
-        X64,
-        "a.c",
-        "int x = 5; int *px = &x; int entry(void){return *px;}",
-        &flags,
-    );
+    let a = t.cc_flags(X64, "a.c", "int x = 5; int *px = &x; int entry(void){return *px;}", &flags);
     link_to(&t, "app", &[&a], &extra);
     t.cc_flags(X64, "a.c", "int x = 5; int entry(void){return x;}", &flags);
     assert_patched(&link_to(&t, "app", &[&a], &extra), "dropped .reloc");
@@ -549,26 +451,14 @@ fn gnu_style_members_with_constructors_link_in_full_when_unneeded() {
              {{counter+={n};}}"
         )
     };
-    compile(
-        "m",
-        "int f(int);int counter;int entry(void){return f(3)+counter;}",
-    );
-    compile(
-        "c",
-        &format!("{}int h(int x){{return x+2;}}", ctor("c", 1000)),
-    );
+    compile("m", "int f(int);int counter;int entry(void){return f(3)+counter;}");
+    compile("c", &format!("{}int h(int x){{return x+2;}}", ctor("c", 1000)));
     compile("a", "int g(int);int f(int x){return g(x)+1;}");
-    compile(
-        "b",
-        &format!("{}int g(int x){{return x+2;}}", ctor("b", 100)),
-    );
+    compile("b", &format!("{}int g(int x){{return x+2;}}", ctor("b", 100)));
     t.llvm_ar("lib.a", &[&t.path("b.o")]);
     let inputs = ["c.o", "m.o", "a.o", "lib.a"];
     link(&inputs);
-    compile(
-        "c",
-        &format!("{}int h(int x){{return x+3;}}", ctor("c", 2000)),
-    );
+    compile("c", &format!("{}int h(int x){{return x+3;}}", ctor("c", 2000)));
     assert_patched(&link(&inputs), "edited constructor");
     compile("a", "int f(int x){return x+7;}");
     assert_full(&link(&inputs), "unneeded member", "no longer");
@@ -605,17 +495,11 @@ fn gnu_style_strong_references_to_weak_defaults_link_in_full() {
     };
     let compile = |name: &str, src: &str| compile_mingw(&t, name, src);
     compile("mem", "int chosen(void) { return 7; }");
-    compile(
-        "wdef",
-        "__attribute__((weak)) int chosen(void) { return 1; } int w(void) { return chosen(); }",
-    );
+    compile("wdef", "__attribute__((weak)) int chosen(void) { return 1; } int w(void) { return chosen(); }");
     t.llvm_ar("lib.a", &[&t.path("mem.o")]);
     compile("m", "int w(void); int entry(void) { return w()*3; }");
     link("app.exe", None);
-    compile(
-        "m",
-        "int w(void); int chosen(void); int entry(void) { return w()*3 + chosen(); }",
-    );
+    compile("m", "int w(void); int chosen(void); int entry(void) { return w()*3 + chosen(); }");
     assert_full(&link("app.exe", None), "strong reference", "weak external");
     link("fresh.exe", Some("0"));
     let app = fs::read(t.path("app.exe")).unwrap();
@@ -692,16 +576,8 @@ fn weak_aliases_of_a_member_moved_by_the_same_patch_link_in_full() {
     }
     let t = P::new();
     let cc = |name: &str, src: &str| t.cc_flags(X64, name, src, &["-ffunction-sections"]);
-    let main = cc(
-        "m.c",
-        "int f(int);int k(int);int entry(void){return f(3)*k(2);}",
-    );
-    let caller = |n: u32| {
-        cc(
-            "a.c",
-            &format!("int g(int);int f(int x){{return g(x)*{n};}}"),
-        )
-    };
+    let main = cc("m.c", "int f(int);int k(int);int entry(void){return f(3)*k(2);}");
+    let caller = |n: u32| cc("a.c", &format!("int g(int);int f(int x){{return g(x)*{n};}}"));
     let members = |g: &str, d: &str| {
         let _ = fs::remove_file(t.path("lib.a"));
         t.llvm_ar("lib.a", &[&cc("b.c", g), &cc("d.c", d)])
@@ -719,11 +595,7 @@ fn weak_aliases_of_a_member_moved_by_the_same_patch_link_in_full() {
     );
     // The added provider changes the index proof, so selection now declines
     // before either member moves or the weak-alias ownership check runs.
-    assert_full(
-        &link(&t, &inputs),
-        "alias",
-        "may now select different members",
-    );
+    assert_full(&link(&t, &inputs), "alias", "may now select different members");
 }
 
 /// lld-link warns of each object that imports a symbol the link defines
@@ -740,25 +612,13 @@ fn new_references_to_local_imports_link_in_full() {
     let import = "__declspec(dllimport) extern int val;";
     let inputs: [&Path; 3] = [&main, &a, &c];
     let warning = |file: &Path| {
-        format!(
-            "{}: locally defined symbol imported: val (defined in {}) [LNK4217]",
-            file.display(),
-            main.display()
-        )
+        format!("{}: locally defined symbol imported: val (defined in {}) [LNK4217]", file.display(), main.display())
     };
     let out = stderr(&link(&t, &inputs));
     assert!(out.contains(&warning(&a)), "{out}");
-    cc(
-        &t,
-        "a.c",
-        &format!("{import}int f(int x){{return val+x+3;}}"),
-    );
+    cc(&t, "a.c", &format!("{import}int f(int x){{return val+x+3;}}"));
     assert_patched(&link(&t, &inputs), "kept reference");
-    cc(
-        &t,
-        "c.c",
-        &format!("{import}int h(int x){{return val+x+1;}}"),
-    );
+    cc(&t, "c.c", &format!("{import}int h(int x){{return val+x+1;}}"));
     let out = link(&t, &inputs);
     assert_full(&out, "new reference", "LNK4217");
     assert!(stderr(&out).contains(&warning(&c)), "{}", stderr(&out));
@@ -781,19 +641,10 @@ fn imports_left_unreferenced_link_in_full() {
         };
         let calls: String = (0..callers).map(|i| format!("+f{i}(3)")).collect();
         let decls: String = (0..callers).map(|i| format!("int f{i}(int);")).collect();
-        let main = cc(
-            &t,
-            "m.c",
-            &format!("{decls}int entry(void){{return 0{calls};}}"),
-        );
+        let main = cc(&t, "m.c", &format!("{decls}int entry(void){{return 0{calls};}}"));
         let caller = |i: usize, body: &str| {
-            let decls =
-                "__declspec(dllimport) int ext_a(int);__declspec(dllimport) int ext_b(int);";
-            cc(
-                &t,
-                &format!("a{i}.c"),
-                &format!("{decls}int f{i}(int x){{{body}}}"),
-            )
+            let decls = "__declspec(dllimport) int ext_a(int);__declspec(dllimport) int ext_b(int);";
+            cc(&t, &format!("a{i}.c"), &format!("{decls}int f{i}(int x){{{body}}}"))
         };
         let mut inputs: Vec<PathBuf> = vec![main];
         inputs.extend((0..callers).map(|i| caller(i, "return ext_a(x)*ext_b(x);")));
@@ -828,11 +679,8 @@ fn relinks_print_the_full_links_warnings() {
     let [main, a, c] = local_import_objects(&t);
     let import = "__declspec(dllimport) extern int val;";
     let inputs: [&Path; 3] = [&main, &a, &c];
-    let warning = format!(
-        "{}: locally defined symbol imported: val (defined in {}) [LNK4217]",
-        a.display(),
-        main.display()
-    );
+    let warning =
+        format!("{}: locally defined symbol imported: val (defined in {}) [LNK4217]", a.display(), main.display());
     let warns = |out: &Output| stderr(out).matches(&warning).count();
     assert_eq!(warns(&link(&t, &inputs)), 1);
     let out = link(&t, &inputs);
@@ -842,11 +690,7 @@ fn relinks_print_the_full_links_warnings() {
     let out = link(&t, &inputs);
     assert_patched(&out, "other object");
     assert_eq!(warns(&out), 1, "other object");
-    cc(
-        &t,
-        "a.c",
-        &format!("{import}int f(int x){{return val+x+3;}}"),
-    );
+    cc(&t, "a.c", &format!("{import}int f(int x){{return val+x+3;}}"));
     let out = link(&t, &inputs);
     assert_patched(&out, "kept reference");
     assert_eq!(warns(&out), 1, "kept reference");
@@ -865,16 +709,8 @@ fn local_imports_left_unreferenced_link_in_full() {
         return;
     }
     let t = P::new();
-    let main = cc(
-        &t,
-        "m.c",
-        "int val=42;int f(int);int entry(void){return f(1);}",
-    );
-    let a = cc(
-        &t,
-        "a.c",
-        "__declspec(dllimport) extern int val;int f(int x){return val+x;}",
-    );
+    let main = cc(&t, "m.c", "int val=42;int f(int);int entry(void){return f(1);}");
+    let a = cc(&t, "a.c", "__declspec(dllimport) extern int val;int f(int x){return val+x;}");
     let inputs: [&Path; 2] = [&main, &a];
     link(&t, &inputs);
     cc(&t, "a.c", "extern int val;int f(int x){return val+x+3;}");
@@ -896,19 +732,11 @@ fn ignored_local_import_warnings_stay_ignored_on_relinks() {
     let inputs: [&Path; 3] = [&main, &a, &c];
     let link = || link_to(&t, "app", &inputs, &["/ignore:4217"]);
     let quiet = |out: &Output, context: &str| {
-        assert!(
-            !stderr(out).contains("LNK4217"),
-            "{context}: {}",
-            stderr(out)
-        );
+        assert!(!stderr(out).contains("LNK4217"), "{context}: {}", stderr(out));
     };
     quiet(&link(), "full link");
     quiet(&link(), "null link");
-    cc(
-        &t,
-        "c.c",
-        &format!("{import}int h(int x){{return val+x+1;}}"),
-    );
+    cc(&t, "c.c", &format!("{import}int h(int x){{return val+x+1;}}"));
     let out = link();
     assert_patched(&out, "new reference");
     quiet(&out, "new reference");
@@ -931,16 +759,8 @@ fn local_import_pointers_follow_moving_definitions() {
         cc(&t, "m.c", &src)
     };
     let m = main(4, 42);
-    let a = cc(
-        &t,
-        "a.c",
-        "__declspec(dllimport) extern int val;int f(int x){return val+x;}",
-    );
-    let c = cc(
-        &t,
-        "c.c",
-        "int h(int);int g(int x){return h(x)+1;}int h(int x){return x*2;}",
-    );
+    let a = cc(&t, "a.c", "__declspec(dllimport) extern int val;int f(int x){return val+x;}");
+    let c = cc(&t, "c.c", "int h(int);int g(int x){return h(x)+1;}int h(int x){return x*2;}");
     let inputs: [&Path; 3] = [&m, &a, &c];
     link(&t, &inputs);
     let check_root = |expected| {
@@ -952,24 +772,16 @@ fn local_import_pointers_follow_moving_definitions() {
         };
         let target = rva(b"val");
         let slot = rva(b"__imp_val");
-        let pointer =
-            u64::from_le_bytes(read_at_rva(&t.path("app.exe"), slot, 8).try_into().unwrap());
+        let pointer = u64::from_le_bytes(read_at_rva(&t.path("app.exe"), slot, 8).try_into().unwrap());
         assert_eq!(pointer, state.image_base + target);
-        assert_eq!(
-            read_u32(&read_at_rva(&t.path("app.exe"), target, 4), 0),
-            expected
-        );
+        assert_eq!(read_u32(&read_at_rva(&t.path("app.exe"), target, 4), 0), expected);
         slot
     };
     let slot = check_root(42);
     for (pad, value, expected) in [(400, 7, 14), (8, 40, 47)] {
         main(pad, value);
         assert_patched(&link(&t, &inputs), "moved local-import definition");
-        assert_eq!(
-            check_root(value as u32),
-            slot,
-            "existing import users keep their slot"
-        );
+        assert_eq!(check_root(value as u32), slot, "existing import users keep their slot");
         let fresh = scratch(&t, &inputs, &[]);
         for image in [t.path("app.exe"), fresh] {
             assert_exit_in_prefix(&image, &t.path("wine-local-import"), expected);
@@ -987,21 +799,10 @@ fn exporting_members_left_unneeded_by_a_patchs_new_user_link_in_full() {
         return;
     }
     let t = P::new();
-    let main = cc(
-        &t,
-        "m.c",
-        "int f(int);int h(int);int entry(void){return f(3)+h(1);}",
-    );
+    let main = cc(&t, "m.c", "int f(int);int h(int);int entry(void){return f(3)+h(1);}");
     let a = |body: &str| cc(&t, "a.c", &format!("int g(int);int f(int x){{{body}}}"));
     let c = |body: &str| cc(&t, "c.c", &format!("int g(int);int h(int x){{{body}}}"));
-    let lib = t.llvm_ar(
-        "lib.a",
-        &[&cc(
-            &t,
-            "b.c",
-            "__declspec(dllexport) int g(int x){return x+2;}",
-        )],
-    );
+    let lib = t.llvm_ar("lib.a", &[&cc(&t, "b.c", "__declspec(dllexport) int g(int x){return x+2;}")]);
     let inputs = [a("return g(x)+1;"), c("return x+1;"), main, lib];
     let inputs: Vec<&Path> = inputs.iter().map(PathBuf::as_path).collect();
     link(&t, &inputs);
@@ -1029,16 +830,8 @@ fn compile_mingw(t: &P, name: &str, src: &str) {
 
 fn local_import_objects(t: &P) -> [PathBuf; 3] {
     [
-        cc(
-            t,
-            "m.c",
-            "int val=42;int f(int);int h(int);int entry(void){return f(1)+h(2);}",
-        ),
-        cc(
-            t,
-            "a.c",
-            "__declspec(dllimport) extern int val;int f(int x){return val+x;}",
-        ),
+        cc(t, "m.c", "int val=42;int f(int);int h(int);int entry(void){return f(1)+h(2);}"),
+        cc(t, "a.c", "__declspec(dllimport) extern int val;int f(int x){return val+x;}"),
         cc(t, "c.c", "int h(int x){return x+1;}"),
     ]
 }
@@ -1050,17 +843,12 @@ fn sentinel(exe: &Path) -> (u16, usize) {
         .split("Section {")
         .find(|section| section.contains("Name: .sent "))
         .and_then(|section| {
-            let line = section
-                .lines()
-                .find(|line| line.trim().starts_with("VirtualAddress:"))?;
+            let line = section.lines().find(|line| line.trim().starts_with("VirtualAddress:"))?;
             u64::from_str_radix(line.trim().strip_prefix("VirtualAddress: 0x")?, 16).ok()
         })
         .expect("a .sent section");
     let bytes = read_at_rva(exe, rva, 2);
-    (
-        u16::from_le_bytes([bytes[0], bytes[1]]),
-        sections.matches("Name: ").count(),
-    )
+    (u16::from_le_bytes([bytes[0], bytes[1]]), sections.matches("Name: ").count())
 }
 
 /// MSVC's SECTION sentinel for an absolute or header symbol counts the
@@ -1078,11 +866,7 @@ fn section_sentinels_link_in_full() {
         format!(
             ".text\n.globl entry\nentry:\n call helper\n ret\n\
              .section .sent,\"dr\"\n{}.short 0\n",
-            if sentinel {
-                ".secidx __ImageBase\n"
-            } else {
-                ".short 0\n"
-            }
+            if sentinel { ".secidx __ImageBase\n" } else { ".short 0\n" }
         )
     };
     let helper = |pointer: bool| {
@@ -1110,10 +894,7 @@ fn section_sentinels_link_in_full() {
     let (value, count) = sentinel(&t.path("app.exe"));
     assert!(readobj(&["--sections"], &t.path("app.exe")).contains("Name: .reloc "));
     assert_eq!(usize::from(value), count + 1);
-    assert_eq!(
-        sentinel(&scratch(&t, &[&entry, &object], &[])),
-        (value, count)
-    );
+    assert_eq!(sentinel(&scratch(&t, &[&entry, &object], &[])), (value, count));
     // A patch that brings a sentinel in links in full too.
     helper(false);
     cc(&t, "entry.s", &entry_source(false));
@@ -1122,10 +903,7 @@ fn section_sentinels_link_in_full() {
     helper(true);
     let out = link(&t, &[&entry, &object]);
     assert_full(&out, "a new sentinel", "SECTION relocation");
-    assert_eq!(
-        sentinel(&t.path("app.exe")),
-        sentinel(&scratch(&t, &[&entry, &object], &[]))
-    );
+    assert_eq!(sentinel(&t.path("app.exe")), sentinel(&scratch(&t, &[&entry, &object], &[])));
 }
 
 /// The FIDs of a /GUARD:CF image whose `_load_config_used` is in
@@ -1133,8 +911,7 @@ fn section_sentinels_link_in_full() {
 fn fids(exe: &Path) -> Vec<u32> {
     let directory = pe_data_directory(exe, 10);
     let config = read_at_rva(exe, u64::from(directory.0), 0x94);
-    let u64_at =
-        |at: usize| u64::from(read_u32(&config, at)) | u64::from(read_u32(&config, at + 4)) << 32;
+    let u64_at = |at: usize| u64::from(read_u32(&config, at)) | u64::from(read_u32(&config, at + 4)) << 32;
     let count = u64_at(0x88) as usize;
     let table = u64_at(0x80) - 0x1_4000_0000;
     let bytes = read_at_rva(exe, table, count * 4);
@@ -1173,11 +950,7 @@ fn guard_fids_of_uninstrumented_objects_need_function_definitions() {
                 ".text\n.globl func\n.def func; .scl 2; .type 32; .endef\nfunc:\n{} ret\n\
                  .globl label\n{}label:\n ret\n",
                 " nop\n".repeat(pad),
-                if typed {
-                    ".def label; .scl 2; .type 32; .endef\n"
-                } else {
-                    ""
-                }
+                if typed { ".def label; .scl 2; .type 32; .endef\n" } else { "" }
             ),
         )
     };
@@ -1190,16 +963,9 @@ fn guard_fids_of_uninstrumented_objects_need_function_definitions() {
     assert_eq!(before.len(), 2, "{before:x?}");
     target(false, 1);
     assert_patched(&link_to(&t, "app", &objects, &guard), "types kept");
-    assert_eq!(
-        fids(&t.path("app.exe")),
-        fids(&scratch(&t, &objects, &guard))
-    );
+    assert_eq!(fids(&t.path("app.exe")), fids(&scratch(&t, &objects, &guard)));
     target(true, 1);
-    assert_full(
-        &link_to(&t, "app", &objects, &guard),
-        "label typed",
-        "CFG function",
-    );
+    assert_full(&link_to(&t, "app", &objects, &guard), "label typed", "CFG function");
     let after = fids(&t.path("app.exe"));
     assert_eq!(after.len(), 3, "{after:x?}");
     assert_eq!(after, fids(&scratch(&t, &objects, &guard)));
@@ -1219,11 +985,7 @@ fn new_references_to_names_a_later_object_defines_link_in_full() {
             continue;
         }
         let t = P::new();
-        let member = cc(
-            &t,
-            "ma.c",
-            "__declspec(selectany) int s_ma = 1; int ma_marker = 0x5a5a5a5a;",
-        );
+        let member = cc(&t, "ma.c", "__declspec(selectany) int s_ma = 1; int ma_marker = 0x5a5a5a5a;");
         let lib = if thin {
             let lib = t.path("l.lib");
             assert_ok(
@@ -1238,29 +1000,15 @@ fn new_references_to_names_a_later_object_defines_link_in_full() {
         } else {
             t.llvm_lib("l.lib", &[&member])
         };
-        let later = cc(
-            &t,
-            "z.c",
-            "__declspec(selectany) int s_ma = 7; int other(void){return 3;}",
-        );
-        let main = |body: &str| {
-            cc(
-                &t,
-                "me.c",
-                &format!("extern int s_ma; int other(void); int entry(void){{{body}}}"),
-            )
-        };
+        let later = cc(&t, "z.c", "__declspec(selectany) int s_ma = 7; int other(void){return 3;}");
+        let main = |body: &str| cc(&t, "me.c", &format!("extern int s_ma; int other(void); int entry(void){{{body}}}"));
         let me = main("return other()+1;");
         let inputs: [&Path; 3] = [&me, &lib, &later];
         link(&t, &inputs);
         main("return other()+2;");
         assert_patched(&link(&t, &inputs), "no new reference");
         main("return other()+s_ma;");
-        assert_full(
-            &link(&t, &inputs),
-            "new reference",
-            "new reference may pull",
-        );
+        assert_full(&link(&t, &inputs), "new reference", "new reference may pull");
         let marker = 0x5a5a_5a5au32.to_le_bytes();
         let app = fs::read(t.path("app.exe")).unwrap();
         assert!(app.windows(4).any(|window| window == marker));

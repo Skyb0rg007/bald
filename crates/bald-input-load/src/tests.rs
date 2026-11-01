@@ -7,11 +7,7 @@ fn context(storage: &LinkStorage, dependencies: bool) -> InputContext<'_> {
 fn no_mappings_skip_the_shard_locks() {
     let storage = LinkStorage::new();
     let context = context(&storage, false);
-    let guards = context
-        .mapped_inputs
-        .iter()
-        .map(|shard| shard.lock().unwrap())
-        .collect::<Vec<_>>();
+    let guards = context.mapped_inputs.iter().map(|shard| shard.lock().unwrap()).collect::<Vec<_>>();
     assert_eq!(context.input_page_chunks(), (Vec::new(), 0));
     drop(guards);
 }

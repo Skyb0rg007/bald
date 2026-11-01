@@ -115,14 +115,8 @@ where
     fn split_at(self, index: usize) -> (Self, Self) {
         let (left, right) = self.base.split_at(index);
         (
-            EnumerateProducer {
-                base: left,
-                offset: self.offset,
-            },
-            EnumerateProducer {
-                base: right,
-                offset: self.offset + index,
-            },
+            EnumerateProducer { base: left, offset: self.offset },
+            EnumerateProducer { base: right, offset: self.offset + index },
         )
     }
 }

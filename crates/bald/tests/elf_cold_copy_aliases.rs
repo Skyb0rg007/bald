@@ -19,30 +19,15 @@ fn library(t: &TestDir, name: &str, source: &str) -> PathBuf {
     let src = t.path(&format!("{name}.c"));
     std::fs::write(&src, source).unwrap();
     let library = t.path(&format!("lib{name}.so"));
-    output_ok(
-        Command::new("cc")
-            .args(["-shared", "-fPIC", "-o"])
-            .arg(&library)
-            .arg(src),
-        "compile reference DSO",
-    );
+    output_ok(Command::new("cc").args(["-shared", "-fPIC", "-o"]).arg(&library).arg(src), "compile reference DSO");
     library
 }
 
-fn link(
-    t: &TestDir,
-    object: &Path,
-    libraries: &[&Path],
-    options: &[&str],
-    reference: bool,
-    threads: usize,
-) -> PathBuf {
+fn link(t: &TestDir, object: &Path, libraries: &[&Path], options: &[&str], reference: bool, threads: usize) -> PathBuf {
     let exe = t.path("consumer");
     let mut command = Command::new("cc");
     if !reference {
-        command
-            .arg(format!("-B{}", bald_as_ld(t).display()))
-            .arg(format!("-Wl,--no-fork,--threads={threads}"));
+        command.arg(format!("-B{}", bald_as_ld(t).display())).arg(format!("-Wl,--no-fork,--threads={threads}"));
     }
     output_ok(
         command
@@ -81,11 +66,7 @@ fn copy_aliases_do_not_replace_regular_definitions() {
         "int data=7; extern int other __attribute__((alias(\"data\")));\n\
          int get(void) { return other; }\n",
     );
-    for definition in [
-        "int other=23;",
-        "int other;",
-        "int other __attribute__((weak))=23;",
-    ] {
+    for definition in ["int other=23;", "int other;", "int other __attribute__((weak))=23;"] {
         let object = t.obj(
             "main.c",
             &format!(
@@ -119,11 +100,7 @@ fn copy_aliases_respect_retained_library_precedence() {
         return;
     }
     let mut t = TestDir::new();
-    let early = library(
-        &t,
-        "early",
-        "int other=23; int early_get(void) { return other; }\n",
-    );
+    let early = library(&t, "early", "int other=23; int early_get(void) { return other; }\n");
     let data = library(
         &t,
         "data",
@@ -132,20 +109,12 @@ fn copy_aliases_respect_retained_library_precedence() {
     );
     // `other` has no object-file reference in the first two cases. It still
     // must not be synthesized over an earlier retained DSO's definition.
-    for (earlier, retained, referenced) in [
-        (true, true, false),
-        (true, true, true),
-        (false, true, false),
-        (false, true, true),
-        (true, false, false),
-    ] {
+    for (earlier, retained, referenced) in
+        [(true, true, false), (true, true, true), (false, true, false), (false, true, true), (true, false, false)]
+    {
         let expected = if earlier && retained { 23 } else { 7 };
         let call = if retained { "early_get()" } else { "get()" };
-        let check = if referenced {
-            format!("other=={expected} && ")
-        } else {
-            String::new()
-        };
+        let check = if referenced { format!("other=={expected} && ") } else { String::new() };
         let object = t.obj(
             "main.c",
             &format!(
@@ -154,22 +123,14 @@ fn copy_aliases_respect_retained_library_precedence() {
             ),
             &["-fno-pic"],
         );
-        let libraries: [&Path; 2] = if earlier {
-            [&early, &data]
-        } else {
-            [&data, &early]
-        };
+        let libraries: [&Path; 2] = if earlier { [&early, &data] } else { [&data, &early] };
         for hash in ["sysv", "gnu", "both"] {
             for (reference, threads) in [(true, 1), (false, 1), (false, 8)] {
                 let exe = link(
                     &t,
                     &object,
                     &libraries,
-                    &[
-                        "-no-pie",
-                        "-Wl,--as-needed",
-                        &format!("-Wl,--hash-style={hash}"),
-                    ],
+                    &["-no-pie", "-Wl,--as-needed", &format!("-Wl,--hash-style={hash}")],
                     reference,
                     threads,
                 );

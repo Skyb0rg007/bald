@@ -26,26 +26,17 @@ fn run(triple: &str, arm: bool) {
     let dir = temp.path();
     std::fs::create_dir(dir.join("scratch")).unwrap();
     for (step, grow) in [false, true, false].into_iter().enumerate() {
-        let first = if grow {
-            ".cfi_escape 0x0e,0x10,0x0a,0x0b,0x0e,0x08\n"
-        } else {
-            ""
-        };
-        let body = if arm {
-            "mov w0,#3\nret"
-        } else {
-            "mov $3,%eax\nret"
-        };
+        let first = if grow { ".cfi_escape 0x0e,0x10,0x0a,0x0b,0x0e,0x08\n" } else { "" };
+        let body = if arm { "mov w0,#3\nret" } else { "mov $3,%eax\nret" };
         let mut source = String::new();
         for (i, name) in ["entry", "fixed1", "fixed2"].into_iter().enumerate() {
-            source.push_str(&format!(".section .text.{name},\"ax\"\n.globl {name}\n{name}:\n.cfi_startproc\n{}{body}\n.cfi_endproc\n", if i == 0 {first} else {""}));
+            source.push_str(&format!(
+                ".section .text.{name},\"ax\"\n.globl {name}\n{name}:\n.cfi_startproc\n{}{body}\n.cfi_endproc\n",
+                if i == 0 { first } else { "" }
+            ));
         }
         std::fs::write(dir.join("input.s"), source).unwrap();
-        checked(
-            Command::new("clang")
-                .current_dir(dir)
-                .args(["-target", triple, "-c", "input.s", "-o", "input.o"]),
-        );
+        checked(Command::new("clang").current_dir(dir).args(["-target", triple, "-c", "input.s", "-o", "input.o"]));
         if step > 0 {
             std::fs::remove_file(dir.join("out")).unwrap();
         }
@@ -55,22 +46,12 @@ fn run(triple: &str, arm: bool) {
                 .lines()
                 .find(|line| line.contains("incremental icf-candidates: reused "))
                 .unwrap_or_else(|| panic!("{log}"));
-            let count: usize = line
-                .split("reused ")
-                .nth(1)
-                .unwrap()
-                .split_whitespace()
-                .next()
-                .unwrap()
-                .parse()
-                .unwrap();
+            let count: usize =
+                line.split("reused ").nth(1).unwrap().split_whitespace().next().unwrap().parse().unwrap();
             assert!(count >= 2, "{triple}: {log}");
         }
         link(dir, true);
-        assert_eq!(
-            std::fs::read(dir.join("out")).unwrap(),
-            std::fs::read(dir.join("scratch/out")).unwrap()
-        );
+        assert_eq!(std::fs::read(dir.join("out")).unwrap(), std::fs::read(dir.join("scratch/out")).unwrap());
     }
 }
 #[test]
@@ -86,15 +67,7 @@ fn arm_unwind_record_growth() {
 fn lld_cached_candidates_merge_after_code_edits() {
     let temp = bald_test_support_incremental::fixture();
     let dir = temp.path();
-    let args = [
-        "--no-fork",
-        "--threads=1",
-        "--stats",
-        "--icf=all",
-        "-e",
-        "entry",
-        "input.o",
-    ];
+    let args = ["--no-fork", "--threads=1", "--stats", "--icf=all", "-e", "entry", "input.o"];
     for value in [1, 2, 1, 3, 1] {
         let mut source = String::new();
         for (name, number) in [("entry", 0), ("f", 1), ("g", value)] {
@@ -103,11 +76,7 @@ fn lld_cached_candidates_merge_after_code_edits() {
         bald_test_support_incremental::compile(dir, "x86_64-linux-gnu", "input", &source, false);
         let linker = dir.join("ld.lld");
         if !linker.exists() {
-            bald_test_support_base::fs::make_file_link(
-                bald_test_support_base::bald_executable(),
-                &linker,
-            )
-            .unwrap();
+            bald_test_support_base::fs::make_file_link(bald_test_support_base::bald_executable(), &linker).unwrap();
         }
         for fresh in [false, true] {
             checked(
@@ -118,9 +87,6 @@ fn lld_cached_candidates_merge_after_code_edits() {
                     .env("BALD_CACHE", cache(dir, fresh)),
             );
         }
-        assert_eq!(
-            std::fs::read(dir.join("out")).unwrap(),
-            std::fs::read(dir.join("scratch/out")).unwrap()
-        );
+        assert_eq!(std::fs::read(dir.join("out")).unwrap(), std::fs::read(dir.join("scratch/out")).unwrap());
     }
 }

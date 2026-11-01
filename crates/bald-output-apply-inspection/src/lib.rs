@@ -1,9 +1,8 @@
 //! LLD keeps original fields of forbidden relocations in inspection images.
 use anyhow::Result;
 use bald_elf_types::{
-    Arch, R_X86_64_8, R_X86_64_16, R_X86_64_32, R_X86_64_32S, R_X86_64_64, R_X86_64_GOTOFF64,
-    R_X86_64_PC8, R_X86_64_PC16, R_X86_64_PC32, R_X86_64_PC64, R_X86_64_TPOFF32, R_X86_64_TPOFF64,
-    SHF_ALLOC, SHF_WRITE,
+    Arch, R_X86_64_8, R_X86_64_16, R_X86_64_32, R_X86_64_32S, R_X86_64_64, R_X86_64_GOTOFF64, R_X86_64_PC8,
+    R_X86_64_PC16, R_X86_64_PC32, R_X86_64_PC64, R_X86_64_TPOFF32, R_X86_64_TPOFF64, SHF_ALLOC, SHF_WRITE,
 };
 use bald_error::implementation::{integer_context as int_context, missing};
 use bald_input_types::ObjectFile;
@@ -26,11 +25,7 @@ pub fn restore_fields(
     }
     let relas = obj.relas_scratch(section)?;
     for rela in relas.view().iter() {
-        if layout
-            .deletions
-            .section(job.section)
-            .is_some_and(|deletions| deletions.erased(rela.r_offset))
-        {
+        if layout.deletions.section(job.section).is_some_and(|deletions| deletions.erased(rela.r_offset)) {
             continue;
         }
         if !matches!(
@@ -51,9 +46,8 @@ pub fn restore_fields(
             continue;
         }
         let index = rela.sym() as usize;
-        let global = index
-            .checked_sub(obj.first_global)
-            .map(|index| resolution.file_globals[job.section.file().index()][index]);
+        let global =
+            index.checked_sub(obj.first_global).map(|index| resolution.file_globals[job.section.file().index()][index]);
         let global_flags = global.map_or(0, |global| layout.global_flags[global.index()]);
         let width = match rela.rtype() {
             R_X86_64_TPOFF32 | R_X86_64_TPOFF64 if layout.shared => {
@@ -63,15 +57,11 @@ pub fn restore_fields(
                     8
                 }
             }
-            R_X86_64_8 | R_X86_64_16 | R_X86_64_32 | R_X86_64_32S
-                if layout.pie || layout.shared =>
-            {
+            R_X86_64_8 | R_X86_64_16 | R_X86_64_32 | R_X86_64_32S if layout.pie || layout.shared => {
                 let moving = if global.is_some() {
                     global_flags & (GF_BASE_REL | GF_DYNAMIC | GF_INTERPOSABLE) != 0
                 } else {
-                    obj.symbols
-                        .get(index)
-                        .is_some_and(|symbol| !symbol.is_abs() && !symbol.is_undef())
+                    obj.symbols.get(index).is_some_and(|symbol| !symbol.is_abs() && !symbol.is_undef())
                 };
                 if !moving {
                     continue;
@@ -91,9 +81,7 @@ pub fn restore_fields(
                 let moving = if global.is_some() {
                     global_flags & (GF_BASE_REL | GF_DYNAMIC | GF_INTERPOSABLE) != 0
                 } else {
-                    obj.symbols
-                        .get(index)
-                        .is_some_and(|symbol| !symbol.is_abs() && !symbol.is_undef())
+                    obj.symbols.get(index).is_some_and(|symbol| !symbol.is_abs() && !symbol.is_undef())
                 };
                 if !moving {
                     continue;

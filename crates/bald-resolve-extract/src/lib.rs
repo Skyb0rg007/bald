@@ -27,19 +27,11 @@ pub fn select_raw_recorded<'link>(
     roots: Roots<'_>,
     why: Option<&mut Vec<WhyExtract<'link>>>,
 ) -> Result<Option<Selection>> {
-    if files
-        .iter()
-        .any(|file| matches!(file, RawInput::Lto(unit) if unit.syms.is_none()))
-    {
+    if files.iter().any(|file| matches!(file, RawInput::Lto(unit) if unit.syms.is_none())) {
         return Ok(None);
     }
-    let roots = Roots {
-        lto: LtoObjects::default(),
-        ..roots
-    };
-    Ok(Some(engine::select_live_inputs(
-        storage, files, roots, None, None, why,
-    )?))
+    let roots = Roots { lto: LtoObjects::default(), ..roots };
+    Ok(Some(engine::select_live_inputs(storage, files, roots, None, None, why)?))
 }
 /// Select ordinary archive members directly from the expansion table while pipelining parses into the materializer's indexed slots.
 pub fn select_live_raw_pipelined<'link>(

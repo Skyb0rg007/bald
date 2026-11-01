@@ -12,22 +12,13 @@ pub struct EmptySections {
 }
 impl EmptySections {
     /// Record the evaluated address and frontend-specific ALIGNOF value.
-    pub fn remember(
-        &mut self,
-        name: &[u8],
-        (address, alignment): (u64, u64),
-        query_alignment: bool,
-    ) {
-        self.alignments
-            .insert(name.to_vec(), if query_alignment { alignment } else { 0 });
+    pub fn remember(&mut self, name: &[u8], (address, alignment): (u64, u64), query_alignment: bool) {
+        self.alignments.insert(name.to_vec(), if query_alignment { alignment } else { 0 });
         self.listed.insert(name.to_vec(), (address, alignment));
     }
 
     pub fn new(made: &'static [(&'static [u8], u64)]) -> Self {
-        Self {
-            made,
-            ..Self::default()
-        }
+        Self { made, ..Self::default() }
     }
     pub fn made(arch: bald_elf_types::Arch) -> &'static [(&'static [u8], u64)] {
         bald_script_symbol_types::snapshots::made_sections(arch)
@@ -40,9 +31,5 @@ impl EmptySections {
 
 /// Removed GNU descriptions without an address never change the live counter.
 pub fn absent_dot(lld: bool, assignments: bool, addressed: bool, before: u64, body: u64) -> u64 {
-    if (lld && !assignments) || (!lld && !addressed) {
-        before
-    } else {
-        body
-    }
+    if (lld && !assignments) || (!lld && !addressed) { before } else { body }
 }

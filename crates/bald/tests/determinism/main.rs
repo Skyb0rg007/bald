@@ -29,11 +29,7 @@ use std::path::Path;
 /// `BALD_DETERMINISM_KEEP=1` for a look at what was linked.
 fn work_dir() -> tempfile::TempDir {
     let keep = std::env::var_os("BALD_DETERMINISM_KEEP").is_some_and(|v| v != "0");
-    let dir = tempfile::Builder::new()
-        .prefix("bald-determinism-")
-        .disable_cleanup(keep)
-        .tempdir()
-        .unwrap();
+    let dir = tempfile::Builder::new().prefix("bald-determinism-").disable_cleanup(keep).tempdir().unwrap();
     if keep {
         eprintln!("keeping {}", dir.path().display());
     }
@@ -42,37 +38,22 @@ fn work_dir() -> tempfile::TempDir {
 
 fn size(mode: &Mode) -> Size {
     if mode.long {
-        Size {
-            units: 64,
-            functions: 200,
-            cxx_units: 12,
-        }
+        Size { units: 64, functions: 200, cxx_units: 12 }
     } else {
-        Size {
-            units: 10,
-            functions: 30,
-            cxx_units: 3,
-        }
+        Size { units: 10, functions: 30, cxx_units: 3 }
     }
 }
 
 /// Links through a GCC driver: `driver args` resolved to bald's own command
 /// line with `-###`, each written to `out/<name>`.
-fn driver_links(
-    dir: &Path,
-    driver: &str,
-    objects: &[std::path::PathBuf],
-    links: &[(&str, &[&str])],
-) -> Vec<Link> {
+fn driver_links(dir: &Path, driver: &str, objects: &[std::path::PathBuf], links: &[(&str, &[&str])]) -> Vec<Link> {
     links
         .iter()
         .map(|(name, flags)| {
             let output = dir.join("out").join(name);
             let map = dir.join("out").join(format!("{name}.map"));
-            let mut args: Vec<String> = strings(flags)
-                .into_iter()
-                .map(|flag| flag.replace("@MAP@", &map.display().to_string()))
-                .collect();
+            let mut args: Vec<String> =
+                strings(flags).into_iter().map(|flag| flag.replace("@MAP@", &map.display().to_string())).collect();
             args.extend(strings(objects));
             args.extend(["-o".into(), output.display().to_string()]);
             let args: Vec<&str> = args.iter().map(String::as_str).collect();
@@ -81,11 +62,7 @@ fn driver_links(
                 dir: dir.to_owned(),
                 args: driver_link_line(driver, &args, dir),
                 output,
-                extra: if flags.iter().any(|f| f.contains("@MAP@")) {
-                    vec![map]
-                } else {
-                    Vec::new()
-                },
+                extra: if flags.iter().any(|f| f.contains("@MAP@")) { vec![map] } else { Vec::new() },
                 threads: Threads::Gnu,
             }
         })
@@ -116,27 +93,14 @@ fn elf_x86_64() {
         &sources,
         &["gcc"],
         &["g++"],
-        &[
-            "-g",
-            "-ggnu-pubnames",
-            "-O1",
-            "-fPIC",
-            "-ffunction-sections",
-            "-fdata-sections",
-        ],
+        &["-g", "-ggnu-pubnames", "-O1", "-fPIC", "-ffunction-sections", "-fdata-sections"],
     );
     let mut links = driver_links(
         dir,
         "g++",
         &objects,
         &[
-            (
-                "pie-gc-icf-relr",
-                &[
-                    "-pie",
-                    "-Wl,--gc-sections,--icf=all,--build-id,-z,pack-relative-relocs",
-                ],
-            ),
+            ("pie-gc-icf-relr", &["-pie", "-Wl,--gc-sections,--icf=all,--build-id,-z,pack-relative-relocs"]),
             (
                 // RELR whose growth shifts the sections after it unevenly.
                 "pie-relr-noseparate-code",
@@ -144,34 +108,17 @@ fn elf_x86_64() {
             ),
             (
                 "pie-gdb-index-zlib",
-                &[
-                    "-pie",
-                    "-Wl,--gdb-index,--compress-debug-sections=zlib,--emit-relocs",
-                    "-Wl,-Map=@MAP@",
-                ],
+                &["-pie", "-Wl,--gdb-index,--compress-debug-sections=zlib,--emit-relocs", "-Wl,-Map=@MAP@"],
             ),
-            (
-                "shared-zstd",
-                &[
-                    "-shared",
-                    "-Wl,--compress-debug-sections=zstd,--build-id=sha1,--hash-style=both",
-                ],
-            ),
+            ("shared-zstd", &["-shared", "-Wl,--compress-debug-sections=zstd,--build-id=sha1,--hash-style=both"]),
         ],
     );
     let out = dir.join("out");
     links.push(Link {
         name: "relocatable".into(),
         dir: dir.to_owned(),
-        args: [
-            vec![
-                "-r".into(),
-                "-o".into(),
-                out.join("relocatable.o").display().to_string(),
-            ],
-            strings(&objects),
-        ]
-        .concat(),
+        args: [vec!["-r".into(), "-o".into(), out.join("relocatable.o").display().to_string()], strings(&objects)]
+            .concat(),
         output: out.join("relocatable.o"),
         extra: Vec::new(),
         threads: Threads::Gnu,
@@ -183,15 +130,7 @@ fn elf_x86_64() {
         &free,
         &["gcc"],
         &["g++"],
-        &[
-            "-g",
-            "-O1",
-            "-DNO_TLS",
-            "-fno-pic",
-            "-fno-stack-protector",
-            "-ffunction-sections",
-            "-fdata-sections",
-        ],
+        &["-g", "-O1", "-DNO_TLS", "-fno-pic", "-fno-stack-protector", "-ffunction-sections", "-fdata-sections"],
     );
     let script = dir.join("script.ld");
     std::fs::write(
@@ -239,18 +178,8 @@ fn elf_cross(prefix: &str, extra: &[&str]) {
     let work = work_dir();
     let dir = work.path();
     let sources = corpus::write(&dir.join("src"), size(&mode), true, true);
-    let objects = compile(
-        &sources,
-        &[&gcc],
-        &[&gxx],
-        &[
-            "-g",
-            "-O1",
-            "-fPIC",
-            "-ffunction-sections",
-            "-fdata-sections",
-        ],
-    );
+    let objects =
+        compile(&sources, &[&gcc], &[&gxx], &["-g", "-O1", "-fPIC", "-ffunction-sections", "-fdata-sections"]);
     let flags = [&["-pie", "-Wl,--gc-sections,--build-id"][..], extra].concat();
     let name = format!("{prefix}pie");
     let links = driver_links(dir, &gxx, &objects, &[(&name, &flags)]);
@@ -259,18 +188,12 @@ fn elf_cross(prefix: &str, extra: &[&str]) {
 
 #[test]
 fn elf_aarch64() {
-    elf_cross(
-        "aarch64-linux-gnu-",
-        &["-Wl,--icf=all,-z,pack-relative-relocs"],
-    );
+    elf_cross("aarch64-linux-gnu-", &["-Wl,--icf=all,-z,pack-relative-relocs"]);
 }
 
 #[test]
 fn elf_riscv64() {
-    elf_cross(
-        "riscv64-linux-gnu-",
-        &["-Wl,--compress-debug-sections=zlib,-z,pack-relative-relocs,-z,noseparate-code"],
-    );
+    elf_cross("riscv64-linux-gnu-", &["-Wl,--compress-debug-sections=zlib,-z,pack-relative-relocs,-z,noseparate-code"]);
 }
 
 #[test]
@@ -300,22 +223,14 @@ fn pe_mingw() {
     let work = work_dir();
     let dir = work.path();
     let sources = corpus::write(&dir.join("src"), size(&mode), true, true);
-    let objects = compile(
-        &sources,
-        &[gcc],
-        &[gxx],
-        &["-g", "-O1", "-ffunction-sections", "-fdata-sections"],
-    );
+    let objects = compile(&sources, &[gcc], &[gxx], &["-g", "-O1", "-ffunction-sections", "-fdata-sections"]);
     let implib = dir.join("out/libdet.dll.a");
     let implib_flag = format!("-Wl,--out-implib,{}", implib.display());
     let mut links = driver_links(
         dir,
         gxx,
         &objects,
-        &[
-            ("app.exe", &["-Wl,--gc-sections"]),
-            ("det.dll", &["-shared", &implib_flag]),
-        ],
+        &[("app.exe", &["-Wl,--gc-sections"]), ("det.dll", &["-shared", &implib_flag])],
     );
     links[1].extra.push(implib);
     run_all(&links, &mode);
@@ -340,26 +255,14 @@ fn wasm32() {
         &sources,
         &["clang", "--target=wasm32"],
         &["clang++", "--target=wasm32"],
-        &[
-            "-g",
-            "-O1",
-            "-DNO_TLS",
-            "-ffunction-sections",
-            "-fdata-sections",
-        ],
+        &["-g", "-O1", "-DNO_TLS", "-ffunction-sections", "-fdata-sections"],
     );
     let output = dir.join("out/det.wasm");
     let links = [Link {
         name: "wasm".into(),
         dir: dir.to_owned(),
         args: [
-            strings(&[
-                "--wasm",
-                "--no-entry",
-                "--export=det_entry",
-                "--gc-sections",
-                "-o",
-            ]),
+            strings(&["--wasm", "--no-entry", "--export=det_entry", "--gc-sections", "-o"]),
             vec![output.display().to_string()],
             strings(&objects),
         ]
@@ -383,24 +286,9 @@ fn macho_arm64() {
     let dir = work.path();
     let sources = corpus::write(&dir.join("src"), size(&mode), true, false);
     let target = "--target=arm64-apple-macos11";
-    let objects = compile(
-        &sources,
-        &["clang", target],
-        &["clang++", target],
-        &["-g", "-O1"],
-    );
+    let objects = compile(&sources, &["clang", target], &["clang++", target], &["-g", "-O1"]);
     let sdk = Sdk::or_stand_in();
-    let base = [
-        "-arch",
-        "arm64",
-        "-platform_version",
-        "macos",
-        "11.0",
-        "11.0",
-        "-syslibroot",
-        &sdk.path,
-        "-lSystem",
-    ];
+    let base = ["-arch", "arm64", "-platform_version", "macos", "11.0", "11.0", "-syslibroot", &sdk.path, "-lSystem"];
     let out = dir.join("out");
     let link = |name: &str, flags: &[&str]| Link {
         name: name.into(),
@@ -416,12 +304,7 @@ fn macho_arm64() {
         extra: Vec::new(),
         threads: Threads::Ld64,
     };
-    let links = [
-        link("app", &["-dead_strip"]),
-        link(
-            "libdet.dylib",
-            &["-dylib", "-install_name", "@rpath/libdet.dylib"],
-        ),
-    ];
+    let links =
+        [link("app", &["-dead_strip"]), link("libdet.dylib", &["-dylib", "-install_name", "@rpath/libdet.dylib"])];
     run_all(&links, &mode);
 }

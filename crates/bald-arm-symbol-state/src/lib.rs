@@ -33,9 +33,7 @@ pub fn place_policy(
             non_function(files[id.file.index()].symbols[id.sym.index()].sym_type()).then_some(true)
         }
         bald_resolve_types::Definition::Absolute { sym_type, .. }
-        | bald_resolve_types::Definition::Dynamic { sym_type, .. } => {
-            non_function(sym_type).then_some(lld)
-        }
+        | bald_resolve_types::Definition::Dynamic { sym_type, .. } => non_function(sym_type).then_some(lld),
         bald_resolve_types::Definition::LinkerDefined => Some(lld),
         bald_resolve_types::Definition::Common { .. }
         | bald_resolve_types::Definition::WeakUndef

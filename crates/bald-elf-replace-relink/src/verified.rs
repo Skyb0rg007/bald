@@ -30,11 +30,7 @@ fn scope(generation: [u8; 16], output: CacheOutputIdentity) -> Vec<u8> {
     bytes.extend_from_slice(CacheHeader::output_identity_patch(output).bytes());
     bytes
 }
-fn decode(
-    data: &[u8],
-    generation: [u8; 16],
-    output: CacheOutputIdentity,
-) -> Option<Vec<(String, u64)>> {
+fn decode(data: &[u8], generation: [u8; 16], output: CacheOutputIdentity) -> Option<Vec<(String, u64)>> {
     let end = data.len().checked_sub(8)?;
     let (payload, check) = data.split_at(end);
     if probe_hash(payload).to_le_bytes() != check {
@@ -42,8 +38,7 @@ fn decode(
     }
     let tag = scope(generation, output);
     let state = State::decode(payload.strip_prefix(tag.as_slice())?)?;
-    (state.generation == generation && state.output_size == output.identity().size)
-        .then_some(state.unchanged)
+    (state.generation == generation && state.output_size == output.identity().size).then_some(state.unchanged)
 }
 pub(super) fn load(cache: &Path, loaded: &Loaded<'_>) -> Vec<(String, u64)> {
     let read = || {
@@ -63,12 +58,7 @@ pub(super) fn load(cache: &Path, loaded: &Loaded<'_>) -> Vec<(String, u64)> {
 #[test]
 fn ledgers_bind_generation_output_and_every_encoded_byte() {
     let output = CacheOutputIdentity::new(
-        bald_input_name::MetadataIdentity {
-            size: 4096,
-            mtime_ns: 123,
-            inode: 45,
-            device: 6,
-        },
+        bald_input_name::MetadataIdentity { size: 4096, mtime_ns: 123, inode: 45, device: 6 },
         789,
     );
     let state = State {
@@ -80,16 +70,11 @@ fn ledgers_bind_generation_output_and_every_encoded_byte() {
     let mut data = scope(state.generation, output);
     data.extend_from_slice(&state.encode());
     data.extend_from_slice(&probe_hash(&data).to_le_bytes());
-    assert_eq!(
-        decode(&data, state.generation, output),
-        Some(state.unchanged)
-    );
+    assert_eq!(decode(&data, state.generation, output), Some(state.unchanged));
     assert!(decode(&data, [8; 16], output).is_none());
     let moved = CacheOutputIdentity::new(output.identity(), 790);
     assert!(decode(&data, [7; 16], moved).is_none());
-    let resealed = output.with_digest(Some(bald_input_cache_format::OutputDigest::new(
-        None, [3; 20],
-    )));
+    let resealed = output.with_digest(Some(bald_input_cache_format::OutputDigest::new(None, [3; 20])));
     assert!(decode(&data, [7; 16], resealed).is_none());
     for i in 0..data.len() {
         let mut damaged = data.clone();
@@ -115,8 +100,7 @@ pub(super) fn save(cache: CacheCommit<'_>, loaded: &Loaded<'_>, members: &[(Stri
         if data.len() as u64 > LIMIT {
             return None;
         }
-        bald_atomic_write::replace_with(&path(cache.cache_path()?), |file| file.write_all(&data))
-            .ok()
+        bald_atomic_write::replace_with(&path(cache.cache_path()?), |file| file.write_all(&data)).ok()
     };
     let _ = write();
 }

@@ -12,30 +12,22 @@ impl CacheLayout {
 
     pub fn take(&mut self, len: usize) -> std::io::Result<usize> {
         let start = self.0;
-        self.0 = start
-            .checked_add(len)
-            .ok_or_else(|| std::io::Error::other("cache layout size overflow"))?;
+        self.0 = start.checked_add(len).ok_or_else(|| std::io::Error::other("cache layout size overflow"))?;
         Ok(start)
     }
 
     pub fn align(&mut self, alignment: usize) -> std::io::Result<()> {
         debug_assert!(alignment.is_power_of_two());
         let mask = alignment - 1;
-        self.0 = self
-            .0
-            .checked_add(mask)
-            .ok_or_else(|| std::io::Error::other("cache layout alignment overflow"))?
-            & !mask;
+        self.0 =
+            self.0.checked_add(mask).ok_or_else(|| std::io::Error::other("cache layout alignment overflow"))? & !mask;
         Ok(())
     }
 }
 
 pub fn cache_range_mut(data: &mut [u8], offset: usize, len: usize) -> std::io::Result<&mut [u8]> {
-    let end = offset
-        .checked_add(len)
-        .ok_or_else(|| std::io::Error::other("cache write range overflow"))?;
-    data.get_mut(offset..end)
-        .ok_or_else(|| std::io::Error::other("cache write range exceeds planned buffer"))
+    let end = offset.checked_add(len).ok_or_else(|| std::io::Error::other("cache write range overflow"))?;
+    data.get_mut(offset..end).ok_or_else(|| std::io::Error::other("cache write range exceeds planned buffer"))
 }
 
 #[cfg(test)]

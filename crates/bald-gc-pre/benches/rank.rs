@@ -4,24 +4,17 @@ use std::{hint::black_box, time::Instant};
 
 #[inline(never)]
 fn lookup(words: &[u64], ranks: &[u32], symbols: &[usize]) -> u64 {
-    symbols
-        .iter()
-        .fold(0, |sum, &s| sum + u64::from(dense_idx(words, ranks, s)))
+    symbols.iter().fold(0, |sum, &s| sum + u64::from(dense_idx(words, ranks, s)))
 }
 #[cfg(target_arch = "x86_64")]
 #[target_feature(enable = "popcnt")]
 #[inline(never)]
 unsafe fn lookup_popcnt(words: &[u64], ranks: &[u32], symbols: &[usize]) -> u64 {
-    symbols
-        .iter()
-        .fold(0, |sum, &s| sum + u64::from(dense_idx(words, ranks, s)))
+    symbols.iter().fold(0, |sum, &s| sum + u64::from(dense_idx(words, ranks, s)))
 }
 fn main() {
     let args: Vec<_> = std::env::args().filter(|arg| arg != "--bench").collect();
-    let case = args
-        .get(1)
-        .map(String::as_str)
-        .unwrap_or("popcnt-sequential");
+    let case = args.get(1).map(String::as_str).unwrap_or("popcnt-sequential");
     let (mode, shape) = case.split_once('-').unwrap();
     let iterations: usize = args.get(2).map(|s| s.parse().unwrap()).unwrap_or(500);
     let count = if shape == "small" { 16 } else { 65_536 };
@@ -70,23 +63,12 @@ fn main() {
     };
     let expected: u64 = symbols
         .iter()
-        .map(|&s| {
-            u64::from(
-                ranks[s / 64]
-                    + (0..s % 64)
-                        .map(|bit| ((words[s / 64] >> bit) & 1) as u32)
-                        .sum::<u32>(),
-            )
-        })
+        .map(|&s| u64::from(ranks[s / 64] + (0..s % 64).map(|bit| ((words[s / 64] >> bit) & 1) as u32).sum::<u32>()))
         .sum();
     assert_eq!(run(&words, &ranks, &symbols), expected);
     let start = Instant::now();
     for _ in 0..iterations {
-        black_box(run(
-            black_box(&words),
-            black_box(&ranks),
-            black_box(&symbols),
-        ));
+        black_box(run(black_box(&words), black_box(&ranks), black_box(&symbols)));
     }
     println!(
         "{{\"case\":\"{case}\",\"iterations\":{iterations},\"ns\":{},\"records\":{count},\"fingerprint\":{expected}}}",

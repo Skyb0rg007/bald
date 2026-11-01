@@ -25,20 +25,13 @@ pub fn fold_constants_for(e: Expr, lld: bool) -> bald_error::Result<Expr> {
         Expr::Bin(_, a, b) | Expr::Max(a, b) | Expr::Min(a, b) => {
             matches!((&**a, &**b), (Expr::Num(_), Expr::Num(_)))
         }
-        Expr::Cond(c, a, b) => matches!(
-            (&**c, &**a, &**b),
-            (Expr::Num(_), Expr::Num(_), Expr::Num(_))
-        ),
+        Expr::Cond(c, a, b) => matches!((&**c, &**a, &**b), (Expr::Num(_), Expr::Num(_), Expr::Num(_))),
         _ => false,
     };
     if !numbers {
         return Ok(e);
     }
-    let constants = ConstEnv {
-        lld,
-        max_page_size: 0,
-        common_page_size: 0,
-    };
+    let constants = ConstEnv { lld, max_page_size: 0, common_page_size: 0 };
     match eval(&e, &constants) {
         Ok(value) => Ok(Expr::Num(value)),
         // LLD diagnoses arithmetic only when evaluation reaches it. Keep a

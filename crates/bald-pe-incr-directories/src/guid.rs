@@ -19,12 +19,7 @@ pub fn offset(image: &[u8], headers: &Headers) -> Option<usize> {
 pub fn hashed(state: &State) -> Option<[u8; 16]> {
     let (imports, policy) = bald_pe_guid::codec::split_policy(state.guid_imports.as_ref()?)?;
     let mut hash = bald_pe_guid::GuidHash::new();
-    if let Some(order) = state
-        .roots
-        .as_ref()
-        .and_then(|r| r.selection_order.as_ref())
-        .filter(|o| o.active())
-    {
+    if let Some(order) = state.roots.as_ref().and_then(|r| r.selection_order.as_ref()).filter(|o| o.active()) {
         let owners = order.owners.as_deref()?;
         let mut selected = 0;
         for original in &state.objects {

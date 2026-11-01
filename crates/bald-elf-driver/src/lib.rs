@@ -38,9 +38,7 @@ fn two_stage_plan(
 ) -> Option<TwoStagePlan> {
     let automatic = pool::allows_automatic_route(workers, requested_threads);
     automatic_route.map(|plan| {
-        let fresh = automatic
-            .then(|| pool::fresh_output_widths(plan.post_workers))
-            .flatten();
+        let fresh = automatic.then(|| pool::fresh_output_widths(plan.post_workers)).flatten();
         TwoStagePlan {
             // Fresh byte-large links share the selected pool for expansion
             // and later phases; other routes retain their bootstrap width.
@@ -63,8 +61,7 @@ pub fn link<'arg: 'link, 'link>(
     cache_commit: input_cache::CacheCommit<'link>,
 ) -> bald_error::Result<()> {
     let args = &configuration.view();
-    input_context
-        .set_racy_hash_limit(bald_performance_policy::fast_relink::PRODUCTION.max_rehash_bytes());
+    input_context.set_racy_hash_limit(bald_performance_policy::fast_relink::PRODUCTION.max_rehash_bytes());
     if !args.elf.output_kind.is_relocatable() && args.common.icf == bald_args_common::IcfArg::None {
         input_context.cache_recorder().enable_copy_hash();
     }
@@ -74,16 +71,9 @@ pub fn link<'arg: 'link, 'link>(
     if input_context.cache_recorder().captures_inputs() {
         diagnostics.retain_warnings();
     }
-    let result = link_inner(
-        input_context,
-        diagnostics,
-        output_transaction,
-        configuration,
-        timer,
-        execution,
-        cache_commit,
-    )
-    .with_kind(ErrorKind::MalformedInput);
+    let result =
+        link_inner(input_context, diagnostics, output_transaction, configuration, timer, execution, cache_commit)
+            .with_kind(ErrorKind::MalformedInput);
     for text in diagnostics.take_retained_warnings() {
         if !input_cache::fast_relink_committed(input_context.cache_read()) {
             input_cache::note_warning(input_context.cache_recorder(), &text);
@@ -93,12 +83,7 @@ pub fn link<'arg: 'link, 'link>(
     if result.is_ok()
         && let Some(map) = &args.common.map_file
     {
-        bald_relink_artifact::after_publish(
-            input_context.cache_read(),
-            &args.common.output,
-            map,
-            output_transaction,
-        );
+        bald_relink_artifact::after_publish(input_context.cache_read(), &args.common.output, map, output_transaction);
     }
     result
 }
@@ -113,13 +98,7 @@ fn link_inner<'arg: 'link, 'link>(
     cache_commit: input_cache::CacheCommit<'link>,
 ) -> Result<()> {
     let args = &configuration.view();
-    let LinkExecution {
-        runtime,
-        layout_tuning,
-        defer_pool,
-        input_estimate,
-        automatic_route,
-    } = execution;
+    let LinkExecution { runtime, layout_tuning, defer_pool, input_estimate, automatic_route } = execution;
     let automatic_route_deferred = input_estimate.is_none();
     // Side outputs (and a random build ID) make an invocation the null path
     // can't reproduce by doing nothing; such a link never stores a null key.
@@ -146,11 +125,8 @@ fn link_inner<'arg: 'link, 'link>(
         let defer_bootstrap = automatic_route.is_some()
             && pool::allows_automatic_route(runtime.workers, args.common.threads)
             && recent_fast_relink(input_context.cache_read());
-        let fast_relink_check = if defer_bootstrap {
-            FastRelinkCheck::PrecreatedPostPool
-        } else {
-            FastRelinkCheck::BootstrapPool
-        };
+        let fast_relink_check =
+            if defer_bootstrap { FastRelinkCheck::PrecreatedPostPool } else { FastRelinkCheck::BootstrapPool };
         return link_full_two_stage(
             input_context,
             diagnostics,
@@ -162,11 +138,7 @@ fn link_inner<'arg: 'link, 'link>(
                 runtime,
                 layout_tuning,
                 input_estimate: estimate,
-                compact_wide_arena: compact_wide_arena(
-                    args.common.inputs.len(),
-                    estimate,
-                    plan.bootstrap_workers,
-                ),
+                compact_wide_arena: compact_wide_arena(args.common.inputs.len(), estimate, plan.bootstrap_workers),
                 plan,
                 fast_relink_check,
             },
@@ -194,10 +166,7 @@ fn link_inner<'arg: 'link, 'link>(
     }
     // Once fast relinking declines, the full link needs its worker pool.
     let input_estimate = input_estimate.unwrap_or_else(|| {
-        input_bytes_estimate(
-            &args.common.inputs,
-            pool::allows_automatic_route(runtime.workers, args.common.threads),
-        )
+        input_bytes_estimate(&args.common.inputs, pool::allows_automatic_route(runtime.workers, args.common.threads))
     });
     if input_estimate.bytes.is_none_or(|bytes| bytes >= 16 << 20) {
         bald_memory_advice::process_heap::advise();
@@ -254,9 +223,7 @@ fn link_inner<'arg: 'link, 'link>(
                 builder.get_num_threads(),
             );
         let skip_empty = runtime.riscv64;
-        let builder = builder
-            .short_idle_search(short_search)
-            .skip_empty_stealers(skip_empty);
+        let builder = builder.short_idle_search(short_search).skip_empty_stealers(skip_empty);
         let executor = if runtime.riscv64 {
             let seed = bald_input_arena_seed::riscv_arena_seed(
                 input_context.storage(),
@@ -265,57 +232,31 @@ fn link_inner<'arg: 'link, 'link>(
                 builder.get_num_threads(),
             );
             let startup_wait = pool::direct_startup_wait(short_search, builder.get_num_threads());
-            pool::build_seeded(
-                builder,
-                seed,
-                input_context.storage().is_one_shot(),
-                startup_wait,
-            )?
+            pool::build_seeded(builder, seed, input_context.storage().is_one_shot(), startup_wait)?
         } else {
-            pool::build_for_link(
-                builder,
-                input_context.storage().is_one_shot(),
-                input_estimate.bytes,
-            )?
+            pool::build_for_link(builder, input_context.storage().is_one_shot(), input_estimate.bytes)?
         };
-        let compact_wide_arena = compact_wide_arena(
-            args.common.inputs.len(),
-            input_estimate,
-            executor.current_num_threads(),
-        );
+        let compact_wide_arena =
+            compact_wide_arena(args.common.inputs.len(), input_estimate, executor.current_num_threads());
         return input_context.retain_executor(executor).install(|| {
             link_full_scoped(
                 input_context,
                 diagnostics,
                 output_transaction,
                 configuration,
-                FullLinkExecution {
-                    runtime,
-                    input_estimate,
-                    layout_tuning,
-                    compact_wide_arena,
-                },
+                FullLinkExecution { runtime, input_estimate, layout_tuning, compact_wide_arena },
                 timer,
             )
         });
     }
-    let compact_wide_arena = compact_wide_arena(
-        args.common.inputs.len(),
-        input_estimate,
-        rayon::current_num_threads(),
-    );
+    let compact_wide_arena = compact_wide_arena(args.common.inputs.len(), input_estimate, rayon::current_num_threads());
 
     link_full_scoped(
         input_context,
         diagnostics,
         output_transaction,
         configuration,
-        FullLinkExecution {
-            runtime,
-            input_estimate,
-            layout_tuning,
-            compact_wide_arena,
-        },
+        FullLinkExecution { runtime, input_estimate, layout_tuning, compact_wide_arena },
         timer,
     )
 }
@@ -339,21 +280,8 @@ fn link_full_scoped<'arg: 'link, 'link>(
     // Caller-owned lanes and nested links already execute as pool workers.
     // The outer scope spawns no jobs; only outside callers need it to enter
     // a worker context before the link's own nested parallel operations.
-    let mut run = || {
-        link_full(
-            input_context,
-            diagnostics,
-            output_transaction,
-            configuration,
-            execution,
-            timer,
-        )
-    };
-    if rayon::current_thread_index().is_some() {
-        run()
-    } else {
-        rayon::scope(|_| run())
-    }
+    let mut run = || link_full(input_context, diagnostics, output_transaction, configuration, execution, timer);
+    if rayon::current_thread_index().is_some() { run() } else { rayon::scope(|_| run()) }
 }
 
 fn link_full<'arg: 'link, 'link>(
@@ -365,22 +293,13 @@ fn link_full<'arg: 'link, 'link>(
     timer: &mut Timer,
 ) -> Result<()> {
     let args = &configuration.view();
-    let FullLinkExecution {
-        runtime,
-        input_estimate,
-        layout_tuning,
-        compact_wide_arena,
-    } = execution;
+    let FullLinkExecution { runtime, input_estimate, layout_tuning, compact_wide_arena } = execution;
     // Phase 1: mmap and expand inputs; run LTO if any input is IR and a
     // plugin is available (splicing the plugin's machine-code objects back
     // into the input list); then parse everything in parallel.
     timer.phase("startup");
-    input_context
-        .storage()
-        .classify_gc_names(args.elf.layout.gc_sections);
-    input_context
-        .storage()
-        .validate_lld_inputs(args.elf.linking.ld_lld);
+    input_context.storage().classify_gc_names(args.elf.layout.gc_sections);
+    input_context.storage().validate_lld_inputs(args.elf.linking.ld_lld);
     let _compact_arena = compact_wide_arena
         .then(|| bald_input_storage::CompactArena::install_current_pool(input_context.storage()))
         .flatten();
@@ -408,15 +327,10 @@ fn link_full<'arg: 'link, 'link>(
         layout_prepopulate = start_preparation()?;
     }
     timer.phase("expand");
-    let scripted = bald_args_script::implicit_script_args_mut(
-        configuration.common,
-        configuration.elf,
-        &mut expanded.scripts,
-    )?;
+    let scripted =
+        bald_args_script::implicit_script_args_mut(configuration.common, configuration.elf, &mut expanded.scripts)?;
     let args = &configuration.view();
-    let scripted = scripted
-        .as_ref()
-        .map(|(common, elf)| LinkArgs { common, elf });
+    let scripted = scripted.as_ref().map(|(common, elf)| LinkArgs { common, elf });
     if let Some(scripted) = &scripted
         && scripted.common.output != args.common.output
     {
@@ -445,8 +359,7 @@ fn link_full<'arg: 'link, 'link>(
             args.elf.layout.gc_sections,
         )
     }) {
-        let pool =
-            input_context.retain_executor(build_primed_route_pool(post_workers, runtime.riscv64)?);
+        let pool = input_context.retain_executor(build_primed_route_pool(post_workers, runtime.riscv64)?);
         pool.install(|| {
             let prepared = prepare_link_expanded(
                 input_context,
@@ -457,15 +370,7 @@ fn link_full<'arg: 'link, 'link>(
                 (raw, &expanded.input_positions),
                 layout_prepopulate,
             )?;
-            finish_link_expanded(
-                input_context,
-                diagnostics,
-                output_transaction,
-                args,
-                timer,
-                layout_tuning,
-                prepared,
-            )
+            finish_link_expanded(input_context, diagnostics, output_transaction, args, timer, layout_tuning, prepared)
         })
     } else {
         let prepared = prepare_link_expanded(
@@ -477,15 +382,7 @@ fn link_full<'arg: 'link, 'link>(
             (raw, &expanded.input_positions),
             layout_prepopulate,
         )?;
-        finish_link_expanded(
-            input_context,
-            diagnostics,
-            output_transaction,
-            args,
-            timer,
-            layout_tuning,
-            prepared,
-        )
+        finish_link_expanded(input_context, diagnostics, output_transaction, args, timer, layout_tuning, prepared)
     }
 }
 /// Where a two-stage link runs its fast-relink check, if it still has one.
@@ -524,21 +421,12 @@ fn link_full_two_stage<'arg: 'link, 'link>(
     execution: TwoStageExecution<'_>,
 ) -> Result<()> {
     let args = &configuration.view();
-    let TwoStageExecution {
-        runtime,
-        layout_tuning,
-        input_estimate,
-        compact_wide_arena,
-        plan,
-        fast_relink_check,
-    } = execution;
+    let TwoStageExecution { runtime, layout_tuning, input_estimate, compact_wide_arena, plan, fast_relink_check } =
+        execution;
     // Prime the post pool; matching widths may expand on it. Repeated-warm
     // links use it for stat proof and defer bootstrap until full work is needed.
-    let mut precreated_post_pool = if plan.precreate_post {
-        Some(build_primed_route_pool(plan.post_workers, runtime.riscv64)?)
-    } else {
-        None
-    };
+    let mut precreated_post_pool =
+        if plan.precreate_post { Some(build_primed_route_pool(plan.post_workers, runtime.riscv64)?) } else { None };
     timer.phase("startup");
     let one_shot = input_context.storage().is_one_shot();
     if matches!(fast_relink_check, FastRelinkCheck::PrecreatedPostPool) {
@@ -564,11 +452,10 @@ fn link_full_two_stage<'arg: 'link, 'link>(
         }
         timer.phase("fast-relink");
     }
-    let bootstrap_pool =
-        match precreated_post_pool.take_if(|_| plan.bootstrap_workers == plan.post_workers) {
-            Some(pool) => pool,
-            None => build_primed_route_pool(plan.bootstrap_workers, runtime.riscv64)?,
-        };
+    let bootstrap_pool = match precreated_post_pool.take_if(|_| plan.bootstrap_workers == plan.post_workers) {
+        Some(pool) => pool,
+        None => build_primed_route_pool(plan.bootstrap_workers, runtime.riscv64)?,
+    };
     // Keep bootstrap construction out of the expansion sample.
     timer.phase("bootstrap-pool");
     if matches!(fast_relink_check, FastRelinkCheck::BootstrapPool) {
@@ -615,9 +502,7 @@ fn link_full_two_stage<'arg: 'link, 'link>(
     let mut layout_prepopulate = if deferred { None } else { start_preparation()? };
     let (_compact_arena, expanded) = bootstrap_pool.install(|| {
         let compact_arena = compact_wide_arena
-            .then(|| {
-                bald_input_storage::CompactArena::install_current_pool(input_context.storage())
-            })
+            .then(|| bald_input_storage::CompactArena::install_current_pool(input_context.storage()))
             .flatten();
         let expanded = expand_inputs(input_context, args, input_estimate.prefer_known_len);
         (compact_arena, expanded)
@@ -626,15 +511,10 @@ fn link_full_two_stage<'arg: 'link, 'link>(
     if deferred {
         layout_prepopulate = start_preparation()?;
     }
-    let scripted = bald_args_script::implicit_script_args_mut(
-        configuration.common,
-        configuration.elf,
-        &mut expanded.scripts,
-    )?;
+    let scripted =
+        bald_args_script::implicit_script_args_mut(configuration.common, configuration.elf, &mut expanded.scripts)?;
     let args = &configuration.view();
-    let scripted = scripted
-        .as_ref()
-        .map(|(common, elf)| LinkArgs { common, elf });
+    let scripted = scripted.as_ref().map(|(common, elf)| LinkArgs { common, elf });
     if let Some(scripted) = &scripted
         && scripted.common.output != args.common.output
     {
@@ -649,8 +529,7 @@ fn link_full_two_stage<'arg: 'link, 'link>(
     // still after bootstrap teardown, while this sample can diagnose whether
     // idle precreated post workers interfere with the actual input work.
     timer.phase("expand-work");
-    let retain_bootstrap =
-        plan.bootstrap_workers == plan.post_workers && precreated_post_pool.is_none();
+    let retain_bootstrap = plan.bootstrap_workers == plan.post_workers && precreated_post_pool.is_none();
     let mut retained_bootstrap_pool = if retain_bootstrap {
         Some(bootstrap_pool)
     } else {
@@ -661,14 +540,10 @@ fn link_full_two_stage<'arg: 'link, 'link>(
 
     let mut raw = expanded.units;
     append_implied_inputs(input_context, args, &mut raw)?;
-    let (post_pool, refined) = if let Some(late) = plan
-        .late_post
-        .filter(|late| late.applies(args.common.inputs.len(), raw.len(), expanded.object_bytes))
+    let (post_pool, refined) = if let Some(late) =
+        plan.late_post.filter(|late| late.applies(args.common.inputs.len(), raw.len(), expanded.object_bytes))
     {
-        let Some(speculative_pool) = precreated_post_pool
-            .take()
-            .or_else(|| retained_bootstrap_pool.take())
-        else {
+        let Some(speculative_pool) = precreated_post_pool.take().or_else(|| retained_bootstrap_pool.take()) else {
             anyhow::bail!("late post routing requires a precreated post pool")
         };
         drop(speculative_pool);
@@ -711,15 +586,7 @@ fn link_full_two_stage<'arg: 'link, 'link>(
         if !refined {
             prepared.write_workers = plan.write_workers;
         }
-        finish_link_expanded(
-            input_context,
-            diagnostics,
-            output_transaction,
-            args,
-            timer,
-            layout_tuning,
-            prepared,
-        )
+        finish_link_expanded(input_context, diagnostics, output_transaction, args, timer, layout_tuning, prepared)
     })
 }
 

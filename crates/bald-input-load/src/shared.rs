@@ -14,8 +14,7 @@ use std::path::Path;
 /// transcoding. Linux raw mappings share every regular-file size by generation.
 /// The full loader still records each actual input occurrence.
 pub fn read_raw<'link>(context: &InputContext<'link>, path: &Path) -> Result<&'link [u8]> {
-    let file = File::open(path)
-        .map_err(|error| io_msg(error, format!("cannot open {}", path.display())))?;
+    let file = File::open(path).map_err(|error| io_msg(error, format!("cannot open {}", path.display())))?;
     map(context, path, &file, None, None, 0)
 }
 
@@ -28,25 +27,16 @@ pub(super) fn map<'link>(
     _minimum_shared_len: u64,
 ) -> Result<&'link [u8]> {
     #[cfg(target_os = "linux")]
-    let discovered = if _metadata.is_none() {
-        file.metadata().ok()
-    } else {
-        None
-    };
+    let discovered = if _metadata.is_none() { file.metadata().ok() } else { None };
     #[cfg(target_os = "linux")]
     let metadata = _metadata.or(discovered.as_ref());
     #[cfg(target_os = "linux")]
     let known_len = known_len.or_else(|| metadata.and_then(|m| usize::try_from(m.len()).ok()));
     #[cfg(target_os = "linux")]
-    if let Some(meta) = metadata.filter(|meta| meta.is_file() && meta.len() >= _minimum_shared_len)
-    {
+    if let Some(meta) = metadata.filter(|meta| meta.is_file() && meta.len() >= _minimum_shared_len) {
         // Wait only for openings of the same generation; failures leave a retry.
         let key = mapping::key(meta);
-        let slot = context.shared_mappings[mapping::index(&key)]
-            .lock_ignoring_poison()
-            .entry(key)
-            .or_default()
-            .clone();
+        let slot = context.shared_mappings[mapping::index(&key)].lock_ignoring_poison().entry(key).or_default().clone();
         let mut mapped = slot.lock_ignoring_poison();
         if let Some(bytes) = *mapped {
             return Ok(bytes);

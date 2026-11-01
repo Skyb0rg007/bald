@@ -23,10 +23,7 @@ struct Group {
     relocates: bool,
 }
 
-fn encode_group(
-    group: &[wasmparser::SubType],
-    remap: &mut impl Reencode<Error = String>,
-) -> Result<Vec<u8>> {
+fn encode_group(group: &[wasmparser::SubType], remap: &mut impl Reencode<Error = String>) -> Result<Vec<u8>> {
     let members = group
         .iter()
         .cloned()
@@ -68,19 +65,13 @@ impl InputTypes {
             self.modern |= group.is_explicit_rec_group();
             let members: Vec<_> = group.into_types().collect();
             let start = self.positions.len() as u32;
-            ensure!(
-                self.positions.len() + members.len() <= 1_000_000,
-                "too many WebAssembly types"
-            );
+            ensure!(self.positions.len() + members.len() <= 1_000_000, "too many WebAssembly types");
             for (i, ty) in members.iter().enumerate() {
                 ensure!(
                     !ty.composite_type.shared
                         && ty.composite_type.descriptor_idx.is_none()
                         && ty.composite_type.describes_idx.is_none()
-                        && !matches!(
-                            ty.composite_type.inner,
-                            wasmparser::CompositeInnerType::Cont(_)
-                        ),
+                        && !matches!(ty.composite_type.inner, wasmparser::CompositeInnerType::Cont(_)),
                     "shared, descriptor and continuation types are unsupported"
                 );
                 self.modern |= !ty.is_final || ty.supertype_idx.is_some() || match &ty.composite_type.inner {
@@ -104,19 +95,11 @@ impl InputTypes {
                         // A key only: never emitted as a module type index.
                         Ok(0x8000_0000 | (index - start))
                     } else {
-                        Err(format!(
-                            "type index {index} refers outside its recursion group"
-                        ))
+                        Err(format!("type index {index} refers outside its recursion group"))
                     }
                 }),
             )?;
-            self.groups.push(Group {
-                start,
-                members,
-                shape,
-                dependencies,
-                relocates,
-            });
+            self.groups.push(Group { start, members, shape, dependencies, relocates });
         }
         ensure!(reader.eof(), "trailing bytes in type section");
         // Check reference kinds and subtype validity even for dead types.
@@ -167,21 +150,13 @@ impl InputTypes {
             if a.shape != b.shape || a.dependencies.len() != b.dependencies.len() {
                 return false;
             }
-            pending.extend(
-                a.dependencies
-                    .iter()
-                    .copied()
-                    .zip(b.dependencies.iter().copied()),
-            );
+            pending.extend(a.dependencies.iter().copied().zip(b.dependencies.iter().copied()));
         }
         true
     }
 
     pub fn function(&self, index: u32) -> Result<&wasmparser::FuncType> {
-        let &(group, member) = self
-            .positions
-            .get(index as usize)
-            .context("invalid function type index")?;
+        let &(group, member) = self.positions.get(index as usize).context("invalid function type index")?;
         match &self.groups[group].members[member].composite_type.inner {
             wasmparser::CompositeInnerType::Func(ty) => Ok(ty),
             wasmparser::CompositeInnerType::Array(_)
@@ -201,10 +176,7 @@ impl InputTypes {
         for group in &self.groups {
             bytes.extend(encode_group(
                 &group.members,
-                &mut Remap(|i: u32| {
-                    i.checked_add(base)
-                        .ok_or_else(|| "type index overflow".into())
-                }),
+                &mut Remap(|i: u32| i.checked_add(base).ok_or_else(|| "type index overflow".into())),
             )?);
         }
         Ok(bytes)
@@ -230,23 +202,15 @@ impl Types {
                 map.extend((0..group.members.len() as u32).map(|i| base + i));
             } else {
                 let base = self.count;
-                self.count = self
-                    .count
-                    .checked_add(group.members.len() as u32)
-                    .context("too many WebAssembly types")?;
+                self.count =
+                    self.count.checked_add(group.members.len() as u32).context("too many WebAssembly types")?;
                 ensure!(self.count <= 1_000_000, "too many WebAssembly types");
                 let bytes = if !group.relocates {
                     group.shape.clone()
                 } else {
                     encode_group(
                         &group.members,
-                        &mut Remap(|i| {
-                            if i < group.start {
-                                Ok(map[i as usize])
-                            } else {
-                                Ok(base + i - group.start)
-                            }
-                        }),
+                        &mut Remap(|i| if i < group.start { Ok(map[i as usize]) } else { Ok(base + i - group.start) }),
                     )?
                 };
                 self.values.push(bytes);

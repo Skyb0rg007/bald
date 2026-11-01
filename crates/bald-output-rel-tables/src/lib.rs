@@ -10,11 +10,7 @@ pub fn is_rel(native: bool, section: &OutputSection) -> bool {
 }
 #[inline]
 pub fn entry_size(native: u64, class32: bool, section: &OutputSection) -> u64 {
-    if section.sh_type == SHT_LLVM_CALL_GRAPH_PROFILE {
-        if class32 { 8 } else { 16 }
-    } else {
-        native
-    }
+    if section.sh_type == SHT_LLVM_CALL_GRAPH_PROFILE { if class32 { 8 } else { 16 } } else { native }
 }
 pub fn write_relocations(
     out: &mut Image,
@@ -49,10 +45,7 @@ pub fn write_relocations(
 
 fn name_offset(table: &[u8], what: &str) -> Result<u32> {
     u32::try_from(table.len()).map_err(|error| {
-        bald_error::implementation::integer_context_message(
-            error,
-            format!("{what} offset exceeds u32"),
-        )
+        bald_error::implementation::integer_context_message(error, format!("{what} offset exceeds u32"))
     })
 }
 pub struct SectionNames {
@@ -99,11 +92,7 @@ pub fn build_section_names(
         relocation_names.push(name_offset(&table, "relocation section name")?);
         // The section name must advertise the table representation a reader
         // will decode: i386 uses REL, every other target RELA.
-        table.extend_from_slice(if is_rel(rel, section) {
-            b".rel".as_slice()
-        } else {
-            b".rela"
-        });
+        table.extend_from_slice(if is_rel(rel, section) { b".rel".as_slice() } else { b".rela" });
         table.extend_from_slice(&section.name);
         table.push(0);
     }

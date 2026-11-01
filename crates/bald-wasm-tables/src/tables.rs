@@ -20,21 +20,9 @@ impl<'a> Tables<'a> {
         names: Option<&bald_wasm_import_names::ImportNames<'a>>,
         indirect: Option<(bool, TableType)>,
     ) -> Result<Self> {
-        let mut out = Self {
-            imports: vec![],
-            definitions: vec![],
-            values: HashMap::new(),
-            indirect: None,
-        };
+        let mut out = Self { imports: vec![], definitions: vec![], values: HashMap::new(), indirect: None };
         if let Some((true, ty)) = &indirect {
-            out.imports.push((
-                Import {
-                    module: "env",
-                    name: INDIRECT,
-                    ty: 0,
-                },
-                ty.clone(),
-            ));
+            out.imports.push((Import { module: "env", name: INDIRECT, ty: 0 }, ty.clone()));
             out.indirect = Some(0);
         }
         // Table types with element references in the output type namespace.
@@ -59,11 +47,7 @@ impl<'a> Tables<'a> {
             let ty = output_type(r, s.index)?;
             let key = (import.module, import.name, ty.clone());
             let index = if let Some(&index) = symbols.get(s.name) {
-                ensure!(
-                    out.imports[index as usize].1 == ty,
-                    "table import type mismatch for {}",
-                    s.name
-                );
+                ensure!(out.imports[index as usize].1 == ty, "table import type mismatch for {}", s.name);
                 index
             } else if let Some(&index) = imports.get(&key) {
                 index
@@ -88,10 +72,7 @@ impl<'a> Tables<'a> {
                 continue;
             }
             if s.name == INDIRECT {
-                ensure!(
-                    s.undefined(),
-                    "reserved indirect function table must not be defined in input"
-                );
+                ensure!(s.undefined(), "reserved indirect function table must not be defined in input");
                 if let Some(index) = out.indirect {
                     out.values.insert(r, index);
                 }

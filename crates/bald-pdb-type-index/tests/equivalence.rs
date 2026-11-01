@@ -33,10 +33,7 @@ fn compare(bytes: &[u8], hashes: &[u8]) {
 #[test]
 fn parallel_table_matches_original_and_serial_record_walk() {
     for threads in [1, 4] {
-        let pool = ThreadPoolBuilder::new()
-            .num_threads(threads)
-            .build()
-            .unwrap();
+        let pool = ThreadPoolBuilder::new().num_threads(threads).build().unwrap();
         pool.install(|| {
             for count in [0, 1, 2, 32, 1000, 20_000] {
                 let (bytes, hashes) = fixture(count);
@@ -58,29 +55,10 @@ fn damaged_block_metadata_keeps_serial_fallback_and_errors() {
         for (at, values) in [
             (4, vec![0, 55, 57]),
             (8, vec![FIRST - 1, FIRST + 1]),
-            (
-                12,
-                vec![
-                    FIRST - 1,
-                    FIRST,
-                    FIRST + 1999,
-                    FIRST + 2001,
-                    FIRST + (bytes.len() / 4) as u32 + 1,
-                ],
-            ),
+            (12, vec![FIRST - 1, FIRST, FIRST + 1999, FIRST + 2001, FIRST + (bytes.len() / 4) as u32 + 1]),
             (16, vec![0, 1, bytes.len() as u32]),
             (40, vec![0, hashes.len() as u32, u32::MAX]),
-            (
-                44,
-                vec![
-                    0,
-                    1,
-                    7,
-                    8,
-                    u32_at(&bytes, 44).unwrap() - 1,
-                    u32_at(&bytes, 44).unwrap() + 1,
-                ],
-            ),
+            (44, vec![0, 1, 7, 8, u32_at(&bytes, 44).unwrap() - 1, u32_at(&bytes, 44).unwrap() + 1]),
         ] {
             for value in values {
                 let mut damaged = bytes.clone();

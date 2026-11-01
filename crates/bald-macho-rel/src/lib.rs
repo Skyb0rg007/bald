@@ -41,9 +41,7 @@ use anyhow::{Context, Result};
 use bald_macho_core::validate_architecture;
 use bald_macho_input::MachoObject;
 use bald_macho_rel_support::{OutputSpec, build_output};
-use bald_macho_rel_symbols::{
-    SymbolInputs, SymbolPlan, build as build_symbols, merge as merge_globals,
-};
+use bald_macho_rel_symbols::{SymbolInputs, SymbolPlan, build as build_symbols, merge as merge_globals};
 
 /// Build the merged relocatable object.
 /// `-exported_symbol(s_list)` and `-unexported_symbol(s_list)` with `-r`:
@@ -67,17 +65,12 @@ pub fn hide_unexported(
                     .filter(|symbol| {
                         symbol.is_ext()
                             && !symbol.is_stab()
-                            && (symbol.is_defined_sect()
-                                || symbol.is_absolute()
-                                || symbol.is_common())
+                            && (symbol.is_defined_sect() || symbol.is_absolute() || symbol.is_common())
                     })
                     .map(|symbol| object.sym_name(symbol))
             })
             .collect();
-        for name in patterns
-            .iter()
-            .filter(|name| !name.bytes().any(|byte| b"*?[".contains(&byte)))
-        {
+        for name in patterns.iter().filter(|name| !name.bytes().any(|byte| b"*?[".contains(&byte))) {
             anyhow::ensure!(
                 defined.contains(name.as_bytes()),
                 "undefined symbol {name}, referenced from -exported_symbol(s_list)"
@@ -117,11 +110,7 @@ pub fn build_reusing(
     reuse: Option<&bald_relink_reuse::Session>,
 ) -> Result<Vec<u8>> {
     validate_id_capacities(objects)?;
-    let arch = validate_architecture(
-        objects
-            .iter()
-            .map(|object| (object.name.as_str(), object.cputype)),
-    )?;
+    let arch = validate_architecture(objects.iter().map(|object| (object.name.as_str(), object.cputype)))?;
     if common_options.0 {
         bald_macho_rel_symbols::commons::allocate(objects, demangle, common_options.1)?;
     }
@@ -132,18 +121,9 @@ pub fn build_reusing(
     let objects: &[MachoObject] = objects;
 
     let merged_globals = merge_globals(objects, demangle, common_options.1)?;
-    let live = reachability::plan(
-        objects,
-        arch,
-        merged_globals.demoted(),
-        merged_globals.debug_aliases(objects),
-    );
+    let live = reachability::plan(objects, arch, merged_globals.demoted(), merged_globals.debug_aliases(objects));
     let mut layout = layout::plan(objects, &live)?;
-    let SymbolPlan {
-        mut strtab,
-        mut syms,
-        sym_map,
-    } = build_symbols(SymbolInputs {
+    let SymbolPlan { mut strtab, mut syms, sym_map } = build_symbols(SymbolInputs {
         objects,
         merged: &merged_globals,
         place: &layout.place,
@@ -153,16 +133,7 @@ pub fn build_reusing(
         discard_locals,
         keep_private_externs,
     })?;
-    relocations::rewrite(
-        objects,
-        arch,
-        &live,
-        &layout.place,
-        &mut layout.out,
-        &layout.out_number,
-        &sym_map,
-        reuse,
-    )?;
+    relocations::rewrite(objects, arch, &live, &layout.place, &mut layout.out, &layout.out_number, &sym_map, reuse)?;
     bald_macho_rel_debug::rebase(objects, &layout.place, &mut layout.out)?;
     bald_macho_rel_support::eh_frame::extern_eh_frame_pairs(
         arch,
@@ -188,31 +159,24 @@ pub fn build_reusing(
 
 fn validate_id_capacities(objects: &[MachoObject<'_>]) -> Result<()> {
     u32::try_from(objects.len()).map_err(|e| int_context(e, "Mach-O object count exceeds u32"))?;
-    let (sections, symbols) =
-        objects
-            .iter()
-            .try_fold((0usize, 0usize), |(section_total, symbol_total), object| {
-                let split_section_bound =
-                    object
-                        .sections
-                        .len()
-                        .checked_add(object.symbols.len())
-                        .context("Mach-O -r split-section bound overflows usize")?;
-                u32::try_from(split_section_bound).map_err(|error| {
-                    int_context(error, "Mach-O -r object section count exceeds u32")
-                })?;
-                Ok::<_, anyhow::Error>((
-                    section_total
-                        .checked_add(split_section_bound)
-                        .context("aggregate Mach-O -r section count overflows usize")?,
-                    symbol_total
-                        .checked_add(object.symbols.len())
-                        .context("aggregate Mach-O -r symbol count overflows usize")?,
-                ))
-            })?;
-    u32::try_from(sections)
-        .map_err(|e| int_context(e, "aggregate Mach-O -r section count exceeds u32"))?;
-    u32::try_from(symbols)
-        .map_err(|e| int_context(e, "aggregate Mach-O -r symbol count exceeds u32"))?;
+    let (sections, symbols) = objects.iter().try_fold((0usize, 0usize), |(section_total, symbol_total), object| {
+        let split_section_bound = object
+            .sections
+            .len()
+            .checked_add(object.symbols.len())
+            .context("Mach-O -r split-section bound overflows usize")?;
+        u32::try_from(split_section_bound)
+            .map_err(|error| int_context(error, "Mach-O -r object section count exceeds u32"))?;
+        Ok::<_, anyhow::Error>((
+            section_total
+                .checked_add(split_section_bound)
+                .context("aggregate Mach-O -r section count overflows usize")?,
+            symbol_total
+                .checked_add(object.symbols.len())
+                .context("aggregate Mach-O -r symbol count overflows usize")?,
+        ))
+    })?;
+    u32::try_from(sections).map_err(|e| int_context(e, "aggregate Mach-O -r section count exceeds u32"))?;
+    u32::try_from(symbols).map_err(|e| int_context(e, "aggregate Mach-O -r symbol count exceeds u32"))?;
     Ok(())
 }

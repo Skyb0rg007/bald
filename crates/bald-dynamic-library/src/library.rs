@@ -31,9 +31,7 @@ pub fn set_optional_process_loader_host(host: fn() -> Result<()>) {
 pub fn require_dynamic_runtime() -> Result<()> {
     if bald_execution::embedded() {
         #[cfg(all(target_os = "linux", target_env = "gnu", target_feature = "crt-static"))]
-        return Err(bald_error::unsupported(
-            "static glibc hosts need LinkOptions::with_isolated_linker to load LLVM",
-        ));
+        return Err(bald_error::unsupported("static glibc hosts need LinkOptions::with_isolated_linker to load LLVM"));
         #[cfg(not(all(target_os = "linux", target_env = "gnu", target_feature = "crt-static")))]
         return Ok(());
     }
@@ -71,12 +69,7 @@ impl DynamicLibrary {
             use windows_sys::Win32::System::LibraryLoader::{
                 LoadLibraryExW, LOAD_LIBRARY_SEARCH_DEFAULT_DIRS, LOAD_LIBRARY_SEARCH_DLL_LOAD_DIR,
             };
-            let path: Vec<u16> = path
-                .canonicalize()?
-                .as_os_str()
-                .encode_wide()
-                .chain(Some(0))
-                .collect();
+            let path: Vec<u16> = path.canonicalize()?.as_os_str().encode_wide().chain(Some(0)).collect();
             // SAFETY: the absolute UTF-16 path is terminated and remains live.
             unsafe {
                 LoadLibraryExW(
@@ -97,9 +90,7 @@ impl DynamicLibrary {
                     "dynamic loader provided no diagnostic".to_owned()
                 } else {
                     // SAFETY: a non-null dlerror result is NUL-terminated.
-                    unsafe { CStr::from_ptr(message) }
-                        .to_string_lossy()
-                        .into_owned()
+                    unsafe { CStr::from_ptr(message) }.to_string_lossy().into_owned()
                 }
             };
             #[cfg(windows)]
@@ -122,13 +113,8 @@ impl DynamicLibrary {
             let path: Vec<u16> = path.as_os_str().encode_wide().chain(Some(0)).collect();
             let mut handle = std::ptr::null_mut();
             // SAFETY: a terminated name is live; flags 0 retains the found image.
-            if unsafe {
-                windows_sys::Win32::System::LibraryLoader::GetModuleHandleExW(
-                    0,
-                    path.as_ptr(),
-                    &mut handle,
-                )
-            } == 0
+            if unsafe { windows_sys::Win32::System::LibraryLoader::GetModuleHandleExW(0, path.as_ptr(), &mut handle) }
+                == 0
             {
                 return None;
             }
@@ -149,10 +135,8 @@ impl DynamicLibrary {
         }
         #[cfg(windows)]
         // SAFETY: the same lifetime and termination requirements apply on Windows.
-        unsafe {
-            windows_sys::Win32::System::LibraryLoader::GetProcAddress(self.0.as_ptr(), name.cast())
-        }
-        .map_or(std::ptr::null_mut(), |f| f as *const () as *mut c_void)
+        unsafe { windows_sys::Win32::System::LibraryLoader::GetProcAddress(self.0.as_ptr(), name.cast()) }
+            .map_or(std::ptr::null_mut(), |f| f as *const () as *mut c_void)
     }
 }
 impl Drop for DynamicLibrary {
@@ -191,9 +175,7 @@ mod tests {
         let directory = tempfile::tempdir().unwrap();
         let path = directory.path().join("invalid-lto.so");
         std::fs::write(&path, b"not a shared library").unwrap();
-        let error = super::DynamicLibrary::open(&path)
-            .err()
-            .expect("invalid library must fail");
+        let error = super::DynamicLibrary::open(&path).err().expect("invalid library must fail");
         let message = error.to_string();
         assert!(message.contains("invalid-lto.so"), "{message}");
         assert!(message.contains("file too short"), "{message}");
@@ -229,8 +211,7 @@ pub fn image_path(address: *const c_void) -> Result<std::path::PathBuf> {
         anyhow::ensure!(
             unsafe {
                 GetModuleHandleExW(
-                    GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS
-                        | GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT,
+                    GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS | GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT,
                     address.cast(),
                     &mut module,
                 )
@@ -238,12 +219,8 @@ pub fn image_path(address: *const c_void) -> Result<std::path::PathBuf> {
             "cannot identify loaded LLVM image"
         );
         let mut name = vec![0u16; 32768];
-        let len =
-            unsafe { GetModuleFileNameW(module, name.as_mut_ptr(), name.len() as u32) } as usize;
-        anyhow::ensure!(
-            len != 0 && len < name.len(),
-            "cannot read loaded LLVM image path"
-        );
+        let len = unsafe { GetModuleFileNameW(module, name.as_mut_ptr(), name.len() as u32) } as usize;
+        anyhow::ensure!(len != 0 && len < name.len(), "cannot read loaded LLVM image path");
         Ok(std::path::PathBuf::from(std::ffi::OsString::from_wide(&name[..len])).canonicalize()?)
     }
 }
@@ -252,9 +229,5 @@ pub fn image_path(address: *const c_void) -> Result<std::path::PathBuf> {
 /// until every backend and cleanup hook has finished.
 pub fn plugin_session() -> std::rc::Rc<std::sync::MutexGuard<'static, ()>> {
     static SESSION: std::sync::Mutex<()> = std::sync::Mutex::new(());
-    std::rc::Rc::new(
-        SESSION
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner),
-    )
+    std::rc::Rc::new(SESSION.lock().unwrap_or_else(std::sync::PoisonError::into_inner))
 }

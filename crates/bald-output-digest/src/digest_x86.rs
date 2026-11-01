@@ -46,9 +46,7 @@ mod tests {
         {
             return;
         }
-        let data: Vec<u8> = (0..DIGEST_CHUNK + 160)
-            .map(|i| (i as u8).wrapping_mul(37) ^ (i >> 7) as u8)
-            .collect();
+        let data: Vec<u8> = (0..DIGEST_CHUNK + 160).map(|i| (i as u8).wrapping_mul(37) ^ (i >> 7) as u8).collect();
         for start in [0, 1, 7, 15, 31] {
             for len in (0..=260).chain([1023, 1024, 1025, DIGEST_CHUNK - 1, DIGEST_CHUNK]) {
                 let chunk = &data[start..start + len];

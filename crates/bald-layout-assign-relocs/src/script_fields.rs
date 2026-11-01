@@ -26,24 +26,15 @@ pub fn validate(
     };
     for (fi, object) in files.iter().enumerate() {
         for (si, header) in object.sections.iter().enumerate() {
-            if header.sh_flags & SHF_ALLOC == 0
-                || layout.sections.placements[fi][si]
-                    .out_sec
-                    .output_section()
-                    .is_none()
+            if header.sh_flags & SHF_ALLOC == 0 || layout.sections.placements[fi][si].out_sec.output_section().is_none()
             {
                 continue;
             }
             for rela in object.relas_for(si)? {
                 let rtype = rela.rtype();
-                let riscv_low12 = matches!(
-                    arch,
-                    Arch::Riscv64 | Arch::Riscv64Be | Arch::Riscv32 | Arch::Riscv32Be
-                ) && !lld
-                    && matches!(
-                        rtype,
-                        bald_elf_types::R_RISCV_LO12_I | bald_elf_types::R_RISCV_LO12_S
-                    );
+                let riscv_low12 = matches!(arch, Arch::Riscv64 | Arch::Riscv64Be | Arch::Riscv32 | Arch::Riscv32Be)
+                    && !lld
+                    && matches!(rtype, bald_elf_types::R_RISCV_LO12_I | bald_elf_types::R_RISCV_LO12_S);
                 let low12 = arch.is_aarch64()
                     && !lld
                     && matches!(
@@ -74,10 +65,8 @@ pub fn validate(
                     continue;
                 }
                 let symbol = SymbolId::from_u32(rela.sym()).index();
-                let Some(global) = symbol
-                    .checked_sub(object.first_global)
-                    .and_then(|i| resolution.file_globals[fi].get(i))
-                    .copied()
+                let Some(global) =
+                    symbol.checked_sub(object.first_global).and_then(|i| resolution.file_globals[fi].get(i)).copied()
                 else {
                     continue;
                 };

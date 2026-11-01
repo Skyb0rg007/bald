@@ -24,12 +24,8 @@ pub fn allocate(outputs: &mut [OutputState], old: Table, used: u32) -> Option<Ta
     if output.cursor < output.reserve.0 || end > output.reserve.1 || end > output.size {
         return None;
     }
-    let table = Table {
-        output: old.output,
-        rva: u32::try_from(output.rva.checked_add(at)?).ok()?,
-        used,
-        capacity: used,
-    };
+    let table =
+        Table { output: old.output, rva: u32::try_from(output.rva.checked_add(at)?).ok()?, used, capacity: used };
     table.end()?;
     output.cursor = end;
     Some(table)

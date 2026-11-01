@@ -15,23 +15,14 @@ fn empty_markers_duplicate_names_and_large_offsets_round_trip() {
             name: b".tls$M".to_vec(),
         })
         .collect();
-    let owners: Vec<Owner> = (0..17)
-        .map(|id| Owner {
-            id,
-            groups: 1,
-            shapes: [[id as u8; 16], [0; 16]],
-        })
-        .collect();
+    let owners: Vec<Owner> = (0..17).map(|id| Owner { id, groups: 1, shapes: [[id as u8; 16], [0; 16]] }).collect();
     let proof = Proof::record([&rows, &[]], &owners);
     let borrowed = Proof::borrowed(proof.bytes()).unwrap();
     let mut ordered = rows.clone();
     ordered.sort_by_key(|r| r.owner);
     assert_eq!(borrowed.rows(TLS), Some(ordered));
     for id in 0..17 {
-        assert_eq!(
-            borrowed.owner_rows(id, TLS),
-            Some(rows.iter().filter(|r| r.owner == id).cloned().collect())
-        );
+        assert_eq!(borrowed.owner_rows(id, TLS), Some(rows.iter().filter(|r| r.owner == id).cloned().collect()));
     }
     for owner in &owners {
         assert_eq!(borrowed.owner(owner.id), Some(Some(*owner)));
@@ -55,56 +46,23 @@ fn empty_markers_duplicate_names_and_large_offsets_round_trip() {
 fn owner_retirement_new_owners_and_return_to_original_shape_are_sparse() {
     use bald_cache_codec::Cursor;
     use bald_pe_incr_ordered_state::Groups;
-    let original = Owner {
-        id: 0,
-        groups: 1,
-        shapes: [[3; 16], [0; 16]],
-    };
+    let original = Owner { id: 0, groups: 1, shapes: [[3; 16], [0; 16]] };
     let proof = Proof::record([&[], &[]], &[original]);
     let mut groups = Groups::new(Proof::borrowed(proof.bytes()).unwrap());
-    groups
-        .note(Owner {
-            groups: 0,
-            shapes: [[0; 16]; 2],
-            ..original
-        })
-        .unwrap();
-    groups
-        .note(Owner {
-            id: 1,
-            groups: 2,
-            shapes: [[0; 16], [7; 16]],
-        })
-        .unwrap();
+    groups.note(Owner { groups: 0, shapes: [[0; 16]; 2], ..original }).unwrap();
+    groups.note(Owner { id: 1, groups: 2, shapes: [[0; 16], [7; 16]] }).unwrap();
     groups.extents[1] = Some((3, 0x1230, 0x100));
     let mut bytes = Vec::new();
     groups.encode_updates(&mut bytes);
-    let restored = Groups::decode_updates(
-        Proof::borrowed(proof.bytes()).unwrap(),
-        &mut Cursor::new(&bytes),
-        2,
-    )
-    .unwrap();
+    let restored =
+        Groups::decode_updates(Proof::borrowed(proof.bytes()).unwrap(), &mut Cursor::new(&bytes), 2).unwrap();
     assert_eq!(restored.owner(0).unwrap().unwrap().groups, 0);
     assert_eq!(restored.owner(1).unwrap().unwrap().groups, 2);
     assert!(restored.projected.is_empty());
     assert_eq!(restored.extents, groups.extents);
-    assert!(
-        Groups::decode_updates(
-            Proof::borrowed(proof.bytes()).unwrap(),
-            &mut Cursor::new(&bytes),
-            1
-        )
-        .is_none()
-    );
+    assert!(Groups::decode_updates(Proof::borrowed(proof.bytes()).unwrap(), &mut Cursor::new(&bytes), 1).is_none());
     groups.note(original).unwrap();
-    groups
-        .note(Owner {
-            id: 1,
-            groups: 0,
-            shapes: [[0; 16]; 2],
-        })
-        .unwrap();
+    groups.note(Owner { id: 1, groups: 0, shapes: [[0; 16]; 2] }).unwrap();
     assert!(groups.updates.is_empty());
 }
 
@@ -115,20 +73,10 @@ fn a_patch_can_introduce_groups_without_an_immutable_seed() {
     let mut bytes = Vec::new();
     Groups::encode_option(None, &mut bytes);
     let mut cursor = Cursor::new(&bytes);
-    assert!(
-        Groups::decode_option(&[], &mut cursor, 1)
-            .unwrap()
-            .is_none()
-    );
+    assert!(Groups::decode_option(&[], &mut cursor, 1).unwrap().is_none());
     assert!(cursor.is_done());
     let mut groups = Groups::new(Proof::default());
-    groups
-        .note(Owner {
-            id: 0,
-            groups: 1,
-            shapes: [[1; 16], [0; 16]],
-        })
-        .unwrap();
+    groups.note(Owner { id: 0, groups: 1, shapes: [[1; 16], [0; 16]] }).unwrap();
     groups.changed_rows.insert(
         0,
         [

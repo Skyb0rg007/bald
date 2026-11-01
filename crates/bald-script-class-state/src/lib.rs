@@ -37,12 +37,7 @@ impl<T: Clone> Clone for Class<T> {
 }
 impl<T> Class<T> {
     pub fn new(inputs: Vec<T>) -> Self {
-        Self {
-            inputs,
-            used: false,
-            outputs: Vec::new(),
-            header: Mutex::new(None),
-        }
+        Self { inputs, used: false, outputs: Vec::new(), header: Mutex::new(None) }
     }
     pub fn clear_header(&self) {
         *self.header.lock().expect("class header lock poisoned") = None;

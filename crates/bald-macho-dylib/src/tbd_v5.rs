@@ -14,11 +14,7 @@ pub(crate) fn is_json_tbd(data: &[u8]) -> bool {
 
 /// Entries in a library array.
 fn entries<'a>(library: &'a Value, key: &str) -> std::slice::Iter<'a, Value> {
-    library
-        .get(key)
-        .and_then(Value::as_array)
-        .map_or(&[][..], Vec::as_slice)
-        .iter()
+    library.get(key).and_then(Value::as_array).map_or(&[][..], Vec::as_slice).iter()
 }
 
 /// The strings of `value[key]`; non-strings are skipped.
@@ -56,9 +52,8 @@ pub(crate) fn parse_value<const EXPORTS: bool, const JSON: bool>(
         if !JSON {
             return entry.get("targets").is_none()
                 || arch.is_none_or(|arch| {
-                    strings(entry, "targets").any(|target| {
-                        bald_macho_tbd_policy::target(arch, target, install, implicit)
-                    })
+                    strings(entry, "targets")
+                        .any(|target| bald_macho_tbd_policy::target(arch, target, install, implicit))
                 });
         }
         let Some(targets) = entry.get("targets").and_then(Value::as_array) else {
@@ -70,24 +65,18 @@ pub(crate) fn parse_value<const EXPORTS: bool, const JSON: bool>(
         targets.iter().any(|target| {
             target.as_str().is_none_or(|target| {
                 arch.is_none_or(|arch| {
-                    target.contains('-')
-                        && bald_macho_tbd_policy::target(arch, target, install, implicit)
+                    target.contains('-') && bald_macho_tbd_policy::target(arch, target, install, implicit)
                 })
             })
         })
     };
-    let client_live = |entry: &Value| {
-        entry
-            .get("targets")
-            .and_then(Value::as_array)
-            .is_none_or(|a| !a.is_empty())
-    };
+    let client_live = |entry: &Value| entry.get("targets").and_then(Value::as_array).is_none_or(|a| !a.is_empty());
     let mut child_edges = Vec::<String>::new();
     let mut child_ranges = Vec::<std::ops::Range<usize>>::new();
     let mut dylib = MachoDylib {
-        app_extension_unsafe: entries(main, "flags").next().is_some_and(|entry| {
-            strings(entry, "attributes").any(|flag| flag == "not_app_extension_safe")
-        }),
+        app_extension_unsafe: entries(main, "flags")
+            .next()
+            .is_some_and(|entry| strings(entry, "attributes").any(|flag| flag == "not_app_extension_safe")),
         warnings: Vec::new(),
         dead_strippable: false,
         thread_local_exports: Vec::new(),
@@ -119,17 +108,9 @@ pub(crate) fn parse_value<const EXPORTS: bool, const JSON: bool>(
         let live = if JSON {
             bald_macho_tbd_json_schema::validate_library_for_arch(library, arch)?
         } else {
-            library
-                .get("target_info")
-                .and_then(Value::as_array)
-                .is_none_or(|targets| {
-                    arch_matches(
-                        arch,
-                        targets
-                            .iter()
-                            .filter_map(|t| t.get("target").and_then(Value::as_str)),
-                    )
-                })
+            library.get("target_info").and_then(Value::as_array).is_none_or(|targets| {
+                arch_matches(arch, targets.iter().filter_map(|t| t.get("target").and_then(Value::as_str)))
+            })
         };
         let live = live
             || arch.is_some_and(|arch| {
@@ -137,9 +118,7 @@ pub(crate) fn parse_value<const EXPORTS: bool, const JSON: bool>(
                     target
                         .get("target")
                         .and_then(Value::as_str)
-                        .is_some_and(|target| {
-                            bald_macho_tbd_policy::target(arch, target, install, implicit_here)
-                        })
+                        .is_some_and(|target| bald_macho_tbd_policy::target(arch, target, install, implicit_here))
                 })
             });
         if index == 0 {
@@ -150,9 +129,7 @@ pub(crate) fn parse_value<const EXPORTS: bool, const JSON: bool>(
                 continue;
             }
             dylib.inlined.push(Inlined {
-                install_name: bald_macho_tbd_json_schema::install_name(library)
-                    .unwrap_or_default()
-                    .to_owned(),
+                install_name: bald_macho_tbd_json_schema::install_name(library).unwrap_or_default().to_owned(),
                 exports: dylib.exports.len()..0,
                 weak_exports: dylib.weak_exports.len()..0,
                 compatibility_version,
@@ -170,14 +147,8 @@ pub(crate) fn parse_value<const EXPORTS: bool, const JSON: bool>(
         }
         let edge_start = child_edges.len();
         if live {
-            for entry in entries(library, "reexported_libraries")
-                .filter(|e| entry_live(e, install, implicit_here))
-            {
-                let edges = if index == 0 {
-                    &mut dylib.reexported
-                } else {
-                    &mut child_edges
-                };
+            for entry in entries(library, "reexported_libraries").filter(|e| entry_live(e, install, implicit_here)) {
+                let edges = if index == 0 { &mut dylib.reexported } else { &mut child_edges };
                 edges.extend(strings(entry, "names").map(str::to_string));
             }
         }
@@ -188,13 +159,9 @@ pub(crate) fn parse_value<const EXPORTS: bool, const JSON: bool>(
         if !live {
             continue;
         }
-        let lists =
-            entries(library, "exported_symbols").chain(entries(library, "reexported_symbols"));
+        let lists = entries(library, "exported_symbols").chain(entries(library, "reexported_symbols"));
         for entry in lists.filter(|e| entry_live(e, install, implicit_here)) {
-            for section in ["data", "text"]
-                .into_iter()
-                .filter_map(|key| entry.get(key))
-            {
+            for section in ["data", "text"].into_iter().filter_map(|key| entry.get(key)) {
                 if EXPORTS {
                     symbols(section, keep, &mut dylib);
                 } else {
@@ -203,9 +170,7 @@ pub(crate) fn parse_value<const EXPORTS: bool, const JSON: bool>(
                             .filter(|name| name.starts_with("$ld$"))
                             .map(|name| name.as_bytes().to_vec()),
                     );
-                    dylib
-                        .weak_exports
-                        .extend(strings(section, "weak").map(|name| name.as_bytes().to_vec()));
+                    dylib.weak_exports.extend(strings(section, "weak").map(|name| name.as_bytes().to_vec()));
                 }
             }
         }
@@ -218,10 +183,7 @@ pub(crate) fn parse_value<const EXPORTS: bool, const JSON: bool>(
     }
     // Validate every document before rejecting the root architecture.
     if !root_live {
-        bail!(
-            "text stub is incompatible with architecture {}",
-            arch.unwrap_or_default()
-        );
+        bail!("text stub is incompatible with architecture {}", arch.unwrap_or_default());
     }
     crate::reexports::resolve(&mut dylib, &mut child_edges, &child_ranges);
     dylib.own_exports = dylib.exports.len();
@@ -267,9 +229,7 @@ pub(crate) fn rpaths(data: &[u8], arch: Option<&str>) -> Vec<String> {
         return Vec::new();
     };
     entries(main, "rpaths")
-        .filter(|entry| {
-            entry.get("targets").is_none() || arch_matches(arch, strings(entry, "targets"))
-        })
+        .filter(|entry| entry.get("targets").is_none() || arch_matches(arch, strings(entry, "targets")))
         .flat_map(|entry| strings(entry, "paths"))
         .map(str::to_owned)
         .collect()

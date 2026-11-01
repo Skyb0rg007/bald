@@ -27,9 +27,7 @@ pub fn specs(sections: &Sections) -> Vec<Option<&InputSpec>> {
 }
 
 pub fn mixed(spec: &InputSpec) -> bool {
-    spec.pattern_sorts
-        .iter()
-        .any(|&(kind, _)| kind != spec.sort)
+    spec.pattern_sorts.iter().any(|&(kind, _)| kind != spec.sort)
 }
 
 pub fn index(spec: &InputSpec, source: Source<'_>, name: &[u8]) -> Option<usize> {
@@ -37,19 +35,13 @@ pub fn index(spec: &InputSpec, source: Source<'_>, name: &[u8]) -> Option<usize>
         .iter()
         .enumerate()
         .find(|(index, pattern)| {
-            pattern.matches(name)
-                && spec
-                    .file
-                    .scopes()
-                    .is_none_or(|scope| scope.section_matches(*index, source))
+            pattern.matches(name) && spec.file.scopes().is_none_or(|scope| scope.section_matches(*index, source))
         })
         .map(|(index, _)| spec.file.scopes().map_or(index, |scope| scope.group(index)))
 }
 
 pub fn kind(spec: &InputSpec, source: Source<'_>, name: &[u8]) -> SortKind {
-    index(spec, source, name)
-        .and_then(|index| spec.pattern_sorts.get(index))
-        .map_or(spec.sort, |&(kind, _)| kind)
+    index(spec, source, name).and_then(|index| spec.pattern_sorts.get(index)).map_or(spec.sort, |&(kind, _)| kind)
 }
 
 /// A uniform first-pattern bucket needs neither partition storage nor a search
@@ -66,9 +58,7 @@ pub fn first_matches_all<'a>(spec: &InputSpec, names: impl Iterator<Item = &'a [
             let mut key = [0; 8];
             key[..prefix.len()].copy_from_slice(prefix);
             let key = u64::from_le_bytes(key);
-            let mask = u64::MAX
-                .checked_shr(((8 - prefix.len()) * 8) as u32)
-                .unwrap_or(0);
+            let mask = u64::MAX.checked_shr(((8 - prefix.len()) * 8) as u32).unwrap_or(0);
             names.all(|name| match name.get(..8) {
                 Some(bytes) => u64::from_le_bytes(bytes.try_into().unwrap()) & mask == key,
                 None => name.starts_with(prefix),

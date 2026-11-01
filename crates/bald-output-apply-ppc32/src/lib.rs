@@ -12,19 +12,16 @@
 
 use anyhow::{Result, bail};
 use bald_elf_ppc32::{
-    BRANCH_RANGE, DTP_OFFSET, R_PPC_ADDR14, R_PPC_ADDR14_BRNTAKEN, R_PPC_ADDR14_BRTAKEN,
-    R_PPC_ADDR16, R_PPC_ADDR16_HA, R_PPC_ADDR16_HI, R_PPC_ADDR16_LO, R_PPC_ADDR24, R_PPC_ADDR30,
-    R_PPC_ADDR32, R_PPC_DTPMOD32, R_PPC_DTPREL16, R_PPC_DTPREL16_HA, R_PPC_DTPREL16_HI,
-    R_PPC_DTPREL16_LO, R_PPC_DTPREL32, R_PPC_GOT_TLSGD16, R_PPC_GOT_TLSGD16_HA,
-    R_PPC_GOT_TLSGD16_HI, R_PPC_GOT_TLSGD16_LO, R_PPC_GOT_TLSLD16, R_PPC_GOT_TLSLD16_HA,
-    R_PPC_GOT_TLSLD16_HI, R_PPC_GOT_TLSLD16_LO, R_PPC_GOT_TPREL16, R_PPC_GOT_TPREL16_HA,
-    R_PPC_GOT_TPREL16_HI, R_PPC_GOT_TPREL16_LO, R_PPC_GOT16, R_PPC_GOT16_HA, R_PPC_GOT16_HI,
-    R_PPC_GOT16_LO, R_PPC_LOCAL24PC, R_PPC_NONE, R_PPC_PLT16_HA, R_PPC_PLT16_HI, R_PPC_PLT16_LO,
-    R_PPC_PLT32, R_PPC_PLTCALL, R_PPC_PLTREL24, R_PPC_PLTREL32, R_PPC_PLTSEQ, R_PPC_REL14,
-    R_PPC_REL14_BRNTAKEN, R_PPC_REL14_BRTAKEN, R_PPC_REL16, R_PPC_REL16_HA, R_PPC_REL16_HI,
-    R_PPC_REL16_LO, R_PPC_REL24, R_PPC_REL32, R_PPC_TLS, R_PPC_TLSGD, R_PPC_TLSLD, R_PPC_TPREL16,
-    R_PPC_TPREL16_HA, R_PPC_TPREL16_HI, R_PPC_TPREL16_LO, R_PPC_TPREL32, R_PPC_UADDR16,
-    R_PPC_UADDR32, ha, hi, lo,
+    BRANCH_RANGE, DTP_OFFSET, R_PPC_ADDR14, R_PPC_ADDR14_BRNTAKEN, R_PPC_ADDR14_BRTAKEN, R_PPC_ADDR16, R_PPC_ADDR16_HA,
+    R_PPC_ADDR16_HI, R_PPC_ADDR16_LO, R_PPC_ADDR24, R_PPC_ADDR30, R_PPC_ADDR32, R_PPC_DTPMOD32, R_PPC_DTPREL16,
+    R_PPC_DTPREL16_HA, R_PPC_DTPREL16_HI, R_PPC_DTPREL16_LO, R_PPC_DTPREL32, R_PPC_GOT_TLSGD16, R_PPC_GOT_TLSGD16_HA,
+    R_PPC_GOT_TLSGD16_HI, R_PPC_GOT_TLSGD16_LO, R_PPC_GOT_TLSLD16, R_PPC_GOT_TLSLD16_HA, R_PPC_GOT_TLSLD16_HI,
+    R_PPC_GOT_TLSLD16_LO, R_PPC_GOT_TPREL16, R_PPC_GOT_TPREL16_HA, R_PPC_GOT_TPREL16_HI, R_PPC_GOT_TPREL16_LO,
+    R_PPC_GOT16, R_PPC_GOT16_HA, R_PPC_GOT16_HI, R_PPC_GOT16_LO, R_PPC_LOCAL24PC, R_PPC_NONE, R_PPC_PLT16_HA,
+    R_PPC_PLT16_HI, R_PPC_PLT16_LO, R_PPC_PLT32, R_PPC_PLTCALL, R_PPC_PLTREL24, R_PPC_PLTREL32, R_PPC_PLTSEQ,
+    R_PPC_REL14, R_PPC_REL14_BRNTAKEN, R_PPC_REL14_BRTAKEN, R_PPC_REL16, R_PPC_REL16_HA, R_PPC_REL16_HI,
+    R_PPC_REL16_LO, R_PPC_REL24, R_PPC_REL32, R_PPC_TLS, R_PPC_TLSGD, R_PPC_TLSLD, R_PPC_TPREL16, R_PPC_TPREL16_HA,
+    R_PPC_TPREL16_HI, R_PPC_TPREL16_LO, R_PPC_TPREL32, R_PPC_UADDR16, R_PPC_UADDR32, ha, hi, lo,
 };
 use bald_elf_types::{SHF_ALLOC, SHF_EXECINSTR, STT_TLS};
 use bald_got_types::{GotEntry, GotTarget};
@@ -45,10 +42,7 @@ fn patch(b: &mut [u8], o: usize, mask: u32, v: u32) {
 
 fn branch14(b: &mut [u8], o: usize, rtype: u32, v: i64, backwards: bool) {
     patch(b, o, 0xfffc, v as u32);
-    if matches!(
-        rtype,
-        R_PPC_ADDR14_BRTAKEN | R_PPC_ADDR14_BRNTAKEN | R_PPC_REL14_BRTAKEN | R_PPC_REL14_BRNTAKEN
-    ) {
+    if matches!(rtype, R_PPC_ADDR14_BRTAKEN | R_PPC_ADDR14_BRNTAKEN | R_PPC_REL14_BRTAKEN | R_PPC_REL14_BRNTAKEN) {
         let taken = matches!(rtype, R_PPC_ADDR14_BRTAKEN | R_PPC_REL14_BRTAKEN);
         patch(b, o, 1 << 21, u32::from(taken ^ backwards) << 21);
     }
@@ -128,21 +122,14 @@ pub fn apply_section<'link>(
     for (index, rela) in relas.iter().enumerate() {
         let rela = &rela;
         let rtype = rela.rtype();
-        if matches!(
-            rtype,
-            R_PPC_NONE | R_PPC_TLSLD | R_PPC_PLTSEQ | R_PPC_PLTCALL
-        ) {
+        if matches!(rtype, R_PPC_NONE | R_PPC_TLSLD | R_PPC_PLTSEQ | R_PPC_PLTCALL) {
             continue;
         }
         if layout.lld
             && !layout.shared
             && matches!(rtype, R_PPC_REL24 | R_PPC_PLTREL24)
             && bald_reloc_scan_ppc32::gd_marker(relas, index).is_some_and(|marker| {
-                !layout.tls_loader_bound(
-                    obj,
-                    resolution,
-                    InputSymbolId::new(file, SymbolId::from_u32(marker.sym())),
-                )
+                !layout.tls_loader_bound(obj, resolution, InputSymbolId::new(file, SymbolId::from_u32(marker.sym())))
             })
         {
             continue;
@@ -159,28 +146,16 @@ pub fn apply_section<'link>(
         }
         let esym = &obj.symbols[sym];
         let err = |what: &str| {
-            anyhow::anyhow!(
-                "{}: relocation {} against `{}` {what}",
-                obj.name,
-                name(rtype),
-                symbol_name(obj, sym)
-            )
+            anyhow::anyhow!("{}: relocation {} against `{}` {what}", obj.name, name(rtype), symbol_name(obj, sym))
         };
         let off = rela.r_offset as usize;
-        if off
-            .checked_add(width(rtype))
-            .is_none_or(|end| end > dst.len())
-        {
+        if off.checked_add(width(rtype)).is_none_or(|end| end > dst.len()) {
             return Err(err("has out-of-bounds offset"));
         }
         let mut weak_undef = || {
             if weak_cache >> 1 != sym as u64 {
-                let unresolved = undefined_weak(
-                    obj,
-                    resolution,
-                    layout,
-                    InputSymbolId::new(file, SymbolId::from_u32(rela.sym())),
-                );
+                let unresolved =
+                    undefined_weak(obj, resolution, layout, InputSymbolId::new(file, SymbolId::from_u32(rela.sym())));
                 weak_cache = ((sym as u64) << 1) | u64::from(unresolved);
             }
             weak_cache & 1 != 0
@@ -188,21 +163,10 @@ pub fn apply_section<'link>(
         // Only locally bound weak TLS has no block. A runtime provider's
         // references must still reach the slots allocated by the scan.
         if esym.sym_type() == STT_TLS
-            && matches!(
-                rtype,
-                R_PPC_TPREL16
-                    | R_PPC_TPREL16_LO
-                    | R_PPC_TPREL16_HI
-                    | R_PPC_TPREL16_HA
-                    | R_PPC_TPREL32
-            )
+            && matches!(rtype, R_PPC_TPREL16 | R_PPC_TPREL16_LO | R_PPC_TPREL16_HI | R_PPC_TPREL16_HA | R_PPC_TPREL32)
             && values[sym].get(layout.symbol_flags[file.index()][sym]) == Some(0)
             && weak_undef()
-            && !layout.tls_loader_bound(
-                obj,
-                resolution,
-                InputSymbolId::new(file, SymbolId::from_u32(rela.sym())),
-            )
+            && !layout.tls_loader_bound(obj, resolution, InputSymbolId::new(file, SymbolId::from_u32(rela.sym())))
         {
             continue;
         }
@@ -212,19 +176,13 @@ pub fn apply_section<'link>(
             && sym
                 .checked_sub(obj.first_global)
                 .and_then(|i| resolution.file_globals[file.index()].get(i))
-                .is_some_and(|g| {
-                    bald_reloc_scan_ppc32::protected::imported(layout.global_flags[g.index()])
-                })
+                .is_some_and(|g| bald_reloc_scan_ppc32::protected::imported(layout.global_flags[g.index()]))
             && matches!(rtype, R_PPC_ADDR16_HA | R_PPC_ADDR16_LO)
         {
             let address = slot(sym, GotEntry::Addr)? as u64;
             if rtype == R_PPC_ADDR16_HA {
                 write16_be(dst, off, ha(address));
-            } else if bald_reloc_scan_ppc32::protected::pair(
-                obj.section_bytes(shndx)?,
-                relas,
-                index,
-            ) {
+            } else if bald_reloc_scan_ppc32::protected::pair(obj.section_bytes(shndx)?, relas, index) {
                 patch(dst, off - 2, 0xfc00_0000, 32 << 26);
                 write16_be(dst, off, lo(address));
             } else {
@@ -233,13 +191,9 @@ pub fn apply_section<'link>(
             continue;
         }
         let s = if symbol_flags[sym] & bald_input_types::symbol_flags::DISCARDED != 0 {
-            (bald_output_apply_routing::discarded::value(job, obj, layout, sym, rela.r_offset, a)?
-                as i64)
+            (bald_output_apply_routing::discarded::value(job, obj, layout, sym, rela.r_offset, a)? as i64)
                 .wrapping_sub(a)
-        } else if symbol_flags
-            .get(sym)
-            .is_some_and(|flags| flags & bald_input_types::symbol_flags::MERGE != 0)
-        {
+        } else if symbol_flags.get(sym).is_some_and(|flags| flags & bald_input_types::symbol_flags::MERGE != 0) {
             merged(sym, a)? as i64 - a
         } else {
             let Some(value) = values[sym].get(layout.symbol_flags[file.index()][sym]) else {
@@ -278,22 +232,9 @@ pub fn apply_section<'link>(
         }
         let local_tls = layout.lld
             && !layout.shared
-            && !layout.tls_loader_bound(
-                obj,
-                resolution,
-                InputSymbolId::new(file, SymbolId::from_u32(rela.sym())),
-            );
-        if local_tls
-            && matches!(
-                rtype,
-                R_PPC_GOT_TPREL16 | R_PPC_GOT_TLSGD16 | R_PPC_TLS | R_PPC_TLSGD
-            )
-        {
-            let v = if weak_undef() {
-                a as u64
-            } else {
-                (s + a - tp) as u64
-            };
+            && !layout.tls_loader_bound(obj, resolution, InputSymbolId::new(file, SymbolId::from_u32(rela.sym())));
+        if local_tls && matches!(rtype, R_PPC_GOT_TPREL16 | R_PPC_GOT_TLSGD16 | R_PPC_TLS | R_PPC_TLSGD) {
+            let v = if weak_undef() { a as u64 } else { (s + a - tp) as u64 };
             let at = off & !3;
             match rtype {
                 R_PPC_GOT_TLSGD16 => write32_be(dst, at, 0x3c62_0000 | u32::from(ha(v))),
@@ -323,11 +264,7 @@ pub fn apply_section<'link>(
                 write32_be(dst, off, (callee.unwrap_or(0) as i64 + a - p) as u32);
             }
             R_PPC_DTPREL32 => {
-                let value = if !layout.lld && weak_undef() {
-                    a
-                } else {
-                    s + a - dtp
-                };
+                let value = if !layout.lld && weak_undef() { a } else { s + a - dtp };
                 write32_be(dst, off, value as u32);
             }
             // An executable's own thread-pointer offset and module ID.
@@ -357,8 +294,7 @@ pub fn apply_section<'link>(
                 let mut distance = target.map_or(s, |target| target as i64) + a - p;
                 if target.is_some()
                     && !fits16(i64::from(distance as i32))
-                    && let Some(thunk) =
-                        (layout.veneer_route).get_at(p as u64, || (job.output.start() + off) as u64)
+                    && let Some(thunk) = (layout.veneer_route).get_at(p as u64, || (job.output.start() + off) as u64)
                 {
                     distance = thunk as i64 - p;
                 }
@@ -375,8 +311,7 @@ pub fn apply_section<'link>(
                 let target = calls.callee(file.index(), obj, rela, sym, s as u64);
                 let mut v = target.map_or(0, |target| target as i64 + a - p);
                 if !(-BRANCH_RANGE..BRANCH_RANGE).contains(&v)
-                    && let Some(thunk) =
-                        (layout.veneer_route).get_at(p as u64, || (job.output.start() + off) as u64)
+                    && let Some(thunk) = (layout.veneer_route).get_at(p as u64, || (job.output.start() + off) as u64)
                 {
                     v = thunk as i64 - p;
                 }
@@ -388,8 +323,7 @@ pub fn apply_section<'link>(
             _ => {
                 // The 16-bit halves: a value, then the half the type names.
                 let v = match rtype {
-                    R_PPC_ADDR16 | R_PPC_ADDR16_LO | R_PPC_ADDR16_HI | R_PPC_ADDR16_HA
-                    | R_PPC_UADDR16 => s + a,
+                    R_PPC_ADDR16 | R_PPC_ADDR16_LO | R_PPC_ADDR16_HI | R_PPC_ADDR16_HA | R_PPC_UADDR16 => s + a,
                     R_PPC_REL16 | R_PPC_REL16_LO | R_PPC_REL16_HI | R_PPC_REL16_HA => s + a - p,
                     R_PPC_GOT16 | R_PPC_GOT16_LO | R_PPC_GOT16_HI | R_PPC_GOT16_HA => {
                         slot(sym, GotEntry::Addr)? + a - got
@@ -413,14 +347,9 @@ pub fn apply_section<'link>(
                     R_PPC_PLT16_LO | R_PPC_PLT16_HI | R_PPC_PLT16_HA => {
                         slot(sym, GotEntry::Addr)? - inline_plt_base(a, &mut got2)
                     }
-                    R_PPC_TPREL16 | R_PPC_TPREL16_LO | R_PPC_TPREL16_HI | R_PPC_TPREL16_HA => {
-                        s + a - tp
-                    }
-                    R_PPC_DTPREL16 | R_PPC_DTPREL16_LO | R_PPC_DTPREL16_HI | R_PPC_DTPREL16_HA => {
-                        s + a - dtp
-                    }
-                    R_PPC_GOT_TLSGD16 | R_PPC_GOT_TLSGD16_LO | R_PPC_GOT_TLSGD16_HI
-                    | R_PPC_GOT_TLSGD16_HA => {
+                    R_PPC_TPREL16 | R_PPC_TPREL16_LO | R_PPC_TPREL16_HI | R_PPC_TPREL16_HA => s + a - tp,
+                    R_PPC_DTPREL16 | R_PPC_DTPREL16_LO | R_PPC_DTPREL16_HI | R_PPC_DTPREL16_HA => s + a - dtp,
+                    R_PPC_GOT_TLSGD16 | R_PPC_GOT_TLSGD16_LO | R_PPC_GOT_TLSGD16_HI | R_PPC_GOT_TLSGD16_HA => {
                         let target = bald_reloc::got_target(
                             obj,
                             resolution,
@@ -435,25 +364,18 @@ pub fn apply_section<'link>(
                             )?) as i64
                             - got
                     }
-                    R_PPC_GOT_TLSLD16 | R_PPC_GOT_TLSLD16_LO | R_PPC_GOT_TLSLD16_HI
-                    | R_PPC_GOT_TLSLD16_HA => {
-                        (layout.got_addr + layout.got.offset_of(GotEntry::TlsLdIndex)?) as i64 + a
-                            - got
+                    R_PPC_GOT_TLSLD16 | R_PPC_GOT_TLSLD16_LO | R_PPC_GOT_TLSLD16_HI | R_PPC_GOT_TLSLD16_HA => {
+                        (layout.got_addr + layout.got.offset_of(GotEntry::TlsLdIndex)?) as i64 + a - got
                     }
-                    R_PPC_GOT_TPREL16 | R_PPC_GOT_TPREL16_LO | R_PPC_GOT_TPREL16_HI
-                    | R_PPC_GOT_TPREL16_HA => {
+                    R_PPC_GOT_TPREL16 | R_PPC_GOT_TPREL16_LO | R_PPC_GOT_TPREL16_HI | R_PPC_GOT_TPREL16_HA => {
                         let target = bald_reloc::got_target(
                             obj,
                             resolution,
                             InputSymbolId::new(file, SymbolId::from_u32(rela.sym())),
                         )?;
                         (layout.got_addr
-                            + layout.got.tls_offset(
-                                target,
-                                GotEntry::TpOff,
-                                a,
-                                bald_got_types::tls::Addend::Reject,
-                            )?) as i64
+                            + layout.got.tls_offset(target, GotEntry::TpOff, a, bald_got_types::tls::Addend::Reject)?)
+                            as i64
                             - got
                     }
                     R_PPC_PLT32 => {
@@ -479,19 +401,21 @@ pub fn apply_section<'link>(
                         }
                         write16_be(dst, off, lo(u));
                     }
-                    R_PPC_REL16 | R_PPC_GOT16 | R_PPC_TPREL16 | R_PPC_DTPREL16
-                    | R_PPC_GOT_TLSGD16 | R_PPC_GOT_TLSLD16 | R_PPC_GOT_TPREL16 => {
+                    R_PPC_REL16 | R_PPC_GOT16 | R_PPC_TPREL16 | R_PPC_DTPREL16 | R_PPC_GOT_TLSGD16
+                    | R_PPC_GOT_TLSLD16 | R_PPC_GOT_TPREL16 => {
                         if !fits16(v) {
                             return Err(err(&format!("is out of range: {v:#x}")));
                         }
                         write16_be(dst, off, lo(u));
                     }
-                    R_PPC_ADDR16_HI | R_PPC_REL16_HI | R_PPC_GOT16_HI | R_PPC_PLT16_HI
-                    | R_PPC_TPREL16_HI | R_PPC_DTPREL16_HI | R_PPC_GOT_TLSGD16_HI
-                    | R_PPC_GOT_TLSLD16_HI | R_PPC_GOT_TPREL16_HI => write16_be(dst, off, hi(u)),
-                    R_PPC_ADDR16_HA | R_PPC_REL16_HA | R_PPC_GOT16_HA | R_PPC_PLT16_HA
-                    | R_PPC_TPREL16_HA | R_PPC_DTPREL16_HA | R_PPC_GOT_TLSGD16_HA
-                    | R_PPC_GOT_TLSLD16_HA | R_PPC_GOT_TPREL16_HA => write16_be(dst, off, ha(u)),
+                    R_PPC_ADDR16_HI | R_PPC_REL16_HI | R_PPC_GOT16_HI | R_PPC_PLT16_HI | R_PPC_TPREL16_HI
+                    | R_PPC_DTPREL16_HI | R_PPC_GOT_TLSGD16_HI | R_PPC_GOT_TLSLD16_HI | R_PPC_GOT_TPREL16_HI => {
+                        write16_be(dst, off, hi(u))
+                    }
+                    R_PPC_ADDR16_HA | R_PPC_REL16_HA | R_PPC_GOT16_HA | R_PPC_PLT16_HA | R_PPC_TPREL16_HA
+                    | R_PPC_DTPREL16_HA | R_PPC_GOT_TLSGD16_HA | R_PPC_GOT_TLSLD16_HA | R_PPC_GOT_TPREL16_HA => {
+                        write16_be(dst, off, ha(u))
+                    }
                     _ => write16_be(dst, off, lo(u)),
                 }
             }

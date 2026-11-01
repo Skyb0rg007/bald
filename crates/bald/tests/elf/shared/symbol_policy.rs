@@ -8,10 +8,7 @@ use super::*;
 /// Link through gcc with bald as its `ld`, returning the output.
 fn gcc_link(t: &TestDir, output: &str, args: &[&str]) -> PathBuf {
     let path = t.path(output);
-    output_ok(
-        with_bald("gcc", t).args(args).arg("-o").arg(&path),
-        "gcc/bald",
-    );
+    output_ok(with_bald("gcc", t).args(args).arg("-o").arg(&path), "gcc/bald");
     path
 }
 
@@ -30,9 +27,7 @@ fn text(path: &Path, flag: &str) -> String {
 }
 
 fn names_symbol(table: &str, name: &str) -> bool {
-    table
-        .lines()
-        .any(|line| line.split_whitespace().last() == Some(name))
+    table.lines().any(|line| line.split_whitespace().last() == Some(name))
 }
 
 #[test]
@@ -59,11 +54,7 @@ fn nodynamic_undefined_weak_settles_unbound_weak_references_to_zero() {
         assert_eq!(stdout_with(&exe, Some(&provider)), "7\n");
     }
     // mold's default for executables: settled to zero at link time.
-    let exe = gcc_link(
-        &t,
-        "settled",
-        &["-pie", program, "-Wl,-z,nodynamic-undefined-weak"],
-    );
+    let exe = gcc_link(&t, "settled", &["-pie", program, "-Wl,-z,nodynamic-undefined-weak"]);
     assert!(!names_symbol(&text(&exe, "--dyn-syms"), "wvar"));
     assert!(!text(&exe, "-r").contains("wvar"));
     assert_eq!(stdout_with(&exe, Some(&provider)), "-1\n");
@@ -86,22 +77,10 @@ fn nodynamic_undefined_weak_settles_unbound_weak_references_to_zero() {
         ("-Wl,-z,nodynamic-undefined-weak", "libzero.so", "-1\n"),
     ] {
         let so = gcc_link(&t, name, &["-shared", library.to_str().unwrap(), flag]);
-        assert_eq!(
-            names_symbol(&text(&so, "--dyn-syms"), "wvar"),
-            expected == "7\n",
-            "{flag}"
-        );
+        assert_eq!(names_symbol(&text(&so, "--dyn-syms"), "wvar"), expected == "7\n", "{flag}");
         let stem = name.trim_start_matches("lib").trim_end_matches(".so");
-        let exe = gcc_link(
-            &t,
-            &format!("main-{stem}"),
-            &[
-                main.to_str().unwrap(),
-                &lib_dir,
-                &format!("-l{stem}"),
-                &rpath,
-            ],
-        );
+        let exe =
+            gcc_link(&t, &format!("main-{stem}"), &[main.to_str().unwrap(), &lib_dir, &format!("-l{stem}"), &rpath]);
         assert_eq!(stdout_with(&exe, Some(&provider)), expected, "{flag}");
     }
 }
@@ -119,28 +98,18 @@ fn start_stop_visibility_decides_whether_a_library_exports_its_markers() {
          long count(void) { return __stop_items - __start_items; }\n",
         &["-fPIC"],
     );
-    for flags in [
-        &["-shared"][..],
-        &["-shared", "-z", "start-stop-visibility=protected"],
-    ] {
+    for flags in [&["-shared"][..], &["-shared", "-z", "start-stop-visibility=protected"]] {
         let so = t.link_ok(flags);
         let exported = text(&so, "--dyn-syms");
         assert!(
-            exported
-                .lines()
-                .any(|line| line.contains("PROTECTED") && line.ends_with(" __start_items")),
+            exported.lines().any(|line| line.contains("PROTECTED") && line.ends_with(" __start_items")),
             "{exported}"
         );
     }
     let so = t.link_ok(&["-shared", "-z", "start-stop-visibility=hidden"]);
     assert!(!names_symbol(&text(&so, "--dyn-syms"), "__start_items"));
     let symbols = text(&so, "--syms");
-    assert!(
-        symbols
-            .lines()
-            .any(|line| line.contains("HIDDEN") && line.ends_with(" __stop_items")),
-        "{symbols}"
-    );
+    assert!(symbols.lines().any(|line| line.contains("HIDDEN") && line.ends_with(" __stop_items")), "{symbols}");
     // Hidden markers still bound the section.
     assert!(!text(&so, "-r").contains("__start_items"));
     // A default-visibility marker is exported; an internal one is not.
@@ -176,30 +145,18 @@ fn start_stop_defines_markers_for_sections_that_are_not_identifiers() {
     let address = sections
         .lines()
         .find(|line| line.contains(" .my.sec "))
-        .and_then(|line| {
-            line.split_whitespace()
-                .skip_while(|field| *field != ".my.sec")
-                .nth(2)
-                .map(str::to_string)
-        })
+        .and_then(|line| line.split_whitespace().skip_while(|field| *field != ".my.sec").nth(2).map(str::to_string))
         .unwrap();
     let symbols = text(&exe, "--syms");
     assert!(
         symbols.lines().any(|line| {
             let fields: Vec<&str> = line.split_whitespace().collect();
-            fields.last() == Some(&"__start_my_sec")
-                && fields
-                    .get(1)
-                    .is_some_and(|value| value.ends_with(&address[..]))
+            fields.last() == Some(&"__start_my_sec") && fields.get(1).is_some_and(|value| value.ends_with(&address[..]))
         }),
         "{symbols}"
     );
     // Without the option these are ordinary undefined symbols.
-    let result = with_bald("gcc", &t)
-        .args(["-pie", object, "-o"])
-        .arg(t.path("without"))
-        .output()
-        .unwrap();
+    let result = with_bald("gcc", &t).args(["-pie", object, "-o"]).arg(t.path("without")).output().unwrap();
     assert!(!result.status.success());
     assert!(String::from_utf8_lossy(&result.stderr).contains("__start_my_sec"));
 }
@@ -222,24 +179,13 @@ fn execstack_if_needed_follows_the_inputs_quietly() {
             "bald",
         );
         let program_headers = text(&exe, "-l");
-        let line = program_headers
-            .lines()
-            .find(|line| line.contains("GNU_STACK"))
-            .unwrap();
+        let line = program_headers.lines().find(|line| line.contains("GNU_STACK")).unwrap();
         let flags = line.split_whitespace().nth(6).unwrap().to_string();
         (flags, String::from_utf8_lossy(&result.stderr).into_owned())
     };
     let mut t = TestDir::new();
-    let wants = t.obj(
-        "wants.s",
-        ".globl _start\n_start: ret\n.section .note.GNU-stack,\"x\",@progbits\n",
-        &[],
-    );
-    let plain = t.obj(
-        "plain.s",
-        ".globl f\nf: ret\n.section .note.GNU-stack,\"\",@progbits\n",
-        &[],
-    );
+    let wants = t.obj("wants.s", ".globl _start\n_start: ret\n.section .note.GNU-stack,\"x\",@progbits\n", &[]);
+    let plain = t.obj("plain.s", ".globl f\nf: ret\n.section .note.GNU-stack,\"\",@progbits\n", &[]);
     let both = [wants.as_path(), plain.as_path()];
 
     let (flags, stderr) = stack(&both, &["-z", "execstack-if-needed"]);
@@ -247,31 +193,12 @@ fn execstack_if_needed_follows_the_inputs_quietly() {
     assert!(!stderr.contains("executable stack"), "{stderr}");
     // As in mold, a later -z noexecstack does not undo it, and -z execstack
     // is not narrowed by it.
-    assert_eq!(
-        stack(&both, &["-z", "execstack-if-needed", "-z", "noexecstack"]).0,
-        "RWE"
-    );
-    assert_eq!(
-        stack(&both, &["-z", "noexecstack", "-z", "execstack-if-needed"]).0,
-        "RWE"
-    );
-    let plain_start = t.obj(
-        "plain_start.s",
-        ".globl _start\n_start: ret\n.section .note.GNU-stack,\"\",@progbits\n",
-        &[],
-    );
-    assert_eq!(
-        stack(&[plain_start.as_path()], &["-z", "execstack-if-needed"]).0,
-        "RW"
-    );
-    assert_eq!(
-        stack(
-            &[plain_start.as_path()],
-            &["-z", "execstack-if-needed", "-z", "execstack"]
-        )
-        .0,
-        "RWE"
-    );
+    assert_eq!(stack(&both, &["-z", "execstack-if-needed", "-z", "noexecstack"]).0, "RWE");
+    assert_eq!(stack(&both, &["-z", "noexecstack", "-z", "execstack-if-needed"]).0, "RWE");
+    let plain_start =
+        t.obj("plain_start.s", ".globl _start\n_start: ret\n.section .note.GNU-stack,\"\",@progbits\n", &[]);
+    assert_eq!(stack(&[plain_start.as_path()], &["-z", "execstack-if-needed"]).0, "RW");
+    assert_eq!(stack(&[plain_start.as_path()], &["-z", "execstack-if-needed", "-z", "execstack"]).0, "RWE");
     // Without it the same input still gets its stack, with the warning.
     let (flags, stderr) = stack(&both, &[]);
     assert_eq!(flags, "RWE");
@@ -284,13 +211,7 @@ fn print_dependencies_matches_mold() {
         return;
     }
     let mut t = TestDir::new();
-    let flags = [
-        "-O1",
-        "-fPIC",
-        "-ffunction-sections",
-        "-fcommon",
-        "-fno-asynchronous-unwind-tables",
-    ];
+    let flags = ["-O1", "-fPIC", "-ffunction-sections", "-fcommon", "-fno-asynchronous-unwind-tables"];
     t.compile(
         "a.c",
         "extern int bar(void);\n\
@@ -319,21 +240,13 @@ fn print_dependencies_matches_mold() {
         &flags,
     );
     let so = t.path("libs.so");
-    output_ok(
-        Command::new(env!("CARGO_BIN_EXE_bald"))
-            .args(["-shared", "-o"])
-            .arg(&so)
-            .arg(&s),
-        "bald -shared",
-    );
+    output_ok(Command::new(env!("CARGO_BIN_EXE_bald")).args(["-shared", "-o"]).arg(&so).arg(&s), "bald -shared");
     t.objects.push(so);
 
     let (_, result) = t.link(&["-e", "entry", "--print-dependencies"]);
     assert_success(&result);
     let prefix = format!("{}/", t.dir.path().display());
-    let printed = String::from_utf8(result.stdout)
-        .unwrap()
-        .replace(&prefix, "");
+    let printed = String::from_utf8(result.stdout).unwrap().replace(&prefix, "");
     let expected = "\
 # This is an output of the mold linker's --print-dependencies option.
 #
@@ -389,18 +302,10 @@ fn print_dependencies_skips_comdat_losers_but_not_collected_sections() {
     let (_, result) = t.link(&["--gc-sections", "--print-dependencies"]);
     assert_success(&result);
     let prefix = format!("{}/", t.dir.path().display());
-    let printed = String::from_utf8(result.stdout)
-        .unwrap()
-        .replace(&prefix, "");
-    let lines: Vec<&str> = printed
-        .lines()
-        .filter(|line| !line.starts_with('#'))
-        .collect();
+    let printed = String::from_utf8(result.stdout).unwrap().replace(&prefix, "");
+    let lines: Vec<&str> = printed.lines().filter(|line| !line.starts_with('#')).collect();
     assert_eq!(
         lines,
-        [
-            "a.o:(.text._Z4deadv)\tc.o:(.text.bar)\tu\tbar",
-            "a.o:(.text._Z9in_comdatv)\tc.o:(.text.baz)\tu\tbaz",
-        ]
+        ["a.o:(.text._Z4deadv)\tc.o:(.text.bar)\tu\tbar", "a.o:(.text._Z9in_comdatv)\tc.o:(.text.baz)\tu\tbaz",]
     );
 }

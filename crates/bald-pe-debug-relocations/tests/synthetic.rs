@@ -34,11 +34,7 @@ fn fixture(machine: u16, kinds: [u16; 3]) -> Vec<u8> {
 #[test]
 fn section_secrel_and_image_relative_fields_share_effective_target_coordinates() {
     // Real COFF relocation numbers: SECREL, SECTION, image-relative address.
-    for (machine, kinds) in [
-        (0x8664, [0xb, 0xa, 3]),
-        (0x14c, [0xb, 0xa, 7]),
-        (0xaa64, [8, 0xd, 2]),
-    ] {
+    for (machine, kinds) in [(0x8664, [0xb, 0xa, 3]), (0x14c, [0xb, 0xa, 7]), (0xaa64, [8, 0xd, 2])] {
         let bytes = fixture(machine, kinds);
         let object = CoffObject::parse("debug.obj", &bytes).unwrap();
         let definitions = NameMap::<Def>::from_groups(&[], |_, _| {});
@@ -56,36 +52,11 @@ fn section_secrel_and_image_relative_fields_share_effective_target_coordinates()
         let local_rvas = [vec![NO_RVA]];
         let image_base = 0x140000000;
         for target in [
-            RelocTarget {
-                unresolved: false,
-                absolute: false,
-                rva: 0x3010,
-                out: Some(OutputSectionId::from_u32(0)),
-            },
-            RelocTarget {
-                unresolved: false,
-                absolute: false,
-                rva: 0x3020,
-                out: None,
-            }, // IAT
-            RelocTarget {
-                unresolved: false,
-                absolute: false,
-                rva: 0x3030,
-                out: None,
-            }, // thunk
-            RelocTarget {
-                unresolved: false,
-                absolute: true,
-                rva: 42,
-                out: None,
-            },
-            RelocTarget {
-                unresolved: false,
-                absolute: false,
-                rva: 0,
-                out: None,
-            }, // header
+            RelocTarget { unresolved: false, absolute: false, rva: 0x3010, out: Some(OutputSectionId::from_u32(0)) },
+            RelocTarget { unresolved: false, absolute: false, rva: 0x3020, out: None }, // IAT
+            RelocTarget { unresolved: false, absolute: false, rva: 0x3030, out: None }, // thunk
+            RelocTarget { unresolved: false, absolute: true, rva: 42, out: None },
+            RelocTarget { unresolved: false, absolute: false, rva: 0, out: None }, // header
         ] {
             let fallback = |_, _| Some(target);
             let context = Context {
@@ -103,18 +74,8 @@ fn section_secrel_and_image_relative_fields_share_effective_target_coordinates()
             fields[6..].copy_from_slice(&7u32.to_le_bytes());
             relocate(&object, 0, &mut fields, 0, &context).unwrap();
             let mapped = !target.absolute && target.rva >= 0x3000;
-            assert_eq!(
-                word(&fields, 0),
-                if mapped {
-                    (target.rva - 0x3000) as u32 + 7
-                } else {
-                    7
-                }
-            );
-            assert_eq!(
-                u16::from_le_bytes(fields[4..6].try_into().unwrap()),
-                if mapped { 5 } else { 6 }
-            );
+            assert_eq!(word(&fields, 0), if mapped { (target.rva - 0x3000) as u32 + 7 } else { 7 });
+            assert_eq!(u16::from_le_bytes(fields[4..6].try_into().unwrap()), if mapped { 5 } else { 6 });
             assert_eq!(
                 word(&fields, 6),
                 if target.absolute {

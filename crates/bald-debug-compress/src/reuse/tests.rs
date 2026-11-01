@@ -8,16 +8,8 @@ use std::sync::OnceLock;
 
 fn open(path: &Path) -> Cache<'static> {
     let storage = LinkStorage::new();
-    let session = open_for_output(
-        &storage,
-        &CacheMode::Path(path.join("cache")),
-        &path.join("out"),
-        1,
-        1,
-        1,
-        true,
-    )
-    .unwrap();
+    let session =
+        open_for_output(&storage, &CacheMode::Path(path.join("cache")), &path.join("out"), 1, 1, 1, true).unwrap();
     Cache {
         configuration: None,
         minimum: 0,
@@ -44,10 +36,7 @@ fn cached_shards_match_uncached_streams_across_boundaries_and_levels() {
             for level in [0, 1, 6, 9] {
                 let cached = cache.zlib(&data, level);
                 assert_eq!(cached, crate::zlib(&data, level));
-                assert_eq!(
-                    miniz_oxide::inflate::decompress_to_vec_zlib(&cached).unwrap(),
-                    data
-                );
+                assert_eq!(miniz_oxide::inflate::decompress_to_vec_zlib(&cached).unwrap(), data);
             }
             let cached = cache.zstd(&data);
             assert_eq!(cached, crate::zstd(&data));
@@ -85,10 +74,7 @@ fn repeated_edits_keep_only_the_current_compression_payloads() {
         let cache = open(temp.path());
         let session = cache.session.get().unwrap().as_ref().unwrap();
         if let Some((&current, discarded)) = keys.split_last() {
-            assert!(
-                session.retained(current).is_some()
-                    || session.retained(Cache::reference_key(current)).is_some()
-            );
+            assert!(session.retained(current).is_some() || session.retained(Cache::reference_key(current)).is_some());
             for &key in discarded {
                 assert!(session.retained(key).is_none());
                 assert!(session.retained(Cache::reference_key(key)).is_none());
@@ -98,15 +84,10 @@ fn repeated_edits_keep_only_the_current_compression_payloads() {
         let stream = cache.zstd(&data);
         assert_eq!(stream, crate::zstd(&data));
         drop(cache);
-        let bytes = std::fs::metadata(temp.path().join("cache.compression-test-reuse"))
-            .unwrap()
-            .len();
+        let bytes = std::fs::metadata(temp.path().join("cache.compression-test-reuse")).unwrap().len();
         // The indexed store may append between compactions. Bound physical
         // history too, allowing index/footer overhead without fixing its ABI.
-        assert!(
-            bytes <= 2 * (stream.len() as u64 + 256),
-            "step {step}: cache grew to {bytes} bytes"
-        );
+        assert!(bytes <= 2 * (stream.len() as u64 + 256), "step {step}: cache grew to {bytes} bytes");
     }
 }
 
@@ -114,22 +95,10 @@ fn repeated_edits_keep_only_the_current_compression_payloads() {
 fn small_sections_do_not_open_a_persistent_store() {
     let temp = tempfile::tempdir().unwrap();
     let storage = LinkStorage::new();
-    let session = open_for_output(
-        &storage,
-        &CacheMode::Path(temp.path().join("cache")),
-        &temp.path().join("out"),
-        1,
-        1,
-        1,
-        true,
-    )
-    .unwrap();
-    let cache = Cache::new(
-        CacheHandles::new(Some(&session)).recorder().read(),
-        false,
-        "small",
-        true,
-    );
+    let session =
+        open_for_output(&storage, &CacheMode::Path(temp.path().join("cache")), &temp.path().join("out"), 1, 1, 1, true)
+            .unwrap();
+    let cache = Cache::new(CacheHandles::new(Some(&session)).recorder().read(), false, "small", true);
     let data = payload(4096);
     assert_eq!(cache.zlib(&data, 6), crate::zlib(&data, 6));
     assert_eq!(cache.zstd(&data), crate::zstd(&data));

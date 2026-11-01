@@ -16,8 +16,7 @@ pub fn relro_bounds(
 ) -> anyhow::Result<Option<RelroBounds>> {
     Ok(match (data_segment, relro_end) {
         (Some((start, _)), Some((end, pad_end, prefix))) if start <= end || adjusted => {
-            let inside = (outsecs.iter())
-                .filter(|o| o.flags & SHF_ALLOC != 0 && (start..end).contains(&o.addr));
+            let inside = (outsecs.iter()).filter(|o| o.flags & SHF_ALLOC != 0 && (start..end).contains(&o.addr));
             let live = inside.clone().any(|o| o.size > 0 && o.addr < prefix);
             (live || adjusted || !lld).then(|| RelroBounds {
                 start,
@@ -28,9 +27,7 @@ pub fn relro_bounds(
             })
         }
         (_, Some(_)) if !lld => {
-            return Err(literal(
-                "linker script: invalid assignment to location counter",
-            ));
+            return Err(literal("linker script: invalid assignment to location counter"));
         }
         _ => None,
     })
@@ -55,11 +52,8 @@ pub fn absent_overlay_member(
 ) -> u64 {
     if overlay.group != Some(group) {
         // Without AT, the lead keeps the previous section's VMA/LMA distance.
-        let lma = at.unwrap_or_else(|| {
-            last_load.map_or(address, |(vma, lma)| {
-                address.wrapping_add(lma.wrapping_sub(vma))
-            })
-        });
+        let lma =
+            at.unwrap_or_else(|| last_load.map_or(address, |(vma, lma)| address.wrapping_add(lma.wrapping_sub(vma))));
         *overlay = Overlay {
             explicit_lma: at.is_some(),
             interrupted: false,
@@ -82,17 +76,9 @@ pub fn absent_header(
     at_required: bool,
     mut eval: impl FnMut(&bald_script_expr::Expr, u64, bool) -> anyhow::Result<u64>,
 ) -> anyhow::Result<(u64, u64, Option<u64>)> {
-    let address = output
-        .addr
-        .as_ref()
-        .map_or(Ok(start), |e| eval(e, dot, true))?;
+    let address = output.addr.as_ref().map_or(Ok(start), |e| eval(e, dot, true))?;
     let alignment = output.align.as_ref().map_or(Ok(1), |e| eval(e, dot, false));
-    let alignment = if lld {
-        alignment?
-    } else {
-        alignment.unwrap_or(1)
-    }
-    .max(1);
+    let alignment = if lld { alignment? } else { alignment.unwrap_or(1) }.max(1);
     if lld && let Some(expression) = &output.subalign {
         eval(expression, dot, false)?;
     }
@@ -115,16 +101,9 @@ pub fn absent_header(
         }
     }
     let at = if output.overlay.is_some() || !lld && at_required {
-        output
-            .at
-            .as_ref()
-            .map(|e| eval(e, address, false))
-            .transpose()?
+        output.at.as_ref().map(|e| eval(e, address, false)).transpose()?
     } else if !lld {
-        output
-            .at
-            .as_ref()
-            .and_then(|e| eval(e, address, false).ok())
+        output.at.as_ref().and_then(|e| eval(e, address, false).ok())
     } else {
         None
     };
@@ -156,16 +135,11 @@ pub fn load_address(
     use bald_arithmetic::align_up_pow2 as align_up;
     let (address, size) = (section.addr, section.size);
     let allocated = section.flags & SHF_ALLOC != 0;
-    let in_overlay = output
-        .and_then(|o| o.overlay)
-        .is_some_and(|group| Some(group) == overlay.group);
+    let in_overlay = output.and_then(|o| o.overlay).is_some_and(|group| Some(group) == overlay.group);
     let at = output.and_then(|o| o.at.as_ref());
     let named_address = output.is_some_and(|output| output.addr.is_some());
-    let (padding, align) = if named_address {
-        (0, if lld { 1 } else { declared_align })
-    } else {
-        (padding, section.align.max(1))
-    };
+    let (padding, align) =
+        if named_address { (0, if lld { 1 } else { declared_align }) } else { (padding, section.align.max(1)) };
     if partial && (lld || at.is_none() && lma_region.is_none())
         || in_overlay
             && !lld
@@ -176,11 +150,7 @@ pub fn load_address(
                     && at.is_none()
                     && output.is_none_or(|o| o.lma_region.is_none()))
     {
-        if in_overlay && !partial && !lld && !overlay.interrupted {
-            last_end.unwrap_or(address)
-        } else {
-            address
-        }
+        if in_overlay && !partial && !lld && !overlay.interrupted { last_end.unwrap_or(address) } else { address }
     } else if in_overlay {
         overlay.continuation_lma(address, partial && !lld)
     } else if let Some(value) = at_value {
@@ -195,19 +165,10 @@ pub fn load_address(
                 || align_up(cursor + padding, section.align.max(1)),
                 |(vma, lma)| address.wrapping_add(lma.wrapping_sub(vma)),
             )
-        } else if output.is_some_and(|output| output.align_with_input)
-            || Some(index) == vma_region && !named_address
-        {
+        } else if output.is_some_and(|output| output.align_with_input) || Some(index) == vma_region && !named_address {
             cursor + padding
         } else {
-            align_up(
-                cursor,
-                if lld {
-                    section.align.max(1)
-                } else {
-                    declared_align
-                },
-            )
+            align_up(cursor, if lld { section.align.max(1) } else { declared_align })
         }
     } else if !lld && named_address || lld && previous_load && !named_address {
         address
@@ -246,20 +207,14 @@ pub fn validate_phdr_names(
         if let Some(description) = bald_layout_script_types::output_description(script, section)
             && let Some(name) = description.phdrs.iter().find(|name| *name != "NONE")
         {
-            return Err(message(format!(
-                "section {} assigned to non-existent phdr {name}",
-                description.name
-            )));
+            return Err(message(format!("section {} assigned to non-existent phdr {name}", description.name)));
         }
     }
     Ok(())
 }
 /// End of TLS storage, whose NOBITS contribution does not advance image dot.
 pub fn tls_bss_end(section: &OutputSection) -> anyhow::Result<u64> {
-    section
-        .addr
-        .checked_add(section.size)
-        .ok_or_else(|| missing("TLS bss extent overflows"))
+    section.addr.checked_add(section.size).ok_or_else(|| missing("TLS bss extent overflows"))
 }
 /// INSERT convergence and emission share one effective RELRO region.
 pub fn insert_relro_region(
@@ -275,9 +230,9 @@ pub fn insert_relro_region(
     let (start, end) = explicit
         .map(|bounds| (bounds.start, bounds.region_end))
         .or_else(|| start.map(|start| (start, bald_arithmetic::align_up_pow2(end, page))))?;
-    let load = segments.iter().find(|segment| {
-        segment.vaddr <= start && start < segment.vaddr.saturating_add(segment.memsz)
-    })?;
+    let load = segments
+        .iter()
+        .find(|segment| segment.vaddr <= start && start < segment.vaddr.saturating_add(segment.memsz))?;
     (end > start && (lld || load.flags & bald_elf_types::PF_X == 0)).then_some((start, end - start))
 }
 /// Stripped backend orphans still establish GNU's previous LMA position.
@@ -286,30 +241,20 @@ pub fn finish_empty_load(
     inputs: &bald_layout_script_state::PassInputs<'_>,
     section: &OutputSection,
     description: Option<&bald_script_sections::OutputSection>,
-    (loads, dot): (
-        &mut bald_script_symbol_types::snapshots::LoadTracking,
-        &mut u64,
-    ),
+    (loads, dot): (&mut bald_script_symbol_types::snapshots::LoadTracking, &mut u64),
     regions: (Option<usize>, Option<usize>, Option<usize>),
 ) -> bool {
     let backend = inputs.empty_backend_orphan(section);
-    if inputs.layout.headerless
-        && !inputs.lld
-        && (backend || description.is_some_and(|output| output.noload))
-    {
+    if inputs.layout.headerless && !inputs.lld && (backend || description.is_some_and(|output| output.noload)) {
         *dot = section.addr + if backend { 0 } else { section.size };
         return true;
     }
-    if backend && section.flags & SHF_ALLOC != 0
+    if backend
+        && section.flags & SHF_ALLOC != 0
         && loads.last[bald_layout_script_types::region_slot(regions.0)]
             .is_none_or(|(previous, _)| section.addr >= previous)
     {
-        note_load(
-            loads,
-            regions,
-            (section.addr, section.lma.get(), 0),
-            !crate::is_tbss(section),
-        );
+        note_load(loads, regions, (section.addr, section.lma.get(), 0), !crate::is_tbss(section));
     }
     backend
 }
@@ -334,12 +279,7 @@ pub fn note_input_load(
             })
         })
     {
-        note_load(
-            loads,
-            regions,
-            (addresses.0, addresses.1, section.size),
-            !crate::is_tbss(section),
-        );
+        note_load(loads, regions, (addresses.0, addresses.1, section.size), !crate::is_tbss(section));
     }
 }
 /// GNU reports a backwards inherited placement even when it can reset its LMA.
@@ -353,9 +293,7 @@ pub fn warn_inherited_backwards(
         && section.flags & SHF_ALLOC != 0
         && at.is_none()
         && region.is_none()
-        && !output
-            .and_then(|output| output.overlay)
-            .is_some_and(|group| overlay.group == Some(group))
+        && !output.and_then(|output| output.overlay).is_some_and(|group| overlay.group == Some(group))
         && last.is_some_and(|(previous, physical)| {
             previous != physical
                 && section.addr < previous
@@ -363,9 +301,7 @@ pub fn warn_inherited_backwards(
                 && section.addr + section.size <= previous
         })
     {
-        script
-            .lazy_warnings
-            .push_once_parts("dot moved backwards before `", &section.name, "'");
+        script.lazy_warnings.push_once_parts("dot moved backwards before `", &section.name, "'");
     }
 }
 /// LLD walks raw script addresses before serializing ET_REL addresses as zero.
@@ -380,11 +316,5 @@ pub fn partial_lma(
         .and_then(|index| inputs.layout.sections.commands().get(index))
         .and_then(bald_script_sections::Command::output)
         .and_then(|output| output.overlay);
-    crate::advance_cursor(
-        overlay,
-        dot,
-        group,
-        (output.addr, output.addr, output.size),
-        !crate::is_tbss(output),
-    );
+    crate::advance_cursor(overlay, dot, group, (output.addr, output.addr, output.size), !crate::is_tbss(output));
 }

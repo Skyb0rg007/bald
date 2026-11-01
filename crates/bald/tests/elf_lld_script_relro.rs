@@ -75,11 +75,7 @@ fn link(t: &TestDir, linker: Linker, args: &[&str], out: &str) -> PathBuf {
     };
     let image = t.path(out);
     let output = command.args(args).arg("-o").arg(&image).output().unwrap();
-    assert!(
-        output.status.success(),
-        "{linker:?} {args:?}: {}",
-        String::from_utf8_lossy(&output.stderr)
-    );
+    assert!(output.status.success(), "{linker:?} {args:?}: {}", String::from_utf8_lossy(&output.stderr));
     image
 }
 
@@ -101,8 +97,7 @@ fn shape(image: &Path) -> Vec<String> {
     let headers: Vec<Vec<&str>> = (listing.lines())
         .map(|l| l.split_whitespace().collect::<Vec<_>>())
         .filter(|f| {
-            f.first()
-                .is_some_and(|w| w.chars().all(|c| c.is_ascii_uppercase() || c == '_'))
+            f.first().is_some_and(|w| w.chars().all(|c| c.is_ascii_uppercase() || c == '_'))
                 && f.len() >= 8
                 && f[1].starts_with("0x")
         })
@@ -125,9 +120,7 @@ fn shape(image: &Path) -> Vec<String> {
             let mut row = format!("{} {flags} {}", h[0], held.join(" "));
             if h[0] == "GNU_RELRO" {
                 let end = hex(h[2]) + hex(h[5]);
-                let last = held
-                    .last()
-                    .and_then(|name| sizes.iter().find(|(n, ..)| n == name));
+                let last = held.last().and_then(|name| sizes.iter().find(|(n, ..)| n == name));
                 let exact = last.is_some_and(|(_, addr, size)| addr + size == end);
                 row += if exact {
                     " (ends with its sections)"
@@ -143,11 +136,7 @@ fn shape(image: &Path) -> Vec<String> {
 }
 
 fn run(image: &Path, library_dir: &Path) -> Option<i32> {
-    Command::new(image)
-        .env("LD_LIBRARY_PATH", library_dir)
-        .status()
-        .unwrap()
-        .code()
+    Command::new(image).env("LD_LIBRARY_PATH", library_dir).status().unwrap().code()
 }
 
 fn script(t: &TestDir, name: &str, body: &str) -> String {
@@ -196,17 +185,7 @@ fn lld_orphans_rank_as_relro_by_z_flags() {
     let dynamic = t.obj("dynamic.s", DYNAMIC, &[]);
     let library = t.obj("library.s", LIBRARY, &[]);
     let (fixed, dynamic) = (fixed.to_str().unwrap(), dynamic.to_str().unwrap());
-    link(
-        &t,
-        Linker::Lld,
-        &[
-            "-shared",
-            "-soname",
-            "libseven.so",
-            library.to_str().unwrap(),
-        ],
-        "libseven.so",
-    );
+    link(&t, Linker::Lld, &["-shared", "-soname", "libseven.so", library.to_str().unwrap()], "libseven.so");
     let search = format!("-L{}", t.path("").display());
     let orphan = script(
         &t,
@@ -217,26 +196,13 @@ fn lld_orphans_rank_as_relro_by_z_flags() {
     let orphans = script(
         &t,
         "dynamic-orphans.ld",
-        &format!(
-            "SECTIONS {{ {} .data : {{ *(.data) }} }}",
-            dynamic_sections("0x400000")
-        ),
+        &format!("SECTIONS {{ {} .data : {{ *(.data) }} }}", dynamic_sections("0x400000")),
     );
     let lib = ["-lseven", "-dynamic-linker", INTERP];
     let cases: [Vec<&str>; 4] = [
         vec!["-T", &orphan, fixed, "-z", "norelro"],
-        [
-            &["-T", &orphans, dynamic, &search][..],
-            &lib,
-            &["-z", "norelro"],
-        ]
-        .concat(),
-        [
-            &["-T", &orphans, dynamic, &search][..],
-            &lib,
-            &["-z", "now"],
-        ]
-        .concat(),
+        [&["-T", &orphans, dynamic, &search][..], &lib, &["-z", "norelro"]].concat(),
+        [&["-T", &orphans, dynamic, &search][..], &lib, &["-z", "now"]].concat(),
         [&["-T", &orphans, dynamic, &search][..], &lib].concat(),
     ];
     for args in &cases {
@@ -262,27 +228,16 @@ fn lld_script_relro_sections_end_a_load_and_make_a_gnu_relro() {
     let fixed = fixed.to_str().unwrap();
     let dynamic = dynamic.to_str().unwrap();
     let library = library.to_str().unwrap();
-    link(
-        &t,
-        Linker::Lld,
-        &["-shared", "-soname", "libseven.so", library],
-        "libseven.so",
-    );
+    link(&t, Linker::Lld, &["-shared", "-soname", "libseven.so", library], "libseven.so");
     let library_dir = t.path("");
     let search = format!("-L{}", library_dir.display());
     let head = ". = 0x400000 + SIZEOF_HEADERS; .text : { *(.text) . = ALIGN(0x1000); }";
     let named = script(
         &t,
         "named.ld",
-        &format!(
-            "SECTIONS {{ {head} .data.rel.ro : {{ *(.data.rel.ro) }} .data : {{ *(.data) }} }}"
-        ),
+        &format!("SECTIONS {{ {head} .data.rel.ro : {{ *(.data.rel.ro) }} .data : {{ *(.data) }} }}"),
     );
-    let orphan = script(
-        &t,
-        "orphan.ld",
-        &format!("SECTIONS {{ {head} .data : {{ *(.data) }} }}"),
-    );
+    let orphan = script(&t, "orphan.ld", &format!("SECTIONS {{ {head} .data : {{ *(.data) }} }}"));
     let all_named = |base: &str| {
         format!(
             "SECTIONS {{ {} .init_array : {{ *(.init_array) }} \
@@ -296,31 +251,13 @@ fn lld_script_relro_sections_end_a_load_and_make_a_gnu_relro() {
     let dynamic_orphans = script(
         &t,
         "dynamic-orphans.ld",
-        &format!(
-            "SECTIONS {{ {} .data : {{ *(.data) }} }}",
-            dynamic_sections("0x400000")
-        ),
+        &format!("SECTIONS {{ {} .data : {{ *(.data) }} }}", dynamic_sections("0x400000")),
     );
-    let pie_orphans = script(
-        &t,
-        "pie-orphans.ld",
-        &format!(
-            "SECTIONS {{ {} .data : {{ *(.data) }} }}",
-            dynamic_sections("0")
-        ),
-    );
+    let pie_orphans =
+        script(&t, "pie-orphans.ld", &format!("SECTIONS {{ {} .data : {{ *(.data) }} }}", dynamic_sections("0")));
     let with_lib = |s: &str, extra: &[&str]| -> Vec<String> {
-        let mut args: Vec<String> = [
-            "-T",
-            s,
-            dynamic,
-            &search,
-            "-lseven",
-            "-dynamic-linker",
-            INTERP,
-        ]
-        .map(str::to_owned)
-        .to_vec();
+        let mut args: Vec<String> =
+            ["-T", s, dynamic, &search, "-lseven", "-dynamic-linker", INTERP].map(str::to_owned).to_vec();
         args.extend(extra.iter().map(|a| (*a).to_owned()));
         args
     };
@@ -378,34 +315,14 @@ fn lld_script_relro_sections_end_a_load_and_make_a_gnu_relro() {
     assert_eq!(run(&theirs, &library_dir), Some(7));
     // A shared library whose RELRO sections are orphans, loaded by a
     // program lld links.
-    let library_script = script(
-        &t,
-        "library.ld",
-        &format!(
-            "SECTIONS {{ {} .data : {{ *(.data) }} }}",
-            dynamic_sections("0")
-        ),
-    );
+    let library_script =
+        script(&t, "library.ld", &format!("SECTIONS {{ {} .data : {{ *(.data) }} }}", dynamic_sections("0")));
     for relro in ["relro", "norelro"] {
-        let args = [
-            "-shared",
-            "-soname",
-            "libseven.so",
-            "-z",
-            relro,
-            "-T",
-            &library_script,
-            library,
-        ];
+        let args = ["-shared", "-soname", "libseven.so", "-z", relro, "-T", &library_script, library];
         let ours = link(&t, Linker::BaldLld, &args, "libseven.so");
         let theirs = link(&t, Linker::Lld, &args, "theirs.so");
         assert_eq!(shape(&ours), shape(&theirs), "{args:?}");
-        let program = link(
-            &t,
-            Linker::Lld,
-            &[dynamic, &search, "-lseven", "-dynamic-linker", INTERP],
-            "program",
-        );
+        let program = link(&t, Linker::Lld, &[dynamic, &search, "-lseven", "-dynamic-linker", INTERP], "program");
         assert_eq!(run(&program, &library_dir), Some(7), "{args:?}");
     }
 }
@@ -426,17 +343,7 @@ fn lld_data_segment_scripts_pad_relro_to_the_page() {
     let dynamic = t.obj("dynamic.s", DYNAMIC, &[]);
     let library = t.obj("library.s", LIBRARY, &[]);
     let dynamic = dynamic.to_str().unwrap();
-    link(
-        &t,
-        Linker::Lld,
-        &[
-            "-shared",
-            "-soname",
-            "libseven.so",
-            library.to_str().unwrap(),
-        ],
-        "libseven.so",
-    );
+    link(&t, Linker::Lld, &["-shared", "-soname", "libseven.so", library.to_str().unwrap()], "libseven.so");
     let library_dir = t.path("");
     let search = format!("-L{}", library_dir.display());
     let marked = |base: &str| {
@@ -483,32 +390,16 @@ fn gnu_script_relro_needs_data_segment_relro_end() {
     let dynamic = t.obj("dynamic.s", DYNAMIC, &[]);
     let library = t.obj("library.s", LIBRARY, &[]);
     let (fixed, dynamic) = (fixed.to_str().unwrap(), dynamic.to_str().unwrap());
-    link(
-        &t,
-        Linker::Gnu,
-        &[
-            "-shared",
-            "-soname",
-            "libseven.so",
-            library.to_str().unwrap(),
-        ],
-        "libseven.so",
-    );
+    link(&t, Linker::Gnu, &["-shared", "-soname", "libseven.so", library.to_str().unwrap()], "libseven.so");
     let library_dir = t.path("");
     let search = format!("-L{}", library_dir.display());
     let head = ". = 0x400000 + SIZEOF_HEADERS; .text : { *(.text) . = ALIGN(0x1000); }";
     let named = script(
         &t,
         "named.ld",
-        &format!(
-            "SECTIONS {{ {head} .data.rel.ro : {{ *(.data.rel.ro) }} .data : {{ *(.data) }} }}"
-        ),
+        &format!("SECTIONS {{ {head} .data.rel.ro : {{ *(.data.rel.ro) }} .data : {{ *(.data) }} }}"),
     );
-    let orphan = script(
-        &t,
-        "orphan.ld",
-        &format!("SECTIONS {{ {head} .data : {{ *(.data) }} }}"),
-    );
+    let orphan = script(&t, "orphan.ld", &format!("SECTIONS {{ {head} .data : {{ *(.data) }} }}"));
     let marked = script(
         &t,
         "marked.ld",
@@ -524,37 +415,9 @@ fn gnu_script_relro_needs_data_segment_relro_end() {
     let cases: [Vec<&str>; 5] = [
         vec!["-T", &named, fixed],
         vec!["-T", &orphan, fixed],
-        vec![
-            "-T",
-            &marked,
-            dynamic,
-            &search,
-            "-lseven",
-            "-dynamic-linker",
-            INTERP,
-        ],
-        vec![
-            "-T",
-            &marked,
-            dynamic,
-            &search,
-            "-lseven",
-            "-dynamic-linker",
-            INTERP,
-            "-z",
-            "now",
-        ],
-        vec![
-            "-T",
-            &marked,
-            dynamic,
-            &search,
-            "-lseven",
-            "-dynamic-linker",
-            INTERP,
-            "-z",
-            "norelro",
-        ],
+        vec!["-T", &marked, dynamic, &search, "-lseven", "-dynamic-linker", INTERP],
+        vec!["-T", &marked, dynamic, &search, "-lseven", "-dynamic-linker", INTERP, "-z", "now"],
+        vec!["-T", &marked, dynamic, &search, "-lseven", "-dynamic-linker", INTERP, "-z", "norelro"],
     ];
     for args in &cases {
         let ours = link(&t, Linker::BaldGnu, args, "ours");
@@ -567,14 +430,30 @@ fn gnu_script_relro_needs_data_segment_relro_end() {
 
 #[test]
 fn synthetic_only_relro_hosts_anchor_array_orphans() {
-    if !elf_x86_64_host() { return; }
+    if !elf_x86_64_host() {
+        return;
+    }
     let mut t = TestDir::new();
     let object = t.obj("dynamic.s", DYNAMIC, &[]);
     let library = t.obj("library.s", LIBRARY, &[]);
     link(&t, Linker::Lld, &["-shared", library.to_str().unwrap()], "libseven.so");
     for now in [false, true] {
-        let script = script(&t, "tables.ld", "SECTIONS { . = 0x400000 + SIZEOF_HEADERS; .text : { *(.text) } . = 0x420000; .dynamic : { *(.dynamic) } .got : { *(.got) } .data : { *(.data) } }");
-        let args = ["-T", &script, object.to_str().unwrap(), t.path("libseven.so").to_str().unwrap(), "-dynamic-linker", INTERP, "-z", if now { "now" } else { "lazy" }].map(str::to_owned);
+        let script = script(
+            &t,
+            "tables.ld",
+            "SECTIONS { . = 0x400000 + SIZEOF_HEADERS; .text : { *(.text) } . = 0x420000; .dynamic : { *(.dynamic) } .got : { *(.got) } .data : { *(.data) } }",
+        );
+        let args = [
+            "-T",
+            &script,
+            object.to_str().unwrap(),
+            t.path("libseven.so").to_str().unwrap(),
+            "-dynamic-linker",
+            INTERP,
+            "-z",
+            if now { "now" } else { "lazy" },
+        ]
+        .map(str::to_owned);
         let refs: Vec<_> = args.iter().map(String::as_str).collect();
         let ours = link(&t, Linker::BaldLld, &refs, "ours");
         let theirs = link(&t, Linker::Lld, &refs, "theirs");

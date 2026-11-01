@@ -7,8 +7,8 @@
 
 use bald_coff::CoffObject;
 use bald_coff_types::{
-    IMAGE_SCN_MEM_DISCARDABLE, IMAGE_SYM_CLASS_EXTERNAL, IMAGE_SYM_CLASS_LABEL,
-    IMAGE_SYM_CLASS_STATIC, IMAGE_SYM_CLASS_WEAK_EXTERNAL,
+    IMAGE_SCN_MEM_DISCARDABLE, IMAGE_SYM_CLASS_EXTERNAL, IMAGE_SYM_CLASS_LABEL, IMAGE_SYM_CLASS_STATIC,
+    IMAGE_SYM_CLASS_WEAK_EXTERNAL,
 };
 use bald_pe_names::names::NameMap;
 use bald_pe_write_plan::{Def, OutSec, Placement};
@@ -66,11 +66,7 @@ struct Table<'a> {
 
 impl Table<'_> {
     fn push(&mut self, name: &[u8], value: u64, section: i16, kind: u16, class: u8) {
-        if self
-            .retain
-            .as_ref()
-            .is_some_and(|keep| !keep.contains(name))
-        {
+        if self.retain.as_ref().is_some_and(|keep| !keep.contains(name)) {
             return;
         }
         self.push_kept(name, value, section, kind, class);
@@ -125,18 +121,10 @@ pub fn append(file: &mut Vec<u8>, inputs: &Inputs<'_>, warnings: &mut Vec<String
         symbols(inputs, &mut table);
     }
     warnings.append(&mut table.warnings);
-    let Table {
-        records,
-        mut strings,
-        count,
-        ..
-    } = table;
+    let Table { records, mut strings, count, .. } = table;
     let short_names = inputs.short_names.unwrap_or_else(|| {
         !inputs.discardable_long_names
-            && !inputs
-                .order
-                .iter()
-                .any(|id| inputs.outsecs[id.index()].name.starts_with(b".debug"))
+            && !inputs.order.iter().any(|id| inputs.outsecs[id.index()].name.starts_with(b".debug"))
     });
     let long_names: Vec<usize> = (0..inputs.order.len())
         .filter(|&k| {
@@ -208,8 +196,7 @@ fn symbols<'a>(inputs: &'a Inputs<'_>, table: &mut Table<'_>) {
             // `.` or `$`. Auxiliary records are not copied.
             if symbol.section_number <= 0
                 || !(class == IMAGE_SYM_CLASS_EXTERNAL
-                    || (class == IMAGE_SYM_CLASS_STATIC
-                        || class == IMAGE_SYM_CLASS_LABEL && !inputs.referenced_only)
+                    || (class == IMAGE_SYM_CLASS_STATIC || class == IMAGE_SYM_CLASS_LABEL && !inputs.referenced_only)
                         && !inputs.discard_locals)
             {
                 continue;
@@ -225,10 +212,7 @@ fn symbols<'a>(inputs: &'a Inputs<'_>, table: &mut Table<'_>) {
             // An external definition resolution passed over (a duplicate,
             // or one the linker's own replaced) is not the symbol.
             if class == IMAGE_SYM_CLASS_EXTERNAL
-                && !inputs
-                    .definitions
-                    .get(name)
-                    .is_some_and(|definition| definition.is_source(oi, at))
+                && !inputs.definitions.get(name).is_some_and(|definition| definition.is_source(oi, at))
             {
                 continue;
             }
@@ -238,11 +222,7 @@ fn symbols<'a>(inputs: &'a Inputs<'_>, table: &mut Table<'_>) {
             if number == 0 || out.name.starts_with(b".debug_") {
                 continue;
             }
-            let class = if class == IMAGE_SYM_CLASS_LABEL {
-                IMAGE_SYM_CLASS_STATIC
-            } else {
-                class
-            };
+            let class = if class == IMAGE_SYM_CLASS_LABEL { IMAGE_SYM_CLASS_STATIC } else { class };
             table.push(name, rva - out.rva, number as i16, symbol.sym_type, class);
         }
     }
@@ -255,8 +235,7 @@ fn symbols<'a>(inputs: &'a Inputs<'_>, table: &mut Table<'_>) {
                     // References, weak ones, and absolute definitions,
                     // which resolve to the linker's values.
                     .filter(|symbol| {
-                        symbol.section_number <= 0
-                            && symbol.storage_class == IMAGE_SYM_CLASS_EXTERNAL
+                        symbol.section_number <= 0 && symbol.storage_class == IMAGE_SYM_CLASS_EXTERNAL
                             || symbol.storage_class == IMAGE_SYM_CLASS_WEAK_EXTERNAL
                     })
                     .map(|symbol| object.symbol_name(symbol))
@@ -266,12 +245,7 @@ fn symbols<'a>(inputs: &'a Inputs<'_>, table: &mut Table<'_>) {
     let mut linker: Vec<(Cow<'a, [u8]>, u64, i16, u16)> = Vec::new();
     let mut place = |name: Cow<'a, [u8]>, rva: u64, out: Option<OutputSectionId>, kind: u16| {
         let in_out = out
-            .map(|id| {
-                (
-                    inputs.outsecs[id.index()].rva,
-                    inputs.section_numbers[id.index()] as i16,
-                )
-            })
+            .map(|id| (inputs.outsecs[id.index()].rva, inputs.section_numbers[id.index()] as i16))
             .filter(|&(_, number)| number != 0);
         if let Some((base, number)) = in_out.or_else(|| section_at(inputs, rva)) {
             linker.push((name, rva - base, number, kind));
@@ -349,8 +323,7 @@ mod tests {
             assert!(field.len() <= 8);
             let decoded = if field.starts_with(b"//") {
                 field[2..].iter().fold(0usize, |value, byte| {
-                    let digits =
-                        b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+                    let digits = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
                     value * 64 + digits.iter().position(|digit| digit == byte).unwrap()
                 })
             } else {
@@ -363,10 +336,7 @@ mod tests {
     fn a_large_symbol_table_does_not_overwrite_the_long_named_section_header() {
         let name = "x".repeat(10_000_000);
         let id = OutputSectionId::from_usize_unchecked(0);
-        let definitions = NameMap::from_groups(
-            &[vec![(name.as_bytes(), Def::synthetic(0x1000, id))]],
-            |_, _| {},
-        );
+        let definitions = NameMap::from_groups(&[vec![(name.as_bytes(), Def::synthetic(0x1000, id))]], |_, _| {});
         let outsecs = [OutSec {
             name: b".longsection".to_vec(),
             chars: 0x40000040,

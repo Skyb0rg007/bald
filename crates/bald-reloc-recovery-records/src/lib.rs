@@ -31,8 +31,6 @@ impl DirectSites {
         &self.rows[from..end]
     }
     pub fn contains(&self, section: InputSectionId, relocation: usize) -> bool {
-        self.section(section)
-            .binary_search_by_key(&relocation, |site| site.relocation)
-            .is_ok()
+        self.section(section).binary_search_by_key(&relocation, |site| site.relocation).is_ok()
     }
 }

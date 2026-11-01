@@ -7,9 +7,7 @@ use bald_elf_types::STT_OBJECT;
 use bald_input_types::{DsoId, DynamicSymbolId, GlobalId};
 use bald_layout_dyn_common::{dynamic_symbol_hashes, is_version_lookup_key, split_symver};
 use bald_layout_dyn_select::EffectiveDynamic;
-use bald_layout_types::{
-    CopyAlias, CopyRelocation, CopyRelocationId, DynStringOffset, DynamicSymbolHash,
-};
+use bald_layout_types::{CopyAlias, CopyRelocation, CopyRelocationId, DynStringOffset, DynamicSymbolHash};
 use bald_resolve_types::Resolution;
 
 use crate::base::dynamic_metadata;
@@ -46,11 +44,7 @@ pub(super) fn build_copy_aliases<'link>(
     policy: AliasPolicy<'_>,
 ) -> Result<Aliases<'link>> {
     if copies.is_empty() {
-        return Ok(Aliases {
-            weak_copies: false,
-            records: Vec::new(),
-            versions: Vec::new(),
-        });
+        return Ok(Aliases { weak_copies: false, records: Vec::new(), versions: Vec::new() });
     }
     let mut weak_copies = false;
     type AliasRecord<'link> = (&'link [u8], &'link DsoSym<'link>, Option<Option<GlobalId>>);
@@ -93,15 +87,9 @@ pub(super) fn build_copy_aliases<'link>(
             );
         }
         weak_copies |= original.weak;
-        let address = by_dso
-            .entry(dso)
-            .or_default()
-            .entry(original.value)
-            .or_default();
+        let address = by_dso.entry(dso).or_default().entry(original.value).or_default();
         address.strong |= !original.weak;
-        address
-            .copied_names
-            .push((split_symver(global.name).0, original.version));
+        address.copied_names.push((split_symver(global.name).0, original.version));
         if !address.led && !policy.displaced.contains(&copy.global) {
             address.led = true;
             sources.push((copy_index, dso, global.name, original.value));
@@ -116,25 +104,18 @@ pub(super) fn build_copy_aliases<'link>(
                     && !symbol.protected
                     && let Some(aliases) = addresses.get_mut(&symbol.value)
                     && !is_version_lookup_key(name, symbol.version)
-                    && !aliases.copied_names.iter().any(|&(copied, version)| {
-                        copied == name && (!policy.lld || version == symbol.version)
-                    })
+                    && !aliases
+                        .copied_names
+                        .iter()
+                        .any(|&(copied, version)| copied == name && (!policy.lld || version == symbol.version))
                 {
-                    aliases.records.push((
-                        name,
-                        symbol,
-                        policy.dso_name_globals.get(offset + ordinal).copied(),
-                    ));
+                    aliases.records.push((name, symbol, policy.dso_name_globals.get(offset + ordinal).copied()));
                 }
             }
         }
         if !policy.dso_name_globals.is_empty() {
-            offset += source.defs.len()
-                + source
-                    .refs
-                    .iter()
-                    .filter(|r| r.kind != bald_dynamic::DsoRefKind::Needed)
-                    .count();
+            offset +=
+                source.defs.len() + source.refs.iter().filter(|r| r.kind != bald_dynamic::DsoRefKind::Needed).count();
         }
     }
     let mut pending = Vec::new();
@@ -143,22 +124,12 @@ pub(super) fn build_copy_aliases<'link>(
         let group = &by_dso[&dso][&address];
         let has_strong = group.strong || group.records.iter().any(|(_, s, _)| !s.weak);
         for &(name, symbol, cached) in &group.records {
-            let explicit_base = name == copy_base
-                && explicit_version.is_some_and(|(version, _)| symbol.version == Some(version));
-            if (policy.lld
-                || symbol.weak && has_strong
-                || !symbol.weak && dsos[dso.index()].defs[copy_name].weak)
+            let explicit_base =
+                name == copy_base && explicit_version.is_some_and(|(version, _)| symbol.version == Some(version));
+            if (policy.lld || symbol.weak && has_strong || !symbol.weak && dsos[dso.index()].defs[copy_name].weak)
                 && name != copy_name
                 && !explicit_base
-                && alias_binds_to_copy(
-                    name,
-                    dso,
-                    dsos,
-                    resolution,
-                    effective,
-                    policy.retained_dsos,
-                    cached,
-                )
+                && alias_binds_to_copy(name, dso, dsos, resolution, effective, policy.retained_dsos, cached)
             {
                 pending.push((
                     name,
@@ -181,9 +152,7 @@ pub(super) fn build_copy_aliases<'link>(
     for (name, copy_index, sym_type, weak, size, version) in pending {
         let offset = DynStringOffset::from_usize_unchecked(tables.dynstr.len());
         if policy.cache_hashes {
-            tables
-                .hashes
-                .push(dynamic_symbol_hashes(name, policy.hash_style).into());
+            tables.hashes.push(dynamic_symbol_hashes(name, policy.hash_style).into());
         }
         tables.dynstr.extend_from_slice(name);
         tables.dynstr.push(0);
@@ -198,11 +167,7 @@ pub(super) fn build_copy_aliases<'link>(
         });
         versions.push(version);
     }
-    Ok(Aliases {
-        records,
-        versions,
-        weak_copies,
-    })
+    Ok(Aliases { records, versions, weak_copies })
 }
 
 /// A DSO's same-address name is an alias of this copy only if that definition

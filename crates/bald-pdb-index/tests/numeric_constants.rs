@@ -10,10 +10,7 @@ fn genuine_real16_constants_keep_their_name_and_payload_in_global_indices() {
     constant[..2].copy_from_slice(&length.to_le_bytes());
     let mut stream = 4u32.to_le_bytes().to_vec();
     stream.extend(&constant);
-    for records in [
-        global_records(&stream, stream.len() as u32).unwrap(),
-        scope_free_records(&constant).unwrap(),
-    ] {
+    for records in [global_records(&stream, stream.len() as u32).unwrap(), scope_free_records(&constant).unwrap()] {
         assert_eq!(records.len(), 1);
         assert_eq!(records[0].kind, 0x1107);
         assert_eq!(records[0].name, b"half");

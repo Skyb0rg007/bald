@@ -14,10 +14,9 @@ fn object(size: usize) -> Vec<u8> {
     }
     data[20..24].copy_from_slice(&1u32.to_le_bytes());
     data[40..48].copy_from_slice(&(table as u64).to_le_bytes());
-    for (index, name, kind, flags, offset, len) in [
-        (1, 1u32, 1u32, 3u64, 64, size),
-        (2, 7, 3, 0, names_at, names.len()),
-    ] {
+    for (index, name, kind, flags, offset, len) in
+        [(1, 1u32, 1u32, 3u64, 64, size), (2, 7, 3, 0, names_at, names.len())]
+    {
         let at = table + index * 64;
         data[at..at + 4].copy_from_slice(&name.to_le_bytes());
         data[at + 4..at + 8].copy_from_slice(&kind.to_le_bytes());
@@ -49,11 +48,7 @@ fn geometry_excludes_metadata_aliases_and_foreign_objects() {
 #[test]
 fn supplied_and_settled_digests_keep_the_original_contract() {
     let medium = object((1 << 20) + 64);
-    assert!(
-        Digest::new(&medium, medium.len() as u64, false, None, true)
-            .plan()
-            .is_none()
-    );
+    assert!(Digest::new(&medium, medium.len() as u64, false, None, true).plan().is_none());
     let bytes = object((4 << 20) + 64);
     let given = Digest::new(&bytes, bytes.len() as u64, true, Some(17), true);
     assert!(given.plan().is_none());
@@ -82,12 +77,7 @@ fn copied_digest_matches_the_reference_and_uncopied_inputs_remain_unknown() {
     assert!(!plans.copy(&bytes[..64], &mut output[..64]));
     assert!(plans.copy(&bytes[plan.body.clone()], &mut output[31..31 + len]));
     assert_eq!(&output[31..31 + len], &bytes[plan.body.clone()]);
-    assert!(
-        output[..31]
-            .iter()
-            .chain(&output[31 + len..])
-            .all(|&b| b == 91)
-    );
+    assert!(output[..31].iter().chain(&output[31 + len..]).all(|&b| b == 91));
     assert_eq!(digest.unwrap_or_else(|| 0), probe_hash(&bytes));
     let mut modified = Plan::new(&bytes, true).unwrap();
     modified.before[0] ^= 1;
@@ -101,9 +91,7 @@ fn vector_copy_preserves_every_tail_and_all_destination_alignments() {
     if !std::is_x86_feature_detected!("avx512f") {
         return;
     }
-    let bytes: Vec<_> = (0..9000usize)
-        .map(|i| (i.wrapping_mul(2654435761).rotate_left(13) >> 17) as u8)
-        .collect();
+    let bytes: Vec<_> = (0..9000usize).map(|i| (i.wrapping_mul(2654435761).rotate_left(13) >> 17) as u8).collect();
     let mut output = vec![91; 9000];
     for size in 241..8193 {
         for offset in [0, 1, 7, 31, 63] {
@@ -113,16 +101,10 @@ fn vector_copy_preserves_every_tail_and_all_destination_alignments() {
             let start = size % 64 + 64;
             output.fill(91);
             // SAFETY: CPU checked, valid input/body bounds leave 64 suffix bytes.
-            let wide =
-                unsafe { super::avx512::copy_hash(input, body, &mut output[start..start + len]) };
+            let wide = unsafe { super::avx512::copy_hash(input, body, &mut output[start..start + len]) };
             assert_eq!(wide, twox_hash::XxHash3_128::oneshot(input));
             assert_eq!(&input[body..body + len], &output[start..start + len]);
-            assert!(
-                output[..start]
-                    .iter()
-                    .chain(&output[start + len..])
-                    .all(|&b| b == 91)
-            );
+            assert!(output[..start].iter().chain(&output[start + len..]).all(|&b| b == 91));
         }
     }
 }
@@ -166,10 +148,7 @@ fn vector_reads_and_streamed_writes_stop_before_guard_pages() {
             );
             assert_ne!(*map, libc::MAP_FAILED);
             std::slice::from_raw_parts_mut(map.cast::<u8>(), page).fill(77);
-            assert_eq!(
-                libc::mprotect(map.cast::<u8>().add(page).cast(), page, libc::PROT_NONE),
-                0
-            );
+            assert_eq!(libc::mprotect(map.cast::<u8>().add(page).cast(), page, libc::PROT_NONE), 0);
         }
         for size in 241..=page {
             let input = std::slice::from_raw_parts(maps[0].cast::<u8>().add(page - size), size);
@@ -209,12 +188,7 @@ fn absent_jobs_and_alternate_writers_seal_before_observation() {
 #[test]
 fn archive_indexes_cannot_turn_data_bytes_into_member_metadata() {
     let object = object((4 << 20) + 64);
-    let header = |name: &str, len| {
-        format!(
-            "{name:<16}{:<12}{:<6}{:<6}{:<8}{len:<10}`\n",
-            0, 0, 0, "100644"
-        )
-    };
+    let header = |name: &str, len| format!("{name:<16}{:<12}{:<6}{:<6}{:<8}{len:<10}`\n", 0, 0, 0, "100644");
     let mut archive = b"!<arch>\n".to_vec();
     archive.extend_from_slice(header("/", 16).as_bytes());
     archive.extend_from_slice(&1u32.to_be_bytes());
@@ -251,10 +225,7 @@ fn settled_copies_may_publish_a_digest_without_hashing_uncopied_bodies() {
     let copied = Digest::new(&bytes, bytes.len() as u64, false, None, true);
     let plan = copied.plan().unwrap();
     let plans = Plans::new(std::iter::once(plan.clone()));
-    plans.prepare(
-        std::iter::once((plan.source().as_ptr() as usize, plan.source().len())),
-        true,
-    );
+    plans.prepare(std::iter::once((plan.source().as_ptr() as usize, plan.source().len())), true);
     assert!(plans.copy(plan.source(), &mut vec![0; plan.body.len()]));
     assert!(!copied.is_none());
     assert_eq!(copied.unwrap_or_else(|| 0), probe_hash(&bytes));

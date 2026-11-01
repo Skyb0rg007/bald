@@ -15,22 +15,16 @@ pub struct Capture {
 }
 fn offset(sections: &[OutputSection], section: u32, address: u64) -> Option<u64> {
     let section = if section == u32::MAX {
-        sections.iter().find(|s| {
-            s.flags & SHF_EXECINSTR != 0 && address >= s.addr && address - s.addr < s.size
-        })?
+        sections.iter().find(|s| s.flags & SHF_EXECINSTR != 0 && address >= s.addr && address - s.addr < s.size)?
     } else {
         sections.get(section as usize)?
     };
-    let offset = section
-        .offset
-        .checked_add(address.checked_sub(section.addr)?)?;
+    let offset = section.offset.checked_add(address.checked_sub(section.addr)?)?;
     Some(offset.get())
 }
 pub(crate) fn word(image: &[u8], at: u64) -> Option<u32> {
     let at = usize::try_from(at).ok()?;
-    Some(u32::from_le_bytes(
-        image.get(at..at.checked_add(4)?)?.try_into().ok()?,
-    ))
+    Some(u32::from_le_bytes(image.get(at..at.checked_add(4)?)?.try_into().ok()?))
 }
 impl Capture {
     pub fn new<'a>(
@@ -41,10 +35,8 @@ impl Capture {
         patches: &[Patch],
     ) -> Option<Self> {
         let (placements, outputs) = geometry;
-        let mut sites = patches
-            .iter()
-            .map(|p| Some((offset(outputs, p.section, p.site)?, p)))
-            .collect::<Option<Vec<_>>>()?;
+        let mut sites =
+            patches.iter().map(|p| Some((offset(outputs, p.section, p.site)?, p))).collect::<Option<Vec<_>>>()?;
         sites.sort_unstable_by_key(|row| row.0);
         let mut covered = 0usize;
         let mut sections = BTreeMap::new();
@@ -66,8 +58,7 @@ impl Capture {
                         covered += hits.len();
                         let input = job.section.index();
                         let header = &object.sections[input];
-                        let output =
-                            &outputs[placements[file][input].out_sec.output_section()?.index()];
+                        let output = &outputs[placements[file][input].out_sec.output_section()?.index()];
                         let capacity = if object.section_name(header).starts_with(b".text")
                             && bald_layout_bin_names::incremental_pad_eligible(
                                 header.sh_type,
@@ -85,27 +76,19 @@ impl Capture {
                                     input: input as u32,
                                     pool: capacity > job.size
                                         && hits.iter().all(|&(_, patch)| {
-                                            offset(outputs, patch.section, patch.stub).is_some_and(
-                                                |stub| {
-                                                    stub >= end
-                                                        && stub.checked_add(8).is_some_and(|last| {
-                                                            last <= start + capacity
-                                                        })
-                                                },
-                                            )
+                                            offset(outputs, patch.section, patch.stub).is_some_and(|stub| {
+                                                stub >= end
+                                                    && stub.checked_add(8).is_some_and(|last| last <= start + capacity)
+                                            })
                                         }),
                                     offset: start,
-                                    address: output
-                                        .addr
-                                        .checked_add(placements[file][input].offset)?,
+                                    address: output.addr.checked_add(placements[file][input].offset)?,
                                     len: job.size,
                                     capacity,
                                     rewrites: Vec::new(),
                                     reserved: hits
                                         .iter()
-                                        .map(|&(_, patch)| {
-                                            offset(outputs, patch.section, patch.stub)
-                                        })
+                                        .map(|&(_, patch)| offset(outputs, patch.section, patch.stub))
                                         .collect::<Option<Vec<_>>>()?,
                                 },
                             )
@@ -119,16 +102,10 @@ impl Capture {
                             }
                             let stub = offset(outputs, patch.section, patch.stub)?;
                             for back in if patch.adr { &[0, 8, 12][..] } else { &[0][..] } {
-                                let Some(at) = site.checked_sub(*back).filter(|&at| at >= start)
-                                else {
+                                let Some(at) = site.checked_sub(*back).filter(|&at| at >= start) else {
                                     continue;
                                 };
-                                before.push((
-                                    start,
-                                    at,
-                                    word(image, at)?,
-                                    (at == site).then_some(stub),
-                                ));
+                                before.push((start, at, word(image, at)?, (at == site).then_some(stub)));
                             }
                         }
                     }
@@ -152,12 +129,7 @@ impl Capture {
                 if let Some(stub) = stub {
                     items.push((stub_key(stub), stub_value(owner, offset)));
                 }
-                self.sections.get_mut(&owner)?.rewrites.push(Rewrite {
-                    offset,
-                    original,
-                    applied,
-                    stub,
-                });
+                self.sections.get_mut(&owner)?.rewrites.push(Rewrite { offset, original, applied, stub });
             }
         }
         for (offset, mut section) in self.sections {
@@ -170,10 +142,7 @@ impl Capture {
                 items.push((u128::from(offset), encode_section(&section)));
             }
         }
-        items.push((
-            bald_elf_incr_errata_state::COVERAGE_KEY,
-            bald_elf_incr_errata_state::COVERAGE.to_vec(),
-        ));
+        items.push((bald_elf_incr_errata_state::COVERAGE_KEY, bald_elf_incr_errata_state::COVERAGE.to_vec()));
         session.stage_state_items(items);
         Some(())
     }

@@ -19,16 +19,14 @@ use anyhow::Result;
 use bald_reloc_records::Relocations;
 
 use bald_elf_s390x::{
-    R_390_8, R_390_12, R_390_16, R_390_20, R_390_32, R_390_GOT12, R_390_GOT16, R_390_GOT20,
-    R_390_GOT32, R_390_GOT64, R_390_GOTENT, R_390_GOTOFF16, R_390_GOTOFF32, R_390_GOTOFF64,
-    R_390_GOTPC, R_390_GOTPCDBL, R_390_GOTPLT12, R_390_GOTPLT16, R_390_GOTPLT20, R_390_GOTPLT32,
-    R_390_GOTPLT64, R_390_GOTPLTENT, R_390_NONE, R_390_PC12DBL, R_390_PC16, R_390_PC16DBL,
-    R_390_PC24DBL, R_390_PC32, R_390_PC32DBL, R_390_PC64, R_390_PLT12DBL, R_390_PLT16DBL,
-    R_390_PLT24DBL, R_390_PLT32, R_390_PLT32DBL, R_390_PLT64, R_390_PLTOFF16, R_390_PLTOFF32,
-    R_390_PLTOFF64, R_390_TLS_GD32, R_390_TLS_GD64, R_390_TLS_GDCALL, R_390_TLS_GOTIE12,
-    R_390_TLS_GOTIE20, R_390_TLS_GOTIE32, R_390_TLS_GOTIE64, R_390_TLS_IE32, R_390_TLS_IE64,
-    R_390_TLS_IEENT, R_390_TLS_LDCALL, R_390_TLS_LDM32, R_390_TLS_LDM64, R_390_TLS_LDO32,
-    R_390_TLS_LDO64, R_390_TLS_LE32, R_390_TLS_LE64, R_390_TLS_LOAD,
+    R_390_8, R_390_12, R_390_16, R_390_20, R_390_32, R_390_GOT12, R_390_GOT16, R_390_GOT20, R_390_GOT32, R_390_GOT64,
+    R_390_GOTENT, R_390_GOTOFF16, R_390_GOTOFF32, R_390_GOTOFF64, R_390_GOTPC, R_390_GOTPCDBL, R_390_GOTPLT12,
+    R_390_GOTPLT16, R_390_GOTPLT20, R_390_GOTPLT32, R_390_GOTPLT64, R_390_GOTPLTENT, R_390_NONE, R_390_PC12DBL,
+    R_390_PC16, R_390_PC16DBL, R_390_PC24DBL, R_390_PC32, R_390_PC32DBL, R_390_PC64, R_390_PLT12DBL, R_390_PLT16DBL,
+    R_390_PLT24DBL, R_390_PLT32, R_390_PLT32DBL, R_390_PLT64, R_390_PLTOFF16, R_390_PLTOFF32, R_390_PLTOFF64,
+    R_390_TLS_GD32, R_390_TLS_GD64, R_390_TLS_GDCALL, R_390_TLS_GOTIE12, R_390_TLS_GOTIE20, R_390_TLS_GOTIE32,
+    R_390_TLS_GOTIE64, R_390_TLS_IE32, R_390_TLS_IE64, R_390_TLS_IEENT, R_390_TLS_LDCALL, R_390_TLS_LDM32,
+    R_390_TLS_LDM64, R_390_TLS_LDO32, R_390_TLS_LDO64, R_390_TLS_LE32, R_390_TLS_LE64, R_390_TLS_LOAD,
 };
 use bald_elf_types::R_390_64;
 use bald_reloc_scan::TlsForm;
@@ -76,13 +74,9 @@ pub struct ApplyInput {
 pub fn relaxed_call(relas: &Relocations<'_>, index: usize) -> bool {
     let call = &relas.at(index);
     call.rtype() == R_390_PLT32DBL
-        && [index.wrapping_sub(1), index + 1]
-            .into_iter()
-            .filter_map(|marker| relas.get(marker))
-            .any(|marker| {
-                matches!(marker.rtype(), R_390_TLS_GDCALL | R_390_TLS_LDCALL)
-                    && marker.r_offset + 2 == call.r_offset
-            })
+        && [index.wrapping_sub(1), index + 1].into_iter().filter_map(|marker| relas.get(marker)).any(|marker| {
+            matches!(marker.rtype(), R_390_TLS_GDCALL | R_390_TLS_LDCALL) && marker.r_offset + 2 == call.r_offset
+        })
 }
 
 #[inline]
@@ -120,11 +114,7 @@ fn put20(dst: &mut [u8], off: usize, value: i64) {
 }
 
 /// Apply one relocation to `dst`, the section's output bytes.
-pub(crate) fn apply(
-    dst: &mut [u8],
-    input: ApplyInput,
-    err: &dyn Fn(&str) -> anyhow::Error,
-) -> Result<()> {
+pub(crate) fn apply(dst: &mut [u8], input: ApplyInput, err: &dyn Fn(&str) -> anyhow::Error) -> Result<()> {
     let ApplyInput {
         offset: off,
         rtype,
@@ -140,12 +130,12 @@ pub(crate) fn apply(
     let width = match rtype {
         R_390_NONE | R_390_TLS_LOAD => return Ok(()),
         R_390_8 => 1,
-        R_390_12 | R_390_16 | R_390_PC12DBL | R_390_PLT12DBL | R_390_PC16 | R_390_PC16DBL
-        | R_390_PLT16DBL | R_390_GOT12 | R_390_GOTPLT12 | R_390_GOT16 | R_390_GOTPLT16
-        | R_390_GOTOFF16 | R_390_PLTOFF16 | R_390_TLS_GOTIE12 => 2,
-        R_390_64 | R_390_PC64 | R_390_PLT64 | R_390_GOT64 | R_390_GOTPLT64 | R_390_GOTOFF64
-        | R_390_PLTOFF64 | R_390_GOTPC | R_390_TLS_LE64 | R_390_TLS_GD64 | R_390_TLS_LDM64
-        | R_390_TLS_LDO64 | R_390_TLS_GOTIE64 | R_390_TLS_IE64 => 8,
+        R_390_12 | R_390_16 | R_390_PC12DBL | R_390_PLT12DBL | R_390_PC16 | R_390_PC16DBL | R_390_PLT16DBL
+        | R_390_GOT12 | R_390_GOTPLT12 | R_390_GOT16 | R_390_GOTPLT16 | R_390_GOTOFF16 | R_390_PLTOFF16
+        | R_390_TLS_GOTIE12 => 2,
+        R_390_64 | R_390_PC64 | R_390_PLT64 | R_390_GOT64 | R_390_GOTPLT64 | R_390_GOTOFF64 | R_390_PLTOFF64
+        | R_390_GOTPC | R_390_TLS_LE64 | R_390_TLS_GD64 | R_390_TLS_LDM64 | R_390_TLS_LDO64 | R_390_TLS_GOTIE64
+        | R_390_TLS_IE64 => 8,
         R_390_TLS_GDCALL | R_390_TLS_LDCALL => 6,
         // The last three bytes of `bprp`/`bprpl`.
         R_390_PC24DBL | R_390_PLT24DBL => 3,
@@ -154,26 +144,14 @@ pub(crate) fn apply(
     if off.checked_add(width).is_none_or(|end| end > dst.len()) {
         return Err(err("has out-of-bounds offset"));
     }
-    let slot = || {
-        got_slot
-            .map(|slot| slot as i64)
-            .ok_or_else(|| err("has no GOT slot"))
-    };
+    let slot = || got_slot.map(|slot| slot as i64).ok_or_else(|| err("has no GOT slot"));
     let unsigned = |v: i64, bits: u32| {
-        if fits_unsigned(v, bits) {
-            Ok(v)
-        } else {
-            Err(err("is out of range"))
-        }
+        if fits_unsigned(v, bits) { Ok(v) } else { Err(err("is out of range")) }
     };
     // A plain data field takes a signed or an unsigned value (GNU ld's
     // complain_overflow_bitfield, lld's checkIntUInt).
     let either = |v: i64, bits: u32| {
-        if fits_signed(v, bits) || fits_unsigned(v, bits) {
-            Ok(v)
-        } else {
-            Err(err("is out of range"))
-        }
+        if fits_signed(v, bits) || fits_unsigned(v, bits) { Ok(v) } else { Err(err("is out of range")) }
     };
     let field = |v: i64, bits: u32| {
         let fits = if input.lld {
@@ -181,18 +159,10 @@ pub(crate) fn apply(
         } else {
             (-(1i64 << bits)..(1i64 << bits)).contains(&v)
         };
-        if fits {
-            Ok(v)
-        } else {
-            Err(err("is out of range"))
-        }
+        if fits { Ok(v) } else { Err(err("is out of range")) }
     };
     let signed = |v: i64, bits: u32| {
-        if fits_signed(v, bits) {
-            Ok(v)
-        } else {
-            Err(err("is out of range"))
-        }
+        if fits_signed(v, bits) { Ok(v) } else { Err(err("is out of range")) }
     };
     // A halfword-scaled PC-relative distance: in range, and even.
     let dbl = |v: i64, bits: u32| {
@@ -224,11 +194,7 @@ pub(crate) fn apply(
         R_390_PC32DBL => put(dst, off, 4, dbl(sa.wrapping_sub(p), 32)? as u64),
         R_390_PLT32DBL => {
             let v = sa.wrapping_sub(p);
-            let v = if input.undef_weak {
-                v >> 1
-            } else {
-                dbl(v, 32)?
-            };
+            let v = if input.undef_weak { v >> 1 } else { dbl(v, 32)? };
             put(dst, off, 4, v as u64);
         }
         R_390_GOT12 | R_390_GOTPLT12 => {
@@ -248,12 +214,8 @@ pub(crate) fn apply(
             put(dst, off, 4, unsigned(g, 32)? as u64);
         }
         R_390_GOT64 | R_390_GOTPLT64 => put(dst, off, 8, gotoff()? as u64),
-        R_390_GOTOFF16 | R_390_PLTOFF16 => {
-            put(dst, off, 2, either(sa.wrapping_sub(got), 16)? as u64)
-        }
-        R_390_GOTOFF32 | R_390_PLTOFF32 => {
-            put(dst, off, 4, either(sa.wrapping_sub(got), 32)? as u64)
-        }
+        R_390_GOTOFF16 | R_390_PLTOFF16 => put(dst, off, 2, either(sa.wrapping_sub(got), 16)? as u64),
+        R_390_GOTOFF32 | R_390_PLTOFF32 => put(dst, off, 4, either(sa.wrapping_sub(got), 32)? as u64),
         R_390_GOTOFF64 | R_390_PLTOFF64 => put(dst, off, 8, sa.wrapping_sub(got) as u64),
         R_390_GOTPC => put(dst, off, 8, pcrel(got) as u64),
         R_390_GOTPCDBL => put(dst, off, 4, dbl(pcrel(got), 32)? as u64),
@@ -301,11 +263,7 @@ pub(crate) fn apply(
             TlsForm::LocalExec => dst[off..off + 6].copy_from_slice(&NOP6),
         },
         R_390_TLS_LDM32 | R_390_TLS_LDM64 => {
-            let v = if input.ld_relaxed {
-                dtp.wrapping_sub(tp)
-            } else {
-                gotoff()?
-            };
+            let v = if input.ld_relaxed { dtp.wrapping_sub(tp) } else { gotoff()? };
             let v = if width == 4 { either(v, 32)? } else { v };
             put(dst, off, width, v as u64);
         }
@@ -400,19 +358,11 @@ mod tests {
     fn gnu_data_fields_accept_full_negative_bitfields() {
         let err = |what: &str| anyhow::anyhow!("{what}");
         for (rtype, bits) in [(R_390_8, 8), (R_390_16, 16), (R_390_32, 32)] {
-            for value in [
-                -(1i64 << bits) - 1,
-                -(1i64 << bits),
-                (1i64 << bits) - 1,
-                1i64 << bits,
-            ] {
+            for value in [-(1i64 << bits) - 1, -(1i64 << bits), (1i64 << bits) - 1, 1i64 << bits] {
                 let mut at = input(rtype, value, 0, 0);
                 at.lld = false;
                 let mut word = [0; 6];
-                assert_eq!(
-                    apply(&mut word, at, &err).is_ok(),
-                    (-(1i64 << bits)..(1i64 << bits)).contains(&value)
-                );
+                assert_eq!(apply(&mut word, at, &err).is_ok(), (-(1i64 << bits)..(1i64 << bits)).contains(&value));
             }
         }
     }
@@ -448,8 +398,7 @@ mod tests {
                 let result = apply(&mut code, at, &err);
                 if (-524288..=524287).contains(&value) {
                     result.unwrap();
-                    let raw =
-                        ((code[2] as u32 & 15) << 8) | code[3] as u32 | ((code[4] as u32) << 12);
+                    let raw = ((code[2] as u32 & 15) << 8) | code[3] as u32 | ((code[4] as u32) << 12);
                     assert_eq!((raw as i32) << 12 >> 12, value as i32);
                     assert_eq!(code[0..2], original[0..2]);
                     assert_eq!(code[2] & 0xf0, original[2]);

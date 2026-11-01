@@ -12,32 +12,22 @@ fn u32_at(data: &[u8], at: usize) -> u32 {
 fn bytes<'a>(data: &'a [u8], section: &Shdr) -> Result<&'a [u8]> {
     let start = usize::try_from(section.sh_offset)?;
     let length = usize::try_from(section.sh_size)?;
-    data.get(
-        start
-            ..start
-                .checked_add(length)
-                .context("section range overflows")?,
-    )
-    .context("version section is outside the file")
+    data.get(start..start.checked_add(length).context("section range overflows")?)
+        .context("version section is outside the file")
 }
 fn record(data: &[u8], at: usize) -> Result<&[u8]> {
     data.get(at..at.checked_add(16).context("version offset overflows")?)
         .context("version record is outside its section")
 }
 fn string(strings: &[u8], offset: u32) -> Result<()> {
-    if !strings
-        .get(offset as usize..)
-        .is_some_and(|tail| tail.contains(&0))
-    {
+    if !strings.get(offset as usize..).is_some_and(|tail| tail.contains(&0)) {
         bail!("version string offset {offset} is outside its string table");
     }
     Ok(())
 }
 fn verneed(file: &[u8], sections: &[Shdr], header: &Shdr) -> Result<()> {
     let data = bytes(file, header)?;
-    let strings = sections
-        .get(header.sh_link as usize)
-        .context("invalid verneed string-table link")?;
+    let strings = sections.get(header.sh_link as usize).context("invalid verneed string-table link")?;
     if strings.sh_type != SHT_STRTAB {
         bail!("verneed link does not name a string table");
     }
@@ -80,15 +70,12 @@ fn verneed(file: &[u8], sections: &[Shdr], header: &Shdr) -> Result<()> {
 pub fn check(name: &str, data: &[u8], sections: &[Shdr]) -> Result<()> {
     for header in sections {
         if header.sh_type == SHT_GNU_VERSYM
-            && !sections
-                .get(header.sh_link as usize)
-                .is_some_and(|s| s.sh_type == SHT_DYNSYM)
+            && !sections.get(header.sh_link as usize).is_some_and(|s| s.sh_type == SHT_DYNSYM)
         {
             bail!("{name}: version symbol section has no symbol table");
         }
         if header.sh_type == SHT_GNU_VERNEED {
-            verneed(data, sections, header)
-                .with_context(|| format!("{name}: invalid version dependency section"))?;
+            verneed(data, sections, header).with_context(|| format!("{name}: invalid version dependency section"))?;
         }
     }
     Ok(())

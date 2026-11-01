@@ -14,15 +14,7 @@ pub fn evaluate(
     source: Option<&Sections>,
     warnings: Option<&RefCell<Vec<String>>>,
 ) -> bald_error::Result<u64> {
-    evaluate_for(
-        expression,
-        layout,
-        flags,
-        elf_header_size,
-        false,
-        source,
-        warnings,
-    )
+    evaluate_for(expression, layout, flags, elf_header_size, false, source, warnings)
 }
 
 /// Check FLAGS even when a partial link emits no program-header table.
@@ -33,15 +25,7 @@ pub fn evaluate_partial_flags(
     source: Option<&Sections>,
     warnings: Option<&RefCell<Vec<String>>>,
 ) -> bald_error::Result<u64> {
-    evaluate_for(
-        expression,
-        layout,
-        true,
-        elf_header_size,
-        true,
-        source,
-        warnings,
-    )
+    evaluate_for(expression, layout, true, elf_header_size, true, source, warnings)
 }
 
 fn evaluate_for(
@@ -88,13 +72,7 @@ fn evaluate_for(
         return Ok(0);
     }
     // Both reference writers narrow PHDR physical addresses to ELF32 width.
-    result.map(|value| {
-        if elf_header_size == 52 && !flags {
-            u64::from(value as u32)
-        } else {
-            value
-        }
-    })
+    result.map(|value| if elf_header_size == 52 && !flags { u64::from(value as u32) } else { value })
 }
 
 // ALIGN(n) uses the phase's zero cursor implicitly. Keep explicit Dot nodes so
@@ -168,15 +146,9 @@ struct Phase<'a> {
 impl Phase<'_> {
     fn early_region(&self, name: &[u8], length: bool) -> Option<u64> {
         let source = self.source?;
-        let canonical = source
-            .aliases()
-            .iter()
-            .find(|(alias, _)| alias == name)
-            .map_or(name, |(_, target)| target.as_bytes());
-        let region = source
-            .regions()
-            .iter()
-            .find(|region| region.name == canonical)?;
+        let canonical =
+            source.aliases().iter().find(|(alias, _)| alias == name).map_or(name, |(_, target)| target.as_bytes());
+        let region = source.regions().iter().find(|region| region.name == canonical)?;
         let depth = self.region_depth.get();
         if depth >= 256 {
             *self.region_error.borrow_mut() = Some(bald_error::message(
@@ -186,14 +158,7 @@ impl Phase<'_> {
             return None;
         }
         self.region_depth.set(depth + 1);
-        let result = eval_phase(
-            if length {
-                &region.length
-            } else {
-                &region.origin
-            },
-            self,
-        );
+        let result = eval_phase(if length { &region.length } else { &region.origin }, self);
         self.region_depth.set(depth);
         match result {
             Ok(value) => Some(value),
@@ -229,10 +194,7 @@ impl Env for Phase<'_> {
         if self.partial && !self.lld() {
             self.unresolved.set(true);
         }
-        self.layout
-            .section(name)
-            .map(|(_, size)| (0, if self.lld() { 0 } else { size }))
-            .or(Some((0, 0)))
+        self.layout.section(name).map(|(_, size)| (0, if self.lld() { 0 } else { size })).or(Some((0, 0)))
     }
     fn section_exists(&self, _name: &[u8]) -> bool {
         // PHDR query parsers create empty section placeholders for unknown names.
@@ -286,10 +248,8 @@ impl Env for Phase<'_> {
         let name = self.source.map_or(name, |source| source.region_of(name));
         // PHDR callers own these diagnostics; intercept defaults before the
         // layout hook queues a second lazy warning.
-        let missing = !self.lld()
-            && self
-                .source
-                .is_some_and(|source| !source.regions().iter().any(|region| region.name == name));
+        let missing =
+            !self.lld() && self.source.is_some_and(|source| !source.regions().iter().any(|region| region.name == name));
         if !missing && let Some(region) = self.layout.region(name) {
             return Some(region);
         }
@@ -309,10 +269,7 @@ impl Env for Phase<'_> {
                 |source| source.lazy_warnings.claim_missing_region(name),
             );
             if fresh {
-                warnings.borrow_mut().push(format!(
-                    "memory region `{}` not declared",
-                    String::from_utf8_lossy(name)
-                ));
+                warnings.borrow_mut().push(format!("memory region `{}` not declared", String::from_utf8_lossy(name)));
             }
         }
         Some((0, u64::MAX))
@@ -415,14 +372,7 @@ mod tests {
         }
     }
     fn value(text: &str, lld: bool, flags: bool) -> bald_error::Result<u64> {
-        evaluate(
-            &bald_script_parse::parse_expression_for(text, lld).unwrap(),
-            &Inputs(lld),
-            flags,
-            64,
-            None,
-            None,
-        )
+        evaluate(&bald_script_parse::parse_expression_for(text, lld).unwrap(), &Inputs(lld), flags, 64, None, None)
     }
     #[test]
     fn permissions_observe_input_definitions_and_frontend_phase() {
@@ -464,11 +414,7 @@ mod tests {
             ("SIZEOF(.missing)", Some(0), Some(0)),
             ("ALIGNOF(.missing)", Some(0), Some(1)),
             ("1 ? 0x800000 : .", Some(0x800000), Some(0x800000)),
-            (
-                "ORIGIN(FLASH) + LENGTH(FLASH)",
-                Some(0x810000),
-                Some(0x810000),
-            ),
+            ("ORIGIN(FLASH) + LENGTH(FLASH)", Some(0x810000), Some(0x810000)),
         ] {
             assert_eq!(value(text, false, false).ok(), gnu, "GNU AT({text})");
             assert_eq!(value(text, true, false).ok(), lld, "LLD AT({text})");
@@ -480,19 +426,10 @@ mod tests {
         assert_eq!(value("LENGTH(missing)", false, false).unwrap(), u64::MAX);
         assert!(value("ORIGIN(missing)", true, true).is_err());
         let length = bald_script_parse::parse_expression("LENGTH(missing)").unwrap();
-        assert_eq!(
-            evaluate(&length, &Inputs(false), true, 52, None, None).unwrap(),
-            u64::MAX
-        );
+        assert_eq!(evaluate(&length, &Inputs(false), true, 52, None, None).unwrap(), u64::MAX);
         let shifted = bald_script_parse::parse_expression("LENGTH(missing) >> 32").unwrap();
-        assert_eq!(
-            evaluate(&shifted, &Inputs(false), false, 52, None, None).unwrap(),
-            u64::from(u32::MAX)
-        );
-        assert_eq!(
-            evaluate(&length, &Inputs(false), false, 52, None, None).unwrap(),
-            u64::from(u32::MAX)
-        );
+        assert_eq!(evaluate(&shifted, &Inputs(false), false, 52, None, None).unwrap(), u64::from(u32::MAX));
+        assert_eq!(evaluate(&length, &Inputs(false), false, 52, None, None).unwrap(), u64::from(u32::MAX));
     }
     #[test]
     fn implicit_align_preserves_lazy_explicit_dot_and_symbol_phases() {
@@ -529,10 +466,7 @@ mod tests {
         ).unwrap().sections.unwrap();
         for (text, expected) in [("ORIGIN(FLASH)", 0), ("LENGTH(FLASH)", 64)] {
             let expression = bald_script_parse::parse_expression_for(text, true).unwrap();
-            assert_eq!(
-                evaluate(&expression, &Inputs(true), true, 64, Some(&source), None).unwrap(),
-                expected
-            );
+            assert_eq!(evaluate(&expression, &Inputs(true), true, 64, Some(&source), None).unwrap(), expected);
         }
     }
     #[test]
@@ -542,34 +476,12 @@ mod tests {
             None, false, true,
         ).unwrap().sections.unwrap();
         let expression = |text| bald_script_parse::parse_expression_for(text, true).unwrap();
-        let evaluate_flags = |text| {
-            evaluate(
-                &expression(text),
-                &Inputs(true),
-                true,
-                64,
-                Some(&source),
-                None,
-            )
-        };
-        assert!(
-            evaluate_flags("ORIGIN(FLASH)")
-                .unwrap_err()
-                .to_string()
-                .contains("chosen")
-        );
+        let evaluate_flags = |text| evaluate(&expression(text), &Inputs(true), true, 64, Some(&source), None);
+        assert!(evaluate_flags("ORIGIN(FLASH)").unwrap_err().to_string().contains("chosen"));
         assert_eq!(evaluate_flags("LENGTH(FLASH)").unwrap(), 65536);
         assert_eq!(evaluate_flags("0 ? ORIGIN(FLASH) : 5").unwrap(), 5);
         assert_eq!(
-            evaluate(
-                &expression("ORIGIN(FLASH)"),
-                &Inputs(true),
-                false,
-                64,
-                Some(&source),
-                None,
-            )
-            .unwrap(),
+            evaluate(&expression("ORIGIN(FLASH)"), &Inputs(true), false, 64, Some(&source), None,).unwrap(),
             0x800000
         );
     }
@@ -623,8 +535,7 @@ mod partial_tests {
             ("5 + ORIGIN(missing)", Some(5), None),
         ] {
             for (personality, expected) in [(false, gnu), (true, lld)] {
-                let expression =
-                    bald_script_parse::parse_expression_for(text, personality).unwrap();
+                let expression = bald_script_parse::parse_expression_for(text, personality).unwrap();
                 assert_eq!(
                     evaluate_partial_flags(&expression, &Inputs(personality), 64, None, None).ok(),
                     expected,
@@ -692,10 +603,7 @@ mod member_decisions {
                 // Final layout is settled: no forward-reference deferral.
                 // DATA_SEGMENT_* here neither replays nor joins the layout's
                 // data-segment state; it uses the trait's GNU defaults.
-                Query::Defers
-                | Query::RelroAdjustment
-                | Query::RelroEnabled
-                | Query::DataSegmentPageSize => false,
+                Query::Defers | Query::RelroAdjustment | Query::RelroEnabled | Query::DataSegmentPageSize => false,
             };
             assert!(!forward || probe.forwards(&phase, query), "{query:?}");
         }

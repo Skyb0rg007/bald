@@ -7,10 +7,7 @@ use std::sync::atomic::Ordering;
 
 #[test]
 fn serial_and_parallel_common_collection_preserve_full_map_history() {
-    let pool = rayon::ThreadPoolBuilder::new()
-        .num_threads(2)
-        .build()
-        .unwrap();
+    let pool = rayon::ThreadPoolBuilder::new().num_threads(2).build().unwrap();
     pool.install(|| {
         for count in [5, 256] {
             for has_common in [false, true] {
@@ -47,8 +44,7 @@ fn serial_and_parallel_common_collection_preserve_full_map_history() {
                         read_until: Default::default(),
                         ..definition
                     };
-                    let mut files: Vec<_> =
-                        (0..count).map(|_| LoadedFile::Lazy(&definition)).collect();
+                    let mut files: Vec<_> = (0..count).map(|_| LoadedFile::Lazy(&definition)).collect();
                     if has_common {
                         files[count - 1] = LoadedFile::Lazy(&common);
                     }
@@ -61,11 +57,7 @@ fn serial_and_parallel_common_collection_preserve_full_map_history() {
                     entry.state(&lazy).store(REAL_DEF, Ordering::Relaxed);
                     let entries = [Some(entry)];
                     let members = |index: usize| {
-                        let member = if has_common && index == count - 1 {
-                            &common
-                        } else {
-                            &definition
-                        };
+                        let member = if has_common && index == count - 1 { &common } else { &definition };
                         Some((member.syms, member.meta, entries.as_slice()))
                     };
                     let mut tracked = MapWalk::default();
@@ -79,10 +71,7 @@ fn serial_and_parallel_common_collection_preserve_full_map_history() {
                     for member in 0..count {
                         assert_eq!(tracked.skipped(entry.key(), member), has_common);
                         if has_common {
-                            assert_eq!(
-                                tracked.skipped(entry.key(), member),
-                                complete.skipped(entry.key(), member)
-                            );
+                            assert_eq!(tracked.skipped(entry.key(), member), complete.skipped(entry.key(), member));
                         }
                     }
                 }

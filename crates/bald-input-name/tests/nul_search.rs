@@ -11,10 +11,7 @@ fn scanner_respects_slice_bounds_alignment_and_termination() {
     }
     for data in [&b"\0a\0\0longer string\0\xff\0"[..], &b"unterminated"[..]] {
         for start in 0..=data.len() {
-            assert_eq!(
-                bald_input_name::find_nul(&data[start..]),
-                data[start..].iter().position(|&b| b == 0)
-            );
+            assert_eq!(bald_input_name::find_nul(&data[start..]), data[start..].iter().position(|&b| b == 0));
         }
     }
 }

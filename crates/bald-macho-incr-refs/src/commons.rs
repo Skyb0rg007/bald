@@ -28,12 +28,7 @@ pub fn shape(object: &MachoObject<'_>, active: impl Fn(&[u8]) -> bool) -> u64 {
 /// The full link allocates tentative definitions past their section's own
 /// atoms (`__DATA,__common`), so a patch's room there starts after them:
 /// raise that section's cursor past the storage of `symbol`, if it is one.
-pub fn allocated(
-    cursors: &mut [u64],
-    link: &IncrementalSource<'_>,
-    name: NameId,
-    symbol: &Nlist64,
-) {
+pub fn allocated(cursors: &mut [u64], link: &IncrementalSource<'_>, name: NameId, symbol: &Nlist64) {
     let Some(&Def::Common { addr }) = link.globals.get(&name).filter(|_| symbol.is_common()) else {
         return;
     };
@@ -63,22 +58,12 @@ pub fn check(
     removed: &[usize],
 ) -> Result<(), String> {
     for (object, &index) in objects.iter().zip(old) {
-        let before = if index < state.object_count() {
-            state.object_commons(index)
-        } else {
-            0
-        };
+        let before = if index < state.object_count() { state.object_commons(index) } else { 0 };
         if retained_shape(state, object) != before {
-            return Err(format!(
-                "{} changes common allocation declarations",
-                object.name
-            ));
+            return Err(format!("{} changes common allocation declarations", object.name));
         }
     }
-    if removed
-        .iter()
-        .any(|&index| state.object_commons(index) != 0)
-    {
+    if removed.iter().any(|&index| state.object_commons(index) != 0) {
         return Err("an archive lost common allocation declarations".into());
     }
     Ok(())

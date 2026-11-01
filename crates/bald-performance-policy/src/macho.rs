@@ -36,8 +36,7 @@ impl MachoPolicy {
     pub fn incremental_patch_pays(self, changed: u64, total: u64) -> bool {
         total == 0
             || changed <= self.incremental_patch_always_bytes
-            || changed.saturating_mul(1000)
-                <= total.saturating_mul(self.incremental_patch_max_permille)
+            || changed.saturating_mul(1000) <= total.saturating_mul(self.incremental_patch_max_permille)
     }
 
     #[inline]

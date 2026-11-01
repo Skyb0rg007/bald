@@ -33,10 +33,7 @@ fn filelist_inputs_are_linked_in_place() {
         return;
     };
     let t = Md::new();
-    t.cc(
-        "main.c",
-        "int helper(void); int main(void){ return helper(); }",
-    );
+    t.cc("main.c", "int helper(void); int main(void){ return helper(); }");
     t.cc("helper.c", "int helper(void){ return 23; }");
     let list = t.path("inputs.LinkFileList");
     std::fs::write(&list, "main.o\nhelper.o\n").unwrap();
@@ -54,11 +51,7 @@ fn autolinked_static_archive_supplies_definitions() {
         return;
     };
     let t = Md::new();
-    let archive = make_archive(
-        &t,
-        "libauto.a",
-        &[("auto.c", "int auto_fn(void){ return 31; }")],
-    );
+    let archive = make_archive(&t, "libauto.a", &[("auto.c", "int auto_fn(void){ return 31; }")]);
     let main = t.cc(
         "main.c",
         "__asm__(\".linker_option \\\"-lauto\\\"\");\n\
@@ -81,10 +74,7 @@ fn weak_copies_keep_their_own_frame_descriptions() {
     let t = Md::new();
     let first = t.cc("first.S", WEAK_WITH_DWARF_FRAME);
     let second = t.cc("second.S", WEAK_WITH_DWARF_FRAME);
-    let main = t.cc(
-        "main.c",
-        "int shared(void); int main(void){ return shared(); }",
-    );
+    let main = t.cc("main.c", "int shared(void); int main(void){ return shared(); }");
     let exe = t.link_ok(&[&main, &first, &second], &sdk.libs());
     assert_eq!(exit_code(&exe), Some(7));
 }

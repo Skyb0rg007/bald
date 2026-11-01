@@ -2,8 +2,8 @@
 
 use bald_test_support_lld::{Flavor, reference_lld};
 use bald_test_support_pe::pe::{
-    P, assert_exit_in_prefix, assert_runs_42, bald, bald_as_lld_link, has, hex, pe_data_directory,
-    read_u32, readobj, run, run_err, stderr, tools,
+    P, assert_exit_in_prefix, assert_runs_42, bald, bald_as_lld_link, has, hex, pe_data_directory, read_u32, readobj,
+    run, run_err, stderr, tools,
 };
 use std::path::{Path, PathBuf};
 use std::process::Command;
@@ -11,18 +11,13 @@ use std::process::Command;
 /// GNU dlltool: the cross-prefixed name, or the plain one a native MinGW host
 /// (MSYS2) installs. LLVM's dlltool writes short imports, which these avoid.
 fn gnu_dlltool() -> Option<&'static str> {
-    let names: &[&'static str] = if cfg!(windows) {
-        &["x86_64-w64-mingw32-dlltool", "dlltool"]
-    } else {
-        &["x86_64-w64-mingw32-dlltool"]
-    };
+    let names: &[&'static str] =
+        if cfg!(windows) { &["x86_64-w64-mingw32-dlltool", "dlltool"] } else { &["x86_64-w64-mingw32-dlltool"] };
     names.iter().copied().find(|tool| {
         Command::new(tool)
             .arg("--version")
             .output()
-            .is_ok_and(|output| {
-                output.status.success() && String::from_utf8_lossy(&output.stdout).contains("GNU")
-            })
+            .is_ok_and(|output| output.status.success() && String::from_utf8_lossy(&output.stdout).contains("GNU"))
     })
 }
 
@@ -36,11 +31,7 @@ fn gnu_kernel32_import_lib(t: &P, stem: &str) -> PathBuf {
     let definition = t.path(&format!("{stem}.def"));
     std::fs::write(&definition, "LIBRARY kernel32.dll\nEXPORTS\nExitProcess\n").unwrap();
     let library = t.path(&format!("{stem}.a"));
-    run(Command::new(gnu_dlltool().unwrap())
-        .arg("-d")
-        .arg(&definition)
-        .arg("-l")
-        .arg(&library));
+    run(Command::new(gnu_dlltool().unwrap()).arg("-d").arg(&definition).arg("-l").arg(&library));
     library
 }
 
@@ -61,24 +52,14 @@ fn traditional_mingw_import_library_builds_a_loadable_table() {
         "__declspec(dllimport) void __stdcall ExitProcess(unsigned);\nvoid mainCRTStartup(void){ ExitProcess(42); }\n",
     );
     let bald = t.link_bald("traditional.exe", "mainCRTStartup", &[&object, &library]);
-    let lld = t.link_lld(
-        "traditional_lld.exe",
-        "mainCRTStartup",
-        &[&object, &library],
-    );
+    let lld = t.link_lld("traditional_lld.exe", "mainCRTStartup", &[&object, &library]);
 
     assert_eq!(pe_data_directory(&bald, 1).1, pe_data_directory(&lld, 1).1);
-    assert_eq!(
-        pe_data_directory(&bald, 12).1,
-        pe_data_directory(&lld, 12).1
-    );
+    assert_eq!(pe_data_directory(&bald, 12).1, pe_data_directory(&lld, 12).1);
     assert_ne!(pe_data_directory(&bald, 1).0, 0);
     assert_ne!(pe_data_directory(&bald, 12).0, 0);
     let imports = readobj(&["--coff-imports"], &bald);
-    assert!(
-        imports.contains("kernel32.dll") && imports.contains("ExitProcess"),
-        "{imports}"
-    );
+    assert!(imports.contains("kernel32.dll") && imports.contains("ExitProcess"), "{imports}");
     assert_runs_42(&bald);
 }
 
@@ -105,23 +86,12 @@ fn traditional_and_short_import_libraries_share_one_table() {
          void mainCRTStartup(void){ ExitProcess(GetSystemMetrics(0) > 0 ? 42 : 41); }\n",
     );
 
-    let bald = t.link_bald(
-        "mixed_imports.exe",
-        "mainCRTStartup",
-        &[&object, &traditional, &short],
-    );
-    let lld = t.link_lld(
-        "mixed_imports_lld.exe",
-        "mainCRTStartup",
-        &[&object, &traditional, &short],
-    );
+    let bald = t.link_bald("mixed_imports.exe", "mainCRTStartup", &[&object, &traditional, &short]);
+    let lld = t.link_lld("mixed_imports_lld.exe", "mainCRTStartup", &[&object, &traditional, &short]);
 
     assert_eq!(pe_data_directory(&bald, 1).1, 60);
     assert_eq!(pe_data_directory(&bald, 1).1, pe_data_directory(&lld, 1).1);
-    assert_eq!(
-        pe_data_directory(&bald, 12).1,
-        pe_data_directory(&lld, 12).1
-    );
+    assert_eq!(pe_data_directory(&bald, 12).1, pe_data_directory(&lld, 12).1);
     let imports = readobj(&["--coff-imports"], &bald);
     assert!(
         imports.contains("kernel32.dll")
@@ -160,10 +130,7 @@ void mainCRTStartup(void){ ExitProcess(42); }
     // The import directory names kernel32.dll / ExitProcess.
     let imp = readobj(&["--coff-imports"], &exe);
     assert!(imp.contains("kernel32.dll"), "no kernel32 import:\n{imp}");
-    assert!(
-        imp.contains("ExitProcess"),
-        "ExitProcess not imported:\n{imp}"
-    );
+    assert!(imp.contains("ExitProcess"), "ExitProcess not imported:\n{imp}");
 
     // The IAT data directory must be non-empty and the call must jump through
     // the slot the import directory advertises.
@@ -172,9 +139,7 @@ void mainCRTStartup(void){ ExitProcess(42); }
         .find_map(|l| l.trim().strip_prefix("ImportAddressTableRVA:"))
         .map(hex)
         .expect("no ImportAddressTableRVA");
-    let dis = run(Command::new("llvm-objdump")
-        .args(["-d", "--section=.text"])
-        .arg(&exe));
+    let dis = run(Command::new("llvm-objdump").args(["-d", "--section=.text"]).arg(&exe));
     let base = 0x1_4000_0000u64;
     assert!(
         dis.contains(&format!("{:x}", base + iat_rva)),
@@ -207,17 +172,9 @@ fn locally_defined_imports_become_pointers_like_lld() {
     let definer = "int foo(void){ return 40; }\nint dat = 2;\n";
     let kernel32 = t.import_lib("kernel32", &["ExitProcess"]).unwrap();
     let definition = t.path("kernel32_i386.def");
-    std::fs::write(
-        &definition,
-        "LIBRARY kernel32.dll\nEXPORTS\nExitProcess@4\n",
-    )
-    .unwrap();
+    std::fs::write(&definition, "LIBRARY kernel32.dll\nEXPORTS\nExitProcess@4\n").unwrap();
     let kernel32_i386 = t.path("kernel32_i386.lib");
-    run(Command::new("llvm-dlltool")
-        .args(["-m", "i386", "-k", "-d"])
-        .arg(&definition)
-        .arg("-l")
-        .arg(&kernel32_i386));
+    run(Command::new("llvm-dlltool").args(["-m", "i386", "-k", "-d"]).arg(&definition).arg("-l").arg(&kernel32_i386));
     let kernel32_arm64 = t.path("kernel32_arm64.lib");
     run(Command::new("llvm-dlltool")
         .args(["-m", "arm64", "-d"])
@@ -226,35 +183,19 @@ fn locally_defined_imports_become_pointers_like_lld() {
         .arg(&kernel32_arm64));
     // The warnings, without the linker's name, and the base relocations.
     let link = |mut command: Command, out: &Path, inputs: &[&Path], options: &[&str]| {
-        let output = command
-            .arg(format!("/out:{}", out.display()))
-            .args(options)
-            .args(inputs)
-            .output()
-            .unwrap();
+        let output = command.arg(format!("/out:{}", out.display())).args(options).args(inputs).output().unwrap();
         assert!(output.status.success(), "{}", stderr(&output));
         let warnings: Vec<String> = stderr(&output)
             .lines()
-            .filter_map(|line| {
-                line.split_once("warning: ")
-                    .map(|(_, rest)| rest.to_owned())
-            })
+            .filter_map(|line| line.split_once("warning: ").map(|(_, rest)| rest.to_owned()))
             .collect();
-        let relocations = readobj(&["--coff-basereloc"], out)
-            .lines()
-            .filter(|line| line.contains("Type:"))
-            .count();
+        let relocations = readobj(&["--coff-basereloc"], out).lines().filter(|line| line.contains("Type:")).count();
         (warnings, relocations)
     };
     for (target, kernel32, machine, prefix) in [
         ("x86_64-pc-windows-msvc", &kernel32, "/machine:x64", ""),
         ("i686-pc-windows-msvc", &kernel32_i386, "/machine:x86", "_"),
-        (
-            "aarch64-pc-windows-msvc",
-            &kernel32_arm64,
-            "/machine:arm64",
-            "",
-        ),
+        ("aarch64-pc-windows-msvc", &kernel32_arm64, "/machine:arm64", ""),
     ] {
         let stem = &target[..4];
         let a = t.cc_target(target, &format!("importer_{stem}.c"), importer);
@@ -262,10 +203,7 @@ fn locally_defined_imports_become_pointers_like_lld() {
         let include = format!("/include:__imp_{prefix}foo");
         for (case, options) in [
             ("exe", &["/entry:mainCRTStartup", "/subsystem:console"][..]),
-            (
-                "root",
-                &["/entry:mainCRTStartup", "/subsystem:console", &include],
-            ),
+            ("root", &["/entry:mainCRTStartup", "/subsystem:console", &include]),
             ("dll", &["/dll", "/noentry"]),
         ] {
             let options = [&["/nodefaultlib", machine][..], options].concat();
@@ -290,26 +228,12 @@ fn locally_defined_imports_become_pointers_like_lld() {
 
     // lld-link 23 collects the definition under /OPT:REF and points at the
     // image base; bald keeps what the pointer names.
-    let a = t.cc_flags(
-        "x86_64-pc-windows-msvc",
-        "gc_importer.c",
-        importer,
-        &["-ffunction-sections", "-fdata-sections"],
-    );
-    let b = t.cc_flags(
-        "x86_64-pc-windows-msvc",
-        "gc_definer.c",
-        definer,
-        &["-ffunction-sections", "-fdata-sections"],
-    );
+    let a =
+        t.cc_flags("x86_64-pc-windows-msvc", "gc_importer.c", importer, &["-ffunction-sections", "-fdata-sections"]);
+    let b = t.cc_flags("x86_64-pc-windows-msvc", "gc_definer.c", definer, &["-ffunction-sections", "-fdata-sections"]);
     let exe = t.path("local_gc.exe");
     run(bald_as_lld_link(t.dir.path())
-        .args([
-            "/nodefaultlib",
-            "/entry:mainCRTStartup",
-            "/subsystem:console",
-            "/opt:ref",
-        ])
+        .args(["/nodefaultlib", "/entry:mainCRTStartup", "/subsystem:console", "/opt:ref"])
         .arg(format!("/out:{}", exe.display()))
         .args([&a, &b, &kernel32]));
     assert_runs_42(&exe);
@@ -328,37 +252,21 @@ fn local_imports_through_aliases_and_commons_match_lld() {
         return;
     }
     let t = P::new();
-    let alias =
-        "  .globl y\ny: ret\n  .section .drectve,\"yn\"\n  .ascii \" /alternatename:x=y\"\n";
+    let alias = "  .globl y\ny: ret\n  .section .drectve,\"yn\"\n  .ascii \" /alternatename:x=y\"\n";
     for (name, body, expected) in [
         ("unreferenced", alias, Err("x")),
-        (
-            "referenced",
-            &format!("  call x\n{alias}")[..],
-            Ok("y (defined in"),
-        ),
-        (
-            "weak",
-            "  .globl y\ny: ret\n  .weak x\n  .set x, y\n",
-            Ok("y (defined in"),
-        ),
+        ("referenced", &format!("  call x\n{alias}")[..], Ok("y (defined in")),
+        ("weak", "  .globl y\ny: ret\n  .weak x\n  .set x, y\n", Ok("y (defined in")),
         ("common", "  .comm x,8,3\n", Ok("x (defined in")),
     ] {
         let source = t.path(&format!("local_{name}.s"));
-        std::fs::write(
-            &source,
-            format!("  .text\n  .globl f\nf: movq __imp_x(%rip), %rax\n{body}"),
-        )
-        .unwrap();
+        std::fs::write(&source, format!("  .text\n  .globl f\nf: movq __imp_x(%rip), %rax\n{body}")).unwrap();
         let object = t.path(&format!("local_{name}.obj"));
         run(Command::new("llvm-mc")
             .args(["-triple", "x86_64-pc-windows-msvc", "-filetype=obj", "-o"])
             .arg(&object)
             .arg(&source));
-        for (tag, mut linker) in [
-            ("bald", bald_as_lld_link(t.dir.path())),
-            ("lld", reference_lld(Flavor::LldLink)),
-        ] {
+        for (tag, mut linker) in [("bald", bald_as_lld_link(t.dir.path())), ("lld", reference_lld(Flavor::LldLink))] {
             let out = t.path(&format!("local_{name}_{tag}.dll"));
             let linked = linker
                 .args(["/dll", "/noentry", "/nodefaultlib", "/include:f"])
@@ -369,9 +277,7 @@ fn local_imports_through_aliases_and_commons_match_lld() {
             let error = stderr(&linked);
             match expected {
                 Err(undefined) => assert!(
-                    !linked.status.success()
-                        && error.contains("undefined symbol")
-                        && error.contains(undefined),
+                    !linked.status.success() && error.contains("undefined symbol") && error.contains(undefined),
                     "{name} {tag}: {error}"
                 ),
                 Ok(warning) => {
@@ -380,10 +286,7 @@ fn local_imports_through_aliases_and_commons_match_lld() {
                         object.display(),
                         object.display()
                     );
-                    assert!(
-                        linked.status.success() && error.contains(&expected),
-                        "{name} {tag}: {error}"
-                    );
+                    assert!(linked.status.success() && error.contains(&expected), "{name} {tag}: {error}");
                 }
             }
         }
@@ -428,11 +331,7 @@ retq
         .find(|&offset| &bytes[offset..offset + 5] == b".data")
         .expect(".data section header");
     let relocation_pointer = read_u32(&bytes, data_header + 24) as usize;
-    let relocation_count = u16::from_le_bytes(
-        bytes[data_header + 32..data_header + 34]
-            .try_into()
-            .unwrap(),
-    );
+    let relocation_count = u16::from_le_bytes(bytes[data_header + 32..data_header + 34].try_into().unwrap());
     let characteristics = read_u32(&bytes, data_header + 36);
     assert_eq!(relocation_count, u16::MAX);
     assert_ne!(characteristics & 0x0100_0000, 0);
@@ -454,20 +353,13 @@ retq
         assert!(error.contains(expected), "{error}");
     };
     let mut wrong_header_count = bytes.clone();
-    wrong_header_count[data_header + 32..data_header + 34]
-        .copy_from_slice(&(u16::MAX - 1).to_le_bytes());
-    rejects(
-        "extended_wrong_header_count",
-        wrong_header_count,
-        "not 0xffff",
-    );
+    wrong_header_count[data_header + 32..data_header + 34].copy_from_slice(&(u16::MAX - 1).to_le_bytes());
+    rejects("extended_wrong_header_count", wrong_header_count, "not 0xffff");
     let mut too_few = bytes.clone();
-    too_few[relocation_pointer..relocation_pointer + 4]
-        .copy_from_slice(&(u16::MAX as u32).to_le_bytes());
+    too_few[relocation_pointer..relocation_pointer + 4].copy_from_slice(&(u16::MAX as u32).to_le_bytes());
     rejects("extended_too_few", too_few, "fewer than 0xffff");
     let mut beyond_file = bytes;
-    beyond_file[relocation_pointer..relocation_pointer + 4]
-        .copy_from_slice(&u32::MAX.to_le_bytes());
+    beyond_file[relocation_pointer..relocation_pointer + 4].copy_from_slice(&u32::MAX.to_le_bytes());
     rejects("extended_beyond_file", beyond_file, "past the");
 }
 
@@ -483,11 +375,7 @@ fn ignore_4217_silences_local_import_warnings() {
     }
     let t = P::new();
     let source = t.path("ignored.s");
-    std::fs::write(
-        &source,
-        "  .text\n  .globl f, x\nf: movq __imp_x(%rip), %rax\n  ret\nx: ret\n",
-    )
-    .unwrap();
+    std::fs::write(&source, "  .text\n  .globl f, x\nf: movq __imp_x(%rip), %rax\n  ret\nx: ret\n").unwrap();
     let object = t.path("ignored.obj");
     run(Command::new("llvm-mc")
         .args(["-triple", "x86_64-pc-windows-msvc", "-filetype=obj", "-o"])
@@ -499,10 +387,7 @@ fn ignore_4217_silences_local_import_warnings() {
         (true, Some("/IGNORE:4075,4217")),
         (false, Some("/ignore:4286,4075")),
     ] {
-        for (tag, mut linker) in [
-            ("bald", bald_as_lld_link(t.dir.path())),
-            ("lld", reference_lld(Flavor::LldLink)),
-        ] {
+        for (tag, mut linker) in [("bald", bald_as_lld_link(t.dir.path())), ("lld", reference_lld(Flavor::LldLink))] {
             let out = t.path(&format!("ignored_{tag}.dll"));
             linker
                 .args(["/dll", "/noentry", "/nodefaultlib", "/include:f"])
@@ -512,11 +397,7 @@ fn ignore_4217_silences_local_import_warnings() {
             let linked = linker.output().unwrap();
             let error = stderr(&linked);
             assert!(linked.status.success(), "{tag}: {error}");
-            assert_eq!(
-                error.contains("LNK4217"),
-                !ignore,
-                "{tag} {option:?}: {error}"
-            );
+            assert_eq!(error.contains("LNK4217"), !ignore, "{tag} {option:?}: {error}");
         }
     }
 }

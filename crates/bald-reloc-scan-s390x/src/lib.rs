@@ -12,16 +12,14 @@
 use anyhow::Result;
 use bald_elf_abi::Rela;
 use bald_elf_s390x::{
-    R_390_8, R_390_12, R_390_16, R_390_20, R_390_32, R_390_GOT12, R_390_GOT16, R_390_GOT20,
-    R_390_GOT32, R_390_GOT64, R_390_GOTENT, R_390_GOTOFF16, R_390_GOTOFF32, R_390_GOTOFF64,
-    R_390_GOTPC, R_390_GOTPCDBL, R_390_GOTPLT12, R_390_GOTPLT16, R_390_GOTPLT20, R_390_GOTPLT32,
-    R_390_GOTPLT64, R_390_GOTPLTENT, R_390_NONE, R_390_PC12DBL, R_390_PC16, R_390_PC16DBL,
-    R_390_PC24DBL, R_390_PC32, R_390_PC32DBL, R_390_PC64, R_390_PLT12DBL, R_390_PLT16DBL,
-    R_390_PLT24DBL, R_390_PLT32, R_390_PLT32DBL, R_390_PLT64, R_390_PLTOFF16, R_390_PLTOFF32,
-    R_390_PLTOFF64, R_390_TLS_GD32, R_390_TLS_GD64, R_390_TLS_GDCALL, R_390_TLS_GOTIE12,
-    R_390_TLS_GOTIE20, R_390_TLS_GOTIE32, R_390_TLS_GOTIE64, R_390_TLS_IE32, R_390_TLS_IE64,
-    R_390_TLS_IEENT, R_390_TLS_LDCALL, R_390_TLS_LDM32, R_390_TLS_LDM64, R_390_TLS_LDO32,
-    R_390_TLS_LDO64, R_390_TLS_LE32, R_390_TLS_LE64, R_390_TLS_LOAD, rtype_name,
+    R_390_8, R_390_12, R_390_16, R_390_20, R_390_32, R_390_GOT12, R_390_GOT16, R_390_GOT20, R_390_GOT32, R_390_GOT64,
+    R_390_GOTENT, R_390_GOTOFF16, R_390_GOTOFF32, R_390_GOTOFF64, R_390_GOTPC, R_390_GOTPCDBL, R_390_GOTPLT12,
+    R_390_GOTPLT16, R_390_GOTPLT20, R_390_GOTPLT32, R_390_GOTPLT64, R_390_GOTPLTENT, R_390_NONE, R_390_PC12DBL,
+    R_390_PC16, R_390_PC16DBL, R_390_PC24DBL, R_390_PC32, R_390_PC32DBL, R_390_PC64, R_390_PLT12DBL, R_390_PLT16DBL,
+    R_390_PLT24DBL, R_390_PLT32, R_390_PLT32DBL, R_390_PLT64, R_390_PLTOFF16, R_390_PLTOFF32, R_390_PLTOFF64,
+    R_390_TLS_GD32, R_390_TLS_GD64, R_390_TLS_GDCALL, R_390_TLS_GOTIE12, R_390_TLS_GOTIE20, R_390_TLS_GOTIE32,
+    R_390_TLS_GOTIE64, R_390_TLS_IE32, R_390_TLS_IE64, R_390_TLS_IEENT, R_390_TLS_LDCALL, R_390_TLS_LDM32,
+    R_390_TLS_LDM64, R_390_TLS_LDO32, R_390_TLS_LDO64, R_390_TLS_LE32, R_390_TLS_LE64, R_390_TLS_LOAD, rtype_name,
 };
 use bald_elf_types::R_390_64;
 use bald_got_types::GotEntry;
@@ -42,13 +40,7 @@ pub fn scan_file_s390x(
     obj: &ObjectFile,
     placements: &[Placement],
 ) -> Result<ScanResult> {
-    scan_file(
-        &mut S390x { pie },
-        &context.common,
-        file_idx,
-        obj,
-        placements,
-    )
+    scan_file(&mut S390x { pie }, &context.common, file_idx, obj, placements)
 }
 
 /// Debug sections resolve to link-time values only; the writer refuses
@@ -70,11 +62,7 @@ impl RelocScan for S390x {
     #[inline(always)]
     fn classify(&self, _: &FileCx<'_>, rela: &Rela, _: bool) -> Result<Option<u32>> {
         let rtype = rela.rtype();
-        Ok((!matches!(
-            rtype,
-            R_390_NONE | R_390_TLS_LOAD | R_390_TLS_GDCALL | R_390_TLS_LDCALL
-        ))
-        .then_some(rtype))
+        Ok((!matches!(rtype, R_390_NONE | R_390_TLS_LOAD | R_390_TLS_GDCALL | R_390_TLS_LDCALL)).then_some(rtype))
     }
 
     /// The pointer-sized word: base-relative in a PIC image, symbolic
@@ -98,8 +86,7 @@ impl RelocScan for S390x {
             // canonical PLT entry, as GNU ld gives one, so the address
             // equals what its library sees. Direct makes the entry (or a
             // copy, for data) and AbsRef publishes it.
-            R_390_PC12DBL | R_390_PC16 | R_390_PC16DBL | R_390_PC24DBL | R_390_PC32
-            | R_390_PC32DBL | R_390_PC64
+            R_390_PC12DBL | R_390_PC16 | R_390_PC16DBL | R_390_PC24DBL | R_390_PC32 | R_390_PC32DBL | R_390_PC64
                 if !pic && let Some(g) = s.dso() =>
             {
                 out.import(g, ImportKind::Direct);
@@ -124,11 +111,12 @@ impl RelocScan for S390x {
             {
                 out.loader_word(s, global);
             }
-            R_390_PC12DBL | R_390_PC16 | R_390_PC16DBL | R_390_PC24DBL | R_390_PC32
-            | R_390_PC32DBL | R_390_PC64 => out.pc_relative(s, rtype_name)?,
+            R_390_PC12DBL | R_390_PC16 | R_390_PC16DBL | R_390_PC24DBL | R_390_PC32 | R_390_PC32DBL | R_390_PC64 => {
+                out.pc_relative(s, rtype_name)?
+            }
             // Calls, and PLT-relative words.
-            R_390_PLT12DBL | R_390_PLT16DBL | R_390_PLT24DBL | R_390_PLT32 | R_390_PLT32DBL
-            | R_390_PLT64 | R_390_PLTOFF16 | R_390_PLTOFF32 | R_390_PLTOFF64 => {
+            R_390_PLT12DBL | R_390_PLT16DBL | R_390_PLT24DBL | R_390_PLT32 | R_390_PLT32DBL | R_390_PLT64
+            | R_390_PLTOFF16 | R_390_PLTOFF32 | R_390_PLTOFF64 => {
                 if s.cx.common.lld {
                     s.not_absolute(rtype_name)?;
                 }
@@ -136,9 +124,8 @@ impl RelocScan for S390x {
             }
             // A GOT slot holding the address. mold treats the GOTPLT
             // forms as plain GOT references, and so does this.
-            R_390_GOT12 | R_390_GOT16 | R_390_GOT20 | R_390_GOT32 | R_390_GOT64
-            | R_390_GOTPLT12 | R_390_GOTPLT16 | R_390_GOTPLT20 | R_390_GOTPLT32
-            | R_390_GOTPLT64 | R_390_GOTENT | R_390_GOTPLTENT => out.got_address(s),
+            R_390_GOT12 | R_390_GOT16 | R_390_GOT20 | R_390_GOT32 | R_390_GOT64 | R_390_GOTPLT12 | R_390_GOTPLT16
+            | R_390_GOTPLT20 | R_390_GOTPLT32 | R_390_GOTPLT64 | R_390_GOTENT | R_390_GOTPLTENT => out.got_address(s),
             // S+A-GOT needs the same binding as S+A-P: a preemptible
             // export cannot be baked in, and an executable needs a copy
             // or canonical PLT address for an import.
@@ -158,15 +145,13 @@ impl RelocScan for S390x {
             }
             // Initial-exec: the TP offset from a GOT slot the loader
             // fills for a thread-local it places.
-            R_390_TLS_GOTIE12 | R_390_TLS_GOTIE20 | R_390_TLS_GOTIE32 | R_390_TLS_GOTIE64
-            | R_390_TLS_IEENT => out.tp_offset(s),
+            R_390_TLS_GOTIE12 | R_390_TLS_GOTIE20 | R_390_TLS_GOTIE32 | R_390_TLS_GOTIE64 | R_390_TLS_IEENT => {
+                out.tp_offset(s)
+            }
             R_390_TLS_IE32 | R_390_TLS_IE64 => {
                 out.tp_offset(s);
                 if pic {
-                    out.absolute
-                        .push(bald_input_types::SectionRelocationId::from_usize_unchecked(
-                            s.shndx, s.index,
-                        ));
+                    out.absolute.push(bald_input_types::SectionRelocationId::from_usize_unchecked(s.shndx, s.index));
                 }
             }
             R_390_TLS_GD32 | R_390_TLS_GD64 => {
@@ -178,13 +163,7 @@ impl RelocScan for S390x {
                 }
             }
             R_390_TLS_LE32 | R_390_TLS_LE64 if shared => {
-                return Err(pic_error(
-                    rtype_name,
-                    s.cx.obj,
-                    rtype,
-                    s.si(),
-                    "cannot be used in a shared library",
-                ));
+                return Err(pic_error(rtype_name, s.cx.obj, rtype, s.si(), "cannot be used in a shared library"));
             }
             R_390_TLS_LE32 | R_390_TLS_LE64 => s.local_exec(rtype_name)?,
             // A local-dynamic variable's offset in its module's block. A
@@ -218,10 +197,7 @@ impl RelocScan for S390x {
 
 fn takes_address(s: &Site<'_>) -> bool {
     let off = s.rela.r_offset as usize;
-    let Some(op) = off
-        .checked_sub(2)
-        .and_then(|start| s.section_bytes().ok()?.get(start..off))
-    else {
+    let Some(op) = off.checked_sub(2).and_then(|start| s.section_bytes().ok()?.get(start..off)) else {
         return false;
     };
     !(op[0] == 0xc0 && matches!(op[1] & 0x0f, 4 | 5))

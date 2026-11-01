@@ -18,15 +18,9 @@ impl Target {
     }
     fn function(&self, name: &str, value: u32, selection: Option<&str>) -> String {
         let symbol = self.name(name);
-        let section = selection.map_or_else(
-            || ".text\n".into(),
-            |s| format!(".section .text${name},\"xr\",{s},{symbol}\n"),
-        );
-        let body = if self.arm() {
-            format!("mov w0,#{value}; ret")
-        } else {
-            format!("mov ${value},%eax; ret")
-        };
+        let section =
+            selection.map_or_else(|| ".text\n".into(), |s| format!(".section .text${name},\"xr\",{s},{symbol}\n"));
+        let body = if self.arm() { format!("mov w0,#{value}; ret") } else { format!("mov ${value},%eax; ret") };
         format!("{section}.globl {symbol}\n{symbol}: {body}\n")
     }
     fn object(&self, t: &P, name: &str, source: &str) -> PathBuf {
@@ -39,11 +33,7 @@ impl Target {
         if self.narrow() { 0x400000 } else { 0x140000000 }
     }
 }
-const TARGETS: &[&str] = &[
-    "x86_64-pc-windows-msvc",
-    "aarch64-pc-windows-msvc",
-    "i686-pc-windows-msvc",
-];
+const TARGETS: &[&str] = &["x86_64-pc-windows-msvc", "aarch64-pc-windows-msvc", "i686-pc-windows-msvc"];
 
 fn link(t: &P, inputs: &[&Path], fresh: bool, exported: &str) -> Output {
     link_options(t, inputs, fresh, exported, &[])
@@ -66,23 +56,12 @@ fn link_options(t: &P, inputs: &[&Path], fresh: bool, exported: &str, options: &
         .args(inputs)
         .args(options)
         .env_remove("BALD_INTERNAL_TEST_PE_REPLACE")
-        .env(
-            "BALD_CACHE",
-            if fresh {
-                "0".into()
-            } else {
-                t.path("cache").into_os_string()
-            },
-        )
+        .env("BALD_CACHE", if fresh { "0".into() } else { t.path("cache").into_os_string() })
         .output()
         .unwrap()
 }
 fn image(t: &P, fresh: bool) -> PathBuf {
-    t.path(if fresh {
-        "fresh/app.exe"
-    } else {
-        "live/app.exe"
-    })
+    t.path(if fresh { "fresh/app.exe" } else { "live/app.exe" })
 }
 
 fn function_value(target: &Target, image: &Path, name: &str) -> u32 {
@@ -92,21 +71,13 @@ fn function_value(target: &Target, image: &Path, name: &str) -> u32 {
 }
 
 fn pointer_value(target: &Target, image: &Path) -> u32 {
-    let bytes = read_at_rva(
-        image,
-        export(image, "pointer"),
-        if target.narrow() { 4 } else { 8 },
-    );
+    let bytes = read_at_rva(image, export(image, "pointer"), if target.narrow() { 4 } else { 8 });
     let address = if target.narrow() {
         u64::from(u32::from_le_bytes(bytes.try_into().unwrap()))
     } else {
         u64::from_le_bytes(bytes.try_into().unwrap())
     };
-    u32::from_le_bytes(
-        read_at_rva(image, address - target.base(), 4)
-            .try_into()
-            .unwrap(),
-    )
+    u32::from_le_bytes(read_at_rva(image, address - target.base(), 4).try_into().unwrap())
 }
 
 #[test]
@@ -125,27 +96,15 @@ fn a_new_comdat_definition_reconsiders_the_previous_provider() {
                     + &target.function("shared", 0, Some("discard"))
                     + ".section .rdata,\"dr\"\n.space 4096\n"),
             );
-            let original =
-                target.function("other", 0, None) + &target.function("shared", 0, Some("discard"));
+            let original = target.function("other", 0, None) + &target.function("shared", 0, Some("discard"));
             let edited = target.object(&t, "edited.s", &original);
-            let provider = target.object(
-                &t,
-                "provider.s",
-                &target.function("foo", 41, (!archive).then_some("discard")),
-            );
-            let provider = if archive {
-                t.llvm_ar("provider.lib", &[&provider])
-            } else {
-                provider
-            };
+            let provider =
+                target.object(&t, "provider.s", &target.function("foo", 41, (!archive).then_some("discard")));
+            let provider = if archive { t.llvm_ar("provider.lib", &[&provider]) } else { provider };
             let inputs = [&entry as &Path, &edited, &provider];
             assert_ok(&link(&t, &inputs, false, "foo"));
             assert_eq!(function_value(&target, &image(&t, false), "foo"), 41);
-            target.object(
-                &t,
-                "edited.s",
-                &(original.clone() + &target.function("foo", 42, Some("discard"))),
-            );
+            target.object(&t, "edited.s", &(original.clone() + &target.function("foo", 42, Some("discard"))));
             assert_ok(&link(&t, &inputs, false, "foo"));
             assert_ok(&link(&t, &inputs, true, "foo"));
             assert_eq!(function_value(&target, &image(&t, true), "foo"), 42);
@@ -162,11 +121,7 @@ fn a_new_comdat_definition_reconsiders_the_previous_provider() {
             );
             let output = link(&t, &inputs, false, "foo");
             assert_ok(&output);
-            assert!(
-                stderr(&output).contains("pe-replace:"),
-                "{}",
-                stderr(&output)
-            );
+            assert!(stderr(&output).contains("pe-replace:"), "{}", stderr(&output));
             assert_eq!(function_value(&target, &image(&t, false), "foo"), 43);
         }
     }
@@ -201,29 +156,17 @@ fn retained_comdat_pointers_cannot_keep_rewritten_private_data() {
                 )
             };
             let edited = target.object(&t, "edited.s", &source(42, 0, true));
-            let alternate = target.object(
-                &t,
-                "alternate.s",
-                &(".data\nlocal: .long 42\n".to_owned() + &pointer),
-            );
+            let alternate = target.object(&t, "alternate.s", &(".data\nlocal: .long 42\n".to_owned() + &pointer));
             let inputs = [&entry as &Path, &edited, &alternate];
             assert_ok(&link(&t, &inputs, false, "pointer,DATA"));
             if grow {
                 target.object(&t, "edited.s", &source(42, 4096, true));
                 let output = link(&t, &inputs, false, "pointer,DATA");
                 assert_ok(&output);
-                assert!(
-                    stderr(&output).contains("pe-replace:"),
-                    "{}",
-                    stderr(&output)
-                );
+                assert!(stderr(&output).contains("pe-replace:"), "{}", stderr(&output));
                 assert_eq!(pointer_value(&target, &image(&t, false)), 42);
             }
-            target.object(
-                &t,
-                "edited.s",
-                &source(7, if grow { 4096 } else { 0 }, false),
-            );
+            target.object(&t, "edited.s", &source(7, if grow { 4096 } else { 0 }, false));
             assert_ok(&link(&t, &inputs, false, "pointer,DATA"));
             assert_ok(&link(&t, &inputs, true, "pointer,DATA"));
             assert_eq!(pointer_value(&target, &image(&t, true)), 42);
@@ -247,24 +190,12 @@ fn duplicate_comdat_edits_keep_the_fresh_link_diagnostic() {
                 &(target.function("entry", 0, None) + ".section .rdata,\"dr\"\n.space 4096\n"),
             );
             let original = target.function("other", 0, None)
-                + &if change_selection {
-                    target.function("foo", 41, Some("discard"))
-                } else {
-                    String::new()
-                };
+                + &if change_selection { target.function("foo", 41, Some("discard")) } else { String::new() };
             let edited = target.object(&t, "edited.s", &original);
             let provider = target.object(
                 &t,
                 "provider.s",
-                &target.function(
-                    "foo",
-                    41,
-                    Some(if change_selection {
-                        "discard"
-                    } else {
-                        "one_only"
-                    }),
-                ),
+                &target.function("foo", 41, Some(if change_selection { "discard" } else { "one_only" })),
             );
             let inputs = [&entry as &Path, &edited, &provider];
             assert_ok(&link(&t, &inputs, false, "foo"));
@@ -272,33 +203,20 @@ fn duplicate_comdat_edits_keep_the_fresh_link_diagnostic() {
                 target.object(&t, "edited.s", &(original + ".space 4096\n"));
                 let output = link(&t, &inputs, false, "foo");
                 assert_ok(&output);
-                assert!(
-                    stderr(&output).contains("pe-replace:"),
-                    "{}",
-                    stderr(&output)
-                );
+                assert!(stderr(&output).contains("pe-replace:"), "{}", stderr(&output));
                 assert_eq!(function_value(&target, &image(&t, false), "foo"), 41);
             }
             target.object(
                 &t,
                 "edited.s",
-                &(target.function("other", 0, None)
-                    + &target.function("foo", 42, Some("one_only"))),
+                &(target.function("other", 0, None) + &target.function("foo", 42, Some("one_only"))),
             );
             let fresh = link(&t, &inputs, true, "foo");
             assert!(!fresh.status.success(), "{}", stderr(&fresh));
             let cached = link(&t, &inputs, false, "foo");
+            assert!(!cached.status.success(), "cached link hid a COMDAT error: {}", stderr(&cached));
             assert!(
-                !cached.status.success(),
-                "cached link hid a COMDAT error: {}",
-                stderr(&cached)
-            );
-            assert!(
-                stderr(&cached).contains(if change_selection {
-                    "conflicting COMDAT"
-                } else {
-                    "duplicate COMDAT"
-                }),
+                stderr(&cached).contains(if change_selection { "conflicting COMDAT" } else { "duplicate COMDAT" }),
                 "{}",
                 stderr(&cached)
             );
@@ -327,11 +245,7 @@ fn collected_shared_sections_do_not_block_independent_body_patches() {
         target.object(&t, "edited.s", &(target.function("foo", 42, None) + &dead));
         let output = link_options(&t, &inputs, false, "foo", &options);
         assert_ok(&output);
-        assert!(
-            stderr(&output).contains("pe-replace:"),
-            "{}",
-            stderr(&output)
-        );
+        assert!(stderr(&output).contains("pe-replace:"), "{}", stderr(&output));
         assert_ok(&link_options(&t, &inputs, true, "foo", &options));
         assert_eq!(function_value(&target, &image(&t, false), "foo"), 42);
         assert_eq!(function_value(&target, &image(&t, true), "foo"), 42);
@@ -351,9 +265,7 @@ fn private_data_proofs_clear_when_the_shared_section_stops_using_them() {
             &t,
             "entry.s",
             &(target.function("entry", 0, None)
-                + &format!(
-                    ".section .rdata,\"dr\"\n.globl {stable}\n{stable}: .long 42\n.space 4096\n"
-                )),
+                + &format!(".section .rdata,\"dr\"\n.globl {stable}\n{stable}: .long 42\n.space 4096\n")),
         );
         let pointer = |to: &str| {
             format!(
@@ -370,22 +282,14 @@ fn private_data_proofs_clear_when_the_shared_section_stops_using_them() {
                 + &to.map_or_else(String::new, pointer)
         };
         let edited = target.object(&t, "edited.s", &source(42, Some("local")));
-        let alternate = target.object(
-            &t,
-            "alternate.s",
-            &(".data\nlocal: .long 42\n".to_owned() + &pointer("local")),
-        );
+        let alternate = target.object(&t, "alternate.s", &(".data\nlocal: .long 42\n".to_owned() + &pointer("local")));
         let inputs = [&entry as &Path, &edited, &alternate];
         assert_ok(&link(&t, &inputs, false, "pointer,DATA"));
         for to in [Some(stable.as_str()), None] {
             target.object(&t, "edited.s", &source(7, to));
             let output = link(&t, &inputs, false, "pointer,DATA");
             assert_ok(&output);
-            assert!(
-                stderr(&output).contains("pe-replace:"),
-                "{}",
-                stderr(&output)
-            );
+            assert!(stderr(&output).contains("pe-replace:"), "{}", stderr(&output));
             assert_eq!(pointer_value(&target, &image(&t, false)), 42);
         }
         assert_ok(&link(&t, &inputs, true, "pointer,DATA"));
@@ -405,14 +309,7 @@ fn native_archive_additions_refresh_future_import_choices() {
         let import = t.path("provider.lib");
         assert_ok(
             &Command::new(bald_executable())
-                .args([
-                    "--no-fork",
-                    "/dll",
-                    "/noentry",
-                    "/nodefaultlib",
-                    "/safeseh:no",
-                    "/export:foo",
-                ])
+                .args(["--no-fork", "/dll", "/noentry", "/nodefaultlib", "/safeseh:no", "/export:foo"])
                 .arg(format!("/out:{}", t.path("provider.dll").display()))
                 .arg(format!("/implib:{}", import.display()))
                 .arg(provider)
@@ -420,32 +317,20 @@ fn native_archive_additions_refresh_future_import_choices() {
                 .output()
                 .unwrap(),
         );
-        let entry_source =
-            target.function("entry", 0, None) + ".section .rdata,\"dr\"\n.space 32768\n";
+        let entry_source = target.function("entry", 0, None) + ".section .rdata,\"dr\"\n.space 32768\n";
         let entry = target.object(&t, "entry.s", &entry_source);
         let keeper = target.object(&t, "keeper.s", &target.function("keeper", 42, None));
         let unused = target.object(&t, "unused.s", &target.function("unused", 0, None));
         let archive = t.llvm_ar("native.lib", &[&keeper, &unused]);
-        let inputs = if native_first {
-            [&entry as &Path, &archive, &import]
-        } else {
-            [&entry as &Path, &import, &archive]
-        };
+        let inputs =
+            if native_first { [&entry as &Path, &archive, &import] } else { [&entry as &Path, &import, &archive] };
         assert_ok(&link(&t, &inputs, false, "keeper"));
-        target.object(
-            &t,
-            "unused.s",
-            &(target.function("unused", 0, None) + &target.function("foo", 42, None)),
-        );
+        target.object(&t, "unused.s", &(target.function("unused", 0, None) + &target.function("foo", 42, None)));
         t.llvm_ar("native.lib", &[&keeper, &unused]);
         let edited = link(&t, &inputs, false, "keeper");
         assert_ok(&edited);
         if !native_first {
-            assert!(
-                stderr(&edited).contains("patch-link:"),
-                "{}",
-                stderr(&edited)
-            );
+            assert!(stderr(&edited).contains("patch-link:"), "{}", stderr(&edited));
         }
         let call = if target.arm() {
             "bl foo"

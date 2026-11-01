@@ -8,12 +8,7 @@ use bald_resolve_extract_types::{ExtractionInput, ExtractionView};
 use bald_resolve_lazy_table::build_lazy_table;
 use bald_resolve_types::name_hash;
 enum Input<'a> {
-    Summary {
-        symbols: &'a [LazySym<'a>],
-        metadata: &'a [GsymMeta],
-        rank: u32,
-        lazy: bool,
-    },
+    Summary { symbols: &'a [LazySym<'a>], metadata: &'a [GsymMeta], rank: u32, lazy: bool },
     Library(&'a SharedObject<'a>),
 }
 impl<'a> ExtractionInput<'a> for Input<'a> {
@@ -25,18 +20,9 @@ impl<'a> ExtractionInput<'a> for Input<'a> {
     }
     fn extraction_view(&self) -> ExtractionView<'_, 'a> {
         match self {
-            Self::Summary {
-                symbols,
-                metadata,
-                lazy,
-                ..
-            } => ExtractionView::Summary {
-                name: "input",
-                data: &[],
-                syms: symbols,
-                meta: metadata,
-                lazy: *lazy,
-            },
+            Self::Summary { symbols, metadata, lazy, .. } => {
+                ExtractionView::Summary { name: "input", data: &[], syms: symbols, meta: metadata, lazy: *lazy }
+            }
             Self::Library(dso) => ExtractionView::Dso(dso),
         }
     }
@@ -52,8 +38,7 @@ fn lld_weak_then_lazy_then_dso_uses_original_input_rank_after_repacking() {
     image[20..24].copy_from_slice(&1u32.to_le_bytes());
     image[52..54].copy_from_slice(&64u16.to_le_bytes());
     image[58..60].copy_from_slice(&64u16.to_le_bytes());
-    let mut library =
-        SharedObject::parse(&storage, "library.so".into(), "library.so", &image, false).unwrap();
+    let mut library = SharedObject::parse(&storage, "library.so".into(), "library.so", &image, false).unwrap();
     library.refs.push(DsoRef {
         symbol_index: 0,
         name: b"hook",
@@ -64,57 +49,22 @@ fn lld_weak_then_lazy_then_dso_uses_original_input_rank_after_repacking() {
     });
     let weak = [LazySym::WeakUndef(b"hook")];
     let strong = [LazySym::StrongDef(b"hook")];
-    let metadata = [GsymMeta {
-        h: name_hash(b"hook"),
-        c: name_confirm(keys, b"hook"),
-        len: 4,
-        flags: 0,
-    }];
+    let metadata = [GsymMeta { h: name_hash(b"hook"), c: name_confirm(keys, b"hook"), len: 4, flags: 0 }];
     for dso_rank in [3, 6] {
         library.rank = dso_rank;
         for repacked in [false, true] {
-            let w = Input::Summary {
-                symbols: &weak,
-                metadata: &metadata,
-                rank: 2,
-                lazy: false,
-            };
-            let s = Input::Summary {
-                symbols: &strong,
-                metadata: &metadata,
-                rank: 4,
-                lazy: true,
-            };
+            let w = Input::Summary { symbols: &weak, metadata: &metadata, rank: 2, lazy: false };
+            let s = Input::Summary { symbols: &strong, metadata: &metadata, rank: 4, lazy: true };
             let d = Input::Library(&library);
             let (files, library_index, lazy_metadata) = if repacked {
-                (
-                    [d, s, w],
-                    0,
-                    [(&[][..], 0), (&metadata[..], 1), (&[][..], 0)],
-                )
+                ([d, s, w], 0, [(&[][..], 0), (&metadata[..], 1), (&[][..], 0)])
             } else {
-                (
-                    [w, d, s],
-                    1,
-                    [(&[][..], 0), (&[][..], 0), (&metadata[..], 1)],
-                )
+                ([w, d, s], 1, [(&[][..], 0), (&[][..], 0), (&metadata[..], 1)])
             };
             let mut table = build_lazy_table(keys, &files, &lazy_metadata);
             table.choose_as_lld();
-            let seeds = collect_eager_seeds(
-                keys,
-                &files,
-                &table,
-                &|_| None,
-                false,
-                true,
-                (None, &Names::default()),
-            );
-            assert_eq!(
-                seeds[library_index].queue.len(),
-                usize::from(dso_rank > 4),
-                "{dso_rank}/{repacked}"
-            );
+            let seeds = collect_eager_seeds(keys, &files, &table, &|_| None, false, true, (None, &Names::default()));
+            assert_eq!(seeds[library_index].queue.len(), usize::from(dso_rank > 4), "{dso_rank}/{repacked}");
         }
     }
 }
@@ -169,9 +119,7 @@ fn definition_only_dso_uses_input_boundary_and_real_references_keep_dynsym_order
         let storage = LinkStorage::new();
         let keys = storage.name_hash().keys();
         let image = library_image(reference_first);
-        let mut library =
-            SharedObject::parse(&storage, "provider.so".into(), "provider.so", &image, false)
-                .unwrap();
+        let mut library = SharedObject::parse(&storage, "provider.so".into(), "provider.so", &image, false).unwrap();
         // DT_NEEDED by itself adds a later input, not an intra-dynsym observer.
         library.needed.push(b"dependency.so");
         assert!(library.defs.contains_key(b"hook".as_slice()));
@@ -179,20 +127,10 @@ fn definition_only_dso_uses_input_boundary_and_real_references_keep_dynsym_order
         let syms = [LazySym::StrongDef(b"hook"), LazySym::StrongDef(b"missing")];
         let metadata: Vec<_> = [b"hook".as_slice(), b"missing"]
             .into_iter()
-            .map(|name| GsymMeta {
-                h: name_hash(name),
-                c: name_confirm(keys, name),
-                len: name.len() as u32,
-                flags: 0,
-            })
+            .map(|name| GsymMeta { h: name_hash(name), c: name_confirm(keys, name), len: name.len() as u32, flags: 0 })
             .collect();
         for library_first in [false, true] {
-            let member = Input::Summary {
-                symbols: &syms,
-                metadata: &metadata,
-                rank: 1,
-                lazy: true,
-            };
+            let member = Input::Summary { symbols: &syms, metadata: &metadata, rank: 1, lazy: true };
             let dso = Input::Library(&library);
             let (files, index, lazy_metadata) = if library_first {
                 ([dso, member], 0, [(&[][..], 0), (&metadata[..], 2)])
@@ -201,19 +139,10 @@ fn definition_only_dso_uses_input_boundary_and_real_references_keep_dynsym_order
             };
             let mut table = build_lazy_table(keys, &files, &lazy_metadata);
             table.choose_as_lld();
-            let seeds = collect_eager_seeds(
-                keys,
-                &files,
-                &table,
-                &|_| None,
-                false,
-                true,
-                (None, &Names::default()),
-            );
+            let seeds = collect_eager_seeds(keys, &files, &table, &|_| None, false, true, (None, &Names::default()));
             let seed = &seeds[index];
             if let Some(first) = reference_first {
-                let mut events: Vec<_> =
-                    seed.ordered_dso.iter().map(|s| s.read_at(index)).collect();
+                let mut events: Vec<_> = seed.ordered_dso.iter().map(|s| s.read_at(index)).collect();
                 events.sort_by_key(bald_resolve_extract_queue::ReadDefinition::point);
                 assert_eq!(events.len(), 2);
                 assert_eq!(events[0].reference, first);

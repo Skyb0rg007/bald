@@ -71,17 +71,9 @@ pub(super) struct Seeds {
     pub boundaries: Vec<(u128, u32, u32)>,
     pub sizes: Vec<(u128, u32)>,
 }
-pub(super) fn record(
-    inputs: &Inputs<'_, '_>,
-    mut candidates: Vec<Candidate>,
-    roots: &mut Vec<Root>,
-) -> Seeds {
+pub(super) fn record(inputs: &Inputs<'_, '_>, mut candidates: Vec<Candidate>, roots: &mut Vec<Root>) -> Seeds {
     if candidates.is_empty() {
-        return Seeds {
-            added: Vec::new(),
-            boundaries: Vec::new(),
-            sizes: Vec::new(),
-        };
+        return Seeds { added: Vec::new(), boundaries: Vec::new(), sizes: Vec::new() };
     }
     candidates.sort_unstable_by_key(|c| (c.out, c.rva));
     let mut added = BTreeMap::new();
@@ -105,15 +97,9 @@ pub(super) fn record(
         sizes.insert(binding, header.size_of_raw_data.max(header.virtual_size));
         roots.push(Root {
             key: binding,
-            action: Action::PrivateSection {
-                owner: candidate.owner,
-                section: candidate.source,
-            },
+            action: Action::PrivateSection { owner: candidate.owner, section: candidate.source },
         });
-        roots.push(Root {
-            key: candidate.name,
-            action: Action::Alias(binding),
-        });
+        roots.push(Root { key: candidate.name, action: Action::Alias(binding) });
         roots.push(Root {
             key: candidate.name,
             action: Action::SectionBoundary {
@@ -126,14 +112,9 @@ pub(super) fn record(
         false
     });
     if candidates.is_empty() {
-        return Seeds {
-            added: added.into_iter().collect(),
-            boundaries,
-            sizes: sizes.into_iter().collect(),
-        };
+        return Seeds { added: added.into_iter().collect(), boundaries, sizes: sizes.into_iter().collect() };
     }
-    let boundary_outputs: std::collections::BTreeSet<_> =
-        candidates.iter().map(|c| c.out).collect();
+    let boundary_outputs: std::collections::BTreeSet<_> = candidates.iter().map(|c| c.out).collect();
     let mut bound = std::collections::BTreeSet::new();
     let mut positive = Vec::new();
     for (oi, object) in inputs.objects.iter().enumerate() {
@@ -158,45 +139,27 @@ pub(super) fn record(
         let header = &inputs.objects[oi].sections[si];
         let size = u64::from(header.size_of_raw_data.max(header.virtual_size));
         let first = candidates.partition_point(|c| (c.out, c.rva) < (out, start));
-        for candidate in candidates[first..]
-            .iter()
-            .take_while(|c| c.out == out && c.rva < start + size)
-        {
+        for candidate in candidates[first..].iter().take_while(|c| c.out == out && c.rva < start + size) {
             // A value on an empty section may reach beyond an intervening
             // body. Residue equality alone does not prove that distance.
-            let base = candidate
-                .rva
-                .checked_sub(u64::from(candidate.value))
-                .unwrap();
+            let base = candidate.rva.checked_sub(u64::from(candidate.value)).unwrap();
             let first = positive.partition_point(|row| (row.0, row.1) < (out, base));
-            if positive
-                .get(first)
-                .is_none_or(|row| (row.0, row.2, row.3) != (out, oi, si))
-            {
+            if positive.get(first).is_none_or(|row| (row.0, row.2, row.3) != (out, oi, si)) {
                 continue;
             }
             let key = section_key(inputs, oi, si);
             let binding = bald_pe_incr_names::private_key(oi as u32, &key);
             if inputs.names.search(binding).is_ok() {
-                roots.push(Root {
-                    key: candidate.name,
-                    action: Action::Unknown,
-                });
+                roots.push(Root { key: candidate.name, action: Action::Unknown });
                 continue;
             }
             added.insert(binding, Resolved::Defined { rva: start, out });
             sizes.insert(binding, u32::try_from(size).expect("COFF size fits u32"));
             roots.push(Root {
                 key: binding,
-                action: Action::PrivateSection {
-                    owner: oi as u32,
-                    section: crate::name_key(&key),
-                },
+                action: Action::PrivateSection { owner: oi as u32, section: crate::name_key(&key) },
             });
-            roots.push(Root {
-                key: candidate.name,
-                action: Action::Alias(binding),
-            });
+            roots.push(Root { key: candidate.name, action: Action::Alias(binding) });
             bound.insert(candidate.name);
             roots.push(Root {
                 key: candidate.name,
@@ -215,20 +178,14 @@ pub(super) fn record(
     }
     let mut unknown_outputs = std::collections::BTreeSet::new();
     for candidate in candidates.iter().filter(|c| !bound.contains(&c.name)) {
-        roots.push(Root {
-            key: candidate.name,
-            action: Action::Unknown,
-        });
+        roots.push(Root { key: candidate.name, action: Action::Unknown });
         unknown_outputs.insert(candidate.out);
     }
     // A zero-sized boundary can denote padding or another owner's storage.
     // Stable names alone do not prove that relation after alignment/order drift.
     for output in boundary_outputs {
         if unknown_outputs.contains(&output) {
-            roots.push(Root {
-                key: bald_pe_incr_boundary_proof::output_key(output),
-                action: Action::Unknown,
-            });
+            roots.push(Root { key: bald_pe_incr_boundary_proof::output_key(output), action: Action::Unknown });
         }
         let alignment = u32::try_from(inputs.prepared.outsecs[output as usize].align).unwrap();
         roots.push(Root {
@@ -244,11 +201,7 @@ pub(super) fn record(
                     .ok()
                     .map(|at| inputs.merges[at].1)
                     .or_else(|| {
-                        inputs
-                            .prepared
-                            .out_index
-                            .get(base)
-                            .map(|&out| inputs.prepared.canonical(out).index() as u32)
+                        inputs.prepared.out_index.get(base).map(|&out| inputs.prepared.canonical(out).index() as u32)
                     })
             };
             let shape = bald_pe_incr_boundary_proof::shape_selected(
@@ -266,18 +219,9 @@ pub(super) fn record(
             );
             roots.push(Root {
                 key: bald_pe_incr_boundary_proof::owner_key(owner as u32, output),
-                action: Action::Topology {
-                    owner: owner as u32,
-                    output: output.try_into().unwrap(),
-                    alignment,
-                    shape,
-                },
+                action: Action::Topology { owner: owner as u32, output: output.try_into().unwrap(), alignment, shape },
             });
         }
     }
-    Seeds {
-        added: added.into_iter().collect(),
-        boundaries,
-        sizes: sizes.into_iter().collect(),
-    }
+    Seeds { added: added.into_iter().collect(), boundaries, sizes: sizes.into_iter().collect() }
 }

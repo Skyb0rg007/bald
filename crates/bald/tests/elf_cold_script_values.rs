@@ -29,13 +29,7 @@ fn loader(t: &TestDir) -> PathBuf {
     )
     .unwrap();
     let executable = t.path("loader");
-    output_ok(
-        Command::new("cc")
-            .arg(source)
-            .args(["-ldl", "-o"])
-            .arg(&executable),
-        "compile script-value loader",
-    );
+    output_ok(Command::new("cc").arg(source).args(["-ldl", "-o"]).arg(&executable), "compile script-value loader");
     executable
 }
 
@@ -105,22 +99,10 @@ fn reassigned_fixed_script_values_do_not_acquire_relative_relocations() {
     for (script, expected) in [
         ("alias = 0x12345; alias = alias;", Some("0x12345")),
         ("alias = 0x12344; alias = alias + 1;", Some("0x12345")),
-        (
-            "alias = 0x12345; other = alias; alias = other;",
-            Some("0x12345"),
-        ),
-        (
-            "alias = value; alias = 0x12344; alias = alias + 1;",
-            Some("0x12345"),
-        ),
-        (
-            "alias = DEFINED(later) ? value : 0x12345; later = 1;",
-            Some("0x12345"),
-        ),
-        (
-            "seed = other; other = seed; seed = 0x12345; alias = other;",
-            Some("0"),
-        ),
+        ("alias = 0x12345; other = alias; alias = other;", Some("0x12345")),
+        ("alias = value; alias = 0x12344; alias = alias + 1;", Some("0x12345")),
+        ("alias = DEFINED(later) ? value : 0x12345; later = 1;", Some("0x12345")),
+        ("seed = other; other = seed; seed = 0x12345; alias = other;", Some("0")),
         ("alias = value; alias = alias;", None),
         ("alias = value; other = alias; alias = other;", None),
     ] {
@@ -128,10 +110,7 @@ fn reassigned_fixed_script_values_do_not_acquire_relative_relocations() {
         for linker in [bald_executable(), lld.clone()] {
             for threads in ["--threads=1", "--threads=8"] {
                 let library = link(&t, &linker, &[threads, "--gc-sections"]);
-                output_ok(
-                    Command::new(&loader).arg(&library).args(expected),
-                    "load reassigned fixed script value",
-                );
+                output_ok(Command::new(&loader).arg(&library).args(expected), "load reassigned fixed script value");
                 assert_eq!(
                     readelf_stdout(&["-rW"], &library).contains("R_X86_64_RELATIVE"),
                     expected.is_none(),
@@ -156,14 +135,8 @@ fn provide_does_not_replace_an_earlier_script_definition() {
     for (script, expected) in [
         ("alias = 0x12345; PROVIDE(alias = value);", Some("0x12345")),
         ("alias = value; PROVIDE(alias = 0x12345);", None),
-        (
-            "PROVIDE(alias = 0x12345); PROVIDE(alias = missing);",
-            Some("0x12345"),
-        ),
-        (
-            "alias = 0x12345; PROVIDE_HIDDEN(alias = missing);",
-            Some("0x12345"),
-        ),
+        ("PROVIDE(alias = 0x12345); PROVIDE(alias = missing);", Some("0x12345")),
+        ("alias = 0x12345; PROVIDE_HIDDEN(alias = missing);", Some("0x12345")),
     ] {
         std::fs::write(t.path("symbols.ld"), script).unwrap();
         for linker in [bald_executable(), lld.clone()] {
@@ -175,10 +148,7 @@ fn provide_does_not_replace_an_earlier_script_definition() {
                 command.arg("hidden");
             }
             output_ok(&mut command, "load script value with ignored PROVIDE");
-            assert_eq!(
-                readelf_stdout(&["-rW"], &library).contains("R_X86_64_RELATIVE"),
-                expected.is_none()
-            );
+            assert_eq!(readelf_stdout(&["-rW"], &library).contains("R_X86_64_RELATIVE"), expected.is_none());
         }
     }
 }
@@ -211,15 +181,8 @@ fn provide_identity_is_preserved_in_section_bodies_and_partial_links() {
         std::fs::write(t.path("symbols.ld"), script).unwrap();
         for linker in [bald_executable(), lld.clone()] {
             for partial in [false, true] {
-                let library = if partial {
-                    partial_link(&t, &linker)
-                } else {
-                    link(&t, &linker, &[])
-                };
-                output_ok(
-                    Command::new(&loader).arg(library).args(expected),
-                    "load section-body PROVIDE value",
-                );
+                let library = if partial { partial_link(&t, &linker) } else { link(&t, &linker, &[]) };
+                output_ok(Command::new(&loader).arg(library).args(expected), "load section-body PROVIDE value");
             }
         }
     }
@@ -237,10 +200,7 @@ fn long_reassignment_histories_remain_fixed_without_recursive_evaluation() {
     let script = format!("alias = 0x11345;\n{}", "alias = alias + 1;\n".repeat(4096));
     std::fs::write(t.path("symbols.ld"), script).unwrap();
     let library = link(&t, &bald_executable(), &["--gc-sections"]);
-    output_ok(
-        Command::new(&loader).arg(&library).arg("0x12345"),
-        "load long fixed reassignment history",
-    );
+    output_ok(Command::new(&loader).arg(&library).arg("0x12345"), "load long fixed reassignment history");
     assert!(!readelf_stdout(&["-rW"], &library).contains("R_X86_64_RELATIVE"));
 }
 
@@ -262,10 +222,7 @@ fn absolute_values_in_section_bodies_do_not_acquire_relative_relocations() {
         std::fs::write(t.path("symbols.ld"), script).unwrap();
         for linker in [bald_executable(), lld.clone()] {
             let library = link(&t, &linker, &["--strip-all"]);
-            output_ok(
-                Command::new(&loader).arg(&library).arg("0x12345"),
-                "load absolute section-body value",
-            );
+            output_ok(Command::new(&loader).arg(&library).arg("0x12345"), "load absolute section-body value");
             assert!(!readelf_stdout(&["-rW"], &library).contains("R_X86_64_RELATIVE"));
         }
     }
@@ -282,10 +239,9 @@ fn partial_insert_scripts_emit_their_assigned_symbols() {
     let loader = loader(&t);
     let lld = t.path("ld.lld");
     make_file_link(bald_executable(), &lld).unwrap();
-    for script in [
-        "alias = 0x12345;",
-        "SECTIONS { .extra : { alias = ABSOLUTE(0x12345); BYTE(0) } } INSERT AFTER .data;",
-    ] {
+    for script in
+        ["alias = 0x12345;", "SECTIONS { .extra : { alias = ABSOLUTE(0x12345); BYTE(0) } } INSERT AFTER .data;"]
+    {
         std::fs::write(t.path("symbols.ld"), script).unwrap();
         for linker in [bald_executable(), lld.clone()] {
             let library = partial_link(&t, &linker);
@@ -308,10 +264,7 @@ fn inactive_provides_do_not_change_alias_relocation_metadata() {
     let loader = loader(&t);
     let lld = t.path("ld.lld");
     make_file_link(bald_executable(), &lld).unwrap();
-    for script in [
-        "PROVIDE(value = 0x12345); alias = value;",
-        "PROVIDE_HIDDEN(value = 0x12345); alias = value;",
-    ] {
+    for script in ["PROVIDE(value = 0x12345); alias = value;", "PROVIDE_HIDDEN(value = 0x12345); alias = value;"] {
         std::fs::write(t.path("symbols.ld"), script).unwrap();
         for linker in [bald_executable(), lld.clone()] {
             let library = link(&t, &linker, &["--gc-sections"]);
@@ -320,10 +273,7 @@ fn inactive_provides_do_not_change_alias_relocation_metadata() {
             if linker != lld && script.contains("PROVIDE_HIDDEN") {
                 command.arg("input-hidden");
             }
-            output_ok(
-                &mut command,
-                "load alias through ignored PROVIDE of an input definition",
-            );
+            output_ok(&mut command, "load alias through ignored PROVIDE of an input definition");
             assert!(readelf_stdout(&["-rW"], &library).contains("R_X86_64_RELATIVE"));
         }
     }

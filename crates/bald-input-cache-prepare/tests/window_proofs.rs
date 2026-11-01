@@ -1,38 +1,21 @@
 use bald_input_cache_fingerprint::{PatchBlobInputs, PatchBlobPlan, decode_patch_blob};
-use bald_input_cache_types::patch_header::{
-    PATCH_BLOB_HEADER_LEN, PATCH_MODE_OFFSET, PATCH_WINDOW_PROOFS,
-};
-use bald_input_fingerprint::{
-    Fingerprint, fingerprint, fingerprint_for_cache, fingerprint_for_patch_reusing,
-};
+use bald_input_cache_types::patch_header::{PATCH_BLOB_HEADER_LEN, PATCH_MODE_OFFSET, PATCH_WINDOW_PROOFS};
+use bald_input_fingerprint::{Fingerprint, fingerprint, fingerprint_for_cache, fingerprint_for_patch_reusing};
 use bald_input_types::SectionId;
 use std::process::Command;
 
 fn object_width(sized: bool, width: usize) -> Vec<u8> {
     let directive = if width == 4 { ".long" } else { ".quad" };
     let field = if width == 4 { "target - ." } else { "target" };
-    let last = if sized {
-        format!("{directive} target@SIZE")
-    } else {
-        format!("{directive} {field}")
-    };
-    assemble(&format!(
-        ".data\n.rept 64\n{directive} {field}\n.space 8\n.endr\n{last}\n.space 8\n.fill 64,1,9\n"
-    ))
+    let last = if sized { format!("{directive} target@SIZE") } else { format!("{directive} {field}") };
+    assemble(&format!(".data\n.rept 64\n{directive} {field}\n.space 8\n.endr\n{last}\n.space 8\n.fill 64,1,9\n"))
 }
 fn assemble(source: &str) -> Vec<u8> {
     let dir = tempfile::tempdir().unwrap();
     std::fs::write(dir.path().join("input.s"), source).unwrap();
-    let output = Command::new("clang")
-        .current_dir(dir.path())
-        .args(["-c", "input.s", "-o", "input.o"])
-        .output()
-        .unwrap();
-    assert!(
-        output.status.success(),
-        "{}",
-        String::from_utf8_lossy(&output.stderr)
-    );
+    let output =
+        Command::new("clang").current_dir(dir.path()).args(["-c", "input.s", "-o", "input.o"]).output().unwrap();
+    assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
     std::fs::read(dir.path().join("input.o")).unwrap()
 }
 fn encode(fp: &Fingerprint, data: &[u8], incremental: bool) -> Vec<u8> {
@@ -56,18 +39,8 @@ fn encode(fp: &Fingerprint, data: &[u8], incremental: bool) -> Vec<u8> {
 }
 fn compare(actual: &Fingerprint, expected: &Fingerprint) {
     assert_eq!(
-        (
-            actual.shdr_hash,
-            actual.branch_hash,
-            actual.aggregate_hash,
-            actual.size_relocations
-        ),
-        (
-            expected.shdr_hash,
-            expected.branch_hash,
-            expected.aggregate_hash,
-            expected.size_relocations
-        )
+        (actual.shdr_hash, actual.branch_hash, actual.aggregate_hash, actual.size_relocations),
+        (expected.shdr_hash, expected.branch_hash, expected.aggregate_hash, expected.size_relocations)
     );
     for (a, b) in actual.secs.iter().zip(&expected.secs) {
         assert_eq!((a.sechash, a.winhash), (b.sechash, b.winhash));
@@ -109,8 +82,7 @@ fn reordered(mut bytes: Vec<u8>, order: u8) -> Vec<u8> {
             for at in (offset..offset + len).step_by(24) {
                 let index = u16_at(at + 6);
                 if index != 0 && index < count {
-                    bytes[at + 6..at + 8]
-                        .copy_from_slice(&(new_indices[index] as u16).to_le_bytes());
+                    bytes[at + 6..at + 8].copy_from_slice(&(new_indices[index] as u16).to_le_bytes());
                 }
             }
         }
@@ -121,11 +93,7 @@ fn reordered(mut bytes: Vec<u8>, order: u8) -> Vec<u8> {
 #[test]
 fn verified_table_digests_keep_every_section_hash_for_arbitrary_section_orders() {
     for width in [4, 8] {
-        let field = if width == 4 {
-            ".long target+7 - ."
-        } else {
-            ".quad target+7"
-        };
+        let field = if width == 4 { ".long target+7 - ." } else { ".quad target+7" };
         let assembly = format!(
             ".section .data.a,\"aw\"\n.rept 65\n.quad target\n.space 8\n.endr\n\
         .section .data.b,\"aw\"\n.rept 65\n{field}\n.space 8\n.endr\n\
@@ -140,11 +108,7 @@ fn verified_table_digests_keep_every_section_hash_for_arbitrary_section_orders()
                 let blob = encode(&fp, &bytes, incremental);
                 let cached = decode_patch_blob(&blob).unwrap();
                 let expected = fingerprint(&bytes).unwrap();
-                compare(
-                    &fingerprint_for_patch_reusing(&bytes, &|_| false, &cached.window_proofs)
-                        .unwrap(),
-                    &expected,
-                );
+                compare(&fingerprint_for_patch_reusing(&bytes, &|_| false, &cached.window_proofs).unwrap(), &expected);
                 for sec in fp.secs.iter().filter(|sec| sec.rela.is_some()) {
                     let records = sec.rela.as_ref().unwrap().bytes(&bytes).unwrap();
                     let offset = records.as_ptr() as usize - bytes.as_ptr() as usize;
@@ -152,12 +116,7 @@ fn verified_table_digests_keep_every_section_hash_for_arbitrary_section_orders()
                         let mut changed = bytes.clone();
                         changed[at] ^= 1;
                         compare(
-                            &fingerprint_for_patch_reusing(
-                                &changed,
-                                &|_| false,
-                                &cached.window_proofs,
-                            )
-                            .unwrap(),
+                            &fingerprint_for_patch_reusing(&changed, &|_| false, &cached.window_proofs).unwrap(),
                             &fingerprint(&changed).unwrap(),
                         );
                     }
@@ -174,46 +133,23 @@ fn cached_table_proofs_keep_exact_hashes_and_immutable_original_window_values() 
             let bytes = object_width(sized, width);
             let fp = fingerprint_for_cache(&bytes, incremental, &|_| true, &[]).unwrap();
             assert_eq!(fp.window_proofs.len(), 80);
-            let section = fp
-                .secs
-                .iter()
-                .position(|s| s.eligible && s.rela.is_some())
-                .unwrap();
+            let section = fp.secs.iter().position(|s| s.eligible && s.rela.is_some()).unwrap();
             let body = fp.secs[section].body;
-            let records = fp.secs[section]
-                .rela
-                .as_ref()
-                .unwrap()
-                .bytes(&bytes)
-                .unwrap();
+            let records = fp.secs[section].rela.as_ref().unwrap().bytes(&bytes).unwrap();
             let rela = records.as_ptr() as usize - bytes.as_ptr() as usize;
             let blob = encode(&fp, &bytes, incremental);
             assert_ne!(blob[PATCH_MODE_OFFSET] & PATCH_WINDOW_PROOFS, 0);
             let pb = decode_patch_blob(&blob).unwrap();
             if !incremental {
-                let geometry =
-                    bald_input_cache_fingerprint::geometry::Ordinary::decode(&blob).unwrap();
+                let geometry = bald_input_cache_fingerprint::geometry::Ordinary::decode(&blob).unwrap();
                 assert_eq!(geometry.section_size(section as u32), Some(body.len as u32));
-                assert!(
-                    bald_input_cache_fingerprint::geometry::Ordinary::decode(
-                        &blob[..blob.len() - 1]
-                    )
-                    .is_none()
-                );
+                assert!(bald_input_cache_fingerprint::geometry::Ordinary::decode(&blob[..blob.len() - 1]).is_none());
             }
             let reference = fingerprint(&bytes).unwrap();
-            let reused =
-                fingerprint_for_patch_reusing(&bytes, &|_| false, &pb.window_proofs).unwrap();
+            let reused = fingerprint_for_patch_reusing(&bytes, &|_| false, &pb.window_proofs).unwrap();
             compare(&reused, &reference);
-            assert!(
-                reused.patch_windows.as_ref().unwrap()[section]
-                    .explicit()
-                    .is_none()
-            );
-            assert_eq!(
-                reused.patch_windows.as_ref().unwrap()[section].view().len(),
-                65
-            );
+            assert!(reused.patch_windows.as_ref().unwrap()[section].explicit().is_none());
+            assert_eq!(reused.patch_windows.as_ref().unwrap()[section].view().len(), 65);
             for at in [
                 body.offset,
                 body.offset + 32 * (width + 8),
@@ -224,31 +160,19 @@ fn cached_table_proofs_keep_exact_hashes_and_immutable_original_window_values() 
                 let mut changed = bytes.clone();
                 changed[at] ^= 1;
                 let expected = fingerprint(&changed).unwrap();
-                compare(
-                    &fingerprint_for_patch_reusing(&changed, &|_| false, &pb.window_proofs)
-                        .unwrap(),
-                    &expected,
-                );
+                compare(&fingerprint_for_patch_reusing(&changed, &|_| false, &pb.window_proofs).unwrap(), &expected);
             }
             let mut changed = bytes.clone();
             changed[body.offset + 64 * (width + 8)] ^= 1;
             let changed_hash = fingerprint(&changed).unwrap().secs[section].winhash;
             assert_ne!(changed_hash, reference.secs[section].winhash);
-            let offset = pb
-                .hash_field_offsets(SectionId::from_usize_unchecked(section))
-                .unwrap()
-                .relocation_window
-                .unwrap();
+            let offset =
+                pb.hash_field_offsets(SectionId::from_usize_unchecked(section)).unwrap().relocation_window.unwrap();
             let mut refreshed = blob.clone();
             refreshed[offset..offset + 8].copy_from_slice(&changed_hash.to_le_bytes());
             let refreshed = decode_patch_blob(&refreshed).unwrap();
-            let reverted =
-                fingerprint_for_patch_reusing(&bytes, &|_| false, &refreshed.window_proofs)
-                    .unwrap();
-            assert_eq!(
-                reverted.secs[section].winhash,
-                reference.secs[section].winhash
-            );
+            let reverted = fingerprint_for_patch_reusing(&bytes, &|_| false, &refreshed.window_proofs).unwrap();
+            assert_eq!(reverted.secs[section].winhash, reference.secs[section].winhash);
             assert_ne!(reverted.secs[section].winhash, refreshed.winhash[section]);
         }
     }
@@ -265,11 +189,7 @@ fn suffix_presence_bounds_and_legacy_snapshot_boundaries_are_checked() {
         legacy.extend_from_slice(&suffix);
         // A legacy snapshot's arbitrary bytes cannot opt into the new suffix format.
         let legacy_pb = decode_patch_blob(&legacy).unwrap();
-        let section = fp
-            .secs
-            .iter()
-            .position(|s| s.eligible && s.rela.is_some())
-            .unwrap();
+        let section = fp.secs.iter().position(|s| s.eligible && s.rela.is_some()).unwrap();
         assert!(
             legacy_pb
                 .window_proofs
@@ -278,12 +198,7 @@ fn suffix_presence_bounds_and_legacy_snapshot_boundaries_are_checked() {
                     fp.arch,
                     3,
                     &bytes[fp.secs[section].body.offset..][..fp.secs[section].body.len],
-                    fp.secs[section]
-                        .rela
-                        .as_ref()
-                        .unwrap()
-                        .bytes(&bytes)
-                        .unwrap()
+                    fp.secs[section].rela.as_ref().unwrap().bytes(&bytes).unwrap()
                 )
                 .is_none()
         );
@@ -303,12 +218,8 @@ fn suffix_presence_bounds_and_legacy_snapshot_boundaries_are_checked() {
             + hashed * 8
             + relocated * 8;
         let mut bad = blob.clone();
-        bad[ro + section * 4..ro + section * 4 + 4]
-            .copy_from_slice(&((blob.len() - 80) as u32).to_le_bytes());
-        assert!(
-            decode_patch_blob(&bad).is_none(),
-            "snapshots must not read proof bytes"
-        );
+        bad[ro + section * 4..ro + section * 4 + 4].copy_from_slice(&((blob.len() - 80) as u32).to_le_bytes());
+        assert!(decode_patch_blob(&bad).is_none(), "snapshots must not read proof bytes");
         let mut bad = blob;
         let last = bad.len() - 1;
         bad[last] ^= 1;

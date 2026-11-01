@@ -1,8 +1,7 @@
 //! Cold authenticated GOT consumers. Ordinary GOT tables have no entries here.
 use anyhow::Result;
 use bald_aarch64_pauth::{
-    R_AARCH64_AUTH_ABS64, R_AARCH64_AUTH_GLOB_DAT, R_AARCH64_AUTH_IRELATIVE,
-    R_AARCH64_AUTH_RELATIVE, Schema,
+    R_AARCH64_AUTH_ABS64, R_AARCH64_AUTH_GLOB_DAT, R_AARCH64_AUTH_IRELATIVE, R_AARCH64_AUTH_RELATIVE, Schema,
 };
 use bald_elf_types::{STT_FUNC, STT_GNU_IFUNC};
 use bald_got_types::{GotEntry, GotTable, GotTarget};
@@ -21,12 +20,7 @@ struct Binding {
     function: bool,
     ifunc: bool,
 }
-fn binding(
-    target: GotTarget,
-    resolution: &Resolution<'_>,
-    files: &[FileRef<'_>],
-    flags: &[u8],
-) -> Binding {
+fn binding(target: GotTarget, resolution: &Resolution<'_>, files: &[FileRef<'_>], flags: &[u8]) -> Binding {
     let (bound, undefined, absolute, kind) = match target {
         GotTarget::Local(file, symbol) => {
             let symbol = &files[file.index()].symbols[symbol.index()];
@@ -66,12 +60,7 @@ fn binding(
 
 /// One dynamic record per defined/bound authenticated address. TLS records
 /// are counted with the ordinary TLS contributor traversal.
-pub fn count(
-    got: &GotTable,
-    resolution: &Resolution<'_>,
-    files: &[FileRef<'_>],
-    flags: &[u8],
-) -> u64 {
+pub fn count(got: &GotTable, resolution: &Resolution<'_>, files: &[FileRef<'_>], flags: &[u8]) -> u64 {
     got.authenticated()
         .iter()
         .filter(|(entry, _)| {
@@ -86,12 +75,7 @@ pub fn count(
 
 /// Null weak addresses need a zero slot, but no dynamic section or relocation.
 /// The empty index keeps ordinary GOT tables on a constant-time path.
-pub fn requires_dynamic(
-    got: &GotTable,
-    resolution: &Resolution<'_>,
-    files: &[FileRef<'_>],
-    flags: &[u8],
-) -> bool {
+pub fn requires_dynamic(got: &GotTable, resolution: &Resolution<'_>, files: &[FileRef<'_>], flags: &[u8]) -> bool {
     got.authenticated().iter().any(|(entry, _)| match entry {
         GotEntry::AuthAddr(target) => {
             let b = binding(*target, resolution, files, flags);
@@ -144,25 +128,16 @@ pub fn write_schemas(
         let schema = if !tls && b.undefined && !b.bound {
             0
         } else {
-            Schema::from_encoded(if tls || b.function {
-                1 << 63
-            } else {
-                (1 << 63) | (2 << 60)
-            })
-            .encoded()
+            Schema::from_encoded(if tls || b.function { 1 << 63 } else { (1 << 63) | (2 << 60) }).encoded()
         };
         let at = section_offset
             .checked_add(usize::try_from(offset)?)
-            .ok_or_else(|| {
-                bald_error::implementation::missing("authenticated GOT offset overflows")
-            })?;
-        let end = at.checked_add(if tls { 16 } else { 8 }).ok_or_else(|| {
-            bald_error::implementation::missing("authenticated GOT extent overflows")
-        })?;
+            .ok_or_else(|| bald_error::implementation::missing("authenticated GOT offset overflows"))?;
+        let end = at
+            .checked_add(if tls { 16 } else { 8 })
+            .ok_or_else(|| bald_error::implementation::missing("authenticated GOT extent overflows"))?;
         if end > output.len() {
-            return Err(bald_error::implementation::literal(
-                "authenticated GOT exceeds the output image",
-            ));
+            return Err(bald_error::implementation::literal("authenticated GOT exceeds the output image"));
         }
         bald_elf_byteorder::write(output, at, 8, big, schema);
         if tls {
@@ -191,8 +166,7 @@ impl DynamicGot<'_, '_> {
     /// Compressed signing needs an in-image word for its schema and addend.
     /// Query once per cold authenticated phase, never for ordinary GOT entries.
     pub fn file_backed(self) -> bool {
-        self.got_sec
-            .is_some_and(|section| !self.outsecs[section].is_nobits())
+        self.got_sec.is_some_and(|section| !self.outsecs[section].is_nobits())
     }
     fn resolver(self, target: GotTarget, resolution: &Resolution<'_>) -> Result<u64> {
         let value = || bald_reloc::got_target_value(target, resolution, self.values);
@@ -210,13 +184,7 @@ impl DynamicGot<'_, '_> {
             },
         };
         let resolver = if let Some(origin) = origin {
-            bald_pauth_data::ifunc_resolver(
-                self.files,
-                origin,
-                self.outsecs,
-                self.placements,
-                self.deletions,
-            )?
+            bald_pauth_data::ifunc_resolver(self.files, origin, self.outsecs, self.placements, self.deletions)?
         } else {
             self.iplt
                 .slots
@@ -249,11 +217,7 @@ pub fn write_dynamic(
         }
         let value = || bald_reloc::got_target_value(target, resolution, layout.values);
         let exact = b.ifunc && layout.iplt.slots.contains_key(&target);
-        let resolver = if b.ifunc && !exact {
-            Some(layout.resolver(target, resolution)?)
-        } else {
-            None
-        };
+        let resolver = if b.ifunc && !exact { Some(layout.resolver(target, resolution)?) } else { None };
         let pointer = if exact {
             Some(value())
         } else {
@@ -261,18 +225,9 @@ pub fn write_dynamic(
                 canonical
                     .get_or_init(|| {
                         bald_pauth_data::CanonicalIfuncs::new(
-                            layout.iplt.keys.iter().zip(layout.iplt_resolvers).map(
-                                |(&key, &raw)| {
-                                    (
-                                        raw,
-                                        bald_reloc::got_target_value(
-                                            key,
-                                            resolution,
-                                            layout.values,
-                                        ),
-                                    )
-                                },
-                            ),
+                            layout.iplt.keys.iter().zip(layout.iplt_resolvers).map(|(&key, &raw)| {
+                                (raw, bald_reloc::got_target_value(key, resolution, layout.values))
+                            }),
                         )
                     })
                     .pointer(raw)
@@ -282,14 +237,8 @@ pub fn write_dynamic(
             continue;
         }
         let (kind, symbol, addend) = if b.bound {
-            let GotTarget::Global(global) = target else {
-                unreachable!()
-            };
-            (
-                R_AARCH64_AUTH_GLOB_DAT,
-                u64::from(dynsym.index(global).get()),
-                0,
-            )
+            let GotTarget::Global(global) = target else { unreachable!() };
+            (R_AARCH64_AUTH_GLOB_DAT, u64::from(dynsym.index(global).get()), 0)
         } else if let Some(pointer) = pointer {
             (R_AARCH64_AUTH_RELATIVE, 0, pointer as i64)
         } else if b.ifunc {

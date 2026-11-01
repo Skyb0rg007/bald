@@ -11,17 +11,8 @@ use std::process::Command;
 fn assemble(t: &TestDir, name: &str, source: &str) {
     let input = t.path(&format!("{name}.s"));
     std::fs::write(&input, source).unwrap();
-    let out = Command::new("as")
-        .arg(input)
-        .arg("-o")
-        .arg(t.path(&format!("{name}.o")))
-        .output()
-        .unwrap();
-    assert!(
-        out.status.success(),
-        "{}",
-        String::from_utf8_lossy(&out.stderr)
-    );
+    let out = Command::new("as").arg(input).arg("-o").arg(t.path(&format!("{name}.o"))).output().unwrap();
+    assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
 }
 
 fn archive(t: &TestDir) {
@@ -43,23 +34,13 @@ fn link(t: &TestDir, linker: &Path, output: &str, cache: &Path, expected: i32, c
     for index in 0..copies {
         command.arg(t.path(if index % 2 == 0 { "empty.o" } else { "one.o" }));
     }
-    command
-        .arg(t.path("members.a"))
-        .arg("-o")
-        .arg(t.path(output));
+    command.arg(t.path("members.a")).arg("-o").arg(t.path(output));
     if linker != Path::new("ld") {
         command.arg("--no-fork").env("BALD_CACHE", cache);
     }
     let out = command.output().unwrap();
-    assert!(
-        out.status.success(),
-        "{}",
-        String::from_utf8_lossy(&out.stderr)
-    );
-    assert_eq!(
-        Command::new(t.path(output)).status().unwrap().code(),
-        Some(expected)
-    );
+    assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
+    assert_eq!(Command::new(t.path(output)).status().unwrap().code(), Some(expected));
 }
 
 #[test]
@@ -79,11 +60,7 @@ fn weak_archive_winners_survive_materialization_and_member_edits() {
     ] {
         let t = TestDir::new();
         assemble(&t, "empty", ".text\n");
-        assemble(
-            &t,
-            "one",
-            ".text\n.weak unused_marker\nunused_marker: ret\n",
-        );
+        assemble(&t, "one", ".text\n.weak unused_marker\nunused_marker: ret\n");
         // The 2 MiB archive exercises automatic worker sizing; 10 MiB also
         // exceeds the parse-pipeline threshold for the two member bodies.
         let padding = if padding_bytes == 0 {
@@ -91,16 +68,10 @@ fn weak_archive_winners_survive_materialization_and_member_edits() {
         } else {
             format!(".section .debug_probe,\"\",@progbits\n.zero {padding_bytes}\n")
         };
-        assemble(
-            &t,
-            "start",
-            ".text\n.globl _start\n_start: call root_b\nmov %eax,%edi\nmov $60,%eax\nsyscall\n",
-        );
+        assemble(&t, "start", ".text\n.globl _start\n_start: call root_b\nmov %eax,%edi\nmov $60,%eax\nsyscall\n");
         // A partitioned namespace exercises the direct GNU ordered route too.
         let namespace = if dense {
-            (0..16_384)
-                .map(|index| format!(".globl pad_{index}\n.set pad_{index},1\n"))
-                .collect::<String>()
+            (0..16_384).map(|index| format!(".globl pad_{index}\n.set pad_{index},1\n")).collect::<String>()
         } else {
             String::new()
         };
@@ -146,28 +117,16 @@ fn one_global_object_keeps_self_relocations_and_metadata() {
     std::fs::write(&keep, "_start\nnode\n").unwrap();
     let bald = bald_executable();
     for file_local in [false, true] {
-        let prefix = if file_local {
-            ".file \"provider.c\"\n"
-        } else {
-            ""
-        };
+        let prefix = if file_local { ".file \"provider.c\"\n" } else { "" };
         assemble(
             &t,
             "node",
-            &format!(
-                "{prefix}.data\n.globl node\n.type node,@object\nnode: .quad node\n.size node,8\n"
-            ),
+            &format!("{prefix}.data\n.globl node\n.type node,@object\nnode: .quad node\n.size node,8\n"),
         );
         let data = std::fs::read(t.path("node.o")).unwrap();
         let view = Elf64View::parse(&data).unwrap();
-        let symbols = view
-            .sections()
-            .find(|section| view.section_name(*section) == Some(b".symtab"))
-            .unwrap();
-        assert_eq!(
-            (symbols.info(), symbols.size()),
-            if file_local { (2, 72) } else { (1, 48) }
-        );
+        let symbols = view.sections().find(|section| view.section_name(*section) == Some(b".symtab")).unwrap();
+        assert_eq!((symbols.info(), symbols.size()), if file_local { (2, 72) } else { (1, 48) });
         for flags in [
             vec![],
             vec!["--emit-relocs"],
@@ -190,18 +149,12 @@ fn one_global_object_keeps_self_relocations_and_metadata() {
                 .env("BALD_CACHE", "0")
                 .output()
                 .unwrap();
-            assert!(
-                output.status.success(),
-                "{}",
-                String::from_utf8_lossy(&output.stderr)
-            );
+            assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
             assert_eq!(Command::new(&image).status().unwrap().code(), Some(42));
             let bytes = std::fs::read(&image).unwrap();
             let elf = Elf64View::parse(&bytes).unwrap();
-            let files = elf
-                .sections()
-                .find(|section| elf.section_name(*section) == Some(b".symtab"))
-                .map_or(0, |section| {
+            let files =
+                elf.sections().find(|section| elf.section_name(*section) == Some(b".symtab")).map_or(0, |section| {
                     bytes[section.file_range(bytes.len()).unwrap()]
                         .as_chunks::<24>()
                         .0
@@ -225,9 +178,6 @@ fn one_global_object_keeps_self_relocations_and_metadata() {
                 .unwrap()
                 .success()
         );
-        assert_eq!(
-            Command::new(t.path("gnu.out")).status().unwrap().code(),
-            Some(42)
-        );
+        assert_eq!(Command::new(t.path("gnu.out")).status().unwrap().code(), Some(42));
     }
 }

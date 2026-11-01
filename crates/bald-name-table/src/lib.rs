@@ -29,15 +29,8 @@ pub trait NameEntry<Storage> {
 }
 
 #[inline]
-pub fn find<E: NameEntry<S>, S>(
-    table: &HashTable<E>,
-    storage: &S,
-    hash: u64,
-    name: &[u8],
-) -> Option<E::Id> {
-    table
-        .find(hash, |entry| entry.name(storage) == name)
-        .map(NameEntry::id)
+pub fn find<E: NameEntry<S>, S>(table: &HashTable<E>, storage: &S, hash: u64, name: &[u8]) -> Option<E::Id> {
+    table.find(hash, |entry| entry.name(storage) == name).map(NameEntry::id)
 }
 
 /// `hash` uses the caller's consistent name-hash convention. `insert` runs
@@ -87,12 +80,7 @@ mod tests {
         for id in 0..300usize {
             let name = id.to_le_bytes();
             assert_eq!(
-                intern(&mut table, &mut (), 7, &name, |_, name, id| {
-                    Some(Entry {
-                        name: name.to_vec(),
-                        id,
-                    })
-                }),
+                intern(&mut table, &mut (), 7, &name, |_, name, id| { Some(Entry { name: name.to_vec(), id }) }),
                 Some(id)
             );
         }

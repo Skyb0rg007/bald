@@ -86,9 +86,7 @@ pub struct Iter<'a, T> {
 
 impl<T> Clone for Iter<'_, T> {
     fn clone(&self) -> Self {
-        Iter {
-            inner: self.inner.clone(),
-        }
+        Iter { inner: self.inner.clone() }
     }
 }
 
@@ -97,9 +95,7 @@ impl<'a, T: Sync> IntoParallelIterator for &'a Option<T> {
     type Iter = Iter<'a, T>;
 
     fn into_par_iter(self) -> Self::Iter {
-        Iter {
-            inner: self.as_ref().into_par_iter(),
-        }
+        Iter { inner: self.as_ref().into_par_iter() }
     }
 }
 
@@ -125,9 +121,7 @@ impl<'a, T: Send> IntoParallelIterator for &'a mut Option<T> {
     type Iter = IterMut<'a, T>;
 
     fn into_par_iter(self) -> Self::Iter {
-        IterMut {
-            inner: self.as_mut().into_par_iter(),
-        }
+        IterMut { inner: self.as_mut().into_par_iter() }
     }
 }
 
@@ -182,11 +176,7 @@ where
         }
 
         let found_none = AtomicBool::new(false);
-        let collection = par_iter
-            .into_par_iter()
-            .inspect(check(&found_none))
-            .while_some()
-            .collect();
+        let collection = par_iter.into_par_iter().inspect(check(&found_none)).while_some().collect();
 
         if found_none.load(Ordering::Relaxed) {
             None

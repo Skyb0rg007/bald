@@ -18,11 +18,7 @@ fn main() {
             func_off: i * 16,
             encoding: 0x0100_0000
                 | ((i % 3) << 28)
-                | if shape == "dense" || (shape == "sparse" && i % 19 == 0) {
-                    0x4000_0000
-                } else {
-                    0
-                },
+                | if shape == "dense" || (shape == "sparse" && i % 19 == 0) { 0x4000_0000 } else { 0 },
             lsda_off: match shape {
                 "none" => None,
                 "dense" => Some(0x4000_0000 + i * 8),
@@ -36,26 +32,13 @@ fn main() {
     let output = encode(&entries, &personalities, end).unwrap();
     assert_eq!(
         output.len(),
-        section_size(
-            entries.len(),
-            entries.iter().filter(|e| e.lsda_off.is_some()).count(),
-            personalities.len()
-        )
-        .unwrap()
+        section_size(entries.len(), entries.iter().filter(|e| e.lsda_off.is_some()).count(), personalities.len())
+            .unwrap()
     );
-    let fingerprint = output.iter().fold(0u64, |h, &b| {
-        h.wrapping_mul(0x100000001b3).wrapping_add(u64::from(b))
-    });
+    let fingerprint = output.iter().fold(0u64, |h, &b| h.wrapping_mul(0x100000001b3).wrapping_add(u64::from(b)));
     let start = Instant::now();
     for _ in 0..iterations {
-        black_box(
-            encode(
-                black_box(&entries),
-                black_box(&personalities),
-                black_box(end),
-            )
-            .unwrap(),
-        );
+        black_box(encode(black_box(&entries), black_box(&personalities), black_box(end)).unwrap());
     }
     println!(
         "case={case} iterations={iterations} ns={} entries={count} bytes={} fingerprint={fingerprint}",

@@ -27,11 +27,7 @@ pub fn arm_fdes<F>(pre: &GcPre, files: &[FileRef], target_of: &F, lld: bool) -> 
 where
     F: Fn(FileId, SymbolId) -> Option<InputSectionId> + Sync,
 {
-    if lld {
-        arm_fdes_mode::<false, F>(pre, files, target_of)
-    } else {
-        arm_fdes_mode::<true, F>(pre, files, target_of)
-    }
+    if lld { arm_fdes_mode::<false, F>(pre, files, target_of) } else { arm_fdes_mode::<true, F>(pre, files, target_of) }
 }
 fn arm_fdes_mode<const GNU: bool, F>(pre: &GcPre, files: &[FileRef], target_of: &F) -> ArmedFdes
 where
@@ -39,14 +35,9 @@ where
 {
     let roots = std::sync::Mutex::new(Vec::new());
     let arm_group = |file: FileId, fdes: &[(SymbolId, &[SymbolId])]| {
-        let mut out = ArmedFdeGroup {
-            fdes: Vec::with_capacity(fdes.len()),
-            lsdas: Vec::new(),
-        };
+        let mut out = ArmedFdeGroup { fdes: Vec::with_capacity(fdes.len()), lsdas: Vec::new() };
         let mut group_roots = Vec::new();
-        let symbols = files
-            .get(file.index())
-            .map_or(&[][..], |object| object.symbols);
+        let symbols = files.get(file.index()).map_or(&[][..], |object| object.symbols);
         for (index, &(func_sym, lsda_syms)) in fdes.iter().enumerate() {
             // The function symbol eight FDEs ahead: its section index is
             // the first, scattered, load `target_of` takes.
@@ -62,13 +53,8 @@ where
                 group_roots.push(func);
             }
             let start = out.lsdas.len();
-            out.lsdas
-                .extend(lsda_syms.iter().filter_map(|&sym| target_of(file, sym)));
-            out.fdes.push(Fde {
-                func,
-                lsda_start: start as u32,
-                lsda_len: (out.lsdas.len() - start) as u32,
-            });
+            out.lsdas.extend(lsda_syms.iter().filter_map(|&sym| target_of(file, sym)));
+            out.fdes.push(Fde { func, lsda_start: start as u32, lsda_len: (out.lsdas.len() - start) as u32 });
         }
         if GNU && !group_roots.is_empty() {
             roots.lock().unwrap().extend(group_roots);
@@ -78,17 +64,9 @@ where
     let groups: Vec<ArmedFdeGroup> = pre
         .fde_groups
         .par_iter()
-        .map(|&group| {
-            arm_group(
-                group.file(),
-                &pre.fdes[group.file().index()][group.start()..group.end()],
-            )
-        })
+        .map(|&group| arm_group(group.file(), &pre.fdes[group.file().index()][group.start()..group.end()]))
         .collect();
-    ArmedFdes {
-        groups,
-        roots: roots.into_inner().unwrap(),
-    }
+    ArmedFdes { groups, roots: roots.into_inner().unwrap() }
 }
 
 /// SHF_LINK_ORDER sections (`__patchable_function_entries`, 32-bit ARM's
@@ -102,12 +80,7 @@ pub fn append_link_order_edges(files: &[FileRef], out: &mut Vec<ArmedFdeGroup>) 
             out.push(group);
         }
     } else {
-        out.par_extend(
-            files
-                .par_iter()
-                .enumerate()
-                .filter_map(|(file, &object)| link_order_group(file, object)),
-        );
+        out.par_extend(files.par_iter().enumerate().filter_map(|(file, &object)| link_order_group(file, object)));
     }
 }
 
@@ -119,15 +92,8 @@ fn link_order_group(fi: usize, obj: FileRef<'_>) -> Option<ArmedFdeGroup> {
     let file = FileId::from_usize_unchecked(fi);
     // A bounded hint avoids a second section walk and the first
     // few vector growth steps without reserving for unrelated sections.
-    let dependents = if obj.may_have_link_order {
-        obj.sections.len().min(16)
-    } else {
-        0
-    };
-    let mut group = ArmedFdeGroup {
-        fdes: Vec::with_capacity(dependents),
-        lsdas: Vec::with_capacity(dependents),
-    };
+    let dependents = if obj.may_have_link_order { obj.sections.len().min(16) } else { 0 };
+    let mut group = ArmedFdeGroup { fdes: Vec::with_capacity(dependents), lsdas: Vec::with_capacity(dependents) };
     for (index, section) in obj.sections.iter().enumerate() {
         let dependent = section.sh_flags & SHF_LINK_ORDER != 0 || section.sh_type == SHT_ARM_EXIDX;
         if !dependent {
@@ -145,16 +111,9 @@ fn link_order_group(fi: usize, obj: FileRef<'_>) -> Option<ArmedFdeGroup> {
         {
             last.lsda_len += 1;
         } else {
-            group.fdes.push(Fde {
-                func,
-                lsda_start: group.lsdas.len() as u32,
-                lsda_len: 1,
-            });
+            group.fdes.push(Fde { func, lsda_start: group.lsdas.len() as u32, lsda_len: 1 });
         }
-        group.lsdas.push(InputSectionId::new(
-            file,
-            SectionId::from_usize_unchecked(index),
-        ));
+        group.lsdas.push(InputSectionId::new(file, SectionId::from_usize_unchecked(index)));
     }
     (!group.fdes.is_empty()).then_some(group)
 }
@@ -164,16 +123,10 @@ pub fn live_dependents<'a>(
     group: &'a ArmedFdeGroup,
     live: impl Fn(InputSectionId) -> bool + 'a,
 ) -> impl Iterator<Item = InputSectionId> + 'a {
-    group
-        .fdes
-        .iter()
-        .filter(move |fde| live(fde.func))
-        .flat_map(move |fde| {
-            let start = fde.lsda_start as usize;
-            group.lsdas[start..start + fde.lsda_len as usize]
-                .iter()
-                .copied()
-        })
+    group.fdes.iter().filter(move |fde| live(fde.func)).flat_map(move |fde| {
+        let start = fde.lsda_start as usize;
+        group.lsdas[start..start + fde.lsda_len as usize].iter().copied()
+    })
 }
 
 /// Expand a serial group's newly activated sources immediately. The flag

@@ -7,18 +7,12 @@ pub struct Refusal {
 }
 impl Refusal {
     pub fn binding(key: u128, detail: String) -> Self {
-        Self {
-            reason: Decline::proof(detail),
-            binding: Some(key),
-        }
+        Self { reason: Decline::proof(detail), binding: Some(key) }
     }
 }
 impl From<Decline> for Refusal {
     fn from(reason: Decline) -> Self {
-        Self {
-            reason,
-            binding: None,
-        }
+        Self { reason, binding: None }
     }
 }
 impl From<String> for Refusal {

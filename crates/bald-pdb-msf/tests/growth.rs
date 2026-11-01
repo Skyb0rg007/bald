@@ -38,14 +38,7 @@ fn growth_preserves_absent_empty_and_unchanged_streams_when_adding_gaps() {
         }
         assert_eq!(grown.stream(5).unwrap().unwrap(), updates[&5]);
         let invalid = BTreeMap::from([(0, vec![4; block * 4]), (1, vec![1; block])]);
-        assert_eq!(
-            reader
-                .grow_streams(&invalid, None)
-                .err()
-                .unwrap()
-                .to_string(),
-            "missing replacement stream"
-        );
+        assert_eq!(reader.grow_streams(&invalid, None).err().unwrap().to_string(), "missing replacement stream");
         assert_eq!(reader.stream(0).unwrap().unwrap(), initial[0]);
     }
 }

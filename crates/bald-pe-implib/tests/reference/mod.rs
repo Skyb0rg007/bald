@@ -2,11 +2,7 @@
 use bald_pe_write_types::ExportSymbol;
 use bstr::ByteSlice;
 
-pub fn definition_file(
-    dll_name: Option<&str>,
-    exports: &[ExportSymbol],
-    internal: Option<bool>,
-) -> Vec<u8> {
+pub fn definition_file(dll_name: Option<&str>, exports: &[ExportSymbol], internal: Option<bool>) -> Vec<u8> {
     let mut out = dll_name.map_or_else(String::new, |name| format!("LIBRARY {name}\n"));
     out.push_str("EXPORTS\n");
     for symbol in exports {

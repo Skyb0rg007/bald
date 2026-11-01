@@ -24,45 +24,22 @@ fn newer_llvm_explicit_liblto_builds_once_and_reuses_the_helper_without_developm
     let real_config = llvm.tool("llvm-config");
     std::fs::write(
         &config,
-        format!(
-            "#!/bin/sh\nexec '{}' \"$@\"\n",
-            real_config.to_string_lossy().replace('\'', "'\\''")
-        ),
+        format!("#!/bin/sh\nexec '{}' \"$@\"\n", real_config.to_string_lossy().replace('\'', "'\\''")),
     )
     .unwrap();
     std::fs::set_permissions(&config, std::fs::Permissions::from_mode(0o755)).unwrap();
     let inherited = std::env::var_os("LD_LIBRARY_PATH").unwrap_or_default();
-    let libraries = std::env::join_paths(
-        std::iter::once(llvm.root.join("lib")).chain(std::env::split_paths(&inherited)),
-    )
-    .unwrap();
+    let libraries =
+        std::env::join_paths(std::iter::once(llvm.root.join("lib")).chain(std::env::split_paths(&inherited))).unwrap();
     std::fs::write(path("main.c"), "int main(void){return 42;}\n").unwrap();
     let bald = bald_test_support_base::bald_executable();
     let mut built = false;
     for (target, flags) in [
         ("wasm32", &["--wasm", "--no-entry", "--export=main"][..]),
-        (
-            "x86_64-pc-windows-msvc",
-            &[
-                "/machine:x64",
-                "/entry:main",
-                "/nodefaultlib",
-                "/subsystem:console",
-            ][..],
-        ),
+        ("x86_64-pc-windows-msvc", &["/machine:x64", "/entry:main", "/nodefaultlib", "/subsystem:console"][..]),
         (
             "arm64-apple-macos11",
-            &[
-                "-arch",
-                "arm64",
-                "-platform_version",
-                "macos",
-                "11.0",
-                "11.0",
-                "-static",
-                "-e",
-                "_main",
-            ][..],
+            &["-arch", "arm64", "-platform_version", "macos", "11.0", "11.0", "-static", "-e", "_main"][..],
         ),
     ] {
         for mode in ["-flto=full", "-flto=thin"] {
@@ -85,11 +62,7 @@ fn newer_llvm_explicit_liblto_builds_once_and_reuses_the_helper_without_developm
                     .env("LD_LIBRARY_PATH", &libraries)
                     .args(flags)
                     .arg("--verbose")
-                    .arg(if target.contains("apple") {
-                        "-lto_library"
-                    } else {
-                        "--lto-library"
-                    })
+                    .arg(if target.contains("apple") { "-lto_library" } else { "--lto-library" })
                     .arg(&library)
                     .arg("-o")
                     .arg(&output)
@@ -105,30 +78,20 @@ fn newer_llvm_explicit_liblto_builds_once_and_reuses_the_helper_without_developm
             let result = link("cache", None);
             let stderr = String::from_utf8_lossy(&result.stderr);
             assert!(result.status.success(), "{target} {mode}: {result:?}");
-            assert_eq!(
-                stderr.contains("building the LTO helper"),
-                !built,
-                "{stderr}"
-            );
+            assert_eq!(stderr.contains("building the LTO helper"), !built, "{stderr}");
             if !built {
                 std::fs::remove_file(&config).unwrap();
                 built = true;
                 let cached = link("cache", None);
                 assert!(cached.status.success(), "{cached:?}");
-                assert!(
-                    !String::from_utf8_lossy(&cached.stderr).contains("building the LTO helper"),
-                    "{cached:?}"
-                );
+                assert!(!String::from_utf8_lossy(&cached.stderr).contains("building the LTO helper"), "{cached:?}");
             }
             // Explicit helper selections remain strict, even with a usable
             // cached helper: a typo must not silently select something else.
             let missing = path("missing-helper.so");
             let bad = link("cache", Some(&missing));
             assert!(!bad.status.success(), "{bad:?}");
-            assert!(
-                String::from_utf8_lossy(&bad.stderr).contains("missing-helper.so"),
-                "{bad:?}"
-            );
+            assert!(String::from_utf8_lossy(&bad.stderr).contains("missing-helper.so"), "{bad:?}");
             if target == "arm64-apple-macos11" {
                 // libLTO's C API can still serve Mach-O without a helper or
                 // SDK, even when the helper cache cannot be created.

@@ -20,10 +20,7 @@ fn wrapped(words: &[u32], raw: &[u8]) -> Vec<u8> {
 fn extracts_borrowed_tables_and_wrapped_payloads() {
     let bytes = file();
     let tables = extract(&bytes).unwrap();
-    assert_eq!(
-        (tables.symbols, tables.strings, tables.modules),
-        (b"symbols".as_slice(), b"strings".as_slice(), 1)
-    );
+    assert_eq!((tables.symbols, tables.strings, tables.modules), (b"symbols".as_slice(), b"strings".as_slice(), 1));
     assert!(tables.symbols.as_ptr() >= bytes.as_ptr());
     assert!(tables.symbols.as_ptr() < bytes.as_ptr().wrapping_add(bytes.len()));
     let mut wrapped = wrapped(&[0x0b17c0de, 0, 20, bytes.len() as u32, 0], &bytes);
@@ -90,23 +87,17 @@ fn inherited_abbreviations_are_scoped_and_precede_local_definitions() {
 #[test]
 fn concatenated_real_modules_decline_the_first_modules_summary() {
     use std::process::Command;
-    if !["clang", "llvm-cat"].iter().all(|tool| {
-        Command::new(tool)
-            .arg("--version")
-            .output()
-            .is_ok_and(|out| out.status.success())
-    }) {
+    if !["clang", "llvm-cat"]
+        .iter()
+        .all(|tool| Command::new(tool).arg("--version").output().is_ok_and(|out| out.status.success()))
+    {
         eprintln!("skipping: clang/llvm-cat unavailable");
         return;
     }
     let directory = tempfile::tempdir().unwrap();
-    for (name, source) in [
-        (
-            "a",
-            "extern int second(void); int first(void){return second();}",
-        ),
-        ("b", "int second(void){return 42;}"),
-    ] {
+    for (name, source) in
+        [("a", "extern int second(void); int first(void){return second();}"), ("b", "int second(void){return 42;}")]
+    {
         let input = directory.path().join(format!("{name}.c"));
         std::fs::write(&input, source).unwrap();
         let output = Command::new("clang")

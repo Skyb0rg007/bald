@@ -34,11 +34,7 @@ const TAG_NODEFAULTS: u64 = 64;
 const TAG_ALSO_COMPATIBLE_WITH: u64 = 65;
 const TAG_CONFORMANCE: u64 = 67;
 /// The tags GNU ld merges to their smallest value.
-const SMALLEST: [u64; 3] = [
-    TAG_ABI_PCS_RW_DATA,
-    TAG_ABI_PCS_RO_DATA,
-    TAG_ABI_ALIGN_PRESERVED,
-];
+const SMALLEST: [u64; 3] = [TAG_ABI_PCS_RW_DATA, TAG_ABI_PCS_RO_DATA, TAG_ABI_ALIGN_PRESERVED];
 /// Tag_ABI_VFP_args: arguments in VFP registers, and "uses no FP args".
 const VFP_ARGS_VFP: u64 = 1;
 const VFP_ARGS_COMPATIBLE: u64 = 3;
@@ -64,9 +60,7 @@ const ARCH_MERGE: [&[u8]; 18] = [
     &[X, X, 9, 9, 9, 9, 9, 7, 10, 9, 10, 12, 12],
     &[X, X, 13, 13, 13, 13, 13, 13, 13, 13, 13, 13, 13, 13],
     &[14, 14, 14, 14, 14, 14, 14, 14, 14, 14, 14, 14, 14, 14, 14],
-    &[
-        15, 15, 15, 15, 15, 15, 15, 15, 15, 15, 15, 15, 15, 15, 14, 15,
-    ],
+    &[15, 15, 15, 15, 15, 15, 15, 15, 15, 15, 15, 15, 15, 15, 14, 15],
     &[X, X, X, X, X, X, X, X, X, X, X, 16, 16, X, X, X, 16],
     &[X, X, X, X, X, X, X, X, X, X, 17, 17, 17, 17, X, X, 17, 17],
 ];
@@ -82,9 +76,7 @@ const ARCH_NAMES: &str = "Pre v4,ARM v4,ARM v4T,ARM v5T,ARM v5TE,ARM v5TEJ,ARM v
 fn merge_arch(a: u64, b: u64) -> Option<u64> {
     let (high, low) = (a.max(b), a.min(b));
     match high {
-        0..18 => Some(ARCH_MERGE[high as usize][low as usize])
-            .filter(|&v| v != X)
-            .map(u64::from),
+        0..18 => Some(ARCH_MERGE[high as usize][low as usize]).filter(|&v| v != X).map(u64::from),
         21 if low < 18 => V8_1M_WITH.contains(&low).then_some(21),
         23 => (low >= 2 && !matches!(low, 15 | 18..=20)).then_some(low),
         _ => Some(high),
@@ -97,31 +89,17 @@ fn merge_arch(a: u64, b: u64) -> Option<u64> {
 /// VFPv3-D16. Values past the known ones merge to the higher.
 fn merge_fp_arch(a: u64, b: u64) -> u64 {
     // (version, D registers) per Tag_FP_arch value.
-    const VFP: [(u8, u8); 9] = [
-        (0, 0),
-        (1, 16),
-        (2, 16),
-        (3, 32),
-        (3, 16),
-        (4, 32),
-        (4, 16),
-        (8, 32),
-        (8, 16),
-    ];
+    const VFP: [(u8, u8); 9] = [(0, 0), (1, 16), (2, 16), (3, 32), (3, 16), (4, 32), (4, 16), (8, 32), (8, 16)];
     if a == 0 || b == 0 || a.max(b) >= VFP.len() as u64 {
         return a.max(b);
     }
     let ((va, ra), (vb, rb)) = (VFP[a as usize], VFP[b as usize]);
     let wanted = (va.max(vb), ra.max(rb));
-    (1..VFP.len())
-        .rev()
-        .find(|&value| VFP[value] == wanted)
-        .map_or(a.max(b), |value| value as u64)
+    (1..VFP.len()).rev().find(|&value| VFP[value] == wanted).map_or(a.max(b), |value| value as u64)
 }
 
 fn arch_name(arch: u64) -> String {
-    (ARCH_NAMES.split(',').nth(arch as usize))
-        .map_or_else(|| format!("architecture {arch}"), str::to_string)
+    (ARCH_NAMES.split(',').nth(arch as usize)).map_or_else(|| format!("architecture {arch}"), str::to_string)
 }
 
 /// Tag_CPU_arch_profile of objects for `out` and `input`, as GNU ld merges
@@ -144,40 +122,25 @@ fn merge_profile(out: u64, input: u64, name: &str) -> Result<u64> {
 }
 
 fn is_string(tag: u64) -> bool {
-    matches!(
-        tag,
-        TAG_CPU_RAW_NAME | TAG_CPU_NAME | TAG_ALSO_COMPATIBLE_WITH | TAG_CONFORMANCE
-    ) || object_attributes::is_string(tag)
+    matches!(tag, TAG_CPU_RAW_NAME | TAG_CPU_NAME | TAG_ALSO_COMPATIBLE_WITH | TAG_CONFORMANCE)
+        || object_attributes::is_string(tag)
 }
 
 /// One input's file-scope "aeabi" tags. Other vendors' subsections are kept
 /// whole, first seen wins.
-fn parse(
-    data: &[u8],
-    big: bool,
-    vendors: &mut object_attributes::Vendors,
-) -> Result<BTreeMap<u64, Value>> {
+fn parse(data: &[u8], big: bool, vendors: &mut object_attributes::Vendors) -> Result<BTreeMap<u64, Value>> {
     object_attributes::parse(data, b"aeabi", big, is_string, vendors)
 }
 
 /// Merge one input's file attributes into `out`, GNU ld's way.
 /// `first_input` tracks minimum-valued promises independently of CPU/FP
 /// declarations: default-only attributes can leave `out` empty.
-fn merge(
-    out: &mut BTreeMap<u64, Value>,
-    input: BTreeMap<u64, Value>,
-    name: &str,
-    first_input: bool,
-) -> Result<()> {
+fn merge(out: &mut BTreeMap<u64, Value>, input: BTreeMap<u64, Value>, name: &str, first_input: bool) -> Result<()> {
     let first = out.is_empty();
     let declared_arch = |attrs: &BTreeMap<u64, Value>| {
         let arch = int(attrs, TAG_CPU_ARCH);
         match attrs.get(&TAG_ALSO_COMPATIBLE_WITH) {
-            Some(Value::Str(pair))
-                if (arch == 2 && pair == &[6, 11]) || (arch == 11 && pair == &[6, 2]) =>
-            {
-                23
-            }
+            Some(Value::Str(pair)) if (arch == 2 && pair == &[6, 11]) || (arch == 11 && pair == &[6, 2]) => 23,
             _ => arch,
         }
     };
@@ -193,50 +156,30 @@ fn merge(
             ))
         })?
     };
-    let (r9_out, r9_in) = (
-        int(out, TAG_ABI_PCS_R9_USE),
-        int(&input, TAG_ABI_PCS_R9_USE),
-    );
+    let (r9_out, r9_in) = (int(out, TAG_ABI_PCS_R9_USE), int(&input, TAG_ABI_PCS_R9_USE));
     if !first_input && r9_out != r9_in && r9_out != 3 && r9_in != 3 {
-        return Err(bald_error::implementation::message(format!(
-            "{name}: conflicting use of R9"
-        )));
+        return Err(bald_error::implementation::message(format!("{name}: conflicting use of R9")));
     }
-    let r9 = if first_input || r9_out == 3 {
-        r9_in
-    } else {
-        r9_out
-    };
+    let r9 = if first_input || r9_out == 3 { r9_in } else { r9_out };
     let profile = int(&input, TAG_CPU_ARCH_PROFILE);
-    let profile = if first {
-        profile
-    } else {
-        merge_profile(int(out, TAG_CPU_ARCH_PROFILE), profile, name)?
-    };
+    let profile = if first { profile } else { merge_profile(int(out, TAG_CPU_ARCH_PROFILE), profile, name)? };
     // Tag_ABI_VFP_args: a mismatch matters only when both sides pass
     // floating-point values at all. As in GNU ld, an input that uses no
     // floating point leaves a "compatible" output alone.
     let (a, b) = (int(out, TAG_ABI_VFP_ARGS), int(&input, TAG_ABI_VFP_ARGS));
     let input_fp = int(&input, TAG_ABI_FP_NUMBER_MODEL) != 0;
-    let vfp_args = if first
-        || a == b
-        || int(out, TAG_ABI_FP_NUMBER_MODEL) == 0
-        || (a == VFP_ARGS_COMPATIBLE && input_fp)
-    {
-        b
-    } else if !input_fp || b == VFP_ARGS_COMPATIBLE {
-        a
-    } else {
-        let (uses, other) = if b == VFP_ARGS_VFP {
-            ("uses", "does not")
+    let vfp_args =
+        if first || a == b || int(out, TAG_ABI_FP_NUMBER_MODEL) == 0 || (a == VFP_ARGS_COMPATIBLE && input_fp) {
+            b
+        } else if !input_fp || b == VFP_ARGS_COMPATIBLE {
+            a
         } else {
-            ("does not use", "does")
-        };
-        return Err(bald_error::implementation::message(format!(
-            "{name} {uses} VFP register arguments and earlier inputs {other}; \
+            let (uses, other) = if b == VFP_ARGS_VFP { ("uses", "does not") } else { ("does not use", "does") };
+            return Err(bald_error::implementation::message(format!(
+                "{name} {uses} VFP register arguments and earlier inputs {other}; \
              hard-float and soft-float code cannot be linked together"
-        )));
-    };
+            )));
+        };
     // The CPU names follow the architecture: the input's (or none) when the
     // merge took its architecture, none when it took a third.
     if !first && arch != was {
@@ -254,14 +197,7 @@ fn merge(
     // accesses, so it takes the largest value, as other integer tags do.)
     let smallest = SMALLEST.map(|tag| {
         let theirs = int(&input, tag);
-        (
-            tag,
-            if first_input {
-                theirs
-            } else {
-                int(out, tag).min(theirs)
-            },
-        )
+        (tag, if first_input { theirs } else { int(out, tag).min(theirs) })
     });
     for (tag, value) in input {
         match (tag, value) {
@@ -310,11 +246,9 @@ fn merge(
     } else if !first {
         out.remove(&TAG_ALSO_COMPATIBLE_WITH);
     }
-    for (tag, v) in [
-        (TAG_CPU_ARCH, if arch == 23 { 2 } else { arch }),
-        (TAG_CPU_ARCH_PROFILE, profile),
-        (TAG_ABI_PCS_R9_USE, r9),
-    ] {
+    for (tag, v) in
+        [(TAG_CPU_ARCH, if arch == 23 { 2 } else { arch }), (TAG_CPU_ARCH_PROFILE, profile), (TAG_ABI_PCS_R9_USE, r9)]
+    {
         if v == 0 {
             out.remove(&tag);
         } else {
@@ -343,9 +277,7 @@ pub fn merge_attributes_for(
 ) -> Result<Vec<u8>> {
     let mut file = BTreeMap::new();
     let mut vendors = BTreeMap::new();
-    let big = inputs
-        .first()
-        .is_some_and(|section| files[section.file().index()].big_endian);
+    let big = inputs.first().is_some_and(|section| files[section.file().index()].big_endian);
     // Objects built with the same flags carry the same bytes, and merging an
     // input again right after itself changes nothing: skip the parse.
     let mut previous: Option<&[u8]> = None;
@@ -374,10 +306,7 @@ pub fn merge_attributes_for(
     }
     // Tag_conformance leads, as the ABI asks.
     let conformance = file.remove(&TAG_CONFORMANCE);
-    let file = conformance
-        .map(|value| (TAG_CONFORMANCE, value))
-        .into_iter()
-        .chain(file);
+    let file = conformance.map(|value| (TAG_CONFORMANCE, value)).into_iter().chain(file);
     Ok(object_attributes::write(b"aeabi", big, file, vendors))
 }
 
@@ -396,18 +325,14 @@ pub fn has_vfp_args(data: &[u8], big: bool) -> Result<bool> {
 /// An explicit VFP calling convention; absence must not override an earlier one.
 pub fn vfp_args(data: &[u8], big: bool) -> Result<Option<u64>> {
     let parsed = parse(data, big, &mut BTreeMap::new())?;
-    Ok(parsed
-        .contains_key(&TAG_ABI_VFP_ARGS)
-        .then(|| int(&parsed, TAG_ABI_VFP_ARGS)))
+    Ok(parsed.contains_key(&TAG_ABI_VFP_ARGS).then(|| int(&parsed, TAG_ABI_VFP_ARGS)))
 }
 
 /// LLD's float ABI is the first explicitly declared VFP argument convention.
 pub fn lld_float_flags(files: &[FileRef], big: bool) -> Result<u32> {
     for file in files {
         if let Some(index) = file.attributes_section
-            && let Some(value) = vfp_args(file.section_bytes(index.get() as usize)?, big)
-                .ok()
-                .flatten()
+            && let Some(value) = vfp_args(file.section_bytes(index.get() as usize)?, big).ok().flatten()
         {
             return Ok(match value {
                 0 => EF_ARM_ABI_FLOAT_SOFT,
@@ -422,9 +347,8 @@ pub fn lld_float_flags(files: &[FileRef], big: bool) -> Result<u32> {
 /// Whether the merged attributes describe ARMv7-A (Tag_CPU_arch v7 with the
 /// A profile or none), for which GNU ld fixes the Cortex-A8 erratum unasked.
 pub fn is_v7a(merged: &[u8], big: bool) -> bool {
-    parse(merged, big, &mut BTreeMap::new()).is_ok_and(|parsed| {
-        int(&parsed, TAG_CPU_ARCH) == 10 && matches!(int(&parsed, TAG_CPU_ARCH_PROFILE), 0 | 0x41)
-    })
+    parse(merged, big, &mut BTreeMap::new())
+        .is_ok_and(|parsed| int(&parsed, TAG_CPU_ARCH) == 10 && matches!(int(&parsed, TAG_CPU_ARCH_PROFILE), 0 | 0x41))
 }
 
 /// Whether the merged attributes describe a microcontroller (M) profile
@@ -433,8 +357,7 @@ pub fn is_v7a(merged: &[u8], big: bool) -> bool {
 pub fn is_m_profile(merged: &[u8], big: bool) -> bool {
     parse(merged, big, &mut BTreeMap::new()).is_ok_and(|parsed| {
         // v6-M, v6S-M, v7E-M, v8-M baseline and mainline, v8.1-M mainline.
-        int(&parsed, TAG_CPU_ARCH_PROFILE) == 0x4d
-            || matches!(int(&parsed, TAG_CPU_ARCH), 11 | 12 | 13 | 16 | 17 | 21)
+        int(&parsed, TAG_CPU_ARCH_PROFILE) == 0x4d || matches!(int(&parsed, TAG_CPU_ARCH), 11 | 12 | 13 | 16 | 17 | 21)
     })
 }
 
@@ -452,48 +375,31 @@ pub fn thumb_only(merged: &[u8], big: bool) -> bool {
 pub fn output_eflags(e_flags: u32, merged: &[u8], big: bool) -> Result<u32> {
     let parsed = parse(merged, big, &mut BTreeMap::new()).context("merged .ARM.attributes")?;
     let args = int(&parsed, TAG_ABI_VFP_ARGS);
-    let float = if args == VFP_ARGS_VFP {
-        EF_ARM_ABI_FLOAT_HARD
-    } else {
-        EF_ARM_ABI_FLOAT_SOFT
-    };
+    let float = if args == VFP_ARGS_VFP { EF_ARM_ABI_FLOAT_HARD } else { EF_ARM_ABI_FLOAT_SOFT };
     let claimed = e_flags & (EF_ARM_ABI_FLOAT_HARD | EF_ARM_ABI_FLOAT_SOFT);
     let fp_args = int(&parsed, TAG_ABI_FP_NUMBER_MODEL) != 0 && args != VFP_ARGS_COMPATIBLE;
     if claimed != 0 && claimed != float && fp_args {
         return Err(bald_error::implementation::message(format!(
             "the objects pass floating-point arguments in {} registers, but a shared \
              library on the link line is built for the other convention",
-            if float == EF_ARM_ABI_FLOAT_HARD {
-                "VFP"
-            } else {
-                "core"
-            }
+            if float == EF_ARM_ABI_FLOAT_HARD { "VFP" } else { "core" }
         )));
     }
     Ok((e_flags & !(EF_ARM_ABI_FLOAT_HARD | EF_ARM_ABI_FLOAT_SOFT)) | float)
 }
 
-fn merge_lld(
-    out: &mut BTreeMap<u64, Value>,
-    input: BTreeMap<u64, Value>,
-    name: &str,
-) -> Result<()> {
+fn merge_lld(out: &mut BTreeMap<u64, Value>, input: BTreeMap<u64, Value>, name: &str) -> Result<()> {
     if let (Some(a), Some(b)) = (out.get(&TAG_ABI_VFP_ARGS), input.get(&TAG_ABI_VFP_ARGS))
         && a != b
         && *a != Value::Int(VFP_ARGS_COMPATIBLE)
         && *b != Value::Int(VFP_ARGS_COMPATIBLE)
     {
-        return Err(bald_error::implementation::message(format!(
-            "{name} has incompatible VFP register arguments"
-        )));
+        return Err(bald_error::implementation::message(format!("{name} has incompatible VFP register arguments")));
     }
     let was = int(out, TAG_CPU_ARCH);
     let theirs = int(&input, TAG_CPU_ARCH);
     let mut arch = merge_arch(was, theirs).unwrap_or(was.max(theirs));
-    let (a, b) = (
-        int(out, TAG_CPU_ARCH_PROFILE),
-        int(&input, TAG_CPU_ARCH_PROFILE),
-    );
+    let (a, b) = (int(out, TAG_CPU_ARCH_PROFILE), int(&input, TAG_CPU_ARCH_PROFILE));
     let profile = if a == 0 {
         b
     } else if b == 0 || a == b {
@@ -534,9 +440,7 @@ pub fn merge_output(
     warn: impl Fn(&str, &anyhow::Error),
 ) -> Result<(Vec<u8>, Summary)> {
     let merged = merge_attributes_for(files, inputs, lld, warn)?;
-    let big = inputs
-        .first()
-        .is_some_and(|s| files[s.file().index()].big_endian);
+    let big = inputs.first().is_some_and(|s| files[s.file().index()].big_endian);
     let thumb = thumb_only(&merged, big);
     let m_profile = is_m_profile(&merged, big);
     let mut arch = cpu_arch(&merged, big);
@@ -545,11 +449,7 @@ pub fn merge_output(
         let mut arm_arch = None;
         for section in inputs {
             let file = files[section.file().index()];
-            let parsed = parse(
-                file.section_bytes(section.section().index())?,
-                file.big_endian,
-                &mut BTreeMap::new(),
-            )?;
+            let parsed = parse(file.section_bytes(section.section().index())?, file.big_endian, &mut BTreeMap::new())?;
             if int(&parsed, 8) != 0 {
                 let value = int(&parsed, TAG_CPU_ARCH);
                 arm_arch = Some(arm_arch.map_or(value, |old: u64| old.min(value)));
@@ -557,16 +457,10 @@ pub fn merge_output(
         }
         arch = arm_arch.unwrap_or(arch);
     }
-    let summary = Summary {
-        cpu_arch: arch,
-        v7a: is_v7a(&merged, big),
-        m_profile: m_profile && thumb,
-        thumb_only: thumb,
-    };
+    let summary =
+        Summary { cpu_arch: arch, v7a: is_v7a(&merged, big), m_profile: m_profile && thumb, thumb_only: thumb };
     let bytes = if lld && let Some(first) = inputs.first() {
-        files[first.file().index()]
-            .section_bytes(first.section().index())?
-            .to_vec()
+        files[first.file().index()].section_bytes(first.section().index())?.to_vec()
     } else {
         merged
     };
@@ -609,10 +503,7 @@ mod tests {
         // cannot strengthen the weakest-input contract, even if the merged
         // map happens to have become empty.
         for tag in SMALLEST {
-            for inputs in [
-                vec![vec![], vec![(tag, 1)]],
-                vec![vec![(tag, 1)], vec![], vec![(tag, 1)]],
-            ] {
+            for inputs in [vec![vec![], vec![(tag, 1)]], vec![vec![(tag, 1)], vec![], vec![(tag, 1)]]] {
                 let refs: Vec<&[(u64, u64)]> = inputs.iter().map(Vec::as_slice).collect();
                 let out = merged(&refs).unwrap();
                 assert_eq!(int(&out, tag), 0, "tag {tag}, inputs {inputs:?}");
@@ -632,11 +523,7 @@ mod tests {
     /// A- and M-profile code do not mix, whichever comes first.
     #[test]
     fn architectures_and_profiles_merge_as_gnu_ld_merges_them() {
-        let (v7m, v6sm, v7a) = (
-            &[(6, 10), (7, 0x4d)],
-            &[(6, 12), (7, 0x4d)],
-            &[(6, 10), (7, 0x41)],
-        );
+        let (v7m, v6sm, v7a) = (&[(6, 10), (7, 0x4d)], &[(6, 12), (7, 0x4d)], &[(6, 10), (7, 0x41)]);
         for order in [[v7m, v6sm], [v6sm, v7m]] {
             let out = merged(&[order[0], order[1]]).unwrap();
             assert_eq!(int(&out, TAG_CPU_ARCH), 10);
@@ -648,10 +535,7 @@ mod tests {
         assert_eq!(error, "in1: conflicting architecture profiles M/A");
         assert!(merged(&[v7m, v7a]).is_err());
         let error = merged(&[&[(6, 1)], &[(6, 11)]]).unwrap_err().to_string();
-        assert_eq!(
-            error,
-            "conflicting CPU architectures ARM v4 vs ARM v6-M in in1"
-        );
+        assert_eq!(error, "conflicting CPU architectures ARM v4 vs ARM v6-M in in1");
         // 'S' goes with 'A' and gives it; no profile goes with any.
         let out = merged(&[&[(7, 0x53)], &[(7, 0x41)], &[(6, 10)]]).unwrap();
         assert_eq!(int(&out, TAG_CPU_ARCH_PROFILE), 0x41);
@@ -683,26 +567,11 @@ mod tests {
     #[test]
     fn vfp_argument_conflict_is_refused_only_for_fp_users() {
         let mut out = BTreeMap::new();
-        merge(
-            &mut out,
-            parse(
-                &section(&[(6, 10), (23, 3), (28, 1)]),
-                false,
-                &mut BTreeMap::new(),
-            )
-            .unwrap(),
-            "a",
-            true,
-        )
-        .unwrap();
+        merge(&mut out, parse(&section(&[(6, 10), (23, 3), (28, 1)]), false, &mut BTreeMap::new()).unwrap(), "a", true)
+            .unwrap();
         // No floating-point use at all: compatible with anything.
-        merge(
-            &mut out,
-            parse(&section(&[(6, 14), (28, 0)]), false, &mut BTreeMap::new()).unwrap(),
-            "b",
-            false,
-        )
-        .unwrap();
+        merge(&mut out, parse(&section(&[(6, 14), (28, 0)]), false, &mut BTreeMap::new()).unwrap(), "b", false)
+            .unwrap();
         assert_eq!(int(&out, TAG_CPU_ARCH), 14);
         assert_eq!(int(&out, TAG_ABI_VFP_ARGS), 1);
         let soft = parse(&section(&[(23, 3), (28, 0)]), false, &mut BTreeMap::new()).unwrap();
@@ -731,13 +600,7 @@ mod merge_regressions {
     fn addressing_tags_use_abi_numbers_and_strength_order() {
         for (a, b) in [(1, 2), (2, 1), (0, 1), (1, 0)] {
             let mut out = attrs(&[(14, 3), (15, a), (16, a), (17, a), (20, a), (24, a)]);
-            merge(
-                &mut out,
-                attrs(&[(14, 3), (15, b), (16, b), (17, b), (20, b), (24, b)]),
-                "second",
-                false,
-            )
-            .unwrap();
+            merge(&mut out, attrs(&[(14, 3), (15, b), (16, b), (17, b), (20, b), (24, b)]), "second", false).unwrap();
             for tag in [15, 16] {
                 assert_eq!(int(&out, tag), a.min(b));
             }

@@ -66,9 +66,8 @@ pub fn rewrite(request: &Request<'_>) -> Result<Option<Vec<u8>>, String> {
             export.addr = at - request.base;
         }
     }
-    let wanted: FxHashMap<&[u8], Terminal> = (collected.exports.iter())
-        .map(|export| (export.name, terminal(export)))
-        .collect();
+    let wanted: FxHashMap<&[u8], Terminal> =
+        (collected.exports.iter()).map(|export| (export.name, terminal(export))).collect();
     // The names whose entries may change: those the changed objects' old
     // selves defined, those they define now, and their aliases.
     let state = request.state;
@@ -86,24 +85,15 @@ pub fn rewrite(request: &Request<'_>) -> Result<Option<Vec<u8>>, String> {
             // A weak copy elsewhere may now be the one to export; this
             // patch does not know where it is.
             (Some((flags, _)), None) if flags & WEAK_DEFINITION != 0 => {
-                return Err(format!(
-                    "{} loses its weak export",
-                    String::from_utf8_lossy(name)
-                ));
+                return Err(format!("{} loses its weak export", String::from_utf8_lossy(name)));
             }
             (_, Some((flags, _))) if flags & WEAK_DEFINITION != 0 && !request.weak_defines => {
-                return Err(format!(
-                    "{} becomes the image's first weak export",
-                    String::from_utf8_lossy(name)
-                ));
+                return Err(format!("{} becomes the image's first weak export", String::from_utf8_lossy(name)));
             }
             (Some((old_flags, _)), Some((new_flags, _)))
                 if old_flags & WEAK_DEFINITION != 0
                     && new_flags & WEAK_DEFINITION == 0
-                    && request
-                        .state
-                        .local_got()
-                        .any(|(used, _)| used.as_bytes() == name) =>
+                    && request.state.local_got().any(|(used, _)| used.as_bytes() == name) =>
             {
                 return Err("a former weak export needs fresh dyld coalescing bindings".into());
             }
@@ -131,16 +121,9 @@ pub fn rewrite(request: &Request<'_>) -> Result<Option<Vec<u8>>, String> {
     exports.extend(
         (collected.exports.iter())
             .filter(|export| touched.contains(export.name))
-            .map(|export| Export {
-                name: export.name,
-                ..*export
-            }),
+            .map(|export| Export { name: export.name, ..*export }),
     );
-    if kept
-        .iter()
-        .any(|(_, (flags, _))| flags & WEAK_DEFINITION != 0)
-        && !exports.iter().any(|export| export.weak)
-    {
+    if kept.iter().any(|(_, (flags, _))| flags & WEAK_DEFINITION != 0) && !exports.iter().any(|export| export.weak) {
         return Err("the image loses its last weak export; header flags need a fresh link".into());
     }
     Ok(Some(bald_macho_dyld::encode_exports(exports)))
@@ -148,9 +131,7 @@ pub fn rewrite(request: &Request<'_>) -> Result<Option<Vec<u8>>, String> {
 
 /// Flags of a named export, for deciding whether references need dyld lookup.
 pub fn flags(trie: &[u8], name: &[u8]) -> Result<Option<u64>, String> {
-    lookup(trie, name)
-        .map(|entry| entry.map(|(flags, _)| flags))
-        .ok_or_else(|| "the export trie cannot be read".into())
+    lookup(trie, name).map(|entry| entry.map(|(flags, _)| flags)).ok_or_else(|| "the export trie cannot be read".into())
 }
 
 fn terminal(export: &Export<'_>) -> Terminal {
@@ -187,11 +168,7 @@ fn node(trie: &[u8], at: usize) -> Option<(Option<Terminal>, usize)> {
 }
 
 /// Each edge of the node whose edges start at `at`: its label and child.
-fn edges<'a>(
-    trie: &'a [u8],
-    at: usize,
-    mut visit: impl FnMut(&'a [u8], usize) -> Option<()>,
-) -> Option<()> {
+fn edges<'a>(trie: &'a [u8], at: usize, mut visit: impl FnMut(&'a [u8], usize) -> Option<()>) -> Option<()> {
     let count = *trie.get(at)?;
     let mut cursor = at + 1;
     for _ in 0..count {

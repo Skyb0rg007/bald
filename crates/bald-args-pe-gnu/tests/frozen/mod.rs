@@ -74,9 +74,7 @@ const LONG_OPTIONS: &[&str] = &[
 ];
 
 pub fn long_option(arg: &str) -> Option<String> {
-    let rest = arg
-        .strip_prefix('-')
-        .filter(|rest| !rest.starts_with('-'))?;
+    let rest = arg.strip_prefix('-').filter(|rest| !rest.starts_with('-'))?;
     let name = rest.split_once('=').map_or(rest, |(name, _)| name);
     LONG_OPTIONS.contains(&name).then(|| format!("-{arg}"))
 }

@@ -15,8 +15,7 @@ pub(super) fn rewrite<'link>(
     layout: &mut Layout<'link>,
 ) -> Result<()> {
     if layout.relocations.emit_relocs.is_empty()
-        || (layout.relocations.branch_routes.is_empty()
-            && layout.relocations.x86_jump_flips.is_empty())
+        || (layout.relocations.branch_routes.is_empty() && layout.relocations.x86_jump_flips.is_empty())
     {
         return Ok(());
     }
@@ -30,17 +29,10 @@ pub(super) fn rewrite<'link>(
             let base = view.outsecs[out].addr + placement.offset;
             let id = bald_input_types::InputSectionId::from_usize_unchecked(fi, si);
             for original in file.relas_for(si)? {
-                if view
-                    .deletions
-                    .section(id)
-                    .is_some_and(|d| d.erased(original.r_offset))
-                {
+                if view.deletions.section(id).is_some_and(|d| d.erased(original.r_offset)) {
                     continue;
                 }
-                let flip = view
-                    .x86_jump_flips
-                    .get(&id)
-                    .filter(|f| f.offset == original.r_offset);
+                let flip = view.x86_jump_flips.get(&id).filter(|f| f.offset == original.r_offset);
                 let rewritten;
                 let rela = if let Some(flip) = flip {
                     rewritten = bald_elf_abi::Rela {
@@ -52,31 +44,23 @@ pub(super) fn rewrite<'link>(
                 } else {
                     &original
                 };
-                let x86 =
-                    view.arch == Arch::X86_64 && (rela.rtype() == R_X86_64_PLT32 || flip.is_some());
+                let x86 = view.arch == Arch::X86_64 && (rela.rtype() == R_X86_64_PLT32 || flip.is_some());
                 if x86
                     && (file.sections[si].sh_flags & bald_elf_types::SHF_EXECINSTR == 0
-                        || !bald_output_apply_util::x86_branch_field(
-                            file.section_bytes(si)?,
-                            rela.r_offset as usize,
-                        ))
+                        || !bald_output_apply_util::x86_branch_field(file.section_bytes(si)?, rela.r_offset as usize))
                 {
                     continue;
                 }
-                let arm = view.arch.is_aarch64()
-                    && matches!(rela.rtype(), R_AARCH64_CALL26 | R_AARCH64_JUMP26);
+                let arm = view.arch.is_aarch64() && matches!(rela.rtype(), R_AARCH64_CALL26 | R_AARCH64_JUMP26);
                 if !x86 && !arm {
                     continue;
                 }
                 let sym = rela.sym() as usize;
-                let Some((value, addend)) =
-                    super::resolved_target(files, resolution, &view, fi, sym, rela.r_addend)
+                let Some((value, addend)) = super::resolved_target(files, resolution, &view, fi, sym, rela.r_addend)
                 else {
                     continue;
                 };
-                let key = value
-                    .wrapping_add_signed(addend)
-                    .wrapping_add(if x86 { 4 } else { 0 });
+                let key = value.wrapping_add_signed(addend).wrapping_add(if x86 { 4 } else { 0 });
                 let destination = match layout
                     .relocations
                     .branch_routes
@@ -89,8 +73,7 @@ pub(super) fn rewrite<'link>(
                 };
                 let extra = if x86 { -4 } else { 0 };
                 let place = base + rela.r_offset;
-                let displacement =
-                    destination.wrapping_add_signed(extra).wrapping_sub(place) as i64;
+                let displacement = destination.wrapping_add_signed(extra).wrapping_sub(place) as i64;
                 let fits = if x86 {
                     i32::try_from(displacement).is_ok()
                 } else {

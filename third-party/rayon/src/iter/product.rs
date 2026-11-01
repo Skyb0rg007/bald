@@ -24,9 +24,7 @@ unsafe impl<P: Send> Send for ProductConsumer<P> {}
 
 impl<P: Send> ProductConsumer<P> {
     fn new() -> ProductConsumer<P> {
-        ProductConsumer {
-            _marker: PhantomData,
-        }
+        ProductConsumer { _marker: PhantomData }
     }
 }
 
@@ -39,17 +37,11 @@ where
     type Result = P;
 
     fn split_at(self, _index: usize) -> (Self, Self, Self) {
-        (
-            ProductConsumer::new(),
-            ProductConsumer::new(),
-            ProductConsumer::new(),
-        )
+        (ProductConsumer::new(), ProductConsumer::new(), ProductConsumer::new())
     }
 
     fn into_folder(self) -> Self::Folder {
-        ProductFolder {
-            product: iter::empty::<T>().product(),
-        }
+        ProductFolder { product: iter::empty::<T>().product() }
     }
 
     fn full(&self) -> bool {
@@ -90,18 +82,14 @@ where
     type Result = P;
 
     fn consume(self, item: T) -> Self {
-        ProductFolder {
-            product: mul(self.product, iter::once(item).product()),
-        }
+        ProductFolder { product: mul(self.product, iter::once(item).product()) }
     }
 
     fn consume_iter<I>(self, iter: I) -> Self
     where
         I: IntoIterator<Item = T>,
     {
-        ProductFolder {
-            product: mul(self.product, iter.into_iter().product()),
-        }
+        ProductFolder { product: mul(self.product, iter.into_iter().product()) }
     }
 
     fn complete(self) -> P {

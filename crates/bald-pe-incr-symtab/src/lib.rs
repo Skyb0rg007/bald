@@ -10,9 +10,7 @@ use bald_pe_incr_tables::headers::Headers;
 use rustc_hash::{FxHashMap, FxHashSet};
 
 fn u32_at(bytes: &[u8], at: usize) -> Option<u32> {
-    Some(u32::from_le_bytes(
-        bytes.get(at..at.checked_add(4)?)?.try_into().ok()?,
-    ))
+    Some(u32::from_le_bytes(bytes.get(at..at.checked_add(4)?)?.try_into().ok()?))
 }
 fn string(bytes: &[u8], at: usize) -> Option<Vec<u8>> {
     let rest = bytes.get(at..)?;
@@ -59,19 +57,15 @@ pub fn prepare<'a>(
             || !guard
                 && objects.iter().zip(layouts).all(|((i, object), layout)| {
                     let old = &state.objects[*i];
-                    state.symbol_shapes.get(*i)
-                        == Some(&bald_pe_incr_symbol_policy::symbol_shape(object))
+                    state.symbol_shapes.get(*i) == Some(&bald_pe_incr_symbol_policy::symbol_shape(object))
                         && geometry_fixed(old.detail.as_ref(), object, layout)
                 }));
     if fixed && at != 0 {
-        let count =
-            u32_at(image, headers.optional - 8).ok_or("unreadable COFF symbol count")? as usize;
+        let count = u32_at(image, headers.optional - 8).ok_or("unreadable COFF symbol count")? as usize;
         let strings = at
             .checked_add(count.checked_mul(18).ok_or("COFF record count overflows")?)
             .ok_or("COFF table overflows")?;
-        let len = u32_at(image, strings)
-            .filter(|&n| n >= 4)
-            .ok_or("unreadable COFF string table")? as usize;
+        let len = u32_at(image, strings).filter(|&n| n >= 4).ok_or("unreadable COFF string table")? as usize;
         let end = strings.checked_add(len).ok_or("COFF strings overflow")?;
         let bytes = image.get(at..end).ok_or("COFF overlay outside image")?;
         if end != image.len() {
@@ -82,11 +76,7 @@ pub fn prepare<'a>(
     Ok(Plan::Rebuild(capture(state, headers, image)?))
 }
 
-fn geometry_fixed(
-    old: Option<&bald_pe_incr_model::ObjectDetail>,
-    object: &CoffObject<'_>,
-    layout: &Layout,
-) -> bool {
+fn geometry_fixed(old: Option<&bald_pe_incr_model::ObjectDetail>, object: &CoffObject<'_>, layout: &Layout) -> bool {
     let Some(old) = old else {
         return false;
     };
@@ -99,11 +89,7 @@ fn geometry_fixed(
         .symbols
         .iter()
         .filter(|s| {
-            s.section_number > 0
-                && matches!(
-                    s.storage_class,
-                    IMAGE_SYM_CLASS_EXTERNAL | IMAGE_SYM_CLASS_STATIC
-                )
+            s.section_number > 0 && matches!(s.storage_class, IMAGE_SYM_CLASS_EXTERNAL | IMAGE_SYM_CLASS_STATIC)
         })
         .all(|s| {
             let name = object.symbol_name(s);
@@ -146,20 +132,13 @@ fn referred(state: &State, objects: &[(usize, CoffObject<'_>)], name: &[u8]) -> 
 }
 
 fn raw_end(headers: &Headers, image: &Image<'_>) -> Result<usize, String> {
-    let count = image
-        .read(headers.optional - 18, 2)
-        .ok_or("unreadable section count")?;
+    let count = image.read(headers.optional - 18, 2).ok_or("unreadable section count")?;
     let count = u16::from_le_bytes(count[..].try_into().unwrap()) as usize;
     let first = headers.sections.first().ok_or("no section headers")?.at;
-    let raw = image
-        .read(first, count * 40)
-        .ok_or("unreadable section headers")?;
-    let mut end =
-        u32_at(image.base(), headers.optional + 60).ok_or("unreadable header size")? as usize;
+    let raw = image.read(first, count * 40).ok_or("unreadable section headers")?;
+    let mut end = u32_at(image.base(), headers.optional + 60).ok_or("unreadable header size")? as usize;
     for row in raw.as_chunks::<40>().0 {
-        end = end.max(
-            (u64::from(u32_at(row, 20).unwrap()) + u64::from(u32_at(row, 16).unwrap())) as usize,
-        );
+        end = end.max((u64::from(u32_at(row, 20).unwrap()) + u64::from(u32_at(row, 16).unwrap())) as usize);
     }
     Ok(end)
 }
@@ -178,20 +157,13 @@ pub fn apply(
         Plan::Rebuild(overlay) => overlay,
         Plan::Fixed { at, bytes } if imported.is_empty() => {
             let end = raw_end(headers, image)?;
-            let len = end
-                .checked_add(bytes.len())
-                .ok_or("COFF overlay size overflow")?;
-            if at != end
-                || image.len() != len
-                || image.read(end, bytes.len()).as_deref() != Some(bytes)
-            {
+            let len = end.checked_add(bytes.len()).ok_or("COFF overlay size overflow")?;
+            if at != end || image.len() != len || image.read(end, bytes.len()).as_deref() != Some(bytes) {
                 image.resize(len);
                 image.write(end, bytes)?;
                 image.write(
                     headers.optional - 12,
-                    &u32::try_from(end)
-                        .map_err(|_| "COFF overlay starts beyond 4 GiB")?
-                        .to_le_bytes(),
+                    &u32::try_from(end).map_err(|_| "COFF overlay starts beyond 4 GiB")?.to_le_bytes(),
                 )?;
             }
             return Ok(());
@@ -227,11 +199,7 @@ fn old_owners(state: &State) -> Vec<(u64, u64, usize)> {
 fn old_owner(owners: &[(u64, u64, usize)], rva: u64) -> Option<usize> {
     let last = owners.partition_point(|r| r.0 <= rva).checked_sub(1)?;
     let first = owners[..last].partition_point(|r| r.0 < owners[last].0);
-    owners[first..=last]
-        .iter()
-        .filter(|r| rva < r.1)
-        .map(|r| r.2)
-        .min()
+    owners[first..=last].iter().filter(|r| rva < r.1).map(|r| r.2).min()
 }
 
 /// A zero-count overlay still owns the long section-name strings.
@@ -245,20 +213,10 @@ fn capture(state: &State, headers: &Headers, image: &[u8]) -> Result<Option<Over
         }));
     }
     let count = u32_at(image, headers.optional - 8).ok_or("unreadable COFF symbol count")? as usize;
-    let records_end = count
-        .checked_mul(18)
-        .and_then(|n| at.checked_add(n))
-        .ok_or("COFF symbol count overflows")?;
-    let len = u32_at(image, records_end)
-        .filter(|&n| n >= 4)
-        .ok_or("unreadable COFF string table")? as usize;
+    let records_end = count.checked_mul(18).and_then(|n| at.checked_add(n)).ok_or("COFF symbol count overflows")?;
+    let len = u32_at(image, records_end).filter(|&n| n >= 4).ok_or("unreadable COFF string table")? as usize;
     let strings = image
-        .get(
-            records_end
-                ..records_end
-                    .checked_add(len)
-                    .ok_or("COFF strings overflow")?,
-        )
+        .get(records_end..records_end.checked_add(len).ok_or("COFF strings overflow")?)
         .ok_or("COFF strings outside image")?
         .to_vec();
     let metadata = bald_pe_incr_symbol_policy::decode(&state.symtab_policy)?;
@@ -268,23 +226,16 @@ fn capture(state: &State, headers: &Headers, image: &[u8]) -> Result<Option<Over
         .objects
         .iter()
         .enumerate()
-        .flat_map(|(i, o)| {
-            o.detail
-                .iter()
-                .flat_map(move |d| d.pinned.iter().map(move |p| (p.key, i)))
-        })
+        .flat_map(|(i, o)| o.detail.iter().flat_map(move |d| d.pinned.iter().map(move |p| (p.key, i))))
         .collect();
     let mut rows = Vec::with_capacity(count);
     for index in 0..count {
-        let row = image
-            .get(at + index * 18..at + (index + 1) * 18)
-            .ok_or("COFF record outside image")?;
+        let row = image.get(at + index * 18..at + (index + 1) * 18).ok_or("COFF record outside image")?;
         if row[17] != 0 {
             return Err("COFF overlay has unsupported auxiliary records".into());
         }
         let name = if row[..4] == [0; 4] {
-            string(&strings, u32_at(row, 4).ok_or("bad COFF name")? as usize)
-                .ok_or("bad COFF string offset")?
+            string(&strings, u32_at(row, 4).ok_or("bad COFF name")? as usize).ok_or("bad COFF string offset")?
         } else {
             row[..8].split(|&b| b == 0).next().unwrap().to_vec()
         };
@@ -295,10 +246,7 @@ fn capture(state: &State, headers: &Headers, image: &[u8]) -> Result<Option<Over
                 && !linker_keys.contains(&name_key(&name))
             || pins.contains_key(&name_key(&name));
         let owner = if section > 0 && source {
-            let header = headers
-                .sections
-                .get(section as usize - 1)
-                .ok_or("bad COFF symbol section")?;
+            let header = headers.sections.get(section as usize - 1).ok_or("bad COFF symbol section")?;
             if row[16] == IMAGE_SYM_CLASS_EXTERNAL {
                 // External ownership is a definition/name relation. Boundary
                 // labels can share the next object's first byte.
@@ -328,34 +276,19 @@ fn capture(state: &State, headers: &Headers, image: &[u8]) -> Result<Option<Over
             continue;
         }
         let text = header.name[1..].split(|&b| b == 0).next().unwrap();
-        let offset = std::str::from_utf8(text)
-            .ok()
-            .and_then(|s| s.parse().ok())
-            .ok_or("bad long section-name offset")?;
-        long_names.push((
-            header.at,
-            string(&strings, offset).ok_or("bad long section name")?,
-        ));
+        let offset =
+            std::str::from_utf8(text).ok().and_then(|s| s.parse().ok()).ok_or("bad long section-name offset")?;
+        long_names.push((header.at, string(&strings, offset).ok_or("bad long section name")?));
     }
-    Ok(Some(Overlay {
-        rows,
-        strings: vec![0; 4],
-        long_names,
-    }))
+    Ok(Some(Overlay { rows, strings: vec![0; 4], long_names }))
 }
 
 fn locate(headers: &Headers, state: &State, rva: u64) -> Option<(u32, i16)> {
     headers.sections.iter().enumerate().find_map(|(i, s)| {
-        let size = state
-            .outputs
-            .iter()
-            .find(|o| o.rva == u64::from(s.rva))
-            .map_or(u64::from(s.virtual_size), |o| o.size);
+        let size =
+            state.outputs.iter().find(|o| o.rva == u64::from(s.rva)).map_or(u64::from(s.virtual_size), |o| o.size);
         if u64::from(s.rva) <= rva && rva < u64::from(s.rva) + size.max(1) {
-            Some((
-                u32::try_from(rva - u64::from(s.rva)).ok()?,
-                i16::try_from(i + 1).ok()?,
-            ))
+            Some((u32::try_from(rva - u64::from(s.rva)).ok()?, i16::try_from(i + 1).ok()?))
         } else {
             None
         }
@@ -364,14 +297,8 @@ fn locate(headers: &Headers, state: &State, rva: u64) -> Option<(u32, i16)> {
 
 fn locate_definition(headers: &Headers, state: &State, rva: u64, out: u32) -> Option<(u32, i16)> {
     let output = state.outputs.get(out as usize)?;
-    let number = headers
-        .sections
-        .iter()
-        .position(|s| u64::from(s.rva) == output.rva)?;
-    Some((
-        u32::try_from(rva.checked_sub(output.rva)?).ok()?,
-        i16::try_from(number + 1).ok()?,
-    ))
+    let number = headers.sections.iter().position(|s| u64::from(s.rva) == output.rva)?;
+    Some((u32::try_from(rva.checked_sub(output.rva)?).ok()?, i16::try_from(number + 1).ok()?))
 }
 
 /// New GNU sections acquire their linker-script bounds as well as storage.
@@ -382,21 +309,10 @@ pub fn refresh_bounds(state: &mut State) {
     }
     let mut added = Vec::new();
     for (section, start, end) in bounds() {
-        if let Some((out, output)) = state
-            .outputs
-            .iter()
-            .enumerate()
-            .find(|(_, o)| o.name == section && o.rva != 0)
-        {
+        if let Some((out, output)) = state.outputs.iter().enumerate().find(|(_, o)| o.name == section && o.rva != 0) {
             for (name, rva) in [(start, output.rva), (end, output.rva + output.size)] {
                 if state.resolve(name).is_none() {
-                    added.push((
-                        name_key(name),
-                        Resolved::Defined {
-                            rva,
-                            out: out as u32,
-                        },
-                    ));
+                    added.push((name_key(name), Resolved::Defined { rva, out: out as u32 }));
                 }
             }
         }
@@ -410,11 +326,7 @@ pub fn refresh_bounds(state: &mut State) {
 // Keep absent-feature checks in the caller: entering the full repair routine
 // needlessly faults in its code and stack on ordinary warm links.
 #[inline(always)]
-pub fn retire_bounds(
-    state: &mut State,
-    objects: &[(usize, CoffObject<'_>)],
-    layouts: &[Layout],
-) -> Result<(), String> {
+pub fn retire_bounds(state: &mut State, objects: &[(usize, CoffObject<'_>)], layouts: &[Layout]) -> Result<(), String> {
     if state.symtab_policy.first().copied().unwrap_or(0) & 8 == 0 {
         return Ok(());
     }
@@ -434,83 +346,42 @@ fn retire_bounds_present(
     let flags = metadata.flags;
     let identities = &metadata.linker;
     let mut live = FxHashSet::default();
-    for (index, object) in state
-        .objects
-        .iter()
-        .enumerate()
-        .filter(|(i, _)| !state.in_patch.contains(i))
-    {
+    for (index, object) in state.objects.iter().enumerate().filter(|(i, _)| !state.in_patch.contains(i)) {
         let _ = index;
         if let Some(detail) = &object.detail {
-            live.extend(
-                detail
-                    .sections
-                    .iter()
-                    .filter(|s| s.len != 0)
-                    .map(|s| s.out & !bald_pe_incr_model::FIXED_RUN),
-            );
+            live.extend(detail.sections.iter().filter(|s| s.len != 0).map(|s| s.out & !bald_pe_incr_model::FIXED_RUN));
         } else {
-            live.extend(
-                object
-                    .ranges
-                    .iter()
-                    .filter(|r| r.2 != 0)
-                    .map(|r| r.0 & !bald_pe_incr_model::FIXED_RUN),
-            );
+            live.extend(object.ranges.iter().filter(|r| r.2 != 0).map(|r| r.0 & !bald_pe_incr_model::FIXED_RUN));
         }
     }
     for layout in layouts {
-        live.extend(
-            layout
-                .detail
-                .sections
-                .iter()
-                .filter(|s| s.len != 0)
-                .map(|s| s.out),
-        );
+        live.extend(layout.detail.sections.iter().filter(|s| s.len != 0).map(|s| s.out));
     }
     let pinned: FxHashSet<_> = state
         .objects
         .iter()
         .flat_map(|o| o.detail.iter().flat_map(|d| d.pinned.iter().map(|p| p.key)))
-        .chain(
-            layouts
-                .iter()
-                .flat_map(|l| l.detail.pinned.iter().map(|p| p.key)),
-        )
+        .chain(layouts.iter().flat_map(|l| l.detail.pinned.iter().map(|p| p.key)))
         .collect();
     for (section, start, end) in bounds() {
-        if !state
-            .outputs
-            .iter()
-            .enumerate()
-            .any(|(i, o)| o.name == section && live.contains(&(i as u32)))
-        {
+        if !state.outputs.iter().enumerate().any(|(i, o)| o.name == section && live.contains(&(i as u32))) {
             for name in [start, end] {
                 let key = name_key(name);
                 let source = if flags & 1 != 0 {
                     !identities.contains(&key)
                         && state.names.search(key).is_ok_and(|i| {
-                            matches!(
-                                state.names.at(i).1,
-                                Resolved::Defined { .. } | Resolved::Absolute(_)
-                            )
+                            matches!(state.names.at(i).1, Resolved::Defined { .. } | Resolved::Absolute(_))
                         })
                 } else {
                     identities.contains(&key)
                 };
-                let absolute = state
-                    .names
-                    .search(key)
-                    .is_ok_and(|i| matches!(state.names.at(i).1, Resolved::Absolute(_)));
+                let absolute =
+                    state.names.search(key).is_ok_and(|i| matches!(state.names.at(i).1, Resolved::Absolute(_)));
                 if state.resolve(name).is_none() || source || absolute || pinned.contains(&key) {
                     continue;
                 }
                 let now_referred = objects.iter().any(|(_, object)| {
-                    object
-                        .symbols
-                        .iter()
-                        .any(|s| s.section_number == 0 && object.symbol_name(s) == name)
+                    object.symbols.iter().any(|s| s.section_number == 0 && object.symbol_name(s) == name)
                 });
                 if !state.movable(key) || now_referred {
                     return Err("an empty GNU output still has referenced section bounds".into());
@@ -548,11 +419,7 @@ fn rewrite(
     let policy = metadata.flags;
     let retain = &metadata.retain;
     let selected = |name: &[u8]| policy & 1 != 0 && (policy & 4 == 0 || retain.contains(name));
-    let changed: FxHashMap<_, _> = objects
-        .iter()
-        .zip(layouts)
-        .map(|((i, _), layout)| (*i, layout))
-        .collect();
+    let changed: FxHashMap<_, _> = objects.iter().zip(layouts).map(|((i, _), layout)| (*i, layout)).collect();
     let replaced: FxHashSet<_> = objects
         .iter()
         .zip(layouts)
@@ -576,10 +443,7 @@ fn rewrite(
         let Some(layout) = row.owner.and_then(|i| changed.get(&i)) else {
             return true;
         };
-        let rva = headers
-            .sections
-            .get(row.section as usize - 1)
-            .map(|s| u64::from(s.rva) + u64::from(row.value));
+        let rva = headers.sections.get(row.section as usize - 1).map(|s| u64::from(s.rva) + u64::from(row.value));
         // Shared COMDAT storage retained for untouched users remains live.
         rva.is_some_and(|rva| !layout.old_ranges.iter().any(|&(a, b)| a <= rva && rva < b))
     });
@@ -625,12 +489,8 @@ fn rewrite(
                 .is_ok_and(|i| state.added[i].resolved() == Resolved::Gone),
         }
     });
-    let mut listed: FxHashSet<_> = overlay
-        .rows
-        .iter()
-        .filter(|r| r.class == IMAGE_SYM_CLASS_EXTERNAL)
-        .map(|r| r.name.clone())
-        .collect();
+    let mut listed: FxHashSet<_> =
+        overlay.rows.iter().filter(|r| r.class == IMAGE_SYM_CLASS_EXTERNAL).map(|r| r.name.clone()).collect();
     for ((owner, object), layout) in objects.iter().zip(layouts) {
         let mut at = 0;
         while at < object.symbols.len() {
@@ -639,17 +499,12 @@ fn rewrite(
             at += 1 + usize::from(s.aux_count);
             let class = s.storage_class;
             if s.section_number <= 0
-                || !(class == IMAGE_SYM_CLASS_EXTERNAL
-                    || class == IMAGE_SYM_CLASS_STATIC && policy & 2 == 0)
+                || !(class == IMAGE_SYM_CLASS_EXTERNAL || class == IMAGE_SYM_CLASS_STATIC && policy & 2 == 0)
             {
                 continue;
             }
             let name = object.symbol_name(s);
-            if name.is_empty()
-                || name.starts_with(b".")
-                || name.starts_with(b"$")
-                || !selected(name)
-            {
+            if name.is_empty() || name.starts_with(b".") || name.starts_with(b"$") || !selected(name) {
                 continue;
             }
             let si = s.section_number as usize - 1;
@@ -667,8 +522,7 @@ fn rewrite(
                 continue;
             };
             if state.outputs.iter().any(|o| {
-                o.name.starts_with(b".debug_")
-                    && o.rva == u64::from(headers.sections[section as usize - 1].rva)
+                o.name.starts_with(b".debug_") && o.rva == u64::from(headers.sections[section as usize - 1].rva)
             }) {
                 continue;
             }
@@ -714,12 +568,10 @@ fn rewrite(
                     continue;
                 }
                 let (value, section) = match resolved {
-                    Resolved::Defined { rva, out } => {
-                        match locate_definition(headers, state, rva, out) {
-                            Some(x) => x,
-                            None => continue,
-                        }
-                    }
+                    Resolved::Defined { rva, out } => match locate_definition(headers, state, rva, out) {
+                        Some(x) => x,
+                        None => continue,
+                    },
                     Resolved::Address(rva) => match locate(headers, state, rva) {
                         Some(x) => x,
                         None => continue,
@@ -728,18 +580,12 @@ fn rewrite(
                     Resolved::Gone => continue,
                 };
                 let kind = if matches!(resolved, Resolved::Address(_)) {
-                    state
-                        .importable
-                        .names
-                        .binary_search_by_key(&key, |entry| entry.0)
-                        .ok()
-                        .map_or(if name.starts_with(b"__imp_") { 0 } else { 0x20 }, |i| {
-                            if state.importable.names[i].1 & 1 != 0 {
-                                0x20
-                            } else {
-                                0
-                            }
-                        })
+                    state.importable.names.binary_search_by_key(&key, |entry| entry.0).ok().map_or(
+                        if name.starts_with(b"__imp_") { 0 } else { 0x20 },
+                        |i| {
+                            if state.importable.names[i].1 & 1 != 0 { 0x20 } else { 0 }
+                        },
+                    )
                 } else {
                     0
                 };
@@ -757,10 +603,7 @@ fn rewrite(
         }
     }
     for (name, rva, _) in imported {
-        if !selected(name)
-            || listed.contains(name)
-            || policy & 16 != 0 && !referred(state, objects, name)
-        {
+        if !selected(name) || listed.contains(name) || policy & 16 != 0 && !referred(state, objects, name) {
             continue;
         }
         if let Some((value, section)) = locate(headers, state, *rva) {
@@ -813,13 +656,7 @@ fn rewrite(
         a.owner
             .unwrap_or(usize::MAX)
             .cmp(&b.owner.unwrap_or(usize::MAX))
-            .then_with(|| {
-                if a.owner.is_none() {
-                    a.name.cmp(&b.name)
-                } else {
-                    std::cmp::Ordering::Equal
-                }
-            })
+            .then_with(|| if a.owner.is_none() { a.name.cmp(&b.name) } else { std::cmp::Ordering::Equal })
     });
     for (at, name) in &overlay.long_names {
         let text = format!("/{}", overlay.strings.len());
@@ -838,8 +675,7 @@ fn rewrite(
         if row.name.len() <= 8 {
             bytes[..row.name.len()].copy_from_slice(&row.name);
         } else {
-            let offset =
-                u32::try_from(overlay.strings.len()).map_err(|_| "COFF strings exceed 4 GiB")?;
+            let offset = u32::try_from(overlay.strings.len()).map_err(|_| "COFF strings exceed 4 GiB")?;
             bytes[4..8].copy_from_slice(&offset.to_le_bytes());
             overlay.strings.extend_from_slice(&row.name);
             overlay.strings.push(0);

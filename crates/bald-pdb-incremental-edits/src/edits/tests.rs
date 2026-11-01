@@ -30,16 +30,10 @@ fn superseded_definitions_with_wide_member_counts_are_retired() {
     for (count, zero) in [
         (vec![3, 0], vec![0, 0]),
         (vec![0x02, 0x80, 0x00, 0x80], vec![0x02, 0x80, 0, 0]),
-        (
-            vec![0x04, 0x80, 0x00, 0x00, 0x01, 0x00],
-            vec![0x04, 0x80, 0, 0, 0, 0],
-        ),
+        (vec![0x04, 0x80, 0x00, 0x00, 0x01, 0x00], vec![0x04, 0x80, 0, 0, 0, 0]),
     ] {
         let record = structure2(&count);
-        let mut records = types::Records {
-            offsets: vec![0],
-            bytes: record.clone(),
-        };
+        let mut records = types::Records { offsets: vec![0], bytes: record.clone() };
         let mut hashes = vec![0xff; 4];
         let superseded = FxHashSet::from_iter([types::FIRST]);
         let changed = retire_definitions(&mut records, &mut hashes, &superseded).unwrap();
@@ -67,13 +61,7 @@ fn replaced_contributions_move_kept_exception_records() {
         characteristics: 0x4000_0040,
         data_crc: 0,
     };
-    let old = [
-        entry(0, 1, 0),
-        entry(1, 1, 16),
-        entry(0, 4, 0),
-        entry(1, 4, 12),
-        entry(2, 4, 24),
-    ];
+    let old = [entry(0, 1, 0), entry(1, 1, 16), entry(0, 4, 0), entry(1, 4, 12), entry(2, 4, 24)];
     let mut dbi = vec![0u8; 64];
     dbi.extend_from_slice(&0xf12e_ba2du32.to_le_bytes()); // DBI SC version 6.0
     for c in &old {
@@ -85,31 +73,14 @@ fn replaced_contributions_move_kept_exception_records() {
     let new = [entry(0, 1, 0), entry(0, 4, 0), entry(0, 4, 12)];
     let moved = [(12, 24), (24, 36)];
     replace_contributions(&mut dbi, 64, end, &[(0, &new)], Some((4, &moved))).unwrap();
-    assert_eq!(
-        u32::from_le_bytes(dbi[28..32].try_into().unwrap()),
-        4 + 6 * 28
-    );
+    assert_eq!(u32::from_le_bytes(dbi[28..32].try_into().unwrap()), 4 + 6 * 28);
     let list: Vec<(u16, u16, u32)> = dbi[68..68 + 6 * 28]
         .chunks(28)
         .map(|e| {
             let at = |i: usize| u32::from_le_bytes(e[i..i + 4].try_into().unwrap());
-            (
-                u16::from_le_bytes([e[16], e[17]]),
-                u16::from_le_bytes([e[0], e[1]]),
-                at(4),
-            )
+            (u16::from_le_bytes([e[16], e[17]]), u16::from_le_bytes([e[0], e[1]]), at(4))
         })
         .collect();
-    assert_eq!(
-        list,
-        [
-            (0, 1, 0),
-            (1, 1, 16),
-            (0, 4, 0),
-            (0, 4, 12),
-            (1, 4, 24),
-            (2, 4, 36)
-        ]
-    );
+    assert_eq!(list, [(0, 1, 0), (1, 1, 16), (0, 4, 0), (0, 4, 12), (1, 4, 24), (2, 4, 36)]);
     assert!(dbi.ends_with(b"tail"));
 }

@@ -1,6 +1,4 @@
-use bald_version_script_lex::{
-    implicit::valid_gnu_version_bytes, tokenize_bytes_for, tokenize_gnu_implicit,
-};
+use bald_version_script_lex::{implicit::valid_gnu_version_bytes, tokenize_bytes_for, tokenize_gnu_implicit};
 
 #[test]
 fn implicit_lexer_preserves_checked_token_boundaries_for_every_byte() {

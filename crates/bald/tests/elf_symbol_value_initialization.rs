@@ -37,9 +37,7 @@ probes: .quad 0,dense_32768,dense_65535
     // Cross the production 2 * SPLIT_LOCALS boundary, including a null local
     // and the section symbols; threads=1 and threads=4 exercise both loops.
     for i in 0..65_536 {
-        source.push_str(&format!(
-            ".local dense_{i}\n.type dense_{i},@object\ndense_{i}: .long {i}\n"
-        ));
+        source.push_str(&format!(".local dense_{i}\n.type dense_{i},@object\ndense_{i}: .long {i}\n"));
     }
     source.push_str(
         r#"
@@ -56,13 +54,7 @@ dead_local: .quad 42
             let output = t.path(&format!("out-{threads}-{discard}"));
             let mut command = Command::new(bald_executable());
             command
-                .args([
-                    "--no-fork",
-                    "--gc-sections",
-                    "--build-id=none",
-                    "-e",
-                    "_start",
-                ])
+                .args(["--no-fork", "--gc-sections", "--build-id=none", "-e", "_start"])
                 .arg(format!("--threads={threads}"))
                 .env("BALD_CACHE", "off")
                 .arg(&object)
@@ -75,10 +67,7 @@ dead_local: .quad 42
             assert_eq!(run(&output).status.code(), Some(0), "{threads}, {discard}");
             let bytes = std::fs::read(&output).unwrap();
             let view = Elf64View::parse(&bytes).unwrap();
-            let debug = view
-                .sections()
-                .find(|&section| view.section_name(section) == Some(b".debug_info"))
-                .unwrap();
+            let debug = view.sections().find(|&section| view.section_name(section) == Some(b".debug_info")).unwrap();
             let range = debug.file_range(bytes.len()).unwrap();
             assert_eq!(&bytes[range], &[0; 8], "discarded local tombstone");
         }

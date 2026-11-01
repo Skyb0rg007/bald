@@ -3,22 +3,19 @@
 use anyhow::{Context, Result};
 use bald_error::implementation::integer_context as int_context;
 use bald_macho_core::{
-    ARM_THREAD_STATE64, ARM_THREAD_STATE64_COUNT, Arch, BUILD_VERSION_CMD_SIZE, DYLD_INFO_CMD_SIZE,
-    DYSYMTAB_CMD_SIZE, LINKEDIT_DATA_CMD_SIZE, MAIN_CMD_SIZE, OutSec, OutputMode,
-    SOURCE_VERSION_CMD_SIZE, SYMTAB_CMD_SIZE, SegOut, X86_THREAD_STATE64, X86_THREAD_STATE64_COUNT,
-    command_string_size, put, put_load_dylib_kind, put_rpath,
+    ARM_THREAD_STATE64, ARM_THREAD_STATE64_COUNT, Arch, BUILD_VERSION_CMD_SIZE, DYLD_INFO_CMD_SIZE, DYSYMTAB_CMD_SIZE,
+    LINKEDIT_DATA_CMD_SIZE, MAIN_CMD_SIZE, OutSec, OutputMode, SOURCE_VERSION_CMD_SIZE, SYMTAB_CMD_SIZE, SegOut,
+    X86_THREAD_STATE64, X86_THREAD_STATE64_COUNT, command_string_size, put, put_load_dylib_kind, put_rpath,
 };
 use bald_macho_ids::OutputSectionId;
 use bald_macho_types::{
-    BuildVersionCommand, DyldInfoCommand, DylibCommand, DylinkerCommand, DysymtabCommand,
-    EntryPointCommand, LC_BUILD_VERSION, LC_CODE_SIGNATURE, LC_DATA_IN_CODE,
-    LC_DYLD_CHAINED_FIXUPS, LC_DYLD_EXPORTS_TRIE, LC_DYLD_INFO_ONLY, LC_DYSYMTAB,
-    LC_FUNCTION_STARTS, LC_ID_DYLIB, LC_LOAD_DYLINKER, LC_MAIN, LC_SEGMENT_64, LC_SOURCE_VERSION,
-    LC_SUB_FRAMEWORK, LC_SYMTAB, LC_UNIXTHREAD, LC_UUID, LinkeditDataCommand,
-    MH_APP_EXTENSION_SAFE, MH_BINDS_TO_WEAK, MH_BUNDLE, MH_DEAD_STRIPPABLE_DYLIB, MH_DYLDLINK,
-    MH_DYLIB, MH_EXECUTE, MH_HAS_TLV_DESCRIPTORS, MH_MAGIC_64, MH_NO_REEXPORTED_DYLIBS,
-    MH_NOUNDEFS, MH_PIE, MH_TWOLEVEL, MH_WEAK_DEFINES, MachHeader64, S_THREAD_LOCAL_VARIABLES,
-    SECTION_TYPE, Section64, SegmentCommand64, SymtabCommand, UUID_CMD_SIZE, VM_PROT_EXECUTE,
+    BuildVersionCommand, DyldInfoCommand, DylibCommand, DylinkerCommand, DysymtabCommand, EntryPointCommand,
+    LC_BUILD_VERSION, LC_CODE_SIGNATURE, LC_DATA_IN_CODE, LC_DYLD_CHAINED_FIXUPS, LC_DYLD_EXPORTS_TRIE,
+    LC_DYLD_INFO_ONLY, LC_DYSYMTAB, LC_FUNCTION_STARTS, LC_ID_DYLIB, LC_LOAD_DYLINKER, LC_MAIN, LC_SEGMENT_64,
+    LC_SOURCE_VERSION, LC_SUB_FRAMEWORK, LC_SYMTAB, LC_UNIXTHREAD, LC_UUID, LinkeditDataCommand, MH_APP_EXTENSION_SAFE,
+    MH_BINDS_TO_WEAK, MH_BUNDLE, MH_DEAD_STRIPPABLE_DYLIB, MH_DYLDLINK, MH_DYLIB, MH_EXECUTE, MH_HAS_TLV_DESCRIPTORS,
+    MH_MAGIC_64, MH_NO_REEXPORTED_DYLIBS, MH_NOUNDEFS, MH_PIE, MH_TWOLEVEL, MH_WEAK_DEFINES, MachHeader64,
+    S_THREAD_LOCAL_VARIABLES, SECTION_TYPE, Section64, SegmentCommand64, SymtabCommand, UUID_CMD_SIZE, VM_PROT_EXECUTE,
     VM_PROT_READ, to_name16,
 };
 
@@ -123,15 +120,10 @@ pub fn write_header_and_commands(
     out_secs: &[OutSec],
     text_out: &[OutputSectionId],
 ) -> Result<()> {
-    let CommandInputs {
-        header,
-        segments,
-        linkedit,
-    } = commands;
+    let CommandInputs { header, segments, linkedit } = commands;
     let commands_end = 32usize
         .checked_add(
-            usize::try_from(segments.sizeofcmds)
-                .map_err(|e| int_context(e, "Mach-O command size exceeds usize"))?,
+            usize::try_from(segments.sizeofcmds).map_err(|e| int_context(e, "Mach-O command size exceeds usize"))?,
         )
         .context("Mach-O command range overflows usize")?;
     if commands_end > out.len() {
@@ -158,16 +150,8 @@ pub fn write_header_and_commands(
     if let Some(address) = segments.init_routine {
         // dyld adds the image slide and runs this before source constructors.
         // Unlike a pointer section, this needs no writable page or rebase.
-        put(
-            out,
-            &mut offset,
-            &bald_macho_types::LC_ROUTINES_64.to_le_bytes(),
-        );
-        put(
-            out,
-            &mut offset,
-            &bald_macho_core::ROUTINES_64_CMD_SIZE.to_le_bytes(),
-        );
+        put(out, &mut offset, &bald_macho_types::LC_ROUTINES_64.to_le_bytes());
+        put(out, &mut offset, &bald_macho_core::ROUTINES_64_CMD_SIZE.to_le_bytes());
         put(out, &mut offset, &address.to_le_bytes());
         put(out, &mut offset, &[0u8; 56]);
     }
@@ -214,14 +198,9 @@ pub fn write_header_and_commands(
             .map(|section| u64::from(out_secs[section.index()].offset))
             .min()
             .unwrap_or(segments.text_filesize);
-        let cryptsize = segments
-            .text_filesize
-            .checked_sub(cryptoff)
-            .context("encrypted text precedes its payload")?;
-        let cryptoff = u32::try_from(cryptoff)
-            .map_err(|e| int_context(e, "encrypted text offset exceeds u32"))?;
-        let cryptsize = u32::try_from(cryptsize)
-            .map_err(|e| int_context(e, "encrypted text size exceeds u32"))?;
+        let cryptsize = segments.text_filesize.checked_sub(cryptoff).context("encrypted text precedes its payload")?;
+        let cryptoff = u32::try_from(cryptoff).map_err(|e| int_context(e, "encrypted text offset exceeds u32"))?;
+        let cryptsize = u32::try_from(cryptsize).map_err(|e| int_context(e, "encrypted text size exceeds u32"))?;
         for field in [
             bald_macho_types::LC_ENCRYPTION_INFO_64,
             bald_macho_types::ENCRYPTION_INFO_64_CMD_SIZE,
@@ -262,56 +241,30 @@ fn build_mach_header(
 ) -> Result<MachHeader64> {
     // dyld only installs the real thread-local accessor for images advertising
     // descriptors, even when the section contents themselves are correct.
-    let has_tlv = out_secs
-        .iter()
-        .any(|section| section.flags & SECTION_TYPE == S_THREAD_LOCAL_VARIABLES);
+    let has_tlv = out_secs.iter().any(|section| section.flags & SECTION_TYPE == S_THREAD_LOCAL_VARIABLES);
     let dylib = matches!(header.mode, OutputMode::Dylib);
     let tlv_flag = if has_tlv { MH_HAS_TLV_DESCRIPTORS } else { 0 }
-        | if header.weak_defines {
-            MH_WEAK_DEFINES
-        } else {
-            0
-        }
-        | if header.binds_to_weak {
-            MH_BINDS_TO_WEAK
-        } else {
-            0
-        }
-        | if dylib && header.options.app_extension_safe {
-            MH_APP_EXTENSION_SAFE
-        } else {
-            0
-        }
-        | if dylib && header.options.dead_strippable_dylib {
-            MH_DEAD_STRIPPABLE_DYLIB
-        } else {
-            0
-        };
+        | if header.weak_defines { MH_WEAK_DEFINES } else { 0 }
+        | if header.binds_to_weak { MH_BINDS_TO_WEAK } else { 0 }
+        | if dylib && header.options.app_extension_safe { MH_APP_EXTENSION_SAFE } else { 0 }
+        | if dylib && header.options.dead_strippable_dylib { MH_DEAD_STRIPPABLE_DYLIB } else { 0 };
 
     // The historical command counts assumed one data segment. The signed
     // adjustment also handles images with no data segment at all.
-    let data_segment_count = u32::try_from(segments.data_segs.len())
-        .map_err(|e| int_context(e, "Mach-O data-segment count exceeds u32"))?;
+    let data_segment_count =
+        u32::try_from(segments.data_segs.len()).map_err(|e| int_context(e, "Mach-O data-segment count exceeds u32"))?;
     let adjust = |count: u32| -> Result<u32> {
         count
             .checked_sub(1)
             .and_then(|count| count.checked_add(data_segment_count))
             .context("Mach-O load-command count exceeds u32")
     };
-    let dependency_count = u32::try_from(header.dylib_names.len())
-        .map_err(|e| int_context(e, "Mach-O dependency count exceeds u32"))?;
-    let rpath_count = u32::try_from(header.rpaths.len())
-        .map_err(|e| int_context(e, "Mach-O rpath count exceeds u32"))?;
-    let two_level = if header.flat_namespace {
-        0
-    } else {
-        MH_TWOLEVEL
-    };
-    let noundefs = if header.flat_namespace && linkedit.nundef > 0 {
-        0
-    } else {
-        MH_NOUNDEFS
-    };
+    let dependency_count =
+        u32::try_from(header.dylib_names.len()).map_err(|e| int_context(e, "Mach-O dependency count exceeds u32"))?;
+    let rpath_count =
+        u32::try_from(header.rpaths.len()).map_err(|e| int_context(e, "Mach-O rpath count exceeds u32"))?;
+    let two_level = if header.flat_namespace { 0 } else { MH_TWOLEVEL };
+    let noundefs = if header.flat_namespace && linkedit.nundef > 0 { 0 } else { MH_NOUNDEFS };
 
     let (filetype, flags, ncmds) = match header.mode {
         OutputMode::Dylib | OutputMode::Bundle => {
@@ -342,11 +295,7 @@ fn build_mach_header(
         }
         OutputMode::DynamicExecutable => (
             MH_EXECUTE,
-            MH_DYLDLINK
-                | two_level
-                | noundefs
-                | if header.options.no_pie { 0 } else { MH_PIE }
-                | tlv_flag,
+            MH_DYLDLINK | two_level | noundefs | if header.options.no_pie { 0 } else { MH_PIE } | tlv_flag,
             adjust(
                 15u32
                     .checked_add(u32::from(header.chained))
@@ -428,22 +377,8 @@ fn write_segment_commands(
             vmsize: segments.text_vmsize,
             fileoff: 0,
             filesize: segments.text_filesize,
-            maxprot: protections(
-                "__TEXT",
-                (
-                    VM_PROT_READ | VM_PROT_EXECUTE,
-                    VM_PROT_READ | VM_PROT_EXECUTE,
-                ),
-            )
-            .0,
-            initprot: protections(
-                "__TEXT",
-                (
-                    VM_PROT_READ | VM_PROT_EXECUTE,
-                    VM_PROT_READ | VM_PROT_EXECUTE,
-                ),
-            )
-            .1,
+            maxprot: protections("__TEXT", (VM_PROT_READ | VM_PROT_EXECUTE, VM_PROT_READ | VM_PROT_EXECUTE)).0,
+            initprot: protections("__TEXT", (VM_PROT_READ | VM_PROT_EXECUTE, VM_PROT_READ | VM_PROT_EXECUTE)).1,
             flags: 0,
             members: text_out,
         },
@@ -490,27 +425,14 @@ fn present(offset: u32, size: u32) -> u32 {
     if size > 0 { offset } else { 0 }
 }
 
-fn write_dyld_commands(
-    out: &mut [u8],
-    offset: &mut usize,
-    header: &CommandHeader<'_>,
-    linkedit: &CommandLinkedit,
-) {
+fn write_dyld_commands(out: &mut [u8], offset: &mut usize, header: &CommandHeader<'_>, linkedit: &CommandLinkedit) {
     if !header.mode.has_dyld() {
         return;
     }
     if header.chained {
         for (cmd, dataoff, size) in [
-            (
-                LC_DYLD_CHAINED_FIXUPS,
-                linkedit.chained_off,
-                linkedit.chained_size,
-            ),
-            (
-                LC_DYLD_EXPORTS_TRIE,
-                linkedit.export_off,
-                linkedit.export_size,
-            ),
+            (LC_DYLD_CHAINED_FIXUPS, linkedit.chained_off, linkedit.chained_size),
+            (LC_DYLD_EXPORTS_TRIE, linkedit.export_off, linkedit.export_size),
         ] {
             let command = LinkeditDataCommand {
                 cmd,
@@ -576,11 +498,7 @@ fn write_symbol_commands(out: &mut [u8], offset: &mut usize, linkedit: &CommandL
     put(out, offset, bytemuck::bytes_of(&dysymtab));
 }
 
-fn write_dylib_identity(
-    out: &mut [u8],
-    offset: &mut usize,
-    header: &CommandHeader<'_>,
-) -> Result<()> {
+fn write_dylib_identity(out: &mut [u8], offset: &mut usize, header: &CommandHeader<'_>) -> Result<()> {
     if !matches!(header.mode, OutputMode::Dylib) {
         return Ok(());
     }
@@ -605,11 +523,7 @@ fn write_dependencies(out: &mut [u8], offset: &mut usize, header: &CommandHeader
             offset,
             dependency,
             header.dylib_uses.get(index).copied().unwrap_or_default(),
-            header
-                .dylib_versions
-                .get(index)
-                .copied()
-                .unwrap_or((0x1_0000, 0x1_0000)),
+            header.dylib_versions.get(index).copied().unwrap_or((0x1_0000, 0x1_0000)),
         );
     }
     for rpath in &header.rpaths {
@@ -619,13 +533,7 @@ fn write_dependencies(out: &mut [u8], offset: &mut usize, header: &CommandHeader
 
 /// A load command's trailing string, zero-padded to the end of a command of
 /// `cmdsize` bytes whose fixed part is `header_size`.
-fn put_padded_string(
-    out: &mut [u8],
-    offset: &mut usize,
-    value: &[u8],
-    cmdsize: u32,
-    header_size: u32,
-) {
+fn put_padded_string(out: &mut [u8], offset: &mut usize, value: &[u8], cmdsize: u32, header_size: u32) {
     put(out, offset, value);
     for _ in value.len()..(cmdsize - header_size) as usize {
         out[*offset] = 0;
@@ -650,15 +558,10 @@ fn write_uuid_and_build_version(out: &mut [u8], offset: &mut usize, header: &Com
         put(out, offset, &[0; 16]);
     }
 
-    for (platform, minos, sdk) in [
-        Some(header.platform_version),
-        header.options.platform_variant,
-    ]
-    .into_iter()
-    .flatten()
+    for (platform, minos, sdk) in [Some(header.platform_version), header.options.platform_variant].into_iter().flatten()
     {
-        if let Some(command) = bald_macho_types::version_min_command(platform, minos)
-            .filter(|_| header.options.platform_variant.is_none())
+        if let Some(command) =
+            bald_macho_types::version_min_command(platform, minos).filter(|_| header.options.platform_variant.is_none())
         {
             for field in [command, bald_macho_types::VERSION_MIN_CMD_SIZE, minos, sdk] {
                 put(out, offset, &field.to_le_bytes());
@@ -688,11 +591,7 @@ fn write_dynamic_executable_commands(
 ) -> Result<()> {
     const DYLD_PATH: &str = "/usr/lib/dyld";
     let cmdsize = command_string_size(DYLD_PATH, 12, "dynamic-linker path")?;
-    let dylinker = DylinkerCommand {
-        cmd: LC_LOAD_DYLINKER,
-        cmdsize,
-        name_off: 12,
-    };
+    let dylinker = DylinkerCommand { cmd: LC_LOAD_DYLINKER, cmdsize, name_off: 12 };
     put(out, offset, bytemuck::bytes_of(&dylinker));
     put_padded_string(out, offset, DYLD_PATH.as_bytes(), cmdsize, 12);
 
@@ -767,19 +666,8 @@ fn write_segment_with_sects(
     out_secs: &[OutSec],
     segment: &SegmentInputs<'_>,
 ) -> Result<()> {
-    let &SegmentInputs {
-        name,
-        vmaddr,
-        vmsize,
-        fileoff,
-        filesize,
-        maxprot,
-        initprot,
-        flags,
-        members,
-    } = segment;
-    let nsects = u32::try_from(members.len())
-        .map_err(|e| int_context(e, "too many sections in a Mach-O segment"))?;
+    let &SegmentInputs { name, vmaddr, vmsize, fileoff, filesize, maxprot, initprot, flags, members } = segment;
+    let nsects = u32::try_from(members.len()).map_err(|e| int_context(e, "too many sections in a Mach-O segment"))?;
     let cmdsize = nsects
         .checked_mul(80)
         .and_then(|size| size.checked_add(72))
@@ -901,40 +789,24 @@ mod tests {
         let mut output = vec![0u8; 32 + usize::try_from(COMMAND_BYTES).unwrap()];
         write_header_and_commands(&mut output, &static_commands(COMMAND_BYTES), &[], &[]).unwrap();
         assert_eq!(u32::from_le_bytes(output[16..20].try_into().unwrap()), 12);
-        assert_eq!(
-            u32::from_le_bytes(output[20..24].try_into().unwrap()),
-            COMMAND_BYTES
-        );
+        assert_eq!(u32::from_le_bytes(output[20..24].try_into().unwrap()), COMMAND_BYTES);
     }
 
     #[test]
     fn rejects_short_or_mismatched_command_regions() {
         const COMMAND_BYTES: u32 = 616;
-        let error = write_header_and_commands(
-            &mut vec![0u8; 647],
-            &static_commands(COMMAND_BYTES),
-            &[],
-            &[],
-        )
-        .unwrap_err();
+        let error =
+            write_header_and_commands(&mut vec![0u8; 647], &static_commands(COMMAND_BYTES), &[], &[]).unwrap_err();
         assert!(error.to_string().contains("past the"), "{error}");
 
-        let error = write_header_and_commands(
-            &mut vec![0u8; 1024],
-            &static_commands(COMMAND_BYTES - 1),
-            &[],
-            &[],
-        )
-        .unwrap_err();
+        let error =
+            write_header_and_commands(&mut vec![0u8; 1024], &static_commands(COMMAND_BYTES - 1), &[], &[]).unwrap_err();
         assert!(error.to_string().contains("writer emitted"), "{error}");
     }
 
     #[test]
     fn validates_variable_command_string_sizes() {
-        assert_eq!(
-            command_string_size("/usr/lib/dyld", 12, "path").unwrap(),
-            32
-        );
+        assert_eq!(command_string_size("/usr/lib/dyld", 12, "path").unwrap(), 32);
         assert_eq!(command_string_size("libx.dylib", 24, "name").unwrap(), 40);
     }
 }

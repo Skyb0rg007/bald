@@ -2,21 +2,12 @@ use super::*;
 use bald_input_cache_format::CacheOutputIdentity;
 use bald_input_name::MetadataIdentity;
 fn note(path: &str) -> Note {
-    Note {
-        path: path.into(),
-        size: 7,
-        time: NoteTime {
-            mtime_ns: 13,
-            stamp: 2,
-        },
-        content_hash: 19,
-    }
+    Note { path: path.into(), size: 7, time: NoteTime { mtime_ns: 13, stamp: 2 }, content_hash: 19 }
 }
 fn image(notes: &[Note], direct: &[&str]) -> Vec<u8> {
     let misses = ["missing.lib", "warning: retained in order"];
     let tail = CacheHeader::data_offset(0).unwrap();
-    let len = cache_notes_encoded_len(notes.iter().map(|n| &n.path), misses.iter(), direct.iter())
-        .unwrap();
+    let len = cache_notes_encoded_len(notes.iter().map(|n| &n.path), misses.iter(), direct.iter()).unwrap();
     let mut bytes = vec![0; tail + len];
     encode_cache_notes(
         notes.iter().map(|n| CacheNoteRecord {
@@ -36,15 +27,7 @@ fn image(notes: &[Note], direct: &[&str]) -> Vec<u8> {
         entry_count: 0,
         args_hash: 23,
         rename_args_hash: 29,
-        output: CacheOutputIdentity::new(
-            MetadataIdentity {
-                size: 1,
-                mtime_ns: 2,
-                inode: 3,
-                device: 4,
-            },
-            5,
-        ),
+        output: CacheOutputIdentity::new(MetadataIdentity { size: 1, mtime_ns: 2, inode: 3, device: 4 }, 5),
         notes_offset: tail,
         notes_len: len,
         build_id_offset: 0,
@@ -66,11 +49,7 @@ fn apply(data: &mut Vec<u8>, plan: Plan) {
 }
 fn decoded(data: &[u8]) -> (Vec<Note>, Vec<String>, Vec<String>) {
     let h = CacheHeader::decode(data).unwrap();
-    let d = DecodedCacheNotes::decode(
-        &data[h.notes_offset..h.notes_offset + h.notes_len],
-        h.notes_offset,
-    )
-    .unwrap();
+    let d = DecodedCacheNotes::decode(&data[h.notes_offset..h.notes_offset + h.notes_len], h.notes_offset).unwrap();
     let mut c = d.cursor;
     let notes = (0..d.counts.notes)
         .map(|_| {
@@ -78,20 +57,13 @@ fn decoded(data: &[u8]) -> (Vec<Note>, Vec<String>, Vec<String>) {
             Note {
                 path: n.path.into(),
                 size: n.size,
-                time: NoteTime {
-                    mtime_ns: n.mtime_ns,
-                    stamp: n.stamp,
-                },
+                time: NoteTime { mtime_ns: n.mtime_ns, stamp: n.stamp },
                 content_hash: n.content_hash,
             }
         })
         .collect();
-    let misses = (0..d.counts.misses)
-        .map(|_| c.next_path().unwrap().path.to_owned())
-        .collect();
-    let direct = (0..d.counts.direct_inputs)
-        .map(|_| c.next_path().unwrap().path.to_owned())
-        .collect();
+    let misses = (0..d.counts.misses).map(|_| c.next_path().unwrap().path.to_owned()).collect();
+    let direct = (0..d.counts.direct_inputs).map(|_| c.next_path().unwrap().path.to_owned()).collect();
     assert!(c.is_finished());
     (notes, misses, direct)
 }
@@ -104,21 +76,11 @@ fn new_inputs_and_current_paths_replace_complete_manifest_and_keep_routes_invali
     let thin = "/lib/a-member.rcgu.o";
     let mut data = image(&[note(old), note("members.lib")], &[old, "members.lib"]);
     let prefix = data[216..CacheHeader::data_offset(0).unwrap()].to_vec();
-    let plan = rebuild(
-        data.clone(),
-        &[],
-        &[new, added, "members.lib"],
-        &[],
-        &[note(added), note(thin)],
-    )
-    .unwrap();
+    let plan = rebuild(data.clone(), &[], &[new, added, "members.lib"], &[], &[note(added), note(thin)]).unwrap();
     apply(&mut data, plan);
     let (notes, misses, direct) = decoded(&data);
     assert_eq!(
-        notes
-            .iter()
-            .map(|n| n.path.as_str())
-            .collect::<BTreeSet<_>>(),
+        notes.iter().map(|n| n.path.as_str()).collect::<BTreeSet<_>>(),
         BTreeSet::from([new, added, thin, "members.lib"])
     );
     assert_eq!(direct, [new, added, "members.lib"]);
@@ -171,24 +133,16 @@ fn note_repairs_are_preserved_and_corruption_or_aliases_fail_closed() {
     let d = DecodedCacheNotes::decode(&data[h.notes_offset..], h.notes_offset).unwrap();
     let mut cursor = d.cursor;
     let n = cursor.next_note().unwrap();
-    let plan = rebuild(
-        data.clone(),
-        &[(n.size_field_offset, 77u64.to_le_bytes().to_vec())],
-        &["unit.rcgu.o"],
-        &[],
-        &[],
-    )
-    .unwrap();
+    let plan =
+        rebuild(data.clone(), &[(n.size_field_offset, 77u64.to_le_bytes().to_vec())], &["unit.rcgu.o"], &[], &[])
+            .unwrap();
     apply(&mut data, plan);
     assert_eq!(decoded(&data).0[0].size, 77);
     let mut bad = data.clone();
     bad[h.notes_offset + 40] ^= 1;
     assert!(rebuild(bad, &[], &["unit.rcgu.o"], &[], &[]).is_none());
     assert!(rebuild(data.clone(), &[(0, vec![1])], &["unit.rcgu.o"], &[], &[]).is_none());
-    let aliases = [
-        "/tmp/rustcAAAAAA/crate.cgu.1111111.rcgu.o",
-        "/tmp/rustcBBBBBB/crate.cgu.2222222.rcgu.o",
-    ];
+    let aliases = ["/tmp/rustcAAAAAA/crate.cgu.1111111.rcgu.o", "/tmp/rustcBBBBBB/crate.cgu.2222222.rcgu.o"];
     assert!(rebuild(data, &[], &aliases, &[], &[]).is_none());
 }
 #[test]
@@ -220,38 +174,14 @@ fn thin_compiler_names_keep_their_literal_paths_and_survive_direct_retirement() 
     assert_eq!(stable_input_name(loose), stable_input_name(thin));
     let data = image(&[note(loose), note(thin)], &[loose]);
     let mut changed = data.clone();
-    apply(
-        &mut changed,
-        rebuild(data.clone(), &[], &[renamed], &[], &[]).unwrap(),
-    );
+    apply(&mut changed, rebuild(data.clone(), &[], &[renamed], &[], &[]).unwrap());
     assert_eq!(
-        decoded(&changed)
-            .0
-            .iter()
-            .map(|n| n.path.as_str())
-            .collect::<BTreeSet<_>>(),
+        decoded(&changed).0.iter().map(|n| n.path.as_str()).collect::<BTreeSet<_>>(),
         BTreeSet::from([renamed, thin])
     );
     let mut retired = data.clone();
-    apply(
-        &mut retired,
-        rebuild(
-            data,
-            &[],
-            &[],
-            &[stable_input_name(loose).into_owned()],
-            &[],
-        )
-        .unwrap(),
-    );
-    assert_eq!(
-        decoded(&retired)
-            .0
-            .iter()
-            .map(|n| n.path.as_str())
-            .collect::<Vec<_>>(),
-        [thin]
-    );
+    apply(&mut retired, rebuild(data, &[], &[], &[stable_input_name(loose).into_owned()], &[]).unwrap());
+    assert_eq!(decoded(&retired).0.iter().map(|n| n.path.as_str()).collect::<Vec<_>>(), [thin]);
 }
 
 #[test]
@@ -268,14 +198,7 @@ fn archive_records_and_payload_prefix_stay_at_their_original_offsets() {
     header.encode_into(NameHashContext::default().keys(), &mut data);
     seal_notes(&mut data).unwrap();
     let prefix = data[old_tail..tail].to_vec();
-    let plan = rebuild(
-        data.clone(),
-        &[],
-        &["members.lib", "new.rcgu.o"],
-        &[],
-        &[note("new.rcgu.o")],
-    )
-    .unwrap();
+    let plan = rebuild(data.clone(), &[], &["members.lib", "new.rcgu.o"], &[], &[note("new.rcgu.o")]).unwrap();
     apply(&mut data, plan);
     assert_eq!(&data[old_tail..tail], prefix);
     let header = CacheHeader::decode(&data).unwrap();
@@ -294,10 +217,7 @@ fn duplicate_reads_crossing_the_racy_timestamp_window_keep_a_zero_stamp() {
         let plan = rebuild(data.clone(), &[], &[], &[], &[extra]).unwrap();
         let mut next = data;
         apply(&mut next, plan);
-        assert_eq!(
-            decoded(&next).0[0].time.stamp,
-            if first == second { first } else { 0 }
-        );
+        assert_eq!(decoded(&next).0[0].time.stamp, if first == second { first } else { 0 });
     }
     let data = image(&[note("member.o")], &[]);
     let mut extra = note("member.o");

@@ -33,10 +33,7 @@ pub fn configure_optional(companion: &'static str) {
     ENABLED.store(true, Ordering::Relaxed);
     bald_dynamic_library::library::set_optional_process_loader_host(|| {
         static ATTEMPTED: AtomicBool = AtomicBool::new(false);
-        if !ATTEMPTED.swap(true, Ordering::Relaxed)
-            && ELIGIBLE.load(Ordering::Relaxed)
-            && companion_path()?.is_file()
-        {
+        if !ATTEMPTED.swap(true, Ordering::Relaxed) && ELIGIBLE.load(Ordering::Relaxed) && companion_path()?.is_file() {
             exec()?;
         }
         Ok(())
@@ -100,9 +97,7 @@ fn snapshot(arguments: &Arguments) -> Result<std::fs::File> {
 pub unsafe fn replay(arguments: Arguments) -> bald_error::Result<Arguments> {
     let fd = {
         let mut tokens = arguments.iter();
-        let fd = tokens
-            .next()
-            .and_then(|arg| arg.strip_prefix(REPLAY_OPTION));
+        let fd = tokens.next().and_then(|arg| arg.strip_prefix(REPLAY_OPTION));
         if tokens.next().is_some() { None } else { fd }
     };
     let Some(fd) = fd else {
@@ -112,39 +107,28 @@ pub unsafe fn replay(arguments: Arguments) -> bald_error::Result<Arguments> {
         let fd: i32 = fd.parse().context("invalid expanded-argument descriptor")?;
         ensure!(fd >= 3, "expanded arguments require a private descriptor");
         // SAFETY: fcntl checks this inherited fd before transferring ownership.
-        ensure!(
-            unsafe { libc::fcntl(fd, libc::F_GETFD) } >= 0,
-            "closed expanded-argument descriptor"
-        );
+        ensure!(unsafe { libc::fcntl(fd, libc::F_GETFD) } >= 0, "closed expanded-argument descriptor");
         let mut file = unsafe { std::fs::File::from_raw_fd(fd) };
         let mut magic = vec![0; MAGIC.len()];
         file.read_exact(&mut magic)?;
         ensure!(magic == MAGIC, "invalid expanded-argument snapshot");
         let mut data = Vec::new();
         file.read_to_end(&mut data)?;
-        Ok(Arguments::from_expanded(
-            arguments.program().map(ToOwned::to_owned),
-            data,
-        )?)
+        Ok(Arguments::from_expanded(arguments.program().map(ToOwned::to_owned), data)?)
     };
     use bald_error::ResultExt as _;
     restore().with_kind(bald_error::ErrorKind::InvalidInvocation)
 }
 
 fn companion_path() -> Result<std::path::PathBuf> {
-    Ok(
-        std::env::current_exe()?
-            .with_file_name(COMPANION.get().context("configuring plugin host")?),
-    )
+    Ok(std::env::current_exe()?.with_file_name(COMPANION.get().context("configuring plugin host")?))
 }
 
 fn exec() -> Result<()> {
     let current = std::env::current_exe().context("locating linker executable")?;
     let host = current.with_file_name(COMPANION.get().context("configuring plugin host")?);
     ensure!(host != current, "plugin host must differ from the frontend");
-    let arguments = ARGUMENTS
-        .get()
-        .context("retaining original linker arguments")?;
+    let arguments = ARGUMENTS.get().context("retaining original linker arguments")?;
     let snapshot = snapshot(arguments)?;
     let mut command = std::process::Command::new(&host);
     command.arg(format!("{REPLAY_OPTION}{}", snapshot.as_raw_fd()));
@@ -162,14 +146,7 @@ fn exec() -> Result<()> {
     .iter()
     .all(|key| std::env::var_os(key).is_none())
     {
-        command.env(
-            "MIMALLOC_ARENA_EAGER_COMMIT",
-            if SERIAL_LTO.load(Ordering::Relaxed) {
-                "2"
-            } else {
-                "0"
-            },
-        );
+        command.env("MIMALLOC_ARENA_EAGER_COMMIT", if SERIAL_LTO.load(Ordering::Relaxed) { "2" } else { "0" });
     }
     if let Some(program) = arguments.program() {
         command.arg0(program);
@@ -211,16 +188,13 @@ mod tests {
             "".to_owned(),
         ];
         let data: Vec<u8> = tokens.iter().flat_map(|s| s.bytes().chain([0])).collect();
-        let arguments =
-            bald_response::Arguments::from_expanded(Some("LiNk.ExE".into()), data).unwrap();
+        let arguments = bald_response::Arguments::from_expanded(Some("LiNk.ExE".into()), data).unwrap();
         let file = super::snapshot(&arguments).unwrap();
         let fd = file.into_raw_fd();
         let command = format!("{}{fd}\0", super::REPLAY_OPTION).into_bytes();
         // SAFETY: into_raw_fd transferred ownership of the snapshot descriptor.
         let restored = unsafe {
-            super::replay(
-                bald_response::Arguments::from_expanded(Some("LiNk.ExE".into()), command).unwrap(),
-            )
+            super::replay(bald_response::Arguments::from_expanded(Some("LiNk.ExE".into()), command).unwrap())
         }
         .unwrap();
         assert_eq!(restored.iter().collect::<Vec<_>>(), tokens);

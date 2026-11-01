@@ -11,11 +11,7 @@ fn check(names: &[String], gnu: bool, metadata: usize, thin: bool) {
         table.extend_from_slice(name.as_bytes());
         table.extend_from_slice(if gnu { b"/\n" } else { b"\0" });
     }
-    let mut bytes = if thin {
-        b"!<thin>\n".to_vec()
-    } else {
-        b"!<arch>\n".to_vec()
-    };
+    let mut bytes = if thin { b"!<thin>\n".to_vec() } else { b"!<arch>\n".to_vec() };
     for _ in 0..metadata {
         archive_member(&mut bytes, "//", &table);
     }
@@ -23,25 +19,13 @@ fn check(names: &[String], gnu: bool, metadata: usize, thin: bool) {
     for (i, offset) in offsets.into_iter().enumerate() {
         positions.push(bytes.len() as u64);
         let start = bytes.len();
-        archive_member(
-            &mut bytes,
-            &format!("/{offset}"),
-            format!("payload_{i}").as_bytes(),
-        );
+        archive_member(&mut bytes, &format!("/{offset}"), format!("payload_{i}").as_bytes());
         if thin {
             bytes.truncate(start + 60);
         }
     }
-    let stable: Vec<Cow<'_, str>> = names
-        .iter()
-        .map(|name| {
-            if thin {
-                Cow::Borrowed(name.as_str())
-            } else {
-                stable_input_name(name)
-            }
-        })
-        .collect();
+    let stable: Vec<Cow<'_, str>> =
+        names.iter().map(|name| if thin { Cow::Borrowed(name.as_str()) } else { stable_input_name(name) }).collect();
     let mut counts = BTreeMap::new();
     for name in &stable {
         *counts.entry(name.as_ref()).or_insert(0usize) += 1;
@@ -62,10 +46,7 @@ fn check(names: &[String], gnu: bool, metadata: usize, thin: bool) {
             assert!(matches!(actual, Cow::Borrowed(_)));
         } else {
             assert_eq!(actual.as_ref(), expected.as_ref());
-            assert_eq!(
-                matches!(actual, Cow::Owned(_)),
-                matches!(expected, Cow::Owned(_))
-            );
+            assert_eq!(matches!(actual, Cow::Owned(_)), matches!(expected, Cow::Owned(_)));
         }
         assert_eq!(archive.members[i + metadata].0, positions[i]);
         match &archive.members[i + metadata].1 {
@@ -131,23 +112,13 @@ fn raw_regular_member_labels_do_not_reject_byte_named_import_libraries() {
         archive_member(&mut bytes, "//", &[name.as_slice(), terminator].concat());
         archive_member(&mut bytes, "/0", b"payload");
         let archive = Archive::parse(&bytes).unwrap();
-        assert_eq!(
-            bald_input_file_name::decode(&archive.names[1]).as_ref(),
-            name
-        );
+        assert_eq!(bald_input_file_name::decode(&archive.names[1]).as_ref(), name);
         assert!(matches!(archive.members[1].1, Member::Coff(b"payload")));
     }
     let mut bytes = b"!<arch>\n".to_vec();
-    archive_member(
-        &mut bytes,
-        &format!("#1/{}", name.len()),
-        &[name.as_slice(), b"payload"].concat(),
-    );
+    archive_member(&mut bytes, &format!("#1/{}", name.len()), &[name.as_slice(), b"payload"].concat());
     let archive = Archive::parse(&bytes).unwrap();
-    assert_eq!(
-        bald_input_file_name::decode(&archive.names[0]).as_ref(),
-        name
-    );
+    assert_eq!(bald_input_file_name::decode(&archive.names[0]).as_ref(), name);
     assert!(matches!(archive.members[0].1, Member::Coff(b"payload")));
 }
 
@@ -162,14 +133,9 @@ fn thin_external_paths_preserve_raw_bytes_and_do_not_alias_unicode_labels() {
         archive_member(&mut bytes, "/0", b"external");
         bytes.truncate(at + 60);
         let archive = Archive::parse(&bytes).unwrap();
-        let Member::Thin(path) = &archive.members[1].1 else {
-            panic!("not thin")
-        };
+        let Member::Thin(path) = &archive.members[1].1 else { panic!("not thin") };
         assert_eq!(path.as_os_str().as_bytes(), name);
-        assert_eq!(
-            bald_input_file_name::decode(&archive.names[1]).as_ref(),
-            name
-        );
+        assert_eq!(bald_input_file_name::decode(&archive.names[1]).as_ref(), name);
         assert_ne!(archive.names[1], String::from_utf8_lossy(name));
     }
 }
@@ -187,9 +153,7 @@ fn short_thin_raw_paths_and_distinct_raw_labels_are_lossless() {
     }
     let archive = Archive::parse(&bytes).unwrap();
     for (index, byte) in [0xff, 0xc3].into_iter().enumerate() {
-        let Member::Thin(path) = &archive.members[index].1 else {
-            panic!("not thin")
-        };
+        let Member::Thin(path) = &archive.members[index].1 else { panic!("not thin") };
         assert_eq!(path.as_os_str().as_bytes(), &[b'a', byte, b'o', b'b', b'j']);
     }
     assert_ne!(archive.names[0], archive.names[1]);

@@ -3,10 +3,7 @@ use bald_pe_resolve_target::{RelocTargetContext, resolve_name};
 use rustc_hash::{FxHashMap, FxHashSet};
 #[test]
 fn full_width_maximum_and_forced_missing_have_distinct_status() {
-    let absolutes = FxHashMap::from_iter([
-        (b"real".as_slice(), u64::MAX),
-        (b"missing".as_slice(), u64::MAX),
-    ]);
+    let absolutes = FxHashMap::from_iter([(b"real".as_slice(), u64::MAX), (b"missing".as_slice(), u64::MAX)]);
     let unresolved = FxHashSet::from_iter([b"missing".as_slice()]);
     let context = RelocTargetContext {
         objects: &[],

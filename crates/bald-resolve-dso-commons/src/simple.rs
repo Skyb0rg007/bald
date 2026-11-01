@@ -5,11 +5,7 @@ use bald_input_types::{DsoId, FileRef, GlobalId};
 use bald_resolve_types::{Definition, DynamicSource, PositionalHistory, RANK_UNDEF, Resolution};
 
 /// Bind the history-free case directly, leaving contextual collisions to replay.
-pub fn bind(
-    resolution: &mut Resolution<'_>,
-    dsos: &[SharedObject<'_>],
-    files: &[FileRef<'_>],
-) -> bool {
+pub fn bind(resolution: &mut Resolution<'_>, dsos: &[SharedObject<'_>], files: &[FileRef<'_>]) -> bool {
     let [provider] = dsos else { return false };
     if provider.as_needed || !resolution.positional_history.is_empty() {
         return false;
@@ -17,9 +13,7 @@ pub fn bind(
     // A weak definition read after COMMON can lose without entering history.
     // Check the native inputs too before mutating any global.
     if files.iter().any(|file| {
-        file.symbols[file.first_global..]
-            .iter()
-            .any(|symbol| !symbol.is_undef() && symbol.binding() == STB_WEAK)
+        file.symbols[file.first_global..].iter().any(|symbol| !symbol.is_undef() && symbol.binding() == STB_WEAK)
     }) {
         return false;
     }
@@ -38,21 +32,12 @@ pub fn bind(
         let id = GlobalId::from_usize_unchecked(index);
         global.def = Definition::Dynamic {
             source: DynamicSource::provider(DsoId::from_usize_unchecked(0)),
-            sym_type: if symbol.sym_type == STT_NOTYPE {
-                STT_OBJECT
-            } else {
-                symbol.import_type()
-            },
+            sym_type: if symbol.sym_type == STT_NOTYPE { STT_OBJECT } else { symbol.import_type() },
             size: symbol.size,
             weak: false,
         };
         global.rank = RANK_UNDEF;
-        resolution
-            .positional_history
-            .push(PositionalHistory::CommonDefinition {
-                global: id,
-                copy_alignment: 0,
-            });
+        resolution.positional_history.push(PositionalHistory::CommonDefinition { global: id, copy_alignment: 0 });
         resolution.strong_dynamic_references.push(id);
     }
     !deferred

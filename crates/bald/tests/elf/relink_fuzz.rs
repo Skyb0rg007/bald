@@ -112,10 +112,7 @@ impl Elf {
             command.arg(format!("-Wl,{flag}"));
         }
         if spec.config.order.is_some() {
-            command.arg(format!(
-                "-Wl,--symbol-ordering-file={}/order.txt",
-                spec.aux.display()
-            ));
+            command.arg(format!("-Wl,--symbol-ordering-file={}/order.txt", spec.aux.display()));
         }
         if spec.config.script > 0 {
             command.arg(spec.aux.join("fuzz.ld"));
@@ -148,16 +145,7 @@ impl Format for Elf {
     }
 
     fn compile(&self, source: &Path, object: &Path, flags: &[&str]) -> Result<(), String> {
-        checked(
-            self.gcc()
-                .args(["-c", self.pic()])
-                .args(flags)
-                .arg(source)
-                .arg("-o")
-                .arg(object),
-            120,
-        )
-        .map(drop)
+        checked(self.gcc().args(["-c", self.pic()]).args(flags).arg(source).arg("-o").arg(object), 120).map(drop)
     }
 
     fn archive(&self, archive: &Path, members: &[PathBuf]) -> Result<(), String> {
@@ -177,11 +165,7 @@ impl Format for Elf {
     }
 
     fn version_variants(&self) -> u32 {
-        if self.shape == Shape::Static {
-            0
-        } else {
-            VERSION_SCRIPTS.len() as u32
-        }
+        if self.shape == Shape::Static { 0 } else { VERSION_SCRIPTS.len() as u32 }
     }
 
     fn write_aux(&self, spec: &Spec) -> Result<(), String> {
@@ -204,10 +188,7 @@ impl Format for Elf {
         let mut run = LinkRun::default();
         let mut command = self.driver(spec, cache);
         if spec.config.version > 0 {
-            command.arg(format!(
-                "-Wl,--version-script={}/version.map",
-                spec.aux.display()
-            ));
+            command.arg(format!("-Wl,--version-script={}/version.map", spec.aux.display()));
         }
         command.arg(spec.hub).args(spec.objects).args(spec.archive);
         match self.shape {
@@ -239,13 +220,7 @@ impl Format for Elf {
 
     /// A re-placing patch's output matches a full link in behaviour, not
     /// in bytes, until a full link lays the image out afresh.
-    fn compare(
-        &self,
-        live: &Path,
-        scratch: &Path,
-        verdicts: &[&str],
-        _spec: &Spec,
-    ) -> Result<Same, String> {
+    fn compare(&self, live: &Path, scratch: &Path, verdicts: &[&str], _spec: &Spec) -> Result<Same, String> {
         let bytes = bytes_equal(live, scratch);
         if bytes.is_ok() || !verdicts.iter().any(|v| *v == "replace" || *v == "diverged") {
             return bytes.map(|()| Same::Bytes);
@@ -268,10 +243,7 @@ impl Format for Elf {
 }
 
 fn host(shape: Shape) -> Option<Elf> {
-    if !elf_x86_64_host()
-        || !available("gcc")
-        || (shape == Shape::Static && !glibc_static_available())
-    {
+    if !elf_x86_64_host() || !available("gcc") || (shape == Shape::Static && !glibc_static_available()) {
         eprintln!("skipping: needs an x86-64 host with gcc and glibc");
         return None;
     }

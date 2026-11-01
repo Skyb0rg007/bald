@@ -35,9 +35,7 @@ fn observations<'a, 'link, T: ExtractionInput<'link>>(
                 for symbol in syms {
                     let (name, reference) = match symbol {
                         LazySym::StrongUndef(name) | LazySym::WeakUndef(name) => (*name, true),
-                        LazySym::Def(name) | LazySym::StrongDef(name) | LazySym::Common(name) => {
-                            (*name, false)
-                        }
+                        LazySym::Def(name) | LazySym::StrongDef(name) | LazySym::Common(name) => (*name, false),
                     };
                     if wanted.contains(name) {
                         if reference {
@@ -52,11 +50,7 @@ fn observations<'a, 'link, T: ExtractionInput<'link>>(
                 for name in dso.defs.keys().filter(|name| wanted.contains(**name)) {
                     defs.insert(name.to_vec());
                 }
-                for (name, _) in dso
-                    .strong_undefs
-                    .iter()
-                    .filter(|(name, _)| wanted.contains(*name))
-                {
+                for (name, _) in dso.strong_undefs.iter().filter(|(name, _)| wanted.contains(*name)) {
                     refs.entry(name.to_vec()).or_insert(index + 1);
                 }
             }
@@ -68,17 +62,9 @@ fn observations<'a, 'link, T: ExtractionInput<'link>>(
 /// Do not perform a provisional selection unless a PROVIDE's RHS has reads
 /// and some actual input or mandatory expression can demand its name.
 /// Most links, including scripts with unreferenced defaults, stay one pass.
-pub fn needs_expansion<'link, T: ExtractionInput<'link>>(
-    files: &[T],
-    undefined: &[Name],
-    plan: &Plan,
-) -> bool {
-    let wanted: FxHashSet<_> = plan
-        .provides
-        .iter()
-        .filter(|p| !p.reads.is_empty())
-        .map(|p| p.name.as_bytes())
-        .collect();
+pub fn needs_expansion<'link, T: ExtractionInput<'link>>(files: &[T], undefined: &[Name], plan: &Plan) -> bool {
+    let wanted: FxHashSet<_> =
+        plan.provides.iter().filter(|p| !p.reads.is_empty()).map(|p| p.name.as_bytes()).collect();
     if wanted.is_empty() {
         return false;
     }
@@ -125,9 +111,7 @@ pub fn expand<'link, T: ExtractionInput<'link>>(
         let mut changed = false;
         for (index, provide) in plan.provides.iter().enumerate() {
             if !active[index]
-                && refs
-                    .get(provide.name.as_bytes())
-                    .is_some_and(|&position| plan.lld || position <= provide.position)
+                && refs.get(provide.name.as_bytes()).is_some_and(|&position| plan.lld || position <= provide.position)
                 && !defs.contains(provide.name.as_bytes())
             {
                 active[index] = true;
@@ -166,16 +150,11 @@ pub fn seed<'link, 'table>(
         let Some(target) = lazy.entry_by_name(keys, read.name.as_bytes()) else {
             continue;
         };
-        let mut queued = bald_resolve_extract_queue::QueueEntry::reference_from(
-            lazy,
-            target,
-            read.scan_position,
-        );
+        let mut queued = bald_resolve_extract_queue::QueueEntry::reference_from(lazy, target, read.scan_position);
         queued.blocked |= lazy.order().backward(queued.target(), read.scan_position);
         seed.queue.push(queued);
         if want_why {
-            seed.names
-                .push(storage.retain(read.name.clone().into_bytes()));
+            seed.names.push(storage.retain(read.name.clone().into_bytes()));
         }
     }
 }

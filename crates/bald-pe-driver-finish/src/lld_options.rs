@@ -4,11 +4,7 @@ use bald_args_pe::PeArgs;
 use bald_coff::CoffObject;
 /// `/FUNCTIONPADMIN`: the padding, given to every object compiled for hot
 /// patching (an S_COMPILE3 record with the HotPatch flag), as lld-link pads.
-pub fn function_padding(
-    objects: &mut [CoffObject<'_>],
-    pe_args: &PeArgs,
-    machine: u16,
-) -> Result<u32> {
+pub fn function_padding(objects: &mut [CoffObject<'_>], pe_args: &PeArgs, machine: u16) -> Result<u32> {
     let arm64 = machine == bald_coff_types::IMAGE_FILE_MACHINE_ARM64;
     let padding = match pe_args.function_pad_min {
         None => 0,
@@ -41,16 +37,8 @@ fn hot_patchable(object: &CoffObject<'_>) -> bool {
     const DEBUG_S_SYMBOLS: u32 = 0xf1;
     const S_COMPILE3: u16 = 0x113c;
     const HOT_PATCH: u32 = 1 << 14;
-    let u16_at = |bytes: &[u8], at: usize| {
-        bytes
-            .get(at..at + 2)
-            .map(|b| u16::from_le_bytes([b[0], b[1]]))
-    };
-    let u32_at = |bytes: &[u8], at: usize| {
-        bytes
-            .get(at..at + 4)
-            .map(|b| u32::from_le_bytes([b[0], b[1], b[2], b[3]]))
-    };
+    let u16_at = |bytes: &[u8], at: usize| bytes.get(at..at + 2).map(|b| u16::from_le_bytes([b[0], b[1]]));
+    let u32_at = |bytes: &[u8], at: usize| bytes.get(at..at + 4).map(|b| u32::from_le_bytes([b[0], b[1], b[2], b[3]]));
     for (index, section) in object.sections.iter().enumerate() {
         if object.section_name_at(index) != b".debug$S" {
             continue;
@@ -62,15 +50,12 @@ fn hot_patchable(object: &CoffObject<'_>) -> bool {
             let end = start.saturating_add(len as usize).min(data.len());
             if kind == DEBUG_S_SYMBOLS {
                 let mut record = start;
-                while let (Some(size), Some(record_kind)) =
-                    (u16_at(data, record), u16_at(data, record + 2))
-                {
+                while let (Some(size), Some(record_kind)) = (u16_at(data, record), u16_at(data, record + 2)) {
                     if record + 2 + usize::from(size) > end || size < 2 {
                         break;
                     }
                     if record_kind == S_COMPILE3 {
-                        return u32_at(data, record + 4)
-                            .is_some_and(|flags| flags & HOT_PATCH != 0);
+                        return u32_at(data, record + 4).is_some_and(|flags| flags & HOT_PATCH != 0);
                     }
                     record += 2 + usize::from(size);
                 }
@@ -114,11 +99,7 @@ pub fn dll_characteristics(pe_args: &PeArgs, dll: bool, ld_lld: bool) -> u16 {
     if pe_args.integrity_check {
         bits |= 0x0080; // FORCE_INTEGRITY
     }
-    if (!dll || !(pe_args.lld_link || ld_lld))
-        && pe_args
-            .terminal_server_aware
-            .unwrap_or(pe_args.lld_link || ld_lld)
-    {
+    if (!dll || !(pe_args.lld_link || ld_lld)) && pe_args.terminal_server_aware.unwrap_or(pe_args.lld_link || ld_lld) {
         bits |= 0x8000; // TERMINAL_SERVER_AWARE
     }
     if !pe_args.lld_link && !ld_lld && pe_args.no_seh {
@@ -136,14 +117,9 @@ pub fn pdb_environment(
     source_path: Option<&std::path::Path>,
     inputs: &[bald_args_common::Input<'_>],
 ) -> [String; 4] {
-    let cwd = std::env::current_dir().map_or_else(
-        |_| String::new(),
-        |cwd| bald_input_file_name::of_path(&cwd).into_owned(),
-    );
-    let base = source_path.map_or_else(
-        || cwd.clone(),
-        |path| bald_input_file_name::of_path(path).into_owned(),
-    );
+    let cwd =
+        std::env::current_dir().map_or_else(|_| String::new(), |cwd| bald_input_file_name::of_path(&cwd).into_owned());
+    let base = source_path.map_or_else(|| cwd.clone(), |path| bald_input_file_name::of_path(path).into_owned());
     let exe = std::env::args_os()
         .next()
         .map(|path| bald_input_file_name::encode(path.as_encoded_bytes()).into_owned())
@@ -161,10 +137,9 @@ pub fn pdb_environment(
     let option = |arg: &&str| {
         const PROCESS: [&str; 5] = ["--no-fork", "--fork", "--stats", "--perf", "--threads"];
         !inputs.contains(arg)
-            && !PROCESS.iter().any(|control| {
-                arg.strip_prefix(control)
-                    .is_some_and(|rest| rest.is_empty() || rest.starts_with('='))
-            })
+            && !PROCESS
+                .iter()
+                .any(|control| arg.strip_prefix(control).is_some_and(|rest| rest.is_empty() || rest.starts_with('=')))
     };
     let command = bald_response::Arguments::load()
         .map(|arguments| bald_pe_write_types::pdb_command_line(arguments.iter(), option))

@@ -10,8 +10,7 @@ use bald_elf_replace_plan::{Areas, Old, Plan, Slot};
 use bald_elf_replace_reloc::{Context, Dynamic};
 use bald_elf_replace_state::{Area, Name, State};
 use bald_elf_types::{
-    R_X86_64_64, R_X86_64_GLOB_DAT, R_X86_64_RELATIVE, SHF_ALLOC, SHF_EXECINSTR, SHF_TLS,
-    SHF_WRITE, SHT_NOBITS,
+    R_X86_64_64, R_X86_64_GLOB_DAT, R_X86_64_RELATIVE, SHF_ALLOC, SHF_EXECINSTR, SHF_TLS, SHF_WRITE, SHT_NOBITS,
 };
 
 pub struct Applied {
@@ -29,11 +28,7 @@ struct Span {
 impl Span {
     fn new(area: Area, end: u64, fill: u8) -> Self {
         let start = area.vaddr + area.used;
-        Self {
-            area,
-            start,
-            bytes: vec![fill; usize::try_from(end - start).unwrap_or(0)],
-        }
+        Self { area, start, bytes: vec![fill; usize::try_from(end - start).unwrap_or(0)] }
     }
     fn holds(&self, address: u64) -> bool {
         self.start <= address && address < self.start + self.bytes.len() as u64
@@ -42,18 +37,8 @@ impl Span {
 
 pub fn dynamic(address: u64, value: Dynamic) -> Rela {
     match value {
-        Dynamic::Relative(addend) => Rela {
-            offset: address,
-            sym: 0,
-            kind: R_X86_64_RELATIVE,
-            addend,
-        },
-        Dynamic::Symbolic(sym, addend) => Rela {
-            offset: address,
-            sym,
-            kind: R_X86_64_64,
-            addend,
-        },
+        Dynamic::Relative(addend) => Rela { offset: address, sym: 0, kind: R_X86_64_RELATIVE, addend },
+        Dynamic::Symbolic(sym, addend) => Rela { offset: address, sym, kind: R_X86_64_64, addend },
     }
 }
 
@@ -67,12 +52,8 @@ pub fn apply(
     options: &bald_elf_replace_plan::Options,
     writes: &mut Writes,
 ) -> Result<Applied, String> {
-    let context = Context {
-        pie: options.pie,
-        relax: options.relax,
-        lld: options.lld,
-        tls_end: image.tls.map(|tls| tls.end),
-    };
+    let context =
+        Context { pie: options.pie, relax: options.relax, lld: options.lld, tls_end: image.tls.map(|tls| tls.end) };
     let mut spans = [
         Span::new(state.code, areas.code.next, 0xcc),
         Span::new(state.rodata, areas.rodata.next, 0),
@@ -90,10 +71,7 @@ pub fn apply(
         }
         if let Some(span) = spans.iter_mut().find(|s| s.holds(address)) {
             let at = usize::try_from(address - span.start).map_err(|_| "bad address")?;
-            span.bytes
-                .get_mut(at..at + bytes.len())
-                .ok_or("a section overruns its segment")?
-                .copy_from_slice(bytes);
+            span.bytes.get_mut(at..at + bytes.len()).ok_or("a section overruns its segment")?.copy_from_slice(bytes);
         } else {
             writes.put(offset_of(address)?, bytes.to_vec());
         }
@@ -102,11 +80,7 @@ pub fn apply(
     // Code nothing runs any more traps, as the full link's padding does.
     for &(start, size, executable) in &plan.freed {
         if executable {
-            put(
-                writes,
-                start,
-                &vec![0xcc; usize::try_from(size).unwrap_or(0)],
-            )?;
+            put(writes, start, &vec![0xcc; usize::try_from(size).unwrap_or(0)])?;
         }
     }
     let mut dynamics = Vec::new();
@@ -143,14 +117,11 @@ pub fn apply(
                             && address < s.vaddr.saturating_add(s.filesz)
                     })
                     .map_or(0, |s| (s.vaddr + s.filesz - address).min(section.size));
-                let size =
-                    usize::try_from(backed).map_err(|_| "zero-filled section is too large")?;
+                let size = usize::try_from(backed).map_err(|_| "zero-filled section is too large")?;
                 put(writes, address, &vec![0; size])?;
                 continue;
             }
-            let mut bytes = (object.elf.bytes(i))
-                .ok_or("a section is malformed")?
-                .to_vec();
+            let mut bytes = (object.elf.bytes(i)).ok_or("a section is malformed")?.to_vec();
             let executable = section.flags & SHF_EXECINSTR != 0;
             for rela in object.applied_relocations_of(i) {
                 let target = laid
@@ -188,18 +159,12 @@ pub fn apply(
             Slot::Absolute(value) => put(writes, at, &value.to_le_bytes())?,
             Slot::Import(sym) => {
                 put(writes, at, &[0; 8])?;
-                dynamics.push(Rela {
-                    offset: at,
-                    sym,
-                    kind: R_X86_64_GLOB_DAT,
-                    addend: 0,
-                });
+                dynamics.push(Rela { offset: at, sym, kind: R_X86_64_GLOB_DAT, addend: 0 });
             }
         }
     }
     for &(at, slot) in &plan.stubs {
-        let rel =
-            i32::try_from(slot as i64 - (at as i64 + 6)).map_err(|_| "a stub is out of range")?;
+        let rel = i32::try_from(slot as i64 - (at as i64 + 6)).map_err(|_| "a stub is out of range")?;
         let mut stub = vec![0xff, 0x25];
         stub.extend_from_slice(&rel.to_le_bytes());
         stub.extend_from_slice(&[0xcc, 0xcc]);
@@ -207,13 +172,8 @@ pub fn apply(
     }
     for &(at, to) in &plan.thunks {
         let prefix = if image.ibt { 4 } else { 0 };
-        let rel = i32::try_from(to as i64 - (at as i64 + prefix + 5))
-            .map_err(|_| "a thunk is out of range")?;
-        let mut thunk = if image.ibt {
-            vec![0xf3, 0x0f, 0x1e, 0xfa]
-        } else {
-            Vec::new()
-        };
+        let rel = i32::try_from(to as i64 - (at as i64 + prefix + 5)).map_err(|_| "a thunk is out of range")?;
+        let mut thunk = if image.ibt { vec![0xf3, 0x0f, 0x1e, 0xfa] } else { Vec::new() };
         thunk.push(0xe9);
         thunk.extend_from_slice(&rel.to_le_bytes());
         put(writes, at, &thunk)?;
@@ -260,22 +220,16 @@ pub fn record(
         ranges.extend_from_slice(&changed.old.ranges);
         let mut entries: Vec<(u64, u64)> = (present.iter())
             .map(|(&i, &address)| (i as u64, address))
-            .chain((0..laid.live.len()).filter_map(|i| {
-                laid.address[i]
-                    .filter(|_| laid.live[i])
-                    .map(|a| (i as u64, a))
-            }))
+            .chain((0..laid.live.len()).filter_map(|i| laid.address[i].filter(|_| laid.live[i]).map(|a| (i as u64, a))))
             .collect();
         entries.sort_unstable();
         entries
     });
     // A moved function's old slot holds its thunk: the object still owns it.
     for pinned in plan.defined[k].values() {
-        let inside = |&(start, size, _): &(u64, u64, bool)| {
-            start <= pinned.address && pinned.address < start + size.max(1)
-        };
-        let thread_local = (tls.iter())
-            .any(|&(at, size)| at <= pinned.address && pinned.address < at + size.max(1));
+        let inside =
+            |&(start, size, _): &(u64, u64, bool)| start <= pinned.address && pinned.address < start + size.max(1);
+        let thread_local = (tls.iter()).any(|&(at, size)| at <= pinned.address && pinned.address < at + size.max(1));
         if !ranges.iter().any(inside) && !thread_local {
             ranges.push((pinned.address, pinned.room, pinned.function));
         }
@@ -305,9 +259,7 @@ pub fn record(
                 let base = laid.address.get(symbol.shndx as usize).copied().flatten()?;
                 let name = object.symbol_name(i);
                 (symbol.binding() == bald_elf_types::STB_LOCAL
-                    || plan.defined[k]
-                        .get(name)
-                        .is_some_and(|p| p.address != base + symbol.value))
+                    || plan.defined[k].get(name).is_some_and(|p| p.address != base + symbol.value))
                 .then(|| name.to_vec())
             })
             .collect(),
@@ -317,16 +269,11 @@ pub fn record(
             .iter()
             .enumerate()
             .filter(|(_, s)| {
-                s.binding() != bald_elf_types::STB_LOCAL
-                    && s.shndx == u32::from(bald_elf_types::SHN_UNDEF)
+                s.binding() != bald_elf_types::STB_LOCAL && s.shndx == u32::from(bald_elf_types::SHN_UNDEF)
             })
             .map(|(i, _)| object.symbol_name(i).to_vec())
             .collect(),
-        debug: if present.is_some() {
-            changed.old.debug.clone()
-        } else {
-            debug
-        },
+        debug: if present.is_some() { changed.old.debug.clone() } else { debug },
         present,
     }
 }

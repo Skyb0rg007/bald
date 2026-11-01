@@ -14,17 +14,11 @@ fn nested_frontend_grammar() {
     }
     for inner in ["SORT_BY_NAME", "SORT_NONE", "SORT_BY_ALIGNMENT", "REVERSE"] {
         assert!(section(&words(&["SORT_NONE", inner]), true).is_ok());
-        assert_eq!(
-            section(&words(&["SORT_NONE", inner]), false).is_ok(),
-            inner == "REVERSE"
-        );
+        assert_eq!(section(&words(&["SORT_NONE", inner]), false).is_ok(), inner == "REVERSE");
     }
     assert_eq!(
         section(&words(&["REVERSE", "SORT_BY_NAME"]), true).unwrap(),
-        SortKind::Lld {
-            outer: SectionOrder::Reverse,
-            inner: Some(SectionOrder::Name)
-        }
+        SortKind::Lld { outer: SectionOrder::Reverse, inner: Some(SectionOrder::Name) }
     );
 }
 
@@ -35,24 +29,12 @@ fn command_line_sorts_never_touch_sort_none_patterns() {
             assert_eq!(with_command_line(kind, true, by_alignment), kind);
         }
     }
-    assert_eq!(
-        with_command_line(SortKind::None, false, true),
-        SortKind::ByAlignment
-    );
-    assert_eq!(
-        with_command_line(SortKind::ByAlignmentWithReverse, false, false),
-        SortKind::ByAlignmentThenNameReverse
-    );
-    let lld = SortKind::Lld {
-        outer: SectionOrder::Reverse,
-        inner: None,
-    };
+    assert_eq!(with_command_line(SortKind::None, false, true), SortKind::ByAlignment);
+    assert_eq!(with_command_line(SortKind::ByAlignmentWithReverse, false, false), SortKind::ByAlignmentThenNameReverse);
+    let lld = SortKind::Lld { outer: SectionOrder::Reverse, inner: None };
     assert_eq!(
         with_command_line(lld, false, false),
-        SortKind::Lld {
-            outer: SectionOrder::Reverse,
-            inner: Some(SectionOrder::Name)
-        }
+        SortKind::Lld { outer: SectionOrder::Reverse, inner: Some(SectionOrder::Name) }
     );
 }
 
@@ -60,11 +42,7 @@ fn command_line_sorts_never_touch_sort_none_patterns() {
 fn the_summary_is_the_first_sorted_pattern() {
     assert_eq!(summary(&[]), SortKind::None);
     assert_eq!(
-        summary(&[
-            (SortKind::None, true),
-            (SortKind::ByAlignment, false),
-            (SortKind::ByName, false)
-        ]),
+        summary(&[(SortKind::None, true), (SortKind::ByAlignment, false), (SortKind::ByName, false)]),
         SortKind::ByAlignment
     );
 }

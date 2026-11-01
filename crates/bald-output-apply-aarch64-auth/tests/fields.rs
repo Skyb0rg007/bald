@@ -15,10 +15,7 @@ fn input(rtype: u32, slot: u64) -> ApplyInput {
 }
 fn encode(rtype: u32, opcode: u32, slot: u64) -> u32 {
     let mut bytes = opcode.to_le_bytes();
-    apply::<false>(&mut bytes, input(rtype, slot), &|s| {
-        anyhow::anyhow!(s.to_owned())
-    })
-    .unwrap();
+    apply::<false>(&mut bytes, input(rtype, slot), &|s| anyhow::anyhow!(s.to_owned())).unwrap();
     u32::from_le_bytes(bytes)
 }
 #[test]
@@ -32,10 +29,7 @@ fn authenticated_address_forms_encode_the_slot_not_the_symbol() {
     let literal = encode(588, 0x58000004, slot);
     assert_eq!(((literal >> 5) & 0x7ffff) << 2, slot as u32 - 0x10000);
     let adr = encode(594, 0x10000003, slot);
-    assert_eq!(
-        ((adr >> 29) & 3) | (((adr >> 5) & 0x7ffff) << 2),
-        slot as u32 - 0x10000
-    );
+    assert_eq!(((adr >> 29) & 3) | (((adr >> 5) & 0x7ffff) << 2), slot as u32 - 0x10000);
 }
 #[test]
 fn auth_tls_descriptors_do_not_relax_to_initial_or_local_exec() {
@@ -56,44 +50,21 @@ fn move_wide_chunks_keep_distinct_checked_and_nc_instruction_semantics() {
         (587, 0xd2e00000, 0xd2e00000),
     ] {
         let delta = if rtype < 583 { 0x5678 } else { 0x12345678 };
-        assert_eq!(
-            encode(rtype, opcode, 0x20000 + delta),
-            expected,
-            "{rtype} {opcode:#x}"
-        );
+        assert_eq!(encode(rtype, opcode, 0x20000 + delta), expected, "{rtype} {opcode:#x}");
     }
     assert_eq!(encode(581, 0xd2800000, 0x1ffff), 0x92800000); // movn x0,#0
 }
 #[test]
 fn instructions_stay_little_endian_and_invalid_fields_fail_before_writing() {
     let mut bytes = 0xf9400064u32.to_le_bytes();
-    apply::<true>(&mut bytes, input(591, 0x20378), &|s| {
-        anyhow::anyhow!(s.to_owned())
-    })
-    .unwrap();
+    apply::<true>(&mut bytes, input(591, 0x20378), &|s| anyhow::anyhow!(s.to_owned())).unwrap();
     assert_eq!(bytes, 0xf941bc64u32.to_le_bytes());
-    for (rtype, slot) in [
-        (591, 0x20379),
-        (589, 0x28000),
-        (588, 0x200001),
-        (594, 0x200000),
-    ] {
+    for (rtype, slot) in [(591, 0x20379), (589, 0x28000), (588, 0x200001), (594, 0x200000)] {
         let mut bytes = 0xf9400064u32.to_le_bytes();
         let old = bytes;
-        assert!(
-            apply::<false>(&mut bytes, input(rtype, slot), &|s| anyhow::anyhow!(
-                s.to_owned()
-            ))
-            .is_err(),
-            "{rtype}"
-        );
+        assert!(apply::<false>(&mut bytes, input(rtype, slot), &|s| anyhow::anyhow!(s.to_owned())).is_err(), "{rtype}");
         assert_eq!(bytes, old);
     }
     let mut bytes = [0; 3];
-    assert!(
-        apply::<false>(&mut bytes, input(590, 0x20378), &|s| anyhow::anyhow!(
-            s.to_owned()
-        ))
-        .is_err()
-    );
+    assert!(apply::<false>(&mut bytes, input(590, 0x20378), &|s| anyhow::anyhow!(s.to_owned())).is_err());
 }

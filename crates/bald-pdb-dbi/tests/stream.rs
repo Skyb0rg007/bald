@@ -55,12 +55,7 @@ fn expected(machine: u16, modules: &[DbiModule<'_>], extra: &DbiExtra<'_>) -> Ve
     let ec = extra
         .linker_pdb
         .map(bald_pdb_linker::ec_names)
-        .unwrap_or_else(|| {
-            vec![
-                0xfe, 0xef, 0xfe, 0xef, 1, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
-                0,
-            ]
-        });
+        .unwrap_or_else(|| vec![0xfe, 0xef, 0xfe, 0xef, 1, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]);
     let mut output = vec![0; 64];
     for (at, value) in [
         (0, u32::MAX),
@@ -106,24 +101,14 @@ fn full_dbi_stream_preserves_module_alignment_headers_and_substreams() {
     for count in [0, 1, 2, 17, 1024] {
         for padding in 0..4 {
             let names: Vec<_> = (0..count)
-                .map(|i| {
-                    (
-                        format!("模块{i}{}", "m".repeat(padding)),
-                        format!("obj{}.o", "o".repeat(i % 4)),
-                    )
-                })
+                .map(|i| (format!("模块{i}{}", "m".repeat(padding)), format!("obj{}.o", "o".repeat(i % 4))))
                 .collect();
             let sources: Vec<_> = (0..count)
                 .map(|i| {
                     if i % 3 == 0 {
                         vec![]
                     } else {
-                        vec![
-                            "same.h".to_owned(),
-                            format!("unit{i}.cpp"),
-                            "same.h".to_owned(),
-                            String::new(),
-                        ]
+                        vec!["same.h".to_owned(), format!("unit{i}.cpp"), "same.h".to_owned(), String::new()]
                     }
                 })
                 .collect();
@@ -145,16 +130,8 @@ fn full_dbi_stream_preserves_module_alignment_headers_and_substreams() {
             let extra = DbiExtra {
                 global_index: 4,
                 section_contributions: vec![0x3c; 28],
-                section_map: if padding % 2 == 0 {
-                    vec![]
-                } else {
-                    vec![0x5a; 24]
-                },
-                linker_pdb: if padding % 2 == 0 {
-                    None
-                } else {
-                    Some("目录/out.pdb")
-                },
+                section_map: if padding % 2 == 0 { vec![] } else { vec![0x5a; 24] },
+                linker_pdb: if padding % 2 == 0 { None } else { Some("目录/out.pdb") },
                 new_fpo: Some(17),
                 old_fpo: None,
             };
@@ -210,8 +187,5 @@ fn source_names_preserve_first_offsets_and_saturate_the_unique_count() {
     let actual = dbi_stream(0x8664, &modules, &extra).unwrap();
     assert_eq!(actual, expected(0x8664, &modules, &extra));
     let modules_size = u32::from_le_bytes(actual[24..28].try_into().unwrap()) as usize;
-    assert_eq!(
-        &actual[64 + modules_size + 2..64 + modules_size + 4],
-        &[0xff, 0xff]
-    );
+    assert_eq!(&actual[64 + modules_size + 2..64 + modules_size + 4], &[0xff, 0xff]);
 }

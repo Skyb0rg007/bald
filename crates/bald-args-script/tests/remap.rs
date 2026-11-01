@@ -19,14 +19,7 @@ impl File {
         let mut files = Vec::new();
         let mut rules = Vec::new();
         let mut hash = 0;
-        read_remap_file(
-            &mut files,
-            None,
-            self.0.to_str().unwrap(),
-            &mut rules,
-            &mut hash,
-        )
-        .unwrap();
+        read_remap_file(&mut files, None, self.0.to_str().unwrap(), &mut rules, &mut hash).unwrap();
         assert_eq!(files.as_slice(), std::slice::from_ref(&self.0));
         (rules, hash)
     }
@@ -47,28 +40,18 @@ fn file_rules_preserve_the_same_identities_as_direct_rules() {
         "logical.o=chosen #.o",
         "logical#.o=chosen.o",
     ] {
-        assert_eq!(
-            File::new(&format!("{rule}\n")).read().0,
-            [parse_remap_rule(rule).unwrap()]
-        );
+        assert_eq!(File::new(&format!("{rule}\n")).read().0, [parse_remap_rule(rule).unwrap()]);
     }
     for edge in ['\u{a0}', '\u{2003}', '\u{3000}', '\u{85}'] {
-        for rule in [
-            format!("{edge}logical.o=chosen.o"),
-            format!("logical.o=chosen.o{edge}"),
-        ] {
-            assert_eq!(
-                File::new(&format!("{rule}\n")).read().0,
-                [parse_remap_rule(&rule).unwrap()]
-            );
+        for rule in [format!("{edge}logical.o=chosen.o"), format!("logical.o=chosen.o{edge}")] {
+            assert_eq!(File::new(&format!("{rule}\n")).read().0, [parse_remap_rule(&rule).unwrap()]);
         }
     }
 }
 
 #[test]
 fn ascii_padding_comments_crlf_and_empty_lines() {
-    let file =
-        File::new(" \t\x0b\x0c# ignored=ignored\r\n\n\t\x0b\x0c logical.o=chosen.o \t\x0b\x0c\r\n");
+    let file = File::new(" \t\x0b\x0c# ignored=ignored\r\n\n\t\x0b\x0c logical.o=chosen.o \t\x0b\x0c\r\n");
     assert_eq!(file.read().0, [(b"logical.o".to_vec(), "chosen.o".into())]);
 }
 
@@ -89,21 +72,9 @@ fn remap_delimiters_are_validated_for_direct_and_file_rules() {
     for rule in ["a=b=c", "a==b", "a=b=", "=a=b", "a", "a="] {
         assert!(parse_remap_rule(rule).is_err(), "{rule}");
         let file = File::new(rule);
-        assert!(
-            read_remap_file(
-                &mut Vec::new(),
-                None,
-                file.0.to_str().unwrap(),
-                &mut Vec::new(),
-                &mut 0
-            )
-            .is_err()
-        );
+        assert!(read_remap_file(&mut Vec::new(), None, file.0.to_str().unwrap(), &mut Vec::new(), &mut 0).is_err());
     }
-    assert_eq!(
-        parse_remap_rule("=b").unwrap(),
-        (Vec::new(), PathBuf::from("b"))
-    );
+    assert_eq!(parse_remap_rule("=b").unwrap(), (Vec::new(), PathBuf::from("b")));
 }
 
 #[test]
@@ -113,21 +84,12 @@ fn raw_patterns_paths_and_comments_survive_remap_file_edits() {
     let file = File::new("");
     let mut previous_hash = None;
     for byte in [0xff, 0xc3] {
-        let text = [
-            b" # ignored \xff\nlogical*=raw".as_slice(),
-            &[byte],
-            b".o\nunused",
-            &[byte],
-            b"=unused.o\n",
-        ]
-        .concat();
+        let text =
+            [b" # ignored \xff\nlogical*=raw".as_slice(), &[byte], b".o\nunused", &[byte], b"=unused.o\n"].concat();
         std::fs::write(&file.0, text).unwrap();
         let (rules, hash) = file.read();
         assert_eq!(rules[0].0, b"logical*");
-        assert_eq!(
-            rules[0].1.as_os_str().as_bytes(),
-            [b"raw".as_slice(), &[byte], b".o"].concat()
-        );
+        assert_eq!(rules[0].1.as_os_str().as_bytes(), [b"raw".as_slice(), &[byte], b".o"].concat());
         assert_eq!(rules[1].0, [b"unused".as_slice(), &[byte]].concat());
         assert_ne!(previous_hash, Some(hash));
         previous_hash = Some(hash);

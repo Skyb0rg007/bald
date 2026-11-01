@@ -6,17 +6,8 @@ use bald_elf_types::Arch;
 use bald_input_types::FileRef;
 
 #[inline]
-pub fn resolve(
-    elf: &ElfArgs,
-    files: &[FileRef<'_>],
-    dsos: &[SharedObject<'_>],
-) -> Result<Option<Box<ElfArgs>>> {
-    if !elf
-        .script
-        .script_sections
-        .as_ref()
-        .is_some_and(|script| script.has_deferred_types())
-    {
+pub fn resolve(elf: &ElfArgs, files: &[FileRef<'_>], dsos: &[SharedObject<'_>]) -> Result<Option<Box<ElfArgs>>> {
+    if !elf.script.script_sections.as_ref().is_some_and(|script| script.has_deferred_types()) {
         return Ok(None);
     }
     resolve_inner(elf, files, dsos).map(Some)
@@ -24,18 +15,11 @@ pub fn resolve(
 
 #[cold]
 #[inline(never)]
-fn resolve_inner(
-    elf: &ElfArgs,
-    files: &[FileRef<'_>],
-    dsos: &[SharedObject<'_>],
-) -> Result<Box<ElfArgs>> {
+fn resolve_inner(elf: &ElfArgs, files: &[FileRef<'_>], dsos: &[SharedObject<'_>]) -> Result<Box<ElfArgs>> {
     let arch = files
         .iter()
         .find_map(|file| Arch::from_ident(file.e_machine, file.elf32, file.big_endian))
-        .or_else(|| {
-            dsos.iter()
-                .find_map(|dso| Arch::from_ident(dso.e_machine, dso.elf32, dso.big_endian))
-        })
+        .or_else(|| dsos.iter().find_map(|dso| Arch::from_ident(dso.e_machine, dso.elf32, dso.big_endian)))
         .or(elf.optimization.emulation)
         .unwrap_or(Arch::X86_64);
     let maximum = elf.layout.max_page_size;

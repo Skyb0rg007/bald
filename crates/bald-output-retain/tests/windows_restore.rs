@@ -20,12 +20,7 @@ fn a_replaced_retained_output_cannot_be_restored_by_size_and_mtime() {
     std::fs::remove_file(&kept).unwrap();
     std::fs::rename(&output, dir.path().join("original.exe")).unwrap();
     std::fs::write(&kept, b"edited bytes").unwrap();
-    std::fs::File::options()
-        .write(true)
-        .open(&kept)
-        .unwrap()
-        .set_modified(metadata.modified().unwrap())
-        .unwrap();
+    std::fs::File::options().write(true).open(&kept).unwrap().set_modified(metadata.modified().unwrap()).unwrap();
     let replacement = stat_path(&kept).unwrap().1;
     assert_eq!(replacement.size, identity.size);
     assert_eq!(replacement.mtime_ns, identity.mtime_ns);

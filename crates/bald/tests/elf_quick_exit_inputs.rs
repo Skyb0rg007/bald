@@ -13,10 +13,7 @@ fn large_inputs_produce_the_same_image_across_exit_paths() {
     let mut t = TestDir::new();
     let first = t.obj("first.s", ".text\n.globl _start\n_start: call other\nmov %eax,%edi\nmov $60,%eax\nsyscall\n.section .debug_padding,\"\",@progbits\n.zero 157286405\n.section .note.GNU-stack,\"\",@progbits\n", &[]);
     let second = t.obj("second.s", ".text\n.globl other\nother: mov $42,%eax\nret\n.section .debug_padding,\"\",@progbits\n.zero 157286409\n.section .note.GNU-stack,\"\",@progbits\n", &[]);
-    assert!(
-        std::fs::metadata(&first).unwrap().len() + std::fs::metadata(&second).unwrap().len()
-            > 256 << 20
-    );
+    assert!(std::fs::metadata(&first).unwrap().len() + std::fs::metadata(&second).unwrap().len() > 256 << 20);
     let mut expected = None;
     for threads in ["--threads=1", "--threads=8"] {
         for exit in ["--quick-exit", "--no-quick-exit"] {
@@ -24,14 +21,7 @@ fn large_inputs_produce_the_same_image_across_exit_paths() {
             output_ok(
                 Command::new(bald_executable())
                     .env("BALD_CACHE", "off")
-                    .args([
-                        "--no-fork",
-                        "--strip-debug",
-                        "--build-id=none",
-                        threads,
-                        exit,
-                        "-o",
-                    ])
+                    .args(["--no-fork", "--strip-debug", "--build-id=none", threads, exit, "-o"])
                     .arg(&image)
                     .arg(&first)
                     .arg(&second),

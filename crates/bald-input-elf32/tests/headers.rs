@@ -7,29 +7,15 @@ fn object(class: u8, be: bool) -> Vec<u8> {
     let mut data = vec![0; size + shsize];
     data[..7].copy_from_slice(&[0x7f, b'E', b'L', b'F', class, if be { 2 } else { 1 }, 1]);
     let put = |data: &mut [u8], off: usize, width: usize, value: u64| {
-        let bytes = if be {
-            value.to_be_bytes()
-        } else {
-            value.to_le_bytes()
-        };
+        let bytes = if be { value.to_be_bytes() } else { value.to_le_bytes() };
         let range = if be { 8 - width..8 } else { 0..width };
         data[off..off + width].copy_from_slice(&bytes[range]);
     };
     put(&mut data, 16, 2, 1);
     put(&mut data, 20, 4, 1);
-    put(
-        &mut data,
-        if class == 1 { 32 } else { 40 },
-        if class == 1 { 4 } else { 8 },
-        size as u64,
-    );
+    put(&mut data, if class == 1 { 32 } else { 40 }, if class == 1 { 4 } else { 8 }, size as u64);
     put(&mut data, if class == 1 { 40 } else { 52 }, 2, size as u64);
-    put(
-        &mut data,
-        if class == 1 { 46 } else { 58 },
-        2,
-        shsize as u64,
-    );
+    put(&mut data, if class == 1 { 46 } else { 58 }, 2, shsize as u64);
     put(&mut data, if class == 1 { 48 } else { 60 }, 2, 1);
     data
 }

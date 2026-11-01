@@ -36,11 +36,7 @@ fn find_char_midpoint(chars: &str) -> usize {
     let (left, right) = chars.as_bytes().split_at(mid);
     match right.iter().copied().position(is_char_boundary) {
         Some(i) => mid + i,
-        None => left
-            .iter()
-            .copied()
-            .rposition(is_char_boundary)
-            .unwrap_or(0),
+        None => left.iter().copied().rposition(is_char_boundary).unwrap_or(0),
     }
 }
 
@@ -71,9 +67,7 @@ pub trait ParallelString {
     /// assert_eq!(Some('o'), max);
     /// ```
     fn par_chars(&self) -> Chars<'_> {
-        Chars {
-            chars: self.as_parallel_string(),
-        }
+        Chars { chars: self.as_parallel_string() }
     }
 
     /// Returns a parallel iterator over the characters of a string, with their positions.
@@ -86,9 +80,7 @@ pub trait ParallelString {
     /// assert_eq!(Some((1, 'e')), min);
     /// ```
     fn par_char_indices(&self) -> CharIndices<'_> {
-        CharIndices {
-            chars: self.as_parallel_string(),
-        }
+        CharIndices { chars: self.as_parallel_string() }
     }
 
     /// Returns a parallel iterator over the bytes of a string.
@@ -106,9 +98,7 @@ pub trait ParallelString {
     /// assert_eq!(Some(b'o'), max);
     /// ```
     fn par_bytes(&self) -> Bytes<'_> {
-        Bytes {
-            chars: self.as_parallel_string(),
-        }
+        Bytes { chars: self.as_parallel_string() }
     }
 
     /// Returns a parallel iterator over a string encoded as UTF-16.
@@ -130,9 +120,7 @@ pub trait ParallelString {
     /// assert!(utf16_len <= utf8_len);
     /// ```
     fn par_encode_utf16(&self) -> EncodeUtf16<'_> {
-        EncodeUtf16 {
-            chars: self.as_parallel_string(),
-        }
+        EncodeUtf16 { chars: self.as_parallel_string() }
     }
 
     /// Returns a parallel iterator over substrings separated by a
@@ -312,10 +300,7 @@ pub trait ParallelString {
     /// assert_eq!(10, total);
     /// ```
     fn par_matches<P: Pattern>(&self, pattern: P) -> Matches<'_, P> {
-        Matches {
-            chars: self.as_parallel_string(),
-            pattern,
-        }
+        Matches { chars: self.as_parallel_string(), pattern }
     }
 
     /// Returns a parallel iterator over substrings that match a given character
@@ -335,10 +320,7 @@ pub trait ParallelString {
     /// assert_eq!(digits, vec![(0, "1"), (3, "2"), (14, "3"), (17, "4")]);
     /// ```
     fn par_match_indices<P: Pattern>(&self, pattern: P) -> MatchIndices<'_, P> {
-        MatchIndices {
-            chars: self.as_parallel_string(),
-            pattern,
-        }
+        MatchIndices { chars: self.as_parallel_string(), pattern }
     }
 }
 
@@ -489,10 +471,7 @@ impl<'ch> UnindexedProducer for CharsProducer<'ch> {
 
     fn split(self) -> (Self, Option<Self>) {
         match split(self.chars) {
-            Some((left, right)) => (
-                CharsProducer { chars: left },
-                Some(CharsProducer { chars: right }),
-            ),
+            Some((left, right)) => (CharsProducer { chars: left }, Some(CharsProducer { chars: right })),
             None => (self, None),
         }
     }
@@ -525,10 +504,7 @@ impl<'ch> ParallelIterator for CharIndices<'ch> {
     where
         C: UnindexedConsumer<Self::Item>,
     {
-        let producer = CharIndicesProducer {
-            index: 0,
-            chars: self.chars,
-        };
+        let producer = CharIndicesProducer { index: 0, chars: self.chars };
         bridge_unindexed(producer, consumer)
     }
 }
@@ -539,14 +515,8 @@ impl<'ch> UnindexedProducer for CharIndicesProducer<'ch> {
     fn split(self) -> (Self, Option<Self>) {
         match split(self.chars) {
             Some((left, right)) => (
-                CharIndicesProducer {
-                    chars: left,
-                    ..self
-                },
-                Some(CharIndicesProducer {
-                    chars: right,
-                    index: self.index + left.len(),
-                }),
+                CharIndicesProducer { chars: left, ..self },
+                Some(CharIndicesProducer { chars: right, index: self.index + left.len() }),
             ),
             None => (self, None),
         }
@@ -589,10 +559,7 @@ impl<'ch> UnindexedProducer for BytesProducer<'ch> {
 
     fn split(self) -> (Self, Option<Self>) {
         match split(self.chars) {
-            Some((left, right)) => (
-                BytesProducer { chars: left },
-                Some(BytesProducer { chars: right }),
-            ),
+            Some((left, right)) => (BytesProducer { chars: left }, Some(BytesProducer { chars: right })),
             None => (self, None),
         }
     }
@@ -633,10 +600,7 @@ impl<'ch> UnindexedProducer for EncodeUtf16Producer<'ch> {
 
     fn split(self) -> (Self, Option<Self>) {
         match split(self.chars) {
-            Some((left, right)) => (
-                EncodeUtf16Producer { chars: left },
-                Some(EncodeUtf16Producer { chars: right }),
-            ),
+            Some((left, right)) => (EncodeUtf16Producer { chars: left }, Some(EncodeUtf16Producer { chars: right })),
             None => (self, None),
         }
     }
@@ -798,10 +762,7 @@ impl<'ch, 'sep, P: Pattern + 'sep> UnindexedProducer for SplitTerminatorProducer
         let right = right.map(|right| {
             let skip_last = self.skip_last;
             self.skip_last = false;
-            SplitTerminatorProducer {
-                splitter: right,
-                skip_last,
-            }
+            SplitTerminatorProducer { splitter: right, skip_last }
         });
         (self, right)
     }
@@ -832,10 +793,7 @@ impl<'ch> ParallelIterator for Lines<'ch> {
     where
         C: UnindexedConsumer<Self::Item>,
     {
-        self.0
-            .par_split_terminator('\n')
-            .map(no_carriage_return)
-            .drive_unindexed(consumer)
+        self.0.par_split_terminator('\n').map(no_carriage_return).drive_unindexed(consumer)
     }
 }
 
@@ -857,10 +815,7 @@ impl<'ch> ParallelIterator for SplitWhitespace<'ch> {
     where
         C: UnindexedConsumer<Self::Item>,
     {
-        self.0
-            .par_split(char::is_whitespace)
-            .filter(not_empty)
-            .drive_unindexed(consumer)
+        self.0.par_split(char::is_whitespace).filter(not_empty).drive_unindexed(consumer)
     }
 }
 
@@ -882,10 +837,7 @@ impl<'ch> ParallelIterator for SplitAsciiWhitespace<'ch> {
     where
         C: UnindexedConsumer<Self::Item>,
     {
-        self.0
-            .par_split(is_ascii_whitespace)
-            .filter(not_empty)
-            .drive_unindexed(consumer)
+        self.0.par_split(is_ascii_whitespace).filter(not_empty).drive_unindexed(consumer)
     }
 }
 
@@ -910,10 +862,7 @@ impl<'ch, P: Pattern> ParallelIterator for Matches<'ch, P> {
     where
         C: UnindexedConsumer<Self::Item>,
     {
-        let producer = MatchesProducer {
-            chars: self.chars,
-            pattern: &self.pattern,
-        };
+        let producer = MatchesProducer { chars: self.chars, pattern: &self.pattern };
         bridge_unindexed(producer, consumer)
     }
 }
@@ -923,16 +872,9 @@ impl<'ch, 'pat, P: Pattern> UnindexedProducer for MatchesProducer<'ch, 'pat, P> 
 
     fn split(self) -> (Self, Option<Self>) {
         match split(self.chars) {
-            Some((left, right)) => (
-                MatchesProducer {
-                    chars: left,
-                    ..self
-                },
-                Some(MatchesProducer {
-                    chars: right,
-                    ..self
-                }),
-            ),
+            Some((left, right)) => {
+                (MatchesProducer { chars: left, ..self }, Some(MatchesProducer { chars: right, ..self }))
+            }
             None => (self, None),
         }
     }
@@ -967,11 +909,7 @@ impl<'ch, P: Pattern> ParallelIterator for MatchIndices<'ch, P> {
     where
         C: UnindexedConsumer<Self::Item>,
     {
-        let producer = MatchIndicesProducer {
-            index: 0,
-            chars: self.chars,
-            pattern: &self.pattern,
-        };
+        let producer = MatchIndicesProducer { index: 0, chars: self.chars, pattern: &self.pattern };
         bridge_unindexed(producer, consumer)
     }
 }
@@ -982,15 +920,8 @@ impl<'ch, 'pat, P: Pattern> UnindexedProducer for MatchIndicesProducer<'ch, 'pat
     fn split(self) -> (Self, Option<Self>) {
         match split(self.chars) {
             Some((left, right)) => (
-                MatchIndicesProducer {
-                    chars: left,
-                    ..self
-                },
-                Some(MatchIndicesProducer {
-                    chars: right,
-                    index: self.index + left.len(),
-                    ..self
-                }),
+                MatchIndicesProducer { chars: left, ..self },
+                Some(MatchIndicesProducer { chars: right, index: self.index + left.len(), ..self }),
             ),
             None => (self, None),
         }
@@ -1000,7 +931,6 @@ impl<'ch, 'pat, P: Pattern> UnindexedProducer for MatchIndicesProducer<'ch, 'pat
     where
         F: Folder<Self::Item>,
     {
-        self.pattern
-            .fold_match_indices(self.chars, folder, self.index)
+        self.pattern.fold_match_indices(self.chars, folder, self.index)
     }
 }

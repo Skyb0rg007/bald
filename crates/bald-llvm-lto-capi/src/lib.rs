@@ -17,9 +17,8 @@ use anyhow::{Context, Result, bail, ensure};
 use bald_dynamic_library::library::DynamicLibrary;
 use bald_dynamic_library::symbol;
 use bald_llvm_lto_core::{
-    LTO_SYMBOL_DEFINITION_MASK, LTO_SYMBOL_DEFINITION_UNDEFINED, LTO_SYMBOL_DEFINITION_WEAKUNDEF,
-    Lib, LtoModule, ModuleCreateLocal, ModuleDispose, ModuleGetNumSymbols,
-    ModuleGetSymbolAttribute, ModuleGetSymbolName,
+    LTO_SYMBOL_DEFINITION_MASK, LTO_SYMBOL_DEFINITION_UNDEFINED, LTO_SYMBOL_DEFINITION_WEAKUNDEF, Lib, LtoModule,
+    ModuleCreateLocal, ModuleDispose, ModuleGetNumSymbols, ModuleGetSymbolAttribute, ModuleGetSymbolName,
 };
 use bald_llvm_lto_types::CompileOptions;
 use std::ffi::{CString, c_char, c_int, c_void};
@@ -76,10 +75,7 @@ pub fn compile(
     let _operation = bald_llvm_lto_core::runtime::operation()?;
     let handle = lib.handle();
     set_level(handle, options)?;
-    let inspected = modules
-        .iter()
-        .map(|module| inspect(lib, module))
-        .collect::<Result<Vec<_>>>()?;
+    let inspected = modules.iter().map(|module| inspect(lib, module)).collect::<Result<Vec<_>>>()?;
     // Separate pipelines cannot agree on which of two definitions prevails,
     // so a name both kinds define sends every module through full LTO, which
     // keeps the first in link order, as the native link would.
@@ -87,11 +83,7 @@ pub fn compile(
     for module in &inspected {
         for &index in &module.strong {
             let name = &module.defined[index];
-            ensure!(
-                strong.insert(name),
-                "duplicate LLVM symbol: {}",
-                String::from_utf8_lossy(name)
-            );
+            ensure!(strong.insert(name), "duplicate LLVM symbol: {}", String::from_utf8_lossy(name));
         }
     }
     let thin_defined: std::collections::HashSet<&[u8]> = inspected
@@ -99,13 +91,9 @@ pub fn compile(
         .filter(|module| module.thin)
         .flat_map(|module| module.defined.iter().map(Vec::as_slice))
         .collect();
-    let shared = inspected.iter().any(|module| {
-        !module.thin
-            && module
-                .defined
-                .iter()
-                .any(|name| thin_defined.contains(name.as_slice()))
-    });
+    let shared = inspected
+        .iter()
+        .any(|module| !module.thin && module.defined.iter().any(|name| thin_defined.contains(name.as_slice())));
     // Full LTO first, then ThinLTO.
     let mut groups: [Group<'_>; 2] = Default::default();
     for (module, inspected) in modules.iter().zip(inspected) {
@@ -113,46 +101,20 @@ pub fn compile(
         group.modules.push(module);
         group.undefined.extend(inspected.undefined);
     }
-    let [
-        Group {
-            modules: full,
-            undefined: full_undefined,
-        },
-        Group {
-            modules: thin,
-            undefined: thin_undefined,
-        },
-    ] = &groups;
+    let [Group { modules: full, undefined: full_undefined }, Group { modules: thin, undefined: thin_undefined }] =
+        &groups;
     let keep = |other: &[Vec<u8>]| -> Result<Vec<CString>> {
-        let names = preserve
-            .iter()
-            .copied()
-            .chain(other.iter().map(Vec::as_slice));
-        let names = names
-            .map(CString::new)
-            .collect::<std::result::Result<_, _>>();
+        let names = preserve.iter().copied().chain(other.iter().map(Vec::as_slice));
+        let names = names.map(CString::new).collect::<std::result::Result<_, _>>();
         names.context("an LTO symbol name contains NUL")
     };
     let mut objects = Vec::new();
     if !thin.is_empty() {
         let keep = keep(full_undefined)?;
-        objects.extend(compile_thin(
-            lib,
-            handle,
-            thin,
-            (&keep, thin_undefined),
-            options,
-            cache_policy,
-        )?);
+        objects.extend(compile_thin(lib, handle, thin, (&keep, thin_undefined), options, cache_policy)?);
     }
     if !full.is_empty() {
-        objects.extend(compile_full(
-            lib,
-            handle,
-            full,
-            &keep(thin_undefined)?,
-            options,
-        )?);
+        objects.extend(compile_full(lib, handle, full, &keep(thin_undefined)?, options)?);
     }
     Ok(objects)
 }
@@ -163,21 +125,13 @@ pub fn compile(
 fn set_level(handle: &DynamicLibrary, options: CompileOptions<'_>) -> Result<()> {
     type Set = unsafe extern "C" fn(*const *const c_char, c_int);
     static LEVEL: std::sync::Mutex<Option<String>> = std::sync::Mutex::new(None);
-    let Some(level) = options
-        .backend
-        .iter()
-        .rfind(|arg| matches!(arg.as_str(), "-O0" | "-O1" | "-O2" | "-O3"))
-    else {
+    let Some(level) = options.backend.iter().rfind(|arg| matches!(arg.as_str(), "-O0" | "-O1" | "-O2" | "-O3")) else {
         return Ok(());
     };
-    let mut set = LEVEL
-        .lock()
-        .map_err(|_| anyhow::anyhow!("LTO optimization level poisoned"))?;
+    let mut set = LEVEL.lock().map_err(|_| anyhow::anyhow!("LTO optimization level poisoned"))?;
     match set.as_deref() {
         Some(previous) if previous == level => return Ok(()),
-        Some(previous) => bail!(
-            "libLTO already optimizes this process at {previous}; it cannot switch to {level}"
-        ),
+        Some(previous) => bail!("libLTO already optimizes this process at {previous}; it cannot switch to {level}"),
         None => {}
     }
     let set_options = symbol!(handle, "lto_set_debug_options", Set);
@@ -207,29 +161,17 @@ fn inspect(lib: &Lib, module: &[u8]) -> Result<Inspected> {
     const SCOPE_MASK: u32 = 0x3800;
     const SCOPE_INTERNAL: u32 = 0x800;
     let handle = lib.handle();
-    let create = symbol!(
-        handle,
-        "lto_module_create_in_local_context",
-        ModuleCreateLocal
-    );
+    let create = symbol!(handle, "lto_module_create_in_local_context", ModuleCreateLocal);
     let dispose = symbol!(handle, "lto_module_dispose", ModuleDispose);
     let is_thin = symbol!(handle, "lto_module_is_thinlto", ModuleIsThin);
     let count = symbol!(handle, "lto_module_get_num_symbols", ModuleGetNumSymbols);
     let name = symbol!(handle, "lto_module_get_symbol_name", ModuleGetSymbolName);
-    let attribute = symbol!(
-        handle,
-        "lto_module_get_symbol_attribute",
-        ModuleGetSymbolAttribute
-    );
+    let attribute = symbol!(handle, "lto_module_get_symbol_attribute", ModuleGetSymbolAttribute);
     let path = c"bald-lto-input";
     // SAFETY: the slice is valid for this synchronous parse; the guard below
     // owns the module and its private context.
     let raw = unsafe { create(module.as_ptr().cast(), module.len(), path.as_ptr()) };
-    ensure!(
-        !raw.is_null(),
-        "libLTO could not read a bitcode module: {}",
-        lib.err()
-    );
+    ensure!(!raw.is_null(), "libLTO could not read a bitcode module: {}", lib.err());
     let module = Owned { raw, dispose };
     // SAFETY: every query reads the live module owned by `module`.
     let mut inspected = Inspected {
@@ -246,13 +188,9 @@ fn inspect(lib: &Lib, module: &[u8]) -> Result<Inspected> {
             continue;
         }
         // SAFETY: libLTO returns a NUL-terminated name owned by the module.
-        let text = unsafe { std::ffi::CStr::from_ptr(text) }
-            .to_bytes()
-            .to_vec();
+        let text = unsafe { std::ffi::CStr::from_ptr(text) }.to_bytes().to_vec();
         match flags & LTO_SYMBOL_DEFINITION_MASK {
-            LTO_SYMBOL_DEFINITION_UNDEFINED | LTO_SYMBOL_DEFINITION_WEAKUNDEF => {
-                inspected.undefined.push(text)
-            }
+            LTO_SYMBOL_DEFINITION_UNDEFINED | LTO_SYMBOL_DEFINITION_WEAKUNDEF => inspected.undefined.push(text),
             _ if flags & SCOPE_MASK != SCOPE_INTERNAL => {
                 if flags & LTO_SYMBOL_DEFINITION_MASK == 0x100 {
                     inspected.strong.push(inspected.defined.len());
@@ -276,18 +214,10 @@ unsafe extern "C" fn diagnostic(severity: u32, message: *const c_char, context: 
         return;
     }
     // SAFETY: the live generator borrows both pointers until its disposal.
-    let (message, diagnostics) = unsafe {
-        (
-            std::ffi::CStr::from_ptr(message).to_string_lossy(),
-            &*context.cast::<Diagnostics>(),
-        )
-    };
+    let (message, diagnostics) =
+        unsafe { (std::ffi::CStr::from_ptr(message).to_string_lossy(), &*context.cast::<Diagnostics>()) };
     if severity == 0 {
-        diagnostics
-            .0
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
-            .push(message.into_owned());
+        diagnostics.0.lock().unwrap_or_else(|e| e.into_inner()).push(message.into_owned());
     } else {
         use std::io::Write;
         let _ = writeln!(std::io::stderr(), "LTO: {message}");
@@ -316,34 +246,17 @@ fn compile_full(
     for module in modules {
         // SAFETY: the slice is valid for this synchronous parse.
         let raw = unsafe { module_create(module.as_ptr().cast(), module.len()) };
-        ensure!(
-            !raw.is_null(),
-            "libLTO could not read a bitcode module: {}",
-            lib.err()
-        );
-        parsed.push(Owned {
-            raw,
-            dispose: module_dispose,
-        });
+        ensure!(!raw.is_null(), "libLTO could not read a bitcode module: {}", lib.err());
+        parsed.push(Owned { raw, dispose: module_dispose });
     }
     // SAFETY: a fresh generator, owned by the guard below.
     let raw = unsafe { create() };
-    ensure!(
-        !raw.is_null(),
-        "libLTO could not create a code generator: {}",
-        lib.err()
-    );
+    ensure!(!raw.is_null(), "libLTO could not create a code generator: {}", lib.err());
     let diagnostics = Diagnostics::default();
     let generator = Owned { raw, dispose };
     set_cpu(handle, raw, options, false)?;
     // SAFETY: the state outlives the generator and synchronizes callback threads.
-    unsafe {
-        set_diagnostic(
-            raw,
-            diagnostic,
-            (&diagnostics as *const Diagnostics).cast_mut().cast(),
-        )
-    };
+    unsafe { set_diagnostic(raw, diagnostic, (&diagnostics as *const Diagnostics).cast_mut().cast()) };
     // SAFETY: the generator and every module are live; libLTO copies the
     // preserved names, and its bool results report failure.
     unsafe {
@@ -361,20 +274,10 @@ fn compile_full(
         let mut len = 0usize;
         let buffer = compile(generator.raw, &mut len);
         let errors = diagnostics.0.lock().unwrap_or_else(|e| e.into_inner());
-        ensure!(
-            errors.is_empty(),
-            "LTO code generation failed: {}",
-            errors.join("\n")
-        );
-        ensure!(
-            !buffer.is_null(),
-            "LTO code generation failed: {}",
-            lib.err()
-        );
+        ensure!(errors.is_empty(), "LTO code generation failed: {}", errors.join("\n"));
+        ensure!(!buffer.is_null(), "LTO code generation failed: {}", lib.err());
         // The buffer belongs to the generator; copy it before disposal.
-        Ok(vec![
-            std::slice::from_raw_parts(buffer.cast::<u8>(), len).to_vec(),
-        ])
+        Ok(vec![std::slice::from_raw_parts(buffer.cast::<u8>(), len).to_vec()])
     }
 }
 
@@ -396,16 +299,8 @@ fn compile_thin(
     let dispose = symbol!(handle, "thinlto_codegen_dispose", Dispose);
     let set_pic = symbol!(handle, "thinlto_codegen_set_pic_model", SetPic);
     let add = symbol!(handle, "thinlto_codegen_add_module", ThinAdd);
-    let keep = symbol!(
-        handle,
-        "thinlto_codegen_add_must_preserve_symbol",
-        ThinSymbol
-    );
-    let cross = symbol!(
-        handle,
-        "thinlto_codegen_add_cross_referenced_symbol",
-        ThinSymbol
-    );
+    let keep = symbol!(handle, "thinlto_codegen_add_must_preserve_symbol", ThinSymbol);
+    let cross = symbol!(handle, "thinlto_codegen_add_cross_referenced_symbol", ThinSymbol);
     let set_cache = symbol!(handle, "thinlto_codegen_set_cache_dir", ThinCache);
     let process = symbol!(handle, "thinlto_codegen_process", ThinProcess);
     let count = symbol!(handle, "thinlto_module_get_num_objects", ThinCount);
@@ -413,17 +308,10 @@ fn compile_thin(
     let identifiers: Vec<CString> = (0..modules.len())
         .map(|index| CString::new(format!("bald-module-{index}")))
         .collect::<std::result::Result<_, _>>()?;
-    let cache = options
-        .cache_dir
-        .map(|directory| cache_path(lib, directory, options))
-        .transpose()?;
+    let cache = options.cache_dir.map(|directory| cache_path(lib, directory, options)).transpose()?;
     // SAFETY: a fresh generator, owned by the guard below.
     let raw = unsafe { create() };
-    ensure!(
-        !raw.is_null(),
-        "libLTO could not create a ThinLTO generator: {}",
-        lib.err()
-    );
+    ensure!(!raw.is_null(), "libLTO could not create a ThinLTO generator: {}", lib.err());
     let generator = Owned { raw, dispose };
     set_cpu(handle, raw, options, true)?;
     let length = |bytes: &[u8]| c_int::try_from(bytes.len()).context("ThinLTO input too large");
@@ -435,13 +323,7 @@ fn compile_thin(
         }
         if let Some(cache) = &cache {
             set_cache(generator.raw, cache.as_ptr());
-            let Pruning {
-                interval,
-                expiration,
-                percent,
-                bytes,
-                files,
-            } = pruning;
+            let Pruning { interval, expiration, percent, bytes, files } = pruning;
             macro_rules! set {
                 ($value:expr, $name:literal) => {
                     if let Some(value) = $value {
@@ -451,20 +333,12 @@ fn compile_thin(
             }
             set!(interval, "thinlto_codegen_set_cache_pruning_interval");
             set!(expiration, "thinlto_codegen_set_cache_entry_expiration");
-            set!(
-                percent,
-                "thinlto_codegen_set_final_cache_size_relative_to_available_space"
-            );
+            set!(percent, "thinlto_codegen_set_final_cache_size_relative_to_available_space");
             set!(bytes, "thinlto_codegen_set_cache_size_bytes");
             set!(files, "thinlto_codegen_set_cache_size_files");
         }
         for (module, identifier) in modules.iter().zip(&identifiers) {
-            add(
-                generator.raw,
-                identifier.as_ptr(),
-                module.as_ptr(),
-                length(module)?,
-            );
+            add(generator.raw, identifier.as_ptr(), module.as_ptr(), length(module)?);
         }
         for name in preserve {
             let name = name.as_bytes();
@@ -482,11 +356,7 @@ fn compile_thin(
                 objects.push(std::slice::from_raw_parts(buffer.buffer, buffer.size).to_vec());
             }
         }
-        ensure!(
-            !objects.is_empty(),
-            "ThinLTO produced no objects: {}",
-            lib.err()
-        );
+        ensure!(!objects.is_empty(), "ThinLTO produced no objects: {}", lib.err());
         Ok(objects)
     }
 }
@@ -517,9 +387,7 @@ fn pruning(policy: &str) -> Result<Pruning> {
             .then(|| u64::from_str_radix(digits, radix).ok())
             .flatten()
             .map(|value| u32::try_from(value).unwrap_or(u32::MAX))
-            .with_context(|| {
-                format!("cache policy {policy}: '{text}' is not a number libLTO takes")
-            })
+            .with_context(|| format!("cache policy {policy}: '{text}' is not a number libLTO takes"))
     };
     let mut pruning = Pruning::default();
     for pair in policy.split(':').filter(|pair| !pair.is_empty()) {
@@ -537,9 +405,7 @@ fn pruning(policy: &str) -> Result<Pruning> {
         match key {
             "prune_interval" => pruning.interval = Some(seconds()?.min(i32::MAX as u32)),
             "prune_after" => pruning.expiration = Some(seconds()?),
-            "cache_size" => {
-                pruning.percent = Some(number(value.strip_suffix('%').unwrap_or(value))?)
-            }
+            "cache_size" => pruning.percent = Some(number(value.strip_suffix('%').unwrap_or(value))?),
             "cache_size_bytes" => {
                 let (digits, scale) = match value.char_indices().last() {
                     Some((at, 'k' | 'K')) => (&value[..at], 1 << 10),
@@ -559,39 +425,21 @@ fn pruning(policy: &str) -> Result<Pruning> {
 /// libLTO's cache keys omit some backend options, and the resolution
 /// helper's entries must never be read back as libLTO's. Namespace the
 /// directory by this runtime and the backend arguments.
-fn cache_path(
-    lib: &Lib,
-    directory: &std::path::Path,
-    options: CompileOptions<'_>,
-) -> Result<CString> {
+fn cache_path(lib: &Lib, directory: &std::path::Path, options: CompileOptions<'_>) -> Result<CString> {
     let mut key = lib.runtime().version().as_bytes().to_vec();
     for option in options.backend {
         key.push(0);
         key.extend_from_slice(option.as_bytes());
     }
-    let digest: String = bald_sha256::sha256(&key)
-        .iter()
-        .map(|byte| format!("{byte:02x}"))
-        .collect();
+    let digest: String = bald_sha256::sha256(&key).iter().map(|byte| format!("{byte:02x}")).collect();
     let path = directory.join(format!("bald-liblto-{digest}"));
-    std::fs::create_dir_all(&path)
-        .with_context(|| format!("creating ThinLTO cache {}", path.display()))?;
+    std::fs::create_dir_all(&path).with_context(|| format!("creating ThinLTO cache {}", path.display()))?;
     Ok(CString::new(path.as_os_str().as_encoded_bytes())?)
 }
 
 /// CPU selection is per generator; it need not mutate libLTO's global options.
-fn set_cpu(
-    handle: &DynamicLibrary,
-    generator: LtoCodeGen,
-    options: CompileOptions<'_>,
-    thin: bool,
-) -> Result<()> {
-    let Some(cpu) = options
-        .backend
-        .iter()
-        .rev()
-        .find_map(|arg| arg.strip_prefix("-mcpu="))
-    else {
+fn set_cpu(handle: &DynamicLibrary, generator: LtoCodeGen, options: CompileOptions<'_>, thin: bool) -> Result<()> {
+    let Some(cpu) = options.backend.iter().rev().find_map(|arg| arg.strip_prefix("-mcpu=")) else {
         return Ok(());
     };
     let cpu = CString::new(cpu).context("LTO CPU name contains NUL")?;

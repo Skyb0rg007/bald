@@ -6,12 +6,7 @@ pub fn handle(state: &mut ParseState<'_>, arg: &str) -> anyhow::Result<bool> {
     if state.input.push_transported_file(arg)? {
         return Ok(true);
     }
-    let Some((kind, value)) = state
-        .input
-        .native_argv
-        .path_option(arg)
-        .map_err(anyhow::Error::msg)?
-    else {
+    let Some((kind, value)) = state.input.native_argv.path_option(arg).map_err(anyhow::Error::msg)? else {
         return Ok(false);
     };
     match kind {

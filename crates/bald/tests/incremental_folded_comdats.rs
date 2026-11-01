@@ -6,12 +6,7 @@ fn editing_a_folded_comdat_rechecks_icf() {
     for (archive, compressed) in [(false, false), (true, false), (false, true), (true, true)] {
         let temp = fixture();
         let dir = temp.path();
-        compile_asm(
-            dir,
-            "x86_64-linux-gnu",
-            "entry",
-            ".text\n.globl _start\n_start: call first; call second; ret\n",
-        );
+        compile_asm(dir, "x86_64-linux-gnu", "entry", ".text\n.globl _start\n_start: call first; call second; ret\n");
         compile_asm(
             dir,
             "x86_64-linux-gnu",
@@ -45,19 +40,14 @@ fn editing_a_folded_comdat_rechecks_icf() {
             );
             if archive {
                 bald_test_support_incremental::checked(
-                    std::process::Command::new("llvm-ar")
-                        .current_dir(dir)
-                        .args(["rcs", "lib.a", "second.o"]),
+                    std::process::Command::new("llvm-ar").current_dir(dir).args(["rcs", "lib.a", "second.o"]),
                 );
             }
             link(dir, &args, false);
             if compressed {
                 let bytes = std::fs::read(dir.join("out")).unwrap();
                 let elf = bald_elf64_view::Elf64View::parse(&bytes).unwrap();
-                let debug = elf
-                    .sections()
-                    .find(|&s| elf.section_name(s) == Some(b".debug_extra".as_slice()))
-                    .unwrap();
+                let debug = elf.sections().find(|&s| elf.section_name(s) == Some(b".debug_extra".as_slice())).unwrap();
                 assert_ne!(debug.flags() & bald_elf_types::SHF_COMPRESSED, 0);
             }
             fresh_equal(dir, &args);

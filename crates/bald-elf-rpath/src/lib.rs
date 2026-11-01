@@ -17,8 +17,7 @@ pub fn join(paths: &[String], lld: bool) -> Option<String> {
         let duplicate = !first
             && joined.match_indices(path.as_str()).any(|(at, _)| {
                 (at == 0 || joined.as_bytes()[at - 1] == b':')
-                    && (at + path.len() == joined.len()
-                        || joined.as_bytes()[at + path.len()] == b':')
+                    && (at + path.len() == joined.len() || joined.as_bytes()[at + path.len()] == b':')
             });
         if duplicate {
             continue;

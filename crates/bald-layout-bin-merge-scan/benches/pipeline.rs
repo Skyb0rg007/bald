@@ -15,11 +15,7 @@ fn main() {
     };
     let start = Instant::now();
     for _ in 0..iterations {
-        black_box(MergePipeline::new(
-            black_box(units),
-            DebugOutput::Keep,
-            black_box(archive_bytes),
-        ));
+        black_box(MergePipeline::new(black_box(units), DebugOutput::Keep, black_box(archive_bytes)));
     }
     println!(
         "{{\"case\":\"{case}\",\"iterations\":{iterations},\"ns\":{},\"units\":{units},\"archive_bytes\":{archive_bytes}}}",

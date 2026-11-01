@@ -10,21 +10,10 @@ use std::{collections::BTreeMap, hint::black_box, path::Path, sync::Arc, time::I
 
 fn session(path: &Path) -> Arc<Session> {
     let storage = LinkStorage::new();
-    let cache = open_for_output(
-        &storage,
-        &CacheMode::Path(path.to_owned()),
-        &path.with_extension("out"),
-        1,
-        1,
-        0,
-        true,
-    )
-    .unwrap();
-    Session::open_proven(
-        CacheHandles::new(Some(&cache)).commit().read(),
-        "metadata-bench",
-    )
-    .unwrap()
+    let cache =
+        open_for_output(&storage, &CacheMode::Path(path.to_owned()), &path.with_extension("out"), 1, 1, 0, true)
+            .unwrap();
+    Session::open_proven(CacheHandles::new(Some(&cache)).commit().read(), "metadata-bench").unwrap()
 }
 fn main() {
     let args: Vec<_> = std::env::args().filter(|arg| arg != "--bench").collect();
@@ -36,10 +25,7 @@ fn main() {
     let mode = fields[3];
     let iterations: usize = args[2].parse().unwrap();
     let (objects, active) = metadata_fixture::fixture(count, width, shape);
-    let mut opts = Options {
-        strip_all: matches!(shape, "strip" | "keep"),
-        ..Options::default()
-    };
+    let mut opts = Options { strip_all: matches!(shape, "strip" | "keep"), ..Options::default() };
     if shape == "keep" {
         opts.keep_sections.insert("producers".into());
     }
@@ -71,22 +57,14 @@ fn main() {
         let features = features.clone();
         let start = Instant::now();
         let mut output = b"\0asm\x01\0\0\0".to_vec();
-        append(
-            black_box(&mut output),
-            black_box(&objects),
-            black_box(&active),
-            features,
-            black_box(&opts),
-        );
+        append(black_box(&mut output), black_box(&objects), black_box(&active), features, black_box(&opts));
         black_box(output);
         ns += start.elapsed().as_nanos();
     }
     let mut check = b"\0asm\x01\0\0\0".to_vec();
     append(&mut check, &objects, &active, features, &opts);
     assert_eq!(check, expected);
-    let fingerprint = check
-        .iter()
-        .fold(0u64, |h, &b| h.wrapping_mul(31).wrapping_add(b.into()));
+    let fingerprint = check.iter().fold(0u64, |h, &b| h.wrapping_mul(31).wrapping_add(b.into()));
     println!(
         "{{\"case\":\"{case}\",\"iterations\":{iterations},\"bytes\":{},\"fingerprint\":{fingerprint},\"ns\":{ns}}}",
         check.len()

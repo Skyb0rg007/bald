@@ -44,12 +44,7 @@ pub fn apply_relocations(
     body
 }
 
-pub fn emit_stores(
-    body: &mut Vec<u8>,
-    stores: &[(u64, Address)],
-    base: Option<u32>,
-    memory64: bool,
-) {
+pub fn emit_stores(body: &mut Vec<u8>, stores: &[(u64, Address)], base: Option<u32>, memory64: bool) {
     for (offset, value) in stores {
         // As in wasm-ld, the store's address is its offset, then the base.
         pointer(body, *offset, memory64);

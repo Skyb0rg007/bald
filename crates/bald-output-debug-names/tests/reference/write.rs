@@ -34,12 +34,12 @@ fn field_size(attr: &Attr) -> Result<usize> {
 fn field(out: &mut Vec<u8>, attr: &Attr, value: u64, endian: Endian) -> Result<()> {
     match attr.form {
         0x0b | 0x11 => out.push(u8::try_from(value).context(".debug_names value exceeds u8")?),
-        0x05 | 0x12 => out.extend_from_slice(
-            &endian.bytes16(u16::try_from(value).context(".debug_names value exceeds u16")?),
-        ),
-        0x06 | 0x13 => out.extend_from_slice(
-            &endian.bytes32(u32::try_from(value).context(".debug_names value exceeds u32")?),
-        ),
+        0x05 | 0x12 => {
+            out.extend_from_slice(&endian.bytes16(u16::try_from(value).context(".debug_names value exceeds u16")?))
+        }
+        0x06 | 0x13 => {
+            out.extend_from_slice(&endian.bytes32(u32::try_from(value).context(".debug_names value exceeds u32")?))
+        }
         0x07 | 0x14 => out.extend_from_slice(&endian.bytes64(value)),
         0x0f => leb(out, value),
         0x19 => {}
@@ -55,8 +55,7 @@ fn shape_hash(shape: &Schema) -> u64 {
 }
 
 pub(super) fn index(mut index: Index<'_>, endian: Endian) -> Result<Vec<u8>> {
-    let cu_count =
-        u32::try_from(index.units.len()).context("too many .debug_names compilation units")?;
+    let cu_count = u32::try_from(index.units.len()).context("too many .debug_names compilation units")?;
     let cu_form = if cu_count > 65535 {
         0x06
     } else if cu_count > 255 {
@@ -69,11 +68,7 @@ pub(super) fn index(mut index: Index<'_>, endian: Endian) -> Result<Vec<u8>> {
     let mut by_schema: HashTable<usize> = HashTable::new();
     let mut shape: Schema = (0, Vec::new());
     for entry in &mut index.entries {
-        let cu = entry
-            .attrs
-            .iter()
-            .position(|attr| attr.index == 1)
-            .context("missing .debug_names CU")?;
+        let cu = entry.attrs.iter().position(|attr| attr.index == 1).context("missing .debug_names CU")?;
         let mut attr = entry.attrs.remove(cu);
         attr.form = cu_form;
         entry.attrs.push(attr);
@@ -81,9 +76,7 @@ pub(super) fn index(mut index: Index<'_>, endian: Endian) -> Result<Vec<u8>> {
         // the hash index retains its encounter-order ID, not another copy.
         shape.0 = entry.tag;
         shape.1.clear();
-        shape
-            .1
-            .extend(entry.attrs.iter().map(|a| (a.index, a.form)));
+        shape.1.extend(entry.attrs.iter().map(|a| (a.index, a.form)));
         let hash = shape_hash(&shape);
         let code = if let Some(&id) = by_schema.find(hash, |&id| schemas[id] == shape) {
             id as u64 + 1
@@ -107,9 +100,7 @@ pub(super) fn index(mut index: Index<'_>, endian: Endian) -> Result<Vec<u8>> {
     }
     abbreviations.push(0);
     let name_count = u32::try_from(index.names.len()).context("too many .debug_names names")?;
-    let buckets = name_count
-        .checked_next_power_of_two()
-        .context("too many .debug_names buckets")?;
+    let buckets = name_count.checked_next_power_of_two().context("too many .debug_names buckets")?;
     // Bucket count is a nonzero power of two; mask rather than divide in the sort.
     let bucket_mask = buckets - 1;
     let mut order: Vec<usize> = (0..index.names.len()).collect();
@@ -124,21 +115,13 @@ pub(super) fn index(mut index: Index<'_>, endian: Endian) -> Result<Vec<u8>> {
     for &name in &order {
         lists.push(u32::try_from(size).context(".debug_names entry pool exceeds DWARF32")?);
         for &id in &index.names[name].entries {
-            offsets[id].get_or_insert(
-                u32::try_from(size).context(".debug_names entry pool exceeds DWARF32")?,
-            );
-            size = size
-                .checked_add(leb_size(codes[id]))
-                .context(".debug_names entry pool overflows")?;
+            offsets[id].get_or_insert(u32::try_from(size).context(".debug_names entry pool exceeds DWARF32")?);
+            size = size.checked_add(leb_size(codes[id])).context(".debug_names entry pool overflows")?;
             for attr in &index.entries[id].attrs {
-                size = size
-                    .checked_add(field_size(attr)?)
-                    .context(".debug_names entry pool overflows")?;
+                size = size.checked_add(field_size(attr)?).context(".debug_names entry pool overflows")?;
             }
         }
-        size = size
-            .checked_add(1)
-            .context(".debug_names entry pool overflows")?;
+        size = size.checked_add(1).context(".debug_names entry pool overflows")?;
     }
     u32::try_from(size).context(".debug_names entry pool exceeds DWARF32")?;
     let mut pool = Vec::with_capacity(size);
@@ -167,8 +150,7 @@ pub(super) fn index(mut index: Index<'_>, endian: Endian) -> Result<Vec<u8>> {
         0,
         buckets,
         name_count,
-        u32::try_from(abbreviations.len())
-            .context(".debug_names abbreviation table exceeds u32")?,
+        u32::try_from(abbreviations.len()).context(".debug_names abbreviation table exceeds u32")?,
         u32::try_from(index.augmentation.len()).context(".debug_names augmentation exceeds u32")?,
     ] {
         out.extend_from_slice(&endian.bytes32(word));

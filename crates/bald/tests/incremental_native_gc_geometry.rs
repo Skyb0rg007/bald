@@ -6,16 +6,12 @@ use std::path::Path;
 use std::process::Command;
 fn link(dir: &Path, pe: bool, fresh: bool) -> String {
     let mut cmd = Command::new(env!("CARGO_BIN_EXE_bald"));
-    cmd.current_dir(dir)
-        .args(["--no-fork", "--threads=1", "--stats"]);
+    cmd.current_dir(dir).args(["--no-fork", "--threads=1", "--stats"]);
     if pe {
         cmd.args([
             "/incremental",
             "/release",
-            if std::fs::read(dir.join("input.o"))
-                .unwrap()
-                .starts_with(&[0x4c, 0x01])
-            {
+            if std::fs::read(dir.join("input.o")).unwrap().starts_with(&[0x4c, 0x01]) {
                 "/entry:_entry"
             } else {
                 "/entry:entry"
@@ -26,34 +22,18 @@ fn link(dir: &Path, pe: bool, fresh: bool) -> String {
             "/opt:ref,icf",
         ]);
     } else {
-        cmd.args([
-            "--incremental",
-            "--gc-sections",
-            "--icf=all",
-            "--build-id=none",
-            "-e",
-            "entry",
-        ]);
+        cmd.args(["--incremental", "--gc-sections", "--icf=all", "--build-id=none", "-e", "entry"]);
     }
-    checked(
-        cmd.args(["input.o", "-o", if fresh { "scratch/out" } else { "out" }])
-            .env("BALD_CACHE", cache(dir, fresh)),
-    )
+    checked(cmd.args(["input.o", "-o", if fresh { "scratch/out" } else { "out" }]).env("BALD_CACHE", cache(dir, fresh)))
 }
 fn run(triple: &str, pe: bool) {
     let tmp = tempfile::tempdir().unwrap();
     let dir = tmp.path();
     std::fs::create_dir(dir.join("scratch")).unwrap();
-    for (step, (size, value, multiplier, edge)) in [
-        (2, 7, 3, false),
-        (16, 7, 3, false),
-        (32, 9, 3, false),
-        (32, 9, 4, false),
-        (32, 9, 4, true),
-        (2, 7, 3, false),
-    ]
-    .into_iter()
-    .enumerate()
+    for (step, (size, value, multiplier, edge)) in
+        [(2, 7, 3, false), (16, 7, 3, false), (32, 9, 3, false), (32, 9, 4, false), (32, 9, 4, true), (2, 7, 3, false)]
+            .into_iter()
+            .enumerate()
     {
         std::fs::write(dir.join("input.c"),format!("int values[{size}]={{{value},9}}; int extra=19; __attribute__((noinline)) int first(int x){{return x*3;}} __attribute__((noinline)) int second(int x){{return x*{multiplier};}} int entry(void){{return first(values[0])+second(values[1]){};}}",if edge {"+extra"} else {""})).unwrap();
         checked(Command::new("clang").current_dir(dir).args([
@@ -69,16 +49,10 @@ fn run(triple: &str, pe: bool) {
         ]));
         let log = link(dir, pe, false);
         if pe && (step == 1 || step == 2 || step == 3 || step == 5) {
-            assert!(
-                log.contains("incremental gc: reused 1 groups, rebuilt 0 groups"),
-                "{triple}, step={step}: {log}"
-            );
+            assert!(log.contains("incremental gc: reused 1 groups, rebuilt 0 groups"), "{triple}, step={step}: {log}");
         }
         if pe && (step == 1 || step == 2 || step == 5) {
-            assert!(
-                log.contains("incremental icf: reused 1 groups, rebuilt 0 groups"),
-                "{log}"
-            );
+            assert!(log.contains("incremental icf: reused 1 groups, rebuilt 0 groups"), "{log}");
         }
         if pe && step == 4 {
             assert!(
@@ -93,10 +67,7 @@ fn run(triple: &str, pe: bool) {
             );
         }
         link(dir, pe, true);
-        assert_eq!(
-            std::fs::read(dir.join("out")).unwrap(),
-            std::fs::read(dir.join("scratch/out")).unwrap()
-        );
+        assert_eq!(std::fs::read(dir.join("out")).unwrap(), std::fs::read(dir.join("scratch/out")).unwrap());
     }
 }
 #[test]

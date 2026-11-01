@@ -102,12 +102,9 @@ impl OutputSection {
     pub fn set_metadata_alignment(&mut self, alignment: u64) {
         self.backend_metadata = BackendMetadata::metadata(
             alignment,
-            self.sh_type == bald_elf_types::SHT_PROGBITS
-                && self.name.as_ref() == b".note.gnu.property",
+            self.sh_type == bald_elf_types::SHT_PROGBITS && self.name.as_ref() == b".note.gnu.property",
         );
-        self.align = self
-            .align
-            .max(self.script_input_policy.subalign().unwrap_or(alignment));
+        self.align = self.align.max(self.script_input_policy.subalign().unwrap_or(alignment));
     }
 
     #[inline]
@@ -127,9 +124,7 @@ impl OutputSection {
             return self.sh_type;
         }
         match self.name.as_ref() {
-            b".note.gnu.property" if self.backend_metadata.progbits_property() => {
-                bald_elf_types::SHT_PROGBITS
-            }
+            b".note.gnu.property" if self.backend_metadata.progbits_property() => bald_elf_types::SHT_PROGBITS,
             name if name.starts_with(b".note") => bald_elf_types::SHT_NOTE,
             b".gnu.attributes" => 0x6fff_fff5,
             b".riscv.attributes" | b".ARM.attributes" => bald_elf_types::SHT_RISCV_ATTRIBUTES,
@@ -153,9 +148,7 @@ impl OutputSection {
     }
 
     pub fn script_index(&self) -> Option<usize> {
-        self.script_command
-            .filter(|command| command.get() & (1 << 31) == 0)
-            .map(|command| (command.get() - 1) as usize)
+        self.script_command.filter(|command| command.get() & (1 << 31) == 0).map(|command| (command.get() - 1) as usize)
     }
     /// Combined payloads retain independent writer spans without another ELF header.
     pub fn combined_host(&self) -> Option<OutputSectionId> {
@@ -182,11 +175,7 @@ impl OutputSection {
     /// when a script places the section. GNU retains readable LOAD segments.
     #[inline]
     pub fn perm_for(&self, lld: bool) -> u32 {
-        if lld && self.flags & 0x2000_0000 != 0 {
-            self.perm() & !PF_R
-        } else {
-            self.perm()
-        }
+        if lld && self.flags & 0x2000_0000 != 0 { self.perm() & !PF_R } else { self.perm() }
     }
 }
 
@@ -335,12 +324,7 @@ impl<'link> MergeWriteGroup<'link> {
         debug_assert!(!self.writes.is_empty());
         // SAFETY: the only constructor rejects empty write lists, and the
         // list is immutable after construction.
-        unsafe {
-            (
-                self.writes.get_unchecked(0),
-                self.writes.get_unchecked(self.writes.len() - 1),
-            )
-        }
+        unsafe { (self.writes.get_unchecked(0), self.writes.get_unchecked(self.writes.len() - 1)) }
     }
 }
 
@@ -379,19 +363,9 @@ impl<'link> MergeWritePlan<'link> {
     /// Move group `index` so its first write starts at `first`, keeping the
     /// spacing of its writes.
     pub fn move_group(&mut self, index: usize, first: u32, section_size: u64) -> Result<()> {
-        let group = self
-            .groups
-            .get(index)
-            .internal_context("internal error: moved merge group is missing")?;
+        let group = self.groups.get(index).internal_context("internal error: moved merge group is missing")?;
         let from = group.writes[0].out_off;
-        let writes = group
-            .writes
-            .iter()
-            .map(|w| MergeWrite {
-                out_off: w.out_off - from,
-                ..*w
-            })
-            .collect();
+        let writes = group.writes.iter().map(|w| MergeWrite { out_off: w.out_off - from, ..*w }).collect();
         let moved = validated(group.outsec, writes, first, section_size)?;
         self.place(Some(index), moved).map(drop)
     }
@@ -409,9 +383,7 @@ impl<'link> MergeWritePlan<'link> {
             Some(i) != index && other.outsec == group.outsec && from < end && start < to
         });
         if overlaps {
-            return Err(bald_error::internal(
-                "internal error: retained merge write ranges overlap",
-            ));
+            return Err(bald_error::internal("internal error: retained merge write ranges overlap"));
         }
         match index {
             Some(index) => self.groups[index] = group,
@@ -430,10 +402,7 @@ fn validated<'link>(
 ) -> Result<MergeWriteGroup<'link>> {
     let mut builder = MergeWritePlanBuilder::new(outsec.index() + 1);
     builder.push_rebased(outsec, writes, base, section_size)?;
-    builder
-        .groups
-        .pop()
-        .internal_context("internal error: a merged block has no writes")
+    builder.groups.pop().internal_context("internal error: a merged block has no writes")
 }
 
 /// Builds a [`MergeWritePlan`] while merge-dedup is already visiting or
@@ -447,11 +416,7 @@ pub struct MergeWritePlanBuilder<'link> {
 
 impl<'link> MergeWritePlanBuilder<'link> {
     pub fn new(output_section_count: usize) -> Self {
-        Self {
-            groups: Vec::new(),
-            section_ends: Vec::new(),
-            output_section_count,
-        }
+        Self { groups: Vec::new(), section_ends: Vec::new(), output_section_count }
     }
 
     /// Rebase and validate one already-collected write stream in one pass.
@@ -493,29 +458,18 @@ impl<'link> MergeWritePlanBuilder<'link> {
         }
         *section_end = previous_end;
         let contiguous = written == u64::from(previous_end - writes[0].out_off);
-        self.groups.push(MergeWriteGroup {
-            outsec,
-            writes,
-            contiguous,
-        });
+        self.groups.push(MergeWriteGroup { outsec, writes, contiguous });
         Ok(())
     }
 
     /// Validate a stream whose offsets are already final. Used only for the
     /// GC-compacted streams rebuilt from fragment maps.
-    pub fn push(
-        &mut self,
-        outsec: OutputSectionId,
-        writes: Vec<MergeWrite<'link>>,
-        section_size: u64,
-    ) -> Result<()> {
+    pub fn push(&mut self, outsec: OutputSectionId, writes: Vec<MergeWrite<'link>>, section_size: u64) -> Result<()> {
         self.push_rebased(outsec, writes, 0, section_size)
     }
 
     pub fn finish(self) -> MergeWritePlan<'link> {
-        MergeWritePlan {
-            groups: self.groups,
-        }
+        MergeWritePlan { groups: self.groups }
     }
 }
 
@@ -568,12 +522,7 @@ impl<'link> LazyFrags<'link> {
         first: Option<MergeFrag>,
         finish: impl FnOnce() -> FinishedFrags<'link> + Send + 'link,
     ) -> Self {
-        Self {
-            len,
-            first,
-            frags: std::sync::OnceLock::new(),
-            finish: std::sync::Mutex::new(Some(Box::new(finish))),
-        }
+        Self { len, first, frags: std::sync::OnceLock::new(), finish: std::sync::Mutex::new(Some(Box::new(finish))) }
     }
 
     #[inline]
@@ -705,8 +654,7 @@ impl<'link> FragMap<'link> {
     /// The number of fragments, without finishing a lazy table.
     #[inline]
     pub fn fragment_count(&self) -> usize {
-        self.lazy
-            .map_or_else(|| self.fragments().len(), |lazy| lazy.len)
+        self.lazy.map_or_else(|| self.fragments().len(), |lazy| lazy.len)
     }
 
     /// The first fragment, without finishing a lazy table.
@@ -772,22 +720,15 @@ impl<'link> FragMap<'link> {
     /// `bucket` must be the non-empty radix returned by
     /// `self.prepare_offset_map()`.
     #[inline]
-    pub unsafe fn map_offset_prepared(
-        &self,
-        bucket: PreparedOffsetMap<'link>,
-        in_off: u64,
-    ) -> Result<u64> {
+    pub unsafe fn map_offset_prepared(&self, bucket: PreparedOffsetMap<'link>, in_off: u64) -> Result<u64> {
         // The index is built once per merge section and read millions of
         // times. Both the build and the error path are outlined so this is
         // small enough to inline into the relocation applier.
         // Clamp offsets past the last bucket onto it: the forward walk
         // still lands on the last fragment at or below the target.
         let compact = bucket.coarse() != 0;
-        let bucket_len = if compact {
-            bucket.slots().len() / size_of::<u16>()
-        } else {
-            bucket.slots().len() / size_of::<u32>()
-        };
+        let bucket_len =
+            if compact { bucket.slots().len() / size_of::<u16>() } else { bucket.slots().len() / size_of::<u32>() };
         let b = ((in_off >> FRAG_BUCKET_SHIFT) as usize).min(bucket_len.wrapping_sub(1));
         // Every FragMap comes from a validated non-empty SHF_MERGE section;
         // its prepared radix therefore has at least one bucket, and every
@@ -833,8 +774,7 @@ impl<'link> FragMap<'link> {
         let delta = in_off.wrapping_sub(f.in_off as u64);
         // An end label names the end of the final fragment, even when
         // deduplication put that fragment before other output bytes.
-        if !f.discarded && (delta < f.len as u64 || (i + 1 == frags.len() && delta == f.len as u64))
-        {
+        if !f.discarded && (delta < f.len as u64 || (i + 1 == frags.len() && delta == f.len as u64)) {
             return Ok(f.out_off as u64 + delta);
         }
         Err(no_frag(in_off))
@@ -871,9 +811,7 @@ impl<'link> FragMap<'link> {
                 let mut coarse: Vec<u32> = Vec::with_capacity(nc);
                 let fine_slots = &mut fine.spare_capacity_mut()[..nb];
                 let coarse_slots = &mut coarse.spare_capacity_mut()[..nc];
-                let fill = |first: usize,
-                            fine: &mut [MaybeUninit<u16>],
-                            coarse: &mut [MaybeUninit<u32>]| {
+                let fill = |first: usize, fine: &mut [MaybeUninit<u16>], coarse: &mut [MaybeUninit<u32>]| {
                     let mut fi = first_fragment(frags, first);
                     let mut base = 0usize;
                     for (offset, slot) in fine.iter_mut().enumerate() {
@@ -925,10 +863,7 @@ impl<'link> FragMap<'link> {
             };
             if parallel {
                 use rayon::prelude::*;
-                slots
-                    .par_chunks_mut(RANGE)
-                    .enumerate()
-                    .for_each(|(range, slots)| fill(range * RANGE, slots));
+                slots.par_chunks_mut(RANGE).enumerate().for_each(|(range, slots)| fill(range * RANGE, slots));
             } else {
                 fill(0, slots);
             }
@@ -947,9 +882,7 @@ fn first_fragment(frags: &[MergeFrag], bucket: usize) -> usize {
         return 0;
     };
     let lim = (previous as u64) << FRAG_BUCKET_SHIFT;
-    frags
-        .partition_point(|f| u64::from(f.in_off) <= lim)
-        .saturating_sub(1)
+    frags.partition_point(|f| u64::from(f.in_off) <= lim).saturating_sub(1)
 }
 
 /// Advance `fi` to the last fragment starting at or before bucket
@@ -981,11 +914,8 @@ const _: [(); 88] = [(); std::mem::size_of::<OutputSection>()];
 pub fn place_combined(outsecs: &mut [OutputSection]) {
     for index in 0..outsecs.len() {
         if let Some(host) = outsecs[index].combined_host() {
-            let within = if outsecs[index].inputs.combined_tail() {
-                outsecs[host].size - outsecs[index].size
-            } else {
-                0
-            };
+            let within =
+                if outsecs[index].inputs.combined_tail() { outsecs[host].size - outsecs[index].size } else { 0 };
             outsecs[index].addr = outsecs[host].addr + within;
             outsecs[index].lma = outsecs[host].lma + within;
             outsecs[index].offset = outsecs[host].offset + within;

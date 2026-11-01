@@ -25,10 +25,7 @@ pub fn rank(name: &str) -> u8 {
 /// appears, segments are stably sorted by [`rank`] and chunks keep input
 /// order within their segment. Returns the start of each segment in `data`,
 /// followed by `data.len()`.
-pub fn by_output_segment<'a>(
-    data: &mut [Ref],
-    segment: impl Fn(Ref) -> (&'a str, bool),
-) -> Vec<usize> {
+pub fn by_output_segment<'a>(data: &mut [Ref], segment: impl Fn(Ref) -> (&'a str, bool)) -> Vec<usize> {
     let mut ids = HashMap::<_, u32>::new();
     let mut segments: Vec<(u8, usize)> = Vec::new();
     let members: Vec<u32> = data

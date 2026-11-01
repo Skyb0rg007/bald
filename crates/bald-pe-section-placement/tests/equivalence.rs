@@ -20,18 +20,7 @@ fn object_bytes(directives: &[u8]) -> Vec<u8> {
 fn fixture(count: usize, sources: usize) -> Discovered<'static> {
     let mut outsecs = Vec::new();
     let mut out_index: rustc_hash::FxHashMap<&'static [u8], OutputSectionId> = Default::default();
-    for name in [
-        b"a".as_slice(),
-        b"b",
-        b"c",
-        b"d",
-        b"e",
-        b"f",
-        b"g",
-        b"h",
-        b"target",
-        b"unmoved",
-    ] {
+    for name in [b"a".as_slice(), b"b", b"c", b"d", b"e", b"f", b"g", b"h", b"target", b"unmoved"] {
         let id = OutputSectionId::from_usize_unchecked(outsecs.len());
         outsecs.push(OutSec {
             name: name.to_vec(),
@@ -61,12 +50,7 @@ fn fixture(count: usize, sources: usize) -> Discovered<'static> {
                 .collect()
         })
         .collect();
-    Discovered {
-        outsecs,
-        out_index,
-        placements,
-        contributions: Vec::new(),
-    }
+    Discovered { outsecs, out_index, placements, contributions: Vec::new() }
 }
 
 fn check(count: usize, directives: &[u8], size: u64, overflow: bool, alias: bool) {
@@ -75,8 +59,7 @@ fn check(count: usize, directives: &[u8], size: u64, overflow: bool, alias: bool
     let make = || {
         let mut d = fixture(count, 8);
         d.outsecs[0].size = size;
-        d.out_index
-            .insert(b".bss", OutputSectionId::from_usize_unchecked(7));
+        d.out_index.insert(b".bss", OutputSectionId::from_usize_unchecked(7));
         for (i, section) in d.outsecs.iter_mut().enumerate() {
             section.align = 1 << (i % 6);
             section.chars = if i % 2 == 0 { 0x40000040 } else { 0x60000020 };
@@ -87,8 +70,7 @@ fn check(count: usize, directives: &[u8], size: u64, overflow: bool, alias: bool
             d.placements[0][0].dropped = false;
         }
         if alias {
-            d.out_index
-                .insert(b"b", OutputSectionId::from_usize_unchecked(0));
+            d.out_index.insert(b"b", OutputSectionId::from_usize_unchecked(0));
         }
         d
     };
@@ -121,17 +103,9 @@ fn check(count: usize, directives: &[u8], size: u64, overflow: bool, alias: bool
         assert_eq!(a.out_index, expected.out_index);
         assert_eq!(a.outsecs.len(), expected.outsecs.len());
         for (a, b) in a.outsecs.iter().zip(&expected.outsecs) {
-            assert_eq!(
-                (&a.name, a.size, a.align, a.chars, a.has_raw),
-                (&b.name, b.size, b.align, b.chars, b.has_raw)
-            );
+            assert_eq!((&a.name, a.size, a.align, a.chars, a.has_raw), (&b.name, b.size, b.align, b.chars, b.has_raw));
         }
-        for (a, b) in a
-            .placements
-            .iter()
-            .flatten()
-            .zip(expected.placements.iter().flatten())
-        {
+        for (a, b) in a.placements.iter().flatten().zip(expected.placements.iter().flatten()) {
             assert_eq!((a.out, a.off, a.dropped), (b.out, b.off, b.dropped));
         }
     }
@@ -140,9 +114,8 @@ fn check(count: usize, directives: &[u8], size: u64, overflow: bool, alias: bool
 fn batch_boundaries_and_errors_match_original() {
     for count in [0, 32, 4095, 4096, 4097, 65536] {
         for sources in [0, 1, 2, 3, 4, 8] {
-            let directives = (0..sources)
-                .map(|i| format!(" /merge:{}=target", char::from(b'a' + i)))
-                .collect::<String>();
+            let directives =
+                (0..sources).map(|i| format!(" /merge:{}=target", char::from(b'a' + i))).collect::<String>();
             for size in [0, 17, 64, u64::MAX] {
                 check(count, directives.as_bytes(), size, false, false);
             }
@@ -154,9 +127,7 @@ fn batch_boundaries_and_errors_match_original() {
 #[test]
 fn generated_chains_conflicts_cycles_and_missing_sources() {
     let mut seed = 1943u64;
-    let names = [
-        "a", "b", "c", "d", "e", "f", "g", "h", "target", "missing", ".bss", ".pdata",
-    ];
+    let names = ["a", "b", "c", "d", "e", "f", "g", "h", "target", "missing", ".bss", ".pdata"];
     for _ in 0..256 {
         let mut directives = String::new();
         for _ in 0..8 {
@@ -191,19 +162,9 @@ fn msvc_defaults_follow_user_chains_without_overriding_explicit_sources() {
         None,
     )
     .unwrap();
-    assert!(
-        plan.deferred_merges
-            .contains(&(b".idata".as_slice(), b"USER".as_slice()))
-    );
-    assert!(
-        plan.deferred_merges
-            .contains(&(b".didat".as_slice(), b"CONST".as_slice()))
-    );
-    assert!(
-        plan.deferred_merges
-            .iter()
-            .all(|(from, _)| { !matches!(*from, b".xdata" | b".bss" | b".00cfg") })
-    );
+    assert!(plan.deferred_merges.contains(&(b".idata".as_slice(), b"USER".as_slice())));
+    assert!(plan.deferred_merges.contains(&(b".didat".as_slice(), b"CONST".as_slice())));
+    assert!(plan.deferred_merges.iter().all(|(from, _)| { !matches!(*from, b".xdata" | b".bss" | b".00cfg") }));
     let destination = &plan.outsecs[plan.out_index[b"CONST".as_slice()].index()];
     assert_eq!(destination.chars, 0x40000040);
     let gnu = bald_pe_section_placement::place(
@@ -216,11 +177,7 @@ fn msvc_defaults_follow_user_chains_without_overriding_explicit_sources() {
         None,
     )
     .unwrap();
-    assert!(
-        !gnu.deferred_merges
-            .iter()
-            .any(|(from, _)| *from == b".didat")
-    );
+    assert!(!gnu.deferred_merges.iter().any(|(from, _)| *from == b".didat"));
 }
 
 #[test]
@@ -242,22 +199,11 @@ fn lld_mingw_adds_constructor_merges_and_preserves_user_priority() {
         None,
     )
     .unwrap();
-    for from in [
-        b".idata".as_slice(),
-        b".didat",
-        b".edata",
-        b".ctors",
-        b".dtors",
-    ] {
-        assert!(
-            plan.deferred_merges.contains(&(from, b"CONST".as_slice())),
-            "missing merge for {from:?}"
-        );
+    for from in [b".idata".as_slice(), b".didat", b".edata", b".ctors", b".dtors"] {
+        assert!(plan.deferred_merges.contains(&(from, b"CONST".as_slice())), "missing merge for {from:?}");
     }
     assert!(
-        plan.deferred_merges
-            .iter()
-            .all(|(from, _)| { !matches!(*from, b".CRT" | b".xdata" | b".bss" | b".00cfg") })
+        plan.deferred_merges.iter().all(|(from, _)| { !matches!(*from, b".CRT" | b".xdata" | b".bss" | b".00cfg") })
     );
 }
 
@@ -280,16 +226,9 @@ fn lld_defaults_precede_native_object_directives() {
         None,
     )
     .unwrap();
-    assert!(
-        plan.deferred_merges
-            .contains(&(b".idata".as_slice(), b"CONST".as_slice()))
-    );
+    assert!(plan.deferred_merges.contains(&(b".idata".as_slice(), b"CONST".as_slice())));
     assert_eq!(plan.warnings.len(), 2);
-    assert!(
-        plan.warnings
-            .iter()
-            .all(|warning| warning.ends_with("already merged into .rdata"))
-    );
+    assert!(plan.warnings.iter().all(|warning| warning.ends_with("already merged into .rdata")));
 }
 
 #[test]
@@ -302,11 +241,7 @@ fn default_ordinary_aliases_are_placed_before_directory_reservations() {
         .enumerate()
         .map(|(i, name)| OutSec {
             name: name.to_vec(),
-            chars: if i == 0 || i == 3 {
-                0xc0000040
-            } else {
-                0x40000040
-            },
+            chars: if i == 0 || i == 3 { 0xc0000040 } else { 0x40000040 },
             align: 8,
             size: 16,
             rva: 0,
@@ -315,11 +250,8 @@ fn default_ordinary_aliases_are_placed_before_directory_reservations() {
             initialized_size: None,
         })
         .collect();
-    let out_index = names
-        .iter()
-        .enumerate()
-        .map(|(i, &name)| (name, OutputSectionId::from_usize_unchecked(i)))
-        .collect();
+    let out_index =
+        names.iter().enumerate().map(|(i, &name)| (name, OutputSectionId::from_usize_unchecked(i))).collect();
     let plan = bald_pe_section_placement::place(
         &objects,
         Discovered {
@@ -327,10 +259,7 @@ fn default_ordinary_aliases_are_placed_before_directory_reservations() {
             out_index,
             placements: vec![
                 (0..5)
-                    .map(|i| Placement {
-                        out: OutputSectionId::from_usize_unchecked(i),
-                        ..Default::default()
-                    })
+                    .map(|i| Placement { out: OutputSectionId::from_usize_unchecked(i), ..Default::default() })
                     .collect(),
             ],
             contributions: Vec::new(),
@@ -342,28 +271,12 @@ fn default_ordinary_aliases_are_placed_before_directory_reservations() {
         None,
     )
     .unwrap();
-    for (source, target) in [
-        (b".bss".as_slice(), b".data".as_slice()),
-        (b".xdata", b".rdata"),
-        (b".CRT", b".rdata"),
-    ] {
+    for (source, target) in [(b".bss".as_slice(), b".data".as_slice()), (b".xdata", b".rdata"), (b".CRT", b".rdata")] {
         assert_eq!(plan.out_index[source], plan.out_index[target]);
         assert!(!plan.deferred_merges.iter().any(|(from, _)| *from == source));
     }
-    assert_eq!(
-        plan.placements[0][0].out,
-        plan.out_index[b".data".as_slice()]
-    );
-    assert_eq!(
-        plan.placements[0][1].out,
-        plan.out_index[b".rdata".as_slice()]
-    );
-    assert_eq!(
-        plan.placements[0][2].out,
-        plan.out_index[b".rdata".as_slice()]
-    );
-    assert!(
-        plan.deferred_merges
-            .contains(&(b".idata".as_slice(), b".rdata".as_slice()))
-    );
+    assert_eq!(plan.placements[0][0].out, plan.out_index[b".data".as_slice()]);
+    assert_eq!(plan.placements[0][1].out, plan.out_index[b".rdata".as_slice()]);
+    assert_eq!(plan.placements[0][2].out, plan.out_index[b".rdata".as_slice()]);
+    assert!(plan.deferred_merges.contains(&(b".idata".as_slice(), b".rdata".as_slice())));
 }

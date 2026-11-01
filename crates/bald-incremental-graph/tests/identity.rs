@@ -22,19 +22,10 @@ fn identities_preserve_the_persistent_key_encoding() {
     for length in (0..=1024).chain([4096, 65536]) {
         for index in indices {
             let bytes = &origin[..length];
-            assert_eq!(
-                identity(bytes, index),
-                original(bytes, index),
-                "length={length}, index={index}"
-            );
+            assert_eq!(identity(bytes, index), original(bytes, index), "length={length}, index={index}");
         }
     }
-    for bytes in [
-        b"".as_slice(),
-        b"dir/object.o",
-        b"embedded\0NUL\xff",
-        "unicode_λ.o".as_bytes(),
-    ] {
+    for bytes in [b"".as_slice(), b"dir/object.o", b"embedded\0NUL\xff", "unicode_λ.o".as_bytes()] {
         for index in indices {
             assert_eq!(identity(bytes, index), original(bytes, index));
         }
@@ -43,18 +34,10 @@ fn identities_preserve_the_persistent_key_encoding() {
 
 #[test]
 fn section_batches_keep_empty_objects_and_repeated_origins() {
-    let objects = [
-        (b"first".as_slice(), 0),
-        (b"second", 3),
-        (b"second", 2),
-        (b"", 1),
-        (b"last", 0),
-    ];
+    let objects = [(b"first".as_slice(), 0), (b"second", 3), (b"second", 2), (b"", 1), (b"last", 0)];
     let (ids, starts) = section_identities(objects);
-    let expected: Vec<_> = objects
-        .iter()
-        .flat_map(|&(origin, count)| (0..count).map(move |i| original(origin, i)))
-        .collect();
+    let expected: Vec<_> =
+        objects.iter().flat_map(|&(origin, count)| (0..count).map(move |i| original(origin, i))).collect();
     assert_eq!(ids, expected);
     assert_eq!(starts, [0, 0, 3, 5, 6, 6]);
     assert_eq!(section_identities(std::iter::empty()), (vec![], vec![0]));

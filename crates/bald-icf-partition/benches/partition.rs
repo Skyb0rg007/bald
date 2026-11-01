@@ -38,10 +38,7 @@ fn main() {
     } else {
         Vec::new()
     };
-    let pool = rayon::ThreadPoolBuilder::new()
-        .num_threads(threads)
-        .build()
-        .unwrap();
+    let pool = rayon::ThreadPoolBuilder::new().num_threads(threads).build().unwrap();
     pool.install(|| {
         let run = || {
             partition(
@@ -67,16 +64,11 @@ fn main() {
             })
             .collect();
         assert_eq!(output, expected);
-        let fingerprint = output
-            .iter()
-            .fold(0u64, |h, &id| h.wrapping_mul(31).wrapping_add(id.into()));
+        let fingerprint = output.iter().fold(0u64, |h, &id| h.wrapping_mul(31).wrapping_add(id.into()));
         let start = Instant::now();
         for _ in 0..iterations {
             black_box(run());
         }
-        println!(
-            "{{\"ns\":{},\"classes\":{classes},\"fingerprint\":{fingerprint}}}",
-            start.elapsed().as_nanos()
-        );
+        println!("{{\"ns\":{},\"classes\":{classes},\"fingerprint\":{fingerprint}}}", start.elapsed().as_nanos());
     });
 }

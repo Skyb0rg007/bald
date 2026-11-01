@@ -23,8 +23,7 @@ pub fn repair(
     }
     let mut moved = FxHashMap::default();
     for (&name, &def) in &mini.globals {
-        if !matches!(def, Def::Section { .. }) || mini.thunks.iter().any(|thunk| thunk.name == name)
-        {
+        if !matches!(def, Def::Section { .. }) || mini.thunks.iter().any(|thunk| thunk.name == name) {
             continue;
         }
         let Some(spelled) = std::str::from_utf8(mini.names.get(name)).ok() else {
@@ -33,12 +32,7 @@ pub fn repair(
         let Some(old) = state.global(spelled) else {
             continue;
         };
-        let address = bald_macho_reloc_target::final_addr(
-            &mini.out_secs,
-            &mini.placements,
-            &mini.objects,
-            def,
-        );
+        let address = bald_macho_reloc_target::final_addr(&mini.out_secs, &mini.placements, &mini.objects, def);
         if old.addr != 0 && old.addr != address {
             moved.insert(spelled, (old.addr, address));
         }
@@ -51,16 +45,12 @@ pub fn repair(
         let Some(&(_, target)) = moved.get(name) else {
             continue;
         };
-        let at = image
-            .file_offset(slot)
-            .ok_or("a retained GOT slot is outside the image")?;
+        let at = image.file_offset(slot).ok_or("a retained GOT slot is outside the image")?;
         relocated.writes.push((at, target.to_le_bytes().to_vec()));
         relocated.fixups.push((
             slot,
             Fixup::Rebase {
-                target: target
-                    .checked_sub(image.base())
-                    .ok_or("a moved GOT target precedes the image")?,
+                target: target.checked_sub(image.base()).ok_or("a moved GOT target precedes the image")?,
                 auth: None,
             },
         ));
@@ -98,17 +88,11 @@ pub fn repair(
                 .ok_or("bad entry address")?
                 .checked_add(base)
                 .ok_or("entry address overflows")?;
-            if let Some((old, target)) = if command == 0x1a {
-                moved_init
-            } else {
-                moved_entry
-            } {
+            if let Some((old, target)) = if command == 0x1a { moved_init } else { moved_entry } {
                 if address != old {
                     return Err("entry metadata does not name the recorded entry".into());
                 }
-                relocated
-                    .writes
-                    .push((field as u64, (target - base).to_le_bytes().to_vec()));
+                relocated.writes.push((field as u64, (target - base).to_le_bytes().to_vec()));
             }
         }
 
@@ -124,11 +108,7 @@ pub fn repair(
 }
 
 /// Publish raised alignments before signing the changed header page.
-fn repair_alignments(
-    mini: &Mini,
-    image: &OutputImage,
-    relocated: &mut Relocated,
-) -> Result<(), String> {
+fn repair_alignments(mini: &Mini, image: &OutputImage, relocated: &mut Relocated) -> Result<(), String> {
     let mut index = 0;
     for segment in &image.segments {
         let count = read_u32_le(&image.head, segment.command + 64).ok_or("bad section count")?;
@@ -142,9 +122,7 @@ fn repair_alignments(
                 .find(|out| out.segname == section.segname && out.sectname == section.sectname)
                 .ok_or("missing output section")?;
             if read_u32_le(&image.head, header + 52) != Some(out.align_pow2) {
-                relocated
-                    .writes
-                    .push(((header + 52) as u64, out.align_pow2.to_le_bytes().to_vec()));
+                relocated.writes.push(((header + 52) as u64, out.align_pow2.to_le_bytes().to_vec()));
             }
         }
     }

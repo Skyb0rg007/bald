@@ -7,29 +7,13 @@ use std::{
 };
 fn run(c: &mut Command) -> String {
     let out = c.output().unwrap();
-    assert!(
-        out.status.success(),
-        "{c:?}: {}",
-        String::from_utf8_lossy(&out.stderr)
-    );
+    assert!(out.status.success(), "{c:?}: {}", String::from_utf8_lossy(&out.stderr));
     String::from_utf8(out.stdout).unwrap()
 }
 fn exported(path: &Path, name: &str, bin: &Path) -> u64 {
-    let text = run(Command::new(bin.join("llvm-readobj"))
-        .arg("--coff-exports")
-        .arg(path));
-    let block = text
-        .split("Export {")
-        .find(|b| b.lines().any(|l| l.trim() == format!("Name: {name}")))
-        .unwrap();
-    u64::from_str_radix(
-        block
-            .lines()
-            .find_map(|l| l.trim().strip_prefix("RVA: 0x"))
-            .unwrap(),
-        16,
-    )
-    .unwrap()
+    let text = run(Command::new(bin.join("llvm-readobj")).arg("--coff-exports").arg(path));
+    let block = text.split("Export {").find(|b| b.lines().any(|l| l.trim() == format!("Name: {name}"))).unwrap();
+    u64::from_str_radix(block.lines().find_map(|l| l.trim().strip_prefix("RVA: 0x")).unwrap(), 16).unwrap()
 }
 #[test]
 fn selected_definitions_optimize_without_losing_native_roots() {
@@ -64,10 +48,7 @@ fn selected_definitions_optimize_without_losing_native_roots() {
         out
     };
     let constant = |out: &Path, name: &str, value: u8| {
-        assert_eq!(
-            read_at_rva(out, exported(out, name, &bin), 6),
-            [0xb8, value, 0, 0, 0, 0xc3]
-        );
+        assert_eq!(read_at_rva(out, exported(out, name, &bin), 6), [0xb8, value, 0, 0, 0, 0xc3]);
     };
     for mode in ["-flto=full", "-flto=thin"] {
         // An ordinary ODR group must retain full cross-module optimization.
@@ -109,10 +90,7 @@ fn selected_definitions_optimize_without_losing_native_roots() {
     );
     let out = link(std::slice::from_ref(&source), &["/export:public=answer"]);
     constant(&out, "public", 49);
-    for flags in [
-        vec!["/export:answer", "/export:secret"],
-        vec!["--export-all-symbols"],
-    ] {
+    for flags in [vec!["/export:answer", "/export:secret"], vec!["--export-all-symbols"]] {
         let out = link(std::slice::from_ref(&source), &flags);
         // Keeping a public parameterized secret must not specialize it to 49.
         let rva = exported(&out, "secret", &bin);
@@ -121,21 +99,13 @@ fn selected_definitions_optimize_without_losing_native_roots() {
         let asm = run(Command::new(bin.join("llvm-objdump")).arg("-d").arg(&out));
         assert!(asm.contains("imul"), "{asm}");
     }
-    let caller = compile(
-        "native.c",
-        "int secret(int); int native(int x){return secret(x);}",
-        "-fno-lto",
-    );
+    let caller = compile("native.c", "int secret(int); int native(int x){return secret(x);}", "-fno-lto");
     let out = link(&[source, caller], &["/export:native"]);
     let asm = run(Command::new(bin.join("llvm-objdump")).arg("-d").arg(&out));
     assert!(asm.contains("imul"), "{asm}");
     exported(&out, "native", &bin);
     // Metadata directives are roots before any native object has been emitted.
-    let directive = compile(
-        "directive.c",
-        "__declspec(dllexport) int answer(void){return 42;}",
-        "-flto=full",
-    );
+    let directive = compile("directive.c", "__declspec(dllexport) int answer(void){return 42;}", "-flto=full");
     let out = link(&[directive], &[]);
     constant(&out, "answer", 42);
 }
@@ -153,41 +123,24 @@ fn macho_lto_preserves_only_selected_archive_members_and_recompiles_late_roots()
         let obj = path(name).with_extension("o");
         std::fs::write(&src, source).unwrap();
         run(Command::new(bin.join("clang"))
-            .args([
-                "-target",
-                "x86_64-apple-macos11",
-                "-O2",
-                "-fno-stack-protector",
-                mode,
-                "-c",
-            ])
+            .args(["-target", "x86_64-apple-macos11", "-O2", "-fno-stack-protector", mode, "-c"])
             .arg(src)
             .arg("-o")
             .arg(&obj));
         obj
     };
-    let unused = compile(
-        "unused",
-        "int secret(int); int unused(int x){return secret(x);}",
-        "-fno-lto",
-    );
+    let unused = compile("unused", "int secret(int); int unused(int x){return secret(x);}", "-fno-lto");
     let late = compile(
         "late",
         "int secret(int), extra(int); int choice(void){return 99;} void *memcpy(void *d,const void*s,unsigned long n){return (char*)d+secret((int)n)+extra((int)n);}",
         "-fno-lto",
     );
     for (name, member) in [("unused.a", unused), ("late.a", late)] {
-        run(Command::new(bin.join("llvm-ar"))
-            .arg("rcs")
-            .arg(path(name))
-            .arg(member));
+        run(Command::new(bin.join("llvm-ar")).arg("rcs").arg(path(name)).arg(member));
     }
     for mode in ["-flto=full", "-flto=thin"] {
         let extra = compile("extra", "int extra(int x){return x+23;}", mode);
-        run(Command::new(bin.join("llvm-ar"))
-            .arg("rcs")
-            .arg(path("extra.a"))
-            .arg(extra));
+        run(Command::new(bin.join("llvm-ar")).arg("rcs").arg(path("extra.a")).arg(extra));
         let ir = compile(
             "ir",
             "__attribute__((noinline)) int secret(int x){return x*x;} __attribute__((weak)) int choice(void){return 7;} int answer(void){return secret(7)+choice();} void trigger(void*d,const void*s,unsigned long n){__builtin_memcpy(d,s,n);}",
@@ -196,15 +149,7 @@ fn macho_lto_preserves_only_selected_archive_members_and_recompiles_late_roots()
         for late in [false, true] {
             let output = path(if late { "late.dylib" } else { "unused.dylib" });
             let exports = path("exports.txt");
-            std::fs::write(
-                &exports,
-                if late {
-                    "_answer\n_trigger\n"
-                } else {
-                    "_answer\n"
-                },
-            )
-            .unwrap();
+            std::fs::write(&exports, if late { "_answer\n_trigger\n" } else { "_answer\n" }).unwrap();
             let mut link = Command::new(env!("CARGO_BIN_EXE_bald"));
             link.env("BALD_LTO_ADAPTER", &helper)
                 .args([
@@ -226,31 +171,14 @@ fn macho_lto_preserves_only_selected_archive_members_and_recompiles_late_roots()
                 .arg(&output);
             link.arg("-exported_symbols_list").arg(exports);
             run(&mut link);
-            let asm = run(Command::new(bin.join("llvm-objdump"))
-                .arg("-d")
-                .arg(&output));
+            let asm = run(Command::new(bin.join("llvm-objdump")).arg("-d").arg(&output));
             if late {
-                assert!(
-                    asm.contains("imull"),
-                    "{mode}: lost parameterized late native root: {asm}"
-                );
-                assert!(
-                    asm.contains("$0x63") || asm.contains("$99"),
-                    "{mode}: native choice lost: {asm}"
-                );
-                assert!(
-                    !asm.contains("$0x38") && !asm.contains("$56"),
-                    "{mode}: stale optimized answer: {asm}"
-                );
+                assert!(asm.contains("imull"), "{mode}: lost parameterized late native root: {asm}");
+                assert!(asm.contains("$0x63") || asm.contains("$99"), "{mode}: native choice lost: {asm}");
+                assert!(!asm.contains("$0x38") && !asm.contains("$56"), "{mode}: stale optimized answer: {asm}");
             } else {
-                assert!(
-                    !asm.contains("imull"),
-                    "{mode}: unused archive suppressed specialization: {asm}"
-                );
-                assert!(
-                    asm.contains("$0x38") || asm.contains("$56"),
-                    "{mode}: answer did not fold: {asm}"
-                );
+                assert!(!asm.contains("imull"), "{mode}: unused archive suppressed specialization: {asm}");
+                assert!(asm.contains("$0x38") || asm.contains("$56"), "{mode}: answer did not fold: {asm}");
                 assert!(!asm.contains("_unused"), "unused member extracted: {asm}");
             }
         }

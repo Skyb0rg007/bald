@@ -9,9 +9,7 @@ use bald_test_support_dynamic::elf_dynamic::clang_llvmgold_available;
 use bald_test_support_elf::elf_cache::{
     DRIFT_F_BASE, DRIFT_F_EDIT, DRIFT_MAIN, FAST_A_ASM, FAST_START_ASM, assert_verdict,
 };
-use bald_test_support_elf::elf_harness::{
-    assert_success, driver, link_image, write_file, x86_64_host,
-};
+use bald_test_support_elf::elf_harness::{assert_success, driver, link_image, write_file, x86_64_host};
 use std::process::Command;
 
 const DRIFT_FLAGS: &[&str] = &["-O1", "-ffunction-sections", "-fno-pic"];
@@ -40,14 +38,7 @@ fn full_relink_overwrites_poisoned_tail_padding() {
             &[],
         );
         let exe = t.path("out");
-        let link = || {
-            link_image(
-                &t,
-                "out",
-                &["--no-fork", "--build-id=sha1"],
-                &[("BALD_CACHE", "off")],
-            )
-        };
+        let link = || link_image(&t, "out", &["--no-fork", "--build-id=sha1"], &[("BALD_CACHE", "off")]);
         let fresh = link();
         let inode = std::fs::metadata(&exe).unwrap().ino();
         std::fs::write(&exe, vec![0xa5; fresh.len()]).unwrap();
@@ -70,20 +61,12 @@ fn fast_relink_null_and_touch() {
     assert_verdict(&out, "full");
     assert_eq!(run(&exe).status.code(), Some(0x2a));
     let cache = t.path("out.bald-cache");
-    assert_eq!(
-        std::fs::read(&cache).unwrap()[102],
-        0,
-        "full link armed hint"
-    );
+    assert_eq!(std::fs::read(&cache).unwrap()[102], 0, "full link armed hint");
 
     // Unchanged relink: null.
     let (_, out) = t.link(&["--no-fork", "--stats"]);
     assert_verdict(&out, "null");
-    assert_eq!(
-        std::fs::read(&cache).unwrap()[102],
-        1,
-        "null link did not arm hint"
-    );
+    assert_eq!(std::fs::read(&cache).unwrap()[102], 1, "null link did not arm hint");
 
     // Timestamp churn with identical bytes: still null (content-verified).
     churn(&t.path("a.o"));
@@ -94,11 +77,7 @@ fn fast_relink_null_and_touch() {
     // A full link clears the hint even when it only updates the cache in place.
     let (_, out) = t.link(&["--no-fork", "--stats", "--incremental"]);
     assert_verdict(&out, "full");
-    assert_eq!(
-        std::fs::read(&cache).unwrap()[102],
-        0,
-        "full link kept hint"
-    );
+    assert_eq!(std::fs::read(&cache).unwrap()[102], 0, "full link kept hint");
 }
 
 #[test]
@@ -120,30 +99,15 @@ fn same_size_edits_that_keep_the_mtime_still_relink() {
         let object = t.path("a.o");
         let mtime = std::fs::metadata(&object).unwrap().modified().unwrap();
         let mut bytes = std::fs::read(&object).unwrap();
-        let imm = bytes
-            .windows(5)
-            .position(|w| w == [0xb8, 0x2a, 0, 0, 0])
-            .expect("movl $0x2a, %eax");
+        let imm = bytes.windows(5).position(|w| w == [0xb8, 0x2a, 0, 0, 0]).expect("movl $0x2a, %eax");
         bytes[imm + 1] = 0x2b;
-        let written = if rename {
-            t.path("a.o.new")
-        } else {
-            object.clone()
-        };
+        let written = if rename { t.path("a.o.new") } else { object.clone() };
         std::fs::write(&written, &bytes).unwrap();
-        std::fs::File::options()
-            .write(true)
-            .open(&written)
-            .unwrap()
-            .set_modified(mtime)
-            .unwrap();
+        std::fs::File::options().write(true).open(&written).unwrap().set_modified(mtime).unwrap();
         if rename {
             std::fs::rename(&written, &object).unwrap();
         }
-        assert_eq!(
-            std::fs::metadata(&object).unwrap().modified().unwrap(),
-            mtime
-        );
+        assert_eq!(std::fs::metadata(&object).unwrap().modified().unwrap(), mtime);
 
         let (exe, out) = t.link(&["--no-fork", "--stats"]);
         assert_eq!(
@@ -166,19 +130,8 @@ fn an_input_rewritten_while_the_cache_is_written_still_relinks() {
     // took the new mtime for a touch and null-linked a stale output.
     let mut t = TestDir::new();
     const DATA: usize = 60 << 20; // mapped, and under the 64 MiB rehash cap
-    t.compile(
-        "start.s",
-        ".globl _start\n.text\n_start: movzbl marker(%rip), %edi\n mov $60, %eax\n syscall\n",
-        &[],
-    );
-    let big = t.compile(
-        "big.s",
-        &format!(
-            ".data\n.fill {}, 1, 0\n.globl marker\nmarker: .byte 1\n",
-            DATA - 1
-        ),
-        &[],
-    );
+    t.compile("start.s", ".globl _start\n.text\n_start: movzbl marker(%rip), %edi\n mov $60, %eax\n syscall\n", &[]);
+    let big = t.compile("big.s", &format!(".data\n.fill {}, 1, 0\n.globl marker\nmarker: .byte 1\n", DATA - 1), &[]);
     // The marker is the last byte of the one section DATA bytes long.
     let bytes = std::fs::read(&big).unwrap();
     let field = |at: usize| u64::from_le_bytes(bytes[at..at + 8].try_into().unwrap()) as usize;
@@ -201,11 +154,7 @@ fn an_input_rewritten_while_the_cache_is_written_still_relinks() {
             .args(["start.o", "big.o", "-o", "out"])
             .output()
             .unwrap();
-        assert!(
-            out.status.success(),
-            "{}",
-            String::from_utf8_lossy(&out.stderr)
-        );
+        assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
     };
     link();
     set_marker(2);
@@ -249,10 +198,7 @@ fn a_loaded_shared_library_is_relinked_not_patched_in_place() {
     };
     let set_value = |value: u8| {
         let mut bytes = std::fs::read(&object).unwrap();
-        let at = bytes
-            .windows(5)
-            .position(|w| w[0] == 0xb8 && w[2..] == [0, 0, 0])
-            .expect("movl $imm, %eax");
+        let at = bytes.windows(5).position(|w| w[0] == 0xb8 && w[2..] == [0, 0, 0]).expect("movl $imm, %eax");
         bytes[at + 1] = value;
         std::fs::write(&object, bytes).unwrap();
     };
@@ -328,21 +274,11 @@ fn gdb_index_relinks_patch_only_when_its_sources_hold() {
     t.compile("start.c", GDB_START_C, &flags);
     t.compile("extra.s", GDB_EXTRA_ASM, &[]);
     let args = ["--no-fork", "--stats", "--gdb-index", "-no-pie"];
-    let scratch = |t: &TestDir| {
-        link_image(
-            t,
-            "scratch",
-            &["--no-fork", "--gdb-index", "-no-pie"],
-            UNCACHED,
-        )
-    };
+    let scratch = |t: &TestDir| link_image(t, "scratch", &["--no-fork", "--gdb-index", "-no-pie"], UNCACHED);
     let (exe, out) = t.link(&args);
     assert_verdict(&out, "full");
     let first = std::fs::read(&exe).unwrap();
-    assert!(
-        readelf_stdout(&["-S"], &exe).contains(" .gdb_index "),
-        "no .gdb_index"
-    );
+    assert!(readelf_stdout(&["-S"], &exe).contains(" .gdb_index "), "no .gdb_index");
 
     // The index lives inside the output, so an unchanged relink reuses it.
     let (exe, out) = t.link(&args);
@@ -363,11 +299,7 @@ fn gdb_index_relinks_patch_only_when_its_sources_hold() {
     let (exe, out) = t.link(&hashed);
     assert_verdict(&out, "patch");
     let scratch_args = ["--no-fork", "--gdb-index", "-no-pie", "--build-id=fast"];
-    assert_eq!(
-        std::fs::read(&exe).unwrap(),
-        link_image(&t, "scratch", &scratch_args, UNCACHED),
-        "hashed build ID"
-    );
+    assert_eq!(std::fs::read(&exe).unwrap(), link_image(&t, "scratch", &scratch_args, UNCACHED), "hashed build ID");
     t.link_ok(&args);
 
     // An index source the patch path can rewrite on its own: no unit refers
@@ -377,11 +309,7 @@ fn gdb_index_relinks_patch_only_when_its_sources_hold() {
     assert_verdict(&out, "full");
     let err = String::from_utf8_lossy(&out.stderr);
     assert!(err.contains("rebuilt .gdb_index"), "{err}");
-    assert_eq!(
-        std::fs::read(&exe).unwrap(),
-        scratch(&t),
-        "debug-source edit"
-    );
+    assert_eq!(std::fs::read(&exe).unwrap(), scratch(&t), "debug-source edit");
 }
 
 /// On a REL target the in-place `.gdb_index` step must still rehash the
@@ -395,18 +323,8 @@ fn rel_target_gdb_index_build_ids_match_between_patch_and_full_link() {
     let flags = ["-m32", "-g", "-O1", "-fno-pic"];
     let mut t = TestDir::new();
     t.compile("a.c", GDB_VALUE_C, &flags);
-    t.compile(
-        "start.c",
-        "int value(void);\nvoid _start(void) { value(); for (;;) {} }\n",
-        &flags,
-    );
-    let scratch_args = [
-        "-m",
-        "elf_i386",
-        "--no-fork",
-        "--gdb-index",
-        "--build-id=sha1",
-    ];
+    t.compile("start.c", "int value(void);\nvoid _start(void) { value(); for (;;) {} }\n", &flags);
+    let scratch_args = ["-m", "elf_i386", "--no-fork", "--gdb-index", "--build-id=sha1"];
     let args = [&scratch_args[..], &["--stats"]].concat();
     t.link_ok(&args);
     t.obj("a.c", &GDB_VALUE_C.replace("0x2a", "0x3b"), &flags);
@@ -444,10 +362,7 @@ fn debug_edits_never_patch_compressed_debug_output() {
             assert_verdict(&out, "full");
             // Derived contributions now fail the fingerprint proof before
             // a copy-job patch is constructed.
-            assert!(
-                err.contains("changed inputs are not safely patchable"),
-                "{err}"
-            );
+            assert!(err.contains("changed inputs are not safely patchable"), "{err}");
         }
         assert_eq!(
             std::fs::read(&exe).unwrap(),
@@ -490,9 +405,7 @@ fn icf_relinks_refold_instead_of_patching() {
         return;
     }
     let function = |name: &str, value: &str| {
-        format!(
-            ".section .text.{name},\"ax\",@progbits\n.globl {name}\n{name}: movl ${value}, %eax\nret\n"
-        )
+        format!(".section .text.{name},\"ax\",@progbits\n.globl {name}\n{name}: movl ${value}, %eax\nret\n")
     };
     let start = ".globl _start\n_start: call f\nmov %eax, %ebx\ncall g\nadd %eax, %ebx\n\
                  mov %ebx, %edi\nmov $60, %eax\nsyscall\n";
@@ -530,11 +443,7 @@ fn rewrite_endbr_relinks_preserve_the_landing_pad_transformation() {
         )
     };
     let mut t = TestDir::new();
-    t.compile(
-        "start.s",
-        &format!("{FAST_START_ASM}{IBT}").replace("value", "f"),
-        &[],
-    );
+    t.compile("start.s", &format!("{FAST_START_ASM}{IBT}").replace("value", "f"), &[]);
     t.compile("f.s", &function("0x2a"), &[]);
     let args = ["--no-fork", "--stats", "-z", "rewrite-endbr"];
     let (_, out) = t.link(&args);
@@ -546,12 +455,7 @@ fn rewrite_endbr_relinks_preserve_the_landing_pad_transformation() {
     assert_eq!(run(&exe).status.code(), Some(0x2b));
     assert_eq!(
         std::fs::read(&exe).unwrap(),
-        link_image(
-            &t,
-            "scratch",
-            &["--no-fork", "-z", "rewrite-endbr"],
-            UNCACHED
-        ),
+        link_image(&t, "scratch", &["--no-fork", "-z", "rewrite-endbr"], UNCACHED),
     );
 }
 
@@ -668,10 +572,7 @@ fn convert_to_crel(path: &std::path::Path) {
         if u32_at(&data, sh + 4) != SHT_RELA {
             continue;
         }
-        let (offset, size) = (
-            u64_at(&data, sh + 24) as usize,
-            u64_at(&data, sh + 32) as usize,
-        );
+        let (offset, size) = (u64_at(&data, sh + 24) as usize, u64_at(&data, sh + 32) as usize);
         let records: Vec<(u64, u64, i64)> = data[offset..offset + size]
             .as_chunks::<24>()
             .0
@@ -684,9 +585,8 @@ fn convert_to_crel(path: &std::path::Path) {
         for &(r_offset, r_info, r_addend) in &records {
             let delta = r_offset - offset;
             let (new_symbol, new_kind) = ((r_info >> 32) as u32, r_info as u32);
-            let flags = u8::from(new_symbol != symbol)
-                | u8::from(new_kind != kind) << 1
-                | u8::from(r_addend != addend) << 2;
+            let flags =
+                u8::from(new_symbol != symbol) | u8::from(new_kind != kind) << 1 | u8::from(r_addend != addend) << 2;
             let rest = delta >> 4;
             crel.push(((delta << 3) as u8 & 0x7f) | flags | if rest != 0 { 0x80 } else { 0 });
             if rest != 0 {
@@ -726,11 +626,7 @@ fn crel_objects_patch_like_rela_ones() {
     convert_to_crel(&start);
     let (exe, out) = t.link(&["--no-fork", "--stats"]);
     assert_verdict(&out, "full");
-    assert_eq!(
-        std::fs::read(&exe).unwrap(),
-        rela,
-        "CREL inputs link like RELA"
-    );
+    assert_eq!(std::fs::read(&exe).unwrap(), rela, "CREL inputs link like RELA");
 
     // Same-size edit outside the relocation windows: a window patch.
     let a = t.obj("a.s", &FAST_A_ASM.replace("$0x2a", "$0x3b"), &[]);
@@ -752,10 +648,7 @@ fn fast_relink_patches_sections_with_neighbouring_relocations() {
     }
     // Compiled code puts relocations a few bytes apart, so their restore
     // windows overlap.
-    let dense = FAST_A_ASM.replace(
-        "lea msg(%rip), %rsi",
-        "lea msg(%rip), %rsi\n    lea msg(%rip), %rdi",
-    );
+    let dense = FAST_A_ASM.replace("lea msg(%rip), %rsi", "lea msg(%rip), %rsi\n    lea msg(%rip), %rdi");
     let mut t = TestDir::new();
     t.compile("a.s", &dense, &[]);
     t.compile("start.s", FAST_START_ASM, &[]);
@@ -783,8 +676,7 @@ fn rustc_shaped_relinks_restore_the_deleted_output() {
     let mut t = TestDir::new();
     // Exercise the large-output retention path while keeping a Cargo uplift
     // hard link alive across deletion, null restoration and a body patch.
-    let assembly =
-        format!("{FAST_A_ASM}\n.section .debug_retention,\"\",@progbits\n.zero 20971520\n");
+    let assembly = format!("{FAST_A_ASM}\n.section .debug_retention,\"\",@progbits\n.zero 20971520\n");
     t.compile("a.s", &assembly, &[]);
     t.compile("start.s", FAST_START_ASM, &[]);
     let symbols = t.obj("symbols.s", "", &[]);
@@ -844,11 +736,7 @@ fn positional_renames_patch_without_incremental() {
         assert_verdict(&out, if prefix.is_empty() { "patch" } else { "null" });
         assert_eq!(run(&exe).status.code(), Some(0x2a));
         assert_fresh_image(&t, &exe, &["--no-fork"]);
-        let edited = t.obj(
-            "c.s",
-            &format!("{prefix}{}", FAST_A_ASM.replace("$0x2a", "$0x4d")),
-            &[],
-        );
+        let edited = t.obj("c.s", &format!("{prefix}{}", FAST_A_ASM.replace("$0x2a", "$0x4d")), &[]);
         std::fs::remove_file(&t.objects[0]).unwrap();
         t.objects[0] = edited;
         let (exe, out) = t.link(&args);
@@ -914,12 +802,7 @@ fn fast_relink_follows_positional_input_renames() {
 
     assert_eq!(
         std::fs::read(exe).unwrap(),
-        link_image(
-            &t,
-            "rename-scratch",
-            &["--no-fork", "--incremental"],
-            UNCACHED
-        )
+        link_image(&t, "rename-scratch", &["--no-fork", "--incremental"], UNCACHED)
     );
 }
 
@@ -931,11 +814,7 @@ fn fast_relink_patches_more_than_eight_files() {
     let mut t = TestDir::new();
     const FILES: usize = 64;
     for i in 0..FILES {
-        t.compile(
-            &format!("f{i}.s"),
-            &format!(".globl value{i}\nvalue{i}:\n    movl ${i}, %eax\n    ret\n"),
-            &[],
-        );
+        t.compile(&format!("f{i}.s"), &format!(".globl value{i}\nvalue{i}:\n    movl ${i}, %eax\n    ret\n"), &[]);
     }
     let mut start = String::from(".globl _start\n_start:\n    xorl %edi, %edi\n");
     for i in 0..FILES {
@@ -951,14 +830,7 @@ fn fast_relink_patches_more_than_eight_files() {
     // The old eight-file limit forced this otherwise-valid batch through a
     // full link. Every edit preserves object and section shape.
     for i in 0..FILES {
-        t.obj(
-            &format!("f{i}.s"),
-            &format!(
-                ".globl value{i}\nvalue{i}:\n    movl ${}, %eax\n    ret\n",
-                i + 1
-            ),
-            &[],
-        );
+        t.obj(&format!("f{i}.s"), &format!(".globl value{i}\nvalue{i}:\n    movl ${}, %eax\n    ret\n", i + 1), &[]);
     }
     let (exe, out) = t.link(&args);
     assert_verdict(&out, "patch");
@@ -975,19 +847,12 @@ fn fast_relink_patches_more_than_eight_files() {
     for i in 1..FILES {
         churn(&t.path(&format!("f{i}.o")));
     }
-    t.obj(
-        "f0.s",
-        ".globl value0\nvalue0:\n    movl $2, %eax\n    ret\n",
-        &[],
-    );
+    t.obj("f0.s", ".globl value0\nvalue0:\n    movl $2, %eax\n    ret\n", &[]);
     let (exe, out) = t.link(&args);
     assert_verdict(&out, "patch");
     assert_eq!(run(&exe).status.code(), Some(33));
 
-    assert_eq!(
-        std::fs::read(&exe).unwrap(),
-        link_image(&t, "scratch-mixed", &["--no-fork"], UNCACHED)
-    );
+    assert_eq!(std::fs::read(&exe).unwrap(), link_image(&t, "scratch-mixed", &["--no-fork"], UNCACHED));
 
     let (_, out) = t.link(&args);
     assert_verdict(&out, "null");
@@ -996,19 +861,12 @@ fn fast_relink_patches_more_than_eight_files() {
     for i in 1..FILES {
         churn(&t.path(&format!("f{i}.o")));
     }
-    t.obj(
-        "f0.s",
-        ".globl value0\nvalue0:\n    nop\n    movl $2, %eax\n    ret\n",
-        &[],
-    );
+    t.obj("f0.s", ".globl value0\nvalue0:\n    nop\n    movl $2, %eax\n    ret\n", &[]);
     let (exe, out) = t.link(&args);
     assert_verdict(&out, "full");
     assert_eq!(run(&exe).status.code(), Some(33));
 
-    assert_eq!(
-        std::fs::read(exe).unwrap(),
-        link_image(&t, "scratch-reject", &["--no-fork"], UNCACHED)
-    );
+    assert_eq!(std::fs::read(exe).unwrap(), link_image(&t, "scratch-reject", &["--no-fork"], UNCACHED));
 }
 
 #[test]
@@ -1023,21 +881,13 @@ fn fast_relink_shape_drift_falls_back_to_full() {
     assert_success(&out);
 
     // A size-changing edit (extra instruction) must be a full link.
-    t.obj(
-        "a.s",
-        &FAST_A_ASM.replace("    ret", "    nop\n    ret"),
-        &[],
-    );
+    t.obj("a.s", &FAST_A_ASM.replace("    ret", "    nop\n    ret"), &[]);
     let (exe, out) = t.link(&["--no-fork", "--stats"]);
     assert_verdict(&out, "full");
     assert_eq!(run(&exe).status.code(), Some(0x2a));
 
     // An addend edit changes the relocation section, not just bytes.
-    t.obj(
-        "a.s",
-        &FAST_A_ASM.replace("lea msg(%rip)", "lea msg+1(%rip)"),
-        &[],
-    );
+    t.obj("a.s", &FAST_A_ASM.replace("lea msg(%rip)", "lea msg+1(%rip)"), &[]);
     let (_, out) = t.link(&["--no-fork", "--stats"]);
     assert_verdict(&out, "full");
 }
@@ -1055,10 +905,7 @@ fn incremental_mode_layout_is_deterministic_and_runs() {
     let first = std::fs::read(&exe).unwrap();
 
     // Deterministic: a scratch incremental link reproduces the bytes.
-    assert_eq!(
-        first,
-        link_image(&t, "scratch", &["--no-fork", "--incremental"], &[])
-    );
+    assert_eq!(first, link_image(&t, "scratch", &["--no-fork", "--incremental"], &[]));
 
     // Padded layout differs from the unpadded one (the slack is real)...
     assert_ne!(first, link_image(&t, "plain", &["--no-fork"], &[]));
@@ -1108,11 +955,7 @@ msg: .byte 1
 
     // Grow the function AND move its relocations (insert at the top):
     // still inside the ~18-byte section's quantized slot.
-    t.obj(
-        "a.s",
-        &DRIFT_A.replace("value:\n", "value:\n    .fill 8, 1, 0x90\n"),
-        &[],
-    );
+    t.obj("a.s", &DRIFT_A.replace("value:\n", "value:\n    .fill 8, 1, 0x90\n"), &[]);
     let (exe, out) = t.link(&args);
     assert_verdict(&out, "patch");
     assert_eq!(run(&exe).status.code(), Some(0x2a));
@@ -1126,11 +969,7 @@ msg: .byte 1
     assert_verdict(&out, "patch");
     assert_eq!(run(&exe).status.code(), Some(0x2a));
 
-    t.obj(
-        "a.s",
-        &DRIFT_A.replace("value:\n", "value:\n    .fill 200, 1, 0x90\n"),
-        &[],
-    );
+    t.obj("a.s", &DRIFT_A.replace("value:\n", "value:\n    .fill 200, 1, 0x90\n"), &[]);
     let (exe, out) = t.link(&args);
     assert_verdict(&out, "full");
     assert_eq!(run(&exe).status.code(), Some(0x2a));
@@ -1167,11 +1006,7 @@ msg: .byte 1
     let (_, out) = t.link(&args);
     assert_success(&out);
     // Grown by 7 bytes, within the slot.
-    t.obj(
-        "a.s",
-        &A.replace("value:\n", "value:\n    .fill 7, 1, 0x90\n"),
-        &[],
-    );
+    t.obj("a.s", &A.replace("value:\n", "value:\n    .fill 7, 1, 0x90\n"), &[]);
     let (exe, out) = t.link(&args);
     assert_verdict(&out, "patch");
     assert_eq!(run(&exe).status.code(), Some(0x2a));
@@ -1212,11 +1047,7 @@ msg: .byte 1
     let args = ["--no-fork", "--incremental", "--emit-relocs", "--stats"];
     let (_, out) = t.link(&args);
     assert_success(&out);
-    t.obj(
-        "a.s",
-        &A.replace("value:\n", "value:\n    .fill 8, 1, 0x90\n"),
-        &[],
-    );
+    t.obj("a.s", &A.replace("value:\n", "value:\n    .fill 8, 1, 0x90\n"), &[]);
     let (exe, out) = t.link(&args);
     assert_verdict(&out, "full");
     assert_eq!(run(&exe).status.code(), Some(0x2a));
@@ -1230,18 +1061,9 @@ fn incremental_c_function_edit_patches() {
     }
     // A C body edit moves the size and st_size; no unwind tables here (the
     // next test has them).
-    const FLAGS: &[&str] = &[
-        "-O1",
-        "-ffunction-sections",
-        "-fno-asynchronous-unwind-tables",
-        "-fno-pic",
-    ];
+    const FLAGS: &[&str] = &["-O1", "-ffunction-sections", "-fno-asynchronous-unwind-tables", "-fno-pic"];
     let mut t = TestDir::new();
-    t.compile(
-        "f.c",
-        "int value(int x) { int a = x + 7; return a * 3; }\n",
-        FLAGS,
-    );
+    t.compile("f.c", "int value(int x) { int a = x + 7; return a * 3; }\n", FLAGS);
     t.compile("main.c", DRIFT_MAIN, FLAGS);
     let args = ["--no-fork", "--incremental", "--stats"];
     let (exe, out) = t.link(&args);
@@ -1249,11 +1071,7 @@ fn incremental_c_function_edit_patches() {
     assert_eq!(run(&exe).status.code(), Some(36));
 
     // Body edit: size and st_size both change.
-    t.obj(
-        "f.c",
-        "int value(int x) { int a = x + 7; a *= 3; return a + 10; }\n",
-        FLAGS,
-    );
+    t.obj("f.c", "int value(int x) { int a = x + 7; a *= 3; return a + 10; }\n", FLAGS);
     let (exe, out) = t.link(&args);
     assert_verdict(&out, "patch");
     assert_eq!(run(&exe).status.code(), Some(46));
@@ -1271,11 +1089,7 @@ fn incremental_c_eh_frame_edit_patches() {
     // extern call gives value() a real frame).
     let mut t = TestDir::new();
     t.compile("h.c", "int helper(int x) { return x * 2; }\n", DRIFT_FLAGS);
-    t.compile(
-        "f.c",
-        "int helper(int);\nint value(int x) { int a = helper(x) + 7; return a * 3; }\n",
-        DRIFT_FLAGS,
-    );
+    t.compile("f.c", "int helper(int);\nint value(int x) { int a = helper(x) + 7; return a * 3; }\n", DRIFT_FLAGS);
     t.compile("main.c", DRIFT_MAIN, DRIFT_FLAGS);
     let args = ["--no-fork", "--incremental", "--stats"];
     let (exe, out) = t.link(&args);
@@ -1316,9 +1130,7 @@ fn incremental_shared_lib_exported_edit_patches() {
         if large {
             let mut source = String::from(".text\n.type many_base,@function\nmany_base: ret\n");
             for i in 0..131073 {
-                source.push_str(&format!(
-                    ".globl many_export_{i}\n.set many_export_{i},many_base\n"
-                ));
+                source.push_str(&format!(".globl many_export_{i}\n.set many_export_{i},many_base\n"));
             }
             source.push_str(".section .note.GNU-stack,\"\",@progbits\n");
             t.compile("many.s", &source, &["-fPIC"]);
@@ -1363,11 +1175,7 @@ fn output_identical_across_thread_counts() {
             FLAGS,
         );
     }
-    t.compile(
-        "f12.c",
-        "const char *s12 = \"shared string 0\";\nint g12(int x) { return x + 1; }\n",
-        FLAGS,
-    );
+    t.compile("f12.c", "const char *s12 = \"shared string 0\";\nint g12(int x) { return x + 1; }\n", FLAGS);
     t.compile(
         "main.s",
         ".globl _start\n.text\n_start:\n mov $5, %edi\n call g0\n mov %eax, %edi\n mov $60, %rax\n syscall\n",
@@ -1375,12 +1183,7 @@ fn output_identical_across_thread_counts() {
     );
     let deflt = link_image(&t, "out.def", &["--no-fork"], &[]);
     for threads in ["1", "2", "3"] {
-        let image = link_image(
-            &t,
-            &format!("out.{threads}"),
-            &["--no-fork"],
-            &[("RAYON_NUM_THREADS", threads)],
-        );
+        let image = link_image(&t, &format!("out.{threads}"), &["--no-fork"], &[("RAYON_NUM_THREADS", threads)]);
         assert_eq!(deflt, image, "default vs {threads} threads");
     }
 }
@@ -1394,11 +1197,7 @@ fn corrupted_cache_never_changes_output() {
     // full relink but never change the output, with inputs unchanged or
     // rewritten with the same bytes (so verification reads the blob).
     let mut t = TestDir::new();
-    t.compile(
-        "f.c",
-        "int value(int x) { int a = x + 7; a *= 3; return a + 10; }\n",
-        DRIFT_FLAGS,
-    );
+    t.compile("f.c", "int value(int x) { int a = x + 7; a *= 3; return a + 10; }\n", DRIFT_FLAGS);
     t.compile("main.c", DRIFT_MAIN, DRIFT_FLAGS);
     let args = ["--no-fork", "--incremental"];
     let exe = t.link_ok(&args);
@@ -1422,15 +1221,7 @@ fn corrupted_cache_never_changes_output() {
     for cut in [0usize, 7, 63, pristine.len() / 3, pristine.len() - 1] {
         variants.push(pristine[..cut.min(pristine.len())].to_vec());
     }
-    for &off in &[
-        0usize,
-        5,
-        40,
-        71,
-        pristine.len() / 4,
-        pristine.len() / 2,
-        pristine.len() - 9,
-    ] {
+    for &off in &[0usize, 5, 40, 71, pristine.len() / 4, pristine.len() / 2, pristine.len() - 9] {
         let mut v = pristine.clone();
         let i = off.min(v.len() - 1);
         v[i] ^= 0x5a;
@@ -1452,11 +1243,7 @@ fn corrupted_cache_never_changes_output() {
                 "variant {k} churn {rewrite} failed:\n{}",
                 String::from_utf8_lossy(&out.stderr)
             );
-            assert_eq!(
-                std::fs::read(&exe).unwrap(),
-                reference,
-                "variant {k} churn {rewrite} changed the output"
-            );
+            assert_eq!(std::fs::read(&exe).unwrap(), reference, "variant {k} churn {rewrite} changed the output");
         }
     }
 }
@@ -1501,10 +1288,8 @@ fn more_than_64k_sections_links_and_runs() {
 fn executable_auto_exports_definitions_a_dso_touches() {
     // Without --export-dynamic, executable definitions a linked (bald-built)
     // DSO references, function and data alike, must still reach .dynsym.
-    if !bald_test_support_dynamic::prerequisites::runtime_host(
-        glibc_static_available,
-        "skipping: glibc not installed",
-    ) {
+    if !bald_test_support_dynamic::prerequisites::runtime_host(glibc_static_available, "skipping: glibc not installed")
+    {
         return;
     }
     let t = TestDir::new();
@@ -1517,13 +1302,7 @@ fn executable_auto_exports_definitions_a_dso_touches() {
          int lib_go(int x) { exe_state += 7; return exe_hook(x) + exe_state; }\n",
     );
     let so = t.path("libback.so");
-    output_ok(
-        driver(&t, "gcc")
-            .args(["-shared", "-fpic", "-o"])
-            .arg(&so)
-            .arg(&libsrc),
-        "gcc -shared",
-    );
+    output_ok(driver(&t, "gcc").args(["-shared", "-fpic", "-o"]).arg(&so).arg(&libsrc), "gcc -shared");
 
     let mainsrc = write_file(
         &t,
@@ -1532,26 +1311,11 @@ fn executable_auto_exports_definitions_a_dso_touches() {
          int lib_go(int);\nint main(void) { return lib_go(5); }\n",
     );
     let exe = t.path("main.out");
-    output_ok(
-        driver(&t, "gcc")
-            .args(["-no-pie", "-o"])
-            .arg(&exe)
-            .arg(&mainsrc)
-            .args(["-L", &dir, "-lback"]),
-        "gcc",
-    );
+    output_ok(driver(&t, "gcc").args(["-no-pie", "-o"]).arg(&exe).arg(&mainsrc).args(["-L", &dir, "-lback"]), "gcc");
     // lib_go: exe_state 3+7=10, exe_hook(5)=10, return 20. A miss on the
     // export gives a load-time unresolved error or a wrong sum.
-    let res = Command::new(&exe)
-        .env("LD_LIBRARY_PATH", &dir)
-        .output()
-        .unwrap();
-    assert_eq!(
-        res.status.code(),
-        Some(20),
-        "stderr: {}",
-        String::from_utf8_lossy(&res.stderr)
-    );
+    let res = Command::new(&exe).env("LD_LIBRARY_PATH", &dir).output().unwrap();
+    assert_eq!(res.status.code(), Some(20), "stderr: {}", String::from_utf8_lossy(&res.stderr));
 }
 
 #[test]
@@ -1618,11 +1382,7 @@ fn concurrent_identical_links_stay_correct() {
         for mut c in children {
             assert!(c.wait().unwrap().success());
         }
-        assert_eq!(
-            std::fs::read(&exe).unwrap(),
-            reference,
-            "racers corrupted the output"
-        );
+        assert_eq!(std::fs::read(&exe).unwrap(), reference, "racers corrupted the output");
     }
     let exe = t.link_ok(&args);
     assert_eq!(std::fs::read(&exe).unwrap(), reference, "post-race relink");
@@ -1640,28 +1400,13 @@ fn lto_relink_never_takes_the_null_path() {
         return;
     }
     let t = TestDir::new();
-    let src = write_file(
-        &t,
-        "m.c",
-        "static int inner(int x) { return x * 6; }\nint main(void) { return inner(7); }\n",
-    );
+    let src = write_file(&t, "m.c", "static int inner(int x) { return x * 6; }\nint main(void) { return inner(7); }\n");
     let obj = t.path("m.o");
-    output_ok(
-        Command::new("clang")
-            .args(["-O2", "-flto", "-c"])
-            .arg(&src)
-            .arg("-o")
-            .arg(&obj),
-        "clang -flto",
-    );
+    output_ok(Command::new("clang").args(["-O2", "-flto", "-c"]).arg(&src).arg("-o").arg(&obj), "clang -flto");
     let exe = t.path("m.out");
     let link = || {
         output_ok(
-            driver(&t, "clang")
-                .args(["-flto", "-no-pie", "-o"])
-                .arg(&exe)
-                .arg(&obj)
-                .arg("-Wl,--stats"),
+            driver(&t, "clang").args(["-flto", "-no-pie", "-o"]).arg(&exe).arg(&obj).arg("-Wl,--stats"),
             "clang -flto link",
         )
     };
@@ -1694,10 +1439,7 @@ fn aarch64_relink(value: &str, flags: &[&str], base: &str, edit: &str, main: &st
         obj
     };
     let mut t = TestDir::new();
-    t.objects = vec![
-        compile(&t, value, base, flags),
-        compile(&t, "main.s", main, &[]),
-    ];
+    t.objects = vec![compile(&t, value, base, flags), compile(&t, "main.s", main, &[])];
     let args = ["--no-fork", "--incremental", "--stats"];
     assert_success(&t.link(&args).1);
     compile(&t, value, edit, flags);
@@ -1706,8 +1448,7 @@ fn aarch64_relink(value: &str, flags: &[&str], base: &str, edit: &str, main: &st
     assert_fresh_image(&t, &exe, &["--no-fork", "--incremental"]);
 }
 
-const AARCH64_MAIN: &str =
-    ".globl helper\nhelper: ret\n.globl _start\n_start:\n bl value\n mov w8, #93\n svc #0\n";
+const AARCH64_MAIN: &str = ".globl helper\nhelper: ret\n.globl _start\n_start:\n bl value\n mov w8, #93\n svc #0\n";
 
 /// A leaf-function drift: slot resize, st_size and .eh_frame FDE repair.
 #[test]
@@ -1798,13 +1539,7 @@ fn arm_erratum_sites_relink_in_full() {
     let assemble = |t: &TestDir, source: &str| {
         let src = write_file(t, "a8.s", source);
         let obj = src.with_extension("o");
-        output_ok(
-            Command::new("arm-linux-gnueabihf-as")
-                .arg(&src)
-                .arg("-o")
-                .arg(&obj),
-            "arm-linux-gnueabihf-as",
-        );
+        output_ok(Command::new("arm-linux-gnueabihf-as").arg(&src).arg("-o").arg(&obj), "arm-linux-gnueabihf-as");
         obj
     };
     let (wide, narrow) = ("mov.w r1, #1", "nop\n\tnop");
@@ -1844,17 +1579,10 @@ fn a_library_loaded_for_dt_needed_is_an_input_of_the_relink_cache() {
             "bald -shared",
         );
     }
-    let libl = |callback: &str| {
-        format!(".text\n.globl lfun\n.type lfun,@function\nlfun:\n jmp {callback}@PLT\n")
-    };
+    let libl = |callback: &str| format!(".text\n.globl lfun\n.type lfun,@function\nlfun:\n jmp {callback}@PLT\n");
     shared(&mut t, "dep/libl.so", &libl("cb1"), &[]);
     let needs_libl = t.path("dep/libl.so").display().to_string();
-    shared(
-        &mut t,
-        "liba.so",
-        ".text\n.globl afun\n.type afun,@function\nafun:\n jmp lfun@PLT\n",
-        &[&needs_libl],
-    );
+    shared(&mut t, "liba.so", ".text\n.globl afun\n.type afun,@function\nafun:\n jmp lfun@PLT\n", &[&needs_libl]);
     t.compile(
         "main.s",
         ".text\n.globl _start\n_start:\n call afun@PLT\n mov $60, %eax\n syscall\n\
@@ -1917,24 +1645,13 @@ fn an_ld_so_conf_include_glob_is_an_input_of_the_relink_cache() {
         std::fs::create_dir_all(t.path(dir)).unwrap();
     }
     std::fs::write(t.path("sr/etc/ld.so.conf"), "include ld.so.conf.d/*.conf\n").unwrap();
-    let object = t.obj(
-        "libl.s",
-        ".text\n.globl lfun\n.type lfun,@function\nlfun:\n jmp cb1@PLT\n",
-        &[],
-    );
+    let object = t.obj("libl.s", ".text\n.globl lfun\n.type lfun,@function\nlfun:\n jmp cb1@PLT\n", &[]);
     let libl = t.path("sr/opt/x/libl.so");
     output_ok(
-        Command::new(env!("CARGO_BIN_EXE_bald"))
-            .args(["-shared", "-soname=libl.so", "-o"])
-            .arg(&libl)
-            .arg(object),
+        Command::new(env!("CARGO_BIN_EXE_bald")).args(["-shared", "-soname=libl.so", "-o"]).arg(&libl).arg(object),
         "bald -shared libl.so",
     );
-    let object = t.obj(
-        "liba.s",
-        ".text\n.globl afun\n.type afun,@function\nafun:\n jmp lfun@PLT\n",
-        &[],
-    );
+    let object = t.obj("liba.s", ".text\n.globl afun\n.type afun,@function\nafun:\n jmp lfun@PLT\n", &[]);
     let liba = t.path("liba.so");
     output_ok(
         Command::new(env!("CARGO_BIN_EXE_bald"))
@@ -1952,14 +1669,7 @@ fn an_ld_so_conf_include_glob_is_an_input_of_the_relink_cache() {
     );
     let sysroot = format!("--sysroot={}", t.path("sr").display());
     let liba = liba.display().to_string();
-    let flags = [
-        "--no-fork",
-        "--stats",
-        "-pie",
-        "--warn-unresolved-symbols",
-        &sysroot,
-        &liba,
-    ];
+    let flags = ["--no-fork", "--stats", "-pie", "--warn-unresolved-symbols", &sysroot, &liba];
     let out_path = t.path("out");
     let exports_cb1 = |out: &std::process::Output, verdict: &str| {
         assert_verdict(out, verdict);
@@ -1994,24 +1704,14 @@ fn rebuilt_archives_patch_members_and_reject_selection_changes() {
         let mut t = TestDir::new();
         // An unselected member can change without re-placing any object,
         // including in an image without unwind tables.
-        let (begin, end) = if unwind {
-            (".cfi_startproc\n", ".cfi_endproc\n")
-        } else {
-            ("", "")
-        };
+        let (begin, end) = if unwind { (".cfi_startproc\n", ".cfi_endproc\n") } else { ("", "") };
         t.compile("start.s", &format!(".global _start\n.text\n_start: {begin}call f; mov %eax,%ebx; call g; add %ebx,%eax; mov %eax,%edi; mov $60,%eax; syscall\n{end}"), &[]);
-        t.compile(
-            "g.s",
-            ".global g\n.section .text.g,\"ax\"\ng: mov $2,%eax; ret\n.size g,.-g\n",
-            &[],
-        );
+        t.compile("g.s", ".global g\n.section .text.g,\"ax\"\ng: mov $2,%eax; ret\n.size g,.-g\n", &[]);
         t.compile("unused.s", ".global unused\n.text\nunused: ret\n", &[]);
         let update = |t: &mut TestDir, value: i32| {
             t.compile(
                 "f.s",
-                &format!(
-                    ".global f\n.section .text.f,\"ax\"\nf: mov ${value},%eax; ret\n.size f,.-f\n"
-                ),
+                &format!(".global f\n.section .text.f,\"ax\"\nf: mov ${value},%eax; ret\n.size f,.-f\n"),
                 &[],
             );
         };
@@ -2032,11 +1732,7 @@ fn rebuilt_archives_patch_members_and_reject_selection_changes() {
                 .args(names.map(|name| t.path(name)))
                 .output()
                 .unwrap();
-            assert!(
-                out.status.success(),
-                "{}",
-                String::from_utf8_lossy(&out.stderr)
-            );
+            assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
         };
         let link = |scratch: bool| {
             let folder = t.path(if scratch { "scratch" } else { "cached" });
@@ -2044,14 +1740,7 @@ fn rebuilt_archives_patch_members_and_reject_selection_changes() {
             let output = folder.join("out");
             let mut command = Command::new(env!("CARGO_BIN_EXE_bald"));
             command
-                .args([
-                    "--no-fork",
-                    "--stats",
-                    "--incremental",
-                    "--eh-frame-hdr",
-                    "--build-id=sha1",
-                    "-o",
-                ])
+                .args(["--no-fork", "--stats", "--incremental", "--eh-frame-hdr", "--build-id=sha1", "-o"])
                 .arg(&output)
                 .arg(t.path("start.o"))
                 .arg(&archive);
@@ -2061,11 +1750,7 @@ fn rebuilt_archives_patch_members_and_reject_selection_changes() {
                 command.env("BALD_CACHE", t.path("cache"));
             }
             let result = command.output().unwrap();
-            assert!(
-                result.status.success(),
-                "{}",
-                String::from_utf8_lossy(&result.stderr)
-            );
+            assert!(result.status.success(), "{}", String::from_utf8_lossy(&result.stderr));
             (output, result)
         };
         pack(false);
@@ -2077,27 +1762,15 @@ fn rebuilt_archives_patch_members_and_reject_selection_changes() {
             let source = t.path("f.s");
             std::fs::write(
                 &source,
-                format!(
-                    ".global f\n.section .text.f,\"ax\"\nf: mov ${value},%eax; ret\n.size f,.-f\n"
-                ),
+                format!(".global f\n.section .text.f,\"ax\"\nf: mov ${value},%eax; ret\n.size f,.-f\n"),
             )
             .unwrap();
-            output_ok(
-                Command::new("cc")
-                    .arg("-c")
-                    .arg(&source)
-                    .arg("-o")
-                    .arg(t.path("f.o")),
-                "compile archive member",
-            );
+            output_ok(Command::new("cc").arg("-c").arg(&source).arg("-o").arg(t.path("f.o")), "compile archive member");
             pack(false);
             let (output, result) = link(false);
             assert_verdict(&result, "patch");
             let (scratch, _) = link(true);
-            assert_eq!(
-                std::fs::read(&output).unwrap(),
-                std::fs::read(scratch).unwrap()
-            );
+            assert_eq!(std::fs::read(&output).unwrap(), std::fs::read(scratch).unwrap());
             assert_eq!(run(&output).status.code(), Some(value + 2));
             assert_verdict(&link(false).1, "null");
         }
@@ -2121,13 +1794,7 @@ fn rebuilt_archives_patch_members_and_reject_selection_changes() {
             let mut command = Command::new(env!("CARGO_BIN_EXE_bald"));
             let out = t.path(if scratch { "repeat-scratch" } else { "repeat" });
             command
-                .args([
-                    "--no-fork",
-                    "--stats",
-                    "--incremental",
-                    "--allow-multiple-definition",
-                    "-o",
-                ])
+                .args(["--no-fork", "--stats", "--incremental", "--allow-multiple-definition", "-o"])
                 .arg(&out)
                 .arg(t.path("start.o"))
                 .arg("--whole-archive")
@@ -2139,34 +1806,20 @@ fn rebuilt_archives_patch_members_and_reject_selection_changes() {
                 command.env("BALD_CACHE", t.path("repeat.cache"));
             }
             let result = command.output().unwrap();
-            assert!(
-                result.status.success(),
-                "{}",
-                String::from_utf8_lossy(&result.stderr)
-            );
+            assert!(result.status.success(), "{}", String::from_utf8_lossy(&result.stderr));
             (out, result)
         };
         assert_verdict(&repeated(false).1, "full");
-        std::fs::write(
-            t.path("f.s"),
-            ".global f\n.section .text.f,\"ax\"\nf: mov $42,%eax; ret\n.size f,.-f\n",
-        )
-        .unwrap();
+        std::fs::write(t.path("f.s"), ".global f\n.section .text.f,\"ax\"\nf: mov $42,%eax; ret\n.size f,.-f\n")
+            .unwrap();
         output_ok(
-            Command::new("cc")
-                .arg("-c")
-                .arg(t.path("f.s"))
-                .arg("-o")
-                .arg(t.path("f.o")),
+            Command::new("cc").arg("-c").arg(t.path("f.s")).arg("-o").arg(t.path("f.o")),
             "compile repeated member",
         );
         repack();
         let (out, result) = repeated(false);
         assert_verdict(&result, "full");
-        assert_eq!(
-            std::fs::read(&out).unwrap(),
-            std::fs::read(repeated(true).0).unwrap()
-        );
+        assert_eq!(std::fs::read(&out).unwrap(), std::fs::read(repeated(true).0).unwrap());
         assert_eq!(run(&out).status.code(), Some(44));
         // Reordering the same members can change layout: do not patch it.
         pack(true);
@@ -2177,27 +1830,17 @@ fn rebuilt_archives_patch_members_and_reject_selection_changes() {
         // stays a fresh link's.
         for (source, verdict) in [
             (".global unused\n.text\nunused: nop; ret\n", "patch"),
-            (
-                ".global unused\n.global extra\n.text\nunused: nop; ret\nextra: ret\n",
-                "null",
-            ),
+            (".global unused\n.global extra\n.text\nunused: nop; ret\nextra: ret\n", "null"),
         ] {
             std::fs::write(t.path("unused.s"), source).unwrap();
             output_ok(
-                Command::new("cc")
-                    .arg("-c")
-                    .arg(t.path("unused.s"))
-                    .arg("-o")
-                    .arg(t.path("unused.o")),
+                Command::new("cc").arg("-c").arg(t.path("unused.s")).arg("-o").arg(t.path("unused.o")),
                 "compile unselected member",
             );
             pack(true);
             let (output, result) = link(false);
             assert_verdict(&result, verdict);
-            assert_eq!(
-                std::fs::read(&output).unwrap(),
-                std::fs::read(link(true).0).unwrap()
-            );
+            assert_eq!(std::fs::read(&output).unwrap(), std::fs::read(link(true).0).unwrap());
         }
     }
 }
@@ -2214,11 +1857,7 @@ fn structural_replans_apply_x86_64_relocations_directly_and_match_scratch() {
     let source = |added| {
         format!(
             ".section .text.value,\"ax\",@progbits\n.globl value\nvalue: mov $42,%eax\nret\n{}",
-            if added {
-                ".section .text.extra,\"ax\",@progbits\n.globl extra\nextra: ret\n"
-            } else {
-                ""
-            }
+            if added { ".section .text.extra,\"ax\",@progbits\n.globl extra\nextra: ret\n" } else { "" }
         )
     };
     t.compile("value.s", &source(false), &[]);
@@ -2238,19 +1877,13 @@ fn structural_replans_apply_x86_64_relocations_directly_and_match_scratch() {
         assert_eq!(relocated, 0, "{diagnostic}");
         assert_eq!(run(&image).status.code(), Some(42));
         let scratch = link_image(&t, "scratch", &args, UNCACHED);
-        assert!(
-            std::fs::read(&image).unwrap() == scratch,
-            "replan differs from scratch"
-        );
+        assert!(std::fs::read(&image).unwrap() == scratch, "replan differs from scratch");
         assert_verdict(&t.link(&args).1, "null");
     }
 }
 
 fn assert_fresh_image(t: &TestDir, image: &std::path::Path, flags: &[&str]) {
-    assert_eq!(
-        std::fs::read(image).unwrap(),
-        link_image(t, "scratch", flags, &[])
-    );
+    assert_eq!(std::fs::read(image).unwrap(), link_image(t, "scratch", flags, &[]));
 }
 
 /// Each rebuild of an rlib renames its codegen units with a fresh session
@@ -2263,24 +1896,15 @@ fn rebuilt_rlibs_patch_renamed_units() {
         return;
     }
     let mut t = TestDir::new();
-    t.compile(
-        "start.s",
-        ".global _start\n.text\n_start: call f; mov %eax,%edi; mov $60,%eax; syscall\n",
-        &[],
-    );
+    t.compile("start.s", ".global _start\n.text\n_start: call f; mov %eax,%edi; mov $60,%eax; syscall\n", &[]);
     let rlib = t.path("librw.rlib");
     let build = |t: &TestDir, session: &str, value: i32| {
         let units = [
             (
                 "0aaaaaaaaaaaaaaaaaaaaaaaa",
-                format!(
-                    ".file \"f.rs\"\n.global f\n.section .text.f,\"ax\"\nf: call g; mov ${value},%eax; ret\n"
-                ),
+                format!(".file \"f.rs\"\n.global f\n.section .text.f,\"ax\"\nf: call g; mov ${value},%eax; ret\n"),
             ),
-            (
-                "1bbbbbbbbbbbbbbbbbbbbbbbb",
-                ".file \"g.rs\"\n.global g\n.section .text.g,\"ax\"\ng: ret\n".to_owned(),
-            ),
+            ("1bbbbbbbbbbbbbbbbbbbbbbbb", ".file \"g.rs\"\n.global g\n.section .text.g,\"ax\"\ng: ret\n".to_owned()),
             (
                 "2cccccccccccccccccccccccc",
                 format!(
@@ -2293,37 +1917,16 @@ fn rebuilt_rlibs_patch_renamed_units() {
             let object = t.path(&format!("rw-0123456789abcdef.{unit}.{session}.rcgu.o"));
             let assembly = t.path(&format!("{unit}.s"));
             std::fs::write(&assembly, source).unwrap();
-            output_ok(
-                Command::new("cc")
-                    .arg("-c")
-                    .arg(&assembly)
-                    .arg("-o")
-                    .arg(&object),
-                "compile codegen unit",
-            );
+            output_ok(Command::new("cc").arg("-c").arg(&assembly).arg("-o").arg(&object), "compile codegen unit");
             members.push(object);
         }
         let metadata = t.path("lib.rmeta");
         let assembly = t.path("rmeta.s");
-        std::fs::write(
-            &assembly,
-            format!(".section .rmeta,\"\"\n.ascii \"metadata {value}\"\n"),
-        )
-        .unwrap();
-        output_ok(
-            Command::new("cc")
-                .arg("-c")
-                .arg(&assembly)
-                .arg("-o")
-                .arg(&metadata),
-            "compile metadata",
-        );
+        std::fs::write(&assembly, format!(".section .rmeta,\"\"\n.ascii \"metadata {value}\"\n")).unwrap();
+        output_ok(Command::new("cc").arg("-c").arg(&assembly).arg("-o").arg(&metadata), "compile metadata");
         members.push(metadata);
         let _ = std::fs::remove_file(&rlib);
-        output_ok(
-            Command::new("llvm-ar").arg("rcs").arg(&rlib).args(&members),
-            "pack rlib",
-        );
+        output_ok(Command::new("llvm-ar").arg("rcs").arg(&rlib).args(&members), "pack rlib");
         for member in members {
             std::fs::remove_file(member).unwrap();
         }
@@ -2336,16 +1939,9 @@ fn rebuilt_rlibs_patch_renamed_units() {
             .arg(&output)
             .arg(t.path("start.o"))
             .arg(&rlib)
-            .env(
-                "BALD_CACHE",
-                if scratch { "0".into() } else { t.path("cache") },
-            );
+            .env("BALD_CACHE", if scratch { "0".into() } else { t.path("cache") });
         let result = command.output().unwrap();
-        assert!(
-            result.status.success(),
-            "{}",
-            String::from_utf8_lossy(&result.stderr)
-        );
+        assert!(result.status.success(), "{}", String::from_utf8_lossy(&result.stderr));
         (output, result)
     };
     build(&t, "abc1234", 40);
@@ -2355,10 +1951,7 @@ fn rebuilt_rlibs_patch_renamed_units() {
         let (output, result) = link(&t, false);
         assert_verdict(&result, "patch");
         let (scratch, _) = link(&t, true);
-        assert_eq!(
-            std::fs::read(&output).unwrap(),
-            std::fs::read(scratch).unwrap()
-        );
+        assert_eq!(std::fs::read(&output).unwrap(), std::fs::read(scratch).unwrap());
         assert_eq!(run(&output).status.code(), Some(value));
     }
 }

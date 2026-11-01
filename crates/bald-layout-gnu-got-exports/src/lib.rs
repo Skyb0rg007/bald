@@ -48,16 +48,9 @@ pub fn append(
         {
             continue;
         }
-        if matches!(
-            g.def,
-            Definition::Absolute {
-                sym_type: bald_elf_types::STT_GNU_IFUNC,
-                ..
-            }
-        ) || matches!(g.def, Definition::LinkerDefined)
-            && resolution
-                .script_symbol(id)
-                .is_some_and(|sym| sym.sym_type == bald_elf_types::STT_GNU_IFUNC)
+        if matches!(g.def, Definition::Absolute { sym_type: bald_elf_types::STT_GNU_IFUNC, .. })
+            || matches!(g.def, Definition::LinkerDefined)
+                && resolution.script_symbol(id).is_some_and(|sym| sym.sym_type == bald_elf_types::STT_GNU_IFUNC)
         {
             continue;
         }
@@ -66,20 +59,14 @@ pub fn append(
             if obj.symbols[r.sym.index()].sym_type() == bald_elf_types::STT_GNU_IFUNC {
                 continue;
             }
-            if archive_member_is_excluded(
-                obj.name,
-                obj.origin.archive_name_len(),
-                exclude_libs,
-                false,
-            ) || excluded_lto_symbols.contains(g.name)
+            if archive_member_is_excluded(obj.name, obj.origin.archive_name_len(), exclude_libs, false)
+                || excluded_lto_symbols.contains(g.name)
             {
                 continue;
             }
         }
         if let Some(script) = version_script {
-            let Some(version) =
-                script.classify_global(&resolution.globals, id.index(), g.name, false)
-            else {
+            let Some(version) = script.classify_global(&resolution.globals, id.index(), g.name, false) else {
                 continue;
             };
             if let bald_version_script::ExportVersion::Node(node) = version {
@@ -113,11 +100,7 @@ pub fn scan_globals<'g, T: Send>(
     classify: impl Fn((usize, &'g bald_resolve_types::Global)) -> Option<T> + Sync + Send,
 ) -> Vec<T> {
     if bald_performance_policy::symbols::PRODUCTION.parallel_export_scan(globals.len()) {
-        globals
-            .par_iter()
-            .enumerate()
-            .filter_map(classify)
-            .collect()
+        globals.par_iter().enumerate().filter_map(classify).collect()
     } else {
         globals.iter().enumerate().filter_map(classify).collect()
     }
@@ -128,10 +111,7 @@ pub fn enabled(arch: bald_elf_types::Arch, blocked: bool, loader: bool) -> bool 
     use bald_elf_types::Arch;
     !blocked
         && loader
-        && matches!(
-            arch,
-            Arch::Riscv64 | Arch::Riscv32 | Arch::Riscv64Be | Arch::Riscv32Be | Arch::S390x
-        )
+        && matches!(arch, Arch::Riscv64 | Arch::Riscv32 | Arch::Riscv64Be | Arch::Riscv32Be | Arch::S390x)
 }
 
 pub fn drop_unneeded_exports(
@@ -148,10 +128,7 @@ pub fn drop_unneeded_exports(
     explicit_ver: &mut FxHashMap<GlobalId, (Vec<u8>, bool)>,
     bindings: (&mut GlobalSet, &mut [u8], &mut Vec<GlobalId>),
 ) {
-    if lld_exports
-        || shared
-        || library_exports == exports.len() && resolution.start_stop_defined.is_empty()
-    {
+    if lld_exports || shared || library_exports == exports.len() && resolution.start_stop_defined.is_empty() {
         return;
     }
     let export_count = exports.len();
@@ -172,14 +149,9 @@ pub fn drop_unneeded_exports(
             keep
         });
     }
-    if script.is_some()
-        || !resolution.start_stop_defined.is_empty()
-        || !resolution.original_script_defs.is_empty()
-    {
-        let libraries = kept.map_or_else(
-            || dsos.iter().chain(&needed.libraries).collect(),
-            |kept| kept.libraries(dsos, needed),
-        );
+    if script.is_some() || !resolution.start_stop_defined.is_empty() || !resolution.original_script_defs.is_empty() {
+        let libraries =
+            kept.map_or_else(|| dsos.iter().chain(&needed.libraries).collect(), |kept| kept.libraries(dsos, needed));
         bald_layout_dyn_common::export_versions::finish(
             &libraries,
             resolution,
@@ -189,12 +161,7 @@ pub fn drop_unneeded_exports(
         );
     }
     if exports.len() != export_count
-        && files.iter().any(|file| {
-            matches!(
-                file.e_machine,
-                bald_elf_types::EM_X86_64 | bald_elf_types::EM_386
-            )
-        })
+        && files.iter().any(|file| matches!(file.e_machine, bald_elf_types::EM_X86_64 | bald_elf_types::EM_386))
     {
         localize_dropped_tls(exports, resolution.globals.len(), bindings);
     }
@@ -215,8 +182,7 @@ fn localize_dropped_tls(
                 return true;
             }
             localized.insert(*id);
-            flags[id.index()] = (flags[id.index()] & !bald_reloc_scan::GF_INTERPOSABLE)
-                | bald_reloc_scan::GF_RELAXABLE;
+            flags[id.index()] = (flags[id.index()] & !bald_reloc_scan::GF_INTERPOSABLE) | bald_reloc_scan::GF_RELAXABLE;
             false
         })
         .collect();
@@ -224,17 +190,8 @@ fn localize_dropped_tls(
     imports.retain(|id| !localized.contains(id));
 }
 
-pub fn gnu_executable_tls(
-    files: &[bald_input_types::FileRef],
-    executable: bool,
-    loader: bool,
-) -> bool {
+pub fn gnu_executable_tls(files: &[bald_input_types::FileRef], executable: bool, loader: bool) -> bool {
     executable
         && loader
-        && files.iter().any(|file| {
-            matches!(
-                file.e_machine,
-                bald_elf_types::EM_X86_64 | bald_elf_types::EM_386
-            )
-        })
+        && files.iter().any(|file| matches!(file.e_machine, bald_elf_types::EM_X86_64 | bald_elf_types::EM_386))
 }

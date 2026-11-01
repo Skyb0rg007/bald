@@ -75,11 +75,7 @@ fn each_omitted_stream_preserves_all_backed_streams_on_every_architecture() {
                 (bald_elf_ppc64::v1_plt_header_size(2), 16)
             } else {
                 (
-                    if x86 && ibt {
-                        if arch == Arch::X86_64 { 32 } else { 16 }
-                    } else {
-                        plt0_size(arch)
-                    },
+                    if x86 && ibt { if arch == Arch::X86_64 { 32 } else { 16 } } else { plt0_size(arch) },
                     if x86 && ibt {
                         32
                     } else if arch.is_aarch64() && ibt {
@@ -93,11 +89,7 @@ fn each_omitted_stream_preserves_all_backed_streams_on_every_architecture() {
             };
             let code_size = header
                 + 2 * entry
-                + if matches!(arch, Arch::Ppc64 | Arch::Ppc64Be) {
-                    32 + if variant == 1 { 32 } else { 0 }
-                } else {
-                    0
-                };
+                + if matches!(arch, Arch::Ppc64 | Arch::Ppc64Be) { 32 + if variant == 1 { 32 } else { 0 } } else { 0 };
             let sections = vec![
                 section(b".plt", 128, 0x20000, code_size),
                 section(b".got.plt", 1024, 0x30000, 128),
@@ -154,11 +146,7 @@ fn each_omitted_stream_preserves_all_backed_streams_on_every_architecture() {
                             "{arch:?}, variant={variant}, omitted={mask}, discarded={discarded}, stream={i}"
                         );
                     }
-                    assert_eq!(
-                        &actual[4080..],
-                        &[0xa5; 16],
-                        "omitted stream touched sentinel: {arch:?}/{mask}"
-                    );
+                    assert_eq!(&actual[4080..], &[0xa5; 16], "omitted stream touched sentinel: {arch:?}/{mask}");
                 }
             }
         }

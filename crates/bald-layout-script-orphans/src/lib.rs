@@ -54,15 +54,8 @@ enum Class {
     Interp,
 }
 
-const CLASSES: [Class; 7] = [
-    Class::Text,
-    Class::Rodata,
-    Class::Tdata,
-    Class::Data,
-    Class::Bss,
-    Class::Rel,
-    Class::Interp,
-];
+const CLASSES: [Class; 7] =
+    [Class::Text, Class::Rodata, Class::Tdata, Class::Data, Class::Bss, Class::Rel, Class::Interp];
 
 impl Class {
     fn of(o: &OutputSection, flags: u32) -> Class {
@@ -128,19 +121,15 @@ pub fn positions(
     input_types: &[(OutputSectionId, u32)],
     arch: bald_elf_types::Arch,
 ) -> Vec<Option<(i64, u32)>> {
-    if lld
-        || sc
-            .commands()
-            .iter()
-            .any(|c| matches!(c, Command::Output(o) if o.overwrite_orphan))
-    {
+    if lld || sc.commands().iter().any(|c| matches!(c, Command::Output(o) if o.overwrite_orphan)) {
         return overwrite::positions(sc, outsecs, fed, command_sections, lld, arch);
     }
     let commands = &sc.commands();
     let script_names = |name: &[u8]| {
-        commands.iter().enumerate().any(|(ci, c)| {
-            matches!(c, Command::Output(os) if os.name.as_bytes() == name) && !sc.dropped(ci)
-        })
+        commands
+            .iter()
+            .enumerate()
+            .any(|(ci, c)| matches!(c, Command::Output(os) if os.name.as_bytes() == name) && !sc.dropped(ci))
     };
     let mut orphans: Vec<_> = outsecs
         .iter()
@@ -148,9 +137,7 @@ pub fn positions(
         .filter(|(_, output)| {
             output.flags & SHF_ALLOC != 0
                 && output.combined_host().is_none()
-                && !output
-                    .script_index()
-                    .is_some_and(|index| !sc.dropped(index))
+                && !output.script_index().is_some_and(|index| !sc.dropped(index))
                 && !script_names(&output.name)
                 && sc.claim_linker_made(&output.name).is_none()
         })
@@ -161,12 +148,8 @@ pub fn positions(
     // BFD creates .dynamic before its backend's GOT tables. Placeholder
     // sections must not reverse that order within the writable orphan class.
     if let (Some(dynamic), Some(got)) = (
-        orphans
-            .iter()
-            .position(|(_, o)| o.name.as_ref() == b".dynamic"),
-        orphans
-            .iter()
-            .position(|(_, o)| matches!(o.name.as_ref(), b".got" | b".got.plt")),
+        orphans.iter().position(|(_, o)| o.name.as_ref() == b".dynamic"),
+        orphans.iter().position(|(_, o)| matches!(o.name.as_ref(), b".got" | b".got.plt")),
     ) && dynamic > got
     {
         orphans[got..=dynamic].rotate_right(1);
@@ -189,12 +172,7 @@ pub fn positions(
             })
         })
         .collect();
-    let input_type = |oi: usize| {
-        input_types
-            .iter()
-            .find(|(section, _)| section.index() == oi)
-            .map(|(_, kind)| *kind)
-    };
+    let input_type = |oi: usize| input_types.iter().find(|(section, _)| section.index() == oi).map(|(_, kind)| *kind);
     let statement_of = |entry: Entry| -> Option<Statement> {
         let (command, name, body) = match entry {
             Entry::Orphan(oi) => {
@@ -207,10 +185,7 @@ pub fn positions(
             }
             Entry::Command(ci) => match &commands[ci] {
                 Command::Output(os) if !sc.dropped(ci) => (ci, os.name.as_bytes(), &os.body),
-                Command::Assign(_)
-                | Command::Output(_)
-                | Command::Discard(_)
-                | Command::Assert(..) => return None,
+                Command::Assign(_) | Command::Output(_) | Command::Discard(_) | Command::Assert(..) => return None,
             },
         };
         let empty = command_sections
@@ -219,18 +194,12 @@ pub fn positions(
             .flatten()
             .is_none_or(|oi| !fed.get(oi).copied().unwrap_or(false) && outsecs[oi].size == 0);
         if empty && matches!(name, b".rela.dyn" | b".rel.dyn") {
-            return Some(Statement {
-                flags: 0,
-                sh_type: None,
-                inputs: false,
-            });
+            return Some(Statement { flags: 0, sh_type: None, inputs: false });
         }
         if empty
             && (name == b".interp"
-                || matches!(
-                    arch,
-                    bald_elf_types::Arch::X86 | bald_elf_types::Arch::X86_64
-                ) && matches!(name, b".got" | b".iplt" | b".got.plt" | b".igot.plt"))
+                || matches!(arch, bald_elf_types::Arch::X86 | bald_elf_types::Arch::X86_64)
+                    && matches!(name, b".got" | b".iplt" | b".got.plt" | b".igot.plt"))
         {
             return Some(Statement {
                 flags: if matches!(name, b".iplt" | b".got.plt" | b".igot.plt") {
@@ -251,21 +220,10 @@ pub fn positions(
                 .find(|(anchor, _)| *anchor == name)
                 .map_or(0, |(_, flags)| flags)
         };
-        let unplaced = Statement {
-            flags: named & !CONTENTS,
-            sh_type: None,
-            inputs: false,
-        };
+        let unplaced = Statement { flags: named & !CONTENTS, sh_type: None, inputs: false };
         let Some(oi) = command_sections.get(command).copied().flatten() else {
-            if let Some(made) = outsecs
-                .iter()
-                .find(|o| o.name.as_ref() == name && o.backend_metadata.produced())
-            {
-                return Some(Statement {
-                    flags: flags_of(made),
-                    sh_type: Some(made.sh_type),
-                    inputs: true,
-                });
+            if let Some(made) = outsecs.iter().find(|o| o.name.as_ref() == name && o.backend_metadata.produced()) {
+                return Some(Statement { flags: flags_of(made), sh_type: Some(made.sh_type), inputs: true });
             }
             return Some(unplaced);
         };
@@ -277,11 +235,7 @@ pub fn positions(
             .or_else(|| input_type(oi))
             .or_else(|| o.script_input_type())
         {
-            return Some(Statement {
-                flags: flags_of(o),
-                sh_type: Some(sh_type),
-                inputs: true,
-            });
+            return Some(Statement { flags: flags_of(o), sh_type: Some(sh_type), inputs: true });
         }
         if named != 0
             && !fed.get(oi).copied().unwrap_or(false)
@@ -298,19 +252,11 @@ pub fn positions(
                 && !body.iter().any(|c| matches!(c, SecCommand::Data(_)))
                 && body.iter().any(|c| matches!(c, SecCommand::Input(_))))
         {
-            return Some(Statement {
-                flags: flags_of(o),
-                sh_type: Some(o.sh_type),
-                inputs: true,
-            });
+            return Some(Statement { flags: flags_of(o), sh_type: Some(o.sh_type), inputs: true });
         }
         // Script data supplies storage, but no input ELF type yet.
         if body.iter().any(|c| matches!(c, SecCommand::Data(_))) {
-            return Some(Statement {
-                flags: flags_of(o),
-                sh_type: Some(0),
-                inputs: false,
-            });
+            return Some(Statement { flags: flags_of(o), sh_type: Some(0), inputs: false });
         }
         Some(unplaced)
     };
@@ -321,10 +267,7 @@ pub fn positions(
     for (index, class) in CLASSES.iter().enumerate() {
         if let Some((name, _)) = class.anchor() {
             class_anchor[index] = (commands.iter().enumerate())
-                .position(|(ci, c)| {
-                    matches!(c, Command::Output(os) if os.name.as_bytes() == name)
-                        && !sc.dropped(ci)
-                })
+                .position(|(ci, c)| matches!(c, Command::Output(os) if os.name.as_bytes() == name) && !sc.dropped(ci))
                 .map(Entry::Command);
         }
     }
@@ -347,12 +290,9 @@ pub fn positions(
         });
         if o.sh_type == SHT_NOTE && flags & LOAD != 0 {
             if o.name.as_ref() == b".note.gnu.build-id" && class_last[ci].is_none() {
-                after = class_anchor[ci]
-                    .or_else(|| find_by_flags(&list, &statement_of, flags, o.sh_type, true));
+                after = class_anchor[ci].or_else(|| find_by_flags(&list, &statement_of, flags, o.sh_type, true));
             }
-            if let Some(anchor) =
-                note_anchor(&list, &statement_of, outsecs, command_sections, o.align)
-            {
+            if let Some(anchor) = note_anchor(&list, &statement_of, outsecs, command_sections, o.align) {
                 after = anchor;
             }
         }
@@ -392,8 +332,7 @@ fn note_anchor(
     let mut before_first = None;
     let mut after = None;
     for &entry in list {
-        let Some(statement) = statement_of(entry).filter(|statement| statement.sh_type.is_some())
-        else {
+        let Some(statement) = statement_of(entry).filter(|statement| statement.sh_type.is_some()) else {
             continue;
         };
         if statement.sh_type == Some(SHT_NOTE) && statement.flags & LOAD != 0 {
@@ -431,20 +370,14 @@ fn find_by_flags(
             let statement = statement_of(entry)?;
             if typed
                 && (statement.sh_type.is_some_and(|t| t != sh_type)
-                    || flags & (CONTENTS | LOAD | TLS) == 0
-                        && (statement.flags ^ flags) & READONLY != 0)
+                    || flags & (CONTENTS | LOAD | TLS) == 0 && (statement.flags ^ flags) & READONLY != 0)
             {
                 return None;
             }
             Some((entry, statement.flags))
         })
     };
-    let last = |mask: u32| {
-        candidates()
-            .filter(|&(_, look)| (look ^ flags) & mask == 0)
-            .map(|(entry, _)| entry)
-            .last()
-    };
+    let last = |mask: u32| candidates().filter(|&(_, look)| (look ^ flags) & mask == 0).map(|(entry, _)| entry).last();
     if !typed && flags & READONLY != 0 && matches!(sh_type, SHT_REL | SHT_RELA) {
         // Relocation orphans follow all read-only contents, including code.
         // Preferring an earlier non-code match inserts empty relocations too
@@ -468,10 +401,7 @@ fn find_by_flags(
         // together in that order.
         let mut found = None;
         let mut seen_tls = false;
-        for (entry, look) in list
-            .iter()
-            .filter_map(|&entry| Some((entry, statement_of(entry)?.flags)))
-        {
+        for (entry, look) in list.iter().filter_map(|&entry| Some((entry, statement_of(entry)?.flags))) {
             let differ = look ^ (flags | LOAD | CONTENTS);
             if differ & (TLS | ALLOC) == 0 {
                 if look & LOAD == 0 && flags & LOAD != 0 {
@@ -583,18 +513,9 @@ mod tests {
                 inputs: true,
             })
         };
+        assert!(find_by_flags(&list, &statement, flags, bald_elf_types::SHT_RELA, false) == Some(Entry::Command(1)));
         assert!(
-            find_by_flags(&list, &statement, flags, bald_elf_types::SHT_RELA, false)
-                == Some(Entry::Command(1))
-        );
-        assert!(
-            find_by_flags(
-                &list,
-                &statement,
-                flags,
-                bald_elf_types::SHT_PROGBITS,
-                false
-            ) == Some(Entry::Command(0))
+            find_by_flags(&list, &statement, flags, bald_elf_types::SHT_PROGBITS, false) == Some(Entry::Command(0))
         );
     }
 }

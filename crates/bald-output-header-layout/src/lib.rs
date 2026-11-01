@@ -25,13 +25,7 @@ pub fn of<'a>(layout: &'a Layout<'_>) -> ElfHeaderLayout<'a> {
                     .then_some(dynamic.layout.dynamic_sec),
             })
             .or_else(|| {
-                layout
-                    .synthetic
-                    .interp_phdr
-                    .map(|interp| DynamicHeaderSections {
-                        interp: Some(interp),
-                        dynamic: None,
-                    })
+                layout.synthetic.interp_phdr.map(|interp| DynamicHeaderSections { interp: Some(interp), dynamic: None })
             }),
         base: layout.image.base,
         outsecs: &layout.sections.outsecs,
@@ -46,8 +40,7 @@ pub fn of<'a>(layout: &'a Layout<'_>) -> ElfHeaderLayout<'a> {
         gnu_property_sec: layout.metadata.gnu_property.as_ref().and_then(|_| {
             layout.sections.order.iter().copied().find(|section| {
                 let output = &layout.sections.outsecs[*section];
-                output.name.as_ref() == b".note.gnu.property"
-                    && output.flags & bald_elf_types::SHF_ALLOC != 0
+                output.name.as_ref() == b".note.gnu.property" && output.flags & bald_elf_types::SHF_ALLOC != 0
             })
         }),
         note_segments: &layout.image.note_segs,

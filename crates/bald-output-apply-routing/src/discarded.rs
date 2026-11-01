@@ -16,11 +16,7 @@ pub fn value(
     if obj.sections[section].sh_flags & SHF_ALLOC != 0
         || !layout.lld && !gnu_ignored(obj.section_name(&obj.sections[section]))
     {
-        return Ok(if check(obj, job, layout, symbol, offset)? {
-            0
-        } else {
-            addend as u64
-        });
+        return Ok(if check(obj, job, layout, symbol, offset)? { 0 } else { addend as u64 });
     }
     let Some(value) = tombstone(obj, section, layout.dead_reloc, layout.lld) else {
         return Ok(addend as u64);
@@ -31,12 +27,7 @@ pub fn value(
     Ok(value)
 }
 #[cold]
-pub fn tombstone(
-    obj: &ObjectFile<'_>,
-    section: usize,
-    dead_reloc: &[(String, u64)],
-    lld: bool,
-) -> Option<u64> {
+pub fn tombstone(obj: &ObjectFile<'_>, section: usize, dead_reloc: &[(String, u64)], lld: bool) -> Option<u64> {
     named_tombstone(obj.section_name(&obj.sections[section]), dead_reloc, lld)
 }
 fn named_tombstone(raw: &[u8], dead_reloc: &[(String, u64)], lld: bool) -> Option<u64> {
@@ -48,10 +39,8 @@ fn named_tombstone(raw: &[u8], dead_reloc: &[(String, u64)], lld: bool) -> Optio
         }
         None => raw,
     };
-    if let Some(&(_, value)) = dead_reloc
-        .iter()
-        .rev()
-        .find(|(pattern, _)| bald_symbol_pattern::matches_glob(pattern, name))
+    if let Some(&(_, value)) =
+        dead_reloc.iter().rev().find(|(pattern, _)| bald_symbol_pattern::matches_glob(pattern, name))
     {
         return Some(value);
     }
@@ -72,8 +61,7 @@ pub fn folded_target(
     symbol: usize,
 ) -> bool {
     let section = if symbol < obj.first_global {
-        obj.sym_real_section(symbol)
-            .map(|s| bald_input_types::InputSectionId::new(job.section.file(), s))
+        obj.sym_real_section(symbol).map(|s| bald_input_types::InputSectionId::new(job.section.file(), s))
     } else {
         let id = resolution.file_globals[job.section.file().index()][symbol - obj.first_global];
         match resolution.globals[id.index()].def {
@@ -116,8 +104,7 @@ pub fn check(
             return Err(error);
         }
     }
-    Ok(crate::opd_tombstone(obj, section)
-        || !layout.lld && (ignored || recovered && symbol < obj.first_global))
+    Ok(crate::opd_tombstone(obj, section) || !layout.lld && (ignored || recovered && symbol < obj.first_global))
 }
 #[cfg(test)]
 mod tests {
@@ -148,9 +135,7 @@ pub fn nonalloc_value(
     addend: i64,
 ) -> Result<u64> {
     if layout.lld && obj.sections[job.section.section().index()].sh_flags & SHF_ALLOC == 0 {
-        return Ok(crate::kept_twin(obj, layout, job, symbol)
-            .unwrap_or(0)
-            .wrapping_add_signed(addend));
+        return Ok(crate::kept_twin(obj, layout, job, symbol).unwrap_or(0).wrapping_add_signed(addend));
     }
     value(job, obj, layout, symbol, offset, addend)
 }

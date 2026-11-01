@@ -16,10 +16,7 @@ pub fn link(argv: &[&str], options: &LinkOptions) -> bald_error::Result<()> {
         },
         _ => (argv, options.program()),
     };
-    let invocation = bald_native_types::Invocation::embedded()
-        .with_program(program)
-        .with_max_threads(options.max_threads());
-    bald_native_dispatch::link(argv, invocation)
-        .map(|_| ())
-        .map_err(|e| e.into_error())
+    let invocation =
+        bald_native_types::Invocation::embedded().with_program(program).with_max_threads(options.max_threads());
+    bald_native_dispatch::link(argv, invocation).map(|_| ()).map_err(|e| e.into_error())
 }

@@ -9,20 +9,7 @@ fn rejects_trailing_commas() {
 
 #[test]
 fn rejects_malformed_numbers() {
-    for text in [
-        "01",
-        "-01",
-        "1.",
-        "1e",
-        "1e+",
-        "1e-",
-        "1+2",
-        "1-2",
-        "1..2",
-        "-.1",
-        "[00]",
-        "{\"key\":1e}",
-    ] {
+    for text in ["01", "-01", "1.", "1e", "1e+", "1e-", "1+2", "1-2", "1..2", "-.1", "[00]", "{\"key\":1e}"] {
         assert!(check_package_metadata(text).is_err(), "accepted {text:?}");
     }
 }
@@ -74,17 +61,7 @@ fn accepts_json_values_without_rewriting_them() {
 
 #[test]
 fn rejects_incomplete_values_and_excessive_nesting() {
-    for text in [
-        "",
-        "[",
-        "{",
-        "\"",
-        "\"\\",
-        "-",
-        "[1",
-        "{\"key\":",
-        "null true",
-    ] {
+    for text in ["", "[", "{", "\"", "\"\\", "-", "[1", "{\"key\":", "null true"] {
         assert!(check_package_metadata(text).is_err(), "accepted {text:?}");
     }
     let text = format!("{}0{}", "[".repeat(257), "]".repeat(257));

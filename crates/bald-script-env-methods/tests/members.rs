@@ -22,18 +22,10 @@ fn trait_members() -> BTreeSet<String> {
 #[test]
 fn every_env_member_is_classified_exactly_once() {
     let mut listed = BTreeSet::new();
-    for name in Query::ALL
-        .map(Query::member)
-        .into_iter()
-        .chain(Hook::ALL.map(Hook::member))
-    {
+    for name in Query::ALL.map(Query::member).into_iter().chain(Hook::ALL.map(Hook::member)) {
         assert!(listed.insert(name.to_owned()), "{name} listed twice");
     }
-    assert_eq!(
-        listed,
-        trait_members(),
-        "add new Env members to Query or Hook, then decide them in every adapter"
-    );
+    assert_eq!(listed, trait_members(), "add new Env members to Query or Hook, then decide them in every adapter");
 }
 
 #[test]
@@ -73,20 +65,10 @@ impl BaseEnv for Required<'_> {
 fn the_probe_exposes_every_inherited_default() {
     let probe = Distinct::default();
     let wrapper = Required(&probe);
-    let required = [
-        Query::Dot,
-        Query::Symbol,
-        Query::Section,
-        Query::HeadersSize,
-        Query::MaxPageSize,
-        Query::CommonPageSize,
-    ];
+    let required =
+        [Query::Dot, Query::Symbol, Query::Section, Query::HeadersSize, Query::MaxPageSize, Query::CommonPageSize];
     for query in Query::ALL {
-        assert_eq!(
-            probe.forwards(&wrapper, query),
-            required.contains(&query),
-            "{query:?}"
-        );
+        assert_eq!(probe.forwards(&wrapper, query), required.contains(&query), "{query:?}");
     }
     for hook in Hook::ALL {
         assert!(!probe.forwards_hook(&wrapper, hook), "{hook:?}");

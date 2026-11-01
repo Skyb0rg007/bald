@@ -50,12 +50,7 @@ fn bounded_buffers_handle_varying_sizes_and_nested_fallback() {
             invoked = true;
             buffer.copy_from_slice(&expected);
             let mut nested = [7; 17];
-            assert!(
-                !update(&mut nested, |_| panic!(
-                    "nested materializer must fall back"
-                ))
-                .unwrap()
-            );
+            assert!(!update(&mut nested, |_| panic!("nested materializer must fall back")).unwrap());
             assert_eq!(nested, [7; 17]);
             Ok(())
         })
@@ -79,8 +74,7 @@ fn exact_unchanged_bytes_do_not_dirty_the_mapping() {
     // SAFETY: the exclusively owned file is retained and not resized during mapping.
     let mut map = unsafe { memmap2::MmapMut::map_mut(&file).unwrap() };
     let old = std::time::UNIX_EPOCH + std::time::Duration::from_secs(1_000_000_000);
-    file.set_times(std::fs::FileTimes::new().set_modified(old))
-        .unwrap();
+    file.set_times(std::fs::FileTimes::new().set_modified(old)).unwrap();
     assert!(
         update(&mut map, |bytes| {
             bytes.copy_from_slice(&expected);
@@ -106,9 +100,7 @@ fn exact_unchanged_bytes_do_not_dirty_the_mapping() {
     control.write_all(&[0; 4096]).unwrap();
     // SAFETY: this control file is exclusively owned and never resized.
     let mut probe = unsafe { memmap2::MmapMut::map_mut(&control).unwrap() };
-    control
-        .set_times(std::fs::FileTimes::new().set_modified(old))
-        .unwrap();
+    control.set_times(std::fs::FileTimes::new().set_modified(old)).unwrap();
     std::hint::black_box(probe[0]);
     probe[0] = 1;
     if control.metadata().unwrap().modified().unwrap() != old {

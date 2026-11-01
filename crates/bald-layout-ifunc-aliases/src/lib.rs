@@ -33,8 +33,7 @@ pub fn canonicalize(resolution: &Resolution<'_>, iplt: &mut IpltTable, global_fl
             }
             let base = symbol.alias.or(match symbol.section {
                 bald_resolve_types::ScriptSection::RelativeTo(id) => Some(id),
-                bald_resolve_types::ScriptSection::Absolute
-                | bald_resolve_types::ScriptSection::Evaluated => None,
+                bald_resolve_types::ScriptSection::Absolute | bald_resolve_types::ScriptSection::Evaluated => None,
             });
             if let Some(base) = base {
                 aliases.entry(base).or_default().push(symbol.global);
@@ -85,9 +84,7 @@ pub fn is_ifunc(
     target: bald_got_types::GotTarget,
 ) -> bool {
     match target {
-        bald_got_types::GotTarget::Global(global) => {
-            global_flags[global.index()] & bald_reloc_scan::GF_IFUNC != 0
-        }
+        bald_got_types::GotTarget::Global(global) => global_flags[global.index()] & bald_reloc_scan::GF_IFUNC != 0,
         bald_got_types::GotTarget::Local(file, symbol) => {
             files[file.index()].symbols[symbol.index()].sym_type() == bald_elf_types::STT_GNU_IFUNC
                 && !iplt.canonical.contains(&target)

@@ -36,11 +36,7 @@ fn nobits_and_overflow_cannot_prove_a_physical_field() {
     zero.sh_type = SHT_NOBITS;
     assert!(!nonallocated(&[zero], 32, 8));
     assert!(!nonallocated(&[section(u64::MAX, 8, 0)], u64::MAX, 8));
-    assert!(!nonallocated(
-        &[section(u64::MAX, 8, 0), section(32, 16, 0)],
-        32,
-        8
-    ));
+    assert!(!nonallocated(&[section(u64::MAX, 8, 0), section(32, 16, 0)], 32, 8));
     assert!(!nonallocated(&[], 32, 8));
 }
 
@@ -56,21 +52,11 @@ fn every_partial_landing_pad_overlap_is_rejected_for_flat_and_paged_state() {
 
     let dir = tempfile::tempdir().unwrap();
     let storage = LinkStorage::new();
-    let cache = open_for_output(
-        &storage,
-        &CacheMode::Path(dir.path().join("cache")),
-        &dir.path().join("out"),
-        1,
-        1,
-        0,
-        true,
-    )
-    .unwrap();
-    let session = Session::open_proven(
-        CacheHandles::new(Some(&cache)).commit().read(),
-        "scalar-pad-boundaries",
-    )
-    .unwrap();
+    let cache =
+        open_for_output(&storage, &CacheMode::Path(dir.path().join("cache")), &dir.path().join("out"), 1, 1, 0, true)
+            .unwrap();
+    let session =
+        Session::open_proven(CacheHandles::new(Some(&cache)).commit().read(), "scalar-pad-boundaries").unwrap();
     for paged in [false, true] {
         for offset in [0u64, 16, 4096] {
             for width in [4u64, 8] {

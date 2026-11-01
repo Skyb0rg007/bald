@@ -1,7 +1,6 @@
 //! Only a dominant, ordinary writable data contribution may defer its digest.
 use bald_elf_types::{
-    EM_X86_64, ET_REL, R_X86_64_64, SHF_ALLOC, SHF_WRITE, SHT_CREL, SHT_NOBITS, SHT_PROGBITS,
-    SHT_REL, SHT_RELA,
+    EM_X86_64, ET_REL, R_X86_64_64, SHF_ALLOC, SHF_WRITE, SHT_CREL, SHT_NOBITS, SHT_PROGBITS, SHT_REL, SHT_RELA,
 };
 use bald_elf64_view::Elf64View;
 use std::ops::Range;
@@ -33,10 +32,7 @@ pub(super) fn body(data: &[u8]) -> Option<Range<usize>> {
                 if found.is_some() {
                     return None;
                 }
-                found = Some(
-                    member.offset.checked_add(range.start)?
-                        ..member.offset.checked_add(range.end)?,
-                );
+                found = Some(member.offset.checked_add(range.start)?..member.offset.checked_add(range.end)?);
             }
             at = member.next;
         }
@@ -78,10 +74,7 @@ fn object_body(data: &[u8]) -> Option<Range<usize>> {
     let (body_index, body) = found?;
     let overlaps = |r: Range<usize>| r.start < body.end && body.start < r.end;
     if overlaps(0..64)
-        || overlaps(
-            view.section_table_offset()
-                ..view.section_table_offset() + view.section_table_bytes().len(),
-        )
+        || overlaps(view.section_table_offset()..view.section_table_offset() + view.section_table_bytes().len())
         || data.get(56..58)? != [0, 0]
     {
         return None;
@@ -107,9 +100,7 @@ fn object_body(data: &[u8]) -> Option<Range<usize>> {
                 relocations += rows.len();
                 if !remainder.is_empty()
                     || relocations > 512
-                    || rows
-                        .iter()
-                        .any(|r| u32::from_le_bytes(r[8..12].try_into().unwrap()) != R_X86_64_64)
+                    || rows.iter().any(|r| u32::from_le_bytes(r[8..12].try_into().unwrap()) != R_X86_64_64)
                 {
                     return None;
                 }

@@ -394,14 +394,8 @@ pub const fn preserves_r2(st_other: u8) -> bool {
 pub fn patch34<A: Abi>(pair: &mut [u8], v: u64) {
     let prefix = A::get32(&pair[..4]);
     let suffix = A::get32(&pair[4..8]);
-    A::put32(
-        &mut pair[..4],
-        (prefix & 0xfffc_0000) | ((v >> 16) as u32 & 0x3_ffff),
-    );
-    A::put32(
-        &mut pair[4..8],
-        (suffix & 0xffff_0000) | (v as u32 & 0xffff),
-    );
+    A::put32(&mut pair[..4], (prefix & 0xfffc_0000) | ((v >> 16) as u32 & 0x3_ffff));
+    A::put32(&mut pair[4..8], (suffix & 0xffff_0000) | (v as u32 & 0xffff));
 }
 
 /// Rewrite a PC-relative `pld rt, sym@got@pcrel` into `paddi rt, sym@pcrel`,
@@ -517,11 +511,7 @@ const _: () = assert!(V1_PLT_RESOLVER + V1_PLT_RESOLVER_SIZE == PLT_GLINK);
 
 /// Offset of glink stub `i` from the first.
 pub const fn v1_glink_offset(i: u64) -> u64 {
-    if i < 0x8000 {
-        8 * i
-    } else {
-        8 * 0x8000 + 12 * (i - 0x8000)
-    }
+    if i < 0x8000 { 8 * i } else { 8 * 0x8000 + 12 * (i - 0x8000) }
 }
 
 /// Bytes ahead of the first call stub in an ELFv1 PLT of `count` entries.
@@ -846,14 +836,7 @@ mod tests {
 
     #[test]
     fn high_adjusted_halves_carry_the_signed_low_half() {
-        for v in [
-            0u64,
-            0x7fff,
-            0x8000,
-            0x1_7fff,
-            0x1_8000,
-            (-0x8000i64) as u64,
-        ] {
+        for v in [0u64, 0x7fff, 0x8000, 0x1_7fff, 0x1_8000, (-0x8000i64) as u64] {
             let rebuilt = ((ha(v) as i64) << 16) + lo(v) as i16 as i64;
             assert_eq!(rebuilt as u64 & 0xffff_ffff, v & 0xffff_ffff);
         }
@@ -864,14 +847,8 @@ mod tests {
         // pld r12, 0(0), 1 with stale displacement bits in both words.
         let mut pair = [0xff, 0xff, 0x13, 0x04, 0xff, 0xff, 0x80, 0xe5];
         patch34::<V2>(&mut pair, 0x2_1234_5678);
-        assert_eq!(
-            u32::from_le_bytes(pair[..4].try_into().unwrap()),
-            0x0412_1234
-        );
-        assert_eq!(
-            u32::from_le_bytes(pair[4..].try_into().unwrap()),
-            0xe580_5678
-        );
+        assert_eq!(u32::from_le_bytes(pair[..4].try_into().unwrap()), 0x0412_1234);
+        assert_eq!(u32::from_le_bytes(pair[4..].try_into().unwrap()), 0xe580_5678);
     }
 
     #[test]

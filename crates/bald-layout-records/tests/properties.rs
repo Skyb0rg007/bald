@@ -3,20 +3,8 @@ use bald_layout_records::GnuProperty;
 #[test]
 fn property_records_encode_payload_width_byte_order_and_padding() {
     let properties = [
-        GnuProperty {
-            kind: 2,
-            value: 0,
-            upper: 0,
-            size: 0,
-            tail: 0,
-        },
-        GnuProperty {
-            kind: 1,
-            value: 0x55667788,
-            upper: 0x11223344,
-            size: 8,
-            tail: 0,
-        },
+        GnuProperty { kind: 2, value: 0, upper: 0, size: 0, tail: 0 },
+        GnuProperty { kind: 1, value: 0x55667788, upper: 0x11223344, size: 8, tail: 0 },
         GnuProperty::new(0xc0000002, 3),
     ];
     for elf32 in [false, true] {
@@ -43,11 +31,7 @@ fn property_records_encode_payload_width_byte_order_and_padding() {
                 } else if property.size == 4 {
                     assert_eq!(word(&encoded[8..12]), 3);
                 }
-                assert!(
-                    encoded[8 + property.size as usize..]
-                        .iter()
-                        .all(|&byte| byte == 0)
-                );
+                assert!(encoded[8 + property.size as usize..].iter().all(|&byte| byte == 0));
             }
         }
     }

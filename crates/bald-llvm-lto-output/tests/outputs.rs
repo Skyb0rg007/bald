@@ -14,10 +14,7 @@ fn request(flags: u32) -> Request<'static> {
     }
 }
 fn module(identifier: &[u8]) -> DecodedModule<'_> {
-    DecodedModule {
-        identifier,
-        symbols: Symbols::Ordered(&[]),
-    }
+    DecodedModule { identifier, symbols: Symbols::Ordered(&[]) }
 }
 fn path_string(dir: &tempfile::TempDir, name: &str) -> String {
     dir.path().join(name).to_str().unwrap().to_owned()
@@ -27,27 +24,15 @@ fn preserves_emitted_indexes_and_fills_only_missing_companions() {
     let dir = tempfile::tempdir().unwrap();
     let thin = path_string(&dir, "thin.o");
     let full = path_string(&dir, "full.o");
-    for (suffix, content) in [
-        (".thinlto.bc", b"real index".as_slice()),
-        (".imports", b"real imports"),
-    ] {
+    for (suffix, content) in [(".thinlto.bc", b"real index".as_slice()), (".imports", b"real imports")] {
         fs::write(format!("{thin}{suffix}"), content).unwrap();
         fs::write(format!("{full}{suffix}"), b"stale").unwrap();
     }
     let mut q = request(EMIT_INDEXES | EMIT_IMPORTS);
     q.modules = vec![module(thin.as_bytes()), module(full.as_bytes())];
-    outputs::finish(&q, &BTreeSet::from([thin.as_bytes().to_vec()]), || {
-        panic!("no skipped modules")
-    })
-    .unwrap();
-    assert_eq!(
-        fs::read(format!("{thin}.thinlto.bc")).unwrap(),
-        b"real index"
-    );
-    assert_eq!(
-        fs::read(format!("{thin}.imports")).unwrap(),
-        b"real imports"
-    );
+    outputs::finish(&q, &BTreeSet::from([thin.as_bytes().to_vec()]), || panic!("no skipped modules")).unwrap();
+    assert_eq!(fs::read(format!("{thin}.thinlto.bc")).unwrap(), b"real index");
+    assert_eq!(fs::read(format!("{thin}.imports")).unwrap(), b"real imports");
     assert!(fs::read(format!("{full}.thinlto.bc")).unwrap().is_empty());
     assert!(fs::read(format!("{full}.imports")).unwrap().is_empty());
 }
@@ -72,11 +57,7 @@ fn skipped_inputs_get_mapped_directories_and_a_shared_serialized_marker() {
             fs::read(dir.path().join(format!("nested/{name}.native.thinlto.bc"))).unwrap(),
             b"serialized skip marker"
         );
-        assert!(
-            fs::read(dir.path().join(format!("nested/{name}.native.imports")))
-                .unwrap()
-                .is_empty()
-        );
+        assert!(fs::read(dir.path().join(format!("nested/{name}.native.imports"))).unwrap().is_empty());
     }
 }
 #[test]
@@ -99,12 +80,7 @@ fn filesystem_errors_are_returned() {
     let name = path_string(&dir, "blocked/skipped.o");
     let mut q = request(EMIT_INDEXES);
     q.lists[0].push(name.as_bytes());
-    assert!(
-        outputs::finish(&q, &BTreeSet::new(), || Ok(vec![]))
-            .unwrap_err()
-            .to_string()
-            .contains("creating")
-    );
+    assert!(outputs::finish(&q, &BTreeSet::new(), || Ok(vec![])).unwrap_err().to_string().contains("creating"));
 }
 
 // APFS stores only UTF-8 names, so macOS cannot create the module's file.
@@ -119,11 +95,7 @@ fn preserves_non_utf8_module_paths() {
     q.modules.push(module(&name));
     outputs::finish(&q, &BTreeSet::new(), || panic!("no skipped modules")).unwrap();
     name.extend_from_slice(b".thinlto.bc");
-    assert!(
-        fs::read(std::ffi::OsStr::from_bytes(&name))
-            .unwrap()
-            .is_empty()
-    );
+    assert!(fs::read(std::ffi::OsStr::from_bytes(&name)).unwrap().is_empty());
 }
 
 #[test]

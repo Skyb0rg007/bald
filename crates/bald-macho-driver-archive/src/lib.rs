@@ -52,10 +52,7 @@ pub fn extract_archive_members_cached<'link>(
         // dense IDs, in first-definition order; a common symbol counts, as it
         // satisfies a reference just as a section definition does. Each ID's
         // definer is the first member defining it.
-        let definitions = member_symbols
-            .iter()
-            .map(|symbols| symbols.defined.len())
-            .sum();
+        let definitions = member_symbols.iter().map(|symbols| symbols.defined.len()).sum();
         let mut ids: FxHashMap<ArchiveName<'_>, usize> =
             FxHashMap::with_capacity_and_hasher(definitions, Default::default());
         let mut names = Vec::with_capacity(definitions);
@@ -86,10 +83,8 @@ pub fn extract_archive_members_cached<'link>(
                 .flat_map(|object| {
                     object.symbols.iter().filter_map(|symbol| {
                         let name = object.sym_name(symbol);
-                        (symbol.is_ext()
-                            && symbol.is_defined_sect()
-                            && name.starts_with(b"_objc_msgSend$"))
-                        .then(|| (ArchiveName::new(name), ()))
+                        (symbol.is_ext() && symbol.is_defined_sect() && name.starts_with(b"_objc_msgSend$"))
+                            .then(|| (ArchiveName::new(name), ()))
                     })
                 })
                 .collect()
@@ -98,9 +93,7 @@ pub fn extract_archive_members_cached<'link>(
         };
         let demand_id = |name: &ArchiveName<'_>| {
             id_of(name).or_else(|| {
-                dispatcher.filter(|_| {
-                    name.bytes.starts_with(b"_objc_msgSend$") && !local_selectors.contains_key(name)
-                })
+                dispatcher.filter(|_| name.bytes.starts_with(b"_objc_msgSend$") && !local_selectors.contains_key(name))
             })
         };
         let mut member_ids: Vec<Option<bald_archive_providers::Symbols<usize>>> = member_symbols
@@ -125,11 +118,7 @@ pub fn extract_archive_members_cached<'link>(
             .collect();
         let roots: Vec<usize> = (link_roots.iter())
             .filter_map(|&root| demand_id(&ArchiveName::new(root)))
-            .chain(
-                object_ids
-                    .iter()
-                    .flat_map(|(_, undefined)| undefined.iter().copied()),
-            )
+            .chain(object_ids.iter().flat_map(|(_, undefined)| undefined.iter().copied()))
             .collect();
         // A name whose first definer comes after a dylib exporting it is
         // the dylib's: no member is loaded for it.
@@ -161,9 +150,7 @@ pub fn extract_archive_members_cached<'link>(
             let (pulled, causes): Retained = serde_json::from_slice(&bytes).ok()?;
             if pulled.iter().any(|&id| id >= members.len())
                 || causes.len() != pulled.len()
-                || causes
-                    .iter()
-                    .any(|&(member, reason)| !pulled.contains(&member) || reason >= names.len())
+                || causes.iter().any(|&(member, reason)| !pulled.contains(&member) || reason >= names.len())
             {
                 return None;
             }
@@ -176,21 +163,14 @@ pub fn extract_archive_members_cached<'link>(
             let mut causes = Vec::new();
             let pulled = archive_extract::extract_ids_lookup(
                 names.len(),
-                object_ids
-                    .iter()
-                    .flat_map(|(defined, _)| defined.iter().copied()),
+                object_ids.iter().flat_map(|(defined, _)| defined.iter().copied()),
                 roots,
-                |id| {
-                    definers
-                        .get(id)
-                        .copied()
-                        .filter(|&member| member != usize::MAX)
-                },
+                |id| definers.get(id).copied().filter(|&member| member != usize::MAX),
                 |member, &id| {
                     causes.push((member, id));
-                    member_ids[member].take().ok_or_else(|| {
-                        anyhow::anyhow!("archive member {} extracted twice", members[member].name())
-                    })
+                    member_ids[member]
+                        .take()
+                        .ok_or_else(|| anyhow::anyhow!("archive member {} extracted twice", members[member].name()))
                 },
             )?;
             if let Some(session) = &session {
@@ -226,17 +206,12 @@ pub fn extract_archive_members_cached<'link>(
             remaining.push(member);
         }
     }
-    if selected
-        .iter()
-        .all(|member| matches!(member, ArchiveMember::Parsed(_)))
-    {
+    if selected.iter().all(|member| matches!(member, ArchiveMember::Parsed(_))) {
         for member in selected {
             objects.push(member.materialize()?);
         }
     } else {
-        objects.extend(par_collect_ok(
-            selected.into_par_iter().map(ArchiveMember::materialize),
-        )?);
+        objects.extend(par_collect_ok(selected.into_par_iter().map(ArchiveMember::materialize))?);
     }
     Ok(remaining)
 }
@@ -251,48 +226,29 @@ pub fn load_archive<'link>(
     diagnostics: &bald_args_diagnostics::Diagnostics,
 ) -> Result<LoadedInput<'link>> {
     let thin = data.starts_with(bald_ar::THIN_MAGIC);
-    let name = input_context
-        .storage()
-        .retain(bald_input_file_name::of_path(path).into_owned())
-        .as_str();
+    let name = input_context.storage().retain(bald_input_file_name::of_path(path).into_owned()).as_str();
     let mut members = archive::parse_archive_at_path(input_context, name, path, data, thin)?;
     let mut has_bitcode = false;
     members.retain(|member| {
         let bitcode = bald_llvm_lto::is_bitcode(member.data);
         has_bitcode |= bitcode;
-        let supported =
-            bitcode || bald_macho_read::filetype(member.data) == bald_macho_types::MH_OBJECT;
+        let supported = bitcode || bald_macho_read::filetype(member.data) == bald_macho_types::MH_OBJECT;
         if !supported && whole_archive {
-            diagnostics.warn(format_args!(
-                "{}: archive member is not a 64-bit Mach-O object",
-                member.name
-            ));
+            diagnostics.warn(format_args!("{}: archive member is not a 64-bit Mach-O object", member.name));
         }
         supported
     });
-    let source_order = if has_bitcode {
-        members
-            .iter()
-            .map(|member| member.data.as_ptr() as usize)
-            .collect()
-    } else {
-        Vec::new()
-    };
-    let (bitcode, macho): (Vec<_>, Vec<_>) = members
-        .into_iter()
-        .partition(|member| bald_llvm_lto::is_bitcode(member.data));
+    let source_order =
+        if has_bitcode { members.iter().map(|member| member.data.as_ptr() as usize).collect() } else { Vec::new() };
+    let (bitcode, macho): (Vec<_>, Vec<_>) =
+        members.into_iter().partition(|member| bald_llvm_lto::is_bitcode(member.data));
     let bitcode: Vec<(String, Option<String>, &'link [u8])> = bitcode
         .into_iter()
         .map(|member| {
             let (shown, identifier) = match archive::lto::parts(member.name, name.len()) {
                 Some((archive, member, offset)) => (
                     archive::lto::display(archive, member),
-                    Some(archive::lto::format(
-                        archive,
-                        member,
-                        offset,
-                        archive::lto::Port::Macho,
-                    )),
+                    Some(archive::lto::format(archive, member, offset, archive::lto::Port::Macho)),
                 ),
                 None => (member.name.to_string(), None),
             };
@@ -303,9 +259,7 @@ pub fn load_archive<'link>(
     // nearly all of its codegen units (96% of 25,000 members in Bald's debug
     // link), so scanning its members' symbols before parsing the selected
     // ones parses them twice. Parse it outright.
-    let rlib = path
-        .extension()
-        .is_some_and(|extension| extension == "rlib");
+    let rlib = path.extension().is_some_and(|extension| extension == "rlib");
     if bitcode.is_empty()
         && !whole_archive
         && !objc_load
@@ -313,25 +267,22 @@ pub fn load_archive<'link>(
         && bald_performance_policy::macho::PRODUCTION.lazy_archive_symbols(macho.len())
     {
         return Ok(LoadedInput::Archive(par_collect_ok(
-            macho
-                .into_par_iter()
-                .map(|member| ArchiveMember::scan(member.name.to_string(), member.data)),
+            macho.into_par_iter().map(|member| ArchiveMember::scan(member.name.to_string(), member.data)),
         )?));
     }
     // Retain the eager fast path for valid dense archives. Failed members
     // can still supply lazy names, but demanded/forced providers must parse.
-    let parsed =
-        par_collect_ok(macho.into_par_iter().map(|member| {
-            match macho_input::parse_bytes(member.name.to_string(), member.data) {
-                Ok(object) => Ok(ArchiveMember::Parsed(object)),
-                Err(error) => {
-                    if whole_archive || (objc_load && has_objc_sections(member.data)?) {
-                        return Err(error.into_anyhow());
-                    }
-                    ArchiveMember::scan(member.name.to_string(), member.data)
+    let parsed = par_collect_ok(macho.into_par_iter().map(|member| {
+        match macho_input::parse_bytes(member.name.to_string(), member.data) {
+            Ok(object) => Ok(ArchiveMember::Parsed(object)),
+            Err(error) => {
+                if whole_archive || (objc_load && has_objc_sections(member.data)?) {
+                    return Err(error.into_anyhow());
                 }
+                ArchiveMember::scan(member.name.to_string(), member.data)
             }
-        }))?;
+        }
+    }))?;
     let (forced, members) = if whole_archive || objc_load {
         let mut forced = Vec::new();
         let mut members = Vec::new();
@@ -348,13 +299,7 @@ pub fn load_archive<'link>(
         (Vec::new(), parsed)
     };
     if !bitcode.is_empty() {
-        return Ok(LoadedInput::ArchiveBitcode {
-            source_order,
-            forced,
-            members,
-            bitcode,
-            whole: whole_archive,
-        });
+        return Ok(LoadedInput::ArchiveBitcode { source_order, forced, members, bitcode, whole: whole_archive });
     }
     if whole_archive {
         return Ok(LoadedInput::WholeArchive(forced));
@@ -369,14 +314,14 @@ pub fn load_archive<'link>(
 /// `__TEXT,__swift*` section), as ld64 and lld do. Selector strings, image
 /// info and CFStrings alone do not define either and must remain lazy.
 fn has_objc_definitions(object: &macho_input::MachoObject<'_>) -> bool {
-    object.symbols.iter().any(|symbol| {
-        symbol.is_defined_sect() && object.sym_name(symbol).starts_with(b"_OBJC_CLASS_$_")
-    }) || object.sections.iter().any(|section| {
-        matches!(
-            section.sectname.as_str(),
-            "__objc_classlist" | "__objc_catlist"
-        ) || (section.segname == "__TEXT" && section.sectname.starts_with("__swift"))
-    })
+    object
+        .symbols
+        .iter()
+        .any(|symbol| symbol.is_defined_sect() && object.sym_name(symbol).starts_with(b"_OBJC_CLASS_$_"))
+        || object.sections.iter().any(|section| {
+            matches!(section.sectname.as_str(), "__objc_classlist" | "__objc_catlist")
+                || (section.segname == "__TEXT" && section.sectname.starts_with("__swift"))
+        })
 }
 
 // Only needed when full parsing failed: decide whether -ObjC selected the

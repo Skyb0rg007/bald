@@ -2,9 +2,7 @@ use std::path::{Path, PathBuf};
 
 use bald_args_diagnostics::Diagnostics;
 use bald_args_state::ZOptions;
-use bald_args_values::{
-    expand_sysroot_path, handle_z, parse_address, parse_c_u64, parse_macho_platform,
-};
+use bald_args_values::{expand_sysroot_path, handle_z, parse_address, parse_c_u64, parse_macho_platform};
 
 fn z(options: &[&str]) -> ZOptions {
     let diagnostics = Diagnostics::default();
@@ -21,16 +19,10 @@ fn z_values_read_a_leading_zero_as_octal() {
     assert_eq!(z(&["stack-size=0x10"]).flags.stack_size, Some(16));
     assert_eq!(z(&["stack-size=10"]).flags.stack_size, Some(10));
     assert_eq!(z(&["max-page-size=0200000"]).max_page_size, Some(0x1_0000));
-    assert_eq!(
-        z(&["common-page-size=010000"]).flags.common_page_size,
-        Some(0x1000)
-    );
+    assert_eq!(z(&["common-page-size=010000"]).flags.common_page_size, Some(0x1000));
     let diagnostics = Diagnostics::default();
     for bad in ["stack-size=0x10junk", "stack-size=", "max-page-size=-4096"] {
-        assert!(
-            handle_z(&diagnostics, bad, &mut ZOptions::default(), false).is_err(),
-            "{bad}"
-        );
+        assert!(handle_z(&diagnostics, bad, &mut ZOptions::default(), false).is_err(), "{bad}");
     }
 }
 
@@ -51,43 +43,22 @@ fn addresses_are_read_in_base_zero() {
     assert!(parse_address("0x").is_err());
     assert!(parse_address("09").is_err());
     assert!(parse_address("-1").is_err());
-    assert_eq!(
-        bald_args_pe_values::mingw::alignment("01000", "--file-alignment", false).unwrap(),
-        512
-    );
+    assert_eq!(bald_args_pe_values::mingw::alignment("01000", "--file-alignment", false).unwrap(), 512);
     assert_eq!(parse_c_u64("0X1f"), Some(0x1f));
 }
 
 #[test]
 fn pe_commit_may_exceed_reserve() {
-    assert_eq!(
-        bald_args_pe_values::mingw::size_pair("0x800,0x2000", "--stack", false).unwrap(),
-        (0x800, Some(0x2000))
-    );
-    assert_eq!(
-        bald_args_pe_values::mingw::size_pair("04000,010", "--heap", false).unwrap(),
-        (0x800, Some(8))
-    );
+    assert_eq!(bald_args_pe_values::mingw::size_pair("0x800,0x2000", "--stack", false).unwrap(), (0x800, Some(0x2000)));
+    assert_eq!(bald_args_pe_values::mingw::size_pair("04000,010", "--heap", false).unwrap(), (0x800, Some(8)));
 }
 
 #[test]
 fn sysroot_marker_without_a_sysroot_is_dropped() {
-    assert_eq!(
-        expand_sysroot_path(Path::new("=dir"), None),
-        PathBuf::from("dir")
-    );
-    assert_eq!(
-        expand_sysroot_path(Path::new("=/usr/lib"), None),
-        PathBuf::from("/usr/lib")
-    );
-    assert_eq!(
-        expand_sysroot_path(Path::new("$SYSROOT/lib"), Some(Path::new("/sr"))),
-        PathBuf::from("/sr/lib")
-    );
-    assert_eq!(
-        expand_sysroot_path(Path::new("=dir"), Some(Path::new("/sr"))),
-        PathBuf::from("/sr/dir")
-    );
+    assert_eq!(expand_sysroot_path(Path::new("=dir"), None), PathBuf::from("dir"));
+    assert_eq!(expand_sysroot_path(Path::new("=/usr/lib"), None), PathBuf::from("/usr/lib"));
+    assert_eq!(expand_sysroot_path(Path::new("$SYSROOT/lib"), Some(Path::new("/sr"))), PathBuf::from("/sr/lib"));
+    assert_eq!(expand_sysroot_path(Path::new("=dir"), Some(Path::new("/sr"))), PathBuf::from("/sr/dir"));
 }
 
 #[test]

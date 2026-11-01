@@ -33,36 +33,27 @@ pub fn long_name_offset(text: &str) -> Option<usize> {
 /// The bitcode payload of a COFF `.llvm.lto` section, including bigobj and
 /// both long-name encodings. Native objects need no allocations or symbols.
 pub fn fat_lto_bitcode(data: &[u8]) -> Option<&[u8]> {
-    let (start, count, symbols, symbol_count, symbol_size) =
-        if data.starts_with(&[0, 0, 0xff, 0xff]) {
-            if u16_at(data, 4)? != 2 {
-                return None;
-            }
-            (
-                56usize,
-                u32_at(data, 44)? as usize,
-                u32_at(data, 48)? as usize,
-                u32_at(data, 52)? as usize,
-                20usize,
-            )
-        } else {
-            (
-                20usize.checked_add(usize::from(u16_at(data, 16)?))?,
-                usize::from(u16_at(data, 2)?),
-                u32_at(data, 8)? as usize,
-                u32_at(data, 12)? as usize,
-                18usize,
-            )
-        };
+    let (start, count, symbols, symbol_count, symbol_size) = if data.starts_with(&[0, 0, 0xff, 0xff]) {
+        if u16_at(data, 4)? != 2 {
+            return None;
+        }
+        (56usize, u32_at(data, 44)? as usize, u32_at(data, 48)? as usize, u32_at(data, 52)? as usize, 20usize)
+    } else {
+        (
+            20usize.checked_add(usize::from(u16_at(data, 16)?))?,
+            usize::from(u16_at(data, 2)?),
+            u32_at(data, 8)? as usize,
+            u32_at(data, 12)? as usize,
+            18usize,
+        )
+    };
     let headers = data.get(start..start.checked_add(count.checked_mul(40)?)?)?;
     let strings = symbols.checked_add(symbol_count.checked_mul(symbol_size)?)?;
     for header in headers.as_chunks::<40>().0 {
         let end = header[..8].iter().position(|&byte| byte == 0).unwrap_or(8);
         let raw = &header[..end];
-        let Some(offset) = raw
-            .strip_prefix(b"/")
-            .and_then(|name| std::str::from_utf8(name).ok())
-            .and_then(long_name_offset)
+        let Some(offset) =
+            raw.strip_prefix(b"/").and_then(|name| std::str::from_utf8(name).ok()).and_then(long_name_offset)
         else {
             continue;
         };
@@ -73,9 +64,8 @@ pub fn fat_lto_bitcode(data: &[u8]) -> Option<&[u8]> {
         let at = u32_at(header, 20)? as usize;
         let size = u32_at(header, 16)? as usize;
         let bitcode = data.get(at..at.checked_add(size)?)?;
-        return (bitcode.starts_with(b"BC\xc0\xde")
-            || bitcode.starts_with(&[0xde, 0xc0, 0x17, 0x0b]))
-        .then_some(bitcode);
+        return (bitcode.starts_with(b"BC\xc0\xde") || bitcode.starts_with(&[0xde, 0xc0, 0x17, 0x0b]))
+            .then_some(bitcode);
     }
     None
 }

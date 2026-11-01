@@ -2,9 +2,7 @@
 
 use bald_test_support_base::bald_executable;
 use bald_test_support_base::elf_core::{TestDir, output_ok};
-use bald_test_support_base::elf_tools::{
-    available, clang_object, read_at_va, readelf_stdout, sym_addr,
-};
+use bald_test_support_base::elf_tools::{available, clang_object, read_at_va, readelf_stdout, sym_addr};
 use bald_test_support_lld::{Flavor, reference_lld_path};
 use std::process::Command;
 
@@ -15,18 +13,10 @@ fn s390x_weak_plt_literals_and_short_calls_use_the_allocated_entry() {
         return;
     }
     let t = TestDir::new();
-    let helper = clang_object(
-        &t.path("helper.c"),
-        "int unrelated = 17;",
-        &["--target=s390x-linux-gnu"],
-    );
+    let helper = clang_object(&t.path("helper.c"), "int unrelated = 17;", &["--target=s390x-linux-gnu"]);
     let library = t.path("helper.so");
     output_ok(
-        Command::new(reference_lld_path(Flavor::LdLld))
-            .arg("-shared")
-            .arg(&helper)
-            .arg("-o")
-            .arg(&library),
+        Command::new(reference_lld_path(Flavor::LdLld)).arg("-shared").arg(&helper).arg("-o").arg(&library),
         "s390x runtime provider",
     );
     for section in [".text", ".rodata", ".data"] {
@@ -81,11 +71,7 @@ fn s390x_weak_plt_literals_and_short_calls_use_the_allocated_entry() {
                                     "get",
                                     "--dynamic-linker=/runtime/loader",
                                     "-z",
-                                    if dynamic {
-                                        "dynamic-undefined-weak"
-                                    } else {
-                                        "nodynamic-undefined-weak"
-                                    },
+                                    if dynamic { "dynamic-undefined-weak" } else { "nodynamic-undefined-weak" },
                                 ])
                                 .arg(&object)
                                 .arg(&library)
@@ -104,43 +90,25 @@ fn s390x_weak_plt_literals_and_short_calls_use_the_allocated_entry() {
                             4 => i32::from_be_bytes(bytes.try_into().unwrap()) as i64,
                             _ => i64::from_be_bytes(bytes.try_into().unwrap()),
                         };
-                        let base = if got_relative {
-                            sym_addr(&image, "_GLOBAL_OFFSET_TABLE_")
-                        } else {
-                            field
-                        };
-                        let target = base
-                            .wrapping_add_signed(value * if doubled { 2 } else { 1 })
-                            .wrapping_sub(2);
+                        let base = if got_relative { sym_addr(&image, "_GLOBAL_OFFSET_TABLE_") } else { field };
+                        let target = base.wrapping_add_signed(value * if doubled { 2 } else { 1 }).wrapping_sub(2);
                         let records = readelf_stdout(&["-rW"], &image);
-                        let hook = records.lines().find(|line| {
-                            line.contains("JMP_SLOT")
-                                && line.split_whitespace().nth(4) == Some("hook")
-                        });
+                        let hook = records
+                            .lines()
+                            .find(|line| line.contains("JMP_SLOT") && line.split_whitespace().nth(4) == Some("hook"));
                         if let Some(hook) = hook {
-                            let got =
-                                u64::from_str_radix(hook.split_whitespace().next().unwrap(), 16)
-                                    .unwrap();
+                            let got = u64::from_str_radix(hook.split_whitespace().next().unwrap(), 16).unwrap();
                             // The sole import gets the first entry after the 48-byte header;
                             // its lazy GOT slot points to that header.
-                            let lazy =
-                                u64::from_be_bytes(read_at_va(&image, got, 8).try_into().unwrap());
-                            assert_eq!(
-                                target,
-                                lazy + 48,
-                                "{section}/{kind}/{mode}/{threads}/{dynamic}"
-                            );
+                            let lazy = u64::from_be_bytes(read_at_va(&image, got, 8).try_into().unwrap());
+                            assert_eq!(target, lazy + 48, "{section}/{kind}/{mode}/{threads}/{dynamic}");
                         } else {
                             assert_eq!(target, 0, "locally bound weak PLT reference");
                         }
                         let symbols = readelf_stdout(&["--dyn-syms", "-W"], &image);
-                        for row in symbols
-                            .lines()
-                            .filter(|line| line.split_whitespace().last() == Some("hook"))
-                        {
+                        for row in symbols.lines().filter(|line| line.split_whitespace().last() == Some("hook")) {
                             assert_eq!(
-                                u64::from_str_radix(row.split_whitespace().nth(1).unwrap(), 16)
-                                    .unwrap(),
+                                u64::from_str_radix(row.split_whitespace().nth(1).unwrap(), 16).unwrap(),
                                 0,
                                 "{symbols}"
                             );

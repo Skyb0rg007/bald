@@ -6,8 +6,7 @@ use rustc_hash::{FxHashMap, FxHashSet};
 
 use bald_macho_core::{Arch, Def, ImportRef, import_ref_kind, is_tlvp_reloc};
 use bald_macho_ids::{
-    AtomId, DylibOrdinal, InputSectionId, InputSymbolId, LocalGotSlotId, ObjectId, PersonalityId,
-    SymbolId, TlvpSlotId,
+    AtomId, DylibOrdinal, InputSectionId, InputSymbolId, LocalGotSlotId, ObjectId, PersonalityId, SymbolId, TlvpSlotId,
 };
 use bald_macho_input::MachoObject;
 use bald_macho_names::{NameId, NameTable, ObjectNames, SymbolKey};
@@ -88,14 +87,9 @@ impl SlotKey {
 
 /// The symbol a slot for symbol `symbol_id` belongs to, when it is not
 /// external.
-fn slot_owner(
-    obj: &MachoObject,
-    object_id: ObjectId,
-    symbol_id: SymbolId,
-) -> Option<InputSymbolId> {
+fn slot_owner(obj: &MachoObject, object_id: ObjectId, symbol_id: SymbolId) -> Option<InputSymbolId> {
     let sym = &obj.symbols[symbol_id.index()];
-    ((sym.is_defined_sect() || sym.is_absolute()) && !sym.is_ext())
-        .then(|| InputSymbolId::new(object_id, symbol_id))
+    ((sym.is_defined_sect() || sym.is_absolute()) && !sym.is_ext()).then(|| InputSymbolId::new(object_id, symbol_id))
 }
 
 /// The in-image definition of symbol `symbol_id`, when this object defines it.
@@ -115,9 +109,7 @@ fn section_def(obj: &MachoObject, object_id: ObjectId, symbol_id: SymbolId) -> O
 fn fde_count(bytes: &[u8]) -> usize {
     bald_eh_frame_read::records(bytes)
         .map_while(Result::ok)
-        .filter(
-            |entry| matches!(entry, bald_eh_frame_read::Entry::Record(record) if record.is_fde()),
-        )
+        .filter(|entry| matches!(entry, bald_eh_frame_read::Entry::Record(record) if record.is_fde()))
         .count()
 }
 
@@ -137,9 +129,7 @@ pub fn discover(inputs: DiscoveryInputs<'_>) -> Discovery {
     } = inputs;
     let import_ord_of = |name: NameId| -> Option<DylibOrdinal> {
         import_ordinal.get(&name).copied().or(if flat_ok {
-            Some(DylibOrdinal::from_raw(i64::from(
-                BIND_SPECIAL_DYLIB_FLAT_LOOKUP,
-            )))
+            Some(DylibOrdinal::from_raw(i64::from(BIND_SPECIAL_DYLIB_FLAT_LOOKUP)))
         } else {
             None
         })
@@ -149,9 +139,7 @@ pub fn discover(inputs: DiscoveryInputs<'_>) -> Discovery {
         sec.sectname != "__compact_unwind"
             && !matches!(sec.segname.as_str(), "__LD" | "__LLVM" | "__DWARF")
             && !sec.is_addrsig()
-            && live.is_none_or(|sections| {
-                sections.get(AtomId::from_indices_unchecked(object, section)) == Some(true)
-            })
+            && live.is_none_or(|sections| sections.get(AtomId::from_indices_unchecked(object, section)) == Some(true))
     };
     // --- Discover imports and synthesize __stubs / __got. -------------------
     // For a dynamic executable, an undefined external that a dylib exports is
@@ -165,9 +153,8 @@ pub fn discover(inputs: DiscoveryInputs<'_>) -> Discovery {
     let mut seen_objc_stubs: FxHashSet<NameId> = FxHashSet::default();
     let mut got_names: Vec<NameId> = Vec::new();
     let mut seen_got: FxHashSet<NameId> = FxHashSet::default();
-    let objc_msg_send = names
-        .find(b"_objc_msgSend")
-        .filter(|&name| globals.contains_key(&name) || import_ord_of(name).is_some());
+    let objc_msg_send =
+        names.find(b"_objc_msgSend").filter(|&name| globals.contains_key(&name) || import_ord_of(name).is_some());
     // Every referenced import (any ref kind), for the apply pass to recognize.
     let mut import_all: FxHashSet<NameId> = FxHashSet::default();
     let add_got = |name: NameId, got_names: &mut Vec<NameId>, seen_got: &mut FxHashSet<NameId>| {
@@ -182,16 +169,10 @@ pub fn discover(inputs: DiscoveryInputs<'_>) -> Discovery {
         // relocation order, and the merge walks them in object order, so
         // every table keeps its first-reference order.
         let eligibility = |name: NameId| -> (bool, bool) {
-            if names[name].starts_with(b"___dtrace_")
-                || commons.contains_key(&name)
-                || globals.contains_key(&name)
-            {
+            if names[name].starts_with(b"___dtrace_") || commons.contains_key(&name) || globals.contains_key(&name) {
                 return (false, false);
             }
-            (
-                import_ord_of(name).is_some(),
-                objc_msg_send.is_some() && names[name].starts_with(b"_objc_msgSend$"),
-            )
+            (import_ord_of(name).is_some(), objc_msg_send.is_some() && names[name].starts_with(b"_objc_msgSend$"))
         };
         let references: Vec<Vec<(NameId, ImportEvent)>> = objects
             .par_iter()
@@ -226,8 +207,7 @@ pub fn discover(inputs: DiscoveryInputs<'_>) -> Discovery {
                             (importable, objc_stub, 0)
                         });
                         let (importable, objc_stub, emitted) = *entry;
-                        let call =
-                            matches!(import_ref_kind(arch, r.r_type()), Some(ImportRef::Call));
+                        let call = matches!(import_ref_kind(arch, r.r_type()), Some(ImportRef::Call));
                         let event = if objc_stub && call {
                             Some(ImportEvent::ObjcStub)
                         } else if importable {
@@ -349,9 +329,7 @@ pub fn discover(inputs: DiscoveryInputs<'_>) -> Discovery {
                         events.push(SlotEvent::Tlvp(name, def, owner));
                         continue;
                     }
-                    if !weak_defs.is_empty()
-                        && matches!(import_ref_kind(arch, r.r_type()), Some(ImportRef::Call))
-                    {
+                    if !weak_defs.is_empty() && matches!(import_ref_kind(arch, r.r_type()), Some(ImportRef::Call)) {
                         let symbol_id = SymbolId::from_raw(r.symbolnum());
                         let name = object_names.get(InputSymbolId::new(object_id, symbol_id));
                         if weak_defs.contains(&name) {
@@ -418,10 +396,7 @@ pub fn discover(inputs: DiscoveryInputs<'_>) -> Discovery {
                 }
                 Some(_) => {}
                 None => {
-                    tlvp_idx.insert(
-                        SlotKey::new(name, owner),
-                        TlvpSlotId::from_usize_unchecked(tlvp_names.len()),
-                    );
+                    tlvp_idx.insert(SlotKey::new(name, owner), TlvpSlotId::from_usize_unchecked(tlvp_names.len()));
                     tlvp_names.push(name);
                     tlvp_local.push(def);
                     tlvp_owner.push(owner);
@@ -433,9 +408,7 @@ pub fn discover(inputs: DiscoveryInputs<'_>) -> Discovery {
                 if seen_stubs.insert(name) {
                     stub_names.push(name);
                 }
-                if let std::collections::hash_map::Entry::Vacant(slot) =
-                    local_got_idx.entry(SlotKey::Name(name))
-                {
+                if let std::collections::hash_map::Entry::Vacant(slot) = local_got_idx.entry(SlotKey::Name(name)) {
                     slot.insert(LocalGotSlotId::from_usize_unchecked(local_got_names.len()));
                     local_got_names.push(name);
                     local_got_def.push(None);
@@ -527,8 +500,7 @@ pub fn discover(inputs: DiscoveryInputs<'_>) -> Discovery {
                             None => return true,
                         }
                     };
-                    live.get(AtomId::new(object_id, target_section))
-                        .unwrap_or(true)
+                    live.get(AtomId::new(object_id, target_section)).unwrap_or(true)
                 };
                 let live_records: Vec<bool> = (0..record_count).map(record_live).collect();
                 // Each record's entry, and the encoding-0 entry its
@@ -571,10 +543,7 @@ pub fn discover(inputs: DiscoveryInputs<'_>) -> Discovery {
             if !has_dyld || pers_idx.contains_key(&key) {
                 continue;
             }
-            if !sym.is_defined_sect()
-                && !globals.contains_key(&name)
-                && import_ord_of(name).is_some()
-            {
+            if !sym.is_defined_sect() && !globals.contains_key(&name) && import_ord_of(name).is_some() {
                 import_all.insert(name);
                 pers_idx.insert(key, PersonalityId::from_usize_unchecked(pers_names.len()));
                 pers_names.push(name);
@@ -583,8 +552,7 @@ pub fn discover(inputs: DiscoveryInputs<'_>) -> Discovery {
                 pers_idx.insert(key, PersonalityId::from_usize_unchecked(pers_names.len()));
                 pers_names.push(name);
                 let owner = slot_owner(obj, object_id, symbol_id);
-                if let std::collections::hash_map::Entry::Vacant(slot) =
-                    local_got_idx.entry(SlotKey::new(name, owner))
+                if let std::collections::hash_map::Entry::Vacant(slot) = local_got_idx.entry(SlotKey::new(name, owner))
                 {
                     slot.insert(LocalGotSlotId::from_usize_unchecked(local_got_names.len()));
                     local_got_names.push(name);
@@ -621,15 +589,13 @@ mod tests {
     use super::*;
     use bald_macho_input::{MachoSection, parse_bytes};
     use bald_macho_types::{
-        ARM64_RELOC_BRANCH26, CPU_TYPE_ARM64, MH_MAGIC_64, MH_OBJECT, RelocationInfo,
-        S_ATTR_NO_DEAD_STRIP,
+        ARM64_RELOC_BRANCH26, CPU_TYPE_ARM64, MH_MAGIC_64, MH_OBJECT, RelocationInfo, S_ATTR_NO_DEAD_STRIP,
     };
 
     #[test]
     fn indirection_slots_take_a_late_definition_once() {
         use bald_macho_types::{
-            ARM64_RELOC_GOT_LOAD_PAGE21, ARM64_RELOC_TLVP_LOAD_PAGE21, N_EXT, N_SECT, N_UNDF,
-            Nlist64,
+            ARM64_RELOC_GOT_LOAD_PAGE21, ARM64_RELOC_TLVP_LOAD_PAGE21, N_EXT, N_SECT, N_UNDF, Nlist64,
         };
 
         let mut header = [0u8; 32];
@@ -646,19 +612,12 @@ mod tests {
                 object_names.push(name);
                 object.symbols.push(Nlist64 {
                     n_strx: 0,
-                    n_type: N_EXT
-                        | if matches!(index, 1 | 2) {
-                            N_SECT
-                        } else {
-                            N_UNDF
-                        },
+                    n_type: N_EXT | if matches!(index, 1 | 2) { N_SECT } else { N_UNDF },
                     n_sect: 1,
                     n_desc: 0,
                     n_value: index * 8,
                 });
-                object
-                    .sym_sect
-                    .push(InputSectionId::from_usize_unchecked(0));
+                object.sym_sect.push(InputSectionId::from_usize_unchecked(0));
                 object.sections.push(MachoSection {
                     alignment_offset: 0,
                     input_section: InputSectionId::from_usize_unchecked(object.sections.len()),
@@ -733,26 +692,14 @@ mod tests {
         header[12..16].copy_from_slice(&MH_OBJECT.to_le_bytes());
         let mut object = parse_bytes("import-kinds.o".into(), &header).unwrap();
         let mut names = NameTable::default();
-        let ids = [
-            "_foreign",
-            "_objc_msgSend$selector",
-            "_defined",
-            "_common",
-            "_objc_msgSend",
-        ]
-        .map(|name| names.intern_unchecked(name.as_bytes()));
+        let ids = ["_foreign", "_objc_msgSend$selector", "_defined", "_common", "_objc_msgSend"]
+            .map(|name| names.intern_unchecked(name.as_bytes()));
         let [foreign, objc, defined, common, msg_send] = ids;
         let mut object_names = ObjectNames::default();
         object_names.start_object();
         for name in ids {
             object_names.push(name);
-            object.symbols.push(Nlist64 {
-                n_strx: 0,
-                n_type: N_UNDF | N_EXT,
-                n_sect: 0,
-                n_desc: 0,
-                n_value: 0,
-            });
+            object.symbols.push(Nlist64 { n_strx: 0, n_type: N_UNDF | N_EXT, n_sect: 0, n_desc: 0, n_value: 0 });
         }
         object_names.finish();
         // A plain pointer comes first: remembering only its relocation kind
@@ -780,22 +727,11 @@ mod tests {
             rewritten: None,
         });
         let globals = [(defined, Def::Common { addr: 0 })].into_iter().collect();
-        let commons = [(
-            common,
-            CommonDefinition {
-                object: 0,
-                size: 8,
-                align: 3,
-                private: false,
-            },
-        )]
-        .into_iter()
-        .collect();
+        let commons =
+            [(common, CommonDefinition { object: 0, size: 8, align: 3, private: false })].into_iter().collect();
         // Definitions must take precedence even when a dylib exports a name.
-        let import_ordinal = [foreign, defined, common, msg_send]
-            .map(|name| (name, DylibOrdinal::from_raw(1)))
-            .into_iter()
-            .collect();
+        let import_ordinal =
+            [foreign, defined, common, msg_send].map(|name| (name, DylibOrdinal::from_raw(1))).into_iter().collect();
         for flat_ok in [false, true] {
             let found = discover(DiscoveryInputs {
                 arch: Arch::Arm64,
@@ -812,14 +748,7 @@ mod tests {
             });
             assert_eq!(found.stub_names, [foreign]);
             assert_eq!(found.objc_stub_names, [objc]);
-            assert_eq!(
-                found.got_names,
-                if flat_ok {
-                    vec![foreign, msg_send, objc]
-                } else {
-                    vec![foreign, msg_send]
-                }
-            );
+            assert_eq!(found.got_names, if flat_ok { vec![foreign, msg_send, objc] } else { vec![foreign, msg_send] });
             assert!(found.import_all.contains(&foreign));
             assert!(found.import_all.contains(&msg_send));
             assert_eq!(found.import_all.contains(&objc), flat_ok);
@@ -849,10 +778,7 @@ mod tests {
             relocs,
             rewritten: None,
         };
-        let local = |offset, ordinal: u32| RelocationInfo {
-            r_address: offset,
-            r_info: ordinal | (3 << 25),
-        };
+        let local = |offset, ordinal: u32| RelocationInfo { r_address: offset, r_info: ordinal | (3 << 25) };
         object.sections = vec![
             section("__live", 4, S_ATTR_NO_DEAD_STRIP, vec![]),
             section("__dead", 4, 0, vec![]),

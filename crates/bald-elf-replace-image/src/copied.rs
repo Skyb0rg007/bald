@@ -18,9 +18,7 @@ impl<'a> Image<'a> {
                 if !relocations.iter().any(|r| r.kind == R_X86_64_COPY) {
                     return Ok(Vec::new());
                 }
-                let table = self
-                    .dynsym
-                    .ok_or("COPY relocations have no dynamic symbols")?;
+                let table = self.dynsym.ok_or("COPY relocations have no dynamic symbols")?;
                 let symbols = self.elf.symbols(table).ok_or("unreadable COPY symbols")?;
                 let mut definitions = Vec::new();
                 let mut names = FxHashSet::default();
@@ -34,9 +32,10 @@ impl<'a> Image<'a> {
                         || section.is_none_or(|s| {
                             s.flags & (SHF_ALLOC | SHF_WRITE) != SHF_ALLOC | SHF_WRITE
                                 || symbol.value < s.addr
-                                || symbol.value.checked_add(symbol.size).is_none_or(|end| {
-                                    s.addr.checked_add(s.size).is_none_or(|limit| end > limit)
-                                })
+                                || symbol
+                                    .value
+                                    .checked_add(symbol.size)
+                                    .is_none_or(|end| s.addr.checked_add(s.size).is_none_or(|limit| end > limit))
                         })
                     {
                         return Err("invalid COPY definition".into());
@@ -45,11 +44,7 @@ impl<'a> Image<'a> {
                     if name.is_empty() || !names.insert(name) {
                         return Err("ambiguous COPY definitions".into());
                     }
-                    definitions.push(Definition {
-                        name,
-                        index: r.sym,
-                        symbol,
-                    });
+                    definitions.push(Definition { name, index: r.sym, symbol });
                 }
                 Ok(definitions)
             })
@@ -59,36 +54,21 @@ impl<'a> Image<'a> {
 
     /// These definitions still import DSO data: retain version and last-use
     /// checks even though their relocation targets are executable addresses.
-    pub fn copied_imports(
-        &self,
-        names: &FxHashSet<&[u8]>,
-    ) -> Result<FxHashMap<Vec<u8>, Import>, String> {
+    pub fn copied_imports(&self, names: &FxHashSet<&[u8]>) -> Result<FxHashMap<Vec<u8>, Import>, String> {
         let mut found = FxHashMap::default();
         for d in self.copy_definitions()? {
             if names.contains(d.name) {
-                found.insert(
-                    d.name.to_vec(),
-                    Import {
-                        index: d.index,
-                        address: d.symbol.value,
-                        ..Import::default()
-                    },
-                );
+                found.insert(d.name.to_vec(), Import { index: d.index, address: d.symbol.value, ..Import::default() });
             }
         }
         Ok(found)
     }
 
-    pub(super) fn add_copied_globals(
-        &self,
-        names: &FxHashSet<&[u8]>,
-        found: &mut FxHashMap<Vec<u8>, Option<Symbol>>,
-    ) {
+    pub(super) fn add_copied_globals(&self, names: &FxHashSet<&[u8]>, found: &mut FxHashMap<Vec<u8>, Option<Symbol>>) {
         if found.len() == names.len() {
             return;
         }
-        let (Some(table), Some(symbols), Ok(definitions)) =
-            (self.symtab, self.symbols(), self.copy_definitions())
+        let (Some(table), Some(symbols), Ok(definitions)) = (self.symtab, self.symbols(), self.copy_definitions())
         else {
             return;
         };
@@ -105,24 +85,9 @@ impl<'a> Image<'a> {
             let mut alias = None;
             for &symbol in symbols {
                 if self.elf.symbol_name(table, symbol) == Some(decorated.as_slice()) {
-                    let matches = (
-                        symbol.info,
-                        symbol.other,
-                        symbol.shndx,
-                        symbol.value,
-                        symbol.size,
-                    ) == (
-                        d.symbol.info,
-                        d.symbol.other,
-                        d.symbol.shndx,
-                        d.symbol.value,
-                        d.symbol.size,
-                    );
-                    alias = Some(if alias.is_none() && matches {
-                        Some(symbol)
-                    } else {
-                        None
-                    });
+                    let matches = (symbol.info, symbol.other, symbol.shndx, symbol.value, symbol.size)
+                        == (d.symbol.info, d.symbol.other, d.symbol.shndx, d.symbol.value, d.symbol.size);
+                    alias = Some(if alias.is_none() && matches { Some(symbol) } else { None });
                 }
             }
             if let Some(symbol) = alias {

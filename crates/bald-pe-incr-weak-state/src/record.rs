@@ -26,8 +26,7 @@ pub fn retain_defaults(inputs: &Inputs<'_, '_>, defaults: &mut Vec<u128>) {
                 .symbols
                 .iter()
                 .filter(|symbol| {
-                    symbol.storage_class == IMAGE_SYM_CLASS_EXTERNAL
-                        && symbol.section_number == IMAGE_SYM_ABSOLUTE
+                    symbol.storage_class == IMAGE_SYM_CLASS_EXTERNAL && symbol.section_number == IMAGE_SYM_ABSOLUTE
                 })
                 .map(|symbol| name_key(object.symbol_name(symbol)))
         })
@@ -35,20 +34,13 @@ pub fn retain_defaults(inputs: &Inputs<'_, '_>, defaults: &mut Vec<u128>) {
     defaults.retain(|key| !absolute.contains(key));
 }
 pub fn record(inputs: &Inputs<'_, '_>, states: &[ObjectState]) -> Option<Proofs> {
-    if inputs
-        .objects
-        .iter()
-        .any(|o| o.selected_comdats.iter().any(Option::is_some))
-    {
+    if inputs.objects.iter().any(|o| o.selected_comdats.iter().any(Option::is_some)) {
         return None;
     }
     if inputs.options.gc_sections {
         return None;
     }
-    if !inputs.import_slots.is_empty()
-        || !inputs.import_thunks.is_empty()
-        || !inputs.importable.names.is_empty()
-    {
+    if !inputs.import_slots.is_empty() || !inputs.import_thunks.is_empty() || !inputs.importable.names.is_empty() {
         return None;
     }
     let session = inputs.options.replan.as_deref()?;
@@ -65,22 +57,14 @@ pub fn record(inputs: &Inputs<'_, '_>, states: &[ObjectState]) -> Option<Proofs>
             return None;
         }
         for row in &owner.declarations {
-            groups
+            groups.entry(row.key).or_default().push((order(owner.rank, row.candidate.symbol), row.candidate));
+            spellings
                 .entry(row.key)
-                .or_default()
-                .push((order(owner.rank, row.candidate.symbol), row.candidate));
-            spellings.entry(row.key).or_insert(
-                object
-                    .symbol_name(&object.symbols[row.candidate.symbol as usize])
-                    .to_vec(),
-            );
+                .or_insert(object.symbol_name(&object.symbols[row.candidate.symbol as usize]).to_vec());
         }
         let sections = owner.sections();
         if !sections.is_empty() {
-            placements.push((
-                oi as u128,
-                bald_pe_incr_weak_placement::cold(inputs, owner.digest, &sections, oi)?,
-            ));
+            placements.push((oi as u128, bald_pe_incr_weak_placement::cold(inputs, owner.digest, &sections, oi)?));
         }
         owners.push((oi as u128, owner.encode()));
         for symbol in &object.symbols {
@@ -122,23 +106,13 @@ pub fn record(inputs: &Inputs<'_, '_>, states: &[ObjectState]) -> Option<Proofs>
                 return None;
             }
             if row.public {
-                strength.insert(
-                    row.fallback,
-                    vec![u8::from(
-                        public.get(&row.fallback).copied().unwrap_or(false),
-                    )],
-                );
+                strength.insert(row.fallback, vec![u8::from(public.get(&row.fallback).copied().unwrap_or(false))]);
                 active.entry(row.fallback).or_default();
             }
         }
-        let (_, chosen) = initial_choice(&rows, prefer, |key| {
-            Some(public.get(&key).copied().unwrap_or(false))
-        })??;
+        let (_, chosen) = initial_choice(&rows, prefer, |key| Some(public.get(&key).copied().unwrap_or(false)))??;
         if !strong && chosen.public {
-            active
-                .entry(chosen.fallback)
-                .or_default()
-                .insert(key, vec![1]);
+            active.entry(chosen.fallback).or_default().insert(key, vec![1]);
         }
         managed.insert(key);
         if strong {
@@ -146,12 +120,7 @@ pub fn record(inputs: &Inputs<'_, '_>, states: &[ObjectState]) -> Option<Proofs>
         }
         recorded.push((
             key,
-            GroupInfo {
-                root: bald_pe_incr_weak_frontier::record(session, &rows, prefer)?,
-                strong,
-                name,
-            }
-            .encode(),
+            GroupInfo { root: bald_pe_incr_weak_frontier::record(session, &rows, prefer)?, strong, name }.encode(),
         ));
     }
     let active = active
@@ -168,10 +137,7 @@ pub fn record(inputs: &Inputs<'_, '_>, states: &[ObjectState]) -> Option<Proofs>
             (0, initial(session, recorded)?.to_vec()),
             (1, initial(session, owners)?.to_vec()),
             (2, initial(session, active)?.to_vec()),
-            (
-                3,
-                initial(session, strength.into_iter().collect())?.to_vec(),
-            ),
+            (3, initial(session, strength.into_iter().collect())?.to_vec()),
             (4, count),
             (6, users.to_vec()),
             (7, user_owners.to_vec()),
@@ -179,10 +145,5 @@ pub fn record(inputs: &Inputs<'_, '_>, states: &[ObjectState]) -> Option<Proofs>
             (8, initial(session, placements)?.to_vec()),
         ],
     )?;
-    Some(Proofs {
-        root,
-        absolutes,
-        managed,
-        strong: strong_names,
-    })
+    Some(Proofs { root, absolutes, managed, strong: strong_names })
 }

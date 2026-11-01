@@ -5,9 +5,7 @@ use bald_elf_types::{R_X86_64_CODE_4_GOTPCRELX, R_X86_64_GOTPCREL};
 use bald_input_types::{InputSymbolId, SymbolId};
 use bald_output_apply_util::{check_i32, write32_at_off, write64_at_off};
 use bald_reloc_scan::{absolute_global, gotpcrel_relaxable};
-use bald_x86_got_relax::{
-    GotReach, GotUse, classify_gotpcrel_for, gotpcrel_reach, rewrite_immediate,
-};
+use bald_x86_got_relax::{GotReach, GotUse, classify_gotpcrel_for, gotpcrel_reach, rewrite_immediate};
 #[derive(Clone, Copy)]
 pub(crate) enum Kind {
     GotPc32,
@@ -20,11 +18,7 @@ pub(crate) enum Kind {
     GotPcRelative64,
 }
 #[inline(always)]
-pub(crate) fn apply<const INSPECT: bool>(
-    dst: &mut [u8],
-    input: ApplyInput<'_, '_>,
-    kind: Kind,
-) -> Result<bool> {
+pub(crate) fn apply<const INSPECT: bool>(dst: &mut [u8], input: ApplyInput<'_, '_>, kind: Kind) -> Result<bool> {
     let ApplyInput {
         job,
         obj,
@@ -50,12 +44,8 @@ pub(crate) fn apply<const INSPECT: bool>(
             }
             unsafe { write32_at_off(dst, off, v as u32) };
         }
-        Kind::GotPc64 => unsafe {
-            write64_at_off(dst, off, sap(layout.got_base as i64, a, p) as u64)
-        },
-        Kind::GotOffset64 => unsafe {
-            write64_at_off(dst, off, sap(s, a, layout.got_base as i64) as u64)
-        },
+        Kind::GotPc64 => unsafe { write64_at_off(dst, off, sap(layout.got_base as i64, a, p) as u64) },
+        Kind::GotOffset64 => unsafe { write64_at_off(dst, off, sap(s, a, layout.got_base as i64) as u64) },
         Kind::Got32 => {
             let v = (layout
                 .got_addr
@@ -69,17 +59,11 @@ pub(crate) fn apply<const INSPECT: bool>(
         }
         Kind::Got64 => {
             let slot = got_addr_offset(obj, resolution, layout, target)?;
-            let v = layout
-                .got_addr
-                .wrapping_add(slot)
-                .wrapping_sub(layout.got_base)
-                .wrapping_add(a as u64);
+            let v = layout.got_addr.wrapping_add(slot).wrapping_sub(layout.got_base).wrapping_add(a as u64);
             unsafe { write64_at_off(dst, off, v) };
         }
         Kind::GotPcRelative64 => {
-            let slot = layout
-                .got_addr
-                .wrapping_add(got_addr_offset(obj, resolution, layout, target)?);
+            let slot = layout.got_addr.wrapping_add(got_addr_offset(obj, resolution, layout, target)?);
             unsafe { write64_at_off(dst, off, sap(slot as i64, a, p) as u64) };
         }
         Kind::PltOffset64 => {
@@ -88,9 +72,9 @@ pub(crate) fn apply<const INSPECT: bool>(
                     .dynamic
                     .as_ref()
                     .and_then(|dynamic| {
-                        let global = sym_idx.checked_sub(obj.first_global).and_then(|index| {
-                            resolution.file_globals[job.section.file().index()].get(index)
-                        })?;
+                        let global = sym_idx
+                            .checked_sub(obj.first_global)
+                            .and_then(|index| resolution.file_globals[job.section.file().index()].get(index))?;
                         dynamic.plt_addr(layout.outsecs, *global)
                     })
                     .map_or(s, |address| address as i64)
@@ -114,9 +98,7 @@ pub(crate) fn apply<const INSPECT: bool>(
             });
             let symbol = &obj.symbols[sym_idx];
             let pic = layout.pie || layout.shared;
-            let use_kind = if may_relax
-                && gotpcrel_relaxable(global, symbol, pic, !layout.iplt.keys.is_empty())
-            {
+            let use_kind = if may_relax && gotpcrel_relaxable(global, symbol, pic, !layout.iplt.keys.is_empty()) {
                 classify_gotpcrel_for(
                     rtype,
                     src,
@@ -133,8 +115,7 @@ pub(crate) fn apply<const INSPECT: bool>(
                     GotUse::RelaxMovToLea | GotUse::RelaxMov32ToLea => {
                         dst[off - 2] = 0x8d;
                         let v = sap(s, a, p);
-                        let absolute =
-                            !pic && global.map_or_else(|| symbol.is_abs(), absolute_global);
+                        let absolute = !pic && global.map_or_else(|| symbol.is_abs(), absolute_global);
                         if check_i32(v).is_err() || absolute {
                             break 'relaxed !rewrite_out_of_reach(
                                 dst,
@@ -149,9 +130,7 @@ pub(crate) fn apply<const INSPECT: bool>(
                     }
                     GotUse::RelaxAluToImmediate => {
                         let absolute = global.map_or_else(|| symbol.is_abs(), absolute_global);
-                        if gotpcrel_reach(use_kind, pic, absolute, (s, a, p), 0)
-                            != GotReach::Immediate
-                        {
+                        if gotpcrel_reach(use_kind, pic, absolute, (s, a, p), 0) != GotReach::Immediate {
                             break 'relaxed true;
                         }
                         rewrite_immediate(dst, off, use_kind, rtype == R_X86_64_CODE_4_GOTPCRELX);
@@ -185,9 +164,7 @@ pub(crate) fn apply<const INSPECT: bool>(
                 false
             };
             if slot {
-                let got_entry = layout
-                    .got_addr
-                    .wrapping_add(got_addr_offset(obj, resolution, layout, target)?);
+                let got_entry = layout.got_addr.wrapping_add(got_addr_offset(obj, resolution, layout, target)?);
                 let v = sap(got_entry as i64, a, p);
                 if check_i32(v).is_err() {
                     input.range_error::<INSPECT>("GOT out of range")?;

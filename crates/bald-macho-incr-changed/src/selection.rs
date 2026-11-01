@@ -47,10 +47,7 @@ fn unchanged(
         // A linker-made definition has no definer to demand.
         state.global_at(global).definer.is_some_and(|definer| {
             let definer = definer.index();
-            definer < state.object_count()
-                && definer != object
-                && member(definer)
-                && !removed.contains(&definer)
+            definer < state.object_count() && definer != object && member(definer) && !removed.contains(&definer)
         })
     };
     for (changed, object) in changed.iter().zip(parsed) {
@@ -63,10 +60,7 @@ fn unchanged(
             .map(|global| state.global_at(global).name.as_bytes())
             .collect();
         let mut definitions: FxHashSet<_> = if member(changed.index) {
-            state
-                .defines(changed.index)
-                .map(|global| state.global_at(global).name.as_bytes())
-                .collect()
+            state.defines(changed.index).map(|global| state.global_at(global).name.as_bytes()).collect()
         } else {
             FxHashSet::default()
         };
@@ -89,19 +83,11 @@ fn unchanged(
             return Err("an archive demand disappeared; selection must be replanned".into());
         }
         if !definitions.is_empty() {
-            return Err(
-                "a linked archive member dropped a definition; selection must be replanned".into(),
-            );
+            return Err("a linked archive member dropped a definition; selection must be replanned".into());
         }
     }
-    if removed.iter().any(|&object| {
-        state
-            .refs(object)
-            .any(|global| archive_demand(object, global))
-    }) {
-        return Err(
-            "a removed object demanded an archive member; selection must be replanned".into(),
-        );
+    if removed.iter().any(|&object| state.refs(object).any(|global| archive_demand(object, global))) {
+        return Err("a removed object demanded an archive member; selection must be replanned".into());
     }
     Ok(())
 }
@@ -119,11 +105,8 @@ fn possibly_retained(
     if !removed.is_empty() {
         return false;
     }
-    let edits: rustc_hash::FxHashMap<_, _> = changed
-        .iter()
-        .zip(parsed)
-        .map(|(changed, object)| (changed.index, object))
-        .collect();
+    let edits: rustc_hash::FxHashMap<_, _> =
+        changed.iter().zip(parsed).map(|(changed, object)| (changed.index, object)).collect();
     let mut reached = vec![false; state.object_count()];
     let mut queue: Vec<_> = (0..state.object_count())
         .filter(|&index| {
@@ -148,11 +131,7 @@ fn possibly_retained(
             }
         };
         if let Some(object) = edits.get(&index) {
-            for symbol in object
-                .symbols
-                .iter()
-                .filter(|s| !s.is_stab() && s.is_ext() && s.is_undef())
-            {
+            for symbol in object.symbols.iter().filter(|s| !s.is_stab() && s.is_ext() && s.is_undef()) {
                 if let Some(global) = state.global_index_bytes(object.sym_name(symbol)) {
                     demand(global);
                 }

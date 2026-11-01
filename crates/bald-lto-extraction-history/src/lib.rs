@@ -20,22 +20,15 @@ impl<'link> History<'link> {
             .map(|unit| {
                 let (name, origin) = match unit {
                     RawInput::Object(object) => (object.name, object.origin),
-                    RawInput::Lto(unit) => (
-                        unit.name,
-                        Origin::default()
-                            .with_archive_name_len(unit.archive_name_len)
-                            .with_rank(unit.rank),
-                    ),
-                    RawInput::Member(unit) => (
-                        unit.name,
-                        Origin::default()
-                            .with_archive_name_len(unit.archive_name_len)
-                            .with_rank(unit.rank),
-                    ),
-                    RawInput::Dso(dso) => (
-                        storage.retain(dso.name.clone()).as_str(),
-                        Origin::default().with_rank(dso.rank),
-                    ),
+                    RawInput::Lto(unit) => {
+                        (unit.name, Origin::default().with_archive_name_len(unit.archive_name_len).with_rank(unit.rank))
+                    }
+                    RawInput::Member(unit) => {
+                        (unit.name, Origin::default().with_archive_name_len(unit.archive_name_len).with_rank(unit.rank))
+                    }
+                    RawInput::Dso(dso) => {
+                        (storage.retain(dso.name.clone()).as_str(), Origin::default().with_rank(dso.rank))
+                    }
                 };
                 origin.source(name)
             })
@@ -45,9 +38,9 @@ impl<'link> History<'link> {
     pub fn warn(&self, raw: &[RawInput<'link>], diagnostics: &bald_args_diagnostics::Diagnostics) {
         let order = bald_resolve_scan_order::ScanOrder::new(raw);
         let weak = |member: FileId, symbol: &[u8]| match raw[member.index()].extraction_view() {
-            ExtractionView::Summary { syms, .. } => syms
-                .iter()
-                .any(|s| matches!(s, LazySym::Def(name) if *name == symbol)),
+            ExtractionView::Summary { syms, .. } => {
+                syms.iter().any(|s| matches!(s, LazySym::Def(name) if *name == symbol))
+            }
             ExtractionView::Object(_) | ExtractionView::Dso(_) => false,
         };
         let later = |referrer: FileId, symbol: &[u8]| {
@@ -86,12 +79,8 @@ impl<'link> History<'link> {
             live: self.live.clone(),
             why: self.why.iter().map(copy).collect(),
         };
-        let mut by_name: rustc_hash::FxHashMap<_, _> = result
-            .sources
-            .iter()
-            .enumerate()
-            .map(|(i, source)| (source.encoded_parts(), i))
-            .collect();
+        let mut by_name: rustc_hash::FxHashMap<_, _> =
+            result.sources.iter().enumerate().map(|(i, source)| (source.encoded_parts(), i)).collect();
         let mut mapping = Vec::with_capacity(sources.len());
         for (index, source) in sources.into_iter().enumerate() {
             if generated.contains(&index) {
@@ -107,8 +96,7 @@ impl<'link> History<'link> {
             result.live[slot] |= live[index];
             mapping.push(Some(slot));
         }
-        let mut recorded: rustc_hash::FxHashSet<_> =
-            result.why.iter().map(|w| w.member.index()).collect();
+        let mut recorded: rustc_hash::FxHashSet<_> = result.why.iter().map(|w| w.member.index()).collect();
         for record in why {
             let Some(member) = mapping[record.member.index()] else {
                 continue;
@@ -119,9 +107,7 @@ impl<'link> History<'link> {
             let referrer = match record.referrer {
                 WhyReferrer::CommandLine => WhyReferrer::CommandLine,
                 WhyReferrer::File(file) => mapping[file.index()]
-                    .map_or(WhyReferrer::CommandLine, |file| {
-                        WhyReferrer::File(FileId::from_usize_unchecked(file))
-                    }),
+                    .map_or(WhyReferrer::CommandLine, |file| WhyReferrer::File(FileId::from_usize_unchecked(file))),
             };
             result.why.push(WhyExtract {
                 member: FileId::from_usize_unchecked(member),
@@ -133,9 +119,5 @@ impl<'link> History<'link> {
     }
 }
 fn copy<'link>(record: &WhyExtract<'link>) -> WhyExtract<'link> {
-    WhyExtract {
-        member: record.member,
-        referrer: record.referrer,
-        symbol: record.symbol,
-    }
+    WhyExtract { member: record.member, referrer: record.referrer, symbol: record.symbol }
 }

@@ -15,8 +15,7 @@ fn sparse_hash_refresh_matches_page_extent_and_change_proofs() {
                                 index >= old_count
                                     || index == uuid
                                     || changed.contains(&index)
-                                    || old.saturating_sub(start).min(page)
-                                        != (new - start).min(page)
+                                    || old.saturating_sub(start).min(page) != (new - start).min(page)
                             })
                             .collect();
                         assert_eq!(

@@ -32,32 +32,13 @@ pub fn patch(request: &PatchRequest<'_, '_, '_>, changes: &ForeignChanges) -> Re
                 *prepared.lock().unwrap_or_else(|e| e.into_inner()) = Some(ready);
                 true
             };
-            bald_macho_patch_proof::prove(
-                request.context,
-                cache_path,
-                request.output,
-                changes,
-                false,
-                Some(&early),
-            )?
+            bald_macho_patch_proof::prove(request.context, cache_path, request.output, changes, false, Some(&early))?
         };
-        commit_prepared(
-            request,
-            changes,
-            plan,
-            prepared.into_inner().unwrap_or_else(|e| e.into_inner()),
-        )
+        commit_prepared(request, changes, plan, prepared.into_inner().unwrap_or_else(|e| e.into_inner()))
     }
     #[cfg(not(target_os = "macos"))]
     {
-        let plan = bald_macho_patch_proof::prove(
-            request.context,
-            cache_path,
-            request.output,
-            changes,
-            false,
-            None,
-        )?;
+        let plan = bald_macho_patch_proof::prove(request.context, cache_path, request.output, changes, false, None)?;
         commit(request, changes, plan)
     }
 }
@@ -72,15 +53,10 @@ fn prepare_dense(
     if bald_input_cache_io::output_digest::needed(source) {
         return None;
     }
-    let pending =
-        bald_output_io::prepare_signed_patch(request.output, None, request.transaction).ok()??;
+    let pending = bald_output_io::prepare_signed_patch(request.output, None, request.transaction).ok()??;
     let ready = pending.finish().ok()??;
-    let ranges: Vec<_> = writes
-        .iter()
-        .map(|&(at, bytes)| (at as u64, bytes))
-        .collect();
-    bald_output_clone::rewrite(ready.file(), source, &ranges, source.metadata().ok()?.len())
-        .ok()?;
+    let ranges: Vec<_> = writes.iter().map(|&(at, bytes)| (at as u64, bytes)).collect();
+    bald_output_clone::rewrite(ready.file(), source, &ranges, source.metadata().ok()?.len()).ok()?;
     Some(ready)
 }
 
@@ -100,14 +76,7 @@ fn commit_prepared(
 ) -> Result<(), String> {
     let snapshot_path = path_beside(request.cache.cache_path().ok_or("no relink cache")?);
     let bald_macho_patch_proof::Plan {
-        source: file,
-        mut snapshot,
-        writes,
-        uuid,
-        code_limit,
-        zeros,
-        prewritten,
-        ..
+        source: file, mut snapshot, writes, uuid, code_limit, zeros, prewritten, ..
     } = plan;
     #[cfg(not(target_os = "macos"))]
     let _ = (zeros, prewritten);
@@ -118,8 +87,7 @@ fn commit_prepared(
         return Err("the private body does not match its signed plan".into());
     }
     let replacement = if let Some(ready) = prepared {
-        bald_output_io::adopt_prepared_artifact(request.output, ready, request.transaction)
-            .map(Some)
+        bald_output_io::adopt_prepared_artifact(request.output, ready, request.transaction).map(Some)
     } else if dense {
         bald_output_io::fresh_signed_patch(request.output, request.transaction).map(Some)
     } else {
@@ -133,17 +101,13 @@ fn commit_prepared(
         let ranges: Vec<_> = writes
             .iter()
             .filter(|(at, bytes)| {
-                prewritten.is_none_or(|(start, end)| {
-                    *at >= code_limit || (*at < end && at + bytes.len() > start)
-                })
+                prewritten.is_none_or(|(start, end)| *at >= code_limit || (*at < end && at + bytes.len() > start))
             })
             .map(|(at, bytes)| (*at as u64, bytes.as_ref()))
             .collect();
         let len = file.metadata().map_err(|error| error.to_string())?.len();
         let written = if prewritten.is_some() {
-            ranges
-                .iter()
-                .try_for_each(|&(at, bytes)| file.write_all_at(bytes, at))
+            ranges.iter().try_for_each(|&(at, bytes)| file.write_all_at(bytes, at))
         } else if dense {
             bald_output_clone::rewrite_with_zeros(
                 file,
@@ -158,32 +122,18 @@ fn commit_prepared(
         written.map_err(|error| format!("cannot write the signed patch: {error}"))?;
     }
     #[cfg(not(target_os = "macos"))]
-    bald_output_patch_write::write_ranges(
-        file,
-        writes
-            .iter()
-            .map(|(at, bytes)| (*at as u64, bytes.as_ref())),
-        None,
-    )
-    .map_err(|_| String::from("the output cannot be written"))?;
+    bald_output_patch_write::write_ranges(file, writes.iter().map(|(at, bytes)| (*at as u64, bytes.as_ref())), None)
+        .map_err(|_| String::from("the output cannot be written"))?;
     // Borrowed pages were signed before the output writer read them again.
     // Do not publish if their input identity moved during that interval.
-    if writes
-        .iter()
-        .any(|(_, bytes)| matches!(bytes, std::borrow::Cow::Borrowed(_)))
+    if writes.iter().any(|(_, bytes)| matches!(bytes, std::borrow::Cow::Borrowed(_)))
         && !borrowed_inputs_unchanged(request.context, changes)
     {
         return Err("a borrowed patch input changed before publication".into());
     }
-    request
-        .transaction
-        .publish()
-        .map_err(|error| format!("the output cannot be published: {error}"))?;
-    bald_input_cache_io::touch_modified(request.output)
-        .map_err(|_| String::from("the output cannot be touched"))?;
-    let dirty: Vec<_> = (writes.iter())
-        .map(|(at, bytes)| *at..at + bytes.len())
-        .collect();
+    request.transaction.publish().map_err(|error| format!("the output cannot be published: {error}"))?;
+    bald_input_cache_io::touch_modified(request.output).map_err(|_| String::from("the output cannot be touched"))?;
+    let dirty: Vec<_> = (writes.iter()).map(|(at, bytes)| *at..at + bytes.len()).collect();
     bald_fast_relink_commit::commit_foreign(request.cache, changes, &dirty);
     snapshot.uuid = uuid;
     request.context.defer(move |_| {
@@ -195,22 +145,15 @@ fn commit_prepared(
 }
 
 /// Guard inputs read again after signing borrowed pages.
-pub fn borrowed_inputs_unchanged(
-    context: &bald_input_load::InputContext<'_>,
-    changes: &ForeignChanges,
-) -> bool {
-    changes.files.iter().all(|input| {
-        input_unchanged(
-            &context.resolve(Path::new(&input.path)),
-            input.data.len(),
-            input.read_time,
-        )
-    })
+pub fn borrowed_inputs_unchanged(context: &bald_input_load::InputContext<'_>, changes: &ForeignChanges) -> bool {
+    changes
+        .files
+        .iter()
+        .all(|input| input_unchanged(&context.resolve(Path::new(&input.path)), input.data.len(), input.read_time))
 }
 
 fn input_unchanged(path: &Path, size: usize, time: Option<bald_input_name::NoteTime>) -> bool {
-    std::fs::metadata(path)
-        .is_ok_and(|md| md.len() == size as u64 && time == Some(bald_input_name::note_time(&md)))
+    std::fs::metadata(path).is_ok_and(|md| md.len() == size as u64 && time == Some(bald_input_name::note_time(&md)))
 }
 
 #[cfg(test)]
@@ -228,14 +171,9 @@ mod tests {
         assert!(!input_unchanged(input.path(), 37, None));
         assert!(!input_unchanged(input.path(), 36, observed));
         let later = metadata.modified().unwrap() + std::time::Duration::from_secs(1);
-        input
-            .as_file()
-            .set_times(std::fs::FileTimes::new().set_modified(later))
-            .unwrap();
+        input.as_file().set_times(std::fs::FileTimes::new().set_modified(later)).unwrap();
         assert!(!input_unchanged(input.path(), 37, observed));
-        let latest = Some(bald_input_name::note_time(
-            &input.as_file().metadata().unwrap(),
-        ));
+        let latest = Some(bald_input_name::note_time(&input.as_file().metadata().unwrap()));
         input.as_file().set_len(38).unwrap();
         assert!(!input_unchanged(input.path(), 37, latest));
     }

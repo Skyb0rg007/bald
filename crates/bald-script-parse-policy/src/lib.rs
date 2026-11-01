@@ -74,12 +74,7 @@ pub fn section_type(name: &str) -> Option<u32> {
 pub fn is_sort_keyword(word: impl AsRef<[u8]>) -> bool {
     matches!(
         word.as_ref(),
-        b"SORT"
-            | b"SORT_BY_NAME"
-            | b"SORT_BY_ALIGNMENT"
-            | b"SORT_BY_INIT_PRIORITY"
-            | b"SORT_NONE"
-            | b"REVERSE"
+        b"SORT" | b"SORT_BY_NAME" | b"SORT_BY_ALIGNMENT" | b"SORT_BY_INIT_PRIORITY" | b"SORT_NONE" | b"REVERSE"
     )
 }
 /// The bytes `ASCIZ` writes for a string: GNU ld understands `\n`, `\r`,
@@ -152,16 +147,10 @@ pub fn expression_function(name: &str) -> bool {
 }
 
 pub fn expression_keyword(name: &str) -> bool {
-    matches!(
-        name,
-        "NOLOAD" | "COPY" | "INFO" | "DSECT" | "TYPE" | "READONLY"
-    )
+    matches!(name, "NOLOAD" | "COPY" | "INFO" | "DSECT" | "TYPE" | "READONLY")
 }
 
-pub fn binary_operator(
-    s: &[u8],
-    discard: impl FnOnce(&[u8]) -> bool,
-) -> Option<(BinOp, u8, usize)> {
+pub fn binary_operator(s: &[u8], discard: impl FnOnce(&[u8]) -> bool) -> Option<(BinOp, u8, usize)> {
     // Two-character operators first: `<<` must not read as `<`.
     let two: &[(&[u8], BinOp, u8)] = &[
         (b"||", BinOp::OrOr, 1),
@@ -207,9 +196,7 @@ pub fn numeric_region_lookahead(source: &[u8]) -> bool {
     }
     let end = source
         .iter()
-        .take_while(|&&byte| {
-            byte.is_ascii_alphanumeric() || matches!(byte, b'_' | b'.' | b'/' | b'\\' | b'$' | b'~')
-        })
+        .take_while(|&&byte| byte.is_ascii_alphanumeric() || matches!(byte, b'_' | b'.' | b'/' | b'\\' | b'$' | b'~'))
         .count();
     let token = &source[..end];
     // Classify the complete token without decoding a value: an overflowing
@@ -222,10 +209,7 @@ pub fn numeric_region_lookahead(source: &[u8]) -> bool {
         return !digits.is_empty() && digits.iter().all(u8::is_ascii_hexdigit);
     }
     token.len() > 1
-        && matches!(
-            token.last(),
-            Some(b'h' | b'H' | b'x' | b'X' | b'o' | b'O' | b'b' | b'B' | b'd' | b'D')
-        )
+        && matches!(token.last(), Some(b'h' | b'H' | b'x' | b'X' | b'o' | b'O' | b'b' | b'B' | b'd' | b'D'))
         && token[..token.len() - 1].iter().all(u8::is_ascii_hexdigit)
 }
 

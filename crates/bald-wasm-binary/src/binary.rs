@@ -115,10 +115,7 @@ impl<'a> Reader<'a> {
         let end = self.bytes.len().min(self.pos.saturating_add(5));
         let value = bald_binary_read::leb128::read_sleb128(&self.bytes[..end], &mut self.pos)
             .map_err(|e| anyhow::anyhow!("invalid i33 LEB128: {e:?}"))?;
-        ensure!(
-            (-(1i64 << 32)..=i64::from(u32::MAX)).contains(&value),
-            "i33 LEB128 overflow"
-        );
+        ensure!((-(1i64 << 32)..=i64::from(u32::MAX)).contains(&value), "i33 LEB128 overflow");
         Ok(value)
     }
     pub fn u64(&mut self) -> Result<u64> {
@@ -131,11 +128,7 @@ impl<'a> Reader<'a> {
             .map_err(|e| anyhow::anyhow!("invalid i64 LEB128: {e:?}"))
     }
     pub fn address(&mut self, memory64: bool) -> Result<u64> {
-        if memory64 {
-            self.u64()
-        } else {
-            self.u32().map(u64::from)
-        }
+        if memory64 { self.u64() } else { self.u32().map(u64::from) }
     }
     pub fn blob(&mut self) -> Result<&'a [u8]> {
         let n = self.u32()?;
@@ -324,18 +317,10 @@ mod tests {
             sint(&mut bytes, n);
             assert_eq!(Reader::new(&bytes).i32().unwrap(), n);
         }
-        for bytes in [
-            &[0x80][..],
-            &[0xff, 0xff, 0xff, 0xff, 0x10],
-            &[0x80, 0x80, 0x80, 0x80, 0x80],
-        ] {
+        for bytes in [&[0x80][..], &[0xff, 0xff, 0xff, 0xff, 0x10], &[0x80, 0x80, 0x80, 0x80, 0x80]] {
             assert!(Reader::new(bytes).u32().is_err());
         }
-        for bytes in [
-            &[0x80][..],
-            &[0xff, 0xff, 0xff, 0xff, 0x08],
-            &[0x80, 0x80, 0x80, 0x80, 0x80],
-        ] {
+        for bytes in [&[0x80][..], &[0xff, 0xff, 0xff, 0xff, 0x08], &[0x80, 0x80, 0x80, 0x80, 0x80]] {
             assert!(Reader::new(bytes).i32().is_err());
         }
     }
@@ -344,23 +329,15 @@ mod tests {
         for last in 0..=255u8 {
             let bytes = [0x80, 0x80, 0x80, 0x80, last];
             assert_eq!(Reader::new(&bytes).u32().is_ok(), last < 16);
-            assert_eq!(
-                Reader::new(&bytes).i32().is_ok(),
-                last < 8 || (120..128).contains(&last)
-            );
+            assert_eq!(Reader::new(&bytes).i32().is_ok(), last < 8 || (120..128).contains(&last));
         }
         // A padded zero/-1 can fit the shared 64-bit codec while exceeding
         // Wasm's five-byte field limit. Leave the sixth byte unconsumed.
-        for (bytes, signed) in [
-            ([0x80, 0x80, 0x80, 0x80, 0x80, 0], false),
-            ([0xff, 0xff, 0xff, 0xff, 0xff, 0x7f], true),
-        ] {
+        for (bytes, signed) in
+            [([0x80, 0x80, 0x80, 0x80, 0x80, 0], false), ([0xff, 0xff, 0xff, 0xff, 0xff, 0x7f], true)]
+        {
             let mut reader = Reader::new(&bytes);
-            assert!(if signed {
-                reader.i32().is_err()
-            } else {
-                reader.u32().is_err()
-            });
+            assert!(if signed { reader.i32().is_err() } else { reader.u32().is_err() });
             assert_eq!(reader.pos, 5);
         }
     }

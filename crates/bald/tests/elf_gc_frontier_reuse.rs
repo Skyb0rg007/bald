@@ -30,9 +30,8 @@ fn wide_and_deep_gc_frontiers_keep_cycles_and_discard_unreachable_nodes() {
         }
     }
     for index in 0..128 {
-        source.push_str(&format!(
-            ".section .text.dead{index},\"ax\",@progbits\n.globl dead{index}\ndead{index}: ret\n"
-        ));
+        source
+            .push_str(&format!(".section .text.dead{index},\"ax\",@progbits\n.globl dead{index}\ndead{index}: ret\n"));
     }
     source.push_str(".section .note.GNU-stack,\"\",@progbits\n");
     let object = t.obj("graph.s", &source, &[]);
@@ -54,10 +53,7 @@ fn wide_and_deep_gc_frontiers_keep_cycles_and_discard_unreachable_nodes() {
             assert_eq!(Command::new(&image).status().unwrap().code(), Some(42));
             let bytes = std::fs::read(&image).unwrap();
             let view = Elf64View::parse(&bytes).unwrap();
-            let symbols = view
-                .sections()
-                .find(|section| view.section_name(*section) == Some(b".symtab"))
-                .unwrap();
+            let symbols = view.sections().find(|section| view.section_name(*section) == Some(b".symtab")).unwrap();
             let strings = view.section(symbols.link() as usize).unwrap();
             let strings = &bytes[strings.file_range(bytes.len()).unwrap()];
             let names: HashSet<_> = bytes[symbols.file_range(bytes.len()).unwrap()]
@@ -116,16 +112,8 @@ fn an_edge_from_a_dead_section_does_not_suppress_a_live_sections_edge() {
             );
             assert_eq!(Command::new(&image).status().unwrap().code(), Some(42));
             let symbols = bald_test_support_base::elf_tools::readelf_stdout(&["-sW"], &image);
-            assert!(
-                !symbols
-                    .lines()
-                    .any(|line| line.split_whitespace().last() == Some("dead"))
-            );
-            assert!(
-                symbols
-                    .lines()
-                    .any(|line| line.split_whitespace().last() == Some("target"))
-            );
+            assert!(!symbols.lines().any(|line| line.split_whitespace().last() == Some("dead")));
+            assert!(symbols.lines().any(|line| line.split_whitespace().last() == Some("target")));
             let bytes = std::fs::read(image).unwrap();
             if let Some(previous) = previous {
                 assert_eq!(bytes, previous);

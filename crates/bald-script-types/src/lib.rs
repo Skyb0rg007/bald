@@ -52,10 +52,7 @@ impl OutputFormat {
         std::str::from_utf8(bytes).map_err(|_| {
             bald_error::categorize(
                 bald_error::ErrorKind::InvalidInvocation,
-                bald_error::invalid_invocation(format!(
-                    "unknown output format `{}`",
-                    bytes.escape_ascii()
-                )),
+                bald_error::invalid_invocation(format!("unknown output format `{}`", bytes.escape_ascii())),
             )
         })
     }
@@ -129,16 +126,8 @@ pub struct Script {
 impl Script {
     /// An explicit script can apply its destination without another parse when
     /// no earlier input could supply a preceding LLD OUTPUT directive.
-    pub fn take_initial_output(
-        &mut self,
-        lld: bool,
-        pending_inputs: bool,
-    ) -> Option<std::path::PathBuf> {
-        if !lld || self.output_after_inputs == 0 && !pending_inputs {
-            self.output.take()
-        } else {
-            None
-        }
+    pub fn take_initial_output(&mut self, lld: bool, pending_inputs: bool) -> Option<std::path::PathBuf> {
+        if !lld || self.output_after_inputs == 0 && !pending_inputs { self.output.take() } else { None }
     }
 
     /// Preserve the first destination and its encounter order among input files.

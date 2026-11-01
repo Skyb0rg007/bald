@@ -14,10 +14,7 @@ impl NativeName {
         if self.archive_len == 0 {
             return (&self.bytes, None);
         }
-        (
-            &self.bytes[..self.archive_len],
-            Some(&self.bytes[self.archive_len + 1..self.bytes.len() - 1]),
-        )
+        (&self.bytes[..self.archive_len], Some(&self.bytes[self.archive_len + 1..self.bytes.len() - 1]))
     }
 }
 type Names = Mutex<FxHashMap<(usize, usize), Arc<NativeName>>>;
@@ -31,12 +28,8 @@ pub fn register(name: &str, bytes: Vec<u8>, archive_len: usize) -> Registration 
 }
 pub fn register_lto_member(name: &str, archive_len: usize, offset: usize) -> Registration {
     let native = get(name);
-    let bytes = native
-        .as_ref()
-        .map_or_else(|| name.as_bytes().to_vec(), |value| value.bytes.clone());
-    let native_archive_len = native
-        .as_ref()
-        .map_or(archive_len, |value| value.archive_len);
+    let bytes = native.as_ref().map_or_else(|| name.as_bytes().to_vec(), |value| value.bytes.clone());
+    let native_archive_len = native.as_ref().map_or(archive_len, |value| value.archive_len);
     register_with_offset(name, bytes, native_archive_len, Some((archive_len, offset)))
 }
 fn register_with_offset(
@@ -46,31 +39,17 @@ fn register_with_offset(
     lto_member: Option<(usize, usize)>,
 ) -> Registration {
     let key = (name.as_ptr() as usize, name.len());
-    let value = Arc::new(NativeName {
-        bytes,
-        archive_len,
-        lto_member,
-    });
-    table()
-        .lock()
-        .unwrap_or_else(|e| e.into_inner())
-        .insert(key, value.clone());
+    let value = Arc::new(NativeName { bytes, archive_len, lto_member });
+    table().lock().unwrap_or_else(|e| e.into_inner()).insert(key, value.clone());
     Registration(key, value)
 }
 pub fn get(name: &str) -> Option<Arc<NativeName>> {
-    table()
-        .lock()
-        .unwrap_or_else(|e| e.into_inner())
-        .get(&(name.as_ptr() as usize, name.len()))
-        .cloned()
+    table().lock().unwrap_or_else(|e| e.into_inner()).get(&(name.as_ptr() as usize, name.len())).cloned()
 }
 impl Drop for Registration {
     fn drop(&mut self) {
         let mut table = table().lock().unwrap_or_else(|e| e.into_inner());
-        if table
-            .get(&self.0)
-            .is_some_and(|value| Arc::ptr_eq(value, &self.1))
-        {
+        if table.get(&self.0).is_some_and(|value| Arc::ptr_eq(value, &self.1)) {
             table.remove(&self.0);
         }
     }

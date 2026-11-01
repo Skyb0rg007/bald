@@ -14,10 +14,7 @@ fn execution_observations_exclude_separately_charged_inspection() {
         execution: Cost { wall: 1, cpu: 1 },
         // An inspection covering the whole measured interval must leave no
         // execution charge, even if rounding makes it exceed that interval.
-        inspection: Cost {
-            wall: u64::MAX,
-            cpu: u64::MAX,
-        },
+        inspection: Cost { wall: u64::MAX, cpu: u64::MAX },
         before_null: None,
         rebound: None,
         work: 1,

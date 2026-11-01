@@ -1,8 +1,7 @@
 //! Native bitcode metadata and resolution LTO.
 use super::{
-    adapter, CompileOptions, Module, ModuleMetadata, ModuleSymbolKind, NativeSymbols, Path, Result,
-    Select, Session, LTO_SYMBOL_DEFINITION_MASK, LTO_SYMBOL_DEFINITION_UNDEFINED,
-    LTO_SYMBOL_DEFINITION_WEAKUNDEF,
+    adapter, CompileOptions, Module, ModuleMetadata, ModuleSymbolKind, NativeSymbols, Path, Result, Select, Session,
+    LTO_SYMBOL_DEFINITION_MASK, LTO_SYMBOL_DEFINITION_UNDEFINED, LTO_SYMBOL_DEFINITION_WEAKUNDEF,
 };
 
 /// One native bitcode input for a link. Metadata is loaded on first use and
@@ -28,10 +27,7 @@ impl<'input> NativeInput<'input> {
     }
 
     pub fn named(bytes: &'input [u8], name: String) -> Self {
-        Self {
-            name: Some(name),
-            ..Self::new(bytes)
-        }
+        Self { name: Some(name), ..Self::new(bytes) }
     }
 
     /// Keep compiler identity separate from the path shown in diagnostics.
@@ -65,16 +61,10 @@ impl<'input> NativeInput<'input> {
         Ok(self.linker_options.get().unwrap())
     }
 
-    pub fn visit_symbols(
-        &self,
-        session: &Session,
-        mut visit: impl FnMut(ModuleSymbolKind, &[u8]),
-    ) -> Result<()> {
+    pub fn visit_symbols(&self, session: &Session, mut visit: impl FnMut(ModuleSymbolKind, &[u8])) -> Result<()> {
         for (name, attributes) in &self.metadata(session)?.symbols {
             let kind = match attributes & LTO_SYMBOL_DEFINITION_MASK {
-                LTO_SYMBOL_DEFINITION_UNDEFINED | LTO_SYMBOL_DEFINITION_WEAKUNDEF => {
-                    ModuleSymbolKind::Undefined
-                }
+                LTO_SYMBOL_DEFINITION_UNDEFINED | LTO_SYMBOL_DEFINITION_WEAKUNDEF => ModuleSymbolKind::Undefined,
                 _ => ModuleSymbolKind::Defined,
             };
             visit(kind, name);
@@ -102,10 +92,7 @@ impl<'session, 'input> NativeLink<'session, 'input> {
         Self {
             session,
             modules: inputs.iter().map(|input| input.bytes).collect(),
-            names: inputs
-                .iter()
-                .map(|input| input.identifier.as_deref().or(input.name.as_deref()))
-                .collect(),
+            names: inputs.iter().map(|input| input.identifier.as_deref().or(input.name.as_deref())).collect(),
             options,
             adapter: adapter::Options::default(),
         }
@@ -129,13 +116,8 @@ impl<'session, 'input> NativeLink<'session, 'input> {
         verbose: bool,
         probe: impl FnMut(&Path) -> Result<()>,
     ) -> Result<std::path::PathBuf> {
-        adapter::Options {
-            helper: explicit.map(Path::to_owned),
-            build_missing,
-            verbose,
-            ..Default::default()
-        }
-        .discover(self.session.lib.path(), self.session.runtime(), probe)
+        adapter::Options { helper: explicit.map(Path::to_owned), build_missing, verbose, ..Default::default() }
+            .discover(self.session.lib.path(), self.session.runtime(), probe)
     }
 
     /// Whether discovery found no helper for this libLTO, as opposed to a
@@ -167,13 +149,7 @@ impl<'session, 'input> NativeLink<'session, 'input> {
     pub fn compile_liblto(&mut self, preserve: &[&[u8]]) -> Result<Vec<Vec<u8>>> {
         self.session.configure(self.options)?;
         let policy = self.adapter.cache_policy.as_deref();
-        bald_llvm_lto_capi::compile(
-            &self.session.lib,
-            &self.modules,
-            preserve,
-            self.options,
-            policy,
-        )
+        bald_llvm_lto_capi::compile(&self.session.lib, &self.modules, preserve, self.options, policy)
     }
     pub fn compile_adapter(
         &mut self,

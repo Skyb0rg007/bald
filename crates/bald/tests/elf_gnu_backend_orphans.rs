@@ -18,13 +18,8 @@ fn gnu_backend_orphans_follow_target_and_output_kind() {
             continue;
         }
         let object = t.path("empty.o");
-        let out = Command::new("clang")
-            .args(["-target", triple, "-c"])
-            .arg(&source)
-            .arg("-o")
-            .arg(&object)
-            .output()
-            .unwrap();
+        let out =
+            Command::new("clang").args(["-target", triple, "-c"]).arg(&source).arg("-o").arg(&object).output().unwrap();
         assert!(out.status.success(), "{out:?}");
         for mode in ["", "-pie", "-shared"] {
             let mut reports = Vec::new();
@@ -65,15 +60,7 @@ fn kernel_pie_script_places_backend_tables_without_iplt_patterns() {
     let source = t.path("start.s");
     std::fs::write(&source, ".text\n.globl _start\n_start: ret\n").unwrap();
     let object = t.path("start.o");
-    assert!(
-        Command::new("as")
-            .arg(&source)
-            .arg("-o")
-            .arg(&object)
-            .status()
-            .unwrap()
-            .success()
-    );
+    assert!(Command::new("as").arg(&source).arg("-o").arg(&object).status().unwrap().success());
     let script = t.path("kernel.ld");
     std::fs::write(&script, "SECTIONS { .text : { *(.text) } .got.plt : { *(.got.plt) } .got : { *(.got) } .plt : { *(.plt) *(.plt.*) } .rela.dyn : { *(.rela.*) } .data : { *(.data) } .bss : { *(.bss) } /DISCARD/ : { *(.dynamic) *(.dynsym) *(.dynstr) *(.dynbss) *(.hash) *(.gnu.hash) *(.gnu.version*) *(.note.*) *(.eh_frame) *(.sframe) *(.data.rel.ro) *(.interp) *(.comment) } }").unwrap();
     for linker in [std::path::PathBuf::from("ld"), bald_executable()] {
@@ -88,10 +75,7 @@ fn kernel_pie_script_places_backend_tables_without_iplt_patterns() {
                 .output()
                 .unwrap();
             assert!(out.status.success(), "{linker:?} {mode}: {out:?}");
-            assert!(
-                !String::from_utf8_lossy(&out.stderr).contains("orphan section"),
-                "{out:?}"
-            );
+            assert!(!String::from_utf8_lossy(&out.stderr).contains("orphan section"), "{out:?}");
         }
     }
 }

@@ -1,9 +1,7 @@
 //! A stripped image can keep identical bytes while its input symbol names
 //! (and map) change. Output equality alone cannot certify the retained map.
 use bald_env::CacheMode;
-use bald_input_cache_state::{
-    CacheHandles, CacheRead, finish_recording, note_input, open_for_output,
-};
+use bald_input_cache_state::{CacheHandles, CacheRead, finish_recording, note_input, open_for_output};
 use bald_input_cache_store::{finalize_output_best_effort, persist_best_effort};
 use bald_input_name::NoteTime;
 use bald_input_storage::LinkStorage;
@@ -19,22 +17,9 @@ fn with_cache<T>(root: &Path, run: impl FnOnce(CacheHandles<'_>) -> T) -> T {
 fn record(root: &Path, data: &'static [u8]) -> u64 {
     with_cache(root, |handles| {
         bald_input_cache_state::mark_cache_stale(handles.recorder());
-        note_input(
-            handles.recorder(),
-            "input.o",
-            data,
-            NoteTime {
-                mtime_ns: 10,
-                stamp: 1,
-            },
-            false,
-            None,
-        );
+        note_input(handles.recorder(), "input.o", data, NoteTime { mtime_ns: 10, stamp: 1 }, false, None);
         let manifest = bald_relink_artifact::input_manifest(handles.recorder().read()).unwrap();
-        persist_best_effort(
-            finish_recording(handles.commit(), Vec::new()).unwrap(),
-            true,
-        );
+        persist_best_effort(finish_recording(handles.commit(), Vec::new()).unwrap(), true);
         finalize_output_best_effort(handles.commit());
         manifest
     })
@@ -54,21 +39,10 @@ fn a_map_is_bound_to_both_output_bytes_and_input_generation() {
     std::fs::write(root.join("out"), b"same stripped image").unwrap();
     std::fs::write(root.join("map"), b"input.o:(old_symbol)\n").unwrap();
     let manifest = record(root, b"old_symbol");
-    bald_relink_artifact::save(
-        &root.join("cache"),
-        &root.join("out"),
-        &root.join("map"),
-        manifest,
-    );
-    assert_eq!(
-        load(root).as_deref(),
-        Some(b"input.o:(old_symbol)\n".as_slice())
-    );
+    bald_relink_artifact::save(&root.join("cache"), &root.join("out"), &root.join("map"), manifest);
+    assert_eq!(load(root).as_deref(), Some(b"input.o:(old_symbol)\n".as_slice()));
     std::fs::remove_file(root.join("map")).unwrap();
-    assert!(
-        load(root).is_some(),
-        "the published map is reproducible from its sealed copy"
-    );
+    assert!(load(root).is_some(), "the published map is reproducible from its sealed copy");
     let artifact = std::fs::read(root.join("cache.relink-map")).unwrap();
     let mut corrupted = artifact.clone();
     *corrupted.last_mut().unwrap() ^= 1;
@@ -79,10 +53,7 @@ fn a_map_is_bound_to_both_output_bytes_and_input_generation() {
     assert!(load(root).is_none(), "output drift");
     std::fs::write(root.join("out"), b"same stripped image").unwrap();
     record(root, b"new_symbol");
-    assert!(
-        load(root).is_none(),
-        "same output bytes, different source generation"
-    );
+    assert!(load(root).is_none(), "same output bytes, different source generation");
 }
 
 /// A deferred map record runs at publication, before the invocation has

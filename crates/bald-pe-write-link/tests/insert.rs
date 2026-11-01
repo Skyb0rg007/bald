@@ -23,11 +23,7 @@ fn object_for(assembly: &str, triple: &str) -> Vec<u8> {
         .arg(&output)
         .output()
         .unwrap();
-    assert!(
-        result.status.success(),
-        "{}",
-        String::from_utf8_lossy(&result.stderr)
-    );
+    assert!(result.status.success(), "{}", String::from_utf8_lossy(&result.stderr));
     std::fs::read(output).unwrap()
 }
 fn options(script: &str) -> PeOptions {
@@ -117,11 +113,7 @@ fn real_insert_agrees_with_gnu_pe_reference() {
         .arg(&output)
         .output()
         .unwrap();
-    assert!(
-        result.status.success(),
-        "{}",
-        String::from_utf8_lossy(&result.stderr)
-    );
+    assert!(result.status.success(), "{}", String::from_utf8_lossy(&result.stderr));
     let reference = std::fs::read(output).unwrap();
     let candidate = link(&bytes, &opts).unwrap();
     for image in [&reference, &candidate] {
@@ -130,8 +122,7 @@ fn real_insert_agrees_with_gnu_pe_reference() {
         assert_eq!(index, data_index + 1);
         assert_eq!(&image[file..file + 8], &[11, 0, 0, 0, 22, 0, 0, 0]);
         for (offset, delta) in [(0, 0), (8, 8)] {
-            let value =
-                u64::from_le_bytes(image[data + offset..data + offset + 8].try_into().unwrap());
+            let value = u64::from_le_bytes(image[data + offset..data + offset + 8].try_into().unwrap());
             assert_eq!(value, opts.image_base + rva + delta);
         }
     }
@@ -139,50 +130,32 @@ fn real_insert_agrees_with_gnu_pe_reference() {
 
 #[test]
 fn script_order_changes_invalidate_image_policy() {
-    let before =
-        options("SECTIONS { .mydata : { begin = .; *(.mydata) end = .; } } INSERT BEFORE .data;");
-    let after =
-        options("SECTIONS { .mydata : { begin = .; *(.mydata) end = .; } } INSERT AFTER .data;");
-    assert_ne!(
-        bald_pe_guid_policy::fingerprint(&before),
-        bald_pe_guid_policy::fingerprint(&after)
-    );
+    let before = options("SECTIONS { .mydata : { begin = .; *(.mydata) end = .; } } INSERT BEFORE .data;");
+    let after = options("SECTIONS { .mydata : { begin = .; *(.mydata) end = .; } } INSERT AFTER .data;");
+    assert_ne!(bald_pe_guid_policy::fingerprint(&before), bald_pe_guid_policy::fingerprint(&after));
 }
 
 #[test]
 fn gnu_default_replacement_script_generates_tables_and_bounds() {
     let bytes = object();
-    let reference = Command::new("ld")
-        .args(["-m", "i386pep", "--verbose"])
-        .output()
-        .unwrap();
+    let reference = Command::new("ld").args(["-m", "i386pep", "--verbose"]).output().unwrap();
     assert!(reference.status.success());
     let output = String::from_utf8(reference.stdout).unwrap();
-    let default = output
-        .split("==================================================")
-        .nth(1)
-        .unwrap();
-    let text =
-        format!("{default}\nbegin = ADDR(.mydata); end = ADDR(.mydata) + SIZEOF(.mydata);\n");
+    let default = output.split("==================================================").nth(1).unwrap();
+    let text = format!("{default}\nbegin = ADDR(.mydata); end = ADDR(.mydata) + SIZEOF(.mydata);\n");
     let opts = options(&text);
     let image = link(&bytes, &opts).unwrap();
     let (rva, file, _) = section(&image, b".mydata");
     let (_, data, _) = section(&image, b".data");
     assert_eq!(&image[file..file + 8], &[11, 0, 0, 0, 22, 0, 0, 0]);
-    assert_eq!(
-        u64::from_le_bytes(image[data..data + 8].try_into().unwrap()),
-        opts.image_base + rva
-    );
-    assert_eq!(
-        u64::from_le_bytes(image[data + 8..data + 16].try_into().unwrap()),
-        opts.image_base + rva + 8
-    );
+    assert_eq!(u64::from_le_bytes(image[data..data + 8].try_into().unwrap()), opts.image_base + rva);
+    assert_eq!(u64::from_le_bytes(image[data + 8..data + 16].try_into().unwrap()), opts.image_base + rva + 8);
     let (_, rdata, _) = section(&image, b".rdata");
     assert_eq!(
         &image[rdata..rdata + 32],
         &[
-            255, 255, 255, 255, 255, 255, 255, 255, 0, 0, 0, 0, 0, 0, 0, 0, 255, 255, 255, 255,
-            255, 255, 255, 255, 0, 0, 0, 0, 0, 0, 0, 0
+            255, 255, 255, 255, 255, 255, 255, 255, 0, 0, 0, 0, 0, 0, 0, 0, 255, 255, 255, 255, 255, 255, 255, 255, 0,
+            0, 0, 0, 0, 0, 0, 0
         ]
     );
 }
@@ -204,11 +177,7 @@ fn reference_image(bytes: &[u8], text: &str, base: u64) -> Vec<u8> {
         .arg(&output)
         .output()
         .unwrap();
-    assert!(
-        result.status.success(),
-        "{}",
-        String::from_utf8_lossy(&result.stderr)
-    );
+    assert!(result.status.success(), "{}", String::from_utf8_lossy(&result.stderr));
     std::fs::read(output).unwrap()
 }
 #[test]
@@ -226,24 +195,12 @@ fn replacement_renames_inputs_and_generates_aligned_expression_data() {
         let (_, data, _) = section(image, b".data");
         assert_eq!(&image[file..file + 4], &[0x44, 0x33, 0x22, 0x11]);
         assert_eq!(&image[file + 16..file + 24], &[11, 0, 0, 0, 22, 0, 0, 0]);
-        assert_eq!(
-            u64::from_le_bytes(image[file + 24..file + 32].try_into().unwrap()),
-            24
-        );
-        assert_eq!(
-            u64::from_le_bytes(image[data..data + 8].try_into().unwrap()),
-            opts.image_base + rva
-        );
-        assert_eq!(
-            u64::from_le_bytes(image[data + 8..data + 16].try_into().unwrap()),
-            opts.image_base + rva + 24
-        );
+        assert_eq!(u64::from_le_bytes(image[file + 24..file + 32].try_into().unwrap()), 24);
+        assert_eq!(u64::from_le_bytes(image[data..data + 8].try_into().unwrap()), opts.image_base + rva);
+        assert_eq!(u64::from_le_bytes(image[data + 8..data + 16].try_into().unwrap()), opts.image_base + rva + 24);
         assert_eq!(section(image, b".text").0, 0x2000);
         assert_eq!(&image[file + 40..file + 43], &[0x66, 0x55, 0x77]);
-        assert_eq!(
-            u64::from_le_bytes(image[file + 32..file + 40].try_into().unwrap()),
-            opts.image_base + rva
-        );
+        assert_eq!(u64::from_le_bytes(image[file + 32..file + 40].try_into().unwrap()), opts.image_base + rva);
     }
 }
 #[test]
@@ -251,28 +208,17 @@ fn default_script_preserves_native_import_directory_and_iat() {
     let bytes = object_from(
         ".text\n.globl mainCRTStartup\nmainCRTStartup: ret\n.section .idata$2,\"dw\"\n.rva lookup\n.long 0,0\n.rva dll\n.rva iat\n.section .idata$4,\"dw\"\nlookup: .rva hint\n.long 0\n.quad 0\n.section .idata$5,\"dw\"\niat: .rva hint\n.long 0\n.quad 0\n.section .idata$6,\"dw\"\nhint: .short 0\n.asciz \"example\"\n.section .idata$7,\"dw\"\ndll: .asciz \"example.dll\"\n",
     );
-    let verbose = Command::new("ld")
-        .args(["-m", "i386pep", "--verbose"])
-        .output()
-        .unwrap();
+    let verbose = Command::new("ld").args(["-m", "i386pep", "--verbose"]).output().unwrap();
     let text = String::from_utf8(verbose.stdout).unwrap();
-    let script = text
-        .split("==================================================")
-        .nth(1)
-        .unwrap();
+    let script = text.split("==================================================").nth(1).unwrap();
     let opts = options(script);
     let candidate = link(&bytes, &opts).unwrap();
     let reference = reference_image(&bytes, script, opts.image_base);
     for image in [&reference, &candidate] {
         let pe = u32::from_le_bytes(image[60..64].try_into().unwrap()) as usize;
         let directories = pe + 24 + 112;
-        let import =
-            u32::from_le_bytes(image[directories + 8..directories + 12].try_into().unwrap()) as u64;
-        let iat = u32::from_le_bytes(
-            image[directories + 96..directories + 100]
-                .try_into()
-                .unwrap(),
-        ) as u64;
+        let import = u32::from_le_bytes(image[directories + 8..directories + 12].try_into().unwrap()) as u64;
+        let iat = u32::from_le_bytes(image[directories + 96..directories + 100].try_into().unwrap()) as u64;
         let (rva, file, _) = section(image, b".idata");
         assert_eq!(import, rva);
         assert!(iat > rva);
@@ -289,15 +235,9 @@ fn default_script_bounds_include_common_storage_and_runtime_lists() {
     let bytes = object_from(
         ".text\n.globl mainCRTStartup\nmainCRTStartup: ret\n.comm pool,12,3\n.data\n.quad __bss_start__, __bss_end__, pool, __CTOR_LIST__\n",
     );
-    let verbose = Command::new("ld")
-        .args(["-m", "i386pep", "--verbose"])
-        .output()
-        .unwrap();
+    let verbose = Command::new("ld").args(["-m", "i386pep", "--verbose"]).output().unwrap();
     let text = String::from_utf8(verbose.stdout).unwrap();
-    let script = text
-        .split("==================================================")
-        .nth(1)
-        .unwrap();
+    let script = text.split("==================================================").nth(1).unwrap();
     let opts = options(script);
     let candidate = link(&bytes, &opts).unwrap();
     let reference = reference_image(&bytes, script, opts.image_base);
@@ -305,9 +245,8 @@ fn default_script_bounds_include_common_storage_and_runtime_lists() {
         let (bss, _, _) = section(image, b".bss");
         let (rdata, _, _) = section(image, b".rdata");
         let (_, data, _) = section(image, b".data");
-        let pointers: Vec<_> = (0..4)
-            .map(|i| u64::from_le_bytes(image[data + i * 8..data + i * 8 + 8].try_into().unwrap()))
-            .collect();
+        let pointers: Vec<_> =
+            (0..4).map(|i| u64::from_le_bytes(image[data + i * 8..data + i * 8 + 8].try_into().unwrap())).collect();
         assert_eq!(pointers[0], opts.image_base + bss);
         assert_eq!(pointers[1], opts.image_base + bss + 12);
         assert_eq!(pointers[2], opts.image_base + bss);
@@ -367,11 +306,8 @@ fn replacement_can_select_common_into_a_named_output() {
 
 #[test]
 fn script_code_alignment_uses_executable_nop_padding() {
-    let bytes = object_from(
-        ".text\n.globl mainCRTStartup\nmainCRTStartup: nop\n.section .fini,\"xr\"\nret\n",
-    );
-    let text =
-        "SECTIONS { . = __image_base__ + 0x1000; .text : { *(.text) . = ALIGN(8); *(.fini) } }";
+    let bytes = object_from(".text\n.globl mainCRTStartup\nmainCRTStartup: nop\n.section .fini,\"xr\"\nret\n");
+    let text = "SECTIONS { . = __image_base__ + 0x1000; .text : { *(.text) . = ALIGN(8); *(.fini) } }";
     let opts = options(text);
     let image = link(&bytes, &opts).unwrap();
     let (_, file, _) = section(&image, b".text");
@@ -385,7 +321,11 @@ fn script_code_alignment_uses_executable_nop_padding() {
 #[test]
 fn provide_reads_script_expressions_and_data() {
     let bytes = object_from(".text\n.globl mainCRTStartup\nmainCRTStartup: ret\n");
-    let image = link(&bytes, &options("SECTIONS { .text : { *(.text) } PROVIDE(a = 7); PROVIDE(b = a + 8); .check : { LONG(b) } }")).unwrap();
+    let image = link(
+        &bytes,
+        &options("SECTIONS { .text : { *(.text) } PROVIDE(a = 7); PROVIDE(b = a + 8); .check : { LONG(b) } }"),
+    )
+    .unwrap();
     let (_, off, _) = section(&image, b".check");
     assert_eq!(&image[off..off + 4], &15u32.to_le_bytes());
 }
@@ -395,10 +335,7 @@ fn gnu_output_section_start_stop() {
     let bytes = object_from(
         ".text\n.globl mainCRTStartup\nmainCRTStartup: leaq holder(%rip), %rax\nret\n.section myset,\"dr\"\n.long 1,2\n.data\nholder: .quad __start_myset, __stop_myset\n",
     );
-    for script in [
-        "SECTIONS { .text : { *(.text) } myset : { *(myset) LONG(3) } .data : { *(.data) } }",
-        "",
-    ] {
+    for script in ["SECTIONS { .text : { *(.text) } myset : { *(myset) LONG(3) } .data : { *(.data) } }", ""] {
         let mut opts = options(script);
         if script.is_empty() {
             opts.script_sections = None;
@@ -408,22 +345,14 @@ fn gnu_output_section_start_stop() {
         let (rva, _, _) = section(&image, b"myset");
         let (_, off, _) = section(&image, b".data");
         let end = if script.is_empty() { 8 } else { 12 };
-        assert_eq!(
-            u64::from_le_bytes(image[off..off + 8].try_into().unwrap()),
-            opts.image_base + rva
-        );
-        assert_eq!(
-            u64::from_le_bytes(image[off + 8..off + 16].try_into().unwrap()),
-            opts.image_base + rva + end
-        );
+        assert_eq!(u64::from_le_bytes(image[off..off + 8].try_into().unwrap()), opts.image_base + rva);
+        assert_eq!(u64::from_le_bytes(image[off + 8..off + 16].try_into().unwrap()), opts.image_base + rva + end);
     }
 }
 
 #[test]
 fn generated_reloc_obeys_script_addresses_and_bounds() {
-    let bytes = object_from(
-        ".text\n.globl mainCRTStartup\nmainCRTStartup: ret\n.data\n.quad rs, re, image_end\n",
-    );
+    let bytes = object_from(".text\n.globl mainCRTStartup\nmainCRTStartup: ret\n.data\n.quad rs, re, image_end\n");
     let opts = options(
         "SECTIONS { .text : { *(.text) } .data : { *(.data) } .reloc ALIGN(0x10000) : { rs = .; *(.reloc) re = .; } image_end = .; sz = SIZEOF(.reloc); .after : { LONG(sz) } }",
     );
@@ -444,8 +373,7 @@ fn generated_reloc_obeys_script_addresses_and_bounds() {
 
 #[test]
 fn generated_exports_precede_script_data_and_define_bounds() {
-    let bytes =
-        object_from(".text\n.globl mainCRTStartup\nmainCRTStartup: ret\n.data\n.quad es, ee\n");
+    let bytes = object_from(".text\n.globl mainCRTStartup\nmainCRTStartup: ret\n.data\n.quad es, ee\n");
     let mut opts = options(
         "SECTIONS { .text : { *(.text) } .data : { *(.data) } .exports ALIGN(0x10000) : { es = .; *(.edata) ee = .; LONG(0x12345678) } .check : { LONG(SIZEOF(.exports)) } }",
     );
@@ -458,14 +386,8 @@ fn generated_exports_precede_script_data_and_define_bounds() {
     let end = u64::from_le_bytes(image[data + 8..data + 16].try_into().unwrap());
     let size = (end - opts.image_base - rva) as usize;
     assert!(size > 40);
-    assert_eq!(
-        &image[off + size..off + size + 4],
-        &0x12345678u32.to_le_bytes()
-    );
-    assert_eq!(
-        u64::from_le_bytes(image[data..data + 8].try_into().unwrap()),
-        opts.image_base + rva
-    );
+    assert_eq!(&image[off + size..off + size + 4], &0x12345678u32.to_le_bytes());
+    assert_eq!(u64::from_le_bytes(image[data..data + 8].try_into().unwrap()), opts.image_base + rva);
 }
 
 #[test]
@@ -491,15 +413,9 @@ fn pseudo_reloc_input_brackets_table_and_precedes_following_inputs() {
         member: (0, 0),
     }];
     let alias = object_from(".weak dv\n.set dv, __imp_dv\n");
-    let objects = [
-        CoffObject::parse("input.o", &bytes).unwrap(),
-        CoffObject::parse("alias.o", &alias).unwrap(),
-    ];
+    let objects = [CoffObject::parse("input.o", &bytes).unwrap(), CoffObject::parse("alias.o", &alias).unwrap()];
     let mut timer = bald_timing::Timer::new(false, false, std::time::Instant::now(), None, None);
-    let image =
-        bald_pe_write_link::link_with_pdb_timed(&objects, &imports, &opts, &mut timer, None)
-            .unwrap()
-            .image;
+    let image = bald_pe_write_link::link_with_pdb_timed(&objects, &imports, &opts, &mut timer, None).unwrap().image;
     let (rva, off, _) = section(&image, b".rdata");
     let start = u64::from_le_bytes(image[off..off + 8].try_into().unwrap());
     let end = u64::from_le_bytes(image[off + 8..off + 16].try_into().unwrap());
@@ -529,36 +445,23 @@ fn i386_generated_reloc_and_identifier_bounds() {
     let (_, check, _) = section(&image, b".check");
     let size = u32::from_le_bytes(image[check..check + 4].try_into().unwrap()) as u64;
     for (i, rva) in [(0, set), (4, set + 8), (8, reloc), (12, reloc + size)] {
-        assert_eq!(
-            u32::from_le_bytes(image[off + i..off + i + 4].try_into().unwrap()) as u64,
-            opts.image_base + rva
-        );
+        assert_eq!(u32::from_le_bytes(image[off + i..off + i + 4].try_into().unwrap()) as u64, opts.image_base + rva);
     }
 }
 
 #[test]
 fn insert_accepts_empty_default_descriptions_for_both_pe_emulations() {
     for (triple, machine) in [("x86_64-windows-gnu", 0x8664), ("i686-windows-gnu", 0x14c)] {
-        let bytes = object_for(
-            ".text\n.globl mainCRTStartup\nmainCRTStartup: ret\n",
-            triple,
-        );
+        let bytes = object_for(".text\n.globl mainCRTStartup\nmainCRTStartup: ret\n", triple);
         for dll in [false, true] {
-            for anchor in [
-                ".eh_frame",
-                ".debug_gdb_scripts",
-                ".zdebug_info",
-                ".zdebug_gdb_scripts",
-            ] {
+            for anchor in [".eh_frame", ".debug_gdb_scripts", ".zdebug_info", ".zdebug_gdb_scripts"] {
                 for side in ["BEFORE", "AFTER"] {
-                    let mut opts = options(&format!(
-                        "SECTIONS {{ .extra : {{ LONG(1) }} }} INSERT {side} {anchor};"
-                    ));
+                    let mut opts = options(&format!("SECTIONS {{ .extra : {{ LONG(1) }} }} INSERT {side} {anchor};"));
                     opts.machine = machine;
                     opts.image_base = 0x400000;
                     opts.dll = dll;
-                    let image = link(&bytes, &opts)
-                        .unwrap_or_else(|e| panic!("{triple} dll={dll} {side} {anchor}: {e:#}"));
+                    let image =
+                        link(&bytes, &opts).unwrap_or_else(|e| panic!("{triple} dll={dll} {side} {anchor}: {e:#}"));
                     let (_, file, _) = section(&image, b".extra");
                     assert_eq!(&image[file..file + 4], &[1, 0, 0, 0]);
                 }

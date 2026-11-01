@@ -6,10 +6,7 @@ thread_local! {static SCRATCH: RefCell<Vec<u8>>=const {RefCell::new(Vec::new())}
 
 /// The callback materializes the complete contribution. Returning false means
 /// no bytes were touched and the ordinary writer must handle the contribution.
-pub(super) fn update(
-    destination: &mut [u8],
-    write: impl FnOnce(&mut [u8]) -> Result<()>,
-) -> Result<bool> {
+pub(super) fn update(destination: &mut [u8], write: impl FnOnce(&mut [u8]) -> Result<()>) -> Result<bool> {
     update_bounded(destination, LIMIT, write)
 }
 
@@ -26,10 +23,7 @@ pub(super) fn update_bounded(
 /// Render a complete bounded run, including every gap, from canonical inputs.
 /// The callback must materialize every byte and still performs all validation.
 /// `None` leaves the destination untouched and asks the caller to write directly.
-pub fn materialize<T>(
-    destination: &mut [u8],
-    write: impl FnOnce(&mut [u8]) -> Result<T>,
-) -> Result<Option<T>> {
+pub fn materialize<T>(destination: &mut [u8], write: impl FnOnce(&mut [u8]) -> Result<T>) -> Result<Option<T>> {
     materialize_bounded(destination, LIMIT, write)
 }
 
@@ -104,10 +98,8 @@ mod materialize_tests {
     fn bounded_and_nested_fallbacks_do_not_execute_callbacks() {
         let mut large = vec![0xa5; super::LIMIT + 1];
         assert_eq!(
-            super::materialize(&mut large, |_| -> anyhow::Result<()> {
-                panic!("large fallback must not render")
-            })
-            .unwrap(),
+            super::materialize(&mut large, |_| -> anyhow::Result<()> { panic!("large fallback must not render") })
+                .unwrap(),
             None
         );
         assert!(large.iter().all(|v| *v == 0xa5));
@@ -146,8 +138,7 @@ mod gap_tests {
         // SAFETY: the exclusively owned backing file stays mapped and is never resized.
         let mut map = unsafe { memmap2::MmapMut::map_mut(&file).unwrap() };
         let old = UNIX_EPOCH + Duration::from_secs(1_000_000_000);
-        file.set_times(std::fs::FileTimes::new().set_modified(old))
-            .unwrap();
+        file.set_times(std::fs::FileTimes::new().set_modified(old)).unwrap();
         super::clear_gap(&mut map);
         assert_eq!(file.metadata().unwrap().modified().unwrap(), old);
         map[4095..4098].fill(0xa5);

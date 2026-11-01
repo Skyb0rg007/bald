@@ -8,11 +8,10 @@ use bald_got_types::{GotEntry, GotTarget};
 
 use bald_elf_abi::Rela;
 use bald_elf_s390x::{
-    R_390_GOT12, R_390_GOT16, R_390_GOT20, R_390_GOT32, R_390_GOT64, R_390_GOTENT, R_390_GOTPLT12,
-    R_390_GOTPLT16, R_390_GOTPLT20, R_390_GOTPLT32, R_390_GOTPLT64, R_390_GOTPLTENT,
-    R_390_PLT12DBL, R_390_PLT16DBL, R_390_PLT24DBL, R_390_PLT32, R_390_PLT32DBL, R_390_PLT64,
-    R_390_PLTOFF16, R_390_PLTOFF32, R_390_PLTOFF64, R_390_TLS_GD32, R_390_TLS_GD64,
-    R_390_TLS_GOTIE12, R_390_TLS_GOTIE20, R_390_TLS_GOTIE32, R_390_TLS_GOTIE64, R_390_TLS_IE32,
+    R_390_GOT12, R_390_GOT16, R_390_GOT20, R_390_GOT32, R_390_GOT64, R_390_GOTENT, R_390_GOTPLT12, R_390_GOTPLT16,
+    R_390_GOTPLT20, R_390_GOTPLT32, R_390_GOTPLT64, R_390_GOTPLTENT, R_390_PLT12DBL, R_390_PLT16DBL, R_390_PLT24DBL,
+    R_390_PLT32, R_390_PLT32DBL, R_390_PLT64, R_390_PLTOFF16, R_390_PLTOFF32, R_390_PLTOFF64, R_390_TLS_GD32,
+    R_390_TLS_GD64, R_390_TLS_GOTIE12, R_390_TLS_GOTIE20, R_390_TLS_GOTIE32, R_390_TLS_GOTIE64, R_390_TLS_IE32,
     R_390_TLS_IE64, R_390_TLS_IEENT, R_390_TLS_LDM32, R_390_TLS_LDM64,
 };
 use bald_elf_types::STT_GNU_IFUNC;
@@ -42,41 +41,24 @@ pub struct Site<'a, 'link> {
 
 /// Apply one relocation of a copy job.
 #[inline]
-pub fn apply_site(
-    dst: &mut [u8],
-    site: Site<'_, '_>,
-    err: &dyn Fn(&str) -> anyhow::Error,
-) -> Result<()> {
-    let Site {
-        job,
-        obj,
-        resolution,
-        layout,
-        rela,
-        shared_dyn,
-        offset,
-        sym_idx,
-        symbol,
-        addend,
-        place,
-    } = site;
+pub fn apply_site(dst: &mut [u8], site: Site<'_, '_>, err: &dyn Fn(&str) -> anyhow::Error) -> Result<()> {
+    let Site { job, obj, resolution, layout, rela, shared_dyn, offset, sym_idx, symbol, addend, place } = site;
     let rtype = rela.rtype();
     let target_id = InputSymbolId::new(job.section.file(), SymbolId::from_u32(rela.sym()));
     let global = (sym_idx >= obj.first_global)
         .then(|| resolution.file_globals[job.section.file().index()][sym_idx - obj.first_global]);
-    let interposable =
-        layout.dynamic.is_some() && layout.tls_loader_bound(obj, resolution, target_id);
+    let interposable = layout.dynamic.is_some() && layout.tls_loader_bound(obj, resolution, target_id);
     let tls = tls_form(layout.shared, interposable);
     let ld_relaxed = !layout.shared;
-    let slot_of = |entry: fn(GotTarget) -> GotEntry| -> Result<u64> {
-        layout.got_slot(obj, resolution, target_id, entry)
-    };
+    let slot_of =
+        |entry: fn(GotTarget) -> GotEntry| -> Result<u64> { layout.got_slot(obj, resolution, target_id, entry) };
     let got_slot = match rtype {
-        R_390_GOT12 | R_390_GOT16 | R_390_GOT20 | R_390_GOT32 | R_390_GOT64 | R_390_GOTPLT12
-        | R_390_GOTPLT16 | R_390_GOTPLT20 | R_390_GOTPLT32 | R_390_GOTPLT64 | R_390_GOTENT
-        | R_390_GOTPLTENT => Some(slot_of(GotEntry::Addr)?),
-        R_390_TLS_GOTIE12 | R_390_TLS_GOTIE20 | R_390_TLS_GOTIE32 | R_390_TLS_GOTIE64
-        | R_390_TLS_IEENT | R_390_TLS_IE32 | R_390_TLS_IE64 => Some(slot_of(GotEntry::TpOff)?),
+        R_390_GOT12 | R_390_GOT16 | R_390_GOT20 | R_390_GOT32 | R_390_GOT64 | R_390_GOTPLT12 | R_390_GOTPLT16
+        | R_390_GOTPLT20 | R_390_GOTPLT32 | R_390_GOTPLT64 | R_390_GOTENT | R_390_GOTPLTENT => {
+            Some(slot_of(GotEntry::Addr)?)
+        }
+        R_390_TLS_GOTIE12 | R_390_TLS_GOTIE20 | R_390_TLS_GOTIE32 | R_390_TLS_GOTIE64 | R_390_TLS_IEENT
+        | R_390_TLS_IE32 | R_390_TLS_IE64 => Some(slot_of(GotEntry::TpOff)?),
         R_390_TLS_GD32 | R_390_TLS_GD64 => match tls {
             TlsForm::GeneralDynamic => Some(slot_of(GotEntry::TlsIndex)?),
             TlsForm::InitialExec => Some(slot_of(GotEntry::TpOff)?),
@@ -108,10 +90,7 @@ pub fn apply_site(
         let address = if let Some(dynamic) = shared_dyn {
             dynamic.preemptible_plt(layout.outsecs, global)
         } else if symbol == 0 {
-            layout
-                .dynamic
-                .as_ref()
-                .and_then(|dynamic| dynamic.plt_addr(layout.outsecs, global))
+            layout.dynamic.as_ref().and_then(|dynamic| dynamic.plt_addr(layout.outsecs, global))
         } else {
             None
         };
@@ -128,20 +107,18 @@ pub fn apply_site(
         && match definition {
             Some(Definition::Section(_) | Definition::Common { .. }) => {
                 (!layout.shared && !layout.pie)
-                    || global.is_some_and(|global| {
-                        layout.global_flags[global.index()] & GF_BASE_REL != 0
-                    })
+                    || global.is_some_and(|global| layout.global_flags[global.index()] & GF_BASE_REL != 0)
             }
             Some(_) => false,
-            None => obj.symbols.get(sym_idx).is_some_and(|sym| {
-                !sym.is_undef() && !sym.is_abs() && sym.sym_type() != STT_GNU_IFUNC
-            }),
+            None => obj
+                .symbols
+                .get(sym_idx)
+                .is_some_and(|sym| !sym.is_undef() && !sym.is_abs() && sym.sym_type() != STT_GNU_IFUNC),
         };
     let loader_pc64 = rtype == bald_elf_s390x::R_390_PC64
         && (layout.shared || layout.pie)
         && interposable
-        && global
-            .is_none_or(|g| layout.global_flags[g.index()] & bald_reloc_scan::GF_RELAXABLE == 0);
+        && global.is_none_or(|g| layout.global_flags[g.index()] & bald_reloc_scan::GF_RELAXABLE == 0);
     apply(
         dst,
         ApplyInput {

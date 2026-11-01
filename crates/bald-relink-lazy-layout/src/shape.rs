@@ -1,7 +1,5 @@
 use bald_binary_read::{read_u32_le, read_u64_le};
-use bald_elf_types::{
-    SHF_ALLOC, SHF_EXECINSTR, SHF_MERGE, SHF_TLS, SHF_WRITE, SHT_PROGBITS, SHT_REL, SHT_RELA,
-};
+use bald_elf_types::{SHF_ALLOC, SHF_EXECINSTR, SHF_MERGE, SHF_TLS, SHF_WRITE, SHT_PROGBITS, SHT_REL, SHT_RELA};
 use bald_elf64_view::Elf64View;
 use bald_input_cache_types::SectionCopyRecord;
 use bald_input_fingerprint::probe_hash;
@@ -31,10 +29,7 @@ fn hash_ranges(data: &[u8], ranges: &[(Range<usize>, &SectionCopyRecord)]) -> u6
     }
     probe_hash(&masked)
 }
-fn placed_data<'a>(
-    data: &[u8],
-    jobs: &'a [SectionCopyRecord],
-) -> Option<Vec<(Range<usize>, &'a SectionCopyRecord)>> {
+fn placed_data<'a>(data: &[u8], jobs: &'a [SectionCopyRecord]) -> Option<Vec<(Range<usize>, &'a SectionCopyRecord)>> {
     let view = Elf64View::parse(data).ok()?;
     if view.machine() != 62
         || data.get(16..18)? != [1, 0]
@@ -50,19 +45,13 @@ fn placed_data<'a>(
         let name = view.section_name(section)?;
         if section.section_type() != SHT_PROGBITS
             || section.flags() & (SHF_ALLOC | SHF_WRITE) != SHF_ALLOC | SHF_WRITE
-            || section.flags()
-                & (SHF_EXECINSTR | SHF_MERGE | SHF_TLS | bald_elf_types::SHF_COMPRESSED)
-                != 0
+            || section.flags() & (SHF_EXECINSTR | SHF_MERGE | SHF_TLS | bald_elf_types::SHF_COMPRESSED) != 0
             || !(name == b".data" || name.starts_with(b".data."))
         {
             continue;
         }
         let bytes = isolated_data(view, data, job.section.index())?;
-        if section.size() != job.size
-            || ranges
-                .iter()
-                .any(|(r, _)| r.start < bytes.end && bytes.start < r.end)
-        {
+        if section.size() != job.size || ranges.iter().any(|(r, _)| r.start < bytes.end && bytes.start < r.end) {
             return None;
         }
         ranges.push((bytes, job));
@@ -79,10 +68,7 @@ pub fn build(data: &[u8], jobs: &[SectionCopyRecord]) -> Option<Shape> {
     let mut copies = Vec::new();
     for (bytes, job) in ranges {
         let mut windows = Vec::new();
-        for reloc in view
-            .sections()
-            .filter(|s| s.info() as usize == job.section.index())
-        {
+        for reloc in view.sections().filter(|s| s.info() as usize == job.section.index()) {
             match reloc.section_type() {
                 SHT_REL => return None,
                 SHT_RELA => {
@@ -110,10 +96,7 @@ pub fn build(data: &[u8], jobs: &[SectionCopyRecord]) -> Option<Shape> {
         }
         windows.sort_unstable_by_key(|r| r.start);
         let mut at = 0;
-        for w in windows
-            .into_iter()
-            .chain(std::iter::once(bytes.len()..bytes.len()))
-        {
+        for w in windows.into_iter().chain(std::iter::once(bytes.len()..bytes.len())) {
             if w.start > at {
                 copies.push(Copy {
                     source: bytes.start.checked_add(at)?..bytes.start.checked_add(w.start)?,
@@ -137,11 +120,7 @@ pub fn static_image(data: &[u8]) -> bool {
         if !(1..=4096).contains(&count) || data.get(54..56)? != [56, 0] {
             return None;
         }
-        for record in data
-            .get(at..at.checked_add(count.checked_mul(56)?)?)?
-            .as_chunks::<56>()
-            .0
-        {
+        for record in data.get(at..at.checked_add(count.checked_mul(56)?)?)?.as_chunks::<56>().0 {
             if matches!(read_u32_le(record, 0)?, 2 | 3 | 7) {
                 return None;
             }
@@ -162,8 +141,7 @@ pub fn isolated_data(view: Elf64View<'_>, data: &[u8], index: usize) -> Option<R
     let name = view.section_name(section)?;
     if section.section_type() != SHT_PROGBITS
         || section.flags() & (SHF_ALLOC | SHF_WRITE) != SHF_ALLOC | SHF_WRITE
-        || section.flags() & (SHF_EXECINSTR | SHF_MERGE | SHF_TLS | bald_elf_types::SHF_COMPRESSED)
-            != 0
+        || section.flags() & (SHF_EXECINSTR | SHF_MERGE | SHF_TLS | bald_elf_types::SHF_COMPRESSED) != 0
         || !(name == b".data" || name.starts_with(b".data."))
     {
         return None;
@@ -173,10 +151,8 @@ pub fn isolated_data(view: Elf64View<'_>, data: &[u8], index: usize) -> Option<R
         return None;
     }
     let overlaps = |r: &Range<usize>| !r.is_empty() && r.start < range.end && range.start < r.end;
-    let table = view.section_table_offset()
-        ..view
-            .section_table_offset()
-            .checked_add(view.section_table_bytes().len())?;
+    let table =
+        view.section_table_offset()..view.section_table_offset().checked_add(view.section_table_bytes().len())?;
     if range.start < 64 || overlaps(&table) {
         return None;
     }
@@ -188,10 +164,7 @@ pub fn isolated_data(view: Elf64View<'_>, data: &[u8], index: usize) -> Option<R
     }
     for (other, header) in view.sections().enumerate() {
         if other != index
-            && !matches!(
-                header.section_type(),
-                bald_elf_types::SHT_NOBITS | bald_elf_types::SHT_NULL
-            )
+            && !matches!(header.section_type(), bald_elf_types::SHT_NOBITS | bald_elf_types::SHT_NULL)
             && overlaps(&header.file_range(data.len())?)
         {
             return None;

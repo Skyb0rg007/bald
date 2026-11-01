@@ -21,11 +21,7 @@ pub fn read<'a>(
     paths
         .iter()
         .map(|path| {
-            let mut donor = Donor {
-                name: path,
-                properties: Vec::new(),
-                pauth: None,
-            };
+            let mut donor = Donor { name: path, properties: Vec::new(), pauth: None };
             if lld {
                 return Ok(donor);
             }

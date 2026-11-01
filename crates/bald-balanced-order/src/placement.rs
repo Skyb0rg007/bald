@@ -19,12 +19,7 @@ fn fixed(name: &[u8]) -> bool {
         b".eh_frame",
     ]
     .iter()
-    .any(|base| {
-        name == *base
-            || name
-                .strip_prefix(*base)
-                .is_some_and(|suffix| suffix.starts_with(b"."))
-    })
+    .any(|base| name == *base || name.strip_prefix(*base).is_some_and(|suffix| suffix.starts_with(b".")))
 }
 
 pub(super) fn movable(file: &FileRef<'_>, section: usize, output: &OutputSection) -> bool {
@@ -38,10 +33,7 @@ pub(super) fn movable(file: &FileRef<'_>, section: usize, output: &OutputSection
         && !fixed(&output.name)
 }
 
-#[expect(
-    clippy::too_many_arguments,
-    reason = "placement keeps phase state and independent policies explicit"
-)]
+#[expect(clippy::too_many_arguments, reason = "placement keeps phase state and independent policies explicit")]
 #[expect(clippy::wildcard_enum_match_arm)]
 pub fn place(
     wanted: &mut [InputSectionId],
@@ -54,29 +46,14 @@ pub fn place(
     incremental: bool,
 ) -> Result<()> {
     if plans.is_empty() {
-        bald_layout_bin_order::place_first(
-            wanted,
-            files,
-            deletions,
-            placements,
-            outsecs,
-            incremental,
-        );
+        bald_layout_bin_order::place_first(wanted, files, deletions, placements, outsecs, incremental);
         return Ok(());
     }
-    let ranks: FxHashMap<_, _> = wanted
-        .iter()
-        .copied()
-        .enumerate()
-        .map(|(i, s)| (s, i))
-        .collect();
+    let ranks: FxHashMap<_, _> = wanted.iter().copied().enumerate().map(|(i, s)| (s, i)).collect();
     bald_layout_bin_script::order_profile_inputs(files, link_order_inputs, plans, &ranks, |id| {
         let fi = id.file().index();
         let si = id.section().index();
-        placements[fi][si]
-            .out_sec
-            .output_section()
-            .is_some_and(|out| movable(&files[fi], si, &outsecs[out]))
+        placements[fi][si].out_sec.output_section().is_some_and(|out| movable(&files[fi], si, &outsecs[out]))
     })?;
     // The existing script replay owns all offsets, symbols, fill and data sites
     // in planned outputs. Ordinary orphan outputs still use ordinary placement.
@@ -91,35 +68,20 @@ pub fn place(
                 .is_some_and(|out| !planned.contains(&out))
         })
         .collect();
-    bald_layout_bin_order::place_first(
-        &orphans,
-        files,
-        deletions,
-        placements,
-        outsecs,
-        incremental,
-    );
+    bald_layout_bin_order::place_first(&orphans, files, deletions, placements, outsecs, incremental);
     let positions: FxHashMap<_, _> = plans
         .iter()
         .flat_map(|plan| {
-            plan.items
-                .iter()
-                .enumerate()
-                .filter_map(|(i, item)| match item {
-                    bald_layout_script_types::ScriptItem::Input { section, .. } => {
-                        Some((*section, i as u64))
-                    }
-                    _ => None,
-                })
+            plan.items.iter().enumerate().filter_map(|(i, item)| match item {
+                bald_layout_script_types::ScriptItem::Input { section, .. } => Some((*section, i as u64)),
+                _ => None,
+            })
         })
         .collect();
     // The report must describe the constrained order, not the requested rank.
     wanted.sort_by_key(|id| {
         let p = &placements[id.file().index()][id.section().index()];
-        (
-            p.out_sec.output_section(),
-            positions.get(id).copied().unwrap_or(p.offset),
-        )
+        (p.out_sec.output_section(), positions.get(id).copied().unwrap_or(p.offset))
     });
     Ok(())
 }

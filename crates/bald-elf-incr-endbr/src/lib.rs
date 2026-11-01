@@ -41,19 +41,15 @@ pub fn record(cache: CacheRecorder<'_>, sources: Vec<Source<'_>>, session: Optio
         .map(|mut source| {
             let data = source.data;
             source.heads.sort_unstable_by(|a, b| {
-                a.offset
-                    .cmp(&b.offset)
-                    .then_with(|| b.rewritten.cmp(&a.rewritten))
-                    .then_with(|| {
-                        let a = source::full_head(data, a.section, a.value).unwrap_or(false);
-                        let b = source::full_head(data, b.section, b.value).unwrap_or(false);
-                        b.cmp(&a)
-                    })
+                a.offset.cmp(&b.offset).then_with(|| b.rewritten.cmp(&a.rewritten)).then_with(|| {
+                    let a = source::full_head(data, a.section, a.value).unwrap_or(false);
+                    let b = source::full_head(data, b.section, b.value).unwrap_or(false);
+                    b.cmp(&a)
+                })
             });
             source.heads.dedup_by_key(|head| head.offset);
-            let owner = (source.heads.len() > 8)
-                .then(|| source.record.and_then(|r| u32::try_from(r.index()).ok()))
-                .flatten();
+            let owner =
+                (source.heads.len() > 8).then(|| source.record.and_then(|r| u32::try_from(r.index()).ok())).flatten();
             geometry::groups::Source {
                 path: source.path,
                 member: source.member,
@@ -67,18 +63,9 @@ pub fn record(cache: CacheRecorder<'_>, sources: Vec<Source<'_>>, session: Optio
         let members: Vec<_> = group
             .members
             .into_iter()
-            .map(|(name, (heads, references, bindings, owner))| Member {
-                bindings,
-                name,
-                heads,
-                references,
-                owner,
-            })
+            .map(|(name, (heads, references, bindings, owner))| Member { bindings, name, heads, references, owner })
             .collect();
-        session.record(
-            key(generation, group.placement, group.content_hash),
-            &codec::encode(&members),
-        );
+        session.record(key(generation, group.placement, group.content_hash), &codec::encode(&members));
     });
 }
 
@@ -113,19 +100,12 @@ impl Pending {
                 if observed.len() != targets.len() || rewrite.sites.len() != targets.len() {
                     return None;
                 }
-                for ((&(member, head), raw), &(_, enabled)) in
-                    targets.iter().zip(observed).zip(&rewrite.sites)
-                {
-                    update
-                        .members
-                        .get_mut(member)?
-                        .heads
-                        .get_mut(head)?
-                        .rewritten = enabled && *raw == rewrite.kind.pad();
+                for ((&(member, head), raw), &(_, enabled)) in targets.iter().zip(observed).zip(&rewrite.sites) {
+                    update.members.get_mut(member)?.heads.get_mut(head)?.rewritten =
+                        enabled && *raw == rewrite.kind.pad();
                 }
             }
-            self.session
-                .record(update.key, &codec::encode(&update.members));
+            self.session.record(update.key, &codec::encode(&update.members));
         }
         Some(())
     }
@@ -139,9 +119,7 @@ pub fn prepare(
     threading: bool,
     scalar_graph_fixed: bool,
 ) -> Option<Pending> {
-    if tree.get(bald_elf_incr_cet_state::COVERAGE_KEY)?.as_deref()
-        != Some(bald_elf_incr_cet_state::COVERAGE)
-    {
+    if tree.get(bald_elf_incr_cet_state::COVERAGE_KEY)?.as_deref() != Some(bald_elf_incr_cet_state::COVERAGE) {
         return None;
     }
     let loaded = cache.loaded()?;
@@ -160,15 +138,7 @@ pub fn prepare(
     let (pad, nop) = (kind.pad(), kind.nop());
     let mut overrides = bald_elf_incr_cet_state::Overrides::open(&session, tree)?;
     let mut changes = transitions::prepare(
-        transitions::Context {
-            cache,
-            session: &session,
-            image: &image,
-            pad,
-            nop,
-            threading,
-            scalar_graph_fixed,
-        },
+        transitions::Context { cache, session: &session, image: &image, pad, nop, threading, scalar_graph_fixed },
         plan,
         tree,
         &mut overrides,
@@ -185,13 +155,7 @@ pub fn prepare(
             .cache
             .rename
             .as_ref()
-            .and_then(|rename| {
-                rename
-                    .renamed
-                    .iter()
-                    .find(|(_, new)| new == &file.path)
-                    .map(|(old, _)| old.as_str())
-            })
+            .and_then(|rename| rename.renamed.iter().find(|(_, new)| new == &file.path).map(|(old, _)| old.as_str()))
             .unwrap_or(&file.path);
         let placement = geometry::current(cache, old_path, file)?;
         let bytes = session.retained(key(generation, placement.key, hash))?;
@@ -205,9 +169,7 @@ pub fn prepare(
             .filter_map(|section| {
                 let start = section.out_off?;
                 let len = match section.mode {
-                    PatchMode::Window { zero_to, .. } | PatchMode::Gaps { zero_to, .. } => {
-                        section.size.max(zero_to)
-                    }
+                    PatchMode::Window { zero_to, .. } | PatchMode::Gaps { zero_to, .. } => section.size.max(zero_to),
                     PatchMode::Resize { slot, .. } => slot,
                     PatchMode::FieldWrites { .. } => return None,
                 };
@@ -224,13 +186,11 @@ pub fn prepare(
             let last = ranges.partition_point(|range| range.0 < offset.saturating_add(4));
             last != 0 && ranges[last - 1].1 > offset
         };
-        let archived = members.iter().any(|member| {
-            !member.name.is_empty() && member.heads.iter().any(|head| touched(head.offset))
-        });
+        let archived = members
+            .iter()
+            .any(|member| !member.name.is_empty() && member.heads.iter().any(|head| touched(head.offset)));
         let archive = if archived {
-            Some(geometry::members(
-                file.data.get(..usize::try_from(file.input_size).ok()?)?,
-            )?)
+            Some(geometry::members(file.data.get(..usize::try_from(file.input_size).ok()?)?)?)
         } else {
             None
         };
@@ -240,11 +200,8 @@ pub fn prepare(
             if !member.heads.iter().any(|head| touched(head.offset)) {
                 continue;
             }
-            let data = if member.name.is_empty() {
-                &file.data[..]
-            } else {
-                *archive.as_ref()?.get(member.name.as_str())?
-            };
+            let data =
+                if member.name.is_empty() { &file.data[..] } else { *archive.as_ref()?.get(member.name.as_str())? };
             let mut current_states = std::collections::BTreeMap::new();
             if let Some(owner) = member.owner {
                 for &(start, end) in &ranges {
@@ -263,21 +220,14 @@ pub fn prepare(
                     return None;
                 }
                 let state = if member.owner.is_some() {
-                    current_states
-                        .get(&head.offset)
-                        .copied()
-                        .unwrap_or(head.baseline)
+                    current_states.get(&head.offset).copied().unwrap_or(head.baseline)
                 } else {
-                    bald_elf_incr_cet_state::Record::decode(
-                        &tree.get(bald_elf_incr_cet_state::key(head.offset))??,
-                    )?
-                    .current
+                    bald_elf_incr_cet_state::Record::decode(&tree.get(bald_elf_incr_cet_state::key(head.offset))??)?
+                        .current
                 };
                 let at = usize::try_from(head.offset).ok()?;
                 let old = changes.old.get(&head.offset).copied().unwrap_or(state);
-                if old.raw
-                    && image.get(at..at.checked_add(4)?)? != if old.rewritten() { nop } else { pad }
-                {
+                if old.raw && image.get(at..at.checked_add(4)?)? != if old.rewritten() { nop } else { pad } {
                     return None;
                 }
                 if old.rewritten() {
@@ -290,29 +240,18 @@ pub fn prepare(
                 }
                 head.complete = source::full_head(data, head.section, head.value)?;
                 raw_heads.insert(head.offset, (state, head.complete));
-                sites.push((
-                    head.offset,
-                    head.complete && !state.hard && state.count == 0,
-                ));
+                sites.push((head.offset, head.complete && !state.hard && state.count == 0));
                 targets.push((mi, hi));
             }
         }
         let observation = if sites.is_empty() {
             None
         } else {
-            let rewrite = Arc::new(LandingPads {
-                sites,
-                kind,
-                observed: std::sync::OnceLock::new(),
-            });
+            let rewrite = Arc::new(LandingPads { sites, kind, observed: std::sync::OnceLock::new() });
             plan.output.code_rewrites.push(rewrite.clone());
             Some(Observation { rewrite, targets })
         };
-        updates.push(Update {
-            key: key(generation, placement.key, file.new_chash),
-            members,
-            observation,
-        });
+        updates.push(Update { key: key(generation, placement.key, file.new_chash), members, observation });
     }
     let reads = raw_heads.values().filter(|(_, complete)| *complete).count();
     let preview = if reads == 0 {

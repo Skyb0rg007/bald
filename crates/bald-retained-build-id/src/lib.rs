@@ -14,19 +14,14 @@ pub fn supported(file: &File) -> bool {
     let mut stat = std::mem::MaybeUninit::<libc::statfs>::uninit();
     // SAFETY: a live descriptor and writable filesystem-stat result.
     (unsafe {
-        libc::fstatfs(file.as_raw_fd(), stat.as_mut_ptr()) == 0
-            && stat.assume_init().f_type == libc::EXT4_SUPER_MAGIC
+        libc::fstatfs(file.as_raw_fd(), stat.as_mut_ptr()) == 0 && stat.assume_init().f_type == libc::EXT4_SUPER_MAGIC
     }) && file.metadata().is_ok_and(|md| precise(&md))
 }
 fn precise(md: &Metadata) -> bool {
     timestamp_tick(std::time::Duration::from_nanos(change_time_ns(md))).is_zero()
 }
 fn open(path: &Path) -> Option<File> {
-    let file = File::options()
-        .read(true)
-        .custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK)
-        .open(path)
-        .ok()?;
+    let file = File::options().read(true).custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK).open(path).ok()?;
     file.metadata().ok()?.is_file().then_some(file)
 }
 fn side(path: &Path, suffix: &str) -> PathBuf {
@@ -37,24 +32,13 @@ fn side(path: &Path, suffix: &str) -> PathBuf {
 fn cookie(md: &Metadata) -> [u8; 40] {
     let id = metadata_identity(md);
     let mut bytes = [0; 40];
-    for (i, value) in [
-        id.size,
-        id.mtime_ns,
-        id.inode,
-        id.device,
-        change_time_ns(md),
-    ]
-    .into_iter()
-    .enumerate()
-    {
+    for (i, value) in [id.size, id.mtime_ns, id.inode, id.device, change_time_ns(md)].into_iter().enumerate() {
         bytes[i * 8..i * 8 + 8].copy_from_slice(&value.to_le_bytes());
     }
     bytes
 }
 fn source_matches(file: &File, expected: CacheOutputIdentity) -> bool {
-    file.metadata().is_ok_and(|md| {
-        CacheOutputIdentity::of(&md, metadata_identity(&md)) == expected.with_digest(None)
-    })
+    file.metadata().is_ok_and(|md| CacheOutputIdentity::of(&md, metadata_identity(&md)) == expected.with_digest(None))
 }
 fn read<const N: usize>(path: &Path) -> Option<[u8; N]> {
     let mut file = open(path)?;
@@ -112,8 +96,7 @@ fn hash(file: &File, len: u64, digest: bald_input_cache_format::OutputDigest) ->
         }
         let offset = offset as usize;
         let (start, stop) = (at.max(offset), end.min(offset + buffer.len()));
-        start >= stop
-            || buffer[start - offset..stop - offset] == digest.bytes()[start - at..stop - at]
+        start >= stop || buffer[start - offset..stop - offset] == digest.bytes()[start - at..stop - at]
     })
 }
 pub fn refresh(output: &Path, kept: &Path, expected: CacheOutputIdentity) -> bool {
@@ -140,9 +123,7 @@ fn refresh_checked(output: &Path, kept: &Path, expected: CacheOutputIdentity) ->
         return None;
     }
     let mut descriptor = [0; 20];
-    source
-        .read_exact_at(&mut descriptor, digest.build_id_at()?)
-        .ok()?;
+    source.read_exact_at(&mut descriptor, digest.build_id_at()?).ok()?;
     if descriptor != digest.bytes() {
         return None;
     }
@@ -158,13 +139,7 @@ fn refresh_checked(output: &Path, kept: &Path, expected: CacheOutputIdentity) ->
     seal(&source, &snapshot, expected, cookie(&stable), kept)?;
     Some(())
 }
-fn seal(
-    source: &File,
-    snapshot: &File,
-    expected: CacheOutputIdentity,
-    stable: [u8; 40],
-    kept: &Path,
-) -> Option<()> {
+fn seal(source: &File, snapshot: &File, expected: CacheOutputIdentity, stable: [u8; 40], kept: &Path) -> Option<()> {
     if !source_matches(source, expected)
         || cookie(&snapshot.metadata().ok()?) != stable
         || cookie(&open(kept)?.metadata().ok()?) != stable

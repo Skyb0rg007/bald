@@ -68,10 +68,7 @@ pub fn prime_input_sizes(inputs: &[Input]) -> Option<PrimedSizes> {
             }
         });
     }
-    Some(PrimedSizes {
-        start: inputs.as_ptr() as usize,
-        bytes,
-    })
+    Some(PrimedSizes { start: inputs.as_ptr() as usize, bytes })
 }
 
 /// The size of `input`, from `primed` when it priced this input.
@@ -128,13 +125,9 @@ pub fn archive_rescue_estimate(
     let endpoint_bytes = if ESTIMATE_POLICY.endpoints_cover_command(inputs) {
         prefix_raw_bytes
     } else {
-        (inputs - endpoint_inputs..inputs).fold(head_bytes, |total, index| {
-            total.saturating_add(price_input(index))
-        })
+        (inputs - endpoint_inputs..inputs).fold(head_bytes, |total, index| total.saturating_add(price_input(index)))
     };
-    POOL_POLICY
-        .is_byte_large(endpoint_bytes)
-        .then_some(endpoint_bytes)
+    POOL_POLICY.is_byte_large(endpoint_bytes).then_some(endpoint_bytes)
 }
 
 /// Whether a path names a shared library: `libfoo.so` or `libfoo.so.1.2`.
@@ -150,10 +143,7 @@ fn names_shared_library(path: &str) -> bool {
         return true;
     }
     // A versioned name, `libz.so.1.3`: look only within the file name.
-    let name = bytes
-        .iter()
-        .rposition(|&b| b == b'/')
-        .map_or(bytes, |slash| &bytes[slash + 1..]);
+    let name = bytes.iter().rposition(|&b| b == b'/').map_or(bytes, |slash| &bytes[slash + 1..]);
     name.windows(4).any(|window| window == b".so.")
 }
 
@@ -161,10 +151,7 @@ fn names_shared_library(path: &str) -> bool {
 fn object_file(input: &Input) -> bool {
     match &input.kind {
         InputKind::File(path) => !names_shared_library(path),
-        InputKind::ScriptFile(file) => file
-            .path
-            .to_str()
-            .is_some_and(|path| !names_shared_library(path)),
+        InputKind::ScriptFile(file) => file.path.to_str().is_some_and(|path| !names_shared_library(path)),
         InputKind::NativeFile(_) | InputKind::Lib(_) | InputKind::Framework(_) => false,
     }
 }
@@ -174,14 +161,8 @@ pub fn input_bytes_estimate(inputs: &[Input], allow_archive_rescue: bool) -> Inp
     // substantial parallel work. Stop once the policy threshold is decided
     // or the stat budget is exhausted.
     let two_direct_files = inputs.len() == 2
-        && matches!(
-            inputs[0].kind,
-            InputKind::File(_) | InputKind::ScriptFile(_)
-        )
-        && matches!(
-            inputs[1].kind,
-            InputKind::File(_) | InputKind::ScriptFile(_)
-        );
+        && matches!(inputs[0].kind, InputKind::File(_) | InputKind::ScriptFile(_))
+        && matches!(inputs[1].kind, InputKind::File(_) | InputKind::ScriptFile(_));
     // A compiler-driver link can name a handful of tiny objects followed by
     // many dynamic libraries. Each unresolved `-l` is priced at 2 MiB as a
     // search-cost proxy, not object work, so such a link could look
@@ -194,9 +175,7 @@ pub fn input_bytes_estimate(inputs: &[Input], allow_archive_rescue: bool) -> Inp
         let library = match &input.kind {
             InputKind::Lib(_) | InputKind::Framework(_) => true,
             InputKind::File(path) if names_shared_library(path) => true,
-            InputKind::ScriptFile(file) if file.path.to_str().is_some_and(names_shared_library) => {
-                true
-            }
+            InputKind::ScriptFile(file) if file.path.to_str().is_some_and(names_shared_library) => true,
             InputKind::File(_) | InputKind::NativeFile(_) | InputKind::ScriptFile(_) => {
                 direct_files += 1;
                 false
@@ -206,8 +185,7 @@ pub fn input_bytes_estimate(inputs: &[Input], allow_archive_rescue: bool) -> Inp
             dynamic_libraries += 1;
         }
     }
-    let mut small_dynamic_link =
-        is_small_dynamic_link(inputs.len(), direct_files, dynamic_libraries, 0);
+    let mut small_dynamic_link = is_small_dynamic_link(inputs.len(), direct_files, dynamic_libraries, 0);
     let mut direct_file_bytes = 0u64;
     let mut total = 0u64;
     let mut head_bytes = 0u64;
@@ -230,8 +208,7 @@ pub fn input_bytes_estimate(inputs: &[Input], allow_archive_rescue: bool) -> Inp
         if POOL_POLICY.is_byte_large(total) && !small_dynamic_link {
             return InputEstimate {
                 bytes: Some(total),
-                prefer_known_len: bald_performance_policy::input::PRODUCTION
-                    .prefer_known_lengths(total, priced),
+                prefer_known_len: bald_performance_policy::input::PRODUCTION.prefer_known_lengths(total, priced),
                 two_direct_files,
                 small_dynamic_link: false,
             };
@@ -243,8 +220,7 @@ pub fn input_bytes_estimate(inputs: &[Input], allow_archive_rescue: bool) -> Inp
     // Stopped at the cap without deciding: scale the sample to the whole list
     // rather than report a total that is missing most of the inputs.
     let prefix_raw_bytes = total;
-    let prefer_known_len =
-        bald_performance_policy::input::PRODUCTION.prefer_known_lengths(total, priced);
+    let prefer_known_len = bald_performance_policy::input::PRODUCTION.prefer_known_lengths(total, priced);
     if priced > 0 && priced < inputs.len() {
         total = total / priced as u64 * inputs.len() as u64;
     }
@@ -277,13 +253,7 @@ mod tests {
         for path in ["libbig.so", "/usr/lib/libc.so.6", "dir/libz.so.1.3.1"] {
             assert!(names_shared_library(path), "{path}");
         }
-        for path in [
-            "main.o",
-            "libfoo.a",
-            "/tmp/x.so.d/main.o",
-            "crtbeginS.o",
-            "notes.sol",
-        ] {
+        for path in ["main.o", "libfoo.a", "/tmp/x.so.d/main.o", "crtbeginS.o", "notes.sol"] {
             assert!(!names_shared_library(path), "{path}");
         }
     }

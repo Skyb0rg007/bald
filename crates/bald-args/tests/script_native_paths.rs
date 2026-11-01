@@ -14,27 +14,11 @@ fn script_input_kinds_keep_native_byte_identity() {
     let top = dir.join("main.ld");
     let include = dir.join(OsStr::from_bytes(b"include\xff.ld"));
     for program in ["ld", "ld.lld"] {
-        for name in [
-            b"ascii.o".as_slice(),
-            b"unicode\xc3\xa9.o",
-            b"native\xff.o",
-            b"native\xc3.o",
-        ] {
-            let body = [
-                b"INPUT(\"".as_slice(),
-                name,
-                b"\") SECTIONS { .text : { *(.text) } }",
-            ]
-            .concat();
+        for name in [b"ascii.o".as_slice(), b"unicode\xc3\xa9.o", b"native\xff.o", b"native\xc3.o"] {
+            let body = [b"INPUT(\"".as_slice(), name, b"\") SECTIONS { .text : { *(.text) } }"].concat();
             std::fs::write(&include, body).unwrap();
             std::fs::write(&top, b"INCLUDE \"include\xff.ld\"").unwrap();
-            let options = [
-                "-L",
-                dir.to_str().unwrap(),
-                "-T",
-                top.to_str().unwrap(),
-                "entry.o",
-            ];
+            let options = ["-L", dir.to_str().unwrap(), "-T", top.to_str().unwrap(), "entry.o"];
             let ControlFlow::Continue(args) = parse_with_diagnostics_and_program(
                 &Diagnostics::default(),
                 options.into_iter(),
@@ -46,12 +30,10 @@ fn script_input_kinds_keep_native_byte_identity() {
             let native = std::str::from_utf8(name).is_err();
             assert!(
                 args.common.inputs.iter().any(|input| match &input.kind {
-                    InputKind::NativeFile(path) =>
-                        native && path == &PathBuf::from(OsStr::from_bytes(name)),
+                    InputKind::NativeFile(path) => native && path == &PathBuf::from(OsStr::from_bytes(name)),
                     InputKind::File(path) => !native && path.as_bytes() == name,
                     InputKind::ScriptFile(file) =>
-                        file.path.as_os_str().as_bytes() == name
-                            && file.registration.as_os_str().as_bytes() == name,
+                        file.path.as_os_str().as_bytes() == name && file.registration.as_os_str().as_bytes() == name,
                     InputKind::Lib(_) | InputKind::Framework(_) => false,
                 }),
                 "{program}: {name:?}"
@@ -73,19 +55,11 @@ fn exact_native_section_selector_loads_and_retargets_the_native_file() {
     let script = dir.join("selector.ld");
     std::fs::write(&script, b"SECTIONS { .data : { \"native\xff.o\"(.data) } }").unwrap();
     for program in ["ld", "ld.lld"] {
-        let options = [
-            "-L",
-            dir.to_str().unwrap(),
-            "-T",
-            script.to_str().unwrap(),
-            "entry.o",
-        ];
-        let ControlFlow::Continue(args) = parse_with_diagnostics_and_program(
-            &Diagnostics::default(),
-            options.into_iter(),
-            Some(OsStr::new(program)),
-        )
-        .unwrap() else {
+        let options = ["-L", dir.to_str().unwrap(), "-T", script.to_str().unwrap(), "entry.o"];
+        let ControlFlow::Continue(args) =
+            parse_with_diagnostics_and_program(&Diagnostics::default(), options.into_iter(), Some(OsStr::new(program)))
+                .unwrap()
+        else {
             panic!()
         };
         let natives: Vec<_> = args
@@ -108,7 +82,13 @@ fn exact_native_section_selector_loads_and_retargets_the_native_file() {
         } else {
             assert!(natives.is_empty());
         }
-        assert!(!args.common.inputs.iter().any(|input| matches!(&input.kind, InputKind::File(path) if path.as_ref() == decoy.to_str().unwrap())));
+        assert!(
+            !args
+                .common
+                .inputs
+                .iter()
+                .any(|input| matches!(&input.kind, InputKind::File(path) if path.as_ref() == decoy.to_str().unwrap()))
+        );
     }
     std::fs::remove_dir_all(dir).unwrap();
 }

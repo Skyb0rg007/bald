@@ -22,31 +22,16 @@ int main(int argc, char **argv) {
 
 /// Unoptimized, a function has room at its old address for the jump to
 /// where it moves: 9 bytes when the compiler marks it for IBT.
-const FLAGS: &[&str] = &[
-    "-O0",
-    "-fPIE",
-    "-fasynchronous-unwind-tables",
-    "-ffunction-sections",
-    "-fdata-sections",
-];
+const FLAGS: &[&str] = &["-O0", "-fPIE", "-fasynchronous-unwind-tables", "-ffunction-sections", "-fdata-sections"];
 
-const LINK: &[&str] = &[
-    "-pie",
-    "-Wl,--incremental",
-    "-Wl,--gc-sections",
-    "-Wl,--stats",
-    "-Wl,--no-fork",
-];
+const LINK: &[&str] = &["-pie", "-Wl,--incremental", "-Wl,--gc-sections", "-Wl,--stats", "-Wl,--no-fork"];
 
 /// Link the objects (cached, or cold), returning the image and stderr.
 fn link(t: &TestDir, inputs: &[std::path::PathBuf], cold: bool) -> (std::path::PathBuf, String) {
     let image = t.path(if cold { "fresh" } else { "out" });
     let mut command = driver(t, "cc");
     command.args(LINK).arg("-o").arg(&image).args(inputs);
-    command.env(
-        "BALD_CACHE",
-        if cold { "0".into() } else { t.path("cache") },
-    );
+    command.env("BALD_CACHE", if cold { "0".into() } else { t.path("cache") });
     let out = command.output().unwrap();
     assert_success(&out);
     (image, String::from_utf8_lossy(&out.stderr).into_owned())
@@ -77,21 +62,13 @@ fn ld_so_conf_directory_notes_do_not_disable_structural_replacement() {
     }
     let mut t = TestDir::new();
     std::fs::create_dir_all(t.path("sysroot/etc/ld.so.conf.d")).unwrap();
-    std::fs::write(
-        t.path("sysroot/etc/ld.so.conf"),
-        "include ld.so.conf.d/*.conf\n",
-    )
-    .unwrap();
+    std::fs::write(t.path("sysroot/etc/ld.so.conf"), "include ld.so.conf.d/*.conf\n").unwrap();
     // Use the host's runtime files with a private configuration directory.
     for name in ["lib", "lib64", "usr"] {
         std::os::unix::fs::symlink(format!("/{name}"), t.path(&format!("sysroot/{name}"))).unwrap();
     }
     let main = t.obj("main.c", MAIN, FLAGS);
-    let greet = t.obj(
-        "greet.c",
-        "const char *greet(void) { return \"hello\"; }",
-        FLAGS,
-    );
+    let greet = t.obj("greet.c", "const char *greet(void) { return \"hello\"; }", FLAGS);
     let value = t.obj("value.c", "int value(int x) { return x; }", FLAGS);
     let link_private = |t: &TestDir| {
         let mut command = driver(t, "cc");
@@ -109,16 +86,8 @@ fn ld_so_conf_directory_notes_do_not_disable_structural_replacement() {
     link_private(&t);
     let directory = t.path("sysroot/etc/ld.so.conf.d");
     let bytes = std::fs::read(t.path("cache")).unwrap();
-    assert!(
-        bytes
-            .windows(directory.as_os_str().len())
-            .any(|w| w == directory.as_os_str().as_encoded_bytes())
-    );
-    t.obj(
-        "value.c",
-        "int helper(int x) { return x + 7; } int value(int x) { return helper(x); }",
-        FLAGS,
-    );
+    assert!(bytes.windows(directory.as_os_str().len()).any(|w| w == directory.as_os_str().as_encoded_bytes()));
+    t.obj("value.c", "int helper(int x) { return x + 7; } int value(int x) { return helper(x); }", FLAGS);
     let log = link_private(&t);
     assert_eq!(route(&log), "replace", "{log}");
     assert_eq!(stdout(&t.path("out"), &[]), "hello 8\n");
@@ -173,24 +142,10 @@ fn replaced_local_symbols_do_not_become_global_definitions() {
         assert_runs_like_fresh(&t, &inputs, &log, "replace");
     }
     // Existing duplicate hidden locals do not matter until the edit asks for them.
-    t.obj(
-        "lib.c",
-        &lib(
-            "",
-            "return first(x) + second(x) + first(x + 1) + second(x + 2);",
-        ),
-        &flags,
-    );
+    t.obj("lib.c", &lib("", "return first(x) + second(x) + first(x + 1) + second(x + 2);"), &flags);
     let (_, log) = link(&t, &inputs, false);
     assert_runs_like_fresh(&t, &inputs, &log, "replace");
-    t.obj(
-        "lib.c",
-        &lib(
-            "int dupe(int x) { return x * 3; }",
-            "return dupe(x) + first(x) + second(x);",
-        ),
-        &flags,
-    );
+    t.obj("lib.c", &lib("int dupe(int x) { return x * 3; }", "return dupe(x) + first(x) + second(x);"), &flags);
     let (_, log) = link(&t, &inputs, false);
     assert_runs_like_fresh(&t, &inputs, &log, "replace");
 }
@@ -222,12 +177,9 @@ fn repeated_hidden_global_replacements_keep_one_current_definition() {
         t.obj("lib.c", &lib(nops), FLAGS);
         let (_, log) = link(&t, &inputs, false);
         assert_runs_like_fresh(&t, &inputs, &log, "replace");
-        let table =
-            bald_test_support_base::elf_tools::readelf_stdout(&["--syms", "-W"], &t.path("out"));
-        let names: Vec<_> = table
-            .lines()
-            .filter(|line| line.ends_with(" hidden_value") && line.contains("HIDDEN"))
-            .collect();
+        let table = bald_test_support_base::elf_tools::readelf_stdout(&["--syms", "-W"], &t.path("out"));
+        let names: Vec<_> =
+            table.lines().filter(|line| line.ends_with(" hidden_value") && line.contains("HIDDEN")).collect();
         assert_eq!(names.len(), 1, "{table}");
     }
 }
@@ -300,11 +252,7 @@ fn edits_a_re_placing_patch_cannot_place_link_in_full() {
     // an import rebuilds the dynamic symbol table with a full link.
     for (edit, flags, verdict) in [
         // A global nothing else uses goes away.
-        (
-            format!("int value(int x) {{ return x + 2; }}\n{greet}"),
-            FLAGS,
-            "replace",
-        ),
+        (format!("int value(int x) {{ return x + 2; }}\n{greet}"), FLAGS, "replace"),
         (base.clone(), FLAGS, "replace"),
         // A new import needs a full link's dynamic symbols.
         (
@@ -363,11 +311,8 @@ fn an_unchanged_object_can_keep_an_import_the_edit_stops_using() {
         "#include <stdio.h>\n#include <stdlib.h>\nint value(int);\nint main(int argc, char **argv) { printf(\"%d %d\\n\", getenv(\"BALD_UNSET\") != 0, value(argc)); }\n",
         FLAGS,
     );
-    let lib = t.obj(
-        "lib.c",
-        "#include <stdlib.h>\nint value(int x) { return x + (getenv(\"BALD_UNSET\") != 0); }\n",
-        FLAGS,
-    );
+    let lib =
+        t.obj("lib.c", "#include <stdlib.h>\nint value(int x) { return x + (getenv(\"BALD_UNSET\") != 0); }\n", FLAGS);
     let inputs = [main, lib];
     link(&t, &inputs, false);
     t.obj("lib.c", "int value(int x) { return x * 7 + 3; }\n", FLAGS);
@@ -378,22 +323,8 @@ fn an_unchanged_object_can_keep_an_import_the_edit_stops_using() {
 /// What gdb says at a breakpoint on line `line` of `lib.c`.
 fn gdb(image: &std::path::Path, line: usize) -> String {
     let out = Command::new("gdb")
-        .args([
-            "-batch",
-            "-nx",
-            "-ex",
-            &format!("break lib.c:{line}"),
-            "-ex",
-            "run",
-        ])
-        .args([
-            "-ex",
-            "bt",
-            "-ex",
-            "info functions deep",
-            "-ex",
-            "info functions value",
-        ])
+        .args(["-batch", "-nx", "-ex", &format!("break lib.c:{line}"), "-ex", "run"])
+        .args(["-ex", "bt", "-ex", "info functions deep", "-ex", "info functions value"])
         .arg(image)
         .env("DEBUGINFOD_URLS", "")
         .output()
@@ -433,16 +364,8 @@ const char *greet(void) { return "hello there"; }
         assert_runs_like_fresh(&t, &inputs, &log, "replace");
         // A debugger sees the edit's functions and lines, once each.
         let lines: Vec<&str> = edit.lines().collect();
-        let start = lines
-            .iter()
-            .position(|l| l.starts_with("int value"))
-            .unwrap();
-        let line = start
-            + lines[start..]
-                .iter()
-                .position(|l| l.contains("return"))
-                .unwrap()
-            + 1;
+        let start = lines.iter().position(|l| l.starts_with("int value")).unwrap();
+        let line = start + lines[start..].iter().position(|l| l.contains("return")).unwrap() + 1;
         let seen = gdb(&image, line);
         assert!(seen.contains("#0  value (x="), "{n}: {seen}");
         assert!(seen.contains(&format!("lib.c:{line}\n")), "{n}: {seen}");
@@ -451,10 +374,7 @@ const char *greet(void) { return "hello there"; }
         assert_eq!(seen.contains("static int deep"), n % 2 == 1, "{n}: {seen}");
         // Its DWARF is as sound as a fresh link's.
         let errors = |image: &std::path::Path| {
-            let dump = Command::new("llvm-dwarfdump")
-                .arg("--verify")
-                .arg(image)
-                .output();
+            let dump = Command::new("llvm-dwarfdump").arg("--verify").arg(image).output();
             dump.map(|d| String::from_utf8_lossy(&d.stdout).matches("error:").count())
         };
         if let (Ok(patched), Ok(fresh)) = (errors(&image), errors(&t.path("fresh"))) {
@@ -471,26 +391,14 @@ fn a_new_global_another_changed_object_calls_is_kept() {
     let mut t = TestDir::new();
     let main = t.obj("main.c", MAIN, FLAGS);
     let greet = "const char *greet(void) { return \"hi\"; }\n";
-    let lib = t.obj(
-        "lib.c",
-        &format!("int value(int x) {{ return x; }}\n{greet}"),
-        FLAGS,
-    );
+    let lib = t.obj("lib.c", &format!("int value(int x) {{ return x; }}\n{greet}"), FLAGS);
     let helper = t.obj("helper.c", "int unused(void) { return 0; }\n", FLAGS);
     let inputs = [main, lib, helper];
     assert_eq!(route(&link(&t, &inputs, false).1), "full");
     // One edit: the helper gains a function nothing else in it uses, which
     // the other object now calls.
-    t.obj(
-        "helper.c",
-        "int unused(void) { return 0; }\nint twice(int x) { return 2 * x; }\n",
-        FLAGS,
-    );
-    t.obj(
-        "lib.c",
-        &format!("int twice(int);\nint value(int x) {{ return twice(x) + 1; }}\n{greet}"),
-        FLAGS,
-    );
+    t.obj("helper.c", "int unused(void) { return 0; }\nint twice(int x) { return 2 * x; }\n", FLAGS);
+    t.obj("lib.c", &format!("int twice(int);\nint value(int x) {{ return twice(x) + 1; }}\n{greet}"), FLAGS);
     let (_, log) = link(&t, &inputs, false);
     assert_runs_like_fresh(&t, &inputs, &log, "replace");
 }
@@ -523,15 +431,15 @@ fn names_keep_their_addresses_across_changed_objects() {
     assert_eq!(route(&link(&t, &inputs, false).1), "full");
     // `value` moves from one changed object to another.
     t.obj("lib.c", greet, FLAGS);
-    t.obj(
-        "other.c",
-        &format!("int other(void) {{ return 1; }}\n{value}"),
-        FLAGS,
-    );
+    t.obj("other.c", &format!("int other(void) {{ return 1; }}\n{value}"), FLAGS);
     let (_, log) = link(&t, &inputs, false);
     assert_runs_like_fresh(&t, &inputs, &log, "replace");
     // A changed object calls what an unchanged one defines and nothing used.
-    t.obj("lib.c", "int helper(int);\nconst char *greet(void) { return helper(2) ? \"counted\" : \"not counted\"; }\n", FLAGS);
+    t.obj(
+        "lib.c",
+        "int helper(int);\nconst char *greet(void) { return helper(2) ? \"counted\" : \"not counted\"; }\n",
+        FLAGS,
+    );
     let (_, log) = link(&t, &inputs, false);
     assert_runs_like_fresh(&t, &inputs, &log, "replace");
 }
@@ -574,11 +482,7 @@ fn rlib_members_that_come_and_go_are_re_placed() {
     let (_, log) = link(&t, &inputs, false);
     assert_runs_like_fresh(&t, &inputs, &log, "replace");
     // `g` calls a function only a new unit defines.
-    t.obj(
-        "b.c",
-        "int h(int);\nint g(int x) { return h(x) + 7; }\n",
-        FLAGS,
-    );
+    t.obj("b.c", "int h(int);\nint g(int x) { return h(x) + 7; }\n", FLAGS);
     t.obj("d.c", "int h(int x) { return x * x; }\n", FLAGS);
     pack(&t, &["lib.rmeta", "b.o", "c.o", "d.o"]);
     let (_, log) = link(&t, &inputs, false);
@@ -597,46 +501,25 @@ fn rebuilt_archives_keep_identically_named_units_separate() {
     let archives = [t.path("libfirst.rlib"), t.path("libsecond.rlib")];
     let inputs = [main, archives[0].clone(), archives[1].clone()];
     for (edit, session) in ["aaaaaaa", "bbbbbbb", "ccccccc"].iter().enumerate() {
-        t.obj(
-            "first.c",
-            &format!("int value(int x) {{ return x * {} + 1; }}\n", edit + 3),
-            FLAGS,
-        );
-        t.obj(
-            "second.c",
-            &format!("const char *greet(void) {{ return \"edit {edit}\"; }}\n"),
-            FLAGS,
-        );
+        t.obj("first.c", &format!("int value(int x) {{ return x * {} + 1; }}\n", edit + 3), FLAGS);
+        t.obj("second.c", &format!("const char *greet(void) {{ return \"edit {edit}\"; }}\n"), FLAGS);
         for (index, source) in ["first.o", "second.o"].iter().enumerate() {
             let directory = t.path(&format!("archive{index}"));
             std::fs::create_dir_all(&directory).unwrap();
             // Both archives deliberately use the same codegen-unit name.
             // Move one definition out of that unit and then back. Removal
             // must retain the other archive's identically named unit.
-            let unit = if index == 0 && edit == 1 {
-                "moved"
-            } else {
-                "unit"
-            };
+            let unit = if index == 0 && edit == 1 { "moved" } else { "unit" };
             let member = directory.join(format!("crate-hash.{unit}.{session}.rcgu.o"));
             std::fs::copy(t.path(source), &member).unwrap();
             let _ = std::fs::remove_file(&archives[index]);
             output_ok(
-                Command::new("ar")
-                    .arg("rcs")
-                    .arg(&archives[index])
-                    .arg(t.path("lib.rmeta"))
-                    .arg(member),
+                Command::new("ar").arg("rcs").arg(&archives[index]).arg(t.path("lib.rmeta")).arg(member),
                 "pack renamed archive unit",
             );
         }
         let (_, log) = link(&t, &inputs, false);
-        assert_runs_like_fresh(
-            &t,
-            &inputs,
-            &log,
-            if edit == 0 { "full" } else { "replace" },
-        );
+        assert_runs_like_fresh(&t, &inputs, &log, if edit == 0 { "full" } else { "replace" });
     }
 }
 
@@ -652,19 +535,12 @@ fn edited_archive_members_are_re_placed() {
     let pack = |t: &TestDir| {
         let _ = std::fs::remove_file(&archive);
         output_ok(
-            Command::new("ar")
-                .arg("rcs")
-                .arg(&archive)
-                .arg(t.path("lib.o"))
-                .arg(t.path("other.o")),
+            Command::new("ar").arg("rcs").arg(&archive).arg(t.path("lib.o")).arg(t.path("other.o")),
             "pack archive",
         );
     };
     let inputs = [main, archive.clone()];
-    for (n, body) in ["x * 3 + 1", "x * 5 + 2 + (x > 1 ? 7 : 0)", "x * 3 + 1"]
-        .iter()
-        .enumerate()
-    {
+    for (n, body) in ["x * 3 + 1", "x * 5 + 2 + (x > 1 ? 7 : 0)", "x * 3 + 1"].iter().enumerate() {
         t.obj(
             "lib.c",
             &format!(
@@ -711,11 +587,7 @@ fn a_binary_crates_codegen_units_come_and_go() {
     let inputs = build(
         &mut t,
         "aaaaaaa",
-        &[
-            ("main", main),
-            ("unita", "int f(int x) { return x * 5; }\n"),
-            ("unitb", "int g(int x) { return x + 7; }\n"),
-        ],
+        &[("main", main), ("unita", "int f(int x) { return x * 5; }\n"), ("unitb", "int g(int x) { return x + 7; }\n")],
     );
     assert_eq!(route(&link(&t, &inputs, false).1), "full");
     // `g` calls a function in a unit that is new.
@@ -738,10 +610,7 @@ fn a_binary_crates_codegen_units_come_and_go() {
         &[
             ("main", main),
             ("unitb", "int h(int);\nint g(int x) { return h(x) + 7; }\n"),
-            (
-                "unitc",
-                "int h(int x) { return x * x; }\nint f(int x) { return x * 6 + 1; }\n",
-            ),
+            ("unitc", "int h(int x) { return x * x; }\nint f(int x) { return x * 6 + 1; }\n"),
         ],
     );
     let (_, log) = link(&t, &inputs, false);
@@ -753,10 +622,7 @@ fn a_binary_crates_codegen_units_come_and_go() {
         &[
             ("main", main),
             ("unitb", "int h(int);\nint g(int x) { return h(x) + 9; }\n"),
-            (
-                "unitc",
-                "int h(int x) { return x * x; }\nint f(int x) { return x * 6 + 1; }\n",
-            ),
+            ("unitc", "int h(int x) { return x * x; }\nint f(int x) { return x * 6 + 1; }\n"),
         ],
     );
     let (_, log) = link(&t, &inputs, false);
@@ -772,33 +638,17 @@ fn newly_reached_providers_form_a_transitive_closure() {
     }
     let mut t = TestDir::new();
     let main = t.obj("main.c", MAIN, FLAGS);
-    let first = t.obj(
-        "first.c",
-        "int second(int); int first(int x) { return second(x) + 3; }\n",
-        FLAGS,
-    );
+    let first = t.obj("first.c", "int second(int); int first(int x) { return second(x) + 3; }\n", FLAGS);
     let second = t.obj("second.c", "int second(int x) { return x * 7; }\n", FLAGS);
     let greet = "const char *greet(void) { return \"hi\"; }\n";
-    t.obj(
-        "lib.c",
-        &format!("int value(int x) {{ return x; }}\n{greet}"),
-        FLAGS,
-    );
+    t.obj("lib.c", &format!("int value(int x) {{ return x; }}\n{greet}"), FLAGS);
     let inputs = [main, t.path("lib.o"), first, second];
     assert_eq!(route(&link(&t, &inputs, false).1), "full");
-    t.obj(
-        "lib.c",
-        &format!("int first(int); int value(int x) {{ return first(x); }}\n{greet}"),
-        FLAGS,
-    );
+    t.obj("lib.c", &format!("int first(int); int value(int x) {{ return first(x); }}\n{greet}"), FLAGS);
     let (_, log) = link(&t, &inputs, false);
     assert_runs_like_fresh(&t, &inputs, &log, "replace");
     // Both providers are now in the image: this edit needs no provider walk.
-    t.obj(
-        "lib.c",
-        &format!("int second(int); int value(int x) {{ return second(x) + 1; }}\n{greet}"),
-        FLAGS,
-    );
+    t.obj("lib.c", &format!("int second(int); int value(int x) {{ return second(x) + 1; }}\n{greet}"), FLAGS);
     let (_, log) = link(&t, &inputs, false);
     assert_runs_like_fresh(&t, &inputs, &log, "replace");
 }
@@ -821,18 +671,10 @@ fn an_unchanged_objects_dropped_data_is_added() {
         FLAGS,
     );
     let greet = "const char *greet(void) { return \"hi\"; }\n";
-    t.obj(
-        "lib.c",
-        &format!("int value(int x) {{ return x; }}\n{greet}"),
-        FLAGS,
-    );
+    t.obj("lib.c", &format!("int value(int x) {{ return x; }}\n{greet}"), FLAGS);
     let inputs = [main, t.path("lib.o"), util];
     assert_eq!(route(&link(&t, &inputs, false).1), "full");
-    t.obj(
-        "lib.c",
-        &format!("int bump(int);\nint value(int x) {{ bump(x); return bump(x); }}\n{greet}"),
-        FLAGS,
-    );
+    t.obj("lib.c", &format!("int bump(int);\nint value(int x) {{ bump(x); return bump(x); }}\n{greet}"), FLAGS);
     let (_, log) = link(&t, &inputs, false);
     assert_runs_like_fresh(&t, &inputs, &log, "replace");
     // A dead new function's reference must not make the missing BSS live.
@@ -850,10 +692,7 @@ fn an_unchanged_objects_dropped_data_is_added() {
         FLAGS,
     );
     let (_, log) = link(&t, &inputs, false);
-    assert!(
-        log.contains("zero-filled") || log.contains("writable data would be added"),
-        "{log}"
-    );
+    assert!(log.contains("zero-filled") || log.contains("writable data would be added"), "{log}");
     assert!(log.contains("early writable-data refusal"), "{log}");
     assert_runs_like_fresh(&t, &inputs, &log, "full");
 }
@@ -868,11 +707,7 @@ fn a_dropped_definition_used_only_by_dropped_code_is_re_placed() {
     }
     let mut t = TestDir::new();
     let main = t.obj("main.c", MAIN, FLAGS);
-    let user = t.obj(
-        "user.c",
-        "int spare(int);\nint unused_caller(int x) { return spare(x) * 2; }\n",
-        FLAGS,
-    );
+    let user = t.obj("user.c", "int spare(int);\nint unused_caller(int x) { return spare(x) * 2; }\n", FLAGS);
     let lib = |body: &str| {
         format!(
             "int spare(int x) {{ return x - 1; }}\nint value(int x) {{ {body} }}\n\
@@ -882,11 +717,7 @@ fn a_dropped_definition_used_only_by_dropped_code_is_re_placed() {
     t.obj("lib.c", &lib("return x * 3;"), FLAGS);
     let inputs = [main, t.path("lib.o"), user];
     assert_eq!(route(&link(&t, &inputs, false).1), "full");
-    t.obj(
-        "lib.c",
-        &lib("static int calls = 1; calls += x; return calls * 3;"),
-        FLAGS,
-    );
+    t.obj("lib.c", &lib("static int calls = 1; calls += x; return calls * 3;"), FLAGS);
     let (_, log) = link(&t, &inputs, false);
     assert_runs_like_fresh(&t, &inputs, &log, "replace");
 }
@@ -906,18 +737,12 @@ fn a_new_copy_of_a_comdat_function_is_re_placed() {
         std::fs::write(&src, source).unwrap();
         let object = src.with_extension("o");
         let mut command = Command::new("c++");
-        command
-            .args(FLAGS)
-            .args(["-fno-exceptions", "-fno-rtti", "-c", "-o"]);
+        command.args(FLAGS).args(["-fno-exceptions", "-fno-rtti", "-c", "-o"]);
         output_ok(command.arg(&object).arg(&src), "compile C++");
         object
     };
     let twice = "inline int twice(int x) { return 2 * x + 1; }\n";
-    let helper = cxx(
-        &t,
-        "helper.cc",
-        &format!("{twice}extern \"C\" int helped(int x) {{ return twice(x); }}\n"),
-    );
+    let helper = cxx(&t, "helper.cc", &format!("{twice}extern \"C\" int helped(int x) {{ return twice(x); }}\n"));
     let lib = |value: &str| {
         format!(
             "{twice}extern \"C\" int helped(int);\nextern \"C\" int value(int x) {{ {value} }}\n\
@@ -926,11 +751,7 @@ fn a_new_copy_of_a_comdat_function_is_re_placed() {
     };
     let inputs = [main, cxx(&t, "lib.cc", &lib("return helped(x);")), helper];
     assert_eq!(route(&link(&t, &inputs, false).1), "full");
-    cxx(
-        &t,
-        "lib.cc",
-        &lib("static int calls = 1; calls += x; return helped(x) + twice(calls);"),
-    );
+    cxx(&t, "lib.cc", &lib("static int calls = 1; calls += x; return helped(x) + twice(calls);"));
     let (_, log) = link(&t, &inputs, false);
     assert_runs_like_fresh(&t, &inputs, &log, "replace");
 }
@@ -946,11 +767,7 @@ fn an_identical_weak_copy_is_re_placed() {
     let mut t = TestDir::new();
     let main = t.obj("main.c", MAIN, FLAGS);
     let tag = "__attribute__((weak)) const char tag[8] = \"shared!\";\n";
-    let helper = t.obj(
-        "helper.c",
-        &format!("{tag}const char *helped(void) {{ return tag; }}\n"),
-        FLAGS,
-    );
+    let helper = t.obj("helper.c", &format!("{tag}const char *helped(void) {{ return tag; }}\n"), FLAGS);
     let lib = |extra: &str, body: &str| {
         format!(
             "{extra}const char *helped(void);\nint value(int x) {{ {body} }}\n\
@@ -960,14 +777,7 @@ fn an_identical_weak_copy_is_re_placed() {
     t.obj("lib.c", &lib("", "return x;"), FLAGS);
     let inputs = [main, t.path("lib.o"), helper];
     assert_eq!(route(&link(&t, &inputs, false).1), "full");
-    t.obj(
-        "lib.c",
-        &lib(
-            tag,
-            "static int calls = 1; calls += x; return calls + tag[0];",
-        ),
-        FLAGS,
-    );
+    t.obj("lib.c", &lib(tag, "static int calls = 1; calls += x; return calls + tag[0];"), FLAGS);
     let (_, log) = link(&t, &inputs, false);
     assert_runs_like_fresh(&t, &inputs, &log, "replace");
 }
@@ -987,22 +797,16 @@ fn a_dropped_comdat_copy_is_no_lost_archive_demand() {
         std::fs::write(&src, source).unwrap();
         let object = src.with_extension("o");
         let mut command = Command::new("c++");
-        command
-            .args(FLAGS)
-            .args(["-fno-exceptions", "-fno-rtti", "-c", "-o"]);
+        command.args(FLAGS).args(["-fno-exceptions", "-fno-rtti", "-c", "-o"]);
         output_ok(command.arg(&object).arg(&src), "compile C++");
         object
     };
     let twice = "inline int twice(int x) { return 2 * x + 1; }\n";
-    let copy =
-        |name: &str| format!("{twice}extern \"C\" int {name}(int x) {{ return twice(x); }}\n");
+    let copy = |name: &str| format!("{twice}extern \"C\" int {name}(int x) {{ return twice(x); }}\n");
     let first = cxx(&t, "first.cc", &copy("first"));
     let member = cxx(&t, "h.cc", &copy("helped"));
     let archive = t.path("libh.a");
-    output_ok(
-        Command::new("ar").arg("rcs").arg(&archive).arg(member),
-        "pack the archive",
-    );
+    output_ok(Command::new("ar").arg("rcs").arg(&archive).arg(member), "pack the archive");
     let lib = |value: &str| {
         format!(
             "{twice}extern \"C\" int helped(int), first(int);\n\
@@ -1010,18 +814,10 @@ fn a_dropped_comdat_copy_is_no_lost_archive_demand() {
              extern \"C\" const char *greet(void) {{ return \"hi\"; }}\n"
         )
     };
-    let lib_object = cxx(
-        &t,
-        "lib.cc",
-        &lib("return first(x) + helped(x) + twice(x);"),
-    );
+    let lib_object = cxx(&t, "lib.cc", &lib("return first(x) + helped(x) + twice(x);"));
     let inputs = [main, first, lib_object, archive];
     assert_eq!(route(&link(&t, &inputs, false).1), "full");
-    cxx(
-        &t,
-        "lib.cc",
-        &lib("static int calls = 1; calls += x; return first(x) + helped(calls);"),
-    );
+    cxx(&t, "lib.cc", &lib("static int calls = 1; calls += x; return first(x) + helped(calls);"));
     let (_, log) = link(&t, &inputs, false);
     assert_runs_like_fresh(&t, &inputs, &log, "replace");
 }
@@ -1036,28 +832,15 @@ fn a_member_still_demanded_stays_selected() {
     }
     let mut t = TestDir::new();
     let main = t.obj("main.c", MAIN, FLAGS);
-    let member = t.obj(
-        "m.c",
-        "int first(int x) { return x + 11; }\nint second(int x) { return x * 13; }\n",
-        FLAGS,
-    );
+    let member = t.obj("m.c", "int first(int x) { return x + 11; }\nint second(int x) { return x * 13; }\n", FLAGS);
     let archive = t.path("libm1.a");
-    output_ok(
-        Command::new("ar").arg("rcs").arg(&archive).arg(member),
-        "pack the archive",
-    );
+    output_ok(Command::new("ar").arg("rcs").arg(&archive).arg(member), "pack the archive");
     // An unselected competitor in another input must not move ahead of the
     // selected provider when the shelf collects archives on different workers.
-    let competitor = t.obj(
-        "competitor.c",
-        "int first(int x) { return x + 99; }\nint second(int x) { return x * 77; }\n",
-        FLAGS,
-    );
+    let competitor =
+        t.obj("competitor.c", "int first(int x) { return x + 99; }\nint second(int x) { return x * 77; }\n", FLAGS);
     let other = t.path("libm2.a");
-    output_ok(
-        Command::new("ar").arg("rcs").arg(&other).arg(competitor),
-        "pack the competing archive",
-    );
+    output_ok(Command::new("ar").arg("rcs").arg(&other).arg(competitor), "pack the competing archive");
     let lib = |body: &str| {
         format!(
             "int first(int), second(int);\nint value(int x) {{ {body} }}\n\
@@ -1068,32 +851,17 @@ fn a_member_still_demanded_stays_selected() {
     let inputs = [main, t.path("lib.o"), archive, other];
     assert_eq!(route(&link(&t, &inputs, false).1), "full");
     // Establish saved undefined names before testing a removed demand.
-    t.obj(
-        "lib.c",
-        &lib("static int calls = 1; calls += x; return first(calls) + second(calls);"),
-        FLAGS,
-    );
+    t.obj("lib.c", &lib("static int calls = 1; calls += x; return first(calls) + second(calls);"), FLAGS);
     let (_, log) = link(&t, &inputs, false);
     assert_runs_like_fresh(&t, &inputs, &log, "replace");
-    t.obj(
-        "lib.c",
-        &lib("static int calls = 1; calls += x; return second(calls);"),
-        FLAGS,
-    );
+    t.obj("lib.c", &lib("static int calls = 1; calls += x; return second(calls);"), FLAGS);
     let (_, log) = link(&t, &inputs, false);
     assert_runs_like_fresh(&t, &inputs, &log, "replace");
     // Losing the final demand uses the same refusal before member fingerprints.
-    t.obj(
-        "lib.c",
-        &lib("static int calls = 1; calls += x; return calls;"),
-        FLAGS,
-    );
+    t.obj("lib.c", &lib("static int calls = 1; calls += x; return calls;"), FLAGS);
     let (_, log) = link(&t, &inputs, false);
     assert_runs_like_fresh(&t, &inputs, &log, "full");
-    assert!(
-        log.contains("no longer demands its selected archive member"),
-        "{log}"
-    );
+    assert!(log.contains("no longer demands its selected archive member"), "{log}");
     assert!(!log.contains("bald: replace-inputs:"), "{log}");
 }
 
@@ -1113,38 +881,24 @@ fn refused_restored_output_rebuilds_on_a_fresh_inode_and_rearms() {
         std::fs::rename(main, &rustc_main).unwrap();
         let member = t.obj("m.c", "int helped(int x) { return x * 7; }", FLAGS);
         let archive = t.path("libhelp.a");
-        output_ok(
-            Command::new("ar").arg("rcs").arg(&archive).arg(member),
-            "pack helper",
-        );
+        output_ok(Command::new("ar").arg("rcs").arg(&archive).arg(member), "pack helper");
         let lib = |body: &str| {
-            format!(
-                "int helped(int); int value(int x) {{ {body} }} const char *greet(void) {{ return \"hi\"; }}"
-            )
+            format!("int helped(int); int value(int x) {{ {body} }} const char *greet(void) {{ return \"hi\"; }}")
         };
         t.obj("lib.c", &lib("return helped(x);"), FLAGS);
         let inputs = [rustc_main, t.path("lib.o"), archive];
         assert_eq!(route(&link(&t, &inputs, false).1), "full");
-        t.obj(
-            "lib.c",
-            &lib("volatile int y = x + 3; return helped(y);"),
-            FLAGS,
-        );
+        t.obj("lib.c", &lib("volatile int y = x + 3; return helped(y);"), FLAGS);
         let (_, log) = link(&t, &inputs, false);
         assert_runs_like_fresh(&t, &inputs, &log, "replace");
-        let previous = std::fs::metadata(t.path(if unlink { "cache.output" } else { "out" }))
-            .unwrap()
-            .ino();
+        let previous = std::fs::metadata(t.path(if unlink { "cache.output" } else { "out" })).unwrap().ino();
         if unlink {
             std::fs::remove_file(t.path("out")).unwrap();
         }
         t.obj("lib.c", &lib("return x + 9;"), FLAGS);
         let (image, log) = link(&t, &inputs, false);
         assert_runs_like_fresh(&t, &inputs, &log, "full");
-        assert!(
-            log.contains("no longer demands its selected archive member"),
-            "{log}"
-        );
+        assert!(log.contains("no longer demands its selected archive member"), "{log}");
         assert_eq!(std::fs::metadata(&image).unwrap().ino() != previous, unlink);
         std::fs::remove_file(&image).unwrap();
         let (_, log) = link(&t, &inputs, false);
@@ -1184,67 +938,33 @@ int main(int argc, char **argv) {
              const char *greet(void) {{ return \"hi\"; }}\n"
         )
     };
-    for model in [
-        "global-dynamic",
-        "local-dynamic",
-        "initial-exec",
-        "local-exec",
-    ] {
+    for model in ["global-dynamic", "local-dynamic", "initial-exec", "local-exec"] {
         let mut t = TestDir::new();
         let flag = format!("-ftls-model={model}");
         let flags: Vec<&str> = FLAGS.iter().copied().chain(["-fPIC", &flag]).collect();
         let main = t.obj("main.c", main, &flags);
-        let helper = t.obj(
-            "helper.c",
-            "extern __thread int counter;\nint helped(int x) { return counter + x; }\n",
-            &flags,
-        );
-        t.obj(
-            "lib.c",
-            &lib(
-                "counter += x; zeroed += 2; return helped(counter) * 10 + zeroed;",
-                "",
-            ),
-            &flags,
-        );
+        let helper =
+            t.obj("helper.c", "extern __thread int counter;\nint helped(int x) { return counter + x; }\n", &flags);
+        t.obj("lib.c", &lib("counter += x; zeroed += 2; return helped(counter) * 10 + zeroed;", ""), &flags);
         let inputs = [main, t.path("lib.o"), helper];
         let mut command = driver(&t, "cc");
-        command
-            .args(LINK)
-            .arg("-pthread")
-            .arg("-o")
-            .arg(t.path("out"))
-            .args(&inputs);
+        command.args(LINK).arg("-pthread").arg("-o").arg(t.path("out")).args(&inputs);
         command.env("BALD_CACHE", t.path("cache"));
         let out = command.output().unwrap();
         assert_success(&out);
         assert_eq!(route(&String::from_utf8_lossy(&out.stderr)), "full");
         let relink = |t: &TestDir| {
             let mut command = driver(t, "cc");
-            command
-                .args(LINK)
-                .arg("-pthread")
-                .arg("-o")
-                .arg(t.path("out"))
-                .args(&inputs);
+            command.args(LINK).arg("-pthread").arg("-o").arg(t.path("out")).args(&inputs);
             command.env("BALD_CACHE", t.path("cache"));
             let out = command.output().unwrap();
             assert_success(&out);
             let mut fresh = driver(t, "cc");
-            fresh
-                .args(LINK)
-                .arg("-pthread")
-                .arg("-o")
-                .arg(t.path("fresh"))
-                .args(&inputs);
+            fresh.args(LINK).arg("-pthread").arg("-o").arg(t.path("fresh")).args(&inputs);
             fresh.env("BALD_CACHE", "0");
             assert_success(&fresh.output().unwrap());
             for args in [&[][..], &["a", "b"]] {
-                assert_eq!(
-                    stdout(&t.path("out"), args),
-                    stdout(&t.path("fresh"), args),
-                    "{model}"
-                );
+                assert_eq!(stdout(&t.path("out"), args), stdout(&t.path("fresh"), args), "{model}");
             }
             String::from_utf8_lossy(&out.stderr).into_owned()
         };
@@ -1261,10 +981,7 @@ int main(int argc, char **argv) {
         assert_eq!(route(&log), "replace", "{model}: {log}");
         t.obj(
             "lib.c",
-            &lib(
-                "extra += x; counter += x; return helped(counter) + extra;",
-                "__thread int extra = 9;\n",
-            ),
+            &lib("extra += x; counter += x; return helped(counter) + extra;", "__thread int extra = 9;\n"),
             &flags,
         );
         let log = relink(&t);
@@ -1281,15 +998,10 @@ fn replaced_bss_and_tls_symbols_describe_current_storage() {
         let tls = mode != 0;
         let initializer = if mode == 2 { "={1}" } else { "" };
         let mut t = TestDir::new();
-        let main = t.obj(
-            "main.c",
-            "int fa(int); int main(void){return fa(3)==0;}",
-            FLAGS,
-        );
+        let main = t.obj("main.c", "int fa(int); int main(void){return fa(3)==0;}", FLAGS);
         let qualifier = if tls { "__thread" } else { "static" };
-        let initial = format!(
-            "{qualifier} int counter[4]{initializer}; int fa(int x){{counter[x&3]+=x; return counter[x&3];}}"
-        );
+        let initial =
+            format!("{qualifier} int counter[4]{initializer}; int fa(int x){{counter[x&3]+=x; return counter[x&3];}}");
         let object = t.obj("a.c", &initial, FLAGS);
         let inputs = [main, object];
         link(&t, &inputs, false);
@@ -1301,21 +1013,10 @@ fn replaced_bss_and_tls_symbols_describe_current_storage() {
             let (image, log) = link(&t, &inputs, false);
             assert_eq!(route(&log), "replace", "{log}");
             let symbols = bald_test_support_base::elf_tools::readelf_stdout(&["-sW"], &image);
-            let entries: Vec<_> = symbols
-                .lines()
-                .filter(|line| line.split_whitespace().last() == Some("counter"))
-                .collect();
+            let entries: Vec<_> =
+                symbols.lines().filter(|line| line.split_whitespace().last() == Some("counter")).collect();
             assert_eq!(entries.len(), 1, "{symbols}");
-            assert_eq!(
-                entries[0]
-                    .split_whitespace()
-                    .nth(2)
-                    .unwrap()
-                    .parse::<usize>()
-                    .unwrap(),
-                count * 4,
-                "{symbols}"
-            );
+            assert_eq!(entries[0].split_whitespace().nth(2).unwrap().parse::<usize>().unwrap(), count * 4, "{symbols}");
         }
     }
 }
@@ -1328,26 +1029,15 @@ fn new_linker_set_contribution_under_gc_requires_full_link() {
     let mut t = TestDir::new();
     let main = t.obj("main.c",
         "extern int __start_set_b[], __stop_set_b[]; int fa(void); int main(void){return fa()+(__stop_set_b-__start_set_b);}", FLAGS);
-    let b = t.obj(
-        "b.c",
-        r#"__attribute__((used,section("set_b"))) int b=9;"#,
-        FLAGS,
-    );
+    let b = t.obj("b.c", r#"__attribute__((used,section("set_b"))) int b=9;"#, FLAGS);
     let a = t.obj("a.c", "int fa(void){return 1;}", FLAGS);
     let inputs = [main, a, b];
     link(&t, &inputs, false);
-    t.obj(
-        "a.c",
-        r#"__attribute__((used,section("set_b"))) int a=2; int fa(void){return 2;}"#,
-        FLAGS,
-    );
+    t.obj("a.c", r#"__attribute__((used,section("set_b"))) int a=2; int fa(void){return 2;}"#, FLAGS);
     let (image, log) = link(&t, &inputs, false);
     assert_ne!(route(&log), "replace", "{log}");
     let fresh = link(&t, &inputs, true).0;
-    assert_eq!(
-        Command::new(image).status().unwrap().code(),
-        Command::new(fresh).status().unwrap().code()
-    );
+    assert_eq!(Command::new(image).status().unwrap().code(), Command::new(fresh).status().unwrap().code());
 }
 
 fn repack_null_proof_archive(t: &TestDir, marker: u8) {
@@ -1377,11 +1067,7 @@ fn first_null_proof_fixture() -> (TestDir, Vec<std::path::PathBuf>) {
     let rustc_main = t.path("rustcABC123/symbols.o");
     std::fs::rename(main, &rustc_main).unwrap();
     t.obj("value.c", "int value(int x) { return x * 5; }\n", FLAGS);
-    t.obj(
-        "greet.c",
-        "const char *greet(void) { return \"hello\"; }\n",
-        FLAGS,
-    );
+    t.obj("greet.c", "const char *greet(void) { return \"hello\"; }\n", FLAGS);
     repack_null_proof_archive(&t, 1);
     let inputs = vec![rustc_main, t.path("libproof.rlib")];
     assert_eq!(route(&link(&t, &inputs, false).1), "full");
@@ -1402,10 +1088,7 @@ fn first_null_member_proofs_survive_without_activating_replacement_geometry() {
     t.obj("value.c", "int value(int x) { return x * 9 + 2; }\n", FLAGS);
     repack_null_proof_archive(&t, 3);
     let (_, log) = link(&t, &inputs, false);
-    assert!(
-        log.contains("archive member proofs: 2 retained hashes"),
-        "{log}"
-    );
+    assert!(log.contains("archive member proofs: 2 retained hashes"), "{log}");
     assert_runs_like_fresh(&t, &inputs, &log, "replace");
     assert!(t.path("cache.elf-replace").is_file());
 }
@@ -1430,10 +1113,7 @@ fn ordinary_nulls_preserve_member_proofs_with_and_without_output_restoration() {
         t.obj("value.c", "int value(int x) { return x * 9 + 2; }\n", FLAGS);
         repack_null_proof_archive(&t, 3);
         let (_, log) = link(&t, &inputs, false);
-        assert!(
-            log.contains("archive member proofs: 2 retained hashes"),
-            "{log}"
-        );
+        assert!(log.contains("archive member proofs: 2 retained hashes"), "{log}");
         assert_runs_like_fresh(&t, &inputs, &log, "replace");
     }
 }
@@ -1444,11 +1124,7 @@ fn ordinary_null_after_a_patch_does_not_revive_stale_member_proofs() {
         return;
     }
     let (mut t, inputs) = first_null_proof_fixture();
-    let main = t.obj(
-        "main.c",
-        &MAIN.replace("value(argc)", "value(argc + 2)"),
-        FLAGS,
-    );
+    let main = t.obj("main.c", &MAIN.replace("value(argc)", "value(argc + 2)"), FLAGS);
     std::fs::copy(main, &inputs[0]).unwrap();
     let (_, log) = link(&t, &inputs, false);
     assert_runs_like_fresh(&t, &inputs, &log, "patch");
@@ -1534,11 +1210,7 @@ fn shared_mapping_aliases_defer_occurrence_sensitive_replacement_proofs() {
         let lib = t.obj("lib.c", base, FLAGS);
         let inputs = [main, lib, observer, alias];
         assert_eq!(route(&link(&t, &inputs, false).1), "full");
-        t.obj(
-            "lib.c",
-            &base.replace("int spare(void) { return 1; } ", ""),
-            FLAGS,
-        );
+        t.obj("lib.c", &base.replace("int spare(void) { return 1; } ", ""), FLAGS);
         let (_, log) = link(&t, &inputs, false);
         assert!(log.contains("shares an input mapping"), "{log}");
         assert_runs_like_fresh(&t, &inputs, &log, "full");
@@ -1561,26 +1233,15 @@ fn writable_refusal_precedes_binding_checks_without_bypassing_them() {
             FLAGS,
         );
         let greet = "const char *greet(void) { return \"hi\"; }\n";
-        let lib = t.obj(
-            "lib.c",
-            &format!("int value(int x) {{ return x; }}\n{greet}"),
-            FLAGS,
-        );
+        let lib = t.obj("lib.c", &format!("int value(int x) {{ return x; }}\n{greet}"), FLAGS);
         let inputs = [main, lib, util];
         assert_eq!(route(&link(&t, &inputs, false).1), "full");
         let extra = if writable { " + tally(x)" } else { "" };
         t.obj("lib.c", &format!("#include <stdlib.h>\nint tally(int); int value(int x) {{ return x + (getenv(\"BALD_REFUSAL_UNSET\") != 0){extra}; }}\n{greet}"), FLAGS);
         let (_, log) = link(&t, &inputs, false);
-        assert_eq!(
-            log.contains("early writable-data refusal"),
-            writable,
-            "{log}"
-        );
+        assert_eq!(log.contains("early writable-data refusal"), writable, "{log}");
         if !writable {
-            assert!(
-                log.contains("would need a new shared-library import"),
-                "{log}"
-            );
+            assert!(log.contains("would need a new shared-library import"), "{log}");
         }
         assert_runs_like_fresh(&t, &inputs, &log, "full");
     }

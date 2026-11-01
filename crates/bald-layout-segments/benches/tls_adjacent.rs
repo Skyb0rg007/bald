@@ -9,14 +9,7 @@ use std::{hint::black_box, time::Instant};
 #[global_allocator]
 static GLOBAL: bald_bumpalloc::Bump = bald_bumpalloc::Bump;
 
-fn section(
-    name: &[u8],
-    flags: u64,
-    sh_type: u32,
-    size: u64,
-    align: u64,
-    addr: u64,
-) -> OutputSection {
+fn section(name: &[u8], flags: u64, sh_type: u32, size: u64, align: u64, addr: u64) -> OutputSection {
     OutputSection {
         mbind_node: 0,
         name: name.into(),
@@ -89,21 +82,12 @@ fn main() {
                         _ => i as u64 * 512,
                     }
                 } else {
-                    i as u64
-                        * if matches!(shape, "gaps" | "run-gap") {
-                            128
-                        } else {
-                            16
-                        }
+                    i as u64 * if matches!(shape, "gaps" | "run-gap") { 128 } else { 16 }
                 };
             let mut s = section(
                 format!(".s{i}").as_bytes(),
                 SHF_ALLOC | SHF_WRITE | if tls { SHF_TLS } else { 0 },
-                if tls && i % 2 == 1 {
-                    SHT_NOBITS
-                } else {
-                    SHT_PROGBITS
-                },
+                if tls && i % 2 == 1 { SHT_NOBITS } else { SHT_PROGBITS },
                 if shape == "zero-live" { 0 } else { 16 },
                 16,
                 addr,
@@ -119,30 +103,19 @@ fn main() {
             sections.push(s);
         }
     }
-    let mut order: Vec<_> = (0..sections.len())
-        .map(OutputSectionId::from_usize_unchecked)
-        .collect();
+    let mut order: Vec<_> = (0..sections.len()).map(OutputSectionId::from_usize_unchecked).collect();
     if shuffle {
         order.sort_unstable_by_key(|id| (id.index() as u64).wrapping_mul(0x9e3779b97f4a7c15));
     }
     let initial = validate_tls_adjacent(&sections, &order);
-    let message = initial
-        .as_ref()
-        .err()
-        .map(|e| format!("{e:#}"))
-        .unwrap_or_default();
+    let message = initial.as_ref().err().map(|e| format!("{e:#}")).unwrap_or_default();
     if let Some(path) = std::env::var_os("BALD_TLS_CAPTURE") {
         std::fs::write(path, &message).unwrap();
     }
-    let fingerprint = message
-        .bytes()
-        .fold(0u64, |h, b| h.wrapping_mul(31).wrapping_add(u64::from(b)));
+    let fingerprint = message.bytes().fold(0u64, |h, b| h.wrapping_mul(31).wrapping_add(u64::from(b)));
     let start = Instant::now();
     for _ in 0..iterations {
-        drop(black_box(validate_tls_adjacent(
-            black_box(&sections),
-            black_box(&order),
-        )));
+        drop(black_box(validate_tls_adjacent(black_box(&sections), black_box(&order))));
     }
     let ns = start.elapsed().as_nanos();
     println!(

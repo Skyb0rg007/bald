@@ -15,11 +15,7 @@ pub fn fold_literals(objects: &[MachoObject<'_>]) -> Folds {
 
 /// Output literal namespace used by ld64's default and explicit separate mode.
 pub fn literal_names<'a>(segment: &'a str, section: &'a str, separate: bool) -> (&'a str, &'a str) {
-    if !separate && section != "__objc_methname" {
-        ("__TEXT", "__cstring")
-    } else {
-        (segment, section)
-    }
+    if !separate && section != "__objc_methname" { ("__TEXT", "__cstring") } else { (segment, section) }
 }
 
 /// Fold within the namespace which the final output section will use.
@@ -57,11 +53,7 @@ fn fold_impl<'a, const ROUTED: bool>(
                 continue;
             }
             let names = literal_names(&section.segname, &section.sectname, separate);
-            let names = if ROUTED {
-                routing.unwrap().input(names.0, names.1)
-            } else {
-                names
-            };
+            let names = if ROUTED { routing.unwrap().input(names.0, names.1) } else { names };
             let seen = namespaces.entry(names).or_default();
             // All atoms of an original section are adjacent and keep its
             // names and type. Select the namespace once, then consume the run
@@ -94,8 +86,7 @@ fn fold_run<'a>(
         if section.size == 0 {
             continue;
         }
-        let bytes =
-            &object.data[section.offset as usize..section.offset as usize + section.size as usize];
+        let bytes = &object.data[section.offset as usize..section.offset as usize + section.size as usize];
         let atom = AtomId::from_indices_unchecked(oi, start + index);
         match seen.entry(bytes) {
             Entry::Occupied(entry) => {
@@ -120,19 +111,15 @@ enum Target<'a> {
 fn fold_cfstrings(objects: &[MachoObject<'_>], folds: &mut Folds) {
     let mut seen = FxHashMap::default();
     for (oi, object) in objects.iter().enumerate() {
-        for (si, section) in object
-            .sections
-            .iter()
-            .enumerate()
-            .filter(|(_, s)| s.sectname == "__cfstring" && s.size == 32)
+        for (si, section) in
+            object.sections.iter().enumerate().filter(|(_, s)| s.sectname == "__cfstring" && s.size == 32)
         {
             let mut bytes = object.section_bytes(section).to_vec();
             let mut targets = Vec::new();
             let mut valid = true;
             for r in &section.relocs {
                 let field = r.r_address as usize;
-                if r.r_type() != 0 || r.field_width() != 8 || r.pcrel() || !matches!(field, 0 | 16)
-                {
+                if r.r_type() != 0 || r.field_width() != 8 || r.pcrel() || !matches!(field, 0 | 16) {
                     valid = false;
                     break;
                 }
@@ -144,18 +131,13 @@ fn fold_cfstrings(objects: &[MachoObject<'_>], folds: &mut Folds) {
                         let atom = AtomId::from_indices_unchecked(oi, atom_index);
                         Target::Atom(
                             folds.get(&atom).copied().unwrap_or(atom),
-                            symbol
-                                .n_value
-                                .wrapping_add(addend)
-                                .wrapping_sub(object.sections[atom_index].addr),
+                            symbol.n_value.wrapping_add(addend).wrapping_sub(object.sections[atom_index].addr),
                         )
                     } else {
                         Target::Name(object.sym_name(symbol), addend)
                     }
                 } else {
-                    let Some(id) =
-                        bald_macho_ids::InputSectionId::from_macho_ordinal(r.symbolnum())
-                    else {
+                    let Some(id) = bald_macho_ids::InputSectionId::from_macho_ordinal(r.symbolnum()) else {
                         valid = false;
                         break;
                     };

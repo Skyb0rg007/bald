@@ -8,8 +8,8 @@
 //! halfwords.
 
 use bald_elf_types::{
-    R_390_64, R_390_COPY, R_390_GLOB_DAT, R_390_IRELATIVE, R_390_JMP_SLOT, R_390_RELATIVE,
-    R_390_TLS_DTPMOD, R_390_TLS_DTPOFF, R_390_TLS_TPOFF,
+    R_390_64, R_390_COPY, R_390_GLOB_DAT, R_390_IRELATIVE, R_390_JMP_SLOT, R_390_RELATIVE, R_390_TLS_DTPMOD,
+    R_390_TLS_DTPOFF, R_390_TLS_TPOFF,
 };
 
 pub const R_390_NONE: u32 = 0;
@@ -75,78 +75,75 @@ pub const R_390_PLT24DBL: u32 = 65;
 
 /// An s390x relocation's name, for diagnostics.
 pub fn rtype_name(rtype: u32) -> String {
-    const NAMES: bald_indexed_names::IndexedNames<66> =
-        bald_indexed_names::IndexedNames::new(concat!(
-            "R_390_NONE\0",
-            "R_390_8\0",
-            "R_390_12\0",
-            "R_390_16\0",
-            "R_390_32\0",
-            "R_390_PC32\0",
-            "R_390_GOT12\0",
-            "R_390_GOT32\0",
-            "R_390_PLT32\0",
-            "R_390_COPY\0",
-            "R_390_GLOB_DAT\0",
-            "R_390_JMP_SLOT\0",
-            "R_390_RELATIVE\0",
-            "R_390_GOTOFF32\0",
-            "R_390_GOTPC\0",
-            "R_390_GOT16\0",
-            "R_390_PC16\0",
-            "R_390_PC16DBL\0",
-            "R_390_PLT16DBL\0",
-            "R_390_PC32DBL\0",
-            "R_390_PLT32DBL\0",
-            "R_390_GOTPCDBL\0",
-            "R_390_64\0",
-            "R_390_PC64\0",
-            "R_390_GOT64\0",
-            "R_390_PLT64\0",
-            "R_390_GOTENT\0",
-            "R_390_GOTOFF16\0",
-            "R_390_GOTOFF64\0",
-            "R_390_GOTPLT12\0",
-            "R_390_GOTPLT16\0",
-            "R_390_GOTPLT32\0",
-            "R_390_GOTPLT64\0",
-            "R_390_GOTPLTENT\0",
-            "R_390_PLTOFF16\0",
-            "R_390_PLTOFF32\0",
-            "R_390_PLTOFF64\0",
-            "R_390_TLS_LOAD\0",
-            "R_390_TLS_GDCALL\0",
-            "R_390_TLS_LDCALL\0",
-            "R_390_TLS_GD32\0",
-            "R_390_TLS_GD64\0",
-            "R_390_TLS_GOTIE12\0",
-            "R_390_TLS_GOTIE32\0",
-            "R_390_TLS_GOTIE64\0",
-            "R_390_TLS_LDM32\0",
-            "R_390_TLS_LDM64\0",
-            "R_390_TLS_IE32\0",
-            "R_390_TLS_IE64\0",
-            "R_390_TLS_IEENT\0",
-            "R_390_TLS_LE32\0",
-            "R_390_TLS_LE64\0",
-            "R_390_TLS_LDO32\0",
-            "R_390_TLS_LDO64\0",
-            "R_390_TLS_DTPMOD\0",
-            "R_390_TLS_DTPOFF\0",
-            "R_390_TLS_TPOFF\0",
-            "R_390_20\0",
-            "R_390_GOT20\0",
-            "R_390_GOTPLT20\0",
-            "R_390_TLS_GOTIE20\0",
-            "R_390_IRELATIVE\0",
-            "R_390_PC12DBL\0",
-            "R_390_PLT12DBL\0",
-            "R_390_PC24DBL\0",
-            "R_390_PLT24DBL\0",
-        ));
-    NAMES
-        .get(rtype as usize)
-        .map_or_else(|| format!("R_390_<{rtype}>"), str::to_string)
+    const NAMES: bald_indexed_names::IndexedNames<66> = bald_indexed_names::IndexedNames::new(concat!(
+        "R_390_NONE\0",
+        "R_390_8\0",
+        "R_390_12\0",
+        "R_390_16\0",
+        "R_390_32\0",
+        "R_390_PC32\0",
+        "R_390_GOT12\0",
+        "R_390_GOT32\0",
+        "R_390_PLT32\0",
+        "R_390_COPY\0",
+        "R_390_GLOB_DAT\0",
+        "R_390_JMP_SLOT\0",
+        "R_390_RELATIVE\0",
+        "R_390_GOTOFF32\0",
+        "R_390_GOTPC\0",
+        "R_390_GOT16\0",
+        "R_390_PC16\0",
+        "R_390_PC16DBL\0",
+        "R_390_PLT16DBL\0",
+        "R_390_PC32DBL\0",
+        "R_390_PLT32DBL\0",
+        "R_390_GOTPCDBL\0",
+        "R_390_64\0",
+        "R_390_PC64\0",
+        "R_390_GOT64\0",
+        "R_390_PLT64\0",
+        "R_390_GOTENT\0",
+        "R_390_GOTOFF16\0",
+        "R_390_GOTOFF64\0",
+        "R_390_GOTPLT12\0",
+        "R_390_GOTPLT16\0",
+        "R_390_GOTPLT32\0",
+        "R_390_GOTPLT64\0",
+        "R_390_GOTPLTENT\0",
+        "R_390_PLTOFF16\0",
+        "R_390_PLTOFF32\0",
+        "R_390_PLTOFF64\0",
+        "R_390_TLS_LOAD\0",
+        "R_390_TLS_GDCALL\0",
+        "R_390_TLS_LDCALL\0",
+        "R_390_TLS_GD32\0",
+        "R_390_TLS_GD64\0",
+        "R_390_TLS_GOTIE12\0",
+        "R_390_TLS_GOTIE32\0",
+        "R_390_TLS_GOTIE64\0",
+        "R_390_TLS_LDM32\0",
+        "R_390_TLS_LDM64\0",
+        "R_390_TLS_IE32\0",
+        "R_390_TLS_IE64\0",
+        "R_390_TLS_IEENT\0",
+        "R_390_TLS_LE32\0",
+        "R_390_TLS_LE64\0",
+        "R_390_TLS_LDO32\0",
+        "R_390_TLS_LDO64\0",
+        "R_390_TLS_DTPMOD\0",
+        "R_390_TLS_DTPOFF\0",
+        "R_390_TLS_TPOFF\0",
+        "R_390_20\0",
+        "R_390_GOT20\0",
+        "R_390_GOTPLT20\0",
+        "R_390_TLS_GOTIE20\0",
+        "R_390_IRELATIVE\0",
+        "R_390_PC12DBL\0",
+        "R_390_PLT12DBL\0",
+        "R_390_PC24DBL\0",
+        "R_390_PLT24DBL\0",
+    ));
+    NAMES.get(rtype as usize).map_or_else(|| format!("R_390_<{rtype}>"), str::to_string)
 }
 
 // The table above is indexed by number; pin the entries shared with
@@ -168,15 +165,16 @@ pub fn icf_field(kind: u32) -> (usize, u64) {
         R_390_20 | R_390_GOT20 | R_390_GOTPLT20 | R_390_TLS_GOTIE20 => (4, 0xf000_00ff),
         // The 24-bit field fills the last three bytes of `bprp`.
         R_390_PC24DBL | R_390_PLT24DBL => (3, 0),
-        R_390_16 | R_390_PC16 | R_390_PC16DBL | R_390_PLT16DBL | R_390_GOT16 | R_390_GOTPLT16
-        | R_390_GOTOFF16 | R_390_PLTOFF16 => (2, 0),
-        R_390_32 | R_390_PLT32 | R_390_PC32 | R_390_PC32DBL | R_390_PLT32DBL | R_390_GOT32
-        | R_390_GOTPLT32 | R_390_GOTOFF32 | R_390_PLTOFF32 | R_390_GOTPCDBL | R_390_GOTENT
-        | R_390_GOTPLTENT | R_390_TLS_LE32 | R_390_TLS_IEENT | R_390_TLS_GD32 | R_390_TLS_LDM32
-        | R_390_TLS_LDO32 | R_390_TLS_GOTIE32 | R_390_TLS_IE32 => (4, 0),
-        R_390_64 | R_390_PC64 | R_390_PLT64 | R_390_GOT64 | R_390_GOTPLT64 | R_390_GOTOFF64
-        | R_390_PLTOFF64 | R_390_GOTPC | R_390_TLS_LE64 | R_390_TLS_GD64 | R_390_TLS_LDM64
-        | R_390_TLS_LDO64 | R_390_TLS_GOTIE64 | R_390_TLS_IE64 => (8, 0),
+        R_390_16 | R_390_PC16 | R_390_PC16DBL | R_390_PLT16DBL | R_390_GOT16 | R_390_GOTPLT16 | R_390_GOTOFF16
+        | R_390_PLTOFF16 => (2, 0),
+        R_390_32 | R_390_PLT32 | R_390_PC32 | R_390_PC32DBL | R_390_PLT32DBL | R_390_GOT32 | R_390_GOTPLT32
+        | R_390_GOTOFF32 | R_390_PLTOFF32 | R_390_GOTPCDBL | R_390_GOTENT | R_390_GOTPLTENT | R_390_TLS_LE32
+        | R_390_TLS_IEENT | R_390_TLS_GD32 | R_390_TLS_LDM32 | R_390_TLS_LDO32 | R_390_TLS_GOTIE32 | R_390_TLS_IE32 => {
+            (4, 0)
+        }
+        R_390_64 | R_390_PC64 | R_390_PLT64 | R_390_GOT64 | R_390_GOTPLT64 | R_390_GOTOFF64 | R_390_PLTOFF64
+        | R_390_GOTPC | R_390_TLS_LE64 | R_390_TLS_GD64 | R_390_TLS_LDM64 | R_390_TLS_LDO64 | R_390_TLS_GOTIE64
+        | R_390_TLS_IE64 => (8, 0),
         // The whole `brasl` a general- or local-dynamic call relaxes.
         R_390_TLS_GDCALL | R_390_TLS_LDCALL => (6, 0),
         _ => (0, 0),

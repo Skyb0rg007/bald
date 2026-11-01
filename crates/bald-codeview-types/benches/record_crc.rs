@@ -27,15 +27,9 @@ fn main() {
         })
         .collect();
     let hash = |bytes: &[u8]| {
-        if mode == "hash" {
-            hash_value(bytes).unwrap()
-        } else {
-            record_crc(bytes)
-        }
+        if mode == "hash" { hash_value(bytes).unwrap() } else { record_crc(bytes) }
     };
-    let fingerprint = records
-        .iter()
-        .fold(0u64, |h, r| h.wrapping_mul(31).wrapping_add(hash(r) as u64));
+    let fingerprint = records.iter().fold(0u64, |h, r| h.wrapping_mul(31).wrapping_add(hash(r) as u64));
     let start = Instant::now();
     let mut result = 0u32;
     for _ in 0..iterations {

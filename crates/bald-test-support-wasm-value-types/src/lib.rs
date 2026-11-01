@@ -13,8 +13,7 @@ pub fn read_value(reader: &mut Reader<'_>) -> Result<u32> {
                 wasmparser::HeapType::Exact(_)
                     | wasmparser::HeapType::Abstract { shared: true, .. }
                     | wasmparser::HeapType::Abstract {
-                        ty: wasmparser::AbstractHeapType::Cont
-                            | wasmparser::AbstractHeapType::NoCont,
+                        ty: wasmparser::AbstractHeapType::Cont | wasmparser::AbstractHeapType::NoCont,
                         ..
                     }
             ),
@@ -23,9 +22,7 @@ pub fn read_value(reader: &mut Reader<'_>) -> Result<u32> {
     }
     reader.take(parser.original_position() as usize)?;
     let mut bytes = Vec::new();
-    wasm_encoder::reencode::RoundtripReencoder
-        .val_type(value)?
-        .encode(&mut bytes);
+    wasm_encoder::reencode::RoundtripReencoder.val_type(value)?.encode(&mut bytes);
     let opcode = bytes[0];
     if matches!(opcode, 0x63 | 0x64) {
         let mut parser = wasmparser::BinaryReader::new(&bytes[1..], 0);

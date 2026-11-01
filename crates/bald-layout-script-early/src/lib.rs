@@ -92,34 +92,26 @@ pub fn defer(
         && (message.contains("division by zero") || message.contains("modulo by zero"))
         && pending(expression, env, 0)
     {
-        let value = if env.assignment.is_none_or(|name| name == b".") {
-            env.dot
-        } else {
-            0
-        };
+        let value = if env.assignment.is_none_or(|name| name == b".") { env.dot } else { 0 };
         return Ok((value, bald_script_expr::eval::SymbolSection::Absolute));
     }
     Err(error)
 }
 #[expect(clippy::wildcard_enum_match_arm)]
-fn pending(
-    expression: &bald_script_expr::Expr,
-    env: &bald_layout_script_state::LayoutEnv<'_>,
-    depth: u32,
-) -> bool {
+fn pending(expression: &bald_script_expr::Expr, env: &bald_layout_script_state::LayoutEnv<'_>, depth: u32) -> bool {
     use bald_script_expr::Expr;
     if depth >= 256 {
         return false;
     }
-    let section = |index: usize| {
-        !env.placed[index] && !env.prev.contains_key(env.outsecs[index].name.as_ref())
-    };
+    let section = |index: usize| !env.placed[index] && !env.prev.contains_key(env.outsecs[index].name.as_ref());
     expression.any(&|node| match node {
         Expr::Addr(name) | Expr::LoadAddr(name) | Expr::SizeOf(name) | Expr::AlignOf(name) => {
             !env.prev.contains_key(name.as_bytes())
-                && env.outsecs.iter().enumerate().any(|(index, output)| {
-                    output.name.as_ref() == name.as_bytes() && !env.placed[index]
-                })
+                && env
+                    .outsecs
+                    .iter()
+                    .enumerate()
+                    .any(|(index, output)| output.name.as_ref() == name.as_bytes() && !env.placed[index])
         }
         Expr::Sym(name) => {
             if let Some(
@@ -134,9 +126,7 @@ fn pending(
             env.sc.effective_assignments().any(|assignment| {
                 assignment.name == *name
                     && ((!env.syms.contains_key(name.as_bytes())
-                        && env
-                            .previous
-                            .is_none_or(|old| !old.values.contains_key(name.as_bytes())))
+                        && env.previous.is_none_or(|old| !old.values.contains_key(name.as_bytes())))
                         || pending(&assignment.expr, env, depth + 1))
             })
         }

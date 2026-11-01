@@ -32,9 +32,7 @@ pub fn seed_cold(
     cache: CacheRead<'_>,
 ) -> Result<(), String> {
     if state.binding_root == [0; 16]
-        || !objects
-            .iter()
-            .any(|(oi, _)| state.objects[*oi].detail.is_none() && state.objects[*oi].private_weak)
+        || !objects.iter().any(|(oi, _)| state.objects[*oi].detail.is_none() && state.objects[*oi].private_weak)
     {
         return Ok(());
     }
@@ -47,18 +45,14 @@ fn seed_cold_present(
     cache: CacheRead<'_>,
 ) -> Result<(), String> {
     let session = Session::open_proven(cache, "pe").ok_or("cold weak session is unavailable")?;
-    let roots =
-        Roots::open(&session, state.binding_root).ok_or("cold weak directory is unavailable")?;
+    let roots = Roots::open(&session, state.binding_root).ok_or("cold weak directory is unavailable")?;
     let owners = Tree::new(&session, roots.owners).ok_or("cold weak owners are unavailable")?;
     let groups = Tree::new(&session, roots.groups).ok_or("cold weak groups are unavailable")?;
     for (oi, _) in objects {
         if state.objects[*oi].detail.is_some() || !state.objects[*oi].private_weak {
             continue;
         }
-        let bytes = owners
-            .get(*oi as u128)
-            .flatten()
-            .ok_or("cold weak owner is absent")?;
+        let bytes = owners.get(*oi as u128).flatten().ok_or("cold weak owner is absent")?;
         let owner = Owner::decode(&bytes).ok_or("cold weak owner is invalid")?;
         if owner.digest != state.objects[*oi].digest {
             return Err("cold weak owner is stale".into());
@@ -67,17 +61,12 @@ fn seed_cold_present(
             if !matches!(declaration.candidate.source, Source::Section { .. }) {
                 continue;
             }
-            let bytes = groups
-                .get(declaration.key)
-                .flatten()
-                .ok_or("cold weak group is absent")?;
+            let bytes = groups.get(declaration.key).flatten().ok_or("cold weak group is absent")?;
             let group = GroupInfo::decode(&bytes).ok_or("cold weak group is invalid")?;
             if group.strong {
                 continue;
             }
-            let value = state
-                .resolve_key(declaration.key)
-                .ok_or("cold weak binding is absent")?;
+            let value = state.resolve_key(declaration.key).ok_or("cold weak binding is absent")?;
             state.add_weak(declaration.key, value);
         }
     }
@@ -90,9 +79,7 @@ pub fn selection(
     archive_changed: bool,
     selected: Option<&bald_pe_incr_selection::Selected>,
 ) -> Result<(), String> {
-    if root != [0; 16]
-        && ((archive_changed && !proven) || selected.is_some_and(|s| s.has_imports()))
-    {
+    if root != [0; 16] && ((archive_changed && !proven) || selected.is_some_and(|s| s.has_imports())) {
         return Err("weak election needs its exact selected-input order and import scope".into());
     }
     Ok(())
@@ -112,10 +99,7 @@ pub fn finish(
     finish_present(plan, state, layouts, objects, aliases, roots)
 }
 // Keep the large state out of the caller's stack frame when its plan is absent.
-#[expect(
-    clippy::boxed_local,
-    reason = "unbox only in the outlined present-plan frame"
-)]
+#[expect(clippy::boxed_local, reason = "unbox only in the outlined present-plan frame")]
 #[inline(never)]
 fn finish_present(
     plan: Box<Prepared>,
@@ -131,20 +115,12 @@ fn finish_present(
         layouts,
         layouts
             .iter()
-            .flat_map(|l| {
-                l.new_names
-                    .iter()
-                    .map(|(name, _, _, _)| name_key(name))
-                    .chain(l.gone_names.iter().copied())
-            })
+            .flat_map(|l| l.new_names.iter().map(|(name, _, _, _)| name_key(name)).chain(l.gone_names.iter().copied()))
             .chain(aliases.iter().copied())
             .chain(roots.iter().copied()),
     )?;
     roots.extend(changed.iter().copied());
-    aliases.extend(bald_pe_incr_root_patch::aliases::update(
-        state,
-        changed.iter().copied(),
-    )?);
+    aliases.extend(bald_pe_incr_root_patch::aliases::update(state, changed.iter().copied())?);
     aliases.extend(changed);
     Ok(())
 }
@@ -168,33 +144,22 @@ fn prepare_present(
     pending: &mut Option<Pending>,
 ) -> Result<Prepared, String> {
     let session = Pending::ensure(cache, pending).ok_or("weak source session is unavailable")?;
-    let roots =
-        Roots::open(&session, state.binding_root).ok_or("weak source directory is unavailable")?;
+    let roots = Roots::open(&session, state.binding_root).ok_or("weak source directory is unavailable")?;
     if roots.count > state.objects.len() {
         return Err("weak election input membership changed".into());
     }
-    let owner_tree =
-        Tree::new(&session, roots.owners).ok_or("weak owner directory is unavailable")?;
-    let group_tree =
-        Tree::new(&session, roots.groups).ok_or("weak group directory is unavailable")?;
-    let strength = Tree::new(&session, roots.strength)
-        .ok_or("weak public strength directory is unavailable")?;
+    let owner_tree = Tree::new(&session, roots.owners).ok_or("weak owner directory is unavailable")?;
+    let group_tree = Tree::new(&session, roots.groups).ok_or("weak group directory is unavailable")?;
+    let strength = Tree::new(&session, roots.strength).ok_or("weak public strength directory is unavailable")?;
     let mut owners = Vec::new();
     let mut declarations = BTreeMap::<u128, Vec<_>>::new();
     for (oi, object) in objects {
-        let previous = owner_tree
-            .get(*oi as u128)
-            .ok_or("weak owner query failed")?;
+        let previous = owner_tree.get(*oi as u128).ok_or("weak owner query failed")?;
         let old = match previous {
-            Some(bytes) => {
-                Some(Owner::decode(&bytes).ok_or("weak owner source proof is unreadable")?)
-            }
+            Some(bytes) => Some(Owner::decode(&bytes).ok_or("weak owner source proof is unreadable")?),
             None => None,
         };
-        if old
-            .as_ref()
-            .is_some_and(|old| old.digest != state.objects[*oi].digest)
-        {
+        if old.as_ref().is_some_and(|old| old.digest != state.objects[*oi].digest) {
             return Err("weak owner source proof is stale".into());
         }
         if old.is_none() && *oi < roots.count {
@@ -245,16 +210,12 @@ fn prepare_present(
     }
     let mut groups = BTreeMap::new();
     for (key, changes) in declarations {
-        let bytes = group_tree
-            .get(key)
-            .flatten()
-            .ok_or("weak election group is absent")?;
+        let bytes = group_tree.get(key).flatten().ok_or("weak election group is absent")?;
         let mut info = GroupInfo::decode(&bytes).ok_or("weak election group is unreadable")?;
         if name_key(&info.name) != key {
             return Err("weak election spelling is not its key".into());
         }
-        let mut group =
-            Group::open(&session, info.root).ok_or("weak candidate pages are unavailable")?;
+        let mut group = Group::open(&session, info.root).ok_or("weak candidate pages are unavailable")?;
         let choose = |group: &Group<'_>| {
             group
                 .selected(|key| match strength.get(key)??.as_ref() {
@@ -273,29 +234,18 @@ fn prepare_present(
         }
         for &(old_at, new_at, _, _) in &changes {
             if old_at != new_at {
-                group
-                    .set(old_at, None)
-                    .ok_or("weak candidate retirement failed")?;
+                group.set(old_at, None).ok_or("weak candidate retirement failed")?;
             }
         }
         for (old_at, new_at, _, current) in changes {
             if old_at != new_at && group.get(new_at) != Some(None) {
                 return Err("weak ordinal collides with another provider".into());
             }
-            group
-                .set(new_at, Some(current))
-                .ok_or("weak candidate update failed")?;
+            group.set(new_at, Some(current)).ok_or("weak candidate update failed")?;
         }
         let current = choose(&group).ok_or("current weak election cannot be proved")?;
         info.root = group.root();
-        groups.insert(
-            key,
-            Updated {
-                info,
-                previous,
-                current,
-            },
-        );
+        groups.insert(key, Updated { info, previous, current });
     }
     drop((owner_tree, group_tree, strength));
     // Every fixed public source and declaration has proved. The only admitted
@@ -305,13 +255,7 @@ fn prepare_present(
         state.objects[*oi].invariants = info.digest;
         state.objects[*oi].private_weak = info.private_weak;
     }
-    Ok(Prepared {
-        session,
-        root: state.binding_root,
-        roots,
-        owners,
-        groups,
-    })
+    Ok(Prepared { session, root: state.binding_root, roots, owners, groups })
 }
 impl Prepared {
     /// Current public fallback users, plus only groups whose owners changed.
@@ -323,47 +267,31 @@ impl Prepared {
         layouts: &[bald_pe_incr_place::place::Layout],
         changed: impl Iterator<Item = u128>,
     ) -> Result<Vec<u128>, String> {
-        let mut placements = Tree::new(&self.session, self.roots.placements)
-            .ok_or("weak placement directory is absent")?;
-        for (((oi, object), layout), (owner, _, sections)) in
-            objects.iter().zip(layouts).zip(&self.owners)
-        {
+        let mut placements =
+            Tree::new(&self.session, self.roots.placements).ok_or("weak placement directory is absent")?;
+        for (((oi, object), layout), (owner, _, sections)) in objects.iter().zip(layouts).zip(&self.owners) {
             if *owner != *oi as u128 {
                 return Err("weak placement owner mismatch".into());
             }
             if sections.is_empty() {
                 continue;
             }
-            bald_pe_incr_weak_placement::update(
-                &mut placements,
-                state,
-                *oi,
-                object,
-                layout,
-                sections,
-            )
-            .ok_or("weak private placement update is unproved")?;
+            bald_pe_incr_weak_placement::update(&mut placements, state, *oi, object, layout, sections)
+                .ok_or("weak private placement update is unproved")?;
         }
-        let mut active = Tree::new(&self.session, self.roots.active)
-            .ok_or("active weak dependency directory is absent")?;
-        let mut groups =
-            Tree::new(&self.session, self.roots.groups).ok_or("weak groups are absent")?;
-        let mut owners =
-            Tree::new(&self.session, self.roots.owners).ok_or("weak owners are absent")?;
-        let strength = Tree::new(&self.session, self.roots.strength)
-            .ok_or("weak public strength is absent")?;
+        let mut active =
+            Tree::new(&self.session, self.roots.active).ok_or("active weak dependency directory is absent")?;
+        let mut groups = Tree::new(&self.session, self.roots.groups).ok_or("weak groups are absent")?;
+        let mut owners = Tree::new(&self.session, self.roots.owners).ok_or("weak owners are absent")?;
+        let strength = Tree::new(&self.session, self.roots.strength).ok_or("weak public strength is absent")?;
         let mut needed: BTreeSet<_> = self.groups.keys().copied().collect();
         let touched = changed.collect::<BTreeSet<_>>();
         for &key in &touched {
             let Some(bytes) = active.get(key).ok_or("weak dependency query failed")? else {
                 continue;
             };
-            let root = bytes
-                .as_ref()
-                .try_into()
-                .map_err(|_| "weak dependency root is invalid")?;
-            let frontier =
-                Frontier::new(&self.session, root).ok_or("weak dependency frontier is absent")?;
+            let root = bytes.as_ref().try_into().map_err(|_| "weak dependency root is invalid")?;
+            let frontier = Frontier::new(&self.session, root).ok_or("weak dependency frontier is absent")?;
             for (alias, value) in frontier.rows().ok_or("weak dependency rows are absent")? {
                 if value.as_ref() != [1] {
                     return Err("weak dependency row is invalid".into());
@@ -374,11 +302,7 @@ impl Prepared {
         // Cache only affected managed keys, preserving declaration dependencies
         // for archive selection. Dirty users are already in this transaction.
         for &key in touched.iter().chain(needed.iter()) {
-            if groups
-                .get(key)
-                .ok_or("weak user scope query failed")?
-                .is_none()
-            {
+            if groups.get(key).ok_or("weak user scope query failed")?.is_none() {
                 continue;
             }
             let users = bald_pe_incr_weak_users::users(&self.session, self.roots.users, key)
@@ -422,15 +346,9 @@ impl Prepared {
             let (candidate, strong) = if let Some(update) = self.groups.get(&key) {
                 (update.current, update.info.strong)
             } else {
-                let info = GroupInfo::decode(
-                    &groups
-                        .get(key)
-                        .flatten()
-                        .ok_or("active weak group is absent")?,
-                )
-                .ok_or("active weak group is invalid")?;
-                let group = Group::open(&self.session, info.root)
-                    .ok_or("active weak candidate frontier is absent")?;
+                let info = GroupInfo::decode(&groups.get(key).flatten().ok_or("active weak group is absent")?)
+                    .ok_or("active weak group is invalid")?;
+                let group = Group::open(&self.session, info.root).ok_or("active weak candidate frontier is absent")?;
                 let candidate = group
                     .selected(|key| match strength.get(key)??.as_ref() {
                         [0] => Some(false),
@@ -446,9 +364,7 @@ impl Prepared {
                 continue;
             }
             let value = if candidate.public {
-                state
-                    .resolve_key(candidate.fallback)
-                    .ok_or("a public weak fallback lost its provider")?
+                state.resolve_key(candidate.fallback).ok_or("a public weak fallback lost its provider")?
             } else {
                 match candidate.source {
                     Source::Absolute(value) => Resolved::Absolute(u64::from(value)),
@@ -470,40 +386,24 @@ impl Prepared {
             state.add_weak(key, value);
         }
         for (key, changes) in memberships {
-            let bytes = active
-                .get(key)
-                .flatten()
-                .ok_or("public fallback dependency coverage is absent")?;
-            let root = bytes
-                .as_ref()
-                .try_into()
-                .map_err(|_| "public fallback dependency root is invalid")?;
-            let mut frontier = Frontier::new(&self.session, root)
-                .ok_or("public fallback dependencies are absent")?;
+            let bytes = active.get(key).flatten().ok_or("public fallback dependency coverage is absent")?;
+            let root = bytes.as_ref().try_into().map_err(|_| "public fallback dependency root is invalid")?;
+            let mut frontier = Frontier::new(&self.session, root).ok_or("public fallback dependencies are absent")?;
             for (alias, add) in changes {
                 if !add && frontier.get(alias).flatten().as_deref() != Some(&[1]) {
                     return Err("prior weak dependency membership is unproved".into());
                 }
-                frontier
-                    .set(alias, add.then_some(&[1][..]))
-                    .ok_or("weak dependency update failed")?;
+                frontier.set(alias, add.then_some(&[1][..])).ok_or("weak dependency update failed")?;
             }
-            active
-                .set(key, Some(&frontier.root()))
-                .ok_or("weak dependency publication failed")?;
+            active.set(key, Some(&frontier.root())).ok_or("weak dependency publication failed")?;
         }
         for (key, bytes, _) in self.owners.drain(..) {
-            owners
-                .set(key, Some(&bytes))
-                .ok_or("weak owner publication failed")?;
+            owners.set(key, Some(&bytes)).ok_or("weak owner publication failed")?;
         }
         for (key, update) in self.groups {
-            groups
-                .set(key, Some(&update.info.encode()))
-                .ok_or("weak election publication failed")?;
+            groups.set(key, Some(&update.info.encode())).ok_or("weak election publication failed")?;
         }
-        let mut root =
-            Tree::new(&self.session, self.root).ok_or("weak root directory is absent")?;
+        let mut root = Tree::new(&self.session, self.root).ok_or("weak root directory is absent")?;
         for (key, id) in [
             (0, groups.root()),
             (1, owners.root()),
@@ -512,13 +412,11 @@ impl Prepared {
             (7, user_owners),
             (8, placements.root()),
         ] {
-            root.set(key, Some(&id))
-                .ok_or("weak root publication failed")?;
+            root.set(key, Some(&id)).ok_or("weak root publication failed")?;
         }
         let mut count = Vec::new();
         bald_cache_codec::write_usize(&mut count, state.objects.len());
-        root.set(4, Some(&count))
-            .ok_or("weak owner membership publication failed")?;
+        root.set(4, Some(&count)).ok_or("weak owner membership publication failed")?;
         state.binding_root = root.root();
         Ok(changed)
     }
@@ -526,18 +424,10 @@ impl Prepared {
 
 /// Merge owner-local public declaration deltas; query only names that changed,
 /// and only the alias/fallback namespaces the weak forest actually owns.
-fn public_delta(
-    groups: &Tree<'_>,
-    strength: &Tree<'_>,
-    old: &[(u128, Id)],
-    new: &[(u128, Id)],
-) -> Option<bool> {
+fn public_delta(groups: &Tree<'_>, strength: &Tree<'_>, old: &[(u128, Id)], new: &[(u128, Id)]) -> Option<bool> {
     let (mut a, mut b) = (0, 0);
     while a < old.len() || b < new.len() {
-        let key = old
-            .get(a)
-            .map_or(u128::MAX, |r| r.0)
-            .min(new.get(b).map_or(u128::MAX, |r| r.0));
+        let key = old.get(a).map_or(u128::MAX, |r| r.0).min(new.get(b).map_or(u128::MAX, |r| r.0));
         let prior = old.get(a).filter(|r| r.0 == key).map(|r| r.1);
         let current = new.get(b).filter(|r| r.0 == key).map(|r| r.1);
         if prior != current && (groups.get(key)?.is_some() || strength.get(key)?.is_some()) {

@@ -42,11 +42,7 @@ impl<'a> Names<'a> {
             return None;
         }
         let count = word(self.bytes, 0)?;
-        let rows = self
-            .bytes
-            .get(4..4usize.checked_add(count.checked_mul(ROW)?)?)?
-            .as_chunks::<ROW>()
-            .0;
+        let rows = self.bytes.get(4..4usize.checked_add(count.checked_mul(ROW)?)?)?.as_chunks::<ROW>().0;
         let row = rows.get(rows.binary_search_by_key(&wanted, |row| key(row)).ok()?)?;
         let start = word(row, 16)?;
         self.bytes.get(start..start.checked_add(word(row, 20)?)?)
@@ -62,10 +58,9 @@ fn encode_names<'a>(names: impl Iterator<Item = (u128, &'a [u8])>) -> Option<Vec
     if sorted.is_empty() {
         return Some(Vec::new());
     }
-    let total = sorted.values().try_fold(
-        4usize.checked_add(sorted.len().checked_mul(ROW)?)?,
-        |n, name| n.checked_add(name.len()),
-    )?;
+    let total = sorted
+        .values()
+        .try_fold(4usize.checked_add(sorted.len().checked_mul(ROW)?)?, |n, name| n.checked_add(name.len()))?;
     if total > u32::MAX as usize {
         return None;
     }
@@ -102,11 +97,7 @@ impl<'a> View<'a> {
         if !scopes.is_empty() {
             bald_pe_incr_pseudo_scopes::View::parse(scopes)?;
         }
-        Some(Self {
-            bytes,
-            names: Names::parse(names)?,
-            scopes,
-        })
+        Some(Self { bytes, names: Names::parse(names)?, scopes })
     }
     pub(crate) fn encoded(self) -> &'a [u8] {
         self.bytes
@@ -121,8 +112,7 @@ impl<'a> View<'a> {
         if self.bytes.is_empty() {
             0
         } else {
-            4 + self.names.encoded().len()
-                + self.scopes().map_or(0, |scope| scope.authenticated_len())
+            4 + self.names.encoded().len() + self.scopes().map_or(0, |scope| scope.authenticated_len())
         }
     }
     pub(crate) fn replace_scopes(self, scopes: &[u8]) -> Option<Vec<u8>> {
@@ -137,9 +127,6 @@ fn pack(names: &[u8], scopes: &[u8]) -> Option<Vec<u8>> {
     View::parse(&out)?;
     Some(out)
 }
-pub(crate) fn encode<'a>(
-    names: impl Iterator<Item = (u128, &'a [u8])>,
-    previous: View<'_>,
-) -> Option<Vec<u8>> {
+pub(crate) fn encode<'a>(names: impl Iterator<Item = (u128, &'a [u8])>, previous: View<'_>) -> Option<Vec<u8>> {
     pack(&encode_names(names)?, previous.scopes)
 }

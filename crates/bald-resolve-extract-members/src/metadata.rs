@@ -13,24 +13,13 @@ pub fn collect_lazy_metadata<'link, T: ExtractionInput<'link>>(
         .par_iter()
         .enumerate()
         .map(|(index, file)| {
-            let ExtractionView::Summary {
-                syms,
-                meta,
-                lazy: true,
-                ..
-            } = file.extraction_view()
-            else {
+            let ExtractionView::Summary { syms, meta, lazy: true, .. } = file.extraction_view() else {
                 return (&[][..], 0);
             };
             debug_assert_eq!(syms.len(), meta.len());
             let definition_count = syms
                 .iter()
-                .filter(|&&symbol| {
-                    matches!(
-                        symbol,
-                        LazySym::Def(_) | LazySym::Common(_) | LazySym::StrongDef(_)
-                    )
-                })
+                .filter(|&&symbol| matches!(symbol, LazySym::Def(_) | LazySym::Common(_) | LazySym::StrongDef(_)))
                 .count();
             if let Some(parsed) = pre {
                 parsed.remember_globals(index, meta);
@@ -49,27 +38,17 @@ pub fn shadowed_definitions<'link, T: ExtractionInput<'link>>(
     shadows: &bald_resolve_extract_shadows::DsoShadows,
 ) -> bool {
     selected.iter().any(|&member| {
-        let ExtractionView::Summary {
-            syms, lazy: true, ..
-        } = files[member].extraction_view()
-        else {
+        let ExtractionView::Summary { syms, lazy: true, .. } = files[member].extraction_view() else {
             return false;
         };
-        syms.iter()
-            .zip(resolved.member(member))
-            .any(|(symbol, entry)| {
-                matches!(
-                    symbol,
-                    LazySym::Def(_) | LazySym::StrongDef(_) | LazySym::Common(_)
-                ) && entry.is_some_and(|entry| shadows.shared_before_member(entry.key(), member))
-            })
+        syms.iter().zip(resolved.member(member)).any(|(symbol, entry)| {
+            matches!(symbol, LazySym::Def(_) | LazySym::StrongDef(_) | LazySym::Common(_))
+                && entry.is_some_and(|entry| shadows.shared_before_member(entry.key(), member))
+        })
     })
 }
 
 /// Ambiguous compact providers retain the conservative replay path.
-pub fn conditional_definitions(
-    selected: &[bool],
-    shadows: &bald_resolve_extract_shadows::DsoShadows,
-) -> bool {
+pub fn conditional_definitions(selected: &[bool], shadows: &bald_resolve_extract_shadows::DsoShadows) -> bool {
     shadows.selected_conditional_provider(selected)
 }

@@ -22,21 +22,14 @@ pub struct Piece {
 
 /// The writes BFD would see, in address order: each loaded output section
 /// split at its input sections, with the padding between them its own.
-pub fn pieces(
-    files: &[FileRef<'_>],
-    outsecs: &[OutputSection],
-    placements: &[&mut [Placement]],
-) -> Vec<Piece> {
+pub fn pieces(files: &[FileRef<'_>], outsecs: &[OutputSection], placements: &[&mut [Placement]]) -> Vec<Piece> {
     let mut spans: Vec<Vec<(u64, u64)>> = vec![Vec::new(); outsecs.len()];
     for (file, file_placements) in files.iter().zip(placements) {
         for (index, placement) in file_placements.iter().enumerate() {
             let Some(output) = placement.out_sec.output_section() else {
                 continue;
             };
-            let size = file
-                .sections
-                .get(index)
-                .map_or(0, |section| section.sh_size);
+            let size = file.sections.get(index).map_or(0, |section| section.sh_size);
             if size > 0 {
                 spans[output.index()].push((placement.offset, size));
             }
@@ -44,11 +37,7 @@ pub fn pieces(
     }
     let mut pieces = Vec::new();
     for (section, mut spans) in outsecs.iter().zip(spans) {
-        if section.flags & SHF_ALLOC == 0
-            || section.is_nobits()
-            || section.size == 0
-            || section.inputs.binary_only()
-        {
+        if section.flags & SHF_ALLOC == 0 || section.is_nobits() || section.size == 0 || section.inputs.binary_only() {
             continue;
         }
         spans.sort_unstable();
@@ -81,10 +70,7 @@ pub fn pieces(
 const DIGITS: &[u8; 16] = b"0123456789ABCDEF";
 
 fn hex(out: &mut [u8], byte: u8) {
-    out.copy_from_slice(&[
-        DIGITS[usize::from(byte >> 4)],
-        DIGITS[usize::from(byte & 15)],
-    ]);
+    out.copy_from_slice(&[DIGITS[usize::from(byte >> 4)], DIGITS[usize::from(byte & 15)]]);
 }
 
 fn append_record(out: &mut Vec<u8>, record: &[u8]) {
@@ -157,12 +143,7 @@ pub fn ihex(elf: &[u8], pieces: &[Piece], entry: u64) -> Result<Vec<u8>> {
     if entry != 0 {
         if entry <= 0xf_ffff {
             let segment = ((entry & 0xf_0000) >> 12) as u8;
-            ihex_record(
-                &mut out,
-                3,
-                0,
-                &[segment, 0, (entry >> 8) as u8, entry as u8],
-            );
+            ihex_record(&mut out, 3, 0, &[segment, 0, (entry >> 8) as u8, entry as u8]);
         } else {
             ihex_record(&mut out, 5, 0, &(entry as u32).to_be_bytes());
         }
@@ -229,12 +210,9 @@ pub fn srec(elf: &[u8], pieces: &[Piece], entry: u64, name: &str) -> Result<Vec<
 }
 
 fn bytes<'a>(elf: &'a [u8], piece: &Piece) -> Result<&'a [u8]> {
-    let start = usize::try_from(piece.offset)
-        .map_err(|e| int_context(e, "section offset exceeds address space"))?;
-    let size = usize::try_from(piece.size)
-        .map_err(|e| int_context(e, "section size exceeds address space"))?;
-    elf.get(start..start + size)
-        .context("loaded section extends past the staged ELF file")
+    let start = usize::try_from(piece.offset).map_err(|e| int_context(e, "section offset exceeds address space"))?;
+    let size = usize::try_from(piece.size).map_err(|e| int_context(e, "section size exceeds address space"))?;
+    elf.get(start..start + size).context("loaded section extends past the staged ELF file")
 }
 
 /// The staged ELF's entry point.
@@ -252,11 +230,7 @@ pub fn entry(elf: &[u8]) -> u64 {
             u64::from_be_bytes(bytes)
         }
     };
-    if elf.get(4) == Some(&2) {
-        read(24..32)
-    } else {
-        read(24..28)
-    }
+    if elf.get(4) == Some(&2) { read(24..32) } else { read(24..28) }
 }
 
 /// Replace the staged ELF at `path` with its records.
@@ -291,18 +265,10 @@ pub fn write_symbols(
     let elf = std::fs::read(path)?;
     let mut records = Vec::new();
     writeln!(records, "$$ {name}\r")?;
-    for (symbol, name) in symbols
-        .local_chunks
-        .iter()
-        .flat_map(|chunk| chunk.iter())
-        .chain(symbols.global_syms.iter())
-    {
+    for (symbol, name) in symbols.local_chunks.iter().flat_map(|chunk| chunk.iter()).chain(symbols.global_syms.iter()) {
         if !name.is_empty()
             && !name.starts_with(b".")
-            && !matches!(
-                symbol.sym_type(),
-                bald_elf_types::STT_FILE | bald_elf_types::STT_SECTION
-            )
+            && !matches!(symbol.sym_type(), bald_elf_types::STT_FILE | bald_elf_types::STT_SECTION)
         {
             records.extend_from_slice(b"  ");
             records.extend_from_slice(name);
@@ -320,28 +286,18 @@ pub fn write_symbols(
                 })
                 .map_or(symbol.st_value, |id| {
                     let section = &outsecs[id.index()];
-                    let address = symbol.st_value.wrapping_add(
-                        if symbol.sym_type() == bald_elf_types::STT_TLS {
-                            tls.map_or(0, |tls| tls.vaddr)
-                        } else {
-                            0
-                        },
-                    );
-                    section
-                        .lma
-                        .get()
-                        .wrapping_add(address.wrapping_sub(section.addr))
+                    let address = symbol.st_value.wrapping_add(if symbol.sym_type() == bald_elf_types::STT_TLS {
+                        tls.map_or(0, |tls| tls.vaddr)
+                    } else {
+                        0
+                    });
+                    section.lma.get().wrapping_add(address.wrapping_sub(section.addr))
                 });
             writeln!(records, " ${value:x}\r")?;
         }
     }
     records.extend_from_slice(b"$$ \r\n");
-    records.extend_from_slice(&srec(
-        &elf,
-        &pieces(files, outsecs, placements),
-        entry(&elf),
-        name,
-    )?);
+    records.extend_from_slice(&srec(&elf, &pieces(files, outsecs, placements), entry(&elf), name)?);
     std::fs::write(path, records)?;
     Ok(())
 }
@@ -362,9 +318,7 @@ mod tests {
     #[test]
     fn record_buffers_match_independent_hex_and_checksum_encoding() {
         for seed in 0..=255u8 {
-            let data: Vec<_> = (0..40u8)
-                .map(|i| seed.wrapping_add(i.wrapping_mul(73)))
-                .collect();
+            let data: Vec<_> = (0..40u8).map(|i| seed.wrapping_add(i.wrapping_mul(73))).collect();
             for len in 0..=16 {
                 for kind in 0..=5 {
                     let address = u16::from(seed) * 257;
@@ -414,20 +368,10 @@ mod tests {
     fn records_match_binutils() {
         // Records GNU ld wrote for a two-byte `.text` at 0x400000.
         let elf = [0xeb, 0xfe];
-        let pieces = [Piece {
-            lma: 0x40_0000,
-            offset: 0,
-            size: 2,
-        }];
+        let pieces = [Piece { lma: 0x40_0000, offset: 0, size: 2 }];
         let text = String::from_utf8(ihex(&elf, &pieces, 0x40_0000).unwrap()).unwrap();
-        assert_eq!(
-            text,
-            ":020000040040BA\r\n:02000000EBFE15\r\n:0400000500400000B7\r\n:00000001FF\r\n"
-        );
+        assert_eq!(text, ":020000040040BA\r\n:02000000EBFE15\r\n:0400000500400000B7\r\n:00000001FF\r\n");
         let text = String::from_utf8(srec(&elf, &pieces, 0x40_0000, "hx.srec").unwrap()).unwrap();
-        assert_eq!(
-            text,
-            "S00A000068782E737265633A\r\nS206400000EBFED0\r\nS804400000BB\r\n"
-        );
+        assert_eq!(text, "S00A000068782E737265633A\r\nS206400000EBFED0\r\nS804400000BB\r\n");
     }
 }

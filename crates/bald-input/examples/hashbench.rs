@@ -29,9 +29,5 @@ fn main() {
         best = best.min(t.elapsed().as_nanos());
     }
     let bytes: usize = strtab.len();
-    println!(
-        "best {:.3} ms  {:.2} GB/s  (sink {sink:x})",
-        best as f64 / 1e6,
-        bytes as f64 / best as f64
-    );
+    println!("best {:.3} ms  {:.2} GB/s  (sink {sink:x})", best as f64 / 1e6, bytes as f64 / best as f64);
 }

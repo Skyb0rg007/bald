@@ -51,9 +51,7 @@ pub struct Module<'a> {
 }
 fn count(out: &mut Vec<u8>, n: usize) -> Result<()> {
     out.extend_from_slice(
-        &u32::try_from(n)
-            .map_err(|e| int_context(e, "LTO protocol length exceeds u32"))?
-            .to_le_bytes(),
+        &u32::try_from(n).map_err(|e| int_context(e, "LTO protocol length exceeds u32"))?.to_le_bytes(),
     );
     Ok(())
 }
@@ -79,20 +77,13 @@ pub fn encode(config: &Config<'_>, modules: &[Module<'_>]) -> Result<Vec<u8>> {
             == 0,
         "invalid LTO flags"
     );
-    ensure!(
-        config.opt <= 3 && config.cgo <= 3 && config.partitions > 0,
-        "invalid LTO optimization settings"
-    );
+    ensure!(config.opt <= 3 && config.cgo <= 3 && config.partitions > 0, "invalid LTO optimization settings");
     let mut out = Vec::new();
     out.extend_from_slice(MAGIC);
     for n in [
         config.flags
             | if config.native.is_some() { NATIVE } else { 0 }
-            | if config.discarded_comdats.is_empty() {
-                0
-            } else {
-                DISCARDED_COMDATS
-            },
+            | if config.discarded_comdats.is_empty() { 0 } else { DISCARDED_COMDATS },
         config.opt,
         config.cgo,
         config.threads,
@@ -103,12 +94,7 @@ pub fn encode(config: &Config<'_>, modules: &[Module<'_>]) -> Result<Vec<u8>> {
     for value in config.strings {
         bytes(&mut out, value.as_bytes())?;
     }
-    for values in [
-        config.skipped,
-        config.native.unwrap_or(&[]),
-        config.visible,
-        config.interposable,
-    ] {
+    for values in [config.skipped, config.native.unwrap_or(&[]), config.visible, config.interposable] {
         count(&mut out, values.len())?;
         for value in values {
             bytes(&mut out, value.as_bytes())?;
@@ -128,10 +114,7 @@ pub fn encode(config: &Config<'_>, modules: &[Module<'_>]) -> Result<Vec<u8>> {
                 }
             }
             Resolutions::Ordered(values) => {
-                ensure!(
-                    values.iter().all(|&b| b <= 31),
-                    "invalid LTO resolution bits"
-                );
+                ensure!(values.iter().all(|&b| b <= 31), "invalid LTO resolution bits");
                 out.push(1);
                 bytes(&mut out, values)?;
             }

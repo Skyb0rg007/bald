@@ -17,9 +17,8 @@ pub fn decode(bytes: Vec<u8>) -> Result<String, FromUtf8Error> {
 fn decode_comments(mut bytes: Vec<u8>) -> Result<String, FromUtf8Error> {
     let mut i = 0;
     while i < bytes.len() {
-        let boundary = i == 0
-            || bytes[i - 1].is_ascii_whitespace()
-            || matches!(bytes[i - 1], b'{' | b'}' | b';' | b':' | b'"');
+        let boundary =
+            i == 0 || bytes[i - 1].is_ascii_whitespace() || matches!(bytes[i - 1], b'{' | b'}' | b';' | b':' | b'"');
         match bytes[i] {
             b'"' => {
                 i += 1;
@@ -90,14 +89,9 @@ pub fn sysroot_tail(input: &std::path::Path) -> Option<&std::path::Path> {
 /// The reference linkers retain those bytes in opened INPUT filenames.
 pub fn script_parent(script: &std::path::Path) -> &std::path::Path {
     let bytes = script.as_os_str().as_encoded_bytes();
-    let parent = bytes
-        .iter()
-        .rposition(|&byte| byte == b'/' || cfg!(windows) && byte == b'\\')
-        .map_or(&bytes[..0], |at| {
-            let end = at
-                + usize::from(
-                    at == 0 || cfg!(windows) && bytes.get(at.wrapping_sub(1)) == Some(&b':'),
-                );
+    let parent =
+        bytes.iter().rposition(|&byte| byte == b'/' || cfg!(windows) && byte == b'\\').map_or(&bytes[..0], |at| {
+            let end = at + usize::from(at == 0 || cfg!(windows) && bytes.get(at.wrapping_sub(1)) == Some(&b':'));
             &bytes[..end]
         });
     // SAFETY: as_encoded_bytes is split only at an ASCII directory separator.

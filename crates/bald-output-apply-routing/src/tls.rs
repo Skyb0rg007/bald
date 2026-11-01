@@ -3,9 +3,8 @@
 //! offsets for absolute references.
 use bald_elf_types::R_X86_64_16;
 use bald_elf_types::{
-    Arch, R_386_32, R_386_TLS_LDO_32, R_390_64, R_AARCH64_ABS32, R_AARCH64_ABS64, R_ARM_ABS32,
-    R_RISCV_TLS_DTPREL32, R_RISCV_TLS_DTPREL64, R_X86_64_32, R_X86_64_32S, R_X86_64_64,
-    R_X86_64_DTPOFF32, R_X86_64_DTPOFF64,
+    Arch, R_386_32, R_386_TLS_LDO_32, R_390_64, R_AARCH64_ABS32, R_AARCH64_ABS64, R_ARM_ABS32, R_RISCV_TLS_DTPREL32,
+    R_RISCV_TLS_DTPREL64, R_X86_64_32, R_X86_64_32S, R_X86_64_64, R_X86_64_DTPOFF32, R_X86_64_DTPOFF64,
 };
 use bald_input_types::symbol_flags::{DISCARDED, TLS};
 use bald_output_apply_types::RelocationLayout;
@@ -41,20 +40,13 @@ fn dtp_types(arch: Arch) -> Option<(u32, u32)> {
         Arch::Riscv64 | Arch::Riscv32 | Arch::Riscv64Be | Arch::Riscv32Be => {
             (R_RISCV_TLS_DTPREL32, R_RISCV_TLS_DTPREL64)
         }
-        Arch::LoongArch64 | Arch::LoongArch32 => (
-            bald_elf_loongarch::R_LARCH_TLS_DTPREL32,
-            bald_elf_loongarch::R_LARCH_TLS_DTPREL64,
-        ),
-        Arch::S390x => (
-            bald_elf_s390x::R_390_TLS_LDO32,
-            bald_elf_s390x::R_390_TLS_LDO64,
-        ),
+        Arch::LoongArch64 | Arch::LoongArch32 => {
+            (bald_elf_loongarch::R_LARCH_TLS_DTPREL32, bald_elf_loongarch::R_LARCH_TLS_DTPREL64)
+        }
+        Arch::S390x => (bald_elf_s390x::R_390_TLS_LDO32, bald_elf_s390x::R_390_TLS_LDO64),
         Arch::Ppc32 => (bald_elf_ppc32::R_PPC_DTPREL32, u32::MAX),
         Arch::Ppc64 | Arch::Ppc64V1 | Arch::Ppc64Be => (u32::MAX, bald_elf_ppc64::R_PPC64_DTPREL64),
-        Arch::Sparc64 => (
-            bald_elf_sparc64::R_SPARC_TLS_DTPOFF32,
-            bald_elf_sparc64::R_SPARC_TLS_DTPOFF64,
-        ),
+        Arch::Sparc64 => (bald_elf_sparc64::R_SPARC_TLS_DTPOFF32, bald_elf_sparc64::R_SPARC_TLS_DTPOFF64),
         Arch::Sh4 | Arch::Sh4Be => (bald_elf_sh4::R_SH_TLS_DTPOFF32, u32::MAX),
         Arch::M68k => (bald_elf_m68k::R_68K_TLS_LDO32, u32::MAX),
         Arch::Aarch64 | Arch::Aarch64Be => return None,
@@ -69,10 +61,7 @@ pub struct DtpRelocations {
 impl DtpRelocations {
     #[inline]
     pub fn new(arch: Arch) -> Self {
-        Self {
-            types: dtp_types(arch),
-            big_endian: arch.big_endian(),
-        }
+        Self { types: dtp_types(arch), big_endian: arch.big_endian() }
     }
 
     #[inline(always)]
@@ -104,13 +93,7 @@ pub fn dtp_tombstone(arch: Arch, rtype: u32, dst: &mut [u8], offset: usize, valu
 
 #[cold]
 #[inline(never)]
-fn write_dtp_tombstone(
-    big_endian: bool,
-    dst: &mut [u8],
-    offset: usize,
-    width: usize,
-    value: i64,
-) -> bool {
+fn write_dtp_tombstone(big_endian: bool, dst: &mut [u8], offset: usize, width: usize, value: i64) -> bool {
     let Some(field) = dst.get_mut(offset..offset.saturating_add(width)) else {
         return false;
     };
@@ -147,11 +130,7 @@ pub fn dtp_base(layout: &RelocationLayout<'_, '_>, flags: u8, base: i64, bias: i
 /// lose the dynamic relocation planned for it.
 #[inline]
 pub fn tls_base(layout: &RelocationLayout<'_, '_>, unallocated: bool, flags: u8) -> u64 {
-    if unallocated && layout.lld && flags & (TLS | DISCARDED) == TLS {
-        layout.tls_vaddr
-    } else {
-        0
-    }
+    if unallocated && layout.lld && flags & (TLS | DISCARDED) == TLS { layout.tls_vaddr } else { 0 }
 }
 
 /// Whether `rtype` is one of the absolute address relocations of the
@@ -159,10 +138,9 @@ pub fn tls_base(layout: &RelocationLayout<'_, '_>, unallocated: bool, flags: u8)
 #[expect(clippy::wildcard_enum_match_arm)]
 pub fn absolute(arch: Arch, rtype: u32) -> bool {
     match arch {
-        Arch::X86_64 => matches!(
-            rtype,
-            R_X86_64_64 | R_X86_64_32 | R_X86_64_32S | bald_elf_types::R_X86_64_8 | R_X86_64_16
-        ),
+        Arch::X86_64 => {
+            matches!(rtype, R_X86_64_64 | R_X86_64_32 | R_X86_64_32S | bald_elf_types::R_X86_64_8 | R_X86_64_16)
+        }
         Arch::X86 => rtype == R_386_32,
         Arch::Aarch64 | Arch::Aarch64Be => matches!(rtype, R_AARCH64_ABS64 | R_AARCH64_ABS32),
         Arch::Arm | Arch::ArmBe => rtype == R_ARM_ABS32,
@@ -181,20 +159,8 @@ mod tests {
     #[test]
     fn dtp_tombstone_is_written_verbatim() {
         let mut dst = [0xaa; 12];
-        assert!(dtp_tombstone(
-            Arch::X86_64,
-            R_X86_64_DTPOFF64,
-            &mut dst,
-            0,
-            0
-        ));
-        assert!(dtp_tombstone(
-            Arch::X86_64,
-            R_X86_64_DTPOFF32,
-            &mut dst,
-            8,
-            1
-        ));
+        assert!(dtp_tombstone(Arch::X86_64, R_X86_64_DTPOFF64, &mut dst, 0, 0));
+        assert!(dtp_tombstone(Arch::X86_64, R_X86_64_DTPOFF32, &mut dst, 8, 1));
         assert_eq!(dst, [0, 0, 0, 0, 0, 0, 0, 0, 1, 0, 0, 0]);
         assert!(!dtp_tombstone(Arch::X86_64, R_X86_64_64, &mut dst, 0, 0));
         let mut be = [0xaa; 8];
@@ -202,13 +168,7 @@ mod tests {
         assert!(dtp_tombstone(Arch::S390x, ldo64, &mut be, 0, 1));
         assert_eq!(be, [0, 0, 0, 0, 0, 0, 0, 1]);
         let mut short = [0xaa; 4];
-        assert!(!dtp_tombstone(
-            Arch::X86_64,
-            R_X86_64_DTPOFF64,
-            &mut short,
-            0,
-            0
-        ));
+        assert!(!dtp_tombstone(Arch::X86_64, R_X86_64_DTPOFF64, &mut short, 0, 0));
     }
 
     #[test]

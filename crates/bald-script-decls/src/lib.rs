@@ -67,28 +67,15 @@ impl MemoryAttributes {
 
     /// The attributes of both lists, as a redeclared region has.
     pub fn union(self, other: Self) -> Self {
-        Self {
-            accept: self.accept | other.accept,
-            reject: self.reject | other.reject,
-        }
+        Self { accept: self.accept | other.accept, reject: self.reject | other.reject }
     }
 
     /// Does an output section with these properties satisfy the filter?
-    pub fn matches(
-        self,
-        writable: bool,
-        allocatable: bool,
-        executable: bool,
-        initialized: bool,
-    ) -> bool {
+    pub fn matches(self, writable: bool, allocatable: bool, executable: bool, initialized: bool) -> bool {
         // `w` is BFD's SEC_DATA, which every non-code section with contents
         // has, `.rodata` included, and a writable `.bss` too: `r` is
         // SEC_READONLY, so a read-only data section answers to both.
-        let mut attributes = if writable {
-            MEMORY_LLD_WRITABLE
-        } else {
-            MEMORY_READ_ONLY
-        };
+        let mut attributes = if writable { MEMORY_LLD_WRITABLE } else { MEMORY_READ_ONLY };
         if !executable && (writable || initialized) {
             attributes |= MEMORY_WRITABLE;
         }
@@ -121,13 +108,7 @@ pub struct MemoryRegion {
 impl MemoryRegion {
     /// BFD lazily creates undeclared regions when a consumer first reads them.
     pub fn implicit(name: bald_script_name::Name) -> Self {
-        Self {
-            command_index: 0,
-            name,
-            attributes: None,
-            origin: Expr::Num(0),
-            length: Expr::Num(u64::MAX),
-        }
+        Self { command_index: 0, name, attributes: None, origin: Expr::Num(0), length: Expr::Num(u64::MAX) }
     }
 }
 
@@ -147,21 +128,13 @@ impl Clone for LazyWarnings {
 }
 impl LazyWarnings {
     fn state(&self) -> &std::sync::Mutex<WarningState> {
-        self.0
-            .get_or_init(|| Box::new(std::sync::Mutex::new(WarningState::default())))
+        self.0.get_or_init(|| Box::new(std::sync::Mutex::new(WarningState::default())))
     }
     pub fn push(&self, text: String) {
-        self.state()
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
-            .messages
-            .push(text);
+        self.state().lock().unwrap_or_else(std::sync::PoisonError::into_inner).messages.push(text);
     }
     pub fn push_once(&self, text: String) {
-        let mut state = self
-            .state()
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let mut state = self.state().lock().unwrap_or_else(std::sync::PoisonError::into_inner);
         if !state.messages.contains(&text) {
             state.messages.push(text);
         }
@@ -169,24 +142,15 @@ impl LazyWarnings {
     /// Deduplicate a named warning before allocating or formatting its text.
     pub fn push_once_parts(&self, prefix: &str, name: &[u8], suffix: &str) {
         let name = String::from_utf8_lossy(name);
-        let mut state = self
-            .state()
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let mut state = self.state().lock().unwrap_or_else(std::sync::PoisonError::into_inner);
         if !state.messages.iter().any(|message| {
-            message
-                .strip_prefix(prefix)
-                .and_then(|text| text.strip_suffix(suffix))
-                == Some(name.as_ref())
+            message.strip_prefix(prefix).and_then(|text| text.strip_suffix(suffix)) == Some(name.as_ref())
         }) {
             state.messages.push([prefix, &name, suffix].concat());
         }
     }
     fn claim_memory(&self, name: &[u8], kind: u8) -> bool {
-        let mut state = self
-            .state()
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let mut state = self.state().lock().unwrap_or_else(std::sync::PoisonError::into_inner);
         if state.memory.iter().any(|(k, n)| *k == kind && &**n == name) {
             return false;
         }
@@ -199,10 +163,7 @@ impl LazyWarnings {
     }
     pub fn missing_region(&self, name: &[u8]) {
         if self.claim_missing_region(name) {
-            self.push(format!(
-                "memory region `{}` not declared",
-                String::from_utf8_lossy(name)
-            ));
+            self.push(format!("memory region `{}` not declared", String::from_utf8_lossy(name)));
         }
     }
     pub fn invalid_memory_field(&self, name: &[u8], origin: bool) {
@@ -216,9 +177,7 @@ impl LazyWarnings {
     }
     pub fn take(&self) -> Vec<String> {
         self.0.get().map_or_else(Vec::new, |messages| {
-            let mut state = messages
-                .lock()
-                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            let mut state = messages.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
             state.memory.clear();
             std::mem::take(&mut state.messages)
         })
@@ -296,16 +255,12 @@ pub struct AddressOverrides {
 impl AddressOverrides {
     /// The address the command line gives this output section.
     pub fn section(&self, name: &[u8]) -> Option<u64> {
-        (self.sections.iter().rev())
-            .find(|(n, _)| n.as_bytes() == name)
-            .map(|&(_, address)| address)
+        (self.sections.iter().rev()).find(|(n, _)| n.as_bytes() == name).map(|&(_, address)| address)
     }
 
     /// The value `SEGMENT_START(name, ...)` takes from the command line.
     pub fn segment(&self, name: &str) -> Option<u64> {
-        (self.segments.iter().rev())
-            .find(|(n, _)| n == name)
-            .map(|&(_, address)| address)
+        (self.segments.iter().rev()).find(|(n, _)| n == name).map(|&(_, address)| address)
     }
 }
 
@@ -408,10 +363,7 @@ mod tests {
         assert!(warnings.0.get().is_none());
         assert_eq!(undeclared_region(b"absent", true, &warnings), None);
         assert!(warnings.0.get().is_none());
-        assert_eq!(
-            undeclared_region(b"absent", false, &warnings),
-            Some((0, u64::MAX))
-        );
+        assert_eq!(undeclared_region(b"absent", false, &warnings), Some((0, u64::MAX)));
         assert_eq!(warnings.take(), ["memory region `absent` not declared"]);
         assert!(warnings.take().is_empty());
     }

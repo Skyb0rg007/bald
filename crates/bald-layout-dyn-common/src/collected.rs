@@ -26,17 +26,12 @@ pub fn check(
         let Some(section) = obj.sym_real_section(r.sym.index()) else {
             return true;
         };
-        let collected = discarded[r.file.index()]
-            .as_ref()
-            .is_some_and(|mask| mask.get(section.index()) == Some(&true))
-            && !folds
-                .iter()
-                .any(|fold| fold.removed() == InputSectionId::new(r.file, section));
+        let collected = discarded[r.file.index()].as_ref().is_some_and(|mask| mask.get(section.index()) == Some(&true))
+            && !folds.iter().any(|fold| fold.removed() == InputSectionId::new(r.file, section));
         if !collected {
             return true;
         }
-        if implicit_data
-            .is_some_and(|list| list.matches(g.name, true) && !list.matches(g.name, false))
+        if implicit_data.is_some_and(|list| list.matches(g.name, true) && !list.matches(g.name, false))
             || matches!(static_decision.get_or_init(&mut static_output), Ok(true))
         {
             removed += usize::from(before_libraries);

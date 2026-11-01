@@ -112,10 +112,7 @@ impl Veneer<'_> {
 }
 
 fn ldm(base: u32, wback: bool, list: u32, db: bool) -> u32 {
-    (if db { 0xe910_0000 } else { 0xe890_0000 })
-        | u32::from(wback) << 21
-        | base << 16
-        | (list & 0xffff)
+    (if db { 0xe910_0000 } else { 0xe890_0000 }) | u32::from(wback) << 21 | base << 16 | (list & 0xffff)
 }
 
 fn mov(rd: u32, rm: u32) -> u32 {
@@ -124,12 +121,7 @@ fn mov(rd: u32, rm: u32) -> u32 {
 
 /// `sub.w rd, rn, #value`, encoded as GNU ld encodes it.
 fn sub(rd: u32, rn: u32, value: u32) -> u32 {
-    0xf1a0_0000
-        | rd << 8
-        | rn << 16
-        | ((value & 0x800) >> 11) << 26
-        | ((value & 0x700) >> 8) << 12
-        | (value & 0xff)
+    0xf1a0_0000 | rd << 8 | rn << 16 | ((value & 0x800) >> 11) << 26 | ((value & 0x700) >> 8) << 12 | (value & 0xff)
 }
 
 fn vldm(base: u32, double: bool, db: bool, words: u32, first: u32) -> u32 {
@@ -163,11 +155,7 @@ fn split(v: &mut Veneer<'_>, insn: u32, back: u64) -> Option<bool> {
         let first = ((insn >> 12) & 0xf) << 1 | (insn >> 22) & 1;
         let chunks = words.div_ceil(8);
         let count = |chunk: u32| {
-            if chunk + 1 < chunks {
-                8
-            } else {
-                words - chunk * 8
-            }
+            if chunk + 1 < chunks { 8 } else { words - chunk * 8 }
         };
         // Decrement-before loads the highest registers first, from the
         // highest addresses down. (GNU ld loads the lowest ones first there,
@@ -188,11 +176,7 @@ fn split(v: &mut Veneer<'_>, insn: u32, back: u64) -> Option<bool> {
     let db = is_ldmdb(insn);
     if all.count_ones() <= 8 {
         v.wide(insn);
-        return Some(if db || !restore_pc {
-            v.branch(back)
-        } else {
-            true
-        });
+        return Some(if db || !restore_pc { v.branch(back) } else { true });
     }
     if all & 1 << 13 != 0 || all & 0xc000 == 0xc000 || (wback && restore_rn) {
         return None;
@@ -249,11 +233,7 @@ fn split(v: &mut Veneer<'_>, insn: u32, back: u64) -> Option<bool> {
             v.wide(ldm(ri, false, low, true));
         }
         (false, true, true) => {
-            let ri = if high & 1 << rn == 0 {
-                spare(high, rn)
-            } else {
-                rn
-            };
+            let ri = if high & 1 << rn == 0 { spare(high, rn) } else { rn };
             v.wide(sub(ri, rn, size));
             v.wide(ldm(ri, true, low, false));
             v.wide(ldm(ri, false, high, false));
@@ -281,11 +261,7 @@ pub fn write(
     // An LDM's veneer takes 16 bytes, but every slot is the VLDM's size;
     // UDF fills the whole slot, so no byte of it keeps an earlier output's.
     let size = VENEER_SIZE as usize;
-    let mut veneer = Veneer {
-        out: &mut *out,
-        at: stub,
-        address: stub_address,
-    };
+    let mut veneer = Veneer { out: &mut *out, at: stub, address: stub_address };
     if split(&mut veneer, insn, site_address + 4) != Some(true) {
         out[stub..stub + size].fill(0);
         return false;

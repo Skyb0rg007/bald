@@ -17,11 +17,7 @@ fn large_loose_and_archived_patches_preserve_relocations_and_signatures() {
         let size = (17 << 20) + 37;
         let stage = |value: u8, sparse: bool, grow: bool| {
             let bytes = if sparse {
-                format!(
-                    ".fill {},1,2\n.byte 3\n.fill {},1,2\n",
-                    3 << 20,
-                    size - (3 << 20) - 1
-                )
+                format!(".fill {},1,2\n.byte 3\n.fill {},1,2\n", 3 << 20, size - (3 << 20) - 1)
             } else {
                 format!(".fill {},1,{value}\n", size + usize::from(grow) * 16)
             };
@@ -61,14 +57,7 @@ fn large_loose_and_archived_patches_preserve_relocations_and_signatures() {
                 .arg(input)
                 .arg("-o")
                 .arg(t.path("out"))
-                .env(
-                    "BALD_CACHE",
-                    if cold {
-                        "0".into()
-                    } else {
-                        t.path("cache").into_os_string()
-                    },
-                )
+                .env("BALD_CACHE", if cold { "0".into() } else { t.path("cache").into_os_string() })
                 .output()
                 .unwrap();
             assert_success(&result, "Mach-O link");
@@ -89,8 +78,13 @@ fn large_loose_and_archived_patches_preserve_relocations_and_signatures() {
         link(false, &input);
         // After an ordinary archive patch the member digest is unknown.
         // A same-size edit under a relocation must still be refused.
-        let object = t.cc_for("arm64-apple-macos11", "payload.s", &format!(
-            ".data\n.globl _payload\n_payload:\n.quad _anchor+8\n.fill {size},1,4\n.subsections_via_symbols\n"));
+        let object = t.cc_for(
+            "arm64-apple-macos11",
+            "payload.s",
+            &format!(
+                ".data\n.globl _payload\n_payload:\n.quad _anchor+8\n.fill {size},1,4\n.subsections_via_symbols\n"
+            ),
+        );
         let input = if archive {
             std::fs::remove_file(t.path("inputs.a")).unwrap();
             t.archive("inputs.a", &[&object])
@@ -107,10 +101,7 @@ fn large_loose_and_archived_patches_preserve_relocations_and_signatures() {
         let log = link(false, &input);
         assert!(!log.contains("patch-link:"), "{log}");
         if archive {
-            assert!(
-                log.contains("changed inputs are not safely patchable"),
-                "{log}"
-            );
+            assert!(log.contains("changed inputs are not safely patchable"), "{log}");
         }
         let replanned = std::fs::read(t.path("out")).unwrap();
         link(true, &input);
@@ -138,9 +129,7 @@ fn ordinary_patches_keep_archives_with_resized_unselected_members() {
         let unused = t.cc_for(
             "arm64-apple-macos11",
             "unused.s",
-            &format!(
-                ".data\n.globl _unused\n_unused: .fill {size},1,7\n.subsections_via_symbols\n"
-            ),
+            &format!(".data\n.globl _unused\n_unused: .fill {size},1,7\n.subsections_via_symbols\n"),
         );
         let _ = std::fs::remove_file(t.path("libparts.a"));
         t.archive("libparts.a", &[&value, &unused])
@@ -164,14 +153,7 @@ fn ordinary_patches_keep_archives_with_resized_unselected_members() {
             .arg(archive)
             .arg("-o")
             .arg(t.path("out"))
-            .env(
-                "BALD_CACHE",
-                if cold {
-                    "0".into()
-                } else {
-                    t.path("cache").into_os_string()
-                },
-            )
+            .env("BALD_CACHE", if cold { "0".into() } else { t.path("cache").into_os_string() })
             .output()
             .unwrap();
         assert_success(&result, "link archive with unselected member");
@@ -199,9 +181,11 @@ fn native_copy_hashes_are_persisted_and_null_relinks_keep_their_proof() {
     for archive in [false, true] {
         let t = Md::new();
         for size in [17 << 20, (17 << 20) + 16] {
-            let object = t.cc_for("arm64-apple-macos11", "copied.s", &format!(
-                ".data\n.globl _payload\n_payload:\n.fill {size},1,7\n.subsections_via_symbols\n"
-            ));
+            let object = t.cc_for(
+                "arm64-apple-macos11",
+                "copied.s",
+                &format!(".data\n.globl _payload\n_payload:\n.fill {size},1,7\n.subsections_via_symbols\n"),
+            );
             let input = if archive {
                 let _ = std::fs::remove_file(t.path("copied.a"));
                 t.archive("copied.a", &[&object])
@@ -228,25 +212,16 @@ fn native_copy_hashes_are_persisted_and_null_relinks_keep_their_proof() {
                 if archive {
                     command.arg("-force_load");
                 }
-                let result = command
-                    .arg(&input)
-                    .arg("-o")
-                    .arg(t.path("out"))
-                    .env("BALD_CACHE", cache)
-                    .output()
-                    .unwrap();
+                let result =
+                    command.arg(&input).arg("-o").arg(t.path("out")).env("BALD_CACHE", cache).output().unwrap();
                 assert_success(&result, "copy-hash link");
                 String::from_utf8_lossy(&result.stderr).into_owned()
             };
             let mut copied = None;
             for attempt in 0..8 {
                 // Retry if process scheduling misses the loader's racy window.
-                let file = std::fs::OpenOptions::new()
-                    .write(true)
-                    .open(&input)
-                    .unwrap();
-                file.write_all_at(&original[original.len() - 1..], original.len() as u64 - 1)
-                    .unwrap();
+                let file = std::fs::OpenOptions::new().write(true).open(&input).unwrap();
+                file.write_all_at(&original[original.len() - 1..], original.len() as u64 - 1).unwrap();
                 let cache = t.path(&format!("cache-{size}-{attempt}"));
                 let log = link(cache.as_os_str());
                 if log.contains(&format!("input-copy-hash: {size} data bytes")) {

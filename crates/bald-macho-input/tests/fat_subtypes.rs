@@ -32,20 +32,11 @@ fn exact_subtype_is_order_independent_in_both_widths_with_capability_bits() {
                     let bytes = universal(wide, cpu, &order.map(|s| s | capability));
                     for requested in [baseline, specialized] {
                         assert_eq!(
-                            fat_slice_for(
-                                "fat",
-                                &bytes,
-                                cpu,
-                                Some((requested | capability) as i32)
-                            )
-                            .unwrap(),
+                            fat_slice_for("fat", &bytes, cpu, Some((requested | capability) as i32)).unwrap(),
                             [requested as u8]
                         );
                     }
-                    assert_eq!(
-                        fat_slice_for("fat", &bytes, cpu, None).unwrap(),
-                        [baseline as u8]
-                    );
+                    assert_eq!(fat_slice_for("fat", &bytes, cpu, None).unwrap(), [baseline as u8]);
                 }
             }
         }

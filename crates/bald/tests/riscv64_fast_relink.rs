@@ -26,9 +26,7 @@ fn tools() -> bool {
 }
 
 fn qemu() -> Option<&'static str> {
-    ["qemu-riscv64-static", "qemu-riscv64"]
-        .into_iter()
-        .find(|candidate| available(candidate))
+    ["qemu-riscv64-static", "qemu-riscv64"].into_iter().find(|candidate| available(candidate))
 }
 
 /// Startup that exits with `value(5)`, and a `helper` for calls to reach.
@@ -49,11 +47,7 @@ struct Relink {
 impl Relink {
     /// Compile `sources` (name, text, clang flags) and link them once.
     fn new(sources: &[(&str, &str, &[&str])], flags: &[&'static str]) -> Self {
-        let mut relink = Relink {
-            dir: tempfile::tempdir().unwrap(),
-            objects: Vec::new(),
-            flags: flags.to_vec(),
-        };
+        let mut relink = Relink { dir: tempfile::tempdir().unwrap(), objects: Vec::new(), flags: flags.to_vec() };
         for &(name, source, cflags) in sources {
             let object = relink.compile(name, source, cflags);
             relink.objects.push(object);
@@ -74,11 +68,7 @@ impl Relink {
             .arg(&object)
             .output()
             .unwrap();
-        assert!(
-            out.status.success(),
-            "{}",
-            String::from_utf8_lossy(&out.stderr)
-        );
+        assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
         object
     }
 
@@ -107,10 +97,7 @@ impl Relink {
         assert_verdict(&self.link("out"), verdict);
         assert_verdict(&self.link("scratch"), "full");
         let read = |name: &str| std::fs::read(self.dir.path().join(name)).unwrap();
-        assert!(
-            read("out") == read("scratch"),
-            "patched output differs from a scratch link"
-        );
+        assert!(read("out") == read("scratch"), "patched output differs from a scratch link");
         if let (Some(qemu), Some(exit)) = (qemu(), exit) {
             let status = Command::new(qemu).arg(self.dir.path().join("out")).status();
             assert_eq!(status.unwrap().code(), Some(exit));
@@ -143,13 +130,7 @@ fn relaxed_same_size_edits_patch_like_scratch_links() {
         return;
     }
     for flags in [&[][..], &["--incremental"], &["--no-relax"]] {
-        let relink = Relink::new(
-            &[
-                ("value.s", &relaxed_value(42), &[]),
-                ("main.s", MAIN_S, &[]),
-            ],
-            flags,
-        );
+        let relink = Relink::new(&[("value.s", &relaxed_value(42), &[]), ("main.s", MAIN_S, &[])], flags);
         relink.edit("value.s", &relaxed_value(43), &[], "patch", Some(43));
         relink.edit("value.s", &relaxed_value(44), &[], "patch", Some(44));
     }
@@ -162,20 +143,13 @@ fn edits_inside_a_relocated_instruction_fall_back() {
     if skip() {
         return;
     }
-    let relink = Relink::new(
-        &[
-            ("value.s", &relaxed_value(42), &[]),
-            ("main.s", MAIN_S, &[]),
-        ],
-        &[],
-    );
+    let relink = Relink::new(&[("value.s", &relaxed_value(42), &[]), ("main.s", MAIN_S, &[])], &[]);
     let tail = relaxed_value(42).replace("call helper", "tail helper");
     relink.edit("value.s", &tail, &[], "full", Some(10));
 }
 
 const DRIFT_BASE: &str = "int value(int x) { int a = x + 7; a *= 3; a ^= 12; return a + 10; }\n";
-const DRIFT_EDIT: &str =
-    "int value(int x) { int a = x + 7; a *= 3; a ^= 12; a += x; return a + 10; }\n";
+const DRIFT_EDIT: &str = "int value(int x) { int a = x + 7; a *= 3; a ^= 12; a += x; return a + 10; }\n";
 
 /// A leaf function that grows within its `--incremental` slot: resized in
 /// place, with its st_size and `.eh_frame` FDE repaired.
@@ -185,10 +159,7 @@ fn incremental_leaf_growth_patches() {
         return;
     }
     for cflags in [&["-O1", "-ffunction-sections"][..], &["-O1", "-mno-relax"]] {
-        let relink = Relink::new(
-            &[("value.c", DRIFT_BASE, cflags), ("main.s", MAIN_S, &[])],
-            &["--incremental"],
-        );
+        let relink = Relink::new(&[("value.c", DRIFT_BASE, cflags), ("main.s", MAIN_S, &[])], &["--incremental"]);
         relink.edit("value.c", DRIFT_EDIT, cflags, "patch", Some(55));
     }
 }
@@ -200,13 +171,7 @@ fn incremental_growth_moving_a_relaxable_call_falls_back() {
     if skip() {
         return;
     }
-    let relink = Relink::new(
-        &[
-            ("value.s", &relaxed_value(42), &[]),
-            ("main.s", MAIN_S, &[]),
-        ],
-        &["--incremental"],
-    );
+    let relink = Relink::new(&[("value.s", &relaxed_value(42), &[]), ("main.s", MAIN_S, &[])], &["--incremental"]);
     let grown = relaxed_value(42).replace("addi sp, sp, -16", "addi sp, sp, -16\n nop");
     relink.edit("value.s", &grown, &[], "full", Some(42));
 }
@@ -239,14 +204,8 @@ fn edits_beside_gp_and_tls_relaxation_patch() {
                 flags.push(Box::leak(format!("-DVALUE={value}").into_boxed_str()));
                 flags
             };
-            let relink = Relink::new(
-                &[
-                    ("value.c", GP_TLS_C, &cflags(1)),
-                    ("main.s", MAIN_S, &[]),
-                    ("gp.s", GP_S, &[]),
-                ],
-                &[],
-            );
+            let relink =
+                Relink::new(&[("value.c", GP_TLS_C, &cflags(1)), ("main.s", MAIN_S, &[]), ("gp.s", GP_S, &[])], &[]);
             relink.edit("value.c", GP_TLS_C, &cflags(2), "patch", None);
         }
     }

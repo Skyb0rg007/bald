@@ -29,11 +29,7 @@ pub fn place<'a, const COMMON: bool>(
     // Follow the association to its root, including when section headers are
     // in reverse dependency order. The count bounds malformed cycles.
     for _ in 0..obj.sections.len() {
-        let Some(target) = obj
-            .sections
-            .get(current.sh_link as usize)
-            .filter(|_| current.sh_link != 0)
-        else {
+        let Some(target) = obj.sections.get(current.sh_link as usize).filter(|_| current.sh_link != 0) else {
             break;
         };
         let target_name = obj.section_name(target);
@@ -41,9 +37,7 @@ pub fn place<'a, const COMMON: bool>(
             if let Some(Place::Into { rank, .. }) = own {
                 let discarded_later = script.commands().iter().any(|command| {
                     if let Command::Discard(specs) = command {
-                        specs.iter().any(|spec| {
-                            spec.rank > rank && spec.matches(source, target_name, target.sh_flags)
-                        })
+                        specs.iter().any(|spec| spec.rank > rank && spec.matches(source, target_name, target.sh_flags))
                     } else {
                         false
                     }

@@ -36,9 +36,7 @@ fn invocation(dir: &Path, reference: bool, arm: bool, platform: &str, args: &[&s
 }
 
 fn link(dir: &Path, reference: bool, arm: bool, args: &[&str]) -> Output {
-    invocation(dir, reference, arm, "macos", args)
-        .output()
-        .unwrap()
+    invocation(dir, reference, arm, "macos", args).output().unwrap()
 }
 
 fn failure(output: Output, message: &str) {
@@ -50,38 +48,17 @@ fn tlv_relocations_require_a_thread_local_definition() {
     let temp = fixture();
     let dir = temp.path();
     for (arm, triple, code) in [
-        (
-            false,
-            "x86_64-apple-macos11",
-            "movq _foo@TLVP(%rip),%rax;ret",
-        ),
-        (
-            true,
-            "arm64-apple-macos11",
-            "adrp x0,_foo@TLVPPAGE;ldr x0,[x0,_foo@TLVPPAGEOFF];ret",
-        ),
+        (false, "x86_64-apple-macos11", "movq _foo@TLVP(%rip),%rax;ret"),
+        (true, "arm64-apple-macos11", "adrp x0,_foo@TLVPPAGE;ldr x0,[x0,_foo@TLVPPAGEOFF];ret"),
     ] {
-        compile_asm(
-            dir,
-            triple,
-            "edit",
-            &format!(".text\n.globl _f\n_f:{code}\n.data\n_foo:.quad 0\n"),
-        );
+        compile_asm(dir, triple, "edit", &format!(".text\n.globl _f\n_f:{code}\n.data\n_foo:.quad 0\n"));
         for reference in [true, false] {
-            failure(
-                link(dir, reference, arm, &["edit.o"]),
-                "a TLV relocation to ordinary data",
-            );
+            failure(link(dir, reference, arm, &["edit.o"]), "a TLV relocation to ordinary data");
         }
     }
     // A patch sees an unchanged provider through its retained image address.
     // That address must not make ordinary data look like a TLS descriptor.
-    compile_asm(
-        dir,
-        "x86_64-apple-macos11",
-        "provider",
-        ".data\n.globl _foo\n_foo:.quad 0\n.space 16384\n",
-    );
+    compile_asm(dir, "x86_64-apple-macos11", "provider", ".data\n.globl _foo\n_foo:.quad 0\n.space 16384\n");
     let args = ["--incremental", "--stats", "edit.o", "provider.o"];
     for (body, valid) in [("ret", true), ("movq _foo@TLVP(%rip),%rax;ret", false)] {
         compile_asm(
@@ -90,16 +67,9 @@ fn tlv_relocations_require_a_thread_local_definition() {
             "edit",
             &format!(".text\n.globl _f\n_f:{body}\n.subsections_via_symbols\n"),
         );
-        let output = invocation(dir, false, false, "macos", &args)
-            .env("BALD_CACHE", dir.join("tlv-cache"))
-            .output()
-            .unwrap();
-        assert_eq!(
-            output.status.success(),
-            valid,
-            "{}",
-            String::from_utf8_lossy(&output.stderr)
-        );
+        let output =
+            invocation(dir, false, false, "macos", &args).env("BALD_CACHE", dir.join("tlv-cache")).output().unwrap();
+        assert_eq!(output.status.success(), valid, "{}", String::from_utf8_lossy(&output.stderr));
         if !valid {
             assert!(String::from_utf8_lossy(&output.stderr).contains("thread-local"));
         }
@@ -110,37 +80,16 @@ fn tlv_relocations_require_a_thread_local_definition() {
 fn objects_from_a_different_apple_platform_are_rejected() {
     let temp = fixture();
     let dir = temp.path();
-    compile_asm(
-        dir,
-        "arm64-apple-ios14",
-        "edit",
-        ".text\n.globl _f\n_f:ret\n",
-    );
+    compile_asm(dir, "arm64-apple-ios14", "edit", ".text\n.globl _f\n_f:ret\n");
     for reference in [true, false] {
-        failure(
-            link(dir, reference, true, &["edit.o"]),
-            "an iOS object in a macOS image",
-        );
+        failure(link(dir, reference, true, &["edit.o"]), "an iOS object in a macOS image");
     }
-    compile_asm(
-        dir,
-        "x86_64-apple-ios14",
-        "edit",
-        ".text\n.globl _f\n_f:ret\n",
-    );
+    compile_asm(dir, "x86_64-apple-ios14", "edit", ".text\n.globl _f\n_f:ret\n");
     for reference in [true, false] {
-        let output = invocation(dir, reference, false, "ios-simulator", &["edit.o"])
-            .output()
-            .unwrap();
-        assert!(
-            output.status.success(),
-            "{}",
-            String::from_utf8_lossy(&output.stderr)
-        );
+        let output = invocation(dir, reference, false, "ios-simulator", &["edit.o"]).output().unwrap();
+        assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
         failure(
-            invocation(dir, reference, false, "watchos-simulator", &["edit.o"])
-                .output()
-                .unwrap(),
+            invocation(dir, reference, false, "watchos-simulator", &["edit.o"]).output().unwrap(),
             "an iOS object in watchOS simulator output",
         );
     }
@@ -150,36 +99,21 @@ fn objects_from_a_different_apple_platform_are_rejected() {
 fn incremental_edits_recheck_the_objects_platform() {
     let temp = fixture();
     let dir = temp.path();
-    compile_asm(
-        dir,
-        "arm64-apple-macos11",
-        "fill",
-        ".data\n_padding:.space 16384\n",
-    );
+    compile_asm(dir, "arm64-apple-macos11", "fill", ".data\n_padding:.space 16384\n");
     let args = ["--incremental", "--stats", "edit.o", "fill.o"];
-    for (triple, value) in [
-        ("arm64-apple-macos11", 7),
-        ("arm64-apple-macos11", 8),
-        ("arm64-apple-ios14", 9),
-    ] {
+    for (triple, value) in [("arm64-apple-macos11", 7), ("arm64-apple-macos11", 8), ("arm64-apple-ios14", 9)] {
         compile_asm(
             dir,
             triple,
             "edit",
             &format!(".text\n.globl _f\n_f:mov w0,#{value};ret\n.subsections_via_symbols\n"),
         );
-        let output = invocation(dir, false, true, "macos", &args)
-            .env("BALD_CACHE", dir.join("cache"))
-            .output()
-            .unwrap();
+        let output =
+            invocation(dir, false, true, "macos", &args).env("BALD_CACHE", dir.join("cache")).output().unwrap();
         if value == 9 {
             failure(output, "a changed iOS object in a macOS patch");
         } else {
-            assert!(
-                output.status.success(),
-                "{}",
-                String::from_utf8_lossy(&output.stderr)
-            );
+            assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
             if value == 8 {
                 assert!(String::from_utf8_lossy(&output.stderr).contains("patch-link:"));
             }
@@ -219,11 +153,7 @@ fn regular_and_legacy_coalesced_frames_can_be_linked_together() {
     }
     for reference in [true, false] {
         let output = link(dir, reference, false, &["first.o", "second.o"]);
-        assert!(
-            output.status.success(),
-            "{}",
-            String::from_utf8_lossy(&output.stderr)
-        );
+        assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
     }
 }
 
@@ -233,29 +163,17 @@ fn input_sections_cannot_collide_with_generated_got_sections() {
     let dir = temp.path();
     std::fs::write(dir.join("payload"), [0u8; 8]).unwrap();
     for created in [false, true] {
-        let section = if created {
-            ""
-        } else {
-            ".section __DATA_CONST,__got\n.space 8\n"
-        };
+        let section = if created { "" } else { ".section __DATA_CONST,__got\n.space 8\n" };
         compile_asm(
             dir,
             "x86_64-apple-macos11",
             "edit",
-            &format!(
-                "{section}.data\n_foo:.quad 0\n.text\n.globl _f\n_f:pushq _foo@GOTPCREL(%rip);ret\n"
-            ),
+            &format!("{section}.data\n_foo:.quad 0\n.text\n.globl _f\n_f:pushq _foo@GOTPCREL(%rip);ret\n"),
         );
-        let args = if created {
-            vec!["-sectcreate", "__DATA_CONST", "__got", "payload", "edit.o"]
-        } else {
-            vec!["edit.o"]
-        };
+        let args =
+            if created { vec!["-sectcreate", "__DATA_CONST", "__got", "payload", "edit.o"] } else { vec!["edit.o"] };
         for reference in [true, false] {
-            failure(
-                link(dir, reference, false, &args),
-                "an input section colliding with a synthetic GOT",
-            );
+            failure(link(dir, reference, false, &args), "an input section colliding with a synthetic GOT");
         }
     }
 }

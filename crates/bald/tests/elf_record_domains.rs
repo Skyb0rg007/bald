@@ -7,11 +7,7 @@ use bald_test_support_base::elf_core::{TestDir, elf_x86_64_host, output_ok};
 use std::process::Command;
 
 fn notes(path: &std::path::Path) -> String {
-    let output = Command::new("readelf")
-        .arg("-nW")
-        .arg(path)
-        .output()
-        .unwrap();
+    let output = Command::new("readelf").arg("-nW").arg(path).output().unwrap();
     String::from_utf8_lossy(&output.stdout).into_owned()
 }
 
@@ -37,11 +33,7 @@ fn eight_aligned_property_sections_frame_foreign_notes_by_eight() {
     );
     let exe = t.path("image");
     output_ok(
-        Command::new(bald_executable())
-            .env("BALD_CACHE", "off")
-            .arg("-o")
-            .arg(&exe)
-            .arg(&object),
+        Command::new(bald_executable()).env("BALD_CACHE", "off").arg("-o").arg(&exe).arg(&object),
         "link 8-aligned property notes",
     );
     let text = notes(&exe);
@@ -91,29 +83,15 @@ fn lld_section_offset_minus_one_is_compared_in_the_offset_domain() {
     for reference in [false, true] {
         let exe = t.path(if reference { "lld" } else { "bald" });
         let mut command = if reference {
-            Command::new(bald_test_support_lld::reference_lld_path(
-                bald_test_support_lld::Flavor::LdLld,
-            ))
+            Command::new(bald_test_support_lld::reference_lld_path(bald_test_support_lld::Flavor::LdLld))
         } else {
             let mut command = Command::new(bald_executable());
             command.env("BALD_CACHE", "off").args(["-flavor", "gnu"]);
             command
         };
-        output_ok(
-            command
-                .arg("-T")
-                .arg(&script)
-                .arg(&object)
-                .arg("-o")
-                .arg(&exe),
-            "link section-end sentinels",
-        );
+        output_ok(command.arg("-T").arg(&script).arg(&object).arg("-o").arg(&exe), "link section-end sentinels");
         outputs.push(symbols(&exe));
     }
     assert_eq!(outputs[0], outputs[1]);
-    assert!(
-        outputs[1].contains(&("outside".to_owned(), "0000000000010028".to_owned())),
-        "{:?}",
-        outputs[1]
-    );
+    assert!(outputs[1].contains(&("outside".to_owned(), "0000000000010028".to_owned())), "{:?}", outputs[1]);
 }

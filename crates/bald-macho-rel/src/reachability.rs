@@ -16,9 +16,7 @@ impl Reachability {
         let section = atom.section().index();
         let input = &objects[object].sections[section];
         match self.carved_records.get(&atom) {
-            Some(removed) => {
-                input.size - removed.iter().filter(|&&gone| gone).count() as u64 * CU_RECORD
-            }
+            Some(removed) => input.size - removed.iter().filter(|&&gone| gone).count() as u64 * CU_RECORD,
             None => input.size,
         }
     }
@@ -30,10 +28,7 @@ impl Reachability {
         if removed.get(record) == Some(&true) {
             return None;
         }
-        let before = removed[..record.min(removed.len())]
-            .iter()
-            .filter(|&&gone| gone)
-            .count() as u64;
+        let before = removed[..record.min(removed.len())].iter().filter(|&&gone| gone).count() as u64;
         Some(offset - before * CU_RECORD)
     }
 }
@@ -43,9 +38,7 @@ fn is_addend(arch: Arch, relocation: &RelocationInfo) -> bool {
 }
 /// Whether `relocation` sits in a carved-out compact-unwind record.
 fn in_removed_record(removed: Option<&Vec<bool>>, relocation: &RelocationInfo) -> bool {
-    removed.is_some_and(|removed| {
-        removed.get((relocation.r_address as u64 / CU_RECORD) as usize) == Some(&true)
-    })
+    removed.is_some_and(|removed| removed.get((relocation.r_address as u64 / CU_RECORD) as usize) == Some(&true))
 }
 pub(super) fn plan(
     objects: &[MachoObject],
@@ -59,23 +52,17 @@ pub(super) fn plan(
         carved_records = carve_unwind_records(objects, arch, &dropped);
     }
     drop_unreferenced_lsdas(objects, arch, &mut dropped, &carved_records);
-    Reachability {
-        debug_aliases,
-        dropped,
-        carved_records,
-    }
+    Reachability { debug_aliases, dropped, carved_records }
 }
 fn initial_dropped(objects: &[MachoObject], demoted: &[InputSymbolId]) -> RaggedTable<bool> {
     // An atom is removable only when every definition on it lost the global merge. One surviving alias keeps the shared atom.
-    let mut definitions =
-        RaggedTable::filled(objects.iter().map(|object| object.sections.len()), 0u32);
+    let mut definitions = RaggedTable::filled(objects.iter().map(|object| object.sections.len()), 0u32);
     let mut lost = definitions.clone();
     for (object_index, object) in objects.iter().enumerate() {
         for (symbol_index, symbol) in object.symbols.iter().enumerate() {
             if symbol.is_stab()
                 || !symbol.is_defined_sect()
-                || (!symbol.is_ext()
-                    && matches!(object.sym_name(symbol).first(), Some(b'l' | b'L')))
+                || (!symbol.is_ext() && matches!(object.sym_name(symbol).first(), Some(b'l' | b'L')))
             {
                 continue;
             }
@@ -99,13 +86,10 @@ fn initial_dropped(objects: &[MachoObject], demoted: &[InputSymbolId]) -> Ragged
             *count += 1;
         }
     }
-    RaggedTable::from_fn(
-        objects.iter().map(|object| object.sections.len()),
-        |object, section| {
-            let definitions = definitions[object][section];
-            definitions > 0 && definitions == lost[object][section]
-        },
-    )
+    RaggedTable::from_fn(objects.iter().map(|object| object.sections.len()), |object, section| {
+        let definitions = definitions[object][section];
+        definitions > 0 && definitions == lost[object][section]
+    })
 }
 
 fn carve_unwind_records(
@@ -125,8 +109,7 @@ fn carve_unwind_records(
                 if is_addend(arch, relocation) || relocation.is_extern() {
                     continue;
                 }
-                let Some(target) = InputSectionId::from_macho_ordinal(relocation.symbolnum())
-                else {
+                let Some(target) = InputSectionId::from_macho_ordinal(relocation.symbolnum()) else {
                     continue;
                 };
                 if dropped[object_index].get(target.index()) != Some(&true) {
@@ -161,24 +144,17 @@ fn restore_referenced_atoms(
             }
             let removed = carved.get(&atom);
             for relocation in &section.relocs {
-                if is_addend(arch, relocation)
-                    || relocation.is_extern()
-                    || in_removed_record(removed, relocation)
-                {
+                if is_addend(arch, relocation) || relocation.is_extern() || in_removed_record(removed, relocation) {
                     continue;
                 }
-                let Some(target) = InputSectionId::from_macho_ordinal(relocation.symbolnum())
-                else {
+                let Some(target) = InputSectionId::from_macho_ordinal(relocation.symbolnum()) else {
                     continue;
                 };
                 // Debug metadata describes the coalesced definition; it must
                 // not resurrect its discarded weak body. Unsplittable inputs
                 // without a unique representative retain the conservative path.
                 if section.segname == "__DWARF"
-                    && debug_aliases.contains_key(&AtomId::from_indices_unchecked(
-                        object_index,
-                        target.index(),
-                    ))
+                    && debug_aliases.contains_key(&AtomId::from_indices_unchecked(object_index, target.index()))
                 {
                     continue;
                 }
@@ -198,8 +174,7 @@ fn drop_unreferenced_lsdas(
     dropped: &mut RaggedTable<bool>,
     carved: &FxHashMap<AtomId, Vec<bool>>,
 ) {
-    let mut referenced =
-        RaggedTable::filled(objects.iter().map(|object| object.sections.len()), false);
+    let mut referenced = RaggedTable::filled(objects.iter().map(|object| object.sections.len()), false);
     for (object_index, object) in objects.iter().enumerate() {
         for (section_index, section) in object.sections.iter().enumerate() {
             let atom = AtomId::from_indices_unchecked(object_index, section_index);
@@ -221,9 +196,7 @@ fn drop_unreferenced_lsdas(
                 } else {
                     InputSectionId::from_macho_ordinal(relocation.symbolnum())
                 };
-                if let Some(referenced) =
-                    target.and_then(|target| referenced[object_index].get_mut(target.index()))
-                {
+                if let Some(referenced) = target.and_then(|target| referenced[object_index].get_mut(target.index())) {
                     *referenced = true;
                 }
             }
@@ -239,19 +212,12 @@ fn drop_unreferenced_lsdas(
             {
                 continue;
             }
-            let exported = object
-                .symbols
-                .iter()
-                .enumerate()
-                .any(|(symbol_index, symbol)| {
-                    !symbol.is_stab()
-                        && symbol.is_ext()
-                        && symbol.is_defined_sect()
-                        && object
-                            .sym_sect
-                            .get(symbol_index)
-                            .is_some_and(|section| section.index() == section_index)
-                });
+            let exported = object.symbols.iter().enumerate().any(|(symbol_index, symbol)| {
+                !symbol.is_stab()
+                    && symbol.is_ext()
+                    && symbol.is_defined_sect()
+                    && object.sym_sect.get(symbol_index).is_some_and(|section| section.index() == section_index)
+            });
             if !exported {
                 dropped[object_index][section_index] = true;
             }

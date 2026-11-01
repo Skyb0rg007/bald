@@ -1,7 +1,6 @@
 //! Adapt COFF symbol-index profiles to the same clustering used for ELF.
 use super::{
-    CoffObject, Context, Contribution, FxHashMap, IMAGE_SYM_CLASS_EXTERNAL, InputSectionRef,
-    Placement, Result,
+    CoffObject, Context, Contribution, FxHashMap, IMAGE_SYM_CLASS_EXTERNAL, InputSectionRef, Placement, Result,
 };
 use anyhow::ensure;
 use bald_call_graph_sort::{Edge, NodeId};
@@ -20,8 +19,7 @@ pub(super) fn order(
         .enumerate()
         .flat_map(|(oi, o)| {
             o.sections.iter().enumerate().filter_map(move |(si, s)| {
-                (o.section_name_at(si) == b".llvm.call-graph-profile")
-                    .then_some((oi, o.section_data(s)))
+                (o.section_name_at(si) == b".llvm.call-graph-profile").then_some((oi, o.section_data(s)))
             })
         })
         .collect();
@@ -36,18 +34,13 @@ pub(super) fn order(
         if section.characteristics & IMAGE_SCN_MEM_EXECUTE == 0 {
             continue;
         }
-        ensure!(
-            sizes.len() < u32::MAX as usize,
-            "PE call graph has too many nodes"
-        );
+        ensure!(sizes.len() < u32::MAX as usize, "PE call graph has too many nodes");
         nodes.insert(input, NodeId::from_usize_unchecked(sizes.len()));
         sizes.push(u64::from(section.size_of_raw_data));
         outputs.push(output);
     }
     let section_node = |oi: usize, symbol: &Symbol| {
-        let si = usize::try_from(symbol.section_number)
-            .ok()?
-            .checked_sub(1)?;
+        let si = usize::try_from(symbol.section_number).ok()?.checked_sub(1)?;
         if placements.get(oi)?.get(si)?.dropped {
             return None;
         }
@@ -66,14 +59,8 @@ pub(super) fn order(
     }
     let target = |oi: usize, index: u32| -> Result<Option<NodeId>> {
         let object = &objects[oi];
-        let symbol = object
-            .symbols
-            .get(index as usize)
-            .context("COFF call-graph symbol index is out of range")?;
-        ensure!(
-            symbol.storage_class != 0,
-            "COFF call graph references an auxiliary symbol"
-        );
+        let symbol = object.symbols.get(index as usize).context("COFF call-graph symbol index is out of range")?;
+        ensure!(symbol.storage_class != 0, "COFF call graph references an auxiliary symbol");
         Ok(if symbol.storage_class == IMAGE_SYM_CLASS_EXTERNAL {
             globals.get(object.symbol_name(symbol)).copied()
         } else {
@@ -91,11 +78,7 @@ pub(super) fn order(
         }
     };
     for (oi, data) in profiles {
-        ensure!(
-            data.len().is_multiple_of(16),
-            "{}: malformed COFF call-graph profile",
-            objects[oi].name
-        );
+        ensure!(data.len().is_multiple_of(16), "{}: malformed COFF call-graph profile", objects[oi].name);
         for record in data.as_chunks::<16>().0 {
             add(
                 target(oi, u32::from_le_bytes(record[..4].try_into().unwrap()))?,
@@ -105,16 +88,9 @@ pub(super) fn order(
         }
     }
     for edge in named {
-        add(
-            globals.get(edge.caller.as_bytes()).copied(),
-            globals.get(edge.callee.as_bytes()).copied(),
-            edge.weight,
-        );
+        add(globals.get(edge.caller.as_bytes()).copied(), globals.get(edge.callee.as_bytes()).copied(), edge.weight);
     }
-    let mut edges: Vec<_> = weights
-        .into_iter()
-        .map(|((from, to), weight)| Edge { from, to, weight })
-        .collect();
+    let mut edges: Vec<_> = weights.into_iter().map(|((from, to), weight)| Edge { from, to, weight }).collect();
     edges.sort_unstable_by_key(|e| (e.from, e.to));
     let mut ranks = vec![usize::MAX; sizes.len()];
     let sorted = bald_call_graph_sort::sort(&sizes, &edges);
@@ -131,8 +107,7 @@ pub(super) fn order(
             && objects[a.0.object().index()].section_name_at(a.0.section().index())
                 == objects[b.0.object().index()].section_name_at(b.0.section().index())
     }) {
-        group
-            .sort_by_key(|(input, _, _)| nodes.get(input).map_or(usize::MAX, |n| ranks[n.index()]));
+        group.sort_by_key(|(input, _, _)| nodes.get(input).map_or(usize::MAX, |n| ranks[n.index()]));
     }
     Ok(())
 }
@@ -150,8 +125,7 @@ fn print_symbol_order(
     for (&input, node) in nodes {
         inputs[node.index()] = Some(input);
     }
-    let profiled: rustc_hash::FxHashSet<NodeId> =
-        edges.iter().flat_map(|edge| [edge.from, edge.to]).collect();
+    let profiled: rustc_hash::FxHashSet<NodeId> = edges.iter().flat_map(|edge| [edge.from, edge.to]).collect();
     let mut out = Vec::new();
     for node in sorted.iter().filter(|node| profiled.contains(node)) {
         let Some(input) = inputs[node.index()] else {
@@ -191,10 +165,7 @@ mod tests {
         bytes[2] = 3;
         bytes[8..12].copy_from_slice(&152u32.to_le_bytes());
         bytes[12] = 3;
-        for (i, name) in [&b".text"[..], b".text", b".mytext"]
-            .into_iter()
-            .enumerate()
-        {
+        for (i, name) in [&b".text"[..], b".text", b".mytext"].into_iter().enumerate() {
             let header = 20 + i * 40;
             bytes[header..header + name.len()].copy_from_slice(name);
             bytes[header + 16] = 4;
@@ -218,24 +189,10 @@ mod tests {
         let output = bald_pe_write_types::OutputSectionId::from_usize_unchecked;
         let mut contributions = vec![(input(0), output(0), 0), (input(1), output(0), 0)];
         contributions.push((input(2), output(1), 0));
-        let named = [NamedCallGraphEdge {
-            caller: "c".into(),
-            callee: "b".into(),
-            weight: 100,
-        }];
+        let named = [NamedCallGraphEdge { caller: "c".into(), callee: "b".into(), weight: 100 }];
         let folds = FxHashMap::default();
-        order(
-            &objects,
-            &placements,
-            &folds,
-            &mut contributions,
-            (&named, None),
-        )
-        .unwrap();
-        let order: Vec<_> = contributions
-            .iter()
-            .map(|c| c.0.section().index())
-            .collect();
+        order(&objects, &placements, &folds, &mut contributions, (&named, None)).unwrap();
+        let order: Vec<_> = contributions.iter().map(|c| c.0.section().index()).collect();
         assert_eq!(order, [0, 1, 2]);
     }
 }

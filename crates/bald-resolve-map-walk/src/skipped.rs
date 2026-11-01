@@ -21,11 +21,7 @@ impl Skipped {
     }
     pub(super) fn insert(&mut self, key: usize, member: usize, weak: bool) {
         let hash = FxBuildHasher.hash_one((key, member));
-        match self.0.entry(
-            hash,
-            |row| row.key == key && row.member as usize == member,
-            Skip::hash,
-        ) {
+        match self.0.entry(hash, |row| row.key == key && row.member as usize == member, Skip::hash) {
             Entry::Occupied(mut entry) => entry.get_mut().weak = weak,
             Entry::Vacant(entry) => {
                 entry.insert(Skip {
@@ -39,9 +35,7 @@ impl Skipped {
     }
     pub(super) fn contains(&self, key: usize, member: usize) -> bool {
         self.0
-            .find(FxBuildHasher.hash_one((key, member)), |row| {
-                row.key == key && row.member as usize == member
-            })
+            .find(FxBuildHasher.hash_one((key, member)), |row| row.key == key && row.member as usize == member)
             .is_some()
     }
     pub(super) fn clear(&mut self) {

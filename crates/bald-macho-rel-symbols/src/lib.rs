@@ -16,8 +16,7 @@ use bald_macho_types::{
 use bald_ragged_table::RaggedTable;
 
 const CU_RECORD: u64 = 32;
-const INSTRUCTIONS: u32 =
-    bald_macho_types::S_ATTR_PURE_INSTRUCTIONS | bald_macho_types::S_ATTR_SOME_INSTRUCTIONS;
+const INSTRUCTIONS: u32 = bald_macho_types::S_ATTR_PURE_INSTRUCTIONS | bald_macho_types::S_ATTR_SOME_INSTRUCTIONS;
 
 struct Global {
     name: Vec<u8>,
@@ -50,12 +49,7 @@ pub struct DebugAlias {
 impl MergedGlobals<'_> {
     pub fn debug_aliases(&self, objects: &[MachoObject<'_>]) -> FxHashMap<AtomId, DebugAlias> {
         let mut aliases = FxHashMap::default();
-        if !objects.iter().any(|object| {
-            object
-                .sections
-                .iter()
-                .any(|section| section.segname == "__DWARF")
-        }) {
+        if !objects.iter().any(|object| object.sections.iter().any(|section| section.segname == "__DWARF")) {
             return aliases;
         }
         let mut conflicts = FxHashSet::default();
@@ -75,10 +69,7 @@ impl MergedGlobals<'_> {
             if conflicts.contains(&atom) {
                 continue;
             }
-            let winner = self
-                .global_of
-                .get(object.sym_name(symbol))
-                .and_then(|id| self.globals[id.index()].def);
+            let winner = self.global_of.get(object.sym_name(symbol)).and_then(|id| self.globals[id.index()].def);
             let alias = winner.and_then(|winner| {
                 let target = &objects[winner.object().index()];
                 let target_symbol = &target.symbols[winner.symbol().index()];
@@ -89,11 +80,8 @@ impl MergedGlobals<'_> {
                     adjustment: target_symbol
                         .n_value
                         .wrapping_sub(target_header.addr)
-                        .wrapping_sub(
-                            symbol
-                                .n_value
-                                .wrapping_sub(object.sections[section.index()].addr),
-                        ) as i64,
+                        .wrapping_sub(symbol.n_value.wrapping_sub(object.sections[section.index()].addr))
+                        as i64,
                 })
             });
             if let Some(alias) = alias {
@@ -116,11 +104,7 @@ impl MergedGlobals<'_> {
 }
 
 #[inline]
-pub fn merge<'a>(
-    objects: &'a [MachoObject],
-    demangle: bool,
-    max_default_align: u8,
-) -> Result<MergedGlobals<'a>> {
+pub fn merge<'a>(objects: &'a [MachoObject], demangle: bool, max_default_align: u8) -> Result<MergedGlobals<'a>> {
     let mut globals: Vec<Global> = Vec::new();
     let mut global_of: FxHashMap<&[u8], GlobalId> = FxHashMap::default();
     // Weak definitions that LOST the merge — every reference now goes to the
@@ -167,19 +151,10 @@ pub fn merge<'a>(
                     Some((sz, al, private, pinned)) => (
                         sz.max(sym.n_value),
                         al.max(align),
-                        if sym.n_value >= sz {
-                            sym.is_private_ext()
-                        } else {
-                            private
-                        },
+                        if sym.n_value >= sz { sym.is_private_ext() } else { private },
                         pinned || sym.n_desc & N_NO_DEAD_STRIP != 0,
                     ),
-                    None => (
-                        sym.n_value,
-                        align,
-                        sym.is_private_ext(),
-                        sym.n_desc & N_NO_DEAD_STRIP != 0,
-                    ),
+                    None => (sym.n_value, align, sym.is_private_ext(), sym.n_desc & N_NO_DEAD_STRIP != 0),
                 });
             } else if sym.is_undef() {
                 if sym.n_desc & N_WEAK_REF == 0 {
@@ -219,11 +194,7 @@ pub fn merge<'a>(
         }
     }
 
-    Ok(MergedGlobals {
-        globals,
-        global_of,
-        demoted,
-    })
+    Ok(MergedGlobals { globals, global_of, demoted })
 }
 
 pub struct SymbolInputs<'a, 'names> {
@@ -249,16 +220,7 @@ pub struct SymbolPlan {
 }
 
 pub fn build(inputs: SymbolInputs<'_, '_>) -> Result<SymbolPlan> {
-    let SymbolInputs {
-        objects,
-        merged,
-        place,
-        out,
-        out_number,
-        carve,
-        discard_locals,
-        keep_private_externs,
-    } = inputs;
+    let SymbolInputs { objects, merged, place, out, out_number, carve, discard_locals, keep_private_externs } = inputs;
     let globals = &merged.globals;
     let global_of = &merged.global_of;
     let demoted = &merged.demoted;
@@ -327,10 +289,8 @@ pub fn build(inputs: SymbolInputs<'_, '_>) -> Result<SymbolPlan> {
                 // (N_INDR without N_EXT) has no meaning to a later link.
                 _ => continue,
             }
-            sym_map[oi][si] = Some(
-                OutputSymbolId::try_from_index(syms.len())
-                    .context("Mach-O -r output symbol count exceeds u32")?,
-            );
+            sym_map[oi][si] =
+                Some(OutputSymbolId::try_from_index(syms.len()).context("Mach-O -r output symbol count exceeds u32")?);
             syms.push(n);
         }
     }
@@ -357,9 +317,7 @@ pub fn build(inputs: SymbolInputs<'_, '_>) -> Result<SymbolPlan> {
         // A pinned losing body needs an atom boundary, not a second symbol
         // with the winner's name. It remains removable by final dead stripping.
         let generated = code.then(|| format!("l$discarded$weak${oi}${si}"));
-        let name = generated
-            .as_ref()
-            .map_or(objects[oi].sym_name(sym), |name| name.as_bytes());
+        let name = generated.as_ref().map_or(objects[oi].sym_name(sym), |name| name.as_bytes());
         syms.push(Nlist64 {
             n_strx: local_name(name, &mut strtab)?,
             // Local, and never dead-strip-exempt: the whole point is that a
@@ -471,9 +429,7 @@ pub fn build(inputs: SymbolInputs<'_, '_>) -> Result<SymbolPlan> {
         (undefined(a), &globals[a].name).cmp(&(undefined(b), &globals[b].name))
     });
     for (position, &g) in order.iter().enumerate() {
-        index[g] = first_global
-            .checked_add(position)
-            .context("Mach-O -r output symbol index exceeds usize")?;
+        index[g] = first_global.checked_add(position).context("Mach-O -r output symbol index exceeds usize")?;
         syms.push(merged[g]);
     }
     // Point each object's external symbols at the merged global entry.
@@ -495,9 +451,5 @@ pub fn build(inputs: SymbolInputs<'_, '_>) -> Result<SymbolPlan> {
         }
     }
 
-    Ok(SymbolPlan {
-        strtab,
-        syms,
-        sym_map,
-    })
+    Ok(SymbolPlan { strtab, syms, sym_map })
 }

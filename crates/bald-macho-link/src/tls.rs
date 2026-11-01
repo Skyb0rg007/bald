@@ -24,15 +24,8 @@ pub fn check(input: Inputs<'_>) -> Result<()> {
             return None;
         }
         let ordinal = input.ordinals.get(&name)?.raw();
-        let library = input
-            .dylibs
-            .get(usize::try_from(ordinal.checked_sub(1)?).ok()?)?;
-        Some(
-            library
-                .thread_local_exports
-                .binary_search_by(|n| n.as_slice().cmp(&input.names[name]))
-                .is_ok(),
-        )
+        let library = input.dylibs.get(usize::try_from(ordinal.checked_sub(1)?).ok()?)?;
+        Some(library.thread_local_exports.binary_search_by(|n| n.as_slice().cmp(&input.names[name])).is_ok())
     };
     for &name in input.tlvp {
         if tls_import(name) == Some(false) {
@@ -43,11 +36,7 @@ pub fn check(input: Inputs<'_>) -> Result<()> {
         }
     }
     // Ordinary libraries have no TLS metadata and pay for no second walk.
-    if !input
-        .dylibs
-        .iter()
-        .any(|d| !d.thread_local_exports.is_empty())
-    {
+    if !input.dylibs.iter().any(|d| !d.thread_local_exports.is_empty()) {
         return Ok(());
     }
     for (oi, object) in input.objects.iter().enumerate() {
@@ -59,15 +48,12 @@ pub fn check(input: Inputs<'_>) -> Result<()> {
             for relocation in &section.relocs {
                 if !relocation.is_extern()
                     || is_tlvp_reloc(input.arch, relocation.r_type())
-                    || input.arch == Arch::Arm64
-                        && relocation.r_type() == bald_macho_types::ARM64_RELOC_ADDEND
+                    || input.arch == Arch::Arm64 && relocation.r_type() == bald_macho_types::ARM64_RELOC_ADDEND
                 {
                     continue;
                 }
                 let symbol = bald_macho_ids::SymbolId::from_raw(relocation.symbolnum());
-                let name = input
-                    .object_names
-                    .get(InputSymbolId::new(atom.object(), symbol));
+                let name = input.object_names.get(InputSymbolId::new(atom.object(), symbol));
                 if tls_import(name) == Some(true) {
                     bail!(
                         "{}: non-TLV relocation requires that symbol {} not be thread-local",

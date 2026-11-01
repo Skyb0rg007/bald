@@ -46,19 +46,13 @@ fn offsets(bytes: &[u8], hashes: &[u8]) -> Option<Vec<u32>> {
         .collect();
     // Blocks start at the first record and only move forward.
     if pairs.first() != Some(&(0, 0))
-        || pairs
-            .windows(2)
-            .any(|w| w[1].0 <= w[0].0 || w[1].1 <= w[0].1)
+        || pairs.windows(2).any(|w| w[1].0 <= w[0].0 || w[1].1 <= w[0].1)
         || pairs.last()?.0 >= count.max(1)
         || pairs.last()?.1 >= payload.len().max(1)
     {
         return None;
     }
-    let ends = pairs
-        .iter()
-        .skip(1)
-        .copied()
-        .chain(std::iter::once((count, payload.len())));
+    let ends = pairs.iter().skip(1).copied().chain(std::iter::once((count, payload.len())));
     let blocks: Vec<((usize, usize), (usize, usize))> = pairs.iter().copied().zip(ends).collect();
     let indexed: Option<Vec<Vec<u32>>> = blocks
         .par_iter()

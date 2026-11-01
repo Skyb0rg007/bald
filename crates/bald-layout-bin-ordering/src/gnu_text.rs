@@ -15,11 +15,7 @@ pub fn sort(
     incremental: bool,
 ) {
     // Binning observed a special GNU text group before requesting this pass.
-    let Some(output) = outsecs
-        .secs
-        .iter()
-        .position(|section| section.name.as_ref() == b".text")
-    else {
+    let Some(output) = outsecs.secs.iter().position(|section| section.name.as_ref() == b".text") else {
         return;
     };
     let output = bald_layout_merge_types::OutputSectionId::from_usize_unchecked(output);
@@ -39,13 +35,7 @@ pub fn sort(
     list.sort_by(|&(_, a), &(_, b)| {
         let (na, nb) = (name(a), name(b));
         let (ga, gb) = (group(na), group(nb));
-        ga.cmp(&gb).then_with(|| {
-            if ga == 4 {
-                na.cmp(nb)
-            } else {
-                std::cmp::Ordering::Equal
-            }
-        })
+        ga.cmp(&gb).then_with(|| if ga == 4 { na.cmp(nb) } else { std::cmp::Ordering::Equal })
     });
     outsecs.secs[output].size = lay_out(
         files,

@@ -100,13 +100,7 @@ pub fn layout(
     if !policy.script.lld {
         sections.sort_by(|&(pa, a), &(pb, b)| {
             let (a, b) = (&outsecs[a], &outsecs[b]);
-            (a.lma, a.addr, to_end(a), load_size(a), pa).cmp(&(
-                b.lma,
-                b.addr,
-                to_end(b),
-                load_size(b),
-                pb,
-            ))
+            (a.lma, a.addr, to_end(a), load_size(a), pa).cmp(&(b.lma, b.addr, to_end(b), load_size(b), pb))
         });
     }
 
@@ -119,9 +113,8 @@ pub fn layout(
     let mut padding = policy.relro_padding.filter(|&(from, to)| from < to);
     let mut last_region = None;
     let mut last_lma_region = None;
-    let region_of = |address: u64| {
-        (policy.regions.iter()).position(|r| address >= r.origin && address - r.origin < r.length)
-    };
+    let region_of =
+        |address: u64| (policy.regions.iter()).position(|r| address >= r.origin && address - r.origin < r.length);
     for &(position, s) in &sections {
         let o = &outsecs[s];
         // TLS NOBITS occupies the thread block, not the process image. It
@@ -145,11 +138,13 @@ pub fn layout(
         } else {
             region_of(o.addr)
         };
-        let lma_region = o.script_index().filter(|_| policy.script.lld).and_then(|index| policy.script.commands()[index].output())
+        let lma_region = o
+            .script_index()
+            .filter(|_| policy.script.lld)
+            .and_then(|index| policy.script.commands()[index].output())
             .and_then(|description| description.lma_region.as_deref())
             .map(|name| policy.script.region_of(name));
-        let lma_boundary = policy.script.lld && last.is_some()
-            && last_lma_region != lma_region;
+        let lma_boundary = policy.script.lld && last.is_some() && last_lma_region != lma_region;
         last_lma_region = lma_region;
         let loaded = !o.is_nobits() || o.flags & SHF_TLS != 0;
         if let Some((from, to)) = padding.filter(|&(from, _)| o.addr >= from) {
@@ -165,7 +160,8 @@ pub fn layout(
             Some((last_lma, last_vma, last_size, last_loaded)) => {
                 let end = last_lma.wrapping_add(last_size);
                 let next_page = (end.wrapping_add(page - 1) & !(page - 1)).wrapping_add(page);
-                if lma_boundary || last_lma.wrapping_sub(last_vma) != o.lma.get().wrapping_sub(o.addr)
+                if lma_boundary
+                    || last_lma.wrapping_sub(last_vma) != o.lma.get().wrapping_sub(o.addr)
                     || o.lma.get() < end
                     || end < last_lma
                     || !policy.regions.is_empty() && last_region != region
@@ -183,8 +179,7 @@ pub fn layout(
                         // data faults.) lld's LOAD past the RELRO sections
                         // stays when it keeps their permissions: it maps the
                         // shared page alike.
-                        relro_end
-                            && !(rules.lld).is_some_and(|l| l.breaks(lead_perm, o.perm_for(true)))
+                        relro_end && !(rules.lld).is_some_and(|l| l.breaks(lead_perm, o.perm_for(true)))
                     } else {
                         // A whole page skipped (not by lld, whose LOAD
                         // spans the gap), or loaded bytes after NOBITS ones;
@@ -192,8 +187,7 @@ pub fn layout(
                         // -z separate-code) or writable after read-only; and
                         // (lld, off a shared page, not under -N) a change of
                         // permissions; and (lld) the RELRO run's end.
-                        let skips = ((next_page > last_lma && next_page <= o.lma.get())
-                            && rules.lld.is_none())
+                        let skips = ((next_page > last_lma && next_page <= o.lma.get()) && rules.lld.is_none())
                             || (!last_loaded && loaded);
                         let page_rules = paged
                             && ((rules.separate_code
@@ -202,8 +196,7 @@ pub fn layout(
                                 || (!writable && o.flags & SHF_WRITE != 0));
                         let lld = (!paged || !shared)
                             && rules.paging != Paging::OMagic
-                            && (rules.lld)
-                                .is_some_and(|lld| lld.breaks(lead_perm, o.perm_for(true)));
+                            && (rules.lld).is_some_and(|lld| lld.breaks(lead_perm, o.perm_for(true)));
                         relro_end || skips || page_rules || lld
                             || rules.lld.is_some()
                                 && o.script_index().and_then(|i| policy.script.commands().get(i))
@@ -233,28 +226,18 @@ pub fn layout(
     let declared = !policy.script.phdrs().is_empty();
     let mut group_physical = Vec::new();
     if declared {
-        groups = load_groups_at(
-            policy.script,
-            outsecs,
-            order,
-            policy.anchors,
-            policy.physical,
-        )?
-        .into_iter()
-        .map(|(index, group)| {
-            if !policy.physical.is_empty() {
-                group_physical.push(policy.physical.get(index).copied().flatten());
-            }
-            group
-        })
-        .collect();
+        groups = load_groups_at(policy.script, outsecs, order, policy.anchors, policy.physical)?
+            .into_iter()
+            .map(|(index, group)| {
+                if !policy.physical.is_empty() {
+                    group_physical.push(policy.physical.get(index).copied().flatten());
+                }
+                group
+            })
+            .collect();
     }
     // No segment for a lone `.tbss` at the end.
-    if !declared
-        && groups
-            .last()
-            .is_some_and(|g| g.len() == 1 && is_tbss(&outsecs[g[0].1]))
-    {
+    if !declared && groups.last().is_some_and(|g| g.len() == 1 && is_tbss(&outsecs[g[0].1])) {
         groups.pop();
     }
 
@@ -269,21 +252,15 @@ pub fn layout(
     let gnu_omagic = policy.rules.paging == Paging::OMagic && policy.rules.lld.is_none();
     // From the lowest section, not the default base: a script's image may
     // lie wholly below it (`. = 0x10000;`).
-    let mut image_end = (sections.iter())
-        .map(|&(_, s)| outsecs[s].addr)
-        .min()
-        .unwrap_or(base);
+    let mut image_end = (sections.iter()).map(|&(_, s)| outsecs[s].addr).min().unwrap_or(base);
     // The headers go in the first segment when the script left room for
     // them below its first section on that page — or, when they must be
     // loaded, on the pages below it, so long as that does not wrap below
     // address 0; under -z separate-code, with code first, they get a
     // segment of their own instead, a page lower when they would otherwise
     // share the code's page — ld's layout.
-    let first = if declared {
-        groups.first().map(|g| &outsecs[g[0].1])
-    } else {
-        sections.first().map(|&(_, s)| &outsecs[s])
-    };
+    let first =
+        if declared { groups.first().map(|g| &outsecs[g[0].1]) } else { sections.first().map(|&(_, s)| &outsecs[s]) };
     // LLD tests the lowest allocated VMA, including outputs appearing later
     // in script order, and places headers immediately below that address.
     let header_address = if policy.rules.lld.is_some() {
@@ -343,8 +320,7 @@ pub fn layout(
         && let Some(o) = first.filter(|o| o.flags & SHF_EXECINSTR != 0)
     {
         let mut header_lma = header_address.wrapping_sub(headers_size) & !(page - 1);
-        let shares_page =
-            (header_lma + headers_size - 1) & !(page - 1) == o.lma.get() & !(page - 1);
+        let shares_page = (header_lma + headers_size - 1) & !(page - 1) == o.lma.get() & !(page - 1);
         if policy.rules.lld.is_some() || !shares_page || header_lma >= page {
             if shares_page && policy.rules.lld.is_none() {
                 header_lma -= page;
@@ -385,11 +361,7 @@ pub fn layout(
     for (group_index, group) in groups.iter().enumerate() {
         let (lead_position, lead) = group[0];
         let o = &outsecs[lead];
-        let natural_alignment = group
-            .iter()
-            .map(|&(_, s)| outsecs[s].align)
-            .max()
-            .unwrap_or(1);
+        let natural_alignment = group.iter().map(|&(_, s)| outsecs[s].align).max().unwrap_or(1);
         let alignment = natural_alignment.max(page);
         let (vaddr, segment_offset) = if headers_in_first && segments.is_empty() {
             // The section goes at the first offset past the headers that
@@ -401,9 +373,7 @@ pub fn layout(
                 congruent(headers_size, o.addr, alignment)
             };
             if o.addr < first || o.lma.get() < first {
-                return Err(bald_error::invalid_invocation(
-                    "not enough room for program headers, try linking with -N",
-                ));
+                return Err(bald_error::invalid_invocation("not enough room for program headers, try linking with -N"));
             }
             (o.addr - first, 0)
         } else {
@@ -450,21 +420,13 @@ pub fn layout(
                     if !policy.script.lld && u128::from(o.lma.get()) < lma_end {
                         address_diagnostics.push((
                             false,
-                            format!(
-                                "section {}: lma adjusted to {lma_end:#x}",
-                                String::from_utf8_lossy(&o.name)
-                            ),
+                            format!("section {}: lma adjusted to {lma_end:#x}", String::from_utf8_lossy(&o.name)),
                         ));
                     }
-                    o.lma = Lma::new(u64::try_from(u128::from(o.lma.get()).max(lma_end)).map_err(
-                        |_| {
-                            bald_error::invalid_invocation(
-                                "section load address exceeds the address space",
-                            )
-                        },
-                    )?);
-                    lma_end =
-                        u128::from(o.lma.get()) + if is_tbss(o) { 0 } else { u128::from(o.size) };
+                    o.lma = Lma::new(u64::try_from(u128::from(o.lma.get()).max(lma_end)).map_err(|_| {
+                        bald_error::invalid_invocation("section load address exceeds the address space")
+                    })?);
+                    lma_end = u128::from(o.lma.get()) + if is_tbss(o) { 0 } else { u128::from(o.size) };
                 }
                 segment.offset + o.lma.get().wrapping_sub(segment.paddr)
             } else {
@@ -476,11 +438,7 @@ pub fn layout(
             } else {
                 o.offset = FileOffset::new(section_offset);
                 let filesz = section_offset + o.size - segment.offset;
-                segment.filesz = if declared {
-                    segment.filesz.max(filesz)
-                } else {
-                    filesz
-                };
+                segment.filesz = if declared { segment.filesz.max(filesz) } else { filesz };
                 offset = offset.max(section_offset + o.size);
             }
             // `.tbss` takes no room in the segment, not even its address.
@@ -534,20 +492,10 @@ pub fn layout(
             segment.flags = PF_R | PF_W | PF_X;
         }
     }
-    Ok(Laid {
-        address_diagnostics,
-        segments,
-        file_end: offset,
-        image_end,
-        relro: relro.bounds(),
-    })
+    Ok(Laid { address_diagnostics, segments, file_end: offset, image_end, relro: relro.bounds() })
 }
 
-fn original_lmas(
-    group: &[(usize, usize)],
-    outputs: &[OutputSection],
-    diagnostics: &mut Vec<(bool, String)>,
-) {
+fn original_lmas(group: &[(usize, usize)], outputs: &[OutputSection], diagnostics: &mut Vec<(bool, String)>) {
     let mut previous: Option<(usize, u128)> = None;
     for &(_, index) in group {
         let section = &outputs[index];
@@ -615,10 +563,7 @@ pub fn finish(
         inputs.layout.base,
         SegmentPolicy {
             anchors: inputs.anchors,
-            header_reserve: (
-                inputs.reserved_loads,
-                bald_layout_placement::phdr_size(arch),
-            ),
+            header_reserve: (inputs.reserved_loads, bald_layout_placement::phdr_size(arch)),
             physical: &physical,
             headerless: inputs.layout.headerless,
             page: inputs.layout.page,
@@ -630,18 +575,9 @@ pub fn finish(
             relro_padding: relro.1.map(|(from, to, _)| (from, to)),
         },
     )?;
-    if inputs
-        .layout
-        .segments
-        .lld
-        .and_then(|lld| lld.relro)
-        .is_none()
-    {
-        laid.relro = bald_layout_script_output::pass::relro_bounds(
-            outsecs,
-            relro,
-            (inputs.gnu_relro_adjusted(), inputs.lld),
-        )?;
+    if inputs.layout.segments.lld.and_then(|lld| lld.relro).is_none() {
+        laid.relro =
+            bald_layout_script_output::pass::relro_bounds(outsecs, relro, (inputs.gnu_relro_adjusted(), inputs.lld))?;
     }
     Ok(laid)
 }

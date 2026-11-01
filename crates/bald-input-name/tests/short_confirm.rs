@@ -20,28 +20,18 @@ fn persisted_short_route_hashes_stay_identical() {
 fn scalar_nh(keys: &[u64], name: &[u8]) -> u64 {
     let mut words: Vec<u64> = name
         .chunks(8)
-        .map(|chunk| {
-            chunk
-                .iter()
-                .enumerate()
-                .fold(0, |word, (i, &byte)| word | (u64::from(byte) << (i * 8)))
-        })
+        .map(|chunk| chunk.iter().enumerate().fold(0, |word, (i, &byte)| word | (u64::from(byte) << (i * 8))))
         .collect();
     words.push(name.len() as u64);
     if !words.len().is_multiple_of(2) {
         words.push(0);
     }
-    let sum = words
-        .as_chunks::<2>()
-        .0
-        .iter()
-        .enumerate()
-        .fold(0u128, |sum, (i, pair)| {
-            sum.wrapping_add(
-                u128::from(pair[0].wrapping_add(keys[i * 2]))
-                    .wrapping_mul(u128::from(pair[1].wrapping_add(keys[i * 2 + 1]))),
-            )
-        });
+    let sum = words.as_chunks::<2>().0.iter().enumerate().fold(0u128, |sum, (i, pair)| {
+        sum.wrapping_add(
+            u128::from(pair[0].wrapping_add(keys[i * 2]))
+                .wrapping_mul(u128::from(pair[1].wrapping_add(keys[i * 2 + 1]))),
+        )
+    });
     sum as u64 ^ (sum >> 64) as u64
 }
 
@@ -54,13 +44,8 @@ fn short_confirmation_keeps_scalar_nh_bits_for_all_byte_values_and_offsets() {
         assert!(context.install(&words));
         for length in 0..16 {
             for value in 0..=255 {
-                let name: Vec<u8> = (0..length)
-                    .map(|i| (value as u8).wrapping_add((i * 73) as u8))
-                    .collect();
-                assert_eq!(
-                    name_confirm(context.keys(), &name),
-                    scalar_nh(&words, &name)
-                );
+                let name: Vec<u8> = (0..length).map(|i| (value as u8).wrapping_add((i * 73) as u8)).collect();
+                assert_eq!(name_confirm(context.keys(), &name), scalar_nh(&words, &name));
                 for offset in 0..8 {
                     let mut table = vec![0xa5; offset];
                     table.extend_from_slice(&name);

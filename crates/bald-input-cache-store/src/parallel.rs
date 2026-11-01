@@ -28,18 +28,11 @@ pub(super) fn parallel_map<T: Sync, R: Send>(
         let own = worker();
         for (index, value) in helpers
             .into_iter()
-            .flat_map(|helper| {
-                helper
-                    .join()
-                    .unwrap_or_else(|panic| std::panic::resume_unwind(panic))
-            })
+            .flat_map(|helper| helper.join().unwrap_or_else(|panic| std::panic::resume_unwind(panic)))
             .chain(own)
         {
             slots[index] = Some(value);
         }
     });
-    slots
-        .into_iter()
-        .map(|slot| slot.expect("every index is claimed once"))
-        .collect()
+    slots.into_iter().map(|slot| slot.expect("every index is claimed once")).collect()
 }

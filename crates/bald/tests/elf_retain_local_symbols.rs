@@ -32,13 +32,7 @@ fn retain_symbols_file_matches_complete_local_names() {
             output_ok(
                 Command::new(&driver)
                     .env("BALD_CACHE", "off")
-                    .args([
-                        "--no-fork",
-                        "-e",
-                        "_start",
-                        threads,
-                        "--retain-symbols-file",
-                    ])
+                    .args(["--no-fork", "-e", "_start", threads, "--retain-symbols-file"])
                     .arg(&keep)
                     .arg(&object)
                     .arg("-o")
@@ -48,10 +42,7 @@ fn retain_symbols_file_matches_complete_local_names() {
             assert_eq!(Command::new(&image).status().unwrap().code(), Some(42));
             let bytes = std::fs::read(&image).unwrap();
             let view = Elf64View::parse(&bytes).unwrap();
-            let symbols = view
-                .sections()
-                .find(|section| view.section_name(*section) == Some(b".symtab"))
-                .unwrap();
+            let symbols = view.sections().find(|section| view.section_name(*section) == Some(b".symtab")).unwrap();
             let strings = view.section(symbols.link() as usize).unwrap();
             let strings = &bytes[strings.file_range(bytes.len()).unwrap()];
             let names: BTreeSet<_> = bytes[symbols.file_range(bytes.len()).unwrap()]

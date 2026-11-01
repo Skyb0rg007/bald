@@ -2,9 +2,7 @@
 use anyhow::Result;
 use bald_args_elf::LinkArgs;
 use bald_elf_abi::{Ehdr, Shdr, Sym};
-use bald_elf_types::{
-    EI_TRANSCODED_MSB, EI_WIDENED_ELF32, ET_REL, SHN_ABS, SHN_COMMON, SHT_STRTAB, SHT_SYMTAB,
-};
+use bald_elf_types::{EI_TRANSCODED_MSB, EI_WIDENED_ELF32, ET_REL, SHN_ABS, SHN_COMMON, SHT_STRTAB, SHT_SYMTAB};
 use bald_input_load::{InputContext, mmap_input};
 use bald_input_types::{FileRef, GsymMeta, RawInput};
 use bytemuck::Zeroable;
@@ -37,16 +35,8 @@ pub(super) fn object<'a>(
             st_name: u32::try_from(names.len())?,
             st_info: (symbol.binding << 4) | symbol.sym_type,
             st_other: symbol.visibility,
-            st_shndx: if lld && symbol.common {
-                SHN_COMMON
-            } else {
-                SHN_ABS
-            },
-            st_value: if !lld && symbol.common {
-                0
-            } else {
-                symbol.value
-            },
+            st_shndx: if lld && symbol.common { SHN_COMMON } else { SHN_ABS },
+            st_value: if !lld && symbol.common { 0 } else { symbol.value },
             st_size: symbol.size,
         });
         names.extend_from_slice(&symbol.name);
@@ -171,9 +161,7 @@ fn insert_donors<'a, 'p>(
     donors.sort_by_key(|(at, _)| *at);
     let shifted = positions
         .iter()
-        .map(|&at| {
-            u32::try_from(at as usize + donors.partition_point(|(donor, _)| *donor <= at as usize))
-        })
+        .map(|&at| u32::try_from(at as usize + donors.partition_point(|(donor, _)| *donor <= at as usize)))
         .collect::<std::result::Result<Vec<_>, _>>()?;
     let mut combined = Vec::with_capacity(raw.len() + donors.len());
     let mut donors = donors.into_iter().peekable();

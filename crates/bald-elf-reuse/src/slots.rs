@@ -3,12 +3,7 @@ use bald_elf_types::Arch;
 use bald_got_types::{GotEntry, GotTarget};
 
 type Slot = fn(GotTarget) -> GotEntry;
-const COMMON: &[Slot] = &[
-    GotEntry::Addr,
-    GotEntry::TpOff,
-    GotEntry::TlsIndex,
-    GotEntry::TlsDesc,
-];
+const COMMON: &[Slot] = &[GotEntry::Addr, GotEntry::TpOff, GotEntry::TlsIndex, GotEntry::TlsDesc];
 const AARCH64: &[Slot] = &[
     GotEntry::Addr,
     GotEntry::TpOff,
@@ -18,20 +13,8 @@ const AARCH64: &[Slot] = &[
     GotEntry::AuthTlsDesc,
 ];
 /// Only the i386 scanner creates negated TP offsets.
-const X86: &[Slot] = &[
-    GotEntry::Addr,
-    GotEntry::TpOff,
-    GotEntry::NegTpOff,
-    GotEntry::TlsIndex,
-    GotEntry::TlsDesc,
-];
-const PPC64: &[Slot] = &[
-    GotEntry::Addr,
-    GotEntry::TpOff,
-    GotEntry::TlsIndex,
-    GotEntry::TlsDesc,
-    GotEntry::DtpOff,
-];
+const X86: &[Slot] = &[GotEntry::Addr, GotEntry::TpOff, GotEntry::NegTpOff, GotEntry::TlsIndex, GotEntry::TlsDesc];
+const PPC64: &[Slot] = &[GotEntry::Addr, GotEntry::TpOff, GotEntry::TlsIndex, GotEntry::TlsDesc, GotEntry::DtpOff];
 
 /// The slot kinds keyed by target that `arch`'s relocations can read. The
 /// module-wide `TlsLdIndex` is bound separately, and PPC64 addend sites

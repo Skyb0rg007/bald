@@ -79,10 +79,7 @@ fn omitted_allocated_sections_keep_containment_and_neighbour_precedence() {
     sections[1].size = 0;
     sections[2].addr = 150;
     sections[3].flags = 0;
-    let order = [
-        OutputSectionId::from_usize_unchecked(0),
-        OutputSectionId::from_usize_unchecked(1),
-    ];
+    let order = [OutputSectionId::from_usize_unchecked(0), OutputSectionId::from_usize_unchecked(1)];
     assert_eq!(header_indices(&sections, &order), [1, 2, 1, 0]);
     sections[2].addr = 200;
     assert_eq!(header_indices(&sections, &order), [1, 2, 2, 0]);
@@ -107,8 +104,7 @@ fn a_single_omission_preserves_checked_overflow_visit_order() {
         sections[overflow].size = 32;
         sections[3].addr = query;
         let actual = std::panic::catch_unwind(|| header_indices(&sections, &order));
-        let expected =
-            std::panic::catch_unwind(|| header_reference::header_indices(&sections, &order));
+        let expected = std::panic::catch_unwind(|| header_reference::header_indices(&sections, &order));
         match (actual, expected) {
             (Ok(a), Ok(b)) => assert_eq!(a, b),
             (Err(_), Err(_)) => {}

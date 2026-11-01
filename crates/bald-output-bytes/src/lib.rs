@@ -30,11 +30,7 @@ impl<'a> SparseFileWriter<'a> {
         use std::io::Seek;
         file.set_len(0)?;
         file.rewind()?;
-        Ok(Self {
-            file,
-            position: 0,
-            trailing_hole: false,
-        })
+        Ok(Self { file, position: 0, trailing_hole: false })
     }
 
     fn bytes(&mut self, mut bytes: &[u8]) -> std::io::Result<()> {
@@ -57,9 +53,7 @@ impl<'a> SparseFileWriter<'a> {
 impl Write for SparseFileWriter<'_> {
     fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
         use std::io::{Seek, SeekFrom};
-        self.position
-            .checked_add(bytes.len() as u64)
-            .ok_or(std::io::ErrorKind::InvalidInput)?;
+        self.position.checked_add(bytes.len() as u64).ok_or(std::io::ErrorKind::InvalidInput)?;
         // Small headers stay on the ordinary write path. Batch adjacent
         // nonzero chunks into one write, so dense payloads do not acquire a
         // syscall per chunk. Consecutive holes likewise need only one seek.
@@ -143,9 +137,7 @@ pub unsafe fn copy_bytes_unchecked(dst: &mut [u8], src: &[u8]) {
         if i < n {
             if n >= 8 {
                 // Overlapping tail word covers the remainder.
-                d.add(n - 8)
-                    .cast::<u64>()
-                    .write_unaligned(s.add(n - 8).cast::<u64>().read_unaligned());
+                d.add(n - 8).cast::<u64>().write_unaligned(s.add(n - 8).cast::<u64>().read_unaligned());
             } else {
                 while i < n {
                     *d.add(i) = *s.add(i);

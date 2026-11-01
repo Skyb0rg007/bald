@@ -13,16 +13,7 @@ pub fn run() {
     let length: usize = parts[2].parse().unwrap();
     let member_count = count.div_ceil(2);
     let members: Vec<_> = (0..member_count)
-        .map(|i| {
-            vec![
-                1 + (i % 251) as u8;
-                if shape == "bodies" {
-                    4096 + i % 2
-                } else {
-                    6 + i % 2
-                }
-            ]
-        })
+        .map(|i| vec![1 + (i % 251) as u8; if shape == "bodies" { 4096 + i % 2 } else { 6 + i % 2 }])
         .collect();
     let mut symbols: Vec<_> = (0..count)
         .map(|i| {
@@ -39,27 +30,13 @@ pub fn run() {
         symbols.sort_by_key(|(_, member)| (*member as u64).wrapping_mul(0x9e3779b97f4a7c15));
     }
     let names: Vec<_> = if shape == "named" {
-        (0..member_count)
-            .step_by(3)
-            .map(|i| (i, format!("directory/own_member_{i:08x}.o")))
-            .collect()
+        (0..member_count).step_by(3).map(|i| (i, format!("directory/own_member_{i:08x}.o"))).collect()
     } else {
         vec![]
     };
-    let dll = if shape == "named" {
-        "library_with_a_long_name.dll"
-    } else {
-        "example.dll"
-    };
-    let run = || {
-        write_named(
-            black_box(dll.as_bytes()),
-            black_box(&members),
-            black_box(&names),
-            black_box(&symbols),
-        )
-        .unwrap()
-    };
+    let dll = if shape == "named" { "library_with_a_long_name.dll" } else { "example.dll" };
+    let run =
+        || write_named(black_box(dll.as_bytes()), black_box(&members), black_box(&names), black_box(&symbols)).unwrap();
     let output = run();
     let archive = Archive::parse(&output).unwrap();
     let parsed_members: Vec<_> = archive
@@ -75,20 +52,14 @@ pub fn run() {
     for ((_, body), expected) in parsed_members.iter().zip(&members) {
         assert_eq!(*body, expected);
     }
-    let mut expected: Vec<_> = symbols
-        .iter()
-        .map(|(name, member)| (name.as_slice(), parsed_members[*member].0))
-        .collect();
+    let mut expected: Vec<_> =
+        symbols.iter().map(|(name, member)| (name.as_slice(), parsed_members[*member].0)).collect();
     // The reader preserves the first index's input order. Its flag only
     // records the presence of a COFF second linker member.
     assert_eq!(archive.index, expected);
     assert!(archive.sorted_index);
     let header = archive.members[1].0 as usize;
-    let size: usize = std::str::from_utf8(&output[header + 48..header + 58])
-        .unwrap()
-        .trim()
-        .parse()
-        .unwrap();
+    let size: usize = std::str::from_utf8(&output[header + 48..header + 58]).unwrap().trim().parse().unwrap();
     let second = &output[header + 60..header + 60 + size];
     let word = |at| u32::from_le_bytes(second[at..at + 4].try_into().unwrap());
     assert_eq!(word(0) as usize, members.len());
@@ -111,9 +82,7 @@ pub fn run() {
     }
     assert_eq!(cursor, second.len());
     let bytes = output.len();
-    let fingerprint = output
-        .iter()
-        .fold(0u64, |h, &b| h.wrapping_mul(31).wrapping_add(u64::from(b)));
+    let fingerprint = output.iter().fold(0u64, |h, &b| h.wrapping_mul(31).wrapping_add(u64::from(b)));
     drop(expected);
     drop(parsed_members);
     drop(archive);

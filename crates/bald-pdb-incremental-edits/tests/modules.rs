@@ -23,12 +23,7 @@ fn inserted_modules_match_wire_records_and_preserve_linker_and_tail() {
         for linker in [false, true] {
             for count in [0, 1, 17, 1024] {
                 let names: Vec<_> = (0..count)
-                    .map(|i| {
-                        (
-                            format!("{}{}", "目录/".repeat(i % 5), "m".repeat(i % 8)),
-                            "o".repeat((i * 7) % 19),
-                        )
-                    })
+                    .map(|i| (format!("{}{}", "目录/".repeat(i % 5), "m".repeat(i % 8)), "o".repeat((i * 7) % 19)))
                     .collect();
                 let new: Vec<_> = names
                     .iter()
@@ -46,11 +41,7 @@ fn inserted_modules_match_wire_records_and_preserve_linker_and_tail() {
                 for _ in 0..old_count {
                     prefix.extend(encode((("old", "object"), 7, 3)));
                 }
-                let last = if linker {
-                    encode((("* Linker *", ""), 9, 0))
-                } else {
-                    vec![]
-                };
+                let last = if linker { encode((("* Linker *", ""), 9, 0)) } else { vec![] };
                 dbi[24..28].copy_from_slice(&((prefix.len() + last.len()) as u32).to_le_bytes());
                 dbi.extend_from_slice(&prefix);
                 dbi.extend_from_slice(&last);
@@ -67,10 +58,7 @@ fn inserted_modules_match_wire_records_and_preserve_linker_and_tail() {
                 expected.extend_from_slice(&tail);
                 add_modules(&mut dbi, &new).unwrap();
                 assert_eq!(dbi, expected, "old={old_count} linker={linker} new={count}");
-                assert_eq!(
-                    module_count(&dbi).unwrap(),
-                    old_count + usize::from(linker) + count
-                );
+                assert_eq!(module_count(&dbi).unwrap(), old_count + usize::from(linker) + count);
                 assert_eq!(has_linker_module(&dbi).unwrap(), linker);
             }
         }

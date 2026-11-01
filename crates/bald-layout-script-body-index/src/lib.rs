@@ -12,14 +12,10 @@ pub fn build<'a>(
     unused: impl Fn(&Assign) -> bool,
 ) -> Result<FxHashMap<AssignId, BodyAssignment<'a>>> {
     let mut body_assignments = FxHashMap::default();
-    for body in sections
-        .commands()
-        .iter()
-        .filter_map(|command| match command {
-            Command::Output(output) => Some(&output.body),
-            Command::Assign(_) | Command::Discard(_) | Command::Assert(..) => None,
-        })
-    {
+    for body in sections.commands().iter().filter_map(|command| match command {
+        Command::Output(output) => Some(&output.body),
+        Command::Assign(_) | Command::Discard(_) | Command::Assert(..) => None,
+    }) {
         for command in body {
             let SecCommand::Assign(assignment) = command else {
                 continue;
@@ -27,10 +23,7 @@ pub fn build<'a>(
             if unused(assignment) {
                 continue;
             }
-            let value = (
-                (!assignment.is_dot()).then(|| assignment.name.clone().into_bytes()),
-                &assignment.expr,
-            );
+            let value = ((!assignment.is_dot()).then(|| assignment.name.clone().into_bytes()), &assignment.expr);
             if body_assignments.insert(assignment.id, value).is_some() {
                 return Err(bald_error::internal(format!(
                     "internal error: script assignment ID {:?} occurs twice",
@@ -54,10 +47,7 @@ pub fn plan_indices(outputs: impl Iterator<Item = usize>, count: usize) -> Vec<u
 }
 
 /// Index the output plans retained by this layout pass.
-pub fn pass_plan_indices(
-    inputs: &bald_layout_script_state::PassInputs<'_>,
-    count: usize,
-) -> Vec<usize> {
+pub fn pass_plan_indices(inputs: &bald_layout_script_state::PassInputs<'_>, count: usize) -> Vec<usize> {
     plan_indices(inputs.plans.iter().map(|p| p.out_sec.index()), count)
 }
 

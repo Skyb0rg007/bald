@@ -5,25 +5,22 @@
 use anyhow::{Result, bail};
 use bald_elf_abi::Rela;
 use bald_elf_types::{
-    R_AARCH64_ABS16, R_AARCH64_ABS32, R_AARCH64_ABS64, R_AARCH64_ADD_ABS_LO12_NC,
-    R_AARCH64_ADR_GOT_PAGE, R_AARCH64_ADR_PREL_LO21, R_AARCH64_ADR_PREL_PG_HI21,
-    R_AARCH64_ADR_PREL_PG_HI21_NC, R_AARCH64_CALL26, R_AARCH64_CONDBR19, R_AARCH64_GOT_LD_PREL19,
-    R_AARCH64_GOTPCREL32, R_AARCH64_JUMP26, R_AARCH64_LD_PREL_LO19, R_AARCH64_LD64_GOT_LO12_NC,
-    R_AARCH64_LD64_GOTPAGE_LO15, R_AARCH64_LDST8_ABS_LO12_NC, R_AARCH64_LDST16_ABS_LO12_NC,
-    R_AARCH64_LDST32_ABS_LO12_NC, R_AARCH64_LDST64_ABS_LO12_NC, R_AARCH64_LDST128_ABS_LO12_NC,
-    R_AARCH64_MOVW_PREL_G0, R_AARCH64_MOVW_PREL_G3, R_AARCH64_MOVW_SABS_G0, R_AARCH64_MOVW_SABS_G2,
-    R_AARCH64_MOVW_UABS_G0, R_AARCH64_MOVW_UABS_G0_NC, R_AARCH64_MOVW_UABS_G1,
-    R_AARCH64_MOVW_UABS_G1_NC, R_AARCH64_MOVW_UABS_G2, R_AARCH64_MOVW_UABS_G2_NC,
-    R_AARCH64_MOVW_UABS_G3, R_AARCH64_NONE, R_AARCH64_PLT32, R_AARCH64_PREL16, R_AARCH64_PREL32,
-    R_AARCH64_PREL64, R_AARCH64_TLSDESC_ADD_LO12, R_AARCH64_TLSDESC_ADR_PAGE21,
-    R_AARCH64_TLSDESC_CALL, R_AARCH64_TLSDESC_LD64_LO12, R_AARCH64_TLSGD_ADD_LO12_NC,
-    R_AARCH64_TLSGD_ADR_PAGE21, R_AARCH64_TLSGD_ADR_PREL21, R_AARCH64_TLSGD_MOVW_G0_NC,
-    R_AARCH64_TLSGD_MOVW_G1, R_AARCH64_TLSIE_LD_GOTTPREL_PREL19, R_AARCH64_TLSIE_MOVW_GOTTPREL_G1,
-    R_AARCH64_TLSLD_ADD_LO12_NC, R_AARCH64_TLSLD_ADR_PREL21, R_AARCH64_TLSLD_LDST64_DTPREL_LO12_NC,
-    R_AARCH64_TLSLD_LDST128_DTPREL_LO12, R_AARCH64_TLSLD_LDST128_DTPREL_LO12_NC,
-    R_AARCH64_TLSLD_MOVW_DTPREL_G2, R_AARCH64_TLSLE_LDST64_TPREL_LO12_NC,
-    R_AARCH64_TLSLE_LDST128_TPREL_LO12, R_AARCH64_TLSLE_LDST128_TPREL_LO12_NC,
-    R_AARCH64_TLSLE_MOVW_TPREL_G2, R_AARCH64_TSTBR14, SHF_WRITE,
+    R_AARCH64_ABS16, R_AARCH64_ABS32, R_AARCH64_ABS64, R_AARCH64_ADD_ABS_LO12_NC, R_AARCH64_ADR_GOT_PAGE,
+    R_AARCH64_ADR_PREL_LO21, R_AARCH64_ADR_PREL_PG_HI21, R_AARCH64_ADR_PREL_PG_HI21_NC, R_AARCH64_CALL26,
+    R_AARCH64_CONDBR19, R_AARCH64_GOT_LD_PREL19, R_AARCH64_GOTPCREL32, R_AARCH64_JUMP26, R_AARCH64_LD_PREL_LO19,
+    R_AARCH64_LD64_GOT_LO12_NC, R_AARCH64_LD64_GOTPAGE_LO15, R_AARCH64_LDST8_ABS_LO12_NC, R_AARCH64_LDST16_ABS_LO12_NC,
+    R_AARCH64_LDST32_ABS_LO12_NC, R_AARCH64_LDST64_ABS_LO12_NC, R_AARCH64_LDST128_ABS_LO12_NC, R_AARCH64_MOVW_PREL_G0,
+    R_AARCH64_MOVW_PREL_G3, R_AARCH64_MOVW_SABS_G0, R_AARCH64_MOVW_SABS_G2, R_AARCH64_MOVW_UABS_G0,
+    R_AARCH64_MOVW_UABS_G0_NC, R_AARCH64_MOVW_UABS_G1, R_AARCH64_MOVW_UABS_G1_NC, R_AARCH64_MOVW_UABS_G2,
+    R_AARCH64_MOVW_UABS_G2_NC, R_AARCH64_MOVW_UABS_G3, R_AARCH64_NONE, R_AARCH64_PLT32, R_AARCH64_PREL16,
+    R_AARCH64_PREL32, R_AARCH64_PREL64, R_AARCH64_TLSDESC_ADD_LO12, R_AARCH64_TLSDESC_ADR_PAGE21,
+    R_AARCH64_TLSDESC_CALL, R_AARCH64_TLSDESC_LD64_LO12, R_AARCH64_TLSGD_ADD_LO12_NC, R_AARCH64_TLSGD_ADR_PAGE21,
+    R_AARCH64_TLSGD_ADR_PREL21, R_AARCH64_TLSGD_MOVW_G0_NC, R_AARCH64_TLSGD_MOVW_G1,
+    R_AARCH64_TLSIE_LD_GOTTPREL_PREL19, R_AARCH64_TLSIE_MOVW_GOTTPREL_G1, R_AARCH64_TLSLD_ADD_LO12_NC,
+    R_AARCH64_TLSLD_ADR_PREL21, R_AARCH64_TLSLD_LDST64_DTPREL_LO12_NC, R_AARCH64_TLSLD_LDST128_DTPREL_LO12,
+    R_AARCH64_TLSLD_LDST128_DTPREL_LO12_NC, R_AARCH64_TLSLD_MOVW_DTPREL_G2, R_AARCH64_TLSLE_LDST64_TPREL_LO12_NC,
+    R_AARCH64_TLSLE_LDST128_TPREL_LO12, R_AARCH64_TLSLE_LDST128_TPREL_LO12_NC, R_AARCH64_TLSLE_MOVW_TPREL_G2,
+    R_AARCH64_TSTBR14, SHF_WRITE,
 };
 use bald_got_types::{GotEntry, GotTarget};
 use bald_input_types::{FileId, ObjectFile, SymbolId};
@@ -32,9 +29,8 @@ use bald_layout_types::ImportKind;
 use bald_output_apply_aarch64_rare as rare;
 use bald_reloc_records::Relocations;
 use bald_reloc_scan::{
-    GF_BASE_REL, GF_DYNAMIC, GF_IFUNC, GF_INTERPOSABLE, GF_RELAXABLE, NarrowField, ScanInputs,
-    ScanResult, absolute_global, check_narrow_field, nocopy_object_word, pic_error, symbol_name,
-    target_is_absolute,
+    GF_BASE_REL, GF_DYNAMIC, GF_IFUNC, GF_INTERPOSABLE, GF_RELAXABLE, NarrowField, ScanInputs, ScanResult,
+    absolute_global, check_narrow_field, nocopy_object_word, pic_error, symbol_name, target_is_absolute,
 };
 use bald_reloc_scan_loop::demands::Demands;
 use bald_reloc_scan_loop::{EhField, FileCx, RelocScan, Site, scan_eh_frame, scan_file};
@@ -115,11 +111,9 @@ impl RelocScan for Aarch64<'_> {
     fn classify(&self, cx: &FileCx<'_>, rela: &Rela, _: bool) -> Result<Option<u32>> {
         let rtype = rela.rtype();
         let inert = match rtype {
-            R_AARCH64_PREL64 | R_AARCH64_PREL32 | R_AARCH64_PREL16 | R_AARCH64_CONDBR19
-            | R_AARCH64_TSTBR14 | R_AARCH64_PLT32 => {
-                if !self.pic
-                    && (!cx.common.has_interposable || rela.r_info < self.first_global_info)
-                {
+            R_AARCH64_PREL64 | R_AARCH64_PREL32 | R_AARCH64_PREL16 | R_AARCH64_CONDBR19 | R_AARCH64_TSTBR14
+            | R_AARCH64_PLT32 => {
+                if !self.pic && (!cx.common.has_interposable || rela.r_info < self.first_global_info) {
                     true
                 } else {
                     let symbol = rela.sym();
@@ -134,12 +128,7 @@ impl RelocScan for Aarch64<'_> {
                                         && (cx.shared || flags & GF_DYNAMIC == 0))
                                 || !cx.shared && flags & GF_DYNAMIC != 0
                         } else {
-                            self.pic
-                                && cx
-                                    .obj
-                                    .symbols
-                                    .get(symbol as usize)
-                                    .is_some_and(|s| s.is_abs())
+                            self.pic && cx.obj.symbols.get(symbol as usize).is_some_and(|s| s.is_abs())
                         };
                         self.direct_symbol.set(symbol);
                         self.direct_needed.set(needed);
@@ -155,9 +144,7 @@ impl RelocScan for Aarch64<'_> {
             | R_AARCH64_LDST128_ABS_LO12_NC => {
                 !cx.common.has_interposable
                     || rela.r_info < self.first_global_info
-                    || cx
-                        .with_flag(cx.global(rela.sym() as usize), GF_INTERPOSABLE)
-                        .is_none()
+                    || cx.with_flag(cx.global(rela.sym() as usize), GF_INTERPOSABLE).is_none()
             }
             _ => false,
         };
@@ -175,49 +162,24 @@ impl RelocScan for Aarch64<'_> {
     }
 
     #[inline(always)]
-    fn scan(
-        &mut self,
-        rtype: u32,
-        s: &Site<'_>,
-        writable: &mut bool,
-        out: &mut Demands,
-    ) -> Result<usize> {
+    fn scan(&mut self, rtype: u32, s: &Site<'_>, writable: &mut bool, out: &mut Demands) -> Result<usize> {
         let shared = s.shared();
         match rtype {
-            581..=594 => out.slot(
-                GotEntry::AuthAddr(s.got_target()),
-                s.interposable(),
-                ImportKind::Got,
-            ),
+            581..=594 => out.slot(GotEntry::AuthAddr(s.got_target()), s.interposable(), ImportKind::Got),
             595..=598 => {
                 let weak = s.interposable().is_none()
-                    && s.gidx().is_some_and(|id| {
-                        s.cx.common.resolution.globals[id.index()].is_undefined_weak()
-                    });
+                    && s.gidx().is_some_and(|id| s.cx.common.resolution.globals[id.index()].is_undefined_weak());
                 if !weak {
-                    out.slot(
-                        GotEntry::AuthTlsDesc(s.got_target()),
-                        s.interposable(),
-                        ImportKind::Tls,
-                    );
+                    out.slot(GotEntry::AuthTlsDesc(s.got_target()), s.interposable(), ImportKind::Tls);
                 }
             }
             bald_aarch64_pauth::R_AARCH64_AUTH_ABS64 => {
                 out.has_auth_data = true;
-                out.absolute
-                    .push(bald_input_types::SectionRelocationId::from_usize_unchecked(
-                        s.shndx, s.index,
-                    ));
+                out.absolute.push(bald_input_types::SectionRelocationId::from_usize_unchecked(s.shndx, s.index));
                 out.absolute_word(s);
                 let bytes = s.section_bytes()?;
-                if (s.rela.r_offset as usize)
-                    .checked_add(8)
-                    .is_none_or(|end| end > bytes.len())
-                {
-                    bail!(
-                        "{}: R_AARCH64_AUTH_ABS64 has out-of-bounds offset",
-                        s.cx.obj.name
-                    );
+                if (s.rela.r_offset as usize).checked_add(8).is_none_or(|end| end > bytes.len()) {
+                    bail!("{}: R_AARCH64_AUTH_ABS64 has out-of-bounds offset", s.cx.obj.name);
                 }
             }
             // ABS64 against an interposable symbol (an import, a
@@ -234,9 +196,7 @@ impl RelocScan for Aarch64<'_> {
                     if !*writable && !nocopy_object_word(s.cx.common, global) {
                         out.import(global, ImportKind::Direct);
                     } else if !*writable
-                        || !self.lld
-                            && s.cx.common.notext_words
-                            && s.cx.obj.sections[s.shndx].sh_flags & SHF_WRITE == 0
+                        || !self.lld && s.cx.common.notext_words && s.cx.obj.sections[s.shndx].sh_flags & SHF_WRITE == 0
                     {
                         out.import(global, ImportKind::TextWord);
                     }
@@ -303,19 +263,14 @@ impl RelocScan for Aarch64<'_> {
                     && (shared || s.dso().is_none())
                     && s.interposable().is_some()
                     && (self.lld
-                        || !(target_is_absolute(
-                            s.cx.obj,
-                            s.cx.common.resolution,
-                            s.flags(),
-                            s.gidx(),
-                            s.si(),
-                        ) || s.gidx().is_some_and(|g| {
-                            matches!(
-                                s.cx.common.resolution.globals[g.index()].def,
-                                bald_resolve_types::Definition::Absolute { .. }
-                                    | bald_resolve_types::Definition::LinkerDefined
-                            )
-                        })))
+                        || !(target_is_absolute(s.cx.obj, s.cx.common.resolution, s.flags(), s.gidx(), s.si())
+                            || s.gidx().is_some_and(|g| {
+                                matches!(
+                                    s.cx.common.resolution.globals[g.index()].def,
+                                    bald_resolve_types::Definition::Absolute { .. }
+                                        | bald_resolve_types::Definition::LinkerDefined
+                                )
+                            })))
                     && s.flags() & GF_RELAXABLE == 0 =>
             {
                 return Err(pc_relative_error(*s, shared));
@@ -348,13 +303,7 @@ impl RelocScan for Aarch64<'_> {
                                         | bald_resolve_types::Definition::Common { .. }
                                 )
                             }))
-                        || target_is_absolute(
-                            s.cx.obj,
-                            s.cx.common.resolution,
-                            s.flags(),
-                            s.gidx(),
-                            s.si(),
-                        )) =>
+                        || target_is_absolute(s.cx.obj, s.cx.common.resolution, s.flags(), s.gidx(), s.si())) =>
             {
                 return Err(pc_relative_error(*s, shared));
             }
@@ -392,13 +341,7 @@ impl RelocScan for Aarch64<'_> {
             | R_AARCH64_TLSLE_LDST128_TPREL_LO12_NC
                 if shared && self.lld =>
             {
-                return Err(pic_error(
-                    rtype_name,
-                    s.cx.obj,
-                    rtype,
-                    s.si(),
-                    "cannot be used in a shared library",
-                ));
+                return Err(pic_error(rtype_name, s.cx.obj, rtype, s.si(), "cannot be used in a shared library"));
             }
             R_AARCH64_TLSLE_MOVW_TPREL_G2..=R_AARCH64_TLSLE_LDST64_TPREL_LO12_NC
             | R_AARCH64_TLSLE_LDST128_TPREL_LO12
@@ -464,9 +407,7 @@ impl RelocScan for Aarch64<'_> {
                 tls_descriptor(s, out, self.lld);
             }
             rare::R_AARCH64_TLSDESC_LDR | rare::R_AARCH64_TLSDESC_ADD if !self.lld => {}
-            rare::R_AARCH64_MOVW_GOTOFF_G0_NC
-            | rare::R_AARCH64_MOVW_GOTOFF_G1
-            | rare::R_AARCH64_LD64_GOTOFF_LO15
+            rare::R_AARCH64_MOVW_GOTOFF_G0_NC | rare::R_AARCH64_MOVW_GOTOFF_G1 | rare::R_AARCH64_LD64_GOTOFF_LO15
                 if !self.lld =>
             {
                 out.got_address(s);
@@ -489,8 +430,7 @@ impl RelocScan for Aarch64<'_> {
             // non-preemptible local target stays direct. Keyed on
             // interposable_gidx so intra-DSO calls to exported functions
             // stay interposable (LD_PRELOAD, operator-new replacement).
-            R_AARCH64_JUMP26 | R_AARCH64_CALL26 | R_AARCH64_CONDBR19 | R_AARCH64_TSTBR14
-            | R_AARCH64_PLT32 => {
+            R_AARCH64_JUMP26 | R_AARCH64_CALL26 | R_AARCH64_CONDBR19 | R_AARCH64_TSTBR14 | R_AARCH64_PLT32 => {
                 if s.cx.common.lld {
                     s.not_absolute(rtype_name)?;
                 }
@@ -511,18 +451,12 @@ impl RelocScan for Aarch64<'_> {
             R_AARCH64_GOT_LD_PREL19 | R_AARCH64_GOTPCREL32 => out.got_address(s),
             R_AARCH64_ADR_GOT_PAGE | R_AARCH64_LD64_GOT_LO12_NC | R_AARCH64_LD64_GOTPAGE_LO15 => {
                 let target = s.got_target();
-                if !self.relax
-                    || self.far_got.is_some_and(|far| far.contains(&target))
-                    || !self.relaxed(s)?
-                {
+                if !self.relax || self.far_got.is_some_and(|far| far.contains(&target)) || !self.relaxed(s)? {
                     out.got.push(GotEntry::Addr(target));
                 }
                 out.import_if(s.interposable(), ImportKind::Got);
             }
-            other => bail!(
-                "{}: unsupported aarch64 relocation R_AARCH64_<{other}>",
-                s.cx.obj.name
-            ),
+            other => bail!("{}: unsupported aarch64 relocation R_AARCH64_<{other}>", s.cx.obj.name),
         }
         Ok(0)
     }
@@ -542,14 +476,11 @@ impl Aarch64<'_> {
     /// Whether the scan relaxes this GOT load (bald-aarch64-got-relax).
     fn relaxed(&self, s: &Site<'_>) -> Result<bool> {
         let direct = s.gidx().map(|_| {
-            s.flags() & (GF_RELAXABLE | GF_BASE_REL | GF_IFUNC | GF_INTERPOSABLE)
-                == GF_RELAXABLE | GF_BASE_REL
+            s.flags() & (GF_RELAXABLE | GF_BASE_REL | GF_IFUNC | GF_INTERPOSABLE) == GF_RELAXABLE | GF_BASE_REL
         });
         let section = s.section_bytes()?;
         let symbol = &s.cx.obj.symbols[s.si()];
-        Ok(bald_aarch64_got_relax::relaxed(
-            s.relas, s.index, section, symbol, direct,
-        ))
+        Ok(bald_aarch64_got_relax::relaxed(s.relas, s.index, section, symbol, direct))
     }
 }
 
@@ -628,10 +559,7 @@ fn tlsgd_relaxable(s: &Site<'_>, rtype: u32) -> Result<usize> {
         | R_AARCH64_TLSGD_ADD_LO12_NC
         | R_AARCH64_TLSLD_ADR_PREL21
         | R_AARCH64_TLSLD_ADD_LO12_NC => (is(1, R_AARCH64_CALL26, 4), 1),
-        R_AARCH64_TLSGD_MOVW_G1 => (
-            is(1, R_AARCH64_TLSGD_MOVW_G0_NC, 4) && is(2, R_AARCH64_CALL26, 12),
-            0,
-        ),
+        R_AARCH64_TLSGD_MOVW_G1 => (is(1, R_AARCH64_TLSGD_MOVW_G0_NC, 4) && is(2, R_AARCH64_CALL26, 12), 0),
         R_AARCH64_TLSGD_MOVW_G0_NC => (is(1, R_AARCH64_CALL26, 8), 1),
         _ => (true, 0),
     };
@@ -640,11 +568,7 @@ fn tlsgd_relaxable(s: &Site<'_>, rtype: u32) -> Result<usize> {
             "{}: unrecognized {} code sequence for {} (cannot relax): {} is not followed by \
              a call to __tls_get_addr",
             s.cx.obj.name,
-            if rtype < R_AARCH64_TLSLD_ADR_PREL21 {
-                "TLSGD"
-            } else {
-                "TLSLD"
-            },
+            if rtype < R_AARCH64_TLSLD_ADR_PREL21 { "TLSGD" } else { "TLSLD" },
             symbol_name(s.cx.obj, s.si()),
             rtype_name(rtype)
         );
@@ -657,14 +581,9 @@ fn tlsgd_relaxable(s: &Site<'_>, rtype: u32) -> Result<usize> {
 fn tls_descriptor(s: &Site<'_>, out: &mut Demands, lld: bool) {
     if !lld
         && s.interposable().is_some()
-        && s.gidx()
-            .is_some_and(|id| s.cx.common.resolution.globals[id.index()].is_undefined_weak())
+        && s.gidx().is_some_and(|id| s.cx.common.resolution.globals[id.index()].is_undefined_weak())
     {
-        out.slot(
-            GotEntry::TlsDesc(s.got_target()),
-            s.interposable(),
-            ImportKind::Tls,
-        );
+        out.slot(GotEntry::TlsDesc(s.got_target()), s.interposable(), ImportKind::Tls);
     } else {
         out.tls_descriptor(s);
     }

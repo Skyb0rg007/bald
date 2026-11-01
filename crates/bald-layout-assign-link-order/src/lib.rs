@@ -26,26 +26,13 @@ pub fn prepare<'link>(
         .link_order_targets
         .windows(2)
         .any(|pair| pair[0].section == pair[0].target && pair[0].section == pair[1].section);
-    if mixed && let Some((inputs, outputs)) = fixed_inputs(files, &bin, &shape, options, deletions)
-    {
+    if mixed && let Some((inputs, outputs)) = fixed_inputs(files, &bin, &shape, options, deletions) {
         // Whole aligned slots can move without changing any section geometry.
-        bin.link_order_targets
-            .retain(|target| !outputs[target.section.index()]);
-        let mut prepared = prepare_once(
-            (reuse, diagnostics),
-            files,
-            resolution,
-            bin,
-            shape,
-            options,
-            (deletions, folded),
-        )?;
+        bin.link_order_targets.retain(|target| !outputs[target.section.index()]);
+        let mut prepared =
+            prepare_once((reuse, diagnostics), files, resolution, bin, shape, options, (deletions, folded))?;
         let sections = &mut prepared.layout.sections;
-        let mut ranks: Vec<_> = sections
-            .outsecs
-            .iter()
-            .map(|section| section.addr)
-            .collect();
+        let mut ranks: Vec<_> = sections.outsecs.iter().map(|section| section.addr).collect();
         for (rank, section) in sections.order.iter().enumerate() {
             ranks[section.index()] = rank as u64;
         }
@@ -72,9 +59,8 @@ pub fn prepare<'link>(
             .enumerate()
             .flat_map(|(fi, file)| {
                 file.sections.iter().enumerate().filter_map(move |(si, s)| {
-                    (s.sh_flags & bald_elf_types::SHF_LINK_ORDER != 0).then_some(
-                        bald_input_types::InputSectionId::from_usize_unchecked(fi, si),
-                    )
+                    (s.sh_flags & bald_elf_types::SHF_LINK_ORDER != 0)
+                        .then_some(bald_input_types::InputSectionId::from_usize_unchecked(fi, si))
                 })
             })
             .collect();
@@ -88,13 +74,7 @@ pub fn prepare<'link>(
                 options,
                 (deletions, folded),
             )?;
-            let mut addresses: Vec<_> = candidate
-                .layout
-                .sections
-                .outsecs
-                .iter()
-                .map(|s| s.addr)
-                .collect();
+            let mut addresses: Vec<_> = candidate.layout.sections.outsecs.iter().map(|s| s.addr).collect();
             if options.lld {
                 for (rank, section) in candidate.layout.sections.order.iter().enumerate() {
                     addresses[section.index()] = rank as u64;
@@ -111,34 +91,23 @@ pub fn prepare<'link>(
                 (options.incremental, options.lld, false),
                 Some(&addresses),
             );
-            if before.iter().zip(&bin.placements).all(|(a, b)| {
-                a.iter()
-                    .zip(b.iter())
-                    .all(|(a, b)| a.out_sec == b.out_sec && a.offset == b.offset)
-            }) {
+            if before
+                .iter()
+                .zip(&bin.placements)
+                .all(|(a, b)| a.iter().zip(b.iter()).all(|(a, b)| a.out_sec == b.out_sec && a.offset == b.offset))
+            {
                 candidate.layout.sections.link_order_targets = targets;
                 candidate.layout.sections.merge_writes = std::mem::take(&mut bin.merge_writes);
                 staged = Some(candidate);
                 break;
             }
         }
-        anyhow::ensure!(
-            staged.is_some(),
-            "mixed SHF_LINK_ORDER layout did not converge"
-        );
+        anyhow::ensure!(staged.is_some(), "mixed SHF_LINK_ORDER layout did not converge");
     }
     if let Some(prepared) = staged {
         Ok(prepared)
     } else {
-        prepare_once(
-            (reuse, diagnostics),
-            files,
-            resolution,
-            bin,
-            shape,
-            options,
-            (deletions, folded),
-        )
+        prepare_once((reuse, diagnostics), files, resolution, bin, shape, options, (deletions, folded))
     }
 }
 
@@ -154,10 +123,7 @@ fn fixed_inputs(
         || options.script.is_some()
         || options.arch.is_arm()
         || !bin.script_plans.is_empty()
-        || shape
-            .dyn_info
-            .as_ref()
-            .is_some_and(|dynamic| dynamic.layout.relr_dyn_sec.is_some())
+        || shape.dyn_info.as_ref().is_some_and(|dynamic| dynamic.layout.relr_dyn_sec.is_some())
     {
         return None;
     }
@@ -179,12 +145,7 @@ fn fixed_inputs(
         }
         if let Some(dynamic) = &shape.dyn_info
             && dynamic.metadata.copies.iter().any(|copy| {
-                output.name.as_ref()
-                    == if copy.readonly {
-                        b".data.rel.ro".as_slice()
-                    } else {
-                        b".bss".as_slice()
-                    }
+                output.name.as_ref() == if copy.readonly { b".data.rel.ro".as_slice() } else { b".bss".as_slice() }
             })
         {
             return None;
@@ -203,18 +164,10 @@ fn fixed_inputs(
             }
             let header = file.sections.get(si)?;
             let id = InputSectionId::from_usize_unchecked(fi, si);
-            let size = file
-                .section_geometry(si)
-                .0
-                .checked_sub(deletions.total(id))?;
+            let size = file.section_geometry(si).0.checked_sub(deletions.total(id))?;
             let output_section = &bin.outsecs.secs[output];
             let advance = if options.incremental {
-                bald_layout_bin_order::slot_advance(
-                    header.sh_type,
-                    header.sh_flags,
-                    &output_section.name,
-                    size,
-                )
+                bald_layout_bin_order::slot_advance(header.sh_type, header.sh_flags, &output_section.name, size)
             } else {
                 size
             };
@@ -227,11 +180,7 @@ fn fixed_inputs(
             }
             let target = header.sh_link as usize;
             if file.sections.get(target)?.sh_flags & bald_elf_types::SHF_LINK_ORDER != 0
-                || rows
-                    .get(target)?
-                    .out_sec
-                    .output_section()
-                    .is_some_and(|section| outputs[section.index()])
+                || rows.get(target)?.out_sec.output_section().is_some_and(|section| outputs[section.index()])
             {
                 return None;
             }

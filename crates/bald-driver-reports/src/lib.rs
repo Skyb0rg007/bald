@@ -10,9 +10,7 @@ use bald_output_io::OutputTransaction;
 pub fn uses_pe_only_options(args: &Args<'_>) -> bool {
     args.pe.gnu_pe_option.is_some()
         || args.pe.pdb.is_some()
-        || (args.pe.out_implib.is_some()
-            && !args.elf.linking.cmse_implib
-            && args.elf.linking.ld_lld)
+        || (args.pe.out_implib.is_some() && !args.elf.linking.cmse_implib && args.elf.linking.ld_lld)
         || args.pe.output_def.is_some()
         || args.pe.export_all_symbols
         || !args.pe.exports.is_empty()
@@ -22,10 +20,7 @@ pub fn uses_pe_only_options(args: &Args<'_>) -> bool {
 /// GNU ld's ELF emulations know no PE option: one is an unknown flag.
 pub fn pe_only_options_error(args: &Args<'_>) -> bald_error::Error {
     if let Some(flag) = &args.pe.gnu_pe_option {
-        return bald_error::message(
-            ErrorKind::InvalidInvocation,
-            format!("unknown flag: {flag} (a PE/COFF option)"),
-        );
+        return bald_error::message(ErrorKind::InvalidInvocation, format!("unknown flag: {flag} (a PE/COFF option)"));
     }
     bald_error::message(
         ErrorKind::UnsupportedFeature,
@@ -70,23 +65,10 @@ pub fn write_side_reports(
     elf: bool,
 ) -> AnyResult<()> {
     if let Some(path) = &args.common.time_trace {
-        bald_timing::write_time_trace(
-            path,
-            args.common.time_trace_granularity,
-            phases,
-            output_transaction,
-        )?;
+        bald_timing::write_time_trace(path, args.common.time_trace_granularity, phases, output_transaction)?;
     }
     if let Some(path) = &args.common.reproduce {
-        write_reproduction(
-            diagnostics,
-            output_transaction,
-            args,
-            argv,
-            dependencies,
-            elf,
-            path,
-        )?;
+        write_reproduction(diagnostics, output_transaction, args, argv, dependencies, elf, path)?;
     }
     Ok(())
 }
@@ -116,20 +98,11 @@ fn write_reproduction(
                 let source = std::path::Path::new(name.as_ref());
                 Some((
                     name.as_ref(),
-                    remap
-                        .as_ref()
-                        .and_then(|f| f(source, position))
-                        .unwrap_or_else(|| source.to_owned()),
+                    remap.as_ref().and_then(|f| f(source, position)).unwrap_or_else(|| source.to_owned()),
                 ))
             }
             bald_args_common::InputKind::ScriptFile(file) => file.path.to_str().map(|name| {
-                (
-                    name,
-                    remap
-                        .as_ref()
-                        .and_then(|f| f(&file.path, position))
-                        .unwrap_or_else(|| file.path.clone()),
-                )
+                (name, remap.as_ref().and_then(|f| f(&file.path, position)).unwrap_or_else(|| file.path.clone()))
             }),
             bald_args_common::InputKind::NativeFile(_)
             | bald_args_common::InputKind::Lib(_)
@@ -145,11 +118,7 @@ fn write_reproduction(
         {
             directories.extend(bald_input_file_name::split_paths(&lib, b';'));
         }
-        replay_args.extend(
-            directories
-                .iter()
-                .map(|path| format!("/libpath:{}", bald_input_file_name::of_path(path))),
-        );
+        replay_args.extend(directories.iter().map(|path| format!("/libpath:{}", bald_input_file_name::of_path(path))));
     }
     let argv: Vec<&str> = replay_args.iter().map(String::as_str).collect();
     bald_reproduce::write(
@@ -165,10 +134,7 @@ fn write_reproduction(
         args.pe.lld_link,
         &binary_inputs,
         |file, error| {
-            diagnostics.warn(format_args!(
-                "--reproduce: cannot read {}: {error}",
-                file.display()
-            ));
+            diagnostics.warn(format_args!("--reproduce: cannot read {}: {error}", file.display()));
         },
     )?;
     Ok(())
@@ -194,9 +160,7 @@ pub fn write_dependency_file(
         let path = native_bytes(p);
         let target = matches!(place, MakeToken::Target);
         let escaped = (!matches!(place, MakeToken::FinalPrerequisite) && path.ends_with(b"\\"))
-            || path.iter().any(|&byte| {
-                matches!(byte, b'$' | b' ' | b'\t' | b'#' | b':') || (target && byte == b'%')
-            });
+            || path.iter().any(|&byte| matches!(byte, b'$' | b' ' | b'\t' | b'#' | b':') || (target && byte == b'%'));
         if escaped {
             make_escape_into(text, &path, place);
         } else {
@@ -204,18 +168,13 @@ pub fn write_dependency_file(
         }
     };
     let mut seen = rustc_hash::FxHashSet::default();
-    let all: Vec<&std::path::PathBuf> = (dependencies.iter().chain(aux_files))
-        .filter(|dep| seen.insert(*dep))
-        .collect();
+    let all: Vec<&std::path::PathBuf> =
+        (dependencies.iter().chain(aux_files)).filter(|dep| seen.insert(*dep)).collect();
     let mut text = Vec::with_capacity(64 * (all.len() + 1));
     escape(&mut text, output, MakeToken::Target);
     text.push(b':');
     for (index, dep) in all.iter().enumerate() {
-        let place = if index + 1 == all.len() {
-            MakeToken::FinalPrerequisite
-        } else {
-            MakeToken::Prerequisite
-        };
+        let place = if index + 1 == all.len() { MakeToken::FinalPrerequisite } else { MakeToken::Prerequisite };
         text.extend_from_slice(b" \\\n  ");
         escape(&mut text, dep, place);
     }

@@ -39,10 +39,7 @@ impl Symbols {
     }
 
     pub fn view(&self) -> ScriptSymbols<'_> {
-        ScriptSymbols {
-            values: &self.values,
-            sections: &self.sections,
-        }
+        ScriptSymbols { values: &self.values, sections: &self.sections }
     }
 }
 
@@ -68,67 +65,39 @@ pub fn assign_reusing(
                 && if sc.lld {
                     resolution.active_provide(a.name.as_bytes())
                 } else {
-                    resolution
-                        .lookup(a.name.as_bytes())
-                        .is_some_and(|g| matches!(g.def, Definition::LinkerDefined))
+                    resolution.lookup(a.name.as_bytes()).is_some_and(|g| matches!(g.def, Definition::LinkerDefined))
                 }
         })
         .map(|a| a.id)
         .collect();
     let provided = &provided;
     let outsecs = &mut bin.outsecs.secs;
-    let linker_made: Vec<_> = bald_layout_bin_script::linker_made(outsecs)
-        .into_iter()
-        .filter(|input| input.size != 0)
-        .collect();
+    let linker_made: Vec<_> =
+        bald_layout_bin_script::linker_made(outsecs).into_iter().filter(|input| input.size != 0).collect();
     for plan in &mut bin.script_plans {
         bald_layout_script_types::partial_noload_array(plan, &mut outsecs[plan.out_sec]);
-        if plan
-            .items
-            .iter()
-            .any(|item| matches!(item, bald_layout_script_types::ScriptItem::Synthetic { .. }))
-        {
-            bald_layout_bin_script::apply_backend_inputs(
-                plan,
-                &linker_made,
-                outsecs,
-                sc,
-                (true, sc.lld),
-            );
+        if plan.items.iter().any(|item| matches!(item, bald_layout_script_types::ScriptItem::Synthetic { .. })) {
+            bald_layout_bin_script::apply_backend_inputs(plan, &linker_made, outsecs, sc, (true, sc.lld));
         }
         if plan.name_derived_note()
-            && bald_layout_script_types::restore_script_only_note_type(
-                plan,
-                &mut outsecs[plan.out_sec],
-                &linker_made,
-            )
+            && bald_layout_script_types::restore_script_only_note_type(plan, &mut outsecs[plan.out_sec], &linker_made)
             && plan.noload()
         {
             plan.zero_contents = true;
         }
     }
     if bin.metadata.riscv_attributes.is_some() {
-        bald_layout_script_pass::initialize_attribute_hosts(
-            &mut bin.script_plans,
-            outsecs,
-            &[],
-            Some(sc),
-        )?;
+        bald_layout_script_pass::initialize_attribute_hosts(&mut bin.script_plans, outsecs, &[], Some(sc))?;
     }
     let hidden = if bin.metadata.gnu_property.is_none()
-        && bin
-            .script_plans
-            .first()
-            .is_some_and(|plan| plan.property_input_available())
+        && bin.script_plans.first().is_some_and(|plan| plan.property_input_available())
     {
         hide_absent_property_plans(sc, &mut bin.script_plans, outsecs)
     } else {
         FxHashSet::default()
     };
     let fed = fed_sections(outsecs, &bin.placements);
-    let mut order: Vec<OutputSectionId> = (0..outsecs.len())
-        .map(OutputSectionId::from_usize_unchecked)
-        .collect();
+    let mut order: Vec<OutputSectionId> = (0..outsecs.len()).map(OutputSectionId::from_usize_unchecked).collect();
     if !hidden.is_empty() {
         order.retain(|section| !hidden.contains(section));
     }
@@ -140,12 +109,7 @@ pub fn assign_reusing(
         anchors(&keys)
     };
     bald_layout_script_order::drop_absorbed(sc, outsecs, &fed, &mut order);
-    let dots: FxHashMap<_, _> = bin
-        .script_aux
-        .dots()
-        .iter()
-        .map(|d| (d.assignment, d.offset))
-        .collect();
+    let dots: FxHashMap<_, _> = bin.script_aux.dots().iter().map(|d| (d.assignment, d.offset)).collect();
     let mut object_symbols = bald_script_object_values::object_symbols(
         Some(sc),
         resolution,
@@ -193,10 +157,7 @@ pub fn assign_reusing(
                 dots: &dots,
                 previous_sections: &snapshot,
                 previous_relro_len: None,
-                previous_symbols: previous.as_ref().map(|p| ScriptSymbols {
-                    values: &p.values,
-                    sections: &p.sections,
-                }),
+                previous_symbols: previous.as_ref().map(|p| ScriptSymbols { values: &p.values, sections: &p.sections }),
                 headers_size: bald_layout_placement::ehdr_size(arch),
                 assign_addresses: true,
                 relocatable: true,
@@ -211,26 +172,17 @@ pub fn assign_reusing(
         let next: FxHashMap<Vec<u8>, SectionSnapshot> = outsecs
             .iter()
             .filter(|o| o.script_name_primary)
-            .map(|o| {
-                (
-                    o.name.to_vec(),
-                    SectionSnapshot::new(o.addr, o.lma.get(), o.size),
-                )
-            })
+            .map(|o| (o.name.to_vec(), SectionSnapshot::new(o.addr, o.lma.get(), o.size)))
             .collect();
         let settled = common_settled
             && next == snapshot
-            && previous
-                .as_ref()
-                .is_some_and(|p| p.values == pass.symbols && p.sections == pass.symbol_sections);
+            && previous.as_ref().is_some_and(|p| p.values == pass.symbols && p.sections == pass.symbol_sections);
         snapshot = next;
         if settled {
             if sc.noinhibit_exec {
                 for message in &pass.assertion_failures {
-                    sc.lazy_warnings.push_once(format!(
-                        "linker script assertion failed: {}",
-                        String::from_utf8_lossy(message)
-                    ));
+                    sc.lazy_warnings
+                        .push_once(format!("linker script assertion failed: {}", String::from_utf8_lossy(message)));
                 }
             }
             if !sc.noinhibit_exec
@@ -246,10 +198,7 @@ pub fn assign_reusing(
             let warnings = bald_layout_script_phdr::validate_relocatable_flags(
                 sc,
                 outsecs,
-                ScriptSymbols {
-                    values: &pass.symbols,
-                    sections: &pass.symbol_sections,
-                },
+                ScriptSymbols { values: &pass.symbols, sections: &pass.symbol_sections },
                 &object_symbols,
                 page,
                 arch,
@@ -265,11 +214,7 @@ pub fn assign_reusing(
                 }
             }
             let values = pass.symbols;
-            if order.len() != outsecs.len()
-                || order
-                    .iter()
-                    .enumerate()
-                    .any(|(index, section)| section.index() != index)
+            if order.len() != outsecs.len() || order.iter().enumerate().any(|(index, section)| section.index() != index)
             {
                 bin.script_aux.set_order(order);
             } else {
@@ -312,12 +257,7 @@ fn hide_absent_property_plans(
             outsecs[plan.out_sec].size == 0
                 && !plan.items.is_empty()
                 && plan.items.iter().all(|item| {
-                    matches!(
-                        item,
-                        bald_layout_script_types::ScriptItem::Synthetic {
-                            name: b".note.gnu.property"
-                        }
-                    )
+                    matches!(item, bald_layout_script_types::ScriptItem::Synthetic { name: b".note.gnu.property" })
                 })
         })
         .map(|(index, _)| index)
@@ -325,9 +265,7 @@ fn hide_absent_property_plans(
     if absent.is_empty() {
         return FxHashSet::default();
     }
-    let addressed: FxHashSet<_> = bald_layout_script_flags::addressed_outputs(sc)
-        .into_iter()
-        .collect();
+    let addressed: FxHashSet<_> = bald_layout_script_flags::addressed_outputs(sc).into_iter().collect();
     let mut hidden = FxHashSet::default();
     for index in absent {
         let plan = &mut plans[index];

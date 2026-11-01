@@ -26,20 +26,12 @@ impl<'a> Page<'a> {
         Some((Self::key(row), self.value(row)?))
     }
     pub(super) fn rows(&self) -> Option<Vec<(u128, Vec<u8>)>> {
-        self.rows
-            .iter()
-            .map(|r| Some((Self::key(r), self.value(r)?.to_vec())))
-            .collect()
+        self.rows.iter().map(|r| Some((Self::key(r), self.value(r)?.to_vec()))).collect()
     }
 }
 pub(super) enum Node<'a> {
     Page(Page<'a>),
-    Branch {
-        at: u8,
-        representative: u128,
-        left: Id,
-        right: Id,
-    },
+    Branch { at: u8, representative: u128, left: Id, right: Id },
 }
 impl<'a> Node<'a> {
     pub(super) fn new(bytes: &'a [u8]) -> Option<Self> {
@@ -57,10 +49,7 @@ impl<'a> Node<'a> {
                 if !rest.is_empty() {
                     return None;
                 }
-                Some(Self::Page(Page {
-                    rows,
-                    data: bytes.get(end..)?,
-                }))
+                Some(Self::Page(Page { rows, data: bytes.get(end..)? }))
             }
             2 if bytes.len() == 50 && bytes[1] < 128 => {
                 let left = bytes[18..34].try_into().ok()?;

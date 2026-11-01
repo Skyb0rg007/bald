@@ -23,28 +23,16 @@ fn generated_lookup_keeps_first_marked_section_and_backend_properties() {
 
     let generated = linker_made(&outputs.secs);
     assert_eq!(generated.len(), 3);
-    let dynamic = generated
-        .iter()
-        .find(|section| section.name == b".dynamic")
-        .unwrap();
+    let dynamic = generated.iter().find(|section| section.name == b".dynamic").unwrap();
     assert_eq!(dynamic.id, Some(first));
     assert_eq!(
         (dynamic.sh_type, dynamic.size, dynamic.align, dynamic.flags),
         (SHT_DYNAMIC, 24, 16, SHF_ALLOC | SHF_WRITE)
     );
-    let note = generated
-        .iter()
-        .find(|section| section.name == b".note.gnu.property")
-        .unwrap();
+    let note = generated.iter().find(|section| section.name == b".note.gnu.property").unwrap();
     assert_eq!(note.id, Some(property));
-    assert_eq!(
-        (note.sh_type, note.size, note.align, note.flags),
-        (SHT_PROGBITS, 12, 4, SHF_ALLOC)
-    );
-    let empty = generated
-        .iter()
-        .find(|section| section.name == b".dynstr")
-        .unwrap();
+    assert_eq!((note.sh_type, note.size, note.align, note.flags), (SHT_PROGBITS, 12, 4, SHF_ALLOC));
+    let empty = generated.iter().find(|section| section.name == b".dynstr").unwrap();
     assert_eq!(empty.id, Some(pending));
     assert_eq!(empty.size, 0);
 }

@@ -13,14 +13,8 @@ fn main() {
     let count: usize = parts[0].parse().unwrap();
     let removals: usize = parts[1].parse().unwrap();
     let iterations: usize = args[2].parse().unwrap();
-    let prefix = if parts[3] == "long" {
-        "build/component/".repeat(16)
-    } else {
-        "obj/".into()
-    };
-    let removed: Vec<_> = (0..removals)
-        .map(|i| PathBuf::from(format!("{prefix}temporary{i:08}.o")))
-        .collect();
+    let prefix = if parts[3] == "long" { "build/component/".repeat(16) } else { "obj/".into() };
+    let removed: Vec<_> = (0..removals).map(|i| PathBuf::from(format!("{prefix}temporary{i:08}.o"))).collect();
     let names: Vec<_> = (0..count)
         .map(|i| match parts[2] {
             "first" if removals != 0 => removed[0].clone(),
@@ -29,12 +23,9 @@ fn main() {
             "front" if removals != 0 => removed[i % removals.min(8)].clone(),
             "last" if removals != 0 => removed[removals - 1].clone(),
             "mixed" if removals != 0 && i % 2 == 0 => removed[(i / 2) % removals].clone(),
-            "aliases" if removals != 0 && i % 2 == 0 => PathBuf::from(
-                removed[(i / 2) % removals]
-                    .to_str()
-                    .unwrap()
-                    .replace('/', "//./"),
-            ),
+            "aliases" if removals != 0 && i % 2 == 0 => {
+                PathBuf::from(removed[(i / 2) % removals].to_str().unwrap().replace('/', "//./"))
+            }
             _ => PathBuf::from(format!("{prefix}retained{i:08}.o")),
         })
         .collect();

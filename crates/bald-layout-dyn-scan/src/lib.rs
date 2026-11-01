@@ -10,8 +10,8 @@ use bald_layout_dyn_common::{export_versions::exported_spelling, split_symver};
 use bald_layout_placement::Placement;
 use bald_layout_types::GlobalSet;
 use bald_reloc_scan::{
-    GF_INTERPOSABLE, GF_NOTEXT_WORD, GF_UNDEFINED_WEAK, ScanCommonInputs, ScanContext, ScanInputs,
-    ScanResult, X86ScanOptions,
+    GF_INTERPOSABLE, GF_NOTEXT_WORD, GF_UNDEFINED_WEAK, ScanCommonInputs, ScanContext, ScanInputs, ScanResult,
+    X86ScanOptions,
 };
 use bald_resolve_types::{Definition, Global, Resolution};
 use dispatch::scan_file;
@@ -127,19 +127,15 @@ pub fn scan_prepare(
         needed,
         notext_weak_words,
     } = opts;
-    let mut script_defined: FxHashSet<&[u8]> = script
-        .map(|sc| sc.symbols().iter().map(|(name, ..)| *name).collect())
-        .unwrap_or_default();
+    let mut script_defined: FxHashSet<&[u8]> =
+        script.map(|sc| sc.symbols().iter().map(|(name, ..)| *name).collect()).unwrap_or_default();
     for (&id, original) in resolution.rejected_symbols.iter() {
         if original.original.is_none() {
             script_defined.remove(resolution.globals[id.index()].name);
         }
     }
-    let gnu_executable_tls = bald_layout_gnu_got_exports::gnu_executable_tls(
-        files,
-        !lld_exports && !shared,
-        pie_loader || !dsos.is_empty(),
-    );
+    let gnu_executable_tls =
+        bald_layout_gnu_got_exports::gnu_executable_tls(files, !lld_exports && !shared, pie_loader || !dsos.is_empty());
     let list_only_exports = !shared && !export_dynamic && dynamic_list.is_some();
     let has_excluded_lto = !excluded_lto_symbols.is_empty();
     let mut exports: Vec<GlobalId> = Vec::new();
@@ -155,14 +151,10 @@ pub fn scan_prepare(
                 && !dynamic_list.is_some_and(|list| {
                     list.matches(
                         g.name,
-                        matches!(
-                            g.def,
-                            Definition::Common { .. } | Definition::DiscardedCommon { .. }
-                        ) || {
+                        matches!(g.def, Definition::Common { .. } | Definition::DiscardedCommon { .. }) || {
                             match g.def {
                                 Definition::Section(r) => {
-                                    files[r.file.index()].symbols[r.sym.index()].sym_type()
-                                        == STT_OBJECT
+                                    files[r.file.index()].symbols[r.sym.index()].sym_type() == STT_OBJECT
                                 }
                                 Definition::Common { .. }
                                 | Definition::LinkerDefined
@@ -181,11 +173,10 @@ pub fn scan_prepare(
             match g.def {
                 Definition::Section(r) => {
                     let obj = &files[r.file.index()];
-                    if (archive_member_is_excluded(
-                        obj.name, obj.origin.archive_name_len(), exclude_libs, lld_exports,
-                    ) || (has_excluded_lto && excluded_lto_symbols.contains(g.name)))
-                        && !(lld_exports && resolution.lookup_idx(g.name)
-                            .is_some_and(|id| resolution.is_defsym_alias(id)))
+                    if (archive_member_is_excluded(obj.name, obj.origin.archive_name_len(), exclude_libs, lld_exports)
+                        || (has_excluded_lto && excluded_lto_symbols.contains(g.name)))
+                        && !(lld_exports
+                            && resolution.lookup_idx(g.name).is_some_and(|id| resolution.is_defsym_alias(id)))
                     {
                         return false;
                     }
@@ -197,20 +188,16 @@ pub fn scan_prepare(
                 Definition::LinkerDefined
                     if bald_resolve_types::start_stop_suffix(g.name).is_some()
                         || ((bald_resolve_types::STANDARD_LINKER_SYMBOLS.contains(&g.name)
-                            || !lld_exports
-                                && bald_elf_reserved_symbols::gnu_export_bound(g.name))
+                            || !lld_exports && bald_elf_reserved_symbols::gnu_export_bound(g.name))
                             || !lld_exports && !shared && g.name == b"__executable_start")
                         || g.name == b"__global_pointer$"
                         || script_defined.contains(g.name)
-                        || (resolution.linker_aliases.iter())
-                            .any(|&(alias, _)| alias == g.name) =>
+                        || (resolution.linker_aliases.iter()).any(|&(alias, _)| alias == g.name) =>
                 {
                     matches!(g.visibility(), 0 | 3)
                 }
                 Definition::Absolute { .. } => matches!(g.visibility(), 0 | 3),
-                Definition::WeakUndef
-                    if gnu_executable_tls && g.tls & bald_resolve_types::TLS_REFERENCE != 0 =>
-                {
+                Definition::WeakUndef if gnu_executable_tls && g.tls & bald_resolve_types::TLS_REFERENCE != 0 => {
                     matches!(g.visibility(), 0 | 3)
                 }
                 Definition::LinkerDefined
@@ -270,17 +257,9 @@ pub fn scan_prepare(
                     && bald_resolve_types::start_stop_suffix(g.name).is_some()
                 {
                     bald_version_script::ExportVersion::Base
-                } else if matches!(
-                    g.def,
-                    Definition::Absolute {
-                        version_name: true,
-                        ..
-                    }
-                ) {
+                } else if matches!(g.def, Definition::Absolute { version_name: true, .. }) {
                     bald_version_script::ExportVersion::Node(
-                        vs.nodes
-                            .iter()
-                            .position(|node| node.name().is_some_and(|name| name == g.name))?,
+                        vs.nodes.iter().position(|node| node.name().is_some_and(|name| name == g.name))?,
                     )
                 } else if !lld_exports && symver.is_some() && shared && export_dynamic {
                     bald_version_script::ExportVersion::Base
@@ -313,14 +292,11 @@ pub fn scan_prepare(
         let declared = |version: &[u8]| {
             version.is_empty()
                 || version_script.is_some_and(|script| {
-                    (script.nodes.iter())
-                        .any(|node| node.name().map(|name| name.as_ref()) == Some(version))
+                    (script.nodes.iter()).any(|node| node.name().map(|name| name.as_ref()) == Some(version))
                 })
         };
-        if let Some(&global) = (explicit_ver.iter())
-            .filter(|(_, (version, _))| !declared(version))
-            .map(|(global, _)| global)
-            .min()
+        if let Some(&global) =
+            (explicit_ver.iter()).filter(|(_, (version, _))| !declared(version)).map(|(global, _)| global).min()
         {
             let g = &resolution.globals[global.index()];
             let file = match g.def {
@@ -345,14 +321,7 @@ pub fn scan_prepare(
     }
     explicit_ver.retain(|_, (version, _)| !version.is_empty());
     if let Some(script) = version_script {
-        bald_layout_version_checks::check(
-            script,
-            resolution,
-            files,
-            no_undefined_version,
-            &explicit_ver,
-            diagnostics,
-        )?;
+        bald_layout_version_checks::check(script, resolution, files, no_undefined_version, &explicit_ver, diagnostics)?;
     }
     if !shared
         && !export_dynamic
@@ -360,16 +329,8 @@ pub fn scan_prepare(
         && let Some(script) = version_script
     {
         for (index, node) in script.nodes.iter().enumerate() {
-            if let Some(id) = node
-                .name()
-                .and_then(|name| resolution.lookup_idx(name.as_ref()))
-                && matches!(
-                    resolution.globals[id.index()].def,
-                    Definition::Absolute {
-                        version_name: true,
-                        ..
-                    }
-                )
+            if let Some(id) = node.name().and_then(|name| resolution.lookup_idx(name.as_ref()))
+                && matches!(resolution.globals[id.index()].def, Definition::Absolute { version_name: true, .. })
             {
                 exports.push(id);
                 export_node.insert(resolution.globals.len(), id.index(), index);
@@ -381,14 +342,8 @@ pub fn scan_prepare(
         && !pie
         && !lld_exports
         && let Some(id) = resolution.lookup_idx(b"__global_pointer$")
-        && files
-            .iter()
-            .find(|file| file.e_machine != 0)
-            .is_some_and(|file| file.e_machine == bald_elf_types::EM_RISCV)
-        && matches!(
-            resolution.globals[id.index()].def,
-            Definition::LinkerDefined
-        )
+        && files.iter().find(|file| file.e_machine != 0).is_some_and(|file| file.e_machine == bald_elf_types::EM_RISCV)
+        && matches!(resolution.globals[id.index()].def, Definition::LinkerDefined)
         && !exports.contains(&id)
     {
         exports.push(id);
@@ -410,7 +365,10 @@ pub fn scan_prepare(
                     // --exclude-libs hides, as in the export scan above.
                     (lld_exports && resolution.is_defsym_alias(gidx)
                         || !archive_member_is_excluded(
-                            obj.name, obj.origin.archive_name_len(), exclude_libs, lld_exports,
+                            obj.name,
+                            obj.origin.archive_name_len(),
+                            exclude_libs,
+                            lld_exports,
                         ) && !(has_excluded_lto && excluded_lto_symbols.contains(g.name)))
                         && matches!(g.visibility(), 0 | 3)
                 }
@@ -424,16 +382,13 @@ pub fn scan_prepare(
                             || resolution.is_defsym_alias(gidx)
                             || resolution.start_stop_defined.contains(&gidx)
                             || ((bald_resolve_types::STANDARD_LINKER_SYMBOLS.contains(&g.name)
-                                || !lld_exports
-                                    && bald_elf_reserved_symbols::gnu_export_bound(g.name))
+                                || !lld_exports && bald_elf_reserved_symbols::gnu_export_bound(g.name))
                                 || !lld_exports && !shared && g.name == b"__executable_start"))
                 }
                 Definition::Absolute { .. } => matches!(g.visibility(), 0 | 3),
                 // DSO nominations give weak TLS a dynamic index too.
                 Definition::WeakUndef => {
-                    gnu_executable_tls
-                        && g.tls & bald_resolve_types::TLS_REFERENCE != 0
-                        && g.visibility() == 0
+                    gnu_executable_tls && g.tls & bald_resolve_types::TLS_REFERENCE != 0 && g.visibility() == 0
                 }
                 Definition::DeferredUndef | Definition::Dynamic { .. } => false,
             };
@@ -449,9 +404,7 @@ pub fn scan_prepare(
                     && matches!(g.def, Definition::LinkerDefined)
                     && bald_resolve_types::start_stop_suffix(g.name).is_some())
             }) {
-                let Some(version) =
-                    script.classify_global(&resolution.globals, gidx.index(), g.name, false)
-                else {
+                let Some(version) = script.classify_global(&resolution.globals, gidx.index(), g.name, false) else {
                     return;
                 };
                 if let bald_version_script::ExportVersion::Node(node) = version {
@@ -516,9 +469,7 @@ pub fn scan_prepare(
         || pie && lld_exports && dynamic_undefined_weak == Some(true);
     let loader_weak = if !loader_present || dynamic_undefined_weak == Some(false) {
         0
-    } else if notext_weak_words
-        || bald_layout_gnu_got_exports::waived::readonly_weak(files, lld_exports, pie)
-    {
+    } else if notext_weak_words || bald_layout_gnu_got_exports::waived::readonly_weak(files, lld_exports, pie) {
         GF_INTERPOSABLE | GF_UNDEFINED_WEAK | GF_NOTEXT_WORD
     } else {
         GF_INTERPOSABLE | GF_UNDEFINED_WEAK
@@ -535,12 +486,7 @@ pub fn scan_prepare(
             && files
                 .iter()
                 .find(|file| file.e_machine != 0)
-                .is_some_and(|file| {
-                    matches!(
-                        file.e_machine,
-                        bald_elf_types::EM_386 | bald_elf_types::EM_X86_64
-                    )
-                }),
+                .is_some_and(|file| matches!(file.e_machine, bald_elf_types::EM_386 | bald_elf_types::EM_X86_64)),
     );
     bald_layout_gnu_got_exports::waived::mark(
         resolution,
@@ -550,15 +496,11 @@ pub fn scan_prepare(
         export_dynamic,
         dynamic_list,
     );
-    let has_interposable = gflags
-        .iter()
-        .any(|&f| f & bald_reloc_scan::GF_INTERPOSABLE != 0);
+    let has_interposable = gflags.iter().any(|&f| f & bald_reloc_scan::GF_INTERPOSABLE != 0);
     // Only absolute definitions need PC-relative checks; fold in vectorizable chunks.
-    let has_absolute = gflags.chunks(256).any(|chunk| {
-        chunk.iter().fold(false, |found, &f| {
-            found | bald_reloc_scan::absolute_global(f)
-        })
-    });
+    let has_absolute = gflags
+        .chunks(256)
+        .any(|chunk| chunk.iter().fold(false, |found, &f| found | bald_reloc_scan::absolute_global(f)));
     Ok(ScanPrepare {
         exports,
         dso_name_globals,
@@ -646,59 +588,39 @@ pub fn scan_pre(
     };
     // Preserve GNU ld's GOT/PLT demands and imports from NOLOAD inputs,
     // while suppressing their ordinary source-word relocations.
-    let noload = opts
-        .prepare
-        .script
-        .filter(|script| bald_layout_script_flags::has_noload(script));
-    let per_file_got: Vec<ScanResult> =
-        par_collect_ok(files.par_iter().enumerate().map(|(file_idx, obj)| {
-            let mut result = scan_file(
-                &scan_context,
-                FileId::from_usize_unchecked(file_idx),
+    let noload = opts.prepare.script.filter(|script| bald_layout_script_flags::has_noload(script));
+    let per_file_got: Vec<ScanResult> = par_collect_ok(files.par_iter().enumerate().map(|(file_idx, obj)| {
+        let mut result = scan_file(&scan_context, FileId::from_usize_unchecked(file_idx), obj, {
+            let (addr, len) = placements[file_idx];
+            unsafe { std::slice::from_raw_parts(addr as *const Placement, len) }
+        })?;
+        if !result.absolute_sites.is_empty()
+            && (noload.is_some()
+                || obj
+                    .sections
+                    .iter()
+                    .enumerate()
+                    .any(|(index, section)| section.sh_type == SHT_NOBITS && !obj.relas.get(index).is_empty()))
+        {
+            noload::filter_sites(
+                &mut result,
+                noload,
                 obj,
-                {
-                    let (addr, len) = placements[file_idx];
-                    unsafe { std::slice::from_raw_parts(addr as *const Placement, len) }
-                },
+                resolution,
+                &gflags,
+                FileId::from_usize_unchecked(file_idx),
+                opts,
             )?;
-            if !result.absolute_sites.is_empty()
-                && (noload.is_some()
-                    || obj.sections.iter().enumerate().any(|(index, section)| {
-                        section.sh_type == SHT_NOBITS && !obj.relas.get(index).is_empty()
-                    }))
-            {
-                noload::filter_sites(
-                    &mut result,
-                    noload,
-                    obj,
-                    resolution,
-                    &gflags,
-                    FileId::from_usize_unchecked(file_idx),
-                    opts,
-                )?;
-            }
-            Ok(result)
-        }))?;
+        }
+        Ok(result)
+    }))?;
     if has_ifuncs && opts.prepare.shared && !opts.prepare.lld_exports {
-        let local = ifunc_binding::local_ifuncs(
-            files,
-            resolution,
-            opts.prepare,
-            &preemptible,
-            &per_file_got,
-        );
+        let local = ifunc_binding::local_ifuncs(files, resolution, opts.prepare, &preemptible, &per_file_got);
         if !local.is_empty() {
-            let indices = preemptible
-                .iter()
-                .filter(|id| !local.contains(id))
-                .collect();
+            let indices = preemptible.iter().filter(|id| !local.contains(id)).collect();
             for id in local {
                 gflags[id.index()] = (gflags[id.index()] & !GF_INTERPOSABLE)
-                    | if opts.arch == Arch::X86_64 {
-                        GF_INTERPOSABLE
-                    } else {
-                        0
-                    }
+                    | if opts.arch == Arch::X86_64 { GF_INTERPOSABLE } else { 0 }
                     | bald_reloc_scan::GF_IFUNC
                     | bald_reloc_scan::GF_RELAXABLE;
             }
@@ -736,12 +658,7 @@ pub fn scan_pre(
             opts.prepare.version_script,
             opts.prepare.exclude_libs,
             opts.prepare.excluded_lto_symbols,
-            (
-                &mut exports,
-                &mut library_exports,
-                &mut export_node,
-                &mut explicit_ver,
-            ),
+            (&mut exports, &mut library_exports, &mut export_node, &mut explicit_ver),
         );
     }
     let direct_sites = if opts.noinhibit_exec && opts.prepare.lld_exports {

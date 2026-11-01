@@ -48,8 +48,5 @@ fn main() {
     for _ in 0..iterations {
         black_box(symbol_shape(black_box(&object)));
     }
-    println!(
-        "{{\"ns\":{},\"fingerprint\":\"{fingerprint:032x}\"}}",
-        start.elapsed().as_nanos()
-    );
+    println!("{{\"ns\":{},\"fingerprint\":\"{fingerprint:032x}\"}}", start.elapsed().as_nanos());
 }

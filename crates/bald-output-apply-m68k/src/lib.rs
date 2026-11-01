@@ -55,41 +55,21 @@ pub const fn is_call(rtype: u32) -> bool {
 }
 
 /// Apply one m68k relocation to `dst`.
-pub(crate) fn apply(
-    dst: &mut [u8],
-    input: ApplyInput,
-    err: &dyn Fn(&str) -> anyhow::Error,
-) -> Result<()> {
-    let ApplyInput {
-        offset,
-        rtype,
-        symbol: s,
-        addend: a,
-        place: p,
-        thread_pointer: tp,
-        dtp,
-        got,
-        got_slot,
-    } = input;
+pub(crate) fn apply(dst: &mut [u8], input: ApplyInput, err: &dyn Fn(&str) -> anyhow::Error) -> Result<()> {
+    let ApplyInput { offset, rtype, symbol: s, addend: a, place: p, thread_pointer: tp, dtp, got, got_slot } = input;
     let Some((op, width)) = classify(rtype) else {
         if rtype == bald_elf_m68k::R_68K_NONE {
             return Ok(());
         }
         return Err(bald_error::unsupported(
-            err(&format!(
-                "is not supported on m68k ({})",
-                bald_elf_m68k::rtype_name(rtype)
-            ))
-            .to_string(),
+            err(&format!("is not supported on m68k ({})", bald_elf_m68k::rtype_name(rtype))).to_string(),
         ));
     };
     let Some(field) = dst.get_mut(offset..offset + width) else {
         return Err(err("has out-of-bounds offset"));
     };
     let slot = || -> Result<i64> {
-        got_slot
-            .map(|v| v as i64)
-            .ok_or_else(|| err("names a GOT entry the scan did not allocate"))
+        got_slot.map(|v| v as i64).ok_or_else(|| err("names a GOT entry the scan did not allocate"))
     };
     let value = match op {
         Op::Abs => s + a,
@@ -111,16 +91,10 @@ pub(crate) fn apply(
         // GNU bitfields accept the whole negative n-bit magnitude too;
         // displacements remain signed.
         let magnitude = 1i64 << bits;
-        let high = if op == Op::Abs {
-            magnitude
-        } else {
-            magnitude >> 1
-        };
+        let high = if op == Op::Abs { magnitude } else { magnitude >> 1 };
         let low = -high;
         if value < low || value >= high {
-            return Err(err(&format!(
-                "is out of range: {value} is not in [{low}, {high})"
-            )));
+            return Err(err(&format!("is out of range: {value} is not in [{low}, {high})")));
         }
     }
     field.copy_from_slice(&(value as u32).to_be_bytes()[4 - width..]);

@@ -5,9 +5,7 @@ use std::{borrow::Cow, hint::black_box, time::Instant};
 struct Owned<'a>(&'a [u8]);
 impl Bytes for Owned<'_> {
     fn bytes(&self, at: usize, len: usize) -> Option<Cow<'_, [u8]>> {
-        self.0
-            .get(at..at.checked_add(len)?)
-            .map(|b| Cow::Owned(b.to_vec()))
+        self.0.get(at..at.checked_add(len)?).map(|b| Cow::Owned(b.to_vec()))
     }
 }
 fn put(bytes: &mut [u8], at: usize, value: u32) {
@@ -33,11 +31,7 @@ fn fixture(count: usize, length: usize, shape: &str) -> Vec<u8> {
     put(&mut bytes, 512 + 24, count as u32);
     put(&mut bytes, 512 + 32, 0x1040);
     for i in 0..count {
-        put(
-            &mut bytes,
-            512 + 64 + i * 4,
-            (0x1000 + names + i * stride) as u32,
-        );
+        put(&mut bytes, 512 + 64 + i * 4, (0x1000 + names + i * stride) as u32);
         let start = 512 + names + i * stride;
         bytes[start..start + length].fill(b'a' + (i % 26) as u8);
     }
@@ -60,16 +54,10 @@ fn main() {
     let bytes = fixture(count, length, fields[2]);
     let borrowed = bytes.as_slice();
     let owned = Owned(&bytes);
-    let source: &dyn Bytes = if fields[3] == "owned" {
-        &owned
-    } else {
-        &borrowed
-    };
+    let source: &dyn Bytes = if fields[3] == "owned" { &owned } else { &borrowed };
     let image = Image::parse(source).unwrap();
     let chunks = image.table_chunks(0);
-    let fingerprint = chunks.iter().fold(0u64, |h, c| {
-        h.wrapping_mul(31).wrapping_add(c.rva).wrapping_add(c.size)
-    });
+    let fingerprint = chunks.iter().fold(0u64, |h, c| h.wrapping_mul(31).wrapping_add(c.rva).wrapping_add(c.size));
     let start = Instant::now();
     for _ in 0..iterations {
         black_box(black_box(&image).table_chunks(black_box(0)));

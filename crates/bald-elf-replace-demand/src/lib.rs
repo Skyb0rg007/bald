@@ -76,13 +76,7 @@ fn demanded_archives(state: &State) -> FxHashSet<&str> {
         .objects
         .iter()
         .filter(|object| !object.undefined.is_empty())
-        .filter_map(|object| {
-            object
-                .key
-                .strip_suffix(')')?
-                .split_once('(')
-                .map(|(archive, _)| archive)
-        })
+        .filter_map(|object| object.key.strip_suffix(')')?.split_once('(').map(|(archive, _)| archive))
         .collect()
 }
 
@@ -92,23 +86,14 @@ fn archive_may_lose_demand(archives: &FxHashSet<&str>, path: &str) -> bool {
     path.contains('(') || archives.contains(bald_input_name::stable_input_name(path).as_ref())
 }
 
-fn lost(
-    old: &bald_elf_replace_state::Object,
-    data: &[u8],
-    keys: &NameHashKeys,
-    risky: &mut FxHashSet<u64>,
-) {
+fn lost(old: &bald_elf_replace_state::Object, data: &[u8], keys: &NameHashKeys, risky: &mut FxHashSet<u64>) {
     if old.undefined.is_empty() {
         return;
     }
     let Some((symbols, strings, first)) = symbol_tables(data) else {
         return;
     };
-    let mut unchanged: FxHashSet<u64> = old
-        .names
-        .iter()
-        .map(|name| name_confirm(keys, &name.name))
-        .collect();
+    let mut unchanged: FxHashSet<u64> = old.names.iter().map(|name| name_confirm(keys, &name.name)).collect();
     for at in (first * SYMBOL_SIZE..symbols.len()).step_by(SYMBOL_SIZE) {
         let Some(symbol) = Symbol::read(symbols, at) else {
             return;
@@ -120,12 +105,8 @@ fn lost(
             unchanged.insert(name_confirm(keys, name));
         }
     }
-    let removed: Vec<_> = old
-        .undefined
-        .iter()
-        .map(|name| name_confirm(keys, name))
-        .filter(|hash| !unchanged.contains(hash))
-        .collect();
+    let removed: Vec<_> =
+        old.undefined.iter().map(|name| name_confirm(keys, name)).filter(|hash| !unchanged.contains(hash)).collect();
     // The late proof skips a placed member with identical bytes altogether.
     // Only hash the rare candidate whose symbol table suggests a lost demand.
     if !removed.is_empty() && bald_input_fingerprint::probe_hash(data) != old.hash {

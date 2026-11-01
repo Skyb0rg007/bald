@@ -33,11 +33,7 @@ pub fn opt(options: &str, state: &mut ParseState<'_>) -> Result<OptNamed> {
                 named.icf = true;
             }
             "safeicf" | "noicf" => {
-                state.common.icf = if lower == "safeicf" {
-                    IcfArg::Safe
-                } else {
-                    IcfArg::default()
-                };
+                state.common.icf = if lower == "safeicf" { IcfArg::Safe } else { IcfArg::default() };
                 named.icf = true;
             }
             // Bald merges no string tails, which only shrinks .rdata;
@@ -69,14 +65,10 @@ pub fn opt(options: &str, state: &mut ParseState<'_>) -> Result<OptNamed> {
             }
             _ if lower.starts_with("lldltopartitions=") => {
                 let count = &lower["lldltopartitions=".len()..];
-                let partitions = (number(count))
-                    .then(|| count.parse::<u32>().ok())
-                    .flatten()
-                    .filter(|count| *count != 0);
+                let partitions =
+                    (number(count)).then(|| count.parse::<u32>().ok()).flatten().filter(|count| *count != 0);
                 let Some(partitions) = partitions else {
-                    return Err(msg(format!(
-                        "/opt:lldltopartitions: invalid partition count: {count}"
-                    )));
+                    return Err(msg(format!("/opt:lldltopartitions: invalid partition count: {count}")));
                 };
                 state.pe.lto_tuning.partitions = Some(partitions as usize);
             }
@@ -98,11 +90,7 @@ fn jobs(text: &str, option: &str) -> Result<Option<usize>> {
     Ok(match text {
         "all" => Some(0),
         "" => None,
-        _ => match text
-            .bytes()
-            .all(|b| b.is_ascii_digit())
-            .then(|| text.parse::<u32>())
-        {
+        _ => match text.bytes().all(|b| b.is_ascii_digit()).then(|| text.parse::<u32>()) {
             Some(Ok(0)) => None,
             Some(Ok(jobs)) => Some(jobs as usize),
             _ => return Err(msg(format!("{option}: invalid job count: {text}"))),
@@ -137,10 +125,7 @@ pub fn mingw_lto(
                 Some(at) => _ = from_mllvm.remove(at),
                 None => tuning.backend.push(option.clone()),
             }
-        } else if let Some(level) = option
-            .strip_prefix('O')
-            .filter(|level| matches!(*level, "0" | "1" | "2" | "3"))
-        {
+        } else if let Some(level) = option.strip_prefix('O').filter(|level| matches!(*level, "0" | "1" | "2" | "3")) {
             tuning.backend.push(format!("-O{level}"));
         } else if let Some(cpu) = option.strip_prefix("mcpu=") {
             tuning.backend.push(format!("-mcpu={cpu}"));
@@ -179,15 +164,10 @@ pub fn mingw_option<'a>(
     mut next: impl FnMut() -> Option<&'a str>,
     pe: &mut PeArgs,
 ) -> Result<Option<Vec<String>>> {
-    let Some(name) = arg
-        .strip_prefix("--")
-        .or_else(|| arg.strip_prefix('-').filter(|_| pe_gnu))
-    else {
+    let Some(name) = arg.strip_prefix("--").or_else(|| arg.strip_prefix('-').filter(|_| pe_gnu)) else {
         return Ok(None);
     };
-    let (name, joined) = name
-        .split_once('=')
-        .map_or((name, None), |(n, v)| (n, Some(v)));
+    let (name, joined) = name.split_once('=').map_or((name, None), |(n, v)| (n, Some(v)));
     let guard = match (name, joined) {
         ("guard-cf", None) => Some((Some(true), None)),
         ("no-guard-cf", None) => Some((Some(false), None)),
@@ -238,9 +218,7 @@ pub fn mingw_guard(pe: &mut PeArgs, warn: impl FnOnce(&str)) {
             pe.guard_cf = true;
             pe.guard_longjmp = longjmp.unwrap_or(true);
         }
-        (_, Some(true)) => {
-            warn("parameter --guard-longjmp only takes effect when used with --guard-cf")
-        }
+        (_, Some(true)) => warn("parameter --guard-longjmp only takes effect when used with --guard-cf"),
         _ => {}
     }
 }
@@ -308,9 +286,8 @@ pub fn unsupported(name: &str) -> bool {
 pub fn lto_option(name: &str, value: Option<&str>, pe: &mut PeArgs) -> Result<bool> {
     match name {
         "lto-sample-profile" | "lto-cs-profile-file" => {
-            let value = value
-                .filter(|value| !value.is_empty())
-                .ok_or_else(|| msg(format!("/{name} requires a value")))?;
+            let value =
+                value.filter(|value| !value.is_empty()).ok_or_else(|| msg(format!("/{name} requires a value")))?;
             let profile = pe.lto_tuning.profiles.get_or_insert_with(Default::default);
             if name == "lto-sample-profile" {
                 profile.sample = Some(value.into());
@@ -320,19 +297,12 @@ pub fn lto_option(name: &str, value: Option<&str>, pe: &mut PeArgs) -> Result<bo
         }
         "lto-cs-profile-generate" => {
             ensure!(value.is_none(), "unexpected value for /{name}");
-            pe.lto_tuning
-                .profiles
-                .get_or_insert_with(Default::default)
-                .generate_cs = true;
+            pe.lto_tuning.profiles.get_or_insert_with(Default::default).generate_cs = true;
         }
         "lto-obj-path" => {
-            let value = value
-                .filter(|value| !value.is_empty())
-                .ok_or_else(|| msg(format!("/{name} requires a value")))?;
-            pe.lto_tuning
-                .thin_lto
-                .get_or_insert_with(Default::default)
-                .native_object = Some(value.into());
+            let value =
+                value.filter(|value| !value.is_empty()).ok_or_else(|| msg(format!("/{name} requires a value")))?;
+            pe.lto_tuning.thin_lto.get_or_insert_with(Default::default).native_object = Some(value.into());
         }
         "thinlto-index-only" => {
             let thin = pe.lto_tuning.thin_lto.get_or_insert_with(Default::default);
@@ -341,24 +311,16 @@ pub fn lto_option(name: &str, value: Option<&str>, pe: &mut PeArgs) -> Result<bo
         }
         "thinlto-emit-imports-files" => {
             ensure!(value.is_none(), "unexpected value for /{name}");
-            pe.lto_tuning
-                .thin_lto
-                .get_or_insert_with(Default::default)
-                .emit_imports = true;
+            pe.lto_tuning.thin_lto.get_or_insert_with(Default::default).emit_imports = true;
         }
         "thinlto-prefix-replace" | "thinlto-object-suffix-replace" => {
-            let value = value
-                .filter(|value| !value.is_empty())
-                .ok_or_else(|| msg(format!("/{name} requires a value")))?;
+            let value =
+                value.filter(|value| !value.is_empty()).ok_or_else(|| msg(format!("/{name} requires a value")))?;
             let count = value.split(';').count();
             ensure!(
                 count == 2 || name == "thinlto-prefix-replace" && count == 3,
                 "/{name} expects old;new{}",
-                if name == "thinlto-prefix-replace" {
-                    "[;native]"
-                } else {
-                    ""
-                }
+                if name == "thinlto-prefix-replace" { "[;native]" } else { "" }
             );
             let thin = pe.lto_tuning.thin_lto.get_or_insert_with(Default::default);
             if name == "thinlto-prefix-replace" {
@@ -423,13 +385,10 @@ pub fn empty_joined(key: &str, state: &mut ParseState<'_>) -> bool {
         "pdbpagesize" => state.pe.pdb_page_size = None,
         "linkrepro" => state.common.reproduce = None,
         "dwodir" => state.pe.lto_tuning.dwo_dir = None,
-        "manifestuac" => state
-            .pe
-            .set_manifest_uac("")
-            .expect("empty UAC resets defaults"),
-        "defaultlib" | "natvis" | "ignore" | "wholearchive" | "manifestdependency"
-        | "discard-section" | "exclude-symbols" | "includeoptional" | "includeglob"
-        | "pdbstripped" | "lto-obj-path" | "pdbstream" | "defarm64native" | "wrap" => {}
+        "manifestuac" => state.pe.set_manifest_uac("").expect("empty UAC resets defaults"),
+        "defaultlib" | "natvis" | "ignore" | "wholearchive" | "manifestdependency" | "discard-section"
+        | "exclude-symbols" | "includeoptional" | "includeglob" | "pdbstripped" | "lto-obj-path" | "pdbstream"
+        | "defarm64native" | "wrap" => {}
         _ => return false,
     }
     true

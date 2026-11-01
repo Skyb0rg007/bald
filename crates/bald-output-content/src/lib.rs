@@ -7,9 +7,7 @@ use bald_output_apply_types::{Job, JobGap, JobSpan, RelocationLayout, UnappliedP
 use bald_output_build::DebugBlob;
 use bald_output_content_tables::{digest, got, merge, validate};
 use bald_output_digest::DigestPartial;
-use bald_output_synthetic::{
-    IpltLayout, NoteLayout, SectionValue, VeneerLayout, write as write_synthetic,
-};
+use bald_output_synthetic::{IpltLayout, NoteLayout, SectionValue, VeneerLayout, write as write_synthetic};
 use bald_parallel_write::SharedMut;
 use bald_resolve_types::Resolution;
 pub struct ContentRequest<'a, 'link> {
@@ -50,27 +48,19 @@ pub struct ContentLayout<'a, 'link> {
 }
 
 impl<'a, 'link> ContentLayout<'a, 'link> {
-    pub fn with_error_reports(
-        mut self,
-        reports: Option<(&'a bald_args_diagnostics::Diagnostics, bool)>,
-    ) -> Self {
+    pub fn with_error_reports(mut self, reports: Option<(&'a bald_args_diagnostics::Diagnostics, bool)>) -> Self {
         self.relocation.report_errors = reports.map(|(diagnostics, _)| diagnostics);
         self.relocation.suppress_textrel = reports.is_some_and(|(_, text)| text);
         self
     }
-    pub fn from_layout(
-        layout: &'a Layout<'link>,
-        files: &'a [FileRef<'link>],
-        apply_dynamic_relocs: bool,
-    ) -> Self {
+    pub fn from_layout(layout: &'a Layout<'link>, files: &'a [FileRef<'link>], apply_dynamic_relocs: bool) -> Self {
         let mut relocation = RelocationLayout::from_layout(layout, files);
         relocation.unapplied = UnappliedPlaces::of(layout)
             .filter(|places| {
                 !apply_dynamic_relocs
                     || relocation.lld
                         && layout.target.arch.uses_rela()
-                        && (!places.glob_dat.is_empty()
-                            || places.abs64_sites.iter().any(|sites| !sites.is_empty()))
+                        && (!places.glob_dat.is_empty() || places.abs64_sites.iter().any(|sites| !sites.is_empty()))
             })
             .map(|mut places| {
                 places.apply_relative = apply_dynamic_relocs;
@@ -95,13 +85,7 @@ impl<'a, 'link> ContentLayout<'a, 'link> {
                     layout.target.arm_m_profile,
                     layout.image.pie || layout.dynamic.shared,
                 )
-                .without_literals(
-                    layout
-                        .sections
-                        .outsecs
-                        .iter()
-                        .any(|s| s.flags & 0x2000_0000 != 0),
-                ),
+                .without_literals(layout.sections.outsecs.iter().any(|s| s.flags & 0x2000_0000 != 0)),
             },
             got_sec: layout.synthetic.got_sec,
             iplt: layout.synthetic.ifunc_sections.map(|sections| IpltLayout {
@@ -118,8 +102,7 @@ impl<'a, 'link> ContentLayout<'a, 'link> {
                     layout.synthetic.got_base
                 },
                 ibt: layout.metadata.landing_pads,
-                unapplied: !apply_dynamic_relocs
-                    && (sections.rela_iplt.is_some() || layout.dynamic.info.is_some()),
+                unapplied: !apply_dynamic_relocs && (sections.rela_iplt.is_some() || layout.dynamic.info.is_some()),
             }),
             notes: NoteLayout {
                 arch: layout.target.arch,
@@ -207,16 +190,12 @@ fn early_chunks(copy: &CopyRequest<'_, '_>) -> Option<digest::EarlyChunks> {
             others: &mut script
                 .map(|write| range(write.out_sec, write.offset, write.offset + write.len))
                 .chain(
-                    discovered.into_iter().flatten().map(|fragments| {
-                        range(fragments.outsec, 0, outsecs[fragments.outsec].size)
-                    }),
+                    discovered
+                        .into_iter()
+                        .flatten()
+                        .map(|fragments| range(fragments.outsec, 0, outsecs[fragments.outsec].size)),
                 )
-                .chain(
-                    layout
-                        .linker_contents
-                        .iter()
-                        .map(|&(id, from, to)| range(id, from, to)),
-                ),
+                .chain(layout.linker_contents.iter().map(|&(id, from, to)| range(id, from, to))),
         },
     ))
 }
@@ -254,10 +233,7 @@ pub fn write_content(request: ContentRequest<'_, '_>, output: &mut [u8]) -> Resu
     let fill = copy.inputs.layout.code_fill();
     let defer_fill = copy.mode.reused
         && fill.lld
-        && matches!(
-            fill.arch,
-            bald_elf_types::Arch::X86 | bald_elf_types::Arch::X86_64
-        )
+        && matches!(fill.arch, bald_elf_types::Arch::X86 | bald_elf_types::Arch::X86_64)
         && !fill.deletions.is_empty();
     let (_, result) = rayon::join(
         || {
@@ -274,11 +250,7 @@ pub fn write_content(request: ContentRequest<'_, '_>, output: &mut [u8]) -> Resu
             }
         },
         || -> Result<()> {
-            let chunks = if defer_fill {
-                None
-            } else {
-                early_chunks(&copy)
-            };
+            let chunks = if defer_fill { None } else { early_chunks(&copy) };
             let copy_run = copy::run(&copy, chunks.as_ref(), &copy_error, output_view)?;
             got::write(output, copy.inputs.resolution, copy.inputs.layout.got())?;
             if copy.inputs.layout.merge_writes.is_empty() {
@@ -302,10 +274,7 @@ pub fn write_content(request: ContentRequest<'_, '_>, output: &mut [u8]) -> Resu
             let layout = copy.inputs.layout;
             let a53 = (copy.inputs.record_a53
                 && bald_input_cache_state::incremental_enabled(copy.inputs.cache.read())
-                && matches!(
-                    layout.relocation.arch,
-                    bald_elf_types::Arch::Aarch64 | bald_elf_types::Arch::Aarch64Be
-                ))
+                && matches!(layout.relocation.arch, bald_elf_types::Arch::Aarch64 | bald_elf_types::Arch::Aarch64Be))
             .then(|| {
                 copy.inputs.reuse.and_then(|_| {
                     bald_elf_incr_errata::record::Capture::new(
@@ -353,13 +322,8 @@ pub fn write_content(request: ContentRequest<'_, '_>, output: &mut [u8]) -> Resu
     if defer_fill {
         bald_output_code_fill::write_code_fill(output, copy.inputs.files, fill, true);
     }
-    if let Some(error) = copy_error
-        .into_inner()
-        .unwrap_or_else(|poisoned| poisoned.into_inner())
-    {
-        return Err(
-            bald_error::categorize(bald_error::ErrorKind::MalformedInput, error).into_anyhow(),
-        );
+    if let Some(error) = copy_error.into_inner().unwrap_or_else(|poisoned| poisoned.into_inner()) {
+        return Err(bald_error::categorize(bald_error::ErrorKind::MalformedInput, error).into_anyhow());
     }
     Ok(())
 }

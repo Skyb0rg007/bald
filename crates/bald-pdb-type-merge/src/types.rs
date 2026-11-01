@@ -14,8 +14,8 @@ use rustc_hash::FxHashMap;
 use std::path::{Path, PathBuf};
 
 use bald_codeview_types::{
-    FIRST, Index, Map, Merged, Record, Space, Table, cstring_end, is_precompiled_end,
-    merge_records, merge_records_seeded, parse_record, record_iter, u32_at,
+    FIRST, Index, Map, Merged, Record, Space, Table, cstring_end, is_precompiled_end, merge_records,
+    merge_records_seeded, parse_record, record_iter, u32_at,
 };
 
 #[cfg(test)]
@@ -23,18 +23,9 @@ pub(crate) fn merge(modules: &[Module<'_>], output_dir: Option<&Path>) -> Result
     merge_timed(modules, output_dir, &mut |_| {})
 }
 
-pub fn merge_timed(
-    modules: &[Module<'_>],
-    output_dir: Option<&Path>,
-    phase: &mut dyn FnMut(&str),
-) -> Result<Merged> {
-    let sources: Vec<_> = modules
-        .iter()
-        .map(|module| bald_pdb_model::TypeSource {
-            name: &module.name,
-            types: module.types,
-        })
-        .collect();
+pub fn merge_timed(modules: &[Module<'_>], output_dir: Option<&Path>, phase: &mut dyn FnMut(&str)) -> Result<Merged> {
+    let sources: Vec<_> =
+        modules.iter().map(|module| bald_pdb_model::TypeSource { name: &module.name, types: module.types }).collect();
     merge_sources_timed(&sources, output_dir, phase)
 }
 
@@ -54,10 +45,7 @@ pub fn merge_sources_with_servers_timed(
     if !modules.iter().any(|m| precomp::uses(m.types))
         && (cfg!(test)
             || (rayon::current_num_threads() > 1
-                && modules
-                    .iter()
-                    .map(|module| module.types.len())
-                    .fold(0usize, usize::saturating_add)
+                && modules.iter().map(|module| module.types.len()).fold(0usize, usize::saturating_add)
                     >= 32 * 1024 * 1024))
         && let Some(merged) = parallel::merge_with_servers(modules, output_dir, inputs, phase)?
     {
@@ -95,10 +83,7 @@ fn merge_sequential(
             if module.types.is_empty() {
                 return Ok(Map::default());
             }
-            ensure!(
-                u32_at(module.types, 0)? == 4,
-                "unsupported CodeView type signature"
-            );
+            ensure!(u32_at(module.types, 0)? == 4, "unsupported CodeView type signature");
             if let Some(dependency) = Dependency::parse(module.types)? {
                 let map = (|| -> Result<Map> {
                     let path = dependency.resolve_with_inputs(module.name, output_dir, inputs)?;
@@ -111,12 +96,8 @@ fn merge_sequential(
                     let mut references = Vec::new();
                     let records = server.parse_records(&mut references)?;
                     let start = server.types.len();
-                    let values =
-                        merge_records(&records, &references, Some(start), &mut tpi, &mut ipi)?;
-                    let map = Map {
-                        records: values.into(),
-                        id_start: Some(start),
-                    };
+                    let values = merge_records(&records, &references, Some(start), &mut tpi, &mut ipi)?;
+                    let map = Map { records: values.into(), id_start: Some(start) };
                     servers.insert(path, (server.guid, server.age, map.clone()));
                     Ok(map)
                 })();
@@ -130,12 +111,7 @@ fn merge_sequential(
             let mut references = Vec::new();
             let mut records: Vec<_> = prefix
                 .iter()
-                .map(|index| Record {
-                    bytes: &[],
-                    refs_start: 0,
-                    refs_len: 0,
-                    space: index.space,
-                })
+                .map(|index| Record { bytes: &[], refs_start: 0, refs_len: 0, space: index.space })
                 .collect();
             let mut has_end = false;
             for bytes in record_iter(raw) {
@@ -144,33 +120,16 @@ fn merge_sequential(
                     ensure!(!has_end, "multiple LF_ENDPRECOMP records");
                     ensure!(bytes.len() == 8, "invalid LF_ENDPRECOMP record");
                     has_end = true;
-                    records.push(Record {
-                        bytes,
-                        refs_start: 0,
-                        refs_len: 0,
-                        space: Space::Type,
-                    });
+                    records.push(Record { bytes, refs_start: 0, refs_len: 0, space: Space::Type });
                 } else {
                     records.push(parse_record(bytes, &mut references)?);
                 }
             }
-            Ok(Map::embedded(merge_records_seeded(
-                &records,
-                &references,
-                None,
-                &mut tpi,
-                &mut ipi,
-                prefix,
-            )?))
+            Ok(Map::embedded(merge_records_seeded(&records, &references, None, &mut tpi, &mut ipi, prefix)?))
         })()
         .with_context(|| format!("{}: merging CodeView types", module.name))?;
         maps[index] = result;
     }
     unusable.sort_unstable();
-    Ok(Merged {
-        maps,
-        types: tpi.records,
-        ids: ipi.records,
-        unusable,
-    })
+    Ok(Merged { maps, types: tpi.records, ids: ipi.records, unusable })
 }

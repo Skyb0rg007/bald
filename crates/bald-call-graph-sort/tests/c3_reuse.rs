@@ -35,11 +35,7 @@ fn survivor_reuse_preserves_order_for_random_profiles() {
                 };
                 edges.push(Edge { from, to, weight });
             }
-            assert_eq!(
-                sort(&sizes, &edges),
-                reference::sort(&sizes, &edges),
-                "nodes={count} case={case}"
-            );
+            assert_eq!(sort(&sizes, &edges), reference::sort(&sizes, &edges), "nodes={count} case={case}");
         }
     }
 }

@@ -43,14 +43,9 @@ fn is_linker(program: &Path) -> bool {
     let Some(name) = program.file_name().and_then(|name| name.to_str()) else {
         return false;
     };
-    ["ld", "ld.bfd", "ld.gold", "ld.lld", "ld.mold"]
-        .iter()
-        .any(|linker| {
-            name == *linker
-                || name
-                    .strip_suffix(linker)
-                    .is_some_and(|prefix| prefix.len() > 1 && prefix.ends_with('-'))
-        })
+    ["ld", "ld.bfd", "ld.gold", "ld.lld", "ld.mold"].iter().any(|linker| {
+        name == *linker || name.strip_suffix(linker).is_some_and(|prefix| prefix.len() > 1 && prefix.ends_with('-'))
+    })
 }
 
 #[cfg(unix)]
@@ -69,11 +64,7 @@ fn run(args: Vec<OsString>) -> Result<()> {
     }
     // `bald -run ld ...` names the linker itself; run bald directly, as mold
     // does.
-    let program = if is_linker(Path::new(command)) {
-        bald.as_os_str()
-    } else {
-        command.as_os_str()
-    };
+    let program = if is_linker(Path::new(command)) { bald.as_os_str() } else { command.as_os_str() };
     let error = std::process::Command::new(program)
         .arg0(command)
         .args(rest)
@@ -97,9 +88,8 @@ fn shim_path() -> Result<PathBuf> {
         bail!("-run is supported only on Linux");
     }
     let dir = private_dir()?;
-    let hash = SHIM.iter().fold(0xCBF2_9CE4_8422_2325u64, |h, &b| {
-        (h ^ u64::from(b)).wrapping_mul(0x0000_0100_0000_01B3)
-    });
+    let hash =
+        SHIM.iter().fold(0xCBF2_9CE4_8422_2325u64, |h, &b| (h ^ u64::from(b)).wrapping_mul(0x0000_0100_0000_01B3));
     let path = dir.join(format!("bald-wrapper-{hash:016x}.so"));
     if std::fs::read(&path).is_ok_and(|bytes| bytes == SHIM) {
         return Ok(path);
@@ -107,10 +97,8 @@ fn shim_path() -> Result<PathBuf> {
     // Write beside and rename, so a concurrent run never preloads a partial
     // file.
     let temp = dir.join(format!(".bald-wrapper-{}.tmp", std::process::id()));
-    std::fs::write(&temp, SHIM)
-        .with_context(|| format!("-run: cannot write {}", temp.display()))?;
-    std::fs::rename(&temp, &path)
-        .with_context(|| format!("-run: cannot install {}", path.display()))?;
+    std::fs::write(&temp, SHIM).with_context(|| format!("-run: cannot write {}", temp.display()))?;
+    std::fs::rename(&temp, &path).with_context(|| format!("-run: cannot install {}", path.display()))?;
     Ok(path)
 }
 
@@ -139,22 +127,14 @@ fn private_dir() -> Result<PathBuf> {
         }
     }
     if !private(&dir) {
-        bail!(
-            "-run: {} is not a private directory usable by the dynamic loader",
-            dir.display()
-        );
+        bail!("-run: {} is not a private directory usable by the dynamic loader", dir.display());
     }
     Ok(dir)
 }
 
 #[cfg(unix)]
 fn preload_directory(dir: &Path) -> bool {
-    if dir
-        .as_os_str()
-        .as_encoded_bytes()
-        .iter()
-        .any(|b| b.is_ascii_whitespace() || *b == b':')
-    {
+    if dir.as_os_str().as_encoded_bytes().iter().any(|b| b.is_ascii_whitespace() || *b == b':') {
         return false;
     }
     #[cfg(target_os = "linux")]

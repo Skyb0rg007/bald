@@ -32,11 +32,7 @@ impl<const N: usize> IndexedNames<N> {
     #[inline]
     pub fn get(&self, index: usize) -> Option<&'static str> {
         let end = *self.ends.get(index)? as usize;
-        let start = if index == 0 {
-            0
-        } else {
-            self.ends[index - 1] as usize + 1
-        };
+        let start = if index == 0 { 0 } else { self.ends[index - 1] as usize + 1 };
         self.pool.get(start..end)
     }
 }

@@ -31,10 +31,7 @@ pub fn prescan<'a>(argv: impl IntoIterator<Item = &'a str>) -> Option<PathBuf> {
             "--" => break,
             "--chroot" | "-chroot" => root = words.next(),
             s => {
-                if let Some(value) = s
-                    .strip_prefix("--chroot=")
-                    .or_else(|| s.strip_prefix("-chroot="))
-                {
+                if let Some(value) = s.strip_prefix("--chroot=").or_else(|| s.strip_prefix("-chroot=")) {
                     root = Some(value);
                 }
             }
@@ -94,26 +91,14 @@ mod tests {
     fn option_separator_keeps_following_file_names_literal() {
         assert_eq!(prescan(["--", "--chroot=/wrong"]), None);
         assert_eq!(prescan(["--", "-chroot", "/wrong"]), None);
-        assert_eq!(
-            prescan(["--chroot=/root", "--", "--chroot=/wrong"]),
-            Some(Path::new("/root").to_path_buf())
-        );
+        assert_eq!(prescan(["--chroot=/root", "--", "--chroot=/wrong"]), Some(Path::new("/root").to_path_buf()));
     }
 
     #[test]
     fn absolute_paths_are_cleaned_under_the_root() {
         let root = Path::new("/sys-root");
-        assert_eq!(
-            under(root, Path::new("/usr/lib/../lib64/./crt1.o")),
-            Path::new("/sys-root/usr/lib64/crt1.o")
-        );
-        assert_eq!(
-            under(root, Path::new("/../../etc/passwd")),
-            Path::new("/sys-root/etc/passwd")
-        );
-        assert_eq!(
-            under(Path::new("../.."), Path::new("/a")),
-            Path::new("../../a")
-        );
+        assert_eq!(under(root, Path::new("/usr/lib/../lib64/./crt1.o")), Path::new("/sys-root/usr/lib64/crt1.o"));
+        assert_eq!(under(root, Path::new("/../../etc/passwd")), Path::new("/sys-root/etc/passwd"));
+        assert_eq!(under(Path::new("../.."), Path::new("/a")), Path::new("../../a"));
     }
 }

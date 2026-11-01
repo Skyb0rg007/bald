@@ -11,11 +11,7 @@ pub struct SortPattern {
 }
 
 pub fn take_exclusions(exclude: &mut Vec<FilePattern>, lld: bool) -> Vec<FilePattern> {
-    if lld {
-        exclude.clone()
-    } else {
-        std::mem::take(exclude)
-    }
+    if lld { exclude.clone() } else { std::mem::take(exclude) }
 }
 
 pub fn record_group(spec: &mut InputSpec, start: &mut usize, lld: bool) {
@@ -27,15 +23,7 @@ pub fn record_group(spec: &mut InputSpec, start: &mut usize, lld: bool) {
 }
 
 fn is_sort_keyword(word: &str) -> bool {
-    matches!(
-        word,
-        "SORT"
-            | "SORT_BY_NAME"
-            | "SORT_BY_ALIGNMENT"
-            | "SORT_BY_INIT_PRIORITY"
-            | "SORT_NONE"
-            | "REVERSE"
-    )
+    matches!(word, "SORT" | "SORT_BY_NAME" | "SORT_BY_ALIGNMENT" | "SORT_BY_INIT_PRIORITY" | "SORT_NONE" | "REVERSE")
 }
 
 pub fn exclusions(p: &mut Parser<'_>) -> Result<Vec<FilePattern>> {
@@ -69,9 +57,7 @@ pub fn sort_group(p: &mut Parser<'_>, outer: String, filename: bool) -> Result<S
             depth -= 1;
             if depth == 0 {
                 if pending_exclusion {
-                    return Err(
-                        format!("EXCLUDE_FILE without a pattern after it {}", p.here()).into(),
-                    );
+                    return Err(format!("EXCLUDE_FILE without a pattern after it {}", p.here()).into());
                 }
                 return Ok((chain, names));
             }
@@ -85,11 +71,7 @@ pub fn sort_group(p: &mut Parser<'_>, outer: String, filename: bool) -> Result<S
             continue;
         }
         let quoted = p.peek() == Some(b'"');
-        let word = if filename {
-            filename_token(p)?.into()
-        } else {
-            p.pattern_bytes()?
-        };
+        let word = if filename { filename_token(p)?.into() } else { p.pattern_bytes()? };
         if !quoted && word == "EXCLUDE_FILE" {
             if pending_exclusion {
                 return Err("EXCLUDE_FILE requires a section pattern".into());
@@ -99,10 +81,7 @@ pub fn sort_group(p: &mut Parser<'_>, outer: String, filename: bool) -> Result<S
             start = true;
             continue;
         }
-        if !quoted
-            && is_sort_keyword(std::str::from_utf8(&word).unwrap_or(""))
-            && p.peek() == Some(b'(')
-        {
+        if !quoted && is_sort_keyword(std::str::from_utf8(&word).unwrap_or("")) && p.peek() == Some(b'(') {
             if !names.is_empty() || !exclude.is_empty() || pending_exclusion {
                 return Err(format!("`{word}(` after a pattern {}", p.here()).into());
             }
@@ -111,11 +90,7 @@ pub fn sort_group(p: &mut Parser<'_>, outer: String, filename: bool) -> Result<S
             chain.push(std::str::from_utf8(&word).unwrap().to_owned());
             continue;
         }
-        names.push(SortPattern {
-            name: word,
-            exclude: take_exclusions(&mut exclude, p.st.lld),
-            start,
-        });
+        names.push(SortPattern { name: word, exclude: take_exclusions(&mut exclude, p.st.lld), start });
         start = false;
         pending_exclusion = false;
     }
@@ -129,9 +104,7 @@ pub fn filename_token<'a>(p: &mut Parser<'a>) -> Result<&'a [u8]> {
     // The ubiquitous standalone wildcard needs no byte-class scan. Only
     // proven token boundaries take this path; continuations keep normal lexing.
     if first == Some(b'*')
-        && p.src
-            .get(p.pos + 1)
-            .is_none_or(|byte| byte.is_ascii_whitespace() || matches!(*byte, b'(' | b')'))
+        && p.src.get(p.pos + 1).is_none_or(|byte| byte.is_ascii_whitespace() || matches!(*byte, b'(' | b')'))
     {
         let start = p.pos;
         p.pos += 1;
@@ -198,11 +171,7 @@ fn filename_byte(byte: u8, lld: bool) -> bool {
 pub fn assignment_boundaries(p: &mut Parser<'_>) -> bool {
     let (lld, name_end) = (p.st.lld, p.pos);
     let quoted = name_end > 0 && p.src[name_end - 1] == b'"';
-    if !quoted
-        && p.src
-            .get(name_end)
-            .is_some_and(|&byte| filename_byte(byte, lld))
-    {
+    if !quoted && p.src.get(name_end).is_some_and(|&byte| filename_byte(byte, lld)) {
         return false;
     }
     if lld {
@@ -210,11 +179,7 @@ pub fn assignment_boundaries(p: &mut Parser<'_>) -> bool {
     }
     p.skip_ws();
     let op = p.pos;
-    while p
-        .src
-        .get(p.pos)
-        .is_some_and(|&byte| filename_byte(byte, lld))
-    {
+    while p.src.get(p.pos).is_some_and(|&byte| filename_byte(byte, lld)) {
         p.pos += 1;
     }
     let token = &p.src[op..p.pos];
@@ -246,24 +211,12 @@ mod tests {
                 (b"*/ordinary(.text)", b"*/ordinary"),
                 (b"\"*\xff.o\"(.text)", b"*\xff.o"),
             ] {
-                let mut state = State {
-                    lld,
-                    ..State::default()
-                };
-                let mut p = Parser {
-                    src: text,
-                    pos: 0,
-                    st: &mut state,
-                    load: None,
-                    include_eof: false,
-                    output_address: false,
-                };
+                let mut state = State { lld, ..State::default() };
+                let mut p =
+                    Parser { src: text, pos: 0, st: &mut state, load: None, include_eof: false, output_address: false };
                 let token = filename_token(&mut p).unwrap();
                 assert_eq!(token, expected, "{lld}: {text:?}");
-                assert!(
-                    (text.as_ptr().addr()..text.as_ptr().addr() + text.len())
-                        .contains(&token.as_ptr().addr())
-                );
+                assert!((text.as_ptr().addr()..text.as_ptr().addr() + text.len()).contains(&token.as_ptr().addr()));
                 if text.starts_with(b"*/*") {
                     assert_eq!(p.peek(), Some(b'c'));
                 }
@@ -276,10 +229,7 @@ mod tests {
             (false, vec![b"a".as_slice(), b".o", b"a\xff.o"]),
             (true, vec![b"a".as_slice(), b"\xff", b".o", b"a\xff.o"]),
         ] {
-            let mut state = State {
-                lld,
-                ..State::default()
-            };
+            let mut state = State { lld, ..State::default() };
             let mut p = Parser {
                 src: b"a\xff.o \"a\xff.o\"",
                 pos: 0,
@@ -291,10 +241,7 @@ mod tests {
             for want in expected {
                 let bytes = filename_token(&mut p).unwrap();
                 assert_eq!(bytes, want);
-                assert!(
-                    (p.src.as_ptr().addr()..p.src.as_ptr().addr() + p.src.len())
-                        .contains(&bytes.as_ptr().addr())
-                );
+                assert!((p.src.as_ptr().addr()..p.src.as_ptr().addr() + p.src.len()).contains(&bytes.as_ptr().addr()));
             }
             assert!(p.eof());
         }
@@ -303,13 +250,21 @@ mod tests {
 
 /// LLD reads assignments before command keywords, using complete name tokens.
 pub fn assignment_name(p: &mut Parser<'_>) -> Result<Option<Name>> {
-    if !p.st.lld { return Ok(None); }
+    if !p.st.lld {
+        return Ok(None);
+    }
     let save = p.pos;
     if let Some(name) = p.optional_statement_name()? {
         if name != "ASSERT" && assignment_boundaries(p) {
             p.skip_ws();
             let rest = &p.src[p.pos..];
-            if rest.starts_with(b"=") && !rest.starts_with(b"==") || [b"+=".as_slice(), b"-=", b"*=", b"/=", b"%=", b"&=", b"|=", b"^=", b"<<=", b">>="].iter().any(|op| rest.starts_with(op)) { return Ok(Some(name)); }
+            if rest.starts_with(b"=") && !rest.starts_with(b"==")
+                || [b"+=".as_slice(), b"-=", b"*=", b"/=", b"%=", b"&=", b"|=", b"^=", b"<<=", b">>="]
+                    .iter()
+                    .any(|op| rest.starts_with(op))
+            {
+                return Ok(Some(name));
+            }
         }
     }
     p.pos = save;

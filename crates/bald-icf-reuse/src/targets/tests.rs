@@ -8,37 +8,15 @@ use super::encode;
 fn encoder_keeps_original_six_word_schema_for_every_kind_and_wide_values() {
     let context = TargetContext::new([0, 2, 0, 3, 0]).unwrap();
     let cases = [
-        (
-            Target::Cand(CandidateId::from_usize_unchecked(19), u64::MAX),
-            [0, 19, u64::MAX, 0, 0, 0],
-        ),
-        (
-            Target::Absolute(u64::MAX, u64::MAX - 2),
-            [1, u64::MAX, u64::MAX - 2, 0, 0, 0],
-        ),
-        (
-            Target::Global(u32::MAX, u64::MAX),
-            [2, u64::from(u32::MAX), u64::MAX, 0, 0, 0],
-        ),
-        (
-            Target::Section(InputSectionId::from_usize_unchecked(3, 2), u64::MAX),
-            [3, 3, 2, u64::MAX, 0, 0],
-        ),
-        (
-            Target::Merge(u64::MAX, u64::MAX - 1, u64::MAX - 2),
-            [4, u64::MAX, u64::MAX - 1, u64::MAX - 2, 0, 0],
-        ),
+        (Target::Cand(CandidateId::from_usize_unchecked(19), u64::MAX), [0, 19, u64::MAX, 0, 0, 0]),
+        (Target::Absolute(u64::MAX, u64::MAX - 2), [1, u64::MAX, u64::MAX - 2, 0, 0, 0]),
+        (Target::Global(u32::MAX, u64::MAX), [2, u64::from(u32::MAX), u64::MAX, 0, 0, 0]),
+        (Target::Section(InputSectionId::from_usize_unchecked(3, 2), u64::MAX), [3, 3, 2, u64::MAX, 0, 0]),
+        (Target::Merge(u64::MAX, u64::MAX - 1, u64::MAX - 2), [4, u64::MAX, u64::MAX - 1, u64::MAX - 2, 0, 0]),
         (Target::Lsda(u64::MAX), [5, u64::MAX, 0, 0, 0, 0]),
+        (Target::Indirect(InputSymbolId::from_usize_unchecked(3, 17), u64::MAX), [6, 3, 17, u64::MAX, 0, 0]),
         (
-            Target::Indirect(InputSymbolId::from_usize_unchecked(3, 17), u64::MAX),
-            [6, 3, 17, u64::MAX, 0, 0],
-        ),
-        (
-            Target::UnmappedMerge(
-                InputSectionId::from_usize_unchecked(3, 2),
-                u64::MAX,
-                u64::MAX - 2,
-            ),
+            Target::UnmappedMerge(InputSectionId::from_usize_unchecked(3, 2), u64::MAX, u64::MAX - 2),
             [7, 3, 2, u64::MAX, u64::MAX - 2, 0],
         ),
         (
@@ -47,14 +25,7 @@ fn encoder_keeps_original_six_word_schema_for_every_kind_and_wide_values() {
                 u64::MAX,
                 u64::MAX - 2,
             ),
-            [
-                7,
-                u64::from(u32::MAX),
-                u64::from(u32::MAX),
-                u64::MAX,
-                u64::MAX - 2,
-                0,
-            ],
+            [7, u64::from(u32::MAX), u64::from(u32::MAX), u64::MAX, u64::MAX - 2, 0],
         ),
     ];
     for (view, expected) in cases {
@@ -69,11 +40,7 @@ fn encoder_keeps_original_six_word_schema_for_every_kind_and_wide_values() {
 fn persisted_original_fields_rebind_instead_of_reusing_ordinal_or_pool_index() {
     let old = TargetContext::new([1, 3]).unwrap();
     let new = TargetContext::new([17, 3]).unwrap();
-    let view = Target::UnmappedMerge(
-        InputSectionId::from_usize_unchecked(1, 2),
-        u64::MAX,
-        u64::MAX - 2,
-    );
+    let view = Target::UnmappedMerge(InputSectionId::from_usize_unchecked(1, 2), u64::MAX, u64::MAX - 2);
     let before = CompactTarget::from_view(view, &old);
     let wire = encode(before, &old);
     assert_eq!(wire, [7, 1, 2, u64::MAX, u64::MAX - 2, 0]);

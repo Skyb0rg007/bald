@@ -1,7 +1,5 @@
 use anyhow::{Context, Result, bail};
-use bald_coff_types::{
-    IMAGE_SCN_CNT_INITIALIZED_DATA, IMAGE_SCN_MEM_DISCARDABLE, IMAGE_SCN_MEM_READ,
-};
+use bald_coff_types::{IMAGE_SCN_CNT_INITIALIZED_DATA, IMAGE_SCN_MEM_DISCARDABLE, IMAGE_SCN_MEM_READ};
 use bald_error::implementation::integer_context as int_context;
 use bald_pe_write_plan::OutSec;
 use bald_pe_write_prepare::Prepared;
@@ -31,14 +29,8 @@ impl ImageLayout {
 }
 /// Normal output order ends in DWARF. Explicit section layouts retain their order.
 pub fn debug_tail(prepared: &Prepared<'_>, objects: &[bald_coff::CoffObject<'_>]) -> Option<usize> {
-    let first = prepared
-        .order
-        .iter()
-        .position(|id| prepared.outsecs[id.index()].name.starts_with(b".debug_"))?;
-    if !prepared.order[first..]
-        .iter()
-        .all(|id| prepared.outsecs[id.index()].name.starts_with(b".debug_"))
-    {
+    let first = prepared.order.iter().position(|id| prepared.outsecs[id.index()].name.starts_with(b".debug_"))?;
+    if !prepared.order[first..].iter().all(|id| prepared.outsecs[id.index()].name.starts_with(b".debug_")) {
         return None;
     }
     // An explicit /MERGE can put loaded data in a debug-named section. Keep that user-directed geometry; it is not a deferred DWARF tail.
@@ -47,9 +39,7 @@ pub fn debug_tail(prepared: &Prepared<'_>, objects: &[bald_coff::CoffObject<'_>]
             if !place.dropped
                 && !place.folded
                 && !object.is_kept_dwarf(si)
-                && prepared.outsecs[place.out.index()]
-                    .name
-                    .starts_with(b".debug_")
+                && prepared.outsecs[place.out.index()].name.starts_with(b".debug_")
             {
                 return None;
             }
@@ -80,30 +70,17 @@ pub fn place_sections_at(
     if starts.is_empty() && ids.is_empty() {
         return place_sections(prepared, pe_offset, reuse);
     }
-    let mut layout =
-        place_sections_impl::<true>(prepared, pe_offset, reuse, starts, ids, image_base)?;
-    let reloc = starts
-        .iter()
-        .rev()
-        .find(|(name, _)| name == ".reloc")
-        .map(|(_, address)| address)
-        .or_else(|| {
-            ids.iter()
-                .find(|(id, _)| prepared.outsecs[id.index()].name == b".reloc")
-                .map(|(_, address)| address)
-        });
+    let mut layout = place_sections_impl::<true>(prepared, pe_offset, reuse, starts, ids, image_base)?;
+    let reloc = starts.iter().rev().find(|(name, _)| name == ".reloc").map(|(_, address)| address).or_else(|| {
+        ids.iter().find(|(id, _)| prepared.outsecs[id.index()].name == b".reloc").map(|(_, address)| address)
+    });
     if let Some(address) = reloc {
-        let rva = address
-            .checked_sub(image_base)
-            .context("PE section address is below the image base")?;
+        let rva = address.checked_sub(image_base).context("PE section address is below the image base")?;
         anyhow::ensure!(
             rva >= checked_align_up(layout.headers_size, prepared.sect_align)?,
             "PE section overlaps image headers"
         );
-        anyhow::ensure!(
-            rva % prepared.sect_align.max(4) == 0,
-            "PE section address is not a multiple of its alignment"
-        );
+        anyhow::ensure!(rva % prepared.sect_align.max(4) == 0, "PE section address is not a multiple of its alignment");
         checked_pe_size(rva, "relocation RVA")?;
         layout.explicit_reloc = Some(rva);
     }
@@ -133,18 +110,18 @@ fn place_sections_impl<const EXPLICIT: bool>(
         .context("PE header size overflows u64")?;
     let headers_size = checked_align_up(headers_size, prepared.file_align)?;
     let mut by_id = if ids.is_empty() { Vec::new() } else { vec![None; prepared.outsecs.len()] };
-    for &(id, address) in ids { by_id[id.index()] = Some(address); }
+    for &(id, address) in ids {
+        by_id[id.index()] = Some(address);
+    }
     let mut rva = checked_align_up(headers_size, prepared.sect_align)?;
     let mut file_offset = headers_size;
     let mut image_end = rva;
     let mut file_end = headers_size;
     for &index in &prepared.order {
-        let section = prepared.outsecs.get_mut(index.index()).with_context(|| {
-            format!(
-                "PE section order references missing section {}",
-                index.index()
-            )
-        })?;
+        let section = prepared
+            .outsecs
+            .get_mut(index.index())
+            .with_context(|| format!("PE section order references missing section {}", index.index()))?;
         let explicit = if EXPLICIT {
             starts
                 .iter()
@@ -152,11 +129,7 @@ fn place_sections_impl<const EXPLICIT: bool>(
                 .find(|(name, _)| name.as_bytes() == section.name)
                 .map(|(_, address)| address)
                 .or_else(|| by_id.get(index.index()).and_then(Option::as_ref))
-                .map(|address| {
-                    address
-                        .checked_sub(image_base)
-                        .context("PE section address is below the image base")
-                })
+                .map(|address| address.checked_sub(image_base).context("PE section address is below the image base"))
                 .transpose()?
         } else {
             None
@@ -176,14 +149,7 @@ fn place_sections_impl<const EXPLICIT: bool>(
             if explicit.is_some() { None } else { reuse },
             b"pe-virtual",
             rva,
-            &[(
-                if explicit.is_some() {
-                    1
-                } else {
-                    prepared.sect_align.max(section.align)
-                },
-                section.size,
-            )],
+            &[(if explicit.is_some() { 1 } else { prepared.sect_align.max(section.align) }, section.size)],
         )?;
         section.rva = addresses[0];
         rva = end;
@@ -196,12 +162,8 @@ fn place_sections_impl<const EXPLICIT: bool>(
             if prepared.sect_align < 0x1000 && prepared.sect_align >= prepared.file_align {
                 file_offset = section.rva;
             }
-            let (end, addresses) = bald_layout_sequence::place(
-                reuse,
-                b"pe-file",
-                file_offset,
-                &[(prepared.file_align, size)],
-            )?;
+            let (end, addresses) =
+                bald_layout_sequence::place(reuse, b"pe-file", file_offset, &[(prepared.file_align, size)])?;
             section.file_off = addresses[0];
             file_offset = end;
             if EXPLICIT {
@@ -216,16 +178,11 @@ fn place_sections_impl<const EXPLICIT: bool>(
     }
     if EXPLICIT {
         file_offset = file_end;
-        prepared
-            .order
-            .sort_by_key(|id| prepared.outsecs[id.index()].rva);
+        prepared.order.sort_by_key(|id| prepared.outsecs[id.index()].rva);
         for pair in prepared.order.windows(2) {
             let first = &prepared.outsecs[pair[0].index()];
             let second = &prepared.outsecs[pair[1].index()];
-            anyhow::ensure!(
-                first.rva + first.size <= second.rva,
-                "PE output sections overlap"
-            );
+            anyhow::ensure!(first.rva + first.size <= second.rva, "PE output sections overlap");
         }
     }
     let image_end = checked_align_up(if EXPLICIT { image_end } else { rva }, prepared.sect_align)?;
@@ -246,8 +203,7 @@ fn place_sections_impl<const EXPLICIT: bool>(
 pub fn section_numbers(prepared: &Prepared<'_>) -> Result<Vec<u16>> {
     let mut numbers = vec![0; prepared.outsecs.len()];
     for (index, &out) in prepared.order.iter().enumerate() {
-        numbers[out.index()] =
-            u16::try_from(index + 1).map_err(|e| int_context(e, "too many PE output sections"))?;
+        numbers[out.index()] = u16::try_from(index + 1).map_err(|e| int_context(e, "too many PE output sections"))?;
     }
     for (id, merged) in prepared.merged.iter().enumerate() {
         if let Some(merged) = merged {
@@ -265,8 +221,7 @@ pub fn append_base_relocations(
     sites: &[(u64, u16)],
 ) -> Result<RelocLayout> {
     let bytes = build_reloc(sites)?;
-    let size = u64::try_from(bytes.len())
-        .map_err(|e| int_context(e, "PE relocation table exceeds u64"))?;
+    let size = u64::try_from(bytes.len()).map_err(|e| int_context(e, "PE relocation table exceeds u64"))?;
     if let Some((id, off, reserved)) = prepared.script_reloc {
         anyhow::ensure!(size == reserved, "PE scripted relocation storage changed");
         let section = &prepared.outsecs[id.index()];
@@ -275,28 +230,19 @@ pub fn append_base_relocations(
             .context("PE scripted relocation table exceeds image")?
             .copy_from_slice(&bytes);
         return Ok(RelocLayout {
-            directory: if size == 0 {
-                [0, 0]
-            } else {
-                [section.rva + off, size]
-            },
+            directory: if size == 0 { [0, 0] } else { [section.rva + off, size] },
             image_end: layout.image_end,
         });
     }
     if bytes.is_empty() {
-        return Ok(RelocLayout {
-            directory: [0, 0],
-            image_end: layout.image_end,
-        });
+        return Ok(RelocLayout { directory: [0, 0], image_end: layout.image_end });
     }
 
     let rva = match layout.explicit_reloc {
         Some(rva) => rva,
         None => checked_align_up(layout.next_rva, prepared.sect_align)?,
     };
-    let end = rva
-        .checked_add(size)
-        .context("PE relocation image layout overflows u64")?;
+    let end = rva.checked_add(size).context("PE relocation image layout overflows u64")?;
     if layout.explicit_reloc.is_some() {
         for &index in &prepared.order {
             let section = &prepared.outsecs[index.index()];
@@ -306,8 +252,7 @@ pub fn append_base_relocations(
             );
         }
     }
-    let file_offset = if prepared.sect_align < 0x1000 && prepared.sect_align >= prepared.file_align
-    {
+    let file_offset = if prepared.sect_align < 0x1000 && prepared.sect_align >= prepared.file_align {
         rva
     } else {
         checked_align_up(layout.next_file_offset, prepared.file_align)?
@@ -316,8 +261,7 @@ pub fn append_base_relocations(
         .checked_add(checked_align_up(size, prepared.file_align)?)
         .context("PE relocation file layout overflows u64")?;
     let image_end = checked_align_up(
-        rva.checked_add(size)
-            .context("PE relocation image layout overflows u64")?,
+        rva.checked_add(size).context("PE relocation image layout overflows u64")?,
         prepared.sect_align,
     )?
     .max(layout.image_end);
@@ -326,10 +270,8 @@ pub fn append_base_relocations(
     checked_pe_size(file_offset, "relocation file offset")?;
     checked_pe_size(file_size, "file size")?;
     checked_pe_size(image_end, "image size")?;
-    let output_size =
-        usize::try_from(file_size).map_err(|e| int_context(e, "PE file size exceeds usize"))?;
-    let output_offset =
-        usize::try_from(file_offset).map_err(|e| int_context(e, "PE file offset exceeds usize"))?;
+    let output_size = usize::try_from(file_size).map_err(|e| int_context(e, "PE file size exceeds usize"))?;
+    let output_offset = usize::try_from(file_offset).map_err(|e| int_context(e, "PE file offset exceeds usize"))?;
     prepared.outsecs.push(OutSec {
         name: b".reloc".to_vec(),
         chars: IMAGE_SCN_CNT_INITIALIZED_DATA | IMAGE_SCN_MEM_READ | IMAGE_SCN_MEM_DISCARDABLE,
@@ -340,24 +282,13 @@ pub fn append_base_relocations(
         has_raw: true,
         initialized_size: None,
     });
-    prepared.order.push(OutputSectionId::from_usize_unchecked(
-        prepared.outsecs.len() - 1,
-    ));
-    section_numbers.push(
-        u16::try_from(prepared.order.len())
-            .map_err(|e| int_context(e, "too many PE output sections"))?,
-    );
+    prepared.order.push(OutputSectionId::from_usize_unchecked(prepared.outsecs.len() - 1));
+    section_numbers
+        .push(u16::try_from(prepared.order.len()).map_err(|e| int_context(e, "too many PE output sections"))?);
     file.resize(output_size.max(file.len()), 0);
-    let end = output_offset
-        .checked_add(bytes.len())
-        .context("PE relocation output range overflows usize")?;
-    file.get_mut(output_offset..end)
-        .context("PE relocation output range exceeds the image")?
-        .copy_from_slice(&bytes);
-    Ok(RelocLayout {
-        directory: [rva, size],
-        image_end,
-    })
+    let end = output_offset.checked_add(bytes.len()).context("PE relocation output range overflows usize")?;
+    file.get_mut(output_offset..end).context("PE relocation output range exceeds the image")?.copy_from_slice(&bytes);
+    Ok(RelocLayout { directory: [rva, size], image_end })
 }
 
 /// GNU ld's entry for an executable whose entry symbol is undefined: the start of `.text`, with a warning when `-e` named the symbol. Otherwise (`entry_fallback` unset, lld-link) it is an error.
@@ -395,16 +326,8 @@ pub fn numeric_entry(opts: &bald_pe_write_plan::PeOptions) -> Option<u64> {
         Some(text) if i386 => text,
         _ => opts.entry.as_str(),
     };
-    let address = if text.is_empty() {
-        0
-    } else {
-        parse_c_number(text)?
-    };
-    Some(if address == 0 {
-        0
-    } else {
-        u64::from(address.wrapping_sub(opts.image_base) as u32)
-    })
+    let address = if text.is_empty() { 0 } else { parse_c_number(text)? };
+    Some(if address == 0 { 0 } else { u64::from(address.wrapping_sub(opts.image_base) as u32) })
 }
 
 /// A whole C integer literal: `0x` hexadecimal, `0` octal or decimal.

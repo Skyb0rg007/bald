@@ -18,9 +18,7 @@ impl Slots {
         if stub == 0 {
             return None;
         }
-        let slot = *self
-            .slots
-            .get(usize::try_from((stub - self.base) / self.stride).ok()?)?;
+        let slot = *self.slots.get(usize::try_from((stub - self.base) / self.stride).ok()?)?;
         assert_eq!(slot.stub, stub);
         Some(slot)
     }

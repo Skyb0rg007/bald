@@ -16,22 +16,15 @@ const NOTE_RECORD_HEADER_LEN: usize = 32;
 const PATH_RECORD_HEADER_LEN: usize = 8;
 
 /// Reporting links retain their open order; ordinary cache notes sort by path.
-pub fn sort_notes<T>(
-    notes: &mut [T],
-    dependencies: &[std::path::PathBuf],
-    path: impl Fn(&T) -> &str,
-) {
+pub fn sort_notes<T>(notes: &mut [T], dependencies: &[std::path::PathBuf], path: impl Fn(&T) -> &str) {
     if dependencies.is_empty() {
         notes.sort_unstable_by(|a, b| path(a).cmp(path(b)));
     } else {
         if notes.len() < 2 {
             return;
         }
-        let order: rustc_hash::FxHashMap<_, _> = dependencies
-            .iter()
-            .enumerate()
-            .map(|(i, path)| (path.as_path(), i))
-            .collect();
+        let order: rustc_hash::FxHashMap<_, _> =
+            dependencies.iter().enumerate().map(|(i, path)| (path.as_path(), i)).collect();
         notes.sort_unstable_by(|a, b| {
             let rank = |note| order.get(std::path::Path::new(path(note))).copied();
             rank(a).cmp(&rank(b)).then_with(|| path(a).cmp(path(b)))
@@ -56,11 +49,7 @@ pub fn note_stamp_field_offset(mtime_field_offset: usize) -> usize {
     mtime_field_offset - 12
 }
 
-pub fn cache_notes_encoded_len<N, M, D, NP, MP, DP>(
-    notes: N,
-    misses: M,
-    direct_inputs: D,
-) -> Option<usize>
+pub fn cache_notes_encoded_len<N, M, D, NP, MP, DP>(notes: N, misses: M, direct_inputs: D) -> Option<usize>
 where
     N: Iterator<Item = NP>,
     M: Iterator<Item = MP>,
@@ -69,11 +58,7 @@ where
     MP: AsRef<str>,
     DP: AsRef<str>,
 {
-    fn records_len(
-        mut len: usize,
-        header: usize,
-        paths: impl Iterator<Item = impl AsRef<str>>,
-    ) -> Option<usize> {
+    fn records_len(mut len: usize, header: usize, paths: impl Iterator<Item = impl AsRef<str>>) -> Option<usize> {
         for path in paths {
             len = align8(len.checked_add(header)?.checked_add(path.as_ref().len())?)?;
         }
@@ -97,8 +82,7 @@ fn encode_path_records(
         data.get(offset..record_end)?;
         put_u32(data, offset, path_len);
         let path_end = record_end.checked_add(path.len())?;
-        data.get_mut(record_end..path_end)?
-            .copy_from_slice(path.as_bytes());
+        data.get_mut(record_end..path_end)?.copy_from_slice(path.as_bytes());
         offset = align8(path_end)?;
     }
     Some(offset)
@@ -107,12 +91,7 @@ fn encode_path_records(
 /// Encode the variable-width notes manifest. Callers size `data` with
 /// `cache_notes_encoded_len`; all hashing stays in the teardown caller so the
 /// wire-format crate never reads input files or adds work to the link path.
-pub fn encode_cache_notes<'a, N, M, D, MP, DP>(
-    notes: N,
-    misses: M,
-    direct_inputs: D,
-    data: &mut [u8],
-) -> Option<()>
+pub fn encode_cache_notes<'a, N, M, D, MP, DP>(notes: N, misses: M, direct_inputs: D, data: &mut [u8]) -> Option<()>
 where
     N: ExactSizeIterator<Item = CacheNoteRecord<'a>>,
     M: ExactSizeIterator<Item = MP>,
@@ -138,8 +117,7 @@ where
         put_u64(data, offset + 16, note.time.mtime_ns);
         put_u64(data, offset + 24, note.content_hash);
         let path_end = record_end.checked_add(note.path.len())?;
-        data.get_mut(record_end..path_end)?
-            .copy_from_slice(note.path.as_bytes());
+        data.get_mut(record_end..path_end)?.copy_from_slice(note.path.as_bytes());
         offset = align8(path_end)?;
     }
     let probes = std::cell::Cell::new(false);
@@ -214,23 +192,11 @@ impl<'a> DecodedCacheNotes<'a> {
         let minimum_payload = counts
             .notes
             .checked_mul(NOTE_RECORD_HEADER_LEN)?
-            .checked_add(
-                counts
-                    .misses
-                    .checked_add(counts.direct_inputs)?
-                    .checked_mul(PATH_RECORD_HEADER_LEN)?,
-            )?;
+            .checked_add(counts.misses.checked_add(counts.direct_inputs)?.checked_mul(PATH_RECORD_HEADER_LEN)?)?;
         if minimum_payload > data.len() - NOTES_HEADER_LEN {
             return None;
         }
-        Some(DecodedCacheNotes {
-            cursor: CacheNotesCursor {
-                data,
-                file_offset,
-                position: NOTES_HEADER_LEN,
-            },
-            counts,
-        })
+        Some(DecodedCacheNotes { cursor: CacheNotesCursor { data, file_offset, position: NOTES_HEADER_LEN }, counts })
     }
 }
 
@@ -238,11 +204,7 @@ impl<'a> CacheNotesCursor<'a> {
     pub fn next_note(&mut self) -> Option<CacheNoteView<'a>> {
         let record_offset = self.position;
         let (path, header_end) = self.record_path(NOTE_RECORD_HEADER_LEN)?;
-        let field_offset = |relative: usize| {
-            self.file_offset
-                .checked_add(record_offset)?
-                .checked_add(relative)
-        };
+        let field_offset = |relative: usize| self.file_offset.checked_add(record_offset)?.checked_add(relative);
         Some(CacheNoteView {
             path,
             size: rd_u64(self.data, record_offset + 8)?,
@@ -258,10 +220,7 @@ impl<'a> CacheNotesCursor<'a> {
 
     pub fn next_path(&mut self) -> Option<CachePathView<'a>> {
         let (path, path_offset) = self.record_path(PATH_RECORD_HEADER_LEN)?;
-        Some(CachePathView {
-            path,
-            field_offset: self.file_offset.checked_add(path_offset)?,
-        })
+        Some(CachePathView { path, field_offset: self.file_offset.checked_add(path_offset)? })
     }
 
     fn record_path(&mut self, header_len: usize) -> Option<(&'a str, usize)> {
@@ -304,21 +263,15 @@ mod tests {
 
     #[test]
     fn notes_codec_returns_semantic_repair_offsets() {
-        let encoded_len = cache_notes_encoded_len(
-            ["object.o"].into_iter(),
-            ["missing.a"].into_iter(),
-            ["direct.o"].into_iter(),
-        )
-        .unwrap();
+        let encoded_len =
+            cache_notes_encoded_len(["object.o"].into_iter(), ["missing.a"].into_iter(), ["direct.o"].into_iter())
+                .unwrap();
         let mut data = vec![0u8; encoded_len];
         encode_cache_notes(
             [CacheNoteRecord {
                 path: "object.o",
                 size: 10,
-                time: NoteTime {
-                    mtime_ns: 20,
-                    stamp: 40,
-                },
+                time: NoteTime { mtime_ns: 20, stamp: 40 },
                 content_hash: 30,
             }]
             .into_iter(),
@@ -340,10 +293,7 @@ mod tests {
         assert_eq!(note.size_field_offset, file_offset + 24);
         assert_eq!(note.mtime_field_offset, file_offset + 32);
         assert_eq!(note.stamp, 40);
-        assert_eq!(
-            note_stamp_field_offset(note.mtime_field_offset),
-            file_offset + 20
-        );
+        assert_eq!(note_stamp_field_offset(note.mtime_field_offset), file_offset + 20);
         assert_eq!(rd_u32(&data, 20), Some(40));
         assert_eq!(note.content_hash_field_offset, file_offset + 40);
         assert_eq!(note.path_field_offset, file_offset + 48);

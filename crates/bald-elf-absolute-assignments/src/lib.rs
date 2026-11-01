@@ -32,11 +32,7 @@ impl AssignmentKinds {
     pub fn moving_absolute(&self, lld: bool) -> Vec<GlobalId> {
         // GNU GOT slots for linker assignments follow the image base even
         // for numeric literals. Native SHN_ABS inputs are not in this list.
-        if lld {
-            Vec::new()
-        } else {
-            self.absolute.clone()
-        }
+        if lld { Vec::new() } else { self.absolute.clone() }
     }
 }
 /// Numeric CLI definitions bypass the script evaluator but have the same
@@ -65,11 +61,7 @@ pub fn absolute_assignments(
     let effective: FxHashSet<_> = script
         .effective_assignments()
         .filter(|a| a.provide)
-        .filter(|a| {
-            resolution
-                .lookup(a.name.as_bytes())
-                .is_some_and(|g| matches!(g.def, Definition::LinkerDefined))
-        })
+        .filter(|a| resolution.lookup(a.name.as_bytes()).is_some_and(|g| matches!(g.def, Definition::LinkerDefined)))
         .map(|a| a.id)
         .collect();
     let mut assigned: FxHashMap<&[u8], &Expr> = FxHashMap::default();
@@ -78,18 +70,13 @@ pub fn absolute_assignments(
     for (command_index, command) in script.commands().iter().enumerate() {
         let (top, body, section) = match command {
             Command::Assign(a) => (Some(a), &[][..], None),
-            Command::Output(o) if !script.dropped(command_index) => {
-                (None, o.body.as_slice(), Some(o.name.as_bytes()))
-            }
+            Command::Output(o) if !script.dropped(command_index) => (None, o.body.as_slice(), Some(o.name.as_bytes())),
             Command::Output(_) | Command::Discard(_) | Command::Assert(..) => continue,
         };
-        for assign in top
-            .into_iter()
-            .chain(body.iter().filter_map(|item| match item {
-                SecCommand::Assign(a) => Some(a),
-                SecCommand::Input(_) | SecCommand::Data(_) | SecCommand::Fill(_) => None,
-            }))
-        {
+        for assign in top.into_iter().chain(body.iter().filter_map(|item| match item {
+            SecCommand::Assign(a) => Some(a),
+            SecCommand::Input(_) | SecCommand::Data(_) | SecCommand::Fill(_) => None,
+        })) {
             if assign.is_dot() || (assign.provide && !effective.contains(&assign.id)) {
                 continue;
             }
@@ -106,11 +93,7 @@ pub fn absolute_assignments(
     // Rejected descriptions may replace a top-level assignment. Keep their
     // final expression as a node too, without losing earlier assignments.
     for (&name, &expr) in &assigned {
-        if history
-            .get(name)
-            .and_then(|h| h.last())
-            .is_none_or(|&i| !std::ptr::eq(nodes[i].0, expr))
-        {
+        if history.get(name).and_then(|h| h.last()).is_none_or(|&i| !std::ptr::eq(nodes[i].0, expr)) {
             history.entry(name).or_default().push(nodes.len());
             nodes.push((expr, None));
         }
@@ -209,10 +192,7 @@ pub fn absolute_assignments(
                     || matches!(
                         bald_script_expr::eval::eval_in_section(
                             assigned[*name],
-                            &At {
-                                probe: &low,
-                                index: usize::MAX
-                            },
+                            &At { probe: &low, index: usize::MAX },
                             Some(&bald_script_env::SectionRef::Undefined)
                         ),
                         Ok((_, bald_script_expr::eval::SymbolSection::Absolute))
@@ -223,8 +203,7 @@ pub fn absolute_assignments(
                 if !fixed {
                     return low.absolute(index).unwrap_or(false);
                 }
-                low.value(index)
-                    .is_some_and(|v| Some(v) == high.value(index))
+                low.value(index).is_some_and(|v| Some(v) == high.value(index))
             })
             .filter_map(|name| resolution.lookup_idx(name))
             .filter(|g| matches!(resolution.globals[g.index()].def, Definition::LinkerDefined))
@@ -238,9 +217,7 @@ pub fn absolute_assignments(
                 // An implicit script may assign the alias itself. Its evaluated
                 // assignment takes precedence, just as it does during layout.
                 if !assigned.contains_key(alias)
-                    && resolution
-                        .lookup_idx(target)
-                        .is_some_and(|id| fixed.contains(&id))
+                    && resolution.lookup_idx(target).is_some_and(|id| fixed.contains(&id))
                     && let Some(id) = resolution.lookup_idx(alias)
                     && fixed.insert(id)
                 {
@@ -251,10 +228,7 @@ pub fn absolute_assignments(
         absolute.sort_unstable();
         absolute
     };
-    AssignmentKinds {
-        absolute: classify(false),
-        fixed: classify(true),
-    }
+    AssignmentKinds { absolute: classify(false), fixed: classify(true) }
 }
 
 type ProbeValue = Option<Option<(u64, SymbolSection)>>;
@@ -279,10 +253,7 @@ struct Probe<'a, 'link> {
 impl Probe<'_, '_> {
     fn absolute(&self, index: usize) -> Option<bool> {
         self.value(index)?;
-        Some(matches!(
-            self.values.borrow()[index].as_ref()?.as_ref()?.1,
-            SymbolSection::Absolute
-        ))
+        Some(matches!(self.values.borrow()[index].as_ref()?.as_ref()?.1, SymbolSection::Absolute))
     }
     fn identity(&self, name: &[u8]) -> SectionRef {
         let mut identities = self.identities.borrow_mut();
@@ -296,23 +267,13 @@ impl Probe<'_, '_> {
     fn symbol_index(&self, name: &[u8], current: usize) -> Option<usize> {
         let indices = self.history.get(name)?;
         let before = indices.partition_point(|&index| index < current);
-        Some(
-            indices[if before == 0 {
-                indices.len() - 1
-            } else {
-                before - 1
-            }],
-        )
+        Some(indices[if before == 0 { indices.len() - 1 } else { before - 1 }])
     }
     fn definition_value(&self, definition: Definition) -> Option<u64> {
         match definition {
             Definition::Section(r) => {
                 let symbol = &self.files[r.file.index()].symbols[r.sym.index()];
-                Some(if symbol.is_abs() {
-                    symbol.st_value
-                } else {
-                    self.base
-                })
+                Some(if symbol.is_abs() { symbol.st_value } else { self.base })
             }
             Definition::Absolute { value, .. } => Some(value),
             Definition::Common { .. } | Definition::DiscardedCommon { .. } => Some(0),
@@ -406,11 +367,7 @@ impl BaseEnv for At<'_, '_, '_> {
             {
                 return self.probe.definition_value(*original);
             }
-            let index = indices[if before == 0 {
-                indices.len() - 1
-            } else {
-                before - 1
-            }];
+            let index = indices[if before == 0 { indices.len() - 1 } else { before - 1 }];
             return self.probe.read(index).or_else(|| {
                 // Preserve the fixedness of a final defining seed in a
                 // forward cycle. Only movement matters here, not the
@@ -419,17 +376,11 @@ impl BaseEnv for At<'_, '_, '_> {
                 (last != index).then(|| self.probe.read(last)).flatten()
             });
         }
-        self.probe
-            .definition_value(self.probe.resolution.lookup(name)?.def)
+        self.probe.definition_value(self.probe.resolution.lookup(name)?.def)
     }
     fn symbol_section(&self, name: &[u8]) -> Option<SectionRef> {
         if let Some(index) = self.probe.symbol_index(name, self.index) {
-            return match self.probe.values.borrow()[index]
-                .as_ref()?
-                .as_ref()?
-                .1
-                .clone()
-            {
+            return match self.probe.values.borrow()[index].as_ref()?.as_ref()?.1.clone() {
                 SymbolSection::Absolute => None,
                 SymbolSection::Dot => Some(SectionRef::Output(u32::MAX)),
                 SymbolSection::DotIn(section)
@@ -449,30 +400,22 @@ impl BaseEnv for At<'_, '_, '_> {
                 object.sym_real_section(reference.sym.index()).map(|index| {
                     let section = &object.sections[index.index()];
                     let name = object.section_name(section);
-                    let name = match self.probe.script.place(
-                        object.origin.source(object.name),
-                        name,
-                        section.sh_flags,
-                    ) {
+                    let name = match self.probe.script.place(object.origin.source(object.name), name, section.sh_flags)
+                    {
                         Some(bald_script_sections::Place::Into { name, .. }) => name,
                         _ => name,
                     };
                     self.probe.identity(name)
                 })
             }
-            Definition::LinkerDefined | Definition::Common { .. } => {
-                Some(SectionRef::Output(u32::MAX))
-            }
+            Definition::LinkerDefined | Definition::Common { .. } => Some(SectionRef::Output(u32::MAX)),
             Definition::Absolute { .. }
             | Definition::WeakUndef
             | Definition::DeferredUndef
             | Definition::Dynamic { .. }
             | Definition::DiscardedCommon { .. } => None,
         };
-        self.probe
-            .native_sections
-            .borrow_mut()
-            .insert(id, section.clone());
+        self.probe.native_sections.borrow_mut().insert(id, section.clone());
         section
     }
     fn section_identity(&self, name: &[u8]) -> SectionRef {
@@ -487,9 +430,11 @@ impl BaseEnv for At<'_, '_, '_> {
     fn defined(&self, name: &[u8]) -> bool {
         if let Some(indices) = self.probe.history.get(name) {
             return indices[0] < self.index
-                || self.probe.resolution.lookup_idx(name).is_some_and(|id| {
-                    self.probe.resolution.original_script_defs.contains_key(&id)
-                });
+                || self
+                    .probe
+                    .resolution
+                    .lookup_idx(name)
+                    .is_some_and(|id| self.probe.resolution.original_script_defs.contains_key(&id));
         }
         self.probe
             .resolution

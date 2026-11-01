@@ -19,11 +19,7 @@ fn trace(name: &str, metadata: &Metadata<'_>, opts: &crate::Options) {
     for (symbol, flags) in &metadata.symbols {
         let symbol = String::from_utf8_lossy(symbol);
         if opts.trace_symbols.contains(symbol.as_ref()) {
-            let kind = if matches!(flags & 0x700, 0x400 | 0x500) {
-                "reference to"
-            } else {
-                "definition of"
-            };
+            let kind = if matches!(flags & 0x700, 0x400 | 0x500) { "reference to" } else { "definition of" };
             opts.trace_line(format!("{}: {kind} {symbol}", member(name)));
         }
     }
@@ -91,20 +87,15 @@ impl<'a> Lto<'a> {
         Session::require_support()?;
         if self.session.is_none() {
             #[cfg(target_os = "linux")]
-            bald_loader_host::prepare_optional_handoff(
-                opts.lto_threads.or(opts.threads) == Some(1),
-                || {
-                    // Avoid another frontend startup on tiny LTO. This runs only
-                    // for actual bitcode, without retaining/allocating CLI state
-                    // or adding filesystem work to native-object links.
-                    opts.inputs
-                        .iter()
-                        .try_fold(0_u64, |total, (path, _)| {
-                            std::fs::metadata(path).map(|m| total.saturating_add(m.len()))
-                        })
-                        .is_ok_and(|bytes| bytes >= 256 * 1024)
-                },
-            );
+            bald_loader_host::prepare_optional_handoff(opts.lto_threads.or(opts.threads) == Some(1), || {
+                // Avoid another frontend startup on tiny LTO. This runs only
+                // for actual bitcode, without retaining/allocating CLI state
+                // or adding filesystem work to native-object links.
+                opts.inputs
+                    .iter()
+                    .try_fold(0_u64, |total, (path, _)| std::fs::metadata(path).map(|m| total.saturating_add(m.len())))
+                    .is_ok_and(|bytes| bytes >= 256 * 1024)
+            });
             let explicit_override = opts.lto_library.is_some()
                 || opts.lto_adapter.helper.is_some()
                 || std::env::var_os("BALD_LTO_ADAPTER").is_some();
@@ -112,10 +103,8 @@ impl<'a> Lto<'a> {
                 opts.lto_backend.is_none() || !explicit_override,
                 "--lto-backend cannot be combined with --lto-library, --lto-adapter or BALD_LTO_ADAPTER"
             );
-            let backend = bald_llvm_lto_adapter::adapter::Backend::discover(
-                opts.lto_backend.as_deref(),
-                explicit_override,
-            )?;
+            let backend =
+                bald_llvm_lto_adapter::adapter::Backend::discover(opts.lto_backend.as_deref(), explicit_override)?;
             let path = if let Some(backend) = &backend {
                 backend.library.clone()
             } else if let Some(path) = &opts.lto_library {
@@ -123,12 +112,7 @@ impl<'a> Lto<'a> {
             } else {
                 let library = bald_llvm_lto_adapter::discovery::find_default(
                     &std::env::var_os("PATH").unwrap_or_default(),
-                    &[
-                        "LTO.dll",
-                        "libLTO.dll",
-                        "../lib/libLTO.so",
-                        "../lib/libLTO.dylib",
-                    ],
+                    &["LTO.dll", "libLTO.dll", "../lib/libLTO.so", "../lib/libLTO.dylib"],
                     |path| path.is_file(),
                     |clang| clang.canonicalize().ok(),
                     {
@@ -152,10 +136,7 @@ impl<'a> Lto<'a> {
             let helper = if let Some(backend) = backend {
                 backend.validate(runtime)?;
                 if opts.verbose {
-                    eprintln!(
-                        "bald-wasm: using LTO backend {}",
-                        backend.manifest.display()
-                    );
+                    eprintln!("bald-wasm: using LTO backend {}", backend.manifest.display());
                 }
                 backend.helper
             } else {
@@ -170,9 +151,7 @@ impl<'a> Lto<'a> {
                 }
                 helper
             };
-            self.metadata_reader = Some(bald_llvm_wasm_metadata::wasm_metadata::Reader::open(
-                &helper, runtime,
-            )?);
+            self.metadata_reader = Some(bald_llvm_wasm_metadata::wasm_metadata::Reader::open(&helper, runtime)?);
             self.compiler = Some(bald_llvm_lto_bridge::Compiler::open(&helper, runtime)?);
         }
         Ok(self.session.as_ref().unwrap())
@@ -181,28 +160,14 @@ impl<'a> Lto<'a> {
         let session = self.session(opts, bytes)?;
         let version = session.runtime().version().to_owned();
         let read = || -> Result<Metadata<'a>> {
-            let cached = self
-                .metadata_reader
-                .as_ref()
-                .map(|reader| reader.read(bytes))
-                .transpose()?
-                .flatten();
+            let cached = self.metadata_reader.as_ref().map(|reader| reader.read(bytes)).transpose()?.flatten();
             Ok(match cached {
                 Some(metadata) => metadata,
                 None => {
-                    let mut metadata: Metadata<'a> = self
-                        .session
-                        .as_ref()
-                        .unwrap()
-                        .metadata(bytes)?
-                        .map_names(Cow::Owned);
-                    let comdats: HashSet<_> = self
-                        .metadata_reader
-                        .as_ref()
-                        .unwrap()
-                        .comdats(bytes)?
-                        .into_iter()
-                        .collect();
+                    let mut metadata: Metadata<'a> =
+                        self.session.as_ref().unwrap().metadata(bytes)?.map_names(Cow::Owned);
+                    let comdats: HashSet<_> =
+                        self.metadata_reader.as_ref().unwrap().comdats(bytes)?.into_iter().collect();
                     for (name, flags) in &mut metadata.symbols {
                         if comdats.contains(name.as_ref()) {
                             *flags |= bald_llvm_wasm_metadata::wasm_metadata::COMDAT;
@@ -212,11 +177,9 @@ impl<'a> Lto<'a> {
                 }
             })
         };
-        let metadata = read().map_err(|error| {
-            match bald_llvm_lto_adapter::discovery::too_new(&version, bytes) {
-                Some(why) => context_error(error, why),
-                None => error,
-            }
+        let metadata = read().map_err(|error| match bald_llvm_lto_adapter::discovery::too_new(&version, bytes) {
+            Some(why) => context_error(error, why),
+            None => error,
         })?;
         Self::validate_metadata(metadata)
     }
@@ -224,17 +187,14 @@ impl<'a> Lto<'a> {
         ensure!(
             [b"wasm32".as_slice(), b"wasm64".as_slice()]
                 .iter()
-                .any(|prefix| metadata.triple == *prefix
-                    || metadata.triple.starts_with(&[*prefix, b"-"].concat())),
+                .any(|prefix| metadata.triple == *prefix || metadata.triple.starts_with(&[*prefix, b"-"].concat())),
             "LTO requires a WebAssembly target triple"
         );
         // libLTO reports internal alias targets as well as linker-visible
         // symbols. Their names are module-local and must not participate in
         // archive extraction, duplicate checks, or cross-module resolution.
         // Hidden symbols, in contrast, still have external linkage.
-        metadata
-            .symbols
-            .retain(|(_, flags)| flags & 0x3800 != 0x800);
+        metadata.symbols.retain(|(_, flags)| flags & 0x3800 != 0x800);
         Ok(metadata)
     }
 
@@ -270,8 +230,7 @@ impl<'a> Lto<'a> {
     ) -> Result<()> {
         let memory64 = metadata.triple.starts_with(b"wasm64");
         ensure!(
-            self.memory64.is_none_or(|width| width == memory64)
-                && opts.memory64.is_none_or(|width| width == memory64),
+            self.memory64.is_none_or(|width| width == memory64) && opts.memory64.is_none_or(|width| width == memory64),
             "memory width mismatch in LTO input"
         );
         self.memory64 = Some(memory64);
@@ -293,34 +252,26 @@ impl<'a> Lto<'a> {
         self.inputs.remove(index).1
     }
     pub fn has_symbol(&self, name: &str) -> bool {
-        self.inputs
-            .iter()
-            .any(|(_, m)| m.symbols.iter().any(|(n, _)| n.as_ref() == name.as_bytes()))
+        self.inputs.iter().any(|(_, m)| m.symbols.iter().any(|(n, _)| n.as_ref() == name.as_bytes()))
     }
     pub fn has_definition(&self, name: &str) -> bool {
         self.inputs.iter().any(|(_, metadata)| {
-            metadata.symbols.iter().any(|(symbol, flags)| {
-                symbol.as_ref() == name.as_bytes() && !matches!(flags & 0x700, 0x400 | 0x500)
-            })
+            metadata
+                .symbols
+                .iter()
+                .any(|(symbol, flags)| symbol.as_ref() == name.as_bytes() && !matches!(flags & 0x700, 0x400 | 0x500))
         })
     }
     /// Each LTO input's symbols in libLTO's order, with their flags.
     pub fn input_symbols(&self) -> impl Iterator<Item = &[(Cow<'a, [u8]>, u32)]> {
-        self.inputs
-            .iter()
-            .map(|(_, metadata)| metadata.symbols.as_slice())
+        self.inputs.iter().map(|(_, metadata)| metadata.symbols.as_slice())
     }
     /// Each LTO input's name and symbols, in input order.
     pub fn named_inputs(&self) -> Vec<NamedInput<'_, 'a>> {
-        (self.names.iter().map(String::as_str))
-            .zip(self.inputs.iter().map(|(_, m)| m.symbols.as_slice()))
-            .collect()
+        (self.names.iter().map(String::as_str)).zip(self.inputs.iter().map(|(_, m)| m.symbols.as_slice())).collect()
     }
     pub fn raw_inputs(&self) -> impl Iterator<Item = (&str, &'a [u8])> {
-        self.names
-            .iter()
-            .zip(&self.inputs)
-            .map(|(n, (b, _))| (n.as_str(), *b))
+        self.names.iter().zip(&self.inputs).map(|(n, (b, _))| (n.as_str(), *b))
     }
     pub fn input_count(&self) -> usize {
         self.inputs.len()
@@ -333,10 +284,7 @@ impl<'a> Lto<'a> {
             (Some(reader), Some((_, metadata))) => reader.runtime_libcalls(
                 &metadata.triple,
                 &first_input.map_or_else(Vec::new, |first| {
-                    self.inputs[first..]
-                        .iter()
-                        .map(|(bytes, _)| *bytes)
-                        .collect::<Vec<_>>()
+                    self.inputs[first..].iter().map(|(bytes, _)| *bytes).collect::<Vec<_>>()
                 }),
             ),
             _ => Ok(Vec::new()),
@@ -363,9 +311,7 @@ impl<'a> Lto<'a> {
                     0x500 => (), // Weak references do not pull archive members.
                     0x400 => {
                         let id = names.intern(std::str::from_utf8(name)?);
-                        if self.extraction_symbols.reference(id)?
-                            && !self.extraction_symbols.is_defined(id)
-                        {
+                        if self.extraction_symbols.reference(id)? && !self.extraction_symbols.is_defined(id) {
                             self.extraction_pending.insert(id);
                             if !rebuild {
                                 needed.insert(id);
@@ -400,41 +346,19 @@ impl<'a> Lto<'a> {
         skipped: &[String],
         diagnostics: &bald_args_diagnostics::Diagnostics,
     ) -> Result<Vec<Vec<u8>>> {
-        let replay = opts
-            .archive_order_reuse
-            .as_ref()
-            .map(|_| crate::replay::Round {
-                inputs: self.names.clone(),
-                native_comdats: resolution
-                    .native_comdats
-                    .iter()
-                    .map(|(n, &v)| (n.clone(), v))
-                    .collect(),
-                native: resolution
-                    .native
-                    .iter()
-                    .map(|(n, v)| (n.clone(), v.clone()))
-                    .collect(),
-                input_order: resolution
-                    .input_order
-                    .iter()
-                    .map(|(n, v)| (n.clone(), *v))
-                    .collect(),
-                first_met: resolution
-                    .first_met
-                    .iter()
-                    .map(|(n, v)| (n.clone(), *v))
-                    .collect(),
-                visible: resolution.visible.iter().cloned().collect(),
-                skipped: skipped.to_vec(),
-                generated: Vec::new(),
-            });
+        let replay = opts.archive_order_reuse.as_ref().map(|_| crate::replay::Round {
+            inputs: self.names.clone(),
+            native_comdats: resolution.native_comdats.iter().map(|(n, &v)| (n.clone(), v)).collect(),
+            native: resolution.native.iter().map(|(n, v)| (n.clone(), v.clone())).collect(),
+            input_order: resolution.input_order.iter().map(|(n, v)| (n.clone(), *v)).collect(),
+            first_met: resolution.first_met.iter().map(|(n, v)| (n.clone(), *v)).collect(),
+            visible: resolution.visible.iter().cloned().collect(),
+            skipped: skipped.to_vec(),
+            generated: Vec::new(),
+        });
         self.winning_bitcode.clear();
         let groups = if self.inputs.iter().any(|(_, metadata)| {
-            metadata
-                .symbols
-                .iter()
-                .any(|(_, flags)| flags & bald_llvm_wasm_metadata::wasm_metadata::COMDAT != 0)
+            metadata.symbols.iter().any(|(_, flags)| flags & bald_llvm_wasm_metadata::wasm_metadata::COMDAT != 0)
         }) {
             crate::comdat::select(
                 self.compiler.as_ref().unwrap(),
@@ -453,22 +377,15 @@ impl<'a> Lto<'a> {
         let compiler_names: Vec<_> = self
             .names
             .iter()
-            .map(|name| {
-                bald_input_archive::lto::encoded_name(name, bald_input_archive::lto::Port::Elf)
-            })
+            .map(|name| bald_input_archive::lto::encoded_name(name, bald_input_archive::lto::Port::Elf))
             .collect();
         let skipped_names: Vec<_> = skipped
             .iter()
-            .map(|name| {
-                bald_input_archive::lto::encoded_name(name, bald_input_archive::lto::Port::Elf)
-                    .into_owned()
-            })
+            .map(|name| bald_input_archive::lto::encoded_name(name, bald_input_archive::lto::Port::Elf).into_owned())
             .collect();
         let mut adapter = opts.lto_adapter.clone();
         adapter.preserve_relocation_model = opts.relocatable;
-        adapter
-            .discarded_comdats
-            .extend(groups.discarded.iter().cloned());
+        adapter.discarded_comdats.extend(groups.discarded.iter().cloned());
         let output = {
             // Lookup-only tables: symbol/input traversal, not hash iteration,
             // determines winners and the worker's resolution order.
@@ -483,25 +400,18 @@ impl<'a> Lto<'a> {
                     // As in wasm-ld, the weak definition met first wins.
                     let met = |input| {
                         kind == 0x300
-                            && std::str::from_utf8(name).is_ok_and(|name| {
-                                resolution.first_met.get(name) == Some(&Some(input))
-                            })
+                            && std::str::from_utf8(name)
+                                .is_ok_and(|name| resolution.first_met.get(name) == Some(&Some(input)))
                     };
                     if let Some(&(previous, was_weak)) = selected.get(name.as_ref()) {
                         ensure!(
-                            weak || was_weak
-                                || opts.allow_multiple_definition
-                                || opts.no_inhibit_exec,
+                            weak || was_weak || opts.allow_multiple_definition || opts.no_inhibit_exec,
                             "duplicate LTO symbol {} in {} and {}",
                             bald_args_diagnostics::symbol_name(name, opts.demangle, true),
                             member(&self.names[previous]),
                             member(&self.names[i])
                         );
-                        if !weak
-                            && !was_weak
-                            && opts.no_inhibit_exec
-                            && !opts.allow_multiple_definition
-                        {
+                        if !weak && !was_weak && opts.no_inhibit_exec && !opts.allow_multiple_definition {
                             diagnostics.warn(format_args!(
                                 "duplicate LTO symbol {} in {} and {}",
                                 bald_args_diagnostics::symbol_name(name, opts.demangle, true),
@@ -523,20 +433,16 @@ impl<'a> Lto<'a> {
             let mut worker_modules = Vec::with_capacity(self.inputs.len());
             for (i, (bytes, metadata)) in self.inputs.iter().enumerate() {
                 use bald_llvm_lto_types::Resolutions;
-                let mut resolutions =
-                    if metadata.adapter_symbols_ordered && groups.discarded.is_empty() {
-                        Resolutions::Ordered(Vec::with_capacity(metadata.symbols.len()))
-                    } else {
-                        Resolutions::Named(std::collections::BTreeMap::new())
-                    };
+                let mut resolutions = if metadata.adapter_symbols_ordered && groups.discarded.is_empty() {
+                    Resolutions::Ordered(Vec::with_capacity(metadata.symbols.len()))
+                } else {
+                    Resolutions::Named(std::collections::BTreeMap::new())
+                };
                 for (name, flags) in &metadata.symbols {
                     let name = std::str::from_utf8(name)?;
                     let kind = flags & 0x700;
                     let defined = !matches!(kind, 0x400 | 0x500);
-                    let mut prevailing = defined
-                        && selected
-                            .get(name.as_bytes())
-                            .is_some_and(|&(index, _)| index == i);
+                    let mut prevailing = defined && selected.get(name.as_bytes()).is_some_and(|&(index, _)| index == i);
                     let coalesced = groups.symbols[i].get(name.as_bytes()).is_some_and(|group| {
                         resolution
                             .native
@@ -557,17 +463,14 @@ impl<'a> Lto<'a> {
                             _ => 0,
                         };
                         let duplicate = native.rank == 2 && rank == 2;
-                        let shown = || {
-                            bald_args_diagnostics::symbol_name(name.as_bytes(), opts.demangle, true)
-                        };
+                        let shown = || bald_args_diagnostics::symbol_name(name.as_bytes(), opts.demangle, true);
                         ensure!(
                             !duplicate || opts.allow_multiple_definition || opts.no_inhibit_exec,
                             "duplicate native/LTO symbol {}",
                             shown()
                         );
                         if duplicate && opts.no_inhibit_exec && !opts.allow_multiple_definition {
-                            diagnostics
-                                .warn(format_args!("duplicate native/LTO symbol {}", shown()));
+                            diagnostics.warn(format_args!("duplicate native/LTO symbol {}", shown()));
                         }
                         let order = resolution.input_order[&self.names[i]];
                         let met = (resolution.first_met.get(name)).filter(|_| rank == 0);
@@ -577,10 +480,7 @@ impl<'a> Lto<'a> {
                                     // As in wasm-ld, the weak definition met
                                     // first wins.
                                     Some(&met) => met == Some(i),
-                                    None if duplicate
-                                        && opts.no_inhibit_exec
-                                        && !opts.allow_multiple_definition =>
-                                    {
+                                    None if duplicate && opts.no_inhibit_exec && !opts.allow_multiple_definition => {
                                         order > native.order
                                     }
                                     None => order < native.order,
@@ -606,11 +506,7 @@ impl<'a> Lto<'a> {
                         | (u8::from(opts.export_dynamic && public) << 4);
                     resolutions.insert(name, bits);
                 }
-                worker_modules.push(bald_llvm_lto_types::Module {
-                    identifier: &compiler_names[i],
-                    bytes,
-                    resolutions,
-                });
+                worker_modules.push(bald_llvm_lto_types::Module { identifier: &compiler_names[i], bytes, resolutions });
             }
             bald_llvm_lto_adapter::adapter::compile(
                 self.compiler.as_ref().unwrap(),
@@ -639,8 +535,7 @@ impl<'a> Lto<'a> {
                     name.push(index.to_string());
                     name.into()
                 };
-                std::fs::write(&path, bytes)
-                    .with_context(|| format!("writing LTO object {}", path.display()))?;
+                std::fs::write(&path, bytes).with_context(|| format!("writing LTO object {}", path.display()))?;
             }
         }
         if let Some(mut replay) = replay {
@@ -737,8 +632,7 @@ mod tests {
             if round % 5 == 0 {
                 native_definitions.insert(names.intern(&format!("symbol{}", round * 3 % 60)));
             }
-            lto.extend_needed(&mut names, &mut incremental, false)
-                .unwrap();
+            lto.extend_needed(&mut names, &mut incremental, false).unwrap();
             incremental.retain(|id| !native_definitions.contains(id));
             let mut rebuilt = native_references.clone();
             lto.extend_needed(&mut names, &mut rebuilt, true).unwrap();
@@ -748,10 +642,8 @@ mod tests {
                 // A clean compilation suppresses bitcode needs. A later
                 // native extraction dirties LTO without adding a module.
                 lto.dirty = dirty;
-                let mut expected: HashSet<_> = (0..60)
-                    .filter(|i| (i + round) % 4 == 0)
-                    .map(|i| names.intern(&format!("symbol{i}")))
-                    .collect();
+                let mut expected: HashSet<_> =
+                    (0..60).filter(|i| (i + round) % 4 == 0).map(|i| names.intern(&format!("symbol{i}"))).collect();
                 let mut actual = expected.clone();
                 if dirty {
                     for (_, metadata) in &lto.inputs {

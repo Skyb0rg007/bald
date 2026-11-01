@@ -19,11 +19,7 @@ fn data(sections: usize, repeats: usize, interleaved: bool) -> Vec<u8> {
     for i in 0..count {
         let record = &mut bytes[at + i * 18..at + (i + 1) * 18];
         record[..8].copy_from_slice(b"function");
-        let section = if interleaved {
-            i % sections
-        } else {
-            i / repeats
-        };
+        let section = if interleaved { i % sections } else { i / repeats };
         record[12..14].copy_from_slice(&((section + 1) as i16).to_le_bytes());
         record[16] = 2;
     }
@@ -35,13 +31,7 @@ fn detail(object: &CoffObject<'_>) -> ObjectDetail {
         sections: keys
             .into_iter()
             .enumerate()
-            .map(|(i, key)| SectionState {
-                key,
-                out: 0,
-                off: i as u64 * 16,
-                len: 0,
-                capacity: 16,
-            })
+            .map(|(i, key)| SectionState { key, out: 0, off: i as u64 * 16, len: 0, capacity: 16 })
             .collect(),
         pinned: vec![],
         pdb_state: vec![],
@@ -106,11 +96,7 @@ fn geometry_bench() {
                 assert!(geometry_fixed(Some(&old), &object, &new));
                 let start = Instant::now();
                 for _ in 0..iterations {
-                    black_box(geometry_fixed(
-                        Some(black_box(&old)),
-                        black_box(&object),
-                        black_box(&new),
-                    ));
+                    black_box(geometry_fixed(Some(black_box(&old)), black_box(&object), black_box(&new)));
                 }
                 println!(
                     "BENCH {{\"case\":\"{sections}-{repeats}-{interleaved}\",\"iterations\":{iterations},\"result\":true,\"ns\":{}}}",

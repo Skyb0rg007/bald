@@ -36,10 +36,7 @@ fn setup() -> Option<Cross> {
 /// clang's C++ front end for the big-endian target, with the libstdc++
 /// headers of the little-endian cross toolchain: `(include, arch include)`.
 fn cxx_headers() -> Option<(PathBuf, PathBuf)> {
-    let clang = Command::new("clang++")
-        .arg("--version")
-        .output()
-        .is_ok_and(|o| o.status.success());
+    let clang = Command::new("clang++").arg("--version").output().is_ok_and(|o| o.status.success());
     let so = Path::new(SYSROOT).join("lib/libstdc++.so.6");
     let root = std::fs::read_dir("/usr/powerpc64le-linux-gnu/include/c++")
         .ok()?
@@ -64,11 +61,7 @@ fn cxx_object(t: &Cross, (include, arch): &(PathBuf, PathBuf), args: &[&str]) {
         .args(args)
         .output()
         .expect("run clang++");
-    assert!(
-        out.status.success(),
-        "clang++ {args:?} failed:\n{}",
-        String::from_utf8_lossy(&out.stderr)
-    );
+    assert!(out.status.success(), "clang++ {args:?} failed:\n{}", String::from_utf8_lossy(&out.stderr));
 }
 
 /// The big-endian doubleword at a virtual address.
@@ -86,11 +79,7 @@ fn symbolic_relocations(t: &Cross, name: &str) -> Vec<String> {
         .filter_map(|line| {
             let fields: Vec<&str> = line.split_whitespace().collect();
             let kind = fields.get(2).filter(|k| k.starts_with("R_PPC64_"))?;
-            let symbol = fields
-                .get(4)
-                .filter(|s| !s.starts_with('+'))?
-                .split('@')
-                .next()?;
+            let symbol = fields.get(4).filter(|s| !s.starts_with('+'))?.split('@').next()?;
             (*kind != "R_PPC64_RELATIVE"
                 && !symbol.starts_with("__gmon_start__")
                 && !symbol.starts_with("_ITM_")
@@ -145,30 +134,18 @@ fn static_program_runs_and_keeps_the_descriptor_conventions() {
     let (text, text_size) = t.section("static", ".text").expect(".text");
     let (got, _) = t.section("static", ".got").expect(".got");
     let toc = got + 0x8000;
-    assert_eq!(
-        read_u64(&t, "static", got),
-        toc,
-        ".got[0] holds the TOC pointer"
-    );
+    assert_eq!(read_u64(&t, "static", got), toc, ".got[0] holds the TOC pointer");
     let entry = header
         .lines()
         .find_map(|line| line.trim().strip_prefix("Entry point address:"))
         .and_then(|v| u64::from_str_radix(v.trim().trim_start_matches("0x"), 16).ok())
         .expect("e_entry");
-    for (what, descriptor) in [
-        ("e_entry", entry),
-        ("main", t.symbol("static", "main").unwrap()),
-        ("add", t.symbol("static", "add").unwrap()),
-    ] {
-        assert!(
-            (opd..opd + opd_size).contains(&descriptor),
-            "{what} ({descriptor:#x}) is not a descriptor in .opd"
-        );
+    for (what, descriptor) in
+        [("e_entry", entry), ("main", t.symbol("static", "main").unwrap()), ("add", t.symbol("static", "add").unwrap())]
+    {
+        assert!((opd..opd + opd_size).contains(&descriptor), "{what} ({descriptor:#x}) is not a descriptor in .opd");
         let code = read_u64(&t, "static", descriptor);
-        assert!(
-            (text..text + text_size).contains(&code),
-            "{what}'s descriptor points at {code:#x}, outside .text"
-        );
+        assert!((text..text + text_size).contains(&code), "{what}'s descriptor points at {code:#x}, outside .text");
         assert_eq!(read_u64(&t, "static", descriptor + 8), toc, "{what}'s TOC");
     }
 }
@@ -199,17 +176,11 @@ fn dynamic_executables_run_eagerly_and_lazily_bound() {
         let (opd, opd_size) = t.section(exe, ".opd").expect(".opd");
         for tag in ["INIT", "FINI"] {
             let value = t.dynamic_tag(exe, tag).expect(tag);
-            assert!(
-                (opd..opd + opd_size).contains(&value),
-                "{exe}: DT_{tag} is not a descriptor"
-            );
+            assert!((opd..opd + opd_size).contains(&value), "{exe}: DT_{tag} is not a descriptor");
         }
         // `.plt` holds a descriptor per import after the reserved one.
         let (_, got_plt) = t.section(exe, ".plt").expect(".plt");
-        let slots = symbolic_relocations(&t, exe)
-            .iter()
-            .filter(|r| r.starts_with("R_PPC64_JMP_SLOT"))
-            .count() as u64;
+        let slots = symbolic_relocations(&t, exe).iter().filter(|r| r.starts_with("R_PPC64_JMP_SLOT")).count() as u64;
         assert!(got_plt >= 24 * (slots + 1), "{exe}: .plt too small");
     }
     let (out, code) = t.run("lazy", &[("LD_BIND_NOT", "1")]);
@@ -313,11 +284,7 @@ fn shared_libraries_tls_and_ifuncs_pair_with_gnu_ld() {
         ("lazy", "l", &["-no-pie", "-Wl,-z,lazy"][..]),
         ("with_gnu_lib", "g", &["-pie"][..]),
     ] {
-        t.cc(&[
-            &["-O2", "main.c", "-o", exe, &format!("-l{lib}"), "-lpthread"],
-            flags,
-        ]
-        .concat());
+        t.cc(&[&["-O2", "main.c", "-o", exe, &format!("-l{lib}"), "-lpthread"], flags].concat());
         t.expect(exe, MAIN_OUT);
         assert!(
             symbolic_relocations(&t, exe).contains(&"R_PPC64_TPREL64 lib_tls".to_string()),
@@ -326,39 +293,18 @@ fn shared_libraries_tls_and_ifuncs_pair_with_gnu_ld() {
     }
     t.gnu(&["-O2", "main.c", "-o", "gnu_exe", "-ll", "-lpthread"]);
     t.expect("gnu_exe", MAIN_OUT);
-    t.gnu(&[
-        "-O2",
-        "-pie",
-        "main.c",
-        "-o",
-        "gnu_exe_g",
-        "-lg",
-        "-lpthread",
-    ]);
+    t.gnu(&["-O2", "-pie", "main.c", "-o", "gnu_exe_g", "-lg", "-lpthread"]);
     assert_eq!(
         symbolic_relocations(&t, "with_gnu_lib"),
         symbolic_relocations(&t, "gnu_exe_g"),
         "the executable's dynamic relocations"
     );
 
-    t.cc(&[
-        "-O2",
-        "-fPIC",
-        "-static",
-        "main.c",
-        "lib.c",
-        "-o",
-        "static",
-        "-lpthread",
-    ]);
+    t.cc(&["-O2", "-fPIC", "-static", "main.c", "lib.c", "-o", "static", "-lpthread"]);
     t.expect("static", MAIN_OUT);
     let disassembly = t.view("objdump", &["-d"], "static");
     for function in ["<.lib_get>:", "<.lib_bump>:", "<.thread>:"] {
-        let body = disassembly
-            .split(function)
-            .nth(1)
-            .and_then(|rest| rest.split("\n\n").next())
-            .unwrap_or_default();
+        let body = disassembly.split(function).nth(1).and_then(|rest| rest.split("\n\n").next()).unwrap_or_default();
         assert!(!body.is_empty(), "{function} not found");
         assert!(!body.contains("__tls_get_addr"), "{function}:\n{body}");
         assert!(body.contains("r13"), "{function}:\n{body}");
@@ -377,11 +323,9 @@ fn ifuncs_resolve_in_static_pie_and_lazy_executables() {
         return;
     };
     t.write("ifunc.c", IFUNC);
-    for (exe, flags) in [
-        ("static", &["-static"][..]),
-        ("pie", &["-pie"][..]),
-        ("nopie_lazy", &["-no-pie", "-Wl,-z,lazy"][..]),
-    ] {
+    for (exe, flags) in
+        [("static", &["-static"][..]), ("pie", &["-pie"][..]), ("nopie_lazy", &["-no-pie", "-Wl,-z,lazy"][..])]
+    {
         t.cc(&[&["-O2", "ifunc.c", "-o", exe], flags].concat());
         t.expect(exe, "ifunc 41 41 41 1\n");
     }
@@ -415,16 +359,9 @@ int main(void) {
         ),
     );
     for (exe, flags) in [("savres", &[][..]), ("savres_static", &["-static"][..])] {
-        t.cc(&[
-            &["-Os", "-Wno-format-zero-length", "savres.c", "-o", exe],
-            flags,
-        ]
-        .concat());
+        t.cc(&[&["-Os", "-Wno-format-zero-length", "savres.c", "-o", exe], flags].concat());
         t.expect(exe, "savres -61238\n");
-        assert!(
-            t.readelf(&["-s"], exe).contains("_savegpr0_"),
-            "{exe}: the routines were not linked"
-        );
+        assert!(t.readelf(&["-s"], exe).contains("_savegpr0_"), "{exe}: the routines were not linked");
     }
     t.write("hello.c", HELLO);
     t.cc(&["-O2", "hello.c", "-o", "hello"]);
@@ -445,12 +382,7 @@ fn relocatable_output_links_again_with_bald_and_gnu_ld() {
     t.bald_ok(&["-r", "-o", "combined.o", "main.o", "lib.o"]);
     assert!(t.readelf(&["-h"], "combined.o").contains("abiv1"));
     let relocations = t.readelf(&["-r"], "combined.o");
-    for kind in [
-        "R_PPC64_TLSGD",
-        "R_PPC64_TLSLD",
-        "R_PPC64_TOC16_HA",
-        "R_PPC64_TOC",
-    ] {
+    for kind in ["R_PPC64_TLSGD", "R_PPC64_TLSLD", "R_PPC64_TOC16_HA", "R_PPC64_TOC"] {
         assert!(relocations.contains(kind), "-r dropped {kind}");
     }
     t.cc(&["combined.o", "-o", "from_r", "-lpthread"]);
@@ -494,11 +426,7 @@ int main(void) {
     let a = t.symbol("icf", "used_a").unwrap();
     let b = t.symbol("icf", "used_b").unwrap();
     assert_ne!(a, b, "each function keeps its descriptor");
-    assert_eq!(
-        read_u64(&t, "icf", a),
-        read_u64(&t, "icf", b),
-        "the identical code folded"
-    );
+    assert_eq!(read_u64(&t, "icf", a), read_u64(&t, "icf", b), "the identical code folded");
 }
 
 const EXC_CPP: &str = r#"
@@ -548,17 +476,11 @@ fn cxx_exceptions_unwind_across_a_library() {
     t.write("other.cpp", EXC_OTHER_CPP);
     t.write("dlib.cpp", DSO_LIB_CPP);
     t.write("dmain.cpp", DSO_MAIN_CPP);
-    cxx_object(
-        &t,
-        &headers,
-        &["-O2", "-ffunction-sections", "exc.cpp", "other.cpp"],
-    );
+    cxx_object(&t, &headers, &["-O2", "-ffunction-sections", "exc.cpp", "other.cpp"]);
     cxx_object(&t, &headers, &["-O2", "-fPIC", "dlib.cpp", "dmain.cpp"]);
-    for (exe, flags) in [
-        ("exc", &[][..]),
-        ("exc_pie", &["-pie"][..]),
-        ("exc_gc_icf", &["-Wl,--gc-sections", "-Wl,--icf=all"][..]),
-    ] {
+    for (exe, flags) in
+        [("exc", &[][..]), ("exc_pie", &["-pie"][..]), ("exc_gc_icf", &["-Wl,--gc-sections", "-Wl,--icf=all"][..])]
+    {
         t.cc(&[&["exc.o", "other.o", libstdcxx, "-o", exe], flags].concat());
         t.expect(exe, "score=4\n");
     }
@@ -598,15 +520,7 @@ fn interposition_and_copy_relocations() {
     );
     t.cc(&["-O2", "-fPIC", "-shared", "ilib.c", "-o", "libimain.so"]);
     t.cc(&["-O2", "-fPIC", "-shared", "ipre.c", "-o", "libipre.so"]);
-    t.cc(&[
-        "-O2",
-        "-no-pie",
-        "-Wl,-z,lazy",
-        "imain.c",
-        "-limain",
-        "-o",
-        "imain",
-    ]);
+    t.cc(&["-O2", "-no-pie", "-Wl,-z,lazy", "imain.c", "-limain", "-o", "imain"]);
     t.expect("imain", "r=60 42\n");
     assert!(symbolic_relocations(&t, "imain").contains(&"R_PPC64_COPY shared_val".to_string()));
     let preload = t.path("libipre.so");
@@ -624,10 +538,7 @@ fn range_extension_thunks_bridge_far_calls() {
     };
     t.write("hello.c", HELLO);
     t.cc(&["-O2", "-static", "hello.c", "-o", "near"]);
-    t.env = vec![(
-        "BALD_INTERNAL_TEST_AARCH64_BRANCH_RANGE",
-        (1 << 18).to_string(),
-    )];
+    t.env = vec![("BALD_INTERNAL_TEST_AARCH64_BRANCH_RANGE", (1 << 18).to_string())];
     t.cc(&["-O2", "-static", "hello.c", "-o", "far"]);
     t.expect("far", HELLO_OUT);
     let text = |exe: &str| t.section(exe, ".text").map(|(_, size)| size);
@@ -694,30 +605,10 @@ fn static_pie_relocates_itself_and_emit_relocs_keeps_relocations() {
         return;
     };
     t.write("spie.c", SPIE);
-    t.cc(&[
-        "-O2",
-        "-fPIE",
-        "-fno-stack-protector",
-        "-nostdlib",
-        "-c",
-        "spie.c",
-    ]);
-    t.bald_ok(&[
-        "-static",
-        "-pie",
-        "--no-dynamic-linker",
-        "-o",
-        "spie",
-        "spie.o",
-    ]);
-    assert!(
-        t.readelf(&["-h"], "spie")
-            .contains("DYN (Position-Independent")
-    );
-    let relative = t
-        .readelf(&["-r"], "spie")
-        .matches("R_PPC64_RELATIVE")
-        .count();
+    t.cc(&["-O2", "-fPIE", "-fno-stack-protector", "-nostdlib", "-c", "spie.c"]);
+    t.bald_ok(&["-static", "-pie", "--no-dynamic-linker", "-o", "spie", "spie.o"]);
+    assert!(t.readelf(&["-h"], "spie").contains("DYN (Position-Independent"));
+    let relative = t.readelf(&["-r"], "spie").matches("R_PPC64_RELATIVE").count();
     assert!(relative >= 5, "{relative} relative relocations");
     t.expect("spie", "static-pie ok\n");
 
@@ -745,9 +636,6 @@ fn elfv2_abi_headers_are_accepted_and_mixed_abis_are_refused() {
         let out = t.bald(&["-r", "-o", "out.o", inputs[0], inputs[1]]);
         assert!(!out.status.success());
         let stderr = String::from_utf8_lossy(&out.stderr);
-        assert!(
-            stderr.contains("incompatible") && stderr.contains("ABI"),
-            "{stderr}"
-        );
+        assert!(stderr.contains("incompatible") && stderr.contains("ABI"), "{stderr}");
     }
 }

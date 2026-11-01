@@ -42,12 +42,7 @@ pub fn prepare(
     mut allocate: impl FnMut(u32) -> Option<Table>,
     iat: impl FnMut(u128) -> Option<u32>,
 ) -> Result<Update, Miss> {
-    if view.bounds
-        != [
-            symbol_key(b"__RUNTIME_PSEUDO_RELOC_LIST__"),
-            symbol_key(b"__RUNTIME_PSEUDO_RELOC_LIST_END__"),
-        ]
-    {
+    if view.bounds != [symbol_key(b"__RUNTIME_PSEUDO_RELOC_LIST__"), symbol_key(b"__RUNTIME_PSEUDO_RELOC_LIST_END__")] {
         return Err(Miss::Ledger);
     }
     let mut used = view.table.used;
@@ -79,8 +74,7 @@ pub fn prepare(
     let next = View::parse(&ledger).ok_or(Miss::Ledger)?;
     let moved = (table.output, table.rva) != (view.table.output, view.table.rva);
     if moved {
-        let extent =
-            |t: Table| u64::from(t.rva)..u64::from(t.rva) + 12 + u64::from(t.capacity) * 12;
+        let extent = |t: Table| u64::from(t.rva)..u64::from(t.rva) + 12 + u64::from(t.capacity) * 12;
         let old = extent(view.table);
         let new = extent(table);
         if old.start < new.end && new.start < old.end {
@@ -99,14 +93,7 @@ pub fn prepare(
     } else {
         None
     };
-    Ok(Update::Replace(Plan {
-        previous: view.table,
-        table,
-        ledger,
-        bytes,
-        clear,
-        owned: view.owned,
-    }))
+    Ok(Update::Replace(Plan { previous: view.table, table, ledger, bytes, clear, owned: view.owned }))
 }
 
 impl Plan {
@@ -132,10 +119,7 @@ impl Plan {
                     if bit == 6 {
                         Resolved::Absolute(value)
                     } else {
-                        Resolved::Defined {
-                            rva: value,
-                            out: table.output,
-                        }
+                        Resolved::Defined { rva: value, out: table.output }
                     },
                 ));
             }

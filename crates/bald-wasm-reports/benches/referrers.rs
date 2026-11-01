@@ -16,16 +16,7 @@ fn main() {
     let iterations: usize = args[4].parse().unwrap();
     let mode = args.get(5).map(String::as_str).unwrap_or("build");
     let names: Vec<_> = (0..files)
-        .map(|i| {
-            format!(
-                "{}input-{i}.bc",
-                if shape == "long" {
-                    "directory/".repeat(30)
-                } else {
-                    String::new()
-                }
-            )
-        })
+        .map(|i| format!("{}input-{i}.bc", if shape == "long" { "directory/".repeat(30) } else { String::new() }))
         .collect();
     let symbols: Vec<Vec<(Cow<'_, [u8]>, u32)>> = (0..files)
         .map(|fi| {
@@ -52,34 +43,21 @@ fn main() {
                 .collect()
         })
         .collect();
-    let inputs: Vec<_> = names
-        .iter()
-        .zip(&symbols)
-        .map(|(n, s)| (n.as_str(), s.as_slice()))
-        .collect();
+    let inputs: Vec<_> = names.iter().zip(&symbols).map(|(n, s)| (n.as_str(), s.as_slice())).collect();
     let opts = Options::default();
     let queries = [
         "symbol_00000000_00000000".to_owned(),
-        format!(
-            "symbol_{:08x}_{:08x}",
-            files.saturating_sub(1),
-            count.saturating_sub(1)
-        ),
+        format!("symbol_{:08x}_{:08x}", files.saturating_sub(1), count.saturating_sub(1)),
         "absent".to_owned(),
         "\u{fffd}\0".to_owned(),
     ];
     let mut cached = Referrers::default();
-    let outputs: Vec<_> = queries
-        .iter()
-        .map(|q| cached.first(&[], &[], &inputs, &[], &opts, q))
-        .collect();
+    let outputs: Vec<_> = queries.iter().map(|q| cached.first(&[], &[], &inputs, &[], &opts, q)).collect();
     if let Some(path) = args.get(6) {
         std::fs::write(path, outputs.join("\n")).unwrap();
     }
-    let fingerprint = outputs
-        .iter()
-        .flat_map(|s| s.bytes())
-        .fold(0u64, |h, b| h.wrapping_mul(31).wrapping_add(u64::from(b)));
+    let fingerprint =
+        outputs.iter().flat_map(|s| s.bytes()).fold(0u64, |h, b| h.wrapping_mul(31).wrapping_add(u64::from(b)));
     let start = Instant::now();
     for i in 0..iterations {
         let query = black_box(&queries[i % queries.len()]);
@@ -89,8 +67,5 @@ fn main() {
             black_box(build(&inputs, &opts, query));
         }
     }
-    println!(
-        "{{\"ns\":{},\"fingerprint\":{fingerprint}}}",
-        start.elapsed().as_nanos()
-    );
+    println!("{{\"ns\":{},\"fingerprint\":{fingerprint}}}", start.elapsed().as_nanos());
 }

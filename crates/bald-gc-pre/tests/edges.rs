@@ -12,9 +12,6 @@ fn gc_edge_variants_round_trip_without_growing() {
 
     let merge = GcEdge::merge(SectionId::from_u32(29), MergeOffset(31));
     assert_eq!(merge.target(), GcEdgeTarget::Local(SectionId::from_u32(29)));
-    assert_eq!(
-        merge.merge_parts(),
-        Some((SectionId::from_u32(29), MergeOffset(31)))
-    );
+    assert_eq!(merge.merge_parts(), Some((SectionId::from_u32(29), MergeOffset(31))));
     assert_eq!(edge_words(&[merge]), &[merge.word()]);
 }

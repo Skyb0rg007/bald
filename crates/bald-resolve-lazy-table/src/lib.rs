@@ -40,10 +40,7 @@ pub struct EntryRef<'table> {
 }
 impl<'table> EntryRef<'table> {
     fn new(entry: &'table LazyEntry) -> Self {
-        Self {
-            ordinal: entry.ordinal,
-            marker: PhantomData,
-        }
+        Self { ordinal: entry.ordinal, marker: PhantomData }
     }
     #[inline]
     pub fn state(self, table: &'table LazyTable) -> &'table AtomicU8 {
@@ -67,26 +64,16 @@ impl<'table> EntryRef<'table> {
     #[inline]
     pub fn definition_state(self, table: &LazyTable) -> u8 {
         let pair = table.slots.state(self.ordinal.index());
-        pair.regular
-            .load(Ordering::Relaxed)
-            .max(pair.shared.load(Ordering::Relaxed))
+        pair.regular.load(Ordering::Relaxed).max(pair.shared.load(Ordering::Relaxed))
     }
     #[inline]
     pub fn state_and_members(self, table: &LazyTable) -> (u8, MemberIndex, Option<MemberIndex>) {
         let meta = table.slots.metadata(self.ordinal.index());
-        (
-            self.definition_state(table),
-            meta.any_member,
-            meta.real_member,
-        )
+        (self.definition_state(table), meta.any_member, meta.real_member)
     }
     #[inline]
     pub fn regular_state(self, table: &LazyTable) -> u8 {
-        table
-            .slots
-            .state(self.ordinal.index())
-            .regular
-            .load(Ordering::Relaxed)
+        table.slots.state(self.ordinal.index()).regular.load(Ordering::Relaxed)
     }
     #[inline(always)]
     pub fn prefetch(self, table: &LazyTable) {
@@ -106,10 +93,7 @@ impl<'table> EntryRef<'table> {
     }
     #[inline]
     pub fn as_match(self, table: &'table LazyTable) -> LazyMatch<'table> {
-        LazyMatch {
-            state: self.state(table),
-            member: table.slots.metadata(self.ordinal.index()).any_member,
-        }
+        LazyMatch { state: self.state(table), member: table.slots.metadata(self.ordinal.index()).any_member }
     }
 }
 const _: [(); 8] = [(); std::mem::size_of::<Option<EntryRef<'_>>>()];
@@ -148,9 +132,7 @@ impl LazyTable {
     }
     #[inline]
     pub fn may_query_common(&self, confirm: u64) -> bool {
-        self.queries
-            .as_ref()
-            .is_none_or(|q| q.may_contain_common(confirm))
+        self.queries.as_ref().is_none_or(|q| q.may_contain_common(confirm))
     }
     #[inline]
     pub fn definition_is_unused(&self, meta: &GsymMeta) -> bool {
@@ -163,9 +145,8 @@ impl LazyTable {
     }
     #[inline]
     fn probe(&self, hash: u64, confirm: u64, name_len: usize) -> Option<&LazyEntry> {
-        self.shards[(hash as usize) & self.shard_mask].find(confirm, |entry| {
-            same_name(entry.confirm, entry.name_len as usize, confirm, name_len)
-        })
+        self.shards[(hash as usize) & self.shard_mask]
+            .find(confirm, |entry| same_name(entry.confirm, entry.name_len as usize, confirm, name_len))
     }
     #[inline]
     pub fn may_contain(&self, hash: u64) -> bool {
@@ -181,8 +162,7 @@ impl LazyTable {
         if !self.may_contain(hash) {
             return None;
         }
-        self.probe(hash, confirm, name_len)
-            .map(|entry| EntryRef::new(entry).as_match(self))
+        self.probe(hash, confirm, name_len).map(|entry| EntryRef::new(entry).as_match(self))
     }
     #[inline]
     pub fn entry(&self, hash: u64, confirm: u64, name_len: usize) -> Option<EntryRef<'_>> {
@@ -193,8 +173,7 @@ impl LazyTable {
     }
     #[inline]
     pub fn find_name(&self, keys: &NameHashKeys, name: &[u8]) -> Option<LazyMatch<'_>> {
-        self.entry_by_name(keys, name)
-            .map(|entry| entry.as_match(self))
+        self.entry_by_name(keys, name).map(|entry| entry.as_match(self))
     }
     #[inline]
     pub fn entry_by_name(&self, keys: &NameHashKeys, name: &[u8]) -> Option<EntryRef<'_>> {
@@ -203,8 +182,7 @@ impl LazyTable {
         if !self.may_contain(hash) {
             return None;
         }
-        self.probe(hash, name_confirm(keys, name), name.len())
-            .map(EntryRef::new)
+        self.probe(hash, name_confirm(keys, name), name.len()).map(EntryRef::new)
     }
     pub fn skip_backward(&mut self) {
         self.order.skip_backward();
@@ -253,12 +231,7 @@ impl LazyTable {
 
     /// Visit the member identifying every possible provider archive.
     pub fn for_each_provider(&self, entry: EntryRef<'_>, mut visit: impl FnMut(usize)) {
-        visit(
-            self.slots
-                .metadata(entry.ordinal.index())
-                .any_member
-                .index(),
-        );
+        visit(self.slots.metadata(entry.ordinal.index()).any_member.index());
         if let Some(providers) = self.providers.get(&entry.key()) {
             for provider in providers {
                 visit(provider.member.index());
@@ -290,8 +263,7 @@ impl LazyTable {
         name_len: usize,
     ) -> Option<(u8, MemberIndex, Option<MemberIndex>)> {
         // Drain work is hit-heavy; a Bloom check only adds a load here.
-        self.probe(hash, confirm, name_len)
-            .map(|entry| EntryRef::new(entry).state_and_members(self))
+        self.probe(hash, confirm, name_len).map(|entry| EntryRef::new(entry).state_and_members(self))
     }
 }
 
@@ -301,19 +273,10 @@ pub fn build_lazy_table<'link, T: ExtractionInput<'link>>(
     files: &[T],
     lazy_metadata: &[(&'link [GsymMeta], usize)],
 ) -> LazyTable {
-    build_lazy_table_query(
-        keys,
-        files,
-        lazy_metadata,
-        None::<fn() -> Option<NameQueries>>,
-    )
+    build_lazy_table_query(keys, files, lazy_metadata, None::<fn() -> Option<NameQueries>>)
 }
 
-pub fn build_lazy_table_query<
-    'link,
-    T: ExtractionInput<'link>,
-    F: FnOnce() -> Option<NameQueries>,
->(
+pub fn build_lazy_table_query<'link, T: ExtractionInput<'link>, F: FnOnce() -> Option<NameQueries>>(
     keys: &NameHashKeys,
     files: &[T],
     lazy_metadata: &[(&'link [GsymMeta], usize)],
@@ -323,11 +286,7 @@ pub fn build_lazy_table_query<
 }
 
 /// Compatibility entry point with explicit personality after the query factory.
-pub fn build_lazy_table_query_for_driver<
-    'link,
-    T: ExtractionInput<'link>,
-    F: FnOnce() -> Option<NameQueries>,
->(
+pub fn build_lazy_table_query_for_driver<'link, T: ExtractionInput<'link>, F: FnOnce() -> Option<NameQueries>>(
     keys: &NameHashKeys,
     files: &[T],
     lazy_metadata: &[(&'link [GsymMeta], usize)],
@@ -338,11 +297,7 @@ pub fn build_lazy_table_query_for_driver<
 }
 
 /// LLD's COMMON upgrade candidates include global function definitions.
-pub fn build_lazy_table_query_for<
-    'link,
-    T: ExtractionInput<'link>,
-    F: FnOnce() -> Option<NameQueries>,
->(
+pub fn build_lazy_table_query_for<'link, T: ExtractionInput<'link>, F: FnOnce() -> Option<NameQueries>>(
     keys: &NameHashKeys,
     files: &[T],
     lazy_metadata: &[(&'link [GsymMeta], usize)],
@@ -355,34 +310,16 @@ pub fn build_lazy_table_query_for<
     let definitions = lazy_metadata.iter().map(|(_, count)| *count).sum();
     // Twice the workers in shards: with NSHARDS / 2 (8), the table took 3 ms
     // with eight of Godot's 24 workers busy.
-    let wide = (rayon::current_num_threads() * 2)
-        .next_power_of_two()
-        .clamp(NSHARDS / 2, 128);
+    let wide = (rayon::current_num_threads() * 2).next_power_of_two().clamp(NSHARDS / 2, 128);
     let shards = bald_performance_policy::extraction::PRODUCTION.lazy_shards(definitions, wide);
     if shards == 1 {
         build_table::<T, false, false>(keys, files, lazy_metadata, definitions, 1, order, None)
     } else {
         let queries = queries.and_then(|make| make());
         if queries.is_some() {
-            build_table::<T, true, true>(
-                keys,
-                files,
-                lazy_metadata,
-                definitions,
-                shards,
-                order,
-                queries,
-            )
+            build_table::<T, true, true>(keys, files, lazy_metadata, definitions, shards, order, queries)
         } else {
-            build_table::<T, true, false>(
-                keys,
-                files,
-                lazy_metadata,
-                definitions,
-                shards,
-                order,
-                None,
-            )
+            build_table::<T, true, false>(keys, files, lazy_metadata, definitions, shards, order, None)
         }
     }
 }
@@ -416,13 +353,11 @@ fn build_table<'link, T: ExtractionInput<'link>, const PARTITION: bool, const FI
     };
     let capacities: Vec<usize> = (0..shard_count)
         .into_par_iter()
-        .map(|shard| {
-            if PARTITION {
-                routes.iter().map(|route| route.shard(shard).len()).sum()
-            } else {
-                definition_count
-            }
-        })
+        .map(
+            |shard| {
+                if PARTITION { routes.iter().map(|route| route.shard(shard).len()).sum() } else { definition_count }
+            },
+        )
         .collect();
     let mut slots: Slots<ProviderMetadata> = Slots::new(capacities.iter().sum());
     let shards = slots
@@ -431,23 +366,15 @@ fn build_table<'link, T: ExtractionInput<'link>, const PARTITION: bool, const FI
         .enumerate()
         .map(|(shard, (start, metadata_slots))| {
             let mut used = 0;
-            let reserve = if FILTER {
-                capacities[shard] + 1
-            } else {
-                definition_count / shard_count + 1
-            };
+            let reserve = if FILTER { capacities[shard] + 1 } else { definition_count / shard_count + 1 };
             let mut table = hashbrown::HashTable::with_capacity(reserve);
             // `foo@@V` definitions, (file, symbol, strong): rare.
             let mut versioned = Vec::new();
             // Names more than one archive provides: rare too.
             let mut providers = FxHashMap::default();
-            let mut ahead =
-                PARTITION.then(|| DefinitionLookahead::new(files, lazy_metadata, &routes, shard));
+            let mut ahead = PARTITION.then(|| DefinitionLookahead::new(files, lazy_metadata, &routes, shard));
             for (file_index, &(metadata, _)) in lazy_metadata.iter().enumerate() {
-                let ExtractionView::Summary {
-                    syms, lazy: true, ..
-                } = files[file_index].extraction_view()
-                else {
+                let ExtractionView::Summary { syms, lazy: true, .. } = files[file_index].extraction_view() else {
                     continue;
                 };
                 let indices = PARTITION.then(|| routes[file_index].shard(shard));
@@ -468,8 +395,7 @@ fn build_table<'link, T: ExtractionInput<'link>, const PARTITION: bool, const FI
                             LazySym::StrongDef(_) => true,
                         }
                     };
-                    let real = (real
-                        || !order.is_lld() && meta.flags & GsymMeta::GCC_IR_DEFINITION != 0)
+                    let real = (real || !order.is_lld() && meta.flags & GsymMeta::GCC_IR_DEFINITION != 0)
                         && (order.is_lld() || meta.flags & GsymMeta::NON_DATA_DEFINITION == 0);
                     if meta.flags & GsymMeta::DEFAULT_VERSION != 0 {
                         versioned.push((file_index, index, real));
@@ -484,51 +410,32 @@ fn build_table<'link, T: ExtractionInput<'link>, const PARTITION: bool, const FI
                     match table.entry(
                         meta.c,
                         |entry: &LazyEntry| {
-                            same_name(
-                                entry.confirm,
-                                entry.name_len as usize,
-                                meta.c,
-                                meta.len as usize,
-                            )
+                            same_name(entry.confirm, entry.name_len as usize, meta.c, meta.len as usize)
                         },
                         |entry| entry.confirm,
                     ) {
                         hashbrown::hash_table::Entry::Occupied(mut occupied) => {
                             let entry = occupied.get_mut();
-                            let provider = metadata_slots[entry.ordinal.index() - start]
-                                .as_mut()
-                                .unwrap();
+                            let provider = metadata_slots[entry.ordinal.index() - start].as_mut().unwrap();
                             if real && provider.real_member.is_none() {
                                 provider.real_member =
                                     // SAFETY: extraction checked all compact file indexes.
                                     Some(unsafe { MemberIndex::from_usize_unchecked(file_index) });
                             }
                             if entry.ordinal.multi() || provider.any_member.index() < archive {
-                                note_provider(
-                                    &order,
-                                    &mut providers,
-                                    entry,
-                                    provider,
-                                    file_index,
-                                    real,
-                                );
+                                note_provider(&order, &mut providers, entry, provider, file_index, real);
                             } else {
-                                entry.ordinal = entry
-                                    .ordinal
-                                    .with_flags(false, provider.any_member.index() != file_index);
+                                entry.ordinal =
+                                    entry.ordinal.with_flags(false, provider.any_member.index() != file_index);
                             }
                         }
                         hashbrown::hash_table::Entry::Vacant(vacant) => {
                             metadata_slots[used] = Some(ProviderMetadata {
                                 /* SAFETY: extraction checked all compact file indexes. */
-                                any_member: unsafe {
-                                    MemberIndex::from_usize_unchecked(file_index)
-                                },
+                                any_member: unsafe { MemberIndex::from_usize_unchecked(file_index) },
                                 real_member: real
                                     // SAFETY: extraction checked all compact file indexes.
-                                    .then(|| unsafe {
-                                        MemberIndex::from_usize_unchecked(file_index)
-                                    }),
+                                    .then(|| unsafe { MemberIndex::from_usize_unchecked(file_index) }),
                             });
                             vacant.insert(LazyEntry {
                                 confirm: meta.c,
@@ -549,32 +456,17 @@ fn build_table<'link, T: ExtractionInput<'link>, const PARTITION: bool, const FI
     let mut versioned: Vec<_> = versioned.into_iter().flatten().collect();
     if !versioned.is_empty() {
         versioned.sort_unstable();
-        add_default_version_aliases(
-            keys,
-            files,
-            &versioned,
-            &mut shards,
-            &bloom,
-            &mut slots,
-            (&order, &mut providers),
-        );
+        add_default_version_aliases(keys, files, &versioned, &mut shards, &bloom, &mut slots, (&order, &mut providers));
     }
     // Entries stay where they are from here on: key the lists by them.
     let providers = (shards.iter().zip(providers))
         .flat_map(|(shard, providers)| {
-            providers
-                .into_iter()
-                .filter_map(|((confirm, name_len), list)| {
-                    let entry = shard.find(confirm, |entry| {
-                        same_name(
-                            entry.confirm,
-                            entry.name_len as usize,
-                            confirm,
-                            name_len as usize,
-                        )
-                    })?;
-                    Some((EntryRef::new(entry).key(), list.into_boxed_slice()))
-                })
+            providers.into_iter().filter_map(|((confirm, name_len), list)| {
+                let entry = shard.find(confirm, |entry| {
+                    same_name(entry.confirm, entry.name_len as usize, confirm, name_len as usize)
+                })?;
+                Some((EntryRef::new(entry).key(), list.into_boxed_slice()))
+            })
         })
         .collect();
     let mut table = LazyTable {
@@ -591,17 +483,14 @@ fn build_table<'link, T: ExtractionInput<'link>, const PARTITION: bool, const FI
         let ExtractionView::Summary { syms, .. } = files[file_index].extraction_view() else {
             continue;
         };
-        let (LazySym::Def(name) | LazySym::StrongDef(name) | LazySym::Common(name)) = syms[index]
-        else {
+        let (LazySym::Def(name) | LazySym::StrongDef(name) | LazySym::Common(name)) = syms[index] else {
             continue;
         };
         let Some(at) = name.windows(2).position(|p| p == b"@@") else {
             continue;
         };
-        if let (Some(version), Some(plain)) = (
-            table.entry_by_name(keys, name),
-            table.entry_by_name(keys, &name[..at]),
-        ) {
+        if let (Some(version), Some(plain)) = (table.entry_by_name(keys, name), table.entry_by_name(keys, &name[..at]))
+        {
             table.default_plain.insert(version.key(), plain.ordinal);
         }
     }
@@ -646,8 +535,7 @@ fn add_default_version_aliases<'link, T: ExtractionInput<'link>>(
         let ExtractionView::Summary { syms, .. } = files[file_index].extraction_view() else {
             continue;
         };
-        let (LazySym::Def(name) | LazySym::StrongDef(name) | LazySym::Common(name)) = syms[index]
-        else {
+        let (LazySym::Def(name) | LazySym::StrongDef(name) | LazySym::Common(name)) = syms[index] else {
             continue;
         };
         let Some(at) = bald_byte_search::find(b'@', name) else {
@@ -655,10 +543,7 @@ fn add_default_version_aliases<'link, T: ExtractionInput<'link>>(
         };
         let mut single = name.to_vec();
         single.remove(at);
-        for alias in [&name[..at], single.as_slice()]
-            .into_iter()
-            .take(if order.is_lld() { 1 } else { 2 })
-        {
+        for alias in [&name[..at], single.as_slice()].into_iter().take(if order.is_lld() { 1 } else { 2 }) {
             let (hash, confirm) = (name_hash(alias), name_confirm(keys, alias));
             let (word, bit) = LazyTable::bloom_slot(hash);
             bloom[word].fetch_or(bit, Ordering::Relaxed);
@@ -675,10 +560,7 @@ fn add_default_version_aliases<'link, T: ExtractionInput<'link>>(
                         confirm,
                         name_len: alias.len() as u32,
                         ordinal: NameOrdinal::new(
-                            slots.push(ProviderMetadata {
-                                any_member: member,
-                                real_member: real.then_some(member),
-                            }),
+                            slots.push(ProviderMetadata { any_member: member, real_member: real.then_some(member) }),
                             false,
                             false,
                         )
@@ -690,12 +572,7 @@ fn add_default_version_aliases<'link, T: ExtractionInput<'link>>(
                     let index = entry.ordinal.index();
                     let list = providers[shard]
                         .entry((confirm, alias.len() as u32))
-                        .or_insert_with(|| {
-                            vec![bald_resolve_lazy_providers::first(
-                                order,
-                                *slots.metadata(index),
-                            )]
-                        });
+                        .or_insert_with(|| vec![bald_resolve_lazy_providers::first(order, *slots.metadata(index))]);
                     let duplicate = bald_resolve_lazy_providers::insert(order, list, member, real);
                     slots.set_metadata(index, bald_resolve_lazy_providers::metadata(list));
                     entry.ordinal = entry.ordinal.with_flags(list.len() > 1, duplicate);
@@ -717,13 +594,7 @@ mod tests {
     }
     impl<'a> ExtractionInput<'a> for Input<'a> {
         fn extraction_view(&self) -> ExtractionView<'_, 'a> {
-            ExtractionView::Summary {
-                name: self.name,
-                data: &[],
-                syms: self.syms,
-                meta: self.meta,
-                lazy: true,
-            }
+            ExtractionView::Summary { name: self.name, data: &[], syms: self.syms, meta: self.meta, lazy: true }
         }
         fn archive_name_len(&self) -> u32 {
             self.name.find('(').unwrap_or(0) as u32
@@ -743,12 +614,7 @@ mod tests {
                     | LazySym::StrongUndef(n)
                     | LazySym::WeakUndef(n) => *n,
                 };
-                GsymMeta {
-                    len: name.len() as u32,
-                    flags: 0,
-                    h: name_hash(name),
-                    c: name_confirm(keys, name),
-                }
+                GsymMeta { len: name.len() as u32, flags: 0, h: name_hash(name), c: name_confirm(keys, name) }
             })
             .collect()
     }
@@ -761,11 +627,7 @@ mod tests {
     fn references_pick_the_provider_the_archive_scan_reaches_first() {
         let keys = bald_input_name::NameHashContext::default();
         let x = |strong: bool| {
-            if strong {
-                LazySym::StrongDef(b"x")
-            } else {
-                LazySym::Def(b"x")
-            }
+            if strong { LazySym::StrongDef(b"x") } else { LazySym::Def(b"x") }
         };
         let members = [
             ("a.a(0.o)", 2, vec![x(false)]),
@@ -775,19 +637,11 @@ mod tests {
             ("c.a(4.o)", 6, vec![x(true)]),
             ("d.o", 8, vec![LazySym::StrongUndef(b"x")]),
         ];
-        let metas: Vec<_> = members
-            .iter()
-            .map(|(_, _, syms)| metadata(keys.keys(), syms))
-            .collect();
+        let metas: Vec<_> = members.iter().map(|(_, _, syms)| metadata(keys.keys(), syms)).collect();
         let files: Vec<_> = members
             .iter()
             .zip(&metas)
-            .map(|((name, rank, syms), meta)| Input {
-                syms,
-                meta,
-                name,
-                rank: *rank,
-            })
+            .map(|((name, rank, syms), meta)| Input { syms, meta, name, rank: *rank })
             .collect();
         let meta: Vec<_> = metas.iter().map(|meta| (meta.as_slice(), 1)).collect();
         for shards in [1, 8] {
@@ -803,10 +657,7 @@ mod tests {
             assert_eq!(table.providers[&entry.key()].len(), 2);
             let pick = |referrer: usize| table.pick(entry, referrer).index();
             let strong = |referrer: usize| table.pick_strong(entry, referrer).unwrap().index();
-            assert_eq!(
-                (pick(0), pick(1), pick(2), pick(3), pick(4)),
-                (0, 0, 3, 3, 3)
-            );
+            assert_eq!((pick(0), pick(1), pick(2), pick(3), pick(4)), (0, 0, 3, 3, 3));
             assert_eq!((strong(1), strong(2), strong(4)), (1, 4, 4));
             // Nothing after d.o provides x: lld's choice.
             assert_eq!((pick(5), strong(5)), (0, 1));
@@ -817,11 +668,7 @@ mod tests {
     fn direct_and_partitioned_tables_preserve_first_member_and_strong_upgrade() {
         let keys = bald_input_name::NameHashContext::default();
         let syms = [
-            vec![
-                LazySym::Def(b"x"),
-                LazySym::Common(b"y"),
-                LazySym::WeakUndef(b"z"),
-            ],
+            vec![LazySym::Def(b"x"), LazySym::Common(b"y"), LazySym::WeakUndef(b"z")],
             vec![LazySym::StrongDef(b"x"), LazySym::StrongDef(b"y")],
             vec![LazySym::StrongDef(b"x"), LazySym::StrongUndef(b"z")],
         ];
@@ -847,44 +694,15 @@ mod tests {
                     .collect()
             })
             .collect();
-        let files: Vec<_> = syms
-            .iter()
-            .zip(&metadata)
-            .map(|(syms, meta)| Input {
-                syms,
-                meta,
-                name: "test",
-                rank: 0,
-            })
-            .collect();
-        let meta: Vec<_> = metadata
-            .iter()
-            .zip([2, 2, 1])
-            .map(|(meta, count)| (meta.as_slice(), count))
-            .collect();
-        let direct = build_table::<_, false, false>(
-            keys.keys(),
-            &files,
-            &meta,
-            5,
-            1,
-            ScanOrder::new(&files),
-            None,
-        );
-        let partitioned = build_table::<_, true, false>(
-            keys.keys(),
-            &files,
-            &meta,
-            5,
-            8,
-            ScanOrder::new(&files),
-            None,
-        );
+        let files: Vec<_> =
+            syms.iter().zip(&metadata).map(|(syms, meta)| Input { syms, meta, name: "test", rank: 0 }).collect();
+        let meta: Vec<_> = metadata.iter().zip([2, 2, 1]).map(|(meta, count)| (meta.as_slice(), count)).collect();
+        let direct = build_table::<_, false, false>(keys.keys(), &files, &meta, 5, 1, ScanOrder::new(&files), None);
+        let partitioned = build_table::<_, true, false>(keys.keys(), &files, &meta, 5, 8, ScanOrder::new(&files), None);
         for table in [&direct, &partitioned] {
             for name in [b"x".as_slice(), b"y"] {
-                let (state, any, real) = table
-                    .state_and_members(name_hash(name), name_confirm(keys.keys(), name), name.len())
-                    .unwrap();
+                let (state, any, real) =
+                    table.state_and_members(name_hash(name), name_confirm(keys.keys(), name), name.len()).unwrap();
                 assert_eq!(state, NO_DEF);
                 assert_eq!(any.index(), 0);
                 assert_eq!(real.unwrap().index(), 1);
@@ -899,60 +717,25 @@ mod tests {
         let context = bald_input_name::NameHashContext::default();
         let keys = context.keys();
         let names: Vec<_> = (0..512).map(|i| format!("name{i}@@V")).collect();
-        let symbols: Vec<_> = names
-            .iter()
-            .map(|n| LazySym::StrongDef(n.as_bytes()))
-            .collect();
+        let symbols: Vec<_> = names.iter().map(|n| LazySym::StrongDef(n.as_bytes())).collect();
         let mut meta = metadata(keys, &symbols);
         for row in &mut meta {
             row.flags |= GsymMeta::DEFAULT_VERSION;
         }
         let files = [
-            Input {
-                syms: &symbols,
-                meta: &meta,
-                name: "a.a(x)",
-                rank: 1,
-            },
-            Input {
-                syms: &symbols,
-                meta: &meta,
-                name: "b.a(x)",
-                rank: 2,
-            },
+            Input { syms: &symbols, meta: &meta, name: "a.a(x)", rank: 1 },
+            Input { syms: &symbols, meta: &meta, name: "b.a(x)", rank: 2 },
         ];
         let lazy_meta = [(&meta[..], symbols.len()), (&meta[..], symbols.len())];
         for shards in [1, 8] {
             let table = if shards == 1 {
-                build_table::<_, false, false>(
-                    keys,
-                    &files,
-                    &lazy_meta,
-                    1024,
-                    1,
-                    ScanOrder::new(&files),
-                    None,
-                )
+                build_table::<_, false, false>(keys, &files, &lazy_meta, 1024, 1, ScanOrder::new(&files), None)
             } else {
-                build_table::<_, true, false>(
-                    keys,
-                    &files,
-                    &lazy_meta,
-                    1024,
-                    8,
-                    ScanOrder::new(&files),
-                    None,
-                )
+                build_table::<_, true, false>(keys, &files, &lazy_meta, 1024, 8, ScanOrder::new(&files), None)
             };
             let aliases: Vec<_> = names
                 .iter()
-                .flat_map(|n| {
-                    [
-                        n.clone(),
-                        n.replace("@@", "@"),
-                        n.split('@').next().unwrap().to_owned(),
-                    ]
-                })
+                .flat_map(|n| [n.clone(), n.replace("@@", "@"), n.split('@').next().unwrap().to_owned()])
                 .collect();
             let mut keys_seen = std::collections::HashSet::new();
             let ids: Vec<_> = aliases
@@ -962,9 +745,7 @@ mod tests {
                     let entry = table.entry_by_name(keys, name.as_bytes()).unwrap();
                     assert!(keys_seen.insert(entry.key()));
                     entry.state(&table).store((i % 4) as u8, Ordering::Relaxed);
-                    entry
-                        .shared_state(&table)
-                        .store((i % 3) as u8, Ordering::Relaxed);
+                    entry.shared_state(&table).store((i % 3) as u8, Ordering::Relaxed);
                     assert!(entry.multi());
                     assert_eq!(table.providers[&entry.key()].len(), 2);
                     assert_eq!(table.pick(entry, 1).index(), 1);
@@ -976,23 +757,14 @@ mod tests {
                 let entry = moved.entry_by_name(keys, name.as_bytes()).unwrap();
                 assert_eq!(entry.key(), ids[i]);
                 assert_eq!(entry.regular_state(&moved), (i % 4) as u8);
-                assert_eq!(
-                    entry.definition_state(&moved),
-                    ((i % 4) as u8).max((i % 3) as u8)
-                );
+                assert_eq!(entry.definition_state(&moved), ((i % 4) as u8).max((i % 3) as u8));
                 let hit = entry.as_match(&moved);
                 assert_eq!(hit.member.index(), 0);
                 assert_eq!(hit.state.load(Ordering::Relaxed), (i % 4) as u8);
             }
             moved.reset_states();
             for name in &aliases {
-                assert_eq!(
-                    moved
-                        .entry_by_name(keys, name.as_bytes())
-                        .unwrap()
-                        .definition_state(&moved),
-                    0
-                );
+                assert_eq!(moved.entry_by_name(keys, name.as_bytes()).unwrap().definition_state(&moved), 0);
             }
         }
     }

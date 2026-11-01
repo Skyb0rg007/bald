@@ -18,11 +18,7 @@ fn plain_edits_then_general_placement_keep_state_and_coordinates_current() {
                 "anchor.s",
                 &format!(
                     ".text\n.globl _anchor\n_anchor: ret\n{}\n.subsections_via_symbols\n",
-                    if extra {
-                        ".globl _added\n_added: ret"
-                    } else {
-                        ""
-                    }
+                    if extra { ".globl _added\n_added: ret" } else { "" }
                 ),
             )
         };
@@ -34,8 +30,11 @@ fn plain_edits_then_general_placement_keep_state_and_coordinates_current() {
             } else {
                 format!(".fill {size},1,{value}\n")
             };
-            let object = t.cc_for("arm64-apple-macos11", "payload.s", &format!(
-                ".data\n.globl _payload\n_payload: .quad _anchor\n{bytes}.subsections_via_symbols\n"));
+            let object = t.cc_for(
+                "arm64-apple-macos11",
+                "payload.s",
+                &format!(".data\n.globl _payload\n_payload: .quad _anchor\n{bytes}.subsections_via_symbols\n"),
+            );
             if archive {
                 let _ = std::fs::remove_file(t.path("inputs.a"));
                 t.archive("inputs.a", &[&object])
@@ -68,14 +67,7 @@ fn plain_edits_then_general_placement_keep_state_and_coordinates_current() {
                 .arg(input)
                 .arg("-o")
                 .arg(t.path(if cold { "fresh/out" } else { "out" }))
-                .env(
-                    "BALD_CACHE",
-                    if cold {
-                        "0".into()
-                    } else {
-                        t.path("cache").into_os_string()
-                    },
-                )
+                .env("BALD_CACHE", if cold { "0".into() } else { t.path("cache").into_os_string() })
                 .output()
                 .unwrap();
             assert_success(&result, "incremental plain link");
@@ -94,24 +86,14 @@ fn plain_edits_then_general_placement_keep_state_and_coordinates_current() {
             assert!(link(false, &input).contains("null-link:"));
             let patched = std::fs::read(t.path("out")).unwrap();
             link(true, &input);
-            assert!(
-                patched == std::fs::read(t.path("fresh/out")).unwrap(),
-                "plain output differs from cold"
-            );
+            assert!(patched == std::fs::read(t.path("fresh/out")).unwrap(), "plain output differs from cold");
         }
         // A structural edit to a different object still reads the refreshed state.
         anchor(true);
         let log = link(false, &input);
-        assert!(
-            log.contains("patch-link:") && !log.contains("patch-plain:"),
-            "{log}"
-        );
+        assert!(log.contains("patch-link:") && !log.contains("patch-plain:"), "{log}");
         let bytes = std::fs::read(t.path("out")).unwrap();
-        assert!(
-            symbol_table(&bytes)
-                .iter()
-                .any(|symbol| symbol.name == "_added")
-        );
+        assert!(symbol_table(&bytes).iter().any(|symbol| symbol.name == "_added"));
         let input = stage(5, true);
         let log = link(false, &input);
         assert!(!log.contains("patch-plain:"), "{log}");
@@ -119,17 +101,10 @@ fn plain_edits_then_general_placement_keep_state_and_coordinates_current() {
         let payload = |name| {
             let bytes = std::fs::read(t.path(name)).unwrap();
             let symbols = symbol_table(&bytes);
-            let addr = symbols
-                .iter()
-                .find(|symbol| symbol.name == "_payload")
-                .unwrap()
-                .n_value;
+            let addr = symbols.iter().find(|symbol| symbol.name == "_payload").unwrap().n_value;
             read_at_vmaddr(&bytes, addr + 8, 17 << 20).unwrap().to_vec()
         };
-        assert!(
-            payload("out") == payload("fresh/out"),
-            "payload differs from cold"
-        );
+        assert!(payload("out") == payload("fresh/out"), "payload differs from cold");
         // Corrupt state cannot be refreshed by the plain route.
         let mut state = std::fs::read(t.path("cache.macho-incremental")).unwrap();
         state[24] ^= 1;
@@ -185,14 +160,7 @@ fn oversized_structural_growth_declines_before_patch_loading_but_small_growth_pa
                 .arg(input)
                 .arg("-o")
                 .arg(t.path(if cold { "fresh/out" } else { "out" }))
-                .env(
-                    "BALD_CACHE",
-                    if cold {
-                        "0".into()
-                    } else {
-                        t.path("cache").into_os_string()
-                    },
-                )
+                .env("BALD_CACHE", if cold { "0".into() } else { t.path("cache").into_os_string() })
                 .output()
                 .unwrap();
             assert_success(&result, "incremental growth link");
@@ -203,14 +171,8 @@ fn oversized_structural_growth_declines_before_patch_loading_but_small_growth_pa
         let input = stage(16, 2);
         let log = link(false, &input);
         if size > 16 << 20 {
-            assert!(
-                log.contains("changed inputs are not safely patchable"),
-                "{log}"
-            );
-            assert!(
-                !log.contains("patch-load:") && !log.contains("patch-link:"),
-                "{log}"
-            );
+            assert!(log.contains("changed inputs are not safely patchable"), "{log}");
+            assert!(!log.contains("patch-load:") && !log.contains("patch-link:"), "{log}");
         } else {
             assert!(log.contains("patch-link:"), "{log}");
         }
@@ -220,11 +182,7 @@ fn oversized_structural_growth_declines_before_patch_loading_but_small_growth_pa
             } else {
                 // General placement retains existing reserves and addresses.
                 let payload = |bytes: &[u8]| {
-                    let addr = symbol_table(bytes)
-                        .iter()
-                        .find(|symbol| symbol.name == "_payload")
-                        .unwrap()
-                        .n_value;
+                    let addr = symbol_table(bytes).iter().find(|symbol| symbol.name == "_payload").unwrap().n_value;
                     read_at_vmaddr(bytes, addr, size + 16).unwrap()
                 };
                 assert_eq!(payload(expected), payload(actual));
@@ -248,17 +206,9 @@ fn oversized_structural_growth_declines_before_patch_loading_but_small_growth_pa
             // The plain proof includes the complete input length, including
             // trailing padding; this still takes the early policy refusal.
             use std::io::Write as _;
-            std::fs::OpenOptions::new()
-                .append(true)
-                .open(&input)
-                .unwrap()
-                .write_all(&[0; 16])
-                .unwrap();
+            std::fs::OpenOptions::new().append(true).open(&input).unwrap().write_all(&[0; 16]).unwrap();
             let log = link(false, &input);
-            assert!(
-                log.contains("changed inputs are not safely patchable"),
-                "{log}"
-            );
+            assert!(log.contains("changed inputs are not safely patchable"), "{log}");
             assert!(!log.contains("patch-load:"), "{log}");
         }
     }

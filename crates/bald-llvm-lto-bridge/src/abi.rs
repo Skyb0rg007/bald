@@ -10,30 +10,19 @@ pub struct Array<T> {
 }
 impl<T> From<&[T]> for Array<T> {
     fn from(values: &[T]) -> Self {
-        Self {
-            data: values.as_ptr(),
-            size: values.len(),
-        }
+        Self { data: values.as_ptr(), size: values.len() }
     }
 }
 impl<T> Array<T> {
     /// Caller guarantees a live, aligned array for the returned borrow.
     pub unsafe fn slice(&self) -> &[T] {
-        if self.size == 0 {
-            &[]
-        } else {
-            unsafe { std::slice::from_raw_parts(self.data, self.size) }
-        }
+        if self.size == 0 { &[] } else { unsafe { std::slice::from_raw_parts(self.data, self.size) } }
     }
 }
 impl Bytes {
     /// Caller guarantees readable bytes for the returned borrow.
     pub unsafe fn slice(&self) -> &[u8] {
-        if self.size == 0 {
-            &[]
-        } else {
-            unsafe { std::slice::from_raw_parts(self.data.cast(), self.size) }
-        }
+        if self.size == 0 { &[] } else { unsafe { std::slice::from_raw_parts(self.data.cast(), self.size) } }
     }
 }
 #[repr(C)]
@@ -88,33 +77,17 @@ pub type InspectCallback = unsafe extern "C" fn(*mut c_void, *const File, usize)
 pub type Create = unsafe extern "C" fn(*const ModuleInput, usize, *mut c_void, Emit) -> *mut c_void;
 pub type Destroy = unsafe extern "C" fn(*mut c_void);
 pub type Inspect = unsafe extern "C" fn(*const c_void, *mut c_void, InspectCallback) -> u32;
-pub type Discard = unsafe extern "C" fn(
-    *mut c_void,
-    usize,
-    *mut c_void,
-    Emit,
-    *mut c_void,
-    super::comdat::Rewrite,
-) -> u32;
+pub type Discard =
+    unsafe extern "C" fn(*mut c_void, usize, *mut c_void, Emit, *mut c_void, super::comdat::Rewrite) -> u32;
 pub type SkipIndex = unsafe extern "C" fn(*mut c_void, Emit);
-pub type Run = unsafe extern "C" fn(
-    *const RunRequest,
-    *mut c_void,
-    *mut c_void,
-    Emit,
-    super::EmitObject,
-) -> u32;
+pub type Run = unsafe extern "C" fn(*const RunRequest, *mut c_void, *mut c_void, Emit, super::EmitObject) -> u32;
 
 pub unsafe extern "C" fn snapshot(context: *mut c_void, files: *const File, count: usize) -> u32 {
     // SAFETY: LLVM keeps the descriptors and their strings live for this callback.
     // Copy them so Rust can plan further calls after the callback returns.
     let output = unsafe { &mut *context.cast::<Output>() };
     let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-        let files = if count == 0 {
-            &[]
-        } else {
-            unsafe { std::slice::from_raw_parts(files, count) }
-        };
+        let files = if count == 0 { &[] } else { unsafe { std::slice::from_raw_parts(files, count) } };
         output.files = files
             .iter()
             .map(|file| unsafe {
@@ -123,10 +96,7 @@ pub unsafe extern "C" fn snapshot(context: *mut c_void, files: *const File, coun
                         .groups
                         .slice()
                         .iter()
-                        .map(|g| native::Group {
-                            name: g.name.slice().to_vec().into(),
-                            flags: g.flags,
-                        })
+                        .map(|g| native::Group { name: g.name.slice().to_vec().into(), flags: g.flags })
                         .collect(),
                     symbols: file
                         .symbols
@@ -144,9 +114,7 @@ pub unsafe extern "C" fn snapshot(context: *mut c_void, files: *const File, coun
             .collect();
     }));
     if result.is_err() {
-        output
-            .error
-            .extend_from_slice(b"LLVM metadata callback panicked");
+        output.error.extend_from_slice(b"LLVM metadata callback panicked");
         1
     } else {
         0

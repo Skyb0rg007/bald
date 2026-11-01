@@ -22,9 +22,7 @@ impl<T: Send, E> IntoParallelIterator for Result<T, E> {
     type Iter = IntoIter<T>;
 
     fn into_par_iter(self) -> Self::Iter {
-        IntoIter {
-            inner: self.ok().into_par_iter(),
-        }
+        IntoIter { inner: self.ok().into_par_iter() }
     }
 }
 
@@ -41,9 +39,7 @@ pub struct Iter<'a, T> {
 
 impl<T> Clone for Iter<'_, T> {
     fn clone(&self) -> Self {
-        Iter {
-            inner: self.inner.clone(),
-        }
+        Iter { inner: self.inner.clone() }
     }
 }
 
@@ -52,9 +48,7 @@ impl<'a, T: Sync, E> IntoParallelIterator for &'a Result<T, E> {
     type Iter = Iter<'a, T>;
 
     fn into_par_iter(self) -> Self::Iter {
-        Iter {
-            inner: self.as_ref().ok().into_par_iter(),
-        }
+        Iter { inner: self.as_ref().ok().into_par_iter() }
     }
 }
 
@@ -74,9 +68,7 @@ impl<'a, T: Send, E> IntoParallelIterator for &'a mut Result<T, E> {
     type Iter = IterMut<'a, T>;
 
     fn into_par_iter(self) -> Self::Iter {
-        IterMut {
-            inner: self.as_mut().ok().into_par_iter(),
-        }
+        IterMut { inner: self.as_mut().ok().into_par_iter() }
     }
 }
 
@@ -118,11 +110,7 @@ where
         }
 
         let saved_error = Mutex::new(None);
-        let collection = par_iter
-            .into_par_iter()
-            .map(ok(&saved_error))
-            .while_some()
-            .collect();
+        let collection = par_iter.into_par_iter().map(ok(&saved_error)).while_some().collect();
 
         match saved_error.into_inner().unwrap() {
             Some(error) => Err(error),

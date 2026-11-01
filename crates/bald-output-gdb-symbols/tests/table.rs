@@ -13,9 +13,7 @@ fn check(count: usize, shape: usize) {
                 _ => 0,
             };
             let len = if shape >= 3 { 40 } else { i % 4 };
-            let mut v: Vec<_> = (0..len)
-                .map(|j| ((key * 71 + j) as u32) | ((j as u32 % 4) << 28))
-                .collect();
+            let mut v: Vec<_> = (0..len).map(|j| ((key * 71 + j) as u32) | ((j as u32 % 4) << 28)).collect();
             if len > 3 {
                 v.extend(v.clone());
             }
@@ -60,10 +58,7 @@ fn check(count: usize, shape: usize) {
         pool.push(0);
     }
     for threads in [1, 4] {
-        let executor = rayon::ThreadPoolBuilder::new()
-            .num_threads(threads)
-            .build()
-            .unwrap();
+        let executor = rayon::ThreadPoolBuilder::new().num_threads(threads).build().unwrap();
         executor.install(|| {
             let mut symbols: Vec<_> = names
                 .iter()
@@ -80,10 +75,7 @@ fn check(count: usize, shape: usize) {
             let mut actual_table = vec![0xab; p.table_size() * 8];
             let mut actual_pool = vec![0xab; p.pool_size()];
             write(&p, &symbols, &mut actual_table, &mut actual_pool);
-            assert_eq!(
-                actual_table, table,
-                "count={count} shape={shape} threads={threads}"
-            );
+            assert_eq!(actual_table, table, "count={count} shape={shape} threads={threads}");
             assert_eq!(actual_pool, pool);
             for ((_, values), expected) in symbols.iter().zip(&deduped) {
                 assert_eq!(values.as_slice(), expected);

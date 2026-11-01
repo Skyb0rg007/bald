@@ -20,10 +20,7 @@ impl SideOutputs {
     pub fn read(paths: &[PathBuf]) -> Option<Self> {
         Some(Self {
             paths: paths.to_vec(),
-            records: paths
-                .iter()
-                .map(|p| path_proof(p, false))
-                .collect::<Option<_>>()?,
+            records: paths.iter().map(|p| path_proof(p, false)).collect::<Option<_>>()?,
         })
     }
     pub fn proof(&self) -> Vec<u8> {
@@ -134,10 +131,7 @@ pub fn save_bytes(path: &Path, bytes: &[u8]) -> Option<()> {
 }
 
 /// Publish a streamed record atomically, leaving the previous file on error.
-pub fn save_with(
-    path: &Path,
-    write: impl FnOnce(&mut std::fs::File) -> std::io::Result<()>,
-) -> Option<()> {
+pub fn save_with(path: &Path, write: impl FnOnce(&mut std::fs::File) -> std::io::Result<()>) -> Option<()> {
     // Side caches must never make an invalid output path valid. Atomic
     // replacement already fails harmlessly when its parent does not exist.
     bald_atomic_write::replace_with(path, write).ok()
@@ -160,10 +154,7 @@ mod tests {
     #[test]
     fn absence_snapshots_distinguish_empty_files_and_nonregular_paths() {
         let directory = tempfile::tempdir().unwrap();
-        let paths = [
-            directory.path().join("manifest"),
-            directory.path().join("map"),
-        ];
+        let paths = [directory.path().join("manifest"), directory.path().join("map")];
         let missing = SideOutputs::read(&paths).unwrap();
         assert!(missing.all_missing());
         std::fs::write(&paths[0], b"").unwrap();
@@ -239,11 +230,7 @@ mod tests {
         trailing.push(0);
         assert!(!now.matches_except(&trailing, &[&map]));
         std::fs::write(&pdb, b"unrelated external edit").unwrap();
-        assert!(
-            !SideOutputs::read(&paths)
-                .unwrap()
-                .matches_except(&original, &[&map])
-        );
+        assert!(!SideOutputs::read(&paths).unwrap().matches_except(&original, &[&map]));
     }
 
     #[test]

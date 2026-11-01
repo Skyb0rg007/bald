@@ -7,12 +7,11 @@ use bald_args_elf::{Bsymbolic, BuildId, SectionOrder, UndefAction};
 use bald_args_macho::MachoArgs;
 use bald_args_script::{load_dynamic_list, load_version_script, read_symbol_list};
 use bald_args_state::{
-    CommonState, DiagnosticsState, ElfDynamicState, ElfLayoutState, ElfLinkState, InputState,
-    ParseAction,
+    CommonState, DiagnosticsState, ElfDynamicState, ElfLayoutState, ElfLinkState, InputState, ParseAction,
 };
 use bald_args_values::{
-    check_input_format, parse_compress_rule, parse_orphan_handling, parse_section_address,
-    parse_section_start, parse_u64, parse_unresolved,
+    check_input_format, parse_compress_rule, parse_orphan_handling, parse_section_address, parse_section_start,
+    parse_u64, parse_unresolved,
 };
 use std::path::PathBuf;
 pub struct State<'state, 'arg> {

@@ -6,9 +6,7 @@ use std::{hint::black_box, time::Instant};
 #[ignore = "component benchmark; run scripts/bench-private-components.py"]
 fn decode_bench() {
     let selected = std::env::var("BALD_EXPORT_DECODE_CASE").ok();
-    let override_iterations = std::env::var("BALD_EXPORT_DECODE_ITERATIONS")
-        .ok()
-        .map(|s| s.parse::<usize>().unwrap());
+    let override_iterations = std::env::var("BALD_EXPORT_DECODE_ITERATIONS").ok().map(|s| s.parse::<usize>().unwrap());
     let cases = [
         (0, "short", 1000000),
         (1, "short", 200000),

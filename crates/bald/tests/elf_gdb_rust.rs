@@ -10,11 +10,7 @@ use std::process::Command;
 
 fn debugger(image: &Path, renamed: bool, mixed: bool) {
     let gdb = std::env::var_os("BALD_TEST_GDB").unwrap_or_else(|| "gdb".into());
-    if !Command::new(&gdb)
-        .arg("--version")
-        .output()
-        .is_ok_and(|out| out.status.success())
-    {
+    if !Command::new(&gdb).arg("--version").output().is_ok_and(|out| out.status.success()) {
         return;
     }
     let mut command = Command::new(gdb);
@@ -37,11 +33,7 @@ fn debugger(image: &Path, renamed: bool, mixed: bool) {
         "-ex",
         "set language rust",
         "-ex",
-        if renamed {
-            "ptype rust_fixture::rust_probe::Gadget"
-        } else {
-            "ptype rust_fixture::rust_probe::Widget"
-        },
+        if renamed { "ptype rust_fixture::rust_probe::Gadget" } else { "ptype rust_fixture::rust_probe::Widget" },
         "-ex",
         "info address rust_fixture::rust_probe::compute",
         "-ex",
@@ -50,23 +42,14 @@ fn debugger(image: &Path, renamed: bool, mixed: bool) {
     let output = output_ok(&mut command, "read complete mixed Rust index in GDB");
     let text = String::from_utf8_lossy(&output.stdout);
     assert!(text.contains("value: u64"), "{text}");
-    assert!(
-        text.contains("rust_probe::compute") && text.contains("rust_probe::OFFSET"),
-        "{text}"
-    );
+    assert!(text.contains("rust_probe::compute") && text.contains("rust_probe::OFFSET"), "{text}");
     assert!(!text.contains("No symbol"), "{text}");
     if mixed {
         assert!(text.contains("long value;"), "{text}");
     }
 }
 
-fn link(
-    t: &TestDir,
-    object: &Path,
-    c: Option<&Path>,
-    cache: &Path,
-    compressed: bool,
-) -> std::path::PathBuf {
+fn link(t: &TestDir, object: &Path, c: Option<&Path>, cache: &Path, compressed: bool) -> std::path::PathBuf {
     let image = t.path("rust.so");
     let mut command = Command::new(bald_executable());
     command
@@ -87,10 +70,7 @@ fn link(
     if compressed {
         command.arg("--compress-debug-sections=zlib");
     }
-    output_ok(
-        command.arg("-o").arg(&image),
-        "link Rust DWARF with a complete name index",
-    );
+    output_ok(command.arg("-o").arg(&image), "link Rust DWARF with a complete name index");
     assert!(readelf_stdout(&["-SW"], &image).contains(" .gdb_index "));
     image
 }
@@ -161,18 +141,9 @@ pub mod rust_probe {
                 let cache = t.path(&format!("rust-{version}-{compressed}-{mixed}.cache"));
                 let c = mixed.then_some(c.as_path());
                 for cached in [false, true, true] {
-                    let image = link(
-                        &t,
-                        &object,
-                        c,
-                        if cached { &cache } else { Path::new("0") },
-                        compressed,
-                    );
+                    let image = link(&t, &object, c, if cached { &cache } else { Path::new("0") }, compressed);
                     let index = readelf_stdout(&["--debug-dump=gdb_index"], &image);
-                    assert!(
-                        index.contains("rust_fixture::rust_probe::Widget"),
-                        "{index}"
-                    );
+                    assert!(index.contains("rust_fixture::rust_probe::Widget"), "{index}");
                     debugger(&image, false, mixed);
                 }
                 let before_info = dump(&object, ".debug_info");
@@ -194,10 +165,7 @@ pub mod rust_probe {
                 assert_eq!(before_abbrev, dump(&object, ".debug_abbrev"));
                 let image = link(&t, &object, c, &cache, compressed);
                 let index = readelf_stdout(&["--debug-dump=gdb_index"], &image);
-                assert!(
-                    index.contains("rust_fixture::rust_probe::Gadget"),
-                    "{index}"
-                );
+                assert!(index.contains("rust_fixture::rust_probe::Gadget"), "{index}");
                 assert!(!index.contains("Widget"), "{index}");
                 debugger(&image, true, mixed);
                 if version == 5 && compressed && mixed {

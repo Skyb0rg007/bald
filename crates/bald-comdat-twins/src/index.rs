@@ -30,20 +30,15 @@ pub struct TwinIndex<'link> {
 }
 
 impl<'link> TwinIndex<'link> {
-    pub fn new(
-        files: &[FileRef<'link>],
-        lld: bool,
-        dropped: impl Fn(usize, usize) -> bool,
-    ) -> Self {
+    pub fn new(files: &[FileRef<'link>], lld: bool, dropped: impl Fn(usize, usize) -> bool) -> Self {
         let mut kept: HashTable<KeptGroup<'link>> = HashTable::new();
         let mut discarded = Vec::with_capacity(files.len());
         for (fi, &object) in files.iter().enumerate() {
-            let mut flags =
-                if object.comdat_groups.is_empty() && !object.section_features.has_linkonce() {
-                    Vec::new()
-                } else {
-                    vec![true; object.sections.len()]
-                };
+            let mut flags = if object.comdat_groups.is_empty() && !object.section_features.has_linkonce() {
+                Vec::new()
+            } else {
+                vec![true; object.sections.len()]
+            };
             if object.section_features.has_linkonce() {
                 for (section, flag) in flags.iter_mut().enumerate() {
                     *flag = dropped(fi, section);
@@ -81,9 +76,7 @@ impl<'link> TwinIndex<'link> {
             maps: (0..files.len()).map(|_| OnceLock::new()).collect(),
             legacy: OnceLock::new(),
             symbol_names: (0..files.len()).map(|_| OnceLock::new()).collect(),
-            has_linkonce: files
-                .iter()
-                .any(|object| object.section_features.has_linkonce()),
+            has_linkonce: files.iter().any(|object| object.section_features.has_linkonce()),
             lld,
         }
     }
@@ -140,9 +133,9 @@ impl<'link> TwinIndex<'link> {
         let object = self.files[fi];
         let mut found = FileMap::default();
         for group in object.comdat_groups {
-            let Some(kept) = self.kept.find(group.confirm, |known| {
-                known.confirm == group.confirm && known.sig_len == group.sig_len
-            }) else {
+            let Some(kept) =
+                self.kept.find(group.confirm, |known| known.confirm == group.confirm && known.sig_len == group.sig_len)
+            else {
                 continue;
             };
             let kf = kept.file.index();
@@ -166,10 +159,7 @@ impl<'link> TwinIndex<'link> {
                         && survivor.section_geometry(section).0 == size
                         && (self.lld || self.names(fi, member.index()) == self.names(kf, section))
                 }) {
-                    found.insert(
-                        member,
-                        InputSectionId::new(FileId::from_usize_unchecked(kf), twin),
-                    );
+                    found.insert(member, InputSectionId::new(FileId::from_usize_unchecked(kf), twin));
                 }
             }
         }
@@ -178,20 +168,13 @@ impl<'link> TwinIndex<'link> {
 
     /// Entries materialized so far; reporting never triggers another scan.
     pub fn len(&self) -> usize {
-        let normal: usize = self
-            .maps
-            .iter()
-            .filter_map(OnceLock::get)
-            .map(FileMap::len)
-            .sum();
+        let normal: usize = self.maps.iter().filter_map(OnceLock::get).map(FileMap::len).sum();
         normal
             + self.legacy.get().map_or(0, |legacy| {
                 legacy
                     .keys()
                     .filter(|section| {
-                        self.maps[section.file().index()]
-                            .get()
-                            .is_none_or(|map| !map.contains_key(&section.section()))
+                        self.maps[section.file().index()].get().is_none_or(|map| !map.contains_key(&section.section()))
                     })
                     .count()
             })
@@ -203,8 +186,5 @@ impl<'link> TwinIndex<'link> {
 }
 
 fn wanted(object: FileRef<'_>, section: usize, lld: bool) -> bool {
-    object
-        .sections
-        .get(section)
-        .is_some_and(|header| super::debug_twin_candidate(lld, header.sh_type, header.sh_flags))
+    object.sections.get(section).is_some_and(|header| super::debug_twin_candidate(lld, header.sh_type, header.sh_flags))
 }

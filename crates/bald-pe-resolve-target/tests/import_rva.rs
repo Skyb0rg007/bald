@@ -42,12 +42,9 @@ fn imported_local_rva_shortcut_rejects_other_routes_without_hiding_errors() {
         object.symbols[0].section_number = section;
         assert!(local(&object, 0, 0x8664, &[0x1234]).is_none());
     }
-    for (name, count, kind) in [
-        (b".data".as_slice(), 1, 3),
-        (b".idata$5", 0, 3),
-        (b".idata$5", 2, 3),
-        (b".idata$5", 1, 1),
-    ] {
+    for (name, count, kind) in
+        [(b".data".as_slice(), 1, 3), (b".idata$5", 0, 3), (b".idata$5", 2, 3), (b".idata$5", 1, 1)]
+    {
         let data = bytes(name, count, kind);
         let object = CoffObject::parse("fallback", &data).unwrap();
         assert!(local(&object, 0, 0x8664, &[0x1234]).is_none());

@@ -5,9 +5,8 @@
 
 use anyhow::Result;
 use bald_elf_types::{
-    R_386_32, R_386_GOT32, R_386_GOT32X, R_386_PC32, R_386_PLT32, R_386_SIZE32, R_386_TLS_GD,
-    R_386_TLS_GD_32, R_386_TLS_GOTDESC, R_386_TLS_GOTIE, R_386_TLS_IE, R_386_TLS_IE_32,
-    R_386_TLS_LDM, R_386_TLS_LDM_32, SHF_ALLOC,
+    R_386_32, R_386_GOT32, R_386_GOT32X, R_386_PC32, R_386_PLT32, R_386_SIZE32, R_386_TLS_GD, R_386_TLS_GD_32,
+    R_386_TLS_GOTDESC, R_386_TLS_GOTIE, R_386_TLS_IE, R_386_TLS_IE_32, R_386_TLS_LDM, R_386_TLS_LDM_32, SHF_ALLOC,
 };
 use bald_got_types::{GotEntry, GotTarget};
 use bald_input_types::{InputSymbolId, SymbolId};
@@ -20,19 +19,8 @@ use crate::{ApplyInput, apply};
 /// Apply one i386 relocation. Inlined into the shared loop's i386
 /// instantiation, which runs it for every relocation of an i386 link.
 #[inline(always)]
-pub fn apply_site(
-    dst: &mut [u8],
-    site: Site<'_, '_>,
-    err: &dyn Fn(&str) -> anyhow::Error,
-) -> Result<()> {
-    let Site {
-        job,
-        obj,
-        resolution,
-        layout,
-        rela,
-        ..
-    } = site;
+pub fn apply_site(dst: &mut [u8], site: Site<'_, '_>, err: &dyn Fn(&str) -> anyhow::Error) -> Result<()> {
+    let Site { job, obj, resolution, layout, rela, .. } = site;
     let rtype = rela.rtype();
     let offset = rela.r_offset as usize;
     let target = InputSymbolId::new(job.section.file(), SymbolId::from_u32(rela.sym()));
@@ -41,14 +29,7 @@ pub fn apply_site(
     // resolver's answer (R_386_IRELATIVE), the canonical stub being no use
     // to a caller in another module; a GOT load reuses the `.igot` slot.
     let ifunc = (layout.pie && matches!(rtype, R_386_32 | R_386_GOT32 | R_386_GOT32X))
-        .then(|| {
-            irelative_site(
-                obj,
-                resolution,
-                (layout.global_flags, Some(&layout.iplt.canonical)),
-                target,
-            )
-        })
+        .then(|| irelative_site(obj, resolution, (layout.global_flags, Some(&layout.iplt.canonical)), target))
         .flatten()
         .map(|ifunc| ifunc_slot(&site, ifunc))
         .transpose()?;
@@ -67,11 +48,7 @@ pub fn apply_site(
         R_386_TLS_GOTDESC if imported() => Some(tls_slot(
             GotEntry::TpOff,
             if rtype == R_386_TLS_GOTDESC {
-                if layout.lld {
-                    Addend::Address
-                } else {
-                    Addend::Ignore
-                }
+                if layout.lld { Addend::Address } else { Addend::Ignore }
             } else {
                 Addend::Reject
             },
@@ -83,30 +60,23 @@ pub fn apply_site(
         // An executable relaxes `@indntpoff` to local-exec for its own
         // thread-local, as the scan decided: no slot.
         R_386_TLS_IE | R_386_TLS_GOTIE
-            if !layout.shared
-                && !imported()
-                && bald_elf_i386::ie_relaxable(dst, rela.r_offset, rtype) =>
+            if !layout.shared && !imported() && bald_elf_i386::ie_relaxable(dst, rela.r_offset, rtype) =>
         {
             None
         }
         R_386_TLS_IE | R_386_TLS_GOTIE => Some(tls_slot(
             GotEntry::TpOff,
             if rtype == R_386_TLS_GOTDESC {
-                if layout.lld {
-                    Addend::Address
-                } else {
-                    Addend::Ignore
-                }
+                if layout.lld { Addend::Address } else { Addend::Ignore }
             } else {
                 Addend::Reject
             },
         )?),
         R_386_TLS_IE_32 => Some(tls_slot(GotEntry::NegTpOff, Addend::Reject)?),
         R_386_TLS_GD | R_386_TLS_GD_32 => Some(tls_slot(GotEntry::TlsIndex, Addend::Address)?),
-        R_386_TLS_LDM | R_386_TLS_LDM_32 => Some(
-            (layout.got_addr + layout.got.offset_of(GotEntry::TlsLdIndex)?)
-                .wrapping_add_signed(site.addend),
-        ),
+        R_386_TLS_LDM | R_386_TLS_LDM_32 => {
+            Some((layout.got_addr + layout.got.offset_of(GotEntry::TlsLdIndex)?).wrapping_add_signed(site.addend))
+        }
         _ => None,
     };
     // Only an LE rewrite carries a symbol offset. A GNU descriptor-to-IE
@@ -123,30 +93,18 @@ pub fn apply_site(
             | R_386_TLS_LDM
             | R_386_TLS_LDM_32
     );
-    let addend = if tls && got_slot.is_some() || local_ie && !layout.lld {
-        0
-    } else {
-        site.addend
-    };
+    let addend = if tls && got_slot.is_some() || local_ie && !layout.lld { 0 } else { site.addend };
     // A word the loader binds symbolically holds just its addend (REL).
     let symbolic = rtype == R_386_32 && {
         let sym_idx = target.sym.index();
-        let global = (sym_idx >= obj.first_global).then(|| {
-            resolution.file_globals[job.section.file().index()][sym_idx - obj.first_global]
-        });
+        let global = (sym_idx >= obj.first_global)
+            .then(|| resolution.file_globals[job.section.file().index()][sym_idx - obj.first_global]);
         // An import's plain PLT entry (calls only) is no address the word
         // could hold: the loader fills it, as the dynamic writer decided.
         let symbol = match global {
-            Some(_)
-                if site.symbol != 0
-                    && obj.sections[job.section.section().index()].sh_flags & SHF_ALLOC != 0 =>
-            {
+            Some(_) if site.symbol != 0 && obj.sections[job.section.section().index()].sh_flags & SHF_ALLOC != 0 => {
                 match global {
-                    Some(g)
-                        if layout.global_flags[g.index()] & bald_reloc_scan::GF_BASE_REL == 0 =>
-                    {
-                        0
-                    }
+                    Some(g) if layout.global_flags[g.index()] & bald_reloc_scan::GF_BASE_REL == 0 => 0,
                     _ => site.symbol,
                 }
             }
@@ -157,9 +115,7 @@ pub fn apply_site(
     let symbol = if symbolic {
         0
     } else if let Some((_, resolver)) = ifunc.filter(|_| {
-        rtype == R_386_32
-            && site.addend == 0
-            && obj.sections[job.section.section().index()].sh_flags & SHF_ALLOC != 0
+        rtype == R_386_32 && site.addend == 0 && obj.sections[job.section.section().index()].sh_flags & SHF_ALLOC != 0
     }) {
         // The IRELATIVE record's in-place addend: the dynamic writer puts
         // the same value here. A word with an addend is the `.iplt` stub's
@@ -168,17 +124,11 @@ pub fn apply_site(
     } else if rtype == R_386_SIZE32 {
         // A SIZE relocation's S is the symbol's size.
         let section = job.section.section().index();
-        layout
-            .size_in_place(obj, resolution, section, target)
-            .unwrap_or(0) as i64
+        layout.size_in_place(obj, resolution, section, target).unwrap_or(0) as i64
     } else if rtype == R_386_PC32 && (layout.pie || layout.shared) && loader_pc32(&site, target) {
         // The loader adds S - P to the addend kept in place.
         (job.addr + offset as u64) as i64
-    } else if rtype == R_386_PC32
-        && site.symbol == 0
-        && !layout.pie
-        && !layout.shared
-        && library_symbol(&site, target)
+    } else if rtype == R_386_PC32 && site.symbol == 0 && !layout.pie && !layout.shared && library_symbol(&site, target)
     {
         // Position-dependent code's PC32 to a library function without a
         // canonical PLT entry names its plain one, as GNU ld's does (the
@@ -189,8 +139,7 @@ pub fn apply_site(
         // they need L explicitly when the code-only routing did not run.
         let symbol = site.call_symbol(true);
         if symbol == 0 && !layout.shared {
-            bald_output_apply_routing::plt_address(obj, resolution, layout, job, target.sym.index())
-                .unwrap_or(symbol)
+            bald_output_apply_routing::plt_address(obj, resolution, layout, job, target.sym.index()).unwrap_or(symbol)
         } else {
             symbol
         }
@@ -205,8 +154,7 @@ pub fn apply_site(
             symbol,
             addend,
             place: (job.addr + offset as u64) as i64,
-            thread_pointer: if layout.lld && symbol == 0 && layout.weak_tls(obj, resolution, target)
-            {
+            thread_pointer: if layout.lld && symbol == 0 && layout.weak_tls(obj, resolution, target) {
                 0
             } else {
                 layout.tp_addr as i64
@@ -229,21 +177,18 @@ pub fn apply_site(
 #[cold]
 fn loader_pc32(site: &Site<'_, '_>, target: InputSymbolId) -> bool {
     let (obj, index) = (site.obj, target.sym.index());
-    index >= obj.first_global
-        && obj.sections[site.job.section.section().index()].sh_flags & SHF_ALLOC != 0
-        && {
-            let global =
-                site.resolution.file_globals[target.file.index()][index - obj.first_global];
-            if site.layout.shared {
-                site.layout.global_flags[global.index()]
-                    & (bald_reloc_scan::GF_INTERPOSABLE
-                        | bald_reloc_scan::GF_UNDEFINED_WEAK
-                        | bald_reloc_scan::GF_RELAXABLE)
-                    == bald_reloc_scan::GF_INTERPOSABLE
-            } else {
-                bald_reloc_scan::dynamic_pc32(site.resolution, global)
-            }
+    index >= obj.first_global && obj.sections[site.job.section.section().index()].sh_flags & SHF_ALLOC != 0 && {
+        let global = site.resolution.file_globals[target.file.index()][index - obj.first_global];
+        if site.layout.shared {
+            site.layout.global_flags[global.index()]
+                & (bald_reloc_scan::GF_INTERPOSABLE
+                    | bald_reloc_scan::GF_UNDEFINED_WEAK
+                    | bald_reloc_scan::GF_RELAXABLE)
+                == bald_reloc_scan::GF_INTERPOSABLE
+        } else {
+            bald_reloc_scan::dynamic_pc32(site.resolution, global)
         }
+    }
 }
 
 /// Whether the relocation names a global a shared library defines.

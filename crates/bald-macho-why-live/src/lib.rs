@@ -40,20 +40,16 @@ pub fn report(objects: &[MachoObject], live: &LiveSections, wanted: &[String]) -
 
 /// The live atom an external symbol `name` is defined in.
 fn definition(objects: &[MachoObject], live: &LiveSections, name: &[u8]) -> Option<AtomId> {
-    objects
-        .iter()
-        .enumerate()
-        .find_map(|(object_index, object)| {
-            (object.symbols.iter().enumerate()).find_map(|(index, symbol)| {
-                let defined = !symbol.is_stab() && symbol.is_ext() && symbol.is_defined_sect();
-                if !defined || object.sym_name(symbol) != name {
-                    return None;
-                }
-                let atom =
-                    AtomId::from_indices_unchecked(object_index, object.sym_sect[index].index());
-                live.get(atom).unwrap_or(false).then_some(atom)
-            })
+    objects.iter().enumerate().find_map(|(object_index, object)| {
+        (object.symbols.iter().enumerate()).find_map(|(index, symbol)| {
+            let defined = !symbol.is_stab() && symbol.is_ext() && symbol.is_defined_sect();
+            if !defined || object.sym_name(symbol) != name {
+                return None;
+            }
+            let atom = AtomId::from_indices_unchecked(object_index, object.sym_sect[index].index());
+            live.get(atom).unwrap_or(false).then_some(atom)
         })
+    })
 }
 
 /// The name an atom is known by: its first external symbol, else its first

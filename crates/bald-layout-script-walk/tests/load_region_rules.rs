@@ -6,18 +6,12 @@ use bald_script_sections::Command;
 use std::num::NonZeroU32;
 
 fn walk(script: &str, lld: bool, facts: &[(&[u8], u64, u64, u64)]) -> Vec<OutputSection> {
-    let sections = bald_script_parse::parse_linking_for(script, None, false, lld)
-        .unwrap()
-        .sections
-        .unwrap();
+    let sections = bald_script_parse::parse_linking_for(script, None, false, lld).unwrap().sections.unwrap();
     let mut outputs: Vec<_> = facts
         .iter()
         .map(|&(name, size, align, flags)| {
-            let command = sections
-                .commands()
-                .iter()
-                .position(|c| matches!(c, Command::Output(o) if o.name == name))
-                .unwrap();
+            let command =
+                sections.commands().iter().position(|c| matches!(c, Command::Output(o) if o.name == name)).unwrap();
             OutputSection {
                 mbind_node: 0,
                 name: name.into(),
@@ -38,13 +32,8 @@ fn walk(script: &str, lld: bool, facts: &[(&[u8], u64, u64, u64)]) -> Vec<Output
             }
         })
         .collect();
-    let order: Vec<_> = (0..outputs.len())
-        .map(|i| OutputSectionId::from_u32(i as u32))
-        .collect();
-    let anchors: Vec<_> = outputs
-        .iter()
-        .map(|o| o.script_index().unwrap() as i64)
-        .collect();
+    let order: Vec<_> = (0..outputs.len()).map(|i| OutputSectionId::from_u32(i as u32)).collect();
+    let anchors: Vec<_> = outputs.iter().map(|o| o.script_index().unwrap() as i64).collect();
     bald_layout_script_walk::one_pass(
         &mut outputs,
         &mut [],
@@ -114,18 +103,9 @@ fn gnu_overlay_chains_all_members_after_reset() {
     let out = walk(
         "MEMORY { ROM (rx) : ORIGIN = 0x400000, LENGTH = 1M RAM (rwx) : ORIGIN = 0x800000, LENGTH = 1M } SECTIONS { .data : { *(.data) } > RAM AT> ROM OVERLAY : { .one { *(.one) } .two { *(.two) } .three { *(.three) } .four { *(.four) } } > RAM }",
         false,
-        &[
-            (b".data", 8, 1, 3),
-            (b".one", 16, 1, 3),
-            (b".two", 4, 1, 3),
-            (b".three", 2, 1, 3),
-            (b".four", 1, 1, 3),
-        ],
+        &[(b".data", 8, 1, 3), (b".one", 16, 1, 3), (b".two", 4, 1, 3), (b".three", 2, 1, 3), (b".four", 1, 1, 3)],
     );
-    assert_eq!(
-        out.iter().map(|o| o.lma.get()).collect::<Vec<_>>(),
-        [0x400000, 0x400008, 0x800008, 0x80000c, 0x80000e]
-    );
+    assert_eq!(out.iter().map(|o| o.lma.get()).collect::<Vec<_>>(), [0x400000, 0x400008, 0x800008, 0x80000c, 0x80000e]);
 }
 #[test]
 fn lld_load_region_spends_padding_independently_of_kept_offset() {
@@ -133,12 +113,7 @@ fn lld_load_region_spends_padding_independently_of_kept_offset() {
         let out = walk(
             "MEMORY { rom : ORIGIN = 0x1000, LENGTH = 64K ram : ORIGIN = 0x20004, LENGTH = 64K } SECTIONS { .text : { *(.text) } > rom .d1 : { *(.d1) } > ram AT> rom .d2 : { *(.d2) } > ram AT> rom .r1 : { *(.r1) } > rom }",
             true,
-            &[
-                (b".text", text, 1, 6),
-                (b".d1", 1, 1, 3),
-                (b".d2", 8, 16, 3),
-                (b".r1", 1, 1, 2),
-            ],
+            &[(b".text", text, 1, 6), (b".d1", 1, 1, 3), (b".d2", 8, 16, 3), (b".r1", 1, 1, 2)],
         );
         assert_eq!(out[2].lma.get(), 0x1000 + text + 12);
         assert_eq!(out[3].addr, if text == 1 { 0x1018 } else { 0x1028 });
@@ -153,29 +128,15 @@ fn gnu_nonalloc_does_not_spend_load_region() {
         let out = walk(
             &script,
             false,
-            &[
-                (b".data", 8, 1, 3),
-                (b".heap", 0x400, 1, if kind == "NOLOAD" { 3 } else { 0 }),
-                (b".next", 4, 1, 3),
-            ],
+            &[(b".data", 8, 1, 3), (b".heap", 0x400, 1, if kind == "NOLOAD" { 3 } else { 0 }), (b".next", 4, 1, 3)],
         );
-        assert_eq!(
-            out[2].lma.get(),
-            if kind == "NOLOAD" { 0x1408 } else { 0x1008 },
-            "{kind}"
-        );
+        assert_eq!(out[2].lma.get(), if kind == "NOLOAD" { 0x1408 } else { 0x1008 }, "{kind}");
     }
 }
 
 #[test]
 fn gnu_every_statement_preserves_load_region_inheritance() {
-    for body in [
-        "*(.missing)",
-        ". += 0;",
-        ". = .;",
-        ". = ALIGN(8);",
-        "s = .; KEEP(*(.missing)) e = .;",
-    ] {
+    for body in ["*(.missing)", ". += 0;", ". = .;", ". = ALIGN(8);", "s = .; KEEP(*(.missing)) e = .;"] {
         for kept in [false, true] {
             let script = format!(
                 "MEMORY {{ ROM : ORIGIN = 0x1000, LENGTH = 64K RAM : ORIGIN = 0x20000, LENGTH = 64K }} SECTIONS {{ .data : {{ *(.data) }} > RAM AT> ROM .empty : {{ {body} }} > RAM .next : {{ *(.next) }} > RAM }}"
@@ -199,13 +160,7 @@ fn gnu_overlay_uses_previous_region_load_end() {
     let out = walk(
         "MEMORY { ROM : ORIGIN = 0x1000, LENGTH = 64K RAM : ORIGIN = 0x20000, LENGTH = 64K } SECTIONS { .early : { *(.early) } > RAM .data : { *(.data) } > RAM AT> ROM OVERLAY : { .one { *(.one) } .two { *(.two) } .three { *(.three) } } > RAM }",
         false,
-        &[
-            (b".early", 16, 1, 3),
-            (b".data", 6, 1, 3),
-            (b".one", 7, 1, 3),
-            (b".two", 3, 1, 3),
-            (b".three", 2, 1, 3),
-        ],
+        &[(b".early", 16, 1, 3), (b".data", 6, 1, 3), (b".one", 7, 1, 3), (b".two", 3, 1, 3), (b".three", 2, 1, 3)],
     );
     assert_eq!(out[2].lma.get(), 0x1006);
     assert_eq!(out[3].lma.get(), 0x20010);
@@ -216,7 +171,9 @@ fn gnu_overlay_uses_previous_region_load_end() {
 fn gnu_explicit_vma_resets_load_inheritance() {
     for address in ["ALIGN(16)", "0x20100"] {
         let out = walk(
-            &format!("MEMORY {{ ROM : ORIGIN = 0x1000, LENGTH = 64K RAM : ORIGIN = 0x20000, LENGTH = 64K }} SECTIONS {{ .data : {{ *(.data) }} > RAM AT> ROM .explicit {address} : {{ *(.explicit) }} > RAM .next : {{ *(.next) }} > RAM }}"),
+            &format!(
+                "MEMORY {{ ROM : ORIGIN = 0x1000, LENGTH = 64K RAM : ORIGIN = 0x20000, LENGTH = 64K }} SECTIONS {{ .data : {{ *(.data) }} > RAM AT> ROM .explicit {address} : {{ *(.explicit) }} > RAM .next : {{ *(.next) }} > RAM }}"
+            ),
             false,
             &[(b".data", 9, 1, 3), (b".explicit", 8, 1, 3), (b".next", 4, 1, 3)],
         );
@@ -229,7 +186,9 @@ fn gnu_explicit_vma_resets_load_inheritance() {
 fn gnu_removed_statement_updates_region_pair() {
     for trailer in ["", "AT> ROM", "> RAM2 AT> ROM"] {
         let out = walk(
-            &format!("MEMORY {{ ROM : ORIGIN = 0x1000, LENGTH = 64K RAM : ORIGIN = 0x20000, LENGTH = 64K RAM2 : ORIGIN = 0x30000, LENGTH = 64K }} SECTIONS {{ .data : {{ *(.data) }} > RAM AT> ROM .empty : {{ . += 0; }} {trailer} .next : {{ *(.next) }} > RAM }}"),
+            &format!(
+                "MEMORY {{ ROM : ORIGIN = 0x1000, LENGTH = 64K RAM : ORIGIN = 0x20000, LENGTH = 64K RAM2 : ORIGIN = 0x30000, LENGTH = 64K }} SECTIONS {{ .data : {{ *(.data) }} > RAM AT> ROM .empty : {{ . += 0; }} {trailer} .next : {{ *(.next) }} > RAM }}"
+            ),
             false,
             &[(b".data", 8, 1, 3), (b".next", 4, 1, 3)],
         );

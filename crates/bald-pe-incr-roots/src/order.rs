@@ -28,11 +28,7 @@ impl Order {
         } else {
             Vec::new()
         };
-        Some(Self {
-            root,
-            inline,
-            owners: None,
-        })
+        Some(Self { root, inline, owners: None })
     }
     pub(crate) fn write(&self, out: &mut Vec<u8>) {
         out.extend_from_slice(&self.root);

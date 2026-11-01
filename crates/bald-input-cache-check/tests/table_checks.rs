@@ -7,11 +7,7 @@ fn shared_keys_preserve_the_original_ordered_wire_checksum() {
         let common = blob_check(&keys);
         for rotation in 0..5 {
             let tables: Vec<Vec<u8>> = (0..5)
-                .map(|i| {
-                    (0..[0, 1, 33, 64, 256][(i + rotation) % 5])
-                        .map(|j| (i * 13 + j * 7) as u8)
-                        .collect()
-                })
+                .map(|i| (0..[0, 1, 33, 64, 256][(i + rotation) % 5]).map(|j| (i * 13 + j * 7) as u8).collect())
                 .collect();
             let parts = std::array::from_fn(|i| tables[i].as_slice());
             // Independent pre-existing wire formula, including empty tables.

@@ -18,10 +18,7 @@ pub struct MapWith<I, T, F> {
 
 impl<I: Debug, T: Debug, F> Debug for MapWith<I, T, F> {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.debug_struct("MapWith")
-            .field("base", &self.base)
-            .field("item", &self.item)
-            .finish()
+        f.debug_struct("MapWith").field("base", &self.base).field("item", &self.item).finish()
     }
 }
 
@@ -77,11 +74,7 @@ where
     where
         CB: ProducerCallback<Self::Item>,
     {
-        return self.base.with_producer(Callback {
-            callback,
-            item: self.item,
-            map_op: self.map_op,
-        });
+        return self.base.with_producer(Callback { callback, item: self.item, map_op: self.map_op });
 
         struct Callback<CB, U, F> {
             callback: CB,
@@ -102,11 +95,7 @@ where
             where
                 P: Producer<Item = T>,
             {
-                let producer = MapWithProducer {
-                    base,
-                    item: self.item,
-                    map_op: &self.map_op,
-                };
+                let producer = MapWithProducer { base, item: self.item, map_op: &self.map_op };
                 self.callback.callback(producer)
             }
         }
@@ -132,11 +121,7 @@ where
     type IntoIter = MapWithIter<'f, P::IntoIter, U, F>;
 
     fn into_iter(self) -> Self::IntoIter {
-        MapWithIter {
-            base: self.base.into_iter(),
-            item: self.item,
-            map_op: self.map_op,
-        }
+        MapWithIter { base: self.base.into_iter(), item: self.item, map_op: self.map_op }
     }
 
     fn min_len(&self) -> usize {
@@ -149,16 +134,8 @@ where
     fn split_at(self, index: usize) -> (Self, Self) {
         let (left, right) = self.base.split_at(index);
         (
-            MapWithProducer {
-                base: left,
-                item: self.item.clone(),
-                map_op: self.map_op,
-            },
-            MapWithProducer {
-                base: right,
-                item: self.item,
-                map_op: self.map_op,
-            },
+            MapWithProducer { base: left, item: self.item.clone(), map_op: self.map_op },
+            MapWithProducer { base: right, item: self.item, map_op: self.map_op },
         )
     }
 
@@ -166,11 +143,7 @@ where
     where
         G: Folder<Self::Item>,
     {
-        let folder1 = MapWithFolder {
-            base: folder,
-            item: self.item,
-            map_op: self.map_op,
-        };
+        let folder1 = MapWithFolder { base: folder, item: self.item, map_op: self.map_op };
         self.base.fold_with(folder1).base
     }
 }
@@ -255,11 +228,7 @@ where
     }
 
     fn into_folder(self) -> Self::Folder {
-        MapWithFolder {
-            base: self.base.into_folder(),
-            item: self.item,
-            map_op: self.map_op,
-        }
+        MapWithFolder { base: self.base.into_folder(), item: self.item, map_op: self.map_op }
     }
 
     fn full(&self) -> bool {
@@ -306,10 +275,7 @@ where
     where
         I: IntoIterator<Item = T>,
     {
-        fn with<'f, T, U, R>(
-            item: &'f mut U,
-            map_op: impl Fn(&mut U, T) -> R + 'f,
-        ) -> impl FnMut(T) -> R + 'f {
+        fn with<'f, T, U, R>(item: &'f mut U, map_op: impl Fn(&mut U, T) -> R + 'f) -> impl FnMut(T) -> R + 'f {
             move |x| map_op(item, x)
         }
 
@@ -402,11 +368,7 @@ where
     where
         CB: ProducerCallback<Self::Item>,
     {
-        return self.base.with_producer(Callback {
-            callback,
-            init: self.init,
-            map_op: self.map_op,
-        });
+        return self.base.with_producer(Callback { callback, init: self.init, map_op: self.map_op });
 
         struct Callback<CB, INIT, F> {
             callback: CB,
@@ -427,11 +389,7 @@ where
             where
                 P: Producer<Item = T>,
             {
-                let producer = MapInitProducer {
-                    base,
-                    init: &self.init,
-                    map_op: &self.map_op,
-                };
+                let producer = MapInitProducer { base, init: &self.init, map_op: &self.map_op };
                 self.callback.callback(producer)
             }
         }
@@ -457,11 +415,7 @@ where
     type IntoIter = MapWithIter<'f, P::IntoIter, U, F>;
 
     fn into_iter(self) -> Self::IntoIter {
-        MapWithIter {
-            base: self.base.into_iter(),
-            item: (self.init)(),
-            map_op: self.map_op,
-        }
+        MapWithIter { base: self.base.into_iter(), item: (self.init)(), map_op: self.map_op }
     }
 
     fn min_len(&self) -> usize {
@@ -474,16 +428,8 @@ where
     fn split_at(self, index: usize) -> (Self, Self) {
         let (left, right) = self.base.split_at(index);
         (
-            MapInitProducer {
-                base: left,
-                init: self.init,
-                map_op: self.map_op,
-            },
-            MapInitProducer {
-                base: right,
-                init: self.init,
-                map_op: self.map_op,
-            },
+            MapInitProducer { base: left, init: self.init, map_op: self.map_op },
+            MapInitProducer { base: right, init: self.init, map_op: self.map_op },
         )
     }
 
@@ -491,11 +437,7 @@ where
     where
         G: Folder<Self::Item>,
     {
-        let folder1 = MapWithFolder {
-            base: folder,
-            item: (self.init)(),
-            map_op: self.map_op,
-        };
+        let folder1 = MapWithFolder { base: folder, item: (self.init)(), map_op: self.map_op };
         self.base.fold_with(folder1).base
     }
 }
@@ -536,11 +478,7 @@ where
     }
 
     fn into_folder(self) -> Self::Folder {
-        MapWithFolder {
-            base: self.base.into_folder(),
-            item: (self.init)(),
-            map_op: self.map_op,
-        }
+        MapWithFolder { base: self.base.into_folder(), item: (self.init)(), map_op: self.map_op }
     }
 
     fn full(&self) -> bool {

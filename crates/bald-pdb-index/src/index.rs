@@ -45,13 +45,9 @@ pub fn compare(a: &[u8], b: &[u8], both_ascii: bool) -> Ordering {
     a.len().cmp(&b.len()).then_with(|| {
         if both_ascii {
             if a.len() < 16 {
-                a.iter()
-                    .map(u8::to_ascii_lowercase)
-                    .cmp(b.iter().map(u8::to_ascii_lowercase))
+                a.iter().map(u8::to_ascii_lowercase).cmp(b.iter().map(u8::to_ascii_lowercase))
             } else {
-                a[0].to_ascii_lowercase()
-                    .cmp(&b[0].to_ascii_lowercase())
-                    .then_with(|| compare_folded(&a[1..], &b[1..]))
+                a[0].to_ascii_lowercase().cmp(&b[0].to_ascii_lowercase()).then_with(|| compare_folded(&a[1..], &b[1..]))
             }
         } else {
             a.cmp(b)
@@ -66,10 +62,7 @@ fn compare_folded(a: &[u8], b: &[u8]) -> Ordering {
         // Mask high bits before lane-wise addition so carries cannot cross
         // bytes. Only ASCII A..Z get bit 5 set; high bytes stay unchanged.
         let low = word & 0x7f7f_7f7f_7f7f_7f7f;
-        let upper = (low + 0x3f3f_3f3f_3f3f_3f3f)
-            & !(low + 0x2525_2525_2525_2525)
-            & !word
-            & 0x8080_8080_8080_8080;
+        let upper = (low + 0x3f3f_3f3f_3f3f_3f3f) & !(low + 0x2525_2525_2525_2525) & !word & 0x8080_8080_8080_8080;
         word | (upper >> 2)
     }
     let (a_words, a_tail) = a.as_chunks::<8>();
@@ -82,20 +75,12 @@ fn compare_folded(a: &[u8], b: &[u8]) -> Ordering {
             return a.cmp(&b);
         }
     }
-    a_tail
-        .iter()
-        .map(u8::to_ascii_lowercase)
-        .cmp(b_tail.iter().map(u8::to_ascii_lowercase))
+    a_tail.iter().map(u8::to_ascii_lowercase).cmp(b_tail.iter().map(u8::to_ascii_lowercase))
 }
 
 #[inline]
-fn compare_hash_records(
-    (ha, a, aa): &(u32, &Entry<'_>, bool),
-    (hb, b, ba): &(u32, &Entry<'_>, bool),
-) -> Ordering {
-    ha.cmp(hb)
-        .then_with(|| compare(a.name, b.name, *aa && *ba))
-        .then(a.offset.cmp(&b.offset))
+fn compare_hash_records((ha, a, aa): &(u32, &Entry<'_>, bool), (hb, b, ba): &(u32, &Entry<'_>, bool)) -> Ordering {
+    ha.cmp(hb).then_with(|| compare(a.name, b.name, *aa && *ba)).then(a.offset.cmp(&b.offset))
 }
 
 fn sort_hash_records(order: &mut [(u32, &Entry<'_>, bool)]) {
@@ -137,22 +122,17 @@ fn sort_hash_records(order: &mut [(u32, &Entry<'_>, bool)]) {
         }
     }
     let large = order.len() / 8;
-    order
-        .par_chunk_by_mut(|a, b| a.0 == b.0)
-        .for_each(|bucket| {
-            if bucket.len() > large {
-                bucket.par_sort_unstable_by(compare_hash_records);
-            } else {
-                bucket.sort_unstable_by(compare_hash_records);
-            }
-        });
+    order.par_chunk_by_mut(|a, b| a.0 == b.0).for_each(|bucket| {
+        if bucket.len() > large {
+            bucket.par_sort_unstable_by(compare_hash_records);
+        } else {
+            bucket.sort_unstable_by(compare_hash_records);
+        }
+    });
 }
 
 pub fn hash_stream(entries: &[Entry<'_>]) -> Result<Vec<u8>> {
-    let mut order: Vec<_> = entries
-        .par_iter()
-        .map(|e| (hash_string_v1(e.name) % 4096, e, e.name.is_ascii()))
-        .collect();
+    let mut order: Vec<_> = entries.par_iter().map(|e| (hash_string_v1(e.name) % 4096, e, e.name.is_ascii())).collect();
     sort_hash_records(&mut order);
     let mut bitmap = [0u32; 129]; // 4096 buckets and the reserved free-chain bit
     let mut buckets = Vec::new();
@@ -169,27 +149,17 @@ pub fn hash_stream(entries: &[Entry<'_>]) -> Result<Vec<u8>> {
     for (i, (bucket, entry, _)) in order.iter().enumerate() {
         if previous != Some(*bucket) {
             bitmap[*bucket as usize / 32] |= 1 << (*bucket % 32);
-            push32(
-                &mut buckets,
-                u32::try_from(i.checked_mul(12).context("PDB hash bucket overflow")?)?,
-            );
+            push32(&mut buckets, u32::try_from(i.checked_mul(12).context("PDB hash bucket overflow")?)?);
             previous = Some(*bucket);
         }
-        let offset = entry
-            .offset
-            .checked_add(1)
-            .context("PDB symbol offset overflow")?;
+        let offset = entry.offset.checked_add(1).context("PDB symbol offset overflow")?;
         out.extend_from_slice(&(u64::from(offset) | (1u64 << 32)).to_le_bytes());
     }
     finish_hash_stream(out, bitmap, buckets)
 }
 
 /// Seal GSI hash records with their common header, bucket bitmap and offsets.
-pub fn finish_hash_stream(
-    mut out: Vec<u8>,
-    bitmap: [u32; 129],
-    buckets: Vec<u8>,
-) -> Result<Vec<u8>> {
+pub fn finish_hash_stream(mut out: Vec<u8>, bitmap: [u32; 129], buckets: Vec<u8>) -> Result<Vec<u8>> {
     put32(&mut out, 0, u32::MAX);
     put32(&mut out, 4, 0xeffe0000u32 + 19990810);
     let record_size = u32::try_from(out.len() - 16)?;
@@ -233,13 +203,7 @@ pub fn global_records(stream: &[u8], size: u32) -> Result<Vec<GlobalRecord<'_>>>
             if matches!(kind, 0x1107 | 0x1108) {
                 record.hash(&mut hasher);
             }
-            selected.push(GlobalRecord {
-                hash: hasher.finish(),
-                record,
-                name,
-                kind,
-                offset: u32::try_from(offset)?,
-            });
+            selected.push(GlobalRecord { hash: hasher.finish(), record, name, kind, offset: u32::try_from(offset)? });
         }
         match kind {
             0x1102 | 0x1103 | 0x110f | 0x1110 | 0x1132 | 0x114d | 0x1155 | 0x115d => depth += 1,
@@ -266,13 +230,7 @@ pub fn scope_free_records(records: &[u8]) -> Result<Vec<GlobalRecord<'_>>> {
         };
         let mut hasher = FxHasher::default();
         record.hash(&mut hasher);
-        selected.push(GlobalRecord {
-            hash: hasher.finish(),
-            record,
-            name: record_name,
-            kind,
-            offset: 0,
-        });
+        selected.push(GlobalRecord { hash: hasher.finish(), record, name: record_name, kind, offset: 0 });
     }
     Ok(selected)
 }
@@ -300,32 +258,20 @@ pub fn build(
     module_globals: &[Vec<u8>],
     phase: &mut dyn FnMut(&str),
 ) -> Result<Streams> {
-    ensure!(
-        module_globals.len() == streams.len(),
-        "global-only record lists do not match the module streams"
-    );
+    ensure!(module_globals.len() == streams.len(), "global-only record lists do not match the module streams");
     let mut public_entries = Vec::new();
     let mut address_map = Vec::new();
     let mut public_plan = Vec::new();
     let mut public_size = 0usize;
     // The record stream has no sorting requirement. Its PSI hash and address
     // indexes below supply their own required order; retain module order here.
-    for p in modules
-        .iter()
-        .flat_map(|m| &m.symbols)
-        .chain(linker_publics)
-    {
+    for p in modules.iter().flat_map(|m| &m.symbols).chain(linker_publics) {
         let size = named_record_size(p.name)?;
         let offset = u32::try_from(public_size)?;
-        public_entries.push(Entry {
-            name: p.name,
-            offset,
-        });
+        public_entries.push(Entry { name: p.name, offset });
         address_map.push((p.section, p.offset, p.name, offset));
         public_plan.push((p, public_size, size));
-        public_size = public_size
-            .checked_add(size)
-            .context("PDB public stream overflow")?;
+        public_size = public_size.checked_add(size).context("PDB public stream overflow")?;
     }
     phase("pe-pdb-public-plan");
     // Parse module scopes in parallel. Global type/constant deduplication and
@@ -334,9 +280,7 @@ pub fn build(
         .par_iter()
         .zip(sizes.par_iter())
         .zip(module_globals.par_iter())
-        .map(|((stream, &size), globals)| {
-            Ok((global_records(stream, size)?, scope_free_records(globals)?))
-        })
+        .map(|((stream, &size), globals)| Ok((global_records(stream, size)?, scope_free_records(globals)?)))
         .collect();
     phase("pe-pdb-global-scan");
     let mut globals = Vec::new();
@@ -349,35 +293,19 @@ pub fn build(
         let mut plan = Vec::new();
         let mut refs = Vec::with_capacity(scope_free.len());
         for entry in scope_free {
-            let (offset, first) = global_record_offset(
-                &mut seen,
-                entry.hash,
-                entry.record,
-                u32::try_from(total_size)?,
-            );
+            let (offset, first) = global_record_offset(&mut seen, entry.hash, entry.record, u32::try_from(total_size)?);
             refs.push(offset);
             if first {
-                globals.push(Entry {
-                    name: entry.name,
-                    offset,
-                });
+                globals.push(Entry { name: entry.name, offset });
                 let size = entry.record.len();
-                total_size = total_size
-                    .checked_add(size)
-                    .context("PDB symbols size overflow")?;
+                total_size = total_size.checked_add(size).context("PDB symbols size overflow")?;
                 plan.push((entry, offset as usize, size));
             }
         }
         module_refs.push(refs);
         for entry in selected {
             if matches!(entry.kind, 0x1107 | 0x1108)
-                && !global_record_offset(
-                    &mut seen,
-                    entry.hash,
-                    entry.record,
-                    u32::try_from(total_size)?,
-                )
-                .1
+                && !global_record_offset(&mut seen, entry.hash, entry.record, u32::try_from(total_size)?).1
             {
                 continue;
             }
@@ -388,13 +316,8 @@ pub fn build(
                 entry.record.len()
             };
             let offset = u32::try_from(total_size)?;
-            globals.push(Entry {
-                name: entry.name,
-                offset,
-            });
-            total_size = total_size
-                .checked_add(size)
-                .context("PDB symbols size overflow")?;
+            globals.push(Entry { name: entry.name, offset });
+            total_size = total_size.checked_add(size).context("PDB symbols size overflow")?;
             plan.push((entry, offset as usize, size));
         }
         plans.push(plan);
@@ -438,16 +361,7 @@ pub fn build(
     phase("pe-pdb-public-index");
     let mut psi = vec![0; 28];
     put32(&mut psi, 0, u32::try_from(hash.len())?);
-    put32(
-        &mut psi,
-        4,
-        u32::try_from(
-            address_map
-                .len()
-                .checked_mul(4)
-                .context("PDB address map overflow")?,
-        )?,
-    );
+    put32(&mut psi, 4, u32::try_from(address_map.len().checked_mul(4).context("PDB address map overflow")?)?);
     psi.extend(hash);
     address_map.par_sort_unstable();
     for (_, _, _, offset) in address_map {
@@ -456,12 +370,7 @@ pub fn build(
     phase("pe-pdb-address-index");
     let globals = hash_stream(&globals)?;
     phase("pe-pdb-global-index");
-    Ok(Streams {
-        records,
-        globals,
-        publics: psi,
-        module_refs,
-    })
+    Ok(Streams { records, globals, publics: psi, module_refs })
 }
 
 /// The global-reference list for a rebuilt module, proving that its file-scope
@@ -483,9 +392,7 @@ pub fn carry_global_references(
     for offset in list.as_chunks::<4>().0 {
         let offset = u32::from_le_bytes(*offset) as usize;
         let len = usize::from(u16_at(global, offset)?) + 2;
-        let referenced = global
-            .get(offset..offset + len)
-            .context("global reference outside the symbol records")?;
+        let referenced = global.get(offset..offset + len).context("global reference outside the symbol records")?;
         let rebuilt = expected.next().transpose()?;
         ensure!(rebuilt == Some(referenced), "global record changed");
     }
@@ -503,12 +410,7 @@ pub fn patch_procedures(
 ) -> Result<()> {
     let a = global_records(old, old_size)?;
     let b = global_records(new, new_size)?;
-    ensure!(
-        a.len() == b.len(),
-        "global record count changed from {} to {}",
-        a.len(),
-        b.len()
-    );
+    ensure!(a.len() == b.len(), "global record count changed from {} to {}", a.len(), b.len());
     let mut patches = rustc_hash::FxHashMap::default();
     for (a, b) in a.iter().zip(&b) {
         ensure!(
@@ -528,26 +430,18 @@ pub fn patch_procedures(
     let mut at = 0;
     while at < global.len() {
         let len = usize::from(u16_at(global, at)?) + 2;
-        ensure!(
-            len >= 4 && at + len <= global.len(),
-            "truncated global record"
-        );
+        ensure!(len >= 4 && at + len <= global.len(), "truncated global record");
         let kind = u16_at(global, at + 2)?;
         if matches!(kind, 0x1125 | 0x1127) && usize::from(u16_at(global, at + 12)?) == module + 1 {
             let old = u32_at(global, at + 8)?;
-            let (new, name, procedure, seen) = patches
-                .get_mut(&old)
-                .context("unknown procedure reference")?;
+            let (new, name, procedure, seen) = patches.get_mut(&old).context("unknown procedure reference")?;
             // S_PROCREF holds the name truncated as `record_name` does.
             let name = record_name(name);
             ensure!(
                 !*seen && kind == if *procedure == 0x110f { 0x1127 } else { 0x1125 },
                 "ambiguous procedure reference"
             );
-            ensure!(
-                global.get(at + 14..at + 14 + name.len()) == Some(name),
-                "procedure name changed"
-            );
+            ensure!(global.get(at + 14..at + 14 + name.len()) == Some(name), "procedure name changed");
             put32(global, at + 8, *new);
             *seen = true;
         }
@@ -578,12 +472,7 @@ mod tests {
         let module = Module {
             name: "public.obj".into(),
             dbi_name: None,
-            symbols: vec![bald_pdb_model::PublicSymbol {
-                name: b"entry",
-                section: 2,
-                offset: 17,
-                function: true,
-            }],
+            symbols: vec![bald_pdb_model::PublicSymbol { name: b"entry", section: 2, offset: 17, function: true }],
             types: &[],
             codeview_symbols: vec![],
             symbol_names: vec![],
@@ -599,15 +488,7 @@ mod tests {
         let mut stream = 4u32.to_le_bytes().to_vec();
         stream.extend_from_slice(&udt);
         let size = stream.len() as u32;
-        let indexes = build(
-            &[module],
-            &[],
-            &[stream],
-            &[size],
-            &[Vec::new()],
-            &mut |_| {},
-        )
-        .unwrap();
+        let indexes = build(&[module], &[], &[stream], &[size], &[Vec::new()], &mut |_| {}).unwrap();
         let output = records(&indexes.records).unwrap();
         assert_eq!(output.len(), 2);
         assert_eq!(u16_at(output[0], 2).unwrap(), 0x110e);
@@ -617,10 +498,7 @@ mod tests {
         assert_eq!(&output[0][14..], b"entry\0");
         assert_eq!(output[1], udt);
         // The GSI offset is one-based and includes the complete public prefix.
-        assert_eq!(
-            u32_at(&indexes.globals, 16).unwrap(),
-            output[0].len() as u32 + 1
-        );
+        assert_eq!(u32_at(&indexes.globals, 16).unwrap(), output[0].len() as u32 + 1);
     }
 
     #[test]
@@ -628,16 +506,10 @@ mod tests {
         let records: Vec<_> = (0..256u32).map(u32::to_le_bytes).collect();
         let mut seen = HashTable::new();
         for (offset, record) in records.iter().enumerate() {
-            assert_eq!(
-                global_record_offset(&mut seen, 7, record, offset as u32),
-                (offset as u32, true)
-            );
+            assert_eq!(global_record_offset(&mut seen, 7, record, offset as u32), (offset as u32, true));
         }
         for (offset, record) in records.iter().enumerate().rev() {
-            assert_eq!(
-                global_record_offset(&mut seen, 7, record, u32::MAX),
-                (offset as u32, false)
-            );
+            assert_eq!(global_record_offset(&mut seen, 7, record, u32::MAX), (offset as u32, false));
         }
         assert_eq!(seen.len(), records.len());
     }
@@ -654,18 +526,12 @@ mod tests {
         stream.extend_from_slice(&end);
         let streams = vec![stream.clone(), stream];
         let sizes: Vec<_> = streams.iter().map(|s| s.len() as u32).collect();
-        let globals = vec![
-            [udt.clone(), constant].concat(),
-            [other, udt.clone()].concat(),
-        ];
+        let globals = vec![[udt.clone(), constant].concat(), [other, udt.clone()].concat()];
         let indexes = build(&[], &[], &streams, &sizes, &globals, &mut |_| {}).unwrap();
         let output = records(&indexes.records).unwrap();
         // Each distinct record appears once; procedures still get references.
         assert_eq!(
-            output
-                .iter()
-                .map(|r| u16_at(r, 2).unwrap())
-                .collect::<Vec<_>>(),
+            output.iter().map(|r| u16_at(r, 2).unwrap()).collect::<Vec<_>>(),
             [0x1108, 0x1107, 0x1125, 0x1108, 0x1125]
         );
         let offsets: Vec<u32> = output
@@ -676,15 +542,9 @@ mod tests {
                 Some(here)
             })
             .collect();
-        assert_eq!(
-            indexes.module_refs,
-            [vec![offsets[0], offsets[1]], vec![offsets[3], offsets[0]]]
-        );
+        assert_eq!(indexes.module_refs, [vec![offsets[0], offsets[1]], vec![offsets[3], offsets[0]]]);
         let mixed = [udt.as_slice(), &proc].concat();
-        assert!(
-            scope_free_records(&mixed).is_err(),
-            "procedure records must stay in module streams"
-        );
+        assert!(scope_free_records(&mixed).is_err(), "procedure records must stay in module streams");
     }
 
     #[test]
@@ -709,19 +569,11 @@ mod tests {
         module.extend_from_slice(&8u32.to_le_bytes());
         module.extend_from_slice(&0u32.to_le_bytes());
         module.extend_from_slice(&(udt.len() as u32).to_le_bytes());
-        let carried =
-            carry_global_references(&module, 12, &[udt.clone(), other.clone()].concat(), &global)
-                .unwrap();
+        let carried = carry_global_references(&module, 12, &[udt.clone(), other.clone()].concat(), &global).unwrap();
         assert_eq!(carried, module[12..]);
-        assert!(
-            carry_global_references(&module, 12, &[other.clone(), udt.clone()].concat(), &global)
-                .is_err()
-        );
+        assert!(carry_global_references(&module, 12, &[other.clone(), udt.clone()].concat(), &global).is_err());
         assert!(carry_global_references(&module, 12, &udt, &global).is_err());
-        assert!(
-            carry_global_references(&module, 12, &[udt.clone(), other, udt].concat(), &global)
-                .is_err()
-        );
+        assert!(carry_global_references(&module, 12, &[udt.clone(), other, udt].concat(), &global).is_err());
     }
 
     #[test]
@@ -734,9 +586,7 @@ mod tests {
         let local_proc = fixture_record(0x110f, 35, b"static_procedure");
         let end = fixture_record(0x0006, 0, b"");
         let mut first = 4u32.to_le_bytes().to_vec();
-        for record in [
-            &udt, &udt, &proc, &udt, &local, &global, &end, &local, &constant,
-        ] {
+        for record in [&udt, &udt, &proc, &udt, &local, &global, &end, &local, &constant] {
             first.extend_from_slice(record);
         }
         let mut second = 4u32.to_le_bytes().to_vec();
@@ -744,25 +594,11 @@ mod tests {
             second.extend_from_slice(record);
         }
         let streams = vec![first, second];
-        let sizes = streams
-            .iter()
-            .map(|stream| stream.len() as u32)
-            .collect::<Vec<_>>();
-        let indexes = build(
-            &[],
-            &[],
-            &streams,
-            &sizes,
-            &[Vec::new(), Vec::new()],
-            &mut |_| {},
-        )
-        .unwrap();
+        let sizes = streams.iter().map(|stream| stream.len() as u32).collect::<Vec<_>>();
+        let indexes = build(&[], &[], &streams, &sizes, &[Vec::new(), Vec::new()], &mut |_| {}).unwrap();
         let output = records(&indexes.records).unwrap();
         assert_eq!(
-            output
-                .iter()
-                .map(|record| u16_at(record, 2).unwrap())
-                .collect::<Vec<_>>(),
+            output.iter().map(|record| u16_at(record, 2).unwrap()).collect::<Vec<_>>(),
             [0x1108, 0x1125, 0x110d, 0x110c, 0x1107, 0x110c, 0x1127]
         );
         assert_eq!(output[0], udt);
@@ -771,10 +607,7 @@ mod tests {
         assert_eq!(output[4], constant);
         assert_eq!(u32_at(output[1], 8).unwrap(), (4 + udt.len() * 2) as u32);
         assert_eq!(u16_at(output[1], 12).unwrap(), 1);
-        assert_eq!(
-            u32_at(output[6], 8).unwrap(),
-            (4 + udt.len() + constant.len() + local.len()) as u32
-        );
+        assert_eq!(u32_at(output[6], 8).unwrap(), (4 + udt.len() + constant.len() + local.len()) as u32);
         assert_eq!(u16_at(output[6], 12).unwrap(), 2);
         assert_eq!(u32_at(&indexes.globals, 8).unwrap(), 7 * 8);
         let invalid = vec![4, 0, 0, 0, 2, 0, 6, 0];
@@ -783,16 +616,7 @@ mod tests {
 
     #[test]
     fn case_collisions_keep_offset_zero_and_wire_bucket_offsets() {
-        let entries = [
-            Entry {
-                name: b"foo",
-                offset: 64,
-            },
-            Entry {
-                name: b"Foo",
-                offset: 0,
-            },
-        ];
+        let entries = [Entry { name: b"foo", offset: 64 }, Entry { name: b"Foo", offset: 0 }];
         let hash = hash_stream(&entries).unwrap();
         assert_eq!(u32_at(&hash, 8).unwrap(), 16);
         assert_eq!(u32_at(&hash, 12).unwrap(), 520);
@@ -801,9 +625,6 @@ mod tests {
         assert_eq!(u32_at(&hash, hash.len() - 4).unwrap(), 0);
         assert_eq!(compare(b"z", b"aa", true), Ordering::Less);
         assert_eq!(compare(b"foo", b"Foo", true), Ordering::Equal);
-        assert_eq!(
-            compare("\u{00c4}".as_bytes(), "\u{00e4}".as_bytes(), false),
-            Ordering::Less
-        );
+        assert_eq!(compare("\u{00c4}".as_bytes(), "\u{00e4}".as_bytes(), false), Ordering::Less);
     }
 }

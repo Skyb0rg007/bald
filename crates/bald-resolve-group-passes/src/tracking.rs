@@ -77,12 +77,8 @@ impl<'link> GroupTracking<'link> {
         match &mut self.0 {
             Mode::Inactive => {}
             Mode::All(base) => base.extracted(lazy, visit, symbols, entries, rename),
-            Mode::Dense(dense) => {
-                dense.extracted_member(lazy, (member, visit), symbols, metadata, entries, rename)
-            }
-            Mode::Growing(growing) => {
-                growing.extracted(lazy, visit, symbols, metadata, entries, rename)
-            }
+            Mode::Dense(dense) => dense.extracted_member(lazy, (member, visit), symbols, metadata, entries, rename),
+            Mode::Growing(growing) => growing.extracted(lazy, visit, symbols, metadata, entries, rename),
         }
     }
 }

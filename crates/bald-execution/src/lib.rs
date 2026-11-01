@@ -41,11 +41,7 @@ impl Scope {
             stopped: Condvar::new(),
         });
         let previous = CURRENT.with(|slot| slot.replace(Some(state.clone())));
-        Ok(Self {
-            state,
-            previous,
-            not_send: std::marker::PhantomData,
-        })
+        Ok(Self { state, previous, not_send: std::marker::PhantomData })
     }
 }
 
@@ -54,11 +50,7 @@ impl Drop for Scope {
         CURRENT.with(|slot| slot.replace(self.previous.take()));
         let mut workers = self.state.workers.lock().unwrap_or_else(|p| p.into_inner());
         while *workers != 0 {
-            workers = self
-                .state
-                .stopped
-                .wait(workers)
-                .unwrap_or_else(|p| p.into_inner());
+            workers = self.state.stopped.wait(workers).unwrap_or_else(|p| p.into_inner());
         }
     }
 }
@@ -77,13 +69,7 @@ pub fn maximum() -> Option<NonZeroUsize> {
 }
 
 pub fn limit(workers: usize) -> usize {
-    maximum().map_or(workers, |max| {
-        if workers == 0 {
-            max.get()
-        } else {
-            workers.min(max.get())
-        }
-    })
+    maximum().map_or(workers, |max| if workers == 0 { max.get() } else { workers.min(max.get()) })
 }
 
 pub fn mask() -> Option<u32> {
@@ -114,9 +100,7 @@ where
     Ok(pool.install(operation))
 }
 
-pub fn build(
-    builder: rayon::ThreadPoolBuilder,
-) -> Result<rayon::ThreadPool, rayon::ThreadPoolBuildError> {
+pub fn build(builder: rayon::ThreadPoolBuilder) -> Result<rayon::ThreadPool, rayon::ThreadPoolBuildError> {
     let state = CURRENT.with(|slot| slot.borrow().clone());
     let Some(state) = state else {
         return builder.build();
@@ -166,11 +150,8 @@ fn creation_mask() -> io::Result<u32> {
     {
         use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
         let directory = tempfile::tempdir()?;
-        let file = std::fs::OpenOptions::new()
-            .write(true)
-            .create_new(true)
-            .mode(0o777)
-            .open(directory.path().join("mode"))?;
+        let file =
+            std::fs::OpenOptions::new().write(true).create_new(true).mode(0o777).open(directory.path().join("mode"))?;
         Ok(!file.metadata()?.permissions().mode() & 0o777)
     }
     #[cfg(not(unix))]

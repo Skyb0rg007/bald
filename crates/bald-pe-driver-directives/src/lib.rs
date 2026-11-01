@@ -12,18 +12,14 @@ pub fn validate(
 ) -> Result<()> {
     let mut unsupported = std::collections::BTreeMap::new();
     for object in objects {
-        if gnu
-            && !matches!(
-                object.name.as_str(),
-                "<command line>" | "<stdcall-fixup>" | "<auto-import>"
-            )
-        {
+        if gnu && !matches!(object.name.as_str(), "<command line>" | "<stdcall-fixup>" | "<auto-import>") {
             for bytes in object.raw_directives() {
                 let mut sources = Vec::new();
                 bald_coff_directives::append_sources(bytes, &mut sources);
-                for source in sources.iter().filter(|source| {
-                    !source.value.0.is_empty() && !bald_coff_directives::gnu_supported(source)
-                }) {
+                for source in sources
+                    .iter()
+                    .filter(|source| !source.value.0.is_empty() && !bald_coff_directives::gnu_supported(source))
+                {
                     diagnostics.warn(format_args!(
                         "unrecognized .drectve {} in {}",
                         String::from_utf8_lossy(source.raw_tail),
@@ -37,12 +33,7 @@ pub fn validate(
             if name.is_empty()
                 && let Some(value) = value
             {
-                ensure!(
-                    gnu,
-                    "{} is not allowed in .drectve ({})",
-                    String::from_utf8_lossy(value),
-                    object.name
-                );
+                ensure!(gnu, "{} is not allowed in .drectve ({})", String::from_utf8_lossy(value), object.name);
                 continue;
             }
             if gnu && matches!(name, b"heap" | b"attr") {
@@ -132,9 +123,7 @@ impl ImageSettings {
 }
 
 /// GNU's -stack/-heap commands use DEF number semantics and override .def/CLI.
-pub fn gnu_image_settings<'a>(
-    objects: impl IntoIterator<Item = &'a bald_coff::CoffObject<'a>>,
-) -> ImageSettings {
+pub fn gnu_image_settings<'a>(objects: impl IntoIterator<Item = &'a bald_coff::CoffObject<'a>>) -> ImageSettings {
     let model = bald_pe_gnu_directives::settings(objects);
     ImageSettings {
         stack_reserve: model.stack.map(|value| value.0),
@@ -180,33 +169,21 @@ pub fn image_settings<'o, 'a: 'o>(
             };
             let value = std::str::from_utf8(value.unwrap_or_default())
                 .with_context(|| format!("{}: directive is not UTF-8", object.name))?;
-            let context = || {
-                format!(
-                    "/{}:{value} in {}",
-                    String::from_utf8_lossy(name),
-                    object.name
-                )
-            };
+            let context = || format!("/{}:{value} in {}", String::from_utf8_lossy(name), object.name);
             match kind {
                 b"entry" => {
-                    ensure!(
-                        !value.is_empty(),
-                        "{}: missing entry point symbol name",
-                        object.name
-                    );
+                    ensure!(!value.is_empty(), "{}: missing entry point symbol name", object.name);
                     settings.entry = Some(value.to_owned());
                 }
                 b"subsystem" => {
-                    let (name, version) =
-                        bald_args_pe_values::subsystem(value).with_context(context)?;
+                    let (name, version) = bald_args_pe_values::subsystem(value).with_context(context)?;
                     settings.subsystem = Some(name);
                     if version.is_some() {
                         settings.subsystem_version = version;
                     }
                 }
                 b"stack" => {
-                    let (reserve, commit) =
-                        bald_args_pe_values::size_pair(value).with_context(context)?;
+                    let (reserve, commit) = bald_args_pe_values::size_pair(value).with_context(context)?;
                     settings.stack_reserve = Some(reserve);
                     if commit.is_some() {
                         settings.stack_commit = commit;
@@ -239,10 +216,7 @@ pub fn object(machine: u16, directives: &[String]) -> Result<Vec<u8>> {
 }
 
 /// Serialize synthetic directive values without decoding symbol identities.
-pub fn object_bytes<'a>(
-    machine: u16,
-    directives: impl IntoIterator<Item = &'a [u8]>,
-) -> Result<Vec<u8>> {
+pub fn object_bytes<'a>(machine: u16, directives: impl IntoIterator<Item = &'a [u8]>) -> Result<Vec<u8>> {
     let mut data = Vec::new();
     for mut directive in directives {
         let restored;
@@ -251,10 +225,7 @@ pub fn object_bytes<'a>(
             directive = &restored;
             ensure!(!directive.contains(&0), "invalid NUL in PE directive");
         }
-        let colon = directive
-            .iter()
-            .position(|&byte| byte == b':')
-            .context("directive requires a value")?;
+        let colon = directive.iter().position(|&byte| byte == b':').context("directive requires a value")?;
         let (key, value) = (&directive[..colon], &directive[colon + 1..]);
         ensure!(!key.contains(&b'"'), "invalid quote in PE directive key");
         data.extend_from_slice(key);
@@ -266,24 +237,13 @@ pub fn object_bytes<'a>(
                     slashes += 1;
                     continue;
                 }
-                data.extend(std::iter::repeat_n(
-                    b'\\',
-                    if byte == b'"' {
-                        2 * slashes + 1
-                    } else {
-                        slashes
-                    },
-                ));
+                data.extend(std::iter::repeat_n(b'\\', if byte == b'"' { 2 * slashes + 1 } else { slashes }));
                 data.push(byte);
                 slashes = 0;
             }
             data.extend(std::iter::repeat_n(b'\\', 2 * slashes));
         } else {
-            let trailing = value
-                .iter()
-                .rev()
-                .take_while(|&&byte| byte == b'\\')
-                .count();
+            let trailing = value.iter().rev().take_while(|&&byte| byte == b'\\').count();
             data.extend_from_slice(value);
             data.extend(std::iter::repeat_n(b'\\', trailing));
         }
@@ -332,10 +292,7 @@ mod tests {
         )
         .unwrap();
         let parsed = bald_coff::CoffObject::parse("<command line>", &bytes).unwrap();
-        assert_eq!(
-            parsed.directive_values(b"include").collect::<Vec<_>>(),
-            [b"root".as_slice(), b"after"]
-        );
+        assert_eq!(parsed.directive_values(b"include").collect::<Vec<_>>(), [b"root".as_slice(), b"after"]);
         assert_eq!(
             parsed.directive_values(b"defaultlib").collect::<Vec<_>>(),
             [b"C:\\Program Files\\a.lib".as_slice(), b"dir\\"]
@@ -348,12 +305,7 @@ mod tests {
             -subsystem:console /stack:0x400000 /RELEASE";
         let bytes = directive_object(0x8664, data).unwrap();
         let parsed = bald_coff::CoffObject::parse("pragma.obj", &bytes).unwrap();
-        validate(
-            std::slice::from_ref(&parsed),
-            false,
-            &bald_args_diagnostics::Diagnostics::default(),
-        )
-        .unwrap();
+        validate(std::slice::from_ref(&parsed), false, &bald_args_diagnostics::Diagnostics::default()).unwrap();
         let settings = image_settings([&parsed]).unwrap();
         assert_eq!(
             settings,
@@ -376,22 +328,9 @@ mod tests {
         let bytes = directive_object(0x8664, b"foo.lib /include:x").unwrap();
         let parsed = bald_coff::CoffObject::parse("bare.obj", &bytes).unwrap();
         let objects = std::slice::from_ref(&parsed);
-        let error = validate(
-            objects,
-            false,
-            &bald_args_diagnostics::Diagnostics::default(),
-        )
-        .unwrap_err();
-        assert_eq!(
-            error.to_string(),
-            "foo.lib is not allowed in .drectve (bare.obj)"
-        );
-        validate(
-            objects,
-            true,
-            &bald_args_diagnostics::Diagnostics::default(),
-        )
-        .unwrap();
+        let error = validate(objects, false, &bald_args_diagnostics::Diagnostics::default()).unwrap_err();
+        assert_eq!(error.to_string(), "foo.lib is not allowed in .drectve (bare.obj)");
+        validate(objects, true, &bald_args_diagnostics::Diagnostics::default()).unwrap();
     }
 
     #[test]
@@ -411,12 +350,7 @@ mod tests {
                 if pe32 {
                     (0xffff_ffff, 0x8000_0000, 0x8000_0000, 0xffff_ffff)
                 } else {
-                    (
-                        u64::MAX,
-                        0xffff_ffff_8000_0000,
-                        0xffff_ffff_8000_0000,
-                        u64::MAX,
-                    )
+                    (u64::MAX, 0xffff_ffff_8000_0000, 0xffff_ffff_8000_0000, u64::MAX)
                 }
             );
         }
@@ -427,12 +361,7 @@ mod tests {
         let bytes = object(0x8664, &["-exclude-symbols:a,b".into()]).unwrap();
         let parsed = bald_coff::CoffObject::parse("rust.o", &bytes).unwrap();
         let objects = [parsed];
-        validate(
-            &objects,
-            false,
-            &bald_args_diagnostics::Diagnostics::default(),
-        )
-        .unwrap();
+        validate(&objects, false, &bald_args_diagnostics::Diagnostics::default()).unwrap();
         let mut symbols = vec!["cli".to_owned()];
         excluded_symbols(&objects, &mut symbols);
         assert_eq!(symbols, ["cli", "a", "b"]);

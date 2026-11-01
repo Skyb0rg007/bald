@@ -18,11 +18,7 @@ fn main() {
         bytes.extend(body);
         for j in 0..16 {
             let at = bytes.len();
-            let cie = if case == "fallback" && j % 2 == 0 {
-                cies[0]
-            } else {
-                *cies.last().unwrap()
-            };
+            let cie = if case == "fallback" && j % 2 == 0 { cies[0] } else { *cies.last().unwrap() };
             bytes.extend_from_slice(&12u32.to_le_bytes());
             bytes.extend_from_slice(&((at + 4 - cie) as u32).to_le_bytes());
             bytes.extend_from_slice(&256i32.to_le_bytes());
@@ -36,15 +32,10 @@ fn main() {
     for (fde, &(offset, address)) in output.iter().zip(&expected) {
         assert_eq!((fde.offset, fde.address, fde.length), (offset, address, 4));
     }
-    let fingerprint = output
-        .iter()
-        .fold(0u64, |h, f| h.wrapping_mul(31).wrapping_add(f.address));
+    let fingerprint = output.iter().fold(0u64, |h, f| h.wrapping_mul(31).wrapping_add(f.address));
     let start = Instant::now();
     for _ in 0..iterations {
         black_box(fde_offsets(black_box(&bytes), black_box(0)));
     }
-    println!(
-        "case={case} iterations={iterations} ns={} fingerprint={fingerprint}",
-        start.elapsed().as_nanos()
-    );
+    println!("case={case} iterations={iterations} ns={} fingerprint={fingerprint}", start.elapsed().as_nanos());
 }

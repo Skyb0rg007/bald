@@ -28,15 +28,9 @@ fn interleaved_cie_references_keep_encodings_and_nonminimal_augmentations() {
     let mut data = Vec::new();
     for encoding in [0x1b, 0x03] {
         data.extend_from_slice(&16u32.to_le_bytes());
-        data.extend_from_slice(&[
-            0, 0, 0, 0, 1, b'z', b'R', 0, 1, 0x78, 16, 1, encoding, 0, 0, 0,
-        ]);
+        data.extend_from_slice(&[0, 0, 0, 0, 1, b'z', b'R', 0, 1, 0x78, 16, 1, encoding, 0, 0, 0]);
     }
-    for (cie, augmentation) in [
-        (0usize, &[0u8][..]),
-        (20, &[0x80, 0]),
-        (0, &[0x80, 0x80, 0]),
-    ] {
+    for (cie, augmentation) in [(0usize, &[0u8][..]), (20, &[0x80, 0]), (0, &[0x80, 0x80, 0])] {
         let start = data.len();
         data.extend_from_slice(&16u32.to_le_bytes());
         data.extend_from_slice(&((start + 4 - cie) as u32).to_le_bytes());
@@ -46,11 +40,7 @@ fn interleaved_cie_references_keep_encodings_and_nonminimal_augmentations() {
     }
     let frames = parse(&data).unwrap();
     assert_eq!(
-        frames
-            .fdes
-            .iter()
-            .map(|fde| (fde.cie, fde.encoding))
-            .collect::<Vec<_>>(),
+        frames.fdes.iter().map(|fde| (fde.cie, fde.encoding)).collect::<Vec<_>>(),
         [(0, 0x1b), (20, 0x03), (0, 0x1b)]
     );
 }

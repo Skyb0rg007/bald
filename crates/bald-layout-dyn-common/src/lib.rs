@@ -15,10 +15,7 @@ pub mod needed;
 pub fn quick_tag(name: &[u8]) -> u64 {
     let n = name.len();
     let (a, b) = if n >= 8 {
-        (
-            u64::from_le_bytes(name[..8].try_into().unwrap()),
-            u64::from_le_bytes(name[n - 8..].try_into().unwrap()),
-        )
+        (u64::from_le_bytes(name[..8].try_into().unwrap()), u64::from_le_bytes(name[n - 8..].try_into().unwrap()))
     } else {
         let mut buf = [0u8; 8];
         buf[..n].copy_from_slice(name);
@@ -103,9 +100,7 @@ pub fn mark_available_dsos(
         if reference.kind != bald_dynamic::DsoRefKind::Needed {
             continue;
         }
-        if let Some(provider) = dsos
-            .iter()
-            .position(|dso| dso.soname.as_slice() == reference.name)
+        if let Some(provider) = dsos.iter().position(|dso| dso.soname.as_slice() == reference.name)
             && available.insert(identities[provider])
         {
             added.push(identities[provider]);
@@ -123,13 +118,8 @@ pub fn kept_libraries<'a, 'link>(
     lld: bool,
 ) -> Vec<&'a bald_dynamic::SharedObject<'link>> {
     if lld {
-        let kept_at = |index: usize| {
-            !dsos[index].as_needed || used_dsos.contains(&DsoId::from_usize_unchecked(index))
-        };
-        return (0..dsos.len())
-            .filter(|&i| kept_at(i))
-            .map(|i| &dsos[i])
-            .collect();
+        let kept_at = |index: usize| !dsos[index].as_needed || used_dsos.contains(&DsoId::from_usize_unchecked(index));
+        return (0..dsos.len()).filter(|&i| kept_at(i)).map(|i| &dsos[i]).collect();
     }
     match needed::kept_by_selection(dsos, used_dsos, needed) {
         Some(kept) => kept.libraries(dsos, needed),
@@ -144,15 +134,8 @@ pub struct NameFilter {
 }
 impl NameFilter {
     pub fn new(names: usize) -> Self {
-        let bits = names
-            .min(1 << 17)
-            .saturating_mul(16)
-            .next_power_of_two()
-            .clamp(1024, 1 << 21);
-        Self {
-            words: vec![0; bits / 64],
-            mask: bits - 1,
-        }
+        let bits = names.min(1 << 17).saturating_mul(16).next_power_of_two().clamp(1024, 1 << 21);
+        Self { words: vec![0; bits / 64], mask: bits - 1 }
     }
     #[inline]
     fn bit(&self, name: &[u8]) -> usize {
@@ -197,9 +180,7 @@ pub fn definition_file<'link>(
             resolution.file_globals[index]
                 .iter()
                 .enumerate()
-                .any(|(local, &global)| {
-                    global == id && file.symbols[file.first_global + local].is_common()
-                })
+                .any(|(local, &global)| global == id && file.symbols[file.first_global + local].is_common())
                 .then_some(*file)
         }),
         Definition::LinkerDefined
@@ -226,18 +207,16 @@ pub fn default_version_alias(
         return None;
     }
     let symbol = &file.symbols[def.sym.index()];
-    file.symbols[file.first_global..]
-        .iter()
-        .find_map(|candidate| {
-            let name = file.sym_name(candidate);
-            let version = name.strip_prefix(global.name)?.strip_prefix(b"@@")?;
-            if version.is_empty()
-                || candidate.is_undef()
-                || candidate.st_shndx != symbol.st_shndx
-                || candidate.st_value != symbol.st_value
-            {
-                return None;
-            }
-            resolution.lookup_idx(name)
-        })
+    file.symbols[file.first_global..].iter().find_map(|candidate| {
+        let name = file.sym_name(candidate);
+        let version = name.strip_prefix(global.name)?.strip_prefix(b"@@")?;
+        if version.is_empty()
+            || candidate.is_undef()
+            || candidate.st_shndx != symbol.st_shndx
+            || candidate.st_value != symbol.st_value
+        {
+            return None;
+        }
+        resolution.lookup_idx(name)
+    })
 }

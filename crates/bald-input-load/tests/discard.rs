@@ -22,13 +22,7 @@ fn discarding_input_ptes_preserves_mappings_and_file_bytes() {
             file.write_all_at(&[i as u8 + 17], offset).unwrap();
         }
         let storage = LinkStorage::new();
-        let context = InputContext::new(
-            &storage,
-            cache::CacheHandles::new(None).recorder(),
-            false,
-            false,
-            None,
-        );
+        let context = InputContext::new(&storage, cache::CacheHandles::new(None).recorder(), false, false, None);
         let path = PathBuf::from(format!("/proc/self/fd/{}", file.as_raw_fd()));
         let (map, _) = mmap_input_meta(&context, &path).unwrap();
         for workers in [1, 4, 16] {
@@ -43,12 +37,7 @@ fn discarding_input_ptes_preserves_mappings_and_file_bytes() {
                 assert_eq!(byte[0], i as u8 + 17);
             }
         }
-        context.retain_executor(
-            rayon::ThreadPoolBuilder::new()
-                .num_threads(2)
-                .build()
-                .unwrap(),
-        );
+        context.retain_executor(rayon::ThreadPoolBuilder::new().num_threads(2).build().unwrap());
         context.discard_input_pages(16);
         for (i, &offset) in positions.iter().enumerate() {
             assert_eq!(map[offset as usize], i as u8 + 17);

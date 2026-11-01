@@ -57,9 +57,7 @@ impl Demands {
         self.relaxable_got |= other.relaxable_got;
         self.ifunc_targets.extend(other.ifunc_targets);
         if let Some(targets) = other.canonical_ifuncs {
-            self.canonical_ifuncs
-                .get_or_insert_with(Default::default)
-                .extend(*targets);
+            self.canonical_ifuncs.get_or_insert_with(Default::default).extend(*targets);
         }
         self.imports.extend(other.imports);
         self.absolute.extend(other.absolute);
@@ -116,29 +114,17 @@ impl Demands {
     /// the symbol is interposable.
     #[inline(always)]
     pub fn got_address(&mut self, site: &Site<'_>) {
-        self.slot(
-            GotEntry::Addr(site.got_target()),
-            site.interposable(),
-            ImportKind::Got,
-        );
+        self.slot(GotEntry::Addr(site.got_target()), site.interposable(), ImportKind::Got);
     }
     /// A tls_index pair, for a general-dynamic access kept as compiled.
     #[inline(always)]
     pub fn tls_index(&mut self, site: &Site<'_>) {
-        self.slot(
-            GotEntry::TlsIndex(site.got_target()),
-            site.interposable(),
-            ImportKind::Tls,
-        );
+        self.slot(GotEntry::TlsIndex(site.got_target()), site.interposable(), ImportKind::Tls);
     }
     /// A GOT slot holding the thread-pointer offset (initial-exec).
     #[inline(always)]
     pub fn tp_offset(&mut self, site: &Site<'_>) {
-        self.slot(
-            GotEntry::TpOff(site.got_target()),
-            site.interposable(),
-            ImportKind::Tls,
-        );
+        self.slot(GotEntry::TpOff(site.got_target()), site.interposable(), ImportKind::Tls);
     }
     /// A word-sized absolute address in data: base-relative in a PIC image,
     /// symbolic (bound by the loader) against an interposable symbol.
@@ -169,10 +155,7 @@ impl Demands {
     #[inline(always)]
     pub fn size_word(&mut self, site: &Site<'_>) {
         if let Some(global) = site.interposable().filter(|_| site.alloc) {
-            self.absolute
-                .push(SectionRelocationId::from_usize_unchecked(
-                    site.shndx, site.index,
-                ));
+            self.absolute.push(SectionRelocationId::from_usize_unchecked(site.shndx, site.index));
             self.import(global, ImportKind::Size);
         }
     }
@@ -181,10 +164,7 @@ impl Demands {
     /// `global` (an i386 PIE's R_386_PC32 to a library's function).
     #[cold]
     pub fn loader_word(&mut self, site: &Site<'_>, global: GlobalId) {
-        self.absolute
-            .push(SectionRelocationId::from_usize_unchecked(
-                site.shndx, site.index,
-            ));
+        self.absolute.push(SectionRelocationId::from_usize_unchecked(site.shndx, site.index));
         self.import(global, ImportKind::AbsRef);
     }
 
@@ -193,8 +173,7 @@ impl Demands {
     #[inline(always)]
     pub fn call(&mut self, site: &Site<'_>) {
         self.import_if(
-            site.interposable()
-                .filter(|_| site.flags() & bald_reloc_scan::GF_RELAXABLE == 0),
+            site.interposable().filter(|_| site.flags() & bald_reloc_scan::GF_RELAXABLE == 0),
             ImportKind::PltCall,
         );
     }
@@ -205,12 +184,7 @@ impl Demands {
     /// or a copy for an import, as for any direct reference. `name` is the
     /// target's relocation-name table.
     #[inline(always)]
-    pub fn absolute_field(
-        &mut self,
-        site: &Site<'_>,
-        pic: bool,
-        name: fn(u32) -> String,
-    ) -> Result<()> {
+    pub fn absolute_field(&mut self, site: &Site<'_>, pic: bool, name: fn(u32) -> String) -> Result<()> {
         if pic && (site.moves() || site.cx.common.lld && site.interposable().is_some()) {
             return Err(pic_error(
                 name,

@@ -12,10 +12,7 @@ fn main() {
     let shape = args.get(3).map(String::as_str).unwrap_or("shared");
     let iterations: usize = args.get(4).map(|a| a.parse().unwrap()).unwrap_or(20);
     let (objects, active) = fixture(count, width, shape);
-    let mut opts = Options {
-        strip_all: matches!(shape, "strip" | "keep"),
-        ..Options::default()
-    };
+    let mut opts = Options { strip_all: matches!(shape, "strip" | "keep"), ..Options::default() };
     if shape == "keep" {
         opts.keep_sections.insert("producers".into());
     }
@@ -29,26 +26,15 @@ fn main() {
     if let Some(path) = args.get(5) {
         std::fs::write(path, &check).unwrap();
     }
-    let fingerprint = check
-        .iter()
-        .fold(0u64, |h, &b| h.wrapping_mul(31).wrapping_add(u64::from(b)));
+    let fingerprint = check.iter().fold(0u64, |h, &b| h.wrapping_mul(31).wrapping_add(u64::from(b)));
     let mut ns = 0;
     for _ in 0..iterations {
         let owned_features = features.clone();
         let start = Instant::now();
         let mut output = b"\0asm\x01\0\0\0".to_vec();
-        append(
-            black_box(&mut output),
-            black_box(&objects),
-            black_box(&active),
-            owned_features,
-            black_box(&opts),
-        );
+        append(black_box(&mut output), black_box(&objects), black_box(&active), owned_features, black_box(&opts));
         black_box(output);
         ns += start.elapsed().as_nanos();
     }
-    println!(
-        "{{\"ns\":{ns},\"bytes\":{},\"fingerprint\":{fingerprint}}}",
-        check.len()
-    );
+    println!("{{\"ns\":{ns},\"bytes\":{},\"fingerprint\":{fingerprint}}}", check.len());
 }

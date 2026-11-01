@@ -11,12 +11,7 @@ use bald_resolve_types::{Definition, Resolution};
 pub fn missing_section(name: &[u8]) -> anyhow::Error {
     use anyhow::Context;
     None::<()>
-        .with_context(|| {
-            format!(
-                "resolved symbol {} has no input section",
-                String::from_utf8_lossy(name)
-            )
-        })
+        .with_context(|| format!("resolved symbol {} has no input section", String::from_utf8_lossy(name)))
         .unwrap_err()
 }
 
@@ -65,43 +60,36 @@ pub struct GlobalPrep {
 impl GlobalPrep {
     /// LLD's RISC-V BSS boundary includes small zero-initialized data.
     pub fn bss_section(&self, names: &SectionNames) -> &[u8] {
-        if self.arch.is_riscv() && names.contains_key(b".sbss".as_slice()) {
-            b".sbss"
-        } else {
-            b".bss"
-        }
+        if self.arch.is_riscv() && names.contains_key(b".sbss".as_slice()) { b".sbss" } else { b".bss" }
     }
 
     #[inline]
-    pub fn note_merge_section(
-        &self,
-        symbol: &Sym,
-        placement: Option<&bald_layout_placement::Placement>,
-    ) {
+    pub fn note_merge_section(&self, symbol: &Sym, placement: Option<&bald_layout_placement::Placement>) {
         if symbol.sym_type() == bald_elf_types::STT_SECTION
             && placement.is_some_and(|p| p.out_sec == bald_layout_placement::MERGE_SEC)
         {
-            self.merge_section_globals
-                .store(true, std::sync::atomic::Ordering::Relaxed);
+            self.merge_section_globals.store(true, std::sync::atomic::Ordering::Relaxed);
         }
     }
 
     /// Default empty descriptions retain the preceding emitted section's identity.
     pub fn empty_bound_owner(&self, name: &[u8], value: u64) -> Option<OutputSectionId> {
-        if let Some(owner) = self.insert_bounds.as_ref().and_then(|bounds| bounds.owner(name)) { return Some(owner); }
+        if let Some(owner) = self.insert_bounds.as_ref().and_then(|bounds| bounds.owner(name)) {
+            return Some(owner);
+        }
         let index = match name {
             b"_end" | b"end" | b"__end__" | b"__BSS_END__" | b"__bss_end__" | b"_bss_end__"
                 if value
-                    == bald_layout_symbol_range::end_value(
-                        self.image_end,
-                        self.arch.word_size(),
-                        self.gnu_end,
-                    ) =>
+                    == bald_layout_symbol_range::end_value(self.image_end, self.arch.word_size(), self.gnu_end) =>
             {
                 0
             }
             b"_edata" | b"edata" if value == self.file_backed_end => 1,
-            b"__bss_start" | b"__data_start" | b"__bss_start__" | b"__DATA_BEGIN__" | b"__SDATA_BEGIN__" if value == self.bss_start => 2,
+            b"__bss_start" | b"__data_start" | b"__bss_start__" | b"__DATA_BEGIN__" | b"__SDATA_BEGIN__"
+                if value == self.bss_start =>
+            {
+                2
+            }
             _ => return None,
         };
         self.empty_bound_owners[index]
@@ -120,20 +108,12 @@ impl GlobalPrep {
         table: &bald_layout_types::IpltTable,
         target: bald_got_types::GotTarget,
     ) -> bool {
-        symbol.sym_type() == bald_elf_types::STT_GNU_IFUNC
-            && self.lld
-            && table.canonical.contains(&target)
+        symbol.sym_type() == bald_elf_types::STT_GNU_IFUNC && self.lld && table.canonical.contains(&target)
     }
-    pub fn ifunc_section(
-        &self,
-        sections: Option<bald_layout_types::IfuncSections>,
-    ) -> anyhow::Result<(u16, u32)> {
-        let section = sections.ok_or_else(|| {
-            bald_error::implementation::missing("canonical IFUNC has no IPLT section")
-        })?;
-        Ok(bald_layout_placement::symbol_section(
-            self.sec_shndx[section.iplt.index()],
-        ))
+    pub fn ifunc_section(&self, sections: Option<bald_layout_types::IfuncSections>) -> anyhow::Result<(u16, u32)> {
+        let section =
+            sections.ok_or_else(|| bald_error::implementation::missing("canonical IFUNC has no IPLT section"))?;
+        Ok(bald_layout_placement::symbol_section(self.sec_shndx[section.iplt.index()]))
     }
 
     /// A TLS symbol's `.symtab` value. ld.lld cannot give one without a TLS
@@ -144,11 +124,7 @@ impl GlobalPrep {
         if self.refuse_tls && !symbol.is_abs() {
             return Err(missing_tls_segment(file));
         }
-        Ok(value.wrapping_sub(if self.lld && symbol.is_abs() {
-            0
-        } else {
-            self.tls_vaddr
-        }))
+        Ok(value.wrapping_sub(if self.lld && symbol.is_abs() { 0 } else { self.tls_vaddr }))
     }
     /// [`Self::tls_offset`] for a local symbol of file `file`, whose walk
     /// cannot fail: [`Self::check_local_tls`] reports the file afterwards.
@@ -157,17 +133,10 @@ impl GlobalPrep {
         if self.refuse_tls && !symbol.is_abs() {
             (self.refused_local_tls).store(file + 1, std::sync::atomic::Ordering::Relaxed);
         }
-        value.wrapping_sub(if self.lld && symbol.is_abs() {
-            0
-        } else {
-            self.tls_vaddr
-        })
+        value.wrapping_sub(if self.lld && symbol.is_abs() { 0 } else { self.tls_vaddr })
     }
     pub fn check_local_tls<'n>(&self, name: impl Fn(usize) -> &'n str) -> anyhow::Result<()> {
-        match self
-            .refused_local_tls
-            .load(std::sync::atomic::Ordering::Relaxed)
-        {
+        match self.refused_local_tls.load(std::sync::atomic::Ordering::Relaxed) {
             0 => Ok(()),
             file => Err(missing_tls_segment(name(file - 1))),
         }
@@ -270,9 +239,7 @@ pub fn prepare_globals(request: GlobalPrepRequest<'_, '_>) -> GlobalPrep {
                 && s.size != 0
                 && !(s.flags & SHF_TLS != 0 && s.is_nobits())
                 && (lld || s.rank != 99)
-                && !(!lld
-                    && script.is_some_and(|script| script.default_precedes)
-                    && s.script_index().is_some())
+                && !(!lld && script.is_some_and(|script| script.default_precedes) && s.script_index().is_some())
         })
         .collect();
     let end_of = |s: &&OutputSection| s.addr + s.size;
@@ -301,18 +268,13 @@ pub fn prepare_globals(request: GlobalPrepRequest<'_, '_>) -> GlobalPrep {
     };
     let file = image.iter().rfind(initialized);
     let mut file_backed_end = file.map_or(base, end_of);
-    let bss = by_name
-        .get(b".bss".as_slice())
-        .map(|section| &outsecs[*section]);
+    let bss = by_name.get(b".bss".as_slice()).map(|section| &outsecs[*section]);
     let missing_data_cursor = if !lld
         && script.is_none_or(|s| s.insert().is_some())
-        && !image
-            .iter()
-            .any(|s| s.flags & bald_elf_types::SHF_WRITE != 0)
+        && !image.iter().any(|s| s.flags & bald_elf_types::SHF_WRITE != 0)
     {
-        empty_data_cursor.at(file_backed_end, file.map_or(0, |s| s.perm_for(false))
-            )
-            } else {
+        empty_data_cursor.at(file_backed_end, file.map_or(0, |s| s.perm_for(false)))
+    } else {
         file_backed_end
     };
     let mut bss_start = if !lld && arch.is_riscv() {
@@ -324,10 +286,7 @@ pub fn prepare_globals(request: GlobalPrepRequest<'_, '_>) -> GlobalPrep {
             .min()
             .unwrap_or(missing_data_cursor.max(relro_range.1))
     } else {
-        bss.map_or(
-            missing_data_cursor.max(if !lld { relro_range.1 } else { 0 }),
-            |section| section.addr,
-        )
+        bss.map_or(missing_data_cursor.max(if !lld { relro_range.1 } else { 0 }), |section| section.addr)
     };
     // Empty data descriptions still establish the cursor. An INSERT inside
     // the data statements, including BEFORE .data1, precedes edata too.
@@ -341,28 +300,28 @@ pub fn prepare_globals(request: GlobalPrepRequest<'_, '_>) -> GlobalPrep {
                     }))
         });
     if empty_data {
-        file_backed_end = by_name
-            .get(b".data1".as_slice())
-            .or_else(|| by_name.get(b".data".as_slice()))
-            .map_or(bss_start, |section| {
+        file_backed_end = by_name.get(b".data1".as_slice()).or_else(|| by_name.get(b".data".as_slice())).map_or(
+            bss_start,
+            |section| {
                 let section = &outsecs[*section];
                 section.addr + section.size
-            });
+            },
+        );
     }
-    if !lld && bss_placed && script.is_none_or(|s| s.insert().is_some()) { bss_start = file_backed_end; }
+    if !lld && bss_placed && script.is_none_or(|s| s.insert().is_some()) {
+        bss_start = file_backed_end;
+    }
     // The default end assignment follows even an empty BSS description.
     // Explicit statements after BSS keep their own cursor, including low VMAs.
     let before_bss = |section: &&&OutputSection| {
         if let Some((position, after)) = inserted_at(section) {
             position < bss_statement || position == bss_statement && !after
         } else {
-            (ordinary(section) || section.flags & SHF_EXECINSTR != 0)
-                && bss.is_none_or(|bss| section.rank < bss.rank)
+            (ordinary(section) || section.flags & SHF_EXECINSTR != 0) && bss.is_none_or(|bss| section.rank < bss.rank)
         }
     };
     let empty_bss = bss.is_some_and(|bss| bss.size == 0) || bss.is_none() && empty_data && !lld;
-    let end_at_bss =
-        empty_bss && (bss.is_none() || image.last().is_none_or(|section| before_bss(&section)));
+    let end_at_bss = empty_bss && (bss.is_none() || image.last().is_none_or(|section| before_bss(&section)));
     if end_at_bss {
         image_end = bss_start;
     }
@@ -376,10 +335,17 @@ pub fn prepare_globals(request: GlobalPrepRequest<'_, '_>) -> GlobalPrep {
             .map(end_of)
             .fold(address, u64::max);
     }
-    let insert_bounds = (!lld).then(|| {
+    let insert_bounds = (!lld)
+        .then(|| {
             bald_layout_insert_contract::bounds::evaluate(
-        script, outsecs, order, arch, (base, empty_data_alignment, empty_data_skew),
-    )}).flatten();
+                script,
+                outsecs,
+                order,
+                arch,
+                (base, empty_data_alignment, empty_data_skew),
+            )
+        })
+        .flatten();
     if let Some(bounds) = &insert_bounds {
         file_backed_end = bounds.file;
         bss_start = bounds.bss;
@@ -388,12 +354,7 @@ pub fn prepare_globals(request: GlobalPrepRequest<'_, '_>) -> GlobalPrep {
     // End of the executable region, for the traditional etext/_etext/__etext:
     // the last of the first run of code sections.
     let is_exec = |s: &&OutputSection| s.flags & SHF_EXECINSTR != 0 && (!lld || ordinary(s));
-    let exec_end = image
-        .iter()
-        .skip_while(|s| !is_exec(s))
-        .take_while(|s| is_exec(s))
-        .last()
-        .map_or(base, end_of);
+    let exec_end = image.iter().skip_while(|s| !is_exec(s)).take_while(|s| is_exec(s)).last().map_or(base, end_of);
     let owner = |section: Option<&&OutputSection>| {
         section.and_then(|section| {
             outsecs
@@ -414,20 +375,10 @@ pub fn prepare_globals(request: GlobalPrepRequest<'_, '_>) -> GlobalPrep {
             owner(file)
         };
         [
-            if end_at_bss {
-                by_name.get(b".bss".as_slice()).copied()
-            } else {
-                owner(image.last())
-            },
+            if end_at_bss { by_name.get(b".bss".as_slice()).copied() } else { owner(image.last()) },
             file_owner,
             by_name.get(b".bss".as_slice()).copied().or(file_owner),
-            owner(
-                image
-                    .iter()
-                    .skip_while(|s| !is_exec(s))
-                    .take_while(|s| is_exec(s))
-                    .last(),
-            ),
+            owner(image.iter().skip_while(|s| !is_exec(s)).take_while(|s| is_exec(s)).last()),
         ]
     } else {
         [None; 4]
@@ -440,34 +391,30 @@ pub fn prepare_globals(request: GlobalPrepRequest<'_, '_>) -> GlobalPrep {
     let gp_anchor = script_gp.unwrap_or_else(|| {
         let sdata = by_name.get(b".sdata".as_slice()).map(|id| &outsecs[*id]);
         if lld {
-            return sdata
-                .map_or(base, |section| section.addr)
-                .wrapping_add(0x800);
+            return sdata.map_or(base, |section| section.addr).wrapping_add(0x800);
         }
         let data = by_name.get(b".data".as_slice()).map(|id| &outsecs[*id]);
         let data_begin = data.map_or(bss_start, |section| section.addr);
-        let sdata_begin = sdata.map_or_else(
-            || data.map_or(bss_start, |section| section.addr + section.size),
-            |section| section.addr,
-        );
+        let sdata_begin =
+            sdata.map_or_else(|| data.map_or(bss_start, |section| section.addr + section.size), |section| section.addr);
         (sdata_begin + 0x800).min((data_begin + 0x800).max(image_end.saturating_sub(0x800)))
     });
     let gp_addr = (arch.is_riscv()
         && relax_gp
         && !shared
-        && resolution
-            .lookup(b"__global_pointer$")
-            .is_some_and(|g| matches!(g.def, Definition::LinkerDefined)))
+        && resolution.lookup(b"__global_pointer$").is_some_and(|g| matches!(g.def, Definition::LinkerDefined)))
     .then_some(gp_anchor);
     // Convert COPY offsets to absolute .bss addresses.
     if let Some(d) = dyn_info.as_mut() {
         for copy in &mut d.metadata.copies {
             copy.address += if copy.readonly {
-                by_name
-                    .get(b".data.rel.ro".as_slice())
-                    .map_or(0, |s| outsecs[*s].addr)
+                by_name.get(b".data.rel.ro".as_slice()).map_or(0, |s| outsecs[*s].addr)
             } else {
-                by_name.get(b".dynbss".as_slice()).map(|id| &outsecs[*id]).or(bss).map_or(bss_start, |section| section.addr)
+                by_name
+                    .get(b".dynbss".as_slice())
+                    .map(|id| &outsecs[*id])
+                    .or(bss)
+                    .map_or(bss_start, |section| section.addr)
             };
         }
     }
@@ -482,11 +429,7 @@ pub fn prepare_globals(request: GlobalPrepRequest<'_, '_>) -> GlobalPrep {
             .filter_map(|(id, off)| {
                 let g = &resolution.globals[id.index()];
                 match g.def {
-                    Definition::Common { size, .. }
-                        if g.tls & bald_resolve_types::TLS_COMMON != 0 =>
-                    {
-                        Some(off + size)
-                    }
+                    Definition::Common { size, .. } if g.tls & bald_resolve_types::TLS_COMMON != 0 => Some(off + size),
                     Definition::Section(_)
                     | Definition::Common { .. }
                     | Definition::LinkerDefined
@@ -509,8 +452,7 @@ pub fn prepare_globals(request: GlobalPrepRequest<'_, '_>) -> GlobalPrep {
         };
         outsecs[section].addr + shift
     });
-    let tls_base =
-        tls_common_sec.map(|section| outsecs[section].addr + outsecs[section].size - tls_bytes);
+    let tls_base = tls_common_sec.map(|section| outsecs[section].addr + outsecs[section].size - tls_bytes);
     if tls_base.is_none() {
         if let Some(base) = common_base {
             for (gidx, offset) in common_offsets {
@@ -520,11 +462,7 @@ pub fn prepare_globals(request: GlobalPrepRequest<'_, '_>) -> GlobalPrep {
     } else {
         for (gidx, offset) in common_offsets {
             let global = &mut resolution.globals[gidx.index()];
-            let base = if global.tls & bald_resolve_types::TLS_COMMON != 0 {
-                tls_base
-            } else {
-                common_base
-            };
+            let base = if global.tls & bald_resolve_types::TLS_COMMON != 0 { tls_base } else { common_base };
             if let Some(base) = base {
                 global.value = SymbolValue::resolved(base + offset);
             }
@@ -537,20 +475,12 @@ pub fn prepare_globals(request: GlobalPrepRequest<'_, '_>) -> GlobalPrep {
     // repair a symbol in place, and --emit-relocs needs them to rewrite a
     // relocation against the output's symbol table.
     let record_origins = emit_symtab && (incremental_recording || emit_relocs);
-    let sec_shndx = if emit_symtab {
-        bald_layout_segments::header_indices(outsecs, order)
-    } else {
-        Vec::new()
-    };
+    let sec_shndx = if emit_symtab { bald_layout_segments::header_indices(outsecs, order) } else { Vec::new() };
     let virtual_owner = |enabled: bool, value: u64, section: Option<&&OutputSection>| {
         enabled
             .then(|| {
                 // Numeric ownership wins whenever an emitted section contains the cursor.
-                (!image
-                    .iter()
-                    .any(|s| s.addr <= value && value <= s.addr + s.size))
-                .then(|| owner(section))
-                .flatten()
+                (!image.iter().any(|s| s.addr <= value && value <= s.addr + s.size)).then(|| owner(section)).flatten()
             })
             .flatten()
     };
@@ -581,9 +511,7 @@ pub fn prepare_globals(request: GlobalPrepRequest<'_, '_>) -> GlobalPrep {
             .filter(|_| emit_symtab)
             .map(|s| bald_layout_placement::symbol_section(sec_shndx[s.index()]))
             .unwrap_or((SHN_ABS, 0)),
-        empty_bound_owners: if script
-            .is_none_or(|script| script.default_precedes || script.insert().is_some())
-        {
+        empty_bound_owners: if script.is_none_or(|script| script.default_precedes || script.insert().is_some()) {
             [
                 virtual_owner(end_at_bss, image_end, image.last()),
                 virtual_owner(empty_data, file_backed_end, file),
@@ -596,15 +524,11 @@ pub fn prepare_globals(request: GlobalPrepRequest<'_, '_>) -> GlobalPrep {
         tls_vaddr,
         refuse_tls: lld && tls.is_none() && emit_symtab,
         lld,
-        gnu_end: !lld
-            && script.is_none_or(|script| script.default_precedes || script.insert().is_some()),
+        gnu_end: !lld && script.is_none_or(|script| script.default_precedes || script.insert().is_some()),
         refused_local_tls: Default::default(),
         other_mask: if matches!(arch, Arch::Ppc64 | Arch::Ppc64Be) {
             0xe0
-        } else if matches!(
-            arch.e_machine(),
-            bald_elf_types::EM_AARCH64 | bald_elf_types::EM_RISCV
-        ) {
+        } else if matches!(arch.e_machine(), bald_elf_types::EM_AARCH64 | bald_elf_types::EM_RISCV) {
             0x80
         } else {
             0

@@ -12,19 +12,9 @@ pub fn link(argv: &[&str], invocation: Invocation) -> Result<Completion, CliFail
 pub struct Backend;
 
 impl NativeBackend for Backend {
-    fn link<'arg: 'link, 'link>(
-        &self,
-        request: LinkRequest<'arg, 'link, '_>,
-    ) -> bald_error::Result<()> {
+    fn link<'arg: 'link, 'link>(&self, request: LinkRequest<'arg, 'link, '_>) -> bald_error::Result<()> {
         let LinkRequest {
-            input_context,
-            diagnostics,
-            output_transaction,
-            args,
-            timer,
-            execution,
-            cache_commit,
-            ..
+            input_context, diagnostics, output_transaction, args, timer, execution, cache_commit, ..
         } = request;
         if args.macho.lto_adapter.is_some() {
             return Err(bald_error::message(
@@ -42,15 +32,11 @@ impl NativeBackend for Backend {
                 ErrorKind::InvalidInvocation,
                 format!(
                     "PHDRS: `{}`: {}",
-                    decl.name,
-                    "PHDRS and FILEHDR are not supported when prior PT_LOAD headers lack them"
+                    decl.name, "PHDRS and FILEHDR are not supported when prior PT_LOAD headers lack them"
                 ),
             ));
         }
-        let mut elf_args = bald_args_script::LinkConfiguration {
-            common: &args.common,
-            elf: &mut args.elf,
-        };
+        let mut elf_args = bald_args_script::LinkConfiguration { common: &args.common, elf: &mut args.elf };
         let result = bald_elf_driver::link(
             input_context,
             diagnostics,

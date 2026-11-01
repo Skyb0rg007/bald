@@ -4,9 +4,7 @@
 //! symbols mean, checked against GNU ld's answers.
 
 use bald_test_support_base::elf_core::TestDir;
-use bald_test_support_elf::elf_harness::{
-    assert_success, driver, readelf_ok, write_file, x86_64_host,
-};
+use bald_test_support_elf::elf_harness::{assert_success, driver, readelf_ok, write_file, x86_64_host};
 use bald_test_support_elf::elf_script::{section_table, symbol_value, system_ld};
 use std::path::{Path, PathBuf};
 use std::process::Output;
@@ -30,11 +28,7 @@ fn link(t: &TestDir, name: &str, script: &str, args: &[&str]) -> (PathBuf, Outpu
 
 fn link_ok(t: &TestDir, name: &str, script: &str, args: &[&str]) -> PathBuf {
     let (out, output) = link(t, name, script, args);
-    assert!(
-        output.status.success(),
-        "bald failed:\n{}",
-        String::from_utf8_lossy(&output.stderr)
-    );
+    assert!(output.status.success(), "bald failed:\n{}", String::from_utf8_lossy(&output.stderr));
     out
 }
 
@@ -56,11 +50,7 @@ fn contents(exe: &Path, section: &str) -> Vec<u8> {
         .arg(exe.with_extension("bin"))
         .output()
         .expect("objcopy");
-    assert!(
-        out.status.success(),
-        "{}",
-        String::from_utf8_lossy(&out.stderr)
-    );
+    assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
     std::fs::read(exe.with_extension("bin")).unwrap()
 }
 
@@ -101,12 +91,7 @@ fn provides_read_by_the_script_are_defined() {
         &[],
     );
     assert_eq!((sym(&overlay, "x"), sym(&overlay, "y")), (0x20000, 0x20008));
-    let error = link_err(
-        &t,
-        "undefined",
-        "SECTIONS { .text : { *(.text) } .data : { *(.data) LONG(nosuch) } }\n",
-        &[],
-    );
+    let error = link_err(&t, "undefined", "SECTIONS { .text : { *(.text) } .data : { *(.data) LONG(nosuch) } }\n", &[]);
     assert!(error.contains("undefined symbol `nosuch`"), "{error}");
 }
 
@@ -139,16 +124,10 @@ fn alignments_round_as_ld_rounds_them() {
     );
     let aligns = readelf_ok(&["-SW"], &exe);
     let align = |name: &str| -> u64 {
-        let line = aligns
-            .lines()
-            .find(|l| l.contains(&format!(" {name} ")))
-            .unwrap();
+        let line = aligns.lines().find(|l| l.contains(&format!(" {name} "))).unwrap();
         line.split_whitespace().last().unwrap().parse().unwrap()
     };
-    assert_eq!(
-        [".text", ".data", ".rodata", ".bss", ".r2", ".r3"].map(align),
-        [1, 16, 16, 1, 1, 8]
-    );
+    assert_eq!([".text", ".data", ".rodata", ".bss", ".r2", ".r3"].map(align), [1, 16, 16, 1, 1, 8]);
 }
 
 /// A MEMORY region may end at the very top of the 64-bit address space, or
@@ -161,12 +140,8 @@ fn memory_regions_may_reach_the_top_of_the_address_space() {
     }
     let mut t = TestDir::new();
     t.compile("a.s", OBJECT, &[]);
-    for (i, (origin, length)) in [
-        (0xffff_ffff_8000_0000u64, 0x8000_0000u64),
-        (0x1000, u64::MAX),
-    ]
-    .into_iter()
-    .enumerate()
+    for (i, (origin, length)) in
+        [(0xffff_ffff_8000_0000u64, 0x8000_0000u64), (0x1000, u64::MAX)].into_iter().enumerate()
     {
         let exe = link_ok(
             &t,
@@ -213,10 +188,7 @@ fn only_if_constraints_decide_the_whole_description() {
     let mut t = TestDir::new();
     t.compile("a.s", OBJECT, &[]);
     let cases: [(&str, &[(&str, u64)]); 5] = [
-        (
-            ".ro : ONLY_IF_RO { *(.rodata) *(.data) }",
-            &[(".text", 0), (".rodata", 1), (".data", 9), (".bss", 0x11)],
-        ),
+        (".ro : ONLY_IF_RO { *(.rodata) *(.data) }", &[(".text", 0), (".rodata", 1), (".data", 9), (".bss", 0x11)]),
         (
             ".rw : ONLY_IF_RW { *(.rodata) } .rw2 : ONLY_IF_RW { *(.rodata) *(.data) }",
             &[(".text", 0), (".rw2", 1), (".bss", 0x11)],
@@ -237,12 +209,8 @@ fn only_if_constraints_decide_the_whole_description() {
         ),
     ];
     for (i, (descriptions, want)) in cases.into_iter().enumerate() {
-        let exe = link_ok(
-            &t,
-            &format!("only{i}"),
-            &format!("SECTIONS {{ .text : {{ *(.text) }} {descriptions} }}\n"),
-            &[],
-        );
+        let exe =
+            link_ok(&t, &format!("only{i}"), &format!("SECTIONS {{ .text : {{ *(.text) }} {descriptions} }}\n"), &[]);
         let want: Vec<(String, u64)> = want.iter().map(|&(n, a)| (n.to_string(), a)).collect();
         assert_eq!(layout(&exe), want, "{descriptions}");
     }
@@ -262,25 +230,15 @@ fn program_headers_are_loaded_below_a_script_that_leaves_no_room() {
         eprintln!("skipping: no system ld to take the default script from");
         return;
     };
-    let out = std::process::Command::new(ld)
-        .arg("--verbose")
-        .output()
-        .unwrap();
+    let out = std::process::Command::new(ld).arg("--verbose").output().unwrap();
     let text = String::from_utf8_lossy(&out.stdout);
-    let Some(script) = text
-        .split("==================================================")
-        .nth(1)
-    else {
+    let Some(script) = text.split("==================================================").nth(1) else {
         eprintln!("skipping: could not find the default script in `ld --verbose`");
         return;
     };
     let mut t = TestDir::new();
     let script = write_file(&t, "nohdr.ld", script.replace(" + SIZEOF_HEADERS", ""));
-    let src = write_file(
-        &t,
-        "h.c",
-        "#include <stdio.h>\nint main(void){ printf(\"ok\\n\"); return 3; }\n",
-    );
+    let src = write_file(&t, "h.c", "#include <stdio.h>\nint main(void){ printf(\"ok\\n\"); return 3; }\n");
     let exe = t.path("h.out");
     let build = driver(&t, "gcc")
         .args(["-no-pie", "-O1", "-o"])
@@ -291,43 +249,20 @@ fn program_headers_are_loaded_below_a_script_that_leaves_no_room() {
         .unwrap();
     assert_success(&build);
     let r = bald_test_support_base::elf_core::run(&exe);
-    assert_eq!(
-        r.status.code(),
-        Some(3),
-        "{}",
-        String::from_utf8_lossy(&r.stderr)
-    );
+    assert_eq!(r.status.code(), Some(3), "{}", String::from_utf8_lossy(&r.stderr));
     let phdrs = readelf_ok(&["-lW"], &exe);
     let field = |line: &str, i: usize| {
-        u64::from_str_radix(
-            line.split_whitespace()
-                .nth(i)
-                .unwrap()
-                .trim_start_matches("0x"),
-            16,
-        )
-        .unwrap()
+        u64::from_str_radix(line.split_whitespace().nth(i).unwrap().trim_start_matches("0x"), 16).unwrap()
     };
-    let phdr = phdrs
-        .lines()
-        .find(|l| l.trim_start().starts_with("PHDR"))
-        .unwrap();
-    let load = phdrs
-        .lines()
-        .find(|l| l.trim_start().starts_with("LOAD"))
-        .unwrap();
+    let phdr = phdrs.lines().find(|l| l.trim_start().starts_with("PHDR")).unwrap();
+    let load = phdrs.lines().find(|l| l.trim_start().starts_with("LOAD")).unwrap();
     // The first LOAD maps file offset 0, and the PT_PHDR is where it puts
     // the table.
     assert_eq!(field(load, 1), 0, "{phdrs}");
     assert_eq!(field(phdr, 2), field(load, 2) + 0x40, "{phdrs}");
 
     t.compile("lib.c", "int g(void) { return 4; }\n", &["-fPIC"]);
-    let lib = link_ok(
-        &t,
-        "lib.so",
-        "SECTIONS { .text : { *(.text) } .data : { *(.data) } }\n",
-        &["-shared"],
-    );
+    let lib = link_ok(&t, "lib.so", "SECTIONS { .text : { *(.text) } .data : { *(.data) } }\n", &["-shared"]);
     let phdrs = readelf_ok(&["-lW"], &lib);
     assert!(!phdrs.contains("PHDR"), "{phdrs}");
 
@@ -342,10 +277,7 @@ fn program_headers_are_loaded_below_a_script_that_leaves_no_room() {
         &[],
     );
     let phdrs = readelf_ok(&["-lW"], &exe);
-    let load = phdrs
-        .lines()
-        .find(|l| l.trim_start().starts_with("LOAD"))
-        .unwrap();
+    let load = phdrs.lines().find(|l| l.trim_start().starts_with("LOAD")).unwrap();
     assert_eq!((field(load, 1), field(load, 2)), (0, 0x400000), "{phdrs}");
 }
 
@@ -359,10 +291,7 @@ fn header_only_phdrs_segments_describe_the_loaded_headers() {
     }
     let mut t = TestDir::new();
     t.compile("a.s", OBJECT, &[]);
-    for (i, (filehdr, offset, size)) in [("", 0x40, 3 * 56), ("FILEHDR", 0, 0x40 + 3 * 56)]
-        .into_iter()
-        .enumerate()
-    {
+    for (i, (filehdr, offset, size)) in [("", 0x40, 3 * 56), ("FILEHDR", 0, 0x40 + 3 * 56)].into_iter().enumerate() {
         let exe = link_ok(
             &t,
             &format!("phdrs{i}"),
@@ -375,22 +304,12 @@ fn header_only_phdrs_segments_describe_the_loaded_headers() {
             &[],
         );
         let phdrs = readelf_ok(&["-lW"], &exe);
-        let line = phdrs
-            .lines()
-            .find(|l| l.trim_start().starts_with("PHDR"))
-            .unwrap();
+        let line = phdrs.lines().find(|l| l.trim_start().starts_with("PHDR")).unwrap();
         let f: Vec<&str> = line.split_whitespace().collect();
         let hex = |s: &str| u64::from_str_radix(s.trim_start_matches("0x"), 16).unwrap();
         assert_eq!(
             (hex(f[1]), hex(f[2]), hex(f[3]), hex(f[4]), hex(f[5]), f[6]),
-            (
-                offset,
-                0x400000 + offset,
-                0x400000 + offset,
-                size,
-                size,
-                "R"
-            ),
+            (offset, 0x400000 + offset, 0x400000 + offset, size, size, "R"),
             "{phdrs}"
         );
     }
@@ -415,10 +334,7 @@ fn none_phdr_puts_a_section_in_no_segment() {
         &[],
     );
     let phdrs = readelf_ok(&["-lW"], &exe);
-    let loads: Vec<&str> = phdrs
-        .lines()
-        .filter(|l| l.trim_start().starts_with("LOAD"))
-        .collect();
+    let loads: Vec<&str> = phdrs.lines().filter(|l| l.trim_start().starts_with("LOAD")).collect();
     assert_eq!(loads.len(), 2, "{phdrs}");
     assert!(phdrs.contains("01     .data .bss"), "{phdrs}");
 }
@@ -451,9 +367,8 @@ fn phdrs_at_moves_the_other_segments_over_its_sections() {
     );
     let phdrs = readelf_ok(&["-lW"], &exe);
     let paddr = |kind: &str| {
-        let line = (phdrs.lines())
-            .find(|l| l.trim_start().starts_with(kind))
-            .unwrap_or_else(|| panic!("no {kind}:\n{phdrs}"));
+        let line =
+            (phdrs.lines()).find(|l| l.trim_start().starts_with(kind)).unwrap_or_else(|| panic!("no {kind}:\n{phdrs}"));
         let f: Vec<&str> = line.split_whitespace().collect();
         (
             u64::from_str_radix(f[2].trim_start_matches("0x"), 16).unwrap(),
@@ -475,10 +390,7 @@ fn conditional_dot_alignment_keeps_no_empty_section() {
     }
     let mut t = TestDir::new();
     t.compile("a.s", OBJECT, &[]);
-    for body in [
-        "*(.ldata) . = ALIGN(. != 0 ? 64 / 8 : 1);",
-        "*(.ldata) . = 0;",
-    ] {
+    for body in ["*(.ldata) . = ALIGN(. != 0 ? 64 / 8 : 1);", "*(.ldata) . = 0;"] {
         let exe = link_ok(
             &t,
             "ldata",
@@ -490,14 +402,8 @@ fn conditional_dot_alignment_keeps_no_empty_section() {
             &[],
         );
         let sections = section_table(&exe);
-        assert!(
-            sections.iter().all(|(name, _, _)| name != ".ldata"),
-            "{body}: {sections:?}"
-        );
-        let (_, addr, size) = (sections.iter())
-            .find(|(name, _, _)| name == ".bss")
-            .unwrap()
-            .clone();
+        assert!(sections.iter().all(|(name, _, _)| name != ".ldata"), "{body}: {sections:?}");
+        let (_, addr, size) = (sections.iter()).find(|(name, _, _)| name == ".bss").unwrap().clone();
         assert_eq!(sym(&exe, "_end"), addr + size, "{body}: {sections:?}");
     }
 }
@@ -526,11 +432,7 @@ fn empty_sections_keep_declared_segments_intact() {
     assert!(phdrs.contains("00     .text .rodata \n"), "{phdrs}");
     assert!(phdrs.contains("01     .data .bss \n"), "{phdrs}");
     let mut t = TestDir::new();
-    t.compile(
-        "t.s",
-        ".globl _start\n_start: ret\n.section .tdata,\"awT\"\n.long 5\n",
-        &[],
-    );
+    t.compile("t.s", ".globl _start\n_start: ret\n.section .tdata,\"awT\"\n.long 5\n", &[]);
     let exe = link_ok(
         &t,
         "tls",
@@ -542,18 +444,11 @@ fn empty_sections_keep_declared_segments_intact() {
     let phdrs = readelf_ok(&["-lW"], &exe);
     let line = |kind: &str| {
         let mut line = phdrs.lines().filter(|l| l.trim_start().starts_with(kind));
-        line.next_back()
-            .unwrap()
-            .split_whitespace()
-            .collect::<Vec<_>>()
+        line.next_back().unwrap().split_whitespace().collect::<Vec<_>>()
     };
     let (tls, data) = (line("TLS"), line("LOAD"));
     assert_eq!((tls[4], tls[5]), ("0x000004", "0x000004"), "{phdrs}");
-    assert_eq!(
-        (data[4], data[5], data[6]),
-        ("0x000004", "0x000004", "RW"),
-        "{phdrs}"
-    );
+    assert_eq!((data[4], data[5], data[6]), ("0x000004", "0x000004", "RW"), "{phdrs}");
 }
 
 /// `-Trodata-segment=` and `-Tldata-segment=` are what a script's
@@ -571,11 +466,7 @@ fn segment_options_reach_a_scripts_segment_start() {
          y_seg = SEGMENT_START(\"ldata-segment\", 0x222000); .data : { *(.data) } }\n";
     for (name, args, want) in [
         ("defaults", &[][..], [0x111000, 0x222000]),
-        (
-            "given",
-            &["-Trodata-segment=0x500000", "-Tldata-segment=0x600000"],
-            [0x500000, 0x600000],
-        ),
+        ("given", &["-Trodata-segment=0x500000", "-Tldata-segment=0x600000"], [0x500000, 0x600000]),
     ] {
         let exe = link_ok(&t, name, script, args);
         let got = ["x_seg", "y_seg"].map(|symbol| symbol_value(&exe, symbol).unwrap());
@@ -599,44 +490,23 @@ fn command_line_addresses_reach_a_script_layout() {
          .bss : { *(.bss) } }\n";
     let addresses = |exe: &Path| -> Vec<u64> {
         let secs = section_table(exe);
-        [".text", ".rodata", ".data", ".bss"]
-            .map(|name| secs.iter().find(|s| s.0 == name).unwrap().1)
-            .to_vec()
+        [".text", ".rodata", ".data", ".bss"].map(|name| secs.iter().find(|s| s.0 == name).unwrap().1).to_vec()
     };
     let cases: [(&[&str], [u64; 4]); 5] = [
         (&[], [0x400000, 0x400001, 0x400009, 0x400011]),
-        (
-            &["-Ttext=0x500000"],
-            [0x500000, 0x500001, 0x500009, 0x500011],
-        ),
-        (
-            &["-Tdata=0x600000"],
-            [0x400000, 0x400001, 0x600000, 0x600008],
-        ),
-        (
-            &["-Tbss=0x700000"],
-            [0x400000, 0x400001, 0x400009, 0x700000],
-        ),
-        (
-            &["-Ttext-segment=0x800000"],
-            [0x800000, 0x800001, 0x800009, 0x800011],
-        ),
+        (&["-Ttext=0x500000"], [0x500000, 0x500001, 0x500009, 0x500011]),
+        (&["-Tdata=0x600000"], [0x400000, 0x400001, 0x600000, 0x600008]),
+        (&["-Tbss=0x700000"], [0x400000, 0x400001, 0x400009, 0x700000]),
+        (&["-Ttext-segment=0x800000"], [0x800000, 0x800001, 0x800009, 0x800011]),
     ];
     for (i, (args, want)) in cases.into_iter().enumerate() {
         let exe = link_ok(&t, &format!("seg{i}"), script, args);
         assert_eq!(addresses(&exe), want, "{args:?}");
     }
     let (out, output) = t.link(&["-pie", "-Ttext-segment=0x800000"]);
-    assert!(
-        output.status.success(),
-        "{}",
-        String::from_utf8_lossy(&output.stderr)
-    );
+    assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
     let phdrs = readelf_ok(&["-lW"], &out);
-    let load = phdrs
-        .lines()
-        .find(|l| l.trim_start().starts_with("LOAD"))
-        .unwrap();
+    let load = phdrs.lines().find(|l| l.trim_start().starts_with("LOAD")).unwrap();
     assert!(load.contains("0x0000000000800000"), "{phdrs}");
 }
 
@@ -649,11 +519,7 @@ fn script_symbols_take_their_visibility_into_dynamic_output() {
         return;
     }
     let mut t = TestDir::new();
-    t.compile(
-        "u.c",
-        "extern int ph;\nlong f(void) { return (long)&ph; }\n",
-        &["-fPIC"],
-    );
+    t.compile("u.c", "extern int ph;\nlong f(void) { return (long)&ph; }\n", &["-fPIC"]);
     for (i, script) in [
         "HIDDEN(h = 3); PROVIDE_HIDDEN(ph = 4); g = 5;\n",
         "SECTIONS { .text : { *(.text) } .data : { *(.data) } }\n\
@@ -664,10 +530,7 @@ fn script_symbols_take_their_visibility_into_dynamic_output() {
     {
         let lib = link_ok(&t, &format!("vis{i}.so"), script, &["-shared"]);
         let dynsym = readelf_ok(&["--dyn-syms", "-W"], &lib);
-        let names: Vec<&str> = dynsym
-            .lines()
-            .filter_map(|l| l.split_whitespace().nth(7))
-            .collect();
+        let names: Vec<&str> = dynsym.lines().filter_map(|l| l.split_whitespace().nth(7)).collect();
         assert!(names.contains(&"g"), "{dynsym}");
         assert!(!names.contains(&"h") && !names.contains(&"ph"), "{dynsym}");
         let symtab = readelf_ok(&["-sW"], &lib);
@@ -715,27 +578,12 @@ fn empty_sections_have_an_address_and_alignment_but_take_no_room() {
          after_size = SIZEOF(.after-data); }\n",
         &[],
     );
-    let values: Vec<u64> = [
-        "got",
-        "got_align",
-        "zs",
-        "zs_align",
-        "mine",
-        "mine_align",
-        "fixed",
-        "data",
-        "after",
-        "after_size",
-    ]
-    .iter()
-    .map(|name| sym(&exe, name))
-    .collect();
-    assert_eq!(
-        values,
-        [
-            0x400008, 8, 0x400010, 16, 0x400020, 32, 0x500000, 0x400001, 0x400009, 0
-        ]
-    );
+    let values: Vec<u64> =
+        ["got", "got_align", "zs", "zs_align", "mine", "mine_align", "fixed", "data", "after", "after_size"]
+            .iter()
+            .map(|name| sym(&exe, name))
+            .collect();
+    assert_eq!(values, [0x400008, 8, 0x400010, 16, 0x400020, 32, 0x500000, 0x400001, 0x400009, 0]);
 }
 
 #[test]
@@ -746,11 +594,7 @@ fn undefined_sections_and_wrapping_dots_are_errors() {
     let mut t = TestDir::new();
     t.compile("a.s", OBJECT, &[]);
     for (name, script, want) in [
-        (
-            "sizeof",
-            "SECTIONS { .text : { *(.text) } x = SIZEOF(.nonexistent); }\n",
-            "undefined section `.nonexistent'",
-        ),
+        ("sizeof", "SECTIONS { .text : { *(.text) } x = SIZEOF(.nonexistent); }\n", "undefined section `.nonexistent'"),
         (
             "alignof",
             "SECTIONS { .text : { *(.text) } x = ALIGNOF(.nonexistent); }\n",
@@ -771,12 +615,7 @@ fn undefined_sections_and_wrapping_dots_are_errors() {
         assert!(error.contains(want), "{name}: {error}");
     }
     // A section the script describes is defined even when it ends up empty.
-    let exe = link_ok(
-        &t,
-        "empty",
-        "SECTIONS { .text : { *(.text) } .none : { *(.none) } x = SIZEOF(.none); }\n",
-        &[],
-    );
+    let exe = link_ok(&t, "empty", "SECTIONS { .text : { *(.text) } .none : { *(.none) } x = SIZEOF(.none); }\n", &[]);
     assert_eq!(sym(&exe, "x"), 0);
     // So is a section GNU ld's x86-64 backend makes in every link, even a
     // static one that needs none: measuring it gives zero. One it makes
@@ -795,35 +634,19 @@ fn undefined_sections_and_wrapping_dots_are_errors() {
     for section in [".dynamic", ".eh_frame_hdr", ".plt"] {
         let script = format!("SECTIONS {{ .text : {{ *(.text) }} }}\nx = SIZEOF({section});\n");
         let error = link_err(&t, "unmade", &script, &[]);
-        assert!(
-            error.contains(&format!("undefined section `{section}'")),
-            "{error}"
-        );
+        assert!(error.contains(&format!("undefined section `{section}'")), "{error}");
     }
     // ld reports an undefined section only where it evaluates the name: an
     // untaken `?:` arm and an unused PROVIDE may name anything.
     for (name, script) in [
-        (
-            "untaken",
-            "SECTIONS { .text : { *(.text) } x = DEFINED(nope) ? SIZEOF(.gone) : 4; }\n",
-        ),
-        (
-            "dot",
-            "SECTIONS { .text : { *(.text) . += DEFINED(nope) ? ALIGNOF(.gone) : 0; } }\n",
-        ),
-        (
-            "provide",
-            "SECTIONS { .text : { *(.text) } PROVIDE(unused = ADDR(.gone)); }\n",
-        ),
+        ("untaken", "SECTIONS { .text : { *(.text) } x = DEFINED(nope) ? SIZEOF(.gone) : 4; }\n"),
+        ("dot", "SECTIONS { .text : { *(.text) . += DEFINED(nope) ? ALIGNOF(.gone) : 0; } }\n"),
+        ("provide", "SECTIONS { .text : { *(.text) } PROVIDE(unused = ADDR(.gone)); }\n"),
     ] {
         link_ok(&t, name, script, &[]);
     }
-    let error = link_err(
-        &t,
-        "taken",
-        "SECTIONS { .text : { *(.text) } x = DEFINED(_start) ? LOADADDR(.gone) : 4; }\n",
-        &[],
-    );
+    let error =
+        link_err(&t, "taken", "SECTIONS { .text : { *(.text) } x = DEFINED(_start) ? LOADADDR(.gone) : 4; }\n", &[]);
     assert!(error.contains("undefined section `.gone'"), "{error}");
 }
 
@@ -872,21 +695,14 @@ fn defsym_expressions_are_script_assignments() {
         ("r=dv+SIZEOF(.data)", |dv| dv + 16, false),
         ("h=a", |dv| dv + 0x10, true),
     ];
-    let defsyms: Vec<String> = table
-        .iter()
-        .map(|(d, _, _)| format!("--defsym={d}"))
-        .collect();
+    let defsyms: Vec<String> = table.iter().map(|(d, _, _)| format!("--defsym={d}")).collect();
     let mut args: Vec<&str> = vec!["-e", "_start"];
     args.extend(defsyms.iter().map(String::as_str));
     let check = |exe: &Path, linker: &str| {
         let dv = sym(exe, "dv");
         for (defsym, value, absolute) in &table {
             let name = defsym.split('=').next().unwrap();
-            assert_eq!(
-                sym_entry(exe, name),
-                (value(dv), *absolute),
-                "{linker}: {defsym}"
-            );
+            assert_eq!(sym_entry(exe, name), (value(dv), *absolute), "{linker}: {defsym}");
         }
     };
     check(&t.link_ok(&args), "bald");
@@ -894,28 +710,17 @@ fn defsym_expressions_are_script_assignments() {
     check(&link_ok(&t, "script", script, &args), "bald -T");
     if let Some(ld) = system_ld() {
         let exe = t.path("ld.out");
-        let out = std::process::Command::new(ld)
-            .args(&args)
-            .arg("-o")
-            .arg(&exe)
-            .arg(&object)
-            .output()
-            .unwrap();
+        let out = std::process::Command::new(ld).args(&args).arg("-o").arg(&exe).arg(&object).output().unwrap();
         assert_success(&out);
         check(&exe, ld);
     }
 
-    for (defsym, want) in [
-        ("x=nosuch+1", "undefined symbol `nosuch`"),
-        ("x=.+1", "location counter"),
-        ("x=dv+", "--defsym x=dv+"),
-    ] {
+    for (defsym, want) in
+        [("x=nosuch+1", "undefined symbol `nosuch`"), ("x=.+1", "location counter"), ("x=dv+", "--defsym x=dv+")]
+    {
         let (_, out) = t.link(&["-e", "_start", "--defsym", defsym]);
         let error = String::from_utf8_lossy(&out.stderr);
-        assert!(
-            !out.status.success() && error.contains(want),
-            "{defsym}: {error}"
-        );
+        assert!(!out.status.success() && error.contains(want), "{defsym}: {error}");
     }
 }
 
@@ -952,25 +757,12 @@ fn defsym_expressions_in_pie_relocate_what_moves_with_the_image() {
         let relocs = readelf_ok(&["-rW"], &exe);
         let (value, abs) = sym_entry(&exe, "x");
         assert_eq!(abs, absolute, "{defsym}");
-        assert_eq!(
-            relocs.contains("R_X86_64_RELATIVE"),
-            relocated,
-            "{defsym}: {relocs}"
-        );
-        assert_eq!(
-            contents(&exe, ".data")[..8],
-            value.to_le_bytes(),
-            "{defsym}"
-        );
+        assert_eq!(relocs.contains("R_X86_64_RELATIVE"), relocated, "{defsym}: {relocs}");
+        assert_eq!(contents(&exe, ".data")[..8], value.to_le_bytes(), "{defsym}");
     }
     // A script's own constant is fixed the same way; it used to be relocated
     // like an address.
-    let exe = link_ok(
-        &t,
-        "abs",
-        "x = 0x5000;\nSECTIONS { } INSERT AFTER .text;\n",
-        &["-pie"],
-    );
+    let exe = link_ok(&t, "abs", "x = 0x5000;\nSECTIONS { } INSERT AFTER .text;\n", &["-pie"]);
     assert!(!readelf_ok(&["-rW"], &exe).contains("R_X86_64_RELATIVE"));
     // A segment's start and a region's origin are addresses in the image:
     // GNU ld's default PIE script defines `__executable_start` this way.
@@ -1010,13 +802,7 @@ fn defsym_expressions_keep_what_they_read_under_gc_sections() {
          .section .data.alias,\"aw\"\n.globl aliased\naliased: .quad 2\n",
         &[],
     );
-    let exe = t.link_ok(&[
-        "--gc-sections",
-        "--defsym",
-        "x=kept+4",
-        "--defsym",
-        "y=aliased",
-    ]);
+    let exe = t.link_ok(&["--gc-sections", "--defsym", "x=kept+4", "--defsym", "y=aliased"]);
     assert_eq!(sym_entry(&exe, "x"), (sym(&exe, "kept") + 4, true));
     assert_ne!(sym(&exe, "kept"), 0);
     assert_eq!(sym_entry(&exe, "y"), (sym(&exe, "aliased"), false));
@@ -1050,9 +836,7 @@ fn defsym_aliases_name_linker_made_symbols() {
         ("g", "_edata"),
         ("h", "a"),
     ];
-    let defsyms: Vec<String> = (names.iter())
-        .map(|(alias, target)| format!("--defsym={alias}={target}"))
-        .collect();
+    let defsyms: Vec<String> = (names.iter()).map(|(alias, target)| format!("--defsym={alias}={target}")).collect();
     for gc in [false, true] {
         let mut args: Vec<&str> = defsyms.iter().map(String::as_str).collect();
         if gc {
@@ -1064,11 +848,7 @@ fn defsym_aliases_name_linker_made_symbols() {
         assert_eq!(sym(&exe, "a"), foo.1, "gc={gc}");
         assert_eq!(sym(&exe, "b"), foo.1 + 16, "gc={gc}");
         for (alias, target) in names {
-            assert_eq!(
-                sym(&exe, alias),
-                sym(&exe, target),
-                "gc={gc}: {alias}={target}"
-            );
+            assert_eq!(sym(&exe, alias), sym(&exe, target), "gc={gc}: {alias}={target}");
         }
     }
 }
@@ -1105,9 +885,8 @@ fn expressions_read_linker_made_symbols() {
         ("i", "__init_array_start", 9),
         ("j", "__init_array_end", 10),
     ];
-    let defsyms: Vec<String> = (names.iter())
-        .map(|(name, target, add)| format!("--defsym={name}={target}+{add}"))
-        .collect();
+    let defsyms: Vec<String> =
+        (names.iter()).map(|(name, target, add)| format!("--defsym={name}={target}+{add}")).collect();
     for pie in [false, true] {
         let mut args: Vec<&str> = defsyms.iter().map(String::as_str).collect();
         if pie {
@@ -1119,11 +898,7 @@ fn expressions_read_linker_made_symbols() {
         assert_eq!(sym(&exe, "a"), foo.1 + 1, "pie={pie}");
         assert_eq!(sym(&exe, "b"), foo.1 + 18, "pie={pie}");
         for (name, target, add) in names {
-            assert_eq!(
-                sym(&exe, name),
-                sym(&exe, target) + add,
-                "pie={pie}: {name}={target}+{add}"
-            );
+            assert_eq!(sym(&exe, name), sym(&exe, target) + add, "pie={pie}: {name}={target}+{add}");
         }
     }
     // A replacing script leaves the standard bounds to its own assignments,
@@ -1136,12 +911,7 @@ fn expressions_read_linker_made_symbols() {
     assert!(err.contains("_end"), "{err}");
     let bounds = "_etext = ADDR(.text) + SIZEOF(.text); __bss_start = ADDR(.bss);\n\
          _edata = __bss_start; _end = .;\n";
-    let exe = link_ok(
-        &t,
-        "bounds",
-        &script.replace("top =", &format!("{bounds} top =")),
-        &[],
-    );
+    let exe = link_ok(&t, "bounds", &script.replace("top =", &format!("{bounds} top =")), &[]);
     assert_eq!(sym(&exe, "n"), 2);
     assert_eq!(sym(&exe, "top"), sym(&exe, "_end") + 0x100);
 }
@@ -1188,10 +958,7 @@ fn memory_region_redeclaration_warns_and_takes_the_last() {
     );
     assert_success(&out);
     let stderr = String::from_utf8_lossy(&out.stderr);
-    assert!(
-        stderr.contains("warning: ") && stderr.contains("redeclaration of memory region `ROM`"),
-        "{stderr}"
-    );
+    assert!(stderr.contains("warning: ") && stderr.contains("redeclaration of memory region `ROM`"), "{stderr}");
     let text = section_table(&exe);
     assert_eq!(text.iter().find(|s| s.0 == ".text").unwrap().1, 0x800000);
 }
@@ -1216,10 +983,7 @@ fn memory_region_redeclared_through_an_alias_moves_the_region() {
     );
     assert_success(&out);
     let stderr = String::from_utf8_lossy(&out.stderr);
-    assert!(
-        stderr.contains("redeclaration of memory region `R2`"),
-        "{stderr}"
-    );
+    assert!(stderr.contains("redeclaration of memory region `R2`"), "{stderr}");
     let text = section_table(&exe);
     assert_eq!(text.iter().find(|s| s.0 == ".text").unwrap().1, 0x900000);
 }
@@ -1233,11 +997,8 @@ fn check_relocatable_object_reference(source: &str, expected: i32) {
     };
     let mut t = TestDir::new();
     let object = t.obj("referenced.s", source, &[]);
-    let script = write_file(
-        &t,
-        "reference.ld",
-        "SECTIONS { .text : { *(.text) } .data : { *(.data) } } result = datum;",
-    );
+    let script =
+        write_file(&t, "reference.ld", "SECTIONS { .text : { *(.text) } .data : { *(.data) } } result = datum;");
     for linker in [PathBuf::from(ld), bald_test_support_base::bald_executable()] {
         let partial = t.path("reference-partial.o");
         assert_success(
@@ -1253,17 +1014,9 @@ fn check_relocatable_object_reference(source: &str, expected: i32) {
         for consumer in [PathBuf::from(ld), bald_test_support_base::bald_executable()] {
             let output = t.path("reference.out");
             assert_success(
-                &std::process::Command::new(consumer)
-                    .arg("-o")
-                    .arg(&output)
-                    .arg(&partial)
-                    .output()
-                    .unwrap(),
+                &std::process::Command::new(consumer).arg("-o").arg(&output).arg(&partial).output().unwrap(),
             );
-            assert_eq!(
-                std::process::Command::new(output).status().unwrap().code(),
-                Some(expected)
-            );
+            assert_eq!(std::process::Command::new(output).status().unwrap().code(), Some(expected));
         }
     }
 }
@@ -1323,41 +1076,18 @@ fn scripts_read_object_symbols_with_extended_section_indices() {
             if partial {
                 command.arg("-r");
             }
-            assert_success(
-                &command
-                    .arg("-T")
-                    .arg(&script)
-                    .arg("-o")
-                    .arg(&linked)
-                    .arg(&object)
-                    .output()
-                    .unwrap(),
-            );
+            assert_success(&command.arg("-T").arg(&script).arg("-o").arg(&linked).arg(&object).output().unwrap());
             assert_eq!(sym(&linked, "result"), sym(&linked, "datum"));
             if partial {
                 for consumer in [PathBuf::from(ld), bald.clone()] {
                     let executable = t.path("extended.out");
                     assert_success(
-                        &std::process::Command::new(consumer)
-                            .arg("-o")
-                            .arg(&executable)
-                            .arg(&linked)
-                            .output()
-                            .unwrap(),
+                        &std::process::Command::new(consumer).arg("-o").arg(&executable).arg(&linked).output().unwrap(),
                     );
-                    assert_eq!(
-                        std::process::Command::new(executable)
-                            .status()
-                            .unwrap()
-                            .code(),
-                        Some(42)
-                    );
+                    assert_eq!(std::process::Command::new(executable).status().unwrap().code(), Some(42));
                 }
             } else {
-                assert_eq!(
-                    std::process::Command::new(linked).status().unwrap().code(),
-                    Some(42)
-                );
+                assert_eq!(std::process::Command::new(linked).status().unwrap().code(), Some(42));
             }
         }
     }
@@ -1385,31 +1115,14 @@ fn check_common_script(script: &str, reads_common: bool, partial: bool) {
         if partial {
             command.args(["-r", "-d"]);
         }
-        assert_success(
-            &command
-                .arg("-T")
-                .arg(&script)
-                .arg("-o")
-                .arg(&executable)
-                .arg(&object)
-                .output()
-                .unwrap(),
-        );
+        assert_success(&command.arg("-T").arg(&script).arg("-o").arg(&executable).arg(&object).output().unwrap());
         if reads_common {
             assert_eq!(sym(&executable, "result"), sym(&executable, "datum"));
         }
         let symbols = readelf_ok(&["-sW"], &executable);
-        let datum = symbols
-            .lines()
-            .find(|line| line.split_whitespace().nth(7) == Some("datum"))
-            .unwrap();
+        let datum = symbols.lines().find(|line| line.split_whitespace().nth(7) == Some("datum")).unwrap();
         assert!(
-            datum
-                .split_whitespace()
-                .nth(6)
-                .unwrap()
-                .parse::<u32>()
-                .is_ok(),
+            datum.split_whitespace().nth(6).unwrap().parse::<u32>().is_ok(),
             "allocated COMMON must name a real section: {datum}"
         );
         // Compare the explicitly placed section's offset to GNU ld, catching
@@ -1424,32 +1137,17 @@ fn check_common_script(script: &str, reads_common: bool, partial: bool) {
         if partial {
             let final_output = t.path("common-final.out");
             assert_success(
-                &std::process::Command::new(ld)
-                    .arg("-o")
-                    .arg(&final_output)
-                    .arg(&executable)
-                    .output()
-                    .unwrap(),
+                &std::process::Command::new(ld).arg("-o").arg(&final_output).arg(&executable).output().unwrap(),
             );
             std::fs::rename(final_output, &executable).unwrap();
         }
-        assert_eq!(
-            std::process::Command::new(executable)
-                .status()
-                .unwrap()
-                .code(),
-            Some(42)
-        );
+        assert_eq!(std::process::Command::new(executable).status().unwrap().code(), Some(42));
     }
 }
 
 #[test]
 fn insert_scripts_can_read_allocated_common_symbols() {
-    check_common_script(
-        "SECTIONS { result = datum; } INSERT AFTER .text;",
-        true,
-        false,
-    );
+    check_common_script("SECTIONS { result = datum; } INSERT AFTER .text;", true, false);
 }
 
 #[test]
@@ -1524,16 +1222,8 @@ fn common_blocks_follow_script_command_order() {
         &[],
     );
     for mode in ["replace", "insert", "partial"] {
-        let prefix = if mode == "replace" {
-            ". = 0x400000;"
-        } else {
-            ""
-        };
-        let suffix = if mode == "insert" {
-            "INSERT AFTER .text;"
-        } else {
-            ""
-        };
+        let prefix = if mode == "replace" { ". = 0x400000;" } else { "" };
+        let suffix = if mode == "insert" { "INSERT AFTER .text;" } else { "" };
         let script = write_file(
             &t,
             "common-order.ld",
@@ -1554,16 +1244,7 @@ fn common_blocks_follow_script_command_order() {
             if mode == "partial" {
                 command.args(["-r", "-d"]);
             }
-            assert_success(
-                &command
-                    .arg("-T")
-                    .arg(&script)
-                    .arg("-o")
-                    .arg(&output)
-                    .arg(&object)
-                    .output()
-                    .unwrap(),
-            );
+            assert_success(&command.arg("-T").arg(&script).arg("-o").arg(&output).arg(&object).output().unwrap());
             let begin = sym(&output, "begin");
             assert_eq!(sym(&output, "datum"), begin, "{mode}");
             assert_eq!(sym(&output, "end") - begin, 8, "{mode}");
@@ -1601,11 +1282,8 @@ fn common_placement_skips_dropped_script_descriptions() {
     }
     let Some(ld) = system_ld() else { return };
     let mut t = TestDir::new();
-    let object = t.obj(
-        "common-constraint.s",
-        ".text\n.globl _start\n_start: ret\n.data\n.quad 1\n.comm datum,8,8\n",
-        &[],
-    );
+    let object =
+        t.obj("common-constraint.s", ".text\n.globl _start\n_start: ret\n.data\n.quad 1\n.comm datum,8,8\n", &[]);
     let script = write_file(
         &t,
         "common-constraint.ld",
@@ -1638,11 +1316,7 @@ fn partial_script_data_commands_read_script_and_object_symbols() {
     }
     let Some(ld) = system_ld() else { return };
     let mut t = TestDir::new();
-    let object = t.obj(
-        "partial-data.s",
-        ".data\n.long 0x1234\n.globl item\nitem: .long 0x5678\n",
-        &[],
-    );
+    let object = t.obj("partial-data.s", ".data\n.long 0x1234\n.globl item\nitem: .long 0x5678\n", &[]);
     let script = write_file(
         &t,
         "partial-data.ld",
@@ -1678,19 +1352,11 @@ fn common_symbols_count_as_writable_for_script_constraints() {
         return;
     }
     let Some(ld) = system_ld() else { return };
-    for (name, source) in [
-        ("common", ".comm datum,8,8\n"),
-        ("empty", ""),
-        ("overridden", ".comm datum,8,8\n"),
-    ] {
+    for (name, source) in [("common", ".comm datum,8,8\n"), ("empty", ""), ("overridden", ".comm datum,8,8\n")] {
         let mut t = TestDir::new();
-        let object = t.obj(
-            "constraint.s",
-            &format!(".text\n.globl _start\n_start: ret\n{source}"),
-            &[],
-        );
-        let override_object = (name == "overridden")
-            .then(|| t.obj("override.s", ".data\n.globl datum\ndatum: .quad 0\n", &[]));
+        let object = t.obj("constraint.s", &format!(".text\n.globl _start\n_start: ret\n{source}"), &[]);
+        let override_object =
+            (name == "overridden").then(|| t.obj("override.s", ".data\n.globl datum\ndatum: .quad 0\n", &[]));
         for constraint in ["ONLY_IF_RO", "ONLY_IF_RW"] {
             let script = write_file(
                 &t,
@@ -1757,21 +1423,11 @@ fn common_symbols_name_their_actual_output_section() {
             .trim_start_matches('[')
             .trim();
         let symbols = readelf_ok(&["-sW"], &output);
-        let datum = symbols
-            .lines()
-            .find(|l| l.split_whitespace().nth(7) == Some("datum"))
-            .unwrap();
-        assert_eq!(
-            datum.split_whitespace().nth(6),
-            Some(section),
-            "{symbols}\n{headers}"
-        );
+        let datum = symbols.lines().find(|l| l.split_whitespace().nth(7) == Some("datum")).unwrap();
+        assert_eq!(datum.split_whitespace().nth(6), Some(section), "{symbols}\n{headers}");
         if !args.is_empty() {
             let dynamic = readelf_ok(&["--dyn-syms", "-W"], &output);
-            let datum = dynamic
-                .lines()
-                .find(|l| l.split_whitespace().nth(7) == Some("datum"))
-                .unwrap();
+            let datum = dynamic.lines().find(|l| l.split_whitespace().nth(7) == Some("datum")).unwrap();
             assert_eq!(datum.split_whitespace().nth(6), Some(section), "{dynamic}");
         }
     }
@@ -1846,47 +1502,19 @@ fn scripts_discard_allocated_common_symbols() {
         ("", &[][..], true, false),
         ("", &["-shared"][..], true, false),
         ("", &["-r", "-d"][..], true, false),
-        (
-            ".data\n.quad datum\n",
-            &["-shared", "--no-define-common"][..],
-            true,
-            false,
-        ),
+        (".data\n.quad datum\n", &["-shared", "--no-define-common"][..], true, false),
         (".text\n.quad datum\n", &[][..], false, false),
         (".text\n.quad datum\n", &["-r", "-d"][..], false, false),
         (".text\n.quad datum\n", &["-shared"][..], false, false),
         (".text\n.quad datum\n", &["-r"][..], true, true),
-        (
-            ".section .debug_info,\"\"\n.quad datum+3\n",
-            &[][..],
-            true,
-            false,
-        ),
-        (
-            ".section .debug_info,\"\"\n.quad datum+3\n",
-            &["-r", "-d"][..],
-            true,
-            false,
-        ),
-        (
-            ".section .debug_info,\"\"\n.quad datum+3\n",
-            &["--emit-relocs"][..],
-            true,
-            false,
-        ),
-        (
-            ".section .dead,\"a\"\n.quad datum\n",
-            &["--gc-sections"][..],
-            true,
-            false,
-        ),
+        (".section .debug_info,\"\"\n.quad datum+3\n", &[][..], true, false),
+        (".section .debug_info,\"\"\n.quad datum+3\n", &["-r", "-d"][..], true, false),
+        (".section .debug_info,\"\"\n.quad datum+3\n", &["--emit-relocs"][..], true, false),
+        (".section .dead,\"a\"\n.quad datum\n", &["--gc-sections"][..], true, false),
     ] {
         let mut t = TestDir::new();
-        let object = t.obj(
-            "discard-common.s",
-            &format!(".text\n.globl _start\n_start: ret\n.comm datum,8,8\n{source}"),
-            &[],
-        );
+        let object =
+            t.obj("discard-common.s", &format!(".text\n.globl _start\n_start: ret\n.comm datum,8,8\n{source}"), &[]);
         let script = write_file(
             &t,
             "discard-common.ld",
@@ -1904,24 +1532,13 @@ fn scripts_discard_allocated_common_symbols() {
                 .arg(&object)
                 .output()
                 .unwrap();
-            assert_eq!(
-                result.status.success(),
-                accepted,
-                "{source:?} {args:?}: {result:?}"
-            );
+            assert_eq!(result.status.success(), accepted, "{source:?} {args:?}: {result:?}");
             if !accepted {
                 let error = String::from_utf8_lossy(&result.stderr);
-                assert!(
-                    error.contains("datum") && error.contains("discarded"),
-                    "{error}"
-                );
+                assert!(error.contains("datum") && error.contains("discarded"), "{error}");
                 continue;
             }
-            assert!(
-                !section_table(&output)
-                    .iter()
-                    .any(|s| s.0 == ".storage" && s.2 != 0)
-            );
+            assert!(!section_table(&output).iter().any(|s| s.0 == ".storage" && s.2 != 0));
             let symbols = readelf_ok(&["--symbols", "-W"], &output);
             let datum = symbols
                 .split("Symbol table '.symtab'")
@@ -1939,21 +1556,11 @@ fn scripts_discard_allocated_common_symbols() {
             }
             if args.contains(&"-shared") {
                 let symbols = readelf_ok(&["--dyn-syms", "-W"], &output);
-                let datum = symbols
-                    .lines()
-                    .find(|l| l.split_whitespace().nth(7) == Some("datum"))
-                    .unwrap();
+                let datum = symbols.lines().find(|l| l.split_whitespace().nth(7) == Some("datum")).unwrap();
                 let unallocated = args.contains(&"--no-define-common");
-                assert_eq!(
-                    datum.split_whitespace().nth(6),
-                    Some(if unallocated { "UND" } else { "ABS" }),
-                    "{symbols}"
-                );
+                assert_eq!(datum.split_whitespace().nth(6), Some(if unallocated { "UND" } else { "ABS" }), "{symbols}");
                 assert_eq!(datum.split_whitespace().nth(1), Some("0000000000000000"));
-                assert_eq!(
-                    datum.split_whitespace().nth(2),
-                    Some(if unallocated { "0" } else { "8" })
-                );
+                assert_eq!(datum.split_whitespace().nth(2), Some(if unallocated { "0" } else { "8" }));
             }
             if source.contains("debug_info") {
                 assert!(readelf_ok(&["-x", ".debug_info"], &output).contains("00000000 00000000"));
@@ -1974,9 +1581,7 @@ fn common_discards_preserve_prior_placements_and_nonmatching_specs() {
     ] {
         for partial in [false, true] {
             check_common_script(
-                &format!(
-                    "SECTIONS {{ . = 0x400000; .text : {{ *(.text) }} {descriptions} result = datum; }}"
-                ),
+                &format!("SECTIONS {{ . = 0x400000; .text : {{ *(.text) }} {descriptions} result = datum; }}"),
                 true,
                 partial,
             );
@@ -1991,11 +1596,7 @@ fn discarded_common_values_are_zero_in_script_expressions() {
     }
     let Some(ld) = system_ld() else { return };
     let mut t = TestDir::new();
-    let object = t.obj(
-        "zero-common.s",
-        ".text\n.globl _start\n_start: ret\n.comm datum,8,8\n",
-        &[],
-    );
+    let object = t.obj("zero-common.s", ".text\n.globl _start\n_start: ret\n.comm datum,8,8\n", &[]);
     let script = write_file(
         &t,
         "zero-common.ld",
@@ -2028,11 +1629,7 @@ fn discarded_common_does_not_satisfy_later_script_constraints() {
     }
     let Some(ld) = system_ld() else { return };
     let mut t = TestDir::new();
-    let object = t.obj(
-        "constraint-discard.s",
-        ".text\n.globl _start\n_start: ret\n.comm datum,8,8\n",
-        &[],
-    );
+    let object = t.obj("constraint-discard.s", ".text\n.globl _start\n_start: ret\n.comm datum,8,8\n", &[]);
     for prefix in ["", ".reject : ONLY_IF_RO { *(COMMON) }"] {
         for constraint in ["ONLY_IF_RO", "ONLY_IF_RW"] {
             let script = write_file(
@@ -2073,13 +1670,9 @@ fn common_discard_ignores_flag_filters_and_keeps_strong_overrides() {
     let Some(ld) = system_ld() else { return };
     for overridden in [false, true] {
         let mut t = TestDir::new();
-        let common = t.obj(
-            "discard-flags.s",
-            ".text\n.globl _start\n_start: ret\n.comm datum,8,8\n.data\n.quad datum\n",
-            &[],
-        );
-        let strong =
-            overridden.then(|| t.obj("strong.s", ".data\n.globl datum\ndatum: .quad 42\n", &[]));
+        let common =
+            t.obj("discard-flags.s", ".text\n.globl _start\n_start: ret\n.comm datum,8,8\n.data\n.quad datum\n", &[]);
+        let strong = overridden.then(|| t.obj("strong.s", ".data\n.globl datum\ndatum: .quad 42\n", &[]));
         for flags in ["SHF_WRITE", "!SHF_WRITE", "SHF_EXECINSTR", "!SHF_ALLOC"] {
             let script = write_file(
                 &t,
@@ -2115,7 +1708,11 @@ fn partial_common_discards_write_debug_range_tombstones() {
     }
     let Some(ld) = system_ld() else { return };
     let mut t = TestDir::new();
-    let object = t.obj("ranges-common.s", ".text\n.globl _start\n_start: ret\n.comm datum,8,8\n.section .debug_ranges,\"\"\n.quad datum+3\n", &[]);
+    let object = t.obj(
+        "ranges-common.s",
+        ".text\n.globl _start\n_start: ret\n.comm datum,8,8\n.section .debug_ranges,\"\"\n.quad datum+3\n",
+        &[],
+    );
     let script = write_file(
         &t,
         "ranges-common.ld",
@@ -2155,11 +1752,8 @@ fn partial_scripts_write_data_and_fill_in_nonallocated_sections() {
     }
     let Some(ld) = system_ld() else { return };
     let mut t = TestDir::new();
-    let object = t.obj(
-        "debug-script.s",
-        ".text\n.globl _start\n_start: ret\n.section .debug_info,\"\"\n.byte 0x11\n",
-        &[],
-    );
+    let object =
+        t.obj("debug-script.s", ".text\n.globl _start\n_start: ret\n.section .debug_info,\"\"\n.byte 0x11\n", &[]);
     let script = write_file(
         &t,
         "debug-script.ld",
@@ -2189,18 +1783,8 @@ fn common_placement_honors_input_section_flags() {
     }
     let Some(ld) = system_ld() else { return };
     let mut t = TestDir::new();
-    let object = t.obj(
-        "filtered-common.s",
-        ".text\n.globl _start\n_start: ret\n.comm datum,8,8\n",
-        &[],
-    );
-    for flags in [
-        "SHF_WRITE",
-        "SHF_ALLOC",
-        "SHF_EXECINSTR",
-        "!SHF_WRITE",
-        "!SHF_ALLOC",
-    ] {
+    let object = t.obj("filtered-common.s", ".text\n.globl _start\n_start: ret\n.comm datum,8,8\n", &[]);
+    for flags in ["SHF_WRITE", "SHF_ALLOC", "SHF_EXECINSTR", "!SHF_WRITE", "!SHF_ALLOC"] {
         for args in [&[][..], &["-r", "-d"][..]] {
             let script = write_file(
                 &t,
@@ -2225,10 +1809,8 @@ fn common_placement_honors_input_section_flags() {
                         .output()
                         .unwrap(),
                 );
-                let observed: Vec<_> = section_table(&output)
-                    .into_iter()
-                    .filter(|s| s.0 == ".filtered" || s.0 == ".fallback")
-                    .collect();
+                let observed: Vec<_> =
+                    section_table(&output).into_iter().filter(|s| s.0 == ".filtered" || s.0 == ".fallback").collect();
                 if let Some(previous) = expected {
                     assert_eq!(observed, previous, "{flags} {args:?}");
                 }
@@ -2245,11 +1827,8 @@ fn common_blocks_follow_script_subalign() {
     }
     let Some(ld) = system_ld() else { return };
     let mut t = TestDir::new();
-    let object = t.obj(
-        "subalign-common.s",
-        ".text\n.globl _start\n_start: ret\n.comm datum,8,16\n.comm other,3,8\n",
-        &[],
-    );
+    let object =
+        t.obj("subalign-common.s", ".text\n.globl _start\n_start: ret\n.comm datum,8,16\n.comm other,3,8\n", &[]);
     for alignment in [1, 2, 4, 8, 12, 32] {
         let script = write_file(
             &t,
@@ -2276,11 +1855,7 @@ fn common_blocks_follow_script_subalign() {
             );
             let values = ["begin", "datum", "other", "end"].map(|name| sym(&output, name));
             let observed = (values, contents(&output, ".storage"));
-            assert_reference_snapshot(
-                &mut expected,
-                observed,
-                format_args!("SUBALIGN({alignment})"),
-            );
+            assert_reference_snapshot(&mut expected, observed, format_args!("SUBALIGN({alignment})"));
         }
     }
 }
@@ -2347,23 +1922,12 @@ fn partial_scripts_replay_nonallocated_symbols_and_alignment_in_order() {
     }
     let Some(ld) = system_ld() else { return };
     let mut t = TestDir::new();
-    let object = t.obj(
-        "debug-order.s",
-        ".text\n.globl _start\n_start: ret\n.section .debug_info,\"\"\n.byte 17,18,19\n",
-        &[],
-    );
+    let object =
+        t.obj("debug-order.s", ".text\n.globl _start\n_start: ret\n.section .debug_info,\"\"\n.byte 17,18,19\n", &[]);
     for (address, kind, body) in [
         ("", "", "*(.debug_info)"),
-        (
-            "0",
-            "(INFO)",
-            "BYTE(170); *(.debug_info) FILL(0x65); . = ALIGN(8);",
-        ),
-        (
-            "0x8001",
-            "(INFO)",
-            "BYTE(170); *(.debug_info) FILL(0x65); . = ALIGN(8);",
-        ),
+        ("0", "(INFO)", "BYTE(170); *(.debug_info) FILL(0x65); . = ALIGN(8);"),
+        ("0x8001", "(INFO)", "BYTE(170); *(.debug_info) FILL(0x65); . = ALIGN(8);"),
     ] {
         let script = write_file(
             &t,
@@ -2388,8 +1952,7 @@ fn partial_scripts_replay_nonallocated_symbols_and_alignment_in_order() {
                     .output()
                     .unwrap(),
             );
-            let values =
-                ["begin", "end", "start", "finish", "after", "next"].map(|name| sym(&output, name));
+            let values = ["begin", "end", "start", "finish", "after", "next"].map(|name| sym(&output, name));
             let dump = readelf_ok(&["-x", ".debug_info"], &output);
             let bytes: Vec<_> = dump
                 .lines()
@@ -2398,18 +1961,13 @@ fn partial_scripts_replay_nonallocated_symbols_and_alignment_in_order() {
                     line.split_whitespace()
                         .skip(1)
                         .take_while(|word| {
-                            word.len().is_multiple_of(2)
-                                && word.bytes().all(|byte| byte.is_ascii_hexdigit())
+                            word.len().is_multiple_of(2) && word.bytes().all(|byte| byte.is_ascii_hexdigit())
                         })
                         .collect::<String>()
                 })
                 .collect();
             let observed = (values, bytes);
-            assert_reference_snapshot(
-                &mut expected,
-                observed,
-                format_args!("{address} {kind} {body}"),
-            );
+            assert_reference_snapshot(&mut expected, observed, format_args!("{address} {kind} {body}"));
         }
     }
 }
@@ -2424,11 +1982,7 @@ fn script_section_snapshot(path: &Path, name: &str) -> (String, u64, u64, String
         .collect();
     let start = fields.iter().position(|&word| word == name).unwrap();
     let flags = fields[start + 6];
-    let flags = if flags.chars().all(|c| c.is_ascii_alphabetic()) {
-        flags
-    } else {
-        ""
-    };
+    let flags = if flags.chars().all(|c| c.is_ascii_alphabetic()) { flags } else { "" };
     let bytes = section_hex_words(path, name);
     (
         fields[start + 1].into(),
@@ -2461,11 +2015,7 @@ fn output_section_types_and_script_data_match_gnu() {
                     }
                     let body = format!(
                         "{} {}",
-                        if input.is_empty() {
-                            String::new()
-                        } else {
-                            format!("*({input})")
-                        },
+                        if input.is_empty() { String::new() } else { format!("*({input})") },
                         if writes_bytes { "BYTE(170);" } else { "" }
                     );
                     let script = write_file(
@@ -2485,8 +2035,7 @@ fn output_section_types_and_script_data_match_gnu() {
                             command.arg("-r");
                         }
                         run_script(&mut command, &script, [&object].as_slice(), &output);
-                        let values = ["begin", "end", "start", "finish", "after"]
-                            .map(|name| sym(&output, name));
+                        let values = ["begin", "end", "start", "finish", "after"].map(|name| sym(&output, name));
                         let observed = (script_section_snapshot(&output, ".storage"), values);
                         assert_reference_snapshot(
                             &mut expected,
@@ -2519,11 +2068,7 @@ fn unused_section_provides_do_not_evaluate_their_expressions() {
                  PROVIDE(overridden = another_missing_symbol);\
                  PROVIDE(used = ABSOLUTE(9)); PROVIDE(indirect = ABSOLUTE(used)); }} value = indirect; }} {}",
                     if mode == "insert" { "" } else { "0x400000" },
-                    if mode == "insert" {
-                        "INSERT AFTER .data;"
-                    } else {
-                        ""
-                    }
+                    if mode == "insert" { "INSERT AFTER .data;" } else { "" }
                 ),
             );
             for linker in [PathBuf::from(ld), bald_test_support_base::bald_executable()] {
@@ -2549,16 +2094,9 @@ fn referenced_section_provides_still_evaluate_their_expressions() {
     }
     let Some(ld) = system_ld() else { return };
     let mut t = TestDir::new();
-    let object = t.obj(
-        "used-provide.s",
-        ".text\n.globl _start\n_start: ret\n.quad used\n",
-        &[],
-    );
-    let script = write_file(
-        &t,
-        "used-provide.ld",
-        "SECTIONS { .text 0x400000 : { *(.text) PROVIDE(used = missing_symbol); } }",
-    );
+    let object = t.obj("used-provide.s", ".text\n.globl _start\n_start: ret\n.quad used\n", &[]);
+    let script =
+        write_file(&t, "used-provide.ld", "SECTIONS { .text 0x400000 : { *(.text) PROVIDE(used = missing_symbol); } }");
     for partial in [false, true] {
         for linker in [PathBuf::from(ld), bald_test_support_base::bald_executable()] {
             let output = t.path("used-provide.out");
@@ -2566,14 +2104,7 @@ fn referenced_section_provides_still_evaluate_their_expressions() {
             if partial {
                 command.arg("-r");
             }
-            let result = command
-                .arg("-T")
-                .arg(&script)
-                .arg(&object)
-                .arg("-o")
-                .arg(&output)
-                .output()
-                .unwrap();
+            let result = command.arg("-T").arg(&script).arg(&object).arg("-o").arg(&output).output().unwrap();
             assert!(!result.status.success());
             assert!(String::from_utf8_lossy(&result.stderr).contains("missing_symbol"));
         }
@@ -2587,11 +2118,7 @@ fn section_dot_cannot_move_before_its_start() {
     }
     let Some(ld) = system_ld() else { return };
     let mut t = TestDir::new();
-    let object = t.obj(
-        "backwards-section.s",
-        ".text\n.globl _start\n_start: ret\n",
-        &[],
-    );
+    let object = t.obj("backwards-section.s", ".text\n.globl _start\n_start: ret\n", &[]);
     for partial in [false, true] {
         for (prefix, movement) in [
             ("", ". = ABSOLUTE(0x7000);"),
@@ -2619,10 +2146,7 @@ fn section_dot_cannot_move_before_its_start() {
                     .arg(t.path("backwards-section.out"))
                     .output()
                     .unwrap();
-                assert!(
-                    !result.status.success(),
-                    "accepted a backwards dot: {prefix}"
-                );
+                assert!(!result.status.success(), "accepted a backwards dot: {prefix}");
                 assert!(String::from_utf8_lossy(&result.stderr).contains("backwards"));
             }
         }
@@ -2661,8 +2185,7 @@ fn final_nonallocated_sections_replay_data_symbols_and_dynamic_padding() {
                     command.arg("-r");
                 }
                 run_script(&mut command, &script, [&object].as_slice(), &output);
-                let values =
-                    ["begin", "aligned", "end", "after", "tail"].map(|name| sym(&output, name));
+                let values = ["begin", "aligned", "end", "after", "tail"].map(|name| sym(&output, name));
                 let observed = (script_section_snapshot(&output, ".metadata"), values);
                 if let Some(previous) = &expected {
                     assert_eq!(&observed, previous);
@@ -2708,24 +2231,20 @@ fn nonallocated_section_types_keep_memory_region_selection() {
                             ),
                         );
                         let mut expected = None;
-                        for linker in [PathBuf::from(ld), bald_test_support_base::bald_executable()]
-                        {
+                        for linker in [PathBuf::from(ld), bald_test_support_base::bald_executable()] {
                             let output = t.path("info-memory.out");
                             let mut command = std::process::Command::new(linker);
                             if partial {
                                 command.arg("-r");
                             }
                             run_script(&mut command, &script, [&object].as_slice(), &output);
-                            let values =
-                                ["metadata_start", "metadata_load", "tail_start", "tail_load"]
-                                    .map(|name| sym(&output, name));
+                            let values = ["metadata_start", "metadata_load", "tail_start", "tail_load"]
+                                .map(|name| sym(&output, name));
                             let observed = (script_section_snapshot(&output, ".metadata"), values);
                             assert_reference_snapshot(
                                 &mut expected,
                                 observed,
-                                format_args!(
-                                    "partial={partial}, ({attributes}), {input}, {data}, {at}"
-                                ),
+                                format_args!("partial={partial}, ({attributes}), {input}, {data}, {at}"),
                             );
                         }
                     }
@@ -2881,10 +2400,7 @@ fn script_body_overflow_is_a_diagnostic_instead_of_a_panic() {
                     .arg(t.path("overflow.out"))
                     .output()
                     .unwrap();
-                assert!(
-                    !result.status.success(),
-                    "{linker:?} accepted overflowing {command}"
-                );
+                assert!(!result.status.success(), "{linker:?} accepted overflowing {command}");
                 let stderr = String::from_utf8_lossy(&result.stderr);
                 assert!(!stderr.contains("panicked"), "{stderr}");
                 if linker == bald_test_support_base::bald_executable() {
@@ -2911,11 +2427,7 @@ fn discarded_local_references_in_noload_and_discarded_inputs_are_ignored() {
     );
     for args in [&[][..], &["-r"][..], &["--emit-relocs"][..]] {
         for noload in [true, false] {
-            let body = if noload {
-                ".payload (NOLOAD) : { *(.payload) }"
-            } else {
-                "/DISCARD/ : { *(.payload) }"
-            };
+            let body = if noload { ".payload (NOLOAD) : { *(.payload) }" } else { "/DISCARD/ : { *(.payload) }" };
             let mut expected = None;
             for linker in [PathBuf::from(ld), bald_test_support_base::bald_executable()] {
                 let bald = linker == bald_test_support_base::bald_executable();
@@ -2931,15 +2443,7 @@ fn discarded_local_references_in_noload_and_discarded_inputs_are_ignored() {
                     command.arg("--discard-section=.drop");
                 }
                 assert_success(
-                    &command
-                        .args(args)
-                        .arg("-T")
-                        .arg(&script)
-                        .arg(&object)
-                        .arg("-o")
-                        .arg(&output)
-                        .output()
-                        .unwrap(),
+                    &command.args(args).arg("-T").arg(&script).arg(&object).arg("-o").arg(&output).output().unwrap(),
                 );
                 assert!(!readelf_ok(&["-SW"], &output).contains(".drop"));
                 if noload {
@@ -2993,16 +2497,8 @@ fn script_discarded_global_definitions_refuse_live_references() {
         return;
     }
     let mut t = TestDir::new();
-    let caller = t.obj(
-        "discard-global-caller.s",
-        ".section .text.s,\"ax\"\n.globl _start\n_start: call g\n",
-        &[],
-    );
-    let callee = t.obj(
-        "discard-global-callee.s",
-        ".section .text.g,\"ax\"\n.globl g\ng: ret\n",
-        &[],
-    );
+    let caller = t.obj("discard-global-caller.s", ".section .text.s,\"ax\"\n.globl _start\n_start: call g\n", &[]);
+    let callee = t.obj("discard-global-callee.s", ".section .text.g,\"ax\"\n.globl g\ng: ret\n", &[]);
     let script = write_file(
         &t,
         "discard-global.ld",
@@ -3079,8 +2575,7 @@ fn insert_nonallocated_bodies_replay_at_their_actual_addresses() {
                     let observed = (
                         script_section_snapshot(&output, ".metadata"),
                         script_section_snapshot(&output, ".tail"),
-                        ["begin", "aligned", "end", "marker", "after"]
-                            .map(|name| sym(&output, name)),
+                        ["begin", "aligned", "end", "marker", "after"].map(|name| sym(&output, name)),
                     );
                     assert_reference_snapshot(
                         &mut expected,
@@ -3100,11 +2595,7 @@ fn insert_trailing_commands_run_before_the_following_allocated_sections() {
     }
     let Some(ld) = system_ld() else { return };
     let mut t = TestDir::new();
-    let object = t.obj(
-        "insert-command-order.s",
-        ".text\n.globl _start\n_start: ret\n.data\n.quad 1\n",
-        &[],
-    );
+    let object = t.obj("insert-command-order.s", ".text\n.globl _start\n_start: ret\n.data\n.quad 1\n", &[]);
     for body in ["", ".metadata (INFO) : { BYTE(1) }"] {
         let script = write_file(
             &t,
@@ -3139,22 +2630,12 @@ fn script_only_storage_flags_follow_the_first_initializing_command() {
     }
     let Some(ld) = system_ld() else { return };
     let mut t = TestDir::new();
-    let object = t.obj(
-        "script-only-flags.s",
-        ".text\n.globl _start\n_start: ret\n",
-        &[],
-    );
+    let object = t.obj("script-only-flags.s", ".text\n.globl _start\n_start: ret\n", &[]);
     for args in [&[][..], &["-r"][..]] {
         for kind in ["", "(INFO)", "(COPY)", "(DSECT)", "(OVERLAY)", "(NOLOAD)"] {
-            for prefix in [
-                "",
-                "*(.absent)",
-                "first = .;",
-                ". += 0;",
-                "FILL(0x65);",
-                "PROVIDE(unused = .);",
-                "ASSERT(1, \"ok\");",
-            ] {
+            for prefix in
+                ["", "*(.absent)", "first = .;", ". += 0;", "FILL(0x65);", "PROVIDE(unused = .);", "ASSERT(1, \"ok\");"]
+            {
                 let script = write_file(
                     &t,
                     "script-only-flags.ld",
@@ -3195,25 +2676,13 @@ fn common_allocation_keeps_nonallocated_types_and_replays_insert_offsets() {
     }
     let Some(ld) = system_ld() else { return };
     let mut t = TestDir::new();
-    let object = t.obj(
-        "common-info.s",
-        ".text\n.globl _start\n_start: ret\n.comm datum,8,8\n",
-        &[],
-    );
+    let object = t.obj("common-info.s", ".text\n.globl _start\n_start: ret\n.comm datum,8,8\n", &[]);
     for mode in ["final", "partial", "insert"] {
         for kind in ["INFO", "COPY", "DSECT", "OVERLAY"] {
             for address in ["0", "0x8001"] {
                 for data in ["", "BYTE(0xaa);"] {
-                    let text = if mode == "insert" {
-                        ""
-                    } else {
-                        ".text 0x400000 : { *(.text) }"
-                    };
-                    let insert = if mode == "insert" {
-                        "INSERT AFTER .text;"
-                    } else {
-                        ""
-                    };
+                    let text = if mode == "insert" { "" } else { ".text 0x400000 : { *(.text) }" };
+                    let insert = if mode == "insert" { "INSERT AFTER .text;" } else { "" };
                     let script = write_file(
                         &t,
                         "common-info.ld",
@@ -3234,8 +2703,7 @@ fn common_allocation_keeps_nonallocated_types_and_replays_insert_offsets() {
                         let observed = (
                             script_section_snapshot(&output, ".metadata"),
                             script_section_snapshot(&output, ".tail"),
-                            ["begin", "end", "datum", "observed", "after"]
-                                .map(|name| sym(&output, name)),
+                            ["begin", "end", "datum", "observed", "after"].map(|name| sym(&output, name)),
                         );
                         assert_reference_snapshot(
                             &mut expected,
@@ -3295,10 +2763,7 @@ fn insert_nonallocated_fixed_offsets_keep_data_and_fill_sites() {
 }
 
 /// Snapshot every section bearing a name, including each distinct contents block.
-fn repeated_section_snapshots(
-    path: &Path,
-    name: &str,
-) -> Vec<(String, u64, u64, String, u64, Vec<String>)> {
+fn repeated_section_snapshots(path: &Path, name: &str) -> Vec<(String, u64, u64, String, u64, Vec<String>)> {
     let mut result: Vec<_> = readelf_ok(&["-SW"], path)
         .lines()
         .filter_map(|line| {
@@ -3309,11 +2774,7 @@ fn repeated_section_snapshots(
             }
             let index = line[..close].trim().trim_start_matches('[').trim();
             let flags = fields[6];
-            let flags = if flags.chars().all(|c| c.is_ascii_alphabetic()) {
-                flags
-            } else {
-                ""
-            };
+            let flags = if flags.chars().all(|c| c.is_ascii_alphabetic()) { flags } else { "" };
             let bytes = section_hex_words(path, index);
             Some((
                 fields[1].into(),
@@ -3332,24 +2793,15 @@ fn repeated_section_snapshots(
 /// Compare a symbol's actual section identity, allowing unrelated section indices to differ.
 fn script_symbol_snapshot(path: &Path, name: &str) -> (u64, String, String, String) {
     let symbols = readelf_ok(&["-sW"], path);
-    let fields: Vec<_> = symbols
-        .lines()
-        .find(|line| line.split_whitespace().last() == Some(name))
-        .unwrap()
-        .split_whitespace()
-        .collect();
+    let fields: Vec<_> =
+        symbols.lines().find(|line| line.split_whitespace().last() == Some(name)).unwrap().split_whitespace().collect();
     let section = if let Ok(index) = fields[6].parse::<usize>() {
         let sections = readelf_ok(&["-SW"], path);
         let names: Vec<_> = sections
             .lines()
             .filter_map(|line| {
                 let close = line.find(']')?;
-                let index = line[..close]
-                    .trim()
-                    .trim_start_matches('[')
-                    .trim()
-                    .parse::<usize>()
-                    .ok()?;
+                let index = line[..close].trim().trim_start_matches('[').trim().parse::<usize>().ok()?;
                 let name = line[close + 1..].split_whitespace().next()?;
                 Some((index, name))
             })
@@ -3361,9 +2813,7 @@ fn script_symbol_snapshot(path: &Path, name: &str) -> (u64, String, String, Stri
                 symbols.lines().any(|line| {
                     let fields: Vec<_> = line.split_whitespace().collect();
                     fields.last().copied() == Some(*name)
-                        && fields
-                            .get(6)
-                            .is_some_and(|field| field.parse::<usize>() == Ok(index))
+                        && fields.get(6).is_some_and(|field| field.parse::<usize>() == Ok(index))
                 })
             })
             .unwrap_or("");
@@ -3371,12 +2821,7 @@ fn script_symbol_snapshot(path: &Path, name: &str) -> (u64, String, String, Stri
     } else {
         fields[6].into()
     };
-    (
-        u64::from_str_radix(fields[1], 16).unwrap(),
-        fields[4].into(),
-        fields[5].into(),
-        section,
-    )
+    (u64::from_str_radix(fields[1], 16).unwrap(), fields[4].into(), fields[5].into(), section)
 }
 
 #[test]
@@ -3423,18 +2868,13 @@ fn repeated_live_output_descriptions_preserve_boundaries_and_symbol_sections() {
                 assert_success(&command.arg("-o").arg(&output).output().unwrap());
                 let observed = (
                     repeated_section_snapshots(&output, ".storage"),
-                    [
-                        "begin1", "end1", "middle", "begin2", "end2", "finish", "distance",
-                        "marker1", "marker2",
-                    ]
-                    .map(|name| script_symbol_snapshot(&output, name)),
+                    ["begin1", "end1", "middle", "begin2", "end2", "finish", "distance", "marker1", "marker2"]
+                        .map(|name| script_symbol_snapshot(&output, name)),
                 );
                 assert_reference_snapshot(
                     &mut expected,
                     observed,
-                    format_args!(
-                        "{partial} {kind1} {kind2} {address1} {address2} {common1} {common2}"
-                    ),
+                    format_args!("{partial} {kind1} {kind2} {address1} {address2} {common1} {common2}"),
                 );
             }
         }
@@ -3454,8 +2894,7 @@ fn repeated_descriptions_keep_relocation_targets_and_noload_routes_distinct() {
         "repeated-relocs.ld",
         "SECTIONS { .text 0x8000 : { *(.text) } .storage : { begin1 = .; *(.one) end1 = .; } middle = ABSOLUTE(.); .storage : { begin2 = .; *(.two) alias2 = marker2; end2 = .; } finish = ABSOLUTE(.); named = ADDR(.storage); named_size = SIZEOF(.storage); named_load = LOADADDR(.storage); }",
     );
-    for (partial, override_address) in [(false, false), (true, false), (false, true), (true, true)]
-    {
+    for (partial, override_address) in [(false, false), (true, false), (false, true), (true, true)] {
         let mut expected = None;
         for linker in [PathBuf::from(ld), bald_test_support_base::bald_executable()] {
             let output = t.path("repeated-relocs.out");
@@ -3469,15 +2908,8 @@ fn repeated_descriptions_keep_relocation_targets_and_noload_routes_distinct() {
             run_script(&mut command, &script, [&object].as_slice(), &output);
             let observed = (
                 repeated_section_snapshots(&output, ".storage"),
-                [
-                    "marker1",
-                    "marker2",
-                    "alias2",
-                    "named",
-                    "named_size",
-                    "named_load",
-                ]
-                .map(|name| script_symbol_snapshot(&output, name)),
+                ["marker1", "marker2", "alias2", "named", "named_size", "named_load"]
+                    .map(|name| script_symbol_snapshot(&output, name)),
             );
             if let Some(previous) = &expected {
                 assert_eq!(&observed, previous);
@@ -3486,27 +2918,13 @@ fn repeated_descriptions_keep_relocation_targets_and_noload_routes_distinct() {
             if partial {
                 let final_output = t.path("repeated-relocs-final.out");
                 assert_success(
-                    &std::process::Command::new(ld)
-                        .arg(&output)
-                        .arg("-o")
-                        .arg(&final_output)
-                        .output()
-                        .unwrap(),
+                    &std::process::Command::new(ld).arg(&output).arg("-o").arg(&final_output).output().unwrap(),
                 );
                 assert_eq!(sym(&final_output, "alias2"), sym(&final_output, "marker2"));
                 let bytes = contents(&final_output, ".storage");
-                assert_eq!(
-                    u64::from_le_bytes(bytes[..8].try_into().unwrap()),
-                    sym(&final_output, "marker2")
-                );
-                assert_eq!(
-                    u64::from_le_bytes(bytes[8..16].try_into().unwrap()),
-                    sym(&final_output, "alias2")
-                );
-                assert_eq!(
-                    u64::from_le_bytes(bytes[16..24].try_into().unwrap()),
-                    sym(&final_output, "marker1")
-                );
+                assert_eq!(u64::from_le_bytes(bytes[..8].try_into().unwrap()), sym(&final_output, "marker2"));
+                assert_eq!(u64::from_le_bytes(bytes[8..16].try_into().unwrap()), sym(&final_output, "alias2"));
+                assert_eq!(u64::from_le_bytes(bytes[16..24].try_into().unwrap()), sym(&final_output, "marker1"));
             }
         }
     }
@@ -3533,14 +2951,7 @@ fn repeated_descriptions_keep_relocation_targets_and_noload_routes_distinct() {
             assert!(!result.status.success());
             let error = String::from_utf8_lossy(&result.stderr);
             assert!(!error.contains(&format!("missing_{suppressed}")), "{error}");
-            assert!(
-                error.contains(if suppressed == "one" {
-                    "missing_two"
-                } else {
-                    "missing_one"
-                }),
-                "{error}"
-            );
+            assert!(error.contains(if suppressed == "one" { "missing_two" } else { "missing_one" }), "{error}");
         }
     }
 }
@@ -3552,7 +2963,11 @@ fn repeated_descriptions_preserve_load_addresses_and_declared_segments() {
     }
     let Some(ld) = system_ld() else { return };
     let mut t = TestDir::new();
-    let object = t.obj("repeated-regions.s", ".text\n.global _start\n_start: ret\n.section .two,\"aw\"\n.byte 4,5\n.section .one,\"aw\"\n.byte 1,2,3\n", &[]);
+    let object = t.obj(
+        "repeated-regions.s",
+        ".text\n.global _start\n_start: ret\n.section .two,\"aw\"\n.byte 4,5\n.section .one,\"aw\"\n.byte 1,2,3\n",
+        &[],
+    );
     let script = write_file(
         &t,
         "repeated-regions.ld",
@@ -3579,10 +2994,8 @@ fn repeated_descriptions_preserve_load_addresses_and_declared_segments() {
             .collect();
         let observed = (
             repeated_section_snapshots(&output, ".storage"),
-            [
-                "begin1", "end1", "middle", "begin2", "end2", "finish", "load1",
-            ]
-            .map(|name| script_symbol_snapshot(&output, name)),
+            ["begin1", "end1", "middle", "begin2", "end2", "finish", "load1"]
+                .map(|name| script_symbol_snapshot(&output, name)),
             segments,
         );
         if let Some(previous) = &expected {
@@ -3602,10 +3015,7 @@ fn parallel_binning_preserves_repeated_output_description_identity() {
     let mut source = String::from(".text\n.global _start\n_start: ret\n");
     for family in ["two", "one"] {
         for index in 0..4096 {
-            source.push_str(&format!(
-                ".section .{family}.{index},\"aw\"\n.byte {}\n",
-                index % 256
-            ));
+            source.push_str(&format!(".section .{family}.{index},\"aw\"\n.byte {}\n", index % 256));
         }
     }
     let object = t.obj("parallel-repeated.s", &source, &[]);
@@ -3615,11 +3025,7 @@ fn parallel_binning_preserves_repeated_output_description_identity() {
             "parallel-repeated.ld",
             format!(
                 "SECTIONS {{ {} .storage : {{ begin1 = .; *(.one.*) end1 = .; }} middle = ABSOLUTE(.); .storage : {{ begin2 = .; *(.two.*) end2 = .; }} finish = ABSOLUTE(.); }} {}",
-                if insert {
-                    ""
-                } else {
-                    ".text 0x8000 : { *(.text) }"
-                },
+                if insert { "" } else { ".text 0x8000 : { *(.text) }" },
                 if insert { "INSERT AFTER .text;" } else { "" }
             ),
         );
@@ -3665,15 +3071,17 @@ fn repeated_array_descriptions_keep_their_runtime_section_type() {
     }
     let Some(ld) = system_ld() else { return };
     let mut t = TestDir::new();
-    let object = t.obj("repeated-array.s", ".text\n.global _start\n_start: ret\n.section .one,\"aw\"\n.quad 1\n.section .two,\"aw\"\n.quad 2\n", &[]);
+    let object = t.obj(
+        "repeated-array.s",
+        ".text\n.global _start\n_start: ret\n.section .one,\"aw\"\n.quad 1\n.section .two,\"aw\"\n.quad 2\n",
+        &[],
+    );
     for name in [".init_array", ".fini_array", ".preinit_array"] {
         for partial in [false, true] {
             let script = write_file(
                 &t,
                 "repeated-array.ld",
-                format!(
-                    "SECTIONS {{ .text 0x8000 : {{ *(.text) }} {name} : {{ *(.one) }} {name} : {{ *(.two) }} }}"
-                ),
+                format!("SECTIONS {{ .text 0x8000 : {{ *(.text) }} {name} : {{ *(.one) }} {name} : {{ *(.two) }} }}"),
             );
             let mut expected = None;
             for linker in [PathBuf::from(ld), bald_test_support_base::bald_executable()] {
@@ -3700,16 +3108,10 @@ fn adjacent_nonallocated_sections_resume_the_counter_unless_a_command_commits_it
     }
     let Some(ld) = system_ld() else { return };
     let mut t = TestDir::new();
-    let object = t.obj(
-        "nonallocated-cursors.s",
-        ".text\n.global _start\n_start: ret\n.section .debug_info\n.byte 1,2,3\n",
-        &[],
-    );
+    let object =
+        t.obj("nonallocated-cursors.s", ".text\n.global _start\n_start: ret\n.section .debug_info\n.byte 1,2,3\n", &[]);
     for insert in [false, true] {
-        for partial in [false, true]
-            .into_iter()
-            .filter(|partial| !insert || !partial)
-        {
+        for partial in [false, true].into_iter().filter(|partial| !insert || !partial) {
             for address in ["", "0x9001"] {
                 for separator in [
                     "",
@@ -3726,11 +3128,7 @@ fn adjacent_nonallocated_sections_resume_the_counter_unless_a_command_commits_it
                         "nonallocated-cursors.ld",
                         format!(
                             "SECTIONS {{ {} .metadata {address} (INFO) : {{ begin = .; *(.debug_info) end = .; }} {separator} .tail (INFO) : {{ tail_start = .; BYTE(0xcc); }} finish = ABSOLUTE(.); /DISCARD/ : {{ *(.data .bss) }} }} {}",
-                            if insert {
-                                ""
-                            } else {
-                                ".text 0x401001 : { *(.text) }"
-                            },
+                            if insert { "" } else { ".text 0x401001 : { *(.text) }" },
                             if insert { "INSERT AFTER .text;" } else { "" }
                         ),
                     );
@@ -3769,11 +3167,8 @@ fn empty_descriptions_evaluate_symbols_at_their_declared_address() {
     }
     let Some(ld) = system_ld() else { return };
     let mut t = TestDir::new();
-    let object = t.obj(
-        "empty-cursors.s",
-        ".text\n.global _start\n_start: ret\n.section .zero,\"aw\"\n.balign 16\n",
-        &[],
-    );
+    let object =
+        t.obj("empty-cursors.s", ".text\n.global _start\n_start: ret\n.section .zero,\"aw\"\n.balign 16\n", &[]);
     for partial in [false, true] {
         for address in ["", "0x9001", "ALIGN(32)"] {
             for alignment in ["", "ALIGN(8)"] {
@@ -3793,8 +3188,7 @@ fn empty_descriptions_evaluate_symbols_at_their_declared_address() {
                             command.arg("-r");
                         }
                         run_script(&mut command, &script, [&object].as_slice(), &output);
-                        let observed =
-                            ["a", "b", "after", "tail_start"].map(|name| sym(&output, name));
+                        let observed = ["a", "b", "after", "tail_start"].map(|name| sym(&output, name));
                         assert_reference_snapshot(
                             &mut expected,
                             observed,
@@ -3814,11 +3208,7 @@ fn partial_empty_descriptions_retain_relative_symbol_sections() {
     }
     let Some(ld) = system_ld() else { return };
     let mut t = TestDir::new();
-    let object = t.obj(
-        "empty-partial.s",
-        ".text\n.global _start\n_start: ret\n",
-        &[],
-    );
+    let object = t.obj("empty-partial.s", ".text\n.global _start\n_start: ret\n", &[]);
     for body in ["a = .; b = 5;", "FILL(0x78); a = .; b = 5;"] {
         let script = write_file(
             &t,
@@ -3863,13 +3253,7 @@ fn noload_dynamic_sources_do_not_initialize_discarded_words() {
     let provider = t.obj("noload-provider.s", ".text\n.global external_function\n.type external_function,@function\nexternal_function: ret\n.data\n.global external_data,external_got\n.type external_data,@object\n.size external_data,8\nexternal_data: .quad 1\n.type external_got,@object\n.size external_got,8\nexternal_got: .quad 2\n", &[]);
     let library = t.path("noload-provider.so");
     assert_success(
-        &std::process::Command::new(ld)
-            .arg("-shared")
-            .arg(&provider)
-            .arg("-o")
-            .arg(&library)
-            .output()
-            .unwrap(),
+        &std::process::Command::new(ld).arg("-shared").arg(&provider).arg("-o").arg(&library).output().unwrap(),
     );
     for scripted in [false, true] {
         for keep_absolute in [false, true] {
@@ -3894,15 +3278,7 @@ fn noload_dynamic_sources_do_not_initialize_discarded_words() {
                     if scripted {
                         command.arg("-T").arg(&script);
                     }
-                    assert_success(
-                        &command
-                            .arg(&object)
-                            .arg(&library)
-                            .arg("-o")
-                            .arg(&output)
-                            .output()
-                            .unwrap(),
-                    );
+                    assert_success(&command.arg(&object).arg(&library).arg("-o").arg(&output).output().unwrap());
                     let relocations = readelf_ok(&["-rW"], &output);
                     let mut active: Vec<_> = relocations
                         .lines()
@@ -3910,14 +3286,7 @@ fn noload_dynamic_sources_do_not_initialize_discarded_words() {
                             let fields: Vec<_> = line.split_whitespace().collect();
                             let kind = *fields.get(2)?;
                             (kind.starts_with("R_") && !kind.ends_with("_NONE")).then(|| {
-                                (
-                                    kind.to_owned(),
-                                    if fields.len() >= 6 {
-                                        fields[4].to_owned()
-                                    } else {
-                                        String::new()
-                                    },
-                                )
+                                (kind.to_owned(), if fields.len() >= 6 { fields[4].to_owned() } else { String::new() })
                             })
                         })
                         .collect();
@@ -3927,8 +3296,7 @@ fn noload_dynamic_sources_do_not_initialize_discarded_words() {
                         .lines()
                         .filter_map(|line| {
                             let fields: Vec<_> = line.split_whitespace().collect();
-                            (fields.get(6) == Some(&"UND") && fields.len() == 8)
-                                .then(|| fields[7].to_owned())
+                            (fields.get(6) == Some(&"UND") && fields.len() == 8).then(|| fields[7].to_owned())
                         })
                         .collect();
                     imports.sort();
@@ -4013,16 +3381,8 @@ fn file_selected_common_preserves_ownership_and_each_script_position() {
         return;
     };
     let mut t = TestDir::new();
-    let a = t.obj(
-        "common-owner-a.s",
-        ".text\n.global _start\n_start: ret\n.comm aa,3,1\n.comm merged,4,4\n",
-        &[],
-    );
-    let b = t.obj(
-        "common-owner-b.s",
-        ".comm bb,5,8\n.comm merged,16,16\n",
-        &[],
-    );
+    let a = t.obj("common-owner-a.s", ".text\n.global _start\n_start: ret\n.comm aa,3,1\n.comm merged,4,4\n", &[]);
+    let b = t.obj("common-owner-b.s", ".comm bb,5,8\n.comm merged,16,16\n", &[]);
     for body in [
         ".a : { *common-owner-a.o(COMMON) } .b : { *common-owner-b.o(COMMON) }",
         ".a : { EXCLUDE_FILE(*common-owner-b.o) *(COMMON) } .b : { *(COMMON) }",
@@ -4043,19 +3403,12 @@ fn file_selected_common_preserves_ownership_and_each_script_position() {
         ".a : ONLY_IF_RW { INPUT_SECTION_FLAGS(SHF_WRITE) *common-owner-a.o(COMMON) } .b : ONLY_IF_RW { *common-owner-b.o(COMMON) } .fallback : { *(COMMON) }",
         ".a 0x8003 : { *common-owner-a.o(COMMON) }",
     ] {
-        for args in [
-            &[][..],
-            &["-r", "-d"][..],
-            &["--sort-common=ascending"][..],
-            &["--sort-common=descending"][..],
-        ] {
+        for args in [&[][..], &["-r", "-d"][..], &["--sort-common=ascending"][..], &["--sort-common=descending"][..]] {
             for inputs in [[&a, &b], [&b, &a]] {
                 let script = write_file(
                     &t,
                     "selected-common.ld",
-                    format!(
-                        "SECTIONS {{ /DISCARD/ : {{ *(.data .bss) }} .text 0x8000 : {{ *(.text) }} {body} }}"
-                    ),
+                    format!("SECTIONS {{ /DISCARD/ : {{ *(.data .bss) }} .text 0x8000 : {{ *(.text) }} {body} }}"),
                 );
                 let mut expected = None;
                 for linker in [PathBuf::from(ld), bald_test_support_base::bald_executable()] {
@@ -4078,14 +3431,9 @@ fn file_selected_common_preserves_ownership_and_each_script_position() {
                     sections.sort();
                     let observed = (
                         sections,
-                        ["aa", "bb", "merged", "first", "middle", "last"]
-                            .map(|name| symbol_value(&output, name)),
+                        ["aa", "bb", "merged", "first", "middle", "last"].map(|name| symbol_value(&output, name)),
                     );
-                    assert_reference_snapshot(
-                        &mut expected,
-                        observed,
-                        format_args!("{body} {args:?} {inputs:?}"),
-                    );
+                    assert_reference_snapshot(&mut expected, observed, format_args!("{body} {args:?} {inputs:?}"));
                 }
             }
         }
@@ -4101,19 +3449,13 @@ fn equal_size_common_owners_keep_the_first_input_declaration() {
         return;
     };
     let mut t = TestDir::new();
-    for (a_size, a_align, b_size, b_align) in
-        [(8, 4, 8, 16), (4, 16, 8, 1), (8, 4, 8, 4), (0, 1, 0, 16)]
-    {
+    for (a_size, a_align, b_size, b_align) in [(8, 4, 8, 16), (4, 16, 8, 1), (8, 4, 8, 4), (0, 1, 0, 16)] {
         let a = t.obj(
             "tie-common-a.s",
             &format!(".text\n.global _start\n_start: ret\n.comm merged,{a_size},{a_align}\n"),
             &[],
         );
-        let b = t.obj(
-            "tie-common-b.s",
-            &format!(".comm merged,{b_size},{b_align}\n"),
-            &[],
-        );
+        let b = t.obj("tie-common-b.s", &format!(".comm merged,{b_size},{b_align}\n"), &[]);
         for body in [
             ".a : { *tie-common-a.o(COMMON) } .b : { *tie-common-b.o(COMMON) }",
             "/DISCARD/ : { *tie-common-a.o(COMMON) } .b : { *(COMMON) }",
@@ -4122,9 +3464,7 @@ fn equal_size_common_owners_keep_the_first_input_declaration() {
                 let script = write_file(
                     &t,
                     "tie-common.ld",
-                    format!(
-                        "SECTIONS {{ /DISCARD/ : {{ *(.data .bss) }} .text 0x8000 : {{ *(.text) }} {body} }}"
-                    ),
+                    format!("SECTIONS {{ /DISCARD/ : {{ *(.data .bss) }} .text 0x8000 : {{ *(.text) }} {body} }}"),
                 );
                 let mut expected = None;
                 for linker in [PathBuf::from(ld), bald_test_support_base::bald_executable()] {
@@ -4139,19 +3479,12 @@ fn equal_size_common_owners_keep_the_first_input_declaration() {
                             .output()
                             .unwrap(),
                     );
-                    let mut sections: Vec<_> = section_table(&output)
-                        .into_iter()
-                        .filter(|s| [".a", ".b"].contains(&s.0.as_str()))
-                        .collect();
+                    let mut sections: Vec<_> =
+                        section_table(&output).into_iter().filter(|s| [".a", ".b"].contains(&s.0.as_str())).collect();
                     sections.sort();
                     let observed = (sections, symbol_value(&output, "merged"));
                     if let Some(previous) = &expected {
-                        assert_eq!(
-                            &observed,
-                            previous,
-                            "{body} {:?} {inputs:?}",
-                            (a_size, a_align, b_size, b_align)
-                        );
+                        assert_eq!(&observed, previous, "{body} {:?} {inputs:?}", (a_size, a_align, b_size, b_align));
                     }
                     expected = Some(observed);
                 }
@@ -4201,19 +3534,11 @@ fn file_selected_common_survives_gc_and_relocation_rewriting() {
             if args.contains(&"-r") {
                 let final_output = t.path("live-common-final.out");
                 assert_success(
-                    &std::process::Command::new(ld)
-                        .arg(&output)
-                        .arg("-o")
-                        .arg(&final_output)
-                        .output()
-                        .unwrap(),
+                    &std::process::Command::new(ld).arg(&output).arg("-o").arg(&final_output).output().unwrap(),
                 );
                 std::fs::rename(final_output, &output).unwrap();
             }
-            assert_eq!(
-                std::process::Command::new(&output).status().unwrap().code(),
-                Some(42)
-            );
+            assert_eq!(std::process::Command::new(&output).status().unwrap().code(), Some(42));
         }
     }
 }
@@ -4227,12 +3552,12 @@ fn outer_exclude_file_prefix_applies_to_the_following_input_spec() {
         return;
     };
     let mut t = TestDir::new();
-    let a = t.obj("excluded-a.s", ".text\n.global _start\n_start: ret\n.section .payload,\"aw\"\n.global payload_a\npayload_a: .byte 1\n", &[]);
-    let b = t.obj(
-        "excluded-b.s",
-        ".section .payload,\"aw\"\n.global payload_b\npayload_b: .byte 2\n",
+    let a = t.obj(
+        "excluded-a.s",
+        ".text\n.global _start\n_start: ret\n.section .payload,\"aw\"\n.global payload_a\npayload_a: .byte 1\n",
         &[],
     );
+    let b = t.obj("excluded-b.s", ".section .payload,\"aw\"\n.global payload_b\npayload_b: .byte 2\n", &[]);
     for input in [
         "EXCLUDE_FILE(*excluded-b.o) *(.payload)",
         "KEEP(EXCLUDE_FILE(*excluded-b.o) *(.payload))",
@@ -4266,11 +3591,7 @@ fn outer_exclude_file_prefix_applies_to_the_following_input_spec() {
                     contents(&output, ".b"),
                     ["payload_a", "payload_b"].map(|name| sym(&output, name)),
                 );
-                assert_reference_snapshot(
-                    &mut expected,
-                    observed,
-                    format_args!("{input} {args:?}"),
-                );
+                assert_reference_snapshot(&mut expected, observed, format_args!("{input} {args:?}"));
             }
         }
     }
@@ -4290,11 +3611,7 @@ fn partial_subalign_retains_natural_section_header_alignment() {
         ".section .payload,\"aw\",@nobits\n.balign 16\n.global datum\ndatum: .zero 16\n",
         ".comm datum,16,16\n",
     ] {
-        let object = t.obj(
-            "subalign-kind.s",
-            &format!(".text\n.global _start\n_start: ret\n{source}"),
-            &[],
-        );
+        let object = t.obj("subalign-kind.s", &format!(".text\n.global _start\n_start: ret\n{source}"), &[]);
         for alignment in [8, 32, 64] {
             for args in [&[][..], &["-r", "-d"][..], &["-r"][..]] {
                 let script = write_file(
@@ -4322,25 +3639,17 @@ fn partial_subalign_retains_natural_section_header_alignment() {
                     let header: Vec<_> = headers
                         .lines()
                         .filter_map(|line| {
-                            line.split_once(']')
-                                .map(|(_, rest)| rest.split_whitespace().collect::<Vec<_>>())
+                            line.split_once(']').map(|(_, rest)| rest.split_whitespace().collect::<Vec<_>>())
                         })
                         .find(|fields| fields.first() == Some(&".a"))
                         .unwrap();
                     let observed = (
-                        section_table(&output)
-                            .into_iter()
-                            .find(|s| s.0 == ".a")
-                            .unwrap(),
+                        section_table(&output).into_iter().find(|s| s.0 == ".a").unwrap(),
                         header[9].to_owned(),
                         sym(&output, "datum"),
                         contents(&output, ".a"),
                     );
-                    assert_reference_snapshot(
-                        &mut expected,
-                        observed,
-                        format_args!("{source} {alignment} {args:?}"),
-                    );
+                    assert_reference_snapshot(&mut expected, observed, format_args!("{source} {alignment} {args:?}"));
                 }
             }
         }
@@ -4356,17 +3665,12 @@ fn parallel_binning_keeps_file_selected_common_and_fallback_groups_distinct() {
         return;
     };
     let mut t = TestDir::new();
-    let mut source =
-        ".text\n.global _start\n_start: ret\n.comm aa,3,1\n.comm merged,4,4\n".to_owned();
+    let mut source = ".text\n.global _start\n_start: ret\n.comm aa,3,1\n.comm merged,4,4\n".to_owned();
     for index in 0..8193 {
         source.push_str(&format!(".section .padding{index:05},\"aw\"\n.byte 1\n"));
     }
     let a = t.obj("parallel-common-a.s", &source, &[]);
-    let b = t.obj(
-        "parallel-common-b.s",
-        ".comm bb,5,8\n.comm merged,16,16\n",
-        &[],
-    );
+    let b = t.obj("parallel-common-b.s", ".comm bb,5,8\n.comm merged,16,16\n", &[]);
     for body in [
         ".a : { *parallel-common-a.o(COMMON) } .a : { *parallel-common-b.o(COMMON) }",
         ".a : { first = .; *parallel-common-a.o(COMMON) last = .; BYTE(2); }",
@@ -4394,15 +3698,11 @@ fn parallel_binning_keeps_file_selected_common_and_fallback_groups_distinct() {
                         .output()
                         .unwrap(),
                 );
-                let mut sections: Vec<_> = section_table(&output)
-                    .into_iter()
-                    .filter(|s| [".a", ".padding"].contains(&s.0.as_str()))
-                    .collect();
+                let mut sections: Vec<_> =
+                    section_table(&output).into_iter().filter(|s| [".a", ".padding"].contains(&s.0.as_str())).collect();
                 sections.sort();
-                let observed = (
-                    sections,
-                    ["aa", "bb", "merged", "first", "last"].map(|name| symbol_value(&output, name)),
-                );
+                let observed =
+                    (sections, ["aa", "bb", "merged", "first", "last"].map(|name| symbol_value(&output, name)));
                 assert_reference_snapshot(&mut expected, observed, format_args!("{body} {args:?}"));
             }
         }
@@ -4418,31 +3718,11 @@ fn common_file_selectors_match_archive_member_owners() {
         return;
     };
     let mut t = TestDir::new();
-    let a = t.obj(
-        "archive-common-a.s",
-        ".comm aa,3,1\n.comm merged,4,4\n",
-        &[],
-    );
-    let b = t.obj(
-        "archive-common-b.s",
-        ".comm bb,5,8\n.comm merged,16,16\n",
-        &[],
-    );
-    let start = t.obj(
-        "archive-common-start.s",
-        ".text\n.global _start\n_start: ret\n.data\n.quad aa,bb,merged\n",
-        &[],
-    );
+    let a = t.obj("archive-common-a.s", ".comm aa,3,1\n.comm merged,4,4\n", &[]);
+    let b = t.obj("archive-common-b.s", ".comm bb,5,8\n.comm merged,16,16\n", &[]);
+    let start = t.obj("archive-common-start.s", ".text\n.global _start\n_start: ret\n.data\n.quad aa,bb,merged\n", &[]);
     let archive = t.path("lib-common.a");
-    assert_success(
-        &std::process::Command::new("ar")
-            .arg("rcs")
-            .arg(&archive)
-            .arg(&a)
-            .arg(&b)
-            .output()
-            .unwrap(),
-    );
+    assert_success(&std::process::Command::new("ar").arg("rcs").arg(&archive).arg(&a).arg(&b).output().unwrap());
     for body in [
         ".a : { *archive-common-a.o(COMMON) } .b : { *archive-common-b.o(COMMON) }",
         ".a : { EXCLUDE_FILE(*archive-common-a.o) *(COMMON) } .b : { *(COMMON) }",
@@ -4489,11 +3769,7 @@ fn bare_file_specs_route_their_common_symbols() {
         return;
     };
     let mut t = TestDir::new();
-    let start = t.obj(
-        "bare-common-start.s",
-        ".text\n.global _start\n_start: ret\n",
-        &[],
-    );
+    let start = t.obj("bare-common-start.s", ".text\n.global _start\n_start: ret\n", &[]);
     let a = t.obj("bare-common-a.s", ".comm aa,3,1\n.comm merged,4,4\n", &[]);
     let b = t.obj("bare-common-b.s", ".comm bb,5,8\n.comm merged,16,16\n", &[]);
     for body in [
@@ -4524,44 +3800,21 @@ fn bare_file_specs_route_their_common_symbols() {
                             .output()
                             .unwrap(),
                     );
-                    let mut sections: Vec<_> = section_table(&output)
-                        .into_iter()
-                        .filter(|s| [".a", ".b"].contains(&s.0.as_str()))
-                        .collect();
+                    let mut sections: Vec<_> =
+                        section_table(&output).into_iter().filter(|s| [".a", ".b"].contains(&s.0.as_str())).collect();
                     sections.sort();
-                    let observed = (
-                        sections,
-                        ["aa", "bb", "merged"].map(|name| sym(&output, name)),
-                    );
-                    assert_reference_snapshot(
-                        &mut expected,
-                        observed,
-                        format_args!("{body} {args:?} {owners:?}"),
-                    );
+                    let observed = (sections, ["aa", "bb", "merged"].map(|name| sym(&output, name)));
+                    assert_reference_snapshot(&mut expected, observed, format_args!("{body} {args:?} {owners:?}"));
                 }
             }
         }
     }
 }
 
-fn rejected_symbol_view(
-    image: &Path,
-    name: &str,
-    dynamic: bool,
-) -> Option<(u64, String, String, String)> {
-    let table = readelf_ok(
-        if dynamic {
-            &["--dyn-syms", "-W"]
-        } else {
-            &["-sW"]
-        },
-        image,
-    );
-    let fields: Vec<_> = table
-        .lines()
-        .find(|line| line.split_whitespace().last() == Some(name))?
-        .split_whitespace()
-        .collect();
+fn rejected_symbol_view(image: &Path, name: &str, dynamic: bool) -> Option<(u64, String, String, String)> {
+    let table = readelf_ok(if dynamic { &["--dyn-syms", "-W"] } else { &["-sW"] }, image);
+    let fields: Vec<_> =
+        table.lines().find(|line| line.split_whitespace().last() == Some(name))?.split_whitespace().collect();
     Some((
         u64::from_str_radix(fields[1], 16).unwrap(),
         fields[4].into(),
@@ -4616,26 +3869,12 @@ fn rejected_constraints_evaluate_body_assignments_and_temporary_counters() {
                             .output()
                             .unwrap(),
                     );
-                    let symbols = [
-                        "a",
-                        "b",
-                        "c",
-                        "h",
-                        "unused",
-                        "supplied",
-                        "weak_symbol",
-                        "existing",
-                        "after",
-                    ]
-                    .map(|n| rejected_symbol_view(&out, n, false));
+                    let symbols = ["a", "b", "c", "h", "unused", "supplied", "weak_symbol", "existing", "after"]
+                        .map(|n| rejected_symbol_view(&out, n, false));
                     assert!(!section_table(&out).iter().any(|s| s.0 == ".rejected"));
                     let bytes = (!args.contains(&"-r")).then(|| contents(&out, ".data"));
                     if let Some(expected) = &previous {
-                        assert_eq!(
-                            &(symbols.clone(), bytes.clone()),
-                            expected,
-                            "{constraint} {body} {args:?}"
-                        );
+                        assert_eq!(&(symbols.clone(), bytes.clone()), expected, "{constraint} {body} {args:?}");
                     }
                     previous = Some((symbols, bytes));
                 }
@@ -4655,13 +3894,7 @@ fn rejected_constraints_reject_dot_assignments_and_evaluate_data_expressions() {
     let mut t = TestDir::new();
     let object = t.obj("rejected-errors.s", OBJECT, &[]);
     for (constraint, input) in [("ONLY_IF_RO", ".data"), ("ONLY_IF_RW", ".rodata")] {
-        for body in [
-            ". = .;",
-            ". += 0;",
-            ". += 5;",
-            ". = ABSOLUTE(.);",
-            "BYTE(missing);",
-        ] {
+        for body in [". = .;", ". += 0;", ". += 5;", ". = ABSOLUTE(.);", "BYTE(missing);"] {
             for args in [&[][..], &["-r"][..], &["-shared"][..]] {
                 let script = write_file(
                     &t,
@@ -4736,12 +3969,8 @@ fn rejected_constraints_keep_existing_dynamic_exports_and_bindings() {
                         .output()
                         .unwrap(),
                 );
-                let observed = ["a", "supplied", "weak_symbol", "existing"].map(|n| {
-                    (
-                        rejected_symbol_view(&out, n, true),
-                        rejected_symbol_view(&out, n, false),
-                    )
-                });
+                let observed = ["a", "supplied", "weak_symbol", "existing"]
+                    .map(|n| (rejected_symbol_view(&out, n, true), rejected_symbol_view(&out, n, false)));
                 let mut relocations: Vec<_> = readelf_ok(&["-rW"], &out)
                     .lines()
                     .filter_map(|line| {
@@ -4774,12 +4003,7 @@ fn rejected_temporary_counters_resume_before_outputs_and_outer_dot_assignments()
     let mut t = TestDir::new();
     let object = t.obj("rejected-counters.s", OBJECT, &[]);
     for data in ["BYTE(1);", "SHORT(2);", "QUAD(3);"] {
-        for between in [
-            "",
-            "after = ABSOLUTE(.);",
-            ". += 5;",
-            "after = ABSOLUTE(.); . += 5;",
-        ] {
+        for between in ["", "after = ABSOLUTE(.);", ". += 5;", "after = ABSOLUTE(.); . += 5;"] {
             for opts in [&[][..], &["-r"][..]] {
                 let script = write_file(
                     &t,
@@ -4802,13 +4026,8 @@ fn rejected_temporary_counters_resume_before_outputs_and_outer_dot_assignments()
                             .output()
                             .unwrap(),
                     );
-                    let observed =
-                        ["a", "after", "start"].map(|n| rejected_symbol_view(&out, n, false));
-                    assert_reference_snapshot(
-                        &mut expected,
-                        observed,
-                        format_args!("{data} {between} {opts:?}"),
-                    );
+                    let observed = ["a", "after", "start"].map(|n| rejected_symbol_view(&out, n, false));
+                    assert_reference_snapshot(&mut expected, observed, format_args!("{data} {between} {opts:?}"));
                 }
             }
         }
@@ -4854,11 +4073,7 @@ fn rejected_self_aliases_converge_when_gc_collects_the_original_definition() {
                         .unwrap(),
                 );
                 let observed = ["a", "existing"].map(|n| rejected_symbol_view(&out, n, false));
-                assert_reference_snapshot(
-                    &mut expected,
-                    observed,
-                    format_args!("{expression} {opts:?}"),
-                );
+                assert_reference_snapshot(&mut expected, observed, format_args!("{expression} {opts:?}"));
             }
         }
     }
@@ -4870,18 +4085,12 @@ fn synthetic_header(path: &Path, name: &str) -> (String, u64, String, u64) {
         .lines()
         .find(|line| line.split_whitespace().any(|word| word == name))
         .unwrap_or_else(|| panic!("missing {name}: {headers}"));
-    let fields: Vec<_> = line[line.find(']').unwrap() + 1..]
-        .split_whitespace()
-        .collect();
+    let fields: Vec<_> = line[line.find(']').unwrap() + 1..].split_whitespace().collect();
     let flags = fields[6];
     (
         fields[1].into(),
         u64::from_str_radix(fields[4], 16).unwrap(),
-        if flags.chars().all(|c| c.is_ascii_alphabetic()) {
-            flags.into()
-        } else {
-            String::new()
-        },
+        if flags.chars().all(|c| c.is_ascii_alphabetic()) { flags.into() } else { String::new() },
         fields.last().unwrap().parse().unwrap(),
     )
 }
@@ -4898,11 +4107,7 @@ fn file_selected_linker_storage_belongs_to_the_first_regular_input() {
         ".text\n.global _start\n_start: mov foo@GOTPCREL(%rip), %rax\nret\n",
         &["-Wa,-mrelax-relocations=no"],
     );
-    let b = t.obj(
-        "linker-owner-b.s",
-        ".data\n.global foo\nfoo: .quad 42\n",
-        &[],
-    );
+    let b = t.obj("linker-owner-b.s", ".data\n.global foo\nfoo: .quad 42\n", &[]);
     for reversed in [false, true] {
         for symbolic in [false, true] {
             for selector in [
@@ -5026,11 +4231,8 @@ fn empty_backend_inputs_keep_permissions_alignment_and_do_not_pad_data() {
     let Some(ld) = system_ld() else { return };
     let mut t = TestDir::new();
     for elf32 in [false, true] {
-        let object = t.obj(
-            "empty-backend.s",
-            ".text\n.global _start\n_start: ret\n",
-            if elf32 { &["-m32"] } else { &[] },
-        );
+        let object =
+            t.obj("empty-backend.s", ".text\n.global _start\n_start: ret\n", if elf32 { &["-m32"] } else { &[] });
         for shared in [false, true] {
             for name in [".got", ".plt", ".igot.plt", ".iplt"] {
                 for prefix in ["", "BYTE(0x11)"] {
@@ -5076,18 +4278,9 @@ fn build_id_notes_take_the_type_of_the_first_input_or_data_command() {
     }
     let Some(ld) = system_ld() else { return };
     let mut t = TestDir::new();
-    let object = t.obj(
-        "synthetic-note.s",
-        ".text\n.global _start\n_start: ret\n",
-        &[],
-    );
+    let object = t.obj("synthetic-note.s", ".text\n.global _start\n_start: ret\n", &[]);
     for shared in [false, true] {
-        for prefix in [
-            "",
-            "begin = .;",
-            "LONG(0x11223344)",
-            "begin = .; LONG(0x11223344)",
-        ] {
+        for prefix in ["", "begin = .;", "LONG(0x11223344)", "begin = .; LONG(0x11223344)"] {
             for suffix in ["", "LONG(0x55667788)"] {
                 let script = write_file(
                     &t,
@@ -5115,11 +4308,7 @@ fn build_id_notes_take_the_type_of_the_first_input_or_data_command() {
                             .unwrap(),
                     );
                     let observed = synthetic_header(&output, ".host");
-                    assert_reference_snapshot(
-                        &mut expected,
-                        observed,
-                        format_args!("{shared} {prefix} {suffix}"),
-                    );
+                    assert_reference_snapshot(&mut expected, observed, format_args!("{shared} {prefix} {suffix}"));
                 }
             }
         }
@@ -5141,23 +4330,11 @@ fn script_selected_got_plt_keeps_reserved_loader_words_without_call_entries() {
             } else {
                 ".text\n.global _start\n_start: mov foo@GOTPCREL(%rip), %rax\nret\n"
             },
-            if elf32 {
-                &["-m32", "-Wa,-mrelax-relocations=no"]
-            } else {
-                &["-Wa,-mrelax-relocations=no"]
-            },
+            if elf32 { &["-m32", "-Wa,-mrelax-relocations=no"] } else { &["-Wa,-mrelax-relocations=no"] },
         );
-        let b = t.obj(
-            "reserved-got-b.s",
-            ".data\n.global foo\nfoo: .quad 42\n",
-            if elf32 { &["-m32"] } else { &[] },
-        );
+        let b = t.obj("reserved-got-b.s", ".data\n.global foo\nfoo: .quad 42\n", if elf32 { &["-m32"] } else { &[] });
         for reversed in [false, true] {
-            for selector in [
-                "*(.got.plt)",
-                "*reserved-got-a.o(.got.plt)",
-                "*reserved-got-b.o(.got.plt)",
-            ] {
+            for selector in ["*(.got.plt)", "*reserved-got-a.o(.got.plt)", "*reserved-got-b.o(.got.plt)"] {
                 for prefix in ["", "BYTE(0x11)"] {
                     let script = write_file(
                         &t,
@@ -5188,28 +4365,17 @@ fn script_selected_got_plt_keeps_reserved_loader_words_without_call_entries() {
                             let word = if elf32 { 4 } else { 8 };
                             let start = bytes.len() - 4 - 3 * word;
                             if elf32 {
-                                assert_eq!(
-                                    sym(&output, "table"),
-                                    sym(&output, "end") - 3 * word as u64
-                                );
+                                assert_eq!(sym(&output, "table"), sym(&output, "end") - 3 * word as u64);
                             }
                             let value = if elf32 {
-                                u32::from_le_bytes(bytes[start..start + word].try_into().unwrap())
-                                    as u64
+                                u32::from_le_bytes(bytes[start..start + word].try_into().unwrap()) as u64
                             } else {
                                 u64::from_le_bytes(bytes[start..start + word].try_into().unwrap())
                             };
-                            let dynamic = section_table(&output)
-                                .into_iter()
-                                .find(|(name, _, _)| name == ".dynamic")
-                                .unwrap()
-                                .1;
+                            let dynamic =
+                                section_table(&output).into_iter().find(|(name, _, _)| name == ".dynamic").unwrap().1;
                             assert_eq!(value, dynamic);
-                            assert!(
-                                bytes[start + word..start + 3 * word]
-                                    .iter()
-                                    .all(|&byte| byte == 0)
-                            );
+                            assert!(bytes[start + word..start + 3 * word].iter().all(|&byte| byte == 0));
                         }
                     }
                 }
@@ -5233,17 +4399,9 @@ fn scripts_read_got_and_dynamic_symbols_as_their_storage_moves() {
             } else {
                 ".text\n.global _start\n_start: mov foo@GOTPCREL(%rip), %rax\nret\n"
             },
-            if elf32 {
-                &["-m32", "-Wa,-mrelax-relocations=no"]
-            } else {
-                &["-Wa,-mrelax-relocations=no"]
-            },
+            if elf32 { &["-m32", "-Wa,-mrelax-relocations=no"] } else { &["-Wa,-mrelax-relocations=no"] },
         );
-        let b = t.obj(
-            "backend-values-b.s",
-            ".data\n.global foo\nfoo: .quad 42\n",
-            if elf32 { &["-m32"] } else { &[] },
-        );
+        let b = t.obj("backend-values-b.s", ".data\n.global foo\nfoo: .quad 42\n", if elf32 { &["-m32"] } else { &[] });
         for reversed in [false, true] {
             for inside_section in [false, true] {
                 for selector in ["*(.got.plt)", "*backend-values-a.o(.got.plt)"] {
@@ -5266,24 +4424,15 @@ fn scripts_read_got_and_dynamic_symbols_as_their_storage_moves() {
                         }
                         let inputs = if reversed { [&b, &a] } else { [&a, &b] };
                         run_script(command.arg("-shared"), &script, &inputs, &output);
-                        assert_eq!(
-                            sym(&output, "got_alias"),
-                            sym(&output, "_GLOBAL_OFFSET_TABLE_")
-                        );
-                        let dynamic = section_table(&output)
-                            .into_iter()
-                            .find(|(name, _, _)| name == ".dynamic")
-                            .unwrap()
-                            .1;
+                        assert_eq!(sym(&output, "got_alias"), sym(&output, "_GLOBAL_OFFSET_TABLE_"));
+                        let dynamic =
+                            section_table(&output).into_iter().find(|(name, _, _)| name == ".dynamic").unwrap().1;
                         assert_eq!(sym(&output, "dynamic_alias"), dynamic);
                         if let Some(value) = symbol_value(&output, "_DYNAMIC") {
                             assert_eq!(value, dynamic);
                         }
                         let bytes = contents(&output, ".host");
-                        assert_eq!(
-                            u32::from_le_bytes(bytes[bytes.len() - 4..].try_into().unwrap()) as u64,
-                            dynamic
-                        );
+                        assert_eq!(u32::from_le_bytes(bytes[bytes.len() - 4..].try_into().unwrap()) as u64, dynamic);
                         let span = sym(&output, "end") - sym(&output, "begin");
                         if let Some(previous) = expected_span {
                             assert_eq!(span, previous);
@@ -5335,11 +4484,7 @@ fn shared_script_aliases_keep_their_declared_section_outside_its_address_range()
                         }
                         run_script(&mut command, &script, [&object].as_slice(), &output);
                         let mut observed = script_symbol_snapshot(&output, "alias");
-                        let host = section_table(&output)
-                            .into_iter()
-                            .find(|(name, _, _)| name == ".host")
-                            .unwrap()
-                            .1;
+                        let host = section_table(&output).into_iter().find(|(name, _, _)| name == ".host").unwrap().1;
                         observed.0 = observed.0.wrapping_sub(host);
                         assert_reference_snapshot(
                             &mut expected,
@@ -5365,11 +4510,8 @@ fn dlopen_relocates_out_of_range_script_aliases() {
         ".data\n.global pointer\npointer: .quad alias\n.section .note.GNU-stack,\"\",@progbits\n",
         &[],
     );
-    let script = write_file(
-        &t,
-        "loader-alias.ld",
-        "SECTIONS { . = SIZEOF_HEADERS; .host : { * (.data) alias = 0x10000; } }\n",
-    );
+    let script =
+        write_file(&t, "loader-alias.ld", "SECTIONS { . = SIZEOF_HEADERS; .host : { * (.data) alias = 0x10000; } }\n");
     let source = write_file(
         &t,
         "loader-alias.c",
@@ -5395,12 +4537,7 @@ int main(int argc, char **argv) {
     );
     let executable = t.path("loader-alias");
     assert_success(
-        &std::process::Command::new("cc")
-            .arg(&source)
-            .args(["-ldl", "-o"])
-            .arg(&executable)
-            .output()
-            .unwrap(),
+        &std::process::Command::new("cc").arg(&source).args(["-ldl", "-o"]).arg(&executable).output().unwrap(),
     );
     for symbolic in [false, true] {
         for stripped in [false, true] {
@@ -5414,16 +4551,7 @@ int main(int argc, char **argv) {
                 if stripped {
                     command.arg("-s");
                 }
-                assert_success(
-                    &command
-                        .arg("-T")
-                        .arg(&script)
-                        .arg(&object)
-                        .arg("-o")
-                        .arg(&library)
-                        .output()
-                        .unwrap(),
-                );
+                assert_success(&command.arg("-T").arg(&script).arg(&object).arg("-o").arg(&library).output().unwrap());
                 assert_success(
                     &std::process::Command::new(&executable)
                         .arg(&library)
@@ -5444,37 +4572,25 @@ fn empty_backend_headers_cursors_and_boundary_owners_match_gnu() {
     let Some(ld) = system_ld() else { return };
     let mut t = TestDir::new();
     for elf32 in [false, true] {
-        let object = t.obj(
-            "backend-empty.s",
-            ".text\n.global _start\n_start: ret\n",
-            if elf32 { &["-m32"] } else { &[] },
-        );
+        let object =
+            t.obj("backend-empty.s", ".text\n.global _start\n_start: ret\n", if elf32 { &["-m32"] } else { &[] });
         for args in [&[][..], &["-shared"][..], &["-r"][..]] {
             for name in [".got", ".got.plt", ".plt", ".igot.plt", ".iplt"] {
                 for keep in [false, true] {
                     for assignments in [false, true] {
                         let input = format!("*backend-empty.o({name})");
-                        let input = if keep {
-                            format!("KEEP({input})")
-                        } else {
-                            input
-                        };
+                        let input = if keep { format!("KEEP({input})") } else { input };
                         let script = write_file(
                             &t,
                             "backend-empty.ld",
                             format!(
                                 "SECTIONS {{ .text 0x8000 : {{ *(.text) }} .dynamic : {{ *(.dynamic) }} .host : {{ {} {input} {} }} before = ABSOLUTE(.); alignment = ALIGNOF(.host); address = ADDR(.host); extent = SIZEOF(.host); .after : {{ LONG(123) }} }}",
-                                if assignments {
-                                    "begin = .; fixed = 123; far = . + 0x10000;"
-                                } else {
-                                    ""
-                                },
+                                if assignments { "begin = .; fixed = 123; far = . + 0x10000;" } else { "" },
                                 if assignments { "end = .;" } else { "" }
                             ),
                         );
                         let mut expected = None;
-                        for linker in [PathBuf::from(ld), bald_test_support_base::bald_executable()]
-                        {
+                        for linker in [PathBuf::from(ld), bald_test_support_base::bald_executable()] {
                             let output = t.path("backend-empty.out");
                             let mut command = std::process::Command::new(linker);
                             // Hash defaults differ: GNU on this host emits only GNU hash,
@@ -5486,14 +4602,10 @@ fn empty_backend_headers_cursors_and_boundary_owners_match_gnu() {
                             }
                             run_script(&mut command, &script, [&object].as_slice(), &output);
                             let headers = readelf_ok(&["-SW"], &output);
-                            let host = headers
-                                .lines()
-                                .any(|line| line.split_whitespace().any(|field| field == ".host"));
-                            let after = section_table(&output)
-                                .into_iter()
-                                .find(|(name, _, _)| name == ".after")
-                                .unwrap()
-                                .1;
+                            let host =
+                                headers.lines().any(|line| line.split_whitespace().any(|field| field == ".host"));
+                            let after =
+                                section_table(&output).into_iter().find(|(name, _, _)| name == ".after").unwrap().1;
                             let address = sym(&output, "address");
                             let observed = (
                                 host.then(|| synthetic_header(&output, ".host")),
@@ -5529,11 +4641,7 @@ fn empty_counter_commands_keep_only_explicit_dot_identity_headers() {
     }
     let Some(ld) = system_ld() else { return };
     let mut t = TestDir::new();
-    let object = t.obj(
-        "empty-counter.s",
-        ".text\n.global _start\n_start: ret\n",
-        &[],
-    );
+    let object = t.obj("empty-counter.s", ".text\n.global _start\n_start: ret\n", &[]);
     for start in ["0x8001", "0x8008"] {
         for body in [
             ". = .;",
@@ -5615,17 +4723,12 @@ fn empty_regular_and_common_inputs_require_a_matching_keep_to_retain_headers() {
                             "regular-empty.ld",
                             format!(
                                 "SECTIONS {{ .text 0x8000 : {{ *(.text) }} .dynamic : {{ *(.dynamic) }} .host : {{ {} {selector} {} }} address = ADDR(.host); alignment = ALIGNOF(.host); .after : {{ LONG(123) }} }}",
-                                if assignments {
-                                    "begin = .; fixed = 123; far = . + 0x10000;"
-                                } else {
-                                    ""
-                                },
+                                if assignments { "begin = .; fixed = 123; far = . + 0x10000;" } else { "" },
                                 if assignments { "end = .;" } else { "" }
                             ),
                         );
                         let mut expected = None;
-                        for linker in [PathBuf::from(ld), bald_test_support_base::bald_executable()]
-                        {
+                        for linker in [PathBuf::from(ld), bald_test_support_base::bald_executable()] {
                             let output = t.path("regular-empty.out");
                             let mut command = std::process::Command::new(linker);
                             command.args(args);
@@ -5634,9 +4737,8 @@ fn empty_regular_and_common_inputs_require_a_matching_keep_to_retain_headers() {
                             }
                             run_script(&mut command, &script, [&object].as_slice(), &output);
                             let headers = readelf_ok(&["-SW"], &output);
-                            let header = headers
-                                .lines()
-                                .any(|line| line.split_whitespace().any(|field| field == ".host"));
+                            let header =
+                                headers.lines().any(|line| line.split_whitespace().any(|field| field == ".host"));
                             let address = sym(&output, "address");
                             let observed = (
                                 header,
@@ -5714,22 +4816,15 @@ fn subalign_does_not_raise_empty_backend_input_alignment() {
     let Some(ld) = system_ld() else { return };
     let mut t = TestDir::new();
     for elf32 in [false, true] {
-        let object = t.obj(
-            "backend-subalign.s",
-            ".text\n.global _start\n_start: ret\n",
-            if elf32 { &["-m32"] } else { &[] },
-        );
+        let object =
+            t.obj("backend-subalign.s", ".text\n.global _start\n_start: ret\n", if elf32 { &["-m32"] } else { &[] });
         for shared in [false, true] {
             for name in [".got", ".got.plt", ".plt", ".igot.plt", ".iplt"] {
                 for subalign in [4, 32, 64] {
                     for bytes in [false, true] {
                         for keep in [false, true] {
                             let input = format!("*({name})");
-                            let input = if keep {
-                                format!("KEEP({input})")
-                            } else {
-                                input
-                            };
+                            let input = if keep { format!("KEEP({input})") } else { input };
                             let script = write_file(
                                 &t,
                                 "backend-subalign.ld",
@@ -5740,9 +4835,7 @@ fn subalign_does_not_raise_empty_backend_input_alignment() {
                                 ),
                             );
                             let mut expected = None;
-                            for linker in
-                                [PathBuf::from(ld), bald_test_support_base::bald_executable()]
-                            {
+                            for linker in [PathBuf::from(ld), bald_test_support_base::bald_executable()] {
                                 let output = t.path("backend-subalign.out");
                                 let mut command = std::process::Command::new(linker);
                                 if shared {
@@ -5754,9 +4847,8 @@ fn subalign_does_not_raise_empty_backend_input_alignment() {
                                 run_script(&mut command, &script, [&object].as_slice(), &output);
                                 let address = sym(&output, "address");
                                 let headers = readelf_ok(&["-SW"], &output);
-                                let header = headers.lines().any(|line| {
-                                    line.split_whitespace().any(|field| field == ".host")
-                                });
+                                let header =
+                                    headers.lines().any(|line| line.split_whitespace().any(|field| field == ".host"));
                                 let observed = (
                                     sym(&output, "alignment"),
                                     sym(&output, "begin").wrapping_sub(address),
@@ -5766,9 +4858,7 @@ fn subalign_does_not_raise_empty_backend_input_alignment() {
                                 assert_reference_snapshot(
                                     &mut expected,
                                     observed,
-                                    format_args!(
-                                        "{elf32} {shared} {name} {subalign} {bytes} {keep}"
-                                    ),
+                                    format_args!("{elf32} {shared} {name} {subalign} {bytes} {keep}"),
                                 );
                             }
                         }
@@ -5797,11 +4887,7 @@ fn discarded_empty_inputs_leave_memory_and_load_region_cursors_unchanged() {
                 for assignments in [false, true] {
                     for load_region in [false, true] {
                         let input = format!("*({name})");
-                        let input = if keep {
-                            format!("KEEP({input})")
-                        } else {
-                            input
-                        };
+                        let input = if keep { format!("KEEP({input})") } else { input };
                         let script = write_file(
                             &t,
                             "empty-region.ld",
@@ -5814,16 +4900,14 @@ fn discarded_empty_inputs_leave_memory_and_load_region_cursors_unchanged() {
                             ),
                         );
                         let mut expected = None;
-                        for linker in [PathBuf::from(ld), bald_test_support_base::bald_executable()]
-                        {
+                        for linker in [PathBuf::from(ld), bald_test_support_base::bald_executable()] {
                             let output = t.path("empty-region.out");
                             let mut command = std::process::Command::new(linker);
                             if elf32 {
                                 command.args(["-m", "elf_i386"]);
                             }
                             run_script(&mut command, &script, [&object].as_slice(), &output);
-                            let observed = ["address", "load", "tail", "tail_load"]
-                                .map(|name| sym(&output, name));
+                            let observed = ["address", "load", "tail", "tail_load"].map(|name| sym(&output, name));
                             assert_reference_snapshot(
                                 &mut expected,
                                 observed,
@@ -5853,11 +4937,7 @@ fn kept_empty_inputs_own_pending_outer_dot_symbols() {
         for args in [&[][..], &["-shared"][..], &["-r"][..]] {
             for name in [".got", ".raw", ".plt"] {
                 for keep in [false, true] {
-                    let input = if keep {
-                        format!("KEEP(*({name}))")
-                    } else {
-                        format!("KEEP(*(.missing)) *({name})")
-                    };
+                    let input = if keep { format!("KEEP(*({name}))") } else { format!("KEEP(*(.missing)) *({name})") };
                     let script = write_file(
                         &t,
                         "kept-empty-dot.ld",
@@ -5896,21 +4976,9 @@ fn partial_links_create_unavailable_backend_headers_only_when_addresses_are_read
     let Some(ld) = system_ld() else { return };
     let mut t = TestDir::new();
     for elf32 in [false, true] {
-        let object = t.obj(
-            "partial-backend.s",
-            ".text\n.global _start\n_start: ret\n",
-            if elf32 { &["-m32"] } else { &[] },
-        );
-        for name in [
-            ".got",
-            ".got.plt",
-            ".plt",
-            ".iplt",
-            ".igot.plt",
-            ".dynamic",
-            ".dynsym",
-            ".hash",
-        ] {
+        let object =
+            t.obj("partial-backend.s", ".text\n.global _start\n_start: ret\n", if elf32 { &["-m32"] } else { &[] });
+        for name in [".got", ".got.plt", ".plt", ".iplt", ".igot.plt", ".dynamic", ".dynsym", ".hash"] {
             for query in [
                 "",
                 "address = ADDR(.host);",
@@ -5935,15 +5003,9 @@ fn partial_links_create_unavailable_backend_headers_only_when_addresses_are_read
                     }
                     run_script(&mut command, &script, [&object].as_slice(), &output);
                     let headers = readelf_ok(&["-SW"], &output);
-                    let header = headers
-                        .lines()
-                        .any(|line| line.split_whitespace().any(|field| field == ".host"));
+                    let header = headers.lines().any(|line| line.split_whitespace().any(|field| field == ".host"));
                     let observed = header.then(|| synthetic_header(&output, ".host"));
-                    assert_reference_snapshot(
-                        &mut expected,
-                        observed,
-                        format_args!("{elf32} {name} {query}"),
-                    );
+                    assert_reference_snapshot(&mut expected, observed, format_args!("{elf32} {name} {query}"));
                 }
             }
         }
@@ -5958,11 +5020,8 @@ fn partial_link_note_headers_require_actual_requested_notes() {
     let Some(ld) = system_ld() else { return };
     let mut t = TestDir::new();
     for elf32 in [false, true] {
-        let object = t.obj(
-            "partial-notes.s",
-            ".text\n.globl _start\n_start: ret\n",
-            if elf32 { &["-m32"] } else { &[] },
-        );
+        let object =
+            t.obj("partial-notes.s", ".text\n.globl _start\n_start: ret\n", if elf32 { &["-m32"] } else { &[] });
         for input in [
             "*(.note.gnu.build-id)",
             "*(.note.package)",
@@ -5971,12 +5030,7 @@ fn partial_link_note_headers_require_actual_requested_notes() {
             "*(.note.*)",
             "missing*.o(.note.*)",
         ] {
-            for args in [
-                &[][..],
-                &["--build-id=0x11223344"][..],
-                &["--package-metadata={}"][..],
-                &["-z", "ibt"][..],
-            ] {
+            for args in [&[][..], &["--build-id=0x11223344"][..], &["--package-metadata={}"][..], &["-z", "ibt"][..]] {
                 for query in [
                     "",
                     "address = ADDR(.host);",
@@ -6028,18 +5082,13 @@ fn requested_build_id_and_package_notes_obey_script_discard_order() {
     let Some(ld) = system_ld() else { return };
     let mut t = TestDir::new();
     for elf32 in [false, true] {
-        let object = t.obj(
-            "discard-notes.s",
-            ".text\n.globl _start\n_start: ret\n",
-            if elf32 { &["-m32"] } else { &[] },
-        );
+        let object =
+            t.obj("discard-notes.s", ".text\n.globl _start\n_start: ret\n", if elf32 { &["-m32"] } else { &[] });
         for args in [&[][..], &["-r"][..], &["-shared"][..]] {
             for name in [".note.gnu.build-id", ".note.package"] {
-                for selector in [
-                    format!("*({name})"),
-                    format!("missing*.o({name})"),
-                    format!("*discard-notes.o({name})"),
-                ] {
+                for selector in
+                    [format!("*({name})"), format!("missing*.o({name})"), format!("*discard-notes.o({name})")]
+                {
                     for discard_first in [false, true] {
                         let discard = format!("/DISCARD/ : {{ {selector} }}");
                         let script = write_file(
@@ -6052,13 +5101,10 @@ fn requested_build_id_and_package_notes_obey_script_discard_order() {
                             ),
                         );
                         let mut expected = None;
-                        for linker in [PathBuf::from(ld), bald_test_support_base::bald_executable()]
-                        {
+                        for linker in [PathBuf::from(ld), bald_test_support_base::bald_executable()] {
                             let output = t.path("discard-notes.out");
                             let mut command = std::process::Command::new(linker);
-                            command
-                                .args(args)
-                                .args(["--build-id=0x11223344", "--package-metadata={}"]);
+                            command.args(args).args(["--build-id=0x11223344", "--package-metadata={}"]);
                             if elf32 {
                                 command.args(["-m", "elf_i386"]);
                             }
@@ -6066,9 +5112,7 @@ fn requested_build_id_and_package_notes_obey_script_discard_order() {
                             let observed = [".host", name].map(|name| {
                                 repeated_section_snapshots(&output, name)
                                     .into_iter()
-                                    .map(|(kind, _, size, flags, align, bytes)| {
-                                        (kind, size, flags, align, bytes)
-                                    })
+                                    .map(|(kind, _, size, flags, align, bytes)| (kind, size, flags, align, bytes))
                                     .collect::<Vec<_>>()
                             });
                             assert_reference_snapshot(
@@ -6092,11 +5136,7 @@ fn partial_note_payloads_follow_body_commands_and_noload() {
     let Some(ld) = system_ld() else { return };
     let mut t = TestDir::new();
     for elf32 in [false, true] {
-        let object = t.obj(
-            "note-bodies.s",
-            ".text\n.globl _start\n_start: ret\n",
-            if elf32 { &["-m32"] } else { &[] },
-        );
+        let object = t.obj("note-bodies.s", ".text\n.globl _start\n_start: ret\n", if elf32 { &["-m32"] } else { &[] });
         for (name, args) in [
             (".note.gnu.build-id", &["--build-id=0x11"][..]),
             (".note.package", &["--package-metadata={}"][..]),
@@ -6121,11 +5161,9 @@ fn partial_note_payloads_follow_body_commands_and_noload() {
                             ),
                         );
                         let mut expected = None;
-                        for linker in [PathBuf::from(ld), bald_test_support_base::bald_executable()]
-                        {
+                        for linker in [PathBuf::from(ld), bald_test_support_base::bald_executable()] {
                             let output = t.path("note-bodies.out");
-                            let linker_is_bald =
-                                linker == bald_test_support_base::bald_executable();
+                            let linker_is_bald = linker == bald_test_support_base::bald_executable();
                             let mut command = std::process::Command::new(linker);
                             command.arg("-r").args(args);
                             if elf32 {
@@ -6134,8 +5172,7 @@ fn partial_note_payloads_follow_body_commands_and_noload() {
                             run_script(&mut command, &script, [&object].as_slice(), &output);
                             let header = repeated_section_snapshots(&output, output_name);
                             let tail = repeated_section_snapshots(&output, ".tail");
-                            let dots =
-                                ["begin", "end"].map(|name| script_symbol_snapshot(&output, name));
+                            let dots = ["begin", "end"].map(|name| script_symbol_snapshot(&output, name));
                             // GNU 2.42 corrupts following data/symbols when writing NOLOAD
                             // notes. Compare headers, and independently check Bald's intact data.
                             let observed = if noload {
@@ -6151,9 +5188,7 @@ fn partial_note_payloads_follow_body_commands_and_noload() {
                             assert_reference_snapshot(
                                 &mut expected,
                                 observed,
-                                format_args!(
-                                    "{elf32} {name} {own_name} {noload} {before} / {after}"
-                                ),
+                                format_args!("{elf32} {name} {own_name} {noload} {before} / {after}"),
                             );
                         }
                     }
@@ -6170,11 +5205,7 @@ fn partial_build_id_hashes_are_written_after_complete_output() {
     }
     let mut t = TestDir::new();
     for elf32 in [false, true] {
-        let object = t.obj(
-            "hash-notes.s",
-            ".text\n.globl _start\n_start: ret\n",
-            if elf32 { &["-m32"] } else { &[] },
-        );
+        let object = t.obj("hash-notes.s", ".text\n.globl _start\n_start: ret\n", if elf32 { &["-m32"] } else { &[] });
         for (style, length) in [("sha1", 40), ("md5", 32)] {
             for name in [".note.gnu.build-id", ".host"] {
                 let mut ids = Vec::new();
@@ -6187,8 +5218,7 @@ fn partial_build_id_hashes_are_written_after_complete_output() {
                         ),
                     );
                     let output = t.path("hash-notes.out");
-                    let mut command =
-                        std::process::Command::new(bald_test_support_base::bald_executable());
+                    let mut command = std::process::Command::new(bald_test_support_base::bald_executable());
                     command.arg("-r").arg(format!("--build-id={style}"));
                     if elf32 {
                         command.args(["-m", "elf_i386"]);
@@ -6244,10 +5274,8 @@ fn partial_section_headers_describe_the_actual_address_alignment() {
                             command.args(["-m", "elf_i386"]);
                         }
                         run_script(&mut command, &script, [&object].as_slice(), &output);
-                        let observed = (
-                            repeated_section_snapshots(&output, ".host"),
-                            script_symbol_snapshot(&output, "measured"),
-                        );
+                        let observed =
+                            (repeated_section_snapshots(&output, ".host"), script_symbol_snapshot(&output, "measured"));
                         assert_reference_snapshot(
                             &mut expected,
                             observed,
@@ -6266,11 +5294,7 @@ fn requested_android_notes_obey_discard_and_have_valid_partial_payloads() {
         return;
     }
     let mut t = TestDir::new();
-    let object = t.obj(
-        "android-notes.s",
-        ".text\n.globl _start\n_start: ret\n",
-        &[],
-    );
+    let object = t.obj("android-notes.s", ".text\n.globl _start\n_start: ret\n", &[]);
     for args in [&[][..], &["-r"][..], &["-shared"][..]] {
         for mode in ["none", "sync", "async"] {
             for discard in [false, true] {
@@ -6279,11 +5303,7 @@ fn requested_android_notes_obey_discard_and_have_valid_partial_payloads() {
                     "android-notes.ld",
                     format!(
                         "SECTIONS {{ .text 0x8000 : {{ *(.text) }} {} .host : {{ *(.note.android.memtag) }} }}",
-                        if discard {
-                            "/DISCARD/ : { *(.note.android.memtag) }"
-                        } else {
-                            ""
-                        }
+                        if discard { "/DISCARD/ : { *(.note.android.memtag) }" } else { "" }
                     ),
                 );
                 let output = t.path("android-notes.out");
@@ -6313,10 +5333,7 @@ fn requested_android_notes_obey_discard_and_have_valid_partial_payloads() {
                     assert_eq!(host[0].0, "NOTE");
                     assert_eq!(host[0].2, 24);
                     let notes = readelf_ok(&["-n"], &output);
-                    assert!(
-                        notes.contains("Android"),
-                        "invalid Android payload: {notes}"
-                    );
+                    assert!(notes.contains("Android"), "invalid Android payload: {notes}");
                 }
             }
         }
@@ -6331,11 +5348,8 @@ fn literal_build_id_payload_sizes_match_gnu_without_padding() {
     let Some(ld) = system_ld() else { return };
     let mut t = TestDir::new();
     for elf32 in [false, true] {
-        let object = t.obj(
-            "literal-note.s",
-            ".text\n.globl _start\n_start: ret\n",
-            if elf32 { &["-m32"] } else { &[] },
-        );
+        let object =
+            t.obj("literal-note.s", ".text\n.globl _start\n_start: ret\n", if elf32 { &["-m32"] } else { &[] });
         for args in [&[][..], &["-r"][..], &["-shared"][..]] {
             for id in ["11", "112233", "1122334455", "11223344556677"] {
                 for renamed in [false, true] {
@@ -6348,11 +5362,7 @@ fn literal_build_id_payload_sizes_match_gnu_without_padding() {
                             "SECTIONS { .text 0x8000 : { *(.text) } }"
                         },
                     );
-                    let name = if renamed {
-                        ".host"
-                    } else {
-                        ".note.gnu.build-id"
-                    };
+                    let name = if renamed { ".host" } else { ".note.gnu.build-id" };
                     let mut expected = None;
                     for linker in [PathBuf::from(ld), bald_test_support_base::bald_executable()] {
                         let output = t.path("literal-note.out");
@@ -6364,9 +5374,7 @@ fn literal_build_id_payload_sizes_match_gnu_without_padding() {
                         run_script(&mut command, &script, [&object].as_slice(), &output);
                         let observed: Vec<_> = repeated_section_snapshots(&output, name)
                             .into_iter()
-                            .map(|(kind, _, size, flags, align, bytes)| {
-                                (kind, size, flags, align, bytes)
-                            })
+                            .map(|(kind, _, size, flags, align, bytes)| (kind, size, flags, align, bytes))
                             .collect();
                         assert_reference_snapshot(
                             &mut expected,
@@ -6388,11 +5396,8 @@ fn final_note_payloads_follow_their_own_patterns_and_keep_types() {
     let Some(ld) = system_ld() else { return };
     let mut t = TestDir::new();
     for elf32 in [false, true] {
-        let object = t.obj(
-            "final-note-body.s",
-            ".text\n.globl _start\n_start: ret\n",
-            if elf32 { &["-m32"] } else { &[] },
-        );
+        let object =
+            t.obj("final-note-body.s", ".text\n.globl _start\n_start: ret\n", if elf32 { &["-m32"] } else { &[] });
         for mode in [&[][..], &["-shared"][..]] {
             for (name, args) in [
                 (".note.gnu.build-id", &["--build-id=0x112233"][..]),
@@ -6417,8 +5422,7 @@ fn final_note_payloads_follow_their_own_patterns_and_keep_types() {
                             ),
                         );
                         let mut expected = None;
-                        for linker in [PathBuf::from(ld), bald_test_support_base::bald_executable()]
-                        {
+                        for linker in [PathBuf::from(ld), bald_test_support_base::bald_executable()] {
                             let output = t.path("final-note-body.out");
                             let mut command = std::process::Command::new(linker);
                             command.args(mode).args(args);
@@ -6431,15 +5435,14 @@ fn final_note_payloads_follow_their_own_patterns_and_keep_types() {
                                 .lines()
                                 .filter_map(|line| {
                                     let fields: Vec<_> = line.split_whitespace().collect();
-                                    matches!(fields.first().copied(), Some("NOTE" | "GNU_PROPERTY"))
-                                        .then(|| {
-                                            fields
-                                                .iter()
-                                                .enumerate()
-                                                .filter(|(index, _)| *index != 1)
-                                                .map(|(_, field)| (*field).to_owned())
-                                                .collect::<Vec<_>>()
-                                        })
+                                    matches!(fields.first().copied(), Some("NOTE" | "GNU_PROPERTY")).then(|| {
+                                        fields
+                                            .iter()
+                                            .enumerate()
+                                            .filter(|(index, _)| *index != 1)
+                                            .map(|(_, field)| (*field).to_owned())
+                                            .collect::<Vec<_>>()
+                                    })
                                 })
                                 .collect();
                             notes.sort();
@@ -6483,8 +5486,7 @@ fn rebuilt_property_notes_preserve_the_input_section_type() {
                             ),
                         );
                         let mut expected = None;
-                        for linker in [PathBuf::from(ld), bald_test_support_base::bald_executable()]
-                        {
+                        for linker in [PathBuf::from(ld), bald_test_support_base::bald_executable()] {
                             let output = t.path("typed-property.out");
                             let mut command = std::process::Command::new(linker);
                             command.args(mode);
@@ -6513,11 +5515,7 @@ fn final_noload_notes_do_not_write_past_the_file_contents() {
     }
     let mut t = TestDir::new();
     for elf32 in [false, true] {
-        let object = t.obj(
-            "noload-note.s",
-            ".text\n.globl _start\n_start: ret\n",
-            if elf32 { &["-m32"] } else { &[] },
-        );
+        let object = t.obj("noload-note.s", ".text\n.globl _start\n_start: ret\n", if elf32 { &["-m32"] } else { &[] });
         for mode in [&[][..], &["-shared"][..]] {
             for (name, args) in [
                 (".note.gnu.build-id", &["--build-id=0x112233"][..]),
@@ -6536,36 +5534,22 @@ fn final_noload_notes_do_not_write_past_the_file_contents() {
                                 "SECTIONS {{ .text 0x8000 : {{ *(.text) }} {host} 0x9000 (NOLOAD) : {{ begin = .; *({name}) end = .; }} {tail} }}"
                             ),
                         );
-                        let mut command =
-                            std::process::Command::new(bald_test_support_base::bald_executable());
+                        let mut command = std::process::Command::new(bald_test_support_base::bald_executable());
                         command.args(mode).args(args);
                         if elf32 {
                             command.args(["-m", "elf_i386"]);
                         }
                         let exe = t.path("noload-note.out");
                         assert_success(
-                            &command
-                                .arg("-T")
-                                .arg(&script)
-                                .arg(&object)
-                                .arg("-o")
-                                .arg(&exe)
-                                .output()
-                                .unwrap(),
+                            &command.arg("-T").arg(&script).arg(&object).arg("-o").arg(&exe).output().unwrap(),
                         );
                         let section = repeated_section_snapshots(&exe, host);
                         assert_eq!(section.len(), 1);
                         assert_eq!(section[0].0, "NOBITS");
                         assert_eq!(sym(&exe, "end") - sym(&exe, "begin"), section[0].2);
-                        assert_eq!(
-                            repeated_section_snapshots(&exe, ".text")[0].5,
-                            vec!["c3".to_owned()]
-                        );
+                        assert_eq!(repeated_section_snapshots(&exe, ".text")[0].5, vec!["c3".to_owned()]);
                         if !tail.is_empty() {
-                            assert_eq!(
-                                repeated_section_snapshots(&exe, ".tail")[0].5,
-                                vec!["78563412".to_owned()]
-                            );
+                            assert_eq!(repeated_section_snapshots(&exe, ".tail")[0].5, vec!["78563412".to_owned()]);
                         }
                     }
                 }
@@ -6581,11 +5565,8 @@ fn final_build_id_hashes_preserve_script_prefixes() {
     }
     let mut t = TestDir::new();
     for elf32 in [false, true] {
-        let object = t.obj(
-            "prefixed-hash.s",
-            ".text\n.globl _start\n_start: ret\n",
-            if elf32 { &["-m32"] } else { &[] },
-        );
+        let object =
+            t.obj("prefixed-hash.s", ".text\n.globl _start\n_start: ret\n", if elf32 { &["-m32"] } else { &[] });
         for own in [false, true] {
             let host = if own { ".note.gnu.build-id" } else { ".host" };
             let mut previous = None;
@@ -6598,29 +5579,16 @@ fn final_build_id_hashes_preserve_script_prefixes() {
                     ),
                 );
                 let exe = t.path("prefixed-hash.out");
-                let mut command =
-                    std::process::Command::new(bald_test_support_base::bald_executable());
+                let mut command = std::process::Command::new(bald_test_support_base::bald_executable());
                 command.arg("--build-id=sha1");
                 if elf32 {
                     command.args(["-m", "elf_i386"]);
                 }
-                assert_success(
-                    &command
-                        .arg("-T")
-                        .arg(&script)
-                        .arg(&object)
-                        .arg("-o")
-                        .arg(&exe)
-                        .output()
-                        .unwrap(),
-                );
+                assert_success(&command.arg("-T").arg(&script).arg(&object).arg("-o").arg(&exe).output().unwrap());
                 let section = repeated_section_snapshots(&exe, host);
                 let payload = section[0].5.concat();
                 assert_eq!(section[0].2, 44);
-                assert!(
-                    payload.starts_with("ee000000040000001400000003000000474e5500"),
-                    "{payload}"
-                );
+                assert!(payload.starts_with("ee000000040000001400000003000000474e5500"), "{payload}");
                 let hash = &payload[40..80];
                 assert_ne!(hash, "0".repeat(40));
                 if let Some(old) = &previous {
@@ -6651,16 +5619,8 @@ fn cancelled_property_notes_drop_partial_headers_unless_addresses_are_read() {
             for query in ["", "ADDR", "LOADADDR", "SIZEOF", "ALIGNOF"] {
                 for keep in [false, true] {
                     let host = if own { ".note.gnu.property" } else { ".host" };
-                    let selector = if keep {
-                        "KEEP(*(.note.gnu.property))"
-                    } else {
-                        "*(.note.gnu.property)"
-                    };
-                    let read = if query.is_empty() {
-                        String::new()
-                    } else {
-                        format!("probe = {query}({host});")
-                    };
+                    let selector = if keep { "KEEP(*(.note.gnu.property))" } else { "*(.note.gnu.property)" };
+                    let read = if query.is_empty() { String::new() } else { format!("probe = {query}({host});") };
                     let script = write_file(
                         &t,
                         "cancelled-property.ld",
@@ -6691,11 +5651,7 @@ fn cancelled_property_notes_drop_partial_headers_unless_addresses_are_read() {
                             repeated_section_snapshots(&output, host),
                             repeated_section_snapshots(&output, ".tail"),
                             sym(&output, "here"),
-                            if query.is_empty() {
-                                None
-                            } else {
-                                Some(sym(&output, "probe"))
-                            },
+                            if query.is_empty() { None } else { Some(sym(&output, "probe")) },
                         );
                         assert_reference_snapshot(
                             &mut expected,
@@ -6716,25 +5672,10 @@ fn empty_partial_note_descriptions_have_name_derived_types() {
     }
     let Some(ld) = system_ld() else { return };
     let mut t = TestDir::new();
-    let object = t.obj(
-        "empty-note-type.s",
-        ".text\n.globl _start\n_start: ret\n",
-        &[],
-    );
-    for name in [
-        ".note.gnu.build-id",
-        ".note.package",
-        ".note.foo",
-        ".notefoo",
-        ".note",
-        "note.foo",
-    ] {
+    let object = t.obj("empty-note-type.s", ".text\n.globl _start\n_start: ret\n", &[]);
+    for name in [".note.gnu.build-id", ".note.package", ".note.foo", ".notefoo", ".note", "note.foo"] {
         for query in ["ADDR", "LOADADDR"] {
-            for body in [
-                "*(missing)",
-                "boundary = .; *(missing)",
-                "FILL(0x11); *(missing)",
-            ] {
+            for body in ["*(missing)", "boundary = .; *(missing)", "FILL(0x11); *(missing)"] {
                 let script = write_file(
                     &t,
                     "empty-note-type.ld",
@@ -6755,11 +5696,7 @@ fn empty_partial_note_descriptions_have_name_derived_types() {
                             .unwrap(),
                     );
                     let observed = repeated_section_snapshots(&output, name);
-                    assert_reference_snapshot(
-                        &mut expected,
-                        observed,
-                        format_args!("{name} {query} {body}"),
-                    );
+                    assert_reference_snapshot(&mut expected, observed, format_args!("{name} {query} {body}"));
                 }
             }
         }
@@ -6776,11 +5713,7 @@ fn absent_property_padding_preserves_following_section_addresses() {
     for elf32 in [false, true] {
         let flags = if elf32 { &["-m32"][..] } else { &[][..] };
         let property = t.obj("absent-padding-property.s", &format!(".text\n.globl _start\n_start: ret\n.section .note.gnu.property,\"a\",@note\n.p2align {}\n.long 4, {}, 5\n.asciz \"GNU\"\n.long 0xc0000002,4,1{}\n", if elf32 { 2 } else { 3 }, if elf32 { 12 } else { 16 }, if elf32 { "" } else { ",0" }), flags);
-        let plain = t.obj(
-            "absent-padding-plain.s",
-            ".text\n.globl extra\nextra: ret\n",
-            flags,
-        );
+        let plain = t.obj("absent-padding-plain.s", ".text\n.globl extra\nextra: ret\n", flags);
         for own in [false, true] {
             let host = if own { ".note.gnu.property" } else { ".host" };
             for mode in ["-r", ""] {
@@ -6856,11 +5789,7 @@ fn rebuilt_riscv_attributes_follow_script_patterns() {
     if !x86_64_host() {
         return;
     }
-    if std::process::Command::new("riscv64-linux-gnu-as")
-        .arg("--version")
-        .output()
-        .is_err()
-    {
+    if std::process::Command::new("riscv64-linux-gnu-as").arg("--version").output().is_err() {
         return;
     }
     let t = TestDir::new();
@@ -6873,19 +5802,11 @@ fn rebuilt_riscv_attributes_follow_script_patterns() {
         );
         for partial in [false, true] {
             let reference = t.path("attributes-reference.out");
-            let mut reference_command =
-                std::process::Command::new(bald_test_support_base::bald_executable());
+            let mut reference_command = std::process::Command::new(bald_test_support_base::bald_executable());
             if partial {
                 reference_command.arg("-r");
             }
-            assert_success(
-                &reference_command
-                    .arg(&object)
-                    .arg("-o")
-                    .arg(&reference)
-                    .output()
-                    .unwrap(),
-            );
+            assert_success(&reference_command.arg(&object).arg("-o").arg(&reference).output().unwrap());
             let reference = repeated_section_snapshots(&reference, ".riscv.attributes");
             let payload = reference[0].5.concat();
             let length = reference[0].2;
@@ -6906,18 +5827,13 @@ fn rebuilt_riscv_attributes_follow_script_patterns() {
                         ),
                     );
                     let output = t.path("placed-attributes.out");
-                    let mut command =
-                        std::process::Command::new(bald_test_support_base::bald_executable());
+                    let mut command = std::process::Command::new(bald_test_support_base::bald_executable());
                     if partial {
                         command.arg("-r");
                     }
                     run_script(&mut command, &script, [&object].as_slice(), &output);
                     let snapshots = repeated_section_snapshots(&output, host);
-                    assert_eq!(
-                        snapshots.len(),
-                        1,
-                        "{elf32} {partial} {own} {before} {after}"
-                    );
+                    assert_eq!(snapshots.len(), 1, "{elf32} {partial} {own} {before} {after}");
                     let prefix = match before {
                         "BYTE(0xee);" => "ee",
                         ". += 3;" => "000000",
@@ -6929,15 +5845,10 @@ fn rebuilt_riscv_attributes_follow_script_patterns() {
                         format!("{prefix}{payload}{suffix}"),
                         "{elf32} {partial} {own} {before} {after}"
                     );
-                    assert_eq!(
-                        snapshots[0].2,
-                        length + (prefix.len() + suffix.len()) as u64 / 2
-                    );
+                    assert_eq!(snapshots[0].2, length + (prefix.len() + suffix.len()) as u64 / 2);
                     assert_eq!(sym(&output, "end") - sym(&output, "begin"), length);
                     if !own {
-                        assert!(
-                            repeated_section_snapshots(&output, ".riscv.attributes").is_empty()
-                        );
+                        assert!(repeated_section_snapshots(&output, ".riscv.attributes").is_empty());
                     }
                     // GNU overwrites script data in own-name attribute descriptions.
                     // Renamed descriptions and unadorned own-name descriptions are valid oracles.
@@ -6951,14 +5862,7 @@ fn rebuilt_riscv_attributes_follow_script_patterns() {
                             command.arg("-r");
                         }
                         assert_success(
-                            &command
-                                .arg("-T")
-                                .arg(&script)
-                                .arg(&object)
-                                .arg("-o")
-                                .arg(&oracle)
-                                .output()
-                                .unwrap(),
+                            &command.arg("-T").arg(&script).arg(&object).arg("-o").arg(&oracle).output().unwrap(),
                         );
                         assert_eq!(
                             snapshots,
@@ -7020,20 +5924,14 @@ fn counter_operands_wait_for_section_and_symbol_values() {
                         "CONSTANT(COMMONPAGESIZE)" => 0x1000,
                         "SIZEOF_HEADERS" => {
                             let bytes = std::fs::read(&output).unwrap();
-                            let (header, phdr, field) =
-                                if elf32 { (52, 32, 44) } else { (64, 56, 56) };
-                            header
-                                + phdr * u16::from_le_bytes([bytes[field], bytes[field + 1]]) as u64
+                            let (header, phdr, field) = if elf32 { (52, 32, 44) } else { (64, 56, 56) };
+                            header + phdr * u16::from_le_bytes([bytes[field], bytes[field + 1]]) as u64
                         }
                         _ => unreachable!(),
                     };
                     let observed = repeated_section_snapshots(&output, ".pad");
                     assert_eq!(observed[0].2, size, "{elf32} {partial} {operand}");
-                    assert_eq!(
-                        sym(&output, "after") - sym(&output, "before"),
-                        size,
-                        "{elf32} {partial} {operand}"
-                    );
+                    assert_eq!(sym(&output, "after") - sym(&output, "before"), size, "{elf32} {partial} {operand}");
                 }
             }
         }
@@ -7048,20 +5946,10 @@ fn script_only_note_storage_uses_name_derived_types() {
     let Some(ld) = system_ld() else { return };
     let mut t = TestDir::new();
     for elf32 in [false, true] {
-        let object = t.obj(
-            "script-only-note.s",
-            ".text\n.globl _start\n_start: ret\n",
-            if elf32 { &["-m32"] } else { &[] },
-        );
+        let object =
+            t.obj("script-only-note.s", ".text\n.globl _start\n_start: ret\n", if elf32 { &["-m32"] } else { &[] });
         for partial in [false, true] {
-            for name in [
-                ".note",
-                ".notefoo",
-                ".note.foo",
-                ".note.gnu.build-id",
-                ".note.package",
-                "note.foo",
-            ] {
+            for name in [".note", ".notefoo", ".note.foo", ".note.gnu.build-id", ".note.package", "note.foo"] {
                 for (kind, body) in [
                     ("", "BYTE(0xee); LONG(0x12345678);"),
                     ("", ". += 7;"),
@@ -7081,11 +5969,8 @@ fn script_only_note_storage_uses_name_derived_types() {
                         let output = t.path("script-only-note.out");
                         let mut command = script_command(linker, elf32, partial);
                         run_script(&mut command, &script, [&object].as_slice(), &output);
-                        let observed = (
-                            repeated_section_snapshots(&output, name),
-                            sym(&output, "begin"),
-                            sym(&output, "end"),
-                        );
+                        let observed =
+                            (repeated_section_snapshots(&output, name), sym(&output, "begin"), sym(&output, "end"));
                         assert_reference_snapshot(
                             &mut expected,
                             observed,
@@ -7105,44 +5990,24 @@ fn nonallocated_notes_preserve_script_data_and_metadata() {
     }
     let mut t = TestDir::new();
     for elf32 in [false, true] {
-        let object = t.obj(
-            "nonallocated-note.s",
-            ".text\n.globl _start\n_start: ret\n",
-            if elf32 { &["-m32"] } else { &[] },
-        );
+        let object =
+            t.obj("nonallocated-note.s", ".text\n.globl _start\n_start: ret\n", if elf32 { &["-m32"] } else { &[] });
         for partial in [false, true] {
             for (name, args, align) in [
                 (".note.gnu.build-id", &["--build-id=0x112233"][..], 4u64),
                 (".note.package", &["--package-metadata={}"][..], 4),
-                (
-                    ".note.gnu.property",
-                    &["-z", "ibt"][..],
-                    if elf32 { 4 } else { 8 },
-                ),
-                (
-                    ".note.android.memtag",
-                    &["--android-memtag-mode=sync"][..],
-                    4,
-                ),
+                (".note.gnu.property", &["-z", "ibt"][..], if elf32 { 4 } else { 8 }),
+                (".note.android.memtag", &["--android-memtag-mode=sync"][..], 4),
             ] {
                 let reference = t.path("nonallocated-note-reference.out");
-                let mut command =
-                    std::process::Command::new(bald_test_support_base::bald_executable());
+                let mut command = std::process::Command::new(bald_test_support_base::bald_executable());
                 if partial {
                     command.arg("-r");
                 }
                 if elf32 {
                     command.args(["-m", "elf_i386"]);
                 }
-                assert_success(
-                    &command
-                        .args(args)
-                        .arg(&object)
-                        .arg("-o")
-                        .arg(&reference)
-                        .output()
-                        .unwrap(),
-                );
+                assert_success(&command.args(args).arg(&object).arg("-o").arg(&reference).output().unwrap());
                 let reference = repeated_section_snapshots(&reference, name);
                 let payload = reference[0].5.concat();
                 let length = reference[0].2;
@@ -7159,9 +6024,7 @@ fn nonallocated_notes_preserve_script_data_and_metadata() {
                                 ),
                             );
                             let output = t.path("nonallocated-note.out");
-                            let mut command = std::process::Command::new(
-                                bald_test_support_base::bald_executable(),
-                            );
+                            let mut command = std::process::Command::new(bald_test_support_base::bald_executable());
                             if partial {
                                 command.arg("-r");
                             }
@@ -7181,8 +6044,7 @@ fn nonallocated_notes_preserve_script_data_and_metadata() {
                             );
                             let observed = repeated_section_snapshots(&output, host);
                             let prefix_size = if prefix { 4 } else { 0 };
-                            let start =
-                                ((0x9001 + prefix_size + align - 1) & !(align - 1)) - 0x9001;
+                            let start = ((0x9001 + prefix_size + align - 1) & !(align - 1)) - 0x9001;
                             let expected = format!(
                                 "{}{}{}21436587",
                                 if prefix { "78563412" } else { "" },
@@ -7196,20 +6058,15 @@ fn nonallocated_notes_preserve_script_data_and_metadata() {
                             );
                             assert_eq!(observed[0].2, start + length + 4);
                             assert!(!observed[0].3.contains('A'));
-                            assert_eq!(
-                                sym(&output, "end") - sym(&output, "begin"),
-                                start - prefix_size + length
-                            );
+                            assert_eq!(sym(&output, "end") - sym(&output, "begin"), start - prefix_size + length);
                             if !own {
                                 assert!(repeated_section_snapshots(&output, name).is_empty());
                             }
                             if !partial {
                                 let headers = readelf_ok(&["-lW"], &output);
                                 assert!(
-                                    !headers
-                                        .lines()
-                                        .any(|line| line.trim_start().starts_with("GNU_PROPERTY")
-                                            || line.trim_start().starts_with("NOTE ")),
+                                    !headers.lines().any(|line| line.trim_start().starts_with("GNU_PROPERTY")
+                                        || line.trim_start().starts_with("NOTE ")),
                                     "{headers}"
                                 );
                             }
@@ -7232,13 +6089,7 @@ fn nonallocated_allocated_inputs_advance_following_sections() {
         let object = t.obj("typed-counter.s", ".text\n.globl _start\n_start: ret\n.section .payload,\"a\"\n.byte 1,2,3\n.section .note.sample,\"a\",@note\n.long 4,4,1\n.asciz \"GNU\"\n.long 1234\n.section .init_array,\"aw\",@init_array\n.long 0\n.comm shared_common,8,8\n.section .debug_info,\"\"\n.byte 4,5,6\n", if elf32 { &["-m32"] } else { &[] });
         for partial in [false, true] {
             for kind in ["INFO", "COPY", "DSECT", "OVERLAY"] {
-                for input in [
-                    ".payload",
-                    ".note.sample",
-                    ".init_array",
-                    ".debug_info",
-                    "COMMON",
-                ] {
+                for input in [".payload", ".note.sample", ".init_array", ".debug_info", "COMMON"] {
                     for (before, after) in [("", ""), ("BYTE(0xee);", ""), ("", "BYTE(0xee);")] {
                         for commit in [false, true] {
                             let script = write_file(
@@ -7246,17 +6097,11 @@ fn nonallocated_allocated_inputs_advance_following_sections() {
                                 "typed-counter.ld",
                                 format!(
                                     "SECTIONS {{ .text 0x8000 : {{ *(.text) }} .host 0x9001 ({kind}) : {{ {before} begin = .; *({input}) end = .; {after} }} {} .tail : {{ tail = .; BYTE(0x5a); }} /DISCARD/ : {{ *(.payload .note.sample .init_array .debug_info COMMON) }} }}",
-                                    if commit {
-                                        "observed = ABSOLUTE(.);"
-                                    } else {
-                                        ""
-                                    }
+                                    if commit { "observed = ABSOLUTE(.);" } else { "" }
                                 ),
                             );
                             let mut expected = None;
-                            for linker in
-                                [PathBuf::from(ld), bald_test_support_base::bald_executable()]
-                            {
+                            for linker in [PathBuf::from(ld), bald_test_support_base::bald_executable()] {
                                 let output = t.path("typed-counter.out");
                                 let mut command = std::process::Command::new(linker);
                                 if partial {
@@ -7277,9 +6122,7 @@ fn nonallocated_allocated_inputs_advance_following_sections() {
                                 assert_reference_snapshot(
                                     &mut expected,
                                     observed,
-                                    format_args!(
-                                        "{elf32} {partial} {kind} {input} {before} {after} {commit}"
-                                    ),
+                                    format_args!("{elf32} {partial} {kind} {input} {before} {after} {commit}"),
                                 );
                             }
                         }
@@ -7300,16 +6143,10 @@ fn ordinary_typed_inputs_obey_script_section_kinds() {
     for elf32 in [false, true] {
         let object = t.obj("data-types.s", ".text\n.globl _start\n_start: ret\n.section .note.sample,\"a\",@note\n.long 4,4,1\n.asciz \"GNU\"\n.long 1234\n.section .init_array,\"aw\",@init_array\n.long 0\n.section .fini_array,\"aw\",@fini_array\n.long 0\n.section .preinit_array,\"aw\",@preinit_array\n.long 0\n", if elf32 { &["-m32"] } else { &[] });
         for partial in [false, true] {
-            for input in [
-                ".note.sample",
-                ".init_array",
-                ".fini_array",
-                ".preinit_array",
-            ] {
+            for input in [".note.sample", ".init_array", ".fini_array", ".preinit_array"] {
                 for host in [".host", ".note.host", ".init_array", ".fini_array"] {
                     for kind in ["", "(INFO)", "(COPY)", "(NOLOAD)"] {
-                        for (before, after) in [("", ""), ("BYTE(0xee);", ""), ("", "BYTE(0xee);")]
-                        {
+                        for (before, after) in [("", ""), ("BYTE(0xee);", ""), ("", "BYTE(0xee);")] {
                             let script = write_file(
                                 &t,
                                 "data-types.ld",
@@ -7318,9 +6155,7 @@ fn ordinary_typed_inputs_obey_script_section_kinds() {
                                 ),
                             );
                             let mut expected = None;
-                            for linker in
-                                [PathBuf::from(ld), bald_test_support_base::bald_executable()]
-                            {
+                            for linker in [PathBuf::from(ld), bald_test_support_base::bald_executable()] {
                                 let output = t.path("data-types.out");
                                 let mut command = script_command(linker, elf32, partial);
                                 run_script(&mut command, &script, [&object].as_slice(), &output);
@@ -7328,9 +6163,7 @@ fn ordinary_typed_inputs_obey_script_section_kinds() {
                                 assert_reference_snapshot(
                                     &mut expected,
                                     observed,
-                                    format_args!(
-                                        "{elf32} {partial} {input} {host} {kind} {before} {after}"
-                                    ),
+                                    format_args!("{elf32} {partial} {input} {host} {kind} {before} {after}"),
                                 );
                             }
                         }
@@ -7346,11 +6179,7 @@ fn attribute_section_kinds_preserve_types_and_following_addresses() {
     if !x86_64_host() {
         return;
     }
-    if std::process::Command::new("riscv64-linux-gnu-as")
-        .arg("--version")
-        .output()
-        .is_err()
-    {
+    if std::process::Command::new("riscv64-linux-gnu-as").arg("--version").output().is_err() {
         return;
     }
     let t = TestDir::new();
@@ -7407,11 +6236,7 @@ fn attribute_section_kinds_preserve_types_and_following_addresses() {
                                 } else {
                                     format!("{bytes}{payload}")
                                 };
-                                assert_eq!(
-                                    section[0].5.concat(),
-                                    contents,
-                                    "{elf32} {partial} {own} {kind} {before}"
-                                );
+                                assert_eq!(section[0].5.concat(), contents, "{elf32} {partial} {own} {kind} {before}");
                             }
                             // GNU truncates own-name attribute payloads with data/padding.
                             if own && prefix != 0 {
@@ -7460,9 +6285,7 @@ fn readonly_noload_blocks_do_not_capture_writable_orphans() {
                                 ),
                             );
                             let mut expected = None;
-                            for linker in
-                                [PathBuf::from(ld), bald_test_support_base::bald_executable()]
-                            {
+                            for linker in [PathBuf::from(ld), bald_test_support_base::bald_executable()] {
                                 let output = t.path("readonly-noload.out");
                                 let mut command = script_command(linker, elf32, partial);
                                 run_script(&mut command, &script, [&object].as_slice(), &output);
@@ -7474,9 +6297,7 @@ fn readonly_noload_blocks_do_not_capture_writable_orphans() {
                                 assert_reference_snapshot(
                                     &mut expected,
                                     observed,
-                                    format_args!(
-                                        "{elf32} {partial} {input} {own} {prefix} {writable_tail}"
-                                    ),
+                                    format_args!("{elf32} {partial} {input} {own} {prefix} {writable_tail}"),
                                 );
                             }
                         }
@@ -7492,11 +6313,7 @@ fn attribute_hosts_preserve_ordinary_input_permissions() {
     if !x86_64_host() {
         return;
     }
-    if std::process::Command::new("riscv64-linux-gnu-as")
-        .arg("--version")
-        .output()
-        .is_err()
-    {
+    if std::process::Command::new("riscv64-linux-gnu-as").arg("--version").output().is_err() {
         return;
     }
     let t = TestDir::new();
@@ -7569,8 +6386,7 @@ fn attribute_hosts_preserve_ordinary_input_permissions() {
                                 let observed = (
                                     sections,
                                     repeated_section_snapshots(&output, ".tail"),
-                                    ["begin", "middle", "end", "tail"]
-                                        .map(|name| sym(&output, name)),
+                                    ["begin", "middle", "end", "tail"].map(|name| sym(&output, name)),
                                 );
                                 assert_reference_snapshot(
                                     &mut expected,
@@ -7597,11 +6413,7 @@ fn rebuilt_notes_honor_subalignment() {
     let mut t = TestDir::new();
     for elf32 in [false, true] {
         for property in [false, true] {
-            let name = if property {
-                ".note.gnu.property"
-            } else {
-                ".note.gnu.build-id"
-            };
+            let name = if property { ".note.gnu.property" } else { ".note.gnu.build-id" };
             let source = if property {
                 format!(
                     ".text\n.globl _start\n_start: ret\n.section .note.gnu.property,\"a\",@note\n.balign {}\n.long 4,{},5\n.asciz \"GNU\"\n.long 0xc0000002,4,3\n{}",
@@ -7612,30 +6424,14 @@ fn rebuilt_notes_honor_subalignment() {
             } else {
                 ".text\n.globl _start\n_start: ret\n".into()
             };
-            let object = t.obj(
-                "subalign-notes.s",
-                &source,
-                if elf32 { &["-m32"] } else { &[] },
-            );
-            let args: &[&str] = if property {
-                &[]
-            } else {
-                &["--build-id=0x01020304"]
-            };
+            let object = t.obj("subalign-notes.s", &source, if elf32 { &["-m32"] } else { &[] });
+            let args: &[&str] = if property { &[] } else { &["--build-id=0x01020304"] };
             let reference = t.path("subalign-notes-reference.out");
             let mut command = std::process::Command::new(bald_test_support_base::bald_executable());
             if elf32 {
                 command.args(["-m", "elf_i386"]);
             }
-            assert_success(
-                &command
-                    .args(args)
-                    .arg(&object)
-                    .arg("-o")
-                    .arg(&reference)
-                    .output()
-                    .unwrap(),
-            );
+            assert_success(&command.args(args).arg(&object).arg("-o").arg(&reference).output().unwrap());
             let reference = repeated_section_snapshots(&reference, name);
             let payload = reference[0].5.concat();
             let length = reference[0].2;
@@ -7644,11 +6440,9 @@ fn rebuilt_notes_honor_subalignment() {
                     let host = if own { name } else { ".host" };
                     for subalign in [1u64, 4, 16] {
                         for kind in ["", "(INFO)", "(COPY)", "(NOLOAD)"] {
-                            for (prefix, prefix_size, bytes) in [
-                                ("", 0, ""),
-                                ("BYTE(0xee);", 1, "ee"),
-                                (". += 3;", 3, "000000"),
-                            ] {
+                            for (prefix, prefix_size, bytes) in
+                                [("", 0, ""), ("BYTE(0xee);", 1, "ee"), (". += 3;", 3, "000000")]
+                            {
                                 let script = write_file(
                                     &t,
                                     "subalign-notes.ld",
@@ -7657,10 +6451,9 @@ fn rebuilt_notes_honor_subalignment() {
                                     ),
                                 );
                                 let mut expected = None;
-                                for (candidate, linker) in [
-                                    (false, PathBuf::from(ld)),
-                                    (true, bald_test_support_base::bald_executable()),
-                                ] {
+                                for (candidate, linker) in
+                                    [(false, PathBuf::from(ld)), (true, bald_test_support_base::bald_executable())]
+                                {
                                     let output = t.path("subalign-notes.out");
                                     let mut command = script_command(linker, elf32, partial);
                                     assert_success(
@@ -7676,9 +6469,7 @@ fn rebuilt_notes_honor_subalignment() {
                                     );
                                     let sections = repeated_section_snapshots(&output, host);
                                     if candidate {
-                                        let start = (0x9001u64 + prefix_size)
-                                            .next_multiple_of(subalign)
-                                            - 0x9001;
+                                        let start = (0x9001u64 + prefix_size).next_multiple_of(subalign) - 0x9001;
                                         assert_eq!(
                                             sections[0].2,
                                             start + length,
@@ -7689,10 +6480,7 @@ fn rebuilt_notes_honor_subalignment() {
                                         } else if kind == "(NOLOAD)" {
                                             "00".repeat((start + length) as usize)
                                         } else {
-                                            format!(
-                                                "{bytes}{}{payload}",
-                                                "00".repeat((start - prefix_size) as usize)
-                                            )
+                                            format!("{bytes}{}{payload}", "00".repeat((start - prefix_size) as usize))
                                         };
                                         assert_eq!(sections[0].5.concat(), expected_bytes);
                                     }
@@ -7704,17 +6492,12 @@ fn rebuilt_notes_honor_subalignment() {
                                     if partial && !property && kind == "(NOLOAD)" {
                                         tail[0].5.clear();
                                     }
-                                    let observed = (
-                                        sections,
-                                        tail,
-                                        ["begin", "end", "tail"].map(|name| sym(&output, name)),
-                                    );
+                                    let observed =
+                                        (sections, tail, ["begin", "end", "tail"].map(|name| sym(&output, name)));
                                     assert_reference_snapshot(
                                         &mut expected,
                                         observed,
-                                        format_args!(
-                                            "{elf32} {property} {partial} {own} {subalign} {kind} {prefix}"
-                                        ),
+                                        format_args!("{elf32} {property} {partial} {own} {subalign} {kind} {prefix}"),
                                     );
                                 }
                             }
@@ -7728,11 +6511,7 @@ fn rebuilt_notes_honor_subalignment() {
 
 #[test]
 fn rebuilt_attributes_distinguish_subalignment_from_script_storage() {
-    if std::process::Command::new("riscv64-linux-gnu-as")
-        .arg("--version")
-        .output()
-        .is_err()
-    {
+    if std::process::Command::new("riscv64-linux-gnu-as").arg("--version").output().is_err() {
         return;
     }
     let t = TestDir::new();
@@ -7744,8 +6523,7 @@ fn rebuilt_attributes_distinguish_subalignment_from_script_storage() {
             elf32,
         );
         for partial in [false, true] {
-            let reference =
-                link_reference(&t, "subalign-attributes-reference.out", &object, partial);
+            let reference = link_reference(&t, "subalign-attributes-reference.out", &object, partial);
             let reference = repeated_section_snapshots(&reference, ".riscv.attributes");
             let payload = reference[0].5.concat();
             let length = reference[0].2;
@@ -7781,8 +6559,7 @@ fn rebuilt_attributes_distinguish_subalignment_from_script_storage() {
                                 }
                                 run_script(&mut command, &script, [&object].as_slice(), &output);
                                 let mut sections = repeated_section_snapshots(&output, host);
-                                let start =
-                                    (0x9001u64 + prefix_size).next_multiple_of(subalign) - 0x9001;
+                                let start = (0x9001u64 + prefix_size).next_multiple_of(subalign) - 0x9001;
                                 if candidate {
                                     assert_eq!(
                                         sections[0].2,
@@ -7794,10 +6571,7 @@ fn rebuilt_attributes_distinguish_subalignment_from_script_storage() {
                                     } else if kind == "(NOLOAD)" {
                                         "00".repeat((start + length) as usize)
                                     } else {
-                                        format!(
-                                            "{bytes}{}{payload}",
-                                            "00".repeat((start - prefix_size) as usize)
-                                        )
+                                        format!("{bytes}{}{payload}", "00".repeat((start - prefix_size) as usize))
                                     };
                                     assert_eq!(
                                         sections[0].5.concat(),
@@ -7818,9 +6592,7 @@ fn rebuilt_attributes_distinguish_subalignment_from_script_storage() {
                                 assert_reference_snapshot(
                                     &mut expected,
                                     observed,
-                                    format_args!(
-                                        "{elf32} {partial} {own} {subalign} {kind} {prefix}"
-                                    ),
+                                    format_args!("{elf32} {partial} {own} {subalign} {kind} {prefix}"),
                                 );
                             }
                         }
@@ -7842,11 +6614,7 @@ fn generated_note_hosts_anchor_note_orphans_before_header_typing() {
     let mut t = TestDir::new();
     for elf32 in [false, true] {
         for property in [false, true] {
-            let metadata = if property {
-                ".note.gnu.property"
-            } else {
-                ".note.gnu.build-id"
-            };
+            let metadata = if property { ".note.gnu.property" } else { ".note.gnu.build-id" };
             let mut source = ".text\n.globl _start\n_start: ret\n".to_string();
             if property {
                 source += &format!(
@@ -7857,22 +6625,13 @@ fn generated_note_hosts_anchor_note_orphans_before_header_typing() {
                 );
             }
             source += ".section .note.sample,\"a\",@note\n.balign 4\n.long 4,4,7\n.asciz \"GNU\"\n.long 0x1234\n";
-            let object = t.obj(
-                "metadata-orphan.s",
-                &source,
-                if elf32 { &["-m32"] } else { &[] },
-            );
-            let args: &[&str] = if property {
-                &[]
-            } else {
-                &["--build-id=0x01020304"]
-            };
+            let object = t.obj("metadata-orphan.s", &source, if elf32 { &["-m32"] } else { &[] });
+            let args: &[&str] = if property { &[] } else { &["--build-id=0x01020304"] };
             for partial in [false, true] {
                 for own in [false, true] {
                     let host = if own { metadata } else { ".host" };
                     for kind in ["", "(INFO)", "(COPY)", "(NOLOAD)"] {
-                        for (before, after) in [("", ""), ("BYTE(0xee);", ""), ("", "BYTE(0xee);")]
-                        {
+                        for (before, after) in [("", ""), ("BYTE(0xee);", ""), ("", "BYTE(0xee);")] {
                             let script = write_file(
                                 &t,
                                 "metadata-orphan.ld",
@@ -7881,10 +6640,9 @@ fn generated_note_hosts_anchor_note_orphans_before_header_typing() {
                                 ),
                             );
                             let mut expected = None;
-                            for (candidate, linker) in [
-                                (false, PathBuf::from(ld)),
-                                (true, bald_test_support_base::bald_executable()),
-                            ] {
+                            for (candidate, linker) in
+                                [(false, PathBuf::from(ld)), (true, bald_test_support_base::bald_executable())]
+                            {
                                 let output = t.path("metadata-orphan.out");
                                 let mut command = script_command(linker, elf32, partial);
                                 assert_success(
@@ -7898,14 +6656,10 @@ fn generated_note_hosts_anchor_note_orphans_before_header_typing() {
                                         .output()
                                         .unwrap(),
                                 );
-                                let mut orphan =
-                                    repeated_section_snapshots(&output, ".note.sample");
+                                let mut orphan = repeated_section_snapshots(&output, ".note.sample");
                                 let mut tail = repeated_section_snapshots(&output, ".tail");
                                 if candidate {
-                                    assert_eq!(
-                                        orphan[0].5.concat(),
-                                        "040000000400000007000000474e550034120000"
-                                    );
+                                    assert_eq!(orphan[0].5.concat(), "040000000400000007000000474e550034120000");
                                     assert_eq!(tail[0].5.concat(), "5a");
                                 }
                                 // GNU can overwrite neighboring bytes with a partial NOLOAD build-id.
@@ -7922,9 +6676,7 @@ fn generated_note_hosts_anchor_note_orphans_before_header_typing() {
                                 assert_reference_snapshot(
                                     &mut expected,
                                     observed,
-                                    format_args!(
-                                        "{elf32} {property} {partial} {own} {kind} {before} {after}"
-                                    ),
+                                    format_args!("{elf32} {property} {partial} {own} {kind} {before} {after}"),
                                 );
                             }
                         }
@@ -7937,11 +6689,7 @@ fn generated_note_hosts_anchor_note_orphans_before_header_typing() {
 
 #[test]
 fn attribute_alignment_at_symbolic_addresses_preserves_section_order() {
-    if std::process::Command::new("riscv64-linux-gnu-as")
-        .arg("--version")
-        .output()
-        .is_err()
-    {
+    if std::process::Command::new("riscv64-linux-gnu-as").arg("--version").output().is_err() {
         return;
     }
     let t = TestDir::new();
@@ -7970,8 +6718,7 @@ fn attribute_alignment_at_symbolic_addresses_preserves_section_order() {
                 for kind in ["", "(INFO)", "(NOLOAD)"] {
                     for address in [0x9000u64, 0x9001] {
                         for subalign in [1, 16] {
-                            for declared in ["attraddr", "ALIGN(attraddr)", ". + attraddr - 0x8004"]
-                            {
+                            for declared in ["attraddr", "ALIGN(attraddr)", ". + attraddr - 0x8004"] {
                                 let script = write_file(
                                     &t,
                                     "symbolic-attributes.ld",
@@ -7992,12 +6739,7 @@ fn attribute_alignment_at_symbolic_addresses_preserves_section_order() {
                                     if partial {
                                         command.arg("-r");
                                     }
-                                    run_script(
-                                        &mut command,
-                                        &script,
-                                        [&object].as_slice(),
-                                        &output,
-                                    );
+                                    run_script(&mut command, &script, [&object].as_slice(), &output);
                                     let mut sections = repeated_section_snapshots(&output, host);
                                     let prefix = address.next_multiple_of(16) - address;
                                     if candidate {
@@ -8019,15 +6761,12 @@ fn attribute_alignment_at_symbolic_addresses_preserves_section_order() {
                                     let observed = (
                                         sections,
                                         repeated_section_snapshots(&output, ".tail"),
-                                        ["attraddr", "begin", "aligned", "end", "tail"]
-                                            .map(|name| sym(&output, name)),
+                                        ["attraddr", "begin", "aligned", "end", "tail"].map(|name| sym(&output, name)),
                                     );
                                     assert_reference_snapshot(
                                         &mut expected,
                                         observed,
-                                        format_args!(
-                                            "{elf32} {partial} {own} {kind} {address:#x} {subalign}"
-                                        ),
+                                        format_args!("{elf32} {partial} {own} {kind} {address:#x} {subalign}"),
                                     );
                                 }
                             }
@@ -8063,9 +6802,7 @@ fn explicit_script_addresses_keep_compatible_header_alignment() {
                                 ),
                             );
                             let mut expected = None;
-                            for linker in
-                                [PathBuf::from(ld), bald_test_support_base::bald_executable()]
-                            {
+                            for linker in [PathBuf::from(ld), bald_test_support_base::bald_executable()] {
                                 let output = t.path("address-alignment.out");
                                 let mut command = script_command(linker, elf32, partial);
                                 run_script(&mut command, &script, [&object].as_slice(), &output);
@@ -8077,9 +6814,7 @@ fn explicit_script_addresses_keep_compatible_header_alignment() {
                                 assert_reference_snapshot(
                                     &mut expected,
                                     observed,
-                                    format_args!(
-                                        "{elf32} {natural} {partial} {subalign} {address} {kind}"
-                                    ),
+                                    format_args!("{elf32} {natural} {partial} {subalign} {address} {kind}"),
                                 );
                             }
                         }
@@ -8119,11 +6854,7 @@ fn rebuilt_notes_obey_wildcard_sort_modes() {
             } else {
                 String::new()
             };
-            let generated = if property {
-                ".note.gnu.property"
-            } else {
-                ".note.gnu.build-id"
-            };
+            let generated = if property { ".note.gnu.property" } else { ".note.gnu.build-id" };
             for (aa, za, an, zn) in [
                 (1, 6, ".note.a", ".note.z"),
                 (2, 2, ".note.a", ".note.z"),
@@ -8142,11 +6873,7 @@ fn rebuilt_notes_obey_wildcard_sort_modes() {
                     } else {
                         format!(".text\n.globl _start\n_start: ret\n{a}{metadata}{z}")
                     };
-                    let object = t.obj(
-                        "sorted-notes.s",
-                        &source,
-                        if elf32 { &["-m32"] } else { &[] },
-                    );
+                    let object = t.obj("sorted-notes.s", &source, if elf32 { &["-m32"] } else { &[] });
                     for partial in [false, true] {
                         for own in [false, true] {
                             let host = if own { generated } else { ".host" };
@@ -8163,23 +6890,14 @@ fn rebuilt_notes_obey_wildcard_sort_modes() {
                                         let mut expected = None;
                                         for (name, linker) in [
                                             ("gnu-sorted.out", PathBuf::from(ld)),
-                                            (
-                                                "bald-sorted.out",
-                                                bald_test_support_base::bald_executable(),
-                                            ),
+                                            ("bald-sorted.out", bald_test_support_base::bald_executable()),
                                         ] {
                                             let output = t.path(name);
-                                            let mut command =
-                                                script_command(linker, elf32, partial);
+                                            let mut command = script_command(linker, elf32, partial);
                                             if !property {
                                                 command.arg("--build-id=0x01020304");
                                             }
-                                            run_script(
-                                                &mut command,
-                                                &script,
-                                                [&object].as_slice(),
-                                                &output,
-                                            );
+                                            run_script(&mut command, &script, [&object].as_slice(), &output);
                                             let observed = (
                                                 repeated_section_snapshots(&output, host),
                                                 repeated_section_snapshots(&output, ".tail"),
@@ -8233,10 +6951,7 @@ fn metadata_hosts_retain_natural_alignment_and_body_boundaries() {
                                 let mut expected = None;
                                 for (name, linker) in [
                                     ("gnu-aligned.out", PathBuf::from(ld)),
-                                    (
-                                        "bald-aligned.out",
-                                        bald_test_support_base::bald_executable(),
-                                    ),
+                                    ("bald-aligned.out", bald_test_support_base::bald_executable()),
                                 ] {
                                     let output = t.path(name);
                                     let mut command = note_command(linker, elf32, partial);
@@ -8244,15 +6959,12 @@ fn metadata_hosts_retain_natural_alignment_and_body_boundaries() {
                                     let observed = (
                                         repeated_section_snapshots(&output, host),
                                         repeated_section_snapshots(&output, ".tail"),
-                                        ["begin", "end", "after", "anote", "tail"]
-                                            .map(|name| sym(&output, name)),
+                                        ["begin", "end", "after", "anote", "tail"].map(|name| sym(&output, name)),
                                     );
                                     assert_reference_snapshot(
                                         &mut expected,
                                         observed,
-                                        format_args!(
-                                            "{elf32} {partial} {own} {sort} {subalign} {address} {prefix}"
-                                        ),
+                                        format_args!("{elf32} {partial} {own} {sort} {subalign} {address} {prefix}"),
                                     );
                                 }
                             }
@@ -8290,11 +7002,7 @@ fn loaded_note_orphans_form_alignment_groups() {
                     if reverse { &b } else { &a },
                     if reverse { &a } else { &b }
                 );
-                let object = t.obj(
-                    "note-orphan-groups.s",
-                    &source,
-                    if elf32 { &["-m32"] } else { &[] },
-                );
+                let object = t.obj("note-orphan-groups.s", &source, if elf32 { &["-m32"] } else { &[] });
                 for partial in [false, true] {
                     for generated in [false, true] {
                         for prefix in ["", "BYTE(0xa5);"] {
@@ -8305,15 +7013,9 @@ fn loaded_note_orphans_form_alignment_groups() {
                                     } else {
                                         "/DISCARD/ : { *(.interp.input) }"
                                     };
-                                    let separator = if separated {
-                                        ".between : { BYTE(0x6e); }"
-                                    } else {
-                                        ""
-                                    };
+                                    let separator = if separated { ".between : { BYTE(0x6e); }" } else { "" };
                                     let generated_host = if generated {
-                                        format!(
-                                            ".note.gnu.build-id : {{ {prefix} *(.note.gnu.build-id) }}"
-                                        )
+                                        format!(".note.gnu.build-id : {{ {prefix} *(.note.gnu.build-id) }}")
                                     } else {
                                         String::new()
                                     };
@@ -8327,22 +7029,14 @@ fn loaded_note_orphans_form_alignment_groups() {
                                     let mut expected = None;
                                     for (name, linker) in [
                                         ("gnu-note-groups.out", PathBuf::from(ld)),
-                                        (
-                                            "bald-note-groups.out",
-                                            bald_test_support_base::bald_executable(),
-                                        ),
+                                        ("bald-note-groups.out", bald_test_support_base::bald_executable()),
                                     ] {
                                         let output = t.path(name);
                                         let mut command = script_command(linker, elf32, partial);
                                         if generated {
                                             command.arg("--build-id=0x01020304");
                                         }
-                                        run_script(
-                                            &mut command,
-                                            &script,
-                                            [&object].as_slice(),
-                                            &output,
-                                        );
+                                        run_script(&mut command, &script, [&object].as_slice(), &output);
                                         let sections = [
                                             ".keepa",
                                             ".keepb",
@@ -8356,15 +7050,9 @@ fn loaded_note_orphans_form_alignment_groups() {
                                             ".interp",
                                         ]
                                         .map(|name| repeated_section_snapshots(&output, name));
-                                        let values = [
-                                            "kept_a",
-                                            "kept_b",
-                                            "orphan_a",
-                                            "orphan_b",
-                                            "orphan_ro",
-                                            "orphan_rw",
-                                        ]
-                                        .map(|name| sym(&output, name));
+                                        let values =
+                                            ["kept_a", "kept_b", "orphan_a", "orphan_b", "orphan_ro", "orphan_rw"]
+                                                .map(|name| sym(&output, name));
                                         let observed = (sections, values);
                                         assert_reference_snapshot(
                                             &mut expected,
@@ -8440,10 +7128,7 @@ fn reserved_section_names_do_not_create_phantom_backend_storage() {
                         let mut expected = None;
                         for (output_name, linker) in [
                             ("gnu-reserved.out", PathBuf::from(ld)),
-                            (
-                                "bald-reserved.out",
-                                bald_test_support_base::bald_executable(),
-                            ),
+                            ("bald-reserved.out", bald_test_support_base::bald_executable()),
                         ] {
                             let output = t.path(output_name);
                             let mut command = script_command(linker, elf32, partial);
@@ -8458,8 +7143,7 @@ fn reserved_section_names_do_not_create_phantom_backend_storage() {
                             let observed = (
                                 storage,
                                 repeated_section_snapshots(&output, ".tail"),
-                                ["begin", "end", "raw_begin", "tail"]
-                                    .map(|name| sym(&output, name)),
+                                ["begin", "end", "raw_begin", "tail"].map(|name| sym(&output, name)),
                             );
                             assert_reference_snapshot(
                                 &mut expected,
@@ -8492,11 +7176,7 @@ fn rebuilt_input_sorts_preserve_merged_blocks_and_scope_boundaries() {
                 if reverse { b } else { a },
                 if reverse { a } else { b }
             );
-            let object = t.obj(
-                "sorted-merged.s",
-                &source,
-                if elf32 { &["-m32"] } else { &[] },
-            );
+            let object = t.obj("sorted-merged.s", &source, if elf32 { &["-m32"] } else { &[] });
             for partial in [false, true] {
                 for own in [false, true] {
                     let host = if own { ".note.gnu.build-id" } else { ".host" };
@@ -8517,10 +7197,7 @@ fn rebuilt_input_sorts_preserve_merged_blocks_and_scope_boundaries() {
                             let mut expected = None;
                             for (name, linker) in [
                                 ("gnu-merged-sort.out", PathBuf::from(ld)),
-                                (
-                                    "bald-merged-sort.out",
-                                    bald_test_support_base::bald_executable(),
-                                ),
+                                ("bald-merged-sort.out", bald_test_support_base::bald_executable()),
                             ] {
                                 let output = t.path(name);
                                 let mut command = note_command(linker, elf32, partial);
@@ -8528,15 +7205,12 @@ fn rebuilt_input_sorts_preserve_merged_blocks_and_scope_boundaries() {
                                 let observed = (
                                     repeated_section_snapshots(&output, host),
                                     repeated_section_snapshots(&output, ".tail"),
-                                    ["begin", "end", "after", "tail"]
-                                        .map(|name| sym(&output, name)),
+                                    ["begin", "end", "after", "tail"].map(|name| sym(&output, name)),
                                 );
                                 assert_reference_snapshot(
                                     &mut expected,
                                     observed,
-                                    format_args!(
-                                        "{elf32} {reverse} {partial} {own} {sort} {subalign}"
-                                    ),
+                                    format_args!("{elf32} {reverse} {partial} {own} {sort} {subalign}"),
                                 );
                             }
                         }
@@ -8566,15 +7240,9 @@ fn file_sort_uses_archive_provenance_instead_of_parentheses() {
     for elf32 in [false, true] {
         for (case, (left, right)) in names.iter().enumerate() {
             let mut objects = Vec::new();
-            for (index, (name, power, value)) in [("left_note", 2, 0x22), ("right_note", 6, 0x11)]
-                .iter()
-                .enumerate()
-            {
-                let unique = if index == 0 && case != 1 {
-                    format!(".type {name},@gnu_unique_object\n")
-                } else {
-                    String::new()
-                };
+            for (index, (name, power, value)) in [("left_note", 2, 0x22), ("right_note", 6, 0x11)].iter().enumerate() {
+                let unique =
+                    if index == 0 && case != 1 { format!(".type {name},@gnu_unique_object\n") } else { String::new() };
                 let object = t.obj(
                     &format!("file-origin-{elf32}-{case}-{index}.s"),
                     &format!(
@@ -8582,22 +7250,12 @@ fn file_sort_uses_archive_provenance_instead_of_parentheses() {
                     ),
                     if elf32 { &["-m32"] } else { &[] },
                 );
-                let path = t.path(&format!(
-                    "origin-{elf32}-{case}/objects/{}",
-                    if index == 0 { left } else { right }
-                ));
+                let path = t.path(&format!("origin-{elf32}-{case}/objects/{}", if index == 0 { left } else { right }));
                 std::fs::create_dir_all(path.parent().unwrap()).unwrap();
                 std::fs::copy(object, &path).unwrap();
                 objects.push(path);
             }
-            for mode in [
-                "objects",
-                "start-lib",
-                "archive",
-                "whole",
-                "thin",
-                "thin-whole",
-            ] {
+            for mode in ["objects", "start-lib", "archive", "whole", "thin", "thin-whole"] {
                 let inputs: Vec<_> = if matches!(mode, "objects" | "start-lib") {
                     objects.clone()
                 } else {
@@ -8612,11 +7270,7 @@ fn file_sort_uses_archive_provenance_instead_of_parentheses() {
                             std::fs::create_dir_all(archive.parent().unwrap()).unwrap();
                             assert_success(
                                 &std::process::Command::new("ar")
-                                    .arg(if mode.starts_with("thin") {
-                                        "rcsT"
-                                    } else {
-                                        "rcs"
-                                    })
+                                    .arg(if mode.starts_with("thin") { "rcsT" } else { "rcs" })
                                     .arg(&archive)
                                     .arg(object)
                                     .output()
@@ -8641,17 +7295,11 @@ fn file_sort_uses_archive_provenance_instead_of_parentheses() {
                                     );
                                     let mut expected = None;
                                     for gnu in [true, false] {
-                                        let output = t.path(if gnu {
-                                            "file-origin-gnu"
-                                        } else {
-                                            "file-origin-bald"
-                                        });
+                                        let output = t.path(if gnu { "file-origin-gnu" } else { "file-origin-bald" });
                                         let mut command = if gnu {
                                             std::process::Command::new(ld)
                                         } else {
-                                            std::process::Command::new(
-                                                bald_test_support_base::bald_executable(),
-                                            )
+                                            std::process::Command::new(bald_test_support_base::bald_executable())
                                         };
                                         if elf32 {
                                             command.args(["-m", "elf_i386"]);
@@ -8662,10 +7310,7 @@ fn file_sort_uses_archive_provenance_instead_of_parentheses() {
                                         if generated {
                                             command.arg("--build-id=0x01020304");
                                         }
-                                        command.args([
-                                            "--undefined=left_note",
-                                            "--undefined=right_note",
-                                        ]);
+                                        command.args(["--undefined=left_note", "--undefined=right_note"]);
                                         if mode.ends_with("whole") {
                                             command.arg("--whole-archive");
                                         }
@@ -8682,13 +7327,7 @@ fn file_sort_uses_archive_provenance_instead_of_parentheses() {
                                             command.arg("--no-whole-archive");
                                         }
                                         assert_success(
-                                            &command
-                                                .arg("-T")
-                                                .arg(&script)
-                                                .arg("-o")
-                                                .arg(&output)
-                                                .output()
-                                                .unwrap(),
+                                            &command.arg("-T").arg(&script).arg("-o").arg(&output).output().unwrap(),
                                         );
                                         let observed = (
                                             repeated_section_snapshots(&output, host),
@@ -8726,23 +7365,12 @@ fn virtual_common_blocks_keep_the_merged_property_note() {
     const PROPERTY: &str = ".section .note.gnu.property,\"a\"\n.p2align 3\n.long 4, 16, 5\n\
         .asciz \"GNU\"\n.long 0xc0000002, 4, 3\n.p2align 3\n";
     let mut t = TestDir::new();
-    t.compile(
-        "a.s",
-        &format!(".text\n.globl _start\n_start: ret\n.bss\n.zero 8\n.comm ca,8,8\n{PROPERTY}"),
-        &[],
-    );
-    t.compile(
-        "b.s",
-        &format!(".text\nret\n.bss\n.zero 4\n.comm cb,16,8\n{PROPERTY}"),
-        &[],
-    );
+    t.compile("a.s", &format!(".text\n.globl _start\n_start: ret\n.bss\n.zero 8\n.comm ca,8,8\n{PROPERTY}"), &[]);
+    t.compile("b.s", &format!(".text\nret\n.bss\n.zero 4\n.comm cb,16,8\n{PROPERTY}"), &[]);
     let script = "SECTIONS { .text 0x400000 : { *(.text) } .bss : { *(.bss COMMON) } }";
     let out = link_ok(&t, "property", script, &[]);
     let secs = section_table(&out);
-    assert!(
-        secs.iter().any(|(name, ..)| name == ".note.gnu.property"),
-        "{secs:?}"
-    );
+    assert!(secs.iter().any(|(name, ..)| name == ".note.gnu.property"), "{secs:?}");
     if let Some(ld) = system_ld() {
         let gnu = t.path("property-gnu");
         let script = write_file(&t, "property-gnu.ld", script);
@@ -8757,17 +7385,9 @@ fn virtual_common_blocks_keep_the_merged_property_note() {
                 .unwrap(),
         );
         let gnu_secs = section_table(&gnu);
-        assert!(
-            gnu_secs
-                .iter()
-                .any(|(name, ..)| name == ".note.gnu.property")
-        );
+        assert!(gnu_secs.iter().any(|(name, ..)| name == ".note.gnu.property"));
         for symbol in ["ca", "cb"] {
-            assert_eq!(
-                symbol_value(&out, symbol),
-                symbol_value(&gnu, symbol),
-                "{symbol}"
-            );
+            assert_eq!(symbol_value(&out, symbol), symbol_value(&gnu, symbol), "{symbol}");
         }
     }
 }
@@ -8778,16 +7398,7 @@ fn run_script<P: AsRef<std::ffi::OsStr>>(
     inputs: &[P],
     output: &Path,
 ) {
-    assert_success(
-        &command
-            .arg("-T")
-            .arg(script)
-            .args(inputs)
-            .arg("-o")
-            .arg(output)
-            .output()
-            .unwrap(),
-    );
+    assert_success(&command.arg("-T").arg(script).args(inputs).arg("-o").arg(output).output().unwrap());
 }
 
 fn link_reference(t: &TestDir, name: &str, object: &Path, partial: bool) -> PathBuf {
@@ -8822,11 +7433,7 @@ fn assemble_attributes(t: &TestDir, name: &str, source: &str, elf32: bool) -> Pa
     let object = t.path(&format!("{name}.o"));
     assert_success(
         &std::process::Command::new("riscv64-linux-gnu-as")
-            .args(if elf32 {
-                &["-march=rv32i", "-mabi=ilp32"][..]
-            } else {
-                &["-march=rv64i", "-mabi=lp64"][..]
-            })
+            .args(if elf32 { &["-march=rv32i", "-mabi=ilp32"][..] } else { &["-march=rv64i", "-mabi=lp64"][..] })
             .arg(&source)
             .arg("-o")
             .arg(&object)
@@ -8854,9 +7461,7 @@ fn section_hex_words(path: &Path, selector: &str) -> Vec<String> {
         .map(|line| {
             line.split_whitespace()
                 .skip(1)
-                .take_while(|word| {
-                    word.len().is_multiple_of(2) && word.bytes().all(|b| b.is_ascii_hexdigit())
-                })
+                .take_while(|word| word.len().is_multiple_of(2) && word.bytes().all(|b| b.is_ascii_hexdigit()))
                 .collect()
         })
         .collect()
@@ -8898,15 +7503,11 @@ fn data_only_bodies_take_their_flags_from_their_names() {
          .lrodata : { QUAD(0) } .foo : { QUAD(0) } .bar : { x = .; QUAD(0) } }\n",
         &[],
     );
-    let flags =
-        [".data", ".text.x", ".tdata", ".foo", ".bar"].map(|name| section_flags(&exe, name));
+    let flags = [".data", ".text.x", ".tdata", ".foo", ".bar"].map(|name| section_flags(&exe, name));
     assert_eq!(flags, ["WA", "AX", "WAT", "A", "WA"]);
     // x86-64's `.ldata` is writable too (ld also marks it large, `l`).
     assert!(section_flags(&exe, ".ldata").starts_with("WA"));
-    assert_eq!(
-        std::process::Command::new(&exe).status().unwrap().code(),
-        Some(42)
-    );
+    assert_eq!(std::process::Command::new(&exe).status().unwrap().code(), Some(42));
 }
 
 /// Inside a section `.` is relative to it, and so is `ALIGN(., n)`: from
@@ -8927,10 +7528,7 @@ fn align_of_dot_in_a_section_aligns_the_offset() {
          .t 0x2005 : { . = ALIGN(., 8); z = .; BYTE(1) } y = ALIGN(., 16); }\n",
         &[],
     );
-    assert_eq!(
-        [sym(&exe, "x"), sym(&exe, "z"), sym(&exe, "y")],
-        [0x1013, 0x2005, 0x2010]
-    );
+    assert_eq!([sym(&exe, "x"), sym(&exe, "z"), sym(&exe, "y")], [0x1013, 0x2005, 0x2010]);
     let secs = section_table(&exe);
     assert!(secs.iter().any(|s| s.0 == ".s" && s.2 == 0x11), "{secs:?}");
 }
@@ -8946,11 +7544,7 @@ fn linker_made_sections_stay_in_their_own_description() {
         return;
     }
     let mut t = TestDir::new();
-    t.compile(
-        "a.s",
-        ".globl _start\n.text\n_start: ret\n.data\n.quad _start\n",
-        &[],
-    );
+    t.compile("a.s", ".globl _start\n.text\n_start: ret\n.data\n.quad _start\n", &[]);
     let exe = link_ok(
         &t,
         "rela",
@@ -8966,10 +7560,7 @@ fn linker_made_sections_stay_in_their_own_description() {
     assert_eq!(index(".rela.dyn"), index(".gnu.hash") + 1, "{secs:?}");
     let rela = &secs[index(".rela.dyn")];
     assert_eq!(rela.2, 24, "{secs:?}");
-    assert_eq!(
-        [sym(&exe, "__rela_start"), sym(&exe, "__rela_end")],
-        [rela.1, rela.1 + 24]
-    );
+    assert_eq!([sym(&exe, "__rela_start"), sym(&exe, "__rela_end")], [rela.1, rela.1 + 24]);
 }
 
 /// `DATA_SEGMENT_RELRO_END(24, .)` ends the RELRO region 24 bytes into what
@@ -9001,10 +7592,7 @@ fn relro_end_leaves_its_offset_and_norelro_ignores_it() {
     assert_eq!(addr(&relro, ".data.rel.ro"), 0x401fe0);
     let norelro = link_ok(&t, "norelro", script, &["-z", "norelro"]);
     let (text, start) = (addr(&norelro, ".text"), addr(&norelro, ".data.rel.ro"));
-    assert_eq!(
-        start,
-        (text + 1).next_multiple_of(0x1000) + ((text + 1) & 0xfff)
-    );
+    assert_eq!(start, (text + 1).next_multiple_of(0x1000) + ((text + 1) & 0xfff));
     assert_eq!(sym(&norelro, "after"), start + 8);
 }
 
@@ -9032,11 +7620,7 @@ fn wrap_renames_defsym_and_script_reads() {
         if implicit {
             args.push(input.to_str().unwrap());
         }
-        let exe = if implicit {
-            t.link_ok(&args)
-        } else {
-            link_ok(&t, name, assigns, &args)
-        };
+        let exe = if implicit { t.link_ok(&args) } else { link_ok(&t, name, assigns, &args) };
         let (foo, wrapper) = (sym(&exe, "foo"), sym(&exe, "__wrap_foo"));
         assert_ne!(foo, wrapper);
         for (symbol, want) in [("a1", wrapper), ("a2", foo), ("s1", wrapper), ("s2", foo)] {
@@ -9062,11 +7646,9 @@ fn later_of_script_and_defsym_assignment_wins() {
         let script = write_file(&t, &format!("{kind}.ld"), &script);
         let script = script.to_str().unwrap();
         // Each value, and whether it counts from `_start`.
-        for (defsym, relative, value) in [
-            ("marker=0x2000", false, 0x2000),
-            ("marker=_start", true, 0),
-            ("marker=_start+1", true, 1),
-        ] {
+        for (defsym, relative, value) in
+            [("marker=0x2000", false, 0x2000), ("marker=_start", true, 0), ("marker=_start+1", true, 1)]
+        {
             let after = t.link_ok(&["-T", script, "--defsym", defsym, "--defsym", "kept=7"]);
             let want = value + if relative { sym(&after, "_start") } else { 0 };
             assert_eq!(sym(&after, "marker"), want, "{kind}: -T then {defsym}");
@@ -9088,15 +7670,11 @@ fn dynamic_is_undefined_without_a_dynamic_section() {
     if !x86_64_host() {
         return;
     }
-    let source =
-        |weak: &str| format!("{weak}.text\n.globl _start\n_start: lea _DYNAMIC(%rip), %rax\nret\n");
+    let source = |weak: &str| format!("{weak}.text\n.globl _start\n_start: lea _DYNAMIC(%rip), %rax\nret\n");
     let mut strong = TestDir::new();
     strong.compile("s.s", &source(""), &[]);
     let (_, output) = strong.link(&["-static"]);
-    assert!(
-        !output.status.success(),
-        "a strong _DYNAMIC links statically"
-    );
+    assert!(!output.status.success(), "a strong _DYNAMIC links statically");
     let stderr = String::from_utf8_lossy(&output.stderr);
     assert!(stderr.contains("_DYNAMIC"), "{stderr}");
     let pie = strong.link_ok(&["-pie"]);
@@ -9141,9 +7719,7 @@ fn insert_groups_can_own_their_anchor() {
             );
             let names: Vec<_> = section_table(&output)
                 .into_iter()
-                .filter(|section| {
-                    [".first", ".text", ".last", ".data"].contains(&section.0.as_str())
-                })
+                .filter(|section| [".first", ".text", ".last", ".data"].contains(&section.0.as_str()))
                 .map(|section| section.0)
                 .collect();
             assert_reference_snapshot(&mut expected, names, format_args!("{direction}"));
@@ -9165,10 +7741,7 @@ fn unspaced_output_section_assignment_is_a_filename() {
     let err = link_err(&t, "unspaced", script, &[]);
     assert!(err.contains("empty_start=."), "{err}");
     let spaced = link_ok(&t, "spaced", &script.replace('=', " = "), &[]);
-    let text = section_table(&spaced)
-        .into_iter()
-        .find(|section| section.0 == ".text")
-        .unwrap();
+    let text = section_table(&spaced).into_iter().find(|section| section.0 == ".text").unwrap();
     assert_eq!(sym(&spaced, "empty_start"), text.1);
     let path = write_file(&t, "lld.ld", script);
     let exe = t.path("lld-out");
@@ -9192,19 +7765,10 @@ fn adjacent_notes_share_a_header_before_address_replay() {
     let mut t = TestDir::new();
     t.compile("adjacent-notes.s", ".globl _start\n_start: ret\n.section .note.a,\"a\",@note\n.balign 4\n.long 4,4,1\n.asciz \"GNU\"\n.long 0\n.section .note.b,\"a\",@note\n.balign 4\n.long 4,4,2\n.asciz \"GNU\"\n.long 0\n", &[]);
     for descriptions in ["", ".note.a : { *(.note.a) } .note.b : { *(.note.b) }"] {
-        let script = format!(
-            "SECTIONS {{ . = 0x400000 + SIZEOF_HEADERS; {descriptions} .text : {{ *(.text) }} }}"
-        );
+        let script = format!("SECTIONS {{ . = 0x400000 + SIZEOF_HEADERS; {descriptions} .text : {{ *(.text) }} }}");
         let exe = link_ok(&t, "adjacent-notes", &script, &[]);
         let headers = readelf_ok(&["-lW"], &exe);
-        assert_eq!(
-            headers
-                .lines()
-                .filter(|line| line.trim_start().starts_with("NOTE "))
-                .count(),
-            1,
-            "{headers}"
-        );
+        assert_eq!(headers.lines().filter(|line| line.trim_start().starts_with("NOTE ")).count(), 1, "{headers}");
         let lld = t.path("ld.lld");
         if !lld.exists() {
             std::os::unix::fs::symlink(bald_test_support_base::bald_executable(), &lld).unwrap();
@@ -9220,13 +7784,7 @@ fn adjacent_notes_share_a_header_before_address_replay() {
                 .output()
                 .unwrap(),
         );
-        assert_eq!(
-            readelf_ok(&["-lW"], &exe)
-                .lines()
-                .filter(|line| line.trim_start().starts_with("NOTE "))
-                .count(),
-            1
-        );
+        assert_eq!(readelf_ok(&["-lW"], &exe).lines().filter(|line| line.trim_start().starts_with("NOTE ")).count(), 1);
     }
 }
 
@@ -9238,8 +7796,7 @@ fn synthetic_bss_hosts_keep_program_header_accounting() {
     let mut t = TestDir::new();
     t.compile("synthetic-bss.s", ".text\n.globl f\nf: .cfi_startproc\nret\n.cfi_endproc\n.bss\n.zero 8\n.section .tm_clone_table,\"aw\"\n.quad 0\n", &[]);
     for name in [".dynamic", ".eh_frame_hdr", ".got.plt"] {
-        let script =
-            format!("SECTIONS {{ {name} : {{ *({name}) *(.bss .bss.*) }} }} INSERT AFTER .data;");
+        let script = format!("SECTIONS {{ {name} : {{ *({name}) *(.bss .bss.*) }} }} INSERT AFTER .data;");
         link_ok(&t, "synthetic-bss", &script, &["-shared", "--eh-frame-hdr"]);
     }
 }
@@ -9269,11 +7826,7 @@ fn low_text_addresses_leave_headers_unmapped() {
         let (exe, result) = t.link(&[&format!("-Ttext={address}")]);
         assert_success(&result);
         assert_eq!(
-            section_table(&exe)
-                .iter()
-                .find(|s| s.0 == ".text")
-                .unwrap()
-                .1,
+            section_table(&exe).iter().find(|s| s.0 == ".text").unwrap().1,
             u64::from_str_radix(address.trim_start_matches("0x"), 16).unwrap()
         );
     }
@@ -9290,15 +7843,7 @@ fn lld_header_page_offsets_and_unmapped_header_size() {
     std::os::unix::fs::symlink(bald_test_support_base::bald_executable(), &lld).unwrap();
     for arg in ["-Ttext=0x200200", "--section-start=.data=0x200300"] {
         let exe = t.path("header-page");
-        assert_success(
-            &std::process::Command::new(&lld)
-                .arg(arg)
-                .arg(&obj)
-                .arg("-o")
-                .arg(&exe)
-                .output()
-                .unwrap(),
-        );
+        assert_success(&std::process::Command::new(&lld).arg(arg).arg(&obj).arg("-o").arg(&exe).output().unwrap());
     }
     let script = write_file(
         &t,
@@ -9307,14 +7852,7 @@ fn lld_header_page_offsets_and_unmapped_header_size() {
     );
     let exe = t.path("unmapped");
     assert_success(
-        &std::process::Command::new(&lld)
-            .arg(&obj)
-            .arg("-T")
-            .arg(script)
-            .arg("-o")
-            .arg(&exe)
-            .output()
-            .unwrap(),
+        &std::process::Command::new(&lld).arg(&obj).arg("-T").arg(script).arg("-o").arg(&exe).output().unwrap(),
     );
     assert_eq!(sym(&exe, "h"), 0x158);
 }
@@ -9325,11 +7863,7 @@ fn congruent_user_loads_cannot_remove_execute_permission() {
         return;
     }
     let mut t = TestDir::new();
-    t.compile(
-        "page-permissions.s",
-        ".globl _start\n_start: ret\n.data\n.quad 7\n",
-        &[],
-    );
+    t.compile("page-permissions.s", ".globl _start\n_start: ret\n.data\n.quad 7\n", &[]);
     for (text, data) in [("0x400000", "0x400100"), ("0x10000", "0x10800")] {
         let (_, result) = t.link(&[&format!("-Ttext={text}"), &format!("-Tdata={data}")]);
         assert!(!result.status.success());
@@ -9383,14 +7917,18 @@ mod correctness_batch;
 
 #[test]
 fn low_data_does_not_rewind_readonly_layout() {
-    if !x86_64_host() { return; }
+    if !x86_64_host() {
+        return;
+    }
     for elf32 in [false, true] {
         let mut t = TestDir::new();
         t.compile("low-data.s", OBJECT, if elf32 { &["-m32"] } else { &[] });
         for address in ["0x10", "0x100", "0x800"] {
             let placement = format!("-Tdata={address}");
             let mut args = vec!["-Ttext=0x400000", placement.as_str()];
-            if elf32 { args.extend(["-m", "elf_i386"]); }
+            if elf32 {
+                args.extend(["-m", "elf_i386"]);
+            }
             let (exe, result) = t.link(&args);
             assert_success(&result);
             let sections = section_table(&exe);
@@ -9405,17 +7943,9 @@ fn raw_images_allow_sections_on_the_same_page() {
         return;
     }
     let mut t = TestDir::new();
-    t.compile(
-        "boot.s",
-        ".globl _start\n_start: nop\n.data\n.byte 42\n",
-        &[],
-    );
+    t.compile("boot.s", ".globl _start\n_start: nop\n.data\n.byte 42\n", &[]);
     for format in ["binary", "ihex", "srec"] {
-        let (exe, result) = t.link(&[
-            &format!("--oformat={format}"),
-            "-Ttext=0x7c00",
-            "-Tdata=0x7d00",
-        ]);
+        let (exe, result) = t.link(&[&format!("--oformat={format}"), "-Ttext=0x7c00", "-Tdata=0x7d00"]);
         assert_success(&result);
         if format == "binary" {
             let bytes = std::fs::read(exe).unwrap();
@@ -9432,16 +7962,8 @@ fn large_code_end_is_after_empty_bss() {
         return;
     }
     let mut t = TestDir::new();
-    t.compile(
-        "large.s",
-        ".globl _start\n_start: ret\n.section .ltext,\"axl\",@progbits\nret\n",
-        &[],
-    );
-    for args in [
-        vec![],
-        vec!["-z", "noseparate-code"],
-        vec!["-Ttext=0x500000"],
-    ] {
+    t.compile("large.s", ".globl _start\n_start: ret\n.section .ltext,\"axl\",@progbits\nret\n", &[]);
+    for args in [vec![], vec!["-z", "noseparate-code"], vec!["-Ttext=0x500000"]] {
         let (exe, result) = t.link(&args);
         assert_success(&result);
         assert!(sym(&exe, "_end") >= sym(&exe, "__bss_start"));
@@ -9465,16 +7987,8 @@ fn empty_x86_backend_anchors_follow_statement_order() {
             &["-static"],
         );
         assert!(
-            section_table(&leading)
-                .iter()
-                .find(|s| s.0 == ".bss")
-                .unwrap()
-                .1
-                > section_table(&leading)
-                    .iter()
-                    .find(|s| s.0 == ".text")
-                    .unwrap()
-                    .1
+            section_table(&leading).iter().find(|s| s.0 == ".bss").unwrap().1
+                > section_table(&leading).iter().find(|s| s.0 == ".text").unwrap().1
         );
         let trailing = link_ok(
             &t,
@@ -9484,14 +7998,7 @@ fn empty_x86_backend_anchors_follow_statement_order() {
             ),
             &["-static"],
         );
-        assert_eq!(
-            section_table(&trailing)
-                .iter()
-                .find(|s| s.0 == ".bss")
-                .unwrap()
-                .1,
-            0x1000
-        );
+        assert_eq!(section_table(&trailing).iter().find(|s| s.0 == ".bss").unwrap().1, 0x1000);
     }
 }
 
@@ -9503,12 +8010,8 @@ fn inserted_nobits_before_data_keeps_relro() {
     let mut t = TestDir::new();
     t.compile("relro.s", ".globl _start\n_start: ret\n.section .data.rel.ro,\"aw\"\n.quad _start\n.data\n.quad 1\n.section .mybs,\"aw\",@nobits\n.zero 8\n", &[]);
     for anchor in [".eh_frame", ".gcc_except_table"] {
-        let exe = link_ok(
-            &t,
-            "relro",
-            &format!("SECTIONS {{ .ins : {{ *(.mybs) }} }} INSERT AFTER {anchor};"),
-            &["-pie"],
-        );
+        let exe =
+            link_ok(&t, "relro", &format!("SECTIONS {{ .ins : {{ *(.mybs) }} }} INSERT AFTER {anchor};"), &["-pie"]);
         assert!(readelf_ok(&["-lW"], &exe).contains("GNU_RELRO"));
     }
 }
@@ -9534,11 +8037,7 @@ fn evaluated_header_size_arms_control_header_mapping() {
             ),
             &[],
         );
-        assert_eq!(
-            readelf_ok(&["-lW"], &exe).contains("0x0000000000fff000"),
-            loaded,
-            "{expr}"
-        );
+        assert_eq!(readelf_ok(&["-lW"], &exe).contains("0x0000000000fff000"), loaded, "{expr}");
     }
 }
 
@@ -9548,20 +8047,16 @@ fn unpaged_explicit_sections_keep_kernel_mappings_and_sparse_gaps() {
         return;
     }
     let mut t = TestDir::new();
-    t.compile("unpaged.s", ".globl _start\n_start: mov value(%rip),%edi\nmov $60,%eax\nsyscall\n.data\nvalue: .long 7\n.bss\n.zero 8\n", &[]);
+    t.compile(
+        "unpaged.s",
+        ".globl _start\n_start: mov value(%rip),%edi\nmov $60,%eax\nsyscall\n.data\nvalue: .long 7\n.bss\n.zero 8\n",
+        &[],
+    );
     for magic in ["-n", "-N"] {
-        for placement in [
-            "-Tdata=0x401100",
-            "-Tbss=0x401100",
-            "-Tdata=0x800000",
-            "-Tdata=0x400088",
-        ] {
+        for placement in ["-Tdata=0x401100", "-Tbss=0x401100", "-Tdata=0x800000", "-Tdata=0x400088"] {
             let (exe, result) = t.link(&[magic, placement]);
             assert_success(&result);
-            assert_eq!(
-                std::process::Command::new(&exe).status().unwrap().code(),
-                Some(7)
-            );
+            assert_eq!(std::process::Command::new(&exe).status().unwrap().code(), Some(7));
             assert!(std::fs::metadata(exe).unwrap().len() < 0x10000);
         }
         let (_, result) = t.link(&[magic, "-Tdata=0x10"]);
@@ -9593,13 +8088,7 @@ fn gc_empty_x86_data_uses_the_default_script_cursor() {
         assert_success(&result);
         let reference = t.path("reference");
         assert_success(
-            &std::process::Command::new(ld)
-                .args(&args)
-                .arg(&object)
-                .arg("-o")
-                .arg(&reference)
-                .output()
-                .unwrap(),
+            &std::process::Command::new(ld).args(&args).arg(&object).arg("-o").arg(&reference).output().unwrap(),
         );
         for name in ["_edata", "__bss_start", "_end"] {
             assert_eq!(sym(&exe, name), sym(&reference, name), "{args:?} {name}");
@@ -9610,28 +8099,12 @@ fn gc_empty_x86_data_uses_the_default_script_cursor() {
 #[test]
 fn gc_empty_cross_target_data_uses_its_emulation_cursor() {
     let clang = std::env::var("BALD_TEST_CLANG").unwrap_or_else(|_| "clang".into());
-    if !std::process::Command::new(&clang)
-        .arg("--version")
-        .output()
-        .is_ok_and(|r| r.status.success())
-    {
+    if !std::process::Command::new(&clang).arg("--version").output().is_ok_and(|r| r.status.success()) {
         return;
     }
     for (target, emulation, instruction, nmagic, separate) in [
-        (
-            "aarch64-linux-gnu",
-            "aarch64linux",
-            "adrp x0,k",
-            0x410088,
-            0x430008,
-        ),
-        (
-            "riscv64-linux-gnu",
-            "elf64lriscv",
-            "lui a0,%hi(k)",
-            0x110c0,
-            0x13008,
-        ),
+        ("aarch64-linux-gnu", "aarch64linux", "adrp x0,k", 0x410088, 0x430008),
+        ("riscv64-linux-gnu", "elf64lriscv", "lui a0,%hi(k)", 0x110c0, 0x13008),
     ] {
         let mut t = TestDir::new();
         let option = if target.starts_with("riscv") { ".option norvc\n" } else { "" };
@@ -9653,10 +8126,7 @@ fn gc_empty_cross_target_data_uses_its_emulation_cursor() {
                 .unwrap(),
         );
         t.objects.push(object);
-        for (mode, expected) in [
-            (vec!["-n"], nmagic),
-            (vec!["-z", "separate-code"], separate),
-        ] {
+        for (mode, expected) in [(vec!["-n"], nmagic), (vec!["-z", "separate-code"], separate)] {
             let mut args = vec!["-m", emulation, "--gc-sections"];
             args.extend(mode);
             let (exe, result) = t.link(&args);
@@ -9675,20 +8145,32 @@ fn gc_empty_cross_target_data_uses_its_emulation_cursor() {
 
 #[test]
 fn byte_commands_only_load_headers_for_evaluated_size_operands() {
-    if !x86_64_host() { return; }
+    if !x86_64_host() {
+        return;
+    }
     let mut t = TestDir::new();
     t.compile("header-data.s", OBJECT, &[]);
     for (expr, loaded) in [("0 ? SIZEOF_HEADERS : 1", false), ("1 ? SIZEOF_HEADERS : 0", true)] {
-        let exe = link_ok(&t, "header-data", &format!("SECTIONS {{ . = 0x1000000; .text : {{ *(.text) }} .rodata : {{ *(.rodata) }} .data : {{ QUAD({expr}) *(.data) }} .bss : {{ *(.bss) }} }}"), &[]);
+        let exe = link_ok(
+            &t,
+            "header-data",
+            &format!(
+                "SECTIONS {{ . = 0x1000000; .text : {{ *(.text) }} .rodata : {{ *(.rodata) }} .data : {{ QUAD({expr}) *(.data) }} .bss : {{ *(.bss) }} }}"
+            ),
+            &[],
+        );
         assert_eq!(readelf_ok(&["-lW"], &exe).contains("0x0000000000fff000"), loaded);
     }
 }
 
 #[test]
 fn real_plt_slots_remain_writable_for_lazy_binding() {
-    if !x86_64_host() { return; }
+    if !x86_64_host() {
+        return;
+    }
     let mut t = TestDir::new();
-    let obj = t.compile("lazy.c", "#include <stdio.h>\nint main(void) { puts(\"lazy\"); puts(\"lazy\"); return 0; }\n", &[]);
+    let obj =
+        t.compile("lazy.c", "#include <stdio.h>\nint main(void) { puts(\"lazy\"); puts(\"lazy\"); return 0; }\n", &[]);
     let exe = t.path("lazy");
     assert_success(&driver(&t, "cc").arg(obj).arg("-Wl,-z,lazy").arg("-o").arg(&exe).output().unwrap());
     let result = std::process::Command::new(exe).output().unwrap();
@@ -9698,7 +8180,9 @@ fn real_plt_slots_remain_writable_for_lazy_binding() {
 
 #[test]
 fn large_code_empty_bss_bounds_run_in_both_personalities() {
-    if !x86_64_host() { return; }
+    if !x86_64_host() {
+        return;
+    }
     let mut t = TestDir::new();
     let object = t.compile("large-clear.s", ".globl _start\n_start: lea __bss_start(%rip),%rdi\nlea _end(%rip),%rcx\nsub %rdi,%rcx\nxor %eax,%eax\nrep stosb\nmov $60,%eax\nxor %edi,%edi\nsyscall\n.section .ltext,\"axl\",@progbits\nret\n", &[]);
     let (gnu, result) = t.link(&[]);
@@ -9713,7 +8197,9 @@ fn large_code_empty_bss_bounds_run_in_both_personalities() {
 
 #[test]
 fn gnu_provide_ordered_retries_follow_expression_activation() {
-    if !x86_64_host() { return; }
+    if !x86_64_host() {
+        return;
+    }
     let mut t = TestDir::new();
     t.compile("a.s", ".text\n.globl _start\n_start: ret\n.data\n.quad p\n", &[]);
     for (index, body, expected) in [
@@ -9721,26 +8207,57 @@ fn gnu_provide_ordered_retries_follow_expression_activation() {
         (1, "PROVIDE(q = 5); PROVIDE(p = q + 1); x = p; PROVIDE(q = 7);", 8),
     ] {
         // The object is after -T; its reference becomes visible on final passes.
-        let exe = link_ok(&t, &format!("retry{index}"),
-            &format!("SECTIONS {{ . = 0x10000; .text : {{ *(.text) }} .data : {{ *(.data) }} {body} }}"), &[]);
+        let exe = link_ok(
+            &t,
+            &format!("retry{index}"),
+            &format!("SECTIONS {{ . = 0x10000; .text : {{ *(.text) }} .data : {{ *(.data) }} {body} }}"),
+            &[],
+        );
         assert_eq!(sym(&exe, "p"), expected);
         assert_eq!(sym(&exe, "x"), expected);
-        if index == 0 { assert_eq!(sym(&exe, "observed"), 1); }
+        if index == 0 {
+            assert_eq!(sym(&exe, "observed"), 1);
+        }
     }
-    let exe = link_ok(&t, "forced_retry", "SECTIONS { .text : { *(.text) } .data : { *(.data) } PROVIDE(p = 16); x = p; p = 5; }", &["--undefined=p"]);
+    let exe = link_ok(
+        &t,
+        "forced_retry",
+        "SECTIONS { .text : { *(.text) } .data : { *(.data) } PROVIDE(p = 16); x = p; p = 5; }",
+        &["--undefined=p"],
+    );
     assert_eq!(sym(&exe, "x"), 16);
-    let exe = link_ok(&t, "section_retry", "SECTIONS { .text : { *(.text) } .data : { *(.data) } .tab : { tab_start = .; PROVIDE(p = 16); QUAD(p) PROVIDE(p = 32); } }", &[]);
+    let exe = link_ok(
+        &t,
+        "section_retry",
+        "SECTIONS { .text : { *(.text) } .data : { *(.data) } .tab : { tab_start = .; PROVIDE(p = 16); QUAD(p) PROVIDE(p = 32); } }",
+        &[],
+    );
     assert_eq!(sym(&exe, "p"), sym(&exe, "tab_start") + 16);
     assert_eq!(contents(&exe, ".tab"), sym(&exe, "p").to_le_bytes());
     let mut t = TestDir::new();
     t.compile("a.s", OBJECT, &[]);
-    let exe = link_ok(&t, "nested_retry", "SECTIONS { .text : { *(.text) } PROVIDE(p = 16); PROVIDE(x = p); PROVIDE(p = 32); y = x; }", &[]);
+    let exe = link_ok(
+        &t,
+        "nested_retry",
+        "SECTIONS { .text : { *(.text) } PROVIDE(p = 16); PROVIDE(x = p); PROVIDE(p = 32); y = x; }",
+        &[],
+    );
     assert_eq!((sym(&exe, "p"), sym(&exe, "x"), sym(&exe, "y")), (32, 32, 32));
-    let exe = link_ok(&t, "phdr_retry", "PHDRS { load PT_LOAD AT(p); } SECTIONS { .text : { *(.text) } :load PROVIDE(p = 16); PROVIDE(p = 32); }", &[]);
+    let exe = link_ok(
+        &t,
+        "phdr_retry",
+        "PHDRS { load PT_LOAD AT(p); } SECTIONS { .text : { *(.text) } :load PROVIDE(p = 16); PROVIDE(p = 32); }",
+        &[],
+    );
     assert_eq!(sym(&exe, "p"), 16);
     let mut t = TestDir::new();
     t.compile("a.s", ".text\n.globl _start,__wrap_foo\n_start: call foo\nret\n__wrap_foo: ret\n", &[]);
-    let exe = link_ok(&t, "wrapped_retry", "SECTIONS { .text : { *(.text) } PROVIDE(foo = 16); PROVIDE(x = __real_foo); PROVIDE(foo = 32); y = x; }", &["--wrap=foo"]);
+    let exe = link_ok(
+        &t,
+        "wrapped_retry",
+        "SECTIONS { .text : { *(.text) } PROVIDE(foo = 16); PROVIDE(x = __real_foo); PROVIDE(foo = 32); y = x; }",
+        &["--wrap=foo"],
+    );
     assert_eq!((sym(&exe, "foo"), sym(&exe, "x"), sym(&exe, "y")), (32, 32, 32));
     let mut library = TestDir::new();
     library.compile("u.s", ".data\n.quad p\n", &[]);
@@ -9748,6 +8265,11 @@ fn gnu_provide_ordered_retries_follow_expression_activation() {
     assert_success(&output);
     let mut t = TestDir::new();
     t.compile("a.s", OBJECT, &[]);
-    let exe = link_ok(&t, "library_retry", "SECTIONS { . = 0x400000; .text : { *(.text) } .data : { *(.data) } PROVIDE(p = 16); PROVIDE(p = 32); }", &[dso.to_str().unwrap()]);
+    let exe = link_ok(
+        &t,
+        "library_retry",
+        "SECTIONS { . = 0x400000; .text : { *(.text) } .data : { *(.data) } PROVIDE(p = 16); PROVIDE(p = 32); }",
+        &[dso.to_str().unwrap()],
+    );
     assert_eq!(sym(&exe, "p"), 16);
 }

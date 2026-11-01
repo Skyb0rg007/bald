@@ -3,12 +3,9 @@ use bald_coff::CoffObject;
 
 #[test]
 fn legacy_debug_is_metadata_even_when_dwarf_is_retained() {
-    for (name, ignored) in [
-        (b".debug".as_slice(), true),
-        (b".debugme", false),
-        (b".debugX", false),
-        (b".debug$S", true),
-    ] {
+    for (name, ignored) in
+        [(b".debug".as_slice(), true), (b".debugme", false), (b".debugX", false), (b".debug$S", true)]
+    {
         let mut bytes = vec![0u8; 68];
         bytes[..2].copy_from_slice(&0x8664u16.to_le_bytes());
         bytes[2..4].copy_from_slice(&1u16.to_le_bytes());

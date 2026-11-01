@@ -17,12 +17,7 @@ pub fn prove(cache: CacheRead<'_>, plan: &mut FastPatchPlan, tree: &Tree<'_>) ->
             return None;
         }
         let mut seen = BTreeSet::new();
-        for tail in plan
-            .output
-            .files
-            .iter()
-            .flat_map(|file| &file.protected_tails)
-        {
+        for tail in plan.output.files.iter().flat_map(|file| &file.protected_tails) {
             if !seen.insert(tail.offset) {
                 return None;
             }
@@ -41,9 +36,7 @@ pub fn prove(cache: CacheRead<'_>, plan: &mut FastPatchPlan, tree: &Tree<'_>) ->
             let end = tail.offset.checked_add(tail.capacity)?;
             let mut words = BTreeMap::new();
             for &slot in &section.reserved {
-                if words.insert(slot, 0).is_some()
-                    || words.insert(slot.checked_add(4)?, 0).is_some()
-                {
+                if words.insert(slot, 0).is_some() || words.insert(slot.checked_add(4)?, 0).is_some() {
                     return None;
                 }
             }
@@ -54,10 +47,7 @@ pub fn prove(cache: CacheRead<'_>, plan: &mut FastPatchPlan, tree: &Tree<'_>) ->
                 }
                 if let Some(stub) = rewrite.stub {
                     crate::patch::verify_stub(&image, &section, rewrite)?;
-                    if stubs
-                        .insert(stub, (section.offset, rewrite.offset))
-                        .is_some()
-                    {
+                    if stubs.insert(stub, (section.offset, rewrite.offset)).is_some() {
                         return None;
                     }
                     *words.get_mut(&stub)? = rewrite.original;

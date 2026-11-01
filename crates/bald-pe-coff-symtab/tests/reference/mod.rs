@@ -7,8 +7,7 @@
 //! run time, to their first 8 bytes.
 
 use bald_coff_types::{
-    IMAGE_SCN_MEM_DISCARDABLE, IMAGE_SYM_CLASS_EXTERNAL, IMAGE_SYM_CLASS_STATIC,
-    IMAGE_SYM_CLASS_WEAK_EXTERNAL,
+    IMAGE_SCN_MEM_DISCARDABLE, IMAGE_SYM_CLASS_EXTERNAL, IMAGE_SYM_CLASS_STATIC, IMAGE_SYM_CLASS_WEAK_EXTERNAL,
 };
 use bald_pe_write_plan::Def;
 use bald_pe_write_types::OutputSectionId;
@@ -28,11 +27,7 @@ struct Table<'a> {
 
 impl Table<'_> {
     fn push(&mut self, name: &[u8], value: u64, section: i16, kind: u16, class: u8) {
-        if self
-            .retain
-            .as_ref()
-            .is_some_and(|keep| !keep.contains(name))
-        {
+        if self.retain.as_ref().is_some_and(|keep| !keep.contains(name)) {
             return;
         }
         let mut record = [0u8; 18];
@@ -73,12 +68,7 @@ pub fn append(file: &mut Vec<u8>, inputs: &Inputs<'_>, warnings: &mut Vec<String
     if inputs.symbols {
         symbols(inputs, &mut table);
     }
-    let Table {
-        records,
-        mut strings,
-        count,
-        ..
-    } = table;
+    let Table { records, mut strings, count, .. } = table;
     let long_names: Vec<usize> = (0..inputs.order.len())
         .filter(|&k| {
             let out = &inputs.outsecs[inputs.order[k].index()];
@@ -149,27 +139,19 @@ fn symbols(inputs: &Inputs<'_>, table: &mut Table<'_>) {
             // Section symbols, labels and compiler temporaries start with
             // `.` or `$`. Auxiliary records are not copied.
             if symbol.section_number <= 0
-                || !(class == IMAGE_SYM_CLASS_EXTERNAL
-                    || class == IMAGE_SYM_CLASS_STATIC && !inputs.discard_locals)
+                || !(class == IMAGE_SYM_CLASS_EXTERNAL || class == IMAGE_SYM_CLASS_STATIC && !inputs.discard_locals)
             {
                 continue;
             }
             let name = object.symbol_name(symbol);
             let rva = inputs.local_rvas[oi][at];
-            if name.is_empty()
-                || name.starts_with(b".")
-                || name.starts_with(b"$")
-                || rva == u64::MAX
-            {
+            if name.is_empty() || name.starts_with(b".") || name.starts_with(b"$") || rva == u64::MAX {
                 continue;
             }
             // An external definition resolution passed over (a duplicate,
             // or one the linker's own replaced) is not the symbol.
             if class == IMAGE_SYM_CLASS_EXTERNAL
-                && !inputs
-                    .definitions
-                    .get(name)
-                    .is_some_and(|definition| definition.is_source(oi, at))
+                && !inputs.definitions.get(name).is_some_and(|definition| definition.is_source(oi, at))
             {
                 continue;
             }
@@ -194,8 +176,7 @@ fn symbols(inputs: &Inputs<'_>, table: &mut Table<'_>) {
                     // References, weak ones, and absolute definitions,
                     // which resolve to the linker's values.
                     .filter(|symbol| {
-                        symbol.section_number <= 0
-                            && symbol.storage_class == IMAGE_SYM_CLASS_EXTERNAL
+                        symbol.section_number <= 0 && symbol.storage_class == IMAGE_SYM_CLASS_EXTERNAL
                             || symbol.storage_class == IMAGE_SYM_CLASS_WEAK_EXTERNAL
                     })
                     .map(|symbol| object.symbol_name(symbol))
@@ -205,12 +186,7 @@ fn symbols(inputs: &Inputs<'_>, table: &mut Table<'_>) {
     let mut linker: Vec<(Vec<u8>, u64, i16, u16)> = Vec::new();
     let mut place = |name: Vec<u8>, rva: u64, out: Option<OutputSectionId>, kind: u16| {
         let in_out = out
-            .map(|id| {
-                (
-                    inputs.outsecs[id.index()].rva,
-                    inputs.section_numbers[id.index()] as i16,
-                )
-            })
+            .map(|id| (inputs.outsecs[id.index()].rva, inputs.section_numbers[id.index()] as i16))
             .filter(|&(_, number)| number != 0);
         if let Some((base, number)) = in_out.or_else(|| section_at(inputs, rva)) {
             linker.push((name, rva - base, number, kind));

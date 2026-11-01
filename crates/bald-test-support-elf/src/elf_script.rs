@@ -69,11 +69,7 @@ SECTIONS
 
 /// Section (address, size) by name, from readelf's section table.
 pub fn section_table(exe: &Path) -> Vec<(String, u64, u64)> {
-    let out = Command::new(readelf())
-        .args(["-SW"])
-        .arg(exe)
-        .output()
-        .unwrap();
+    let out = Command::new(readelf()).args(["-SW"]).arg(exe).output().unwrap();
     assert!(out.status.success(), "readelf rejected {}", exe.display());
     String::from_utf8_lossy(&out.stdout)
         .lines()
@@ -82,11 +78,7 @@ pub fn section_table(exe: &Path) -> Vec<(String, u64, u64)> {
             let (_, rest) = l.split_once(']')?;
             let f: Vec<&str> = rest.split_whitespace().collect();
             let (name, addr, size) = (f.first()?, f.get(2)?, f.get(4)?);
-            Some((
-                name.to_string(),
-                u64::from_str_radix(addr, 16).ok()?,
-                u64::from_str_radix(size, 16).ok()?,
-            ))
+            Some((name.to_string(), u64::from_str_radix(addr, 16).ok()?, u64::from_str_radix(size, 16).ok()?))
         })
         .collect()
 }
@@ -106,14 +98,8 @@ pub fn system_ld() -> Option<&'static str> {
     PICK.get_or_init(|| {
         let configured = std::env::var("BALD_REFERENCE_GNU_LD").ok();
         let program = configured.as_deref().unwrap_or("ld");
-        let ready = Command::new(program)
-            .arg("--version")
-            .output()
-            .is_ok_and(|output| output.status.success());
-        assert!(
-            configured.is_none() || ready,
-            "BALD_REFERENCE_GNU_LD={program} is not executable"
-        );
+        let ready = Command::new(program).arg("--version").output().is_ok_and(|output| output.status.success());
+        assert!(configured.is_none() || ready, "BALD_REFERENCE_GNU_LD={program} is not executable");
         ready.then(|| program.to_owned())
     })
     .as_deref()
@@ -196,9 +182,7 @@ pub fn verify_emitted_relocs(exe: &Path) -> (usize, Vec<String>) {
     };
     let bytes = std::fs::read(exe).unwrap();
     let at = |addr: u64, n: usize| -> Option<i64> {
-        let (a, off, _) = *secs
-            .iter()
-            .find(|&&(a, _, s)| a != 0 && a <= addr && addr < a + s)?;
+        let (a, off, _) = *secs.iter().find(|&&(a, _, s)| a != 0 && a <= addr && addr < a + s)?;
         let o = (off + (addr - a)) as usize;
         let raw = bytes.get(o..o + n)?;
         let mut v = [0u8; 8];
@@ -232,9 +216,7 @@ pub fn verify_emitted_relocs(exe: &Path) -> (usize, Vec<String>) {
         let Some(got) = at(site, n) else { continue };
         checked += 1;
         if got != want {
-            bad.push(format!(
-                "{site:#x} {kind}: stored {got:#x}, record says {want:#x}"
-            ));
+            bad.push(format!("{site:#x} {kind}: stored {got:#x}, record says {want:#x}"));
         }
     }
     (checked, bad)

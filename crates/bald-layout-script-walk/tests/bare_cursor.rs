@@ -9,47 +9,23 @@ fn duplicate_bodies_observe_the_sizing_cursor_and_keep_the_actual_owner() {
     for (program, expected) in [
         (".data : { target = .; *(.data) } after = .;", 0x404010),
         (".data : { target = .; } after = .;", 0x404010),
-        (
-            ".data : { alias = .; target = alias; } after = .;",
-            0x404010,
-        ),
+        (".data : { alias = .; target = alias; } after = .;", 0x404010),
         (".data : { target = 7; } after = .;", 0x404017),
         ("before = .; .data : { target = .; } after = .;", 0),
-        (
-            ".text : { *(.text) } .data ALIGN(0x1000) : { target = .; } after = .;",
-            0,
-        ),
-        (
-            ".text : { alias = .; *(.text) } .data ALIGN(0x1000) : { target = .; } after = .;",
-            0x405000,
-        ),
+        (".text : { *(.text) } .data ALIGN(0x1000) : { target = .; } after = .;", 0),
+        (".text : { alias = .; *(.text) } .data ALIGN(0x1000) : { target = .; } after = .;", 0x405000),
         (".data : { target = .; } . = 0x500000; after = .;", 0x404010),
         (".extra : { target = .; }", 0x404010),
         (".marker 0x404010 : { target = .; }", 0x404010),
     ] {
-        let mut script = bald_script_parse::parse(&format!("SECTIONS {{ {program} }}"))
-            .unwrap()
-            .sections
-            .unwrap();
+        let mut script = bald_script_parse::parse(&format!("SECTIONS {{ {program} }}")).unwrap().sections.unwrap();
         script.default_precedes = true;
         let mut outputs = OutSecs::default();
         let mut order = Vec::new();
         for (name, flags, kind, address, size) in [
             (b".text".as_slice(), SHF_ALLOC, SHT_PROGBITS, 0x401000, 12),
-            (
-                b".data".as_slice(),
-                SHF_ALLOC | SHF_WRITE,
-                SHT_PROGBITS,
-                0x402000,
-                4,
-            ),
-            (
-                b".bss".as_slice(),
-                SHF_ALLOC | SHF_WRITE,
-                SHT_NOBITS,
-                0x402004,
-                8,
-            ),
+            (b".data".as_slice(), SHF_ALLOC | SHF_WRITE, SHT_PROGBITS, 0x402000, 4),
+            (b".bss".as_slice(), SHF_ALLOC | SHF_WRITE, SHT_NOBITS, 0x402004, 8),
         ] {
             let id = outputs.add_unique(name, flags, kind);
             outputs.secs[id].addr = address;
@@ -109,11 +85,7 @@ fn duplicate_bodies_observe_the_sizing_cursor_and_keep_the_actual_owner() {
             | SymbolSection::DotIn(owner) => Some(owner),
             SymbolSection::Absolute | SymbolSection::Dot => None,
         };
-        assert_eq!(
-            actual_owner,
-            Some(&SectionRef::Output(owner.index() as u32)),
-            "{program}"
-        );
+        assert_eq!(actual_owner, Some(&SectionRef::Output(owner.index() as u32)), "{program}");
         if program.starts_with("before") {
             assert_eq!(pass.symbols[b"before".as_slice()], 0x402010);
         }

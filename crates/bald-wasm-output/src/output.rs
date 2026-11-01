@@ -40,12 +40,7 @@ pub fn temporary_for(output: &Path) -> Result<tempfile::NamedTempFile> {
     if bald_special_output::is_special(output) {
         return temporary(&std::env::temp_dir());
     }
-    temporary(
-        output
-            .parent()
-            .filter(|p| !p.as_os_str().is_empty())
-            .unwrap_or(Path::new(".")),
-    )
+    temporary(output.parent().filter(|p| !p.as_os_str().is_empty()).unwrap_or(Path::new(".")))
 }
 
 /// A temporary output in `parent`, created like the ELF outputs and
@@ -59,9 +54,7 @@ pub fn temporary(parent: &Path) -> Result<tempfile::NamedTempFile> {
     };
     #[cfg(not(unix))]
     let builder = &mut builder;
-    builder
-        .tempfile_in(parent)
-        .map_err(|error| io_lit(error, "creating WebAssembly output"))
+    builder.tempfile_in(parent).map_err(|error| io_lit(error, "creating WebAssembly output"))
 }
 
 /// Rename a finished temporary output to `path` without renaming over the
@@ -88,10 +81,6 @@ pub struct Linked {
 
 impl Linked {
     pub fn new(bytes: Vec<u8>) -> Self {
-        Self {
-            bytes,
-            staged: None,
-            placed: None,
-        }
+        Self { bytes, staged: None, placed: None }
     }
 }

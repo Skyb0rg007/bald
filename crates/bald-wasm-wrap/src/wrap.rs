@@ -10,11 +10,7 @@ use hashbrown::HashSet;
 /// The names that the effective wraps reference, as wasm-ld adds them. A
 /// reference to `__real_` extracts nothing: wasm-ld resolves it to the
 /// wrapped symbol only as the inputs already have it (see [`apply`]).
-pub fn needed(
-    wrapped: &[String],
-    names: &mut crate::names::Names<'_>,
-    needed: &mut HashSet<usize>,
-) {
+pub fn needed(wrapped: &[String], names: &mut crate::names::Names<'_>, needed: &mut HashSet<usize>) {
     for name in wrapped {
         needed.insert(names.intern(&format!("__wrap_{name}")));
     }
@@ -66,12 +62,7 @@ impl Wraps {
         };
         self.stage += 1;
         let added = (name.strip_prefix("__real_")).or_else(|| name.strip_prefix("__wrap_"));
-        if present(name)
-            || self
-                .wrapped
-                .iter()
-                .any(|earlier| added == Some(earlier.as_str()))
-        {
+        if present(name) || self.wrapped.iter().any(|earlier| added == Some(earlier.as_str())) {
             self.wrapped.push(name.clone());
         }
         true
@@ -80,8 +71,7 @@ impl Wraps {
 
 /// Whether an active object references or defines `name`.
 pub fn in_objects(objects: &[Object], active: &[bool], name: &str) -> bool {
-    (objects.iter().zip(active))
-        .any(|(o, &active)| active && o.symbols.iter().any(|s| !s.local() && s.name == name))
+    (objects.iter().zip(active)).any(|(o, &active)| active && o.symbols.iter().any(|s| !s.local() && s.name == name))
 }
 
 /// The name of the object that stands in for a missing wrapper; nothing
@@ -92,9 +82,7 @@ pub fn is_missing_wrapper(object: &Object) -> bool {
 }
 
 pub fn output_name<'a>(opts: &Options, name: &'a str) -> &'a str {
-    name.strip_prefix("__real_")
-        .filter(|n| opts.wrap.contains(*n))
-        .unwrap_or(name)
+    name.strip_prefix("__real_").filter(|n| opts.wrap.contains(*n)).unwrap_or(name)
 }
 /// Preserve explicit import fields while undoing internal wrap aliases.
 pub fn import_spelling<'a>(
@@ -106,11 +94,7 @@ pub fn import_spelling<'a>(
 }
 
 pub fn export_name(opts: &Options, name: &str) -> String {
-    if opts.wrap.contains(name) {
-        format!("__wrap_{name}")
-    } else {
-        output_name(opts, name).into()
-    }
+    if opts.wrap.contains(name) { format!("__wrap_{name}") } else { output_name(opts, name).into() }
 }
 
 fn find_global(objects: &[Object], active: &[bool], name: &str) -> Option<Ref> {
@@ -118,12 +102,7 @@ fn find_global(objects: &[Object], active: &[bool], name: &str) -> Option<Ref> {
         .iter()
         .enumerate()
         .filter(|(i, _)| active[*i])
-        .find_map(|(oi, o)| {
-            o.symbols
-                .iter()
-                .position(|s| !s.local() && s.name == name)
-                .map(|si| (oi, si))
-        })
+        .find_map(|(oi, o)| o.symbols.iter().position(|s| !s.local() && s.name == name).map(|si| (oi, si)))
 }
 
 pub fn apply<'a>(
@@ -137,15 +116,8 @@ pub fn apply<'a>(
     // wrapping: with --wrap=foo --wrap=__wrap_foo, foo still reaches the
     // __wrap_foo definition, and only __wrap_foo's own references move on.
     let mut wrapped = Vec::new();
-    for name in opts
-        .wrap_order
-        .iter()
-        .filter(|name| opts.wrap.contains(*name))
-    {
-        let original = defs
-            .get(name.as_str())
-            .copied()
-            .or_else(|| find_global(objects, active, name));
+    for name in opts.wrap_order.iter().filter(|name| opts.wrap.contains(*name)) {
+        let original = defs.get(name.as_str()).copied().or_else(|| find_global(objects, active, name));
         let Some(original) = original else {
             // Only an archive member nothing extracted has the wrapped
             // symbol. wasm-ld then resolves __real_ to that lazy symbol and
@@ -153,8 +125,7 @@ pub fn apply<'a>(
             // as to a missing weak function.
             let real = format!("__real_{name}");
             let final_link = !opts.relocatable;
-            for (object, _) in (objects.iter_mut().zip(&*active)).filter(|(_, a)| **a && final_link)
-            {
+            for (object, _) in (objects.iter_mut().zip(&*active)).filter(|(_, a)| **a && final_link) {
                 for s in &mut object.symbols {
                     if s.kind == 0 && s.undefined() && !s.local() && s.name == real {
                         s.flags |= 1;
@@ -163,15 +134,9 @@ pub fn apply<'a>(
             }
             continue;
         };
-        ensure!(
-            objects[original.0].symbols[original.1].kind == 0,
-            "--wrap requires a function symbol: {name}"
-        );
+        ensure!(objects[original.0].symbols[original.1].kind == 0, "--wrap requires a function symbol: {name}");
         let wrapper = format!("__wrap_{name}");
-        let target = defs
-            .get(wrapper.as_str())
-            .copied()
-            .or_else(|| find_global(objects, active, &wrapper));
+        let target = defs.get(wrapper.as_str()).copied().or_else(|| find_global(objects, active, &wrapper));
         wrapped.push((name, original, wrapper, target));
     }
     let mut renames = hashbrown::HashMap::new();
@@ -202,17 +167,11 @@ pub fn apply<'a>(
             blob(&mut p, &symbols);
             section(&mut bytes, 0, &p);
             let index = objects.len();
-            objects.push(crate::parse::parse(
-                format!("{MISSING_WRAPPER}{name}>"),
-                storage.retain(bytes),
-            )?);
+            objects.push(crate::parse::parse(format!("{MISSING_WRAPPER}{name}>"), storage.retain(bytes))?);
             active.push(true);
             (index, 0)
         };
-        ensure!(
-            objects[target.0].symbols[target.1].kind == 0,
-            "wrapper is not a function: {wrapper}"
-        );
+        ensure!(objects[target.0].symbols[target.1].kind == 0, "wrapper is not a function: {wrapper}");
         let real = storage.retain(format!("__real_{name}")).as_str();
         let wrapper = storage.retain(wrapper).as_str();
         let mut alias = objects[original.0].symbols[original.1].clone();

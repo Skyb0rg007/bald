@@ -9,12 +9,7 @@ pub(crate) fn resolve(dylib: &mut MachoDylib, edges: &mut [String], ranges: &[Ra
         let (kept, external) = bald_macho_tbd_policy::graph::reachable(
             &dylib.install_name,
             dylib.inlined.len(),
-            |name| {
-                dylib
-                    .inlined
-                    .iter()
-                    .position(|library| library.install_name == name)
-            },
+            |name| dylib.inlined.iter().position(|library| library.install_name == name),
             edges,
             ranges,
             pending,

@@ -17,25 +17,13 @@ fn compile(dir: &Path, wide: bool, name: &str, source: &str, c: bool) {
 }
 fn link(dir: &Path, fresh: bool, partial: bool) -> String {
     let mut command = Command::new(env!("CARGO_BIN_EXE_bald"));
-    command.current_dir(dir).args([
-        "--wasm",
-        "--threads=1",
-        "--incremental",
-        "--stats",
-        "--no-entry",
-        "--export=run",
-    ]);
+    command.current_dir(dir).args(["--wasm", "--threads=1", "--incremental", "--stats", "--no-entry", "--export=run"]);
     if partial {
         command.arg("-r");
     }
     checked(
         command
-            .args([
-                "fixed.o",
-                "edit.o",
-                "-o",
-                if fresh { "scratch/out" } else { "out" },
-            ])
+            .args(["fixed.o", "edit.o", "-o", if fresh { "scratch/out" } else { "out" }])
             .env("BALD_CACHE", cache(dir, fresh)),
     )
 }
@@ -43,27 +31,12 @@ fn data_geometry(wide: bool, partial: bool) {
     let temp = tempfile::tempdir().unwrap();
     let dir = temp.path();
     std::fs::create_dir(dir.join("scratch")).unwrap();
-    compile(
-        dir,
-        wide,
-        "fixed",
-        "extern int values[]; int run(void){return values[0];}",
-        true,
-    );
+    compile(dir, wide, "fixed", "extern int values[]; int run(void){return values[0];}", true);
     for size in [2, 32, 64, 2] {
-        compile(
-            dir,
-            wide,
-            "edit",
-            &format!("int values[{size}]={{7,9}};"),
-            true,
-        );
+        compile(dir, wide, "edit", &format!("int values[{size}]={{7,9}};"), true);
         link(dir, false, partial);
         link(dir, true, partial);
-        assert_eq!(
-            std::fs::read(dir.join("out")).unwrap(),
-            std::fs::read(dir.join("scratch/out")).unwrap()
-        );
+        assert_eq!(std::fs::read(dir.join("out")).unwrap(), std::fs::read(dir.join("scratch/out")).unwrap());
     }
 }
 #[test]
@@ -86,21 +59,9 @@ fn relocated_edges(wide: bool) {
     let temp = tempfile::tempdir().unwrap();
     let dir = temp.path();
     std::fs::create_dir(dir.join("scratch")).unwrap();
-    compile(
-        dir,
-        wide,
-        "fixed",
-        "int target(void){return 7;} int spare(void){return 9;}",
-        true,
-    );
-    for (step, (padding, target)) in [
-        (0, "target"),
-        (128, "target"),
-        (128, "spare"),
-        (0, "target"),
-    ]
-    .into_iter()
-    .enumerate()
+    compile(dir, wide, "fixed", "int target(void){return 7;} int spare(void){return 9;}", true);
+    for (step, (padding, target)) in
+        [(0, "target"), (128, "target"), (128, "spare"), (0, "target")].into_iter().enumerate()
     {
         compile(
             dir,
@@ -118,10 +79,7 @@ fn relocated_edges(wide: bool) {
         }
         link(dir, false, false);
         link(dir, true, false);
-        assert_eq!(
-            std::fs::read(dir.join("out")).unwrap(),
-            std::fs::read(dir.join("scratch/out")).unwrap()
-        );
+        assert_eq!(std::fs::read(dir.join("out")).unwrap(), std::fs::read(dir.join("scratch/out")).unwrap());
     }
 }
 #[test]

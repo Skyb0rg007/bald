@@ -23,10 +23,7 @@ pub fn eval(expression: &Expr, environment: LayoutEnv<'_>) -> bald_error::Result
     let mut facts = facts.into_inner();
     facts.sort_unstable_by(|a, b| a.name.cmp(&b.name));
     facts.dedup_by(|a, b| a.name == b.name);
-    let mut environment = LayoutEnv {
-        defined_at: Some((id, &facts)),
-        ..environment
-    };
+    let mut environment = LayoutEnv { defined_at: Some((id, &facts)), ..environment };
     if environment.sc.lld
         && let Some(previous) = environment.previous
     {
@@ -68,7 +65,9 @@ pub fn implicit_region(
 
 /// Constants and section-address queries retain the final emission fast path.
 pub fn needs_capture(expr: &Expr, lld: bool, nobits: bool) -> bool {
-    if lld && nobits { return false; }
+    if lld && nobits {
+        return false;
+    }
     expr.any(&|node| matches!(node, Expr::Defined(_)) || !lld && matches!(node, Expr::Sym(_) | Expr::SizeOfHeaders))
 }
 
@@ -77,21 +76,10 @@ type Symbols<'a> = (
     &'a rustc_hash::FxHashMap<Vec<u8>, bald_script_expr::eval::SymbolSection>,
 );
 type Output<'a> = (&'a [bald_layout_merge_types::OutputSection], &'a [bool]);
-type Memory<'a> = (
-    &'a [bald_script_symbol_types::snapshots::Region],
-    &'a bald_layout_script_empty::EmptySections,
-);
-type Choices<'a> = (
-    &'a RefCell<Option<Box<bald_script_type_choices::Choices>>>,
-    Option<usize>,
-);
-type Evaluation<'a> = (
-    &'a Expr,
-    Option<&'a bald_script_expr::Assign>,
-    u64,
-    Option<&'a bald_script_env::SectionRef>,
-    bool,
-);
+type Memory<'a> = (&'a [bald_script_symbol_types::snapshots::Region], &'a bald_layout_script_empty::EmptySections);
+type Choices<'a> = (&'a RefCell<Option<Box<bald_script_type_choices::Choices>>>, Option<usize>);
+type Evaluation<'a> =
+    (&'a Expr, Option<&'a bald_script_expr::Assign>, u64, Option<&'a bald_script_env::SectionRef>, bool);
 
 /// Build the current-pass environment once for assignments and byte commands.
 pub fn evaluate_current(
@@ -129,20 +117,17 @@ pub fn evaluate_current(
         empty,
     };
     environment.capture_type_choice(choices, assignment.map(|a| a.id), expression);
-    evaluate(
-        expression,
-        environment,
-        section,
-        inputs.reuse,
-        assignment.is_some_and(|a| a.is_dot()),
-        data,
-    )
+    evaluate(expression, environment, section, inputs.reuse, assignment.is_some_and(|a| a.is_dot()), data)
 }
 
 /// Keep the shared plan unless layout computed a different input alignment.
-pub fn subalignment(plan: &bald_layout_script_types::ScriptSecPlan, alignment: Option<u64>,
+pub fn subalignment(
+    plan: &bald_layout_script_types::ScriptSecPlan,
+    alignment: Option<u64>,
 ) -> std::borrow::Cow<'_, bald_layout_script_types::ScriptSecPlan> {
-    if alignment.is_none() || plan.subalign == alignment { return std::borrow::Cow::Borrowed(plan); }
+    if alignment.is_none() || plan.subalign == alignment {
+        return std::borrow::Cow::Borrowed(plan);
+    }
     let mut adjusted = plan.clone();
     adjusted.subalign = alignment;
     std::borrow::Cow::Owned(adjusted)
@@ -175,14 +160,34 @@ impl EvaluationEffects {
 }
 
 /// MEMORY expressions share the same evaluated header-read effects as commands.
-pub fn regions_and_effects(inputs: &bald_layout_script_state::ScriptLayoutInputs<'_>) -> anyhow::Result<(EvaluationEffects, Vec<bald_script_symbol_types::snapshots::Region>)> {
+pub fn regions_and_effects(
+    inputs: &bald_layout_script_state::ScriptLayoutInputs<'_>,
+) -> anyhow::Result<(EvaluationEffects, Vec<bald_script_symbol_types::snapshots::Region>)> {
     let effects = EvaluationEffects::default();
     let headers = &effects.headers_used;
     use bald_layout_script_state::ObjSym;
     let symbols = inputs.object_symbols;
-    let values = bald_script_memory::evaluate_defined_observed(inputs.sections, inputs.page,
-        &|name| match symbols.get(name) { Some(ObjSym::Abs(v)) => Some(*v), _ => None },
-        &|name| symbols.get(name).is_some_and(|s| !matches!(s, ObjSym::Undefined(_))), headers)?;
-    let regions = inputs.sections.regions().iter().zip(values).map(|(r, (origin, length))| bald_script_symbol_types::snapshots::Region { name: r.name.clone(), origin, length, cursor: origin }).collect();
+    let values = bald_script_memory::evaluate_defined_observed(
+        inputs.sections,
+        inputs.page,
+        &|name| match symbols.get(name) {
+            Some(ObjSym::Abs(v)) => Some(*v),
+            _ => None,
+        },
+        &|name| symbols.get(name).is_some_and(|s| !matches!(s, ObjSym::Undefined(_))),
+        headers,
+    )?;
+    let regions = inputs
+        .sections
+        .regions()
+        .iter()
+        .zip(values)
+        .map(|(r, (origin, length))| bald_script_symbol_types::snapshots::Region {
+            name: r.name.clone(),
+            origin,
+            length,
+            cursor: origin,
+        })
+        .collect();
     Ok((effects, regions))
 }

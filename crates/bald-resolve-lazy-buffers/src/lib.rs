@@ -47,9 +47,7 @@ impl<T: Copy + Send + Sync> Slots<T> {
     }
     #[inline]
     pub fn metadata(&self, index: usize) -> &T {
-        self.metadata[index]
-            .as_ref()
-            .expect("initialized archive-name slot")
+        self.metadata[index].as_ref().expect("initialized archive-name slot")
     }
     pub fn set_metadata(&mut self, index: usize, metadata: T) {
         self.metadata[index] = Some(metadata);
@@ -86,9 +84,7 @@ impl NameOrdinal {
     /// Add monotone provider flags without changing the stored ordinal.
     #[inline]
     pub fn with_flags(self, multi: bool, dup: bool) -> Self {
-        Self(
-            NonZeroUsize::new(self.0.get() | usize::from(multi) | (usize::from(dup) << 1)).unwrap(),
-        )
+        Self(NonZeroUsize::new(self.0.get() | usize::from(multi) | (usize::from(dup) << 1)).unwrap())
     }
     #[inline]
     pub fn index(self) -> usize {
@@ -125,10 +121,7 @@ mod tests {
         }
         assert!(NameOrdinal::new(usize::MAX / 4, false, false).is_none());
         assert!(NameOrdinal::new(usize::MAX, false, false).is_none());
-        assert_eq!(
-            std::mem::size_of::<Option<NameOrdinal>>(),
-            std::mem::size_of::<usize>()
-        );
+        assert_eq!(std::mem::size_of::<Option<NameOrdinal>>(), std::mem::size_of::<usize>());
     }
     #[test]
     fn disjoint_build_growth_and_reset_preserve_state_associations() {
@@ -145,21 +138,12 @@ mod tests {
         assert_eq!(slots.key_bound(), 2049);
         for i in 0..2048 {
             assert_eq!(*slots.metadata(i), i);
-            slots
-                .state(i)
-                .regular
-                .store((i % 4) as u8, Ordering::Relaxed);
-            slots
-                .state(i)
-                .shared
-                .store((i % 3) as u8, Ordering::Relaxed);
+            slots.state(i).regular.store((i % 4) as u8, Ordering::Relaxed);
+            slots.state(i).shared.store((i % 3) as u8, Ordering::Relaxed);
         }
         let moved = slots;
         for i in 0..2048 {
-            assert_eq!(
-                moved.state(i).regular.load(Ordering::Relaxed),
-                (i % 4) as u8
-            );
+            assert_eq!(moved.state(i).regular.load(Ordering::Relaxed), (i % 4) as u8);
             assert_eq!(moved.state(i).shared.load(Ordering::Relaxed), (i % 3) as u8);
         }
         moved.reset_states();

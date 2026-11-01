@@ -36,17 +36,9 @@ fn cached_snapshot_ranks_preserve_path_order_and_first_spelling() {
                 }
             }
             let mut seen = HashSet::new();
-            let mut expected: Vec<_> = recorded
-                .into_iter()
-                .filter(|p| seen.insert(p.clone()))
-                .collect();
+            let mut expected: Vec<_> = recorded.into_iter().filter(|p| seen.insert(p.clone())).collect();
             if !positions.is_empty() {
-                let rank = |p: &PathBuf| {
-                    positions
-                        .get(p)
-                        .copied()
-                        .unwrap_or((usize::MAX, usize::MAX, usize::MAX))
-                };
+                let rank = |p: &PathBuf| positions.get(p).copied().unwrap_or((usize::MAX, usize::MAX, usize::MAX));
                 expected.sort_unstable_by(|a, b| rank(a).cmp(&rank(b)).then_with(|| a.cmp(b)));
             }
             let actual = ledger.snapshot();

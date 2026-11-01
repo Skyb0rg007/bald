@@ -30,10 +30,7 @@ where
     where
         C: UnindexedConsumer<Self::Item>,
     {
-        let consumer1 = TakeAnyConsumer {
-            base: consumer,
-            count: &AtomicUsize::new(self.count),
-        };
+        let consumer1 = TakeAnyConsumer { base: consumer, count: &AtomicUsize::new(self.count) };
         self.base.drive_unindexed(consumer1)
     }
 }
@@ -57,21 +54,11 @@ where
 
     fn split_at(self, index: usize) -> (Self, Self, Self::Reducer) {
         let (left, right, reducer) = self.base.split_at(index);
-        (
-            TakeAnyConsumer { base: left, ..self },
-            TakeAnyConsumer {
-                base: right,
-                ..self
-            },
-            reducer,
-        )
+        (TakeAnyConsumer { base: left, ..self }, TakeAnyConsumer { base: right, ..self }, reducer)
     }
 
     fn into_folder(self) -> Self::Folder {
-        TakeAnyFolder {
-            base: self.base.into_folder(),
-            count: self.count,
-        }
+        TakeAnyFolder { base: self.base.into_folder(), count: self.count }
     }
 
     fn full(&self) -> bool {
@@ -85,10 +72,7 @@ where
     T: Send,
 {
     fn split_off_left(&self) -> Self {
-        TakeAnyConsumer {
-            base: self.base.split_off_left(),
-            ..*self
-        }
+        TakeAnyConsumer { base: self.base.split_off_left(), ..*self }
     }
 
     fn to_reducer(&self) -> Self::Reducer {
@@ -102,8 +86,7 @@ struct TakeAnyFolder<'f, C> {
 }
 
 fn checked_decrement(u: &AtomicUsize) -> bool {
-    u.fetch_update(Ordering::Relaxed, Ordering::Relaxed, |u| u.checked_sub(1))
-        .is_ok()
+    u.fetch_update(Ordering::Relaxed, Ordering::Relaxed, |u| u.checked_sub(1)).is_ok()
 }
 
 impl<'f, T, C> Folder<T> for TakeAnyFolder<'f, C>
@@ -123,10 +106,7 @@ where
     where
         I: IntoIterator<Item = T>,
     {
-        self.base = self.base.consume_iter(
-            iter.into_iter()
-                .take_while(move |_| checked_decrement(self.count)),
-        );
+        self.base = self.base.consume_iter(iter.into_iter().take_while(move |_| checked_decrement(self.count)));
         self
     }
 

@@ -13,19 +13,9 @@ pub fn link(argv: &[&str], invocation: Invocation) -> Result<Completion, CliFail
 pub struct Backend;
 
 impl NativeBackend for Backend {
-    fn link<'arg: 'link, 'link>(
-        &self,
-        request: LinkRequest<'arg, 'link, '_>,
-    ) -> bald_error::Result<()> {
+    fn link<'arg: 'link, 'link>(&self, request: LinkRequest<'arg, 'link, '_>) -> bald_error::Result<()> {
         let LinkRequest {
-            input_context,
-            diagnostics,
-            output_transaction,
-            args,
-            timer,
-            execution,
-            cache_commit,
-            ..
+            input_context, diagnostics, output_transaction, args, timer, execution, cache_commit, ..
         } = request;
         let undefined = string_roots(&args.elf.dynamic.undefined)?;
         let request = bald_macho_driver::LinkRequest {
@@ -34,11 +24,7 @@ impl NativeBackend for Backend {
             output: &args.common.output,
             output_transaction,
             // Static startup bypasses dyld; dynamic images enter `_main`.
-            entry: if args.common.entry_explicit {
-                &args.common.entry
-            } else {
-                ""
-            },
+            entry: if args.common.entry_explicit { &args.common.entry } else { "" },
             strip_all: args.common.strip_all,
             strip_debug: args.common.strip_debug,
             discard_locals: args.common.discard_locals,
@@ -56,15 +42,11 @@ impl NativeBackend for Backend {
             options: &args.macho,
             undefined: &undefined,
             static_executable: args.macho.static_executable,
-            widen_pool: pool::allows_automatic_route(
-                execution.runtime.workers,
-                args.common.threads,
-            ),
+            widen_pool: pool::allows_automatic_route(execution.runtime.workers, args.common.threads),
             stats: args.common.stats,
             incremental: args.elf.linking.incremental,
         };
-        let run =
-            || bald_macho_driver::link(input_context, cache_commit, diagnostics, request, timer);
+        let run = || bald_macho_driver::link(input_context, cache_commit, diagnostics, request, timer);
         if execution.defer_pool {
             let one_shot = input_context.storage().is_one_shot();
             let workers = execution.runtime.workers;
@@ -98,14 +80,12 @@ fn convert_roots(names: &[bald_script_name::Name]) -> bald_error::Result<Vec<Str
     names
         .iter()
         .map(|name| {
-            std::str::from_utf8(name.as_bytes())
-                .map(str::to_owned)
-                .map_err(|_| {
-                    bald_error::message(
-                        ErrorKind::UnsupportedFeature,
-                        "non-UTF-8 undefined symbol root is unsupported in Mach-O",
-                    )
-                })
+            std::str::from_utf8(name.as_bytes()).map(str::to_owned).map_err(|_| {
+                bald_error::message(
+                    ErrorKind::UnsupportedFeature,
+                    "non-UTF-8 undefined symbol root is unsupported in Mach-O",
+                )
+            })
         })
         .collect()
 }
@@ -116,10 +96,7 @@ mod tests {
     #[test]
     fn native_root_adapter_preserves_utf8_and_rejects_byte_loss() {
         assert!(string_roots(&[]).unwrap().is_empty());
-        assert_eq!(
-            string_roots(&["_main".into(), "_λ".into()]).unwrap(),
-            ["_main", "_λ"]
-        );
+        assert_eq!(string_roots(&["_main".into(), "_λ".into()]).unwrap(), ["_main", "_λ"]);
         assert!(string_roots(&[b"_root\xff".as_slice().into()]).is_err());
     }
 }

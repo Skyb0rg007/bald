@@ -21,10 +21,7 @@ pub fn reserve(prepared: &mut Prepared<'_>, objects: &[CoffObject<'_>], opts: &P
             object.symbols.iter().any(|symbol| {
                 symbol.name_len >= 11
                     && symbol.section_number == 0
-                    && matches!(
-                        object.symbol_name(symbol),
-                        b"__IAT_start__" | b"__IAT_end__"
-                    )
+                    && matches!(object.symbol_name(symbol), b"__IAT_start__" | b"__IAT_end__")
             })
         })
     {
@@ -66,27 +63,17 @@ pub fn define_all<'a>(
     }
 }
 
-fn mingw_bounds<'a>(
-    symbols: &mut Symbols<'a>,
-    objects: &'a [CoffObject<'a>],
-    prepared: &Prepared<'a>,
-) {
+fn mingw_bounds<'a>(symbols: &mut Symbols<'a>, objects: &'a [CoffObject<'a>], prepared: &Prepared<'a>) {
     let data = named(prepared, b".data");
     for (section, start, end) in [
-        (
-            b".data".as_slice(),
-            b"__data_start__".as_slice(),
-            b"__data_end__".as_slice(),
-        ),
+        (b".data".as_slice(), b"__data_start__".as_slice(), b"__data_end__".as_slice()),
         (b".bss", b"__bss_start__", b"__bss_end__"),
     ] {
         let mut range: Option<(u64, u64, OutputSectionId)> = None;
         for (oi, object) in objects.iter().enumerate() {
             for (si, header) in object.sections.iter().enumerate() {
                 let name = object.section_name_at(si);
-                if name != section
-                    && !(name.starts_with(section) && name.get(section.len()) == Some(&b'$'))
-                {
+                if name != section && !(name.starts_with(section) && name.get(section.len()) == Some(&b'$')) {
                     continue;
                 }
                 let placement = prepared.placements[oi][si];
@@ -95,9 +82,8 @@ fn mingw_bounds<'a>(
                 }
                 let rva = prepared.outsecs[placement.out.index()].rva + placement.off;
                 let finish = rva + u64::from(header.size_of_raw_data);
-                range = Some(range.map_or((rva, finish, placement.out), |(lo, hi, id)| {
-                    (lo.min(rva), hi.max(finish), id)
-                }));
+                range =
+                    Some(range.map_or((rva, finish, placement.out), |(lo, hi, id)| (lo.min(rva), hi.max(finish), id)));
             }
         }
         if section == b".bss"
@@ -105,9 +91,8 @@ fn mingw_bounds<'a>(
         {
             for &(offset, size) in &prepared.common_spans {
                 let rva = prepared.outsecs[out.index()].rva + offset;
-                range = Some(range.map_or((rva, rva + size, out), |(lo, hi, id)| {
-                    (lo.min(rva), hi.max(rva + size), id)
-                }));
+                range =
+                    Some(range.map_or((rva, rva + size, out), |(lo, hi, id)| (lo.min(rva), hi.max(rva + size), id)));
             }
         }
         let fallback = data.map(|id| {
@@ -116,12 +101,8 @@ fn mingw_bounds<'a>(
             (at, at, id)
         });
         if let Some((lo, hi, out)) = range.or(fallback) {
-            symbols
-                .definitions
-                .insert_if_absent(start, Def::synthetic(lo, out));
-            symbols
-                .definitions
-                .insert_if_absent(end, Def::synthetic(hi, out));
+            symbols.definitions.insert_if_absent(start, Def::synthetic(lo, out));
+            symbols.definitions.insert_if_absent(end, Def::synthetic(hi, out));
         }
     }
 }
@@ -136,11 +117,7 @@ fn section_at(prepared: &Prepared<'_>, rva: u64) -> Option<OutputSectionId> {
 }
 
 fn named(prepared: &Prepared<'_>, name: &[u8]) -> Option<OutputSectionId> {
-    prepared
-        .order
-        .iter()
-        .copied()
-        .find(|id| prepared.outsecs[id.index()].name == name)
+    prepared.order.iter().copied().find(|id| prepared.outsecs[id.index()].name == name)
 }
 
 pub fn define<'a>(
@@ -153,11 +130,7 @@ pub fn define<'a>(
     let mut defined: Vec<(&'static [u8], u64, OutputSectionId)> = Vec::new();
     // Bounds of whole output sections.
     for (section, start, end) in [
-        (
-            b".data".as_slice(),
-            b"__data_start__".as_slice(),
-            b"__data_end__".as_slice(),
-        ),
+        (b".data".as_slice(), b"__data_start__".as_slice(), b"__data_end__".as_slice()),
         (b".bss", b"__bss_start__", b"__bss_end__"),
         (b".tls", b"___tls_start__", b"___tls_end__"),
     ] {
@@ -168,8 +141,7 @@ pub fn define<'a>(
         }
     }
     // The import address table.
-    let [_, _, iat, iat_size] =
-        bald_pe_image_metadata::metadata::import_directories(prepared, addresses);
+    let [_, _, iat, iat_size] = bald_pe_image_metadata::metadata::import_directories(prepared, addresses);
     if iat_size != 0
         && let Some(id) = section_at(prepared, iat)
     {
@@ -208,11 +180,7 @@ pub fn define<'a>(
     if let Some(crt) = named(prepared, b".CRT") {
         let mut at = prepared.outsecs[crt.index()].rva;
         for (group, start, end) in [
-            (
-                b".CRT$XC".as_slice(),
-                b"___crt_xc_start__".as_slice(),
-                Some(b"___crt_xc_end__".as_slice()),
-            ),
+            (b".CRT$XC".as_slice(), b"___crt_xc_start__".as_slice(), Some(b"___crt_xc_end__".as_slice())),
             (b".CRT$XI", b"___crt_xi_start__", Some(b"___crt_xi_end__")),
             (b".CRT$XL", b"___crt_xl_start__", None),
             (b".CRT$XP", b"___crt_xp_start__", Some(b"___crt_xp_end__")),
@@ -222,17 +190,12 @@ pub fn define<'a>(
             for (oi, object) in objects.iter().enumerate() {
                 for (si, section) in object.sections.iter().enumerate() {
                     let placement = prepared.placements[oi][si];
-                    if placement.dropped
-                        || placement.out != crt
-                        || !object.section_name_at(si).starts_with(group)
-                    {
+                    if placement.dropped || placement.out != crt || !object.section_name_at(si).starts_with(group) {
                         continue;
                     }
                     let rva = prepared.outsecs[crt.index()].rva + placement.off;
                     let size = u64::from(section.size_of_raw_data);
-                    range = Some(range.map_or((rva, rva + size), |(lo, hi)| {
-                        (lo.min(rva), hi.max(rva + size))
-                    }));
+                    range = Some(range.map_or((rva, rva + size), |(lo, hi)| (lo.min(rva), hi.max(rva + size))));
                 }
             }
             let (lo, hi) = range.unwrap_or((at, at));
@@ -245,27 +208,16 @@ pub fn define<'a>(
     }
     // The pseudo-relocation list bald built, under the script's names.
     if let (Some(start), Some(end)) = (
-        symbols
-            .definitions
-            .get(b"__RUNTIME_PSEUDO_RELOC_LIST__")
-            .copied(),
-        symbols
-            .definitions
-            .get(b"__RUNTIME_PSEUDO_RELOC_LIST_END__")
-            .copied(),
+        symbols.definitions.get(b"__RUNTIME_PSEUDO_RELOC_LIST__").copied(),
+        symbols.definitions.get(b"__RUNTIME_PSEUDO_RELOC_LIST_END__").copied(),
     ) {
         defined.push((b"__rt_psrelocs_start", start.rva, start.out));
         defined.push((b"__rt_psrelocs_end", end.rva, end.out));
-        symbols
-            .absolutes
-            .entry(b"__rt_psrelocs_size")
-            .or_insert(end.rva.saturating_sub(start.rva));
+        symbols.absolutes.entry(b"__rt_psrelocs_size").or_insert(end.rva.saturating_sub(start.rva));
     }
     for (name, rva, out) in defined {
         if !symbols.absolutes.contains_key(name) {
-            symbols
-                .definitions
-                .insert_if_absent(name, Def::synthetic(rva, out));
+            symbols.definitions.insert_if_absent(name, Def::synthetic(rva, out));
         }
     }
     // The header settings, as the emulation defines them.
@@ -284,14 +236,8 @@ pub fn define<'a>(
         (b"__minor_image_version__", u64::from(opts.image_version.1)),
         (b"__major_os_version__", u64::from(opts.os_version.0)),
         (b"__minor_os_version__", u64::from(opts.os_version.1)),
-        (
-            b"__major_subsystem_version__",
-            u64::from(opts.subsystem_version.0),
-        ),
-        (
-            b"__minor_subsystem_version__",
-            u64::from(opts.subsystem_version.1),
-        ),
+        (b"__major_subsystem_version__", u64::from(opts.subsystem_version.0)),
+        (b"__minor_subsystem_version__", u64::from(opts.subsystem_version.1)),
         (b"__subsystem__", u64::from(opts.subsystem)),
         (b"__size_of_stack_reserve__", opts.stack_reserve),
         (b"__size_of_stack_commit__", opts.stack_commit),
@@ -304,22 +250,14 @@ pub fn define<'a>(
     }
 }
 
-fn start_stop<'a>(
-    symbols: &mut Symbols<'a>,
-    objects: &'a [CoffObject<'a>],
-    prepared: &Prepared<'a>,
-) {
+fn start_stop<'a>(symbols: &mut Symbols<'a>, objects: &'a [CoffObject<'a>], prepared: &Prepared<'a>) {
     for object in objects {
         for symbol in &object.symbols {
             if symbol.section_number != 0 || symbol.value != 0 {
                 continue;
             }
             let name = object.symbol_name(symbol);
-            let plain = if prepared.i386 {
-                name.strip_prefix(b"_").unwrap_or(name)
-            } else {
-                name
-            };
+            let plain = if prepared.i386 { name.strip_prefix(b"_").unwrap_or(name) } else { name };
             let (section, stop) = if let Some(s) = plain.strip_prefix(b"__start_") {
                 (s, false)
             } else if let Some(s) = plain.strip_prefix(b"__stop_") {
@@ -329,9 +267,7 @@ fn start_stop<'a>(
             };
             if section.is_empty()
                 || !(section[0].is_ascii_alphabetic() || section[0] == b'_')
-                || !section
-                    .iter()
-                    .all(|c| c.is_ascii_alphanumeric() || *c == b'_')
+                || !section.iter().all(|c| c.is_ascii_alphanumeric() || *c == b'_')
             {
                 continue;
             }
@@ -340,10 +276,9 @@ fn start_stop<'a>(
                     continue;
                 }
                 let out = &prepared.outsecs[id.index()];
-                symbols.definitions.insert_if_absent(
-                    name,
-                    Def::synthetic(out.rva + if stop { out.size } else { 0 }, id),
-                );
+                symbols
+                    .definitions
+                    .insert_if_absent(name, Def::synthetic(out.rva + if stop { out.size } else { 0 }, id));
             }
         }
     }

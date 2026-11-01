@@ -8,8 +8,8 @@ mod lto;
 use bald_test_support_base::elf_core::output_ok;
 use bald_test_support_lld::{Flavor, reference_lld};
 use bald_test_support_pe::pe::{
-    P, assert_runs_42, bald, bald_as_lld_link, has, header_field, pdb_stream, read_u32, readobj,
-    run, run_err, stderr, tools,
+    P, assert_runs_42, bald, bald_as_lld_link, has, header_field, pdb_stream, read_u32, readobj, run, run_err, stderr,
+    tools,
 };
 use std::{fs, path::Path, process::Command};
 
@@ -106,12 +106,7 @@ fn precompiled_codeview_types_match_lld() {
             reference_lld(Flavor::LldLink)
         };
         command
-            .args([
-                "/entry:entry",
-                "/nodefaultlib",
-                "/subsystem:console",
-                "/debug:full",
-            ])
+            .args(["/entry:entry", "/nodefaultlib", "/subsystem:console", "/debug:full"])
             .arg(format!("/out:{}", t.path(&format!("{stem}.exe")).display()))
             .arg(format!("/pdb:{}", pdb.display()))
             .arg(&consumer)
@@ -121,26 +116,17 @@ fn precompiled_codeview_types_match_lld() {
         for expected in ["LF_MODIFIER", "LF_POINTER", "PchPointer", "0x1001"] {
             assert!(text.contains(expected), "missing {expected}: {text}");
         }
-        assert!(
-            !text.contains("LF_ENDPRECOMP") && !text.contains("LF_PRECOMP"),
-            "{text}"
-        );
+        assert!(!text.contains("LF_ENDPRECOMP") && !text.contains("LF_PRECOMP"), "{text}");
         dumps.push(text);
         if stem == "bald" {
             let warm = link_log(&mut command);
             assert!(warm.contains("null-link"), "{warm}");
             // Editing the shared prefix must invalidate every consumer map.
-            t.cc(
-                "pch.s",
-                &provider_source.replace(".long 0x74", ".long 0x75"),
-            );
+            t.cc("pch.s", &provider_source.replace(".long 0x74", ".long 0x75"));
             assert!(!link_log(&mut command).contains("null-link"));
             let changed_types = pdbutil(&["dump", "-types"], &pdb);
             assert!(changed_types.contains("0x0075"), "{changed_types}");
-            t.cc(
-                "consumer.s",
-                &consumer_source.replace("0x1000, 1, 42", "0x1000, 2, 42"),
-            );
+            t.cc("consumer.s", &consumer_source.replace("0x1000, 1, 42", "0x1000, 2, 42"));
             let mismatch = run_err(&mut command);
             assert!(mismatch.contains("PCH type count mismatch"), "{mismatch}");
             t.cc("consumer.s", consumer_source);
@@ -149,18 +135,9 @@ fn precompiled_codeview_types_match_lld() {
     }
     for kind in ["LF_MODIFIER", "LF_POINTER"] {
         assert_eq!(dumps[0].matches(kind).count(), 1);
-        assert_eq!(
-            dumps[0].matches(kind).count(),
-            dumps[1].matches(kind).count()
-        );
+        assert_eq!(dumps[0].matches(kind).count(), dumps[1].matches(kind).count());
     }
-    let type_dump = |text: &str| {
-        text.split("Types (IPI Stream)")
-            .next()
-            .unwrap()
-            .trim()
-            .to_owned()
-    };
+    let type_dump = |text: &str| text.split("Types (IPI Stream)").next().unwrap().trim().to_owned();
     assert_eq!(type_dump(&dumps[0]), type_dump(&dumps[1]));
 }
 
@@ -170,25 +147,13 @@ fn precompiled_codeview_types_match_lld() {
 fn msvc_precompiled_types_survive_archive_relocation() {
     let t = P::new();
     fs::write(t.path("pch.h"), "struct PchValue { int number; };\n").unwrap();
-    fs::write(
-        t.path("pch.cpp"),
-        "#include \"pch.h\"\nextern \"C\" int helper(PchValue* p){return p->number+1;}\n",
-    )
-    .unwrap();
+    fs::write(t.path("pch.cpp"), "#include \"pch.h\"\nextern \"C\" int helper(PchValue* p){return p->number+1;}\n")
+        .unwrap();
     fs::write(t.path("consumer.cpp"), "#include \"pch.h\"\nextern \"C\" int helper(PchValue*);\nextern \"C\" int entry(){PchValue local={41};return helper(&local);}\n").unwrap();
     for (stem, mode) in [("pch", "/Ycpch.h"), ("consumer", "/Yupch.h")] {
         run(Command::new("cl.exe")
             .current_dir(t.dir.path())
-            .args([
-                "/nologo",
-                "/c",
-                "/Z7",
-                "/Od",
-                "/GS-",
-                "/GR-",
-                "/Fppch.pch",
-                mode,
-            ])
+            .args(["/nologo", "/c", "/Z7", "/Od", "/GS-", "/GR-", "/Fppch.pch", mode])
             .arg(format!("/Fo{stem}.obj"))
             .arg(format!("{stem}.cpp")));
     }
@@ -200,13 +165,7 @@ fn msvc_precompiled_types_survive_archive_relocation() {
     let image = t.path("pch.exe");
     let pdb = t.path("pch.pdb");
     run(Command::new(env!("CARGO_BIN_EXE_bald"))
-        .args([
-            "--no-fork",
-            "/entry:entry",
-            "/subsystem:console",
-            "/nodefaultlib",
-            "/debug:full",
-        ])
+        .args(["--no-fork", "/entry:entry", "/subsystem:console", "/nodefaultlib", "/debug:full"])
         .arg(format!("/out:{}", image.display()))
         .arg(format!("/pdb:{}", pdb.display()))
         .arg(t.path("consumer.obj"))
@@ -230,11 +189,7 @@ fn msvc_type_server_pdb_survives_archive_relocation() {
         return;
     }
     let t = P::new();
-    fs::write(
-        t.path("shared.h"),
-        "struct ServerValue { int number; };\nextern int helper(ServerValue*);\n",
-    )
-    .unwrap();
+    fs::write(t.path("shared.h"), "struct ServerValue { int number; };\nextern int helper(ServerValue*);\n").unwrap();
     let first = "#include \"shared.h\"\nextern \"C\" int entry(){ServerValue local={41};return helper(&local);}\n";
     let second = "#include \"shared.h\"\n__declspec(noinline) int helper(ServerValue* value){volatile int increment=1;return value->number+increment;}\n";
     let compiler_pdb = t.path("compiler.pdb");
@@ -254,9 +209,7 @@ fn msvc_type_server_pdb_survives_archive_relocation() {
     fs::create_dir(&relocated).unwrap();
     fs::rename(&compiler_pdb, relocated.join("compiler.pdb")).unwrap();
     let archive = relocated.join("input.lib");
-    run(Command::new("llvm-lib")
-        .arg(format!("/out:{}", archive.display()))
-        .args(&objects));
+    run(Command::new("llvm-lib").arg(format!("/out:{}", archive.display())).args(&objects));
     let image = t.path("typeserver.exe");
     let pdb = t.path("typeserver.pdb");
     let mut linker = Command::new(env!("CARGO_BIN_EXE_bald"));
@@ -277,13 +230,7 @@ fn msvc_type_server_pdb_survives_archive_relocation() {
     run(&mut linker);
     assert_eq!(Command::new(image).status().unwrap().code(), Some(42));
     let text = pdbutil(&["dump", "-types", "-ids", "-symbols", "-l"], &pdb);
-    for expected in [
-        "ServerValue",
-        "helper",
-        "increment",
-        "first.cpp",
-        "second.cpp",
-    ] {
+    for expected in ["ServerValue", "helper", "increment", "first.cpp", "second.cpp"] {
         assert!(text.contains(expected), "missing {expected}: {text}");
     }
     assert!(!text.contains("<unknown UDT>"), "{text}");
@@ -292,12 +239,7 @@ fn msvc_type_server_pdb_survives_archive_relocation() {
     // The compiler PDB is a link dependency: corrupting it forces a full link
     // that must diagnose it.
     use std::io::Write;
-    fs::OpenOptions::new()
-        .append(true)
-        .open(relocated.join("compiler.pdb"))
-        .unwrap()
-        .write_all(&[1])
-        .unwrap();
+    fs::OpenOptions::new().append(true).open(relocated.join("compiler.pdb")).unwrap().write_all(&[1]).unwrap();
     assert!(!run_err(&mut linker).contains("null-link"));
 }
 
@@ -362,18 +304,10 @@ fn unusable_type_server_pdbs_drop_only_that_objects_debug_info() {
             .arg(&user);
         link_log(&mut command)
     };
-    let symbols = || {
-        pdbutil(
-            &["dump", "-types", "-globals", "-publics"],
-            &t.path("user.pdb"),
-        )
-    };
+    let symbols = || pdbutil(&["dump", "-types", "-globals", "-publics"], &t.path("user.pdb"));
     assert!(!link().contains("LNK4099"));
     let text = symbols();
-    assert!(
-        text.contains("`ServerAlias`") && text.contains("number"),
-        "{text}"
-    );
+    assert!(text.contains("`ServerAlias`") && text.contains("number"), "{text}");
     // Of another build: another GUID.
     let guid = pdb_stream(&server, 1)[12..28].to_vec();
     let at = server.windows(16).position(|w| w == guid).unwrap();
@@ -409,15 +343,7 @@ fn pe_time_trace_contains_link_phases() {
         .arg(object));
     let text = fs::read_to_string(trace).unwrap();
     let mut previous = 0;
-    for phase in [
-        "pe-init",
-        "pe-inputs",
-        "pe-load",
-        "pe-parse",
-        "pe-link",
-        "pe-write",
-        "pe-cleanup",
-    ] {
+    for phase in ["pe-init", "pe-inputs", "pe-load", "pe-parse", "pe-link", "pe-write", "pe-cleanup"] {
         let position = text.find(&format!("\"name\":\"{phase}\"")).expect(&text);
         assert!(position > previous, "out-of-order phase {phase}: {text}");
         previous = position;
@@ -434,17 +360,11 @@ fn subsystem_selection() {
     let t = P::new();
     let o = t.cc("s.c", "int entry(void){ return 0; }\n");
     let con = t.link_bald("con.exe", "entry", &[&o]);
-    assert!(
-        header_field(&con, "Subsystem").contains("CUI"),
-        "default should be console"
-    );
+    assert!(header_field(&con, "Subsystem").contains("CUI"), "default should be console");
 
     let gui = t.path("gui.exe");
     run(bald("entry", &gui).args(["--subsystem", "windows"]).arg(&o));
-    assert!(
-        header_field(&gui, "Subsystem").contains("GUI"),
-        "--subsystem windows should be GUI"
-    );
+    assert!(header_field(&gui, "Subsystem").contains("GUI"), "--subsystem windows should be GUI");
 
     // GNU ld's names and numbers (C syntax), with the version parts given;
     // `windows:6` keeps the default minor version. ld reads the version
@@ -459,55 +379,31 @@ fn subsystem_selection() {
         ("windows:6", "IMAGE_SUBSYSTEM_WINDOWS_GUI (0x2)", ("6", "2")),
         ("10", "IMAGE_SUBSYSTEM_EFI_APPLICATION (0xA)", ("5", "2")),
         ("console:", "IMAGE_SUBSYSTEM_WINDOWS_CUI (0x3)", ("0", "2")),
-        (
-            "console:0x10.010",
-            "IMAGE_SUBSYSTEM_WINDOWS_CUI (0x3)",
-            ("16", "8"),
-        ),
-        (
-            "console:.5",
-            "IMAGE_SUBSYSTEM_WINDOWS_CUI (0x3)",
-            ("0", "5"),
-        ),
+        ("console:0x10.010", "IMAGE_SUBSYSTEM_WINDOWS_CUI (0x3)", ("16", "8")),
+        ("console:.5", "IMAGE_SUBSYSTEM_WINDOWS_CUI (0x3)", ("0", "5")),
     ] {
         let exe = t.path("sub.exe");
         run(bald("entry", &exe).args(["--subsystem", value]).arg(&o));
         assert_eq!(header_field(&exe, "Subsystem"), subsystem, "{value}");
-        let actual = (
-            header_field(&exe, "MajorSubsystemVersion"),
-            header_field(&exe, "MinorSubsystemVersion"),
-        );
+        let actual = (header_field(&exe, "MajorSubsystemVersion"), header_field(&exe, "MinorSubsystemVersion"));
         assert_eq!((actual.0.as_str(), actual.1.as_str()), version, "{value}");
     }
     // A version with more after it is GNU ld's warning, not an error.
     for (value, version) in [("windows:6.1.2", ("6", "1")), ("console:6.x", ("6", "0"))] {
         let exe = t.path("warn.exe");
-        let output = output_ok(
-            bald("entry", &exe).args(["--subsystem", value]).arg(&o),
-            "bald",
-        );
+        let output = output_ok(bald("entry", &exe).args(["--subsystem", value]).arg(&o), "bald");
         assert!(
             stderr(&output).contains("warning: bad version number in -subsystem option"),
             "{value}: {}",
             stderr(&output)
         );
-        let actual = (
-            header_field(&exe, "MajorSubsystemVersion"),
-            header_field(&exe, "MinorSubsystemVersion"),
-        );
+        let actual = (header_field(&exe, "MajorSubsystemVersion"), header_field(&exe, "MinorSubsystemVersion"));
         assert_eq!((actual.0.as_str(), actual.1.as_str()), version, "{value}");
     }
     // lld-link's names are not GNU ld's.
     for value in ["bogus", "70000", "gui", "efi_application", "Console"] {
-        let error = run_err(
-            bald("entry", &t.path("bad.exe"))
-                .args(["--subsystem", value])
-                .arg(&o),
-        );
-        assert!(
-            error.contains(&format!("invalid subsystem type {value}")),
-            "{error}"
-        );
+        let error = run_err(bald("entry", &t.path("bad.exe")).args(["--subsystem", value]).arg(&o));
+        assert!(error.contains(&format!("invalid subsystem type {value}")), "{error}");
     }
     // Without -e, `native` and `posix` take GNU ld's startup names. As in
     // GNU ld, an executable without its entry symbol starts at `.text`,
@@ -522,23 +418,16 @@ fn subsystem_selection() {
             "bald",
         )
     };
-    for (value, startup) in [
-        ("native", "NtProcessStartup"),
-        ("posix", "__PosixProcessStartup"),
-    ] {
+    for (value, startup) in [("native", "NtProcessStartup"), ("posix", "__PosixProcessStartup")] {
         let n = t.cc("n.c", &format!("int {startup}(void) {{ return 0; }}\n"));
         gnu(&["--subsystem", value], &n);
         let output = gnu(&["--subsystem", value], &o);
         assert!(!stderr(&output).contains("warning"), "{}", stderr(&output));
-        assert_eq!(
-            header_field(&t.path("n.exe"), "AddressOfEntryPoint"),
-            "0x1000"
-        );
+        assert_eq!(header_field(&t.path("n.exe"), "AddressOfEntryPoint"), "0x1000");
     }
     let output = gnu(&["-e", "nosuch"], &o);
     assert!(
-        stderr(&output)
-            .contains("warning: cannot find entry symbol nosuch; defaulting to 0000000140001000"),
+        stderr(&output).contains("warning: cannot find entry symbol nosuch; defaulting to 0000000140001000"),
         "{}",
         stderr(&output)
     );
@@ -621,18 +510,10 @@ fn pdb_and_codeview_identity_match() {
     assert_eq!(u16::from_le_bytes([dbi[14], dbi[15]]), 0x8e0b);
 
     if has("llvm-pdbutil") {
-        let summary = pdbutil(
-            &[
-                "dump", "-summary", "-modules", "-files", "-symbols", "-publics", "-l",
-            ],
-            &pdb,
-        );
+        let summary = pdbutil(&["dump", "-summary", "-modules", "-files", "-symbols", "-publics", "-l"], &pdb);
         assert!(summary.contains("Age: 1") && summary.contains("Has Debug Info: true"));
         assert!(summary.contains("debug.c"), "{summary}");
-        assert!(
-            summary.contains("S_PUB32") && summary.contains("helper"),
-            "{summary}"
-        );
+        assert!(summary.contains("S_PUB32") && summary.contains("helper"), "{summary}");
         assert!(summary.contains("line/addr entries"), "{summary}");
     }
 }
@@ -644,10 +525,7 @@ fn mingw_export_side_outputs_are_reusable() {
         return;
     }
     let t = P::new();
-    let dll_obj = t.cc(
-        "provider.c",
-        "int exported_data=40; int exported_func(int x){return x+2;}\n",
-    );
+    let dll_obj = t.cc("provider.c", "int exported_data=40; int exported_func(int x){return x+2;}\n");
     let dll = t.path("provider.dll");
     let implib = t.path("provider.lib");
     let def = t.path("provider.def");
@@ -661,17 +539,10 @@ fn mingw_export_side_outputs_are_reusable() {
         .arg(&dll_obj));
 
     let exports = readobj(&["--coff-exports"], &dll);
-    assert!(
-        exports.contains("exported_func") && exports.contains("exported_data"),
-        "{exports}"
-    );
+    assert!(exports.contains("exported_func") && exports.contains("exported_data"), "{exports}");
     let definition = fs::read_to_string(&def).unwrap();
     assert!(definition.contains("exported_func"), "{definition}");
-    assert!(
-        definition
-            .lines()
-            .any(|line| line.contains("exported_data") && line.contains("DATA"))
-    );
+    assert!(definition.lines().any(|line| line.contains("exported_data") && line.contains("DATA")));
 
     // Consume the generated archive in another bald link. This covers both
     // its linker index (__imp_ names) and its short-import records.
@@ -690,9 +561,7 @@ fn mingw_export_side_outputs_are_reusable() {
     let exe = t.link_bald("client.exe", "mainCRTStartup", &inputs);
     let imports = readobj(&["--coff-imports"], &exe);
     assert!(
-        imports.contains("provider.dll")
-            && imports.contains("exported_func")
-            && imports.contains("exported_data"),
+        imports.contains("provider.dll") && imports.contains("exported_func") && imports.contains("exported_data"),
         "{imports}"
     );
     let lld_exe = t.link_lld("client-lld.exe", "mainCRTStartup", &inputs);
@@ -710,11 +579,8 @@ fn pe_large_address_aware_can_be_disabled() {
     let object = t.cc("laa.c", "int entry(void){return 0;}\n");
     let normal = t.link_bald("normal.exe", "entry", &[&object]);
     let disabled = t.path("disabled.exe");
-    run(bald("entry", &disabled)
-        .arg("--disable-large-address-aware")
-        .arg(&object));
-    let laa =
-        |path: &Path| readobj(&["--file-headers"], path).contains("IMAGE_FILE_LARGE_ADDRESS_AWARE");
+    run(bald("entry", &disabled).arg("--disable-large-address-aware").arg(&object));
+    let laa = |path: &Path| readobj(&["--file-headers"], path).contains("IMAGE_FILE_LARGE_ADDRESS_AWARE");
     assert!(laa(&normal));
     assert!(!laa(&disabled));
 }
@@ -730,9 +596,7 @@ fn explicit_image_base_reaches_pe_header() {
     let t = P::new();
     let o = t.cc("base.c", "int entry(void){ return 0; }\n");
     let exe = t.path("base.exe");
-    run(bald("entry", &exe)
-        .args(["--image-base", "0x180000000"])
-        .arg(&o));
+    run(bald("entry", &exe).args(["--image-base", "0x180000000"]).arg(&o));
     assert_eq!(header_field(&exe, "ImageBase"), "0x180000000");
 }
 
@@ -779,9 +643,7 @@ fn pdb_merges_types_and_remaps_module_symbols() {
         let shared: Vec<u32> = codeview_records(&types, 56, types.len())
             .zip(0x1000u32..)
             .filter(|(record, _)| {
-                read_u16(record, 2) == 0x1505
-                    && record[6] & 0x80 == 0
-                    && record.windows(7).any(|v| v == b"Shared\0")
+                read_u16(record, 2) == 0x1505 && record[6] & 0x80 == 0 && record.windows(7).any(|v| v == b"Shared\0")
             })
             .map(|(_, index)| index)
             .collect();
@@ -791,10 +653,7 @@ fn pdb_merges_types_and_remaps_module_symbols() {
         let public = pdb_stream(&before, read_u16(&dbi, 16));
         let records = pdb_stream(&before, read_u16(&dbi, 20));
         let mut refs = 0;
-        for h in global[16..16 + read_u32(&global, 8) as usize]
-            .as_chunks::<8>()
-            .0
-        {
+        for h in global[16..16 + read_u32(&global, 8) as usize].as_chunks::<8>().0 {
             let offset = read_u32(h, 0) as usize - 1;
             let record = &records[offset..];
             if read_u16(record, 2) == 0x1125 {
@@ -818,19 +677,12 @@ fn pdb_merges_types_and_remaps_module_symbols() {
             previous = address;
         }
         assert!(read_u32(&dbi, 28) >= 4 + 28 * 2);
-        let optional = 64
-            + [24, 28, 32, 36, 40, 52]
-                .into_iter()
-                .map(|at| read_u32(&dbi, at) as usize)
-                .sum::<usize>();
+        let optional = 64 + [24, 28, 32, 36, 40, 52].into_iter().map(|at| read_u32(&dbi, at) as usize).sum::<usize>();
         let headers = pdb_stream(&before, read_u16(&dbi, optional + 10));
         let image_bytes = fs::read(&image).unwrap();
         let pe = read_u32(&image_bytes, 0x3c) as usize;
         let section_start = pe + 24 + read_u16(&image_bytes, pe + 20);
-        assert_eq!(
-            headers,
-            image_bytes[section_start..section_start + read_u16(&image_bytes, pe + 6) * 40]
-        );
+        assert_eq!(headers, image_bytes[section_start..section_start + read_u16(&image_bytes, pe + 6) * 40]);
         let mut modi = 64;
         let mut shared_udt_offsets = Vec::new();
         for module in [7, 8] {
@@ -853,33 +705,23 @@ fn pdb_merges_types_and_remaps_module_symbols() {
             let references = symbol_size + read_u32(&dbi, modi + 44) as usize;
             let size = read_u32(&symbols, references) as usize;
             assert_eq!(references + 4 + size, symbols.len());
-            let shared_udt = symbols[references + 4..]
-                .as_chunks::<4>()
-                .0
-                .iter()
-                .map(|offset| read_u32(offset, 0) as usize)
-                .find(|&offset| {
-                    read_u16(&records[offset..], 2) == 0x1108
-                        && records[offset + 8..].starts_with(b"Shared\0")
-                });
-            let shared_udt = shared_udt
-                .unwrap_or_else(|| panic!("module {module} lacks its shared S_UDT reference"));
+            let shared_udt =
+                symbols[references + 4..].as_chunks::<4>().0.iter().map(|offset| read_u32(offset, 0) as usize).find(
+                    |&offset| {
+                        read_u16(&records[offset..], 2) == 0x1108 && records[offset + 8..].starts_with(b"Shared\0")
+                    },
+                );
+            let shared_udt = shared_udt.unwrap_or_else(|| panic!("module {module} lacks its shared S_UDT reference"));
             assert_eq!(read_u32(&records[shared_udt..], 4), shared[0]);
             shared_udt_offsets.push(shared_udt);
-            assert!(
-                module != 7 || shared_local,
-                "module {module} lacks remapped shared type symbols"
-            );
+            assert!(module != 7 || shared_local, "module {module} lacks remapped shared type symbols");
             modi += 64;
             for _ in 0..2 {
                 modi += dbi[modi..].iter().position(|&b| b == 0).unwrap() + 1;
             }
             modi = modi.next_multiple_of(4);
         }
-        assert_eq!(
-            shared_udt_offsets[0], shared_udt_offsets[1],
-            "shared S_UDT was not deduplicated"
-        );
+        assert_eq!(shared_udt_offsets[0], shared_udt_offsets[1], "shared S_UDT was not deduplicated");
         if has("llvm-pdbutil") {
             let text = pdbutil(
                 &[
@@ -909,23 +751,13 @@ fn pdb_merges_types_and_remaps_module_symbols() {
                 assert!(text.contains(expected), "missing {expected}: {text}");
             }
             assert!(!text.contains("IPI stream not present"), "{text}");
-            assert!(
-                !text.contains("S_GPROC32_ID"),
-                "procedure IDs must become type references"
-            );
+            assert!(!text.contains("S_GPROC32_ID"), "procedure IDs must become type references");
             if optimization == "-O2" {
-                assert!(
-                    text.contains("S_INLINESITE"),
-                    "missing inline debug records: {text}"
-                );
+                assert!(text.contains("S_INLINESITE"), "missing inline debug records: {text}");
             }
         }
         link();
-        assert_eq!(
-            fs::read(&pdb).unwrap(),
-            before,
-            "PDB merge must be deterministic"
-        );
+        assert_eq!(fs::read(&pdb).unwrap(), before, "PDB merge must be deterministic");
     }
 }
 
@@ -962,12 +794,7 @@ fn pdb_public_function_flags_follow_each_linker() {
         })
     };
     let gnu_pdb = t.path("gnu.pdb");
-    let gnu = flags(
-        bald("start", &t.path("gnu.exe"))
-            .args(["-m", "i386pep", "--pdb"])
-            .arg(&gnu_pdb),
-        &gnu_pdb,
-    );
+    let gnu = flags(bald("start", &t.path("gnu.exe")).args(["-m", "i386pep", "--pdb"]).arg(&gnu_pdb), &gnu_pdb);
     assert_eq!(gnu, ["flags = function"; 3], "{gnu:?}");
     if has("x86_64-w64-mingw32-ld") {
         let ld_pdb = t.path("ld.pdb");
@@ -991,11 +818,7 @@ fn pdb_public_function_flags_follow_each_linker() {
         )
     };
     let bald = lld_link(&mut bald_as_lld_link(t.dir.path()));
-    assert_eq!(
-        bald,
-        ["flags = function", "flags = none", "flags = none"],
-        "{bald:?}"
-    );
+    assert_eq!(bald, ["flags = function", "flags = none", "flags = none"], "{bald:?}");
     assert_eq!(bald, lld_link(&mut reference_lld(Flavor::LldLink)));
 }
 
@@ -1009,19 +832,11 @@ fn pdb_publics_truncate_overlong_names() {
     }
     let t = P::new();
     let long = format!("long_{}", "x".repeat(70_000));
-    let object = t.cc(
-        "long.s",
-        &format!(".text\n.globl entry\nentry:\nret\n.globl {long}\n{long}:\nret\n"),
-    );
+    let object = t.cc("long.s", &format!(".text\n.globl entry\nentry:\nret\n.globl {long}\n{long}:\nret\n"));
     let publics = |command: &mut Command, name: &str| {
         let pdb = t.path(&format!("{name}.pdb"));
         run(command
-            .args([
-                "/entry:entry",
-                "/subsystem:console",
-                "/debug",
-                "/nodefaultlib",
-            ])
+            .args(["/entry:entry", "/subsystem:console", "/debug", "/nodefaultlib"])
             .arg(format!("/out:{}", t.path(&format!("{name}.exe")).display()))
             .arg(format!("/pdb:{}", pdb.display()))
             .arg(&object));
@@ -1055,11 +870,7 @@ fn incremental_pdb_patches_replace_overlong_publics() {
     let publics = |object: &Path, name: &str, incremental: bool| {
         let pdb = t.path(&format!("{name}.pdb"));
         let mut command = bald("start", &t.path(&format!("{name}.exe")));
-        command
-            .args(["-m", "i386pep"])
-            .arg(format!("--pdb={}", pdb.display()))
-            .arg(object)
-            .env_remove("BALD_CACHE");
+        command.args(["-m", "i386pep"]).arg(format!("--pdb={}", pdb.display())).arg(object).env_remove("BALD_CACHE");
         if incremental {
             command.arg("--incremental");
         }
@@ -1106,12 +917,7 @@ fn i386_pdbs_carry_new_fpo_frame_data() {
     let fpo = |command: &mut Command, name: &str| {
         let pdb = t.path(&format!("{name}.pdb"));
         run(command
-            .args([
-                "/entry:entry",
-                "/subsystem:console",
-                "/debug",
-                "/nodefaultlib",
-            ])
+            .args(["/entry:entry", "/subsystem:console", "/debug", "/nodefaultlib"])
             .args(["/machine:x86", "/safeseh:no"])
             .arg(format!("/out:{}", t.path(&format!("{name}.exe")).display()))
             .arg(format!("/pdb:{}", pdb.display()))
@@ -1119,10 +925,7 @@ fn i386_pdbs_carry_new_fpo_frame_data() {
         pdbutil(&["dump", "-fpo"], &pdb)
     };
     let bald = fpo(&mut bald_as_lld_link(t.dir.path()), "bald");
-    assert!(
-        bald.contains("$T0 .raSearch = $eip $T0 ^ = $esp $T0 4 + ="),
-        "{bald}"
-    );
+    assert!(bald.contains("$T0 .raSearch = $eip $T0 ^ = $esp $T0 4 + ="), "{bald}");
     assert_eq!(bald, fpo(&mut reference_lld(Flavor::LldLink), "lld"));
 }
 
@@ -1141,27 +944,13 @@ fn i386_pdbs_carry_old_fpo_records() {
              .globl {symbol}\n{symbol}:\nnop\nret\n# {name}\n"
         )
     };
-    let objects = [
-        ("a.s", "_entry", ".long 2, 1\n.short 2, 0x0101"),
-        ("b.s", "_helper", ".long 2, 4\n.short 8, 0x4103"),
-    ]
-    .map(|(name, symbol, fields)| {
-        t.cc_flags(
-            "i686-pc-windows-msvc",
-            name,
-            &fpo(name, symbol, fields),
-            &[],
-        )
-    });
+    let objects =
+        [("a.s", "_entry", ".long 2, 1\n.short 2, 0x0101"), ("b.s", "_helper", ".long 2, 4\n.short 8, 0x4103")]
+            .map(|(name, symbol, fields)| t.cc_flags("i686-pc-windows-msvc", name, &fpo(name, symbol, fields), &[]));
     let dump = |command: &mut Command, name: &str| {
         let pdb = t.path(&format!("{name}.pdb"));
         run(command
-            .args([
-                "/entry:entry",
-                "/subsystem:console",
-                "/debug",
-                "/nodefaultlib",
-            ])
+            .args(["/entry:entry", "/subsystem:console", "/debug", "/nodefaultlib"])
             .args(["/machine:x86", "/safeseh:no"])
             .arg(format!("/out:{}", t.path(&format!("{name}.exe")).display()))
             .arg(format!("/pdb:{}", pdb.display()))
@@ -1169,10 +958,7 @@ fn i386_pdbs_carry_old_fpo_records() {
         pdbutil(&["dump", "-fpo"], &pdb)
     };
     let bald = dump(&mut bald_as_lld_link(t.dir.path()), "bald");
-    assert!(
-        bald.contains("00001000 |    2 |      1 |      2 |"),
-        "{bald}"
-    );
+    assert!(bald.contains("00001000 |    2 |      1 |      2 |"), "{bald}");
     assert!(bald.contains("|   false |      Trap"), "{bald}");
     assert_eq!(bald, dump(&mut reference_lld(Flavor::LldLink), "lld"));
 }
@@ -1199,12 +985,7 @@ fn pdbs_keep_separated_code_and_skip_unknown_symbols() {
     );
     let pdb = t.path("sep.pdb");
     run(bald_as_lld_link(t.dir.path())
-        .args([
-            "/entry:entry",
-            "/subsystem:console",
-            "/debug",
-            "/nodefaultlib",
-        ])
+        .args(["/entry:entry", "/subsystem:console", "/debug", "/nodefaultlib"])
         .arg(format!("/out:{}", t.path("sep.exe").display()))
         .arg(format!("/pdb:{}", pdb.display()))
         .arg(&object));
@@ -1214,28 +995,11 @@ fn pdbs_keep_separated_code_and_skip_unknown_symbols() {
         .filter_map(|line| line.split_whitespace().nth(2))
         .filter(|word| word.starts_with("S_"))
         .collect();
-    assert_eq!(
-        kinds,
-        [
-            "S_OBJNAME",
-            "S_GPROC32",
-            "S_SEPCODE",
-            "S_END",
-            "S_END",
-            "S_SKIP"
-        ],
-        "{symbols}"
-    );
+    assert_eq!(kinds, ["S_OBJNAME", "S_GPROC32", "S_SEPCODE", "S_END", "S_END", "S_SKIP"], "{symbols}");
     // The procedure ends at the second S_END: the first closes S_SEPCODE.
     let last_end = symbols.lines().filter(|line| line.contains("S_END")).nth(1);
-    let last_end = last_end
-        .and_then(|line| line.split('|').next())
-        .unwrap()
-        .trim();
-    assert!(
-        symbols.contains(&format!("parent = 0, end = {last_end},")),
-        "{symbols}"
-    );
+    let last_end = last_end.and_then(|line| line.split('|').next()).unwrap().trim();
+    assert!(symbols.contains(&format!("parent = 0, end = {last_end},")), "{symbols}");
 }
 
 /// An unnamed PDB: GNU ld's `--pdb=` writes the output's base name with
@@ -1248,12 +1012,7 @@ fn unnamed_pdbs_follow_each_linker() {
         return;
     }
     let t = P::new();
-    let object = t.cc_flags(
-        "x86_64-w64-mingw32",
-        "m.c",
-        "int start(void){ return 0; }\n",
-        &[],
-    );
+    let object = t.cc_flags("x86_64-w64-mingw32", "m.c", "int start(void){ return 0; }\n", &[]);
     fs::create_dir(t.path("sub")).unwrap();
     let record = |image: &Path| -> String {
         let debug = readobj(&["--coff-debug-directory"], image);
@@ -1277,11 +1036,7 @@ fn unnamed_pdbs_follow_each_linker() {
     // Unix getcwd resolves symlinked temp roots. Windows canonicalize adds a
     // verbatim prefix that lld-link does not write into this record.
     let pdb = t.path("sub/l.pdb");
-    let pdb = if cfg!(unix) {
-        pdb.canonicalize().unwrap()
-    } else {
-        pdb
-    };
+    let pdb = if cfg!(unix) { pdb.canonicalize().unwrap() } else { pdb };
     let expected = format!("PDBFileName: {}", pdb.display());
     assert_eq!(record(&t.path("sub/l.exe")), expected);
     run(bald_as_lld_link(t.dir.path())
@@ -1301,12 +1056,7 @@ fn insert_timestamp_reads_source_date_epoch_as_gnu_ld() {
         return;
     }
     let t = P::new();
-    let object = t.cc_flags(
-        "x86_64-w64-mingw32",
-        "m.c",
-        "int start(void){ return 0; }\n",
-        &[],
-    );
+    let object = t.cc_flags("x86_64-w64-mingw32", "m.c", "int start(void){ return 0; }\n", &[]);
     for (epoch, stamp) in [("abc", "(0x0)"), ("42abc", "(0x2A)")] {
         let image = t.path("t.exe");
         run(bald("start", &image)
@@ -1315,10 +1065,7 @@ fn insert_timestamp_reads_source_date_epoch_as_gnu_ld() {
             .env("SOURCE_DATE_EPOCH", epoch));
         let header = readobj(&["--file-headers"], &image);
         let line = header.lines().find(|line| line.contains("TimeDateStamp"));
-        assert!(
-            line.is_some_and(|line| line.ends_with(stamp)),
-            "{epoch}: {header}"
-        );
+        assert!(line.is_some_and(|line| line.ends_with(stamp)), "{epoch}: {header}");
     }
 }
 
@@ -1343,25 +1090,13 @@ fn gnu_build_id_writes_a_codeview_record() {
         return;
     }
     let t = P::new();
-    let object = t.cc_flags(
-        "x86_64-w64-mingw32",
-        "m.c",
-        "int start(void){ return 0; }\n",
-        &[],
-    );
+    let object = t.cc_flags("x86_64-w64-mingw32", "m.c", "int start(void){ return 0; }\n", &[]);
     let image = t.path("b.exe");
     let debug = |flag: &str| {
-        run(bald("start", &image)
-            .args(["-m", "i386pep", flag])
-            .arg(&object));
+        run(bald("start", &image).args(["-m", "i386pep", flag]).arg(&object));
         readobj(&["--coff-debug-directory", "--sections"], &image)
     };
-    for flag in [
-        "--build-id",
-        "-build-id",
-        "--build-id=sha1",
-        "--build-id=md5",
-    ] {
+    for flag in ["--build-id", "-build-id", "--build-id=sha1", "--build-id=md5"] {
         let text = debug(flag);
         assert!(
             text.contains("Type: CodeView (0x2)")
@@ -1373,10 +1108,7 @@ fn gnu_build_id_writes_a_codeview_record() {
     let text = debug("--build-id=0x1234");
     assert!(has_fixed_build_id(&text), "{text}");
     let text = debug("--build-id=none");
-    assert!(
-        !text.contains("CodeView") && !text.contains(".buildid"),
-        "{text}"
-    );
+    assert!(!text.contains("CodeView") && !text.contains(".buildid"), "{text}");
 }
 
 /// A GUID `--build-id=0x<hex>` fixes stays in the image and the PDB across
@@ -1406,10 +1138,7 @@ fn gnu_build_id_guid_survives_incremental_pdb_relinks() {
             let text = readobj(&["--coff-debug-directory"], &image);
             assert!(has_fixed_build_id(&text), "{replace} {src}: {text}");
             let summary = pdbutil(&["dump", "-summary"], &pdb);
-            assert!(
-                summary.contains("GUID: {12340000-0000-0000-0000-000000000000}"),
-                "{replace} {src}: {summary}"
-            );
+            assert!(summary.contains("GUID: {12340000-0000-0000-0000-000000000000}"), "{replace} {src}: {summary}");
         }
     }
 }
@@ -1423,12 +1152,7 @@ fn gnu_build_id_guid_after_replacing_patches_matches_a_fresh_link() {
         return;
     }
     let t = P::new();
-    let a = t.cc_flags(
-        "x86_64-w64-mingw32",
-        "a.c",
-        "int a(void){ return 1; }\n",
-        &[],
-    );
+    let a = t.cc_flags("x86_64-w64-mingw32", "a.c", "int a(void){ return 1; }\n", &[]);
     let guid = |image: &Path| {
         let text = readobj(&["--coff-debug-directory"], image);
         let line = text.lines().find(|line| line.contains("PDBGUID"));
@@ -1438,16 +1162,12 @@ fn gnu_build_id_guid_after_replacing_patches_matches_a_fresh_link() {
         let _ = fs::remove_file(t.path("q.exe.bald-cache"));
         for n in 1..=3 {
             // Each edit adds a function, so the patch re-places the object.
-            let pads: String = (0..n)
-                .map(|i| format!("int p{i}(void){{ return {i}; }}\n"))
-                .collect();
+            let pads: String = (0..n).map(|i| format!("int p{i}(void){{ return {i}; }}\n")).collect();
             let src = format!("int a(void);\n{pads}int start(void){{ return a() + {n}; }}\n");
             let q = t.cc_flags("x86_64-w64-mingw32", "q.c", &src, &[]);
             let link = |out: &str, incremental: bool| {
                 let mut command = bald("start", &t.path(out));
-                command
-                    .args(["-m", "i386pep", style, "--stats"])
-                    .args([&a, &q]);
+                command.args(["-m", "i386pep", style, "--stats"]).args([&a, &q]);
                 if incremental {
                     command.arg("--incremental").env_remove("BALD_CACHE");
                 }
@@ -1484,25 +1204,16 @@ fn gnu_build_id_guid_after_a_new_import_matches_a_fresh_link() {
         let line = text.lines().find(|line| line.contains("PDBGUID"));
         line.expect("a CodeView record").trim().to_owned()
     };
-    let main = t.cc_flags(
-        "x86_64-w64-mingw32",
-        "m.c",
-        "int util(int); int start(void){ return util(1); }",
-        &[],
-    );
+    let main = t.cc_flags("x86_64-w64-mingw32", "m.c", "int util(int); int start(void){ return util(1); }", &[]);
     let util = |imports: &[&str]| {
-        let decls: String = (imports.iter())
-            .map(|i| format!("__declspec(dllimport) int {i}(int);"))
-            .collect();
+        let decls: String = (imports.iter()).map(|i| format!("__declspec(dllimport) int {i}(int);")).collect();
         let calls: String = imports.iter().map(|i| format!("*{i}(v)")).collect();
         let src = format!("{decls}int util(int v){{ return 3{calls}; }}");
         t.cc_flags("x86_64-w64-mingw32", "u.c", &src, &[])
     };
     let link = |out: &str, incremental: bool, util: &Path| {
         let mut command = bald("start", &t.path(out));
-        command
-            .args(["-m", "i386pep", "--build-id", "--stats"])
-            .args([&main, util, &lib]);
+        command.args(["-m", "i386pep", "--build-id", "--stats"]).args([&main, util, &lib]);
         if incremental {
             command.arg("--incremental").env_remove("BALD_CACHE");
         }
@@ -1535,10 +1246,7 @@ fn build_id_guid_after_pulling_members_matches_a_fresh_link() {
         line.expect("a CodeView record").trim().to_owned()
     };
     let cc = |name: &str, src: &str| t.cc_flags("x86_64-pc-windows-msvc", name, src, &[]);
-    let main = cc(
-        "m.c",
-        "int f(int);int g(int);int start(void){return f(1)+g(2);}",
-    );
+    let main = cc("m.c", "int f(int);int g(int);int start(void){return f(1)+g(2);}");
     let caller = cc("c.c", "int mb(int);int g(int x){return mb(x)+1;}");
     let members = [
         cc("mc.c", "int mc(int x){return x*9;}"),
@@ -1547,12 +1255,7 @@ fn build_id_guid_after_pulling_members_matches_a_fresh_link() {
     ];
     // llvm-lib's index lists names sorted, so a patch meets ma before mc.
     let lib = t.path("lib.lib");
-    output_ok(
-        Command::new("llvm-lib")
-            .arg(format!("/out:{}", lib.display()))
-            .args(&members),
-        "llvm-lib",
-    );
+    output_ok(Command::new("llvm-lib").arg(format!("/out:{}", lib.display())).args(&members), "llvm-lib");
     let a = |src: &str| cc("a.c", src);
     let link = |out: &str, incremental: bool, a: &Path| {
         let mut command = Command::new(bald_test_support_base::bald_executable());
@@ -1594,20 +1297,12 @@ fn gnu_discard_retain_and_omagic_apply_to_pe() {
     fs::write(t.path("keep.txt"), "global\n").unwrap();
     let image = t.path("x.exe");
     let link = |flags: &[&str]| {
-        run(bald("start", &image)
-            .args(["-m", "i386pep"])
-            .args(flags)
-            .arg(&object));
+        run(bald("start", &image).args(["-m", "i386pep"]).args(flags).arg(&object));
         run(Command::new("llvm-nm").arg(&image))
     };
-    let named = |symbols: &str, name: &str| {
-        (symbols.lines()).any(|line| line.split_whitespace().last() == Some(name))
-    };
+    let named = |symbols: &str, name: &str| (symbols.lines()).any(|line| line.split_whitespace().last() == Some(name));
     let symbols = link(&[]);
-    assert!(
-        named(&symbols, "local") && named(&symbols, "start"),
-        "{symbols}"
-    );
+    assert!(named(&symbols, "local") && named(&symbols, "start"), "{symbols}");
     for flag in ["-x", "--discard-all"] {
         let symbols = link(&[flag]);
         assert!(
@@ -1623,10 +1318,7 @@ fn gnu_discard_retain_and_omagic_apply_to_pe() {
         link(flags);
         let sections = readobj(&["--sections"], &image);
         let text = sections.split("Name: .text").nth(1).unwrap().to_owned();
-        text.split("Section {")
-            .next()
-            .unwrap()
-            .contains("IMAGE_SCN_MEM_WRITE")
+        text.split("Section {").next().unwrap().contains("IMAGE_SCN_MEM_WRITE")
     };
     assert!(!text_flags(&[]));
     assert!(text_flags(&["-N"]) && text_flags(&["--omagic"]));
@@ -1641,12 +1333,7 @@ fn insert_timestamp_follows_source_date_epoch_across_relinks() {
         return;
     }
     let t = P::new();
-    let a = t.cc_flags(
-        "x86_64-w64-mingw32",
-        "a.c",
-        "int f(void);\nint start(void){ return f(); }\n",
-        &[],
-    );
+    let a = t.cc_flags("x86_64-w64-mingw32", "a.c", "int f(void);\nint start(void){ return f(); }\n", &[]);
     let image = t.path("t.exe");
     for (epoch, stamp, b) in [
         ("100", "(0x64)", "int f(void){ return 4; }\n"),
@@ -1660,10 +1347,7 @@ fn insert_timestamp_follows_source_date_epoch_across_relinks() {
             .env("SOURCE_DATE_EPOCH", epoch));
         let header = readobj(&["--file-headers"], &image);
         let line = header.lines().find(|line| line.contains("TimeDateStamp"));
-        assert!(
-            line.is_some_and(|line| line.ends_with(stamp)),
-            "{epoch}: {header}"
-        );
+        assert!(line.is_some_and(|line| line.ends_with(stamp)), "{epoch}: {header}");
     }
 }
 
@@ -1688,21 +1372,14 @@ fn incremental_relink_defining_a_missing_entry_starts_there() {
         output_ok(&mut command, "bald")
     };
     let output = link("int other(void){ return 1; }\n", &image, true);
-    assert!(
-        stderr(&output).contains("cannot find entry symbol mymain"),
-        "{}",
-        stderr(&output)
-    );
+    assert!(stderr(&output).contains("cannot find entry symbol mymain"), "{}", stderr(&output));
     assert_eq!(header_field(&image, "AddressOfEntryPoint"), "0x1000");
     let edited = "int other(void){ return 1; }\nint mymain(void){ return 3; }\n";
     link(edited, &image, true);
     link(edited, &t.path("fresh.exe"), false);
     let entry = header_field(&image, "AddressOfEntryPoint");
     assert_ne!(entry, "0x1000");
-    assert_eq!(
-        entry,
-        header_field(&t.path("fresh.exe"), "AddressOfEntryPoint")
-    );
+    assert_eq!(entry, header_field(&t.path("fresh.exe"), "AddressOfEntryPoint"));
 }
 
 /// A module's S_OBJNAME is the object's own record, as lld-link and GNU
@@ -1714,16 +1391,8 @@ fn pdb_object_names_come_from_the_object() {
         return;
     }
     let t = P::new();
-    for (target, link) in [
-        ("x86_64-pc-windows-msvc", true),
-        ("x86_64-w64-mingw32", false),
-    ] {
-        let object = t.cc_flags(
-            target,
-            "o.c",
-            "int start(void){ return 0; }\n",
-            &["-g", "-gcodeview"],
-        );
+    for (target, link) in [("x86_64-pc-windows-msvc", true), ("x86_64-w64-mingw32", false)] {
+        let object = t.cc_flags(target, "o.c", "int start(void){ return 0; }\n", &["-g", "-gcodeview"]);
         let moved = t.path("moved.obj");
         fs::copy(&object, &moved).unwrap();
         let pdb = t.path("o.pdb");
@@ -1736,9 +1405,7 @@ fn pdb_object_names_come_from_the_object() {
             command
         } else {
             let mut command = bald("start", &t.path("o.exe"));
-            command
-                .args(["-m", "i386pep"])
-                .arg(format!("--pdb={}", pdb.display()));
+            command.args(["-m", "i386pep"]).arg(format!("--pdb={}", pdb.display()));
             command
         };
         run(command.arg(&moved));
@@ -1760,13 +1427,14 @@ fn pdb_indexes_only_the_selected_comdat_function() {
         return;
     }
     let t = P::new();
-    fs::write(
-        t.path("common.h"),
-        "inline __declspec(noinline) int common(int value) { return value + 1; }\n",
-    )
-    .unwrap();
+    fs::write(t.path("common.h"), "inline __declspec(noinline) int common(int value) { return value + 1; }\n").unwrap();
     let flags = ["-O0", "-g", "-gcodeview"];
-    let a = t.cc_flags("x86_64-pc-windows-msvc", "first.cpp", "#include \"common.h\"\nextern int second();\nextern \"C\" int entry() { return common(second()); }\n", &flags);
+    let a = t.cc_flags(
+        "x86_64-pc-windows-msvc",
+        "first.cpp",
+        "#include \"common.h\"\nextern int second();\nextern \"C\" int entry() { return common(second()); }\n",
+        &flags,
+    );
     let b = t.cc_flags(
         "x86_64-pc-windows-msvc",
         "second.cpp",
@@ -1774,10 +1442,7 @@ fn pdb_indexes_only_the_selected_comdat_function() {
         &flags,
     );
     let pdb = t.path("comdat.pdb");
-    run(bald("entry", &t.path("comdat.exe"))
-        .arg("--pdb")
-        .arg(&pdb)
-        .args([a, b]));
+    run(bald("entry", &t.path("comdat.exe")).arg("--pdb").arg(&pdb).args([a, b]));
     let bytes = fs::read(pdb).unwrap();
     let dbi = pdb_stream(&bytes, 3);
     let global = pdb_stream(&bytes, read_u16(&dbi, 12));
@@ -1791,10 +1456,7 @@ fn pdb_indexes_only_the_selected_comdat_function() {
             read_u16(record, 2) == 0x1125 && record[14..].starts_with(b"common\0")
         })
         .count();
-    assert_eq!(
-        common_refs, 1,
-        "discarded COMDAT must not contribute a procedure reference"
-    );
+    assert_eq!(common_refs, 1, "discarded COMDAT must not contribute a procedure reference");
 }
 
 #[test]
@@ -1804,23 +1466,15 @@ fn failed_image_or_pdb_write_cleans_up_both_outputs() {
         return;
     }
     let t = P::new();
-    let object = t.cc_flags(
-        "x86_64-pc-windows-msvc",
-        "cleanup.c",
-        "int entry(void) { return 42; }",
-        &["-g", "-gcodeview"],
-    );
+    let object =
+        t.cc_flags("x86_64-pc-windows-msvc", "cleanup.c", "int entry(void) { return 42; }", &["-g", "-gcodeview"]);
     for fail_image in [false, true] {
         for previous in [false, true] {
             let directory = t.path(&format!("failure-{fail_image}-{previous}"));
             fs::create_dir(&directory).unwrap();
             let image = directory.join("app.exe");
             let pdb = directory.join("app.pdb");
-            let (blocked, other) = if fail_image {
-                (&image, &pdb)
-            } else {
-                (&pdb, &image)
-            };
+            let (blocked, other) = if fail_image { (&image, &pdb) } else { (&pdb, &image) };
             fs::create_dir(blocked).unwrap();
             let sentinel = blocked.join("keep");
             fs::write(&sentinel, b"previous contents").unwrap();
@@ -1846,11 +1500,7 @@ fn failed_image_or_pdb_write_cleans_up_both_outputs() {
             if previous {
                 assert_eq!(fs::read(other).unwrap(), b"previous artifact");
             } else {
-                assert!(
-                    !other.exists(),
-                    "failed link left {} behind: {output:?}",
-                    other.display()
-                );
+                assert!(!other.exists(), "failed link left {} behind: {output:?}", other.display());
             }
             assert_eq!(fs::read(sentinel).unwrap(), b"previous contents");
         }

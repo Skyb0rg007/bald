@@ -30,12 +30,7 @@ pub(super) fn record(rows: &[[u8; 40]], kind: u8) -> Box<[u8]> {
         .collect()
 }
 #[inline(always)]
-pub(super) fn parse<'a>(
-    c: &mut Cursor<'a>,
-    rows: &[u8],
-    kind: u8,
-    expected: usize,
-) -> Option<&'a [u8]> {
+pub(super) fn parse<'a>(c: &mut Cursor<'a>, rows: &[u8], kind: u8, expected: usize) -> Option<&'a [u8]> {
     if expected == 0 {
         return Some(&[]);
     }
@@ -63,11 +58,7 @@ fn parse_present<'a>(rows: &[u8], bytes: &'a [u8], kind: u8) -> Option<&'a [u8]>
     }
     Some(bytes)
 }
-pub(super) fn lookup<'a>(
-    rows: &'a [u8],
-    directory: &'a [u8],
-    owner: u32,
-) -> impl Iterator<Item = Root> + 'a {
+pub(super) fn lookup<'a>(rows: &'a [u8], directory: &'a [u8], owner: u32) -> impl Iterator<Item = Root> + 'a {
     let entries = directory.as_chunks::<8>().0;
     let start = entries.partition_point(|e| number(e, 0) < owner);
     entries[start..]
@@ -92,12 +83,8 @@ impl super::Roots<'_> {
     }
     #[inline(always)]
     pub fn valid_owners(&self, count: usize) -> bool {
-        [&self.private, &self.sources].iter().all(|d| {
-            d.slice()
-                .as_chunks::<8>()
-                .0
-                .last()
-                .is_none_or(|row| (number(row, 0) as usize) < count)
-        })
+        [&self.private, &self.sources]
+            .iter()
+            .all(|d| d.slice().as_chunks::<8>().0.last().is_none_or(|row| (number(row, 0) as usize) < count))
     }
 }

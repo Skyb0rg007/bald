@@ -11,12 +11,8 @@ use crate::session::LinkRun;
 
 /// The last `(total N ms)` a linker run's `--stats` printed.
 pub fn stats_total(stderr: &str) -> f64 {
-    let last = stderr
-        .lines()
-        .rev()
-        .find_map(|line| line.rsplit_once("(total "));
-    last.and_then(|(_, tail)| tail.split(' ').next()?.parse().ok())
-        .unwrap_or(0.0)
+    let last = stderr.lines().rev().find_map(|line| line.rsplit_once("(total "));
+    last.and_then(|(_, tail)| tail.split(' ').next()?.parse().ok()).unwrap_or(0.0)
 }
 
 fn quote(text: &str) -> String {
@@ -41,9 +37,6 @@ pub fn record(format: &str, seed: u64, step: Option<&String>, live: &LinkRun, sc
         quote(&scratch.log),
     );
     // One write per line keeps concurrent jobs' lines whole.
-    let file = std::fs::OpenOptions::new()
-        .create(true)
-        .append(true)
-        .open(path);
+    let file = std::fs::OpenOptions::new().create(true).append(true).open(path);
     let _ = file.and_then(|mut f| f.write_all(line.as_bytes()));
 }

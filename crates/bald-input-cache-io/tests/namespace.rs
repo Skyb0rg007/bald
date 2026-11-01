@@ -20,12 +20,7 @@ fn stable_namespaces_bind_all_three_keys_and_preserve_disabled_churn() {
     assert_all_different(original, bound);
     assert_ne!(bound.args_hash(), bound.rename_args_hash());
     assert_ne!(bound.rename_args_hash(), bound.churn_args_hash());
-    assert_eq!(
-        bind(&path, ArgumentIdentity::new(11, 13, 0))
-            .unwrap()
-            .churn_args_hash(),
-        0
-    );
+    assert_eq!(bind(&path, ArgumentIdentity::new(11, 13, 0)).unwrap().churn_args_hash(), 0);
     assert_all_different(bound, keys(&directory.path().join("different")));
     let other = directory.path().join("other");
     std::fs::create_dir(&other).unwrap();
@@ -34,21 +29,12 @@ fn stable_namespaces_bind_all_three_keys_and_preserve_disabled_churn() {
 #[test]
 fn a_missing_parent_cannot_authorize_reuse() {
     let directory = tempfile::tempdir().unwrap();
-    assert_eq!(
-        bind(
-            &directory.path().join("absent/cache"),
-            ArgumentIdentity::new(1, 2, 0)
-        ),
-        None
-    );
+    assert_eq!(bind(&directory.path().join("absent/cache"), ArgumentIdentity::new(1, 2, 0)), None);
 }
 #[test]
 fn relative_and_absolute_names_in_the_same_directory_have_the_same_identity() {
     let relative = Path::new("namespace-test-cache");
-    assert_eq!(
-        keys(relative),
-        keys(&std::env::current_dir().unwrap().join(relative))
-    );
+    assert_eq!(keys(relative), keys(&std::env::current_dir().unwrap().join(relative)));
 }
 #[cfg(unix)]
 #[test]
@@ -73,11 +59,7 @@ fn native_byte_names_do_not_alias_lossy_unicode() {
     use std::os::unix::ffi::OsStrExt as _;
     let directory = tempfile::tempdir().unwrap();
     assert_all_different(
-        keys(
-            &directory
-                .path()
-                .join(std::ffi::OsStr::from_bytes(b"cache\xff")),
-        ),
+        keys(&directory.path().join(std::ffi::OsStr::from_bytes(b"cache\xff"))),
         keys(&directory.path().join("cache\u{fffd}")),
     );
 }

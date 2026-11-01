@@ -1,8 +1,7 @@
 //! Deferred same-arithmetic route changes require a selected-target proof.
 #![forbid(unsafe_code)]
 use bald_elf_types::{
-    Arch, R_X86_64_32, R_X86_64_32S, R_X86_64_64, R_X86_64_NONE, R_X86_64_PC32, R_X86_64_PC64,
-    R_X86_64_PLT32,
+    Arch, R_X86_64_32, R_X86_64_32S, R_X86_64_64, R_X86_64_NONE, R_X86_64_PC32, R_X86_64_PC64, R_X86_64_PLT32,
 };
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct Change {
@@ -26,23 +25,11 @@ pub fn type_only(arch: Arch, old: &[u8], new: &[u8]) -> Option<Vec<(u32, u32)>> 
         return None;
     }
     let mut changed = Vec::new();
-    for (ordinal, (old, new)) in old
-        .as_chunks::<24>()
-        .0
-        .iter()
-        .zip(new.as_chunks::<24>().0)
-        .enumerate()
-    {
+    for (ordinal, (old, new)) in old.as_chunks::<24>().0.iter().zip(new.as_chunks::<24>().0).enumerate() {
         let kind = u32::from_le_bytes(old[8..12].try_into().ok()?);
         if !matches!(
             kind,
-            R_X86_64_NONE
-                | R_X86_64_64
-                | R_X86_64_32
-                | R_X86_64_32S
-                | R_X86_64_PC32
-                | R_X86_64_PLT32
-                | R_X86_64_PC64
+            R_X86_64_NONE | R_X86_64_64 | R_X86_64_32 | R_X86_64_32S | R_X86_64_PC32 | R_X86_64_PLT32 | R_X86_64_PC64
         ) {
             return None;
         }
@@ -52,10 +39,7 @@ pub fn type_only(arch: Arch, old: &[u8], new: &[u8]) -> Option<Vec<(u32, u32)>> 
         if old[..8] != new[..8] || !equivalent(arch, old, new) {
             return None;
         }
-        changed.push((
-            u32::try_from(ordinal).ok()?,
-            u32::from_le_bytes(new[8..12].try_into().ok()?),
-        ));
+        changed.push((u32::try_from(ordinal).ok()?, u32::from_le_bytes(new[8..12].try_into().ok()?)));
     }
     (!changed.is_empty()).then_some(changed)
 }
@@ -72,24 +56,11 @@ pub fn scalar_changes(arch: Arch, old: &[u8], new: &[u8]) -> Option<Vec<ScalarCh
         return None;
     }
     let mut changes = Vec::new();
-    for (ordinal, (old, new)) in old
-        .as_chunks::<24>()
-        .0
-        .iter()
-        .zip(new.as_chunks::<24>().0)
-        .enumerate()
-    {
-        let kind =
-            |row: &[u8; 24]| u32::from_le_bytes(row[8..12].try_into().expect("fixed record"));
+    for (ordinal, (old, new)) in old.as_chunks::<24>().0.iter().zip(new.as_chunks::<24>().0).enumerate() {
+        let kind = |row: &[u8; 24]| u32::from_le_bytes(row[8..12].try_into().expect("fixed record"));
         if !matches!(
             kind(old),
-            R_X86_64_NONE
-                | R_X86_64_64
-                | R_X86_64_32
-                | R_X86_64_32S
-                | R_X86_64_PC32
-                | R_X86_64_PLT32
-                | R_X86_64_PC64
+            R_X86_64_NONE | R_X86_64_64 | R_X86_64_32 | R_X86_64_32S | R_X86_64_PC32 | R_X86_64_PLT32 | R_X86_64_PC64
         ) {
             return None;
         }
@@ -100,27 +71,19 @@ pub fn scalar_changes(arch: Arch, old: &[u8], new: &[u8]) -> Option<Vec<ScalarCh
             || !((matches!(kind(old), R_X86_64_PC32 | R_X86_64_PLT32)
                 && matches!(kind(new), R_X86_64_PC32 | R_X86_64_PLT32))
                 || (kind(old) == kind(new)
-                    && matches!(
-                        kind(old),
-                        R_X86_64_64 | R_X86_64_32 | R_X86_64_32S | R_X86_64_PC64
-                    )))
+                    && matches!(kind(old), R_X86_64_64 | R_X86_64_32 | R_X86_64_32S | R_X86_64_PC64)))
         {
             return None;
         }
-        let words = std::array::from_fn(|i| {
-            u32::from_le_bytes(new[8 + i * 4..12 + i * 4].try_into().expect("fixed record"))
-        });
+        let words =
+            std::array::from_fn(|i| u32::from_le_bytes(new[8 + i * 4..12 + i * 4].try_into().expect("fixed record")));
         let mut mask = 0;
         for (i, word) in words.iter().enumerate() {
             if word.to_le_bytes() != old[8 + i * 4..12 + i * 4] {
                 mask |= 1 << i;
             }
         }
-        changes.push(ScalarChange {
-            ordinal: u32::try_from(ordinal).ok()?,
-            words,
-            mask,
-        });
+        changes.push(ScalarChange { ordinal: u32::try_from(ordinal).ok()?, words, mask });
     }
     (!changes.is_empty()).then_some(changes)
 }

@@ -231,11 +231,7 @@ pub fn init_memory_cooperative(
     // PIC output keeps the TLS block's address in a local, and also sets
     // __init_tls_base from it.
     let pic_tls = memory_base.is_some() && segments.iter().any(|s| s.tls && s.index.is_some());
-    let mut body = if pic_tls {
-        vec![1, 1, if memory64 { 0x7e } else { 0x7f }]
-    } else {
-        vec![0]
-    };
+    let mut body = if pic_tls { vec![1, 1, if memory64 { 0x7e } else { 0x7f }] } else { vec![0] };
     for segment in segments {
         match segment.index {
             Some(index) if segment.tls => {

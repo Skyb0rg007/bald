@@ -81,11 +81,7 @@ pub fn fields(section: &[u8], big: bool) -> Vec<(usize, usize)> {
     let mut cursor = 0;
     while let Some(header) = section.get(cursor..cursor + 4) {
         let header: [u8; 4] = header.try_into().unwrap();
-        let length = if big {
-            u32::from_be_bytes(header)
-        } else {
-            u32::from_le_bytes(header)
-        };
+        let length = if big { u32::from_be_bytes(header) } else { u32::from_le_bytes(header) };
         if length == 0 || length == u32::MAX {
             break;
         }

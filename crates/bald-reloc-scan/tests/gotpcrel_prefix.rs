@@ -1,18 +1,8 @@
-use bald_elf_types::{
-    R_X86_64_CODE_4_GOTPCRELX, R_X86_64_GOTPCREL, R_X86_64_GOTPCRELX, R_X86_64_REX_GOTPCRELX,
-};
+use bald_elf_types::{R_X86_64_CODE_4_GOTPCRELX, R_X86_64_GOTPCREL, R_X86_64_GOTPCRELX, R_X86_64_REX_GOTPCRELX};
 use bald_x86_got_relax::{GotUse, classify_gotpcrel};
 
-const TYPES: [u32; 8] = [
-    0,
-    R_X86_64_GOTPCREL,
-    R_X86_64_GOTPCRELX,
-    R_X86_64_REX_GOTPCRELX,
-    R_X86_64_CODE_4_GOTPCRELX,
-    44,
-    45,
-    u32::MAX,
-];
+const TYPES: [u32; 8] =
+    [0, R_X86_64_GOTPCREL, R_X86_64_GOTPCRELX, R_X86_64_REX_GOTPCRELX, R_X86_64_CODE_4_GOTPCRELX, 44, 45, u32::MAX];
 
 fn compare(bytes: &[u8], offset: u64, addend: i64, executable: bool) {
     for kind in TYPES {
@@ -37,11 +27,7 @@ fn compare(bytes: &[u8], offset: u64, addend: i64, executable: bool) {
 fn every_rex_payload_and_modrm_preserves_classification() {
     for first in 0..=u8::MAX {
         for last in 0..=u8::MAX {
-            for prefix in [
-                &[first, 0x8b, last][..],
-                &[0xd5, first, 0x8b, last],
-                &[first, last],
-            ] {
+            for prefix in [&[first, 0x8b, last][..], &[0xd5, first, 0x8b, last], &[first, last]] {
                 let mut bytes = prefix.to_vec();
                 bytes.extend_from_slice(&[0; 4]);
                 for executable in [false, true] {
@@ -54,12 +40,7 @@ fn every_rex_payload_and_modrm_preserves_classification() {
 
 #[test]
 fn boundaries_addends_and_trailing_bytes_preserve_classification() {
-    for instruction in [
-        &[0x48, 0x8b, 5][..],
-        &[0xd5, 8, 0x8b, 5],
-        &[0xff, 0x15],
-        &[0xff, 0x25],
-    ] {
+    for instruction in [&[0x48, 0x8b, 5][..], &[0xd5, 8, 0x8b, 5], &[0xff, 0x15], &[0xff, 0x25]] {
         for padding in 0..=5 {
             let mut bytes = vec![0xcc; padding];
             bytes.extend_from_slice(instruction);
@@ -81,22 +62,13 @@ fn boundaries_addends_and_trailing_bytes_preserve_classification() {
 fn unrepresentable_and_extreme_offsets_cannot_read_an_instruction() {
     for offset in [u64::MAX, u64::MAX - 3, u32::MAX as u64, 1 << 32] {
         for kind in TYPES {
-            assert!(
-                classify_gotpcrel(kind, &[0xff, 0x15, 0, 0, 0, 0], offset, -4, true)
-                    == GotUse::Slot
-            );
+            assert!(classify_gotpcrel(kind, &[0xff, 0x15, 0, 0, 0, 0], offset, -4, true) == GotUse::Slot);
         }
     }
 }
 
 // Frozen pre-change algorithm is the differential oracle for valid offsets.
-fn previous_classifier(
-    rtype: u32,
-    sec: &[u8],
-    r_offset: u64,
-    addend: i64,
-    executable: bool,
-) -> GotUse {
+fn previous_classifier(rtype: u32, sec: &[u8], r_offset: u64, addend: i64, executable: bool) -> GotUse {
     // Relaxation requires the standard -4 addend (value points at the end of
     // the 4-byte field, i.e. the next instruction).
     if addend != -4 {
@@ -107,12 +79,8 @@ fn previous_classifier(
         return GotUse::Slot;
     }
     // REX.W prefix + 8b /r (mov r64, m64) with RIP-relative modrm.
-    let rex_mov = || {
-        off >= 3
-            && (0x48..=0x4f).contains(&sec[off - 3])
-            && sec[off - 2] == 0x8b
-            && sec[off - 1] & 0xc7 == 0x05
-    };
+    let rex_mov =
+        || off >= 3 && (0x48..=0x4f).contains(&sec[off - 3]) && sec[off - 2] == 0x8b && sec[off - 1] & 0xc7 == 0x05;
     // ff /2 (call m64) with RIP-relative modrm.
     let indirect_call = || sec[off - 2] == 0xff && sec[off - 1] == 0x15;
     match rtype {

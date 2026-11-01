@@ -33,11 +33,7 @@ impl Artifact {
         self.source.as_ref()
     }
     pub fn bytes(&self) -> Option<&[u8]> {
-        if self.size == 0 {
-            Some(&[])
-        } else {
-            self.bytes.as_deref()
-        }
+        if self.size == 0 { Some(&[]) } else { self.bytes.as_deref() }
     }
     pub fn recapture(&self, source: &Path, base: &Path) -> Option<Self> {
         Self::capture(source, base, self.index)
@@ -52,26 +48,14 @@ impl Artifact {
     }
     fn load(base: &Path, index: u32, size: u64, hash: [u8; 16], verify: bool) -> Option<Self> {
         if !verify {
-            return Some(Self {
-                index,
-                digest: hash,
-                size,
-                bytes: None,
-                source: None,
-            });
+            return Some(Self { index, digest: hash, size, bytes: None, source: None });
         }
         let (source, bytes) = map(&path(base, index))?;
         let data = bytes.as_deref().unwrap_or_default();
         if data.len() as u64 != size || digest(data) != hash {
             return None;
         }
-        Some(Self {
-            index,
-            digest: hash,
-            size,
-            bytes,
-            source: Some(source),
-        })
+        Some(Self { index, digest: hash, size, bytes, source: Some(source) })
     }
 }
 pub fn capture(paths: &[PathBuf], base: &Path) -> Option<Vec<(PathBuf, Artifact)>> {
@@ -79,14 +63,10 @@ pub fn capture(paths: &[PathBuf], base: &Path) -> Option<Vec<(PathBuf, Artifact)
     for (index, path) in paths.iter().enumerate() {
         // An optional side output may legitimately never have been emitted.
         // Its missing identity remains in the generation's ordinary proof.
-        if std::fs::symlink_metadata(path).is_err_and(|e| e.kind() == std::io::ErrorKind::NotFound)
-        {
+        if std::fs::symlink_metadata(path).is_err_and(|e| e.kind() == std::io::ErrorKind::NotFound) {
             continue;
         }
-        captured.push((
-            path.clone(),
-            Artifact::capture(path, base, u32::try_from(index).ok()?)?,
-        ));
+        captured.push((path.clone(), Artifact::capture(path, base, u32::try_from(index).ok()?)?));
     }
     Some(captured)
 }
@@ -188,13 +168,7 @@ mod tests {
         let new = encode(&artifacts, 7).unwrap();
         std::fs::remove_file(&pdb).unwrap();
         assert!(decode(&old, &[&pdb], 7, &base, |_| true).is_none());
-        assert_eq!(
-            decode(&new, &[&pdb], 7, &base, |_| true).unwrap()[0]
-                .1
-                .bytes()
-                .unwrap(),
-            b"patched pdb generation"
-        );
+        assert_eq!(decode(&new, &[&pdb], 7, &base, |_| true).unwrap()[0].1.bytes().unwrap(), b"patched pdb generation");
     }
 
     #[test]
@@ -203,10 +177,7 @@ mod tests {
         let base = dir.path().join("cache");
         let pdb = dir.path().join("large.pdb");
         let map = dir.path().join("app.map");
-        std::fs::File::create(&pdb)
-            .unwrap()
-            .set_len(65 << 20)
-            .unwrap();
+        std::fs::File::create(&pdb).unwrap().set_len(65 << 20).unwrap();
         std::fs::write(&map, b"current map").unwrap();
         let paths = vec![pdb.clone(), map.clone()];
         let artifacts = capture(&paths, &base).unwrap();

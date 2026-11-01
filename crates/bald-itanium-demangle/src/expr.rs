@@ -21,10 +21,7 @@ fn expr_op(p: &mut Printer<'_, '_>, op: Id) {
 
 fn subexpr(p: &mut Printer<'_, '_>, id: Option<Id>) {
     let simple = id.is_some_and(|id| {
-        matches!(
-            p.kind(id),
-            Kind::Name | Kind::QualName | Kind::InitializerList | Kind::FunctionParam
-        )
+        matches!(p.kind(id), Kind::Name | Kind::QualName | Kind::InitializerList | Kind::FunctionParam)
     });
     if !simple {
         p.c(b'(');
@@ -48,11 +45,7 @@ pub(crate) fn expression(p: &mut Printer<'_, '_>, id: Id) {
         Kind::Trinary => trinary(p, id),
         Kind::Literal | Kind::LiteralNeg => literal(p, id),
         Kind::PackExpansion => {
-            let pack = if p.in_lambda() {
-                None
-            } else {
-                find_pack(p, node.left)
-            };
+            let pack = if p.in_lambda() { None } else { find_pack(p, node.left) };
             match pack {
                 None => {
                     subexpr(p, node.left);
@@ -108,8 +101,7 @@ fn unary(p: &mut Printer<'_, '_>, id: Id) {
             && code == Some("ad")
             && p.kind(operand) == Kind::TypedName
             && p.left(operand).is_some_and(|l| p.kind(l) == Kind::QualName)
-            && p.right(operand)
-                .is_some_and(|r| p.kind(r) == Kind::FunctionType)
+            && p.right(operand).is_some_and(|r| p.kind(r) == Kind::FunctionType)
         {
             operand = p.left(operand).expect("checked");
         }
@@ -180,9 +172,7 @@ fn binary(p: &mut Printer<'_, '_>, id: Id) {
     if code == "cl" && left.is_some_and(|l| p.kind(l) == Kind::TypedName) {
         // A call prints its callee without parameter types.
         let func = left.expect("checked");
-        if p.right(func)
-            .is_none_or(|r| p.kind(r) != Kind::FunctionType)
-        {
+        if p.right(func).is_none_or(|r| p.kind(r) != Kind::FunctionType) {
             return p.fail();
         }
         subexpr(p, p.left(func));
@@ -240,9 +230,7 @@ fn trinary(p: &mut Printer<'_, '_>, id: Id) {
 
 fn is_designated_init(p: &Printer<'_, '_>, id: Id) -> bool {
     matches!(p.kind(id), Kind::Binary | Kind::Trinary)
-        && p.left(id)
-            .and_then(|op| op_code(p, op))
-            .is_some_and(|code| matches!(code, "di" | "dx" | "dX"))
+        && p.left(id).and_then(|op| op_code(p, op)).is_some_and(|code| matches!(code, "di" | "dx" | "dX"))
 }
 
 /// Designated initializers (`.x=(1)`, `[2]=(1)`, `[2 ... 3]=(1)`), as
@@ -338,9 +326,7 @@ fn literal(p: &mut Printer<'_, '_>, id: Id) {
         LiteralStyle::UnsignedLong => Some("ul"),
         LiteralStyle::LongLong => Some("ll"),
         LiteralStyle::UnsignedLongLong => Some("ull"),
-        LiteralStyle::Default | LiteralStyle::Bool | LiteralStyle::Float | LiteralStyle::Void => {
-            None
-        }
+        LiteralStyle::Default | LiteralStyle::Bool | LiteralStyle::Float | LiteralStyle::Void => None,
     };
     if let Some(suffix) = suffix
         && p.kind(value) == Kind::Name

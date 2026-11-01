@@ -42,9 +42,7 @@ fn cache_mode_value(value: Option<OsString>) -> CacheMode {
 /// FIFO waits for a writer that never comes, and the rename that stores a
 /// cache would replace the node itself.
 fn holds_cache(path: &Path) -> bool {
-    std::fs::metadata(path)
-        .ok()
-        .is_none_or(|metadata| metadata.is_file() || metadata.is_dir())
+    std::fs::metadata(path).ok().is_none_or(|metadata| metadata.is_file() || metadata.is_dir())
 }
 
 /// The relink cache beside `output` (`<output>.bald-cache`), unless a
@@ -62,9 +60,7 @@ pub struct LayoutConfig {
 }
 
 pub fn layout() -> LayoutConfig {
-    LayoutConfig {
-        aarch64_branch_range: aarch64_branch_range(),
-    }
+    LayoutConfig { aarch64_branch_range: aarch64_branch_range() }
 }
 
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
@@ -93,15 +89,9 @@ pub fn workers() -> WorkerConfig {
 
 fn worker_config_value(raw: Option<OsString>) -> WorkerConfig {
     let configured = raw.is_some();
-    let threads = raw
-        .as_deref()
-        .and_then(OsStr::to_str)
-        .and_then(|value| value.parse().ok())
-        .filter(|&threads| threads > 0);
-    WorkerConfig {
-        threads,
-        configured,
-    }
+    let threads =
+        raw.as_deref().and_then(OsStr::to_str).and_then(|value| value.parse().ok()).filter(|&threads| threads > 0);
+    WorkerConfig { threads, configured }
 }
 
 /// The AArch64 `b`/`bl` reach. Tests may narrow it to force veneers and
@@ -114,9 +104,7 @@ fn aarch64_branch_range() -> i64 {
 }
 
 fn branch_range_value(value: Option<i64>) -> i64 {
-    value
-        .filter(|range| (1..=AARCH64_BRANCH_RANGE).contains(range))
-        .unwrap_or(AARCH64_BRANCH_RANGE)
+    value.filter(|range| (1..=AARCH64_BRANCH_RANGE).contains(range)).unwrap_or(AARCH64_BRANCH_RANGE)
 }
 
 /// ld64's reproducible debug-map timestamps; only the exact value `0` opts out.
@@ -153,10 +141,7 @@ mod tests {
     #[test]
     fn cache_mode_distinguishes_disable_from_shared_path() {
         assert_eq!(cache_mode_value(None), CacheMode::Default);
-        assert_eq!(
-            cache_mode_value(Some(OsString::from("off"))),
-            CacheMode::Disabled
-        );
+        assert_eq!(cache_mode_value(Some(OsString::from("off"))), CacheMode::Disabled);
         assert_eq!(
             cache_mode_value(Some(OsString::from("/tmp/shared.cache"))),
             CacheMode::Path(PathBuf::from("/tmp/shared.cache"))
@@ -166,22 +151,13 @@ mod tests {
     #[cfg(unix)]
     #[test]
     fn a_device_or_fifo_cache_path_disables_the_cache() {
-        assert_eq!(
-            cache_mode_value(Some(OsString::from("/dev/null"))),
-            CacheMode::Disabled
-        );
+        assert_eq!(cache_mode_value(Some(OsString::from("/dev/null"))), CacheMode::Disabled);
         let directory = std::env::temp_dir().join(format!("bald-env-fifo-{}", std::process::id()));
         std::fs::create_dir_all(&directory).unwrap();
         let fifo = directory.join("cache");
-        let made = std::process::Command::new("mkfifo")
-            .arg(&fifo)
-            .status()
-            .is_ok_and(|status| status.success());
+        let made = std::process::Command::new("mkfifo").arg(&fifo).status().is_ok_and(|status| status.success());
         if made {
-            assert_eq!(
-                cache_mode_value(Some(fifo.clone().into_os_string())),
-                CacheMode::Disabled
-            );
+            assert_eq!(cache_mode_value(Some(fifo.clone().into_os_string())), CacheMode::Disabled);
         }
         std::fs::remove_dir_all(&directory).unwrap();
     }
@@ -189,14 +165,10 @@ mod tests {
     #[cfg(unix)]
     #[test]
     fn a_device_or_fifo_beside_the_output_disables_the_default_cache() {
-        let directory =
-            std::env::temp_dir().join(format!("bald-env-default-fifo-{}", std::process::id()));
+        let directory = std::env::temp_dir().join(format!("bald-env-default-fifo-{}", std::process::id()));
         std::fs::create_dir_all(&directory).unwrap();
         let output = directory.join("out");
-        assert_eq!(
-            default_cache_path(&output),
-            Some(directory.join("out.bald-cache"))
-        );
+        assert_eq!(default_cache_path(&output), Some(directory.join("out.bald-cache")));
         let made = std::process::Command::new("mkfifo")
             .arg(directory.join("out.bald-cache"))
             .status()
@@ -212,10 +184,7 @@ mod tests {
         assert_eq!(worker_config_value(None), WorkerConfig::default());
         assert_eq!(
             worker_config_value(Some(OsString::from("12"))),
-            WorkerConfig {
-                threads: Some(12),
-                configured: true,
-            }
+            WorkerConfig { threads: Some(12), configured: true }
         );
         for invalid in ["", "not-a-number", "0", "-4"] {
             assert!(worker_config_value(Some(OsString::from(invalid))).invalid());

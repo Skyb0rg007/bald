@@ -14,11 +14,7 @@ fn metadata_outside_a_comdat_follows_its_winning_section() {
     }
     for flags in ["o", "ao"] {
         let mut t = TestDir::new();
-        t.compile(
-            "start.s",
-            ".text\n.globl _start\n_start: call item\n ret\n",
-            &[],
-        );
+        t.compile("start.s", ".text\n.globl _start\n_start: call item\n ret\n", &[]);
         for name in ["a.s", "b.s"] {
             t.compile(
                 name,
@@ -37,11 +33,7 @@ fn metadata_outside_a_comdat_follows_its_winning_section() {
             for linker in [bald_executable(), lld.clone(), "ld".into()] {
                 let image = t.path("image");
                 let mut command = Command::new(&linker);
-                command
-                    .env("BALD_CACHE", "off")
-                    .args(&t.objects)
-                    .arg("-o")
-                    .arg(&image);
+                command.env("BALD_CACHE", "off").args(&t.objects).arg("-o").arg(&image);
                 if gc {
                     command.arg("--gc-sections");
                 }
@@ -52,11 +44,7 @@ fn metadata_outside_a_comdat_follows_its_winning_section() {
                     (fields.next()? == "meta").then_some(())?;
                     u64::from_str_radix(fields.nth(3)?, 16).ok()
                 });
-                assert_eq!(
-                    size,
-                    Some(1),
-                    "{linker:?}, flags={flags}, gc={gc}: {headers}"
-                );
+                assert_eq!(size, Some(1), "{linker:?}, flags={flags}, gc={gc}: {headers}");
             }
         }
     }

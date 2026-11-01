@@ -33,30 +33,16 @@ pub struct Plan<'link> {
 
 impl<'link> Plan<'link> {
     /// Separate host-side options from the arguments LLVMgold understands.
-    pub fn take(
-        plugin: &str,
-        options: &mut Vec<String>,
-        output: &Path,
-        kind: c_int,
-        wrap: &[String],
-    ) -> Option<Self> {
+    pub fn take(plugin: &str, options: &mut Vec<String>, output: &Path, kind: c_int, wrap: &[String]) -> Option<Self> {
         let emit = options.iter().any(|s| s == "bald-thinlto-emit-index-files");
-        let only = options
-            .iter()
-            .any(|s| s == "thinlto-index-only" || s.starts_with("thinlto-index-only="));
+        let only = options.iter().any(|s| s == "thinlto-index-only" || s.starts_with("thinlto-index-only="));
         let llvm = !only && options.iter().any(|s| s == "bald-lld-emit-llvm");
         let assembly = llvm || !only && options.iter().any(|s| s == "bald-lld-emit-asm");
-        let list = options
-            .iter()
-            .rev()
-            .find_map(|s| s.strip_prefix("thinlto-index-only=").map(PathBuf::from));
+        let list = options.iter().rev().find_map(|s| s.strip_prefix("thinlto-index-only=").map(PathBuf::from));
         let native = options
             .iter()
             .rev()
-            .find(|s| {
-                s.starts_with("bald-thinlto-native-prefix=")
-                    || s.starts_with("thinlto-prefix-replace=")
-            })
+            .find(|s| s.starts_with("bald-thinlto-native-prefix=") || s.starts_with("thinlto-prefix-replace="))
             .and_then(|s| {
                 let value = s.strip_prefix("bald-thinlto-native-prefix=")?;
                 let (_, rest) = value.split_once(';')?;
@@ -64,8 +50,7 @@ impl<'link> Plan<'link> {
                 (!native.is_empty()).then(|| (new.to_owned(), native.to_owned()))
             });
         options.retain(|s| {
-            !s.starts_with("bald-thinlto-")
-                && !matches!(s.as_str(), "bald-lld-emit-asm" | "bald-lld-emit-llvm")
+            !s.starts_with("bald-thinlto-") && !matches!(s.as_str(), "bald-lld-emit-asm" | "bald-lld-emit-llvm")
         });
         if !emit && !only && !assembly {
             return None;
@@ -78,8 +63,7 @@ impl<'link> Plan<'link> {
         }
         let mut worker_options = options.clone();
         if assembly {
-            worker_options
-                .retain(|s| !s.starts_with("obj-path=") && !s.starts_with("thinlto-index-only"));
+            worker_options.retain(|s| !s.starts_with("obj-path=") && !s.starts_with("thinlto-index-only"));
             if !llvm {
                 worker_options.push("emit-asm".to_owned());
             }
@@ -112,9 +96,7 @@ impl<'link> Plan<'link> {
         if !self.assembly || !bald_lto_assembly::STATUS_HOOK {
             return Ok(None);
         }
-        let directory = tempfile::Builder::new()
-            .prefix("bald-lto-assembly-")
-            .tempdir()?;
+        let directory = tempfile::Builder::new().prefix("bald-lto-assembly-").tempdir()?;
         let output = directory.path().join("assembly");
         self.staging = Some(directory);
         Ok(Some(output))
@@ -132,15 +114,10 @@ impl<'link> Plan<'link> {
                 return Ok(false);
             }
         }
-        let directory = tempfile::Builder::new()
-            .prefix("bald-thin-index-")
-            .tempdir()?;
+        let directory = tempfile::Builder::new().prefix("bald-thin-index-").tempdir()?;
         let path = directory.path().join("request");
-        let output = if self.assembly {
-            directory.path().join("assembly").display().to_string()
-        } else {
-            self.output.clone()
-        };
+        let output =
+            if self.assembly { directory.path().join("assembly").display().to_string() } else { self.output.clone() };
         let mut file = std::io::BufWriter::new(std::fs::File::create(&path)?);
         file.write_all(MAGIC)?;
         blob(&mut file, self.plugin.as_bytes())?;
@@ -152,11 +129,8 @@ impl<'link> Plan<'link> {
         for (handle, name, data) in &self.inputs {
             blob(&mut file, name.as_bytes())?;
             blob(&mut file, data)?;
-            let values = &resolutions
-                .iter()
-                .find(|(index, _)| index == handle)
-                .context("missing ThinLTO index resolution")?
-                .1;
+            let values =
+                &resolutions.iter().find(|(index, _)| index == handle).context("missing ThinLTO index resolution")?.1;
             number(&mut file, values.len() as u64)?;
             for &value in values {
                 number(&mut file, value as u64)?;
@@ -196,11 +170,8 @@ impl<'link> Plan<'link> {
     }
 
     fn finish_assembly(&self, prefix: &str) -> Result<()> {
-        bald_lto_assembly::Publication {
-            directory: PathBuf::new(),
-            files: self.assembly_files(Path::new(prefix))?,
-        }
-        .publish()
+        bald_lto_assembly::Publication { directory: PathBuf::new(), files: self.assembly_files(Path::new(prefix))? }
+            .publish()
     }
 
     fn assembly_files(&self, prefix: &Path) -> Result<Vec<(PathBuf, PathBuf)>> {
@@ -228,8 +199,7 @@ impl<'link> Plan<'link> {
             if task != 0 {
                 source.push(task.to_string());
             }
-            let target =
-                bald_llvm_lto_types::temporary_path(Path::new(&self.output), module, task, "s");
+            let target = bald_llvm_lto_types::temporary_path(Path::new(&self.output), module, task, "s");
             files.push((PathBuf::from(source), target));
         };
         for task in 0..partitions {
@@ -288,42 +258,24 @@ impl<'a> Reader<'a> {
 }
 
 fn worker(path: &Path) -> Result<()> {
-    let data =
-        std::fs::read(path).map_err(|error| io_lit(error, "reading ThinLTO index request"))?;
+    let data = std::fs::read(path).map_err(|error| io_lit(error, "reading ThinLTO index request"))?;
     let mut request = Reader(&data);
-    ensure!(
-        request.bytes(MAGIC.len())? == MAGIC,
-        "invalid ThinLTO index request"
-    );
+    ensure!(request.bytes(MAGIC.len())? == MAGIC, "invalid ThinLTO index request");
     let path = request.string()?;
     let output = request.string()?;
     let kind = c_int::try_from(request.number()?)?;
     let options = request.strings()?;
     let wrap = request.strings()?;
-    let mut plugin = LtoPlugin::load(
-        &path,
-        &options,
-        &output,
-        kind,
-        InputFdPolicy::RetainThroughFinish,
-        &wrap,
-        None,
-    )?;
+    let mut plugin = LtoPlugin::load(&path, &options, &output, kind, InputFdPolicy::RetainThroughFinish, &wrap, None)?;
     let mut resolutions = Vec::new();
     for _ in 0..request.number()? {
         let name = request.string()?;
         let bytes = request.blob()?;
-        let handle = plugin
-            .claim(&name, bytes)?
-            .context("index backend declined claimed IR")?;
+        let handle = plugin.claim(&name, bytes)?.context("index backend declined claimed IR")?;
         let symbols = plugin.take_symbols(handle);
-        let values: Vec<c_int> = (0..request.number()?)
-            .map(|_| Ok(c_int::try_from(request.number()?)?))
-            .collect::<Result<_>>()?;
-        ensure!(
-            symbols.len() == values.len(),
-            "index backend symbol table changed"
-        );
+        let values: Vec<c_int> =
+            (0..request.number()?).map(|_| Ok(c_int::try_from(request.number()?)?)).collect::<Result<_>>()?;
+        ensure!(symbols.len() == values.len(), "index backend symbol table changed");
         resolutions.push((handle, values));
     }
     ensure!(request.0.is_empty(), "trailing ThinLTO index request data");

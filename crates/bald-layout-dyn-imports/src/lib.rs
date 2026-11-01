@@ -76,8 +76,7 @@ pub fn classify(
     // The target and output policy is constant across all imports.
     let canonical_ifunc_word = !policy.shared
         && !policy.pie
-        && (!policy.lld && (policy.arch.is_riscv() || policy.arch.is_arm())
-            || policy.arch == Arch::Sparc64);
+        && (!policy.lld && (policy.arch.is_riscv() || policy.arch.is_arm()) || policy.arch == Arch::Sparc64);
     // Large shared links import over a million symbols; each needs two hash
     // lookups, so classify them in parallel and keep only the assembly serial.
     let outcomes: Vec<Result<Outcome>> = import_order
@@ -109,87 +108,51 @@ pub fn classify(
             // and GNU ld; otherwise an executable treats it as if nothing
             // defined it.
             let unbound_weak = matches!(global.def, Definition::Dynamic { weak: true, .. })
-                && effective
-                    .get(&global_index)
-                    .is_some_and(|metadata| metadata.source.dso().is_none());
+                && effective.get(&global_index).is_some_and(|metadata| metadata.source.dso().is_none());
             if unbound_weak && global.name.contains(&b'@') {
-                bail!(
-                    "undefined symbol: {} (no needed library provides it)",
-                    String::from_utf8_lossy(global.name)
-                );
+                bail!("undefined symbol: {} (no needed library provides it)", String::from_utf8_lossy(global.name));
             }
             if matches!(global.def, Definition::WeakUndef)
-                && (global.strong_ref.is_none()
-                    || policy.lld
-                    || !matches!(policy.arch, Arch::X86 | Arch::X86_64))
+                && (global.strong_ref.is_none() || policy.lld || !matches!(policy.arch, Arch::X86 | Arch::X86_64))
                 || (unbound_weak && !policy.shared)
             {
                 // An executable calling a weak name the loader may still
                 // bind gets a PLT entry for the call, as with ld and lld. It
                 // is not canonical: the symbol's link-time value stays 0, so
                 // `if (&hook)` still reads the loader's answer.
-                if policy.pie
-                    && policy.arch == Arch::X86
-                    && flags.direct()
-                    && flags.abs_ref()
-                    && !flags.plt_call()
-                {
-                    return Ok(Outcome::Import {
-                        got: flags.got(),
-                        slot: Slot::AbsImport,
-                    });
+                if policy.pie && policy.arch == Arch::X86 && flags.direct() && flags.abs_ref() && !flags.plt_call() {
+                    return Ok(Outcome::Import { got: flags.got(), slot: Slot::AbsImport });
                 }
                 if !policy.shared && (flags.direct() || flags.plt_call()) {
-                    return Ok(Outcome::Import {
-                        got: flags.got(),
-                        slot: Slot::Plt { canonical: false },
-                    });
+                    return Ok(Outcome::Import { got: flags.got(), slot: Slot::Plt { canonical: false } });
                 }
-                return Ok(if flags.got() {
-                    Outcome::Got
-                } else {
-                    Outcome::Skip
-                });
+                return Ok(if flags.got() { Outcome::Got } else { Outcome::Skip });
             }
-            let (symbol_type, size, is_import) =
-                match dynamic_metadata(global_index, resolution, effective) {
-                    Some(metadata) => (metadata.sym_type, metadata.size, true),
-                    None => match global.def {
-                        Definition::Section(reference) => {
-                            let symbol =
-                                &files[reference.file.index()].symbols[reference.sym.index()];
-                            (symbol.sym_type(), symbol.st_size, false)
-                        }
-                        Definition::Common { size, .. } => (STT_OBJECT, size, false),
-                        // A script or --defsym symbol a shared library
-                        // exports is as interposable as an object's: its GOT slot is the
-                        // loader's to fill.
-                        Definition::LinkerDefined | Definition::Absolute { .. } => {
-                            (STT_NOTYPE, 0, false)
-                        }
-                        Definition::WeakUndef
-                        | Definition::DeferredUndef
-                        | Definition::Dynamic { .. }
-                        | Definition::DiscardedCommon { .. } => return Ok(Outcome::Skip),
-                    },
-                };
-            if policy.shared
-                && !policy.lld
-                && !is_import
-                && global.visibility() == 3
-                && symbol_type == STT_OBJECT
-            {
+            let (symbol_type, size, is_import) = match dynamic_metadata(global_index, resolution, effective) {
+                Some(metadata) => (metadata.sym_type, metadata.size, true),
+                None => match global.def {
+                    Definition::Section(reference) => {
+                        let symbol = &files[reference.file.index()].symbols[reference.sym.index()];
+                        (symbol.sym_type(), symbol.st_size, false)
+                    }
+                    Definition::Common { size, .. } => (STT_OBJECT, size, false),
+                    // A script or --defsym symbol a shared library
+                    // exports is as interposable as an object's: its GOT slot is the
+                    // loader's to fill.
+                    Definition::LinkerDefined | Definition::Absolute { .. } => (STT_NOTYPE, 0, false),
+                    Definition::WeakUndef
+                    | Definition::DeferredUndef
+                    | Definition::Dynamic { .. }
+                    | Definition::DiscardedCommon { .. } => return Ok(Outcome::Skip),
+                },
+            };
+            if policy.shared && !policy.lld && !is_import && global.visibility() == 3 && symbol_type == STT_OBJECT {
                 flags.0 &= !RefFlags::GOT;
             }
             if flags.tls() {
                 return Ok(Outcome::Skip);
             }
-            if policy.shared
-                && !policy.lld
-                && !is_import
-                && global.visibility() == 3
-                && symbol_type == STT_FUNC
-            {
+            if policy.shared && !policy.lld && !is_import && global.visibility() == 3 && symbol_type == STT_FUNC {
                 flags.0 &= !RefFlags::PLT_CALL;
             }
             if flags.0 & RefFlags::TEXT_WORD != 0
@@ -215,22 +178,14 @@ pub fn classify(
                 }
             } else if flags.direct() || flags.plt_call() || flags.abs_ref() {
                 let slot = classify_executable(
-                    ImportCandidate {
-                        name: global.name,
-                        symbol_type,
-                        size,
-                        flags,
-                        is_import,
-                    },
+                    ImportCandidate { name: global.name, symbol_type, size, flags, is_import },
                     policy,
                 )?;
                 match slot {
                     // An i386 PIE's PLT entries require %ebx. The scanner
                     // leaves PC32 imports to the loader; remaining direct
                     // demands (PC16/PC8/GOTOFF) cannot use that path or PLT.
-                    Slot::Plt { .. }
-                        if policy.pie && policy.arch == Arch::X86 && flags.direct() =>
-                    {
+                    Slot::Plt { .. } if policy.pie && policy.arch == Arch::X86 && flags.direct() => {
                         bail!(
                             "symbol '{}' cannot be preempted; recompile with -fPIE",
                             String::from_utf8_lossy(global.name)
@@ -240,25 +195,17 @@ pub fn classify(
                         if policy.lld
                             && policy.noinhibit_exec
                             && !policy.ignore_data_address_equality
-                            && protected_dso(dsos, resolution, effective, global_index, policy)
-                                .is_some() =>
+                            && protected_dso(dsos, resolution, effective, global_index, policy).is_some() =>
                     {
                         recover_direct(
                             policy,
                             flags,
-                            format!(
-                                "cannot preempt protected data symbol `{}`",
-                                String::from_utf8_lossy(global.name)
-                            ),
+                            format!("cannot preempt protected data symbol `{}`", String::from_utf8_lossy(global.name)),
                         )?
                     }
-                    Slot::Plt { canonical: true } => canonical_unless_protected(
-                        dsos,
-                        resolution,
-                        effective,
-                        (global_index, flags),
-                        policy,
-                    )?,
+                    Slot::Plt { canonical: true } => {
+                        canonical_unless_protected(dsos, resolution, effective, (global_index, flags), policy)?
+                    }
                     slot => slot,
                 }
             } else if flags.size() && is_import {
@@ -268,10 +215,7 @@ pub fn classify(
             } else {
                 Slot::None
             };
-            Ok(Outcome::Import {
-                got: flags.got(),
-                slot,
-            })
+            Ok(Outcome::Import { got: flags.got(), slot })
         })
         .collect();
     let mut imports = ClassifiedImports {
@@ -289,10 +233,7 @@ pub fn classify(
         .filter(|outcome| {
             matches!(
                 outcome,
-                Ok(Outcome::Import {
-                    slot: Slot::Plt { .. } | Slot::RecoveredDirect { plt_call: true },
-                    ..
-                })
+                Ok(Outcome::Import { slot: Slot::Plt { .. } | Slot::RecoveredDirect { plt_call: true }, .. })
             )
         })
         .count();
@@ -310,11 +251,7 @@ pub fn classify(
         let slot = if let Slot::RecoveredDirect { plt_call } = slot {
             imports.recovered_direct.push(global_index);
             imports.abs_imports.push(global_index);
-            if plt_call {
-                Slot::Plt { canonical: false }
-            } else {
-                Slot::None
-            }
+            if plt_call { Slot::Plt { canonical: false } } else { Slot::None }
         } else {
             slot
         };
@@ -387,10 +324,7 @@ fn dso_def<'d, 'link>(
     resolution: &Resolution,
     effective: &FxHashMap<GlobalId, EffectiveDynamic>,
     global_index: GlobalId,
-) -> Option<(
-    &'d bald_dynamic::SharedObject<'link>,
-    &'link bald_dynamic::DsoSym<'link>,
-)> {
+) -> Option<(&'d bald_dynamic::SharedObject<'link>, &'link bald_dynamic::DsoSym<'link>)> {
     let name = resolution.globals[global_index.index()].name;
     let source = dynamic_metadata(global_index, resolution, effective)?.source;
     let dso = &dsos[source.dso()?.index()];
@@ -414,11 +348,7 @@ fn protected_dso<'d, 'link>(
                         .retained_dsos
                         .iter()
                         .rev()
-                        .filter_map(|dso| {
-                            dsos[dso.index()]
-                                .defs
-                                .get(resolution.globals[global_index.index()].name)
-                        })
+                        .filter_map(|dso| dsos[dso.index()].defs.get(resolution.globals[global_index.index()].name))
                         .find(|s| s.version.is_some())
                         .is_none_or(|s| s.protected))
         })
@@ -516,8 +446,7 @@ fn classify_executable(candidate: ImportCandidate<'_>, policy: ImportPolicy<'_>)
     // lld and GNU ld have it: no copy, so a protected or size-less object
     // is no obstacle and the pointer is the library's own.
     let pointers = arch.is_ppc64() || arch == Arch::Ppc32;
-    let symbolic_words =
-        pointers || matches!(arch, Arch::X86_64 | Arch::X86) || symbolic_writable_words(arch);
+    let symbolic_words = pointers || matches!(arch, Arch::X86_64 | Arch::X86) || symbolic_writable_words(arch);
     let copied = candidate.flags.direct() || (candidate.flags.abs_ref() && !symbolic_words);
     if candidate.symbol_type == STT_OBJECT && copied {
         if candidate.size == 0 && policy.lld {
@@ -531,14 +460,9 @@ fn classify_executable(candidate: ImportCandidate<'_>, policy: ImportPolicy<'_>)
         // ELFv1 function pointers are descriptors, not call stubs. Other
         // PowerPC writable pointer words remain loader-bound; read-only
         // direct ELFv2 references use the TOC-independent canonical twin.
-        Ok(if candidate.flags.plt_call() {
-            Slot::Plt { canonical: false }
-        } else {
-            Slot::None
-        })
+        Ok(if candidate.flags.plt_call() { Slot::Plt { canonical: false } } else { Slot::None })
     } else if !candidate.flags.direct()
-        && (matches!(arch, Arch::X86_64 | Arch::X86)
-            || symbolic_writable_words(arch) && candidate.flags.abs_ref())
+        && (matches!(arch, Arch::X86_64 | Arch::X86) || symbolic_writable_words(arch) && candidate.flags.abs_ref())
     {
         // GNU ld's x86 rule, and lld's on every target: a pointer in
         // writable data is no reason for a canonical stub (that would break
@@ -548,11 +472,7 @@ fn classify_executable(candidate: ImportCandidate<'_>, policy: ImportPolicy<'_>)
         // these: its PLT entries jump through %ebx, which only its own PIC
         // callers set up. The other scanners record a read-only site as
         // Direct too, which keeps its canonical stub.
-        Ok(if candidate.flags.plt_call() {
-            Slot::Plt { canonical: false }
-        } else {
-            Slot::AbsImport
-        })
+        Ok(if candidate.flags.plt_call() { Slot::Plt { canonical: false } } else { Slot::AbsImport })
     } else {
         if candidate.is_import
             && candidate.symbol_type == STT_NOTYPE
@@ -612,9 +532,7 @@ fn recover_direct(policy: ImportPolicy<'_>, flags: RefFlags, message: String) ->
         if let Some(diagnostics) = policy.diagnostics {
             diagnostics.warn(format_args!("{message}"));
         }
-        Ok(Slot::RecoveredDirect {
-            plt_call: flags.plt_call(),
-        })
+        Ok(Slot::RecoveredDirect { plt_call: flags.plt_call() })
     } else {
         Err(bald_error::implementation::message(message))
     }

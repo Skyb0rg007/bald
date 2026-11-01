@@ -8,11 +8,8 @@ fn write(t: &TestDir, name: &str, source: &str) {
 }
 
 fn run_here(t: &TestDir, program: &str) -> String {
-    let output = Command::new(t.path(program))
-        .current_dir(t.dir.path())
-        .env("LD_LIBRARY_PATH", t.dir.path())
-        .output()
-        .unwrap();
+    let output =
+        Command::new(t.path(program)).current_dir(t.dir.path()).env("LD_LIBRARY_PATH", t.dir.path()).output().unwrap();
     assert!(output.status.success(), "{output:?}");
     String::from_utf8_lossy(&output.stdout).into_owned()
 }
@@ -42,8 +39,7 @@ fn preinit_arrays_run_in_executables_and_are_refused_in_libraries() {
         .output()
         .unwrap();
     assert!(
-        String::from_utf8_lossy(&refused.stderr)
-            .contains(".preinit_array section is not allowed in DSO"),
+        String::from_utf8_lossy(&refused.stderr).contains(".preinit_array section is not allowed in DSO"),
         "{refused:?}"
     );
 }
@@ -56,11 +52,7 @@ fn a_shared_librarys_undefined_reference_extracts_archive_members() {
     // GNU ld pulls in the archive member that defines what a shared library
     // on the command line needs, and exports it for the library to bind.
     let t = TestDir::new();
-    write(
-        &t,
-        "dl.c",
-        "int helper(void);\nint lib_fn(void) { return helper(); }\n",
-    );
+    write(&t, "dl.c", "int helper(void);\nint lib_fn(void) { return helper(); }\n");
     write(&t, "hp.c", "int helper(void) { return 42; }\n");
     write(
         &t,
@@ -69,18 +61,10 @@ fn a_shared_librarys_undefined_reference_extracts_archive_members() {
     );
     with_bald_in_dir(&t, "gcc", &["-fPIC", "-c", "dl.c", "hp.c", "mn.c"]);
     with_bald_in_dir(&t, "gcc", &["-shared", "dl.o", "-o", "libdl1.so"]);
-    output_ok(
-        Command::new("ar")
-            .current_dir(t.dir.path())
-            .args(["rcs", "libhp.a", "hp.o"]),
-        "ar",
-    );
+    output_ok(Command::new("ar").current_dir(t.dir.path()).args(["rcs", "libhp.a", "hp.o"]), "ar");
     with_bald_in_dir(&t, "gcc", &["mn.o", "./libdl1.so", "libhp.a", "-o", "mn"]);
     assert_eq!(run_here(&t, "mn"), "42\n");
-    assert!(dynsym_defines(
-        &readelf_stdout(&["--dyn-syms", "-W"], &t.path("mn")),
-        "helper"
-    ));
+    assert!(dynsym_defines(&readelf_stdout(&["--dyn-syms", "-W"], &t.path("mn")), "helper"));
 }
 
 #[test]
@@ -94,53 +78,25 @@ fn an_unneeded_as_needed_librarys_references_extract_nothing() {
     // library something needs, directly or through a member extracted
     // before it, keeps extracting what it references.
     let t = TestDir::new();
-    write(
-        &t,
-        "l.c",
-        "int q0(void);\nint q2(void) { return 2; }\nint l(void) { return q0(); }\n",
-    );
+    write(&t, "l.c", "int q0(void);\nint q2(void) { return 2; }\nint l(void) { return q0(); }\n");
     write(&t, "a.c", "int q2(void);\nint q0(void) { return q2(); }\n");
     write(&t, "f.c", "int l(void);\nint foo(void) { return l(); }\n");
     write(&t, "m.c", "int main(void) { return 0; }\n");
     write(&t, "ml.c", "int l(void);\nint main(void) { return l(); }\n");
-    write(
-        &t,
-        "mf.c",
-        "int foo(void);\nint main(void) { return foo(); }\n",
-    );
-    with_bald_in_dir(
-        &t,
-        "gcc",
-        &["-fPIC", "-c", "l.c", "a.c", "f.c", "m.c", "ml.c", "mf.c"],
-    );
+    write(&t, "mf.c", "int foo(void);\nint main(void) { return foo(); }\n");
+    with_bald_in_dir(&t, "gcc", &["-fPIC", "-c", "l.c", "a.c", "f.c", "m.c", "ml.c", "mf.c"]);
     with_bald_in_dir(&t, "gcc", &["-shared", "l.o", "-o", "libl.so"]);
     for (archive, member) in [("liba.a", "a.o"), ("libf.a", "f.o")] {
-        output_ok(
-            Command::new("ar")
-                .current_dir(t.dir.path())
-                .args(["rcs", archive, member]),
-            "ar",
-        );
+        output_ok(Command::new("ar").current_dir(t.dir.path()).args(["rcs", archive, member]), "ar");
     }
     for (main, expected) in [("m.o", 0), ("ml.o", 2), ("mf.o", 2)] {
         let mut args = vec![main];
         if main == "mf.o" {
             args.push("libf.a");
         }
-        args.extend([
-            "-Wl,--as-needed",
-            "-L.",
-            "-ll",
-            "-Wl,--no-as-needed",
-            "liba.a",
-            "-o",
-            "prog",
-        ]);
+        args.extend(["-Wl,--as-needed", "-L.", "-ll", "-Wl,--no-as-needed", "liba.a", "-o", "prog"]);
         with_bald_in_dir(&t, "gcc", &args);
-        let output = Command::new(t.path("prog"))
-            .env("LD_LIBRARY_PATH", t.dir.path())
-            .output()
-            .unwrap();
+        let output = Command::new(t.path("prog")).env("LD_LIBRARY_PATH", t.dir.path()).output().unwrap();
         assert_eq!(output.status.code(), Some(expected), "{main}");
         let needed = readelf_stdout(&["-d", "-W"], &t.path("prog")).contains("[libl.so]");
         assert_eq!(needed, expected != 0, "{main}");
@@ -163,31 +119,13 @@ fn a_kept_librarys_reference_keeps_a_later_as_needed_library() {
     with_bald_in_dir(&t, "gcc", &["-fPIC", "-c", "a.c", "b.c", "z.c", "m.c"]);
     with_bald_in_dir(&t, "gcc", &["-shared", "a.o", "-o", "libA.so"]);
     with_bald_in_dir(&t, "gcc", &["-shared", "b.o", "-o", "libB.so"]);
-    output_ok(
-        Command::new("ar")
-            .current_dir(t.dir.path())
-            .args(["rcs", "libz.a", "z.o"]),
-        "ar",
-    );
+    output_ok(Command::new("ar").current_dir(t.dir.path()).args(["rcs", "libz.a", "z.o"]), "ar");
     with_bald_in_dir(
         &t,
         "gcc",
-        &[
-            "m.o",
-            "-L.",
-            "-Wl,--as-needed",
-            "-lA",
-            "-lB",
-            "libz.a",
-            "-Wl,--no-as-needed",
-            "-o",
-            "prog",
-        ],
+        &["m.o", "-L.", "-Wl,--as-needed", "-lA", "-lB", "libz.a", "-Wl,--no-as-needed", "-o", "prog"],
     );
-    let output = Command::new(t.path("prog"))
-        .env("LD_LIBRARY_PATH", t.dir.path())
-        .output()
-        .unwrap();
+    let output = Command::new(t.path("prog")).env("LD_LIBRARY_PATH", t.dir.path()).output().unwrap();
     assert_eq!(output.status.code(), Some(42));
     let dynamic = readelf_stdout(&["-d", "-W"], &t.path("prog"));
     assert!(dynamic.contains("[libA.so]") && dynamic.contains("[libB.so]"));
@@ -208,84 +146,26 @@ fn a_shared_definition_read_before_a_reference_keeps_an_earlier_archive_out() {
     write(&t, "v.map", "V1 { global: helper; local: *; };\n");
     write(&t, "dso.c", "int helper(void) { return 1; }\n");
     write(&t, "hp.c", "int helper(void) { return 2; }\n");
-    write(
-        &t,
-        "user.c",
-        "int helper(void);\nint lib_fn(void) { return helper(); }\n",
-    );
+    write(&t, "user.c", "int helper(void);\nint lib_fn(void) { return helper(); }\n");
     write(
         &t,
         "mn.c",
         "#include <stdio.h>\nint helper(void);\nint main(void) { printf(\"%d\\n\", helper()); return 0; }\n",
     );
-    write(
-        &t,
-        "mu.c",
-        "int lib_fn(void);\nint main(void) { return lib_fn(); }\n",
-    );
-    with_bald_in_dir(
-        &t,
-        "gcc",
-        &["-fPIC", "-c", "dso.c", "hp.c", "user.c", "mn.c", "mu.c"],
-    );
+    write(&t, "mu.c", "int lib_fn(void);\nint main(void) { return lib_fn(); }\n");
+    with_bald_in_dir(&t, "gcc", &["-fPIC", "-c", "dso.c", "hp.c", "user.c", "mn.c", "mu.c"]);
     with_bald_in_dir(&t, "gcc", &["-shared", "dso.o", "-o", "libplain.so"]);
-    with_bald_in_dir(
-        &t,
-        "gcc",
-        &[
-            "-shared",
-            "dso.o",
-            "-Wl,--version-script=v.map",
-            "-o",
-            "libver.so",
-        ],
-    );
-    with_bald_in_dir(
-        &t,
-        "gcc",
-        &["-shared", "user.o", "./libver.so", "-o", "libuser.so"],
-    );
-    output_ok(
-        Command::new("ar")
-            .current_dir(t.dir.path())
-            .args(["rcs", "libhp.a", "hp.o"]),
-        "ar",
-    );
-    with_bald_in_dir(
-        &t,
-        "gcc",
-        &[
-            "-Wl,--no-as-needed",
-            "libhp.a",
-            "./libplain.so",
-            "mn.o",
-            "-o",
-            "after",
-        ],
-    );
+    with_bald_in_dir(&t, "gcc", &["-shared", "dso.o", "-Wl,--version-script=v.map", "-o", "libver.so"]);
+    with_bald_in_dir(&t, "gcc", &["-shared", "user.o", "./libver.so", "-o", "libuser.so"]);
+    output_ok(Command::new("ar").current_dir(t.dir.path()).args(["rcs", "libhp.a", "hp.o"]), "ar");
+    with_bald_in_dir(&t, "gcc", &["-Wl,--no-as-needed", "libhp.a", "./libplain.so", "mn.o", "-o", "after"]);
     assert_eq!(run_here(&t, "after"), "1\n");
     // Read before the library, the reference still extracts the member.
-    with_bald_in_dir(
-        &t,
-        "gcc",
-        &[
-            "-Wl,--no-as-needed",
-            "mn.o",
-            "libhp.a",
-            "./libplain.so",
-            "-o",
-            "before",
-        ],
-    );
+    with_bald_in_dir(&t, "gcc", &["-Wl,--no-as-needed", "mn.o", "libhp.a", "./libplain.so", "-o", "before"]);
     assert_eq!(run_here(&t, "before"), "2\n");
     // A reference first discovered inside an extracted member obeys the
     // same rule; resolving only the initial objects misses this case.
-    output_ok(
-        Command::new("ar")
-            .current_dir(t.dir.path())
-            .args(["rcs", "libuser.a", "user.o"]),
-        "ar",
-    );
+    output_ok(Command::new("ar").current_dir(t.dir.path()).args(["rcs", "libuser.a", "user.o"]), "ar");
     write(
         &t,
         "ma.c",
@@ -302,25 +182,9 @@ fn a_shared_definition_read_before_a_reference_keeps_an_earlier_archive_out() {
         with_bald_in_dir(&t, "gcc", &args);
         assert_eq!(run_here(&t, "transitive"), expected, "{order:?}");
     }
-    with_bald_in_dir(
-        &t,
-        "gcc",
-        &[
-            "mu.o",
-            "./libuser.so",
-            "libhp.a",
-            "./libver.so",
-            "-o",
-            "versioned",
-        ],
-    );
+    with_bald_in_dir(&t, "gcc", &["mu.o", "./libuser.so", "libhp.a", "./libver.so", "-o", "versioned"]);
     let symbols = readelf_stdout(&["--syms", "-W"], &t.path("versioned"));
-    assert!(
-        !symbols
-            .lines()
-            .any(|line| line.ends_with(" helper") && !line.contains(" UND ")),
-        "{symbols}"
-    );
+    assert!(!symbols.lines().any(|line| line.ends_with(" helper") && !line.contains(" UND ")), "{symbols}");
 }
 
 #[test]
@@ -335,45 +199,19 @@ fn a_reference_no_later_archive_provides_binds_to_a_later_shared_definition() {
     let t = TestDir::new();
     write(&t, "f1.c", "int foo(void) { return 1; }\n");
     write(&t, "fs.c", "int foo(void) { return 7; }\n");
-    write(
-        &t,
-        "b.c",
-        "int foo(void);\nint bar(void) { return foo(); }\n",
-    );
-    write(
-        &t,
-        "m.c",
-        "int bar(void);\nint main(void) { return bar(); }\n",
-    );
+    write(&t, "b.c", "int foo(void);\nint bar(void) { return foo(); }\n");
+    write(&t, "m.c", "int bar(void);\nint main(void) { return bar(); }\n");
     with_bald_in_dir(&t, "gcc", &["-fPIC", "-c", "f1.c", "fs.c", "b.c", "m.c"]);
     with_bald_in_dir(&t, "gcc", &["-shared", "fs.o", "-o", "libfs.so"]);
     for (archive, member) in [("libf1.a", "f1.o"), ("libb.a", "b.o")] {
-        output_ok(
-            Command::new("ar")
-                .current_dir(t.dir.path())
-                .args(["rcs", archive, member]),
-            "ar",
-        );
+        output_ok(Command::new("ar").current_dir(t.dir.path()).args(["rcs", archive, member]), "ar");
     }
     for as_needed in ["-Wl,--no-as-needed", "-Wl,--as-needed"] {
-        let args = [
-            "-Wl,--warn-backrefs",
-            "m.o",
-            "libf1.a",
-            "libb.a",
-            "-L.",
-            as_needed,
-            "-lfs",
-            "-o",
-            "prog",
-        ];
+        let args = ["-Wl,--warn-backrefs", "m.o", "libf1.a", "libb.a", "-L.", as_needed, "-lfs", "-o", "prog"];
         let out = with_bald_in_dir(&t, "gcc", &args);
         let stderr = String::from_utf8_lossy(&out.stderr);
         assert!(!stderr.contains("backward reference"), "{stderr}");
-        let output = Command::new(t.path("prog"))
-            .env("LD_LIBRARY_PATH", t.dir.path())
-            .output()
-            .unwrap();
+        let output = Command::new(t.path("prog")).env("LD_LIBRARY_PATH", t.dir.path()).output().unwrap();
         assert_eq!(output.status.code(), Some(7), "{as_needed}");
         let dynamic = readelf_stdout(&["-d", "-W"], &t.path("prog"));
         assert!(dynamic.contains("[libfs.so]"), "{as_needed}: {dynamic}");
@@ -399,24 +237,8 @@ fn a_hidden_reference_extracts_a_member_despite_an_earlier_shared_definition() {
     );
     with_bald_in_dir(&t, "gcc", &["-fPIC", "-c", "dso.c", "hp.c", "mn.c"]);
     with_bald_in_dir(&t, "gcc", &["-shared", "dso.o", "-o", "libplain.so"]);
-    output_ok(
-        Command::new("ar")
-            .current_dir(t.dir.path())
-            .args(["rcs", "libhp.a", "hp.o"]),
-        "ar",
-    );
-    with_bald_in_dir(
-        &t,
-        "gcc",
-        &[
-            "-Wl,--no-as-needed",
-            "mn.o",
-            "./libplain.so",
-            "libhp.a",
-            "-o",
-            "hidden",
-        ],
-    );
+    output_ok(Command::new("ar").current_dir(t.dir.path()).args(["rcs", "libhp.a", "hp.o"]), "ar");
+    with_bald_in_dir(&t, "gcc", &["-Wl,--no-as-needed", "mn.o", "./libplain.so", "libhp.a", "-o", "hidden"]);
     assert_eq!(run_here(&t, "hidden"), "2\n");
 }
 
@@ -443,30 +265,10 @@ fn a_members_hidden_reference_extracts_a_member_despite_an_earlier_shared_defini
         "#include <stdio.h>\nint use_helper(void);\n\
          int main(void) { printf(\"%d\\n\", use_helper()); return 0; }\n",
     );
-    with_bald_in_dir(
-        &t,
-        "gcc",
-        &["-fPIC", "-c", "dso.c", "hp.c", "user.c", "mn.c"],
-    );
+    with_bald_in_dir(&t, "gcc", &["-fPIC", "-c", "dso.c", "hp.c", "user.c", "mn.c"]);
     with_bald_in_dir(&t, "gcc", &["-shared", "dso.o", "-o", "libplain.so"]);
-    output_ok(
-        Command::new("ar")
-            .current_dir(t.dir.path())
-            .args(["rcs", "libhp.a", "user.o", "hp.o"]),
-        "ar",
-    );
-    with_bald_in_dir(
-        &t,
-        "gcc",
-        &[
-            "-Wl,--no-as-needed",
-            "mn.o",
-            "./libplain.so",
-            "libhp.a",
-            "-o",
-            "hidden",
-        ],
-    );
+    output_ok(Command::new("ar").current_dir(t.dir.path()).args(["rcs", "libhp.a", "user.o", "hp.o"]), "ar");
+    with_bald_in_dir(&t, "gcc", &["-Wl,--no-as-needed", "mn.o", "./libplain.so", "libhp.a", "-o", "hidden"]);
     assert_eq!(run_here(&t, "hidden"), "2\n");
 }
 
@@ -495,24 +297,13 @@ fn function_pointers_in_data_stay_symbolic_so_protected_functions_compare_equal(
          int (*ptr)(void) = prot;\n\
          int main(void) { printf(\"%d %d %d\\n\", (void *)ptr == prot_address(), ptr(), called()); return 0; }\n",
     );
-    with_bald_in_dir(
-        &t,
-        "gcc",
-        &["-O1", "-fPIC", "-shared", "lib.c", "-o", "libprot.so"],
-    );
-    with_bald_in_dir(
-        &t,
-        "gcc",
-        &["-O1", "-pie", "-fPIE", "main.c", "-L.", "-lprot", "-o", "m"],
-    );
+    with_bald_in_dir(&t, "gcc", &["-O1", "-fPIC", "-shared", "lib.c", "-o", "libprot.so"]);
+    with_bald_in_dir(&t, "gcc", &["-O1", "-pie", "-fPIE", "main.c", "-L.", "-lprot", "-o", "m"]);
     assert_eq!(run_here(&t, "m"), "1 5 6\n");
     let symbols = readelf_stdout(&["--dyn-syms", "-W"], &t.path("m"));
     for name in [" prot", " called"] {
         let line = symbols.lines().find(|l| l.ends_with(name)).unwrap();
-        assert!(
-            line.contains("0000000000000000"),
-            "{name} has a canonical address: {line}"
-        );
+        assert!(line.contains("0000000000000000"), "{name} has a canonical address: {line}");
     }
 }
 
@@ -539,10 +330,7 @@ fn mark_plt_tags_the_plt_and_names_each_entry_in_its_jump_slot() {
         "#include <stdio.h>\n#include <stdlib.h>\n\
          int main(void) { printf(\"%d\\n\", abs(-4)); return 0; }\n",
     );
-    for (flags, ibt) in [
-        (&["-fcf-protection=none"][..], false),
-        (&["-fcf-protection", "-Wl,-z,ibt"][..], true),
-    ] {
+    for (flags, ibt) in [(&["-fcf-protection=none"][..], false), (&["-fcf-protection", "-Wl,-z,ibt"][..], true)] {
         let mut args = flags.to_vec();
         args.extend(["-O0", "-fno-builtin", "m.c", "-Wl,-z,mark-plt", "-o", "m"]);
         with_bald_in_dir(&t, "gcc", &args);
@@ -575,16 +363,8 @@ fn a_protected_variable_in_a_library_cannot_be_copied() {
     // A copy relocation would leave the library using its own copy of a
     // protected variable: GNU ld refuses, and glibc's configure probes it.
     let t = TestDir::new();
-    write(
-        &t,
-        "lib.c",
-        "__attribute__((visibility(\"protected\"))) int pv = 3;\n",
-    );
-    write(
-        &t,
-        "main.c",
-        "extern int pv;\nint main(void) { return pv; }\n",
-    );
+    write(&t, "lib.c", "__attribute__((visibility(\"protected\"))) int pv = 3;\n");
+    write(&t, "main.c", "extern int pv;\nint main(void) { return pv; }\n");
     with_bald_in_dir(&t, "gcc", &["-fPIC", "-shared", "lib.c", "-o", "libpv.so"]);
     let refused = with_bald("gcc", &t)
         .current_dir(t.dir.path())
@@ -593,8 +373,7 @@ fn a_protected_variable_in_a_library_cannot_be_copied() {
         .unwrap();
     assert!(!refused.status.success());
     assert!(
-        String::from_utf8_lossy(&refused.stderr)
-            .contains("copy relocation against non-copyable protected symbol `pv'"),
+        String::from_utf8_lossy(&refused.stderr).contains("copy relocation against non-copyable protected symbol `pv'"),
         "{refused:?}"
     );
 }
@@ -605,28 +384,13 @@ fn z_defs_allows_weak_and_ignored_undefined_references_and_f_names_a_filter() {
         return;
     }
     let t = TestDir::new();
-    write(
-        &t,
-        "w.c",
-        "extern int w __attribute__((weak));\nint get(void) { return &w ? w : 1; }\n",
-    );
+    write(&t, "w.c", "extern int w __attribute__((weak));\nint get(void) { return &w ? w : 1; }\n");
     write(&t, "s.c", "extern int s;\nint get(void) { return s; }\n");
+    with_bald_in_dir(&t, "gcc", &["-fPIC", "-shared", "w.c", "-Wl,-z,defs", "-o", "libw.so"]);
     with_bald_in_dir(
         &t,
         "gcc",
-        &["-fPIC", "-shared", "w.c", "-Wl,-z,defs", "-o", "libw.so"],
-    );
-    with_bald_in_dir(
-        &t,
-        "gcc",
-        &[
-            "-fPIC",
-            "-shared",
-            "s.c",
-            "-Wl,-z,defs,--unresolved-symbols=ignore-all",
-            "-o",
-            "libs.so",
-        ],
+        &["-fPIC", "-shared", "s.c", "-Wl,-z,defs,--unresolved-symbols=ignore-all", "-o", "libs.so"],
     );
     let refused = with_bald("gcc", &t)
         .current_dir(t.dir.path())
@@ -635,11 +399,7 @@ fn z_defs_allows_weak_and_ignored_undefined_references_and_f_names_a_filter() {
         .unwrap();
     assert!(!refused.status.success(), "{refused:?}");
     // GNU ld's -F is --filter; ld64 reads it as a framework directory.
-    with_bald_in_dir(
-        &t,
-        "gcc",
-        &["-fPIC", "-shared", "w.c", "-Wl,-F,libw.so", "-o", "libf.so"],
-    );
+    with_bald_in_dir(&t, "gcc", &["-fPIC", "-shared", "w.c", "-Wl,-F,libw.so", "-o", "libf.so"]);
     let dynamic = readelf_stdout(&["-dW"], &t.path("libf.so"));
     assert!(dynamic.contains("Filter library: [libw.so]"), "{dynamic}");
 }
@@ -682,11 +442,7 @@ fn start_stop_gc_lets_bracketed_sections_be_collected() {
          static const int a __attribute__((section(\"mysec\"), used)) = 1;\n\
          int main(void) { printf(\"%d\\n\", (int)(__stop_mysec - __start_mysec)); return 0; }\n",
     );
-    write(
-        &t,
-        "r.c",
-        "static const int b __attribute__((section(\"mysec\"), used, retain)) = 2;\n",
-    );
+    write(&t, "r.c", "static const int b __attribute__((section(\"mysec\"), used, retain)) = 2;\n");
     for (z, expected) in [("nostart-stop-gc", "2\n"), ("start-stop-gc", "1\n")] {
         let flags = format!("-Wl,--gc-sections,-z,{z}");
         with_bald_in_dir(&t, "gcc", &["s.c", "r.c", &flags, "-o", "s"]);
@@ -697,15 +453,10 @@ fn start_stop_gc_lets_bracketed_sections_be_collected() {
     let flags = "-Wl,--gc-sections,-z,start-stop-gc";
     with_bald_in_dir(&t, "gcc", &["s.c", flags, "-o", "s"]);
     assert_eq!(run_here(&t, "s"), "0\n");
-    let strong = std::fs::read_to_string(t.path("s.c"))
-        .unwrap()
-        .replace(" __attribute__((weak))", "");
+    let strong = std::fs::read_to_string(t.path("s.c")).unwrap().replace(" __attribute__((weak))", "");
     write(&t, "strong.c", &strong);
-    let refused = with_bald("gcc", &t)
-        .current_dir(t.dir.path())
-        .args(["strong.c", flags, "-o", "strong"])
-        .output()
-        .unwrap();
+    let refused =
+        with_bald("gcc", &t).current_dir(t.dir.path()).args(["strong.c", flags, "-o", "strong"]).output().unwrap();
     assert!(!refused.status.success(), "{refused:?}");
 }
 
@@ -729,16 +480,9 @@ fn start_stop_visibility_takes_every_elf_visibility() {
         ("protected", "PROTECTED", true),
     ] {
         let flag = format!("-Wl,-z,start-stop-visibility={visibility}");
-        with_bald_in_dir(
-            &t,
-            "gcc",
-            &["-fPIC", "-shared", "v.c", &flag, "-o", "libv.so"],
-        );
+        with_bald_in_dir(&t, "gcc", &["-fPIC", "-shared", "v.c", &flag, "-o", "libv.so"]);
         let symbols = readelf_stdout(&["-sW"], &t.path("libv.so"));
-        let line = symbols
-            .lines()
-            .find(|l| l.ends_with(" __start_mysec"))
-            .unwrap();
+        let line = symbols.lines().find(|l| l.ends_with(" __start_mysec")).unwrap();
         assert!(line.contains(shown), "{visibility}: {line}");
         let dynamic = readelf_stdout(&["--dyn-syms", "-W"], &t.path("libv.so"));
         assert_eq!(dynamic.contains("__start_mysec"), exported, "{visibility}");
@@ -760,11 +504,7 @@ fn a_librarys_own_interp_section_gets_a_program_header() {
          const char interp[] __attribute__((section(\".interp\"))) = \"/lib64/ld-linux-x86-64.so.2\";\n\
          void entry(void) { write(1, \"hi\\n\", 3); _exit(0); }\n",
     );
-    with_bald_in_dir(
-        &t,
-        "gcc",
-        &["-fPIC", "-shared", "i.c", "-Wl,-e,entry", "-o", "libi.so"],
-    );
+    with_bald_in_dir(&t, "gcc", &["-fPIC", "-shared", "i.c", "-Wl,-e,entry", "-o", "libi.so"]);
     assert_eq!(run_here(&t, "libi.so"), "hi\n");
 }
 
@@ -780,11 +520,7 @@ fn sort_section_orders_input_sections_by_name_or_alignment() {
         "__attribute__((section(\".text.zeta\"))) void zeta(void) {}\n\
          __attribute__((section(\".text.alpha\"), aligned(64))) void alpha(void) {}\n",
     );
-    write(
-        &t,
-        "s2.c",
-        "__attribute__((section(\".text.mid\"), aligned(16))) void mid(void) {}\nvoid _start(void) {}\n",
-    );
+    write(&t, "s2.c", "__attribute__((section(\".text.mid\"), aligned(16))) void mid(void) {}\nvoid _start(void) {}\n");
     write(&t, "s.lds", "SECTIONS { .text : { *(.text*) } }\n");
     output_ok(
         Command::new("cc").current_dir(t.dir.path()).args([
@@ -799,10 +535,7 @@ fn sort_section_orders_input_sections_by_name_or_alignment() {
     );
     let order = |args: &[&str]| {
         output_ok(
-            Command::new(bald_executable())
-                .current_dir(t.dir.path())
-                .args(args)
-                .args(["s1.o", "s2.o", "-o", "out"]),
+            Command::new(bald_executable()).current_dir(t.dir.path()).args(args).args(["s1.o", "s2.o", "-o", "out"]),
             "bald",
         );
         let output = output_ok(Command::new("nm").arg("-n").arg(t.path("out")), "nm");
@@ -836,18 +569,10 @@ fn raw_output_formats_write_what_gnu_ld_writes() {
         ".text\n.globl _start\n_start: jmp _start\n.section .rodata,\"a\"\n\
          msg: .ascii \"hello, ihex world\"\n.data\n.p2align 2\ncounter: .long 5\n",
     );
-    output_ok(
-        Command::new("as")
-            .current_dir(t.dir.path())
-            .args(["r.s", "-o", "r.o"]),
-        "as",
-    );
+    output_ok(Command::new("as").current_dir(t.dir.path()).args(["r.s", "-o", "r.o"]), "as");
     let link = |args: &[&str], output: &str| {
         output_ok(
-            Command::new(bald_executable())
-                .current_dir(t.dir.path())
-                .args(args)
-                .args(["r.o", "-o", output]),
+            Command::new(bald_executable()).current_dir(t.dir.path()).args(args).args(["r.o", "-o", output]),
             "bald",
         );
         std::fs::read(t.path(output)).unwrap()
@@ -908,16 +633,10 @@ fn pc_relative_reference_to_absolute_symbol_is_refused_in_pic_output() {
          .long 0\nret\n.set abs1, 0x5000\n",
         &[],
     );
-    let got = t.obj(
-        "got.s",
-        ".text\n.globl f\nf: movq abs1@GOTPCREL(%rip), %rax\nret\n.globl abs1\nabs1 = 0x5000\n",
-        &[],
-    );
-    let local_got = t.obj(
-        "local_got.s",
-        ".text\n.globl f\nf: movq abs1@GOTPCREL(%rip), %rax\nret\n.set abs1, 0x5000\n",
-        &[],
-    );
+    let got =
+        t.obj("got.s", ".text\n.globl f\nf: movq abs1@GOTPCREL(%rip), %rax\nret\n.globl abs1\nabs1 = 0x5000\n", &[]);
+    let local_got =
+        t.obj("local_got.s", ".text\n.globl f\nf: movq abs1@GOTPCREL(%rip), %rax\nret\n.set abs1, 0x5000\n", &[]);
     let link = |mode: &str, object: &Path| {
         Command::new(bald_executable())
             .args([mode, "--no-undefined", "-e", "f", "-o"])
@@ -931,8 +650,7 @@ fn pc_relative_reference_to_absolute_symbol_is_refused_in_pic_output() {
             let refused = link(mode, object);
             let stderr = String::from_utf8_lossy(&refused.stderr);
             assert!(
-                !refused.status.success()
-                    && stderr.contains("R_X86_64_PC32 cannot refer to absolute symbol `abs1`"),
+                !refused.status.success() && stderr.contains("R_X86_64_PC32 cannot refer to absolute symbol `abs1`"),
                 "{mode} {object:?}: {stderr}"
             );
         }
@@ -979,9 +697,7 @@ fn call_to_absolute_symbol_is_refused_in_pic_output() {
         let stderr = String::from_utf8_lossy(&output.stderr);
         assert!(
             !output.status.success()
-                && stderr.contains(&format!(
-                    "{relocation} cannot refer to absolute symbol `abs1`"
-                )),
+                && stderr.contains(&format!("{relocation} cannot refer to absolute symbol `abs1`")),
             "{mode} {relocation}: {stderr}"
         );
     };
@@ -1008,11 +724,8 @@ fn pc_relative_reference_to_preemptible_symbol_is_refused_in_shared_library() {
         return;
     }
     let mut t = TestDir::new();
-    let object = t.obj(
-        "direct.s",
-        ".text\n.globl f\nf: leaq dat(%rip), %rax\nret\n.data\n.globl dat\ndat: .quad 1\n",
-        &[],
-    );
+    let object =
+        t.obj("direct.s", ".text\n.globl f\nf: leaq dat(%rip), %rax\nret\n.data\n.globl dat\ndat: .quad 1\n", &[]);
     let link = |extra: &[&str]| {
         Command::new(bald_executable())
             .args(["-shared", "-o"])
@@ -1025,8 +738,7 @@ fn pc_relative_reference_to_preemptible_symbol_is_refused_in_shared_library() {
     let refused = link(&[]);
     let stderr = String::from_utf8_lossy(&refused.stderr);
     assert!(
-        !refused.status.success()
-            && stderr.contains("R_X86_64_PC32 against `dat` cannot bind to a preemptible symbol"),
+        !refused.status.success() && stderr.contains("R_X86_64_PC32 against `dat` cannot bind to a preemptible symbol"),
         "{stderr}"
     );
     assert_success(&link(&["-Bsymbolic"]));
@@ -1054,11 +766,7 @@ fn canonical_plt_for_protected_function_is_refused() {
         "int pfun(void); void *lib_pfun(void);\n\
          int main(void) { return (void *)pfun != lib_pfun(); }\n",
     );
-    write(
-        &t,
-        "call.c",
-        "int pfun(void);\nint main(void) { return pfun() != 3; }\n",
-    );
+    write(&t, "call.c", "int pfun(void);\nint main(void) { return pfun() != 3; }\n");
     with_bald_in_dir(&t, "gcc", &["-fPIC", "-shared", "l.c", "-o", "libl.so"]);
     let refused = with_bald("gcc", &t)
         .current_dir(t.dir.path())
@@ -1066,21 +774,12 @@ fn canonical_plt_for_protected_function_is_refused() {
         .output()
         .unwrap();
     assert!(
-        !refused.status.success()
-            && String::from_utf8_lossy(&refused.stderr).contains("cannot preempt symbol `pfun'"),
+        !refused.status.success() && String::from_utf8_lossy(&refused.stderr).contains("cannot preempt symbol `pfun'"),
         "{refused:?}"
     );
-    with_bald_in_dir(
-        &t,
-        "gcc",
-        &["-fno-pic", "-no-pie", "call.c", "-L.", "-ll", "-o", "call"],
-    );
+    with_bald_in_dir(&t, "gcc", &["-fno-pic", "-no-pie", "call.c", "-L.", "-ll", "-o", "call"]);
     run_here(&t, "call");
-    with_bald_in_dir(
-        &t,
-        "gcc",
-        &["-fPIE", "-pie", "addr.c", "-L.", "-ll", "-o", "pic"],
-    );
+    with_bald_in_dir(&t, "gcc", &["-fPIE", "-pie", "addr.c", "-L.", "-ll", "-o", "pic"]);
     run_here(&t, "pic");
 }
 
@@ -1114,10 +813,7 @@ fn pie_refuses_32_bit_absolute_reference_to_dso_data() {
         "{refused:?}"
     );
     with_bald_in_dir(&t, "gcc", &["-no-pie", "m.s", "-L.", "-ll", "-o", "nopie"]);
-    let status = Command::new(t.path("nopie"))
-        .env("LD_LIBRARY_PATH", t.dir.path())
-        .status()
-        .unwrap();
+    let status = Command::new(t.path("nopie")).env("LD_LIBRARY_PATH", t.dir.path()).status().unwrap();
     assert_eq!(status.code(), Some(5));
 }
 
@@ -1154,8 +850,7 @@ fn shared_refuses_narrow_absolute_references_to_preemptible_absolute_symbols() {
                 assert!(out.status.success(), "{rtype}: {stderr}");
             } else {
                 assert!(
-                    !out.status.success()
-                        && stderr.contains(&format!("{rtype} against `A` cannot be used")),
+                    !out.status.success() && stderr.contains(&format!("{rtype} against `A` cannot be used")),
                     "{rtype}: {stderr}"
                 );
             }
@@ -1178,16 +873,11 @@ fn diagnostics_name_section_symbols_by_their_section() {
          .text\n.globl main\nmain: movl $.LC0, %eax\nret\n\
          .section .note.GNU-stack,\"\",@progbits\n",
     );
-    let refused = with_bald("gcc", &t)
-        .current_dir(t.dir.path())
-        .args(["-pie", "m.s", "-o", "pie"])
-        .output()
-        .unwrap();
+    let refused = with_bald("gcc", &t).current_dir(t.dir.path()).args(["-pie", "m.s", "-o", "pie"]).output().unwrap();
     assert!(
         !refused.status.success()
-            && String::from_utf8_lossy(&refused.stderr).contains(
-                "absolute relocation R_X86_64_32 against `.rodata.str1.8` cannot be used"
-            ),
+            && String::from_utf8_lossy(&refused.stderr)
+                .contains("absolute relocation R_X86_64_32 against `.rodata.str1.8` cannot be used"),
         "{refused:?}"
     );
 }
@@ -1223,24 +913,12 @@ fn pc_relative_address_of_an_import_is_its_canonical_address() {
         "#include <stdio.h>\nextern char f[]; extern void *lf(void);\n\
          int main(void) { printf(\"%d\\n\", (void *)f == lf()); return 0; }\n",
     );
-    write(
-        &t,
-        "notype.c",
-        "extern char nt[];\nint main(void) { return nt[0]; }\n",
-    );
+    write(&t, "notype.c", "extern char nt[];\nint main(void) { return nt[0]; }\n");
     with_bald_in_dir(&t, "gcc", &["-fPIC", "-shared", "l.c", "-o", "libl.so"]);
     for flags in [["-fPIE", "-pie"], ["-fno-pic", "-no-pie"]] {
-        with_bald_in_dir(
-            &t,
-            "gcc",
-            &[flags[0], flags[1], "lea.c", "-L.", "-ll", "-o", "lea"],
-        );
+        with_bald_in_dir(&t, "gcc", &[flags[0], flags[1], "lea.c", "-L.", "-ll", "-o", "lea"]);
         assert_eq!(run_here(&t, "lea"), "1 1\n", "{flags:?}");
-        with_bald_in_dir(
-            &t,
-            "gcc",
-            &[flags[0], flags[1], "array.c", "-L.", "-ll", "-o", "array"],
-        );
+        with_bald_in_dir(&t, "gcc", &[flags[0], flags[1], "array.c", "-L.", "-ll", "-o", "array"]);
         assert_eq!(run_here(&t, "array"), "1\n", "{flags:?}");
         let refused = with_bald("gcc", &t)
             .current_dir(t.dir.path())
@@ -1249,8 +927,7 @@ fn pc_relative_address_of_an_import_is_its_canonical_address() {
             .unwrap();
         assert!(
             !refused.status.success()
-                && String::from_utf8_lossy(&refused.stderr)
-                    .contains("cannot refer directly to `nt'"),
+                && String::from_utf8_lossy(&refused.stderr).contains("cannot refer directly to `nt'"),
             "{flags:?}: {refused:?}"
         );
     }

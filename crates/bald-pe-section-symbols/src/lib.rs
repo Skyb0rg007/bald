@@ -19,24 +19,15 @@ pub fn resolve(name: &[u8], objects: &[CoffObject<'_>], p: &Prepared<'_>) -> Opt
         .iter()
         .enumerate()
         .flat_map(|(oi, object)| {
-            object
-                .sections
-                .iter()
-                .enumerate()
-                .filter_map(move |(si, section)| {
-                    let placement = p.placements[oi][si];
-                    if placement.dropped || group(object.section_name_at(si)) != name {
-                        return None;
-                    }
-                    let output = &p.outsecs[placement.out.index()];
-                    let start = output.rva + placement.off;
-                    Some((
-                        object.section_name_at(si),
-                        start,
-                        section.size_of_raw_data,
-                        placement.out,
-                    ))
-                })
+            object.sections.iter().enumerate().filter_map(move |(si, section)| {
+                let placement = p.placements[oi][si];
+                if placement.dropped || group(object.section_name_at(si)) != name {
+                    return None;
+                }
+                let output = &p.outsecs[placement.out.index()];
+                let start = output.rva + placement.off;
+                Some((object.section_name_at(si), start, section.size_of_raw_data, placement.out))
+            })
         })
         .collect();
     contributions

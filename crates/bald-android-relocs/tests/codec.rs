@@ -46,26 +46,14 @@ fn decode(bytes: &[u8], wide: bool, rela: bool) -> Vec<u8> {
 fn fixture(n: usize, wide: bool, rela: bool) -> Vec<u8> {
     let mut raw = Vec::new();
     let width = if wide { 8 } else { 4 };
-    let extremes = [
-        0,
-        1,
-        u64::MAX,
-        i64::MIN as u64,
-        u64::from(u32::MAX),
-        127,
-        128,
-    ];
+    let extremes = [0, 1, u64::MAX, i64::MIN as u64, u64::from(u32::MAX), 127, 128];
     let mut state = 0xabc123456789def0u64;
     for i in 0..n {
         for field in 0..if rela { 3 } else { 2 } {
             state ^= state << 13;
             state ^= state >> 7;
             state ^= state << 17;
-            let value = if i % 3 == 0 {
-                extremes[(i + field) % extremes.len()]
-            } else {
-                state
-            };
+            let value = if i % 3 == 0 { extremes[(i + field) % extremes.len()] } else { state };
             raw.extend_from_slice(&value.to_le_bytes()[..width]);
         }
     }
@@ -110,23 +98,14 @@ fn in_place_packing_preserves_guards_and_clears_exactly_the_padding() {
                     image[offset..offset + raw.len()].copy_from_slice(&raw);
                     let original = image.clone();
                     assert!(
-                        pack_into(
-                            &mut image,
-                            offset as u64,
-                            encoded.len() as u64 - 1,
-                            n as u64,
-                            wide,
-                            rela
-                        )
-                        .is_err()
+                        pack_into(&mut image, offset as u64, encoded.len() as u64 - 1, n as u64, wide, rela).is_err()
                     );
                     assert_eq!(image, original);
                     let mut expected = original;
                     expected[offset..offset + reservation as usize].fill(0);
                     expected[offset..offset + encoded.len()].copy_from_slice(&encoded);
                     assert_eq!(
-                        pack_into(&mut image, offset as u64, reservation, n as u64, wide, rela)
-                            .unwrap(),
+                        pack_into(&mut image, offset as u64, reservation, n as u64, wide, rela).unwrap(),
                         encoded.len() as u64
                     );
                     assert_eq!(image, expected);

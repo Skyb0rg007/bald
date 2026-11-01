@@ -26,27 +26,13 @@ fn unsupported_or_inconsistent_tables_fail_instead_of_losing_relocations() {
     );
     let original = std::fs::read(original).unwrap();
     let view = Elf64View::parse(&original).unwrap();
-    let index = |name: &[u8]| {
-        view.sections()
-            .position(|s| view.section_name(s) == Some(name))
-            .unwrap()
-    };
+    let index = |name: &[u8]| view.sections().position(|s| view.section_name(s) == Some(name)).unwrap();
     let ra = index(b".rela.data.a");
     let rb = index(b".rela.data.b");
     let data = index(b".data.a");
     let shdr = |index| view.section_table_offset() + index * 64;
-    let rela_offset = view
-        .section(ra)
-        .unwrap()
-        .file_range(original.len())
-        .unwrap()
-        .start;
-    let rb_offset = view
-        .section(rb)
-        .unwrap()
-        .file_range(original.len())
-        .unwrap()
-        .start;
+    let rela_offset = view.section(ra).unwrap().file_range(original.len()).unwrap().start;
+    let rb_offset = view.section(rb).unwrap().file_range(original.len()).unwrap().start;
     for (case, expected) in [
         ("rel", "ELF64 REL relocations are not supported"),
         ("duplicate", "multiple relocation sections"),
@@ -77,15 +63,7 @@ fn unsupported_or_inconsistent_tables_fail_instead_of_losing_relocations() {
                 let path = if archive {
                     let path = t.path("tables.a");
                     let _ = std::fs::remove_file(&path);
-                    assert!(
-                        Command::new("ar")
-                            .arg("rcs")
-                            .arg(&path)
-                            .arg(&input)
-                            .status()
-                            .unwrap()
-                            .success()
-                    );
+                    assert!(Command::new("ar").arg("rcs").arg(&path).arg(&input).status().unwrap().success());
                     path
                 } else {
                     input.clone()
@@ -98,21 +76,10 @@ fn unsupported_or_inconsistent_tables_fail_instead_of_losing_relocations() {
                 if archive {
                     command.arg("--whole-archive");
                 }
-                let output = command
-                    .arg(&path)
-                    .arg("-o")
-                    .arg(t.path("image"))
-                    .output()
-                    .unwrap();
+                let output = command.arg(&path).arg("-o").arg(t.path("image")).output().unwrap();
                 let stderr = String::from_utf8_lossy(&output.stderr);
-                assert!(
-                    !output.status.success(),
-                    "accepted {case}/{partial}/{archive}"
-                );
-                assert!(
-                    stderr.contains(expected),
-                    "{case}/{partial}/{archive}: {stderr}"
-                );
+                assert!(!output.status.success(), "accepted {case}/{partial}/{archive}");
+                assert!(stderr.contains(expected), "{case}/{partial}/{archive}: {stderr}");
                 assert!(!stderr.contains("panicked"), "{stderr}");
             }
         }

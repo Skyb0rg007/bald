@@ -9,10 +9,7 @@ fn cached_host_query_never_initializes_discovery() {
     }
     let _snapshot = TopologySnapshot::current();
     #[cfg(target_os = "linux")]
-    assert_eq!(
-        cached_linux_hybrid_host(),
-        Some(std::path::Path::new("/sys/devices/cpu_atom/cpus").exists())
-    );
+    assert_eq!(cached_linux_hybrid_host(), Some(std::path::Path::new("/sys/devices/cpu_atom/cpus").exists()));
     let discovered = linux_hybrid_host();
     assert_eq!(cached_linux_hybrid_host(), Some(discovered));
     assert_eq!(cached_linux_hybrid_host(), Some(discovered));

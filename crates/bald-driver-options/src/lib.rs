@@ -29,11 +29,7 @@ impl Driver {
             Self::Elf
         } else if pe {
             Self::GnuPe
-        } else if name == "ld"
-            || name.ends_with("-ld")
-            || name.ends_with("ld.bfd")
-            || name == "ld.gold"
-        {
+        } else if name == "ld" || name.ends_with("-ld") || name.ends_with("ld.bfd") || name == "ld.gold" {
             Self::Gnu
         } else {
             Self::Native
@@ -94,9 +90,7 @@ fn lookup(nodes: &[Node], arg: &str, coff: bool) -> (u8, u8) {
 }
 fn matched(driver: Driver, arg: &str) -> Option<Matched> {
     let (accepted, short) = lookup(driver.schema(), arg, driver == Driver::Coff);
-    (accepted != 0).then_some(Matched {
-        short_joined: short != 0,
-    })
+    (accepted != 0).then_some(Matched { short_joined: short != 0 })
 }
 
 /// Bald's own process, threading and retained-link controls are available
@@ -162,18 +156,14 @@ fn extension(driver: Driver, arg: &str) -> bool {
 /// `None` means a token is outside this driver's prefix/arity table.
 pub fn validate(driver: Driver, arg: &str) -> Option<Matched> {
     if driver == Driver::Native || extension(driver, arg) {
-        return Some(Matched {
-            short_joined: false,
-        });
+        return Some(Matched { short_joined: false });
     }
     if driver == Driver::Elf
         && (arg == "--section-ordering-file"
             || arg.starts_with("--section-ordering-file=")
             || arg.starts_with("--demangle="))
     {
-        return Some(Matched {
-            short_joined: false,
-        });
+        return Some(Matched { short_joined: false });
     }
     if matches!(driver, Driver::Gnu | Driver::GnuPe) {
         if !arg.starts_with('-') {
@@ -189,46 +179,33 @@ pub fn validate(driver: Driver, arg: &str) -> Option<Matched> {
                 }
             })
         {
-            return Some(Matched {
-                short_joined: false,
-            });
+            return Some(Matched { short_joined: false });
         }
         // ELF, Mach-O and MinGW share one index for GNU's foreign-option check.
         let (accepted, _) = lookup(GNU, arg, false);
         if accepted & 1 != 0 || driver == Driver::GnuPe && accepted & 4 != 0 {
-            return Some(Matched {
-                short_joined: false,
-            });
+            return Some(Matched { short_joined: false });
         }
         // GNU parsing remains governed by its own long/short tables. Prevent
         // a foreign exact spelling from falling through to the Mach-O table.
         let foreign = accepted & 6 != 0 || matched(Driver::Coff, arg).is_some();
         if foreign
             && !bald_args_spelling::known_gnu_long_option(arg)
-            && bald_args_spelling::gnu_abbreviation(arg)
-                .ok()
-                .flatten()
-                .is_none()
+            && bald_args_spelling::gnu_abbreviation(arg).ok().flatten().is_none()
         {
             return None;
         }
-        return Some(Matched {
-            short_joined: false,
-        });
+        return Some(Matched { short_joined: false });
     }
     if driver == Driver::Coff && arg.starts_with("--threads=") {
-        return Some(Matched {
-            short_joined: false,
-        });
+        return Some(Matched { short_joined: false });
     }
     matched(driver, arg)
 }
 
 /// Case-insensitive COFF '?' prefixes name the same option as '-' or '/'.
 pub fn normalize_coff(arg: &str) -> Option<String> {
-    arg.strip_prefix("/?")
-        .or_else(|| arg.strip_prefix("-?"))
-        .map(|rest| format!("/{rest}"))
+    arg.strip_prefix("/?").or_else(|| arg.strip_prefix("-?")).map(|rest| format!("/{rest}"))
 }
 
 /// An empty report name disables that optional side output.

@@ -13,11 +13,7 @@ fn gnu_partial_positional_common_can_follow_a_description_before_allocation() {
     let script = directory.path().join("common.ld");
     let second = directory.path().join("second.ld");
     let empty = directory.path().join("empty.ld");
-    std::fs::write(
-        &script,
-        "SECTIONS { .to : { *(COMMON) } .renamed : { *(.text) } }",
-    )
-    .unwrap();
+    std::fs::write(&script, "SECTIONS { .to : { *(COMMON) } .renamed : { *(.text) } }").unwrap();
     std::fs::write(&second, "SECTIONS { .other : { *(.other) } }").unwrap();
     std::fs::write(&empty, "").unwrap();
     for partial in [false, true] {
@@ -43,18 +39,10 @@ fn gnu_partial_positional_common_can_follow_a_description_before_allocation() {
             };
             let storage = LinkStorage::new();
             let context = InputContext::new(&storage, Default::default(), false, false, None);
-            let mut expanded = expand_inputs_with_stats(
-                &context,
-                &args.common.inputs,
-                &args.common.lib_dirs,
-                false,
-            )
-            .unwrap();
+            let mut expanded =
+                expand_inputs_with_stats(&context, &args.common.inputs, &args.common.lib_dirs, false).unwrap();
             let (_, elf) = bald_args_script::implicit_script_args(
-                &LinkArgs {
-                    common: &args.common,
-                    elf: &args.elf,
-                },
+                &LinkArgs { common: &args.common, elf: &args.elf },
                 &mut expanded.scripts,
             )
             .unwrap()

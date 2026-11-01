@@ -22,10 +22,7 @@ pub fn roots<'a, 'link>(
     keep_exported: bool,
 ) -> Result<Roots<'a>> {
     let Some(options) = options else {
-        return Ok(Roots {
-            keep_exported,
-            dynamic_list: None,
-        });
+        return Ok(Roots { keep_exported, dynamic_list: None });
     };
     let active = !options.image.relocatable
         && (options.dynamic.lld_exports

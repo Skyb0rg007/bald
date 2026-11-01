@@ -50,20 +50,16 @@ impl FilePattern {
             return Self::Name(Pattern::Any);
         }
         match archive_separator(text.as_bytes()) {
-            Some(at) => Self::Archive(Box::new((
-                file_name_pattern_text(&text[..at]),
-                file_name_pattern_text(&text[at + 1..]),
-            ))),
+            Some(at) => {
+                Self::Archive(Box::new((file_name_pattern_text(&text[..at]), file_name_pattern_text(&text[at + 1..]))))
+            }
             None => Self::Name(file_name_pattern_text(text)),
         }
     }
     #[cold]
     fn parse_raw(bytes: &[u8]) -> Self {
         match archive_separator(bytes) {
-            Some(at) => Self::Archive(Box::new((
-                file_name_pattern(&bytes[..at]),
-                file_name_pattern(&bytes[at + 1..]),
-            ))),
+            Some(at) => Self::Archive(Box::new((file_name_pattern(&bytes[..at]), file_name_pattern(&bytes[at + 1..])))),
             None => Self::Name(file_name_pattern(bytes)),
         }
     }
@@ -75,9 +71,7 @@ impl FilePattern {
         if !quoted && bytes == b"*" {
             return Ok(Self::Name(Pattern::Any));
         }
-        Ok(Self::Lld(Box::new(lld::LldPattern::new(
-            bytes, quoted, true,
-        )?)))
+        Ok(Self::Lld(Box::new(lld::LldPattern::new(bytes, quoted, true)?)))
     }
     pub fn parse_exclusion(bytes: &[u8], lld: bool, quoted: bool) -> Result<Self, &'static str> {
         if !lld {
@@ -86,16 +80,12 @@ impl FilePattern {
         if !quoted && bytes == b"*" {
             return Ok(Self::Name(Pattern::Any));
         }
-        Ok(Self::Lld(Box::new(lld::LldPattern::new(
-            bytes, quoted, false,
-        )?)))
+        Ok(Self::Lld(Box::new(lld::LldPattern::new(bytes, quoted, false)?)))
     }
 
     pub fn named_identity(&self) -> Option<std::borrow::Cow<'_, str>> {
         match self {
-            Self::Name(Pattern::Exact(name)) if !name.starts_with('\0') => {
-                Some(name.as_str().into())
-            }
+            Self::Name(Pattern::Exact(name)) if !name.starts_with('\0') => Some(name.as_str().into()),
             Self::Name(pattern) => pattern.exact_name().map(bald_input_file_name::encode),
             Self::Lld(pattern) => pattern.named().map(bald_input_file_name::encode),
             Self::Scoped(scoped) => scoped.0.named_identity(),
@@ -135,9 +125,7 @@ impl FilePattern {
     }
     pub fn rename_named_file_bytes(&mut self, path: &[u8]) {
         match self {
-            Self::Name(pattern) if pattern.exact_name().is_some() => {
-                *pattern = Pattern::exact_bytes(path)
-            }
+            Self::Name(pattern) if pattern.exact_name().is_some() => *pattern = Pattern::exact_bytes(path),
             Self::Lld(pattern) => pattern.rename_named(path),
             Self::Scoped(scoped) => scoped.0.rename_named_file_bytes(path),
             Self::Registered(registered) => registered.0.rename_named_file_bytes(path),
@@ -201,8 +189,7 @@ impl FilePattern {
         }
         file.with_native_parts(|archive, member| match self {
             Self::Name(pattern) => {
-                ((member.is_none() || EXCLUDE || !pattern.is_wildcard())
-                    && matches_name(pattern, archive))
+                ((member.is_none() || EXCLUDE || !pattern.is_wildcard()) && matches_name(pattern, archive))
                     || member.is_some_and(|member| matches_name(pattern, member))
             }
             Self::Lld(_) | Self::Scoped(_) | Self::Registered(_) => unreachable!(),
@@ -214,10 +201,7 @@ impl FilePattern {
                         && matches_name(&patterns.0, archive)
                         && (is_empty(&patterns.1) || matches_name(&patterns.1, member))
                 }
-                None => {
-                    is_empty(&patterns.0)
-                        && (is_empty(&patterns.1) || matches_name(&patterns.1, archive))
-                }
+                None => is_empty(&patterns.0) && (is_empty(&patterns.1) || matches_name(&patterns.1, archive)),
             },
         })
     }
@@ -259,9 +243,7 @@ fn file_name_pattern(bytes: &[u8]) -> Pattern {
         match std::str::from_utf8(bytes) {
             Ok(text) => Pattern::Glob(text.to_owned()),
             Err(_) => {
-                let Pattern::Raw(mut raw) = pattern else {
-                    unreachable!()
-                };
+                let Pattern::Raw(mut raw) = pattern else { unreachable!() };
                 raw.bytes = bytes.to_vec();
                 raw.exact = false;
                 Pattern::Raw(raw)
@@ -282,14 +264,9 @@ fn matches_name(pattern: &Pattern, name: &[u8]) -> bool {
         Pattern::Raw(raw) => !raw.exact,
         Pattern::LlvmGlob(_) => false,
         Pattern::Glob(text) => {
-            !name.is_ascii()
-                || text.as_bytes().contains(&b'[') && !literal_ascii_classes(text.as_bytes())
+            !name.is_ascii() || text.as_bytes().contains(&b'[') && !literal_ascii_classes(text.as_bytes())
         }
-        Pattern::Exact(_)
-        | Pattern::Prefix(_)
-        | Pattern::Suffix(_)
-        | Pattern::Any
-        | Pattern::StarGlob(_) => false,
+        Pattern::Exact(_) | Pattern::Prefix(_) | Pattern::Suffix(_) | Pattern::Any | Pattern::StarGlob(_) => false,
     };
     if locale && let Some(result) = locale_glob::matches(&pattern.expression_bytes(), name) {
         return result;
@@ -311,10 +288,7 @@ fn literal_ascii_classes(pattern: &[u8]) -> bool {
         }
         let start = at + 1;
         at = start;
-        while pattern
-            .get(at)
-            .is_some_and(|b| b.is_ascii_alphanumeric() || *b == b'_')
-        {
+        while pattern.get(at).is_some_and(|b| b.is_ascii_alphanumeric() || *b == b'_') {
             at += 1;
         }
         if at == start || pattern.get(at) != Some(&b']') {
@@ -342,10 +316,7 @@ mod tests {
         let alias = first.clone();
         let mut literal = FilePattern::parse("a.o");
         let logical = format!("{literal:?}");
-        literal.bind_registration(std::sync::Arc::from([(
-            first.as_ptr() as usize,
-            first.len(),
-        )]));
+        literal.bind_registration(std::sync::Arc::from([(first.as_ptr() as usize, first.len())]));
         assert!(literal.matches(first.as_str().into()));
         assert!(!literal.matches(alias.as_str().into()));
         assert!(FilePattern::parse("./a.o").matches(alias.as_str().into()));
@@ -355,26 +326,16 @@ mod tests {
 
     #[test]
     fn literal_backslashes_and_raw_archive_delimiters() {
-        for (pattern, name) in [
-            ("file[0-9].o", "file7.o"),
-            (r"file\?.o", "file?.o"),
-            (r"weird\name.o", r"weird\name.o"),
-        ] {
-            assert!(
-                FilePattern::parse(pattern).matches(name.into()),
-                "{pattern}"
-            );
+        for (pattern, name) in
+            [("file[0-9].o", "file7.o"), (r"file\?.o", "file?.o"), (r"weird\name.o", r"weird\name.o")]
+        {
+            assert!(FilePattern::parse(pattern).matches(name.into()), "{pattern}");
         }
         assert!(!FilePattern::parse(r"file\:name.o").matches("file:name.o".into()));
         assert!(!FilePattern::parse("file[[:digit:]].o").matches("file7.o".into()));
         assert!(!FilePattern::parse("file[a:b].o").matches("fileb.o".into()));
-        assert_eq!(
-            FilePattern::parse(r"weird\name.o").named_file(),
-            Some(r"weird\name.o")
-        );
-        let file = Origin::default()
-            .with_archive_name_len(6)
-            .source("lib7.a(member9.o)");
+        assert_eq!(FilePattern::parse(r"weird\name.o").named_file(), Some(r"weird\name.o"));
+        let file = Origin::default().with_archive_name_len(6).source("lib7.a(member9.o)");
         assert!(FilePattern::parse("lib[0-9].a:member[0-9].o").matches(file));
     }
 }
@@ -398,10 +359,7 @@ impl ScopedExclusions {
         self.groups.push((start, end));
     }
     pub fn group(&self, index: usize) -> usize {
-        self.groups
-            .iter()
-            .find(|&&(start, end)| (start..end).contains(&index))
-            .map_or(index, |&(start, _)| start)
+        self.groups.iter().find(|&&(start, end)| (start..end).contains(&index)).map_or(index, |&(start, _)| start)
     }
 
     pub fn add_section(&mut self, index: usize, exclusions: Vec<FilePattern>) {
@@ -430,9 +388,7 @@ impl ScopedExclusions {
 
     pub fn common_matches(&self, file: Source<'_>) -> bool {
         self.common.as_ref().is_none_or(|alternatives| {
-            alternatives
-                .iter()
-                .any(|patterns| !patterns.iter().any(|p| p.matches_exclusion(file)))
+            alternatives.iter().any(|patterns| !patterns.iter().any(|p| p.matches_exclusion(file)))
         })
     }
 
@@ -478,49 +434,15 @@ mod frontend_tests {
     use bald_input_origin::Origin;
     #[test]
     fn lld_quotes_are_literals_and_archive_names_are_joined() {
-        let source = Origin::default()
-            .with_archive_name_len(5)
-            .source("lib.a(member.o)");
-        assert!(
-            !FilePattern::parse_bytes_for(b"member.o", true, false)
-                .unwrap()
-                .matches(source)
-        );
-        assert!(
-            FilePattern::parse_bytes_for(b"lib.a:member.o", true, false)
-                .unwrap()
-                .matches(source)
-        );
-        assert!(
-            FilePattern::parse_bytes_for(b"lib.a:", true, false)
-                .unwrap()
-                .matches(source)
-        );
-        assert!(
-            !FilePattern::parse_bytes_for(b"lib.a:", true, true)
-                .unwrap()
-                .matches(source)
-        );
-        assert!(
-            !FilePattern::parse_exclusion(b"lib.a:", true, false)
-                .unwrap()
-                .matches(source)
-        );
-        assert!(
-            !FilePattern::parse_bytes_for(b"a*.o", true, true)
-                .unwrap()
-                .matches("abc.o".into())
-        );
-        assert!(
-            FilePattern::parse_bytes_for(b"a*.o", true, false)
-                .unwrap()
-                .matches("abc.o".into())
-        );
-        assert!(
-            FilePattern::parse_bytes_for(b"a:b.o", true, true)
-                .unwrap()
-                .matches("a:b.o".into())
-        );
+        let source = Origin::default().with_archive_name_len(5).source("lib.a(member.o)");
+        assert!(!FilePattern::parse_bytes_for(b"member.o", true, false).unwrap().matches(source));
+        assert!(FilePattern::parse_bytes_for(b"lib.a:member.o", true, false).unwrap().matches(source));
+        assert!(FilePattern::parse_bytes_for(b"lib.a:", true, false).unwrap().matches(source));
+        assert!(!FilePattern::parse_bytes_for(b"lib.a:", true, true).unwrap().matches(source));
+        assert!(!FilePattern::parse_exclusion(b"lib.a:", true, false).unwrap().matches(source));
+        assert!(!FilePattern::parse_bytes_for(b"a*.o", true, true).unwrap().matches("abc.o".into()));
+        assert!(FilePattern::parse_bytes_for(b"a*.o", true, false).unwrap().matches("abc.o".into()));
+        assert!(FilePattern::parse_bytes_for(b"a:b.o", true, true).unwrap().matches("a:b.o".into()));
     }
     #[test]
     fn gnu_question_mark_uses_the_environment_character_locale() {
@@ -535,11 +457,7 @@ mod frontend_tests {
         if matches!(locale.as_str(), "c.utf-8" | "c.utf8") {
             assert!(FilePattern::parse("a?.o").matches("a\u{fffd}.o".into()));
         }
-        assert!(
-            !FilePattern::parse_bytes_for(b"a?.o", true, false)
-                .unwrap()
-                .matches("a\u{fffd}.o".into())
-        );
+        assert!(!FilePattern::parse_bytes_for(b"a?.o", true, false).unwrap().matches("a\u{fffd}.o".into()));
     }
 }
 
@@ -551,8 +469,13 @@ mod literal_class_tests {
         let Some(case) = std::env::var_os(CHILD) else {
             for case in ["literal", "range", "unicode", "collation"] {
                 let status = std::process::Command::new(std::env::current_exe().unwrap())
-                    .args(["--exact", "literal_class_tests::ascii_literal_file_classes_do_not_create_locale_cache_dependencies"])
-                    .env(CHILD, case).status().unwrap();
+                    .args([
+                        "--exact",
+                        "literal_class_tests::ascii_literal_file_classes_do_not_create_locale_cache_dependencies",
+                    ])
+                    .env(CHILD, case)
+                    .status()
+                    .unwrap();
                 assert!(status.success(), "{case}");
             }
             return;
@@ -566,9 +489,6 @@ mod literal_class_tests {
         let pattern = super::FilePattern::parse(pattern);
         assert!(pattern.matches(name.into()));
         assert!(!pattern.matches("input.X".into()));
-        assert_eq!(
-            super::observed_locale_dependency().is_none(),
-            case == "literal"
-        );
+        assert_eq!(super::observed_locale_dependency().is_none(), case == "literal");
     }
 }

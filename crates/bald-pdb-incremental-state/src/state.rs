@@ -9,36 +9,21 @@ use rustc_hash::FxHashSet;
 
 /// `index`'s (space, ordinal) slot in the per-space record tables.
 pub fn position(index: &Index) -> (usize, usize) {
-    (
-        usize::from(index.space == Space::Id),
-        (index.value - FIRST) as usize,
-    )
+    (usize::from(index.space == Space::Id), (index.value - FIRST) as usize)
 }
 
 pub fn names(module: &Module<'_>) -> Vec<u8> {
     let mut out = Vec::new();
     put(&mut out, module.sources.len());
-    for name in module
-        .sources
-        .iter()
-        .chain(module.symbol_names.iter().map(|(_, _, n)| n))
-    {
+    for name in module.sources.iter().chain(module.symbol_names.iter().map(|(_, _, n)| n)) {
         blob(&mut out, name.as_bytes());
     }
     out
 }
-pub fn record(
-    modules: &[Module<'_>],
-    merged: &types::Merged,
-    inputs: &FxHashSet<String>,
-) -> Vec<Vec<u8>> {
+pub fn record(modules: &[Module<'_>], merged: &types::Merged, inputs: &FxHashSet<String>) -> Vec<Vec<u8>> {
     // PCH maps include imported prefixes and an unmapped LF_ENDPRECOMP slot.
     // The incremental allocation proof currently requires independent streams.
-    if merged
-        .maps
-        .iter()
-        .any(|m| m.records.iter().any(|i| i.value == u32::MAX))
-    {
+    if merged.maps.iter().any(|m| m.records.iter().any(|i| i.value == u32::MAX)) {
         return vec![Vec::new(); modules.len()];
     }
     use rayon::prelude::*;
@@ -50,8 +35,8 @@ pub fn record(
     // records several modules map to. Debug links map hundreds of millions
     // of records, so modules are scanned in parallel.
     const SHARED: usize = usize::MAX - 1;
-    let owners: [Vec<AtomicUsize>; 2] = [merged.types.len(), merged.ids.len()]
-        .map(|len| (0..len).map(|_| AtomicUsize::new(usize::MAX)).collect());
+    let owners: [Vec<AtomicUsize>; 2] =
+        [merged.types.len(), merged.ids.len()].map(|len| (0..len).map(|_| AtomicUsize::new(usize::MAX)).collect());
     let ends: Vec<[usize; 2]> = merged
         .maps
         .par_iter()
@@ -74,12 +59,7 @@ pub fn record(
             end
         })
         .collect();
-    let owners = owners.map(|slots| {
-        slots
-            .into_iter()
-            .map(AtomicUsize::into_inner)
-            .collect::<Vec<_>>()
-    });
+    let owners = owners.map(|slots| slots.into_iter().map(AtomicUsize::into_inner).collect::<Vec<_>>());
     let mut ranges = Vec::with_capacity(modules.len());
     let mut last = [0usize; 2];
     for end in ends {
@@ -282,30 +262,14 @@ pub fn supersede(state: &State<'_>, map: &Map, start: [usize; 2]) -> Vec<bool> {
 }
 // New local graphs may reuse earlier types, reshape exclusively owned records,
 // or extend the final type range. No unrelated type index may change.
-pub fn rebuild_graph(
-    raw: &[u8],
-    state: &mut State<'_>,
-    old: &[types::Records; 2],
-) -> Result<[types::Records; 2]> {
-    ensure!(
-        state.total == [old[0].len(), old[1].len()],
-        "type allocation changed since snapshot"
-    );
+pub fn rebuild_graph(raw: &[u8], state: &mut State<'_>, old: &[types::Records; 2]) -> Result<[types::Records; 2]> {
+    ensure!(state.total == [old[0].len(), old[1].len()], "type allocation changed since snapshot");
     for record in types::stable_graph_records(state.types, state.types, &state.map)? {
         let (space, i) = position(&record.index);
-        ensure!(
-            i < state.after[space] && old[space].get(i) == Some(record.old.as_slice()),
-            "type predecessor changed"
-        );
+        ensure!(i < state.after[space] && old[space].get(i) == Some(record.old.as_slice()), "type predecessor changed");
     }
-    let owned: FxHashSet<_> = state
-        .map
-        .records
-        .iter()
-        .zip(&state.owned)
-        .filter(|(_, b)| **b)
-        .map(|(index, _)| position(index))
-        .collect();
+    let owned: FxHashSet<_> =
+        state.map.records.iter().zip(&state.owned).filter(|(_, b)| **b).map(|(index, _)| position(index)).collect();
     let mut merged = types::merge_prefix(raw, old, state.before)?;
     let after = [merged.records[0].len(), merged.records[1].len()];
     for (space, records) in merged.records.iter_mut().enumerate() {
@@ -322,10 +286,7 @@ pub fn rebuild_graph(
             records.push(record)?;
         }
         let mut seen = FxHashSet::default();
-        ensure!(
-            records.iter().all(|r| seen.insert(r)),
-            "new type changes later deduplication"
-        );
+        ensure!(records.iter().all(|r| seen.insert(r)), "new type changes later deduplication");
     }
     state.owned = merged
         .map

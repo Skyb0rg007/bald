@@ -15,11 +15,7 @@ pub fn parse<'a>(
     let group = parser.st.next_overlay_id;
     parser.st.next_overlay_id += 1;
     parser.skip_ws();
-    let addr = if parser.peek() == Some(b':') {
-        None
-    } else {
-        Some(parser.expr()?)
-    };
+    let addr = if parser.peek() == Some(b':') { None } else { Some(parser.expr()?) };
     parser.expect(":")?;
     let (mut at, mut subalign) = (None, None);
     let mut nocrossrefs = false;
@@ -104,11 +100,7 @@ pub fn parse<'a>(
     members[0].overlay_lead = true;
     members[0].at = at;
     // GNU OVERLAY defaults its run region to the requested load region.
-    let run_region = if !parser.st.lld && trailer.region.is_none() {
-        &trailer.lma_region
-    } else {
-        &trailer.region
-    };
+    let run_region = if !parser.st.lld && trailer.region.is_none() { &trailer.lma_region } else { &trailer.region };
     for m in members.iter_mut() {
         m.region.clone_from(run_region);
         m.lma_region.clone_from(&trailer.lma_region);
@@ -123,10 +115,7 @@ pub fn parse<'a>(
     // `OVERLAY : NOCROSSREFS` says what an overlay always means: only
     // one member is resident, so none may reference another.
     if nocrossrefs {
-        parser.st.no_cross_refs.push(NoCrossRefs {
-            to_only: false,
-            sections: names.clone(),
-        });
+        parser.st.no_cross_refs.push(NoCrossRefs { to_only: false, sections: names.clone() });
     }
     for m in members {
         out.push(Command::Output(Box::new(m)));
@@ -138,21 +127,13 @@ pub fn parse<'a>(
     for name in names {
         // ld's lang_leave_overlay_section keeps only the name's
         // alphanumerics and underscores: `.ov.a` gives `__load_start_ova`.
-        let ident: String = name
-            .iter()
-            .copied()
-            .map(char::from)
-            .filter(|&c| c.is_ascii_alphanumeric() || c == '_')
-            .collect();
+        let ident: String =
+            name.iter().copied().map(char::from).filter(|&c| c.is_ascii_alphanumeric() || c == '_').collect();
         for (prefix, expr) in [
             ("__load_start_", Expr::LoadAddr(name.clone())),
             (
                 "__load_stop_",
-                Expr::Bin(
-                    BinOp::Add,
-                    Box::new(Expr::LoadAddr(name.clone())),
-                    Box::new(Expr::SizeOf(name.clone())),
-                ),
+                Expr::Bin(BinOp::Add, Box::new(Expr::LoadAddr(name.clone())), Box::new(Expr::SizeOf(name.clone()))),
             ),
         ] {
             let id = parser.st.next_assign_id;

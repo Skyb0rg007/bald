@@ -39,17 +39,11 @@ fn main() {
         }))
     });
     if shape == "unused" {
-        script.edit_commands(|commands| {
-            commands.push(Command::Assert(Expr::Sym("external".into()), "".into()))
-        });
+        script.edit_commands(|commands| commands.push(Command::Assert(Expr::Sym("external".into()), "".into())));
     } else if shape != "unread" {
         for i in 0..count {
-            script.edit_commands(|commands| {
-                commands.push(Command::Assert(
-                    Expr::Sym(format!("a{i}").into()),
-                    "".into(),
-                ))
-            });
+            script
+                .edit_commands(|commands| commands.push(Command::Assert(Expr::Sym(format!("a{i}").into()), "".into())));
         }
     }
     let mut elapsed = Duration::ZERO;
@@ -62,18 +56,8 @@ fn main() {
         elapsed += start.elapsed();
         fingerprint = 0;
         for a in &assigns {
-            let Expr::Sym(target) = &a.expr else {
-                panic!("expected alias")
-            };
-            for b in a
-                .name
-                .as_bytes()
-                .iter()
-                .copied()
-                .chain([0])
-                .chain(target.as_bytes().iter().copied())
-                .chain([0])
-            {
+            let Expr::Sym(target) = &a.expr else { panic!("expected alias") };
+            for b in a.name.as_bytes().iter().copied().chain([0]).chain(target.as_bytes().iter().copied()).chain([0]) {
                 fingerprint = fingerprint.wrapping_mul(31).wrapping_add(u64::from(b));
             }
         }
@@ -85,8 +69,5 @@ fn main() {
         promoted = assigns.len();
         black_box((aliases, assigns));
     }
-    println!(
-        "{{\"ns\":{},\"fingerprint\":{fingerprint},\"promoted\":{promoted}}}",
-        elapsed.as_nanos()
-    );
+    println!("{{\"ns\":{},\"fingerprint\":{fingerprint},\"promoted\":{promoted}}}", elapsed.as_nanos());
 }

@@ -132,10 +132,7 @@ impl IdState {
         let mut bits = Vec::new();
         bits.try_reserve(symbol_count)?;
         bits.resize(symbol_count, 0);
-        Ok(Self {
-            bits,
-            unresolved_claims: Vec::new(),
-        })
+        Ok(Self { bits, unresolved_claims: Vec::new() })
     }
 
     /// Supply definitions established by the caller, including remembered
@@ -220,10 +217,7 @@ pub struct Frontier<'s> {
 }
 impl Frontier<'_> {
     pub fn pending(&self) -> impl Iterator<Item = usize> + '_ {
-        self.queue
-            .iter()
-            .copied()
-            .filter(|&name| !self.is_defined(name))
+        self.queue.iter().copied().filter(|&name| !self.is_defined(name))
     }
     pub fn is_defined(&self, id: usize) -> bool {
         self.state.get(id).is_some_and(|state| state & 1 != 0)
@@ -276,10 +270,7 @@ where
     F: FnMut(M, &usize, &Frontier<'_>) -> Result<S>,
     S: SymbolIds,
 {
-    anyhow::ensure!(
-        previous.can_extend(),
-        "cannot extend unresolved archive claims"
-    );
+    anyhow::ensure!(previous.can_extend(), "cannot extend unresolved archive claims");
     let mut state = previous.bits;
     let mut unresolved_claims = Vec::new();
     for id in defined {
@@ -318,10 +309,7 @@ where
             }
             continue;
         }
-        let frontier = Frontier {
-            queue: &queue[head..],
-            state: &state,
-        };
+        let frontier = Frontier { queue: &queue[head..], state: &state };
         let symbols = load(member, &name, &frontier)?;
         for &id in symbols.defined() {
             mark(&mut state, id, 1)?;
@@ -335,13 +323,7 @@ where
             }
         }
     }
-    Ok((
-        pulled,
-        IdState {
-            bits: state,
-            unresolved_claims,
-        },
-    ))
+    Ok((pulled, IdState { bits: state, unresolved_claims }))
 }
 
 #[cfg(test)]
@@ -357,13 +339,7 @@ mod tests {
         definer: &FxHashMap<usize, M>,
         load: impl FnMut(M, &usize) -> Result<S>,
     ) -> Result<FxHashSet<M>> {
-        extract_ids_lookup(
-            symbol_count,
-            defined,
-            roots,
-            |id| definer.get(&id).copied(),
-            load,
-        )
+        extract_ids_lookup(symbol_count, defined, roots, |id| definer.get(&id).copied(), load)
     }
 
     #[test]
@@ -455,13 +431,9 @@ mod tests {
                 let mut selected = [false; 32];
                 loop {
                     let expected = claims.iter().enumerate().position(|(i, names)| {
-                        !selected[i]
-                            && names
-                                .iter()
-                                .any(|n| references.contains(n) && !defined.contains(n))
+                        !selected[i] && names.iter().any(|n| references.contains(n) && !defined.contains(n))
                     });
-                    let actual = extraction
-                        .select(state.references().iter().filter(|n| !state.is_defined(n)));
+                    let actual = extraction.select(state.references().iter().filter(|n| !state.is_defined(n)));
                     assert_eq!(
                         dense.select(state.references().iter().filter(|n| !state.is_defined(n))),
                         expected,
@@ -502,8 +474,7 @@ mod tests {
 
     #[test]
     fn dense_provider_domains_and_replaced_roots() {
-        let mut order =
-            IdMemberOrder::new(4, [vec![0], vec![1, 1], vec![1], vec![2], vec![]]).unwrap();
+        let mut order = IdMemberOrder::new(4, [vec![0], vec![1, 1], vec![1], vec![2], vec![]]).unwrap();
         assert_eq!(order.first_unselected_provider(&2), Some(3));
         assert!(!order.is_selected(3));
         assert_eq!(order.select([&2]), Some(3));
@@ -524,8 +495,7 @@ mod tests {
 
     #[test]
     fn member_order_survives_symbol_restarts_and_reconsiders_earlier_members() {
-        let mut extraction =
-            MemberOrder::<&str>::new([vec!["late"], vec!["claim"], vec!["claim"], vec!["start"]]);
+        let mut extraction = MemberOrder::<&str>::new([vec!["late"], vec!["claim"], vec!["claim"], vec!["start"]]);
         let mut state = SymbolState::<&str>::default();
         state.define("late");
         state.reference("start");
@@ -541,10 +511,7 @@ mod tests {
         state.clear();
         assert!(!state.is_defined(&"late"));
         assert!(state.references().is_empty());
-        assert_eq!(
-            extraction.select(["start", "late", "claim"].iter()),
-            Some(0)
-        );
+        assert_eq!(extraction.select(["start", "late", "claim"].iter()), Some(0));
         assert_eq!(extraction.select(["start", "late", "claim"].iter()), None);
         assert!((0..4).all(|i| extraction.is_selected(i)));
     }
@@ -570,22 +537,14 @@ mod tests {
             let mut dense_order = Vec::new();
             let load = |member: usize, reason: &usize, order: &mut Vec<_>| {
                 order.push((member, *reason));
-                Ok(Symbols {
-                    defined: members[member].defined.clone(),
-                    undefined: members[member].undefined.clone(),
-                })
+                Ok(Symbols { defined: members[member].defined.clone(), undefined: members[member].undefined.clone() })
             };
-            let generic = extract(
-                eager.iter().copied().collect(),
-                roots.clone(),
-                &definer,
-                |member, reason| load(member, reason, &mut generic_order),
-            )
-            .unwrap();
-            let dense = extract_ids(0, eager, roots, &definer, |member, reason| {
-                load(member, reason, &mut dense_order)
+            let generic = extract(eager.iter().copied().collect(), roots.clone(), &definer, |member, reason| {
+                load(member, reason, &mut generic_order)
             })
             .unwrap();
+            let dense = extract_ids(0, eager, roots, &definer, |member, reason| load(member, reason, &mut dense_order))
+                .unwrap();
             assert_eq!(generic, dense, "seed {seed}");
             assert_eq!(generic_order, dense_order, "seed {seed}");
         }
@@ -593,19 +552,14 @@ mod tests {
 
     #[test]
     fn alias_continuations_match_full_restarts_in_order_and_state() {
-        for (seed, order) in
-            (0..64u64).flat_map(|seed| [(seed, Order::Stack), (seed, Order::Reference)])
-        {
+        for (seed, order) in (0..64u64).flat_map(|seed| [(seed, Order::Stack), (seed, Order::Reference)]) {
             let mut random = seed + 1;
             let mut next = || {
                 random = random.wrapping_mul(6364136223846793005).wrapping_add(1);
                 ((random >> 32) as usize) % 320
             };
             let members: Vec<_> = (0..64)
-                .map(|i| Symbols {
-                    defined: (i * 4..i * 4 + 4).collect(),
-                    undefined: (0..3).map(|_| next()).collect(),
-                })
+                .map(|i| Symbols { defined: (i * 4..i * 4 + 4).collect(), undefined: (0..3).map(|_| next()).collect() })
                 .collect();
             let lookup = |id| (id < 256).then_some(id / 4);
             let eager_objects = vec![next(), next()];
@@ -651,17 +605,11 @@ mod tests {
                     order,
                 )
                 .unwrap();
-                assert_eq!(
-                    restarted_order, continued_order,
-                    "seed {seed}, round {round}"
-                );
+                assert_eq!(restarted_order, continued_order, "seed {seed}, round {round}");
                 assert!(continued.can_extend());
                 for id in 0..1010 {
                     assert_eq!(restarted.is_defined(id), continued.is_defined(id));
-                    assert_eq!(
-                        restarted.referenced_undefined(id),
-                        continued.referenced_undefined(id)
-                    );
+                    assert_eq!(restarted.referenced_undefined(id), continued.referenced_undefined(id));
                 }
                 selected.extend(continued_order.into_iter().map(|(member, _)| member));
                 state = continued;
@@ -684,10 +632,7 @@ mod tests {
                 definer,
                 |member, _: &usize, _: &Frontier<'_>| {
                     loaded.push(member);
-                    Ok(Symbols {
-                        defined: if member == 10 { vec![0] } else { vec![0, 1] },
-                        undefined: Vec::new(),
-                    })
+                    Ok(Symbols { defined: if member == 10 { vec![0] } else { vec![0, 1] }, undefined: Vec::new() })
                 },
             )
             .unwrap();
@@ -708,10 +653,7 @@ mod tests {
             |id| Some(id + 10),
             |member, _: &usize, _: &Frontier<'_>| {
                 loaded.push(member);
-                Ok(Symbols::<usize> {
-                    defined: vec![member - 10],
-                    undefined: Vec::new(),
-                })
+                Ok(Symbols::<usize> { defined: vec![member - 10], undefined: Vec::new() })
             },
         )
         .unwrap();
@@ -726,12 +668,7 @@ mod tests {
                 [],
                 roots,
                 |_| Some(0),
-                |_, _| {
-                    Ok(Symbols {
-                        defined: vec![1],
-                        undefined: vec![],
-                    })
-                },
+                |_, _| Ok(Symbols { defined: vec![1], undefined: vec![] }),
             )
             .unwrap();
             assert!(!state.can_extend());
@@ -751,13 +688,9 @@ mod tests {
     #[test]
     fn remembered_claims_allow_continuation_without_hiding_other_bad_claims() {
         let lookup = |id| Some(if id < 2 { 0 } else { 1 });
-        let (_, mut state) = extract_ids_with_state(0, [], [0, 1], lookup, |_, _| {
-            Ok(Symbols {
-                defined: vec![1],
-                undefined: vec![],
-            })
-        })
-        .unwrap();
+        let (_, mut state) =
+            extract_ids_with_state(0, [], [0, 1], lookup, |_, _| Ok(Symbols { defined: vec![1], undefined: vec![] }))
+                .unwrap();
         // Member zero was pulled for 1, but also falsely advertised 0. Merely
         // remembering its real trigger cannot hide that unhandled second claim.
         state.add_definitions([1]).unwrap();
@@ -770,19 +703,13 @@ mod tests {
         let mut restarted_order = Vec::new();
         let load = |member, reason: &usize, order: &mut Vec<_>| {
             order.push((member, *reason));
-            Ok(Symbols {
-                defined: vec![2],
-                undefined: vec![0, 1000],
-            })
+            Ok(Symbols { defined: vec![2], undefined: vec![0, 1000] })
         };
-        let (_, continued) = extend_ids_with_state(
-            state,
-            [],
-            [(0, false), (2, false)],
-            lookup,
-            |member, reason, _: &Frontier<'_>| load(member, reason, &mut continued_order),
-        )
-        .unwrap();
+        let (_, continued) =
+            extend_ids_with_state(state, [], [(0, false), (2, false)], lookup, |member, reason, _: &Frontier<'_>| {
+                load(member, reason, &mut continued_order)
+            })
+            .unwrap();
         let (_, restarted) = extract_ids_with_state(0, [0, 1], [0, 2], lookup, |member, reason| {
             load(member, reason, &mut restarted_order)
         })
@@ -790,10 +717,7 @@ mod tests {
         assert_eq!(continued_order, restarted_order);
         for id in [0, 1, 2, 1000] {
             assert_eq!(continued.is_defined(id), restarted.is_defined(id));
-            assert_eq!(
-                continued.referenced_undefined(id),
-                restarted.referenced_undefined(id)
-            );
+            assert_eq!(continued.referenced_undefined(id), restarted.referenced_undefined(id));
         }
     }
 
@@ -804,12 +728,7 @@ mod tests {
             [0],
             [0, 1],
             |id| (id == 1).then_some(7),
-            |_, _| {
-                Ok(Symbols {
-                    defined: vec![1, 1000],
-                    undefined: vec![1000, 1001],
-                })
-            },
+            |_, _| Ok(Symbols { defined: vec![1, 1000], undefined: vec![1000, 1001] }),
         )
         .unwrap();
         assert_eq!(pulled, [7].into_iter().collect());
@@ -828,28 +747,16 @@ mod tests {
         let mut order = Vec::new();
         extract_ids(1, [], [0, 0], &definer, |member, reason| {
             order.push((member, *reason));
-            Ok(Symbols {
-                defined: vec![*reason],
-                undefined: if member == 0 { vec![1000] } else { vec![0] },
-            })
+            Ok(Symbols { defined: vec![*reason], undefined: if member == 0 { vec![1000] } else { vec![0] } })
         })
         .unwrap();
         assert_eq!(order, vec![(0, 0), (1, 1000)]);
         assert!(
-            extract_ids(0, [], [0], &definer, |_, _| -> Result<Symbols<usize>> {
-                anyhow::bail!("bad member")
-            })
-            .is_err()
+            extract_ids(0, [], [0], &definer, |_, _| -> Result<Symbols<usize>> { anyhow::bail!("bad member") })
+                .is_err()
         );
         assert!(
-            extract_ids(
-                0,
-                [],
-                [usize::MAX],
-                &definer,
-                |_, _| -> Result<Symbols<usize>> { unreachable!() }
-            )
-            .is_err()
+            extract_ids(0, [], [usize::MAX], &definer, |_, _| -> Result<Symbols<usize>> { unreachable!() }).is_err()
         );
     }
 
@@ -862,18 +769,9 @@ mod tests {
         let definer = FxHashMap::from_iter([(key("a"), 0), (key("b"), 1), (key("idle"), 2)]);
         let pulled = extract(FxHashSet::default(), [key("a")], &definer, |member, _| {
             Ok(match member {
-                0 => Symbols {
-                    defined: vec![key("a")],
-                    undefined: vec![key("b")],
-                },
-                1 => Symbols {
-                    defined: vec![key("b")],
-                    undefined: Vec::new(),
-                },
-                2 => Symbols {
-                    defined: vec![key("idle")],
-                    undefined: Vec::new(),
-                },
+                0 => Symbols { defined: vec![key("a")], undefined: vec![key("b")] },
+                1 => Symbols { defined: vec![key("b")], undefined: Vec::new() },
+                2 => Symbols { defined: vec![key("idle")], undefined: Vec::new() },
                 _ => unreachable!(),
             })
         })
@@ -895,18 +793,9 @@ mod tests {
         let roots = [key("eager"), key("b"), key("a")];
         let pulled = extract(defined, roots, &definer, |member, _| {
             Ok(match member {
-                0 => Symbols {
-                    defined: vec![key("b")],
-                    undefined: Vec::new(),
-                },
-                1 => Symbols {
-                    defined: vec![key("a"), key("b")],
-                    undefined: Vec::new(),
-                },
-                2 => Symbols {
-                    defined: vec![key("eager")],
-                    undefined: Vec::new(),
-                },
+                0 => Symbols { defined: vec![key("b")], undefined: Vec::new() },
+                1 => Symbols { defined: vec![key("a"), key("b")], undefined: Vec::new() },
+                2 => Symbols { defined: vec![key("eager")], undefined: Vec::new() },
                 _ => unreachable!(),
             })
         })
@@ -919,25 +808,14 @@ mod tests {
     fn reports_the_symbol_that_triggered_each_pull() {
         let definer = FxHashMap::from_iter([(key("top"), 0), (key("deep"), 1)]);
         let mut reasons = Vec::new();
-        extract(
-            FxHashSet::default(),
-            [key("top")],
-            &definer,
-            |member, reason| {
-                reasons.push((member, reason.clone()));
-                Ok(match member {
-                    0 => Symbols {
-                        defined: vec![key("top")],
-                        undefined: vec![key("deep")],
-                    },
-                    1 => Symbols {
-                        defined: vec![key("deep")],
-                        undefined: Vec::new(),
-                    },
-                    _ => unreachable!(),
-                })
-            },
-        )
+        extract(FxHashSet::default(), [key("top")], &definer, |member, reason| {
+            reasons.push((member, reason.clone()));
+            Ok(match member {
+                0 => Symbols { defined: vec![key("top")], undefined: vec![key("deep")] },
+                1 => Symbols { defined: vec![key("deep")], undefined: Vec::new() },
+                _ => unreachable!(),
+            })
+        })
         .unwrap();
 
         assert_eq!(reasons, vec![(0, key("top")), (1, key("deep"))]);
@@ -958,10 +836,7 @@ mod unique_provider_tests {
             let mut general = IdMemberOrder::new(7, &members).unwrap();
             loop {
                 for id in 0..9 {
-                    assert_eq!(
-                        unique.first_unselected_provider(&id),
-                        general.first_unselected_provider(&id)
-                    );
+                    assert_eq!(unique.first_unselected_provider(&id), general.first_unselected_provider(&id));
                 }
                 let selected = unique.select(needed.iter().rev());
                 assert_eq!(selected, general.select(&needed));

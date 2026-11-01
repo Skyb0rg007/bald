@@ -26,10 +26,7 @@ pub fn merge(records: &mut Vec<Cow<'_, [u8]>>, groups: &[CoffGroup]) -> Result<(
             S_COFFGROUP => {
                 let (section, name, chars, _, _) = group_of(record)?;
                 let key = (section, name.to_vec(), chars);
-                index
-                    .entry(key)
-                    .and_modify(|(_, anchor)| *anchor = i + 1)
-                    .or_insert((i, i + 1));
+                index.entry(key).and_modify(|(_, anchor)| *anchor = i + 1).or_insert((i, i + 1));
             }
             _ => {}
         }

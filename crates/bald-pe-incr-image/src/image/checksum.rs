@@ -1,22 +1,13 @@
 use super::{Image, PAGE};
 
 fn sum(bytes: &[u8], offset: usize) -> i128 {
-    let (head, bytes) = if offset & 1 != 0 && !bytes.is_empty() {
-        (i128::from(bytes[0]) << 8, &bytes[1..])
-    } else {
-        (0, bytes)
-    };
+    let (head, bytes) =
+        if offset & 1 != 0 && !bytes.is_empty() { (i128::from(bytes[0]) << 8, &bytes[1..]) } else { (0, bytes) };
     let (wide, tail) = bytes.as_chunks::<8>();
-    let wide_sum: i128 = wide
-        .iter()
-        .map(|word| i128::from(u64::from_le_bytes(*word)))
-        .sum();
+    let wide_sum: i128 = wide.iter().map(|word| i128::from(u64::from_le_bytes(*word))).sum();
     let (words, tail) = tail.as_chunks::<2>();
     head + wide_sum
-        + words
-            .iter()
-            .map(|word| i128::from(u16::from_le_bytes(*word)))
-            .sum::<i128>()
+        + words.iter().map(|word| i128::from(u16::from_le_bytes(*word))).sum::<i128>()
         + tail.first().map_or(0, |byte| i128::from(*byte))
 }
 
@@ -84,10 +75,8 @@ mod tests {
     use super::Image;
     fn seal(bytes: &mut [u8]) {
         bytes[216..220].fill(0);
-        let mut total: u64 = bytes
-            .chunks(2)
-            .map(|word| u64::from(word[0]) + (u64::from(*word.get(1).unwrap_or(&0)) << 8))
-            .sum();
+        let mut total: u64 =
+            bytes.chunks(2).map(|word| u64::from(word[0]) + (u64::from(*word.get(1).unwrap_or(&0)) << 8)).sum();
         while total >> 16 != 0 {
             total = (total & 65535) + (total >> 16);
         }
@@ -106,11 +95,7 @@ mod tests {
             expected.resize(len, 0);
             let mut image = Image::new(&base);
             image.resize(len);
-            for (at, bytes) in [
-                (300, vec![19, 7, 81]),
-                (4093, vec![3; 9]),
-                (len - 3, vec![1, 2, 3]),
-            ] {
+            for (at, bytes) in [(300, vec![19, 7, 81]), (4093, vec![3; 9]), (len - 3, vec![1, 2, 3])] {
                 if at + bytes.len() <= len {
                     expected[at..at + bytes.len()].copy_from_slice(&bytes);
                     image.write(at, &bytes).unwrap();
@@ -118,11 +103,7 @@ mod tests {
             }
             seal(&mut expected);
             let _ = image.refresh_pe_checksum().unwrap();
-            assert_eq!(
-                image.read(216, 4).unwrap().as_ref(),
-                &expected[216..220],
-                "length {len}"
-            );
+            assert_eq!(image.read(216, 4).unwrap().as_ref(), &expected[216..220], "length {len}");
         }
     }
 }

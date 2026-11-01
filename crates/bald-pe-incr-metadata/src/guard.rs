@@ -15,16 +15,10 @@ pub fn rewrite(state: &State, headers: &Headers, image: &mut Image<'_>) -> Resul
         return Ok(());
     }
     let len = u64::from(size.min(0x118));
-    let at = super::location(state, u64::from(rva), len)
-        .ok_or("the load configuration is outside its output")?;
-    let config = image
-        .read(at, len as usize)
-        .ok_or("the load configuration is outside the image")?;
-    let (width, flags_at, fields) = if headers.pe32 {
-        (4, 0x58, [0x50, 0x68, 0x70, 0xa4, 0x40])
-    } else {
-        (8, 0x90, [0x80, 0xa0, 0xb0, 0x108, 0])
-    };
+    let at = super::location(state, u64::from(rva), len).ok_or("the load configuration is outside its output")?;
+    let config = image.read(at, len as usize).ok_or("the load configuration is outside the image")?;
+    let (width, flags_at, fields) =
+        if headers.pe32 { (4, 0x58, [0x50, 0x68, 0x70, 0xa4, 0x40]) } else { (8, 0x90, [0x80, 0xa0, 0xb0, 0x108, 0]) };
     let word = |at: usize| -> Option<u64> {
         let bytes = config.get(at..at + width)?;
         Some(if width == 4 {
@@ -33,9 +27,7 @@ pub fn rewrite(state: &State, headers: &Headers, image: &mut Image<'_>) -> Resul
             u64::from_le_bytes(bytes.try_into().ok()?)
         })
     };
-    let extra = config
-        .get(flags_at..flags_at + 4)
-        .map_or(0, |b| u32::from_le_bytes(b.try_into().unwrap()) >> 28);
+    let extra = config.get(flags_at..flags_at + 4).map_or(0, |b| u32::from_le_bytes(b.try_into().unwrap()) >> 28);
     let mut tables = Vec::new();
     for (kind, field) in fields.into_iter().enumerate() {
         if guard.active & (1 << kind) == 0 || kind == 4 && !headers.pe32 {
@@ -47,36 +39,21 @@ pub fn rewrite(state: &State, headers: &Headers, image: &mut Image<'_>) -> Resul
         if pointer == 0 || count < 2 {
             continue;
         }
-        let rva = pointer
-            .checked_sub(state.image_base)
-            .ok_or("a custom guard table precedes the image base")?;
+        let rva = pointer.checked_sub(state.image_base).ok_or("a custom guard table precedes the image base")?;
         // Do not scan the normal generated tables on every small code edit.
         if rva == u64::from(guard.tables[kind].rva) {
             continue;
         }
         let stride = if kind == 4 { 4 } else { 4 + extra as usize };
-        let len = count
-            .checked_mul(stride as u64)
-            .ok_or("a custom guard table size overflows")?;
-        let at =
-            super::location(state, rva, len).ok_or("a custom guard table is outside its output")?;
-        tables.push((
-            at,
-            usize::try_from(len).map_err(|_| "guard size exceeds usize")?,
-            stride,
-        ));
+        let len = count.checked_mul(stride as u64).ok_or("a custom guard table size overflows")?;
+        let at = super::location(state, rva, len).ok_or("a custom guard table is outside its output")?;
+        tables.push((at, usize::try_from(len).map_err(|_| "guard size exceeds usize")?, stride));
     }
     drop(config);
     for (at, len, stride) in tables {
-        let bytes = image
-            .read(at, len)
-            .ok_or("a custom guard table is outside the image")?;
+        let bytes = image.read(at, len).ok_or("a custom guard table is outside the image")?;
         let rva = |row: &[u8]| u32::from_le_bytes(row[..4].try_into().unwrap());
-        if bytes
-            .chunks_exact(stride)
-            .zip(bytes[stride..].chunks_exact(stride))
-            .all(|(a, b)| rva(a) < rva(b))
-        {
+        if bytes.chunks_exact(stride).zip(bytes[stride..].chunks_exact(stride)).all(|(a, b)| rva(a) < rva(b)) {
             continue;
         }
         let mut rows: Vec<&[u8]> = bytes.chunks_exact(stride).collect();

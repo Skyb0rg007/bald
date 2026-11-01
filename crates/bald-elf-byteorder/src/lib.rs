@@ -148,9 +148,7 @@ pub fn swap_records(bytes: &mut [u8], fields: Fields) {
         }
     };
     if bytes.len() >= PARALLEL_BYTES {
-        bytes
-            .par_chunks_mut(size * (PARALLEL_BYTES / 16 / size).max(1))
-            .for_each(records);
+        bytes.par_chunks_mut(size * (PARALLEL_BYTES / 16 / size).max(1)).for_each(records);
     } else {
         records(bytes);
     }
@@ -225,29 +223,17 @@ pub fn write(bytes: &mut [u8], at: usize, width: usize, big: bool, value: u64) {
 #[inline(always)]
 pub fn get16<const BE: bool>(b: &[u8]) -> u16 {
     let v = [b[0], b[1]];
-    if BE {
-        u16::from_be_bytes(v)
-    } else {
-        u16::from_le_bytes(v)
-    }
+    if BE { u16::from_be_bytes(v) } else { u16::from_le_bytes(v) }
 }
 #[inline(always)]
 pub fn get32<const BE: bool>(b: &[u8]) -> u32 {
     let v = [b[0], b[1], b[2], b[3]];
-    if BE {
-        u32::from_be_bytes(v)
-    } else {
-        u32::from_le_bytes(v)
-    }
+    if BE { u32::from_be_bytes(v) } else { u32::from_le_bytes(v) }
 }
 #[inline(always)]
 pub fn get64<const BE: bool>(b: &[u8]) -> u64 {
     let v: [u8; 8] = b[..8].try_into().unwrap();
-    if BE {
-        u64::from_be_bytes(v)
-    } else {
-        u64::from_le_bytes(v)
-    }
+    if BE { u64::from_be_bytes(v) } else { u64::from_le_bytes(v) }
 }
 #[inline(always)]
 pub fn put16<const BE: bool>(b: &mut [u8], v: u16) {
@@ -319,13 +305,7 @@ pub fn swap_verneed(bytes: &mut [u8], big: bool) {
     });
 }
 
-fn swap_auxiliary_chain(
-    bytes: &mut [u8],
-    big: bool,
-    mut at: usize,
-    count: usize,
-    fields: Fields,
-) -> Option<()> {
+fn swap_auxiliary_chain(bytes: &mut [u8], big: bool, mut at: usize, count: usize, fields: Fields) -> Option<()> {
     let size = record_size(fields);
     for _ in 0..count {
         if at.checked_add(size)? > bytes.len() {
@@ -349,10 +329,7 @@ pub fn swap_gnu_hash(bytes: &mut [u8], class: &Class, big: bool) {
     };
     let head = bytes.len().min(16);
     swap_words(&mut bytes[..head], 4);
-    let bloom_end = (bloom as usize)
-        .saturating_mul(class.word)
-        .saturating_add(16)
-        .min(bytes.len());
+    let bloom_end = (bloom as usize).saturating_mul(class.word).saturating_add(16).min(bytes.len());
     if bloom_end > 16 {
         swap_words(&mut bytes[16..bloom_end], class.word);
         swap_words(&mut bytes[bloom_end..], 4);
@@ -372,16 +349,10 @@ mod tests {
         sym[8..16].copy_from_slice(&0x1122_3344_5566_7788u64.to_be_bytes());
         let original = sym;
         swap_records(&mut sym, ELF64.sym);
-        assert_eq!(
-            u32::from_le_bytes(sym[..4].try_into().unwrap()),
-            0x0102_0304
-        );
+        assert_eq!(u32::from_le_bytes(sym[..4].try_into().unwrap()), 0x0102_0304);
         assert_eq!(sym[4], 0x12);
         assert_eq!(u16::from_le_bytes(sym[6..8].try_into().unwrap()), 7);
-        assert_eq!(
-            u64::from_le_bytes(sym[8..16].try_into().unwrap()),
-            0x1122_3344_5566_7788
-        );
+        assert_eq!(u64::from_le_bytes(sym[8..16].try_into().unwrap()), 0x1122_3344_5566_7788);
         swap_records(&mut sym, ELF64.sym);
         assert_eq!(sym, original);
         assert_eq!(record_size(ELF64.ehdr), 64);
@@ -395,9 +366,7 @@ mod tests {
     #[test]
     fn fast_and_parallel_swaps_match_the_field_walk() {
         // Big enough for the parallel path, with a trailing partial record.
-        let bytes: Vec<u8> = (0..3 * PARALLEL_BYTES + 5)
-            .map(|i| (i * 7 + i / 251) as u8)
-            .collect();
+        let bytes: Vec<u8> = (0..3 * PARALLEL_BYTES + 5).map(|i| (i * 7 + i / 251) as u8).collect();
         for class in [&ELF64, &ELF32] {
             for fields in [class.sym, class.rela, class.rel, class.dyn_, class.shdr] {
                 let size = record_size(fields);

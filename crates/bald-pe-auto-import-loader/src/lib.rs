@@ -25,13 +25,8 @@ impl<'a> Plan<'a> {
         if !self.used() {
             return Ok(());
         }
-        let original = prepared
-            .traditional_import
-            .map_or(prepared.idata_plan.dir_size, |i| i.dir_size);
-        ensure!(
-            original >= 20 && original.is_multiple_of(20),
-            "invalid auto-import directory size"
-        );
+        let original = prepared.traditional_import.map_or(prepared.idata_plan.dir_size, |i| i.dir_size);
+        ensure!(original >= 20 && original.is_multiple_of(20), "invalid auto-import directory size");
         let count = self.entries.len() as u64;
         let lookup = count
             .checked_mul(20)
@@ -45,10 +40,7 @@ impl<'a> Plan<'a> {
             .and_then(|n| n.checked_add(7))
             .context("auto-import directory overflow")?;
         let (out, offset) = bald_pe_write_prepare::reserve_rdata(prepared, size)?;
-        let offset = offset
-            .checked_add(7)
-            .context("auto-import alignment overflow")?
-            & !7;
+        let offset = offset.checked_add(7).context("auto-import alignment overflow")? & !7;
         prepared.outsecs[out.index()].align = prepared.outsecs[out.index()].align.max(8);
         self.table = Some((out, offset, size));
         Ok(())
@@ -77,12 +69,7 @@ impl<'a> Plan<'a> {
         let start = file_offset(original[0])?;
         let size = usize::try_from(original[1])?;
         let descriptors = file
-            .get(
-                start
-                    ..start
-                        .checked_add(size)
-                        .context("import directory overflow")?,
-            )
+            .get(start..start.checked_add(size).context("import directory overflow")?)
             .context("truncated import directory")?
             .to_vec();
         let mut fixes = Vec::with_capacity(self.entries.len());
@@ -106,14 +93,9 @@ impl<'a> Plan<'a> {
                 // An earlier descriptor's IAT cannot claim a later one's slot.
                 let mut entry = None;
                 for i in 0..=index {
-                    let at = lookup_at
-                        .checked_add(i.checked_mul(8).context("ILT overflow")?)
-                        .context("ILT overflow")?;
-                    let value: [u8; 8] = file
-                        .get(at..at + 8)
-                        .context("truncated auto-import ILT")?
-                        .try_into()
-                        .unwrap();
+                    let at =
+                        lookup_at.checked_add(i.checked_mul(8).context("ILT overflow")?).context("ILT overflow")?;
+                    let value: [u8; 8] = file.get(at..at + 8).context("truncated auto-import ILT")?.try_into().unwrap();
                     if value == [0; 8] {
                         break;
                     }
@@ -133,10 +115,7 @@ impl<'a> Plan<'a> {
         let table_rva = output.rva + offset;
         let table_at = usize::try_from(output.file_off + offset)?;
         let directory_size = size + self.entries.len() * 20;
-        let lookup_offset = directory_size
-            .checked_add(7)
-            .context("auto-import directory overflow")?
-            & !7;
+        let lookup_offset = directory_size.checked_add(7).context("auto-import directory overflow")? & !7;
         file[table_at..table_at + size - 20].copy_from_slice(&descriptors[..size - 20]);
         // The existing null descriptor moves after the new singleton ones.
         for (i, (dll, entry, site)) in fixes.into_iter().enumerate() {

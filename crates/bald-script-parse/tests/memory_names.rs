@@ -4,13 +4,7 @@ use bald_script_sections::Command;
 
 #[test]
 fn gnu_region_and_alias_bytes_remain_distinct_from_utf8_decoys() {
-    for name in [
-        b"r\xff".as_slice(),
-        b"r\xfe",
-        b"r\xc3",
-        b"r\xef\xbf\xbd",
-        b"ram",
-    ] {
+    for name in [b"r\xff".as_slice(), b"r\xfe", b"r\xc3", b"r\xef\xbf\xbd", b"ram"] {
         for include in [false, true] {
             let declaration = [
                 b"MEMORY { \"".as_slice(), name,
@@ -19,11 +13,7 @@ fn gnu_region_and_alias_bytes_remain_distinct_from_utf8_decoys() {
                 name, b"\" } chosen = ORIGIN(\"a\xff\") + LENGTH(\"", name, b"\");",
             ].concat();
             let load = |_: &std::path::Path| Ok(declaration.clone());
-            let source = if include {
-                b"INCLUDE child.ld".as_slice()
-            } else {
-                &declaration
-            };
+            let source = if include { b"INCLUDE child.ld".as_slice() } else { &declaration };
             let parsed = parse_linking_bytes_for(source, Some(&load), false, false).unwrap();
             let sections = parsed.sections.unwrap();
             assert_eq!(sections.regions()[0].name.as_bytes(), name);
@@ -62,9 +52,7 @@ fn declaration_quotes_and_keyword_names_follow_the_frontend() {
             assert_eq!(sections.regions()[0].origin, Expr::Num(2));
             assert_eq!(sections.regions()[1].name.as_bytes(), b"INCLUDE");
         }
-        let Command::Output(output) = &sections.commands()[0] else {
-            panic!("output")
-        };
+        let Command::Output(output) = &sections.commands()[0] else { panic!("output") };
         assert_eq!(output.region.as_deref(), Some(b"ram".as_slice()));
     }
 }
@@ -72,26 +60,10 @@ fn declaration_quotes_and_keyword_names_follow_the_frontend() {
 #[test]
 fn gnu_declarations_preserve_script_mode_punctuation() {
     for name in [b"ram,".as_slice(), b"r:", b"r="] {
-        let text = [
-            b"MEMORY { ".as_slice(),
-            name,
-            b" : ORIGIN = 0x400000, LENGTH = 0x10000 }",
-        ]
-        .concat();
+        let text = [b"MEMORY { ".as_slice(), name, b" : ORIGIN = 0x400000, LENGTH = 0x10000 }"].concat();
         let parsed = parse_linking_bytes_for(&text, None, false, false).unwrap();
         assert_eq!(parsed.sections.unwrap().regions()[0].name.as_bytes(), name);
     }
-    assert!(
-        parse_linking_bytes_for(
-            b"MEMORY { ram: ORIGIN = 0, LENGTH = 1 }",
-            None,
-            false,
-            false
-        )
-        .is_err()
-    );
-    assert!(
-        parse_linking_bytes_for(b"MEMORY { ram: ORIGIN = 0, LENGTH = 1 }", None, false, true)
-            .is_err()
-    );
+    assert!(parse_linking_bytes_for(b"MEMORY { ram: ORIGIN = 0, LENGTH = 1 }", None, false, false).is_err());
+    assert!(parse_linking_bytes_for(b"MEMORY { ram: ORIGIN = 0, LENGTH = 1 }", None, false, true).is_err());
 }

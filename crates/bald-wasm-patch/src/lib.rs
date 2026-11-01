@@ -53,23 +53,14 @@ pub fn tombstone(name: &str) -> u64 {
 }
 /// wasm-ld writes 32-bit fields as the low half of the computed value.
 fn truncate(width: usize, value: u64) -> u64 {
-    if width <= 5 {
-        value & u64::from(u32::MAX)
-    } else {
-        value
-    }
+    if width <= 5 { value & u64::from(u32::MAX) } else { value }
 }
 impl Patcher<'_, '_> {
     pub fn resolve(&self, r: Ref) -> Ref {
-        self.resolution_cache.resolve(r, || {
-            bald_wasm_resolution::link::resolve(self.objects, self.defs, r)
-        })
+        self.resolution_cache.resolve(r, || bald_wasm_resolution::link::resolve(self.objects, self.defs, r))
     }
     pub fn function_value(&self, r: Ref) -> Option<u64> {
-        self.call_imports
-            .get(&r)
-            .map(|&i| u64::from(i))
-            .or_else(|| self.values.get(&r).copied())
+        self.call_imports.get(&r).map(|&i| u64::from(i)).or_else(|| self.values.get(&r).copied())
     }
     pub fn is_stub(&self, value: u64) -> bool {
         (u64::from(self.weak_start)..u64::from(self.weak_end)).contains(&value)
@@ -125,10 +116,7 @@ impl Patcher<'_, '_> {
                 continue;
             }
             if opts.pic() && !debug && matches!(r.kind, 2 | 5 | 16 | 19) {
-                ensure!(
-                    data_index.is_some(),
-                    "absolute dynamic relocation outside data; compile with -fPIC"
-                );
+                ensure!(data_index.is_some(), "absolute dynamic relocation outside data; compile with -fPIC");
                 // __wasm_apply_data_relocs stores the address. As in wasm-ld,
                 // the word holds it relative to the module's bases first, or
                 // 0 for an imported symbol.
@@ -138,23 +126,15 @@ impl Patcher<'_, '_> {
                     || symbol.undefined()
                     || symbol.flags & 0x100 != 0
                     || (matches!(r.kind, 2 | 19)
-                        && (table_ids
-                            .for_symbol(Some(target), values[&target])
-                            .is_none()
-                            || is_stub(values[&target])))
+                        && (table_ids.for_symbol(Some(target), values[&target]).is_none() || is_stub(values[&target])))
                 {
                     bytes[r.offset..r.offset + r.width()].fill(0);
                     continue;
                 }
             }
-            let target = if r.kind == 6 {
-                None
-            } else {
-                Some(resolve((oi, r.index())))
-            };
+            let target = if r.kind == 6 { None } else { Some(resolve((oi, r.index()))) };
             ensure!(
-                !matches!(r.kind, 21 | 25)
-                    || !target.is_some_and(|t| objects[t.0].symbols[t.1].undefined()),
+                !matches!(r.kind, 21 | 25) || !target.is_some_and(|t| objects[t.0].symbols[t.1].undefined()),
                 "relocation R_WASM_MEMORY_ADDR_TLS_SLEB{} cannot be used against an undefined symbol",
                 if r.kind == 25 { "64" } else { "" }
             );
@@ -188,17 +168,11 @@ impl Patcher<'_, '_> {
             {
                 Some(u64::from(index))
             } else if r.kind == 9 {
-                let offset =
-                    custom_offsets.get(&(oi, objects[oi].symbols[r.index()].index as usize));
-                ensure!(
-                    debug || offset.is_some(),
-                    "relocation to missing custom section"
-                );
+                let offset = custom_offsets.get(&(oi, objects[oi].symbols[r.index()].index as usize));
+                ensure!(debug || offset.is_some(), "relocation to missing custom section");
                 offset.map(|&offset| u64::from(offset))
             } else {
-                values
-                    .get(&target.expect("symbol relocation target"))
-                    .copied()
+                values.get(&target.expect("symbol relocation target")).copied()
             };
             // As in wasm-ld, a symbol is live in a custom section when its
             // function or segment is emitted, though nothing references it.
@@ -223,10 +197,7 @@ impl Patcher<'_, '_> {
                                 && symbol.undefined()
                                 && matches!(
                                     symbol.name,
-                                    "__stack_pointer"
-                                        | "__memory_base"
-                                        | "__table_base"
-                                        | "__tls_base"
+                                    "__stack_pointer" | "__memory_base" | "__table_base" | "__tls_base"
                                 )
                         })
                         .and_then(|symbol| self.synthetic_global_indices.get(symbol.name));
@@ -276,12 +247,7 @@ impl Patcher<'_, '_> {
                 // relocations and writes 0 for a function without one.
                 value = match table_ids.for_symbol(target, value) {
                     Some(&index) if !is_stub(value) => {
-                        index
-                            - if matches!(r.kind, 12 | 24) {
-                                opts.table_base
-                            } else {
-                                0
-                            }
+                        index - if matches!(r.kind, 12 | 24) { opts.table_base } else { 0 }
                     }
                     None if !debug && !is_stub(value) => bail!("missing function table index"),
                     _ => 0,
@@ -295,8 +261,7 @@ impl Patcher<'_, '_> {
             {
                 let merged = if r.kind == 9 {
                     u64::try_from(r.addend).ok().and_then(|offset| {
-                        custom_strings
-                            .address((oi, objects[oi].symbols[r.index()].index as usize), offset)
+                        custom_strings.address((oi, objects[oi].symbols[r.index()].index as usize), offset)
                     })
                 } else {
                     target.and_then(|target| {
@@ -309,8 +274,7 @@ impl Patcher<'_, '_> {
                         {
                             return None;
                         }
-                        let offset =
-                            u64::try_from(i128::from(symbol.offset) + i128::from(r.addend)).ok()?;
+                        let offset = u64::try_from(i128::from(symbol.offset) + i128::from(r.addend)).ok()?;
                         strings.address((target.0, symbol.index as usize), offset)
                     })
                 };
@@ -324,9 +288,7 @@ impl Patcher<'_, '_> {
                     match r.kind {
                         3 | 14 => (0..=i128::from(address_limit)).contains(&n),
                         4 | 5 | 11 | 21 if address_limit > u64::from(u32::MAX) => {
-                            (i128::from(if r.signed() { i32::MIN } else { 0 })
-                                ..=i128::from(u32::MAX))
-                                .contains(&n)
+                            (i128::from(if r.signed() { i32::MIN } else { 0 })..=i128::from(u32::MAX)).contains(&n)
                         }
                         _ => true,
                     },
@@ -373,13 +335,9 @@ impl Patcher<'_, '_> {
             {
                 value = value.wrapping_sub(tls_base);
             }
-            if matches!(r.kind, 23 | 27)
-                && !target.is_some_and(|r| objects[r.0].symbols[r.1].undefined())
-            {
+            if matches!(r.kind, 23 | 27) && !target.is_some_and(|r| objects[r.0].symbols[r.1].undefined()) {
                 let di = data_index.context("local-relative memory relocation outside data")?;
-                value = value.wrapping_sub(
-                    data_addrs[oi][di].expect("missing data address") + r.offset as u64,
-                );
+                value = value.wrapping_sub(data_addrs[oi][di].expect("missing data address") + r.offset as u64);
                 // The field holds the distance to the target, so range-check
                 // that rather than the absolute address.
                 ensure!(
@@ -424,10 +382,7 @@ impl Patcher<'_, '_> {
             } else {
                 u64::from_le_bytes(field.try_into()?)
             };
-            r.write_value(
-                field,
-                truncate(r.width(), value.wrapping_sub(self.tls_base)),
-            )?;
+            r.write_value(field, truncate(r.width(), value.wrapping_sub(self.tls_base)))?;
         }
         Ok(())
     }

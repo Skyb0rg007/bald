@@ -5,12 +5,10 @@
 //! `-exported_symbol`'s argument as an input, `-macos_version_min` as an
 //! `-m` emulation.
 
-use bald_test_support_macho::image::{
-    LC_RPATH, c_str, le32, load_commands, section, segments, symbol_table,
-};
+use bald_test_support_macho::image::{LC_RPATH, c_str, le32, load_commands, section, segments, symbol_table};
 use bald_test_support_macho::macho::{
-    Md, Sdk, assert_success, can_execute_macho, exit_code, exports_text, fixups_text,
-    have_arm64_clang, have_tools, ld64, llvm_tool, nm, nm_with, sym_addr,
+    Md, Sdk, assert_success, can_execute_macho, exit_code, exports_text, fixups_text, have_arm64_clang, have_tools,
+    ld64, llvm_tool, nm, nm_with, sym_addr,
 };
 use std::path::{Path, PathBuf};
 use std::process::Command;
@@ -21,11 +19,7 @@ int main(void) { return exported_fn() + helper(); }";
 
 /// Load commands and header, as llvm-objdump prints them.
 fn private_headers(path: &Path) -> String {
-    let output = llvm_tool("llvm-objdump")
-        .args(["--macho", "--private-headers"])
-        .arg(path)
-        .output()
-        .unwrap();
+    let output = llvm_tool("llvm-objdump").args(["--macho", "--private-headers"]).arg(path).output().unwrap();
     assert_success(&output, "llvm-objdump");
     String::from_utf8_lossy(&output.stdout).into_owned()
 }
@@ -58,11 +52,7 @@ fn link_with(sdk: impl FnOnce() -> Sdk, dylib: bool, flags: &[&str]) -> Option<(
     }
     let sdk = sdk();
     let t = Md::new();
-    let object = if dylib {
-        t.cc("lib.c", "int lib_fn(void) { return 1; }")
-    } else {
-        t.cc("main.c", MAIN)
-    };
+    let object = if dylib { t.cc("lib.c", "int lib_fn(void) { return 1; }") } else { t.cc("main.c", MAIN) };
     let mut all = base(&sdk).to_vec();
     if dylib {
         all.extend(["-dylib", "-install_name", "/x/libq.dylib"]);
@@ -74,12 +64,7 @@ fn link_with(sdk: impl FnOnce() -> Sdk, dylib: bool, flags: &[&str]) -> Option<(
 
 fn header_flags(path: &Path) -> String {
     let headers = private_headers(path);
-    headers
-        .lines()
-        .skip_while(|line| !line.contains("magic"))
-        .nth(1)
-        .unwrap_or_default()
-        .to_string()
+    headers.lines().skip_while(|line| !line.contains("magic")).nth(1).unwrap_or_default().to_string()
 }
 
 /// Dylibs `lib<name>.dylib` installed as `/x/lib<name>.dylib`, each defining
@@ -88,10 +73,7 @@ fn named_dylibs(t: &Md, sdk: &Sdk, names: &[&str]) -> Vec<PathBuf> {
     names
         .iter()
         .map(|name| {
-            let object = t.cc(
-                &format!("{name}.c"),
-                &format!("int {name}_fn(void) {{ return 1; }}"),
-            );
+            let object = t.cc(&format!("{name}.c"), &format!("int {name}_fn(void) {{ return 1; }}"));
             let install = format!("/x/lib{name}.dylib");
             let flags = [&base(sdk)[..], &["-dylib", "-install_name", &install]].concat();
             t.link_to_ok(&format!("lib{name}.dylib"), &[&object], &flags)
@@ -129,17 +111,11 @@ fn optional_load_commands() {
     assert!(!headers.contains("LC_FUNCTION_STARTS"), "{headers}");
 
     let (_t, exe) = link(false, &["-stack_size", "0x1000000"]).unwrap();
-    assert!(
-        private_headers(&exe).contains("stacksize 16777216"),
-        "LC_MAIN stack size"
-    );
+    assert!(private_headers(&exe).contains("stacksize 16777216"), "LC_MAIN stack size");
 
     let (_t, dylib) = link(true, &["-umbrella", "Foo"]).unwrap();
     let headers = private_headers(&dylib);
-    assert!(
-        headers.contains("LC_SUB_FRAMEWORK") && headers.contains("umbrella Foo"),
-        "{headers}"
-    );
+    assert!(headers.contains("LC_SUB_FRAMEWORK") && headers.contains("umbrella Foo"), "{headers}");
 }
 
 /// `-macos_version_min` sets the deployment target, and with no SDK
@@ -150,10 +126,7 @@ fn macos_version_min_sets_the_deployment_target() {
         return;
     };
     let headers = private_headers(&exe);
-    assert!(
-        headers.contains("minos 13.0") && headers.contains("sdk 13.0"),
-        "{headers}"
-    );
+    assert!(headers.contains("minos 13.0") && headers.contains("sdk 13.0"), "{headers}");
 }
 
 /// The other platforms' `-<platform>_version_min` options, which clang's
@@ -163,16 +136,8 @@ fn macos_version_min_sets_the_deployment_target() {
 #[test]
 fn other_platform_version_min_options_set_the_platform() {
     let cases: &[(&[&str], &str, &str)] = &[
-        (
-            &["-iphoneos_version_min", "14.0"],
-            "platform ios sdk 14.0 minos 14.0",
-            "arm64-apple-ios14",
-        ),
-        (
-            &["-ios_version_min", "14.0"],
-            "platform ios sdk 14.0 minos 14.0",
-            "arm64-apple-ios14",
-        ),
+        (&["-iphoneos_version_min", "14.0"], "platform ios sdk 14.0 minos 14.0", "arm64-apple-ios14"),
+        (&["-ios_version_min", "14.0"], "platform ios sdk 14.0 minos 14.0", "arm64-apple-ios14"),
         (
             &["-ios_simulator_version_min", "14.0"],
             "platform iossimulator sdk 14.0 minos 14.0",
@@ -198,20 +163,9 @@ fn other_platform_version_min_options_set_the_platform() {
             "platform watchossimulator sdk 7.0 minos 7.0",
             "arm64-apple-watchos7-simulator",
         ),
+        (&["-maccatalyst_version_min", "14.0"], "platform macCatalyst sdk 14.0 minos 14.0", "arm64-apple-ios14-macabi"),
         (
-            &["-maccatalyst_version_min", "14.0"],
-            "platform macCatalyst sdk 14.0 minos 14.0",
-            "arm64-apple-ios14-macabi",
-        ),
-        (
-            &[
-                "-platform_version",
-                "ios",
-                "14.0",
-                "16.0",
-                "-sdk_version",
-                "15.1",
-            ],
+            &["-platform_version", "ios", "14.0", "16.0", "-sdk_version", "15.1"],
             "platform ios sdk 16.0 minos 14.0",
             "arm64-apple-ios14",
         ),
@@ -262,9 +216,7 @@ fn single_symbol_export_control() {
     assert!(!exports.contains("_exported_fn"), "{exports}");
     let symbols = nm_with(&["-m"], &exe);
     assert!(
-        symbols
-            .lines()
-            .any(|line| line.contains("was a private external") && line.contains("_exported_fn")),
+        symbols.lines().any(|line| line.contains("was a private external") && line.contains("_exported_fn")),
         "{symbols}"
     );
 }
@@ -279,18 +231,7 @@ fn oso_prefix_trims_object_paths() {
     let object = t.cc_with("main.c", MAIN, &["-g"]);
     // The path as clang was given it, which is how it reaches the map.
     let prefix = format!("{}/", t.dir.path().display());
-    let exe = t.link_ok(
-        &[&object],
-        &[
-            "-arch",
-            "arm64",
-            "-static",
-            "-e",
-            "_main",
-            "-oso_prefix",
-            &prefix,
-        ],
-    );
+    let exe = t.link_ok(&[&object], &["-arch", "arm64", "-static", "-e", "_main", "-oso_prefix", &prefix]);
     let stabs = nm_with(&["-pa"], &exe);
     let oso = stabs.lines().find(|line| line.contains(" OSO ")).unwrap();
     assert!(oso.ends_with(" main.o"), "{oso}");
@@ -321,10 +262,7 @@ fn search_dylibs_first_prefers_any_dylib() {
     std::fs::create_dir_all(&dylib_dir).unwrap();
     t.archive("a/libq.a", &[&lib]);
     std::fs::copy(t.path("libq.dylib"), dylib_dir.join("libq.dylib")).unwrap();
-    let main = t.cc(
-        "use.c",
-        "int lib_fn(void); int main(void) { return lib_fn(); }",
-    );
+    let main = t.cc("use.c", "int lib_fn(void); int main(void) { return lib_fn(); }");
     for (first, expected) in [(false, false), (true, true)] {
         let mut flags = vec![
             "-arch",
@@ -343,28 +281,14 @@ fn search_dylibs_first_prefers_any_dylib() {
         }
         let (exe, output) = t.link(&[&main], &flags);
         assert!(output.status.success());
-        assert_eq!(
-            private_headers(&exe).contains("/x/libq.dylib"),
-            expected,
-            "search_dylibs_first={first}"
-        );
+        assert_eq!(private_headers(&exe).contains("/x/libq.dylib"), expected, "search_dylibs_first={first}");
     }
 }
 
 /// Accepted as Apple `ld` accepts them.
 #[test]
 fn accepted_ld64_spellings() {
-    link(
-        false,
-        &[
-            "-objc_abi_version",
-            "2",
-            "-adhoc_codesign",
-            "-thread_count",
-            "2",
-            "-no_application_extension",
-        ],
-    );
+    link(false, &["-objc_abi_version", "2", "-adhoc_codesign", "-thread_count", "2", "-no_application_extension"]);
 }
 
 /// `-dead_strip_dylibs` drops a dylib nothing is imported from, unless it
@@ -377,10 +301,7 @@ fn dead_strip_dylibs_keeps_needed_ones() {
     let t = Md::new();
     let dylibs = named_dylibs(&t, &sdk, &["used", "unused"]);
     let (used, unused) = (&dylibs[0], &dylibs[1]);
-    let main = t.cc(
-        "main.c",
-        "int used_fn(void); int main(void) { return used_fn(); }",
-    );
+    let main = t.cc("main.c", "int used_fn(void); int main(void) { return used_fn(); }");
     let flags = [&base(&sdk)[..], &["-dead_strip_dylibs"]].concat();
     let exe = t.link_ok(&[&main, used, unused], &flags);
     let headers = private_headers(&exe);
@@ -442,21 +363,12 @@ fn reexported_dylib_command() {
         &[&object],
         &[
             &base(&sdk)[..],
-            &[
-                "-dylib",
-                "-install_name",
-                "/x/libumbrella.dylib",
-                "-reexport_library",
-                unused.to_str().unwrap(),
-            ],
+            &["-dylib", "-install_name", "/x/libumbrella.dylib", "-reexport_library", unused.to_str().unwrap()],
         ]
         .concat(),
     );
     let headers = private_headers(&dylib);
-    let reexport = headers
-        .split("cmd LC_REEXPORT_DYLIB")
-        .nth(1)
-        .expect(&headers);
+    let reexport = headers.split("cmd LC_REEXPORT_DYLIB").nth(1).expect(&headers);
     assert!(reexport.contains("/x/libunused.dylib"), "{headers}");
     assert!(!header_flags(&dylib).contains("NO_REEXPORTED_DYLIBS"));
 }
@@ -468,15 +380,9 @@ fn single_dynamic_lookup_name() {
         return;
     };
     let t = Md::new();
-    let main = t.cc(
-        "main.c",
-        "int missing(void); int main(void) { return missing(); }",
-    );
+    let main = t.cc("main.c", "int missing(void); int main(void) { return missing(); }");
     let (_, output) = t.link(&[&main], &base(&sdk));
-    assert!(
-        !output.status.success(),
-        "an undefined name must fail without -U"
-    );
+    assert!(!output.status.success(), "an undefined name must fail without -U");
     let exe = t.link_ok(&[&main], &[&base(&sdk)[..], &["-U", "_missing"]].concat());
     let fixups = fixups_text(&exe);
     assert!(fixups.contains("_missing"), "{fixups}");
@@ -506,19 +412,12 @@ int main(int argc, char **argv) {
 }"#,
         &["-isysroot", &sdk.path],
     );
-    let plugin = t.cc(
-        "plugin.c",
-        "int host_value(void); int plugin_value(void) { return host_value() + 2; }",
-    );
+    let plugin = t.cc("plugin.c", "int host_value(void); int plugin_value(void) { return host_value() + 2; }");
     let exe = t.link_ok(&[&host], &[&base(&sdk)[..], &["-export_dynamic"]].concat());
     let bundle = t.link_to_ok(
         "plugin.bundle",
         &[&plugin],
-        &[
-            &base(&sdk)[..],
-            &["-bundle", "-bundle_loader", exe.to_str().unwrap()],
-        ]
-        .concat(),
+        &[&base(&sdk)[..], &["-bundle", "-bundle_loader", exe.to_str().unwrap()]].concat(),
     );
     let status = Command::new(&exe).arg(&bundle).status().unwrap();
     assert_eq!(status.code(), Some(42));
@@ -535,10 +434,7 @@ fn unsigned_output() {
     assert!(!headers.contains("LC_CODE_SIGNATURE"), "{headers}");
     assert!(headers.contains("LC_UUID"), "{headers}");
     let field = |name: &str| -> u64 {
-        let line = headers
-            .lines()
-            .find(|line| line.trim_start().starts_with(name))
-            .unwrap();
+        let line = headers.lines().find(|line| line.trim_start().starts_with(name)).unwrap();
         line.split_whitespace().nth(1).unwrap().parse().unwrap()
     };
     let size = std::fs::metadata(&exe).unwrap().len();
@@ -560,11 +456,7 @@ int middle(void) { return leaf() + 1; }
 int dead(void) { return leaf(); }
 int main(void) { return middle(); }",
     );
-    let flags = [
-        &base(&sdk)[..],
-        &["-dead_strip", "-why_live", "_leaf", "-why_live", "_dead"],
-    ]
-    .concat();
+    let flags = [&base(&sdk)[..], &["-dead_strip", "-why_live", "_leaf", "-why_live", "_dead"]].concat();
     let (_, output) = t.link(&[&object], &flags);
     assert!(output.status.success());
     let report = String::from_utf8_lossy(&output.stderr);
@@ -614,15 +506,9 @@ fn pagezero_size_moves_the_text_segment() {
 
 /// Objects `lib.c` and `main.c` (calling `lib_fn`), and `lib.c` archived.
 fn archive_and_main(t: &Md) -> (PathBuf, PathBuf) {
-    let lib = t.cc(
-        "lib.c",
-        "int lib_fn(void) { return 3; } int entry2(void) { return 5; }",
-    );
+    let lib = t.cc("lib.c", "int lib_fn(void) { return 3; } int entry2(void) { return 5; }");
     let archive = t.archive("libq.a", &[&lib]);
-    let main = t.cc(
-        "main.c",
-        "int lib_fn(void); int main(void) { return lib_fn(); }",
-    );
+    let main = t.cc("main.c", "int lib_fn(void); int main(void) { return lib_fn(); }");
     (archive, main)
 }
 
@@ -644,20 +530,11 @@ fn entry_and_forced_undefined_names() {
         let (exe, output) = t.link(inputs, &[&base(&sdk)[..], extra].concat());
         output.status.success().then(|| exit_code(&exe)).flatten()
     };
-    assert_eq!(
-        run(
-            &["-e", "_entry2", "-force_load", archive.to_str().unwrap()],
-            &[&main]
-        ),
-        Some(5)
-    );
+    assert_eq!(run(&["-e", "_entry2", "-force_load", archive.to_str().unwrap()], &[&main]), Some(5));
     assert_eq!(run(&["-e", "_nothere"], &[&main, &archive]), None);
 
     let other = t.cc("other.c", "int main(void) { return 0; }");
-    let exe = t.link_ok(
-        &[&other, &archive],
-        &[&base(&sdk)[..], &["-u", "_lib_fn", "-dead_strip"]].concat(),
-    );
+    let exe = t.link_ok(&[&other, &archive], &[&base(&sdk)[..], &["-u", "_lib_fn", "-dead_strip"]].concat());
     assert!(nm(&exe).contains("_lib_fn"));
     let (_, output) = t.link(&[&other], &[&base(&sdk)[..], &["-u", "_nothere"]].concat());
     assert!(!output.status.success());
@@ -680,14 +557,8 @@ int main(void) { return middle(); }",
     let flags = [&base(&sdk)[..], &["-order_file", order.to_str().unwrap()]].concat();
     let (exe, output) = t.link(&[&object], &flags);
     assert!(output.status.success());
-    let addresses: Vec<u64> = ["_main", "_leaf", "_middle"]
-        .iter()
-        .map(|name| sym_addr(&exe, name))
-        .collect();
-    assert!(
-        addresses.windows(2).all(|pair| pair[0] < pair[1]),
-        "{addresses:x?}"
-    );
+    let addresses: Vec<u64> = ["_main", "_leaf", "_middle"].iter().map(|name| sym_addr(&exe, name)).collect();
+    assert!(addresses.windows(2).all(|pair| pair[0] < pair[1]), "{addresses:x?}");
 }
 
 /// `-hidden-l` links an archive whose globals the image keeps private.
@@ -699,11 +570,7 @@ fn hidden_archive_symbols() {
     let t = Md::new();
     let (_, main) = archive_and_main(&t);
     let dir = t.path("");
-    let flags = [
-        &base(&sdk)[..],
-        &["-export_dynamic", "-L", dir.to_str().unwrap(), "-hidden-lq"],
-    ]
-    .concat();
+    let flags = [&base(&sdk)[..], &["-export_dynamic", "-L", dir.to_str().unwrap(), "-hidden-lq"]].concat();
     let exe = t.link_ok(&[&main], &flags);
     assert!(!exports_text(&exe).contains("_lib_fn"));
 }
@@ -757,26 +624,17 @@ _dead:
         let exe = t.link_ok(&[&object], &[&x86_base[..], extra].concat());
         let headers = private_headers(&exe);
         let command = headers.split("cmd LC_DATA_IN_CODE").nth(1).expect(&headers);
-        assert!(
-            command.contains(&format!("datasize {}", entries * 8)),
-            "{extra:?}: {command}"
-        );
+        assert!(command.contains(&format!("datasize {}", entries * 8)), "{extra:?}: {command}");
         // The first range starts 3 bytes into _main (after xor and ret).
-        let dataoff: u64 = (command.lines())
-            .find_map(|line| line.trim().strip_prefix("dataoff "))
-            .unwrap()
-            .parse()
-            .unwrap();
+        let dataoff: u64 =
+            (command.lines()).find_map(|line| line.trim().strip_prefix("dataoff ")).unwrap().parse().unwrap();
         let data = std::fs::read(&exe).unwrap();
         let first = u64::from(le32(&data, dataoff as usize));
         let main = sym_addr(&exe, "_main");
         let text = headers.split("sectname __text").nth(1).unwrap();
         // Addresses print in hex, file offsets in decimal.
         let field = |name: &str| {
-            let value = (text.lines())
-                .find_map(|line| line.trim().strip_prefix(name))
-                .unwrap()
-                .trim();
+            let value = (text.lines()).find_map(|line| line.trim().strip_prefix(name)).unwrap().trim();
             match value.strip_prefix("0x") {
                 Some(hex) => u64::from_str_radix(hex, 16).unwrap(),
                 None => value.parse().unwrap(),
@@ -820,25 +678,12 @@ fn fixup_format_follows_the_deployment_target() {
         (&arm, "arm64", "11.0", Some("-fixup_chains"), true),
         (&arm, "arm64", "14.0", Some("-no_fixup_chains"), false),
     ] {
-        let mut flags = vec![
-            "-arch",
-            arch,
-            "-platform_version",
-            "macos",
-            version,
-            "14.0",
-            "-syslibroot",
-            &sdk.path,
-            "-lSystem",
-        ];
+        let mut flags =
+            vec!["-arch", arch, "-platform_version", "macos", version, "14.0", "-syslibroot", &sdk.path, "-lSystem"];
         flags.extend(extra);
         let exe = t.link_ok(&[object], &flags);
         let headers = private_headers(&exe);
-        assert_eq!(
-            headers.contains("LC_DYLD_CHAINED_FIXUPS"),
-            chained,
-            "{arch} {version} {extra:?}"
-        );
+        assert_eq!(headers.contains("LC_DYLD_CHAINED_FIXUPS"), chained, "{arch} {version} {extra:?}");
         assert_eq!(headers.contains("LC_DYLD_INFO_ONLY"), !chained);
     }
 }
@@ -859,20 +704,12 @@ fn optional_and_unused_dylibs() {
 int main(void) { return opt_fn ? opt_fn() : 0; }",
     );
     // An object naming libunused for auto-linking, and nothing from it.
-    let autolink = t.cc(
-        "autolink.S",
-        "    .linker_option \"-lunused\"\n    .text\n    .globl _unrelated\n_unrelated:\n    ret\n",
-    );
+    let autolink =
+        t.cc("autolink.S", "    .linker_option \"-lunused\"\n    .text\n    .globl _unrelated\n_unrelated:\n    ret\n");
     let dir = t.path("");
-    let exe = t.link_ok(
-        &[&main, &autolink],
-        &[&base(&sdk)[..], &["-L", dir.to_str().unwrap(), "-lopt"]].concat(),
-    );
+    let exe = t.link_ok(&[&main, &autolink], &[&base(&sdk)[..], &["-L", dir.to_str().unwrap(), "-lopt"]].concat());
     let headers = private_headers(&exe);
-    let weak = headers
-        .split("cmd LC_LOAD_WEAK_DYLIB")
-        .nth(1)
-        .expect(&headers);
+    let weak = headers.split("cmd LC_LOAD_WEAK_DYLIB").nth(1).expect(&headers);
     assert!(weak.contains("/x/libopt.dylib"), "{headers}");
     assert!(!headers.contains("/x/libunused.dylib"), "{headers}");
 }
@@ -930,22 +767,8 @@ fn stub_libsystem() -> Option<(Md, PathBuf)> {
 
 /// `bald --no-fork -arch <arch> -platform_version macos 11.0 11.0 -o <out>`
 /// with `inputs` and `flags`.
-fn ld64_link(
-    t: &Md,
-    arch: &str,
-    out: &str,
-    inputs: &[&Path],
-    flags: &[&str],
-) -> (PathBuf, std::process::Output) {
-    let base = [
-        "--no-fork",
-        "-arch",
-        arch,
-        "-platform_version",
-        "macos",
-        "11.0",
-        "11.0",
-    ];
+fn ld64_link(t: &Md, arch: &str, out: &str, inputs: &[&Path], flags: &[&str]) -> (PathBuf, std::process::Output) {
+    let base = ["--no-fork", "-arch", arch, "-platform_version", "macos", "11.0", "11.0"];
     t.link_to(out, inputs, &[&base[..], flags].concat())
 }
 
@@ -965,12 +788,7 @@ fn ld64_link_err(t: &Md, inputs: &[&Path], flags: &[&str]) -> String {
 fn command_strings(image: &[u8], cmd: u32) -> Vec<String> {
     (load_commands(image).into_iter())
         .filter(|command| command.cmd == cmd)
-        .map(|command| {
-            c_str(
-                image,
-                command.offset + le32(image, command.offset + 8) as usize,
-            )
-        })
+        .map(|command| c_str(image, command.offset + le32(image, command.offset + 8) as usize))
         .collect()
 }
 
@@ -985,10 +803,7 @@ fn no_pie_makes_an_x86_64_executable_fixed() {
     };
     let object = t.cc_for("x86_64-apple-macos11", "pointers.c", POINTERS);
     let rebase_size = |image: &[u8]| {
-        let info = load_commands(image)
-            .into_iter()
-            .find(|c| c.cmd == LC_DYLD_INFO_ONLY)
-            .unwrap();
+        let info = load_commands(image).into_iter().find(|c| c.cmd == LC_DYLD_INFO_ONLY).unwrap();
         le32(image, info.offset + 12)
     };
     let pie = ld64_link_ok(&t, "x86_64", "pie", &[&object, &stub], &[]);
@@ -998,16 +813,7 @@ fn no_pie_makes_an_x86_64_executable_fixed() {
     assert_eq!((le32(&fixed, 24) & MH_PIE, rebase_size(&fixed)), (0, 0));
     let out = t.path("lld-fixed");
     let lld = Command::new(ld64())
-        .args([
-            "-arch",
-            "x86_64",
-            "-platform_version",
-            "macos",
-            "11.0",
-            "11.0",
-            "-no_pie",
-            "-o",
-        ])
+        .args(["-arch", "x86_64", "-platform_version", "macos", "11.0", "11.0", "-no_pie", "-o"])
         .arg(&out)
         .args([&object, &stub])
         .output()
@@ -1021,11 +827,7 @@ fn no_pie_makes_an_x86_64_executable_fixed() {
     let stderr = String::from_utf8_lossy(&output.stderr);
     assert!(stderr.contains("-no_pie ignored for arm64"), "{stderr}");
     assert!(le32(&std::fs::read(path).unwrap(), 24) & MH_PIE != 0);
-    let error = ld64_link_err(
-        &t,
-        &[&object, &stub],
-        &["-arch", "x86_64", "-no_pie", "-fixup_chains"],
-    );
+    let error = ld64_link_err(&t, &[&object, &stub], &["-arch", "x86_64", "-no_pie", "-fixup_chains"]);
     assert!(error.contains("not supported by bald"), "{error}");
 }
 
@@ -1072,42 +874,18 @@ fn dyld_env_and_allowable_client_commands() {
         return;
     };
     let main = t.cc("main.c", POINTERS);
-    let exe = ld64_link_ok(
-        &t,
-        "arm64",
-        "a.out",
-        &[&main, &stub],
-        &["-dyld_env", "DYLD_X=1", "-dyld_env", "B=two"],
-    );
-    assert_eq!(
-        command_strings(&exe, LC_DYLD_ENVIRONMENT),
-        ["DYLD_X=1", "B=two"]
-    );
+    let exe = ld64_link_ok(&t, "arm64", "a.out", &[&main, &stub], &["-dyld_env", "DYLD_X=1", "-dyld_env", "B=two"]);
+    assert_eq!(command_strings(&exe, LC_DYLD_ENVIRONMENT), ["DYLD_X=1", "B=two"]);
     let error = ld64_link_err(&t, &[&main, &stub], &["-dyld_env", "NOVALUE"]);
     assert!(error.contains("expected <ENV_VAR>=<VALUE>"), "{error}");
     let lib = t.cc("lib.c", "int lib(void) { return 1; }");
     let error = ld64_link_err(&t, &[&lib, &stub], &["-dylib", "-dyld_env", "A=1"]);
-    assert!(
-        error.contains("only be used when creating executable output"),
-        "{error}"
-    );
-    let flags = [
-        "-dylib",
-        "-allowable_client",
-        "Foo",
-        "-allowable_client",
-        "Bar",
-    ];
+    assert!(error.contains("only be used when creating executable output"), "{error}");
+    let flags = ["-dylib", "-allowable_client", "Foo", "-allowable_client", "Bar"];
     let dylib = ld64_link_ok(&t, "arm64", "lib.dylib", &[&lib, &stub], &flags);
     assert_eq!(command_strings(&dylib, LC_SUB_CLIENT), ["Foo", "Bar"]);
     // lld ignores allowable clients in an executable.
-    let exe = ld64_link_ok(
-        &t,
-        "arm64",
-        "a.out",
-        &[&main, &stub],
-        &["-allowable_client", "Foo"],
-    );
+    let exe = ld64_link_ok(&t, "arm64", "a.out", &[&main, &stub], &["-allowable_client", "Foo"]);
     assert!(command_strings(&exe, LC_SUB_CLIENT).is_empty());
 }
 
@@ -1126,11 +904,7 @@ fn sub_library_and_sub_umbrella_reexport_inputs() {
              exports:\n  - targets: [ arm64-macos ]\n    symbols: [ {symbol} ]\n...\n"
         )
     };
-    std::fs::write(
-        framework.join("Foo.tbd"),
-        tbd("/F/Foo.framework/Foo", "_foo"),
-    )
-    .unwrap();
+    std::fs::write(framework.join("Foo.tbd"), tbd("/F/Foo.framework/Foo", "_foo")).unwrap();
     let bar = t.path("libbar.tbd");
     std::fs::write(&bar, tbd("/usr/lib/libbar.dylib", "_bar")).unwrap();
     let lib = t.cc("lib.c", "int lib(void) { return 1; }");
@@ -1139,21 +913,11 @@ fn sub_library_and_sub_umbrella_reexport_inputs() {
     let base = ["-dylib", "-F", fw, "-framework", "Foo"];
     let plain = ld64_link_ok(&t, "arm64", "a.dylib", &[&lib, &stub, &bar], &base);
     assert!(command_strings(&plain, LC_REEXPORT_DYLIB).is_empty());
-    let flags = [
-        &base[..],
-        &["-sub_umbrella", "Foo", "-sub_library", "libbar"],
-    ]
-    .concat();
+    let flags = [&base[..], &["-sub_umbrella", "Foo", "-sub_library", "libbar"]].concat();
     let both = ld64_link_ok(&t, "arm64", "b.dylib", &[&lib, &stub, &bar], &flags);
-    assert_eq!(
-        command_strings(&both, LC_REEXPORT_DYLIB),
-        ["/F/Foo.framework/Foo", "/usr/lib/libbar.dylib"]
-    );
+    assert_eq!(command_strings(&both, LC_REEXPORT_DYLIB), ["/F/Foo.framework/Foo", "/usr/lib/libbar.dylib"]);
     let error = ld64_link_err(&t, &[&lib, &stub], &["-dylib", "-sub_library", "libnone"]);
-    assert!(
-        error.contains("-sub_library libnone does not match a supplied dylib"),
-        "{error}"
-    );
+    assert!(error.contains("-sub_library libnone does not match a supplied dylib"), "{error}");
 }
 
 /// The segment and section names of every section, in order.
@@ -1173,72 +937,34 @@ fn renames_and_data_const_follow_lld() {
     let Some((t, stub)) = stub_libsystem() else {
         return;
     };
-    let lib = t.cc(
-        "lib.c",
-        "int x = 1; int *const ptrs[] = {&x}; int lib(int i) { return *ptrs[i]; }",
-    );
+    let lib = t.cc("lib.c", "int x = 1; int *const ptrs[] = {&x}; int lib(int i) { return *ptrs[i]; }");
     let link = |name: &str, flags: &[&str]| {
         let flags = [&["-dylib"][..], flags].concat();
         section_names(&ld64_link_ok(&t, "arm64", name, &[&lib, &stub], &flags))
     };
     let base = link("base.dylib", &[]);
+    assert!(base.contains(&"__DATA_CONST,__const".to_string()), "{base:?}");
+    let renamed = link("r.dylib", &["-rename_section", "__DATA", "__data", "__DATA", "__mydata"]);
     assert!(
-        base.contains(&"__DATA_CONST,__const".to_string()),
-        "{base:?}"
-    );
-    let renamed = link(
-        "r.dylib",
-        &["-rename_section", "__DATA", "__data", "__DATA", "__mydata"],
-    );
-    assert!(
-        renamed.contains(&"__DATA,__mydata".to_string())
-            && !renamed.contains(&"__DATA,__data".to_string()),
+        renamed.contains(&"__DATA,__mydata".to_string()) && !renamed.contains(&"__DATA,__data".to_string()),
         "{renamed:?}"
     );
-    let moved = link(
-        "m.dylib",
-        &["-rename_section", "__DATA", "__data", "__NEW", "__data"],
-    );
+    let moved = link("m.dylib", &["-rename_section", "__DATA", "__data", "__NEW", "__data"]);
     assert!(moved.contains(&"__NEW,__data".to_string()), "{moved:?}");
     let segment = link("s.dylib", &["-rename_segment", "__DATA", "__MYDATA"]);
-    assert!(
-        segment.iter().all(|name| !name.starts_with("__DATA,")),
-        "{segment:?}"
-    );
-    assert!(
-        segment.contains(&"__MYDATA,__data".to_string()),
-        "{segment:?}"
-    );
-    let error = ld64_link_err(
-        &t,
-        &[&lib, &stub],
-        &["-dylib", "-rename_segment", "__TEXT", "__CODE"],
-    );
+    assert!(segment.iter().all(|name| !name.starts_with("__DATA,")), "{segment:?}");
+    assert!(segment.contains(&"__MYDATA,__data".to_string()), "{segment:?}");
+    let error = ld64_link_err(&t, &[&lib, &stub], &["-dylib", "-rename_segment", "__TEXT", "__CODE"]);
     assert!(error.contains("not supported by bald"), "{error}");
     assert_eq!(link("c.dylib", &["-data_const"]), base);
     let no_data_const = link("n.dylib", &["-no_data_const"]);
-    assert!(
-        no_data_const.contains(&"__DATA,__const".to_string()),
-        "{no_data_const:?}"
-    );
-    for flags in [
-        &[][..],
-        &["-data_const"],
-        &["-no_data_const"],
-        &["-rename_segment", "__DATA", "__MYDATA", "-no_data_const"],
-    ] {
+    assert!(no_data_const.contains(&"__DATA,__const".to_string()), "{no_data_const:?}");
+    for flags in
+        [&[][..], &["-data_const"], &["-no_data_const"], &["-rename_segment", "__DATA", "__MYDATA", "-no_data_const"]]
+    {
         let out = t.path("lld.dylib");
         let lld = Command::new(ld64())
-            .args([
-                "-arch",
-                "arm64",
-                "-platform_version",
-                "macos",
-                "11.0",
-                "11.0",
-                "-dylib",
-                "-o",
-            ])
+            .args(["-arch", "arm64", "-platform_version", "macos", "11.0", "11.0", "-dylib", "-o"])
             .arg(&out)
             .args([&lib, &stub])
             .args(flags)
@@ -1268,30 +994,12 @@ fn z_drops_the_default_search_directories() {
     std::fs::copy(&stub, root.join("usr/lib/libSystem.tbd")).unwrap();
     let root = root.to_str().unwrap();
     let main = t.cc("main.c", POINTERS);
-    ld64_link_ok(
-        &t,
-        "arm64",
-        "a",
-        &[&main],
-        &["-syslibroot", root, "-lSystem"],
-    );
+    ld64_link_ok(&t, "arm64", "a", &[&main], &["-syslibroot", root, "-lSystem"]);
     let error = ld64_link_err(&t, &[&main], &["-syslibroot", root, "-Z", "-lSystem"]);
     assert!(error.contains("library -lSystem not found"), "{error}");
-    ld64_link_ok(
-        &t,
-        "arm64",
-        "b",
-        &[&main],
-        &["-syslibroot", root, "-Z", "-L/usr/lib", "-lSystem"],
-    );
+    ld64_link_ok(&t, "arm64", "b", &[&main], &["-syslibroot", root, "-Z", "-L/usr/lib", "-lSystem"]);
     // --print-dylib-search reports each path tried.
-    let (_, output) = ld64_link(
-        &t,
-        "arm64",
-        "c",
-        &[&main],
-        &["-syslibroot", root, "--print-dylib-search", "-lSystem"],
-    );
+    let (_, output) = ld64_link(&t, "arm64", "c", &[&main], &["-syslibroot", root, "--print-dylib-search", "-lSystem"]);
     assert_success(&output, "--print-dylib-search");
     let stdout = String::from_utf8_lossy(&output.stdout);
     assert!(stdout.contains("usr/lib/libSystem.tbd, found"), "{stdout}");
@@ -1305,34 +1013,17 @@ fn data_in_code_info_toggles_its_command() {
         return;
     };
     let main = t.cc("main.c", POINTERS);
-    let count = |image: &[u8]| {
-        (load_commands(image).iter())
-            .filter(|c| c.cmd == LC_DATA_IN_CODE)
-            .count()
-    };
+    let count = |image: &[u8]| (load_commands(image).iter()).filter(|c| c.cmd == LC_DATA_IN_CODE).count();
     let base = ld64_link_ok(&t, "arm64", "a.out", &[&main, &stub], &[]);
     assert_eq!(count(&base), 1);
-    let without = ld64_link_ok(
-        &t,
-        "arm64",
-        "a.out",
-        &[&main, &stub],
-        &["-no_data_in_code_info"],
-    );
-    assert_eq!(
-        (count(&without), le32(&without, 16)),
-        (0, le32(&base, 16) - 1)
-    );
+    let without = ld64_link_ok(&t, "arm64", "a.out", &[&main, &stub], &["-no_data_in_code_info"]);
+    assert_eq!((count(&without), le32(&without, 16)), (0, le32(&base, 16) - 1));
     let again = ld64_link_ok(
         &t,
         "arm64",
         "a.out",
         &[&main, &stub],
-        &[
-            "-no_data_in_code_info",
-            "-data_in_code_info",
-            "-function_starts",
-        ],
+        &["-no_data_in_code_info", "-data_in_code_info", "-function_starts"],
     );
     assert_eq!(again, base);
 }
@@ -1387,10 +1078,7 @@ fn no_op_options_are_byte_identical_and_unsupported_ones_fail() {
     ] {
         let error = ld64_link_err(&t, &[&main, &stub], option);
         assert!(
-            error.contains(&format!(
-                "option {} is not supported by bald",
-                option[0].split('=').next().unwrap()
-            )),
+            error.contains(&format!("option {} is not supported by bald", option[0].split('=').next().unwrap())),
             "{option:?}: {error}"
         );
     }
@@ -1404,19 +1092,9 @@ fn unknown_ld64_options_are_unknown_flags() {
         return;
     };
     let main = t.cc("main.c", POINTERS);
-    for option in [
-        "-bogus_option",
-        "-mystery",
-        "-obscure",
-        "-everything",
-        "-hfoo",
-        "-zwhat",
-    ] {
+    for option in ["-bogus_option", "-mystery", "-obscure", "-everything", "-hfoo", "-zwhat"] {
         let error = ld64_link_err(&t, &[&main, &stub], &[option]);
-        assert!(
-            error.contains(&format!("unknown flag: {option}")),
-            "{option}: {error}"
-        );
+        assert!(error.contains(&format!("unknown flag: {option}")), "{option}: {error}");
     }
 }
 
@@ -1434,9 +1112,7 @@ fn duplicate_rpaths_are_dropped() {
     let stderr = String::from_utf8_lossy(&output.stderr);
     assert!(stderr.contains("duplicate -rpath '/a' ignored"), "{stderr}");
     let image = std::fs::read(path).unwrap();
-    let rpaths = (load_commands(&image).into_iter())
-        .filter(|c| c.cmd == LC_RPATH)
-        .count();
+    let rpaths = (load_commands(&image).into_iter()).filter(|c| c.cmd == LC_RPATH).count();
     assert_eq!(rpaths, 2);
     let quiet = [&flags[..], &["--no-warn-duplicate-rpath"]].concat();
     let (_, output) = ld64_link(&t, "arm64", "b.out", &[&main, &stub], &quiet);
@@ -1462,37 +1138,21 @@ fn auto_link_options() {
     let kept = t.cc("kept.c", "int kept(void) { return 1; }");
     t.archive("libswiftKeep.a", &[&kept]);
     let dir = t.dir.path().to_str().unwrap().to_string();
-    let link = |out: &str, flags: &[&str]| {
-        ld64_link(
-            &t,
-            "arm64",
-            out,
-            &[&main, &stub],
-            &[&["-L", &dir][..], flags].concat(),
-        )
-    };
+    let link =
+        |out: &str, flags: &[&str]| ld64_link(&t, "arm64", out, &[&main, &stub], &[&["-L", &dir][..], flags].concat());
     let (path, output) = link("a.out", &[]);
     assert_success(&output, "auto-linked");
     assert!(String::from_utf8_lossy(&output.stderr).is_empty());
     assert!(!nm(&path).contains("_kept"));
-    for flags in [
-        &["-ignore_auto_link"][..],
-        &["--ignore-auto-link-option", "ext"],
-        &["--ignore-auto-link-option=ext"],
-    ] {
+    for flags in [&["-ignore_auto_link"][..], &["--ignore-auto-link-option", "ext"], &["--ignore-auto-link-option=ext"]]
+    {
         let (_, output) = link("b.out", flags);
         let stderr = String::from_utf8_lossy(&output.stderr);
-        assert!(
-            !output.status.success() && stderr.contains("undefined symbol _ext"),
-            "{flags:?}: {stderr}"
-        );
+        assert!(!output.status.success() && stderr.contains("undefined symbol _ext"), "{flags:?}: {stderr}");
     }
     let (_, output) = link("c.out", &["--strict-auto-link"]);
     let stderr = String::from_utf8_lossy(&output.stderr);
-    assert!(
-        output.status.success() && stderr.contains("auto-linked library not found for -lmissing"),
-        "{stderr}"
-    );
+    assert!(output.status.success() && stderr.contains("auto-linked library not found for -lmissing"), "{stderr}");
     let (path, output) = link("d.out", &["-force_load_swift_libs"]);
     assert_success(&output, "-force_load_swift_libs");
     assert!(nm(&path).contains("_kept"));
@@ -1516,22 +1176,14 @@ fn non_global_symbol_lists() {
     let list = list.to_str().unwrap();
     let locals = |flags: &[&str]| {
         let image = ld64_link_ok(&t, "arm64", "a.out", &[&main, &stub], flags);
-        let mut names: Vec<String> = (symbol_table(&image).into_iter())
-            .filter(|s| s.name.ends_with("_me"))
-            .map(|s| s.name)
-            .collect();
+        let mut names: Vec<String> =
+            (symbol_table(&image).into_iter()).filter(|s| s.name.ends_with("_me")).map(|s| s.name).collect();
         names.sort();
         names
     };
     assert_eq!(locals(&[]), ["_drop_me", "_keep_me"]);
-    assert_eq!(
-        locals(&["-non_global_symbols_strip_list", list]),
-        ["_keep_me"]
-    );
-    assert_eq!(
-        locals(&["-non_global_symbols_no_strip_list", list]),
-        ["_drop_me"]
-    );
+    assert_eq!(locals(&["-non_global_symbols_strip_list", list]), ["_keep_me"]);
+    assert_eq!(locals(&["-non_global_symbols_no_strip_list", list]), ["_drop_me"]);
 }
 
 /// `-export_dynamic` keeps an executable's globals through dead stripping,
@@ -1541,15 +1193,10 @@ fn export_dynamic_keeps_globals_under_dead_strip() {
     let Some((t, stub)) = stub_libsystem() else {
         return;
     };
-    let main = t.cc(
-        "main.c",
-        "int unused_global(void) { return 7; }\nint main(void) { return 0; }",
-    );
+    let main = t.cc("main.c", "int unused_global(void) { return 7; }\nint main(void) { return 0; }");
     let has = |flags: &[&str]| {
         let image = ld64_link_ok(&t, "arm64", "a.out", &[&main, &stub], flags);
-        symbol_table(&image)
-            .iter()
-            .any(|s| s.name == "_unused_global")
+        symbol_table(&image).iter().any(|s| s.name == "_unused_global")
     };
     assert!(!has(&["-dead_strip"]));
     assert!(has(&["-dead_strip", "-export_dynamic"]));
@@ -1563,10 +1210,7 @@ fn deduplicate_strings_options() {
         return;
     };
     let a = t.cc("a.c", "const char *a(void) { return \"hello world\"; }");
-    let b = t.cc(
-        "b.c",
-        "const char *b(void) { return \"hello world\"; }\nint main(void) { return 0; }",
-    );
+    let b = t.cc("b.c", "const char *b(void) { return \"hello world\"; }\nint main(void) { return 0; }");
     let cstrings = |flags: &[&str]| {
         let image = ld64_link_ok(&t, "arm64", "a.out", &[&a, &b, &stub], flags);
         section(&image, "__cstring").unwrap().size
@@ -1574,10 +1218,7 @@ fn deduplicate_strings_options() {
     assert_eq!(cstrings(&["--deduplicate-strings"]), 12);
     assert_eq!(cstrings(&["--no-deduplicate-strings"]), 24);
     assert_eq!(cstrings(&["-dead_strip", "-export_dynamic"]), 12);
-    assert_eq!(
-        cstrings(&["-dead_strip", "-export_dynamic", "--no-deduplicate-strings"]),
-        24
-    );
+    assert_eq!(cstrings(&["-dead_strip", "-export_dynamic", "--no-deduplicate-strings"]), 24);
 }
 
 /// Export and unexport patterns are ld64 globs: `*` anywhere, `?` and
@@ -1593,39 +1234,23 @@ fn export_patterns_are_globs() {
          int a_fx(void) { return 3; }\nint a_fxy(void) { return 4; }\n\
          int bar_one(void) { return 5; }\nint car_one(void) { return 6; }",
     );
-    let names = [
-        "_foo_a_bar",
-        "_foo_bar",
-        "_a_fx",
-        "_a_fxy",
-        "_bar_one",
-        "_car_one",
-    ];
+    let names = ["_foo_a_bar", "_foo_bar", "_a_fx", "_a_fxy", "_bar_one", "_car_one"];
     let exported = |flags: &[&str]| {
         let mut all = vec!["-dylib", "-install_name", "/x/libg.dylib"];
         all.extend(flags);
         let (path, output) = ld64_link(&t, "arm64", "libg.dylib", &[&lib, &stub], &all);
         assert_success(&output, "bald");
         let text = exports_text(&path);
-        let mut found: Vec<&str> = (names.into_iter())
-            .filter(|name| text.split_whitespace().any(|word| word == *name))
-            .collect();
+        let mut found: Vec<&str> =
+            (names.into_iter()).filter(|name| text.split_whitespace().any(|word| word == *name)).collect();
         found.sort();
         found
     };
     let list = t.path("exp.txt");
     std::fs::write(&list, "_foo_*_bar\n_a_f?\n_[ab]ar_one\n").unwrap();
+    assert_eq!(exported(&["-exported_symbols_list", list.to_str().unwrap()]), ["_a_fx", "_bar_one", "_foo_a_bar"]);
     assert_eq!(
-        exported(&["-exported_symbols_list", list.to_str().unwrap()]),
-        ["_a_fx", "_bar_one", "_foo_a_bar"]
-    );
-    assert_eq!(
-        exported(&[
-            "-unexported_symbol",
-            "_[!b]*_one",
-            "-unexported_symbol",
-            "_*_bar"
-        ]),
+        exported(&["-unexported_symbol", "_[!b]*_one", "-unexported_symbol", "_*_bar"]),
         ["_a_fx", "_a_fxy", "_bar_one"]
     );
 }
@@ -1667,11 +1292,7 @@ fn json_text_stubs_link() {
     assert_success(&output, "bald");
     let headers = private_headers(&path);
     assert!(headers.contains("/usr/lib/libv5.dylib"), "{headers}");
-    assert!(
-        headers.contains("current version 1.2.3")
-            && headers.contains("compatibility version 1.1.0"),
-        "{headers}"
-    );
+    assert!(headers.contains("current version 1.2.3") && headers.contains("compatibility version 1.1.0"), "{headers}");
     let fixups = fixups_text(&path);
     for name in ["_v5_fn", "_v5_inner", "_v5_data"] {
         assert!(fixups.contains(name), "{name}: {fixups}");
@@ -1687,18 +1308,9 @@ fn upward_library_options_load_their_operands() {
     };
     let sdk = Sdk::or_stand_in();
     let dylibs = named_dylibs(&t, &sdk, &["up1", "up2"]);
-    let main = t.cc(
-        "main.c",
-        "int up1_fn(void), up2_fn(void);\nint main(void) { return up1_fn() + up2_fn(); }",
-    );
+    let main = t.cc("main.c", "int up1_fn(void), up2_fn(void);\nint main(void) { return up1_fn() + up2_fn(); }");
     let lib_dir = t.path("");
-    let upward = [
-        "-upward_library",
-        dylibs[0].to_str().unwrap(),
-        "-L",
-        lib_dir.to_str().unwrap(),
-        "-upward-lup2",
-    ];
+    let upward = ["-upward_library", dylibs[0].to_str().unwrap(), "-L", lib_dir.to_str().unwrap(), "-upward-lup2"];
     let (_, missing) = ld64_link(&t, "arm64", "missing", &[&main, &stub], &upward);
     assert_success(&missing, "upward operands supply both libraries");
     let inputs: [&Path; 4] = [&main, &stub, &dylibs[0], &dylibs[1]];
@@ -1711,23 +1323,14 @@ fn upward_library_options_load_their_operands() {
     for name in ["/x/libup1.dylib", "/x/libup2.dylib"] {
         assert!(loads.iter().any(|load| load == name), "{name}: {loads:?}");
     }
-    let flags = [
-        &["-dylib", "-install_name", "/x/libmain.dylib"][..],
-        &upward,
-    ]
-    .concat();
+    let flags = [&["-dylib", "-install_name", "/x/libmain.dylib"][..], &upward].concat();
     let image = ld64_link_ok(&t, "arm64", "libmain.dylib", &inputs, &flags);
     let upward = command_strings(&image, 0x8000_0023);
     for name in ["/x/libup1.dylib", "/x/libup2.dylib"] {
         assert!(upward.iter().any(|load| load == name), "{name}: {upward:?}");
     }
     let loads = command_strings(&image, 0xc);
-    assert!(
-        loads
-            .iter()
-            .any(|load| load == "/usr/lib/libSystem.B.dylib"),
-        "{loads:?}"
-    );
+    assert!(loads.iter().any(|load| load == "/usr/lib/libSystem.B.dylib"), "{loads:?}");
 }
 
 /// `_objc_msgSend$<selector>` calls on x86-64 get ld64.lld's 13-byte
@@ -1763,19 +1366,11 @@ fn x86_64_objc_selector_stubs() {
         assert_eq!(code[..3], [0x48, 0x8b, 0x35], "{code:x?}");
         assert_eq!(code[7..9], [0xff, 0x25], "{code:x?}");
         let stub = stubs.address + 13 * index;
-        let target = |end: u64, field: usize| {
-            (stub + end).wrapping_add_signed(i64::from(le32(code, field) as i32))
-        };
+        let target = |end: u64, field: usize| (stub + end).wrapping_add_signed(i64::from(le32(code, field) as i32));
         let selref = target(7, 3);
-        assert!(
-            (selrefs.address..selrefs.address + selrefs.size).contains(&selref),
-            "{selref:#x}"
-        );
+        assert!((selrefs.address..selrefs.address + selrefs.size).contains(&selref), "{selref:#x}");
         let slot = target(13, 9);
-        assert!(
-            (got.address..got.address + got.size).contains(&slot),
-            "{slot:#x}"
-        );
+        assert!((got.address..got.address + got.size).contains(&slot), "{slot:#x}");
     }
 }
 
@@ -1787,30 +1382,17 @@ fn objects_for_another_arch_are_skipped() {
         return;
     };
     let main = t.cc("main.c", "int main(void) { return 0; }");
-    let other = t.cc_for(
-        "x86_64-apple-macos11",
-        "other.c",
-        "int other(void) { return 1; }",
-    );
+    let other = t.cc_for("x86_64-apple-macos11", "other.c", "int other(void) { return 1; }");
     let (path, output) = ld64_link(&t, "arm64", "a.out", &[&main, &other, &stub], &[]);
     assert_success(&output, "bald");
     let stderr = String::from_utf8_lossy(&output.stderr);
     assert!(
-        stderr.contains(
-            "has architecture x86_64 which is not compatible with target architecture arm64"
-        ),
+        stderr.contains("has architecture x86_64 which is not compatible with target architecture arm64"),
         "{stderr}"
     );
-    assert!(
-        !symbol_table(&std::fs::read(path).unwrap())
-            .iter()
-            .any(|s| s.name == "_other")
-    );
+    assert!(!symbol_table(&std::fs::read(path).unwrap()).iter().any(|s| s.name == "_other"));
     let (_, output) = ld64_link(&t, "x86_64", "b.out", &[&main, &stub], &[]);
-    assert!(
-        !output.status.success(),
-        "an arm64-only link made an x86_64 output"
-    );
+    assert!(!output.status.success(), "an arm64-only link made an x86_64 output");
     let stderr = String::from_utf8_lossy(&output.stderr);
     assert!(stderr.contains("has architecture arm64"), "{stderr}");
 }
@@ -1823,18 +1405,13 @@ fn arch_errors_fatal_refuses_objects_for_another_arch() {
         return;
     };
     let main = t.cc("main.c", "int main(void) { return 0; }");
-    let other = t.cc_for(
-        "x86_64-apple-macos11",
-        "other.c",
-        "int other(void) { return 1; }",
-    );
+    let other = t.cc_for("x86_64-apple-macos11", "other.c", "int other(void) { return 1; }");
     let fatal = ["-arch_errors_fatal"];
     let (_, output) = ld64_link(&t, "arm64", "a.out", &[&main, &other, &stub], &fatal);
     assert!(!output.status.success(), "a foreign object linked");
     let stderr = String::from_utf8_lossy(&output.stderr);
     assert!(
-        stderr.contains("error")
-            && stderr.contains("other.o has architecture x86_64 which is not compatible"),
+        stderr.contains("error") && stderr.contains("other.o has architecture x86_64 which is not compatible"),
         "{stderr}"
     );
     let (_, output) = ld64_link(&t, "arm64", "b.out", &[&main, &stub], &fatal);
@@ -1849,29 +1426,18 @@ fn flat_namespace_binds_by_flat_lookup() {
     let Some((t, stub)) = stub_libsystem() else {
         return;
     };
-    let main = t.cc(
-        "main.c",
-        "int printf(const char *, ...);\nint main(void) { return printf(\"x\"); }",
-    );
+    let main = t.cc("main.c", "int printf(const char *, ...);\nint main(void) { return printf(\"x\"); }");
     let lib = t.cc(
         "lib.c",
         "int g(void) { return 7; }\nint gv = 3;\nint *pgv(void) { return &gv; }\n\
          int f(void) { return g(); }",
     );
     for format in ["-fixup_chains", "-no_fixup_chains"] {
-        let (exe, output) = ld64_link(
-            &t,
-            "arm64",
-            "a.out",
-            &[&main, &stub],
-            &["-flat_namespace", format],
-        );
+        let (exe, output) = ld64_link(&t, "arm64", "a.out", &[&main, &stub], &["-flat_namespace", format]);
         assert_success(&output, "bald");
         let fixups = fixups_text(&exe);
         assert!(
-            fixups
-                .lines()
-                .any(|l| l.contains("flat-namespace") && l.contains("_printf"))
+            fixups.lines().any(|l| l.contains("flat-namespace") && l.contains("_printf"))
                 || fixups.contains("lib_ordinal = -2 (flat-namespace)"),
             "{format}: {fixups}"
         );
@@ -1881,13 +1447,7 @@ fn flat_namespace_binds_by_flat_lookup() {
             "arm64",
             "libf.dylib",
             &[&lib, &stub],
-            &[
-                "-dylib",
-                "-install_name",
-                "/x/libf.dylib",
-                "-flat_namespace",
-                format,
-            ],
+            &["-dylib", "-install_name", "/x/libf.dylib", "-flat_namespace", format],
         );
         assert_success(&output, "bald");
         let fixups = fixups_text(&dylib);
@@ -1909,10 +1469,8 @@ fn relocatable_output_applies_export_lists() {
         return;
     }
     let t = Md::new();
-    let object = t.cc(
-        "lib.c",
-        "int keep(void) { return 1; }\nint hide(void) { return 2; }\nint also(void) { return 3; }",
-    );
+    let object =
+        t.cc("lib.c", "int keep(void) { return 1; }\nint hide(void) { return 2; }\nint also(void) { return 3; }");
     let pext = |flags: &[&str]| {
         let mut all = vec!["-r", "-arch", "arm64"];
         all.extend(flags);
@@ -1928,10 +1486,7 @@ fn relocatable_output_applies_export_lists() {
     assert!(pext(&[]).is_empty());
     assert_eq!(pext(&["-exported_symbol", "_keep"]), ["_also", "_hide"]);
     assert_eq!(pext(&["-unexported_symbol", "_hid?"]), ["_hide"]);
-    assert_eq!(
-        pext(&["-unexported_symbol", "_hid?", "-keep_private_externs"]),
-        ["_hide"]
-    );
+    assert_eq!(pext(&["-unexported_symbol", "_hid?", "-keep_private_externs"]), ["_hide"]);
 }
 
 /// Every input's `__objc_imageinfo` becomes one 8-byte record, final link
@@ -1992,26 +1547,12 @@ fn order_file_prefixes() {
          int main(void) { return a() + b() + c() + m(); }",
     );
     let order = t.path("order.txt");
-    std::fs::write(
-        &order,
-        "x86_64:_b\n-[Foo bar:]\narm64:main.o:_c\nlib.a(x.o):_a\n",
-    )
-    .unwrap();
-    let (exe, output) = ld64_link(
-        &t,
-        "arm64",
-        "a.out",
-        &[&main, &stub],
-        &["-order_file", order.to_str().unwrap()],
-    );
+    std::fs::write(&order, "x86_64:_b\n-[Foo bar:]\narm64:main.o:_c\nlib.a(x.o):_a\n").unwrap();
+    let (exe, output) = ld64_link(&t, "arm64", "a.out", &[&main, &stub], &["-order_file", order.to_str().unwrap()]);
     assert_success(&output, "bald");
     let symbols = symbol_table(&std::fs::read(exe).unwrap());
-    let [a, b, c, m] = ["_a", "_b", "_c", "-[Foo bar:]"].map(|name| {
-        (symbols.iter())
-            .find(|symbol| symbol.name == name)
-            .map(|symbol| symbol.n_value)
-            .unwrap()
-    });
+    let [a, b, c, m] = ["_a", "_b", "_c", "-[Foo bar:]"]
+        .map(|name| (symbols.iter()).find(|symbol| symbol.name == name).map(|symbol| symbol.n_value).unwrap());
     assert!(m < c && c < a && a < b, "{m:#x} {c:#x} {a:#x} {b:#x}");
 }
 
@@ -2022,24 +1563,12 @@ fn old_deployment_targets_get_version_min() {
     let Some((t, stub)) = stub_libsystem() else {
         return;
     };
-    let main = t.cc_for(
-        "x86_64-apple-macos10.13",
-        "main.c",
-        "int main(void) { return 0; }",
-    );
+    let main = t.cc_for("x86_64-apple-macos10.13", "main.c", "int main(void) { return 0; }");
     let version = |target: &str| {
         let (path, output) = t.link_to(
             "a.out",
             &[&main, &stub],
-            &[
-                "--no-fork",
-                "-arch",
-                "x86_64",
-                "-platform_version",
-                "macos",
-                target,
-                "13.0",
-            ],
+            &["--no-fork", "-arch", "x86_64", "-platform_version", "macos", target, "13.0"],
         );
         assert_success(&output, "bald");
         let image = std::fs::read(path).unwrap();
@@ -2073,13 +1602,7 @@ fn bind_at_load_commons_and_alias_list() {
     }
     let list = t.path("aliases.txt");
     std::fs::write(&list, "# comment\n_main _other_main\n").unwrap();
-    let image = ld64_link_ok(
-        &t,
-        "arm64",
-        "a.out",
-        &[&main, &stub],
-        &["-alias_list", list.to_str().unwrap()],
-    );
+    let image = ld64_link_ok(&t, "arm64", "a.out", &[&main, &stub], &["-alias_list", list.to_str().unwrap()]);
     let symbols = symbol_table(&image);
     let address = |name: &str| symbols.iter().find(|s| s.name == name).map(|s| s.n_value);
     assert!(address("_other_main").is_some());
@@ -2091,16 +1614,12 @@ fn aliases_root_otherwise_dead_targets() {
     let Some((t, stub)) = stub_libsystem() else {
         return;
     };
-    let main = t.cc(
-        "main.c",
-        "int unused(void) { return 7; } int main(void) { return 0; }",
-    );
+    let main = t.cc("main.c", "int unused(void) { return 7; } int main(void) { return 0; }");
     let list = t.path("aliases.txt");
     std::fs::write(&list, "_unused _kept\n").unwrap();
-    for flags in [
-        vec!["-dead_strip", "-alias", "_unused", "_kept"],
-        vec!["-dead_strip", "-alias_list", list.to_str().unwrap()],
-    ] {
+    for flags in
+        [vec!["-dead_strip", "-alias", "_unused", "_kept"], vec!["-dead_strip", "-alias_list", list.to_str().unwrap()]]
+    {
         let image = ld64_link_ok(&t, "arm64", "a.out", &[&main, &stub], &flags);
         let symbols = symbol_table(&image);
         assert!(symbols.iter().any(|symbol| symbol.name == "_kept"));
@@ -2139,14 +1658,8 @@ fn ignored_ld64_options_warn_and_link_the_same_image() {
         let (path, output) = ld64_link(&t, "arm64", "a.out", &[&main, &stub], option);
         assert_success(&output, &format!("bald {option:?}"));
         let stderr = String::from_utf8_lossy(&output.stderr);
-        assert!(
-            stderr.contains("is ignored by bald"),
-            "{option:?}: {stderr}"
-        );
-        assert!(
-            std::fs::read(path).unwrap() == base,
-            "{option:?} changed the output"
-        );
+        assert!(stderr.contains("is ignored by bald"), "{option:?}: {stderr}");
+        assert!(std::fs::read(path).unwrap() == base, "{option:?} changed the output");
     }
     for option in [
         &["-not_for_dyld_shared_cache"][..],
@@ -2162,10 +1675,7 @@ fn ignored_ld64_options_warn_and_link_the_same_image() {
         let (path, output) = ld64_link(&t, "arm64", "a.out", &[&main, &stub], option);
         assert_success(&output, &format!("bald {option:?}"));
         assert!(output.stderr.is_empty(), "{option:?}");
-        assert!(
-            std::fs::read(path).unwrap() == base,
-            "{option:?} changed the output"
-        );
+        assert!(std::fs::read(path).unwrap() == base, "{option:?} changed the output");
     }
     let stub = stub.to_str().unwrap();
     let dir = Path::new(stub).parent().unwrap().to_str().unwrap();
@@ -2174,10 +1684,7 @@ fn ignored_ld64_options_warn_and_link_the_same_image() {
         assert_success(&output, &format!("bald {option:?}"));
         let stderr = String::from_utf8_lossy(&output.stderr);
         assert!(stderr.contains("deprecated"), "{option:?}: {stderr}");
-        assert!(
-            std::fs::read(path).unwrap() == base,
-            "{option:?} changed the output"
-        );
+        assert!(std::fs::read(path).unwrap() == base, "{option:?} changed the output");
     }
     let stderr = ld64_link_err(&t, &[&main, Path::new(stub)], &["-ubogus"]);
     assert!(stderr.contains("unknown flag: -ubogus"), "{stderr}");
@@ -2198,15 +1705,10 @@ fn no_weak_imports_and_no_inits_refuse_what_they_name() {
     ld64_link_ok(&t, "arm64", "a.out", &[&weak, &stub], &[]);
     let stderr = ld64_link_err(&t, &[&weak, &stub], &["-no_weak_imports"]);
     assert!(
-        stderr.contains(
-            "weak import of symbol '_printf' not supported because of option: -no_weak_imports"
-        ),
+        stderr.contains("weak import of symbol '_printf' not supported because of option: -no_weak_imports"),
         "{stderr}"
     );
-    let init = t.cc(
-        "init.c",
-        "__attribute__((constructor)) static void f(void) {}\nint main(void) { return 0; }",
-    );
+    let init = t.cc("init.c", "__attribute__((constructor)) static void f(void) {}\nint main(void) { return 0; }");
     ld64_link_ok(&t, "arm64", "a.out", &[&init, &stub], &["-no_warn_inits"]);
     let stderr = ld64_link_err(&t, &[&init, &stub], &["-no_inits"]);
     assert!(stderr.contains("static initializer found in"), "{stderr}");
@@ -2234,11 +1736,7 @@ fn image_base_moves_a_dylib_with_classic_fixups() {
         let slot = (address("_ptr") - data.address + u64::from(data.file_offset)) as usize;
         let pointer = u64::from_le_bytes(image[slot..slot + 8].try_into().unwrap());
         assert_eq!(pointer, address("_local"));
-        assert!(
-            segments(&image)
-                .iter()
-                .any(|s| s.name == "__TEXT" && s.vmaddr == 0x2000_0000)
-        );
+        assert!(segments(&image).iter().any(|s| s.name == "__TEXT" && s.vmaddr == 0x2000_0000));
     }
     let (_, output) = ld64_link(
         &t,
@@ -2250,13 +1748,7 @@ fn image_base_moves_a_dylib_with_classic_fixups() {
     assert_success(&output, "bald -fixup_chains");
     assert!(String::from_utf8_lossy(&output.stderr).contains("disabled with chained fixups"));
     let main = t.cc("main.c", POINTERS);
-    let (_, output) = ld64_link(
-        &t,
-        "arm64",
-        "a.out",
-        &[&main, &stub],
-        &["-image_base", "0x20000000"],
-    );
+    let (_, output) = ld64_link(&t, "arm64", "a.out", &[&main, &stub], &["-image_base", "0x20000000"]);
     assert_success(&output, "bald");
     assert!(String::from_utf8_lossy(&output.stderr).contains("-image_base will be ignored"));
 }
@@ -2268,10 +1760,7 @@ fn commons_without_alignment_align_to_their_size() {
     let Some((t, stub)) = stub_libsystem() else {
         return;
     };
-    let commons = t.cc(
-        "commons.s",
-        ".comm _odd, 0x101\n.comm _big, 0x100\n.globl _main\n_main:\n  ret\n",
-    );
+    let commons = t.cc("commons.s", ".comm _odd, 0x101\n.comm _big, 0x100\n.globl _main\n_main:\n  ret\n");
     let address = |flags: &[&str]| {
         let image = ld64_link_ok(&t, "arm64", "a.out", &[&commons, &stub], flags);
         let symbols = symbol_table(&image);
@@ -2330,39 +1819,18 @@ fn reexported_public_dylibs_are_linked_directly() {
     );
     let image = ld64_link_ok(&t, "arm64", "a.out", &[&all, &stub, &umbrella], &syslibroot);
     let pubf = "/System/Library/Frameworks/Pubf.framework/Versions/A/Pubf";
-    let loads = [
-        "/usr/lib/libSystem.B.dylib",
-        "/usr/lib/libUmb.dylib",
-        pubf,
-        "/usr/lib/libPub.dylib",
-    ];
+    let loads = ["/usr/lib/libSystem.B.dylib", "/usr/lib/libUmb.dylib", pubf, "/usr/lib/libPub.dylib"];
     assert_eq!(command_strings(&image, 0xc), loads);
     let path = t.path("a.out");
     let binds = fixups_text(&path);
-    for (symbol, dylib) in [
-        ("_umb", "libUmb"),
-        ("_priv", "libUmb"),
-        ("_pub", "libPub"),
-        ("_framework", "Pubf"),
-    ] {
+    for (symbol, dylib) in [("_umb", "libUmb"), ("_priv", "libUmb"), ("_pub", "libPub"), ("_framework", "Pubf")] {
         assert!(
-            binds
-                .lines()
-                .any(|line| line.contains(symbol) && line.contains(dylib)),
+            binds.lines().any(|line| line.contains(symbol) && line.contains(dylib)),
             "{symbol} from {dylib}: {binds}"
         );
     }
-    let some = t.cc(
-        "some.c",
-        "int umb(void), priv(void);\nint main(void) { return umb() + priv(); }",
-    );
-    let image = ld64_link_ok(
-        &t,
-        "arm64",
-        "a.out",
-        &[&some, &stub, &umbrella],
-        &syslibroot,
-    );
+    let some = t.cc("some.c", "int umb(void), priv(void);\nint main(void) { return umb() + priv(); }");
+    let image = ld64_link_ok(&t, "arm64", "a.out", &[&some, &stub, &umbrella], &syslibroot);
     assert_eq!(command_strings(&image, 0xc), &loads[..2]);
     let flags = [&syslibroot[..], &["-no_implicit_dylibs"]].concat();
     let image = ld64_link_ok(&t, "arm64", "a.out", &[&all, &stub, &umbrella], &flags);
@@ -2371,11 +1839,7 @@ fn reexported_public_dylibs_are_linked_directly() {
 
 /// The export trie of `image`, as llvm-objdump prints it.
 fn exports_trie(image: &Path) -> Vec<String> {
-    let output = llvm_tool("llvm-objdump")
-        .args(["--macho", "--exports-trie"])
-        .arg(image)
-        .output()
-        .unwrap();
+    let output = llvm_tool("llvm-objdump").args(["--macho", "--exports-trie"]).arg(image).output().unwrap();
     assert_success(&output, "llvm-objdump --exports-trie");
     let mut lines: Vec<String> = (String::from_utf8_lossy(&output.stdout).lines())
         .filter(|line| line.contains('_') && !line.ends_with(':'))
@@ -2409,10 +1873,7 @@ fn reexported_symbols_list_reexports_dylib_symbols() {
          \x20   symbols: [ dyld_stub_binder, _printf, _puts ]\n    weak-symbols: [ _weak ]\n...\n",
     )
     .unwrap();
-    let lib = t.cc(
-        "lib.c",
-        "int puts(const char *);\nint lib_fn(void) { return puts(\"x\"); }",
-    );
+    let lib = t.cc("lib.c", "int puts(const char *);\nint lib_fn(void) { return puts(\"x\"); }");
     let list = t.path("reexports.txt");
     std::fs::write(&list, "_printf\n_weak\n_pu*\n").unwrap();
     let list = list.to_str().unwrap();
@@ -2429,14 +1890,9 @@ fn reexported_symbols_list_reexports_dylib_symbols() {
         let image = ld64_link_ok(&t, "arm64", "libr.dylib", &[&lib, &stub], &flags);
         let path = t.path("libr.dylib");
         assert_eq!(exports_trie(&path), expected, "macOS {version}");
-        assert!(
-            header_flags(&path).contains("WEAK_DEFINES"),
-            "macOS {version}"
-        );
-        let undefined: Vec<String> = (symbol_table(&image).into_iter())
-            .filter(|symbol| symbol.n_type == 1)
-            .map(|symbol| symbol.name)
-            .collect();
+        assert!(header_flags(&path).contains("WEAK_DEFINES"), "macOS {version}");
+        let undefined: Vec<String> =
+            (symbol_table(&image).into_iter()).filter(|symbol| symbol.n_type == 1).map(|symbol| symbol.name).collect();
         assert_eq!(undefined, ["_puts", "_printf", "_weak"], "macOS {version}");
     }
     // An export list re-exports the dylib symbols it names, as ld64.lld 23.
@@ -2454,40 +1910,22 @@ fn reexported_symbols_list_reexports_dylib_symbols() {
     ld64_link_ok(&t, "arm64", "libr.dylib", &[&lib, &stub], &flags);
     let reference = t.path("libr-lld.dylib");
     let lld = bald_test_support_lld::reference_lld(bald_test_support_lld::Flavor::Ld64Lld)
-        .args([
-            "-arch",
-            "arm64",
-            "-platform_version",
-            "macos",
-            "11.0",
-            "11.0",
-            "-o",
-        ])
+        .args(["-arch", "arm64", "-platform_version", "macos", "11.0", "11.0", "-o"])
         .arg(&reference)
         .args([&lib, &stub])
         .args(flags)
         .output()
         .unwrap();
     assert_success(&lld, "ld64.lld");
-    assert_eq!(
-        exports_trie(&t.path("libr.dylib")),
-        exports_trie(&reference)
-    );
+    assert_eq!(exports_trie(&t.path("libr.dylib")), exports_trie(&reference));
     assert_eq!(exports_trie(&reference), expected);
     for (text, message) in [
-        (
-            "_lib_fn\n",
-            "requested re-export symbol _lib_fn is not from a dylib",
-        ),
+        ("_lib_fn\n", "requested re-export symbol _lib_fn is not from a dylib"),
         ("_missing\n", "undefined symbol _missing"),
     ] {
         let bad = t.path("bad.txt");
         std::fs::write(&bad, text).unwrap();
-        let flags = [
-            &dylib[..],
-            &["-reexported_symbols_list", bad.to_str().unwrap()],
-        ]
-        .concat();
+        let flags = [&dylib[..], &["-reexported_symbols_list", bad.to_str().unwrap()]].concat();
         let stderr = ld64_link_err(&t, &[&lib, &stub], &flags);
         assert!(stderr.contains(message), "{stderr}");
     }
@@ -2504,11 +1942,7 @@ fn undefined_option_takes_a_dylib_symbol() {
     };
     let main = t.cc("main.c", "int main(void) { return 0; }");
     let image = ld64_link_ok(&t, "arm64", "a.out", &[&main, &stub], &["-u", "_printf"]);
-    assert!(
-        symbol_table(&image)
-            .iter()
-            .any(|symbol| symbol.name == "_printf" && symbol.n_type == 1)
-    );
+    assert!(symbol_table(&image).iter().any(|symbol| symbol.name == "_printf" && symbol.n_type == 1));
 }
 
 /// Apple ld64's alias proxies retain the original dylib import name in the
@@ -2520,10 +1954,7 @@ fn aliases_of_dylib_symbols_reexport_the_original_import_name() {
     };
     let long = format!("_{}", "long_import_".repeat(18));
     std::fs::write(&stub,format!("--- !tapi-tbd\ntbd-version: 4\ntargets: [ arm64-macos, x86_64-macos ]\ninstall-name: '/usr/lib/libSystem.B.dylib'\nexports:\n  - targets: [ arm64-macos, x86_64-macos ]\n    symbols: [ dyld_stub_binder, _printf, {long} ]\n    weak-symbols: [ _weak ]\n...\n")).unwrap();
-    for (arch, target) in [
-        ("arm64", "arm64-apple-macos11"),
-        ("x86_64", "x86_64-apple-macos11"),
-    ] {
+    for (arch, target) in [("arm64", "arm64-apple-macos11"), ("x86_64", "x86_64-apple-macos11")] {
         let object = t.cc_for(
             target,
             "alias-use.c",
@@ -2567,35 +1998,20 @@ fn aliases_of_dylib_symbols_reexport_the_original_import_name() {
                 assert!(row.contains(real), "{row}");
             }
             assert!(header_flags(&path).contains("WEAK_DEFINES"));
-            let undefined: Vec<_> = symbol_table(&image)
-                .into_iter()
-                .filter(|s| s.n_type == 1)
-                .map(|s| s.name)
-                .collect();
+            let undefined: Vec<_> =
+                symbol_table(&image).into_iter().filter(|s| s.n_type == 1).map(|s| s.name).collect();
             assert!(
-                undefined.iter().any(|s| s == "_printf")
-                    && !undefined.iter().any(|s| s == "_renamed"),
+                undefined.iter().any(|s| s == "_printf") && !undefined.iter().any(|s| s == "_renamed"),
                 "{undefined:?}"
             );
             let fixups = fixups_text(&path);
-            assert!(
-                fixups.contains("_printf") && !fixups.contains("_renamed"),
-                "{fixups}"
-            );
+            assert!(fixups.contains("_printf") && !fixups.contains("_renamed"), "{fixups}");
             let hidden = [&flags[..], &["-unexported_symbol", "_renamed"]].concat();
             ld64_link_ok(&t, arch, "hidden.dylib", &[&object, &stub], &hidden);
-            assert!(
-                !exports_trie(&t.path("hidden.dylib"))
-                    .iter()
-                    .any(|row| row.contains("[re-export] _renamed "))
-            );
+            assert!(!exports_trie(&t.path("hidden.dylib")).iter().any(|row| row.contains("[re-export] _renamed ")));
             let list = t.path("alias-reexports.txt");
             std::fs::write(&list, "_renamed\n").unwrap();
-            let listed = [
-                &flags[..],
-                &["-reexported_symbols_list", list.to_str().unwrap()],
-            ]
-            .concat();
+            let listed = [&flags[..], &["-reexported_symbols_list", list.to_str().unwrap()]].concat();
             ld64_link_ok(&t, arch, "listed.dylib", &[&object, &stub], &listed);
             assert!(
                 exports_trie(&t.path("listed.dylib"))
@@ -2607,10 +2023,7 @@ fn aliases_of_dylib_symbols_reexport_the_original_import_name() {
             ld64_link_ok(&t, arch, "filtered.dylib", &[&object, &stub], &only);
             let exports = exports_trie(&t.path("filtered.dylib"));
             assert_eq!(exports.len(), 1, "{exports:?}");
-            assert!(
-                exports[0].contains("_renamed") && exports[0].contains("_printf"),
-                "{exports:?}"
-            );
+            assert!(exports[0].contains("_renamed") && exports[0].contains("_printf"), "{exports:?}");
         }
     }
 }
@@ -2624,10 +2037,7 @@ fn classic_weak_stream_announces_strong_overrides_in_symbol_order() {
     };
     let dependency = t.path("libweak.tbd");
     std::fs::write(&dependency, "--- !tapi-tbd\ntbd-version: 4\ntargets: [ arm64-macos, x86_64-macos ]\ninstall-name: '/x/libweak.dylib'\nexports:\n  - targets: [ arm64-macos, x86_64-macos ]\n    weak-symbols: [ _aaa, _middle, _zzz, _hidden ]\n...\n").unwrap();
-    for (arch, target) in [
-        ("arm64", "arm64-apple-macos11"),
-        ("x86_64", "x86_64-apple-macos11"),
-    ] {
+    for (arch, target) in [("arm64", "arm64-apple-macos11"), ("x86_64", "x86_64-apple-macos11")] {
         for locations in [false, true] {
             let source = if locations {
                 "int aaa=1,middle=2,zzz=3,hidden=4; __attribute__((weak)) int weak_self=5; int *p=&weak_self; int main(void){return *p;}"
@@ -2640,38 +2050,19 @@ fn classic_weak_stream_announces_strong_overrides_in_symbol_order() {
                 if dylib {
                     flags.push("-dylib");
                 }
-                ld64_link_ok(
-                    &t,
-                    arch,
-                    "overrides",
-                    &[&object, &system, &dependency],
-                    &flags,
-                );
+                ld64_link_ok(&t, arch, "overrides", &[&object, &system, &dependency], &flags);
                 let reference = t.path("reference");
-                let result =
-                    bald_test_support_lld::reference_lld(bald_test_support_lld::Flavor::Ld64Lld)
-                        .args([
-                            "-arch",
-                            arch,
-                            "-platform_version",
-                            "macos",
-                            "11.0",
-                            "11.0",
-                            "-o",
-                        ])
-                        .arg(&reference)
-                        .args([&object, &system, &dependency])
-                        .args(&flags)
-                        .output()
-                        .unwrap();
+                let result = bald_test_support_lld::reference_lld(bald_test_support_lld::Flavor::Ld64Lld)
+                    .args(["-arch", arch, "-platform_version", "macos", "11.0", "11.0", "-o"])
+                    .arg(&reference)
+                    .args([&object, &system, &dependency])
+                    .args(&flags)
+                    .output()
+                    .unwrap();
                 assert_success(&result, "ld64.lld");
                 let mut tables = Vec::new();
                 for (label, path) in [("bald", t.path("overrides")), ("lld", reference)] {
-                    let dump = llvm_tool("llvm-objdump")
-                        .args(["--macho", "--weak-bind"])
-                        .arg(path)
-                        .output()
-                        .unwrap();
+                    let dump = llvm_tool("llvm-objdump").args(["--macho", "--weak-bind"]).arg(path).output().unwrap();
                     assert_success(&dump, "llvm-objdump");
                     let text = String::from_utf8_lossy(&dump.stdout);
                     let mut names: Vec<_> = text
@@ -2714,13 +2105,7 @@ fn numeric_platform_version() {
     };
     let main = t.cc("main.c", POINTERS);
     let named = ld64_link_ok(&t, "arm64", "a.out", &[&main, &stub], &[]);
-    let numbered = ld64_link_ok(
-        &t,
-        "arm64",
-        "a.out",
-        &[&main, &stub],
-        &["-platform_version", "1", "11.0", "11.0"],
-    );
+    let numbered = ld64_link_ok(&t, "arm64", "a.out", &[&main, &stub], &["-platform_version", "1", "11.0", "11.0"]);
     assert!(named == numbered);
 }
 
@@ -2732,13 +2117,7 @@ fn commons_treatments_accept_images_without_conflicts() {
     };
     let main = t.cc("main.c", POINTERS);
     for treatment in ["use_dylibs", "error"] {
-        ld64_link_ok(
-            &t,
-            "arm64",
-            "common-policy.out",
-            &[&main, &stub],
-            &["-commons", treatment],
-        );
+        ld64_link_ok(&t, "arm64", "common-policy.out", &[&main, &stub], &["-commons", treatment]);
     }
 }
 
@@ -2765,31 +2144,17 @@ fn framework_suffix_prefers_the_suffixed_binary() {
     };
     let fw = t.path("fw");
     write_stub(&fw.join("Foo.framework/Foo.tbd"), "/F/Foo", "_foo_fn");
-    write_stub(
-        &fw.join("Foo.framework/Foo_debug.tbd"),
-        "/F/Foo_debug",
-        "_foo_fn",
-    );
-    let main = t.cc(
-        "main.c",
-        "int foo_fn(void); int main(void) { return foo_fn(); }",
-    );
+    write_stub(&fw.join("Foo.framework/Foo_debug.tbd"), "/F/Foo_debug", "_foo_fn");
+    let main = t.cc("main.c", "int foo_fn(void); int main(void) { return foo_fn(); }");
     let fw = fw.to_str().unwrap();
-    for (framework, load) in [
-        ("Foo,_debug", "/F/Foo_debug"),
-        ("Foo,_profile", "/F/Foo"),
-        ("Foo", "/F/Foo"),
-    ] {
+    for (framework, load) in [("Foo,_debug", "/F/Foo_debug"), ("Foo,_profile", "/F/Foo"), ("Foo", "/F/Foo")] {
         for option in ["-framework", "-weak_framework"] {
             let flags = ["-F", fw, option, framework];
             let image = ld64_link_ok(&t, "arm64", "a.out", &[&main, &stub], &flags);
             // LC_LOAD_DYLIB, or LC_LOAD_WEAK_DYLIB.
             let mut loads = command_strings(&image, 0xc);
             loads.extend(command_strings(&image, 0x8000_0018));
-            assert!(
-                loads.iter().any(|name| name == load),
-                "{flags:?}: {loads:?}"
-            );
+            assert!(loads.iter().any(|name| name == load), "{flags:?}: {loads:?}");
         }
     }
 }
@@ -2804,24 +2169,15 @@ fn reexports_outside_the_sdk_are_found_as_ld64_finds_them() {
     };
     let inner = t.cc("in.c", "int inner(void) { return 1; }");
     let outer = t.cc("out.c", "int outer(void) { return 2; }");
-    let main = t.cc(
-        "main.c",
-        "int inner(void), outer(void); int main(void) { return inner() + outer(); }",
-    );
+    let main = t.cc("main.c", "int inner(void), outer(void); int main(void) { return inner() + outer(); }");
     let dir = t.path("lp");
     std::fs::create_dir_all(&dir).unwrap();
     let absolute = dir.join("libabs.dylib");
     let absolute = absolute.to_str().unwrap();
-    for (inner_install, rpath) in [
-        ("@rpath/libin.dylib", Some("@loader_path")),
-        ("@loader_path/libin.dylib", None),
-        (absolute, None),
-    ] {
-        let inner_name = Path::new(inner_install)
-            .file_name()
-            .unwrap()
-            .to_str()
-            .unwrap();
+    for (inner_install, rpath) in
+        [("@rpath/libin.dylib", Some("@loader_path")), ("@loader_path/libin.dylib", None), (absolute, None)]
+    {
+        let inner_name = Path::new(inner_install).file_name().unwrap().to_str().unwrap();
         let inner_path = dir.join(inner_name);
         let (_, linked) = ld64_link(
             &t,
@@ -2831,24 +2187,13 @@ fn reexports_outside_the_sdk_are_found_as_ld64_finds_them() {
             &["-dylib", "-install_name", inner_install],
         );
         assert_success(&linked, "bald (inner)");
-        let mut flags = vec![
-            "-dylib",
-            "-install_name",
-            "@rpath/libout.dylib",
-            "-reexport_library",
-            inner_path.to_str().unwrap(),
-        ];
+        let mut flags =
+            vec!["-dylib", "-install_name", "@rpath/libout.dylib", "-reexport_library", inner_path.to_str().unwrap()];
         if let Some(rpath) = rpath {
             flags.extend(["-rpath", rpath]);
         }
         let out_path = dir.join("libout.dylib");
-        let (_, linked) = ld64_link(
-            &t,
-            "arm64",
-            out_path.to_str().unwrap(),
-            &[&outer, &stub],
-            &flags,
-        );
+        let (_, linked) = ld64_link(&t, "arm64", out_path.to_str().unwrap(), &[&outer, &stub], &flags);
         assert_success(&linked, "bald (outer)");
         let image = ld64_link_ok(
             &t,
@@ -2858,10 +2203,7 @@ fn reexports_outside_the_sdk_are_found_as_ld64_finds_them() {
             &["-syslibroot", t.path("no-sdk").to_str().unwrap()],
         );
         let loads = command_strings(&image, 0xc);
-        assert!(
-            loads.iter().any(|name| name == "@rpath/libout.dylib"),
-            "{inner_install}: {loads:?}"
-        );
+        assert!(loads.iter().any(|name| name == "@rpath/libout.dylib"), "{inner_install}: {loads:?}");
     }
 }
 
@@ -2882,16 +2224,10 @@ fn ld_directives_in_stub_exports() {
          '$ld$install_name$os11.0$/usr/lib/libnewname.dylib', '$ld$add$os11.0$_added', \
          '$ld$add$os12.0$_later'",
     );
-    let uses = t.cc(
-        "uses.c",
-        "int crfn(void), added(void); int main(void) { return crfn() + added(); }",
-    );
+    let uses = t.cc("uses.c", "int crfn(void), added(void); int main(void) { return crfn() + added(); }");
     let image = ld64_link_ok(&t, "arm64", "a.out", &[&uses, &ldm, &stub], &[]);
     let loads = command_strings(&image, 0xc);
-    assert!(
-        loads.iter().any(|name| name == "/usr/lib/libnewname.dylib"),
-        "{loads:?}"
-    );
+    assert!(loads.iter().any(|name| name == "/usr/lib/libnewname.dylib"), "{loads:?}");
     for name in ["crfn2", "later"] {
         let source = format!("int {name}(void); int main(void) {{ return {name}(); }}");
         let object = t.cc(&format!("{name}.c"), &source);
@@ -2905,10 +2241,7 @@ fn ld_directives_in_stub_exports() {
         "/usr/lib/libprevnew.dylib",
         "_crfn, _crfn2, '$ld$previous$/usr/lib/libprevold.dylib$$1$10.0$12.0$_crfn$'",
     );
-    let both = t.cc(
-        "both.c",
-        "int crfn(void), crfn2(void); int main(void) { return crfn() + crfn2(); }",
-    );
+    let both = t.cc("both.c", "int crfn(void), crfn2(void); int main(void) { return crfn() + crfn2(); }");
     let image = ld64_link_ok(&t, "arm64", "b.out", &[&both, &prev, &stub], &[]);
     let loads = command_strings(&image, 0xc);
     for load in ["/usr/lib/libprevold.dylib", "/usr/lib/libprevnew.dylib"] {
@@ -2923,10 +2256,7 @@ fn objc_flag_loads_swift_members() {
     let Some((t, stub)) = stub_libsystem() else {
         return;
     };
-    let swift = t.cc(
-        "swift.s",
-        ".section __TEXT,__swift5_types\n.globl _swift_types\n_swift_types: .long 0\n",
-    );
+    let swift = t.cc("swift.s", ".section __TEXT,__swift5_types\n.globl _swift_types\n_swift_types: .long 0\n");
     let archive = t.archive("libswift.a", &[&swift]);
     let main = t.cc("main.c", "int main(void) { return 0; }");
     let (path, linked) = ld64_link(&t, "arm64", "a.out", &[&main, &archive, &stub], &["-ObjC"]);
@@ -2946,27 +2276,12 @@ fn a_dylib_before_an_archive_supplies_names_first() {
     write_stub(&libx, "/usr/lib/libx.dylib", "_strlen2");
     let member = t.cc("s.c", "int strlen2(void) { return 9; }");
     let archive = t.archive("libs.a", &[&member]);
-    let main = t.cc(
-        "m.c",
-        "int strlen2(void); int main(void) { return strlen2(); }",
-    );
-    let (first, linked) = ld64_link(
-        &t,
-        "arm64",
-        "dylib-first",
-        &[&main, &libx, &archive, &stub],
-        &[],
-    );
+    let main = t.cc("m.c", "int strlen2(void); int main(void) { return strlen2(); }");
+    let (first, linked) = ld64_link(&t, "arm64", "dylib-first", &[&main, &libx, &archive, &stub], &[]);
     assert_success(&linked, "bald (dylib first)");
     let symbols = nm(&first);
     assert!(symbols.contains("U _strlen2"), "{symbols}");
-    let (second, linked) = ld64_link(
-        &t,
-        "arm64",
-        "archive-first",
-        &[&main, &archive, &libx, &stub],
-        &[],
-    );
+    let (second, linked) = ld64_link(&t, "arm64", "archive-first", &[&main, &archive, &libx, &stub], &[]);
     assert_success(&linked, "bald (archive first)");
     let symbols = nm(&second);
     assert!(symbols.contains("T _strlen2"), "{symbols}");

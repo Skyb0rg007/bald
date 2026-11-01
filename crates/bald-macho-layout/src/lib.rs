@@ -3,16 +3,16 @@ use anyhow::{Context, Result};
 use bald_error::implementation::integer_context as int_context;
 use bald_macho_core::{
     ARM_THREAD_STATE64_COUNT, Arch, BUILD_VERSION_CMD_SIZE, DYLD_INFO_CMD_SIZE, DYSYMTAB_CMD_SIZE,
-    LINKEDIT_DATA_CMD_SIZE, MAIN_CMD_SIZE, OutSec, OutputMode, SYMTAB_CMD_SIZE, SegOut,
-    X86_THREAD_STATE64_COUNT, checked_align_up, command_string_size, rpaths_size, seg_rank,
+    LINKEDIT_DATA_CMD_SIZE, MAIN_CMD_SIZE, OutSec, OutputMode, SYMTAB_CMD_SIZE, SegOut, X86_THREAD_STATE64_COUNT,
+    checked_align_up, command_string_size, rpaths_size, seg_rank,
 };
 use bald_macho_dylib::MachoDylib;
 use bald_macho_ids::OutputSectionId;
 use bald_macho_input::MachoObject;
 use bald_macho_types::{
     CPU_SUBTYPE_ARM64E, S_ATTR_PURE_INSTRUCTIONS, S_THREAD_LOCAL_REGULAR, S_THREAD_LOCAL_VARIABLES,
-    S_THREAD_LOCAL_ZEROFILL, SECTION_TYPE, SG_READ_ONLY, UUID_CMD_SIZE, VERSION_MIN_CMD_SIZE,
-    VM_PROT_READ, VM_PROT_WRITE, version_min_command,
+    S_THREAD_LOCAL_ZEROFILL, SECTION_TYPE, SG_READ_ONLY, UUID_CMD_SIZE, VERSION_MIN_CMD_SIZE, VM_PROT_READ,
+    VM_PROT_WRITE, version_min_command,
 };
 use std::path::Path;
 
@@ -80,40 +80,21 @@ fn checked_command_sum(total: u32, addition: u32, description: &'static str) -> 
 
 fn validate_output_segment_capacity(dylib: bool, data_segments: usize) -> Result<()> {
     let text_segment_index = usize::from(!dylib);
-    u8::try_from(
-        text_segment_index
-            .checked_add(data_segments)
-            .context("Mach-O output-segment count overflows usize")?,
-    )
-    .map_err(|e| int_context(e, "Mach-O output-segment count exceeds u8"))?;
+    u8::try_from(text_segment_index.checked_add(data_segments).context("Mach-O output-segment count overflows usize")?)
+        .map_err(|e| int_context(e, "Mach-O output-segment count exceeds u8"))?;
     Ok(())
 }
 
 /// Reuse the address plan when its complete input geometry is unchanged.
-pub fn layout_reusing(
-    request: LayoutRequest<'_>,
-    session: Option<&bald_relink_reuse::Session>,
-) -> Result<ImageLayout> {
+pub fn layout_reusing(request: LayoutRequest<'_>, session: Option<&bald_relink_reuse::Session>) -> Result<ImageLayout> {
     reuse::layout(request, session)
 }
 
 pub fn layout(request: LayoutRequest<'_>) -> Result<ImageLayout> {
     layout_regions(request, None)
 }
-fn layout_regions(
-    request: LayoutRequest<'_>,
-    session: Option<&bald_relink_reuse::Session>,
-) -> Result<ImageLayout> {
-    let LayoutRequest {
-        output,
-        options: opts,
-        objects,
-        dylibs,
-        out_secs,
-        arch,
-        page,
-        mode,
-    } = request;
+fn layout_regions(request: LayoutRequest<'_>, session: Option<&bald_relink_reuse::Session>) -> Result<ImageLayout> {
+    let LayoutRequest { output, options: opts, objects, dylibs, out_secs, arch, page, mode } = request;
     let base = opts.header.base(mode);
     let dylib = mode.is_dylib_like();
     let bundle = mode.is_bundle();
@@ -124,10 +105,7 @@ fn layout_regions(
         if sec.flags & SECTION_TYPE == S_THREAD_LOCAL_VARIABLES {
             sec.align_pow2 = sec.align_pow2.max(3);
         }
-        if matches!(
-            sec.flags & SECTION_TYPE,
-            S_THREAD_LOCAL_REGULAR | S_THREAD_LOCAL_ZEROFILL
-        ) {
+        if matches!(sec.flags & SECTION_TYPE, S_THREAD_LOCAL_REGULAR | S_THREAD_LOCAL_ZEROFILL) {
             tlv_align = tlv_align.max(sec.align_pow2);
         }
         // Explicit placement overrides automatic DATA_CONST classification.
@@ -149,10 +127,7 @@ fn layout_regions(
         for os in out_secs.iter_mut() {
             if &os.segname == seg && &os.sectname == sect {
                 os.align_pow2 = os.align_pow2.max(*align);
-                if matches!(
-                    os.flags & SECTION_TYPE,
-                    S_THREAD_LOCAL_REGULAR | S_THREAD_LOCAL_ZEROFILL
-                ) {
+                if matches!(os.flags & SECTION_TYPE, S_THREAD_LOCAL_REGULAR | S_THREAD_LOCAL_ZEROFILL) {
                     tlv_align = tlv_align.max(os.align_pow2);
                 }
             }
@@ -160,30 +135,20 @@ fn layout_regions(
     }
     // dyld copies one TLV template; offsets are relative to its first byte.
     if tlv_align != 0 {
-        for sec in out_secs.iter_mut().filter(|sec| {
-            matches!(
-                sec.flags & SECTION_TYPE,
-                S_THREAD_LOCAL_REGULAR | S_THREAD_LOCAL_ZEROFILL
-            )
-        }) {
+        for sec in out_secs
+            .iter_mut()
+            .filter(|sec| matches!(sec.flags & SECTION_TYPE, S_THREAD_LOCAL_REGULAR | S_THREAD_LOCAL_ZEROFILL))
+        {
             sec.align_pow2 = tlv_align;
         }
     }
     // An incremental image keeps room at the end of the sections a later
     // link may write into (docs/macho-incremental.md).
     if opts.header.incremental {
-        let selector_align = out_secs
-            .iter()
-            .filter(|s| s.sectname == "__objc_selrefs")
-            .map(|s| s.align_pow2)
-            .max()
-            .unwrap_or(3)
-            .max(3);
+        let selector_align =
+            out_secs.iter().filter(|s| s.sectname == "__objc_selrefs").map(|s| s.align_pow2).max().unwrap_or(3).max(3);
         for (index, os) in out_secs.iter_mut().enumerate() {
-            if opts
-                .bounded
-                .contains(&OutputSectionId::from_usize_unchecked(index))
-            {
+            if opts.bounded.contains(&OutputSectionId::from_usize_unchecked(index)) {
                 continue;
             }
             os.size += bald_macho_core::incremental_reserve(os);
@@ -191,8 +156,7 @@ fn layout_regions(
                 os.align_pow2 = os.align_pow2.max(selector_align);
                 os.size = checked_align_up(
                     os.size,
-                    1u64.checked_shl(selector_align)
-                        .context("selector alignment exceeds u64")?,
+                    1u64.checked_shl(selector_align).context("selector alignment exceeds u64")?,
                     "selector reserve",
                 )?;
             }
@@ -209,9 +173,7 @@ fn layout_regions(
     // Every zerofill section still follows every non-zerofill one, as the
     // file-size computation requires: the only zerofill section in the
     // thread-local group is its last member.
-    let mut order: Vec<OutputSectionId> = (0..out_secs.len())
-        .map(OutputSectionId::from_usize_unchecked)
-        .collect();
+    let mut order: Vec<OutputSectionId> = (0..out_secs.len()).map(OutputSectionId::from_usize_unchecked).collect();
     order.sort_by_key(|&i| {
         let s = &out_secs[i.index()];
         let is_code = s.flags & S_ATTR_PURE_INSTRUCTIONS != 0;
@@ -240,11 +202,8 @@ fn layout_regions(
 
     // __TEXT begins at the image base with the header and load commands at
     // its front, so the commands are sized first to know where code starts.
-    let text_out: Vec<OutputSectionId> = order
-        .iter()
-        .copied()
-        .filter(|&i| out_secs[i.index()].segname == "__TEXT")
-        .collect();
+    let text_out: Vec<OutputSectionId> =
+        order.iter().copied().filter(|&i| out_secs[i.index()].segname == "__TEXT").collect();
     // Everything that is not __TEXT, grouped into the segments it will be
     // emitted as, in address order.
     //
@@ -269,21 +228,12 @@ fn layout_regions(
     };
     let data_groups: Vec<Vec<OutputSectionId>> = data_seg_names
         .iter()
-        .map(|n| {
-            order
-                .iter()
-                .copied()
-                .filter(|&i| &out_secs[i.index()].segname == n)
-                .collect()
-        })
+        .map(|n| order.iter().copied().filter(|&i| &out_secs[i.index()].segname == n).collect())
         .collect();
     let data_out: Vec<OutputSectionId> = data_groups.iter().flatten().copied().collect();
 
     let text_segment_size = segment_command_size(text_out.len())?;
-    let install_name = opts
-        .install_name
-        .map(|s| s.to_string())
-        .unwrap_or_else(|| output.display().to_string());
+    let install_name = opts.install_name.map(|s| s.to_string()).unwrap_or_else(|| output.display().to_string());
     let id_dylib_size = command_string_size(&install_name, 24, "install name")?;
     let unixthread_size = 8
         + 8
@@ -298,35 +248,21 @@ fn layout_regions(
         checked_command_sum(total, size, "Mach-O dependency load commands exceed u32")
     })?;
     let data_cmds_size = data_groups.iter().try_fold(0u32, |total, group| {
-        checked_command_sum(
-            total,
-            segment_command_size(group.len())?,
-            "Mach-O data-segment commands exceed u32",
-        )
+        checked_command_sum(total, segment_command_size(group.len())?, "Mach-O data-segment commands exceed u32")
     })?;
     let fixed_command_sizes = [
         text_segment_size,        // __TEXT
         data_cmds_size,           // __DATA_CONST, __DATA
         segment_command_size(0)?, // __LINKEDIT
-        if opts.init_routine {
-            bald_macho_core::ROUTINES_64_CMD_SIZE
-        } else {
-            0
-        },
-        if opts.header.encryptable {
-            bald_macho_types::ENCRYPTION_INFO_64_CMD_SIZE
-        } else {
-            0
-        },
+        if opts.init_routine { bald_macho_core::ROUTINES_64_CMD_SIZE } else { 0 },
+        if opts.header.encryptable { bald_macho_types::ENCRYPTION_INFO_64_CMD_SIZE } else { 0 },
         SYMTAB_CMD_SIZE,
         DYSYMTAB_CMD_SIZE,
         if opts.header.platform_variant.is_some() {
             2 * BUILD_VERSION_CMD_SIZE
         } else {
             match opts.platform_version {
-                (platform, minos, _) if version_min_command(platform, minos).is_some() => {
-                    VERSION_MIN_CMD_SIZE
-                }
+                (platform, minos, _) if version_min_command(platform, minos).is_some() => VERSION_MIN_CMD_SIZE,
                 _ => BUILD_VERSION_CMD_SIZE,
             }
         },
@@ -336,11 +272,7 @@ fn layout_regions(
         } else {
             LINKEDIT_DATA_CMD_SIZE // LC_DATA_IN_CODE
         },
-        if opts.header.no_uuid {
-            0
-        } else {
-            UUID_CMD_SIZE
-        },
+        if opts.header.no_uuid { 0 } else { UUID_CMD_SIZE },
         if opts.header.no_function_starts {
             0
         } else {
@@ -362,58 +294,31 @@ fn layout_regions(
     ];
     let mut sizeofcmds = fixed_command_sizes
         .into_iter()
-        .try_fold(0u32, |total, size| {
-            checked_command_sum(total, size, "Mach-O load-command region exceeds u32")
-        })?;
+        .try_fold(0u32, |total, size| checked_command_sum(total, size, "Mach-O load-command region exceeds u32"))?;
     // arm64e is a cpusubtype of arm64, taken from the inputs; the high byte
     // carries the pointer-auth ABI version and is masked off. Any object
     // settles it: a link mixing arm64 and arm64e is already rejected.
     let arm64e = matches!(arch, Arch::Arm64)
         && opts.header.cpu_subtype.map_or_else(
-            || {
-                objects
-                    .iter()
-                    .any(|o| o.cpusubtype & 0x00FF_FFFF == CPU_SUBTYPE_ARM64E)
-            },
+            || objects.iter().any(|o| o.cpusubtype & 0x00FF_FFFF == CPU_SUBTYPE_ARM64E),
             |subtype| subtype & 0x00FF_FFFF == CPU_SUBTYPE_ARM64E,
         );
     // arm64e's authenticated pointers exist only as chained fixups, which
     // replace LC_DYLD_INFO_ONLY with two linkedit_data_commands.
     let chained = mode.has_dyld() && (opts.chained_fixups || arm64e);
-    let dyld_meta_size = if chained {
-        2 * LINKEDIT_DATA_CMD_SIZE
-    } else {
-        DYLD_INFO_CMD_SIZE
-    };
+    let dyld_meta_size = if chained { 2 * LINKEDIT_DATA_CMD_SIZE } else { DYLD_INFO_CMD_SIZE };
     let rpaths_sz = rpaths_size(opts.rpaths)?;
-    let page_zero_size = if opts.header.pagezero_size == Some(0) {
-        0
-    } else {
-        segment_command_size(0)?
-    };
+    let page_zero_size = if opts.header.pagezero_size == Some(0) { 0 } else { segment_command_size(0)? };
     let mode_command_sizes: &[u32] = if dylib {
-        &[
-            dyld_meta_size,
-            load_dylibs_size,
-            rpaths_sz,
-            if bundle { 0 } else { id_dylib_size },
-        ]
+        &[dyld_meta_size, load_dylibs_size, rpaths_sz, if bundle { 0 } else { id_dylib_size }]
     } else if dynamic_exe {
         // __PAGEZERO, dyld metadata, LC_LOAD_DYLINKER, LC_MAIN, LC_LOAD_DYLIB×n.
-        &[
-            page_zero_size,
-            dyld_meta_size,
-            dylinker_size,
-            MAIN_CMD_SIZE,
-            load_dylibs_size,
-            rpaths_sz,
-        ]
+        &[page_zero_size, dyld_meta_size, dylinker_size, MAIN_CMD_SIZE, load_dylibs_size, rpaths_sz]
     } else {
         &[page_zero_size, unixthread_size]
     };
     for &size in mode_command_sizes {
-        sizeofcmds =
-            checked_command_sum(sizeofcmds, size, "Mach-O load-command region exceeds u32")?;
+        sizeofcmds = checked_command_sum(sizeofcmds, size, "Mach-O load-command region exceeds u32")?;
     }
     // Room between the load commands and the first section, so
     // install_name_tool can lengthen an install name in place.
@@ -431,9 +336,7 @@ fn layout_regions(
                 .map_err(|e| int_context(e, "Mach-O dependency count exceeds u64"))?
                 .checked_add(u64::from(dylib && !bundle))
                 .context("Mach-O install-name count exceeds u64")?;
-            names
-                .checked_mul(MAXPATHLEN)
-                .context("Mach-O maximum install-name padding exceeds u64")?
+            names.checked_mul(MAXPATHLEN).context("Mach-O maximum install-name padding exceeds u64")?
         } else {
             0
         };
@@ -450,30 +353,22 @@ fn layout_regions(
         header_and_cmds
     };
     // __TEXT layout: sections begin after the header+commands.
-    let mut addr = base
-        .checked_add(header_and_cmds)
-        .context("Mach-O image base plus header size exceeds u64")?;
+    let mut addr = base.checked_add(header_and_cmds).context("Mach-O image base plus header size exceeds u64")?;
     for &i in &text_out {
         let i = i.index();
-        let align = 1u64
-            .checked_shl(out_secs[i].align_pow2)
-            .context("Mach-O section alignment exponent is too large")?;
-        let (end, addresses) =
-            bald_layout_sequence::place(session, b"macho-text", addr, &[(align, out_secs[i].size)])
-                .context("Mach-O text-section addresses exceed u64")?;
+        let align =
+            1u64.checked_shl(out_secs[i].align_pow2).context("Mach-O section alignment exponent is too large")?;
+        let (end, addresses) = bald_layout_sequence::place(session, b"macho-text", addr, &[(align, out_secs[i].size)])
+            .context("Mach-O text-section addresses exceed u64")?;
         out_secs[i].addr = addresses[0];
         addr = end;
     }
-    let text_size = addr
-        .checked_sub(base)
-        .context("Mach-O text section precedes the image base")?;
+    let text_size = addr.checked_sub(base).context("Mach-O text section precedes the image base")?;
     let text_vmsize = checked_align_up(text_size, page, "text-segment size")?;
     let text_filesize = text_vmsize; // header+cmds+code all file-backed
 
     // The data segments follow __TEXT, each starting on a page.
-    let data_vmaddr = base
-        .checked_add(text_vmsize)
-        .context("Mach-O data-segment address exceeds u64")?;
+    let data_vmaddr = base.checked_add(text_vmsize).context("Mach-O data-segment address exceeds u64")?;
     let mut seg_spans: Vec<(u64, u64, u64)> = Vec::new(); // (vmaddr, vmsize, filesz)
     addr = data_vmaddr;
     for g in &data_groups {
@@ -482,16 +377,11 @@ fn layout_regions(
         let mut filesz = 0u64;
         for &i in g {
             let i = i.index();
-            let align = 1u64
-                .checked_shl(out_secs[i].align_pow2)
-                .context("Mach-O section alignment exponent is too large")?;
-            let (end, addresses) = bald_layout_sequence::place(
-                session,
-                b"macho-data",
-                addr,
-                &[(align, out_secs[i].size)],
-            )
-            .context("Mach-O data-section addresses exceed u64")?;
+            let align =
+                1u64.checked_shl(out_secs[i].align_pow2).context("Mach-O section alignment exponent is too large")?;
+            let (end, addresses) =
+                bald_layout_sequence::place(session, b"macho-data", addr, &[(align, out_secs[i].size)])
+                    .context("Mach-O data-section addresses exceed u64")?;
             addr = addresses[0];
             out_secs[i].addr = addr;
             if !out_secs[i].zerofill {
@@ -502,20 +392,12 @@ fn layout_regions(
             }
             addr = end;
         }
-        let segment_size = addr
-            .checked_sub(seg_start)
-            .context("Mach-O data segment ends before it starts")?;
-        seg_spans.push((
-            seg_start,
-            checked_align_up(segment_size, page, "data-segment size")?,
-            filesz,
-        ));
+        let segment_size = addr.checked_sub(seg_start).context("Mach-O data segment ends before it starts")?;
+        seg_spans.push((seg_start, checked_align_up(segment_size, page, "data-segment size")?, filesz));
     }
-    let data_vmsize = seg_spans.iter().try_fold(0u64, |total, span| {
-        total
-            .checked_add(span.1)
-            .context("Mach-O data-segment sizes exceed u64")
-    })?;
+    let data_vmsize = seg_spans
+        .iter()
+        .try_fold(0u64, |total, span| total.checked_add(span.1).context("Mach-O data-segment sizes exceed u64"))?;
 
     // File offsets: __TEXT at 0, then each data segment's file content in
     // turn, then __LINKEDIT. Zerofill sections come last in their segment
@@ -524,19 +406,14 @@ fn layout_regions(
     // vm size, and the next segment's file data follows directly.
     for &i in &text_out {
         let i = i.index();
-        let offset = out_secs[i]
-            .addr
-            .checked_sub(base)
-            .context("Mach-O text section precedes the image base")?;
-        out_secs[i].offset = u32::try_from(offset)
-            .map_err(|e| int_context(e, "Mach-O text-section file offset exceeds u32"))?;
+        let offset = out_secs[i].addr.checked_sub(base).context("Mach-O text section precedes the image base")?;
+        out_secs[i].offset =
+            u32::try_from(offset).map_err(|e| int_context(e, "Mach-O text-section file offset exceeds u32"))?;
     }
     let data_fileoff = text_filesize;
     let mut fileoff = data_fileoff;
     let mut data_segs: Vec<SegOut> = Vec::with_capacity(data_groups.len());
-    for ((name, members), &(vmaddr, vmsize, filesz)) in
-        data_seg_names.iter().zip(&data_groups).zip(&seg_spans)
-    {
+    for ((name, members), &(vmaddr, vmsize, filesz)) in data_seg_names.iter().zip(&data_groups).zip(&seg_spans) {
         for &i in members {
             let i = i.index();
             if out_secs[i].zerofill {
@@ -548,9 +425,8 @@ fn layout_regions(
                 .checked_sub(vmaddr)
                 .and_then(|offset| fileoff.checked_add(offset))
                 .context("Mach-O data-section file offset exceeds u64")?;
-            out_secs[i].offset = u32::try_from(offset).map_err(|error| {
-                int_context(error, "Mach-O data-section file offset exceeds u32")
-            })?;
+            out_secs[i].offset = u32::try_from(offset)
+                .map_err(|error| int_context(error, "Mach-O data-section file offset exceeds u32"))?;
         }
         // The CONTENT size, not the vm size: the file backs only the
         // initialised part and dyld zero-fills the rest.
@@ -566,16 +442,10 @@ fn layout_regions(
             // SG_READ_ONLY: dyld applies this segment's fixups and then drops
             // write permission. It stays RW in the load command because the
             // fixups have to land first.
-            flags: if name == "__DATA_CONST" {
-                SG_READ_ONLY
-            } else {
-                0
-            },
+            flags: if name == "__DATA_CONST" { SG_READ_ONLY } else { 0 },
             members: members.clone(),
         });
-        fileoff = fileoff
-            .checked_add(filesize)
-            .context("Mach-O data-segment file offset exceeds u64")?;
+        fileoff = fileoff.checked_add(filesize).context("Mach-O data-segment file offset exceeds u64")?;
     }
     // First -segprot wins, including __DATA_CONST overrides, as in LLD.
     for (name, mx, ip) in opts.segprot.iter().rev() {
@@ -659,10 +529,7 @@ mod tests {
     #[test]
     fn rejects_overflowing_header_padding() {
         let error = layout(request(&mut [], Some(u64::MAX))).err().unwrap();
-        assert!(
-            error.to_string().contains("header and command padding"),
-            "{error}"
-        );
+        assert!(error.to_string().contains("header and command padding"), "{error}");
     }
 
     #[test]
@@ -670,10 +537,7 @@ mod tests {
         // Signed hexadecimal sizes can describe the final virtual page.
         // LLD wraps __LINKEDIT to zero here; keep our checked layout contract.
         for (arch, page) in [(Arch::X86_64, 0x1000), (Arch::Arm64, 0x4000)] {
-            let header = bald_macho_core::HeaderOptions {
-                pagezero_size: Some(!(page - 1)),
-                ..Default::default()
-            };
+            let header = bald_macho_core::HeaderOptions { pagezero_size: Some(!(page - 1)), ..Default::default() };
             let mut sections = [text_section(1)];
             let mut request = request(&mut sections, None);
             request.options.header = &header;
@@ -688,22 +552,14 @@ mod tests {
     fn rejects_overflowing_section_addresses() {
         let mut sections = [text_section(u64::MAX)];
         let error = layout(request(&mut sections, None)).err().unwrap();
-        assert!(
-            error.to_string().contains("addresses exceed u64"),
-            "{error}"
-        );
+        assert!(error.to_string().contains("addresses exceed u64"), "{error}");
     }
 
     #[test]
     fn rejects_section_offsets_that_do_not_fit_macho() {
         let mut sections = [text_section(1)];
-        let error = layout(request(&mut sections, Some(u64::from(u32::MAX))))
-            .err()
-            .unwrap();
-        assert!(
-            error.to_string().contains("file offset exceeds u32"),
-            "{error}"
-        );
+        let error = layout(request(&mut sections, Some(u64::from(u32::MAX)))).err().unwrap();
+        assert!(error.to_string().contains("file offset exceeds u32"), "{error}");
     }
 
     #[test]

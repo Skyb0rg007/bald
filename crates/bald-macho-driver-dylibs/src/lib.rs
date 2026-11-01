@@ -14,9 +14,7 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicU8, Ordering};
 
 mod cache;
-use bald_macho_dylib_search::{
-    find_reexport_fallback, find_reexport_search, is_public_location, tbd_for_install_name,
-};
+use bald_macho_dylib_search::{find_reexport_fallback, find_reexport_search, is_public_location, tbd_for_install_name};
 mod cache_source;
 use bald_macho_dylib_directives as directives;
 
@@ -97,8 +95,7 @@ fn parse_uncached(request: DylibRequest<'_, '_>, closed: &AtomicBool) -> Result<
         })
     });
 
-    let target =
-        arch_name.map(|arch| format!("{arch}-{}", bald_macho_tbd_syntax::platform_name(platform)));
+    let target = arch_name.map(|arch| format!("{arch}-{}", bald_macho_tbd_syntax::platform_name(platform)));
     let arch_name = target.as_deref();
     // For large stubs, subtract object definitions from their undefined names
     // so the parser sees only imports a dylib could actually satisfy.
@@ -107,17 +104,14 @@ fn parse_uncached(request: DylibRequest<'_, '_>, closed: &AtomicBool) -> Result<
         .filter(|(_, kind, _, _)| matches!(kind, DylibKind::Tbd))
         .map(|(_, _, _, data)| data.len())
         .sum::<usize>();
-    let resolve_stub_imports =
-        bald_performance_policy::macho::PRODUCTION.filter_stub_definitions(stub_bytes);
+    let resolve_stub_imports = bald_performance_policy::macho::PRODUCTION.filter_stub_definitions(stub_bytes);
     let mut alias_roots = Vec::new();
     for object in objects.iter().filter(|object| object.has_indirect_symbols) {
         alias_roots.extend(
             object
                 .symbols
                 .iter()
-                .filter(|s| {
-                    !s.is_stab() && s.is_ext() && s.n_type_field() == bald_macho_types::N_INDR
-                })
+                .filter(|s| !s.is_stab() && s.is_ext() && s.n_type_field() == bald_macho_types::N_INDR)
                 .map(|s| object.indirect_target(s)),
         );
     }
@@ -131,246 +125,188 @@ fn parse_uncached(request: DylibRequest<'_, '_>, closed: &AtomicBool) -> Result<
     let metadata_only = export_patterns.is_empty()
         && roots.is_empty()
         && !objects.par_iter().any(|object| {
-            (object.symbols.iter()).any(|symbol| {
-                !symbol.is_stab() && symbol.is_ext() && symbol.is_undef() && !symbol.is_common()
-            })
+            (object.symbols.iter())
+                .any(|symbol| !symbol.is_stab() && symbol.is_ext() && symbol.is_undef() && !symbol.is_common())
         });
 
     // Parsing is parallel, but collection stays ordered because the position
     // is the dylib ordinal used by every bind.
-    let pending = inputs
-        .par_iter()
-        .map(|(path, kind, _, data)| -> anyhow::Result<_> {
-            let parse_bytes = |path: &Path, data: &[u8], implicit: bool| -> anyhow::Result<_> {
-                if bald_macho_dylib::is_tbd(data) {
-                    if implicit {
-                        return bald_macho_dylib::parse_tbd_implicit(
-                            path,
-                            data,
-                            arch_name,
-                            metadata_only,
-                        )
+    let pending = inputs.par_iter().map(|(path, kind, _, data)| -> anyhow::Result<_> {
+        let parse_bytes = |path: &Path, data: &[u8], implicit: bool| -> anyhow::Result<_> {
+            if bald_macho_dylib::is_tbd(data) {
+                if implicit {
+                    return bald_macho_dylib::parse_tbd_implicit(path, data, arch_name, metadata_only)
                         .map_err(bald_error::Error::into_anyhow);
-                    }
-                    return bald_macho_tbd_cache::parse(
-                        input_context,
-                        path,
-                        data,
-                        arch_name,
-                        metadata_only,
-                    )
+                }
+                return bald_macho_tbd_cache::parse(input_context, path, data, arch_name, metadata_only)
                     .map_err(bald_error::Error::into_anyhow);
-                }
-                let name = path.display().to_string();
-                let dependencies = bald_macho_dylib_search::binary_dependencies(
-                    data,
-                    &name,
-                    target_cputype,
-                    target_subtype,
-                    platform,
-                    flat_namespace,
-                )?;
-                let mut dylib = bald_macho_dylib::parse_dylib_bytes(
-                    &name,
-                    data,
-                    target_cputype,
-                    target_subtype,
-                )
+            }
+            let name = path.display().to_string();
+            let dependencies = bald_macho_dylib_search::binary_dependencies(
+                data,
+                &name,
+                target_cputype,
+                target_subtype,
+                platform,
+                flat_namespace,
+            )?;
+            let mut dylib = bald_macho_dylib::parse_dylib_bytes(&name, data, target_cputype, target_subtype)
                 .map_err(bald_error::Error::into_anyhow)?;
-                dylib.reexported.extend(dependencies);
-                Ok(dylib)
+            dylib.reexported.extend(dependencies);
+            Ok(dylib)
+        };
+        let mut dylib = parse_bytes(path, data, false)?;
+        let directive_target = directives::Target { platform, min_os };
+        let moved = directives::apply(&mut dylib, directive_target);
+        let redirected = !moved.is_empty();
+        // Later documents describe separate libraries. They are neither
+        // the umbrella's own exports nor dependencies unless re-exported.
+        if let Some(first) = dylib.inlined.first() {
+            dylib.own_exports = first.exports.start;
+        }
+        let strong_own = if dylib.inlined.is_empty() {
+            FxHashSet::default()
+        } else {
+            strong_own_exports(&dylib, &dylib.weak_exports)
+        };
+        let mut dependency_paths = Vec::new();
+        // A public library the dylib re-exports is linked on its own
+        // (and so loses its own load command if nothing is used from
+        // it); a private one's exports are the dylib's, with its
+        // ordinal, regardless of where it was found.
+        let mut implicit: Vec<(MachoDylib, bool)> = moved.into_iter().map(|library| (library, true)).collect();
+        for inlined in std::mem::take(&mut dylib.inlined).into_iter().rev() {
+            if !inlined.reexported {
+                dylib.exports.drain(inlined.exports);
+                dylib.weak_exports.drain(inlined.weak_exports);
+            } else if !inlined.allowable_clients && public(&inlined.install_name) {
+                implicit.push((split_inlined(&mut dylib, inlined), true));
+            }
+        }
+        if !strong_own.is_empty() {
+            dylib.weak_exports.retain(|name| !strong_own.contains(name.as_slice()));
+        }
+        // Each re-exported install name, the index in `implicit` of
+        // the library re-exporting it (None: the input itself), and the
+        // index in `froms` of the file re-exporting it.
+        let mut queue: Vec<(String, Option<usize>, usize)> =
+            (dylib.reexported.drain(..)).map(|name| (name, None, 0)).collect();
+        // The loader classifies DylibKind from bytes, not file extensions.
+        // Text-stub promises stay required through binary intermediates.
+        let mut froms: Vec<(PathBuf, &[u8], bool)> = Vec::new();
+        if !queue.is_empty() {
+            froms.push((path.clone(), data, matches!(kind, DylibKind::Tbd)));
+        }
+        if !queue.is_empty() {
+            closed.store(false, Ordering::Relaxed);
+        }
+        let mut seen: FxHashSet<(PathBuf, Option<usize>)> = Default::default();
+        while let Some((install_name, owner, from)) = queue.pop() {
+            let replacement =
+                overrides.iter().rev().find(|(name, _)| name == &install_name).map(|(_, path)| path.clone());
+            let exists = |path: &Path| {
+                let found = bald_input_probe::exists(input_context.cache_recorder(), path);
+                if !found && let Some(missing) = missing {
+                    missing.lock().unwrap().push(path.to_owned());
+                }
+                found
             };
-            let mut dylib = parse_bytes(path, data, false)?;
-            let directive_target = directives::Target { platform, min_os };
-            let moved = directives::apply(&mut dylib, directive_target);
-            let redirected = !moved.is_empty();
-            // Later documents describe separate libraries. They are neither
-            // the umbrella's own exports nor dependencies unless re-exported.
-            if let Some(first) = dylib.inlined.first() {
-                dylib.own_exports = first.exports.start;
-            }
-            let strong_own = if dylib.inlined.is_empty() {
-                FxHashSet::default()
-            } else {
-                strong_own_exports(&dylib, &dylib.weak_exports)
-            };
-            let mut dependency_paths = Vec::new();
-            // A public library the dylib re-exports is linked on its own
-            // (and so loses its own load command if nothing is used from
-            // it); a private one's exports are the dylib's, with its
-            // ordinal, regardless of where it was found.
-            let mut implicit: Vec<(MachoDylib, bool)> =
-                moved.into_iter().map(|library| (library, true)).collect();
-            for inlined in std::mem::take(&mut dylib.inlined).into_iter().rev() {
-                if !inlined.reexported {
-                    dylib.exports.drain(inlined.exports);
-                    dylib.weak_exports.drain(inlined.weak_exports);
-                } else if !inlined.allowable_clients && public(&inlined.install_name) {
-                    implicit.push((split_inlined(&mut dylib, inlined), true));
+            let replacement = replacement.filter(|path| {
+                if path.is_file() && std::fs::File::open(path).is_ok() {
+                    return true;
                 }
-            }
-            if !strong_own.is_empty() {
-                dylib
-                    .weak_exports
-                    .retain(|name| !strong_own.contains(name.as_slice()));
-            }
-            // Each re-exported install name, the index in `implicit` of
-            // the library re-exporting it (None: the input itself), and the
-            // index in `froms` of the file re-exporting it.
-            let mut queue: Vec<(String, Option<usize>, usize)> = (dylib.reexported.drain(..))
-                .map(|name| (name, None, 0))
-                .collect();
-            // The loader classifies DylibKind from bytes, not file extensions.
-            // Text-stub promises stay required through binary intermediates.
-            let mut froms: Vec<(PathBuf, &[u8], bool)> = Vec::new();
-            if !queue.is_empty() {
-                froms.push((path.clone(), data, matches!(kind, DylibKind::Tbd)));
-            }
-            if !queue.is_empty() {
-                closed.store(false, Ordering::Relaxed);
-            }
-            let mut seen: FxHashSet<(PathBuf, Option<usize>)> = Default::default();
-            while let Some((install_name, owner, from)) = queue.pop() {
-                let replacement = overrides
-                    .iter()
-                    .rev()
-                    .find(|(name, _)| name == &install_name)
-                    .map(|(_, path)| path.clone());
-                let exists = |path: &Path| {
-                    let found = bald_input_probe::exists(input_context.cache_recorder(), path);
-                    if !found && let Some(missing) = missing {
-                        missing.lock().unwrap().push(path.to_owned());
-                    }
-                    found
-                };
-                let replacement = replacement.filter(|path| {
-                    if path.is_file() && std::fs::File::open(path).is_ok() { return true; }
-                    eprintln!("bald: warning: ignoring -dylib_file option {install_name}:{}: cannot open replacement", path.display());
-                    false
-                });
-                let explicit = replacement.is_some();
-                let Some(stub) = replacement
-                    .or_else(|| {
-                        let search = bald_macho_driver_paths::Search {
-                            missing,
-                            syslibroot,
-                            dylibs_first: true,
-                            no_defaults: no_default_search,
-                            print: false,
-                        };
-                        find_reexport_search(
-                            &install_name,
-                            library_paths,
-                            framework_paths,
-                            &search,
-                            exists,
-                        )
-                    })
-                    .or_else(|| tbd_for_install_name(syslibroot, &install_name, exists))
-                    .or_else(|| {
-                        let (from_path, from_data, _) = &froms[from];
-                        let from = (
-                            from_path.as_path(),
-                            *from_data,
-                            target_cputype,
-                            target_subtype,
-                        );
-                        find_reexport_fallback(
-                            syslibroot,
-                            &install_name,
-                            from,
-                            executable,
-                            runtime_paths,
-                            arch_name,
-                            exists,
-                        )
-                    })
-                else {
-                    bail!(
-                        "{}: unable to locate re-export with install name {install_name}",
-                        froms[from].0.display()
-                    );
-                };
-                let identity = std::fs::canonicalize(&stub).unwrap_or_else(|_| stub.clone());
-                if !seen.insert((identity, owner)) {
-                    continue;
-                }
-                let nested = mmap_input(input_context, &stub).and_then(|data| {
-                    Ok((
-                        parse_bytes(&stub, data, true)?,
-                        bald_macho_dylib::is_tbd(data),
-                        data,
-                    ))
-                });
-                let (mut nested, is_tbd, nested_data) = match nested {
-                    Ok(mut nested) => {
-                        let moved = directives::apply(&mut nested.0, directive_target);
-                        implicit.extend(moved.into_iter().map(|library| (library, true)));
-                        nested
-                    }
-                    Err(error) if explicit => {
-                        return Err(error).with_context(|| {
-                            format!("-dylib_file {install_name}:{}", stub.display())
-                        });
-                    }
-                    Err(error) if froms[from].2 => {
-                        return Err(error).with_context(|| {
-                            format!(
-                                "{}: loading re-export {install_name}",
-                                froms[from].0.display()
-                            )
-                        });
-                    }
-                    Err(_) => continue,
-                };
-                let reexported = std::mem::take(&mut nested.reexported);
-                if !reexported.is_empty() {
-                    let required = froms[from].2 || is_tbd;
-                    froms.push((stub.clone(), nested_data, required));
-                }
-                let nested_from = froms.len().saturating_sub(1);
-                if record_paths {
-                    dependency_paths.push(stub);
-                }
-                let owner = if public(&nested.install_name) && nested.allowable_clients.is_empty() {
-                    nested.own_exports = nested.exports.len();
-                    if let Some(index) = implicit
-                        .iter()
-                        .position(|(lib, _)| lib.install_name == nested.install_name)
-                    {
-                        bald_macho_dylib_merge::merge(&mut implicit[index].0, nested);
-                        Some(index)
-                    } else {
-                        implicit.push((nested, is_tbd));
-                        Some(implicit.len() - 1)
-                    }
-                } else {
-                    let into = match owner {
-                        Some(index) => &mut implicit[index].0,
-                        None => &mut dylib,
-                    };
-                    let strong = strong_own_exports(into, &nested.weak_exports);
-                    nested
-                        .weak_exports
-                        .retain(|name| !strong.contains(name.as_slice()));
-                    let strong = strong_own_exports(into, &nested.thread_local_exports);
-                    nested
-                        .thread_local_exports
-                        .retain(|name| !strong.contains(name));
-                    into.thread_local_exports
-                        .append(&mut nested.thread_local_exports);
-                    into.exports.append(&mut nested.exports);
-                    into.weak_exports.append(&mut nested.weak_exports);
-                    owner
-                };
-                queue.extend(
-                    reexported
-                        .into_iter()
-                        .map(|name| (name, owner, nested_from)),
+                eprintln!(
+                    "bald: warning: ignoring -dylib_file option {install_name}:{}: cannot open replacement",
+                    path.display()
                 );
+                false
+            });
+            let explicit = replacement.is_some();
+            let Some(stub) = replacement
+                .or_else(|| {
+                    let search = bald_macho_driver_paths::Search {
+                        missing,
+                        syslibroot,
+                        dylibs_first: true,
+                        no_defaults: no_default_search,
+                        print: false,
+                    };
+                    find_reexport_search(&install_name, library_paths, framework_paths, &search, exists)
+                })
+                .or_else(|| tbd_for_install_name(syslibroot, &install_name, exists))
+                .or_else(|| {
+                    let (from_path, from_data, _) = &froms[from];
+                    let from = (from_path.as_path(), *from_data, target_cputype, target_subtype);
+                    find_reexport_fallback(
+                        syslibroot,
+                        &install_name,
+                        from,
+                        executable,
+                        runtime_paths,
+                        arch_name,
+                        exists,
+                    )
+                })
+            else {
+                bail!("{}: unable to locate re-export with install name {install_name}", froms[from].0.display());
+            };
+            let identity = std::fs::canonicalize(&stub).unwrap_or_else(|_| stub.clone());
+            if !seen.insert((identity, owner)) {
+                continue;
             }
-            Ok((dylib, implicit, dependency_paths, redirected))
-        });
+            let nested = mmap_input(input_context, &stub)
+                .and_then(|data| Ok((parse_bytes(&stub, data, true)?, bald_macho_dylib::is_tbd(data), data)));
+            let (mut nested, is_tbd, nested_data) = match nested {
+                Ok(mut nested) => {
+                    let moved = directives::apply(&mut nested.0, directive_target);
+                    implicit.extend(moved.into_iter().map(|library| (library, true)));
+                    nested
+                }
+                Err(error) if explicit => {
+                    return Err(error).with_context(|| format!("-dylib_file {install_name}:{}", stub.display()));
+                }
+                Err(error) if froms[from].2 => {
+                    return Err(error)
+                        .with_context(|| format!("{}: loading re-export {install_name}", froms[from].0.display()));
+                }
+                Err(_) => continue,
+            };
+            let reexported = std::mem::take(&mut nested.reexported);
+            if !reexported.is_empty() {
+                let required = froms[from].2 || is_tbd;
+                froms.push((stub.clone(), nested_data, required));
+            }
+            let nested_from = froms.len().saturating_sub(1);
+            if record_paths {
+                dependency_paths.push(stub);
+            }
+            let owner = if public(&nested.install_name) && nested.allowable_clients.is_empty() {
+                nested.own_exports = nested.exports.len();
+                if let Some(index) = implicit.iter().position(|(lib, _)| lib.install_name == nested.install_name) {
+                    bald_macho_dylib_merge::merge(&mut implicit[index].0, nested);
+                    Some(index)
+                } else {
+                    implicit.push((nested, is_tbd));
+                    Some(implicit.len() - 1)
+                }
+            } else {
+                let into = match owner {
+                    Some(index) => &mut implicit[index].0,
+                    None => &mut dylib,
+                };
+                let strong = strong_own_exports(into, &nested.weak_exports);
+                nested.weak_exports.retain(|name| !strong.contains(name.as_slice()));
+                let strong = strong_own_exports(into, &nested.thread_local_exports);
+                nested.thread_local_exports.retain(|name| !strong.contains(name));
+                into.thread_local_exports.append(&mut nested.thread_local_exports);
+                into.exports.append(&mut nested.exports);
+                into.weak_exports.append(&mut nested.weak_exports);
+                owner
+            };
+            queue.extend(reexported.into_iter().map(|name| (name, owner, nested_from)));
+        }
+        Ok((dylib, implicit, dependency_paths, redirected))
+    });
     let mut result = ParsedDylibs {
         dylibs: Vec::with_capacity(inputs.len()),
         dependency_paths: Vec::new(),
@@ -378,9 +314,7 @@ fn parse_uncached(request: DylibRequest<'_, '_>, closed: &AtomicBool) -> Result<
         redirected_inputs: Vec::new(),
     };
     let mut implicit = Vec::new();
-    for (parent, (dylib, libraries, paths, redirected)) in
-        par_collect_ok(pending)?.into_iter().enumerate()
-    {
+    for (parent, (dylib, libraries, paths, redirected)) in par_collect_ok(pending)?.into_iter().enumerate() {
         if redirected {
             result.redirected_inputs.push(parent);
         }
@@ -390,15 +324,9 @@ fn parse_uncached(request: DylibRequest<'_, '_>, closed: &AtomicBool) -> Result<
     }
     // As ld64 orders them: after the inputs, by install name, each once.
     implicit.sort_by(|((left, _), _), ((right, _), _)| left.install_name.cmp(&right.install_name));
-    let mut is_stub: Vec<bool> = (inputs.iter())
-        .map(|(_, kind, _, _)| matches!(kind, DylibKind::Tbd))
-        .collect();
+    let mut is_stub: Vec<bool> = (inputs.iter()).map(|(_, kind, _, _)| matches!(kind, DylibKind::Tbd)).collect();
     for ((library, tbd), parent) in implicit {
-        if let Some(existing) = result
-            .dylibs
-            .iter_mut()
-            .find(|dylib| dylib.install_name == library.install_name)
-        {
+        if let Some(existing) = result.dylibs.iter_mut().find(|dylib| dylib.install_name == library.install_name) {
             bald_macho_dylib_merge::merge(existing, library);
         } else {
             result.dylibs.push(library);
@@ -407,13 +335,7 @@ fn parse_uncached(request: DylibRequest<'_, '_>, closed: &AtomicBool) -> Result<
         }
     }
     if !metadata_only {
-        keep_imported_exports(
-            &mut result.dylibs,
-            &is_stub,
-            (objects, roots),
-            resolve_stub_imports,
-            export_patterns,
-        );
+        keep_imported_exports(&mut result.dylibs, &is_stub, (objects, roots), resolve_stub_imports, export_patterns);
     }
     Ok(result)
 }
@@ -425,12 +347,7 @@ fn split_inlined(stub: &mut MachoDylib, inlined: bald_macho_dylib::Inlined) -> M
         app_extension_unsafe: stub.app_extension_unsafe,
         warnings: Vec::new(),
         dead_strippable: false,
-        thread_local_exports: stub
-            .thread_local_exports
-            .iter()
-            .filter(|name| exports.contains(name))
-            .cloned()
-            .collect(),
+        thread_local_exports: stub.thread_local_exports.iter().filter(|name| exports.contains(name)).cloned().collect(),
         install_name: inlined.install_name,
         own_exports: exports.len(),
         exports,
@@ -487,9 +404,7 @@ fn keep_imported_exports(
     }
     let marks: Vec<AtomicU8> = (0..distinct).map(|_| AtomicU8::new(0)).collect();
     let find = |name: &[u8], hash: u64| {
-        table
-            .find(hash, |&(_, d, e)| dylibs[d].exports[e] == name)
-            .map(|&(_, d, e)| ids[d][e] as usize)
+        table.find(hash, |&(_, d, e)| dylibs[d].exports[e] == name).map(|&(_, d, e)| ids[d][e] as usize)
     };
     let objc_stubs = AtomicBool::new(false);
     objects.par_iter().for_each(|object| {
@@ -530,12 +445,7 @@ fn keep_imported_exports(
     }
     // Selector stubs call the dispatcher itself, which no object names.
     let dispatcher = (objc_stubs.load(Ordering::Relaxed))
-        .then(|| {
-            find(
-                b"_objc_msgSend",
-                bald_name_table::hash_bytes(b"_objc_msgSend"),
-            )
-        })
+        .then(|| find(b"_objc_msgSend", bald_name_table::hash_bytes(b"_objc_msgSend")))
         .flatten();
     let keep: Vec<bool> = (marks.iter().enumerate())
         .map(|(id, mark)| Some(id) == dispatcher || mark.load(Ordering::Relaxed) == IMPORTED)
@@ -545,9 +455,7 @@ fn keep_imported_exports(
             continue;
         }
         let own = dylib.own_exports;
-        dylib.own_exports = (row[..own.min(row.len())].iter())
-            .filter(|&&id| keep[id as usize])
-            .count();
+        dylib.own_exports = (row[..own.min(row.len())].iter()).filter(|&&id| keep[id as usize]).count();
         let mut position = 0;
         dylib.exports.retain(|_| {
             position += 1;
@@ -561,19 +469,9 @@ pub fn strong_own_exports(dylib: &MachoDylib, candidates: &[Vec<u8>]) -> FxHashS
     if candidates.is_empty() {
         return FxHashSet::default();
     }
-    let own = dylib
-        .inlined
-        .first()
-        .map_or(dylib.own_exports, |lib| lib.exports.start)
-        .min(dylib.exports.len());
-    let weak_end = dylib
-        .inlined
-        .first()
-        .map_or(dylib.weak_exports.len(), |lib| lib.weak_exports.start);
-    let weak: FxHashSet<&[u8]> = dylib.weak_exports[..weak_end]
-        .iter()
-        .map(Vec::as_slice)
-        .collect();
+    let own = dylib.inlined.first().map_or(dylib.own_exports, |lib| lib.exports.start).min(dylib.exports.len());
+    let weak_end = dylib.inlined.first().map_or(dylib.weak_exports.len(), |lib| lib.weak_exports.start);
+    let weak: FxHashSet<&[u8]> = dylib.weak_exports[..weak_end].iter().map(Vec::as_slice).collect();
     let candidates: FxHashSet<&[u8]> = candidates.iter().map(Vec::as_slice).collect();
     dylib.exports[..own]
         .iter()
@@ -632,11 +530,7 @@ mod tests {
     /// binary dylib's are left alone.
     #[test]
     fn repeated_names_and_binary_dylibs() {
-        let mut dylibs = vec![
-            stub(&[b"_a", b"_b", b"_a"]),
-            stub(&[b"_b", b"_c"]),
-            stub(&[b"_d"]),
-        ];
+        let mut dylibs = vec![stub(&[b"_a", b"_b", b"_a"]), stub(&[b"_b", b"_c"]), stub(&[b"_d"])];
         keep_imported_exports(&mut dylibs, &[true, true, false], (&[], &[]), false, &[]);
         assert!(dylibs[0].exports.is_empty());
         assert!(dylibs[1].exports.is_empty());

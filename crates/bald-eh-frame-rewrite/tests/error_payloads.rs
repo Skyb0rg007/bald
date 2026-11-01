@@ -7,18 +7,12 @@ fn missing_fields_and_invalid_instructions_keep_their_original_error_payloads() 
         Ok(_) => panic!("truncated CIE accepted"),
     };
     assert_eq!(missing.to_string(), "eh_frame: truncated CIE");
-    assert_eq!(
-        missing.downcast_ref::<&str>(),
-        Some(&"eh_frame: truncated CIE")
-    );
+    assert_eq!(missing.downcast_ref::<&str>(), Some(&"eh_frame: truncated CIE"));
     assert_eq!(missing.chain().count(), 1);
     assert!(missing.source().is_none());
 
     let truncated = cfi::locations(&[1], 0, 8).unwrap_err();
-    assert_eq!(
-        truncated.downcast_ref::<&str>(),
-        Some(&"eh_frame: truncated CFI instruction")
-    );
+    assert_eq!(truncated.downcast_ref::<&str>(), Some(&"eh_frame: truncated CFI instruction"));
     assert_eq!(truncated.chain().count(), 1);
 
     let unknown = cfi::locations(&[0x1f], 0, 8).unwrap_err();

@@ -187,20 +187,11 @@ pub struct Tree<'a> {
 
 impl<'a> Tree<'a> {
     pub fn new(input: &'a [u8]) -> Tree<'a> {
-        Tree {
-            input,
-            nodes: Vec::new(),
-        }
+        Tree { input, nodes: Vec::new() }
     }
 
     pub fn add(&mut self, kind: Kind, left: Option<Id>, right: Option<Id>) -> Id {
-        self.push(Node {
-            kind,
-            left,
-            right,
-            num: 0,
-            text: Text::None,
-        })
+        self.push(Node { kind, left, right, num: 0, text: Text::None })
     }
 
     pub fn name_from(&mut self, start: usize, len: usize) -> Id {
@@ -214,23 +205,11 @@ impl<'a> Tree<'a> {
     }
 
     pub fn static_name(&mut self, kind: Kind, text: &'static str) -> Id {
-        self.push(Node {
-            kind,
-            left: None,
-            right: None,
-            num: 0,
-            text: Text::Static(text),
-        })
+        self.push(Node { kind, left: None, right: None, num: 0, text: Text::Static(text) })
     }
 
     pub fn numbered(&mut self, kind: Kind, left: Option<Id>, num: i64) -> Id {
-        self.push(Node {
-            kind,
-            left,
-            right: None,
-            num,
-            text: Text::None,
-        })
+        self.push(Node { kind, left, right: None, num, text: Text::None })
     }
 
     pub fn list(&mut self, kind: Kind, items: Vec<Id>) -> Id {
@@ -327,10 +306,7 @@ pub const BFLOAT16: i64 = 35;
 /// The operator spelled by its two-byte ABI code.
 pub fn operator(code: &[u8]) -> Option<i64> {
     let bytes: [u8; 2] = code.try_into().ok()?;
-    OPERATOR_RECORDS
-        .binary_search_by_key(&u16::from_be_bytes(bytes), |row| row.0)
-        .ok()
-        .map(|index| index as i64)
+    OPERATOR_RECORDS.binary_search_by_key(&u16::from_be_bytes(bytes), |row| row.0).ok().map(|index| index as i64)
 }
 
 /// (ABI code, printed name, operand count) of operator `index`.

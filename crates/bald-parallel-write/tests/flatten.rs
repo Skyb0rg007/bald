@@ -3,11 +3,9 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 
 #[test]
 fn empty_inputs_and_nonempty_zero_sized_values_keep_their_semantics() {
-    for parts in [
-        Vec::<Vec<u32>>::new(),
-        vec![Vec::new(), Vec::new()],
-        vec![Vec::with_capacity(8), Vec::with_capacity(16)],
-    ] {
+    for parts in
+        [Vec::<Vec<u32>>::new(), vec![Vec::new(), Vec::new()], vec![Vec::with_capacity(8), Vec::with_capacity(16)]]
+    {
         let flattened = par_flatten(parts);
         assert!(flattened.is_empty());
         assert_eq!(flattened.capacity(), 0);

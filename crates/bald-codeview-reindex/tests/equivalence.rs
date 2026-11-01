@@ -34,10 +34,8 @@ fn replay_matches_original_through_permutations_growth_and_shrinkage() {
                 }
             }
             let map = Map::embedded(indices);
-            let mut previous = [
-                (0..count).map(|i| FIRST + i as u32).collect(),
-                (0..count).map(|i| FIRST + i as u32).collect(),
-            ];
+            let mut previous =
+                [(0..count).map(|i| FIRST + i as u32).collect(), (0..count).map(|i| FIRST + i as u32).collect()];
             for (edit, added) in [0, 5, 35, 1, 0].into_iter().enumerate() {
                 let mut raw = 4u32.to_le_bytes().to_vec();
                 for space in 0..2 {
@@ -49,21 +47,15 @@ fn replay_matches_original_through_permutations_growth_and_shrinkage() {
                         raw.extend_from_slice(&record(space, i));
                     }
                 }
-                let actual =
-                    replay(&raw, &baseline, &map, &old, &previous, [start; 2], [end; 2]).unwrap();
-                let expected =
-                    reference::replay(&raw, &baseline, &map, &old, &previous, [start; 2], [end; 2])
-                        .unwrap();
+                let actual = replay(&raw, &baseline, &map, &old, &previous, [start; 2], [end; 2]).unwrap();
+                let expected = reference::replay(&raw, &baseline, &map, &old, &previous, [start; 2], [end; 2]).unwrap();
                 assert_eq!(actual.mapping, expected.mapping);
                 assert_eq!(actual.after, expected.after);
                 assert_eq!(actual.local.records, expected.local.records);
                 assert_eq!(actual.local.id_start, expected.local.id_start);
                 for space in 0..2 {
                     assert_eq!(actual.records[space].bytes, expected.records[space].bytes);
-                    assert_eq!(
-                        actual.records[space].offsets,
-                        expected.records[space].offsets
-                    );
+                    assert_eq!(actual.records[space].offsets, expected.records[space].offsets);
                 }
                 previous = actual.mapping;
                 old = actual.records;

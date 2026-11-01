@@ -37,12 +37,8 @@ fn gnu_and_invalid_quoting_forms_still_fail() {
         ("ld.lld", vec!["--rsp-quoting"]),
     ] {
         assert!(
-            parse_with_diagnostics_and_program(
-                &Diagnostics::default(),
-                argv.into_iter(),
-                Some(OsStr::new(program))
-            )
-            .is_err()
+            parse_with_diagnostics_and_program(&Diagnostics::default(), argv.into_iter(), Some(OsStr::new(program)))
+                .is_err()
         );
     }
 }

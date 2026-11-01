@@ -37,8 +37,7 @@ pub fn header(
         characteristics: 0,
     };
     let i386 = machine == bald_coff_types::IMAGE_FILE_MACHINE_I386;
-    if pe_args.lld_link || ld_lld || !(i386 || machine == bald_coff_types::IMAGE_FILE_MACHINE_AMD64)
-    {
+    if pe_args.lld_link || ld_lld || !(i386 || machine == bald_coff_types::IMAGE_FILE_MACHINE_AMD64) {
         return header;
     }
     let unset = |bit: u8| pe_args.gnu_explicit & bit == 0;
@@ -51,16 +50,8 @@ pub fn header(
     set(&mut header.os_version.1, OS_MINOR, 0);
     set(&mut header.image_version.0, IMAGE_MAJOR, u16::from(i386));
     set(&mut header.image_version.1, IMAGE_MINOR, 0);
-    set(
-        &mut header.subsystem_version.0,
-        SUBSYSTEM_MAJOR,
-        if i386 { 4 } else { 5 },
-    );
-    set(
-        &mut header.subsystem_version.1,
-        SUBSYSTEM_MINOR,
-        if i386 { 0 } else { 2 },
-    );
+    set(&mut header.subsystem_version.0, SUBSYSTEM_MAJOR, if i386 { 4 } else { 5 });
+    set(&mut header.subsystem_version.1, SUBSYSTEM_MINOR, if i386 { 0 } else { 2 });
     if unset(STACK_RESERVE) {
         header.stack_reserve = 0x20_0000;
     }
@@ -85,8 +76,7 @@ pub fn has_debug_sections(objects: &[bald_coff::CoffObject<'_>]) -> bool {
                 && if name.starts_with(b".debug") {
                     object.is_kept_dwarf(index)
                 } else {
-                    (name.starts_with(b".zdebug") || name.starts_with(b".stab"))
-                        && !object.is_droppable_section(index)
+                    (name.starts_with(b".zdebug") || name.starts_with(b".stab")) && !object.is_droppable_section(index)
                 }
         })
     })

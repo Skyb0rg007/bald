@@ -18,12 +18,7 @@ fn encode(digest: [u8; 16], rows: &[(u128, u64, u32, u64)]) -> Vec<u8> {
     }
     bytes
 }
-pub fn cold(
-    inputs: &Inputs<'_, '_>,
-    digest: [u8; 16],
-    needed: &BTreeSet<u128>,
-    oi: usize,
-) -> Option<Vec<u8>> {
+pub fn cold(inputs: &Inputs<'_, '_>, digest: [u8; 16], needed: &BTreeSet<u128>, oi: usize) -> Option<Vec<u8>> {
     let mut rows = Vec::new();
     if !needed.is_empty() {
         let object = &inputs.objects[oi];
@@ -67,23 +62,12 @@ pub fn update(
             continue;
         }
         let output = state.outputs.get(section.out as usize)?;
-        rows.push((
-            key,
-            output.rva.checked_add(section.off)?,
-            section.out,
-            section.len,
-        ));
+        rows.push((key, output.rva.checked_add(section.off)?, section.out, section.len));
     }
     if rows.len() != needed.len() {
         return None;
     }
-    tree.set(
-        oi as u128,
-        Some(&encode(
-            bald_pe_write_plan::coff_content_digest(object),
-            &rows,
-        )),
-    )?;
+    tree.set(oi as u128, Some(&encode(bald_pe_write_plan::coff_content_digest(object), &rows)))?;
     Some(())
 }
 pub fn resolve(
@@ -96,23 +80,15 @@ pub fn resolve(
 ) -> Option<Resolved> {
     let bytes = tree.get(u128::from(owner))??;
     let mut c = Cursor::new(&bytes);
-    let expected = objects
-        .iter()
-        .find(|(oi, _)| *oi == owner as usize)
-        .map_or_else(
-            || state.objects.get(owner as usize).map(|o| o.digest),
-            |(_, o)| Some(bald_pe_write_plan::coff_content_digest(o)),
-        )?;
+    let expected = objects.iter().find(|(oi, _)| *oi == owner as usize).map_or_else(
+        || state.objects.get(owner as usize).map(|o| o.digest),
+        |(_, o)| Some(bald_pe_write_plan::coff_content_digest(o)),
+    )?;
     if c.array::<16>()? != expected {
         return None;
     }
     let rows = c.list(36, |c| {
-        Some((
-            u128::from_le_bytes(c.array::<16>()?),
-            c.word()?,
-            u32::from_le_bytes(c.array::<4>()?),
-            c.word()?,
-        ))
+        Some((u128::from_le_bytes(c.array::<16>()?), c.word()?, u32::from_le_bytes(c.array::<4>()?), c.word()?))
     })?;
     if !c.is_done() {
         return None;

@@ -20,17 +20,11 @@ impl LldPattern {
                 kind = 2;
             }
         }
-        let pattern = if quoted {
-            Pattern::exact_bytes(bytes)
-        } else {
-            Pattern::parse_section_bytes(bytes, true)?
-        };
+        let pattern = if quoted { Pattern::exact_bytes(bytes) } else { Pattern::parse_section_bytes(bytes, true)? };
         Ok(Self { pattern, kind })
     }
     pub fn named(&self) -> Option<&[u8]> {
-        (self.kind == 0)
-            .then(|| self.pattern.exact_name())
-            .flatten()
+        (self.kind == 0).then(|| self.pattern.exact_name()).flatten()
     }
     pub fn rename_named(&mut self, bytes: &[u8]) {
         if self.named().is_some() {

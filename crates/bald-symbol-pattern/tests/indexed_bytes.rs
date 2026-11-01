@@ -2,9 +2,7 @@ use bald_symbol_pattern::bytes::{BytePattern, PatternSet};
 
 #[test]
 fn indexed_exact_and_glob_lists_keep_byte_identity_and_empty_list_semantics() {
-    let mut patterns: Vec<_> = (0..1000)
-        .map(|i| BytePattern::from(format!("_symbol_{i}")))
-        .collect();
+    let mut patterns: Vec<_> = (0..1000).map(|i| BytePattern::from(format!("_symbol_{i}"))).collect();
     patterns.extend([
         BytePattern::new(b"_raw\xff".to_vec()),
         BytePattern::from("_prefix*"),

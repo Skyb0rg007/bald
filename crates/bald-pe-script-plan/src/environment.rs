@@ -1,10 +1,7 @@
 use anyhow::{Context, Result};
 use rustc_hash::FxHashMap;
 pub fn align(value: u64, alignment: u64) -> Result<u64> {
-    value
-        .checked_add(alignment - 1)
-        .map(|v| v & !(alignment - 1))
-        .context("PE script alignment overflow")
+    value.checked_add(alignment - 1).map(|v| v & !(alignment - 1)).context("PE script alignment overflow")
 }
 pub struct Environment<'a> {
     pub dot: u64,

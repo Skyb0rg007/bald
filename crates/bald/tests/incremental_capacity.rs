@@ -34,11 +34,7 @@ fn broad_local_data(unwind: bool) {
         "entry",
         &format!(
             ".text\n.globl entry\nentry: {}\n.section .note.GNU-stack,\"\",@progbits\n",
-            if unwind {
-                ".cfi_startproc\nret\n.cfi_endproc"
-            } else {
-                "ret"
-            }
+            if unwind { ".cfi_startproc\nret\n.cfi_endproc" } else { "ret" }
         ),
     );
     for (name, value) in [("base", 1), ("body", 2), ("next", 3)] {
@@ -60,35 +56,22 @@ fn broad_local_data(unwind: bool) {
         }
         let log = link(dir, false, &["entry.o", "@inputs.rsp"]);
         if variant == "body" {
-            let reason = if unwind {
-                "remaining patch segment capacity"
-            } else {
-                "no unwind tables for re-placement"
-            };
+            let reason = if unwind { "remaining patch segment capacity" } else { "no unwind tables for re-placement" };
             assert!(log.contains(reason), "{log}");
             if !unwind {
                 assert!(!log.contains("replace-prove:"), "{log}");
             }
-            assert!(
-                !log.contains("replace-inputs:") && !log.contains("replace-scan:"),
-                "{log}"
-            );
+            assert!(!log.contains("replace-inputs:") && !log.contains("replace-scan:"), "{log}");
         }
     }
     link(dir, true, &["entry.o", "@inputs.rsp"]);
-    assert_eq!(
-        std::fs::read(dir.join("out")).unwrap(),
-        std::fs::read(dir.join("fresh")).unwrap()
-    );
+    assert_eq!(std::fs::read(dir.join("out")).unwrap(), std::fs::read(dir.join("fresh")).unwrap());
     assert!(link(dir, false, &["entry.o", "@inputs.rsp"]).contains("null-link"));
     std::fs::copy(dir.join("next.o"), dir.join(&inputs[0])).unwrap();
     let log = link(dir, false, &["entry.o", "@inputs.rsp"]);
     assert!(log.contains("patch-link"), "{log}");
     link(dir, true, &["entry.o", "@inputs.rsp"]);
-    assert_eq!(
-        std::fs::read(dir.join("out")).unwrap(),
-        std::fs::read(dir.join("fresh")).unwrap()
-    );
+    assert_eq!(std::fs::read(dir.join("out")).unwrap(), std::fs::read(dir.join("fresh")).unwrap());
 }
 
 #[test]
@@ -110,22 +93,10 @@ fn localized_resize_without_unwind_tables(unwind: bool) {
         "entry",
         &format!(
             ".text\n.globl entry\nentry: {}\n.section .note.GNU-stack,\"\",@progbits\n",
-            if unwind {
-                ".cfi_startproc\nret\n.cfi_endproc"
-            } else {
-                "ret"
-            }
+            if unwind { ".cfi_startproc\nret\n.cfi_endproc" } else { "ret" }
         ),
     );
-    let inputs = [
-        "entry.o",
-        "input.o",
-        if unwind {
-            "--no-eh-frame-hdr"
-        } else {
-            "--eh-frame-hdr"
-        },
-    ];
+    let inputs = ["entry.o", "input.o", if unwind { "--no-eh-frame-hdr" } else { "--eh-frame-hdr" }];
     for (size, value) in [(4096, 1), (4112, 2), (4112, 3)] {
         compile_asm(
             dir,
@@ -145,10 +116,7 @@ fn localized_resize_without_unwind_tables(unwind: bool) {
             assert!(log.contains("patch-link"), "{log}");
         }
         link(dir, true, &inputs);
-        assert_eq!(
-            std::fs::read(dir.join("out")).unwrap(),
-            std::fs::read(dir.join("fresh")).unwrap()
-        );
+        assert_eq!(std::fs::read(dir.join("out")).unwrap(), std::fs::read(dir.join("fresh")).unwrap());
         assert!(link(dir, false, &inputs).contains("null-link"));
     }
 }
@@ -192,14 +160,8 @@ fn localized_resize_without_unwind_declines_before_binding_scan() {
     assert!(!log.contains("replace-scan:"), "{log}");
     assert!(!log.contains("replace-plan:"), "{log}");
     link(dir, true, &["entry.o", "input.o"]);
-    assert_eq!(
-        std::fs::read(dir.join("out")).unwrap(),
-        std::fs::read(dir.join("fresh")).unwrap()
-    );
-    assert_eq!(
-        Command::new(dir.join("out")).status().unwrap().code(),
-        Some(2)
-    );
+    assert_eq!(std::fs::read(dir.join("out")).unwrap(), std::fs::read(dir.join("fresh")).unwrap());
+    assert_eq!(Command::new(dir.join("out")).status().unwrap().code(), Some(2));
 }
 
 #[test]
@@ -224,32 +186,18 @@ fn an_unselected_rlib_definition_can_change_without_unwind_tables() {
             dir,
             "x86_64-linux-gnu",
             "unused",
-            &format!(
-                ".text\n.globl unused\nunused: ret\n{extra}.section .note.GNU-stack,\"\",@progbits\n"
-            ),
+            &format!(".text\n.globl unused\nunused: ret\n{extra}.section .note.GNU-stack,\"\",@progbits\n"),
         );
-        checked(Command::new("llvm-ar").current_dir(dir).args([
-            "rcs",
-            "input.rlib",
-            "f.o",
-            "unused.o",
-            "lib.rmeta",
-        ]));
+        checked(Command::new("llvm-ar").current_dir(dir).args(["rcs", "input.rlib", "f.o", "unused.o", "lib.rmeta"]));
         let log = link(dir, false, &["entry.o", "input.rlib"]);
         if !extra.is_empty() {
             assert!(log.contains("null-link"), "{log}");
         }
     }
     link(dir, true, &["entry.o", "input.rlib"]);
-    assert_eq!(
-        std::fs::read(dir.join("out")).unwrap(),
-        std::fs::read(dir.join("fresh")).unwrap()
-    );
+    assert_eq!(std::fs::read(dir.join("out")).unwrap(), std::fs::read(dir.join("fresh")).unwrap());
     for output in ["out", "fresh"] {
-        assert_eq!(
-            Command::new(dir.join(output)).status().unwrap().code(),
-            Some(7)
-        );
+        assert_eq!(Command::new(dir.join(output)).status().unwrap().code(), Some(7));
     }
 }
 
@@ -263,10 +211,7 @@ fn pinned_data_larger_than_patch_capacity_still_replaces_in_place() {
         "entry",
         ".text\n.globl entry\nentry: .cfi_startproc\nmovzbl payload(%rip),%edi\nmov $60,%eax\nsyscall\n.cfi_endproc\n.section .note.GNU-stack,\"\",@progbits\n",
     );
-    for (name, value, alias) in [
-        ("base", 1, ""),
-        ("body", 2, ".globl alias\n.set alias,payload\n"),
-    ] {
+    for (name, value, alias) in [("base", 1, ""), ("body", 2, ".globl alias\n.set alias,payload\n")] {
         compile_asm(
             dir,
             "x86_64-linux-gnu",
@@ -283,9 +228,6 @@ fn pinned_data_larger_than_patch_capacity_still_replaces_in_place() {
     assert!(log.contains("replace-link"), "{log}");
     link(dir, true, &["entry.o", "input.o"]);
     for output in ["out", "fresh"] {
-        assert_eq!(
-            Command::new(dir.join(output)).status().unwrap().code(),
-            Some(2)
-        );
+        assert_eq!(Command::new(dir.join(output)).status().unwrap().code(), Some(2));
     }
 }

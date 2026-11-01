@@ -12,12 +12,7 @@ mod tests;
 
 pub type QueryNames<'link> = HashTable<(&'link [u8], u64)>;
 
-pub fn collect<'link, T, R>(
-    files: &[T],
-    lazy: &LazyTable,
-    keys: &NameHashKeys,
-    rename: &R,
-) -> QueryNames<'link>
+pub fn collect<'link, T, R>(files: &[T], lazy: &LazyTable, keys: &NameHashKeys, rename: &R) -> QueryNames<'link>
 where
     T: ExtractionInput<'link>,
     R: Fn(&[u8]) -> Option<&'link [u8]>,
@@ -40,10 +35,7 @@ where
     for index in 0..files.len() {
         let rank = order.read(index).group_pass().0;
         let archive = order.archive_start(index);
-        if first
-            .insert(rank, archive)
-            .is_some_and(|prior| prior != archive)
-        {
+        if first.insert(rank, archive).is_some_and(|prior| prior != archive) {
             repeated.insert(rank);
         }
     }
@@ -72,21 +64,15 @@ where
             }
             let resolve = |mut reached: Vec<usize>, &(hash, confirm, len): &(u64, u64, usize)| {
                 if let Some(entry) = lazy.entry(hash, confirm, len) {
-                    lazy.for_each_provider(entry, |provider| {
-                        reached.push(order.archive_start(provider))
-                    });
+                    lazy.for_each_provider(entry, |provider| reached.push(order.archive_start(provider)));
                 }
                 reached
             };
             let reached = if lookups.len() >= 4096 && rayon::current_num_threads() > 1 {
-                lookups
-                    .par_iter()
-                    .with_min_len(1024)
-                    .fold(Vec::new, resolve)
-                    .reduce(Vec::new, |mut a, mut b| {
-                        a.append(&mut b);
-                        a
-                    })
+                lookups.par_iter().with_min_len(1024).fold(Vec::new, resolve).reduce(Vec::new, |mut a, mut b| {
+                    a.append(&mut b);
+                    a
+                })
             } else {
                 lookups.iter().fold(Vec::new(), resolve)
             };
@@ -97,33 +83,18 @@ where
         return finish(queries, wrapped);
     }
     while let Some(index) = pending.pop() {
-        discover(
-            files[index].extraction_view(),
-            keys,
-            rename,
-            &mut queries,
-            &mut wrapped,
-            |hash, confirm, len| {
-                if let Some(entry) = lazy.entry(hash, confirm, len) {
-                    lazy.for_each_provider(entry, |provider| {
-                        queue_archive(
-                            lazy,
-                            &mut queued,
-                            &mut pending,
-                            order.archive_start(provider),
-                        );
-                    });
-                }
-            },
-        );
+        discover(files[index].extraction_view(), keys, rename, &mut queries, &mut wrapped, |hash, confirm, len| {
+            if let Some(entry) = lazy.entry(hash, confirm, len) {
+                lazy.for_each_provider(entry, |provider| {
+                    queue_archive(lazy, &mut queued, &mut pending, order.archive_start(provider));
+                });
+            }
+        });
     }
     finish(queries, wrapped)
 }
 
-fn finish<'link>(
-    mut queries: QueryNames<'link>,
-    wrapped: Vec<(&'link [u8], u64)>,
-) -> QueryNames<'link> {
+fn finish<'link>(mut queries: QueryNames<'link>, wrapped: Vec<(&'link [u8], u64)>) -> QueryNames<'link> {
     // Keep traversal's visited names separate from renamed tracking names:
     // a renamed spelling may itself be wrapped by another input reference.
     for (name, confirm) in wrapped {
@@ -143,11 +114,8 @@ fn references<'link>(
         ExtractionView::Object(object) => {
             let metadata = object.gsym_meta_all();
             for (index, symbol) in object.symbols[object.first_global..].iter().enumerate() {
-                if symbol.is_common()
-                    || (symbol.is_undef() && symbol.binding() != bald_elf_types::STB_WEAK)
-                {
-                    let (name, _, _) =
-                        object.sym_name_hashed2_at(keys, object.first_global + index);
+                if symbol.is_common() || (symbol.is_undef() && symbol.binding() != bald_elf_types::STB_WEAK) {
+                    let (name, _, _) = object.sym_name_hashed2_at(keys, object.first_global + index);
                     add(name, metadata.get(index));
                 }
             }
@@ -196,11 +164,7 @@ fn discover<'link, R: Fn(&[u8]) -> Option<&'link [u8]>>(
         }
         queries.insert_unique(confirm, (name, confirm), |&(_, hash)| hash);
         // Both spellings are needed for conservative COMMON and --wrap closure.
-        add(
-            meta.map_or_else(|| name_bytes_hash(name), |meta| meta.h),
-            confirm,
-            name.len(),
-        );
+        add(meta.map_or_else(|| name_bytes_hash(name), |meta| meta.h), confirm, name.len());
         if let Some(renamed) = rename(name) {
             let confirm = name_confirm(keys, renamed);
             wrapped.push((renamed, confirm));

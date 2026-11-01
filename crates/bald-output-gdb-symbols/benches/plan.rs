@@ -30,19 +30,13 @@ fn main() {
             (name.as_bytes(), vector)
         })
         .collect();
-    let pool = rayon::ThreadPoolBuilder::new()
-        .num_threads(threads)
-        .build()
-        .unwrap();
+    let pool = rayon::ThreadPoolBuilder::new().num_threads(threads).build().unwrap();
     pool.install(|| {
         let p = plan(&mut symbols).unwrap();
         let mut table = vec![0; p.table_size() * 8];
         let mut bytes = vec![0; p.pool_size()];
         write(&p, &symbols, &mut table, &mut bytes);
-        let fingerprint = table
-            .iter()
-            .chain(&bytes)
-            .fold(0u64, |h, &v| h.wrapping_mul(31).wrapping_add(u64::from(v)));
+        let fingerprint = table.iter().chain(&bytes).fold(0u64, |h, &v| h.wrapping_mul(31).wrapping_add(u64::from(v)));
         for _ in 0..3 {
             black_box(plan(black_box(&mut symbols)).unwrap());
         }
@@ -50,9 +44,6 @@ fn main() {
         for _ in 0..iterations {
             black_box(plan(black_box(&mut symbols)).unwrap());
         }
-        println!(
-            "case={case} iterations={iterations} fingerprint={fingerprint} ns={}",
-            start.elapsed().as_nanos()
-        );
+        println!("case={case} iterations={iterations} fingerprint={fingerprint} ns={}", start.elapsed().as_nanos());
     });
 }

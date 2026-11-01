@@ -37,8 +37,7 @@ pub fn finish(
         for name in skipped {
             let path = path(&name)?;
             if let Some(parent) = path.parent().filter(|p| !p.as_os_str().is_empty()) {
-                fs::create_dir_all(parent)
-                    .with_context(|| format!("creating {}", parent.display()))?;
+                fs::create_dir_all(parent).with_context(|| format!("creating {}", parent.display()))?;
             }
             companions(&name, &marker, imports)?;
         }
@@ -47,10 +46,7 @@ pub fn finish(
 }
 fn companions(name: &[u8], index: &[u8], imports: bool) -> Result<()> {
     let index_path = path(&[name, b".thinlto.bc"].concat())?;
-    if let Some(parent) = index_path
-        .parent()
-        .filter(|parent| !parent.as_os_str().is_empty())
-    {
+    if let Some(parent) = index_path.parent().filter(|parent| !parent.as_os_str().is_empty()) {
         fs::create_dir_all(parent).with_context(|| format!("creating {}", parent.display()))?;
     }
     write(&index_path, index)?;
@@ -70,9 +66,7 @@ fn path(bytes: &[u8]) -> Result<PathBuf> {
     }
     #[cfg(not(unix))]
     {
-        Ok(std::str::from_utf8(bytes)
-            .context("LTO output path is not UTF-8")?
-            .into())
+        Ok(std::str::from_utf8(bytes).context("LTO output path is not UTF-8")?.into())
     }
 }
 
@@ -82,9 +76,7 @@ pub fn linked_file(name: &[u8]) -> Result<Option<fs::File>> {
         return Ok(None);
     }
     let path = path(name)?;
-    fs::File::create(&path)
-        .with_context(|| format!("creating {}", path.display()))
-        .map(Some)
+    fs::File::create(&path).with_context(|| format!("creating {}", path.display())).map(Some)
 }
 
 /// Save generated COFF objects before the final PE link. The stage selector
@@ -95,18 +87,14 @@ pub fn save_prelink(
     names: &std::collections::BTreeMap<u32, Vec<u8>>,
 ) -> Result<()> {
     if request.strings[0].is_empty()
-        || !request.strings[9]
-            .split(|&byte| byte == b',')
-            .any(|stage| stage == b"prelink")
+        || !request.strings[9].split(|&byte| byte == b',').any(|stage| stage == b"prelink")
         || request.settings[0] & (bald_lto_request::EMIT_LLVM | bald_lto_request::EMIT_ASM) != 0
     {
         return Ok(());
     }
     let output = path(request.strings[0])?;
     for (&task, bytes) in tasks {
-        let module = names
-            .get(&task)
-            .context("missing prelink task module name")?;
+        let module = names.get(&task).context("missing prelink task module name")?;
         let file = bald_llvm_lto_types::temporary_path(&output, &path(module)?, task, "obj");
         write(&file, bytes)?;
     }
@@ -114,10 +102,7 @@ pub fn save_prelink(
 }
 
 /// Mach-O saves each native LTO task next to the requested image.
-pub fn save_macho_objects(
-    request: &Request<'_>,
-    tasks: &std::collections::BTreeMap<u32, Vec<u8>>,
-) -> Result<()> {
+pub fn save_macho_objects(request: &Request<'_>, tasks: &std::collections::BTreeMap<u32, Vec<u8>>) -> Result<()> {
     if request.settings[0] & bald_lto_request::SAVE_MACHO_OBJECTS == 0 {
         return Ok(());
     }
@@ -134,10 +119,7 @@ pub fn save_macho_objects(
 }
 
 /// COFF /lto-obj-path retains the regular native task during an index-only stage.
-pub fn save_index_object(
-    request: &Request<'_>,
-    tasks: &std::collections::BTreeMap<u32, Vec<u8>>,
-) -> Result<()> {
+pub fn save_index_object(request: &Request<'_>, tasks: &std::collections::BTreeMap<u32, Vec<u8>>) -> Result<()> {
     if request.settings[0] & bald_lto_request::INDEX_ONLY != 0 && !request.strings[12].is_empty() {
         let object = tasks.get(&0).context("missing regular LTO native object")?;
         write(&path(request.strings[12])?, object)?;

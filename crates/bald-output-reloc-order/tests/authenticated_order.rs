@@ -42,24 +42,9 @@ fn authenticated_resolvers_follow_ordinary_relocations_in_both_byte_orders() {
 fn record_widths_byte_orders_and_symbol_categories_match_the_ordering_contract() {
     let symbols: Vec<Sym> = [(0, 0), (10, 1), (10, 0), (1, 1)]
         .into_iter()
-        .map(|(st_info, st_shndx)| Sym {
-            st_name: 0,
-            st_info,
-            st_other: 0,
-            st_shndx,
-            st_value: 0,
-            st_size: 0,
-        })
+        .map(|(st_info, st_shndx)| Sym { st_name: 0, st_info, st_other: 0, st_shndx, st_value: 0, st_size: 0 })
         .collect();
-    for arch in [
-        Arch::Arm,
-        Arch::ArmBe,
-        Arch::Riscv32,
-        Arch::Riscv32Be,
-        Arch::Aarch64,
-        Arch::Aarch64Be,
-        Arch::X86_64,
-    ] {
+    for arch in [Arch::Arm, Arch::ArmBe, Arch::Riscv32, Arch::Riscv32Be, Arch::Aarch64, Arch::Aarch64Be, Arch::X86_64] {
         for lld in [false, true] {
             for combine in [false, true] {
                 let relative = bald_elf_arch_dynamic::r_relative(arch);
@@ -86,16 +71,8 @@ fn record_widths_byte_orders_and_symbol_categories_match_the_ordering_contract()
                     } else {
                         1
                     };
-                    let key = if lld && combine {
-                        (category, symbol, offset)
-                    } else {
-                        (category, 0, 0)
-                    };
-                    let info = if width == 4 {
-                        symbol << 8 | u64::from(kind)
-                    } else {
-                        symbol << 32 | u64::from(kind)
-                    };
+                    let key = if lld && combine { (category, symbol, offset) } else { (category, 0, 0) };
+                    let info = if width == 4 { symbol << 8 | u64::from(kind) } else { symbol << 32 | u64::from(kind) };
                     let mut record = Vec::new();
                     for word in [offset, info, index] {
                         if record.len() == size {

@@ -35,9 +35,7 @@ fn main() {
         sites.swap(n - 1, n - 2);
     }
     let output = build_reloc(&sites).unwrap();
-    let fingerprint = output.iter().fold(0u64, |h, &b| {
-        h.wrapping_mul(0x100000001b3).wrapping_add(u64::from(b))
-    });
+    let fingerprint = output.iter().fold(0u64, |h, &b| h.wrapping_mul(0x100000001b3).wrapping_add(u64::from(b)));
     let start = Instant::now();
     for _ in 0..iterations {
         black_box(build_reloc(black_box(&sites)).unwrap());

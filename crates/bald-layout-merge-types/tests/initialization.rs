@@ -46,9 +46,7 @@ fn failed_fragments_remain_failed_through_both_lookup_routes_and_threads() {
                     for _ in 0..3 {
                         assert!(catch_unwind(AssertUnwindSafe(|| lazy.get())).is_err());
                         assert!(catch_unwind(AssertUnwindSafe(|| map.map_offset(0))).is_err());
-                        assert!(
-                            catch_unwind(AssertUnwindSafe(|| map.prepare_offset_map())).is_err()
-                        );
+                        assert!(catch_unwind(AssertUnwindSafe(|| map.prepare_offset_map())).is_err());
                     }
                 });
             }
@@ -61,14 +59,7 @@ fn concurrent_lazy_publication_matches_eager_maps_and_duplicates() {
     for compact in [false, true] {
         let storage = LinkStorage::new();
         let fragments: Vec<_> = (0..70_000u32)
-            .map(|i| MergeFrag {
-                discarded: false,
-                in_off: i,
-                out_off: i * 3,
-                len: 1,
-                owned: true,
-                shard: 0,
-            })
+            .map(|i| MergeFrag { discarded: false, in_off: i, out_off: i * 3, len: 1, owned: true, shard: 0 })
             .collect();
         let calls = AtomicUsize::new(0);
         // SAFETY: nonempty sorted table; no prebuilt radix is supplied.
@@ -91,17 +82,11 @@ fn concurrent_lazy_publication_matches_eager_maps_and_duplicates() {
                 let eager = &eager;
                 scope.spawn(move || {
                     let prepared = map.prepare_offset_map();
-                    for offset in (0..70_003)
-                        .step_by(31)
-                        .chain([69_999, 70_000, 70_001, u64::MAX])
-                    {
+                    for offset in (0..70_003).step_by(31).chain([69_999, 70_000, 70_001, u64::MAX]) {
                         let expected = eager.map_offset(offset).ok();
                         assert_eq!(map.map_offset(offset).ok(), expected);
                         // SAFETY: prepared belongs to this immutable map.
-                        assert_eq!(
-                            unsafe { map.map_offset_prepared(prepared, offset) }.ok(),
-                            expected
-                        );
+                        assert_eq!(unsafe { map.map_offset_prepared(prepared, offset) }.ok(), expected);
                     }
                 });
             }
@@ -115,13 +100,8 @@ fn eager_empty_tables_are_rejected_before_any_lookup() {
     for compact in [false, true] {
         let storage = LinkStorage::new();
         assert!(
-            catch_unwind(AssertUnwindSafe(|| FragMap::new(
-                &storage,
-                OutputSectionId::from_u32(0),
-                &[],
-                compact,
-            )))
-            .is_err()
+            catch_unwind(AssertUnwindSafe(|| FragMap::new(&storage, OutputSectionId::from_u32(0), &[], compact,)))
+                .is_err()
         );
     }
 }

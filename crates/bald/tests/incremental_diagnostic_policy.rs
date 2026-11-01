@@ -2,24 +2,14 @@
 use bald_test_support_incremental::{compile_asm, fixture, link};
 
 fn warning_lines(log: &str) -> Vec<&str> {
-    log.lines()
-        .filter(|line| line.contains("warning:"))
-        .collect()
+    log.lines().filter(|line| line.contains("warning:")).collect()
 }
 
 fn exercise(color: bool) {
     let temp = fixture();
     let dir = temp.path();
-    let mut args = vec![
-        "--no-fork",
-        "--threads=1",
-        "--stats",
-        "--incremental",
-        "--warn-execstack",
-        "-e",
-        "_start",
-        "edit.o",
-    ];
+    let mut args =
+        vec!["--no-fork", "--threads=1", "--stats", "--incremental", "--warn-execstack", "-e", "_start", "edit.o"];
     if color {
         args.push("--color-diagnostics=always");
     }

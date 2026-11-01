@@ -6,10 +6,7 @@ use std::process::{Command, Stdio};
 
 pub fn link(args: &[&str], options: &LinkOptions) -> Result<()> {
     let path = options.isolated_linker().ok_or_else(|| {
-        bald_error::message(
-            ErrorKind::UnsupportedFeature,
-            "isolated linking needs a Bald executable",
-        )
+        bald_error::message(ErrorKind::UnsupportedFeature, "isolated linking needs a Bald executable")
     })?;
     let mut command = Command::new(path);
     if let Some(program) = options.program() {
@@ -28,15 +25,9 @@ pub fn link(args: &[&str], options: &LinkOptions) -> Result<()> {
     }
     let mut arguments: Vec<String> = args.iter().map(|s| (*s).to_owned()).collect();
     if let Some(maximum) = options.max_threads() {
-        let maximum = requested_threads(args)
-            .unwrap_or(maximum.get())
-            .min(maximum.get())
-            .max(1);
+        let maximum = requested_threads(args).unwrap_or(maximum.get()).min(maximum.get()).max(1);
         // Insert before a positional-only tail, retaining literal input names.
-        let end = arguments
-            .iter()
-            .position(|s| s == "--")
-            .unwrap_or(arguments.len());
+        let end = arguments.iter().position(|s| s == "--").unwrap_or(arguments.len());
         arguments.insert(end, format!("--threads={maximum}"));
         command.env("RAYON_NUM_THREADS", maximum.to_string());
     }
@@ -57,18 +48,11 @@ pub fn link(args: &[&str], options: &LinkOptions) -> Result<()> {
             ),
         ));
     }
-    std::io::stderr()
-        .lock()
-        .write_all(&output.stderr)
-        .with_kind(ErrorKind::Environment)
+    std::io::stderr().lock().write_all(&output.stderr).with_kind(ErrorKind::Environment)
 }
 
 fn requested_threads(args: &[&str]) -> Option<usize> {
-    let mut args = args
-        .iter()
-        .copied()
-        .take_while(|arg| *arg != "--")
-        .peekable();
+    let mut args = args.iter().copied().take_while(|arg| *arg != "--").peekable();
     let mut requested = None;
     while let Some(arg) = args.next() {
         if arg == "--no-threads" {

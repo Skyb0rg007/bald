@@ -18,11 +18,9 @@ impl<'a> FilePath<'a> {
     pub fn name(self, storage: &'a LinkStorage) -> &'a str {
         match self {
             Self::Text(path) => path,
-            Self::Native(path) => storage
-                .retain(
-                    bald_input_file_name::encode(path.as_os_str().as_encoded_bytes()).into_owned(),
-                )
-                .as_str(),
+            Self::Native(path) => {
+                storage.retain(bald_input_file_name::encode(path.as_os_str().as_encoded_bytes()).into_owned()).as_str()
+            }
         }
     }
     pub fn native(self) -> bool {
@@ -59,11 +57,7 @@ pub fn trailing_object_floor(
         2 => u16::from_be_bytes([header[16], header[17]]),
         _ => return None,
     };
-    if header[..4] == *b"\x7fELF" && kind == 1 {
-        rank.checked_add(2)
-    } else {
-        None
-    }
+    if header[..4] == *b"\x7fELF" && kind == 1 { rank.checked_add(2) } else { None }
 }
 
 /// Searched DSOs without DT_SONAME retain the library basename in DT_NEEDED.
@@ -81,10 +75,7 @@ pub fn searched_library<'link>(
         },
         str::to_string,
     );
-    (
-        retain_file_path(storage, resolved),
-        Some(storage.retain(identity).as_str()),
-    )
+    (retain_file_path(storage, resolved), Some(storage.retain(identity).as_str()))
 }
 
 /// Report a retained remap once when its resolved opening bypasses the loader lookup.
@@ -107,11 +98,8 @@ pub fn opening_path<'a>(
     position: usize,
 ) -> Option<std::borrow::Cow<'a, Path>> {
     use std::borrow::Cow;
-    let mapped = if !context.lld() && !already_remapped {
-        context.remap_path_at(path, position)
-    } else {
-        Cow::Borrowed(path)
-    };
+    let mapped =
+        if !context.lld() && !already_remapped { context.remap_path_at(path, position) } else { Cow::Borrowed(path) };
     if !context.lld()
         && ((already_remapped && path.as_os_str().is_empty())
             || matches!(&mapped, Cow::Owned(to) if to == Path::new("NUL")))

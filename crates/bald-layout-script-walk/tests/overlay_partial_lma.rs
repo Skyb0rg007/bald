@@ -7,12 +7,9 @@ use std::num::NonZeroU32;
 
 #[test]
 fn partial_overlay_load_addresses_follow_each_frontend_phase() {
-    for (lld, relocatable, headerless) in [
-        (false, false, false),
-        (false, false, true),
-        (false, true, true),
-        (true, true, true),
-    ] {
+    for (lld, relocatable, headerless) in
+        [(false, false, false), (false, false, true), (false, true, true), (true, true, true)]
+    {
         let sections = bald_script_parse::parse_linking_for(
             "SECTIONS { OVERLAY 0x500000 : AT(0x800000) { .one { *(.ov1) } .two { *(.ov2) } } }",
             None,
@@ -22,14 +19,34 @@ fn partial_overlay_load_addresses_follow_each_frontend_phase() {
         .unwrap()
         .sections
         .unwrap();
-        let mut outputs: Vec<_> = [(b".one".as_slice(), 3), (b".two".as_slice(), 2)].into_iter().map(|(name, size)| {
-            let command = sections.commands().iter().position(|command| matches!(command, Command::Output(section) if section.name == name)).unwrap();
-            OutputSection { mbind_node: 0,
-        name: name.to_vec().into_boxed_slice(), flags: 2, sh_type: 1,
-                script_command: NonZeroU32::new(command as u32 + 1), align: 1, size,
-                entsize: 0, addr: 0, lma: Lma::new(0), offset: FileOffset::new(0), rank: 0, inputs: bald_output_section_bits::HostedInputs::ORDINARY,
-                script_name_primary: true, backend_metadata: bald_output_section_bits::BackendMetadata::NONE, script_input_policy: bald_output_section_bits::ScriptInputPolicy::NONE }
-        }).collect();
+        let mut outputs: Vec<_> = [(b".one".as_slice(), 3), (b".two".as_slice(), 2)]
+            .into_iter()
+            .map(|(name, size)| {
+                let command = sections
+                    .commands()
+                    .iter()
+                    .position(|command| matches!(command, Command::Output(section) if section.name == name))
+                    .unwrap();
+                OutputSection {
+                    mbind_node: 0,
+                    name: name.to_vec().into_boxed_slice(),
+                    flags: 2,
+                    sh_type: 1,
+                    script_command: NonZeroU32::new(command as u32 + 1),
+                    align: 1,
+                    size,
+                    entsize: 0,
+                    addr: 0,
+                    lma: Lma::new(0),
+                    offset: FileOffset::new(0),
+                    rank: 0,
+                    inputs: bald_output_section_bits::HostedInputs::ORDINARY,
+                    script_name_primary: true,
+                    backend_metadata: bald_output_section_bits::BackendMetadata::NONE,
+                    script_input_policy: bald_output_section_bits::ScriptInputPolicy::NONE,
+                }
+            })
+            .collect();
         bald_layout_script_walk::one_pass(
             &mut outputs,
             &mut [],
@@ -67,14 +84,7 @@ fn partial_overlay_load_addresses_follow_each_frontend_phase() {
             bald_elf_types::Arch::X86_64,
         )
         .unwrap();
-        assert_eq!(
-            outputs[0].lma,
-            Lma::new(if relocatable && lld {
-                0x500000
-            } else {
-                0x800000
-            })
-        );
+        assert_eq!(outputs[0].lma, Lma::new(if relocatable && lld { 0x500000 } else { 0x800000 }));
         assert_eq!(
             outputs[1].lma,
             Lma::new(if relocatable { 0x500000 } else { 0x800003 }),

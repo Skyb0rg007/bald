@@ -19,16 +19,11 @@ fn phdr_lists_reject_empty_declarations_and_require_terminators() {
                 ("text PT_LOAD", false),
                 ("text PT_LOAD; meta PT_NULL", false),
             ] {
-                let text =
-                    format!("PHDRS {{ {declarations} }} SECTIONS {{ .text : {{ BYTE(1) }} }}");
+                let text = format!("PHDRS {{ {declarations} }} SECTIONS {{ .text : {{ BYTE(1) }} }}");
                 let load = |_: &std::path::Path| Ok(text.as_bytes().to_vec());
                 let source = if included { "INCLUDE child.ld" } else { &text };
                 let result = parse_linking_for(source, Some(&load), false, lld);
-                assert_eq!(
-                    result.is_ok(),
-                    valid,
-                    "lld={lld}, include={included}, {declarations:?}: {result:?}"
-                );
+                assert_eq!(result.is_ok(), valid, "lld={lld}, include={included}, {declarations:?}: {result:?}");
             }
         }
     }

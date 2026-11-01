@@ -22,12 +22,7 @@ const FB_FORMAT_SPECIFIC: u32 = 1 << 11;
 /// The little-endian word at `offset`.
 pub fn word(bytes: &[u8], offset: usize) -> Result<usize> {
     let bytes = bytes
-        .get(
-            offset
-                ..offset
-                    .checked_add(4)
-                    .context("symbol table offset overflow")?,
-        )
+        .get(offset..offset.checked_add(4).context("symbol table offset overflow")?)
         .context("truncated LLVM symbol table")?;
     Ok(u32::from_le_bytes(bytes.try_into().unwrap()) as usize)
 }
@@ -35,16 +30,9 @@ pub fn word(bytes: &[u8], offset: usize) -> Result<usize> {
 /// `data` with `stride`-byte elements.
 pub fn range<'a>(header: &[u8], offset: usize, data: &'a [u8], stride: usize) -> Result<&'a [u8]> {
     let start = word(header, offset)?;
-    let size = word(header, offset + 4)?
-        .checked_mul(stride)
-        .context("symbol table size overflow")?;
-    data.get(
-        start
-            ..start
-                .checked_add(size)
-                .context("symbol table range overflow")?,
-    )
-    .context("LLVM symbol table range out of bounds")
+    let size = word(header, offset + 4)?.checked_mul(stride).context("symbol table size overflow")?;
+    data.get(start..start.checked_add(size).context("symbol table range overflow")?)
+        .context("LLVM symbol table range out of bounds")
 }
 /// One global name of a bitcode module, borrowed from the file.
 pub type Symbol<'a> = (&'a [u8], SymbolKind);
@@ -114,10 +102,7 @@ pub fn producer_major(data: &[u8]) -> Option<u32> {
 /// including Darwin's arm64 stack-probe lowering. Its release numbering is
 /// independent of upstream LLVM, so a newer numbered SDK is not a substitute.
 pub fn apple_producer(data: &[u8]) -> bool {
-    bitstream::identification(data)
-        .ok()
-        .flatten()
-        .is_some_and(|producer| producer.starts_with(b"APPLE_"))
+    bitstream::identification(data).ok().flatten().is_some_and(|producer| producer.starts_with(b"APPLE_"))
 }
 /// The newest [`producer_major`] among the bitcode members of a regular
 /// `ar` archive: what libLTO must read if the link extracts them all. `None`
@@ -166,11 +151,7 @@ fn read_symbols<'a>(table: &[u8], strings: &'a [u8], n: usize) -> Result<Option<
         let name = range(symbol, 0, strings, 1)?;
         let weak = flags & FB_WEAK != 0;
         let kind = if flags & FB_UNDEFINED != 0 {
-            if weak {
-                SymbolKind::WeakUndefined
-            } else {
-                SymbolKind::Undefined
-            }
+            if weak { SymbolKind::WeakUndefined } else { SymbolKind::Undefined }
         } else if flags & FB_COMMON != 0 {
             SymbolKind::Common
         } else if weak {

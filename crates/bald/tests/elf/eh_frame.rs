@@ -27,25 +27,16 @@ fn search_table(image: &Path) -> Vec<(i32, i32)> {
     let bytes = std::fs::read(image).unwrap();
     let word = |at: usize| i32::from_le_bytes(bytes[at..at + 4].try_into().unwrap());
     let count = word(offset + 8) as usize;
-    (0..count)
-        .map(|i| (word(offset + 12 + 8 * i), word(offset + 16 + 8 * i)))
-        .collect()
+    (0..count).map(|i| (word(offset + 12 + 8 * i), word(offset + 16 + 8 * i))).collect()
 }
 
 /// Rewrite the 24-byte records of an ELF64 object's relocation section
 /// `name`.
 fn edit_relocations(object: &Path, name: &str, edit: impl FnOnce(&mut Vec<Vec<u8>>)) {
     let mut d = std::fs::read(object).unwrap();
-    let u16_at =
-        |d: &[u8], at: usize| u16::from_le_bytes(d[at..at + 2].try_into().unwrap()) as usize;
-    let u64_at =
-        |d: &[u8], at: usize| u64::from_le_bytes(d[at..at + 8].try_into().unwrap()) as usize;
-    let (shoff, shentsize, shnum, shstrndx) = (
-        u64_at(&d, 0x28),
-        u16_at(&d, 0x3a),
-        u16_at(&d, 0x3c),
-        u16_at(&d, 0x3e),
-    );
+    let u16_at = |d: &[u8], at: usize| u16::from_le_bytes(d[at..at + 2].try_into().unwrap()) as usize;
+    let u64_at = |d: &[u8], at: usize| u64::from_le_bytes(d[at..at + 8].try_into().unwrap()) as usize;
+    let (shoff, shentsize, shnum, shstrndx) = (u64_at(&d, 0x28), u16_at(&d, 0x3a), u16_at(&d, 0x3c), u16_at(&d, 0x3e));
     let header = |i: usize| shoff + i * shentsize;
     let strtab = u64_at(&d, header(shstrndx) + 0x18);
     for i in 0..shnum {
@@ -56,10 +47,7 @@ fn edit_relocations(object: &Path, name: &str, edit: impl FnOnce(&mut Vec<Vec<u8
             continue;
         }
         let (offset, size) = (u64_at(&d, at + 0x18), u64_at(&d, at + 0x20));
-        let mut records: Vec<Vec<u8>> = d[offset..offset + size]
-            .chunks(24)
-            .map(<[u8]>::to_vec)
-            .collect();
+        let mut records: Vec<Vec<u8>> = d[offset..offset + size].chunks(24).map(<[u8]>::to_vec).collect();
         edit(&mut records);
         d[offset..offset + size].copy_from_slice(&records.concat());
         std::fs::write(object, d).unwrap();
@@ -91,13 +79,7 @@ fn compile_cxx(t: &TestDir, name: &str, source: &str) -> std::path::PathBuf {
     let src = t.path(name);
     std::fs::write(&src, source).unwrap();
     let obj = src.with_extension("o");
-    output_ok(
-        Command::new("g++")
-            .args(["-O1", "-c", "-o"])
-            .arg(&obj)
-            .arg(&src),
-        "g++",
-    );
+    output_ok(Command::new("g++").args(["-O1", "-c", "-o"]).arg(&obj).arg(&src), "g++");
     obj
 }
 
@@ -114,18 +96,9 @@ fn unsorted_eh_frame_relocations_are_sorted() {
     let b = compile_cxx(&t, "b.cc", OTHER);
     edit_relocations(&a, ".rela.eh_frame", |records| records.reverse());
     let exe = t.path("out");
-    let out = driver(&t, "g++")
-        .arg("-o")
-        .arg(&exe)
-        .arg(&a)
-        .arg(&b)
-        .output()
-        .unwrap();
+    let out = driver(&t, "g++").arg("-o").arg(&exe).arg(&a).arg(&b).output().unwrap();
     assert_success(&out);
-    assert_eq!(
-        String::from_utf8_lossy(&run(&exe).stdout),
-        "c1 a\nc2 a\nc3 1000\n22 6\n"
-    );
+    assert_eq!(String::from_utf8_lossy(&run(&exe).stdout), "c1 a\nc2 a\nc3 1000\n22 6\n");
 }
 
 #[test]
@@ -156,14 +129,7 @@ fn icf_matches_unwind_rules_with_unsorted_relocations() {
                 let image = t.path("icf.out");
                 let linked = output_ok(
                     Command::new(bald_test_support_base::bald_executable())
-                        .env(
-                            "BALD_CACHE",
-                            if cached {
-                                cache.as_path()
-                            } else {
-                                Path::new("0")
-                            },
-                        )
+                        .env("BALD_CACHE", if cached { cache.as_path() } else { Path::new("0") })
                         .args([
                             "--no-fork",
                             "--incremental",
@@ -184,33 +150,16 @@ fn icf_matches_unwind_rules_with_unsorted_relocations() {
                         .lines()
                         .find(|line| line.contains("incremental icf-candidates:"))
                         .unwrap_or_else(|| panic!("missing ICF cache metrics: {stderr}"));
-                    let reused: usize = line
-                        .split_once("reused ")
-                        .unwrap()
-                        .1
-                        .split_whitespace()
-                        .next()
-                        .unwrap()
-                        .parse()
-                        .unwrap();
+                    let reused: usize =
+                        line.split_once("reused ").unwrap().1.split_whitespace().next().unwrap().parse().unwrap();
                     assert!(reused > 0, "{line}");
                 }
                 assert_eq!(run(&image).status.code(), Some(42));
                 let pointers = read_at_va(&image, sym_addr(&image, "probes"), 32);
-                let addresses: Vec<_> = pointers
-                    .as_chunks::<8>()
-                    .0
-                    .iter()
-                    .map(|bytes| u64::from_le_bytes(*bytes))
-                    .collect();
-                assert_eq!(
-                    addresses[0], addresses[1],
-                    "matching CFI: reversed={reversed}"
-                );
-                assert_eq!(
-                    addresses[2], addresses[3],
-                    "matching CFI: reversed={reversed}"
-                );
+                let addresses: Vec<_> =
+                    pointers.as_chunks::<8>().0.iter().map(|bytes| u64::from_le_bytes(*bytes)).collect();
+                assert_eq!(addresses[0], addresses[1], "matching CFI: reversed={reversed}");
+                assert_eq!(addresses[2], addresses[3], "matching CFI: reversed={reversed}");
                 assert_ne!(addresses[0], addresses[2], "distinct unwind rules");
             }
         }
@@ -247,19 +196,11 @@ fn unsorted_unwind_edges_collect_dead_functions_across_record_runs() {
             edit_relocations(&object, ".rela.eh_frame", |records| records.reverse());
         }
         for gc in [false, true] {
-            let flag = if gc {
-                "--gc-sections"
-            } else {
-                "--no-gc-sections"
-            };
+            let flag = if gc { "--gc-sections" } else { "--no-gc-sections" };
             let expected = if gc { 4608 } else { 6144 };
             if !reversed {
                 output_ok(
-                    Command::new(reference_ld)
-                        .args([flag, "--eh-frame-hdr"])
-                        .arg(&object)
-                        .arg("-o")
-                        .arg(&image),
+                    Command::new(reference_ld).args([flag, "--eh-frame-hdr"]).arg(&object).arg("-o").arg(&image),
                     "link cursor oracle",
                 );
                 assert_eq!(run(&image).status.code(), Some(42));
@@ -268,14 +209,7 @@ fn unsorted_unwind_edges_collect_dead_functions_across_record_runs() {
             for (threads, cache) in [(1, false), (4, false), (4, true), (4, true)] {
                 output_ok(
                     Command::new(bald_executable())
-                        .env(
-                            "BALD_CACHE",
-                            if cache {
-                                cache_path.as_path()
-                            } else {
-                                Path::new("0")
-                            },
-                        )
+                        .env("BALD_CACHE", if cache { cache_path.as_path() } else { Path::new("0") })
                         .args([
                             "--no-fork",
                             "--eh-frame-hdr",
@@ -363,11 +297,7 @@ fn records_after_a_terminator_are_ignored_silently() {
     );
     let (exe, out) = t.link(&[]);
     assert_success(&out);
-    assert!(
-        out.stderr.is_empty(),
-        "{}",
-        String::from_utf8_lossy(&out.stderr)
-    );
+    assert!(out.stderr.is_empty(), "{}", String::from_utf8_lossy(&out.stderr));
     assert_eq!(section(&exe, ".eh_frame").1, 4);
     assert_eq!(readelf_stdout(&["-wf"], &exe).matches(" FDE ").count(), 0);
     assert_eq!(run(&exe).status.code(), Some(0));
@@ -381,12 +311,9 @@ fn default_script_with_eh_frame(t: &TestDir, eh_frame: &str) -> Option<std::path
     };
     let out = Command::new(ld).arg("--verbose").output().unwrap();
     let text = String::from_utf8_lossy(&out.stdout);
-    let script = text
-        .split("==================================================")
-        .nth(1)?;
-    let line = script
-        .lines()
-        .find(|line| line.trim_start().starts_with(".eh_frame ") && line.contains("ONLY_IF_RO"))?;
+    let script = text.split("==================================================").nth(1)?;
+    let line =
+        script.lines().find(|line| line.trim_start().starts_with(".eh_frame ") && line.contains("ONLY_IF_RO"))?;
     let path = t.path("eh.ld");
     std::fs::write(&path, script.replacen(line, eh_frame, 1)).unwrap();
     Some(path)
@@ -423,10 +350,7 @@ fn script_symbols_and_data_take_their_place_around_the_records() {
     let b = compile_cxx(&t, "b.cc", OTHER);
     let exe = t.path("out");
     link_with_script(&t, &script, &exe, &[&a, &b], &[]);
-    assert_eq!(
-        String::from_utf8_lossy(&run(&exe).stdout),
-        "c1 a\nc2 a\nc3 1000\n22 6\n"
-    );
+    assert_eq!(String::from_utf8_lossy(&run(&exe).stdout), "c1 a\nc2 a\nc3 1000\n22 6\n");
     let (start, end) = (sym_addr(&exe, "__eh_start"), sym_addr(&exe, "__eh_end"));
     assert!(end > start + 0x40, "{start:#x}..{end:#x}");
     assert_eq!(read_at_va(&exe, start, 4), 0xdeadbeef_u32.to_le_bytes());
@@ -441,9 +365,7 @@ fn inputs_beside_the_records_neither_overlap_nor_race() {
         return;
     }
     let mut t = TestDir::new();
-    let Some(script) =
-        default_script_with_eh_frame(&t, "  .eh_frame : { KEEP (*(.foo)) KEEP (*(.eh_frame)) }")
-    else {
+    let Some(script) = default_script_with_eh_frame(&t, "  .eh_frame : { KEEP (*(.foo)) KEEP (*(.eh_frame)) }") else {
         return;
     };
     let foo = t.obj("foo.s", ".section .foo,\"a\"\n.fill 64,1,0x5a\n", &[]);
@@ -457,10 +379,7 @@ fn inputs_beside_the_records_neither_overlap_nor_race() {
         digests.insert(std::fs::read(&exe).unwrap());
     }
     assert_eq!(digests.len(), 1, "the output differs between links");
-    assert_eq!(
-        String::from_utf8_lossy(&run(&exe).stdout),
-        "c1 a\nc2 a\nc3 1000\n22 6\n"
-    );
+    assert_eq!(String::from_utf8_lossy(&run(&exe).stdout), "c1 a\nc2 a\nc3 1000\n22 6\n");
     let (offset, size) = section(&exe, ".eh_frame");
     let bytes = std::fs::read(&exe).unwrap();
     assert_eq!(&bytes[offset..offset + 64], &[0x5a; 64]);
@@ -479,13 +398,7 @@ fn inputs_named_like_linker_sections_follow_its_contents() {
     let mut t = TestDir::new();
     let lib = t.path("libs.so");
     std::fs::write(t.path("lib.c"), "int shared_fn(int x) { return x + 1; }\n").unwrap();
-    output_ok(
-        Command::new("gcc")
-            .args(["-shared", "-fPIC", "-o"])
-            .arg(&lib)
-            .arg(t.path("lib.c")),
-        "gcc -shared",
-    );
+    output_ok(Command::new("gcc").args(["-shared", "-fPIC", "-o"]).arg(&lib).arg(t.path("lib.c")), "gcc -shared");
     let main = t.obj(
         "main.c",
         "#include <stdio.h>\nextern int shared_fn(int);\n\
@@ -502,11 +415,7 @@ fn inputs_named_like_linker_sections_follow_its_contents() {
         (".note.gnu.build-id", "a"),
         (".eh_frame_hdr", "a"),
     ] {
-        let extra = t.obj(
-            "extra.s",
-            &format!(".section {name},\"{flags}\"\n.fill 64,1,0x5a\n"),
-            &[],
-        );
+        let extra = t.obj("extra.s", &format!(".section {name},\"{flags}\"\n.fill 64,1,0x5a\n"), &[]);
         let exe = t.path("out");
         let mut digests = std::collections::BTreeSet::new();
         for threads in [1, 2, 16, 32] {
@@ -524,18 +433,10 @@ fn inputs_named_like_linker_sections_follow_its_contents() {
             digests.insert(std::fs::read(&exe).unwrap());
         }
         assert_eq!(digests.len(), 1, "{name}: the output differs between links");
-        assert_eq!(
-            String::from_utf8_lossy(&run(&exe).stdout),
-            "hi 4\n",
-            "{name}"
-        );
+        assert_eq!(String::from_utf8_lossy(&run(&exe).stdout), "hi 4\n", "{name}");
         let (offset, size) = section(&exe, name);
         let bytes = std::fs::read(&exe).unwrap();
-        assert_eq!(
-            &bytes[offset + size - 64..offset + size],
-            &[0x5a; 64],
-            "{name}"
-        );
+        assert_eq!(&bytes[offset + size - 64..offset + size], &[0x5a; 64], "{name}");
     }
 }
 
@@ -547,11 +448,7 @@ fn a_note_section_of_its_own_name_preserves_the_script_input_order() {
     }
     let mut t = TestDir::new();
     t.compile("foo.s", ".section .foo,\"a\"\n.byte 0x5a\n", &[]);
-    t.compile(
-        "main.s",
-        "\t.text\n\t.globl _start\n_start:\n\tmov $60, %eax\n\txor %edi, %edi\n\tsyscall\n",
-        &[],
-    );
+    t.compile("main.s", "\t.text\n\t.globl _start\n_start:\n\tmov $60, %eax\n\txor %edi, %edi\n\tsyscall\n", &[]);
     let script = t.path("s.ld");
     std::fs::write(
         &script,
@@ -565,10 +462,7 @@ fn a_note_section_of_its_own_name_preserves_the_script_input_order() {
     // .foo, alignment padding, then the build-ID note.
     assert_eq!(size, 4 + 16 + 20);
     assert_eq!(&bytes[offset..offset + 4], &[0x5a, 0, 0, 0]);
-    assert_eq!(
-        &bytes[offset + 4..offset + 20],
-        b"\x04\0\0\0\x14\0\0\0\x03\0\0\0GNU\0"
-    );
+    assert_eq!(&bytes[offset + 4..offset + 20], b"\x04\0\0\0\x14\0\0\0\x03\0\0\0GNU\0");
 }
 
 /// clang types `.eh_frame` `SHT_X86_64_UNWIND`; gcc's startup files type it
@@ -589,12 +483,7 @@ fn clang_unwind_sections_join_gcc_ones() {
     }
     assert!(readelf_stdout(&["-SW"], &object).contains("X86_64_UNWIND"));
     let mut link = driver(&t, "cc");
-    let out = link
-        .arg("-o")
-        .arg(t.path("out"))
-        .arg(&object)
-        .output()
-        .unwrap();
+    let out = link.arg("-o").arg(t.path("out")).arg(&object).output().unwrap();
     assert_success(&out);
     assert_eq!(run(&t.path("out")).status.code(), Some(7));
 }
@@ -620,25 +509,13 @@ fn personality_pointers_survive_section_collection() {
     let object = t.path("e.o");
     output_ok(
         Command::new("c++")
-            .args([
-                "-O1",
-                "-fPIE",
-                "-ffunction-sections",
-                "-fdata-sections",
-                "-c",
-                "-o",
-            ])
+            .args(["-O1", "-fPIE", "-ffunction-sections", "-fdata-sections", "-c", "-o"])
             .arg(&object)
             .arg(&source),
         "compile C++",
     );
     let mut link = driver(&t, "c++");
-    let out = link
-        .args(["-pie", "-Wl,--gc-sections", "-o"])
-        .arg(t.path("out"))
-        .arg(&object)
-        .output()
-        .unwrap();
+    let out = link.args(["-pie", "-Wl,--gc-sections", "-o"]).arg(t.path("out")).arg(&object).output().unwrap();
     assert_success(&out);
     let ran = Command::new(t.path("out")).arg("x").output().unwrap();
     assert_eq!(String::from_utf8_lossy(&ran.stdout), "dropped\ncaught 2\n");

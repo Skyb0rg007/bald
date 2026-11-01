@@ -24,13 +24,7 @@ fn main() {
         })
         .collect();
     let mut fixups: Vec<_> = (0..count)
-        .map(|i| Fixup {
-            offset: (i * 8) as u64,
-            kind: FixupKind::Rebase {
-                target: 0x1000 + i as u64,
-            },
-            auth: None,
-        })
+        .map(|i| Fixup { offset: (i * 8) as u64, kind: FixupKind::Rebase { target: 0x1000 + i as u64 }, auth: None })
         .collect();
     let blob = build(&mut image, &segments, &mut fixups, &[], page_size, false).unwrap();
     // Check each chain link using the original quotient definition of a page.
@@ -39,29 +33,12 @@ fn main() {
         let last = (segment.offset + segment.size) as usize / 8;
         for i in first..last {
             let page = ((i * 8) as u64 - segment.offset) / page_size;
-            let next =
-                if i + 1 < last && (((i + 1) * 8) as u64 - segment.offset) / page_size == page {
-                    2
-                } else {
-                    0
-                };
-            let expected = pack(
-                PreparedFixupKind::Rebase {
-                    target: 0x1000 + i as u64,
-                },
-                next,
-            )
-            .unwrap();
-            assert_eq!(
-                u64::from_le_bytes(image[i * 8..i * 8 + 8].try_into().unwrap()),
-                expected
-            );
+            let next = if i + 1 < last && (((i + 1) * 8) as u64 - segment.offset) / page_size == page { 2 } else { 0 };
+            let expected = pack(PreparedFixupKind::Rebase { target: 0x1000 + i as u64 }, next).unwrap();
+            assert_eq!(u64::from_le_bytes(image[i * 8..i * 8 + 8].try_into().unwrap()), expected);
         }
     }
-    let fingerprint = image
-        .iter()
-        .chain(&blob)
-        .fold(0u64, |h, &b| h.wrapping_mul(31).wrapping_add(b.into()));
+    let fingerprint = image.iter().chain(&blob).fold(0u64, |h, &b| h.wrapping_mul(31).wrapping_add(b.into()));
     let start = Instant::now();
     for _ in 0..iterations {
         black_box(

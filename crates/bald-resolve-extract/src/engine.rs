@@ -14,13 +14,10 @@ use bald_resolve_extract_queue::QueueEntry;
 use bald_resolve_extract_seeds::shadows::dso_shadows;
 use bald_resolve_extract_seeds::{FileSeed, collect_eager_seeds};
 use bald_resolve_extract_shadows::DsoShadows;
-use bald_resolve_extract_types::{
-    ExtractionInput, ExtractionView, WhyExtract, WhyReferrer, eager_inputs,
-};
+use bald_resolve_extract_types::{ExtractionInput, ExtractionView, WhyExtract, WhyReferrer, eager_inputs};
 use bald_resolve_extract_worklist::{
-    CodegenSeeds, HeldReferences, Worklist, apply_definitions, drop_defined_command_line_seeds,
-    held, hold_as_needed_libraries, initial_choice, keeps_seed, queue_file_seeds, read_definitions,
-    seed_command_line,
+    CodegenSeeds, HeldReferences, Worklist, apply_definitions, drop_defined_command_line_seeds, held,
+    hold_as_needed_libraries, initial_choice, keeps_seed, queue_file_seeds, read_definitions, seed_command_line,
 };
 use bald_resolve_lazy_table::{LazyTable, build_lazy_table_query_for_driver};
 use bald_resolve_types::wrap_rename::build_wrap_rename;
@@ -42,26 +39,16 @@ pub(super) fn select_live_inputs<'link, T: ExtractionInput<'link>>(
     on_parsed: Option<&(dyn Fn(usize, &'link ObjectFile<'link>) + Sync)>,
     why: Option<&mut Vec<WhyExtract<'link>>>,
 ) -> Result<Selection> {
-    let expanded = bald_resolve_extract_expressions::prepare(
-        files,
-        roots.undefined,
-        roots.expressions,
-        |plan| {
-            let mut reading = roots;
-            reading.expressions = Some(plan);
-            select_live_inputs(storage, files, reading, pre, None, None)
-                .map(|selection| selection.live)
-        },
-    )?;
-    let roots = Roots {
-        expressions: expanded.as_ref().or(roots.expressions),
-        ..roots
-    };
+    let expanded = bald_resolve_extract_expressions::prepare(files, roots.undefined, roots.expressions, |plan| {
+        let mut reading = roots;
+        reading.expressions = Some(plan);
+        select_live_inputs(storage, files, reading, pre, None, None).map(|selection| selection.live)
+    })?;
+    let roots = Roots { expressions: expanded.as_ref().or(roots.expressions), ..roots };
     u32::try_from(files.len()).map_err(|e| int_context(e, "linker input count exceeds u32"))?;
     let name_hash_keys = storage.name_hash().keys();
     let live = eager_inputs(files);
-    if live.iter().all(|is_live| *is_live) && roots.expressions.is_none_or(|p| p.externs.is_empty())
-    {
+    if live.iter().all(|is_live| *is_live) && roots.expressions.is_none_or(|p| p.externs.is_empty()) {
         return Ok(Selection {
             live,
             order: Vec::new(),
@@ -93,24 +80,13 @@ pub(super) fn select_live_inputs<'link, T: ExtractionInput<'link>>(
             wrap_queries.push(format!("__wrap_{name}").into());
         }
     }
-    if let Some(plan) =
-        expressions.filter(|plan| !plan.reads.is_empty() || !plan.externs.is_empty())
-    {
+    if let Some(plan) = expressions.filter(|plan| !plan.reads.is_empty() || !plan.externs.is_empty()) {
         if wrap_queries.is_empty() {
             wrap_queries.extend_from_slice(undefined);
         }
-        wrap_queries.extend(
-            plan.reads
-                .iter()
-                .chain(&plan.externs)
-                .map(|read| read.name.clone()),
-        );
+        wrap_queries.extend(plan.reads.iter().chain(&plan.externs).map(|read| read.name.clone()));
     }
-    let query_undefined = if wrap_queries.is_empty() {
-        undefined
-    } else {
-        &wrap_queries
-    };
+    let query_undefined = if wrap_queries.is_empty() { undefined } else { &wrap_queries };
     let lazy_metadata = collect_lazy_metadata(files, pre);
     let filter_queries = ld_lld || (definitions.is_empty() && forced.is_empty() && lto.count == 0);
     let mut lazy = build_lazy_table_query_for_driver(
@@ -135,11 +111,7 @@ pub(super) fn select_live_inputs<'link, T: ExtractionInput<'link>>(
     } else {
         Vec::new()
     };
-    let undefined = if wrapped_roots.is_empty() {
-        undefined
-    } else {
-        &wrapped_roots
-    };
+    let undefined = if wrapped_roots.is_empty() { undefined } else { &wrapped_roots };
     if ld_lld {
         lazy.choose_as_lld();
     }
@@ -153,8 +125,7 @@ pub(super) fn select_live_inputs<'link, T: ExtractionInput<'link>>(
         lazy.keep_commons();
     }
     let mut scan = DemandScan::for_candidates(name_hash_keys, files, &lazy, &wrap_rename);
-    let common_names =
-        bald_resolve_extract_shadows::common_names::potential(name_hash_keys, files, &lazy);
+    let common_names = bald_resolve_extract_shadows::common_names::potential(name_hash_keys, files, &lazy);
     let mut file_seeds = collect_eager_seeds(
         name_hash_keys,
         files,
@@ -164,8 +135,7 @@ pub(super) fn select_live_inputs<'link, T: ExtractionInput<'link>>(
         why.is_some(),
         (scan.as_ref(), &common_names),
     );
-    let (ordinary_reads, late_reads) =
-        bald_resolve_extract_types::expressions::split_reads(expressions);
+    let (ordinary_reads, late_reads) = bald_resolve_extract_types::expressions::split_reads(expressions);
     let reads = bald_resolve_script_opening::Reads::new(files, &ordinary_reads, ld_lld);
     if expressions.is_some() {
         bald_resolve_extract_expressions::seed(
@@ -182,8 +152,7 @@ pub(super) fn select_live_inputs<'link, T: ExtractionInput<'link>>(
         for name in lto.undefined {
             let name = rename(name.as_bytes()).unwrap_or(name.as_bytes());
             if let Some(target) = lazy.entry_by_name(name_hash_keys, name) {
-                seed.queue
-                    .push(QueueEntry::reference_from(&lazy, target, lto.start));
+                seed.queue.push(QueueEntry::reference_from(&lazy, target, lto.start));
                 if why.is_some() {
                     seed.names.push(storage.retain(name.to_vec()).as_slice());
                 }
@@ -191,9 +160,7 @@ pub(super) fn select_live_inputs<'link, T: ExtractionInput<'link>>(
         }
     }
     if let Some(scan) = &mut scan {
-        let hits = file_seeds
-            .iter_mut()
-            .map(|seed| std::mem::take(&mut seed.demand_hits));
+        let hits = file_seeds.iter_mut().map(|seed| std::mem::take(&mut seed.demand_hits));
         scan.absorb(hits, &live);
     }
     let active = bald_resolve_extract_seeds::activation::initial(&file_seeds);
@@ -218,11 +185,10 @@ pub(super) fn select_live_inputs<'link, T: ExtractionInput<'link>>(
             }
             if *position <= target.as_match(&lazy).member.index() {
                 if let Some(seed) = file_seeds.get_mut(*position) {
-                    seed.definitions
-                        .push(bald_resolve_extract_seeds::DefinitionSeed::new(
-                            target.as_match(&lazy),
-                            bald_resolve_extract_queue::REAL_DEF,
-                        ));
+                    seed.definitions.push(bald_resolve_extract_seeds::DefinitionSeed::new(
+                        target.as_match(&lazy),
+                        bald_resolve_extract_queue::REAL_DEF,
+                    ));
                 }
             } else if *position < files.len() {
                 shadows.regular_definition(target.key(), *position);
@@ -236,14 +202,10 @@ pub(super) fn select_live_inputs<'link, T: ExtractionInput<'link>>(
             .iter()
             .filter_map(|name| {
                 let name = rename(name.as_bytes()).unwrap_or(name.as_bytes());
-                lazy.entry_by_name(name_hash_keys, name)
-                    .map(|entry| entry.key())
+                lazy.entry_by_name(name_hash_keys, name).map(|entry| entry.key())
             })
             .collect();
-        for (offset, seed) in file_seeds[lto.start..lto.start + lto.count]
-            .iter_mut()
-            .enumerate()
-        {
+        for (offset, seed) in file_seeds[lto.start..lto.start + lto.count].iter_mut().enumerate() {
             let index = lto.start + offset;
             let names = std::mem::take(&mut seed.names);
             let entries = std::mem::take(&mut seed.queue);
@@ -275,16 +237,11 @@ pub(super) fn select_live_inputs<'link, T: ExtractionInput<'link>>(
             shadows: &shadows,
         },
     );
-    let parsed_scheduled: Vec<AtomicBool> =
-        (0..files.len()).map(|_| AtomicBool::new(false)).collect();
+    let parsed_scheduled: Vec<AtomicBool> = (0..files.len()).map(|_| AtomicBool::new(false)).collect();
     let archive_bytes = files.iter().fold(0usize, |total, file| {
         total.saturating_add(match file.extraction_view() {
-            ExtractionView::Summary {
-                lazy: true, data, ..
-            } => data.len(),
-            ExtractionView::Object(_) | ExtractionView::Summary { .. } | ExtractionView::Dso(_) => {
-                0
-            }
+            ExtractionView::Summary { lazy: true, data, .. } => data.len(),
+            ExtractionView::Object(_) | ExtractionView::Summary { .. } | ExtractionView::Dso(_) => 0,
         })
     });
     let load_order = bald_resolve_load_order::needed(files, !ld_lld, lazy.order());
@@ -319,19 +276,10 @@ pub(super) fn select_live_inputs<'link, T: ExtractionInput<'link>>(
     let recorded = why.as_ref().map_or(0, |records| records.len());
     let compact = bald_resolve_extract_worklist::restart_on_conflict() || (ld_lld && why.is_some());
     let conditional = ld_lld
-        && file_seeds.iter().any(|seed| {
-            !seed.ordered_dso.is_empty() || seed.as_needed && !seed.codegen_shadows.is_empty()
-        });
-    let ordered_gnu = || {
-        Chosen::in_scan_order_seeded(
-            name_hash_keys,
-            files,
-            &lazy,
-            undefined,
-            &rename,
-            &file_seeds,
-        )
-    };
+        && file_seeds
+            .iter()
+            .any(|seed| !seed.ordered_dso.is_empty() || seed.as_needed && !seed.codegen_shadows.is_empty());
+    let ordered_gnu = || Chosen::in_scan_order_seeded(name_hash_keys, files, &lazy, undefined, &rename, &file_seeds);
     let direct_gnu = !ld_lld
         && (load_order
             || !reads.tracked.is_empty()
@@ -339,17 +287,11 @@ pub(super) fn select_live_inputs<'link, T: ExtractionInput<'link>>(
             || conditional_providers
             || !forced.is_empty()
             || lazy.is_partitioned()
-                && EXTRACTION.ordered_gnu(
-                    live.iter().filter(|&&is_live| !is_live).count(),
-                    files.len(),
-                ));
+                && EXTRACTION.ordered_gnu(live.iter().filter(|&&is_live| !is_live).count(), files.len()));
     let mut chosen = if direct_gnu {
         ordered_gnu()
     } else {
-        initial_choice(
-            ld_lld,
-            compact || lazy.is_partitioned() || !forced.is_empty() || conditional || load_order,
-        )
+        initial_choice(ld_lld, compact || lazy.is_partitioned() || !forced.is_empty() || conditional || load_order)
     };
     if ld_lld && load_order {
         chosen.lld_frontiers = Some((0..files.len()).collect());
@@ -374,40 +316,17 @@ pub(super) fn select_live_inputs<'link, T: ExtractionInput<'link>>(
             records.truncate(recorded);
         }
         chosen = ordered_gnu();
-        selected = extract(
-            &link,
-            &lazy,
-            eager_inputs(files),
-            &mut chosen,
-            why.as_deref_mut(),
-        )?;
+        selected = extract(&link, &lazy, eager_inputs(files), &mut chosen, why.as_deref_mut())?;
     }
-    if !ld_lld
-        && held::requires_replay(
-            name_hash_keys,
-            files,
-            &file_seeds,
-            &selected.live,
-            &mut scan.clone(),
-        )
-    {
+    if !ld_lld && held::requires_replay(name_hash_keys, files, &file_seeds, &selected.live, &mut scan.clone()) {
         let live = selected.live.clone();
         lazy.reset_states();
         if let Some(records) = why.as_deref_mut() {
             records.truncate(recorded);
         }
         chosen = ordered_gnu();
-        let replay = Link {
-            demand_live: Some(&live),
-            ..link
-        };
-        selected = extract(
-            &replay,
-            &lazy,
-            eager_inputs(files),
-            &mut chosen,
-            why.as_deref_mut(),
-        )?;
+        let replay = Link { demand_live: Some(&live), ..link };
+        selected = extract(&replay, &lazy, eager_inputs(files), &mut chosen, why.as_deref_mut())?;
     }
     if !ld_lld
         && bald_resolve_extract_seeds::activation::pending(&file_seeds, &active)
@@ -446,20 +365,9 @@ pub(super) fn select_live_inputs<'link, T: ExtractionInput<'link>>(
                     shadows: &activated,
                 },
             );
-            let replay = Link {
-                shadows: &activated,
-                resolved: &rebound,
-                scan: &activation_scan,
-                ..link
-            };
+            let replay = Link { shadows: &activated, resolved: &rebound, scan: &activation_scan, ..link };
             chosen = ordered_gnu();
-            selected = extract(
-                &replay,
-                &lazy,
-                eager_inputs(files),
-                &mut chosen,
-                why.as_deref_mut(),
-            )?;
+            selected = extract(&replay, &lazy, eager_inputs(files), &mut chosen, why.as_deref_mut())?;
             activation_scan = None;
         }
     }
@@ -523,38 +431,15 @@ where
     let name_hash_keys = storage.name_hash().keys();
     chosen.lld_omit_member_causes = why.is_none();
     let want_why = why.is_some() || chosen.in_order() || chosen.lld_order;
-    let mut worklist = Worklist {
-        lazy,
-        read_definitions: Vec::new(),
-        queue: Vec::new(),
-        causes: Vec::new(),
-        live,
-        order: Vec::new(),
-    };
-    seed_command_line(
-        storage,
-        name_hash_keys,
-        (undefined, forced),
-        want_why,
-        &mut worklist,
-    );
+    let mut worklist =
+        Worklist { lazy, read_definitions: Vec::new(), queue: Vec::new(), causes: Vec::new(), live, order: Vec::new() };
+    seed_command_line(storage, name_hash_keys, (undefined, forced), want_why, &mut worklist);
     let command_line_seeds = worklist.queue.len();
-    chosen
-        .map_walk
-        .strong_roots(name_hash_keys, lazy, &worklist.queue);
-    chosen.map_walk.script_providers(
-        name_hash_keys,
-        files,
-        lazy,
-        rename,
-        script,
-        undefined.iter().chain(forced),
-    );
+    chosen.map_walk.strong_roots(name_hash_keys, lazy, &worklist.queue);
+    chosen.map_walk.script_providers(name_hash_keys, files, lazy, rename, script, undefined.iter().chain(forced));
     let mut scan = (*scan).clone();
     bald_resolve_extract_worklist::seed_definitions(chosen, file_seeds, shadows);
-    chosen
-        .shared_commons
-        .configure(name_hash_keys, files, lazy, excluded_libraries);
+    chosen.shared_commons.configure(name_hash_keys, files, lazy, excluded_libraries);
     for (key, input, regular) in shadows.grouped(lazy.order()) {
         chosen.note_group_shadow(key, input, regular);
     }
@@ -564,52 +449,26 @@ where
         held::defer_unneeded(name_hash_keys, files, live, &mut scan, &mut held);
     }
     let mut conditional = if !chosen.lld_order && shadows.has_conditional() {
-        bald_resolve_extract_worklist::conditional::References::new(
-            files, file_seeds, shadows, lazy,
-        )
+        bald_resolve_extract_worklist::conditional::References::new(files, file_seeds, shadows, lazy)
     } else {
         None
     };
     if chosen.lld_order {
         worklist.read_definitions = read_definitions(lazy, file_seeds);
     }
-    if file_seeds
-        .iter()
-        .any(|seed| !seed.deferred_commons.is_empty())
-    {
+    if file_seeds.iter().any(|seed| !seed.deferred_commons.is_empty()) {
         if !chosen.in_order() && !chosen.lld_order {
             chosen.contest();
         }
         for (file, seed) in file_seeds.iter().enumerate() {
-            worklist.read_definitions.extend(
-                seed.deferred_commons
-                    .iter()
-                    .map(|common| common.read_at(file)),
-            );
+            worklist.read_definitions.extend(seed.deferred_commons.iter().map(|common| common.read_at(file)));
         }
-        worklist
-            .read_definitions
-            .sort_unstable_by_key(bald_resolve_extract_queue::ReadDefinition::point);
+        worklist.read_definitions.sort_unstable_by_key(bald_resolve_extract_queue::ReadDefinition::point);
     }
-    let deferred_commons: Vec<_> = (file_seeds.iter())
-        .flat_map(|file| file.deferred_commons.iter().copied())
-        .collect();
-    queue_file_seeds(
-        file_seeds,
-        shadows,
-        lazy,
-        want_why,
-        &held,
-        &mut worklist.queue,
-        &mut worklist.causes,
-    );
+    let deferred_commons: Vec<_> = (file_seeds.iter()).flat_map(|file| file.deferred_commons.iter().copied()).collect();
+    queue_file_seeds(file_seeds, shadows, lazy, want_why, &held, &mut worklist.queue, &mut worklist.causes);
     if !chosen.lld_order {
-        drop_defined_command_line_seeds(
-            (file_seeds, shadows),
-            &mut worklist,
-            command_line_seeds,
-            want_why,
-        );
+        drop_defined_command_line_seeds((file_seeds, shadows), &mut worklist, command_line_seeds, want_why);
     }
     for seed in chosen.map_walk.script_seeds(name_hash_keys, lazy) {
         worklist.queue.push(seed.entry);
@@ -639,14 +498,7 @@ where
             resolved,
             rename,
             want_why,
-            Pipeline {
-                pre,
-                parsed_scheduled,
-                archive_bytes,
-                on_parsed,
-                why: why.as_deref_mut(),
-                chosen: &mut *chosen,
-            },
+            Pipeline { pre, parsed_scheduled, archive_bytes, on_parsed, why: why.as_deref_mut(), chosen: &mut *chosen },
             &mut worklist,
         )?;
         let released = if chosen.needs_restart() {
@@ -654,18 +506,12 @@ where
         } else {
             worklist.queue.clear();
             worklist.causes.clear();
-            let needed = release_needed_libraries(
-                name_hash_keys,
-                files,
-                shadows,
-                want_why,
-                &mut held,
-                &mut scan,
-                &mut worklist,
-            );
-            conditional.as_mut().is_some_and(|references| {
-                references.release(name_hash_keys, files, want_why, &mut worklist)
-            }) || needed
+            let needed =
+                release_needed_libraries(name_hash_keys, files, shadows, want_why, &mut held, &mut scan, &mut worklist);
+            conditional
+                .as_mut()
+                .is_some_and(|references| references.release(name_hash_keys, files, want_why, &mut worklist))
+                || needed
         };
         if !chosen.needs_restart() && !released && codegen_pending {
             codegen_pending = false;
@@ -675,13 +521,9 @@ where
                 if keeps_seed(lazy, &entry) {
                     worklist.queue.push(entry);
                     if want_why {
-                        worklist.causes.push(
-                            codegen
-                                .causes
-                                .get(index)
-                                .copied()
-                                .unwrap_or((&[], WhyReferrer::CommandLine)),
-                        );
+                        worklist
+                            .causes
+                            .push(codegen.causes.get(index).copied().unwrap_or((&[], WhyReferrer::CommandLine)));
                     }
                 }
             }
@@ -689,25 +531,13 @@ where
         }
         if !chosen.needs_restart() && !released && !wrap.is_empty() {
             let mut roots = real_roots.demand(files, &worklist.live, wrap);
-            roots.extend(
-                real_roots.wrappers(undefined, files, &worklist.live, wrap, |name| {
-                    lazy.entry_by_name(name_hash_keys, name).is_some()
-                }),
-            );
+            roots.extend(real_roots.wrappers(undefined, files, &worklist.live, wrap, |name| {
+                lazy.entry_by_name(name_hash_keys, name).is_some()
+            }));
             if let Some(late_reads) = late_reads.take() {
-                roots.extend(bald_resolve_extract_types::wrap::unresolved_roots(
-                    files,
-                    &worklist.live,
-                    late_reads,
-                ));
+                roots.extend(bald_resolve_extract_types::wrap::unresolved_roots(files, &worklist.live, late_reads));
             }
-            seed_command_line(
-                storage,
-                name_hash_keys,
-                (&roots, &[]),
-                want_why,
-                &mut worklist,
-            );
+            seed_command_line(storage, name_hash_keys, (&roots, &[]), want_why, &mut worklist);
             if !worklist.queue.is_empty() {
                 continue;
             }
@@ -747,16 +577,17 @@ fn release_needed_libraries<'link, 'table, T: ExtractionInput<'link>>(
     let order = lazy.order();
     let commons = held::commons(name_hash_keys, files, held, worklist);
     held.retain(|library| {
-        library.seed.queue.iter().any(|entry| {
-            held::keeps(lazy, entry, &commons) && !shadows.hides(entry, library.library, order)
-        })
+        library
+            .seed
+            .queue
+            .iter()
+            .any(|entry| held::keeps(lazy, entry, &commons) && !shadows.hides(entry, library.library, order))
     });
     if held.is_empty() {
         return false;
     }
     let libraries: Vec<usize> = held.iter().map(|library| library.library).collect();
-    let demanded =
-        as_needed_libraries_demanded(name_hash_keys, files, &libraries, &worklist.live, scan);
+    let demanded = as_needed_libraries_demanded(name_hash_keys, files, &libraries, &worklist.live, scan);
     let mut demanded = demanded.into_iter();
     worklist.queue.clear();
     worklist.causes.clear();
@@ -772,10 +603,7 @@ fn release_needed_libraries<'link, 'table, T: ExtractionInput<'link>>(
             {
                 worklist.queue.push(*entry);
                 if want_why {
-                    worklist.causes.push((
-                        library.seed.names.get(index).copied().unwrap_or_default(),
-                        referrer,
-                    ));
+                    worklist.causes.push((library.seed.names.get(index).copied().unwrap_or_default(), referrer));
                 }
             }
         }
@@ -796,14 +624,7 @@ where
     T: ExtractionInput<'link>,
     R: Fn(&[u8]) -> Option<&'link [u8]> + Sync,
 {
-    let Pipeline {
-        pre,
-        parsed_scheduled,
-        archive_bytes,
-        on_parsed,
-        why,
-        chosen,
-    } = pipeline;
+    let Pipeline { pre, parsed_scheduled, archive_bytes, on_parsed, why, chosen } = pipeline;
     match pre {
         Some(parsed) => rayon::scope(|scope| {
             let spawned = Cell::new(false);
@@ -833,44 +654,17 @@ where
                     let Some(member) = entry.member.map(|member| member.index()) else {
                         continue;
                     };
-                    if let ExtractionView::Summary {
-                        name,
-                        data,
-                        lazy: true,
-                        ..
-                    } = files[member].extraction_view()
-                    {
+                    if let ExtractionView::Summary { name, data, lazy: true, .. } = files[member].extraction_view() {
                         schedule(member, name, data);
                     }
                 }
             }
-            drain(
-                files,
-                resolved,
-                rename,
-                want_why,
-                (why, chosen),
-                worklist,
-                &spawned,
-                schedule,
-            )
+            drain(files, resolved, rename, want_why, (why, chosen), worklist, &spawned, schedule)
         }),
-        None => drain(
-            files,
-            resolved,
-            rename,
-            want_why,
-            (why, chosen),
-            worklist,
-            &Cell::new(false),
-            |_, _, _| {},
-        ),
+        None => drain(files, resolved, rename, want_why, (why, chosen), worklist, &Cell::new(false), |_, _, _| {}),
     }
 }
-#[expect(
-    clippy::too_many_arguments,
-    reason = "the drain keeps its tables, reporting and pool choice explicit"
-)]
+#[expect(clippy::too_many_arguments, reason = "the drain keeps its tables, reporting and pool choice explicit")]
 fn drain<'link, 'table, T, R, S>(
     files: &[T],
     resolved: &ResolvedMembers<'_, 'link, 'table>,
@@ -887,12 +681,7 @@ where
     S: FnMut(usize, &'link str, &'link [u8]),
 {
     let members = |index: usize| match files[index].extraction_view() {
-        ExtractionView::Summary {
-            syms,
-            meta,
-            lazy: true,
-            ..
-        } => Some((syms, meta, resolved.member(index))),
+        ExtractionView::Summary { syms, meta, lazy: true, .. } => Some((syms, meta, resolved.member(index))),
         ExtractionView::Object(_) | ExtractionView::Summary { .. } | ExtractionView::Dso(_) => None,
     };
     bald_resolve_extract_drain::drain(
@@ -913,19 +702,9 @@ where
             if let Some(records) = why.as_deref_mut()
                 && let Some((symbol, referrer)) = cause
             {
-                records.push(WhyExtract {
-                    member: FileId::from_usize_unchecked(member),
-                    referrer,
-                    symbol,
-                });
+                records.push(WhyExtract { member: FileId::from_usize_unchecked(member), referrer, symbol });
             }
-            if let ExtractionView::Summary {
-                name,
-                data,
-                lazy: true,
-                ..
-            } = files[member].extraction_view()
-            {
+            if let ExtractionView::Summary { name, data, lazy: true, .. } = files[member].extraction_view() {
                 spawn(member, name, data);
             }
         },

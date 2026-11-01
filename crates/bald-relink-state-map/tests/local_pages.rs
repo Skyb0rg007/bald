@@ -8,21 +8,9 @@ use std::sync::Arc;
 
 fn session(dir: &Path) -> Arc<Session> {
     let storage = LinkStorage::new();
-    let state = open_for_output(
-        &storage,
-        &CacheMode::Path(dir.join("cache")),
-        &dir.join("out"),
-        1,
-        1,
-        0,
-        true,
-    )
-    .unwrap();
-    Session::open_proven(
-        CacheHandles::new(Some(&state)).commit().read(),
-        "local-pages-test",
-    )
-    .unwrap()
+    let state =
+        open_for_output(&storage, &CacheMode::Path(dir.join("cache")), &dir.join("out"), 1, 1, 0, true).unwrap();
+    Session::open_proven(CacheHandles::new(Some(&state)).commit().read(), "local-pages-test").unwrap()
 }
 
 #[test]
@@ -52,14 +40,7 @@ fn local_pages_preserve_legacy_readers_and_sparse_updates() {
         let mut tree = Tree::new(&s, root).unwrap();
         assert_eq!(tree.get(512).unwrap().unwrap().as_ref(), &[7; 32]);
         assert!(tree.get(513).unwrap().is_none());
-        assert_eq!(
-            tree.range(510, 516)
-                .unwrap()
-                .iter()
-                .map(|row| row.0)
-                .collect::<Vec<_>>(),
-            [510, 512, 514]
-        );
+        assert_eq!(tree.range(510, 516).unwrap().iter().map(|row| row.0).collect::<Vec<_>>(), [510, 512, 514]);
         tree.set(512, Some(&[9])).unwrap();
         tree.set(514, None).unwrap();
         let updated = tree.root();

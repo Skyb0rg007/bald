@@ -2,16 +2,7 @@
 use crate::{Defined, FactKind, default_provided};
 use bald_script_expr::{Assign, AssignId, Expr};
 use bald_script_sections::{Command, SecCommand, Sections};
-pub const NAMES: [&[u8]; 8] = [
-    b"_end",
-    b"_edata",
-    b"__bss_start",
-    b"end",
-    b"edata",
-    b"_etext",
-    b"etext",
-    b"__etext",
-];
+pub const NAMES: [&[u8]; 8] = [b"_end", b"_edata", b"__bss_start", b"end", b"edata", b"_etext", b"etext", b"__etext"];
 fn bit(name: &[u8]) -> u8 {
     match name {
         b"_end" => 1,
@@ -32,14 +23,10 @@ fn assignments(script: &Sections) -> impl Iterator<Item = &Assign> {
             Command::Output(output) => (None, &output.body),
             Command::Assign(_) | Command::Discard(_) | Command::Assert(..) => (None, &[]),
         };
-        top.into_iter()
-            .chain(body.iter().filter_map(|command| match command {
-                SecCommand::Assign(a) if !a.is_dot() => Some(a),
-                SecCommand::Assign(_)
-                | SecCommand::Input(_)
-                | SecCommand::Data(_)
-                | SecCommand::Fill(_) => None,
-            }))
+        top.into_iter().chain(body.iter().filter_map(|command| match command {
+            SecCommand::Assign(a) if !a.is_dot() => Some(a),
+            SecCommand::Assign(_) | SecCommand::Input(_) | SecCommand::Data(_) | SecCommand::Fill(_) => None,
+        }))
     })
 }
 #[expect(clippy::wildcard_enum_match_arm)]
@@ -61,11 +48,7 @@ pub struct Queries {
     demanded: u8,
 }
 impl Queries {
-    pub fn new(
-        script: &Sections,
-        facts: Option<&Vec<Defined>>,
-        used: impl Fn(AssignId) -> bool,
-    ) -> Self {
+    pub fn new(script: &Sections, facts: Option<&Vec<Defined>>, used: impl Fn(AssignId) -> bool) -> Self {
         let mut queries = Self::default();
         let mut providers = 0;
         for assignment in assignments(script) {
@@ -90,10 +73,7 @@ impl Queries {
             queries.demanded |= self::references(script, true);
         }
         if let Some(facts) = facts {
-            for fact in facts
-                .iter()
-                .filter(|fact| fact.kind == FactKind::Provide && fact.value)
-            {
+            for fact in facts.iter().filter(|fact| fact.kind == FactKind::Provide && fact.value) {
                 queries.input |= bit(&fact.name);
             }
         }
@@ -112,9 +92,7 @@ impl Queries {
                 if !assignment.provide && providers & !seen != 0 {
                     let mut names = Vec::new();
                     assignment.expr.value_refs(&mut names);
-                    referenced |= names
-                        .into_iter()
-                        .fold(0, |mask, name| mask | self::bit(name));
+                    referenced |= names.into_iter().fold(0, |mask, name| mask | self::bit(name));
                 }
             }
         }

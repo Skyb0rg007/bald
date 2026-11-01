@@ -36,10 +36,7 @@ pub(super) fn kind(tag: DwTag) -> Option<Option<u8>> {
         | gimli::DW_TAG_dynamic_type
         | gimli::DW_TAG_atomic_type
         | gimli::DW_TAG_immutable_type => Some(1),
-        gimli::DW_TAG_variable
-        | gimli::DW_TAG_member
-        | gimli::DW_TAG_constant
-        | gimli::DW_TAG_enumerator => Some(2),
+        gimli::DW_TAG_variable | gimli::DW_TAG_member | gimli::DW_TAG_constant | gimli::DW_TAG_enumerator => Some(2),
         gimli::DW_TAG_subprogram | gimli::DW_TAG_entry_point => Some(3),
         // GDB treats namespaces as types, with global scope independent of
         // DW_AT_external. Modules use the other kind with the same visibility.
@@ -86,13 +83,7 @@ fn resolve<'a>(
     chain.push(index);
     let node = &nodes[index];
     let inherited = match node.origin {
-        Some(origin) => Some(resolve(
-            nodes,
-            offsets,
-            *offsets.get(&origin)?,
-            chain,
-            cache,
-        )?),
+        Some(origin) => Some(resolve(nodes, offsets, *offsets.get(&origin)?, chain, cache)?),
         None => None,
     };
     chain.pop();
@@ -100,10 +91,7 @@ fn resolve<'a>(
         name: node
             .name
             .or(inherited.and_then(|value| value.name))
-            .or_else(|| {
-                node.namespace
-                    .then_some(b"(anonymous namespace)".as_slice())
-            }),
+            .or_else(|| node.namespace.then_some(b"(anonymous namespace)".as_slice())),
         linkage: node.linkage.or(inherited.and_then(|value| value.linkage)),
         parent: inherited.map_or(node.parent, |value| value.parent),
         external: node.external || inherited.is_some_and(|value| value.external),
@@ -121,21 +109,10 @@ struct Resolver<'nodes, 'data> {
 
 impl<'data> Resolver<'_, 'data> {
     fn get(&mut self, index: usize) -> Option<Effective<'data>> {
-        resolve(
-            self.nodes,
-            self.offsets,
-            index,
-            &mut self.origins,
-            &mut self.cache,
-        )
+        resolve(self.nodes, self.offsets, index, &mut self.origins, &mut self.cache)
     }
 
-    fn prefix(
-        &mut self,
-        parent: Option<usize>,
-        chain: &mut Vec<usize>,
-        name: &mut Vec<u8>,
-    ) -> Option<()> {
+    fn prefix(&mut self, parent: Option<usize>, chain: &mut Vec<usize>, name: &mut Vec<u8>) -> Option<()> {
         let Some(index) = parent else { return Some(()) };
         if chain.len() == 128 || chain.contains(&index) || name.len() > 65_536 {
             return None;
@@ -200,27 +177,14 @@ pub(super) fn encode(
     // Resolve only names that can enter the index and their referenced
     // ancestors/origins. Function-local graphs need no global analysis unless
     // an indexed DIE explicitly reaches them. Reuse traversal/name buffers.
-    let mut resolver = Resolver {
-        nodes,
-        offsets,
-        cache: vec![None; nodes.len()],
-        origins: Vec::new(),
-    };
+    let mut resolver = Resolver { nodes, offsets, cache: vec![None; nodes.len()], origins: Vec::new() };
     let mut scopes = Vec::new();
     let mut qualified = Vec::new();
     let mut contributions: Vec<_> = missing
         .iter()
-        .map(|unit| Contribution {
-            unit_offset: unit.offset,
-            names: header(unit, endian),
-            types: header(unit, endian),
-        })
+        .map(|unit| Contribution { unit_offset: unit.offset, names: header(unit, endian), types: header(unit, endian) })
         .collect();
-    let units: FxHashMap<_, _> = missing
-        .iter()
-        .enumerate()
-        .map(|(index, unit)| (unit.offset, index))
-        .collect();
+    let units: FxHashMap<_, _> = missing.iter().enumerate().map(|(index, unit)| (unit.offset, index)).collect();
     for (index, node) in nodes.iter().enumerate() {
         let Some(kind) = node.kind else { continue };
         let Some(value) = resolver.get(index) else {
@@ -230,27 +194,14 @@ pub(super) fn encode(
             )));
         };
         let unit = *units.get(&node.unit).context("missing Rust name unit")?;
-        let output = if kind == 1 {
-            &mut contributions[unit].types
-        } else {
-            &mut contributions[unit].names
-        };
+        let output = if kind == 1 { &mut contributions[unit].types } else { &mut contributions[unit].names };
         let flags = kind << 4 | if value.external { 0 } else { 0x80 };
-        let die = node
-            .offset
-            .checked_sub(node.unit)
-            .filter(|&offset| offset != 0)
-            .context("invalid Rust DIE offset")?;
+        let die =
+            node.offset.checked_sub(node.unit).filter(|&offset| offset != 0).context("invalid Rust DIE offset")?;
         if let Some(name) = value.name {
             qualified.clear();
-            if resolver
-                .prefix(value.parent, &mut scopes, &mut qualified)
-                .is_none()
-            {
-                return Ok(Discovery::Unsupported(format!(
-                    "Rust DIE {:#x}: cyclic or over-budget scope",
-                    node.offset
-                )));
+            if resolver.prefix(value.parent, &mut scopes, &mut qualified).is_none() {
+                return Ok(Discovery::Unsupported(format!("Rust DIE {:#x}: cyclic or over-budget scope", node.offset)));
             }
             qualified.extend_from_slice(name);
             entry(output, die, flags, &qualified, endian);

@@ -10,10 +10,7 @@ pub mod stdcall;
 /// archive currently in the PE input list. Kept separate from `bald_pe_driver::link` so
 /// `/DEFAULTLIB:` discovery can append another archive and either reuse the
 /// ordered result or restart against the enlarged stable byte store.
-#[expect(
-    clippy::too_many_arguments,
-    reason = "each round of default-library discovery passes the whole input set"
-)]
+#[expect(clippy::too_many_arguments, reason = "each round of default-library discovery passes the whole input set")]
 pub fn extract_coff_inputs<'a>(
     paths: &[std::path::PathBuf],
     datas: &[&'a [u8]],
@@ -27,9 +24,8 @@ pub fn extract_coff_inputs<'a>(
     match bald_pe_extract_load::prepare(paths, datas, entry, lazy, cache, lto, phase)? {
         bald_pe_extract_load::Prepared::Complete(objects, imports) => Ok((objects, imports)),
         bald_pe_extract_load::Prepared::Eager(objects) => {
-            exports.i386 |= objects
-                .iter()
-                .any(|object| object.header.machine == bald_coff_types::IMAGE_FILE_MACHINE_I386);
+            exports.i386 |=
+                objects.iter().any(|object| object.header.machine == bald_coff_types::IMAGE_FILE_MACHINE_I386);
             // Proving a retained selection parsed and hashed every member of
             // every archive, while extraction parses only the members the
             // archive index selects: Rust's MinGW std link spent 118M

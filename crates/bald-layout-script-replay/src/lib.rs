@@ -62,12 +62,7 @@ pub fn replay_script_section(
                 let phase = ((from - origin) % pattern.len() as u64) as usize;
                 pattern.rotate_left(phase);
             }
-            out.fills.push(ScriptWrite {
-                out_sec: plan.out_sec,
-                offset: from,
-                len: to - from,
-                pattern,
-            });
+            out.fills.push(ScriptWrite { out_sec: plan.out_sec, offset: from, len: to - from, pattern });
         }
     };
     // A linker-made section described under its own name keeps its own
@@ -75,12 +70,9 @@ pub fn replay_script_section(
     // another linker-made section comes first in the description — ld's
     // `-z now` scripts write `.got : { *(.got.plt) *(.igot.plt) *(.got) }`
     // — the rest starts after them rather than on top of them.
-    let own = linker_made
-        .iter()
-        .find(|made| made.id == Some(plan.out_sec));
+    let own = linker_made.iter().find(|made| made.id == Some(plan.out_sec));
     if let Some(own) = own
-        && !(plan.items.iter())
-            .any(|item| matches!(*item, ScriptItem::Synthetic { name } if name == own.name))
+        && !(plan.items.iter()).any(|item| matches!(*item, ScriptItem::Synthetic { name } if name == own.name))
     {
         rel = own.size;
         fill_origin = rel;
@@ -88,11 +80,7 @@ pub fn replay_script_section(
     for item in &plan.items {
         match *item {
             ScriptItem::RelocationSlot { .. } | ScriptItem::ClassSlot { .. } => {}
-            ScriptItem::DynamicRelocations {
-                section,
-                size,
-                align,
-            } => {
+            ScriptItem::DynamicRelocations { section, size, align } => {
                 let start = aligned(rel, plan.subalign.unwrap_or(align).max(1))?;
                 out.synthetic_padding += start - rel;
                 pad(rel, start, &fill, fill_origin, &mut out);
@@ -100,12 +88,7 @@ pub fn replay_script_section(
                 rel = add(start, size)?;
                 fill_origin = rel;
             }
-            ScriptItem::Input {
-                section,
-                align,
-                advance,
-                zero,
-            } => {
+            ScriptItem::Input { section, align, advance, zero } => {
                 // Against the address, as ld aligns an input section: the
                 // two differ only where a script put the section at an
                 // address its contents' alignment does not divide.
@@ -115,10 +98,8 @@ pub fn replay_script_section(
                 rel = start;
                 let file = section.file().index();
                 let section_index = section.section().index();
-                let placement = placements
-                    .get_mut(file)
-                    .and_then(|file| file.get_mut(section_index))
-                    .ok_or_else(|| {
+                let placement =
+                    placements.get_mut(file).and_then(|file| file.get_mut(section_index)).ok_or_else(|| {
                         bald_error::internal(format!(
                             "internal error: script replay names missing input section {file}:{section_index}"
                         ))
@@ -170,8 +151,7 @@ pub fn replay_script_section(
                 rel = to;
             }
             ScriptItem::Data { id, size } => {
-                out.data
-                    .push(ScriptDataSite::new(id, plan.out_sec, rel, size));
+                out.data.push(ScriptDataSite::new(id, plan.out_sec, rel, size));
                 rel = add(rel, size as u64)?;
             }
             ScriptItem::Symbol { id } => {
@@ -193,11 +173,7 @@ pub fn replay_script_section(
                     continue;
                 };
                 // ld excludes an empty one: no padding for it.
-                let align = if made.size == 0 {
-                    1
-                } else {
-                    plan.subalign.unwrap_or(made.align).max(1)
-                };
+                let align = if made.size == 0 { 1 } else { plan.subalign.unwrap_or(made.align).max(1) };
                 let start = aligned(rel, align)?;
                 out.synthetic_padding += start - rel;
                 pad(rel, start, &fill, fill_origin, &mut out);
@@ -251,58 +227,29 @@ mod tests {
 
     #[test]
     fn the_last_representable_address_remains_usable() {
-        let body = plan(vec![
-            ScriptItem::Align(1),
-            ScriptItem::Data {
-                id: DataCommandId::from_u32(0),
-                size: 1,
-            },
-        ]);
+        let body = plan(vec![ScriptItem::Align(1), ScriptItem::Data { id: DataCommandId::from_u32(0), size: 1 }]);
         let output = replay_script_section(&body, u64::MAX - 1, &[], &mut [], None).unwrap();
         assert_eq!(output.size, 1);
         assert_eq!(output.data[0].offset, 0);
         let aligned = plan(vec![ScriptItem::Align(16)]);
-        assert_eq!(
-            replay_script_section(&aligned, u64::MAX - 15, &[], &mut [], None)
-                .unwrap()
-                .size,
-            0
-        );
+        assert_eq!(replay_script_section(&aligned, u64::MAX - 15, &[], &mut [], None).unwrap().size, 0);
     }
 
     #[test]
     fn storage_blocks_cannot_wrap_the_address_or_the_relative_offset() {
         let blocks = [
             ScriptItem::Commons { align: 1, size: 2 },
-            ScriptItem::Merged {
-                block: 0,
-                align: 1,
-                size: 2,
-            },
-            ScriptItem::Data {
-                id: DataCommandId::from_u32(0),
-                size: 2,
-            },
+            ScriptItem::Merged { block: 0, align: 1, size: 2 },
+            ScriptItem::Data { id: DataCommandId::from_u32(0), size: 2 },
             ScriptItem::Advance(2),
             ScriptItem::Align(16),
-            ScriptItem::Synthetic {
-                name: b".note.mock",
-            },
+            ScriptItem::Synthetic { name: b".note.mock" },
         ];
-        let made = [LinkerMade {
-            sh_type: 0,
-            name: b".note.mock",
-            id: None,
-            size: 2,
-            align: 1,
-            flags: 0,
-        }];
+        let made = [LinkerMade { sh_type: 0, name: b".note.mock", id: None, size: 2, align: 1, flags: 0 }];
         for block in blocks {
             for (address, prefix) in [(u64::MAX - 1, 0), (0, u64::MAX - 1)] {
                 let plan = plan(vec![ScriptItem::Advance(prefix), block.clone()]);
-                let error = replay_script_section(&plan, address, &made, &mut [], None)
-                    .err()
-                    .unwrap();
+                let error = replay_script_section(&plan, address, &made, &mut [], None).err().unwrap();
                 assert!(error.to_string().contains("address space"), "{error}");
             }
         }
@@ -311,23 +258,11 @@ mod tests {
     #[test]
     fn empty_synthetic_inputs_do_not_force_padding_at_the_address_limit() {
         let mut body = plan(vec![
-            ScriptItem::Data {
-                id: DataCommandId::from_u32(0),
-                size: 1,
-            },
-            ScriptItem::Synthetic {
-                name: b".note.mock",
-            },
+            ScriptItem::Data { id: DataCommandId::from_u32(0), size: 1 },
+            ScriptItem::Synthetic { name: b".note.mock" },
         ]);
         body.subalign = Some(16);
-        let made = [LinkerMade {
-            sh_type: 0,
-            name: b".note.mock",
-            id: None,
-            size: 0,
-            align: 16,
-            flags: 0,
-        }];
+        let made = [LinkerMade { sh_type: 0, name: b".note.mock", id: None, size: 0, align: 16, flags: 0 }];
         let output = replay_script_section(&body, u64::MAX - 1, &made, &mut [], None).unwrap();
         assert_eq!(output.size, 1);
         assert_eq!(output.synthetic_padding, 0);
@@ -336,30 +271,15 @@ mod tests {
     #[test]
     fn lld_fill_phase_restarts_after_input_bytes_but_not_data_commands() {
         let mut body = plan(vec![
-            ScriptItem::Data {
-                id: DataCommandId::from_u32(0),
-                size: 1,
-            },
+            ScriptItem::Data { id: DataCommandId::from_u32(0), size: 1 },
             ScriptItem::Synthetic { name: b".mock" },
             ScriptItem::Advance(3),
-            ScriptItem::Data {
-                id: DataCommandId::from_u32(1),
-                size: 2,
-            },
+            ScriptItem::Data { id: DataCommandId::from_u32(1), size: 2 },
             ScriptItem::Advance(7),
-            ScriptItem::Fill {
-                pattern: vec![0x10, 0x20, 0x30, 0x40],
-            },
+            ScriptItem::Fill { pattern: vec![0x10, 0x20, 0x30, 0x40] },
         ]);
         body.input_policy = 0x80;
-        let made = [LinkerMade {
-            sh_type: 1,
-            name: b".mock",
-            id: Some(body.out_sec),
-            size: 5,
-            align: 1,
-            flags: 0,
-        }];
+        let made = [LinkerMade { sh_type: 1, name: b".mock", id: Some(body.out_sec), size: 5, align: 1, flags: 0 }];
         let output = replay_script_section(&body, 0x1000, &made, &mut [], None).unwrap();
         assert_eq!(output.fills.len(), 2);
         assert_eq!(output.fills[0].offset, 6);

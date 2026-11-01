@@ -86,7 +86,11 @@ fn compact_relocations_match_rela_bytes_and_runtime() {
          .data\n.globl wide\nwide: .quad _start+0x100000000\n",
         &["-g"],
     );
-    let data = t.compile("answer.c", "static int data[] = {3, 19}; int *pointer = data + 1; int answer(void) { return *pointer; }", &["-g", "-fno-pic", "-ffunction-sections", "-fdata-sections"]);
+    let data = t.compile(
+        "answer.c",
+        "static int data[] = {3, 19}; int *pointer = data + 1; int answer(void) { return *pointer; }",
+        &["-g", "-fno-pic", "-ffunction-sections", "-fdata-sections"],
+    );
     let baseline = t.link_ok(&["--gc-sections", "--no-fork"]);
     let expected = std::fs::read(baseline).unwrap();
     compact_relocations(&entry);
@@ -97,13 +101,7 @@ fn compact_relocations_match_rela_bytes_and_runtime() {
     // The relocation-preserving path must emit regular RELA for downstream tools.
     let partial = t.link_ok(&["-r", "--no-fork"]);
     let exe = t.path("final");
-    output_ok(
-        Command::new(bald_executable())
-            .args(["--no-fork", "-o"])
-            .arg(&exe)
-            .arg(partial),
-        "bald",
-    );
+    output_ok(Command::new(bald_executable()).args(["--no-fork", "-o"]).arg(&exe).arg(partial), "bald");
     assert_eq!(run(&exe).status.code(), Some(19));
 }
 

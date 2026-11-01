@@ -57,11 +57,7 @@ fn exercise(forward: bool, archive: bool) {
         );
         duplicate_names(&dir.join("edit.o"));
         if archive {
-            checked(
-                Command::new("llvm-ar")
-                    .current_dir(dir)
-                    .args(["rcs", "input.lib", "edit.o"]),
-            );
+            checked(Command::new("llvm-ar").current_dir(dir).args(["rcs", "input.lib", "edit.o"]));
         }
         let args = [
             "--no-fork",
@@ -83,10 +79,7 @@ fn exercise(forward: bool, archive: bool) {
                     .current_dir(dir)
                     .args(args)
                     .args(["-o", if fresh { "scratch/out.exe" } else { "out.exe" }])
-                    .env(
-                        "BALD_CACHE",
-                        bald_test_support_incremental::cache(dir, fresh),
-                    ),
+                    .env("BALD_CACHE", bald_test_support_incremental::cache(dir, fresh)),
             );
             if !fresh {
                 log = result;

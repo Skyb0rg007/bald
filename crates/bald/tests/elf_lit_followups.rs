@@ -13,19 +13,9 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 
 fn link(linker: &Path, image: &Path, objects: &[&Path], flags: &[&str]) {
-    let output = Command::new(linker)
-        .env("BALD_CACHE", "0")
-        .args(flags)
-        .args(objects)
-        .arg("-o")
-        .arg(image)
-        .output()
-        .unwrap();
-    assert!(
-        output.status.success(),
-        "{linker:?}: {}",
-        String::from_utf8_lossy(&output.stderr)
-    );
+    let output =
+        Command::new(linker).env("BALD_CACHE", "0").args(flags).args(objects).arg("-o").arg(image).output().unwrap();
+    assert!(output.status.success(), "{linker:?}: {}", String::from_utf8_lossy(&output.stderr));
 }
 
 /// bald run as ld.lld, then the reference LLD.
@@ -44,12 +34,7 @@ fn section(image: &Path, name: &str) -> (u32, String, u64, usize, usize) {
         .lines()
         .find(|line| line.split_whitespace().any(|s| s == name))
         .unwrap_or_else(|| panic!("no {name}: {sections}"));
-    let (index, rest) = line
-        .trim()
-        .strip_prefix('[')
-        .unwrap()
-        .split_once(']')
-        .unwrap();
+    let (index, rest) = line.trim().strip_prefix('[').unwrap().split_once(']').unwrap();
     let fields: Vec<_> = rest.split_whitespace().collect();
     let hex = |s: &str| u64::from_str_radix(s, 16).unwrap();
     (
@@ -65,11 +50,7 @@ fn section(image: &Path, name: &str) -> (u32, String, u64, usize, usize) {
 fn symbol_sections(image: &Path, symbol: &str) -> Vec<String> {
     readelf_stdout(&["-Ws"], image)
         .lines()
-        .filter(|line| {
-            line.split_whitespace()
-                .last()
-                .is_some_and(|s| s.split('@').next() == Some(symbol))
-        })
+        .filter(|line| line.split_whitespace().last().is_some_and(|s| s.split('@').next() == Some(symbol)))
         .map(|line| line.split_whitespace().nth(6).unwrap().to_string())
         .collect()
 }
@@ -77,11 +58,7 @@ fn symbol_sections(image: &Path, symbol: &str) -> Vec<String> {
 #[test]
 fn a_script_alias_takes_the_section_of_its_empty_target() {
     let t = TestDir::new();
-    let object = clang_object(
-        &t.path("alias.s"),
-        ".text\n.globl foo\n.type foo,@function\nfoo:\n",
-        &[],
-    );
+    let object = clang_object(&t.path("alias.s"), ".text\n.globl foo\n.type foo,@function\nfoo:\n", &[]);
     let script = t.path("alias.lds");
     std::fs::write(
         &script,
@@ -97,10 +74,7 @@ fn a_script_alias_takes_the_section_of_its_empty_target() {
         for symbol in ["foo", "bar"] {
             let found = symbol_sections(&image, symbol);
             assert!(!found.is_empty(), "{linker:?}: no {symbol}");
-            assert!(
-                found.iter().all(|s| *s == text),
-                "{linker:?} {symbol}: {found:?}"
-            );
+            assert!(found.iter().all(|s| *s == text), "{linker:?} {symbol}: {found:?}");
         }
     }
 }
@@ -123,18 +97,9 @@ fn a_script_got_that_is_also_the_common_home_keeps_its_slots() {
     for linker in linkers(&t) {
         for mode in ["-shared", "-pie"] {
             let image = t.path("got.so");
-            link(
-                &linker,
-                &image,
-                &[&object],
-                &[mode, "--script", script.to_str().unwrap()],
-            );
+            link(&linker, &image, &[&object], &[mode, "--script", script.to_str().unwrap()]);
             let (_, kind, address, ..) = section(&image, ".got");
-            assert_eq!(
-                (kind.as_str(), address),
-                ("PROGBITS", 0xfff8),
-                "{linker:?} {mode}"
-            );
+            assert_eq!((kind.as_str(), address), ("PROGBITS", 0xfff8), "{linker:?} {mode}");
             // One dynamic relocation per GOT slot (GLOB_DAT, or RELATIVE in a PIE).
             let relocations = readelf_stdout(&["-rW"], &image);
             let slots = relocations.matches("R_AARCH64_").count();
@@ -153,14 +118,8 @@ fn arm_plt_reach(words: [u32; 3]) -> u32 {
     };
     assert_eq!(words[2] & 0xff7f_f000, 0xe53c_f000, "{:#010x}", words[2]);
     let offset = words[2] & 0xfff;
-    let offset = if words[2] & (1 << 23) != 0 {
-        offset
-    } else {
-        offset.wrapping_neg()
-    };
-    term(words[0])
-        .wrapping_add(term(words[1]))
-        .wrapping_add(offset)
+    let offset = if words[2] & (1 << 23) != 0 { offset } else { offset.wrapping_neg() };
+    term(words[0]).wrapping_add(term(words[1])).wrapping_add(offset)
 }
 
 #[test]
@@ -180,12 +139,7 @@ fn arm_plt_entries_far_from_their_slots_still_reach_them() {
     .unwrap();
     let bald = &linkers(&t)[0];
     let image = t.path("far.so");
-    let flags = [
-        "--hash-style=sysv",
-        "--script",
-        script.to_str().unwrap(),
-        "-shared",
-    ];
+    let flags = ["--hash-style=sysv", "--script", script.to_str().unwrap(), "-shared"];
     link(bald, &image, &[&object], &flags);
     let (_, _, plt, offset, _) = section(&image, ".plt");
     let bytes = std::fs::read(&image).unwrap();
@@ -224,10 +178,9 @@ fn bare_augmentation_cie(encoding: u8, pc_begin: &str, pc_range: &str) -> String
 #[test]
 fn eh_frame_hdr_reads_pointers_a_bare_augmentation_encodes() {
     let t = TestDir::new();
-    for (name, encoding, pc_begin, pc_range) in [
-        ("udata4", 0x03, ".long", ".long"),
-        ("udata2", 0x02, ".short", ".short"),
-    ] {
+    for (name, encoding, pc_begin, pc_range) in
+        [("udata4", 0x03, ".long", ".long"), ("udata2", 0x02, ".short", ".short")]
+    {
         let object = clang_object(
             &t.path(&format!("{name}.s")),
             &bare_augmentation_cie(encoding, pc_begin, pc_range),
@@ -235,22 +188,12 @@ fn eh_frame_hdr_reads_pointers_a_bare_augmentation_encodes() {
         );
         for linker in linkers(&t) {
             let image = t.path(name);
-            let flags = [
-                "--eh-frame-hdr",
-                "--image-base=0",
-                "-Ttext=0x1000",
-                "-e",
-                "foo",
-            ];
+            let flags = ["--eh-frame-hdr", "--image-base=0", "-Ttext=0x1000", "-e", "foo"];
             link(&linker, &image, &[&object], &flags);
             let (_, _, hdr, offset, _) = section(&image, ".eh_frame_hdr");
             let bytes = std::fs::read(&image).unwrap();
             let field = |at: usize| i32::from_le_bytes(bytes[at..at + 4].try_into().unwrap());
-            assert_eq!(
-                bytes[offset..offset + 4],
-                [1, 0x1b, 0x03, 0x3b],
-                "{name} {linker:?}"
-            );
+            assert_eq!(bytes[offset..offset + 4], [1, 0x1b, 0x03, 0x3b], "{name} {linker:?}");
             assert_eq!(field(offset + 8), 1, "{name} {linker:?}: FDE count");
             let initial = hdr.wrapping_add_signed(i64::from(field(offset + 12)));
             assert_eq!(initial, sym_addr(&image, "foo"), "{name} {linker:?}");
@@ -317,12 +260,9 @@ fn eh_frame_hdr_switches_to_sdata8_beyond_32_bit_reach() {
             let image = t.path(&format!("sdata8-{case}"));
             link(&linker, &image, &[&object], &flags);
             let hdr = section_bytes(&image, ".eh_frame_hdr");
-            let addresses =
-                [".eh_frame_hdr", ".eh_frame", ".text"].map(|name| section(&image, name).2);
+            let addresses = [".eh_frame_hdr", ".eh_frame", ".text"].map(|name| section(&image, name).2);
             let metadata = if case == 2 {
-                [".dynamic", ".dynsym", ".hash", ".gnu.hash", ".dynstr"]
-                    .map(|name| section(&image, name).2)
-                    .to_vec()
+                [".dynamic", ".dynsym", ".hash", ".gnu.hash", ".dynstr"].map(|name| section(&image, name).2).to_vec()
             } else {
                 Vec::new()
             };
@@ -348,16 +288,10 @@ fn unused_malformed_cies_are_rejected() {
     .enumerate()
     {
         for used in [false, true] {
-            let prefix = if used {
-                ".cfi_startproc\nnop\n.cfi_endproc\n"
-            } else {
-                "nop\n"
-            };
+            let prefix = if used { ".cfi_startproc\nnop\n.cfi_endproc\n" } else { "nop\n" };
             let object = clang_object(
                 &t.path(&format!("bad-{case}-{used}.s")),
-                &format!(
-                    ".text\n.globl _start\n_start:\n{prefix}\n.section .eh_frame,\"a\",@unwind\n{body}"
-                ),
+                &format!(".text\n.globl _start\n_start:\n{prefix}\n.section .eh_frame,\"a\",@unwind\n{body}"),
                 &["--target=x86_64-linux-gnu"],
             );
             for linker in linkers(&t) {
@@ -370,10 +304,7 @@ fn unused_malformed_cies_are_rejected() {
                         .arg(t.path("bad.out"))
                         .output()
                         .unwrap();
-                    assert!(
-                        !output.status.success(),
-                        "{linker:?}: case {case}, used={used}"
-                    );
+                    assert!(!output.status.success(), "{linker:?}: case {case}, used={used}");
                     let error = String::from_utf8_lossy(&output.stderr);
                     assert!(error.contains("eh_frame"), "{error}");
                 }
@@ -402,11 +333,7 @@ fn gnu_data_orphans_skip_rebuilt_unwind_sections() {
     .enumerate()
     {
         let script = t.path(&format!("gnu-{case}.lds"));
-        std::fs::write(
-            &script,
-            format!("SECTIONS {{ . = 0x1000; .text : {{ *(.text) }} {body} }}"),
-        )
-        .unwrap();
+        std::fs::write(&script, format!("SECTIONS {{ . = 0x1000; .text : {{ *(.text) }} {body} }}")).unwrap();
         for header in [false, true] {
             let mut flags = vec!["-T", script.to_str().unwrap()];
             if header {
@@ -416,10 +343,7 @@ fn gnu_data_orphans_skip_rebuilt_unwind_sections() {
                 let image = t.path("gnu.out");
                 link(&linker, &image, &[&object], &flags);
                 let data = section(&image, ".data");
-                assert!(
-                    data.2 < section(&image, ".eh_frame").2,
-                    "{linker:?}, {body}"
-                );
+                assert!(data.2 < section(&image, ".eh_frame").2, "{linker:?}, {body}");
                 data.2
             });
             assert_eq!(positions[0], positions[1]);
@@ -448,11 +372,7 @@ fn empty_script_sections_hold_the_linker_sections_of_their_name() {
     .enumerate()
     {
         let path = t.path(&format!("empty-{case}.lds"));
-        std::fs::write(
-            &path,
-            format!("SECTIONS {{ . = 0x1000; .text : {{}} {body} }}"),
-        )
-        .unwrap();
+        std::fs::write(&path, format!("SECTIONS {{ . = 0x1000; .text : {{}} {body} }}")).unwrap();
         let flags = ["--eh-frame-hdr", "-T", path.to_str().unwrap()];
         let [bald, lld] = linkers(&t).map(|linker| {
             let image = t.path(&format!("empty-{case}"));

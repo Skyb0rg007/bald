@@ -51,10 +51,7 @@ fn loader(t: &TestDir, tls: bool) -> PathBuf {
     .unwrap();
     let executable = t.path("loader");
     output_ok(
-        Command::new("cc")
-            .arg(source)
-            .args(["-Wl,--export-dynamic", "-ldl", "-o"])
-            .arg(&executable),
+        Command::new("cc").arg(source).args(["-Wl,--export-dynamic", "-ldl", "-o"]).arg(&executable),
         "compile script-symbol loader",
     );
     executable
@@ -95,10 +92,7 @@ fn forward_script_aliases_preserve_tls_type_and_runtime_address() {
         for linker in &linkers {
             for threads in ["--threads=1", "--threads=8"] {
                 let library = link(&t, linker, &[threads, "--gc-sections"]);
-                output_ok(
-                    Command::new(&loader).arg(&library),
-                    "load forward TLS alias",
-                );
+                output_ok(Command::new(&loader).arg(&library), "load forward TLS alias");
                 for table in ["--syms", "--dyn-syms"] {
                     let symbols = readelf_stdout(&[table, "-W"], &library);
                     let alias = symbols
@@ -124,10 +118,7 @@ fn self_assignments_preserve_the_previous_tls_type() {
     std::fs::write(t.path("symbols.ld"), "alias = value; alias = alias;\n").unwrap();
     for linker in linkers(&t) {
         let library = link(&t, &linker, &[]);
-        output_ok(
-            Command::new(&loader).arg(library),
-            "load reassigned TLS alias",
-        );
+        output_ok(Command::new(&loader).arg(library), "load reassigned TLS alias");
     }
 }
 
@@ -148,11 +139,7 @@ fn symbolic_functions_keep_scripted_data_and_tls_interposable() {
                  mov (%rax),%eax\nadd $8,%rsp",
             )
         } else {
-            (
-                ".data",
-                "object",
-                "mov alias@GOTPCREL(%rip),%rax\nmov (%rax),%eax",
-            )
+            (".data", "object", "mov alias@GOTPCREL(%rip),%rax\nmov (%rax),%eax")
         };
         t.compile(
             "binding.s",
@@ -177,14 +164,7 @@ fn symbolic_functions_keep_scripted_data_and_tls_interposable() {
                     // keeps DF_SYMBOLIC beside one, so the loader binds the
                     // library's own definition first.
                     (
-                        vec![
-                            "-Bsymbolic",
-                            if lld {
-                                list_option.as_str()
-                            } else {
-                                "--dynamic-list-data"
-                            },
-                        ],
+                        vec!["-Bsymbolic", if lld { list_option.as_str() } else { "--dynamic-list-data" }],
                         if lld { "7" } else { "99" },
                     ),
                     (vec!["-Bsymbolic"], "7"),
@@ -192,10 +172,7 @@ fn symbolic_functions_keep_scripted_data_and_tls_interposable() {
                     let mut flags = vec![threads];
                     flags.extend(binding);
                     let library = link(&t, &linker, &flags);
-                    output_ok(
-                        Command::new(&loader).arg(library).arg(expected),
-                        "load scripted interposable data",
-                    );
+                    output_ok(Command::new(&loader).arg(library).arg(expected), "load scripted interposable data");
                 }
             }
         }
@@ -231,19 +208,9 @@ fn locally_bound_script_ifunc_aliases_call_the_implementation() {
     )
     .unwrap();
     let loader = t.path("loader");
-    output_ok(
-        Command::new("cc")
-            .arg(t.path("loader.c"))
-            .args(["-ldl", "-o"])
-            .arg(&loader),
-        "compile IFUNC loader",
-    );
+    output_ok(Command::new("cc").arg(t.path("loader.c")).args(["-ldl", "-o"]).arg(&loader), "compile IFUNC loader");
     let linkers = linkers(&t);
-    for script in [
-        "alias = value;\n",
-        "alias = middle; middle = value;\n",
-        "alias = 1 ? value : get;\n",
-    ] {
+    for script in ["alias = value;\n", "alias = middle; middle = value;\n", "alias = 1 ? value : get;\n"] {
         std::fs::write(t.path("symbols.ld"), script).unwrap();
         for linker in &linkers {
             // LLD intentionally copies a type only for a bare symbol.
@@ -252,12 +219,8 @@ fn locally_bound_script_ifunc_aliases_call_the_implementation() {
             }
             for threads in ["--threads=1", "--threads=8"] {
                 for strip in ["--strip-all", "--discard-none"] {
-                    let library =
-                        link(&t, linker, &[threads, "-Bsymbolic", "--gc-sections", strip]);
-                    output_ok(
-                        Command::new(&loader).arg(&library),
-                        "run scripted IFUNC alias and its export",
-                    );
+                    let library = link(&t, linker, &[threads, "-Bsymbolic", "--gc-sections", strip]);
+                    output_ok(Command::new(&loader).arg(&library), "run scripted IFUNC alias and its export");
                     let relocations = readelf_stdout(&["-rW"], &library);
                     assert!(relocations.contains("IRELATIVE"), "{relocations}");
                 }
@@ -293,16 +256,10 @@ fn conditional_script_aliases_use_only_the_evaluated_type_sources() {
         std::fs::write(t.path("symbols.ld"), format!("alias = {expr};\n")).unwrap();
         for threads in ["--threads=1", "--threads=8"] {
             let library = link(&t, &bald_executable(), &[threads, "--gc-sections"]);
-            output_ok(
-                Command::new(&loader).arg(&library),
-                "load conditional TLS alias",
-            );
+            output_ok(Command::new(&loader).arg(&library), "load conditional TLS alias");
             for table in ["--dyn-syms", "--syms"] {
                 let symbols = readelf_stdout(&[table, "-W"], &library);
-                let alias = symbols
-                    .lines()
-                    .find(|line| line.split_whitespace().last() == Some("alias"))
-                    .unwrap();
+                let alias = symbols.lines().find(|line| line.split_whitespace().last() == Some("alias")).unwrap();
                 assert_eq!(alias.split_whitespace().nth(3), Some("TLS"), "{symbols}");
             }
         }

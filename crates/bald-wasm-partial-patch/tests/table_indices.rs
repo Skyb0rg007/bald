@@ -8,32 +8,16 @@ use hashbrown::HashMap;
 #[test]
 fn a_missing_function_table_entry_returns_a_checked_error_for_each_form() {
     for kind in [1, 2, 12, 18, 19, 24] {
-        let relocation = Reloc {
-            kind,
-            offset: 0,
-            index: 0,
-            addend: 0,
-        };
+        let relocation = Reloc { kind, offset: 0, index: 0, addend: 0 };
         let bytes = vec![0; relocation.width()];
         let mut chunk = Chunk::new(&bytes, 0);
         chunk.relocs = 0..1;
         let objects = [Object {
-            symbols: vec![Symbol {
-                kind: 0,
-                flags: 2,
-                index: 0,
-                offset: 0,
-                size: 0,
-                alignment: 0,
-                name: "f",
-            }],
+            symbols: vec![Symbol { kind: 0, flags: 2, index: 0, offset: 0, size: 0, alignment: 0, name: "f" }],
             relocations: Wide::finish(vec![relocation]),
             ..Object::default()
         }];
-        let resolution = Resolution {
-            canonical: Default::default(),
-            cache: ResolutionCache::new([1]),
-        };
+        let resolution = Resolution { canonical: Default::default(), cache: ResolutionCache::new([1]) };
         let ids = IndexedValues::from_entries([1], [((0, 0), 0)]);
         let values = IndexedValues::from_entries([1], [((0, 0), 7)]);
         let addresses = IndexedValues::new([0]);
@@ -55,9 +39,6 @@ fn a_missing_function_table_entry_returns_a_checked_error_for_each_form() {
             section_offsets: &HashMap::new(),
         };
         let error = patcher.patch(0, &chunk, None, false, 0).unwrap_err();
-        assert!(
-            format!("{error:#}").contains("missing function table index"),
-            "kind={kind}: {error:#}"
-        );
+        assert!(format!("{error:#}").contains("missing function table index"), "kind={kind}: {error:#}");
     }
 }

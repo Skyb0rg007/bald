@@ -12,11 +12,7 @@ fn address(out: &mut Vec<u8>, value: u64, width: u8, endian: Endian) {
 #[test]
 fn dead_dwarf5_ranges_do_not_overflow_or_hide_later_live_ranges() {
     for width in [4, 8] {
-        let max = if width == 8 {
-            u64::MAX
-        } else {
-            u64::from(u32::MAX)
-        };
+        let max = if width == 8 { u64::MAX } else { u64::from(u32::MAX) };
         for endian in [Endian::Little, Endian::Big] {
             for dead in [max, max - 1] {
                 for kind in [3, 4, 7] {
@@ -71,11 +67,7 @@ fn dead_dwarf5_ranges_do_not_overflow_or_hide_later_live_ranges() {
 #[test]
 fn dead_dwarf4_base_is_skipped_until_a_live_base_selection() {
     for width in [4, 8] {
-        let max = if width == 8 {
-            u64::MAX
-        } else {
-            u64::from(u32::MAX)
-        };
+        let max = if width == 8 { u64::MAX } else { u64::from(u32::MAX) };
         for endian in [Endian::Little, Endian::Big] {
             for dead in [max, max - 1] {
                 let mut ranges = Vec::new();
@@ -83,10 +75,7 @@ fn dead_dwarf4_base_is_skipped_until_a_live_base_selection() {
                     address(&mut ranges, start, width, endian);
                     address(&mut ranges, end, width, endian);
                 }
-                assert_eq!(
-                    read_ranges(&ranges, 0, 0, width, endian).unwrap(),
-                    [(0x1000, 0x1010)]
-                );
+                assert_eq!(read_ranges(&ranges, 0, 0, width, endian).unwrap(), [(0x1000, 0x1010)]);
             }
         }
     }
@@ -107,14 +96,7 @@ fn configured_legacy_tombstones_do_not_change_the_base_or_add_ranges() {
                 for (start, end) in [
                     (dead, dead),
                     (0x2000, 0x2010),
-                    (
-                        if width == 8 {
-                            u64::MAX
-                        } else {
-                            u64::from(u32::MAX)
-                        },
-                        0x3000,
-                    ),
+                    (if width == 8 { u64::MAX } else { u64::from(u32::MAX) }, 0x3000),
                     (0, 16),
                     (0, 0),
                 ] {
@@ -144,10 +126,7 @@ fn configured_legacy_tombstones_do_not_change_the_base_or_add_ranges() {
                     type_signature: None,
                     type_offset: 0,
                 };
-                assert_eq!(
-                    unit_ranges(&sections, &unit).unwrap(),
-                    [(0x2000, 0x2010), (0x3000, 0x3010)]
-                );
+                assert_eq!(unit_ranges(&sections, &unit).unwrap(), [(0x2000, 0x2010), (0x3000, 0x3010)]);
             }
         }
     }

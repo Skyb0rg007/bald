@@ -46,27 +46,15 @@ pub fn build_definitions(
     explicit_versions: &FxHashMap<GlobalId, (Vec<u8>, bool)>,
     define_undeclared: bool,
 ) -> Result<Definitions> {
-    let named_definition_count = script
-        .into_iter()
-        .flat_map(|script| &script.nodes)
-        .filter(|node| node.name.is_some())
-        .count();
+    let named_definition_count =
+        script.into_iter().flat_map(|script| &script.nodes).filter(|node| node.name.is_some()).count();
     validate_version_count(
-        named_definition_count
-            .checked_add(2)
-            .context("ELF version-definition count overflows usize")?,
+        named_definition_count.checked_add(2).context("ELF version-definition count overflows usize")?,
     )?;
-    let definition_names = script
-        .filter(|script| script.has_named_version())
-        .into_iter()
-        .flat_map(|script| {
-            std::iter::once(base_name.len()).chain(
-                script
-                    .nodes
-                    .iter()
-                    .filter_map(|node| node.name.as_ref().map(|name| name.len())),
-            )
-        });
+    let definition_names = script.filter(|script| script.has_named_version()).into_iter().flat_map(|script| {
+        std::iter::once(base_name.len())
+            .chain(script.nodes.iter().filter_map(|node| node.name.as_ref().map(|name| name.len())))
+    });
     crate::base::validate_dynstr_growth(dynstr.len(), definition_names, "version definition")?;
     let mut explicit = FxHashMap::default();
     let mut records = Vec::new();
@@ -128,34 +116,16 @@ pub fn build_definitions(
         }
     }
     if define_undeclared && !explicit_versions.is_empty() {
-        define_undeclared_versions(
-            dynstr,
-            base_name,
-            explicit_versions,
-            &mut records,
-            &mut version_by_name,
-        )?;
+        define_undeclared_versions(dynstr, base_name, explicit_versions, &mut records, &mut version_by_name)?;
     }
     // Explicit `.symver` wins over the version-script node. A single `@`
     // marks a non-default binding hidden from unversioned lookup.
     for (&global_index, (version, default)) in explicit_versions {
         if let Some(&index) = version_by_name.get(version) {
-            explicit.insert(
-                global_index,
-                if *default {
-                    index
-                } else {
-                    index | VERSYM_HIDDEN
-                },
-            );
+            explicit.insert(global_index, if *default { index } else { index | VERSYM_HIDDEN });
         }
     }
-    Ok(Definitions {
-        exports,
-        records,
-        node_versions: node_indices,
-        explicit_versions: explicit,
-    })
+    Ok(Definitions { exports, records, node_versions: node_indices, explicit_versions: explicit })
 }
 
 pub struct Requirements {
@@ -208,22 +178,17 @@ pub fn build_requirements<'link>(
         .dynsyms
         .par_iter()
         .map(|&global_index| {
-            provider_version(global_index)
-                .ok_or_else(|| inputs.definitions.version(inputs.export_node, global_index))
+            provider_version(global_index).ok_or_else(|| inputs.definitions.version(inputs.export_node, global_index))
         })
         .collect();
-    let mut unique_requirements: FxHashSet<(DsoId, &'link [u8])> = provided
-        .iter()
-        .filter_map(|provided| provided.ok())
-        .collect();
+    let mut unique_requirements: FxHashSet<(DsoId, &'link [u8])> =
+        provided.iter().filter_map(|provided| provided.ok()).collect();
     unique_requirements.extend(alias_versions.iter().flatten().copied());
     // GNU ld and lld mark only a libc the output already requires a
     // GLIBC_2.* version of: one dropped by --as-needed, or needed without
     // versioned references, gets no bare requirement.
     let relr_provider = inputs.relr_provider.filter(|&provider| {
-        unique_requirements
-            .iter()
-            .any(|&(dso, version)| dso == provider && version.starts_with(b"GLIBC_2."))
+        unique_requirements.iter().any(|&(dso, version)| dso == provider && version.starts_with(b"GLIBC_2."))
     });
     if let Some(dso) = relr_provider {
         unique_requirements.insert((dso, RELR_VERSION));
@@ -234,8 +199,7 @@ pub fn build_requirements<'link>(
         unique_requirements
             .iter()
             .find(|&&(dso, version)| {
-                dsos[dso.index()].soname.starts_with(b"libc.so.")
-                    && version.starts_with(b"GLIBC_2.")
+                dsos[dso.index()].soname.starts_with(b"libc.so.") && version.starts_with(b"GLIBC_2.")
             })
             .map(|&(dso, _)| dso)
     } else {
@@ -250,18 +214,11 @@ pub fn build_requirements<'link>(
         unique_requirements
             .iter()
             .map(|(_, name)| name.len())
-            .chain(
-                provider_dsos
-                    .iter()
-                    .map(|dso| dsos[dso.index()].soname.len()),
-            ),
+            .chain(provider_dsos.iter().map(|dso| dsos[dso.index()].soname.len())),
         "version requirement",
     )?;
-    let named_definition_count = inputs
-        .verdefs
-        .iter()
-        .filter(|definition| definition.flags & VER_FLG_BASE == 0)
-        .count();
+    let named_definition_count =
+        inputs.verdefs.iter().filter(|definition| definition.flags & VER_FLG_BASE == 0).count();
     validate_version_count(
         unique_requirements
             .len()
@@ -292,42 +249,20 @@ pub fn build_requirements<'link>(
     }
     for version in alias_versions {
         versym.push(match version {
-            Some((dso, name)) => intern_requirement(
-                dynstr,
-                &mut per_dso,
-                &mut seen,
-                &mut next_version,
-                dso,
-                name,
-                false,
-            ),
+            Some((dso, name)) => {
+                intern_requirement(dynstr, &mut per_dso, &mut seen, &mut next_version, dso, name, false)
+            }
             None => VER_NDX_GLOBAL,
         });
     }
     // A bare RELR dependency advertises loader support without a versym
     // entry referring to it.
     if let Some(dso) = relr_provider {
-        intern_requirement(
-            dynstr,
-            &mut per_dso,
-            &mut seen,
-            &mut next_version,
-            dso,
-            RELR_VERSION,
-            false,
-        );
+        intern_requirement(dynstr, &mut per_dso, &mut seen, &mut next_version, dso, RELR_VERSION, false);
     }
     // Like RELR's, the mark-plt requirement has no versym entry.
     if let Some(libc) = mark_plt_libc {
-        intern_requirement(
-            dynstr,
-            &mut per_dso,
-            &mut seen,
-            &mut next_version,
-            libc,
-            b"GLIBC_2.36",
-            false,
-        );
+        intern_requirement(dynstr, &mut per_dso, &mut seen, &mut next_version, libc, b"GLIBC_2.36", false);
     }
     let mut verneeds = Vec::new();
     if next_version > 2 || !inputs.verdefs.is_empty() {
@@ -349,10 +284,7 @@ pub fn build_requirements<'link>(
     } else {
         versym.clear();
     }
-    Ok(Requirements {
-        symbols: versym,
-        needed: verneeds,
-    })
+    Ok(Requirements { symbols: versym, needed: verneeds })
 }
 
 // Bit 15 of a versym is the hidden flag, not part of the version index.
@@ -417,10 +349,7 @@ fn define_undeclared_versions(
 }
 
 fn validate_version_count(next_index: usize) -> Result<()> {
-    anyhow::ensure!(
-        next_index <= usize::from(VERSYM_HIDDEN),
-        "ELF version index count exceeds the 15-bit namespace"
-    );
+    anyhow::ensure!(next_index <= usize::from(VERSYM_HIDDEN), "ELF version index count exceeds the 15-bit namespace");
     Ok(())
 }
 
@@ -444,12 +373,7 @@ fn intern_requirement<'link>(
     let name_off = append_string(dynstr, name);
     let auxes = per_dso.entry(dso).or_default();
     seen.insert((dso, name), (index, auxes.len()));
-    auxes.push(VersionRequirement {
-        hash: elf_hash(name),
-        index,
-        flags: if weak { 2 } else { 0 },
-        name: name_off,
-    });
+    auxes.push(VersionRequirement { hash: elf_hash(name), index, flags: if weak { 2 } else { 0 }, name: name_off });
     index
 }
 
@@ -461,21 +385,11 @@ mod tests {
     #[test]
     fn only_gnu_serializes_version_dependencies() {
         for lld in [false, true] {
-            let script =
-                bald_version_script::VersionScript::parse_with("V1 {}; V2 {} V1;", lld).unwrap();
-            let definitions = build_definitions(
-                &mut vec![0],
-                Some(&script),
-                "test.so",
-                Vec::new(),
-                &FxHashMap::default(),
-                false,
-            )
-            .unwrap();
-            assert_eq!(
-                definitions.records[2].parent_name_offsets.len(),
-                usize::from(!lld)
-            );
+            let script = bald_version_script::VersionScript::parse_with("V1 {}; V2 {} V1;", lld).unwrap();
+            let definitions =
+                build_definitions(&mut vec![0], Some(&script), "test.so", Vec::new(), &FxHashMap::default(), false)
+                    .unwrap();
+            assert_eq!(definitions.records[2].parent_name_offsets.len(), usize::from(!lld));
         }
     }
 
@@ -489,15 +403,11 @@ mod tests {
         explicit.insert(global(2), (b"V2".to_vec(), true));
         explicit.insert(global(3), (b"V2".to_vec(), false));
         let mut dynstr = vec![0];
-        let defs =
-            build_definitions(&mut dynstr, None, "a.out", Vec::new(), &explicit, true).unwrap();
+        let defs = build_definitions(&mut dynstr, None, "a.out", Vec::new(), &explicit, true).unwrap();
         let names: Vec<_> = (defs.records.iter())
             .map(|r| {
                 let at = r.name_off.index();
-                (
-                    r.ndx,
-                    &dynstr[at..at + dynstr[at..].iter().position(|&b| b == 0).unwrap()],
-                )
+                (r.ndx, &dynstr[at..at + dynstr[at..].iter().position(|&b| b == 0).unwrap()])
             })
             .collect();
         assert_eq!(names, [(1, b"a.out".as_slice()), (2, b"V2"), (3, b"V1")]);
@@ -505,8 +415,7 @@ mod tests {
         assert_eq!(defs.explicit_versions[&global(3)], 2 | VERSYM_HIDDEN);
         assert_eq!(defs.explicit_versions[&global(4)], 3 | VERSYM_HIDDEN);
         let mut dynstr = vec![0];
-        let defs =
-            build_definitions(&mut dynstr, None, "a.out", Vec::new(), &explicit, false).unwrap();
+        let defs = build_definitions(&mut dynstr, None, "a.out", Vec::new(), &explicit, false).unwrap();
         assert!(defs.records.is_empty() && defs.explicit_versions.is_empty());
     }
 }

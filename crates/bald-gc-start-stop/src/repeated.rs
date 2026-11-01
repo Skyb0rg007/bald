@@ -32,9 +32,7 @@ impl<'a, 'link> References<'a, 'link> {
             markers: markers
                 .markers
                 .iter()
-                .map(|&(global, name)| {
-                    (global, (markers.targets[name as usize].first().copied(), 0))
-                })
+                .map(|&(global, name)| (global, (markers.targets[name as usize].first().copied(), 0)))
                 .collect(),
             retained: Vec::new(),
             files,
@@ -50,13 +48,7 @@ impl<'a, 'link> References<'a, 'link> {
         live: impl Fn(InputSectionId) -> bool,
         mut mark: impl FnMut(InputSectionId) -> bool,
     ) -> Vec<InputSectionId> {
-        let Self {
-            pending,
-            markers,
-            retained,
-            files,
-            resolution,
-        } = self;
+        let Self { pending, markers, retained, files, resolution } = self;
         let mut newly_live = Vec::new();
         pending.retain(|&source| {
             if !live(source) {
@@ -68,9 +60,8 @@ impl<'a, 'link> References<'a, 'link> {
             };
             let globals = &resolution.file_globals[source.file().index()];
             for relocation in relocations {
-                let Some(global) = (relocation.sym() as usize)
-                    .checked_sub(object.first_global)
-                    .and_then(|index| globals.get(index))
+                let Some(global) =
+                    (relocation.sym() as usize).checked_sub(object.first_global).and_then(|index| globals.get(index))
                 else {
                     continue;
                 };

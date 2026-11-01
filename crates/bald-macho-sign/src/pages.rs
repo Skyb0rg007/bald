@@ -10,11 +10,7 @@ pub fn changed_hash_slots(
     changed: impl Iterator<Item = usize>,
 ) -> Vec<usize> {
     let slots = new.div_ceil(PAGE) as usize;
-    let boundary = if old == new {
-        slots
-    } else {
-        (old.min(new) / PAGE) as usize
-    };
+    let boundary = if old == new { slots } else { (old.min(new) / PAGE) as usize };
     let mut fresh: Vec<_> = changed
         .filter(|&index| index < slots)
         .chain(boundary.min(old_count)..slots)

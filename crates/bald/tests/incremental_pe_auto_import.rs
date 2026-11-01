@@ -9,31 +9,16 @@ use std::process::Command;
 // Fresh links are also the oracle for loader effects: matching pseudo rows
 // alone would miss retaining a DLL after its last generated import disappeared.
 fn loader_imports(path: &std::path::Path) -> std::collections::BTreeMap<String, Vec<String>> {
-    let output = Command::new("llvm-readobj")
-        .arg("--coff-imports")
-        .arg(path)
-        .output()
-        .unwrap();
-    assert!(
-        output.status.success(),
-        "{}",
-        String::from_utf8_lossy(&output.stderr)
-    );
+    let output = Command::new("llvm-readobj").arg("--coff-imports").arg(path).output().unwrap();
+    assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
     let mut imports = std::collections::BTreeMap::<String, Vec<String>>::new();
     let mut dll = None;
-    for line in String::from_utf8(output.stdout)
-        .unwrap()
-        .lines()
-        .map(str::trim)
-    {
+    for line in String::from_utf8(output.stdout).unwrap().lines().map(str::trim) {
         if let Some(name) = line.strip_prefix("Name: ") {
             dll = Some(name.to_owned());
             imports.entry(name.to_owned()).or_default();
         } else if let Some(symbol) = line.strip_prefix("Symbol: ") {
-            imports
-                .get_mut(dll.as_ref().unwrap())
-                .unwrap()
-                .push(symbol.to_owned());
+            imports.get_mut(dll.as_ref().unwrap()).unwrap().push(symbol.to_owned());
         }
     }
     for symbols in imports.values_mut() {
@@ -48,29 +33,13 @@ fn native_records_preserve_exact_pseudo_sources_and_bound_ownership() {
         return;
     }
     for (target, machine, dll_machine, imported, pointer) in [
-        (
-            "x86_64-w64-windows-gnu",
-            "x64",
-            "i386:x86-64",
-            "values",
-            ".quad",
-        ),
+        ("x86_64-w64-windows-gnu", "x64", "i386:x86-64", "values", ".quad"),
         ("i686-w64-windows-gnu", "x86", "i386", "_values", ".long"),
-        (
-            "aarch64-pc-windows-msvc",
-            "arm64",
-            "arm64",
-            "values",
-            ".quad",
-        ),
+        ("aarch64-pc-windows-msvc", "arm64", "arm64", "values", ".quad"),
     ] {
         for mode in ["empty", "direct", "derived", "explicit-iat", "bounds"] {
             let t = P::new();
-            std::fs::write(
-                t.path("provider.def"),
-                "LIBRARY provider.dll\nEXPORTS\nvalues DATA\n",
-            )
-            .unwrap();
+            std::fs::write(t.path("provider.def"), "LIBRARY provider.dll\nEXPORTS\nvalues DATA\n").unwrap();
             run(Command::new("llvm-dlltool")
                 .args(["-m", dll_machine, "-d"])
                 .arg(t.path("provider.def"))
@@ -81,11 +50,7 @@ fn native_records_preserve_exact_pseudo_sources_and_bound_ownership() {
             } else {
                 ""
             };
-            let source = if matches!(mode, "derived" | "explicit-iat") {
-                "alias"
-            } else {
-                imported
-            };
+            let source = if matches!(mode, "derived" | "explicit-iat") { "alias" } else { imported };
             let body = if mode == "empty" {
                 ".long 0\n".into()
             } else {
@@ -127,37 +92,20 @@ fn native_records_preserve_exact_pseudo_sources_and_bound_ownership() {
             let state = State::decode(&encoded).unwrap();
             let ledger = View::parse(state.pseudo.as_deref().unwrap()).unwrap();
             let sites = matches!(mode, "direct" | "derived" | "bounds");
-            assert_eq!(
-                ledger.owned,
-                if mode == "bounds" { 15 } else { 127 },
-                "{target} {mode}"
-            );
-            assert_eq!(
-                ledger.table.used,
-                if sites { 2 } else { 0 },
-                "{target} {mode}"
-            );
+            assert_eq!(ledger.owned, if mode == "bounds" { 15 } else { 127 }, "{target} {mode}");
+            assert_eq!(ledger.table.used, if sites { 2 } else { 0 }, "{target} {mode}");
             assert_eq!(ledger.table.capacity, ledger.table.used);
             let aliases = ledger.aliases();
             if sites {
                 let alias = aliases.get(name_key(source.as_bytes())).unwrap();
                 assert_eq!(alias.base, name_key(imported.as_bytes()));
-                assert_eq!(
-                    alias.import,
-                    name_key(format!("__imp_{imported}").as_bytes())
-                );
+                assert_eq!(alias.import, name_key(format!("__imp_{imported}").as_bytes()));
                 assert!(alias.owned);
-                assert_eq!(
-                    aliases.rows().count(),
-                    if mode == "derived" { 2 } else { 1 }
-                );
+                assert_eq!(aliases.rows().count(), if mode == "derived" { 2 } else { 1 });
             } else if mode == "empty" {
                 assert!(!aliases.get(name_key(imported.as_bytes())).unwrap().owned);
             } else {
-                assert!(
-                    aliases.get(name_key(source.as_bytes())).is_none(),
-                    "{target} {mode}"
-                );
+                assert!(aliases.get(name_key(source.as_bytes())).is_none(), "{target} {mode}");
             }
             let owners: Vec<_> = ledger.owners().collect();
             assert_eq!(owners.len(), usize::from(sites));
@@ -175,11 +123,7 @@ fn native_records_preserve_exact_pseudo_sources_and_bound_ownership() {
             if sites {
                 assert_eq!(
                     rows.iter().map(|r| (r.offset, r.bits)).collect::<Vec<_>>(),
-                    if pointer == ".quad" {
-                        vec![(0, 64), (8, 32)]
-                    } else {
-                        vec![(0, 32), (4, 32)]
-                    }
+                    if pointer == ".quad" { vec![(0, 64), (8, 32)] } else { vec![(0, 32), (4, 32)] }
                 );
             }
             let bytes = runtime_table(&rows, |key| match state.resolve_key(key)? {
@@ -187,10 +131,7 @@ fn native_records_preserve_exact_pseudo_sources_and_bound_ownership() {
                 Resolved::Absolute(_) | Resolved::Gone => None,
             })
             .unwrap();
-            assert_eq!(
-                bytes,
-                read_at_rva(&output, u64::from(ledger.table.rva), bytes.len())
-            );
+            assert_eq!(bytes, read_at_rva(&output, u64::from(ledger.table.rva), bytes.len()));
         }
     }
 }
@@ -216,23 +157,9 @@ fn auto_import_lifecycle(archive: Option<bool>) {
         return;
     }
     for (target, machine, dll_machine, imported, pointer, width) in [
-        (
-            "x86_64-w64-windows-gnu",
-            "x64",
-            "i386:x86-64",
-            "values",
-            ".quad",
-            8usize,
-        ),
+        ("x86_64-w64-windows-gnu", "x64", "i386:x86-64", "values", ".quad", 8usize),
         ("i686-w64-windows-gnu", "x86", "i386", "_values", ".long", 4),
-        (
-            "aarch64-pc-windows-msvc",
-            "arm64",
-            "arm64",
-            "values",
-            ".quad",
-            8,
-        ),
+        ("aarch64-pc-windows-msvc", "arm64", "arm64", "values", ".quad", 8),
     ] {
         for (derived, cached_iat, cfg, pdb) in [
             (false, false, false, false),
@@ -249,11 +176,7 @@ fn auto_import_lifecycle(archive: Option<bool>) {
                 continue;
             }
             let t = P::new();
-            std::fs::write(
-                t.path("provider.def"),
-                "LIBRARY provider.dll\nEXPORTS\nvalues DATA\n",
-            )
-            .unwrap();
+            std::fs::write(t.path("provider.def"), "LIBRARY provider.dll\nEXPORTS\nvalues DATA\n").unwrap();
             run(Command::new("llvm-dlltool")
                 .args(["-m", dll_machine, "-d"])
                 .arg(t.path("provider.def"))
@@ -308,15 +231,8 @@ fn auto_import_lifecycle(archive: Option<bool>) {
                         "/safeseh:no",
                     ])
                     .arg(format!("/machine:{machine}"))
-                    .arg(format!(
-                        "/out:{}",
-                        t.path(&format!("{prefix}.exe")).display()
-                    ))
-                    .arg(t.path(if archive.is_some() {
-                        "input.lib"
-                    } else {
-                        "input.obj"
-                    }))
+                    .arg(format!("/out:{}", t.path(&format!("{prefix}.exe")).display()))
+                    .arg(t.path(if archive.is_some() { "input.lib" } else { "input.obj" }))
                     .arg(t.path("bounds.obj"))
                     .arg(t.path("unchanged.obj"))
                     .arg(t.path("provider.lib"))
@@ -332,10 +248,7 @@ fn auto_import_lifecycle(archive: Option<bool>) {
                     command.arg("/guard:cf").arg(t.path("config.obj"));
                 }
                 if pdb {
-                    command.arg("/debug").arg(format!(
-                        "/pdb:{}",
-                        t.path(&format!("{prefix}.pdb")).display()
-                    ));
+                    command.arg("/debug").arg(format!("/pdb:{}", t.path(&format!("{prefix}.pdb")).display()));
                 }
 
                 let output = command.output().unwrap();
@@ -345,22 +258,15 @@ fn auto_import_lifecycle(archive: Option<bool>) {
             };
             for (step, count) in [0usize, 1, 5, 0, 2, 9, 1, 0, 3].into_iter().enumerate() {
                 let source = if derived { "alias" } else { imported };
-                let iat = if cached_iat {
-                    format!("{pointer} __imp_{imported}\n")
-                } else {
-                    String::new()
-                };
+                let iat = if cached_iat { format!("{pointer} __imp_{imported}\n") } else { String::new() };
                 let body = iat
                     + &(0..count)
                         .map(|i| format!("{pointer} {source}+{}\n.long {source}-.-4\n", i * 4 + 12))
                         .collect::<String>();
                 let guard_metadata = if cfg {
-                    let mut metadata = String::from(
-                        ".def @feat.00; .scl 3; .type 0; .endef\n.set @feat.00,0x800\n",
-                    );
+                    let mut metadata = String::from(".def @feat.00; .scl 3; .type 0; .endef\n.set @feat.00,0x800\n");
                     if count != 0 {
-                        metadata +=
-                            &format!(".section .giats$y,\"dr\"\n.symidx __imp_{imported}\n");
+                        metadata += &format!(".section .giats$y,\"dr\"\n.symidx __imp_{imported}\n");
                     }
                     metadata
                 } else {
@@ -375,8 +281,7 @@ fn auto_import_lifecycle(archive: Option<bool>) {
                 let log = link(false);
                 if step != 0 {
                     assert!(
-                        log.contains("patch-link")
-                            && (log.contains("pe-replace:") || log.contains("pe-narrow:")),
+                        log.contains("patch-link") && (log.contains("pe-replace:") || log.contains("pe-narrow:")),
                         "{target} derived={derived} step={step}: {log}"
                     );
                 }
@@ -408,9 +313,8 @@ fn auto_import_lifecycle(archive: Option<bool>) {
                     "{target} derived={derived} step={step}: loader imports differ from fresh"
                 );
                 let encoded = std::fs::read(t.path("warm.cache.pe-incr")).unwrap();
-                let state = State::decode(&encoded).unwrap_or_else(|| {
-                    panic!("{target} derived={derived}: invalid generated state")
-                });
+                let state = State::decode(&encoded)
+                    .unwrap_or_else(|| panic!("{target} derived={derived}: invalid generated state"));
                 if cfg {
                     let guard = state.guard.as_ref().unwrap();
                     assert_eq!(
@@ -419,22 +323,15 @@ fn auto_import_lifecycle(archive: Option<bool>) {
                         "{target} derived={derived} step={step}: guard IAT count"
                     );
                     if count == 0 {
-                        assert!(
-                            guard.slots.is_empty(),
-                            "retired loader cells retained guard ownership"
-                        );
+                        assert!(guard.slots.is_empty(), "retired loader cells retained guard ownership");
                     }
                     for prefix in ["warm", "fresh"] {
                         let image = t.path(&format!("{prefix}.exe"));
-                        let config_name = if width == 4 {
-                            b"__load_config_used".as_slice()
-                        } else {
-                            b"_load_config_used".as_slice()
-                        };
+                        let config_name =
+                            if width == 4 { b"__load_config_used".as_slice() } else { b"_load_config_used".as_slice() };
                         let fresh_state_bytes;
                         let selected = if prefix == "fresh" {
-                            fresh_state_bytes =
-                                std::fs::read(t.path("fresh.cache.pe-incr")).unwrap();
+                            fresh_state_bytes = std::fs::read(t.path("fresh.cache.pe-incr")).unwrap();
                             State::decode(&fresh_state_bytes).unwrap()
                         } else {
                             State::decode(&encoded).unwrap()
@@ -443,8 +340,7 @@ fn auto_import_lifecycle(archive: Option<bool>) {
                             Resolved::Defined { rva, .. } => rva,
                             other => panic!("config binding {other:?}"),
                         };
-                        let bytes =
-                            read_at_rva(&image, config + if width == 4 { 108 } else { 168 }, width);
+                        let bytes = read_at_rva(&image, config + if width == 4 { 108 } else { 168 }, width);
                         let mut word = [0; 8];
                         word[..width].copy_from_slice(&bytes);
                         assert_eq!(
@@ -452,25 +348,17 @@ fn auto_import_lifecycle(archive: Option<bool>) {
                             u64::from(count != 0),
                             "{prefix}: published guard IAT count"
                         );
-                        let bytes =
-                            read_at_rva(&image, config + if width == 4 { 104 } else { 160 }, width);
+                        let bytes = read_at_rva(&image, config + if width == 4 { 104 } else { 160 }, width);
                         let mut pointer = [0; 8];
                         pointer[..width].copy_from_slice(&bytes);
                         let guard = selected.guard.as_ref().unwrap();
                         assert_eq!(
                             u64::from_le_bytes(pointer),
-                            if count == 0 {
-                                0
-                            } else {
-                                selected.image_base + u64::from(guard.tables[1].rva)
-                            }
+                            if count == 0 { 0 } else { selected.image_base + u64::from(guard.tables[1].rva) }
                         );
                         if count != 0 {
                             let entry = read_at_rva(&image, u64::from(guard.tables[1].rva), 4);
-                            let iat = match selected
-                                .resolve(format!("__imp_{imported}").as_bytes())
-                                .unwrap()
-                            {
+                            let iat = match selected.resolve(format!("__imp_{imported}").as_bytes()).unwrap() {
                                 Resolved::Address(value) => value,
                                 other => panic!("IAT class {other:?}"),
                             };
@@ -492,14 +380,10 @@ fn auto_import_lifecycle(archive: Option<bool>) {
                     );
                     let fresh_encoded = std::fs::read(t.path("fresh.cache.pe-incr")).unwrap();
                     let fresh_state = State::decode(&fresh_encoded).unwrap();
-                    for (prefix, publics, selected) in
-                        [("warm", &warm, &state), ("fresh", &fresh, &fresh_state)]
-                    {
+                    for (prefix, publics, selected) in [("warm", &warm, &state), ("fresh", &fresh, &fresh_state)] {
                         for (name, &(rva, flags)) in publics {
-                            if let Some(
-                                Resolved::Address(expected)
-                                | Resolved::Defined { rva: expected, .. },
-                            ) = selected.resolve(name.as_bytes())
+                            if let Some(Resolved::Address(expected) | Resolved::Defined { rva: expected, .. }) =
+                                selected.resolve(name.as_bytes())
                             {
                                 assert_eq!(
                                     rva, expected,
@@ -512,61 +396,34 @@ fn auto_import_lifecycle(archive: Option<bool>) {
                 }
                 let view = View::parse(state.pseudo.as_deref().unwrap()).unwrap();
                 assert_eq!(view.table.used as usize, count * 2, "{target} step={step}");
-                let rows = view
-                    .owners()
-                    .flat_map(|owner| view.sites(owner).unwrap())
-                    .collect::<Vec<_>>();
+                let rows = view.owners().flat_map(|owner| view.sites(owner).unwrap()).collect::<Vec<_>>();
                 let resolve = |key| match state.resolve_key(key).unwrap() {
-                    Resolved::Address(rva)
-                    | Resolved::Defined { rva, .. }
-                    | Resolved::Absolute(rva) => rva,
+                    Resolved::Address(rva) | Resolved::Defined { rva, .. } | Resolved::Absolute(rva) => rva,
                     Resolved::Gone => panic!("gone binding"),
                 };
                 let bytes = runtime_table(&rows, |key| u32::try_from(resolve(key)).ok()).unwrap();
-                assert_eq!(
-                    bytes,
-                    read_at_rva(&t.path("warm.exe"), u64::from(view.table.rva), bytes.len())
-                );
+                assert_eq!(bytes, read_at_rva(&t.path("warm.exe"), u64::from(view.table.rva), bytes.len()));
                 for (name, value) in [
-                    (
-                        b"table_begin".as_slice(),
-                        state.image_base + u64::from(view.table.rva),
-                    ),
-                    (
-                        b"table_end",
-                        state.image_base + u64::from(view.table.end().unwrap()),
-                    ),
+                    (b"table_begin".as_slice(), state.image_base + u64::from(view.table.rva)),
+                    (b"table_end", state.image_base + u64::from(view.table.end().unwrap())),
                     (b"table_size", 12 + count as u64 * 24),
                 ] {
                     let bytes = read_at_rva(&t.path("warm.exe"), resolve(name_key(name)), width);
                     let mut word = [0u8; 8];
                     word[..width].copy_from_slice(&bytes);
-                    assert_eq!(
-                        u64::from_le_bytes(word),
-                        value,
-                        "{target} step={step} name={name:?}"
-                    );
+                    assert_eq!(u64::from_le_bytes(word), value, "{target} step={step} name={name:?}");
                 }
                 for (i, site) in rows.iter().enumerate() {
                     assert_eq!(site.bits, if width == 8 && i % 2 == 0 { 64 } else { 32 });
-                    let bytes = read_at_rva(
-                        &t.path("warm.exe"),
-                        u64::from(site.rva),
-                        (site.bits / 8) as usize,
-                    );
+                    let bytes = read_at_rva(&t.path("warm.exe"), u64::from(site.rva), (site.bits / 8) as usize);
                     let mut word = [0u8; 8];
                     word[..bytes.len()].copy_from_slice(&bytes);
                     let expected = if i % 2 == 0 {
                         state.image_base + resolve(site.import) + (i / 2 * 4 + 12) as u64
                     } else {
-                        resolve(site.import).wrapping_sub(u64::from(site.rva) + 4)
-                            & u64::from(u32::MAX)
+                        resolve(site.import).wrapping_sub(u64::from(site.rva) + 4) & u64::from(u32::MAX)
                     };
-                    assert_eq!(
-                        u64::from_le_bytes(word),
-                        expected,
-                        "{target} step={step} site={i}"
-                    );
+                    assert_eq!(u64::from_le_bytes(word), expected, "{target} step={step} site={i}");
                 }
             }
             // Real definitions retire generated binding ownership and runtime sites.
@@ -578,23 +435,11 @@ fn auto_import_lifecycle(archive: Option<bool>) {
             );
             let log = link(false);
             link(true);
-            assert_eq!(
-                loader_imports(&t.path("warm.exe")),
-                loader_imports(&t.path("fresh.exe"))
-            );
-            assert!(
-                log.contains("patch-link:"),
-                "{target} derived={derived}: {log}"
-            );
+            assert_eq!(loader_imports(&t.path("warm.exe")), loader_imports(&t.path("fresh.exe")));
+            assert!(log.contains("patch-link:"), "{target} derived={derived}: {log}");
             let encoded = std::fs::read(t.path("warm.cache.pe-incr")).unwrap();
             let state = State::decode(&encoded).unwrap();
-            assert_eq!(
-                View::parse(state.pseudo.as_deref().unwrap())
-                    .unwrap()
-                    .table
-                    .used,
-                0
-            );
+            assert_eq!(View::parse(state.pseudo.as_deref().unwrap()).unwrap().table.used, 0);
             // Later real-body updates retain the new class and source provenance.
             compile(
                 "input",
@@ -604,25 +449,13 @@ fn auto_import_lifecycle(archive: Option<bool>) {
             );
             let log = link(false);
             link(true);
-            assert_eq!(
-                loader_imports(&t.path("warm.exe")),
-                loader_imports(&t.path("fresh.exe"))
-            );
-            assert!(
-                log.contains("patch-link:"),
-                "{target} derived={derived}: {log}"
-            );
+            assert_eq!(loader_imports(&t.path("warm.exe")), loader_imports(&t.path("fresh.exe")));
+            assert!(log.contains("patch-link:"), "{target} derived={derived}: {log}");
             let encoded = std::fs::read(t.path("warm.cache.pe-incr")).unwrap();
             let state = State::decode(&encoded).unwrap();
             let view = View::parse(state.pseudo.as_deref().unwrap()).unwrap();
             assert_eq!(view.table.used, 0);
-            assert!(
-                !view
-                    .aliases()
-                    .get(name_key(imported.as_bytes()))
-                    .unwrap()
-                    .owned
-            );
+            assert!(!view.aliases().get(name_key(imported.as_bytes())).unwrap().owned);
             if derived {
                 assert!(view.aliases().get(name_key(b"alias")).unwrap().owned);
                 assert_eq!(state.resolve(b"alias"), state.resolve(imported.as_bytes()));
@@ -630,20 +463,13 @@ fn auto_import_lifecycle(archive: Option<bool>) {
             let Some(Resolved::Defined { rva, .. }) = state.resolve(imported.as_bytes()) else {
                 panic!("missing real source")
             };
-            assert_eq!(
-                read_at_rva(&t.path("warm.exe"), rva, 4),
-                100u32.to_le_bytes()
-            );
+            assert_eq!(read_at_rva(&t.path("warm.exe"), rva, 4), 100u32.to_le_bytes());
             // Repeated class changes must restore generated provenance, rebuild
             // current sites, and retire the real provider's old contribution.
             for (step, real) in [false, true, false, true, false].into_iter().enumerate() {
                 let source = if derived { "alias" } else { imported };
                 let definition = if real {
-                    format!(
-                        ".globl {imported}\n{imported}: .long {}\n.space {}\n",
-                        200 + step,
-                        step * 128
-                    )
+                    format!(".globl {imported}\n{imported}: .long {}\n.space {}\n", 200 + step, step * 128)
                 } else {
                     String::new()
                 };
@@ -654,10 +480,7 @@ fn auto_import_lifecycle(archive: Option<bool>) {
                     ),
                 );
                 let log = link(false);
-                assert!(
-                    log.contains("patch-link:"),
-                    "{target} derived={derived} class-step={step}: {log}"
-                );
+                assert!(log.contains("patch-link:"), "{target} derived={derived} class-step={step}: {log}");
                 link(true);
                 let warm_imports = loader_imports(&t.path("warm.exe"));
                 let fresh_imports = loader_imports(&t.path("fresh.exe"));
@@ -686,41 +509,19 @@ fn auto_import_lifecycle(archive: Option<bool>) {
                     "{target} derived={derived} step={step}: loader imports differ from fresh"
                 );
                 let encoded = std::fs::read(t.path("warm.cache.pe-incr")).unwrap();
-                let state = State::decode(&encoded).unwrap_or_else(|| {
-                    panic!("{target} derived={derived}: invalid generated state")
-                });
+                let state = State::decode(&encoded)
+                    .unwrap_or_else(|| panic!("{target} derived={derived}: invalid generated state"));
                 let view = View::parse(state.pseudo.as_deref().unwrap()).unwrap();
-                assert_eq!(
-                    view.table.used,
-                    if real { 0 } else { 2 },
-                    "{target} class-step={step}"
-                );
-                assert_eq!(
-                    view.aliases()
-                        .get(name_key(imported.as_bytes()))
-                        .unwrap()
-                        .owned,
-                    !real
-                );
-                assert_eq!(
-                    state.resolve(source.as_bytes()),
-                    state.resolve(imported.as_bytes())
-                );
-                let rows = view
-                    .owners()
-                    .flat_map(|owner| view.sites(owner).unwrap())
-                    .collect::<Vec<_>>();
+                assert_eq!(view.table.used, if real { 0 } else { 2 }, "{target} class-step={step}");
+                assert_eq!(view.aliases().get(name_key(imported.as_bytes())).unwrap().owned, !real);
+                assert_eq!(state.resolve(source.as_bytes()), state.resolve(imported.as_bytes()));
+                let rows = view.owners().flat_map(|owner| view.sites(owner).unwrap()).collect::<Vec<_>>();
                 let bytes = runtime_table(&rows, |key| match state.resolve_key(key)? {
-                    Resolved::Address(rva) | Resolved::Defined { rva, .. } => {
-                        u32::try_from(rva).ok()
-                    }
+                    Resolved::Address(rva) | Resolved::Defined { rva, .. } => u32::try_from(rva).ok(),
                     Resolved::Absolute(_) | Resolved::Gone => None,
                 })
                 .unwrap();
-                assert_eq!(
-                    bytes,
-                    read_at_rva(&t.path("warm.exe"), u64::from(view.table.rva), bytes.len())
-                );
+                assert_eq!(bytes, read_at_rva(&t.path("warm.exe"), u64::from(view.table.rva), bytes.len()));
                 let fresh_encoded = std::fs::read(t.path("fresh.cache.pe-incr")).unwrap();
                 let fresh_state = State::decode(&fresh_encoded).unwrap();
                 let fresh_view = View::parse(fresh_state.pseudo.as_deref().unwrap()).unwrap();
@@ -732,13 +533,8 @@ fn auto_import_lifecycle(archive: Option<bool>) {
 
 // Read the live PSI address map rather than scanning symbol-record storage:
 // retired records may remain as unreachable bytes after an incremental edit.
-fn pdb_publics(
-    pdb: &std::path::Path,
-    image: &std::path::Path,
-) -> std::collections::BTreeMap<String, (u64, u32)> {
-    run(Command::new("llvm-pdbutil")
-        .args(["dump", "-summary", "-publics"])
-        .arg(pdb));
+fn pdb_publics(pdb: &std::path::Path, image: &std::path::Path) -> std::collections::BTreeMap<String, (u64, u32)> {
+    run(Command::new("llvm-pdbutil").args(["dump", "-summary", "-publics"]).arg(pdb));
     let bytes = std::fs::read(pdb).unwrap();
     let reader = bald_pdb_msf::msf::Reader::new(&bytes).unwrap();
     let info = reader.stream(1).unwrap().unwrap();
@@ -754,29 +550,13 @@ fn pdb_publics(
     let sections = optional + usize::from(word16(&image_bytes, pe + 20));
     let section_count = word16(&image_bytes, pe + 6);
     let debug = optional + if pe32 { 96 } else { 112 } + 6 * 8;
-    let directory = read_at_rva(
-        image,
-        u64::from(word32(&image_bytes, debug)),
-        word32(&image_bytes, debug + 4) as usize,
-    );
-    let codeview = directory
-        .as_chunks::<28>()
-        .0
-        .iter()
-        .find(|row| word32(*row, 12) == 2)
-        .unwrap();
+    let directory =
+        read_at_rva(image, u64::from(word32(&image_bytes, debug)), word32(&image_bytes, debug + 4) as usize);
+    let codeview = directory.as_chunks::<28>().0.iter().find(|row| word32(*row, 12) == 2).unwrap();
     let rsds = word32(codeview, 24) as usize;
     assert_eq!(&image_bytes[rsds..rsds + 4], b"RSDS");
-    assert_eq!(
-        &image_bytes[rsds + 4..rsds + 20],
-        &info[12..28],
-        "image/PDB GUID mismatch"
-    );
-    assert_eq!(
-        &image_bytes[rsds + 20..rsds + 24],
-        &info[8..12],
-        "image/PDB age mismatch"
-    );
+    assert_eq!(&image_bytes[rsds + 4..rsds + 20], &info[12..28], "image/PDB GUID mismatch");
+    assert_eq!(&image_bytes[rsds + 20..rsds + 24], &info[8..12], "image/PDB age mismatch");
     let start = 28 + word32(&publics, 0) as usize;
     let map = &publics[start..start + word32(&publics, 4) as usize];
     let mut result = std::collections::BTreeMap::new();
@@ -786,29 +566,10 @@ fn pdb_publics(
         assert_eq!(word16(record, 2), 0x110e);
         let section = word16(record, 12);
         assert!(section <= section_count);
-        let base = if section == 0 {
-            0
-        } else {
-            word32(
-                &image_bytes,
-                sections + (usize::from(section) - 1) * 40 + 12,
-            )
-        };
+        let base = if section == 0 { 0 } else { word32(&image_bytes, sections + (usize::from(section) - 1) * 40 + 12) };
         let name = &record[14..];
-        let name = std::str::from_utf8(&name[..name.iter().position(|&b| b == 0).unwrap()])
-            .unwrap()
-            .to_owned();
-        assert!(
-            result
-                .insert(
-                    name,
-                    (
-                        u64::from(base) + u64::from(word32(record, 8)),
-                        word32(record, 4)
-                    )
-                )
-                .is_none()
-        );
+        let name = std::str::from_utf8(&name[..name.iter().position(|&b| b == 0).unwrap()]).unwrap().to_owned();
+        assert!(result.insert(name, (u64::from(base) + u64::from(word32(record, 8)), word32(record, 4))).is_none());
     }
     result
 }

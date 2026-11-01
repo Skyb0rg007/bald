@@ -19,13 +19,13 @@ pub fn plan_with_security_timed<'a>(
     phase: &mut dyn FnMut(&str),
 ) -> Result<SectionPlan<'a>> {
     let total_sections: usize = objects.iter().map(|object| object.sections.len()).sum();
-    let mut comdat_info: Vec<_> =
-        if total_sections >= PARALLEL_COMDAT_MIN_SECTIONS && rayon::current_num_threads() > 1 {
-            let classified: Vec<Result<_>> = objects.par_iter().map(comdat_info).collect();
-            classified.into_iter().collect::<Result<_>>()?
-        } else {
-            objects.iter().map(comdat_info).collect::<Result<_>>()?
-        };
+    let mut comdat_info: Vec<_> = if total_sections >= PARALLEL_COMDAT_MIN_SECTIONS && rayon::current_num_threads() > 1
+    {
+        let classified: Vec<Result<_>> = objects.par_iter().map(comdat_info).collect();
+        classified.into_iter().collect::<Result<_>>()?
+    } else {
+        objects.iter().map(comdat_info).collect::<Result<_>>()?
+    };
     phase("pe-comdat-info");
     let mut warnings = Vec::new();
     let mut gnu_warnings = Vec::new();
@@ -52,14 +52,7 @@ pub fn plan_with_security_timed<'a>(
     // What selection kept, to tell collected COMDATs from rejected ones.
     let selected = gc.is_some().then(|| comdat_kept.clone());
     let gc_key = icf.reuse.zip(gc).map(|(_, options)| {
-        bald_pe_section_reuse::key(
-            objects,
-            &comdat_info,
-            &comdat_kept,
-            None,
-            format!("{options:?}").as_bytes(),
-            false,
-        )
+        bald_pe_section_reuse::key(objects, &comdat_info, &comdat_kept, None, format!("{options:?}").as_bytes(), false)
     });
     let definitions = if let Some((session, key)) = icf.reuse.zip(gc_key)
         && let Some(kept) = bald_pe_section_reuse::load_masks(session, key, objects)
@@ -69,14 +62,7 @@ pub fn plan_with_security_timed<'a>(
     } else {
         let definitions = gc
             .map(|options| {
-                gc::retain_reachable_reusing(
-                    objects,
-                    &comdat_info,
-                    &mut comdat_kept,
-                    options,
-                    phase,
-                    icf.reuse,
-                )
+                gc::retain_reachable_reusing(objects, &comdat_info, &mut comdat_kept, options, phase, icf.reuse)
             })
             .transpose()?;
         if let Some((session, key)) = icf.reuse.zip(gc_key) {
@@ -86,42 +72,20 @@ pub fn plan_with_security_timed<'a>(
     };
     phase("pe-gc");
     let folds = if icf.mode.enabled() {
-        let unique = (icf.mode == IcfMode::Safe)
-            .then(|| addrsig::keep_unique(objects, icf))
-            .transpose()?;
+        let unique = (icf.mode == IcfMode::Safe).then(|| addrsig::keep_unique(objects, icf)).transpose()?;
         let key = icf.reuse.map(|_| {
-            bald_pe_section_reuse::key(
-                objects,
-                &comdat_info,
-                &comdat_kept,
-                unique.as_deref(),
-                &icf.policy(),
-                true,
-            )
+            bald_pe_section_reuse::key(objects, &comdat_info, &comdat_kept, unique.as_deref(), &icf.policy(), true)
         });
         bald_pe_section_reuse::folds(icf.reuse, key.unwrap_or_default(), objects, || {
-            icf::fold_reusing(
-                objects,
-                &comdat_info,
-                &comdat_kept,
-                definitions,
-                unique.as_deref(),
-                phase,
-                icf,
-            )
+            icf::fold_reusing(objects, &comdat_info, &comdat_kept, definitions, unique.as_deref(), phase, icf)
         })
     } else {
         drop(definitions);
         FxHashMap::default()
     };
     phase("pe-icf");
-    let mut discovered = bald_pe_section_discovery::discover(
-        objects,
-        &comdat_kept,
-        selected.as_deref(),
-        &folds,
-        discovery,
-    );
+    let mut discovered =
+        bald_pe_section_discovery::discover(objects, &comdat_kept, selected.as_deref(), &folds, discovery);
     for input in displaced {
         discovered.placements[input.object().index()][input.section().index()].local_only = true;
     }

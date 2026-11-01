@@ -6,12 +6,9 @@ use std::hash::{Hash, Hasher};
 fn authenticated_slots_do_not_alias_ordinary_slots_for_the_same_symbol() {
     let target = GotTarget::Global(GlobalId::from_u32(7));
     let mut got = GotTable::new(Arch::Aarch64);
-    for entry in [
-        GotEntry::Addr(target),
-        GotEntry::AuthAddr(target),
-        GotEntry::TlsDesc(target),
-        GotEntry::AuthTlsDesc(target),
-    ] {
+    for entry in
+        [GotEntry::Addr(target), GotEntry::AuthAddr(target), GotEntry::TlsDesc(target), GotEntry::AuthTlsDesc(target)]
+    {
         got.add(entry);
         got.add(entry);
     }
@@ -20,13 +17,7 @@ fn authenticated_slots_do_not_alias_ordinary_slots_for_the_same_symbol() {
     assert_eq!(got.offset_of(GotEntry::AuthAddr(target)).unwrap(), 8);
     assert_eq!(got.offset_of(GotEntry::TlsDesc(target)).unwrap(), 16);
     assert_eq!(got.offset_of(GotEntry::AuthTlsDesc(target)).unwrap(), 32);
-    assert!(
-        got.authenticated()
-            == [
-                (GotEntry::AuthAddr(target), 8),
-                (GotEntry::AuthTlsDesc(target), 32)
-            ]
-    );
+    assert!(got.authenticated() == [(GotEntry::AuthAddr(target), 8), (GotEntry::AuthTlsDesc(target), 32)]);
     assert_eq!(got.import_slot_count(&[GlobalId::from_u32(7)]), 1);
     assert!(got.address_entry(GotEntry::AuthAddr(target)).is_none());
     assert_eq!(std::mem::size_of::<GotEntry>(), 16);

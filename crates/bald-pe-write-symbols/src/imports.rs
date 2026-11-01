@@ -37,10 +37,7 @@ pub fn plan<'a>(
     coff_weak_by_source: &FxHashMap<&'a [u8], &'a [u8]>,
     roots: &[&[u8]],
 ) -> Result<ImportPlan<'a>> {
-    let available = imports
-        .iter()
-        .map(|import| (import.name.as_slice(), import))
-        .collect();
+    let available = imports.iter().map(|import| (import.name.as_slice(), import)).collect();
     let forced_symbols = collect_forced_symbols(objects)?;
     let mut forced_imports = FxHashSet::default();
     let mut needed = Vec::new();
@@ -63,16 +60,9 @@ pub fn plan<'a>(
             if (safe_seh && object.section_name_at(section) == b".sxdata")
                 || (guard_cf && object.section_name_at(section) == b".gfids$y")
             {
-                for word in object
-                    .section_data(&object.sections[section])
-                    .as_chunks::<4>()
-                    .0
-                {
+                for word in object.section_data(&object.sections[section]).as_chunks::<4>().0 {
                     let index = u32::from_le_bytes(*word) as usize;
-                    let symbol = object
-                        .symbols
-                        .get(index)
-                        .context("security metadata symbol index out of bounds")?;
+                    let symbol = object.symbols.get(index).context("security metadata symbol index out of bounds")?;
                     let name = object.symbol_name(symbol);
                     if !defined.contains_key(name) {
                         select_import(name, &mut selection);
@@ -118,11 +108,8 @@ pub fn plan<'a>(
     }
     // Descriptor order follows library discovery, rather than relocation use.
     needed.sort_by_key(|import| available[import.symbol.as_slice()].member);
-    let (delayed, needed): (Vec<_>, Vec<_>) = needed.into_iter().partition(|n| {
-        delay_load
-            .iter()
-            .any(|dll| dll.as_bytes().eq_ignore_ascii_case(&n.dll))
-    });
+    let (delayed, needed): (Vec<_>, Vec<_>) =
+        needed.into_iter().partition(|n| delay_load.iter().any(|dll| dll.as_bytes().eq_ignore_ascii_case(&n.dll)));
     for needed in &delayed {
         ensure!(
             available[needed.symbol.as_slice()].import_type == 0,
@@ -136,14 +123,7 @@ pub fn plan<'a>(
     let delay = import::delay::plan(&delayed, machine == IMAGE_FILE_MACHINE_ARM64, i386)?;
     let mut idata = import::plan(&needed, if i386 { 4 } else { 8 })?;
     let mixed_out = merge_traditional_imports(sections, &needed, &mut idata)?;
-    Ok(ImportPlan {
-        forced_symbols,
-        forced_imports,
-        thunk_syms,
-        idata,
-        delay,
-        mixed_out,
-    })
+    Ok(ImportPlan { forced_symbols, forced_imports, thunk_syms, idata, delay, mixed_out })
 }
 
 fn select_relocation_imports(
@@ -167,9 +147,7 @@ fn select_relocation_imports(
             if !gc {
                 for symbol in &object.symbols {
                     let name = object.symbol_name(symbol);
-                    if symbol.section_number == IMAGE_SYM_UNDEFINED
-                        && seen.insert(name)
-                        && !defined.contains_key(name)
+                    if symbol.section_number == IMAGE_SYM_UNDEFINED && seen.insert(name) && !defined.contains_key(name)
                     {
                         names.push(name);
                     }
@@ -181,18 +159,14 @@ fn select_relocation_imports(
                     continue;
                 }
                 for relocation in object.relocs(section_index) {
-                    let symbol =
-                        object
-                            .symbols
-                            .get(relocation.symbol.index())
-                            .with_context(|| {
-                                format!(
-                                    "{}: relocation names symbol {} but the table has {}",
-                                    object.name,
-                                    relocation.symbol.get(),
-                                    object.symbols.len()
-                                )
-                            })?;
+                    let symbol = object.symbols.get(relocation.symbol.index()).with_context(|| {
+                        format!(
+                            "{}: relocation names symbol {} but the table has {}",
+                            object.name,
+                            relocation.symbol.get(),
+                            object.symbols.len()
+                        )
+                    })?;
                     if symbol.section_number == IMAGE_SYM_UNDEFINED {
                         let name = object.symbol_name(symbol);
                         if seen.insert(name) && !defined.contains_key(name) {
@@ -227,58 +201,27 @@ fn merge_traditional_imports<'a>(
     let Some(traditional) = sections.traditional_import.as_mut() else {
         return Ok(None);
     };
-    let descriptor_size = idata
-        .dir_size
-        .checked_sub(20)
-        .context("short import table has no null descriptor")?;
-    let descriptor_end = traditional
-        .dir_size
-        .checked_sub(20)
-        .context("traditional import table has no null descriptor")?;
-    let descriptor_insert = traditional
-        .dir_off
-        .checked_add(descriptor_end)
-        .context("mixed import layout exceeds 64 bits")?;
+    let descriptor_size = idata.dir_size.checked_sub(20).context("short import table has no null descriptor")?;
+    let descriptor_end =
+        traditional.dir_size.checked_sub(20).context("traditional import table has no null descriptor")?;
+    let descriptor_insert =
+        traditional.dir_off.checked_add(descriptor_end).context("mixed import layout exceeds 64 bits")?;
     let output = &mut sections.outsecs[traditional.out.index()];
     let descriptor_growth = align_up(descriptor_size, output.align.max(idata.entry));
-    shift_placements(
-        &mut sections.placements,
-        traditional.out,
-        descriptor_insert,
-        descriptor_growth,
-    )?;
-    output.size = output
-        .size
-        .checked_add(descriptor_growth)
-        .context("mixed import layout exceeds 64 bits")?;
-    traditional.dir_size = traditional
-        .dir_size
-        .checked_add(descriptor_size)
-        .context("mixed import layout exceeds 64 bits")?;
-    traditional.iat_off = traditional
-        .iat_off
-        .checked_add(descriptor_growth)
-        .context("mixed import layout exceeds 64 bits")?;
+    shift_placements(&mut sections.placements, traditional.out, descriptor_insert, descriptor_growth)?;
+    output.size = output.size.checked_add(descriptor_growth).context("mixed import layout exceeds 64 bits")?;
+    traditional.dir_size =
+        traditional.dir_size.checked_add(descriptor_size).context("mixed import layout exceeds 64 bits")?;
+    traditional.iat_off =
+        traditional.iat_off.checked_add(descriptor_growth).context("mixed import layout exceeds 64 bits")?;
 
-    let iat_insert = traditional
-        .iat_off
-        .checked_add(traditional.iat_size)
-        .context("mixed import layout exceeds 64 bits")?;
+    let iat_insert =
+        traditional.iat_off.checked_add(traditional.iat_size).context("mixed import layout exceeds 64 bits")?;
     let iat_growth = align_up(idata.iat_size, output.align.max(idata.entry));
-    shift_placements(
-        &mut sections.placements,
-        traditional.out,
-        iat_insert,
-        iat_growth,
-    )?;
-    output.size = output
-        .size
-        .checked_add(iat_growth)
-        .context("mixed import layout exceeds 64 bits")?;
-    traditional.iat_size = traditional
-        .iat_size
-        .checked_add(iat_growth)
-        .context("mixed import layout exceeds 64 bits")?;
+    shift_placements(&mut sections.placements, traditional.out, iat_insert, iat_growth)?;
+    output.size = output.size.checked_add(iat_growth).context("mixed import layout exceeds 64 bits")?;
+    traditional.iat_size =
+        traditional.iat_size.checked_add(iat_growth).context("mixed import layout exceeds 64 bits")?;
 
     let body_offset = align_up(output.size, 8);
     let entry = idata.entry;
@@ -289,19 +232,11 @@ fn merge_traditional_imports<'a>(
     Ok(Some(traditional.out))
 }
 
-fn shift_placements(
-    placements: &mut [Vec<Placement>],
-    output: OutputSectionId,
-    start: u64,
-    amount: u64,
-) -> Result<()> {
+fn shift_placements(placements: &mut [Vec<Placement>], output: OutputSectionId, start: u64, amount: u64) -> Result<()> {
     for object_placements in placements {
         for placement in object_placements {
             if !placement.dropped && placement.out == output && placement.off >= start {
-                placement.off = placement
-                    .off
-                    .checked_add(amount)
-                    .context("mixed import layout exceeds 64 bits")?;
+                placement.off = placement.off.checked_add(amount).context("mixed import layout exceeds 64 bits")?;
             }
         }
     }

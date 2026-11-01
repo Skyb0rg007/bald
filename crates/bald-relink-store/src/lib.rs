@@ -33,13 +33,7 @@ pub struct Store {
 }
 fn identity(path: &Path) -> Option<[u64; 5]> {
     let (md, id) = bald_input_cache_io::stat_path(path)?;
-    Some([
-        id.size,
-        id.mtime_ns,
-        id.inode,
-        id.device,
-        bald_input_name::change_time_ns(&md),
-    ])
+    Some([id.size, id.mtime_ns, id.inode, id.device, bald_input_name::change_time_ns(&md)])
 }
 fn read_at(file: &mut File, offset: usize, size: usize) -> Option<Vec<u8>> {
     file.seek(SeekFrom::Start(offset as u64)).ok()?;
@@ -94,10 +88,7 @@ impl Store {
         self.record(key).is_some()
     }
     fn record(&self, key: &Key) -> Option<&Record> {
-        self.records
-            .binary_search_by_key(key, |r| r.key)
-            .ok()
-            .map(|i| &self.records[i])
+        self.records.binary_search_by_key(key, |r| r.key).ok().map(|i| &self.records[i])
     }
     pub fn load(&self, key: &Key) -> Option<Arc<[u8]>> {
         let record = self.record(key)?;
@@ -105,10 +96,7 @@ impl Store {
             .loaded
             .get_or_init(|| {
                 let loc = record.location;
-                let bytes = self
-                    .mapping
-                    .as_ref()?
-                    .get(loc.offset..loc.offset.checked_add(loc.len)?)?;
+                let bytes = self.mapping.as_ref()?.get(loc.offset..loc.offset.checked_add(loc.len)?)?;
                 (hash(bytes) == loc.digest).then(|| Arc::from(bytes))
             })
             .clone()
@@ -121,10 +109,7 @@ impl Store {
             return loaded.as_deref();
         }
         let loc = record.location;
-        let bytes = self
-            .mapping
-            .as_ref()?
-            .get(loc.offset..loc.offset.checked_add(loc.len)?)?;
+        let bytes = self.mapping.as_ref()?.get(loc.offset..loc.offset.checked_add(loc.len)?)?;
         (hash(bytes) == loc.digest).then_some(bytes)
     }
     pub fn open(path: &Path, engine: Key) -> Option<Self> {
@@ -148,11 +133,7 @@ impl Store {
             let word = |at| -> Option<usize> {
                 usize::try_from(u64::from_le_bytes(entry.get(at..at + 8)?.try_into().ok()?)).ok()
             };
-            let location = Location {
-                offset: word(16)?,
-                len: word(24)?,
-                digest: entry[32..].try_into().ok()?,
-            };
+            let location = Location { offset: word(16)?, len: word(24)?, digest: entry[32..].try_into().ok()? };
             budget = budget.checked_add(ENTRY)?.checked_add(location.len)?;
             if location.len == 0
                 || budget > LIMIT
@@ -161,65 +142,40 @@ impl Store {
             {
                 return None;
             }
-            records.push(Record {
-                key,
-                location,
-                loaded: OnceLock::new(),
-            });
+            records.push(Record { key, location, loaded: OnceLock::new() });
         }
         // A concurrent append can change mtime/size without invalidating our
         // immutable prefix; only permit the no-write shortcut if unchanged.
         let id = (Some(before) == identity(path)).then_some(before);
-        Some(Self {
-            records,
-            mapping: Some(mapping),
-            identity: id,
-        })
+        Some(Self { records, mapping: Some(mapping), identity: id })
     }
     /// A failed try-lock skips optional cache publication without delaying the
     /// caller's output commit. No unchanged payload is rewritten on append.
-    pub fn publish(
-        &self,
-        path: &Path,
-        engine: Key,
-        current: BTreeMap<Key, &[u8]>,
-        retain: bool,
-    ) -> Option<usize> {
+    pub fn publish(&self, path: &Path, engine: Key, current: BTreeMap<Key, &[u8]>, retain: bool) -> Option<usize> {
         if current.is_empty() && self.records.is_empty() {
             return Some(0);
         }
         if (retain || current.len() == self.records.len())
             && self.identity.is_some()
             && self.identity == identity(path)
-            && current
-                .iter()
-                .all(|(key, bytes)| same(self.record(key), bytes))
+            && current.iter().all(|(key, bytes)| same(self.record(key), bytes))
         {
             return Some(self.records.iter().map(|r| ENTRY + r.location.len).sum());
         }
-        let mut existing = self
-            .mapping
-            .as_ref()
-            .and_then(|_| OpenOptions::new().read(true).write(true).open(path).ok());
+        let mut existing =
+            self.mapping.as_ref().and_then(|_| OpenOptions::new().read(true).write(true).open(path).ok());
         if let Some(file) = &existing {
             file.try_lock().ok()?;
         }
-        let disk_size = existing
-            .as_ref()
-            .and_then(|file| usize::try_from(file.metadata().ok()?.len()).ok());
+        let disk_size = existing.as_ref().and_then(|file| usize::try_from(file.metadata().ok()?.len()).ok());
         let disk_identity = existing.as_ref().and_then(bald_input_cache_io::stat_file);
-        let same_inode = self
-            .identity
-            .zip(disk_identity)
-            .is_some_and(|(old, new)| old[2] == new.inode && old[3] == new.device);
-        let mut size = current.values().try_fold(16 + FOOTER, |total, bytes| {
-            total.checked_add(ENTRY + bytes.len())
-        })?;
+        let same_inode =
+            self.identity.zip(disk_identity).is_some_and(|(old, new)| old[2] == new.inode && old[3] == new.device);
+        let mut size = current.values().try_fold(16 + FOOTER, |total, bytes| total.checked_add(ENTRY + bytes.len()))?;
         if size > LIMIT {
             return None;
         }
-        let mut selected =
-            Vec::with_capacity(current.len() + if retain { self.records.len() } else { 0 });
+        let mut selected = Vec::with_capacity(current.len() + if retain { self.records.len() } else { 0 });
         let mut previous = self.records.iter().peekable();
         let keep = |record: &Record, size: &mut usize| {
             if retain && ENTRY + record.location.len <= LIMIT - *size {
@@ -236,11 +192,7 @@ impl Store {
                     selected.push((record.key, None, Some(record)));
                 }
             }
-            let old = if previous.peek().is_some_and(|r| r.key == key) {
-                previous.next()
-            } else {
-                None
-            };
+            let old = if previous.peek().is_some_and(|r| r.key == key) { previous.next() } else { None };
             if !bytes.is_empty() {
                 selected.push((key, Some(bytes), old));
             }
@@ -257,9 +209,7 @@ impl Store {
             .sum();
         let index_size = 16 + selected.len() * ENTRY + FOOTER;
         let append = same_inode
-            && disk_size.is_some_and(|len| {
-                len.saturating_add(missing).saturating_add(index_size) <= 2 * size
-            });
+            && disk_size.is_some_and(|len| len.saturating_add(missing).saturating_add(index_size) <= 2 * size);
         let write = |file: &mut File| -> std::io::Result<usize> {
             let mut out = BufWriter::with_capacity(64 << 10, file);
             let mut offset = if append { disk_size.unwrap() } else { 0 };
@@ -322,10 +272,7 @@ impl Store {
     }
 }
 fn same(record: Option<&Record>, bytes: &[u8]) -> bool {
-    record
-        .and_then(|r| r.loaded.get())
-        .and_then(Option::as_ref)
-        .is_some_and(|old| std::ptr::eq(old.as_ref(), bytes))
+    record.and_then(|r| r.loaded.get()).and_then(Option::as_ref).is_some_and(|old| std::ptr::eq(old.as_ref(), bytes))
 }
 #[cfg(test)]
 mod tests;

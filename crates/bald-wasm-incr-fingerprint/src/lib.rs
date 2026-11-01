@@ -112,9 +112,7 @@ pub fn relocations(object: &Object<'_>, chunk: &Chunk<'_>) -> u64 {
 /// even in collected code. Other dead-code edges do not affect selection.
 pub fn direct_call_relocations(object: &Object<'_>, chunk: &Chunk<'_>) -> u64 {
     let mut hash = 0;
-    object
-        .relocs(chunk)
-        .each_of_kind(0, |index| hash = mix(hash, u64::from(index) + 1));
+    object.relocs(chunk).each_of_kind(0, |index| hash = mix(hash, u64::from(index) + 1));
     hash
 }
 
@@ -134,9 +132,7 @@ pub fn code_relocations(object: &Object<'_>, ci: usize, chunk: &Chunk<'_>) -> u6
 
 /// Each of a function's relocations' offset in it, in order.
 pub fn offsets(object: &Object<'_>, chunk: &Chunk<'_>) -> Vec<u32> {
-    (object.relocs(chunk).iter())
-        .map(|relocation| relocation.offset as u32)
-        .collect()
+    (object.relocs(chunk).iter()).map(|relocation| relocation.offset as u32).collect()
 }
 
 /// Whether the link pads this object's function bodies to their
@@ -144,16 +140,8 @@ pub fn offsets(object: &Object<'_>, chunk: &Chunk<'_>) -> Vec<u32> {
 /// indices to renumber.
 pub fn padded(object: &Object<'_>, incremental: bool) -> bool {
     incremental
-        && object
-            .code_data_refs
-            .iter()
-            .take(object.code.len())
-            .all(Vec::is_empty)
-        && object
-            .code_element_refs
-            .iter()
-            .take(object.code.len())
-            .all(Vec::is_empty)
+        && object.code_data_refs.iter().take(object.code.len()).all(Vec::is_empty)
+        && object.code_element_refs.iter().take(object.code.len()).all(Vec::is_empty)
 }
 
 /// [`structure`], whether the object's bodies are [`padded`], and whether
@@ -169,18 +157,12 @@ pub fn structure_for(object: &Object<'_>, opts: &bald_wasm_options::Options) -> 
                 1 + u64::from(padded(object, opts.incremental && !opts.relocatable))
                     + 2 * u64::from(object.code_ref_funcs),
             );
-            if !opts.relocatable
-                && opts.import_memory.is_some()
-                && !opts.emit_relocs
-                && !opts.shared_memory
-            {
+            if !opts.relocatable && opts.import_memory.is_some() && !opts.emit_relocs && !opts.shared_memory {
                 // Imported-memory initializer planning reads raw BSS bytes,
                 // before relocations make an otherwise zero payload nonzero.
                 // Prove this separately from the emitted segment's zero test.
                 for (di, chunk) in object.data.iter().enumerate() {
-                    if !chunk.relocs.is_empty()
-                        && !object.runtime_data(di)
-                        && object.data_names[di].starts_with(".bss")
+                    if !chunk.relocs.is_empty() && !object.runtime_data(di) && object.data_names[di].starts_with(".bss")
                     {
                         structure = mix(structure, u64::from(chunk.bytes.iter().all(|&b| b == 0)));
                     }
@@ -234,10 +216,7 @@ pub fn windows(object: &Object<'_>, chunk: &Chunk<'_>, partial: bool) -> Vec<(us
 /// relocated fields: data and element segment indices are renumbered.
 pub fn plain_code(object: &Object<'_>, index: usize) -> bool {
     object.code_data_refs.get(index).is_none_or(Vec::is_empty)
-        && object
-            .code_element_refs
-            .get(index)
-            .is_none_or(Vec::is_empty)
+        && object.code_element_refs.get(index).is_none_or(Vec::is_empty)
 }
 
 /// What selecting a lazy member reads: the names it defines. A member the
@@ -254,7 +233,5 @@ pub fn definitions(name: &str, data: &[u8]) -> u64 {
 }
 
 fn mix(hash: u64, value: u64) -> u64 {
-    (hash ^ value)
-        .wrapping_mul(0x0000_0100_0000_01B3)
-        .rotate_left(29)
+    (hash ^ value).wrapping_mul(0x0000_0100_0000_01B3).rotate_left(29)
 }

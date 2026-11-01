@@ -10,18 +10,15 @@ fn explicit_vmas_and_default_statement_bounds() {
         return;
     }
     let mut t = TestDir::new();
-    let object = t.obj("bounds.s", ".text\n.balign 32\n.globl _start\n_start: ret\n.data\n.balign 32\n.quad 1\n.bss\n.balign 32\n.zero 32\n", &[]);
-    for (flag, symbol, expected) in [
-        ("-Tdata=0x600003", "_edata", 0x60000b),
-        ("-Tbss=0x700003", "_end", 0x700028),
-    ] {
+    let object = t.obj(
+        "bounds.s",
+        ".text\n.balign 32\n.globl _start\n_start: ret\n.data\n.balign 32\n.quad 1\n.bss\n.balign 32\n.zero 32\n",
+        &[],
+    );
+    for (flag, symbol, expected) in [("-Tdata=0x600003", "_edata", 0x60000b), ("-Tbss=0x700003", "_end", 0x700028)] {
         let image = t.path("image");
         output_ok(
-            Command::new(bald_executable())
-                .args(["--no-fork", flag])
-                .arg(&object)
-                .arg("-o")
-                .arg(&image),
+            Command::new(bald_executable()).args(["--no-fork", flag]).arg(&object).arg("-o").arg(&image),
             "explicit VMA",
         );
         assert_eq!(sym_addr(&image, symbol), expected);
@@ -34,25 +31,14 @@ fn exported_end_keeps_section_identity_after_alignment() {
         return;
     }
     let mut t = TestDir::new();
-    let object = t.obj(
-        "end.s",
-        ".text\n.globl _start\n_start: ret\n.data\n.long 3\n",
-        &[],
-    );
+    let object = t.obj("end.s", ".text\n.globl _start\n_start: ret\n.data\n.long 3\n", &[]);
     let image = t.path("image");
     output_ok(
-        Command::new(bald_executable())
-            .args(["--no-fork", "-pie", "-E"])
-            .arg(&object)
-            .arg("-o")
-            .arg(&image),
+        Command::new(bald_executable()).args(["--no-fork", "-pie", "-E"]).arg(&object).arg("-o").arg(&image),
         "export end",
     );
     let table = readelf_stdout(&["--dyn-syms", "-W"], &image);
-    let end = table
-        .lines()
-        .find(|line| line.split_whitespace().last() == Some("_end"))
-        .unwrap();
+    let end = table.lines().find(|line| line.split_whitespace().last() == Some("_end")).unwrap();
     assert!(!end.contains("ABS"), "{end}");
 }
 
@@ -62,33 +48,18 @@ fn copy_storage_follows_moved_bss() {
         return;
     }
     let mut t = TestDir::new();
-    let library = t.obj(
-        "library.s",
-        ".data\n.globl value\n.type value,@object\n.size value,8\nvalue: .quad 42\n",
-        &[],
-    );
+    let library = t.obj("library.s", ".data\n.globl value\n.type value,@object\n.size value,8\nvalue: .quad 42\n", &[]);
     let shared = t.path("libvalue.so");
     output_ok(
-        Command::new(bald_executable())
-            .args(["--no-fork", "-shared"])
-            .arg(&library)
-            .arg("-o")
-            .arg(&shared),
+        Command::new(bald_executable()).args(["--no-fork", "-shared"]).arg(&library).arg("-o").arg(&shared),
         "library",
     );
-    let object = t.obj(
-        "copy.s",
-        ".globl _start\n_start: mov value(%rip),%rdi\nsub $42,%rdi\nmov $60,%eax\nsyscall\n",
-        &[],
-    );
+    let object =
+        t.obj("copy.s", ".globl _start\n_start: mov value(%rip),%rdi\nsub $42,%rdi\nmov $60,%eax\nsyscall\n", &[]);
     let image = t.path("copy");
     output_ok(
         Command::new(bald_executable())
-            .args([
-                "--no-fork",
-                "-Tbss=0x700000",
-                "--dynamic-linker=/lib64/ld-linux-x86-64.so.2",
-            ])
+            .args(["--no-fork", "-Tbss=0x700000", "--dynamic-linker=/lib64/ld-linux-x86-64.so.2"])
             .arg(&object)
             .arg(&shared)
             .arg("-o")
@@ -107,14 +78,7 @@ fn gnu_large_code_contributes_to_etext() {
     let mut t = TestDir::new();
     let object = t.obj("large.s", ".text\n.globl _start\n_start: ret\n.section .ltext,\"axl\",@progbits\n.space 32\n.globl code_end\ncode_end:\n.data\n.quad _etext\n", &[]);
     let image = t.path("large");
-    output_ok(
-        Command::new(bald_executable())
-            .arg("--no-fork")
-            .arg(&object)
-            .arg("-o")
-            .arg(&image),
-        "large text",
-    );
+    output_ok(Command::new(bald_executable()).arg("--no-fork").arg(&object).arg("-o").arg(&image), "large text");
     assert_eq!(sym_addr(&image, "_etext"), sym_addr(&image, "code_end"));
 }
 
@@ -124,22 +88,17 @@ fn positional_outputs_follow_default_end_assignment() {
         return;
     }
     let mut t = TestDir::new();
-    let object = t.obj("tail.s", ".text\n.globl _start\n_start: ret\n.bss\n.zero 16\n.globl bss_end\nbss_end:\n.section .tag,\"aw\"\n.quad 1\n", &[]);
+    let object = t.obj(
+        "tail.s",
+        ".text\n.globl _start\n_start: ret\n.bss\n.zero 16\n.globl bss_end\nbss_end:\n.section .tag,\"aw\"\n.quad 1\n",
+        &[],
+    );
     for alignment in ["", "ALIGN(0x1000)"] {
         let script = t.path("tail.ld");
-        std::fs::write(
-            &script,
-            format!("SECTIONS {{ .mine {alignment} : {{ *(.tag) }} }}"),
-        )
-        .unwrap();
+        std::fs::write(&script, format!("SECTIONS {{ .mine {alignment} : {{ *(.tag) }} }}")).unwrap();
         let image = t.path("tail");
         output_ok(
-            Command::new(bald_executable())
-                .arg("--no-fork")
-                .arg(&object)
-                .arg(&script)
-                .arg("-o")
-                .arg(&image),
+            Command::new(bald_executable()).arg("--no-fork").arg(&object).arg(&script).arg("-o").arg(&image),
             "positional tail",
         );
         assert_eq!(sym_addr(&image, "_end"), sym_addr(&image, "bss_end"));
@@ -156,34 +115,14 @@ fn lld_header_markers_and_custom_overwrites() {
     std::os::unix::fs::symlink(bald_executable(), &alias).unwrap();
     let object = t.obj("headers.s", ".text\n.globl _start\n_start: ret\n.data\n.quad __executable_start, __dso_handle, __ehdr_start\n.section .foo,\"a\"\n.quad 1\n", &[]);
     let script = t.path("headers.ld");
-    std::fs::write(
-        &script,
-        "SECTIONS { . = 0x10000; .text : { *(.text) } .data : { *(.data) } }",
-    )
-    .unwrap();
+    std::fs::write(&script, "SECTIONS { . = 0x10000; .text : { *(.text) } .data : { *(.data) } }").unwrap();
     let image = t.path("headers");
-    output_ok(
-        Command::new(&alias)
-            .arg("-T")
-            .arg(&script)
-            .arg(&object)
-            .arg("-o")
-            .arg(&image),
-        "LLD header markers",
-    );
+    output_ok(Command::new(&alias).arg("-T").arg(&script).arg(&object).arg("-o").arg(&image), "LLD header markers");
     for name in ["__executable_start", "__dso_handle", "__ehdr_start"] {
         assert_eq!(sym_addr(&image, name), 0);
     }
     std::fs::write(&script, "OVERWRITE_SECTIONS { .foo : { *(.foo) } }").unwrap();
-    output_ok(
-        Command::new(&alias)
-            .arg("-T")
-            .arg(&script)
-            .arg(&object)
-            .arg("-o")
-            .arg(&image),
-        "custom overwrite",
-    );
+    output_ok(Command::new(&alias).arg("-T").arg(&script).arg(&object).arg("-o").arg(&image), "custom overwrite");
 }
 
 #[test]
@@ -196,12 +135,7 @@ fn empty_data_and_relro_bounds_keep_the_writable_cursor() {
     let image = t.path("empty");
     for flags in [vec!["--gc-sections", "-n"], vec!["-pie", "-E"]] {
         output_ok(
-            Command::new(bald_executable())
-                .arg("--no-fork")
-                .args(&flags)
-                .arg(&object)
-                .arg("-o")
-                .arg(&image),
+            Command::new(bald_executable()).arg("--no-fork").args(&flags).arg(&object).arg("-o").arg(&image),
             "empty data cursor",
         );
         let edata = sym_addr(&image, "_edata");
@@ -209,10 +143,7 @@ fn empty_data_and_relro_bounds_keep_the_writable_cursor() {
         assert_eq!(edata, sym_addr(&image, "__bss_start"));
         if flags.contains(&"-pie") {
             let headers = readelf_stdout(&["-lW"], &image);
-            let relro = headers
-                .lines()
-                .find(|line| line.trim_start().starts_with("GNU_RELRO"))
-                .unwrap();
+            let relro = headers.lines().find(|line| line.trim_start().starts_with("GNU_RELRO")).unwrap();
             let fields: Vec<_> = relro.split_whitespace().collect();
             let parse = |s: &str| u64::from_str_radix(s.trim_start_matches("0x"), 16).unwrap();
             assert!(edata >= parse(fields[2]) + parse(fields[5]));
@@ -228,7 +159,11 @@ fn empty_interp_anchors_writable_orphans_after_alignment() {
     let mut t = TestDir::new();
     let object = t.obj("anchor.s", ".text\n.globl _start\n_start: ret\n.section .rodata,\"a\"\n.quad 1\n.data\n.globl datum\ndatum: .quad 1\n.bss\n.zero 8\n", &[]);
     let script = t.path("anchor.ld");
-    std::fs::write(&script, "SECTIONS { .text : { *(.text) } .rodata : { *(.rodata) } . = ALIGN(0x1000); .interp : { *(.interp) } }").unwrap();
+    std::fs::write(
+        &script,
+        "SECTIONS { .text : { *(.text) } .rodata : { *(.rodata) } . = ALIGN(0x1000); .interp : { *(.interp) } }",
+    )
+    .unwrap();
     let image = t.path("anchor");
     output_ok(
         Command::new(bald_executable())
@@ -258,28 +193,15 @@ fn target_bounds_override_inputs_and_obey_shared_script_policy() {
         else {
             return;
         };
-        assert!(
-            output.status.success(),
-            "{}",
-            String::from_utf8_lossy(&output.stderr)
-        );
+        assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
         let image = t.path("target");
         output_ok(
-            Command::new(bald_executable())
-                .args(["--no-fork", "-pie", "-E"])
-                .arg(&object)
-                .arg("-o")
-                .arg(&image),
+            Command::new(bald_executable()).args(["--no-fork", "-pie", "-E"]).arg(&object).arg("-o").arg(&image),
             "target assignment",
         );
         assert_ne!(sym_addr(&image, name), 0x1234);
         let table = readelf_stdout(&["--dyn-syms", "-W"], &image);
-        assert!(
-            table
-                .lines()
-                .any(|line| line.split_whitespace().last() == Some(name)),
-            "{table}"
-        );
+        assert!(table.lines().any(|line| line.split_whitespace().last() == Some(name)), "{table}");
     }
 }
 
@@ -309,28 +231,19 @@ fn riscv_bss_statement_precedes_explicit_sbss_and_insert_before_bss() {
         "explicit sbss",
     );
     assert_eq!(sym_addr(&image, "__bss_start"), sym_addr(&image, "_edata"));
-    std::fs::write(&source, ".text\n.globl _start\n_start: ret\n.data\n.word 1\n.bss\n.zero 8\n.section .extra,\"aw\"\n.quad 7\n").unwrap();
-    output_ok(
-        Command::new("llvm-mc")
-            .args(["-filetype=obj", "-triple", "riscv64"])
-            .arg(&source)
-            .arg("-o")
-            .arg(&object),
-        "assemble insert",
-    );
-    let script = t.path("insert.ld");
     std::fs::write(
-        &script,
-        "SECTIONS { .extra : { *(.extra) } } INSERT BEFORE .bss;",
+        &source,
+        ".text\n.globl _start\n_start: ret\n.data\n.word 1\n.bss\n.zero 8\n.section .extra,\"aw\"\n.quad 7\n",
     )
     .unwrap();
     output_ok(
-        Command::new(bald_executable())
-            .args(["--no-fork", "-T"])
-            .arg(&script)
-            .arg(&object)
-            .arg("-o")
-            .arg(&image),
+        Command::new("llvm-mc").args(["-filetype=obj", "-triple", "riscv64"]).arg(&source).arg("-o").arg(&object),
+        "assemble insert",
+    );
+    let script = t.path("insert.ld");
+    std::fs::write(&script, "SECTIONS { .extra : { *(.extra) } } INSERT BEFORE .bss;").unwrap();
+    output_ok(
+        Command::new(bald_executable()).args(["--no-fork", "-T"]).arg(&script).arg(&object).arg("-o").arg(&image),
         "insert before bss",
     );
     assert_eq!(sym_addr(&image, "__bss_start"), sym_addr(&image, "_edata"));
@@ -338,19 +251,14 @@ fn riscv_bss_statement_precedes_explicit_sbss_and_insert_before_bss() {
 
 #[test]
 fn shared_target_bounds_are_exported_or_imported_as_the_script_requires() {
-    for (triple, provided, imported) in [
-        ("aarch64", "__bss_start__", "__tdata_start"),
-        ("riscv64", "_end", "__DATA_BEGIN__"),
-    ] {
+    for (triple, provided, imported) in
+        [("aarch64", "__bss_start__", "__tdata_start"), ("riscv64", "_end", "__DATA_BEGIN__")]
+    {
         let t = TestDir::new();
         let source = t.path("shared.s");
         let object = t.path("shared.o");
         let image = t.path("shared.so");
-        std::fs::write(
-            &source,
-            format!(".data\n.quad {provided}, {imported}\n.bss\n.zero 8\n"),
-        )
-        .unwrap();
+        std::fs::write(&source, format!(".data\n.quad {provided}, {imported}\n.bss\n.zero 8\n")).unwrap();
         let Ok(output) = Command::new("llvm-mc")
             .args(["-filetype=obj", "-triple", triple])
             .arg(&source)
@@ -362,11 +270,7 @@ fn shared_target_bounds_are_exported_or_imported_as_the_script_requires() {
         };
         assert!(output.status.success());
         output_ok(
-            Command::new(bald_executable())
-                .args(["--no-fork", "-shared"])
-                .arg(&object)
-                .arg("-o")
-                .arg(&image),
+            Command::new(bald_executable()).args(["--no-fork", "-shared"]).arg(&object).arg("-o").arg(&image),
             "shared target bounds",
         );
         let table = readelf_stdout(&["--dyn-syms", "-W"], &image);
@@ -386,17 +290,10 @@ fn rodata_segment_is_ignored_without_separate_code() {
         return;
     }
     let mut t = TestDir::new();
-    let object = t.obj(
-        "noseparate.s",
-        ".text\n.globl _start\n_start: ret\n.data\n.quad 1\n.bss\n.zero 8\n",
-        &[],
-    );
+    let object = t.obj("noseparate.s", ".text\n.globl _start\n_start: ret\n.data\n.quad 1\n.bss\n.zero 8\n", &[]);
     let ordinary = t.path("ordinary");
     let requested = t.path("requested");
-    for (image, extra) in [
-        (&ordinary, vec![]),
-        (&requested, vec!["-Trodata-segment=0x800000"]),
-    ] {
+    for (image, extra) in [(&ordinary, vec![]), (&requested, vec!["-Trodata-segment=0x800000"])] {
         output_ok(
             Command::new(bald_executable())
                 .args(["--no-fork", "-z", "noseparate-code"])

@@ -9,9 +9,7 @@ use bald_macho_patch_snapshot::fingerprint::{
     can_omit_member_hash, content, raw_bytes, structure, supported, window_bytes, windows,
 };
 use bald_macho_patch_snapshot::record::{member_name, selection_symbols};
-use bald_macho_patch_snapshot::{
-    FileRecord, MemberKind, MemberRecord, ObjectRecord, Snapshot, path_beside,
-};
+use bald_macho_patch_snapshot::{FileRecord, MemberKind, MemberRecord, ObjectRecord, Snapshot, path_beside};
 use std::os::unix::fs::FileExt as _;
 use std::path::Path;
 
@@ -53,68 +51,36 @@ pub fn prove<'link>(
         .write(!cfg!(target_os = "macos"))
         .open(output)
         .map_err(|_| String::from("the output cannot be opened"))?;
-    let loaded = context
-        .cache_read()
-        .loaded()
-        .ok_or_else(|| String::from("no relink cache"))?;
+    let loaded = context.cache_read().loaded().ok_or_else(|| String::from("no relink cache"))?;
     if snapshot.generation != loaded.generation {
         return Err("the patch snapshot describes another cache generation".into());
     }
-    let incoming = changes
-        .cache
-        .rename
-        .as_ref()
-        .map_or(&[][..], |rename| rename.renamed.as_slice());
+    let incoming = changes.cache.rename.as_ref().map_or(&[][..], |rename| rename.renamed.as_slice());
     let renamed = snapshot
         .input_renames(loaded.notes, loaded.notes_off, incoming)
         .ok_or("the snapshot input positions do not match the cache")?
         .paths;
-    let previous: rustc_hash::FxHashMap<_, _> = renamed
-        .iter()
-        .map(|(old, new)| (new.as_str(), old.as_str()))
-        .collect();
-    let (metadata, identity) = bald_input_cache_io::stat_file_with_metadata(&file)
-        .ok_or_else(|| String::from("the output cannot be read"))?;
+    let previous: rustc_hash::FxHashMap<_, _> = renamed.iter().map(|(old, new)| (new.as_str(), old.as_str())).collect();
+    let (metadata, identity) =
+        bald_input_cache_io::stat_file_with_metadata(&file).ok_or_else(|| String::from("the output cannot be read"))?;
     // Retention restores the cache's validated image to a fresh inode.
-    if !bald_input_cache_io::is_loaded_output(
-        loaded,
-        &metadata,
-        identity,
-        changes.cache.output_restored,
-    ) {
+    if !bald_input_cache_io::is_loaded_output(loaded, &metadata, identity, changes.cache.output_restored) {
         return Err("the output changed".into());
     }
-    let image = OutputImage::read(&file)
-        .ok_or_else(|| String::from("the output is not a signed image bald wrote"))?;
+    let image = OutputImage::read(&file).ok_or_else(|| String::from("the output is not a signed image bald wrote"))?;
     if image.uuid != snapshot.uuid {
         return Err("the patch snapshot describes another image".into());
     }
-    let mut pages = Pages::new(
-        &file,
-        &image,
-        changes.files.iter().all(|input| input.read_time.is_some()),
-    );
+    let mut pages = Pages::new(&file, &image, changes.files.iter().all(|input| input.read_time.is_some()));
     // Debug-map object names to rewrite: archive members rustc renamed,
     // as `archive(member)` under the archive's old path.
     let mut member_renames = Vec::new();
     for changed in &changes.files {
-        let original = previous
-            .get(changed.path.as_str())
-            .copied()
-            .unwrap_or(&changed.path);
+        let original = previous.get(changed.path.as_str()).copied().unwrap_or(&changed.path);
         let record = (snapshot.files.iter_mut())
             .find(|file| file.path == original)
-            .ok_or_else(|| {
-                String::from("a changed input is not an object or archive the snapshot recorded")
-            })?;
-        patch_file(
-            context,
-            record,
-            changed,
-            &mut pages,
-            &mut member_renames,
-            retain_member_hashes,
-        )?;
+            .ok_or_else(|| String::from("a changed input is not an object or archive the snapshot recorded"))?;
+        patch_file(context, record, changed, &mut pages, &mut member_renames, retain_member_hashes)?;
     }
     if !renamed.is_empty() || !member_renames.is_empty() {
         rename_debug_map(&file, &image, &renamed, &member_renames, &mut pages)?;
@@ -124,14 +90,8 @@ pub fn prove<'link>(
             }
         }
     }
-    let image::Signed {
-        writes,
-        uuid,
-        zeros,
-        prewritten,
-    } = pages
-        .sign(&image, early)
-        .ok_or_else(|| String::from("the output's signature cannot be updated"))?;
+    let image::Signed { writes, uuid, zeros, prewritten } =
+        pages.sign(&image, early).ok_or_else(|| String::from("the output's signature cannot be updated"))?;
     Ok(Plan {
         source: file,
         snapshot,
@@ -155,13 +115,7 @@ fn patch_file<'link>(
         let [member] = record.members.as_mut_slice() else {
             return Err("a changed object has no record".into());
         };
-        return patch_member(
-            member,
-            &changed.path,
-            changed.data,
-            changed.content_hash,
-            pages,
-        );
+        return patch_member(member, &changed.path, changed.data, changed.content_hash, pages);
     }
     if !changed.data.starts_with(bald_ar::ARCHIVE_MAGIC) {
         return Err("a changed archive is no longer an archive".into());
@@ -177,9 +131,7 @@ fn patch_file<'link>(
     // Members match by codegen unit (`bald_rustc_unit_name`), in the
     // order that placed them: a rustc rebuild renames only each unit's
     // per-invocation component, keeping its length.
-    let now_names: Vec<String> = (members.iter())
-        .map(|member| member_name(name, member.name))
-        .collect();
+    let now_names: Vec<String> = (members.iter()).map(|member| member_name(name, member.name)).collect();
     let pairs = bald_rustc_unit_name::match_units(
         record.members.iter().map(|member| member.name.as_str()),
         now_names.iter().map(String::as_str),
@@ -202,8 +154,7 @@ fn patch_file<'link>(
         // output instead of hashing a large member a second time. Keep the
         // digest for the general incremental placer, which uses it to skip
         // unchanged members even when a different member changes shape.
-        let content = if !retain_member_hashes && can_omit_member_hash(&recorded.kind, member.data)
-        {
+        let content = if !retain_member_hashes && can_omit_member_hash(&recorded.kind, member.data) {
             bald_input_fingerprint::UNKNOWN_CONTENT_HASH
         } else {
             bald_input_fingerprint::probe_hash(member.data)
@@ -226,18 +177,14 @@ fn patch_member<'input>(
         return Ok(());
     }
     if bald_macho_patch_snapshot::loading::Loading::of(data) != Some(record.loading) {
-        return Err(
-            "a changed input's architecture, Objective-C roots or autolink commands changed".into(),
-        );
+        return Err("a changed input's architecture, Objective-C roots or autolink commands changed".into());
     }
     match &mut record.kind {
         MemberKind::Unlinked { symbols } => {
             // Selection reads only external names: the member stays out.
             let now = selection_symbols(name, data, None);
             if now == u64::MAX || now != *symbols {
-                return Err(
-                    "an archive member the link left out now defines or needs other symbols".into(),
-                );
+                return Err("an archive member the link left out now defines or needs other symbols".into());
             }
         }
         MemberKind::Linked(object) => {
@@ -264,11 +211,7 @@ fn patch_object<'input>(
     for (section, recorded) in object.sections.iter().zip(&mut record.sections) {
         // Placed plain bytes are compared with the validated output pages.
         // Zero never proves equality: retain hashes for derived/unplaced data.
-        let now = if recorded.patchable && !recorded.atoms.is_empty() {
-            0
-        } else {
-            content(object, section)
-        };
+        let now = if recorded.patchable && !recorded.atoms.is_empty() { 0 } else { content(object, section) };
         if now != 0 && now == recorded.content {
             continue;
         }
@@ -276,14 +219,8 @@ fn patch_object<'input>(
         // atoms: compact unwind is consumed, frames may be pruned, and all
         // but the first Objective-C image-info record are coalesced away.
         // Their edits must run the corresponding planner and validation.
-        if matches!(
-            section.sectname.as_str(),
-            "__compact_unwind" | "__eh_frame" | "__objc_imageinfo"
-        ) {
-            return Err(format!(
-                "changed {} metadata needs regenerated tables",
-                section.sectname
-            ));
+        if matches!(section.sectname.as_str(), "__compact_unwind" | "__eh_frame" | "__objc_imageinfo") {
+            return Err(format!("changed {} metadata needs regenerated tables", section.sectname));
         }
         let windows_now = window_bytes(object, section);
         // A section with no placed atoms (debug info, dead code) never
@@ -291,16 +228,10 @@ fn patch_object<'input>(
         if !recorded.atoms.is_empty() {
             let place = || format!("{}({},{})", object.name, section.segname, section.sectname);
             if !recorded.patchable {
-                return Err(format!(
-                    "changed bytes in {} are in a section a patch cannot rewrite",
-                    place()
-                ));
+                return Err(format!("changed bytes in {} are in a section a patch cannot rewrite", place()));
             }
             if windows_now != recorded.windows {
-                return Err(format!(
-                    "changed bytes in {} are under a relocation or optimization hint",
-                    place()
-                ));
+                return Err(format!("changed bytes in {} are under a relocation or optimization hint", place()));
             }
             let bytes = raw_bytes(object, section);
             let windows = windows(object, section);
@@ -365,10 +296,7 @@ pub fn debug_map_names(output: &Path, renamed: &[(String, String)]) -> bool {
         let mut resolver = bald_macho_debug::OsoPathResolver::default();
         let old: rustc_hash::FxHashSet<Vec<u8>> = (renamed.iter())
             .flat_map(|(old, _)| {
-                [
-                    Some(bald_input_file_name::restore(old.as_bytes()).into_owned()),
-                    resolver.resolve(old).ok(),
-                ]
+                [Some(bald_input_file_name::restore(old.as_bytes()).into_owned()), resolver.resolve(old).ok()]
             })
             .flatten()
             .collect();
@@ -376,9 +304,7 @@ pub fn debug_map_names(output: &Path, renamed: &[(String, String)]) -> bool {
             let strx = u32::from_le_bytes([symbol[0], symbol[1], symbol[2], symbol[3]]) as usize;
             let name = strings.get(strx..).unwrap_or_default();
             // A path ends at its NUL, or at an archive member's '('.
-            let path = &name[..(name.iter())
-                .position(|&byte| byte == 0 || byte == b'(')
-                .unwrap_or(name.len())];
+            let path = &name[..(name.iter()).position(|&byte| byte == 0 || byte == b'(').unwrap_or(name.len())];
             matches!(symbol[4], N_SO | N_OSO) && old.contains(path)
         }))
     };
@@ -443,13 +369,9 @@ fn rename_debug_map(
         let strx = u32::from_le_bytes(symbol[..4].try_into().unwrap_or_default()) as usize;
         let len = (longest + 1).min(strsize.saturating_sub(strx));
         let at = stroff + strx;
-        let name = pages
-            .read(at, len)
-            .ok_or_else(|| String::from("the output's string table cannot be read"))?;
+        let name = pages.read(at, len).ok_or_else(|| String::from("the output's string table cannot be read"))?;
         for new in renames.apply(&name) {
-            pages
-                .write(at, new)
-                .ok_or_else(|| String::from("the output's string table cannot be written"))?;
+            pages.write(at, new).ok_or_else(|| String::from("the output's string table cannot be written"))?;
         }
     }
     Ok(())
@@ -466,17 +388,12 @@ struct Renames<'a> {
 impl<'a> Renames<'a> {
     fn new(paths: &'a [(Vec<u8>, Vec<u8>)], members: &'a [(Vec<u8>, Vec<u8>)]) -> Self {
         let map = |pairs: &'a [(Vec<u8>, Vec<u8>)]| {
-            (pairs.iter())
-                .map(|(old, new)| (old.as_slice(), new.as_slice()))
-                .collect::<rustc_hash::FxHashMap<_, _>>()
+            (pairs.iter()).map(|(old, new)| (old.as_slice(), new.as_slice())).collect::<rustc_hash::FxHashMap<_, _>>()
         };
         Self {
             members: map(members),
             paths: map(paths),
-            longest: (paths.iter().chain(members))
-                .map(|(old, _)| old.len())
-                .max()
-                .unwrap_or(0),
+            longest: (paths.iter().chain(members)).map(|(old, _)| old.len()).max().unwrap_or(0),
         }
     }
 
@@ -484,15 +401,9 @@ impl<'a> Renames<'a> {
     /// order: a renamed member's whole name, then a renamed path, which ends
     /// at the string's end or at an archive member's '('.
     fn apply(&self, name: &[u8]) -> impl Iterator<Item = &'a [u8]> {
-        let whole = name
-            .iter()
-            .position(|&byte| byte == 0)
-            .unwrap_or(name.len());
-        let path = (name.iter())
-            .position(|&byte| byte == 0 || byte == b'(')
-            .unwrap_or(name.len());
-        (self.members.get(&name[..whole]).copied().into_iter())
-            .chain(self.paths.get(&name[..path]).copied())
+        let whole = name.iter().position(|&byte| byte == 0).unwrap_or(name.len());
+        let path = (name.iter()).position(|&byte| byte == 0 || byte == b'(').unwrap_or(name.len());
+        (self.members.get(&name[..whole]).copied().into_iter()).chain(self.paths.get(&name[..path]).copied())
     }
 }
 

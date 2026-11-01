@@ -9,15 +9,8 @@ use bald_input_storage::LinkStorage;
 fn racy_hash_budget_preserves_boundary_digests_and_untrusted_keys() {
     let dir = tempfile::tempdir().unwrap();
     let storage = LinkStorage::new();
-    let session = open_for_output(
-        &storage,
-        &CacheMode::Path(dir.path().join("cache")),
-        &dir.path().join("out"),
-        1,
-        2,
-        0,
-        true,
-    );
+    let session =
+        open_for_output(&storage, &CacheMode::Path(dir.path().join("cache")), &dir.path().join("out"), 1, 2, 0, true);
     let handles = CacheHandles::new(session.as_ref());
     let context = InputContext::new(&storage, handles.recorder(), false, false, None);
     for limit in [None, Some(4096)] {
@@ -40,19 +33,11 @@ fn racy_hash_budget_preserves_boundary_digests_and_untrusted_keys() {
                 assert!(note.racy);
                 assert_eq!(note.size, len as u64);
                 if note.stable && !limit.is_some_and(|n| len as u64 > n) {
-                    assert!(
-                        note.content_hash.is_none(),
-                        "private reads may hash at persistence"
-                    );
+                    assert!(note.content_hash.is_none(), "private reads may hash at persistence");
                 } else {
                     assert_eq!(
-                        note.content_hash
-                            .unwrap_or_else(|| panic!("missing racy digest")),
-                        if limit.is_some_and(|n| len as u64 > n) {
-                            UNKNOWN_CONTENT_HASH
-                        } else {
-                            probe_hash(&bytes)
-                        }
+                        note.content_hash.unwrap_or_else(|| panic!("missing racy digest")),
+                        if limit.is_some_and(|n| len as u64 > n) { UNKNOWN_CONTENT_HASH } else { probe_hash(&bytes) }
                     );
                 }
                 checked = true;

@@ -18,10 +18,7 @@ impl<'a> Cursor<'a> {
         if !(width <= 64) {
             return Err(literal("invalid bitstream field width"));
         };
-        let end = self
-            .bit
-            .checked_add(width)
-            .ok_or_else(|| missing("bitstream offset overflow"))?;
+        let end = self.bit.checked_add(width).ok_or_else(|| missing("bitstream offset overflow"))?;
         if !(end <= self.bytes.len() * 8) {
             return Err(literal("truncated bitstream"));
         };
@@ -73,11 +70,7 @@ impl<'a> Cursor<'a> {
         }
     }
     fn align(&mut self) -> Result<()> {
-        self.bit = self
-            .bit
-            .checked_add(31)
-            .ok_or_else(|| missing("bitstream offset overflow"))?
-            & !31;
+        self.bit = self.bit.checked_add(31).ok_or_else(|| missing("bitstream offset overflow"))? & !31;
         if !(self.bit <= self.bytes.len() * 8) {
             return Err(literal("truncated bitstream padding"));
         };
@@ -92,16 +85,9 @@ impl<'a> Cursor<'a> {
         let words = self.bits(32)? as usize;
         let start = self.bit / 8;
         let end = start
-            .checked_add(
-                words
-                    .checked_mul(4)
-                    .ok_or_else(|| missing("block size overflow"))?,
-            )
+            .checked_add(words.checked_mul(4).ok_or_else(|| missing("block size overflow"))?)
             .ok_or_else(|| missing("block offset overflow"))?;
-        let bytes = self
-            .bytes
-            .get(start..end)
-            .ok_or_else(|| missing("truncated bitcode block"))?;
+        let bytes = self.bytes.get(start..end).ok_or_else(|| missing("truncated bitcode block"))?;
         self.bit = end * 8;
         Ok((width, bytes))
     }
@@ -156,11 +142,7 @@ fn abbreviation(cursor: &mut Cursor<'_>) -> Result<Vec<Op>> {
                     if !(width == 0 || (2..=32).contains(&width)) {
                         return Err(literal("invalid VBR width"));
                     };
-                    if width == 0 {
-                        Op::Literal(0)
-                    } else {
-                        Op::Vbr(width as usize)
-                    }
+                    if width == 0 { Op::Literal(0) } else { Op::Vbr(width as usize) }
                 }
                 3 => Op::Array,
                 4 => Op::Char6,
@@ -180,10 +162,7 @@ fn record<'a>(
     ops: &[Op],
     mut text: Option<&mut Vec<u8>>,
 ) -> Result<(u64, &'a [u8], Option<u64>)> {
-    let code = scalar(
-        cursor,
-        *ops.first().ok_or_else(|| missing("empty abbreviation"))?,
-    )?;
+    let code = scalar(cursor, *ops.first().ok_or_else(|| missing("empty abbreviation"))?)?;
     let mut blob = &[][..];
     let mut first = None;
     let mut keep = |value: u64, first: &mut Option<u64>| {
@@ -213,17 +192,12 @@ fn record<'a>(
                 if !(i + 1 == ops.len()) {
                     return Err(literal("invalid blob abbreviation"));
                 };
-                let len = usize::try_from(cursor.vbr(6)?)
-                    .map_err(|error| integer_context(error, "blob size overflow"))?;
+                let len =
+                    usize::try_from(cursor.vbr(6)?).map_err(|error| integer_context(error, "blob size overflow"))?;
                 cursor.align()?;
                 let start = cursor.bit / 8;
-                let end = start
-                    .checked_add(len)
-                    .ok_or_else(|| missing("blob offset overflow"))?;
-                blob = cursor
-                    .bytes
-                    .get(start..end)
-                    .ok_or_else(|| missing("truncated bitstream blob"))?;
+                let end = start.checked_add(len).ok_or_else(|| missing("blob offset overflow"))?;
+                blob = cursor.bytes.get(start..end).ok_or_else(|| missing("truncated bitstream blob"))?;
                 cursor.bit = end * 8;
                 cursor.align()?;
             }
@@ -233,10 +207,7 @@ fn record<'a>(
     }
     Ok((code, blob, first))
 }
-fn unabridged(
-    cursor: &mut Cursor<'_>,
-    mut text: Option<&mut Vec<u8>>,
-) -> Result<(u64, Option<u64>)> {
+fn unabridged(cursor: &mut Cursor<'_>, mut text: Option<&mut Vec<u8>>) -> Result<(u64, Option<u64>)> {
     let code = cursor.vbr(6)?;
     let count = cursor.vbr(6)?;
     if !(count <= (cursor.bytes.len() * 8 - cursor.bit) as u64 / 6) {
@@ -281,9 +252,7 @@ fn blob_block<'a>(width: usize, bytes: &'a [u8], inherited: &[Vec<Op>]) -> Resul
                 let index = (id - 4) as usize;
                 let ops = match index.checked_sub(inherited.len()) {
                     None => &inherited[index],
-                    Some(index) => local
-                        .get(index)
-                        .ok_or_else(|| missing("unknown abbreviation"))?,
+                    Some(index) => local.get(index).ok_or_else(|| missing("unknown abbreviation"))?,
                 };
                 let (code, data, _) = record(&mut cursor, ops, None)?;
                 if code == 1 {
@@ -315,26 +284,19 @@ fn block_info(width: usize, bytes: &[u8], inherited: &[Vec<Op>]) -> Result<Block
                 continue;
             }
             2 => {
-                let block =
-                    selected.ok_or_else(|| missing("BLOCKINFO abbreviation without SETBID"))?;
-                info.entry(block)
-                    .or_default()
-                    .push(abbreviation(&mut cursor)?);
+                let block = selected.ok_or_else(|| missing("BLOCKINFO abbreviation without SETBID"))?;
+                info.entry(block).or_default().push(abbreviation(&mut cursor)?);
                 continue;
             }
             3 => unabridged(&mut cursor, None)?,
             _ => {
-                let ops = inherited
-                    .get((id - 4) as usize)
-                    .ok_or_else(|| missing("unknown BLOCKINFO abbreviation"))?;
+                let ops = inherited.get((id - 4) as usize).ok_or_else(|| missing("unknown BLOCKINFO abbreviation"))?;
                 let (code, _, first) = record(&mut cursor, ops, None)?;
                 (code, first)
             }
         };
         match code {
-            1 => {
-                selected = Some(first.ok_or_else(|| missing("BLOCKINFO SETBID without block ID"))?)
-            }
+            1 => selected = Some(first.ok_or_else(|| missing("BLOCKINFO SETBID without block ID"))?),
             2 | 3 if !(selected.is_some()) => {
                 return Err(literal("BLOCKINFO name without SETBID"));
             }
@@ -356,12 +318,7 @@ fn unwrap(mut bytes: &[u8]) -> Result<&[u8]> {
             return Err(literal("invalid bitcode wrapper offset"));
         };
         bytes = bytes
-            .get(
-                start
-                    ..start
-                        .checked_add(word(12))
-                        .ok_or_else(|| missing("wrapper overflow"))?,
-            )
+            .get(start..start.checked_add(word(12)).ok_or_else(|| missing("wrapper overflow"))?)
             .ok_or_else(|| missing("truncated wrapped bitcode"))?;
     }
     if !(bytes.starts_with(b"BC\xc0\xde")) {
@@ -390,16 +347,8 @@ enum Probe {
     Block(u64),
     ObjcCategory,
 }
-fn block_text(
-    width: usize,
-    block: &[u8],
-    inherited: &[Vec<Op>],
-    wanted: Probe,
-) -> Result<Option<Vec<u8>>> {
-    let mut cursor = Cursor {
-        bytes: block,
-        bit: 0,
-    };
+fn block_text(width: usize, block: &[u8], inherited: &[Vec<Op>], wanted: Probe) -> Result<Option<Vec<u8>>> {
+    let mut cursor = Cursor { bytes: block, bit: 0 };
     let mut local = inherited.to_vec();
     loop {
         let mut values = Vec::new();
@@ -420,9 +369,7 @@ fn block_text(
             }
             3 => unabridged(&mut cursor, Some(&mut values))?.0,
             id => {
-                let ops = local
-                    .get((id - 4) as usize)
-                    .ok_or_else(|| missing("unknown abbreviation"))?;
+                let ops = local.get((id - 4) as usize).ok_or_else(|| missing("unknown abbreviation"))?;
                 let parsed = record(&mut cursor, ops, Some(&mut values))?;
                 blob = parsed.1;
                 parsed.0
@@ -430,29 +377,19 @@ fn block_text(
         };
         if matches!(wanted, Probe::ObjcCategory) && code == 5 {
             let section = if values.is_empty() { blob } else { &values };
-            if section.starts_with(b"__DATA,__objc_catlist")
-                || section.starts_with(b"__OBJC,__category")
-            {
+            if section.starts_with(b"__DATA,__objc_catlist") || section.starts_with(b"__OBJC,__category") {
                 return Ok(Some(Vec::new()));
             }
         }
         if matches!(wanted, Probe::Record(wanted) if code == wanted) {
-            return Ok(Some(if values.is_empty() {
-                blob.to_vec()
-            } else {
-                values
-            }));
+            return Ok(Some(if values.is_empty() { blob.to_vec() } else { values }));
         }
     }
 }
 pub fn extract(bytes: &[u8]) -> Result<Tables<'_>> {
     let bytes = unwrap(bytes)?;
     let mut cursor = Cursor { bytes, bit: 32 };
-    let mut tables = Tables {
-        symbols: &[],
-        strings: &[],
-        modules: 0,
-    };
+    let mut tables = Tables { symbols: &[], strings: &[], modules: 0 };
     let mut identification = false;
     let mut info = BlockInfo::new();
     let mut top_abbreviations = Vec::new();
@@ -474,15 +411,13 @@ pub fn extract(bytes: &[u8]) -> Result<Tables<'_>> {
                     0 => info = block_info(width, block, info.get(&0).map_or(&[], Vec::as_slice))?,
                     8 => tables.modules += 1,
                     23 => {
-                        let blob =
-                            blob_block(width, block, info.get(&id).map_or(&[], Vec::as_slice))?;
+                        let blob = blob_block(width, block, info.get(&id).map_or(&[], Vec::as_slice))?;
                         if !tables.symbols.is_empty() && tables.strings.is_empty() {
                             tables.strings = blob;
                         }
                     }
                     25 => {
-                        let blob =
-                            blob_block(width, block, info.get(&id).map_or(&[], Vec::as_slice))?;
+                        let blob = blob_block(width, block, info.get(&id).map_or(&[], Vec::as_slice))?;
                         if tables.symbols.is_empty() {
                             tables.symbols = blob;
                         }
@@ -573,12 +508,7 @@ fn module_probe(bytes: &[u8], wanted: Probe) -> Result<Option<Vec<u8>>> {
                     info = block_info(width, block, &[])?;
                 }
                 if id == 8 {
-                    let found = block_text(
-                        width,
-                        block,
-                        info.get(&8).map_or(&[], Vec::as_slice),
-                        wanted,
-                    )?;
+                    let found = block_text(width, block, info.get(&8).map_or(&[], Vec::as_slice), wanted)?;
                     if matches!(wanted, Probe::Record(_)) || found.is_some() {
                         return Ok(found);
                     }

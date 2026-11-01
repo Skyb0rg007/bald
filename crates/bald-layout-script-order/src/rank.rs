@@ -30,8 +30,7 @@ pub fn section_rank(name: &[u8], flags: u64, sh_type: u32) -> u32 {
             b".dynstr" => 7,
             n if n.starts_with(b".gnu.version") => 8,
             // REL targets (i386, 32-bit ARM, MIPS) name theirs `.rel.*`.
-            b".rela.dyn" | b".rela.plt" | b".relr.dyn" | b".relr.auth.dyn" | b".rel.dyn"
-            | b".rel.plt" => 13,
+            b".rela.dyn" | b".rela.plt" | b".relr.dyn" | b".relr.auth.dyn" | b".rel.dyn" | b".rel.plt" => 13,
             // `-z rodynamic`: after the rest of the loader's tables, where
             // mold puts it.
             b".dynamic" | b".got" => 14,

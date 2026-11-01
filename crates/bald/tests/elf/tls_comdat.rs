@@ -146,16 +146,12 @@ void _start(void) {{
     );
     t.compile_cxx(
         "a.cpp",
-        &format!(
-            r#"{CXX_SHARED} extern "C" int use_a(int x) {{ return shared_add(tmax(x, 1), 2); }}"#
-        ),
+        &format!(r#"{CXX_SHARED} extern "C" int use_a(int x) {{ return shared_add(tmax(x, 1), 2); }}"#),
         &[],
     );
     t.compile_cxx(
         "b.cpp",
-        &format!(
-            r#"{CXX_SHARED} extern "C" int use_b(int x) {{ return shared_add(tmax(x, 3), 4); }}"#
-        ),
+        &format!(r#"{CXX_SHARED} extern "C" int use_b(int x) {{ return shared_add(tmax(x, 3), 4); }}"#),
         &[],
     );
     let exe = t.link_ok(&[]);
@@ -188,30 +184,14 @@ fn references_into_a_discarded_comdat_copy_are_errors() {
     );
     let (_, out) = t.link(&[]);
     let stderr = String::from_utf8_lossy(&out.stderr);
-    assert!(
-        !out.status.success(),
-        "linked a reference to a discarded copy"
-    );
-    assert!(
-        stderr.contains("relocation refers to a symbol in a discarded section: lab"),
-        "unexpected error: {stderr}"
-    );
+    assert!(!out.status.success(), "linked a reference to a discarded copy");
+    assert!(stderr.contains("relocation refers to a symbol in a discarded section: lab"), "unexpected error: {stderr}");
     assert!(stderr.contains("referenced by") && stderr.contains("(.data.ref+0x0)"));
 
     // With the referring file's copy kept, the link is fine.
     let exe = t.path("kept");
-    let output = Command::new(bald_executable())
-        .arg("-o")
-        .arg(&exe)
-        .arg(&late)
-        .arg(&early)
-        .output()
-        .unwrap();
-    assert!(
-        output.status.success(),
-        "{}",
-        String::from_utf8_lossy(&output.stderr)
-    );
+    let output = Command::new(bald_executable()).arg("-o").arg(&exe).arg(&late).arg(&early).output().unwrap();
+    assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
 }
 
 #[test]
@@ -238,43 +218,25 @@ void _start(void) {{ exit(px(1) & 0x3f); }}"
     let with_x = || {
         let mut t = TestDir::new();
         t.compile("main.c", &main_src, PLAIN);
-        t.compile_cxx(
-            "x.cpp",
-            &format!("{PURE_COMDAT} long (*px)(long) = &big_inline;"),
-            &[],
-        );
+        t.compile_cxx("x.cpp", &format!("{PURE_COMDAT} long (*px)(long) = &big_inline;"), &[]);
         t
     };
     let t1 = with_x();
     let exe1 = t1.link_ok(&[]);
 
     let mut t2 = with_x();
-    t2.compile_cxx(
-        "y.cpp",
-        &format!("{PURE_COMDAT} long (*py)(long) = &big_inline;"),
-        &[],
-    );
+    t2.compile_cxx("y.cpp", &format!("{PURE_COMDAT} long (*py)(long) = &big_inline;"), &[]);
     let exe2 = t2.link_ok(&[]);
 
     assert_eq!(run(&exe1).status.code(), run(&exe2).status.code());
-    assert_eq!(
-        text_size(&exe1),
-        text_size(&exe2),
-        "duplicate COMDAT group contributed to .text"
-    );
+    assert_eq!(text_size(&exe1), text_size(&exe2), "duplicate COMDAT group contributed to .text");
 }
 
 fn text_bytes(exe: &Path) -> Vec<u8> {
     // Not /dev/stdout: objcopy renames a temporary file over its output,
     // which as root replaces the /dev/stdout symlink.
     let out = exe.with_extension("text");
-    output_ok(
-        Command::new("objcopy")
-            .args(["-O", "binary", "--only-section=.text"])
-            .arg(exe)
-            .arg(&out),
-        "objcopy",
-    );
+    output_ok(Command::new("objcopy").args(["-O", "binary", "--only-section=.text"]).arg(exe).arg(&out), "objcopy");
     std::fs::read(&out).unwrap()
 }
 
@@ -352,24 +314,12 @@ tv: .zero 8
     )
     .unwrap();
     let object = t.path("apx.o");
-    if !Command::new("as")
-        .arg("-o")
-        .arg(&object)
-        .arg(&source)
-        .status()
-        .is_ok_and(|status| status.success())
-    {
+    if !Command::new("as").arg("-o").arg(&object).arg(&source).status().is_ok_and(|status| status.success()) {
         eprintln!("skipping: assembler without APX support");
         return;
     }
     let exe = t.path("apx");
-    output_ok(
-        Command::new(bald_executable())
-            .arg("-o")
-            .arg(&exe)
-            .arg(&object),
-        "bald",
-    );
+    output_ok(Command::new(bald_executable()).arg("-o").arg(&exe).arg(&object), "bald");
     let text = text_bytes(&exe);
     // lea data(%rip), %r16 / %r27: opcode 8b -> 8d, REX2 payload kept.
     assert_eq!(&text[0..4], &[0xd5, 0x48, 0x8d, 0x05]);
@@ -381,13 +331,7 @@ tv: .zero 8
     assert_eq!(&text[36..38], &[0x66, 0x90]);
 
     let library = t.path("libapx.so");
-    output_ok(
-        Command::new(bald_executable())
-            .args(["-shared", "-o"])
-            .arg(&library)
-            .arg(&object),
-        "bald -shared",
-    );
+    output_ok(Command::new(bald_executable()).args(["-shared", "-o"]).arg(&library).arg(&object), "bald -shared");
     let relocations = readelf_stdout(&["-rW"], &library);
     assert!(relocations.contains("R_X86_64_TLSDESC"), "{relocations}");
     assert!(relocations.contains("R_X86_64_TPOFF64"), "{relocations}");
@@ -453,18 +397,11 @@ fn reference_to_a_weak_symbol_only_in_a_discarded_comdat_copy_is_an_error() {
         (t, exe, output)
     };
     let (_t, _, output) = link(" mov cnt(%rip), %eax\n");
-    assert!(
-        !output.status.success(),
-        "linked a reference to a lost copy"
-    );
+    assert!(!output.status.success(), "linked a reference to a lost copy");
     let error = String::from_utf8_lossy(&output.stderr);
     assert!(error.contains("undefined symbol: cnt"), "{error}");
     let (_t, exe, output) = link(" mov $3, %eax\n");
-    assert!(
-        output.status.success(),
-        "{}",
-        String::from_utf8_lossy(&output.stderr)
-    );
+    assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
     assert_eq!(run(&exe).status.code(), Some(3));
 }
 
@@ -478,11 +415,7 @@ fn weak_reference_to_a_name_only_in_a_discarded_weak_comdat_copy_is_zero() {
         return;
     }
     let mut t = TestDir::new();
-    t.compile(
-        "o2.s",
-        ".section .text.G,\"axG\",@progbits,G,comdat\n.weak b\nb: ret\n",
-        &[],
-    );
+    t.compile("o2.s", ".section .text.G,\"axG\",@progbits,G,comdat\n.weak b\nb: ret\n", &[]);
     t.compile(
         "o1.s",
         ".section .text.G,\"axG\",@progbits,G,comdat\n.weak a\na: ret\n\
@@ -491,11 +424,7 @@ fn weak_reference_to_a_name_only_in_a_discarded_weak_comdat_copy_is_zero() {
     );
     t.compile("o3.s", ".data\n.globl ptr\nptr:\n.weak a\n.quad a\n", &[]);
     let (exe, output) = t.link(&["-static"]);
-    assert!(
-        output.status.success(),
-        "{}",
-        String::from_utf8_lossy(&output.stderr)
-    );
+    assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
     assert_eq!(run(&exe).status.code(), Some(7));
 }
 
@@ -509,31 +438,16 @@ fn tls_type_mismatches_are_refused() {
         return;
     }
     let mut t = TestDir::new();
-    let tls_ref = t.obj(
-        "tls_ref.s",
-        ".globl _start\n_start:\n movq x@gottpoff(%rip), %rcx\n mov $60, %eax\n syscall\n",
-        &[],
-    );
+    let tls_ref =
+        t.obj("tls_ref.s", ".globl _start\n_start:\n movq x@gottpoff(%rip), %rcx\n mov $60, %eax\n syscall\n", &[]);
     let weak_tls_ref = t.obj(
         "weak_tls_ref.s",
         ".weak x\n.globl _start\n_start:\n movq x@gottpoff(%rip), %rcx\n mov $60, %eax\n syscall\n",
         &[],
     );
-    let start = t.obj(
-        "start.s",
-        ".globl _start\n_start:\n mov $60, %eax\n syscall\n",
-        &[],
-    );
-    let plain_ref = t.obj(
-        "plain_ref.s",
-        ".globl f\nf:\n lea x(%rip), %rax\n ret\n",
-        &[],
-    );
-    let object_def = t.obj(
-        "object_def.s",
-        ".data\n.globl x\n.type x,@object\n.size x,4\nx: .long 1\n",
-        &[],
-    );
+    let start = t.obj("start.s", ".globl _start\n_start:\n mov $60, %eax\n syscall\n", &[]);
+    let plain_ref = t.obj("plain_ref.s", ".globl f\nf:\n lea x(%rip), %rax\n ret\n", &[]);
+    let object_def = t.obj("object_def.s", ".data\n.globl x\n.type x,@object\n.size x,4\nx: .long 1\n", &[]);
     let common_def = t.obj("common_def.s", ".comm x,4,4\n", &[]);
     let tls_def = t.obj(
         "tls_def.s",
@@ -553,23 +467,11 @@ fn tls_type_mismatches_are_refused() {
         &[],
     );
     let link = |inputs: &[&std::path::PathBuf], extra: &[&str]| {
-        Command::new(bald_executable())
-            .arg("-o")
-            .arg(t.path("out"))
-            .args(extra)
-            .args(inputs)
-            .output()
-            .unwrap()
+        Command::new(bald_executable()).arg("-o").arg(t.path("out")).args(extra).args(inputs).output().unwrap()
     };
     let shared = |name: &str, object: &Path| {
         let library = t.path(name);
-        output_ok(
-            Command::new(bald_executable())
-                .args(["-shared", "-o"])
-                .arg(&library)
-                .arg(object),
-            "shared library",
-        );
+        output_ok(Command::new(bald_executable()).args(["-shared", "-o"]).arg(&library).arg(object), "shared library");
         library
     };
     let object_library = shared("libobject.so", &object_def);
@@ -586,52 +488,28 @@ fn tls_type_mismatches_are_refused() {
         vec![&start, &object_def, &weak_object_def],
     ] {
         let output = link(&inputs, &["-pie"]);
-        assert!(
-            output.status.success(),
-            "{inputs:?}: {}",
-            String::from_utf8_lossy(&output.stderr)
-        );
+        assert!(output.status.success(), "{inputs:?}: {}", String::from_utf8_lossy(&output.stderr));
     }
     for (inputs, expected) in [
         (
             vec![&tls_ref, &object_def],
-            [
-                "x: TLS reference in ",
-                "tls_ref.o mismatches non-TLS definition in ",
-                "object_def.o section .data",
-            ],
+            ["x: TLS reference in ", "tls_ref.o mismatches non-TLS definition in ", "object_def.o section .data"],
         ),
         (
             vec![&weak_tls_ref, &common_def],
-            [
-                "x: TLS reference in ",
-                "weak_tls_ref.o mismatches non-TLS definition in ",
-                "common_def.o section COMMON",
-            ],
+            ["x: TLS reference in ", "weak_tls_ref.o mismatches non-TLS definition in ", "common_def.o section COMMON"],
         ),
         (
             vec![&start, &plain_ref, &tls_def],
-            [
-                "x: TLS definition in ",
-                "tls_def.o section .tdata mismatches non-TLS reference in ",
-                "plain_ref.o",
-            ],
+            ["x: TLS definition in ", "tls_def.o section .tdata mismatches non-TLS reference in ", "plain_ref.o"],
         ),
         (
             vec![&tls_ref, &object_library],
-            [
-                "x: TLS reference in ",
-                "tls_ref.o mismatches non-TLS definition in ",
-                "libobject.so",
-            ],
+            ["x: TLS reference in ", "tls_ref.o mismatches non-TLS definition in ", "libobject.so"],
         ),
         (
             vec![&start, &plain_ref, &tls_library],
-            [
-                "x: TLS definition in ",
-                "libtls.so mismatches non-TLS reference in ",
-                "plain_ref.o",
-            ],
+            ["x: TLS definition in ", "libtls.so mismatches non-TLS reference in ", "plain_ref.o"],
         ),
     ] {
         let output = link(&inputs, &["-pie"]);
@@ -643,10 +521,9 @@ fn tls_type_mismatches_are_refused() {
     }
     // References inside the defining object still use that declaration's
     // addressing model when another object overrides its weak definition.
-    for (weak, strong, expected) in [
-        (&weak_tls_def, &object_def, "weak_tls_def.o"),
-        (&weak_object_def, &tls_def, "weak_object_def.o"),
-    ] {
+    for (weak, strong, expected) in
+        [(&weak_tls_def, &object_def, "weak_tls_def.o"), (&weak_object_def, &tls_def, "weak_object_def.o")]
+    {
         for inputs in [vec![&start, weak, strong], vec![&start, strong, weak]] {
             let output = link(&inputs, &["-pie"]);
             let stderr = String::from_utf8_lossy(&output.stderr);
@@ -667,27 +544,12 @@ fn tls_rewrites_validate_the_paired_resolver_relocation() {
     }
     let mut t = TestDir::new();
     for (model, sequence) in [
-        (
-            "gd",
-            ".byte 0x66\nleaq x@tlsgd(%rip), %rdi\n.byte 0x66,0x66,0x48\ncall wrong\n",
-        ),
+        ("gd", ".byte 0x66\nleaq x@tlsgd(%rip), %rdi\n.byte 0x66,0x66,0x48\ncall wrong\n"),
         ("ld", "leaq x@tlsld(%rip), %rdi\ncall wrong\n"),
-        (
-            "gd_indirect",
-            ".byte 0x66\nleaq x@tlsgd(%rip), %rdi\n.byte 0x66,0x48\ncall *wrong@GOTPCREL(%rip)\n",
-        ),
-        (
-            "ld_indirect",
-            "leaq x@tlsld(%rip), %rdi\ncall *wrong@GOTPCREL(%rip)\n",
-        ),
-        (
-            "large",
-            "leaq x@tlsgd(%rip), %rdi\nmovabs $wrong@PLTOFF, %rax\nadd %rbx, %rax\ncall *%rax\n",
-        ),
-        (
-            "ld_large",
-            "leaq x@tlsld(%rip), %rdi\nmovabs $wrong@PLTOFF, %rax\nadd %rbx, %rax\ncall *%rax\n",
-        ),
+        ("gd_indirect", ".byte 0x66\nleaq x@tlsgd(%rip), %rdi\n.byte 0x66,0x48\ncall *wrong@GOTPCREL(%rip)\n"),
+        ("ld_indirect", "leaq x@tlsld(%rip), %rdi\ncall *wrong@GOTPCREL(%rip)\n"),
+        ("large", "leaq x@tlsgd(%rip), %rdi\nmovabs $wrong@PLTOFF, %rax\nadd %rbx, %rax\ncall *%rax\n"),
+        ("ld_large", "leaq x@tlsld(%rip), %rdi\nmovabs $wrong@PLTOFF, %rax\nadd %rbx, %rax\ncall *%rax\n"),
     ] {
         let object = t.obj(
             &format!("{model}.s"),
@@ -705,10 +567,7 @@ fn tls_rewrites_validate_the_paired_resolver_relocation() {
             .unwrap();
         let stderr = String::from_utf8_lossy(&out.stderr);
         assert_eq!(out.status.code(), Some(1), "{model}: {stderr}");
-        assert!(
-            stderr.contains("TLS") && stderr.contains("resolver relocation"),
-            "{model}: {stderr}"
-        );
+        assert!(stderr.contains("TLS") && stderr.contains("resolver relocation"), "{model}: {stderr}");
         // The corresponding resolver call must still relax without a
         // __tls_get_addr definition, including indirect and large forms.
         let valid = t.obj(
@@ -721,10 +580,7 @@ fn tls_rewrites_validate_the_paired_resolver_relocation() {
             &[],
         );
         output_ok(
-            Command::new(bald_executable())
-                .args(["--no-fork", "-static", "-o"])
-                .arg(t.path("valid"))
-                .arg(valid),
+            Command::new(bald_executable()).args(["--no-fork", "-static", "-o"]).arg(t.path("valid")).arg(valid),
             &format!("{model} valid resolver"),
         );
     }

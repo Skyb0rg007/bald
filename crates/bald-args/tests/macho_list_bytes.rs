@@ -7,12 +7,7 @@ fn lists_preserve_bytes_and_hash_exact_snapshots() {
     let path = directory.join("names");
     let original = b" \t_foo\xc2\xa0 \t#comment\r\n\xff_bar\n\n#empty\n";
     let expected = [b"_foo\xc2\xa0".to_vec(), b"\xff_bar".to_vec()];
-    for option in [
-        "-exported_symbols_list",
-        "-unexported_symbols_list",
-        "-reexported_symbols_list",
-        "-order_file",
-    ] {
+    for option in ["-exported_symbols_list", "-unexported_symbols_list", "-reexported_symbols_list", "-order_file"] {
         std::fs::write(&path, original).unwrap();
         let parse = || {
             let ControlFlow::Continue(args) =

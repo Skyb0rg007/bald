@@ -2,12 +2,12 @@
 
 use bald_test_support_base::elf_core::output_ok;
 use bald_test_support_macho::image::{
-    LC_DYLD_CHAINED_FIXUPS, MachoSection, le32, le64, load_commands, macho_sections,
-    read_at_vmaddr, section, segments, symbol_table,
+    LC_DYLD_CHAINED_FIXUPS, MachoSection, le32, le64, load_commands, macho_sections, read_at_vmaddr, section, segments,
+    symbol_table,
 };
 use bald_test_support_macho::macho::{
-    ARM64, Md, Sdk, assert_success, can_execute_macho, exit_code, have_arm64_clang, have_tools,
-    ld64, native_sdk, nm, nm_has, objdump, objdump_d, run, sym_addr,
+    ARM64, Md, Sdk, assert_success, can_execute_macho, exit_code, have_arm64_clang, have_tools, ld64, native_sdk, nm,
+    nm_has, objdump, objdump_d, run, sym_addr,
 };
 use std::{path::PathBuf, process::Command};
 
@@ -104,10 +104,7 @@ fn arm64_simd_pageoff12_immediate_is_scaled() {
             checked += 1;
         }
     }
-    assert_eq!(
-        checked, 1,
-        "expected exactly one 128-bit vector load, found {checked}"
-    );
+    assert_eq!(checked, 1, "expected exactly one 128-bit vector load, found {checked}");
 
     let st = run(&exe).status;
     assert!(st.code().is_some(), "binary did not exit normally: {st:?}");
@@ -200,12 +197,7 @@ fn subtractor_pairs_with_section_based_ends() {
             i64::from(le32(&d, at + 20) as i32),
         ];
         let lfrom = (from - 12) as i64;
-        let want = [
-            to as i64 - lfrom,
-            to as i64 - lfrom,
-            to as i64 - from as i64,
-            to as i64 - from as i64,
-        ];
+        let want = [to as i64 - lfrom, to as i64 - lfrom, to as i64 - from as i64, to as i64 - from as i64];
         assert_eq!(got, want, "{target}: differences to Lto at {to:#x}");
     }
 }
@@ -243,29 +235,19 @@ fn same_named_locals_get_their_own_slots() {
     };
     let objects = [got(1), got(2), tlv(1), tlv(2)];
     let objects: Vec<&std::path::Path> = objects.iter().map(|o| o.as_path()).collect();
-    let dylib = t.link_to_ok(
-        "libslots.dylib",
-        &objects,
-        &["-dylib", "-undefined", "dynamic_lookup"],
-    );
+    let dylib = t.link_to_ok("libslots.dylib", &objects, &["-dylib", "-undefined", "dynamic_lookup"]);
     let d = std::fs::read(&dylib).unwrap();
     let symbols = symbol_table(&d);
     for (slots, name) in [("__got", "_x"), ("__thread_ptrs", "_counter")] {
         let section = section(&d, slots).unwrap_or_else(|| panic!("no {slots}"));
-        let held: Vec<u64> = (0..section.size as usize / 8)
-            .map(|index| le64(&d, section.file_offset as usize + index * 8))
-            .collect();
-        let mut defined: Vec<u64> = (symbols.iter())
-            .filter(|symbol| symbol.name == name)
-            .map(|symbol| symbol.n_value)
-            .collect();
+        let held: Vec<u64> =
+            (0..section.size as usize / 8).map(|index| le64(&d, section.file_offset as usize + index * 8)).collect();
+        let mut defined: Vec<u64> =
+            (symbols.iter()).filter(|symbol| symbol.name == name).map(|symbol| symbol.n_value).collect();
         defined.sort_unstable();
         let mut held_sorted = held.clone();
         held_sorted.sort_unstable();
-        assert_eq!(
-            held_sorted, defined,
-            "{slots} holds {held:x?}, but the two {name} are at {defined:x?}"
-        );
+        assert_eq!(held_sorted, defined, "{slots} holds {held:x?}, but the two {name} are at {defined:x?}");
     }
 }
 
@@ -295,25 +277,15 @@ fn absolute_symbols_resolve_and_export() {
     let p = sym_addr(&dylib, "_p");
     let data = section(&d, "__data").expect("no __data");
     let at = data.file_offset as usize + (p - data.address) as usize;
-    assert_eq!(
-        le64(&d, at),
-        0x1234,
-        "a pointer to _abs does not hold its value"
-    );
+    assert_eq!(le64(&d, at), 0x1234, "a pointer to _abs does not hold its value");
     let rebases = objdump(&["--macho", "--rebase"], &dylib);
     assert!(
         rebases.contains(&format!("{:#010x}", p + 8)) && !rebases.contains(&format!("{p:#010x}")),
         "the pointer to _f must be rebased and the one to _abs not:\n{rebases}"
     );
     let exports = objdump(&["--macho", "--exports-trie"], &dylib);
-    assert!(
-        exports.contains("0x00001234  _abs [absolute]"),
-        "_abs is not exported as absolute:\n{exports}"
-    );
-    assert!(
-        nm(&dylib).contains("0000000000001234 A _abs"),
-        "_abs is not in the symbol table as absolute"
-    );
+    assert!(exports.contains("0x00001234  _abs [absolute]"), "_abs is not exported as absolute:\n{exports}");
+    assert!(nm(&dylib).contains("0000000000001234 A _abs"), "_abs is not in the symbol table as absolute");
 }
 
 /// An `-alias` of an absolute symbol is exported and listed absolute too,
@@ -334,24 +306,10 @@ fn aliases_export_what_their_targets_do() {
          .section __LD,__unplaced\n.globl _x\n_x: .quad 0\n\
          .globl _abs\n_abs = 0x1234\n",
     );
-    let dylib = t.link_to_ok(
-        "libalias.dylib",
-        &[&o],
-        &[
-            "-dylib",
-            "-alias",
-            "_abs",
-            "_abs_alias",
-            "-alias",
-            "_x",
-            "_y",
-        ],
-    );
+    let dylib =
+        t.link_to_ok("libalias.dylib", &[&o], &["-dylib", "-alias", "_abs", "_abs_alias", "-alias", "_x", "_y"]);
     let exports = objdump(&["--macho", "--exports-trie"], &dylib);
-    assert!(
-        exports.contains("0x00001234  _abs_alias [absolute]"),
-        "the alias of _abs is not absolute:\n{exports}"
-    );
+    assert!(exports.contains("0x00001234  _abs_alias [absolute]"), "the alias of _abs is not absolute:\n{exports}");
     assert!(
         !exports.contains("_x") && !exports.contains("_y"),
         "an unplaced symbol or its alias is exported:\n{exports}"
@@ -384,39 +342,17 @@ fn pointers_dyld_cannot_fix_up_are_errors() {
                      .globl _f\n_f: ret\n{body}\n.subsections_via_symbols\n"
                 ),
             );
-            let (dylib, output) = t.link_to(
-                &format!("lib{name}.dylib"),
-                &[&o],
-                &["-dylib", "-undefined", "dynamic_lookup"],
-            );
-            (
-                dylib,
-                output.status.success(),
-                String::from_utf8_lossy(&output.stderr).into_owned(),
-            )
+            let (dylib, output) =
+                t.link_to(&format!("lib{name}.dylib"), &[&o], &["-dylib", "-undefined", "dynamic_lookup"]);
+            (dylib, output.status.success(), String::from_utf8_lossy(&output.stderr).into_owned())
         };
         for (name, body, error) in [
-            (
-                "narrow",
-                ".section __DATA,__data\n.long _f",
-                "32-bit pointer",
-            ),
-            (
-                "import",
-                ".section __DATA,__data\n.long _imported",
-                "32-bit pointer",
-            ),
-            (
-                "text",
-                ".section __TEXT,__const\n.quad _f",
-                "text relocation",
-            ),
+            ("narrow", ".section __DATA,__data\n.long _f", "32-bit pointer"),
+            ("import", ".section __DATA,__data\n.long _imported", "32-bit pointer"),
+            ("text", ".section __TEXT,__const\n.quad _f", "text relocation"),
         ] {
             let (_, linked, stderr) = link(name, body);
-            assert!(
-                !linked && stderr.contains(error),
-                "{target}: {name} linked or failed otherwise:\n{stderr}"
-            );
+            assert!(!linked && stderr.contains(error), "{target}: {name} linked or failed otherwise:\n{stderr}");
         }
         let (dylib, linked, stderr) = link(
             "differences",
@@ -463,27 +399,16 @@ fn got_slot_for_a_local_symbol_is_filled() {
 
     let d = std::fs::read(&exe).unwrap();
     let mut checked = 0;
-    for got in macho_sections(&d)
-        .1
-        .iter()
-        .filter(|s| s.name.starts_with("__got"))
-    {
+    for got in macho_sections(&d).1.iter().filter(|s| s.name.starts_with("__got")) {
         let fo = got.file_offset as usize;
         for i in 0..got.size as usize / 8 {
             assert_ne!(le64(&d, fo + i * 8), 0, "__got slot {i} left at zero");
             checked += 1;
         }
     }
-    assert!(
-        checked > 0,
-        "no __got section; the test is not exercising anything"
-    );
+    assert!(checked > 0, "no __got section; the test is not exercising anything");
 
-    assert_eq!(
-        exit_code(&exe),
-        Some(77),
-        "expected the local's value through the GOT"
-    );
+    assert_eq!(exit_code(&exe), Some(77), "expected the local's value through the GOT");
 }
 
 /// Every chained fixup sits in a writable segment, at a site inside a
@@ -506,16 +431,10 @@ fn chained_fixups_stay_in_writable_segments_and_point_somewhere_real() {
                 _rw_ptr: .quad _main\n";
     // A pointer in __TEXT,__const needs a rebase dyld cannot apply there:
     // bald refuses it as a text relocation, as ld64 does.
-    let o = t.cc(
-        "ro.S",
-        &format!("{text}.section __TEXT,__const\n.p2align 3\n_ro_ptr: .quad _main\n"),
-    );
+    let o = t.cc("ro.S", &format!("{text}.section __TEXT,__const\n.p2align 3\n_ro_ptr: .quad _main\n"));
     let (_, refused) = t.link(&[&o], &sdk.with(&["-fixup_chains"]));
     let stderr = String::from_utf8_lossy(&refused.stderr);
-    assert!(
-        !refused.status.success() && stderr.contains("(a text relocation)"),
-        "{stderr}"
-    );
+    assert!(!refused.status.success() && stderr.contains("(a text relocation)"), "{stderr}");
     let o = t.cc("p.S", text);
     // Chained fixups explicitly: the default deployment target predates them.
     let exe = t.link_ok(&[&o], &sdk.with(&["-fixup_chains"]));
@@ -523,41 +442,19 @@ fn chained_fixups_stay_in_writable_segments_and_point_somewhere_real() {
 
     let segs = segments(&d);
     let sects: Vec<&MachoSection> = segs.iter().flat_map(|s| &s.sections).collect();
-    let chained = load_commands(&d)
-        .into_iter()
-        .rfind(|c| c.cmd == LC_DYLD_CHAINED_FIXUPS);
-    let (cf_off, cf_size) = chained.map_or((0, 0), |c| {
-        (
-            le32(&d, c.offset + 8) as usize,
-            le32(&d, c.offset + 12) as usize,
-        )
-    });
-    assert!(
-        cf_size > 0,
-        "no LC_DYLD_CHAINED_FIXUPS; the test is not exercising anything"
-    );
+    let chained = load_commands(&d).into_iter().rfind(|c| c.cmd == LC_DYLD_CHAINED_FIXUPS);
+    let (cf_off, cf_size) =
+        chained.map_or((0, 0), |c| (le32(&d, c.offset + 8) as usize, le32(&d, c.offset + 12) as usize));
+    assert!(cf_size > 0, "no LC_DYLD_CHAINED_FIXUPS; the test is not exercising anything");
     let image_end = segs.iter().map(|s| s.vmaddr + s.vmsize).max().unwrap();
-    let base = segs
-        .iter()
-        .map(|s| s.vmaddr)
-        .filter(|&a| a != 0)
-        .min()
-        .unwrap_or(0);
-    let in_sec = |a: u64| {
-        sects
-            .iter()
-            .any(|s| a >= s.address && a < s.address + s.size)
-    };
+    let base = segs.iter().map(|s| s.vmaddr).filter(|&a| a != 0).min().unwrap_or(0);
+    let in_sec = |a: u64| sects.iter().any(|s| a >= s.address && a < s.address + s.size);
 
     let b = &d[cf_off..cf_off + cf_size];
     let le16 = |o: usize| u16::from_le_bytes(b[o..o + 2].try_into().unwrap());
     let starts_off = le32(b, 4) as usize;
     let seg_count = le32(b, starts_off) as usize;
-    assert!(
-        seg_count <= segs.len(),
-        "fixup table names {seg_count} segments but the image has only {}",
-        segs.len()
-    );
+    assert!(seg_count <= segs.len(), "fixup table names {seg_count} segments but the image has only {}", segs.len());
     let mut sites = 0;
     for (i, seg) in segs.iter().take(seg_count).enumerate() {
         let so = le32(b, starts_off + 4 + i * 4) as usize;
@@ -574,26 +471,16 @@ fn chained_fixups_stay_in_writable_segments_and_point_somewhere_real() {
                 continue;
             }
             let writable = seg.initprot & 0x2 != 0; // VM_PROT_WRITE
-            assert!(
-                writable,
-                "{} has chained fixups but is not writable — dyld cannot slide it",
-                seg.name
-            );
+            assert!(writable, "{} has chained fixups but is not writable — dyld cannot slide it", seg.name);
             let page_base = seg_off + pg as u64 * page_size;
             let mut cur = page_base + start as u64;
             for _ in 0..100_000 {
                 let file_at = (seg.fileoff + (cur - seg_off)) as usize;
-                assert!(
-                    file_at + 8 <= d.len(),
-                    "chain entry at {cur:#x} is past EOF"
-                );
+                assert!(file_at + 8 <= d.len(), "chain entry at {cur:#x} is past EOF");
                 let raw = le64(&d, file_at);
                 sites += 1;
                 let site = seg.vmaddr + (cur - seg_off);
-                assert!(
-                    in_sec(site),
-                    "fixup site {site:#x} is in no section — nothing there needs fixing"
-                );
+                assert!(in_sec(site), "fixup site {site:#x} is in no section — nothing there needs fixing");
                 if raw >> 63 == 0 {
                     // Rebase: the 36-bit target is an image offset.
                     let target = base + (raw & 0xF_FFFF_FFFF);
@@ -629,25 +516,12 @@ fn weak_definition_yields_to_strong_in_either_order() {
         return;
     }
     let t = Md::new();
-    let weak = t.cc(
-        "wk.c",
-        "__attribute__((weak)) int contested(int x){ return x + 139; }",
-    );
+    let weak = t.cc("wk.c", "__attribute__((weak)) int contested(int x){ return x + 139; }");
     let strong = t.cc("st.c", "int contested(int x){ return x * 6; }");
-    let user = t.cc(
-        "us.c",
-        "int contested(int); int _start(void){ return contested(3); }",
-    );
+    let user = t.cc("us.c", "int contested(int); int _start(void){ return contested(3); }");
 
-    for (label, objs) in [
-        ("weak_first", [&weak, &strong, &user]),
-        ("strong_first", [&strong, &weak, &user]),
-    ] {
-        let exe = t.link_to_ok(
-            &format!("{label}.out"),
-            &objs.map(PathBuf::as_path),
-            &["-static", "-e", "__start"],
-        );
+    for (label, objs) in [("weak_first", [&weak, &strong, &user]), ("strong_first", [&strong, &weak, &user])] {
+        let exe = t.link_to_ok(&format!("{label}.out"), &objs.map(PathBuf::as_path), &["-static", "-e", "__start"]);
         // Both bodies stay in __text; what matters is which one the symbol
         // names. The weak body adds 139 (#0x8b).
         let syms = nm(&exe);
@@ -655,29 +529,19 @@ fn weak_definition_yields_to_strong_in_either_order() {
             .lines()
             .find(|l| l.trim_end().ends_with(" _contested"))
             .unwrap_or_else(|| panic!("{label}: no _contested in the symbol table:\n{syms}"));
-        let addr = line
-            .split_whitespace()
-            .next()
-            .unwrap()
-            .trim_start_matches('0');
+        let addr = line.split_whitespace().next().unwrap().trim_start_matches('0');
         let d = objdump_d(&exe);
         let at = d
             .lines()
             .find(|l| l.trim_start().starts_with(&format!("{addr}:")))
             .unwrap_or_else(|| panic!("{label}: no code at _contested ({addr}):\n{d}"));
-        assert!(
-            !at.contains("#0x8b"),
-            "{label}: _contested resolved to the WEAK body: {at}"
-        );
+        assert!(!at.contains("#0x8b"), "{label}: _contested resolved to the WEAK body: {at}");
     }
 
     // Two strong definitions must still be an error.
     let strong2 = t.cc("st2.c", "int contested(int x){ return x * 7; }");
     let (_, out) = t.link_to("dup.out", &[&strong, &strong2, &user], &[]);
-    assert!(
-        !out.status.success(),
-        "two strong definitions of the same symbol must be a duplicate-symbol error"
-    );
+    assert!(!out.status.success(), "two strong definitions of the same symbol must be a duplicate-symbol error");
 }
 
 /// A universal archive is unwrapped to THIS target's slice. Built with
@@ -688,41 +552,22 @@ fn universal_archive_input_resolves_through_the_targets_slice() {
         eprintln!("skipping: arm64 cross toolchain unavailable");
         return;
     }
-    if !Command::new("lipo")
-        .arg("-info")
-        .output()
-        .is_ok_and(|o| o.status.code().is_some())
-    {
+    if !Command::new("lipo").arg("-info").output().is_ok_and(|o| o.status.code().is_some()) {
         eprintln!("skipping: lipo unavailable — universal inputs NOT tested");
         return;
     }
     let t = Md::new();
     // Different return values per slice, so the exit code says which ran.
     let mk_a = |target: &str, tag: &str, ret: i32| -> PathBuf {
-        let o = t.cc_for(
-            target,
-            &format!("h_{tag}.c"),
-            &format!("int helper(void){{ return {ret}; }}"),
-        );
+        let o = t.cc_for(target, &format!("h_{tag}.c"), &format!("int helper(void){{ return {ret}; }}"));
         t.archive(&format!("libh_{tag}.a"), &[&o])
     };
     let intel = mk_a("x86_64-apple-macos11", "intel", 9);
     let apple = mk_a(ARM64, "apple", 40);
     let universal = t.path("libh.a");
-    output_ok(
-        Command::new("lipo")
-            .arg("-create")
-            .arg(&intel)
-            .arg(&apple)
-            .arg("-output")
-            .arg(&universal),
-        "lipo",
-    );
+    output_ok(Command::new("lipo").arg("-create").arg(&intel).arg(&apple).arg("-output").arg(&universal), "lipo");
 
-    let main_o = t.cc(
-        "umain.c",
-        "int helper(void); int main(void){ return helper() + 2; }",
-    );
+    let main_o = t.cc("umain.c", "int helper(void); int main(void){ return helper() + 2; }");
 
     if can_execute_macho() {
         let Some(sdk) = Sdk::probe() else {
@@ -731,19 +576,11 @@ fn universal_archive_input_resolves_through_the_targets_slice() {
         };
         let exe = t.link_ok(&[&main_o, &universal], &sdk.libs());
         // 42 is the arm64 member; 11 would be the x86_64 one.
-        assert_eq!(
-            exit_code(&exe),
-            Some(42),
-            "the wrong universal slice was linked in"
-        );
+        assert_eq!(exit_code(&exe), Some(42), "the wrong universal slice was linked in");
     } else {
         // No loader to ask, but the link must succeed and _helper resolve.
         let exe = t.link_ok(&[&main_o, &universal], &[]);
-        assert!(
-            nm_has(&exe, " _helper"),
-            "_helper was not pulled out of the universal archive:\n{}",
-            nm(&exe)
-        );
+        assert!(nm_has(&exe, " _helper"), "_helper was not pulled out of the universal archive:\n{}", nm(&exe));
     }
 }
 
@@ -754,23 +591,12 @@ fn universal_archive_input_resolves_through_the_targets_slice() {
 /// resolves it to `_arr - 16`; read as unsigned it lands 16 MiB past `_arr`.
 #[test]
 fn negative_arm64_addend_is_sign_extended() {
-    let object = concat!(
-        env!("CARGO_MANIFEST_DIR"),
-        "/tests/fixtures/macho-arm64-negative-addend.o"
-    );
+    let object = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fixtures/macho-arm64-negative-addend.o");
     let dir = tempfile::tempdir().unwrap();
     let out = dir.path().join("negative.dylib");
     output_ok(
         Command::new(env!("CARGO_BIN_EXE_bald"))
-            .args([
-                "--no-fork",
-                "-arch",
-                "arm64",
-                "-platform_version",
-                "macos",
-                "11.0",
-                "11.0",
-            ])
+            .args(["--no-fork", "-arch", "arm64", "-platform_version", "macos", "11.0", "11.0"])
             .args(["-dylib", "-o"])
             .arg(&out)
             .arg(object)
@@ -780,11 +606,7 @@ fn negative_arm64_addend_is_sign_extended() {
     let image = std::fs::read(&out).unwrap();
     let symbols = symbol_table(&image);
     let address = |name: &str| {
-        symbols
-            .iter()
-            .find(|symbol| symbol.name == name)
-            .unwrap_or_else(|| panic!("{name} missing"))
-            .n_value
+        symbols.iter().find(|symbol| symbol.name == name).unwrap_or_else(|| panic!("{name} missing")).n_value
     };
     let (f, arr) = (address("_f"), address("_arr"));
     let code = read_at_vmaddr(&image, f, 8).unwrap();
@@ -823,16 +645,7 @@ fn section_boundary_symbols_resolve_and_create_missing_sections() {
     let out = t.link_to_ok(
         "bounds.dylib",
         &[&object],
-        &[
-            "--no-fork",
-            "-arch",
-            "arm64",
-            "-platform_version",
-            "macos",
-            "11.0",
-            "11.0",
-            "-dylib",
-        ],
+        &["--no-fork", "-arch", "arm64", "-platform_version", "macos", "11.0", "11.0", "-dylib"],
     );
     let out_lookup = t.link_to_ok(
         "bounds-lookup.dylib",
@@ -859,29 +672,17 @@ fn section_boundary_symbols_resolve_and_create_missing_sections() {
         };
         let (data_start, data_end) = bounds("__data");
         let (mine_start, mine_end) = bounds("__mine");
-        assert_eq!(
-            (data_end - data_start, mine_start),
-            (16, mine_end),
-            "__mine is empty"
-        );
-        let f = symbol_table(&image)
-            .into_iter()
-            .find(|s| s.name == "_f")
-            .unwrap()
-            .n_value;
+        assert_eq!((data_end - data_start, mine_start), (16, mine_end), "__mine is empty");
+        let f = symbol_table(&image).into_iter().find(|s| s.name == "_f").unwrap().n_value;
         let code = read_at_vmaddr(&image, f, 24).unwrap();
         let word = |i: usize| u32::from_le_bytes(code[i * 4..i * 4 + 4].try_into().unwrap());
         let target = |pair: usize| {
             let (adrp, add) = (word(pair * 2), word(pair * 2 + 1));
             let pages = (((adrp >> 5) & 0x7ffff) << 2 | (adrp >> 29) & 3) as i64;
-            let page =
-                ((f + pair as u64 * 8) & !0xfff).wrapping_add_signed((pages << 43 >> 43) << 12);
+            let page = ((f + pair as u64 * 8) & !0xfff).wrapping_add_signed((pages << 43 >> 43) << 12);
             page + u64::from((add >> 10) & 0xfff)
         };
-        assert_eq!(
-            [target(0), target(1), target(2)],
-            [data_start, data_end, mine_end]
-        );
+        assert_eq!([target(0), target(1), target(2)], [data_start, data_end, mine_end]);
     }
 }
 
@@ -895,10 +696,7 @@ fn commons_join_an_input_common_section() {
         return;
     }
     let t = Md::new();
-    let given = t.cc(
-        "given.s",
-        ".zerofill __DATA,__common,_given,24,4\n.globl _given\n",
-    );
+    let given = t.cc("given.s", ".zerofill __DATA,__common,_given,24,4\n.globl _given\n");
     let tentative = t.cc_with(
         "tentative.c",
         "int tentative_a; long tentative_b[3];\nint touch(void) { return tentative_a + (int)tentative_b[2]; }\n",
@@ -907,34 +705,16 @@ fn commons_join_an_input_common_section() {
     let out = t.link_to_ok(
         "commons.dylib",
         &[&given, &tentative],
-        &[
-            "--no-fork",
-            "-arch",
-            "arm64",
-            "-platform_version",
-            "macos",
-            "11.0",
-            "11.0",
-            "-dylib",
-        ],
+        &["--no-fork", "-arch", "arm64", "-platform_version", "macos", "11.0", "11.0", "-dylib"],
     );
     let image = std::fs::read(out).unwrap();
-    let commons: Vec<_> = macho_sections(&image)
-        .1
-        .into_iter()
-        .filter(|s| s.name == "__common")
-        .collect();
+    let commons: Vec<_> = macho_sections(&image).1.into_iter().filter(|s| s.name == "__common").collect();
     assert_eq!(commons.len(), 1, "one __common section");
     let (start, end) = (commons[0].address, commons[0].address + commons[0].size);
-    for symbol in symbol_table(&image)
-        .iter()
-        .filter(|s| ["_given", "_tentative_a", "_tentative_b"].contains(&s.name.as_str()))
+    for symbol in
+        symbol_table(&image).iter().filter(|s| ["_given", "_tentative_a", "_tentative_b"].contains(&s.name.as_str()))
     {
-        assert!(
-            (start..end).contains(&symbol.n_value),
-            "{} outside __common",
-            symbol.name
-        );
+        assert!((start..end).contains(&symbol.n_value), "{} outside __common", symbol.name);
     }
     assert!(end - start >= 24 + 4 + 24, "__common holds all three");
 }
@@ -962,14 +742,7 @@ fn segment_boundary_symbols_resolve_and_create_missing_segments() {
     let link = |linker: &str, name: &str| {
         let out = t.path(name);
         let status = Command::new(linker)
-            .args([
-                "-arch",
-                "arm64",
-                "-platform_version",
-                "macos",
-                "11.0",
-                "11.0",
-            ])
+            .args(["-arch", "arm64", "-platform_version", "macos", "11.0", "11.0"])
             .args(["-dylib", "-no_fixup_chains", "-o"])
             .arg(&out)
             .arg(&object)
@@ -986,55 +759,24 @@ fn segment_boundary_symbols_resolve_and_create_missing_segments() {
         };
         let foo = segments.iter().find(|s| s.name == "__FOO").unwrap();
         assert!(foo.sections.is_empty() && foo.vmsize == 0, "{foo:?}");
-        let bounds = symbol_table(image)
-            .into_iter()
-            .find(|s| s.name == "_bounds")
-            .unwrap()
-            .n_value;
+        let bounds = symbol_table(image).into_iter().find(|s| s.name == "_bounds").unwrap().n_value;
         let words = read_at_vmaddr(image, bounds, 48).unwrap();
-        let words: Vec<u64> = (words.chunks(8))
-            .map(|w| u64::from_le_bytes(w.try_into().unwrap()))
-            .collect();
-        assert_eq!(
-            words,
-            [span("__TEXT"), span("__DATA"), span("__FOO")].concat()
-        );
+        let words: Vec<u64> = (words.chunks(8)).map(|w| u64::from_le_bytes(w.try_into().unwrap())).collect();
+        assert_eq!(words, [span("__TEXT"), span("__DATA"), span("__FOO")].concat());
         assert_eq!(span("__TEXT")[0], 0, "__TEXT's bounds include the header");
         segments.iter().map(|s| s.name.clone()).collect::<Vec<_>>()
     };
-    let ours = check(&link(
-        bald_test_support_base::bald_executable().to_str().unwrap(),
-        "b.dylib",
-    ));
-    assert_eq!(
-        ours,
-        check(&link(ld64().to_str().unwrap(), "l.dylib")),
-        "segment order"
-    );
+    let ours = check(&link(bald_test_support_base::bald_executable().to_str().unwrap(), "b.dylib"));
+    assert_eq!(ours, check(&link(ld64().to_str().unwrap(), "l.dylib")), "segment order");
     // __LINKEDIT's bounds are not known until it is written.
-    let linkedit = t.cc(
-        "linkedit.s",
-        ".data\n.globl _l\n_l: .quad segment$end$__LINKEDIT\n",
-    );
+    let linkedit = t.cc("linkedit.s", ".data\n.globl _l\n_l: .quad segment$end$__LINKEDIT\n");
     let (_, out) = t.link_to(
         "linkedit.dylib",
         &[&linkedit],
-        &[
-            "--no-fork",
-            "-arch",
-            "arm64",
-            "-platform_version",
-            "macos",
-            "11.0",
-            "11.0",
-            "-dylib",
-        ],
+        &["--no-fork", "-arch", "arm64", "-platform_version", "macos", "11.0", "11.0", "-dylib"],
     );
     let stderr = String::from_utf8_lossy(&out.stderr);
-    assert!(
-        !out.status.success() && stderr.contains("segment$end$__LINKEDIT is not supported by bald"),
-        "{stderr}"
-    );
+    assert!(!out.status.success() && stderr.contains("segment$end$__LINKEDIT is not supported by bald"), "{stderr}");
 }
 
 /// The header symbol is named for the image kind: a bundle defines
@@ -1046,47 +788,16 @@ fn bundle_defines_its_own_header_symbol() {
         return;
     }
     let t = Md::new();
-    let base = [
-        "--no-fork",
-        "-arch",
-        "arm64",
-        "-platform_version",
-        "macos",
-        "11.0",
-        "11.0",
-    ];
-    let bundle_ref = t.cc(
-        "bundle.c",
-        "extern char _mh_bundle_header; char *h(void) { return &_mh_bundle_header; }",
-    );
-    let out = t.link_to_ok(
-        "a.bundle",
-        &[&bundle_ref],
-        &[&base[..], &["-bundle"]].concat(),
-    );
+    let base = ["--no-fork", "-arch", "arm64", "-platform_version", "macos", "11.0", "11.0"];
+    let bundle_ref = t.cc("bundle.c", "extern char _mh_bundle_header; char *h(void) { return &_mh_bundle_header; }");
+    let out = t.link_to_ok("a.bundle", &[&bundle_ref], &[&base[..], &["-bundle"]].concat());
     let image = std::fs::read(out).unwrap();
-    let header = symbol_table(&image)
-        .into_iter()
-        .find(|s| s.name.starts_with("__mh_"))
-        .unwrap();
-    assert_eq!(
-        (header.name.as_str(), header.n_value),
-        ("__mh_bundle_header", 0)
-    );
-    let execute_ref = t.cc(
-        "exec.c",
-        "extern char _mh_execute_header; char *h(void) { return &_mh_execute_header; }",
-    );
-    let (_, out) = t.link_to(
-        "b.bundle",
-        &[&execute_ref],
-        &[&base[..], &["-bundle"]].concat(),
-    );
+    let header = symbol_table(&image).into_iter().find(|s| s.name.starts_with("__mh_")).unwrap();
+    assert_eq!((header.name.as_str(), header.n_value), ("__mh_bundle_header", 0));
+    let execute_ref = t.cc("exec.c", "extern char _mh_execute_header; char *h(void) { return &_mh_execute_header; }");
+    let (_, out) = t.link_to("b.bundle", &[&execute_ref], &[&base[..], &["-bundle"]].concat());
     let stderr = String::from_utf8_lossy(&out.stderr);
-    assert!(
-        !out.status.success() && stderr.contains("undefined symbol __mh_execute_header"),
-        "{stderr}"
-    );
+    assert!(!out.status.success() && stderr.contains("undefined symbol __mh_execute_header"), "{stderr}");
 }
 
 /// A dylib's exported weak definitions are bound by name (weakly, so dyld
@@ -1113,23 +824,12 @@ fn weak_definition_slots_name_their_symbol() {
     let out = t.link_to_ok(
         "weak.dylib",
         &[&a, &b],
-        &[
-            "--no-fork",
-            "-arch",
-            "arm64",
-            "-platform_version",
-            "macos",
-            "11.0",
-            "11.0",
-            "-dylib",
-        ],
+        &["--no-fork", "-arch", "arm64", "-platform_version", "macos", "11.0", "11.0", "-dylib"],
     );
     let table = objdump(&["--macho", "--indirect-symbols"], &out);
     for name in ["_weak_value", "_shared_weak"] {
         assert!(
-            table
-                .lines()
-                .any(|line| line.trim_end().ends_with(&format!(" {name}"))),
+            table.lines().any(|line| line.trim_end().ends_with(&format!(" {name}"))),
             "{name} has no named indirect entry:\n{table}"
         );
     }
@@ -1144,35 +844,11 @@ fn aliases_inherit_definition_attributes() {
     }
     for (target, arch) in [(ARM64, "arm64"), ("x86_64-apple-macos11", "x86_64")] {
         for (label, source, weak, tls, hidden) in [
-            (
-                "weak",
-                "__attribute__((weak)) int value = 42;",
-                true,
-                false,
-                false,
-            ),
+            ("weak", "__attribute__((weak)) int value = 42;", true, false, false),
             ("tls", "__thread int value = 42;", false, true, false),
-            (
-                "weak-tls",
-                "__thread __attribute__((weak)) int value = 42;",
-                true,
-                true,
-                false,
-            ),
-            (
-                "private",
-                "__attribute__((visibility(\"hidden\"))) int value = 42;",
-                false,
-                false,
-                true,
-            ),
-            (
-                "private-weak",
-                "__attribute__((visibility(\"hidden\"),weak)) int value = 42;",
-                true,
-                false,
-                true,
-            ),
+            ("weak-tls", "__thread __attribute__((weak)) int value = 42;", true, true, false),
+            ("private", "__attribute__((visibility(\"hidden\"))) int value = 42;", false, false, true),
+            ("private-weak", "__attribute__((visibility(\"hidden\"),weak)) int value = 42;", true, false, true),
         ] {
             let t = Md::new();
             let object = t.cc_for(target, "definition.c", source);
@@ -1198,22 +874,13 @@ fn aliases_inherit_definition_attributes() {
                 let symbols = bald_test_support_macho::macho::nm_with(&["-m"], &out);
                 for name in ["_value", "_alias", "_chain"] {
                     let exported = !hidden && (!selected || name == "_chain");
-                    let line = exports
-                        .lines()
-                        .find(|line| line.split_whitespace().any(|word| word == name));
-                    assert_eq!(
-                        line.is_some(),
-                        exported,
-                        "{arch}/{label}/{selected}: {exports}"
-                    );
+                    let line = exports.lines().find(|line| line.split_whitespace().any(|word| word == name));
+                    assert_eq!(line.is_some(), exported, "{arch}/{label}/{selected}: {exports}");
                     if let Some(line) = line {
                         assert_eq!(line.contains("weak_def"), weak, "{line}");
                         assert_eq!(line.contains("per-thread"), tls, "{line}");
                     }
-                    let symbol = symbols
-                        .lines()
-                        .find(|line| line.ends_with(&format!(" {name}")))
-                        .unwrap();
+                    let symbol = symbols.lines().find(|line| line.ends_with(&format!(" {name}"))).unwrap();
                     assert_eq!(symbol.contains(" weak "), weak && exported, "{symbol}");
                     assert_eq!(symbol.contains("non-external"), !exported, "{symbol}");
                 }
@@ -1224,27 +891,13 @@ fn aliases_inherit_definition_attributes() {
                     "MH_WEAK_DEFINES must include the alias-only export"
                 );
                 let table = symbol_table(&image);
-                let command = load_commands(&image)
-                    .into_iter()
-                    .find(|c| c.cmd == 0xb)
-                    .unwrap();
+                let command = load_commands(&image).into_iter().find(|c| c.cmd == 0xb).unwrap();
                 let locals = le32(&image, command.offset + 12) as usize;
                 let definitions = le32(&image, command.offset + 20) as usize;
                 assert!(table[..locals].iter().all(|symbol| symbol.n_type & 1 == 0));
-                assert!(
-                    table[locals..locals + definitions]
-                        .iter()
-                        .all(|symbol| symbol.n_type & 1 != 0)
-                );
+                assert!(table[locals..locals + definitions].iter().all(|symbol| symbol.n_type & 1 != 0));
                 let reference = t.path("reference.dylib");
-                output_ok(
-                    Command::new(ld64())
-                        .args(&flags)
-                        .arg(&object)
-                        .arg("-o")
-                        .arg(&reference),
-                    "ld64 aliases",
-                );
+                output_ok(Command::new(ld64()).args(&flags).arg(&object).arg("-o").arg(&reference), "ld64 aliases");
                 let expected = objdump(&["--macho", "--exports-trie"], &reference);
                 for name in ["_alias", "_chain"] {
                     let flags_for = |text: &str| {
@@ -1252,11 +905,7 @@ fn aliases_inherit_definition_attributes() {
                             .find(|line| line.split_whitespace().any(|word| word == name))
                             .map(|line| (line.contains("weak_def"), line.contains("per-thread")))
                     };
-                    assert_eq!(
-                        flags_for(&exports),
-                        flags_for(&expected),
-                        "{arch}/{label}: {expected}"
-                    );
+                    assert_eq!(flags_for(&exports), flags_for(&expected), "{arch}/{label}: {expected}");
                 }
             }
         }
@@ -1273,10 +922,7 @@ fn weak_alias_references_use_weak_binding() {
     for reverse in [false, true] {
         let t = Md::new();
         let definition = t.cc("weak.c", "__attribute__((weak)) int value = 42;");
-        let user = t.cc(
-            "user.c",
-            "extern int chain; int *address(void) { return &chain; }",
-        );
+        let user = t.cc("user.c", "extern int chain; int *address(void) { return &chain; }");
         let mut flags = vec![
             "-dylib",
             "-arch",
@@ -1300,18 +946,9 @@ fn weak_alias_references_use_weak_binding() {
             options.push(mode);
             let out = t.link_to_ok("weak-alias.dylib", &[&definition, &user], &options);
             let image = std::fs::read(&out).unwrap();
-            assert_ne!(
-                le32(&image, 24) & 0x10000,
-                0,
-                "MH_BINDS_TO_WEAK must include aliases"
-            );
+            assert_ne!(le32(&image, 24) & 0x10000, 0, "MH_BINDS_TO_WEAK must include aliases");
             let table = objdump(&["--macho", "--indirect-symbols"], &out);
-            assert!(
-                table
-                    .lines()
-                    .any(|line| line.trim_end().ends_with(" _chain")),
-                "{table}"
-            );
+            assert!(table.lines().any(|line| line.trim_end().ends_with(" _chain")), "{table}");
             if mode == "-no_fixup_chains" {
                 let binds = objdump(&["--macho", "--weak-bind"], &out);
                 assert!(binds.contains("_chain"), "{binds}");
@@ -1331,22 +968,11 @@ fn synthetic_definition_aliases_keep_their_exports() {
     let out = t.link_to_ok(
         "synthetic.dylib",
         &[&object],
-        &[
-            "-dylib",
-            "-alias",
-            "__mh_dylib_header",
-            "_header_alias",
-            "-alias",
-            "___dso_handle",
-            "_dso_alias",
-        ],
+        &["-dylib", "-alias", "__mh_dylib_header", "_header_alias", "-alias", "___dso_handle", "_dso_alias"],
     );
     let exports = objdump(&["--macho", "--exports-trie"], &out);
     for name in ["_header_alias", "_dso_alias"] {
-        assert!(
-            exports.contains(&format!("0x00000000  {name}")),
-            "{exports}"
-        );
+        assert!(exports.contains(&format!("0x00000000  {name}")), "{exports}");
     }
 }
 
@@ -1408,17 +1034,9 @@ fn authenticated_weak_pointers_coalesce_and_keep_their_signing_scheme() {
                 let image = std::fs::read(path).unwrap();
                 assert_ne!(le32(&image, 24) & 0x10000, 0, "MH_BINDS_TO_WEAK");
                 let symbols = symbol_table(&image);
-                let address = |name: &str| {
-                    symbols
-                        .iter()
-                        .find(|symbol| symbol.name == name)
-                        .unwrap()
-                        .n_value
-                };
-                let command = load_commands(&image)
-                    .into_iter()
-                    .find(|command| command.cmd == LC_DYLD_CHAINED_FIXUPS)
-                    .unwrap();
+                let address = |name: &str| symbols.iter().find(|symbol| symbol.name == name).unwrap().n_value;
+                let command =
+                    load_commands(&image).into_iter().find(|command| command.cmd == LC_DYLD_CHAINED_FIXUPS).unwrap();
                 let blob_at = le32(&image, command.offset + 8) as usize;
                 let blob = &image[blob_at..blob_at + le32(&image, command.offset + 12) as usize];
                 let record_size = match le32(blob, 20) {
@@ -1429,19 +1047,16 @@ fn authenticated_weak_pointers_coalesce_and_keep_their_signing_scheme() {
                 };
                 let imports_at = le32(blob, 8) as usize;
                 let names_at = le32(blob, 12) as usize;
-                for (name, bind, ordinal) in [
-                    ("_weakptr", true, -3i64),
-                    ("_strongptr", false, 0),
-                    ("_importptr", true, -2),
-                ] {
+                for (name, bind, ordinal) in
+                    [("_weakptr", true, -3i64), ("_strongptr", false, 0), ("_importptr", true, -2)]
+                {
                     let bytes = read_at_vmaddr(&image, address(name), 8).unwrap();
                     let word = le64(&bytes, 0);
                     assert_ne!(word >> 63, 0, "{name}: auth bit");
                     assert_eq!(word >> 62 & 1, u64::from(bind), "{name}: bind bit");
                     assert_eq!(word & (0x7ffff << 32), scheme, "{name}: signing scheme");
                     if bind {
-                        let record =
-                            imports_at + (word as u32 & 0x00ff_ffff) as usize * record_size;
+                        let record = imports_at + (word as u32 & 0x00ff_ffff) as usize * record_size;
                         let (library, name_at, record_addend) = if record_size == 16 {
                             (
                                 i64::from(le64(blob, record) as u16 as i16),
@@ -1453,11 +1068,7 @@ fn authenticated_weak_pointers_coalesce_and_keep_their_signing_scheme() {
                             (
                                 i64::from(packed as u8 as i8),
                                 (packed >> 9) as usize,
-                                if record_size == 8 {
-                                    i64::from(le32(blob, record + 4) as i32)
-                                } else {
-                                    0
-                                },
+                                if record_size == 8 { i64::from(le32(blob, record + 4) as i32) } else { 0 },
                             )
                         };
                         assert_eq!(library, ordinal, "{name}: lookup policy");
@@ -1465,11 +1076,7 @@ fn authenticated_weak_pointers_coalesce_and_keep_their_signing_scheme() {
                         let end = from + blob[from..].iter().position(|&byte| byte == 0).unwrap();
                         assert_eq!(
                             &blob[from..end],
-                            if name == "_weakptr" {
-                                &b"_weak"[..]
-                            } else {
-                                &b"_imported"[..]
-                            }
+                            if name == "_weakptr" { &b"_weak"[..] } else { &b"_imported"[..] }
                         );
                         assert_eq!(record_addend, i64::from(addend), "{name}: signed addend");
                     } else {
@@ -1494,11 +1101,7 @@ fn empty_dylib_export_commands_do_not_leak_symbol_table_definitions() {
     }
     for arch in ["arm64", "x86_64"] {
         let t = Md::new();
-        let provider = t.cc_for(
-            &format!("{arch}-apple-macos11"),
-            "visible.c",
-            "int hidden = 42;\n",
-        );
+        let provider = t.cc_for(&format!("{arch}-apple-macos11"), "visible.c", "int hidden = 42;\n");
         let user = t.cc_for(
             &format!("{arch}-apple-macos11"),
             "user.c",
@@ -1513,11 +1116,7 @@ fn empty_dylib_export_commands_do_not_leak_symbol_table_definitions() {
                 "macos",
                 "13",
                 "13",
-                if chains {
-                    "-fixup_chains"
-                } else {
-                    "-no_fixup_chains"
-                },
+                if chains { "-fixup_chains" } else { "-no_fixup_chains" },
             ];
             let library = t.link_to_ok("visible.dylib", &[&provider], &flags);
             let original = std::fs::read(&library).unwrap();
@@ -1533,11 +1132,7 @@ fn empty_dylib_export_commands_do_not_leak_symbol_table_definitions() {
                 if size != 0 {
                     bytes[trie_at..trie_at + 2].fill(0);
                 }
-                assert!(
-                    symbol_table(&bytes)
-                        .iter()
-                        .any(|symbol| symbol.name == "_hidden" && symbol.n_type & 1 != 0)
-                );
+                assert!(symbol_table(&bytes).iter().any(|symbol| symbol.name == "_hidden" && symbol.n_type & 1 != 0));
                 std::fs::write(&library, bytes).unwrap();
                 let output = t.path("user.dylib");
                 std::fs::write(&output, b"existing output").unwrap();
@@ -1556,10 +1151,7 @@ fn empty_dylib_export_commands_do_not_leak_symbol_table_definitions() {
                     .output()
                     .unwrap();
                 let stderr = String::from_utf8_lossy(&control.stderr);
-                assert!(
-                    !control.status.success() && stderr.contains("undefined symbol: _hidden"),
-                    "LLVM: {stderr}"
-                );
+                assert!(!control.status.success() && stderr.contains("undefined symbol: _hidden"), "LLVM: {stderr}");
             }
         }
     }
@@ -1582,24 +1174,9 @@ fn classic_weak_locations_rebase_their_default_definitions() {
              int *pointer=&values[1]; int (*fp)(void)=weak_fn;\n\
              int answer(void){return values[0]+*pointer+fp()+weak_fn();}",
         );
-        let flags = [
-            "-arch",
-            arch,
-            "-platform_version",
-            "macos",
-            "11",
-            "11",
-            "-dylib",
-            "-no_fixup_chains",
-        ];
+        let flags = ["-arch", arch, "-platform_version", "macos", "11", "11", "-dylib", "-no_fixup_chains"];
         let reference = t.path("reference.dylib");
-        let result = Command::new(ld64())
-            .args(flags)
-            .arg(&object)
-            .arg("-o")
-            .arg(&reference)
-            .output()
-            .unwrap();
+        let result = Command::new(ld64()).args(flags).arg(&object).arg("-o").arg(&reference).output().unwrap();
         assert_success(&result, "ld64.lld");
         for incremental in [false, true] {
             let mut options = flags.to_vec();
@@ -1631,17 +1208,10 @@ fn classic_weak_locations_rebase_their_default_definitions() {
                     );
                     let initial = read_at_vmaddr(&bytes, address, 8).unwrap();
                     let addend: i64 = fields[4].parse().unwrap();
-                    assert_eq!(
-                        le64(&initial, 0),
-                        sym_addr(image, fields[5]).wrapping_add_signed(addend),
-                        "{line}"
-                    );
+                    assert_eq!(le64(&initial, 0), sym_addr(image, fields[5]).wrapping_add_signed(addend), "{line}");
                     count += 1;
                 }
-                assert!(
-                    count >= 4,
-                    "fixture must cover GOT, function and data pointers: {weak}"
-                );
+                assert!(count >= 4, "fixture must cover GOT, function and data pointers: {weak}");
             }
         }
     }

@@ -6,24 +6,22 @@ use bald_elf_types::{Arch, SHF_ALLOC, SHF_EXECINSTR, SHF_TLS, SHF_WRITE};
 use bald_input_types::FileRef;
 use bald_layout_assign_addresses::{AddressInputs, AssignedAddresses, assign_addresses};
 use bald_layout_assign_state::{
-    Prepared, PreparedImage, PreparedLayout, PreparedScript, PreparedSections, PreparedSymbols,
-    PreparedSynthetic,
+    Prepared, PreparedImage, PreparedLayout, PreparedScript, PreparedSections, PreparedSymbols, PreparedSynthetic,
 };
 use bald_layout_bin_types::Bin;
 use bald_layout_control::{LayoutControl, SeparateCode};
 use bald_layout_dyn::DynShape;
 use bald_layout_merge_types::{OutputSection, OutputSectionId};
 use bald_layout_placement::{
-    BASE_ADDR, Deletions, LldSegments, Paging, Placement, SegmentRules, ehdr_size, header_segment,
-    phdr_size,
+    BASE_ADDR, Deletions, LldSegments, Paging, Placement, SegmentRules, ehdr_size, header_segment, phdr_size,
 };
 use bald_layout_script_order::rank::section_rank;
 use bald_layout_script_order::{anchors, fed_sections, insert_order, order_keys};
 use bald_layout_script_pass as script;
 use bald_layout_script_types::{EhFrames, OutSecs};
 use bald_layout_segments::{
-    build_load_segments, has_phdr_header, has_property_header, has_tls_sections,
-    validate_elf_program_header_count, validate_section_addresses,
+    build_load_segments, has_phdr_header, has_property_header, has_tls_sections, validate_elf_program_header_count,
+    validate_section_addresses,
 };
 use bald_layout_user_placement as user_placement;
 use bald_resolve_types::Resolution;
@@ -68,20 +66,12 @@ fn order_sections(
     opts: &SectionOptions<'_>,
     input_types: &[(OutputSectionId, u32)],
 ) -> Result<(Vec<OutputSectionId>, Vec<i64>)> {
-    let SectionOptions {
-        script,
-        control,
-        section_start,
-        ..
-    } = *opts;
-    let text_start = script.is_none()
-        && section_start
-            .iter()
-            .any(|(name, _)| name == ".text" || !opts.lld && name == ".lrodata");
+    let SectionOptions { script, control, section_start, .. } = *opts;
+    let text_start =
+        script.is_none() && section_start.iter().any(|(name, _)| name == ".text" || !opts.lld && name == ".lrodata");
     for osec in &mut *outsecs {
         osec.rank = user_placement::large_data_rank(control, &osec.name, text_start)
-            .unwrap_or_else(|| section_rank(&osec.name, osec.flags, osec.sh_type))
-            as u16;
+            .unwrap_or_else(|| section_rank(&osec.name, osec.flags, osec.sh_type)) as u16;
         if !opts.lld
             && osec.rank == 34
             && ((osec.name.as_ref() == b".toc" && !opts.arch.is_ppc64())
@@ -98,20 +88,12 @@ fn order_sections(
             osec.rank = 99;
         }
     }
-    let mut order: Vec<OutputSectionId> = (0..outsecs.len())
-        .map(OutputSectionId::from_usize_unchecked)
-        .collect();
+    let mut order: Vec<OutputSectionId> = (0..outsecs.len()).map(OutputSectionId::from_usize_unchecked).collect();
     let mut script_anchors = Vec::new();
     match script {
         Some(sc) if sc.insert().is_none() => {
             let fed = fed_sections(outsecs, placements);
-            bald_layout_orphan_diagnostics::report(
-                diagnostics,
-                sc,
-                outsecs,
-                &fed,
-                opts.orphan_diagnostics,
-            )?;
+            bald_layout_orphan_diagnostics::report(diagnostics, sc, outsecs, &fed, opts.orphan_diagnostics)?;
             let keys = order_keys(opts.arch, sc, outsecs, &fed, opts.lld, input_types);
             script_anchors = anchors(&keys);
             order.sort_by_key(|section| keys[section.index()]);
@@ -119,22 +101,12 @@ fn order_sections(
         }
         script => {
             if !opts.lld {
-                bald_layout_builtin_order::sort(
-                    outsecs,
-                    &mut order,
-                    false,
-                    script.is_some(),
-                    opts.arch.e_machine(),
-                );
+                bald_layout_builtin_order::sort(outsecs, &mut order, false, script.is_some(), opts.arch.e_machine());
             }
             if opts.lld {
-                bald_layout_builtin_order::sort_lld(
-                    outsecs,
-                    &mut order,
-                    opts.arch.e_machine(),
-                    opts.headerless,
-                    |s| bald_layout_builtin_segments::in_relro_for(s, opts.now, true),
-                );
+                bald_layout_builtin_order::sort_lld(outsecs, &mut order, opts.arch.e_machine(), opts.headerless, |s| {
+                    bald_layout_builtin_segments::in_relro_for(s, opts.now, true)
+                });
             }
             if opts.lld && opts.control.xosegment {
                 bald_layout_builtin_order::sort_execute_only(outsecs, &mut order);
@@ -166,24 +138,15 @@ fn order_sections(
             if !control.section_order.is_empty() {
                 user_placement::order::sort(&control.section_order, outsecs, &mut order)?;
             }
-            if opts.lld
-                && script.is_none_or(|sc| sc.insert().is_some())
-                && !section_start.is_empty()
-            {
+            if opts.lld && script.is_none_or(|sc| sc.insert().is_some()) && !section_start.is_empty() {
                 bald_layout_builtin_order::address_first(outsecs, &mut order, section_start);
             }
         }
     }
-    let tls_align = outsecs
-        .iter()
-        .filter(|s| s.flags & SHF_TLS != 0)
-        .map(|s| s.align)
-        .max();
+    let tls_align = outsecs.iter().filter(|s| s.flags & SHF_TLS != 0).map(|s| s.align).max();
     if !(opts.lld && script.is_some())
         && let Some(align) = tls_align
-        && let Some(&first) = order
-            .iter()
-            .find(|section| outsecs[**section].flags & SHF_TLS != 0)
+        && let Some(&first) = order.iter().find(|section| outsecs[**section].flags & SHF_TLS != 0)
     {
         let osec = &mut outsecs[first];
         osec.align = osec.align.max(align);
@@ -210,9 +173,7 @@ fn ordered_layout(
             execute_only: opts.execute_only,
             extra_phdrs,
             headers_size: &|phnum| ehdr_size(arch) + phnum * phdr_size(arch),
-            relro: &|s| {
-                relro_enabled && bald_layout_builtin_segments::in_relro_for(s, opts.now, opts.lld)
-            },
+            relro: &|s| relro_enabled && bald_layout_builtin_segments::in_relro_for(s, opts.now, opts.lld),
             dynamic,
         },
         outsecs,
@@ -258,11 +219,7 @@ pub fn prepare<'link>(
     let (pie, relro, shared, page_size) = (opts.pie, opts.relro, opts.shared, opts.page_size);
     if opts.lld
         && arch.is_ppc64()
-        && opts.script.is_some_and(|s| {
-            s.symbols()
-                .iter()
-                .any(|(name, provide, _)| !provide && *name == b".TOC.")
-        })
+        && opts.script.is_some_and(|s| s.symbols().iter().any(|(name, provide, _)| !provide && *name == b".TOC."))
     {
         anyhow::bail!(".TOC. cannot be redefined by a linker script in ld.lld mode");
     }
@@ -290,9 +247,7 @@ pub fn prepare<'link>(
         | Arch::Ppc32 => opts.arch.default_image_base(),
         Arch::X86_64 | Arch::Aarch64 | Arch::Sh4 | Arch::Aarch64Be | Arch::Sh4Be => BASE_ADDR,
     };
-    let base: u64 = opts
-        .image_base
-        .unwrap_or(if pic { 0 } else { default_base });
+    let base: u64 = opts.image_base.unwrap_or(if pic { 0 } else { default_base });
     let requested_image_base = base;
     let page = page_size;
     let Bin {
@@ -331,11 +286,7 @@ pub fn prepare<'link>(
         opts.headerless,
         opts.magic,
     );
-    let OutSecs {
-        secs: mut outsecs,
-        mut by_name,
-        ..
-    } = outsecs;
+    let OutSecs { secs: mut outsecs, mut by_name, .. } = outsecs;
     if !opts.lld && opts.magic != Magic::OMagic {
         for output in &mut outsecs {
             if output.name.as_ref() == b".text" {
@@ -361,7 +312,11 @@ pub fn prepare<'link>(
         eh_hdr_sec,
         got_sec,
     } = shape;
-    bald_layout_script_input_order::own::append_copy_storage(opts.lld && by_name.contains_key(b".dynbss".as_slice()), &outsecs, &mut script_plans);
+    bald_layout_script_input_order::own::append_copy_storage(
+        opts.lld && by_name.contains_key(b".dynbss".as_slice()),
+        &outsecs,
+        &mut script_plans,
+    );
     bald_layout_script_input_order::own::script_hosts(&mut outsecs, &mut script_plans);
     let (emit_reloc_secs, mut named) = bald_layout_emit_relocs::plan_sections(
         (opts.emit_relocs, opts.lld),
@@ -385,10 +340,7 @@ pub fn prepare<'link>(
             }
         }
     }
-    if script_plans
-        .iter()
-        .any(|plan| plan.input_policy & (16 | 64) != 0)
-    {
+    if script_plans.iter().any(|plan| plan.input_policy & (16 | 64) != 0) {
         let made = bald_layout_bin_script::linker_made(&outsecs);
         bald_layout_script_input_order::order(&mut script_plans, files, &made, &mut outsecs)?;
     }
@@ -415,16 +367,13 @@ pub fn prepare<'link>(
     } else {
         Vec::new()
     };
-    let (mut order, script_anchors) =
-        order_sections(diagnostics, &mut outsecs, &placements, &opts, &input_types)?;
+    let (mut order, script_anchors) = order_sections(diagnostics, &mut outsecs, &placements, &opts, &input_types)?;
     if opts.lld
         && opts.headerless
         && opts.script.is_none()
         && opts.section_start.iter().any(|(name, _)| name == ".text")
         && let Some(note) = metadata.build_id.as_ref()
-        && let Some(text) = order
-            .iter()
-            .position(|id| outsecs[*id].name.as_ref() == b".text")
+        && let Some(text) = order.iter().position(|id| outsecs[*id].name.as_ref() == b".text")
         && let Some(at) = order.iter().position(|id| *id == note.section)
     {
         let section = order.remove(at);
@@ -439,9 +388,7 @@ pub fn prepare<'link>(
         opts.common_page_size,
     );
     let has_tls = has_tls_sections(&outsecs);
-    let replacing_script = opts
-        .script
-        .filter(|sc| bald_layout_script_order::owns_addresses(sc, &outsecs));
+    let replacing_script = opts.script.filter(|sc| bald_layout_script_order::owns_addresses(sc, &outsecs));
     let lld_relro = (replacing_script.filter(|_| opts.lld))
         .filter(|sc| relro && !sc.default_precedes && sc.phdrs().is_empty())
         .map(|_| opts.now);
@@ -450,17 +397,11 @@ pub fn prepare<'link>(
             Some(sc) if !sc.default_precedes => sc.marks_relro_end() || lld_relro.is_some(),
             _ => dyn_info.is_some() || !opts.headerless,
         };
-    let note_groups =
-        bald_layout_segments::note_groups_for(&outsecs, &order, opts.script, opts.section_start);
+    let note_groups = bald_layout_segments::note_groups_for(&outsecs, &order, opts.script, opts.section_start);
     let relro_phdr = !opts.headerless
         && relro_enabled
         && (replacing_script.is_some()
-            || bald_layout_builtin_segments::has_relro(
-                &outsecs,
-                &order,
-                opts.now,
-                (opts.lld, opts.script),
-            ));
+            || bald_layout_builtin_segments::has_relro(&outsecs, &order, opts.now, (opts.lld, opts.script)));
     let interp_phdr = bald_layout_script_types::interpreter_section(
         &outsecs,
         &by_name,
@@ -481,29 +422,16 @@ pub fn prepare<'link>(
         + metadata.sframe.is_some() as u64
         + relro_phdr as u64
         + (arch.is_arm() && bald_arm_exidx::segment(&outsecs).is_some()) as u64
-        + dyn_info
-            .as_ref()
-            .is_some_and(|d| outsecs[d.layout.dynamic_sec].size > 0) as u64
+        + dyn_info.as_ref().is_some_and(|d| outsecs[d.layout.dynamic_sec].size > 0) as u64
         + interp_phdr.is_some() as u64
         + phdr as u64;
-    let mut extra_phdrs = opts
-        .spare_program_headers
-        .checked_add(fixed_extra_phdrs)
-        .context("program-header count overflows")?;
+    let mut extra_phdrs =
+        opts.spare_program_headers.checked_add(fixed_extra_phdrs).context("program-header count overflows")?;
     validate_elf_program_header_count(extra_phdrs)?;
-    let mut script_objsyms = bald_script_object_values::object_symbols(
-        opts.script,
-        resolution,
-        files,
-        &placements,
-        &merge,
-        &script_merge,
-    );
+    let mut script_objsyms =
+        bald_script_object_values::object_symbols(opts.script, resolution, files, &placements, &merge, &script_merge);
     for symbol in script_objsyms.values_mut() {
-        if let bald_layout_script_state::ObjSym::Sec {
-            input, val, off, ..
-        } = symbol
-        {
+        if let bald_layout_script_state::ObjSym::Sec { input, val, off, .. } = symbol {
             let relaxed = deletions.remap(*input, *val);
             *off = off.wrapping_sub(*val).wrapping_add(relaxed);
             *val = relaxed;
@@ -511,30 +439,17 @@ pub fn prepare<'link>(
     }
     if let Some(dynamic) = &dyn_info {
         let section = |name: &[u8]| by_name.get(name).copied();
-        bald_layout_script_imports::add(
-            opts.script,
-            resolution,
-            dynamic,
-            section,
-            &mut script_objsyms,
-        );
+        bald_layout_script_imports::add(opts.script, resolution, dynamic, section, &mut script_objsyms);
     }
-    let completed = dyn_info.as_ref().and_then(|info| {
-        with_dso_definitions(opts.early_defined, &info.metadata.script_dso_definitions)
-    });
+    let completed = dyn_info
+        .as_ref()
+        .and_then(|info| with_dso_definitions(opts.early_defined, &info.metadata.script_dso_definitions));
     let early_defined = completed.as_ref().or(opts.early_defined);
     if opts.script.is_some() && (got_sec.is_some() || dyn_info.is_some()) {
         let got_base = if matches!(arch, Arch::X86 | Arch::X86_64) {
             dyn_info
                 .as_ref()
-                .and_then(|dynamic| {
-                    dynamic
-                        .layout
-                        .plt
-                        .entries()
-                        .map(|plt| plt.got)
-                        .or(dynamic.layout.plt.reserved())
-                })
+                .and_then(|dynamic| dynamic.layout.plt.entries().map(|plt| plt.got).or(dynamic.layout.plt.reserved()))
                 .or_else(|| by_name.get(b".got.plt".as_slice()).copied())
                 .or(got_sec)
         } else {
@@ -562,7 +477,8 @@ pub fn prepare<'link>(
     let (script_plan, script_objsyms) = match replacing_script {
         Some(sc) => {
             let default_snapshot = if sc.default_precedes && sc.regions().is_empty() {
-                Some((diagnostics,
+                Some((
+                    diagnostics,
                     bald_layout_builtin_reuse::SnapshotOptions {
                         minimum_headers: 0,
                         lld: opts.lld,
@@ -597,11 +513,7 @@ pub fn prepare<'link>(
                     script_dots: script_aux.dots(),
                     object_symbols: script_objsyms,
                     provided_symbols: &bald_layout_script_imports::provided(sc, resolution, early_defined),
-                    base: if opts.lld && !sc.default_precedes {
-                        opts.image_base.unwrap_or(0)
-                    } else {
-                        base
-                    },
+                    base: if opts.lld && !sc.default_precedes { opts.image_base.unwrap_or(0) } else { base },
                     page,
                     segments: SegmentRules {
                         separate_code: (opts.control).script_separate_code(arch),
@@ -610,7 +522,8 @@ pub fn prepare<'link>(
                         paging: Paging::of(opts.magic == NMagic, opts.magic == OMagic),
                     },
                     headerless: opts.headerless,
-                    load_headers: bald_layout_script_imports::reads_headers(sc, resolution, &outsecs, early_defined) || interp_phdr.is_some(),
+                    load_headers: bald_layout_script_imports::reads_headers(sc, resolution, &outsecs, early_defined)
+                        || interp_phdr.is_some(),
                     relro_phdr,
                 },
                 &mut outsecs,
@@ -639,18 +552,9 @@ pub fn prepare<'link>(
     let ordered = if opts.control.section_order.is_empty() {
         None
     } else {
-        Some(ordered_layout(
-            &opts,
-            &order,
-            &mut outsecs,
-            (base, page, extra_phdrs),
-            relro_enabled,
-            dyn_info.is_some(),
-        )?)
+        Some(ordered_layout(&opts, &order, &mut outsecs, (base, page, extra_phdrs), relro_enabled, dyn_info.is_some())?)
     };
-    let gnu_insert = opts
-        .script
-        .filter(|script| !opts.lld && script.insert().is_some());
+    let gnu_insert = opts.script.filter(|script| !opts.lld && script.insert().is_some());
     let (segments, one_segment) = match ordered {
         Some(_) => (Vec::new(), opts.magic != Magic::Normal),
         None => build_load_segments(
@@ -667,9 +571,8 @@ pub fn prepare<'link>(
     };
     if relro_phdr
         && opts.magic == Magic::Normal
-        && gnu_insert.is_some_and(|script| {
-            bald_layout_builtin_segments::insert_data_prefix(script, &outsecs, &order, &segments)
-        })
+        && gnu_insert
+            .is_some_and(|script| bald_layout_builtin_segments::insert_data_prefix(script, &outsecs, &order, &segments))
     {
         extra_phdrs -= 1;
     }
@@ -682,12 +585,7 @@ pub fn prepare<'link>(
             &segments,
             &outsecs,
             &order,
-            (
-                opts.section_start,
-                opts.control,
-                opts.rosegment,
-                opts.script.is_none(),
-            ),
+            (opts.section_start, opts.control, opts.rosegment, opts.script.is_none()),
             base,
             page,
         );
@@ -772,12 +670,7 @@ pub fn prepare<'link>(
     validate_elf_program_header_count(phnum)?;
     let slack = opts.incremental && opts.script.is_none();
     let file_data_end = bald_layout_unloaded::add_room(slack, &mut outsecs, &order, file_data_end);
-    bald_layout_script_phdr::refresh_nonallocated(
-        opts.script,
-        &outsecs,
-        &order,
-        script.script_phdrs.as_mut(),
-    )?;
+    bald_layout_script_phdr::refresh_nonallocated(opts.script, &outsecs, &order, script.script_phdrs.as_mut())?;
     let base = headers_addr.unwrap_or(base);
     if !opts.lld && opts.script.is_none() && requested_image_base != base {
         script_syms.insert(b"__executable_start".to_vec(), requested_image_base);
@@ -794,20 +687,12 @@ pub fn prepare<'link>(
     if opts.script.is_some_and(|script| script.noinhibit_exec) {
         validate_section_addresses(&mut outsecs, &order, false, arch, opts.lld, opts.script)?;
         if opts.check_sections
-            && let Err(error) =
-                validate_section_addresses(&mut outsecs, &order, true, arch, opts.lld, opts.script)
+            && let Err(error) = validate_section_addresses(&mut outsecs, &order, true, arch, opts.lld, opts.script)
         {
             diagnostics.warn(format_args!("{error}"));
         }
     } else {
-        validate_section_addresses(
-            &mut outsecs,
-            &order,
-            opts.check_sections,
-            arch,
-            opts.lld,
-            opts.script,
-        )?;
+        validate_section_addresses(&mut outsecs, &order, opts.check_sections, arch, opts.lld, opts.script)?;
     }
     if arch.is_32bit()
         && let Some(sections) = opts.script
@@ -830,8 +715,7 @@ pub fn prepare<'link>(
     }
     if opts.lld
         && opts.script.is_none_or(|script| script.insert().is_some())
-        && let Err(error) =
-            bald_elf_section_contracts::validate_image_base(&outsecs, &order, requested_image_base)
+        && let Err(error) = bald_elf_section_contracts::validate_image_base(&outsecs, &order, requested_image_base)
     {
         bald_elf_error_policy::report(opts.noinhibit_exec.then_some(diagnostics), true, error)?;
     }
@@ -839,25 +723,16 @@ pub fn prepare<'link>(
     let got_base = if matches!(arch, Arch::X86 | Arch::X86_64) || arch.is_sh4() {
         dyn_info
             .as_ref()
-            .and_then(|d| {
-                d.layout
-                    .plt
-                    .entries()
-                    .map(|plt| plt.got)
-                    .or(d.layout.plt.reserved())
-            })
+            .and_then(|d| d.layout.plt.entries().map(|plt| plt.got).or(d.layout.plt.reserved()))
             .or_else(|| by_name.get(b".got.plt".as_slice()).copied())
             .map(|section| outsecs[section].addr)
             .unwrap_or(got_addr)
     } else {
         got_addr + got.ppc32_base
     };
-    let iplt_addr = ifunc_sections
-        .map(|sections| outsecs[sections.iplt].addr | u64::from(metadata.arm_thumb(arch)))
-        .unwrap_or(0);
-    let igot_addr = ifunc_sections
-        .map(|sections| outsecs[sections.igot].addr)
-        .unwrap_or(0);
+    let iplt_addr =
+        ifunc_sections.map(|sections| outsecs[sections.iplt].addr | u64::from(metadata.arm_thumb(arch))).unwrap_or(0);
+    let igot_addr = ifunc_sections.map(|sections| outsecs[sections.igot].addr).unwrap_or(0);
     let rela_iplt_bounds = ifunc_sections
         .and_then(|sections| sections.rela_iplt)
         .map(|section| {
@@ -870,30 +745,17 @@ pub fn prepare<'link>(
     if opts.lld
         && opts.script.is_some()
         && let Some(tls) = &mut tls
-        && let Some(&last) = order
-            .iter()
-            .rfind(|&&section| outsecs[section].flags & SHF_TLS != 0)
+        && let Some(&last) = order.iter().rfind(|&&section| outsecs[section].flags & SHF_TLS != 0)
     {
-        tls.filesz = bald_layout_segments::tls_file_size(
-            &outsecs,
-            &order,
-            last,
-            tls.vaddr,
-            tls.vaddr + tls.memsz,
-        );
+        tls.filesz = bald_layout_segments::tls_file_size(&outsecs, &order, last, tls.vaddr, tls.vaddr + tls.memsz);
     }
-    let note_runs: Vec<_> = (note_groups.iter())
-        .map(|&(first, last, align)| (order[first], order[last], align))
-        .collect();
+    let note_runs: Vec<_> =
+        (note_groups.iter()).map(|&(first, last, align)| (order[first], order[last], align)).collect();
     if let Some(dynamic) = dyn_info.as_ref().filter(|d| !d.metadata.copies.is_empty()) {
         for name in [b".bss".as_slice(), b".data.rel.ro".as_slice()] {
             if let Some(&id) = by_name.get(name)
                 && outsecs[id].size == 0
-                && dynamic
-                    .metadata
-                    .copies
-                    .iter()
-                    .any(|copy| copy.readonly == (name == b".data.rel.ro"))
+                && dynamic.metadata.copies.iter().any(|copy| copy.readonly == (name == b".data.rel.ro"))
             {
                 named.resize(outsecs.len(), false);
                 named[id.index()] = true;
@@ -947,10 +809,7 @@ pub fn prepare<'link>(
                 global_flags,
                 dyn_info,
                 ifunc_sections,
-                eh: EhFrames {
-                    base: block_bases.eh_frame,
-                    ..eh
-                },
+                eh: EhFrames { base: block_bases.eh_frame, ..eh },
                 eh_sec,
                 eh_hdr_sec,
                 interp_phdr,

@@ -68,10 +68,7 @@ fn retained_dso_references_publish_naked_dynamic_imports() {
     let unprovided = fixture.link(
         "naked-unprovided-observed-by-dso",
         "int main(void){ return 0; }\n",
-        &[
-            ("--no-as-needed", typed_observer.as_path()),
-            ("--as-needed", naked.as_path()),
-        ],
+        &[("--no-as-needed", typed_observer.as_path()), ("--as-needed", naked.as_path())],
     );
     let dynamic = fixture.dynamic(&unprovided);
     let leaf = dynamic_row(&dynamic, "leaf").expect("DSO reference did not publish naked import");
@@ -83,20 +80,14 @@ fn retained_dso_references_publish_naked_dynamic_imports() {
         "naked-strong-unprovided-observed-by-dso",
         "int main(void){ return 0; }\n",
         &[
-            (
-                "--no-as-needed,--unresolved-symbols=report-all",
-                strong_observer.as_path(),
-            ),
+            ("--no-as-needed,--unresolved-symbols=report-all", strong_observer.as_path()),
             ("--as-needed", naked.as_path()),
         ],
     );
     let dynamic = fixture.dynamic(&strong);
     assert!(dynamic.contains("libstrong-observer.so"));
     assert!(dynamic.lines().any(|line| {
-        line.ends_with(" leaf")
-            && line.contains(" GLOBAL ")
-            && line.contains(" UND ")
-            && line.contains(" FUNC ")
+        line.ends_with(" leaf") && line.contains(" GLOBAL ") && line.contains(" UND ") && line.contains(" FUNC ")
     }));
 }
 
@@ -113,11 +104,8 @@ fn indirect_dso_references_follow_dso_unresolved_symbol_policy() {
          int observe_leaf(void){ return leaf ? leaf() : 0; }\n",
         &[],
     );
-    let observer_carrier = fixture.build_dso(
-        "observer-carrier",
-        "int carry_observer(void){ return 0; }\n",
-        &[&observer],
-    );
+    let observer_carrier =
+        fixture.build_dso("observer-carrier", "int carry_observer(void){ return 0; }\n", &[&observer]);
     let output = fixture.link(
         "naked-observed-indirectly",
         "int main(void){ return 0; }\n",
@@ -160,19 +148,13 @@ fn common_definitions_retain_only_later_real_providers() {
     let before = fixture.link(
         "common-before",
         "int main(void){ return 0; }\n",
-        &[
-            ("--as-needed", common.as_path()),
-            ("--as-needed", provider.as_path()),
-        ],
+        &[("--as-needed", common.as_path()), ("--as-needed", provider.as_path())],
     );
     assert!(fixture.dynamic(&before).contains("libcommon-provider.so"));
     let after = fixture.link(
         "common-after",
         "int main(void){ return 0; }\n",
-        &[
-            ("--as-needed", provider.as_path()),
-            ("--as-needed", common.as_path()),
-        ],
+        &[("--as-needed", provider.as_path()), ("--as-needed", common.as_path())],
     );
     assert!(!fixture.dynamic(&after).contains("libcommon-provider.so"));
 
@@ -180,25 +162,13 @@ fn common_definitions_retain_only_later_real_providers() {
     let displaced = fixture.link(
         "displaced-common",
         "int main(void){ return 0; }\n",
-        &[
-            ("--as-needed", common.as_path()),
-            ("--as-needed", provider.as_path()),
-            ("--as-needed", strong.as_path()),
-        ],
+        &[("--as-needed", common.as_path()), ("--as-needed", provider.as_path()), ("--as-needed", strong.as_path())],
     );
-    assert!(
-        fixture
-            .dynamic(&displaced)
-            .contains("libcommon-provider.so")
-    );
+    assert!(fixture.dynamic(&displaced).contains("libcommon-provider.so"));
     let resolved = fixture.link(
         "resolved-common",
         "int main(void){ return 0; }\n",
-        &[
-            ("--as-needed", common.as_path()),
-            ("--as-needed", strong.as_path()),
-            ("--as-needed", provider.as_path()),
-        ],
+        &[("--as-needed", common.as_path()), ("--as-needed", strong.as_path()), ("--as-needed", provider.as_path())],
     );
     assert!(!fixture.dynamic(&resolved).contains("libcommon-provider.so"));
 }
@@ -210,11 +180,7 @@ fn common_indirect_providers_follow_dso_unresolved_symbol_policy() {
     };
     let provider = fixture.build_dso("common-provider", "int common_leaf = 40;\n", &[]);
     let common = fixture.compile("common.c", "int common_leaf;\n", &["-fcommon"]);
-    let carrier = fixture.build_dso(
-        "common-carrier",
-        "int common_carry(void){ return 3; }\n",
-        &[&provider],
-    );
+    let carrier = fixture.build_dso("common-carrier", "int common_carry(void){ return 3; }\n", &[&provider]);
     let main = fixture.t.path("common-indirect-main.c");
     std::fs::write(&main, "int main(void){ return 0; }\n").unwrap();
     fixture.assert_dso_unresolved_policy(
@@ -240,31 +206,18 @@ fn large_loader_closure_keeps_naked_imports_from_transitive_providers() {
         let source = if index == 63 {
             "int leaf = 7; int step_63(void){ return 0; }".to_owned()
         } else {
-            format!(
-                "extern int step_{}(void); int step_{index}(void){{ return step_{}(); }}",
-                index + 1,
-                index + 1
-            )
+            format!("extern int step_{}(void); int step_{index}(void){{ return step_{}(); }}", index + 1, index + 1)
         };
-        let dependencies: Vec<&std::path::Path> =
-            libraries.last().map(PathBuf::as_path).into_iter().collect();
+        let dependencies: Vec<&std::path::Path> = libraries.last().map(PathBuf::as_path).into_iter().collect();
         libraries.push(fixture.build_dso(&format!("indexed-{index}"), &source, &dependencies));
     }
     libraries.reverse();
     let naked = fixture.naked_reference();
     let inputs: Vec<_> = std::iter::once(("--no-as-needed", libraries[0].as_path()))
         .chain(std::iter::once(("--as-needed", naked.as_path())))
-        .chain(
-            libraries[1..]
-                .iter()
-                .map(|path| ("--as-needed", path.as_path())),
-        )
+        .chain(libraries[1..].iter().map(|path| ("--as-needed", path.as_path())))
         .collect();
-    let output = fixture.link(
-        "indexed-loader",
-        "extern int step_0(void); int main(void){ return step_0(); }",
-        &inputs,
-    );
+    let output = fixture.link("indexed-loader", "extern int step_0(void); int main(void){ return step_0(); }", &inputs);
     let dynamic = fixture.dynamic(&output);
     assert!(dynamic.contains("libindexed-0.so"));
     let leaf = dynamic_row(&dynamic, "leaf").expect("loaded provider's naked import missing");

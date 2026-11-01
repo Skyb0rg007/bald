@@ -5,77 +5,45 @@
 use bald_test_support_base::elf_core::{TestDir, elf_x86_64_host, output_ok, run};
 use bald_test_support_base::elf_libc::glibc_static_available;
 use bald_test_support_base::elf_tools::readelf_stdout;
-use bald_test_support_elf::elf_harness::{
-    assert_success, driver, readelf_ok, write_file, x86_64_host,
-};
+use bald_test_support_elf::elf_harness::{assert_success, driver, readelf_ok, write_file, x86_64_host};
 use bald_test_support_elf::elf_metadata::note_segments;
 use bald_test_support_elf::elf_script::{
-    FIRMWARE_FIXTURE, FIRMWARE_SCRIPT, SCRIPT_FIXTURE, SCRIPT_TEXT, load_segments, section_table,
-    symbol_value, system_ld, verify_emitted_relocs,
+    FIRMWARE_FIXTURE, FIRMWARE_SCRIPT, SCRIPT_FIXTURE, SCRIPT_TEXT, load_segments, section_table, symbol_value,
+    system_ld, verify_emitted_relocs,
 };
 use bald_test_support_lld::{Flavor, reference_lld};
 use std::{path::Path, process::Command};
 
 /// How [`SCRIPT_FIXTURE`] is compiled.
-const FIXTURE_FLAGS: &[&str] = &[
-    "-O2",
-    "-ffunction-sections",
-    "-fdata-sections",
-    "-fno-pic",
-    "-fno-asynchronous-unwind-tables",
-];
+const FIXTURE_FLAGS: &[&str] =
+    &["-O2", "-ffunction-sections", "-fdata-sections", "-fno-pic", "-fno-asynchronous-unwind-tables"];
 
 type Section = (String, u64, u64);
 
 /// The `name` row of a section table.
 fn find<'a>(secs: &'a [Section], name: &str) -> &'a Section {
-    secs.iter()
-        .find(|s| s.0 == name)
-        .unwrap_or_else(|| panic!("no {name}:\n{secs:?}"))
+    secs.iter().find(|s| s.0 == name).unwrap_or_else(|| panic!("no {name}:\n{secs:?}"))
 }
 
 /// `ld <args> -o <out> -T <script> <input>`, which must succeed.
 fn gnu_ld(ld: &str, args: &[&str], out: &Path, script: &Path, input: &Path) {
-    output_ok(
-        Command::new(ld)
-            .args(args)
-            .arg("-o")
-            .arg(out)
-            .arg("-T")
-            .arg(script)
-            .arg(input),
-        "GNU ld",
-    );
+    output_ok(Command::new(ld).args(args).arg("-o").arg(out).arg("-T").arg(script).arg(input), "GNU ld");
 }
 
 /// Link `t`'s objects with bald run as `ld.lld`, which must succeed.
 fn link_as_ld_lld(t: &TestDir, args: &[&str]) -> std::path::PathBuf {
     let ld_lld = t.path("ld.lld");
     if !ld_lld.exists() {
-        bald_test_support_base::fs::make_file_link(
-            bald_test_support_base::bald_executable(),
-            &ld_lld,
-        )
-        .unwrap();
+        bald_test_support_base::fs::make_file_link(bald_test_support_base::bald_executable(), &ld_lld).unwrap();
     }
     let exe = t.path("out");
-    output_ok(
-        Command::new(&ld_lld)
-            .arg("-o")
-            .arg(&exe)
-            .args(args)
-            .args(&t.objects),
-        "bald as ld.lld",
-    );
+    output_ok(Command::new(&ld_lld).arg("-o").arg(&exe).args(args).args(&t.objects), "bald as ld.lld");
     exe
 }
 
 /// The sections with both an address and a size.
 fn allocated(exe: &Path) -> Vec<Section> {
-    section_table(exe)
-        .into_iter()
-        .filter(|s| s.1 != 0 && s.2 != 0)
-        .collect()
+    section_table(exe).into_iter().filter(|s| s.1 != 0 && s.2 != 0).collect()
 }
 
 #[test]
@@ -90,12 +58,7 @@ fn linker_script_sections_place_order_and_define_the_image() {
     // The program checks the script's work from the inside: the table it
     // gathered sums to 5, the bounds symbols bracket it, .bss is real.
     let r = run(&exe);
-    assert_eq!(
-        r.status.code(),
-        Some(0),
-        "{}",
-        String::from_utf8_lossy(&r.stderr)
-    );
+    assert_eq!(r.status.code(), Some(0), "{}", String::from_utf8_lossy(&r.stderr));
     assert_eq!(String::from_utf8_lossy(&r.stdout), "script hello\n");
 
     let secs = section_table(&exe);
@@ -107,9 +70,7 @@ fn linker_script_sections_place_order_and_define_the_image() {
     assert!(find(&secs, ".bss").1 >= find(&secs, ".data").1 + find(&secs, ".data").2);
     // Discarded by the script, present in the input.
     assert!(
-        !secs
-            .iter()
-            .any(|s| s.0 == ".comment" || s.0.starts_with(".note")),
+        !secs.iter().any(|s| s.0 == ".comment" || s.0.starts_with(".note")),
         "the script's /DISCARD/ list survived: {secs:?}"
     );
     // Symbols the script defines, including one from inside a section body.
@@ -117,9 +78,7 @@ fn linker_script_sections_place_order_and_define_the_image() {
     let te = symbol_value(&exe, "table_end").expect("table_end");
     assert_eq!(te - ts, 8, "the KEEP'd table should hold two ints");
     assert_eq!(ts % 64, 0, "`. = ALIGN(64)` inside the body should hold");
-    assert!(
-        ts >= find(&secs, ".rodata").1 && te <= find(&secs, ".rodata").1 + find(&secs, ".rodata").2
-    );
+    assert!(ts >= find(&secs, ".rodata").1 && te <= find(&secs, ".rodata").1 + find(&secs, ".rodata").2);
     let end = symbol_value(&exe, "_end").expect("_end");
     assert_eq!(end % 16, 0);
     assert!(end >= find(&secs, ".bss").1 + find(&secs, ".bss").2);
@@ -138,11 +97,7 @@ fn linker_script_layout_matches_gnu_ld() {
     let obj = t.compile("prog.c", SCRIPT_FIXTURE, FIXTURE_FLAGS);
     // Absolute addresses, so the comparison does not turn on SIZEOF_HEADERS
     // (the two linkers emit a different number of program headers).
-    let script = write_file(
-        &t,
-        "image.ld",
-        SCRIPT_TEXT.replace("0x200000 + SIZEOF_HEADERS", "0x200200"),
-    );
+    let script = write_file(&t, "image.ld", SCRIPT_TEXT.replace("0x200000 + SIZEOF_HEADERS", "0x200200"));
     let ours = t.link_ok(&["-T", script.to_str().unwrap()]);
     let theirs = t.path("gnu.out");
     gnu_ld(ld, &[], &theirs, &script, &obj);
@@ -155,18 +110,8 @@ fn linker_script_layout_matches_gnu_ld() {
         .filter(|s| [".text", ".rodata", ".data", ".bss"].contains(&s.0.as_str()))
         .collect();
     assert_eq!(got, want, "section addresses and sizes differ from GNU ld");
-    for sym in [
-        "table_start",
-        "table_end",
-        "__bss_begin",
-        "__bss_end",
-        "_end",
-    ] {
-        assert_eq!(
-            symbol_value(&ours, sym),
-            symbol_value(&theirs, sym),
-            "script symbol {sym} differs from GNU ld"
-        );
+    for sym in ["table_start", "table_end", "__bss_begin", "__bss_end", "_end"] {
+        assert_eq!(symbol_value(&ours, sym), symbol_value(&theirs, sym), "script symbol {sym} differs from GNU ld");
     }
     // Both images run, and agree.
     assert_eq!(run(&ours).status.code(), run(&theirs).status.code());
@@ -192,16 +137,9 @@ fn linker_script_input_specs_order_across_files() {
             &[],
         );
     }
-    t.compile(
-        "start.s",
-        ".globl _start\n_start:\n mov $0, %edi\n mov $60, %eax\n syscall\n",
-        &[],
-    );
-    let script = write_file(
-        &t,
-        "order.ld",
-        "SECTIONS { . = 0x300000; .text : { *(.text.zeta) *(.text.alpha) *(.text) } }",
-    );
+    t.compile("start.s", ".globl _start\n_start:\n mov $0, %edi\n mov $60, %eax\n syscall\n", &[]);
+    let script =
+        write_file(&t, "order.ld", "SECTIONS { . = 0x300000; .text : { *(.text.zeta) *(.text.alpha) *(.text) } }");
     // Without ENTRY, a replacing script starts at `start`, else `.text`, as in ld.
     let exe = t.link_ok(&["-T", script.to_str().unwrap(), "-e", "_start"]);
     let v = |n: &str| symbol_value(&exe, n).unwrap_or_else(|| panic!("no {n}"));
@@ -219,18 +157,10 @@ fn linker_script_keep_survives_gc_sections() {
     let mut t = TestDir::new();
     t.compile("prog.c", SCRIPT_FIXTURE, FIXTURE_FLAGS);
     let kept = write_file(&t, "kept.ld", SCRIPT_TEXT);
-    let dropped = write_file(
-        &t,
-        "dropped.ld",
-        SCRIPT_TEXT.replace("KEEP(*(SORT_BY_NAME(.mytable)))", "*(.mytable)"),
-    );
+    let dropped = write_file(&t, "dropped.ld", SCRIPT_TEXT.replace("KEEP(*(SORT_BY_NAME(.mytable)))", "*(.mytable)"));
 
     let with_keep = t.link_ok(&["-T", kept.to_str().unwrap(), "--gc-sections"]);
-    assert_eq!(
-        run(&with_keep).status.code(),
-        Some(0),
-        "KEEP did not hold the table"
-    );
+    assert_eq!(run(&with_keep).status.code(), Some(0), "KEEP did not hold the table");
     // Nothing references the table, so without KEEP it goes, and the
     // program notices.
     let without = t.link_ok(&["-T", dropped.to_str().unwrap(), "--gc-sections"]);
@@ -267,11 +197,7 @@ fn linker_script_entry_and_orphan_sections() {
          . = ALIGN(4096);\n  .data : { *(.data) }\n}\n",
     );
     let exe = t.link_ok(&["-T", script.to_str().unwrap()]);
-    assert_eq!(
-        run(&exe).status.code(),
-        Some(3),
-        "ENTRY() should pick the entry symbol"
-    );
+    assert_eq!(run(&exe).status.code(), Some(3), "ENTRY() should pick the entry symbol");
     let secs = section_table(&exe);
     // The read-only orphan joins the read-only run and the writable one the
     // writable run — not the other way round. Both are packed where the
@@ -293,11 +219,7 @@ fn linker_script_entry_and_orphan_sections() {
         if out.status.success() {
             // Zero-size sections aside — ld drops the empty `.data` an
             // object carries, bald keeps it — every address must agree.
-            assert_eq!(
-                allocated(&exe),
-                allocated(&theirs),
-                "orphan placement differs from GNU ld"
-            );
+            assert_eq!(allocated(&exe), allocated(&theirs), "orphan placement differs from GNU ld");
         }
     }
 }
@@ -321,21 +243,11 @@ fn linker_script_memory_regions_and_load_addresses() {
     assert_eq!(find(&secs, ".data").1, 0x20000000, ".data runs from RAM");
     assert_eq!(find(&secs, ".bss").1, 0x20000008);
     // .bss is NOLOAD: address space, no file content.
-    assert!(
-        secs.iter().any(|s| s.0 == ".bss"),
-        "the NOLOAD section should still exist"
-    );
+    assert!(secs.iter().any(|s| s.0 == ".bss"), "the NOLOAD section should still exist");
     // The RW segment's p_paddr is in flash, right after .rodata.
     let segs = load_segments(&exe);
-    let rw = segs
-        .iter()
-        .find(|s| s.0 == 0x20000000)
-        .expect("a segment starting at the RAM address");
-    assert!(
-        (0x08000000..0x08080000).contains(&rw.1),
-        "the RAM segment should be LOADED from flash, got {:#x}",
-        rw.1
-    );
+    let rw = segs.iter().find(|s| s.0 == 0x20000000).expect("a segment starting at the RAM address");
+    assert!((0x08000000..0x08080000).contains(&rw.1), "the RAM segment should be LOADED from flash, got {:#x}", rw.1);
     // _data_load is that same address, and the data commands hold the
     // stack top and the entry point.
     assert_eq!(symbol_value(&exe, "_data_load"), Some(rw.1));
@@ -349,46 +261,21 @@ fn linker_script_memory_regions_and_load_addresses() {
     };
     let theirs = t.path("gnu.out");
     gnu_ld(ld, &[], &theirs, &script, &obj);
-    let alloc_only = |e: &Path| -> Vec<(String, u64, u64)> {
-        section_table(e).into_iter().filter(|s| s.1 != 0).collect()
-    };
-    assert_eq!(
-        alloc_only(&exe),
-        alloc_only(&theirs),
-        "section tables differ"
-    );
-    assert_eq!(
-        load_segments(&exe),
-        load_segments(&theirs),
-        "LOAD segments differ"
-    );
+    let alloc_only =
+        |e: &Path| -> Vec<(String, u64, u64)> { section_table(e).into_iter().filter(|s| s.1 != 0).collect() };
+    assert_eq!(alloc_only(&exe), alloc_only(&theirs), "section tables differ");
+    assert_eq!(load_segments(&exe), load_segments(&theirs), "LOAD segments differ");
     for sym in ["_data_load", "_stack_top", "_data_start", "_data_end"] {
-        assert_eq!(
-            symbol_value(&exe, sym),
-            symbol_value(&theirs, sym),
-            "{sym} differs"
-        );
+        assert_eq!(symbol_value(&exe, sym), symbol_value(&theirs, sym), "{sym} differs");
     }
     // What actually gets flashed: objcopy lays the image out by load
     // address, so this compares the bytes a programmer would burn.
     if Command::new("objcopy").arg("--version").output().is_ok() {
         let (a, b) = (t.path("ours.bin"), t.path("theirs.bin"));
         for (elf, bin) in [(&exe, &a), (&theirs, &b)] {
-            assert!(
-                Command::new("objcopy")
-                    .args(["-O", "binary"])
-                    .arg(elf)
-                    .arg(bin)
-                    .status()
-                    .unwrap()
-                    .success()
-            );
+            assert!(Command::new("objcopy").args(["-O", "binary"]).arg(elf).arg(bin).status().unwrap().success());
         }
-        assert_eq!(
-            std::fs::read(&a).unwrap(),
-            std::fs::read(&b).unwrap(),
-            "the flashed image differs from GNU ld's"
-        );
+        assert_eq!(std::fs::read(&a).unwrap(), std::fs::read(&b).unwrap(), "the flashed image differs from GNU ld's");
     }
 }
 
@@ -403,11 +290,7 @@ fn linker_script_empty_orphan_keeps_its_file_offset_in_bounds() {
         "empty-orphan.c",
         "__attribute__((section(\".payload\"), used)) int payload = 42;\n\
          void _start(void) {}\n",
-        &[
-            "-fno-pic",
-            "-ffreestanding",
-            "-fno-asynchronous-unwind-tables",
-        ],
+        &["-fno-pic", "-ffreestanding", "-fno-asynchronous-unwind-tables"],
     );
     let script = write_file(
         &t,
@@ -428,9 +311,7 @@ fn linker_script_empty_orphan_keeps_its_file_offset_in_bounds() {
     // The empty `.data` orphan has no header at all, as in ld; no header
     // left may point past the end of the file.
     assert!(
-        !data
-            .lines()
-            .any(|line| line.split_whitespace().any(|field| field == ".data")),
+        !data.lines().any(|line| line.split_whitespace().any(|field| field == ".data")),
         "the empty .data orphan should be stripped:\n{data}"
     );
     for line in data.lines().filter(|l| l.trim_start().starts_with('[')) {
@@ -439,10 +320,7 @@ fn linker_script_empty_orphan_keeps_its_file_offset_in_bounds() {
             continue;
         };
         let offset = u64::from_str_radix(fields[name + 3], 16).unwrap();
-        assert!(
-            offset <= file_size,
-            "offset {offset:#x} past the end:\n{data}"
-        );
+        assert!(offset <= file_size, "offset {offset:#x} past the end:\n{data}");
     }
 }
 
@@ -486,16 +364,8 @@ fn linker_script_data_commands_and_fill_write_bytes() {
     // between them, and 0x90 where the ALIGN(8) left a hole.
     assert_eq!(&body[..6], &[0x11, 0x55, 0x44, 0x33, 0x22, 0xaa]);
     let quad = body.len() - 11;
-    assert!(
-        body[6..quad].iter().all(|&b| b == 0x90),
-        "the fill pattern should cover the ALIGN hole: {body:02x?}"
-    );
-    assert_eq!(
-        &body[quad..],
-        &[
-            0xdd, 0xcc, 0xbb, 0xaa, 0x99, 0x88, 0x77, 0x66, 0x88, 0x77, 0xbb
-        ]
-    );
+    assert!(body[6..quad].iter().all(|&b| b == 0x90), "the fill pattern should cover the ALIGN hole: {body:02x?}");
+    assert_eq!(&body[quad..], &[0xdd, 0xcc, 0xbb, 0xaa, 0x99, 0x88, 0x77, 0x66, 0x88, 0x77, 0xbb]);
     assert_eq!(run(&exe).status.code(), Some(0));
 }
 
@@ -538,11 +408,7 @@ fn linker_script_phdrs_declares_the_program_headers() {
             .collect::<Vec<_>>()
             .join("\n")
     };
-    assert_eq!(
-        headers(&ours),
-        headers(&theirs),
-        "program headers differ from GNU ld"
-    );
+    assert_eq!(headers(&ours), headers(&theirs), "program headers differ from GNU ld");
 }
 
 /// A PHDRS LOAD holding NOBITS sections alone has nothing in the file, but
@@ -635,11 +501,7 @@ fn a_phdrs_load_led_by_nobits_starts_at_its_address() {
 
 /// The LOADs as readelf prints them, offsets included.
 fn loads(exe: &Path) -> Vec<String> {
-    readelf_stdout(&["-lW"], exe)
-        .lines()
-        .filter(|l| l.trim_start().starts_with("LOAD"))
-        .map(str::to_string)
-        .collect()
+    readelf_stdout(&["-lW"], exe).lines().filter(|l| l.trim_start().starts_with("LOAD")).map(str::to_string).collect()
 }
 
 /// A NOLOAD section with no `:phdr` of its own joins no PHDRS segment, as
@@ -751,8 +613,7 @@ fn an_empty_phdrs_load_takes_gnu_lds_running_offset() {
                 .unwrap()
         };
         // The end of the ELF header and program header table.
-        let headers_end =
-            field("Start of program headers:") + 56 * field("Number of program headers:");
+        let headers_end = field("Start of program headers:") + 56 * field("Number of program headers:");
         let expected = match empty {
             0 => headers_end,
             _ => loads[empty - 1][0] + loads[empty - 1][2],
@@ -760,10 +621,7 @@ fn an_empty_phdrs_load_takes_gnu_lds_running_offset() {
         assert_eq!(loads[empty], [expected, 0, 0, 0], "{linker}: {loads:x?}");
     };
     for (empty, phdrs) in [
-        (
-            0,
-            "PHDRS { empty PT_LOAD; text PT_LOAD; data PT_LOAD; dyn PT_DYNAMIC; stack PT_GNU_STACK FLAGS(6); }",
-        ),
+        (0, "PHDRS { empty PT_LOAD; text PT_LOAD; data PT_LOAD; dyn PT_DYNAMIC; stack PT_GNU_STACK FLAGS(6); }"),
         (
             1,
             "PHDRS { text PT_LOAD FILEHDR PHDRS; empty PT_LOAD; data PT_LOAD; dyn PT_DYNAMIC; stack PT_GNU_STACK FLAGS(6); }",
@@ -774,15 +632,7 @@ fn an_empty_phdrs_load_takes_gnu_lds_running_offset() {
         check(&so, empty, "bald");
         if let Some(ld) = system_ld() {
             let theirs = t.path("gnu.so");
-            output_ok(
-                Command::new(ld)
-                    .args(["-shared", "-o"])
-                    .arg(&theirs)
-                    .arg("-T")
-                    .arg(&script)
-                    .arg(&obj),
-                "GNU ld",
-            );
+            output_ok(Command::new(ld).args(["-shared", "-o"]).arg(&theirs).arg("-T").arg(&script).arg(&obj), "GNU ld");
             check(&theirs, empty, "GNU ld");
         }
     }
@@ -802,20 +652,14 @@ fn linker_script_handles_gnu_lds_own_default_script() {
     let out = Command::new(ld).arg("--verbose").output().unwrap();
     let text = String::from_utf8_lossy(&out.stdout);
     // The script sits between two rules of `=` characters.
-    let parts: Vec<&str> = text
-        .split("==================================================")
-        .collect();
+    let parts: Vec<&str> = text.split("==================================================").collect();
     let Some(script_text) = parts.get(1) else {
         eprintln!("skipping: could not find the default script in `ld --verbose`");
         return;
     };
     let t = TestDir::new();
     let script = write_file(&t, "default.ld", script_text);
-    let src = write_file(
-        &t,
-        "h.c",
-        "#include <stdio.h>\nint main(void){ printf(\"ok\\n\"); return 3; }\n",
-    );
+    let src = write_file(&t, "h.c", "#include <stdio.h>\nint main(void){ printf(\"ok\\n\"); return 3; }\n");
     let exe = t.path("h.out");
     let build = driver(&t, "gcc")
         .args(["-no-pie", "-O1", "-o"])
@@ -824,18 +668,9 @@ fn linker_script_handles_gnu_lds_own_default_script() {
         .arg(format!("-Wl,-T,{}", script.display()))
         .output()
         .unwrap();
-    assert!(
-        build.status.success(),
-        "linking with ld's own script failed:\n{}",
-        String::from_utf8_lossy(&build.stderr)
-    );
+    assert!(build.status.success(), "linking with ld's own script failed:\n{}", String::from_utf8_lossy(&build.stderr));
     let r = run(&exe);
-    assert_eq!(
-        r.status.code(),
-        Some(3),
-        "{}",
-        String::from_utf8_lossy(&r.stderr)
-    );
+    assert_eq!(r.status.code(), Some(3), "{}", String::from_utf8_lossy(&r.stderr));
     assert_eq!(String::from_utf8_lossy(&r.stdout), "ok\n");
     // The script's DATA_SEGMENT_RELRO_END is what a PT_GNU_RELRO comes from,
     // and its region has to end on a page boundary or the loader would make
@@ -847,11 +682,7 @@ fn linker_script_handles_gnu_lds_own_default_script() {
         .expect("a PT_GNU_RELRO built from the script's DATA_SEGMENT_RELRO_END");
     let f: Vec<&str> = relro.split_whitespace().collect();
     let hex = |s: &str| u64::from_str_radix(s.trim_start_matches("0x"), 16).unwrap();
-    assert_eq!(
-        (hex(f[2]) + hex(f[5])) % 4096,
-        0,
-        "the RELRO region must end on a page: {relro}"
-    );
+    assert_eq!((hex(f[2]) + hex(f[5])) % 4096, 0, "the RELRO region must end on a page: {relro}");
 }
 
 /// GNU ld's default script for each kind of output, given back to it with
@@ -884,26 +715,16 @@ fn gnu_lds_default_scripts_for_every_output_kind_link_programs_that_run() {
          start == __executable_start);\n  return 3;\n}\n",
     );
     let script = |name: &str, mode: &[&str]| {
-        let out = Command::new(ld)
-            .args(mode)
-            .arg("--verbose")
-            .output()
-            .unwrap();
+        let out = Command::new(ld).args(mode).arg("--verbose").output().unwrap();
         let text = String::from_utf8_lossy(&out.stdout).into_owned();
-        let script = text
-            .split("==================================================")
-            .nth(1)?;
+        let script = text.split("==================================================").nth(1)?;
         Some(write_file(&t, name, script))
     };
     let static_glibc = glibc_static_available();
     for (name, mode, flags) in [
         ("pie", &["-pie"][..], &["-pie"][..]),
         ("pie-now", &["-pie", "-z", "now"], &["-pie", "-Wl,-z,now"]),
-        (
-            "now",
-            &["-z", "relro", "-z", "now"],
-            &["-no-pie", "-Wl,-z,relro,-z,now"],
-        ),
+        ("now", &["-z", "relro", "-z", "now"], &["-no-pie", "-Wl,-z,relro,-z,now"]),
         ("static", &["-static"], &["-static"]),
         ("static-pie", &["-pie"], &["-static-pie"]),
     ] {
@@ -923,11 +744,7 @@ fn gnu_lds_default_scripts_for_every_output_kind_link_programs_that_run() {
             .arg(format!("-Wl,-T,{}", script.display()))
             .output()
             .unwrap();
-        assert!(
-            build.status.success(),
-            "{name}: {}",
-            String::from_utf8_lossy(&build.stderr)
-        );
+        assert!(build.status.success(), "{name}: {}", String::from_utf8_lossy(&build.stderr));
         let r = run(&exe);
         assert_eq!(r.status.code(), Some(3), "{name}: {r:?}");
         assert_eq!(String::from_utf8_lossy(&r.stdout), "ok 2 1 1 1\n", "{name}");
@@ -960,10 +777,7 @@ fn target_binary_and_create_object_symbols() {
         .map(|c| if c.is_ascii_alphanumeric() { c } else { '_' })
         .collect();
     let start = symbol_value(&exe, &format!("_binary_{stem}_start")).unwrap();
-    assert_eq!(
-        symbol_value(&exe, &format!("_binary_{stem}_end")),
-        Some(start + 8)
-    );
+    assert_eq!(symbol_value(&exe, &format!("_binary_{stem}_end")), Some(start + 8));
 }
 
 #[test]
@@ -973,18 +787,12 @@ fn linker_script_errors_name_what_they_cannot_do() {
     // Parse-time refusals: the script never reaches the linker at all, so
     // these need no input file.
     for (script, needle) in [
-        (
-            "SECTIONS { .t : { *(.text) } } INCLUDE \"other.ld\";",
-            "INCLUDE",
-        ),
+        ("SECTIONS { .t : { *(.text) } } INCLUDE \"other.ld\";", "INCLUDE"),
         ("OVERLAY 0x100 : { .a { *(.a) } }", "SECTIONS"),
         ("REGION_ALIAS(\"a\", \"b\")", "no memory region"),
         ("SECTIONS { .t : { *(.text) }", "unterminated"),
         ("MEMORY { r : ORIGIN = 0 }", "LENGTH"),
-        (
-            "MEMORY { r (rz) : ORIGIN = 0, LENGTH = 1K }",
-            "unknown MEMORY attribute `z`",
-        ),
+        ("MEMORY { r (rz) : ORIGIN = 0, LENGTH = 1K }", "unknown MEMORY attribute `z`"),
         ("SECTIONS { . = DATA_SEGMENT_ALIGN(1); }", "expected `,`"),
         ("frobnicate { }", "unknown script command"),
     ] {
@@ -997,10 +805,7 @@ fn linker_script_errors_name_what_they_cannot_do() {
             .unwrap();
         let err = String::from_utf8_lossy(&out.stderr).into_owned();
         assert!(!out.status.success(), "`{script}` should be rejected");
-        assert!(
-            err.contains(needle),
-            "`{script}`\nwanted `{needle}`, got: {err}"
-        );
+        assert!(err.contains(needle), "`{script}`\nwanted `{needle}`, got: {err}");
     }
 }
 
@@ -1013,11 +818,7 @@ fn linker_script_layout_errors_name_the_script_construct() {
     // script never declared, and an INSERT script trying to place a section
     // itself.
     let mut t = TestDir::new();
-    t.compile(
-        "e.s",
-        ".text\n.globl _start\n_start:\n mov $0, %edi\n mov $60, %eax\n syscall\n",
-        &[],
-    );
+    t.compile("e.s", ".text\n.globl _start\n_start:\n mov $0, %edi\n mov $60, %eax\n syscall\n", &[]);
     // An undeclared region is only a warning, as in GNU ld 2.44.
     let path = write_file(&t, "warn.ld", "SECTIONS { .t : { *(.text) } > nosuch }");
     let (_, out) = t.link(&["-T", path.to_str().unwrap()]);
@@ -1041,19 +842,13 @@ fn linker_script_layout_errors_name_the_script_construct() {
             "no memory region specified for loadable section `.data`",
         ),
         ("SECTIONS { .t : { *(.text) } :nosuchphdr }", "nosuchphdr"),
-        (
-            "SECTIONS { .extra 0x50000 : { *(.text) } } INSERT AFTER .data;",
-            "INSERT",
-        ),
+        ("SECTIONS { .extra 0x50000 : { *(.text) } } INSERT AFTER .data;", "INSERT"),
     ] {
         let path = write_file(&t, "bad.ld", script);
         let (_, out) = t.link(&["-T", path.to_str().unwrap()]);
         let err = String::from_utf8_lossy(&out.stderr).into_owned();
         assert!(!out.status.success(), "`{script}` should be rejected");
-        assert!(
-            err.contains(needle),
-            "`{script}`\nwanted `{needle}`, got: {err}"
-        );
+        assert!(err.contains(needle), "`{script}`\nwanted `{needle}`, got: {err}");
     }
 }
 
@@ -1085,11 +880,7 @@ fn memory_attributes_place_unassigned_output_sections() {
     let exe = t.link_ok(&["-T", script.to_str().unwrap()]);
     let sections = section_table(&exe);
     let address = |name: &str| {
-        sections
-            .iter()
-            .find(|section| section.0 == name)
-            .unwrap_or_else(|| panic!("missing {name}: {sections:?}"))
-            .1
+        sections.iter().find(|section| section.0 == name).unwrap_or_else(|| panic!("missing {name}: {sections:?}")).1
     };
     assert!((0x10000..0x20000).contains(&address(".text")));
     assert!((0x10000..0x20000).contains(&address(".rodata")));
@@ -1157,11 +948,7 @@ fn linker_script_include_and_sorting() {
     // the most strictly aligned input first.
 
     for section in [".init_array", ".packed"] {
-        assert_eq!(
-            contents(&ours, section),
-            contents(&theirs, section),
-            "{section} contents differ from GNU ld"
-        );
+        assert_eq!(contents(&ours, section), contents(&theirs, section), "{section} contents differ from GNU ld");
     }
     assert_eq!(run(&ours).status.code(), Some(0));
 }
@@ -1202,31 +989,15 @@ fn linker_script_overlays_share_an_address() {
 
     let secs = section_table(&ours);
     assert_eq!(find(&secs, ".over0").1, 0x20001000);
-    assert_eq!(
-        find(&secs, ".over1").1,
-        0x20001000,
-        "both members run at one address"
-    );
-    assert_eq!(
-        symbol_value(&ours, "_after"),
-        Some(0x20001010),
-        "past the longest"
-    );
+    assert_eq!(find(&secs, ".over1").1, 0x20001000, "both members run at one address");
+    assert_eq!(symbol_value(&ours, "_after"), Some(0x20001010), "past the longest");
     // Stored one after the other, and the copy symbols say where.
     assert_eq!(symbol_value(&ours, "__load_start_over0"), Some(0x08010000));
     assert_eq!(symbol_value(&ours, "__load_stop_over1"), Some(0x08010018));
     assert_eq!(allocated(&ours), allocated(&theirs));
-    assert_eq!(
-        load_segments(&ours),
-        load_segments(&theirs),
-        "LOAD segments differ"
-    );
+    assert_eq!(load_segments(&ours), load_segments(&theirs), "LOAD segments differ");
     for sym in ["_after", "__load_start_over0", "__load_stop_over1"] {
-        assert_eq!(
-            symbol_value(&ours, sym),
-            symbol_value(&theirs, sym),
-            "{sym}"
-        );
+        assert_eq!(symbol_value(&ours, sym), symbol_value(&theirs, sym), "{sym}");
     }
 }
 
@@ -1317,11 +1088,7 @@ fn an_empty_section_defining_symbols_is_placed_in_its_region() {
         return;
     };
     let mut t = TestDir::new();
-    let obj = t.compile(
-        "o.s",
-        ".text\n.globl _start\n_start: ret\n.data\n.byte 9\n",
-        &[],
-    );
+    let obj = t.compile("o.s", ".text\n.globl _start\n_start: ret\n.data\n.byte 9\n", &[]);
     let script = write_file(
         &t,
         "o.ld",
@@ -1336,11 +1103,7 @@ fn an_empty_section_defining_symbols_is_placed_in_its_region() {
     gnu_ld(ld, &[], &theirs, &script, &obj);
     assert_eq!(symbol_value(&ours, "heap_start"), Some(0x200000));
     for sym in ["heap_start", "heap_plus", "after"] {
-        assert_eq!(
-            symbol_value(&ours, sym),
-            symbol_value(&theirs, sym),
-            "{sym}"
-        );
+        assert_eq!(symbol_value(&ours, sym), symbol_value(&theirs, sym), "{sym}");
     }
 }
 
@@ -1377,10 +1140,7 @@ fn overlay_members_share_an_unaligned_address() {
     let secs = allocated(&ours);
     assert_eq!(find(&secs, ".ov2").1, 0x200004, "{secs:?}");
     assert_eq!(secs, allocated(&theirs));
-    assert_eq!(
-        symbol_value(&ours, "_start"),
-        symbol_value(&theirs, "_start")
-    );
+    assert_eq!(symbol_value(&ours, "_start"), symbol_value(&theirs, "_start"));
 }
 
 /// A script of MEMORY alone lays the image out as an empty SECTIONS
@@ -1436,16 +1196,10 @@ fn input_scripts_asking_nothing_are_accepted() {
         return;
     }
     let mut t = TestDir::new();
-    t.compile(
-        "m.s",
-        ".text\n.globl _start\n_start:\n mov $0, %edi\n mov $60, %eax\n syscall\n",
-        &[],
-    );
-    for (name, text) in [
-        ("empty.ld", ""),
-        ("comment.ld", "/* nothing here */\n"),
-        ("target.ld", "TARGET(elf64-x86-64)\n"),
-    ] {
+    t.compile("m.s", ".text\n.globl _start\n_start:\n mov $0, %edi\n mov $60, %eax\n syscall\n", &[]);
+    for (name, text) in
+        [("empty.ld", ""), ("comment.ld", "/* nothing here */\n"), ("target.ld", "TARGET(elf64-x86-64)\n")]
+    {
         let script = write_file(&t, name, text);
         let (exe, out) = t.link(&[script.to_str().unwrap()]);
         assert_success(&out);
@@ -1455,10 +1209,7 @@ fn input_scripts_asking_nothing_are_accepted() {
     std::fs::write(&garbage, [0u8; 64]).unwrap();
     let (_, out) = t.link(&[garbage.to_str().unwrap()]);
     let stderr = String::from_utf8_lossy(&out.stderr);
-    assert!(
-        !out.status.success() && stderr.contains("unrecognized file type"),
-        "{stderr}"
-    );
+    assert!(!out.status.success() && stderr.contains("unrecognized file type"), "{stderr}");
 }
 
 /// Within a PHDRS LOAD, ld lays the sections out in the file by load
@@ -1483,8 +1234,7 @@ fn a_phdrs_load_lays_its_sections_out_by_load_address() {
          .section .bar,\"a\"\n.byte 2\n",
         &[],
     );
-    let head =
-        "PHDRS { text PT_LOAD; data PT_LOAD; }\nSECTIONS { .text 0x10000 : { *(.text) } :text\n";
+    let head = "PHDRS { text PT_LOAD; data PT_LOAD; }\nSECTIONS { .text 0x10000 : { *(.text) } :text\n";
     let layouts = [
         ".foo 0x20000 : { *(.foo) } .bar 0x20001 : { *(.bar) } }",
         ".foo 0x10100 : { *(.foo) } .bar 0x10800 : { *(.bar) } }",
@@ -1504,13 +1254,7 @@ fn a_phdrs_load_lays_its_sections_out_by_load_address() {
         let sections: Vec<String> = readelf_stdout(&["-SW"], exe)
             .lines()
             .filter(|l| [".text ", ".foo ", ".bar "].iter().any(|n| l.contains(n)))
-            .map(|l| {
-                l.split_whitespace()
-                    .skip(1)
-                    .take(5)
-                    .collect::<Vec<_>>()
-                    .join(" ")
-            })
+            .map(|l| l.split_whitespace().skip(1).take(5).collect::<Vec<_>>().join(" "))
             .collect();
         format!("{phdrs}\n{}", sections.join("\n"))
     };
@@ -1557,18 +1301,8 @@ fn a_section_phdrs_puts_in_no_load_goes_past_the_loaded_image() {
             .join("\n");
         let sections: Vec<String> = readelf_stdout(&["-SW"], exe)
             .lines()
-            .filter(|l| {
-                [".text ", ".foo ", ".note ", ".data "]
-                    .iter()
-                    .any(|n| l.contains(n))
-            })
-            .map(|l| {
-                l.split_whitespace()
-                    .skip(1)
-                    .take(5)
-                    .collect::<Vec<_>>()
-                    .join(" ")
-            })
+            .filter(|l| [".text ", ".foo ", ".note ", ".data "].iter().any(|n| l.contains(n)))
+            .map(|l| l.split_whitespace().skip(1).take(5).collect::<Vec<_>>().join(" "))
             .collect();
         format!("{phdrs}\n{}", sections.join("\n"))
     };
@@ -1580,23 +1314,11 @@ fn a_section_phdrs_puts_in_no_load_goes_past_the_loaded_image() {
             .collect()
     };
     for foo in [":NONE", ":text"] {
-        let script = write_file(
-            &t,
-            "p.ld",
-            format!("{head}.foo : {{ *(.foo) }} {foo}\n{tail}"),
-        );
+        let script = write_file(&t, "p.ld", format!("{head}.foo : {{ *(.foo) }} {foo}\n{tail}"));
         let (ours, out) = t.link(&["-T", script.to_str().unwrap()]);
         assert_success(&out);
         let theirs = t.path("gnu.out");
-        let gnu = output_ok(
-            Command::new(ld)
-                .arg("-o")
-                .arg(&theirs)
-                .arg("-T")
-                .arg(&script)
-                .arg(&obj),
-            "GNU ld",
-        );
+        let gnu = output_ok(Command::new(ld).arg("-o").arg(&theirs).arg("-T").arg(&script).arg(&obj), "GNU ld");
         assert_eq!(layout(&ours), layout(&theirs), "{foo}");
         assert_eq!(unloaded(&out.stderr), unloaded(&gnu.stderr), "{foo}");
         assert!(unloaded(&out.stderr).contains(&".note".to_string()));
@@ -1616,11 +1338,8 @@ fn phdrs_loads_go_in_the_file_by_load_address() {
         return;
     };
     let mut t = TestDir::new();
-    let obj = t.compile(
-        "o.s",
-        ".text\n.globl _start\n_start: ret\n.section .foo,\"a\"\n.quad 1\n.data\n.long 9\n",
-        &[],
-    );
+    let obj =
+        t.compile("o.s", ".text\n.globl _start\n_start: ret\n.section .foo,\"a\"\n.quad 1\n.data\n.long 9\n", &[]);
     let scripts = [
         "PHDRS { data PT_LOAD; text PT_LOAD; }\nSECTIONS {\n\
          .text 0x400000 : { *(.text) } :text\n.foo : { *(.foo) }\n\
@@ -1639,13 +1358,7 @@ fn phdrs_loads_go_in_the_file_by_load_address() {
         let sections: Vec<String> = readelf_stdout(&["-SW"], exe)
             .lines()
             .filter(|l| [".text ", ".foo ", ".data "].iter().any(|n| l.contains(n)))
-            .map(|l| {
-                l.split_whitespace()
-                    .skip(1)
-                    .take(5)
-                    .collect::<Vec<_>>()
-                    .join(" ")
-            })
+            .map(|l| l.split_whitespace().skip(1).take(5).collect::<Vec<_>>().join(" "))
             .collect();
         format!("{phdrs}\n{}", sections.join("\n"))
     };
@@ -1668,74 +1381,38 @@ fn a_header_load_after_a_bare_load_is_gnu_lds_error() {
         return;
     }
     let mut t = TestDir::new();
-    let obj = t.compile(
-        "o.s",
-        ".text\n.globl _start\n_start: ret\n.data\n.long 9\n",
-        &[],
-    );
+    let obj = t.compile("o.s", ".text\n.globl _start\n_start: ret\n.data\n.long 9\n", &[]);
     let body = "SECTIONS { . = 0x400000 + SIZEOF_HEADERS; .text : { *(.text) } :text\n\
                 .data 0x600000 : { *(.data) } :data }\n";
     let ld_lld = t.path("ld.lld");
-    bald_test_support_base::fs::make_file_link(bald_test_support_base::bald_executable(), &ld_lld)
-        .unwrap();
+    bald_test_support_base::fs::make_file_link(bald_test_support_base::bald_executable(), &ld_lld).unwrap();
     let message = "PHDRS and FILEHDR are not supported when prior PT_LOAD headers lack them";
     for (i, (phdrs, refused)) in [
         ("data PT_LOAD; text PT_LOAD FILEHDR PHDRS;", true),
-        (
-            "data PT_LOAD; text PT_LOAD PHDRS; note PT_NOTE FILEHDR;",
-            true,
-        ),
+        ("data PT_LOAD; text PT_LOAD PHDRS; note PT_NOTE FILEHDR;", true),
         ("text PT_LOAD FILEHDR PHDRS; data PT_LOAD;", false),
-        (
-            "note PT_NOTE; text PT_LOAD FILEHDR PHDRS; data PT_LOAD;",
-            false,
-        ),
+        ("note PT_NOTE; text PT_LOAD FILEHDR PHDRS; data PT_LOAD;", false),
     ]
     .into_iter()
     .enumerate()
     {
-        let script = write_file(
-            &t,
-            &format!("h{i}.ld"),
-            format!("PHDRS {{ {phdrs} }}\n{body}"),
-        );
+        let script = write_file(&t, &format!("h{i}.ld"), format!("PHDRS {{ {phdrs} }}\n{body}"));
         let (_, ours) = t.link(&["-T", script.to_str().unwrap()]);
         let ours_err = String::from_utf8_lossy(&ours.stderr);
         assert_eq!(!ours.status.success(), refused, "{phdrs}: {ours_err}");
         assert_eq!(ours_err.contains(message), refused, "{phdrs}: {ours_err}");
         if let Some(ld) = system_ld() {
-            let gnu = Command::new(ld)
-                .arg("-T")
-                .arg(&script)
-                .arg(&obj)
-                .arg("-o")
-                .arg(t.path("gnu.out"))
-                .output()
-                .unwrap();
+            let gnu =
+                Command::new(ld).arg("-T").arg(&script).arg(&obj).arg("-o").arg(t.path("gnu.out")).output().unwrap();
             let gnu_err = String::from_utf8_lossy(&gnu.stderr);
             assert_eq!(!gnu.status.success(), refused, "GNU ld, {phdrs}: {gnu_err}");
-            assert_eq!(
-                gnu_err.contains(message),
-                refused,
-                "GNU ld, {phdrs}: {gnu_err}"
-            );
+            assert_eq!(gnu_err.contains(message), refused, "GNU ld, {phdrs}: {gnu_err}");
         }
         // ld.lld lays every one out, and bald run as ld.lld too.
         for linker in [Command::new(&ld_lld), reference_lld(Flavor::LdLld)] {
             let mut linker = linker;
-            let out = linker
-                .arg("-T")
-                .arg(&script)
-                .arg(&obj)
-                .arg("-o")
-                .arg(t.path("lld.out"))
-                .output()
-                .unwrap();
-            assert!(
-                out.status.success(),
-                "{phdrs}: {}",
-                String::from_utf8_lossy(&out.stderr)
-            );
+            let out = linker.arg("-T").arg(&script).arg(&obj).arg("-o").arg(t.path("lld.out")).output().unwrap();
+            assert!(out.status.success(), "{phdrs}: {}", String::from_utf8_lossy(&out.stderr));
         }
     }
 }
@@ -1749,11 +1426,7 @@ fn linker_script_top_level_commands_are_applied() {
     // references all by itself. Parsing these and ignoring them would write
     // the wrong file, or drop an input, without saying anything.
     let mut t = TestDir::new();
-    let obj = t.obj(
-        "s.s",
-        ".text\n.globl _start\n_start:\n mov $7, %edi\n mov $60, %eax\n syscall\n",
-        &[],
-    );
+    let obj = t.obj("s.s", ".text\n.globl _start\n_start:\n mov $7, %edi\n mov $60, %eax\n syscall\n", &[]);
     let out = t.path("named-by-the-script.out");
     let script = write_file(
         &t,
@@ -1767,10 +1440,7 @@ fn linker_script_top_level_commands_are_applied() {
         ),
     );
     // No -o and no input on the command line: the script supplies both.
-    let result = Command::new(env!("CARGO_BIN_EXE_bald"))
-        .args(["-T", script.to_str().unwrap()])
-        .output()
-        .unwrap();
+    let result = Command::new(env!("CARGO_BIN_EXE_bald")).args(["-T", script.to_str().unwrap()]).output().unwrap();
     assert_success(&result);
     assert!(out.exists(), "OUTPUT() should have named the file");
     assert_eq!(run(&out).status.code(), Some(7));
@@ -1799,23 +1469,12 @@ fn linker_script_version_and_nocrossrefs() {
     // A `VERSION { ... }` command is the same grammar --version-script
     // takes, and bald applies it the same way.
     let mut t = TestDir::new();
-    t.compile(
-        "lib.c",
-        "int public_one(void){ return 1; }\nint private_one(void){ return 2; }\n",
-        &["-fPIC", "-O1"],
-    );
-    let script = write_file(
-        &t,
-        "v.ld",
-        "VERSION {\n  MYLIB_1.0 { global: public_one; local: *; };\n}\n",
-    );
+    t.compile("lib.c", "int public_one(void){ return 1; }\nint private_one(void){ return 2; }\n", &["-fPIC", "-O1"]);
+    let script = write_file(&t, "v.ld", "VERSION {\n  MYLIB_1.0 { global: public_one; local: *; };\n}\n");
     let so = t.link_ok(&["-shared", "-T", script.to_str().unwrap()]);
     let dynsyms = readelf_stdout(&["--dyn-syms", "-W"], &so);
     assert!(dynsyms.contains("public_one@@MYLIB_1.0"), "{dynsyms}");
-    assert!(
-        !dynsyms.contains("private_one"),
-        "local: * should hide it:\n{dynsyms}"
-    );
+    assert!(!dynsyms.contains("private_one"), "local: * should hide it:\n{dynsyms}");
 
     // NOCROSSREFS: a reference between two sections that must not know
     // about each other fails the link, as it does in ld — this is what an
@@ -1837,20 +1496,11 @@ fn linker_script_version_and_nocrossrefs() {
     );
     let (_, out) = t.link(&["-T", crossing.to_str().unwrap()]);
     let err = String::from_utf8_lossy(&out.stderr);
-    assert!(
-        !out.status.success(),
-        "the crossing reference should fail the link"
-    );
+    assert!(!out.status.success(), "the crossing reference should fail the link");
     assert!(err.contains("NOCROSSREFS") && err.contains("f1"), "{err}");
 
     // Without the crossing reference the same script links.
-    let apart = write_file(
-        &t,
-        "apart.ld",
-        std::fs::read_to_string(&crossing)
-            .unwrap()
-            .replace(".ov0", ".nothing"),
-    );
+    let apart = write_file(&t, "apart.ld", std::fs::read_to_string(&crossing).unwrap().replace(".ov0", ".nothing"));
     t.link_ok(&["-T", apart.to_str().unwrap()]);
 }
 
@@ -1869,33 +1519,18 @@ fn linker_script_automatic_binning_paths_agree() {
         padding.push_str(&format!(".section .bald_padding_{index},\"\"\n"));
     }
     t.compile("padding.s", &padding, &[]);
-    let script = write_file(
-        &t,
-        "image.ld",
-        SCRIPT_TEXT.replace("*(.eh_frame)", "*(.eh_frame) *(.bald_padding_*)"),
-    );
+    let script = write_file(&t, "image.ld", SCRIPT_TEXT.replace("*(.eh_frame)", "*(.eh_frame) *(.bald_padding_*)"));
 
     let mut images = Vec::new();
-    for (name, selection) in [
-        ("parallel", None),
-        ("serial", Some("--unique=.bald_never_matches")),
-    ] {
+    for (name, selection) in [("parallel", None), ("serial", Some("--unique=.bald_never_matches"))] {
         let exe = t.path(name);
         let mut command = Command::new(env!("CARGO_BIN_EXE_bald"));
-        command
-            .env("BALD_CACHE", "0")
-            .args(["--no-fork", "-o"])
-            .arg(&exe)
-            .args(["-T", script.to_str().unwrap()]);
+        command.env("BALD_CACHE", "0").args(["--no-fork", "-o"]).arg(&exe).args(["-T", script.to_str().unwrap()]);
         if let Some(argument) = selection {
             command.arg(argument);
         }
         let output = command.args(&t.objects).output().unwrap();
-        assert!(
-            output.status.success(),
-            "{name} binning failed:\n{}",
-            String::from_utf8_lossy(&output.stderr)
-        );
+        assert!(output.status.success(), "{name} binning failed:\n{}", String::from_utf8_lossy(&output.stderr));
         assert_eq!(run(&exe).status.code(), Some(0), "{name} image failed");
         images.push(std::fs::read(exe).unwrap());
     }
@@ -1919,10 +1554,7 @@ fn oformat_binary_writes_the_image_itself() {
     let ours = t.link_ok(&["--oformat", "binary", "-T", script.to_str().unwrap()]);
     let theirs = t.path("gnu.bin");
     gnu_ld(ld, &["--oformat", "binary"], &theirs, &script, &obj);
-    let (a, b) = (
-        std::fs::read(&ours).unwrap(),
-        std::fs::read(&theirs).unwrap(),
-    );
+    let (a, b) = (std::fs::read(&ours).unwrap(), std::fs::read(&theirs).unwrap());
     assert_eq!(a.len(), b.len(), "image sizes differ");
     assert_eq!(a, b, "the raw image differs from GNU ld's");
     // It is an image, not an ELF.
@@ -1948,14 +1580,8 @@ fn print_memory_usage_reports_each_region() {
     assert_success(&out);
     let table = String::from_utf8_lossy(&out.stdout);
     assert!(table.contains("Memory region"), "{table}");
-    assert!(
-        table.contains("flash:") && table.contains("512 KB"),
-        "{table}"
-    );
-    assert!(
-        table.contains("ram:") && table.contains("128 KB"),
-        "{table}"
-    );
+    assert!(table.contains("flash:") && table.contains("512 KB"), "{table}");
+    assert!(table.contains("ram:") && table.contains("128 KB"), "{table}");
     if let Some(ld) = system_ld() {
         let theirs = Command::new(ld)
             .args(["--print-memory-usage", "-o"])
@@ -1978,11 +1604,7 @@ fn overlapping_sections_are_named_not_asserted() {
     // that by default and names both; so does bald, instead of failing
     // somewhere inside the writer.
     let mut t = TestDir::new();
-    t.compile(
-        "o.s",
-        ".text\n.globl _start\n_start: ret\n.section .rodata\n.quad 1\n.quad 2\n",
-        &[],
-    );
+    t.compile("o.s", ".text\n.globl _start\n_start: ret\n.section .rodata\n.quad 1\n.quad 2\n", &[]);
     let script = write_file(
         &t,
         "overlap.ld",
@@ -1992,10 +1614,7 @@ fn overlapping_sections_are_named_not_asserted() {
     let (_, out) = t.link(&["-T", script.to_str().unwrap()]);
     let err = String::from_utf8_lossy(&out.stderr);
     assert!(!out.status.success(), "the overlap should fail the link");
-    assert!(
-        err.contains("overlaps section") && err.contains(".text") && err.contains(".rodata"),
-        "{err}"
-    );
+    assert!(err.contains("overlaps section") && err.contains(".text") && err.contains(".rodata"), "{err}");
     // And the check can be turned off, as in ld.
     t.link_ok(&["-T", script.to_str().unwrap(), "--no-check-sections"]);
 }
@@ -2006,16 +1625,8 @@ fn trace_symbol_and_cref_report_who_uses_a_name() {
         return;
     }
     let mut t = TestDir::new();
-    t.compile(
-        "def.c",
-        "int table[4] = {1,2,3,4};\nint main(void){ return table[0] - 1; }\n",
-        &["-O1"],
-    );
-    t.compile(
-        "use.c",
-        "extern int table[4];\nint use(void){ return table[1]; }\n",
-        &["-O1"],
-    );
+    t.compile("def.c", "int table[4] = {1,2,3,4};\nint main(void){ return table[0] - 1; }\n", &["-O1"]);
+    t.compile("use.c", "extern int table[4];\nint use(void){ return table[1]; }\n", &["-O1"]);
     let exe = t.path("out");
     let run_with = |flags: &[&str]| -> (String, String) {
         let out = Command::new(env!("CARGO_BIN_EXE_bald"))
@@ -2027,10 +1638,7 @@ fn trace_symbol_and_cref_report_who_uses_a_name() {
             .output()
             .unwrap();
         assert_success(&out);
-        (
-            String::from_utf8_lossy(&out.stdout).into_owned(),
-            String::from_utf8_lossy(&out.stderr).into_owned(),
-        )
+        (String::from_utf8_lossy(&out.stdout).into_owned(), String::from_utf8_lossy(&out.stderr).into_owned())
     };
     let (_, err) = run_with(&["-y", "table"]);
     assert!(err.contains("def.o: definition of table"), "{err}");
@@ -2038,20 +1646,9 @@ fn trace_symbol_and_cref_report_who_uses_a_name() {
     let (table, _) = run_with(&["--cref"]);
     assert!(table.contains("Cross Reference Table"), "{table}");
     let lines: Vec<&str> = table.lines().collect();
-    let at = lines
-        .iter()
-        .position(|l| l.starts_with("table"))
-        .expect("a row for `table`");
-    assert!(
-        lines[at].contains("def.o"),
-        "the definer comes first: {}",
-        lines[at]
-    );
-    assert!(
-        lines[at + 1].contains("use.o"),
-        "then the referencers: {}",
-        lines[at + 1]
-    );
+    let at = lines.iter().position(|l| l.starts_with("table")).expect("a row for `table`");
+    assert!(lines[at].contains("def.o"), "the definer comes first: {}", lines[at]);
+    assert!(lines[at + 1].contains("use.o"), "then the referencers: {}", lines[at + 1]);
 }
 
 #[test]
@@ -2084,10 +1681,7 @@ fn compatibility_flags_are_classified_by_effect() {
     }
     for flag in ["--be8", "--bss-plt"] {
         let (_, out) = t.link(&[flag, "-static", "-e", "_start"]);
-        assert!(
-            !out.status.success(),
-            "{flag} was silently accepted even though Bald does not implement it"
-        );
+        assert!(!out.status.success(), "{flag} was silently accepted even though Bald does not implement it");
     }
 }
 
@@ -2120,19 +1714,11 @@ fn emit_relocs_describes_what_the_linker_wrote() {
     // And every record describes the bytes the linker wrote.
     let (checked, bad) = verify_emitted_relocs(&exe);
     assert!(checked >= 8, "expected relocations to check, got {checked}");
-    assert!(
-        bad.is_empty(),
-        "{} records disagree:\n{}",
-        bad.len(),
-        bad.join("\n")
-    );
+    assert!(bad.is_empty(), "{} records disagree:\n{}", bad.len(), bad.join("\n"));
 
     // Same, with the collector and with a position-independent image, where
     // the addresses and the symbol table both look different.
-    for flags in [
-        vec!["--emit-relocs", "--gc-sections", "-e", "main"],
-        vec!["-q", "-e", "main"],
-    ] {
+    for flags in [vec!["--emit-relocs", "--gc-sections", "-e", "main"], vec!["-q", "-e", "main"]] {
         let exe = t.link_ok(&flags);
         let (checked, bad) = verify_emitted_relocs(&exe);
         assert!(checked >= 8, "{flags:?}: only {checked} checked");
@@ -2142,10 +1728,8 @@ fn emit_relocs_describes_what_the_linker_wrote() {
 
 #[test]
 fn emit_relocs_names_imports_and_merged_strings() {
-    if !bald_test_support_dynamic::prerequisites::runtime_host(
-        glibc_static_available,
-        "skipping: glibc not installed",
-    ) {
+    if !bald_test_support_dynamic::prerequisites::runtime_host(glibc_static_available, "skipping: glibc not installed")
+    {
         return;
     }
     // A dynamic C++ program: calls through the PLT must name the imported
@@ -2165,13 +1749,7 @@ fn emit_relocs_names_imports_and_merged_strings() {
          int main(){ try { return run(); } catch (...) { return 1; } }\n",
     );
     let exe = t.path("cpp.out");
-    let build = driver(&t, "g++")
-        .args(["-O1", "-o"])
-        .arg(&exe)
-        .arg(&src)
-        .arg("-Wl,--emit-relocs")
-        .output()
-        .unwrap();
+    let build = driver(&t, "g++").args(["-O1", "-o"]).arg(&exe).arg(&src).arg("-Wl,--emit-relocs").output().unwrap();
     if !build.status.success() {
         eprintln!("skipping: no working C++ toolchain here");
         return;
@@ -2179,9 +1757,7 @@ fn emit_relocs_names_imports_and_merged_strings() {
     assert_eq!(run(&exe).status.code(), Some(39));
     let relocs = readelf_stdout(&["-rW"], &exe);
     assert!(
-        relocs
-            .lines()
-            .any(|l| l.contains("PLT32") && l.contains("_Z")),
+        relocs.lines().any(|l| l.contains("PLT32") && l.contains("_Z")),
         "a call to an imported C++ symbol should name it:\n{relocs}"
     );
     assert!(
@@ -2206,11 +1782,7 @@ fn linker_script_region_overflow_is_an_error() {
     // an image whose sections quietly overlap.
     let mut t = TestDir::new();
     t.compile("fw.s", FIRMWARE_FIXTURE, &[]);
-    let script = write_file(
-        &t,
-        "small.ld",
-        FIRMWARE_SCRIPT.replace("LENGTH = 128K", "LENGTH = 4"),
-    );
+    let script = write_file(&t, "small.ld", FIRMWARE_SCRIPT.replace("LENGTH = 128K", "LENGTH = 4"));
     let (_, out) = t.link(&["-T", script.to_str().unwrap()]);
     let err = String::from_utf8_lossy(&out.stderr);
     assert!(!out.status.success(), "the overflowing link should fail");
@@ -2232,11 +1804,7 @@ fn a_positional_script_with_sections_augments_the_default_layout_like_gnu_ld() {
     // GNU ld warns and appends a positional script with output sections to
     // its default script, so the link differs from `-T` (F328).
     let mut t = TestDir::new();
-    let obj = t.compile(
-        "pos.s",
-        ".globl _start\n_start: ret\n.section .foo,\"a\"\n.quad 7\n.data\n.quad 1\n",
-        &[],
-    );
+    let obj = t.compile("pos.s", ".globl _start\n_start: ret\n.section .foo,\"a\"\n.quad 7\n.data\n.quad 1\n", &[]);
     let layout = "SECTIONS { . = 0x500000; .text : { *(.text) } .myfoo : { *(.foo) } \
                   .data : { *(.data) } }\n";
     let path = write_file(&t, "full.ld", layout);
@@ -2245,10 +1813,7 @@ fn a_positional_script_with_sections_augments_the_default_layout_like_gnu_ld() {
     assert!(out.status.success(), "{err}");
     assert!(err.contains("did you forget -T"), "{err}");
     let theirs = t.path("gnu.out");
-    output_ok(
-        Command::new(ld).arg("-o").arg(&theirs).arg(&obj).arg(&path),
-        "GNU ld",
-    );
+    output_ok(Command::new(ld).arg("-o").arg(&theirs).arg(&obj).arg(&path), "GNU ld");
     assert_eq!(allocated(&positional), allocated(&theirs));
     let (dash_t, out) = t.link(&["-T", path.to_str().unwrap()]);
     assert!(out.status.success());
@@ -2277,35 +1842,17 @@ fn a_positional_script_that_only_adds_sections_joins_the_default_layout() {
          int main(void) { printf(\"n=%ld first=%d %d\\n\", (long)(__foo_end - __foo_start), \
          __foo_start[0], zeros[7]); return 0; }\n",
     );
-    let script = write_file(
-        &t,
-        "adds.ld",
-        "SECTIONS { .foo : { __foo_start = .; KEEP(*(.foo)) __foo_end = .; } }\n",
-    );
+    let script = write_file(&t, "adds.ld", "SECTIONS { .foo : { __foo_start = .; KEEP(*(.foo)) __foo_end = .; } }\n");
     for flags in [&["-pie"][..], &["-no-pie"], &["-static"]] {
         if flags == ["-static"] && !glibc_static_available() {
             continue;
         }
         let exe = t.path("adds.out");
-        let out = driver(&t, "gcc")
-            .args(flags)
-            .arg("-o")
-            .arg(&exe)
-            .arg(&src)
-            .arg(&script)
-            .output()
-            .unwrap();
+        let out = driver(&t, "gcc").args(flags).arg("-o").arg(&exe).arg(&src).arg(&script).output().unwrap();
         assert_success(&out);
-        assert!(
-            String::from_utf8_lossy(&out.stderr).contains("did you forget -T"),
-            "{out:?}"
-        );
+        assert!(String::from_utf8_lossy(&out.stderr).contains("did you forget -T"), "{out:?}");
         let r = run(&exe);
-        assert_eq!(
-            String::from_utf8_lossy(&r.stdout),
-            "n=4 first=1 0\n",
-            "{flags:?}"
-        );
+        assert_eq!(String::from_utf8_lossy(&r.stdout), "n=4 first=1 0\n", "{flags:?}");
         let secs = section_table(&exe);
         assert!(find(&secs, ".foo").1 > find(&secs, ".bss").1, "{secs:?}");
     }
@@ -2345,11 +1892,7 @@ fn linker_script_insert_adds_to_the_built_in_layout() {
     );
     let exe = t.link_ok(&["-T", script.to_str().unwrap()]);
     let r = run(&exe);
-    assert_eq!(
-        r.status.code(),
-        Some(0),
-        "insert-mode layout is wrong (bitmask)"
-    );
+    assert_eq!(r.status.code(), Some(0), "insert-mode layout is wrong (bitmask)");
 
     let secs = section_table(&exe);
     // Placed after .data, page-aligned as the script asked, and the built-in
@@ -2379,28 +1922,15 @@ fn linker_script_inserts_each_move_their_own_sections() {
     let text = "SECTIONS { .mytext : { mt_start = .; *(.mytext) } } INSERT BEFORE .text;\n";
     let one = write_file(&t, "one.ld", format!("{data}{text}"));
     let (first, second) = (write_file(&t, "d.ld", data), write_file(&t, "t.ld", text));
-    for args in [
-        vec!["-T", one.to_str().unwrap()],
-        vec![
-            "-T",
-            first.to_str().unwrap(),
-            "-T",
-            second.to_str().unwrap(),
-        ],
-    ] {
+    for args in [vec!["-T", one.to_str().unwrap()], vec!["-T", first.to_str().unwrap(), "-T", second.to_str().unwrap()]]
+    {
         let exe = t.link_ok(&args);
         let secs = section_table(&exe);
         let at = |name: &str| secs.iter().position(|s| s.0 == name).unwrap();
         assert_eq!(at(".mytext") + 1, at(".text"), "{args:?}: {secs:?}");
         assert_eq!(at(".data") + 1, at(".mydata"), "{args:?}: {secs:?}");
-        assert_eq!(
-            symbol_value(&exe, "mt_start"),
-            Some(find(&secs, ".mytext").1)
-        );
-        assert_eq!(
-            symbol_value(&exe, "md_start"),
-            Some(find(&secs, ".mydata").1)
-        );
+        assert_eq!(symbol_value(&exe, "mt_start"), Some(find(&secs, ".mytext").1));
+        assert_eq!(symbol_value(&exe, "md_start"), Some(find(&secs, ".mydata").1));
     }
 }
 
@@ -2423,17 +1953,9 @@ fn linker_script_inserts_into_a_later_full_script() {
     for dir in ["a", "b"] {
         std::fs::create_dir_all(t.path(dir)).unwrap();
     }
-    write_file(
-        &t,
-        "a/foo.inc",
-        "SECTIONS { .foo : { foo_start = .; *(.foo) } } INSERT AFTER .text;\n",
-    );
+    write_file(&t, "a/foo.inc", "SECTIONS { .foo : { foo_start = .; *(.foo) } } INSERT AFTER .text;\n");
     let foo = write_file(&t, "a/foo.ld", "INCLUDE foo.inc\n");
-    let bar = write_file(
-        &t,
-        "b/bar.ld",
-        "SECTIONS { .bar : { *(.bar) } } INSERT BEFORE .data;\n",
-    );
+    let bar = write_file(&t, "b/bar.ld", "SECTIONS { .bar : { *(.bar) } } INSERT BEFORE .data;\n");
     let full = write_file(
         &t,
         "full.ld",
@@ -2442,29 +1964,20 @@ fn linker_script_inserts_into_a_later_full_script() {
     );
     // foo.ld's INCLUDE is found through -L, as in GNU ld.
     let include_dir = t.path("a");
-    let (foo, bar, full, include_dir) = (
-        foo.to_str().unwrap(),
-        bar.to_str().unwrap(),
-        full.to_str().unwrap(),
-        include_dir.to_str().unwrap(),
-    );
+    let (foo, bar, full, include_dir) =
+        (foo.to_str().unwrap(), bar.to_str().unwrap(), full.to_str().unwrap(), include_dir.to_str().unwrap());
     // Into the built-in layout, the second script read after the first.
     let exe = t.link_ok(&["-L", include_dir, "-T", foo, "-T", bar]);
     let secs = section_table(&exe);
-    let at =
-        |secs: &[(String, u64, u64)], name: &str| secs.iter().position(|s| s.0 == name).unwrap();
+    let at = |secs: &[(String, u64, u64)], name: &str| secs.iter().position(|s| s.0 == name).unwrap();
     assert_eq!(at(&secs, ".text") + 1, at(&secs, ".foo"), "{secs:?}");
     assert_eq!(at(&secs, ".bar") + 1, at(&secs, ".data"), "{secs:?}");
-    for args in [
-        vec!["-L", include_dir, "-T", foo, "-T", full],
-        vec!["-L", include_dir, "-T", foo, "-T", bar, "-T", full],
-    ] {
+    for args in
+        [vec!["-L", include_dir, "-T", foo, "-T", full], vec!["-L", include_dir, "-T", foo, "-T", bar, "-T", full]]
+    {
         let exe = t.link_ok(&args);
         let secs = section_table(&exe);
-        let alloc: Vec<&str> = (secs.iter())
-            .filter(|s| s.1 != 0)
-            .map(|s| s.0.as_str())
-            .collect();
+        let alloc: Vec<&str> = (secs.iter()).filter(|s| s.1 != 0).map(|s| s.0.as_str()).collect();
         let bar = args.len() == 8;
         let expected: &[&str] = if bar {
             &[".text", ".foo", ".bar", ".data"]
@@ -2494,16 +2007,8 @@ fn linker_script_insert_uses_a_later_scripts_phdrs() {
         return;
     }
     let mut t = TestDir::new();
-    t.compile(
-        "insm.s",
-        ".globl _start\n_start: ret\n.data\n.quad 1\n.section .foo,\"ax\"\nnop\n",
-        &[],
-    );
-    let insert = write_file(
-        &t,
-        "insm.ld",
-        "SECTIONS { .foo : { *(.foo) } > ROM :text } INSERT AFTER .text;\n",
-    );
+    t.compile("insm.s", ".globl _start\n_start: ret\n.data\n.quad 1\n.section .foo,\"ax\"\nnop\n", &[]);
+    let insert = write_file(&t, "insm.ld", "SECTIONS { .foo : { *(.foo) } > ROM :text } INSERT AFTER .text;\n");
     let full = write_file(
         &t,
         "fullm.ld",
@@ -2533,31 +2038,18 @@ fn program_headers_cover_every_allocated_note() {
         return;
     }
     let t = TestDir::new();
-    let src = write_file(
-        &t,
-        "n.c",
-        "#include <stdio.h>\nint main(void){puts(\"note\");return 0;}\n",
-    );
+    let src = write_file(&t, "n.c", "#include <stdio.h>\nint main(void){puts(\"note\");return 0;}\n");
     let exe = t.path("n.out");
-    let out = driver(&t, "gcc")
-        .args(["-o"])
-        .arg(&exe)
-        .arg(&src)
-        .arg("-Wl,--build-id")
-        .output()
-        .unwrap();
+    let out = driver(&t, "gcc").args(["-o"]).arg(&exe).arg(&src).arg("-Wl,--build-id").output().unwrap();
     assert_success(&out);
 
-    let notes: Vec<(String, u64, u64)> = section_table(&exe)
-        .into_iter()
-        .filter(|(name, addr, _)| name.starts_with(".note") && *addr != 0)
-        .collect();
+    let notes: Vec<(String, u64, u64)> =
+        section_table(&exe).into_iter().filter(|(name, addr, _)| name.starts_with(".note") && *addr != 0).collect();
     assert!(notes.len() >= 2, "expected several notes, got {notes:?}");
     let segs: Vec<(u64, u64)> = note_segments(&exe);
     for (name, addr, size) in &notes {
         assert!(
-            segs.iter()
-                .any(|&(start, len)| *addr >= start && addr + size <= start + len),
+            segs.iter().any(|&(start, len)| *addr >= start && addr + size <= start + len),
             "{name} at {addr:#x}+{size:#x} is in no PT_NOTE: {segs:x?}"
         );
     }
@@ -2593,9 +2085,8 @@ fn linker_script_reverse_nested_sorts_and_asciz_match_gnu_ld() {
     // Two files whose names sort the other way from the command line, so a
     // file sort shows, and sections whose names, alignments and constructor
     // priorities each disagree with input order.
-    let section = |name: &str, align: u32, byte: u32| {
-        format!(".section {name},\"a\"\n.balign {align}\n.byte {byte:#x}\n")
-    };
+    let section =
+        |name: &str, align: u32, byte: u32| format!(".section {name},\"a\"\n.balign {align}\n.byte {byte:#x}\n");
     let mut zz = String::new();
     let mut aa = String::new();
     for (name, align, byte) in [
@@ -2643,24 +2134,12 @@ fn linker_script_reverse_nested_sorts_and_asciz_match_gnu_ld() {
     );
     let ours = t.link_ok(&["-r", "-T", script.to_str().unwrap()]);
     let theirs = t.path("gnu.o");
-    output_ok(
-        Command::new(ld)
-            .args(["-r", "-o"])
-            .arg(&theirs)
-            .arg("-T")
-            .arg(&script)
-            .args([&zz, &aa]),
-        "GNU ld",
-    );
+    output_ok(Command::new(ld).args(["-r", "-o"]).arg(&theirs).arg("-T").arg(&script).args([&zz, &aa]), "GNU ld");
 
     // A relocatable link writes the script's bytes too: data, and the fill
     // patterns padding is made of.
     for section in [".a", ".b", ".c", ".d", ".e", ".f", ".g", ".h"] {
-        assert_eq!(
-            contents(&ours, section),
-            contents(&theirs, section),
-            "{section} contents differ from GNU ld"
-        );
+        assert_eq!(contents(&ours, section), contents(&theirs, section), "{section} contents differ from GNU ld");
     }
 }
 
@@ -2688,8 +2167,7 @@ fn load_addresses_follow_gnu_lds_rules() {
          .section .bss,\"aw\",@nobits\n.p2align 4\n.zero 5\n",
         &[],
     );
-    let memory =
-        "MEMORY { rom : ORIGIN = 0x1000, LENGTH = 4K  ram : ORIGIN = 0x8004, LENGTH = 4K }";
+    let memory = "MEMORY { rom : ORIGIN = 0x1000, LENGTH = 4K  ram : ORIGIN = 0x8004, LENGTH = 4K }";
     let cases = [
         ".text : { *(.text) } >rom .rodata : { *(.rodata) } >rom \
          .data : { *(.data) } >ram AT>rom .zz : { BYTE(1) } >ram .bss : { *(.bss) } >ram",
@@ -2720,17 +2198,9 @@ fn load_addresses_follow_gnu_lds_rules() {
         .iter()
         .map(|body| format!("{memory} SECTIONS {{ {body} }}"))
         .chain(bare.iter().map(|body| format!("SECTIONS {{ {body} }}")))
-        .chain(
-            attributed
-                .iter()
-                .map(|body| format!("{picked} SECTIONS {{ {body} }}")),
-        );
+        .chain(attributed.iter().map(|body| format!("{picked} SECTIONS {{ {body} }}")));
     let addresses = |exe: &Path| -> Vec<String> {
-        let o = Command::new("objdump")
-            .arg("-h")
-            .arg(exe)
-            .output()
-            .expect("objdump");
+        let o = Command::new("objdump").arg("-h").arg(exe).output().expect("objdump");
         String::from_utf8_lossy(&o.stdout)
             .lines()
             .filter_map(|l| {
@@ -2742,15 +2212,7 @@ fn load_addresses_follow_gnu_lds_rules() {
     };
     let image = |exe: &Path| -> Vec<u8> {
         let bin = exe.with_extension("bin");
-        assert!(
-            Command::new("objcopy")
-                .args(["-O", "binary"])
-                .arg(exe)
-                .arg(&bin)
-                .status()
-                .unwrap()
-                .success()
-        );
+        assert!(Command::new("objcopy").args(["-O", "binary"]).arg(exe).arg(&bin).status().unwrap().success());
         std::fs::read(bin).unwrap()
     };
     for (i, text) in scripts.enumerate() {
@@ -2761,11 +2223,7 @@ fn load_addresses_follow_gnu_lds_rules() {
         let theirs = t.path(&format!("gnu{i}"));
         gnu_ld(ld, &[], &theirs, &script, &obj);
         assert_eq!(addresses(&ours_copy), addresses(&theirs), "{text}");
-        assert_eq!(
-            image(&ours_copy),
-            image(&theirs),
-            "flashed image differs: {text}"
-        );
+        assert_eq!(image(&ours_copy), image(&theirs), "flashed image differs: {text}");
     }
 }
 
@@ -2785,11 +2243,7 @@ fn overwrite_sections_redefines_a_description() {
          .section .foo,\"a\"\n.byte 1\n.section .bar,\"a\"\n.byte 2\n",
         &[],
     );
-    let alone = write_file(
-        &t,
-        "alone.ld",
-        "OVERWRITE_SECTIONS { .foo : { *(.foo) *(.bar) foo_end = .; } }\n",
-    );
+    let alone = write_file(&t, "alone.ld", "OVERWRITE_SECTIONS { .foo : { *(.foo) *(.bar) foo_end = .; } }\n");
     let exe = link_as_ld_lld(&t, &["-T", alone.to_str().unwrap()]);
     let foo = find(&section_table(&exe), ".foo").clone();
     assert_eq!(foo.2, 2, "{foo:?}");
@@ -2853,11 +2307,8 @@ fn expression_values_and_sections_match_gnu_ld() {
         }\n";
     let symbols = |exe: &Path| -> Vec<String> {
         let o = Command::new("nm").arg(exe).output().expect("nm");
-        let mut lines: Vec<String> = String::from_utf8_lossy(&o.stdout)
-            .lines()
-            .filter(|l| !l.ends_with(" main"))
-            .map(str::to_string)
-            .collect();
+        let mut lines: Vec<String> =
+            String::from_utf8_lossy(&o.stdout).lines().filter(|l| !l.ends_with(" main")).map(str::to_string).collect();
         lines.sort_by(|a, b| a.split(' ').nth(2).cmp(&b.split(' ').nth(2)));
         lines
     };
@@ -2902,16 +2353,14 @@ fn orphans_and_segments_match_gnu_ld() {
     let memory = "MEMORY { rom (rx) : ORIGIN = 0x1000, LENGTH = 64K \
                   ram (rw!x) : ORIGIN = 0x80000, LENGTH = 64K }";
     let scripts = [
-        "SECTIONS { . = 0x1000; .text : { *(.text) } .data : { *(.data) } .bss : { *(.bss) } }"
-            .to_string(),
+        "SECTIONS { . = 0x1000; .text : { *(.text) } .data : { *(.data) } .bss : { *(.bss) } }".to_string(),
         "SECTIONS { . = 0x400000; . = ALIGN(0x10); .tdata : { *(.tdata) } sym1 = .; \
          .init_array : { *(.init_array) } .qux : { *(.qux) } }"
             .to_string(),
         "SECTIONS { . = 0x1000; .text : { *(.text) } _etext = .; . = ALIGN(0x100); \
          .rodata : { *(.rodata) } .data : { *(.data) } _edata = .; .bss : { *(.bss) } _end = .; }"
             .to_string(),
-        "SECTIONS { . = 0x1000; .text : { *(.text) } .zz : { BYTE(1) } .data : { *(.data) } }"
-            .to_string(),
+        "SECTIONS { . = 0x1000; .text : { *(.text) } .zz : { BYTE(1) } .data : { *(.data) } }".to_string(),
         format!(
             "{memory} SECTIONS {{ .text : {{ *(.text) }} >rom .data : {{ *(.data) }} >ram AT>rom \
              .zz : {{ BYTE(1) }} >ram }}"
@@ -2926,11 +2375,7 @@ fn orphans_and_segments_match_gnu_ld() {
         ),
     ];
     let lines = |exe: &Path, args: &[&str]| -> Vec<String> {
-        let o = Command::new("readelf")
-            .args(args)
-            .arg(exe)
-            .output()
-            .expect("readelf");
+        let o = Command::new("readelf").args(args).arg(exe).output().expect("readelf");
         let mut lines: Vec<String> = String::from_utf8_lossy(&o.stdout)
             .lines()
             .filter_map(|l| {
@@ -2958,16 +2403,8 @@ fn orphans_and_segments_match_gnu_ld() {
         std::fs::rename(&ours, &ours_copy).unwrap();
         let theirs = t.path(&format!("gnu{i}"));
         gnu_ld(ld, &["-e", "main"], &theirs, &script, &obj);
-        assert_eq!(
-            lines(&ours_copy, &["-SW"]),
-            lines(&theirs, &["-SW"]),
-            "sections: {text}"
-        );
-        assert_eq!(
-            lines(&ours_copy, &["-lW"]),
-            lines(&theirs, &["-lW"]),
-            "segments: {text}"
-        );
+        assert_eq!(lines(&ours_copy, &["-SW"]), lines(&theirs, &["-SW"]), "sections: {text}");
+        assert_eq!(lines(&ours_copy, &["-lW"]), lines(&theirs, &["-lW"]), "segments: {text}");
     }
     // ld refuses a layout that splits the thread-local template.
     let split = write_file(
@@ -3012,21 +2449,9 @@ fn relocatable_links_walk_the_script() {
     );
     let ours = t.link_ok(&["-r", "-T", script.to_str().unwrap()]);
     let theirs = t.path("gnu.o");
-    output_ok(
-        Command::new(ld)
-            .args(["-r", "-o"])
-            .arg(&theirs)
-            .arg("-T")
-            .arg(&script)
-            .arg(&obj),
-        "GNU ld",
-    );
+    output_ok(Command::new(ld).args(["-r", "-o"]).arg(&theirs).arg("-T").arg(&script).arg(&obj), "GNU ld");
     let sections = |o: &Path| -> Vec<String> {
-        let out = Command::new("readelf")
-            .arg("-SW")
-            .arg(o)
-            .output()
-            .expect("readelf");
+        let out = Command::new("readelf").arg("-SW").arg(o).output().expect("readelf");
         let mut v: Vec<String> = String::from_utf8_lossy(&out.stdout)
             .lines()
             .filter_map(|l| {
@@ -3175,29 +2600,15 @@ fn linker_made_sections_go_where_script_patterns_claim_them() {
     let so = t.path("libapi.so");
     output_ok(
         Command::new(bald_test_support_base::bald_executable())
-            .args([
-                "-shared",
-                "--build-id=sha1",
-                "-T",
-                script.to_str().unwrap(),
-                "-o",
-            ])
+            .args(["-shared", "--build-id=sha1", "-T", script.to_str().unwrap(), "-o"])
             .arg(&so)
             .arg(&lib),
         "bald -shared",
     );
     let headers = readelf_ok(&["-SW"], &so);
-    for gone in [
-        ".plt",
-        ".got",
-        ".got.plt",
-        ".rela.plt",
-        ".note.gnu.build-id",
-    ] {
+    for gone in [".plt", ".got", ".got.plt", ".rela.plt", ".note.gnu.build-id"] {
         assert!(
-            !headers
-                .lines()
-                .any(|l| l.split_whitespace().any(|f| f == gone)),
+            !headers.lines().any(|l| l.split_whitespace().any(|f| f == gone)),
             "{gone} should lie inside another section:\n{headers}"
         );
     }
@@ -3205,10 +2616,7 @@ fn linker_made_sections_go_where_script_patterns_claim_them() {
     // it; look for the note's bytes instead: a 4-byte
     // name, a 20-byte SHA-1 and type NT_GNU_BUILD_ID, named "GNU".
     let notes = readelf_ok(&["-x", ".notes"], &so);
-    assert!(
-        notes.contains("04000000 14000000 03000000 474e5500"),
-        "{notes}"
-    );
+    assert!(notes.contains("04000000 14000000 03000000 474e5500"), "{notes}");
     let main = t.path("main.c");
     std::fs::write(
         &main,
@@ -3218,12 +2626,7 @@ fn linker_made_sections_go_where_script_patterns_claim_them() {
     .unwrap();
     let exe = t.path("main");
     output_ok(
-        Command::new("cc")
-            .arg(&main)
-            .arg(&so)
-            .arg(format!("-Wl,-rpath,{}", t.path(".").display()))
-            .arg("-o")
-            .arg(&exe),
+        Command::new("cc").arg(&main).arg(&so).arg(format!("-Wl,-rpath,{}", t.path(".").display())).arg("-o").arg(&exe),
         "cc",
     );
     let out = run(&exe);
@@ -3266,13 +2669,7 @@ fn script_sections_merge_strings_and_constants_like_ld() {
     );
     let exe = t.link_ok(&["-T", script.to_str().unwrap()]);
     let bin = t.path("rodata.bin");
-    output_ok(
-        Command::new("objcopy")
-            .args(["-O", "binary", "--only-section=.rodata"])
-            .arg(&exe)
-            .arg(&bin),
-        "objcopy",
-    );
+    output_ok(Command::new("objcopy").args(["-O", "binary", "--only-section=.rodata"]).arg(&exe).arg(&bin), "objcopy");
     let mut want = vec![0x11, 0x11, 0x11, 0x11, 0x22, 0x22, 0x22, 0x22];
     want.extend_from_slice(b"hello\0world\0");
     want.extend_from_slice(&[7, 0, 0, 0, 8, 0, 0, 0]);
@@ -3294,11 +2691,7 @@ fn a_missing_entry_symbol_falls_back_to_text_like_ld() {
     // the default `_start` a replacing script displaced. A number is the
     // address itself.
     let mut t = TestDir::new();
-    t.compile(
-        "n.s",
-        ".globl foo\nfoo: ret\n.section .note.GNU-stack,\"\",@progbits\n",
-        &[],
-    );
+    t.compile("n.s", ".globl foo\nfoo: ret\n.section .note.GNU-stack,\"\",@progbits\n", &[]);
     let script = write_file(&t, "e.ld", "SECTIONS { .text 0x1000 : { *(.text) } }\n");
     let entry = |exe: &Path| {
         readelf_stdout(&["-h"], exe)
@@ -3313,8 +2706,7 @@ fn a_missing_entry_symbol_falls_back_to_text_like_ld() {
     let (exe, out) = t.link(&["-T", script.to_str().unwrap(), "--entry=nope"]);
     assert!(out.status.success());
     assert!(
-        String::from_utf8_lossy(&out.stderr)
-            .contains("cannot find entry symbol nope; defaulting to 0000000000001000")
+        String::from_utf8_lossy(&out.stderr).contains("cannot find entry symbol nope; defaulting to 0000000000001000")
     );
     assert_eq!(entry(&exe), Some(0x1000));
     let (exe, out) = t.link(&["-T", script.to_str().unwrap(), "-e", "0x1234"]);
@@ -3340,11 +2732,8 @@ fn a_replacing_script_gets_eh_frame_hdr_only_when_asked() {
          syscall\n .cfi_endproc\n.section .note.GNU-stack,\"\",@progbits\n",
         &[],
     );
-    let script = write_file(
-        &t,
-        "s.ld",
-        "SECTIONS { .text 0x400000 : { *(.text) } .eh_frame : { KEEP(*(.eh_frame)) } }\n",
-    );
+    let script =
+        write_file(&t, "s.ld", "SECTIONS { .text 0x400000 : { *(.text) } .eh_frame : { KEEP(*(.eh_frame)) } }\n");
     let has_hdr = |exe: &Path| readelf_stdout(&["-SW"], exe).contains(".eh_frame_hdr");
     assert!(!has_hdr(&t.link_ok(&["-T", script.to_str().unwrap()])));
     let asked = t.link_ok(&["-T", script.to_str().unwrap(), "--eh-frame-hdr"]);
@@ -3368,23 +2757,10 @@ fn a_script_ahead_of_its_inputs_loads_the_files_it_names_first() {
          .data\n.long 0xa\n.section .note.GNU-stack,\"\",@progbits\n",
         &[],
     );
-    t.compile(
-        "b.s",
-        ".text\nnop\n.data\n.long 0xb\n.section .note.GNU-stack,\"\",@progbits\n",
-        &[],
-    );
-    write_file(
-        &t,
-        "s.ld",
-        "SECTIONS { .text 0x400000 : { b.o(.text) *(.text) } .data : { *(.data) } }\n",
-    );
+    t.compile("b.s", ".text\nnop\n.data\n.long 0xb\n.section .note.GNU-stack,\"\",@progbits\n", &[]);
+    write_file(&t, "s.ld", "SECTIONS { .text 0x400000 : { b.o(.text) *(.text) } .data : { *(.data) } }\n");
     let data = |args: &[&str]| {
-        output_ok(
-            Command::new(bald_test_support_base::bald_executable())
-                .current_dir(t.path("."))
-                .args(args),
-            "bald",
-        );
+        output_ok(Command::new(bald_test_support_base::bald_executable()).current_dir(t.path(".")).args(args), "bald");
         output_ok(
             Command::new("objcopy").current_dir(t.path(".")).args([
                 "-O",
@@ -3397,14 +2773,8 @@ fn a_script_ahead_of_its_inputs_loads_the_files_it_names_first() {
         );
         std::fs::read(t.path("data.bin")).unwrap()
     };
-    assert_eq!(
-        data(&["-T", "s.ld", "-o", "out", "a.o", "b.o"]),
-        [0xb, 0, 0, 0, 0xa, 0, 0, 0]
-    );
-    assert_eq!(
-        data(&["-o", "out", "a.o", "b.o", "-T", "s.ld"]),
-        [0xa, 0, 0, 0, 0xb, 0, 0, 0]
-    );
+    assert_eq!(data(&["-T", "s.ld", "-o", "out", "a.o", "b.o"]), [0xb, 0, 0, 0, 0xa, 0, 0, 0]);
+    assert_eq!(data(&["-o", "out", "a.o", "b.o", "-T", "s.ld"]), [0xa, 0, 0, 0, 0xb, 0, 0, 0]);
 }
 
 #[test]
@@ -3449,14 +2819,8 @@ fn a_script_loads_the_files_it_names_that_the_command_line_does_not() {
         "bald",
     );
     let secs = section_table(&t.path("out"));
-    assert_eq!(
-        symbol_value(&t.path("out"), "b_sym"),
-        Some(find(&secs, ".b").1)
-    );
-    assert_eq!(
-        symbol_value(&t.path("out"), "c_sym"),
-        Some(find(&secs, ".c").1)
-    );
+    assert_eq!(symbol_value(&t.path("out"), "b_sym"), Some(find(&secs, ".b").1));
+    assert_eq!(symbol_value(&t.path("out"), "c_sym"), Some(find(&secs, ".c").1));
     // A c.o created as named now comes first in the search: a cached relink
     // must find it as a fresh link does, not keep lib/c.o.
     t.compile(
@@ -3503,18 +2867,8 @@ fn archive_member_patterns_match_thin_members_by_their_path() {
     std::fs::create_dir_all(t.path("sub/deep")).unwrap();
     std::fs::rename(t.path("f.o"), t.path("sub/deep/f.o")).unwrap();
     std::fs::rename(t.path("g.o"), t.path("sub/g.o")).unwrap();
-    output_ok(
-        Command::new("ar")
-            .current_dir(t.path("sub"))
-            .args(["rcT", "libt.a", "deep/f.o"]),
-        "ar",
-    );
-    output_ok(
-        Command::new("ar")
-            .current_dir(t.path("."))
-            .args(["rc", "sub/libr.a", "sub/g.o"]),
-        "ar",
-    );
+    output_ok(Command::new("ar").current_dir(t.path("sub")).args(["rcT", "libt.a", "deep/f.o"]), "ar");
+    output_ok(Command::new("ar").current_dir(t.path(".")).args(["rc", "sub/libr.a", "sub/g.o"]), "ar");
     for (pattern, symbol, matched) in [
         ("*libt.a:sub/deep/f.o", "f", true),
         ("*libt.a:*/deep/f.o", "f", true),
@@ -3531,18 +2885,20 @@ fn archive_member_patterns_match_thin_members_by_their_path() {
             ),
         );
         output_ok(
-            Command::new(bald_test_support_base::bald_executable())
-                .current_dir(t.path("."))
-                .args(["-T", "s.ld", "-o", "out", "a.o", "sub/libt.a", "sub/libr.a"]),
+            Command::new(bald_test_support_base::bald_executable()).current_dir(t.path(".")).args([
+                "-T",
+                "s.ld",
+                "-o",
+                "out",
+                "a.o",
+                "sub/libt.a",
+                "sub/libr.a",
+            ]),
             "bald",
         );
         let secs = section_table(&t.path("out"));
         let in_t = secs.iter().find(|s| s.0 == ".t").map(|s| s.1);
-        assert_eq!(
-            in_t.is_some() && symbol_value(&t.path("out"), symbol) == in_t,
-            matched,
-            "{pattern}: {secs:?}"
-        );
+        assert_eq!(in_t.is_some() && symbol_value(&t.path("out"), symbol) == in_t, matched, "{pattern}: {secs:?}");
     }
 }
 
@@ -3569,19 +2925,12 @@ fn orphans_and_code_sections_merge_like_ld() {
          .section .note.GNU-stack,\"\",@progbits\n",
         &[],
     );
-    let script = write_file(
-        &t,
-        "s.ld",
-        "SECTIONS { .text 0x400000 : { *(.text) *(.text.str) } }\n",
-    );
+    let script = write_file(&t, "s.ld", "SECTIONS { .text 0x400000 : { *(.text) *(.text.str) } }\n");
     let exe = t.link_ok(&["-T", script.to_str().unwrap()]);
     let bytes = |section: &str| {
         let bin = t.path("section.bin");
         output_ok(
-            Command::new("objcopy")
-                .args(["-O", "binary", &format!("--only-section={section}")])
-                .arg(&exe)
-                .arg(&bin),
+            Command::new("objcopy").args(["-O", "binary", &format!("--only-section={section}")]).arg(&exe).arg(&bin),
             "objcopy",
         );
         std::fs::read(&bin).unwrap()
@@ -3599,11 +2948,7 @@ fn an_empty_section_at_a_fixed_address_leaves_the_location_counter() {
     // holds nothing but an `ALIGN` adding no bytes keeps its address, but
     // the next section follows `.text`.
     let mut t = TestDir::new();
-    t.compile(
-        "t.s",
-        ".globl _start\n_start: ret\n.section .note.GNU-stack,\"\",@progbits\n",
-        &[],
-    );
+    t.compile("t.s", ".globl _start\n_start: ret\n.section .note.GNU-stack,\"\",@progbits\n", &[]);
     let script = write_file(
         &t,
         "q.ld",
@@ -3638,11 +2983,7 @@ fn debug_references_to_discarded_sections_are_cleared_like_ld() {
          .section .note.GNU-stack,\"\",@progbits\n",
         &[],
     );
-    let script = write_file(
-        &t,
-        "s.ld",
-        "SECTIONS { .text 0x1000 : { *(.text) } /DISCARD/ : { *(.discard.*) } }\n",
-    );
+    let script = write_file(&t, "s.ld", "SECTIONS { .text 0x1000 : { *(.text) } /DISCARD/ : { *(.discard.*) } }\n");
     let exe = t.link_ok(&["-T", script.to_str().unwrap(), "--emit-relocs"]);
     let dump = |section: &str| {
         let bin = t.path("dump.bin");
@@ -3661,10 +3002,7 @@ fn debug_references_to_discarded_sections_are_cleared_like_ld() {
     assert_eq!(dump(".debug_ranges"), 1u64.to_le_bytes());
     assert_eq!(dump(".debug_loc"), 1u64.to_le_bytes());
     let relocs = readelf_stdout(&["-rW"], &exe);
-    let none = relocs
-        .lines()
-        .filter(|l| l.contains("R_X86_64_NONE"))
-        .count();
+    let none = relocs.lines().filter(|l| l.contains("R_X86_64_NONE")).count();
     assert_eq!(none, 4, "{relocs}");
 }
 
@@ -3703,29 +3041,21 @@ fn headers_and_load_addresses_are_checked_like_ld() {
         String::from_utf8_lossy(&out.stderr)
     );
     let (exe, out) = link("roomy.ld", &memory("0x21000"));
-    assert!(
-        out.status.success(),
-        "{}",
-        String::from_utf8_lossy(&out.stderr)
-    );
+    assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
     let first_load = readelf_stdout(&["-lW"], &exe)
         .lines()
         .find(|l| l.trim_start().starts_with("LOAD"))
         .map(|l| l.split_whitespace().take(4).collect::<Vec<_>>().join(" "))
         .unwrap();
-    assert_eq!(
-        first_load,
-        "LOAD 0x000000 0x0000000000070000 0x0000000000011000"
-    );
+    assert_eq!(first_load, "LOAD 0x000000 0x0000000000070000 0x0000000000011000");
     let (_, out) = link(
         "overlap.ld",
         "MEMORY { rom : ORIGIN = 0x1000, LENGTH = 4K  ram : ORIGIN = 0x8004, LENGTH = 4K }\n\
          SECTIONS { .text : { *(.text) } >rom .data : AT(0x1000) { *(.data) } >ram }\n",
     );
     assert!(
-        String::from_utf8_lossy(&out.stderr).contains(
-            "section .data LMA [0000000000001000,0000000000001000] overlaps section .text LMA"
-        ),
+        String::from_utf8_lossy(&out.stderr)
+            .contains("section .data LMA [0000000000001000,0000000000001000] overlaps section .text LMA"),
         "{}",
         String::from_utf8_lossy(&out.stderr)
     );
@@ -3746,11 +3076,7 @@ fn implicit_script_assignments_define_absolute_symbols_like_ld() {
          syscall\n.section .note.GNU-stack,\"\",@progbits\n",
         &[],
     );
-    let script = write_file(
-        &t,
-        "abs.lds",
-        "/* values */\n\"absolute\" = 0x55aa;\nabsolute = 0x1234 + 1;\n",
-    );
+    let script = write_file(&t, "abs.lds", "/* values */\n\"absolute\" = 0x55aa;\nabsolute = 0x1234 + 1;\n");
     let exe = t.link_ok(&[script.to_str().unwrap()]);
     assert_eq!(symbol_value(&exe, "absolute"), Some(0x1235));
     assert_eq!(run(&exe).status.code(), Some(0));
@@ -3771,10 +3097,7 @@ fn relinking_over_garbage_matches_a_fresh_link_with_nested_sections() {
         return;
     };
     let verbose = String::from_utf8_lossy(&verbose.stdout);
-    let Some(script) = verbose
-        .split("==================================================")
-        .nth(1)
-    else {
+    let Some(script) = verbose.split("==================================================").nth(1) else {
         eprintln!("skipping: ld --verbose printed no script");
         return;
     };
@@ -3814,10 +3137,7 @@ fn relinking_over_garbage_matches_a_fresh_link_with_nested_sections() {
     for len in [fresh.len(), fresh.len() + 8192, fresh.len() / 2] {
         let garbage: Vec<u8> = (0..len).map(|i| ((i * 167) ^ (i >> 8)) as u8 | 1).collect();
         std::fs::write(&exe, garbage).unwrap();
-        assert!(
-            link() == fresh,
-            "relinking over {len} garbage bytes changed the output"
-        );
+        assert!(link() == fresh, "relinking over {len} garbage bytes changed the output");
     }
     let sections = readelf_ok(&["-SW"], &exe);
     assert!(!sections.contains(" .got.plt "), "{sections}");
@@ -3844,26 +3164,12 @@ fn implicit_script_commands_apply_like_ld() {
         ),
         &[],
     );
-    let pulled = t.obj(
-        "pulled.s",
-        &format!(".globl pulled\npulled: ret\n{stack}"),
-        &[],
-    );
+    let pulled = t.obj("pulled.s", &format!(".globl pulled\npulled: ret\n{stack}"), &[]);
     t.archive("libpull.a", &[&pulled], "rc");
-    let found = t.obj(
-        "found.s",
-        &format!(".globl found\nfound: ret\n{stack}"),
-        &[],
-    );
+    let found = t.obj("found.s", &format!(".globl found\nfound: ret\n{stack}"), &[]);
     let dir = t.path("dir");
     std::fs::create_dir(&dir).unwrap();
-    output_ok(
-        Command::new("ar")
-            .arg("rc")
-            .arg(dir.join("libfound.a"))
-            .arg(&found),
-        "ar",
-    );
+    output_ok(Command::new("ar").arg("rc").arg(dir.join("libfound.a")).arg(&found), "ar");
     let script = write_file(
         &t,
         "commands.ld",
@@ -3892,11 +3198,7 @@ fn implicit_script_includes_files() {
         return;
     }
     let mut t = TestDir::new();
-    t.compile(
-        "main.s",
-        ".globl _start\n_start: ret\n.data\n.quad near, far\n",
-        &[],
-    );
+    t.compile("main.s", ".globl _start\n_start: ret\n.data\n.quad near, far\n", &[]);
     let dir = t.path("inc");
     std::fs::create_dir(&dir).unwrap();
     std::fs::write(dir.join("far.ld"), "far = 0x200;\n").unwrap();
@@ -3906,11 +3208,7 @@ fn implicit_script_includes_files() {
     // not the including script's directory.
     let near_arg = format!("-L{}", t.path(".").display());
     let dir_arg = format!("-L{}", dir.display());
-    let args = [
-        near_arg.as_str(),
-        dir_arg.as_str(),
-        script.to_str().unwrap(),
-    ];
+    let args = [near_arg.as_str(), dir_arg.as_str(), script.to_str().unwrap()];
     let exe = t.link_ok(&args);
     assert_eq!(symbol_value(&exe, "near"), Some(0x100));
     assert_eq!(symbol_value(&exe, "far"), Some(0x200));
@@ -3928,11 +3226,7 @@ fn implicit_script_absolutes_are_script_symbols_in_pie() {
         return;
     }
     let mut t = TestDir::new();
-    t.compile(
-        "p.s",
-        ".globl _start\n_start: call ext\n leaq ext2(%rip), %rax\n",
-        &[],
-    );
+    t.compile("p.s", ".globl _start\n_start: call ext\n leaq ext2(%rip), %rax\n", &[]);
     let script = write_file(&t, "abs.ld", "ext = 0x1234; ext2 = 0x2000;\n");
     let exe = t.link_ok(&["-pie", script.to_str().unwrap()]);
     assert_eq!(symbol_value(&exe, "ext2"), Some(0x2000));
@@ -3988,20 +3282,11 @@ fn unmatched_overwrite_sections_use_lld_orphan_positions_and_replay_their_bodies
 }
 
 fn contents(exe: &Path, section: &str) -> String {
-    let output = Command::new("objdump")
-        .args(["-s", "-j", section])
-        .arg(exe)
-        .output()
-        .expect("objdump");
+    let output = Command::new("objdump").args(["-s", "-j", section]).arg(exe).output().expect("objdump");
     String::from_utf8_lossy(&output.stdout)
         .lines()
         .skip_while(|line| !line.contains("Contents of section"))
-        .map(|line| {
-            line.split_whitespace()
-                .skip(1)
-                .collect::<Vec<_>>()
-                .join(" ")
-        })
+        .map(|line| line.split_whitespace().skip(1).collect::<Vec<_>>().join(" "))
         .collect::<Vec<_>>()
         .join("\n")
 }
@@ -4021,11 +3306,7 @@ fn implicit_script_promotes_shared_defsym_chains_in_dependency_order() {
         let script = write_file(&t, "aliases.lds", &text);
         let mut args: Vec<String> = (0..count)
             .map(|i| {
-                let target = if i + 1 == count {
-                    "root".into()
-                } else {
-                    format!("a{}", i + 1)
-                };
+                let target = if i + 1 == count { "root".into() } else { format!("a{}", i + 1) };
                 format!("--defsym=a{i}={target}")
             })
             .collect();
@@ -4046,15 +3327,9 @@ fn long_comments_preserve_implicit_and_explicit_script_symbols() {
     let mut t = TestDir::new();
     t.compile("comment.s", ".text\n.globl _start\n_start: mov $comment_value,%edi\nmov $60,%eax\nsyscall\n.section .note.GNU-stack,\"\",@progbits\n", &[]);
     for pattern in ["x", "*", "*x/x"] {
-        let text = format!(
-            "/*{}*/\ncomment_value = 42;\n",
-            pattern.repeat(65536 / pattern.len())
-        );
+        let text = format!("/*{}*/\ncomment_value = 42;\n", pattern.repeat(65536 / pattern.len()));
         let script = write_file(&t, "long-comments.lds", &text);
-        for args in [
-            vec![script.to_str().unwrap()],
-            vec!["-T", script.to_str().unwrap()],
-        ] {
+        for args in [vec![script.to_str().unwrap()], vec!["-T", script.to_str().unwrap()]] {
             let image = t.link_ok(&args);
             assert_eq!(symbol_value(&image, "comment_value"), Some(42));
             assert_eq!(run(&image).status.code(), Some(42));
@@ -4072,15 +3347,15 @@ fn memory_regions_keep_contiguous_origins_in_real_links() {
         return;
     }
     let mut t = TestDir::new();
-    let object = t.compile("memory-cache.s", ".text\n.globl _start\n_start: mov $42,%edi\nmov $60,%eax\nsyscall\n.section .note.GNU-stack,\"\",@progbits\n", &[]);
+    let object = t.compile(
+        "memory-cache.s",
+        ".text\n.globl _start\n_start: mov $42,%edi\nmov $60,%eax\nsyscall\n.section .note.GNU-stack,\"\",@progbits\n",
+        &[],
+    );
     for count in [2, 32, 512] {
         let mut text = String::from("MEMORY { R0 : ORIGIN = 0x200000, LENGTH = 0x1000\n");
         for i in 1..count {
-            text.push_str(&format!(
-                "R{i} : ORIGIN = ORIGIN(R{}) + LENGTH(R{}), LENGTH = 0x1000\n",
-                i - 1,
-                i - 1
-            ));
+            text.push_str(&format!("R{i} : ORIGIN = ORIGIN(R{}) + LENGTH(R{}), LENGTH = 0x1000\n", i - 1, i - 1));
         }
         text.push_str(&format!("}}\nSECTIONS {{ .text : {{ placed = .; *(.text) }} >R{} /DISCARD/ : {{ *(.note.GNU-stack) }} }}\nregion_end = ORIGIN(R{}) + LENGTH(R{});\n",count-1,count-1,count-1));
         let script = write_file(&t, "memory-cache.ld", &text);
@@ -4147,18 +3422,11 @@ fn lld_script_layout_ends_a_load_where_the_permissions_change() {
          .data 0x402000 : { *(.data) } }\n",
     );
     let segments = |list: &[(&str, &str)]| -> Vec<(String, String)> {
-        (list.iter())
-            .map(|&(vaddr, flags)| (format!("0x{vaddr:0>16}"), flags.to_owned()))
-            .collect()
+        (list.iter()).map(|&(vaddr, flags)| (format!("0x{vaddr:0>16}"), flags.to_owned())).collect()
     };
     type Loads<'a> = &'a [(&'a str, &'a str)];
     let cases: [(&Path, &[&str], Loads<'_>, Loads<'_>); 3] = [
-        (
-            &data_first,
-            &[],
-            &[("400000", "RW"), ("401000", "RE"), ("402000", "R")],
-            &[("400000", "RWE")],
-        ),
+        (&data_first, &[], &[("400000", "RW"), ("401000", "RE"), ("402000", "R")], &[("400000", "RWE")]),
         (
             &text_first,
             &[],
@@ -4176,26 +3444,11 @@ fn lld_script_layout_ends_a_load_where_the_permissions_change() {
         let mut args = vec!["-z", "noseparate-code", "-T", script.to_str().unwrap()];
         args.extend_from_slice(extra);
         let ours = link_as_ld_lld(&t, &args);
-        assert_eq!(
-            load_flags(&ours),
-            segments(lld_loads),
-            "{script:?} {extra:?}"
-        );
+        assert_eq!(load_flags(&ours), segments(lld_loads), "{script:?} {extra:?}");
         assert_eq!(run(&ours).status.code(), Some(7), "{script:?} {extra:?}");
         let theirs = t.path("lld.out");
-        output_ok(
-            reference_lld(Flavor::LdLld)
-                .args(&args)
-                .arg(&obj)
-                .arg("-o")
-                .arg(&theirs),
-            "ld.lld",
-        );
-        assert_eq!(
-            load_flags(&theirs),
-            segments(lld_loads),
-            "lld {script:?} {extra:?}"
-        );
+        output_ok(reference_lld(Flavor::LdLld).args(&args).arg(&obj).arg("-o").arg(&theirs), "ld.lld");
+        assert_eq!(load_flags(&theirs), segments(lld_loads), "lld {script:?} {extra:?}");
         if !extra.is_empty() {
             continue;
         }
@@ -4205,11 +3458,7 @@ fn lld_script_layout_ends_a_load_where_the_permissions_change() {
         if let Some(ld) = system_ld() {
             let theirs = t.path("gnu.out");
             gnu_ld(ld, &["-z", "noseparate-code"], &theirs, script, &obj);
-            assert_eq!(
-                load_flags(&theirs),
-                segments(gnu_loads),
-                "GNU ld {script:?}"
-            );
+            assert_eq!(load_flags(&theirs), segments(gnu_loads), "GNU ld {script:?}");
         }
     }
 }
@@ -4246,13 +3495,9 @@ fn lld_script_layout_keeps_sections_on_one_page_in_one_load() {
     .enumerate()
     {
         let script = write_file(&t, &format!("s{i}.ld"), format!("SECTIONS {{ {body} }}\n"));
-        let ours = link_as_ld_lld(
-            &t,
-            &["-z", "noseparate-code", "-T", script.to_str().unwrap()],
-        );
-        let expected: Vec<(String, String)> = (expected.iter())
-            .map(|&(vaddr, flags)| (format!("0x{vaddr:0>16}"), flags.to_owned()))
-            .collect();
+        let ours = link_as_ld_lld(&t, &["-z", "noseparate-code", "-T", script.to_str().unwrap()]);
+        let expected: Vec<(String, String)> =
+            (expected.iter()).map(|&(vaddr, flags)| (format!("0x{vaddr:0>16}"), flags.to_owned())).collect();
         assert_eq!(load_flags(&ours), expected, "{body}");
         assert_eq!(run(&ours).status.code(), Some(7), "{body}");
     }

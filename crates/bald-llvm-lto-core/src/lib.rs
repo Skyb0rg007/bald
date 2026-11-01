@@ -92,26 +92,10 @@ impl Lib {
                 "lto_module_get_symbol_attribute",
                 ModuleGetSymbolAttribute
             ),
-            module_dispose: bald_dynamic_library::symbol!(
-                &handle,
-                "lto_module_dispose",
-                ModuleDispose
-            ),
-            module_target: bald_dynamic_library::symbol!(
-                &handle,
-                "lto_module_get_target_triple",
-                ModuleString
-            ),
-            module_linkeropts: bald_dynamic_library::symbol!(
-                &handle,
-                "lto_module_get_linkeropts",
-                ModuleString
-            ),
-            get_error_message: bald_dynamic_library::symbol!(
-                &handle,
-                "lto_get_error_message",
-                GetErrorMessage
-            ),
+            module_dispose: bald_dynamic_library::symbol!(&handle, "lto_module_dispose", ModuleDispose),
+            module_target: bald_dynamic_library::symbol!(&handle, "lto_module_get_target_triple", ModuleString),
+            module_linkeropts: bald_dynamic_library::symbol!(&handle, "lto_module_get_linkeropts", ModuleString),
+            get_error_message: bald_dynamic_library::symbol!(&handle, "lto_get_error_message", GetErrorMessage),
             path: path.to_owned(),
             handle,
         })
@@ -154,17 +138,11 @@ impl<'session> Module<'session> {
         // SAFETY: the buffer and empty C path remain valid throughout the call.
         // The returned module owns its LLVM context until module_dispose.
         let operation = runtime::operation()?;
-        let raw =
-            unsafe { (lib.module_create_local)(data.as_ptr().cast(), data.len(), c"".as_ptr()) };
+        let raw = unsafe { (lib.module_create_local)(data.as_ptr().cast(), data.len(), c"".as_ptr()) };
         if raw.is_null() {
             bail!("libLTO could not read a bitcode module: {}", lib.err());
         }
-        Ok(Self {
-            raw,
-            context: None,
-            lib,
-            _operation: operation,
-        })
+        Ok(Self { raw, context: None, lib, _operation: operation })
     }
 
     /// Lazy metadata modules omit named metadata such as llvm.linker.options.
@@ -172,20 +150,11 @@ impl<'session> Module<'session> {
     pub fn parse_metadata_eager(lib: &'session Lib, data: &[u8]) -> Result<Self> {
         type Create = unsafe extern "C" fn() -> *mut c_void;
         type Dispose = unsafe extern "C" fn(*mut c_void);
-        type Parse =
-            unsafe extern "C" fn(*const c_void, usize, *const c_char, *mut c_void) -> LtoModule;
+        type Parse = unsafe extern "C" fn(*const c_void, usize, *const c_char, *mut c_void) -> LtoModule;
         let _operation = runtime::operation()?;
-        let create = bald_dynamic_library::symbol!(
-            lib.handle(),
-            "lto_codegen_create_in_local_context",
-            Create
-        );
+        let create = bald_dynamic_library::symbol!(lib.handle(), "lto_codegen_create_in_local_context", Create);
         let dispose = bald_dynamic_library::symbol!(lib.handle(), "lto_codegen_dispose", Dispose);
-        let parse = bald_dynamic_library::symbol!(
-            lib.handle(),
-            "lto_module_create_in_codegen_context",
-            Parse
-        );
+        let parse = bald_dynamic_library::symbol!(lib.handle(), "lto_module_create_in_codegen_context", Parse);
         // SAFETY: these typed symbols belong to the live libLTO handle.
         let raw = unsafe { create() };
         if raw.is_null() {
@@ -197,12 +166,7 @@ impl<'session> Module<'session> {
         if raw.is_null() {
             bail!("libLTO could not read a bitcode module: {}", lib.err());
         }
-        Ok(Self {
-            _operation,
-            raw,
-            context: Some(context),
-            lib,
-        })
+        Ok(Self { _operation, raw, context: Some(context), lib })
     }
 
     /// Copy only the autolink string when the caller needs no symbol metadata.
@@ -228,10 +192,7 @@ impl<'session> Module<'session> {
             }
         };
         let symbols = (0..self.num_symbols())
-            .filter_map(|i| {
-                self.symbol_name(i)
-                    .map(|name| (name.to_vec(), self.symbol_attribute(i)))
-            })
+            .filter_map(|i| self.symbol_name(i).map(|name| (name.to_vec(), self.symbol_attribute(i))))
             .collect();
         ModuleMetadata {
             adapter_symbols_ordered: false,

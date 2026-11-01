@@ -5,10 +5,7 @@ use rustc_hash::FxHashSet;
 pub struct DefinitionSet(Mode);
 enum Mode {
     Sparse(FxHashSet<usize>),
-    Dense {
-        words: Vec<u64>,
-        touched: Vec<usize>,
-    },
+    Dense { words: Vec<u64>, touched: Vec<usize> },
 }
 
 impl DefinitionSet {
@@ -17,10 +14,7 @@ impl DefinitionSet {
     /// sparse representation. The dense bitmap occupies at most eight MiB.
     pub fn new(bound: usize, partitioned: bool) -> Self {
         Self(if partitioned && (16_384..=1 << 26).contains(&bound) {
-            Mode::Dense {
-                words: vec![0; bound.div_ceil(64)],
-                touched: Vec::new(),
-            }
+            Mode::Dense { words: vec![0; bound.div_ceil(64)], touched: Vec::new() }
         } else {
             Mode::Sparse(FxHashSet::default())
         })
@@ -30,9 +24,7 @@ impl DefinitionSet {
     pub fn contains(&self, key: usize) -> bool {
         match &self.0 {
             Mode::Sparse(set) => set.contains(&key),
-            Mode::Dense { words, .. } => words
-                .get(key / 64)
-                .is_some_and(|word| word & (1 << (key % 64)) != 0),
+            Mode::Dense { words, .. } => words.get(key / 64).is_some_and(|word| word & (1 << (key % 64)) != 0),
         }
     }
 
@@ -103,10 +95,7 @@ mod tests {
                 assert_eq!(actual.contains(key), expected.contains(&key));
                 assert_eq!(actual.insert(key), expected.insert(key));
                 assert!(actual.contains(key));
-                assert_eq!(
-                    actual.contains((key + 1) % bound),
-                    expected.contains(&((key + 1) % bound))
-                );
+                assert_eq!(actual.contains((key + 1) % bound), expected.contains(&((key + 1) % bound)));
             }
             actual.clear();
             assert!((0..bound).all(|key| !actual.contains(key)));
@@ -119,9 +108,7 @@ mod tests {
         for key in [0, 63, 64, 65, 64, 16_384] {
             set.insert(key);
         }
-        let Mode::Dense { touched, .. } = &set.0 else {
-            panic!("dense route expected")
-        };
+        let Mode::Dense { touched, .. } = &set.0 else { panic!("dense route expected") };
         assert_eq!(touched, &[0, 1, 256]);
         set.clear();
         set.clear();
@@ -133,12 +120,7 @@ mod tests {
 
     #[test]
     fn small_unpartitioned_and_large_domains_retain_sparse_full_width_keys() {
-        for (bound, partitioned) in [
-            (0, true),
-            (16_383, true),
-            (16_384, false),
-            ((1 << 26) + 1, true),
-        ] {
+        for (bound, partitioned) in [(0, true), (16_383, true), (16_384, false), ((1 << 26) + 1, true)] {
             let mut set = DefinitionSet::new(bound, partitioned);
             assert!(matches!(set.0, Mode::Sparse(_)));
             for key in [0, usize::MAX, usize::MAX - 1] {

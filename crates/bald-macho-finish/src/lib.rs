@@ -4,9 +4,7 @@ use anyhow::Result;
 use bald_macho_core::{Arch, Def, Imports, MachoPlacements, OutSec, OutputMode, SegOut};
 use bald_macho_dylib::MachoDylib;
 use bald_macho_exports::{ExportInputs, Exports, collect as collect_exports};
-use bald_macho_finish_dyld::{
-    DyldContext, DyldFixups, DyldImage, DyldInput, DyldMode, plan as plan_dyld,
-};
+use bald_macho_finish_dyld::{DyldContext, DyldFixups, DyldImage, DyldInput, DyldMode, plan as plan_dyld};
 use bald_macho_finish_emit::{
     EmitConfig, EmitContext, EmitImage, EmitInput, EmitOptions, EmitOutput, EmitSymbols, emit,
 };
@@ -114,23 +112,12 @@ pub struct FinishImage {
 }
 
 pub fn finish(input: FinishInput<'_>) -> Result<EmitOutput> {
-    let FinishInput {
-        context,
-        config,
-        fixups,
-        mut image,
-    } = input;
+    let FinishInput { context, config, fixups, mut image } = input;
     let base = context.policies.emit.commands.header.base(config.mode);
 
     let dylib_weak_exports: FxHashSet<&[u8]> = (context.dynamic.dylibs.iter())
         .flat_map(|dylib| dylib.weak_exports.iter().map(Vec::as_slice))
-        .chain(
-            context
-                .dynamic
-                .loader_weak_exports
-                .iter()
-                .map(Vec::as_slice),
-        )
+        .chain(context.dynamic.loader_weak_exports.iter().map(Vec::as_slice))
         .collect();
     let mut imported_weak_defs: FxHashSet<NameId> = context
         .dynamic
@@ -145,32 +132,19 @@ pub fn finish(input: FinishInput<'_>) -> Result<EmitOutput> {
             })
         })
         .collect();
-    imported_weak_defs.extend(
-        context
+    imported_weak_defs.extend(context.dynamic.loader_weak_exports.iter().filter_map(|symbol| {
+        let name = context.link.names.find(symbol)?;
+        (context
             .dynamic
-            .loader_weak_exports
-            .iter()
-            .filter_map(|symbol| {
-                let name = context.link.names.find(symbol)?;
-                (context
-                    .dynamic
-                    .import_ordinal
-                    .get(&name)
-                    .is_some_and(|ordinal| {
-                        ordinal.raw()
-                            == i64::from(bald_macho_types::BIND_SPECIAL_DYLIB_MAIN_EXECUTABLE)
-                    }))
-                .then_some(name)
-            }),
-    );
+            .import_ordinal
+            .get(&name)
+            .is_some_and(|ordinal| ordinal.raw() == i64::from(bald_macho_types::BIND_SPECIAL_DYLIB_MAIN_EXECUTABLE)))
+        .then_some(name)
+    }));
     // Addresses are final, so the exports are known now. Their trie is
     // mostly serial work, so it is encoded on its own thread while the
     // image is relocated and the other dyld blobs are built.
-    let Exports {
-        strong_overrides,
-        mut exports,
-        mut weak_defines,
-    } = collect_exports(&ExportInputs {
+    let Exports { strong_overrides, mut exports, mut weak_defines } = collect_exports(&ExportInputs {
         objects: context.link.objects,
         placements: context.link.placements,
         sections: &image.out_secs,
@@ -191,12 +165,7 @@ pub fn finish(input: FinishInput<'_>) -> Result<EmitOutput> {
     let reexport_tlv: FxHashSet<&[u8]> = if context.dynamic.reexports.is_empty() {
         FxHashSet::default()
     } else {
-        context
-            .dynamic
-            .dylibs
-            .iter()
-            .flat_map(|d| d.thread_local_exports.iter().map(Vec::as_slice))
-            .collect()
+        context.dynamic.dylibs.iter().flat_map(|d| d.thread_local_exports.iter().map(Vec::as_slice)).collect()
     };
     for &(name, target) in context.dynamic.reexports {
         let Some(ordinal) = context.dynamic.import_ordinal.get(&target) else {
@@ -211,16 +180,11 @@ pub fn finish(input: FinishInput<'_>) -> Result<EmitOutput> {
             weak,
             thread_local: reexport_tlv.contains(&context.link.names[target]),
             absolute: false,
-            reexport: Some(if name == target {
-                b""
-            } else {
-                &context.link.names[target]
-            }),
+            reexport: Some(if name == target { b"" } else { &context.link.names[target] }),
         });
     }
     let (export, dyld) = bald_execution::threads::scope(|scope| {
-        let export =
-            scope.spawn(|| bald_macho_dyld::encode_exports_reusing(exports, context.replan));
+        let export = scope.spawn(|| bald_macho_dyld::encode_exports_reusing(exports, context.replan));
         let dyld = (|| -> Result<_> {
             // Planning the dyld blobs reads only the layout, so it runs while
             // the image is relocated and its unwind info written; only the
@@ -313,9 +277,8 @@ pub fn finish(input: FinishInput<'_>) -> Result<EmitOutput> {
     // Each bound import is listed once, so most links have none unbound.
     if dyld.import_symbols.len() < fixups.imports.names.len() {
         let bound: FxHashSet<NameId> = dyld.import_symbols.iter().copied().collect();
-        let mut unbound: Vec<NameId> = (fixups.imports.names.iter().copied())
-            .filter(|name| !bound.contains(name))
-            .collect();
+        let mut unbound: Vec<NameId> =
+            (fixups.imports.names.iter().copied()).filter(|name| !bound.contains(name)).collect();
         let names = context.link.names;
         unbound.sort_unstable_by(|&left, &right| names[left].cmp(&names[right]));
         dyld.import_symbols.extend(unbound);

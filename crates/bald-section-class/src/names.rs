@@ -42,10 +42,7 @@ mod tests {
         assert_eq!(output.len(), 3);
         recent.push(left, &mut output); // Re-admit the evicted view, without losing a name.
         assert_eq!(output.len(), 4);
-        assert_eq!(
-            output.into_iter().collect::<HashSet<_>>(),
-            [left, &bytes[..4]].into_iter().collect()
-        );
+        assert_eq!(output.into_iter().collect::<HashSet<_>>(), [left, &bytes[..4]].into_iter().collect());
     }
 
     #[test]
@@ -67,10 +64,7 @@ mod tests {
             assert_eq!(filtered, original);
         }
         for byte in 0..=u8::MAX {
-            assert_eq!(
-                identifier_prefix(&byte),
-                byte.is_ascii_alphabetic() || byte == b'_'
-            );
+            assert_eq!(identifier_prefix(&byte), byte.is_ascii_alphabetic() || byte == b'_');
         }
     }
 }

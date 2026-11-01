@@ -17,20 +17,8 @@ struct Fixture {
 
 impl Fixture {
     fn new(t: &mut TestDir, elf32: bool, shape: usize, thin: bool) -> Self {
-        let member = [
-            "plain.o(fake.o)",
-            "tail.o)",
-            "part(paren).o",
-            "δ.o))",
-            "dir(paren)/leaf.o",
-        ][shape];
-        let archive = [
-            "lib(left).a",
-            "libplain.a",
-            "dir(paren)/libnested.a",
-            "libδ.a",
-            "libnormal.a",
-        ][shape];
+        let member = ["plain.o(fake.o)", "tail.o)", "part(paren).o", "δ.o))", "dir(paren)/leaf.o"][shape];
+        let archive = ["lib(left).a", "libplain.a", "dir(paren)/libnested.a", "libδ.a", "libnormal.a"][shape];
         let mut objects = Vec::new();
         let mut archives = Vec::new();
         for (index, side) in ["left", "right"].iter().enumerate() {
@@ -39,24 +27,13 @@ impl Fixture {
                 17 + index * 17, 3 + index * 4, 4 + index * 4,
             ), if elf32 { &["-m32"] } else { &[] });
             let base = format!("case-{elf32}-{shape}-{thin}");
-            let object = t.path(&format!(
-                "{base}/objects/{}",
-                if index == 0 { member } else { "right.o" }
-            ));
+            let object = t.path(&format!("{base}/objects/{}", if index == 0 { member } else { "right.o" }));
             std::fs::create_dir_all(object.parent().unwrap()).unwrap();
             std::fs::copy(seed, &object).unwrap();
-            let lib = t.path(&format!(
-                "{base}/archives/{}",
-                if index == 0 { archive } else { "other.a" }
-            ));
+            let lib = t.path(&format!("{base}/archives/{}", if index == 0 { archive } else { "other.a" }));
             std::fs::create_dir_all(lib.parent().unwrap()).unwrap();
             assert_success(
-                &Command::new("ar")
-                    .arg(if thin { "rcsT" } else { "rcs" })
-                    .arg(&lib)
-                    .arg(&object)
-                    .output()
-                    .unwrap(),
+                &Command::new("ar").arg(if thin { "rcsT" } else { "rcs" }).arg(&lib).arg(&object).output().unwrap(),
             );
             objects.push(object);
             archives.push(lib);
@@ -64,18 +41,8 @@ impl Fixture {
         Self {
             objects,
             archives,
-            member: Path::new(member)
-                .file_name()
-                .unwrap()
-                .to_str()
-                .unwrap()
-                .into(),
-            archive: Path::new(archive)
-                .file_name()
-                .unwrap()
-                .to_str()
-                .unwrap()
-                .into(),
+            member: Path::new(member).file_name().unwrap().to_str().unwrap().into(),
+            archive: Path::new(archive).file_name().unwrap().to_str().unwrap().into(),
         }
     }
 
@@ -135,25 +102,12 @@ impl Elf {
         let stride = word(if elf32 { 46 } else { 58 }, 2);
         let count = word(if elf32 { 48 } else { 60 }, 2);
         let names = word(if elf32 { 50 } else { 62 }, 2);
-        let strings = word(
-            sections + stride * names + if elf32 { 16 } else { 24 },
-            if elf32 { 4 } else { 8 },
-        );
-        Self {
-            bytes,
-            elf32,
-            sections,
-            stride,
-            count,
-            strings,
-        }
+        let strings = word(sections + stride * names + if elf32 { 16 } else { 24 }, if elf32 { 4 } else { 8 });
+        Self { bytes, elf32, sections, stride, count, strings }
     }
 
     fn word_at(bytes: &[u8], offset: usize, width: usize) -> u64 {
-        bytes[offset..offset + width]
-            .iter()
-            .enumerate()
-            .fold(0, |n, (i, byte)| n | (u64::from(*byte) << (i * 8)))
+        bytes[offset..offset + width].iter().enumerate().fold(0, |n, (i, byte)| n | (u64::from(*byte) << (i * 8)))
     }
 
     fn field(&self, index: usize, offset32: usize, offset64: usize) -> u64 {
@@ -170,10 +124,7 @@ impl Elf {
     }
 
     fn name(&self, index: usize) -> String {
-        self.string(
-            self.strings
-                + Self::word_at(&self.bytes, self.sections + index * self.stride, 4) as usize,
-        )
+        self.string(self.strings + Self::word_at(&self.bytes, self.sections + index * self.stride, 4) as usize)
     }
 
     fn selected(&self) -> Vec<Header> {
@@ -193,27 +144,20 @@ impl Elf {
                     address: self.field(index, 12, 16),
                     size,
                     align: self.field(index, 32, 48),
-                    payload: if kind == 8 {
-                        vec![]
-                    } else {
-                        self.bytes[offset..offset + size as usize].to_vec()
-                    },
+                    payload: if kind == 8 { vec![] } else { self.bytes[offset..offset + size as usize].to_vec() },
                 })
             })
             .collect()
     }
 
     fn symbols(&self, dynamic: bool) -> BTreeMap<String, (u64, String)> {
-        let index = (0..self.count)
-            .find(|&index| self.name(index) == if dynamic { ".dynsym" } else { ".symtab" });
+        let index = (0..self.count).find(|&index| self.name(index) == if dynamic { ".dynsym" } else { ".symtab" });
         let Some(index) = index else {
             return BTreeMap::new();
         };
-        let strings = Self::word_at(
-            &self.bytes,
-            self.sections + index * self.stride + if self.elf32 { 24 } else { 40 },
-            4,
-        ) as usize;
+        let strings =
+            Self::word_at(&self.bytes, self.sections + index * self.stride + if self.elf32 { 24 } else { 40 }, 4)
+                as usize;
         let strings = self.field(strings, 16, 24) as usize;
         let begin = self.field(index, 16, 24) as usize;
         let size = self.field(index, 20, 32) as usize;
@@ -222,19 +166,11 @@ impl Elf {
             .step_by(stride)
             .filter_map(|offset| {
                 let name = self.string(strings + Self::word_at(&self.bytes, offset, 4) as usize);
-                if !name.starts_with("common_")
-                    && !name.starts_with("payload_")
-                    && !name.starts_with("root_")
-                {
+                if !name.starts_with("common_") && !name.starts_with("payload_") && !name.starts_with("root_") {
                     return None;
                 }
-                let shndx = Self::word_at(&self.bytes, offset + if self.elf32 { 14 } else { 6 }, 2)
-                    as usize;
-                let section = if shndx < self.count {
-                    self.name(shndx)
-                } else {
-                    format!("reserved-{shndx}")
-                };
+                let shndx = Self::word_at(&self.bytes, offset + if self.elf32 { 14 } else { 6 }, 2) as usize;
+                let section = if shndx < self.count { self.name(shndx) } else { format!("reserved-{shndx}") };
                 Some((
                     name,
                     (
@@ -293,15 +229,9 @@ fn file_exclusions_use_source_identity_for_sections_commons_and_generated_notes(
                         assert_success(&c.output().unwrap());
                         images.push(Elf::read(&output));
                     }
-                    let context = format!(
-                        "{elf32} {mode} {shape} {selector} partial={partial} build-id={build_id}"
-                    );
+                    let context = format!("{elf32} {mode} {shape} {selector} partial={partial} build-id={build_id}");
                     assert_eq!(images[1].selected(), images[0].selected(), "{context}");
-                    assert_eq!(
-                        images[1].symbols(false),
-                        images[0].symbols(false),
-                        "{context}"
-                    );
+                    assert_eq!(images[1].symbols(false), images[0].symbols(false), "{context}");
                     cases += 1;
                 }
             }
@@ -331,32 +261,12 @@ fn archive_qualified_selectors_apply_to_keep_discard_noload_and_constraints() {
         ] {
             for action in ["keep", "discard", "noload", "constraint"] {
                 let (prefix, kind, body) = match action {
-                    "keep" => (
-                        String::new(),
-                        "",
-                        format!("KEEP(\"{selector}\"(.payload COMMON))"),
-                    ),
-                    "discard" => (
-                        format!("/DISCARD/ : {{ \"{selector}\"(.payload COMMON) }}"),
-                        "",
-                        String::new(),
-                    ),
-                    "noload" => (
-                        String::new(),
-                        "(NOLOAD)",
-                        format!("\"{selector}\"(.payload COMMON)"),
-                    ),
-                    _ => (
-                        String::new(),
-                        "",
-                        format!("\"{selector}\"(.payload COMMON)"),
-                    ),
+                    "keep" => (String::new(), "", format!("KEEP(\"{selector}\"(.payload COMMON))")),
+                    "discard" => (format!("/DISCARD/ : {{ \"{selector}\"(.payload COMMON) }}"), "", String::new()),
+                    "noload" => (String::new(), "(NOLOAD)", format!("\"{selector}\"(.payload COMMON)")),
+                    _ => (String::new(), "", format!("\"{selector}\"(.payload COMMON)")),
                 };
-                let constraint = if action == "constraint" {
-                    "ONLY_IF_RW"
-                } else {
-                    ""
-                };
+                let constraint = if action == "constraint" { "ONLY_IF_RW" } else { "" };
                 let script = t.path("qualified.ld");
                 std::fs::write(&script, format!("SECTIONS {{ .text 0x8000 : {{ *(.text) }} {prefix} .pick 0x9000 {kind} : {constraint} {{ BYTE(0x5a); {body} }} .rest : {{ BYTE(0x6b); *(.payload COMMON) }} /DISCARD/ : {{ *(.data .bss) }} }}")).unwrap();
                 let mut images = Vec::new();
@@ -372,11 +282,7 @@ fn archive_qualified_selectors_apply_to_keep_discard_noload_and_constraints() {
                 }
                 let context = format!("{elf32} {mode} {shape} {selector} {action}");
                 assert_eq!(images[1].selected(), images[0].selected(), "{context}");
-                assert_eq!(
-                    images[1].symbols(false),
-                    images[0].symbols(false),
-                    "{context}"
-                );
+                assert_eq!(images[1].symbols(false), images[0].symbols(false), "{context}");
                 cases += 1;
             }
         }
@@ -410,26 +316,16 @@ fn exclude_libs_matches_real_archive_basenames_without_search_aliases() {
                 for (tool, label) in [(Path::new(ld), "gnu"), (&bald_executable(), "bald")] {
                     let output = t.path(&format!("result-{label}"));
                     let mut c = f.command(tool, mode, elf32);
-                    c.arg("-o")
-                        .arg(&output)
-                        .arg(format!("--exclude-libs={exclusion}"));
+                    c.arg("-o").arg(&output).arg(format!("--exclude-libs={exclusion}"));
                     if shared {
                         c.arg("-shared");
                     } else {
                         c.args(["-pie", "--export-dynamic"]);
                     }
                     assert_success(&c.output().unwrap());
-                    exports.push(
-                        Elf::read(&output)
-                            .symbols(true)
-                            .into_keys()
-                            .collect::<BTreeSet<_>>(),
-                    );
+                    exports.push(Elf::read(&output).symbols(true).into_keys().collect::<BTreeSet<_>>());
                 }
-                assert_eq!(
-                    exports[1], exports[0],
-                    "{elf32} {mode} {shape} {exclusion} shared={shared}"
-                );
+                assert_eq!(exports[1], exports[0], "{elf32} {mode} {shape} {exclusion} shared={shared}");
                 cases += 1;
             }
         }
@@ -458,14 +354,7 @@ fn common_gc_marks_input_blocks_from_live_references_and_named_roots() {
             ".comm common_other,9,16\n.comm common_named,5,4\n",
             if elf32 { &["-m32"] } else { &[] },
         );
-        for mode in [
-            "objects",
-            "start-lib",
-            "archive",
-            "whole",
-            "thin",
-            "thin-whole",
-        ] {
+        for mode in ["objects", "start-lib", "archive", "whole", "thin", "thin-whole"] {
             let inputs: Vec<_> = if matches!(mode, "objects" | "start-lib") {
                 vec![left.clone(), right.clone()]
             } else {
@@ -476,11 +365,7 @@ fn common_gc_marks_input_blocks_from_live_references_and_named_roots() {
                         let archive = t.path(&format!("gc-{elf32}-{mode}-{i}.a"));
                         assert_success(
                             &Command::new("ar")
-                                .arg(if mode.starts_with("thin") {
-                                    "rcsT"
-                                } else {
-                                    "rcs"
-                                })
+                                .arg(if mode.starts_with("thin") { "rcsT" } else { "rcs" })
                                 .arg(&archive)
                                 .arg(object)
                                 .output()
@@ -495,15 +380,10 @@ fn common_gc_marks_input_blocks_from_live_references_and_named_roots() {
                     for keep in [false, true] {
                         let script = t.path("common-gc.ld");
                         let common = if keep { "KEEP(*(COMMON))" } else { "*(COMMON)" };
-                        let assignment = if script_root {
-                            "read_common = common_script;"
-                        } else {
-                            ""
-                        };
+                        let assignment = if script_root { "read_common = common_script;" } else { "" };
                         std::fs::write(&script, format!("SECTIONS {{ .text 0x8000 : {{ *(.text*) }} .bss 0x9000 : {{ {common} }} {assignment} }}")).unwrap();
                         let mut symbols = Vec::new();
-                        for (tool, label) in [(Path::new(ld), "gnu"), (&bald_executable(), "bald")]
-                        {
+                        for (tool, label) in [(Path::new(ld), "gnu"), (&bald_executable(), "bald")] {
                             let output = t.path(&format!("gc-result-{label}"));
                             let mut c = Command::new(tool);
                             if elf32 {
@@ -568,11 +448,7 @@ fn partial_script_header_order_preserves_section_symbol_relocations_when_relinke
             ".section .second,\"aw\"\n.globl root_left\nroot_left: {pointer} .first\n.section .first,\"aw\"\n{pointer} .second\n"
         ), if elf32 { &["-m32"] } else { &[] });
         let script = t.path("header-order.ld");
-        std::fs::write(
-            &script,
-            "SECTIONS { .pick 0x9000 : { *(.first) } .rest 0x8000 : { *(.second) } }",
-        )
-        .unwrap();
+        std::fs::write(&script, "SECTIONS { .pick 0x9000 : { *(.first) } .rest 0x8000 : { *(.second) } }").unwrap();
         let mut final_images = Vec::new();
         let mut partial_headers = Vec::new();
         for (tool, label) in [(Path::new(ld), "gnu"), (&bald_executable(), "bald")] {
@@ -581,16 +457,7 @@ fn partial_script_header_order_preserves_section_symbol_relocations_when_relinke
             if elf32 {
                 c.args(["-m", "elf_i386"]);
             }
-            assert_success(
-                &c.arg("-r")
-                    .arg("-T")
-                    .arg(&script)
-                    .arg(&object)
-                    .arg("-o")
-                    .arg(&partial)
-                    .output()
-                    .unwrap(),
-            );
+            assert_success(&c.arg("-r").arg("-T").arg(&script).arg(&object).arg("-o").arg(&partial).output().unwrap());
             partial_headers.push(Elf::read(&partial).selected());
             let image = t.path(&format!("header-order-{label}.out"));
             let mut c = Command::new(ld);
@@ -598,11 +465,8 @@ fn partial_script_header_order_preserves_section_symbol_relocations_when_relinke
                 c.args(["-m", "elf_i386"]);
             }
             let relink_script = t.path("relink.ld");
-            std::fs::write(
-                &relink_script,
-                "SECTIONS { .pick 0x9000 : { *(.pick) } .rest 0x8000 : { *(.rest) } }",
-            )
-            .unwrap();
+            std::fs::write(&relink_script, "SECTIONS { .pick 0x9000 : { *(.pick) } .rest 0x8000 : { *(.rest) } }")
+                .unwrap();
             assert_success(
                 &c.arg("-e")
                     .arg("root_left")
@@ -616,17 +480,9 @@ fn partial_script_header_order_preserves_section_symbol_relocations_when_relinke
             );
             final_images.push(Elf::read(&image));
         }
-        assert_eq!(
-            final_images[1].selected(),
-            final_images[0].selected(),
-            "ELF32={elf32}"
-        );
+        assert_eq!(final_images[1].selected(), final_images[0].selected(), "ELF32={elf32}");
         assert_eq!(partial_headers[1], partial_headers[0], "ELF32={elf32}");
-        assert_eq!(
-            final_images[1].symbols(false),
-            final_images[0].symbols(false),
-            "ELF32={elf32}"
-        );
+        assert_eq!(final_images[1].symbols(false), final_images[0].symbols(false), "ELF32={elf32}");
     }
 }
 
@@ -641,14 +497,7 @@ fn unquoted_archive_qualifications_parse_in_file_sort_and_exclusion_positions() 
     let mut t = TestDir::new();
     let mut cases = 0;
     for elf32 in [false, true] {
-        for mode in [
-            "objects",
-            "start-lib",
-            "archive",
-            "whole",
-            "thin",
-            "thin-whole",
-        ] {
+        for mode in ["objects", "start-lib", "archive", "whole", "thin", "thin-whole"] {
             let f = Fixture::new(&mut t, elf32, 4, mode.starts_with("thin"));
             for body in [
                 "*libnormal.a:*leaf.o(.payload)",
@@ -661,26 +510,12 @@ fn unquoted_archive_qualifications_parse_in_file_sort_and_exclusion_positions() 
                 for (tool, label) in [(Path::new(ld), "gnu"), (&bald_executable(), "bald")] {
                     let output = t.path(&format!("unquoted-{label}"));
                     assert_success(
-                        &f.command(tool, mode, elf32)
-                            .arg("-T")
-                            .arg(&script)
-                            .arg("-o")
-                            .arg(&output)
-                            .output()
-                            .unwrap(),
+                        &f.command(tool, mode, elf32).arg("-T").arg(&script).arg("-o").arg(&output).output().unwrap(),
                     );
                     images.push(Elf::read(&output));
                 }
-                assert_eq!(
-                    images[1].selected(),
-                    images[0].selected(),
-                    "{elf32} {mode} {body}"
-                );
-                assert_eq!(
-                    images[1].symbols(false),
-                    images[0].symbols(false),
-                    "{elf32} {mode} {body}"
-                );
+                assert_eq!(images[1].selected(), images[0].selected(), "{elf32} {mode} {body}");
+                assert_eq!(images[1].symbols(false), images[0].symbols(false), "{elf32} {mode} {body}");
                 cases += 1;
             }
         }
@@ -719,10 +554,7 @@ fn excluded_archive_visibility_survives_strong_weak_and_common_merges() {
                     };
                     let object = t.obj(
                         &format!("merge-outside-{elf32}-{outside}-{inside}-{referenced}.s"),
-                        &format!(
-                            ".text\n.globl root_left\nroot_left: ret\n{}{reference}",
-                            definition(outside, 3)
-                        ),
+                        &format!(".text\n.globl root_left\nroot_left: ret\n{}{reference}", definition(outside, 3)),
                         if elf32 { &["-m32"] } else { &[] },
                     );
                     let member = t.obj(
@@ -735,20 +567,11 @@ fn excluded_archive_visibility_survives_strong_weak_and_common_merges() {
                     if archive.exists() {
                         std::fs::remove_file(&archive).unwrap();
                     }
-                    assert_success(
-                        &Command::new("ar")
-                            .arg("rcs")
-                            .arg(&archive)
-                            .arg(&member)
-                            .output()
-                            .unwrap(),
-                    );
+                    assert_success(&Command::new("ar").arg("rcs").arg(&archive).arg(&member).output().unwrap());
                     for archive_first in [false, true] {
                         for gc in [false, true] {
                             let mut snapshots = Vec::new();
-                            for (tool, label) in
-                                [(Path::new(ld), "gnu"), (&bald_executable(), "bald")]
-                            {
+                            for (tool, label) in [(Path::new(ld), "gnu"), (&bald_executable(), "bald")] {
                                 let output = t.path(&format!("merged-{label}"));
                                 let mut c = Command::new(tool);
                                 if elf32 {
@@ -769,10 +592,7 @@ fn excluded_archive_visibility_survives_strong_weak_and_common_merges() {
                                     c.arg("--gc-sections");
                                 }
                                 if archive_first {
-                                    c.arg("--whole-archive")
-                                        .arg(&archive)
-                                        .arg("--no-whole-archive")
-                                        .arg(&object);
+                                    c.arg("--whole-archive").arg(&archive).arg("--no-whole-archive").arg(&object);
                                 } else {
                                     c.arg(&object).arg("--whole-archive").arg(&archive);
                                 }
@@ -781,11 +601,8 @@ fn excluded_archive_visibility_survives_strong_weak_and_common_merges() {
                                 snapshots.push((
                                     image.symbols(true).into_keys().collect::<BTreeSet<_>>(),
                                     image.symbols(false).contains_key("payload_merged"),
-                                    bald_test_support_elf::elf_harness::readelf_ok(
-                                        &["-rW"],
-                                        &output,
-                                    )
-                                    .contains("payload_merged"),
+                                    bald_test_support_elf::elf_harness::readelf_ok(&["-rW"], &output)
+                                        .contains("payload_merged"),
                                 ));
                             }
                             assert_eq!(
@@ -819,14 +636,7 @@ fn literal_file_selectors_load_missing_inputs_and_reuse_existing_input_modes() {
         if library.exists() {
             std::fs::remove_file(&library).unwrap();
         }
-        assert_success(
-            &Command::new("ar")
-                .arg("rcs")
-                .arg(&library)
-                .args(&f.objects)
-                .output()
-                .unwrap(),
-        );
+        assert_success(&Command::new("ar").arg("rcs").arg(&library).args(&f.objects).output().unwrap());
         for archive in [false, true] {
             let filename = if archive { "named.a" } else { "named.o" };
             let script = t.path("literal.ld");
@@ -836,30 +646,22 @@ fn literal_file_selectors_load_missing_inputs_and_reuse_existing_input_modes() {
                     for final_whole in [false, true] {
                         for deferred in [false, true] {
                             let mut results = Vec::new();
-                            for (tool, label) in
-                                [(Path::new(ld), "gnu"), (&bald_executable(), "bald")]
-                            {
+                            for (tool, label) in [(Path::new(ld), "gnu"), (&bald_executable(), "bald")] {
                                 let output = t.path(&format!("literal-{label}"));
                                 let mut c = Command::new(tool);
                                 c.current_dir(t.path("."));
                                 if elf32 {
                                     c.args(["-m", "elf_i386"]);
                                 }
-                                c.arg(if whole {
+                                c.arg(if whole { "--whole-archive" } else { "--no-whole-archive" });
+                                if supplied == "before" {
+                                    c.arg(filename);
+                                }
+                                c.arg(if deferred { "-dT" } else { "-T" }).arg(&script).arg(if final_whole {
                                     "--whole-archive"
                                 } else {
                                     "--no-whole-archive"
                                 });
-                                if supplied == "before" {
-                                    c.arg(filename);
-                                }
-                                c.arg(if deferred { "-dT" } else { "-T" }).arg(&script).arg(
-                                    if final_whole {
-                                        "--whole-archive"
-                                    } else {
-                                        "--no-whole-archive"
-                                    },
-                                );
                                 if supplied == "after" {
                                     c.arg(filename);
                                 }
@@ -872,10 +674,8 @@ fn literal_file_selectors_load_missing_inputs_and_reuse_existing_input_modes() {
                                     results.push(Some((image.selected(), image.symbols(false))));
                                 } else {
                                     assert!(
-                                        String::from_utf8_lossy(&result.stderr)
-                                            .contains("multiple definition")
-                                            || String::from_utf8_lossy(&result.stderr)
-                                                .contains("duplicate symbol"),
+                                        String::from_utf8_lossy(&result.stderr).contains("multiple definition")
+                                            || String::from_utf8_lossy(&result.stderr).contains("duplicate symbol"),
                                         "{label}: {}",
                                         String::from_utf8_lossy(&result.stderr)
                                     );
@@ -912,17 +712,9 @@ fn file_literals_and_archive_delimiters_follow_gnu_spelling() {
             (None, "file[name.o", r"file\[name.o"),
             (None, "foo:bar.o", r"foo\:bar.o"),
             (Some(r"lib\name.a"), "member.o", r"lib\name.a:member.o"),
-            (
-                Some("libname.a"),
-                r"weird\member.o",
-                r"libname.a:weird\member.o",
-            ),
+            (Some("libname.a"), r"weird\member.o", r"libname.a:weird\member.o"),
             (Some("lib:foo.a"), "member.o", "lib:foo.a:member.o"),
-            (
-                Some("libname.a"),
-                "part:member.o",
-                "libname.a:part:member.o",
-            ),
+            (Some("libname.a"), "part:member.o", "libname.a:part:member.o"),
             (Some(r"lib\name.a"), "member.o", r"lib\name.a"),
         ] {
             let object = t.path(member);
@@ -950,27 +742,19 @@ fn file_literals_and_archive_delimiters_follow_gnu_spelling() {
                     );
                 }
                 for quoted in [false, true] {
-                    let pattern = if quoted {
-                        format!("\"{selector}\"")
-                    } else {
-                        selector.into()
-                    };
+                    let pattern = if quoted { format!("\"{selector}\"") } else { selector.into() };
                     let script = t.path("spelling.ld");
                     std::fs::write(&script, format!("ENTRY(root_right) SECTIONS {{ .text 0x8000 : {{ *(.text) }} .pick 0x9000 : {{ {pattern}(.payload COMMON) }} .rest 0xa000 : {{ *(.payload COMMON) }} }}")).unwrap();
                     for supplied in [false, true] {
                         let mut results = Vec::new();
-                        for (tool, label) in [(Path::new(ld), "gnu"), (&bald_executable(), "bald")]
-                        {
+                        for (tool, label) in [(Path::new(ld), "gnu"), (&bald_executable(), "bald")] {
                             let output = t.path(&format!("spelling-{label}"));
                             let mut c = Command::new(tool);
                             c.current_dir(t.path("."));
                             if elf32 {
                                 c.args(["-m", "elf_i386"]);
                             }
-                            c.arg(&f.objects[1])
-                                .arg("-T")
-                                .arg(&script)
-                                .arg("--whole-archive");
+                            c.arg(&f.objects[1]).arg("-T").arg(&script).arg("--whole-archive");
                             if supplied {
                                 c.arg(filename);
                             }
@@ -994,16 +778,9 @@ fn file_literals_and_archive_delimiters_follow_gnu_spelling() {
 
 fn input_cases() -> impl Iterator<Item = (bool, &'static str, usize)> {
     [false, true].into_iter().flat_map(|elf32| {
-        [
-            "objects",
-            "start-lib",
-            "archive",
-            "whole",
-            "thin",
-            "thin-whole",
-        ]
-        .into_iter()
-        .flat_map(move |mode| (0..5).map(move |shape| (elf32, mode, shape)))
+        ["objects", "start-lib", "archive", "whole", "thin", "thin-whole"]
+            .into_iter()
+            .flat_map(move |mode| (0..5).map(move |shape| (elf32, mode, shape)))
     })
 }
 
@@ -1016,39 +793,19 @@ fn thin_archive_members_of_nested_archives_are_their_members() {
         return;
     }
     let mut t = TestDir::new();
-    let start = t.obj(
-        "start.s",
-        ".globl _start\n_start: call a\n mov %eax,%edi\n mov $60,%eax\n syscall\n",
-        &[],
-    );
+    let start = t.obj("start.s", ".globl _start\n_start: call a\n mov %eax,%edi\n mov $60,%eax\n syscall\n", &[]);
     let a = t.obj("a.s", ".globl a\na: call b\n inc %eax\n ret\n", &[]);
     let b = t.obj("b.s", ".globl b\nb: mov $6,%eax\n ret\n", &[]);
     for (name, member) in [("liba.a", &a), ("libb.a", &b)] {
-        let status = Command::new("ar")
-            .arg("rcs")
-            .arg(t.path(name))
-            .arg(member)
-            .status()
-            .unwrap();
+        let status = Command::new("ar").arg("rcs").arg(t.path(name)).arg(member).status().unwrap();
         assert!(status.success());
     }
     let nest = t.path("libnest.a");
-    let status = Command::new("ar")
-        .arg("rcsT")
-        .arg(&nest)
-        .arg(t.path("liba.a"))
-        .arg(t.path("libb.a"))
-        .status()
-        .unwrap();
+    let status =
+        Command::new("ar").arg("rcsT").arg(&nest).arg(t.path("liba.a")).arg(t.path("libb.a")).status().unwrap();
     assert!(status.success());
     let exe = t.path("out");
-    let out = Command::new(bald_executable())
-        .arg("-o")
-        .arg(&exe)
-        .arg(&start)
-        .arg(&nest)
-        .output()
-        .unwrap();
+    let out = Command::new(bald_executable()).arg("-o").arg(&exe).arg(&start).arg(&nest).output().unwrap();
     assert_success(&out);
     let ran = Command::new(&exe).status().unwrap();
     assert_eq!(ran.code(), Some(7));

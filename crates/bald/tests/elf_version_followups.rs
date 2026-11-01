@@ -56,14 +56,8 @@ fn executable_symver_versions_get_definitions_in_gnu_mode() {
             assert!(!versions.contains("Version definition"), "{versions}");
         } else {
             assert!(versions.contains("Flags: BASE"), "{versions}");
-            assert!(
-                versions.contains("Name: V1") && versions.contains("Name: V2"),
-                "{versions}"
-            );
-            assert!(
-                dynsym.contains("foo@V1") && dynsym.contains("foo@@V2"),
-                "{dynsym}"
-            );
+            assert!(versions.contains("Name: V1") && versions.contains("Name: V2"), "{versions}");
+            assert!(dynsym.contains("foo@V1") && dynsym.contains("foo@@V2"), "{dynsym}");
         }
     }
 }

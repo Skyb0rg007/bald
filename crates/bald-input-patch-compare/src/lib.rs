@@ -33,26 +33,16 @@ pub fn compare_output(
         && windows.len() > 1
         && let Some(copies) = changed_gaps(windows, sec, data, job, output)
     {
-        return if copies.is_empty() {
-            Comparison::Unchanged
-        } else {
-            Comparison::Gaps(copies)
-        };
+        return if copies.is_empty() { Comparison::Unchanged } else { Comparison::Gaps(copies) };
     }
-    if matches_output(windows, sec, data, job, deletions, output) {
-        Comparison::Unchanged
-    } else {
-        Comparison::Changed
-    }
+    if matches_output(windows, sec, data, job, deletions, output) { Comparison::Unchanged } else { Comparison::Changed }
 }
 
 /// Fixed-width array equality lets LLVM inline the common eight-byte gap
 /// without a library call. Array references keep unaligned reads safe.
 #[inline]
 fn equal_gap(left: &[u8], right: &[u8]) -> bool {
-    if let (Ok(left_array), Ok(right_array)) =
-        (<&[u8; 8]>::try_from(left), <&[u8; 8]>::try_from(right))
-    {
+    if let (Ok(left_array), Ok(right_array)) = (<&[u8; 8]>::try_from(left), <&[u8; 8]>::try_from(right)) {
         left_array == right_array
     } else {
         left == right
@@ -73,10 +63,7 @@ fn changed_gaps(
     let out = output.get(out_off..out_off.checked_add(len)?)?;
     let mut copies = Vec::new();
     let mut at = 0;
-    for window in windows.iter().chain([bald_input_patch_spans::PatchWindow {
-        start: len,
-        end: len,
-    }]) {
+    for window in windows.iter().chain([bald_input_patch_spans::PatchWindow { start: len, end: len }]) {
         let (start, end) = (window.start, window.end);
         if start > at && !equal_gap(&input[at..start], &out[at..start]) {
             // Keep collection bounded when a body edit changes many gaps.
@@ -84,11 +71,7 @@ fn changed_gaps(
             if copies.len() == 8 {
                 return None;
             }
-            copies.push(GapCopy {
-                input_start: at,
-                input_end: start,
-                output_start: at,
-            });
+            copies.push(GapCopy { input_start: at, input_end: start, output_start: at });
         }
         at = at.max(end);
     }
@@ -117,9 +100,7 @@ pub fn matches_output(
     };
     let (Some(input), Some(out)) = (
         data.get(sec.body.offset..sec.body.offset + len),
-        usize::try_from(out_off)
-            .ok()
-            .and_then(|at| output.get(at..at.checked_add(len)?)),
+        usize::try_from(out_off).ok().and_then(|at| output.get(at..at.checked_add(len)?)),
     ) else {
         return false;
     };
@@ -159,8 +140,7 @@ fn matches_relaxed_output(
     }
     Some(copies.iter().all(|copy| {
         let span = copy.input_end - copy.input_start;
-        out.get(copy.output_start..copy.output_start + span)
-            == Some(&input[copy.input_start..copy.input_end])
+        out.get(copy.output_start..copy.output_start + span) == Some(&input[copy.input_start..copy.input_end])
     }))
 }
 

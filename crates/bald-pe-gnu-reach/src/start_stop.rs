@@ -11,15 +11,8 @@ pub fn roots(
                 continue;
             }
             let name = object.symbol_name(symbol);
-            let name = if i386 {
-                name.strip_prefix(b"_").unwrap_or(name)
-            } else {
-                name
-            };
-            if let Some(section) = name
-                .strip_prefix(b"__start_")
-                .or_else(|| name.strip_prefix(b"__stop_"))
-            {
+            let name = if i386 { name.strip_prefix(b"_").unwrap_or(name) } else { name };
+            if let Some(section) = name.strip_prefix(b"__start_").or_else(|| name.strip_prefix(b"__stop_")) {
                 names.insert(section);
             }
         }

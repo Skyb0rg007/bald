@@ -29,9 +29,7 @@ fn table(groups: &[(&str, bool)]) -> String {
             }
             let bit = 1 << flavor;
             trie[index].exact |= bit;
-            if matches!(kind, 2 | 3)
-                && (!name.ends_with(['=', ':']) || name.ends_with(if coff { ':' } else { '=' }))
-            {
+            if matches!(kind, 2 | 3) && (!name.ends_with(['=', ':']) || name.ends_with(if coff { ':' } else { '=' })) {
                 trie[index].joined |= bit;
             }
             if !coff && matches!(kind, 1 | 3) {
@@ -48,11 +46,7 @@ fn table(groups: &[(&str, bool)]) -> String {
         let mut base = 0;
         if !node.children.is_empty() {
             base = 1;
-            while node.children.keys().any(|&byte| {
-                slots
-                    .get(base + byte as usize)
-                    .is_some_and(|slot| slot.0 != 0)
-            }) {
+            while node.children.keys().any(|&byte| slots.get(base + byte as usize).is_some_and(|slot| slot.0 != 0)) {
                 base += 1;
             }
             for (&byte, &child) in &node.children {
@@ -82,10 +76,7 @@ fn main() {
             table(&[(driver, driver == "coff")])
         ));
     }
-    output.push_str(&format!(
-        "const GNU:&[Node]={};\n",
-        table(&[("elf", false), ("macho", false), ("mingw", false)])
-    ));
+    output.push_str(&format!("const GNU:&[Node]={};\n", table(&[("elf", false), ("macho", false), ("mingw", false)])));
     let path = PathBuf::from(std::env::var_os("OUT_DIR").unwrap()).join("schema.rs");
     std::fs::write(path, output).unwrap();
 }

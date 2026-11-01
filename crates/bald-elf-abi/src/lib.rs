@@ -272,11 +272,7 @@ impl Elf32RangeError {
 
 impl std::fmt::Display for Elf32RangeError {
     fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        write!(
-            formatter,
-            "{} does not fit the ELF32 representation",
-            self.field
-        )
+        write!(formatter, "{} does not fit the ELF32 representation", self.field)
     }
 }
 
@@ -378,10 +374,7 @@ impl TryFrom<&Dyn> for Dyn32 {
     type Error = Elf32RangeError;
 
     fn try_from(d: &Dyn) -> Result<Dyn32, Self::Error> {
-        Ok(Dyn32 {
-            d_tag: elf32_i32(d.d_tag, "dynamic tag")?,
-            d_val: elf32_u32(d.d_val, "dynamic value")?,
-        })
+        Ok(Dyn32 { d_tag: elf32_i32(d.d_tag, "dynamic tag")?, d_val: elf32_u32(d.d_val, "dynamic value")? })
     }
 }
 
@@ -397,10 +390,7 @@ impl TryFrom<&Rela> for Rel32 {
         if relocation_type > 0xff {
             return Err(Elf32RangeError::new("relocation type"));
         }
-        Ok(Rel32 {
-            r_offset: elf32_u32(r.r_offset, "relocation offset")?,
-            r_info: (symbol << 8) | relocation_type,
-        })
+        Ok(Rel32 { r_offset: elf32_u32(r.r_offset, "relocation offset")?, r_info: (symbol << 8) | relocation_type })
     }
 }
 
@@ -416,11 +406,7 @@ impl TryFrom<&Rela> for Rela32 {
         if !(i64::from(i32::MIN)..=i64::from(u32::MAX)).contains(&addend) {
             return Err(Elf32RangeError::new("relocation addend"));
         }
-        Ok(Rela32 {
-            r_offset: rel.r_offset,
-            r_info: rel.r_info,
-            r_addend: addend as i32,
-        })
+        Ok(Rela32 { r_offset: rel.r_offset, r_info: rel.r_info, r_addend: addend as i32 })
     }
 }
 
@@ -441,11 +427,8 @@ pub fn put_reloc32(out: &mut [u8], r: &Rela, rela: bool) -> Result<usize, Elf32R
 #[cfg(test)]
 impl Rel32 {
     fn try_new(offset: u64, symbol: u32, relocation_type: u32) -> Result<Self, Elf32RangeError> {
-        let relocation = Rela {
-            r_offset: offset,
-            r_info: (u64::from(symbol) << 32) | u64::from(relocation_type),
-            r_addend: 0,
-        };
+        let relocation =
+            Rela { r_offset: offset, r_info: (u64::from(symbol) << 32) | u64::from(relocation_type), r_addend: 0 };
         Self::try_from(&relocation)
     }
 
@@ -466,43 +449,25 @@ mod tests {
     fn elf32_header_rejects_large_offsets() {
         let mut header = Ehdr::zeroed();
         header.e_phoff = u64::from(u32::MAX) + 1;
-        assert_eq!(
-            Ehdr32::try_from(&header).unwrap_err(),
-            Elf32RangeError::new("program-header offset")
-        );
+        assert_eq!(Ehdr32::try_from(&header).unwrap_err(), Elf32RangeError::new("program-header offset"));
     }
 
     #[test]
     fn elf32_records_reject_large_values() {
         let mut section = Shdr::zeroed();
         section.sh_size = u64::from(u32::MAX) + 1;
-        assert_eq!(
-            Shdr32::try_from(&section).unwrap_err(),
-            Elf32RangeError::new("section size")
-        );
+        assert_eq!(Shdr32::try_from(&section).unwrap_err(), Elf32RangeError::new("section size"));
 
         let mut segment = Phdr::zeroed();
         segment.p_vaddr = u64::from(u32::MAX) + 1;
-        assert_eq!(
-            Phdr32::try_from(&segment).unwrap_err(),
-            Elf32RangeError::new("segment virtual address")
-        );
+        assert_eq!(Phdr32::try_from(&segment).unwrap_err(), Elf32RangeError::new("segment virtual address"));
 
         let mut symbol = Sym::zeroed();
         symbol.st_value = u64::from(u32::MAX) + 1;
-        assert_eq!(
-            Sym32::try_from(&symbol).unwrap_err(),
-            Elf32RangeError::new("symbol value")
-        );
+        assert_eq!(Sym32::try_from(&symbol).unwrap_err(), Elf32RangeError::new("symbol value"));
 
-        let dynamic = Dyn {
-            d_tag: i64::from(i32::MAX) + 1,
-            d_val: 0,
-        };
-        assert_eq!(
-            Dyn32::try_from(&dynamic).unwrap_err(),
-            Elf32RangeError::new("dynamic tag")
-        );
+        let dynamic = Dyn { d_tag: i64::from(i32::MAX) + 1, d_val: 0 };
+        assert_eq!(Dyn32::try_from(&dynamic).unwrap_err(), Elf32RangeError::new("dynamic tag"));
     }
 
     #[test]
@@ -518,38 +483,21 @@ mod tests {
     fn elf32_rela_keeps_addends_modulo_two_to_the_32() {
         let mut out = [0u8; 12];
         for (addend, stored) in [(-4i64, -4i32), (0x8000_1000, 0x8000_1000u32 as i32)] {
-            let relocation = Rela {
-                r_offset: 0x1000,
-                r_info: (7 << 32) | 3,
-                r_addend: addend,
-            };
+            let relocation = Rela { r_offset: 0x1000, r_info: (7 << 32) | 3, r_addend: addend };
             assert_eq!(put_reloc32(&mut out, &relocation, true).unwrap(), 12);
             let record: Rela32 = bytemuck::pod_read_unaligned(&out);
             let (offset, info, value) = (record.r_offset, record.r_info, record.r_addend);
             assert_eq!((offset, info, value), (0x1000, (7 << 8) | 3, stored));
         }
-        let too_far = Rela {
-            r_offset: 0,
-            r_info: 3,
-            r_addend: i64::from(u32::MAX) + 1,
-        };
-        assert_eq!(
-            Rela32::try_from(&too_far).unwrap_err(),
-            Elf32RangeError::new("relocation addend")
-        );
+        let too_far = Rela { r_offset: 0, r_info: 3, r_addend: i64::from(u32::MAX) + 1 };
+        assert_eq!(Rela32::try_from(&too_far).unwrap_err(), Elf32RangeError::new("relocation addend"));
         // REL keeps only the offset and info words.
         assert_eq!(put_reloc32(&mut out, &too_far, false).unwrap(), 8);
     }
 
     #[test]
     fn elf32_relocation_rejects_packed_field_overflow() {
-        assert_eq!(
-            Rel32::try_new(0, 0x0100_0000, 1).unwrap_err(),
-            Elf32RangeError::new("relocation symbol index")
-        );
-        assert_eq!(
-            Rel32::try_new(0, 1, 0x100).unwrap_err(),
-            Elf32RangeError::new("relocation type")
-        );
+        assert_eq!(Rel32::try_new(0, 0x0100_0000, 1).unwrap_err(), Elf32RangeError::new("relocation symbol index"));
+        assert_eq!(Rel32::try_new(0, 1, 0x100).unwrap_err(), Elf32RangeError::new("relocation type"));
     }
 }

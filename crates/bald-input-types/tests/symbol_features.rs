@@ -5,12 +5,7 @@ use bytemuck::Zeroable;
 #[test]
 fn ifunc_and_far_offset_facts_are_independent_and_sticky() {
     for ifunc in [false, true] {
-        for value in [
-            0,
-            (1u64 << 31) - (16 << 20) - 1,
-            (1u64 << 31) - (16 << 20),
-            u64::MAX,
-        ] {
+        for value in [0, (1u64 << 31) - (16 << 20) - 1, (1u64 << 31) - (16 << 20), u64::MAX] {
             let mut symbol = Sym::zeroed();
             symbol.st_info = if ifunc { STT_GNU_IFUNC } else { 0 };
             symbol.st_value = value;

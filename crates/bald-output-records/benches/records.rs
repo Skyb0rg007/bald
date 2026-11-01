@@ -21,27 +21,17 @@ fn main() {
     };
     let pieces: Vec<_> = if parts[2] == "split" {
         (0..size.div_ceil(17))
-            .map(|i| Piece {
-                lma: base + i as u64 * 64,
-                offset: (i * 17) as u64,
-                size: (size - i * 17).min(17) as u64,
-            })
+            .map(|i| Piece { lma: base + i as u64 * 64, offset: (i * 17) as u64, size: (size - i * 17).min(17) as u64 })
             .collect()
     } else {
-        vec![Piece {
-            lma: base,
-            offset: 0,
-            size: size as u64,
-        }]
+        vec![Piece { lma: base, offset: 0, size: size as u64 }]
     };
     // Empty pieces are not produced by layout and SREC's width selection expects nonempty ones.
     let pieces: Vec<_> = pieces.into_iter().filter(|p| p.size != 0).collect();
     let name = match parts[2] {
         "name0" => "",
         "name40" => "0123456789012345678901234567890123456789",
-        "name80" => {
-            "01234567890123456789012345678901234567890123456789012345678901234567890123456789"
-        }
+        "name80" => "01234567890123456789012345678901234567890123456789012345678901234567890123456789",
         _ => "fixture.srec",
     };
     let emit = || {
@@ -59,10 +49,8 @@ fn main() {
         assert_eq!(line.last(), Some(&b'\r'));
         let text = std::str::from_utf8(&line[..line.len() - 1]).unwrap();
         let first = if parts[0] == "ihex" { 1 } else { 2 };
-        let raw: Vec<_> = (first..text.len())
-            .step_by(2)
-            .map(|i| u8::from_str_radix(&text[i..i + 2], 16).unwrap())
-            .collect();
+        let raw: Vec<_> =
+            (first..text.len()).step_by(2).map(|i| u8::from_str_radix(&text[i..i + 2], 16).unwrap()).collect();
         let checksum = raw.iter().fold(0u8, |sum, b| sum.wrapping_add(*b));
         if parts[0] == "ihex" {
             assert_eq!(text.as_bytes()[0], b':');
@@ -86,15 +74,8 @@ fn main() {
             let kind = text.as_bytes()[1] - b'0';
             if (1..=3).contains(&kind) {
                 let width = usize::from(kind) + 1;
-                let addr = raw[1..1 + width]
-                    .iter()
-                    .fold(0u64, |a, b| (a << 8) | u64::from(*b));
-                decoded.extend(
-                    raw[1 + width..raw.len() - 1]
-                        .iter()
-                        .enumerate()
-                        .map(|(i, &b)| (addr + i as u64, b)),
-                );
+                let addr = raw[1..1 + width].iter().fold(0u64, |a, b| (a << 8) | u64::from(*b));
+                decoded.extend(raw[1 + width..raw.len() - 1].iter().enumerate().map(|(i, &b)| (addr + i as u64, b)));
             }
         }
     }
@@ -108,9 +89,7 @@ fn main() {
         })
         .collect();
     assert_eq!(decoded, expected);
-    let fingerprint = bytes
-        .iter()
-        .fold(0u64, |h, b| h.wrapping_mul(31).wrapping_add(u64::from(*b)));
+    let fingerprint = bytes.iter().fold(0u64, |h, b| h.wrapping_mul(31).wrapping_add(u64::from(*b)));
     let start = Instant::now();
     for _ in 0..iterations {
         black_box(emit());

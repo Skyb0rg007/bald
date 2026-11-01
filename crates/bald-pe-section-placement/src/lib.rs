@@ -1,9 +1,7 @@
 use anyhow::{Context, Result, bail};
 use bald_arithmetic::align_up_pow2 as align_up;
 use bald_coff::CoffObject;
-use bald_coff_types::{
-    IMAGE_SCN_CNT_UNINITIALIZED_DATA, IMAGE_SCN_MEM_EXECUTE, align_of_characteristics,
-};
+use bald_coff_types::{IMAGE_SCN_CNT_UNINITIALIZED_DATA, IMAGE_SCN_MEM_EXECUTE, align_of_characteristics};
 use bald_pe_section_plan::{DefaultMerges, Discovered, SectionPlan};
 use bald_pe_write_plan::{OutSec, Placement, TraditionalImportPlan};
 use bald_pe_write_types::{InputSectionRef, OutputSectionId};
@@ -18,28 +16,16 @@ pub fn place<'a>(
     default_merges: DefaultMerges,
     slotted: Option<&rustc_hash::FxHashSet<String>>,
 ) -> Result<SectionPlan<'a>> {
-    let slotted: Vec<bool> = objects
-        .iter()
-        .map(|object| slotted.is_some_and(|names| names.contains(&object.name)))
-        .collect();
-    let Discovered {
-        mut outsecs,
-        out_index,
-        mut placements,
-        contributions,
-    } = discovered;
+    let slotted: Vec<bool> =
+        objects.iter().map(|object| slotted.is_some_and(|names| names.contains(&object.name))).collect();
+    let Discovered { mut outsecs, out_index, mut placements, contributions } = discovered;
     for &(input, out, _) in &contributions {
         let object = input.object().index();
         let section = input.section().index();
         let sh = &objects[object].sections[section];
         let os = &mut outsecs[out.index()];
-        let align = align_of_characteristics(sh.characteristics).max(
-            if guard_cf && sh.characteristics & IMAGE_SCN_MEM_EXECUTE != 0 {
-                16
-            } else {
-                1
-            },
-        );
+        let align = align_of_characteristics(sh.characteristics)
+            .max(if guard_cf && sh.characteristics & IMAGE_SCN_MEM_EXECUTE != 0 { 16 } else { 1 });
         // `/FUNCTIONPADMIN`: room for a hot patch's jump ahead of the code.
         let padding = if sh.characteristics & bald_coff_types::IMAGE_SCN_CNT_CODE != 0 {
             u64::from(objects[object].hotpatch_padding)
@@ -53,24 +39,19 @@ pub fn place<'a>(
             os.has_raw |= sh.size_of_raw_data > 0;
             sh.size_of_raw_data as u64
         };
-        let reserved = if slotted[object] {
-            bald_pe_write_plan::incremental_slot(&objects[object], section)
-        } else {
-            size
-        };
+        let reserved =
+            if slotted[object] { bald_pe_write_plan::incremental_slot(&objects[object], section) } else { size };
         os.size = off + reserved;
         placements[object][section].off = off;
     }
 
     for (input, representative) in folds {
-        let mut placement =
-            placements[representative.object().index()][representative.section().index()];
+        let mut placement = placements[representative.object().index()][representative.section().index()];
         placement.folded = true;
         placements[input.object().index()][input.section().index()] = placement;
     }
 
-    let traditional_import =
-        traditional_import(objects, &out_index, &mut outsecs, &mut placements)?;
+    let traditional_import = traditional_import(objects, &out_index, &mut outsecs, &mut placements)?;
     let mut plan = SectionPlan {
         script_outputs: Vec::new(),
         contribution_order: contributions,
@@ -125,13 +106,9 @@ pub fn traditional_import(
                 descriptors_end = descriptors_end.max(placement.off + size);
             } else if name == b".idata$3" && size > 0 {
                 if object.section_data(section).iter().any(|&byte| byte != 0) {
-                    bail!(
-                        "{}: traditional import terminator section is not zero-filled",
-                        object.name
-                    );
+                    bail!("{}: traditional import terminator section is not zero-filled", object.name);
                 }
-                null_start =
-                    Some(null_start.map_or(placement.off, |start| start.min(placement.off)));
+                null_start = Some(null_start.map_or(placement.off, |start| start.min(placement.off)));
                 null_end = null_end.max(placement.off + size);
             }
         }
@@ -150,18 +127,13 @@ pub fn traditional_import(
                         && placement.off >= descriptors_end
                         && object.section_name_at(si) != b".idata$2"
                     {
-                        placement.off = placement
-                            .off
-                            .checked_add(inserted)
-                            .context("traditional import layout exceeds 64 bits")?;
+                        placement.off =
+                            placement.off.checked_add(inserted).context("traditional import layout exceeds 64 bits")?;
                     }
                 }
             }
             let idata = &mut outsecs[idata_out.index()];
-            idata.size = idata
-                .size
-                .checked_add(inserted)
-                .context("traditional import layout exceeds 64 bits")?;
+            idata.size = idata.size.checked_add(inserted).context("traditional import layout exceeds 64 bits")?;
         }
         Some(start) if start < descriptors_end || null_end - start < 20 => {
             bail!("traditional import table has an invalid null-descriptor contribution");
@@ -175,18 +147,14 @@ pub fn traditional_import(
         for (si, section) in object.sections.iter().enumerate() {
             let placement = placements[oi][si];
             let size = section.size_of_raw_data as u64;
-            if !placement.dropped
-                && placement.out == idata_out
-                && object.section_name_at(si) == b".idata$5"
-                && size > 0
+            if !placement.dropped && placement.out == idata_out && object.section_name_at(si) == b".idata$5" && size > 0
             {
                 iat_start = Some(iat_start.map_or(placement.off, |start| start.min(placement.off)));
                 iat_end = iat_end.max(placement.off + size);
             }
         }
     }
-    let iat_start =
-        iat_start.context("traditional import table has descriptors but no IAT contributions")?;
+    let iat_start = iat_start.context("traditional import table has descriptors but no IAT contributions")?;
     Ok(Some(TraditionalImportPlan {
         out: idata_out,
         dir_off: dir_start,

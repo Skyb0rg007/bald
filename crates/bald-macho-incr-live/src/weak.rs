@@ -45,9 +45,7 @@ pub fn hidden_copy(symbol: &bald_macho_types::Nlist64) -> bool {
 /// symbol index, and whether the copy is hidden.
 pub fn weak_copies<'a>(object: &'a MachoObject<'_>) -> impl Iterator<Item = (usize, bool)> + 'a {
     (object.symbols.iter().enumerate())
-        .filter(|(_, symbol)| {
-            !symbol.is_stab() && symbol.is_ext() && symbol.is_defined_sect() && symbol.is_weak_def()
-        })
+        .filter(|(_, symbol)| !symbol.is_stab() && symbol.is_ext() && symbol.is_defined_sect() && symbol.is_weak_def())
         .map(|(index, symbol)| (index, hidden_copy(symbol)))
 }
 
@@ -94,9 +92,7 @@ impl Copies {
             let rest = self.outside(state, index);
             if global.flags & GlobalState::WEAK != 0
                 && global.addr != 0
-                && !global
-                    .definer
-                    .is_some_and(|definer| replaced.contains(&definer.get()))
+                && !global.definer.is_some_and(|definer| replaced.contains(&definer.get()))
                 && rest.was_visible != (rest.visible != 0)
                 && !held(global.name.as_bytes())
             {
@@ -126,21 +122,17 @@ pub fn choose_weak<'state>(
     let mut choice = WeakChoice::default();
     for (name, mut copies) in copies {
         copies.sort_by_key(|&(object, symbol)| (old[object], symbol));
-        let atom =
-            |(object, symbol): (usize, usize)| (object, objects[object].sym_sect[symbol].index());
+        let atom = |(object, symbol): (usize, usize)| (object, objects[object].sym_sect[symbol].index());
         let rest = outside(name);
-        let visible = rest.visible > 0
-            || (copies.iter())
-                .any(|&(object, symbol)| !hidden_copy(&objects[object].symbols[symbol]));
+        let visible =
+            rest.visible > 0 || (copies.iter()).any(|&(object, symbol)| !hidden_copy(&objects[object].symbols[symbol]));
         let winner = if strong.contains_key(&name) {
             None
         } else {
             match global_of(name) {
                 // A copy no changed object holds won, and is in the image.
                 Some(global)
-                    if !global
-                        .definer
-                        .is_some_and(|definer| replaced.contains(&definer.get()))
+                    if !global.definer.is_some_and(|definer| replaced.contains(&definer.get()))
                         && (global.addr != 0 || global.flags & GlobalState::ABSOLUTE != 0) =>
                 {
                     let Some(definer) = global.definer else {
@@ -154,9 +146,9 @@ pub fn choose_weak<'state>(
                             old[object] < definer.index()
                                 || old[object] >= state.object_count()
                                 || (state.object_name(old[object]).contains('(')
-                                    && !state.weak_copies(old[object]).any(|(index, _)| {
-                                        state.global_at(index).name == global.name
-                                    }))
+                                    && !state
+                                        .weak_copies(old[object])
+                                        .any(|(index, _)| state.global_at(index).name == global.name))
                         })
                     {
                         return Err(format!("another copy of weak {} may win", global.name));
@@ -184,24 +176,17 @@ pub fn choose_weak<'state>(
                 Some(global)
                     if global.addr != 0
                         && rest.copies != 0
-                        && copies.first().is_some_and(|&(object, _)| {
-                            NonMaxU32::new(old[object] as u32) != global.definer
-                        }) =>
+                        && copies
+                            .first()
+                            .is_some_and(|&(object, _)| NonMaxU32::new(old[object] as u32) != global.definer) =>
                 {
                     return Err(format!("another copy of weak {} would win", global.name));
                 }
                 // A changed object's strong copy turned weak: an unchanged
                 // object's weak copy, which lost to it, may come first in
                 // link order.
-                Some(global)
-                    if global.addr != 0
-                        && rest.copies != 0
-                        && global.flags & GlobalState::WEAK == 0 =>
-                {
-                    return Err(format!(
-                        "{} is weak now, and an earlier weak copy may win",
-                        global.name
-                    ));
+                Some(global) if global.addr != 0 && rest.copies != 0 && global.flags & GlobalState::WEAK == 0 => {
+                    return Err(format!("{} is weak now, and an earlier weak copy may win", global.name));
                 }
                 _ => copies.first().copied(),
             }
@@ -221,12 +206,7 @@ pub fn choose_weak<'state>(
                 choice.hidden.insert(name);
             }
         }
-        choice.dropped.extend(
-            copies
-                .into_iter()
-                .filter(|&copy| Some(copy) != winner)
-                .map(atom),
-        );
+        choice.dropped.extend(copies.into_iter().filter(|&copy| Some(copy) != winner).map(atom));
     }
     Ok(choice)
 }

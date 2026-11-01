@@ -12,19 +12,16 @@ impl Plan {
         live: impl Fn(usize) -> bool,
         mut index: impl FnMut(bool, usize) -> Option<u32>,
     ) -> Option<Self> {
-        let mut keys: Vec<_> = [
-            (false, &object.code_data_refs),
-            (true, &object.code_element_refs),
-        ]
-        .into_iter()
-        .flat_map(|(element, bodies)| {
-            bodies
-                .iter()
-                .enumerate()
-                .filter(|(ci, refs)| !refs.is_empty() && live(*ci))
-                .flat_map(move |(_, refs)| refs.iter().map(move |&(_, i)| (element, i)))
-        })
-        .collect();
+        let mut keys: Vec<_> = [(false, &object.code_data_refs), (true, &object.code_element_refs)]
+            .into_iter()
+            .flat_map(|(element, bodies)| {
+                bodies
+                    .iter()
+                    .enumerate()
+                    .filter(|(ci, refs)| !refs.is_empty() && live(*ci))
+                    .flat_map(move |(_, refs)| refs.iter().map(move |&(_, i)| (element, i)))
+            })
+            .collect();
         keys.sort_unstable();
         keys.dedup();
         keys.into_iter()
@@ -32,12 +29,7 @@ impl Plan {
             .collect::<Option<Vec<_>>>()
             .map(Self)
     }
-    pub fn rewrite<'b>(
-        &self,
-        object: &Object<'_>,
-        ci: usize,
-        bytes: &'b [u8],
-    ) -> Result<(Cow<'b, [u8]>, Location)> {
+    pub fn rewrite<'b>(&self, object: &Object<'_>, ci: usize, bytes: &'b [u8]) -> Result<(Cow<'b, [u8]>, Location)> {
         if object.code_data_refs.get(ci).is_none_or(Vec::is_empty)
             && object.code_element_refs.get(ci).is_none_or(Vec::is_empty)
         {
@@ -55,10 +47,7 @@ impl Plan {
         };
         // Prevalidate before using two resolver closures; no new binding can
         // be guessed from a formerly unrelated output operand.
-        for (element, refs) in [
-            (false, object.code_data_refs.get(ci)),
-            (true, object.code_element_refs.get(ci)),
-        ] {
+        for (element, refs) in [(false, object.code_data_refs.get(ci)), (true, object.code_element_refs.get(ci))] {
             for &(_, i) in refs.into_iter().flatten() {
                 index(element, i);
             }
@@ -70,15 +59,8 @@ impl Plan {
                 .map(|at| self.0[at].2)
                 .expect("segment binding checked")
         };
-        bald_wasm_segments::segments::rewrite_code(
-            object,
-            ci,
-            bytes,
-            |i| lookup(false, i),
-            |i| lookup(true, i),
-            false,
-        )
-        .context("rewriting saved segment indices")
+        bald_wasm_segments::segments::rewrite_code(object, ci, bytes, |i| lookup(false, i), |i| lookup(true, i), false)
+            .context("rewriting saved segment indices")
     }
 }
 
@@ -88,9 +70,7 @@ pub fn data_position(
     segments: &[bald_wasm_segments::segments::Output<'_>],
 ) -> Option<(u32, u64)> {
     let address = address?;
-    let at = segments
-        .partition_point(|s| s.runtime.address <= address)
-        .checked_sub(1)?;
+    let at = segments.partition_point(|s| s.runtime.address <= address).checked_sub(1)?;
     let segment = &segments[at];
     let relative = address - segment.runtime.address;
     (relative < segment.bytes.len() as u64).then_some((segment.runtime.index?, relative))

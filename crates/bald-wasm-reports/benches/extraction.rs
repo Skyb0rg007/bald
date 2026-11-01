@@ -6,11 +6,8 @@ use std::{hint::black_box, time::Instant};
 fn fixture(count: usize, shape: &str) -> Vec<(String, String, String)> {
     (0..count)
         .map(|i| {
-            let (mut reference, mut member, mut symbol) = (
-                format!("input{}.o", i % 7),
-                format!("lib.a(member{i}.o)"),
-                format!("symbol_{i:08x}"),
-            );
+            let (mut reference, mut member, mut symbol) =
+                (format!("input{}.o", i % 7), format!("lib.a(member{i}.o)"), format!("symbol_{i:08x}"));
             match shape {
                 "identity" | "longidentity" => {
                     reference = format!("refs.a(at {}:input{}.o)", i * 64 + 8, i % 7);
@@ -61,12 +58,8 @@ fn main() {
     let shape = args.get(2).map(String::as_str).unwrap_or("identity");
     let iterations: usize = args.get(3).map(|a| a.parse().unwrap()).unwrap_or(5);
     let rows = fixture(count, shape);
-    let validation =
-        std::env::temp_dir().join(format!("bald-extraction-bench-{}", std::process::id()));
-    let mut opts = Options {
-        why_extract: (shape != "disabled").then(|| validation.clone()),
-        ..Options::default()
-    };
+    let validation = std::env::temp_dir().join(format!("bald-extraction-bench-{}", std::process::id()));
+    let mut opts = Options { why_extract: (shape != "disabled").then(|| validation.clone()), ..Options::default() };
     run(&opts, &rows);
     let bytes = if shape == "disabled" {
         Vec::new()
@@ -78,17 +71,11 @@ fn main() {
     if let Some(path) = args.get(4) {
         std::fs::write(path, &bytes).unwrap();
     }
-    let fingerprint = bytes
-        .iter()
-        .fold(0u64, |h, &b| h.wrapping_mul(31).wrapping_add(u64::from(b)));
+    let fingerprint = bytes.iter().fold(0u64, |h, &b| h.wrapping_mul(31).wrapping_add(u64::from(b)));
     opts.why_extract = (shape != "disabled").then(|| "/dev/null".into());
     let start = Instant::now();
     for _ in 0..iterations {
         run(&opts, &rows);
     }
-    println!(
-        "{{\"ns\":{},\"bytes\":{},\"fingerprint\":{fingerprint}}}",
-        start.elapsed().as_nanos(),
-        bytes.len()
-    );
+    println!("{{\"ns\":{},\"bytes\":{},\"fingerprint\":{fingerprint}}}", start.elapsed().as_nanos(), bytes.len());
 }

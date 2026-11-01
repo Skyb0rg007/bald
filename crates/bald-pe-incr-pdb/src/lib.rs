@@ -33,13 +33,7 @@ pub fn section_numbers(state: &State, headers: &Headers) -> Vec<u16> {
     state
         .outputs
         .iter()
-        .map(|o| {
-            headers
-                .sections
-                .iter()
-                .position(|s| u64::from(s.rva) == o.rva)
-                .map_or(0, |i| i as u16 + 1)
-        })
+        .map(|o| headers.sections.iter().position(|s| u64::from(s.rva) == o.rva).map_or(0, |i| i as u16 + 1))
         .collect()
 }
 
@@ -71,8 +65,8 @@ pub fn update(
 ) -> Result<PdbWrites, String> {
     let imported = bindings.publics;
     let pdb = pdb_input.bytes;
-    let guid_at = bald_pe_incr_directories::guid::offset(image.base(), headers)
-        .ok_or("the image has no CodeView record")?;
+    let guid_at =
+        bald_pe_incr_directories::guid::offset(image.base(), headers).ok_or("the image has no CodeView record")?;
     let old_guid: [u8; 16] = image.base()[guid_at..guid_at + 16].try_into().unwrap();
     let reader = bald_pe_pdb::PatchReader::new(pdb).ok_or("the PDB is unreadable")?;
     let pdb_guid = reader.guid_offset().ok_or("the PDB is unreadable")?;
@@ -86,10 +80,7 @@ pub fn update(
         .iter()
         .zip(&numbers)
         .map(|(o, &number)| {
-            let raw = headers
-                .sections
-                .get(usize::from(number.wrapping_sub(1)))
-                .map_or(0, |h| u64::from(h.raw_size));
+            let raw = headers.sections.get(usize::from(number.wrapping_sub(1))).map_or(0, |h| u64::from(h.raw_size));
             OutSec {
                 name: o.name.clone(),
                 chars: o.chars,
@@ -104,13 +95,7 @@ pub fn update(
         .collect();
     let mut modules = Vec::with_capacity(objects.len());
     for ((index, object), layout) in objects.iter().zip(layouts) {
-        let mut placements = vec![
-            Placement {
-                dropped: true,
-                ..Default::default()
-            };
-            object.sections.len()
-        ];
+        let mut placements = vec![Placement { dropped: true, ..Default::default() }; object.sections.len()];
         let mut contributions = Vec::new();
         for p in &layout.placed {
             placements[p.section] = Placement {
@@ -138,17 +123,11 @@ pub fn update(
                 offset: u32::try_from(p.off).map_err(|_| "a contribution is past 4 GiB")?,
                 size,
                 characteristics: header.characteristics,
-                data_crc: bald_pdb_model::data_crc(
-                    object.data,
-                    header.pointer_to_raw_data,
-                    header.size_of_raw_data,
-                ),
+                data_crc: bald_pdb_model::data_crc(object.data, header.pointer_to_raw_data, header.size_of_raw_data),
             });
         }
         let module = u16::try_from(*index).map_err(|_| "too many PDB modules")?;
-        contributions.extend(pdata::contributions(
-            state, image, object, layout, &numbers, module,
-        ));
+        contributions.extend(pdata::contributions(state, image, object, layout, &numbers, module));
         // The object's own definitions, at their new addresses.
         let defs: Vec<(&[u8], Def)> = object
             .symbols
@@ -159,15 +138,8 @@ pub fn update(
                     && layout.actual[*i] != bald_pe_write_plan::NO_RVA
             })
             .filter_map(|(i, s)| {
-                let out = layout
-                    .outs
-                    .get(s.section_number as usize - 1)
-                    .copied()
-                    .flatten()?;
-                Some((
-                    object.symbol_name(s),
-                    Def::synthetic(layout.actual[i], OutputSectionId::from_u32(out)),
-                ))
+                let out = layout.outs.get(s.section_number as usize - 1).copied().flatten()?;
+                Some((object.symbol_name(s), Def::synthetic(layout.actual[i], OutputSectionId::from_u32(out))))
             })
             .collect();
         let defs = bald_pe_names::names::NameMap::from_groups(&[defs], |_, _| {});
@@ -201,8 +173,7 @@ pub fn update(
         let imported = if modules.is_empty() { imported } else { &[] };
         // GNU ld's `--pdb` takes a public's section rather than its type.
         let code = |out: u32| {
-            (state.outputs.get(out as usize))
-                .is_some_and(|o| o.chars & bald_coff_types::IMAGE_SCN_CNT_CODE != 0)
+            (state.outputs.get(out as usize)).is_some_and(|o| o.chars & bald_coff_types::IMAGE_SCN_CNT_CODE != 0)
         };
         let imported = imported.iter().map(|(name, rva, out)| {
             let key = name_key(name);
@@ -219,11 +190,7 @@ pub fn update(
         });
         let publics: Vec<bald_pdb_model::PublicSymbol<'_>> = (layout.new_names.iter())
             .map(|(name, rva, out, function)| {
-                let function = if pdb_input.code_publics {
-                    code(*out)
-                } else {
-                    *function
-                };
+                let function = if pdb_input.code_publics { code(*out) } else { *function };
                 (name, *rva, *out, function)
             })
             .chain(imported)
@@ -241,67 +208,41 @@ pub fn update(
         modules.push((*index, input, contributions, publics));
     }
     phase("pe-replace-pdb-modules");
-    let detail_state = |index: usize| -> &[u8] {
-        state.objects[index]
-            .detail
-            .as_ref()
-            .map_or(&[], |d| d.pdb_state.as_slice())
-    };
+    let detail_state =
+        |index: usize| -> &[u8] { state.objects[index].detail.as_ref().map_or(&[], |d| d.pdb_state.as_slice()) };
     let mut guid_input = old_guid.to_vec();
     for (index, _) in objects {
         guid_input.extend_from_slice(&state.objects[*index].digest);
     }
-    let guid = if pdb_input.fixed_guid {
-        old_guid
-    } else {
-        twox_hash::XxHash3_128::oneshot(&guid_input).to_le_bytes()
-    };
+    let guid = if pdb_input.fixed_guid { old_guid } else { twox_hash::XxHash3_128::oneshot(&guid_input).to_le_bytes() };
     // Names the changed objects stopped defining lose their public symbols.
     let retire = |name: &[u8]| retired.contains(&bald_pe_incr_state::state::name_key(name));
     let retire = (!retired.is_empty()).then_some(&retire as bald_pdb_globals::globals::Retired<'_>);
     // Object `index`'s PDB module is the object module `index - hidden`.
-    let hidden =
-        bald_pe_write_types::pdb_hidden_objects(state.objects.iter().map(|o| o.name.as_str()));
+    let hidden = bald_pe_write_types::pdb_hidden_objects(state.objects.iter().map(|o| o.name.as_str()));
     if objects.iter().any(|(index, _)| *index < hidden) {
         return Err("a patch changed one of the linker's own objects".into());
     }
     let changes: Vec<_> = modules
         .into_iter()
-        .map(
-            |(index, input, contributions, publics)| bald_pdb_incremental::incremental::Change {
-                module: index - hidden,
-                input,
-                state: detail_state(index),
-                sizes: Vec::new(),
-                data_crcs: Vec::new(),
-                contributions: Some(contributions),
-                publics,
-                retired: retire,
-            },
-        )
+        .map(|(index, input, contributions, publics)| bald_pdb_incremental::incremental::Change {
+            module: index - hidden,
+            input,
+            state: detail_state(index),
+            sizes: Vec::new(),
+            data_crcs: Vec::new(),
+            contributions: Some(contributions),
+            publics,
+            retired: retire,
+        })
         .collect();
     let library = |path: &str| match pdb_input.source_path {
         Some(base) => bald_pe_write_types::pdb_absolute_path(base, path),
-        None => std::path::absolute(path)
-            .map_or_else(|_| path.to_owned(), |path| path.display().to_string()),
+        None => std::path::absolute(path).map_or_else(|_| path.to_owned(), |path| path.display().to_string()),
     };
-    let mut linker = linker::edits(
-        state,
-        &numbers,
-        objects,
-        layouts,
-        image,
-        imported,
-        &library,
-        !pdb_input.code_publics,
-    );
-    linker::common(
-        state,
-        &numbers,
-        bindings.common,
-        &mut linker,
-        !pdb_input.code_publics,
-    )?;
+    let mut linker =
+        linker::edits(state, &numbers, objects, layouts, image, imported, &library, !pdb_input.code_publics);
+    linker::common(state, &numbers, bindings.common, &mut linker, !pdb_input.code_publics)?;
     phase("pe-replace-pdb-linker");
     let replacing = bald_pdb_incremental::incremental::Replacing {
         uses: pdb_input.uses,
@@ -309,19 +250,12 @@ pub fn update(
         moved: pdata::moved(state, headers, image, &numbers),
     };
     let section_names: Vec<_> = if sections.is_some() {
-        state
-            .outputs
-            .iter()
-            .zip(&numbers)
-            .map(|(output, &number)| (number, output.name.as_slice()))
-            .collect()
+        state.outputs.iter().zip(&numbers).map(|(output, &number)| (number, output.name.as_slice())).collect()
     } else {
         Vec::new()
     };
-    let sections = sections.map(|headers| bald_pdb_incremental_edits::sections::Sections {
-        headers,
-        names: &section_names,
-    });
+    let sections =
+        sections.map(|headers| bald_pdb_incremental_edits::sections::Sections { headers, names: &section_names });
     let update = bald_pdb_incremental::incremental::prepare(
         pdb,
         guid,
@@ -354,10 +288,5 @@ pub fn update(
         })
         .collect::<Result<_, String>>()?;
     image.write(guid_at, &guid)?;
-    Ok(PdbWrites {
-        writes: update.writes,
-        len: update.len,
-        states: advanced,
-        uses: update.uses,
-    })
+    Ok(PdbWrites { writes: update.writes, len: update.len, states: advanced, uses: update.uses })
 }

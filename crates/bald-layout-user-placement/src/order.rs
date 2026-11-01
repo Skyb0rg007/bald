@@ -25,22 +25,15 @@ fn token_of(tokens: &[OrderToken], section: &OutputSection) -> Option<usize> {
     if section.flags & SHF_ALLOC == 0 {
         return Some(usize::MAX);
     }
-    tokens
-        .iter()
-        .position(|t| matches!(t, OrderToken::Section(n) if n.as_bytes() == &*section.name))
-        .or_else(|| {
-            let group = SectionGroup::of(section.flags, section.sh_type);
-            tokens.iter().position(|t| *t == OrderToken::Group(group))
-        })
+    tokens.iter().position(|t| matches!(t, OrderToken::Section(n) if n.as_bytes() == &*section.name)).or_else(|| {
+        let group = SectionGroup::of(section.flags, section.sh_type);
+        tokens.iter().position(|t| *t == OrderToken::Group(group))
+    })
 }
 
 /// Reorder the ordinarily-ranked `order` by the token placing each section.
 /// Within one token the ordinary order stands.
-pub fn sort(
-    tokens: &[OrderToken],
-    outsecs: &[OutputSection],
-    order: &mut [OutputSectionId],
-) -> Result<()> {
+pub fn sort(tokens: &[OrderToken], outsecs: &[OutputSection], order: &mut [OutputSectionId]) -> Result<()> {
     let mut missing = Vec::new();
     let mut keys = vec![0; outsecs.len()];
     for &id in order.iter() {
@@ -109,12 +102,7 @@ struct Item {
 }
 
 pub fn assign(inputs: &OrderInputs<'_>, outsecs: &mut [OutputSection]) -> Result<OrderedLayout> {
-    let position = |name: &str| {
-        inputs
-            .tokens
-            .iter()
-            .position(|t| matches!(t, OrderToken::Section(n) if n == name))
-    };
+    let position = |name: &str| inputs.tokens.iter().position(|t| matches!(t, OrderToken::Section(n) if n == name));
     // bald writes the program headers right behind the ELF header, so the
     // two are one piece here: Mold would let them go apart, or map only one,
     // and then e_phoff or the PT_PHDR would point at something else.
@@ -142,20 +130,11 @@ pub fn assign(inputs: &OrderInputs<'_>, outsecs: &mut [OutputSection]) -> Result
     let alloc: Vec<(OutputSectionId, usize)> = inputs
         .order
         .iter()
-        .map(|&id| {
-            (
-                id,
-                token_of(inputs.tokens, &outsecs[id]).unwrap_or(usize::MAX),
-            )
-        })
+        .map(|&id| (id, token_of(inputs.tokens, &outsecs[id]).unwrap_or(usize::MAX)))
         .filter(|&(_, key)| key != usize::MAX)
         .collect();
-    let positions: FxHashMap<OutputSectionId, usize> = inputs
-        .order
-        .iter()
-        .enumerate()
-        .map(|(pos, &id)| (id, pos))
-        .collect();
+    let positions: FxHashMap<OutputSectionId, usize> =
+        inputs.order.iter().enumerate().map(|(pos, &id)| (id, pos)).collect();
     // The loop settles the program-header count: with the headers mapped
     // their size moves what follows, which can change the segments. It only
     // grows, and a slot left over is written as PT_NULL.
@@ -182,14 +161,7 @@ fn place(
     alloc: &[(OutputSectionId, usize)],
     positions: &FxHashMap<OutputSectionId, usize>,
 ) -> Result<OrderedLayout> {
-    let OrderInputs {
-        tokens,
-        base,
-        page,
-        separate,
-        rosegment,
-        ..
-    } = *inputs;
+    let OrderInputs { tokens, base, page, separate, rosegment, .. } = *inputs;
     let perm = |flags: u32| match flags {
         PF_R if !rosegment => PF_R | PF_X,
         p => p,
@@ -303,11 +275,7 @@ fn place(
         headers_size: 0,
         phnum: 0,
         unused_phdrs: 0,
-        vaddr: items
-            .iter()
-            .map(|item| item.addr + item.size)
-            .max()
-            .unwrap_or(base),
+        vaddr: items.iter().map(|item| item.addr + item.size).max().unwrap_or(base),
         off,
         symbols,
         relro,
@@ -360,11 +328,7 @@ fn file_offsets(items: &mut [Item], page: u64, headers_size: u64, mapped_headers
 /// Mold's create_phdr for PT_LOAD: runs of equally-protected sections that
 /// are contiguous in the file, then the NOBITS ones after them. `.tbss`
 /// occupies no LOAD space of its own.
-fn load_segments(
-    items: &[Item],
-    page: u64,
-    positions: &FxHashMap<OutputSectionId, usize>,
-) -> Vec<Segment> {
+fn load_segments(items: &[Item], page: u64, positions: &FxHashMap<OutputSectionId, usize>) -> Vec<Segment> {
     let mut items = items.iter().filter(|item| !item.tbss).peekable();
     let pos = |item: &Item| item.section.map_or(0, |id| positions[&id]);
     let mut segments = Vec::new();
@@ -375,11 +339,7 @@ fn load_segments(
             last: pos(first),
             vaddr: first.addr,
             paddr: first.addr,
-            offset: if first.nobits {
-                first.addr % page
-            } else {
-                first.offset
-            },
+            offset: if first.nobits { first.addr % page } else { first.offset },
             filesz: if first.nobits { 0 } else { first.size },
             memsz: first.size,
             align: 0,

@@ -13,7 +13,5 @@ pub fn link(argv: &[&str], options: &LinkOptions) -> bald_error::Result<()> {
     let invocation = bald_native_types::Invocation::embedded()
         .with_program(options.program())
         .with_max_threads(options.max_threads());
-    bald_elf_frontend::link(argv, invocation)
-        .map(|_| ())
-        .map_err(|e| e.into_error())
+    bald_elf_frontend::link(argv, invocation).map(|_| ()).map_err(|e| e.into_error())
 }

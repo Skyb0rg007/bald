@@ -28,11 +28,7 @@ fn link_with(t: &TestDir, linker: &Path, objects: &[&Path], flags: &[&str]) -> (
 
 fn linked(t: &TestDir, objects: &[&Path], flags: &[&str]) -> PathBuf {
     let (path, result) = link(t, objects, flags);
-    assert!(
-        result.status.success(),
-        "{}",
-        String::from_utf8_lossy(&result.stderr)
-    );
+    assert!(result.status.success(), "{}", String::from_utf8_lossy(&result.stderr));
     path
 }
 
@@ -41,11 +37,7 @@ fn entry(t: &mut TestDir, versioned: bool) -> PathBuf {
         "entry.s",
         &format!(
             ".text\n.globl _start\n_start: call requested; mov %eax,%edi; mov $60,%eax; syscall\n{}",
-            if versioned {
-                ".symver requested,foo@V1\n"
-            } else {
-                ".set requested,foo\n"
-            },
+            if versioned { ".symver requested,foo@V1\n" } else { ".set requested,foo\n" },
         ),
         &[],
     )
@@ -82,11 +74,7 @@ fn gc_follows_version_aliases_and_their_transitive_references() {
         for threads in ["1", "4"] {
             let width = format!("--threads={threads}");
             let out = linked(&t, &[&start, &implementation], &["--gc-sections", &width]);
-            assert_eq!(
-                run(&out).status.code(),
-                Some(42),
-                "versioned={versioned}, threads={threads}"
-            );
+            assert_eq!(run(&out).status.code(), Some(42), "versioned={versioned}, threads={threads}");
             assert!(!readelf_stdout(&["-Ws"], &out).contains(" unused"));
         }
     }
@@ -113,11 +101,7 @@ fn default_version_obeys_strong_weak_and_first_definition_precedence() {
             &format!(".text\n.{plain_binding} foo\n.type foo,@function\nfoo: mov $7,%eax; ret\n"),
             &[],
         );
-        let objects = if reverse {
-            [&start, &plain, &version]
-        } else {
-            [&start, &version, &plain]
-        };
+        let objects = if reverse { [&start, &plain, &version] } else { [&start, &version, &plain] };
         for flags in [&[][..], &["--gc-sections"][..]] {
             let out = linked(&t, &objects.map(PathBuf::as_path), flags);
             assert_eq!(
@@ -141,33 +125,15 @@ fn default_version_rejects_duplicate_strong_aliases() {
         let other = if explicit {
             definition(&mut t, "other.s", "globl", "@V1", 7)
         } else {
-            t.obj(
-                "other.s",
-                ".text\n.globl foo\n.type foo,@function\nfoo: mov $7,%eax; ret\n",
-                &[],
-            )
+            t.obj("other.s", ".text\n.globl foo\n.type foo,@function\nfoo: mov $7,%eax; ret\n", &[])
         };
         for reverse in [false, true] {
-            let objects = if reverse {
-                [&start, &other, &version]
-            } else {
-                [&start, &version, &other]
-            };
+            let objects = if reverse { [&start, &other, &version] } else { [&start, &version, &other] };
             let (_, result) = link(&t, &objects.map(PathBuf::as_path), &[]);
-            assert!(
-                !result.status.success(),
-                "accepted duplicate strong foo definitions"
-            );
+            assert!(!result.status.success(), "accepted duplicate strong foo definitions");
             let error = String::from_utf8_lossy(&result.stderr);
-            assert!(
-                error.contains("foo") && error.contains("version.o") && error.contains("other.o"),
-                "{error}"
-            );
-            let out = linked(
-                &t,
-                &objects.map(PathBuf::as_path),
-                &["--allow-multiple-definition"],
-            );
+            assert!(error.contains("foo") && error.contains("version.o") && error.contains("other.o"), "{error}");
+            let out = linked(&t, &objects.map(PathBuf::as_path), &["--allow-multiple-definition"]);
             assert_eq!(run(&out).status.code(), Some(if reverse { 7 } else { 42 }));
         }
     }
@@ -181,38 +147,24 @@ fn hidden_version_alias_stays_local_under_interposition() {
     for explicit in [false, true] {
         let mut t = TestDir::new();
         let version = definition(&mut t, "version.s", "globl", "@@V1", 42);
-        let reference = t.obj("reference.s", &format!(
-            ".text\n.globl probe\n.type probe,@function\nprobe: jmp requested@PLT\n.hidden requested\n{}",
-            if explicit { ".symver requested,foo@V1\n" } else { ".set requested,foo\n.hidden foo\n" },
-        ), &[]);
+        let reference = t.obj(
+            "reference.s",
+            &format!(
+                ".text\n.globl probe\n.type probe,@function\nprobe: jmp requested@PLT\n.hidden requested\n{}",
+                if explicit { ".symver requested,foo@V1\n" } else { ".set requested,foo\n.hidden foo\n" },
+            ),
+            &[],
+        );
         let map = t.path("versions.map");
         std::fs::write(&map, "V1 {};\n").unwrap();
-        let library = linked(
-            &t,
-            &[&version, &reference],
-            &["-shared", "--version-script", map.to_str().unwrap()],
-        );
+        let library = linked(&t, &[&version, &reference], &["-shared", "--version-script", map.to_str().unwrap()]);
         let symbols = readelf_stdout(&["--dyn-syms", "-W"], &library);
-        assert!(
-            !symbols.contains("foo"),
-            "hidden alias escaped into .dynsym:\n{symbols}"
-        );
+        assert!(!symbols.contains("foo"), "hidden alias escaped into .dynsym:\n{symbols}");
         let main = t.path("main.c");
-        std::fs::write(
-            &main,
-            "extern int probe(void); int foo(void) {return 99;} int main(void) {return probe();}\n",
-        )
-        .unwrap();
+        std::fs::write(&main, "extern int probe(void); int foo(void) {return 99;} int main(void) {return probe();}\n")
+            .unwrap();
         let exe = t.path("main");
-        output_ok(
-            Command::new("cc")
-                .arg("-Wl,-E")
-                .arg(&main)
-                .arg(&library)
-                .arg("-o")
-                .arg(&exe),
-            "cc",
-        );
+        output_ok(Command::new("cc").arg("-Wl,-E").arg(&main).arg(&library).arg("-o").arg(&exe), "cc");
         assert_eq!(run(&exe).status.code(), Some(42));
     }
 }
@@ -224,21 +176,11 @@ fn version_alias_cannot_hide_a_tls_type_mismatch() {
     }
     let mut t = TestDir::new();
     let version = definition(&mut t, "version.s", "globl", "@@V1", 42);
-    let reference = t.obj(
-        "tls.s",
-        ".text\n.globl _start\n_start: mov foo@tpoff,%eax\n.type foo,@tls_object\n",
-        &[],
-    );
+    let reference = t.obj("tls.s", ".text\n.globl _start\n_start: mov foo@tpoff,%eax\n.type foo,@tls_object\n", &[]);
     let (_, result) = link(&t, &[&reference, &version], &[]);
-    assert!(
-        !result.status.success(),
-        "accepted TLS reference to a non-TLS version definition"
-    );
+    assert!(!result.status.success(), "accepted TLS reference to a non-TLS version definition");
     let error = String::from_utf8_lossy(&result.stderr);
-    assert!(
-        error.contains("TLS") && error.contains("mismatch"),
-        "{error}"
-    );
+    assert!(error.contains("TLS") && error.contains("mismatch"), "{error}");
 }
 
 #[test]
@@ -248,13 +190,7 @@ fn competing_version_definitions_preserve_both_tls_constraints() {
     }
     for default_tls in [false, true] {
         let mut t = TestDir::new();
-        let normal = definition(
-            &mut t,
-            "normal.s",
-            "globl",
-            if default_tls { "@V1" } else { "@@V1" },
-            42,
-        );
+        let normal = definition(&mut t, "normal.s", "globl", if default_tls { "@V1" } else { "@@V1" }, 42);
         let tls = t.obj(
             "tls.s",
             &format!(
@@ -266,19 +202,9 @@ fn competing_version_definitions_preserve_both_tls_constraints() {
         );
         let map = t.path("versions.map");
         std::fs::write(&map, "V1 {};\n").unwrap();
-        for objects in [
-            [normal.as_path(), tls.as_path()],
-            [tls.as_path(), normal.as_path()],
-        ] {
-            let (_, result) = link(
-                &t,
-                &objects,
-                &["-shared", "--version-script", map.to_str().unwrap()],
-            );
-            assert!(
-                !result.status.success(),
-                "accepted incompatible versioned TLS definitions"
-            );
+        for objects in [[normal.as_path(), tls.as_path()], [tls.as_path(), normal.as_path()]] {
+            let (_, result) = link(&t, &objects, &["-shared", "--version-script", map.to_str().unwrap()]);
+            assert!(!result.status.success(), "accepted incompatible versioned TLS definitions");
             let error = String::from_utf8_lossy(&result.stderr);
             assert!(
                 error.contains("TLS")
@@ -310,20 +236,12 @@ fn explicit_and_default_definitions_of_one_version_obey_gnu_precedence() {
         let independent = default_binding == "weak" && explicit_binding == "weak" && reverse;
         for requested_version in [false, true] {
             let start = entry(&mut t, requested_version);
-            let objects = if reverse {
-                [&start, &explicit, &default]
-            } else {
-                [&start, &default, &explicit]
-            };
+            let objects = if reverse { [&start, &explicit, &default] } else { [&start, &default, &explicit] };
             for flags in [&[][..], &["--gc-sections"][..]] {
                 let out = linked(&t, &objects.map(PathBuf::as_path), flags);
                 assert_eq!(
                     run(&out).status.code(),
-                    Some(if independent && !requested_version {
-                        42
-                    } else {
-                        expected
-                    }),
+                    Some(if independent && !requested_version { 42 } else { expected }),
                     "{default_binding}, {explicit_binding}, reverse={reverse}, versioned={requested_version}"
                 );
             }
@@ -332,42 +250,17 @@ fn explicit_and_default_definitions_of_one_version_obey_gnu_precedence() {
         // including when it came from the single-@ spelling.
         let map = t.path("versions.map");
         std::fs::write(&map, "V1 {};\n").unwrap();
-        let objects = if reverse {
-            [&explicit, &default]
-        } else {
-            [&default, &explicit]
-        };
-        let library = linked(
-            &t,
-            &objects.map(PathBuf::as_path),
-            &["-shared", "--version-script", map.to_str().unwrap()],
-        );
+        let objects = if reverse { [&explicit, &default] } else { [&default, &explicit] };
+        let library =
+            linked(&t, &objects.map(PathBuf::as_path), &["-shared", "--version-script", map.to_str().unwrap()]);
         let symbols = readelf_stdout(&["--dyn-syms", "-W"], &library);
         assert_eq!(symbols.matches(" foo@@V1").count(), 1, "{symbols}");
-        assert_eq!(
-            symbols.matches(" foo@V1").count(),
-            usize::from(independent),
-            "{symbols}"
-        );
+        assert_eq!(symbols.matches(" foo@V1").count(), usize::from(independent), "{symbols}");
         let main = t.path("main.c");
-        std::fs::write(
-            &main,
-            "extern int foo(void); int main(void) {return foo();}\n",
-        )
-        .unwrap();
+        std::fs::write(&main, "extern int foo(void); int main(void) {return foo();}\n").unwrap();
         let exe = t.path("main");
-        output_ok(
-            Command::new("cc")
-                .arg(&main)
-                .arg(&library)
-                .arg("-o")
-                .arg(&exe),
-            "cc",
-        );
-        assert_eq!(
-            run(&exe).status.code(),
-            Some(if independent { 42 } else { expected })
-        );
+        output_ok(Command::new("cc").arg(&main).arg(&library).arg("-o").arg(&exe), "cc");
+        assert_eq!(run(&exe).status.code(), Some(if independent { 42 } else { expected }));
     }
 }
 
@@ -380,11 +273,7 @@ fn plain_definitions_before_and_after_a_weak_default_bind_in_order() {
     let default = definition(&mut t, "default.s", "weak", "@@V1", 42);
     for explicit_binding in ["globl", "weak"] {
         let explicit = definition(&mut t, "explicit.s", explicit_binding, "@V1", 7);
-        let plain = t.obj(
-            "plain.s",
-            ".text\n.globl foo\n.type foo,@function\nfoo: mov $11,%eax; ret\n",
-            &[],
-        );
+        let plain = t.obj("plain.s", ".text\n.globl foo\n.type foo,@function\nfoo: mov $11,%eax; ret\n", &[]);
         for versioned in [false, true] {
             let start = entry(&mut t, versioned);
             let out = linked(&t, &[&start, &plain, &default, &explicit], &[]);
@@ -403,10 +292,7 @@ fn plain_definitions_before_and_after_a_weak_default_bind_in_order() {
             let objects: [&Path; 4] = [&start, &default, &explicit, &plain];
             if explicit_binding == "globl" {
                 let (_, result) = link(&t, &objects, &[]);
-                assert!(
-                    !result.status.success(),
-                    "accepted conflicting strong aliases"
-                );
+                assert!(!result.status.success(), "accepted conflicting strong aliases");
                 let out = linked(&t, &objects, &["--allow-multiple-definition"]);
                 assert_eq!(run(&out).status.code(), Some(7));
             } else {
@@ -430,15 +316,8 @@ fn lld_keeps_explicit_and_default_definitions_independent() {
     for versioned in [false, true] {
         let start = entry(&mut t, versioned);
         let (out, result) = link_with(&t, &linker, &[&start, &default, &explicit], &[]);
-        assert!(
-            result.status.success(),
-            "{}",
-            String::from_utf8_lossy(&result.stderr)
-        );
-        assert_eq!(
-            run(&out).status.code(),
-            Some(if versioned { 7 } else { 42 })
-        );
+        assert!(result.status.success(), "{}", String::from_utf8_lossy(&result.stderr));
+        assert_eq!(run(&out).status.code(), Some(if versioned { 7 } else { 42 }));
     }
 }
 
@@ -452,16 +331,8 @@ fn muldefs_allows_two_default_versions_and_keeps_input_order() {
     let second = definition(&mut t, "second.s", "globl", "@@V2", 7);
     let start = entry(&mut t, false);
     for reverse in [false, true] {
-        let objects = if reverse {
-            [&start, &second, &first]
-        } else {
-            [&start, &first, &second]
-        };
-        let out = linked(
-            &t,
-            &objects.map(PathBuf::as_path),
-            &["--allow-multiple-definition"],
-        );
+        let objects = if reverse { [&start, &second, &first] } else { [&start, &first, &second] };
+        let out = linked(&t, &objects.map(PathBuf::as_path), &["--allow-multiple-definition"]);
         assert_eq!(run(&out).status.code(), Some(if reverse { 7 } else { 42 }));
     }
 }
@@ -490,47 +361,26 @@ fn version_definition_orders_match_gnu_ld() {
         definition(&mut t, "explicit-weak.s", "weak", "@V1", 3),
     ];
     let plain = [
-        t.obj(
-            "plain-strong.s",
-            ".text\n.globl foo\nfoo: mov $5,%eax; ret\n",
-            &[],
-        ),
-        t.obj(
-            "plain-weak.s",
-            ".text\n.weak foo\nfoo: mov $5,%eax; ret\n",
-            &[],
-        ),
+        t.obj("plain-strong.s", ".text\n.globl foo\nfoo: mov $5,%eax; ret\n", &[]),
+        t.obj("plain-weak.s", ".text\n.weak foo\nfoo: mov $5,%eax; ret\n", &[]),
     ];
     let reference = t.path("reference");
     for default in &defaults {
         for explicit in &explicit {
             for plain in [None, Some(&plain[0]), Some(&plain[1])] {
                 let permutations: &[&[usize]] = if plain.is_some() {
-                    &[
-                        &[0, 1, 2],
-                        &[0, 2, 1],
-                        &[1, 0, 2],
-                        &[1, 2, 0],
-                        &[2, 0, 1],
-                        &[2, 1, 0],
-                    ]
+                    &[&[0, 1, 2], &[0, 2, 1], &[1, 0, 2], &[1, 2, 0], &[2, 0, 1], &[2, 1, 0]]
                 } else {
                     &[&[0, 1], &[1, 0]]
                 };
                 let mut definitions = vec![default.as_path(), explicit.as_path()];
                 definitions.extend(plain.map(PathBuf::as_path));
                 for order in permutations {
-                    let objects: Vec<&Path> = std::iter::once(start.as_path())
-                        .chain(order.iter().map(|&index| definitions[index]))
-                        .collect();
+                    let objects: Vec<&Path> =
+                        std::iter::once(start.as_path()).chain(order.iter().map(|&index| definitions[index])).collect();
                     for flags in [&[][..], &["--allow-multiple-definition"][..]] {
-                        let expected = Command::new("ld")
-                            .args(flags)
-                            .args(&objects)
-                            .arg("-o")
-                            .arg(&reference)
-                            .output()
-                            .unwrap();
+                        let expected =
+                            Command::new("ld").args(flags).args(&objects).arg("-o").arg(&reference).output().unwrap();
                         let (actual, result) = link(&t, &objects, flags);
                         assert_eq!(
                             result.status.success(),

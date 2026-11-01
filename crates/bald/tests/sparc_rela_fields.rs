@@ -60,20 +60,13 @@ impl Fixture {
 
     fn word(&self, image: &str, symbol: &str) -> u32 {
         let image = self.path(image);
-        u32::from_be_bytes(
-            read_at_va(&image, sym_addr(&image, symbol), 4)
-                .try_into()
-                .unwrap(),
-        )
+        u32::from_be_bytes(read_at_va(&image, sym_addr(&image, symbol), 4).try_into().unwrap())
     }
 
     fn function(&self, image: &str) -> Vec<u8> {
         let image = self.path(image);
         let table = readelf_stdout(&["-sW"], &image);
-        let row = table
-            .lines()
-            .find(|row| row.split_whitespace().last() == Some("get"))
-            .unwrap();
+        let row = table.lines().find(|row| row.split_whitespace().last() == Some("get")).unwrap();
         let size = row.split_whitespace().nth(2).unwrap().parse().unwrap();
         read_at_va(&image, sym_addr(&image, "get"), size)
     }
@@ -91,50 +84,26 @@ fn absolute_fragments_clear_their_fields_and_preserve_adjacent_bits() {
         ("R_SPARC_13", 8191, 2, 2),
         ("R_SPARC_22", 4194303, 2, 2),
         ("R_SPARC_HI22", 4194303, 0x12345678, 0x12345678 >> 10),
-        (
-            "R_SPARC_LM22",
-            4194303,
-            0x123456789abcdef0,
-            0x9abcdef0 >> 10,
-        ),
+        ("R_SPARC_LM22", 4194303, 0x123456789abcdef0, 0x9abcdef0 >> 10),
         ("R_SPARC_LO10", 1023, 42, 42),
         ("R_SPARC_HIPLT22", 4194303, 0x12345678, 0x12345678 >> 10),
         ("R_SPARC_LOPLT10", 1023, 42, 42),
         ("R_SPARC_OLO10", 8191, 42, 42),
-        (
-            "R_SPARC_HH22",
-            4194303,
-            0x123456789abcdef0,
-            0x123456789abcdef0u64 >> 42,
-        ),
+        ("R_SPARC_HH22", 4194303, 0x123456789abcdef0, 0x123456789abcdef0u64 >> 42),
         ("R_SPARC_HM10", 1023, 0x123456789abcdef0, 0x278),
         ("R_SPARC_HIX22", 4194303, -8, 0),
         ("R_SPARC_LOX10", 8191, -8, 0x1ff8),
-        (
-            "R_SPARC_H44",
-            4194303,
-            0xa123456789a,
-            0xa123456789au64 >> 22,
-        ),
+        ("R_SPARC_H44", 4194303, 0xa123456789a, 0xa123456789au64 >> 22),
         ("R_SPARC_M44", 1023, 0xa123456789a, 0x167),
         ("R_SPARC_L44", 4095, 0xa123456789a, 0x89a),
     ] {
-        let opcode = if mask == 0x3f_ffff {
-            0x0300_0000u32
-        } else {
-            0x9010_2000
-        };
+        let opcode = if mask == 0x3f_ffff { 0x0300_0000u32 } else { 0x9010_2000 };
         for original in [opcode | mask, opcode | (mask >> 1)] {
             let input = t.assembly(
                 "input",
-                &format!(
-                    ".text\n.globl _start\n_start:\n.reloc .,{reloc},value+5\n.word {original}\n"
-                ),
+                &format!(".text\n.globl _start\n_start:\n.reloc .,{reloc},value+5\n.word {original}\n"),
             );
-            let provider = t.assembly(
-                "provider",
-                &format!(".globl value\n.set value,{}\n", value - 5),
-            );
+            let provider = t.assembly("provider", &format!(".globl value\n.set value,{}\n", value - 5));
             for partial in [false, true] {
                 let inputs = if partial {
                     t.link("partial.o", &[&input, &provider], &["-r"]);
@@ -142,16 +111,8 @@ fn absolute_fragments_clear_their_fields_and_preserve_adjacent_bits() {
                 } else {
                     vec![input.clone(), provider.clone()]
                 };
-                t.link(
-                    "exe",
-                    &inputs.iter().map(PathBuf::as_path).collect::<Vec<_>>(),
-                    &[],
-                );
-                assert_eq!(
-                    t.word("exe", "_start"),
-                    (original & !mask) | encoded as u32,
-                    "{reloc} partial={partial}"
-                );
+                t.link("exe", &inputs.iter().map(PathBuf::as_path).collect::<Vec<_>>(), &[]);
+                assert_eq!(t.word("exe", "_start"), (original & !mask) | encoded as u32, "{reloc} partial={partial}");
             }
         }
     }
@@ -186,11 +147,7 @@ fn displacements_replace_the_entire_split_field() {
         let input = t.assembly("input", &format!(
             ".text\n.globl _start\n_start:\n.reloc .,{reloc},dest\n.word {original}\n.globl dest\n.type dest,@function\ndest:nop\n"));
         t.link("exe", &[&input], &[]);
-        assert_eq!(
-            t.word("exe", "_start"),
-            (original & !mask) | encoded,
-            "{reloc}"
-        );
+        assert_eq!(t.word("exe", "_start"), (original & !mask) | encoded, "{reloc}");
     }
 }
 
@@ -233,17 +190,15 @@ fn dirty_fields(object: &Path) -> usize {
 #[test]
 fn got_and_tls_sequences_ignore_stale_immediates() {
     let Some(t) = Fixture::new() else { return };
-    let provider = t.assembly("provider", ".section .tdata,\"awT\",@progbits\n.space 64\n.globl value\n.type value,@tls_object\nvalue:.word 42\n");
+    let provider = t.assembly(
+        "provider",
+        ".section .tdata,\"awT\",@progbits\n.space 64\n.globl value\n.type value,@tls_object\nvalue:.word 42\n",
+    );
     let helpers = t.assembly(
         "helpers",
         ".text\n.globl __tls_get_addr\n.type __tls_get_addr,@function\n__tls_get_addr:retl\nnop\n",
     );
-    for model in [
-        "local-exec",
-        "initial-exec",
-        "local-dynamic",
-        "global-dynamic",
-    ] {
+    for model in ["local-exec", "initial-exec", "local-dynamic", "global-dynamic"] {
         let out = t.compile(
             "getter",
             "extern __thread int value;\nint get(void) { return value; }\n",
@@ -260,29 +215,19 @@ fn got_and_tls_sequences_ignore_stale_immediates() {
             }
             t.link("clean", &[&clean, &provider, &helpers], flags);
             t.link("dirty", &[&dirty, &provider, &helpers], flags);
-            assert_eq!(
-                t.function("clean"),
-                t.function("dirty"),
-                "{model} {flags:?}"
-            );
+            assert_eq!(t.function("clean"), t.function("dirty"), "{model} {flags:?}");
         }
     }
     for reloc in ["R_SPARC_GOT10", "R_SPARC_GOT13", "R_SPARC_GOT22"] {
         let provider = t.assembly("data", ".data\n.globl data\ndata:.word 42\n");
-        let clean = t.assembly(
-            "input",
-            &format!(".text\n.globl _start\n_start:\n.reloc .,{reloc},data\n.word 0x90002000\n"),
-        );
+        let clean =
+            t.assembly("input", &format!(".text\n.globl _start\n_start:\n.reloc .,{reloc},data\n.word 0x90002000\n"));
         let dirty = t.path("dirty.o");
         std::fs::copy(&clean, &dirty).unwrap();
         assert_eq!(dirty_fields(&dirty), 1);
         t.link("clean", &[&clean, &provider], &[]);
         t.link("dirty", &[&dirty, &provider], &[]);
-        assert_eq!(
-            t.word("clean", "_start"),
-            t.word("dirty", "_start"),
-            "{reloc}"
-        );
+        assert_eq!(t.word("clean", "_start"), t.word("dirty", "_start"), "{reloc}");
     }
 }
 
@@ -300,10 +245,8 @@ fn hi22_and_gotdata_out_of_range_are_refused() {
         ("R_SPARC_GOTDATA_LOX10", 0x9018_6000, true),
     ] {
         for (value, far) in [("0x12345678", false), ("0x500000000", true)] {
-            let input = t.assembly(
-                "input",
-                &format!(".text\n.globl _start\n_start:\n.reloc .,{reloc},value\n.word {opcode}\n"),
-            );
+            let input = t
+                .assembly("input", &format!(".text\n.globl _start\n_start:\n.reloc .,{reloc},value\n.word {opcode}\n"));
             let provider = t.assembly("provider", &format!(".globl value\n.set value,{value}\n"));
             let out = Command::new(bald_executable())
                 .args(["--no-fork", "--threads=1", "-static"])
@@ -317,9 +260,7 @@ fn hi22_and_gotdata_out_of_range_are_refused() {
             let stderr = String::from_utf8_lossy(&out.stderr);
             if far && refused {
                 assert!(
-                    !out.status.success()
-                        && stderr.contains(reloc)
-                        && stderr.contains("out of range"),
+                    !out.status.success() && stderr.contains(reloc) && stderr.contains("out of range"),
                     "{reloc} at {value}: {stderr}"
                 );
             } else {

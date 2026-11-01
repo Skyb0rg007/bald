@@ -17,11 +17,7 @@ use std::{
 
 /// gcc linking with bald (`bald`) or with its default, the system ld.
 fn gcc(t: &TestDir, bald: bool) -> Command {
-    if bald {
-        driver(t, "gcc")
-    } else {
-        Command::new("gcc")
-    }
+    if bald { driver(t, "gcc") } else { Command::new("gcc") }
 }
 
 #[track_caller]
@@ -65,11 +61,7 @@ fn package_metadata_note_matches_gnu_ld() {
             .collect();
         assert!(!body.is_empty(), "{tag}: no .note.package");
         built.push(body);
-        assert_eq!(
-            run(&exe).status.code(),
-            Some(0),
-            "{tag}: linked program broke"
-        );
+        assert_eq!(run(&exe).status.code(), Some(0), "{tag}: linked program broke");
     }
     assert_eq!(built[0], built[1], "the note differs from ld's");
 
@@ -135,20 +127,9 @@ fn no_section_header_still_produces_a_running_program() {
         return;
     }
     let t = TestDir::new();
-    let src = write_file(
-        &t,
-        "s.c",
-        "#include <stdio.h>\nint main(void){puts(\"headerless\");return 0;}\n",
-    );
+    let src = write_file(&t, "s.c", "#include <stdio.h>\nint main(void){puts(\"headerless\");return 0;}\n");
     let exe = t.path("s.out");
-    output_ok(
-        driver(&t, "gcc")
-            .arg("-o")
-            .arg(&exe)
-            .arg(&src)
-            .args(["-Wl,-z,nosectionheader"]),
-        "gcc/bald",
-    );
+    output_ok(driver(&t, "gcc").arg("-o").arg(&exe).arg(&src).args(["-Wl,-z,nosectionheader"]), "gcc/bald");
     let r = run(&exe);
     assert_eq!(String::from_utf8_lossy(&r.stdout), "headerless\n");
 
@@ -175,17 +156,10 @@ fn unresolved_reference_reporting_follows_the_flags() {
         return;
     }
     let mut t = TestDir::new();
-    t.compile(
-        "u.s",
-        ".globl _start\n_start:\n call missing\n mov $60, %eax\n xor %edi, %edi\n syscall\n",
-        &[],
-    );
+    t.compile("u.s", ".globl _start\n_start:\n call missing\n mov $60, %eax\n xor %edi, %edi\n syscall\n", &[]);
 
     let (exe, out) = t.link(&[]);
-    assert!(
-        !out.status.success(),
-        "an undefined symbol must fail the link"
-    );
+    assert!(!out.status.success(), "an undefined symbol must fail the link");
     assert!(!exe.exists(), "a failed link must not leave an output");
 
     let (exe, out) = t.link(&["--warn-unresolved-symbols"]);
@@ -216,11 +190,7 @@ fn shared_library_undefined_references_are_checked() {
     std::fs::create_dir_all(&dir).unwrap();
 
     // liborphan.so references a name that exists nowhere.
-    let orphan_src = write_file(
-        &t,
-        "orphan.c",
-        "extern int nowhere(void);\nint libfn(void){return nowhere();}\n",
-    );
+    let orphan_src = write_file(&t, "orphan.c", "extern int nowhere(void);\nint libfn(void){return nowhere();}\n");
     let orphan = dir.join("liborphan.so");
     output_ok(
         Command::new("gcc")
@@ -231,11 +201,7 @@ fn shared_library_undefined_references_are_checked() {
         "gcc -shared",
     );
 
-    let main_src = write_file(
-        &t,
-        "m.c",
-        "extern int libfn(void);\nint main(void){return libfn();}\n",
-    );
+    let main_src = write_file(&t, "m.c", "extern int libfn(void);\nint main(void){return libfn();}\n");
     let link = |args: &[&str], name: &str| {
         driver(&t, "gcc")
             .arg("-o")
@@ -248,10 +214,7 @@ fn shared_library_undefined_references_are_checked() {
             .unwrap()
     };
     let out = link(&[], "m1.out");
-    assert!(
-        !out.status.success(),
-        "an unsatisfiable library must fail the link"
-    );
+    assert!(!out.status.success(), "an unsatisfiable library must fail the link");
     assert_stderr_has(&out, "undefined reference to `nowhere'");
     let out = link(&["-Wl,--allow-shlib-undefined"], "m2.out");
     assert_success(&out);
@@ -267,18 +230,9 @@ fn shared_library_undefined_references_are_checked() {
     // The later of --(no-)allow-shlib-undefined and --unresolved-symbols
     // decides, as in GNU ld.
     let later = |args: &[&str]| link(args, "m5.out").status.success();
-    assert!(later(&[
-        "-Wl,--unresolved-symbols=report-all",
-        "-Wl,--allow-shlib-undefined"
-    ]));
-    assert!(!later(&[
-        "-Wl,--allow-shlib-undefined",
-        "-Wl,--unresolved-symbols=ignore-in-object-files"
-    ]));
-    assert!(!later(&[
-        "-Wl,--unresolved-symbols=ignore-all",
-        "-Wl,--no-allow-shlib-undefined"
-    ]));
+    assert!(later(&["-Wl,--unresolved-symbols=report-all", "-Wl,--allow-shlib-undefined"]));
+    assert!(!later(&["-Wl,--allow-shlib-undefined", "-Wl,--unresolved-symbols=ignore-in-object-files"]));
+    assert!(!later(&["-Wl,--unresolved-symbols=ignore-all", "-Wl,--no-allow-shlib-undefined"]));
 
     // A library that names its dependency and says where to find it is fine:
     // the check follows DT_NEEDED, with $ORIGIN expanded as the loader does.
@@ -286,17 +240,10 @@ fn shared_library_undefined_references_are_checked() {
     std::fs::create_dir_all(&dep_dir).unwrap();
     let a_src = write_file(&t, "a.c", "int fa(void){return 42;}\n");
     output_ok(
-        Command::new("gcc")
-            .args(["-shared", "-fPIC", "-o"])
-            .arg(dep_dir.join("liba.so"))
-            .arg(&a_src),
+        Command::new("gcc").args(["-shared", "-fPIC", "-o"]).arg(dep_dir.join("liba.so")).arg(&a_src),
         "gcc -shared",
     );
-    let b_src = write_file(
-        &t,
-        "b.c",
-        "extern int fa(void);\nint fb(void){return fa();}\n",
-    );
+    let b_src = write_file(&t, "b.c", "extern int fa(void);\nint fb(void){return fa();}\n");
     output_ok(
         Command::new("gcc")
             .args(["-shared", "-fPIC", "-o"])
@@ -306,18 +253,13 @@ fn shared_library_undefined_references_are_checked() {
             .args(["-la", "-Wl,-rpath,$ORIGIN/deps"]),
         "gcc -shared",
     );
-    let mb_src = write_file(
-        &t,
-        "mb.c",
-        "extern int fb(void);\nint main(void){return fb()-42;}\n",
-    );
+    let mb_src = write_file(&t, "mb.c", "extern int fb(void);\nint main(void){return fb()-42;}\n");
     output_ok(
-        driver(&t, "gcc")
-            .arg("-o")
-            .arg(t.path("mb.out"))
-            .arg(&mb_src)
-            .arg(format!("-L{}", dir.display()))
-            .args(["-lb", "-Wl,-rpath,", "-Wl,--no-allow-shlib-undefined"]),
+        driver(&t, "gcc").arg("-o").arg(t.path("mb.out")).arg(&mb_src).arg(format!("-L{}", dir.display())).args([
+            "-lb",
+            "-Wl,-rpath,",
+            "-Wl,--no-allow-shlib-undefined",
+        ]),
         "a resolvable DT_NEEDED chain",
     );
 }
@@ -337,13 +279,7 @@ fn just_symbols_borrows_another_programs_addresses() {
         "int other_data = 5;\nint other_func(void){return other_data;}\nint main(void){return other_func();}\n",
     );
     let other = t.path("other.out");
-    output_ok(
-        Command::new("gcc")
-            .args(["-no-pie", "-o"])
-            .arg(&other)
-            .arg(&other_src),
-        "gcc",
-    );
+    output_ok(Command::new("gcc").args(["-no-pie", "-o"]).arg(&other).arg(&other_src), "gcc");
 
     let user_src = write_file(
         &t,
@@ -400,28 +336,14 @@ fn just_symbols_collide_with_the_links_definitions_as_in_gnu_ld() {
     std::os::unix::fs::symlink(env!("CARGO_BIN_EXE_bald"), &lld).unwrap();
     let link = |object: &Path, symbols: &Path, as_lld: bool| {
         let out = t.path("out");
-        let linker = if as_lld {
-            lld.clone()
-        } else {
-            env!("CARGO_BIN_EXE_bald").into()
-        };
-        let output = Command::new(linker)
-            .arg("-o")
-            .arg(&out)
-            .arg(&start)
-            .arg(object)
-            .arg("-R")
-            .arg(symbols)
-            .output()
-            .unwrap();
+        let linker = if as_lld { lld.clone() } else { env!("CARGO_BIN_EXE_bald").into() };
+        let output =
+            Command::new(linker).arg("-o").arg(&out).arg(&start).arg(object).arg("-R").arg(symbols).output().unwrap();
         (output, out)
     };
     let (out, _) = link(&strong, &abs5, false);
     let stderr = String::from_utf8_lossy(&out.stderr);
-    assert!(
-        !out.status.success() && stderr.contains("duplicate symbol: x"),
-        "{stderr}"
-    );
+    assert!(!out.status.success() && stderr.contains("duplicate symbol: x"), "{stderr}");
     let (out, exe) = link(&strong, &abs5, true);
     assert_success(&out);
     assert!(symbol_value(&exe, "x").unwrap() > 0x1000);
@@ -443,11 +365,7 @@ fn just_symbols_collide_with_the_links_definitions_as_in_gnu_ld() {
     // A big-endian ELF32 file's symbols are read as well.
     let be_src = write_file(&t, "be.s", ".globl x\n.set x, 0x1234\n");
     let be = t.path("be.o");
-    let assembled = Command::new("powerpc-linux-gnu-as")
-        .arg("-o")
-        .arg(&be)
-        .arg(&be_src)
-        .output();
+    let assembled = Command::new("powerpc-linux-gnu-as").arg("-o").arg(&be).arg(&be_src).output();
     if assembled.is_ok_and(|out| out.status.success()) {
         let (out, exe) = link(&reader, &be, false);
         assert_success(&out);
@@ -468,32 +386,14 @@ fn dead_reloc_in_nonalloc_chooses_the_tombstone() {
     t.compile("dr.s", ".globl _start\n.section .text._start,\"ax\"\n_start: ret\n.section .text.dead,\"ax\"\ndead: ret\n.section .debug_info,\"\",@progbits\n.quad dead + 4\n.long dead\n.section .debug_ranges,\"\",@progbits\n.quad dead\n.section .foo,\"\",@progbits\n.quad dead\n", &[]);
     let words = |exe: &Path, section: &str| {
         let dump = readelf_stdout(&["-x", section], exe);
-        let line = dump
-            .lines()
-            .find(|l| l.trim_start().starts_with("0x"))
-            .unwrap();
-        line.split_whitespace()
-            .skip(1)
-            .take(3)
-            .collect::<Vec<_>>()
-            .join(" ")
+        let line = dump.lines().find(|l| l.trim_start().starts_with("0x")).unwrap();
+        line.split_whitespace().skip(1).take(3).collect::<Vec<_>>().join(" ")
     };
     let cases: [(&[&str], [&str; 3]); 3] = [
-        (
-            &[],
-            [
-                "00000000 00000000 00000000",
-                "01000000 00000000 ................",
-                "00000000 00000000 ........",
-            ],
-        ),
+        (&[], ["00000000 00000000 00000000", "01000000 00000000 ................", "00000000 00000000 ........"]),
         (
             &["-z", "dead-reloc-in-nonalloc=.debug_*=0xffffffffffffffff"],
-            [
-                "ffffffff ffffffff ffffffff",
-                "ffffffff ffffffff ........",
-                "00000000 00000000 ........",
-            ],
+            ["ffffffff ffffffff ffffffff", "ffffffff ffffffff ........", "00000000 00000000 ........"],
         ),
         (
             &[
@@ -504,24 +404,13 @@ fn dead_reloc_in_nonalloc_chooses_the_tombstone() {
                 "-z",
                 "dead-reloc-in-nonalloc=.debug_info=5",
             ],
-            [
-                "05000000 00000000 05000000",
-                "feffffff 00000000 ........",
-                "07000000 00000000 ........",
-            ],
+            ["05000000 00000000 05000000", "feffffff 00000000 ........", "07000000 00000000 ........"],
         ),
     ];
     for (args, want) in cases {
         let exe = t.link_ok(&[&["--gc-sections"][..], args].concat());
-        for (section, want) in [".debug_info", ".debug_ranges", ".foo"]
-            .into_iter()
-            .zip(want)
-        {
-            assert!(
-                words(&exe, section).starts_with(&want[..17]),
-                "{args:?} {section}: {}",
-                words(&exe, section)
-            );
+        for (section, want) in [".debug_info", ".debug_ranges", ".foo"].into_iter().zip(want) {
+            assert!(words(&exe, section).starts_with(&want[..17]), "{args:?} {section}: {}", words(&exe, section));
         }
     }
     let (_, out) = t.link(&["-z", "dead-reloc-in-nonalloc=.foo"]);
@@ -545,30 +434,12 @@ fn weak_unresolved_symbols_turns_missing_references_weak() {
          printf(\"%d\\n\", f == 0); return 0; }\n",
     );
     let exe = t.path("wu");
-    let out = driver(&t, "gcc")
-        .arg("-o")
-        .arg(&exe)
-        .arg(&src)
-        .output()
-        .unwrap();
-    assert!(
-        !out.status.success(),
-        "a missing function links only when made weak"
-    );
-    output_ok(
-        driver(&t, "gcc")
-            .arg("-o")
-            .arg(&exe)
-            .arg(&src)
-            .arg("-Wl,--weak-unresolved-symbols"),
-        "gcc/bald",
-    );
+    let out = driver(&t, "gcc").arg("-o").arg(&exe).arg(&src).output().unwrap();
+    assert!(!out.status.success(), "a missing function links only when made weak");
+    output_ok(driver(&t, "gcc").arg("-o").arg(&exe).arg(&src).arg("-Wl,--weak-unresolved-symbols"), "gcc/bald");
     assert_eq!(String::from_utf8_lossy(&run(&exe).stdout), "1\n");
     let dynsym = readelf_stdout(&["--dyn-syms", "-W"], &exe);
-    let line = dynsym
-        .lines()
-        .find(|line| line.ends_with(" missing"))
-        .unwrap();
+    let line = dynsym.lines().find(|line| line.ends_with(" missing")).unwrap();
     assert!(line.contains("WEAK") && line.contains("UND"), "{line}");
 }
 
@@ -588,43 +459,23 @@ fn discard_modes_choose_the_temporaries_symtab_keeps() {
         ".globl _start\n.text\n_start: .Ltext: nop\n.L2: ret\n.section .rodata.str1.1,\"aMS\",@progbits,1\n.Lstr: .asciz \"hello\"\n.Lstr2: .asciz \"lo\"\n.data\n.quad .Lstr\n.quad .Lstr2\n",
     );
     let object = t.path("lt.o");
-    output_ok(
-        Command::new("as")
-            .arg("-L")
-            .arg("-o")
-            .arg(&object)
-            .arg(&src),
-        "as -L",
-    );
+    output_ok(Command::new("as").arg("-L").arg("-o").arg(&object).arg(&src), "as -L");
     let exe = t.path("out");
     let symbols = |args: &[&str]| {
-        let out = Command::new(env!("CARGO_BIN_EXE_bald"))
-            .args(args)
-            .arg("-o")
-            .arg(&exe)
-            .arg(&object)
-            .output()
-            .unwrap();
+        let out =
+            Command::new(env!("CARGO_BIN_EXE_bald")).args(args).arg("-o").arg(&exe).arg(&object).output().unwrap();
         assert_success(&out);
-        let mut names: Vec<String> = static_symbol_names(&exe)
-            .into_iter()
-            .filter(|name| name.starts_with(".L"))
-            .collect();
+        let mut names: Vec<String> =
+            static_symbol_names(&exe).into_iter().filter(|name| name.starts_with(".L")).collect();
         names.sort();
         names
     };
     assert_eq!(symbols(&[]), [".L2", ".Ltext"]);
     assert!(symbols(&["-X"]).is_empty());
-    assert_eq!(
-        symbols(&["--discard-none"]),
-        [".L2", ".Lstr", ".Lstr2", ".Ltext"]
-    );
+    assert_eq!(symbols(&["--discard-none"]), [".L2", ".Lstr", ".Lstr2", ".Ltext"]);
     // `.Lstr` names the merged "hello" the first data word points at.
     let data = readelf_stdout(&["-x", ".data"], &exe);
-    let first = data
-        .lines()
-        .find(|l| l.trim_start().starts_with("0x"))
-        .unwrap();
+    let first = data.lines().find(|l| l.trim_start().starts_with("0x")).unwrap();
     let word = first.split_whitespace().nth(1).unwrap();
     let pointer = u32::from_str_radix(word, 16).unwrap().swap_bytes() as u64;
     assert_eq!(symbol_value(&exe, ".Lstr"), Some(pointer));
@@ -678,18 +529,12 @@ fn print_gc_sections_reports_what_was_removed() {
     // empty crt sections and merged constants they mention.
     for want in [".text.unused_fn", ".data.unused_data"] {
         for (tag, list) in [("bald", &removed[0]), ("gnu", &removed[1])] {
-            assert!(
-                list.iter().any(|n| n == want),
-                "{tag} did not report {want}: {list:?}"
-            );
+            assert!(list.iter().any(|n| n == want), "{tag} did not report {want}: {list:?}");
         }
     }
     // And nothing live is claimed as removed.
     for live in [".text.used_fn", ".text.main"] {
-        assert!(
-            !removed[0].iter().any(|n| n == live),
-            "bald reported live {live}"
-        );
+        assert!(!removed[0].iter().any(|n| n == live), "bald reported live {live}");
     }
 }
 
@@ -717,31 +562,14 @@ fn z_keywords_reach_the_dynamic_flags_and_the_stack() {
     }
     // -z origin sets the old DT_FLAGS bit too, for a loader that predates
     // DT_FLAGS_1.
-    assert!(
-        text.lines()
-            .any(|l| l.contains("(FLAGS)") && l.contains("ORIGIN")),
-        "DT_FLAGS is missing ORIGIN:\n{text}"
-    );
+    assert!(text.lines().any(|l| l.contains("(FLAGS)") && l.contains("ORIGIN")), "DT_FLAGS is missing ORIGIN:\n{text}");
 
     let exe = t.path("z.out");
     let msrc = write_file(&t, "zm.c", "int main(void){return 0;}\n");
-    output_ok(
-        driver(&t, "gcc")
-            .arg("-o")
-            .arg(&exe)
-            .arg(&msrc)
-            .args(["-Wl,-z,stack-size=0x800000"]),
-        "gcc/bald",
-    );
-    let stack = readelf_stdout(&["-lW"], &exe)
-        .lines()
-        .find(|l| l.contains("GNU_STACK"))
-        .expect("no PT_GNU_STACK")
-        .to_string();
-    assert!(
-        stack.contains("0x800000"),
-        "stack size not requested: {stack}"
-    );
+    output_ok(driver(&t, "gcc").arg("-o").arg(&exe).arg(&msrc).args(["-Wl,-z,stack-size=0x800000"]), "gcc/bald");
+    let stack =
+        readelf_stdout(&["-lW"], &exe).lines().find(|l| l.contains("GNU_STACK")).expect("no PT_GNU_STACK").to_string();
+    assert!(stack.contains("0x800000"), "stack size not requested: {stack}");
     assert_eq!(run(&exe).status.code(), Some(0));
 
     // An unknown keyword warns, as in GNU ld and lld, rather than failing
@@ -769,10 +597,7 @@ fn z_keywords_reach_the_dynamic_flags_and_the_stack() {
         assert_eq!(stack.is_some(), header, "{stack:?}");
         if header {
             assert!(stack.unwrap().contains("RWE"), "{stack:?}");
-            assert_stderr_has(
-                &out,
-                "missing .note.GNU-stack section implies executable stack",
-            );
+            assert_stderr_has(&out, "missing .note.GNU-stack section implies executable stack");
         }
     }
     // GNU ld knows nothing of lld's dynamic relocation format: it warns
@@ -787,12 +612,8 @@ fn z_keywords_reach_the_dynamic_flags_and_the_stack() {
             let (_, out) = t.link(&args);
             assert_success(&out);
             assert_stderr_has(&out, &format!("-z {keyword} ignored"));
-            if let Ok(bfd) = Command::new("ld.bfd")
-                .args(&args)
-                .args(&t.objects)
-                .arg("-o")
-                .arg(t.path("out.bfd"))
-                .output()
+            if let Ok(bfd) =
+                Command::new("ld.bfd").args(&args).args(&t.objects).arg("-o").arg(t.path("out.bfd")).output()
             {
                 assert_success(&bfd);
                 assert_stderr_has(&bfd, &format!("-z {keyword} ignored"));
@@ -805,13 +626,7 @@ fn z_keywords_reach_the_dynamic_flags_and_the_stack() {
     let ld_lld = t3.path("ld.lld");
     std::os::unix::fs::symlink(bald_test_support_base::bald_executable(), &ld_lld).unwrap();
     let lld = |t: &TestDir, args: &[&str]| {
-        let out = Command::new(&ld_lld)
-            .args(args)
-            .args(&t.objects)
-            .arg("-o")
-            .arg(t.path("out.lld"))
-            .output()
-            .unwrap();
+        let out = Command::new(&ld_lld).args(args).args(&t.objects).arg("-o").arg(t.path("out.lld")).output().unwrap();
         (t.path("out.lld"), out)
     };
     let (_, out) = lld(&t2, &["-z", "rela", "--fatal-warnings"]);
@@ -819,10 +634,7 @@ fn z_keywords_reach_the_dynamic_flags_and_the_stack() {
     let (_, out) = lld(&t2, &["-z", "rel"]);
     assert!(!out.status.success());
     assert_stderr_has(&out, "-z rel is not implemented for X86_64");
-    let (lib, out) = lld(
-        &t3,
-        &["-m", "elf_i386", "-shared", "-z", "rel", "--fatal-warnings"],
-    );
+    let (lib, out) = lld(&t3, &["-m", "elf_i386", "-shared", "-z", "rel", "--fatal-warnings"]);
     assert_success(&out);
     assert!(readelf_stdout(&["-SW"], &lib).contains(".rel.dyn"));
     let (_, out) = lld(&t3, &["-m", "elf_i386", "-shared", "-z", "rela"]);
@@ -830,26 +642,12 @@ fn z_keywords_reach_the_dynamic_flags_and_the_stack() {
     assert_stderr_has(&out, "-z rela is not implemented for X86");
     // An executable, a PIE included, takes none of the flags that describe
     // a library being loaded, as GNU ld drops them.
-    let flags = [
-        "-z",
-        "initfirst",
-        "-z",
-        "nodelete",
-        "-z",
-        "nodlopen",
-        "-z",
-        "now",
-    ];
+    let flags = ["-z", "initfirst", "-z", "nodelete", "-z", "nodlopen", "-z", "now"];
     let (pie, out) = t2.link(&[&["-pie"], &flags[..]].concat());
     assert!(out.status.success());
     let dynamic = readelf_stdout(&["-dW"], &pie);
-    let flags_1 = (dynamic.lines())
-        .find(|l| l.contains("(FLAGS_1)"))
-        .unwrap_or_default();
-    assert!(
-        flags_1.contains("NOW") && flags_1.contains("PIE"),
-        "{dynamic}"
-    );
+    let flags_1 = (dynamic.lines()).find(|l| l.contains("(FLAGS_1)")).unwrap_or_default();
+    assert!(flags_1.contains("NOW") && flags_1.contains("PIE"), "{dynamic}");
     for absent in ["INITFIRST", "NODELETE", "NOOPEN"] {
         assert!(!flags_1.contains(absent), "{dynamic}");
     }
@@ -869,11 +667,8 @@ fn orphan_handling_reports_sections_the_script_did_not_name() {
          void _start(void){ __asm__ volatile(\"mov $60,%eax; xor %edi,%edi; syscall\"); }\n",
         &["-fno-pic", "-fno-asynchronous-unwind-tables"],
     );
-    let script = write_file(
-        &t,
-        "o.ld",
-        "SECTIONS {\n  . = 0x400000;\n  .text : { *(.text*) }\n  .data : { *(.data*) }\n}\n",
-    );
+    let script =
+        write_file(&t, "o.ld", "SECTIONS {\n  . = 0x400000;\n  .text : { *(.text*) }\n  .data : { *(.data*) }\n}\n");
     let sc = script.to_str().unwrap().to_string();
 
     let (_, out) = t.link(&["-T", &sc, "--orphan-handling=warn"]);
@@ -888,18 +683,11 @@ fn orphan_handling_reports_sections_the_script_did_not_name() {
     // Silent by default, which is what every ordinary link expects.
     let (_, out) = t.link(&["-T", &sc]);
     assert_success(&out);
-    assert!(
-        !String::from_utf8_lossy(&out.stderr).contains("orphan"),
-        "{}",
-        String::from_utf8_lossy(&out.stderr)
-    );
+    assert!(!String::from_utf8_lossy(&out.stderr).contains("orphan"), "{}", String::from_utf8_lossy(&out.stderr));
 
     // And `discard` drops them (its own test checks against ld's set).
     let exe = t.link_ok(&["-T", &sc, "--orphan-handling=discard"]);
-    assert!(
-        !section_table(&exe).iter().any(|(n, _, _)| n == ".weird"),
-        "discard left the orphan in place"
-    );
+    assert!(!section_table(&exe).iter().any(|(n, _, _)| n == ".weird"), "discard left the orphan in place");
 }
 
 /// `--dependency-file` lists every input the link opened — including the
@@ -914,18 +702,9 @@ fn dependency_file_lists_every_input_the_link_opened() {
     t.objects.clear();
     let archive = t.archive("libdep.a", &[&member], "crs");
     t.objects.clear();
-    t.compile(
-        "dmain.c",
-        "extern int helper(void);\nint main(void){return helper()-3;}\n",
-        &[],
-    );
+    t.compile("dmain.c", "extern int helper(void);\nint main(void){return helper()-3;}\n", &[]);
     let dep = t.path("out.d");
-    let exe = t.link_ok(&[
-        "-e",
-        "main",
-        &format!("--dependency-file={}", dep.display()),
-        archive.to_str().unwrap(),
-    ]);
+    let exe = t.link_ok(&["-e", "main", &format!("--dependency-file={}", dep.display()), archive.to_str().unwrap()]);
     let text = std::fs::read_to_string(&dep).expect("no dependency file");
 
     // The rule names the output, and every input under it — the archive
@@ -933,17 +712,9 @@ fn dependency_file_lists_every_input_the_link_opened() {
     let (head, rest) = text.split_once('\n').unwrap_or((&text, ""));
     assert!(head.starts_with(&format!("{}:", exe.display())), "{head}");
     for input in [t.path("dmain.o"), archive] {
-        assert!(
-            text.contains(&input.display().to_string()),
-            "{} is missing from:\n{text}",
-            input.display()
-        );
+        assert!(text.contains(&input.display().to_string()), "{} is missing from:\n{text}", input.display());
         // An empty rule per input: a deleted input must not break make.
-        assert!(
-            rest.contains(&format!("\n{}:\n", input.display())),
-            "no empty rule for {}",
-            input.display()
-        );
+        assert!(rest.contains(&format!("\n{}:\n", input.display())), "no empty rule for {}", input.display());
     }
 }
 
@@ -974,14 +745,8 @@ fn dependency_file_lists_scripts_and_names_the_output_as_given() {
             .unwrap();
         assert_success(&out);
         let text = std::fs::read_to_string(&dep).unwrap();
-        assert!(
-            text.starts_with(&format!("{}: \\\n", output.display())),
-            "{text}"
-        );
-        assert!(
-            text.contains(&format!("\n{}:\n", script.display())),
-            "{text}"
-        );
+        assert!(text.starts_with(&format!("{}: \\\n", output.display())), "{text}");
+        assert!(text.contains(&format!("\n{}:\n", script.display())), "{text}");
     }
 }
 
@@ -1003,10 +768,7 @@ fn reports_named_dash_go_to_standard_output() {
         .unwrap();
     assert_success(&out);
     let stdout = String::from_utf8_lossy(&out.stdout);
-    assert!(
-        stdout.starts_with("reference\textracted\tsymbol\n"),
-        "{stdout}"
-    );
+    assert!(stdout.starts_with("reference\textracted\tsymbol\n"), "{stdout}");
     assert!(stdout.contains("SECTION"), "{stdout}");
     assert!(!dir.join("-").exists());
 }
@@ -1031,23 +793,11 @@ void _start(void) {
     __builtin_unreachable();
 }
 "#,
-        &[
-            "-ffreestanding",
-            "-fno-pic",
-            "-ffunction-sections",
-            "-fno-asynchronous-unwind-tables",
-        ],
+        &["-ffreestanding", "-fno-pic", "-ffunction-sections", "-fno-asynchronous-unwind-tables"],
     );
     let exe = t.path("wl");
     let out = Command::new(env!("CARGO_BIN_EXE_bald"))
-        .args([
-            "--gc-sections",
-            "--why-live=middle",
-            "--why-live=unused*",
-            "-e",
-            "_start",
-            "-o",
-        ])
+        .args(["--gc-sections", "--why-live=middle", "--why-live=unused*", "-e", "_start", "-o"])
         .arg(&exe)
         .args(&t.objects)
         .output()
@@ -1079,11 +829,7 @@ fn dependent_libraries_are_added_to_the_link() {
         "#pragma comment(lib, \"m\")\n#include <math.h>\n#include <stdio.h>\n         int main(void){ double v = sqrt(16.0); printf(\"%.0f\\n\", v);\n         return v == 4.0 ? 0 : 1; }\n",
     );
     let obj = t.path("dep.o");
-    let cc = Command::new("clang")
-        .args(["-c", "-o"])
-        .arg(&obj)
-        .arg(&src)
-        .output();
+    let cc = Command::new("clang").args(["-c", "-o"]).arg(&obj).arg(&src).output();
     let has_section = match &cc {
         Ok(out) if out.status.success() => readelf_stdout(&["-S", "-W"], &obj).contains(".deplibs"),
         _ => false,
@@ -1131,11 +877,7 @@ fn dependent_libraries_are_added_to_the_link() {
     let dynamic = readelf_stdout(&["-d", "-W"], &exe);
     assert!(dynamic.contains("libm.so"), "{dynamic}");
     // Nothing is said about it: obeying a request is not a warning.
-    assert!(
-        !String::from_utf8_lossy(&out.stderr).contains("deplibs"),
-        "{}",
-        String::from_utf8_lossy(&out.stderr)
-    );
+    assert!(!String::from_utf8_lossy(&out.stderr).contains("deplibs"), "{}", String::from_utf8_lossy(&out.stderr));
 
     // And a build that does not want them says so, and then the reference
     // the library would have satisfied is undefined — which is the proof
@@ -1158,12 +900,7 @@ fn dependent_libraries_are_added_on_the_two_stage_route() {
     let assemble = |name: &str, source: &str| {
         let src = write_file(&t, &format!("{name}.s"), source);
         let obj = t.path(&format!("{name}.o"));
-        let out = Command::new("clang")
-            .arg("-c")
-            .arg(&src)
-            .arg("-o")
-            .arg(&obj)
-            .output();
+        let out = Command::new("clang").arg("-c").arg(&src).arg("-o").arg(&obj).output();
         out.is_ok_and(|out| out.status.success()).then_some(obj)
     };
     let Some(main) = assemble(
@@ -1174,19 +911,9 @@ fn dependent_libraries_are_added_on_the_two_stage_route() {
         eprintln!("note: no assembler here writes .deplibs, skipping");
         return;
     };
-    let dep = assemble(
-        "dep",
-        ".text\n.globl depfun\ndepfun:\n mov $42, %eax\n ret\n",
-    )
-    .unwrap();
+    let dep = assemble("dep", ".text\n.globl depfun\ndepfun:\n mov $42, %eax\n ret\n").unwrap();
     let filler = assemble("fill", ".data\n.byte 1\n").unwrap();
-    output_ok(
-        Command::new("ar")
-            .arg("rcs")
-            .arg(t.path("libdep.a"))
-            .arg(&dep),
-        "ar",
-    );
+    output_ok(Command::new("ar").arg("rcs").arg(t.path("libdep.a")).arg(&dep), "ar");
     let out = Command::new(env!("CARGO_BIN_EXE_bald"))
         .env_remove("RAYON_NUM_THREADS")
         .args(["--no-fork", "--stats", "-o"])
@@ -1210,11 +937,9 @@ fn dependent_libraries_are_added_on_the_two_stage_route() {
 #[test]
 fn no_documented_option_of_another_linker_is_an_unknown_flag() {
     let mut checked = 0;
-    for (linker, mut command) in [
-        ("ld", Command::new("ld")),
-        ("ld.gold", Command::new("ld.gold")),
-        ("ld.lld", reference_lld(Flavor::LdLld)),
-    ] {
+    for (linker, mut command) in
+        [("ld", Command::new("ld")), ("ld.gold", Command::new("ld.gold")), ("ld.lld", reference_lld(Flavor::LdLld))]
+    {
         let Ok(help) = command.arg("--help").output() else {
             eprintln!("note: {linker} not installed, its options not checked");
             continue;
@@ -1238,15 +963,9 @@ fn no_documented_option_of_another_linker_is_an_unknown_flag() {
             if matches!(option, "-o" | "-h" | "--help" | "--version" | "-v" | "-V") {
                 continue;
             }
-            let out = Command::new(env!("CARGO_BIN_EXE_bald"))
-                .arg(option)
-                .output()
-                .expect("run bald");
+            let out = Command::new(env!("CARGO_BIN_EXE_bald")).arg(option).output().expect("run bald");
             let stderr = String::from_utf8_lossy(&out.stderr);
-            assert!(
-                !stderr.contains("unknown flag"),
-                "{linker} documents {option}, and bald calls it unknown"
-            );
+            assert!(!stderr.contains("unknown flag"), "{linker} documents {option}, and bald calls it unknown");
             checked += 1;
         }
     }
@@ -1264,11 +983,7 @@ fn compatibility_options_consume_their_separate_values() {
     t.compile("cv.s", ".globl _start\n_start:\n ret\n", &[]);
     for args in [["--debug", "files"], ["-fuse-ld", "gold"]] {
         let (_, out) = t.link(&args);
-        assert!(
-            out.status.success(),
-            "{args:?}: {}",
-            String::from_utf8_lossy(&out.stderr)
-        );
+        assert!(out.status.success(), "{args:?}: {}", String::from_utf8_lossy(&out.stderr));
     }
 }
 
@@ -1289,10 +1004,7 @@ fn lld_lto_option_values_are_checked_without_ir_inputs() {
         ("--thinlto-jobs=0x10", "invalid job count: 0x10"),
         ("--lto-partitions=0x10", "number expected, but got '0x10'"),
         // ld.lld 23 keeps the count in 32 bits, where this is 0.
-        (
-            "--lto-partitions=4294967296",
-            "number of threads must be > 0",
-        ),
+        ("--lto-partitions=4294967296", "number of threads must be > 0"),
         ("--thinlto-jobs=4294967296", "invalid job count: 4294967296"),
         ("--thinlto-cache-policy=x", "Unknown key: 'x'"),
         ("--mllvm=x", "Unknown command line argument 'x'"),
@@ -1301,10 +1013,7 @@ fn lld_lto_option_values_are_checked_without_ir_inputs() {
         assert!(!out.status.success(), "{option}");
         assert_stderr_has(&out, message);
     }
-    let (_, out) = t.link(&[
-        "--thinlto-jobs=all",
-        "--thinlto-cache-policy=cache_size=10%",
-    ]);
+    let (_, out) = t.link(&["--thinlto-jobs=all", "--thinlto-cache-policy=cache_size=10%"]);
     assert!(out.status.success());
     // A leading zero is decimal, and an empty job count is lld's default.
     for option in [
@@ -1323,14 +1032,9 @@ fn lld_lto_option_values_are_checked_without_ir_inputs() {
 /// `-l` finds a shared library before an archive, as `--help` says.
 #[test]
 fn help_describes_the_library_search() {
-    let out = Command::new(env!("CARGO_BIN_EXE_bald"))
-        .arg("--help")
-        .output()
-        .expect("run bald");
+    let out = Command::new(env!("CARGO_BIN_EXE_bald")).arg("--help").output().expect("run bald");
     let text = String::from_utf8_lossy(&out.stdout);
-    let line = (text.lines())
-        .find(|l| l.trim_start().starts_with("-l <name>"))
-        .unwrap_or_default();
+    let line = (text.lines()).find(|l| l.trim_start().starts_with("-l <name>")).unwrap_or_default();
     assert!(line.contains("lib<name>.so, else lib<name>.a"), "{text}");
 }
 
@@ -1344,10 +1048,7 @@ fn elf_links_refuse_pe_options() {
     let mut t = TestDir::new();
     let src = write_file(&t, "e.c", "int main(void) { return 0; }\n");
     let obj = t.path("e.o");
-    output_ok(
-        Command::new("cc").args(["-c", "-o"]).arg(&obj).arg(&src),
-        "cc",
-    );
+    output_ok(Command::new("cc").args(["-c", "-o"]).arg(&obj).arg(&src), "cc");
     t.objects.push(obj);
     for option in ["--dynamicbase", "--nxcompat", "--heap=4096", "--pdb=x.pdb"] {
         let output = t.path("e");
@@ -1374,22 +1075,13 @@ fn no_gnu_unique_writes_plain_globals() {
         "template <typename T> struct S { static int counter; };\n         template <typename T> int S<T>::counter = 7;\n         int get(){ return S<int>::counter; }\n",
     );
     let obj = t.path("uniq.o");
-    let cc = Command::new("c++")
-        .args(["-fPIC", "-c", "-o"])
-        .arg(&obj)
-        .arg(&src)
-        .output()
-        .expect("c++");
+    let cc = Command::new("c++").args(["-fPIC", "-c", "-o"]).arg(&obj).arg(&src).output().expect("c++");
     if !cc.status.success() {
         eprintln!("note: no c++ compiler, skipping");
         return;
     }
-    let unique_count = |path: &Path| -> usize {
-        readelf_stdout(&["-s", "-W"], path)
-            .lines()
-            .filter(|l| l.contains("UNIQUE"))
-            .count()
-    };
+    let unique_count =
+        |path: &Path| -> usize { readelf_stdout(&["-s", "-W"], path).lines().filter(|l| l.contains("UNIQUE")).count() };
     let obj_unique = unique_count(&obj);
     if obj_unique == 0 {
         eprintln!("note: this compiler emits no STB_GNU_UNIQUE, skipping");
@@ -1401,12 +1093,7 @@ fn no_gnu_unique_writes_plain_globals() {
     assert_success(&out);
     assert!(unique_count(&kept) > 0, "the default must keep them");
     let dropped = t.path("dropped.so");
-    let (_, out) = t.link(&[
-        "-shared",
-        "--no-gnu-unique",
-        "-o",
-        dropped.to_str().unwrap(),
-    ]);
+    let (_, out) = t.link(&["-shared", "--no-gnu-unique", "-o", dropped.to_str().unwrap()]);
     assert_success(&out);
     assert_eq!(unique_count(&dropped), 0);
 }
@@ -1435,19 +1122,14 @@ void _start(void) {
     t.archive("libug.a", &[&alpha, &beta, &other], "crs");
     let defined = |exe: &Path, name: &str| -> bool {
         let out = Command::new("nm").arg(exe).output().expect("nm");
-        String::from_utf8_lossy(&out.stdout)
-            .lines()
-            .any(|l| l.ends_with(&format!(" T {name}")))
+        String::from_utf8_lossy(&out.stdout).lines().any(|l| l.ends_with(&format!(" T {name}")))
     };
     let plain = t.link_ok(&[]);
     assert!(!defined(&plain, "plugin_alpha"));
     let forced = t.link_ok(&["--undefined-glob=plugin_*"]);
     assert!(defined(&forced, "plugin_alpha"), "alpha not extracted");
     assert!(defined(&forced, "plugin_beta"), "beta not extracted");
-    assert!(
-        !defined(&forced, "other_thing"),
-        "other_thing was pulled in too"
-    );
+    assert!(!defined(&forced, "other_thing"), "other_thing was pulled in too");
     assert_eq!(run(&forced).status.code(), Some(0));
 }
 
@@ -1467,18 +1149,15 @@ fn error_limit_trims_the_list_and_says_so() {
     for i in 0..30 {
         source.push_str(&format!("  n += f{i}();\n"));
     }
-    source.push_str("  __asm__ volatile(\"syscall\" :: \"a\"(60), \"D\"(n));\n                     __builtin_unreachable(); }\n");
+    source.push_str(
+        "  __asm__ volatile(\"syscall\" :: \"a\"(60), \"D\"(n));\n                     __builtin_unreachable(); }\n",
+    );
     t.compile("el.c", &source, PLAIN);
     let count = |args: &[&str]| -> (usize, String) {
         let (_, out) = t.link(args);
         assert!(!out.status.success());
         let text = String::from_utf8_lossy(&out.stderr).into_owned();
-        (
-            text.lines()
-                .filter(|l| l.contains("undefined symbol"))
-                .count(),
-            text,
-        )
+        (text.lines().filter(|l| l.contains("undefined symbol")).count(), text)
     };
     let (default, text) = count(&[]);
     assert_eq!(default, 20, "{text}");
@@ -1513,23 +1192,13 @@ fn android_relr_tags_are_androids_numbers() {
     }
     let libc = libc.to_str().unwrap().to_string();
     let generic = t.path("generic.so");
-    let (_, out) = t.link(&[
-        "-shared",
-        "--pack-dyn-relocs=relr",
-        &libc,
-        "-o",
-        generic.to_str().unwrap(),
-    ]);
+    let (_, out) = t.link(&["-shared", "--pack-dyn-relocs=relr", &libc, "-o", generic.to_str().unwrap()]);
     assert_success(&out);
     if !sections(&generic).contains(".relr.dyn") {
         eprintln!("note: this libc does not advertise RELR support, skipping");
         return;
     }
-    assert!(
-        dynamic(&generic).contains("(RELR)"),
-        "{}",
-        dynamic(&generic)
-    );
+    assert!(dynamic(&generic).contains("(RELR)"), "{}", dynamic(&generic));
 
     let android = t.path("android.so");
     let (_, out) = t.link(&[
@@ -1548,14 +1217,8 @@ fn android_relr_tags_are_androids_numbers() {
     }
     // The section type moves with the tags, entry size and all.
     let sec = sections(&android);
-    let line = sec
-        .lines()
-        .find(|l| l.contains(".relr.dyn"))
-        .unwrap_or_else(|| panic!("{sec}"));
-    assert!(
-        line.contains("fffff00") || line.contains("ANDROID_RELR"),
-        "{line}"
-    );
+    let line = sec.lines().find(|l| l.contains(".relr.dyn")).unwrap_or_else(|| panic!("{sec}"));
+    assert!(line.contains("fffff00") || line.contains("ANDROID_RELR"), "{line}");
     assert!(line.split_whitespace().any(|f| f == "08"), "{line}");
 }
 
@@ -1574,11 +1237,7 @@ fn eh_frame_pointers_a_pic_output_cannot_hold_are_refused() {
         ("0x00, my_pers", "-pie", "R_X86_64_64 against `my_pers`"),
         ("0x03, my_pers", "-shared", "R_X86_64_32 against `my_pers`"),
         // pcrel to the routine itself: preemptible in a library.
-        (
-            "0x1b, my_pers",
-            "-shared",
-            "R_X86_64_PC32 against `my_pers` cannot bind to a preemptible symbol",
-        ),
+        ("0x1b, my_pers", "-shared", "R_X86_64_PC32 against `my_pers` cannot bind to a preemptible symbol"),
     ];
     for (personality, mode, needle) in cases {
         let mut t = TestDir::new();
@@ -1616,20 +1275,8 @@ fn dead_tls_offsets_do_not_subtract_the_tls_base_from_tombstones() {
     t.compile("dead-tls.s", ".globl _start, live\n.section .text._start,\"ax\"\n_start: ret\n.section .tdata.live,\"awT\",@progbits\n.type live,@tls_object\nlive: .quad 1\n.section .tdata.dead,\"awT\",@progbits\n.type dead,@tls_object\ndead: .quad 2\n.section .debug_info,\"\",@progbits\n.quad dead@dtpoff + 7\n.long dead@dtpoff + 9\n", &[]);
     for (rules, expected) in [
         (Vec::new(), "00000000 00000000 00000000"),
-        (
-            vec![
-                "-z",
-                "dead-reloc-in-nonalloc=.debug_info=0xffffffffffffffff",
-            ],
-            "ffffffff ffffffff ffffffff",
-        ),
-        (
-            vec![
-                "-z",
-                "dead-reloc-in-nonalloc=.debug_info=0x123456789abcdef0",
-            ],
-            "f0debc9a 78563412 f0debc9a",
-        ),
+        (vec!["-z", "dead-reloc-in-nonalloc=.debug_info=0xffffffffffffffff"], "ffffffff ffffffff ffffffff"),
+        (vec!["-z", "dead-reloc-in-nonalloc=.debug_info=0x123456789abcdef0"], "f0debc9a 78563412 f0debc9a"),
     ] {
         let mut flags = vec!["--gc-sections", "-u", "live"];
         flags.extend(rules);

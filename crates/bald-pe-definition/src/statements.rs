@@ -16,9 +16,7 @@ pub(super) fn read<'a>(source: &str, text: &'a [u8], gnu: bool) -> Result<Vec<Ve
         let (tokens, consumed, next_line) = if gnu {
             // Try one physical line first; retry against the full byte input
             // when a quoted identifier needs its closing quote on a later line.
-            let end = remaining
-                .find_byte(b'\n')
-                .map_or(remaining.len(), |n| n + 1);
+            let end = remaining.find_byte(b'\n').map_or(remaining.len(), |n| n + 1);
             match lex_line(source, line_number, remaining[..end].trim_ascii(), true) {
                 Ok((tokens, _, _)) => (tokens, end, line_number + 1),
                 Err(_) => lex_line(source, line_number, remaining, true)?,
@@ -65,9 +63,7 @@ pub(super) fn read<'a>(source: &str, text: &'a [u8], gnu: bool) -> Result<Vec<Ve
             statements.push(std::mem::take(&mut current));
         }
         for (line_number, token) in tokens {
-            if STATEMENTS.iter().any(|&k| is_keyword(&token, k))
-                && !(exports && is_keyword(&token, "DATA"))
-            {
+            if STATEMENTS.iter().any(|&k| is_keyword(&token, k)) && !(exports && is_keyword(&token, "DATA")) {
                 if !current.is_empty() {
                     statements.push(std::mem::take(&mut current));
                 }

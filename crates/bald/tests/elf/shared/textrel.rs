@@ -8,13 +8,8 @@ fn link_textrel_library(t: &mut TestDir, extra: &[&str]) -> (PathBuf, Output) {
         &["-fno-pic", "-mcmodel=large"],
     );
     let library = t.path("libtextrel.so");
-    let output = Command::new(bald_executable())
-        .args(["-shared", "-o"])
-        .arg(&library)
-        .arg(object)
-        .args(extra)
-        .output()
-        .unwrap();
+    let output =
+        Command::new(bald_executable()).args(["-shared", "-o"]).arg(&library).arg(object).args(extra).output().unwrap();
     (library, output)
 }
 
@@ -29,18 +24,11 @@ fn z_notext_text_relocations_mark_the_output_and_load() {
     assert_success(&result);
     let dynamic = readelf_stdout(&["-dW"], &library);
     assert!(dynamic.contains("(TEXTREL)"), "{dynamic}");
-    assert!(
-        dynamic.contains("FLAGS") && dynamic.contains("TEXTREL"),
-        "{dynamic}"
-    );
+    assert!(dynamic.contains("FLAGS") && dynamic.contains("TEXTREL"), "{dynamic}");
 
     // Without DT_TEXTREL the loader faults writing the read-only page.
     let main = t.path("main.c");
-    std::fs::write(
-        &main,
-        "int *get_value(void); int main(void) { return *get_value(); }",
-    )
-    .unwrap();
+    std::fs::write(&main, "int *get_value(void); int main(void) { return *get_value(); }").unwrap();
     let program = t.path("main");
     output_ok(
         Command::new("cc")
@@ -94,26 +82,12 @@ fn gnu_non_pic_pie_allows_textrel_unless_z_text() {
     }
     let mut t = TestDir::new();
     // movabs $value: an R_X86_64_64 in .text against a global.
-    let get = t.obj(
-        "get.c",
-        "int value = 7; int *get(void) { return &value; }",
-        &["-fno-pic", "-mcmodel=large"],
-    );
-    let main = t.obj(
-        "main.c",
-        "int *get(void); int main(void) { return *get(); }",
-        &["-fPIE"],
-    );
+    let get = t.obj("get.c", "int value = 7; int *get(void) { return &value; }", &["-fno-pic", "-mcmodel=large"]);
+    let main = t.obj("main.c", "int *get(void); int main(void) { return *get(); }", &["-fPIE"]);
     let link = |extra: &[&str]| {
         let program = t.path("main");
-        let output = with_bald("cc", &t)
-            .args(["-pie", "-o"])
-            .arg(&program)
-            .arg(&main)
-            .arg(&get)
-            .args(extra)
-            .output()
-            .unwrap();
+        let output =
+            with_bald("cc", &t).args(["-pie", "-o"]).arg(&program).arg(&main).arg(&get).args(extra).output().unwrap();
         (program, output)
     };
     let (program, result) = link(&[]);
@@ -124,9 +98,7 @@ fn gnu_non_pic_pie_allows_textrel_unless_z_text() {
     assert!(!result.status.success());
     let error = String::from_utf8_lossy(&result.stderr);
     assert!(
-        error.contains(
-            "relocation R_X86_64_64 cannot be used against symbol `value' in read-only section"
-        ),
+        error.contains("relocation R_X86_64_64 cannot be used against symbol `value' in read-only section"),
         "{error}"
     );
 

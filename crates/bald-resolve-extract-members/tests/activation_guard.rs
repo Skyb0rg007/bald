@@ -10,11 +10,7 @@ use bald_resolve_types::name_hash;
 fn activation_guard_retains_lto_group_and_default_version_collisions() {
     let context = NameHashContext::default();
     let keys = context.keys();
-    let first = [
-        LazySym::StrongDef(b"collision"),
-        LazySym::Def(b"weak"),
-        LazySym::Common(b"common"),
-    ];
+    let first = [LazySym::StrongDef(b"collision"), LazySym::Def(b"weak"), LazySym::Common(b"common")];
     let last = [
         LazySym::StrongDef(b"collision"),
         LazySym::Def(b"weak"),
@@ -29,11 +25,7 @@ fn activation_guard_retains_lto_group_and_default_version_collisions() {
                 h: name_hash(name),
                 c: name_confirm(keys, name),
                 len: name.len() as u32,
-                flags: if name.windows(2).any(|part| part == b"@@") {
-                    GsymMeta::DEFAULT_VERSION
-                } else {
-                    0
-                },
+                flags: if name.windows(2).any(|part| part == b"@@") { GsymMeta::DEFAULT_VERSION } else { 0 },
             })
             .collect::<Vec<_>>()
     };
@@ -51,22 +43,13 @@ fn activation_guard_retains_lto_group_and_default_version_collisions() {
         syms,
         meta,
     };
-    let members = [
-        member(&first[..], &a[..]),
-        member(&last[..], &b[..]),
-        member(&versioned[..], &c[..]),
-    ];
+    let members = [member(&first[..], &a[..]), member(&last[..], &b[..]), member(&versioned[..], &c[..])];
     let files = members.each_ref().map(LoadedFile::Lazy);
     let lazy_metadata = [(&a[..], 3), (&b[..], 4), (&c[..], 1)];
     let table = build_lazy_table(keys, &files, &lazy_metadata);
     let key = table.entry_by_name(keys, b"collision").unwrap().key();
     let mut shadows = DsoShadows::default();
-    shadows.conditional(
-        &table,
-        table.entry_by_name(keys, b"unique").unwrap(),
-        0,
-        true,
-    );
+    shadows.conditional(&table, table.entry_by_name(keys, b"unique").unwrap(), 0, true);
     shadows.lto_objects = 0..1;
     shadows.codegen.insert(key);
     let resolved = resolve_lazy_members(
@@ -93,18 +76,12 @@ fn activation_guard_retains_lto_group_and_default_version_collisions() {
                     let entries = resolved.member(1);
                     (
                         entries.as_ptr() as usize,
-                        entries
-                            .iter()
-                            .map(|entry| entry.map(|entry| entry.key()))
-                            .collect::<Vec<_>>(),
+                        entries.iter().map(|entry| entry.map(|entry| entry.key())).collect::<Vec<_>>(),
                     )
                 })
             })
             .collect();
-        let results: Vec<_> = handles
-            .into_iter()
-            .map(|handle| handle.join().unwrap())
-            .collect();
+        let results: Vec<_> = handles.into_iter().map(|handle| handle.join().unwrap()).collect();
         assert!(results.iter().all(|result| result == &results[0]));
         assert_eq!(
             results[0].1,
@@ -115,22 +92,12 @@ fn activation_guard_retains_lto_group_and_default_version_collisions() {
     assert!(!conditional_definitions(&[true, false, false], &shadows));
     assert!(conditional_definitions(&[false, true, false], &shadows));
     let mut later = DsoShadows::default();
-    later.conditional(
-        &table,
-        table.entry_by_name(keys, b"unique").unwrap(),
-        2,
-        true,
-    );
+    later.conditional(&table, table.entry_by_name(keys, b"unique").unwrap(), 2, true);
     assert!(!conditional_definitions(&[false, true, false], &later));
     for registrations in [[true, false], [false, true]] {
         let mut merged = DsoShadows::default();
         for unaliased in registrations {
-            merged.conditional(
-                &table,
-                table.entry_by_name(keys, b"unique").unwrap(),
-                0,
-                unaliased,
-            );
+            merged.conditional(&table, table.entry_by_name(keys, b"unique").unwrap(), 0, unaliased);
         }
         assert!(conditional_definitions(&[false, false, false], &merged));
     }
@@ -151,17 +118,9 @@ fn activation_guard_retains_lto_group_and_default_version_collisions() {
     // The producer still marks its entire input as aliased/conservative.
     let alias = table.entry_by_name(keys, b"versioned").unwrap();
     assert!(!alias.dup() && !alias.multi());
-    let mut seeds: Vec<_> = (0..files.len())
-        .map(|_| bald_resolve_extract_seeds::FileSeed::default())
-        .collect();
+    let mut seeds: Vec<_> = (0..files.len()).map(|_| bald_resolve_extract_seeds::FileSeed::default()).collect();
     seeds[0].codegen_shadows.push(alias);
-    let aliased = bald_resolve_extract_seeds::shadows::dso_shadows(
-        keys,
-        &table,
-        &files,
-        &seeds,
-        (0..1, &[]),
-        &|_| None,
-    );
+    let aliased =
+        bald_resolve_extract_seeds::shadows::dso_shadows(keys, &table, &files, &seeds, (0..1, &[]), &|_| None);
     assert!(conditional_definitions(&[false, false, false], &aliased));
 }

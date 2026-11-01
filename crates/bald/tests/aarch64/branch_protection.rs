@@ -9,9 +9,7 @@
 //! QEMU that enforces it, so these tests check the shapes GNU ld and lld
 //! produce.
 
-use bald_test_support_base::elf_tools::{
-    available, bald_ok, clang_object, readelf_stdout, sym_addr,
-};
+use bald_test_support_base::elf_tools::{available, bald_ok, clang_object, readelf_stdout, sym_addr};
 use bald_test_support_elf::aarch64::{A, tools};
 use std::path::{Path, PathBuf};
 use std::process::Command;
@@ -103,9 +101,7 @@ fn link(t: &A, out: &str, args: &[&str], inputs: &[&Path]) -> PathBuf {
 /// A section's address and bytes, found through `readelf -S`.
 fn section(image: &Path, name: &str) -> Option<(u64, Vec<u8>)> {
     let text = readelf_stdout(&["-S", "-W"], image);
-    let line = text
-        .lines()
-        .find(|line| line.split_whitespace().any(|column| column == name))?;
+    let line = text.lines().find(|line| line.split_whitespace().any(|column| column == name))?;
     let columns: Vec<&str> = line.split(']').nth(1)?.split_whitespace().collect();
     let hex = |at: usize| u64::from_str_radix(columns[at], 16).unwrap();
     let (address, offset, size) = (hex(2), hex(3) as usize, hex(4) as usize);
@@ -238,56 +234,27 @@ fn force_bti_and_reports_name_unmarked_inputs() {
     let exe = t.path("forced");
     let output = bald_ok(
         &exe,
-        &[
-            "-no-pie",
-            "--dynamic-linker",
-            "/lib/ld-linux-aarch64.so.1",
-            "-z",
-            "force-bti",
-        ],
+        &["-no-pie", "--dynamic-linker", "/lib/ld-linux-aarch64.so.1", "-z", "force-bti"],
         &[&plain, &so],
     );
     let stderr = String::from_utf8_lossy(&output.stderr);
-    assert!(
-        stderr.contains("plain.o: -z force-bti: missing GNU_PROPERTY_AARCH64_FEATURE_1_BTI"),
-        "{stderr}"
-    );
+    assert!(stderr.contains("plain.o: -z force-bti: missing GNU_PROPERTY_AARCH64_FEATURE_1_BTI"), "{stderr}");
     assert_eq!(features(&exe), BTI);
     assert_eq!(plt(&exe)[0], BTI_C);
 
     // `-z bti-report=none` silences it; `=error` fails the link.
-    let output = bald_ok(
-        &exe,
-        &["-no-pie", "-z", "force-bti", "-z", "bti-report=none"],
-        &[&plain, &so],
-    );
+    let output = bald_ok(&exe, &["-no-pie", "-z", "force-bti", "-z", "bti-report=none"], &[&plain, &so]);
     assert!(!String::from_utf8_lossy(&output.stderr).contains("force-bti"));
-    let marked = object(
-        &t,
-        "helper.s",
-        Some(BTI),
-        ".text\nhelper:\n    bti c\n    ret\n",
-    );
+    let marked = object(&t, "helper.s", Some(BTI), ".text\nhelper:\n    bti c\n    ret\n");
     let failed = Command::new(bald_test_support_base::bald_executable())
-        .args([
-            "--no-fork",
-            "-no-pie",
-            "-z",
-            "force-bti",
-            "-z",
-            "bti-report=error",
-            "-o",
-        ])
+        .args(["--no-fork", "-no-pie", "-z", "force-bti", "-z", "bti-report=error", "-o"])
         .arg(t.path("refused"))
         .args([&plain, &marked, &so])
         .output()
         .unwrap();
     let stderr = String::from_utf8_lossy(&failed.stderr);
     assert!(!failed.status.success(), "{stderr}");
-    assert!(
-        stderr.contains("plain.o: -z bti-report: missing GNU_PROPERTY_AARCH64_FEATURE_1_BTI"),
-        "{stderr}"
-    );
+    assert!(stderr.contains("plain.o: -z bti-report: missing GNU_PROPERTY_AARCH64_FEATURE_1_BTI"), "{stderr}");
 }
 
 #[test]
@@ -323,25 +290,14 @@ fn gcs_options_set_clear_and_report_the_bit() {
         assert!(!stderr.contains("gcs-report"), "{gcs}: {stderr}");
     }
     let failed = Command::new(bald_test_support_base::bald_executable())
-        .args([
-            "--no-fork",
-            "-no-pie",
-            "-z",
-            "gcs=always",
-            "-z",
-            "gcs-report=error",
-            "-o",
-        ])
+        .args(["--no-fork", "-no-pie", "-z", "gcs=always", "-z", "gcs-report=error", "-o"])
         .arg(t.path("refused"))
         .args([&plain, &so])
         .output()
         .unwrap();
     let stderr = String::from_utf8_lossy(&failed.stderr);
     assert!(!failed.status.success(), "{stderr}");
-    assert!(
-        stderr.contains("-z gcs-report: missing GNU_PROPERTY_AARCH64_FEATURE_1_GCS"),
-        "{stderr}"
-    );
+    assert!(stderr.contains("-z gcs-report: missing GNU_PROPERTY_AARCH64_FEATURE_1_GCS"), "{stderr}");
     let bad = Command::new(bald_test_support_base::bald_executable())
         .args(["--no-fork", "-z", "bti-report=loud", "-o"])
         .arg(t.path("bad"))
@@ -361,16 +317,10 @@ fn gcs_report_dynamic_names_unmarked_libraries() {
     let t = A::new();
     // libx.so is marked BTI, PAC and GCS; liby.so only BTI.
     let (main, marked) = inputs(&t, Some(BTI | GCS));
-    let lib = object(
-        &t,
-        "liby.s",
-        Some(BTI),
-        ".text\n.globl why\n.type why, %function\nwhy:\n    bti c\n    ret\n",
-    );
+    let lib = object(&t, "liby.s", Some(BTI), ".text\n.globl why\n.type why, %function\nwhy:\n    bti c\n    ret\n");
     let unmarked = t.path("liby.so");
     bald_ok(&unmarked, &["-shared", "-soname", "liby.so"], &[&lib]);
-    let stderr =
-        |output: std::process::Output| String::from_utf8_lossy(&output.stderr).into_owned();
+    let stderr = |output: std::process::Output| String::from_utf8_lossy(&output.stderr).into_owned();
     let missing = "liby.so: -z gcs-report-dynamic: missing GNU_PROPERTY_AARCH64_FEATURE_1_GCS";
 
     // Off by default, as in GNU ld.
@@ -379,10 +329,7 @@ fn gcs_report_dynamic_names_unmarked_libraries() {
     assert!(!quiet.contains("gcs-report-dynamic"), "{quiet}");
 
     // `-z gcs=always` implies `warning`, whatever `-z gcs-report` says.
-    for args in [
-        &["-z", "gcs=always"][..],
-        &["-z", "gcs=always", "-z", "gcs-report=none"],
-    ] {
+    for args in [&["-z", "gcs=always"][..], &["-z", "gcs=always", "-z", "gcs-report=none"]] {
         let all = [&["-no-pie"][..], args].concat();
         let warned = stderr(bald_ok(&exe, &all, &[&main, &marked, &unmarked]));
         assert!(warned.contains(missing), "{args:?}: {warned}");
@@ -390,25 +337,12 @@ fn gcs_report_dynamic_names_unmarked_libraries() {
     }
     bald_ok(
         &exe,
-        &[
-            "-no-pie",
-            "-z",
-            "gcs=always",
-            "-z",
-            "gcs-report-dynamic=none",
-            "--fatal-warnings",
-        ],
+        &["-no-pie", "-z", "gcs=always", "-z", "gcs-report-dynamic=none", "--fatal-warnings"],
         &[&main, &marked, &unmarked],
     );
 
     let failed = Command::new(bald_test_support_base::bald_executable())
-        .args([
-            "--no-fork",
-            "-no-pie",
-            "-z",
-            "gcs-report-dynamic=error",
-            "-o",
-        ])
+        .args(["--no-fork", "-no-pie", "-z", "gcs-report-dynamic=error", "-o"])
         .arg(t.path("refused"))
         .args([&main, &marked, &unmarked])
         .output()
@@ -422,10 +356,7 @@ fn gcs_report_dynamic_names_unmarked_libraries() {
     // not under `-z gcs=never`, nor when an object lacks the mark.
     let (plain, _) = inputs(&t, Some(BTI));
     for (args, main) in [
-        (
-            &["-z", "gcs=never", "-z", "gcs-report-dynamic=error"][..],
-            &main,
-        ),
+        (&["-z", "gcs=never", "-z", "gcs-report-dynamic=error"][..], &main),
         (&["-z", "gcs-report-dynamic=error"], &plain),
     ] {
         let all = [&["-no-pie"][..], args].concat();
@@ -439,9 +370,7 @@ fn gcs_report_dynamic_names_unmarked_libraries() {
 /// `aeabi_feature_and_bits` giving Tag_Feature_BTI, _PAC and _GCS (tags 0
 /// to 2) the value of feature bits 0 to 2.
 fn attributes(bits: u32) -> String {
-    let pairs: Vec<String> = (0..3)
-        .map(|tag| format!("{tag}, {}", bits >> tag & 1))
-        .collect();
+    let pairs: Vec<String> = (0..3).map(|tag| format!("{tag}, {}", bits >> tag & 1)).collect();
     format!(
         r#"
     .section .ARM.attributes,"",@0x70000003
@@ -465,11 +394,7 @@ fn attributed(t: &A, name: &str, attrs: Option<u32>, note_bits: Option<u32>) -> 
         attrs.map(attributes).unwrap_or_default(),
         note_bits.map(note).unwrap_or_default(),
     );
-    clang_object(
-        &t.path(&format!("{name}.s")),
-        &body,
-        &["-target", "aarch64-linux-gnu"],
-    )
+    clang_object(&t.path(&format!("{name}.s")), &body, &["-target", "aarch64-linux-gnu"])
 }
 
 #[test]
@@ -515,10 +440,7 @@ fn build_attributes_give_feature_bits() {
     assert!(!stderr.contains("force-bti"), "{stderr}");
     let (output, exe) = static_link("forced_plain", &["-z", "force-bti"], &[&start, &plain]);
     let stderr = String::from_utf8_lossy(&output.stderr);
-    assert!(
-        stderr.contains("plain.o: -z force-bti: missing GNU_PROPERTY_AARCH64_FEATURE_1_BTI"),
-        "{stderr}"
-    );
+    assert!(stderr.contains("plain.o: -z force-bti: missing GNU_PROPERTY_AARCH64_FEATURE_1_BTI"), "{stderr}");
     assert!(!stderr.contains("_start.o"), "{stderr}");
     assert_eq!(features(&exe), BTI);
     let (output, _) = static_link("gcs_report", &["-z", "gcs=always"], &[&start, &bti]);
@@ -552,29 +474,19 @@ fn corrupt_property_notes_are_not_trusted() {
     // properties, so the output is not marked for code they describe.
     let t = A::new();
     let start = attributed(&t, "_start", Some(BTI | PAC | GCS), None);
-    for (name, note, complaint) in [
-        ("descsz", ".long 4, 0x100, 5", "size: 0x100"),
-        ("datasz", ".long 4, 16, 5", "type (0xc0000000) datasz: 0x5"),
-    ] {
+    for (name, note, complaint) in
+        [("descsz", ".long 4, 0x100, 5", "size: 0x100"), ("datasz", ".long 4, 16, 5", "type (0xc0000000) datasz: 0x5")]
+    {
         let datasz = if name == "datasz" { 5 } else { 4 };
         let body = format!(
             ".section .note.gnu.property,\"a\"\n.p2align 3\n{note}\n.asciz \"GNU\"\n\
              .long 0xc0000000, {datasz}, 7, 0\n.text\n.globl {name}\n{name}: ret\n"
         );
-        let object = clang_object(
-            &t.path(&format!("{name}.s")),
-            &body,
-            &["-target", "aarch64-linux-gnu"],
-        );
+        let object = clang_object(&t.path(&format!("{name}.s")), &body, &["-target", "aarch64-linux-gnu"]);
         let exe = t.path(name);
         let output = bald_ok(&exe, &["-static", "-e", "_start"], &[&start, &object]);
         let stderr = String::from_utf8_lossy(&output.stderr);
-        assert!(
-            stderr.contains(&format!(
-                "{name}.o: corrupt GNU_PROPERTY_TYPE (5) {complaint}"
-            )),
-            "{stderr}"
-        );
+        assert!(stderr.contains(&format!("{name}.o: corrupt GNU_PROPERTY_TYPE (5) {complaint}")), "{stderr}");
         assert_eq!(features(&exe), 0, "{name}");
     }
 }
@@ -677,11 +589,7 @@ fn link_far_with(t: &A, out: &str, object: &Path, args: &[&str]) -> PathBuf {
         .env("BALD_INTERNAL_TEST_AARCH64_BRANCH_RANGE", "1048576")
         .output()
         .unwrap();
-    assert!(
-        output.status.success(),
-        "{}",
-        String::from_utf8_lossy(&output.stderr)
-    );
+    assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
     exe
 }
 
@@ -706,21 +614,14 @@ fn words_at(image: &Path, address: u64, count: usize) -> Vec<u32> {
 /// Where the `b` or `bl` at `site` lands.
 fn branch_target(image: &Path, site: u64) -> u64 {
     let word = words_at(image, site, 1)[0];
-    assert_eq!(
-        word & 0x7c00_0000,
-        0x1400_0000,
-        "not a b/bl at {site:#x}: {word:08x}"
-    );
+    assert_eq!(word & 0x7c00_0000, 0x1400_0000, "not a b/bl at {site:#x}: {word:08x}");
     site.wrapping_add_signed((((word << 6) as i32) >> 4) as i64)
 }
 
 /// A veneer's target: `adrp x16, page; add x16, x16, #lo12; br x16`.
 fn veneer_target(image: &Path, veneer: u64) -> u64 {
     let code = words_at(image, veneer, 3);
-    assert_eq!(
-        code[2], 0xd61f_0200,
-        "not a veneer at {veneer:#x}: {code:08x?}"
-    );
+    assert_eq!(code[2], 0xd61f_0200, "not a veneer at {veneer:#x}: {code:08x?}");
     let page = bald_aarch64_encoding::adr_immediate(code[0]);
     (veneer & !0xfff).wrapping_add_signed(page << 12) + u64::from((code[1] >> 10) & 0xfff)
 }
@@ -756,20 +657,14 @@ fn bti_veneers_reach_unpadded_targets_through_pads() {
 /// veneer that `br x16`s to `far_local` itself would raise SIGILL.
 #[test]
 fn bti_veneers_run_under_qemu() {
-    let qemu = ["qemu-aarch64-static", "qemu-aarch64"]
-        .into_iter()
-        .find(|qemu| available(qemu));
+    let qemu = ["qemu-aarch64-static", "qemu-aarch64"].into_iter().find(|qemu| available(qemu));
     let (true, Some(qemu)) = (tools(), qemu) else {
         eprintln!("skipping: no qemu-aarch64 or clang");
         return;
     };
     let t = A::new();
     let exe = link_far(&t, "far_run", &far_calls(&t, Some(BTI)));
-    let status = Command::new(qemu)
-        .args(["-cpu", "max"])
-        .arg(&exe)
-        .status()
-        .unwrap();
+    let status = Command::new(qemu).args(["-cpu", "max"]).arg(&exe).status().unwrap();
     assert_eq!(status.code(), Some(42), "{status:?}");
 }
 
@@ -783,16 +678,11 @@ fn bti_pads_survive_a_linker_script() {
         eprintln!("skipping: tools unavailable");
         return;
     }
-    let qemu = ["qemu-aarch64-static", "qemu-aarch64"]
-        .into_iter()
-        .find(|qemu| available(qemu));
+    let qemu = ["qemu-aarch64-static", "qemu-aarch64"].into_iter().find(|qemu| available(qemu));
     let t = A::new();
     let object = far_calls(&t, Some(BTI));
     for (name, script) in [
-        (
-            "one",
-            "SECTIONS { .text 0x400000 : { *(.text.start) *(.text.fill) *(.text.far) _etext = .; } }",
-        ),
+        ("one", "SECTIONS { .text 0x400000 : { *(.text.start) *(.text.fill) *(.text.far) _etext = .; } }"),
         (
             "own",
             "SECTIONS { .text 0x400000 : { *(.text.start) *(.text.fill) }\n\
@@ -810,11 +700,7 @@ fn bti_pads_survive_a_linker_script() {
         assert_eq!(words_at(&exe, pad, 1), [BTI_C], "{name}");
         assert_eq!(branch_target(&exe, pad + 4), local, "{name}");
         if let Some(qemu) = qemu {
-            let status = Command::new(qemu)
-                .args(["-cpu", "max"])
-                .arg(&exe)
-                .status()
-                .unwrap();
+            let status = Command::new(qemu).args(["-cpu", "max"]).arg(&exe).status().unwrap();
             assert_eq!(status.code(), Some(42), "{name}: {status:?}");
         }
     }

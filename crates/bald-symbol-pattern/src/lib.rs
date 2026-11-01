@@ -63,17 +63,9 @@ impl Pattern {
     #[inline]
     pub fn parse_bytes(bytes: &[u8], lld: bool) -> Result<Self, &'static str> {
         if let Ok(text) = std::str::from_utf8(bytes) {
-            return if lld {
-                Self::parse_lld(text)
-            } else {
-                Ok(Self::parse(text))
-            };
+            return if lld { Self::parse_lld(text) } else { Ok(Self::parse(text)) };
         }
-        Ok(Self::Raw(Box::new(raw::RawPattern::new(
-            bytes.to_vec(),
-            lld,
-            false,
-        )?)))
+        Ok(Self::Raw(Box::new(raw::RawPattern::new(bytes.to_vec(), lld, false)?)))
     }
     /// GNU section selectors use FNM_NOESCAPE; LLVM selectors unescape even
     /// literal patterns, unlike version/symbol names.
@@ -108,9 +100,7 @@ impl Pattern {
     pub fn exact_bytes(bytes: &[u8]) -> Self {
         match std::str::from_utf8(bytes) {
             Ok(text) => Self::Exact(text.to_owned()),
-            Err(_) => Self::Raw(Box::new(
-                raw::RawPattern::new(bytes.to_vec(), false, true).unwrap(),
-            )),
+            Err(_) => Self::Raw(Box::new(raw::RawPattern::new(bytes.to_vec(), false, true).unwrap())),
         }
     }
     pub fn exact_name(&self) -> Option<&[u8]> {
@@ -147,8 +137,7 @@ impl Pattern {
         if s.as_bytes().contains(&b'[') || s.ends_with('\\') {
             let normalized = bald_llvm_glob::normalize(s.as_bytes())?;
             if let Some(bytes) = normalized {
-                let text =
-                    std::str::from_utf8(&bytes).expect("ASCII glob escaping preserves UTF-8");
+                let text = std::str::from_utf8(&bytes).expect("ASCII glob escaping preserves UTF-8");
                 return Ok(Self::parse_impl::<true>(text));
             }
         }
@@ -160,10 +149,7 @@ impl Pattern {
     }
     fn parse_impl<const LLVM: bool>(s: &str) -> Pattern {
         let b = s.as_bytes();
-        if !b
-            .iter()
-            .any(|c| matches!(c, b'*' | b'?' | b'[') || (!LLVM && *c == b'\\'))
-        {
+        if !b.iter().any(|c| matches!(c, b'*' | b'?' | b'[') || (!LLVM && *c == b'\\')) {
             return Pattern::Exact(s.to_string());
         }
         if !LLVM && let Some(name) = escaped_literal(b) {
@@ -185,11 +171,7 @@ impl Pattern {
         if !b.iter().any(|c| matches!(c, b'?' | b'[' | b'\\')) {
             return Pattern::StarGlob(StarGlob::new(s));
         }
-        if LLVM {
-            Pattern::LlvmGlob(s.to_string())
-        } else {
-            Pattern::Glob(s.to_string())
-        }
+        if LLVM { Pattern::LlvmGlob(s.to_string()) } else { Pattern::Glob(s.to_string()) }
     }
     pub fn matches(&self, name: &[u8]) -> bool {
         match self {
@@ -213,11 +195,7 @@ impl Pattern {
     /// The pattern's literal text, for callers indexing on its prefix.
     pub fn text(&self) -> &str {
         match self {
-            Pattern::Exact(s)
-            | Pattern::Prefix(s)
-            | Pattern::Suffix(s)
-            | Pattern::Glob(s)
-            | Pattern::LlvmGlob(s) => s,
+            Pattern::Exact(s) | Pattern::Prefix(s) | Pattern::Suffix(s) | Pattern::Glob(s) | Pattern::LlvmGlob(s) => s,
             Pattern::Raw(raw) => &raw.display,
             Pattern::StarGlob(g) => &g.text,
             Pattern::Any => "*",
@@ -295,9 +273,8 @@ impl StarGlob {
     /// the most room for all later literals, so no backtracking is needed.
     fn matches(&self, name: &[u8]) -> bool {
         let text = self.text.as_bytes();
-        let Some(mut remaining) = name
-            .strip_prefix(&text[..self.prefix])
-            .and_then(|s| s.strip_suffix(&text[text.len() - self.suffix..]))
+        let Some(mut remaining) =
+            name.strip_prefix(&text[..self.prefix]).and_then(|s| s.strip_suffix(&text[text.len() - self.suffix..]))
         else {
             return false;
         };
@@ -319,10 +296,7 @@ pub fn matches_glob(pattern: &str, name: &[u8]) -> bool {
 
 /// Match a byte-oriented pattern without UTF-8 conversion.
 pub fn matches_glob_bytes(pattern: &[u8], name: &[u8]) -> bool {
-    if pattern
-        .iter()
-        .any(|c| matches!(c, b'*' | b'?' | b'[' | b'\\'))
-    {
+    if pattern.iter().any(|c| matches!(c, b'*' | b'?' | b'[' | b'\\')) {
         gnu_match(pattern, name)
     } else {
         pattern == name
@@ -370,9 +344,7 @@ fn glob_match(pat: &[u8], s: &[u8]) -> bool {
     let (mut pi, mut si) = (0usize, 0usize);
     let (mut star_p, mut star_s): (Option<usize>, usize) = (None, 0);
     while si < s.len() {
-        if pi < pat.len()
-            && (pat[pi] == b'?' || (!matches!(pat[pi], b'*' | b'[' | b'\\') && pat[pi] == s[si]))
-        {
+        if pi < pat.len() && (pat[pi] == b'?' || (!matches!(pat[pi], b'*' | b'[' | b'\\') && pat[pi] == s[si])) {
             pi += 1;
             si += 1;
         } else if pi + 1 < pat.len() && pat[pi] == b'\\' && pat[pi + 1] == s[si] {
@@ -497,11 +469,7 @@ pub fn character_class_len(pattern: &[u8]) -> Option<usize> {
 }
 
 fn class_byte(pat: &[u8]) -> Option<(u8, usize)> {
-    if pat.first() == Some(&b'\\') {
-        Some((*pat.get(1)?, 2))
-    } else {
-        Some((*pat.first()?, 1))
-    }
+    if pat.first() == Some(&b'\\') { Some((*pat.get(1)?, 2)) } else { Some((*pat.first()?, 1)) }
 }
 
 #[cfg(test)]
@@ -523,11 +491,7 @@ mod tests {
             ("*?a", b"*a", true),
             ("*?a", b"*b", false),
         ] {
-            assert_eq!(
-                Pattern::parse(pattern).matches(name),
-                expected,
-                "pattern {pattern:?}, name {name:?}"
-            );
+            assert_eq!(Pattern::parse(pattern).matches(name), expected, "pattern {pattern:?}, name {name:?}");
         }
     }
 
@@ -556,27 +520,15 @@ mod tests {
         for pat in words(b"ab*", 5) {
             let pattern = Pattern::parse(std::str::from_utf8(&pat).unwrap());
             for name in words(&[b'a', b'b', b'*', b'[', 0xff], 4) {
-                assert_eq!(
-                    pattern.matches(&name),
-                    glob_match(&pat, &name),
-                    "pattern {pat:?}, name {name:?}"
-                );
+                assert_eq!(pattern.matches(&name), glob_match(&pat, &name), "pattern {pat:?}, name {name:?}");
             }
         }
     }
 
     #[test]
     fn escapes_without_wildcards_are_exact_names() {
-        for (pattern, name) in [
-            (r"a\*b", "a*b"),
-            (r"fo\o", "foo"),
-            (r"x\\y", r"x\y"),
-            (r"z\", r"z\"),
-        ] {
-            assert!(
-                matches!(Pattern::parse(pattern), Pattern::Exact(ref n) if n == name),
-                "{pattern}"
-            );
+        for (pattern, name) in [(r"a\*b", "a*b"), (r"fo\o", "foo"), (r"x\\y", r"x\y"), (r"z\", r"z\")] {
+            assert!(matches!(Pattern::parse(pattern), Pattern::Exact(ref n) if n == name), "{pattern}");
         }
         assert!(Pattern::parse(r"a\**").is_wildcard());
         assert!(Pattern::parse(r"a\**").matches(b"a*bc"));

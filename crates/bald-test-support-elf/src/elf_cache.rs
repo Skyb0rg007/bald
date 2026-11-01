@@ -44,11 +44,9 @@ _start:
     syscall
 ";
 
-pub const DRIFT_F_BASE: &str =
-    "int value(int x) { int a = x + 7; a *= 3; a ^= 12; return a + 10; }\n";
+pub const DRIFT_F_BASE: &str = "int value(int x) { int a = x + 7; a *= 3; a ^= 12; return a + 10; }\n";
 
-pub const DRIFT_F_EDIT: &str =
-    "int value(int x) { int a = x + 7; a *= 3; a ^= 12; a += x; return a + 10; }\n";
+pub const DRIFT_F_EDIT: &str = "int value(int x) { int a = x + 7; a *= 3; a ^= 12; a += x; return a + 10; }\n";
 
 pub const DRIFT_MAIN: &str = "int value(int x);\nvoid _start(void) {\n    int r = value(5);\n    __asm__ volatile(\"mov $60, %%eax; mov %0, %%edi; syscall\" :: \"r\"(r) : \"eax\", \"edi\");\n}\n";
 

@@ -10,13 +10,7 @@ pub(crate) struct Names<'s, 'a, const KIND: u8> {
 }
 impl<'s, 'a, const KIND: u8> Names<'s, 'a, KIND> {
     pub(crate) fn new(symbols: &'s [Symbol<'a>], base: usize, len: usize) -> Self {
-        Self {
-            symbols,
-            base,
-            len,
-            scanned: 0,
-            indexed: None,
-        }
+        Self { symbols, base, len, scanned: 0, indexed: None }
     }
 
     #[inline]
@@ -39,13 +33,8 @@ impl<'s, 'a, const KIND: u8> Names<'s, 'a, KIND> {
         if let Some(names) = &self.indexed {
             return names[local].unwrap_or("<anonymous>");
         }
-        let found = self
-            .symbols
-            .iter()
-            .position(|s| Self::matches(s) && s.index as usize == self.base + local);
-        self.scanned = self
-            .scanned
-            .saturating_add(found.map_or(self.symbols.len(), |at| at + 1));
+        let found = self.symbols.iter().position(|s| Self::matches(s) && s.index as usize == self.base + local);
+        self.scanned = self.scanned.saturating_add(found.map_or(self.symbols.len(), |at| at + 1));
         found.map_or("<anonymous>", |at| self.symbols[at].name)
     }
 
@@ -55,20 +44,10 @@ impl<'s, 'a, const KIND: u8> Names<'s, 'a, KIND> {
 }
 
 #[inline(never)]
-fn index<'a, const KIND: u8>(
-    symbols: &[Symbol<'a>],
-    base: usize,
-    len: usize,
-) -> Vec<Option<&'a str>> {
+fn index<'a, const KIND: u8>(symbols: &[Symbol<'a>], base: usize, len: usize) -> Vec<Option<&'a str>> {
     let mut names = vec![None; len];
-    for symbol in symbols
-        .iter()
-        .filter(|s| s.kind == KIND && (KIND == 0 || !s.undefined()))
-    {
-        if let Some(slot) = (symbol.index as usize)
-            .checked_sub(base)
-            .and_then(|i| names.get_mut(i))
-        {
+    for symbol in symbols.iter().filter(|s| s.kind == KIND && (KIND == 0 || !s.undefined())) {
+        if let Some(slot) = (symbol.index as usize).checked_sub(base).and_then(|i| names.get_mut(i)) {
             slot.get_or_insert(symbol.name);
         }
     }
@@ -99,19 +78,11 @@ mod tests {
                     });
                 }
                 // Out-of-range indices must never become vector sizes.
-                symbols.push(Symbol {
-                    index: u32::MAX,
-                    ..symbols[0].clone()
-                });
+                symbols.push(Symbol { index: u32::MAX, ..symbols[0].clone() });
                 fn check<const KIND: u8>(symbols: &[Symbol<'_>], len: usize, seed: u64) {
                     for base in [0, 3, 8] {
                         for limit in [0, 1, 8, 9, 16, usize::MAX] {
-                            let queries: Vec<_> = (0..len)
-                                .rev()
-                                .chain(0..len)
-                                .chain(0..len)
-                                .take(limit)
-                                .collect();
+                            let queries: Vec<_> = (0..len).rev().chain(0..len).chain(0..len).take(limit).collect();
                             let expected: Vec<_> = queries
                                 .iter()
                                 .map(|&local| {

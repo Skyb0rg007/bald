@@ -53,10 +53,7 @@ where
         C: UnindexedConsumer<Self::Item>,
     {
         let panicked = AtomicBool::new(false);
-        let consumer1 = PanicFuseConsumer {
-            base: consumer,
-            fuse: Fuse(&panicked),
-        };
+        let consumer1 = PanicFuseConsumer { base: consumer, fuse: Fuse(&panicked) };
         self.base.drive_unindexed(consumer1)
     }
 
@@ -74,10 +71,7 @@ where
         C: Consumer<Self::Item>,
     {
         let panicked = AtomicBool::new(false);
-        let consumer1 = PanicFuseConsumer {
-            base: consumer,
-            fuse: Fuse(&panicked),
-        };
+        let consumer1 = PanicFuseConsumer { base: consumer, fuse: Fuse(&panicked) };
         self.base.drive(consumer1)
     }
 
@@ -106,10 +100,7 @@ where
                 P: Producer<Item = T>,
             {
                 let panicked = AtomicBool::new(false);
-                let producer = PanicFuseProducer {
-                    base,
-                    fuse: Fuse(&panicked),
-                };
+                let producer = PanicFuseProducer { base, fuse: Fuse(&panicked) };
                 self.callback.callback(producer)
             }
         }
@@ -132,10 +123,7 @@ where
     type IntoIter = PanicFuseIter<'a, P::IntoIter>;
 
     fn into_iter(self) -> Self::IntoIter {
-        PanicFuseIter {
-            base: self.base.into_iter(),
-            fuse: self.fuse,
-        }
+        PanicFuseIter { base: self.base.into_iter(), fuse: self.fuse }
     }
 
     fn min_len(&self) -> usize {
@@ -147,26 +135,14 @@ where
 
     fn split_at(self, index: usize) -> (Self, Self) {
         let (left, right) = self.base.split_at(index);
-        (
-            PanicFuseProducer {
-                base: left,
-                fuse: self.fuse.clone(),
-            },
-            PanicFuseProducer {
-                base: right,
-                fuse: self.fuse,
-            },
-        )
+        (PanicFuseProducer { base: left, fuse: self.fuse.clone() }, PanicFuseProducer { base: right, fuse: self.fuse })
     }
 
     fn fold_with<G>(self, folder: G) -> G
     where
         G: Folder<Self::Item>,
     {
-        let folder1 = PanicFuseFolder {
-            base: folder,
-            fuse: self.fuse,
-        };
+        let folder1 = PanicFuseFolder { base: folder, fuse: self.fuse };
         self.base.fold_with(folder1).base
     }
 }
@@ -236,26 +212,14 @@ where
     fn split_at(self, index: usize) -> (Self, Self, Self::Reducer) {
         let (left, right, reducer) = self.base.split_at(index);
         (
-            PanicFuseConsumer {
-                base: left,
-                fuse: self.fuse.clone(),
-            },
-            PanicFuseConsumer {
-                base: right,
-                fuse: self.fuse.clone(),
-            },
-            PanicFuseReducer {
-                base: reducer,
-                _fuse: self.fuse,
-            },
+            PanicFuseConsumer { base: left, fuse: self.fuse.clone() },
+            PanicFuseConsumer { base: right, fuse: self.fuse.clone() },
+            PanicFuseReducer { base: reducer, _fuse: self.fuse },
         )
     }
 
     fn into_folder(self) -> Self::Folder {
-        PanicFuseFolder {
-            base: self.base.into_folder(),
-            fuse: self.fuse,
-        }
+        PanicFuseFolder { base: self.base.into_folder(), fuse: self.fuse }
     }
 
     fn full(&self) -> bool {
@@ -268,17 +232,11 @@ where
     C: UnindexedConsumer<T>,
 {
     fn split_off_left(&self) -> Self {
-        PanicFuseConsumer {
-            base: self.base.split_off_left(),
-            fuse: self.fuse.clone(),
-        }
+        PanicFuseConsumer { base: self.base.split_off_left(), fuse: self.fuse.clone() }
     }
 
     fn to_reducer(&self) -> Self::Reducer {
-        PanicFuseReducer {
-            base: self.base.to_reducer(),
-            _fuse: self.fuse.clone(),
-        }
+        PanicFuseReducer { base: self.base.to_reducer(), _fuse: self.fuse.clone() }
     }
 }
 

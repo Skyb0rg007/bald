@@ -2,10 +2,8 @@ use super::*;
 
 #[test]
 fn tls_inside_bald_built_shared_library() {
-    if !bald_test_support_dynamic::prerequisites::runtime_host(
-        glibc_static_available,
-        "skipping: glibc not installed",
-    ) {
+    if !bald_test_support_dynamic::prerequisites::runtime_host(glibc_static_available, "skipping: glibc not installed")
+    {
         return;
     }
     // GD/LD sequences in a bald-built .so stay __tls_get_addr calls, with no
@@ -24,14 +22,8 @@ int bump_shared(int d) { shared_counter += d; return shared_counter; }
         &[],
     );
     let text = readelf_stdout(&["-d", "-r", "-W"], &so);
-    assert!(
-        text.contains("DTPMOD64"),
-        "GD/LD need DTPMOD64 records:\n{text}"
-    );
-    assert!(
-        !text.contains("STATIC_TLS"),
-        "dynamic TLS must not force static TLS:\n{text}"
-    );
+    assert!(text.contains("DTPMOD64"), "GD/LD need DTPMOD64 records:\n{text}");
+    assert!(!text.contains("STATIC_TLS"), "dynamic TLS must not force static TLS:\n{text}");
 
     let mainsrc = t.path("main.c");
     std::fs::write(
@@ -50,20 +42,13 @@ int main(void) {
     )
     .unwrap();
     let res = run_against(&t, &mainsrc, "tl");
-    assert_eq!(
-        res.status.code(),
-        Some(42),
-        "stderr: {}",
-        String::from_utf8_lossy(&res.stderr)
-    );
+    assert_eq!(res.status.code(), Some(42), "stderr: {}", String::from_utf8_lossy(&res.stderr));
 }
 
 #[test]
 fn dlopened_library_with_dynamic_tls() {
-    if !bald_test_support_dynamic::prerequisites::runtime_host(
-        glibc_static_available,
-        "skipping: glibc not installed",
-    ) {
+    if !bald_test_support_dynamic::prerequisites::runtime_host(glibc_static_available, "skipping: glibc not installed")
+    {
         return;
     }
     // A dlopened module's __thread accesses go through __tls_get_addr.
@@ -116,10 +101,7 @@ int main(void) {
     .unwrap();
     let exe = t.path("host.out");
     output_ok(Command::new("gcc").arg("-o").arg(&exe).arg(&mainsrc), "gcc");
-    let res = Command::new(&exe)
-        .current_dir(t.dir.path())
-        .output()
-        .unwrap();
+    let res = Command::new(&exe).current_dir(t.dir.path()).output().unwrap();
     assert_eq!(
         String::from_utf8_lossy(&res.stdout),
         "dynamic tls ok\n",
@@ -131,10 +113,8 @@ int main(void) {
 
 #[test]
 fn tlsdesc_in_shared_library_stays_dynamic() {
-    if !bald_test_support_dynamic::prerequisites::runtime_host(
-        glibc_static_available,
-        "skipping: glibc not installed",
-    ) {
+    if !bald_test_support_dynamic::prerequisites::runtime_host(glibc_static_available, "skipping: glibc not installed")
+    {
         return;
     }
     // gnu2 descriptors in a bald-built .so stay R_X86_64_TLSDESC.
@@ -152,14 +132,8 @@ int td_bump_exported(int d) { exported_counter += d; return exported_counter; }
         &["-mtls-dialect=gnu2"],
     );
     let text = readelf_stdout(&["-d", "-r", "-W"], &so);
-    assert!(
-        text.contains("TLSDESC"),
-        "expected R_X86_64_TLSDESC records:\n{text}"
-    );
-    assert!(
-        !text.contains("STATIC_TLS"),
-        "TLSDESC must not force static TLS:\n{text}"
-    );
+    assert!(text.contains("TLSDESC"), "expected R_X86_64_TLSDESC records:\n{text}");
+    assert!(!text.contains("STATIC_TLS"), "TLSDESC must not force static TLS:\n{text}");
 
     let mainsrc = t.path("main.c");
     std::fs::write(
@@ -177,20 +151,13 @@ int main(void) {
     )
     .unwrap();
     let res = run_against(&t, &mainsrc, "td");
-    assert_eq!(
-        res.status.code(),
-        Some(42),
-        "stderr: {}",
-        String::from_utf8_lossy(&res.stderr)
-    );
+    assert_eq!(res.status.code(), Some(42), "stderr: {}", String::from_utf8_lossy(&res.stderr));
 }
 
 #[test]
 fn large_model_tls_sequences_relax_in_an_executable() {
-    if !bald_test_support_dynamic::prerequisites::runtime_host(
-        glibc_static_available,
-        "skipping: glibc not installed",
-    ) {
+    if !bald_test_support_dynamic::prerequisites::runtime_host(glibc_static_available, "skipping: glibc not installed")
+    {
         return;
     }
     // gcc -mcmodel=large -fPIC calls __tls_get_addr as `movabs
@@ -227,10 +194,5 @@ int main(int argc, char **argv) {
             .args(["-L", dir, "-lev"]),
     );
     let res = run_with_library_path(&exe, dir);
-    assert_eq!(
-        res.status.code(),
-        Some(42),
-        "stderr: {}",
-        String::from_utf8_lossy(&res.stderr)
-    );
+    assert_eq!(res.status.code(), Some(42), "stderr: {}", String::from_utf8_lossy(&res.stderr));
 }

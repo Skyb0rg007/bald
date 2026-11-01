@@ -114,13 +114,7 @@ impl PatchBlobHeader {
         put!(self.job_count as u32);
         put!(self.shdr_hash);
         put!(self.strtab_hash);
-        bytes[offset] = self.incremental as u8
-            | 2
-            | if self.has_window_proofs {
-                PATCH_WINDOW_PROOFS
-            } else {
-                0
-            };
+        bytes[offset] = self.incremental as u8 | 2 | if self.has_window_proofs { PATCH_WINDOW_PROOFS } else { 0 };
         offset += 1;
         let arch_tag = match self.arch {
             Arch::X86_64 => 1,
@@ -132,10 +126,7 @@ impl PatchBlobHeader {
         };
         bytes[offset] = self.has_dynsym as u8 | arch_tag << 1;
         offset += 1;
-        let symtab_idx = self
-            .symtab_idx
-            .and_then(|section| u16::try_from(section.get()).ok())
-            .unwrap_or(u16::MAX);
+        let symtab_idx = self.symtab_idx.and_then(|section| u16::try_from(section.get()).ok()).unwrap_or(u16::MAX);
         put!(symtab_idx);
         put!(self.symbol_size_count as u32);
         put!(self.symtab_slot_count as u32);

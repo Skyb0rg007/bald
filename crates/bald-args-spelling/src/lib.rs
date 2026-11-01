@@ -306,11 +306,7 @@ pub fn canonical_option(arg: &str, lld: bool) -> Option<String> {
             Some((name, _)) => (name, true),
             None => (rest, false),
         };
-        let fold = if attached {
-            attached_single(name)
-        } else {
-            to_single(name)
-        };
+        let fold = if attached { attached_single(name) } else { to_single(name) };
         return fold.then(|| format!("-{rest}"));
     }
     let rest = arg.strip_prefix('-')?;
@@ -417,11 +413,7 @@ pub struct JoinedValues<'a, 'arg, I> {
 
 impl<'a, 'arg, I: Iterator<Item = &'arg str>> JoinedValues<'a, 'arg, I> {
     pub fn new(rest: &'a mut I, lld: bool) -> Self {
-        Self {
-            rest,
-            value: None,
-            lld,
-        }
+        Self { rest, value: None, lld }
     }
 
     /// The `-L` directories in the arguments not yet read, which ld.lld
@@ -437,9 +429,9 @@ impl<'a, 'arg, I: Iterator<Item = &'arg str>> JoinedValues<'a, 'arg, I> {
         while let Some(arg) = argv.next().filter(|_| self.lld) {
             let dir = match arg {
                 "-L" | "--library-path" | "-library-path" => argv.next(),
-                _ => ["-L", "--library-path=", "-library-path="]
-                    .into_iter()
-                    .find_map(|prefix| arg.strip_prefix(prefix)),
+                _ => {
+                    ["-L", "--library-path=", "-library-path="].into_iter().find_map(|prefix| arg.strip_prefix(prefix))
+                }
             };
             dirs.extend(dir.map(std::path::PathBuf::from));
         }
@@ -494,9 +486,7 @@ pub fn lld_only_option(arg: &str) -> bool {
     };
     let name = long.split_once('=').map_or(long, |(name, _)| name);
     if let Some(name) = name.strip_prefix('-')
-        && ["lto-", "no-lto-", "thinlto-"]
-            .iter()
-            .any(|prefix| name.starts_with(prefix))
+        && ["lto-", "no-lto-", "thinlto-"].iter().any(|prefix| name.starts_with(prefix))
     {
         return true;
     }
@@ -546,10 +536,7 @@ pub fn names_ld_lld(program: &std::ffi::OsStr) -> bool {
 
 /// All aliases for the COFF and Darwin LLVM drivers expose LLD's version.
 pub fn names_lld_link_or_ld64(program: &std::ffi::OsStr) -> bool {
-    matches!(
-        program::flavor(Some(program)),
-        Some(program::Flavor::Coff | program::Flavor::Macho)
-    )
+    matches!(program::flavor(Some(program)), Some(program::Flavor::Coff | program::Flavor::Macho))
 }
 
 /// GNU-only exact long names remain valid when another port also knows them.
@@ -568,10 +555,7 @@ pub fn gnu_abbreviation(arg: &str) -> Result<Option<String>, String> {
 }
 
 /// Include the selected emulation's long-only options in GNU prefix matching.
-pub fn gnu_abbreviation_with<'a>(
-    arg: &str,
-    extras: &'a [&'a str],
-) -> Result<Option<String>, String> {
+pub fn gnu_abbreviation_with<'a>(arg: &str, extras: &'a [&'a str]) -> Result<Option<String>, String> {
     gnu_abbreviation_iter(arg, extras.iter().copied())
 }
 
@@ -583,9 +567,7 @@ pub fn gnu_abbreviation_iter<'a>(
     let Some(rest) = arg.strip_prefix("--").or_else(|| arg.strip_prefix('-')) else {
         return Ok(None);
     };
-    let (name, value) = rest
-        .split_once('=')
-        .map_or((rest, None), |(n, v)| (n, Some(v)));
+    let (name, value) = rest.split_once('=').map_or((rest, None), |(n, v)| (n, Some(v)));
     if name.is_empty()
         || name.len() < 2 && value.is_none()
         || (parsed_long_option(name) && !extras.clone().any(|option| option.starts_with(name)))
@@ -604,8 +586,7 @@ pub fn gnu_abbreviation_iter<'a>(
                 }
                 let start = usize::from(start);
                 let full = &GNU_OPTION_NAMES[start..start + usize::from(len)];
-                full.starts_with(name)
-                    .then_some((full, usize::from(identity)))
+                full.starts_with(name).then_some((full, usize::from(identity)))
             })
             .chain(extras.clone().enumerate().filter_map(|(index, full)| {
                 if second || !full.starts_with(name) {
@@ -615,8 +596,7 @@ pub fn gnu_abbreviation_iter<'a>(
                     .iter()
                     .find_map(|&(start, len, identity)| {
                         let start = usize::from(start);
-                        (&GNU_OPTION_NAMES[start..start + usize::from(len)] == full)
-                            .then_some(usize::from(identity))
+                        (&GNU_OPTION_NAMES[start..start + usize::from(len)] == full).then_some(usize::from(identity))
                     })
                     .unwrap_or(0x10000 + index);
                 Some((full, identity))
@@ -657,23 +637,10 @@ mod tests {
 
     #[test]
     fn lld_collects_every_library_path_ahead_of_the_parse() {
-        let argv = [
-            "-T",
-            "t.ld",
-            "-L",
-            "a",
-            "-Lb",
-            "--library-path=c",
-            "-library-path",
-            "d",
-        ];
+        let argv = ["-T", "t.ld", "-L", "a", "-Lb", "--library-path=c", "-library-path", "d"];
         let mut rest = argv.into_iter();
         let dirs = JoinedValues::new(&mut rest, true).lld_library_dirs();
         assert_eq!(dirs, ["a", "b", "c", "d"].map(PathBuf::from));
-        assert!(
-            JoinedValues::new(&mut rest, false)
-                .lld_library_dirs()
-                .is_empty()
-        );
+        assert!(JoinedValues::new(&mut rest, false).lld_library_dirs().is_empty());
     }
 }

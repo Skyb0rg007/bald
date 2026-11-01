@@ -69,25 +69,18 @@ impl<'a> Definitions<'a> {
                 *old = Definition::Alternatives(index);
             }
         });
-        Self {
-            names,
-            alternatives: alternatives.into_inner().unwrap(),
-        }
+        Self { names, alternatives: alternatives.into_inner().unwrap() }
     }
 
     fn candidates<'s>(&'s self, definition: &'s Definition) -> &'s [Definition] {
         match definition {
             Definition::Alternatives(index) => &self.alternatives[*index],
-            Definition::Section(..) | Definition::Absolute(_) | Definition::Common => {
-                std::slice::from_ref(definition)
-            }
+            Definition::Section(..) | Definition::Absolute(_) | Definition::Common => std::slice::from_ref(definition),
         }
     }
 
     fn section(&self, definition: &Definition) -> Option<InputSectionRef> {
-        self.candidates(definition)
-            .iter()
-            .find_map(|definition| definition.section())
+        self.candidates(definition).iter().find_map(|definition| definition.section())
     }
 
     pub fn into_icf<T: Copy + Send + Sync>(
@@ -95,10 +88,7 @@ impl<'a> Definitions<'a> {
         kept: &[Vec<bool>],
         map: impl Fn(Definition) -> T + Sync,
     ) -> bald_pe_names::names::NameMap<'a, T> {
-        let Self {
-            names,
-            alternatives,
-        } = self;
+        let Self { names, alternatives } = self;
         names.filter_map(|definition| {
             let candidates = match &definition {
                 Definition::Alternatives(index) => alternatives[*index].as_slice(),
@@ -120,17 +110,10 @@ impl<'a> Definitions<'a> {
             .iter()
             .copied()
             .find(|definition| match definition {
-                Definition::Section(input, _) => {
-                    kept[input.object().index()][input.section().index()]
-                }
+                Definition::Section(input, _) => kept[input.object().index()][input.section().index()],
                 Definition::Absolute(_) | Definition::Common | Definition::Alternatives(_) => false,
             })
-            .or_else(|| {
-                candidates
-                    .iter()
-                    .copied()
-                    .find(|definition| matches!(definition, Definition::Absolute(_)))
-            })
+            .or_else(|| candidates.iter().copied().find(|definition| matches!(definition, Definition::Absolute(_))))
     }
 }
 
@@ -178,17 +161,12 @@ pub fn retain_reachable_reusing<'a>(
                     let name = object.symbol_name(symbol);
                     if symbol.section_number > 0 {
                         let si = symbol.section_number as usize - 1;
-                        if *kept[oi]
-                            .get(si)
-                            .context("COFF definition names a missing input section")?
+                        if *kept[oi].get(si).context("COFF definition names a missing input section")?
                             && !roles[oi][si].is_some_and(|role| role.replaces_name(name))
                         {
                             definitions.push((
                                 name,
-                                Definition::Section(
-                                    InputSectionRef::from_indices_unchecked(oi, si),
-                                    symbol.value,
-                                ),
+                                Definition::Section(InputSectionRef::from_indices_unchecked(oi, si), symbol.value),
                             ));
                         }
                     } else if symbol.section_number < 0 || symbol.value != 0 {
@@ -233,10 +211,7 @@ pub fn retain_reachable_reusing<'a>(
             if kept[alias.object].get(si) == Some(&true) {
                 local_weak.push((
                     alias.name,
-                    Definition::Section(
-                        InputSectionRef::from_indices_unchecked(alias.object, si),
-                        fallback.value,
-                    ),
+                    Definition::Section(InputSectionRef::from_indices_unchecked(alias.object, si), fallback.value),
                 ));
             }
         }
@@ -247,26 +222,16 @@ pub fn retain_reachable_reusing<'a>(
     }
     drop(definition_groups);
     let alternate: FxHashMap<_, _> = bald_coff::alternate_names(objects)?.into_iter().collect();
-    let imports: FxHashSet<_> = options
-        .imports
-        .iter()
-        .map(|import| import.name.as_bytes())
-        .collect();
-    let bindings = Bindings {
-        definitions,
-        weak,
-        alternate,
-        imports,
-    };
+    let imports: FxHashSet<_> = options.imports.iter().map(|import| import.name.as_bytes()).collect();
+    let bindings = Bindings { definitions, weak, alternate, imports };
 
     phase("pe-gc-bindings");
     // Build direct, deduplicated edges while memoizing each external lookup.
     // Temporary per-symbol targets are dropped by each worker after its graph
     // is complete; the walk then reads only object-qualified section IDs.
     let total_symbols: usize = objects.iter().map(|object| object.symbols.len()).sum();
-    let graphs: Option<Vec<RelocationGraph>> = (reuse.is_some()
-        || (total_symbols >= 16384 && rayon::current_num_threads() > 1))
-        .then(|| {
+    let graphs: Option<Vec<RelocationGraph>> =
+        (reuse.is_some() || (total_symbols >= 16384 && rayon::current_num_threads() > 1)).then(|| {
             objects
                 .par_iter()
                 .enumerate()
@@ -275,15 +240,9 @@ pub fn retain_reachable_reusing<'a>(
         });
 
     phase("pe-gc-targets");
-    let mut live: Vec<Vec<bool>> = kept
-        .iter()
-        .map(|sections| vec![false; sections.len()])
-        .collect();
+    let mut live: Vec<Vec<bool>> = kept.iter().map(|sections| vec![false; sections.len()]).collect();
     // Intrusive child lists avoid one heap allocation per input section.
-    let mut first: Vec<Vec<u32>> = kept
-        .iter()
-        .map(|sections| vec![u32::MAX; sections.len()])
-        .collect();
+    let mut first: Vec<Vec<u32>> = kept.iter().map(|sections| vec![u32::MAX; sections.len()]).collect();
     let mut next = first.clone();
     let mut work = Vec::new();
     for (oi, object_roles) in roles.iter().enumerate() {
@@ -296,71 +255,36 @@ pub fn retain_reachable_reusing<'a>(
                 first[oi][parent.index()] = si as u32;
             }
             if options.script_sections.is_some_and(|script| {
-                script
-                    .commands()
-                    .iter()
-                    .flat_map(bald_script_sections::Command::input_specs)
-                    .any(|spec| {
-                        spec.keep
-                            && spec.matches(
-                                objects[oi].name.as_str().into(),
-                                objects[oi].section_name_at(si),
-                                0,
-                            )
-                    })
+                script.commands().iter().flat_map(bald_script_sections::Command::input_specs).any(|spec| {
+                    spec.keep && spec.matches(objects[oi].name.as_str().into(), objects[oi].section_name_at(si), 0)
+                })
             }) || (role.is_none()
                 && (!options.gnu_ld
                     || crate::gnu::keep(
                         objects[oi].section_name_at(si),
-                        options
-                            .script_sections
-                            .is_some_and(|s| s.insert().is_none() && !s.default_precedes),
+                        options.script_sections.is_some_and(|s| s.insert().is_none() && !s.default_precedes),
                     )))
             {
-                enqueue(
-                    InputSectionRef::from_indices_unchecked(oi, si),
-                    &mut live,
-                    &mut work,
-                );
+                enqueue(InputSectionRef::from_indices_unchecked(oi, si), &mut live, &mut work);
             }
         }
     }
     // The i386 spellings carry one more underscore.
     let fixed: [&[u8]; 3] = [
         options.entry.as_bytes(),
-        if options.i386 {
-            b"__tls_used"
-        } else {
-            b"_tls_used"
-        },
-        if options.i386 {
-            b"__load_config_used"
-        } else {
-            b"_load_config_used"
-        },
+        if options.i386 { b"__tls_used" } else { b"_tls_used" },
+        if options.i386 { b"__load_config_used" } else { b"_load_config_used" },
     ];
     let personalities: &[&[u8]] = if options.retain_mingw_personalities {
         if options.i386 {
-            &[
-                b"___gxx_personality_v0",
-                b"___gcc_personality_v0",
-                b"_rust_eh_personality",
-            ]
+            &[b"___gxx_personality_v0", b"___gcc_personality_v0", b"_rust_eh_personality"]
         } else {
-            &[
-                b"__gxx_personality_v0",
-                b"__gcc_personality_v0",
-                b"rust_eh_personality",
-            ]
+            &[b"__gxx_personality_v0", b"__gcc_personality_v0", b"rust_eh_personality"]
         }
     } else {
         &[]
     };
-    for name in fixed
-        .into_iter()
-        .chain(collect_forced_symbols(objects)?)
-        .chain(personalities.iter().copied())
-    {
+    for name in fixed.into_iter().chain(collect_forced_symbols(objects)?).chain(personalities.iter().copied()) {
         if let Some(target) = bindings.resolve(name) {
             enqueue(target, &mut live, &mut work);
         }
@@ -386,19 +310,14 @@ pub fn retain_reachable_reusing<'a>(
             }
         }
     } else if options.export_all {
-        for target in bindings
-            .definitions
-            .names
-            .values()
-            .filter_map(|definition| bindings.definitions.section(definition))
+        for target in
+            bindings.definitions.names.values().filter_map(|definition| bindings.definitions.section(definition))
         {
             enqueue(target, &mut live, &mut work);
         }
     }
     if options.gnu_ld {
-        for target in
-            bald_pe_gnu_reach::start_stop::roots(objects, options.script_sections, options.i386)
-        {
+        for target in bald_pe_gnu_reach::start_stop::roots(objects, options.script_sections, options.i386) {
             enqueue(target, &mut live, &mut work);
         }
     }
@@ -406,20 +325,14 @@ pub fn retain_reachable_reusing<'a>(
     if let Some(session) = reuse {
         let graphs = graphs.as_ref().expect("retained reachability has graphs");
         let (ids, starts) = bald_incremental_graph::section_identities(
-            objects
-                .iter()
-                .map(|object| (object.name.as_bytes(), object.sections.len())),
+            objects.iter().map(|object| (object.name.as_bytes(), object.sections.len())),
         );
         let index = |s: InputSectionRef| starts[s.object().index()] + s.section().index();
         let mut edges = vec![Vec::new(); ids.len()];
         for (o, graph) in graphs.iter().enumerate() {
             for s in 0..objects[o].sections.len() {
-                edges[starts[o] + s].extend(
-                    graph.targets[graph.offsets[s]..graph.offsets[s + 1]]
-                        .iter()
-                        .copied()
-                        .map(index),
-                );
+                edges[starts[o] + s]
+                    .extend(graph.targets[graph.offsets[s]..graph.offsets[s + 1]].iter().copied().map(index));
                 let mut child = first[o][s];
                 while child != u32::MAX {
                     edges[starts[o] + s].push(starts[o] + child as usize);
@@ -428,8 +341,7 @@ pub fn retain_reachable_reusing<'a>(
             }
         }
         let roots: Vec<_> = live.iter().flatten().copied().collect();
-        let result =
-            bald_incremental_graph::solve(Some(session), "pe-gc-nodes", &ids, &edges, &roots);
+        let result = bald_incremental_graph::solve(Some(session), "pe-gc-nodes", &ids, &edges, &roots);
         for (o, row) in live.iter_mut().enumerate() {
             for (s, marked) in row.iter_mut().enumerate() {
                 *marked = result.live[starts[o] + s];
@@ -444,19 +356,15 @@ pub fn retain_reachable_reusing<'a>(
         }
     } else if let Some(graphs) = graphs {
         use std::sync::atomic::{AtomicBool, Ordering};
-        let marked: Vec<Vec<_>> = live
-            .iter()
-            .map(|row| row.iter().map(|&value| AtomicBool::new(value)).collect())
-            .collect();
+        let marked: Vec<Vec<_>> =
+            live.iter().map(|row| row.iter().map(|&value| AtomicBool::new(value)).collect()).collect();
         // Marking only computes a set: placement and diagnostics still consume
         // the original ordered inputs. Workers own their next-frontier buffers.
         while !work.is_empty() {
             let visit = |batch: &[InputSectionRef]| -> Result<Vec<InputSectionRef>> {
                 let mut discovered = Vec::new();
                 let mut enqueue = |target: InputSectionRef| {
-                    if !marked[target.object().index()][target.section().index()]
-                        .swap(true, Ordering::Relaxed)
-                    {
+                    if !marked[target.object().index()][target.section().index()].swap(true, Ordering::Relaxed) {
                         discovered.push(target);
                     }
                 };
@@ -504,16 +412,11 @@ pub fn retain_reachable_reusing<'a>(
                     .symbols
                     .get(relocation.symbol.index())
                     .context("COFF relocation symbol is outside the symbol table")?;
-                let target = if symbol.storage_class == IMAGE_SYM_CLASS_EXTERNAL
-                    || symbol.section_number <= 0
-                {
+                let target = if symbol.storage_class == IMAGE_SYM_CLASS_EXTERNAL || symbol.section_number <= 0 {
                     bindings.resolve(objects[oi].symbol_name(symbol))
                 } else {
                     let target = symbol.section_number as usize - 1;
-                    if *kept[oi]
-                        .get(target)
-                        .context("COFF relocation target names a missing input section")?
-                    {
+                    if *kept[oi].get(target).context("COFF relocation target names a missing input section")? {
                         Some(InputSectionRef::from_indices_unchecked(oi, target))
                     } else {
                         replacement(&roles[oi][target], &bindings)
@@ -525,11 +428,7 @@ pub fn retain_reachable_reusing<'a>(
             }
             let mut child = first[oi][si];
             while child != u32::MAX {
-                enqueue(
-                    InputSectionRef::from_indices_unchecked(oi, child as usize),
-                    &mut live,
-                    &mut work,
-                );
+                enqueue(InputSectionRef::from_indices_unchecked(oi, child as usize), &mut live, &mut work);
                 child = next[oi][child as usize];
             }
         }
@@ -538,9 +437,7 @@ pub fn retain_reachable_reusing<'a>(
         for (si, (kept, live)) in kept.iter_mut().zip(live).enumerate() {
             let exempt = options.gnu_ld && !live && {
                 let name = objects[oi].section_name_at(si);
-                [b".idata".as_slice(), b".pdata", b".xdata", b".rsrc"]
-                    .iter()
-                    .any(|prefix| name.starts_with(prefix))
+                [b".idata".as_slice(), b".pdata", b".xdata", b".rsrc"].iter().any(|prefix| name.starts_with(prefix))
             };
             *kept &= live || exempt;
         }
@@ -553,11 +450,7 @@ pub fn retain_reachable_reusing<'a>(
 
 #[cold]
 fn replacement(role: &Option<Comdat<'_>>, bindings: &Bindings<'_, '_>) -> Option<InputSectionRef> {
-    if let Some(Comdat::Leader { key, .. }) = role {
-        bindings.resolve(key)
-    } else {
-        None
-    }
+    if let Some(Comdat::Leader { key, .. }) = role { bindings.resolve(key) } else { None }
 }
 
 struct RelocationGraph {
@@ -595,9 +488,7 @@ fn relocation_graph(
                 }
                 continue;
             };
-            let target = if symbol.storage_class == IMAGE_SYM_CLASS_EXTERNAL
-                || symbol.section_number <= 0
-            {
+            let target = if symbol.storage_class == IMAGE_SYM_CLASS_EXTERNAL || symbol.section_number <= 0 {
                 *targets[index].get_or_insert_with(|| bindings.resolve(object.symbol_name(symbol)))
             } else {
                 let target = symbol.section_number as usize - 1;
@@ -628,12 +519,7 @@ fn relocation_graph(
 
 // Like ELF's small per-section filter, collisions only retain extra edges.
 // Exact target comparisons prevent distinct object/section pairs being lost.
-fn push_edge(
-    edges: &mut Vec<InputSectionRef>,
-    seen: &mut [usize; 256],
-    start: usize,
-    target: InputSectionRef,
-) {
+fn push_edge(edges: &mut Vec<InputSectionRef>, seen: &mut [usize; 256], start: usize, target: InputSectionRef) {
     let slot = (target.object().index().wrapping_mul(31) ^ target.section().index()) & 255;
     let previous = seen[slot];
     if previous >= start && edges.get(previous) == Some(&target) {
@@ -673,10 +559,7 @@ impl Bindings<'_, '_> {
                 hops += 1;
                 continue;
             }
-            if self
-                .imports
-                .contains(name.strip_prefix(b"__imp_").unwrap_or(name))
-            {
+            if self.imports.contains(name.strip_prefix(b"__imp_").unwrap_or(name)) {
                 return None;
             }
             let Some(&next) = self.alternate.get(name) else {
@@ -722,14 +605,9 @@ mod tests {
             vec![(1, 4), (-1, 7)],
             vec![(-2, 5), (-1, 7)],
         ] {
-            let bytes: Vec<_> = cases
-                .iter()
-                .map(|&(section, value)| object(section, value))
-                .collect();
-            let objects: Vec<_> = bytes
-                .iter()
-                .map(|bytes| CoffObject::parse("definition.obj", bytes).unwrap())
-                .collect();
+            let bytes: Vec<_> = cases.iter().map(|&(section, value)| object(section, value)).collect();
+            let objects: Vec<_> =
+                bytes.iter().map(|bytes| CoffObject::parse("definition.obj", bytes).unwrap()).collect();
             let roles = vec![vec![None]; objects.len()];
             let mut kept = vec![vec![true]; objects.len()];
             let options = GcOptions {
@@ -745,16 +623,12 @@ mod tests {
                 filter: Default::default(),
                 imports: &[],
             };
-            let definitions =
-                retain_reachable(&objects, &roles, &mut kept, options, &mut |_| {}).unwrap();
+            let definitions = retain_reachable(&objects, &roles, &mut kept, options, &mut |_| {}).unwrap();
             let expected_gc = cases
                 .iter()
                 .position(|&(section, _)| section == 1)
                 .map(|object| InputSectionRef::from_indices_unchecked(object, 0));
-            assert_eq!(
-                definitions.section(definitions.names.get(b"target").unwrap()),
-                expected_gc
-            );
+            assert_eq!(definitions.section(definitions.names.get(b"target").unwrap()), expected_gc);
             assert!(kept.iter().all(|sections| sections[0]));
             for drop_first in [false, true] {
                 kept[0][0] = !drop_first;
@@ -762,10 +636,9 @@ mod tests {
                     .iter()
                     .enumerate()
                     .find_map(|(object, &(section, value))| match section {
-                        1 if kept[object][0] => Some(Definition::Section(
-                            InputSectionRef::from_indices_unchecked(object, 0),
-                            value,
-                        )),
+                        1 if kept[object][0] => {
+                            Some(Definition::Section(InputSectionRef::from_indices_unchecked(object, 0), value))
+                        }
                         _ => None,
                     })
                     .or_else(|| {
@@ -782,9 +655,7 @@ mod tests {
     fn edge_filter_preserves_distinct_targets_and_section_boundaries() {
         let mut edges = Vec::new();
         let mut seen = [usize::MAX; 256];
-        let inputs: Vec<_> = (0..1000)
-            .map(|i| InputSectionRef::from_indices_unchecked(i % 3, i * 256))
-            .collect();
+        let inputs: Vec<_> = (0..1000).map(|i| InputSectionRef::from_indices_unchecked(i % 3, i * 256)).collect();
         for _ in 0..2 {
             let start = edges.len();
             for &target in inputs.iter().chain(inputs.iter().rev()) {
@@ -794,10 +665,7 @@ mod tests {
                 assert_eq!(edges.len(), len);
             }
             assert_eq!(
-                edges[start..]
-                    .iter()
-                    .copied()
-                    .collect::<std::collections::BTreeSet<_>>(),
+                edges[start..].iter().copied().collect::<std::collections::BTreeSet<_>>(),
                 inputs.iter().copied().collect()
             );
         }
@@ -850,15 +718,10 @@ mod tests {
                 (b"target".as_slice(), Definition::Section(target, 0)),
                 (b"other".as_slice(), Definition::Section(other, 0)),
             ]]),
-            weak: [(b"alias".as_slice(), b"target".as_slice())]
+            weak: [(b"alias".as_slice(), b"target".as_slice())].into_iter().collect(),
+            alternate: [(b"alias".as_slice(), b"other".as_slice()), (b"import".as_slice(), b"target".as_slice())]
                 .into_iter()
                 .collect(),
-            alternate: [
-                (b"alias".as_slice(), b"other".as_slice()),
-                (b"import".as_slice(), b"target".as_slice()),
-            ]
-            .into_iter()
-            .collect(),
             imports: [b"import".as_slice()].into_iter().collect(),
         };
         assert_eq!(bindings.resolve(b"alias"), Some(target));

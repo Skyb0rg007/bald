@@ -1,7 +1,7 @@
 //! Lower parsed ELF state into backend arguments.
 use bald_args_elf::{
-    Bsymbolic, DiagnosticsArgs, DynamicArgs, ElfArgs, LayoutArgs, LinkingArgs, Magic,
-    OptimizationArgs, OutputKind, ScriptArgs,
+    Bsymbolic, DiagnosticsArgs, DynamicArgs, ElfArgs, LayoutArgs, LinkingArgs, Magic, OptimizationArgs, OutputKind,
+    ScriptArgs,
 };
 use bald_args_state::{
     DiagnosticsState, ElfDynamicState, ElfLayoutState, ElfLinkState, OptimizationState, ScriptState,
@@ -25,14 +25,7 @@ pub fn build_elf_args(
     standard_library_dirs: bool,
     late_static: bool,
 ) -> ElfArgs {
-    let ElfBuildStates {
-        layout,
-        link,
-        dynamic,
-        diagnostics,
-        script,
-        optimization,
-    } = states;
+    let ElfBuildStates { layout, link, dynamic, diagnostics, script, optimization } = states;
     let ElfLayoutState {
         xosegment,
         gc_sections,
@@ -220,8 +213,7 @@ pub fn build_elf_args(
     control.linker_version = linker_version && !explicit_script;
     control.nmagic_relro = z.relro && magic == Magic::NMagic;
     // --section-order and -N/-n lack a safe page boundary for RELRO.
-    let relro =
-        z.relro && (control.section_order.is_empty() || z.relro_explicit) && magic == Magic::Normal;
+    let relro = z.relro && (control.section_order.is_empty() || z.relro_explicit) && magic == Magic::Normal;
     ElfArgs {
         output_kind,
         layout: LayoutArgs {
@@ -229,11 +221,7 @@ pub fn build_elf_args(
             gc_sections,
             dynamic_linker,
             dynamic_linker_given,
-            execstack: if z.flags.execstack_if_needed && z.execstack != Some(true) {
-                None
-            } else {
-                z.execstack
-            },
+            execstack: if z.flags.execstack_if_needed && z.execstack != Some(true) { None } else { z.execstack },
             no_section_headers: z.no_section_headers,
             section_order,
             compress_rules,
@@ -321,10 +309,7 @@ pub fn build_elf_args(
             version_exports_section,
             dynamic_list,
             dynamic_data: dynamic_data
-                || (matches!(
-                    bsymbolic,
-                    Bsymbolic::Functions | Bsymbolic::NonWeakFunctions
-                ) && !dynamic_list_explicit),
+                || (matches!(bsymbolic, Bsymbolic::Functions | Bsymbolic::NonWeakFunctions) && !dynamic_list_explicit),
             dynamic_list_symbolic,
             no_undefined_version,
             aux_hash,

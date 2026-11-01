@@ -23,21 +23,15 @@ pub(crate) fn assignments(sections: &Sections) -> impl Iterator<Item = &Assign> 
             Command::Output(output) => (None, &output.body),
             Command::Discard(_) | Command::Assert(..) => (None, &[]),
         };
-        top.into_iter()
-            .chain(body.iter().filter_map(|command| match command {
-                SecCommand::Assign(assign) => Some(assign),
-                SecCommand::Input(_) | SecCommand::Data(_) | SecCommand::Fill(_) => None,
-            }))
+        top.into_iter().chain(body.iter().filter_map(|command| match command {
+            SecCommand::Assign(assign) => Some(assign),
+            SecCommand::Input(_) | SecCommand::Data(_) | SecCommand::Fill(_) => None,
+        }))
     })
 }
 
 fn fact(assign: &Assign, position: usize, phase: ProvidePhase) -> PositionalProvide {
-    PositionalProvide {
-        name: assign.name.as_bytes().to_vec(),
-        position,
-        assignment: AssignId::from_u32(0),
-        phase,
-    }
+    PositionalProvide { name: assign.name.as_bytes().to_vec(), position, assignment: AssignId::from_u32(0), phase }
 }
 
 fn position(source: &ImplicitScript, assignment: AssignId) -> usize {
@@ -45,10 +39,7 @@ fn position(source: &ImplicitScript, assignment: AssignId) -> usize {
         .provide_positions
         .binary_search_by_key(&assignment, |(id, _)| *id)
         .map_or(0, |index| source.provide_positions[index].1);
-    source
-        .group_end
-        .unwrap_or(0)
-        .max(source.load_position + offset)
+    source.group_end.unwrap_or(0).max(source.load_position + offset)
 }
 
 fn opening(
@@ -61,29 +52,15 @@ fn opening(
     for name in names.filter(|name| bound(name)) {
         if !seen.contains(&name) {
             seen.push(name.clone());
-            records.push(PositionalDefault {
-                name,
-                command,
-                phase,
-            });
+            records.push(PositionalDefault { name, command, phase });
         }
     }
 }
 
 impl Capture {
-    pub fn layout(
-        &mut self,
-        previous: Option<&Sections>,
-        synthetic: bool,
-        layout: &Sections,
-        source: &ImplicitScript,
-    ) {
+    pub fn layout(&mut self, previous: Option<&Sections>, synthetic: bool, layout: &Sections, source: &ImplicitScript) {
         let position = source.load_position;
-        let command = if synthetic {
-            0
-        } else {
-            previous.map_or(0, |s| s.commands().len())
-        };
+        let command = if synthetic { 0 } else { previous.map_or(0, |s| s.commands().len()) };
         opening(
             layout
                 .refs(|expr, found| {
@@ -93,37 +70,22 @@ impl Capture {
                 })
                 .into_iter()
                 .map(<[u8]>::to_vec)
-                .chain(
-                    assignments(layout)
-                        .filter(|a| a.provide)
-                        .map(|a| a.name.as_bytes().to_vec()),
-                ),
+                .chain(assignments(layout).filter(|a| a.provide).map(|a| a.name.as_bytes().to_vec())),
             command,
             ProvidePhase::AfterDefault,
             &mut self.defaults,
         );
         let mut base = None;
         for (ordinal, assign) in assignments(layout).enumerate().filter(|(_, a)| a.provide) {
-            let first = *base.get_or_insert_with(|| {
-                if synthetic {
-                    0
-                } else {
-                    previous.map_or(0, |s| assignments(s).count())
-                }
-            });
-            self.layouts.push((
-                first + ordinal,
-                fact(assign, position, ProvidePhase::AfterDefault),
-            ));
+            let first =
+                *base.get_or_insert_with(|| if synthetic { 0 } else { previous.map_or(0, |s| assignments(s).count()) });
+            self.layouts.push((first + ordinal, fact(assign, position, ProvidePhase::AfterDefault)));
         }
     }
 
     pub fn pending(&mut self, first: usize, source: &ImplicitScript) {
         let pending = &source.assignments;
-        if pending
-            .iter()
-            .all(|assign| !assign.provide && matches!(assign.expr, Expr::Num(_) | Expr::Dot))
-        {
+        if pending.iter().all(|assign| !assign.provide && matches!(assign.expr, Expr::Num(_) | Expr::Dot)) {
             return;
         }
         let mut refs = Vec::new();
@@ -133,25 +95,16 @@ impl Capture {
             }
         }
         opening(
-            refs.into_iter().map(<[u8]>::to_vec).chain(
-                pending
-                    .iter()
-                    .filter(|a| a.provide)
-                    .map(|a| a.name.as_bytes().to_vec()),
-            ),
+            refs.into_iter()
+                .map(<[u8]>::to_vec)
+                .chain(pending.iter().filter(|a| a.provide).map(|a| a.name.as_bytes().to_vec())),
             first,
             source.opening_phase,
             &mut self.pending_defaults,
         );
-        self.pending
-            .extend(pending.iter().enumerate().filter(|(_, a)| a.provide).map(
-                |(ordinal, assign)| {
-                    (
-                        first + ordinal,
-                        fact(assign, position(source, assign.id), source.opening_phase),
-                    )
-                },
-            ));
+        self.pending.extend(pending.iter().enumerate().filter(|(_, a)| a.provide).map(|(ordinal, assign)| {
+            (first + ordinal, fact(assign, position(source, assign.id), source.opening_phase))
+        }));
     }
 
     pub fn before_append(&mut self, sections: Option<&Sections>) {
@@ -161,11 +114,7 @@ impl Capture {
         }
     }
 
-    pub fn finish(
-        self,
-        sections: Option<&Sections>,
-        slot: &mut Option<Box<CliScriptOrder>>,
-    ) -> Result<()> {
+    pub fn finish(self, sections: Option<&Sections>, slot: &mut Option<Box<CliScriptOrder>>) -> Result<()> {
         if self.layouts.is_empty()
             && self.pending.is_empty()
             && self.defaults.is_empty()
@@ -176,41 +125,30 @@ impl Capture {
         let mut records: Vec<_> = self
             .layouts
             .into_iter()
-            .chain(
-                self.pending
-                    .into_iter()
-                    .map(|(ordinal, fact)| (self.pending_base + ordinal, fact)),
-            )
+            .chain(self.pending.into_iter().map(|(ordinal, fact)| (self.pending_base + ordinal, fact)))
             .collect();
         records.sort_unstable_by_key(|(ordinal, _)| *ordinal);
         let mut records = records.into_iter().peekable();
-        let sections =
-            sections.ok_or_else(|| anyhow::anyhow!("positional providers have no script"))?;
+        let sections = sections.ok_or_else(|| anyhow::anyhow!("positional providers have no script"))?;
         let order = slot.get_or_insert_default();
-        order.gnu_defaults.extend(self.defaults.into_iter().chain(
-            self.pending_defaults.into_iter().map(|mut default| {
+        order.gnu_defaults.extend(self.defaults.into_iter().chain(self.pending_defaults.into_iter().map(
+            |mut default| {
                 default.command += self.pending_command_base;
                 default
-            }),
-        ));
+            },
+        )));
         order.gnu_defaults.sort_by_key(|default| default.command);
         let output = &mut order.gnu_provides;
         for assign in assignments(sections) {
             // CLI assignments can be inserted before a captured provider.
             // They preserve provider order but shift its final ordinal.
-            if records
-                .peek()
-                .is_some_and(|(_, fact)| assign.provide && assign.name.as_bytes() == fact.name)
-            {
+            if records.peek().is_some_and(|(_, fact)| assign.provide && assign.name.as_bytes() == fact.name) {
                 let (_, mut record) = records.next().unwrap();
                 record.assignment = assign.id;
                 output.push(record);
             }
         }
-        ensure!(
-            records.next().is_none(),
-            "positional provider missing from final script"
-        );
+        ensure!(records.next().is_none(), "positional provider missing from final script");
         Ok(())
     }
 }

@@ -60,21 +60,10 @@ fn fixture(version: u16, wide: bool, endian: Endian) -> (Vec<u8>, Vec<u8>, usize
 }
 
 fn decoded(info: &[u8], abbrev: &[u8], endian: Endian) -> Option<BTreeMap<Vec<u8>, u8>> {
-    let sections = DebugSections {
-        endian,
-        info,
-        abbrev,
-        ..DebugSections::default()
-    };
+    let sections = DebugSections { endian, info, abbrev, ..DebugSections::default() };
     let missing = units(info, false, endian).unwrap();
-    let strings = Strings {
-        strings: &[],
-        offsets: &[],
-        line_strings: &[],
-        lines: &[],
-    };
-    let Discovery::Complete(contributions) = discover(&sections, &strings, &missing).unwrap()
-    else {
+    let strings = Strings { strings: &[], offsets: &[], line_strings: &[], lines: &[] };
+    let Discovery::Complete(contributions) = discover(&sections, &strings, &missing).unwrap() else {
         return None;
     };
     let mut names = BTreeMap::new();
@@ -83,10 +72,7 @@ fn decoded(info: &[u8], abbrev: &[u8], endian: Endian) -> Option<BTreeMap<Vec<u8
             (&contribution.names[..], Some(contribution.unit_offset)),
             (&contribution.types[..], Some(contribution.unit_offset)),
         ];
-        let encoded = EncodedUnits {
-            units: &chunks,
-            endian,
-        };
+        let encoded = EncodedUnits { units: &chunks, endian };
         for index in 0..encoded.count() {
             encoded
                 .read(index, |entry| {
@@ -125,11 +111,7 @@ fn unresolved_and_cyclic_origins_decline_the_whole_supplement() {
     let endian = Endian::Little;
     for target in [u32::MAX, 0] {
         let (mut info, abbrev, reference) = fixture(4, false, endian);
-        let target = if target == 0 {
-            (reference - 1) as u32
-        } else {
-            target
-        };
+        let target = if target == 0 { (reference - 1) as u32 } else { target };
         info[reference..reference + 4].copy_from_slice(&target.to_le_bytes());
         assert!(decoded(&info, &abbrev, endian).is_none());
     }
@@ -153,17 +135,11 @@ fn other_languages_imports_and_split_units_remain_uncovered() {
 #[test]
 fn deep_function_lexical_blocks_do_not_enter_the_global_name_index() {
     let (mut info, mut abbrev, _) = fixture(4, false, Endian::Little);
-    let function = abbrev
-        .windows(3)
-        .position(|bytes| bytes == [4, 0x2e, 0])
-        .unwrap();
+    let function = abbrev.windows(3).position(|bytes| bytes == [4, 0x2e, 0]).unwrap();
     abbrev[function + 2] = 1;
     abbrev.pop();
     abbrev.extend([7, 0x0b, 1, 0, 0, 0]); // Lexical block, then abbrev terminator.
-    let at = info
-        .windows(8)
-        .position(|bytes| bytes == b"\x06STATIC\0")
-        .unwrap();
+    let at = info.windows(8).position(|bytes| bytes == b"\x06STATIC\0").unwrap();
     let mut nested = vec![7; 256];
     nested.extend_from_slice(b"\x06local\0\0");
     nested.extend(std::iter::repeat_n(0, 257)); // Blocks and function.
@@ -173,11 +149,7 @@ fn deep_function_lexical_blocks_do_not_enter_the_global_name_index() {
     let names = decoded(&info, &abbrev, Endian::Little).unwrap();
     assert!(names.contains_key(b"fixture::probe".as_slice()));
     assert!(names.contains_key(b"fixture::STATIC".as_slice()));
-    assert!(
-        !names
-            .keys()
-            .any(|name| name.windows(5).any(|part| part == b"local"))
-    );
+    assert!(!names.keys().any(|name| name.windows(5).any(|part| part == b"local")));
 }
 
 #[test]
@@ -186,50 +158,29 @@ fn worker_counts_preserve_cu_order_scopes_origins_and_decline_order() {
     let mut abbrev = Vec::new();
     for number in 0..16 {
         let (mut unit, declarations, _) = fixture(4, false, Endian::Little);
-        let at = unit
-            .windows(7)
-            .position(|bytes| bytes == b"fixture")
-            .unwrap();
+        let at = unit.windows(7).position(|bytes| bytes == b"fixture").unwrap();
         unit[at..at + 7].copy_from_slice(format!("mod_{number:03}").as_bytes());
         info.extend(unit);
         abbrev = declarations;
     }
     let missing = units(&info, false, Endian::Little).unwrap();
-    let strings = Strings {
-        strings: &[],
-        offsets: &[],
-        line_strings: &[],
-        lines: &[],
-    };
+    let strings = Strings { strings: &[], offsets: &[], line_strings: &[], lines: &[] };
     let mut expected = None;
     for workers in [1, 2, 4] {
-        let pool = rayon::ThreadPoolBuilder::new()
-            .num_threads(workers)
-            .build()
-            .unwrap();
-        let sections = DebugSections {
-            info: &info,
-            abbrev: &abbrev,
-            ..DebugSections::default()
-        };
-        let Discovery::Complete(contributions) = pool
-            .install(|| discover(&sections, &strings, &missing))
-            .unwrap()
+        let pool = rayon::ThreadPoolBuilder::new().num_threads(workers).build().unwrap();
+        let sections = DebugSections { info: &info, abbrev: &abbrev, ..DebugSections::default() };
+        let Discovery::Complete(contributions) = pool.install(|| discover(&sections, &strings, &missing)).unwrap()
         else {
             panic!("supported multi-CU fixture declined")
         };
-        let encoded: Vec<_> = contributions
-            .into_iter()
-            .map(|unit| (unit.unit_offset, unit.names, unit.types))
-            .collect();
+        let encoded: Vec<_> =
+            contributions.into_iter().map(|unit| (unit.unit_offset, unit.names, unit.types)).collect();
         if let Some(expected) = &expected {
             assert_eq!(expected, &encoded)
         } else {
             expected = Some(encoded)
         }
-        let names = pool
-            .install(|| decoded(&info, &abbrev, Endian::Little))
-            .unwrap();
+        let names = pool.install(|| decoded(&info, &abbrev, Endian::Little)).unwrap();
         for number in 0..16 {
             assert!(names.contains_key(format!("mod_{number:03}::Widget").as_bytes()));
             assert!(names.contains_key(format!("mod_{number:03}::probe").as_bytes()));
@@ -239,21 +190,11 @@ fn worker_counts_preserve_cu_order_scopes_origins_and_decline_order() {
             let offset = missing[index].offset as usize;
             unsupported[offset + 12..offset + 14].copy_from_slice(&4u16.to_le_bytes());
         }
-        let sections = DebugSections {
-            info: &unsupported,
-            abbrev: &abbrev,
-            ..DebugSections::default()
-        };
-        let Discovery::Unsupported(reason) = pool
-            .install(|| discover(&sections, &strings, &missing))
-            .unwrap()
-        else {
+        let sections = DebugSections { info: &unsupported, abbrev: &abbrev, ..DebugSections::default() };
+        let Discovery::Unsupported(reason) = pool.install(|| discover(&sections, &strings, &missing)).unwrap() else {
             panic!("unsupported language accepted")
         };
-        assert!(
-            reason.starts_with(&format!("CU {:#x}:", missing[3].offset)),
-            "{reason}"
-        );
+        assert!(reason.starts_with(&format!("CU {:#x}:", missing[3].offset)), "{reason}");
     }
 }
 
@@ -261,15 +202,9 @@ fn worker_counts_preserve_cu_order_scopes_origins_and_decline_order() {
 fn global_names_follow_needed_local_origins_without_analyzing_unrelated_locals() {
     for needed in [false, true] {
         let (mut info, mut abbrev, reference) = fixture(4, false, Endian::Little);
-        let function = abbrev
-            .windows(3)
-            .position(|bytes| bytes == [4, 0x2e, 0])
-            .unwrap();
+        let function = abbrev.windows(3).position(|bytes| bytes == [4, 0x2e, 0]).unwrap();
         abbrev[function + 2] = 1;
-        let at = info
-            .windows(8)
-            .position(|bytes| bytes == b"\x06STATIC\0")
-            .unwrap();
+        let at = info.windows(8).position(|bytes| bytes == b"\x06STATIC\0").unwrap();
         abbrev.pop();
         let mut child = vec![8];
         if needed {
@@ -298,10 +233,7 @@ fn global_names_follow_needed_local_origins_without_analyzing_unrelated_locals()
 fn unnamed_namespaces_keep_gdb_scope_and_empty_names_fail_closed() {
     for attribute in [false, true] {
         let (mut info, mut abbrev, reference) = fixture(4, false, Endian::Little);
-        let start = info
-            .windows(8)
-            .position(|bytes| bytes == b"fixture\0")
-            .unwrap();
+        let start = info.windows(8).position(|bytes| bytes == b"fixture\0").unwrap();
         let shift = if attribute { 7 } else { 8 };
         info.drain(start..start + shift);
         let reference = reference - shift;
@@ -310,10 +242,7 @@ fn unnamed_namespaces_keep_gdb_scope_and_empty_names_fail_closed() {
         let length = (info.len() - 4) as u32;
         info[..4].copy_from_slice(&length.to_le_bytes());
         if !attribute {
-            let at = abbrev
-                .windows(7)
-                .position(|bytes| bytes == [2, 0x39, 1, 3, 8, 0, 0])
-                .unwrap();
+            let at = abbrev.windows(7).position(|bytes| bytes == [2, 0x39, 1, 3, 8, 0, 0]).unwrap();
             abbrev.drain(at + 3..at + 5);
         }
         let names = decoded(&info, &abbrev, Endian::Little);

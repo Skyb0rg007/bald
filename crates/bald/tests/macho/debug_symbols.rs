@@ -1,8 +1,8 @@
 //! Mach-O backend tests: debug symbols.
 
 use bald_test_support_macho::image::{
-    DylibCommand, LC_LOAD_DYLIB, LC_LOAD_WEAK_DYLIB, be32, dylib_commands, le32, le64,
-    load_commands, macho_sections, section, section_size, segments, symbol_table,
+    DylibCommand, LC_LOAD_DYLIB, LC_LOAD_WEAK_DYLIB, be32, dylib_commands, le32, le64, load_commands, macho_sections,
+    section, section_size, segments, symbol_table,
 };
 use bald_test_support_macho::macho::{
     ARM64, Md, Sdk, assert_success, can_execute_macho, exit_code, have_clangxx, native_sdk, nm, run,
@@ -31,82 +31,31 @@ fn a_debug_build_gets_a_debug_map_instead_of_embedded_dwarf() {
 
     // 1. No DWARF in the image, and the stabs that replace it are present.
     let d = std::fs::read(&exe).unwrap();
-    let dwarf_sects = macho_sections(&d)
-        .1
-        .iter()
-        .filter(|s| s.segment == "__DWARF")
-        .count();
-    assert_eq!(
-        dwarf_sects, 0,
-        "__DWARF was copied into the image instead of being mapped"
-    );
+    let dwarf_sects = macho_sections(&d).1.iter().filter(|s| s.segment == "__DWARF").count();
+    assert_eq!(dwarf_sects, 0, "__DWARF was copied into the image instead of being mapped");
 
-    let stabs: Vec<(u8, String)> = symbol_table(&d)
-        .into_iter()
-        .filter(|s| s.n_type & 0xe0 != 0)
-        .map(|s| (s.n_type, s.name))
-        .collect();
-    assert!(
-        stabs
-            .iter()
-            .any(|(t, n)| *t == 0x64 && n.ends_with("dbg.c")),
-        "no N_SO naming the source: {stabs:?}"
-    );
-    assert!(
-        stabs
-            .iter()
-            .any(|(t, n)| *t == 0x66 && n.ends_with("dbg.o")),
-        "no N_OSO naming the object: {stabs:?}"
-    );
-    assert!(
-        stabs.iter().any(|(t, n)| *t == 0x24 && n == "_helper"),
-        "no N_FUN for _helper: {stabs:?}"
-    );
+    let stabs: Vec<(u8, String)> =
+        symbol_table(&d).into_iter().filter(|s| s.n_type & 0xe0 != 0).map(|s| (s.n_type, s.name)).collect();
+    assert!(stabs.iter().any(|(t, n)| *t == 0x64 && n.ends_with("dbg.c")), "no N_SO naming the source: {stabs:?}");
+    assert!(stabs.iter().any(|(t, n)| *t == 0x66 && n.ends_with("dbg.o")), "no N_OSO naming the object: {stabs:?}");
+    assert!(stabs.iter().any(|(t, n)| *t == 0x24 && n == "_helper"), "no N_FUN for _helper: {stabs:?}");
 
     // 2. lldb resolves a breakpoint to a source line through the map.
-    if Command::new("xcrun")
-        .args(["lldb", "--version"])
-        .output()
-        .is_ok()
-    {
+    if Command::new("xcrun").args(["lldb", "--version"]).output().is_ok() {
         let cmds = t.path("cmds.lldb");
         std::fs::write(&cmds, "breakpoint set --name helper\nquit\n").unwrap();
-        let r = Command::new("xcrun")
-            .args(["lldb", "-b", "-s"])
-            .arg(&cmds)
-            .arg(&exe)
-            .output()
-            .unwrap();
+        let r = Command::new("xcrun").args(["lldb", "-b", "-s"]).arg(&cmds).arg(&exe).output().unwrap();
         let o = String::from_utf8_lossy(&r.stdout);
-        assert!(
-            o.contains("dbg.c:1"),
-            "lldb did not find the source line through the debug map:\n{o}"
-        );
+        assert!(o.contains("dbg.c:1"), "lldb did not find the source line through the debug map:\n{o}");
     }
 
     // 3. dsymutil builds a .dSYM from it.
-    if Command::new("xcrun")
-        .args(["dsymutil", "--version"])
-        .output()
-        .is_ok()
-    {
-        let r = Command::new("xcrun")
-            .arg("dsymutil")
-            .arg(&exe)
-            .output()
-            .unwrap();
+    if Command::new("xcrun").args(["dsymutil", "--version"]).output().is_ok() {
+        let r = Command::new("xcrun").arg("dsymutil").arg(&exe).output().unwrap();
         assert_success(&r, "dsymutil");
         let dsym = exe.with_extension("out.dSYM");
-        let dsym = if dsym.exists() {
-            dsym
-        } else {
-            PathBuf::from(format!("{}.dSYM", exe.display()))
-        };
-        assert!(
-            dsym.exists(),
-            "dsymutil produced no .dSYM at {}",
-            dsym.display()
-        );
+        let dsym = if dsym.exists() { dsym } else { PathBuf::from(format!("{}.dSYM", exe.display())) };
+        assert!(dsym.exists(), "dsymutil produced no .dSYM at {}", dsym.display());
     }
 }
 
@@ -127,11 +76,7 @@ fn the_debug_map_names_thin_archive_members_by_their_stored_name() {
     }
     let sdk = Sdk::or_stand_in();
     let t = Md::new();
-    let main = t.cc_with(
-        "m.c",
-        "int f(void); int main(void){ return f(); }\n",
-        &["-g"],
-    );
+    let main = t.cc_with("m.c", "int f(void); int main(void){ return f(); }\n", &["-g"]);
     std::fs::create_dir_all(t.path("sub/deep")).unwrap();
     let member = t.cc_with("sub/deep/f.c", "int f(void){ return 42; }\n", &["-g"]);
     assert_eq!(member, t.path("sub/deep/f.o"));
@@ -141,22 +86,11 @@ fn the_debug_map_names_thin_archive_members_by_their_stored_name() {
         .output()
         .unwrap();
     assert_success(&out, "ar");
-    assert!(
-        std::fs::read(t.path("sub/libt.a"))
-            .unwrap()
-            .starts_with(b"!<thin>\n")
-    );
+    assert!(std::fs::read(t.path("sub/libt.a")).unwrap().starts_with(b"!<thin>\n"));
     let exe = t.link_to_ok("thin.out", &[&main, &t.path("sub/libt.a")], &sdk.libs());
-    let oso: Vec<String> = symbol_table(&std::fs::read(&exe).unwrap())
-        .into_iter()
-        .filter(|s| s.n_type == 0x66)
-        .map(|s| s.name)
-        .collect();
-    assert!(
-        oso.iter()
-            .any(|name| name.ends_with("sub/libt.a(deep/f.o)")),
-        "{oso:?}"
-    );
+    let oso: Vec<String> =
+        symbol_table(&std::fs::read(&exe).unwrap()).into_iter().filter(|s| s.n_type == 0x66).map(|s| s.name).collect();
+    assert!(oso.iter().any(|name| name.ends_with("sub/libt.a(deep/f.o)")), "{oso:?}");
 }
 
 /// File-static data gets an N_STSYM in the debug map, as ld64 and ld64.lld
@@ -181,9 +115,7 @@ fn the_debug_map_names_static_data() {
     let (_, sections) = macho_sections(&std::fs::read(&partial).unwrap());
     assert!(sections.iter().any(|section| section.segment == "__DWARF"));
     assert!(
-        !symbol_table(&std::fs::read(&partial).unwrap())
-            .iter()
-            .any(|symbol| symbol.n_type == 0x66),
+        !symbol_table(&std::fs::read(&partial).unwrap()).iter().any(|symbol| symbol.n_type == 0x66),
         "a self-contained partial object must not name the original input via N_OSO"
     );
     let relinked = t.link_to_ok("stsym-relinked.out", &[&partial], &sdk.libs());
@@ -210,9 +142,7 @@ fn dead_strip_prunes_eh_frame_and_the_survivors_still_point_at_their_functions()
     let mk = |tag: &str, first: usize, n: usize, main: bool| -> String {
         let mut asm = String::from("\t.section __TEXT,__text,regular,pure_instructions\n");
         if main {
-            asm.push_str(
-                "\t.globl _my_personality\n\t.p2align 2\n_my_personality:\n\tmov w0, #9\n\tret\n",
-            );
+            asm.push_str("\t.globl _my_personality\n\t.p2align 2\n_my_personality:\n\tmov w0, #9\n\tret\n");
         }
         for i in first..first + n {
             asm.push_str(&format!(
@@ -224,9 +154,7 @@ fn dead_strip_prunes_eh_frame_and_the_survivors_still_point_at_their_functions()
         }
         asm.push_str("\t.section __TEXT,__gcc_except_tab\n\t.p2align 2\n");
         for i in first..first + n {
-            asm.push_str(&format!(
-                "L{tag}{i}:\n\t.byte 255\n\t.byte 0\n\t.byte 0\n\t.byte 0\n"
-            ));
+            asm.push_str(&format!("L{tag}{i}:\n\t.byte 255\n\t.byte 0\n\t.byte 0\n\t.byte 0\n"));
         }
         if main {
             asm.push_str(
@@ -244,11 +172,7 @@ fn dead_strip_prunes_eh_frame_and_the_survivors_still_point_at_their_functions()
 
     let mut sizes = Vec::new();
     for (label, extra) in [("plain", vec![]), ("strip", vec!["-dead_strip"])] {
-        let exe = t.link_to_ok(
-            &format!("ehp_{label}.out"),
-            &[&obj_a, &obj_b],
-            &sdk.with(&extra),
-        );
+        let exe = t.link_to_ok(&format!("ehp_{label}.out"), &[&obj_a, &obj_b], &sdk.with(&extra));
         assert_eq!(exit_code(&exe), Some(42), "{label}: the program misbehaved");
 
         // Every defined symbol's address, to check what the FDEs point at.
@@ -309,12 +233,7 @@ fn dead_strip_prunes_eh_frame_and_the_survivors_still_point_at_their_functions()
             );
         }
     }
-    assert!(
-        sizes[1] < sizes[0],
-        "-dead_strip did not shrink __eh_frame ({} -> {})",
-        sizes[0],
-        sizes[1]
-    );
+    assert!(sizes[1] < sizes[0], "-dead_strip did not shrink __eh_frame ({} -> {})", sizes[0], sizes[1]);
 }
 
 /// `-unexported_symbols_list` hides what it names, both in the symbol table
@@ -336,11 +255,7 @@ fn unexported_symbols_list_hides_what_it_names() {
     let list = t.path("hide.txt");
     std::fs::write(&list, "_hide_me\n").unwrap();
     let list_s = list.display().to_string();
-    let exe = t.link_to_ok(
-        "unex.out",
-        &[&o],
-        &sdk.with(&["-unexported_symbols_list", &list_s]),
-    );
+    let exe = t.link_to_ok("unex.out", &[&o], &sdk.with(&["-unexported_symbols_list", &list_s]));
     assert_eq!(exit_code(&exe), Some(42), "the program stopped working");
 
     let syms = nm(&exe);
@@ -350,51 +265,25 @@ fn unexported_symbols_list_hides_what_it_names() {
             .and_then(|l| l.split_whitespace().nth(1).map(str::to_string))
             .unwrap_or_default()
     };
-    assert_eq!(
-        class_of("_hide_me"),
-        "t",
-        "_hide_me is still external:\n{syms}"
-    );
-    assert_eq!(
-        class_of("_keep_me"),
-        "T",
-        "_keep_me should be untouched:\n{syms}"
-    );
+    assert_eq!(class_of("_hide_me"), "t", "_hide_me is still external:\n{syms}");
+    assert_eq!(class_of("_keep_me"), "T", "_keep_me should be untouched:\n{syms}");
 
     // 2. A dylib's export trie, which is what dyld binds against.
-    let d = t.cc(
-        "unexd.c",
-        "int pub_fn(void){ return 1; }\nint priv_fn(void){ return 2; }\n",
-    );
+    let d = t.cc("unexd.c", "int pub_fn(void){ return 1; }\nint priv_fn(void){ return 2; }\n");
     let list2 = t.path("hide2.txt");
     std::fs::write(&list2, "_priv_fn\n").unwrap();
     let list2_s = list2.display().to_string();
     let dy = t.link_to_ok(
         "unex.dylib",
         &[&d],
-        &sdk.with(&[
-            "-dylib",
-            "-install_name",
-            "/tmp/unex.dylib",
-            "-unexported_symbols_list",
-            &list2_s,
-        ]),
+        &sdk.with(&["-dylib", "-install_name", "/tmp/unex.dylib", "-unexported_symbols_list", &list2_s]),
     );
-    let r = Command::new("xcrun")
-        .args(["dyld_info", "-exports"])
-        .arg(&dy)
-        .output();
+    let r = Command::new("xcrun").args(["dyld_info", "-exports"]).arg(&dy).output();
     match r {
         Ok(r) if r.status.success() => {
             let trie = String::from_utf8_lossy(&r.stdout);
-            assert!(
-                trie.contains("_pub_fn"),
-                "_pub_fn is not in the export trie:\n{trie}"
-            );
-            assert!(
-                !trie.contains("_priv_fn"),
-                "_priv_fn is still in the export trie:\n{trie}"
-            );
+            assert!(trie.contains("_pub_fn"), "_pub_fn is not in the export trie:\n{trie}");
+            assert!(!trie.contains("_priv_fn"), "_priv_fn is still in the export trie:\n{trie}");
         }
         _ => eprintln!("skipping the trie half: dyld_info unavailable"),
     }
@@ -425,8 +314,7 @@ fn order_file_lays_out_functions_in_the_order_it_names() {
             .filter_map(|l| {
                 let mut it = l.split_whitespace();
                 let (_a, k, n) = (it.next()?, it.next()?, it.next()?);
-                (matches!(k, "t" | "T") && ["_alpha", "_beta", "_gamma_", "_delta"].contains(&n))
-                    .then(|| n.to_string())
+                (matches!(k, "t" | "T") && ["_alpha", "_beta", "_gamma_", "_delta"].contains(&n)).then(|| n.to_string())
             })
             .collect()
     };
@@ -443,18 +331,11 @@ fn order_file_lays_out_functions_in_the_order_it_names() {
     let ord = t.path("order.txt");
     std::fs::write(
         &ord,
-        format!(
-            "# a comment\n_delta\narm64:_gamma_\n{}:_beta\n\n",
-            o.file_name().unwrap().to_str().unwrap()
-        ),
+        format!("# a comment\n_delta\narm64:_gamma_\n{}:_beta\n\n", o.file_name().unwrap().to_str().unwrap()),
     )
     .unwrap();
     let ord_s = ord.display().to_string();
-    let exe = t.link_to_ok(
-        "ord.out",
-        &[&o],
-        &sdk.with(&["-order_file", &ord_s, "-dead_strip"]),
-    );
+    let exe = t.link_to_ok("ord.out", &[&o], &sdk.with(&["-order_file", &ord_s, "-dead_strip"]));
     assert_eq!(exit_code(&exe), Some(42), "the program stopped working");
     assert_eq!(
         layout(&exe),
@@ -482,11 +363,7 @@ fn const_data_goes_in_a_read_only_segment() {
          int main(void){ tls_a += 3; printf(\"%d\\n\", mutable_[1]); return tls_a + 38; }\n",
     );
     let exe = t.link_to_ok("dc.out", &[&o], &sdk.libs());
-    assert_eq!(
-        exit_code(&exe),
-        Some(42),
-        "the program died — a fixup was probably recorded against the wrong segment"
-    );
+    assert_eq!(exit_code(&exe), Some(42), "the program died — a fixup was probably recorded against the wrong segment");
 
     let d = std::fs::read(&exe).unwrap();
     assert_eq!(
@@ -504,24 +381,12 @@ fn const_data_goes_in_a_read_only_segment() {
 
     let dc = segs.iter().find(|(n, _, _)| n == "__DATA_CONST");
     let dc = dc.unwrap_or_else(|| panic!("no __DATA_CONST segment; segments: {segs:?}"));
-    assert_eq!(
-        dc.1 & 0x10,
-        0x10,
-        "__DATA_CONST is missing SG_READ_ONLY (flags {:#x})",
-        dc.1
-    );
-    assert!(
-        dc.2.iter().any(|s| s == "__got"),
-        "__got is not in __DATA_CONST: {:?}",
-        dc.2
-    );
+    assert_eq!(dc.1 & 0x10, 0x10, "__DATA_CONST is missing SG_READ_ONLY (flags {:#x})", dc.1);
+    assert!(dc.2.iter().any(|s| s == "__got"), "__got is not in __DATA_CONST: {:?}", dc.2);
 
     // The mutable data must NOT have been swept in with it.
     let data = segs.iter().find(|(n, _, _)| n == "__DATA");
-    assert!(
-        data.is_some_and(|(_, _, secs)| secs.iter().any(|s| s == "__data")),
-        "__data is not in __DATA: {segs:?}"
-    );
+    assert!(data.is_some_and(|(_, _, secs)| secs.iter().any(|s| s == "__data")), "__data is not in __DATA: {segs:?}");
 }
 
 /// `-alias` gives an existing symbol a second external name: the same
@@ -535,42 +400,26 @@ fn alias_adds_a_second_name_for_the_same_symbol() {
 
     // 1. Every name in a reverse-order chain has one address.
     let real_o = t.cc("al_real.c", "int real_fn(void){ return 42; }\n");
-    let main_o = t.cc(
-        "al_main.c",
-        "extern int alias_fn(void);\nint main(void){ return alias_fn(); }\n",
-    );
+    let main_o = t.cc("al_main.c", "extern int alias_fn(void);\nint main(void){ return alias_fn(); }\n");
     let archive = t.archive("libalias.a", &[&real_o]);
     let exe = t.link_to_ok(
         "al.out",
         &[&main_o, &archive],
-        &sdk.with(&[
-            "-dead_strip",
-            "-alias",
-            "_middle_fn",
-            "_alias_fn",
-            "-alias",
-            "_real_fn",
-            "_middle_fn",
-        ]),
+        &sdk.with(&["-dead_strip", "-alias", "_middle_fn", "_alias_fn", "-alias", "_real_fn", "_middle_fn"]),
     );
     assert_eq!(exit_code(&exe), Some(42), "the program stopped working");
     let syms = nm(&exe);
     let addr_of = |want: &str| -> Option<String> {
-        syms.lines()
-            .find(|l| l.split_whitespace().nth(2) == Some(want))
-            .map(|l| {
-                let mut it = l.split_whitespace();
-                format!("{} {}", it.next().unwrap_or(""), it.next().unwrap_or(""))
-            })
+        syms.lines().find(|l| l.split_whitespace().nth(2) == Some(want)).map(|l| {
+            let mut it = l.split_whitespace();
+            format!("{} {}", it.next().unwrap_or(""), it.next().unwrap_or(""))
+        })
     };
     let real = addr_of("_real_fn").expect("no _real_fn");
     let middle = addr_of("_middle_fn").expect("no _middle_fn");
     let alias = addr_of("_alias_fn").unwrap_or_else(|| panic!("-alias emitted nothing:\n{syms}"));
     assert_eq!(middle, real, "the intermediate alias has the wrong address");
-    assert_eq!(
-        alias, real,
-        "the alias is not an external at the target's address"
-    );
+    assert_eq!(alias, real, "the alias is not an external at the target's address");
 
     // 2. A dylib exporting only the alias, called through dlsym.
     let d = t.cc("ald.c", "int impl_fn(void){ return 42; }\n");
@@ -602,27 +451,13 @@ fn alias_adds_a_second_name_for_the_same_symbol() {
         &["-target", ARM64, "-isysroot", &sdk.path],
     );
     let run = Command::new(&host).arg(&dy).output().unwrap();
-    assert_eq!(
-        run.status.code(),
-        Some(42),
-        "dlsym could not find the alias, or it did not reach the definition"
-    );
+    assert_eq!(run.status.code(), Some(42), "dlsym could not find the alias, or it did not reach the definition");
 
     // 3. An alias for something the link never defined is an error.
-    let (_, out) = t.link_to(
-        "al_bad.out",
-        &[&main_o],
-        &sdk.with(&["-alias", "_nope", "_x"]),
-    );
-    assert!(
-        !out.status.success(),
-        "-alias for an undefined symbol was accepted"
-    );
+    let (_, out) = t.link_to("al_bad.out", &[&main_o], &sdk.with(&["-alias", "_nope", "_x"]));
+    assert!(!out.status.success(), "-alias for an undefined symbol was accepted");
     let err = String::from_utf8_lossy(&out.stderr);
-    assert!(
-        err.contains("_nope"),
-        "the error must name the symbol, got: {err}"
-    );
+    assert!(err.contains("_nope"), "the error must name the symbol, got: {err}");
 }
 
 /// A universal binary builds through the driver, which runs the linker once
@@ -635,11 +470,7 @@ fn a_universal_binary_builds_and_both_slices_run() {
     }
     let t = Md::new();
     let src = t.path("uni.c");
-    std::fs::write(
-        &src,
-        "#include <stdio.h>\nint main(void){ printf(\"universal\\n\"); return 42; }\n",
-    )
-    .unwrap();
+    std::fs::write(&src, "#include <stdio.h>\nint main(void){ printf(\"universal\\n\"); return 42; }\n").unwrap();
     let out_path = t.path("uni");
     let stage = t.linker_stage("stage");
     let cc = Command::new("xcrun")
@@ -663,10 +494,7 @@ fn a_universal_binary_builds_and_both_slices_run() {
     // Really fat, and holding both slices.
     let d = std::fs::read(&out_path).unwrap();
     let magic = be32(&d, 0);
-    assert!(
-        magic == 0xcafe_babe || magic == 0xcafe_babf,
-        "not a universal file (magic {magic:#x})"
-    );
+    assert!(magic == 0xcafe_babe || magic == 0xcafe_babf, "not a universal file (magic {magic:#x})");
     assert_eq!(be32(&d, 4), 2, "expected two slices");
 
     assert_eq!(exit_code(&out_path), Some(42), "the arm64 slice misbehaved");
@@ -675,10 +503,7 @@ fn a_universal_binary_builds_and_both_slices_run() {
     let x = Command::new("arch").arg("-x86_64").arg(&out_path).output();
     match x {
         Ok(x) if x.status.code() == Some(42) => {}
-        Ok(x) => eprintln!(
-            "note: the x86_64 slice did not run ({:?}); Rosetta may be unavailable",
-            x.status.code()
-        ),
+        Ok(x) => eprintln!("note: the x86_64 slice did not run ({:?}); Rosetta may be unavailable", x.status.code()),
         Err(_) => eprintln!("note: `arch` unavailable, x86_64 slice not exercised"),
     }
 }
@@ -715,16 +540,8 @@ fn unwind_info_is_sized_for_the_functions_that_survive() {
 
     let mut sizes = Vec::new();
     for (label, extra) in [("plain", vec![]), ("strip", vec!["-dead_strip"])] {
-        let exe = t.link_to_ok(
-            &format!("uw_{label}.out"),
-            &[&obj],
-            &sdk.with(&[&extra[..], &["-lc++"]].concat()),
-        );
-        assert_eq!(
-            exit_code(&exe),
-            Some(42),
-            "{label}: throwing failed — the unwind table may be sized wrong"
-        );
+        let exe = t.link_to_ok(&format!("uw_{label}.out"), &[&obj], &sdk.with(&[&extra[..], &["-lc++"]].concat()));
+        assert_eq!(exit_code(&exe), Some(42), "{label}: throwing failed — the unwind table may be sized wrong");
         sizes.push(section_size(&exe, "__unwind_info"));
     }
     assert!(sizes[0] > 0, "no __unwind_info at all");
@@ -768,32 +585,17 @@ fn identical_c_strings_are_merged_across_objects() {
     let lines: Vec<&str> = text.lines().collect();
     assert_eq!(
         lines,
-        vec![
-            "shared-string-here",
-            "only-in-a",
-            "shared-string-here",
-            "only-in-b"
-        ],
+        vec!["shared-string-here", "only-in-a", "shared-string-here", "only-in-b"],
         "a merged string reference reached the wrong bytes"
     );
 
     // And the duplicate is really gone from the section.
     let d = std::fs::read(&exe).unwrap();
-    let cstring = macho_sections(&d)
-        .1
-        .into_iter()
-        .rfind(|s| s.name == "__cstring")
-        .expect("no __cstring section");
+    let cstring = macho_sections(&d).1.into_iter().rfind(|s| s.name == "__cstring").expect("no __cstring section");
     let fo = cstring.file_offset as usize;
     let body = &d[fo..fo + cstring.size as usize];
-    let occurrences = body
-        .windows(b"shared-string-here".len())
-        .filter(|w| *w == b"shared-string-here")
-        .count();
-    assert_eq!(
-        occurrences, 1,
-        "the shared string is still stored {occurrences} times"
-    );
+    let occurrences = body.windows(b"shared-string-here".len()).filter(|w| *w == b"shared-string-here").count();
+    assert_eq!(occurrences, 1, "the shared string is still stored {occurrences} times");
 }
 
 /// LC_LOAD_DYLIB records each dependency's own versions: from LC_ID_DYLIB
@@ -820,25 +622,15 @@ fn load_commands_record_each_dependency_s_own_versions() {
         ]),
     );
 
-    let m = t.cc(
-        "dv_main.c",
-        "int core_calc(int);\nint main(void){ return core_calc(20); }\n",
-    );
+    let m = t.cc("dv_main.c", "int core_calc(int);\nint main(void){ return core_calc(20); }\n");
     let dir = dylib.parent().unwrap().display().to_string();
-    let exe = t.link_to_ok(
-        "dv.out",
-        &[&m],
-        &sdk.with(&["-L", &dir, "-ldvcore", "-rpath", "@executable_path"]),
-    );
+    let exe = t.link_to_ok("dv.out", &[&m], &sdk.with(&["-L", &dir, "-ldvcore", "-rpath", "@executable_path"]));
 
     let deps: Vec<DylibCommand> = dylib_commands(&std::fs::read(&exe).unwrap())
         .into_iter()
         .filter(|c| c.cmd == LC_LOAD_DYLIB || c.cmd == LC_LOAD_WEAK_DYLIB)
         .collect();
-    let core_dep = deps
-        .iter()
-        .find(|c| c.name.contains("libdvcore"))
-        .expect("no LC_LOAD_DYLIB for the dependency");
+    let core_dep = deps.iter().find(|c| c.name.contains("libdvcore")).expect("no LC_LOAD_DYLIB for the dependency");
     // 2.0.0 and 3.4.5 in Mach-O's packed form.
     assert_eq!(
         (core_dep.compat, core_dep.current),
@@ -848,14 +640,8 @@ fn load_commands_record_each_dependency_s_own_versions() {
 
     // libSystem's stub states a current version and no compatibility
     // version, which means 1.0.0.
-    let sys = deps
-        .iter()
-        .find(|c| c.name.contains("libSystem"))
-        .expect("no LC_LOAD_DYLIB for libSystem");
-    assert_eq!(
-        sys.compat, 0x0001_0000,
-        "libSystem's compatibility version should be 1.0.0"
-    );
+    let sys = deps.iter().find(|c| c.name.contains("libSystem")).expect("no LC_LOAD_DYLIB for libSystem");
+    assert_eq!(sys.compat, 0x0001_0000, "libSystem's compatibility version should be 1.0.0");
     assert!(
         sys.current > 0x0001_0000,
         "libSystem's current version looks like a default, not the stub's: {:#x}",
@@ -897,21 +683,9 @@ fn discarding_locals_keeps_the_debug_map_for_kept_symbols() {
     };
     let full = stabs(&[], "full.out");
     let discarded = stabs(&["-x"], "x.out");
-    assert!(
-        discarded
-            .iter()
-            .any(|(t, n, _)| *t == 0x66 && n.ends_with("x.o")),
-        "no N_OSO: {discarded:?}"
-    );
-    assert!(
-        !discarded.iter().any(|(_, n, _)| n == "_s"),
-        "-x kept the local: {discarded:?}"
-    );
+    assert!(discarded.iter().any(|(t, n, _)| *t == 0x66 && n.ends_with("x.o")), "no N_OSO: {discarded:?}");
+    assert!(!discarded.iter().any(|(_, n, _)| n == "_s"), "-x kept the local: {discarded:?}");
     for name in ["_pub", "_main"] {
-        assert_eq!(
-            size_after(&full, name),
-            size_after(&discarded, name),
-            "{name}: {discarded:?}"
-        );
+        assert_eq!(size_after(&full, name), size_after(&discarded, name), "{name}: {discarded:?}");
     }
 }

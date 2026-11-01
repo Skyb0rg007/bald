@@ -14,28 +14,15 @@ fn main() {
     let args: Vec<_> = std::env::args().filter(|s| s != "--bench").collect();
     let case = args.get(1).map(String::as_str).unwrap_or("4096-ordered");
     let iterations: usize = args.get(2).map(|s| s.parse().unwrap()).unwrap_or(10);
-    let root = PathBuf::from(
-        std::env::var("BALD_RESOURCE_OBJECTS").expect("set resource objects directory"),
-    );
+    let root = PathBuf::from(std::env::var("BALD_RESOURCE_OBJECTS").expect("set resource objects directory"));
     let bytes = if matches!(case, "empty" | "manifest") {
         Vec::new()
     } else {
-        std::fs::read(root.join(format!(
-            "{}.obj",
-            if case == "pass-through" {
-                "16384-ordered"
-            } else {
-                case
-            }
-        )))
-        .unwrap()
+        std::fs::read(root.join(format!("{}.obj", if case == "pass-through" { "16384-ordered" } else { case })))
+            .unwrap()
     };
     let parse = || {
-        if bytes.is_empty() {
-            Vec::new()
-        } else {
-            vec![CoffObject::parse("input.obj", &bytes).unwrap()]
-        }
+        if bytes.is_empty() { Vec::new() } else { vec![CoffObject::parse("input.obj", &bytes).unwrap()] }
     };
     let opts = PeArgs {
         manifest_embed: !matches!(case, "empty" | "pass-through"),
@@ -45,16 +32,8 @@ fn main() {
     };
     let emit = |objects: &mut [CoffObject<'_>]| {
         let mut warnings = Vec::new();
-        let output = build(
-            &[],
-            objects,
-            &opts,
-            0x8664,
-            (false, false),
-            CacheRecorder::default(),
-            &mut warnings,
-        )
-        .unwrap();
+        let output =
+            build(&[], objects, &opts, 0x8664, (false, false), CacheRecorder::default(), &mut warnings).unwrap();
         (output, warnings)
     };
     let (output, warnings) = emit(&mut parse());
@@ -62,11 +41,7 @@ fn main() {
     if let Some(capture) = std::env::var_os("BALD_RESOURCE_CAPTURE") {
         let path = PathBuf::from(capture);
         std::fs::create_dir_all(&path).unwrap();
-        std::fs::write(
-            path.join(format!("{case}.obj")),
-            output.as_deref().unwrap_or_default(),
-        )
-        .unwrap();
+        std::fs::write(path.join(format!("{case}.obj")), output.as_deref().unwrap_or_default()).unwrap();
         std::fs::write(path.join(format!("{case}.warnings")), warnings.join("\n")).unwrap();
     }
     let fingerprint = output

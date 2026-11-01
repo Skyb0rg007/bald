@@ -29,11 +29,7 @@ fn modes(triple: &str, flags: &[&str], regular: bool) {
             });
         }
         let log = checked(&mut command);
-        let mode = std::fs::metadata(dir.join(output))
-            .unwrap()
-            .permissions()
-            .mode()
-            & 0o777;
+        let mode = std::fs::metadata(dir.join(output)).unwrap().permissions().mode() & 0o777;
         assert_eq!(mode, (if regular { 0o666 } else { 0o777 }) & !mask);
         log
     };
@@ -68,16 +64,7 @@ fn macho_null_links_follow_umask() {
     );
     modes(
         "arm64-apple-macos11",
-        &[
-            "--incremental",
-            "-r",
-            "-arch",
-            "arm64",
-            "-platform_version",
-            "macos",
-            "11",
-            "11",
-        ],
+        &["--incremental", "-r", "-arch", "arm64", "-platform_version", "macos", "11", "11"],
         true,
     );
 }
@@ -85,21 +72,11 @@ fn macho_null_links_follow_umask() {
 fn pe_null_links_follow_umask() {
     modes(
         "x86_64-pc-windows-msvc",
-        &[
-            "/incremental",
-            "/entry:entry",
-            "/subsystem:console",
-            "/nodefaultlib",
-            "/timestamp:0",
-        ],
+        &["/incremental", "/entry:entry", "/subsystem:console", "/nodefaultlib", "/timestamp:0"],
         false,
     );
 }
 #[test]
 fn wasm_null_links_follow_umask() {
-    modes(
-        "wasm32",
-        &["--wasm", "--incremental", "--no-entry", "--export=entry"],
-        false,
-    );
+    modes("wasm32", &["--wasm", "--incremental", "--no-entry", "--export=entry"], false);
 }

@@ -9,11 +9,7 @@ fn summary(image: &Path) -> (u32, Option<Vec<u8>>) {
     let pe = read_u32(&bytes, 60) as usize;
     let symbols = read_u32(&bytes, pe + 16);
     let optional = pe + 24;
-    let directories = if bytes[optional..optional + 2] == [0x0b, 0x02] {
-        optional + 112
-    } else {
-        optional + 96
-    };
+    let directories = if bytes[optional..optional + 2] == [0x0b, 0x02] { optional + 112 } else { optional + 96 };
     let debug_rva = read_u32(&bytes, directories + 6 * 8);
     let debug_size = read_u32(&bytes, directories + 6 * 8 + 4) as usize;
     if debug_rva == 0 {
@@ -31,16 +27,14 @@ fn summary(image: &Path) -> (u32, Option<Vec<u8>>) {
                 .then(|| (read_u32(&bytes, section + 20) + debug_rva - rva) as usize)
         })
         .unwrap();
-    let record = (debug_offset..debug_offset + debug_size)
-        .step_by(28)
-        .find_map(|directory| {
-            if read_u32(&bytes, directory + 12) != 2 {
-                return None;
-            }
-            let start = read_u32(&bytes, directory + 24) as usize;
-            let size = read_u32(&bytes, directory + 16) as usize;
-            Some(bytes[start..start + size].to_vec())
-        });
+    let record = (debug_offset..debug_offset + debug_size).step_by(28).find_map(|directory| {
+        if read_u32(&bytes, directory + 12) != 2 {
+            return None;
+        }
+        let start = read_u32(&bytes, directory + 24) as usize;
+        let size = read_u32(&bytes, directory + 16) as usize;
+        Some(bytes[start..start + size].to_vec())
+    });
     (symbols, record)
 }
 
@@ -88,23 +82,11 @@ fn build_id_and_symbol_table_matrix_matches_lld() {
         ] {
             for reference in [true, false] {
                 let image = t.path("matrix.exe");
-                let mut command = if reference {
-                    reference_lld(Flavor::LdLld)
-                } else {
-                    bald_lld(&t)
-                };
-                run(command
-                    .args(["-m", emulation, "-e", entry, "-o"])
-                    .arg(&image)
-                    .args(&flags)
-                    .arg(&object));
+                let mut command = if reference { reference_lld(Flavor::LdLld) } else { bald_lld(&t) };
+                run(command.args(["-m", emulation, "-e", entry, "-o"]).arg(&image).args(&flags).arg(&object));
                 let (symbols, record) = summary(&image);
                 assert_eq!(symbols != 0, want_symbols, "{reference} {target} {flags:?}");
-                assert_eq!(
-                    record.is_some(),
-                    want_record,
-                    "{reference} {target} {flags:?}"
-                );
+                assert_eq!(record.is_some(), want_record, "{reference} {target} {flags:?}");
                 if let Some(record) = record {
                     if flags.last() == Some(&"--build-id=none") {
                         assert_eq!(record, vec![0; 25]);
@@ -126,12 +108,7 @@ fn pdb_replaces_symtab_unless_strip_debug_requests_both() {
         return;
     }
     let t = P::new();
-    let object = t.cc_flags(
-        "x86_64-windows-gnu",
-        "main.c",
-        "int start(void){return 42;}\n",
-        &["-gcodeview"],
-    );
+    let object = t.cc_flags("x86_64-windows-gnu", "main.c", "int start(void){return 42;}\n", &["-gcodeview"]);
     for flags in [vec![], vec!["-S"], vec!["-s"], vec!["--build-id=none"]] {
         for reference in [true, false] {
             let image = t.path("debug.exe");
@@ -141,11 +118,7 @@ fn pdb_replaces_symtab_unless_strip_debug_requests_both() {
                     fs::remove_file(path).unwrap();
                 }
             }
-            let mut command = if reference {
-                reference_lld(Flavor::LdLld)
-            } else {
-                bald_lld(&t)
-            };
+            let mut command = if reference { reference_lld(Flavor::LdLld) } else { bald_lld(&t) };
             run(command
                 .args(["-m", "i386pep", "-e", "start", "-o"])
                 .arg(&image)
@@ -172,18 +145,9 @@ fn mingw_build_id_is_deterministic_and_tracks_content_and_policy() {
     let t = P::new();
     let image = t.path("identity.exe");
     let mut ids = Vec::new();
-    for (value, flags) in [
-        (42, vec![]),
-        (42, vec![]),
-        (43, vec![]),
-        (43, vec!["--nxcompat"]),
-    ] {
-        let object = t.cc_flags(
-            "x86_64-windows-gnu",
-            "identity.c",
-            &format!("int start(void){{return {value};}}\n"),
-            &[],
-        );
+    for (value, flags) in [(42, vec![]), (42, vec![]), (43, vec![]), (43, vec!["--nxcompat"])] {
+        let object =
+            t.cc_flags("x86_64-windows-gnu", "identity.c", &format!("int start(void){{return {value};}}\n"), &[]);
         run(bald_lld(&t)
             .args(["-m", "i386pep", "-e", "start", "--disable-nxcompat", "-o"])
             .arg(&image)

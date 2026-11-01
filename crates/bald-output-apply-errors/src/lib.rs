@@ -9,11 +9,5 @@ pub fn reloc_err(obj: &ObjectFile, rtype: u32, sym_idx: usize, what: &str) -> an
         Some(arch) => bald_elf_reloc_names::rtype_name(arch, rtype),
         None => format!("type {rtype}"),
     };
-    anyhow::anyhow!(
-        "{}: relocation {} against `{}` {}",
-        obj.name,
-        name,
-        obj.sym_display_name(sym_idx),
-        what
-    )
+    anyhow::anyhow!("{}: relocation {} against `{}` {}", obj.name, name, obj.sym_display_name(sym_idx), what)
 }

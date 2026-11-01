@@ -17,18 +17,8 @@ fn pe_translation(triple: &str, arm: bool) {
         "edit.o",
     ];
     for step in 0..4 {
-        compile(
-            dir,
-            triple,
-            "prefix",
-            &format!(".section .text$a,\"xr\"\n.space {}\n", step * 4096),
-            false,
-        );
-        let body = if arm {
-            "bl target\nret"
-        } else {
-            "call target\nret"
-        };
+        compile(dir, triple, "prefix", &format!(".section .text$a,\"xr\"\n.space {}\n", step * 4096), false);
+        let body = if arm { "bl target\nret" } else { "call target\nret" };
         compile(
             dir,
             triple,
@@ -94,21 +84,12 @@ fn macho_symbols(arm: bool) {
         } else {
             ".set long_unused_local_name,17"
         };
-        compile(
-            dir,
-            triple,
-            "entry",
-            &format!(".text\n.globl _entry\n_entry: {body}\n{local}\n"),
-            false,
-        );
+        compile(dir, triple, "entry", &format!(".text\n.globl _entry\n_entry: {body}\n{local}\n"), false);
         compile(
             dir,
             triple,
             "target",
-            &format!(
-                ".text\n.space {}\n.globl _target\n_target: ret\n",
-                if step == 3 { 16 } else { 0 }
-            ),
+            &format!(".text\n.space {}\n.globl _target\n_target: ret\n", if step == 3 { 16 } else { 0 }),
             false,
         );
         let log = link(dir, &args, false);
@@ -130,26 +111,14 @@ fn macho_arm64_atoms_ignore_symbol_table_bookkeeping() {
 fn wasm_calls_ignore_unread_definition_flags() {
     let temp = fixture();
     let dir = temp.path();
-    compile(
-        dir,
-        "wasm32",
-        "entry",
-        "int target(int); int fixed(int x){return target(x);}",
-        true,
-    );
+    compile(dir, "wasm32", "entry", "int target(int); int fixed(int x){return target(x);}", true);
     for step in 0..4 {
         let hidden = match step {
             1 => "__attribute__((used))",
             2 => "__attribute__((weak))",
             _ => "",
         };
-        compile(
-            dir,
-            "wasm32",
-            "target",
-            &format!("{hidden} int target(int x){{return x+7;}}"),
-            true,
-        );
+        compile(dir, "wasm32", "target", &format!("{hidden} int target(int x){{return x+7;}}"), true);
         let args = [
             "--wasm",
             "--stats",
@@ -288,47 +257,15 @@ fn reverse_wasm_symbols(bytes: &[u8]) -> Vec<u8> {
 fn wasm_calls_follow_bindings_after_physical_symbol_reordering() {
     let temp = fixture();
     let dir = temp.path();
-    compile(
-        dir,
-        "wasm32",
-        "entry",
-        "int target(int); int fixed(int x){return target(x);}",
-        true,
-    );
-    compile(
-        dir,
-        "wasm32",
-        "target",
-        "int target(int x){return x+7;}",
-        true,
-    );
-    compile(
-        dir,
-        "wasm32",
-        "before",
-        "int before(int x){return x+11;}",
-        true,
-    );
+    compile(dir, "wasm32", "entry", "int target(int); int fixed(int x){return target(x);}", true);
+    compile(dir, "wasm32", "target", "int target(int x){return x+7;}", true);
+    compile(dir, "wasm32", "before", "int before(int x){return x+11;}", true);
     let original = std::fs::read(dir.join("entry.o")).unwrap();
     let reordered = reverse_wasm_symbols(&original);
     for step in 0..4 {
-        std::fs::write(
-            dir.join("entry.o"),
-            if step == 0 || step == 3 {
-                &original
-            } else {
-                &reordered
-            },
-        )
-        .unwrap();
-        let mut args = vec![
-            "--wasm",
-            "--stats",
-            "--incremental",
-            "--no-entry",
-            "--print-gc-sections",
-            "--export=fixed",
-        ];
+        std::fs::write(dir.join("entry.o"), if step == 0 || step == 3 { &original } else { &reordered }).unwrap();
+        let mut args =
+            vec!["--wasm", "--stats", "--incremental", "--no-entry", "--print-gc-sections", "--export=fixed"];
         if step == 2 {
             args.extend(["--export=before", "before.o"]);
         }
@@ -382,10 +319,7 @@ fn macho_input_address(arm: bool) {
             dir,
             triple,
             "target",
-            &format!(
-                ".text\n.space {}\n.globl _target\n_target: ret\n",
-                if step == 2 { 16 } else { 0 }
-            ),
+            &format!(".text\n.space {}\n.globl _target\n_target: ret\n", if step == 2 { 16 } else { 0 }),
             false,
         );
         let log = link(dir, &args, false);
@@ -439,12 +373,9 @@ fn macho_x86_section_relative_fields_keep_the_input_pc() {
     // displacement and target coordinate fixed, so the input PC changes the
     // relocated instruction even though its source bytes are identical.
     let mut object = std::fs::read(dir.join("entry.o")).unwrap();
-    let u32_at = |bytes: &[u8], offset: usize| {
-        u32::from_le_bytes(bytes[offset..offset + 4].try_into().unwrap()) as usize
-    };
-    let u64_at = |bytes: &[u8], offset: usize| {
-        u64::from_le_bytes(bytes[offset..offset + 8].try_into().unwrap())
-    };
+    let u32_at =
+        |bytes: &[u8], offset: usize| u32::from_le_bytes(bytes[offset..offset + 4].try_into().unwrap()) as usize;
+    let u64_at = |bytes: &[u8], offset: usize| u64::from_le_bytes(bytes[offset..offset + 8].try_into().unwrap());
     let mut command = 32;
     let mut ordinal = 0;
     let mut caller = 0;

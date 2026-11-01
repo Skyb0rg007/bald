@@ -16,14 +16,7 @@ fn coalesced_growth_shrink_and_alignment_changes_keep_owned_storage_bounded() {
     let mut out = output();
     let mut prior = None;
     for size in 1..4096 {
-        let allocation = allocate(
-            4,
-            &mut out,
-            prior,
-            size,
-            size.next_power_of_two().clamp(1, 16),
-        )
-        .unwrap();
+        let allocation = allocate(4, &mut out, prior, size, size.next_power_of_two().clamp(1, 16)).unwrap();
         assert!(allocation.arena.valid(&out));
         assert!(allocation.arena.capacity >= size);
         let cursor = out.cursor;
@@ -34,11 +27,7 @@ fn coalesced_growth_shrink_and_alignment_changes_keep_owned_storage_bounded() {
         }
         prior = Some(allocation.arena);
     }
-    assert!(
-        out.cursor < 128 + 4 * 4096,
-        "unbounded COMMON allocation history: {}",
-        out.cursor
-    );
+    assert!(out.cursor < 128 + 4 * 4096, "unbounded COMMON allocation history: {}", out.cursor);
     let allocation = allocate(4, &mut out, prior, 1024, 8192).unwrap();
     assert!(allocation.rva.is_multiple_of(8192));
     assert!(allocation.arena.valid(&out));
@@ -51,26 +40,8 @@ fn exhausted_and_foreign_allocations_never_mutate_the_output_cursor() {
         (u64::MAX, 1, None),
         (17, 3, None),
         (u64::from(u32::MAX), 16, None),
-        (
-            17,
-            16,
-            Some(Arena {
-                output: 5,
-                offset: 0,
-                capacity: 16,
-                alignment: 16,
-            }),
-        ),
-        (
-            17,
-            16,
-            Some(Arena {
-                output: 4,
-                offset: 128,
-                capacity: 32,
-                alignment: 16,
-            }),
-        ),
+        (17, 16, Some(Arena { output: 5, offset: 0, capacity: 16, alignment: 16 })),
+        (17, 16, Some(Arena { output: 4, offset: 128, capacity: 32, alignment: 16 })),
     ] {
         let cursor = out.cursor;
         assert!(allocate(4, &mut out, prior, size, alignment).is_err());
@@ -107,12 +78,7 @@ fn arithmetic_failures_do_not_publish_a_partial_allocation() {
 }
 #[test]
 fn fixed_arena_rows_reject_torn_and_ambiguous_coordinates() {
-    let row = Arena {
-        output: 4,
-        offset: 32,
-        capacity: 64,
-        alignment: 16,
-    };
+    let row = Arena { output: 4, offset: 32, capacity: 64, alignment: 16 };
     let bytes = codec::encode(row).unwrap();
     assert_eq!(codec::decode(&bytes), Some(row));
     for end in 0..bytes.len() {
@@ -126,17 +92,7 @@ fn fixed_arena_rows_reject_torn_and_ambiguous_coordinates() {
     let mut extra = bytes;
     extra.push(0);
     assert!(codec::decode(&extra).is_none());
-    for bad in [
-        Arena { capacity: 0, ..row },
-        Arena {
-            alignment: 3,
-            ..row
-        },
-        Arena {
-            offset: u64::MAX,
-            ..row
-        },
-    ] {
+    for bad in [Arena { capacity: 0, ..row }, Arena { alignment: 3, ..row }, Arena { offset: u64::MAX, ..row }] {
         assert!(codec::encode(bad).is_none());
     }
     assert_ne!(key([1; 16], 7), key([2; 16], 7));

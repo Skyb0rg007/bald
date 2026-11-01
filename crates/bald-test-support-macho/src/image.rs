@@ -26,11 +26,7 @@ pub fn be32(d: &[u8], off: usize) -> u32 {
 
 /// The NUL-terminated string starting at `off`.
 pub fn c_str(d: &[u8], off: usize) -> String {
-    let end = off
-        + d[off..]
-            .iter()
-            .position(|&b| b == 0)
-            .unwrap_or(d.len() - off);
+    let end = off + d[off..].iter().position(|&b| b == 0).unwrap_or(d.len() - off);
     String::from_utf8_lossy(&d[off..end]).into_owned()
 }
 
@@ -50,11 +46,7 @@ pub fn load_commands(d: &[u8]) -> Vec<LoadCommand> {
     let mut offset = 32usize;
     (0..le32(d, 16))
         .map(|_| {
-            let command = LoadCommand {
-                cmd: le32(d, offset),
-                offset,
-                size: le32(d, offset + 4) as usize,
-            };
+            let command = LoadCommand { cmd: le32(d, offset), offset, size: le32(d, offset + 4) as usize };
             offset += command.size;
             command
         })
@@ -124,10 +116,7 @@ pub fn segments(d: &[u8]) -> Vec<Segment> {
 
 /// The file type and every section, in the order the segments emit them.
 pub fn macho_sections(data: &[u8]) -> (u32, Vec<MachoSection>) {
-    let sections = segments(data)
-        .into_iter()
-        .flat_map(|s| s.sections)
-        .collect();
+    let sections = segments(data).into_iter().flat_map(|s| s.sections).collect();
     (le32(data, 12), sections)
 }
 
@@ -143,19 +132,16 @@ pub fn section_size(image: &Path, name: &str) -> u64 {
 
 /// End of the highest-addressed segment: where a well-formed image stops.
 pub fn last_segment_end(data: &[u8]) -> u64 {
-    segments(data)
-        .iter()
-        .map(|s| s.fileoff + s.filesize)
-        .max()
-        .unwrap_or(0)
+    segments(data).iter().map(|s| s.fileoff + s.filesize).max().unwrap_or(0)
 }
 
 /// Read `len` bytes at a virtual address, following the section table.
 pub fn read_at_vmaddr(d: &[u8], addr: u64, len: usize) -> Option<Vec<u8>> {
     // fileoff 0 marks a zerofill section, which has no bytes.
-    let s = macho_sections(d).1.into_iter().find(|s| {
-        s.file_offset != 0 && s.address <= addr && addr + len as u64 <= s.address + s.size
-    })?;
+    let s = macho_sections(d)
+        .1
+        .into_iter()
+        .find(|s| s.file_offset != 0 && s.address <= addr && addr + len as u64 <= s.address + s.size)?;
     let start = s.file_offset as usize + (addr - s.address) as usize;
     Some(d[start..start + len].to_vec())
 }
@@ -176,12 +162,7 @@ pub fn dylib_commands(d: &[u8]) -> Vec<DylibCommand> {
         .map(|c| {
             let off = c.offset;
             let name = &d[off + le32(d, off + 8) as usize..off + c.size];
-            DylibCommand {
-                cmd: c.cmd,
-                name: c_str(name, 0),
-                current: le32(d, off + 16),
-                compat: le32(d, off + 20),
-            }
+            DylibCommand { cmd: c.cmd, name: c_str(name, 0), current: le32(d, off + 16), compat: le32(d, off + 20) }
         })
         .collect()
 }

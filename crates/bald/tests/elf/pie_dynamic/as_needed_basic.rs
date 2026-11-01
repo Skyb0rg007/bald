@@ -10,50 +10,31 @@ use std::process::Command;
 
 #[test]
 fn stack_non_executable_by_default() {
-    if !bald_test_support_dynamic::prerequisites::runtime_host(
-        glibc_static_available,
-        "skipping: glibc not installed",
-    ) {
+    if !bald_test_support_dynamic::prerequisites::runtime_host(glibc_static_available, "skipping: glibc not installed")
+    {
         return;
     }
     let t = TestDir::new();
     let exe = link_via_gcc(&t, "s.c", "int main(void){return 0;}", &[]);
-    assert_eq!(
-        gnu_stack_flags(&exe),
-        "RW",
-        "default stack should be non-exec"
-    );
+    assert_eq!(gnu_stack_flags(&exe), "RW", "default stack should be non-exec");
     assert_eq!(run(&exe).status.code(), Some(0));
 
     let t2 = TestDir::new();
-    let exe2 = link_via_gcc(
-        &t2,
-        "s.c",
-        "int main(void){return 0;}",
-        &["-Wl,-z,execstack"],
-    );
+    let exe2 = link_via_gcc(&t2, "s.c", "int main(void){return 0;}", &["-Wl,-z,execstack"]);
     assert_eq!(gnu_stack_flags(&exe2), "RWE", "-z execstack should be exec");
 }
 
 #[test]
 fn as_needed_drops_unused_dso() {
-    if !bald_test_support_dynamic::prerequisites::runtime_host(
-        glibc_static_available,
-        "skipping: glibc not installed",
-    ) {
+    if !bald_test_support_dynamic::prerequisites::runtime_host(glibc_static_available, "skipping: glibc not installed")
+    {
         return;
     }
     let t = TestDir::new();
     let libsrc = t.path("u.c");
     std::fs::write(&libsrc, "int unused_export(void){return 7;}\n").unwrap();
     let so = t.path("libunused.so");
-    output_ok(
-        Command::new("gcc")
-            .args(["-shared", "-fpic", "-o"])
-            .arg(&so)
-            .arg(&libsrc),
-        "gcc",
-    );
+    output_ok(Command::new("gcc").args(["-shared", "-fpic", "-o"]).arg(&so).arg(&libsrc), "gcc");
     let dir = t.dir.path().to_str().unwrap().to_string();
     let src = t.path("m.c");
     std::fs::write(&src, "int main(void){return 0;}").unwrap();
@@ -71,14 +52,8 @@ fn as_needed_drops_unused_dso() {
         );
         readelf_stdout(&["-d"], &exe).contains("libunused")
     };
-    assert!(
-        !needed("--as-needed"),
-        "unused DSO should be dropped under --as-needed"
-    );
-    assert!(
-        needed("--no-as-needed"),
-        "DSO should be kept under --no-as-needed"
-    );
+    assert!(!needed("--as-needed"), "unused DSO should be dropped under --as-needed");
+    assert!(needed("--no-as-needed"), "DSO should be kept under --no-as-needed");
 
     // An input script's AS_NEEDED (with a quoted path) overrides the
     // surrounding --no-as-needed.
@@ -95,18 +70,13 @@ fn as_needed_drops_unused_dso() {
         "gcc",
     );
     let d = readelf_stdout(&["-d"], &scripted);
-    assert!(
-        !d.contains("libunused"),
-        "script-scoped AS_NEEDED should drop the unused DSO"
-    );
+    assert!(!d.contains("libunused"), "script-scoped AS_NEEDED should drop the unused DSO");
 }
 
 #[test]
 fn as_needed_tracks_strong_dso_dependencies_but_not_weak_references() {
-    if !bald_test_support_dynamic::prerequisites::runtime_host(
-        glibc_static_available,
-        "skipping: glibc not installed",
-    ) {
+    if !bald_test_support_dynamic::prerequisites::runtime_host(glibc_static_available, "skipping: glibc not installed")
+    {
         return;
     }
     let t = TestDir::new();
@@ -128,10 +98,7 @@ fn as_needed_tracks_strong_dso_dependencies_but_not_weak_references() {
 
     // A retained DSO's strong import keeps its --as-needed provider; the
     // executable's weak reference does not.
-    let consumer = build_dso(
-        "consumer",
-        "extern int required(void); int need(void){ return required(); }\n",
-    );
+    let consumer = build_dso("consumer", "extern int required(void); int need(void){ return required(); }\n");
     let required = build_dso("required", "int required(void){ return 42; }\n");
     let weak = build_dso("weak", "int weak_target(void){ return 7; }\n");
     let main = t.path("needed-main.c");
@@ -158,17 +125,8 @@ fn as_needed_tracks_strong_dso_dependencies_but_not_weak_references() {
     );
 
     let dynamic = readelf_stdout(&["-dW"], &exe);
-    assert!(
-        dynamic.contains("libconsumer.so"),
-        "consumer was not retained"
-    );
-    assert!(
-        dynamic.contains("librequired.so"),
-        "provider of retained DSO's strong import was dropped"
-    );
-    assert!(
-        !dynamic.contains("libweak.so"),
-        "weak executable reference incorrectly retained its provider"
-    );
+    assert!(dynamic.contains("libconsumer.so"), "consumer was not retained");
+    assert!(dynamic.contains("librequired.so"), "provider of retained DSO's strong import was dropped");
+    assert!(!dynamic.contains("libweak.so"), "weak executable reference incorrectly retained its provider");
     assert_eq!(run(&exe).status.code(), Some(0));
 }

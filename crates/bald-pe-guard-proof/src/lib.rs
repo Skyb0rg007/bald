@@ -57,11 +57,7 @@ impl Rows<'static> {
 }
 impl Rows<'_> {
     pub fn empty() -> Self {
-        Self {
-            count: 0,
-            hash: hash(&[]),
-            data: Bytes::Borrowed(&[]),
-        }
+        Self { count: 0, hash: hash(&[]), data: Bytes::Borrowed(&[]) }
     }
     pub fn same(&self, other: &Rows<'_>) -> bool {
         self.count == other.count && self.hash == other.hash
@@ -124,9 +120,7 @@ fn without_roots(counts: &[(u32, u32)], roots: &[u32], capacity: usize) -> Vec<u
         while roots.get(at) == Some(&rva) {
             at += 1;
         }
-        let remaining = count
-            .checked_sub((at - start) as u32)
-            .expect("root count is bounded by targets");
+        let remaining = count.checked_sub((at - start) as u32).expect("root count is bounded by targets");
         values.extend(std::iter::repeat_n(rva, remaining as usize));
     }
     assert_eq!(at, roots.len());
@@ -149,11 +143,7 @@ impl Proof<'static> {
             assert!(owners[kind].windows(2).all(|w| w[0].0 <= w[1].0));
             assert!(counts[kind].windows(2).all(|w| w[0].0 < w[1].0));
             let mut owner_dir = Vec::new();
-            let mut owner_data = Vec::with_capacity(if owners[kind].is_empty() {
-                0
-            } else {
-                owners[kind].len() + 4
-            });
+            let mut owner_data = Vec::with_capacity(if owners[kind].is_empty() { 0 } else { owners[kind].len() + 4 });
             let mut at = 0;
             let mut roots = None;
             while at < owners[kind].len() {
@@ -170,8 +160,7 @@ impl Proof<'static> {
                 } else if let Some(named) = roots.take() {
                     named
                 } else {
-                    let mut values: Vec<u32> =
-                        owners[kind][at..end].iter().map(|row| row.1).collect();
+                    let mut values: Vec<u32> = owners[kind][at..end].iter().map(|row| row.1).collect();
                     values.sort_unstable();
                     values
                 };
@@ -182,15 +171,9 @@ impl Proof<'static> {
                 owner_dir.extend_from_slice(&owner.to_le_bytes());
                 owner_dir.extend_from_slice(&hash(&owner_data[start..]));
                 owner_dir.extend_from_slice(&count.to_le_bytes());
+                owner_dir.extend_from_slice(&u32::try_from(start).expect("PE owner proof fits u32").to_le_bytes());
                 owner_dir.extend_from_slice(
-                    &u32::try_from(start)
-                        .expect("PE owner proof fits u32")
-                        .to_le_bytes(),
-                );
-                owner_dir.extend_from_slice(
-                    &u32::try_from(owner_data.len() - start)
-                        .expect("PE owner proof fits u32")
-                        .to_le_bytes(),
+                    &u32::try_from(owner_data.len() - start).expect("PE owner proof fits u32").to_le_bytes(),
                 );
                 at = end;
             }
@@ -202,11 +185,8 @@ impl Proof<'static> {
                 assert!(count > 0);
                 if index % BLOCK == 0 {
                     block_dir.extend_from_slice(&rva.to_le_bytes());
-                    block_dir.extend_from_slice(
-                        &u32::try_from(data.len())
-                            .expect("PE target proof fits u32")
-                            .to_le_bytes(),
-                    );
+                    block_dir
+                        .extend_from_slice(&u32::try_from(data.len()).expect("PE target proof fits u32").to_le_bytes());
                 } else {
                     put(&mut data, rva - counts[kind][index - 1].0);
                 }
@@ -216,25 +196,17 @@ impl Proof<'static> {
                 }
             }
             let mut table = Vec::with_capacity(
-                48 + owner_dir.len()
-                    + block_dir.len()
-                    + duplicates.len()
-                    + data.len()
-                    + owner_data.len(),
+                48 + owner_dir.len() + block_dir.len() + duplicates.len() + data.len() + owner_data.len(),
             );
             table.extend_from_slice(&(owner_dir.len() as u32 / OWNER as u32).to_le_bytes());
-            table.extend_from_slice(
-                &u32::try_from(counts[kind].len())
-                    .expect("PE target count fits u32")
-                    .to_le_bytes(),
-            );
+            table
+                .extend_from_slice(&u32::try_from(counts[kind].len()).expect("PE target count fits u32").to_le_bytes());
             for piece in [&owner_dir, &block_dir, &duplicates, &data, &owner_data] {
                 write_blob(&mut table, piece);
             }
             table
         });
-        let mut bytes =
-            Vec::with_capacity(8 + tables.iter().map(|table| 8 + table.len()).sum::<usize>());
+        let mut bytes = Vec::with_capacity(8 + tables.iter().map(|table| 8 + table.len()).sum::<usize>());
         bytes.extend_from_slice(MAGIC);
         for table in tables {
             write_blob(&mut bytes, &table);
@@ -288,15 +260,7 @@ pub struct Table<'a> {
 }
 impl<'a> Table<'a> {
     fn empty() -> Self {
-        Self {
-            owners: &[],
-            blocks: &[],
-            duplicates: &[],
-            data: &[],
-            owner_data: &[],
-            owner_count: 0,
-            count: 0,
-        }
+        Self { owners: &[], blocks: &[], duplicates: &[], data: &[], owner_data: &[], owner_count: 0, count: 0 }
     }
     fn parse(bytes: &'a [u8]) -> Option<Self> {
         let mut c = Cursor::new(bytes);
@@ -314,15 +278,7 @@ impl<'a> Table<'a> {
         {
             return None;
         }
-        Some(Self {
-            owners,
-            blocks,
-            duplicates,
-            data,
-            owner_data,
-            owner_count,
-            count,
-        })
+        Some(Self { owners, blocks, duplicates, data, owner_data, owner_count, count })
     }
     pub fn owner(&self, owner: u32) -> Option<Rows<'a>> {
         let at = search(self.owners, OWNER, self.owner_count, owner)?;
@@ -348,10 +304,7 @@ impl<'a> Table<'a> {
         };
         let mut rest = self.data.get(start..end)?;
         let mut last = read_u32_le(self.blocks, block * 8)?;
-        let count = self
-            .count
-            .checked_sub(block.checked_mul(BLOCK)?)?
-            .min(BLOCK);
+        let count = self.count.checked_sub(block.checked_mul(BLOCK)?)?.min(BLOCK);
         let mut values = vec![last];
         for _ in 1..count {
             let delta = num(&mut rest)?;
@@ -364,8 +317,7 @@ impl<'a> Table<'a> {
         if !rest.is_empty() {
             return None;
         }
-        if (block + 1) * 8 < self.blocks.len() && last >= read_u32_le(self.blocks, (block + 1) * 8)?
-        {
+        if (block + 1) * 8 < self.blocks.len() && last >= read_u32_le(self.blocks, (block + 1) * 8)? {
             return None;
         }
         Some(values)
@@ -392,16 +344,15 @@ impl<'a> Table<'a> {
                 continue;
             }
             let at = search(self.duplicates, 8, self.duplicates.len() / 8, rva)?;
-            let count =
-                if at < self.duplicates.len() / 8 && read_u32_le(self.duplicates, at * 8)? == rva {
-                    let count = read_u32_le(self.duplicates, at * 8 + 4)?;
-                    if count <= 1 {
-                        return None;
-                    }
-                    count
-                } else {
-                    1
-                };
+            let count = if at < self.duplicates.len() / 8 && read_u32_le(self.duplicates, at * 8)? == rva {
+                let count = read_u32_le(self.duplicates, at * 8 + 4)?;
+                if count <= 1 {
+                    return None;
+                }
+                count
+            } else {
+                1
+            };
             result.push(count);
         }
         Some(result)

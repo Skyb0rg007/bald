@@ -20,16 +20,9 @@ struct Pending<T> {
     members: Vec<(String, T)>,
     records: Vec<Option<CacheRecordId>>,
 }
-pub fn record<T>(
-    cache: CacheRecorder<'_>,
-    sources: Vec<Source<'_, T>>,
-    mut emit: impl FnMut(Group<T>),
-) {
+pub fn record<T>(cache: CacheRecorder<'_>, sources: Vec<Source<'_, T>>, mut emit: impl FnMut(Group<T>)) {
     cache.read().with_recorded_inputs(|notes| {
-        let by_path: FxHashMap<_, _> = notes
-            .iter()
-            .map(|note| (note.path.as_str(), note))
-            .collect();
+        let by_path: FxHashMap<_, _> = notes.iter().map(|note| (note.path.as_str(), note)).collect();
         let mut by_data = None;
         let mut groups: BTreeMap<&str, Pending<T>> = BTreeMap::new();
         for source in sources {
@@ -44,20 +37,13 @@ pub fn record<T>(
                             .map(|note| ((note.data.as_ptr() as usize, note.data.len()), note))
                             .collect::<FxHashMap<_, _>>()
                     });
-                    by_data
-                        .get(&(source.data.as_ptr() as usize, source.data.len()))
-                        .copied()
+                    by_data.get(&(source.data.as_ptr() as usize, source.data.len())).copied()
                 });
             let Some(note) = note else { continue };
-            let member = if note.path == source.path {
-                source.member
-            } else {
-                String::new()
-            };
-            let group = groups.entry(note.path.as_str()).or_insert_with(|| Pending {
-                members: Vec::new(),
-                records: Vec::new(),
-            });
+            let member = if note.path == source.path { source.member } else { String::new() };
+            let group = groups
+                .entry(note.path.as_str())
+                .or_insert_with(|| Pending { members: Vec::new(), records: Vec::new() });
             group.members.push((member, source.payload));
             group.records.push(source.record);
         }
@@ -65,19 +51,11 @@ pub fn record<T>(
             let Some(note) = by_path.get(path) else {
                 continue;
             };
-            let hash = note
-                .content_hash
-                .unwrap_or_else(|| bald_input_fingerprint::probe_hash(note.data));
-            if let Some(placement) = crate::recorded(
-                cache,
-                &group.records,
-                group.members.iter().map(|(name, _)| name.as_str()),
-            ) {
-                emit(Group {
-                    placement,
-                    content_hash: hash,
-                    members: group.members,
-                });
+            let hash = note.content_hash.unwrap_or_else(|| bald_input_fingerprint::probe_hash(note.data));
+            if let Some(placement) =
+                crate::recorded(cache, &group.records, group.members.iter().map(|(name, _)| name.as_str()))
+            {
+                emit(Group { placement, content_hash: hash, members: group.members });
             }
         }
     });

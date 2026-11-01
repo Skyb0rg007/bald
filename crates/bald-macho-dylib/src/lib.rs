@@ -11,9 +11,9 @@ use bald_macho_fat::{fat_slice_for, is_fat};
 use bald_macho_read::{array_bounds, command_iter, filetype, read_at, validate_string_table};
 use bald_macho_tbd_syntax::{tbd_list, tbd_records, tbd_unquote};
 use bald_macho_types::{
-    DyldInfoCommand, DylibCommand, LC_DYLD_EXPORTS_TRIE, LC_DYLD_INFO, LC_DYLD_INFO_ONLY,
-    LC_ID_DYLIB, LC_REEXPORT_DYLIB, LC_SUB_CLIENT, LC_SYMTAB, LinkeditDataCommand, MH_BUNDLE,
-    MH_DYLIB, MH_DYLIB_STUB, MH_EXECUTE, MachHeader64, Nlist64, SymtabCommand,
+    DyldInfoCommand, DylibCommand, LC_DYLD_EXPORTS_TRIE, LC_DYLD_INFO, LC_DYLD_INFO_ONLY, LC_ID_DYLIB,
+    LC_REEXPORT_DYLIB, LC_SUB_CLIENT, LC_SYMTAB, LinkeditDataCommand, MH_BUNDLE, MH_DYLIB, MH_DYLIB_STUB, MH_EXECUTE,
+    MachHeader64, Nlist64, SymtabCommand,
 };
 /// A shared library on the link line: its install name (recorded as an
 /// `LC_LOAD_DYLIB` dependency) and the set of symbols it exports.
@@ -60,8 +60,7 @@ pub fn parse_dylib_bytes(
     cputype: i32,
     subtype: Option<i32>,
 ) -> bald_error::Result<MachoDylib> {
-    parse_dylib_bytes_impl(name, whole, cputype, subtype, false)
-        .with_kind(ErrorKind::MalformedInput)
+    parse_dylib_bytes_impl(name, whole, cputype, subtype, false).with_kind(ErrorKind::MalformedInput)
 }
 /// `parse_dylib_bytes` for the executable a `-bundle_loader` binds to.
 pub fn parse_loader_bytes(
@@ -87,18 +86,11 @@ fn parse_dylib_bytes_impl(
     subtype: Option<i32>,
     executable: bool,
 ) -> Result<MachoDylib> {
-    let data = if is_fat(whole) {
-        fat_slice_for(name, whole, cputype, subtype)?
-    } else {
-        whole
-    };
+    let data = if is_fat(whole) { fat_slice_for(name, whole, cputype, subtype)? } else { whole };
     if !matches!(filetype(data), MH_DYLIB | MH_DYLIB_STUB)
         && !(executable && matches!(filetype(data), MH_EXECUTE | MH_BUNDLE))
     {
-        bail!(
-            "{name}: not a Mach-O {}",
-            if executable { "executable" } else { "dylib" }
-        );
+        bail!("{name}: not a Mach-O {}", if executable { "executable" } else { "dylib" });
     }
     let hdr: MachHeader64 = bytemuck::pod_read_unaligned(&data[..32]);
     if hdr.cputype != cputype {
@@ -121,10 +113,7 @@ fn parse_dylib_bytes_impl(
         match lc.cmd {
             LC_SUB_CLIENT => {
                 let start = read_at::<u32>(command, 8, "LC_SUB_CLIENT")? as usize;
-                let rest = command
-                    .get(start..)
-                    .filter(|_| start >= 12)
-                    .context("invalid LC_SUB_CLIENT offset")?;
+                let rest = command.get(start..).filter(|_| start >= 12).context("invalid LC_SUB_CLIENT offset")?;
                 let end = memchr::memchr(0, rest).context("unterminated LC_SUB_CLIENT")?;
                 allowable_clients.push(std::str::from_utf8(&rest[..end])?.to_owned());
             }
@@ -137,9 +126,7 @@ fn parse_dylib_bytes_impl(
                 let command_end = off + cmdsize;
                 let nstart = off
                     .checked_add(dc.name_off as usize)
-                    .filter(|&start| {
-                        start >= off + std::mem::size_of::<DylibCommand>() && start < command_end
-                    })
+                    .filter(|&start| start >= off + std::mem::size_of::<DylibCommand>() && start < command_end)
                     .with_context(|| format!("{name}: bad LC_ID_DYLIB name offset"))?;
                 let rest = &data[nstart..command_end];
                 let end = rest
@@ -182,12 +169,7 @@ fn parse_dylib_bytes_impl(
             }
             LC_SYMTAB => {
                 let st: SymtabCommand = read_at(command, 0, "LC_SYMTAB")?;
-                symtab = Some((
-                    st.symoff as usize,
-                    st.nsyms as usize,
-                    st.stroff as usize,
-                    st.strsize as usize,
-                ));
+                symtab = Some((st.symoff as usize, st.nsyms as usize, st.stroff as usize, st.strsize as usize));
             }
             _ => {}
         }
@@ -200,8 +182,7 @@ fn parse_dylib_bytes_impl(
                 let segment: bald_macho_types::SegmentCommand64 = read_at(command, 0, "segment")?;
                 array_bounds(command, 72, segment.nsects as usize, 80, "dylib sections")?;
                 for index in 0..segment.nsects as usize {
-                    let section: bald_macho_types::Section64 =
-                        read_at(command, 72 + index * 80, "section")?;
+                    let section: bald_macho_types::Section64 = read_at(command, 72 + index * 80, "section")?;
                     section_kinds.push(section.flags & bald_macho_types::SECTION_TYPE);
                 }
             }
@@ -294,13 +275,8 @@ pub fn parse_tbd_implicit(
     }
     .with_kind(ErrorKind::MalformedInput)
 }
-pub fn parse_tbd_metadata_bytes(
-    path: &Path,
-    data: &[u8],
-    arch: Option<&str>,
-) -> bald_error::Result<MachoDylib> {
-    parse_tbd_bytes_impl::<false>(path, data, arch, &|_| false, false)
-        .with_kind(ErrorKind::MalformedInput)
+pub fn parse_tbd_metadata_bytes(path: &Path, data: &[u8], arch: Option<&str>) -> bald_error::Result<MachoDylib> {
+    parse_tbd_bytes_impl::<false>(path, data, arch, &|_| false, false).with_kind(ErrorKind::MalformedInput)
 }
 #[doc(hidden)]
 pub fn parse_tbd_text<const EXPORTS: bool>(
@@ -446,8 +422,7 @@ fn parse_yaml_records<const EXPORTS: bool>(
             entry_live = true;
             in_exports = matches!(trimmed, "exports:" | "reexports:");
             in_reex_libs = trimmed == "reexported-libraries:";
-            in_clients = trimmed.starts_with("allowable-clients:")
-                || trimmed.starts_with("allowed-clients:");
+            in_clients = trimmed.starts_with("allowable-clients:") || trimmed.starts_with("allowed-clients:");
             if in_clients {
                 let value = trimmed.split_once(':').unwrap().1;
                 document.allowable_clients |= value.trim_ascii_start().starts_with('[');
@@ -460,16 +435,10 @@ fn parse_yaml_records<const EXPORTS: bool>(
             {
                 tbd_version = n;
             }
-            if let Some(v) = trimmed
-                .strip_prefix("targets:")
-                .or_else(|| trimmed.strip_prefix("archs:"))
-            {
+            if let Some(v) = trimmed.strip_prefix("targets:").or_else(|| trimmed.strip_prefix("archs:")) {
                 document_live &= policy.matches(v, doc_index);
                 if doc_index <= 0 && !document_live {
-                    bail!(
-                        "text stub is incompatible with architecture {}",
-                        arch.unwrap_or_default()
-                    );
+                    bail!("text stub is incompatible with architecture {}", arch.unwrap_or_default());
                 }
             }
             if let Some(v) = trimmed.strip_prefix("platform:")
@@ -492,20 +461,15 @@ fn parse_yaml_records<const EXPORTS: bool>(
                 }
             }
             if let Some(v) = trimmed.strip_prefix("compatibility-version:") {
-                document.compatibility_version = bald_macho_tbd_syntax::parse_version(v)
-                    .context("invalid compatibility-version")?;
+                document.compatibility_version =
+                    bald_macho_tbd_syntax::parse_version(v).context("invalid compatibility-version")?;
                 if doc_index <= 0 {
                     tbd_compat = Some(document.compatibility_version);
                 }
             }
             continue;
         }
-        if !in_exports
-            && let Some((key, _)) = trimmed
-                .strip_prefix("- ")
-                .unwrap_or(trimmed)
-                .split_once(':')
-        {
+        if !in_exports && let Some((key, _)) = trimmed.strip_prefix("- ").unwrap_or(trimmed).split_once(':') {
             bald_macho_tbd_syntax::schema::key(tbd_version, schema_section, key.trim())?;
         }
         if in_clients {
@@ -567,10 +531,8 @@ fn parse_yaml_records<const EXPORTS: bool>(
         let Some((key, value)) = body.split_once(':') else {
             continue;
         };
-        let field =
-            bald_macho_tbd_syntax::schema::symbol(tbd_version, key.trim()).ok_or_else(|| {
-                anyhow::anyhow!("unknown key `{}` in TBD v{tbd_version} exports", key.trim())
-            })?;
+        let field = bald_macho_tbd_syntax::schema::symbol(tbd_version, key.trim())
+            .ok_or_else(|| anyhow::anyhow!("unknown key `{}` in TBD v{tbd_version} exports", key.trim()))?;
         match field {
             Key::Targets => {
                 entry_live = policy.matches(value, doc_index);
@@ -588,9 +550,7 @@ fn parse_yaml_records<const EXPORTS: bool>(
             }
             // TAPI v1-v3 list re-exported libraries inside the exports
             // entries; v4 moved them to `reexported-libraries`.
-            Key::Reexports if document_live && entry_live => {
-                reexported.extend(tbd_list(value).map(str::to_string))
-            }
+            Key::Reexports if document_live && entry_live => reexported.extend(tbd_list(value).map(str::to_string)),
             Key::Weak if document_live && entry_live => {
                 for name in tbd_list(value) {
                     weak_exports.push(name.as_bytes().to_vec());
@@ -612,10 +572,9 @@ fn parse_yaml_records<const EXPORTS: bool>(
             Key::Classes if document_live && entry_live && EXPORTS => {
                 for name in tbd_list(value) {
                     let name = objc_name(name, tbd_version);
-                    for v in [
-                        format!("_OBJC_CLASS_$_{name}").into_bytes(),
-                        format!("_OBJC_METACLASS_$_{name}").into_bytes(),
-                    ] {
+                    for v in
+                        [format!("_OBJC_CLASS_$_{name}").into_bytes(), format!("_OBJC_METACLASS_$_{name}").into_bytes()]
+                    {
                         if keep(&v) {
                             exports.push(v);
                         }
@@ -623,11 +582,7 @@ fn parse_yaml_records<const EXPORTS: bool>(
                 }
             }
             Key::Ivars | Key::Eh if document_live && entry_live && EXPORTS => {
-                let prefix = if field == Key::Ivars {
-                    "_OBJC_IVAR_$_"
-                } else {
-                    "_OBJC_EHTYPE_$_"
-                };
+                let prefix = if field == Key::Ivars { "_OBJC_IVAR_$_" } else { "_OBJC_EHTYPE_$_" };
                 for name in tbd_list(value) {
                     let v = format!("{prefix}{}", objc_name(name, tbd_version)).into_bytes();
                     if keep(&v) {
@@ -661,8 +616,7 @@ fn parse_yaml_records<const EXPORTS: bool>(
         }
     }
 
-    let install_name =
-        install_name.ok_or_else(|| anyhow::anyhow!("text stub has no install-name"))?;
+    let install_name = install_name.ok_or_else(|| anyhow::anyhow!("text stub has no install-name"))?;
     let mut dylib = MachoDylib {
         app_extension_unsafe,
         warnings: Vec::new(),
@@ -683,12 +637,7 @@ fn parse_yaml_records<const EXPORTS: bool>(
 }
 
 /// An inlined document read to its end: its exports run to the lists' ends.
-fn end_document(
-    mut document: Inlined,
-    name: String,
-    exports: &[Vec<u8>],
-    weak: &[Vec<u8>],
-) -> Inlined {
+fn end_document(mut document: Inlined, name: String, exports: &[Vec<u8>], weak: &[Vec<u8>]) -> Inlined {
     document.install_name = name;
     document.exports.end = exports.len();
     document.weak_exports.end = weak.len();

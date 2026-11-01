@@ -45,8 +45,8 @@ pub fn ordered_defsym_assignments(
             }
             DefsymKind::Expression => {
                 let (name, text) = &state.defsym_exprs[index];
-                let expr = bald_script::parse_expression_for(text, lld)
-                    .with_context(|| format!("--defsym {name}={text}"))?;
+                let expr =
+                    bald_script::parse_expression_for(text, lld).with_context(|| format!("--defsym {name}={text}"))?;
                 let expr = bald_args_defsym_lex::command_line(expr, lld);
                 (name, expr)
             }
@@ -62,14 +62,7 @@ pub fn ordered_defsym_assignments(
         });
     }
     if relocatable && sections.is_none() {
-        *sections = Some(Sections::from_parsed(
-            Vec::new(),
-            Vec::new(),
-            Vec::new(),
-            vec![],
-            vec![],
-            vec![],
-        ));
+        *sections = Some(Sections::from_parsed(Vec::new(), Vec::new(), Vec::new(), vec![], vec![], vec![]));
     }
     let synthetic = append_assignments(sections, assigns);
     state.defsyms.clear();

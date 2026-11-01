@@ -17,10 +17,6 @@ pub fn addresses(object: &CoffObject<'_>, section: usize) -> bool {
     if object.header.machine == IMAGE_FILE_MACHINE_ARM64 {
         bald_code_addresses::arm64(bytes, relocated)
     } else {
-        bald_code_addresses::x86(
-            bytes,
-            object.header.machine != IMAGE_FILE_MACHINE_I386,
-            relocated,
-        )
+        bald_code_addresses::x86(bytes, object.header.machine != IMAGE_FILE_MACHINE_I386, relocated)
     }
 }

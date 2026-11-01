@@ -12,13 +12,7 @@ pub struct Image {
 }
 impl Image {
     pub fn new(map: MmapMut, sparse: bool) -> Self {
-        Self {
-            map,
-            sparse,
-            retained: 0,
-            written: 0,
-            cleared: 0,
-        }
+        Self { map, sparse, retained: 0, written: 0, cleared: 0 }
     }
     /// Source contributions are compared as units; encoded tables use small
     /// records so a single changed symbol does not dirty the whole table.
@@ -71,9 +65,9 @@ impl Image {
         if !self.sparse {
             return Ok(());
         }
-        self.map.get(bounds.clone()).ok_or_else(|| {
-            bald_error::implementation::missing("partial output gap bounds exceed image")
-        })?;
+        self.map
+            .get(bounds.clone())
+            .ok_or_else(|| bald_error::implementation::missing("partial output gap bounds exceed image"))?;
         let mut previous = bounds.start;
         for span in spans.clone() {
             if span.start < previous || span.end < span.start || span.end > bounds.end {

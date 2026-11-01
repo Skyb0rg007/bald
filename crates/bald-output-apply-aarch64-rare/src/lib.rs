@@ -60,9 +60,7 @@ pub fn apply(dst: &mut [u8], input: ApplyInput, err: &dyn Fn(&str) -> Error) -> 
         got_addr,
         ..
     } = input;
-    let word = dst
-        .get_mut(off..off.wrapping_add(4))
-        .ok_or_else(|| err("has out-of-bounds offset"))?;
+    let word = dst.get_mut(off..off.wrapping_add(4)).ok_or_else(|| err("has out-of-bounds offset"))?;
     let insn = u32::from_le_bytes([word[0], word[1], word[2], word[3]]);
     let tprel = symbol.wrapping_add(a).wrapping_sub(tp);
     let gotoff = |slot: u64| slot.wrapping_sub(got_addr) as i64;

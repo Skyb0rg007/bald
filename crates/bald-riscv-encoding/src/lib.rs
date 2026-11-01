@@ -4,9 +4,7 @@
 #![no_std]
 #![forbid(unsafe_code)]
 
-use bald_elf_types::{
-    R_RISCV_GOT_HI20, R_RISCV_PCREL_HI20, R_RISCV_TLS_GD_HI20, R_RISCV_TLS_GOT_HI20,
-};
+use bald_elf_types::{R_RISCV_GOT_HI20, R_RISCV_PCREL_HI20, R_RISCV_TLS_GD_HI20, R_RISCV_TLS_GOT_HI20};
 
 /// Set a U-type immediate, including the carry for a signed low 12-bit part.
 #[inline(always)]
@@ -25,10 +23,7 @@ pub const fn patch_lo12_i(instruction: u32, value: i64) -> u32 {
 /// whose label a `PCREL_LO12` relocation names to find it.
 #[inline]
 pub const fn is_pcrel_hi20(rtype: u32) -> bool {
-    matches!(
-        rtype,
-        R_RISCV_PCREL_HI20 | R_RISCV_GOT_HI20 | R_RISCV_TLS_GOT_HI20 | R_RISCV_TLS_GD_HI20
-    )
+    matches!(rtype, R_RISCV_PCREL_HI20 | R_RISCV_GOT_HI20 | R_RISCV_TLS_GOT_HI20 | R_RISCV_TLS_GD_HI20)
 }
 
 /// Alignment requested by a whole, in-section R_RISCV_ALIGN NOP run.
@@ -68,14 +63,7 @@ pub fn set_rvc_jump(insn: u32, v: i64) -> u32 {
     let b5 = (i >> 5) & 1;
     let b4 = (i >> 4) & 1;
     let b3_1 = (i >> 1) & 7;
-    let field = (b11 << 10)
-        | (b4 << 9)
-        | (b9_8 << 7)
-        | (b10 << 6)
-        | (b6 << 5)
-        | (b7 << 4)
-        | (b3_1 << 1)
-        | b5;
+    let field = (b11 << 10) | (b4 << 9) | (b9_8 << 7) | (b10 << 6) | (b6 << 5) | (b7 << 4) | (b3_1 << 1) | b5;
     (insn & 0xe003) | (field << 2)
 }
 
@@ -144,26 +132,12 @@ mod tests {
         assert_eq!(padding_alignment(0, 10, 8), None);
         assert_eq!(padding_alignment(2, 1, 8), None);
         assert_eq!(padding_alignment(2, u32::MAX as u64 - 1, u64::MAX), None);
-        assert_eq!(
-            padding_alignment(u32::MAX as i64 - 1, 0, u64::MAX),
-            Some(1 << 32)
-        );
+        assert_eq!(padding_alignment(u32::MAX as i64 - 1, 0, u64::MAX), Some(1 << 32));
     }
 
     #[test]
     fn paired_immediates_preserve_signed_low_part_carries() {
-        for value in [
-            -0x8000_0000,
-            -4097,
-            -2049,
-            -2048,
-            -1,
-            0,
-            2047,
-            2048,
-            4095,
-            0x7fff_f7ff,
-        ] {
+        for value in [-0x8000_0000, -4097, -2049, -2048, -1, 0, 2047, 2048, 4095, 0x7fff_f7ff] {
             // AUIPC t2 and LD t3, disp(t2), with stale immediate bits set.
             let hi = patch_hi20(0xffff_f397, value);
             let lo = patch_lo12_i(0xfff3_be03, value);

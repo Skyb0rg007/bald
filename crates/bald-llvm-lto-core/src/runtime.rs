@@ -15,18 +15,14 @@ static PINNED: Mutex<BTreeSet<PathBuf>> = Mutex::new(BTreeSet::new());
 /// Serialize entry into LLVM's process-global initialization/configuration.
 /// LLVM's own parallel code-generation tasks remain enabled within a link.
 pub fn operation() -> Result<MutexGuard<'static, ()>> {
-    OPERATIONS
-        .lock()
-        .map_err(|_| anyhow::anyhow!("LLVM operation lock poisoned"))
+    OPERATIONS.lock().map_err(|_| anyhow::anyhow!("LLVM operation lock poisoned"))
 }
 
 /// LLVM command-line registries retain addresses in loaded libraries. Keep one
 /// loader reference for the process lifetime, including after a Session drops.
 pub fn keep_loaded(path: &Path) -> Result<()> {
     let path = path.canonicalize()?;
-    let mut pinned = PINNED
-        .lock()
-        .map_err(|_| anyhow::anyhow!("LLVM library registry poisoned"))?;
+    let mut pinned = PINNED.lock().map_err(|_| anyhow::anyhow!("LLVM library registry poisoned"))?;
     if !pinned.contains(&path) {
         let library = DynamicLibrary::open(&path)?;
         std::mem::forget(library);
@@ -74,12 +70,7 @@ impl Runtime {
         }
         Ok(())
     }
-    pub(crate) fn configure(
-        &self,
-        library: &DynamicLibrary,
-        path: &Path,
-        args: &[String],
-    ) -> Result<()> {
+    pub(crate) fn configure(&self, library: &DynamicLibrary, path: &Path, args: &[String]) -> Result<()> {
         let _operation = operation()?;
         // Optimization level and scheduling are supplied in the per-link LTO
         // request. They must not mutate LLVM's process-global option parser.
@@ -91,9 +82,7 @@ impl Runtime {
         if bald_execution::embedded() && !values.is_empty() {
             return Err(bald_error::unsupported("LLVM backend command-line options require LinkOptions::with_isolated_linker; their parser may terminate its process"));
         }
-        let mut options = OPTIONS
-            .lock()
-            .map_err(|_| anyhow::anyhow!("LLVM option registry poisoned"))?;
+        let mut options = OPTIONS.lock().map_err(|_| anyhow::anyhow!("LLVM option registry poisoned"))?;
         if let Some(previous) = options.get(&self.identity) {
             ensure!(previous == &values,
                 "LLVM backend options differ from the options already configured in this process; use the same backend options for sessions sharing a runtime");

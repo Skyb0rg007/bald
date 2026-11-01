@@ -23,27 +23,13 @@ fn architecture_options_are_validated_after_target_selection() {
         .unwrap() else {
             panic!("expected arguments");
         };
-        let args = LinkArgs {
-            common: &args.common,
-            elf: &args.elf,
-        };
-        assert!(
-            super::validate_target_options(&args, arch, &diagnostics).is_ok(),
-            "{option}"
-        );
-        assert!(
-            super::validate_target_options(&args, Arch::X86_64, &diagnostics).is_err(),
-            "{option}"
-        );
+        let args = LinkArgs { common: &args.common, elf: &args.elf };
+        assert!(super::validate_target_options(&args, arch, &diagnostics).is_ok(), "{option}");
+        assert!(super::validate_target_options(&args, Arch::X86_64, &diagnostics).is_err(), "{option}");
     }
-    for option in [
-        "force-bti",
-        "pac-plt",
-        "pauth-report=warning",
-        "bti-report=warning",
-        "gcs=always",
-        "gcs-report=warning",
-    ] {
+    for option in
+        ["force-bti", "pac-plt", "pauth-report=warning", "bti-report=warning", "gcs=always", "gcs-report=warning"]
+    {
         for program in ["ld", "ld.lld"] {
             let diagnostics = Diagnostics::default();
             let ControlFlow::Continue(mut args) = bald_args::parse_with_diagnostics_and_program(
@@ -55,17 +41,10 @@ fn architecture_options_are_validated_after_target_selection() {
                 panic!("expected arguments");
             };
             args.elf.linking.ld_lld = program == "ld.lld";
-            let args = LinkArgs {
-                common: &args.common,
-                elf: &args.elf,
-            };
+            let args = LinkArgs { common: &args.common, elf: &args.elf };
             assert!(super::validate_target_options(&args, Arch::Aarch64, &diagnostics).is_ok());
             let unsupported = super::validate_target_options(&args, Arch::X86_64, &diagnostics);
-            assert_eq!(
-                unsupported.is_err(),
-                program == "ld.lld",
-                "{program} {option}"
-            );
+            assert_eq!(unsupported.is_err(), program == "ld.lld", "{program} {option}");
             assert_eq!(diagnostics.warnings(), u64::from(program == "ld"));
         }
     }
@@ -74,13 +53,7 @@ fn architecture_options_are_validated_after_target_selection() {
 #[test]
 fn audit_lists_deduplicate_gnu_names_in_encounter_order() {
     let arguments = vec!["a:b:a".to_owned(), "b:c".to_owned()];
-    assert_eq!(
-        super::audit_names(&arguments, false).as_deref(),
-        Some("a:b:c")
-    );
-    assert_eq!(
-        super::audit_names(&arguments, true).as_deref(),
-        Some("a:b:a:b:c")
-    );
+    assert_eq!(super::audit_names(&arguments, false).as_deref(), Some("a:b:c"));
+    assert_eq!(super::audit_names(&arguments, true).as_deref(), Some("a:b:a:b:c"));
     assert_eq!(super::audit_names(&[], false), None);
 }

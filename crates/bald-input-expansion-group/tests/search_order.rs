@@ -11,11 +11,7 @@ fn lists() -> Vec<Vec<PathBuf>> {
             for name in ["a", "a/.", "b"] {
                 let mut next = prefix.clone();
                 next.push(PathBuf::from(name));
-                if !lists.iter().any(|list| {
-                    list.iter()
-                        .map(|p| p.as_os_str())
-                        .eq(next.iter().map(|p| p.as_os_str()))
-                }) {
+                if !lists.iter().any(|list| list.iter().map(|p| p.as_os_str()).eq(next.iter().map(|p| p.as_os_str()))) {
                     lists.push(next);
                 }
             }
@@ -25,10 +21,7 @@ fn lists() -> Vec<Vec<PathBuf>> {
 }
 fn first_order<'a>(paths: impl Iterator<Item = &'a PathBuf>) -> Vec<PathBuf> {
     let mut seen = BTreeSet::new();
-    paths
-        .filter(|path| seen.insert(path.as_os_str().to_owned()))
-        .cloned()
-        .collect()
+    paths.filter(|path| seen.insert(path.as_os_str().to_owned())).cloned().collect()
 }
 #[test]
 fn replay_proof_preserves_every_first_occurrence_order_for_short_directory_lists() {
@@ -39,21 +32,17 @@ fn replay_proof_preserves_every_first_occurrence_order_for_short_directory_lists
                 let group = RawGroup::Script(
                     Vec::new(),
                     0,
-                    vec![ImplicitScript {
-                        replay_search_dirs: Some(own.clone()),
-                        ..Default::default()
-                    }],
+                    vec![ImplicitScript { replay_search_dirs: Some(own.clone()), ..Default::default() }],
                     0,
                 );
                 let positions: Vec<_> = earlier.iter().cloned().map(|dir| (0, dir)).collect();
                 assert_eq!(
                     group.search_dirs_redundant(base, &positions),
-                    first_order(base.iter().chain(earlier).chain(own))
-                        .iter()
-                        .map(|p| p.as_os_str())
-                        .eq(first_order(base.iter().chain(own))
-                            .iter()
-                            .map(|p| p.as_os_str())),
+                    first_order(base.iter().chain(earlier).chain(own)).iter().map(|p| p.as_os_str()).eq(first_order(
+                        base.iter().chain(own)
+                    )
+                    .iter()
+                    .map(|p| p.as_os_str())),
                     "base={base:?} earlier={earlier:?} own={own:?}"
                 );
             }

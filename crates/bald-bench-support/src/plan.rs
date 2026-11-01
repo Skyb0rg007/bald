@@ -94,10 +94,7 @@ pub struct Options {
 
 impl Options {
     pub fn parse(args: Vec<String>) -> Result<Self> {
-        ensure!(
-            args.len() >= 2 && matches!(args[0].as_str(), "screen" | "confirm"),
-            "{USAGE}"
-        );
+        ensure!(args.len() >= 2 && matches!(args[0].as_str(), "screen" | "confirm"), "{USAGE}");
         let screen = args[0] == "screen";
         let mut out = Self {
             screen,
@@ -118,10 +115,7 @@ impl Options {
                 out.report = Some(arg.into());
                 continue;
             }
-            ensure!(
-                arg == "--workload" || seen.insert(arg.clone()),
-                "duplicate option: {arg}"
-            );
+            ensure!(arg == "--workload" || seen.insert(arg.clone()), "duplicate option: {arg}");
             if arg == "--estimate" {
                 out.estimate = true;
                 continue;
@@ -136,15 +130,8 @@ impl Options {
                 _ => bail!("unknown option: {arg}"),
             }
         }
-        ensure!(
-            out.blocks > 0,
-            "positive --blocks is required for confirmation"
-        );
-        ensure!(
-            out.seconds
-                .is_none_or(|s| s.is_finite() && s > 0.0 && s <= 86400.0),
-            "seconds must be in (0, 86400]"
-        );
+        ensure!(out.blocks > 0, "positive --blocks is required for confirmation");
+        ensure!(out.seconds.is_none_or(|s| s.is_finite() && s > 0.0 && s <= 86400.0), "seconds must be in (0, 86400]");
         ensure!(out.estimate || out.report.is_some(), "report path required");
         if screen {
             ensure!(
@@ -166,34 +153,23 @@ impl Options {
             let before = self.before.as_ref().unwrap();
             let after = self.after.as_ref().unwrap();
             ensure!(
-                before != after
-                    && plan.binaries.contains_key(before)
-                    && plan.binaries.contains_key(after),
+                before != after && plan.binaries.contains_key(before) && plan.binaries.contains_key(after),
                 "select distinct source arm names"
             );
             let names: BTreeSet<_> = self.names.iter().cloned().collect();
             ensure!(
-                names.len() == self.names.len()
-                    && names
-                        .iter()
-                        .all(|n| plan.workloads.iter().any(|w| &w.name == n)),
+                names.len() == self.names.len() && names.iter().all(|n| plan.workloads.iter().any(|w| &w.name == n)),
                 "unknown or duplicate workload selection"
             );
-            plan.binaries
-                .retain(|name, _| name == before || name == after);
-            plan.comparisons = vec![Comparison {
-                before: before.clone(),
-                after: after.clone(),
-                equivalence: false,
-            }];
+            plan.binaries.retain(|name, _| name == before || name == after);
+            plan.comparisons = vec![Comparison { before: before.clone(), after: after.clone(), equivalence: false }];
             plan.workloads.retain(|w| names.contains(&w.name));
             for w in &mut plan.workloads {
                 w.rounds = 4;
             }
         } else {
             ensure!(
-                plan.comparisons.iter().any(|c| c.equivalence)
-                    && plan.comparisons.iter().any(|c| !c.equivalence),
+                plan.comparisons.iter().any(|c| c.equivalence) && plan.comparisons.iter().any(|c| !c.equivalence),
                 "confirm requires a candidate comparison and A/A equivalence control"
             );
         }
@@ -209,33 +185,19 @@ pub fn validate(plan: &Plan) -> Result<()> {
         "need arms, workloads and comparisons"
     );
     ensure!(
-        plan.confidence > 0.0
-            && plan.confidence < 1.0
-            && plan.budget_percent > 0.0
-            && plan.budget_percent < 100.0,
+        plan.confidence > 0.0 && plan.confidence < 1.0 && plan.budget_percent > 0.0 && plan.budget_percent < 100.0,
         "invalid confidence or budget"
     );
-    ensure!(
-        plan.timeout.is_finite() && plan.timeout > 0.0 && plan.timeout <= 86400.0,
-        "timeout must be in (0, 86400]"
-    );
+    ensure!(plan.timeout.is_finite() && plan.timeout > 0.0 && plan.timeout <= 86400.0, "timeout must be in (0, 86400]");
     ensure!(
         plan.threads == "auto" || plan.threads.as_u64().is_some_and(|n| n > 0),
         "threads must be auto or a positive integer"
     );
     ensure!(plan.blocks != Some(0), "blocks must be positive");
-    for path in plan
-        .binaries
-        .values()
-        .chain(plan.inputs.iter())
-        .chain(plan.replica_root.iter())
-        .chain(plan.output_root.iter())
+    for path in
+        plan.binaries.values().chain(plan.inputs.iter()).chain(plan.replica_root.iter()).chain(plan.output_root.iter())
     {
-        ensure!(
-            path.is_absolute(),
-            "path must be absolute: {}",
-            path.display()
-        );
+        ensure!(path.is_absolute(), "path must be absolute: {}", path.display());
     }
     let mut pairs = BTreeSet::new();
     for c in &plan.comparisons {
@@ -273,9 +235,6 @@ pub fn validate(plan: &Plan) -> Result<()> {
             );
         }
     }
-    ensure!(
-        matches!(plan.validation.as_str(), "execute" | "bytes" | "reference"),
-        "invalid validation mode"
-    );
+    ensure!(matches!(plan.validation.as_str(), "execute" | "bytes" | "reference"), "invalid validation mode");
     Ok(())
 }

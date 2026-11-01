@@ -7,25 +7,15 @@ fn assert_sizes(dir: &std::path::Path, expected: &[(&str, u64)]) {
     for (name, size) in expected {
         let mut found = 0;
         for table in (0..view.section_count()).filter_map(|i| view.section(i)) {
-            if !matches!(
-                table.section_type(),
-                bald_elf_types::SHT_SYMTAB | bald_elf_types::SHT_DYNSYM
-            ) {
+            if !matches!(table.section_type(), bald_elf_types::SHT_SYMTAB | bald_elf_types::SHT_DYNSYM) {
                 continue;
             }
             let strings = view.section(table.link() as usize).unwrap();
             let strings = &bytes[strings.file_range(bytes.len()).unwrap()];
-            for entry in bytes[table.file_range(bytes.len()).unwrap()]
-                .as_chunks::<24>()
-                .0
-            {
+            for entry in bytes[table.file_range(bytes.len()).unwrap()].as_chunks::<24>().0 {
                 let at = u32::from_le_bytes(entry[..4].try_into().unwrap()) as usize;
                 if strings[at..].split(|&b| b == 0).next() == Some(name.as_bytes()) {
-                    assert_eq!(
-                        u64::from_le_bytes(entry[16..24].try_into().unwrap()),
-                        *size,
-                        "{name}"
-                    );
+                    assert_eq!(u64::from_le_bytes(entry[16..24].try_into().unwrap()), *size, "{name}");
                     found += 1;
                 }
             }
@@ -80,15 +70,7 @@ fn relaxed_symbol_size_repairs_use_output_coordinates() {
     for shared in [false, true] {
         let temp = fixture();
         let dir = temp.path();
-        let mut args = vec![
-            "--no-fork",
-            "--threads=1",
-            "--stats",
-            "--incremental",
-            "-e",
-            "foo",
-            "entry.o",
-        ];
+        let mut args = vec!["--no-fork", "--threads=1", "--stats", "--incremental", "-e", "foo", "entry.o"];
         if shared {
             args.extend(["-shared", "-Bsymbolic"]);
         }

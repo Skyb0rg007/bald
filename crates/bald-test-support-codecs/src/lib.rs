@@ -10,18 +10,11 @@ fn leb_model(bytes: &[u8], signed: bool) -> (Result<i128, Leb128Error>, usize) {
     let end = bytes.iter().take(10).position(|b| b & 0x80 == 0);
     let count = end.map_or(bytes.len().min(10), |i| i + 1);
     let digits = &bytes[..count];
-    let mut value = digits
-        .iter()
-        .rev()
-        .fold(0i128, |value, byte| value * 128 + i128::from(byte & 0x7f));
+    let mut value = digits.iter().rev().fold(0i128, |value, byte| value * 128 + i128::from(byte & 0x7f));
     if signed && digits.last().is_some_and(|b| b & 0x40 != 0) {
         value -= 128i128.pow(count as u32);
     }
-    let fits = if signed {
-        i64::try_from(value).is_ok()
-    } else {
-        u64::try_from(value).is_ok()
-    };
+    let fits = if signed { i64::try_from(value).is_ok() } else { u64::try_from(value).is_ok() };
     let result = if !fits {
         Err(Leb128Error::Overflow)
     } else if end.is_some() {
@@ -46,11 +39,8 @@ fn check_leb(bytes: &[u8], start: usize) {
         assert_eq!(actual, expected);
         assert_eq!(position, start + count);
         if let Some(mut cursor) = Cursor::at(bytes, start) {
-            let actual = if signed {
-                cursor.read_sleb128().map(i128::from)
-            } else {
-                cursor.read_uleb128().map(i128::from)
-            };
+            let actual =
+                if signed { cursor.read_sleb128().map(i128::from) } else { cursor.read_uleb128().map(i128::from) };
             assert_eq!(actual, expected);
             assert_eq!(cursor.position(), position);
             assert_eq!(cursor.remaining(), &bytes[position..]);
@@ -84,10 +74,7 @@ fn check_uleb_writer(value: u64) {
         assert_eq!(padded[position], 0xa5);
         for end in 1..=padded_width {
             let mut position = 1;
-            assert_eq!(
-                read_uleb128(&padded[..end], &mut position),
-                Err(Leb128Error::Truncated)
-            );
+            assert_eq!(read_uleb128(&padded[..end], &mut position), Err(Leb128Error::Truncated));
             assert_eq!(position, end);
         }
     }
@@ -105,14 +92,9 @@ fn check_fixed_reads(bytes: &[u8], start: usize, size: usize) {
     assert_eq!(cursor.take(size), expected);
     let position = start + expected.map_or(0, <[u8]>::len);
     assert_eq!(cursor.position(), position);
-    let expected = bytes[position..]
-        .get(..8)
-        .map(|b| u64::from_le_bytes(b.try_into().unwrap()));
+    let expected = bytes[position..].get(..8).map(|b| u64::from_le_bytes(b.try_into().unwrap()));
     assert_eq!(cursor.read_u64_le(), expected);
-    assert_eq!(
-        cursor.position(),
-        position + if expected.is_some() { 8 } else { 0 }
-    );
+    assert_eq!(cursor.position(), position + if expected.is_some() { 8 } else { 0 });
     assert_eq!(cursor.remaining_len(), bytes.len() - cursor.position());
 }
 

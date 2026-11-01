@@ -15,13 +15,8 @@ fn huge_embedding_requests_are_bounded_before_any_pool_allocation() {
 fn staged_expansion_preserves_the_initial_pool_bound() {
     for requested in [MAX_THREADS, MAX_THREADS + 1, usize::MAX] {
         for inputs in [64, 301, 715, 2000] {
-            let route = bald_pool::explicit_wide_route(
-                WorkerConfig::default(),
-                Some(requested),
-                inputs,
-                Some(5 << 20),
-            )
-            .unwrap();
+            let route = bald_pool::explicit_wide_route(WorkerConfig::default(), Some(requested), inputs, Some(5 << 20))
+                .unwrap();
             assert!(route.bootstrap_workers <= MAX_THREADS);
             assert!(route.post_workers <= MAX_THREADS, "{inputs}: {route:?}");
         }
@@ -36,28 +31,19 @@ fn environment_requests_obey_the_same_bound_and_explicit_precedence() {
         assert!(environment.configured());
         assert_eq!(threads(environment, None), MAX_THREADS);
         assert_eq!(threads(environment, Some(2)), 2);
-        assert!(
-            bald_pool::explicit_wide_route(environment, Some(2), 2000, Some(5 << 20)).is_none()
-        );
+        assert!(bald_pool::explicit_wide_route(environment, Some(2), 2000, Some(5 << 20)).is_none());
         let route = bald_pool::explicit_wide_route(environment, None, 2000, Some(5 << 20)).unwrap();
         assert_eq!(route.post_workers, MAX_THREADS);
         return;
     }
     for requested in [MAX_THREADS, MAX_THREADS + 1, usize::MAX] {
         let result = std::process::Command::new(std::env::current_exe().unwrap())
-            .args([
-                "--exact",
-                "environment_requests_obey_the_same_bound_and_explicit_precedence",
-            ])
+            .args(["--exact", "environment_requests_obey_the_same_bound_and_explicit_precedence"])
             .env("BALD_TEST_WORKER_CHILD", "1")
             .env("RAYON_NUM_THREADS", requested.to_string())
             .output()
             .unwrap();
-        assert!(
-            result.status.success(),
-            "{}",
-            String::from_utf8_lossy(&result.stdout)
-        );
+        assert!(result.status.success(), "{}", String::from_utf8_lossy(&result.stdout));
     }
 }
 

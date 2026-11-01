@@ -22,25 +22,14 @@ fn key(generation: [u8; 16], path: &str, member: &str) -> [u8; 16] {
     key.bytes(member.as_bytes());
     key.finish()
 }
-pub fn record(
-    session: &Session,
-    generation: [u8; 16],
-    path: &str,
-    member: &str,
-    sites: Vec<Site>,
-) -> Option<()> {
+pub fn record(session: &Session, generation: [u8; 16], path: &str, member: &str, sites: Vec<Site>) -> Option<()> {
     if generation == [0; 16] {
         return None;
     }
     session.record(key(generation, path, member), &encode(sites)?);
     Some(())
 }
-pub fn load(
-    session: &Session,
-    generation: [u8; 16],
-    path: &str,
-    member: &str,
-) -> Option<Arc<[u8]>> {
+pub fn load(session: &Session, generation: [u8; 16], path: &str, member: &str) -> Option<Arc<[u8]>> {
     session.retained(key(generation, path, member))
 }
 pub fn encode(mut sites: Vec<Site>) -> Option<Vec<u8>> {
@@ -112,13 +101,7 @@ impl<'a> View<'a> {
 /// Check the one exact loader row, including its current selected S+A.
 /// Packed RELR owns no independent addend: its image field is repaired by
 /// the caller's authenticated last-writer byte mask instead.
-pub fn repair(
-    site: Site,
-    image: &[u8],
-    address: u64,
-    old: u64,
-    new: u64,
-) -> Option<Option<(u64, u64)>> {
+pub fn repair(site: Site, image: &[u8], address: u64, old: u64, new: u64) -> Option<Option<(u64, u64)>> {
     if site.address != address {
         return None;
     }

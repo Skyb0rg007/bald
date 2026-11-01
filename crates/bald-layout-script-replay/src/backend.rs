@@ -10,14 +10,8 @@ pub fn add_empty_inputs(
     arch: bald_elf_types::Arch,
     outsecs: &[OutputSection],
 ) {
-    let dynamic = outsecs
-        .iter()
-        .any(|section| section.sh_type == bald_elf_types::SHT_DYNAMIC && section.size != 0);
-    let plt: &[(&[u8], u64)] = if dynamic
-        && matches!(
-            arch,
-            bald_elf_types::Arch::X86 | bald_elf_types::Arch::X86_64
-        ) {
+    let dynamic = outsecs.iter().any(|section| section.sh_type == bald_elf_types::SHT_DYNAMIC && section.size != 0);
+    let plt: &[(&[u8], u64)] = if dynamic && matches!(arch, bald_elf_types::Arch::X86 | bald_elf_types::Arch::X86_64) {
         &[(b".plt", 16)]
     } else {
         &[]
@@ -29,10 +23,7 @@ pub fn add_empty_inputs(
         if made.iter().any(|input| input.name == name) {
             continue;
         }
-        if let Some(&(_, flags)) = bald_script_linker_made::LINKER_MADE
-            .iter()
-            .find(|&&(n, _)| n == name)
-        {
+        if let Some(&(_, flags)) = bald_script_linker_made::LINKER_MADE.iter().find(|&&(n, _)| n == name) {
             made.push(bald_layout_script_types::LinkerMade {
                 name,
                 id: None,

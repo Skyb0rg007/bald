@@ -39,12 +39,7 @@ fn archive_selectors_use_each_members_own_path_names_flags_and_ids() {
             protected_tails: Vec::new(),
             route_changes: Vec::new(),
             member_drifts: Some(
-                vec![Member {
-                    data: 8..data.len(),
-                    path: "lib.a(a.o)".into(),
-                    sections,
-                }]
-                .into_boxed_slice(),
+                vec![Member { data: 8..data.len(), path: "lib.a(a.o)".into(), sections }].into_boxed_slice(),
             ),
             branches_changed: false,
             symbol_sizes_changed: false,

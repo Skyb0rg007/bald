@@ -11,8 +11,7 @@ fn bigobj() -> Vec<u8> {
     let mut bytes = vec![0; 56 + 40 + 4 + 10 + 40 + 4];
     bytes[..8].copy_from_slice(&[0, 0, 255, 255, 2, 0, 100, 170]);
     bytes[12..28].copy_from_slice(&[
-        0xc7, 0xa1, 0xba, 0xd1, 0xee, 0xba, 0xa9, 0x4b, 0xaf, 0x20, 0xfa, 0xf6, 0x6a, 0xa4, 0xdc,
-        0xb8,
+        0xc7, 0xa1, 0xba, 0xd1, 0xee, 0xba, 0xa9, 0x4b, 0xaf, 0x20, 0xfa, 0xf6, 0x6a, 0xa4, 0xdc, 0xb8,
     ]);
     put32(&mut bytes, 44, 1);
     put32(&mut bytes, 48, 110);
@@ -42,19 +41,13 @@ fn bigobj_wrap_uses_the_wide_header_and_preserves_definitions() {
 
 #[test]
 fn bigobj_lto_redirect_appends_a_symbol_and_retargets_the_call() {
-    let rewritten = redirect::redirect_definitions(
-        &bigobj(),
-        &redirect::wrapped_definitions(&["f".into()], false),
-    )
-    .unwrap();
+    let rewritten =
+        redirect::redirect_definitions(&bigobj(), &redirect::wrapped_definitions(&["f".into()], false)).unwrap();
     let object = CoffObject::parse("redirect.obj", &rewritten).unwrap();
     assert_eq!(object.header.number_of_sections, 1);
     assert_eq!(object.header.number_of_symbols, 3);
     let relocation = object.relocs(0).next().unwrap();
-    assert_eq!(
-        object.symbol_name(&object.symbols[relocation.symbol.index()]),
-        b"__wrap_f"
-    );
+    assert_eq!(object.symbol_name(&object.symbols[relocation.symbol.index()]), b"__wrap_f");
 }
 
 #[test]
@@ -84,11 +77,7 @@ fn malformed_auxiliary_counts_are_not_repaired_into_valid_objects() {
         bytes[at] = 255;
         assert!(rewrite(&bytes, &wrap_renames(&["f".into()], false)).is_none());
         assert!(
-            redirect::redirect_definitions(
-                &bytes,
-                &redirect::wrapped_definitions(&["f".into()], false),
-            )
-            .is_none()
+            redirect::redirect_definitions(&bytes, &redirect::wrapped_definitions(&["f".into()], false),).is_none()
         );
     }
 }
@@ -104,19 +93,13 @@ fn redirect_preserves_trailing_payload_and_weak_auxiliary_identity() {
     put32(&mut bytes, 134, 3);
     put32(&mut bytes, 52, 3);
     bytes.extend_from_slice(b"trailing sentinel");
-    let rewritten = redirect::redirect_definitions(
-        &bytes,
-        &redirect::wrapped_definitions(&["f".into()], false),
-    )
-    .unwrap();
+    let rewritten =
+        redirect::redirect_definitions(&bytes, &redirect::wrapped_definitions(&["f".into()], false)).unwrap();
     assert_eq!(&rewritten[130..150], &bytes[130..150]);
     assert_eq!(&rewritten[174..191], b"trailing sentinel");
     let object = CoffObject::parse("weak.obj", &rewritten).unwrap();
     let relocation = object.relocs(0).next().unwrap();
-    assert_eq!(
-        object.symbol_name(&object.symbols[relocation.symbol.index()]),
-        b"__wrap_f"
-    );
+    assert_eq!(object.symbol_name(&object.symbols[relocation.symbol.index()]), b"__wrap_f");
 }
 
 #[test]
@@ -139,39 +122,23 @@ fn redirect_retargets_relocations_stored_after_the_original_tables() {
     let offset = bytes.len();
     bytes.extend_from_slice(&relocation);
     put32(&mut bytes, 80, offset);
-    let rewritten = redirect::redirect_definitions(
-        &bytes,
-        &redirect::wrapped_definitions(&["f".into()], false),
-    )
-    .unwrap();
+    let rewritten =
+        redirect::redirect_definitions(&bytes, &redirect::wrapped_definitions(&["f".into()], false)).unwrap();
     let object = CoffObject::parse("trailing-relocations.obj", &rewritten).unwrap();
     let relocation = object.relocs(0).next().unwrap();
-    assert_eq!(
-        object.symbol_name(&object.symbols[relocation.symbol.index()]),
-        b"__wrap_f"
-    );
+    assert_eq!(object.symbol_name(&object.symbols[relocation.symbol.index()]), b"__wrap_f");
 }
 
 mod reference;
 
 // Build independently of the benchmark: start from absolute_object's symbol
 // and string tables, widen records for BigObj, then add section/relocation data.
-fn ranked_fixture(
-    count: usize,
-    width: usize,
-    big: bool,
-    trailing: bool,
-    skipped: usize,
-) -> (Vec<u8>, Vec<String>) {
+fn ranked_fixture(count: usize, width: usize, big: bool, trailing: bool, skipped: usize) -> (Vec<u8>, Vec<String>) {
     let names: Vec<_> = (0..count)
         .map(|i| format!("{}{:08x}", "n".repeat(width - 8), i))
         .chain(std::iter::once("unwrapped".into()))
         .collect();
-    let absolute = absolute_object(
-        0x8664,
-        &names.iter().map(|s| (s.clone(), 0)).collect::<Vec<_>>(),
-    )
-    .unwrap();
+    let absolute = absolute_object(0x8664, &names.iter().map(|s| (s.clone(), 0)).collect::<Vec<_>>()).unwrap();
     let header = if big { 56 } else { 20 };
     let size = if big { 20 } else { 18 };
     let relocations = count * 3 + 1;
@@ -216,11 +183,7 @@ fn ranked_fixture(
     put32(&mut out, header + 20, raw);
     put32(&mut out, header + 24, relocs);
     out[header + 32..header + 34].copy_from_slice(&(relocations as u16).to_le_bytes());
-    put32(
-        &mut out,
-        header + 36,
-        0x60000020 | if skipped == 2 { 0x02000000 } else { 0 },
-    );
+    put32(&mut out, header + 36, 0x60000020 | if skipped == 2 { 0x02000000 } else { 0 });
     (out, names)
 }
 
@@ -251,11 +214,7 @@ fn wrapper_ranks_match_the_frozen_writer_for_many_names_and_aliases() {
                                 "count={count} width={width} big={big} trailing={trailing} skipped={skipped} aliases={aliases}"
                             );
                             assert_eq!(actual.is_some(), count != 0);
-                            let object = CoffObject::parse(
-                                "ranked.obj",
-                                actual.as_deref().unwrap_or(&bytes),
-                            )
-                            .unwrap();
+                            let object = CoffObject::parse("ranked.obj", actual.as_deref().unwrap_or(&bytes)).unwrap();
                             for (i, relocation) in object.relocs(0).enumerate() {
                                 let original = names[i * 37 % names.len()].as_bytes();
                                 let expected = if skipped == 0 {
@@ -263,10 +222,7 @@ fn wrapper_ranks_match_the_frozen_writer_for_many_names_and_aliases() {
                                 } else {
                                     original
                                 };
-                                assert_eq!(
-                                    object.symbol_name(&object.symbols[relocation.symbol.index()]),
-                                    expected
-                                );
+                                assert_eq!(object.symbol_name(&object.symbols[relocation.symbol.index()]), expected);
                             }
                         }
                     }
@@ -302,15 +258,11 @@ fn replacement_record_widths_preserve_inline_names_and_bigobj_padding() {
                     if width == 0 {
                         continue;
                     }
-                    let object =
-                        CoffObject::parse("record-width.obj", actual.as_deref().unwrap()).unwrap();
+                    let object = CoffObject::parse("record-width.obj", actual.as_deref().unwrap()).unwrap();
                     for (i, relocation) in object.relocs(0).enumerate() {
                         let original = names[i * 37 % names.len()].as_bytes();
                         let expected = wrapped.get(original).map_or(original, Vec::as_slice);
-                        assert_eq!(
-                            object.symbol_name(&object.symbols[relocation.symbol.index()]),
-                            expected
-                        );
+                        assert_eq!(object.symbol_name(&object.symbols[relocation.symbol.index()]), expected);
                     }
                 }
             }

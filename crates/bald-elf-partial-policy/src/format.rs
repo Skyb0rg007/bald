@@ -13,11 +13,7 @@ pub(super) fn validate(args: &LinkArgs<'_, '_>, arch: Arch) -> Result<()> {
     // LLD's CLI elf* spellings select the ELF output kind, not its machine.
     // A script OUTPUT_FORMAT instead configures an input target in both drivers.
     for name in &args.elf.script.script_targets {
-        native(
-            bald_script_targets::select_format(name, args.elf.optimization.big_endian),
-            arch,
-            lld,
-        )?;
+        native(bald_script_targets::select_format(name, args.elf.optimization.big_endian), arch, lld)?;
     }
     Ok(())
 }
@@ -44,13 +40,9 @@ mod tests {
         for lld in [false, true] {
             assert!(native("elf64-x86-64", Arch::X86_64, lld).is_ok());
             let error = native("elf32-i386", Arch::X86_64, lld).unwrap_err();
-            let expected =
-                "output format `elf32-i386` is incompatible with elf64-x86-64 input relocations";
+            let expected = "output format `elf32-i386` is incompatible with elf64-x86-64 input relocations";
             assert_eq!(error.to_string(), expected);
-            assert_eq!(
-                error.downcast_ref::<String>().map(String::as_str),
-                Some(expected)
-            );
+            assert_eq!(error.downcast_ref::<String>().map(String::as_str), Some(expected));
             assert_eq!(error.chain().count(), 1);
         }
     }

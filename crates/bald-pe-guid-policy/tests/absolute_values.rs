@@ -2,10 +2,7 @@ use bald_pe_guid_policy::fingerprint;
 use bald_pe_write_plan::PeOptions;
 #[test]
 fn values_with_equal_coff_low_words_have_distinct_image_policies() {
-    let mut opts = PeOptions {
-        command_absolute_values: vec![0x140002000],
-        ..PeOptions::default()
-    };
+    let mut opts = PeOptions { command_absolute_values: vec![0x140002000], ..PeOptions::default() };
     let first = fingerprint(&opts);
     opts.command_absolute_values[0] = 0x240002000;
     assert_ne!(first, fingerprint(&opts));

@@ -26,10 +26,7 @@ fn got_load_of_thread_local_definition_is_refused() {
     let (_, out) = t.link_to("got.out", &[&got], &["--no-fork", "-static", "-e", "_main"]);
     let stderr = String::from_utf8_lossy(&out.stderr);
     assert!(!out.status.success(), "a GOT load of a TLV linked");
-    assert!(
-        stderr.contains("GOT relocation requires that symbol _tv not be thread-local"),
-        "{stderr}"
-    );
+    assert!(stderr.contains("GOT relocation requires that symbol _tv not be thread-local"), "{stderr}");
     let tlvp = t.cc(
         "tlvp.s",
         &format!(
@@ -37,10 +34,6 @@ fn got_load_of_thread_local_definition_is_refused() {
              ldr x0, [x0, _tv@TLVPPAGEOFF]\nret\n"
         ),
     );
-    let (_, out) = t.link_to(
-        "tlvp.out",
-        &[&tlvp],
-        &["--no-fork", "-static", "-e", "_main"],
-    );
+    let (_, out) = t.link_to("tlvp.out", &[&tlvp], &["--no-fork", "-static", "-e", "_main"]);
     assert_success(&out, "TLVP load of a TLV");
 }

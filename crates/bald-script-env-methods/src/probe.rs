@@ -14,8 +14,7 @@ pub fn section() -> SectionRef {
 }
 
 fn tag(name: &[u8]) -> u64 {
-    name.iter()
-        .fold(0x9e37, |hash, &byte| hash * 31 + u64::from(byte))
+    name.iter().fold(0x9e37, |hash, &byte| hash * 31 + u64::from(byte))
 }
 
 /// Hooks append their member name and arguments to `log`.
@@ -41,10 +40,7 @@ impl Distinct {
     pub fn forwards_hook(&self, wrapper: &dyn Env, hook: Hook) -> bool {
         self.log.borrow_mut().clear();
         let result = match hook {
-            Hook::EffectCheckpoint => wrapper
-                .effect_checkpoint()
-                .map(|restore| restore())
-                .is_some(),
+            Hook::EffectCheckpoint => wrapper.effect_checkpoint().map(|restore| restore()).is_some(),
             Hook::NoteRelroEnd => {
                 wrapper.note_relro_end(1, 2, 3);
                 true
@@ -76,9 +72,7 @@ impl Env for Distinct {
     }
     fn effect_checkpoint(&self) -> Option<Box<dyn FnOnce() + '_>> {
         Some(Box::new(|| {
-            self.log
-                .borrow_mut()
-                .push("effect_checkpoint restored".to_owned());
+            self.log.borrow_mut().push("effect_checkpoint restored".to_owned());
         }))
     }
     fn dot(&self) -> u64 {
@@ -139,17 +133,13 @@ impl Env for Distinct {
         Some(23)
     }
     fn note_relro_end(&self, raw: u64, rounded: u64, prefix_end: u64) {
-        self.log
-            .borrow_mut()
-            .push(format!("note_relro_end {raw} {rounded} {prefix_end}"));
+        self.log.borrow_mut().push(format!("note_relro_end {raw} {rounded} {prefix_end}"));
     }
     fn note_headers_read(&self) {
         self.log.borrow_mut().push("note_headers_read".to_owned());
     }
     fn note_data_segment(&self, address: u64, page: u64) {
-        self.log
-            .borrow_mut()
-            .push(format!("note_data_segment {address} {page}"));
+        self.log.borrow_mut().push(format!("note_data_segment {address} {page}"));
     }
     fn data_segment_page_size(&self) -> u64 {
         11
@@ -161,9 +151,7 @@ impl Env for Distinct {
         false
     }
     fn note_assert(&self, message: &[u8]) -> bool {
-        self.log
-            .borrow_mut()
-            .push(format!("note_assert {}", String::from_utf8_lossy(message)));
+        self.log.borrow_mut().push(format!("note_assert {}", String::from_utf8_lossy(message)));
         false
     }
     fn defers(&self, _: &[u8]) -> bool {

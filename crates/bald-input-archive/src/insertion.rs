@@ -27,11 +27,7 @@ pub fn bsd(data: &[u8]) -> Option<Vec<&[u8]>> {
 fn bsd_endian(data: &[u8], little: bool) -> Option<Vec<&[u8]>> {
     let word = |at: usize| -> Option<usize> {
         let bytes = data.get(at..at.checked_add(4)?)?.try_into().ok()?;
-        Some(if little {
-            u32::from_le_bytes(bytes)
-        } else {
-            u32::from_be_bytes(bytes)
-        } as usize)
+        Some(if little { u32::from_le_bytes(bytes) } else { u32::from_be_bytes(bytes) } as usize)
     };
     let size = word(0)?;
     if size % 8 != 0 {
@@ -62,10 +58,7 @@ mod tests {
                 }
             }
             bytes.extend(b"second\0first\0");
-            assert_eq!(
-                gnu(&bytes, wide).unwrap(),
-                [b"second".to_vec(), b"first".to_vec()]
-            );
+            assert_eq!(gnu(&bytes, wide).unwrap(), [b"second".to_vec(), b"first".to_vec()]);
             bytes.pop();
             assert!(gnu(&bytes, wide).is_none());
         }
@@ -75,17 +68,10 @@ mod tests {
         for little in [false, true] {
             let mut bytes = Vec::new();
             for value in [16u32, 6, 100, 0, 80, 13] {
-                bytes.extend(if little {
-                    value.to_le_bytes()
-                } else {
-                    value.to_be_bytes()
-                });
+                bytes.extend(if little { value.to_le_bytes() } else { value.to_be_bytes() });
             }
             bytes.extend(b"first\0second\0");
-            assert_eq!(
-                bsd(&bytes).unwrap(),
-                [b"second".to_vec(), b"first".to_vec()]
-            );
+            assert_eq!(bsd(&bytes).unwrap(), [b"second".to_vec(), b"first".to_vec()]);
         }
     }
 }

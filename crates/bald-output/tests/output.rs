@@ -9,29 +9,17 @@ use bald_output_io::open_output;
 fn streaming_writer_respects_the_selected_pool_budget() {
     let plan = bald_layout_merge_types::MergeWritePlan::default();
     for workers in [1, 4, 16] {
-        let pool = rayon::ThreadPoolBuilder::new()
-            .num_threads(workers)
-            .build()
-            .unwrap();
+        let pool = rayon::ThreadPoolBuilder::new().num_threads(workers).build().unwrap();
         pool.install(|| {
-            assert_eq!(
-                bald_output::streaming_write_workers(2 << 30, &plan, true),
-                Some(workers)
-            );
-            assert_eq!(
-                bald_output::streaming_write_workers(2 << 30, &plan, false),
-                None
-            );
+            assert_eq!(bald_output::streaming_write_workers(2 << 30, &plan, true), Some(workers));
+            assert_eq!(bald_output::streaming_write_workers(2 << 30, &plan, false), None);
         });
     }
 }
 
 #[test]
 fn binary_image_span_rejects_wrapped_lma() {
-    assert_eq!(
-        binary_image_span(&[(0x1000, 0, 4), (0x2000, 4, 8)]).unwrap(),
-        (0x1000, 0x1008)
-    );
+    assert_eq!(binary_image_span(&[(0x1000, 0, 4), (0x2000, 4, 8)]).unwrap(), (0x1000, 0x1008));
     assert!(binary_image_span(&[(u64::MAX, 0, 2)]).is_err());
 }
 
@@ -40,14 +28,8 @@ fn binary_image_span_rejects_wrapped_lma() {
 fn output_hard_link_is_replaced_without_truncating_its_peer() {
     use std::io::Write;
 
-    let nonce = std::time::SystemTime::UNIX_EPOCH
-        .elapsed()
-        .unwrap()
-        .as_nanos();
-    let dir = std::env::temp_dir().join(format!(
-        "bald-output-hardlink-{}-{nonce}",
-        std::process::id()
-    ));
+    let nonce = std::time::SystemTime::UNIX_EPOCH.elapsed().unwrap().as_nanos();
+    let dir = std::env::temp_dir().join(format!("bald-output-hardlink-{}-{nonce}", std::process::id()));
     std::fs::create_dir(&dir).unwrap();
     let peer = dir.join("peer.exe");
     let output = dir.join("output.exe");

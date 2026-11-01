@@ -35,8 +35,7 @@ pub fn append<'d>(
     name: String,
     body: &'d [u8],
 ) -> Result<(), String> {
-    let object =
-        CoffObject::parse(name.clone(), body).map_err(|_| "a member to pull in does not parse")?;
+    let object = CoffObject::parse(name.clone(), body).map_err(|_| "a member to pull in does not parse")?;
     if has_directives(&object) {
         return Err(format!("{name} would be pulled in with directives"));
     }
@@ -53,10 +52,7 @@ pub mod provide;
 /// COMDATs (which keep their old copy): another object must define them
 /// now. Then the shared COMDATs they gave up that something else uses:
 /// each old copy stands for another object's (`provide`).
-pub fn given_up(
-    state: &State,
-    objects: &[(usize, CoffObject<'_>)],
-) -> (FxHashMap<u128, Pinned>, Vec<Pinned>) {
+pub fn given_up(state: &State, objects: &[(usize, CoffObject<'_>)]) -> (FxHashMap<u128, Pinned>, Vec<Pinned>) {
     let mut out = FxHashMap::default();
     let mut comdats = Vec::new();
     for (index, object) in objects {
@@ -68,9 +64,7 @@ pub fn given_up(
             if defined.contains(&pin.key) || state.movable(pin.key) {
                 continue;
             }
-            let comdat = state
-                .slot_of(detail, pin.rva)
-                .is_some_and(|s| bald_pe_incr_model::keys::shared(&s.key));
+            let comdat = state.slot_of(detail, pin.rva).is_some_and(|s| bald_pe_incr_model::keys::shared(&s.key));
             if comdat {
                 comdats.push(pin.clone());
             } else {
@@ -114,11 +108,7 @@ pub(crate) fn defined_keys(object: &CoffObject<'_>) -> FxHashSet<u128> {
 
 /// Whether anything needs pulling in: a name the objects need that nothing
 /// defines, or a given-up name no object defines now.
-pub fn needed(
-    state: &State,
-    objects: &[(usize, CoffObject<'_>)],
-    given_up: &FxHashMap<u128, Pinned>,
-) -> bool {
+pub fn needed(state: &State, objects: &[(usize, CoffObject<'_>)], given_up: &FxHashMap<u128, Pinned>) -> bool {
     !needed_keys(state, objects, given_up).is_empty()
 }
 
@@ -128,25 +118,12 @@ fn needed_keys(
     given_up: &FxHashMap<u128, Pinned>,
 ) -> FxHashSet<u128> {
     let defined: FxHashSet<u128> = objects.iter().flat_map(|(_, o)| defined_keys(o)).collect();
-    let importable = |key: u128| {
-        state
-            .importable
-            .names
-            .binary_search_by_key(&key, |e| e.0)
-            .is_ok()
-    };
-    let mut needed: FxHashSet<u128> = given_up
-        .keys()
-        .copied()
-        .filter(|key| !defined.contains(key))
-        .collect();
+    let importable = |key: u128| state.importable.names.binary_search_by_key(&key, |e| e.0).is_ok();
+    let mut needed: FxHashSet<u128> = given_up.keys().copied().filter(|key| !defined.contains(key)).collect();
     for (_, object) in objects {
         for symbol in &object.symbols {
             // Undefined externals (not commons, not weak) the link must resolve.
-            if symbol.section_number != 0
-                || symbol.storage_class != IMAGE_SYM_CLASS_EXTERNAL
-                || symbol.value != 0
-            {
+            if symbol.section_number != 0 || symbol.storage_class != IMAGE_SYM_CLASS_EXTERNAL || symbol.value != 0 {
                 continue;
             }
             let key = name_key(object.symbol_name(symbol));
@@ -184,9 +161,7 @@ pub fn next<'a>(
             // The member's definition would replace the weak default every
             // other reference is bound to.
             if state.weak_default(key) {
-                return Err(format!(
-                    "{path} would add a member that overrides a weak external's default"
-                ));
+                return Err(format!("{path} would add a member that overrides a weak external's default"));
             }
             let at = archive
                 .members
@@ -202,21 +177,16 @@ pub fn next<'a>(
             }
             let body = match archive.members[at].1 {
                 bald_coff_archive::Member::Coff(body) => body,
-                bald_coff_archive::Member::Thin(_) => inputs.read(
-                    external
-                        .as_ref()
-                        .and_then(|p| p.to_str())
-                        .ok_or("thin member path is not UTF-8")?,
-                )?,
+                bald_coff_archive::Member::Thin(_) => {
+                    inputs.read(external.as_ref().and_then(|p| p.to_str()).ok_or("thin member path is not UTF-8")?)?
+                }
                 bald_coff_archive::Member::Import(_) => continue,
                 bald_coff_archive::Member::Meta => {
                     return Err(format!("{path} would add a member a patch cannot place"));
                 }
             };
             if body.starts_with(b"BC\xC0\xDE") || body.starts_with(&[0xDE, 0xC0, 0x17, 0x0B]) {
-                return Err(format!(
-                    "{path} would add bitcode requiring the LTO frontend"
-                ));
+                return Err(format!("{path} would add bitcode requiring the LTO frontend"));
             }
             pulls.push((object, body));
         }
@@ -232,10 +202,7 @@ pub fn new_references(state: &State, objects: &[(usize, CoffObject<'_>)]) -> FxH
     let mut out = FxHashSet::default();
     for (index, object) in objects {
         for symbol in &object.symbols {
-            if symbol.section_number != 0
-                || symbol.storage_class != IMAGE_SYM_CLASS_EXTERNAL
-                || symbol.value != 0
-            {
+            if symbol.section_number != 0 || symbol.storage_class != IMAGE_SYM_CLASS_EXTERNAL || symbol.value != 0 {
                 continue;
             }
             let key = name_key(object.symbol_name(symbol));
@@ -271,10 +238,7 @@ pub fn shadowed(
             if !keys.contains(&key) || !found.insert(key) {
                 continue;
             }
-            let Ok(at) = archive
-                .members
-                .binary_search_by_key(&offset, |(offset, _)| *offset)
-            else {
+            let Ok(at) = archive.members.binary_search_by_key(&offset, |(offset, _)| *offset) else {
                 return Some(format!("{path}'s index names a missing member"));
             };
             if matches!(archive.members[at].1, bald_coff_archive::Member::Import(_)) {
@@ -282,9 +246,7 @@ pub fn shadowed(
             }
             let (object, _) = source::location(path, &archive.members[at].1, &archive.names[at]);
             if !linked.contains(object.as_str()) {
-                return Some(format!(
-                    "a new reference may pull {object} in for a name an object defines"
-                ));
+                return Some(format!("a new reference may pull {object} in for a name an object defines"));
             }
         }
     }
@@ -295,9 +257,6 @@ pub fn shadowed(
 pub fn has_directives(object: &CoffObject<'_>) -> bool {
     (0..object.sections.len()).any(|si| {
         object.section_name_at(si) == b".drectve"
-            && !object
-                .section_data(&object.sections[si])
-                .iter()
-                .all(|b| b.is_ascii_whitespace() || *b == 0)
+            && !object.section_data(&object.sections[si]).iter().all(|b| b.is_ascii_whitespace() || *b == 0)
     })
 }

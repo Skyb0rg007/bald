@@ -2,18 +2,12 @@ use bald_macho_eh_prune::prune_eh_frame;
 use bald_macho_ids::InputSectionId;
 use bald_macho_input::{MachoObject, MachoSection};
 use bald_macho_types::{
-    ARM64_RELOC_SUBTRACTOR, CPU_TYPE_ARM64, CPU_TYPE_X86_64, RelocationInfo,
-    X86_64_RELOC_SUBTRACTOR,
+    ARM64_RELOC_SUBTRACTOR, CPU_TYPE_ARM64, CPU_TYPE_X86_64, RelocationInfo, X86_64_RELOC_SUBTRACTOR,
 };
 
 mod reference;
 
-fn object(
-    bytes: Vec<u8>,
-    relocs: Vec<RelocationInfo>,
-    cpu: i32,
-    align: u32,
-) -> MachoObject<'static> {
+fn object(bytes: Vec<u8>, relocs: Vec<RelocationInfo>, cpu: i32, align: u32) -> MachoObject<'static> {
     let mut obj = MachoObject::empty(cpu);
     obj.sections.clear();
     obj.sections.push(MachoSection {
@@ -42,12 +36,7 @@ fn compare(bytes: &[u8], relocs: &[RelocationInfo], cpu: i32, align: u32, live: 
     let expected = &expected[0].sections[0];
     assert_eq!(actual.size, expected.size);
     assert_eq!(actual.rewritten, expected.rewritten);
-    let coordinates = |relocs: &[RelocationInfo]| {
-        relocs
-            .iter()
-            .map(|r| (r.r_address, r.r_info))
-            .collect::<Vec<_>>()
-    };
+    let coordinates = |relocs: &[RelocationInfo]| relocs.iter().map(|r| (r.r_address, r.r_info)).collect::<Vec<_>>();
     assert_eq!(coordinates(&actual.relocs), coordinates(&expected.relocs));
 }
 
@@ -59,16 +48,8 @@ fn generated_records_match_frozen_pruner() {
         (seed >> 32) as usize % limit
     };
     for case in 0..600 {
-        let cpu = if case % 2 == 0 {
-            CPU_TYPE_ARM64
-        } else {
-            CPU_TYPE_X86_64
-        };
-        let subtractor = if cpu == CPU_TYPE_ARM64 {
-            ARM64_RELOC_SUBTRACTOR
-        } else {
-            X86_64_RELOC_SUBTRACTOR
-        };
+        let cpu = if case % 2 == 0 { CPU_TYPE_ARM64 } else { CPU_TYPE_X86_64 };
+        let subtractor = if cpu == CPU_TYPE_ARM64 { ARM64_RELOC_SUBTRACTOR } else { X86_64_RELOC_SUBTRACTOR };
         let mut bytes = Vec::new();
         let mut relocs = Vec::new();
         let mut cies = Vec::new();
@@ -118,14 +99,8 @@ fn generated_records_match_frozen_pruner() {
         }
         let tail = bytes.len();
         bytes.extend_from_slice(&[0; 12]);
-        relocs.push(RelocationInfo {
-            r_address: tail as i32,
-            r_info: 0,
-        });
-        relocs.push(RelocationInfo {
-            r_address: -1,
-            r_info: 0,
-        });
+        relocs.push(RelocationInfo { r_address: tail as i32, r_info: 0 });
+        relocs.push(RelocationInfo { r_address: -1, r_info: 0 });
         // Pruning accepts arbitrary relocation order; the input order must
         // survive even when entries move and field writes overlap.
         for i in (1..relocs.len()).rev() {
@@ -142,22 +117,8 @@ fn generated_records_match_frozen_pruner() {
 
 #[test]
 fn unexpected_framing_and_short_records_match() {
-    for bytes in [
-        vec![],
-        vec![0; 4],
-        vec![1, 0, 0, 0],
-        [u32::MAX.to_le_bytes(), [0; 4]].concat(),
-    ] {
-        let relocs = [
-            RelocationInfo {
-                r_address: 8,
-                r_info: 2,
-            },
-            RelocationInfo {
-                r_address: 16,
-                r_info: 1,
-            },
-        ];
+    for bytes in [vec![], vec![0; 4], vec![1, 0, 0, 0], [u32::MAX.to_le_bytes(), [0; 4]].concat()] {
+        let relocs = [RelocationInfo { r_address: 8, r_info: 2 }, RelocationInfo { r_address: 16, r_info: 1 }];
         compare(&bytes, &relocs, CPU_TYPE_ARM64, 4, &[false, true]);
     }
 }
@@ -172,18 +133,9 @@ fn repairs_offsets_and_back_pointers() {
         bytes.extend_from_slice(&[0; 16]);
     }
     let relocs = vec![
-        RelocationInfo {
-            r_address: 24,
-            r_info: 1 | (3 << 25),
-        },
-        RelocationInfo {
-            r_address: 56,
-            r_info: 1 | (3 << 25) | (u32::from(X86_64_RELOC_SUBTRACTOR) << 28),
-        },
-        RelocationInfo {
-            r_address: 56,
-            r_info: 2 | (3 << 25),
-        },
+        RelocationInfo { r_address: 24, r_info: 1 | (3 << 25) },
+        RelocationInfo { r_address: 56, r_info: 1 | (3 << 25) | (u32::from(X86_64_RELOC_SUBTRACTOR) << 28) },
+        RelocationInfo { r_address: 56, r_info: 2 | (3 << 25) },
     ];
     let mut objects = [object(bytes, relocs, CPU_TYPE_X86_64, 3)];
     prune_eh_frame(&mut objects, |atom| atom.section().index() == 1);
@@ -199,15 +151,7 @@ fn repairs_offsets_and_back_pointers() {
 #[test]
 fn orphan_cie_and_personality_relocation_are_removed() {
     let bytes = [12u32.to_le_bytes().as_slice(), &[0; 12], &[0; 4]].concat();
-    let mut objects = [object(
-        bytes,
-        vec![RelocationInfo {
-            r_address: 8,
-            r_info: 0,
-        }],
-        CPU_TYPE_ARM64,
-        2,
-    )];
+    let mut objects = [object(bytes, vec![RelocationInfo { r_address: 8, r_info: 0 }], CPU_TYPE_ARM64, 2)];
     prune_eh_frame(&mut objects, |_| false);
     let section = &objects[0].sections[0];
     assert_eq!(objects[0].section_bytes(section), &[0; 4]);

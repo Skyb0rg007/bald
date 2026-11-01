@@ -39,41 +39,25 @@ fn permutation(values: &[usize], count: usize) -> bool {
         return false;
     }
     let mut seen = vec![false; count];
-    values.iter().all(|&value| {
-        seen.get_mut(value)
-            .is_some_and(|seen| !std::mem::replace(seen, true))
-    })
+    values.iter().all(|&value| seen.get_mut(value).is_some_and(|seen| !std::mem::replace(seen, true)))
 }
 fn valid(order: &Order, input: &Input<'_>) -> bool {
     let objects = input.active.len();
-    order
-        .bitcode_parse
-        .iter()
-        .all(|&file| file < input.bitcode.file_count())
-        && order
-            .shared_weak
-            .iter()
-            .all(|&(oi, _)| oi < objects + input.bitcode.file_count())
+    order.bitcode_parse.iter().all(|&file| file < input.bitcode.file_count())
+        && order.shared_weak.iter().all(|&(oi, _)| oi < objects + input.bitcode.file_count())
         && permutation(&order.list, objects)
         && permutation(&order.parse, objects)
         && order
             .first_definitions
             .iter()
             .chain(&order.contested)
-            .all(|&(name, file)| {
-                name < input.names && file < objects.saturating_add(input.bitcode.file_count())
-            })
-        && order.extractions.iter().all(|&(member, name)| {
-            member < input.positions.len() && name.is_none_or(|name| name < input.names)
-        })
+            .all(|&(name, file)| name < input.names && file < objects.saturating_add(input.bitcode.file_count()))
         && order
-            .unselected
+            .extractions
             .iter()
-            .all(|&(member, name)| member < input.positions.len() && name < input.names)
-        && order
-            .unreached
-            .iter()
-            .all(|&member| member < input.positions.len())
+            .all(|&(member, name)| member < input.positions.len() && name.is_none_or(|name| name < input.names))
+        && order.unselected.iter().all(|&(member, name)| member < input.positions.len() && name < input.names)
+        && order.unreached.iter().all(|&member| member < input.positions.len())
 }
 pub fn order(input: &Input<'_>, session: Option<&Session>) -> Order {
     if input.trace {

@@ -13,12 +13,7 @@ fn global_type(object: &Object, symbol: &Symbol) -> u32 {
         // Base globals are immutable in the PIC ABI, even when older
         // compiler objects declare them mutable. Normalize partial output
         // too so mixed compiler versions can reach the final link.
-        if import.module == "env"
-            && matches!(
-                import.name,
-                "__memory_base" | "__table_base" | "__table_base32"
-            )
-        {
+        if import.module == "env" && matches!(import.name, "__memory_base" | "__table_base" | "__table_base32") {
             import.ty & 0xff
         } else {
             import.ty
@@ -42,29 +37,15 @@ pub fn plan<'view, 'a>(
     defs: &bald_wasm_definitions::definitions::Definitions<'a>,
 ) -> Result<Plan<'view, 'a>> {
     let import_names = bald_wasm_import_names::import_names(objects, active, defs)?;
-    let live: Vec<_> = objects
-        .iter()
-        .enumerate()
-        .filter(|(i, _)| active[*i])
-        .collect();
-    let memory64 = opts
-        .memory64
-        .unwrap_or_else(|| live.iter().any(|(_, o)| o.memory64));
-    ensure!(
-        live.iter().all(|(_, o)| o.memory64 == memory64),
-        "memory width mismatch in partial link"
-    );
+    let live: Vec<_> = objects.iter().enumerate().filter(|(i, _)| active[*i]).collect();
+    let memory64 = opts.memory64.unwrap_or_else(|| live.iter().any(|(_, o)| o.memory64));
+    ensure!(live.iter().all(|(_, o)| o.memory64 == memory64), "memory width mismatch in partial link");
     let need_table = live.iter().any(|(_, o)| {
-        o.tables
-            .iter()
-            .any(|t| t.name == bald_wasm_types::table_type::INDIRECT)
+        o.tables.iter().any(|t| t.name == bald_wasm_types::table_type::INDIRECT)
             || o.global_refs.iter().flatten().any(|r| r.kind == 0)
     });
-    let table64 = live.iter().any(|(_, o)| {
-        o.tables
-            .iter()
-            .any(|t| t.name == bald_wasm_types::table_type::INDIRECT && t.ty == 4)
-    });
+    let table64 =
+        live.iter().any(|(_, o)| o.tables.iter().any(|t| t.name == bald_wasm_types::table_type::INDIRECT && t.ty == 4));
     let ptr_type = if memory64 { 0x7e } else { 0x7f };
     let features = bald_wasm_features::features::collect(opts, objects, active)?;
     let mut types = bald_wasm_types::types::Types::default();
@@ -72,17 +53,9 @@ pub fn plan<'view, 'a>(
     let mut canonical = defs.clone();
     for &(oi, object) in &live {
         type_maps[oi] = types.intern_input(&object.type_info)?;
-        for (si, s) in object
-            .symbols
-            .iter()
-            .enumerate()
-            .filter(|(_, s)| !s.local() && s.kind != 3)
-        {
+        for (si, s) in object.symbols.iter().enumerate().filter(|(_, s)| !s.local() && s.kind != 3) {
             let old = canonical.entry(s.name).or_insert((oi, si));
-            if objects[old.0].symbols[old.1].undefined()
-                && objects[old.0].symbols[old.1].weak()
-                && !s.weak()
-            {
+            if objects[old.0].symbols[old.1].undefined() && objects[old.0].symbols[old.1].weak() && !s.weak() {
                 *old = (oi, si);
             }
         }
@@ -90,10 +63,7 @@ pub fn plan<'view, 'a>(
     let resolution = Resolution {
         canonical,
         cache: bald_wasm_values::values::ResolutionCache::new(
-            objects
-                .iter()
-                .enumerate()
-                .map(|(i, o)| if active[i] { o.symbols.len() } else { 0 }),
+            objects.iter().enumerate().map(|(i, o)| if active[i] { o.symbols.len() } else { 0 }),
         ),
     };
     let resolve = |r: Ref| resolution.resolve(objects, r);
@@ -137,12 +107,8 @@ pub fn plan<'view, 'a>(
             // Visibility belongs to the selected definition. Hidden losing
             // copies and declarations must not hide a public winner. Explicit
             // import names propagate only while the selected symbol is undefined.
-            *extra_flags.entry(r).or_default() |=
-                if r == (oi, si) {
-                    s.flags & (0x20 | 0x80)
-                } else {
-                    0
-                } | if other.undefined() { s.flags & 0x40 } else { 0 };
+            *extra_flags.entry(r).or_default() |= if r == (oi, si) { s.flags & (0x20 | 0x80) } else { 0 }
+                | if other.undefined() { s.flags & 0x40 } else { 0 };
         }
     }
     let refs: Vec<_> = refs
@@ -150,9 +116,10 @@ pub fn plan<'view, 'a>(
         .filter(|&(oi, si)| {
             let s = &objects[oi].symbols[si];
             s.kind != 3
-                || objects[oi].custom.iter().any(|c| {
-                    c.section == s.index as usize && !c.chunk.discarded && opts.keep_custom(&c.name)
-                })
+                || objects[oi]
+                    .custom
+                    .iter()
+                    .any(|c| c.section == s.index as usize && !c.chunk.discarded && opts.keep_custom(&c.name))
         })
         .collect();
     let tables = bald_wasm_tables::tables::Tables::layout(
@@ -162,12 +129,7 @@ pub fn plan<'view, 'a>(
         Some(&import_names),
         need_table.then_some((
             true,
-            bald_wasm_types::table_type::TableType {
-                element: 0x70,
-                wide: table64,
-                minimum: 0,
-                maximum: None,
-            },
+            bald_wasm_types::table_type::TableType { element: 0x70, wide: table64, minimum: 0, maximum: None },
         )),
     )?;
     let symbol_ids = IndexedValues::from_entries(
@@ -179,38 +141,10 @@ pub fn plan<'view, 'a>(
     let mut tags = vec![];
     let mut data = vec![];
     for &(oi, object) in &live {
-        functions.extend(
-            object
-                .code
-                .iter()
-                .enumerate()
-                .filter(|(_, c)| !c.discarded)
-                .map(|(i, _)| (oi, i)),
-        );
-        globals.extend(
-            object
-                .defined_globals
-                .iter()
-                .enumerate()
-                .filter(|(_, c)| !c.discarded)
-                .map(|(i, _)| (oi, i)),
-        );
-        tags.extend(
-            object
-                .discarded_tags
-                .iter()
-                .enumerate()
-                .filter(|(_, d)| !**d)
-                .map(|(i, _)| (oi, i)),
-        );
-        data.extend(
-            object
-                .data
-                .iter()
-                .enumerate()
-                .filter(|(_, c)| !c.discarded)
-                .map(|(i, _)| (oi, i)),
-        );
+        functions.extend(object.code.iter().enumerate().filter(|(_, c)| !c.discarded).map(|(i, _)| (oi, i)));
+        globals.extend(object.defined_globals.iter().enumerate().filter(|(_, c)| !c.discarded).map(|(i, _)| (oi, i)));
+        tags.extend(object.discarded_tags.iter().enumerate().filter(|(_, d)| !**d).map(|(i, _)| (oi, i)));
+        data.extend(object.data.iter().enumerate().filter(|(_, c)| !c.discarded).map(|(i, _)| (oi, i)));
     }
     let mut imports = Vec::<(u8, Import)>::new();
     let mut counts = [0u32; 6];
@@ -232,8 +166,7 @@ pub fn plan<'view, 'a>(
         if s.kind != 2 {
             import.ty = type_maps[r.0][import.ty as usize];
         } else {
-            import.ty =
-                bald_wasm_value_types::remap_value(global_type(object, s), &type_maps[r.0])?;
+            import.ty = bald_wasm_value_types::remap_value(global_type(object, s), &type_maps[r.0])?;
         }
         let key = (s.kind, import.module, import.name, import.ty);
         let index = *import_ids.entry(key).or_insert_with(|| {
@@ -248,13 +181,7 @@ pub fn plan<'view, 'a>(
     // relocation metadata. Preserve the corresponding typed global imports.
     let mut got = HashMap::new();
     for &(oi, object) in &live {
-        for chunk in object
-            .code
-            .iter()
-            .chain(&object.data)
-            .chain(&object.defined_globals)
-            .filter(|c| !c.discarded)
-        {
+        for chunk in object.code.iter().chain(&object.data).chain(&object.defined_globals).filter(|c| !c.discarded) {
             for rel in object.relocs(chunk) {
                 if !matches!(rel.kind, 7 | 13) {
                     continue;
@@ -268,11 +195,7 @@ pub fn plan<'view, 'a>(
                         imports.push((
                             2,
                             Import {
-                                module: if symbol.kind == 0 {
-                                    "GOT.func"
-                                } else {
-                                    "GOT.mem"
-                                },
+                                module: if symbol.kind == 0 { "GOT.func" } else { "GOT.mem" },
                                 name: symbol.name,
                                 ty: 0x100 | ptr_type,
                             },
@@ -286,44 +209,27 @@ pub fn plan<'view, 'a>(
     bald_wasm_global_order::order(objects, &mut globals, resolve)?;
     let function_ids = IndexedValues::from_entries(
         objects.iter().map(|o| o.code.len()),
-        functions
-            .iter()
-            .enumerate()
-            .map(|(i, &r)| (r, counts[0] + i as u32)),
+        functions.iter().enumerate().map(|(i, &r)| (r, counts[0] + i as u32)),
     );
     let global_ids = IndexedValues::from_entries(
         objects.iter().map(|o| o.defined_globals.len()),
-        globals
-            .iter()
-            .enumerate()
-            .map(|(i, &r)| (r, counts[2] + i as u32)),
+        globals.iter().enumerate().map(|(i, &r)| (r, counts[2] + i as u32)),
     );
     let tag_ids = IndexedValues::from_entries(
         objects.iter().map(|o| o.tags.len()),
-        tags.iter()
-            .enumerate()
-            .map(|(i, &r)| (r, counts[4] + i as u32)),
+        tags.iter().enumerate().map(|(i, &r)| (r, counts[4] + i as u32)),
     );
-    let retained_dwarf =
-        dwarf::protected_objects(opts, objects, live.iter().map(|&(oi, _)| oi), resolve);
+    let retained_dwarf = dwarf::protected_objects(opts, objects, live.iter().map(|&(oi, _)| oi), resolve);
     let segment_limits = dwarf::SegmentLimits::new(objects, &functions, &retained_dwarf)?;
     // Output segments take wasm-ld's order in partial output too.
     bald_wasm_data_order::data_order::by_output_segment(&mut data, |(oi, di)| {
         let tls = objects[oi].data[di].tls;
         let name = objects[oi].data_names[di];
-        (
-            bald_wasm_segments::segments::name(name, tls, opts.merge_data_segments),
-            tls,
-        )
+        (bald_wasm_segments::segments::name(name, tls, opts.merge_data_segments), tls)
     });
     let mut data_layout = bald_wasm_segments::segments::Partial::layout(opts, objects, &data)?;
     dwarf::order_segments(&mut data_layout.groups, |group| {
-        group
-            .inputs
-            .iter()
-            .map(|key| segment_limits.data(key))
-            .min()
-            .unwrap_or(u32::MAX)
+        group.inputs.iter().map(|key| segment_limits.data(key)).min().unwrap_or(u32::MAX)
     });
     for (index, group) in data_layout.groups.iter().enumerate() {
         for &key in &group.inputs {
@@ -331,10 +237,8 @@ pub fn plan<'view, 'a>(
         }
     }
     let data_ids = &data_layout.ids;
-    let mut passive_elements: Vec<_> = live
-        .iter()
-        .flat_map(|&(oi, o)| o.runtime_elements().map(move |(ei, e)| (oi, ei, e)))
-        .collect();
+    let mut passive_elements: Vec<_> =
+        live.iter().flat_map(|&(oi, o)| o.runtime_elements().map(move |(ei, e)| (oi, ei, e))).collect();
     let element_ids = segment_limits.assign_elements(&mut passive_elements);
     for &r in &refs {
         let object = &objects[r.0];

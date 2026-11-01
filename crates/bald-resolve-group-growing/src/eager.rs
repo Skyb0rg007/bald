@@ -13,11 +13,7 @@ pub fn collect<'link, T: ExtractionInput<'link>, R: Fn(&[u8]) -> Option<&'link [
     let mut eager = Vec::new();
     for (index, file) in files.iter().enumerate() {
         let mut add = |name: &'link [u8], kind, cached: Option<u64>| {
-            let renamed = if kind == 0 || kind == 3 {
-                rename(name)
-            } else {
-                None
-            };
+            let renamed = if kind == 0 || kind == 3 { rename(name) } else { None };
             let name = EagerName::new(keys, name, cached, renamed);
             eager.push((order.read(index), name, kind))
         };
@@ -32,11 +28,7 @@ pub fn collect<'link, T: ExtractionInput<'link>, R: Fn(&[u8]) -> Option<&'link [
                         None => (object.sym_name(symbol), None),
                     };
                     let kind = if symbol.is_undef() {
-                        if symbol.binding() == bald_elf_types::STB_WEAK {
-                            3
-                        } else {
-                            0
-                        }
+                        if symbol.binding() == bald_elf_types::STB_WEAK { 3 } else { 0 }
                     } else {
                         if symbol.is_common() {
                             1
@@ -49,12 +41,7 @@ pub fn collect<'link, T: ExtractionInput<'link>, R: Fn(&[u8]) -> Option<&'link [
                     add(name, kind, cached);
                 }
             }
-            ExtractionView::Summary {
-                syms,
-                meta,
-                lazy: false,
-                ..
-            } => {
+            ExtractionView::Summary { syms, meta, lazy: false, .. } => {
                 for (index, symbol) in syms.iter().enumerate() {
                     let cached = meta.get(index).map(|meta| meta.c);
                     match symbol {
@@ -68,15 +55,7 @@ pub fn collect<'link, T: ExtractionInput<'link>, R: Fn(&[u8]) -> Option<&'link [
             }
             ExtractionView::Dso(dso) => {
                 for reference in &dso.refs {
-                    add(
-                        reference.name,
-                        if reference.kind == bald_dynamic::DsoRefKind::Strong {
-                            0
-                        } else {
-                            3
-                        },
-                        None,
-                    );
+                    add(reference.name, if reference.kind == bald_dynamic::DsoRefKind::Strong { 0 } else { 3 }, None);
                 }
                 for &name in dso.defs.keys() {
                     add(name, 2, None);
@@ -96,9 +75,7 @@ pub fn has_weak_definition<'link, T: ExtractionInput<'link>>(files: &[T]) -> boo
         ExtractionView::Object(object) => object.symbols[object.first_global..]
             .iter()
             .any(|symbol| !symbol.is_undef() && symbol.binding() == bald_elf_types::STB_WEAK),
-        ExtractionView::Summary { syms, .. } => {
-            syms.iter().any(|symbol| matches!(symbol, LazySym::Def(_)))
-        }
+        ExtractionView::Summary { syms, .. } => syms.iter().any(|symbol| matches!(symbol, LazySym::Def(_))),
         ExtractionView::Dso(_) => false,
     })
 }

@@ -56,15 +56,11 @@ fn lldmap_lists_contributions_where_the_image_holds_them() {
     let exe = t.path("m.exe");
     let map = t.path("m.lld.map");
     let mut link = bald("main", &exe);
-    link.args([&a, &b, &lib])
-        .arg(format!("/lldmap:{}", map.display()));
+    link.args([&a, &b, &lib]).arg(format!("/lldmap:{}", map.display()));
     assert_ok(&link.output().unwrap());
     let text = fs::read_to_string(&map).unwrap();
     let mut lines = text.lines();
-    assert_eq!(
-        lines.next(),
-        Some("Address  Size     Align Out     In      Symbol")
-    );
+    assert_eq!(lines.next(), Some("Address  Size     Align Out     In      Symbol"));
 
     let image = fs::read(&exe).unwrap();
     let objects = [(&a, "a.obj"), (&b, "b.obj"), (&c, "c.obj")];
@@ -94,25 +90,16 @@ fn lldmap_lists_contributions_where_the_image_holds_them() {
             .find(|(path, _)| Path::new(file) == **path)
             .unwrap_or_else(|| panic!("unexpected input {file}"));
         let object = fs::read(path).unwrap();
-        let (_, raw_size, raw, relocations) = coff_sections(&object)
-            .into_iter()
-            .find(|(name, ..)| name == section)
-            .unwrap();
+        let (_, raw_size, raw, relocations) =
+            coff_sections(&object).into_iter().find(|(name, ..)| name == section).unwrap();
         assert_eq!(size, raw_size as u64, "{line}");
         if relocations == 0 && raw != 0 && size != 0 {
-            assert_eq!(
-                read_at_rva(&exe, address, raw_size),
-                object[raw..raw + raw_size],
-                "{line}"
-            );
+            assert_eq!(read_at_rva(&exe, address, raw_size), object[raw..raw + raw_size], "{line}");
             compared.push(format!("{}:({section})", file.rsplit('/').next().unwrap()));
         }
     }
     for wanted in ["b.obj:(.data)", "c.obj:(.rdata)", "a.obj:(.rdata)"] {
-        assert!(
-            compared.iter().any(|seen| seen == wanted),
-            "{compared:?}\n{text}"
-        );
+        assert!(compared.iter().any(|seen| seen == wanted), "{compared:?}\n{text}");
     }
     let entry = read_u32(&image, read_u32(&image, 0x3c) as usize + 24 + 16);
     assert_eq!(seen_main, Some(u64::from(entry)), "{text}");
@@ -120,13 +107,11 @@ fn lldmap_lists_contributions_where_the_image_holds_them() {
     // GNU `-Map` writes the same map; `/MAP` link.exe's format.
     let slash_map = t.path("slash.map");
     let mut link = bald("main", &t.path("slash.exe"));
-    link.args([&a, &b, &lib])
-        .arg(format!("/MAP:{}", slash_map.display()));
+    link.args([&a, &b, &lib]).arg(format!("/MAP:{}", slash_map.display()));
     assert_ok(&link.output().unwrap());
     let gnu_map = t.path("gnu.map");
     let mut link = bald("main", &t.path("gnu.exe"));
-    link.args([&a, &b, &lib])
-        .arg(format!("-Map={}", gnu_map.display()));
+    link.args([&a, &b, &lib]).arg(format!("-Map={}", gnu_map.display()));
     assert_ok(&link.output().unwrap());
     assert_eq!(fs::read_to_string(&gnu_map).unwrap(), text);
     let slash = fs::read_to_string(&slash_map).unwrap();
@@ -181,28 +166,16 @@ fn lld_link_noentry_and_demangle_no() {
         return;
     }
     let t = P::new();
-    let object = t.cc(
-        "lib.c",
-        "int twice(int x) __asm__(\"_Z5twicei\");\nint twice(int x) { return 2 * x; }\n",
-    );
+    let object = t.cc("lib.c", "int twice(int x) __asm__(\"_Z5twicei\");\nint twice(int x) { return 2 * x; }\n");
     let driver = t.path("lld-link");
     #[cfg(unix)]
     std::os::unix::fs::symlink(bald_test_support_base::bald_executable(), &driver).unwrap();
     #[cfg(not(unix))]
     fs::copy(bald_test_support_base::bald_executable(), &driver).unwrap();
-    for (demangle, shown) in [
-        (&["/demangle:no"][..], " _Z5twicei"),
-        (&[][..], " twice(int)"),
-    ] {
+    for (demangle, shown) in [(&["/demangle:no"][..], " _Z5twicei"), (&[][..], " twice(int)")] {
         let image = t.path("lib.dll");
         let status = Command::new(&driver)
-            .args([
-                "/nologo",
-                "/dll",
-                "/noentry",
-                "/export:_Z5twicei",
-                "--no-fork",
-            ])
+            .args(["/nologo", "/dll", "/noentry", "/export:_Z5twicei", "--no-fork"])
             .args(demangle)
             .arg(format!("/out:{}", image.display()))
             .arg(format!("/lldmap:{}", t.path("lib.map").display()))
@@ -210,20 +183,13 @@ fn lld_link_noentry_and_demangle_no() {
             .output()
             .unwrap();
         assert_ok(&status);
-        let headers = Command::new("llvm-readobj")
-            .arg("--file-headers")
-            .arg(&image)
-            .output()
-            .unwrap();
+        let headers = Command::new("llvm-readobj").arg("--file-headers").arg(&image).output().unwrap();
         assert!(
             String::from_utf8_lossy(&headers.stdout).contains("AddressOfEntryPoint: 0x0"),
             "a /NOENTRY DLL has an entry point"
         );
         let map = fs::read_to_string(t.path("lib.map")).unwrap();
-        assert!(
-            map.lines().any(|line| line.ends_with(shown)),
-            "{shown}: {map}"
-        );
+        assert!(map.lines().any(|line| line.ends_with(shown)), "{shown}: {map}");
     }
     let exe = Command::new(&driver)
         .args(["/nologo", "/noentry", "--no-fork"])
@@ -264,10 +230,7 @@ fn lldmap_demangles_msvc_names() {
         "__declspec(dllimport) void __cdecl g(void)",
         "main",
     ] {
-        assert!(
-            text.lines().any(|line| line.ends_with(&format!(" {name}"))),
-            "{name}: {text}"
-        );
+        assert!(text.lines().any(|line| line.ends_with(&format!(" {name}"))), "{name}: {text}");
     }
 }
 
@@ -302,8 +265,7 @@ fn sections_without_an_alignment_take_the_coff_default() {
     fs::write(&second, object).unwrap();
     let map = t.path("align.map");
     let mut link = bald("main", &t.path("align.exe"));
-    link.args([&first, &second])
-        .arg(format!("/lldmap:{}", map.display()));
+    link.args([&first, &second]).arg(format!("/lldmap:{}", map.display()));
     assert_ok(&link.output().unwrap());
     let text = fs::read_to_string(&map).unwrap();
     let address = |name: &str| {
@@ -338,14 +300,7 @@ fn gnu_style_sections_without_an_alignment_take_bfds_default() {
         )
         .unwrap();
         let object = t.path(&format!("gnu_align_{arch}.o"));
-        assert_ok(
-            &Command::new(&as_)
-                .arg("-o")
-                .arg(&object)
-                .arg(&source)
-                .output()
-                .unwrap(),
-        );
+        assert_ok(&Command::new(&as_).arg("-o").arg(&object).arg(&source).output().unwrap());
         let mut bytes = fs::read(&object).unwrap();
         for (index, (name, ..)) in coff_sections(&bytes).into_iter().enumerate() {
             if name.starts_with(".rdata") {
@@ -364,14 +319,7 @@ fn gnu_style_sections_without_an_alignment_take_bfds_default() {
                 .unwrap_or_else(|| panic!("no blob in {}", image.display()))
         };
         let gnu = t.path(&format!("gnu_align_{arch}_ld.exe"));
-        assert_ok(
-            &Command::new(&ld)
-                .arg("-o")
-                .arg(&gnu)
-                .arg(&object)
-                .output()
-                .unwrap(),
-        );
+        assert_ok(&Command::new(&ld).arg("-o").arg(&gnu).arg(&object).output().unwrap());
         let ours = t.path(&format!("gnu_align_{arch}_bald.exe"));
         assert_ok(
             &Command::new(bald_test_support_base::bald_executable())
@@ -413,11 +361,7 @@ fn map_writes_link_exe_format_as_lld_link() {
     fs::write(&def, "LIBRARY kernel32.dll\nEXPORTS\n GetLastError\n").unwrap();
     let library = t.path("k.lib");
     let mut dlltool = Command::new("llvm-dlltool");
-    dlltool
-        .args(["-m", "i386:x86-64", "-d"])
-        .arg(&def)
-        .arg("-l")
-        .arg(&library);
+    dlltool.args(["-m", "i386:x86-64", "-d"]).arg(&def).arg("-l").arg(&library);
     assert_ok(&dlltool.output().unwrap());
     let mut maps = Vec::new();
     for tag in ["bald", "lld"] {
@@ -444,17 +388,10 @@ fn map_writes_link_exe_format_as_lld_link() {
             .lines()
             .map(|line| {
                 let mut words: Vec<&str> = line.split_whitespace().collect();
-                if words
-                    .first()
-                    .is_some_and(|word| word.len() == 13 && word.as_bytes()[4] == b':')
-                {
+                if words.first().is_some_and(|word| word.len() == 13 && word.as_bytes()[4] == b':') {
                     words.remove(0);
                     // The section table's length; a symbol's address.
-                    let at = if words.last() == Some(&"CODE") || words.last() == Some(&"DATA") {
-                        0
-                    } else {
-                        1
-                    };
+                    let at = if words.last() == Some(&"CODE") || words.last() == Some(&"DATA") { 0 } else { 1 };
                     if words.len() > at {
                         words.remove(at);
                     }
@@ -466,25 +403,13 @@ fn map_writes_link_exe_format_as_lld_link() {
             })
             .collect();
         // The section table follows the layout, which differs.
-        let start = lines
-            .iter()
-            .position(|l| l.starts_with("Start Length"))
-            .unwrap();
-        let end = lines
-            .iter()
-            .position(|l| l.starts_with("Address Publics"))
-            .unwrap();
+        let start = lines.iter().position(|l| l.starts_with("Start Length")).unwrap();
+        let end = lines.iter().position(|l| l.starts_with("Address Publics")).unwrap();
         lines.drain(start + 1..end);
         lines.sort();
         lines
     };
-    assert_eq!(
-        normal(&maps[0]),
-        normal(&maps[1]),
-        "{}\n{}",
-        maps[0],
-        maps[1]
-    );
+    assert_eq!(normal(&maps[0]), normal(&maps[1]), "{}\n{}", maps[0], maps[1]);
     for line in [
         " Preferred load address is 0000000140000000\n",
         " Start         Length     Name                   Class\n",
@@ -494,14 +419,7 @@ fn map_writes_link_exe_format_as_lld_link() {
     ] {
         assert!(maps[0].contains(line), "{line}: {}", maps[0]);
     }
-    let symbol = maps[0]
-        .lines()
-        .find(|line| line.contains(" __imp_GetLastError "))
-        .unwrap();
+    let symbol = maps[0].lines().find(|line| line.contains(" __imp_GetLastError ")).unwrap();
     assert!(symbol.ends_with("     k:kernel32.dll"), "{symbol}");
-    assert!(
-        maps[0].contains(" .text                   CODE\n"),
-        "{}",
-        maps[0]
-    );
+    assert!(maps[0].contains(" .text                   CODE\n"), "{}", maps[0]);
 }

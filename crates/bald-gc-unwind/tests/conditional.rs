@@ -7,16 +7,8 @@ fn empty_edges_still_advance_a_reversed_conditional_chain() {
     let section = |index| InputSectionId::from_usize_unchecked(0, index);
     let group = ArmedFdeGroup {
         fdes: vec![
-            Fde {
-                func: section(1),
-                lsda_start: 0,
-                lsda_len: 1,
-            },
-            Fde {
-                func: section(0),
-                lsda_start: 1,
-                lsda_len: 1,
-            },
+            Fde { func: section(1), lsda_start: 0, lsda_len: 1 },
+            Fde { func: section(0), lsda_start: 1, lsda_len: 1 },
         ],
         lsdas: vec![section(2), section(1)],
     };

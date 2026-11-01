@@ -10,12 +10,9 @@ use std::num::NonZeroU32;
 #[test]
 fn memory_cursor_retains_the_final_raw_walk_including_empty_orphan_resets() {
     for partial in [false, true] {
-        for (orphans, info, tls) in [
-            (false, false, false),
-            (true, false, false),
-            (false, true, false),
-            (false, false, true),
-        ] {
+        for (orphans, info, tls) in
+            [(false, false, false), (true, false, false), (false, true, false), (false, false, true)]
+        {
             let text = format!(
                 "MEMORY {{ FLASH : ORIGIN = ALIGN(4096), LENGTH = ALIGN(16) + 64 RAM : ORIGIN = 0x400000, LENGTH = 0x1000000 }} SECTIONS {{ .text 0x400000 : {{ *(.text) }} >RAM .query 0x401000 : {{ QUAD(ORIGIN(FLASH)); }} >RAM . = 0x509123; {} }} late_origin = ORIGIN(FLASH);",
                 if info {
@@ -26,17 +23,9 @@ fn memory_cursor_retains_the_final_raw_walk_including_empty_orphan_resets() {
                     ""
                 }
             );
-            let script = bald_script_parse::parse_linking_for(&text, None, false, true)
-                .unwrap()
-                .sections
-                .unwrap();
+            let script = bald_script_parse::parse_linking_for(&text, None, false, true).unwrap().sections.unwrap();
             let names: &[(&[u8], u64, u64)] = if orphans {
-                &[
-                    (b".text", 12, 6),
-                    (b".query", 8, 2),
-                    (b".data", 0, 3),
-                    (b".bss", 0, 3),
-                ]
+                &[(b".text", 12, 6), (b".query", 8, 2), (b".data", 0, 3), (b".bss", 0, 3)]
             } else if info {
                 &[(b".text", 12, 6), (b".query", 8, 2), (b".note", 1, 0)]
             } else if tls {
@@ -47,9 +36,10 @@ fn memory_cursor_retains_the_final_raw_walk_including_empty_orphan_resets() {
             let mut outputs: Vec<_> = names
                 .iter()
                 .map(|&(name, size, flags)| {
-                    let command = script.commands().iter().position(
-                    |command| matches!(command, Command::Output(section) if section.name == name),
-                );
+                    let command = script
+                        .commands()
+                        .iter()
+                        .position(|command| matches!(command, Command::Output(section) if section.name == name));
                     OutputSection {
                         mbind_node: 0,
                         name: name.to_vec().into_boxed_slice(),
@@ -74,16 +64,10 @@ fn memory_cursor_retains_the_final_raw_walk_including_empty_orphan_resets() {
                     }
                 })
                 .collect();
-            let order: Vec<_> = (0..outputs.len())
-                .map(|n| OutputSectionId::from_u32(n as u32))
-                .collect();
+            let order: Vec<_> = (0..outputs.len()).map(|n| OutputSectionId::from_u32(n as u32)).collect();
             let anchors: Vec<_> = outputs
                 .iter()
-                .map(|output| {
-                    output
-                        .script_index()
-                        .map_or(script.commands().len() as i64 - 1, |n| n as i64)
-                })
+                .map(|output| output.script_index().map_or(script.commands().len() as i64 - 1, |n| n as i64))
                 .collect();
             let dots = script
                 .effective_assignments()
@@ -127,11 +111,7 @@ fn memory_cursor_retains_the_final_raw_walk_including_empty_orphan_resets() {
                 bald_elf_types::Arch::X86_64,
             )
             .unwrap();
-            let expected = if orphans && !partial {
-                0x401008
-            } else {
-                0x509123
-            };
+            let expected = if orphans && !partial { 0x401008 } else { 0x509123 };
             assert_eq!(
                 result.replayed.empty.memory_cursor,
                 Some(expected),

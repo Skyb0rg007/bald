@@ -16,10 +16,7 @@ pub(super) unsafe fn digest_chunk_aes(ci: usize, chunk: &[u8]) -> DigestPartial 
             for (lane, state) in states.iter_mut().enumerate() {
                 // ARM AESE adds its key before substitution. A zero key,
                 // followed by AESMC and XOR, matches x86 AESENC exactly.
-                *state = veorq_u8(
-                    vaesmcq_u8(vaeseq_u8(*state, zero)),
-                    vld1q_u8(chunk.as_ptr().add(off + lane * 16)),
-                );
+                *state = veorq_u8(vaesmcq_u8(vaeseq_u8(*state, zero)), vld1q_u8(chunk.as_ptr().add(off + lane * 16)));
             }
             off += 128;
         }

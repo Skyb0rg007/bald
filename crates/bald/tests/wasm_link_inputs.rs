@@ -13,20 +13,11 @@ fn compile(dir: &Path, name: &str, source: &str, flags: &[&str]) {
         .args(["-o", &format!("{name}.o")])
         .output()
         .unwrap();
-    assert!(
-        output.status.success(),
-        "{}",
-        String::from_utf8_lossy(&output.stderr)
-    );
+    assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
 }
 
 fn bald(dir: &Path, args: &[&str]) -> Output {
-    Command::new(bald_executable())
-        .current_dir(dir)
-        .arg("--wasm")
-        .args(args)
-        .output()
-        .unwrap()
+    Command::new(bald_executable()).current_dir(dir).arg("--wasm").args(args).output().unwrap()
 }
 
 fn linked(dir: &Path, args: &[&str]) -> String {
@@ -63,10 +54,7 @@ fn single_dash_stack_first_spellings_are_accepted() {
     let dir = temp.path();
     compile(dir, "m", "int m(void) { return 3; }\n", &[]);
     for option in ["-stack-first", "-no-stack-first"] {
-        linked(
-            dir,
-            &["m.o", option, "--no-entry", "--export=m", "-o", "out.wasm"],
-        );
+        linked(dir, &["m.o", option, "--no-entry", "--export=m", "-o", "out.wasm"]);
     }
 }
 
@@ -77,12 +65,7 @@ fn foreign_archive_members_are_skipped_with_a_warning() {
     let temp = tempfile::tempdir().unwrap();
     let dir = temp.path();
     compile(dir, "x", "int x(void) { return 5; }\n", &[]);
-    compile(
-        dir,
-        "m",
-        "int x(void);\nint m(void) { return x() + 7; }\n",
-        &[],
-    );
+    compile(dir, "m", "int x(void);\nint m(void) { return x() + 7; }\n", &[]);
     std::fs::write(dir.join("junk.txt"), "hello\n").unwrap();
     // Keep the fixture identical on hosts where llvm-ar defaults to Darwin.
     let output = Command::new("llvm-ar")
@@ -91,33 +74,9 @@ fn foreign_archive_members_are_skipped_with_a_warning() {
         .output()
         .unwrap();
     assert!(output.status.success());
-    let stderr = linked(
-        dir,
-        &[
-            "m.o",
-            "junk.a",
-            "--no-entry",
-            "--export=m",
-            "-o",
-            "out.wasm",
-        ],
-    );
-    assert!(
-        stderr.contains("is neither Wasm object file nor LLVM bitcode"),
-        "{stderr}"
-    );
-    let whole = bald(
-        dir,
-        &[
-            "m.o",
-            "--whole-archive",
-            "junk.a",
-            "--no-entry",
-            "--export=m",
-            "-o",
-            "out.wasm",
-        ],
-    );
+    let stderr = linked(dir, &["m.o", "junk.a", "--no-entry", "--export=m", "-o", "out.wasm"]);
+    assert!(stderr.contains("is neither Wasm object file nor LLVM bitcode"), "{stderr}");
+    let whole = bald(dir, &["m.o", "--whole-archive", "junk.a", "--no-entry", "--export=m", "-o", "out.wasm"]);
     assert!(!whole.status.success());
 }
 
@@ -128,27 +87,14 @@ fn exports_of_shared_library_definitions_link() {
     let temp = tempfile::tempdir().unwrap();
     let dir = temp.path();
     let pic = ["-fPIC", "-fvisibility=default"];
-    compile(
-        dir,
-        "so",
-        "int so_data = 5;\nint so_fn(int x) { return x + so_data; }\n",
-        &pic,
-    );
-    compile(
-        dir,
-        "mn",
-        "int so_fn(int);\nint mymain(void) { return so_fn(1); }\n",
-        &pic,
-    );
+    compile(dir, "so", "int so_data = 5;\nint so_fn(int x) { return x + so_data; }\n", &pic);
+    compile(dir, "mn", "int so_fn(int);\nint mymain(void) { return so_fn(1); }\n", &pic);
     linked(dir, &["--shared", "so.o", "-o", "libso.so"]);
     let base = ["mn.o", "libso.so", "--pie", "--no-entry", "--export=mymain"];
     linked(dir, &[&base[..], &["-o", "plain.wasm"]].concat());
     for name in ["so_fn", "so_data"] {
         let export = format!("--export={name}");
-        linked(
-            dir,
-            &[&base[..], &[export.as_str(), "-o", "plain.wasm"]].concat(),
-        );
+        linked(dir, &[&base[..], &[export.as_str(), "-o", "plain.wasm"]].concat());
     }
 }
 
@@ -159,12 +105,7 @@ fn relocatable_patch_relinks_refresh_the_build_id() {
     let temp = tempfile::tempdir().unwrap();
     let dir = temp.path();
     std::fs::create_dir(dir.join("cold")).unwrap();
-    compile(
-        dir,
-        "a",
-        "int helper(int);\nint foo(int x) { return x * 3 + helper(x); }\n",
-        &[],
-    );
+    compile(dir, "a", "int helper(int);\nint foo(int x) { return x * 3 + helper(x); }\n", &[]);
     for id in ["--build-id=sha1", "--build-id=fast"] {
         let _ = std::fs::remove_file(dir.join("out.wasm"));
         compile(dir, "b", "int helper(int x) { return x + 7; }\n", &[]);
@@ -183,24 +124,15 @@ fn relocatable_patch_relinks_refresh_the_build_id() {
             .unwrap();
         assert!(cold.status.success());
         assert!(
-            std::fs::read(dir.join("out.wasm")).unwrap()
-                == std::fs::read(dir.join("cold/out.wasm")).unwrap(),
+            std::fs::read(dir.join("out.wasm")).unwrap() == std::fs::read(dir.join("cold/out.wasm")).unwrap(),
             "{id}: the patched output differs from a cold link"
         );
     }
 }
 
 fn tool(dir: &Path, program: &str, args: &[&str]) -> Option<String> {
-    let output = Command::new(program)
-        .current_dir(dir)
-        .args(args)
-        .output()
-        .ok()?;
-    assert!(
-        output.status.success(),
-        "{program} {args:?}: {}",
-        String::from_utf8_lossy(&output.stderr)
-    );
+    let output = Command::new(program).current_dir(dir).args(args).output().ok()?;
+    assert!(output.status.success(), "{program} {args:?}: {}", String::from_utf8_lossy(&output.stderr));
     Some(String::from_utf8_lossy(&output.stdout).into_owned())
 }
 
@@ -234,18 +166,8 @@ fn locations(dir: &Path, file: &str) -> Option<Vec<(String, String)>> {
 fn section_bounds_keep_no_segment_alive() {
     let temp = tempfile::tempdir().unwrap();
     let dir = temp.path();
-    compile(
-        dir,
-        "kept",
-        "__attribute__((section(\"mysec\"), used)) int a = 10;\n",
-        &[],
-    );
-    compile(
-        dir,
-        "dead",
-        "__attribute__((section(\"mysec\"))) int a = 10;\n",
-        &[],
-    );
+    compile(dir, "kept", "__attribute__((section(\"mysec\"), used)) int a = 10;\n", &[]);
+    compile(dir, "dead", "__attribute__((section(\"mysec\"))) int a = 10;\n", &[]);
     compile(
         dir,
         "sum",
@@ -300,15 +222,9 @@ fn debug_info_locates_emitted_unreferenced_symbols() {
     );
     for (extra, emitted) in [
         (None, &["used_data", "unref_data"][..]),
-        (
-            Some("--no-gc-sections"),
-            &["used_data", "unref_data", "unused_data"],
-        ),
+        (Some("--no-gc-sections"), &["used_data", "unref_data", "unused_data"]),
     ] {
-        let args: Vec<&str> = ["nd.o", "--no-entry", "--export=f", "-o", "out.wasm"]
-            .into_iter()
-            .chain(extra)
-            .collect();
+        let args: Vec<&str> = ["nd.o", "--no-entry", "--export=f", "-o", "out.wasm"].into_iter().chain(extra).collect();
         linked(dir, &args);
         let Some(found) = locations(dir, "out.wasm") else {
             return;
@@ -341,27 +257,17 @@ fn debug_info_locates_tls_relative_to_the_block() {
     compile(dir, "tlspic", source, &[&flags[..], &["-fPIC"]].concat());
     for (input, extra, relative) in [
         ("tls.o", &[][..], true),
-        (
-            "tls.o",
-            &["--shared-memory", "--import-memory", "--max-memory=131072"],
-            true,
-        ),
+        ("tls.o", &["--shared-memory", "--import-memory", "--max-memory=131072"], true),
         ("tlspic.o", &["--pie"], false),
     ] {
-        let args: Vec<&str> = [input, "--no-entry", "--export=f", "-o", "out.wasm"]
-            .into_iter()
-            .chain(extra.iter().copied())
-            .collect();
+        let args: Vec<&str> =
+            [input, "--no-entry", "--export=f", "-o", "out.wasm"].into_iter().chain(extra.iter().copied()).collect();
         linked(dir, &args);
         let Some(found) = locations(dir, "out.wasm") else {
             return;
         };
         let (_, tv) = found.iter().find(|(n, _)| n == "tv").unwrap();
-        assert_eq!(
-            tv.contains("DW_OP_addr 0x0,"),
-            relative,
-            "{args:?}: {found:?}"
-        );
+        assert_eq!(tv.contains("DW_OP_addr 0x0,"), relative, "{args:?}: {found:?}");
     }
 }
 
@@ -374,17 +280,10 @@ fn short_version_flags_print_and_link() {
     compile(dir, "m", "int m(void) { return 3; }\n", &[]);
     for flag in ["-v", "-V"] {
         std::fs::write(dir.join("out.wasm"), b"stale").unwrap();
-        let output = bald(
-            dir,
-            &[flag, "m.o", "--no-entry", "--export=m", "-o", "out.wasm"],
-        );
+        let output = bald(dir, &[flag, "m.o", "--no-entry", "--export=m", "-o", "out.wasm"]);
         assert!(output.status.success(), "{flag}: {output:?}");
         assert!(String::from_utf8_lossy(&output.stdout).contains("bald-wasm"));
-        assert!(
-            std::fs::read(dir.join("out.wasm"))
-                .unwrap()
-                .starts_with(b"\0asm")
-        );
+        assert!(std::fs::read(dir.join("out.wasm")).unwrap().starts_with(b"\0asm"));
         let alone = bald(dir, &[flag]);
         assert!(alone.status.success(), "{flag}: {alone:?}");
     }
@@ -411,18 +310,12 @@ fn rust_v0_microsoft_and_underscored_itanium_names_are_demangled() {
     assert!(!output.status.success());
     let stderr = String::from_utf8_lossy(&output.stderr);
     for name in names {
-        assert!(
-            stderr.contains(&format!("undefined symbol: {name}")),
-            "{stderr}"
-        );
+        assert!(stderr.contains(&format!("undefined symbol: {name}")), "{stderr}");
     }
     linked(dir, &[&base[..], &["--allow-undefined"]].concat());
     let bytes = std::fs::read(dir.join("out.wasm")).unwrap();
     for name in names {
-        assert!(
-            bytes.windows(name.len()).any(|w| w == name.as_bytes()),
-            "{name}"
-        );
+        assert!(bytes.windows(name.len()).any(|w| w == name.as_bytes()), "{name}");
     }
 }
 
@@ -438,11 +331,7 @@ fn table_used_only_by_dead_code_is_dropped() {
     compile(dir, "sym", source, &["-mreference-types"]);
     compile(dir, "mvp", source, &["-mcpu=mvp"]);
     let table = b"__indirect_function_table";
-    for (input, extra, kept) in [
-        ("sym.o", &[][..], false),
-        ("sym.o", &["--export=dead"], true),
-        ("mvp.o", &[], true),
-    ] {
+    for (input, extra, kept) in [("sym.o", &[][..], false), ("sym.o", &["--export=dead"], true), ("mvp.o", &[], true)] {
         let args: Vec<&str> = [input, "--no-entry", "--export=live", "--import-table"]
             .into_iter()
             .chain(extra.iter().copied())
@@ -450,10 +339,6 @@ fn table_used_only_by_dead_code_is_dropped() {
             .collect();
         linked(dir, &args);
         let bytes = std::fs::read(dir.join("out.wasm")).unwrap();
-        assert_eq!(
-            bytes.windows(table.len()).any(|w| w == table),
-            kept,
-            "{args:?}"
-        );
+        assert_eq!(bytes.windows(table.len()).any(|w| w == table), kept, "{args:?}");
     }
 }

@@ -27,15 +27,10 @@ fn main() {
         })
         .collect();
     let output = order(&utilities);
-    let fingerprint = output.iter().fold(0u64, |h, &n| {
-        h.wrapping_mul(0x100000001b3).wrapping_add(n as u64)
-    });
+    let fingerprint = output.iter().fold(0u64, |h, &n| h.wrapping_mul(0x100000001b3).wrapping_add(n as u64));
     let start = Instant::now();
     for _ in 0..iterations {
         black_box(order(black_box(&utilities)));
     }
-    println!(
-        "{{\"ns\":{},\"nodes\":{count},\"fingerprint\":{fingerprint}}}",
-        start.elapsed().as_nanos()
-    );
+    println!("{{\"ns\":{},\"nodes\":{count},\"fingerprint\":{fingerprint}}}", start.elapsed().as_nanos());
 }

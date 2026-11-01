@@ -5,10 +5,7 @@ use bald_pe_driver_types::LinkRequest;
 use std::path::{Path, PathBuf};
 
 fn proof_path(cache: CacheRead<'_>) -> Option<PathBuf> {
-    Some(bald_input_cache_io::side_file(
-        cache.cache_path()?,
-        ".pe-outputs",
-    ))
+    Some(bald_input_cache_io::side_file(cache.cache_path()?, ".pe-outputs"))
 }
 
 mod payload;
@@ -69,8 +66,7 @@ impl Proof {
         let maps = if let Some(data) = bald_relink_artifact::load(cache).and_then(|bytes| {
             decode(&bytes, &paths, args_hash, cache.cache_path()?, |path| {
                 request.map_files().contains(&path)
-                    || std::fs::symlink_metadata(path)
-                        .is_err_and(|e| e.kind() == std::io::ErrorKind::NotFound)
+                    || std::fs::symlink_metadata(path).is_err_and(|e| e.kind() == std::io::ErrorKind::NotFound)
             })
         }) {
             sealed = true;
@@ -91,23 +87,14 @@ impl Proof {
             .map(|(p, _)| p.as_path())
             .filter(|path| {
                 request.map_files().contains(path)
-                    || std::fs::symlink_metadata(path)
-                        .is_err_and(|e| e.kind() == std::io::ErrorKind::NotFound)
+                    || std::fs::symlink_metadata(path).is_err_and(|e| e.kind() == std::io::ErrorKind::NotFound)
             })
             .collect();
         if !intact && !sides.matches_except(&old, &allowed) {
             return None;
         }
         let restore = allowed.into_iter().map(Path::to_path_buf).collect();
-        Some(Self {
-            empty: false,
-            sealed,
-            sides,
-            maps,
-            rewrite_maps: !intact,
-            restore,
-            args_hash,
-        })
+        Some(Self { empty: false, sealed, sides, maps, rewrite_maps: !intact, restore, args_hash })
     }
 
     /// Stage side outputs from the verified generation before publication.
@@ -115,11 +102,7 @@ impl Proof {
         if !self.rewrite_maps {
             return Ok(());
         }
-        for (path, bytes) in self
-            .maps
-            .iter()
-            .filter(|(path, _)| self.restore.contains(path))
-        {
+        for (path, bytes) in self.maps.iter().filter(|(path, _)| self.restore.contains(path)) {
             if let Some(source) = bytes.source()
                 && bald_output_io::clone_artifact(
                     path,
@@ -133,9 +116,7 @@ impl Proof {
             }
             bald_output_io::write_artifact(
                 path,
-                bytes
-                    .bytes()
-                    .ok_or_else(|| anyhow::anyhow!("unverified PE replay artifact"))?,
+                bytes.bytes().ok_or_else(|| anyhow::anyhow!("unverified PE replay artifact"))?,
                 request.output_transaction,
             )?;
         }
@@ -143,12 +124,7 @@ impl Proof {
     }
 
     /// Certify only outputs this fast link deliberately restored or patched.
-    pub fn finish(
-        mut self,
-        cache: CacheRead<'_>,
-        request: &LinkRequest<'_, '_>,
-        update: Update,
-    ) -> bool {
+    pub fn finish(mut self, cache: CacheRead<'_>, request: &LinkRequest<'_, '_>, update: Update) -> bool {
         // A proven null link leaves the payload's content manifest and image
         // digest unchanged. Retain that exact seal; only repairs need a write.
         if self.empty || matches!(update, Update::Null) && self.sealed && !self.rewrite_maps {
@@ -156,14 +132,8 @@ impl Proof {
         }
         let mut valid = true;
         if self.rewrite_maps {
-            for (path, bytes) in self
-                .maps
-                .iter()
-                .filter(|(path, _)| self.restore.contains(path))
-            {
-                valid &= bytes
-                    .bytes()
-                    .is_some_and(|data| self.sides.refresh_bytes(path, data));
+            for (path, bytes) in self.maps.iter().filter(|(path, _)| self.restore.contains(path)) {
+                valid &= bytes.bytes().is_some_and(|data| self.sides.refresh_bytes(path, data));
             }
         }
         if matches!(update, Update::Pdb)
@@ -173,13 +143,8 @@ impl Proof {
             // A PDB patch changed the replay generation too. Never seal old
             // PDB bytes under the newly patched image's identity.
             if let Some((_, bytes)) = self.maps.iter_mut().find(|(p, _)| p == path) {
-                if let Some(current) = cache
-                    .cache_path()
-                    .and_then(|base| bytes.recapture(path, base))
-                {
-                    valid &= current
-                        .bytes()
-                        .is_some_and(|data| self.sides.refresh_bytes(path, data));
+                if let Some(current) = cache.cache_path().and_then(|base| bytes.recapture(path, base)) {
+                    valid &= current.bytes().is_some_and(|data| self.sides.refresh_bytes(path, data));
                     *bytes = current;
                 } else {
                     valid = false;
@@ -194,16 +159,12 @@ impl Proof {
         // Replacing image bytes does not change untouched side identities.
         // Keep their existing record; restored maps and patched PDBs need one.
         if self.rewrite_maps || matches!(update, Update::Pdb) {
-            valid =
-                proof_path(cache).is_some_and(|p| save_bytes(&p, &self.sides.proof()).is_some());
+            valid = proof_path(cache).is_some_and(|p| save_bytes(&p, &self.sides.proof()).is_some());
         }
         if valid
             && !self.maps.is_empty()
-            && let (Some(path), Some(manifest), Some(payload)) = (
-                cache.cache_path(),
-                bald_relink_artifact::input_manifest(cache),
-                encode(&self.maps, self.args_hash),
-            )
+            && let (Some(path), Some(manifest), Some(payload)) =
+                (cache.cache_path(), bald_relink_artifact::input_manifest(cache), encode(&self.maps, self.args_hash))
         {
             let _ = bald_relink_artifact::save_payload(path, request.output, &payload, manifest);
         }
@@ -245,10 +206,7 @@ pub fn record<'a>(
         let record = || -> Option<()> {
             let proof = output_proof(&paths)?;
             let payload = args_hash.and_then(|args| {
-                cache_path
-                    .as_deref()
-                    .and_then(|base| capture(&paths, base))
-                    .and_then(|m| encode(&m, args))
+                cache_path.as_deref().and_then(|base| capture(&paths, base)).and_then(|m| encode(&m, args))
             });
             if output_proof(&paths)? != proof {
                 return None;

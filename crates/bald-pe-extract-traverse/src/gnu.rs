@@ -23,12 +23,10 @@ impl Providers {
         let ranks: Vec<_> = paths
             .iter()
             .enumerate()
-            .map(
-                |(slot, path)| match groups.get(path).copied().unwrap_or(0) {
-                    0 => slot,
-                    group => *first.entry(group).or_insert(slot),
-                },
-            )
+            .map(|(slot, path)| match groups.get(path).copied().unwrap_or(0) {
+                0 => slot,
+                group => *first.entry(group).or_insert(slot),
+            })
             .collect();
         let mut candidates: FxHashMap<usize, Vec<Member>> = FxHashMap::default();
         let mut ordered: Vec<_> = archives.iter().collect();
@@ -36,12 +34,7 @@ impl Providers {
         for (&slot, archive) in ordered {
             for &(name, offset) in &archive.index {
                 if let Some(id) = names.lookup(name) {
-                    if fallback
-                        .get(id)
-                        .copied()
-                        .flatten()
-                        .is_some_and(|m| m.0 == slot)
-                    {
+                    if fallback.get(id).copied().flatten().is_some_and(|m| m.0 == slot) {
                         continue;
                     }
                     let entries = candidates.entry(id).or_default();
@@ -51,11 +44,7 @@ impl Providers {
                 }
             }
         }
-        let this = Self {
-            candidates,
-            references: RefCell::new(vec![usize::MAX; names.symbol_count()]),
-            ranks,
-        };
+        let this = Self { candidates, references: RefCell::new(vec![usize::MAX; names.symbol_count()]), ranks };
         for (symbols, &slot) in summaries.iter().zip(slots) {
             this.references(symbols, slot);
         }
@@ -79,18 +68,11 @@ impl Providers {
         }
         self.candidates
             .get(&id)
-            .and_then(|candidates| {
-                candidates
-                    .iter()
-                    .copied()
-                    .find(|&(slot, _)| self.ranks[slot] >= rank)
-            })
+            .and_then(|candidates| candidates.iter().copied().find(|&(slot, _)| self.ranks[slot] >= rank))
             .or(first)
     }
     pub fn initial(&self, fallback: &[Option<Member>]) -> Vec<Option<Member>> {
-        (0..fallback.len())
-            .map(|id| self.resolve(id, fallback))
-            .collect()
+        (0..fallback.len()).map(|id| self.resolve(id, fallback)).collect()
     }
 }
 
@@ -116,47 +98,15 @@ mod tests {
                 )
             })
             .collect();
-        let paths: Vec<PathBuf> = ["a.a", "main.o", "b.a"]
-            .into_iter()
-            .map(Into::into)
-            .collect();
-        let summaries = [Arc::new(ArchiveSymbols {
-            undefined: vec![id],
-            ..Default::default()
-        })];
+        let paths: Vec<PathBuf> = ["a.a", "main.o", "b.a"].into_iter().map(Into::into).collect();
+        let summaries = [Arc::new(ArchiveSymbols { undefined: vec![id], ..Default::default() })];
         let fallback = [Some((0, 42))];
-        let forward = Providers::new(
-            &paths,
-            &FxHashMap::default(),
-            &archives,
-            &names,
-            &summaries,
-            &[1],
-            &fallback,
-        );
+        let forward = Providers::new(&paths, &FxHashMap::default(), &archives, &names, &summaries, &[1], &fallback);
         assert_eq!(forward.resolve(id, &fallback), Some((2, 42)));
-        let groups = [(paths[0].clone(), 1), (paths[1].clone(), 1)]
-            .into_iter()
-            .collect();
-        let grouped = Providers::new(
-            &paths,
-            &groups,
-            &archives,
-            &names,
-            &summaries,
-            &[1],
-            &fallback,
-        );
+        let groups = [(paths[0].clone(), 1), (paths[1].clone(), 1)].into_iter().collect();
+        let grouped = Providers::new(&paths, &groups, &archives, &names, &summaries, &[1], &fallback);
         assert_eq!(grouped.resolve(id, &fallback), Some((0, 42)));
-        let selected = Providers::new(
-            &paths,
-            &FxHashMap::default(),
-            &archives,
-            &names,
-            &[],
-            &[],
-            &fallback,
-        );
+        let selected = Providers::new(&paths, &FxHashMap::default(), &archives, &names, &[], &[], &fallback);
         selected.references(&summaries[0], 1);
         assert_eq!(selected.resolve(id, &fallback), Some((2, 42)));
     }

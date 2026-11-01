@@ -31,12 +31,7 @@ fn mingw_lld_rejects_gnu_options_and_ignores_group_brackets() {
         );
         assert!(result.is_err(), "{flag}");
     }
-    for flag in [
-        "--end-group",
-        "--start-group",
-        "--full-shutdown",
-        "--no-dynamicbase",
-    ] {
+    for flag in ["--end-group", "--start-group", "--full-shutdown", "--no-dynamicbase"] {
         let result = parse_with_diagnostics_and_program(
             &Diagnostics::default(),
             ["-m", "i386pep", flag, "input.o"].into_iter(),

@@ -7,16 +7,10 @@ pub fn compression(
     debug: bald_args_elf::DebugCompress,
     rules: &[(String, bald_args_elf::DebugCompress)],
 ) -> impl Fn(&[u8]) -> Option<u32> + Sync {
-    let rules: Vec<_> = rules
-        .iter()
-        .map(|(glob, scheme)| (bald_symbol_pattern::Pattern::parse(glob), *scheme))
-        .collect();
+    let rules: Vec<_> =
+        rules.iter().map(|(glob, scheme)| (bald_symbol_pattern::Pattern::parse(glob), *scheme)).collect();
     move |name: &[u8]| {
-        let mut scheme = if name.starts_with(b".debug") {
-            debug
-        } else {
-            bald_args_elf::DebugCompress::None
-        };
+        let mut scheme = if name.starts_with(b".debug") { debug } else { bald_args_elf::DebugCompress::None };
         for (pattern, rule) in &rules {
             if pattern.matches(name) {
                 scheme = *rule;
@@ -52,21 +46,11 @@ pub fn validate_gc_roots(
                 )
             })
         };
-        let entry_root = (args.common.entry_explicit || args.common.entry_from_script)
-            && defined(args.common.entry_name());
-        let lifecycle_root = args
-            .common
-            .init
-            .as_deref()
-            .is_some_and(|name| defined(name.as_bytes()))
-            || args
-                .elf
-                .linking
-                .fini
-                .as_deref()
-                .is_some_and(|name| defined(name.as_bytes()));
-        if !entry_root && !lifecycle_root && !undefined.iter().any(|name| defined(name.as_bytes()))
-        {
+        let entry_root =
+            (args.common.entry_explicit || args.common.entry_from_script) && defined(args.common.entry_name());
+        let lifecycle_root = args.common.init.as_deref().is_some_and(|name| defined(name.as_bytes()))
+            || args.elf.linking.fini.as_deref().is_some_and(|name| defined(name.as_bytes()));
+        if !entry_root && !lifecycle_root && !undefined.iter().any(|name| defined(name.as_bytes())) {
             return Err(bald_error::implementation::literal(
                 "--gc-sections requires a defined symbol root specified by -e or -u",
             ));
@@ -83,21 +67,17 @@ pub fn symbols<'a>(
     bald_output_rel_metadata::SymbolOptions {
         retain: args.elf.linking.retain_symbols.as_deref(),
         gc_sections: args.elf.layout.gc_sections,
-        constructor_bounds: args.elf.linking.relocatable_constructors.then_some(
-            args.elf
-                .linking
-                .z_flags
-                .symbols
-                .start_stop_visibility
-                .unwrap_or(3),
-        ),
+        constructor_bounds: args
+            .elf
+            .linking
+            .relocatable_constructors
+            .then_some(args.elf.linking.z_flags.symbols.start_stop_visibility.unwrap_or(3)),
         elf32,
         lld: args.elf.linking.ld_lld,
         common_type: args.elf.linking.z_flags.common_type,
         unique_locals: args.elf.linking.z_flags.unique_locals,
         discard_locals: args.common.discard_locals
-            || (args.common.strip_all
-                && args.common.temporaries == bald_args_common::Temporaries::OutsideMerge),
+            || (args.common.strip_all && args.common.temporaries == bald_args_common::Temporaries::OutsideMerge),
         discard_temps: args.common.temporaries == bald_args_common::Temporaries::None,
         force_group_allocation: args.elf.script.force_group_allocation,
     }
@@ -135,14 +115,10 @@ pub fn version_exports<'link>(
                 continue;
             }
             let bytes = file.section_bytes(index)?;
-            for name in bytes
-                .split(|&byte| byte == 0)
-                .filter(|name| !name.is_empty())
-            {
+            for name in bytes.split(|&byte| byte == 0).filter(|name| !name.is_empty()) {
                 names.push(name.to_vec());
             }
-            sections.get_or_insert_with(|| file.sections.to_vec())[index].sh_flags |=
-                bald_elf_types::SHF_EXCLUDE;
+            sections.get_or_insert_with(|| file.sections.to_vec())[index].sh_flags |= bald_elf_types::SHF_EXCLUDE;
         }
         if let Some(sections) = sections {
             let mut object = (**file).clone();
@@ -153,10 +129,7 @@ pub fn version_exports<'link>(
         }
     }
     let mut output = args.clone();
-    let versions = output
-        .dynamic
-        .version_script
-        .get_or_insert_with(Default::default);
+    let versions = output.dynamic.version_script.get_or_insert_with(Default::default);
     versions.append_export_patterns(version.as_bytes(), names)?;
     Ok(Some(output))
 }
@@ -169,13 +142,8 @@ pub fn used_roots(
     mut roots: Vec<bald_script_name::Name>,
 ) -> Vec<bald_script_name::Name> {
     if args.elf.linking.ld_lld && !args.elf.dynamic.undefined.is_empty() {
-        let mut unseen: std::collections::BTreeSet<&[u8]> = args
-            .elf
-            .dynamic
-            .undefined
-            .iter()
-            .map(|name| name.as_bytes())
-            .collect();
+        let mut unseen: std::collections::BTreeSet<&[u8]> =
+            args.elf.dynamic.undefined.iter().map(|name| name.as_bytes()).collect();
         for file in files {
             for symbol in &file.symbols[file.first_global..] {
                 let name = file.sym_name(symbol);
@@ -190,10 +158,12 @@ pub fn used_roots(
         }
         roots.retain(|name| {
             !unseen.contains(name.as_bytes())
-                || args.elf.script.script_sections.as_ref().is_some_and(|s| {
-                    s.effective_assignments()
-                        .any(|a| a.provide && a.name == name.as_bytes())
-                })
+                || args
+                    .elf
+                    .script
+                    .script_sections
+                    .as_ref()
+                    .is_some_and(|s| s.effective_assignments().any(|a| a.provide && a.name == name.as_bytes()))
         });
     }
     roots

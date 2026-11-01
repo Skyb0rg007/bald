@@ -24,32 +24,18 @@ pub fn append(mut before: Sections, mut after: Sections) -> Sections {
                     .commands()
                     .iter()
                     .flat_map(Command::input_specs)
-                    .map(|spec| {
-                        (
-                            spec.keep,
-                            source.sort_kind(spec.rank),
-                            source.file_sort(spec.rank),
-                        )
-                    }),
+                    .map(|spec| (spec.keep, source.sort_kind(spec.rank), source.file_sort(spec.rank))),
             );
             continue;
         }
-        let mut inputs: Vec<_> = source
-            .commands()
-            .iter()
-            .flat_map(Command::input_specs)
-            .collect();
+        let mut inputs: Vec<_> = source.commands().iter().flat_map(Command::input_specs).collect();
         if classes {
             inputs.sort_by_key(|input| input.rank);
         }
         let mut map = Vec::new();
         for spec in inputs {
             map.push((spec.rank, InputSpecId::from_usize_unchecked(flags.len())));
-            flags.push((
-                spec.keep,
-                source.sort_kind(spec.rank),
-                source.file_sort(spec.rank),
-            ));
+            flags.push((spec.keep, source.sort_kind(spec.rank), source.file_sort(spec.rank)));
         }
         ranks.push(map);
     }
@@ -60,9 +46,7 @@ pub fn append(mut before: Sections, mut after: Sections) -> Sections {
     let (mut assignment, mut data, mut spec) = (0, 0, 0);
     let mut renumber_spec = |input: &mut InputSpec, source: usize| {
         input.rank = if classes {
-            let at = ranks[source]
-                .binary_search_by_key(&input.rank, |&(old, _)| old)
-                .unwrap();
+            let at = ranks[source].binary_search_by_key(&input.rank, |&(old, _)| old).unwrap();
             ranks[source][at].1
         } else {
             InputSpecId::from_u32(spec)
@@ -94,9 +78,7 @@ pub fn append(mut before: Sections, mut after: Sections) -> Sections {
                     }
                 }
             }
-            Command::Discard(inputs) => inputs
-                .iter_mut()
-                .for_each(|input| renumber_spec(input, source)),
+            Command::Discard(inputs) => inputs.iter_mut().for_each(|input| renumber_spec(input, source)),
             Command::Assert(..) => {}
         }
     }
@@ -106,21 +88,13 @@ pub fn append(mut before: Sections, mut after: Sections) -> Sections {
         if insert.section.is_empty() {
             continue;
         }
-        insert.start = if !before.lld && index == 0 {
-            previous_end
-        } else {
-            insert.start + offset
-        };
+        insert.start = if !before.lld && index == 0 { previous_end } else { insert.start + offset };
         insert.end += offset;
         inserts.push(insert);
     }
     if before.default_precedes {
-        inserts = vec![bald_script_decls::Insert {
-            start: 0,
-            after: true,
-            section: Default::default(),
-            end: commands.len(),
-        }];
+        inserts =
+            vec![bald_script_decls::Insert { start: 0, after: true, section: Default::default(), end: commands.len() }];
     }
     let mut combined = Sections::from_parsed(commands, flags, inserts, regions, aliases, phdrs);
     combined.classes = match (before.classes.take(), after.classes.take()) {
@@ -132,15 +106,12 @@ pub fn append(mut before: Sections, mut after: Sections) -> Sections {
     };
 
     combined.cli_defined = std::mem::take(&mut before.cli_defined);
-    combined
-        .cli_defined
-        .append(std::mem::take(&mut after.cli_defined));
+    combined.cli_defined.append(std::mem::take(&mut after.cli_defined));
     combined.seed_assignments(selection);
     combined.pending_inserts = before.pending_inserts || after.pending_inserts;
     combined.default_precedes = before.default_precedes;
     combined.common_before_default = before.common_before_default;
-    combined.check_assignment_arithmetic =
-        before.check_assignment_arithmetic || after.check_assignment_arithmetic;
+    combined.check_assignment_arithmetic = before.check_assignment_arithmetic || after.check_assignment_arithmetic;
     combined.lld = before.lld;
     combined.default_bounds_provided = before.default_bounds_provided;
     combined.z = before.z;
@@ -162,19 +133,10 @@ pub fn combine(before: Sections, after: Sections, lld: bool) -> Result<Sections>
     let (left, right) = (inserting(&before), inserting(&after));
     if left != right {
         if !lld && right {
-            let insert = if left {
-                before.insert()
-            } else {
-                after.insert()
-            }
-            .unwrap();
+            let insert = if left { before.insert() } else { after.insert() }.unwrap();
             bail!("{} not found for insert", insert.section);
         }
-        let mut combined = if left {
-            append(before, after)
-        } else {
-            append(after, before)
-        };
+        let mut combined = if left { append(before, after) } else { append(after, before) };
         splice_inserts(&mut combined)?;
         return Ok(combined);
     }

@@ -75,10 +75,7 @@ mod tests {
         let name = format!("{}(member at 0x40)", dir.path().join("input.lib").display());
         let modules = [module(name.clone(), &a), module(name, &b)];
         let merged = types::merge(&modules, None).unwrap();
-        assert!(std::sync::Arc::ptr_eq(
-            &merged.maps[0].records,
-            &merged.maps[1].records
-        ));
+        assert!(std::sync::Arc::ptr_eq(&merged.maps[0].records, &merged.maps[1].records));
         assert_eq!(merged.types.len(), 1);
         assert_eq!(merged.ids.len(), 1);
         assert_eq!(merged.maps[0].remap(FIRST, Space::Type).unwrap(), FIRST);
@@ -87,10 +84,7 @@ mod tests {
         assert!(merged.maps[0].remap(FIRST + 1, Space::Id).is_err());
         // Revalidation is required even when another module cached this PDB.
         let future = dependency(r"Q:\old-build\compiler.pdb", 8);
-        let bad = [
-            module(modules[0].name.clone(), &a),
-            module(modules[0].name.clone(), &future),
-        ];
+        let bad = [module(modules[0].name.clone(), &a), module(modules[0].name.clone(), &future)];
         // A PDB that does not match leaves its module without types (lld-link's
         // LNK4099), and the reason.
         let merged = types::merge(&bad, None).unwrap();
@@ -99,11 +93,7 @@ mod tests {
         assert!(merged.unusable[0].1.contains("age"));
         assert!(merged.maps[1].remap(FIRST, Space::Type).is_err());
         assert_eq!(merged.maps[0].remap(FIRST, Space::Type).unwrap(), FIRST);
-        let wrong = Dependency {
-            guid: [0xcd; 16],
-            age: 1,
-            name: "compiler.pdb",
-        };
+        let wrong = Dependency { guid: [0xcd; 16], age: 1, name: "compiler.pdb" };
         assert!(wrong.validate([0xab; 16], 7).is_err());
         let no_parent = module("missing/input.obj".into(), &a);
         assert!(types::merge(&[no_parent], Some(dir.path())).is_ok());
@@ -115,13 +105,7 @@ mod tests {
         for end in [0, 31, 32, 55, 56, 4095, bytes.len() - 1] {
             assert!(Server::read(&bytes[..end]).is_err(), "length {end}");
         }
-        for (at, value) in [
-            (32, 0),
-            (40, u32::MAX),
-            (44, u32::MAX),
-            (52, u32::MAX),
-            (3 * 4096, u32::MAX),
-        ] {
+        for (at, value) in [(32, 0), (40, u32::MAX), (44, u32::MAX), (52, u32::MAX), (3 * 4096, u32::MAX)] {
             let mut bad = bytes.clone();
             put32(&mut bad, at, value);
             assert!(Server::read(&bad).is_err(), "offset {at}");
@@ -153,8 +137,7 @@ mod tests {
         put32(&mut names, 8, strings.len() as u32);
         names.extend_from_slice(strings);
         streams.push(names);
-        let server =
-            Server::read(&bald_pdb_msf_write::write::build_msf(&streams).unwrap()).unwrap();
+        let server = Server::read(&bald_pdb_msf_write::write::build_msf(&streams).unwrap()).unwrap();
         assert_eq!(u16_at(&server.ids[0], 2).unwrap(), 0x1606);
         assert_eq!(u32_at(&server.ids[0], 8).unwrap(), FIRST + 1);
         assert_eq!(u32_at(&server.ids[0], 12).unwrap(), 42);

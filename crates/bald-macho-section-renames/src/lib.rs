@@ -13,20 +13,13 @@ impl<'a> Routing<'a> {
         let mut sections = FxHashMap::default();
         let mut segments = FxHashMap::default();
         for [from_seg, from_sect, to_seg, to_sect] in &header.section_renames {
-            sections.insert(
-                (from_seg.as_str(), from_sect.as_str()),
-                (to_seg.as_str(), to_sect.as_str()),
-            );
+            sections.insert((from_seg.as_str(), from_sect.as_str()), (to_seg.as_str(), to_sect.as_str()));
         }
         for (from, to) in &header.segment_renames {
             anyhow::ensure!(from != "__TEXT", "cannot rename __TEXT segment");
             segments.insert(from.as_str(), to.as_str());
         }
-        Ok(Self {
-            header,
-            sections,
-            segments,
-        })
+        Ok(Self { header, sections, segments })
     }
     #[inline]
     pub fn active(&self) -> bool {
@@ -38,44 +31,22 @@ impl<'a> Routing<'a> {
     pub fn input<'b>(&'b self, segment: &'b str, section: &'b str) -> (&'b str, &'b str) {
         let (segment, section) = match self.sections.get(&(segment, section)) {
             Some(&names) => names,
-            None if const_data(
-                self.header.data_const,
-                self.header.data_const_default,
-                segment,
-                section,
-            ) =>
-            {
+            None if const_data(self.header.data_const, self.header.data_const_default, segment, section) => {
                 ("__DATA_CONST", section)
             }
             None => (segment, section),
         };
-        (
-            self.segments.get(segment).copied().unwrap_or(segment),
-            section,
-        )
+        (self.segments.get(segment).copied().unwrap_or(segment), section)
     }
 
     /// Rename a synthetic section by its canonical name before classification.
     pub fn synthetic<'b>(&'b self, segment: &'b str, section: &'b str) -> (&'b str, &'b str) {
-        if self.active() {
-            self.input(segment, section)
-        } else {
-            (segment, section)
-        }
+        if self.active() { self.input(segment, section) } else { (segment, section) }
     }
 }
 
-pub fn const_data(
-    data_const: Option<bool>,
-    data_const_default: bool,
-    segment: &str,
-    section: &str,
-) -> bool {
-    let name = if section == "__const_objcinfo" {
-        "__const"
-    } else {
-        section
-    };
+pub fn const_data(data_const: Option<bool>, data_const_default: bool, segment: &str, section: &str) -> bool {
+    let name = if section == "__const_objcinfo" { "__const" } else { section };
     segment == "__DATA_CONST"
         || match data_const {
             None if !data_const_default => matches!(name, "__got" | "__auth_got"),

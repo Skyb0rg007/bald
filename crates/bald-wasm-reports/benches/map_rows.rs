@@ -46,11 +46,7 @@ fn fixture(count: usize, aliases: usize, shape: &str) -> (Vec<u8>, Vec<MapSymbol
                 location: if i % 2 == 0 {
                     Location::Index(i as u64)
                 } else {
-                    Location::Data {
-                        segment: None,
-                        offset: 0,
-                        address: i as u64 * 16,
-                    }
+                    Location::Data { segment: None, offset: 0, address: i as u64 * 16 }
                 },
                 size: 8,
                 name: format!("data_{i}"),
@@ -74,15 +70,7 @@ fn clone_rows(rows: &[MapSymbol]) -> Vec<MapSymbol> {
             location: match r.location {
                 Location::Function(i) => Location::Function(i),
                 Location::Index(i) => Location::Index(i),
-                Location::Data {
-                    segment,
-                    offset,
-                    address,
-                } => Location::Data {
-                    segment,
-                    offset,
-                    address,
-                },
+                Location::Data { segment, offset, address } => Location::Data { segment, offset, address },
             },
             size: r.size,
             name: r.name.clone(),
@@ -102,11 +90,7 @@ fn main() {
     let iterations = args.get(4).map(|a| a.parse().unwrap()).unwrap_or(5);
     let path = args.get(5).map(String::as_str).unwrap_or("/dev/null");
     let (bytes, rows) = fixture(count, aliases, shape);
-    let opts = Options {
-        map: (shape != "disabled").then(|| path.into()),
-        demangle: false,
-        ..Options::default()
-    };
+    let opts = Options { map: (shape != "disabled").then(|| path.into()), demangle: false, ..Options::default() };
     map(&opts, &bytes, 3, clone_rows(&rows)).unwrap();
     let mut ns = 0;
     for _ in 0..iterations {

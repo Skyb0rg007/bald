@@ -20,17 +20,11 @@ pub struct Section {
     pub reserved: Vec<u64>,
 }
 pub fn encode_section(section: &Section) -> Vec<u8> {
-    let mut bytes =
-        Vec::with_capacity(61 + section.rewrites.len() * 24 + section.reserved.len() * 8);
+    let mut bytes = Vec::with_capacity(61 + section.rewrites.len() * 24 + section.reserved.len() * 8);
     bytes.extend_from_slice(b"BA53SC05");
     bytes.extend_from_slice(&section.input.to_le_bytes());
     bytes.push(u8::from(section.pool));
-    for value in [
-        section.offset,
-        section.address,
-        section.len,
-        section.capacity,
-    ] {
+    for value in [section.offset, section.address, section.len, section.capacity] {
         bytes.extend_from_slice(&value.to_le_bytes());
     }
     write_usize(&mut bytes, section.rewrites.len());
@@ -70,9 +64,7 @@ pub fn decode_section(bytes: &[u8]) -> Option<Section> {
         let original = u32::from_le_bytes(c.array()?);
         let applied = u32::from_le_bytes(c.array()?);
         let stub = u64::from_le_bytes(c.array()?);
-        if offset < section.offset
-            || offset.checked_add(4)? > section.offset.checked_add(section.len)?
-        {
+        if offset < section.offset || offset.checked_add(4)? > section.offset.checked_add(section.len)? {
             return None;
         }
         if section.pool
@@ -82,32 +74,18 @@ pub fn decode_section(bytes: &[u8]) -> Option<Section> {
         {
             return None;
         }
-        Some(Rewrite {
-            offset,
-            original,
-            applied,
-            stub: (stub != u64::MAX).then_some(stub),
-        })
+        Some(Rewrite { offset, original, applied, stub: (stub != u64::MAX).then_some(stub) })
     })?;
     section.reserved = c.list(8, |c| Some(u64::from_le_bytes(c.array()?)))?;
     let first = section.offset.checked_add(section.len)?.checked_add(3)? & !3;
     if (!section.pool && !section.reserved.is_empty())
+        || section.reserved.windows(2).any(|pair| pair[0].checked_add(8).is_none_or(|end| end > pair[1]))
         || section
             .reserved
-            .windows(2)
-            .any(|pair| pair[0].checked_add(8).is_none_or(|end| end > pair[1]))
-        || section.reserved.iter().any(|&at| {
-            at < first
-                || at
-                    .checked_add(8)
-                    .is_none_or(|end| end > section.offset + section.capacity)
-        })
+            .iter()
+            .any(|&at| at < first || at.checked_add(8).is_none_or(|end| end > section.offset + section.capacity))
         || section.pool
-            && section
-                .rewrites
-                .iter()
-                .filter_map(|r| r.stub)
-                .any(|at| section.reserved.binary_search(&at).is_err())
+            && section.rewrites.iter().filter_map(|r| r.stub).any(|at| section.reserved.binary_search(&at).is_err())
     {
         return None;
     }

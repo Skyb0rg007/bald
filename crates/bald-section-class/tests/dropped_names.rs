@@ -4,11 +4,9 @@ use bald_section_class::features::{SectionFeatures, excluded};
 
 #[test]
 fn dropped_names_publish_the_same_summary_as_the_reference_check() {
-    for (name, allocated_dropped) in [
-        (b".gnu.warning.foo\0".as_slice(), true),
-        (b".gnu.warning\0", true),
-        (b".gnu_debuglink\0", false),
-    ] {
+    for (name, allocated_dropped) in
+        [(b".gnu.warning.foo\0".as_slice(), true), (b".gnu.warning\0", true), (b".gnu_debuglink\0", false)]
+    {
         for alloc in [0, SHF_ALLOC] {
             let mut header: Shdr = bytemuck::Zeroable::zeroed();
             header.sh_type = SHT_PROGBITS;

@@ -4,12 +4,7 @@ use bald_script_sections::{Command, SecCommand};
 #[test]
 fn nested_sort_grammar_is_frontend_specific() {
     let parse = |expression: &str, lld| {
-        parse_linking_for(
-            &format!("SECTIONS {{ .data : {{ *({expression}) }} }}"),
-            None,
-            false,
-            lld,
-        )
+        parse_linking_for(&format!("SECTIONS {{ .data : {{ *({expression}) }} }}"), None, false, lld)
     };
     for expression in [
         "SORT_BY_NAME(SORT_BY_NAME(REVERSE(.data.*)))",
@@ -47,50 +42,26 @@ fn native_file_tokens_survive_exact_exclusion_and_gnu_file_sort_parsing() {
             let mut text = b"SECTIONS { .data : { ".to_vec();
             text.extend_from_slice(input);
             text.extend_from_slice(b" } }");
-            assert!(
-                parse_linking_bytes_for(&text, None, false, lld).is_ok(),
-                "{input:?}"
-            );
+            assert!(parse_linking_bytes_for(&text, None, false, lld).is_ok(), "{input:?}");
         }
     }
-    let script = parse_linking_bytes_for(
-        b"SECTIONS { .data : { SORT_BY_NAME(\"a\xff.o\")(.data) } }",
-        None,
-        false,
-        false,
-    )
-    .unwrap();
-    let Command::Output(output) = &script.sections.as_ref().unwrap().commands()[0] else {
-        panic!()
-    };
-    let SecCommand::Input(input) = &output.body[0] else {
-        panic!()
-    };
+    let script =
+        parse_linking_bytes_for(b"SECTIONS { .data : { SORT_BY_NAME(\"a\xff.o\")(.data) } }", None, false, false)
+            .unwrap();
+    let Command::Output(output) = &script.sections.as_ref().unwrap().commands()[0] else { panic!() };
+    let SecCommand::Input(input) = &output.body[0] else { panic!() };
     assert!(input.file.named_identity().is_some());
 }
 
 #[test]
 fn lld_contiguous_patterns_share_order_and_exclusion_scope() {
     let get = |text: &str, lld| {
-        let script = parse_linking_for(
-            &format!("SECTIONS {{ .data : {{ {text} }} }}"),
-            None,
-            false,
-            lld,
-        )
-        .unwrap();
-        let Command::Output(mut output) = script.sections.unwrap().into_commands().remove(0) else {
-            panic!()
-        };
-        let SecCommand::Input(input) = output.body.remove(0) else {
-            panic!()
-        };
+        let script = parse_linking_for(&format!("SECTIONS {{ .data : {{ {text} }} }}"), None, false, lld).unwrap();
+        let Command::Output(mut output) = script.sections.unwrap().into_commands().remove(0) else { panic!() };
+        let SecCommand::Input(input) = output.body.remove(0) else { panic!() };
         input
     };
-    let spec = get(
-        "*(SORT_BY_NAME(.data.b .data.a) REVERSE(.data.c .data.d))",
-        true,
-    );
+    let spec = get("*(SORT_BY_NAME(.data.b .data.a) REVERSE(.data.c .data.d))", true);
     let scope = spec.file.scopes().unwrap();
     assert_eq!(scope.group(0), 0);
     assert_eq!(scope.group(1), 0);

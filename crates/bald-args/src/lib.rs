@@ -15,9 +15,7 @@ use bald_error::{ErrorKind, ResultExt as _};
 use std::ops::ControlFlow;
 use std::path::PathBuf;
 pub type ParseOutcome<'arg> = ControlFlow<String, Args<'arg>>;
-pub fn parse<'arg, I: Iterator<Item = &'arg str>>(
-    argv: I,
-) -> bald_error::Result<ParseOutcome<'arg>> {
+pub fn parse<'arg, I: Iterator<Item = &'arg str>>(argv: I) -> bald_error::Result<ParseOutcome<'arg>> {
     parse_with_diagnostics(&Diagnostics::default(), argv)
 }
 pub fn parse_with_diagnostics<'arg, I: Iterator<Item = &'arg str>>(
@@ -47,15 +45,9 @@ fn parse_with_diagnostics_inner<'arg, I: Iterator<Item = &'arg str>>(
     let chroot = bald_chroot::prescan(argv.iter().copied());
     let pe_gnu = bald_args_pe_gnu::emulation(program, &argv);
     let lld = program.is_some_and(names_ld_lld);
-    let script_remap = if lld {
-        remap::option_files(&mut argv, chroot.as_deref())?
-    } else {
-        None
-    };
+    let script_remap = if lld { remap::option_files(&mut argv, chroot.as_deref())? } else { None };
     let driver = bald_driver_options::Driver::for_program(program, pe_gnu, lld);
-    let driver = if driver == bald_driver_options::Driver::Gnu
-        && bald_args_spelling::program::macho_options(&argv)
-    {
+    let driver = if driver == bald_driver_options::Driver::Gnu && bald_args_spelling::program::macho_options(&argv) {
         bald_driver_options::Driver::Macho
     } else {
         driver
@@ -65,35 +57,19 @@ fn parse_with_diagnostics_inner<'arg, I: Iterator<Item = &'arg str>>(
     let mut argv = argv.into_iter();
     match bald_args_parser::parse_options(
         diagnostics,
-        (
-            chroot,
-            pe_gnu,
-            slash::Flags::for_program(program),
-            lld,
-            driver,
-        ),
+        (chroot, pe_gnu, slash::Flags::for_program(program), lld, driver),
         native_argv,
         script_remap,
         &mut bald_args_spelling::JoinedValues::new(&mut argv, lld),
     )? {
         ControlFlow::Continue(mut state) => {
-            state
-                .input
-                .native_argv
-                .finish()
-                .map_err(anyhow::Error::msg)?;
+            state.input.native_argv.finish().map_err(anyhow::Error::msg)?;
             if state.common.print_version {
                 if state.input.inputs.is_empty() {
-                    return Ok(ControlFlow::Break(bald_args_gnu_defaults::version(
-                        lld_version,
-                    )));
+                    return Ok(ControlFlow::Break(bald_args_gnu_defaults::version(lld_version)));
                 }
                 use std::io::Write as _;
-                let _ = write!(
-                    std::io::stdout(),
-                    "{}",
-                    bald_args_gnu_defaults::version(lld_version)
-                );
+                let _ = write!(std::io::stdout(), "{}", bald_args_gnu_defaults::version(lld_version));
             }
             if !pe_gnu
                 && !state.macho.ld64_syntax
@@ -106,22 +82,18 @@ fn parse_with_diagnostics_inner<'arg, I: Iterator<Item = &'arg str>>(
                     .flatten()
                     .or_else(|| bald_args_gnu_defaults::program_emulation(program));
                 if let Some(name) = name {
-                    state.optimization.emulation =
-                        bald_args_values::check_emulation(&name)?.map(|arch| {
-                            bald_args_gnu_defaults::implicit_byte_order(
-                                arch,
-                                state.optimization.big_endian,
-                            )
-                        });
+                    state.optimization.emulation = bald_args_values::check_emulation(&name)?
+                        .map(|arch| bald_args_gnu_defaults::implicit_byte_order(arch, state.optimization.big_endian));
                     state.optimization.osabi = name.ends_with("_fbsd").then_some(9);
                     state.optimization.arm.bare_metal =
                         bald_args_spelling::program::bare_metal_emulation(name.as_str());
                 }
             }
             if !lld {
-                state.optimization.emulation = state.optimization.emulation.map(|arch| {
-                    bald_args_gnu_defaults::implicit_byte_order(arch, state.optimization.big_endian)
-                });
+                state.optimization.emulation = state
+                    .optimization
+                    .emulation
+                    .map(|arch| bald_args_gnu_defaults::implicit_byte_order(arch, state.optimization.big_endian));
             }
             if pe_gnu && state.pe.machine.is_none() {
                 state.pe.machine = bald_args_pe_gnu::program_machine(program);
@@ -152,9 +124,9 @@ fn parse_with_diagnostics_inner<'arg, I: Iterator<Item = &'arg str>>(
             }
             Ok(ControlFlow::Continue(args))
         }
-        ControlFlow::Break(PrintRequest::Version) => Ok(ControlFlow::Break(
-            bald_args_gnu_defaults::version(lld_version),
-        )),
+        ControlFlow::Break(PrintRequest::Version) => {
+            Ok(ControlFlow::Break(bald_args_gnu_defaults::version(lld_version)))
+        }
         ControlFlow::Break(request) => Ok(ControlFlow::Break(print_text(request))),
     }
 }
@@ -186,16 +158,8 @@ fn finalize_state(diagnostics: &Diagnostics, state: &mut ParseState<'_>) -> Resu
         if !state.elf_link.z.relro_explicit {
             state.elf_link.z.relro = false;
         }
-        if !state
-            .elf_layout
-            .section_start
-            .iter()
-            .any(|(name, _)| name == ".stack")
-        {
-            state
-                .elf_layout
-                .section_start
-                .push((".stack".into(), 0x80000));
+        if !state.elf_layout.section_start.iter().any(|(name, _)| name == ".stack") {
+            state.elf_layout.section_start.push((".stack".into(), 0x80000));
         }
         state.elf_dynamic.defsyms.push(("_stack".into(), 0x80000));
     }
@@ -241,17 +205,12 @@ fn finalize_state(diagnostics: &Diagnostics, state: &mut ParseState<'_>) -> Resu
             &mut dynamic.wrap_script_reads,
         );
         bald_script_wrap::rename_value_names(&mut dynamic.defsyms, &dynamic.wrap);
-        bald_script_wrap::rename_assignments(
-            sections.as_deref_mut(),
-            &mut dynamic.defsym_aliases,
-            &dynamic.wrap,
-        );
+        bald_script_wrap::rename_assignments(sections.as_deref_mut(), &mut dynamic.defsym_aliases, &dynamic.wrap);
     }
     bald_script_wrap::rename_references(sections, &mut dynamic.defsym_aliases, &dynamic.wrap);
-    if let (Some(size), Some(sections)) = (
-        state.elf_link.z.flags.common_page_size,
-        state.script.script_sections.as_mut(),
-    ) {
+    if let (Some(size), Some(sections)) =
+        (state.elf_link.z.flags.common_page_size, state.script.script_sections.as_mut())
+    {
         sections.set_common_page_size(size);
     }
     bald_args_script::validate_classes(state.script.script_sections.as_ref())?;
@@ -261,10 +220,7 @@ fn finalize_state(diagnostics: &Diagnostics, state: &mut ParseState<'_>) -> Resu
     }
     (state.script.warnings.drain(..)).for_each(|w| diagnostics.warn(format_args!("{w}")));
     (state.optimization.memtag).settle(|w| diagnostics.warn(format_args!("{w}")));
-    match (
-        state.elf_link.orphan_handling,
-        state.script.script_sections.as_mut(),
-    ) {
+    match (state.elf_link.orphan_handling, state.script.script_sections.as_mut()) {
         (OrphanHandling::Place, _) => {}
         (OrphanHandling::Discard, Some(sections)) if sections.insert().is_none() => {
             sections.set_discard_orphans();
@@ -273,18 +229,14 @@ fn finalize_state(diagnostics: &Diagnostics, state: &mut ParseState<'_>) -> Resu
     }
     bald_args_script::load_script_named_files(state)?;
     if !state.common.lld
-        && let (Some(common), Some(maximum)) = (
-            state.elf_link.z.flags.common_page_size,
-            state.elf_link.z.max_page_size,
-        )
+        && let (Some(common), Some(maximum)) = (state.elf_link.z.flags.common_page_size, state.elf_link.z.max_page_size)
         && common > maximum
     {
         bail!("common page size ({common:#x}) > maximum page size ({maximum:#x})");
     }
-    if let (order @ (SectionOrder::SortByName | SectionOrder::SortByAlignment), Some(sections)) = (
-        &state.elf_layout.section_order,
-        state.script.script_sections.as_mut(),
-    ) {
+    if let (order @ (SectionOrder::SortByName | SectionOrder::SortByAlignment), Some(sections)) =
+        (&state.elf_layout.section_order, state.script.script_sections.as_mut())
+    {
         bald_script_sort_section::apply(sections, *order == SectionOrder::SortByAlignment);
     }
     if state.common.lld && state.elf_link.orphan_handling == OrphanHandling::Discard {
@@ -320,11 +272,7 @@ fn finalize_state(diagnostics: &Diagnostics, state: &mut ParseState<'_>) -> Resu
     // A replacing script controls .eh_frame_hdr placement, as in GNU ld.
     if !state.elf_layout.eh_frame_hdr_explicit
         && (state.optimization.oformat.is_some()
-            || state
-                .script
-                .script_sections
-                .as_ref()
-                .is_some_and(|sc| sc.insert().is_none()))
+            || state.script.script_sections.as_ref().is_some_and(|sc| sc.insert().is_none()))
     {
         state.elf_layout.eh_frame_hdr = false;
     }
@@ -340,11 +288,8 @@ fn finalize_state(diagnostics: &Diagnostics, state: &mut ParseState<'_>) -> Resu
     state.take_script_entry();
     if !state.elf_dynamic.version_text.is_empty() {
         state.elf_dynamic.version_script = Some(
-            bald_args_implicit_directives::version_files(
-                &state.elf_dynamic.version_text,
-                state.common.lld,
-            )
-            .map_err(|e| context_error_literal(e, "version script"))?,
+            bald_args_implicit_directives::version_files(&state.elf_dynamic.version_text, state.common.lld)
+                .map_err(|e| context_error_literal(e, "version script"))?,
         );
     }
     if state.elf_link.default_symver {
@@ -365,10 +310,7 @@ fn finalize_state(diagnostics: &Diagnostics, state: &mut ParseState<'_>) -> Resu
     if state.elf_link.inhibit_common && !state.common.shared {
         bail!("--no-define-common may not be used without -shared");
     }
-    bald_args_script::expand_sysroot_inputs(
-        &mut state.input.inputs,
-        state.elf_link.sysroot.as_deref(),
-    );
+    bald_args_script::expand_sysroot_inputs(&mut state.input.inputs, state.elf_link.sysroot.as_deref());
     for directory in &mut state.input.lib_dirs {
         if !state.common.lld || directory.as_os_str().as_encoded_bytes().starts_with(b"=") {
             *directory = expand_sysroot_path(directory, state.elf_link.sysroot.as_deref());
@@ -395,25 +337,15 @@ fn finalize_state(diagnostics: &Diagnostics, state: &mut ParseState<'_>) -> Resu
     if state.common.repro && state.common.reproduce.is_none() {
         state.common.reproduce = Some(beside_output(".repro.tar"));
     }
-    let separate_debug_file = state.diagnostics.separate_debug_on.then(|| {
-        state
-            .diagnostics
-            .separate_debug_file
-            .take()
-            .unwrap_or_else(|| beside_output(".dbg"))
-    });
-    let time_trace = state.common.time_trace_on.then(|| {
-        state
-            .common
-            .time_trace
-            .take()
-            .unwrap_or_else(|| beside_output(".time-trace"))
-    });
-    Ok(FinalizedPaths {
-        auxiliary_files: std::mem::take(&mut state.common.aux_files),
-        separate_debug_file,
-        time_trace,
-    })
+    let separate_debug_file = state
+        .diagnostics
+        .separate_debug_on
+        .then(|| state.diagnostics.separate_debug_file.take().unwrap_or_else(|| beside_output(".dbg")));
+    let time_trace = state
+        .common
+        .time_trace_on
+        .then(|| state.common.time_trace.take().unwrap_or_else(|| beside_output(".time-trace")));
+    Ok(FinalizedPaths { auxiliary_files: std::mem::take(&mut state.common.aux_files), separate_debug_file, time_trace })
 }
 
 fn build_common_args<'arg>(
@@ -514,15 +446,9 @@ fn build_common_args<'arg>(
     }
 }
 
-fn finish_parse<'arg>(
-    diagnostics: &Diagnostics,
-    mut state: ParseState<'arg>,
-    pe_gnu: bool,
-) -> Result<Args<'arg>> {
+fn finish_parse<'arg>(diagnostics: &Diagnostics, mut state: ParseState<'arg>, pe_gnu: bool) -> Result<Args<'arg>> {
     if state.macho.ld64_syntax && state.diagnostics.save_temps {
-        bail!(
-            "option -save-temps is not supported by bald: Mach-O LTO keeps no intermediate files"
-        );
+        bail!("option -save-temps is not supported by bald: Mach-O LTO keeps no intermediate files");
     }
     let warn = |warning: &str| diagnostics.warn(format_args!("{warning}"));
     bald_args_pe_compat::mingw_guard(&mut state.pe, warn);
@@ -541,22 +467,14 @@ fn finish_parse<'arg>(
         state.diagnostics.gdb_index = false;
     }
     // The kept records would name symbols the stripped table no longer has.
-    if state.common.lld
-        && state.optimization.emit_relocs
-        && state.common.strip_all
-        && !state.common.relocatable
-    {
+    if state.common.lld && state.optimization.emit_relocs && state.common.strip_all && !state.common.relocatable {
         bail!("--strip-all and --emit-relocs may not be used together");
     }
     state.elf_link.keep_shared_unresolved(&state.common);
-    let FinalizedPaths {
-        auxiliary_files: aux_files,
-        separate_debug_file,
-        time_trace,
-    } = finalize_state(diagnostics, &mut state)?;
+    let FinalizedPaths { auxiliary_files: aux_files, separate_debug_file, time_trace } =
+        finalize_state(diagnostics, &mut state)?;
     state.finish_map_file(pe_gnu);
-    let standard_library_dirs =
-        !state.common.information.no_standard_libraries && !state.common.lld && !pe_gnu;
+    let standard_library_dirs = !state.common.information.no_standard_libraries && !state.common.lld && !pe_gnu;
     let ParseState {
         relink_ignored_args,
         input,
@@ -597,15 +515,8 @@ fn finish_parse<'arg>(
     let aux_hash = common.aux_hash;
     let output_kind = OutputKind::resolve(common.shared, elf_layout.pie, common.relocatable)
         .ok_or_else(|| anyhow::anyhow!("-r cannot be combined with -shared or -pie"))?;
-    let common = build_common_args(
-        inputs,
-        lib_dirs,
-        common,
-        aux_files,
-        time_trace,
-        no_section_headers,
-        allow_multiple_def,
-    );
+    let common =
+        build_common_args(inputs, lib_dirs, common, aux_files, time_trace, no_section_headers, allow_multiple_def);
     let (gcc_plugin, llvm_options) = (elf_link.plugin.is_some(), &common.llvm_options);
     let plugin_opts = &elf_link.plugin_opts;
     bald_args_pe_compat::mingw_lto(gcc_plugin, pe_gnu, plugin_opts, llvm_options, &mut pe)?;
@@ -613,14 +524,7 @@ fn finish_parse<'arg>(
     pe.call_graph_profile_sort = optimization.call_graph_profile_sort.enabled();
     pe.call_graph_order = optimization.call_graph_order.clone();
     let elf = build_elf_args(
-        ElfBuildStates {
-            layout: elf_layout,
-            link: elf_link,
-            dynamic: elf_dynamic,
-            diagnostics,
-            script,
-            optimization,
-        },
+        ElfBuildStates { layout: elf_layout, link: elf_link, dynamic: elf_dynamic, diagnostics, script, optimization },
         output_kind,
         separate_debug_file,
         aux_hash,
@@ -636,51 +540,32 @@ fn finish_parse<'arg>(
     if elf.linking.cmse_implib || !elf.linking.ld_lld {
         elf.linking.out_implib = pe.out_implib.clone();
     }
-    Ok(Args {
-        relink_ignored_args,
-        common,
-        macho,
-        pe,
-        elf,
-    })
+    Ok(Args { relink_ignored_args, common, macho, pe, elf })
 }
 
 fn finish_information(state: &mut ParseState<'_>, pe_gnu: bool) -> Option<String> {
     if !state.common.information.print_output_format && !state.elf_link.verbose {
         return None;
     }
-    let arch = state
-        .optimization
-        .emulation
-        .unwrap_or_else(bald_args_gnu_defaults::host);
-    let format = state
-        .common
-        .information
-        .output_format
-        .as_deref()
-        .unwrap_or_else(|| {
-            if pe_gnu {
-                match (state.pe.machine.unwrap_or(0x8664), state.common.relocatable) {
-                    (0x14c, false) => "pei-i386",
-                    (0x14c, true) => "pe-i386",
-                    (0xaa64, false) => "pei-aarch64-little",
-                    (0xaa64, true) => "pe-aarch64-little",
-                    (_, false) => "pei-x86-64",
-                    (_, true) => "pe-x86-64",
-                }
-            } else {
-                bald_script_targets::canonical_format(arch)
+    let arch = state.optimization.emulation.unwrap_or_else(bald_args_gnu_defaults::host);
+    let format = state.common.information.output_format.as_deref().unwrap_or_else(|| {
+        if pe_gnu {
+            match (state.pe.machine.unwrap_or(0x8664), state.common.relocatable) {
+                (0x14c, false) => "pei-i386",
+                (0x14c, true) => "pe-i386",
+                (0xaa64, false) => "pei-aarch64-little",
+                (0xaa64, true) => "pe-aarch64-little",
+                (_, false) => "pei-x86-64",
+                (_, true) => "pe-x86-64",
             }
-        });
+        } else {
+            bald_script_targets::canonical_format(arch)
+        }
+    });
     if state.common.information.print_output_format {
         return Some(format!("{format}\n"));
     }
-    if state.elf_link.verbose
-        && !state.common.lld
-        && !pe_gnu
-        && !state.pe.lld_link
-        && !state.macho.ld64_syntax
-    {
+    if state.elf_link.verbose && !state.common.lld && !pe_gnu && !state.pe.lld_link && !state.macho.ld64_syntax {
         let dirs = if state.common.information.no_standard_libraries {
             Vec::new()
         } else {
@@ -690,11 +575,7 @@ fn finish_information(state: &mut ParseState<'_>, pe_gnu: bool) -> Option<String
             let text = bald_args_gnu_defaults::verbose(
                 format,
                 state.common.image_base.unwrap_or_else(|| {
-                    if state.common.shared || state.elf_layout.pie {
-                        0
-                    } else {
-                        arch.default_image_base()
-                    }
+                    if state.common.shared || state.elf_layout.pie { 0 } else { arch.default_image_base() }
                 }),
                 &dirs,
             );
@@ -721,12 +602,8 @@ fn promote_wrapped_definitions(
     let wrapped: std::collections::HashSet<_> = wrap.iter().map(String::as_str).collect();
     let affected = |name: &str| {
         wrapped.contains(name)
-            || name
-                .strip_prefix("__wrap_")
-                .is_some_and(|n| wrapped.contains(n))
-            || name
-                .strip_prefix("__real_")
-                .is_some_and(|n| wrapped.contains(n))
+            || name.strip_prefix("__wrap_").is_some_and(|n| wrapped.contains(n))
+            || name.strip_prefix("__real_").is_some_and(|n| wrapped.contains(n))
     };
     let mut assignments = Vec::new();
     let mut append = |name: String, expr| {
@@ -751,10 +628,7 @@ fn promote_wrapped_definitions(
         if !affected(name) {
             return true;
         }
-        append(
-            std::mem::take(name),
-            bald_script_expr::Expr::Sym(std::mem::take(target).into()),
-        );
+        append(std::mem::take(name), bald_script_expr::Expr::Sym(std::mem::take(target).into()));
         false
     });
     bald_args_defsym_order::append_assignments(sections, assignments)

@@ -1,7 +1,6 @@
 #[test]
 fn section_layout_preserves_bytes_and_llvm_delimiters() {
-    let directory =
-        std::env::temp_dir().join(format!("bald-section-layout-{}", std::process::id()));
+    let directory = std::env::temp_dir().join(format!("bald-section-layout-{}", std::process::id()));
     std::fs::create_dir_all(&directory).unwrap();
     let path = directory.join("layout");
     let mut input = b" \t\x0b\x0c\r.bar \t\x0b\x0c\r\n\n".to_vec();
@@ -14,17 +13,10 @@ fn section_layout_preserves_bytes_and_llvm_delimiters() {
         }
     }
     input.extend_from_slice(b".bar\xff\n.foo suffix words\n.foo\tmore\n.foo\n.bar\xff\n");
-    expected.extend([
-        b".bar\xff".to_vec(),
-        b".foo".to_vec(),
-        b".foo\tmore".to_vec(),
-    ]);
+    expected.extend([b".bar\xff".to_vec(), b".foo".to_vec(), b".foo\tmore".to_vec()]);
     std::fs::write(&path, input).unwrap();
     let mut warnings = Vec::new();
-    assert_eq!(
-        bald_pe_option_files::section_layout(&path, &mut warnings).unwrap(),
-        expected
-    );
+    assert_eq!(bald_pe_option_files::section_layout(&path, &mut warnings).unwrap(), expected);
     assert_eq!(warnings.len(), 2);
     assert!(warnings[0].contains("duplicate section '.foo'"));
     assert!(warnings[1].contains("duplicate section '.bar"));

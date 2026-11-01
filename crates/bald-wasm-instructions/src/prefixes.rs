@@ -1,7 +1,5 @@
 use super::{Kind, Operand, Result, Scan, bail, ensure};
-impl<F: FnMut(Operand) -> Result<()>, const INTERFACE: bool, const TABLES: bool>
-    Scan<'_, F, INTERFACE, TABLES>
-{
+impl<F: FnMut(Operand) -> Result<()>, const INTERFACE: bool, const TABLES: bool> Scan<'_, F, INTERFACE, TABLES> {
     pub(super) fn gc(&mut self) -> Result<()> {
         match self.reader.u32()? {
             0 | 1 | 6 | 7 | 11..=14 | 16 => self.index(Kind::Type)?,

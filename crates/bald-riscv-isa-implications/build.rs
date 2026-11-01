@@ -3,15 +3,8 @@ use std::path::PathBuf;
 fn main() {
     println!("cargo:rerun-if-changed=src/extensions.txt");
     let source = std::fs::read_to_string("src/extensions.txt").unwrap();
-    let rows: Vec<_> = source
-        .lines()
-        .map(|line| line.split_whitespace().collect::<Vec<_>>())
-        .collect();
-    let indices: BTreeMap<_, _> = rows
-        .iter()
-        .enumerate()
-        .map(|(i, row)| (row[0], u16::try_from(i).unwrap()))
-        .collect();
+    let rows: Vec<_> = source.lines().map(|line| line.split_whitespace().collect::<Vec<_>>()).collect();
+    let indices: BTreeMap<_, _> = rows.iter().enumerate().map(|(i, row)| (row[0], u16::try_from(i).unwrap())).collect();
     let (mut names, mut children, mut entries) = (String::new(), Vec::new(), String::new());
     for row in &rows {
         let at = u16::try_from(names.len()).unwrap();
@@ -21,28 +14,22 @@ fn main() {
         let first = u16::try_from(children.len()).unwrap();
         let count = u8::try_from(row.len() - 3).unwrap();
         children.extend(row[3..].iter().map(|child| indices[child]));
-        entries.push_str(&format!(
-            "Extension{{name:({at},{len}),version:{version:?},children:({first},{count})}},\n"
-        ));
+        entries.push_str(&format!("Extension{{name:({at},{len}),version:{version:?},children:({first},{count})}},\n"));
     }
     let mut lists = String::new();
-    let ids: Vec<_> = [
-        "a", "b", "zk", "zkn", "zks", "zvkn", "zvknc", "zvkng", "zvks", "zvksc", "zvksg", "xqci",
-        "xsfmm32a",
-    ]
-    .iter()
-    .map(|name| indices[name])
-    .collect();
+    let ids: Vec<_> =
+        ["a", "b", "zk", "zkn", "zks", "zvkn", "zvknc", "zvkng", "zvks", "zvksc", "zvksg", "xqci", "xsfmm32a"]
+            .iter()
+            .map(|name| indices[name])
+            .collect();
     lists.push_str(&format!("const COMBINATIONS:&[u16]=&{ids:?};\n"));
-    let ids: Vec<_> = ["zcmt", "zcmp", "xqccmp", "xqccmt", "xqciac", "xqcicm"]
-        .iter()
-        .map(|name| indices[name])
-        .collect();
+    let ids: Vec<_> =
+        ["zcmt", "zcmp", "xqccmp", "xqccmt", "xqciac", "xqcicm"].iter().map(|name| indices[name]).collect();
     lists.push_str(&format!("const ZCD_OVERLAPS:&[u16]=&{ids:?};\n"));
     let ids: Vec<_> = [
-        "zcf", "zclsd", "zilsd", "xwchc", "xqci", "xqcia", "xqciac", "xqcibi", "xqcibm", "xqcicli",
-        "xqcicm", "xqcics", "xqcicsr", "xqciint", "xqciio", "xqcilb", "xqcili", "xqcilia",
-        "xqcilo", "xqcilsm", "xqcisim", "xqcisls", "xqcisync",
+        "zcf", "zclsd", "zilsd", "xwchc", "xqci", "xqcia", "xqciac", "xqcibi", "xqcibm", "xqcicli", "xqcicm", "xqcics",
+        "xqcicsr", "xqciint", "xqciio", "xqcilb", "xqcili", "xqcilia", "xqcilo", "xqcilsm", "xqcisim", "xqcisls",
+        "xqcisync",
     ]
     .iter()
     .map(|name| indices[name])

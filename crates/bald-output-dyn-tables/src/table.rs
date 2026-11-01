@@ -3,13 +3,12 @@ use anyhow::Result;
 use bald_elf_abi::{Dyn, Dyn32, Sym};
 use bald_elf_ppc32::DT_PPC_GOT;
 use bald_elf_types::{
-    Arch, DF_TEXTREL, DT_ANDROID_RELR, DT_ANDROID_RELRENT, DT_ANDROID_RELRSZ, DT_AUDIT,
-    DT_AUXILIARY, DT_DEBUG, DT_DEPAUDIT, DT_FILTER, DT_FINI, DT_FINI_ARRAY, DT_FINI_ARRAYSZ,
-    DT_FLAGS, DT_FLAGS_1, DT_GNU_HASH, DT_HASH, DT_INIT, DT_INIT_ARRAY, DT_INIT_ARRAYSZ, DT_JMPREL,
-    DT_NEEDED, DT_NULL, DT_PLTGOT, DT_PLTREL, DT_PLTRELSZ, DT_PREINIT_ARRAY, DT_PREINIT_ARRAYSZ,
-    DT_REL, DT_RELA, DT_RELACOUNT, DT_RELAENT, DT_RELASZ, DT_RELCOUNT, DT_RELENT, DT_RELR,
-    DT_RELRENT, DT_RELRSZ, DT_RELSZ, DT_RUNPATH, DT_SONAME, DT_STRSZ, DT_STRTAB, DT_SYMENT,
-    DT_SYMTAB, DT_TEXTREL, DT_VERDEF, DT_VERDEFNUM, DT_VERNEED, DT_VERNEEDNUM, DT_VERSYM,
+    Arch, DF_TEXTREL, DT_ANDROID_RELR, DT_ANDROID_RELRENT, DT_ANDROID_RELRSZ, DT_AUDIT, DT_AUXILIARY, DT_DEBUG,
+    DT_DEPAUDIT, DT_FILTER, DT_FINI, DT_FINI_ARRAY, DT_FINI_ARRAYSZ, DT_FLAGS, DT_FLAGS_1, DT_GNU_HASH, DT_HASH,
+    DT_INIT, DT_INIT_ARRAY, DT_INIT_ARRAYSZ, DT_JMPREL, DT_NEEDED, DT_NULL, DT_PLTGOT, DT_PLTREL, DT_PLTRELSZ,
+    DT_PREINIT_ARRAY, DT_PREINIT_ARRAYSZ, DT_REL, DT_RELA, DT_RELACOUNT, DT_RELAENT, DT_RELASZ, DT_RELCOUNT, DT_RELENT,
+    DT_RELR, DT_RELRENT, DT_RELRSZ, DT_RELSZ, DT_RUNPATH, DT_SONAME, DT_STRSZ, DT_STRTAB, DT_SYMENT, DT_SYMTAB,
+    DT_TEXTREL, DT_VERDEF, DT_VERDEFNUM, DT_VERNEED, DT_VERNEEDNUM, DT_VERSYM,
 };
 use bald_input_types::{DynamicSymbolId, GlobalId};
 use bald_layout_merge_types::{OutputSection, OutputSectionId};
@@ -87,10 +86,7 @@ pub struct TableLayout<'a> {
 
 #[inline]
 fn push(entries: &mut Vec<Dyn>, tag: i64, value: u64) {
-    entries.push(Dyn {
-        d_tag: tag,
-        d_val: value,
-    });
+    entries.push(Dyn { d_tag: tag, d_val: value });
 }
 
 pub fn write(
@@ -118,11 +114,7 @@ pub fn write(
     if let Some(offset) = layout.names.runpath {
         push(
             &mut entries,
-            if layout.names.legacy_rpath {
-                bald_elf_types::DT_RPATH
-            } else {
-                DT_RUNPATH
-            },
+            if layout.names.legacy_rpath { bald_elf_types::DT_RPATH } else { DT_RUNPATH },
             u64::from(offset.get()),
         );
     }
@@ -140,23 +132,11 @@ pub fn write(
         push(&mut entries, DT_DEPAUDIT, u64::from(offset.get()));
     }
     if section(layout.sections.dynsym).flags & bald_elf_types::SHF_ALLOC != 0 {
-        push(
-            &mut entries,
-            DT_SYMTAB,
-            section(layout.sections.dynsym).addr,
-        );
-        push(
-            &mut entries,
-            DT_SYMENT,
-            bald_layout_placement::sym_size(arch),
-        );
+        push(&mut entries, DT_SYMTAB, section(layout.sections.dynsym).addr);
+        push(&mut entries, DT_SYMENT, bald_layout_placement::sym_size(arch));
     }
     if section(layout.sections.dynstr).flags & bald_elf_types::SHF_ALLOC != 0 {
-        push(
-            &mut entries,
-            DT_STRTAB,
-            section(layout.sections.dynstr).addr,
-        );
+        push(&mut entries, DT_STRTAB, section(layout.sections.dynstr).addr);
         push(&mut entries, DT_STRSZ, layout.dynstr_len as u64);
     }
     if let Some(hash_sec) = layout.sections.hash {
@@ -171,33 +151,17 @@ pub fn write(
         push(&mut entries, DT_DEBUG, 0);
     }
     if layout.relacount > 0 && layout.packed_size.is_none() && layout.sections.rela_dyn.is_some() {
-        push(
-            &mut entries,
-            if rel { DT_RELCOUNT } else { DT_RELACOUNT },
-            layout.relacount,
-        );
+        push(&mut entries, if rel { DT_RELCOUNT } else { DT_RELACOUNT }, layout.relacount);
     }
     if let Some(id) = layout.lifecycle.init_symbol {
-        push(
-            &mut entries,
-            DT_INIT,
-            resolution.globals[id.index()].value.resolved_value(),
-        );
+        push(&mut entries, DT_INIT, resolution.globals[id.index()].value.resolved_value());
     }
     if let Some(id) = layout.lifecycle.fini_symbol {
-        push(
-            &mut entries,
-            DT_FINI,
-            resolution.globals[id.index()].value.resolved_value(),
-        );
+        push(&mut entries, DT_FINI, resolution.globals[id.index()].value.resolved_value());
     }
     if let Some(section_index) = layout.sections.preinit_array {
         push(&mut entries, DT_PREINIT_ARRAY, section(section_index).addr);
-        push(
-            &mut entries,
-            DT_PREINIT_ARRAYSZ,
-            section(section_index).size,
-        );
+        push(&mut entries, DT_PREINIT_ARRAYSZ, section(section_index).size);
     }
     if let Some(section_index) = layout.sections.init_array {
         push(&mut entries, DT_INIT_ARRAY, section(section_index).addr);
@@ -221,9 +185,7 @@ pub fn write(
                     layout.names.lld
                         && plt.addr == pool.addr + pool.size
                         && outsecs.iter().any(|host| {
-                            host.script_index().is_some()
-                                && host.addr == pool.addr
-                                && host.size == pool.size + plt.size
+                            host.script_index().is_some() && host.addr == pool.addr && host.size == pool.size + plt.size
                         })
                 })
                 .map_or(0, |plt| plt.size);
@@ -235,17 +197,9 @@ pub fn write(
     {
         let (tag, size_tag, entry_tag) = if layout.packed_size.is_some() {
             if rel {
-                (
-                    bald_android_relocs::DT_REL,
-                    bald_android_relocs::DT_RELSZ,
-                    DT_RELENT,
-                )
+                (bald_android_relocs::DT_REL, bald_android_relocs::DT_RELSZ, DT_RELENT)
             } else {
-                (
-                    bald_android_relocs::DT_RELA,
-                    bald_android_relocs::DT_RELASZ,
-                    DT_RELAENT,
-                )
+                (bald_android_relocs::DT_RELA, bald_android_relocs::DT_RELASZ, DT_RELAENT)
             }
         } else if rel {
             (DT_REL, DT_RELSZ, DT_RELENT)
@@ -254,11 +208,7 @@ pub fn write(
         };
         let entry_size = arch.reloc_entry_size();
         push(&mut entries, tag, relocation_address);
-        push(
-            &mut entries,
-            size_tag,
-            layout.packed_size.unwrap_or(relocation_size),
-        );
+        push(&mut entries, size_tag, layout.packed_size.unwrap_or(relocation_size));
         if layout.packed_size.is_none() {
             push(&mut entries, entry_tag, entry_size);
         }
@@ -274,28 +224,14 @@ pub fn write(
         push(&mut entries, entry_tag, arch.word_size());
     }
     if let Some(id) = layout.sections.auth_relr_dyn {
-        push(
-            &mut entries,
-            bald_aarch64_pauth::DT_AARCH64_AUTH_RELR,
-            section(id).addr,
-        );
-        push(
-            &mut entries,
-            bald_aarch64_pauth::DT_AARCH64_AUTH_RELRSZ,
-            section(id).size,
-        );
+        push(&mut entries, bald_aarch64_pauth::DT_AARCH64_AUTH_RELR, section(id).addr);
+        push(&mut entries, bald_aarch64_pauth::DT_AARCH64_AUTH_RELRSZ, section(id).size);
         push(&mut entries, bald_aarch64_pauth::DT_AARCH64_AUTH_RELRENT, 8);
     }
-    if let (Some(rela_plt_sec), Some(got_plt_sec)) =
-        (layout.sections.rela_plt, layout.sections.got_plt)
-    {
+    if let (Some(rela_plt_sec), Some(got_plt_sec)) = (layout.sections.rela_plt, layout.sections.got_plt) {
         push(&mut entries, DT_JMPREL, section(rela_plt_sec).addr);
         push(&mut entries, DT_PLTRELSZ, section(rela_plt_sec).size);
-        push(
-            &mut entries,
-            DT_PLTREL,
-            if rel { DT_REL } else { DT_RELA } as u64,
-        );
+        push(&mut entries, DT_PLTREL, if rel { DT_REL } else { DT_RELA } as u64);
         if arch == Arch::Ppc32 {
             // ppc32's DT_PLTGOT names the first slot, which glibc rebases;
             // DT_PPC_GOT the three words before it.
@@ -317,11 +253,7 @@ pub fn write(
         if arch.is_ppc64()
             && let Some(plt) = layout.sections.plt
         {
-            push(
-                &mut entries,
-                bald_elf_ppc64::DT_PPC64_GLINK,
-                bald_elf_ppc64::dt_glink(section(plt).addr),
-            );
+            push(&mut entries, bald_elf_ppc64::DT_PPC64_GLINK, bald_elf_ppc64::dt_glink(section(plt).addr));
             // ELFv1 has no PLT optimizations to announce; GNU ld and mold
             // write no DT_PPC64_OPT there.
             if matches!(arch, Arch::Ppc64 | Arch::Ppc64Be) {
@@ -339,8 +271,7 @@ pub fn write(
             }
         }
     }
-    for (tag, value) in (bald_args_elf_formats::DT_AARCH64_MEMTAG.into_iter())
-        .zip(layout.memtag.into_iter().flatten())
+    for (tag, value) in (bald_args_elf_formats::DT_AARCH64_MEMTAG.into_iter()).zip(layout.memtag.into_iter().flatten())
     {
         push(&mut entries, tag, u64::from(value));
     }
@@ -380,11 +311,7 @@ pub fn write(
         push(&mut entries, DT_FLAGS_1, layout.dt_flags_1);
     }
     if layout.variant_cc {
-        let tag = if arch.is_aarch64() {
-            0x7000_0005
-        } else {
-            0x7000_0001
-        };
+        let tag = if arch.is_aarch64() { 0x7000_0005 } else { 0x7000_0001 };
         push(&mut entries, tag, 0);
     }
     for (index, _) in layout.sparc_registers {
@@ -395,17 +322,12 @@ pub fn write(
         push(&mut entries, DT_NULL, 0);
     }
     if entries.len() as u64 != layout.dyn_count {
-        return Err(bald_error::internal(
-            "internal error: .dynamic size mismatch",
-        ));
+        return Err(bald_error::internal("internal error: .dynamic size mismatch"));
     }
     let dynamic_section = section(layout.sections.dynamic);
     let narrowed_entries: Vec<Dyn32>;
     let bytes: &[u8] = if arch.is_32bit() {
-        narrowed_entries = entries
-            .iter()
-            .map(Dyn32::try_from)
-            .collect::<std::result::Result<_, _>>()?;
+        narrowed_entries = entries.iter().map(Dyn32::try_from).collect::<std::result::Result<_, _>>()?;
         bytemuck::cast_slice(&narrowed_entries)
     } else {
         bytemuck::cast_slice(&entries)

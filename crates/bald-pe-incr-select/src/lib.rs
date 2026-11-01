@@ -40,9 +40,7 @@ pub fn selection(
             && !old.contains_key(keys[si].as_slice())
             && own.contains(&name_key(key))
         {
-            return Err(
-                format!("{} changes a shared COMDAT's selection policy", object.name).into(),
-            );
+            return Err(format!("{} changes a shared COMDAT's selection policy", object.name).into());
         }
         keep[si] = match roles[si] {
             Some(Comdat::Discarded) => None,

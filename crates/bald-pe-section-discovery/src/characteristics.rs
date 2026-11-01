@@ -1,8 +1,7 @@
 //! Canonical LLD section characteristics and its directory normalizations.
 use bald_coff_types::{
-    IMAGE_SCN_CNT_CODE, IMAGE_SCN_CNT_INITIALIZED_DATA, IMAGE_SCN_CNT_UNINITIALIZED_DATA,
-    IMAGE_SCN_MEM_DISCARDABLE, IMAGE_SCN_MEM_EXECUTE, IMAGE_SCN_MEM_READ, IMAGE_SCN_MEM_WRITE,
-    OUTPUT_CHARACTERISTICS_MASK,
+    IMAGE_SCN_CNT_CODE, IMAGE_SCN_CNT_INITIALIZED_DATA, IMAGE_SCN_CNT_UNINITIALIZED_DATA, IMAGE_SCN_MEM_DISCARDABLE,
+    IMAGE_SCN_MEM_EXECUTE, IMAGE_SCN_MEM_READ, IMAGE_SCN_MEM_WRITE, OUTPUT_CHARACTERISTICS_MASK,
 };
 
 pub(super) fn standard(name: &[u8]) -> Option<u32> {
@@ -11,8 +10,7 @@ pub(super) fn standard(name: &[u8]) -> Option<u32> {
         b".text" => IMAGE_SCN_CNT_CODE | IMAGE_SCN_MEM_READ | IMAGE_SCN_MEM_EXECUTE,
         b".bss" => IMAGE_SCN_CNT_UNINITIALIZED_DATA | IMAGE_SCN_MEM_READ | IMAGE_SCN_MEM_WRITE,
         b".data" | b".ctors" | b".dtors" => data | IMAGE_SCN_MEM_WRITE,
-        b".rdata" | b".buildid" | b".cvinfo" | b".pdata" | b".idata" | b".edata" | b".didat"
-        | b".rsrc" => data,
+        b".rdata" | b".buildid" | b".cvinfo" | b".pdata" | b".idata" | b".edata" | b".didat" | b".rsrc" => data,
         b".reloc" => data | IMAGE_SCN_MEM_DISCARDABLE,
         _ => return None,
     })
@@ -22,9 +20,7 @@ pub(super) fn input(name: &[u8], chars: u32) -> u32 {
     match name {
         // LLD fixes GNU import, export, resource and CRT partial sections
         // before binning them into output headers.
-        b".idata" | b".edata" | b".rsrc" | b".CRT" => {
-            IMAGE_SCN_CNT_INITIALIZED_DATA | IMAGE_SCN_MEM_READ
-        }
+        b".idata" | b".edata" | b".rsrc" | b".CRT" => IMAGE_SCN_CNT_INITIALIZED_DATA | IMAGE_SCN_MEM_READ,
         _ => chars & OUTPUT_CHARACTERISTICS_MASK,
     }
 }

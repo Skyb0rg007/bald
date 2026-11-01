@@ -75,10 +75,7 @@ pub fn check_preemptible_references(dir: &Path, target: &Target<'_>, references:
             };
             for args in refused {
                 let output = link(args);
-                let expected = format!(
-                    "{} against `{sym}` cannot bind to a preemptible symbol",
-                    reference.rtype
-                );
+                let expected = format!("{} against `{sym}` cannot bind to a preemptible symbol", reference.rtype);
                 assert!(
                     !output.status.success() && stderr(&output).contains(&expected),
                     "{name} {args:?}: {}",
@@ -86,22 +83,13 @@ pub fn check_preemptible_references(dir: &Path, target: &Target<'_>, references:
                 );
             }
             let accepted: &[&[&str]] = match sym {
-                "dat" => &[
-                    &["-shared", "-Bsymbolic"],
-                    &["-shared", &list],
-                    &["-pie"],
-                    &[],
-                ],
+                "dat" => &[&["-shared", "-Bsymbolic"], &["-shared", &list], &["-pie"], &[]],
                 "ext" => &[&["-pie"], &[]],
                 _ => &[&["-shared"]],
             };
             for args in accepted {
                 let output = link(args);
-                assert!(
-                    output.status.success(),
-                    "{name} {args:?}: {}",
-                    stderr(&output)
-                );
+                assert!(output.status.success(), "{name} {args:?}: {}", stderr(&output));
             }
         }
     }

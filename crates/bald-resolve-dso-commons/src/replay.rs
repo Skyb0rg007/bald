@@ -1,9 +1,7 @@
 //! Contextual COMMON/DSO precedence, after archive membership is final.
 use bald_dso_selection_policy::order::InputOrder;
 use bald_dynamic::SharedObject;
-use bald_elf_types::{
-    SHF_EXCLUDE, STB_WEAK, STT_FUNC, STT_GNU_IFUNC, STT_NOTYPE, STT_OBJECT, STT_TLS,
-};
+use bald_elf_types::{SHF_EXCLUDE, STB_WEAK, STT_FUNC, STT_GNU_IFUNC, STT_NOTYPE, STT_OBJECT, STT_TLS};
 use bald_input_types::{DsoId, FileId, FileRef, GlobalId, InputSymbolId, SymbolId};
 use bald_layout_dyn_select::{ImportFlags, SelectionOptions, UnresolvedPolicy};
 use bald_resolve_types::{
@@ -22,29 +20,16 @@ enum Event {
 #[derive(Clone, Copy)]
 enum Binding {
     Empty,
-    Common {
-        size: u64,
-        align: u64,
-        provider: Option<usize>,
-    },
+    Common { size: u64, align: u64, provider: Option<usize> },
     Weak(InputSymbolId),
-    Dynamic {
-        source: usize,
-        binding: usize,
-    },
+    Dynamic { source: usize, binding: usize },
 }
 struct Candidate {
     global: GlobalId,
     events: Vec<(usize, usize, Event)>,
 }
 pub(crate) fn position(index: usize, arrivals: Option<&[u32]>) -> usize {
-    arrivals.map_or(index, |order| {
-        order
-            .get(index)
-            .copied()
-            .filter(|&p| p != 0)
-            .map_or(usize::MAX, |p| p as usize)
-    })
+    arrivals.map_or(index, |order| order.get(index).copied().filter(|&p| p != 0).map_or(usize::MAX, |p| p as usize))
 }
 fn alignment(value: u64) -> u64 {
     value.max(1).checked_next_power_of_two().unwrap_or(1 << 63)
@@ -56,8 +41,7 @@ pub fn bind(
     files: &[FileRef<'_>],
     input: &super::CommonInputs<'_>,
 ) -> anyhow::Result<()> {
-    let (file_positions, dso_positions, arrivals) =
-        (input.file_positions, input.dso_positions, None);
+    let (file_positions, dso_positions, arrivals) = (input.file_positions, input.dso_positions, None);
     let mut candidates = Vec::new();
     let mut copy_references = None;
     let mut by_global = FxHashMap::default();
@@ -70,11 +54,7 @@ pub fn bind(
             .enumerate()
             .filter(|(_, dso)| dso.defs.contains_key(global.name))
             .map(|(provider, _)| {
-                (
-                    position(dso_positions.get(provider).copied().unwrap_or(0), arrivals),
-                    0,
-                    Event::Provider(provider),
-                )
+                (position(dso_positions.get(provider).copied().unwrap_or(0), arrivals), 0, Event::Provider(provider))
             })
             .collect();
         if !events.is_empty() {
@@ -89,21 +69,13 @@ pub fn bind(
     // Only COMMON/weak declarations of collision candidates need replay.
     // Walk each file once, rather than rescanning all symbols per COMMON.
     for (file_index, file) in files.iter().enumerate() {
-        let at = position(
-            file_positions
-                .get(file_index)
-                .copied()
-                .unwrap_or(file_index),
-            arrivals,
-        );
+        let at = position(file_positions.get(file_index).copied().unwrap_or(file_index), arrivals);
         for (local, &global) in resolution.file_globals[file_index].iter().enumerate() {
             let symbol_index = file.first_global + local;
             let symbol = &file.symbols[symbol_index];
             if let Some(section) = file.sym_real_section(symbol_index)
                 && (file.sections[section.index()].sh_flags & SHF_EXCLUDE != 0
-                    || input.discarded[file_index]
-                        .as_ref()
-                        .is_some_and(|mask| mask[section.index()]))
+                    || input.discarded[file_index].as_ref().is_some_and(|mask| mask[section.index()]))
             {
                 continue;
             }
@@ -131,9 +103,10 @@ pub fn bind(
         }
     }
     let selection = if candidates.iter().any(|candidate| {
-        candidate.events.iter().any(
-            |&(_, _, event)| matches!(event, Event::Provider(provider) if dsos[provider].as_needed),
-        )
+        candidate
+            .events
+            .iter()
+            .any(|&(_, _, event)| matches!(event, Event::Provider(provider) if dsos[provider].as_needed))
     }) {
         Some(bald_layout_dyn_select::select_dynamic_inputs(
             files,
@@ -143,11 +116,7 @@ pub fn bind(
                 undefined_glob: &[],
                 require_defined: &[],
                 gc_sections: false,
-                order: InputOrder {
-                    positional: true,
-                    file_positions,
-                    dso_positions,
-                },
+                order: InputOrder { positional: true, file_positions, dso_positions },
                 unresolved: UnresolvedPolicy {
                     undef_action: bald_args_elf::UndefAction::Fail,
                     shared: true,
@@ -168,28 +137,19 @@ pub fn bind(
         .positional_history
         .iter()
         .filter_map(|history| {
-            if let PositionalHistory::WeakDefinition { global, file } = *history {
-                Some((global, file))
-            } else {
-                None
-            }
+            if let PositionalHistory::WeakDefinition { global, file } = *history { Some((global, file)) } else { None }
         })
         .collect();
-    let mut historical_commons: FxHashSet<_> = resolution
-        .positional_history
-        .iter()
-        .filter_map(|history| {
-            if let PositionalHistory::CommonDefinition { global, .. } = *history {
-                Some(global)
-            } else {
-                None
-            }
-        })
-        .collect();
+    let mut historical_commons: FxHashSet<_> =
+        resolution
+            .positional_history
+            .iter()
+            .filter_map(|history| {
+                if let PositionalHistory::CommonDefinition { global, .. } = *history { Some(global) } else { None }
+            })
+            .collect();
     for mut candidate in candidates {
-        candidate
-            .events
-            .sort_by_key(|&(at, within, _)| (at, within));
+        candidate.events.sort_by_key(|&(at, within, _)| (at, within));
         let name = resolution.globals[candidate.global.index()].name;
         let mut state = Binding::Empty;
         let mut first_provider = None;
@@ -201,13 +161,8 @@ pub fn bind(
         let mut common_align = 1;
         // x86-64 checks real copy sites, including this COMMON's own object.
         // Other targets retain their existing undefined-reference policy.
-        let referenced = files
-            .first()
-            .is_some_and(|file| file.e_machine == bald_elf_types::EM_X86_64)
-            || candidate
-                .events
-                .iter()
-                .any(|&(_, _, event)| matches!(event, Event::Reference));
+        let referenced = files.first().is_some_and(|file| file.e_machine == bald_elf_types::EM_X86_64)
+            || candidate.events.iter().any(|&(_, _, event)| matches!(event, Event::Reference));
         for (_, _, event) in candidate.events {
             match event {
                 Event::Provider(provider) => {
@@ -217,9 +172,7 @@ pub fn bind(
                     let dso = &dsos[provider];
                     if dso.as_needed
                         && selection.as_ref().is_some_and(|selection| {
-                            !selection
-                                .used_dsos
-                                .contains(&DsoId::from_usize_unchecked(provider))
+                            !selection.used_dsos.contains(&DsoId::from_usize_unchecked(provider))
                         })
                     {
                         continue;
@@ -235,24 +188,12 @@ pub fn bind(
                     }
                     let source = *first_provider.get_or_insert(provider);
                     match state {
-                        Binding::Empty => {
-                            state = Binding::Dynamic {
-                                source,
-                                binding: provider,
-                            }
-                        }
+                        Binding::Empty => state = Binding::Dynamic { source, binding: provider },
                         Binding::Common { .. } if dso.displaces_common(symbol) => {
-                            state = Binding::Dynamic {
-                                source,
-                                binding: provider,
-                            };
+                            state = Binding::Dynamic { source, binding: provider };
                             bound_common = true;
                         }
-                        Binding::Common {
-                            size,
-                            align,
-                            provider: inherited,
-                        } if dso.enlarges_common(symbol) => {
+                        Binding::Common { size, align, provider: inherited } if dso.enlarges_common(symbol) => {
                             state = Binding::Common {
                                 size: size.max(symbol.size),
                                 align: align.max(dso.copy_alignment(symbol)),
@@ -262,11 +203,7 @@ pub fn bind(
                         Binding::Common { .. } | Binding::Weak(_) | Binding::Dynamic { .. } => {}
                     }
                 }
-                Event::Common {
-                    size,
-                    align,
-                    local: hidden,
-                } => {
+                Event::Common { size, align, local: hidden } => {
                     local |= hidden;
                     common_size = common_size.max(size);
                     common_align = common_align.max(align);
@@ -282,16 +219,8 @@ pub fn bind(
                         let symbol = dsos[binding].defs[name];
                         let enlarges = dsos[binding].enlarges_common(symbol);
                         state = Binding::Common {
-                            size: if enlarges {
-                                size.max(symbol.size)
-                            } else {
-                                size
-                            },
-                            align: if enlarges {
-                                align.max(dsos[binding].copy_alignment(symbol))
-                            } else {
-                                align
-                            },
+                            size: if enlarges { size.max(symbol.size) } else { size },
+                            align: if enlarges { align.max(dsos[binding].copy_alignment(symbol)) } else { align },
                             provider: Some(provider),
                         };
                     }
@@ -310,10 +239,7 @@ pub fn bind(
                                 input.discarded,
                                 |id| by_global.contains_key(&id),
                             )? {
-                            Binding::Dynamic {
-                                source: binding,
-                                binding,
-                            }
+                            Binding::Dynamic { source: binding, binding }
                         } else {
                             first_provider = None;
                             Binding::Empty
@@ -321,67 +247,44 @@ pub fn bind(
                     }
                     state = match state {
                         Binding::Dynamic { source, binding }
-                            if !local
-                                && dsos[binding].displaces_common(dsos[binding].defs[name]) =>
+                            if !local && dsos[binding].displaces_common(dsos[binding].defs[name]) =>
                         {
                             bound_common = true;
                             Binding::Dynamic { source, binding }
                         }
                         Binding::Dynamic { binding, .. }
-                            if !local
-                                && dsos[binding].enlarges_common(dsos[binding].defs[name]) =>
+                            if !local && dsos[binding].enlarges_common(dsos[binding].defs[name]) =>
                         {
                             Binding::Common {
                                 size: size.max(dsos[binding].defs[name].size),
-                                align: align
-                                    .max(dsos[binding].copy_alignment(dsos[binding].defs[name])),
+                                align: align.max(dsos[binding].copy_alignment(dsos[binding].defs[name])),
                                 provider: first_provider,
                             }
                         }
-                        Binding::Common {
-                            size: old_size,
-                            align: old_align,
-                            provider,
-                        } => Binding::Common {
+                        Binding::Common { size: old_size, align: old_align, provider } => Binding::Common {
                             size: size.max(old_size),
                             align: align.max(old_align),
                             provider: if local { None } else { provider },
                         },
                         Binding::Weak(reference) => {
                             if historical_weaks.insert((candidate.global, reference.file)) {
-                                resolution.positional_history.push(
-                                    PositionalHistory::WeakDefinition {
-                                        global: candidate.global,
-                                        file: reference.file,
-                                    },
-                                );
+                                resolution.positional_history.push(PositionalHistory::WeakDefinition {
+                                    global: candidate.global,
+                                    file: reference.file,
+                                });
                             }
-                            Binding::Common {
-                                size,
-                                align,
-                                provider: None,
-                            }
+                            Binding::Common { size, align, provider: None }
                         }
-                        Binding::Dynamic { source, .. } => Binding::Common {
-                            size,
-                            align,
-                            provider: (!local).then_some(source),
-                        },
-                        Binding::Empty => Binding::Common {
-                            size,
-                            align,
-                            provider: None,
-                        },
+                        Binding::Dynamic { source, .. } => {
+                            Binding::Common { size, align, provider: (!local).then_some(source) }
+                        }
+                        Binding::Empty => Binding::Common { size, align, provider: None },
                     };
                 }
                 Event::Weak(reference) => {
-                    local |= files[reference.file.index()].symbols[reference.sym.index()].st_other
-                        & 3
-                        != 0;
+                    local |= files[reference.file.index()].symbols[reference.sym.index()].st_other & 3 != 0;
                     match &mut state {
-                        Binding::Empty | Binding::Dynamic { .. } => {
-                            state = Binding::Weak(reference)
-                        }
+                        Binding::Empty | Binding::Dynamic { .. } => state = Binding::Weak(reference),
                         Binding::Common { provider, .. } => {
                             if local && provider.is_some() {
                                 state = Binding::Weak(reference);
@@ -396,12 +299,10 @@ pub fn bind(
                 Event::LocalReference => {
                     local = true;
                     if matches!(state, Binding::Dynamic { .. }) {
-                        state = regular_common.map_or(Binding::Empty, |(size, align)| {
-                            Binding::Common {
-                                size,
-                                align,
-                                provider: None,
-                            }
+                        state = regular_common.map_or(Binding::Empty, |(size, align)| Binding::Common {
+                            size,
+                            align,
+                            provider: None,
                         });
                     }
                 }
@@ -410,43 +311,32 @@ pub fn bind(
         }
         let (copy_size, copy_align) = match state {
             Binding::Common { size, align, .. } => (size, align),
-            Binding::Empty | Binding::Weak(_) | Binding::Dynamic { .. } => {
-                (common_size, common_align)
-            }
+            Binding::Empty | Binding::Weak(_) | Binding::Dynamic { .. } => (common_size, common_align),
         };
         let copy_provider = match state {
             Binding::Dynamic { binding, .. } => Some(binding),
             Binding::Common { provider, .. } => provider,
             Binding::Empty | Binding::Weak(_) => None,
         };
-        if (bound_common || copy_provider.is_some()) && historical_commons.insert(candidate.global)
-        {
-            resolution
-                .positional_history
-                .push(PositionalHistory::CommonDefinition {
-                    global: candidate.global,
-                    copy_alignment: if copy_provider.is_some_and(|provider| {
-                        !dsos[provider].displaces_common(dsos[provider].defs[name])
-                    }) {
-                        copy_align.trailing_zeros() as u8 + 1
-                    } else {
-                        0
-                    },
-                });
+        if (bound_common || copy_provider.is_some()) && historical_commons.insert(candidate.global) {
+            resolution.positional_history.push(PositionalHistory::CommonDefinition {
+                global: candidate.global,
+                copy_alignment: if copy_provider
+                    .is_some_and(|provider| !dsos[provider].displaces_common(dsos[provider].defs[name]))
+                {
+                    copy_align.trailing_zeros() as u8 + 1
+                } else {
+                    0
+                },
+            });
         }
         // A DSO read before COMMON can leave a dynamic/copy provenance;
         // COMMON remains eligible for archive upgrades, and an ignored regular
         // weak definition clears that provenance without replacing COMMON.
-        if let Binding::Common {
-            provider: Some(source),
-            ..
-        } = state
+        if let Binding::Common { provider: Some(source), .. } = state
             && !dsos[source].enlarges_common(dsos[source].defs[name])
         {
-            state = Binding::Dynamic {
-                source,
-                binding: source,
-            };
+            state = Binding::Dynamic { source, binding: source };
         }
         let global = &mut resolution.globals[candidate.global.index()];
         match state {
@@ -458,21 +348,12 @@ pub fn bind(
                 global.def = Definition::Section(reference);
                 global.rank = RANK_WEAK;
             }
-            Binding::Dynamic {
-                binding: source, ..
-            } => {
+            Binding::Dynamic { binding: source, .. } => {
                 let symbol = dsos[source].defs[name];
                 global.def = Definition::Dynamic {
                     source: DynamicSource::provider(DsoId::from_usize_unchecked(source)),
-                    sym_type: if symbol.sym_type == STT_NOTYPE {
-                        STT_OBJECT
-                    } else {
-                        symbol.import_type()
-                    },
-                    size: if !symbol.weak
-                        && dsos[source].displaces_common(symbol)
-                        && symbol.size != 0
-                    {
+                    sym_type: if symbol.sym_type == STT_NOTYPE { STT_OBJECT } else { symbol.import_type() },
+                    size: if !symbol.weak && dsos[source].displaces_common(symbol) && symbol.size != 0 {
                         symbol.size
                     } else {
                         copy_size
@@ -486,11 +367,7 @@ pub fn bind(
         }
     }
     resolution.strong_dynamic_references.retain(|id| {
-        !by_global.contains_key(id)
-            || matches!(
-                resolution.globals[id.index()].def,
-                Definition::Dynamic { .. }
-            )
+        !by_global.contains_key(id) || matches!(resolution.globals[id.index()].def, Definition::Dynamic { .. })
     });
     Ok(())
 }

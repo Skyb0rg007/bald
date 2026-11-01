@@ -32,9 +32,7 @@ fn excluding_an_absolute_never_excludes_a_common_with_the_same_name_or_a_directi
     ];
     let digest = |data: &[u8]| {
         let object = CoffObject::parse("owner", data).unwrap();
-        invariants_keeping(&object, |symbol, name| {
-            symbol.section_number != IMAGE_SYM_ABSOLUTE || name != b"bound"
-        })
+        invariants_keeping(&object, |symbol, name| symbol.section_number != IMAGE_SYM_ABSOLUTE || name != b"bound")
     };
     assert_eq!(digest(&cases[0]), digest(&cases[1]));
     assert_ne!(digest(&cases[0]), digest(&cases[2]));
@@ -59,16 +57,9 @@ fn scoped_alignments_preserve_every_other_directive_and_invalid_alignment_diagno
                         .is_some_and(|(name, _)| name == b"bound"))
             })
             .collect();
-        invariants_scoped(
-            &object,
-            |symbol, name| symbol.common_size().is_none() || name != b"bound",
-            &retained,
-        )
+        invariants_scoped(&object, |symbol, name| symbol.common_size().is_none() || name != b"bound", &retained)
     };
-    assert_eq!(
-        digest(b" /include:kept -aligncomm:bound,4"),
-        digest(b" /INCLUDE:kept -aligncomm:bound,8")
-    );
+    assert_eq!(digest(b" /include:kept -aligncomm:bound,4"), digest(b" /INCLUDE:kept -aligncomm:bound,8"));
     for (before, after) in [
         (b" /include:kept".as_slice(), b" /include:other".as_slice()),
         (b" /export:kept", b" /export:other"),

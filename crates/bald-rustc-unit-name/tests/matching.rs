@@ -8,10 +8,7 @@ fn model(recorded: &[String], current: &[String]) -> Vec<Option<usize>> {
         .iter()
         .map(|name| {
             let name = unit_name(name);
-            let index = recorded
-                .iter()
-                .enumerate()
-                .position(|(index, old)| !used[index] && *old == name)?;
+            let index = recorded.iter().enumerate().position(|(index, old)| !used[index] && *old == name)?;
             used[index] = true;
             Some(index)
         })
@@ -22,25 +19,9 @@ fn model(recorded: &[String], current: &[String]) -> Vec<Option<usize>> {
 fn duplicate_ranges_and_gaps_are_consumed_in_encounter_order() {
     let recorded = ["a", "a", "b", "a", "a", "c", "a", "b", "a"];
     let current = ["a", "a", "a", "a", "a", "a", "a", "b", "b", "b", "c", "c"];
-    let expected = [
-        Some(0),
-        Some(1),
-        Some(3),
-        Some(4),
-        Some(6),
-        Some(8),
-        None,
-        Some(2),
-        Some(7),
-        None,
-        Some(5),
-        None,
-    ];
+    let expected = [Some(0), Some(1), Some(3), Some(4), Some(6), Some(8), None, Some(2), Some(7), None, Some(5), None];
     assert_eq!(match_units(recorded, current), expected);
-    assert_eq!(
-        match_units(recorded.into_iter().filter(|_| true), current),
-        expected
-    );
+    assert_eq!(match_units(recorded.into_iter().filter(|_| true), current), expected);
 }
 
 fn name(id: usize, current: bool) -> String {
@@ -67,18 +48,11 @@ fn random(seed: &mut u64) -> usize {
 fn exact_and_filtered_iterators_match_the_first_unused_unit_model() {
     let mut seed = 0x927c5914u64;
     for case in 0..240 {
-        let recorded: Vec<_> = (0..random(&mut seed) % 192)
-            .map(|_| name(random(&mut seed) % 64, false))
-            .collect();
-        let current: Vec<_> = (0..random(&mut seed) % 256)
-            .map(|_| name(random(&mut seed) % 80, true))
-            .collect();
+        let recorded: Vec<_> = (0..random(&mut seed) % 192).map(|_| name(random(&mut seed) % 64, false)).collect();
+        let current: Vec<_> = (0..random(&mut seed) % 256).map(|_| name(random(&mut seed) % 80, true)).collect();
         let expected = model(&recorded, &current);
         assert_eq!(
-            match_units(
-                recorded.iter().map(String::as_str),
-                current.iter().map(String::as_str)
-            ),
+            match_units(recorded.iter().map(String::as_str), current.iter().map(String::as_str)),
             expected,
             "exact case {case}"
         );
@@ -90,19 +64,11 @@ fn exact_and_filtered_iterators_match_the_first_unused_unit_model() {
             expected,
             "unknown case {case}"
         );
-        let filtered: Vec<_> = recorded
-            .iter()
-            .enumerate()
-            .filter(|(index, _)| index % 3 != 0)
-            .map(|(_, name)| name.clone())
-            .collect();
+        let filtered: Vec<_> =
+            recorded.iter().enumerate().filter(|(index, _)| index % 3 != 0).map(|(_, name)| name.clone()).collect();
         assert_eq!(
             match_units(
-                recorded
-                    .iter()
-                    .enumerate()
-                    .filter(|(index, _)| index % 3 != 0)
-                    .map(|(_, name)| name.as_str()),
+                recorded.iter().enumerate().filter(|(index, _)| index % 3 != 0).map(|(_, name)| name.as_str()),
                 current.iter().map(String::as_str)
             ),
             model(&filtered, &current),
@@ -123,9 +89,6 @@ fn exhausted_and_empty_recordings_still_consume_current_inputs() {
         recorded_index += 1;
         name
     });
-    assert_eq!(
-        match_units(recorded, ["a", "a", "a", "b", "b"]),
-        [Some(0), Some(2), None, Some(1), None]
-    );
+    assert_eq!(match_units(recorded, ["a", "a", "a", "b", "b"]), [Some(0), Some(2), None, Some(1), None]);
     assert_eq!(recorded_index, 4);
 }

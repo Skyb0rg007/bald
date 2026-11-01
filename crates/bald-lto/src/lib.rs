@@ -243,11 +243,7 @@ unsafe extern "C" fn cb_register_cleanup(handler: CleanupHook) -> c_int {
     register_hook(|hooks| hooks.cleanup = Some(handler))
 }
 
-unsafe extern "C" fn cb_add_symbols(
-    handle: *mut c_void,
-    nsyms: c_int,
-    syms: *const LdPluginSymbol,
-) -> c_int {
+unsafe extern "C" fn cb_add_symbols(handle: *mut c_void, nsyms: c_int, syms: *const LdPluginSymbol) -> c_int {
     if nsyms < 0 || (nsyms != 0 && syms.is_null()) {
         return LDPS_ERR;
     }
@@ -321,9 +317,7 @@ unsafe extern "C" fn cb_get_symbols<const V3: bool>(
 }
 
 unsafe extern "C" fn cb_add_input_file(name: *const c_char) -> c_int {
-    add_input(name, |added, s| {
-        added.files.push(native_path(s).into_owned())
-    })
+    add_input(name, |added, s| added.files.push(native_path(s).into_owned()))
 }
 
 unsafe extern "C" fn cb_add_input_library(name: *const c_char) -> c_int {
@@ -331,19 +325,14 @@ unsafe extern "C" fn cb_add_input_library(name: *const c_char) -> c_int {
 }
 
 unsafe extern "C" fn cb_set_extra_library_path(path: *const c_char) -> c_int {
-    add_input(path, |added, s| {
-        added.extra_library_paths.push(native_path(s).into_owned())
-    })
+    add_input(path, |added, s| added.extra_library_paths.push(native_path(s).into_owned()))
 }
 
 /// Hand the plugin a real fd + name + size for a claimed handle. LLVMgold
 /// requires this callback to be registered (it fails onload otherwise) and
 /// re-reads the IR through it during codegen. The retained staging descriptor
 /// is rewound before each handoff.
-unsafe extern "C" fn cb_get_input_file(
-    handle: *const c_void,
-    file: *mut LdPluginInputFile,
-) -> c_int {
+unsafe extern "C" fn cb_get_input_file(handle: *const c_void, file: *mut LdPluginInputFile) -> c_int {
     #[cfg(windows)]
     {
         let _ = (handle, file);
@@ -356,11 +345,9 @@ unsafe extern "C" fn cb_get_input_file(
         }
         let idx = handle as usize;
         with_active_claims(|claims| {
-            let (Some(name), Some(&fd), Some(&size)) = (
-                claims.input_names.get(idx),
-                claims.input_fds.get(idx),
-                claims.input_sizes.get(idx),
-            ) else {
+            let (Some(name), Some(&fd), Some(&size)) =
+                (claims.input_names.get(idx), claims.input_fds.get(idx), claims.input_sizes.get(idx))
+            else {
                 return LDPS_ERR;
             };
             // SAFETY: `fd` is a retained descriptor recorded by `claim`; no
@@ -410,10 +397,7 @@ unsafe extern "C" fn cb_get_view(handle: *mut c_void, viewp: *mut *const c_void)
 /// function nor binds references to it inside the merged module: the
 /// references must survive to be redirected to `__wrap_` after code
 /// generation.
-unsafe extern "C" fn cb_get_wrap_symbols(
-    count: *mut u64,
-    list: *mut *const *const c_char,
-) -> c_int {
+unsafe extern "C" fn cb_get_wrap_symbols(count: *mut u64, list: *mut *const *const c_char) -> c_int {
     if count.is_null() || list.is_null() {
         return LDPS_ERR;
     }
@@ -465,9 +449,7 @@ unsafe extern "C" fn cb_message(level: c_int, format: *const c_char) -> c_int {
         return LDPS_ERR;
     }
     // SAFETY: plugin-api.h requires a NUL-terminated format string.
-    let text = unsafe { CStr::from_ptr(format) }
-        .to_string_lossy()
-        .into_owned();
+    let text = unsafe { CStr::from_ptr(format) }.to_string_lossy().into_owned();
     report_message(level, text)
 }
 
@@ -567,9 +549,7 @@ impl<'link> LtoPlugin<'link> {
         session: Option<std::rc::Rc<std::sync::MutexGuard<'static, ()>>>,
     ) -> Result<LtoPlugin<'link>> {
         if !ENABLED {
-            bail!(
-                "this Bald was built without LTO support; reinstall with the default `lto` feature"
-            );
+            bail!("this Bald was built without LTO support; reinstall with the default `lto` feature");
         }
         if bald_execution::embedded() {
             return Err(bald_error::unsupported(
@@ -610,30 +590,20 @@ impl<'link> LtoPlugin<'link> {
         let options = unsafe { bald_lld_lto_options::plugin::prepare(dl, options)? };
         let mut tv: Vec<LdPluginTv> = Vec::new();
         let push_val = |tv: &mut Vec<LdPluginTv>, tag, v: c_int| {
-            tv.push(LdPluginTv {
-                tag,
-                value: v as usize,
-            });
+            tv.push(LdPluginTv { tag, value: v as usize });
         };
-        let push_str =
-            |tv: &mut Vec<LdPluginTv>, strings: &mut Vec<CString>, tag, s: &str| -> Result<()> {
-                let c = CString::new(bald_input_file_name::restore(s.as_bytes()).as_ref())?;
-                tv.push(LdPluginTv {
-                    tag,
-                    value: c.as_ptr() as usize,
-                });
-                strings.push(c);
-                Ok(())
-            };
+        let push_str = |tv: &mut Vec<LdPluginTv>, strings: &mut Vec<CString>, tag, s: &str| -> Result<()> {
+            let c = CString::new(bald_input_file_name::restore(s.as_bytes()).as_ref())?;
+            tv.push(LdPluginTv { tag, value: c.as_ptr() as usize });
+            strings.push(c);
+            Ok(())
+        };
 
         push_val(&mut tv, LDPT_API_VERSION, 1);
         // Plugins parse options as the vector arrives and report bad ones
         // through the message callback (LLVMgold aborts while it has none),
         // so offer it first.
-        tv.push(LdPluginTv {
-            tag: LDPT_MESSAGE,
-            value: cb_message as *const () as usize,
-        });
+        tv.push(LdPluginTv { tag: LDPT_MESSAGE, value: cb_message as *const () as usize });
         push_val(&mut tv, LDPT_GNU_LD_VERSION, 23900);
         push_val(&mut tv, LDPT_LINKER_OUTPUT, output_type);
         push_str(&mut tv, &mut plugin._strings, LDPT_OUTPUT_NAME, output_name)?;
@@ -646,14 +616,8 @@ impl<'link> LtoPlugin<'link> {
             plugin._strings.push(name);
         }
         for (tag, callback) in [
-            (
-                LDPT_REGISTER_CLAIM_FILE_HOOK,
-                cb_register_claim_file as *const (),
-            ),
-            (
-                LDPT_REGISTER_ALL_SYMBOLS_READ_HOOK,
-                cb_register_all_symbols_read as *const (),
-            ),
+            (LDPT_REGISTER_CLAIM_FILE_HOOK, cb_register_claim_file as *const ()),
+            (LDPT_REGISTER_ALL_SYMBOLS_READ_HOOK, cb_register_all_symbols_read as *const ()),
             (LDPT_REGISTER_CLEANUP_HOOK, cb_register_cleanup as *const ()),
             (LDPT_ADD_SYMBOLS, cb_add_symbols as *const ()),
             (LDPT_GET_SYMBOLS, cb_get_symbols::<false> as *const ()),
@@ -663,27 +627,17 @@ impl<'link> LtoPlugin<'link> {
             (LDPT_GET_INPUT_FILE, cb_get_input_file as *const ()),
             (LDPT_RELEASE_INPUT_FILE, cb_release_input_file as *const ()),
             (LDPT_ADD_INPUT_LIBRARY, cb_add_input_library as *const ()),
-            (
-                LDPT_SET_EXTRA_LIBRARY_PATH,
-                cb_set_extra_library_path as *const (),
-            ),
+            (LDPT_SET_EXTRA_LIBRARY_PATH, cb_set_extra_library_path as *const ()),
             (LDPT_GET_VIEW, cb_get_view as *const ()),
             (LDPT_GET_WRAP_SYMBOLS, cb_get_wrap_symbols as *const ()),
         ] {
-            tv.push(LdPluginTv {
-                tag,
-                value: callback as usize,
-            });
+            tv.push(LdPluginTv { tag, value: callback as usize });
         }
-        tv.push(LdPluginTv {
-            tag: LDPT_NULL,
-            value: 0,
-        });
+        tv.push(LdPluginTv { tag: LDPT_NULL, value: 0 });
 
         // SAFETY: plugin-api.h defines the exported `onload` symbol with this
         // exact C signature. The null case was rejected above.
-        let onload: unsafe extern "C" fn(*const LdPluginTv) -> c_int =
-            unsafe { std::mem::transmute(onload) };
+        let onload: unsafe extern "C" fn(*const LdPluginTv) -> c_int = unsafe { std::mem::transmute(onload) };
         let rc = plugin.invoke(|| {
             // SAFETY: the transfer vector is terminated by LDPT_NULL and its
             // strings and callbacks remain live throughout the synchronous call.
@@ -691,11 +645,7 @@ impl<'link> LtoPlugin<'link> {
         });
         plugin.check_errors()?;
         if rc != LDPS_OK {
-            return Err(OnloadFailed {
-                path: path.to_owned(),
-                status: rc,
-            }
-            .into());
+            return Err(OnloadFailed { path: path.to_owned(), status: rc }.into());
         }
         plugin.onload_complete = true;
         if plugin.hooks.claim_file.is_none() {
@@ -749,10 +699,7 @@ impl<'link> LtoPlugin<'link> {
             filesize: file_size,
             handle: idx as *mut c_void,
         };
-        let claim = self
-            .hooks
-            .claim_file
-            .ok_or_else(|| anyhow::anyhow!("LTO plugin registered no claim-file hook"))?;
+        let claim = self.hooks.claim_file.ok_or_else(|| anyhow::anyhow!("LTO plugin registered no claim-file hook"))?;
         let mut claimed: c_int = 0;
         let rc = self.invoke(|| {
             // SAFETY: the typed hook was registered by this live plugin; both
@@ -769,8 +716,7 @@ impl<'link> LtoPlugin<'link> {
         // a bitcode module with no externally visible symbols without calling
         // add_symbols, and still rereads it during all_symbols_read.
         let is_claimed = claimed != 0;
-        let retain =
-            is_claimed && matches!(self.input_fd_policy, InputFdPolicy::RetainThroughFinish);
+        let retain = is_claimed && matches!(self.input_fd_policy, InputFdPolicy::RetainThroughFinish);
         if retain {
             self._fds.push(fd);
         } else {
@@ -859,11 +805,7 @@ impl<'link> LtoPlugin<'link> {
             return Ok(());
         }
 
-        let cleanup = if run_cleanup && self.onload_complete {
-            self.hooks.cleanup
-        } else {
-            None
-        };
+        let cleanup = if run_cleanup && self.onload_complete { self.hooks.cleanup } else { None };
         let cleanup_rc = cleanup.map(|cleanup| {
             self.invoke(|| {
                 // SAFETY: the typed hook belongs to the still-loaded plugin;
@@ -903,10 +845,7 @@ impl Drop for LtoPlugin<'_> {
 mod tests {
     use super::*;
 
-    unsafe extern "C" fn registered_claim_hook(
-        _file: *const LdPluginInputFile,
-        _claimed: *mut c_int,
-    ) -> c_int {
+    unsafe extern "C" fn registered_claim_hook(_file: *const LdPluginInputFile, _claimed: *mut c_int) -> c_int {
         LDPS_OK
     }
 
@@ -966,20 +905,11 @@ mod tests {
             assert_eq!(add_input_file(&first_file), LDPS_OK);
         });
 
-        assert_eq!(
-            first_hooks.claim_file.map(|hook| hook as usize),
-            Some(registered_claim_hook as *const () as usize)
-        );
+        assert_eq!(first_hooks.claim_file.map(|hook| hook as usize), Some(registered_claim_hook as *const () as usize));
         assert!(first_hooks.cleanup.is_none());
         assert!(second_hooks.claim_file.is_none());
-        assert_eq!(
-            second_hooks.cleanup.map(|hook| hook as usize),
-            Some(registered_cleanup_hook as *const () as usize)
-        );
-        assert_eq!(
-            first_added_inputs.files,
-            [PathBuf::from("first.o"), PathBuf::from("first.o")]
-        );
+        assert_eq!(second_hooks.cleanup.map(|hook| hook as usize), Some(registered_cleanup_hook as *const () as usize));
+        assert_eq!(first_added_inputs.files, [PathBuf::from("first.o"), PathBuf::from("first.o")]);
         assert_eq!(second_added_inputs.files, [PathBuf::from("second.o")]);
         assert_eq!(add_input_file(&first_file), LDPS_ERR);
     }
@@ -990,11 +920,7 @@ mod tests {
         let fd = anon_fd().expect("create LTO staging descriptor");
         // SAFETY: `fd` is a live descriptor and F_GETFD has no pointer args.
         let flags = unsafe { libc::fcntl(fd.as_raw_fd(), libc::F_GETFD) };
-        assert!(
-            flags >= 0,
-            "F_GETFD failed: {}",
-            std::io::Error::last_os_error()
-        );
+        assert!(flags >= 0, "F_GETFD failed: {}", std::io::Error::last_os_error());
         assert_ne!(flags & libc::FD_CLOEXEC, 0);
     }
 }

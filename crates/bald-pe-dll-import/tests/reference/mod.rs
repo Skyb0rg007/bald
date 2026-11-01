@@ -21,15 +21,11 @@ pub struct DllImports {
 }
 
 fn u16_at(data: &[u8], at: usize) -> Option<u16> {
-    Some(u16::from_le_bytes(
-        data.get(at..at.checked_add(2)?)?.try_into().ok()?,
-    ))
+    Some(u16::from_le_bytes(data.get(at..at.checked_add(2)?)?.try_into().ok()?))
 }
 
 fn u32_at(data: &[u8], at: usize) -> Option<u32> {
-    Some(u32::from_le_bytes(
-        data.get(at..at.checked_add(4)?)?.try_into().ok()?,
-    ))
+    Some(u32::from_le_bytes(data.get(at..at.checked_add(4)?)?.try_into().ok()?))
 }
 
 /// Where a PE image's COFF file header is: past `MZ` and at `e_lfanew`,
@@ -45,9 +41,7 @@ fn file_header(data: &[u8]) -> Option<usize> {
 /// Whether `data` is a PE image flagged as a DLL, as BFD's
 /// `pe_bfd_is_dll` asks.
 pub fn is_dll(data: &[u8]) -> bool {
-    file_header(data)
-        .and_then(|header| u16_at(data, header + 18))
-        .is_some_and(|flags| flags & IMAGE_FILE_DLL != 0)
+    file_header(data).and_then(|header| u16_at(data, header + 18)).is_some_and(|flags| flags & IMAGE_FILE_DLL != 0)
 }
 
 /// The import library GNU ld would make of the DLL in `data`, or `None` when
@@ -73,18 +67,13 @@ pub fn import_library(data: &[u8]) -> Result<Option<DllImports>> {
         magic => bail!("unknown PE optional-header magic {magic:#06x}"),
     };
     let directory_count = u32_at(optional_data, directories).context(MALFORMED)? as usize;
-    let directory_end = directory_count
-        .checked_mul(8)
-        .and_then(|size| (directories + 4).checked_add(size))
-        .context(MALFORMED)?;
+    let directory_end =
+        directory_count.checked_mul(8).and_then(|size| (directories + 4).checked_add(size)).context(MALFORMED)?;
     if directory_end > optional_data.len() {
         bail!("PE data directories exceed the optional header");
     }
-    let section_headers = data
-        .get(section_table..section_table + sections * 40)
-        .context(MALFORMED)?
-        .as_chunks::<40>()
-        .0;
+    let section_headers =
+        data.get(section_table..section_table + sections * 40).context(MALFORMED)?.as_chunks::<40>().0;
     if directory_count == 0 {
         return Ok(None);
     }
@@ -94,9 +83,7 @@ pub fn import_library(data: &[u8]) -> Result<Option<DllImports>> {
     if export_size == 0 {
         return Ok(None);
     }
-    let export_end = export_rva
-        .checked_add(export_size)
-        .context("PE export address range overflows")?;
+    let export_end = export_rva.checked_add(export_size).context("PE export address range overflows")?;
     // Section names are arbitrary; use loader-visible permissions rather
     // than a fixed list of conventional data-section names.
     let mut data_ranges = Vec::new();
@@ -106,28 +93,18 @@ pub fn import_library(data: &[u8]) -> Result<Option<DllImports>> {
         let address = u32_at(header, 12).context(MALFORMED)?;
         let raw_size = u32_at(header, 16).context(MALFORMED)?;
         let size = size.max(raw_size);
-        let range = (
-            address,
-            address
-                .checked_add(size)
-                .context("PE section address range overflows")?,
-        );
+        let range = (address, address.checked_add(size).context("PE section address range overflows")?);
         if size != 0 && u32_at(header, 36).context(MALFORMED)? & 0x2000_0000 == 0 {
             data_ranges.push(range);
         }
         if primary.is_none() && address <= export_rva && export_rva - address < size {
-            primary = Some(
-                rva::section(data, header).context("PE export section lies outside file bytes")?,
-            );
+            primary = Some(rva::section(data, header).context("PE export section lies outside file bytes")?);
         }
     }
     data_ranges.sort_unstable_by_key(|&(start, _)| start);
     let header_size = u32_at(optional_data, 60).context(MALFORMED)?;
     let mut reader = rva::Reader {
-        primary: primary.unwrap_or(rva::Mapping {
-            rva: 0,
-            bytes: &data[..data.len().min(header_size as usize)],
-        }),
+        primary: primary.unwrap_or(rva::Mapping { rva: 0, bytes: &data[..data.len().min(header_size as usize)] }),
         data,
         sections: section_headers,
         header_size,
@@ -145,11 +122,10 @@ pub fn import_library(data: &[u8]) -> Result<Option<DllImports>> {
     let string = |rva: u32| -> Result<&str> {
         let bytes = reader.bytes(rva).context(MALFORMED)?;
         let end = bytes.iter().position(|&b| b == 0).context(MALFORMED)?;
-        std::str::from_utf8(&bytes[..end])
-            .map_err(|_| bald_error::unsupported("a PE export name is not UTF-8"))
+        std::str::from_utf8(&bytes[..end]).map_err(|_| bald_error::unsupported("a PE export name is not UTF-8"))
     };
-    let name = string(u32_at(table, 12).context(MALFORMED)?)
-        .context("cannot read the DLL name in its export directory")?;
+    let name =
+        string(u32_at(table, 12).context(MALFORMED)?).context("cannot read the DLL name in its export directory")?;
     let count = u32_at(table, 24).context(MALFORMED)?;
     let function_count = u32_at(table, 20).context(MALFORMED)?;
     let functions = u32_at(table, 28).context(MALFORMED)?;
@@ -157,13 +133,8 @@ pub fn import_library(data: &[u8]) -> Result<Option<DllImports>> {
     let ordinals = u32_at(table, 36).context(MALFORMED)?;
     let mut exports = Vec::with_capacity(count.min(65536) as usize);
     for i in 0..count {
-        let entry = |table: u32| {
-            i.checked_mul(4)
-                .and_then(|index| table.checked_add(index))
-                .and_then(word)
-        };
-        let export =
-            string(entry(names).context(MALFORMED)?).context("cannot read a PE export name")?;
+        let entry = |table: u32| i.checked_mul(4).and_then(|index| table.checked_add(index)).and_then(word);
+        let export = string(entry(names).context(MALFORMED)?).context("cannot read a PE export name")?;
         if export.is_empty() {
             continue;
         }
@@ -176,10 +147,8 @@ pub fn import_library(data: &[u8]) -> Result<Option<DllImports>> {
         if u32::from(ordinal) >= function_count {
             bail!("PE export ordinal exceeds the address table");
         }
-        let function = functions
-            .checked_add(u32::from(ordinal) * 4)
-            .and_then(word)
-            .context("cannot read a PE export address")?;
+        let function =
+            functions.checked_add(u32::from(ordinal) * 4).and_then(word).context("cannot read a PE export address")?;
         let forwarder = (export_rva..export_end).contains(&function);
         let data_section = data_ranges
             .partition_point(|&(start, _)| start <= function)
@@ -203,9 +172,6 @@ pub fn import_library(data: &[u8]) -> Result<Option<DllImports>> {
     Ok(Some(DllImports {
         name: name.to_owned(),
         archive,
-        exports: exports
-            .into_iter()
-            .map(|export| export.name.to_string())
-            .collect(),
+        exports: exports.into_iter().map(|export| export.name.to_string()).collect(),
     }))
 }

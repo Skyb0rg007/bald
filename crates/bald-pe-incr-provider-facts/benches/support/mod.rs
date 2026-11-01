@@ -1,17 +1,13 @@
 //! Complete public codecs and authenticated index construction; fixtures untimed.
 use bald_pe_incr_provider_facts::{
     Fact,
-    codec::{
-        Aligner, Alignment, Binding, Definer, Owner, Selection, decode_selection, encode_selection,
-    },
+    codec::{Aligner, Alignment, Binding, Definer, Owner, Selection, decode_selection, encode_selection},
     encode, lookup,
 };
 use std::{collections::BTreeMap, hint::black_box, time::Instant};
 
 fn fingerprint(bytes: impl IntoIterator<Item = u8>) -> u64 {
-    bytes
-        .into_iter()
-        .fold(0u64, |h, b| h.wrapping_mul(31).wrapping_add(u64::from(b)))
+    bytes.into_iter().fold(0u64, |h, b| h.wrapping_mul(31).wrapping_add(u64::from(b)))
 }
 
 pub fn run() {
@@ -50,10 +46,7 @@ pub fn run() {
                 })
                 .collect(),
             alignments: (0..secondary)
-                .map(|i| Alignment {
-                    key: i as u128 * 19,
-                    value: if invalid { 3 } else { 1u64 << (i % 31) },
-                })
+                .map(|i| Alignment { key: i as u128 * 19, value: if invalid { 3 } else { 1u64 << (i % 31) } })
                 .collect(),
         };
         let bytes = owner.encode();
@@ -108,11 +101,7 @@ pub fn run() {
         for _ in 0..iterations {
             if parts[3] == "encode" {
                 let input = black_box(&row);
-                black_box(encode_selection(
-                    input.alignment,
-                    &input.rows,
-                    &input.aligners,
-                ));
+                black_box(encode_selection(input.alignment, &input.rows, &input.aligners));
             } else {
                 black_box(decode_selection(black_box(&bytes)));
             }
@@ -129,27 +118,16 @@ pub fn run() {
                 } else {
                     i
                 };
-                Fact {
-                    name: key as u128 * 17,
-                    kind: 3,
-                    value: 64 + key as u64 % 32,
-                }
+                Fact { name: key as u128 * 17, kind: 3, value: 64 + key as u64 % 32 }
             })
             .collect();
         let records = encode([7; 16], 9, 11, facts.clone()).unwrap();
         let map: BTreeMap<_, _> = records.iter().map(|(key, bytes)| (*key, bytes)).collect();
         for i in [0, count / 2, count.saturating_sub(1), count] {
-            let actual = lookup([7; 16], 9, 11, i as u128 * 17, 3, |key| {
-                map.get(&key).copied()
-            });
+            let actual = lookup([7; 16], 9, 11, i as u128 * 17, 3, |key| map.get(&key).copied());
             assert_eq!(actual, (i < count).then_some(64 + i as u64 % 32));
         }
-        hash = fingerprint(
-            records
-                .iter()
-                .flat_map(|(key, bytes)| key.iter().chain(bytes.iter()))
-                .copied(),
-        );
+        hash = fingerprint(records.iter().flat_map(|(key, bytes)| key.iter().chain(bytes.iter())).copied());
         length = records.iter().map(|(_, bytes)| bytes.len()).sum();
         let start = Instant::now();
         for _ in 0..iterations {
@@ -157,9 +135,7 @@ pub fn run() {
             if parts[3] == "lookup" {
                 let records = black_box(&map);
                 for i in black_box([0, count / 2, count.saturating_sub(1), count]) {
-                    black_box(lookup(generation, owner, guard, i as u128 * 17, 3, |key| {
-                        records.get(&key).copied()
-                    }));
+                    black_box(lookup(generation, owner, guard, i as u128 * 17, 3, |key| records.get(&key).copied()));
                 }
             } else {
                 black_box(encode(generation, owner, guard, black_box(&facts).clone()));

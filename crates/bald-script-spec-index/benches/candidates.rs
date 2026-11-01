@@ -11,14 +11,7 @@ fn main() {
     let shape = fields[1];
     let walk = fields[3] == "walk";
     let iterations: usize = args[2].parse().unwrap();
-    let prefix = format!(
-        ".debug_{}symbol",
-        if fields[2] == "long" {
-            "x".repeat(240)
-        } else {
-            String::new()
-        }
-    );
+    let prefix = format!(".debug_{}symbol", if fields[2] == "long" { "x".repeat(240) } else { String::new() });
     let mut index = SpecIndex::default();
     for i in 0..count {
         let name = format!(
@@ -38,15 +31,7 @@ fn main() {
         } else {
             Pattern::Exact(name)
         };
-        index.add(
-            SpecAt {
-                ordinary: i % 2 == 0,
-                priority: i,
-                cmd_index: i as u32,
-                item_index: i % 3,
-            },
-            &[pattern],
-        );
+        index.add(SpecAt { ordinary: i % 2 == 0, priority: i, cmd_index: i as u32, item_index: i % 3 }, &[pattern]);
     }
     index.finish();
     let queries: Vec<_> = (0..64usize)

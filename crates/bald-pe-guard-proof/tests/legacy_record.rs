@@ -12,8 +12,7 @@ fn full_proof_bytes_match_legacy_general_single_owner_and_root_paths() {
             for owner in 0..count {
                 for j in 0..16 {
                     let rva = if sparse {
-                        ((owner * 16 + (j * 7) % 16) as u64 * u64::from(u32::MAX) / pool as u64)
-                            as u32
+                        ((owner * 16 + (j * 7) % 16) as u64 * u64::from(u32::MAX) / pool as u64) as u32
                     } else {
                         0x1000 + ((owner * 7 + j * 17) % pool.min(512)) as u32 * 16
                     } ^ ((kind as u32) << 20);
@@ -22,11 +21,7 @@ fn full_proof_bytes_match_legacy_general_single_owner_and_root_paths() {
             }
             if !sparse {
                 for j in 0..16 {
-                    let rva = if j % 2 == 0 {
-                        0x1000 + (j % pool.min(512)) as u32 * 16
-                    } else {
-                        u32::MAX - j as u32
-                    };
+                    let rva = if j % 2 == 0 { 0x1000 + (j % pool.min(512)) as u32 * 16 } else { u32::MAX - j as u32 };
                     owners[kind].push((u32::MAX, rva ^ ((kind as u32) << 20)));
                 }
             }
@@ -36,10 +31,8 @@ fn full_proof_bytes_match_legacy_general_single_owner_and_root_paths() {
             }
             counts[kind] = map.into_iter().collect();
         }
-        let proof = Proof::record(
-            std::array::from_fn(|i| owners[i].as_slice()),
-            std::array::from_fn(|i| counts[i].as_slice()),
-        );
+        let proof =
+            Proof::record(std::array::from_fn(|i| owners[i].as_slice()), std::array::from_fn(|i| counts[i].as_slice()));
         assert_eq!(proof.bytes(), legacy.blob().unwrap());
     }
     assert!(legacy.is_done());

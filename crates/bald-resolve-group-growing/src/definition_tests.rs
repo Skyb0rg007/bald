@@ -28,10 +28,7 @@ fn raised_lazy_states_replace_flags_except_for_common_queries_across_replay() {
     let keys = context.keys();
     let unused: Vec<_> = (0..16_384).map(|i| format!("unused_{i}")).collect();
     for common in [false, true] {
-        let mut symbols: Vec<_> = unused
-            .iter()
-            .map(|n| LazySym::StrongDef(n.as_bytes()))
-            .collect();
+        let mut symbols: Vec<_> = unused.iter().map(|n| LazySym::StrongDef(n.as_bytes())).collect();
         symbols.extend([
             LazySym::StrongDef(b"provided"),
             LazySym::StrongUndef(b"provided"),
@@ -53,18 +50,10 @@ fn raised_lazy_states_replace_flags_except_for_common_queries_across_replay() {
             .iter()
             .map(|s| {
                 let n = names(s);
-                GsymMeta {
-                    h: name_bytes_hash(n),
-                    c: name_confirm(keys, n),
-                    len: n.len() as u32,
-                    flags: 0,
-                }
+                GsymMeta { h: name_bytes_hash(n), c: name_confirm(keys, n), len: n.len() as u32, flags: 0 }
             })
             .collect();
-        let files = [Input {
-            symbols: &symbols,
-            metadata: &metadata,
-        }];
+        let files = [Input { symbols: &symbols, metadata: &metadata }];
         let lazy = build_lazy_table_query(
             keys,
             &files,
@@ -73,10 +62,7 @@ fn raised_lazy_states_replace_flags_except_for_common_queries_across_replay() {
         );
         assert!(lazy.filters_definitions());
         assert_eq!(lazy.has_common_queries(), common);
-        let entries: Vec<_> = symbols
-            .iter()
-            .map(|s| lazy.entry_by_name(keys, names(s)))
-            .collect();
+        let entries: Vec<_> = symbols.iter().map(|s| lazy.entry_by_name(keys, names(s))).collect();
         let visit = Visit::default();
         let next = Visit::from_sweep_key(1u128 << 64).0;
         for _ in 0..2 {
@@ -89,33 +75,16 @@ fn raised_lazy_states_replace_flags_except_for_common_queries_across_replay() {
             let eager = vec![(visit, EagerName::hashed(keys, b"eager_only"), 2)];
             let mut tracker = GrowingPasses::new(keys, eager, &[], &lazy);
             assert!(tracker.allows(visit));
-            tracker.extracted(
-                &lazy,
-                visit,
-                &symbols[..16_385],
-                &metadata[..16_385],
-                &entries[..16_385],
-                &|_| None,
-            );
+            tracker.extracted(&lazy, visit, &symbols[..16_385], &metadata[..16_385], &entries[..16_385], &|_| None);
             assert!(!tracker.allows(next));
-            let provided = tracker.names.find(name_confirm(keys, b"provided"), |s| {
-                s.name.as_ref() == b"provided"
-            });
+            let provided = tracker.names.find(name_confirm(keys, b"provided"), |s| s.name.as_ref() == b"provided");
             assert_eq!(provided.map(|s| s.flags), common.then_some(DEFINED));
-            tracker.extracted(
-                &lazy,
-                visit,
-                &symbols[16_385..],
-                &metadata[16_385..],
-                &entries[16_385..],
-                &|_| None,
-            );
+            tracker.extracted(&lazy, visit, &symbols[16_385..], &metadata[16_385..], &entries[16_385..], &|_| None);
             assert!(!tracker.allows(next));
             assert_eq!(
                 tracker
                     .names
-                    .find(name_confirm(keys, b"eager_only"), |s| s.name.as_ref()
-                        == b"eager_only")
+                    .find(name_confirm(keys, b"eager_only"), |s| s.name.as_ref() == b"eager_only")
                     .unwrap()
                     .flags,
                 DEFINED

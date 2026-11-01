@@ -32,12 +32,8 @@ pub fn code_bodies(
         ensure!(end == start, "code bytes without functions");
         return Ok(());
     }
-    let pool = pool.filter(|pool| {
-        pool.current_num_threads() > 1 && functions.len() > 1 && end - start >= 128 * 1024
-    });
-    let jobs = pool
-        .map_or(1, |pool| pool.current_num_threads().saturating_mul(4))
-        .min(functions.len());
+    let pool = pool.filter(|pool| pool.current_num_threads() > 1 && functions.len() > 1 && end - start >= 128 * 1024);
+    let jobs = pool.map_or(1, |pool| pool.current_num_threads().saturating_mul(4)).min(functions.len());
     output.resize(end, 0);
     let mut spans = Vec::with_capacity(jobs);
     let mut remaining = &mut output[start..];
@@ -45,9 +41,7 @@ pub fn code_bodies(
     for functions in functions.chunks(functions.len().div_ceil(jobs)) {
         let end = range(*functions.last().unwrap())?.end;
         let size = end.checked_sub(cursor).context("invalid code span order")?;
-        let (bytes, rest) = remaining
-            .split_at_mut_checked(size)
-            .context("code span exceeds planned output")?;
+        let (bytes, rest) = remaining.split_at_mut_checked(size).context("code span exceeds planned output")?;
         spans.push((functions, cursor, bytes));
         remaining = rest;
         cursor = end;
@@ -56,23 +50,13 @@ pub fn code_bodies(
     let fill = |(functions, mut cursor, mut bytes): (&[Ref], usize, &mut [u8])| -> Result<()> {
         for &key in functions {
             let range = range(key)?;
-            let size = range
-                .end
-                .checked_sub(range.start)
-                .context("invalid code body range")?;
+            let size = range.end.checked_sub(range.start).context("invalid code body range")?;
             let (header, header_len) = uint_bytes(size.try_into()?);
             let header = &header[..header_len];
-            ensure!(
-                cursor.checked_add(header.len()) == Some(range.start),
-                "code header changed after layout"
-            );
-            let (prefix, rest) = bytes
-                .split_at_mut_checked(header.len())
-                .context("invalid code header range")?;
+            ensure!(cursor.checked_add(header.len()) == Some(range.start), "code header changed after layout");
+            let (prefix, rest) = bytes.split_at_mut_checked(header.len()).context("invalid code header range")?;
             prefix.copy_from_slice(header);
-            let (body, rest) = rest
-                .split_at_mut_checked(size)
-                .context("invalid code body range")?;
+            let (body, rest) = rest.split_at_mut_checked(size).context("invalid code body range")?;
             write(key, body)?;
             bytes = rest;
             cursor = range.end;
@@ -170,19 +154,12 @@ impl Final<'_, '_> {
             } else {
                 sections.insert(id, index);
             }
-            if id == 6
-                && self
-                    .globals
-                    .iter()
-                    .any(|&(oi, gi)| !self.objects[oi].defined_globals[gi].relocs.is_empty())
-            {
+            if id == 6 && self.globals.iter().any(|&(oi, gi)| !self.objects[oi].defined_globals[gi].relocs.is_empty()) {
                 for gi in 0..body.u32()? as usize {
                     bald_wasm_value_types::read_global(&mut body)?;
                     let start = body.pos;
                     let refs = bald_wasm_const_expr::global::read(&mut body)?;
-                    if gi >= self.synthetic_globals
-                        && gi - self.synthetic_globals < self.globals.len()
-                    {
+                    if gi >= self.synthetic_globals && gi - self.synthetic_globals < self.globals.len() {
                         global_fields.push((start, refs));
                     }
                 }
@@ -219,8 +196,7 @@ impl Final<'_, '_> {
         };
         let retained = self.retained_values();
         let symbols = &retained.symbols;
-        let mut symbol_ids =
-            values::IndexedValues::new(self.objects.iter().map(|o| o.symbols.len()));
+        let mut symbol_ids = values::IndexedValues::new(self.objects.iter().map(|o| o.symbols.len()));
         let mut symtab = vec![];
         // Each input keeps its own undefined symbol for a name the link
         // supplies (__stack_pointer, an import); like wasm-ld, list it once.
@@ -230,27 +206,15 @@ impl Final<'_, '_> {
         // names first appear in the inputs, then each input's local ones.
         let mut first_seen = HashMap::new();
         let linker = |oi: usize| self.objects[oi].name.starts_with("<linker-");
-        for (oi, object) in
-            (self.objects.iter().enumerate()).filter(|&(oi, _)| self.active[oi] && !linker(oi))
-        {
-            for (si, s) in object
-                .symbols
-                .iter()
-                .enumerate()
-                .filter(|(_, s)| !s.local())
-            {
-                first_seen
-                    .entry(wrap::output_name(self.opts, s.name))
-                    .or_insert((oi, si));
+        for (oi, object) in (self.objects.iter().enumerate()).filter(|&(oi, _)| self.active[oi] && !linker(oi)) {
+            for (si, s) in object.symbols.iter().enumerate().filter(|(_, s)| !s.local()) {
+                first_seen.entry(wrap::output_name(self.opts, s.name)).or_insert((oi, si));
             }
         }
         const TABLE: &str = "__indirect_function_table";
         let rank = |r: &Ref| {
             let s = &self.objects[r.0].symbols[r.1];
-            first_seen
-                .get(wrap::output_name(self.opts, s.name))
-                .copied()
-                .unwrap_or(*r)
+            first_seen.get(wrap::output_name(self.opts, s.name)).copied().unwrap_or(*r)
         };
         // As in wasm-ld, the linker's own symbols are listed when an input
         // refers to them.
@@ -258,10 +222,7 @@ impl Final<'_, '_> {
             .filter(|r| !self.objects[r.0].symbols[r.1].local())
             .filter(|r| {
                 !linker(r.0)
-                    || first_seen.contains_key(wrap::output_name(
-                        self.opts,
-                        self.objects[r.0].symbols[r.1].name,
-                    ))
+                    || first_seen.contains_key(wrap::output_name(self.opts, self.objects[r.0].symbols[r.1].name))
             })
             .map(|&r| Some(r))
             .collect();
@@ -279,11 +240,9 @@ impl Final<'_, '_> {
         let table_rank = first_seen.get(TABLE).copied().unwrap_or((usize::MAX, 0));
         // Ranking resolves input names; compute it once per retained global.
         globals.sort_by_cached_key(|r| r.map_or(table_rank, |r| rank(&r)));
-        let ordered = globals.into_iter().chain(
-            (symbols.iter())
-                .filter(|r| self.objects[r.0].symbols[r.1].local())
-                .map(|&r| Some(r)),
-        );
+        let ordered = globals
+            .into_iter()
+            .chain((symbols.iter()).filter(|r| self.objects[r.0].symbols[r.1].local()).map(|&r| Some(r)));
         for r in ordered {
             let Some(r) = r else {
                 let index = table.expect("indirect table symbol");
@@ -344,24 +303,20 @@ impl Final<'_, '_> {
             } else if !s.local() && !s.undefined() && self.opts.entry.as_deref() == Some(s.name) {
                 flags &= !4;
             }
-            let weak_stub =
-                (s.kind == 0 && s.undefined() && s.weak() && value >= self.imported[0] as u64)
-                    .then(|| format!("undefined_weak:{}", s.name));
+            let weak_stub = (s.kind == 0 && s.undefined() && s.weak() && value >= self.imported[0] as u64)
+                .then(|| format!("undefined_weak:{}", s.name));
             if weak_stub.is_some() {
                 flags = 6;
             }
             // As in wasm-ld, an import's name is its symbol's unless the
             // symbol names it explicitly.
             let named = flags & 0x10 == 0 || flags & 0x40 != 0;
-            let location = if s.kind == 1
-                && !s.undefined()
-                && !s.absolute()
-                && !self.objects[r.0].name.starts_with("<linker-")
-            {
-                data_location(value)
-            } else {
-                None
-            };
+            let location =
+                if s.kind == 1 && !s.undefined() && !s.absolute() && !self.objects[r.0].name.starts_with("<linker-") {
+                    data_location(value)
+                } else {
+                    None
+                };
             if s.kind == 1 && !s.undefined() && location.is_none() {
                 flags |= 0x200;
             }
@@ -371,12 +326,7 @@ impl Final<'_, '_> {
                 0 | 2 | 4 | 5 => {
                     uint(&mut symtab, value.try_into()?);
                     if named {
-                        name(
-                            &mut symtab,
-                            weak_stub
-                                .as_deref()
-                                .unwrap_or_else(|| wrap::output_name(self.opts, s.name)),
-                        );
+                        name(&mut symtab, weak_stub.as_deref().unwrap_or_else(|| wrap::output_name(self.opts, s.name)));
                     }
                 }
                 1 => {
@@ -444,8 +394,7 @@ impl Final<'_, '_> {
         let mut alignments = vec![0; data_offsets.len()];
         for &(oi, di) in self.data {
             if let Some((index, _)) = self.data_addrs[oi][di].and_then(data_location) {
-                alignments[index as usize] =
-                    alignments[index as usize].max(self.objects[oi].data[di].alignment());
+                alignments[index as usize] = alignments[index as usize].max(self.objects[oi].data[di].alignment());
             }
         }
         if combined && data_offsets.len() > self.passive_data.len() {
@@ -454,9 +403,7 @@ impl Final<'_, '_> {
             name(&mut info, ".data");
             uint(&mut info, alignments[self.passive_data.len()]);
             uint(&mut info, 0);
-            for segment in
-                (self.segments.iter()).filter(|s| self.opts.cooperative_threading && s.runtime.tls)
-            {
+            for segment in (self.segments.iter()).filter(|s| self.opts.cooperative_threading && s.runtime.tls) {
                 if let Some(index) = segment.runtime.index {
                     name(&mut info, &segment.name);
                     uint(&mut info, alignments[index as usize]);
@@ -466,10 +413,7 @@ impl Final<'_, '_> {
         } else {
             for segment in self.segments.iter().filter(|s| s.runtime.index.is_some()) {
                 name(&mut info, &segment.name);
-                uint(
-                    &mut info,
-                    alignments[segment.runtime.index.unwrap() as usize],
-                );
+                uint(&mut info, alignments[segment.runtime.index.unwrap() as usize]);
                 uint(&mut info, u32::from(segment.runtime.tls) << 1);
             }
         }
@@ -497,113 +441,90 @@ impl Final<'_, '_> {
         drop(linking);
         drop(info);
         let mut groups: BTreeMap<(u32, String), Vec<Reloc>> = BTreeMap::new();
-        let mut add =
-            |oi: usize, rel: &Reloc, section: u32, label: &str, offset: usize| -> Result<()> {
-                let mut new = rel.clone();
-                new.offset = offset;
-                if rel.kind == 6 {
-                    new.index = self.type_maps[oi][rel.index()];
-                } else if rel.kind == 9 {
-                    let input_section = self.objects[oi].symbols[rel.index()].index as usize;
-                    let input = self.objects[oi]
-                        .custom
-                        .iter()
-                        .find(|c| c.section == input_section)
-                        .context("missing relocation section")?;
-                    if !self.custom_offsets.contains_key(&(oi, input_section)) {
-                        return Ok(());
-                    }
-                    new.index = section_symbols
-                        .get(input.name.as_str())
-                        .copied()
-                        .context("missing output section symbol")?
-                        .try_into()?;
-                    new.addend = u64::try_from(rel.addend)
-                        .ok()
-                        .and_then(|offset| self.custom_strings.address((oi, input_section), offset))
-                        .map_or_else(
-                            || {
-                                // A losing COMDAT section has no output offset.
-                                self.custom_offsets
-                                    .get(&(oi, input_section))
-                                    .map(|&offset| i128::from(offset) + i128::from(rel.addend))
-                                    .context("relocation to discarded custom section")
-                            },
-                            |address| Ok(i128::from(address)),
-                        )?
-                        .try_into()?;
-                } else {
-                    let target = (self.resolve)((oi, rel.index()));
-                    let Some(&id) = symbol_ids.get(&target) else {
-                        // Debug references to discarded chunks are already tombstoned.
-                        return Ok(());
-                    };
-                    new.index = id.try_into()?;
-                    let s = &self.objects[target.0].symbols[target.1];
-                    if s.kind == 1
-                        && !s.undefined()
-                        && !s.absolute()
-                        && !s.common()
-                        && let Ok(offset) =
-                            u64::try_from(i128::from(s.offset) + i128::from(rel.addend))
-                        && let Some(address) =
-                            self.strings.address((target.0, s.index as usize), offset)
-                    {
-                        new.addend = (i128::from(address)
-                            - i128::from(
-                                *retained.get(&target).expect("retained relocation target"),
-                            ))
-                        .try_into()?;
-                    }
-                    if matches!(rel.kind, 8 | 22) && !s.undefined() && rel.addend >= 0 {
-                        let ci = s.index as usize - self.objects[target.0].imports.len();
-                        if let Some(location) = self.code_offsets.get((target.0, ci)) {
-                            // Relocation addends are signed, including references
-                            // immediately before the function's first byte.
-                            new.addend = (i128::from(location.address(rel.addend)?)
-                                - i128::from(location.start))
-                            .try_into()?;
-                        }
+        let mut add = |oi: usize, rel: &Reloc, section: u32, label: &str, offset: usize| -> Result<()> {
+            let mut new = rel.clone();
+            new.offset = offset;
+            if rel.kind == 6 {
+                new.index = self.type_maps[oi][rel.index()];
+            } else if rel.kind == 9 {
+                let input_section = self.objects[oi].symbols[rel.index()].index as usize;
+                let input = self.objects[oi]
+                    .custom
+                    .iter()
+                    .find(|c| c.section == input_section)
+                    .context("missing relocation section")?;
+                if !self.custom_offsets.contains_key(&(oi, input_section)) {
+                    return Ok(());
+                }
+                new.index = section_symbols
+                    .get(input.name.as_str())
+                    .copied()
+                    .context("missing output section symbol")?
+                    .try_into()?;
+                new.addend = u64::try_from(rel.addend)
+                    .ok()
+                    .and_then(|offset| self.custom_strings.address((oi, input_section), offset))
+                    .map_or_else(
+                        || {
+                            // A losing COMDAT section has no output offset.
+                            self.custom_offsets
+                                .get(&(oi, input_section))
+                                .map(|&offset| i128::from(offset) + i128::from(rel.addend))
+                                .context("relocation to discarded custom section")
+                        },
+                        |address| Ok(i128::from(address)),
+                    )?
+                    .try_into()?;
+            } else {
+                let target = (self.resolve)((oi, rel.index()));
+                let Some(&id) = symbol_ids.get(&target) else {
+                    // Debug references to discarded chunks are already tombstoned.
+                    return Ok(());
+                };
+                new.index = id.try_into()?;
+                let s = &self.objects[target.0].symbols[target.1];
+                if s.kind == 1
+                    && !s.undefined()
+                    && !s.absolute()
+                    && !s.common()
+                    && let Ok(offset) = u64::try_from(i128::from(s.offset) + i128::from(rel.addend))
+                    && let Some(address) = self.strings.address((target.0, s.index as usize), offset)
+                {
+                    new.addend = (i128::from(address)
+                        - i128::from(*retained.get(&target).expect("retained relocation target")))
+                    .try_into()?;
+                }
+                if matches!(rel.kind, 8 | 22) && !s.undefined() && rel.addend >= 0 {
+                    let ci = s.index as usize - self.objects[target.0].imports.len();
+                    if let Some(location) = self.code_offsets.get((target.0, ci)) {
+                        // Relocation addends are signed, including references
+                        // immediately before the function's first byte.
+                        new.addend =
+                            (i128::from(location.address(rel.addend)?) - i128::from(location.start)).try_into()?;
                     }
                 }
-                groups.entry((section, label.into())).or_default().push(new);
-                Ok(())
-            };
+            }
+            groups.entry((section, label.into())).or_default().push(new);
+            Ok(())
+        };
         for &(oi, ci) in self.functions {
-            let location = self
-                .code_offsets
-                .get((oi, ci))
-                .expect("missing code offset");
+            let location = self.code_offsets.get((oi, ci)).expect("missing code offset");
             for rel in self.objects[oi].relocs(&self.objects[oi].code[ci]) {
-                add(
-                    oi,
-                    &rel,
-                    sections[&10],
-                    "CODE",
-                    location.address(rel.offset.try_into()?)?.try_into()?,
-                )?;
+                add(oi, &rel, sections[&10], "CODE", location.address(rel.offset.try_into()?)?.try_into()?)?;
             }
         }
         for (&(oi, gi), (base, output_refs)) in self.globals.iter().zip(global_fields) {
             let object = &self.objects[oi];
             let input_refs = &object.global_refs[gi];
-            ensure!(
-                input_refs.len() == output_refs.len(),
-                "global initializer operands changed"
-            );
+            ensure!(input_refs.len() == output_refs.len(), "global initializer operands changed");
             for rel in object.relocs(&object.defined_globals[gi]) {
                 let shift: isize = input_refs
                     .iter()
                     .zip(&output_refs)
                     .filter(|(input, _)| input.end <= rel.offset)
-                    .map(|(input, output)| {
-                        (output.end - output.start) as isize - (input.end - input.start) as isize
-                    })
+                    .map(|(input, output)| (output.end - output.start) as isize - (input.end - input.start) as isize)
                     .sum();
-                let offset = rel
-                    .offset
-                    .checked_add_signed(shift)
-                    .context("global relocation offset overflow")?;
+                let offset = rel.offset.checked_add_signed(shift).context("global relocation offset overflow")?;
                 add(oi, &rel, sections[&6], "GLOBAL", base + offset)?;
             }
         }
@@ -611,9 +532,8 @@ impl Final<'_, '_> {
             if self.objects[oi].data[di].relocs.is_empty() {
                 continue;
             }
-            let (segment, offset) =
-                data_location(self.data_addrs[oi][di].expect("missing data address"))
-                    .context("missing relocated data segment")?;
+            let (segment, offset) = data_location(self.data_addrs[oi][di].expect("missing data address"))
+                .context("missing relocated data segment")?;
             for rel in self.objects[oi].relocs(&self.objects[oi].data[di]) {
                 add(
                     oi,
@@ -624,33 +544,18 @@ impl Final<'_, '_> {
                 )?;
             }
         }
-        for (oi, object) in self
-            .objects
-            .iter()
-            .enumerate()
-            .filter(|(i, _)| self.active[*i])
-        {
+        for (oi, object) in self.objects.iter().enumerate().filter(|(i, _)| self.active[*i]) {
             for input in &object.custom {
                 if let Some(&base) = self.custom_offsets.get(&(oi, input.section)) {
                     for rel in object.relocs(&input.chunk) {
-                        add(
-                            oi,
-                            &rel,
-                            custom_sections[&input.name],
-                            &input.name,
-                            base as usize + rel.offset,
-                        )?;
+                        add(oi, &rel, custom_sections[&input.name], &input.name, base as usize + rel.offset)?;
                     }
                 }
             }
         }
         for ((section, label), mut relocs) in groups {
             relocs.sort_by_key(|r| r.offset);
-            custom(
-                output,
-                &format!("reloc.{label}"),
-                &relocation_payload(section, &relocs)?,
-            );
+            custom(output, &format!("reloc.{label}"), &relocation_payload(section, &relocs)?);
         }
         Ok(())
     }
@@ -663,9 +568,7 @@ mod tests {
     #[test]
     fn planned_code_matches_buffered_headers_and_keeps_error_order() {
         use std::sync::atomic::{AtomicBool, Ordering};
-        let bodies: Vec<_> = (0..129)
-            .map(|i| vec![i as u8; [0, 1, 127, 128, 16383, 16384][i % 6]])
-            .collect();
+        let bodies: Vec<_> = (0..129).map(|i| vec![i as u8; [0, 1, 127, 128, 16383, 16384][i % 6]]).collect();
         let functions: Vec<_> = (0..bodies.len()).map(|i| (0, i)).collect();
         let prefix = b"existing count prefix".to_vec();
         let mut expected = prefix.clone();
@@ -675,10 +578,7 @@ mod tests {
             ranges.push(expected.len() - bytes.len()..expected.len());
         }
         for threads in [1, 2, 8] {
-            let pool = rayon::ThreadPoolBuilder::new()
-                .num_threads(threads)
-                .build()
-                .unwrap();
+            let pool = rayon::ThreadPoolBuilder::new().num_threads(threads).build().unwrap();
             for pool in [None, Some(&pool)] {
                 let mut output = prefix.clone();
                 let in_pool = AtomicBool::new(false);
@@ -698,10 +598,7 @@ mod tests {
                 )
                 .unwrap();
                 assert_eq!(output, expected);
-                assert_eq!(
-                    in_pool.load(Ordering::Relaxed),
-                    pool.is_some() && threads > 1
-                );
+                assert_eq!(in_pool.load(Ordering::Relaxed), pool.is_some() && threads > 1);
 
                 let mut output = prefix.clone();
                 let error = code_bodies(
@@ -727,29 +624,9 @@ mod tests {
 
     #[test]
     fn planned_code_rejects_inconsistent_ranges() {
-        assert!(
-            code_bodies(
-                &mut vec![],
-                &[],
-                1,
-                |_| unreachable!(),
-                |_, _| unreachable!(),
-                None
-            )
-            .is_err()
-        );
+        assert!(code_bodies(&mut vec![], &[], 1, |_| unreachable!(), |_, _| unreachable!(), None).is_err());
         for (end, range) in [(3, 2..4), (3, 2..3), (3, 1..2)] {
-            assert!(
-                code_bodies(
-                    &mut vec![],
-                    &[(0, 0)],
-                    end,
-                    |_| Ok(range.clone()),
-                    |_, _| Ok(()),
-                    None
-                )
-                .is_err()
-            );
+            assert!(code_bodies(&mut vec![], &[(0, 0)], end, |_| Ok(range.clone()), |_, _| Ok(()), None).is_err());
         }
     }
 }

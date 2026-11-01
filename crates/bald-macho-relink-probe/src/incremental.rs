@@ -9,12 +9,7 @@ pub(crate) fn large_object(data: &[u8]) -> bool {
         && !PRODUCTION.incremental_patch_pays(data.len() as u64, data.len() as u64)
 }
 
-pub(crate) fn permits(
-    cache: CacheRead<'_>,
-    snapshot: &Snapshot,
-    file: &FileRecord,
-    data: &[u8],
-) -> bool {
+pub(crate) fn permits(cache: CacheRead<'_>, snapshot: &Snapshot, file: &FileRecord, data: &[u8]) -> bool {
     let [member] = file.members.as_slice() else {
         return true;
     };
@@ -29,9 +24,7 @@ pub(crate) fn permits(
     let Some(path) = cache.cache_path() else {
         return true;
     };
-    let Ok(file) =
-        bald_input_cache_io::open_regular(&bald_macho_incr_state::path_beside(path), false)
-    else {
+    let Ok(file) = bald_input_cache_io::open_regular(&bald_macho_incr_state::path_beside(path), false) else {
         return true;
     };
     // SAFETY: state files are replaced by rename, preserving this read-only

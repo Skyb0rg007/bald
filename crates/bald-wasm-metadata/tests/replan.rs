@@ -9,47 +9,24 @@ use std::{collections::BTreeMap, path::Path, sync::Arc};
 
 fn session(path: &Path) -> Arc<Session> {
     let storage = LinkStorage::new();
-    let cache = open_for_output(
-        &storage,
-        &CacheMode::Path(path.to_owned()),
-        &path.with_extension("out"),
-        1,
-        1,
-        0,
-        true,
-    )
-    .unwrap();
-    Session::open_proven(
-        CacheHandles::new(Some(&cache)).commit().read(),
-        "metadata-test",
-    )
-    .unwrap()
+    let cache =
+        open_for_output(&storage, &CacheMode::Path(path.to_owned()), &path.with_extension("out"), 1, 1, 0, true)
+            .unwrap();
+    Session::open_proven(CacheHandles::new(Some(&cache)).commit().read(), "metadata-test").unwrap()
 }
 fn objects() -> Vec<Object<'static>> {
     [
-        vec![
-            ("language", "compiler", "v1"),
-            ("ab", "c", "d"),
-            ("language", "compiler", "loser"),
-        ],
+        vec![("language", "compiler", "v1"), ("ab", "c", "d"), ("language", "compiler", "loser")],
         vec![("字段\0,[]", "工具\\\"", "版本\n1")],
     ]
     .into_iter()
     .map(|rows| Object {
-        producers: rows
-            .into_iter()
-            .map(|(a, b, c)| (a.into(), b.into(), c.into()))
-            .collect(),
+        producers: rows.into_iter().map(|(a, b, c)| (a.into(), b.into(), c.into())).collect(),
         ..Object::default()
     })
     .collect()
 }
-fn output(
-    opts: &Options,
-    objects: &[Object],
-    active: &[bool],
-    features: &BTreeMap<String, u8>,
-) -> Vec<u8> {
+fn output(opts: &Options, objects: &[Object], active: &[bool], features: &BTreeMap<String, u8>) -> Vec<u8> {
     let mut out = b"\0asm\x01\0\0\0".to_vec();
     append(&mut out, objects, active, features.clone(), opts);
     out
@@ -62,10 +39,7 @@ fn retained_metadata_matches_fresh_after_each_dependency_changes() {
     let cold = session(&path);
     let initial = objects();
     let features: BTreeMap<_, _> = [("feature".into(), b'+')].into();
-    let opts = Options {
-        replan: Some(cold.clone()),
-        ..Options::default()
-    };
+    let opts = Options { replan: Some(cold.clone()), ..Options::default() };
     let expected = output(&Options::default(), &initial, &[true, true], &features);
     assert_eq!(output(&opts, &initial, &[true, true], &features), expected);
     cold.save();
@@ -75,10 +49,7 @@ fn retained_metadata_matches_fresh_after_each_dependency_changes() {
         let mut objects = objects();
         let mut active = vec![true, true];
         let mut features = features.clone();
-        let mut opts = Options {
-            replan: Some(warm.clone()),
-            ..Options::default()
-        };
+        let mut opts = Options { replan: Some(warm.clone()), ..Options::default() };
         match change {
             0 => {}
             1 => objects[0].producers[0].0.push('x'),
@@ -104,11 +75,7 @@ fn retained_metadata_matches_fresh_after_each_dependency_changes() {
         }
         let actual = output(&opts, &objects, &active, &features);
         opts.replan = None;
-        assert_eq!(
-            actual,
-            output(&opts, &objects, &active, &features),
-            "change {change}"
-        );
+        assert_eq!(actual, output(&opts, &objects, &active, &features), "change {change}");
     }
 }
 
@@ -131,10 +98,7 @@ fn old_debug_text_key_cannot_replay_a_stale_payload() {
     cold.save();
     let warm = session(&path);
     assert!(warm.warm);
-    let opts = Options {
-        replan: Some(warm),
-        ..Options::default()
-    };
+    let opts = Options { replan: Some(warm), ..Options::default() };
     assert_eq!(
         output(&opts, &objects, &[true, true], &features),
         output(&Options::default(), &objects, &[true, true], &features)

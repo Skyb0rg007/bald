@@ -16,10 +16,7 @@ pub fn finalize_global_flags(
         && !info.shared
     {
         for &gidx in info.plt_map.keys() {
-            if matches!(
-                resolution.globals[gidx.index()].def,
-                Definition::Dynamic { .. }
-            ) {
+            if matches!(resolution.globals[gidx.index()].def, Definition::Dynamic { .. }) {
                 global_flags[gidx.index()] |= GF_BASE_REL;
             }
         }
@@ -35,8 +32,7 @@ pub fn finalize_global_flags(
             let protected_object = global.visibility() == 3
                 && match global.def {
                     Definition::Section(r) => {
-                        _files[r.file.index()].symbols[r.sym.index()].sym_type()
-                            == bald_elf_types::STT_OBJECT
+                        _files[r.file.index()].symbols[r.sym.index()].sym_type() == bald_elf_types::STT_OBJECT
                     }
                     Definition::Common { .. }
                     | Definition::LinkerDefined
@@ -52,8 +48,7 @@ pub fn finalize_global_flags(
         }
     }
     #[cfg(debug_assertions)]
-    for gidx in (0..resolution.globals.len()).map(bald_input_types::GlobalId::from_usize_unchecked)
-    {
+    for gidx in (0..resolution.globals.len()).map(bald_input_types::GlobalId::from_usize_unchecked) {
         debug_assert_eq!(
             global_flags[gidx.index()] & GF_BASE_REL != 0,
             bald_reloc::base_relative_global(_files, resolution, dynamic, gidx),

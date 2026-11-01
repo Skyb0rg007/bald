@@ -10,26 +10,15 @@ pub const BLOCK_SIZES: [usize; 7] = [512, 1024, 2048, 4096, 8192, 16384, 32768];
 
 // Match LLVM's supported file-size bounds, including its conservative bounds
 // for 16 KiB and 32 KiB pages. Individual streams remain limited to < 4 GiB.
-const FORMATS: [(usize, u64); 4] = [
-    (4096, u32::MAX as u64),
-    (8192, u32::MAX as u64 * 2),
-    (16384, u32::MAX as u64 * 3),
-    (32768, u32::MAX as u64 * 4),
-];
+const FORMATS: [(usize, u64); 4] =
+    [(4096, u32::MAX as u64), (8192, u32::MAX as u64 * 2), (16384, u32::MAX as u64 * 3), (32768, u32::MAX as u64 * 4)];
 
 pub fn choose_block_size(sizes: &[usize]) -> Result<usize> {
-    ensure!(
-        sizes.len() <= u32::MAX as usize,
-        "PDB stream count exceeds u32"
-    );
-    ensure!(
-        sizes.iter().all(|&size| size < u32::MAX as usize),
-        "PDB stream exceeds the maximum present-stream size"
-    );
+    ensure!(sizes.len() <= u32::MAX as usize, "PDB stream count exceeds u32");
+    ensure!(sizes.iter().all(|&size| size < u32::MAX as usize), "PDB stream exceeds the maximum present-stream size");
     for (block_size, maximum) in FORMATS {
         let data_blocks = sizes.iter().try_fold(0u64, |sum, &size| {
-            sum.checked_add(size.div_ceil(block_size) as u64)
-                .context("PDB block count overflow")
+            sum.checked_add(size.div_ceil(block_size) as u64).context("PDB block count overflow")
         })?;
         let directory_size = 4 + sizes.len() as u64 * 4 + data_blocks * 4;
         let directory_blocks = directory_size.div_ceil(block_size as u64);
@@ -55,9 +44,7 @@ pub fn allocate_blocks(next: &mut u32, count: u32, block_size: usize) -> Result<
     let mut blocks = Vec::with_capacity(count as usize);
     for _ in 0..count {
         if matches!(*next % block_size as u32, 1 | 2) {
-            *next = next
-                .checked_add(3 - *next % block_size as u32)
-                .context("PDB block count overflow")?;
+            *next = next.checked_add(3 - *next % block_size as u32).context("PDB block count overflow")?;
         }
         blocks.push(*next);
         *next = next.checked_add(1).context("PDB block count overflow")?;
@@ -89,19 +76,13 @@ pub fn write_msf(
         Some(size) => size,
         None => choose_block_size(&streams.iter().map(Vec::len).collect::<Vec<_>>())?,
     };
-    ensure!(
-        BLOCK_SIZES.contains(&block_size),
-        "unsupported PDB page size: {block_size}"
-    );
+    ensure!(BLOCK_SIZES.contains(&block_size), "unsupported PDB page size: {block_size}");
     let stream_count = u32::try_from(streams.len()).context("PDB stream count exceeds u32")?;
     let stream_sizes: Vec<u32> = streams
         .iter()
         .map(|stream| {
             let size = u32::try_from(stream.len()).context("PDB stream exceeds 4 GiB")?;
-            ensure!(
-                size != u32::MAX,
-                "PDB stream size uses the absent-stream sentinel"
-            );
+            ensure!(size != u32::MAX, "PDB stream size uses the absent-stream sentinel");
             Ok(size)
         })
         .collect::<Result<_>>()?;
@@ -113,55 +94,32 @@ pub fn write_msf(
         stream_blocks.push(allocate_blocks(&mut next_block, count, block_size)?);
     }
 
-    let stream_size_bytes = streams
-        .len()
-        .checked_mul(4)
-        .context("PDB stream-size directory overflows usize")?;
+    let stream_size_bytes = streams.len().checked_mul(4).context("PDB stream-size directory overflows usize")?;
     let block_entries = stream_blocks.iter().try_fold(0usize, |count, blocks| {
-        count
-            .checked_add(blocks.len())
-            .context("PDB block directory overflows usize")
+        count.checked_add(blocks.len()).context("PDB block directory overflows usize")
     })?;
-    let block_bytes = block_entries
-        .checked_mul(4)
-        .context("PDB block directory overflows usize")?;
+    let block_bytes = block_entries.checked_mul(4).context("PDB block directory overflows usize")?;
     let directory_size = 4usize
         .checked_add(stream_size_bytes)
         .and_then(|size| size.checked_add(block_bytes))
         .context("PDB stream directory overflows usize")?;
-    let encoded_directory_size =
-        u32::try_from(directory_size).context("PDB stream directory exceeds 4 GiB")?;
+    let encoded_directory_size = u32::try_from(directory_size).context("PDB stream directory exceeds 4 GiB")?;
     let directory_count = directory_size.div_ceil(block_size);
     if directory_count > block_size / 4 {
         bail!("PDB stream directory is too large for one block map");
     }
-    let directory_count =
-        u32::try_from(directory_count).context("PDB directory block count exceeds u32")?;
+    let directory_count = u32::try_from(directory_count).context("PDB directory block count exceeds u32")?;
     let directory_blocks = allocate_blocks(&mut next_block, directory_count, block_size)?;
     let block_count = usize::try_from(next_block).context("PDB block count exceeds usize")?;
 
-    let output_size = block_count
-        .checked_mul(block_size)
-        .context("PDB output size overflows usize")?;
-    let maximum = FORMATS
-        .iter()
-        .find(|&&(size, _)| size == block_size)
-        .map_or(u32::MAX as u64, |&(_, maximum)| maximum);
-    ensure!(
-        output_size as u64 <= maximum,
-        "PDB exceeds the requested page size's maximum file size"
-    );
+    let output_size = block_count.checked_mul(block_size).context("PDB output size overflows usize")?;
+    let maximum =
+        FORMATS.iter().find(|&&(size, _)| size == block_size).map_or(u32::MAX as u64, |&(_, maximum)| maximum);
+    ensure!(output_size as u64 <= maximum, "PDB exceeds the requested page size's maximum file size");
     writer(output_size, &mut |out: &mut [u8]| {
-        ensure!(
-            out.len() == output_size,
-            "PDB writer returned an incorrectly sized buffer"
-        );
+        ensure!(out.len() == output_size, "PDB writer returned an incorrectly sized buffer");
         out[..32].copy_from_slice(SIGNATURE);
-        put32(
-            out,
-            32,
-            u32::try_from(block_size).expect("PDB block size fits u32"),
-        );
+        put32(out, 32, u32::try_from(block_size).expect("PDB block size fits u32"));
         put32(out, 36, 2); // active free-block map
         put32(out, 40, next_block);
         put32(out, 44, encoded_directory_size);
@@ -194,9 +152,7 @@ pub fn write_msf(
             let jobs: Vec<_> = streams
                 .iter()
                 .zip(&stream_blocks)
-                .flat_map(|(stream, blocks)| {
-                    stream.chunks(block_size * 128).zip(blocks.chunks(128))
-                })
+                .flat_map(|(stream, blocks)| stream.chunks(block_size * 128).zip(blocks.chunks(128)))
                 .collect();
             let shared = bald_parallel_write::SharedMut::new(out);
             // Bound mapped-page fault concurrency on Windows. More writers
@@ -215,8 +171,7 @@ pub fn write_msf(
                         while end < blocks.len() && blocks[end] == blocks[end - 1] + 1 {
                             end += 1;
                         }
-                        let chunk =
-                            &stream[first * block_size..(end * block_size).min(stream.len())];
+                        let chunk = &stream[first * block_size..(end * block_size).min(stream.len())];
                         let at = blocks[first] as usize * block_size;
                         // SAFETY: the checked, unique block allocation above
                         // assigns this job exclusive ownership of this contiguous
@@ -229,8 +184,7 @@ pub fn write_msf(
         } else {
             for (stream, blocks) in streams.iter().zip(&stream_blocks) {
                 for (chunk, &block) in stream.chunks(block_size).zip(blocks) {
-                    let at =
-                        usize::try_from(block).expect("PDB block index fits usize") * block_size;
+                    let at = usize::try_from(block).expect("PDB block index fits usize") * block_size;
                     out[at..at + chunk.len()].copy_from_slice(chunk);
                 }
             }
@@ -247,8 +201,7 @@ pub fn write_msf(
             }
         }
         for (chunk, &block) in directory.chunks(block_size).zip(&directory_blocks) {
-            let at =
-                usize::try_from(block).expect("PDB directory block index fits usize") * block_size;
+            let at = usize::try_from(block).expect("PDB directory block index fits usize") * block_size;
             out[at..at + chunk.len()].copy_from_slice(chunk);
         }
         Ok(())
@@ -257,10 +210,7 @@ pub fn write_msf(
 
 /// Partition contiguous jobs by payload bytes, rather than job count: module
 /// streams vary from a handful of bytes to hundreds of full-size chunks.
-pub fn balanced_batches(
-    sizes: impl Iterator<Item = usize> + Clone,
-    count: usize,
-) -> Vec<std::ops::Range<usize>> {
+pub fn balanced_batches(sizes: impl Iterator<Item = usize> + Clone, count: usize) -> Vec<std::ops::Range<usize>> {
     let total: usize = sizes.clone().sum();
     let mut batches = Vec::with_capacity(count);
     let mut bytes = 0;

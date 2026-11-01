@@ -16,36 +16,20 @@ fn missing_file_symbols_are_synthesized_without_shifting_relocation_targets() {
         for unique in [false, true] {
             let image = t.path("image");
             let mut command = Command::new(bald_executable());
-            command
-                .env("BALD_CACHE", "off")
-                .args(["--no-fork", "--emit-relocs"]);
+            command.env("BALD_CACHE", "off").args(["--no-fork", "--emit-relocs"]);
             if unique {
                 command.args(["-z", "unique-symbol"]);
             }
             let result = command.arg(&object).arg("-o").arg(&image).output().unwrap();
-            assert!(
-                result.status.success(),
-                "{}",
-                String::from_utf8_lossy(&result.stderr)
-            );
+            assert!(result.status.success(), "{}", String::from_utf8_lossy(&result.stderr));
             let table = readelf_stdout(&["-sW"], &image);
-            let files: Vec<_> = table
-                .lines()
-                .filter(|line| line.contains(" FILE "))
-                .collect();
+            let files: Vec<_> = table.lines().filter(|line| line.contains(" FILE ")).collect();
             assert_eq!(files.len(), 1, "{table}");
-            assert!(
-                files[0].ends_with(if file { "provided.c" } else { "assembly.o" }),
-                "{table}"
-            );
+            assert!(files[0].ends_with(if file { "provided.c" } else { "assembly.o" }), "{table}");
             let local = if unique { "local.0" } else { "local" };
             let records = readelf_stdout(&["-rW"], &image);
             assert!(records.contains(local), "{records}");
-            let pointer = u64::from_le_bytes(
-                read_at_va(&image, sym_addr(&image, "pointer"), 8)
-                    .try_into()
-                    .unwrap(),
-            );
+            let pointer = u64::from_le_bytes(read_at_va(&image, sym_addr(&image, "pointer"), 8).try_into().unwrap());
             assert_eq!(pointer, sym_addr(&image, local));
         }
     }
@@ -65,26 +49,18 @@ fn retained_got_relocations_describe_the_relaxed_instruction_and_addend() {
         };
         let object = t.obj(
             "got.s",
-            &format!(
-                ".text\n.globl _start\n_start: mov target@GOTPCREL(%rip),%rax\n ret\n{definition}"
-            ),
+            &format!(".text\n.globl _start\n_start: mov target@GOTPCREL(%rip),%rax\n ret\n{definition}"),
             &[],
         );
         for relax in [false, true] {
             let image = t.path("got");
             let mut command = Command::new(bald_executable());
-            command
-                .env("BALD_CACHE", "off")
-                .args(["--no-fork", "--emit-relocs"]);
+            command.env("BALD_CACHE", "off").args(["--no-fork", "--emit-relocs"]);
             if !relax {
                 command.arg("--no-relax");
             }
             let result = command.arg(&object).arg("-o").arg(&image).output().unwrap();
-            assert!(
-                result.status.success(),
-                "{}",
-                String::from_utf8_lossy(&result.stderr)
-            );
+            assert!(result.status.success(), "{}", String::from_utf8_lossy(&result.stderr));
             let rows = readelf_stdout(&["-rW"], &image);
             let code = read_at_va(&image, sym_addr(&image, "_start"), 7);
             let expected = if !relax {
@@ -106,11 +82,7 @@ fn retained_got_relocations_describe_the_relaxed_instruction_and_addend() {
                 }
             );
             if relax && absolute {
-                assert!(
-                    rows.lines()
-                        .any(|line| line.contains(expected) && line.ends_with("target + 0")),
-                    "{rows}"
-                );
+                assert!(rows.lines().any(|line| line.contains(expected) && line.ends_with("target + 0")), "{rows}");
             }
         }
     }

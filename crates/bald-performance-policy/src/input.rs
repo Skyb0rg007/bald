@@ -56,16 +56,11 @@ impl InputPolicy {
     pub fn read_cutoff(self, total_input_bytes: Option<u64>, workers: Option<usize>) -> usize {
         let large = total_input_bytes.is_some_and(|bytes| bytes >= self.large_link_bytes);
         let narrow = workers.is_some_and(|workers| workers <= self.narrow_pool_workers);
-        if large || narrow {
-            self.large_link_read_max_bytes
-        } else {
-            self.known_read_max_bytes
-        }
+        if large || narrow { self.large_link_read_max_bytes } else { self.known_read_max_bytes }
     }
 
     #[inline]
     pub fn prefer_known_lengths(self, total_bytes: u64, priced_inputs: usize) -> bool {
-        priced_inputs > 0
-            && total_bytes > priced_inputs as u64 * self.optimistic_read_max_bytes as u64
+        priced_inputs > 0 && total_bytes > priced_inputs as u64 * self.optimistic_read_max_bytes as u64
     }
 }

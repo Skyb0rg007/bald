@@ -12,10 +12,7 @@ pub fn name(input: &str, tls: bool, merge: bool) -> &str {
     }
     if merge {
         for prefix in [".text", ".rodata", ".data", ".bss"] {
-            if input
-                .strip_prefix(prefix)
-                .is_some_and(|s| s.starts_with('.'))
-            {
+            if input.strip_prefix(prefix).is_some_and(|s| s.starts_with('.')) {
                 return prefix;
             }
         }
@@ -58,12 +55,7 @@ pub fn write_data<'a>(
 }
 
 /// Replace `header` with one segment's flags, address and payload length.
-fn segment_header(
-    header: &mut Vec<u8>,
-    address: Option<u64>,
-    len: usize,
-    memory64: bool,
-) -> Result<()> {
+fn segment_header(header: &mut Vec<u8>, address: Option<u64>, len: usize, memory64: bool) -> Result<()> {
     header.clear();
     uint(header, u32::from(address.is_none()));
     if let Some(address) = address {
@@ -134,9 +126,7 @@ impl AddressIndex {
         let mut ends = BTreeMap::new();
         for (index, segment) in segments.iter().enumerate() {
             let start = segment.runtime.address;
-            let end = start
-                .checked_add(u64::from(segment.runtime.size))
-                .expect("segment address overflow");
+            let end = start.checked_add(u64::from(segment.runtime.size)).expect("segment address overflow");
             ends.insert(end, index);
             if end > start {
                 ranges.push((start, end, index));
@@ -149,11 +139,7 @@ impl AddressIndex {
             overlap |= start < max_end;
             max_end = max_end.max(end);
         }
-        Self {
-            ranges,
-            ends,
-            overlap,
-        }
+        Self { ranges, ends, overlap }
     }
     pub fn containing(&self, value: u64) -> Option<usize> {
         if self.overlap {
@@ -171,8 +157,7 @@ impl AddressIndex {
         })
     }
     pub fn containing_or_end(&self, value: u64) -> Option<usize> {
-        self.containing(value)
-            .or_else(|| self.ends.get(&value).copied())
+        self.containing(value).or_else(|| self.ends.get(&value).copied())
     }
 }
 
@@ -191,12 +176,8 @@ fn append<'a>(
         && last.runtime.index.is_none() == zero
     {
         let offset = usize::try_from(address - last.runtime.address)?;
-        let size = offset
-            .checked_add(bytes.len())
-            .context("data segment overflow")?;
-        last.runtime.size = size
-            .try_into()
-            .context("data segment exceeds 32-bit size")?;
+        let size = offset.checked_add(bytes.len()).context("data segment overflow")?;
+        last.runtime.size = size.try_into().context("data segment exceeds 32-bit size")?;
         if !zero {
             last.bytes.to_mut().resize(offset, 0);
             last.bytes.to_mut().extend_from_slice(&bytes);
@@ -205,12 +186,7 @@ fn append<'a>(
     }
     segments.push(Output {
         name: name.into(),
-        runtime: crate::runtime::Segment {
-            address,
-            size: bytes.len().try_into()?,
-            tls,
-            index: (!zero).then_some(0),
-        },
+        runtime: crate::runtime::Segment { address, size: bytes.len().try_into()?, tls, index: (!zero).then_some(0) },
         bytes: if zero { Vec::new().into() } else { bytes },
     });
     Ok(())
@@ -223,22 +199,12 @@ pub type PendingSegment<'a> = (&'a str, u64, Cow<'a, [u8]>, bool, bool);
 /// second vector. Coalescing errors are deferred until all input relocations
 /// have been patched, so relocation errors are reported first.
 pub enum Pending<'a> {
-    Ordered {
-        output: Vec<Output<'a>>,
-        error: Option<anyhow::Error>,
-    },
+    Ordered { output: Vec<Output<'a>>, error: Option<anyhow::Error> },
     Unordered(Vec<PendingSegment<'a>>),
 }
 impl<'a> Pending<'a> {
     pub fn new(ordered: bool) -> Self {
-        if ordered {
-            Self::Ordered {
-                output: Vec::new(),
-                error: None,
-            }
-        } else {
-            Self::Unordered(Vec::new())
-        }
+        if ordered { Self::Ordered { output: Vec::new(), error: None } } else { Self::Unordered(Vec::new()) }
     }
     pub fn push(&mut self, entry: PendingSegment<'a>) {
         match self {
@@ -280,26 +246,19 @@ pub struct Partial {
     pub offsets: crate::values::IndexedValues<usize>,
 }
 impl Partial {
-    pub fn layout(
-        opts: &crate::Options,
-        objects: &[crate::object::Object],
-        data: &[(usize, usize)],
-    ) -> Result<Self> {
+    pub fn layout(opts: &crate::Options, objects: &[crate::object::Object], data: &[(usize, usize)]) -> Result<Self> {
         let mut out = Self {
             groups: vec![],
             ids: crate::values::IndexedValues::new(objects.iter().map(|o| o.data.len())),
             offsets: crate::values::IndexedValues::new(objects.iter().map(|o| o.data.len())),
         };
         let mut groups = hashbrown::HashMap::new();
-        let mut comdat_data =
-            bald_ragged_table::RaggedTable::filled(objects.iter().map(|o| o.data.len()), false);
+        let mut comdat_data = bald_ragged_table::RaggedTable::filled(objects.iter().map(|o| o.data.len()), false);
         for (oi, object) in objects.iter().enumerate() {
             for group in &object.comdats {
                 for &(kind, index) in &group.entries {
                     if kind == 0 {
-                        *comdat_data[oi]
-                            .get_mut(index as usize)
-                            .context("COMDAT data index out of range")? = true;
+                        *comdat_data[oi].get_mut(index as usize).context("COMDAT data index out of range")? = true;
                     }
                 }
             }
@@ -310,11 +269,7 @@ impl Partial {
             let name = name(o.data_names[di], d.tls, opts.merge_data_segments);
             let strings = o.data_strings[di];
             let comdat = comdat_data[oi][di] || o.runtime_data(di);
-            let group = if !comdat {
-                groups.get(&(name, strings)).copied()
-            } else {
-                None
-            };
+            let group = if !comdat { groups.get(&(name, strings)).copied() } else { None };
             let index = group.unwrap_or_else(|| {
                 let index = out.groups.len();
                 if !comdat {
@@ -331,17 +286,12 @@ impl Partial {
                 index
             });
             let group = &mut out.groups[index];
-            let align = 1u64
-                .checked_shl(d.alignment())
-                .context("partial data alignment overflow")?;
+            let align = 1u64.checked_shl(d.alignment()).context("partial data alignment overflow")?;
             let start = bald_arithmetic::checked_align_up_pow2(group.size as u64, align)
                 .context("partial data layout overflow")?;
-            group.size = usize::try_from(start)?
-                .checked_add(d.bytes.len())
-                .context("partial data size overflow")?;
+            group.size = usize::try_from(start)?.checked_add(d.bytes.len()).context("partial data size overflow")?;
             group.align = group.align.max(d.alignment());
-            group.flags |=
-                u32::from(strings) | (u32::from(d.tls) << 1) | (u32::from(d.retain) << 2);
+            group.flags |= u32::from(strings) | (u32::from(d.tls) << 1) | (u32::from(d.retain) << 2);
             group.inputs.push(key);
             out.ids.insert(key, index.try_into()?);
             out.offsets.insert(key, start.try_into()?);
@@ -411,23 +361,13 @@ pub fn rewrite_code<'b>(
     compress: bool,
 ) -> Result<(Cow<'b, [u8]>, crate::compress::Location)> {
     let mut edits = vec![];
-    for (refs, element) in [
-        (object.code_data_refs.get(ci), false),
-        (object.code_element_refs.get(ci), true),
-    ] {
+    for (refs, element) in [(object.code_data_refs.get(ci), false), (object.code_element_refs.get(ci), true)] {
         for &(offset, index) in refs.into_iter().flatten() {
             let mut reader = Reader::new(&bytes[offset..]);
             reader.u32()?;
             let width = reader.pos;
             let mut encoded = vec![];
-            uint(
-                &mut encoded,
-                if element {
-                    element_index(index)
-                } else {
-                    data_index(index)
-                },
-            );
+            uint(&mut encoded, if element { element_index(index) } else { data_index(index) });
             if encoded.len() < width {
                 *encoded.last_mut().unwrap() |= 0x80;
                 encoded.resize(width - 1, 0x80);
@@ -439,8 +379,7 @@ pub fn rewrite_code<'b>(
     if edits.is_empty() && !compress {
         return Ok((Cow::Borrowed(bytes), crate::compress::Location::default()));
     }
-    let (bytes, location) =
-        crate::compress::rewrite(bytes, object.relocs(&object.code[ci]), edits, compress)?;
+    let (bytes, location) = crate::compress::rewrite(bytes, object.relocs(&object.code[ci]), edits, compress)?;
     Ok((bytes.into(), location))
 }
 
@@ -452,14 +391,7 @@ mod tests {
             segments
                 .into_iter()
                 .map(|s| {
-                    (
-                        s.name,
-                        s.runtime.address,
-                        s.runtime.size,
-                        s.runtime.tls,
-                        s.runtime.index,
-                        s.bytes.into_owned(),
-                    )
+                    (s.name, s.runtime.address, s.runtime.size, s.runtime.tls, s.runtime.index, s.bytes.into_owned())
                 })
                 .collect::<Vec<_>>()
         };
@@ -490,57 +422,26 @@ mod tests {
             let mut pending = Pending::new(ordered);
             pending.push((".data", 0, Cow::Borrowed(&[1]), false, false));
             // Same-name coalescing fails before allocating a wide span.
-            pending.push((
-                ".data",
-                u64::from(u32::MAX),
-                Cow::Borrowed(&[2]),
-                false,
-                false,
-            ));
+            pending.push((".data", u64::from(u32::MAX), Cow::Borrowed(&[2]), false, false));
             // Push remains infallible: later relocation failures in the caller
             // can still take precedence before finish reports this error.
-            pending.push((
-                ".different",
-                u64::from(u32::MAX) + 1,
-                Cow::Borrowed(&[]),
-                false,
-                false,
-            ));
-            assert!(
-                pending
-                    .finish()
-                    .err()
-                    .unwrap()
-                    .to_string()
-                    .contains("data segment")
-            );
+            pending.push((".different", u64::from(u32::MAX) + 1, Cow::Borrowed(&[]), false, false));
+            assert!(pending.finish().err().unwrap().to_string().contains("data segment"));
         }
     }
     use super::*;
     #[test]
     fn direct_data_matches_buffered_encoding() {
         use bald_wasm_binary::binary::{blob, section};
-        let payloads: Vec<_> = [0, 1, 127, 128, 16383, 16384]
-            .into_iter()
-            .map(|len| vec![0x5a; len])
-            .collect();
+        let payloads: Vec<_> = [0, 1, 127, 128, 16383, 16384].into_iter().map(|len| vec![0x5a; len]).collect();
         for memory64 in [false, true] {
-            let addresses = [
-                0,
-                63,
-                64,
-                8191,
-                8192,
-                u32::MAX as u64,
-                if memory64 { u64::MAX } else { 1024 },
-            ];
+            let addresses = [0, 63, 64, 8191, 8192, u32::MAX as u64, if memory64 { u64::MAX } else { 1024 }];
             for count in [0, 1, 2, 127, 128] {
                 for all_passive in [false, true] {
                     let segments: Vec<_> = (0..count)
                         .map(|i| {
                             (
-                                (!all_passive && i % 3 != 1)
-                                    .then_some(addresses[i % addresses.len()]),
+                                (!all_passive && i % 3 != 1).then_some(addresses[i % addresses.len()]),
                                 payloads[i % payloads.len()].as_slice(),
                             )
                         })
@@ -586,13 +487,10 @@ mod tests {
                 .collect();
             let index = AddressIndex::new(&segments);
             for value in 0..64 {
-                let containing = segments.iter().position(|s| {
-                    value >= s.runtime.address
-                        && value < s.runtime.address + u64::from(s.runtime.size)
-                });
-                let end = segments
+                let containing = segments
                     .iter()
-                    .rposition(|s| value == s.runtime.address + u64::from(s.runtime.size));
+                    .position(|s| value >= s.runtime.address && value < s.runtime.address + u64::from(s.runtime.size));
+                let end = segments.iter().rposition(|s| value == s.runtime.address + u64::from(s.runtime.size));
                 assert_eq!(index.containing(value), containing);
                 assert_eq!(index.containing_or_end(value), containing.or(end));
             }

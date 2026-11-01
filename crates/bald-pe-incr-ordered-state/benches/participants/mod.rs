@@ -2,37 +2,26 @@
 use bald_pe_incr_ordered_state::{Groups, Owner, Proof};
 use std::{collections::BTreeMap, hint::black_box, time::Instant};
 fn owner(id: u32, groups: u8) -> Owner {
-    Owner {
-        id,
-        groups,
-        shapes: [[id as u8; 16], [0xa5; 16]],
-    }
+    Owner { id, groups, shapes: [[id as u8; 16], [0xa5; 16]] }
 }
 fn fixture(count: usize, shape: &str) -> (Groups<'static>, BTreeMap<u32, Owner>) {
-    let seed: Vec<_> = (0..if shape == "updates" { 0 } else { count })
-        .map(|i| owner((i * 2) as u32, 1 + (i % 3) as u8))
-        .collect();
+    let seed: Vec<_> =
+        (0..if shape == "updates" { 0 } else { count }).map(|i| owner((i * 2) as u32, 1 + (i % 3) as u8)).collect();
     let mut groups = Groups::new(Proof::record([&[], &[]], &seed));
     for i in 0..count {
         let id = (i * 2) as u32;
         match shape {
             "sparse" if i % 64 == 0 => {
-                groups
-                    .updates
-                    .insert(id, owner(id, 1 + ((i + 1) % 3) as u8));
+                groups.updates.insert(id, owner(id, 1 + ((i + 1) % 3) as u8));
             }
             "replace" => {
-                groups
-                    .updates
-                    .insert(id, owner(id, 1 + ((i + 1) % 3) as u8));
+                groups.updates.insert(id, owner(id, 1 + ((i + 1) % 3) as u8));
             }
             "retire" => {
                 groups.updates.insert(id, owner(id, 0));
             }
             "interleave" | "updates" => {
-                groups
-                    .updates
-                    .insert(id + 1, owner(id + 1, 1 + ((i + 1) % 3) as u8));
+                groups.updates.insert(id + 1, owner(id + 1, 1 + ((i + 1) % 3) as u8));
                 if shape == "interleave" && i % 4 == 0 {
                     groups.updates.insert(id, owner(id, 0));
                 }
@@ -52,11 +41,7 @@ pub fn run() {
     let mask: u8 = parts[2].parse().unwrap();
     let n: usize = args[2].parse().unwrap();
     let (groups, oracle) = fixture(count, parts[1]);
-    let expected: Vec<_> = oracle
-        .into_values()
-        .filter(|o| o.groups & mask != 0)
-        .map(|o| o.id)
-        .collect();
+    let expected: Vec<_> = oracle.into_values().filter(|o| o.groups & mask != 0).map(|o| o.id).collect();
     let objects = count * 2 + 3;
     assert_eq!(groups.participants(mask, objects), Some(expected.clone()));
     let identity: Vec<_> = expected.iter().flat_map(|id| id.to_le_bytes()).collect();

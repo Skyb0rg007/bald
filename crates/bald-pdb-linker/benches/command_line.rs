@@ -20,17 +20,12 @@ fn main() {
         })
         .collect();
     let output = command_line(&inputs);
-    let fingerprint = output
-        .bytes()
-        .fold(0u64, |h, b| h.wrapping_mul(31).wrapping_add(u64::from(b)));
+    let fingerprint = output.bytes().fold(0u64, |h, b| h.wrapping_mul(31).wrapping_add(u64::from(b)));
     let length = output.len();
     drop(output);
     let start = Instant::now();
     for _ in 0..iterations {
         black_box(command_line(black_box(&inputs)));
     }
-    println!(
-        "{{\"ns\":{},\"fingerprint\":{fingerprint},\"length\":{length}}}",
-        start.elapsed().as_nanos()
-    );
+    println!("{{\"ns\":{},\"fingerprint\":{fingerprint},\"length\":{length}}}", start.elapsed().as_nanos());
 }

@@ -69,17 +69,11 @@ pairs!(
         ("--lto-sample-profile", "sample-profile="),
         ("--lto-cs-profile-file", "cs-profile-path="),
         ("--thinlto-prefix-replace", "thinlto-prefix-replace="),
-        (
-            "--thinlto-object-suffix-replace",
-            "thinlto-object-suffix-replace=",
-        ),
+        ("--thinlto-object-suffix-replace", "thinlto-object-suffix-replace=",),
         ("--opt-remarks-filename", "opt-remarks-filename="),
         ("--opt-remarks-passes", "opt-remarks-passes="),
         ("--opt-remarks-format", "opt-remarks-format="),
-        (
-            "--opt-remarks-hotness-threshold",
-            "opt-remarks-hotness-threshold=",
-        ),
+        ("--opt-remarks-hotness-threshold", "opt-remarks-hotness-threshold=",),
         // LLVM's own codegen options, which the plugin passes to LLVM.
         ("--lto-basic-block-sections", "-basic-block-sections="),
     ]
@@ -99,18 +93,12 @@ pairs!(
         ("--lto-whole-program-visibility", "whole-program-visibility"),
         ("--no-lto-whole-program-visibility", ""),
         ("--thinlto-index-only", "thinlto-index-only"),
-        (
-            "--thinlto-emit-index-files",
-            "bald-thinlto-emit-index-files",
-        ),
+        ("--thinlto-emit-index-files", "bald-thinlto-emit-index-files",),
         ("--thinlto-emit-imports-files", "thinlto-emit-imports-files"),
         ("--opt-remarks-with-hotness", "opt-remarks-with-hotness"),
         ("--lto-pgo-warn-mismatch", ""),
         ("--no-lto-pgo-warn-mismatch", "-no-pgo-warn-mismatch"),
-        (
-            "--lto-unique-basic-block-section-names",
-            "-unique-basic-block-section-names",
-        ),
+        ("--lto-unique-basic-block-section-names", "-unique-basic-block-section-names",),
         ("--no-lto-unique-basic-block-section-names", ""),
     ]
 );
@@ -119,70 +107,26 @@ pairs!(
 refused_pairs!(
     refused_options,
     [
-        (
-            "--lto-CGO",
-            "the LLVM gold plugin derives the code-generation level from --lto-O",
-        ),
-        (
-            "--lto-newpm-passes",
-            "the LLVM gold plugin runs its own pass pipeline",
-        ),
-        (
-            "--lto-aa-pipeline",
-            "the LLVM gold plugin runs its own pass pipeline",
-        ),
-        (
-            "--lto-known-safe-vtables",
-            "it is ld.lld's own devirtualization check",
-        ),
-        (
-            "--lto-validate-all-vtables-have-type-infos",
-            "it is ld.lld's own devirtualization check",
-        ),
-        (
-            "--no-lto-validate-all-vtables-have-type-infos",
-            "it is ld.lld's own devirtualization check",
-        ),
-        (
-            "--thinlto-single-module",
-            "the LLVM gold plugin compiles every module",
-        ),
-        (
-            "--load-pass-plugin",
-            "the LLVM gold plugin loads no pass plugins",
-        ),
-        (
-            "--thinlto-distributor",
-            "the LLVM gold plugin has no distributed ThinLTO backend",
-        ),
-        (
-            "--thinlto-distributor-arg",
-            "the LLVM gold plugin has no distributed ThinLTO backend",
-        ),
-        (
-            "--thinlto-remote-compiler",
-            "the LLVM gold plugin has no distributed ThinLTO backend",
-        ),
-        (
-            "--thinlto-remote-compiler-arg",
-            "the LLVM gold plugin has no distributed ThinLTO backend",
-        ),
-        (
-            "--thinlto-remote-compiler-prepend-arg",
-            "the LLVM gold plugin has no distributed ThinLTO backend",
-        ),
+        ("--lto-CGO", "the LLVM gold plugin derives the code-generation level from --lto-O",),
+        ("--lto-newpm-passes", "the LLVM gold plugin runs its own pass pipeline",),
+        ("--lto-aa-pipeline", "the LLVM gold plugin runs its own pass pipeline",),
+        ("--lto-known-safe-vtables", "it is ld.lld's own devirtualization check",),
+        ("--lto-validate-all-vtables-have-type-infos", "it is ld.lld's own devirtualization check",),
+        ("--no-lto-validate-all-vtables-have-type-infos", "it is ld.lld's own devirtualization check",),
+        ("--thinlto-single-module", "the LLVM gold plugin compiles every module",),
+        ("--load-pass-plugin", "the LLVM gold plugin loads no pass plugins",),
+        ("--thinlto-distributor", "the LLVM gold plugin has no distributed ThinLTO backend",),
+        ("--thinlto-distributor-arg", "the LLVM gold plugin has no distributed ThinLTO backend",),
+        ("--thinlto-remote-compiler", "the LLVM gold plugin has no distributed ThinLTO backend",),
+        ("--thinlto-remote-compiler-arg", "the LLVM gold plugin has no distributed ThinLTO backend",),
+        ("--thinlto-remote-compiler-prepend-arg", "the LLVM gold plugin has no distributed ThinLTO backend",),
     ]
 );
 
 /// The plugin options `arg` stands for, or `None` when it is not one of
 /// lld's LTO options. `next` reads a separate value.
-pub fn plugin_options(
-    arg: &str,
-    next: &mut dyn FnMut() -> Result<String>,
-) -> Result<Option<Vec<String>>> {
-    let (lld, joined) = arg
-        .split_once('=')
-        .map_or((arg, None), |(name, value)| (name, Some(value)));
+pub fn plugin_options(arg: &str, next: &mut dyn FnMut() -> Result<String>) -> Result<Option<Vec<String>>> {
+    let (lld, joined) = arg.split_once('=').map_or((arg, None), |(name, value)| (name, Some(value)));
     if let Some(plugin) = valued(lld) {
         let value = match joined {
             Some(value) => value.to_owned(),
@@ -193,10 +137,7 @@ pub fn plugin_options(
         };
         if lld == "--thinlto-prefix-replace" {
             let fields: Vec<_> = value.split(';').collect();
-            anyhow::ensure!(
-                matches!(fields.len(), 2 | 3),
-                "{lld} expects 'old;new' or 'old;new;native' format"
-            );
+            anyhow::ensure!(matches!(fields.len(), 2 | 3), "{lld} expects 'old;new' or 'old;new;native' format");
             let mut options = vec![format!("{plugin}{};{}", fields[0], fields[1])];
             if fields.len() == 3 {
                 options.push(format!("bald-thinlto-native-prefix={value}"));
@@ -210,11 +151,7 @@ pub fn plugin_options(
         return Ok(Some(vec![format!("thinlto-index-only={file}")]));
     }
     if let Some(plugin) = flags(arg) {
-        let options = if plugin.is_empty() {
-            Vec::new()
-        } else {
-            vec![plugin.to_string()]
-        };
+        let options = if plugin.is_empty() { Vec::new() } else { vec![plugin.to_string()] };
         return Ok(Some(options));
     }
     // `--lto-CGO` carries its level joined, `--lto=` its mode.
@@ -238,16 +175,12 @@ fn check_value(lld: &str, value: String) -> Result<Option<String>> {
         "--lto-partitions" => return lto_partitions(&value).map(|count| Some(count.to_string())),
         // An empty count is lld's default; a job count is 32 bits.
         "--thinlto-jobs" if value.is_empty() => return Ok(None),
-        "--thinlto-jobs" if value != "all" => {
-            match decimal(&value).filter(|&jobs| u32::try_from(jobs).is_ok()) {
-                Some(jobs) => return Ok(Some(jobs.to_string())),
-                None => bail!("{lld}: invalid job count: {value}"),
-            }
-        }
-        "--thinlto-cache-policy" => {
-            cache_policy::check(value.split(':').filter(|entry| !entry.is_empty()))
-                .map_err(|why| anyhow::anyhow!("{lld}: invalid cache policy: {why}"))?
-        }
+        "--thinlto-jobs" if value != "all" => match decimal(&value).filter(|&jobs| u32::try_from(jobs).is_ok()) {
+            Some(jobs) => return Ok(Some(jobs.to_string())),
+            None => bail!("{lld}: invalid job count: {value}"),
+        },
+        "--thinlto-cache-policy" => cache_policy::check(value.split(':').filter(|entry| !entry.is_empty()))
+            .map_err(|why| anyhow::anyhow!("{lld}: invalid cache policy: {why}"))?,
         _ => {}
     }
     Ok(Some(value))
@@ -266,9 +199,7 @@ pub const MAX_LTO_PARTITIONS: u32 = 1024;
 /// [`MAX_LTO_PARTITIONS`].
 pub fn lto_partitions(value: &str) -> Result<u32> {
     const NAME: &str = "--lto-partitions";
-    let count = (!value.starts_with('+'))
-        .then(|| value.parse::<i64>().ok())
-        .flatten();
+    let count = (!value.starts_with('+')).then(|| value.parse::<i64>().ok()).flatten();
     let Some(count) = count else {
         bail!("{NAME}={value}: number expected, but got '{value}'");
     };
@@ -294,50 +225,28 @@ mod tests {
     fn map(args: &[&str]) -> anyhow::Result<Option<Vec<String>>> {
         let mut rest = args[1..].iter();
         plugin_options(args[0], &mut || {
-            rest.next()
-                .map(|value| value.to_string())
-                .ok_or_else(|| anyhow::anyhow!("missing value"))
+            rest.next().map(|value| value.to_string()).ok_or_else(|| anyhow::anyhow!("missing value"))
         })
     }
 
     #[test]
     fn index_options_preserve_native_prefix_as_host_metadata() {
         assert_eq!(
-            map(&["--thinlto-prefix-replace=old;new;native"])
-                .unwrap()
-                .unwrap(),
-            [
-                "thinlto-prefix-replace=old;new",
-                "bald-thinlto-native-prefix=old;new;native"
-            ]
+            map(&["--thinlto-prefix-replace=old;new;native"]).unwrap().unwrap(),
+            ["thinlto-prefix-replace=old;new", "bald-thinlto-native-prefix=old;new;native"]
         );
-        assert_eq!(
-            map(&["--thinlto-prefix-replace=old;new"]).unwrap().unwrap(),
-            ["thinlto-prefix-replace=old;new"]
-        );
+        assert_eq!(map(&["--thinlto-prefix-replace=old;new"]).unwrap().unwrap(), ["thinlto-prefix-replace=old;new"]);
         assert!(map(&["--thinlto-prefix-replace=old"]).is_err());
         assert!(map(&["--thinlto-prefix-replace=a;b;c;d"]).is_err());
-        assert_eq!(
-            map(&["--thinlto-emit-index-files"]).unwrap().unwrap(),
-            ["bald-thinlto-emit-index-files"]
-        );
+        assert_eq!(map(&["--thinlto-emit-index-files"]).unwrap().unwrap(), ["bald-thinlto-emit-index-files"]);
     }
 
     #[test]
     fn values_are_checked_as_lld_checks_them() {
         let error = |args: &[&str]| map(args).unwrap_err().to_string();
-        assert_eq!(
-            error(&["--lto-partitions=x"]),
-            "--lto-partitions=x: number expected, but got 'x'"
-        );
-        assert_eq!(
-            error(&["--lto-partitions", "0"]),
-            "--lto-partitions: number of threads must be > 0"
-        );
-        assert_eq!(
-            error(&["--thinlto-jobs=x"]),
-            "--thinlto-jobs: invalid job count: x"
-        );
+        assert_eq!(error(&["--lto-partitions=x"]), "--lto-partitions=x: number expected, but got 'x'");
+        assert_eq!(error(&["--lto-partitions", "0"]), "--lto-partitions: number of threads must be > 0");
+        assert_eq!(error(&["--thinlto-jobs=x"]), "--thinlto-jobs: invalid job count: x");
         assert_eq!(
             error(&["--thinlto-cache-policy=x"]),
             "--thinlto-cache-policy: invalid cache policy: Unknown key: 'x'"
@@ -373,30 +282,15 @@ mod tests {
 
     #[test]
     fn lld_options_become_plugin_options() {
-        assert_eq!(
-            map(&["--lto-basic-block-address-map"]).unwrap().unwrap(),
-            ["-basic-block-address-map"]
-        );
+        assert_eq!(map(&["--lto-basic-block-address-map"]).unwrap().unwrap(), ["-basic-block-address-map"]);
         assert_eq!(map(&["--thinlto-jobs=4"]).unwrap().unwrap(), ["jobs=4"]);
         // LLVMgold's own name; LLVM has no `-disable-llvm-verifier` option.
-        assert_eq!(
-            map(&["--disable-verify"]).unwrap().unwrap(),
-            ["disable-verify"]
-        );
-        assert_eq!(
-            map(&["--thinlto-cache-dir", "/c"]).unwrap().unwrap(),
-            ["cache-dir=/c"]
-        );
-        assert_eq!(
-            map(&["--lto-partitions=8"]).unwrap().unwrap(),
-            ["lto-partitions=8"]
-        );
+        assert_eq!(map(&["--disable-verify"]).unwrap().unwrap(), ["disable-verify"]);
+        assert_eq!(map(&["--thinlto-cache-dir", "/c"]).unwrap().unwrap(), ["cache-dir=/c"]);
+        assert_eq!(map(&["--lto-partitions=8"]).unwrap().unwrap(), ["lto-partitions=8"]);
         // Counts pass on as lld read them; an empty job count is lld's
         // default, which asks the plugin for nothing.
-        assert_eq!(
-            map(&["--lto-partitions=010"]).unwrap().unwrap(),
-            ["lto-partitions=10"]
-        );
+        assert_eq!(map(&["--lto-partitions=010"]).unwrap().unwrap(), ["lto-partitions=10"]);
         assert_eq!(map(&["--thinlto-jobs=08"]).unwrap().unwrap(), ["jobs=8"]);
         // Kept in 32 bits as lld keeps it, and capped.
         for (count, passed) in [
@@ -412,36 +306,15 @@ mod tests {
             assert_eq!(map(&[&option]).unwrap().unwrap(), [expected]);
         }
         assert!(map(&["--thinlto-jobs="]).unwrap().unwrap().is_empty());
-        assert_eq!(
-            map(&["--lto-whole-program-visibility"]).unwrap().unwrap(),
-            ["whole-program-visibility"]
-        );
-        assert!(
-            map(&["--no-lto-whole-program-visibility"])
-                .unwrap()
-                .unwrap()
-                .is_empty()
-        );
-        assert_eq!(
-            map(&["--thinlto-index-only=list"]).unwrap().unwrap(),
-            ["thinlto-index-only=list"]
-        );
+        assert_eq!(map(&["--lto-whole-program-visibility"]).unwrap().unwrap(), ["whole-program-visibility"]);
+        assert!(map(&["--no-lto-whole-program-visibility"]).unwrap().unwrap().is_empty());
+        assert_eq!(map(&["--thinlto-index-only=list"]).unwrap().unwrap(), ["thinlto-index-only=list"]);
         assert!(map(&["--lto-CGO2"]).is_err());
-        assert_eq!(
-            map(&["--lto=thin"]).unwrap().unwrap(),
-            ["bald-unified-lto=thin"]
-        );
-        assert_eq!(
-            map(&["--lto=full"]).unwrap().unwrap(),
-            ["bald-unified-lto=full"]
-        );
+        assert_eq!(map(&["--lto=thin"]).unwrap().unwrap(), ["bald-unified-lto=thin"]);
+        assert_eq!(map(&["--lto=full"]).unwrap().unwrap(), ["bald-unified-lto=full"]);
         assert!(map(&["--lto=invalid"]).is_err());
         let distributed = map(&["--thinlto-distributor=/usr/bin/distribute"]).unwrap_err();
-        assert!(
-            distributed
-                .to_string()
-                .starts_with("--thinlto-distributor=/usr/bin/distribute is not implemented")
-        );
+        assert!(distributed.to_string().starts_with("--thinlto-distributor=/usr/bin/distribute is not implemented"));
         assert!(map(&["--thinlto-remote-compiler-arg=-O2"]).is_err());
         assert!(map(&["--lto-O2"]).unwrap().is_none());
         assert!(map(&["--gc-sections"]).unwrap().is_none());

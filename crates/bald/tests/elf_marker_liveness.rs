@@ -25,22 +25,16 @@ fn collected_and_retained_markers_cover_the_64_name_boundary() {
                 if retained { "jz" } else { "jnz" }
             ));
         }
-        source.push_str(
-            "mov $42,%edi\nmov $60,%eax\nsyscall\nfail:mov $1,%edi\nmov $60,%eax\nsyscall\n",
-        );
+        source.push_str("mov $42,%edi\nmov $60,%eax\nsyscall\nfail:mov $1,%edi\nmov $60,%eax\nsyscall\n");
         for index in 0..count {
-            source.push_str(&format!(
-                ".section marker_{index},\"aw\",@progbits\nvalue_{index}:.long 37\n"
-            ));
+            source.push_str(&format!(".section marker_{index},\"aw\",@progbits\nvalue_{index}:.long 37\n"));
         }
         source.push_str(".section .note.GNU-stack,\"\",@progbits\n");
         // Earlier matching sections are all dead. A later file's live match
         // must still define the marker, including when all 64 bits are set.
         let mut dead = String::new();
         for index in 0..count {
-            dead.push_str(&format!(
-                ".section marker_{index},\"aw\",@progbits\n.long 91\n"
-            ));
+            dead.push_str(&format!(".section marker_{index},\"aw\",@progbits\n.long 91\n"));
         }
         dead.push_str(".section .note.GNU-stack,\"\",@progbits\n");
         t.compile("dead.s", &dead, &[]);
@@ -57,11 +51,7 @@ fn collected_and_retained_markers_cover_the_64_name_boundary() {
                 .arg("-o")
                 .arg(&image);
             output_ok(&mut command, "link marker liveness boundary");
-            assert_eq!(
-                run(&image).status.code(),
-                Some(42),
-                "count={count}, linker={linker:?}"
-            );
+            assert_eq!(run(&image).status.code(), Some(42), "count={count}, linker={linker:?}");
         }
     }
 }
@@ -86,11 +76,7 @@ fn markers_demanded_only_by_a_shared_library_cover_both_search_paths() {
         let object = t.obj("probe.c", &source, &["-fPIC"]);
         let library = t.path("libmarkers.so");
         output_ok(
-            Command::new("ld")
-                .arg("-shared")
-                .arg(&object)
-                .arg("-o")
-                .arg(&library),
+            Command::new("ld").arg("-shared").arg(&object).arg("-o").arg(&library),
             "link marker-demanding shared library",
         );
         t.compile("bounds.s", &sections, &[]);
@@ -115,11 +101,7 @@ fn markers_demanded_only_by_a_shared_library_cover_both_search_paths() {
                     .arg(&image),
                 "link DSO-demanded marker definitions",
             );
-            assert_eq!(
-                run(&image).status.code(),
-                Some(42),
-                "count={count}, linker={linker:?}"
-            );
+            assert_eq!(run(&image).status.code(), Some(42), "count={count}, linker={linker:?}");
         }
     }
 }
@@ -132,14 +114,7 @@ fn collected_weak_markers_keep_shared_definitions() {
     let mut t = TestDir::new();
     let libobj = t.obj("lib.c", "int arr[3]={5,6,7}; extern int __start_myset[] __attribute__((alias(\"arr\"))); asm(\".globl __stop_myset\\n.set __stop_myset,arr+12\"); int lfun(void){return 0;}\n", &["-fPIC"]);
     let library = t.path("libmarkers.so");
-    output_ok(
-        Command::new("ld")
-            .arg("-shared")
-            .arg(&libobj)
-            .arg("-o")
-            .arg(&library),
-        "link marker provider",
-    );
+    output_ok(Command::new("ld").arg("-shared").arg(&libobj).arg("-o").arg(&library), "link marker provider");
     let object = t.obj("main.c", "extern int __start_myset[] __attribute__((weak)); extern int __stop_myset[] __attribute__((weak)); static __attribute__((section(\"myset\"),used)) int me=1; int lfun(void); int main(void){int n=0; for(int *q=__start_myset;q<__stop_myset;q++)n+=*q; return n==18 ? lfun() : 1;}\n", &["-fPIC"]);
     let lld = t.path("ld.lld");
     make_file_link(bald_executable(), &lld).unwrap();

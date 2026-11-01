@@ -2,9 +2,7 @@
 //! either in memory after the image or straight into the output file.
 
 use anyhow::{Context, Result};
-use bald_error::implementation::{
-    integer_context as int_context, integer_context_message as int_context_message,
-};
+use bald_error::implementation::{integer_context as int_context, integer_context_message as int_context_message};
 use std::path::Path;
 
 pub struct LinkeditLayout {
@@ -44,36 +42,24 @@ pub struct LinkeditPayload<'a> {
 impl LinkeditLayout {
     /// Standard dyld order: fixups, exports, function starts, data-in-code,
     /// symbols, indirect symbols, strings and an optional signature.
-    pub fn new(
-        fileoff: u64,
-        payload: &LinkeditPayload<'_>,
-        output: &Path,
-        signed: bool,
-    ) -> Result<Self> {
+    pub fn new(fileoff: u64, payload: &LinkeditPayload<'_>, output: &Path, signed: bool) -> Result<Self> {
         let size = |bytes: &[u8], name: &str| -> Result<u32> {
             u32::try_from(bytes.len()).map_err(|conversion_error| {
-                int_context_message(
-                    conversion_error,
-                    format!("Mach-O {name} payload exceeds 4 GiB"),
-                )
+                int_context_message(conversion_error, format!("Mach-O {name} payload exceeds 4 GiB"))
             })
         };
         // `offset` past `len` bytes, 8-aligned when `align`.
         // `offset` past `len` bytes of the `name` piece, 8-aligned when
         // `align`.
         let after = |offset: u32, len: u32, align: bool, name: &str| -> Result<u32> {
-            let end = offset
-                .checked_add(len)
-                .with_context(|| format!("Mach-O {name} offset exceeds u32"))?;
+            let end = offset.checked_add(len).with_context(|| format!("Mach-O {name} offset exceeds u32"))?;
             if align {
-                end.checked_next_multiple_of(8)
-                    .with_context(|| format!("Mach-O {name} offset exceeds u32"))
+                end.checked_next_multiple_of(8).with_context(|| format!("Mach-O {name} offset exceeds u32"))
             } else {
                 Ok(end)
             }
         };
-        let start = u32::try_from(fileoff)
-            .map_err(|e| int_context(e, "Mach-O __LINKEDIT offset exceeds u32"))?;
+        let start = u32::try_from(fileoff).map_err(|e| int_context(e, "Mach-O __LINKEDIT offset exceeds u32"))?;
         let p = payload;
         let strtab_size = size(p.strtab, "string-table")?;
         let function_starts_size = size(p.function_starts, "function-starts")?;
@@ -82,57 +68,15 @@ impl LinkeditLayout {
         let offsets: [u32; 11] = {
             let bind = after(start, size(p.rebase, "rebase")?, false, "rebase")?;
             let weak_bind = after(bind, size(p.bind, "bind")?, false, "bind")?;
-            let chained = after(
-                weak_bind,
-                size(p.weak_bind, "weak-bind")?,
-                false,
-                "weak-bind",
-            )?;
-            let export = after(
-                chained,
-                size(p.chained, "chained-fixup")?,
-                false,
-                "chained-fixup",
-            )?;
+            let chained = after(weak_bind, size(p.weak_bind, "weak-bind")?, false, "weak-bind")?;
+            let export = after(chained, size(p.chained, "chained-fixup")?, false, "chained-fixup")?;
             let function_starts = after(export, size(p.export, "export")?, false, "export")?;
-            let data_in_code = after(
-                function_starts,
-                function_starts_size,
-                false,
-                "function-starts",
-            )?;
-            let symtab = after(
-                data_in_code,
-                size(p.data_in_code, "data-in-code")?,
-                false,
-                "data-in-code",
-            )?;
-            let indirect = after(
-                symtab,
-                size(p.symtab, "symbol-table")?,
-                false,
-                "symbol-table",
-            )?;
-            let strtab = after(
-                indirect,
-                size(p.indirect, "indirect-symbol")?,
-                false,
-                "indirect-symbol",
-            )?;
+            let data_in_code = after(function_starts, function_starts_size, false, "function-starts")?;
+            let symtab = after(data_in_code, size(p.data_in_code, "data-in-code")?, false, "data-in-code")?;
+            let indirect = after(symtab, size(p.symtab, "symbol-table")?, false, "symbol-table")?;
+            let strtab = after(indirect, size(p.indirect, "indirect-symbol")?, false, "indirect-symbol")?;
             let end = after(strtab, strtab_size, false, "string-table")?;
-            [
-                start,
-                bind,
-                weak_bind,
-                chained,
-                export,
-                function_starts,
-                data_in_code,
-                symtab,
-                indirect,
-                strtab,
-                end,
-            ]
+            [start, bind, weak_bind, chained, export, function_starts, data_in_code, symtab, indirect, strtab, end]
         };
         let [
             rebase_offset,
@@ -147,11 +91,7 @@ impl LinkeditLayout {
             strtab_offset,
             string_end,
         ] = offsets;
-        let signature_identifier = output
-            .file_name()
-            .and_then(|name| name.to_str())
-            .unwrap_or("a.out")
-            .to_string();
+        let signature_identifier = output.file_name().and_then(|name| name.to_str()).unwrap_or("a.out").to_string();
         let (code_signature, code_signature_size) = if signed {
             let code_signature = string_end
                 .checked_add(15)
@@ -159,11 +99,7 @@ impl LinkeditLayout {
                 .context("Mach-O code-signature offset exceeds u32")?;
             let slots = bald_macho_sign::n_code_slots(u64::from(code_signature))?;
             let size = bald_macho_sign::signature_size(&signature_identifier, slots)?;
-            (
-                code_signature,
-                u32::try_from(size)
-                    .map_err(|e| int_context(e, "Mach-O code signature exceeds 4 GiB"))?,
-            )
+            (code_signature, u32::try_from(size).map_err(|e| int_context(e, "Mach-O code signature exceeds 4 GiB"))?)
         } else {
             (string_end, 0)
         };
@@ -185,9 +121,7 @@ impl LinkeditLayout {
             function_starts_size,
             code_signature,
             code_signature_size,
-            linkedit_size: file_end
-                .checked_sub(fileoff)
-                .context("Mach-O __LINKEDIT end precedes its start")?,
+            linkedit_size: file_end.checked_sub(fileoff).context("Mach-O __LINKEDIT end precedes its start")?,
             file_end,
             signature_identifier,
         })
@@ -219,9 +153,7 @@ impl LinkeditLayout {
         payload: &LinkeditPayload<'_>,
         file_end: usize,
     ) -> Result<()> {
-        let file_end = file_end
-            .checked_sub(base)
-            .context("Mach-O link-edit data precedes the image")?;
+        let file_end = file_end.checked_sub(base).context("Mach-O link-edit data precedes the image")?;
         let mut pieces = self.pieces(payload);
         pieces.sort_by_key(|&(offset, _)| offset);
         image.reserve(file_end.saturating_sub(image.len()));
@@ -229,12 +161,8 @@ impl LinkeditLayout {
             return Ok(());
         }
         for (offset, bytes) in pieces {
-            let start = offset
-                .checked_sub(base)
-                .context("Mach-O link-edit piece precedes the link-edit data")?;
-            let end = start
-                .checked_add(bytes.len())
-                .context("Mach-O linkedit range overflows usize")?;
+            let start = offset.checked_sub(base).context("Mach-O link-edit piece precedes the link-edit data")?;
+            let end = start.checked_add(bytes.len()).context("Mach-O linkedit range overflows usize")?;
             if start < image.len() {
                 if end > image.len() {
                     image.resize(end, 0);
@@ -245,10 +173,7 @@ impl LinkeditLayout {
                 image.extend_from_slice(bytes);
             }
         }
-        anyhow::ensure!(
-            image.len() <= file_end,
-            "Mach-O linkedit payload exceeds the image"
-        );
+        anyhow::ensure!(image.len() <= file_end, "Mach-O linkedit payload exceeds the image");
         image.resize(file_end, 0);
         Ok(())
     }
@@ -256,13 +181,8 @@ impl LinkeditLayout {
     #[cfg(test)]
     fn write(&self, output: &mut [u8], payload: &LinkeditPayload<'_>) -> Result<()> {
         for (start, bytes) in self.pieces(payload) {
-            let end = start
-                .checked_add(bytes.len())
-                .context("Mach-O linkedit range overflows usize")?;
-            output
-                .get_mut(start..end)
-                .context("Mach-O linkedit payload exceeds the image")?
-                .copy_from_slice(bytes);
+            let end = start.checked_add(bytes.len()).context("Mach-O linkedit range overflows usize")?;
+            output.get_mut(start..end).context("Mach-O linkedit payload exceeds the image")?.copy_from_slice(bytes);
         }
         Ok(())
     }
@@ -272,12 +192,7 @@ impl LinkeditLayout {
 /// image and one another: the link-edit data is new memory, and first
 /// touching 120 MB of it from one thread took 8 ms of a debug link. Returns
 /// false, having written nothing, when the layout is not that simple.
-fn append_parallel(
-    image: &mut Vec<u8>,
-    file_base: usize,
-    pieces: &[(usize, &[u8])],
-    file_end: usize,
-) -> Result<bool> {
+fn append_parallel(image: &mut Vec<u8>, file_base: usize, pieces: &[(usize, &[u8])], file_end: usize) -> Result<bool> {
     use rayon::prelude::*;
     use std::mem::MaybeUninit;
     const CHUNK: usize = 1 << 20;
@@ -310,31 +225,22 @@ fn append_parallel(
         jobs.push((at - base, None, file_end - at));
     }
     let length = file_end - base;
-    let spare = image
-        .spare_capacity_mut()
-        .get_mut(..length)
-        .context("Mach-O image reservation is too small")?;
+    let spare = image.spare_capacity_mut().get_mut(..length).context("Mach-O image reservation is too small")?;
     let shared = bald_parallel_write::SharedMut::new(spare);
     // Four writers: more faulting in these new pages contend in the kernel.
     let group = jobs.len().div_ceil(4).max(1);
-    jobs.par_chunks(group)
-        .flat_map_iter(|jobs| jobs.iter())
-        .for_each(|&(start, source, len)| {
-            // SAFETY: the jobs tile `0..length` of the reserved spare capacity
-            // exactly: pieces are sorted, do not overlap (checked above), and
-            // gaps and the tail are zero-filled, so each byte is written once.
-            match source {
-                // SAFETY: as above; `bytes` is `len` long and outside `image`.
-                Some(bytes) => unsafe {
-                    shared.copy_from_nonoverlapping(
-                        start,
-                        bytes.as_ptr().cast::<MaybeUninit<u8>>(),
-                        len,
-                    )
-                },
-                None => unsafe { shared.range(start..start + len) }.fill(MaybeUninit::new(0)),
-            }
-        });
+    jobs.par_chunks(group).flat_map_iter(|jobs| jobs.iter()).for_each(|&(start, source, len)| {
+        // SAFETY: the jobs tile `0..length` of the reserved spare capacity
+        // exactly: pieces are sorted, do not overlap (checked above), and
+        // gaps and the tail are zero-filled, so each byte is written once.
+        match source {
+            // SAFETY: as above; `bytes` is `len` long and outside `image`.
+            Some(bytes) => unsafe {
+                shared.copy_from_nonoverlapping(start, bytes.as_ptr().cast::<MaybeUninit<u8>>(), len)
+            },
+            None => unsafe { shared.range(start..start + len) }.fill(MaybeUninit::new(0)),
+        }
+    });
     // SAFETY: every byte up to `file_end` was initialized above.
     unsafe { image.set_len(file_end) };
     Ok(true)
@@ -348,8 +254,7 @@ pub fn gather(pieces: &[(usize, &[u8])], range: std::ops::Range<usize>) -> Vec<u
         let start = offset.max(range.start);
         let end = (offset + piece.len()).min(range.end);
         if start < end {
-            bytes[start - range.start..end - range.start]
-                .copy_from_slice(&piece[start - offset..end - offset]);
+            bytes[start - range.start..end - range.start].copy_from_slice(&piece[start - offset..end - offset]);
         }
     }
     bytes
@@ -416,10 +321,7 @@ pub fn write_around_holes(
     for hole in holes {
         let (start, stop) = (hole.start.max(at), hole.end.min(end));
         if start < stop {
-            file.write_all_at(
-                &bytes[(at - offset) as usize..(start - offset) as usize],
-                at,
-            )?;
+            file.write_all_at(&bytes[(at - offset) as usize..(start - offset) as usize], at)?;
             at = stop;
         }
     }
@@ -482,15 +384,9 @@ mod tests {
         let contents = vec![(3 * mib + 5, 10), (0, 0x4000), (3 * mib + 0x8000, 4)];
         assert_eq!(
             padding_holes(contents.clone(), 3 * mib + 0x9000),
-            [std::ops::Range {
-                start: 0x10000,
-                end: 3 * mib
-            }]
+            [std::ops::Range { start: 0x10000, end: 3 * mib }]
         );
-        assert_eq!(
-            padding_holes(contents, 5 * mib),
-            [0x10000..3 * mib, 3 * mib + 0x10000..5 * mib]
-        );
+        assert_eq!(padding_holes(contents, 5 * mib), [0x10000..3 * mib, 3 * mib + 0x10000..5 * mib]);
         assert!(padding_holes(vec![(0, 0x4000), (mib, 1)], 2 * mib).is_empty());
     }
 
@@ -524,28 +420,15 @@ mod tests {
 
     #[test]
     fn linkedit_layout_rejects_unencodable_offsets() {
-        let error = LinkeditLayout::new(
-            u64::from(u32::MAX) + 1,
-            &payload(&[]),
-            Path::new("a.out"),
-            true,
-        )
-        .err()
-        .expect("oversized __LINKEDIT offset should fail");
+        let error = LinkeditLayout::new(u64::from(u32::MAX) + 1, &payload(&[]), Path::new("a.out"), true)
+            .err()
+            .expect("oversized __LINKEDIT offset should fail");
         assert!(error.to_string().contains("offset exceeds u32"), "{error}");
 
-        let error = LinkeditLayout::new(
-            u64::from(u32::MAX),
-            &payload(&[0]),
-            Path::new("a.out"),
-            true,
-        )
-        .err()
-        .expect("overflowing __LINKEDIT payload should fail");
-        assert!(
-            error.to_string().contains("rebase offset exceeds u32"),
-            "{error}"
-        );
+        let error = LinkeditLayout::new(u64::from(u32::MAX), &payload(&[0]), Path::new("a.out"), true)
+            .err()
+            .expect("overflowing __LINKEDIT payload should fail");
+        assert!(error.to_string().contains("rebase offset exceeds u32"), "{error}");
     }
 
     #[test]

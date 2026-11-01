@@ -18,9 +18,7 @@ fn setup() -> Option<Cross> {
 /// The instruction mnemonics of `func` in `exe`.
 fn mnemonics(t: &Cross, exe: &str, func: &str) -> Vec<String> {
     let dis = t.view("objdump", &["-d", &format!("--disassemble={func}")], exe);
-    dis.lines()
-        .filter_map(|line| Some(line.split('\t').nth(2)?.trim().to_string()))
-        .collect()
+    dis.lines().filter_map(|line| Some(line.split('\t').nth(2)?.trim().to_string())).collect()
 }
 
 /// A GOT load whose target lies more than 4 GiB of pages from the code keeps
@@ -32,10 +30,7 @@ fn got_load_out_of_adrp_reach_keeps_its_slot() {
         return;
     };
     t.write("big.c", "char big[5UL << 30];\n");
-    t.write(
-        "var.c",
-        "int var __attribute__((section(\".bss.zzz\")));\nint near = 5;\n",
-    );
+    t.write("var.c", "int var __attribute__((section(\".bss.zzz\")));\nint near = 5;\n");
     t.write(
         "main.c",
         r#"
@@ -149,20 +144,9 @@ fn tiny_code_model_literal_got_loads_run() {
          int main(void) { printf(\"%d %d %d %d\\n\", gv, f(), fp(), lib_gv()); return 0; }\n",
     );
     t.write("got_def.c", "int gv = 7;\nint f(void) { return 3; }\n");
-    t.write(
-        "got_lib.c",
-        "extern int gv;\nint lib_gv(void) { return gv + 1; }\n",
-    );
+    t.write("got_lib.c", "extern int gv;\nint lib_gv(void) { return gv + 1; }\n");
     t.cc(&["-O2", "-mcmodel=tiny", "-c", "tls.c", "tls_def.c"]);
-    t.cc(&[
-        "-O2",
-        "-mcmodel=tiny",
-        "-fPIC",
-        "-c",
-        "got.c",
-        "got_def.c",
-        "got_lib.c",
-    ]);
+    t.cc(&["-O2", "-mcmodel=tiny", "-fPIC", "-c", "got.c", "got_def.c", "got_lib.c"]);
     let relocations = t.readelf(&["-r"], "tls.o") + &t.readelf(&["-r"], "got.o");
     assert!(relocations.contains("R_AARCH64_TLSIE_LD_GOTTPREL_PREL19"));
     assert!(relocations.contains("R_AARCH64_GOT_LD_PREL19"));
@@ -175,15 +159,7 @@ fn tiny_code_model_literal_got_loads_run() {
     }
     // From a shared library: the program's thread-local through a
     // TLS_TPREL64 slot, the library's data through GLOB_DAT ones.
-    t.cc(&[
-        "-O2",
-        "-mcmodel=tiny",
-        "-fPIC",
-        "-c",
-        "tls_def.c",
-        "-o",
-        "tls_pic.o",
-    ]);
+    t.cc(&["-O2", "-mcmodel=tiny", "-fPIC", "-c", "tls_def.c", "-o", "tls_pic.o"]);
     t.cc(&["-shared", "tls_pic.o", "-o", "libtd.so"]);
     t.cc(&["-shared", "got_def.o", "got_lib.o", "-o", "libgd.so"]);
     t.cc(&["tls.o", "-L.", "-ltd", "-o", "tls-dyn"]);
@@ -191,10 +167,7 @@ fn tiny_code_model_literal_got_loads_run() {
     t.cc(&["got.o", "-L.", "-lgd", "-o", "got-dyn"]);
     t.expect("got-dyn", "7 3 3 8\n");
     let dynamic = t.dynamic_relocations("libgd.so", "R_AARCH64_");
-    assert!(
-        dynamic.contains(&"R_AARCH64_GLOB_DAT gv".to_string()),
-        "{dynamic:?}"
-    );
+    assert!(dynamic.contains(&"R_AARCH64_GLOB_DAT gv".to_string()), "{dynamic:?}");
 }
 
 /// Local-dynamic TLS and the MOVW forms of initial-exec: the small and
@@ -277,24 +250,15 @@ fn local_dynamic_and_large_initial_exec_run() {
     t.cc(&["main.o", "-L.", "-ltls", "-o", "tls-dyn"]);
     t.expect("tls-dyn", want);
     let dynamic = t.dynamic_relocations("libtls.so", "R_AARCH64_TLS");
-    assert!(
-        dynamic.contains(&"R_AARCH64_TLS_DTPMOD64 ".to_string()),
-        "{dynamic:?}"
-    );
-    assert!(
-        dynamic.contains(&"R_AARCH64_TLS_TPREL64 itv".to_string()),
-        "{dynamic:?}"
-    );
+    assert!(dynamic.contains(&"R_AARCH64_TLS_DTPMOD64 ".to_string()), "{dynamic:?}");
+    assert!(dynamic.contains(&"R_AARCH64_TLS_TPREL64 itv".to_string()), "{dynamic:?}");
     // An executable rewrites both local-dynamic sequences as GNU ld does:
     // `mrs x0, tpidr_el0`, `add x0, x0, #0x10` and no call.
     t.gnu(&["-static", "main.o", "tls.o", "helper.o", "-o", "tls-gnu"]);
     for exe in ["tls-static", "tls-gnu"] {
         for func in ["ld_small", "ld_tiny"] {
             let dis = t.view("objdump", &["-d", &format!("--disassemble={func}")], exe);
-            assert!(
-                dis.contains("d53bd040") && dis.contains("91004000"),
-                "{exe}: {dis}"
-            );
+            assert!(dis.contains("d53bd040") && dis.contains("91004000"), "{exe}: {dis}");
             assert!(!dis.contains("\tbl\t"), "{exe}: {dis}");
         }
     }
@@ -346,10 +310,7 @@ fn signed_and_pc_relative_movw_forms_run() {
         return;
     };
     t.write("movw.s", MOVW_SEQUENCES);
-    t.write(
-        "abs.s",
-        "\t.globl neg, small\n\t.set neg, -0x12345\n\t.set small, -5\n",
-    );
+    t.write("abs.s", "\t.globl neg, small\n\t.set neg, -0x12345\n\t.set small, -5\n");
     t.write(
         "main.c",
         r#"
@@ -374,10 +335,7 @@ int main(void) {
     // ld also refuses; like GNU ld, its unchecked groups refuse even an
     // absolute symbol there (Y29-3).
     let err = t.fails(&["-pie", "main.o", "movw.o", "abs.o", "-o", "movw-pie"]);
-    assert!(
-        err.contains("R_AARCH64_MOVW_UABS_G0_NC against `neg`"),
-        "{err}"
-    );
+    assert!(err.contains("R_AARCH64_MOVW_UABS_G0_NC against `neg`"), "{err}");
 }
 
 /// A local-dynamic DTPREL offset (`:dtprel_hi12:c`) is one in this module's
@@ -401,17 +359,12 @@ fn local_dynamic_offset_of_another_modules_thread_local_is_refused() {
     t.cc(&["-O2", "-fPIC", "-c", "def.c", "-o", "def.o"]);
     t.cc(&["-c", "ld.s", "-o", "ld.o"]);
     t.bald_ok(&["-shared", "def.o", "-o", "libdef.so"]);
-    for args in [
-        &["-e", "get", "ld.o", "libdef.so", "-o", "exe"][..],
-        &["-shared", "ld.o", "-o", "libld.so"],
-    ] {
+    for args in [&["-e", "get", "ld.o", "libdef.so", "-o", "exe"][..], &["-shared", "ld.o", "-o", "libld.so"]] {
         let refused = t.bald(args);
         let stderr = String::from_utf8_lossy(&refused.stderr);
         assert!(
             !refused.status.success()
-                && stderr.contains(
-                    "unresolvable R_AARCH64_TLSLD_ADD_DTPREL_HI12 relocation against symbol `c`"
-                ),
+                && stderr.contains("unresolvable R_AARCH64_TLSLD_ADD_DTPREL_HI12 relocation against symbol `c`"),
             "{args:?}: {stderr}"
         );
     }

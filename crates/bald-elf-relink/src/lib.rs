@@ -3,9 +3,7 @@ use anyhow::{Context as _, Result};
 use bald_args_common::IcfArg;
 use bald_args_elf::{DebugCompress, LinkArgs};
 use bald_fast_relink_plan::{FastRelinkMiss, FastVerdict};
-use bald_fast_relink_probe::{
-    cached_fast_relink_with_routes, cached_null_relink, renames_are_name_free,
-};
+use bald_fast_relink_probe::{cached_fast_relink_with_routes, cached_null_relink, renames_are_name_free};
 use bald_input_cache_state as input_cache;
 use bald_input_load::InputContext;
 use bald_output_io::OutputTransaction;
@@ -32,9 +30,7 @@ pub fn cached(context: &InputContext<'_>, args: &LinkArgs<'_, '_>) -> Plan {
     let (mut verdict, lazy) = match bald_relink_lazy_patch::prepare(cache, args) {
         None => (prove(cache, args), None),
         Some(Ok(bald_relink_lazy_patch::Proved::Null(plan))) => (FastVerdict::Null(plan), None),
-        Some(Ok(bald_relink_lazy_patch::Proved::Patch(patch))) => {
-            (FastVerdict::Null(Default::default()), Some(patch))
-        }
+        Some(Ok(bald_relink_lazy_patch::Proved::Patch(patch))) => (FastVerdict::Null(Default::default()), Some(patch)),
         Some(Err(reason)) => (FastVerdict::Full(reason), None),
     };
     // After a re-placing patch, the in-place patch's records describe
@@ -56,19 +52,12 @@ pub fn cached(context: &InputContext<'_>, args: &LinkArgs<'_, '_>) -> Plan {
         .flatten();
     // All native code transforms must extend the same authenticated root.
     // A component cannot replace another component's updates with its own tree.
-    let mut code_tree = code_session
-        .as_ref()
-        .and_then(|session| bald_relink_state_map::Tree::new(session, cache.loaded()?.code_root));
+    let mut code_tree =
+        code_session.as_ref().and_then(|session| bald_relink_state_map::Tree::new(session, cache.loaded()?.code_root));
     if let FastVerdict::Patch(plan) = &mut verdict
-        && plan
-            .output
-            .files
-            .iter()
-            .any(|file| !file.protected_tails.is_empty())
+        && plan.output.files.iter().any(|file| !file.protected_tails.is_empty())
         && !((transforms.fix_cortex_a53_843419 || transforms.fix_cortex_a53_835769)
-            && code_tree
-                .as_ref()
-                .is_some_and(|tree| bald_elf_incr_errata::tails::prove(cache, plan, tree)))
+            && code_tree.as_ref().is_some_and(|tree| bald_elf_incr_errata::tails::prove(cache, plan, tree)))
     {
         verdict = FastVerdict::Full(FastRelinkMiss::PatchProofFailed);
     }
@@ -77,36 +66,28 @@ pub fn cached(context: &InputContext<'_>, args: &LinkArgs<'_, '_>) -> Plan {
         && !args.elf.output_kind.is_relocatable()
         && let FastVerdict::Patch(plan) = &mut verdict
     {
-        endbr = code_session
-            .as_ref()
-            .zip(code_tree.as_mut())
-            .and_then(|(session, tree)| {
-                bald_elf_incr_endbr::prepare(
-                    cache,
-                    plan,
-                    session.clone(),
-                    tree,
-                    transforms.branch_to_branch,
-                    !args.elf.layout.gc_sections && args.common.icf == IcfArg::None,
-                )
-            });
+        endbr = code_session.as_ref().zip(code_tree.as_mut()).and_then(|(session, tree)| {
+            bald_elf_incr_endbr::prepare(
+                cache,
+                plan,
+                session.clone(),
+                tree,
+                transforms.branch_to_branch,
+                !args.elf.layout.gc_sections && args.common.icf == IcfArg::None,
+            )
+        });
         if endbr.is_none() {
             verdict = FastVerdict::Full(FastRelinkMiss::LandingPadState);
         }
     }
     if let FastVerdict::Patch(plan) = &verdict
-        && plan
-            .output
-            .files
-            .iter()
-            .any(|file| !file.route_changes.is_empty())
+        && plan.output.files.iter().any(|file| !file.route_changes.is_empty())
     {
         verdict = FastVerdict::Full(FastRelinkMiss::LandingPadState);
     }
     let mut errata = None;
     if !args.elf.output_kind.is_relocatable()
-        && (args.elf.optimization.fix_cortex_a53_843419
-            || args.elf.optimization.fix_cortex_a53_835769)
+        && (args.elf.optimization.fix_cortex_a53_843419 || args.elf.optimization.fix_cortex_a53_835769)
         && let FastVerdict::Patch(plan) = &mut verdict
     {
         let options = bald_elf_incr_errata::patch::Options {
@@ -177,11 +158,7 @@ pub fn cached(context: &InputContext<'_>, args: &LinkArgs<'_, '_>) -> Plan {
 #[expect(clippy::wildcard_enum_match_arm)]
 fn prove(cache: input_cache::CacheRead<'_>, args: &LinkArgs<'_, '_>) -> FastVerdict {
     let verdict = if args.elf.optimization.balanced_order.enabled() {
-        cached_null_relink(
-            cache,
-            &args.common.inputs,
-            FastRelinkMiss::OrderingInputsChanged,
-        )
+        cached_null_relink(cache, &args.common.inputs, FastRelinkMiss::OrderingInputsChanged)
     } else if args.elf.dynamic.version_exports_section.is_some() {
         // Discarded .exports bytes determine visibility and version metadata.
         // Reject both byte patches and re-placement when their input changes.
@@ -212,9 +189,7 @@ fn prove(cache: input_cache::CacheRead<'_>, args: &LinkArgs<'_, '_>) -> FastVerd
         // Partial links copy unresolved relocation fields. Size drift also
         // changes emitted symbols and relocation offsets, so it needs
         // partial-output metadata repair rather than final-image transplants.
-        FastVerdict::Patch(plan)
-            if args.elf.output_kind.is_relocatable() && plan.output.resizes() =>
-        {
+        FastVerdict::Patch(plan) if args.elf.output_kind.is_relocatable() && plan.output.resizes() => {
             FastVerdict::Full(FastRelinkMiss::PatchProofFailed)
         }
         FastVerdict::Patch(_) if args.elf.optimization.balanced_order.enabled() => {
@@ -223,8 +198,7 @@ fn prove(cache: input_cache::CacheRead<'_>, args: &LinkArgs<'_, '_>) -> FastVerd
         // A changed jump edge can leave unchanged callers threaded through
         // yesterday's destination. Ordinary body edits preserve this proof.
         FastVerdict::Patch(plan)
-            if args.elf.optimization.branch_to_branch
-                && plan.output.files.iter().any(|file| file.branches_changed) =>
+            if args.elf.optimization.branch_to_branch && plan.output.files.iter().any(|file| file.branches_changed) =>
         {
             FastVerdict::Full(FastRelinkMiss::PatchProofFailed)
         }
@@ -236,14 +210,9 @@ fn prove(cache: input_cache::CacheRead<'_>, args: &LinkArgs<'_, '_>) -> FastVerd
         // Use member-composed facts rather than an option-wide prohibition.
         FastVerdict::Patch(plan)
             if (!args.elf.layout.compress_rules.is_empty()
-                && plan
-                    .output
-                    .files
-                    .iter()
-                    .any(|file| file.facts().non_alloc_content()))
+                && plan.output.files.iter().any(|file| file.facts().non_alloc_content()))
                 || (args.elf.layout.compress_debug != DebugCompress::None
-                    && (args.elf.output_kind.is_relocatable()
-                        || plan.output.changes_debug_sections())) =>
+                    && (args.elf.output_kind.is_relocatable() || plan.output.changes_debug_sections())) =>
         {
             FastVerdict::Full(FastRelinkMiss::CompressedOutputChanged)
         }
@@ -266,10 +235,7 @@ fn prove(cache: input_cache::CacheRead<'_>, args: &LinkArgs<'_, '_>) -> FastVerd
     }
 }
 
-#[expect(
-    clippy::too_many_arguments,
-    reason = "Completes the fast-relink inputs with optional map output"
-)]
+#[expect(clippy::too_many_arguments, reason = "Completes the fast-relink inputs with optional map output")]
 pub fn complete(
     context: &InputContext<'_>,
     cache: input_cache::CacheCommit<'_>,
@@ -328,10 +294,7 @@ pub fn complete(
         timer,
     );
     let Some(result) = result else {
-        if cfg!(target_os = "linux")
-            && plan.replace.is_some()
-            && bald_output_retain::restored(output)
-        {
+        if cfg!(target_os = "linux") && plan.replace.is_some() && bald_output_retain::restored(output) {
             transaction.staging().prefer_fresh_sparse();
         }
         cache.read().recover();
@@ -341,20 +304,14 @@ pub fn complete(
         let mut code_changed = false;
         if let Some(pending) = plan.endbr {
             if stats {
-                eprintln!(
-                    "bald: incremental landing-pads: checked {} heads",
-                    pending.checked_heads()
-                );
+                eprintln!("bald: incremental landing-pads: checked {} heads", pending.checked_heads());
             }
             let _ = pending.record();
             code_changed = true;
         }
         if let Some(pending) = plan.errata {
             if stats {
-                eprintln!(
-                    "bald: incremental errata: scanned {} bytes",
-                    pending.checked_bytes()
-                );
+                eprintln!("bald: incremental errata: scanned {} bytes", pending.checked_bytes());
             }
             code_changed |= pending.changed();
         }
@@ -366,9 +323,7 @@ pub fn complete(
                 cache.read(),
                 output,
                 map,
-                plan.map
-                    .as_deref()
-                    .context("the recorded map became unavailable")?,
+                plan.map.as_deref().context("the recorded map became unavailable")?,
                 transaction,
             )?;
         }

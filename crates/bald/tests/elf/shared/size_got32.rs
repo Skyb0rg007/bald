@@ -120,10 +120,7 @@ fn size_and_got32_relocations_run_against_a_library() {
     let lib_object = t.obj("lib.s", LIB, &[]);
     let lib = t.path("libsz.so");
     output_ok(
-        Command::new(bald_executable())
-            .args(["-shared", "-soname", "libsz.so", "-o"])
-            .arg(&lib)
-            .arg(&lib_object),
+        Command::new(bald_executable()).args(["-shared", "-soname", "libsz.so", "-o"]).arg(&lib).arg(&lib_object),
         "bald -shared",
     );
     let main = t.obj("main.s", MAIN, &["-Wa,--defsym,DSO=1"]);
@@ -147,11 +144,7 @@ fn size_and_got32_relocations_run_against_a_library() {
             );
             let ran = run(&exe);
             assert!(ran.status.success(), "{name} {mode}: {ran:?}");
-            assert_eq!(
-                String::from_utf8_lossy(&ran.stdout),
-                "40 39 12 20 140 1 24 26 20 32 33 1\n",
-                "{name} {mode}"
-            );
+            assert_eq!(String::from_utf8_lossy(&ran.stdout), "40 39 12 20 140 1 24 26 20 32 33 1\n", "{name} {mode}");
         }
     }
 }
@@ -179,11 +172,7 @@ fn size_and_got32_relocations_run_in_a_static_executable() {
             &format!("{name} static link"),
         );
         let ran = run(&exe);
-        assert_eq!(
-            String::from_utf8_lossy(&ran.stdout),
-            "40 39 12 20 140 1\n",
-            "{name}"
-        );
+        assert_eq!(String::from_utf8_lossy(&ran.stdout), "40 39 12 20 140 1\n", "{name}");
     }
 }
 
@@ -200,34 +189,20 @@ fn unknown_sizes_become_dynamic_size_relocations() {
     let mut t = TestDir::new();
     let lib_object = t.obj("lib.s", LIB, &[]);
     let lib = t.path("libsz.so");
-    output_ok(
-        Command::new(bald_executable())
-            .args(["-shared", "-o"])
-            .arg(&lib)
-            .arg(&lib_object),
-        "bald -shared",
-    );
+    output_ok(Command::new(bald_executable()).args(["-shared", "-o"]).arg(&lib).arg(&lib_object), "bald -shared");
     // The library's own references to its preemptible export.
     let records = readelf_ok(&["-rW"], &lib);
     let lines = |records: &str, kind: &str| -> Vec<String> {
         records
             .lines()
             .filter(|line| line.contains(kind))
-            .map(|line| {
-                line.split_whitespace()
-                    .skip(2)
-                    .collect::<Vec<_>>()
-                    .join(" ")
-            })
+            .map(|line| line.split_whitespace().skip(2).collect::<Vec<_>>().join(" "))
             .collect()
     };
     let libobj = format!("{:016x}", sym_value(&lib, "libobj"));
     assert_eq!(
         lines(&records, "R_X86_64_SIZE"),
-        [
-            format!("R_X86_64_SIZE64 {libobj} libobj + 0"),
-            format!("R_X86_64_SIZE32 {libobj} libobj + 1"),
-        ],
+        [format!("R_X86_64_SIZE64 {libobj} libobj + 0"), format!("R_X86_64_SIZE32 {libobj} libobj + 1"),],
         "{records}"
     );
     let main = t.obj("main.s", MAIN, &["-Wa,--defsym,DSO=1"]);
@@ -245,10 +220,8 @@ fn unknown_sizes_become_dynamic_size_relocations() {
         );
         let records = readelf_ok(&["-rW"], &out);
         assert!(!records.contains("R_X86_64_COPY"), "{mode}: {records}");
-        let dso: Vec<String> = lines(&records, "R_X86_64_SIZE")
-            .into_iter()
-            .filter(|line| line.contains("dsovar"))
-            .collect();
+        let dso: Vec<String> =
+            lines(&records, "R_X86_64_SIZE").into_iter().filter(|line| line.contains("dsovar")).collect();
         assert_eq!(
             dso,
             [
@@ -260,25 +233,11 @@ fn unknown_sizes_become_dynamic_size_relocations() {
         );
         // The program's own sizes are constants except in a library, where
         // its exports are preemptible.
-        let own = lines(&records, "R_X86_64_SIZE")
-            .iter()
-            .filter(|line| line.contains("exe_obj"))
-            .count();
-        assert_eq!(
-            own,
-            if mode == "-shared" { 3 } else { 0 },
-            "{mode}: {records}"
-        );
+        let own = lines(&records, "R_X86_64_SIZE").iter().filter(|line| line.contains("exe_obj")).count();
+        assert_eq!(own, if mode == "-shared" { 3 } else { 0 }, "{mode}: {records}");
         let words = read_symbol(&out, "sizes32", 24);
-        let expected: [u32; 6] = if mode == "-shared" {
-            [0, 0, 0, 0, 0, 0]
-        } else {
-            [40, 39, 12, 20, 0, 0]
-        };
-        let found: Vec<u32> = words
-            .chunks(4)
-            .map(|word| u32::from_le_bytes(word.try_into().unwrap()))
-            .collect();
+        let expected: [u32; 6] = if mode == "-shared" { [0, 0, 0, 0, 0, 0] } else { [40, 39, 12, 20, 0, 0] };
+        let found: Vec<u32> = words.chunks(4).map(|word| u32::from_le_bytes(word.try_into().unwrap())).collect();
         assert_eq!(found, expected, "{mode}");
     }
 }
@@ -307,23 +266,11 @@ fn size32_bounds_follow_the_driver_personality() {
     bald_test_support_base::fs::make_file_link(bald_executable(), &lld).unwrap();
     for (linker, signed) in [(bald_executable(), false), (lld, true)] {
         for (object, accepted) in [(&fits, signed), (&big, !signed)] {
-            let out = Command::new(&linker)
-                .arg("-o")
-                .arg(t.path("out"))
-                .arg(object)
-                .output()
-                .unwrap();
+            let out = Command::new(&linker).arg("-o").arg(t.path("out")).arg(object).output().unwrap();
             let stderr = String::from_utf8_lossy(&out.stderr);
-            assert_eq!(
-                out.status.success(),
-                accepted,
-                "{linker:?} {object:?}: {stderr}"
-            );
+            assert_eq!(out.status.success(), accepted, "{linker:?} {object:?}: {stderr}");
             if !accepted {
-                assert!(
-                    stderr.contains("out of range for R_X86_64_SIZE32"),
-                    "{stderr}"
-                );
+                assert!(stderr.contains("out of range for R_X86_64_SIZE32"), "{stderr}");
             }
         }
     }

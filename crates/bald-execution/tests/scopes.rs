@@ -5,10 +5,7 @@ use std::sync::{Arc, Barrier};
 
 #[test]
 fn workers_inherit_their_call_budget_and_nested_pools_restore_the_host() {
-    let host = rayon::ThreadPoolBuilder::new()
-        .num_threads(3)
-        .build()
-        .unwrap();
+    let host = rayon::ThreadPoolBuilder::new().num_threads(3).build().unwrap();
     host.install(|| {
         let before = rayon::current_thread_index();
         {

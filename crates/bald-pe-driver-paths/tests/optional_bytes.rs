@@ -18,16 +18,7 @@ fn optional_and_glob_roots_preserve_distinct_native_symbol_bytes() {
     archive_member(&mut archive, "/", &table);
     archive_member(&mut archive, "member.obj/", b"object");
     let inputs = [archive.as_slice()];
-    assert_eq!(
-        optional_includes(&[raw, b"absent"], &[], &inputs).unwrap(),
-        [raw.to_vec()]
-    );
-    assert_eq!(
-        optional_includes(&[replacement], &[], &inputs).unwrap(),
-        [replacement.to_vec()]
-    );
-    assert_eq!(
-        optional_includes(&[], &["root*".into()], &inputs).unwrap(),
-        [raw.to_vec(), replacement.to_vec()]
-    );
+    assert_eq!(optional_includes(&[raw, b"absent"], &[], &inputs).unwrap(), [raw.to_vec()]);
+    assert_eq!(optional_includes(&[replacement], &[], &inputs).unwrap(), [replacement.to_vec()]);
+    assert_eq!(optional_includes(&[], &["root*".into()], &inputs).unwrap(), [raw.to_vec(), replacement.to_vec()]);
 }

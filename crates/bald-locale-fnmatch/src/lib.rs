@@ -27,16 +27,8 @@ pub fn matches_symbols(pattern: &[u8], name: &[u8]) -> anyhow::Result<bool> {
     matches_policy(pattern, name, 0, cache::Policy::Symbols)
 }
 #[cfg(unix)]
-fn matches_policy(
-    pattern: &[u8],
-    name: &[u8],
-    flags: i32,
-    policy: cache::Policy,
-) -> anyhow::Result<bool> {
-    anyhow::ensure!(
-        !pattern.contains(&0) && !name.contains(&0),
-        "pattern or name contains NUL"
-    );
+fn matches_policy(pattern: &[u8], name: &[u8], flags: i32, policy: cache::Policy) -> anyhow::Result<bool> {
+    anyhow::ensure!(!pattern.contains(&0) && !name.contains(&0), "pattern or name contains NUL");
     let (mut pstack, mut nstack) = ([0; 256], [0; 1024]);
     let (mut pheap, mut nheap) = (Vec::new(), Vec::new());
     let pattern = terminated(pattern, &mut pstack, &mut pheap);

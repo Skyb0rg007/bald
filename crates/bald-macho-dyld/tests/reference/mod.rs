@@ -1,9 +1,8 @@
 // Frozen export trie implementation from 32e048aef.
 use bald_macho_dyld::Export;
 use bald_macho_types::{
-    EXPORT_SYMBOL_FLAGS_KIND_ABSOLUTE, EXPORT_SYMBOL_FLAGS_KIND_REGULAR,
-    EXPORT_SYMBOL_FLAGS_KIND_THREAD_LOCAL, EXPORT_SYMBOL_FLAGS_REEXPORT,
-    EXPORT_SYMBOL_FLAGS_WEAK_DEFINITION,
+    EXPORT_SYMBOL_FLAGS_KIND_ABSOLUTE, EXPORT_SYMBOL_FLAGS_KIND_REGULAR, EXPORT_SYMBOL_FLAGS_KIND_THREAD_LOCAL,
+    EXPORT_SYMBOL_FLAGS_REEXPORT, EXPORT_SYMBOL_FLAGS_WEAK_DEFINITION,
 };
 use rayon::prelude::*;
 struct TrieNode<'a> {
@@ -31,18 +30,10 @@ pub fn encode_exports(exports: Vec<Export<'_>>) -> Vec<u8> {
             u128::from_be_bytes(key[16..].try_into().expect("16 bytes")),
         )
     };
-    let mut order: Vec<((u128, u128), usize)> = (exports.par_iter().enumerate())
-        .map(|(index, export)| (prefix_key(export.name), index))
-        .collect();
+    let mut order: Vec<((u128, u128), usize)> =
+        (exports.par_iter().enumerate()).map(|(index, export)| (prefix_key(export.name), index)).collect();
     order.par_sort_unstable_by(|a, b| {
-        a.0.cmp(&b.0)
-            .then_with(|| {
-                exports[a.1]
-                    .name
-                    .get(32..)
-                    .cmp(&exports[b.1].name.get(32..))
-            })
-            .then(a.1.cmp(&b.1))
+        a.0.cmp(&b.0).then_with(|| exports[a.1].name.get(32..).cmp(&exports[b.1].name.get(32..))).then(a.1.cmp(&b.1))
     });
     let sorted: Vec<&Export<'_>> = order.iter().map(|&(_, index)| &exports[index]).collect();
     let mut nodes = build_trie(&sorted);
@@ -52,10 +43,7 @@ pub fn encode_exports(exports: Vec<Export<'_>>) -> Vec<u8> {
     // none is a fixed point: every size agrees with the offsets it read.
     let mut sizes = vec![0usize; nodes.len()];
     let encoded_size = loop {
-        sizes
-            .par_iter_mut()
-            .enumerate()
-            .for_each(|(index, size)| *size = node_size(&nodes, index));
+        sizes.par_iter_mut().enumerate().for_each(|(index, size)| *size = node_size(&nodes, index));
         let mut offset = 0usize;
         let mut changed = false;
         for (node, &size) in nodes.iter_mut().zip(&sizes) {
@@ -98,16 +86,10 @@ fn build_trie<'a>(exports: &[&Export<'a>]) -> Vec<TrieNode<'a>> {
     let shared: Vec<usize> = (0..exports.len())
         .into_par_iter()
         .map(|index| {
-            index.checked_sub(1).map_or(0, |previous| {
-                common_prefix(exports[previous].name, exports[index].name)
-            })
+            index.checked_sub(1).map_or(0, |previous| common_prefix(exports[previous].name, exports[index].name))
         })
         .collect();
-    let empty = || TrieNode {
-        terminal: None,
-        edges: Vec::new(),
-        offset: 0,
-    };
+    let empty = || TrieNode { terminal: None, edges: Vec::new(), offset: 0 };
     let mut nodes = Vec::with_capacity(exports.len() * 2);
     nodes.push(empty());
     // (node, depth) from the root down to the previous name's node.
@@ -124,11 +106,7 @@ fn build_trie<'a>(exports: &[&Export<'a>]) -> Vec<TrieNode<'a>> {
             // parent's latest edge: split it there.
             let (child, child_depth) = below.expect("a deeper node was popped");
             let middle = nodes.len();
-            nodes.push(TrieNode {
-                terminal: None,
-                edges: vec![(&name[common..common], child)],
-                offset: 0,
-            });
+            nodes.push(TrieNode { terminal: None, edges: vec![(&name[common..common], child)], offset: 0 });
             let edge = nodes[parent].edges.last_mut().expect("the edge to split");
             let label = edge.0;
             *edge = (&label[..common - parent_depth], middle);
@@ -152,15 +130,8 @@ fn build_trie<'a>(exports: &[&Export<'a>]) -> Vec<TrieNode<'a>> {
         } else {
             EXPORT_SYMBOL_FLAGS_KIND_REGULAR
         };
-        let flags = if export.weak {
-            kind | EXPORT_SYMBOL_FLAGS_WEAK_DEFINITION
-        } else {
-            kind
-        } | if export.reexport.is_some() {
-            EXPORT_SYMBOL_FLAGS_REEXPORT
-        } else {
-            0
-        };
+        let flags = if export.weak { kind | EXPORT_SYMBOL_FLAGS_WEAK_DEFINITION } else { kind }
+            | if export.reexport.is_some() { EXPORT_SYMBOL_FLAGS_REEXPORT } else { 0 };
         nodes[node].terminal = Some((flags, export.addr, export.reexport.unwrap_or_default()));
     }
     nodes
@@ -179,10 +150,7 @@ fn common_prefix(a: &[u8], b: &[u8]) -> usize {
         }
         at += 8;
     }
-    at + (a[at..length].iter())
-        .zip(&b[at..length])
-        .take_while(|(x, y)| x == y)
-        .count()
+    at + (a[at..length].iter()).zip(&b[at..length]).take_while(|(x, y)| x == y).count()
 }
 
 // Layout needs only ULEB widths; do not allocate an encoded buffer per field.
@@ -196,11 +164,7 @@ fn terminal_size(terminal: Option<(u64, u64, &[u8])>) -> usize {
     terminal.map_or(0, |(flags, addr, import_name)| {
         uleb_size(flags)
             + uleb_size(addr)
-            + if flags & EXPORT_SYMBOL_FLAGS_REEXPORT != 0 {
-                import_name.len() + 1
-            } else {
-                0
-            }
+            + if flags & EXPORT_SYMBOL_FLAGS_REEXPORT != 0 { import_name.len() + 1 } else { 0 }
     })
 }
 
@@ -210,10 +174,7 @@ fn node_size(nodes: &[TrieNode], i: usize) -> usize {
     uleb_size(term as u64)
         + term
         + 1
-        + n.edges
-            .iter()
-            .map(|(edge, child)| edge.len() + 1 + uleb_size(nodes[*child].offset as u64))
-            .sum::<usize>()
+        + n.edges.iter().map(|(edge, child)| edge.len() + 1 + uleb_size(nodes[*child].offset as u64)).sum::<usize>()
 }
 
 /// Write node `i` at `out[*at..]`, which the layout sized for it exactly.

@@ -12,13 +12,11 @@ pub struct Memory {
 }
 impl Memory {
     pub fn capture(sections: Option<&Sections>) -> Option<Self> {
-        sections
-            .filter(|s| !s.regions().is_empty() || !s.aliases().is_empty())
-            .map(|s| Self {
-                regions: s.regions().to_vec(),
-                aliases: s.aliases().to_vec(),
-                ..Self::default()
-            })
+        sections.filter(|s| !s.regions().is_empty() || !s.aliases().is_empty()).map(|s| Self {
+            regions: s.regions().to_vec(),
+            aliases: s.aliases().to_vec(),
+            ..Self::default()
+        })
     }
     /// Keep only input-owned names before replaying the explicit source history.
     pub fn without_declarations(&self, previous: Option<&Memory>) -> Self {
@@ -29,8 +27,7 @@ impl Memory {
                     || !previous.regions.iter().any(|r| r.name == region.name)
             });
             memory.aliases.retain(|(alias, _)| {
-                previous.inherited_aliases.contains(alias)
-                    || !previous.aliases.iter().any(|(a, _)| a == alias)
+                previous.inherited_aliases.contains(alias) || !previous.aliases.iter().any(|(a, _)| a == alias)
             });
         }
         memory
@@ -61,20 +58,14 @@ pub struct Order {
     pub events: Vec<(usize, Memory)>,
 }
 impl Order {
-    pub fn advance(
-        &self,
-        cursor: &mut usize,
-        position: usize,
-        memory: &mut Option<Memory>,
-    ) -> Result<(), String> {
+    pub fn advance(&self, cursor: &mut usize, position: usize, memory: &mut Option<Memory>) -> Result<(), String> {
         while let Some((at, event)) = self.events.get(*cursor).filter(|(at, _)| *at <= position) {
             let _ = at;
             if let Some(memory) = memory {
                 let previous = cursor.checked_sub(1).map(|i| &self.events[i].1);
                 for region in &event.regions {
                     if !event.inherited_regions.contains(&region.name)
-                        && !previous
-                            .is_some_and(|p| p.regions.iter().any(|r| r.name == region.name))
+                        && !previous.is_some_and(|p| p.regions.iter().any(|r| r.name == region.name))
                         && memory.regions.iter().any(|r| r.name == region.name)
                     {
                         return Err(format!("memory region `{}` already defined", region.name));
@@ -86,9 +77,7 @@ impl Order {
                         && (memory.aliases.iter().any(|(a, _)| a == alias)
                             || memory.regions.iter().any(|r| r.name == *alias))
                     {
-                        return Err(format!(
-                            "REGION_ALIAS: redefinition of memory region `{alias}`"
-                        ));
+                        return Err(format!("REGION_ALIAS: redefinition of memory region `{alias}`"));
                     }
                 }
                 // Existing positional declarations stay authoritative for names not in this event.

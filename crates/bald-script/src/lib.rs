@@ -33,11 +33,7 @@ pub fn parse_with(text: &str, load: Option<&IncludeLoader<'_>>) -> bald_error::R
 
 /// Parse a `-T` script, which writes the linker's version for
 /// `LINKER_VERSION` when `--enable-linker-version` came before it.
-pub fn parse_linking(
-    text: &str,
-    load: Option<&IncludeLoader<'_>>,
-    linker_version: bool,
-) -> bald_error::Result<Script> {
+pub fn parse_linking(text: &str, load: Option<&IncludeLoader<'_>>, linker_version: bool) -> bald_error::Result<Script> {
     bald_script_parse::parse_linking(text, load, linker_version)
 }
 
@@ -67,14 +63,7 @@ pub fn parse_linking_bytes_with_pages(
     pages: (Option<u64>, Option<u64>),
     default_max_page_size: u64,
 ) -> bald_error::Result<Script> {
-    bald_script_parse::parse_linking_bytes_with_pages(
-        text,
-        load,
-        linker_version,
-        lld,
-        pages,
-        default_max_page_size,
-    )
+    bald_script_parse::parse_linking_bytes_with_pages(text, load, linker_version, lld, pages, default_max_page_size)
 }
 
 pub fn parse_expression_for(text: &str, lld: bool) -> bald_error::Result<bald_script_expr::Expr> {
@@ -122,14 +111,8 @@ mod tests {
 
     fn parse_expr(src: &str) -> Expr {
         let mut st = State::default();
-        let mut p = Parser {
-            src: src.as_bytes(),
-            pos: 0,
-            st: &mut st,
-            load: None,
-            include_eof: false,
-            output_address: false,
-        };
+        let mut p =
+            Parser { src: src.as_bytes(), pos: 0, st: &mut st, load: None, include_eof: false, output_address: false };
         p.expr().unwrap_or_else(|e| panic!("{src}: {e}"))
     }
 
@@ -192,10 +175,9 @@ mod tests {
                 assert_eq!(ev(&negs), 0x40 + depth as u64 / 2);
                 let calls = format!("{}known{}", "MAX(1, ".repeat(depth), ")".repeat(depth));
                 assert_eq!(ev(&calls), 0x40);
-                for deep in [
-                    format!("{}1{}", "(".repeat(depth + 1), ")".repeat(depth + 1)),
-                    format!("{}1", "-".repeat(20_000)),
-                ] {
+                for deep in
+                    [format!("{}1{}", "(".repeat(depth + 1), ")".repeat(depth + 1)), format!("{}1", "-".repeat(20_000))]
+                {
                     let mut st = State::default();
                     let mut p = Parser {
                         src: deep.as_bytes(),
@@ -256,8 +238,7 @@ mod tests {
         use bald_script_expr::eval::{SymbolSection, eval_in};
         let data = Some(".data");
         let at = |src: &str, section: Option<&str>| {
-            eval_in(&parse_expr(src), &SectionEnv { dot: 0x2003 }, section)
-                .unwrap_or_else(|e| panic!("{src}: {e}"))
+            eval_in(&parse_expr(src), &SectionEnv { dot: 0x2003 }, section).unwrap_or_else(|e| panic!("{src}: {e}"))
         };
         let rel = |name: &str| SymbolSection::Section(name.into());
         // Inside a section a number is an offset into it, and so is the
@@ -267,23 +248,14 @@ mod tests {
         assert_eq!(at(". - start", data), (0x2003, rel(".data")));
         assert_eq!(at("start > 5", data), (0x2000, rel(".data")));
         assert_eq!(at("abs_sym + 1", data), (0x2501, rel(".data")));
-        assert_eq!(
-            at("ADDR(.text) - ADDR(.data)", data),
-            (0x1000, rel(".data"))
-        );
+        assert_eq!(at("ADDR(.text) - ADDR(.data)", data), (0x1000, rel(".data")));
         assert_eq!(at("ABSOLUTE(0x10)", data), (0x10, SymbolSection::Absolute));
         assert_eq!(at("MAX(start, 0x10)", data), (0x2010, rel(".data")));
         assert_eq!(at("ADDR(.text) + 1", data), (0x1001, rel(".text")));
         // Outside every section numbers are absolute addresses.
         assert_eq!(at("0x77", None), (0x77, SymbolSection::Absolute));
-        assert_eq!(
-            at("MAX(start, 0x10)", None),
-            (0x2000, SymbolSection::Absolute)
-        );
-        assert_eq!(
-            at("ADDR(.text) + 1", None),
-            (0x1001, SymbolSection::Absolute)
-        );
+        assert_eq!(at("MAX(start, 0x10)", None), (0x2000, SymbolSection::Absolute));
+        assert_eq!(at("ADDR(.text) + 1", None), (0x1001, SymbolSection::Absolute));
         assert_eq!(at(". + 4", None), (0x2007, SymbolSection::Dot));
         // ld compares unsigned, divides signed, and aligns to any number.
         assert_eq!(at("0xffffffff80000000 > 5", None).0, 1);
@@ -298,27 +270,16 @@ mod tests {
         // evaluation, so outside sections it is an absolute address, and
         // `start & 1` is computed on the address rather than the offset.
         assert_eq!(parse_expr("(1 == 1) + LOG2CEIL(4)"), Expr::Num(3));
-        assert_eq!(
-            parse_expr("ALIGN(4)"),
-            Expr::Align(None, Box::new(Expr::Num(4)))
-        );
+        assert_eq!(parse_expr("ALIGN(4)"), Expr::Align(None, Box::new(Expr::Num(4))));
         let env = SectionEnv { dot: 0 };
         let e = parse_expr("start & (1 == 1)");
-        assert_eq!(
-            bald_script_expr::eval::eval_in(&e, &env, None).unwrap().0,
-            0
-        );
+        assert_eq!(bald_script_expr::eval::eval_in(&e, &env, None).unwrap().0, 0);
     }
 
     #[test]
     fn undefined_symbols_are_errors() {
         let e = parse_expr("nope + 1");
-        assert!(
-            eval(&e, &TestEnv { dot: 0 })
-                .unwrap_err()
-                .to_string()
-                .contains("nope")
-        );
+        assert!(eval(&e, &TestEnv { dot: 0 }).unwrap_err().to_string().contains("nope"));
     }
 
     fn parse(src: &str) -> Script {
@@ -336,10 +297,7 @@ mod tests {
             }",
         );
         let sections = script.sections.unwrap();
-        assert_eq!(
-            sections.symbol_refs(),
-            [b"guard".as_slice(), b"value", b"value"]
-        );
+        assert_eq!(sections.symbol_refs(), [b"guard".as_slice(), b"value", b"value"]);
     }
 
     #[test]
@@ -359,10 +317,7 @@ mod tests {
         );
         assert_eq!(s.entry.as_deref(), Some(b"_start".as_slice()));
         let sec = s.sections.unwrap();
-        let names: Vec<_> = sec
-            .names()
-            .map(|n| String::from_utf8_lossy(n).into_owned())
-            .collect();
+        let names: Vec<_> = sec.names().map(|n| String::from_utf8_lossy(n).into_owned()).collect();
         assert_eq!(names, [".text", ".rodata", ".data", ".bss"]);
         assert_eq!(
             sec.place("a.o", b".text.hot", 0x2),
@@ -405,14 +360,7 @@ mod tests {
         );
         let sec = s.sections.unwrap();
         let p = sec.place("a.o", b".init_array.00100", 0x2).unwrap();
-        assert!(matches!(
-            p,
-            Place::Into {
-                sort: SortKind::ByName,
-                keep: true,
-                ..
-            }
-        ));
+        assert!(matches!(p, Place::Into { sort: SortKind::ByName, keep: true, .. }));
         assert!(sec.has_keep());
         assert!(sec.place("/usr/lib/crtend.o", b".text", 0x2).is_none());
         assert!(sec.place("/usr/lib/crtbegin.o", b".text", 0x2).is_some());
@@ -431,35 +379,17 @@ mod tests {
             ("*(REVERSE(.t.*))", SortKind::ByNameReverse),
             ("*(SORT_BY_NAME(REVERSE(.t.*)))", SortKind::ByNameReverse),
             ("*(REVERSE(SORT(.t.*)))", SortKind::ByNameReverse),
-            (
-                "*(SORT_BY_INIT_PRIORITY(REVERSE(.t.*)))",
-                SortKind::ByInitPriorityReverse,
-            ),
-            (
-                "*(SORT_BY_NAME(SORT_BY_ALIGNMENT(.t.*)))",
-                SortKind::ByNameThenAlignment,
-            ),
-            (
-                "*(SORT_BY_ALIGNMENT(SORT_BY_NAME(.t.*)))",
-                SortKind::ByAlignmentThenName,
-            ),
-            (
-                "*(SORT_BY_ALIGNMENT(REVERSE(.t.*)))",
-                SortKind::ByAlignmentWithReverse,
-            ),
+            ("*(SORT_BY_INIT_PRIORITY(REVERSE(.t.*)))", SortKind::ByInitPriorityReverse),
+            ("*(SORT_BY_NAME(SORT_BY_ALIGNMENT(.t.*)))", SortKind::ByNameThenAlignment),
+            ("*(SORT_BY_ALIGNMENT(SORT_BY_NAME(.t.*)))", SortKind::ByAlignmentThenName),
+            ("*(SORT_BY_ALIGNMENT(REVERSE(.t.*)))", SortKind::ByAlignmentWithReverse),
             ("*(SORT_NONE(REVERSE(.t.*)))", SortKind::None),
         ] {
             assert_eq!(sort(body), (kind, FileSort::None), "{body}");
         }
         assert_eq!(sort("SORT(*)(.t)"), (SortKind::None, FileSort::ByName));
-        assert_eq!(
-            sort("REVERSE(*)(SORT(.t.*))"),
-            (SortKind::ByName, FileSort::ByNameReverse)
-        );
-        assert_eq!(
-            sort("SORT_BY_NAME(REVERSE(*))(.t)"),
-            (SortKind::None, FileSort::ByNameReverse)
-        );
+        assert_eq!(sort("REVERSE(*)(SORT(.t.*))"), (SortKind::ByName, FileSort::ByNameReverse));
+        assert_eq!(sort("SORT_BY_NAME(REVERSE(*))(.t)"), (SortKind::None, FileSort::ByNameReverse));
         for (src, needle) in [
             ("*(REVERSE(SORT_BY_ALIGNMENT(.t)))", "not a sort ld accepts"),
             ("*(SORT(SORT(SORT(.t))))", "not a sort ld accepts"),
@@ -493,10 +423,7 @@ mod tests {
         };
         // ld's escapes: \n, \r, \t and octal; anything else is itself.
         assert_eq!(
-            bytes(
-                r#"SECTIONS { .v : { ASCIZ "a\tb\101\1234\x\\" ASCIZ bare } }"#,
-                false
-            ),
+            bytes(r#"SECTIONS { .v : { ASCIZ "a\tb\101\1234\x\\" ASCIZ bare } }"#, false),
             b"a\tbAS4x\\\0bare\0"
         );
         assert!(bytes("SECTIONS { .v : { LINKER_VERSION } }", false).is_empty());
@@ -554,14 +481,8 @@ mod tests {
         assert!(alone.place("a.o", b".bar", 0x2).is_some());
 
         for (src, needle) in [
-            (
-                "OVERWRITE_SECTIONS { x = 1; }",
-                "output section descriptions",
-            ),
-            (
-                "OVERWRITE_SECTIONS { .foo : { *(.foo) } } INSERT AFTER .text;",
-                "unknown script command `INSERT`",
-            ),
+            ("OVERWRITE_SECTIONS { x = 1; }", "output section descriptions"),
+            ("OVERWRITE_SECTIONS { .foo : { *(.foo) } } INSERT AFTER .text;", "unknown script command `INSERT`"),
             (
                 "SECTIONS {} INSERT AFTER .text; OVERWRITE_SECTIONS { .foo : { *(.foo) } }",
                 "cannot be combined with INSERT",
@@ -586,9 +507,7 @@ mod tests {
         let sec = s.sections.unwrap();
         assert!(
             sec.place(
-                bald_input_origin::Origin::default()
-                    .with_archive_name_len(17)
-                    .source("/usr/lib/libfoo.a(x.o)"),
+                bald_input_origin::Origin::default().with_archive_name_len(17).source("/usr/lib/libfoo.a(x.o)"),
                 b".text",
                 0x2
             )
@@ -613,14 +532,10 @@ mod tests {
         );
         let sec = s.sections.unwrap();
         assert_eq!(sec.commands().len(), 3);
-        let Command::Output(text) = &sec.commands()[0] else {
-            panic!("not an output section")
-        };
+        let Command::Output(text) = &sec.commands()[0] else { panic!("not an output section") };
         assert_eq!(text.fill.as_ref().unwrap().bytes, [0x90, 0x90, 0x90, 0x90]);
         assert_eq!(text.phdrs, vec!["text".to_string()]);
-        let Command::Output(data) = &sec.commands()[2] else {
-            panic!("the comma swallowed the next description")
-        };
+        let Command::Output(data) = &sec.commands()[2] else { panic!("the comma swallowed the next description") };
         assert_eq!(data.name, ".data");
     }
 
@@ -633,15 +548,11 @@ mod tests {
              }",
         );
         let sec = s.sections.unwrap();
-        let Command::Output(text) = &sec.commands()[0] else {
-            panic!()
-        };
+        let Command::Output(text) = &sec.commands()[0] else { panic!() };
         assert_eq!(text.addr, Some(Expr::Num(0x8000)));
         assert_eq!(text.align, Some(Expr::Num(16)));
         assert_eq!(text.subalign, Some(Expr::Num(4)));
-        let Command::Output(data) = &sec.commands()[1] else {
-            panic!()
-        };
+        let Command::Output(data) = &sec.commands()[1] else { panic!() };
         assert_eq!(data.body.len(), 3);
         assert!(matches!(&data.body[0], SecCommand::Assign(a) if a.is_dot()));
         assert!(matches!(&data.body[2], SecCommand::Assign(a) if a.is_dot()));
@@ -658,19 +569,11 @@ mod tests {
              }",
         );
         let sec = s.sections.unwrap();
-        let syms: Vec<_> = sec
-            .symbols()
-            .into_iter()
-            .map(|(name, p, h)| (std::str::from_utf8(name).unwrap(), p, h))
-            .collect();
+        let syms: Vec<_> =
+            sec.symbols().into_iter().map(|(name, p, h)| (std::str::from_utf8(name).unwrap(), p, h)).collect();
         assert_eq!(
             syms,
-            [
-                ("__heap", true, false),
-                ("__stack", true, true),
-                ("__secret", false, true),
-                ("plain", false, false),
-            ]
+            [("__heap", true, false), ("__stack", true, true), ("__secret", false, true), ("plain", false, false),]
         );
     }
 
@@ -680,15 +583,9 @@ mod tests {
             // Misplaced rather than unsupported, and the message says which.
             ("OVERLAY 0x10 : { .a { *(.a) } }", "SECTIONS"),
             // With an explicit PHDRS table, a section must name a declared segment.
-            (
-                "PHDRS { text PT_LOAD; } SECTIONS { .t : { *(.text) } :nodecl }",
-                "no PHDRS segment `nodecl`",
-            ),
+            ("PHDRS { text PT_LOAD; } SECTIONS { .t : { *(.text) } :nodecl }", "no PHDRS segment `nodecl`"),
             ("MEMORY { ram : ORIGIN = 0 }", "expects LENGTH"),
-            (
-                "MEMORY { ram (rz) : ORIGIN = 0, LENGTH = 1K }",
-                "unknown MEMORY attribute `z`",
-            ),
+            ("MEMORY { ram (rz) : ORIGIN = 0, LENGTH = 1K }", "unknown MEMORY attribute `z`"),
             ("SECTIONS { .t : { *(.text) }", "unterminated"),
             ("frobnicate { }", "unknown script command"),
         ] {
@@ -735,10 +632,7 @@ mod tests {
              }",
         );
         let sec = s.sections.unwrap();
-        let names: Vec<_> = sec
-            .names()
-            .map(|n| String::from_utf8_lossy(n).into_owned())
-            .collect();
+        let names: Vec<_> = sec.names().map(|n| String::from_utf8_lossy(n).into_owned()).collect();
         assert_eq!(names, [".over0", ".over1"]);
         let a = sec.output(b".over0").unwrap();
         let b = sec.output(b".over1").unwrap();
@@ -753,20 +647,8 @@ mod tests {
         assert_eq!(b.region.as_deref(), Some(b"ram".as_slice()));
         // Generated assignments retain member order; provenance resolves any
         // sanitized-name collision in favor of the last generated member.
-        let syms: Vec<_> = sec
-            .symbols()
-            .iter()
-            .map(|s| std::str::from_utf8(s.0).unwrap().to_owned())
-            .collect();
-        assert_eq!(
-            syms,
-            [
-                "__load_start_over0",
-                "__load_stop_over0",
-                "__load_start_over1",
-                "__load_stop_over1"
-            ]
-        );
+        let syms: Vec<_> = sec.symbols().iter().map(|s| std::str::from_utf8(s.0).unwrap().to_owned()).collect();
+        assert_eq!(syms, ["__load_start_over0", "__load_stop_over0", "__load_start_over1", "__load_stop_over1"]);
         assert!(sec.symbols().iter().all(|s| s.1), "they are PROVIDEd");
     }
 
@@ -826,10 +708,7 @@ mod tests {
         assert_eq!(sizes, [4, 1, 2, 8]);
         // The fill width comes from how the value was written.
         assert_eq!(v.fill.as_ref().unwrap().bytes, [0x90]);
-        assert_eq!(
-            sec.output(b".other").unwrap().fill.as_ref().unwrap().bytes,
-            [0xde, 0xad, 0xbe, 0xef]
-        );
+        assert_eq!(sec.output(b".other").unwrap().fill.as_ref().unwrap().bytes, [0xde, 0xad, 0xbe, 0xef]);
     }
 
     #[test]
@@ -876,9 +755,7 @@ mod tests {
         );
         let sec = s.sections.unwrap();
         assert!(sec.marks_relro_end());
-        let Command::Assign(a) = &sec.commands()[0] else {
-            panic!()
-        };
+        let Command::Assign(a) = &sec.commands()[0] else { panic!() };
         assert_eq!(eval(&a.expr, &TestEnv { dot: 0x4020a8 }).unwrap(), 0x403000);
     }
 
@@ -924,9 +801,7 @@ mod tests {
     fn assert_is_checked_where_it_stands() {
         let s = parse("SECTIONS { .text : { *(.text) } ASSERT(. < 0x1000, \"too big\") }");
         let sec = s.sections.unwrap();
-        let Command::Assert(e, msg) = &sec.commands()[1] else {
-            panic!("{:?}", sec.commands())
-        };
+        let Command::Assert(e, msg) = &sec.commands()[1] else { panic!("{:?}", sec.commands()) };
         assert_eq!(msg, "too big");
         assert_eq!(eval(e, &TestEnv { dot: 0x100 }).unwrap(), 1);
     }
@@ -945,20 +820,13 @@ mod tests {
         )
         .unwrap();
         let sec = s.sections.unwrap();
-        for (name, want) in [
-            (&b".rodata"[..], &b".rodata"[..]),
-            (b".text", b".text"),
-            (b".data", b".data"),
-            (b".bss", b".bss"),
-        ] {
+        for (name, want) in
+            [(&b".rodata"[..], &b".rodata"[..]), (b".text", b".text"), (b".data", b".data"), (b".bss", b".bss")]
+        {
             match sec.place("a.o", name, 0x2) {
-                Some(Place::Into { name: got, .. }) => assert_eq!(
-                    got,
-                    want,
-                    "{} went to {}",
-                    String::from_utf8_lossy(name),
-                    String::from_utf8_lossy(got)
-                ),
+                Some(Place::Into { name: got, .. }) => {
+                    assert_eq!(got, want, "{} went to {}", String::from_utf8_lossy(name), String::from_utf8_lossy(got))
+                }
                 other => panic!("{}: {other:?}", String::from_utf8_lossy(name)),
             }
         }

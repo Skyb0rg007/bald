@@ -73,10 +73,7 @@ fn indexed_merge_matches_sequential_insertion_with_duplicates_and_unordered_reco
         for group in &groups {
             slow(&mut expected, group);
         }
-        let mut borrowed = records
-            .iter()
-            .map(|r| Cow::Borrowed(r.as_slice()))
-            .collect();
+        let mut borrowed = records.iter().map(|r| Cow::Borrowed(r.as_slice())).collect();
         merge(&mut borrowed, &groups).unwrap();
         records = borrowed.into_iter().map(Cow::into_owned).collect();
         assert_eq!(records, expected, "case {case}");
@@ -121,10 +118,7 @@ fn indexed_and_small_merges_preserve_first_matches_and_insertion_anchors() {
             for group in &groups {
                 slow(&mut expected, group);
             }
-            let mut borrowed = records
-                .iter()
-                .map(|r| Cow::Borrowed(r.as_slice()))
-                .collect();
+            let mut borrowed = records.iter().map(|r| Cow::Borrowed(r.as_slice())).collect();
             merge(&mut borrowed, &groups).unwrap();
             records = borrowed.into_iter().map(Cow::into_owned).collect();
             assert_eq!(records, expected, "old={old_count} incoming={incoming}");
@@ -164,10 +158,7 @@ fn pending_spans_keep_key_fields_and_union_repeated_updates() {
                     for group in &groups {
                         slow(&mut expected, group);
                     }
-                    let mut borrowed = records
-                        .iter()
-                        .map(|r| Cow::Borrowed(r.as_slice()))
-                        .collect();
+                    let mut borrowed = records.iter().map(|r| Cow::Borrowed(r.as_slice())).collect();
                     merge(&mut borrowed, &groups).unwrap();
                     records = borrowed.into_iter().map(Cow::into_owned).collect();
                     assert_eq!(
@@ -182,13 +173,7 @@ fn pending_spans_keep_key_fields_and_union_repeated_updates() {
 
 #[test]
 fn contained_updates_borrow_records_and_growth_owns_only_the_changed_record() {
-    let group = CoffGroup {
-        name: b".text".to_vec(),
-        section: 1,
-        characteristics: 7,
-        offset: 16,
-        size: 64,
-    };
+    let group = CoffGroup { name: b".text".to_vec(), section: 1, characteristics: 7, offset: 16, size: 64 };
     let mut encoded = Vec::new();
     bald_pdb_linker::group_record(&mut encoded, &group).unwrap();
     let section = section(1);
@@ -200,11 +185,7 @@ fn contained_updates_borrow_records_and_growth_owns_only_the_changed_record() {
             Cow::Borrowed(opaque.as_slice()),
         ];
         merge(&mut records, &vec![group.clone(); incoming]).unwrap();
-        assert!(
-            records
-                .iter()
-                .all(|record| matches!(record, Cow::Borrowed(_)))
-        );
+        assert!(records.iter().all(|record| matches!(record, Cow::Borrowed(_))));
         let mut grown = group.clone();
         grown.offset = 8;
         grown.size = 96;

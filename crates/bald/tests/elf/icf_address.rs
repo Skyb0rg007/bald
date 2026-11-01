@@ -14,7 +14,8 @@ const START: &str = "void exit(int c){ __asm__ volatile(\"syscall\"::\"a\"(60),\
 
 /// Compares the addresses of `int f1(void)` and `int f2(void)`. Exit code:
 /// 1 if they share one.
-const VOID_PAIR_USER: &str = "void exit(int c){ __asm__ volatile(\"syscall\"::\"a\"(60),\"D\"(c)); __builtin_unreachable(); }
+const VOID_PAIR_USER: &str =
+    "void exit(int c){ __asm__ volatile(\"syscall\"::\"a\"(60),\"D\"(c)); __builtin_unreachable(); }
 int f1(void), f2(void);
 int (*volatile p1)(void) = f1, (*volatile p2)(void) = f2;
 void _start(void){ exit(p1 == p2); }
@@ -31,27 +32,14 @@ fn have(tool: &str) -> bool {
 fn clang(t: &TestDir, name: &str, source: &str, flags: &[&str]) -> PathBuf {
     let src = write_file(t, &format!("{name}.c"), source);
     let obj = t.path(&format!("{name}.o"));
-    output_ok(
-        Command::new("clang")
-            .args(["-c", "-O1", "-fno-pic"])
-            .args(flags)
-            .arg("-o")
-            .arg(&obj)
-            .arg(&src),
-        "clang",
-    );
+    output_ok(Command::new("clang").args(["-c", "-O1", "-fno-pic"]).args(flags).arg("-o").arg(&obj).arg(&src), "clang");
     obj
 }
 
 fn link(t: &TestDir, name: &str, args: &[&str], objects: &[&PathBuf]) -> PathBuf {
     let out = t.path(name);
     output_ok(
-        Command::new(env!("CARGO_BIN_EXE_bald"))
-            .arg("--no-fork")
-            .args(args)
-            .arg("-o")
-            .arg(&out)
-            .args(objects),
+        Command::new(env!("CARGO_BIN_EXE_bald")).arg("--no-fork").args(args).arg("-o").arg(&out).args(objects),
         "bald",
     );
     out
@@ -143,12 +131,7 @@ fn all_icf_keeps_data_whose_address_is_compared() {
     );
     let kept = link(&t, "kept", &["--icf=all"], &[&data, &user]);
     assert_eq!(run(&kept).status.code(), Some(0));
-    let folded = link(
-        &t,
-        "folded",
-        &["--icf=all", "--ignore-data-address-equality"],
-        &[&data, &user],
-    );
+    let folded = link(&t, "folded", &["--icf=all", "--ignore-data-address-equality"], &[&data, &user]);
     assert_eq!(run(&folded).status.code(), Some(1));
 }
 
@@ -205,20 +188,8 @@ cie: .long 16, 0; .byte 1; .asciz \"zR\"; .byte 1, 0x78, 16, 1, 0x1b, 0, 0, 0
     }
     for (assembler, flags) in assemblers {
         let obj = t.path(&format!("pad-{assembler}.o"));
-        output_ok(
-            Command::new(assembler)
-                .args(&flags)
-                .arg("-o")
-                .arg(&obj)
-                .arg(&src),
-            assembler,
-        );
-        let exe = link(
-            &t,
-            &format!("out-{assembler}"),
-            &["--icf=all"],
-            &[&obj, &user],
-        );
+        output_ok(Command::new(assembler).args(&flags).arg("-o").arg(&obj).arg(&src), assembler);
+        let exe = link(&t, &format!("out-{assembler}"), &["--icf=all"], &[&obj, &user]);
         assert_eq!(run(&exe).status.code(), Some(1), "{assembler}");
     }
 }
@@ -229,14 +200,7 @@ cie: .long 16, 0; .byte 1; .asciz \"zR\"; .byte 1, 0x78, 16, 1, 0x1b, 0, 0, 0
 fn fold_pair(t: &TestDir, name: &str, asm: &str) -> Option<i32> {
     let src = write_file(t, &format!("{name}.s"), asm);
     let obj = t.path(&format!("{name}.o"));
-    output_ok(
-        Command::new("clang")
-            .arg("-c")
-            .arg("-o")
-            .arg(&obj)
-            .arg(&src),
-        "clang",
-    );
+    output_ok(Command::new("clang").arg("-c").arg("-o").arg(&obj).arg(&src), "clang");
     let user = clang(t, &format!("{name}-user"), VOID_PAIR_USER, &[]);
     let exe = link(t, &format!("{name}.out"), &["--icf=all"], &[&obj, &user]);
     run(&exe).status.code()
@@ -373,29 +337,18 @@ fn safe_icf_ignores_an_addrsig_table_relinked_by_ld_r() {
         &["-ffunction-sections", "-faddrsig"],
     );
     let relinked = t.path("relinked.o");
-    output_ok(
-        Command::new("ld")
-            .arg("-r")
-            .arg("-o")
-            .arg(&relinked)
-            .arg(&both),
-        "ld -r",
-    );
+    output_ok(Command::new("ld").arg("-r").arg("-o").arg(&relinked).arg(&both), "ld -r");
     if !readelf_stdout(&["-SW"], &relinked).contains("llvm_addrsig") {
         eprintln!("skipping: ld -r dropped .llvm_addrsig");
         return;
     }
     let out = t.path("out");
     let output = output_ok(
-        Command::new(env!("CARGO_BIN_EXE_bald"))
-            .args(["--no-fork", "--icf=safe", "-o"])
-            .arg(&out)
-            .arg(&relinked),
+        Command::new(env!("CARGO_BIN_EXE_bald")).args(["--no-fork", "--icf=safe", "-o"]).arg(&out).arg(&relinked),
         "bald",
     );
     assert!(
-        String::from_utf8_lossy(&output.stderr)
-            .contains("--icf=safe conservatively ignores SHT_LLVM_ADDRSIG"),
+        String::from_utf8_lossy(&output.stderr).contains("--icf=safe conservatively ignores SHT_LLVM_ADDRSIG"),
         "{}",
         String::from_utf8_lossy(&output.stderr)
     );
@@ -414,12 +367,7 @@ fn icf_folds_relro_data_and_keeps_one_relative_relocation() {
     // (What rustc emits for a panic location: an unnamed_addr constant,
     // absent from the empty address-significance table.)
     let t = TestDir::new();
-    let pie = [
-        "-fPIE",
-        "-ffunction-sections",
-        "-fdata-sections",
-        "-faddrsig",
-    ];
+    let pie = ["-fPIE", "-ffunction-sections", "-fdata-sections", "-faddrsig"];
     let unit = |n: u32| {
         format!(
             ".section .text.f{n},\"ax\",@progbits\n.globl f{n}\n.type f{n},@function\n\
@@ -442,20 +390,11 @@ fn icf_folds_relro_data_and_keeps_one_relative_relocation() {
          int main(void) { return f1(9) + f2(9) == 2 * (10 + 'a') ? 0 : 1; }\n",
         &pie,
     );
-    let relative = |exe: &PathBuf| {
-        readelf_stdout(&["-r", "-W"], exe)
-            .matches("R_X86_64_RELATIVE")
-            .count()
-    };
+    let relative = |exe: &PathBuf| readelf_stdout(&["-r", "-W"], exe).matches("R_X86_64_RELATIVE").count();
     let link = |name: &str, flags: &[&str]| {
         let exe = t.path(name);
         let output = output_ok(
-            with_bald("clang", &t)
-                .arg("-pie")
-                .args(flags)
-                .arg("-o")
-                .arg(&exe)
-                .args([&main, &a, &b]),
+            with_bald("clang", &t).arg("-pie").args(flags).arg("-o").arg(&exe).args([&main, &a, &b]),
             "clang",
         );
         let mut report = String::from_utf8_lossy(&output.stdout).into_owned();
@@ -470,10 +409,7 @@ fn icf_folds_relro_data_and_keeps_one_relative_relocation() {
         // f2's symbol goes with its section, so the report says it folded.
         for section in ["(.text.f2)", "(.data.rel.ro..LL2)"] {
             assert!(
-                report
-                    .lines()
-                    .any(|line| line.contains("removing identical section")
-                        && line.ends_with(section)),
+                report.lines().any(|line| line.contains("removing identical section") && line.ends_with(section)),
                 "{mode}: {section} not folded:\n{report}"
             );
         }

@@ -24,9 +24,7 @@ fn location(state: &State, rva: u64, len: u64) -> Option<usize> {
     })
 }
 fn read32(image: &Image<'_>, at: usize) -> Result<u32, String> {
-    image
-        .read_u32(at)
-        .ok_or_else(|| "loader metadata is outside the image".into())
+    image.read_u32(at).ok_or_else(|| "loader metadata is outside the image".into())
 }
 fn write(image: &mut Image<'_>, at: usize, bytes: &[u8]) -> Result<(), String> {
     if image.read(at, bytes.len()).as_deref() != Some(bytes) {
@@ -34,19 +32,9 @@ fn write(image: &mut Image<'_>, at: usize, bytes: &[u8]) -> Result<(), String> {
     }
     Ok(())
 }
-fn directory(
-    image: &mut Image<'_>,
-    headers: &Headers,
-    index: usize,
-    rva: u64,
-    len: u32,
-) -> Result<(), String> {
+fn directory(image: &mut Image<'_>, headers: &Headers, index: usize, rva: u64, len: u32) -> Result<(), String> {
     let rva = u32::try_from(rva).map_err(|_| "loader directory RVA exceeds u32")?;
-    write(
-        image,
-        headers.directory_at(index),
-        &[rva.to_le_bytes(), len.to_le_bytes()].concat(),
-    )
+    write(image, headers.directory_at(index), &[rva.to_le_bytes(), len.to_le_bytes()].concat())
 }
 /// As the full writer checks load-config Size, refuse to read a following
 /// contribution through a newly edited metadata object's declared extent.
@@ -80,16 +68,10 @@ pub fn rewrite(
     image: &mut Image<'_>,
 ) -> Result<(), bald_relink_reason::Decline> {
     let pe32 = state.machine == bald_coff_types::IMAGE_FILE_MACHINE_I386;
-    let tls_name = if pe32 {
-        b"__tls_used".as_slice()
-    } else {
-        b"_tls_used"
-    };
+    let tls_name = if pe32 { b"__tls_used".as_slice() } else { b"_tls_used" };
     let tls = definition(state, &[tls_name]);
     if tls.is_some() || !state.tls_alignments.is_empty() {
-        state
-            .tls_alignments
-            .retain(|&(object, _)| !state.in_patch.contains(&(object as usize)));
+        state.tls_alignments.retain(|&(object, _)| !state.in_patch.contains(&(object as usize)));
         for ((oi, object), layout) in objects.iter().zip(layouts) {
             let alignment = layout
                 .placed
@@ -98,11 +80,7 @@ pub fn rewrite(
                     let name = object.section_name_at(p.section);
                     name == b".tls" || name.starts_with(b".tls$")
                 })
-                .map(|p| {
-                    bald_coff_types::align_of_characteristics(
-                        object.sections[p.section].characteristics,
-                    )
-                })
+                .map(|p| bald_coff_types::align_of_characteristics(object.sections[p.section].characteristics))
                 .max()
                 .unwrap_or(0)
                 .min(8192);
@@ -116,25 +94,10 @@ pub fn rewrite(
         let len = if pe32 { 24 } else { 40 };
         contribution_bound(state, objects, layouts, rva, len)?;
         let at = location(state, rva, len).ok_or("the TLS directory is outside the image")?;
-        image
-            .read(at, len as usize)
-            .ok_or("the TLS directory is truncated")?;
-        if state
-            .outputs
-            .iter()
-            .any(|out| out.name == b".tls" && out.rva != 0)
-        {
-            let alignment = state
-                .tls_alignments
-                .iter()
-                .map(|&(_, a)| a)
-                .max()
-                .unwrap_or(0);
-            let bits = if alignment == 0 {
-                0
-            } else {
-                (alignment.trailing_zeros() + 1) << 20
-            };
+        image.read(at, len as usize).ok_or("the TLS directory is truncated")?;
+        if state.outputs.iter().any(|out| out.name == b".tls" && out.rva != 0) {
+            let alignment = state.tls_alignments.iter().map(|&(_, a)| a).max().unwrap_or(0);
+            let bits = if alignment == 0 { 0 } else { (alignment.trailing_zeros() + 1) << 20 };
             let field = at + if pe32 { 20 } else { 36 };
             let flags = (read32(image, field)? & !bald_coff_types::IMAGE_SCN_ALIGN_MASK) | bits;
             write(image, field, &flags.to_le_bytes())?;
@@ -148,8 +111,7 @@ pub fn rewrite(
         let at = location(state, rva, 4).ok_or("the load configuration is outside the image")?;
         let size = read32(image, at)?;
         contribution_bound(state, objects, layouts, rva, u64::from(size))?;
-        location(state, rva, u64::from(size))
-            .ok_or("the load configuration extends past the image")?;
+        location(state, rva, u64::from(size)).ok_or("the load configuration extends past the image")?;
         size
     } else {
         0
@@ -158,8 +120,8 @@ pub fn rewrite(
         let field = if pe32 { 0x36 } else { 0x4e };
         let required = field as u32 + 2;
         if let Some(rva) = config.filter(|_| size >= required) {
-            let at = location(state, rva, u64::from(required))
-                .ok_or("the dependent-load field is outside the image")?;
+            let at =
+                location(state, rva, u64::from(required)).ok_or("the dependent-load field is outside the image")?;
             write(image, at + field, &flags.to_le_bytes())?;
         }
     }

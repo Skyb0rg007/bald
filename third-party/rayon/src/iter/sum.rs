@@ -24,9 +24,7 @@ unsafe impl<S: Send> Send for SumConsumer<S> {}
 
 impl<S: Send> SumConsumer<S> {
     fn new() -> SumConsumer<S> {
-        SumConsumer {
-            _marker: PhantomData,
-        }
+        SumConsumer { _marker: PhantomData }
     }
 }
 
@@ -43,9 +41,7 @@ where
     }
 
     fn into_folder(self) -> Self::Folder {
-        SumFolder {
-            sum: iter::empty::<T>().sum(),
-        }
+        SumFolder { sum: iter::empty::<T>().sum() }
     }
 
     fn full(&self) -> bool {
@@ -86,18 +82,14 @@ where
     type Result = S;
 
     fn consume(self, item: T) -> Self {
-        SumFolder {
-            sum: add(self.sum, iter::once(item).sum()),
-        }
+        SumFolder { sum: add(self.sum, iter::once(item).sum()) }
     }
 
     fn consume_iter<I>(self, iter: I) -> Self
     where
         I: IntoIterator<Item = T>,
     {
-        SumFolder {
-            sum: add(self.sum, iter.into_iter().sum()),
-        }
+        SumFolder { sum: add(self.sum, iter.into_iter().sum()) }
     }
 
     fn complete(self) -> S {

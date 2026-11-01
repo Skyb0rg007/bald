@@ -51,9 +51,7 @@ fn main() {
     let mut input = InputTypes::default();
     input.read(&bytes).unwrap();
     let output = input.shifted_section(base).unwrap();
-    let fingerprint = output
-        .iter()
-        .fold(0u64, |h, &b| h.wrapping_mul(31).wrapping_add(b.into()));
+    let fingerprint = output.iter().fold(0u64, |h, &b| h.wrapping_mul(31).wrapping_add(b.into()));
     let start = Instant::now();
     for _ in 0..iterations {
         if parse {

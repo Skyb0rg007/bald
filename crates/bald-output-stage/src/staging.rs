@@ -14,9 +14,7 @@ use std::sync::{Arc, Mutex, MutexGuard};
 static CLAIMED: Mutex<Vec<PathBuf>> = Mutex::new(Vec::new());
 
 fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
-    mutex
-        .lock()
-        .unwrap_or_else(|poisoned| poisoned.into_inner())
+    mutex.lock().unwrap_or_else(|poisoned| poisoned.into_inner())
 }
 
 /// The outputs one link writes: the working file each is written at until
@@ -112,10 +110,7 @@ impl Staging {
     /// (debug indexes, binary conversion, permissions, recorded identities)
     /// go through this.
     pub fn resolve<'p>(&self, path: &'p Path) -> Cow<'p, Path> {
-        match lock(&self.0.staged)
-            .iter()
-            .find(|(final_path, _)| final_path == path)
-        {
+        match lock(&self.0.staged).iter().find(|(final_path, _)| final_path == path) {
             Some((_, working)) => Cow::Owned(working.clone()),
             None => Cow::Borrowed(path),
         }
@@ -160,9 +155,7 @@ impl Staging {
             // overlay descriptor. Its lease can succeed while the backing
             // inode is still mapped, so it cannot prove in-place reuse safe.
             let mut filesystem = std::mem::MaybeUninit::<libc::statfs>::uninit();
-            if libc::fstatfs(fd, filesystem.as_mut_ptr()) != 0
-                || filesystem.assume_init().f_type as u64 == 0x794c7630
-            {
+            if libc::fstatfs(fd, filesystem.as_mut_ptr()) != 0 || filesystem.assume_init().f_type as u64 == 0x794c7630 {
                 return false;
             }
             libc::fcntl(fd, libc::F_SETLEASE, libc::F_WRLCK) == 0

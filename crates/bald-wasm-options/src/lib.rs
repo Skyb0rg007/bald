@@ -141,11 +141,7 @@ impl Options {
             && !self.shared
             && !ctors_used
             && self.entry.as_deref() != Some("__wasm_call_ctors")
-            && !self
-                .exports
-                .iter()
-                .chain(&self.export_if_defined)
-                .any(|name| name == "__wasm_call_ctors")
+            && !self.exports.iter().chain(&self.export_if_defined).any(|name| name == "__wasm_call_ctors")
     }
     /// As in wasm-ld, shared memory and cooperative threading give each
     /// thread its own TLS block, which `__wasm_init_tls` initializes.
@@ -155,20 +151,12 @@ impl Options {
     /// The linker's stack pointer: with cooperative threading, the
     /// immutable value each thread's stack pointer starts from.
     pub fn stack_pointer_name(&self) -> &'static str {
-        if self.cooperative_threading {
-            "__init_stack_pointer"
-        } else {
-            "__stack_pointer"
-        }
+        if self.cooperative_threading { "__init_stack_pointer" } else { "__stack_pointer" }
     }
     /// The linker's TLS base global: with cooperative threading, the main
     /// thread's TLS block, which code reaches through `__wasm_get_tls_base`.
     pub fn tls_base_name(&self) -> &'static str {
-        if self.cooperative_threading {
-            "__init_tls_base"
-        } else {
-            "__tls_base"
-        }
+        if self.cooperative_threading { "__init_tls_base" } else { "__tls_base" }
     }
     /// Whether `__wasm_apply_global_relocs` sets `__tls_base`. PIC TLS
     /// without shared memory is in the module's own data, at

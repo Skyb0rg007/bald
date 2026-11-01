@@ -87,31 +87,25 @@ impl<'a> Archive<'a> {
             })?;
             let name_bytes = header.name_field().trim_ascii_end();
             let name = std::str::from_utf8(name_bytes).unwrap_or("<native-name>");
-            let size_text = std::str::from_utf8(header.size_field())
-                .context("archive member size is not ASCII")?
-                .trim();
-            let size: usize = size_text.parse().with_context(|| {
-                format!("invalid archive member size `{size_text}` at {off:#x}")
-            })?;
+            let size_text =
+                std::str::from_utf8(header.size_field()).context("archive member size is not ASCII")?.trim();
+            let size: usize =
+                size_text.parse().with_context(|| format!("invalid archive member size `{size_text}` at {off:#x}"))?;
             let body_off = header.body_start();
             let external = thin && !matches!(name, "/" | "//" | "/SYM64/" | "");
             let stored_size = if external { 0 } else { size };
             let body = bald_ar::member_body(data, body_off, stored_size)
                 .with_context(|| format!("archive member at {off:#x} extends past end of file"))?;
             let (name, name_bytes, body) = if name.starts_with("#1/") && !thin {
-                let member = header
-                    .regular_member(data, &mut long_names)
-                    .context("invalid BSD archive inline member name")?;
+                let member =
+                    header.regular_member(data, &mut long_names).context("invalid BSD archive inline member name")?;
                 let bytes = member.name.unwrap_or_default();
                 let name = std::str::from_utf8(bytes).unwrap_or("<native-name>");
                 (name, bytes, member.data)
             } else {
                 (name, name_bytes, body)
             };
-            let member = if matches!(
-                name,
-                "__.SYMDEF" | "__.SYMDEF SORTED" | "__.SYMDEF_64" | "__.SYMDEF_64 SORTED"
-            ) {
+            let member = if matches!(name, "__.SYMDEF" | "__.SYMDEF SORTED" | "__.SYMDEF_64" | "__.SYMDEF_64 SORTED") {
                 if !linker_member_seen {
                     parse_bsd_linker_member(body, &mut index, name.contains("_64"))?;
                 }
@@ -134,16 +128,10 @@ impl<'a> Archive<'a> {
                 Member::Meta
             } else if external {
                 let path = if let Some(offset) = name.strip_prefix('/') {
-                    let offset: usize = offset
-                        .trim_end_matches('/')
-                        .trim()
-                        .parse()
-                        .context("invalid thin archive name offset")?;
-                    let entry = long_names
-                        .get(offset..)
-                        .context("thin archive name offset is out of bounds")?;
-                    let end = bald_ar::long_name_end(entry, 0)
-                        .context("unterminated thin archive member name")?;
+                    let offset: usize =
+                        offset.trim_end_matches('/').trim().parse().context("invalid thin archive name offset")?;
+                    let entry = long_names.get(offset..).context("thin archive name offset is out of bounds")?;
+                    let end = bald_ar::long_name_end(entry, 0).context("unterminated thin archive member name")?;
                     &entry[..end]
                 } else {
                     let field = header.name_field().trim_ascii_end();
@@ -154,9 +142,8 @@ impl<'a> Archive<'a> {
                 }
                 Member::Thin(thin_path(path)?)
             } else if !is_bigobj(body)
-                && FixedRecord::<4>::at(body, 0).is_some_and(|prefix| {
-                    prefix.u16_le::<0>() == 0 && prefix.u16_le::<2>() == 0xffff
-                })
+                && FixedRecord::<4>::at(body, 0)
+                    .is_some_and(|prefix| prefix.u16_le::<0>() == 0 && prefix.u16_le::<2>() == 0xffff)
             {
                 if matches!(
                     FixedRecord::<8>::at(body, 0).map(|header| header.u16_le::<6>()),
@@ -184,30 +171,20 @@ impl<'a> Archive<'a> {
                 Member::Meta => "".into(),
                 Member::Thin(path) => path_identity(path),
                 Member::Coff(_) | Member::Import(_) => stable_name(
-                    member_name(name_bytes, long_names)
-                        .context("invalid or unterminated archive member name")?,
+                    member_name(name_bytes, long_names).context("invalid or unterminated archive member name")?,
                 ),
             });
             members.push((off as u64, member));
-            off = bald_ar::next_member(body_off, stored_size)
-                .context("archive member alignment overflow")?;
+            off = bald_ar::next_member(body_off, stored_size).context("archive member alignment overflow")?;
             // The final odd-sized member may end at EOF without a pad.
             if body_off + stored_size == data.len() {
                 break;
             }
         }
-        let mut member_offsets =
-            rustc_hash::FxHashSet::with_capacity_and_hasher(members.len(), Default::default());
-        member_offsets.extend(
-            members
-                .iter()
-                .filter(|(_, member)| !matches!(member, Member::Meta))
-                .map(|(offset, _)| *offset),
-        );
-        if let Some((_, offset)) = index
-            .iter()
-            .find(|(_, offset)| !member_offsets.contains(offset))
-        {
+        let mut member_offsets = rustc_hash::FxHashSet::with_capacity_and_hasher(members.len(), Default::default());
+        member_offsets
+            .extend(members.iter().filter(|(_, member)| !matches!(member, Member::Meta)).map(|(offset, _)| *offset));
+        if let Some((_, offset)) = index.iter().find(|(_, offset)| !member_offsets.contains(offset)) {
             bail!("archive symbol index names missing member at {offset:#x}");
         }
         let mut seen = rustc_hash::FxHashMap::default();
@@ -220,12 +197,7 @@ impl<'a> Archive<'a> {
         for at in shared {
             names[at] = "".into();
         }
-        Ok(Archive {
-            members,
-            names,
-            index,
-            sorted_index,
-        })
+        Ok(Archive { members, names, index, sorted_index })
     }
 }
 
@@ -239,9 +211,7 @@ pub fn thin_path(bytes: &[u8]) -> Result<&std::path::Path> {
     }
     #[cfg(not(unix))]
     {
-        Ok(std::path::Path::new(
-            std::str::from_utf8(bytes).context("thin archive path is not UTF-8 on this host")?,
-        ))
+        Ok(std::path::Path::new(std::str::from_utf8(bytes).context("thin archive path is not UTF-8 on this host")?))
     }
 }
 
@@ -256,9 +226,7 @@ pub fn path_identity(path: &std::path::Path) -> std::borrow::Cow<'_, str> {
 fn stable_name(name: &[u8]) -> std::borrow::Cow<'_, str> {
     match bald_input_file_name::encode(name) {
         std::borrow::Cow::Borrowed(text) => bald_input_name::stable_input_name(text),
-        std::borrow::Cow::Owned(text) => bald_input_name::stable_input_name(&text)
-            .into_owned()
-            .into(),
+        std::borrow::Cow::Owned(text) => bald_input_name::stable_input_name(&text).into_owned().into(),
     }
 }
 
@@ -267,21 +235,13 @@ fn member_name<'a>(field: &'a [u8], long_names: &'a [u8]) -> Option<&'a [u8]> {
     let Some(offset) = field.strip_prefix(b"/") else {
         return Some(field.strip_suffix(b"/").unwrap_or(field));
     };
-    let offset = std::str::from_utf8(offset)
-        .ok()?
-        .trim()
-        .parse::<usize>()
-        .ok()?;
+    let offset = std::str::from_utf8(offset).ok()?.trim().parse::<usize>().ok()?;
     let entry = long_names.get(offset..)?;
     let end = bald_ar::long_name_end(entry, 0)?;
     Some(&entry[..end])
 }
 
-fn parse_first_linker_member<'a>(
-    body: &'a [u8],
-    index: &mut Vec<(&'a [u8], u64)>,
-    wide: bool,
-) -> Result<()> {
+fn parse_first_linker_member<'a>(body: &'a [u8], index: &mut Vec<(&'a [u8], u64)>, wide: bool) -> Result<()> {
     let word = |at| {
         if wide {
             bald_binary_read::read_u64_be(body, at)
@@ -292,17 +252,14 @@ fn parse_first_linker_member<'a>(
     let width = if wide { 8 } else { 4 };
     let count = usize::try_from(word(0).context("archive linker member is too small")?)
         .map_err(|e| int_context(e, "archive symbol count exceeds memory"))?;
-    let names_start = bald_binary_read::array_end(body, width, count, width)
-        .context("archive symbol index is truncated")?;
+    let names_start =
+        bald_binary_read::array_end(body, width, count, width).context("archive symbol index is truncated")?;
     let mut name_cur = names_start;
     index.reserve(count);
     for i in 0..count {
         let offset = word(width + i * width).unwrap();
-        let rest = body
-            .get(name_cur..)
-            .context("archive symbol index has fewer names than offsets")?;
-        let length =
-            memchr::memchr(0, rest).context("archive symbol-index name is not NUL-terminated")?;
+        let rest = body.get(name_cur..).context("archive symbol index has fewer names than offsets")?;
+        let length = memchr::memchr(0, rest).context("archive symbol-index name is not NUL-terminated")?;
         if length == 0 {
             bail!("archive symbol index has an empty symbol name");
         }
@@ -314,11 +271,7 @@ fn parse_first_linker_member<'a>(
 
 /// BSD ranlib tables use byte lengths and (string offset, member offset)
 /// pairs, unlike Microsoft's big-endian count followed by member offsets.
-fn parse_bsd_linker_member<'a>(
-    body: &'a [u8],
-    index: &mut Vec<(&'a [u8], u64)>,
-    wide: bool,
-) -> Result<()> {
+fn parse_bsd_linker_member<'a>(body: &'a [u8], index: &mut Vec<(&'a [u8], u64)>, wide: bool) -> Result<()> {
     let width = if wide { 8 } else { 4 };
     let word = |at, big| -> Option<u64> {
         match (wide, big) {
@@ -348,9 +301,7 @@ fn parse_bsd_linker_member<'a>(
         let at = width + i * 2 * width;
         let string = usize::try_from(word(at, big).unwrap())
             .map_err(|e| int_context(e, "BSD archive string offset exceeds usize"))?;
-        let name = strings
-            .get(string..)
-            .context("BSD archive symbol name is out of bounds")?;
+        let name = strings.get(string..).context("BSD archive symbol name is out of bounds")?;
         let end = memchr::memchr(0, name).context("unterminated BSD archive symbol name")?;
         if end == 0 {
             bail!("empty BSD archive symbol name");
@@ -364,10 +315,7 @@ fn parse_bsd_linker_member<'a>(
 pub fn is_bigobj(body: &[u8]) -> bool {
     body.starts_with(&[0, 0, 0xff, 0xff])
         && body.get(12..28)
-            == Some(&[
-                0xc7, 0xa1, 0xba, 0xd1, 0xee, 0xba, 0xa9, 0x4b, 0xaf, 0x20, 0xfa, 0xf6, 0x6a, 0xa4,
-                0xdc, 0xb8,
-            ])
+            == Some(&[0xc7, 0xa1, 0xba, 0xd1, 0xee, 0xba, 0xa9, 0x4b, 0xaf, 0x20, 0xfa, 0xf6, 0x6a, 0xa4, 0xdc, 0xb8])
 }
 
 #[doc(hidden)]
@@ -402,69 +350,43 @@ fn parse_short_import_ref(body: &[u8]) -> Result<ShortImportRef<'_>> {
         bail!("invalid short-import signature");
     }
     let machine = header.u16_le::<6>();
-    if !matches!(
-        machine,
-        IMAGE_FILE_MACHINE_AMD64 | IMAGE_FILE_MACHINE_ARM64 | IMAGE_FILE_MACHINE_I386
-    ) {
-        return Err(bald_error::unsupported(format!(
-            "unsupported short-import machine {machine:#06x}"
-        )));
+    if !matches!(machine, IMAGE_FILE_MACHINE_AMD64 | IMAGE_FILE_MACHINE_ARM64 | IMAGE_FILE_MACHINE_I386) {
+        return Err(bald_error::unsupported(format!("unsupported short-import machine {machine:#06x}")));
     }
     let size_of_data = header.u32_le::<12>() as usize;
     let version = header.u16_le::<4>();
     if version != 0 {
-        return Err(bald_error::unsupported(format!(
-            "unsupported short-import version {version}"
-        )));
+        return Err(bald_error::unsupported(format!("unsupported short-import version {version}")));
     }
     let ordinal_or_hint = header.u16_le::<16>();
     let type_field = header.u16_le::<18>();
-    let rest = bald_binary_read::slice(body, 20, size_of_data)
-        .context("short import member has truncated name data")?;
+    let rest =
+        bald_binary_read::slice(body, 20, size_of_data).context("short import member has truncated name data")?;
     if rest.last() != Some(&0) {
         bail!("short import member name data is not NUL-terminated");
     }
     let import_type = type_field & 0x3;
     let name_type = (type_field >> 2) & 0x7;
-    if type_field & !0x1f != 0
-        || import_type > IMPORT_TYPE_CONST
-        || name_type > IMPORT_NAME_EXPORTAS
-    {
-        return Err(bald_error::unsupported(format!(
-            "unsupported short-import type field {type_field:#06x}"
-        )));
+    if type_field & !0x1f != 0 || import_type > IMPORT_TYPE_CONST || name_type > IMPORT_NAME_EXPORTAS {
+        return Err(bald_error::unsupported(format!("unsupported short-import type field {type_field:#06x}")));
     }
     let mut it = rest.split(|&c| c == 0);
     let name_bytes = it.next().unwrap_or(&[]);
-    let dll_bytes = it
-        .next()
-        .context("short import member has no NUL-terminated DLL name")?;
+    let dll_bytes = it.next().context("short import member has no NUL-terminated DLL name")?;
     if name_bytes.is_empty() || dll_bytes.is_empty() {
         bail!("short import member has an empty symbol or DLL name");
     }
     let name = name_bytes.as_bstr();
     let dll = dll_bytes.as_bstr();
-    let stripped = if name
-        .first()
-        .is_some_and(|b| matches!(b, b'?' | b'@' | b'_'))
-    {
-        name[1..].as_bstr()
-    } else {
-        name
-    };
+    let stripped =
+        if name.first().is_some_and(|b| matches!(b, b'?' | b'@' | b'_')) { name[1..].as_bstr() } else { name };
     let import_name = match name_type {
         IMPORT_NAME_ORDINAL => b"".as_bstr(),
         IMPORT_NAME_NAME => name,
         IMPORT_NAME_NOPREFIX => stripped,
-        IMPORT_NAME_UNDECORATE => stripped
-            .split(|&b| b == b'@')
-            .next()
-            .unwrap_or_default()
-            .as_bstr(),
+        IMPORT_NAME_UNDECORATE => stripped.split(|&b| b == b'@').next().unwrap_or_default().as_bstr(),
         IMPORT_NAME_EXPORTAS => {
-            let export = it
-                .next()
-                .context("short IMPORT_NAME_EXPORTAS member has no export-name string")?;
+            let export = it.next().context("short IMPORT_NAME_EXPORTAS member has no export-name string")?;
             export.as_bstr()
         }
         _ => unreachable!(),
@@ -472,13 +394,5 @@ fn parse_short_import_ref(body: &[u8]) -> Result<ShortImportRef<'_>> {
     if name_type != IMPORT_NAME_ORDINAL && import_name.is_empty() {
         bail!("short import member has an empty derived import name");
     }
-    Ok(ShortImportRef {
-        machine,
-        dll,
-        name,
-        import_name,
-        import_type,
-        name_type,
-        ordinal_or_hint,
-    })
+    Ok(ShortImportRef { machine, dll, name, import_name, import_type, name_type, ordinal_or_hint })
 }

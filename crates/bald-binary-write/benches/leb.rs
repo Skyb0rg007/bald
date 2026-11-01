@@ -22,11 +22,7 @@ fn main() {
                 if width != 1 {
                     magnitude |= 1 << (7 * (width - 1) - 1);
                 }
-                if random >> 63 == 0 {
-                    magnitude
-                } else {
-                    !magnitude
-                }
+                if random >> 63 == 0 { magnitude } else { !magnitude }
             } else if width == 10 {
                 random | (1 << 63)
             } else {
@@ -50,9 +46,7 @@ fn main() {
     let mut out = Vec::with_capacity(values.len() * 10);
     append(&mut out);
     let bytes = out.len();
-    let fingerprint = out.iter().fold(0u64, |h, &b| {
-        h.wrapping_mul(0x100000001b3).wrapping_add(u64::from(b))
-    });
+    let fingerprint = out.iter().fold(0u64, |h, &b| h.wrapping_mul(0x100000001b3).wrapping_add(u64::from(b)));
     let start = Instant::now();
     for _ in 0..iterations {
         if growing {

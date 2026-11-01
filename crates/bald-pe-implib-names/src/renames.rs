@@ -19,22 +19,13 @@ const IMAGE_WEAK_EXTERN_SEARCH_ALIAS: u8 = 3;
 /// or `_`, UNDECORATE that and everything from the next `@`.
 pub fn applied(name_type: u16, symbol: &[u8]) -> &BStr {
     let trimmed = || {
-        if symbol
-            .first()
-            .is_some_and(|b| matches!(b, b'?' | b'@' | b'_'))
-        {
-            &symbol[1..]
-        } else {
-            symbol
-        }
+        if symbol.first().is_some_and(|b| matches!(b, b'?' | b'@' | b'_')) { &symbol[1..] } else { symbol }
     };
     match name_type {
         IMPORT_NAME_NOPREFIX => trimmed().as_bstr(),
         IMPORT_NAME_UNDECORATE => {
             let name = trimmed();
-            name.find_byte(b'@')
-                .map_or(name, |at| &name[..at])
-                .as_bstr()
+            name.find_byte(b'@').map_or(name, |at| &name[..at]).as_bstr()
         }
         _ => symbol.as_bstr(),
     }
@@ -83,13 +74,7 @@ pub fn weak_alias(machine: u16, target: &[u8], alias: &[u8]) -> Vec<u8> {
     symbol(&mut out, *b"@feat.00", 0xffff, IMAGE_SYM_CLASS_STATIC, 0);
     symbol(&mut out, in_strings(4), 0, IMAGE_SYM_CLASS_EXTERNAL, 0);
     let alias_offset = 4 + target.len() + 1;
-    symbol(
-        &mut out,
-        in_strings(alias_offset),
-        0,
-        IMAGE_SYM_CLASS_WEAK_EXTERNAL,
-        1,
-    );
+    symbol(&mut out, in_strings(alias_offset), 0, IMAGE_SYM_CLASS_WEAK_EXTERNAL, 1);
     // The auxiliary record: the target's index (2), searched as an alias.
     let mut aux = [0u8; 18];
     aux[0] = 2;
@@ -115,14 +100,8 @@ mod tests {
         assert_eq!(applied(IMPORT_NAME_UNDECORATE, b"@foo@8"), "foo");
         assert_eq!(applied(IMPORT_NAME_UNDECORATE, b"?foo@@YAXXZ"), "foo");
         assert_eq!(applied(IMPORT_NAME_EXPORTAS, b"_foo"), "_foo");
-        assert_eq!(
-            expressed(b"_foo", true, b"foo"),
-            Some(IMPORT_NAME_UNDECORATE)
-        );
-        assert_eq!(
-            expressed(b"_foo@4", true, b"foo@4"),
-            Some(IMPORT_NAME_NOPREFIX)
-        );
+        assert_eq!(expressed(b"_foo", true, b"foo"), Some(IMPORT_NAME_UNDECORATE));
+        assert_eq!(expressed(b"_foo@4", true, b"foo@4"), Some(IMPORT_NAME_NOPREFIX));
         assert_eq!(expressed(b"_foo", true, b"_foo"), Some(IMPORT_NAME_NAME));
         assert_eq!(expressed(b"foo", false, b"foo"), Some(IMPORT_NAME_NAME));
         assert_eq!(expressed(b"_foo", false, b"foo"), None);

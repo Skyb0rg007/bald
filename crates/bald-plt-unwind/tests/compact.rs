@@ -9,9 +9,7 @@ use bald_layout_types::PltSections;
 use bald_output_section_bits::{BackendMetadata, HostedInputs, ScriptInputPolicy};
 use bald_plt_unwind_types::Hints;
 
-const CIE: [u8; 24] = [
-    20, 0, 0, 0, 0, 0, 0, 0, 1, b'z', b'R', 0, 1, 0x78, 16, 1, 0x1b, 0x0c, 7, 8, 0x90, 1, 0, 0,
-];
+const CIE: [u8; 24] = [20, 0, 0, 0, 0, 0, 0, 0, 1, b'z', b'R', 0, 1, 0x78, 16, 1, 0x1b, 0x0c, 7, 8, 0x90, 1, 0, 0];
 
 fn object(cie: &[u8]) -> Vec<u8> {
     let names = b"\0.eh_frame\0.shstrtab\0";
@@ -25,10 +23,8 @@ fn object(cie: &[u8]) -> Vec<u8> {
     bytes[58..60].copy_from_slice(&64u16.to_le_bytes());
     bytes[60..62].copy_from_slice(&3u16.to_le_bytes());
     bytes[62..64].copy_from_slice(&2u16.to_le_bytes());
-    for (index, name, kind, offset, size) in [
-        (1, 1u32, 1u32, 256, cie.len()),
-        (2, 11, 3, 256 + cie.len(), names.len()),
-    ] {
+    for (index, name, kind, offset, size) in [(1, 1u32, 1u32, 256, cie.len()), (2, 11, 3, 256 + cie.len(), names.len())]
+    {
         let at = 64 + index * 64;
         bytes[at..at + 4].copy_from_slice(&name.to_le_bytes());
         bytes[at + 4..at + 8].copy_from_slice(&kind.to_le_bytes());
@@ -97,24 +93,12 @@ fn compact_near_reuses_the_actual_standard_cie_and_baseline_program() {
     let file = parse_object(&storage, "near.o", &bytes).unwrap();
     let sections = [section(b".plt", 0x1000, 32)];
     let mut eh = frames();
-    bald_plt_unwind::attach(
-        &mut eh,
-        plt(),
-        &sections,
-        (Arch::X86_64, &[file], Hints::NONE),
-    )
-    .unwrap();
+    bald_plt_unwind::attach(&mut eh, plt(), &sections, (Arch::X86_64, &[file], Hints::NONE)).unwrap();
     let plan = eh.generated.as_ref().unwrap();
-    assert_eq!(
-        (eh.size, plan.offset, plan.fde_offset(), plan.len),
-        (88, 48, 48, 36)
-    );
+    assert_eq!((eh.size, plan.offset, plan.fde_offset(), plan.len), (88, 48, 48, 36));
     assert_eq!(
         &plan.bytes[17..36],
-        &[
-            0x0e, 16, 0x46, 0x0e, 24, 0x4a, 0x0f, 11, 0x77, 8, 0x80, 0, 0x3f, 0x1a, 0x3b, 0x2a,
-            0x33, 0x24, 0x22
-        ]
+        &[0x0e, 16, 0x46, 0x0e, 24, 0x4a, 0x0f, 11, 0x77, 8, 0x80, 0, 0x3f, 0x1a, 0x3b, 0x2a, 0x33, 0x24, 0x22]
     );
     assert_eq!(plan.hints(0x2000, 0x1000), Hints::NONE);
     let output = section(b".eh_frame", 0x2000, eh.size);
@@ -123,10 +107,7 @@ fn compact_near_reuses_the_actual_standard_cie_and_baseline_program() {
     bald_plt_unwind::write(&mut image, &eh, &output, &sections, &mut rows).unwrap();
     assert_eq!(rows, [(0x1000, 0x2030)]);
     assert_eq!(u32::from_le_bytes(image[52..56].try_into().unwrap()), 52);
-    assert_eq!(
-        i32::from_le_bytes(image[56..60].try_into().unwrap()) as i64,
-        -0x1038
-    );
+    assert_eq!(i32::from_le_bytes(image[56..60].try_into().unwrap()) as i64, -0x1038);
 }
 
 #[test]
@@ -137,18 +118,11 @@ fn far_or_large_ranges_promote_once_without_reusing_a_narrow_cie() {
     for (pc, span, eh_addr) in [(0x1000, 32, 0x9000_0000), (0x1000, 0x8000_0000, 0x2000)] {
         let sections = [section(b".plt", pc, span)];
         let mut eh = frames();
-        bald_plt_unwind::attach(
-            &mut eh,
-            plt(),
-            &sections,
-            (Arch::X86_64, &[file], Hints::NONE),
-        )
-        .unwrap();
+        bald_plt_unwind::attach(&mut eh, plt(), &sections, (Arch::X86_64, &[file], Hints::NONE)).unwrap();
         let hints = eh.generated.as_ref().unwrap().hints(eh_addr, pc);
         assert!(hints.wide);
         let mut wide = frames();
-        bald_plt_unwind::attach(&mut wide, plt(), &sections, (Arch::X86_64, &[file], hints))
-            .unwrap();
+        bald_plt_unwind::attach(&mut wide, plt(), &sections, (Arch::X86_64, &[file], hints)).unwrap();
         let plan = wide.generated.as_ref().unwrap();
         assert!(plan.wide);
         assert_eq!(plan.fde, 24);
@@ -159,14 +133,8 @@ fn far_or_large_ranges_promote_once_without_reusing_a_narrow_cie() {
         let mut rows = Vec::new();
         bald_plt_unwind::write(&mut image, &wide, &output, &sections, &mut rows).unwrap();
         let at = (plan.offset as usize) + plan.pc_offset();
-        assert_eq!(
-            u64::from_le_bytes(image[at..at + 8].try_into().unwrap()),
-            pc.wrapping_sub(eh_addr + at as u64)
-        );
-        assert_eq!(
-            u64::from_le_bytes(image[at + 8..at + 16].try_into().unwrap()),
-            span
-        );
+        assert_eq!(u64::from_le_bytes(image[at..at + 8].try_into().unwrap()), pc.wrapping_sub(eh_addr + at as u64));
+        assert_eq!(u64::from_le_bytes(image[at + 8..at + 16].try_into().unwrap()), span);
     }
 }
 
@@ -177,24 +145,12 @@ fn biased_plt_keeps_the_correct_expression_even_if_later_layout_aligns_it() {
     let file = parse_object(&storage, "bias.o", &bytes).unwrap();
     let sections = [section(b".plt", 0x1001, 32)];
     let mut eh = frames();
-    bald_plt_unwind::attach(
-        &mut eh,
-        plt(),
-        &sections,
-        (Arch::X86_64, &[file], Hints::NONE),
-    )
-    .unwrap();
+    bald_plt_unwind::attach(&mut eh, plt(), &sections, (Arch::X86_64, &[file], Hints::NONE)).unwrap();
     let hints = eh.generated.as_ref().unwrap().hints(0x2000, 0x1001);
     assert!(hints.bias);
     assert!(!hints.wide);
     let mut biased = frames();
-    bald_plt_unwind::attach(
-        &mut biased,
-        plt(),
-        &sections,
-        (Arch::X86_64, &[file], hints),
-    )
-    .unwrap();
+    bald_plt_unwind::attach(&mut biased, plt(), &sections, (Arch::X86_64, &[file], hints)).unwrap();
     let plan = biased.generated.as_ref().unwrap();
     assert_eq!(biased.size, 92);
     assert!(plan.hints(0x2000, 0x1000).bias);
@@ -202,8 +158,5 @@ fn biased_plt_keeps_the_correct_expression_even_if_later_layout_aligns_it() {
     let mut image = vec![0; biased.size as usize];
     let mut rows = Vec::new();
     bald_plt_unwind::write(&mut image, &biased, &output, &sections, &mut rows).unwrap();
-    assert_eq!(
-        image[plan.offset as usize + usize::from(plan.bias.unwrap().index)],
-        0x3f
-    );
+    assert_eq!(image[plan.offset as usize + usize::from(plan.bias.unwrap().index)], 0x3f);
 }

@@ -10,18 +10,14 @@ fn bytes(text: &str, lld: bool) -> Vec<u8> {
 fn raw_bytes(source: &[u8], lld: bool) -> Vec<u8> {
     let script = parse_linking_bytes_for(source, None, false, lld).unwrap();
     let sections = script.sections.unwrap();
-    let Command::Output(output) = &sections.commands()[0] else {
-        panic!()
-    };
+    let Command::Output(output) = &sections.commands()[0] else { panic!() };
     output
         .body
         .iter()
         .map(|command| match command {
             SecCommand::Data(data) => {
                 assert_eq!(data.size, 1);
-                let Expr::Num(value) = data.expr else {
-                    panic!()
-                };
+                let Expr::Num(value) = data.expr else { panic!() };
                 u8::try_from(value).unwrap()
             }
             SecCommand::Assign(_) | SecCommand::Input(_) | SecCommand::Fill(_) => panic!(),
@@ -56,20 +52,8 @@ fn lld_consumes_asciz_without_emitting_even_a_terminator() {
 
 #[test]
 fn payload_bytes_and_source_nuls_are_distinct_from_escaped_zero() {
-    for text in [
-        b"raw\xff".as_slice(),
-        b"raw\x80",
-        b"raw\xc3",
-        b"\0tail",
-        b"a\0b\0",
-        b"a\0",
-    ] {
-        let source = [
-            b"SECTIONS { .data : { BYTE(90); ASCIZ \"".as_slice(),
-            text,
-            b"\" BYTE(165); } }",
-        ]
-        .concat();
+    for text in [b"raw\xff".as_slice(), b"raw\x80", b"raw\xc3", b"\0tail", b"a\0b\0", b"a\0"] {
+        let source = [b"SECTIONS { .data : { BYTE(90); ASCIZ \"".as_slice(), text, b"\" BYTE(165); } }"].concat();
         let mut expected = vec![90];
         expected.extend_from_slice(text.split(|&b| b == 0).next().unwrap());
         expected.extend_from_slice(&[0, 165]);

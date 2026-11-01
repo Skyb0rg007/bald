@@ -46,10 +46,8 @@ fn prepare_renamed(cache: CacheRead<'_>, verdict: &mut FastVerdict) {
                     originals: Vec::new(),
                     code_rewrites: Vec::new(),
                     files: Vec::new(),
-                    build_id: (loaded.bid_kind == 1).then_some(BuildIdDescriptor {
-                        output_offset: loaded.bid_off,
-                        len: loaded.bid_len,
-                    }),
+                    build_id: (loaded.bid_kind == 1)
+                        .then_some(BuildIdDescriptor { output_offset: loaded.bid_off, len: loaded.bid_len }),
                 },
                 cache: plan,
             });
@@ -72,17 +70,12 @@ fn repairs(cache: CacheRead<'_>, renamed: &[(String, String)]) -> Option<Vec<Fie
         }
         let mut magic = [0; 8];
         let path = bald_chroot::resolve(cache.chroot(), std::path::Path::new(new));
-        std::fs::File::open(&path)
-            .ok()?
-            .read_exact(&mut magic)
-            .ok()?;
+        std::fs::File::open(&path).ok()?.read_exact(&mut magic).ok()?;
         // A regular archive's FILE names come from its members, not its path.
         if &magic == b"!<arch>\n" {
             continue;
         }
-        let blob = bald_input_cache_fingerprint::decode_patch_blob(
-            loaded.index.get(old.as_bytes())?.patch,
-        )?;
+        let blob = bald_input_cache_fingerprint::decode_patch_blob(loaded.index.get(old.as_bytes())?.patch)?;
         let Some(slot) = blob.sym_slots.get(&SymbolId::from_u32(0)) else {
             // An object naming its own FILE (rustc's codegen units do) keeps
             // that name. Without --incremental, a cache from before every
@@ -101,26 +94,18 @@ fn repairs(cache: CacheRead<'_>, renamed: &[(String, String)]) -> Option<Vec<Fie
         let (header, sections) = bald_elf_image_headers::section_table(image).ok()?;
         let wide = header.ident[4] == bald_elf_types::ELFCLASS64;
         let little = header.ident[5] == bald_elf_types::ELFDATA2LSB;
-        let symtab = sections
-            .iter()
-            .find(|s| s.sh_type == bald_elf_types::SHT_SYMTAB)?;
+        let symtab = sections.iter().find(|s| s.sh_type == bald_elf_types::SHT_SYMTAB)?;
         if symtab.sh_offset != blob.out_symtab_off {
             return None;
         }
         let width = if wide { 24 } else { 16 };
-        let start = usize::try_from(symtab.sh_offset)
-            .ok()?
-            .checked_add(slot.index().checked_mul(width)?)?;
+        let start = usize::try_from(symtab.sh_offset).ok()?.checked_add(slot.index().checked_mul(width)?)?;
         let row = image.get(start..start.checked_add(width)?)?;
         if row[if wide { 4 } else { 12 }] != bald_elf_types::STT_FILE {
             return None;
         }
         let bytes: [u8; 4] = row[..4].try_into().ok()?;
-        let name = if little {
-            u32::from_le_bytes(bytes)
-        } else {
-            u32::from_be_bytes(bytes)
-        };
+        let name = if little { u32::from_le_bytes(bytes) } else { u32::from_be_bytes(bytes) };
         let strings = sections.get(symtab.sh_link as usize)?;
         if strings.sh_type != bald_elf_types::SHT_STRTAB {
             return None;
@@ -142,11 +127,7 @@ fn repairs(cache: CacheRead<'_>, renamed: &[(String, String)]) -> Option<Vec<Fie
             .skip(slot.index().checked_add(1)?)
             .map(|row| {
                 let word: [u8; 4] = row[..4].try_into().expect("symbol width is at least 16");
-                if little {
-                    u32::from_le_bytes(word)
-                } else {
-                    u32::from_be_bytes(word)
-                }
+                if little { u32::from_le_bytes(word) } else { u32::from_be_bytes(word) }
             })
             .find(|offset| *offset != 0)
             .map_or(Some(strings_len), |offset| usize::try_from(offset).ok())?;
@@ -161,27 +142,18 @@ fn repairs(cache: CacheRead<'_>, renamed: &[(String, String)]) -> Option<Vec<Fie
         if end.checked_add(1)? > usize::try_from(strings.sh_size).ok()? {
             return None;
         }
-        let start = usize::try_from(strings.sh_offset)
-            .ok()?
-            .checked_add(relative)?;
+        let start = usize::try_from(strings.sh_offset).ok()?.checked_add(relative)?;
         if image.get(start..start.checked_add(before.len())?)? != before
             || image.get(start.checked_add(before.len())?) != Some(&0)
         {
             return None;
         }
-        repairs.extend(
-            after
-                .iter()
-                .copied()
-                .chain(std::iter::once(0))
-                .enumerate()
-                .map(|(i, byte)| FieldWrite {
-                    target: bald_input_cache_patch::FieldTarget::SymbolName,
-                    output_offset: (start + i) as u64,
-                    value: u64::from(byte),
-                    width: 1,
-                }),
-        );
+        repairs.extend(after.iter().copied().chain(std::iter::once(0)).enumerate().map(|(i, byte)| FieldWrite {
+            target: bald_input_cache_patch::FieldTarget::SymbolName,
+            output_offset: (start + i) as u64,
+            value: u64::from(byte),
+            width: 1,
+        }));
     }
     Some(repairs)
 }
@@ -194,16 +166,10 @@ fn names_own_file(path: &std::path::Path) -> Option<bool> {
     let data = unsafe { memmap2::Mmap::map(&file) }.ok()?;
     let (header, sections) = bald_elf_image_headers::section_table(&data).ok()?;
     let wide = header.ident[4] == bald_elf_types::ELFCLASS64;
-    let symtab = sections
-        .iter()
-        .find(|s| s.sh_type == bald_elf_types::SHT_SYMTAB)?;
+    let symtab = sections.iter().find(|s| s.sh_type == bald_elf_types::SHT_SYMTAB)?;
     let (width, info) = if wide { (24, 4) } else { (16, 12) };
     let start = usize::try_from(symtab.sh_offset).ok()?;
     let locals = usize::try_from(symtab.sh_info).ok()?;
     let table = data.get(start..start.checked_add(locals.checked_mul(width)?)?)?;
-    Some(
-        table
-            .chunks_exact(width)
-            .any(|row| row[info] & 0xf == bald_elf_types::STT_FILE),
-    )
+    Some(table.chunks_exact(width).any(|row| row[info] & 0xf == bald_elf_types::STT_FILE))
 }

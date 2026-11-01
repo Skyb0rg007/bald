@@ -10,10 +10,7 @@ pub struct Aliases {
 
 impl Aliases {
     pub fn new(entries: Vec<(Name, Name)>) -> Self {
-        Self {
-            entries,
-            index: OnceLock::new(),
-        }
+        Self { entries, index: OnceLock::new() }
     }
 
     pub fn as_slice(&self) -> &[(Name, Name)] {
@@ -40,11 +37,7 @@ impl Aliases {
         let mut name = name;
         for _ in 0..8 {
             let at = index.partition_point(|&at| self.entries[at].0.as_bytes() < name);
-            match index
-                .get(at)
-                .map(|&at| &self.entries[at])
-                .filter(|(alias, _)| alias.as_bytes() == name)
-            {
+            match index.get(at).map(|&at| &self.entries[at]).filter(|(alias, _)| alias.as_bytes() == name) {
                 Some((_, target)) => name = target.as_bytes(),
                 None => break,
             }
@@ -60,8 +53,7 @@ mod tests {
 
     #[test]
     fn construction_moves_names_and_lookup_keeps_encounter_order() {
-        let entries: Vec<(Name, Name)> =
-            vec![("z".into(), "ram".into()), ("a".into(), "rom".into())];
+        let entries: Vec<(Name, Name)> = vec![("z".into(), "ram".into()), ("a".into(), "rom".into())];
         let pointer = entries[0].0.as_bytes().as_ptr();
         let aliases = Aliases::new(entries);
         assert_eq!(aliases.as_slice()[0].0.as_bytes().as_ptr(), pointer);
@@ -89,17 +81,9 @@ mod tests {
         for count in 0..=16 {
             let mut entries = (0..count)
                 .rev()
-                .map(|index| {
-                    (
-                        format!("a{index}").into(),
-                        format!("a{}", (index * 7 + 3) % (count + 3)).into(),
-                    )
-                })
+                .map(|index| (format!("a{index}").into(), format!("a{}", (index * 7 + 3) % (count + 3)).into()))
                 .collect::<Vec<_>>();
-            entries.extend([
-                ("a0".into(), "later".into()),
-                (b"a\xff".as_slice().into(), "a0".into()),
-            ]);
+            entries.extend([("a0".into(), "later".into()), (b"a\xff".as_slice().into(), "a0".into())]);
             let aliases = Aliases::new(entries);
             for query in (0..count + 3)
                 .map(|index| format!("a{index}").into_bytes())
@@ -107,10 +91,7 @@ mod tests {
             {
                 let mut expected = query.as_slice();
                 for _ in 0..8 {
-                    let Some((_, target)) = aliases
-                        .as_slice()
-                        .iter()
-                        .find(|(alias, _)| alias.as_bytes() == expected)
+                    let Some((_, target)) = aliases.as_slice().iter().find(|(alias, _)| alias.as_bytes() == expected)
                     else {
                         break;
                     };

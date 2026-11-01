@@ -93,11 +93,7 @@ fn code(t: &Cross, exe: &str, func: &str) -> Vec<String> {
             let layout = matches!(insn, "adrp" | "adr" | "bl" | "b")
                 || operands.contains('<')
                 || operands.contains('#') && !matches!(insn, "movz" | "movk" | "mov");
-            Some(if layout {
-                insn.to_string()
-            } else {
-                format!("{word} {insn}")
-            })
+            Some(if layout { insn.to_string() } else { format!("{word} {insn}") })
         })
         .collect();
     // What follows the final `ret` is the section's fill, not the
@@ -124,15 +120,7 @@ fn tiny_and_large_tlsdesc_run_kept_and_relaxed_as_gnu_ld_writes_them() {
     t.cc(&["-shared", "seq.o", "-L.", "-ltv", "-o", "libseqx.so"]);
     t.cc(&["-pthread", "main.o", "-L.", "-lseq", "-o", "kept"]);
     t.expect("kept", want);
-    let import = [
-        "-pthread",
-        "main.o",
-        "-L.",
-        "-lseqx",
-        "-ltv",
-        "-o",
-        "kept-import",
-    ];
+    let import = ["-pthread", "main.o", "-L.", "-lseqx", "-ltv", "-o", "kept-import"];
     t.cc(&import);
     t.expect("kept-import", want);
     // Relaxed: initial-exec for the library's tv, local-exec for the
@@ -147,11 +135,7 @@ fn tiny_and_large_tlsdesc_run_kept_and_relaxed_as_gnu_ld_writes_them() {
             })
             .collect()
     };
-    for (exe, extra) in [
-        ("ie", &["-L.", "-ltv"][..]),
-        ("le", &["tv.o"][..]),
-        ("static", &["-static", "tv.o"][..]),
-    ] {
+    for (exe, extra) in [("ie", &["-L.", "-ltv"][..]), ("le", &["tv.o"][..]), ("static", &["-static", "tv.o"][..])] {
         let gnu = format!("{exe}-gnu");
         t.cc(&[&["-pthread", "main.o", "seq.o", "-o", exe], extra].concat());
         t.expect(exe, want);

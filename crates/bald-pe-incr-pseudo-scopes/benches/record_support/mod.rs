@@ -4,11 +4,7 @@ use std::{collections::BTreeMap, hint::black_box, time::Instant};
 fn fixture(count: usize, width: usize, shape: &str) -> BTreeMap<u32, Vec<u128>> {
     (0..count)
         .map(|owner| {
-            let keys = (0..if shape == "sparse" && owner % 4 != 0 {
-                0
-            } else {
-                width
-            })
+            let keys = (0..if shape == "sparse" && owner % 4 != 0 { 0 } else { width })
                 .map(|j| {
                     let index = match shape {
                         "shared" => (j * 7) % width,
@@ -52,10 +48,7 @@ pub fn run() {
     let fingerprint = twox_hash::XxHash3_128::oneshot(&expected);
     let length = expected.len();
     if args.get(3).is_some_and(|arg| arg == "capacity") {
-        println!(
-            "{{\"length\":{length},\"capacity\":{}}}",
-            expected.capacity()
-        );
+        println!("{{\"length\":{length},\"capacity\":{}}}", expected.capacity());
         return;
     }
     let begin = Instant::now();

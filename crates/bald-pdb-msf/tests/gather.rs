@@ -18,26 +18,12 @@ fn page_fields(bytes: &[u8], block: usize, size: usize) -> Vec<usize> {
 #[test]
 fn gathering_preserves_page_order_aliases_and_partial_tails() {
     for threads in [1, 4] {
-        let pool = rayon::ThreadPoolBuilder::new()
-            .num_threads(threads)
-            .build()
-            .unwrap();
+        let pool = rayon::ThreadPoolBuilder::new().num_threads(threads).build().unwrap();
         pool.install(|| {
             for block in [512, 4096, 32768] {
-                for size in [
-                    0,
-                    block - 1,
-                    block,
-                    block + 1,
-                    (4 << 20) - 1,
-                    4 << 20,
-                    (4 << 20) + 37,
-                ] {
-                    let data: Vec<_> = (0..size)
-                        .map(|i| (i * 73 + i / 251 + i / block) as u8)
-                        .collect();
-                    let original =
-                        build_msf_with_block_size(std::slice::from_ref(&data), block).unwrap();
+                for size in [0, block - 1, block, block + 1, (4 << 20) - 1, 4 << 20, (4 << 20) + 37] {
+                    let data: Vec<_> = (0..size).map(|i| (i * 73 + i / 251 + i / block) as u8).collect();
+                    let original = build_msf_with_block_size(std::slice::from_ref(&data), block).unwrap();
                     let fields = page_fields(&original, block, size);
                     for shape in ["sequential", "reversed", "shuffled", "aliased"] {
                         let mut file = original.clone();
@@ -53,8 +39,7 @@ fn gathering_preserves_page_order_aliases_and_partial_tails() {
                             "shuffled" => {
                                 let mut random = 17u64;
                                 for i in (1..pages.len()).rev() {
-                                    random =
-                                        random.wrapping_mul(6364136223846793005).wrapping_add(1);
+                                    random = random.wrapping_mul(6364136223846793005).wrapping_add(1);
                                     pages.swap(i, random as usize % (i + 1));
                                 }
                             }
@@ -71,17 +56,11 @@ fn gathering_preserves_page_order_aliases_and_partial_tails() {
                         let reader = Reader::new(&file).unwrap();
                         // Independent scalar gather through the reader's physical ranges.
                         let ranges = reader.ranges_from_end(0, size, size).unwrap();
-                        let expected: Vec<_> = ranges
-                            .iter()
-                            .flat_map(|&(at, len)| &file[at..at + len])
-                            .copied()
-                            .collect();
+                        let expected: Vec<_> =
+                            ranges.iter().flat_map(|&(at, len)| &file[at..at + len]).copied().collect();
                         let output = reader.stream(0).unwrap().unwrap();
                         assert_eq!(output.len(), size);
-                        assert_eq!(
-                            output, expected,
-                            "block={block} size={size} shape={shape} threads={threads}"
-                        );
+                        assert_eq!(output, expected, "block={block} size={size} shape={shape} threads={threads}");
                         if shape == "sequential" {
                             assert_eq!(output, data);
                         }

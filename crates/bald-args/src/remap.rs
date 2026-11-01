@@ -3,14 +3,8 @@ use anyhow::Result;
 use bald_args_elf::OptimizationArgs;
 use std::path::Path;
 
-pub fn option_files<'a>(
-    argv: &mut [&'a str],
-    root: Option<&Path>,
-) -> Result<Option<bald_args_elf::InputRemap>> {
-    if !argv
-        .iter()
-        .any(|arg| arg.trim_start_matches('-').starts_with("remap-inputs"))
-    {
+pub fn option_files<'a>(argv: &mut [&'a str], root: Option<&Path>) -> Result<Option<bald_args_elf::InputRemap>> {
+    if !argv.iter().any(|arg| arg.trim_start_matches('-').starts_with("remap-inputs")) {
         return Ok(None);
     }
     let mut remap_rules = Vec::new();
@@ -24,9 +18,7 @@ pub fn option_files<'a>(
             i += 1;
             continue;
         }
-        let (option, joined) = arg
-            .split_once('=')
-            .map_or((arg, None), |(a, b)| (a, Some(b)));
+        let (option, joined) = arg.split_once('=').map_or((arg, None), |(a, b)| (a, Some(b)));
         let option = option.strip_prefix('-').unwrap_or(option);
         let option = option.strip_prefix('-').unwrap_or(option);
         if matches!(option, "remap-inputs" | "remap-inputs-file") {
@@ -64,9 +56,7 @@ pub fn option_files<'a>(
             i += 1;
             continue;
         }
-        let (option, joined) = arg
-            .split_once('=')
-            .map_or((arg, None), |(a, b)| (a, Some(b)));
+        let (option, joined) = arg.split_once('=').map_or((arg, None), |(a, b)| (a, Some(b)));
         let name = option.trim_start_matches('-');
         let file_option = matches!(
             name,
@@ -93,11 +83,8 @@ pub fn option_files<'a>(
             continue;
         };
         if let Some(path) = remap(Path::new(value), usize::MAX) {
-            let path = path
-                .to_str()
-                .ok_or_else(|| anyhow::anyhow!("remapped option filename is not UTF-8"))?;
-            argv[i] =
-                Box::leak(format!("{}{path}", prefix.as_deref().unwrap_or("")).into_boxed_str());
+            let path = path.to_str().ok_or_else(|| anyhow::anyhow!("remapped option filename is not UTF-8"))?;
+            argv[i] = Box::leak(format!("{}{path}", prefix.as_deref().unwrap_or("")).into_boxed_str());
         }
         i += 1;
     }
@@ -112,8 +99,7 @@ fn takes_operand(arg: &str) -> bool {
         return false;
     }
     validate(Driver::Elf, &format!("{arg}=")).is_some()
-        || arg.len() == 2
-            && validate(Driver::Elf, &format!("{arg}x")).is_some_and(|m| m.short_joined)
+        || arg.len() == 2 && validate(Driver::Elf, &format!("{arg}x")).is_some_and(|m| m.short_joined)
 }
 
 #[cfg(test)]
@@ -128,22 +114,11 @@ mod tests {
             "--section-ordering-file",
             "--retain-symbols-file",
         ] {
-            let mut argv = [
-                option,
-                "old",
-                "--remap-inputs=*=wild",
-                "--remap-inputs=old=new",
-            ];
+            let mut argv = [option, "old", "--remap-inputs=*=wild", "--remap-inputs=old=new"];
             super::option_files(&mut argv, None).unwrap();
             assert_eq!(argv[1], "new", "{option}");
         }
-        let mut operands = [
-            "-o",
-            "--script",
-            "--",
-            "--remap-inputs=old=new",
-            "--script=old",
-        ];
+        let mut operands = ["-o", "--script", "--", "--remap-inputs=old=new", "--script=old"];
         super::option_files(&mut operands, None).unwrap();
         assert_eq!(operands[1], "--script");
         assert_eq!(operands[4], "--script=old");

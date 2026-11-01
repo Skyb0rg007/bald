@@ -48,9 +48,9 @@ impl FastRelinkMiss {
     pub fn kind(self) -> bald_relink_reason::Kind {
         use bald_relink_reason::Kind;
         match self {
-            Self::InspectionBytePolicy { .. }
-            | Self::InspectionFilePolicy { .. }
-            | Self::ResizeCountPolicy { .. } => Kind::Performance,
+            Self::InspectionBytePolicy { .. } | Self::InspectionFilePolicy { .. } | Self::ResizeCountPolicy { .. } => {
+                Kind::Performance
+            }
             Self::CacheDisabled
             | Self::CacheUnavailable
             | Self::ManifestMissing
@@ -91,10 +91,7 @@ impl std::fmt::Display for FastRelinkMiss {
                 );
             }
             Self::ResizeCountPolicy { limit } => {
-                return write!(
-                    f,
-                    "performance policy: more than {limit} resized inputs require structural replanning"
-                );
+                return write!(f, "performance policy: more than {limit} resized inputs require structural replanning");
             }
             _ => {}
         }
@@ -103,9 +100,7 @@ impl std::fmt::Display for FastRelinkMiss {
             Self::CacheDisabled => "the cache is disabled for this link",
             Self::CacheUnavailable => "no compatible cache is available",
             Self::CommandChanged => "the command line changed",
-            Self::NullVetoed => {
-                "the previous link wrote side outputs or ran LTO, so it cannot be reused"
-            }
+            Self::NullVetoed => "the previous link wrote side outputs or ran LTO, so it cannot be reused",
             Self::ManifestMissing => "the cache has no input manifest",
             Self::OutputChanged => "the existing output changed outside the linker",
             Self::ManifestRejected => "the cached input manifest is invalid or incompatible",
@@ -120,13 +115,11 @@ impl std::fmt::Display for FastRelinkMiss {
             Self::ErratumProof => "the current image does not prove the cached erratum repairs",
             Self::ErratumCapacity => "the existing code slot has no room for the erratum repair",
             Self::LandingPadState => "landing-pad facts are missing for this source generation",
-            Self::MapNeedsRebuild => {
-                "side-output contract: the link map needs a new layout or a valid recorded map"
-            }
+            Self::MapNeedsRebuild => "side-output contract: the link map needs a new layout or a valid recorded map",
             Self::PatchProofFailed => "changed inputs are not safely patchable",
-            Self::InspectionBytePolicy { .. }
-            | Self::InspectionFilePolicy { .. }
-            | Self::ResizeCountPolicy { .. } => unreachable!(),
+            Self::InspectionBytePolicy { .. } | Self::InspectionFilePolicy { .. } | Self::ResizeCountPolicy { .. } => {
+                unreachable!()
+            }
         })
     }
 }
@@ -187,11 +180,7 @@ pub struct ForeignChanges {
 impl ForeignChanges {
     /// Changes to a link with the cached link's direct inputs.
     pub fn new(cache: CacheUpdatePlan, files: Vec<ChangedInput>) -> Self {
-        Self {
-            cache,
-            files,
-            churn: None,
-        }
+        Self { cache, files, churn: None }
     }
 }
 

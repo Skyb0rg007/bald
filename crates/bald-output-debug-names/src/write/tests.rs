@@ -12,42 +12,18 @@ fn input(count: usize, shapes: usize, units: usize) -> Index<'static> {
     index.names = [b"alpha".as_slice(), b"beta", b"gamma"]
         .iter()
         .enumerate()
-        .map(|(i, &bytes)| Name {
-            bytes,
-            string: i as u32 * 16,
-            hash: i as u32 * 12345,
-            entries: Vec::new(),
-        })
+        .map(|(i, &bytes)| Name { bytes, string: i as u32 * 16, hash: i as u32 * 12345, entries: Vec::new() })
         .collect();
     for id in 0..count {
         let mut attrs = Vec::new();
         for (at, form) in [0x0b, 0x05, 0x06, 0x07, 0x0f, 0x19].into_iter().enumerate() {
-            attrs.push(Attr {
-                index: at as u64 + 5,
-                form,
-                value: (id % 128) as u64,
-            });
+            attrs.push(Attr { index: at as u64 + 5, form, value: (id % 128) as u64 });
         }
         if id != 0 {
-            attrs.push(Attr {
-                index: 4,
-                form: 0x13,
-                value: 0,
-            });
+            attrs.push(Attr { index: 4, form: 0x13, value: 0 });
         }
-        attrs.insert(
-            id % (attrs.len() + 1),
-            Attr {
-                index: 1,
-                form: 0x06,
-                value: (id % units) as u64,
-            },
-        );
-        index.entries.push(Entry {
-            tag: (id % shapes) as u64 + 0x2e,
-            attrs,
-            parent: (id != 0).then_some(id / 2),
-        });
+        attrs.insert(id % (attrs.len() + 1), Attr { index: 1, form: 0x06, value: (id % units) as u64 });
+        index.entries.push(Entry { tag: (id % shapes) as u64 + 0x2e, attrs, parent: (id != 0).then_some(id / 2) });
         index.names[id % 3].entries.push(id);
         if id.is_multiple_of(7) {
             // One entry can be referenced by more than one name list.
@@ -64,10 +40,7 @@ fn scratch_keys_preserve_all_output_bytes_and_abbreviation_codes() {
             for (count, shapes) in [(0, 1), (1, 1), (1024, 1), (1024, 16), (1024, 1024)] {
                 let actual = write::index(input(count, shapes, units), endian).unwrap();
                 let expected = reference::index(input(count, shapes, units), endian).unwrap();
-                assert_eq!(
-                    actual, expected,
-                    "count={count}, shapes={shapes}, units={units}, {endian:?}"
-                );
+                assert_eq!(actual, expected, "count={count}, shapes={shapes}, units={units}, {endian:?}");
             }
         }
     }

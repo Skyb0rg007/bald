@@ -18,8 +18,7 @@ impl Generation {
             let changed = bald_input_name::change_time_ns(metadata);
             if metadata.is_file()
                 && !bald_input_name::changed_recently(metadata)
-                && bald_input_name::timestamp_tick(std::time::Duration::from_nanos(changed))
-                    .is_zero()
+                && bald_input_name::timestamp_tick(std::time::Duration::from_nanos(changed)).is_zero()
             {
                 return Some(Self([
                     metadata.dev(),
@@ -88,14 +87,7 @@ impl Digests {
             return;
         };
         if file.metadata().ok().and_then(|m| Generation::opened(&m)) == Some(generation) {
-            state.views.insert(
-                (data.as_ptr() as usize, data.len()),
-                Bound {
-                    generation,
-                    time,
-                    hash,
-                },
-            );
+            state.views.insert((data.as_ptr() as usize, data.len()), Bound { generation, time, hash });
         }
     }
     /// A final full identity check is required even for private loader reads.

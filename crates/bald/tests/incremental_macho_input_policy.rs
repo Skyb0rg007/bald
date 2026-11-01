@@ -26,11 +26,7 @@ fn object(dir: &Path, name: &str, source: &str) {
     compile_asm(dir, "arm64-apple-macos11", name, source);
 }
 fn setup(dir: &Path) {
-    object(
-        dir,
-        "fill",
-        ".data\n.globl _padding\n_padding:.space 16384\n",
-    );
+    object(dir, "fill", ".data\n.globl _padding\n_padding:.space 16384\n");
 }
 fn image(dir: &Path, fresh: bool) -> Vec<u8> {
     std::fs::read(dir.join(if fresh { "scratch/out" } else { "out" })).unwrap()
@@ -47,11 +43,7 @@ fn metadata(image: &[u8], name: &str) -> (u32, u32) {
     panic!("missing section {name}");
 }
 fn code(image: &[u8], name: &str, len: usize) -> Vec<u8> {
-    let address = symbol_table(image)
-        .iter()
-        .find(|s| s.name == name)
-        .unwrap()
-        .n_value;
+    let address = symbol_table(image).iter().find(|s| s.name == name).unwrap().n_value;
     read_at_vmaddr(image, address, len).unwrap()
 }
 
@@ -60,30 +52,18 @@ fn changed_section_attributes_match_fresh_link() {
     let temp = fixture();
     let dir = temp.path();
     setup(dir);
-    for (step, attr) in [
-        "regular,pure_instructions",
-        "regular",
-        "regular,pure_instructions",
-    ]
-    .iter()
-    .enumerate()
-    {
+    for (step, attr) in ["regular,pure_instructions", "regular", "regular,pure_instructions"].iter().enumerate() {
         object(
             dir,
             "edit",
-            &format!(
-                ".section __TEXT,__custom,{attr}\n.globl _foo\n_foo:mov w0,#7;ret\n.subsections_via_symbols\n"
-            ),
+            &format!(".section __TEXT,__custom,{attr}\n.globl _foo\n_foo:mov w0,#7;ret\n.subsections_via_symbols\n"),
         );
         let log = link(dir, ARGS, false);
         if step != 0 {
             assert!(!log.contains("patch-link:"), "{log}");
         }
         link(dir, ARGS, true);
-        assert_eq!(
-            metadata(&image(dir, false), "__custom"),
-            metadata(&image(dir, true), "__custom")
-        );
+        assert_eq!(metadata(&image(dir, false), "__custom"), metadata(&image(dir, true), "__custom"));
         assert!(link(dir, ARGS, false).contains("null-link:"));
     }
 }
@@ -106,10 +86,7 @@ fn increased_section_alignment_matches_fresh_link() {
             assert!(log.contains("patch-link:"), "{log}");
         }
         link(dir, ARGS, true);
-        assert_eq!(
-            metadata(&image(dir, false), "__custom"),
-            metadata(&image(dir, true), "__custom")
-        );
+        assert_eq!(metadata(&image(dir, false), "__custom"), metadata(&image(dir, true), "__custom"));
         assert!(link(dir, ARGS, false).contains("null-link:"));
     }
 }
@@ -134,10 +111,7 @@ fn ignored_optimization_hints_stay_ignored_in_patches() {
             assert!(log.contains("patch-link:"), "{log}");
         }
         link(dir, &args, true);
-        assert_eq!(
-            code(&image(dir, false), "_foo", 16),
-            code(&image(dir, true), "_foo", 16)
-        );
+        assert_eq!(code(&image(dir, false), "_foo", 16), code(&image(dir, true), "_foo", 16));
     }
 }
 
@@ -146,26 +120,16 @@ fn hidden_archive_definitions_stay_private_in_patches() {
     let temp = fixture();
     let dir = temp.path();
     setup(dir);
-    object(
-        dir,
-        "edit",
-        ".text\n.globl _foo\n_foo:b _hidden\n.subsections_via_symbols\n",
-    );
+    object(dir, "edit", ".text\n.globl _foo\n_foo:b _hidden\n.subsections_via_symbols\n");
     let mut args = ARGS.to_vec();
     args.extend(["-L.", "-hidden-lhidden"]);
     for value in [7, 8, 9] {
         object(
             dir,
             "hidden",
-            &format!(
-                ".text\n.globl _hidden\n_hidden:mov w0,#{value};ret\n.subsections_via_symbols\n"
-            ),
+            &format!(".text\n.globl _hidden\n_hidden:mov w0,#{value};ret\n.subsections_via_symbols\n"),
         );
-        checked(
-            Command::new("llvm-ar")
-                .current_dir(dir)
-                .args(["rcs", "libhidden.a", "hidden.o"]),
-        );
+        checked(Command::new("llvm-ar").current_dir(dir).args(["rcs", "libhidden.a", "hidden.o"]));
         let log = link(dir, &args, false);
         if value != 7 {
             assert!(log.contains("patch-link:"), "{log}");
@@ -177,11 +141,7 @@ fn hidden_archive_definitions_stay_private_in_patches() {
             assert_eq!(hidden.n_type & 1, 0, "private definition became external");
             let output = Command::new("llvm-objdump")
                 .current_dir(dir)
-                .args([
-                    "--macho",
-                    "--exports-trie",
-                    if fresh { "scratch/out" } else { "out" },
-                ])
+                .args(["--macho", "--exports-trie", if fresh { "scratch/out" } else { "out" }])
                 .output()
                 .unwrap();
             assert!(output.status.success());
@@ -195,11 +155,7 @@ fn no_inits_checks_even_non_emitted_sections() {
     let temp = fixture();
     let dir = temp.path();
     setup(dir);
-    object(
-        dir,
-        "edit",
-        ".text\n.globl _foo\n_foo:ret\n.subsections_via_symbols\n",
-    );
+    object(dir, "edit", ".text\n.globl _foo\n_foo:ret\n.subsections_via_symbols\n");
     let mut args = ARGS.to_vec();
     args.push("-no_inits");
     link(dir, &args, false);
@@ -216,10 +172,7 @@ fn no_inits_checks_even_non_emitted_sections() {
             .env("BALD_CACHE", cache(dir, fresh))
             .output()
             .unwrap();
-        assert!(
-            !result.status.success(),
-            "accepted a static initializer with -no_inits"
-        );
+        assert!(!result.status.success(), "accepted a static initializer with -no_inits");
         assert!(String::from_utf8_lossy(&result.stderr).contains("static initializer found"));
     }
 }
@@ -229,11 +182,7 @@ fn absolute_zero_does_not_pull_its_unchanged_provider() {
     let temp = fixture();
     let dir = temp.path();
     // Large enough that erroneously pulling the provider forces a full link.
-    object(
-        dir,
-        "fill",
-        ".data\n.globl _padding\n_padding:.space 17825792\n.globl _zero\n_zero=0\n",
-    );
+    object(dir, "fill", ".data\n.globl _padding\n_padding:.space 17825792\n.globl _zero\n_zero=0\n");
     for value in [7, 8, 9] {
         object(
             dir,
@@ -248,10 +197,7 @@ fn absolute_zero_does_not_pull_its_unchanged_provider() {
         }
         link(dir, ARGS, true);
         assert_eq!(code(&image(dir, false), "_ptr", 8), vec![0; 8]);
-        assert_eq!(
-            code(&image(dir, false), "_foo", 8),
-            code(&image(dir, true), "_foo", 8)
-        );
+        assert_eq!(code(&image(dir, false), "_foo", 8), code(&image(dir, true), "_foo", 8));
     }
 }
 
@@ -301,15 +247,9 @@ fn new_imports(inlined: bool) {
         link(dir, &args, true);
         for fresh in [false, true] {
             let symbols = symbol_table(&image(dir, fresh));
-            let imported = symbols
-                .iter()
-                .find(|s| s.name == symbol && s.n_type & 0xe == 0)
-                .unwrap();
+            let imported = symbols.iter().find(|s| s.name == symbol && s.n_type & 0xe == 0).unwrap();
             let bytes = image(dir, fresh);
-            let sym = load_commands(&bytes)
-                .into_iter()
-                .find(|c| c.cmd == 2)
-                .unwrap();
+            let sym = load_commands(&bytes).into_iter().find(|c| c.cmd == 2).unwrap();
             let offset = le32(&bytes, sym.offset + 8) as usize;
             let count = le32(&bytes, sym.offset + 12) as usize;
             let strings = le32(&bytes, sym.offset + 16) as usize;
@@ -317,10 +257,7 @@ fn new_imports(inlined: bool) {
                 .map(|i| offset + i * 16)
                 .find(|&at| c_str(&bytes, strings + le32(&bytes, at) as usize) == imported.name)
                 .unwrap();
-            assert_eq!(
-                u16::from_le_bytes(bytes[at + 6..at + 8].try_into().unwrap()) >> 8,
-                1
-            );
+            assert_eq!(u16::from_le_bytes(bytes[at + 6..at + 8].try_into().unwrap()) >> 8, 1);
         }
         assert!(link(dir, &args, false).contains("null-link:"));
     }

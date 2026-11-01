@@ -38,11 +38,7 @@ impl BaseEnv for Context {
 #[test]
 fn next_converts_section_operands_before_rounding() {
     for vma in [0x400000, 0x400004, 0x800000] {
-        let env = Context {
-            lld: false,
-            vma,
-            dot: vma + 12,
-        };
+        let env = Context { lld: false, vma, dot: vma + 12 };
         for section in [None, Some(".text")] {
             for operand in [".", "ADDR(.text)", "ABSOLUTE(.)", "8", "3"] {
                 let expr = parse_expression_for(&format!("NEXT({operand})"), false).unwrap();
@@ -53,10 +49,7 @@ fn next_converts_section_operands_before_rounding() {
                     _ => env.dot,
                 };
                 let expected = env.dot.div_ceil(align) * align;
-                assert_eq!(
-                    eval_in(&expr, &env, section).unwrap(),
-                    (expected, SymbolSection::Absolute)
-                );
+                assert_eq!(eval_in(&expr, &env, section).unwrap(), (expected, SymbolSection::Absolute));
             }
         }
     }
@@ -66,11 +59,7 @@ fn next_converts_section_operands_before_rounding() {
 fn assert_value_is_frontend_specific_and_false_still_fails() {
     for lld in [false, true] {
         for vma in [0, 0x400000] {
-            let env = Context {
-                lld,
-                vma,
-                dot: vma + 12,
-            };
+            let env = Context { lld, vma, dot: vma + 12 };
             for section in [None, Some(".text")] {
                 let expr = parse_expression_for("ASSERT(7,\"ok\")", lld).unwrap();
                 let actual = eval_in(&expr, &env, section).unwrap();
@@ -98,52 +87,33 @@ fn expression_builtins_follow_frontend_without_memory_aliases() {
         for expr in ["ALIGN(16)", "ORIGIN(R)", "LENGTH(R)"] {
             assert!(parse_expression_for(expr, lld).is_ok());
         }
-        assert!(
-            parse_linking_for("MEMORY { R : org = 4096, len = 4096 }", None, false, lld).is_ok()
-        );
+        assert!(parse_linking_for("MEMORY { R : org = 4096, len = 4096 }", None, false, lld).is_ok());
     }
 }
 
 #[test]
 fn gnu_numeric_conversion_preserves_token_boundaries_and_lld_grammar() {
-    for (text, gnu, lld) in [
-        ("019", 1, 19),
-        ("0789", 7, 789),
-        ("09", 0, 9),
-        ("019K", 1024, 19 * 1024),
-        ("0081M", 0, 81 * 1024 * 1024),
-    ] {
+    for (text, gnu, lld) in
+        [("019", 1, 19), ("0789", 7, 789), ("09", 0, 9), ("019K", 1024, 19 * 1024), ("0081M", 0, 81 * 1024 * 1024)]
+    {
         assert_eq!(parse_expression_for(text, false).unwrap(), Expr::Num(gnu));
         assert_eq!(parse_expression_for(text, true).unwrap(), Expr::Num(lld));
     }
     for text in ["ffh", "FFH", "ffx", "FFX", "abh", "abcdh", "Ah"] {
-        assert!(matches!(
-            parse_expression_for(text, false).unwrap(),
-            Expr::Num(_)
-        ));
+        assert!(matches!(parse_expression_for(text, false).unwrap(), Expr::Num(_)));
     }
     for text in ["ffx", "ffh_extra", "ffh.more", "ffh$tail", "ffhello"] {
-        assert_eq!(
-            parse_expression_for(text, true).unwrap(),
-            Expr::Sym(text.into())
-        );
+        assert_eq!(parse_expression_for(text, true).unwrap(), Expr::Sym(text.into()));
     }
     for text in ["ffh_extra", "ffh.more", "ffh$tail", "ffhello"] {
-        assert_eq!(
-            parse_expression_for(text, false).unwrap(),
-            Expr::Sym(text.into())
-        );
+        assert_eq!(parse_expression_for(text, false).unwrap(), Expr::Sym(text.into()));
     }
     assert!(parse_expression_for("02000000000000000000000", false).is_err());
 }
 
 #[test]
 fn lld_absolute_consumers_use_addresses_after_provenance_is_retained() {
-    let env = Context {
-        lld: true,
-        vma: 0x400004,
-        dot: 0x400010,
-    };
+    let env = Context { lld: true, vma: 0x400004, dot: 0x400010 };
     for (text, value) in [
         ("-ADDR(.text)", 0u64.wrapping_sub(env.vma)),
         ("~ADDR(.text)", !env.vma),
@@ -164,12 +134,9 @@ fn lld_data_segment_end_consumes_literal_dot_syntax() {
     for text in ["DATA_SEGMENT_END(.)", "DATA_SEGMENT_END( /*comment*/ . )"] {
         assert!(parse_expression_for(text, true).is_ok());
     }
-    for text in [
-        "DATA_SEGMENT_END((.))",
-        "DATA_SEGMENT_END(+.)",
-        "DATA_SEGMENT_END(. + 0)",
-        "DATA_SEGMENT_END(ABSOLUTE(.))",
-    ] {
+    for text in
+        ["DATA_SEGMENT_END((.))", "DATA_SEGMENT_END(+.)", "DATA_SEGMENT_END(. + 0)", "DATA_SEGMENT_END(ABSOLUTE(.))"]
+    {
         assert!(parse_expression_for(text, true).is_err());
         assert!(parse_expression_for(text, false).is_ok());
     }

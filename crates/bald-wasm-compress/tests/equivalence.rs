@@ -9,10 +9,7 @@ fn compare(input: &[u8], relocs: &[Reloc], edits: Vec<Edit>, compress: bool) {
     match (expected, actual) {
         (Ok((expected, old_map)), Ok((actual, new_map))) => {
             assert_eq!(actual, expected);
-            for offset in [-1, i64::MIN, i64::MAX]
-                .into_iter()
-                .chain(0..=input.len() as i64 + 1)
-            {
+            for offset in [-1, i64::MIN, i64::MAX].into_iter().chain(0..=input.len() as i64 + 1) {
                 assert_eq!(
                     new_map.address(offset).map_err(|e| e.to_string()),
                     old_map.address(offset).map_err(|e| e.to_string()),
@@ -53,12 +50,7 @@ fn all_relocation_kinds_and_value_boundaries_preserve_bytes_and_offsets() {
         for value in values {
             let prefix = input.len();
             input.push(0x41);
-            let r = Reloc {
-                kind,
-                offset: input.len(),
-                index: 0,
-                addend: 0,
-            };
+            let r = Reloc { kind, offset: input.len(), index: 0, addend: 0 };
             if r.width() <= 5 && value > u64::from(u32::MAX) {
                 continue;
             }
@@ -82,12 +74,7 @@ fn malformed_fields_and_overlapping_edits_keep_their_errors() {
             for byte in [0, 1, 0x7f, 0x80, 0xff] {
                 let input = vec![byte; length];
                 for offset in [0, length, usize::MAX] {
-                    let r = Reloc {
-                        kind,
-                        offset,
-                        index: 0,
-                        addend: 0,
-                    };
+                    let r = Reloc { kind, offset, index: 0, addend: 0 };
                     compare(&input, &[r], vec![], true);
                 }
             }

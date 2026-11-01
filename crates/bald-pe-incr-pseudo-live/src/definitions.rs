@@ -82,16 +82,12 @@ fn prepare_present(
         return Ok(Definitions::default());
     }
     let mut definitions = BTreeMap::new();
-    let mut provided: BTreeSet<_> = absolute_values
-        .iter()
-        .filter_map(|&(key, value)| (value != Resolved::Gone).then_some(key))
-        .collect();
+    let mut provided: BTreeSet<_> =
+        absolute_values.iter().filter_map(|&(key, value)| (value != Resolved::Gone).then_some(key)).collect();
     for (_, object) in objects {
         for symbol in &object.symbols {
             if symbol.storage_class != IMAGE_SYM_CLASS_EXTERNAL
-                || !(symbol.section_number > 0
-                    || symbol.section_number == IMAGE_SYM_ABSOLUTE
-                    || symbol.value != 0)
+                || !(symbol.section_number > 0 || symbol.section_number == IMAGE_SYM_ABSOLUTE || symbol.value != 0)
             {
                 continue;
             }
@@ -106,18 +102,15 @@ fn prepare_present(
     }
     let mut restored = BTreeMap::new();
     for (owner, _) in objects {
-        let Some(detail) = state
-            .objects
-            .get(*owner)
-            .and_then(|object| object.detail.as_ref())
-        else {
+        let Some(detail) = state.objects.get(*owner).and_then(|object| object.detail.as_ref()) else {
             continue;
         };
-        for key in detail.pinned.iter().map(|pin| pin.key).chain(
-            prior_absolute
-                .iter()
-                .filter_map(|&(prior, key)| (prior == *owner).then_some(key)),
-        ) {
+        for key in detail
+            .pinned
+            .iter()
+            .map(|pin| pin.key)
+            .chain(prior_absolute.iter().filter_map(|&(prior, key)| (prior == *owner).then_some(key)))
+        {
             let Some(alias) = aliases.get(key) else {
                 continue;
             };
@@ -126,14 +119,7 @@ fn prepare_present(
             }
             // This owner actually supplied the prior real definition. Merely
             // omitting an undefined mention cannot resurrect a generated alias.
-            restored.insert(
-                alias.source,
-                if alias.source == alias.base {
-                    alias.import
-                } else {
-                    alias.base
-                },
-            );
+            restored.insert(alias.source, if alias.source == alias.base { alias.import } else { alias.base });
         }
     }
     if definitions.is_empty() && restored.is_empty() {
@@ -141,10 +127,7 @@ fn prepare_present(
     }
     let mut targets = BTreeMap::new();
     for (&source, &target) in &restored {
-        if aliases
-            .get(source)
-            .is_some_and(|alias| alias.source == alias.base)
-        {
+        if aliases.get(source).is_some_and(|alias| alias.source == alias.base) {
             for dependent in aliases.for_base(source).filter(|alias| alias.owned) {
                 targets.insert(dependent.source, target);
             }
@@ -152,21 +135,14 @@ fn prepare_present(
         targets.insert(source, target);
     }
     for &key in definitions.keys() {
-        if aliases
-            .get(key)
-            .is_some_and(|alias| alias.source == alias.base)
-        {
+        if aliases.get(key).is_some_and(|alias| alias.source == alias.base) {
             for dependent in aliases.for_base(key).filter(|alias| alias.owned) {
                 targets.insert(dependent.source, key);
             }
         }
     }
     // A real definition of a derived source overrides propagation from its base.
-    targets.extend(
-        definitions
-            .iter()
-            .map(|(&source, &target)| (source, target)),
-    );
+    targets.extend(definitions.iter().map(|(&source, &target)| (source, target)));
     let rows = aliases
         .rows()
         .map(|mut alias| {
@@ -179,14 +155,10 @@ fn prepare_present(
             alias
         })
         .collect::<Vec<_>>();
-    let next = view
-        .rebind(&rows)
-        .ok_or("cannot retire generated auto-import ownership")?;
+    let next = view.rebind(&rows).ok_or("cannot retire generated auto-import ownership")?;
     for &key in targets.keys() {
         if let Some(roots) = &mut state.roots
-            && roots
-                .for_key(key)
-                .any(|root| matches!(root.action, bald_pe_incr_roots::Action::Alias(_)))
+            && roots.for_key(key).any(|root| matches!(root.action, bald_pe_incr_roots::Action::Alias(_)))
         {
             roots.suppress(key, true);
         }
@@ -205,10 +177,7 @@ fn prepare_present(
 // Keep absent-feature checks in the caller: entering the full repair routine
 // needlessly faults in its code and stack on ordinary warm links.
 #[inline(always)]
-pub fn propagate(
-    state: &mut State<'_>,
-    bases: impl Iterator<Item = u128>,
-) -> Result<Vec<u128>, Decline> {
+pub fn propagate(state: &mut State<'_>, bases: impl Iterator<Item = u128>) -> Result<Vec<u128>, Decline> {
     if state.pseudo.is_none() {
         return Ok(Vec::new());
     }
@@ -216,10 +185,7 @@ pub fn propagate(
 }
 
 #[inline(never)]
-fn propagate_present(
-    state: &mut State<'_>,
-    bases: impl Iterator<Item = u128>,
-) -> Result<Vec<u128>, Decline> {
+fn propagate_present(state: &mut State<'_>, bases: impl Iterator<Item = u128>) -> Result<Vec<u128>, Decline> {
     let Some(bytes) = &state.pseudo else {
         return Ok(Vec::new());
     };
@@ -227,15 +193,10 @@ fn propagate_present(
     let aliases = view.aliases();
     let mut changes = BTreeMap::new();
     for base in bases {
-        if !aliases
-            .get(base)
-            .is_some_and(|alias| alias.base == base && !alias.owned)
-        {
+        if !aliases.get(base).is_some_and(|alias| alias.base == base && !alias.owned) {
             continue;
         }
-        let value = state
-            .resolve_key(base)
-            .ok_or("real auto-import base lost its definition")?;
+        let value = state.resolve_key(base).ok_or("real auto-import base lost its definition")?;
         for alias in aliases.for_base(base).filter(|alias| alias.owned) {
             if state.resolve_key(alias.source) != Some(value) {
                 changes.insert(alias.source, value);

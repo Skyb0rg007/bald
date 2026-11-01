@@ -27,9 +27,7 @@ fn deferred_scalar_routes_require_the_invocations_binding_proof() {
         );
         let link = |cold| {
             let mut command = Command::new(env!("CARGO_BIN_EXE_bald"));
-            command
-                .current_dir(dir)
-                .env("BALD_CACHE", if cold { "0" } else { "cache" });
+            command.current_dir(dir).env("BALD_CACHE", if cold { "0" } else { "cache" });
             if rewrite {
                 command.args(["-z", "rewrite-endbr"]);
             }
@@ -66,10 +64,7 @@ fn deferred_scalar_routes_require_the_invocations_binding_proof() {
                     assert!(!log.contains("patch-link"), "{log}");
                 }
             }
-            assert_eq!(
-                Command::new(dir.join("out")).status().unwrap().code(),
-                Some(exit)
-            );
+            assert_eq!(Command::new(dir.join("out")).status().unwrap().code(), Some(exit));
             let bytes = std::fs::read(dir.join("out")).unwrap();
             link(true);
             assert_eq!(bytes, std::fs::read(dir.join("fresh")).unwrap());

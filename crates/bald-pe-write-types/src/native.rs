@@ -17,15 +17,9 @@ pub(super) fn absolute(base: &str, path: &str) -> String {
     joined.push(b'/');
     joined.extend_from_slice(&path);
     let is_separator = |b: &u8| matches!(b, b'/' | b'\\');
-    let unc = joined.len() > 2
-        && is_separator(&joined[0])
-        && is_separator(&joined[1])
-        && !is_separator(&joined[2]);
+    let unc = joined.len() > 2 && is_separator(&joined[0]) && is_separator(&joined[1]) && !is_separator(&joined[2]);
     let (server, rest) = if unc {
-        let end = joined[2..]
-            .iter()
-            .position(is_separator)
-            .map_or(joined.len(), |at| at + 2);
+        let end = joined[2..].iter().position(is_separator).map_or(joined.len(), |at| at + 2);
         (&joined[2..end], &joined[end..])
     } else {
         (&[][..], joined.as_slice())
@@ -35,17 +29,9 @@ pub(super) fn absolute(base: &str, path: &str) -> String {
         if part == b"." || part.is_empty() && !parts.is_empty() {
             continue;
         }
-        if part == b".."
-            && parts
-                .last()
-                .is_some_and(|p| !p.is_empty() && *p != b".." && !p.ends_with(b":"))
-        {
+        if part == b".." && parts.last().is_some_and(|p| !p.is_empty() && *p != b".." && !p.ends_with(b":")) {
             parts.pop();
-        } else if part != b".."
-            || !parts
-                .last()
-                .is_some_and(|p| p.is_empty() || p.ends_with(b":"))
-        {
+        } else if part != b".." || !parts.last().is_some_and(|p| p.is_empty() || p.ends_with(b":")) {
             parts.push(part);
         }
     }
@@ -66,10 +52,7 @@ pub(super) fn absolute(base: &str, path: &str) -> String {
     bald_input_file_name::encode(&out).into_owned()
 }
 
-pub(super) fn command_line<'a>(
-    args: impl Iterator<Item = &'a str>,
-    keep: impl Fn(&&str) -> bool,
-) -> String {
+pub(super) fn command_line<'a>(args: impl Iterator<Item = &'a str>, keep: impl Fn(&&str) -> bool) -> String {
     let mut args = args.peekable();
     if args.peek().copied() != Some(bald_native_argv::HEADER) {
         return bald_pdb_linker::command_line(&args.filter(keep).collect::<Vec<_>>());

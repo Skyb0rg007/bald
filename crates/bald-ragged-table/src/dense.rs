@@ -15,10 +15,7 @@ impl<T> DenseRange<T> {
         }
         let mut entries = Vec::with_capacity(width);
         entries.resize_with(width, || None);
-        Some(Self {
-            base: first,
-            entries,
-        })
+        Some(Self { base: first, entries })
     }
 
     #[inline]

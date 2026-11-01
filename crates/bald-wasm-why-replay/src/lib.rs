@@ -27,11 +27,8 @@ pub fn rewrite(input: Input<'_, '_>, rows: &mut Vec<Row>) {
         Some(file) => input.bitcode[file].0,
         None => input.objects[file].name.as_str(),
     };
-    let selected: HashMap<_, _> = input
-        .selected
-        .iter()
-        .filter_map(|&(member, symbol)| symbol.map(|id| (member, (input.symbol)(id))))
-        .collect();
+    let selected: HashMap<_, _> =
+        input.selected.iter().filter_map(|&(member, symbol)| symbol.map(|id| (member, (input.symbol)(id)))).collect();
     let by_file: HashMap<_, _> = input
         .members
         .iter()
@@ -42,9 +39,7 @@ pub fn rewrite(input: Input<'_, '_>, rows: &mut Vec<Row>) {
                 .bitcode_members
                 .iter()
                 .enumerate()
-                .filter_map(|(member, &file)| {
-                    file.map(|file| (input.objects.len() + file, member))
-                }),
+                .filter_map(|(member, &file)| file.map(|file| (input.objects.len() + file, member))),
         )
         .collect();
     let mut cursors = vec![0; input.objects.len() + input.bitcode.len()];
@@ -60,12 +55,7 @@ pub fn rewrite(input: Input<'_, '_>, rows: &mut Vec<Row>) {
                 {
                     let reference = referrers.get(symbol).cloned().unwrap_or_else(|| {
                         if !input.opts.undefined.iter().any(|name| name == symbol)
-                            && input
-                                .opts
-                                .exports
-                                .iter()
-                                .chain(&input.opts.export_if_defined)
-                                .any(|name| name == symbol)
+                            && input.opts.exports.iter().chain(&input.opts.export_if_defined).any(|name| name == symbol)
                         {
                             "--export"
                         } else if input.opts.entry.as_deref() == Some(symbol) {
@@ -75,17 +65,7 @@ pub fn rewrite(input: Input<'_, '_>, rows: &mut Vec<Row>) {
                         }
                         .into()
                     });
-                    pending.insert(
-                        file,
-                        (
-                            member,
-                            (
-                                reference,
-                                input.lazy[member].name.to_owned(),
-                                symbol.to_owned(),
-                            ),
-                        ),
-                    );
+                    pending.insert(file, (member, (reference, input.lazy[member].name.to_owned(), symbol.to_owned())));
                 }
                 continue;
             }
@@ -106,9 +86,7 @@ pub fn rewrite(input: Input<'_, '_>, rows: &mut Vec<Row>) {
             let end = end.min(symbols.len());
             for (name, flags) in &symbols[*cursor..end] {
                 if flags & 0x700 == 0x400 {
-                    referrers
-                        .entry(String::from_utf8_lossy(name).into_owned())
-                        .or_insert_with(|| source.to_owned());
+                    referrers.entry(String::from_utf8_lossy(name).into_owned()).or_insert_with(|| source.to_owned());
                 }
             }
             *cursor = end;
@@ -117,9 +95,7 @@ pub fn rewrite(input: Input<'_, '_>, rows: &mut Vec<Row>) {
             let end = end.min(symbols.len());
             for symbol in &symbols[*cursor..end] {
                 if symbol.undefined() && !symbol.weak() && !symbol.local() {
-                    referrers
-                        .entry(symbol.name.to_owned())
-                        .or_insert_with(|| source.to_owned());
+                    referrers.entry(symbol.name.to_owned()).or_insert_with(|| source.to_owned());
                 }
             }
             *cursor = end;

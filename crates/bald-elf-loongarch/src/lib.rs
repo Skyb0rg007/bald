@@ -130,32 +130,16 @@ pub const fn r_word(elf32: bool) -> u32 {
     if elf32 { R_LARCH_32 } else { R_LARCH_64 }
 }
 pub const fn r_tpoff(elf32: bool) -> u32 {
-    if elf32 {
-        R_LARCH_TLS_TPREL32
-    } else {
-        R_LARCH_TLS_TPREL64
-    }
+    if elf32 { R_LARCH_TLS_TPREL32 } else { R_LARCH_TLS_TPREL64 }
 }
 pub const fn r_tlsdesc(elf32: bool) -> u32 {
-    if elf32 {
-        R_LARCH_TLS_DESC32
-    } else {
-        R_LARCH_TLS_DESC64
-    }
+    if elf32 { R_LARCH_TLS_DESC32 } else { R_LARCH_TLS_DESC64 }
 }
 pub const fn r_dtpmod(elf32: bool) -> u32 {
-    if elf32 {
-        R_LARCH_TLS_DTPMOD32
-    } else {
-        R_LARCH_TLS_DTPMOD64
-    }
+    if elf32 { R_LARCH_TLS_DTPMOD32 } else { R_LARCH_TLS_DTPMOD64 }
 }
 pub const fn r_dtpoff(elf32: bool) -> u32 {
-    if elf32 {
-        R_LARCH_TLS_DTPREL32
-    } else {
-        R_LARCH_TLS_DTPREL64
-    }
+    if elf32 { R_LARCH_TLS_DTPREL32 } else { R_LARCH_TLS_DTPREL64 }
 }
 
 /// A LoongArch relocation's psABI name, for diagnostics.
@@ -316,11 +300,7 @@ pub const fn hi20(value: u64, pc: u64) -> u32 {
 /// sign extensions of the low 12 and 32 bits.
 #[inline(always)]
 pub const fn higher(value: u64, pc: u64) -> u64 {
-    let adjust = if value & 0x800 != 0 {
-        0x1000u64.wrapping_sub(0x1_0000_0000)
-    } else {
-        0
-    };
+    let adjust = if value & 0x800 != 0 { 0x1000u64.wrapping_sub(0x1_0000_0000) } else { 0 };
     page(value.wrapping_add(0x8000_0000).wrapping_add(adjust)).wrapping_sub(page(pc))
 }
 
@@ -456,12 +436,7 @@ pub const PLT_ENTRY_LD_W: u32 = 0x2880_01ef;
 /// The words of a PLT entry at `pc` that loads `slot`.
 pub const fn plt_entry(slot: u64, pc: u64, la32: bool) -> [u32; 4] {
     let ld = if la32 { PLT_ENTRY_LD_W } else { PLT_ENTRY[1] };
-    [
-        j20(PLT_ENTRY[0], hi20(slot, pc) as u64),
-        k12(ld, slot),
-        PLT_ENTRY[2],
-        PLT_ENTRY[3],
-    ]
+    [j20(PLT_ENTRY[0], hi20(slot, pc) as u64), k12(ld, slot), PLT_ENTRY[2], PLT_ENTRY[3]]
 }
 
 /// PLT0 at `pc` for a `.got.plt` at `got_plt`.
@@ -482,14 +457,9 @@ mod tests {
         // pcalau12i + addi.d reach ±2 GiB:
         // page(pc) + (hi20 << 12) + sext(lo12) == value.
         for pc in [0x1_2000_0000u64, 0x1_2000_0ffc, 0x7fff_f000] {
-            for value in [
-                pc,
-                pc + 0x7ff,
-                pc + 0x800,
-                pc - 0x801,
-                page(pc) + 0x7fff_f7ff,
-                page(pc).wrapping_sub(0x8000_0000),
-            ] {
+            for value in
+                [pc, pc + 0x7ff, pc + 0x800, pc - 0x801, page(pc) + 0x7fff_f7ff, page(pc).wrapping_sub(0x8000_0000)]
+            {
                 let hi = hi20(value, pc) as u64;
                 let hi = ((hi << 44) as i64 >> 32) as u64;
                 let lo = ((value << 52) as i64 >> 52) as u64;
@@ -501,20 +471,13 @@ mod tests {
     #[test]
     fn large_model_sequence_rebuilds_any_target() {
         for pc in [0x1_2000_0000u64, 0x1_2345_6ffc] {
-            for value in [
-                0u64,
-                0x800,
-                0xffff_ffff_ffff_f800,
-                0x1234_5678_9abc_def0,
-                pc + 8,
-            ] {
+            for value in [0u64, 0x800, 0xffff_ffff_ffff_f800, 0x1234_5678_9abc_def0, pc + 8] {
                 // pcalau12i t0; addi.d t1, zero, lo12; lu32i.d t1, lo20;
                 // lu52i.d t1, t1, hi12; add.d t0, t0, t1.
                 let hi = ((u64::from(hi20(value, pc)) << 44) as i64 >> 32) as u64;
                 let t0 = page(pc).wrapping_add(hi);
                 let mut t1 = ((value << 52) as i64 >> 52) as u64;
-                t1 = (t1 & 0xffff_ffff)
-                    | ((u64::from(higher20(value, pc)) << 44) as i64 >> 12) as u64;
+                t1 = (t1 & 0xffff_ffff) | ((u64::from(higher20(value, pc)) << 44) as i64 >> 12) as u64;
                 t1 = (t1 & 0x000f_ffff_ffff_ffff) | (u64::from(highest12(value, pc)) << 52);
                 assert_eq!(t0.wrapping_add(t1), value, "pc={pc:#x} value={value:#x}");
             }

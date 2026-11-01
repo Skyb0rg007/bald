@@ -36,9 +36,7 @@ fn retained_windows_ignore_only_protected_output_bytes() {
             let sec = section(48, &records);
             let windows = relocation_windows(
                 arch,
-                sec.rela
-                    .as_ref()
-                    .map_or(&[], |rela| rela.bytes(&[]).unwrap()),
+                sec.rela.as_ref().map_or(&[], |rela| rela.bytes(&[]).unwrap()),
                 sec.body.len,
                 true,
             )
@@ -59,14 +57,7 @@ fn retained_windows_ignore_only_protected_output_bytes() {
                 }
             }
             let compare = |out: &[u8]| {
-                matches_output(
-                    WindowUnion::from_pairs(windows.to_vec()).view(),
-                    &sec,
-                    &data,
-                    Some(&(0, 48)),
-                    None,
-                    out,
-                )
+                matches_output(WindowUnion::from_pairs(windows.to_vec()).view(), &sec, &data, Some(&(0, 48)), None, out)
             };
             assert!(compare(&output), "{arch:?}");
             for at in 0..48 {
@@ -98,17 +89,10 @@ fn retained_windows_ignore_only_protected_output_bytes() {
 #[test]
 fn retained_relaxed_windows_compare_gaps_at_their_shifted_offsets() {
     let sec = section(48, &[(8, R_RISCV_CALL_PLT, 0), (24, R_RISCV_ALIGN, 8)]);
-    let windows = relocation_windows(
-        Arch::Riscv64,
-        sec.rela.as_ref().unwrap().bytes(&[]).unwrap(),
-        sec.body.len,
-        true,
-    )
-    .unwrap();
+    let windows =
+        relocation_windows(Arch::Riscv64, sec.rela.as_ref().unwrap().bytes(&[]).unwrap(), sec.body.len, true).unwrap();
     let data: Vec<_> = (0..51).collect();
-    let survivors: Vec<_> = (0..48)
-        .filter(|at| !(12..16).contains(at) && !(28..32).contains(at))
-        .collect();
+    let survivors: Vec<_> = (0..48).filter(|at| !(12..16).contains(at) && !(28..32).contains(at)).collect();
     let protected = |at| (8..16).contains(&at) || (24..32).contains(&at);
     let mut output: Vec<_> = survivors.iter().map(|&at| data[at + 3]).collect();
     for (byte, &at) in output.iter_mut().zip(&survivors) {
@@ -130,11 +114,7 @@ fn retained_relaxed_windows_compare_gaps_at_their_shifted_offsets() {
     assert!(compare(&output, &deletions, 40));
     for (offset, &input) in survivors.iter().enumerate() {
         output[offset] ^= 1;
-        assert_eq!(
-            compare(&output, &deletions, 40),
-            protected(input),
-            "byte={input}"
-        );
+        assert_eq!(compare(&output, &deletions, 40), protected(input), "byte={input}");
         output[offset] ^= 1;
     }
     let outside = vec![(16, 4), (28, 4)];
@@ -178,19 +158,10 @@ fn changed_gap_plans_preserve_every_protected_and_unchanged_byte() {
         if mask == 0 {
             continue;
         }
-        let Comparison::Gaps(copies) = comparison else {
-            panic!("missing changed spans")
-        };
-        assert_eq!(
-            copies
-                .iter()
-                .map(|c| (c.input_start, c.input_end, c.output_start))
-                .collect::<Vec<_>>(),
-            expected
-        );
+        let Comparison::Gaps(copies) = comparison else { panic!("missing changed spans") };
+        assert_eq!(copies.iter().map(|c| (c.input_start, c.input_end, c.output_start)).collect::<Vec<_>>(), expected);
         for copy in copies {
-            output
-                [5 + copy.output_start..5 + copy.output_start + copy.input_end - copy.input_start]
+            output[5 + copy.output_start..5 + copy.output_start + copy.input_end - copy.input_start]
                 .copy_from_slice(&data[3 + copy.input_start..3 + copy.input_end]);
         }
         assert_eq!(&output[..5], &before[..5]);
@@ -217,27 +188,13 @@ fn changed_gap_plans_require_non_code_and_complete_placement() {
     let output = vec![2; 64];
     for job in [None, Some((0, 63)), Some((1, 64))] {
         assert!(matches!(
-            compare_output(
-                WindowUnion::from_pairs(windows.to_vec()).view(),
-                &sec,
-                &data,
-                job.as_ref(),
-                None,
-                &output
-            ),
+            compare_output(WindowUnion::from_pairs(windows.to_vec()).view(), &sec, &data, job.as_ref(), None, &output),
             Comparison::Changed
         ));
     }
     sec.executable = true;
     assert!(matches!(
-        compare_output(
-            WindowUnion::from_pairs(windows.to_vec()).view(),
-            &sec,
-            &data,
-            Some(&(0, 64)),
-            None,
-            &output
-        ),
+        compare_output(WindowUnion::from_pairs(windows.to_vec()).view(), &sec, &data, Some(&(0, 64)), None, &output),
         Comparison::Changed
     ));
     sec.executable = false;
@@ -284,9 +241,7 @@ fn many_changed_gaps_fall_back_to_a_complete_window_patch() {
             &output,
         );
         if count == 8 {
-            let Comparison::Gaps(copies) = comparison else {
-                panic!("missing eight spans")
-            };
+            let Comparison::Gaps(copies) = comparison else { panic!("missing eight spans") };
             assert_eq!(copies.len(), 8);
         } else {
             assert!(matches!(comparison, Comparison::Changed));
@@ -301,19 +256,14 @@ fn compact_and_explicit_comparisons_agree_on_every_byte_and_bounded_gap_fallback
         let len = 3 + 65 * 16;
         let sec = section(len, &[]);
         let compact = RegularWindows::with_width(3, 16, 65, width, len).unwrap();
-        let explicit =
-            WindowUnion::from_pairs(compact.view().iter().map(|w| (w.start, w.end)).collect());
+        let explicit = WindowUnion::from_pairs(compact.view().iter().map(|w| (w.start, w.end)).collect());
         let data = vec![0xa5; len + 3];
         let key = |result| match result {
             Comparison::Unchanged => (0, Vec::new()),
             Comparison::Changed => (1, Vec::new()),
-            Comparison::Gaps(copies) => (
-                2,
-                copies
-                    .iter()
-                    .map(|c| (c.input_start, c.input_end, c.output_start))
-                    .collect(),
-            ),
+            Comparison::Gaps(copies) => {
+                (2, copies.iter().map(|c| (c.input_start, c.input_end, c.output_start)).collect())
+            }
         };
         for count in [1, 8, 9, 65] {
             for at in 0..len {
@@ -322,22 +272,8 @@ fn compact_and_explicit_comparisons_agree_on_every_byte_and_bounded_gap_fallback
                 for i in 0..count - 1 {
                     output[3 + width + i * 16] ^= 1;
                 }
-                let left = compare_output(
-                    compact.view(),
-                    &sec,
-                    &data,
-                    Some(&(0, len as u64)),
-                    None,
-                    &output,
-                );
-                let right = compare_output(
-                    explicit.view(),
-                    &sec,
-                    &data,
-                    Some(&(0, len as u64)),
-                    None,
-                    &output,
-                );
+                let left = compare_output(compact.view(), &sec, &data, Some(&(0, len as u64)), None, &output);
+                let right = compare_output(explicit.view(), &sec, &data, Some(&(0, len as u64)), None, &output);
                 assert_eq!(key(left), key(right), "count={count}, byte={at}");
             }
         }
@@ -371,10 +307,7 @@ fn exact_gap_equality_checks_all_bytes_at_unaligned_offsets_and_size_boundaries(
     }
     for left_len in 0..=17 {
         for right_len in 0..=17 {
-            assert_eq!(
-                equal_gap(&vec![9; left_len], &vec![9; right_len]),
-                left_len == right_len
-            );
+            assert_eq!(equal_gap(&vec![9; left_len], &vec![9; right_len]), left_len == right_len);
         }
     }
     let mut paired = [0; 8];

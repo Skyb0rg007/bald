@@ -63,12 +63,5 @@ fn record(data: &[u8], at: usize) -> Option<(Entry, usize)> {
     if !native(data.get(start..end)?) {
         return None;
     }
-    Some((
-        Entry {
-            bytes: start..end,
-            digest,
-            hash: OnceLock::new(),
-        },
-        end.checked_next_multiple_of(8)?,
-    ))
+    Some((Entry { bytes: start..end, digest, hash: OnceLock::new() }, end.checked_next_multiple_of(8)?))
 }

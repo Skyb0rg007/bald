@@ -55,16 +55,9 @@ const ORDER: [OutputSectionId; 1] = [OutputSectionId::from_u32(0)];
 
 #[test]
 fn duplicate_gnu_names_hold_members_and_keep_separate_file_ranges() {
-    let sections = script(
-        "text PT_LOAD FLAGS(5); text PT_LOAD FLAGS(7);",
-        ":text",
-        false,
-    );
+    let sections = script("text PT_LOAD FLAGS(5); text PT_LOAD FLAGS(7);", ":text", false);
     let outputs = [output(8192)];
-    assert_eq!(
-        phdr_members(&sections, &outputs, &ORDER).unwrap(),
-        [vec![0], vec![0]]
-    );
+    assert_eq!(phdr_members(&sections, &outputs, &ORDER).unwrap(), [vec![0], vec![0]]);
     let loads = [load(4096), load(8192)];
     let phdrs = declared_phdrs(&DeclaredPhdrInputs {
         anchors: &[],
@@ -72,10 +65,7 @@ fn duplicate_gnu_names_hold_members_and_keep_separate_file_ranges() {
         output_sections: &outputs,
         order: &ORDER,
         load_segments: &loads,
-        symbols: ScriptSymbols {
-            values: &Default::default(),
-            sections: &Default::default(),
-        },
+        symbols: ScriptSymbols { values: &Default::default(), sections: &Default::default() },
         object_symbols: &Default::default(),
         headers_size: 176,
         page_size: 4096,
@@ -86,26 +76,17 @@ fn duplicate_gnu_names_hold_members_and_keep_separate_file_ranges() {
     .unwrap()
     .0;
     assert_eq!(
-        phdrs
-            .iter()
-            .map(|p| (p.p_offset, p.p_filesz, p.p_memsz, p.p_flags))
-            .collect::<Vec<_>>(),
+        phdrs.iter().map(|p| (p.p_offset, p.p_filesz, p.p_memsz, p.p_flags)).collect::<Vec<_>>(),
         [(4096, 12, 12, 5), (8192, 12, 12, 7)]
     );
 }
 
 #[test]
 fn lld_uses_first_duplicate_name_and_omits_unused_loads() {
-    for declarations in [
-        "text PT_LOAD FLAGS(5); text PT_LOAD FLAGS(7);",
-        "text PT_LOAD FLAGS(5); other PT_LOAD;",
-    ] {
+    for declarations in ["text PT_LOAD FLAGS(5); text PT_LOAD FLAGS(7);", "text PT_LOAD FLAGS(5); other PT_LOAD;"] {
         let sections = script(declarations, ":text", true);
         let outputs = [output(4096)];
-        assert_eq!(
-            phdr_members(&sections, &outputs, &ORDER).unwrap(),
-            [vec![0], vec![]]
-        );
+        assert_eq!(phdr_members(&sections, &outputs, &ORDER).unwrap(), [vec![0], vec![]]);
         assert_eq!(phdr_count(&sections, &outputs, &ORDER).unwrap(), 2);
         let phdrs = declared_phdrs(&DeclaredPhdrInputs {
             anchors: &[],
@@ -113,10 +94,7 @@ fn lld_uses_first_duplicate_name_and_omits_unused_loads() {
             output_sections: &outputs,
             order: &ORDER,
             load_segments: &[load(4096)],
-            symbols: ScriptSymbols {
-                values: &Default::default(),
-                sections: &Default::default(),
-            },
+            symbols: ScriptSymbols { values: &Default::default(), sections: &Default::default() },
             object_symbols: &Default::default(),
             headers_size: 120,
             page_size: 4096,
@@ -134,20 +112,11 @@ fn lld_uses_first_duplicate_name_and_omits_unused_loads() {
 #[test]
 fn lld_last_load_controls_placement_without_discarding_any_membership() {
     let sections = script("a PT_LOAD; meta PT_NULL; b PT_LOAD;", ":a :meta :b", true);
-    assert_eq!(
-        phdr_members(&sections, &[output(4096)], &ORDER).unwrap(),
-        [vec![0], vec![0], vec![0]]
-    );
+    assert_eq!(phdr_members(&sections, &[output(4096)], &ORDER).unwrap(), [vec![0], vec![0], vec![0]]);
     assert_eq!(phdr_count(&sections, &[output(4096)], &ORDER).unwrap(), 3);
-    for (tags, owner) in [
-        (":a :meta :b", 2),
-        (":b :meta :a", 0),
-        (":a :b :a", 0),
-        (":b :a :b", 2),
-    ] {
+    for (tags, owner) in [(":a :meta :b", 2), (":b :meta :a", 0), (":a :b :a", 0), (":b :a :b", 2)] {
         let sections = script("a PT_LOAD; meta PT_NULL; b PT_LOAD;", tags, true);
-        let groups =
-            bald_layout_script_phdr::load_groups(&sections, &[output(4096)], &ORDER, &[]).unwrap();
+        let groups = bald_layout_script_phdr::load_groups(&sections, &[output(4096)], &ORDER, &[]).unwrap();
         assert_eq!(groups, [(owner, vec![(0, 0)])]);
         let phdrs = declared_phdrs(&DeclaredPhdrInputs {
             anchors: &[],
@@ -155,10 +124,7 @@ fn lld_last_load_controls_placement_without_discarding_any_membership() {
             output_sections: &[output(4096)],
             order: &ORDER,
             load_segments: &[load(4096)],
-            symbols: ScriptSymbols {
-                values: &Default::default(),
-                sections: &Default::default(),
-            },
+            symbols: ScriptSymbols { values: &Default::default(), sections: &Default::default() },
             object_symbols: &Default::default(),
             headers_size: 232,
             page_size: 4096,
@@ -170,14 +136,7 @@ fn lld_last_load_controls_placement_without_discarding_any_membership() {
         .0;
         assert_eq!(phdrs.len(), 3);
         for index in [0, 2] {
-            assert_eq!(
-                (
-                    phdrs[index].p_offset,
-                    phdrs[index].p_vaddr,
-                    phdrs[index].p_filesz
-                ),
-                (4096, 0x400000, 12)
-            );
+            assert_eq!((phdrs[index].p_offset, phdrs[index].p_vaddr, phdrs[index].p_filesz), (4096, 0x400000, 12));
         }
     }
 }
@@ -192,10 +151,7 @@ fn backwards_gnu_at_retains_physical_extent_and_moves_file_payload() {
         output_sections: &outputs,
         order: &ORDER,
         load_segments: &[load(4096)],
-        symbols: ScriptSymbols {
-            values: &Default::default(),
-            sections: &Default::default(),
-        },
+        symbols: ScriptSymbols { values: &Default::default(), sections: &Default::default() },
         object_symbols: &Default::default(),
         headers_size: 120,
         page_size: 4096,
@@ -206,23 +162,9 @@ fn backwards_gnu_at_retains_physical_extent_and_moves_file_payload() {
     .unwrap()
     .0;
     let mut end = 4108;
-    bald_layout_script_phdr::apply_at_padding(
-        &sections,
-        &mut outputs,
-        &ORDER,
-        &[],
-        &mut headers,
-        &mut end,
-    )
-    .unwrap();
+    bald_layout_script_phdr::apply_at_padding(&sections, &mut outputs, &ORDER, &[], &mut headers, &mut end).unwrap();
     assert_eq!(
-        (
-            headers[0].p_offset,
-            headers[0].p_vaddr,
-            headers[0].p_paddr,
-            headers[0].p_filesz,
-            headers[0].p_memsz
-        ),
+        (headers[0].p_offset, headers[0].p_vaddr, headers[0].p_paddr, headers[0].p_filesz, headers[0].p_memsz),
         (4096, 0x400000, 0, 0x40000c, 0x40000c)
     );
     assert_eq!(outputs[0].offset, FileOffset::new(0x401000));
@@ -231,11 +173,7 @@ fn backwards_gnu_at_retains_physical_extent_and_moves_file_payload() {
 
 #[test]
 fn unused_gnu_load_starts_after_the_program_header_table() {
-    let sections = script(
-        "text PT_LOAD FLAGS(5); unused PT_LOAD FLAGS(7);",
-        ":text",
-        false,
-    );
+    let sections = script("text PT_LOAD FLAGS(5); unused PT_LOAD FLAGS(7);", ":text", false);
     let outputs = [output(4096)];
     let headers = declared_phdrs(&DeclaredPhdrInputs {
         anchors: &[],
@@ -243,10 +181,7 @@ fn unused_gnu_load_starts_after_the_program_header_table() {
         output_sections: &outputs,
         order: &ORDER,
         load_segments: &[load(4096)],
-        symbols: ScriptSymbols {
-            values: &Default::default(),
-            sections: &Default::default(),
-        },
+        symbols: ScriptSymbols { values: &Default::default(), sections: &Default::default() },
         object_symbols: &Default::default(),
         headers_size: 176,
         page_size: 4096,
@@ -256,10 +191,7 @@ fn unused_gnu_load_starts_after_the_program_header_table() {
     })
     .unwrap()
     .0;
-    assert_eq!(
-        (headers[1].p_offset, headers[1].p_filesz, headers[1].p_memsz),
-        (176, 0, 0)
-    );
+    assert_eq!((headers[1].p_offset, headers[1].p_filesz, headers[1].p_memsz), (176, 0, 0));
 }
 
 #[test]
@@ -267,11 +199,7 @@ fn default_prefix_joins_later_load_tags_only_when_they_are_referenced() {
     for extra in [false, true] {
         let text = format!(
             "PHDRS {{ text PT_LOAD FLAGS(5); other PT_LOAD FLAGS(7); }} SECTIONS {{ .text : {{ }} :text {} }}",
-            if extra {
-                ".extra 0x601000 : { BYTE(31) } :other"
-            } else {
-                ""
-            },
+            if extra { ".extra 0x601000 : { BYTE(31) } :other" } else { "" },
         );
         let mut sections = bald_script_parse::parse(&text).unwrap().sections.unwrap();
         sections.default_precedes = true;
@@ -289,16 +217,10 @@ fn default_prefix_joins_later_load_tags_only_when_they_are_referenced() {
             appended.script_command = std::num::NonZeroU32::new(2);
             outputs.push(appended);
         }
-        let order: Vec<_> = (0..outputs.len())
-            .map(OutputSectionId::from_usize_unchecked)
-            .collect();
+        let order: Vec<_> = (0..outputs.len()).map(OutputSectionId::from_usize_unchecked).collect();
         assert_eq!(
             phdr_members(&sections, &outputs, &order).unwrap(),
-            if extra {
-                vec![vec![0], vec![0, 1]]
-            } else {
-                vec![vec![0], vec![]]
-            }
+            if extra { vec![vec![0], vec![0, 1]] } else { vec![vec![0], vec![]] }
         );
     }
 }
@@ -315,10 +237,7 @@ fn headers_for(
         output_sections: outputs,
         order,
         load_segments: loads,
-        symbols: ScriptSymbols {
-            values: &Default::default(),
-            sections: &Default::default(),
-        },
+        symbols: ScriptSymbols { values: &Default::default(), sections: &Default::default() },
         object_symbols: &Default::default(),
         headers_size: 176,
         page_size: 4096,
@@ -332,43 +251,33 @@ fn headers_for(
 
 #[test]
 fn unused_gnu_at_load_retains_the_payload_end_offset() {
-    let sections = script(
-        "text PT_LOAD FLAGS(5); unused PT_LOAD AT(0x800000) FLAGS(7);",
-        ":text",
-        false,
-    );
+    let sections = script("text PT_LOAD FLAGS(5); unused PT_LOAD AT(0x800000) FLAGS(7);", ":text", false);
     let headers = headers_for(&sections, &[output(4096)], &ORDER, &[load(4096)]);
     assert_eq!((headers[1].p_offset, headers[1].p_paddr), (4108, 0x800000));
 }
 
 #[test]
 fn unused_lld_nonload_header_has_zero_alignment() {
-    let sections = script(
-        "text PT_LOAD FLAGS(5); text PT_NOTE FLAGS(4);",
-        ":text",
-        true,
-    );
+    let sections = script("text PT_LOAD FLAGS(5); text PT_NOTE FLAGS(4);", ":text", true);
     let headers = headers_for(&sections, &[output(4096)], &ORDER, &[load(4096)]);
     assert_eq!((headers[1].p_align, headers[1].p_filesz), (0, 0));
 }
 
 #[test]
 fn lld_header_only_load_uses_the_page_before_the_first_payload() {
-    let sections = script(
-        "text PT_LOAD FLAGS(5); unused PT_LOAD FILEHDR PHDRS FLAGS(4);",
-        ":text",
-        true,
-    );
+    let sections = script("text PT_LOAD FLAGS(5); unused PT_LOAD FILEHDR PHDRS FLAGS(4);", ":text", true);
     let headers = headers_for(&sections, &[output(4096)], &ORDER, &[load(4096)]);
-    assert_eq!(
-        (headers[1].p_vaddr, headers[1].p_paddr, headers[1].p_filesz),
-        (0x3ff000, 0x3ff000, 176)
-    );
+    assert_eq!((headers[1].p_vaddr, headers[1].p_paddr, headers[1].p_filesz), (0x3ff000, 0x3ff000, 176));
 }
 
 #[test]
 fn load_memory_extent_follows_physical_group_order() {
-    let sections = bald_script_parse::parse("PHDRS { text PT_LOAD FLAGS(5); } SECTIONS { .text : { BYTE(1) } :text .extra : { BYTE(31) } :text }").unwrap().sections.unwrap();
+    let sections = bald_script_parse::parse(
+        "PHDRS { text PT_LOAD FLAGS(5); } SECTIONS { .text : { BYTE(1) } :text .extra : { BYTE(31) } :text }",
+    )
+    .unwrap()
+    .sections
+    .unwrap();
     let mut high = output(8192);
     high.addr = 0x401000;
     high.lma = Lma::at_vma(high.addr);
@@ -379,12 +288,8 @@ fn load_memory_extent_follows_physical_group_order() {
     let mut segment = load(4096);
     segment.filesz = 4108;
     segment.memsz = 4108;
-    let headers = headers_for(
-        &sections,
-        &[high, low],
-        &[OutputSectionId::from_u32(0), OutputSectionId::from_u32(1)],
-        &[segment],
-    );
+    let headers =
+        headers_for(&sections, &[high, low], &[OutputSectionId::from_u32(0), OutputSectionId::from_u32(1)], &[segment]);
     assert_eq!(headers[0].p_memsz, 4108);
 }
 
@@ -460,10 +365,7 @@ fn load_memory_extent_uses_placed_lmas_instead_of_output_order() {
         output_sections: &outputs,
         order: &[OutputSectionId::from_u32(0), OutputSectionId::from_u32(1)],
         load_segments: &loads,
-        symbols: ScriptSymbols {
-            values: &Default::default(),
-            sections: &Default::default(),
-        },
+        symbols: ScriptSymbols { values: &Default::default(), sections: &Default::default() },
         object_symbols: &Default::default(),
         headers_size: 116,
         page_size: 4096,
@@ -481,10 +383,7 @@ fn load_memory_extent_uses_placed_lmas_instead_of_output_order() {
 fn missing_gnu_regions_return_warnings_for_the_callers_diagnostic_policy() {
     let sections = script("text PT_LOAD FLAGS(5 + ORIGIN(missing));", ":text", false);
     let outputs = [output(4096)];
-    let symbols = ScriptSymbols {
-        values: &Default::default(),
-        sections: &Default::default(),
-    };
+    let symbols = ScriptSymbols { values: &Default::default(), sections: &Default::default() };
     let (headers, warnings) = declared_phdrs(&DeclaredPhdrInputs {
         anchors: &[],
         sections: &sections,
@@ -529,10 +428,7 @@ fn phdr_and_ordinary_missing_region_warnings_share_one_canonical_key() {
             output_sections: &[output(4096)],
             order: &ORDER,
             load_segments: &[load(4096)],
-            symbols: ScriptSymbols {
-                values: &Default::default(),
-                sections: &Default::default(),
-            },
+            symbols: ScriptSymbols { values: &Default::default(), sections: &Default::default() },
             object_symbols: &Default::default(),
             headers_size: 120,
             page_size: 4096,
@@ -550,35 +446,16 @@ fn phdr_and_ordinary_missing_region_warnings_share_one_canonical_key() {
 fn physical_sort_uses_final_at_expressions_and_target_width() {
     use bald_elf_types::Arch;
     use bald_layout_script_phdr::{bases::load_addresses, load_groups_at};
-    let sections = script(
-        "a PT_LOAD AT(base + SIZEOF(.text)); b PT_LOAD AT(0x100400000);",
-        ":a :b",
-        false,
-    );
+    let sections = script("a PT_LOAD AT(base + SIZEOF(.text)); b PT_LOAD AT(0x100400000);", ":a :b", false);
     let values = [(b"base".to_vec(), 0x900000)].into_iter().collect();
-    let symbols = ScriptSymbols {
-        values: &values,
-        sections: &Default::default(),
-    };
-    for (arch, addresses, first) in [
-        (Arch::X86_64, [Some(0x90000c), Some(0x100400000)], 0),
-        (Arch::X86, [Some(0x90000c), Some(0x400000)], 1),
-    ] {
-        let physical = load_addresses(
-            &sections,
-            &[output(4096)],
-            symbols,
-            &Default::default(),
-            176,
-            4096,
-            arch,
-        )
-        .unwrap();
+    let symbols = ScriptSymbols { values: &values, sections: &Default::default() };
+    for (arch, addresses, first) in
+        [(Arch::X86_64, [Some(0x90000c), Some(0x100400000)], 0), (Arch::X86, [Some(0x90000c), Some(0x400000)], 1)]
+    {
+        let physical =
+            load_addresses(&sections, &[output(4096)], symbols, &Default::default(), 176, 4096, arch).unwrap();
         assert_eq!(physical, addresses);
-        assert_eq!(
-            load_groups_at(&sections, &[output(4096)], &ORDER, &[], &physical).unwrap()[0].0,
-            first
-        );
+        assert_eq!(load_groups_at(&sections, &[output(4096)], &ORDER, &[], &physical).unwrap()[0].0, first);
     }
 }
 
@@ -611,10 +488,7 @@ fn lld_memory_extent_uses_all_virtual_members_with_distinct_load_owners() {
         output_sections: &outputs,
         order: &order,
         load_segments: &[load(4096), load(8192)],
-        symbols: ScriptSymbols {
-            values: &Default::default(),
-            sections: &Default::default(),
-        },
+        symbols: ScriptSymbols { values: &Default::default(), sections: &Default::default() },
         object_symbols: &Default::default(),
         headers_size: 176,
         page_size: 4096,
@@ -626,33 +500,16 @@ fn lld_memory_extent_uses_all_virtual_members_with_distinct_load_owners() {
     .0;
     assert_eq!(phdrs.len(), 2);
     assert_eq!(
-        (
-            phdrs[0].p_offset,
-            phdrs[0].p_paddr,
-            phdrs[0].p_filesz,
-            phdrs[0].p_memsz
-        ),
+        (phdrs[0].p_offset, phdrs[0].p_paddr, phdrs[0].p_filesz, phdrs[0].p_memsz),
         (4096, 0x900000, 0x1004, 0x1004)
     );
-    assert_eq!(
-        (
-            phdrs[1].p_offset,
-            phdrs[1].p_paddr,
-            phdrs[1].p_filesz,
-            phdrs[1].p_memsz
-        ),
-        (8192, 0xa00000, 4, 4)
-    );
+    assert_eq!((phdrs[1].p_offset, phdrs[1].p_paddr, phdrs[1].p_filesz, phdrs[1].p_memsz), (8192, 0xa00000, 4, 4));
 }
 
 #[test]
 fn only_gnu_inherits_load_at_for_overlapping_null_segment() {
     for lld in [false, true] {
-        let sections = script(
-            "text PT_LOAD AT(0x900000); meta PT_NULL;",
-            ":text :meta",
-            lld,
-        );
+        let sections = script("text PT_LOAD AT(0x900000); meta PT_NULL;", ":text :meta", lld);
         let mut out = output(4096);
         out.addr = 0x401000;
         // GNU placement has already applied PHDR AT to the section LMA.
@@ -667,10 +524,7 @@ fn only_gnu_inherits_load_at_for_overlapping_null_segment() {
             output_sections: &[out],
             order: &ORDER,
             load_segments: &[mapped],
-            symbols: ScriptSymbols {
-                values: &Default::default(),
-                sections: &Default::default(),
-            },
+            symbols: ScriptSymbols { values: &Default::default(), sections: &Default::default() },
             object_symbols: &Default::default(),
             headers_size: 176,
             page_size: 4096,
@@ -682,38 +536,22 @@ fn only_gnu_inherits_load_at_for_overlapping_null_segment() {
         .0;
         assert_eq!(phdrs[0].p_paddr, 0x900000);
         assert_eq!(phdrs[1].p_paddr, if lld { 0x401000 } else { 0x900000 });
-        assert_eq!(
-            (phdrs[1].p_vaddr, phdrs[1].p_filesz, phdrs[1].p_memsz),
-            (0x401000, 12, 12)
-        );
+        assert_eq!((phdrs[1].p_vaddr, phdrs[1].p_filesz, phdrs[1].p_memsz), (0x401000, 12, 12));
     }
 }
 
 #[test]
 fn lld_last_load_owns_bytes_without_discarding_declared_membership() {
     let sections = script("a PT_LOAD; meta PT_NULL; b PT_LOAD;", ":a :meta :b", true);
-    assert_eq!(
-        phdr_members(&sections, &[output(4096)], &ORDER).unwrap(),
-        [vec![0], vec![0], vec![0]]
-    );
+    assert_eq!(phdr_members(&sections, &[output(4096)], &ORDER).unwrap(), [vec![0], vec![0], vec![0]]);
     assert_eq!(phdr_count(&sections, &[output(4096)], &ORDER).unwrap(), 3);
-    let owners = bald_layout_script_phdr_members::load_members_with_anchors(
-        &sections,
-        &[output(4096)],
-        &ORDER,
-        &[],
-    )
-    .unwrap()
-    .owners;
+    let owners = bald_layout_script_phdr_members::load_members_with_anchors(&sections, &[output(4096)], &ORDER, &[])
+        .unwrap()
+        .owners;
     assert_eq!(owners, [Some(2)]);
     let reversed = script("a PT_LOAD; meta PT_NULL; b PT_LOAD;", ":b :meta :a", true);
-    let owners = bald_layout_script_phdr_members::load_members_with_anchors(
-        &reversed,
-        &[output(4096)],
-        &ORDER,
-        &[],
-    )
-    .unwrap()
-    .owners;
+    let owners = bald_layout_script_phdr_members::load_members_with_anchors(&reversed, &[output(4096)], &ORDER, &[])
+        .unwrap()
+        .owners;
     assert_eq!(owners, [Some(0)]);
 }

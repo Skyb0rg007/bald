@@ -44,9 +44,7 @@ pub fn append_identities(ids: &mut Vec<Id>, origin: &[u8], count: usize) {
     }));
 }
 /// Flatten object sections and return each object's starting node offset.
-pub fn section_identities<'a>(
-    objects: impl IntoIterator<Item = (&'a [u8], usize)>,
-) -> (Vec<Id>, Vec<usize>) {
+pub fn section_identities<'a>(objects: impl IntoIterator<Item = (&'a [u8], usize)>) -> (Vec<Id>, Vec<usize>) {
     let mut ids = Vec::new();
     let mut starts = vec![0];
     for (name, sections) in objects {
@@ -71,11 +69,8 @@ pub fn solve(
     key.bytes(b"incremental-graph-v2");
     key.bytes(phase.as_bytes());
     let key = key.finish();
-    let previous = session
-        .filter(|_| unique)
-        .and_then(|s| s.probe(key))
-        .and_then(|b| codec::decode(&b))
-        .unwrap_or_default();
+    let previous =
+        session.filter(|_| unique).and_then(|s| s.probe(key)).and_then(|b| codec::decode(&b)).unwrap_or_default();
     let (nodes, reused) = update_indexed(&previous, ids, edges, roots, &indices);
     let live = nodes.iter().map(|n| n.live).collect();
     if let Some(session) = session.filter(|_| unique)
@@ -98,12 +93,7 @@ pub fn solve(
 mod tests;
 
 #[cfg(test)]
-fn update(
-    previous: &[Node],
-    ids: &[Id],
-    edges: &[Vec<usize>],
-    roots: &[bool],
-) -> (Vec<Node>, usize) {
+fn update(previous: &[Node], ids: &[Id], edges: &[Vec<usize>], roots: &[bool]) -> (Vec<Node>, usize) {
     let indices = ids.iter().copied().collect();
     update_indexed(previous, ids, edges, roots, &indices)
 }
@@ -126,22 +116,13 @@ fn update_indexed(
             let mut targets: Vec<_> = edges[i].iter().map(|&j| ids[j]).collect();
             targets.sort_unstable();
             targets.dedup();
-            Node {
-                id,
-                edges: targets,
-                root: roots[i],
-                live: false,
-            }
+            Node { id, edges: targets, root: roots[i], live: false }
         })
         .collect();
     if previous.is_empty() {
         // Every node is dirty on a cold graph. Walk dense indices directly,
         // without allocating a union graph or hashing a dirty set.
-        let mut queue: Vec<_> = roots
-            .iter()
-            .enumerate()
-            .filter_map(|(i, &root)| root.then_some(i))
-            .collect();
+        let mut queue: Vec<_> = roots.iter().enumerate().filter_map(|(i, &root)| root.then_some(i)).collect();
         while let Some(i) = queue.pop() {
             if !std::mem::replace(&mut nodes[i].live, true) {
                 queue.extend(&edges[i]);
@@ -156,10 +137,7 @@ fn update_indexed(
         }
     }
     for node in &nodes {
-        if old
-            .get(&node.id)
-            .is_none_or(|old| old.root != node.root || old.edges != node.edges)
-        {
+        if old.get(&node.id).is_none_or(|old| old.root != node.root || old.edges != node.edges) {
             changed.push(node.id);
         }
     }
@@ -178,17 +156,8 @@ fn update_indexed(
         let current: FxHashMap<_, _> = nodes.iter().map(|node| (node.id, node)).collect();
         while let Some(id) = changed.pop() {
             if dirty.insert(id) {
-                changed.extend(
-                    old.get(&id)
-                        .into_iter()
-                        .flat_map(|node| node.edges.iter().copied()),
-                );
-                changed.extend(
-                    current
-                        .get(&id)
-                        .into_iter()
-                        .flat_map(|node| node.edges.iter().copied()),
-                );
+                changed.extend(old.get(&id).into_iter().flat_map(|node| node.edges.iter().copied()));
+                changed.extend(current.get(&id).into_iter().flat_map(|node| node.edges.iter().copied()));
             }
         }
     } else {
@@ -234,12 +203,7 @@ fn update_indexed(
     while let Some(i) = queue.pop() {
         nodes[i].live = true;
         if !std::mem::replace(&mut visited[i], true) {
-            queue.extend(
-                edges[i]
-                    .iter()
-                    .copied()
-                    .filter(|&j| dirty.contains(&nodes[j].id)),
-            );
+            queue.extend(edges[i].iter().copied().filter(|&j| dirty.contains(&nodes[j].id)));
         }
     }
     (nodes, reused)

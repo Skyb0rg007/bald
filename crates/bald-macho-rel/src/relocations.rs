@@ -9,10 +9,7 @@ use bald_ragged_table::RaggedTable;
 
 use crate::reachability::Reachability;
 
-#[expect(
-    clippy::too_many_arguments,
-    reason = "partial relocation dependencies remain explicit"
-)]
+#[expect(clippy::too_many_arguments, reason = "partial relocation dependencies remain explicit")]
 pub(super) fn rewrite(
     objects: &[MachoObject],
     arch: Arch,
@@ -45,10 +42,7 @@ pub(super) fn rewrite(
                 };
                 let relocation_type = relocation.r_type();
                 if arch == Arch::Arm64 && relocation_type == ARM64_RELOC_ADDEND {
-                    out[placement.out_sec.index()].relocs.push(RelocationInfo {
-                        r_address,
-                        r_info: relocation.r_info,
-                    });
+                    out[placement.out_sec.index()].relocs.push(RelocationInfo { r_address, r_info: relocation.r_info });
                     continue;
                 }
                 if relocation.is_extern() {
@@ -89,10 +83,7 @@ pub(super) fn rewrite(
     Ok(())
 }
 
-#[expect(
-    clippy::too_many_arguments,
-    reason = "the current symbol mapping and cache are independent inputs"
-)]
+#[expect(clippy::too_many_arguments, reason = "the current symbol mapping and cache are independent inputs")]
 fn rewrite_external(
     object: &MachoObject,
     object_index: ObjectId,
@@ -104,11 +95,7 @@ fn rewrite_external(
     reuse: Option<&bald_relink_reuse::Session>,
 ) -> Result<()> {
     let symbol_id = SymbolId::from_raw(relocation.symbolnum());
-    let Some(new) = symbol_map[object_index.index()]
-        .get(symbol_id.index())
-        .copied()
-        .flatten()
-    else {
+    let Some(new) = symbol_map[object_index.index()].get(symbol_id.index()).copied().flatten() else {
         bail!(
             "{}: relocation in ({},{}) names symbol {}, which the merged object has no entry for",
             object.name,
@@ -121,12 +108,7 @@ fn rewrite_external(
     if new > 0x00ff_ffff {
         bail!("-r output has more than 2^24 symbols");
     }
-    output.relocs.push(bald_macho_partial_reuse::external(
-        *relocation,
-        new,
-        r_address,
-        reuse,
-    ));
+    output.relocs.push(bald_macho_partial_reuse::external(*relocation, new, r_address, reuse));
     Ok(())
 }
 
@@ -185,10 +167,7 @@ fn rewrite_section(
             object.name, section.segname, section.sectname,
         )));
     }
-    if live
-        .carved_records
-        .contains_key(&AtomId::new(object_index, target_section_id))
-    {
+    if live.carved_records.contains_key(&AtomId::new(object_index, target_section_id)) {
         bail!(
             "{}: a relocation in ({},{}) points into ({},{}), whose records -r removes individually",
             object.name,
@@ -215,10 +194,7 @@ fn rewrite_section(
             target_section.sectname,
         );
     };
-    let target_delta = out[target.out_sec.index()]
-        .addr
-        .wrapping_add(target.offset)
-        .wrapping_sub(target_section.addr);
+    let target_delta = out[target.out_sec.index()].addr.wrapping_add(target.offset).wrapping_sub(target_section.addr);
     let field = address as usize;
     let width = relocation.field_width();
     if out[output_index.index()].zerofill || field + width > out[output_index.index()].bytes.len() {
@@ -236,10 +212,7 @@ fn rewrite_section(
         self_delta,
         is_subtractor(arch, relocation_type),
         relocation.pcrel(),
-        RelocationInfo {
-            r_address,
-            r_info: (relocation.r_info & 0xff00_0000) | out_number[target.out_sec.index()],
-        },
+        RelocationInfo { r_address, r_info: (relocation.r_info & 0xff00_0000) | out_number[target.out_sec.index()] },
         reuse,
     );
     out[output_index.index()].relocs.push(record);

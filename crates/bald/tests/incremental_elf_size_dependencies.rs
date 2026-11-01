@@ -50,14 +50,9 @@ fn compact_relocations(path: &std::path::Path) {
 
 #[test]
 fn compressed_inputs_preserve_cross_object_size_dependencies() {
-    for (compression, crel) in [
-        ("none", false),
-        ("none", true),
-        ("zlib", false),
-        ("zstd", false),
-        ("zlib", true),
-        ("zstd", true),
-    ] {
+    for (compression, crel) in
+        [("none", false), ("none", true), ("zlib", false), ("zstd", false), ("zlib", true), ("zstd", true)]
+    {
         for archive in [false, true] {
             for size_reloc in [false, true] {
                 let temp = fixture();
@@ -84,11 +79,7 @@ fn compressed_inputs_preserve_cross_object_size_dependencies() {
                     compact_relocations(&dir.join("ref.o"));
                 }
                 if archive {
-                    checked(
-                        Command::new("llvm-ar")
-                            .current_dir(dir)
-                            .args(["rcs", "libref.a", "ref.o"]),
-                    );
+                    checked(Command::new("llvm-ar").current_dir(dir).args(["rcs", "libref.a", "ref.o"]));
                 }
                 let args = [
                     "--no-fork",
@@ -158,31 +149,18 @@ fn both_size_widths_and_signed_addends_survive_provider_extent_edits() {
                     .args([&format!("--compress-debug-sections={scheme}"), "ref.o"]),
             );
         }
-        let args = [
-            "--no-fork",
-            "--threads=1",
-            "--stats",
-            "--incremental",
-            "-e",
-            "foo",
-            "provider.o",
-            "ref.o",
-        ];
+        let args = ["--no-fork", "--threads=1", "--stats", "--incremental", "-e", "foo", "provider.o", "ref.o"];
         // SIZE32 uses signed bounds only in LLD. Preserve the negative-addend
         // extent regression through that frontend, and assert GNU's refusal.
         let lld = dir.join(format!("ld.lld{}", std::env::consts::EXE_SUFFIX));
-        bald_test_support_base::fs::make_file_link(bald_test_support_base::bald_executable(), &lld)
-            .unwrap();
+        bald_test_support_base::fs::make_file_link(bald_test_support_base::bald_executable(), &lld).unwrap();
         let lld_link = |fresh: bool| {
             checked(
                 Command::new(&lld)
                     .current_dir(dir)
                     .args(args)
                     .args(["-o", if fresh { "scratch/out" } else { "out" }])
-                    .env(
-                        "BALD_CACHE",
-                        bald_test_support_incremental::cache(dir, fresh),
-                    ),
+                    .env("BALD_CACHE", bald_test_support_incremental::cache(dir, fresh)),
             )
         };
         for size in [8u64, 0, 32, 1, 8] {
@@ -190,9 +168,7 @@ fn both_size_widths_and_signed_addends_survive_provider_extent_edits() {
                 dir,
                 "x86_64-linux-gnu",
                 "provider",
-                &format!(
-                    ".text\n.globl foo\n.type foo,@function\nfoo: ret\n.space 63\n.size foo,{size}\n"
-                ),
+                &format!(".text\n.globl foo\n.type foo,@function\nfoo: ret\n.space 63\n.size foo,{size}\n"),
                 false,
             );
             let gnu = Command::new(bald_test_support_base::bald_executable())
@@ -202,42 +178,24 @@ fn both_size_widths_and_signed_addends_survive_provider_extent_edits() {
                 .env("BALD_CACHE", "0")
                 .output()
                 .unwrap();
-            assert_eq!(
-                gnu.status.success(),
-                size >= 3,
-                "size={size}: {}",
-                String::from_utf8_lossy(&gnu.stderr)
-            );
+            assert_eq!(gnu.status.success(), size >= 3, "size={size}: {}", String::from_utf8_lossy(&gnu.stderr));
             if size < 3 {
-                assert!(
-                    String::from_utf8_lossy(&gnu.stderr)
-                        .contains("out of range for R_X86_64_SIZE32")
-                );
+                assert!(String::from_utf8_lossy(&gnu.stderr).contains("out of range for R_X86_64_SIZE32"));
             }
             lld_link(false);
             lld_link(true);
-            assert_eq!(
-                std::fs::read(dir.join("out")).unwrap(),
-                std::fs::read(dir.join("scratch/out")).unwrap()
-            );
+            assert_eq!(std::fs::read(dir.join("out")).unwrap(), std::fs::read(dir.join("scratch/out")).unwrap());
             let bytes = std::fs::read(dir.join("out")).unwrap();
             let view = bald_elf64_view::Elf64View::parse(&bytes).unwrap();
             let section = (0..view.section_count())
                 .filter_map(|i| view.section(i))
                 .find(|s| {
-                    s.section_type() == bald_elf_types::SHT_PROGBITS
-                        && s.flags() & bald_elf_types::SHF_WRITE != 0
+                    s.section_type() == bald_elf_types::SHT_PROGBITS && s.flags() & bald_elf_types::SHF_WRITE != 0
                 })
                 .unwrap();
             let at = section.file_range(bytes.len()).unwrap().start;
-            assert_eq!(
-                u64::from_le_bytes(bytes[at..at + 8].try_into().unwrap()),
-                size + 7
-            );
-            assert_eq!(
-                u32::from_le_bytes(bytes[at + 8..at + 12].try_into().unwrap()),
-                (size as u32).wrapping_sub(3)
-            );
+            assert_eq!(u64::from_le_bytes(bytes[at..at + 8].try_into().unwrap()), size + 7);
+            assert_eq!(u32::from_le_bytes(bytes[at + 8..at + 12].try_into().unwrap()), (size as u32).wrapping_sub(3));
             assert!(lld_link(false).contains("null-link:"));
         }
     }

@@ -15,45 +15,25 @@ pub fn spelling<'a>(names: &ImportNames<'a>, symbol: &str, import: &Import<'a>) 
     let Some(&(_, _, module, name, _)) = names.get(symbol) else {
         return import.clone();
     };
-    Import {
-        module,
-        name: name.unwrap_or(import.name),
-        ..import.clone()
-    }
+    Import { module, name: name.unwrap_or(import.name), ..import.clone() }
 }
 
 /// Whether any merged declaration supplies an explicit import name.
-pub fn explicit_name(
-    names: &ImportNames<'_>,
-    symbol: &bald_wasm_object::object::Symbol<'_>,
-) -> bool {
-    symbol.flags & 0x40 != 0
-        || (symbol.kind == 0
-            && names
-                .get(symbol.name)
-                .is_some_and(|entry| entry.3.is_some()))
+pub fn explicit_name(names: &ImportNames<'_>, symbol: &bald_wasm_object::object::Symbol<'_>) -> bool {
+    symbol.flags & 0x40 != 0 || (symbol.kind == 0 && names.get(symbol.name).is_some_and(|entry| entry.3.is_some()))
 }
 
 /// Like wasm-ld, every reference to a symbol shares its one import: an
 /// explicit import name or module must agree with the references before it,
 /// and a reference without an explicit name takes the one given elsewhere.
-pub fn import_names<'a>(
-    objects: &[Object<'a>],
-    active: &[bool],
-    defs: &Definitions<'a>,
-) -> Result<ImportNames<'a>> {
+pub fn import_names<'a>(objects: &[Object<'a>], active: &[bool], defs: &Definitions<'a>) -> Result<ImportNames<'a>> {
     // Unresolved imports already share their spelling check. Only a constrained
     // declaration resolved by a later definition needs additional history.
     let constrained: HashSet<_> = objects
         .iter()
         .enumerate()
         .filter(|(oi, _)| active[*oi])
-        .flat_map(|(_, object)| {
-            object
-                .import_constraints
-                .iter()
-                .map(|&si| object.symbols[si].name)
-        })
+        .flat_map(|(_, object)| object.import_constraints.iter().map(|&si| object.symbols[si].name))
         .filter(|name| defs.contains_key(name))
         .collect();
     if constrained.is_empty() {
@@ -79,8 +59,7 @@ fn collect_names<'a, const ORDERED: bool>(
             if !s.undefined()
                 || s.local()
                 || if ORDERED {
-                    defined.contains(s.name)
-                        || (defs.contains_key(s.name) && !constrained.contains(s.name))
+                    defined.contains(s.name) || (defs.contains_key(s.name) && !constrained.contains(s.name))
                 } else {
                     defs.contains_key(s.name)
                 }
@@ -99,9 +78,7 @@ fn collect_names<'a, const ORDERED: bool>(
             let name = import.filter(|_| s.flags & 0x40 != 0).map(|i| i.name);
             let tls = s.kind == 1 && s.flags & 0x100 != 0;
             let (kind, first_tls, module, first_name, first) =
-                names
-                    .entry(s.name)
-                    .or_insert((s.kind, tls, import_module, name, oi));
+                names.entry(s.name).or_insert((s.kind, tls, import_module, name, oi));
             ensure!(*kind == s.kind, "symbol kind mismatch for {}", s.name);
             ensure!(*first_tls == tls, "TLS attribute mismatch for {}", s.name);
             if let Some(name) = name {
@@ -133,16 +110,9 @@ fn collect_names<'a, const ORDERED: bool>(
 }
 
 /// Cooperative TLS entry points have an ABI even when an input defines them.
-pub fn check_tls_signature(
-    objects: &[Object<'_>],
-    r: (usize, usize),
-    memory64: bool,
-    name: &str,
-) -> Result<()> {
+pub fn check_tls_signature(objects: &[Object<'_>], r: (usize, usize), memory64: bool, name: &str) -> Result<()> {
     let pointer = if memory64 { 0x7e } else { 0x7f };
-    let ty = objects[r.0]
-        .type_info
-        .function(bald_wasm_resolution::link::function_type_index(objects, r)?)?;
+    let ty = objects[r.0].type_info.function(bald_wasm_resolution::link::function_type_index(objects, r)?)?;
     let set = name == "__wasm_set_tls_base";
     let pointers = [pointer];
     let params = if set { &pointers[..] } else { &[][..] };
@@ -180,11 +150,7 @@ pub fn initializer_functions(
         for (_, element) in object.runtime_elements() {
             for value in &element.values {
                 functions.extend(
-                    value
-                        .symbols
-                        .iter()
-                        .filter(|&&(kind, _)| kind == 0)
-                        .map(|&(_, si)| resolve((oi, si as usize))),
+                    value.symbols.iter().filter(|&&(kind, _)| kind == 0).map(|&(_, si)| resolve((oi, si as usize))),
                 );
             }
         }
@@ -251,16 +217,8 @@ pub fn weak_calls<'a>(
     for &r in symbols {
         let s = &objects[r.0].symbols[r.1];
         if preemptible(s) {
-            let ty = type_maps[r.0]
-                [bald_wasm_resolution::link::function_type_index(objects, r)? as usize];
-            imports.push((
-                Import {
-                    module: "env",
-                    name: bald_wasm_wrap::wrap::output_name(opts, s.name),
-                    ty: 0,
-                },
-                ty,
-            ));
+            let ty = type_maps[r.0][bald_wasm_resolution::link::function_type_index(objects, r)? as usize];
+            imports.push((Import { module: "env", name: bald_wasm_wrap::wrap::output_name(opts, s.name), ty: 0 }, ty));
         }
     }
     Ok(())
@@ -287,11 +245,7 @@ pub fn weak_call_indices(
         .filter_map(|&r| {
             let s = &objects[r.0].symbols[r.1];
             preemptible(s)
-                .then(|| {
-                    names
-                        .get(bald_wasm_wrap::wrap::output_name(opts, s.name))
-                        .map(|&index| (r, index))
-                })
+                .then(|| names.get(bald_wasm_wrap::wrap::output_name(opts, s.name)).map(|&index| (r, index)))
                 .flatten()
         })
         .collect()

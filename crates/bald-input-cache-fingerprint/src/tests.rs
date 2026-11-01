@@ -28,10 +28,7 @@ fn patch_blob_header_round_trips_typed_fields() {
     let bytes = header.encode();
     assert_eq!(bytes.len(), PATCH_BLOB_HEADER_LEN);
     assert_eq!(PatchBlobHeader::decode(&bytes), Some(header));
-    let flagged = PatchBlobHeader {
-        has_window_proofs: true,
-        ..header
-    };
+    let flagged = PatchBlobHeader { has_window_proofs: true, ..header };
     assert_eq!(PatchBlobHeader::decode(&flagged.encode()), Some(flagged));
     let mut legacy = bytes;
     legacy[24] &= 1;
@@ -81,10 +78,7 @@ fn patch_blob_plan_couples_validation_size_and_encoding() {
     let (fingerprint, riscv) = (make(Arch::X86_64), make(Arch::Riscv64));
     let data = [0, 1, 2, 3, 4];
     let jobs = [SectionCopyRecord::new(SectionId::from_u32(0), 31, 37)];
-    let symtab_slots = [SymbolSlot::new(
-        SymbolId::from_u32(0),
-        SymbolTableId::from_u32(1),
-    )];
+    let symtab_slots = [SymbolSlot::new(SymbolId::from_u32(0), SymbolTableId::from_u32(1))];
     let input = PatchBlobInputs {
         fingerprint: &fingerprint,
         jobs: &jobs,
@@ -110,35 +104,18 @@ fn patch_blob_plan_couples_validation_size_and_encoding() {
     let mut corrupt = exact.clone();
     corrupt[job..job + 4].copy_from_slice(&1u32.to_le_bytes());
     assert!(decode_patch_blob(&corrupt).is_none());
-    assert_eq!(
-        decoded
-            .relocation_snapshot(SectionId::from_u32(0))
-            .unwrap()
-            .bytes,
-        &data[1..4]
-    );
+    assert_eq!(decoded.relocation_snapshot(SectionId::from_u32(0)).unwrap().bytes, &data[1..4]);
 
-    let out_of_bounds = PatchBlobInputs {
-        data: &data[..2],
-        ..input
-    };
+    let out_of_bounds = PatchBlobInputs { data: &data[..2], ..input };
     assert!(PatchBlobPlan::new(out_of_bounds).is_none());
 
     // riscv64 blobs carry the section's relaxation deletions.
     let section = SectionId::from_u32(0);
     let deletions = [(4, 4), (9, 2)].map(|(at, n)| SectionDeletion::new(section, at, n));
-    let plan = PatchBlobPlan::new(PatchBlobInputs {
-        fingerprint: &riscv,
-        deletions: &deletions,
-        ..input
-    })
-    .unwrap();
+    let plan = PatchBlobPlan::new(PatchBlobInputs { fingerprint: &riscv, deletions: &deletions, ..input }).unwrap();
     let mut blob = vec![0; plan.encoded_len()];
     plan.encode_into(&mut blob).unwrap();
     let decoded = decode_patch_blob(&blob).unwrap();
     assert_eq!(decoded.deletions[&section], [(4, 4), (9, 2)]);
-    assert_eq!(
-        decoded.relocation_snapshot(section).unwrap().bytes,
-        &data[1..4]
-    );
+    assert_eq!(decoded.relocation_snapshot(section).unwrap().bytes, &data[1..4]);
 }

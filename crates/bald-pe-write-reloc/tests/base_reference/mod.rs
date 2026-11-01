@@ -19,8 +19,7 @@ pub fn build_reloc(sites: &[(u64, u16)]) -> Result<Vec<u8>> {
             if kind > 0xf {
                 bail!("PE base relocation kind {kind:#x} exceeds four bits");
             }
-            let offset = u16::try_from(rva - page)
-                .context("PE base relocation page offset exceeds 12 bits")?;
+            let offset = u16::try_from(rva - page).context("PE base relocation page offset exceeds 12 bits")?;
             entries.push((kind << 12) | offset);
             i += 1;
         }
@@ -33,8 +32,7 @@ pub fn build_reloc(sites: &[(u64, u16)]) -> Result<Vec<u8>> {
             .and_then(|size| size.checked_add(8))
             .context("PE base-relocation block size exceeds usize")?;
         let page = u32::try_from(page).context("PE base-relocation RVA exceeds u32")?;
-        let block_size =
-            u32::try_from(block_size).context("PE base-relocation block size exceeds u32")?;
+        let block_size = u32::try_from(block_size).context("PE base-relocation block size exceeds u32")?;
         out.extend_from_slice(&page.to_le_bytes());
         out.extend_from_slice(&block_size.to_le_bytes());
         for e in entries {

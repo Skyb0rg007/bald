@@ -21,11 +21,7 @@ fn document(main: Value, libraries: Vec<Value>) -> Value {
 fn json_entry_selection_defaults_and_qualified_targets_cover_both_symbol_arrays() {
     for arch in ["arm64", "x86_64"] {
         let target = format!("{arch}-macos");
-        let foreign = if arch == "arm64" {
-            "x86_64-macos"
-        } else {
-            "arm64-macos"
-        };
+        let foreign = if arch == "arm64" { "x86_64-macos" } else { "arm64-macos" };
         for (targets, live) in [
             (None, true),
             (Some(json!(null)), true),
@@ -53,16 +49,8 @@ fn json_entry_selection_defaults_and_qualified_targets_cover_both_symbol_arrays(
                     main[array] = json!([entry]);
                     for metadata in [false, true] {
                         let parsed = parse(&document(main.clone(), vec![]), metadata, &target);
-                        assert_eq!(
-                            parsed.exports.len(),
-                            usize::from(live && !metadata),
-                            "{main}"
-                        );
-                        assert_eq!(
-                            parsed.weak_exports.len(),
-                            usize::from(live && weak),
-                            "{main}"
-                        );
+                        assert_eq!(parsed.exports.len(), usize::from(live && !metadata), "{main}");
+                        assert_eq!(parsed.weak_exports.len(), usize::from(live && weak), "{main}");
                     }
                 }
             }
@@ -79,10 +67,7 @@ fn json_client_empty_targets_are_inactive_but_foreign_nonempty_remain_library_wi
             let mut child = library("/child", "arm64-macos");
             child["allowable_clients"] = main["allowable_clients"].clone();
             let parsed = parse(&document(main, vec![child]), metadata, "arm64-macos");
-            assert_eq!(
-                parsed.allowable_clients,
-                if live { vec!["Allowed"] } else { vec![] }
-            );
+            assert_eq!(parsed.allowable_clients, if live { vec!["Allowed"] } else { vec![] });
             assert_eq!(parsed.inlined[0].allowable_clients, live);
         }
     }
@@ -106,16 +91,8 @@ fn json_reexport_ownership_uses_root_reachability_and_handles_cycles_and_permuta
                     libraries.reverse();
                 }
                 let parsed = parse(&document(main, libraries), metadata, "arm64-macos");
-                assert_eq!(
-                    parsed.reexported,
-                    if root_edge { vec!["/external"] } else { vec![] }
-                );
-                assert!(
-                    parsed
-                        .inlined
-                        .iter()
-                        .all(|library| library.reexported == root_edge)
-                );
+                assert_eq!(parsed.reexported, if root_edge { vec!["/external"] } else { vec![] });
+                assert!(parsed.inlined.iter().all(|library| library.reexported == root_edge));
                 assert_eq!(parsed.exports.len(), usize::from(!metadata));
             }
         }
@@ -132,9 +109,7 @@ fn malformed_child_is_validated_before_rejecting_the_root_architecture() {
         let error = if metadata {
             parse_tbd_metadata_bytes(Path::new("test.tbd"), &bytes, Some("arm64-macos"))
         } else {
-            parse_tbd_bytes(Path::new("test.tbd"), &bytes, Some("arm64-macos"), &|_| {
-                true
-            })
+            parse_tbd_bytes(Path::new("test.tbd"), &bytes, Some("arm64-macos"), &|_| true)
         }
         .err()
         .unwrap();

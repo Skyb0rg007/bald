@@ -6,20 +6,14 @@ use rayon::ThreadPoolBuilder;
 #[test]
 fn fixed_size_cache_preserves_complete_tries_flags_duplicates_and_uleb_boundaries() {
     for workers in [1, 4] {
-        let pool = ThreadPoolBuilder::new()
-            .num_threads(workers)
-            .build()
-            .unwrap();
+        let pool = ThreadPoolBuilder::new().num_threads(workers).build().unwrap();
         pool.install(|| {
             let mut seed = 0x12345678u64;
             for case in 0usize..180 {
                 let names: Vec<Vec<u8>> = (0..case % 137)
                     .map(|i| {
-                        let mut name = if case.is_multiple_of(3) {
-                            b"a_shared_prefix_".repeat(case % 11)
-                        } else {
-                            vec![]
-                        };
+                        let mut name =
+                            if case.is_multiple_of(3) { b"a_shared_prefix_".repeat(case % 11) } else { vec![] };
                         for _ in 0..(i % 23) {
                             seed = seed.wrapping_mul(6364136223846793005).wrapping_add(1);
                             name.push((1 + (seed >> 32) % 255) as u8);
@@ -46,11 +40,7 @@ fn fixed_size_cache_preserves_complete_tries_flags_duplicates_and_uleb_boundarie
                         })
                         .collect()
                 };
-                assert_eq!(
-                    encode_exports(make()),
-                    reference::encode_exports(make()),
-                    "workers={workers} case={case}"
-                );
+                assert_eq!(encode_exports(make()), reference::encode_exports(make()), "workers={workers} case={case}");
             }
             let names: Vec<_> = (0..16_384).map(|i| format!("export_{i:08x}")).collect();
             let make = || {

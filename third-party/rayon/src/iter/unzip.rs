@@ -80,11 +80,7 @@ where
     A: Send,
     B: Send,
 {
-    let consumer = UnzipConsumer {
-        op: &Unzip,
-        left,
-        right,
-    };
+    let consumer = UnzipConsumer { op: &Unzip, left, right };
     pi.drive(consumer)
 }
 
@@ -212,12 +208,7 @@ where
         let mut result = None;
         {
             // Now it's time to find the consumer for type `B`
-            let iter = UnzipB {
-                base: self.base,
-                op: self.op,
-                left_consumer: consumer,
-                left_result: &mut result,
-            };
+            let iter = UnzipB { base: self.base, op: self.op, left_consumer: consumer, left_result: &mut result };
             self.b.par_extend(iter);
         }
         // NB: If for some reason `b.par_extend` doesn't actually drive the
@@ -261,11 +252,7 @@ where
         C: UnindexedConsumer<Self::Item>,
     {
         // Now that we have two consumers, we can unzip the real iterator.
-        let consumer = UnzipConsumer {
-            op: &self.op,
-            left: self.left_consumer,
-            right: consumer,
-        };
+        let consumer = UnzipConsumer { op: &self.op, left: self.left_consumer, right: consumer };
 
         let result = self.base.drive_unindexed(consumer);
         *self.left_result = Some(result.0);
@@ -303,29 +290,14 @@ where
         let (right1, right2, right_reducer) = self.right.split_at(index);
 
         (
-            UnzipConsumer {
-                op: self.op,
-                left: left1,
-                right: right1,
-            },
-            UnzipConsumer {
-                op: self.op,
-                left: left2,
-                right: right2,
-            },
-            UnzipReducer {
-                left: left_reducer,
-                right: right_reducer,
-            },
+            UnzipConsumer { op: self.op, left: left1, right: right1 },
+            UnzipConsumer { op: self.op, left: left2, right: right2 },
+            UnzipReducer { left: left_reducer, right: right_reducer },
         )
     }
 
     fn into_folder(self) -> Self::Folder {
-        UnzipFolder {
-            op: self.op,
-            left: self.left.into_folder(),
-            right: self.right.into_folder(),
-        }
+        UnzipFolder { op: self.op, left: self.left.into_folder(), right: self.right.into_folder() }
     }
 
     fn full(&self) -> bool {
@@ -341,18 +313,11 @@ where
     CB: UnindexedConsumer<OP::Right>,
 {
     fn split_off_left(&self) -> Self {
-        UnzipConsumer {
-            op: self.op,
-            left: self.left.split_off_left(),
-            right: self.right.split_off_left(),
-        }
+        UnzipConsumer { op: self.op, left: self.left.split_off_left(), right: self.right.split_off_left() }
     }
 
     fn to_reducer(&self) -> Self::Reducer {
-        UnzipReducer {
-            left: self.left.to_reducer(),
-            right: self.right.to_reducer(),
-        }
+        UnzipReducer { left: self.left.to_reducer(), right: self.right.to_reducer() }
     }
 }
 
@@ -373,11 +338,7 @@ where
 
     fn consume(self, item: T) -> Self {
         let (left, right) = self.op.consume(item, self.left, self.right);
-        UnzipFolder {
-            op: self.op,
-            left,
-            right,
-        }
+        UnzipFolder { op: self.op, left, right }
     }
 
     fn complete(self) -> Self::Result {
@@ -402,10 +363,7 @@ where
     RB: Reducer<B>,
 {
     fn reduce(self, left: (A, B), right: (A, B)) -> (A, B) {
-        (
-            self.left.reduce(left.0, right.0),
-            self.right.reduce(left.1, right.1),
-        )
+        (self.left.reduce(left.0, right.0), self.right.reduce(left.1, right.1))
     }
 }
 

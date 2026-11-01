@@ -1,7 +1,5 @@
 use bald_coff::CoffObject;
-use bald_coff_types::{
-    IMAGE_SCN_ALIGN_MASK, IMAGE_SCN_MEM_EXECUTE, IMAGE_SCN_MEM_WRITE, IMAGE_SCN_TYPE_NO_PAD,
-};
+use bald_coff_types::{IMAGE_SCN_ALIGN_MASK, IMAGE_SCN_MEM_EXECUTE, IMAGE_SCN_MEM_WRITE, IMAGE_SCN_TYPE_NO_PAD};
 use bald_icf_partition::partition;
 use bald_pe_comdat::Comdat;
 use bald_pe_icf_types::{Candidates, Node};
@@ -30,28 +28,20 @@ pub fn build_reusing<'a>(
     phase: &mut dyn FnMut(&str),
     reuse: Option<&bald_relink_reuse::Session>,
 ) -> Option<Candidates<'a>> {
-    let mut ids: Vec<Vec<u32>> = objects
-        .iter()
-        .map(|o| vec![u32::MAX; o.sections.len()])
-        .collect();
+    let mut ids: Vec<Vec<u32>> = objects.iter().map(|o| vec![u32::MAX; o.sections.len()]).collect();
     let mut nodes = Vec::new();
     let mut target_count = 0usize;
     let mut alignment_and = u32::MAX;
     let mut alignment_or = 0;
     for (oi, object) in objects.iter().enumerate() {
         for si in 0..object.sections.len() {
-            if kept[oi][si]
-                && unique.is_none_or(|unique| !unique[oi][si])
-                && eligible(object, si, &roles[oi][si])
-            {
-                let alignment = object.sections[si].characteristics
-                    & (IMAGE_SCN_ALIGN_MASK | IMAGE_SCN_TYPE_NO_PAD);
+            if kept[oi][si] && unique.is_none_or(|unique| !unique[oi][si]) && eligible(object, si, &roles[oi][si]) {
+                let alignment = object.sections[si].characteristics & (IMAGE_SCN_ALIGN_MASK | IMAGE_SCN_TYPE_NO_PAD);
                 alignment_and &= alignment;
                 alignment_or |= alignment;
                 ids[oi][si] = u32::try_from(nodes.len()).expect("too many PE ICF candidates");
-                let target_end = target_count
-                    .checked_add(object.relocs(si).len())
-                    .expect("too many PE ICF relocations");
+                let target_end =
+                    target_count.checked_add(object.relocs(si).len()).expect("too many PE ICF relocations");
                 nodes.push(Node {
                     input: InputSectionRef::from_indices_unchecked(oi, si),
                     targets: target_count..target_end,
@@ -80,9 +70,7 @@ pub fn build_reusing<'a>(
     };
     let relocs = |i: usize| {
         let input = nodes[i].input;
-        objects[input.object().index()]
-            .relocs(input.section().index())
-            .map(|r| (r.virtual_address, r.rtype))
+        objects[input.object().index()].relocs(input.section().index()).map(|r| (r.virtual_address, r.rtype))
     };
     let seeds: Vec<u64> = nodes
         .iter()
@@ -100,19 +88,11 @@ pub fn build_reusing<'a>(
             })
         })
         .collect();
-    let (classes, class_count) = partition(
-        nodes.len(),
-        |i| seeds[i],
-        |a, b| base(a) == base(b) && relocs(a).eq(relocs(b)),
-    );
+    let (classes, class_count) =
+        partition(nodes.len(), |i| seeds[i], |a, b| base(a) == base(b) && relocs(a).eq(relocs(b)));
     phase("pe-icf-base");
     if class_count == nodes.len() {
         return None;
     }
-    Some(Candidates {
-        ids,
-        nodes,
-        classes,
-        uniform_alignment: alignment_and == alignment_or,
-    })
+    Some(Candidates { ids, nodes, classes, uniform_alignment: alignment_and == alignment_or })
 }

@@ -6,8 +6,8 @@ use bald_input_types::{GlobalId, InputSectionId, SectionRelocationId};
 use bald_layout_merge_types::OutputSectionId;
 use bald_layout_placement::{DROPPED, EH_FRAME_SEC, MERGE_SEC, PlacementTarget};
 use bald_layout_types::{
-    DynStringOffset, DynamicPlt, IPLT_ENTRY_SIZE, IpltSlotId, Layout, LinkWarning, MetadataSection,
-    PLT_ENTRY_SIZE, PltSections, PltSlotId, X86JumpFlip,
+    DynStringOffset, DynamicPlt, IPLT_ENTRY_SIZE, IpltSlotId, Layout, LinkWarning, MetadataSection, PLT_ENTRY_SIZE,
+    PltSections, PltSlotId, X86JumpFlip,
 };
 use rustc_hash::FxHashMap;
 
@@ -74,8 +74,7 @@ fn grouping_adds_at_most_two_words_to_the_flat_layout() {
         + 7 * std::mem::size_of::<bool>() // EH check/omit, PLT Thumb/PAC, no-combreloc, Power10, paged
         + std::mem::size_of::<Option<bald_arm_attributes::Summary>>();
     assert!(
-        std::mem::size_of::<Layout<'static>>()
-            <= FLAT_LAYOUT_SIZE + 2 * std::mem::size_of::<usize>(),
+        std::mem::size_of::<Layout<'static>>() <= FLAT_LAYOUT_SIZE + 2 * std::mem::size_of::<usize>(),
         "Layout is {} bytes against a flat budget of {}",
         std::mem::size_of::<Layout<'static>>(),
         FLAT_LAYOUT_SIZE
@@ -116,10 +115,7 @@ fn dynamic_stub_ids_reject_unrepresentable_values() {
 #[test]
 fn global_got_offsets_report_niche_encoding_overflow() {
     let mut got = GotTable::new(bald_elf_types::Arch::X86_64);
-    got.entries.push((
-        GotEntry::Addr(GotTarget::Global(GlobalId::from_u32(0))),
-        u32::MAX as u64,
-    ));
+    got.entries.push((GotEntry::Addr(GotTarget::Global(GlobalId::from_u32(0))), u32::MAX as u64));
 
     assert!(got.global_addr_offsets(1).is_none());
 }

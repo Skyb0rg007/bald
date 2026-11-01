@@ -63,26 +63,16 @@ int rename(const char *from, const char *to) {
 #[test]
 fn interrupts_between_working_file_mutation_and_registration_leave_no_files() {
     let mut t = TestDir::new();
-    let start = t.obj(
-        "start.s",
-        ".globl _start\n.text\n_start: mov $60, %eax\n xor %edi, %edi\n syscall\n",
-        &[],
-    );
+    let start = t.obj("start.s", ".globl _start\n.text\n_start: mov $60, %eax\n xor %edi, %edi\n syscall\n", &[]);
     let large = t.obj("large.s", ".data\n.fill 100663296, 1, 7\n", &[]);
     let source = t.path("interrupt.c");
     let shim = t.path("interrupt.so");
     std::fs::write(&source, SHIM).unwrap();
     output_ok(
-        Command::new("gcc")
-            .args(["-shared", "-fPIC", "-pthread"])
-            .arg(&source)
-            .args(["-o"])
-            .arg(&shim)
-            .arg("-ldl"),
+        Command::new("gcc").args(["-shared", "-fPIC", "-pthread"]).arg(&source).args(["-o"]).arg(&shim).arg("-ldl"),
         "building signal-injection shim",
     );
-    let binary =
-        std::env::var("BALD_TEST_BINARY").unwrap_or_else(|_| env!("CARGO_BIN_EXE_bald").to_owned());
+    let binary = std::env::var("BALD_TEST_BINARY").unwrap_or_else(|_| env!("CARGO_BIN_EXE_bald").to_owned());
     let mut failures = Vec::new();
     for big in [false, true] {
         for operation in ["create", "rename"] {

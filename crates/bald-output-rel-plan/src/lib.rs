@@ -3,8 +3,8 @@ use bald_elf_abi::labels::assembler_local;
 use bald_elf_abi::{Rela, Sym};
 use bald_elf_ppc32::R_PPC_PLTREL24;
 use bald_elf_types::{
-    EM_LOONGARCH, EM_PPC, EM_RISCV, R_X86_64_NONE, SHF_ALLOC, SHN_ABS, SHN_LORESERVE, SHN_UNDEF,
-    SHN_XINDEX, SHT_GROUP, STB_GLOBAL, STB_WEAK, STT_FILE, STT_OBJECT, STT_SECTION,
+    EM_LOONGARCH, EM_PPC, EM_RISCV, R_X86_64_NONE, SHF_ALLOC, SHN_ABS, SHN_LORESERVE, SHN_UNDEF, SHN_XINDEX, SHT_GROUP,
+    STB_GLOBAL, STB_WEAK, STT_FILE, STT_OBJECT, STT_SECTION,
 };
 use bald_error::implementation::integer_context as integer;
 use bald_input_storage::LinkStorage;
@@ -65,13 +65,11 @@ pub fn plan<'link>(
             if header.sh_type != SHT_GROUP || options.force_group_allocation {
                 continue;
             }
-            let group_index = SectionId::try_from_usize(section_index)
-                .context("input COMDAT group section index exceeds u32")?;
+            let group_index =
+                SectionId::try_from_usize(section_index).context("input COMDAT group section index exceeds u32")?;
             let content = object.group_content(storage, section_index)?;
             if content.members.iter().any(|&member| {
-                placements[file_index]
-                    .get(member.index())
-                    .is_some_and(|placement| placement.out_sec != DROPPED)
+                placements[file_index].get(member.index()).is_some_and(|placement| placement.out_sec != DROPPED)
             }) {
                 groups.push(group_index);
             }
@@ -79,9 +77,7 @@ pub fn plan<'link>(
         surviving_group.push(groups);
     }
     let n_groups = surviving_group.iter().try_fold(0usize, |count, groups| {
-        count
-            .checked_add(groups.len())
-            .context("relocatable COMDAT-group count overflows usize")
+        count.checked_add(groups.len()).context("relocatable COMDAT-group count overflows usize")
     })?;
     let n_content = outsecs.len();
     let first_section = n_groups
@@ -104,9 +100,7 @@ pub fn plan<'link>(
         }
         indices
     } else if hidden.is_empty() {
-        (0..n_content)
-            .map(|index| first_section + index as u32)
-            .collect()
+        (0..n_content).map(|index| first_section + index as u32).collect()
     } else {
         let mut next = first_section;
         (0..n_content)
@@ -128,9 +122,7 @@ pub fn plan<'link>(
     };
     let section_symbol = |output_section: u32| -> Result<u32> {
         if hidden.is_empty() && bin.script_aux.order().is_empty() {
-            return output_section
-                .checked_add(1)
-                .context("relocatable section-symbol index exceeds u32");
+            return output_section.checked_add(1).context("relocatable section-symbol index exceeds u32");
         }
         shndx_of
             .get(output_section as usize)
@@ -138,9 +130,8 @@ pub fn plan<'link>(
             .filter(|index| *index != 0)
             .context("relocation refers to a hidden output section")
     };
-    let symbol_capacity = (n_headers + 1)
-        .checked_next_power_of_two()
-        .context("relocatable section-symbol capacity exceeds usize")?;
+    let symbol_capacity =
+        (n_headers + 1).checked_next_power_of_two().context("relocatable section-symbol capacity exceeds usize")?;
     let mut syms: Vec<Sym> = Vec::with_capacity(symbol_capacity);
     syms.push(bytemuck::Zeroable::zeroed());
     let mut sym_sec: Vec<SecIdx> = Vec::with_capacity(symbol_capacity);
@@ -157,17 +148,14 @@ pub fn plan<'link>(
             st_size: 0,
         });
     }
-    let retained_names = options
-        .retain
-        .map(|names| names.iter().map(Vec::as_slice).collect::<FxHashSet<_>>());
+    let retained_names = options.retain.map(|names| names.iter().map(Vec::as_slice).collect::<FxHashSet<_>>());
     let mut survivors = bald_comdat_twins::placed::Survivors::default();
     let mut local_map: Vec<Vec<u32>> = Vec::with_capacity(files.len());
     let mut name_counts: FxHashMap<&[u8], u32> = FxHashMap::default();
     for (fi, obj) in files.iter().enumerate() {
-        let mut referenced =
-            (options.discard_locals || options.discard_temps || options.retain.is_some())
-                .then(|| bald_output_rel_metadata::referenced_locals(obj, placements[fi]))
-                .transpose()?;
+        let mut referenced = (options.discard_locals || options.discard_temps || options.retain.is_some())
+            .then(|| bald_output_rel_metadata::referenced_locals(obj, placements[fi]))
+            .transpose()?;
         if let Some(bits) = referenced.as_mut() {
             for group in &surviving_group[fi] {
                 let signature = obj.sections[group.index()].sh_info as usize;
@@ -187,10 +175,7 @@ pub fn plan<'link>(
             }
             if options.lld && bald_output_rel_metadata::merge_temporary(obj, i) {
                 if referenced.is_none() {
-                    referenced = Some(bald_output_rel_metadata::referenced_locals(
-                        obj,
-                        placements[fi],
-                    )?);
+                    referenced = Some(bald_output_rel_metadata::referenced_locals(obj, placements[fi])?);
                 }
                 if bald_output_rel_metadata::unreferenced(referenced.as_deref(), i) {
                     continue;
@@ -202,44 +187,32 @@ pub fn plan<'link>(
                 .and_then(|section| obj.sections.get(section.index()))
                 .is_some_and(|section| section.sh_type == SHT_GROUP);
             if !in_group
-                && retained_names
-                    .as_ref()
-                    .is_some_and(|names| !names.contains(obj.sym_name(sym)))
+                && retained_names.as_ref().is_some_and(|names| !names.contains(obj.sym_name(sym)))
                 && bald_output_rel_metadata::unreferenced(referenced.as_deref(), i)
             {
                 continue;
             }
             if !in_group
                 && (options.discard_locals
-                    || (options.discard_temps
-                        && assembler_local(obj.sym_name_tail(sym), options.lld)))
+                    || (options.discard_temps && assembler_local(obj.sym_name_tail(sym), options.lld)))
                 && bald_output_rel_metadata::unreferenced(referenced.as_deref(), i)
             {
                 continue;
             }
             let (shndx, value) = if sym.is_abs() || in_group {
-                (
-                    SecIdx::Reserved(SHN_ABS),
-                    if in_group { 0 } else { sym.st_value },
-                )
+                (SecIdx::Reserved(SHN_ABS), if in_group { 0 } else { sym.st_value })
             } else {
-                let input_section = obj.sym_real_section(i).with_context(|| {
-                    format!("{}: local symbol {i} has no input section", obj.name)
-                })?;
+                let input_section = obj
+                    .sym_real_section(i)
+                    .with_context(|| format!("{}: local symbol {i} has no input section", obj.name))?;
                 let p = placements[fi].get(input_section.index()).with_context(|| {
-                    format!(
-                        "{}: local symbol {i} references missing input section {}",
-                        obj.name,
-                        input_section.index()
-                    )
+                    format!("{}: local symbol {i} references missing input section {}", obj.name, input_section.index())
                 })?;
                 let (output_index, offset) = if p.out_sec == DROPPED {
                     if options.lld || !matches!(obj.e_machine, EM_RISCV | EM_LOONGARCH) {
                         continue;
                     }
-                    let Some((section, offset)) =
-                        survivors.find(files, placements, fi, input_section)
-                    else {
+                    let Some((section, offset)) = survivors.find(files, placements, fi, input_section) else {
                         continue;
                     };
                     (section as usize, offset)
@@ -247,15 +220,14 @@ pub fn plan<'link>(
                     (p.out_sec.output_index(), p.offset)
                 };
                 (
-                    SecIdx::Real(*shndx_of.get(output_index).with_context(|| {
-                        format!("{}: missing output section {output_index}", obj.name)
-                    })?),
+                    SecIdx::Real(
+                        *shndx_of
+                            .get(output_index)
+                            .with_context(|| format!("{}: missing output section {output_index}", obj.name))?,
+                    ),
                     add_u64(
                         offset,
-                        deletions.remap(
-                            InputSectionId::from_usize_unchecked(fi, input_section.index()),
-                            sym.st_value,
-                        ),
+                        deletions.remap(InputSectionId::from_usize_unchecked(fi, input_section.index()), sym.st_value),
                         "local symbol value",
                     )?,
                 )
@@ -291,11 +263,7 @@ pub fn plan<'link>(
             .filter_map(|(id, off)| {
                 let g = &resolution.globals[id.index()];
                 match g.def {
-                    Definition::Common { size, .. }
-                        if g.tls & bald_resolve_types::TLS_COMMON != 0 =>
-                    {
-                        Some(off + size)
-                    }
+                    Definition::Common { size, .. } if g.tls & bald_resolve_types::TLS_COMMON != 0 => Some(off + size),
                     Definition::Section(_)
                     | Definition::Common { .. }
                     | Definition::LinkerDefined
@@ -332,17 +300,12 @@ pub fn plan<'link>(
         for (fi, obj) in files.iter().enumerate() {
             for (si, symbol) in obj.symbols.iter().enumerate().skip(obj.first_global) {
                 if symbol.is_undef()
-                    || resolution.globals
-                        [resolution.file_globals[fi][si - obj.first_global].index()]
-                    .name
+                    || resolution.globals[resolution.file_globals[fi][si - obj.first_global].index()].name
                         != obj.sym_name(symbol)
-                    || resolution.globals
-                        [resolution.file_globals[fi][si - obj.first_global].index()]
-                    .lost_copy
+                    || resolution.globals[resolution.file_globals[fi][si - obj.first_global].index()].lost_copy
                         != bald_resolve_types::LostCopy::None
                 {
-                    object_references[resolution.file_globals[fi][si - obj.first_global].index()] =
-                        true;
+                    object_references[resolution.file_globals[fi][si - obj.first_global].index()] = true;
                 }
             }
         }
@@ -358,10 +321,7 @@ pub fn plan<'link>(
                 && !(g.lost_copy != bald_resolve_types::LostCopy::None
                     && (options.lld || g.lost_copy == bald_resolve_types::LostCopy::Weak))
             || (options.lld && !object_references[index] || needed.get(index) == Some(&false))
-                && matches!(
-                    g.def,
-                    Definition::WeakUndef | Definition::DeferredUndef | Definition::Dynamic { .. }
-                )
+                && matches!(g.def, Definition::WeakUndef | Definition::DeferredUndef | Definition::Dynamic { .. })
         {
             global_map.push(0);
             continue;
@@ -372,15 +332,9 @@ pub fn plan<'link>(
                 continue;
             }
             Definition::Section(r) => {
-                let obj = files
-                    .get(r.file.index())
-                    .context("global definition references a missing input file")?;
+                let obj = files.get(r.file.index()).context("global definition references a missing input file")?;
                 let sym = obj.symbols.get(r.sym.index()).with_context(|| {
-                    format!(
-                        "{}: global definition references missing symbol {}",
-                        obj.name,
-                        r.sym.index()
-                    )
+                    format!("{}: global definition references missing symbol {}", obj.name, r.sym.index())
                 })?;
                 if sym.is_abs() {
                     (
@@ -392,11 +346,7 @@ pub fn plan<'link>(
                     )
                 } else {
                     let input_section = obj.sym_real_section(r.sym.index()).with_context(|| {
-                        format!(
-                            "{}: global symbol {} has no input section",
-                            obj.name,
-                            r.sym.index()
-                        )
+                        format!("{}: global symbol {} has no input section", obj.name, r.sym.index())
                     })?;
                     let p = placements
                         .get(r.file.index())
@@ -415,27 +365,20 @@ pub fn plan<'link>(
                             global_map.push(0);
                             continue;
                         }
-                        (
-                            g.defined_info(sym.st_info),
-                            g.visibility(),
-                            SecIdx::Reserved(SHN_UNDEF),
-                            0,
-                            0,
-                        )
+                        (g.defined_info(sym.st_info), g.visibility(), SecIdx::Reserved(SHN_UNDEF), 0, 0)
                     } else {
                         let output_index = p.out_sec.output_index();
                         (
                             g.defined_info(sym.st_info),
                             (sym.st_other & !0x3) | g.visibility(),
-                            SecIdx::Real(*shndx_of.get(output_index).with_context(|| {
-                                format!("{}: missing output section {output_index}", obj.name)
-                            })?),
+                            SecIdx::Real(
+                                *shndx_of
+                                    .get(output_index)
+                                    .with_context(|| format!("{}: missing output section {output_index}", obj.name))?,
+                            ),
                             add_u64(
                                 p.offset,
-                                deletions.remap(
-                                    InputSectionId::new(r.file, input_section),
-                                    sym.st_value,
-                                ),
+                                deletions.remap(InputSectionId::new(r.file, input_section), sym.st_value),
                                 "global symbol value",
                             )?,
                             sym.st_size,
@@ -447,32 +390,17 @@ pub fn plan<'link>(
                 g,
                 bin,
                 &shndx_of,
-                common_offsets
-                    .get(&GlobalId::from_usize_unchecked(index))
-                    .copied(),
+                common_offsets.get(&GlobalId::from_usize_unchecked(index)).copied(),
                 tls_bytes,
                 options.common_type,
                 large_commons.contains(&GlobalId::from_usize_unchecked(index)),
             )?,
-            Definition::Absolute {
-                value,
-                size,
-                sym_type,
-                ..
-            } => (
-                (STB_GLOBAL << 4) | sym_type,
-                g.visibility(),
-                SecIdx::Reserved(SHN_ABS),
-                value,
-                size,
-            ),
-            Definition::WeakUndef => (
-                (g.unresolved_binding() << 4) | g.unresolved_type(),
-                g.visibility(),
-                SecIdx::Reserved(SHN_UNDEF),
-                0,
-                0,
-            ),
+            Definition::Absolute { value, size, sym_type, .. } => {
+                ((STB_GLOBAL << 4) | sym_type, g.visibility(), SecIdx::Reserved(SHN_ABS), value, size)
+            }
+            Definition::WeakUndef => {
+                ((g.unresolved_binding() << 4) | g.unresolved_type(), g.visibility(), SecIdx::Reserved(SHN_UNDEF), 0, 0)
+            }
             Definition::Dynamic { weak, sym_type, .. } => {
                 let bind = if g.lost_copy == bald_resolve_types::LostCopy::Unique {
                     bald_elf_types::STB_GNU_UNIQUE
@@ -481,13 +409,7 @@ pub fn plan<'link>(
                 } else {
                     STB_GLOBAL
                 };
-                (
-                    (bind << 4) | sym_type,
-                    g.visibility(),
-                    SecIdx::Reserved(SHN_UNDEF),
-                    0,
-                    0,
-                )
+                ((bind << 4) | sym_type, g.visibility(), SecIdx::Reserved(SHN_UNDEF), 0, 0)
             }
             // Script assignment: preserve typed phase offsets and frontend metadata.
             Definition::LinkerDefined
@@ -513,9 +435,8 @@ pub fn plan<'link>(
             Definition::LinkerDefined
                 if let Some(section) = bin.common_sec
                     && !resolution.linker_aliases.is_empty()
-                    && let Some(offset) = resolution
-                        .aliased_common(g.name)
-                        .and_then(|target| common_offsets.get(&target)) =>
+                    && let Some(offset) =
+                        resolution.aliased_common(g.name).and_then(|target| common_offsets.get(&target)) =>
             {
                 let shndx = SecIdx::Real(shndx_of[section.index()]);
                 let info = (STB_GLOBAL << 4) | STT_OBJECT;
@@ -523,20 +444,15 @@ pub fn plan<'link>(
             }
             Definition::LinkerDefined
                 if let Some(visibility) = options.constructor_bounds
-                    && let Some(record) = bald_output_rel_metadata::constructor_symbol(
-                        g, bin, &shndx_of, visibility,
-                    ) =>
+                    && let Some(record) =
+                        bald_output_rel_metadata::constructor_symbol(g, bin, &shndx_of, visibility) =>
             {
                 record
             }
             // Left for the final link to define: keep how it was referenced.
-            Definition::LinkerDefined | Definition::DeferredUndef => (
-                (g.unresolved_binding() << 4) | g.unresolved_type(),
-                g.visibility(),
-                SecIdx::Reserved(SHN_UNDEF),
-                0,
-                0,
-            ),
+            Definition::LinkerDefined | Definition::DeferredUndef => {
+                ((g.unresolved_binding() << 4) | g.unresolved_type(), g.visibility(), SecIdx::Reserved(SHN_UNDEF), 0, 0)
+            }
         };
         // Preserve the alias's own binding and size through partial links.
         let (st_info, size) = if resolution.is_defsym_alias(GlobalId::from_usize_unchecked(index)) {
@@ -558,16 +474,12 @@ pub fn plan<'link>(
     }
     if script_locals || !resolution.rejected_symbols.is_empty() {
         let start = first_global as usize;
-        let locals: Vec<_> = (start..syms.len())
-            .filter(|&i| syms[i].binding() == bald_elf_types::STB_LOCAL)
-            .collect();
+        let locals: Vec<_> = (start..syms.len()).filter(|&i| syms[i].binding() == bald_elf_types::STB_LOCAL).collect();
         if !locals.is_empty() {
             let order: Vec<_> = locals
                 .iter()
                 .copied()
-                .chain(
-                    (start..syms.len()).filter(|&i| syms[i].binding() != bald_elf_types::STB_LOCAL),
-                )
+                .chain((start..syms.len()).filter(|&i| syms[i].binding() != bald_elf_types::STB_LOCAL))
                 .collect();
             let old_syms = syms[start..].to_vec();
             let old_sections = sym_sec[start..].to_vec();
@@ -599,32 +511,23 @@ pub fn plan<'link>(
     // indices are assigned below once the rela tables exist.
     let mut groups: Vec<GroupPlan> = Vec::new();
     for (fi, obj) in files.iter().enumerate() {
-        let object_groups = surviving_group
-            .get(fi)
-            .context("relocatable group plan is missing an input file")?;
+        let object_groups = surviving_group.get(fi).context("relocatable group plan is missing an input file")?;
         for &gsec in object_groups {
             let content = obj.group_content(storage, gsec.index())?;
             let mut members = Vec::new();
             let mut rela_members = Vec::new();
             let mut seen = FxHashSet::default();
             for &m in content.members {
-                let p = placements[fi].get(m.index()).with_context(|| {
-                    format!(
-                        "{}: COMDAT group references missing section {}",
-                        obj.name,
-                        m.index()
-                    )
-                })?;
+                let p = placements[fi]
+                    .get(m.index())
+                    .with_context(|| format!("{}: COMDAT group references missing section {}", obj.name, m.index()))?;
                 if p.out_sec == DROPPED {
                     continue;
                 }
                 let output_index = p.out_sec.output_index();
-                let member = *shndx_of.get(output_index).with_context(|| {
-                    format!(
-                        "{}: COMDAT group references output section {output_index}",
-                        obj.name
-                    )
-                })?;
+                let member = *shndx_of
+                    .get(output_index)
+                    .with_context(|| format!("{}: COMDAT group references output section {output_index}", obj.name))?;
                 if members.len() < 8 {
                     if members.contains(&member) {
                         continue;
@@ -642,89 +545,55 @@ pub fn plan<'link>(
             }
             bald_output_rel_policy::dedup_group_members(&mut members);
             bald_output_rel_policy::dedup_group_members(&mut rela_members);
-            let group_header = obj.sections.get(gsec.index()).with_context(|| {
-                format!(
-                    "{}: missing COMDAT group section {}",
-                    obj.name,
-                    gsec.index()
-                )
-            })?;
+            let group_header = obj
+                .sections
+                .get(gsec.index())
+                .with_context(|| format!("{}: missing COMDAT group section {}", obj.name, gsec.index()))?;
             let si = group_header.sh_info as usize;
-            let sig_sym = if obj
-                .symbols
-                .get(si)
-                .is_some_and(|s| s.sym_type() == STT_SECTION)
-            {
-                let section = obj
-                    .sym_real_section(si)
-                    .context("group signature has no input section")?;
+            let sig_sym = if obj.symbols.get(si).is_some_and(|s| s.sym_type() == STT_SECTION) {
+                let section = obj.sym_real_section(si).context("group signature has no input section")?;
                 let placement = placements[fi]
                     .get(section.index())
                     .context("group signature references a missing input section")?;
-                let output = placement
-                    .out_sec
-                    .output_section()
-                    .context("group signature section was discarded")?;
+                let output = placement.out_sec.output_section().context("group signature section was discarded")?;
                 section_symbol(output.index() as u32)?
             } else if si >= obj.first_global {
                 let global = resolution
                     .file_globals
                     .get(fi)
                     .and_then(|globals| globals.get(si - obj.first_global))
-                    .with_context(|| {
-                        format!(
-                            "{}: COMDAT group references missing global symbol {si}",
-                            obj.name
-                        )
-                    })?;
-                *global_map.get(global.index()).with_context(|| {
-                    format!("{}: COMDAT group has unmapped global symbol {si}", obj.name)
-                })?
+                    .with_context(|| format!("{}: COMDAT group references missing global symbol {si}", obj.name))?;
+                *global_map
+                    .get(global.index())
+                    .with_context(|| format!("{}: COMDAT group has unmapped global symbol {si}", obj.name))?
             } else {
                 let signature = local_map
                     .get(fi)
                     .and_then(|symbols| symbols.get(si))
                     .copied()
-                    .with_context(|| {
-                        format!(
-                            "{}: COMDAT group references missing local symbol {si}",
-                            obj.name
-                        )
-                    })?;
+                    .with_context(|| format!("{}: COMDAT group references missing local symbol {si}", obj.name))?;
                 if signature == 0 {
-                    bail!(
-                        "{}: COMDAT group signature symbol {si} was discarded",
-                        obj.name
-                    );
+                    bail!("{}: COMDAT group signature symbol {si} was discarded", obj.name);
                 }
-                if obj
-                    .sym_real_section(si)
-                    .is_some_and(|s| obj.sections[s.index()].sh_type == SHT_GROUP)
-                {
+                if obj.sym_real_section(si).is_some_and(|s| obj.sections[s.index()].sh_type == SHT_GROUP) {
                     sym_sec[signature as usize] = SecIdx::Real(symbol_index(groups.len() + 1)?);
                 }
                 signature
             };
-            groups.push(GroupPlan {
-                sig_sym,
-                flags: content.flags,
-                members,
-                rela_members,
-            });
+            groups.push(GroupPlan { sig_sym, flags: content.flags, members, rela_members });
         }
     }
     // Every symbol exists, so the encoding is decidable. A real index at or
     // past SHN_LORESERVE becomes SHN_XINDEX with the true value in the
     // parallel .symtab_shndx table; reserved values are written as they are.
-    let needs_xindex = sym_sec
-        .iter()
-        .any(|s| matches!(s, SecIdx::Real(i) if *i >= SHN_LORESERVE as u32));
+    let needs_xindex = sym_sec.iter().any(|s| matches!(s, SecIdx::Real(i) if *i >= SHN_LORESERVE as u32));
     for (sym, sec) in syms.iter_mut().zip(&sym_sec) {
         sym.st_shndx = match *sec {
             SecIdx::Reserved(v) => v,
             SecIdx::Real(i) if i >= SHN_LORESERVE as u32 => SHN_XINDEX,
-            SecIdx::Real(i) => u16::try_from(i)
-                .map_err(|e| integer(e, "relocatable symbol section index exceeds u16"))?,
+            SecIdx::Real(i) => {
+                u16::try_from(i).map_err(|e| integer(e, "relocatable symbol section index exceeds u16"))?
+            }
         };
     }
     // --- Rewrite relocations into per-output-section tables.
@@ -740,8 +609,7 @@ pub fn plan<'link>(
     // Built on the first miss only, since most links discard nothing.
     let mut out_relas: Vec<Vec<Rela>> = vec![Vec::new(); n_content];
     for padding in alignment_padding {
-        let placement =
-            bin.placements[padding.input.file().index()][padding.input.section().index()];
+        let placement = bin.placements[padding.input.file().index()][padding.input.section().index()];
         out_relas[placement.out_sec.output_index()].push(Rela {
             r_offset: placement
                 .offset
@@ -751,12 +619,7 @@ pub fn plan<'link>(
             r_addend: i64::try_from(padding.bytes)?,
         });
     }
-    let noload: FxHashSet<_> = bin
-        .script_plans
-        .iter()
-        .filter(|p| p.noload())
-        .map(|p| p.out_sec)
-        .collect();
+    let noload: FxHashSet<_> = bin.script_plans.iter().filter(|p| p.noload()).map(|p| p.out_sec).collect();
     let mut tombstones = Vec::new();
     for (fi, obj) in files.iter().enumerate() {
         // A nonzero `R_PPC_PLTREL24` addend is r30's offset into the object's
@@ -774,11 +637,7 @@ pub fn plan<'link>(
             .flatten()
             .unwrap_or(0);
         for (shndx, p) in placements[fi].iter().enumerate() {
-            if p.out_sec == DROPPED
-                || p.out_sec
-                    .output_section()
-                    .is_some_and(|s| noload.contains(&s))
-            {
+            if p.out_sec == DROPPED || p.out_sec.output_section().is_some_and(|s| noload.contains(&s)) {
                 continue;
             }
             // The placement table was checked to match the section table.
@@ -788,10 +647,7 @@ pub fn plan<'link>(
             let (input_size, _) = obj.section_geometry(shndx);
             let input_id = InputSectionId::from_usize_unchecked(fi, shndx);
             for rela in obj.relas_for(shndx)? {
-                if deletions
-                    .section(input_id)
-                    .is_some_and(|ranges| ranges.erased(rela.r_offset))
-                {
+                if deletions.section(input_id).is_some_and(|ranges| ranges.erased(rela.r_offset)) {
                     continue;
                 }
                 if rela.rtype() != R_X86_64_NONE && rela.r_offset >= input_size {
@@ -815,13 +671,10 @@ pub fn plan<'link>(
                     && obj
                         .sym_real_section(si)
                         .is_some_and(|section| placements[fi][section.index()].out_sec == DROPPED);
-                let discarded_alloc =
-                    !options.lld && discarded_local && input_section.sh_flags & SHF_ALLOC != 0;
+                let discarded_alloc = !options.lld && discarded_local && input_section.sh_flags & SHF_ALLOC != 0;
                 if !options.lld
                     && discarded_local
-                    && !bald_output_apply_routing::discarded::gnu_ignored(
-                        obj.section_name(input_section),
-                    )
+                    && !bald_output_apply_routing::discarded::gnu_ignored(obj.section_name(input_section))
                 {
                     bail!(
                         "{}: symbol `{}` referenced in section `{}` is defined in a discarded section",
@@ -842,11 +695,7 @@ pub fn plan<'link>(
                             bail!("{}: section symbol with reserved index", obj.name);
                         };
                         let tp = placements[fi].get(teff.index()).with_context(|| {
-                            format!(
-                                "{}: section symbol references missing input section {}",
-                                obj.name,
-                                teff.index()
-                            )
+                            format!("{}: section symbol references missing input section {}", obj.name, teff.index())
                         })?;
                         if tp.out_sec == DROPPED {
                             // Point at the copy that won the election — but
@@ -864,26 +713,16 @@ pub fn plan<'link>(
                             {
                                 Some((out_sec, offset)) => Some((
                                     section_symbol(out_sec)?,
-                                    i64::try_from(add_u64(
-                                        offset,
-                                        sym.st_value,
-                                        "COMDAT survivor value",
-                                    )?)
-                                    .map_err(|e| {
-                                        integer(e, "COMDAT survivor offset exceeds i64")
-                                    })?,
+                                    i64::try_from(add_u64(offset, sym.st_value, "COMDAT survivor value")?)
+                                        .map_err(|e| integer(e, "COMDAT survivor offset exceeds i64"))?,
                                 )),
                                 None => None,
                             }
                         } else if let Some(output_section) = tp.out_sec.output_section() {
                             Some((
                                 section_symbol(output_section.get())?,
-                                i64::try_from(add_u64(
-                                    tp.offset,
-                                    sym.st_value,
-                                    "section-symbol value",
-                                )?)
-                                .map_err(|e| integer(e, "section-symbol addend exceeds i64"))?,
+                                i64::try_from(add_u64(tp.offset, sym.st_value, "section-symbol value")?)
+                                    .map_err(|e| integer(e, "section-symbol addend exceeds i64"))?,
                             ))
                         } else {
                             Some((0, 0))
@@ -892,9 +731,7 @@ pub fn plan<'link>(
                         let mapped = *local_map
                             .get(fi)
                             .and_then(|symbols| symbols.get(si))
-                            .with_context(|| {
-                                format!("{}: missing local symbol mapping {si}", obj.name)
-                            })?;
+                            .with_context(|| format!("{}: missing local symbol mapping {si}", obj.name))?;
                         // Zero: a local defined in a discarded COMDAT copy.
                         (mapped != 0).then_some((mapped, 0))
                     }
@@ -903,19 +740,13 @@ pub fn plan<'link>(
                         .file_globals
                         .get(fi)
                         .and_then(|globals| globals.get(si - obj.first_global))
-                        .with_context(|| {
-                            format!("{}: missing global symbol mapping {si}", obj.name)
-                        })?;
+                        .with_context(|| format!("{}: missing global symbol mapping {si}", obj.name))?;
                     let mapped = *global_map
                         .get(gidx.index())
                         .with_context(|| format!("{}: unmapped global symbol {si}", obj.name))?;
                     (mapped != 0).then_some((mapped, 0))
                 };
-                let r_offset = add_u64(
-                    p.offset,
-                    deletions.remap(input_id, rela.r_offset),
-                    "relocation output offset",
-                )?;
+                let r_offset = add_u64(p.offset, deletions.remap(input_id, rela.r_offset), "relocation output offset")?;
                 let got2 = if rela.rtype() == R_PPC_PLTREL24 && rela.r_addend != 0 {
                     i64::try_from(got2).map_err(|e| integer(e, ".got2 offset exceeds i64"))?
                 } else {
@@ -923,40 +754,18 @@ pub fn plan<'link>(
                 };
                 if target.is_none() && input_section.sh_flags & SHF_ALLOC == 0 {
                     let value = u64::from(
-                        matches!(
-                            obj.section_name(input_section),
-                            b".debug_ranges" | b".zdebug_ranges"
-                        ) || options.lld
-                            && matches!(
-                                obj.section_name(input_section),
-                                b".debug_loc" | b".zdebug_loc"
-                            ),
+                        matches!(obj.section_name(input_section), b".debug_ranges" | b".zdebug_ranges")
+                            || options.lld && matches!(obj.section_name(input_section), b".debug_loc" | b".zdebug_loc"),
                     );
                     tombstones.push((p.out_sec.output_index(), r_offset, rela.rtype(), value));
                 }
                 let (source, rewritten_target) = if options.lld && target.is_none() {
                     let section_symbol = sym.sym_type() == STT_SECTION;
-                    (
-                        Rela {
-                            r_info: if section_symbol {
-                                0
-                            } else {
-                                u64::from(rela.rtype())
-                            },
-                            ..rela
-                        },
-                        Some((0, 0)),
-                    )
+                    (Rela { r_info: if section_symbol { 0 } else { u64::from(rela.rtype()) }, ..rela }, Some((0, 0)))
                 } else {
                     (rela, target)
                 };
-                let relocation = bald_elf_partial_reuse::rewrite(
-                    source,
-                    r_offset,
-                    rewritten_target,
-                    got2,
-                    reuse,
-                )?;
+                let relocation = bald_elf_partial_reuse::rewrite(source, r_offset, rewritten_target, got2, reuse)?;
                 out_relas[p.out_sec.output_index()].push(relocation);
             }
         }
@@ -978,8 +787,7 @@ pub fn plan<'link>(
     Ok(RelPlan {
         n_groups,
         n_content,
-        n_hidden: u32::try_from(n_content - n_headers)
-            .map_err(|e| integer(e, "hidden section count exceeds u32"))?,
+        n_hidden: u32::try_from(n_content - n_headers).map_err(|e| integer(e, "hidden section count exceeds u32"))?,
         shndx_of,
         syms,
         strtab,

@@ -2,21 +2,14 @@
 use bald_layout_merge_types::OutputSectionId;
 use bald_layout_script_types::{LinkerMade, ScriptItem, ScriptSecPlan};
 
-pub fn input_types(
-    plans: &[ScriptSecPlan],
-    made: &[LinkerMade],
-    frame_type: u32,
-) -> Vec<(OutputSectionId, u32)> {
+pub fn input_types(plans: &[ScriptSecPlan], made: &[LinkerMade], frame_type: u32) -> Vec<(OutputSectionId, u32)> {
     let kind = |name: &[u8]| match name {
         b".eh_frame" => Some(frame_type),
         b".eh_frame_hdr" => Some(0),
         _ => None,
     };
-    let mut types: Vec<_> = made
-        .iter()
-        .filter(|input| input.size != 0)
-        .filter_map(|input| Some((input.id?, kind(input.name)?)))
-        .collect();
+    let mut types: Vec<_> =
+        made.iter().filter(|input| input.size != 0).filter_map(|input| Some((input.id?, kind(input.name)?))).collect();
     for plan in plans {
         // A script host takes its first content's type. Do not replace the
         // identity of an ordinary input or data directive preceding unwind.
@@ -26,10 +19,9 @@ pub fn input_types(
             | ScriptItem::Data { .. }
             | ScriptItem::Commons { size: 1.., .. }
             | ScriptItem::DynamicRelocations { .. } => Some(None),
-            ScriptItem::Synthetic { name } => made
-                .iter()
-                .find(|input| input.name == *name && input.size != 0)
-                .map(|_| kind(name)),
+            ScriptItem::Synthetic { name } => {
+                made.iter().find(|input| input.name == *name && input.size != 0).map(|_| kind(name))
+            }
             ScriptItem::Align(_)
             | ScriptItem::SetDot { .. }
             | ScriptItem::Advance(_)

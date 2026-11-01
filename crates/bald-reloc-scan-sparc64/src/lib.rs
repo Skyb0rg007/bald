@@ -14,22 +14,19 @@
 use anyhow::Result;
 use bald_elf_abi::Rela;
 use bald_elf_sparc64::{
-    R_SPARC_5, R_SPARC_6, R_SPARC_7, R_SPARC_8, R_SPARC_10, R_SPARC_11, R_SPARC_13, R_SPARC_16,
-    R_SPARC_22, R_SPARC_32, R_SPARC_64, R_SPARC_DISP8, R_SPARC_DISP16, R_SPARC_DISP32,
-    R_SPARC_DISP64, R_SPARC_GOT10, R_SPARC_GOT13, R_SPARC_GOT22, R_SPARC_GOTDATA_HIX22,
-    R_SPARC_GOTDATA_LOX10, R_SPARC_GOTDATA_OP, R_SPARC_GOTDATA_OP_HIX22, R_SPARC_GOTDATA_OP_LOX10,
-    R_SPARC_H44, R_SPARC_HH22, R_SPARC_HI22, R_SPARC_HIPLT22, R_SPARC_HIX22, R_SPARC_HM10,
-    R_SPARC_L44, R_SPARC_LM22, R_SPARC_LO10, R_SPARC_LOPLT10, R_SPARC_LOX10, R_SPARC_M44,
-    R_SPARC_NONE, R_SPARC_OLO10, R_SPARC_PC_HH22, R_SPARC_PC_HM10, R_SPARC_PC_LM22, R_SPARC_PC10,
-    R_SPARC_PC22, R_SPARC_PCPLT10, R_SPARC_PCPLT22, R_SPARC_PCPLT32, R_SPARC_PLT32, R_SPARC_PLT64,
-    R_SPARC_REGISTER, R_SPARC_SIZE32, R_SPARC_SIZE64, R_SPARC_TLS_DTPOFF32, R_SPARC_TLS_DTPOFF64,
-    R_SPARC_TLS_GD_ADD, R_SPARC_TLS_GD_CALL, R_SPARC_TLS_GD_HI22, R_SPARC_TLS_GD_LO10,
-    R_SPARC_TLS_IE_ADD, R_SPARC_TLS_IE_HI22, R_SPARC_TLS_IE_LD, R_SPARC_TLS_IE_LDX,
-    R_SPARC_TLS_IE_LO10, R_SPARC_TLS_LDM_ADD, R_SPARC_TLS_LDM_CALL, R_SPARC_TLS_LDM_HI22,
-    R_SPARC_TLS_LDM_LO10, R_SPARC_TLS_LDO_ADD, R_SPARC_TLS_LDO_HIX22, R_SPARC_TLS_LDO_LOX10,
-    R_SPARC_TLS_LE_HIX22, R_SPARC_TLS_LE_LOX10, R_SPARC_UA16, R_SPARC_UA32, R_SPARC_UA64,
-    R_SPARC_WDISP16, R_SPARC_WDISP19, R_SPARC_WDISP22, R_SPARC_WDISP30, R_SPARC_WPLT30, r_type,
-    rtype_name,
+    R_SPARC_5, R_SPARC_6, R_SPARC_7, R_SPARC_8, R_SPARC_10, R_SPARC_11, R_SPARC_13, R_SPARC_16, R_SPARC_22, R_SPARC_32,
+    R_SPARC_64, R_SPARC_DISP8, R_SPARC_DISP16, R_SPARC_DISP32, R_SPARC_DISP64, R_SPARC_GOT10, R_SPARC_GOT13,
+    R_SPARC_GOT22, R_SPARC_GOTDATA_HIX22, R_SPARC_GOTDATA_LOX10, R_SPARC_GOTDATA_OP, R_SPARC_GOTDATA_OP_HIX22,
+    R_SPARC_GOTDATA_OP_LOX10, R_SPARC_H44, R_SPARC_HH22, R_SPARC_HI22, R_SPARC_HIPLT22, R_SPARC_HIX22, R_SPARC_HM10,
+    R_SPARC_L44, R_SPARC_LM22, R_SPARC_LO10, R_SPARC_LOPLT10, R_SPARC_LOX10, R_SPARC_M44, R_SPARC_NONE, R_SPARC_OLO10,
+    R_SPARC_PC_HH22, R_SPARC_PC_HM10, R_SPARC_PC_LM22, R_SPARC_PC10, R_SPARC_PC22, R_SPARC_PCPLT10, R_SPARC_PCPLT22,
+    R_SPARC_PCPLT32, R_SPARC_PLT32, R_SPARC_PLT64, R_SPARC_REGISTER, R_SPARC_SIZE32, R_SPARC_SIZE64,
+    R_SPARC_TLS_DTPOFF32, R_SPARC_TLS_DTPOFF64, R_SPARC_TLS_GD_ADD, R_SPARC_TLS_GD_CALL, R_SPARC_TLS_GD_HI22,
+    R_SPARC_TLS_GD_LO10, R_SPARC_TLS_IE_ADD, R_SPARC_TLS_IE_HI22, R_SPARC_TLS_IE_LD, R_SPARC_TLS_IE_LDX,
+    R_SPARC_TLS_IE_LO10, R_SPARC_TLS_LDM_ADD, R_SPARC_TLS_LDM_CALL, R_SPARC_TLS_LDM_HI22, R_SPARC_TLS_LDM_LO10,
+    R_SPARC_TLS_LDO_ADD, R_SPARC_TLS_LDO_HIX22, R_SPARC_TLS_LDO_LOX10, R_SPARC_TLS_LE_HIX22, R_SPARC_TLS_LE_LOX10,
+    R_SPARC_UA16, R_SPARC_UA32, R_SPARC_UA64, R_SPARC_WDISP16, R_SPARC_WDISP19, R_SPARC_WDISP22, R_SPARC_WDISP30,
+    R_SPARC_WPLT30, r_type, rtype_name,
 };
 use bald_got_types::GotEntry;
 use bald_input_types::{FileId, ObjectFile};
@@ -69,8 +66,7 @@ pub fn gotdata_form(interposable: bool, absolute: bool) -> GotData {
 /// The object's own symbol for `__tls_get_addr`, which the assembler adds
 /// beside every general- and local-dynamic call.
 pub fn tls_get_addr_symbol(obj: &ObjectFile) -> Option<usize> {
-    (obj.first_global..obj.symbols.len())
-        .find(|&i| obj.sym_name(&obj.symbols[i]) == b"__tls_get_addr")
+    (obj.first_global..obj.symbols.len()).find(|&i| obj.sym_name(&obj.symbols[i]) == b"__tls_get_addr")
 }
 
 /// Scan one file's allocated relocations. `pie` matters only to refuse
@@ -82,10 +78,7 @@ pub fn scan_file_sparc64(
     obj: &ObjectFile,
     placements: &[Placement],
 ) -> Result<ScanResult> {
-    let mut scan = Sparc64 {
-        pie,
-        calls_tls_get_addr: false,
-    };
+    let mut scan = Sparc64 { pie, calls_tls_get_addr: false };
     scan_file(&mut scan, &context.common, file_idx, obj, placements)
 }
 
@@ -147,11 +140,10 @@ impl RelocScan for Sparc64 {
             R_SPARC_64 | R_SPARC_UA64 => out.absolute_word_or_canonical(s),
             // Narrower absolute fields and the pieces `sethi`/`or`
             // sequences build an address from.
-            R_SPARC_8 | R_SPARC_5 | R_SPARC_6 | R_SPARC_7 | R_SPARC_10 | R_SPARC_11
-            | R_SPARC_13 | R_SPARC_16 | R_SPARC_22 | R_SPARC_32 | R_SPARC_UA16 | R_SPARC_UA32
-            | R_SPARC_REGISTER | R_SPARC_OLO10 | R_SPARC_LO10 | R_SPARC_HI22 | R_SPARC_LOX10
-            | R_SPARC_HIX22 | R_SPARC_HH22 | R_SPARC_HM10 | R_SPARC_LM22 | R_SPARC_H44
-            | R_SPARC_M44 | R_SPARC_L44 => {
+            R_SPARC_8 | R_SPARC_5 | R_SPARC_6 | R_SPARC_7 | R_SPARC_10 | R_SPARC_11 | R_SPARC_13 | R_SPARC_16
+            | R_SPARC_22 | R_SPARC_32 | R_SPARC_UA16 | R_SPARC_UA32 | R_SPARC_REGISTER | R_SPARC_OLO10
+            | R_SPARC_LO10 | R_SPARC_HI22 | R_SPARC_LOX10 | R_SPARC_HIX22 | R_SPARC_HH22 | R_SPARC_HM10
+            | R_SPARC_LM22 | R_SPARC_H44 | R_SPARC_M44 | R_SPARC_L44 => {
                 if !pic {
                     out.absolute_field(s, false, rtype_name)?;
                 } else if !s.cx.common.lld
@@ -202,9 +194,8 @@ impl RelocScan for Sparc64 {
                 ));
             }
             // Calls, and PLT-relative words.
-            R_SPARC_WDISP30 | R_SPARC_WPLT30 | R_SPARC_PCPLT32 | R_SPARC_PCPLT22
-            | R_SPARC_PCPLT10 | R_SPARC_HIPLT22 | R_SPARC_LOPLT10 | R_SPARC_PLT32
-            | R_SPARC_PLT64 => {
+            R_SPARC_WDISP30 | R_SPARC_WPLT30 | R_SPARC_PCPLT32 | R_SPARC_PCPLT22 | R_SPARC_PCPLT10
+            | R_SPARC_HIPLT22 | R_SPARC_LOPLT10 | R_SPARC_PLT32 | R_SPARC_PLT64 => {
                 if s.cx.common.lld {
                     s.not_absolute(rtype_name)?;
                 }
@@ -237,13 +228,7 @@ impl RelocScan for Sparc64 {
             R_SPARC_TLS_LDO_HIX22 if !shared => s.module_tls_offset(|| rtype_name(rtype))?,
             R_SPARC_TLS_LDO_HIX22 => {}
             R_SPARC_TLS_LE_HIX22 | R_SPARC_TLS_LE_LOX10 if shared => {
-                return Err(pic_error(
-                    rtype_name,
-                    s.cx.obj,
-                    s.rtype(),
-                    s.si(),
-                    "cannot be used in a shared library",
-                ));
+                return Err(pic_error(rtype_name, s.cx.obj, s.rtype(), s.si(), "cannot be used in a shared library"));
             }
             R_SPARC_TLS_LE_HIX22 | R_SPARC_TLS_LE_LOX10 => s.local_exec(rtype_name)?,
             _ => {

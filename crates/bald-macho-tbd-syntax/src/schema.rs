@@ -6,11 +6,7 @@ pub fn key(version: u32, section: &str, key: &str) -> Result<()> {
         "" => match key {
             "install-name" | "current-version" | "compatibility-version" | "exports" => true,
             "archs" | "platform" | "objc-constraint" => version < 4,
-            "targets"
-            | "tbd-version"
-            | "allowable-clients"
-            | "reexported-libraries"
-            | "reexports" => version == 4,
+            "targets" | "tbd-version" | "allowable-clients" | "reexported-libraries" | "reexports" => version == 4,
             "uuids" | "flags" | "parent-umbrella" | "undefineds" => version >= 2,
             "swift-version" => version <= 2,
             "swift-abi-version" => version >= 3,

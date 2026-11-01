@@ -3,22 +3,14 @@ use bald_symbol_pattern::Pattern;
 
 #[cold]
 pub fn pattern(word: &str, lld: bool) -> Result<Pattern, &'static str> {
-    if lld {
-        Pattern::parse_lld(word)
-    } else {
-        Ok(Pattern::Exact(word.to_owned()))
-    }
+    if lld { Pattern::parse_lld(word) } else { Ok(Pattern::Exact(word.to_owned())) }
 }
 
 #[cold]
 #[inline(never)]
 pub fn demangle(name: &[u8], lld: bool) -> Vec<u8> {
-    (if lld {
-        bald_demangle::llvm(name)
-    } else {
-        bald_demangle::gnu(name)
-    })
-    .map_or_else(|| name.to_vec(), String::into_bytes)
+    (if lld { bald_demangle::llvm(name) } else { bald_demangle::gnu(name) })
+        .map_or_else(|| name.to_vec(), String::into_bytes)
 }
 
 #[cold]
@@ -34,9 +26,5 @@ pub fn node_name_bytes(word: &[u8]) -> bstr::BString {
 }
 #[cold]
 pub fn pattern_bytes(word: &[u8], lld: bool) -> Result<Pattern, &'static str> {
-    if lld {
-        Pattern::parse_bytes(word, true)
-    } else {
-        Ok(Pattern::exact_bytes(word))
-    }
+    if lld { Pattern::parse_bytes(word, true) } else { Ok(Pattern::exact_bytes(word)) }
 }

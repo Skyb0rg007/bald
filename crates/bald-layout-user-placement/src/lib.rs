@@ -43,9 +43,7 @@ pub fn segment_addresses(
     if control.rodata_segment.is_none() && control.ldata_segment.is_none() {
         return placed;
     }
-    let large = |seg: &Segment| {
-        large_data_rank(control, &outsecs[order[seg.first].index()].name, false).is_some()
-    };
+    let large = |seg: &Segment| large_data_rank(control, &outsecs[order[seg.first].index()].name, false).is_some();
     if let Some(addr) = control.ldata_segment
         && let Some(i) = segments.iter().position(&large)
     {
@@ -57,10 +55,7 @@ pub fn segment_addresses(
     if let Some(addr) = control.rodata_segment
         && (control.ld_lld || separate)
     {
-        let text_end = segments
-            .iter()
-            .position(|seg| seg.flags & PF_X != 0)
-            .map_or(0, |i| i + 1);
+        let text_end = segments.iter().position(|seg| seg.flags & PF_X != 0).map_or(0, |i| i + 1);
         if let Some((i, addr)) = segments[text_end..]
             .iter()
             .position(|seg| seg.flags == PF_R && seg.first <= seg.last && !large(seg))
@@ -104,11 +99,7 @@ pub fn next_segment_start(
     // The file page is shared: both segments map it. In memory the next one
     // moves up a page, keeping its offset within the page, so the two never
     // share a virtual page and each keeps its own protection.
-    let vaddr = if !vaddr.is_multiple_of(page) {
-        vaddr + page
-    } else {
-        vaddr
-    };
+    let vaddr = if !vaddr.is_multiple_of(page) { vaddr + page } else { vaddr };
     (vaddr, align_with_skew(off, page, vaddr))
 }
 
@@ -123,12 +114,7 @@ pub(crate) fn align_with_skew(off: u64, page: u64, vaddr: u64) -> u64 {
 /// and runs at another. A segment keeps p_paddr == p_vaddr, so it can run in
 /// place, as long as every one before it did and it lies within two pages of
 /// where the packed run has got to; after that the rest are packed.
-pub fn apply_physical_image_base(
-    base: u64,
-    page: u64,
-    segments: &mut [Segment],
-    outsecs: &mut [OutputSection],
-) {
+pub fn apply_physical_image_base(base: u64, page: u64, segments: &mut [Segment], outsecs: &mut [OutputSection]) {
     let mut addr = base;
     let mut in_sync = false;
     for (i, seg) in segments.iter_mut().enumerate() {
@@ -147,9 +133,8 @@ pub fn apply_physical_image_base(
     }
     // A section's load address is where its segment's image puts it.
     for section in outsecs.iter_mut().filter(|s| s.flags & SHF_ALLOC != 0) {
-        if let Some(seg) = segments
-            .iter()
-            .find(|seg| seg.vaddr <= section.addr && section.addr < seg.vaddr + seg.memsz.max(1))
+        if let Some(seg) =
+            segments.iter().find(|seg| seg.vaddr <= section.addr && section.addr < seg.vaddr + seg.memsz.max(1))
         {
             section.lma = Lma::new(seg.paddr + (section.addr - seg.vaddr));
         }
@@ -158,12 +143,7 @@ pub fn apply_physical_image_base(
 
 /// Layout the link already has that these options cannot be combined with,
 /// refused by name rather than half-applied.
-pub fn validate(
-    control: &LayoutControl,
-    script: bool,
-    section_start: bool,
-    one_segment: bool,
-) -> anyhow::Result<()> {
+pub fn validate(control: &LayoutControl, script: bool, section_start: bool, one_segment: bool) -> anyhow::Result<()> {
     let refuse = |what: &str| Err(bald_error::unsupported(what.to_string()));
     let ordered = !control.section_order.is_empty();
     if script && (ordered || control.physical_image_base.is_some()) {

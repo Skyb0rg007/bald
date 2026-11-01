@@ -6,11 +6,7 @@ pub struct Ranges(Vec<(u64, u64)>);
 
 impl Ranges {
     pub fn new(ranges: &[(u64, u64)]) -> Self {
-        let mut sorted: Vec<(u64, u64)> = ranges
-            .iter()
-            .copied()
-            .filter(|(from, to)| from < to)
-            .collect();
+        let mut sorted: Vec<(u64, u64)> = ranges.iter().copied().filter(|(from, to)| from < to).collect();
         sorted.sort_unstable();
         let mut merged: Vec<(u64, u64)> = Vec::with_capacity(sorted.len());
         for (from, to) in sorted {
@@ -51,10 +47,7 @@ mod tests {
     #[test]
     fn gaps_preserve_boundaries_and_subtract_overlapping_writes() {
         let ranges = Ranges::new(&[(20, 30), (25, 40), (5, 10), (50, 60)]);
-        assert_eq!(
-            ranges.gaps(0, 70).collect::<Vec<_>>(),
-            [(0, 5), (10, 20), (40, 50), (60, 70)]
-        );
+        assert_eq!(ranges.gaps(0, 70).collect::<Vec<_>>(), [(0, 5), (10, 20), (40, 50), (60, 70)]);
         assert_eq!(ranges.gaps(7, 55).collect::<Vec<_>>(), [(10, 20), (40, 50)]);
         assert_eq!(ranges.gaps(30, 40).count(), 0);
         assert_eq!(ranges.gaps(40, 50).collect::<Vec<_>>(), [(40, 50)]);

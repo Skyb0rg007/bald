@@ -3,25 +3,23 @@
 use anyhow::{Result, bail};
 use bald_elf_abi::Rela;
 use bald_elf_types::{
-    R_RISCV_32, R_RISCV_32_PCREL, R_RISCV_64, R_RISCV_ADD8, R_RISCV_ADD16, R_RISCV_ADD32,
-    R_RISCV_ADD64, R_RISCV_ALIGN, R_RISCV_BRANCH, R_RISCV_CALL, R_RISCV_CALL_PLT, R_RISCV_GOT_HI20,
-    R_RISCV_GOT32_PCREL, R_RISCV_HI20, R_RISCV_JAL, R_RISCV_LO12_I, R_RISCV_LO12_S, R_RISCV_NONE,
-    R_RISCV_PCREL_HI20, R_RISCV_PCREL_LO12_I, R_RISCV_PCREL_LO12_S, R_RISCV_PLT32, R_RISCV_RELAX,
-    R_RISCV_RVC_BRANCH, R_RISCV_RVC_JUMP, R_RISCV_SET_ULEB128, R_RISCV_SET6, R_RISCV_SET8,
-    R_RISCV_SET16, R_RISCV_SET32, R_RISCV_SUB_ULEB128, R_RISCV_SUB6, R_RISCV_SUB8, R_RISCV_SUB16,
+    R_RISCV_32, R_RISCV_32_PCREL, R_RISCV_64, R_RISCV_ADD8, R_RISCV_ADD16, R_RISCV_ADD32, R_RISCV_ADD64, R_RISCV_ALIGN,
+    R_RISCV_BRANCH, R_RISCV_CALL, R_RISCV_CALL_PLT, R_RISCV_GOT_HI20, R_RISCV_GOT32_PCREL, R_RISCV_HI20, R_RISCV_JAL,
+    R_RISCV_LO12_I, R_RISCV_LO12_S, R_RISCV_NONE, R_RISCV_PCREL_HI20, R_RISCV_PCREL_LO12_I, R_RISCV_PCREL_LO12_S,
+    R_RISCV_PLT32, R_RISCV_RELAX, R_RISCV_RVC_BRANCH, R_RISCV_RVC_JUMP, R_RISCV_SET_ULEB128, R_RISCV_SET6,
+    R_RISCV_SET8, R_RISCV_SET16, R_RISCV_SET32, R_RISCV_SUB_ULEB128, R_RISCV_SUB6, R_RISCV_SUB8, R_RISCV_SUB16,
     R_RISCV_SUB32, R_RISCV_SUB64, R_RISCV_TLS_DTPREL32, R_RISCV_TLS_DTPREL64, R_RISCV_TLS_GD_HI20,
     R_RISCV_TLS_GOT_HI20, R_RISCV_TLSDESC_ADD_LO12, R_RISCV_TLSDESC_CALL, R_RISCV_TLSDESC_HI20,
-    R_RISCV_TLSDESC_LOAD_LO12, R_RISCV_TPREL_ADD, R_RISCV_TPREL_HI20, R_RISCV_TPREL_LO12_I,
-    R_RISCV_TPREL_LO12_S, SHF_WRITE, STT_GNU_IFUNC,
+    R_RISCV_TLSDESC_LOAD_LO12, R_RISCV_TPREL_ADD, R_RISCV_TPREL_HI20, R_RISCV_TPREL_LO12_I, R_RISCV_TPREL_LO12_S,
+    SHF_WRITE, STT_GNU_IFUNC,
 };
 use bald_input_types::{FileId, FileRef, ObjectFile};
 use bald_layout_placement::Placement;
 use bald_layout_types::ImportKind;
 use bald_reloc_records::Relocations;
 use bald_reloc_scan::{
-    GF_DYNAMIC, GF_INTERPOSABLE, GF_RELAXABLE, GF_UNDEFINED_WEAK, NarrowField, ScanInputs,
-    ScanResult, absolute_global, absolute_pc_error, check_narrow_field, pic_error,
-    readonly_word_import,
+    GF_DYNAMIC, GF_INTERPOSABLE, GF_RELAXABLE, GF_UNDEFINED_WEAK, NarrowField, ScanInputs, ScanResult, absolute_global,
+    absolute_pc_error, check_narrow_field, pic_error, readonly_word_import,
 };
 use bald_reloc_scan_loop::demands::Demands;
 use bald_reloc_scan_loop::{EhField, FileCx, RelocScan, Site, scan_eh_frame, scan_file};
@@ -49,9 +47,7 @@ pub fn scan_file_riscv64<const RV32: bool>(
         (true, true) => scan::<RV32, true, true>(context, diagnostics, file_idx, obj, placements),
         (true, false) => scan::<RV32, true, false>(context, diagnostics, file_idx, obj, placements),
         (false, true) => scan::<RV32, false, true>(context, diagnostics, file_idx, obj, placements),
-        (false, false) => {
-            scan::<RV32, false, false>(context, diagnostics, file_idx, obj, placements)
-        }
+        (false, false) => scan::<RV32, false, false>(context, diagnostics, file_idx, obj, placements),
     }
 }
 
@@ -134,11 +130,7 @@ fn rtype_name(rtype: u32) -> String {
 /// Only malformed or explicitly offset pairs enter this policy path.
 #[cold]
 #[inline(never)]
-fn addend_policy(
-    cx: &FileCx<'_>,
-    rela: &Rela,
-    diagnostics: Option<&bald_args_diagnostics::Diagnostics>,
-) -> Result<()> {
+fn addend_policy(cx: &FileCx<'_>, rela: &Rela, diagnostics: Option<&bald_args_diagnostics::Diagnostics>) -> Result<()> {
     let rtype = rela.rtype();
     match rtype {
         R_RISCV_PCREL_LO12_I | R_RISCV_PCREL_LO12_S if cx.common.lld => {
@@ -152,12 +144,9 @@ fn addend_policy(
             }
         }
         R_RISCV_GOT_HI20 if !cx.common.lld => {
-            bail!(
-                "{}: dangerous relocation: {} with non-zero addend at {:#x}",
-                cx.obj.name,
-                rtype_name(rtype),
-                { rela.r_offset }
-            );
+            bail!("{}: dangerous relocation: {} with non-zero addend at {:#x}", cx.obj.name, rtype_name(rtype), {
+                rela.r_offset
+            });
         }
         _ => {}
     }
@@ -182,9 +171,7 @@ impl<'a, const RV32: bool, const PIC: bool, const IMPORTS: bool> Riscv<'a, RV32,
     }
 }
 
-impl<const RV32: bool, const PIC: bool, const IMPORTS: bool> RelocScan
-    for Riscv<'_, RV32, PIC, IMPORTS>
-{
+impl<const RV32: bool, const PIC: bool, const IMPORTS: bool> RelocScan for Riscv<'_, RV32, PIC, IMPORTS> {
     type Class = u32;
     /// Whether the section is writable: there a word pointing at an import
     /// stays a symbolic dynamic relocation, as in lld and GNU ld (and in any
@@ -208,21 +195,15 @@ impl<const RV32: bool, const PIC: bool, const IMPORTS: bool> RelocScan
     #[inline(always)]
     fn classify(&self, cx: &FileCx<'_>, rela: &Rela, alloc: bool) -> Result<Option<u32>> {
         let rtype = rela.rtype();
-        if rela.r_addend != 0
-            && matches!(
-                rtype,
-                R_RISCV_PCREL_LO12_I | R_RISCV_PCREL_LO12_S | R_RISCV_GOT_HI20
-            )
-        {
+        if rela.r_addend != 0 && matches!(rtype, R_RISCV_PCREL_LO12_I | R_RISCV_PCREL_LO12_S | R_RISCV_GOT_HI20) {
             addend_policy(cx, rela, self.diagnostics)?;
         }
         let inert = match rtype {
             // Direct executable imports need a PLT or copy address too.
             // A library must still bind these fields within its own image.
-            R_RISCV_PCREL_HI20 | R_RISCV_32_PCREL | R_RISCV_BRANCH | R_RISCV_JAL
-            | R_RISCV_RVC_BRANCH | R_RISCV_RVC_JUMP => {
-                if PIC && !cx.common.lld && matches!(rtype, R_RISCV_JAL | R_RISCV_RVC_JUMP) && alloc
-                {
+            R_RISCV_PCREL_HI20 | R_RISCV_32_PCREL | R_RISCV_BRANCH | R_RISCV_JAL | R_RISCV_RVC_BRANCH
+            | R_RISCV_RVC_JUMP => {
+                if PIC && !cx.common.lld && matches!(rtype, R_RISCV_JAL | R_RISCV_RVC_JUMP) && alloc {
                     // A jump may use a PLT requested elsewhere, but never creates one.
                     // Its final binding is checked by apply after all calls are known.
                     if PIC
@@ -231,12 +212,7 @@ impl<const RV32: bool, const PIC: bool, const IMPORTS: bool> RelocScan
                             |g| absolute_global(cx.global_flags[g.index()]),
                         )
                     {
-                        return Err(absolute_pc_error(
-                            rtype_name,
-                            cx.obj,
-                            rtype,
-                            rela.sym() as usize,
-                        ));
+                        return Err(absolute_pc_error(rtype_name, cx.obj, rtype, rela.sym() as usize));
                     }
                     return Ok(None);
                 }
@@ -247,8 +223,7 @@ impl<const RV32: bool, const PIC: bool, const IMPORTS: bool> RelocScan
                     // or need the moving-image binding check. Skip the cache.
                     true
                 } else if (PIC || IMPORTS) && alloc {
-                    let symbol =
-                        (u64::from(rela.sym()) << 1) | u64::from(gnu_local_direct(cx, rtype));
+                    let symbol = (u64::from(rela.sym()) << 1) | u64::from(gnu_local_direct(cx, rtype));
                     if symbol != self.direct_symbol.get() {
                         let import = check_direct_binding::<PIC>(cx, rela, self.files)?;
                         self.direct_symbol.set(symbol);
@@ -259,14 +234,13 @@ impl<const RV32: bool, const PIC: bool, const IMPORTS: bool> RelocScan
                     true
                 }
             }
-            R_RISCV_NONE | R_RISCV_RELAX | R_RISCV_ALIGN | R_RISCV_TPREL_ADD
-            | R_RISCV_PCREL_LO12_I | R_RISCV_PCREL_LO12_S => true,
+            R_RISCV_NONE | R_RISCV_RELAX | R_RISCV_ALIGN | R_RISCV_TPREL_ADD | R_RISCV_PCREL_LO12_I
+            | R_RISCV_PCREL_LO12_S => true,
             // Label differences name local labels, but one naming a global
             // the loader binds is refused (`label_difference`).
-            R_RISCV_ADD8 | R_RISCV_ADD16 | R_RISCV_ADD32 | R_RISCV_ADD64 | R_RISCV_SUB8
-            | R_RISCV_SUB16 | R_RISCV_SUB32 | R_RISCV_SUB64 | R_RISCV_SET6 | R_RISCV_SUB6
-            | R_RISCV_SET8 | R_RISCV_SET16 | R_RISCV_SET32 | R_RISCV_SET_ULEB128
-            | R_RISCV_SUB_ULEB128 => {
+            R_RISCV_ADD8 | R_RISCV_ADD16 | R_RISCV_ADD32 | R_RISCV_ADD64 | R_RISCV_SUB8 | R_RISCV_SUB16
+            | R_RISCV_SUB32 | R_RISCV_SUB64 | R_RISCV_SET6 | R_RISCV_SUB6 | R_RISCV_SET8 | R_RISCV_SET16
+            | R_RISCV_SET32 | R_RISCV_SET_ULEB128 | R_RISCV_SUB_ULEB128 => {
                 !(PIC || IMPORTS) || !alloc || rela.r_info < self.first_global_info
             }
             // GCC's DWARF location of a thread-local (`.dtpreldword`): a
@@ -288,13 +262,7 @@ impl<const RV32: bool, const PIC: bool, const IMPORTS: bool> RelocScan
     }
 
     #[inline(always)]
-    fn scan(
-        &mut self,
-        rtype: u32,
-        s: &Site<'_>,
-        writable: &mut bool,
-        out: &mut Demands,
-    ) -> Result<usize> {
+    fn scan(&mut self, rtype: u32, s: &Site<'_>, writable: &mut bool, out: &mut Demands) -> Result<usize> {
         let (alloc, shared) = (s.alloc, s.shared());
         let dso = s.dso();
         match rtype {
@@ -355,8 +323,7 @@ impl<const RV32: bool, const PIC: bool, const IMPORTS: bool> RelocScan
             // PIC image refuses anything that moves, and an executable
             // owes an import a canonical PLT for a function or a copy
             // relocation for data, exactly as for aarch64.
-            R_RISCV_HI20 | R_RISCV_RVC_LUI | R_RISCV_LO12_I | R_RISCV_LO12_S | R_RISCV_32
-            | R_RISCV_64
+            R_RISCV_HI20 | R_RISCV_RVC_LUI | R_RISCV_LO12_I | R_RISCV_LO12_S | R_RISCV_32 | R_RISCV_64
                 if alloc && rtype != Self::WORD =>
             {
                 if PIC && s.gidx().is_some() && !s.moves() {
@@ -369,8 +336,7 @@ impl<const RV32: bool, const PIC: bool, const IMPORTS: bool> RelocScan
                     check_narrow_field(rtype_name, site, s.flags(), s.cx.common.lld, gnu)?;
                 }
                 let deferred = PIC
-                    && (rtype == R_RISCV_32
-                        || !s.cx.common.lld && matches!(rtype, R_RISCV_LO12_I | R_RISCV_LO12_S))
+                    && (rtype == R_RISCV_32 || !s.cx.common.lld && matches!(rtype, R_RISCV_LO12_I | R_RISCV_LO12_S))
                     && s.gidx().is_some_and(|g| {
                         matches!(
                             s.cx.common.resolution.globals[g.index()].def,
@@ -381,17 +347,12 @@ impl<const RV32: bool, const PIC: bool, const IMPORTS: bool> RelocScan
                     out.absolute_field(s, PIC, rtype_name)?;
                 }
             }
-            R_RISCV_ADD8 | R_RISCV_ADD16 | R_RISCV_ADD32 | R_RISCV_ADD64 | R_RISCV_SUB8
-            | R_RISCV_SUB16 | R_RISCV_SUB32 | R_RISCV_SUB64 | R_RISCV_SET6 | R_RISCV_SUB6
-            | R_RISCV_SET8 | R_RISCV_SET16 | R_RISCV_SET32 | R_RISCV_SET_ULEB128
-            | R_RISCV_SUB_ULEB128
+            R_RISCV_ADD8 | R_RISCV_ADD16 | R_RISCV_ADD32 | R_RISCV_ADD64 | R_RISCV_SUB8 | R_RISCV_SUB16
+            | R_RISCV_SUB32 | R_RISCV_SUB64 | R_RISCV_SET6 | R_RISCV_SUB6 | R_RISCV_SET8 | R_RISCV_SET16
+            | R_RISCV_SET32 | R_RISCV_SET_ULEB128 | R_RISCV_SUB_ULEB128
                 if alloc && s.interposable().is_some() =>
             {
-                if !PIC
-                    && IMPORTS
-                    && !(s.cx.common.lld
-                        && matches!(rtype, R_RISCV_SET_ULEB128 | R_RISCV_SUB_ULEB128))
-                {
+                if !PIC && IMPORTS && !(s.cx.common.lld && matches!(rtype, R_RISCV_SET_ULEB128 | R_RISCV_SUB_ULEB128)) {
                     out.import_if(dso, ImportKind::Direct);
                     out.import_if(dso, ImportKind::AbsRef);
                 } else {
@@ -402,41 +363,23 @@ impl<const RV32: bool, const PIC: bool, const IMPORTS: bool> RelocScan
             // import's address: publish a canonical PLT for a function,
             // or a copy for data. Branches only need a callable PLT entry.
             R_RISCV_PCREL_HI20 | R_RISCV_32_PCREL if alloc && (IMPORTS || self.ifunc(s)) => {
-                let target = if gnu_ifunc_direct(s.cx, s.rela, self.files) {
-                    s.interposable()
-                } else {
-                    dso
-                };
+                let target = if gnu_ifunc_direct(s.cx, s.rela, self.files) { s.interposable() } else { dso };
                 out.import_if(target, ImportKind::PltCall);
                 if !gnu_ifunc_direct(s.cx, s.rela, self.files) {
                     out.import_if(target, ImportKind::Direct);
                     out.import_if(target, ImportKind::AbsRef);
                 }
             }
-            R_RISCV_BRANCH | R_RISCV_JAL | R_RISCV_RVC_BRANCH | R_RISCV_RVC_JUMP
-                if alloc && IMPORTS =>
-            {
+            R_RISCV_BRANCH | R_RISCV_JAL | R_RISCV_RVC_BRANCH | R_RISCV_RVC_JUMP if alloc && IMPORTS => {
                 if !s.cx.common.lld && s.cx.common.pic && !shared && dso.is_some() {
-                    return Err(pic_error(
-                        rtype_name,
-                        s.cx.obj,
-                        rtype,
-                        s.si(),
-                        "is unresolvable in a PIE",
-                    ));
+                    return Err(pic_error(rtype_name, s.cx.obj, rtype, s.si(), "is unresolvable in a PIE"));
                 }
                 out.call(s)
             }
             // Local-exec TLS: the thread pointer offset is fixed only in
             // the executable. Scanned only in a library.
             R_RISCV_TPREL_HI20 | R_RISCV_TPREL_LO12_I | R_RISCV_TPREL_LO12_S if shared => {
-                return Err(pic_error(
-                    rtype_name,
-                    s.cx.obj,
-                    rtype,
-                    s.si(),
-                    "cannot be used in a shared library",
-                ));
+                return Err(pic_error(rtype_name, s.cx.obj, rtype, s.si(), "cannot be used in a shared library"));
             }
             R_RISCV_TPREL_HI20 | R_RISCV_TPREL_LO12_I | R_RISCV_TPREL_LO12_S => {
                 s.local_exec(rtype_name)?;
@@ -450,16 +393,12 @@ impl<const RV32: bool, const PIC: bool, const IMPORTS: bool> RelocScan
             R_RISCV_TLS_DTPREL32 | R_RISCV_TLS_DTPREL64 if !s.cx.common.lld => {
                 s.module_tls_offset(|| rtype_name(rtype))?;
             }
-            R_RISCV_TLSDESC_HI20
-            | R_RISCV_TLSDESC_LOAD_LO12
-            | R_RISCV_TLSDESC_ADD_LO12
-            | R_RISCV_TLSDESC_CALL => {}
-            R_RISCV_NONE | R_RISCV_RELAX | R_RISCV_ALIGN | R_RISCV_TPREL_ADD | R_RISCV_32
-            | R_RISCV_64 | R_RISCV_32_PCREL | R_RISCV_HI20 | R_RISCV_LO12_I | R_RISCV_LO12_S
-            | R_RISCV_PCREL_HI20 | R_RISCV_PCREL_LO12_I | R_RISCV_PCREL_LO12_S | R_RISCV_CALL
-            | R_RISCV_CALL_PLT | R_RISCV_BRANCH | R_RISCV_JAL | R_RISCV_RVC_BRANCH
-            | R_RISCV_RVC_JUMP | R_RISCV_ADD8 | R_RISCV_ADD16 | R_RISCV_ADD32 | R_RISCV_ADD64
-            | R_RISCV_SUB8 | R_RISCV_SUB16 | R_RISCV_SUB32 | R_RISCV_SUB64 | R_RISCV_SET6
+            R_RISCV_TLSDESC_HI20 | R_RISCV_TLSDESC_LOAD_LO12 | R_RISCV_TLSDESC_ADD_LO12 | R_RISCV_TLSDESC_CALL => {}
+            R_RISCV_NONE | R_RISCV_RELAX | R_RISCV_ALIGN | R_RISCV_TPREL_ADD | R_RISCV_32 | R_RISCV_64
+            | R_RISCV_32_PCREL | R_RISCV_HI20 | R_RISCV_LO12_I | R_RISCV_LO12_S | R_RISCV_PCREL_HI20
+            | R_RISCV_PCREL_LO12_I | R_RISCV_PCREL_LO12_S | R_RISCV_CALL | R_RISCV_CALL_PLT | R_RISCV_BRANCH
+            | R_RISCV_JAL | R_RISCV_RVC_BRANCH | R_RISCV_RVC_JUMP | R_RISCV_ADD8 | R_RISCV_ADD16 | R_RISCV_ADD32
+            | R_RISCV_ADD64 | R_RISCV_SUB8 | R_RISCV_SUB16 | R_RISCV_SUB32 | R_RISCV_SUB64 | R_RISCV_SET6
             | R_RISCV_SUB6 | R_RISCV_SET8 | R_RISCV_SET16 | R_RISCV_SET32 | R_RISCV_SET_ULEB128
             | R_RISCV_SUB_ULEB128 | R_RISCV_RVC_LUI => {}
             other => bail!(
@@ -524,13 +463,7 @@ impl<const RV32: bool, const PIC: bool, const IMPORTS: bool> Riscv<'_, RV32, PIC
         } else if !s.cx.common.lld {
             Err(ifunc_error(s, "isn't supported"))
         } else {
-            Err(pic_error(
-                rtype_name,
-                s.cx.obj,
-                rtype,
-                s.si(),
-                "cannot be used against a preemptible symbol",
-            ))
+            Err(pic_error(rtype_name, s.cx.obj, rtype, s.si(), "cannot be used against a preemptible symbol"))
         }
     }
 }
@@ -548,20 +481,14 @@ fn ifunc_error(s: &Site<'_>, what: &str) -> anyhow::Error {
 /// Direct jumps and relative words have no loader fixup or PLT indirection.
 /// Use prepared global flags; ordinary local labels need only SHN_ABS checked.
 #[inline(always)]
-fn check_direct_binding<const PIC: bool>(
-    cx: &FileCx<'_>,
-    rela: &Rela,
-    files: &[FileRef<'_>],
-) -> Result<bool> {
+fn check_direct_binding<const PIC: bool>(cx: &FileCx<'_>, rela: &Rela, files: &[FileRef<'_>]) -> Result<bool> {
     let si = rela.sym() as usize;
     let (absolute, imported) = if let Some(global) = cx.global(si) {
         let flags = cx.global_flags[global.index()];
         if PIC
             && flags & (GF_INTERPOSABLE | GF_RELAXABLE) == GF_INTERPOSABLE
             && (cx.shared || flags & GF_UNDEFINED_WEAK != 0)
-            && !(gnu_local_direct(cx, rela.rtype())
-                && flags & GF_DYNAMIC == 0
-                && !defined_ifunc(cx, rela, files))
+            && !(gnu_local_direct(cx, rela.rtype()) && flags & GF_DYNAMIC == 0 && !defined_ifunc(cx, rela, files))
             && !gnu_ifunc_direct(cx, rela, files)
         {
             return Err(pic_error(
@@ -576,15 +503,9 @@ fn check_direct_binding<const PIC: bool>(
                 },
             ));
         }
-        (
-            PIC && absolute_global(flags),
-            flags & GF_DYNAMIC != 0 || gnu_ifunc_direct(cx, rela, files),
-        )
+        (PIC && absolute_global(flags), flags & GF_DYNAMIC != 0 || gnu_ifunc_direct(cx, rela, files))
     } else {
-        (
-            PIC && cx.obj.symbols.get(si).is_some_and(|symbol| symbol.is_abs()),
-            false,
-        )
+        (PIC && cx.obj.symbols.get(si).is_some_and(|symbol| symbol.is_abs()), false)
     };
     if absolute {
         return Err(absolute_pc_error(rtype_name, cx.obj, rela.rtype(), si));
@@ -595,19 +516,12 @@ fn check_direct_binding<const PIC: bool>(
 /// GNU treats these references to definitions in this library as local.
 #[inline(always)]
 fn gnu_local_direct(cx: &FileCx<'_>, rtype: u32) -> bool {
-    cx.shared
-        && !cx.common.lld
-        && matches!(
-            rtype,
-            R_RISCV_PCREL_HI20 | R_RISCV_BRANCH | R_RISCV_RVC_BRANCH
-        )
+    cx.shared && !cx.common.lld && matches!(rtype, R_RISCV_PCREL_HI20 | R_RISCV_BRANCH | R_RISCV_RVC_BRANCH)
 }
 
 /// An exported IFUNC's PC-relative address is its dynamically bound PLT.
 fn gnu_ifunc_direct(cx: &FileCx<'_>, rela: &Rela, files: &[FileRef<'_>]) -> bool {
-    gnu_local_direct(cx, rela.rtype())
-        && rela.rtype() == R_RISCV_PCREL_HI20
-        && defined_ifunc(cx, rela, files)
+    gnu_local_direct(cx, rela.rtype()) && rela.rtype() == R_RISCV_PCREL_HI20 && defined_ifunc(cx, rela, files)
 }
 fn defined_ifunc(cx: &FileCx<'_>, rela: &Rela, files: &[FileRef<'_>]) -> bool {
     cx.has_ifuncs

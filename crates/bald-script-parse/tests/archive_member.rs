@@ -15,12 +15,8 @@ fn claims(body: &str, file: Source<'_>) -> bool {
 /// GNU ld's `archive:member` file syntax, matched as ld matches it.
 #[test]
 fn archive_member_patterns() {
-    let member = Origin::default()
-        .with_archive_name_len(6)
-        .source("libm.a(mm.o)");
-    let elsewhere = Origin::default()
-        .with_archive_name_len(10)
-        .source("lib/libm.a(mm.o)");
+    let member = Origin::default().with_archive_name_len(6).source("libm.a(mm.o)");
+    let elsewhere = Origin::default().with_archive_name_len(10).source("lib/libm.a(mm.o)");
     let plain = Source::from("mm.o");
     for (body, file, expected) in [
         ("libm.a:mm.o(.text.*)", member, true),
@@ -38,21 +34,13 @@ fn archive_member_patterns() {
         ("EXCLUDE_FILE(:mm.o) *(.text.*)", member, true),
         ("EXCLUDE_FILE(:mm.o) *(.text.*)", plain, false),
     ] {
-        assert_eq!(
-            claims(body, file),
-            expected,
-            "{body} on {:?}",
-            file.encoded_parts()
-        );
+        assert_eq!(claims(body, file), expected, "{body} on {:?}", file.encoded_parts());
     }
 }
 
 /// A file named with the `archive:member` syntax is matched, not loaded.
 #[test]
 fn archive_member_patterns_are_not_named_files() {
-    let script = parse("SECTIONS { .x : { libm.a:mm.o(.text) :nn.o(.text) oo.o(.text) } }")
-        .unwrap()
-        .sections
-        .unwrap();
+    let script = parse("SECTIONS { .x : { libm.a:mm.o(.text) :nn.o(.text) oo.o(.text) } }").unwrap().sections.unwrap();
     assert_eq!(script.named_files(), ["oo.o"]);
 }

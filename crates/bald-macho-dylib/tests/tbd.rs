@@ -17,8 +17,7 @@ fn target_filters_do_not_leak_into_other_sections_or_documents() {
 
 #[test]
 fn versions_are_read_without_a_document_marker() {
-    let library =
-        parse("install-name: /root\ncurrent-version: 2.3.4\ncompatibility-version: 1.2\n").unwrap();
+    let library = parse("install-name: /root\ncurrent-version: 2.3.4\ncompatibility-version: 1.2\n").unwrap();
     assert_eq!(library.current_version, 0x20304);
     assert_eq!(library.compatibility_version, 0x10200);
 }
@@ -45,22 +44,16 @@ fn commas_and_brackets_inside_quoted_names_are_literal() {
     assert_eq!(library.install_name, "/root[lib");
     assert_eq!(
         library.exports,
-        [
-            b"_comma,name".to_vec(),
-            b"_bracket[name".to_vec(),
-            b"_end]name".to_vec(),
-            b"_weak".to_vec()
-        ]
+        [b"_comma,name".to_vec(), b"_bracket[name".to_vec(), b"_end]name".to_vec(), b"_weak".to_vec()]
     );
 }
 
 #[test]
 fn multiline_unquoted_lists_keep_every_symbol() {
-    let library = parse("--- !tapi-tbd\ninstall-name: /root\nexports:\n  - symbols: [\n      _one,\n      _two, _three\n    ]\n").unwrap();
-    assert_eq!(
-        library.exports,
-        [b"_one".to_vec(), b"_two".to_vec(), b"_three".to_vec()]
-    );
+    let library =
+        parse("--- !tapi-tbd\ninstall-name: /root\nexports:\n  - symbols: [\n      _one,\n      _two, _three\n    ]\n")
+            .unwrap();
+    assert_eq!(library.exports, [b"_one".to_vec(), b"_two".to_vec(), b"_three".to_vec()]);
 }
 
 #[test]
@@ -68,12 +61,7 @@ fn escaped_quotes_and_comment_brackets_keep_record_boundaries() {
     let library = parse("--- !tapi-tbd\n# [ ignored ' comment\ninstall-name: /root\nexports:\n  - symbols: [ '_one',\n      \"_comma,\\\"quoted\", '_doubled''quote', '_line\nbreak' ]\n").unwrap();
     assert_eq!(
         library.exports,
-        [
-            b"_one".to_vec(),
-            b"_comma,\\\"quoted".to_vec(),
-            b"_doubled''quote".to_vec(),
-            b"_line\nbreak".to_vec()
-        ]
+        [b"_one".to_vec(), b"_comma,\\\"quoted".to_vec(), b"_doubled''quote".to_vec(), b"_line\nbreak".to_vec()]
     );
 }
 
@@ -97,26 +85,13 @@ fn trailing_comments_do_not_change_metadata_or_section_keys() {
     assert_eq!(library.install_name, "/root");
     assert_eq!(library.current_version, 0x20300);
     assert_eq!(library.compatibility_version, 0x10000);
-    assert_eq!(
-        library.exports,
-        [
-            b"_OBJC_CLASS_$_Class".to_vec(),
-            b"_OBJC_METACLASS_$_Class".to_vec()
-        ]
-    );
+    assert_eq!(library.exports, [b"_OBJC_CLASS_$_Class".to_vec(), b"_OBJC_METACLASS_$_Class".to_vec()]);
 }
 
 #[test]
 fn multiline_list_comments_do_not_become_export_names() {
     let library = parse("--- !tapi-tbd\ninstall-name: /root\nexports:\n  - symbols: [ _one, # ignore ], ' and commas,\n      '_two#literal', # ignore [,\n      _three#literal ] # ignored\n").unwrap();
-    assert_eq!(
-        library.exports,
-        [
-            b"_one".to_vec(),
-            b"_two#literal".to_vec(),
-            b"_three#literal".to_vec()
-        ]
-    );
+    assert_eq!(library.exports, [b"_one".to_vec(), b"_two#literal".to_vec(), b"_three#literal".to_vec()]);
 }
 
 #[test]
@@ -159,9 +134,7 @@ fn json_stubs_are_read() {
     assert_eq!(library.current_version, 0x10203);
     assert_eq!(library.compatibility_version, 0x10100);
     assert_eq!(library.reexported, ["/usr/lib/libother.dylib"]);
-    let exports: Vec<&str> = (library.exports.iter())
-        .map(|name| std::str::from_utf8(name).unwrap())
-        .collect();
+    let exports: Vec<&str> = (library.exports.iter()).map(|name| std::str::from_utf8(name).unwrap()).collect();
     assert_eq!(
         exports,
         [
@@ -178,8 +151,7 @@ fn json_stubs_are_read() {
         ]
     );
     assert_eq!(library.weak_exports, [b"_v5_weak".to_vec()]);
-    let metadata =
-        bald_macho_dylib::parse_tbd_text::<false>(text, Some("arm64"), &|_| true).unwrap();
+    let metadata = bald_macho_dylib::parse_tbd_text::<false>(text, Some("arm64"), &|_| true).unwrap();
     assert!(metadata.exports.is_empty());
     assert_eq!(metadata.weak_exports, [b"_v5_weak".to_vec()]);
 }
@@ -195,23 +167,11 @@ fn inlined_documents_are_recorded() {
         panic!("{:?}", library.inlined);
     };
     assert_eq!(public.install_name, "/pub");
-    assert_eq!(
-        &library.exports[public.exports.clone()],
-        [b"_pub".to_vec(), b"_weak".to_vec()]
-    );
-    assert_eq!(
-        &library.weak_exports[public.weak_exports.clone()],
-        [b"_weak".to_vec()]
-    );
-    assert_eq!(
-        (public.current_version, public.compatibility_version),
-        (0x50000, 0x20000)
-    );
+    assert_eq!(&library.exports[public.exports.clone()], [b"_pub".to_vec(), b"_weak".to_vec()]);
+    assert_eq!(&library.weak_exports[public.weak_exports.clone()], [b"_weak".to_vec()]);
+    assert_eq!((public.current_version, public.compatibility_version), (0x50000, 0x20000));
     assert!(public.reexported && !public.allowable_clients);
-    assert_eq!(
-        &library.exports[private.exports.clone()],
-        [b"_private".to_vec()]
-    );
+    assert_eq!(&library.exports[private.exports.clone()], [b"_private".to_vec()]);
     assert!(!private.reexported && private.allowable_clients);
     assert_eq!(private.current_version, 0x10000);
 }
@@ -231,14 +191,8 @@ fn json_inlined_libraries_are_recorded() {
     let [public] = &library.inlined[..] else {
         panic!("{:?}", library.inlined);
     };
-    assert_eq!(
-        &library.exports[public.exports.clone()],
-        [b"_pub".to_vec(), b"_weak".to_vec()]
-    );
-    assert_eq!(
-        &library.weak_exports[public.weak_exports.clone()],
-        [b"_weak".to_vec()]
-    );
+    assert_eq!(&library.exports[public.exports.clone()], [b"_pub".to_vec(), b"_weak".to_vec()]);
+    assert_eq!(&library.weak_exports[public.weak_exports.clone()], [b"_weak".to_vec()]);
     assert_eq!(public.current_version, 0x50000);
     assert!(public.reexported && !public.allowable_clients);
 }
@@ -246,10 +200,9 @@ fn json_inlined_libraries_are_recorded() {
 #[test]
 fn metadata_retains_weak_identities_without_materializing_exports() {
     let text = "--- !tapi-tbd\ntbd-version: 4\ntargets: [ arm64-macos, x86_64-macos ]\ninstall-name: '/x/libweak.dylib'\nexports:\n  - targets: [ arm64-macos ]\n    symbols: [ _ordinary ]\n    weak-symbols: [ _weak ]\n  - targets: [ x86_64-macos ]\n    weak-symbols: [ _other_arch ]\n...\n";
-    let metadata = bald_macho_dylib::parse_tbd_text::<false>(text, Some("arm64"), &|_| {
-        panic!("metadata must not filter exports")
-    })
-    .unwrap();
+    let metadata =
+        bald_macho_dylib::parse_tbd_text::<false>(text, Some("arm64"), &|_| panic!("metadata must not filter exports"))
+            .unwrap();
     assert!(metadata.exports.is_empty());
     assert_eq!(metadata.weak_exports, [b"_weak".to_vec()]);
 }

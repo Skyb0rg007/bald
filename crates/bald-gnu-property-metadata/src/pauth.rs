@@ -21,16 +21,9 @@ impl CoreInfo {
         }
         let word = |bytes: &[u8]| {
             let bytes = bytes.try_into().unwrap();
-            if big {
-                u64::from_be_bytes(bytes)
-            } else {
-                u64::from_le_bytes(bytes)
-            }
+            if big { u64::from_be_bytes(bytes) } else { u64::from_le_bytes(bytes) }
         };
-        Ok(Self {
-            platform: word(&bytes[..8]),
-            version: word(&bytes[8..]),
-        })
+        Ok(Self { platform: word(&bytes[..8]), version: word(&bytes[8..]) })
     }
     pub const fn valid(self) -> bool {
         self.platform != 0
@@ -53,10 +46,7 @@ pub fn merge<'a>(
     report: CetReport,
     diagnostics: &Diagnostics,
 ) -> Result<Option<CoreInfo>> {
-    let Some((reference, core)) = inputs
-        .clone()
-        .find_map(|(name, core)| core.map(|core| (name, core)))
-    else {
+    let Some((reference, core)) = inputs.clone().find_map(|(name, core)| core.map(|core| (name, core))) else {
         return Ok(None);
     };
     let mut errors = Vec::new();
@@ -72,9 +62,7 @@ pub fn merge<'a>(
         }
     }
     if !errors.is_empty() {
-        return Err(bald_error::implementation::message(
-            diagnostics.apply_error_limit(errors).join("\n"),
-        ));
+        return Err(bald_error::implementation::message(diagnostics.apply_error_limit(errors).join("\n")));
     }
     Ok(Some(core))
 }
@@ -82,16 +70,8 @@ pub fn merge<'a>(
 /// A GNU property and `aeabi_pauthabi` subsection must describe the same pair.
 /// Attribute (0,1) is the attribute encoding of the invalid GNU pair (0,0).
 pub fn reconcile(note: Option<CoreInfo>, attributes: Option<CoreInfo>) -> Result<Option<CoreInfo>> {
-    let attributes = attributes.map(|core| {
-        if core.platform == 0 && core.version == 1 {
-            CoreInfo {
-                platform: 0,
-                version: 0,
-            }
-        } else {
-            core
-        }
-    });
+    let attributes = attributes
+        .map(|core| if core.platform == 0 && core.version == 1 { CoreInfo { platform: 0, version: 0 } } else { core });
     if let (Some(note), Some(attributes)) = (note, attributes)
         && note != attributes
     {
@@ -114,15 +94,8 @@ pub fn attributes(data: &[u8], big: bool) -> Result<Option<CoreInfo>, AttributeE
             data = &data[1..];
             continue;
         }
-        let size = if big {
-            bald_binary_read::read_u32_be(data, 0)
-        } else {
-            bald_binary_read::read_u32_le(data, 0)
-        };
-        let Some(size) = size
-            .map(|size| size as usize)
-            .filter(|&size| (4..=data.len()).contains(&size))
-        else {
+        let size = if big { bald_binary_read::read_u32_be(data, 0) } else { bald_binary_read::read_u32_le(data, 0) };
+        let Some(size) = size.map(|size| size as usize).filter(|&size| (4..=data.len()).contains(&size)) else {
             return Err(AttributeError {
                 fatal: result.is_some(),
                 message: "malformed AArch64 build attributes".into(),
@@ -151,43 +124,32 @@ pub fn attributes(data: &[u8], big: bool) -> Result<Option<CoreInfo>, AttributeE
             continue;
         }
         if body.first().is_none_or(|&flag| flag > 1) {
-            return Err(attribute_error(
-                "invalid AArch64 PAuth build attribute comprehension",
-            ));
+            return Err(attribute_error("invalid AArch64 PAuth build attribute comprehension"));
         }
         if body.get(1) != Some(&0) {
-            return Err(attribute_error(
-                "AArch64 PAuth build attributes require numeric values",
-            ));
+            return Err(attribute_error("AArch64 PAuth build attributes require numeric values"));
         }
         let mut cursor = bald_binary_read::Cursor::new(&body[2..]);
-        let mut core = CoreInfo {
-            platform: 0,
-            version: 0,
-        };
+        let mut core = CoreInfo { platform: 0, version: 0 };
         let (mut platform_seen, mut version_seen) = (false, false);
         while !cursor.is_done() {
-            let tag = cursor.read_uleb128().map_err(|_| {
-                attribute_error("malformed or overflowing AArch64 PAuth build attributes")
-            })?;
-            let value = cursor.read_uleb128().map_err(|_| {
-                attribute_error("malformed or overflowing AArch64 PAuth build attributes")
-            })?;
+            let tag = cursor
+                .read_uleb128()
+                .map_err(|_| attribute_error("malformed or overflowing AArch64 PAuth build attributes"))?;
+            let value = cursor
+                .read_uleb128()
+                .map_err(|_| attribute_error("malformed or overflowing AArch64 PAuth build attributes"))?;
             match tag {
                 1 => {
                     if platform_seen && core.platform != value {
-                        return Err(attribute_error(
-                            "conflicting duplicate AArch64 PAuth platform attribute",
-                        ));
+                        return Err(attribute_error("conflicting duplicate AArch64 PAuth platform attribute"));
                     }
                     core.platform = value;
                     platform_seen = true;
                 }
                 2 => {
                     if version_seen && core.version != value {
-                        return Err(attribute_error(
-                            "conflicting duplicate AArch64 PAuth schema attribute",
-                        ));
+                        return Err(attribute_error("conflicting duplicate AArch64 PAuth schema attribute"));
                     }
                     core.version = value;
                     version_seen = true;
@@ -202,15 +164,11 @@ pub fn attributes(data: &[u8], big: bool) -> Result<Option<CoreInfo>, AttributeE
             }
         }
         if core.platform == 0 && core.version > 1 {
-            return Err(attribute_error(
-                "reserved AArch64 PAuth build attribute platform/schema pair",
-            ));
+            return Err(attribute_error("reserved AArch64 PAuth build attribute platform/schema pair"));
         }
         if core.platform != 0 || core.version != 0 {
             if result.is_some_and(|previous| previous != core) {
-                return Err(attribute_error(
-                    "conflicting AArch64 PAuth build attribute subsections",
-                ));
+                return Err(attribute_error("conflicting AArch64 PAuth build attribute subsections"));
             }
             result = Some(core);
         }
@@ -224,10 +182,7 @@ pub struct AttributeError {
     pub message: String,
 }
 fn attribute_error(message: &str) -> AttributeError {
-    AttributeError {
-        fatal: true,
-        message: message.into(),
-    }
+    AttributeError { fatal: true, message: message.into() }
 }
 impl std::fmt::Display for AttributeError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
@@ -257,9 +212,5 @@ pub fn append_attributes(out: &mut Vec<u8>, mut core: CoreInfo, big: bool) {
         }
     }
     let length = u32::try_from(out.len() - start).expect("two ULEB64 attributes fit u32");
-    out[start..start + 4].copy_from_slice(&if big {
-        length.to_be_bytes()
-    } else {
-        length.to_le_bytes()
-    });
+    out[start..start + 4].copy_from_slice(&if big { length.to_be_bytes() } else { length.to_le_bytes() });
 }

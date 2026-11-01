@@ -3,11 +3,7 @@ use std::path::Path;
 use crate::elf_tools::readelf_stdout;
 
 /// Freestanding flags: no libc, no PIC, no unwind tables.
-pub const PLAIN: &[&str] = &[
-    "-ffreestanding",
-    "-fno-pic",
-    "-fno-asynchronous-unwind-tables",
-];
+pub const PLAIN: &[&str] = &["-ffreestanding", "-fno-pic", "-fno-asynchronous-unwind-tables"];
 
 /// Default modern compiler output: PIC with GOT/PLT-style relocations.
 pub const PIC: &[&str] = &["-ffreestanding", "-fpic"];

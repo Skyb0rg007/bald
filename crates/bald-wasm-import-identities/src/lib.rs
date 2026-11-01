@@ -16,29 +16,17 @@ pub struct FunctionImports<'a, 'symbols> {
 pub struct Aliases(Vec<(Ref, Ref)>);
 impl<'a, 'symbols> FunctionImports<'a, 'symbols> {
     pub fn new(symbols: &'symbols [Ref]) -> Self {
-        Self {
-            names: HashMap::new(),
-            symbols,
-            aliases: Vec::new(),
-        }
+        Self { names: HashMap::new(), symbols, aliases: Vec::new() }
     }
     pub fn insert(&mut self, name: &'a str, (index, ty): (u32, u32), position: Option<usize>) {
-        self.names.insert(
-            name,
-            Import {
-                index,
-                ty,
-                representative: position.unwrap_or(usize::MAX),
-            },
-        );
+        self.names.insert(name, Import { index, ty, representative: position.unwrap_or(usize::MAX) });
     }
     pub fn get(&mut self, name: &str, position: usize) -> Option<(u32, u32)> {
         let import = self.names.get_mut(name)?;
         if import.representative == usize::MAX {
             import.representative = position;
         } else if import.representative != position {
-            self.aliases
-                .push((self.symbols[position], self.symbols[import.representative]));
+            self.aliases.push((self.symbols[position], self.symbols[import.representative]));
         }
         Some((import.index, import.ty))
     }

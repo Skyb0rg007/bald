@@ -49,11 +49,7 @@ fn unit_widths_versions_and_kinds_keep_source_ownership() {
         for version in 2..=5 {
             for kind in 1..=if version == 5 { 6 } else { 1 } {
                 let info = fixture(wide, version, kind);
-                let expected = if version == 5 && matches!(kind, 2 | 6) {
-                    None
-                } else {
-                    Some("/source/owned.c")
-                };
+                let expected = if version == 5 && matches!(kind, 2 | 6) { None } else { Some("/source/owned.c") };
                 assert_eq!(read(&info).as_deref(), expected);
                 if expected.is_none() {
                     let mixed = [info.clone(), fixture(!wide, 4, 1)].concat();
@@ -61,11 +57,7 @@ fn unit_widths_versions_and_kinds_keep_source_ownership() {
                 }
                 // Every truncation is safe, including variant-specific fields.
                 for end in 0..info.len() {
-                    assert_eq!(
-                        read(&info[..end]),
-                        None,
-                        "wide={wide} v={version} kind={kind} end={end}"
-                    );
+                    assert_eq!(read(&info[..end]), None, "wide={wide} v={version} kind={kind} end={end}");
                 }
                 // A short declared unit may not read a following unit's bytes.
                 let mut short = info.clone();
@@ -117,11 +109,7 @@ fn indexed_source_uses_its_own_contribution_even_when_base_follows_name() {
         };
         assert_eq!(read(&info).as_deref(), Some("/source/owned.c"));
         assert_eq!(
-            super::indexed_string(
-                super::indexed_table(&offsets, Some(base as u64)).unwrap(),
-                b"wrong.c\0owned.c\0",
-                1
-            ),
+            super::indexed_string(super::indexed_table(&offsets, Some(base as u64)).unwrap(), b"wrong.c\0owned.c\0", 1),
             None
         );
     }

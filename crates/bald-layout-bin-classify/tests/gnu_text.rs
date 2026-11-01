@@ -5,20 +5,8 @@ fn implicit_text_groups_respect_name_boundaries_and_personality() {
     for (family, expected) in [("unlikely", 0), ("exit", 1), ("startup", 2), ("hot", 3)] {
         for name in [format!(".text.{family}"), format!(".text.{family}.f")] {
             assert_eq!(group(name.as_bytes()), expected);
-            assert_eq!(
-                rank(true, false, name.as_bytes())
-                    .unwrap()
-                    .spec()
-                    .unwrap()
-                    .get(),
-                u32::from(expected)
-            );
-            assert!(
-                rank(false, false, name.as_bytes())
-                    .unwrap()
-                    .spec()
-                    .is_none()
-            );
+            assert_eq!(rank(true, false, name.as_bytes()).unwrap().spec().unwrap().get(), u32::from(expected));
+            assert!(rank(false, false, name.as_bytes()).unwrap().spec().is_none());
             assert!(rank(true, true, name.as_bytes()).unwrap().spec().is_none());
         }
         assert_eq!(group(format!(".text.{family}suffix").as_bytes()), 5);

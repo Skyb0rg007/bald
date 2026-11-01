@@ -25,12 +25,7 @@ fn main() {
     if shape == "code" && count > 0 {
         bodies.insert(sections[count - 1].old_payload, (32, 128, 117));
     }
-    let layout = Layout {
-        sections,
-        bodies,
-        fields: Fields::new(),
-        code_base: 1 << 20,
-    };
+    let layout = Layout { sections, bodies, fields: Fields::new(), code_base: 1 << 20 };
     let queries: Vec<_> = (0..4096)
         .map(|i| {
             let section = if count == 0 {
@@ -44,19 +39,13 @@ fn main() {
                     _ => i * 73 % count,
                 }
             };
-            if shape == "miss" {
-                64 + section as u64 * 128 + 124
-            } else {
-                64 + section as u64 * 128 + 16
-            }
+            if shape == "miss" { 64 + section as u64 * 128 + 124 } else { 64 + section as u64 * 128 + 16 }
         })
         .collect();
     let mut fingerprint = 0u64;
     for &query in &queries {
         let actual = layout.offset(query);
-        fingerprint = fingerprint
-            .wrapping_mul(31)
-            .wrapping_add(actual.unwrap_or(u64::MAX));
+        fingerprint = fingerprint.wrapping_mul(31).wrapping_add(actual.unwrap_or(u64::MAX));
     }
     let start = Instant::now();
     for _ in 0..iterations {
@@ -64,9 +53,5 @@ fn main() {
             black_box(layout.offset(black_box(query)));
         }
     }
-    println!(
-        "{{\"ns\":{},\"queries\":{},\"fingerprint\":{fingerprint}}}",
-        start.elapsed().as_nanos(),
-        queries.len()
-    );
+    println!("{{\"ns\":{},\"queries\":{},\"fingerprint\":{fingerprint}}}", start.elapsed().as_nanos(), queries.len());
 }

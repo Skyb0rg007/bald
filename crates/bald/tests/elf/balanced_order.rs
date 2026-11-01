@@ -7,25 +7,12 @@ use std::process::Command;
 
 /// `llvm-profdata merge input -o output`.
 fn profdata_merge(input: &Path, output: &Path) {
-    output_ok(
-        Command::new("llvm-profdata")
-            .arg("merge")
-            .arg(input)
-            .arg("-o")
-            .arg(output),
-        "llvm-profdata merge",
-    );
+    output_ok(Command::new("llvm-profdata").arg("merge").arg(input).arg("-o").arg(output), "llvm-profdata merge");
 }
 
 /// Run a Python check script over `args`, returning what it printed.
 fn python_check(script: &str, args: &[&Path], what: &str) -> String {
-    let out = output_ok(
-        bald_test_support_base::python::command()
-            .arg("-c")
-            .arg(script)
-            .args(args),
-        what,
-    );
+    let out = output_ok(bald_test_support_base::python::command().arg("-c").arg(script).args(args), what);
     String::from_utf8_lossy(&out.stdout).into_owned()
 }
 
@@ -66,9 +53,7 @@ syscall
     for names in ["hot_a, hot_b", "hot_b, hot_a"] {
         std::fs::write(
             &profile,
-            format!(
-                ":ir\n:temporal_prof_traces\n1\n1\n1\n{names}\n\nhot_a\n0\n1\n1\n\nhot_b\n0\n1\n1\n"
-            ),
+            format!(":ir\n:temporal_prof_traces\n1\n1\n1\n{names}\n\nhot_a\n0\n1\n1\n\nhot_b\n0\n1\n1\n"),
         )
         .unwrap();
         profdata_merge(&profile, &indexed);
@@ -84,10 +69,7 @@ syscall
             ]);
             assert_eq!(run(&exe).status.code(), Some(0));
             assert_eq!(
-                std::fs::read_to_string(&order)
-                    .unwrap()
-                    .lines()
-                    .collect::<Vec<_>>(),
+                std::fs::read_to_string(&order).unwrap().lines().collect::<Vec<_>>(),
                 names.split(", ").collect::<Vec<_>>()
             );
         }
@@ -96,11 +78,7 @@ syscall
     assert!(!missing.status.success());
     let truncated = std::fs::read(&indexed).unwrap()[..63].to_vec();
     std::fs::write(&indexed, truncated).unwrap();
-    let (_, bad) = t.link(&[
-        "--bp-startup-sort=function",
-        "--irpgo-profile",
-        indexed.to_str().unwrap(),
-    ]);
+    let (_, bad) = t.link(&["--bp-startup-sort=function", "--irpgo-profile", indexed.to_str().unwrap()]);
     assert!(!bad.status.success());
 }
 
@@ -110,9 +88,8 @@ fn compression_order_groups_similar_data_and_is_deterministic() {
         return;
     }
     let mut t = TestDir::new();
-    let mut source = String::from(
-        ".section .text._start,\"ax\"\n.globl _start\n_start: xor %edi,%edi\nmov $60,%eax\nsyscall\n",
-    );
+    let mut source =
+        String::from(".section .text._start,\"ax\"\n.globl _start\n_start: xor %edi,%edi\nmov $60,%eax\nsyscall\n");
     for i in 0..64 {
         source += &format!(
             ".section .rodata.chunk_{i},\"a\"\n.globl chunk_{i}\n.type chunk_{i},@object\nchunk_{i}:\n.rept 16\n.byte "
@@ -133,17 +110,9 @@ fn compression_order_groups_similar_data_and_is_deterministic() {
     let plain = t.path("plain");
     t.link_ok(&["--bp-compression-sort=none", "-o", plain.to_str().unwrap()]);
     let sorted = t.path("sorted");
-    t.link_ok(&[
-        "--bp-compression-sort=data",
-        "--threads=1",
-        "-o",
-        sorted.to_str().unwrap(),
-    ]);
+    t.link_ok(&["--bp-compression-sort=data", "--threads=1", "-o", sorted.to_str().unwrap()]);
     let parallel = t.link_ok(&["--bp-compression-sort=data", "--threads=4"]);
-    assert_eq!(
-        std::fs::read(&sorted).unwrap(),
-        std::fs::read(&parallel).unwrap()
-    );
+    assert_eq!(std::fs::read(&sorted).unwrap(), std::fs::read(&parallel).unwrap());
     assert_eq!(run(&sorted).status.code(), Some(0));
     let check = python_check(
         r"
@@ -175,12 +144,9 @@ fn changed_compression_inputs_are_reordered_on_warm_relink() {
         return;
     }
     let mut t = TestDir::new();
-    let mut source =
-        String::from(".text\n.globl _start\n_start: xor %edi,%edi\nmov $60,%eax\nsyscall\n");
+    let mut source = String::from(".text\n.globl _start\n_start: xor %edi,%edi\nmov $60,%eax\nsyscall\n");
     for (i, byte) in [17, 34, 17, 34].iter().enumerate() {
-        source += &format!(
-            ".section .rodata.part{i},\"a\"\n.globl part{i}\npart{i}: .fill 256,1,{byte}\n"
-        );
+        source += &format!(".section .rodata.part{i},\"a\"\n.globl part{i}\npart{i}: .fill 256,1,{byte}\n");
     }
     t.compile("parts.s", &source, &[]);
     let options = ["--no-fork", "--stats", "--bp-compression-sort=data"];
@@ -298,10 +264,7 @@ sort_a: ret
         ]);
         assert_eq!(run(&exe).status.code(), Some(0));
         assert_eq!(
-            std::fs::read_to_string(&report)
-                .unwrap()
-                .lines()
-                .collect::<Vec<_>>(),
+            std::fs::read_to_string(&report).unwrap().lines().collect::<Vec<_>>(),
             ["a_hot", "a_cold", "b_hot", "b_cold", "sort_a", "sort_b"]
         );
         python_check(
@@ -377,11 +340,7 @@ int main(int argc, char **argv) {
     let order = t.path("raw-order.txt");
     for compressed in [true, false] {
         let mut cc = Command::new("clang");
-        cc.args([
-            "-fprofile-generate",
-            "-mllvm",
-            "-pgo-temporal-instrumentation",
-        ]);
+        cc.args(["-fprofile-generate", "-mllvm", "-pgo-temporal-instrumentation"]);
         if !compressed {
             cc.args(["-mllvm", "-enable-name-compression=false"]);
         }
@@ -417,11 +376,7 @@ int main(int argc, char **argv) {
                     orders[0], orders[1],
                     "compressed={compressed}, reverse={reverse}, concatenated={concatenated}"
                 );
-                let expected = if reverse {
-                    "hot_b\nhot_a\n"
-                } else {
-                    "hot_a\nhot_b\n"
-                };
+                let expected = if reverse { "hot_b\nhot_a\n" } else { "hot_a\nhot_b\n" };
                 assert_eq!(orders[0], expected);
             }
         }
@@ -449,23 +404,12 @@ fn incomplete_profile_diagnostic_reaches_the_command_line() {
             bytes[offset..offset + 8].copy_from_slice(&value.to_le_bytes());
         }
         std::fs::write(&path, bytes).unwrap();
-        let (exe, output) = t.link(&[
-            "--bp-startup-sort=function",
-            "--irpgo-profile",
-            path.to_str().unwrap(),
-        ]);
+        let (exe, output) = t.link(&["--bp-startup-sort=function", "--irpgo-profile", path.to_str().unwrap()]);
         assert!(!output.status.success());
-        assert!(
-            !exe.exists(),
-            "an incomplete profile must not produce an unoptimized output"
-        );
+        assert!(!exe.exists(), "an incomplete profile must not produce an unoptimized output");
         let error = String::from_utf8_lossy(&output.stderr);
-        for expected in [
-            "incomplete.profraw",
-            "llvm-profdata merge --binary-file=",
-            "--debug-info=",
-            "--irpgo-profile",
-        ] {
+        for expected in ["incomplete.profraw", "llvm-profdata merge --binary-file=", "--debug-info=", "--irpgo-profile"]
+        {
             assert!(error.contains(expected), "missing {expected}: {error}");
         }
     }

@@ -53,10 +53,7 @@ where
     where
         CB: ProducerCallback<Self::Item>,
     {
-        return self.base.with_producer(Callback {
-            callback,
-            min: self.min,
-        });
+        return self.base.with_producer(Callback { callback, min: self.min });
 
         struct Callback<CB> {
             callback: CB,
@@ -72,10 +69,7 @@ where
             where
                 P: Producer<Item = T>,
             {
-                let producer = MinLenProducer {
-                    base,
-                    min: self.min,
-                };
+                let producer = MinLenProducer { base, min: self.min };
                 self.callback.callback(producer)
             }
         }
@@ -111,16 +105,7 @@ where
 
     fn split_at(self, index: usize) -> (Self, Self) {
         let (left, right) = self.base.split_at(index);
-        (
-            MinLenProducer {
-                base: left,
-                min: self.min,
-            },
-            MinLenProducer {
-                base: right,
-                min: self.min,
-            },
-        )
+        (MinLenProducer { base: left, min: self.min }, MinLenProducer { base: right, min: self.min })
     }
 
     fn fold_with<F>(self, folder: F) -> F
@@ -183,10 +168,7 @@ where
     where
         CB: ProducerCallback<Self::Item>,
     {
-        return self.base.with_producer(Callback {
-            callback,
-            max: self.max,
-        });
+        return self.base.with_producer(Callback { callback, max: self.max });
 
         struct Callback<CB> {
             callback: CB,
@@ -202,10 +184,7 @@ where
             where
                 P: Producer<Item = T>,
             {
-                let producer = MaxLenProducer {
-                    base,
-                    max: self.max,
-                };
+                let producer = MaxLenProducer { base, max: self.max };
                 self.callback.callback(producer)
             }
         }
@@ -241,16 +220,7 @@ where
 
     fn split_at(self, index: usize) -> (Self, Self) {
         let (left, right) = self.base.split_at(index);
-        (
-            MaxLenProducer {
-                base: left,
-                max: self.max,
-            },
-            MaxLenProducer {
-                base: right,
-                max: self.max,
-            },
-        )
+        (MaxLenProducer { base: left, max: self.max }, MaxLenProducer { base: right, max: self.max })
     }
 
     fn fold_with<F>(self, folder: F) -> F

@@ -16,10 +16,7 @@ fn signed_and_unsigned_slots_are_distinct_and_only_unsigned_slots_count_as_plain
     assert_eq!(got.size, 48);
     assert_eq!(got.entries.len(), 4);
     assert_eq!(got.authenticated().len(), 2);
-    assert_ne!(
-        got.offset_of(GotEntry::Addr(target)).unwrap(),
-        got.offset_of(GotEntry::AuthAddr(target)).unwrap()
-    );
+    assert_ne!(got.offset_of(GotEntry::Addr(target)).unwrap(), got.offset_of(GotEntry::AuthAddr(target)).unwrap());
     assert_ne!(
         got.offset_of(GotEntry::TlsDesc(target)).unwrap(),
         got.offset_of(GotEntry::AuthTlsDesc(target)).unwrap()

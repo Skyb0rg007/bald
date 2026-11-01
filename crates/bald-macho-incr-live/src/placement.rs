@@ -5,13 +5,7 @@ use bald_macho_input::{MachoObject, MachoSection};
 
 /// The room a placed atom may fill, using the full link's frame slack.
 pub fn slot(atom: &MachoSection, frames_slack: u64) -> u64 {
-    bald_macho_core::incremental_atom_slot(
-        &atom.segname,
-        &atom.sectname,
-        atom.flags,
-        atom.size,
-        frames_slack,
-    )
+    bald_macho_core::incremental_atom_slot(&atom.segname, &atom.sectname, atom.flags, atom.size, frames_slack)
 }
 
 /// Whether an atom defines an external symbol.
@@ -37,12 +31,8 @@ pub fn extend_tails(
             if !live[oi][ai] || atom.flags & bald_macho_types::S_ATTR_PURE_INSTRUCTIONS == 0 {
                 continue;
             }
-            let matches: Vec<_> = old[oi]
-                .iter()
-                .enumerate()
-                .filter(|(_, before)| before.key == keys[oi][ai])
-                .map(|(i, _)| i)
-                .collect();
+            let matches: Vec<_> =
+                old[oi].iter().enumerate().filter(|(_, before)| before.key == keys[oi][ai]).map(|(i, _)| i).collect();
             let [index] = matches.as_slice() else {
                 continue;
             };
@@ -72,11 +62,9 @@ pub fn extend_tails(
             // Even a zero-sized atom at the old cursor owns that address.
             // An unchanged alias there must not become an interior label.
             let boundary = before.addr + before.slot;
-            if (0..state.object_count()).any(|index| {
-                state
-                    .atoms(index)
-                    .any(|other| other.out_sec == before.out_sec && other.addr >= boundary)
-            }) {
+            if (0..state.object_count())
+                .any(|index| state.atoms(index).any(|other| other.out_sec == before.out_sec && other.addr >= boundary))
+            {
                 continue;
             }
             cursors[out] = end;
@@ -95,12 +83,10 @@ pub fn attributes_preserved(
     replaced: &[usize],
 ) -> bool {
     use rustc_hash::{FxHashMap, FxHashSet};
-    const INSTRUCTIONS: u32 =
-        bald_macho_types::S_ATTR_PURE_INSTRUCTIONS | bald_macho_types::S_ATTR_SOME_INSTRUCTIONS;
+    const INSTRUCTIONS: u32 = bald_macho_types::S_ATTR_PURE_INSTRUCTIONS | bald_macho_types::S_ATTR_SOME_INSTRUCTIONS;
     // These linker-only input hints are consumed by the current liveness pass.
     // They do not affect the loader or the retained output's layout policy.
-    const LIVENESS: u32 =
-        bald_macho_types::S_ATTR_NO_DEAD_STRIP | bald_macho_types::S_ATTR_LIVE_SUPPORT;
+    const LIVENESS: u32 = bald_macho_types::S_ATTR_NO_DEAD_STRIP | bald_macho_types::S_ATTR_LIVE_SUPPORT;
     const OTHER: u32 = !(INSTRUCTIONS | LIVENESS | bald_macho_types::SECTION_TYPE);
     fn summarize(items: impl Iterator<Item = (usize, u32)>) -> FxHashMap<usize, u32> {
         let mut flags: FxHashMap<usize, u32> = FxHashMap::default();
@@ -110,31 +96,21 @@ pub fn attributes_preserved(
         flags
     }
     let output = |atom: &bald_macho_input::MachoSection| {
-        sections.iter().position(|section| {
-            section.segname == atom.segname && section.sectname == atom.sectname
-        })
+        sections.iter().position(|section| section.segname == atom.segname && section.sectname == atom.sectname)
     };
     let mut affected = FxHashSet::default();
     for oi in 0..old.len().max(objects.len()) {
         let before = summarize(
-            old.get(oi)
-                .into_iter()
-                .flatten()
-                .map(|atom| (atom.out_sec as usize, atom.section_attrs & !LIVENESS)),
+            old.get(oi).into_iter().flatten().map(|atom| (atom.out_sec as usize, atom.section_attrs & !LIVENESS)),
         );
-        let after = summarize(objects.get(oi).zip(live.get(oi)).into_iter().flat_map(
-            |(object, live)| {
-                object.sections.iter().enumerate().filter_map(|(ai, atom)| {
-                    if !live[ai] || crate::match_atoms::skipped(atom) {
-                        return None;
-                    }
-                    Some((
-                        output(atom)?,
-                        atom.flags & !(bald_macho_types::SECTION_TYPE | LIVENESS),
-                    ))
-                })
-            },
-        ));
+        let after = summarize(objects.get(oi).zip(live.get(oi)).into_iter().flat_map(|(object, live)| {
+            object.sections.iter().enumerate().filter_map(|(ai, atom)| {
+                if !live[ai] || crate::match_atoms::skipped(atom) {
+                    return None;
+                }
+                Some((output(atom)?, atom.flags & !(bald_macho_types::SECTION_TYPE | LIVENESS)))
+            })
+        }));
         for &out in before.keys().chain(after.keys()) {
             if before.get(&out).copied().unwrap_or(0) != after.get(&out).copied().unwrap_or(0) {
                 affected.insert(out);
@@ -176,8 +152,7 @@ pub fn attributes_preserved(
             }
         }
     }
-    now.into_iter()
-        .all(|(out, flags)| flags == sections[out].flags & INSTRUCTIONS)
+    now.into_iter().all(|(out, flags)| flags == sections[out].flags & INSTRUCTIONS)
 }
 
 /// A stronger section alignment can keep its base only if it already satisfies it.
@@ -187,9 +162,7 @@ pub fn raise_alignment(atom: &MachoSection, out: &mut OutSec) -> Result<bool, &'
         return Ok(false);
     }
     let align = 1u64 << atom.align_pow2;
-    if !out.addr.is_multiple_of(align)
-        || (!out.zerofill && !u64::from(out.offset).is_multiple_of(align))
-    {
+    if !out.addr.is_multiple_of(align) || (!out.zerofill && !u64::from(out.offset).is_multiple_of(align)) {
         return Err("an increased section alignment requires moving its base");
     }
     out.align_pow2 = atom.align_pow2;

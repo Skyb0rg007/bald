@@ -6,7 +6,8 @@ use bald_test_support_lld::{Flavor, reference_lld_path};
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
-const START: &str = ".abiversion 2\n.text\n.globl _start\n_start:\n lis 2,.TOC.@ha\n addi 2,2,.TOC.@l\n bl entry\n nop\n li 0,1\n sc\n";
+const START: &str =
+    ".abiversion 2\n.text\n.globl _start\n_start:\n lis 2,.TOC.@ha\n addi 2,2,.TOC.@l\n bl entry\n nop\n li 0,1\n sc\n";
 
 fn tools() -> bool {
     if available("powerpc64-linux-gnu-gcc") && available("qemu-ppc64-static") {
@@ -25,28 +26,14 @@ fn compile(t: &TestDir, compiler: &str, name: &str, source: &str, flags: &[&str]
         command.arg("--target=powerpc64-linux-musl");
     }
     output_ok(
-        command
-            .args(["-mabi=elfv2", "-O2", "-c"])
-            .args(flags)
-            .arg(src)
-            .arg("-o")
-            .arg(&object),
+        command.args(["-mabi=elfv2", "-O2", "-c"]).args(flags).arg(src).arg("-o").arg(&object),
         "PPC64 ELFv2 compiler",
     );
     object
 }
 fn run(image: &Path) {
-    let result = Command::new("qemu-ppc64-static")
-        .args(["-cpu", "power10"])
-        .arg(image)
-        .output()
-        .unwrap();
-    assert_eq!(
-        result.status.code(),
-        Some(42),
-        "{}: {result:?}",
-        image.display()
-    );
+    let result = Command::new("qemu-ppc64-static").args(["-cpu", "power10"]).arg(image).output().unwrap();
+    assert_eq!(result.status.code(), Some(42), "{}: {result:?}", image.display());
 }
 
 #[test]
@@ -86,24 +73,15 @@ long entry(void) { return pointer(second)==helper(second) ? pointer(second) : 1;
             for linker in [bald_executable(), reference_lld_path(Flavor::LdLld)] {
                 let partial = t.path("partial.o");
                 output_ok(
-                    Command::new(&linker)
-                        .args(["-r", "-o"])
-                        .arg(&partial)
-                        .args([&main, &library]),
+                    Command::new(&linker).args(["-r", "-o"]).arg(&partial).args([&main, &library]),
                     "PPC64 partial link",
                 );
                 let header = readelf_stdout(&["-h"], &partial);
-                assert!(
-                    header.contains("big endian") && header.contains("abiv2"),
-                    "{header}"
-                );
+                assert!(header.contains("big endian") && header.contains("abiv2"), "{header}");
                 for combine in [false, true] {
                     let image = t.path("program");
                     let mut command = Command::new(&linker);
-                    command
-                        .args(["--gc-sections", "--emit-relocs", "-o"])
-                        .arg(&image)
-                        .arg(&start);
+                    command.args(["--gc-sections", "--emit-relocs", "-o"]).arg(&image).arg(&start);
                     if combine {
                         command.arg(&partial);
                     } else {
@@ -127,21 +105,9 @@ fn abi_unspecified_inputs_do_not_override_an_explicit_elfv2_input() {
     let mut data = std::fs::read(&start).unwrap();
     data[48..52].fill(0);
     std::fs::write(&start, data).unwrap();
-    let main = compile(
-        &t,
-        "powerpc64-linux-gnu-gcc",
-        "main.c",
-        "long entry(void){return 42;}",
-        &[],
-    );
+    let main = compile(&t, "powerpc64-linux-gnu-gcc", "main.c", "long entry(void){return 42;}", &[]);
     let image = t.path("abi-zero");
-    output_ok(
-        Command::new(bald_executable())
-            .arg("-o")
-            .arg(&image)
-            .args([start, main]),
-        "ABI-zero then ELFv2",
-    );
+    output_ok(Command::new(bald_executable()).arg("-o").arg(&image).args([start, main]), "ABI-zero then ELFv2");
     assert!(readelf_stdout(&["-h"], &image).contains("abiv2"));
     run(&image);
 }
@@ -206,11 +172,7 @@ int main(void) { pthread_t thread; void *result; if(pthread_create(&thread,0,wor
             command
                 .arg("-o")
                 .arg(&image)
-                .arg(root.join(if mode == "static-pie" {
-                    "lib/rcrt1.o"
-                } else {
-                    "lib/crt1.o"
-                }))
+                .arg(root.join(if mode == "static-pie" { "lib/rcrt1.o" } else { "lib/crt1.o" }))
                 .arg(root.join("lib/crti.o"))
                 .arg(&main);
             if dynamic {
@@ -222,10 +184,7 @@ int main(void) { pthread_t thread; void *result; if(pthread_create(&thread,0,wor
                     .arg("-rpath")
                     .arg(t.dir.path());
             } else {
-                command
-                    .args(["-static"])
-                    .arg(&library)
-                    .arg(root.join("lib/libc.a"));
+                command.args(["-static"]).arg(&library).arg(root.join("lib/libc.a"));
             }
             if mode == "static-pie" {
                 command.args(["-pie", "--no-dynamic-linker"]);
@@ -271,10 +230,7 @@ long entry(void) {
         );
         let image = t.path("ifunc");
         output_ok(
-            Command::new(bald_executable())
-                .args(["-static", "-o"])
-                .arg(&image)
-                .args([&start, &object]),
+            Command::new(bald_executable()).args(["-static", "-o"]).arg(&image).args([&start, &object]),
             "ELFv2 IFUNC link",
         );
         assert!(readelf_stdout(&["-r"], &image).contains("R_PPC64_IRELATIVE"));

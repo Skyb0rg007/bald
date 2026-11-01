@@ -96,16 +96,8 @@ pub fn retain(uses: Uses<'_, '_>) -> anyhow::Result<()> {
     }
     // Retained custom metadata can name otherwise unused types too. Its
     // relocation must never receive the sentinel for a collected type.
-    for (oi, object) in objects
-        .iter()
-        .enumerate()
-        .filter(|(oi, o)| active[*oi] && o.custom_type_relocs)
-    {
-        for custom in object
-            .custom
-            .iter()
-            .filter(|c| !c.chunk.discarded && opts.keep_custom(&c.name))
-        {
+    for (oi, object) in objects.iter().enumerate().filter(|(oi, o)| active[*oi] && o.custom_type_relocs) {
+        for custom in object.custom.iter().filter(|c| !c.chunk.discarded && opts.keep_custom(&c.name)) {
             object.relocs(&custom.chunk).each_of_kind(6, |index| {
                 add(&mut new, &mut order, type_maps[oi][index as usize]);
             });
@@ -119,12 +111,7 @@ pub fn retain(uses: Uses<'_, '_>) -> anyhow::Result<()> {
             add(&mut new, &mut order, ty);
         }
     }
-    for table in tables
-        .imports
-        .iter()
-        .map(|(_, ty)| ty)
-        .chain(&tables.definitions)
-    {
+    for table in tables.imports.iter().map(|(_, ty)| ty).chain(&tables.definitions) {
         if let Some(ty) = bald_wasm_value_types::concrete(table.element) {
             add(&mut new, &mut order, ty);
         }
@@ -134,24 +121,14 @@ pub fn retain(uses: Uses<'_, '_>) -> anyhow::Result<()> {
         if let Some(ty) = bald_wasm_value_types::concrete(object.global_types[gi]) {
             add(&mut new, &mut order, type_maps[oi][ty as usize]);
         }
-        object
-            .relocs(&object.defined_globals[gi])
-            .each_of_kind(6, |index| {
-                add(&mut new, &mut order, type_maps[oi][index as usize]);
-            });
+        object.relocs(&object.defined_globals[gi]).each_of_kind(6, |index| {
+            add(&mut new, &mut order, type_maps[oi][index as usize]);
+        });
         for reference in object.global_refs[gi].iter().filter(|r| r.kind == 6) {
-            if object
-                .relocs(&object.defined_globals[gi])
-                .iter()
-                .any(|r| r.offset == reference.start)
-            {
+            if object.relocs(&object.defined_globals[gi]).iter().any(|r| r.offset == reference.start) {
                 continue;
             }
-            add(
-                &mut new,
-                &mut order,
-                type_maps[oi][reference.index as usize],
-            );
+            add(&mut new, &mut order, type_maps[oi][reference.index as usize]);
         }
     }
     if ctors {
@@ -180,21 +157,13 @@ pub fn retain(uses: Uses<'_, '_>) -> anyhow::Result<()> {
         }
     }
     for &(oi, ti) in live_tags {
-        add(
-            &mut new,
-            &mut order,
-            type_maps[oi][objects[oi].tags[ti] as usize],
-        );
+        add(&mut new, &mut order, type_maps[oi][objects[oi].tags[ti] as usize]);
     }
-    if order.len() == types.values.len() && order.iter().enumerate().all(|(i, &ty)| ty == i as u32)
-    {
+    if order.len() == types.values.len() && order.iter().enumerate().all(|(i, &ty)| ty == i as u32) {
         return Ok(());
     }
     let mut values = std::mem::take(&mut types.values);
-    types.values = order
-        .iter()
-        .map(|&ty| std::mem::take(&mut values[ty as usize]))
-        .collect();
+    types.values = order.iter().map(|&ty| std::mem::take(&mut values[ty as usize])).collect();
     let map = |ty: &mut u32| *ty = new[*ty as usize];
     for map_row in type_maps.iter_mut() {
         map_row.iter_mut().for_each(map);
@@ -206,12 +175,7 @@ pub fn retain(uses: Uses<'_, '_>) -> anyhow::Result<()> {
     for global in global_imports.iter_mut() {
         global.ty = bald_wasm_value_types::remap_value(global.ty, &new)?;
     }
-    for table in tables
-        .imports
-        .iter_mut()
-        .map(|(_, ty)| ty)
-        .chain(&mut tables.definitions)
-    {
+    for table in tables.imports.iter_mut().map(|(_, ty)| ty).chain(&mut tables.definitions) {
         table.element = bald_wasm_value_types::remap_value(table.element, &new)?;
     }
     map(tls_type);

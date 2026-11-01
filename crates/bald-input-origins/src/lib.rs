@@ -12,10 +12,7 @@ pub struct Origins<'a> {
 impl<'a> Origins<'a> {
     pub fn new(notes: &'a [Note<'a>]) -> Self {
         Self {
-            paths: notes
-                .iter()
-                .map(|note| (note.path.as_str(), note))
-                .collect(),
+            paths: notes.iter().map(|note| (note.path.as_str(), note)).collect(),
             notes,
             data: std::cell::OnceCell::new(),
         }
@@ -37,23 +34,11 @@ impl<'a> Origins<'a> {
             data
         })
     }
-    pub fn get<'b>(
-        &'b self,
-        path: &'b str,
-        member: &'b str,
-        bytes: &[u8],
-    ) -> Option<(&'b str, &'b str)> {
-        if self
-            .paths
-            .get(path)
-            .is_some_and(|note| !note.data.starts_with(bald_ar::THIN_MAGIC))
-        {
+    pub fn get<'b>(&'b self, path: &'b str, member: &'b str, bytes: &[u8]) -> Option<(&'b str, &'b str)> {
+        if self.paths.get(path).is_some_and(|note| !note.data.starts_with(bald_ar::THIN_MAGIC)) {
             return Some((path, member));
         }
-        let path = self
-            .data()
-            .get(&(bytes.as_ptr() as usize, bytes.len()))?
-            .as_ref()?;
+        let path = self.data().get(&(bytes.as_ptr() as usize, bytes.len()))?.as_ref()?;
         Some((path, ""))
     }
 }
@@ -66,10 +51,7 @@ mod tests {
         Note {
             path: path.to_owned(),
             size: data.len() as u64,
-            time: bald_input_name::NoteTime {
-                mtime_ns: 0,
-                stamp: 0,
-            },
+            time: bald_input_name::NoteTime { mtime_ns: 0, stamp: 0 },
             racy: false,
             data,
             stable: false,
@@ -79,19 +61,10 @@ mod tests {
     #[test]
     fn thin_source_uses_exact_external_mapping_and_ignores_punctuation() {
         let bytes = b"object";
-        let notes = [
-            note("odd(.a", bald_ar::THIN_MAGIC),
-            note("external).o", bytes),
-        ];
+        let notes = [note("odd(.a", bald_ar::THIN_MAGIC), note("external).o", bytes)];
         let index = Origins::new(&notes);
-        assert_eq!(
-            index.get("odd(.a", "member(o)", bytes),
-            Some(("external).o", ""))
-        );
-        assert_eq!(
-            index.get("external).o", "", bytes),
-            Some(("external).o", ""))
-        );
+        assert_eq!(index.get("odd(.a", "member(o)", bytes), Some(("external).o", "")));
+        assert_eq!(index.get("external).o", "", bytes), Some(("external).o", "")));
         assert_eq!(index.get("missing", "", b"other"), None);
     }
     #[test]
@@ -106,10 +79,7 @@ mod tests {
     fn regular_archive_preserves_exact_member_and_does_not_build_data_index() {
         let notes = [note("archive(a)", bald_ar::ARCHIVE_MAGIC)];
         let index = Origins::new(&notes);
-        assert_eq!(
-            index.get("archive(a)", "member(b)", b"object"),
-            Some(("archive(a)", "member(b)"))
-        );
+        assert_eq!(index.get("archive(a)", "member(b)", b"object"), Some(("archive(a)", "member(b)")));
         assert!(index.data.get().is_none());
     }
 }

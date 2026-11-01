@@ -1,8 +1,7 @@
 //! The relocatable object synthesized for `-b binary` input bytes.
 use bald_elf_abi::{Ehdr, Shdr, Sym};
 use bald_elf_types::{
-    ET_REL, EV_CURRENT, SHF_ALLOC, SHF_WRITE, SHN_ABS, SHT_PROGBITS, SHT_STRTAB, SHT_SYMTAB,
-    STB_GLOBAL, STT_NOTYPE,
+    ET_REL, EV_CURRENT, SHF_ALLOC, SHF_WRITE, SHN_ABS, SHT_PROGBITS, SHT_STRTAB, SHT_SYMTAB, STB_GLOBAL, STT_NOTYPE,
 };
 use bald_input_storage::LinkStorage;
 pub fn binary_object<'link>(
@@ -18,19 +17,9 @@ pub fn binary_object<'link>(
         .as_encoded_bytes()
         .iter()
         .copied()
-        .map(|b| {
-            if b.is_ascii_alphanumeric() {
-                b as char
-            } else {
-                '_'
-            }
-        })
+        .map(|b| if b.is_ascii_alphanumeric() { b as char } else { '_' })
         .collect();
-    let names = [
-        format!("_binary_{stem}_start"),
-        format!("_binary_{stem}_end"),
-        format!("_binary_{stem}_size"),
-    ];
+    let names = [format!("_binary_{stem}_start"), format!("_binary_{stem}_end"), format!("_binary_{stem}_size")];
 
     let mut strtab = vec![0u8];
     let mut name_offs = Vec::new();
@@ -46,26 +35,15 @@ pub fn binary_object<'link>(
         shstrtab.push(0);
         off
     };
-    let (n_data, n_symtab, n_strtab, n_shstrtab) = (
-        sh_name(".data"),
-        sh_name(".symtab"),
-        sh_name(".strtab"),
-        sh_name(".shstrtab"),
-    );
+    let (n_data, n_symtab, n_strtab, n_shstrtab) =
+        (sh_name(".data"), sh_name(".symtab"), sh_name(".strtab"), sh_name(".shstrtab"));
 
     let size = data.len() as u64;
     // start and end bracket the content; size is the length itself, an
     // absolute symbol — which is why reading it takes the ADDRESS of
     // `_binary_..._size`, not its contents.
     let syms = [
-        Sym {
-            st_name: 0,
-            st_info: 0,
-            st_other: 0,
-            st_shndx: 0,
-            st_value: 0,
-            st_size: 0,
-        },
+        Sym { st_name: 0, st_info: 0, st_other: 0, st_shndx: 0, st_value: 0, st_size: 0 },
         Sym {
             st_name: name_offs[0],
             st_info: (STB_GLOBAL << 4) | STT_NOTYPE,

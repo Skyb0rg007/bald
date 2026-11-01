@@ -27,11 +27,10 @@ use rustc_hash::FxHashMap;
 use std::collections::hash_map::Entry;
 
 use bald_macho_chain_encoding::{
-    DYLD_CHAINED_IMPORT, DYLD_CHAINED_IMPORT_ADDEND, DYLD_CHAINED_IMPORT_ADDEND64,
-    DYLD_CHAINED_PTR_64_OFFSET, DYLD_CHAINED_PTR_ARM64E_USERLAND, DYLD_CHAINED_PTR_START_MULTI,
-    DYLD_CHAINED_PTR_START_NONE, DiagnosticResult, Fixup, FixupKind, Import, ImportId,
-    ImportRecordId, PreparedFixupKind, SegmentSpan, inline_bind_addend_fits, invariant,
-    ordinal8_bits, ordinal16_bits, pack, pack_arm64e, unsupported,
+    DYLD_CHAINED_IMPORT, DYLD_CHAINED_IMPORT_ADDEND, DYLD_CHAINED_IMPORT_ADDEND64, DYLD_CHAINED_PTR_64_OFFSET,
+    DYLD_CHAINED_PTR_ARM64E_USERLAND, DYLD_CHAINED_PTR_START_MULTI, DYLD_CHAINED_PTR_START_NONE, DiagnosticResult,
+    Fixup, FixupKind, Import, ImportId, ImportRecordId, PreparedFixupKind, SegmentSpan, inline_bind_addend_fits,
+    invariant, ordinal8_bits, ordinal16_bits, pack, pack_arm64e, unsupported,
 };
 
 /// Write the chain into the image and build the __LINKEDIT blob.
@@ -54,18 +53,12 @@ pub fn build(
     if page_size == 0 {
         return Err(invariant("chained-fixup page size must be nonzero"));
     }
-    let encoded_page_size = u16::try_from(page_size).map_err(|_| {
-        unsupported(format!(
-            "chained-fixup page size {page_size:#x} exceeds u16"
-        ))
-    })?;
+    let encoded_page_size = u16::try_from(page_size)
+        .map_err(|_| unsupported(format!("chained-fixup page size {page_size:#x} exceeds u16")))?;
 
     for seg in segments {
         seg.offset.checked_add(seg.size).ok_or_else(|| {
-            invariant(format!(
-                "chained-fixup segment {:#x}+{:#x} overflows its address range",
-                seg.offset, seg.size
-            ))
+            invariant(format!("chained-fixup segment {:#x}+{:#x} overflows its address range", seg.offset, seg.size))
         })?;
     }
     let mut segment_order: Vec<usize> = (0..segments.len()).collect();
@@ -87,10 +80,7 @@ pub fn build(
             // and therefore two incompatible segment ordinals.
             let overlap_end = earlier_end.min(segment_end);
             let first = fixups.partition_point(|fixup| fixup.offset < segment.offset);
-            if fixups
-                .get(first)
-                .is_some_and(|fixup| fixup.offset < overlap_end)
-            {
+            if fixups.get(first).is_some_and(|fixup| fixup.offset < overlap_end) {
                 return Err(invariant(format!(
                     "fixup at {:#x} belongs to overlapping segment spans",
                     fixups[first].offset
@@ -133,8 +123,8 @@ pub fn build(
                         "more than {import_limit} chained imports exceed the pointer format's limit"
                     )));
                 }
-                let index = u32::try_from(import_records.len())
-                    .map_err(|_| unsupported("chained-import count exceeds u32"))?;
+                let index =
+                    u32::try_from(import_records.len()).map_err(|_| unsupported("chained-import count exceeds u32"))?;
                 import_records.push(key);
                 let record = ImportRecordId::new(index);
                 entry.insert(record);
@@ -159,10 +149,7 @@ pub fn build(
         if seg.size == 0 {
             continue;
         }
-        if fixups
-            .get(fixup_cursor)
-            .is_some_and(|fixup| fixup.offset < seg.offset)
-        {
+        if fixups.get(fixup_cursor).is_some_and(|fixup| fixup.offset < seg.offset) {
             return Err(invariant(format!(
                 "chained fixup at {:#x} lies outside every segment span",
                 fixups[fixup_cursor].offset
@@ -170,26 +157,20 @@ pub fn build(
         }
         let seg_end = seg.offset + seg.size;
         let segment_start = fixup_cursor;
-        while fixups
-            .get(fixup_cursor)
-            .is_some_and(|fixup| fixup.offset < seg_end)
-        {
+        while fixups.get(fixup_cursor).is_some_and(|fixup| fixup.offset < seg_end) {
             fixup_cursor += 1;
         }
         // One page_start entry per page through the last with a fixup, as
         // lld writes: the pages of a large zerofill tail need none, and
         // page_count is a u16.
         let n_pages = match fixup_cursor.checked_sub(1) {
-            Some(last) if last >= segment_start => {
-                (fixups[last].offset - seg.offset) / page_size + 1
-            }
+            Some(last) if last >= segment_start => (fixups[last].offset - seg.offset) / page_size + 1,
             _ => 0,
         };
-        let n_pages = usize::from(u16::try_from(n_pages).map_err(|_| {
-            unsupported(format!(
-                "segment fixups span {n_pages} chained-fixup pages, exceeding u16"
-            ))
-        })?);
+        let n_pages =
+            usize::from(u16::try_from(n_pages).map_err(|_| {
+                unsupported(format!("segment fixups span {n_pages} chained-fixup pages, exceeding u16"))
+            })?);
         let mut starts = vec![DYLD_CHAINED_PTR_START_NONE; n_pages];
         let mut any = false;
         let mut i = segment_start;
@@ -203,19 +184,16 @@ pub fn build(
                 j += 1;
             }
             let first = fixups[i].offset - seg.offset - page * page_size;
-            let first = u16::try_from(first).map_err(|_| {
-                unsupported(format!(
-                    "chained-fixup page start {first:#x} exceeds the u16 field"
-                ))
-            })?;
+            let first = u16::try_from(first)
+                .map_err(|_| unsupported(format!("chained-fixup page start {first:#x} exceeds the u16 field")))?;
             if first >= DYLD_CHAINED_PTR_START_MULTI {
                 return Err(unsupported(format!(
                     "chained-fixup page start {first:#x} collides with dyld's reserved values"
                 )));
             }
-            let page_index = usize::from(u16::try_from(page).map_err(|_| {
-                unsupported(format!("chained-fixup page index {page} exceeds u16"))
-            })?);
+            let page_index = usize::from(
+                u16::try_from(page).map_err(|_| unsupported(format!("chained-fixup page index {page} exceeds u16")))?,
+            );
             starts[page_index] = first;
             any = true;
             for k in i..j {
@@ -251,33 +229,21 @@ pub fn build(
                         bind_cursor += 1;
                         PreparedFixupKind::Bind {
                             record,
-                            addend: if inline_bind_addend_fits(arm64e, f.auth, addend) {
-                                addend
-                            } else {
-                                0
-                            },
+                            addend: if inline_bind_addend_fits(arm64e, f.auth, addend) { addend } else { 0 },
                         }
                     }
                 };
-                let v = if arm64e {
-                    pack_arm64e(prepared, f.auth, next)?
-                } else {
-                    pack(prepared, next)?
-                };
+                let v = if arm64e { pack_arm64e(prepared, f.auth, next)? } else { pack(prepared, next)? };
                 // The slot's place in the file, which differs from its
                 // runtime offset after a segment with zerofill sections.
                 let at = (f.offset - seg.offset)
                     .checked_add(seg.file_offset)
                     .and_then(|at| usize::try_from(at).ok())
-                    .ok_or_else(|| {
-                        invariant(format!("fixup offset {:#x} does not fit usize", f.offset))
-                    })?;
+                    .ok_or_else(|| invariant(format!("fixup offset {:#x} does not fit usize", f.offset)))?;
                 // A fixup site outside the image means the layout and the
                 // relocation set disagree — refuse rather than panic.
                 let Some(end) = at.checked_add(8).filter(|&end| end <= image.len()) else {
-                    return Err(invariant(format!(
-                        "fixup at {at:#x} lies outside the image"
-                    )));
+                    return Err(invariant(format!("fixup at {at:#x} lies outside the image")));
                 };
                 image[at..end].copy_from_slice(&v.to_le_bytes());
             }
@@ -303,14 +269,13 @@ pub fn build(
             .and_then(|size| size.checked_add(1))
             .ok_or_else(|| unsupported("chained-import symbol strings overflow usize"))
     })?;
-    u32::try_from(symbol_bytes)
-        .map_err(|_| unsupported("chained-import symbol strings exceed 4 GiB"))?;
+    u32::try_from(symbol_bytes).map_err(|_| unsupported("chained-import symbol strings exceed 4 GiB"))?;
     let mut symbols = Vec::with_capacity(symbol_bytes);
     symbols.push(0); // index 0 is the empty string
     let mut name_offsets: Vec<u32> = Vec::with_capacity(imports.len());
     for imp in imports {
-        let name_off = u32::try_from(symbols.len())
-            .map_err(|_| unsupported("chained-import symbol strings exceed 4 GiB"))?;
+        let name_off =
+            u32::try_from(symbols.len()).map_err(|_| unsupported("chained-import symbol strings exceed 4 GiB"))?;
         name_offsets.push(name_off);
         symbols.extend_from_slice(&imp.name);
         symbols.push(0);
@@ -342,9 +307,8 @@ pub fn build(
                 let packed = ord | ((imp.weak as u32) << 8) | (name_off << 9);
                 import_recs.extend_from_slice(&packed.to_le_bytes());
                 if imports_format == DYLD_CHAINED_IMPORT_ADDEND {
-                    let addend = i32::try_from(addend).map_err(|_| {
-                        invariant(format!("chained import addend {addend} exceeds i32"))
-                    })?;
+                    let addend = i32::try_from(addend)
+                        .map_err(|_| invariant(format!("chained import addend {addend} exceeds i32")))?;
                     import_recs.extend_from_slice(&addend.to_le_bytes());
                 }
             }
@@ -373,8 +337,8 @@ pub fn build(
     const HEADER: usize = 28; // 7 x u32
     let starts_off = HEADER.next_multiple_of(8);
     let mut starts_blob: Vec<u8> = Vec::new();
-    let segment_count = u32::try_from(segments.len())
-        .map_err(|_| unsupported("chained-fixup segment count exceeds u32"))?;
+    let segment_count =
+        u32::try_from(segments.len()).map_err(|_| unsupported("chained-fixup segment count exceeds u32"))?;
     starts_blob.extend_from_slice(&segment_count.to_le_bytes());
     let seg_off_table = 4usize
         .checked_add(
@@ -394,28 +358,25 @@ pub fn build(
                 let seg_offset = seg_off_table
                     .checked_add(seg_infos.len())
                     .ok_or_else(|| unsupported("chained segment-info offset overflows usize"))?;
-                seg_offsets.push(u32::try_from(seg_offset).map_err(|_| {
-                    unsupported("chained segment-info offset exceeds the u32 field")
-                })?);
-                let page_count = u16::try_from(starts.len())
-                    .map_err(|_| unsupported("chained-fixup page count exceeds u16"))?;
-                let size =
-                    22usize
-                        .checked_add(2usize.checked_mul(starts.len()).ok_or_else(|| {
-                            unsupported("chained segment-info size overflows usize")
-                        })?)
-                        .ok_or_else(|| unsupported("chained segment-info size overflows usize"))?;
-                let encoded_size = u32::try_from(size)
-                    .map_err(|_| unsupported("chained segment-info size exceeds u32"))?;
+                seg_offsets.push(
+                    u32::try_from(seg_offset)
+                        .map_err(|_| unsupported("chained segment-info offset exceeds the u32 field"))?,
+                );
+                let page_count =
+                    u16::try_from(starts.len()).map_err(|_| unsupported("chained-fixup page count exceeds u16"))?;
+                let size = 22usize
+                    .checked_add(
+                        2usize
+                            .checked_mul(starts.len())
+                            .ok_or_else(|| unsupported("chained segment-info size overflows usize"))?,
+                    )
+                    .ok_or_else(|| unsupported("chained segment-info size overflows usize"))?;
+                let encoded_size =
+                    u32::try_from(size).map_err(|_| unsupported("chained segment-info size exceeds u32"))?;
                 seg_infos.extend_from_slice(&encoded_size.to_le_bytes());
                 seg_infos.extend_from_slice(&encoded_page_size.to_le_bytes());
                 seg_infos.extend_from_slice(
-                    &if arm64e {
-                        DYLD_CHAINED_PTR_ARM64E_USERLAND
-                    } else {
-                        DYLD_CHAINED_PTR_64_OFFSET
-                    }
-                    .to_le_bytes(),
+                    &if arm64e { DYLD_CHAINED_PTR_ARM64E_USERLAND } else { DYLD_CHAINED_PTR_64_OFFSET }.to_le_bytes(),
                 );
                 seg_infos.extend_from_slice(&segments[si].offset.to_le_bytes());
                 seg_infos.extend_from_slice(&0u32.to_le_bytes()); // max_valid_pointer
@@ -443,14 +404,13 @@ pub fn build(
     let symbols_off = imports_off
         .checked_add(import_recs.len())
         .ok_or_else(|| unsupported("chained symbols offset overflows usize"))?;
-    let encoded_starts_off =
-        u32::try_from(starts_off).map_err(|_| unsupported("chained starts offset exceeds u32"))?;
-    let encoded_imports_off = u32::try_from(imports_off)
-        .map_err(|_| unsupported("chained imports offset exceeds u32"))?;
-    let encoded_symbols_off = u32::try_from(symbols_off)
-        .map_err(|_| unsupported("chained symbols offset exceeds u32"))?;
-    let import_count = u32::try_from(import_records.len())
-        .map_err(|_| unsupported("chained import count exceeds u32"))?;
+    let encoded_starts_off = u32::try_from(starts_off).map_err(|_| unsupported("chained starts offset exceeds u32"))?;
+    let encoded_imports_off =
+        u32::try_from(imports_off).map_err(|_| unsupported("chained imports offset exceeds u32"))?;
+    let encoded_symbols_off =
+        u32::try_from(symbols_off).map_err(|_| unsupported("chained symbols offset exceeds u32"))?;
+    let import_count =
+        u32::try_from(import_records.len()).map_err(|_| unsupported("chained import count exceeds u32"))?;
 
     let capacity = symbols_off
         .checked_add(symbols.len())

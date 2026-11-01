@@ -35,10 +35,7 @@ fn non_comdat_groups_survive_partial_links_and_gc_keeps_all_members() {
     for input in [&a, &partial] {
         let image = t.path("image");
         link(&image, &[input], &["--gc-sections"]);
-        assert_eq!(
-            read_at_va(&image, sym_addr(&image, "kept"), 8),
-            42u64.to_le_bytes()
-        );
+        assert_eq!(read_at_va(&image, sym_addr(&image, "kept"), 8), 42u64.to_le_bytes());
     }
 }
 
@@ -78,10 +75,7 @@ fn section_symbol_values_survive_partial_and_retained_relocations() {
     assert!(records.contains(".data.foo + 4"), "{records}");
     let via_partial = t.path("via-partial");
     link(&via_partial, &[&partial], &[]);
-    assert_eq!(
-        read_at_va(&via_partial, sym_addr(&via_partial, "pointer"), 8),
-        expected
-    );
+    assert_eq!(read_at_va(&via_partial, sym_addr(&via_partial, "pointer"), 8), expected);
 }
 
 #[test]
@@ -124,13 +118,7 @@ fn retained_gc_rechecks_group_membership_when_only_group_words_change() {
     cached();
     let cold = t.path("cold");
     link(&cold, &[&input], &["--gc-sections"]);
-    assert_eq!(
-        std::fs::read(&image).unwrap(),
-        std::fs::read(&cold).unwrap()
-    );
+    assert_eq!(std::fs::read(&image).unwrap(), std::fs::read(&cold).unwrap());
     let symbols = readelf_stdout(&["-sW"], &image);
-    assert!(
-        symbols.contains(" two") && !symbols.contains(" one"),
-        "{symbols}"
-    );
+    assert!(symbols.contains(" two") && !symbols.contains(" one"), "{symbols}");
 }

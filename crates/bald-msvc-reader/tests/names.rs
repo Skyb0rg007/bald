@@ -9,10 +9,7 @@ fn scoped_names_and_back_references_preserve_prefixes() {
         ("?value@@3HA", "int value"),
         ("?value@ns@@3HA", "int ns::value"),
         ("?value@Thing@@2HA", "public: static int Thing::value"),
-        (
-            "?f@@YAXVThing@@0@Z",
-            "void __cdecl f(class Thing, class Thing)",
-        ),
+        ("?f@@YAXVThing@@0@Z", "void __cdecl f(class Thing, class Thing)"),
         ("??0Thing@@QEAA@XZ", "public: __cdecl Thing::Thing(void)"),
         ("??1Thing@@QEAA@XZ", "public: __cdecl Thing::~Thing(void)"),
     ] {

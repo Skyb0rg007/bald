@@ -24,11 +24,7 @@ impl Adjuster {
         let bounds = bounds?;
         // DATA_SEGMENT_ALIGN declines the old override if its incoming dot
         // changed (for example through SIZEOF_HEADERS). Measure that base anew.
-        if self
-            .attempt
-            .as_ref()
-            .is_some_and(|attempt| bounds.start != attempt.start)
-        {
+        if self.attempt.as_ref().is_some_and(|attempt| bounds.start != attempt.start) {
             self.attempt = None;
         }
         let offset = bounds.content_end.checked_sub(bounds.prefix_end)?;
@@ -57,9 +53,7 @@ impl Adjuster {
             self.attempt = None;
             return Some(RelroAdjustment::Empty);
         }
-        let mut start = bounds
-            .region_end
-            .checked_sub(bounds.content_end.checked_sub(bounds.prefix_end)?)?;
+        let mut start = bounds.region_end.checked_sub(bounds.content_end.checked_sub(bounds.prefix_end)?)?;
         for section in order.iter().rev().map(|id| &sections[id.index()]) {
             if section.flags & SHF_ALLOC == 0
                 || section.size == 0
@@ -67,22 +61,13 @@ impl Adjuster {
             {
                 continue;
             }
-            let size = if section.flags & SHF_TLS != 0 && section.is_nobits() {
-                0
-            } else {
-                section.size
-            };
+            let size = if section.flags & SHF_TLS != 0 && section.is_nobits() { 0 } else { section.size };
             start = start.checked_sub(size)? & !(section.align.max(1) - 1);
         }
         if start < bounds.start {
             return None;
         }
-        self.attempt = Some(Attempt {
-            original: bounds.start,
-            start,
-            end: bounds.region_end,
-            offset,
-        });
+        self.attempt = Some(Attempt { original: bounds.start, start, end: bounds.region_end, offset });
         Some(RelroAdjustment::Start(bounds.start, start))
     }
 }

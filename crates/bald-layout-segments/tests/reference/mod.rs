@@ -6,15 +6,10 @@ pub fn validate_tls_adjacent(outsecs: &[OutputSection], order: &[OutputSectionId
     let placed: Vec<&OutputSection> = order
         .iter()
         .map(|section| &outsecs[*section])
-        .filter(|s| {
-            s.flags & SHF_ALLOC != 0 && (s.size != 0 || s.flags & SHF_TLS != 0 && s.inputs.any())
-        })
+        .filter(|s| s.flags & SHF_ALLOC != 0 && (s.size != 0 || s.flags & SHF_TLS != 0 && s.inputs.any()))
         .collect();
     let is_tls = |s: &&OutputSection| s.flags & SHF_TLS != 0;
-    let (Some(first), Some(last)) = (
-        placed.iter().position(is_tls),
-        placed.iter().rposition(is_tls),
-    ) else {
+    let (Some(first), Some(last)) = (placed.iter().position(is_tls), placed.iter().rposition(is_tls)) else {
         return Ok(());
     };
     if let Some(intruder) = placed[first..=last].iter().find(|s| !is_tls(s)) {
@@ -31,8 +26,8 @@ pub fn validate_tls_adjacent(outsecs: &[OutputSection], order: &[OutputSectionId
         if next.addr <= end.next_multiple_of(next.align.max(1)) {
             continue;
         }
-        if let Some(intruder) = (placed.iter())
-            .find(|s| !is_tls(s) && s.size != 0 && (end..=next.addr).contains(&s.addr))
+        if let Some(intruder) =
+            (placed.iter()).find(|s| !is_tls(s) && s.size != 0 && (end..=next.addr).contains(&s.addr))
         {
             return Err(bald_error::invalid_invocation(format!(
                 "TLS sections are not adjacent: non-TLS section {} lies between {} and {} \

@@ -15,8 +15,8 @@
 use bald_elf_abi::Rela;
 use bald_elf_ppc64::field::write32;
 use bald_elf_ppc64::{
-    Abi, BCTR, MTCTR_R12, NOP, PLT_GLINK, PLT_RESOLVER, PLT_TAIL, R_PPC64_JMP_SLOT, STD_R2_24_R1,
-    TOC_BIAS, V2, fits_ha, fits34, ha, lo, r12_from_toc64, save_r2_branch_reaches, thunk_is_far,
+    Abi, BCTR, MTCTR_R12, NOP, PLT_GLINK, PLT_RESOLVER, PLT_TAIL, R_PPC64_JMP_SLOT, STD_R2_24_R1, TOC_BIAS, V2,
+    fits_ha, fits34, ha, lo, r12_from_toc64, save_r2_branch_reaches, thunk_is_far,
 };
 use bald_input_types::GlobalId;
 use bald_layout_merge_types::OutputSection;
@@ -44,13 +44,7 @@ fn write_stub<A: Abi>(out: &mut [u8], at: usize, stub_addr: u64, slot: u64, toc:
 /// A Power10 caller's twin of a call stub: `pld r12, slot@pcrel; mtctr r12;
 /// bctr`. 16-byte aligned, so the prefixed load cannot cross a 64-byte
 /// boundary.
-fn write_notoc_stub<A: Abi>(
-    out: &mut [u8],
-    at: usize,
-    stub_addr: u64,
-    slot: u64,
-    legacy_tail: Option<u64>,
-) {
+fn write_notoc_stub<A: Abi>(out: &mut [u8], at: usize, stub_addr: u64, slot: u64, legacy_tail: Option<u64>) {
     if let Some(tail) = legacy_tail {
         write32::<A>(out, at, 0x7c08_02a6);
         write32::<A>(out, at + 4, branch(stub_addr + 4, tail) | 1);
@@ -99,21 +93,8 @@ pub struct PltSections<'a> {
 }
 
 /// Write the PLT, its JUMP_SLOT relocations, and nothing into `.got.plt`.
-pub fn write_plt<A: Abi>(
-    out: &mut [u8],
-    symbols: &[GlobalId],
-    dynsym_map: &DynsymMap,
-    sections: PltSections<'_>,
-) {
-    let PltSections {
-        plt,
-        got_plt,
-        rela_plt,
-        header_size,
-        got_addr,
-        power10,
-        canonical_plts,
-    } = sections;
+pub fn write_plt<A: Abi>(out: &mut [u8], symbols: &[GlobalId], dynsym_map: &DynsymMap, sections: PltSections<'_>) {
+    let PltSections { plt, got_plt, rela_plt, header_size, got_addr, power10, canonical_plts } = sections;
     let base = plt.offset.get() as usize;
     let tail = plt.addr + PLT_TAIL;
     write_tail::<A>(out, base + PLT_TAIL as usize);
@@ -144,11 +125,7 @@ pub fn write_plt<A: Abi>(
     let toc = got_addr + TOC_BIAS;
     for (i, &global) in symbols.iter().enumerate() {
         let glink = plt.addr + PLT_GLINK + 4 * i as u64;
-        write32::<A>(
-            out,
-            base + (PLT_GLINK + 4 * i as u64) as usize,
-            branch(glink, resolver),
-        );
+        write32::<A>(out, base + (PLT_GLINK + 4 * i as u64) as usize, branch(glink, resolver));
         let stub = header_size + 16 * i as u64;
         // `.got.plt` reserves two words for the loader: resolver, link map.
         let slot = got_plt.addr + 8 * (2 + i as u64);
@@ -156,20 +133,11 @@ pub fn write_plt<A: Abi>(
         let twin = stub + bald_elf_ppc64::plt_notoc_shift(symbols.len() as u64);
         let legacy = !power10 || canonical_plts.is_some_and(|set| set.contains(&global));
         let legacy_tail = legacy.then_some(plt.addr + header_size + 32 * symbols.len() as u64);
-        write_notoc_stub::<A>(
-            out,
-            base + twin as usize,
-            plt.addr + twin,
-            slot,
-            legacy_tail,
-        );
+        write_notoc_stub::<A>(out, base + twin as usize, plt.addr + twin, slot, legacy_tail);
         write_jump_slot(out, rela_plt, i as u64, slot, dynsym_map, global);
     }
     if !power10 || canonical_plts.is_some() {
-        write_address_tail::<A>(
-            out,
-            base + (header_size + 32 * symbols.len() as u64) as usize,
-        );
+        write_address_tail::<A>(out, base + (header_size + 32 * symbols.len() as u64) as usize);
     }
     // Pad between the glink stubs and the first call stub with traps.
     let glink_end = PLT_GLINK + 4 * symbols.len() as u64;
@@ -199,16 +167,9 @@ pub fn write_iplt_stub<A: Abi>(
     // The address stub: `mflr r0; bl tail; .quad slot - (stub + 8)`.
     let here = iplt.addr + at;
     write32::<A>(out, base + at as usize, 0x7c08_02a6);
-    write32::<A>(
-        out,
-        base + at as usize + 4,
-        branch(here + 4, iplt.addr + address_tail) | 1,
-    );
+    write32::<A>(out, base + at as usize + 4, branch(here + 4, iplt.addr + address_tail) | 1);
     let disp = slot.wrapping_sub(here + 8);
-    A::put64(
-        &mut out[base + at as usize + 8..base + at as usize + 16],
-        disp,
-    );
+    A::put64(&mut out[base + at as usize + 8..base + at as usize + 16], disp);
     let toc_stub = at + toc_stubs;
     write_stub::<A>(
         out,
@@ -236,18 +197,8 @@ pub fn write_iplt_stub<A: Abi>(
 
 /// PC-relative slot load shared by pre-Power10 PLT and all IFUNC address stubs.
 fn write_address_tail<A: Abi>(out: &mut [u8], at: usize) {
-    for (i, insn) in [
-        0x7d88_02a6,
-        0x7c08_03a6,
-        0xe96c_0000,
-        0x7d8c_582a,
-        MTCTR_R12,
-        BCTR,
-        TRAP,
-        TRAP,
-    ]
-    .into_iter()
-    .enumerate()
+    for (i, insn) in
+        [0x7d88_02a6, 0x7c08_03a6, 0xe96c_0000, 0x7d8c_582a, MTCTR_R12, BCTR, TRAP, TRAP].into_iter().enumerate()
     {
         write32::<A>(out, at + 4 * i, insn);
     }
@@ -259,19 +210,10 @@ fn legacy_local<A: Abi>(addr: u64, target: u64) -> ([u8; 48], usize) {
     let delta = target.wrapping_sub(addr.wrapping_add(8));
     let short = fits_ha(delta as i64);
     let common = [0x7c08_02a6, 0x429f_0005, 0x7d68_02a6, 0x7c08_03a6];
-    let near = [
-        0x3d8b_0000 | u32::from(ha(delta)),
-        0x398c_0000 | u32::from(lo(delta)),
-        MTCTR_R12,
-        BCTR,
-    ];
+    let near = [0x3d8b_0000 | u32::from(ha(delta)), 0x398c_0000 | u32::from(lo(delta)), MTCTR_R12, BCTR];
     let [w0, w1, w2, w3, w4, _] = r12_from_toc64(delta);
     let far = [w0, w1, w2, w3, w4, 0x7d8c_5a14, MTCTR_R12, BCTR];
-    let tail = if short {
-        near.as_slice()
-    } else {
-        far.as_slice()
-    };
+    let tail = if short { near.as_slice() } else { far.as_slice() };
     for (at, word) in common.iter().chain(tail).enumerate() {
         A::put32(&mut code[4 * at..4 * at + 4], *word);
     }
@@ -281,10 +223,7 @@ fn legacy_local<A: Abi>(addr: u64, target: u64) -> ([u8; 48], usize) {
 /// `pla r12, target@pcrel` at `at`.
 fn pla(at: u64, target: u64) -> [u32; 2] {
     let v = target.wrapping_sub(at);
-    [
-        0x0610_0000 | ((v >> 16) as u32 & 0x3_ffff),
-        0x3980_0000 | (v as u32 & 0xffff),
-    ]
+    [0x0610_0000 | ((v >> 16) as u32 & 0x3_ffff), 0x3980_0000 | (v as u32 & 0xffff)]
 }
 
 /// A range-extension or interworking thunk at `addr`, from its key (see
@@ -294,12 +233,7 @@ fn pla(at: u64, target: u64) -> [u32; 2] {
 /// at 60 mod 64 and a TOC caller's thunk to a far target (`thunk_is_far`),
 /// 48 for an r2-saving one to a far target.
 pub fn thunk_code_in<A: Abi>(addr: u64, target: u64, kind: u64, toc: u64) -> ([u8; 48], usize) {
-    thunk_code_with_policy_in::<A>(
-        addr,
-        target,
-        kind,
-        bald_elf_ppc64::ThunkPolicy { toc, power10: true },
-    )
+    thunk_code_with_policy_in::<A>(addr, target, kind, bald_elf_ppc64::ThunkPolicy { toc, power10: true })
 }
 pub fn thunk_code_with_policy_in<A: Abi>(
     addr: u64,
@@ -311,12 +245,7 @@ pub fn thunk_code_with_policy_in<A: Abi>(
     if kind == 1 && !policy.power10 {
         return legacy_local::<A>(addr, target);
     }
-    let toc_branch = |v: u64| {
-        [
-            0x3d82_0000 | u32::from(ha(v)),
-            0x398c_0000 | u32::from(lo(v)),
-        ]
-    };
+    let toc_branch = |v: u64| [0x3d82_0000 | u32::from(ha(v)), 0x398c_0000 | u32::from(lo(v))];
     let v = target.wrapping_sub(toc);
     let far = thunk_is_far(addr, target) || !fits_ha(v as i64);
     let [w0, w1, w2, w3, w4, w5] = r12_from_toc64(v);
@@ -338,24 +267,9 @@ pub fn thunk_code_with_policy_in<A: Abi>(
             let [prefix, suffix] = pla(addr + 4, target);
             &[NOP, prefix, suffix, MTCTR_R12, BCTR, TRAP, TRAP, TRAP]
         }
-        _ if save_r2_branch_reaches(addr, target) => {
-            &[STD_R2_24_R1, branch(addr + 4, target), TRAP, TRAP]
-        }
+        _ if save_r2_branch_reaches(addr, target) => &[STD_R2_24_R1, branch(addr + 4, target), TRAP, TRAP],
         // std r2, 24(r1), then the far form.
-        _ if far => &[
-            STD_R2_24_R1,
-            w0,
-            w1,
-            w2,
-            w3,
-            w4,
-            w5,
-            MTCTR_R12,
-            BCTR,
-            TRAP,
-            TRAP,
-            TRAP,
-        ],
+        _ if far => &[STD_R2_24_R1, w0, w1, w2, w3, w4, w5, MTCTR_R12, BCTR, TRAP, TRAP, TRAP],
         // std r2, 24(r1), then the TOC caller's long branch: r2 still holds
         // the caller's TOC pointer.
         _ => {
@@ -380,19 +294,9 @@ pub fn thunk_code(addr: u64, target: u64, kind: u64, toc: u64) -> ([u8; 48], usi
 /// pointer, which a thunk within `FAR_THUNK` of its target can still miss
 /// when the TOC is far from the code.
 pub fn thunk_reaches(addr: u64, target: u64, kind: u64, toc: u64) -> bool {
-    thunk_reaches_with_policy(
-        addr,
-        target,
-        kind,
-        bald_elf_ppc64::ThunkPolicy { toc, power10: true },
-    )
+    thunk_reaches_with_policy(addr, target, kind, bald_elf_ppc64::ThunkPolicy { toc, power10: true })
 }
-pub fn thunk_reaches_with_policy(
-    addr: u64,
-    target: u64,
-    kind: u64,
-    policy: bald_elf_ppc64::ThunkPolicy,
-) -> bool {
+pub fn thunk_reaches_with_policy(addr: u64, target: u64, kind: u64, policy: bald_elf_ppc64::ThunkPolicy) -> bool {
     match kind {
         1 if !policy.power10 => true,
         1 => {
@@ -408,11 +312,7 @@ mod tests {
     use super::*;
 
     fn words(code: &[u8]) -> Vec<u32> {
-        code.as_chunks::<4>()
-            .0
-            .iter()
-            .map(|w| u32::from_le_bytes(*w))
-            .collect()
+        code.as_chunks::<4>().0.iter().map(|w| u32::from_le_bytes(*w)).collect()
     }
 
     #[test]
@@ -429,21 +329,12 @@ mod tests {
         let v = target - toc;
         assert_eq!(
             words(&code[..20]),
-            [
-                STD_R2_24_R1,
-                0x3d82_0000 | u32::from(ha(v)),
-                0x398c_0000 | u32::from(lo(v)),
-                MTCTR_R12,
-                BCTR
-            ]
+            [STD_R2_24_R1, 0x3d82_0000 | u32::from(ha(v)), 0x398c_0000 | u32::from(lo(v)), MTCTR_R12, BCTR]
         );
         // A `pla` 4 bytes before a 64-byte boundary moves past it.
         let (code, len) = thunk_code(0x103c, 0x9000, 1, toc);
         assert_eq!(len, 32);
-        assert_eq!(
-            words(&code[..12]),
-            [NOP, pla(0x1040, 0x9000)[0], pla(0x1040, 0x9000)[1]]
-        );
+        assert_eq!(words(&code[..12]), [NOP, pla(0x1040, 0x9000)[0], pla(0x1040, 0x9000)[1]]);
         assert_eq!(thunk_code(0x1030, 0x9000, 1, toc).1, 16);
         // Far: the whole 64-bit offset from r2, std r2 first if it saves.
         let far = 0x2_0000_0000;
@@ -459,12 +350,7 @@ mod tests {
     /// The far form computes r2 + v for any v, as the instructions would.
     #[test]
     fn far_thunks_build_any_offset() {
-        for v in [
-            0u64,
-            1 << 40,
-            (-0x1234_5678_9abc_i64) as u64,
-            0x7fff_8000_ffff_8000,
-        ] {
+        for v in [0u64, 1 << 40, (-0x1234_5678_9abc_i64) as u64, 0x7fff_8000_ffff_8000] {
             let w = r12_from_toc64(v);
             let mut r12 = (i64::from((w[0] & 0xffff) as u16 as i16) << 16) as u64;
             r12 |= u64::from(w[1] & 0xffff);

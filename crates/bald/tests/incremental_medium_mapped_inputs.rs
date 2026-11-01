@@ -5,14 +5,9 @@ use std::process::Command;
 
 #[test]
 fn medium_batches_match_full_links_and_keep_relocation_changes_out_of_patches() {
-    for (incremental, threads, default_cache) in [
-        (false, 1, false),
-        (true, 1, false),
-        (false, 4, false),
-        (true, 4, false),
-        (false, 4, true),
-        (true, 4, true),
-    ] {
+    for (incremental, threads, default_cache) in
+        [(false, 1, false), (true, 1, false), (false, 4, false), (true, 4, false), (false, 4, true), (true, 4, true)]
+    {
         let temp = tempfile::tempdir().unwrap();
         let dir = temp.path();
         compile_asm(
@@ -37,11 +32,7 @@ fn medium_batches_match_full_links_and_keep_relocation_changes_out_of_patches() 
         let inputs: Vec<_> = (0..64).map(|i| format!("input-{i}.o")).collect();
         let stage = |variant| {
             for (index, path) in inputs.iter().enumerate() {
-                std::fs::copy(
-                    dir.join(format!("{variant}-{}.o", index == 0)),
-                    dir.join(path),
-                )
-                .unwrap();
+                std::fs::copy(dir.join(format!("{variant}-{}.o", index == 0)), dir.join(path)).unwrap();
             }
         };
         let link = |cold: bool| {
@@ -58,24 +49,14 @@ fn medium_batches_match_full_links_and_keep_relocation_changes_out_of_patches() 
             checked(
                 command
                     .arg(format!("--threads={threads}"))
-                    .args([
-                        "--no-fork",
-                        "--build-id=none",
-                        "--stats",
-                        "-e",
-                        "entry",
-                        "entry.o",
-                    ])
+                    .args(["--no-fork", "--build-id=none", "--stats", "-e", "entry", "entry.o"])
                     .args(&inputs)
                     .args(["-o", if cold { "fresh" } else { "out" }]),
             )
         };
         let fresh_equal = |exit| {
             let output = std::fs::read(dir.join("out")).unwrap();
-            assert_eq!(
-                Command::new(dir.join("out")).status().unwrap().code(),
-                Some(exit)
-            );
+            assert_eq!(Command::new(dir.join("out")).status().unwrap().code(), Some(exit));
             link(true);
             assert_eq!(output, std::fs::read(dir.join("fresh")).unwrap());
         };
@@ -91,11 +72,7 @@ fn medium_batches_match_full_links_and_keep_relocation_changes_out_of_patches() 
         fresh_equal(2);
         for (index, path) in inputs.iter().enumerate() {
             let variant = if index < 8 { "base" } else { "body" };
-            std::fs::copy(
-                dir.join(format!("{variant}-{}.o", index == 0)),
-                dir.join(path),
-            )
-            .unwrap();
+            std::fs::copy(dir.join(format!("{variant}-{}.o", index == 0)), dir.join(path)).unwrap();
         }
         let mixed = link(false);
         assert!(mixed.contains("patch-link"), "{mixed}");
@@ -103,22 +80,12 @@ fn medium_batches_match_full_links_and_keep_relocation_changes_out_of_patches() 
         assert!(link(false).contains("null-link"));
         stage("reloc");
         let changed_relocation = link(false);
-        assert!(
-            !changed_relocation.contains("patch-link"),
-            "{changed_relocation}"
-        );
+        assert!(!changed_relocation.contains("patch-link"), "{changed_relocation}");
         if incremental {
-            assert!(
-                changed_relocation.contains("landing-pad facts"),
-                "{changed_relocation}"
-            );
+            assert!(changed_relocation.contains("landing-pad facts"), "{changed_relocation}");
         }
         fresh_equal(3);
-        let cache = if default_cache {
-            "out.bald-cache"
-        } else {
-            "cache"
-        };
+        let cache = if default_cache { "out.bald-cache" } else { "cache" };
         std::fs::write(dir.join(cache), b"invalid cache").unwrap();
         stage("base");
         let invalid_cache = link(false);

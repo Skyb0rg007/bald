@@ -130,42 +130,15 @@ mod tests {
 
     #[test]
     fn inspection_routes_preserve_crossovers() {
-        assert_eq!(
-            PRODUCTION.inspection_route(false, 64, 31, PatchBackend::Elf),
-            InspectionRoute::Serial
-        );
-        assert_eq!(
-            PRODUCTION.inspection_route(false, 64, 32, PatchBackend::Elf),
-            InspectionRoute::Parallel
-        );
-        assert_eq!(
-            PRODUCTION.inspection_route(true, 64, 129, PatchBackend::Elf),
-            InspectionRoute::Parallel
-        );
-        assert_eq!(
-            PRODUCTION.inspection_route(false, 1024, 1024, PatchBackend::Elf),
-            InspectionRoute::Parallel
-        );
-        assert_eq!(
-            PRODUCTION.inspection_route(true, 1025, 1025, PatchBackend::Elf),
-            InspectionRoute::BulkRename
-        );
-        assert_eq!(
-            PRODUCTION.inspection_route(false, 1025, 1025, PatchBackend::Elf),
-            InspectionRoute::Serial
-        );
-        assert_eq!(
-            PRODUCTION.inspection_route(false, 128, 128, PatchBackend::Foreign),
-            InspectionRoute::Parallel
-        );
-        assert_eq!(
-            PRODUCTION.inspection_route(false, 129, 129, PatchBackend::Foreign),
-            InspectionRoute::Serial
-        );
-        assert_eq!(
-            PRODUCTION.inspection_route(true, 129, 129, PatchBackend::Foreign),
-            InspectionRoute::BulkRename
-        );
+        assert_eq!(PRODUCTION.inspection_route(false, 64, 31, PatchBackend::Elf), InspectionRoute::Serial);
+        assert_eq!(PRODUCTION.inspection_route(false, 64, 32, PatchBackend::Elf), InspectionRoute::Parallel);
+        assert_eq!(PRODUCTION.inspection_route(true, 64, 129, PatchBackend::Elf), InspectionRoute::Parallel);
+        assert_eq!(PRODUCTION.inspection_route(false, 1024, 1024, PatchBackend::Elf), InspectionRoute::Parallel);
+        assert_eq!(PRODUCTION.inspection_route(true, 1025, 1025, PatchBackend::Elf), InspectionRoute::BulkRename);
+        assert_eq!(PRODUCTION.inspection_route(false, 1025, 1025, PatchBackend::Elf), InspectionRoute::Serial);
+        assert_eq!(PRODUCTION.inspection_route(false, 128, 128, PatchBackend::Foreign), InspectionRoute::Parallel);
+        assert_eq!(PRODUCTION.inspection_route(false, 129, 129, PatchBackend::Foreign), InspectionRoute::Serial);
+        assert_eq!(PRODUCTION.inspection_route(true, 129, 129, PatchBackend::Foreign), InspectionRoute::BulkRename);
         assert!(PRODUCTION.defer_pool_before_check(47));
         assert!(!PRODUCTION.defer_pool_before_check(48));
         assert!(!PRODUCTION.mapped_commit(63));

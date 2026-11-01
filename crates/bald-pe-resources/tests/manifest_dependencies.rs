@@ -18,33 +18,17 @@ fn directive_object(text: &[u8]) -> Vec<u8> {
 #[test]
 fn first_appearance_order_survives_large_cross_source_duplicate_sets() {
     for count in [0, 1, 8, 31, 32, 33, 64, 256] {
-        let names: Vec<_> = (0..count)
-            .rev()
-            .map(|i| format!("name='component{i}'"))
-            .collect();
-        let mut opts = PeArgs {
-            manifest_embed: true,
-            timestamp: 77,
-            ..Default::default()
-        };
+        let names: Vec<_> = (0..count).rev().map(|i| format!("name='component{i}'")).collect();
+        let mut opts = PeArgs { manifest_embed: true, timestamp: 77, ..Default::default() };
         // Options precede object directives; equal text can have different storage.
-        opts.manifest_dependencies
-            .extend(names.iter().step_by(2).cloned());
-        opts.manifest_dependencies
-            .extend(names.iter().step_by(2).cloned());
-        let text: String = names
-            .iter()
-            .map(|n| format!(r#" /manifestdependency:"{n}""#))
-            .collect();
+        opts.manifest_dependencies.extend(names.iter().step_by(2).cloned());
+        opts.manifest_dependencies.extend(names.iter().step_by(2).cloned());
+        let text: String = names.iter().map(|n| format!(r#" /manifestdependency:"{n}""#)).collect();
         let bytes = directive_object(text.as_bytes());
         let mut objects = [CoffObject::parse("directives.obj", &bytes).unwrap()];
         let mut expected = default_manifest(&[], &PeArgs::default()).unwrap();
         expected.truncate(expected.len() - "</assembly>".len());
-        for name in names
-            .iter()
-            .step_by(2)
-            .chain(names.iter().skip(1).step_by(2))
-        {
+        for name in names.iter().step_by(2).chain(names.iter().skip(1).step_by(2)) {
             expected.push_str("<dependency><dependentAssembly><assemblyIdentity ");
             expected.push_str(name);
             expected.push_str("/></dependentAssembly></dependency>");
@@ -52,23 +36,11 @@ fn first_appearance_order_survives_large_cross_source_duplicate_sets() {
         expected.push_str("</assembly>");
         assert_eq!(default_manifest(&objects, &opts).unwrap(), expected);
         let mut warnings = Vec::new();
-        let embedded = build(
-            &[],
-            &mut objects,
-            &opts,
-            0x8664,
-            (false, false),
-            CacheRecorder::default(),
-            &mut warnings,
-        )
-        .unwrap()
-        .unwrap();
+        let embedded = build(&[], &mut objects, &opts, 0x8664, (false, false), CacheRecorder::default(), &mut warnings)
+            .unwrap()
+            .unwrap();
         assert!(warnings.is_empty());
-        assert!(
-            embedded
-                .windows(expected.len())
-                .any(|bytes| bytes == expected.as_bytes())
-        );
+        assert!(embedded.windows(expected.len()).any(|bytes| bytes == expected.as_bytes()));
     }
 }
 
@@ -77,26 +49,16 @@ fn invalid_utf8_directive_still_errors_after_many_unique_dependencies() {
     let bytes = directive_object(b" /manifestdependency:\"bad\xff\"");
     let objects = [CoffObject::parse("bad.obj", &bytes).unwrap()];
     for count in [0, 32, 33, 256] {
-        let opts = PeArgs {
-            manifest_dependencies: (0..count).map(|i| format!("name='{i}'")).collect(),
-            ..Default::default()
-        };
-        assert_eq!(
-            default_manifest(&objects, &opts).unwrap_err().to_string(),
-            "manifest dependency is not UTF-8"
-        );
+        let opts =
+            PeArgs { manifest_dependencies: (0..count).map(|i| format!("name='{i}'")).collect(), ..Default::default() };
+        assert_eq!(default_manifest(&objects, &opts).unwrap_err().to_string(), "manifest dependency is not UTF-8");
     }
 }
 
 #[test]
 fn uac_fragments_match_formatted_xml_for_enabled_disabled_and_utf8_settings() {
     for enabled in [false, true] {
-        for level in [
-            "\"asInvoker\"",
-            "\"highestAvailable\"",
-            "\"requireAdministrator\"",
-            "λ_日本語",
-        ] {
+        for level in ["\"asInvoker\"", "\"highestAvailable\"", "\"requireAdministrator\"", "λ_日本語"] {
             for access in ["\"false\"", "\"true\"", "arbitrary setting"] {
                 let mut opts = PeArgs {
                     manifest_uac: false,

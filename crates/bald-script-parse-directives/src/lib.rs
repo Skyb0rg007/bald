@@ -14,9 +14,8 @@ pub fn parse_ld_feature(parser: &mut Parser<'_>) -> Result<bool> {
     parser.expect(")")?;
     parser.eat(";");
     let mut requested = false;
-    for feature in text
-        .split(|ch: char| ch == ',' || ch.is_ascii_whitespace() || ch == '\u{b}')
-        .filter(|f| !f.is_empty())
+    for feature in
+        text.split(|ch: char| ch == ',' || ch.is_ascii_whitespace() || ch == '\u{b}').filter(|f| !f.is_empty())
     {
         if !feature.eq_ignore_ascii_case("SANE_EXPR") {
             return Err(format!("LD_FEATURE: unknown feature `{feature}`").into());
@@ -40,29 +39,17 @@ pub fn parse_output_format(parser: &mut Parser<'_>, acc: &mut Acc) -> Result<()>
         names.push(format_name(parser)?);
         parser.expect(")")?;
     }
-    acc.script
-        .output_formats
-        .push(bald_script_types::OutputFormatEvent {
-            before_input: acc.script.inputs.len(),
-            format: bald_script_types::OutputFormat {
-                names: names.clone(),
-            },
-        });
+    acc.script.output_formats.push(bald_script_types::OutputFormatEvent {
+        before_input: acc.script.inputs.len(),
+        format: bald_script_types::OutputFormat { names: names.clone() },
+    });
     if names.len() != 3 || names.iter().all(|name| *name == names[0]) {
         names.truncate(1);
     }
     if let Some(name) = names.iter().find(|name| name.as_bytes().contains(&b',')) {
-        acc.script
-            .invalid_output_format
-            .get_or_insert_with(|| name.to_string());
+        acc.script.invalid_output_format.get_or_insert_with(|| name.to_string());
     }
-    acc.script.target_constraints.push(
-        names
-            .iter()
-            .map(ToString::to_string)
-            .collect::<Vec<_>>()
-            .join(","),
-    );
+    acc.script.target_constraints.push(names.iter().map(ToString::to_string).collect::<Vec<_>>().join(","));
     Ok(())
 }
 
@@ -72,11 +59,7 @@ fn format_name(parser: &mut Parser<'_>) -> Result<bald_script_name::Name> {
     if parser.peek() == Some(b',') {
         return Err("OUTPUT_FORMAT: expected format name".into());
     }
-    let name = if parser.st.lld {
-        parser.word_bytes()?
-    } else {
-        parser.section_bytes()?
-    };
+    let name = if parser.st.lld { parser.word_bytes()? } else { parser.section_bytes()? };
     Ok(name)
 }
 
@@ -115,14 +98,7 @@ pub fn parse_phdrs(parser: &mut Parser<'_>, acc: &mut Acc) -> Result<()> {
                 }
             }
         };
-        let mut decl = PhdrDecl {
-            name,
-            p_type,
-            filehdr: false,
-            phdrs: false,
-            flags: None,
-            at: None,
-        };
+        let mut decl = PhdrDecl { name, p_type, filehdr: false, phdrs: false, flags: None, at: None };
         parse_phdr_options(parser, acc, &mut decl)?;
         acc.phdrs.push(decl);
     }
@@ -133,11 +109,7 @@ pub fn parse_phdrs(parser: &mut Parser<'_>, acc: &mut Acc) -> Result<()> {
 fn phdr_value(expression: &Expr, pages: (Option<u64>, Option<u64>)) -> Result<u64> {
     bald_script_expr::eval(
         expression,
-        &ConstEnv {
-            lld: false,
-            max_page_size: pages.0.unwrap_or(0),
-            common_page_size: pages.1.unwrap_or(0),
-        },
+        &ConstEnv { lld: false, max_page_size: pages.0.unwrap_or(0), common_page_size: pages.1.unwrap_or(0) },
     )
     .map_err(Into::into)
 }
@@ -269,17 +241,14 @@ fn parse_phdr_options(parser: &mut Parser<'_>, acc: &Acc, decl: &mut PhdrDecl) -
                             rest.extend([(BinOp::And, Expr::Num(0)), (BinOp::Or, expression)]);
                             Expr::Chain(first, rest)
                         }
-                        previous => Expr::Chain(
-                            Box::new(previous),
-                            vec![(BinOp::And, Expr::Num(0)), (BinOp::Or, expression)],
-                        ),
+                        previous => {
+                            Expr::Chain(Box::new(previous), vec![(BinOp::And, Expr::Num(0)), (BinOp::Or, expression)])
+                        }
                     });
                 }
             }
             other => {
-                return Err(
-                    format!("PHDRS: unexpected `{other}` in segment `{}`", decl.name).into(),
-                );
+                return Err(format!("PHDRS: unexpected `{other}` in segment `{}`", decl.name).into());
             }
         }
     }
@@ -411,11 +380,7 @@ pub fn parse_no_cross_refs(parser: &mut Parser<'_>, acc: &mut Acc, to_only: bool
         if parser.st.lld {
             // LLD retains punctuation tokens as names. In particular a leading
             // comma is NOCROSSREFS_TO's destination, not a discarded separator.
-            sections.push(if parser.eat(",") {
-                ",".into()
-            } else {
-                lld_crossref_name(parser)?
-            });
+            sections.push(if parser.eat(",") { ",".into() } else { lld_crossref_name(parser)? });
         } else {
             // GNU's script lexer keeps attached commas in names, but a comma
             // starting a token is an optional separator after a name.
@@ -430,9 +395,7 @@ pub fn parse_no_cross_refs(parser: &mut Parser<'_>, acc: &mut Acc, to_only: bool
         }
     }
     parser.eat(";");
-    acc.script
-        .no_cross_refs
-        .push(NoCrossRefs { to_only, sections });
+    acc.script.no_cross_refs.push(NoCrossRefs { to_only, sections });
     Ok(())
 }
 
@@ -444,11 +407,7 @@ fn gnu_crossref_name(parser: &mut Parser<'_>) -> Result<bald_script_name::Name> 
         return parser.word_bytes();
     }
     let start = parser.pos;
-    if !parser
-        .src
-        .get(start)
-        .is_some_and(|&byte| gnu_crossref_start(byte))
-    {
+    if !parser.src.get(start).is_some_and(|&byte| gnu_crossref_start(byte)) {
         return Err("expected a section name in NOCROSSREFS".into());
     }
     parser.pos += 1;
@@ -467,30 +426,13 @@ fn gnu_crossref_noise(parser: &mut Parser<'_>) {
     while let Some(byte) = parser.peek() {
         if gnu_crossref_start(byte)
             || byte.is_ascii_digit()
-            || matches!(
-                byte,
-                b'"' | b','
-                    | b')'
-                    | b'('
-                    | b'{'
-                    | b'}'
-                    | b';'
-                    | b'='
-                    | b':'
-                    | b'+'
-                    | b'-'
-                    | b'!'
-                    | b'>'
-            )
+            || matches!(byte, b'"' | b',' | b')' | b'(' | b'{' | b'}' | b';' | b'=' | b':' | b'+' | b'-' | b'!' | b'>')
             || parser.src.get(parser.pos + 1) == Some(&b'=')
         {
             break;
         }
         parser.st.invalid_script_token = true;
-        parser.st.lex_warnings.push(format!(
-            "ignoring invalid character `{}` in script",
-            char::from(byte)
-        ));
+        parser.st.lex_warnings.push(format!("ignoring invalid character `{}` in script", char::from(byte)));
         parser.pos += 1;
     }
 }
@@ -501,11 +443,7 @@ fn lld_crossref_name(parser: &mut Parser<'_>) -> Result<bald_script_name::Name> 
     }
     let start = parser.pos;
     while parser.src.get(parser.pos).is_some_and(|&byte| {
-        !byte.is_ascii_whitespace()
-            && !matches!(
-                byte,
-                b'(' | b')' | b'{' | b'}' | b';' | b',' | b'=' | b':' | b'"'
-            )
+        !byte.is_ascii_whitespace() && !matches!(byte, b'(' | b')' | b'{' | b'}' | b';' | b',' | b'=' | b':' | b'"')
     }) {
         parser.pos += 1;
     }

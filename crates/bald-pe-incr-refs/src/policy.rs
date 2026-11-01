@@ -2,8 +2,8 @@
 use bald_cache_codec::{Cursor, write_blob};
 use bald_coff::CoffObject;
 use bald_coff_types::{
-    IMAGE_SCN_CNT_CODE, IMAGE_SCN_CNT_INITIALIZED_DATA, IMAGE_SCN_CNT_UNINITIALIZED_DATA,
-    IMAGE_SYM_ABSOLUTE, IMAGE_SYM_CLASS_EXTERNAL, IMAGE_SYM_CLASS_WEAK_EXTERNAL, SymbolId,
+    IMAGE_SCN_CNT_CODE, IMAGE_SCN_CNT_INITIALIZED_DATA, IMAGE_SCN_CNT_UNINITIALIZED_DATA, IMAGE_SYM_ABSOLUTE,
+    IMAGE_SYM_CLASS_EXTERNAL, IMAGE_SYM_CLASS_WEAK_EXTERNAL, SymbolId,
 };
 
 type Directive<'a> = (&'a [u8], Option<&'a [u8]>);
@@ -29,10 +29,7 @@ pub fn invariants_digest(object: &CoffObject<'_>) -> u64 {
     invariants(object).digest
 }
 /// Exclude only bindings whose exact owner and replacement are independently proved.
-pub fn invariants_keeping(
-    object: &CoffObject<'_>,
-    keep: impl Fn(&bald_coff_types::Symbol, &[u8]) -> bool,
-) -> u64 {
+pub fn invariants_keeping(object: &CoffObject<'_>, keep: impl Fn(&bald_coff_types::Symbol, &[u8]) -> bool) -> u64 {
     invariant_fields::<true, false>(object, keep, None).digest
 }
 pub fn invariants_scoped(
@@ -76,10 +73,7 @@ fn invariant_fields<const PRIVATE_VALUES: bool, const ROOTS: bool>(
     // patch: clearing a removed entry would hide every following callback.
     for (si, header) in object.sections.iter().enumerate() {
         let name = object.section_name_at(si);
-        if matches!(name, b".ctors" | b".dtors")
-            || name.starts_with(b".ctors.")
-            || name.starts_with(b".dtors.")
-        {
+        if matches!(name, b".ctors" | b".dtors") || name.starts_with(b".ctors.") || name.starts_with(b".dtors.") {
             write_blob(&mut bytes, name);
             bytes.extend_from_slice(&header.size_of_raw_data.to_le_bytes());
         }
@@ -96,22 +90,14 @@ fn invariant_fields<const PRIVATE_VALUES: bool, const ROOTS: bool>(
         write_blob(&mut bytes, object.data);
     }
     for (index, symbol) in object.symbols.iter().enumerate() {
-        if ROOTS
-            && !public_boundary
-            && symbol.storage_class == IMAGE_SYM_CLASS_EXTERNAL
-            && symbol.section_number > 0
-        {
-            public_boundary = object
-                .sections
-                .get(symbol.section_number as usize - 1)
-                .is_some_and(|section| {
-                    let size = section.size_of_raw_data.max(section.virtual_size);
-                    size == 0 || symbol.value == size
-                });
+        if ROOTS && !public_boundary && symbol.storage_class == IMAGE_SYM_CLASS_EXTERNAL && symbol.section_number > 0 {
+            public_boundary = object.sections.get(symbol.section_number as usize - 1).is_some_and(|section| {
+                let size = section.size_of_raw_data.max(section.virtual_size);
+                size == 0 || symbol.value == size
+            });
         }
         if symbol.storage_class == IMAGE_SYM_CLASS_EXTERNAL
-            && (symbol.section_number == IMAGE_SYM_ABSOLUTE
-                || symbol.section_number == 0 && symbol.value != 0)
+            && (symbol.section_number == IMAGE_SYM_ABSOLUTE || symbol.section_number == 0 && symbol.value != 0)
         {
             if !keep(symbol, object.symbol_name(symbol)) {
                 continue;
@@ -129,8 +115,7 @@ fn invariant_fields<const PRIVATE_VALUES: bool, const ROOTS: bool>(
                 // first word is an input symbol index, proved by name below.
                 write_blob(&mut bytes, &aux[4..8]);
             }
-            if let Some(target) = object.weak_fallback_index(SymbolId::from_usize_unchecked(index))
-            {
+            if let Some(target) = object.weak_fallback_index(SymbolId::from_usize_unchecked(index)) {
                 let Some(fallback) = object.symbols.get(target.index()) else {
                     // A full resolver diagnoses malformed weak targets. Their
                     // raw coordinates still cannot certify a changed binding.
@@ -138,8 +123,7 @@ fn invariant_fields<const PRIVATE_VALUES: bool, const ROOTS: bool>(
                     continue;
                 };
                 private_weak |= fallback.storage_class != IMAGE_SYM_CLASS_EXTERNAL
-                    && (fallback.section_number > 0
-                        || fallback.section_number == IMAGE_SYM_ABSOLUTE);
+                    && (fallback.section_number > 0 || fallback.section_number == IMAGE_SYM_ABSOLUTE);
                 write_blob(&mut bytes, object.symbol_name(fallback));
                 // Definition ordinals and section-relative offsets can move
                 // while placement preserves the named definition's entry.
@@ -160,11 +144,7 @@ fn invariant_fields<const PRIVATE_VALUES: bool, const ROOTS: bool>(
         }
     }
     Invariants {
-        digest: if bytes.is_empty() {
-            0
-        } else {
-            (twox_hash::XxHash3_128::oneshot(&bytes) as u64).max(1)
-        },
+        digest: if bytes.is_empty() { 0 } else { (twox_hash::XxHash3_128::oneshot(&bytes) as u64).max(1) },
         private_weak,
         public_boundary,
     }
@@ -176,16 +156,10 @@ fn invariant_fields<const PRIVATE_VALUES: bool, const ROOTS: bool>(
 pub fn refers(object: &bald_coff::CoffObject<'_>, symbol: &bald_coff_types::Symbol) -> bool {
     use bald_coff_types::{IMAGE_SCN_LNK_COMDAT, IMAGE_SYM_CLASS_EXTERNAL};
     match symbol.section_number {
-        0 => matches!(
-            symbol.storage_class,
-            IMAGE_SYM_CLASS_EXTERNAL | bald_coff_types::IMAGE_SYM_CLASS_WEAK_EXTERNAL
-        ),
+        0 => matches!(symbol.storage_class, IMAGE_SYM_CLASS_EXTERNAL | bald_coff_types::IMAGE_SYM_CLASS_WEAK_EXTERNAL),
         n if n > 0 => {
             symbol.storage_class == IMAGE_SYM_CLASS_EXTERNAL
-                && object
-                    .sections
-                    .get(n as usize - 1)
-                    .is_some_and(|h| h.characteristics & IMAGE_SCN_LNK_COMDAT != 0)
+                && object.sections.get(n as usize - 1).is_some_and(|h| h.characteristics & IMAGE_SCN_LNK_COMDAT != 0)
         }
         _ => false,
     }
@@ -204,9 +178,7 @@ pub fn discarded_comdats_digest(
         .iter()
         .enumerate()
         .filter_map(|(si, role)| match role {
-            Some(bald_pe_comdat::Comdat::Leader { key, selection })
-                if dropped(si) && resolved(key) =>
-            {
+            Some(bald_pe_comdat::Comdat::Leader { key, selection }) if dropped(si) && resolved(key) => {
                 Some((*key, *selection))
             }
             _ => None,
@@ -228,11 +200,8 @@ pub fn discarded_comdats_digest(
             symbol.storage_class == IMAGE_SYM_CLASS_EXTERNAL
                 && symbol.section_number > 0
                 && dropped(symbol.section_number as usize - 1)
-                && discarded_leader(roles, symbol.section_number as usize - 1).is_some_and(|key| {
-                    leaders
-                        .binary_search_by_key(&key, |&(name, _)| name)
-                        .is_ok()
-                })
+                && discarded_leader(roles, symbol.section_number as usize - 1)
+                    .is_some_and(|key| leaders.binary_search_by_key(&key, |&(name, _)| name).is_ok())
         })
         .map(|symbol| object.symbol_name(symbol))
         .collect();
@@ -246,10 +215,7 @@ pub fn discarded_comdats_digest(
 
 // Associated definitions follow the rejected leader, even if GC also
 // removed unrelated sections in this object.
-fn discarded_leader<'a>(
-    roles: &[Option<bald_pe_comdat::Comdat<'a>>],
-    mut si: usize,
-) -> Option<&'a [u8]> {
+fn discarded_leader<'a>(roles: &[Option<bald_pe_comdat::Comdat<'a>>], mut si: usize) -> Option<&'a [u8]> {
     for _ in 0..roles.len() {
         match roles[si] {
             Some(bald_pe_comdat::Comdat::Leader { key, .. }) => return Some(key),
@@ -261,10 +227,8 @@ fn discarded_leader<'a>(
 }
 
 // The same input bits which section discovery contributes to the image.
-const OUTPUT_FLAGS: u32 = 0xFF00_0000
-    | IMAGE_SCN_CNT_CODE
-    | IMAGE_SCN_CNT_INITIALIZED_DATA
-    | IMAGE_SCN_CNT_UNINITIALIZED_DATA;
+const OUTPUT_FLAGS: u32 =
+    0xFF00_0000 | IMAGE_SCN_CNT_CODE | IMAGE_SCN_CNT_INITIALIZED_DATA | IMAGE_SCN_CNT_UNINITIALIZED_DATA;
 
 /// Most objects contribute to at most four output sections. Keep those
 /// summaries inline so decoding a large replacement state adds no allocations.
@@ -275,10 +239,7 @@ pub enum SectionFlags {
 }
 impl Default for SectionFlags {
     fn default() -> Self {
-        Self::Inline {
-            words: [0; 4],
-            len: 0,
-        }
+        Self::Inline { words: [0; 4], len: 0 }
     }
 }
 impl SectionFlags {
@@ -295,11 +256,7 @@ impl SectionFlags {
         }
     }
     fn include(&mut self, word: u64) {
-        if let Some(old) = self
-            .as_mut_slice()
-            .iter_mut()
-            .find(|old| **old >> 32 == word >> 32)
-        {
+        if let Some(old) = self.as_mut_slice().iter_mut().find(|old| **old >> 32 == word >> 32) {
             *old |= word;
             return;
         }
@@ -343,25 +300,16 @@ pub fn read_flags(cursor: &mut Cursor<'_>) -> Option<SectionFlags> {
         for word in &mut words[..len] {
             *word = u64::from_le_bytes(cursor.array::<8>()?);
         }
-        Some(SectionFlags::Inline {
-            words,
-            len: len as u8,
-        })
+        Some(SectionFlags::Inline { words, len: len as u8 })
     } else {
-        let words = (0..len)
-            .map(|_| Some(u64::from_le_bytes(cursor.array::<8>()?)))
-            .collect::<Option<_>>()?;
+        let words = (0..len).map(|_| Some(u64::from_le_bytes(cursor.array::<8>()?))).collect::<Option<_>>()?;
         Some(SectionFlags::Heap(words))
     }
 }
 
 /// Total input flags are needed only after an object's summary changes.
 pub fn combined_flags<'a>(summaries: impl Iterator<Item = &'a [u64]>) -> SectionFlags {
-    section_flags(
-        summaries
-            .flatten()
-            .map(|&word| ((word >> 32) as u32, word as u32)),
-    )
+    section_flags(summaries.flatten().map(|&word| ((word >> 32) as u32, word as u32)))
 }
 
 /// Required flags may be added only when the image already supplies them.
@@ -372,16 +320,11 @@ pub fn flags_preserved(before: &[u64], after: &[u64], output: impl Fn(u32) -> Op
     let mut previous = before.iter().copied().peekable();
     for &word in after {
         let out = (word >> 32) as u32;
-        while previous
-            .peek()
-            .is_some_and(|&old| old >> 32 < u64::from(out))
-        {
+        while previous.peek().is_some_and(|&old| old >> 32 < u64::from(out)) {
             previous.next();
         }
         let now = word as u32;
-        let lost = previous
-            .peek()
-            .is_some_and(|&old| old >> 32 == u64::from(out) && old as u32 & !now != 0);
+        let lost = previous.peek().is_some_and(|&old| old >> 32 == u64::from(out) && old as u32 & !now != 0);
         if lost || output(out).is_none_or(|chars| now & !chars != 0) {
             return false;
         }
@@ -392,11 +335,7 @@ pub fn flags_preserved(before: &[u64], after: &[u64], output: impl Fn(u32) -> Op
 /// A first patch adds bookkeeping to the old tail. Leave growth room so an
 /// exact-size reservation does not immediately copy the whole tail again.
 pub fn tail_capacity(previous: usize) -> usize {
-    if previous == 0 {
-        0
-    } else {
-        previous.saturating_add(previous / 16).saturating_add(4096)
-    }
+    if previous == 0 { 0 } else { previous.saturating_add(previous / 16).saturating_add(4096) }
 }
 
 /// Sections that may never move: their order between bracketing symbols
@@ -415,8 +354,7 @@ pub fn fixed_position(name: &[u8]) -> bool {
         Some(b'f') => b".fini_array".as_slice(),
         _ => return false,
     };
-    name.strip_prefix(list)
-        .is_some_and(|rest| rest.is_empty() || rest[0] == b'.')
+    name.strip_prefix(list).is_some_and(|rest| rest.is_empty() || rest[0] == b'.')
 }
 
 /// A grouped section's group: its name before its last `$`, if it has one.
@@ -443,11 +381,6 @@ pub fn unanchored_empty(object: &CoffObject<'_>, si: usize) -> bool {
         return false;
     }
     !(0..object.sections.len()).any(|section| {
-        object.relocs(section).any(|r| {
-            object
-                .symbols
-                .get(r.symbol.index())
-                .is_some_and(|s| s.section_number == number)
-        })
+        object.relocs(section).any(|r| object.symbols.get(r.symbol.index()).is_some_and(|s| s.section_number == number))
     })
 }

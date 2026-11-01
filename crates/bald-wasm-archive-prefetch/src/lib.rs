@@ -17,35 +17,19 @@ pub struct Prefetch<'view, 'scope, 'a> {
     pub queue: &'view mut bald_archive_providers::IdProviderQueue,
 }
 pub fn prefetch<'scope, 'a: 'scope>(input: Prefetch<'_, 'scope, 'a>) {
-    let Prefetch {
-        pool: parse_pool,
-        scope,
-        opts,
-        lazy,
-        needed,
-        extraction,
-        selected_member,
-        parsed_members,
-        queue,
-    } = input;
+    let Prefetch { pool: parse_pool, scope, opts, lazy, needed, extraction, selected_member, parsed_members, queue } =
+        input;
     if let Some(pool) = parse_pool.filter(|pool| {
         parsed_members.available() > 1
             && selected_member.is_some_and(|index| {
-                !parsed_members.contains_key(&index)
-                    || parsed_members.len() <= pool.current_num_threads()
+                !parsed_members.contains_key(&index) || parsed_members.len() <= pool.current_num_threads()
             })
     }) {
-        let limit = parsed_members
-            .available()
-            .min(pool.current_num_threads().saturating_mul(2));
+        let limit = parsed_members.available().min(pool.current_num_threads().saturating_mul(2));
         // The earliest unparsed members unresolved names would select, in
         // input order, without visiting every unresolved name.
-        let mut frontier = queue.earliest(
-            extraction,
-            |id| needed.contains(&id),
-            |index| parsed_members.contains_key(&index),
-            limit,
-        );
+        let mut frontier =
+            queue.earliest(extraction, |id| needed.contains(&id), |index| parsed_members.contains_key(&index), limit);
         if let Some(index) = selected_member.filter(|index| !parsed_members.contains_key(index))
             && let Err(at) = frontier.binary_search(&index)
         {
@@ -61,9 +45,8 @@ pub fn prefetch<'scope, 'a: 'scope>(input: Prefetch<'_, 'scope, 'a>) {
             for i in frontier {
                 let name = lazy[i].name;
                 let bytes = lazy[i].bytes;
-                let inserted = parsed_members.insert(scope, i, move || {
-                    bald_wasm_parse::parse::parse_for_link(opts, name.to_owned(), bytes)
-                });
+                let inserted = parsed_members
+                    .insert(scope, i, move || bald_wasm_parse::parse::parse_for_link(opts, name.to_owned(), bytes));
                 debug_assert!(inserted, "bounded unique parse job");
             }
         }

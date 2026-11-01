@@ -33,12 +33,7 @@ pub fn field(
     }
     record
 }
-pub fn external(
-    source: RelocationInfo,
-    symbol: u32,
-    address: i32,
-    reuse: Option<&Session>,
-) -> RelocationInfo {
+pub fn external(source: RelocationInfo, symbol: u32, address: i32, reuse: Option<&Session>) -> RelocationInfo {
     let key = reuse.map(|_| external_key(source, symbol, address));
     if let Some((reuse, key)) = reuse.zip(key)
         && let Some(saved) = reuse.probe(key)
@@ -48,10 +43,7 @@ pub fn external(
         reuse.accept(key, saved, true);
         return record;
     }
-    let record = RelocationInfo {
-        r_address: address,
-        r_info: (source.r_info & 0xff00_0000) | symbol,
-    };
+    let record = RelocationInfo { r_address: address, r_info: (source.r_info & 0xff00_0000) | symbol };
     if let Some((reuse, key)) = reuse.zip(key) {
         reuse.record(key, bytemuck::bytes_of(&record));
     }
@@ -59,16 +51,8 @@ pub fn external(
 }
 
 fn correction(target: u64, source: u64, subtract: bool, pcrel: bool) -> u64 {
-    let target = if subtract {
-        target.wrapping_neg()
-    } else {
-        target
-    };
-    if pcrel {
-        target.wrapping_sub(source)
-    } else {
-        target
-    }
+    let target = if subtract { target.wrapping_neg() } else { target };
+    if pcrel { target.wrapping_sub(source) } else { target }
 }
 fn field_key(bytes: &[u8], correction: u64, record: RelocationInfo) -> [u8; 16] {
     let mut key = Key::with_capacity(80);

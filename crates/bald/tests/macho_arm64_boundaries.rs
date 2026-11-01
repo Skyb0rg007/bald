@@ -11,14 +11,8 @@ fn store_hints_preserve_an_address_that_is_also_the_stored_value() {
     }
     let t = Md::new();
     let mut source = String::from(".text\n.globl _main\n_main: ret\n");
-    let stores = [
-        ("b", "strb w8"),
-        ("h", "strh w8"),
-        ("w", "str w8"),
-        ("x", "str x8"),
-        ("d", "str d8"),
-        ("q", "str q8"),
-    ];
+    let stores =
+        [("b", "strb w8"), ("h", "strh w8"), ("w", "str w8"), ("x", "str x8"), ("d", "str d8"), ("q", "str q8")];
     for (name, instruction) in stores {
         source.push_str(&format!(
             ".p2align 2\n.globl _store_{name}\n_store_{name}:\n\
@@ -28,30 +22,20 @@ fn store_hints_preserve_an_address_that_is_also_the_stored_value() {
              .loh AdrpAddStr Lpage_{name},Ladd_{name},Lstore_{name}\n"
         ));
     }
-    source.push_str(".globl _store_aligned\n_store_aligned:\n\
+    source.push_str(
+        ".globl _store_aligned\n_store_aligned:\n\
         Lpage_aligned: adrp x8,_aligned@PAGE\n\
         Ladd_aligned: add x8,x8,_aligned@PAGEOFF\n\
         Lstore_aligned: str x8,[x8]\nret\n\
         .loh AdrpAddStr Lpage_aligned,Ladd_aligned,Lstore_aligned\n\
-        .data\n.p2align 12\n.globl _aligned\n_aligned: .space 16\n.globl _target\n_target: .space 16\n");
-    let object = t.cc("stores.s", &source);
-    let image = t.link_to_ok(
-        "stores",
-        &[&object],
-        &["--no-fork", "-static", "-e", "_main"],
+        .data\n.p2align 12\n.globl _aligned\n_aligned: .space 16\n.globl _target\n_target: .space 16\n",
     );
+    let object = t.cc("stores.s", &source);
+    let image = t.link_to_ok("stores", &[&object], &["--no-fork", "-static", "-e", "_main"]);
     let bytes = std::fs::read(&image).unwrap();
     let reference = t.path("reference");
     let linked = Command::new(ld64())
-        .args([
-            "-arch",
-            "arm64",
-            "-platform_version",
-            "macos",
-            "11",
-            "11",
-            "-o",
-        ])
+        .args(["-arch", "arm64", "-platform_version", "macos", "11", "11", "-o"])
         .arg(&reference)
         .arg(&object)
         .output()
@@ -67,11 +51,7 @@ fn store_hints_preserve_an_address_that_is_also_the_stored_value() {
                 0x9100_0000,
                 "{name}: removed the ADD defining the stored value"
             );
-            assert_eq!(
-                (le32(&instructions, 8) >> 10) & 0xfff,
-                0,
-                "{name}: changed the store offset"
-            );
+            assert_eq!((le32(&instructions, 8) >> 10) & 0xfff, 0, "{name}: changed the store offset");
         }
     }
     // D8/Q8 are different registers from X8, so those safe folds must survive.
@@ -108,12 +88,6 @@ _far: ret
     );
     let (_, output) = t.link(&[&object], &["--no-fork", "-static", "-e", "_main"]);
     let error = String::from_utf8_lossy(&output.stderr);
-    assert!(
-        !output.status.success(),
-        "linked a thunk that jumps 8 GiB before its target"
-    );
-    assert!(
-        error.contains("thunk") && error.contains("reach"),
-        "{error}"
-    );
+    assert!(!output.status.success(), "linked a thunk that jumps 8 GiB before its target");
+    assert!(error.contains("thunk") && error.contains("reach"), "{error}");
 }

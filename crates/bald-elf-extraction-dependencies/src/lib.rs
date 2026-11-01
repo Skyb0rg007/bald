@@ -32,13 +32,7 @@ pub fn annotate<'link>(raw: &mut [RawInput<'link>], needed: &NeededLibraries<'li
     }
     let dependencies: Vec<Vec<usize>> = libraries
         .iter()
-        .map(|library| {
-            library
-                .needed
-                .iter()
-                .filter_map(|name| by_name.get(name).copied())
-                .collect()
-        })
+        .map(|library| library.needed.iter().filter_map(|name| by_name.get(name).copied()).collect())
         .collect();
     // Search only as far as a reference needs. Materializing every library's
     // complete closure makes a command line naming a dependency chain quadratic,

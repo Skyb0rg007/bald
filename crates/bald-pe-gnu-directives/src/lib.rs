@@ -32,10 +32,7 @@ fn commands(data: &[u8]) -> impl Iterator<Item = (&[u8], &[u8])> {
                 continue;
             }
             let text = &data[start + 1..end];
-            let key_end = text
-                .iter()
-                .position(|b| !b.is_ascii_alphabetic())
-                .unwrap_or(text.len());
+            let key_end = text.iter().position(|b| !b.is_ascii_alphabetic()).unwrap_or(text.len());
             if !matches!(text.get(key_end), Some(b':' | b' ')) {
                 continue;
             }
@@ -47,10 +44,7 @@ fn commands(data: &[u8]) -> impl Iterator<Item = (&[u8], &[u8])> {
 /// GNU's parser retains exports emitted before a corrupt attribute tail.
 pub fn exports(object: &CoffObject<'_>) -> Result<Vec<ExportRequest>> {
     let mut result = Vec::new();
-    let mut sources = object
-        .directive_sources()
-        .filter(|d| !d.value.0.is_empty())
-        .peekable();
+    let mut sources = object.directive_sources().filter(|d| !d.value.0.is_empty()).peekable();
     while let Some(source) = sources.next() {
         if !source.value.0.eq_ignore_ascii_case(b"export") {
             continue;
@@ -59,24 +53,14 @@ pub fn exports(object: &CoffObject<'_>) -> Result<Vec<ExportRequest>> {
             continue;
         }
         let mut raw = source.raw_tail;
-        if let Some(next) = sources
-            .peek()
-            .filter(|next| next.source_section == source.source_section)
-        {
-            let offset = next
-                .raw_tail
-                .as_ptr()
-                .addr()
-                .wrapping_sub(raw.as_ptr().addr());
+        if let Some(next) = sources.peek().filter(|next| next.source_section == source.source_section) {
+            let offset = next.raw_tail.as_ptr().addr().wrapping_sub(raw.as_ptr().addr());
             if offset < raw.len() {
                 raw = &raw[..offset];
             }
         }
-        if let Some(value) = raw
-            .strip_prefix(b"-export:")
-            .or_else(|| raw.strip_prefix(b"-export "))
-            && let Some(Ok(request)) =
-                bald_pe_definition::simple_gnu_export(&object.name, value.trim_ascii())
+        if let Some(value) = raw.strip_prefix(b"-export:").or_else(|| raw.strip_prefix(b"-export "))
+            && let Some(Ok(request)) = bald_pe_definition::simple_gnu_export(&object.name, value.trim_ascii())
         {
             result.push(request);
             continue;
@@ -87,11 +71,7 @@ pub fn exports(object: &CoffObject<'_>) -> Result<Vec<ExportRequest>> {
                 continue;
             }
             let parse = |value: &[u8]| {
-                parse_module_definition(
-                    &object.name,
-                    &[b"EXPORTS\n".as_slice(), value, b"\n"].concat(),
-                    true,
-                )
+                parse_module_definition(&object.name, &[b"EXPORTS\n".as_slice(), value, b"\n"].concat(), true)
             };
             let mut end = value.len();
             loop {
@@ -108,9 +88,10 @@ pub fn exports(object: &CoffObject<'_>) -> Result<Vec<ExportRequest>> {
                 // The GNU parser commits complete exports/attributes before its
                 // first syntax error. Reuse the DEF parser on token prefixes;
                 // only malformed directives take this cold recovery path.
-                let Some(previous) = (0..end).rev().find(|&at| {
-                    value[at].is_ascii_whitespace() || matches!(value[at], b',' | b'@' | b'=')
-                }) else {
+                let Some(previous) = (0..end)
+                    .rev()
+                    .find(|&at| value[at].is_ascii_whitespace() || matches!(value[at], b',' | b'@' | b'='))
+                else {
                     break;
                 };
                 end = previous;
@@ -163,10 +144,7 @@ pub fn settings<'a>(objects: impl IntoIterator<Item = &'a CoffObject<'a>>) -> Mo
 }
 
 fn size_number(bytes: &[u8]) -> (u64, usize) {
-    let ascii = bytes
-        .iter()
-        .position(|byte| !byte.is_ascii())
-        .unwrap_or(bytes.len());
+    let ascii = bytes.iter().position(|byte| !byte.is_ascii()).unwrap_or(bytes.len());
     let text = std::str::from_utf8(&bytes[..ascii]).expect("ASCII prefix");
     let (value, rest) = bald_args_spelling::numbers::strtoul(text);
     (value.unwrap_or(0) as i32 as u64, text.len() - rest.len())

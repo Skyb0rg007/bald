@@ -28,23 +28,15 @@ impl CoarseMount {
             eprintln!("skipping: no FUSE device");
             return None;
         }
-        let script = Path::new(env!("CARGO_MANIFEST_DIR"))
-            .join("../../scripts/coarse-time-mount.py")
-            .canonicalize()
-            .ok()?;
+        let script =
+            Path::new(env!("CARGO_MANIFEST_DIR")).join("../../scripts/coarse-time-mount.py").canonicalize().ok()?;
         let dirs = tempfile::tempdir().ok()?;
         let (source, mountpoint) = (dirs.path().join("source"), dirs.path().join("mount"));
         std::fs::create_dir(&source).ok()?;
         std::fs::create_dir(&mountpoint).ok()?;
         // The uv the repository's uv.toml requires.
         let child = Command::new("uvx")
-            .args([
-                "uv@0.12.8",
-                "run",
-                "--quiet",
-                "--managed-python",
-                "--script",
-            ])
+            .args(["uv@0.12.8", "run", "--quiet", "--managed-python", "--script"])
             .arg(script)
             .args([&source, &mountpoint])
             .args(options)
@@ -55,11 +47,7 @@ impl CoarseMount {
             eprintln!("skipping: uv is unavailable");
             return None;
         };
-        let mut mount = Self {
-            child,
-            mountpoint,
-            _dirs: dirs,
-        };
+        let mut mount = Self { child, mountpoint, _dirs: dirs };
         let deadline = Instant::now() + Duration::from_secs(120);
         while !mount.mounted() {
             if Instant::now() > deadline || mount.child.try_wait().ok().flatten().is_some() {
@@ -74,9 +62,7 @@ impl CoarseMount {
     fn mounted(&self) -> bool {
         std::fs::read_to_string("/proc/self/mounts").is_ok_and(|mounts| {
             let target = self.mountpoint.to_string_lossy();
-            mounts
-                .lines()
-                .any(|line| line.split(' ').nth(1) == Some(&*target))
+            mounts.lines().any(|line| line.split(' ').nth(1) == Some(&*target))
         })
     }
 
@@ -87,9 +73,7 @@ impl CoarseMount {
     /// Sleep until just past the next whole second, so that what follows
     /// shares one timestamp tick.
     pub fn start_of_second() {
-        let now = std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
-            .unwrap_or_default();
+        let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap_or_default();
         let into = Duration::from_nanos(u64::from(now.subsec_nanos()));
         std::thread::sleep(Duration::from_millis(1010).saturating_sub(into));
     }

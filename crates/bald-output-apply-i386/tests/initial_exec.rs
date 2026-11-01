@@ -25,17 +25,7 @@ fn initial_exec_rewrites_preserve_destination_and_operation() {
                 &|message| anyhow::anyhow!("{message}"),
             )
             .unwrap();
-            assert_eq!(
-                bytes,
-                [
-                    immediate,
-                    0xc0 | group << 3 | register,
-                    0xfc,
-                    0xff,
-                    0xff,
-                    0xff
-                ]
-            );
+            assert_eq!(bytes, [immediate, 0xc0 | group << 3 | register, 0xfc, 0xff, 0xff, 0xff]);
         }
     }
 }

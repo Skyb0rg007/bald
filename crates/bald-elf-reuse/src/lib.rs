@@ -17,10 +17,7 @@ pub struct Reuse {
     pub session: Arc<Session>,
 }
 impl Reuse {
-    pub fn open(
-        cache: bald_input_cache_state::CacheRead<'_>,
-        files: &[FileRef<'_>],
-    ) -> Option<Self> {
+    pub fn open(cache: bald_input_cache_state::CacheRead<'_>, files: &[FileRef<'_>]) -> Option<Self> {
         let session = Session::open_derived(cache, "elf")?;
         let _ = files;
         Some(Self { session })
@@ -35,8 +32,7 @@ impl Reuse {
     ) -> bool {
         let hit = self.session.reuse(key, destination, relocated);
         if relocated {
-            let header =
-                &layout.files[job.section.file().index()].sections[job.section.section().index()];
+            let header = &layout.files[job.section.file().index()].sections[job.section.section().index()];
             let phase = if header.sh_flags & SHF_ALLOC == 0 {
                 "elf-debug-relocations"
             } else if layout.arch == Arch::Ppc64V1 {
@@ -44,18 +40,11 @@ impl Reuse {
             } else {
                 "elf-relocations"
             };
-            self.session
-                .account_plans(phase, usize::from(hit), usize::from(!hit));
+            self.session.account_plans(phase, usize::from(hit), usize::from(!hit));
         }
         hit
     }
-    pub fn record(
-        &self,
-        _job: &Job,
-        key: [u8; 16],
-        bytes: &[u8],
-        _layout: RelocationLayout<'_, '_>,
-    ) {
+    pub fn record(&self, _job: &Job, key: [u8; 16], bytes: &[u8], _layout: RelocationLayout<'_, '_>) {
         self.session.record(key, bytes);
     }
     pub fn key(
@@ -140,10 +129,7 @@ impl Reuse {
         // streams use the scoped section and placement proof below.
         let mut scope = scope::Scope::new(layout, resolution, job)?;
         let simple = matches!(layout.arch, Arch::X86_64 | Arch::Aarch64 | Arch::Aarch64Be)
-            && scope
-                .sections
-                .iter()
-                .all(|&id| layout.deletions.section(id).is_none())
+            && scope.sections.iter().all(|&id| layout.deletions.section(id).is_none())
             && scope.symbols.iter().all(|&symbol| {
                 let target = bald_input_types::InputSymbolId::new(
                     job.section.file(),
@@ -186,34 +172,19 @@ impl Reuse {
             key.word(r.r_info);
             key.word(r.r_addend as u64);
             let symbol = r.sym() as usize;
-            key.optional(
-                layout.values[file]
-                    .get(symbol)?
-                    .get(layout.symbol_flags[file][symbol]),
-            );
+            key.optional(layout.values[file].get(symbol)?.get(layout.symbol_flags[file][symbol]));
             let sym = object.symbols.get(symbol)?;
-            let target = bald_input_types::InputSymbolId::new(
-                job.section.file(),
-                bald_input_types::SymbolId::from_u32(r.sym()),
-            );
+            let target =
+                bald_input_types::InputSymbolId::new(job.section.file(), bald_input_types::SymbolId::from_u32(r.sym()));
             let got = bald_reloc::got_target(object, resolution, target).ok();
             if scope.needs.got {
                 for kind in slots::per_table(layout.arch, layout.got) {
                     key.optional(got.and_then(|target| layout.got.get(&kind(target)).copied()));
                 }
-                key.optional(
-                    layout
-                        .got
-                        .get(&bald_got_types::GotEntry::TlsLdIndex)
-                        .copied(),
-                );
+                key.optional(layout.got.get(&bald_got_types::GotEntry::TlsLdIndex).copied());
             }
             let place = job.addr.checked_add(r.r_offset)?;
-            key.optional(
-                layout
-                    .veneer_route
-                    .get_at(place, || job.output.start() as u64 + r.r_offset),
-            );
+            key.optional(layout.veneer_route.get_at(place, || job.output.start() as u64 + r.r_offset));
             let real = object.sym_real_section(symbol);
             key.optional(real.map(|s| s.index() as u64));
             if let Some(real) = real {
@@ -230,12 +201,7 @@ impl Reuse {
                 key.word(u64::from(*layout.global_flags.get(global.index())?));
                 key.hashed(&resolution.globals.get(global.index())?.def);
                 if scope.needs.got {
-                    key.optional(
-                        layout
-                            .got_addr_off_global
-                            .get(global.index())?
-                            .map(|o| o.get() as u64),
-                    );
+                    key.optional(layout.got_addr_off_global.get(global.index())?.map(|o| o.get() as u64));
                 }
                 if let Some(d) = layout.dynamic {
                     key.word(d.preemptible.contains(global) as u64);

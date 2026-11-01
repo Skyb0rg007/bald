@@ -28,9 +28,7 @@ fn folded_elfv1_descriptor_entry_words_are_relocated_in_pic_images() {
                     .iter()
                     .map(|name| {
                         let descriptor = sym_addr_opt(&image, name).unwrap();
-                        let entry = u64::from_be_bytes(
-                            read_at_va(&image, descriptor, 8).try_into().unwrap(),
-                        );
+                        let entry = u64::from_be_bytes(read_at_va(&image, descriptor, 8).try_into().unwrap());
                         let relocs = readelf_stdout(&["-rW"], &image);
                         assert!(
                             relocs.lines().any(|line| line

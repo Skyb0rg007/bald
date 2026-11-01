@@ -4,32 +4,23 @@ use bald_args_elf::{DebugCompress, HashStyle, OrphanHandling, Unresolved};
 use bald_args_state::ElfLayoutState;
 use bald_args_state::{PrintRequest, ZOptions};
 use bald_elf_types::{
-    DF_1_GLOBAL, DF_1_INITFIRST, DF_1_INTERPOSE, DF_1_LOADFLTR, DF_1_NODEFLIB, DF_1_NODELETE,
-    DF_1_NODUMP, DF_1_NOOPEN, DF_1_ORIGIN, DF_ORIGIN,
+    DF_1_GLOBAL, DF_1_INITFIRST, DF_1_INTERPOSE, DF_1_LOADFLTR, DF_1_NODEFLIB, DF_1_NODELETE, DF_1_NODUMP, DF_1_NOOPEN,
+    DF_1_ORIGIN, DF_ORIGIN,
 };
 use bald_error::implementation::{literal, message as msg, missing_message as missing_msg};
 use bald_layout_control::SeparateCode;
 use std::path::{Path, PathBuf};
 /// Consume the next option value, retaining the flag in missing-value errors.
 #[inline]
-pub fn required_value<'arg>(
-    argv: &mut impl Iterator<Item = &'arg str>,
-    flag: &str,
-) -> Result<&'arg str> {
-    argv.next()
-        .ok_or_else(|| msg(format!("{flag} requires an argument")))
+pub fn required_value<'arg>(argv: &mut impl Iterator<Item = &'arg str>, flag: &str) -> Result<&'arg str> {
+    argv.next().ok_or_else(|| msg(format!("{flag} requires an argument")))
 }
 /// One `--compress-sections` rule: the glob and what to do with what it
 /// matches.
-pub fn parse_compress_rule(
-    diagnostics: &Diagnostics,
-    text: &str,
-) -> Result<(String, DebugCompress)> {
-    let (glob, scheme) = text.rsplit_once('=').ok_or_else(|| {
-        missing_msg(format!(
-            "--compress-sections={text}: expected <glob>=<scheme>"
-        ))
-    })?;
+pub fn parse_compress_rule(diagnostics: &Diagnostics, text: &str) -> Result<(String, DebugCompress)> {
+    let (glob, scheme) = text
+        .rsplit_once('=')
+        .ok_or_else(|| missing_msg(format!("--compress-sections={text}: expected <glob>=<scheme>")))?;
     // lld takes a `:level` suffix; bald compresses at one level, chosen so
     // the stream is deterministic, and says so rather than pretending to
     // honour a number.
@@ -38,18 +29,14 @@ pub fn parse_compress_rule(
         None => (scheme, None),
     };
     if let Some(l) = level {
-        diagnostics.warn(format_args!(
-            "--compress-sections: level {l} ignored, bald compresses at one level"
-        ));
+        diagnostics.warn(format_args!("--compress-sections: level {l} ignored, bald compresses at one level"));
     }
     let scheme = match scheme {
         "zlib" => DebugCompress::Zlib,
         "zstd" => DebugCompress::Zstd,
         "none" => DebugCompress::None,
         other => {
-            return Err(msg(format!(
-                "--compress-sections: unknown scheme `{other}`"
-            )));
+            return Err(msg(format!("--compress-sections: unknown scheme `{other}`")));
         }
     };
     Ok((glob.to_string(), scheme))
@@ -106,18 +93,15 @@ pub fn handle_z(diagnostics: &Diagnostics, kw: &str, z: &mut ZOptions, lld: bool
         "dynamic-undefined-weak" => z.flags.symbols.dynamic_undefined_weak = Some(true),
         "nodynamic-undefined-weak" => z.flags.symbols.dynamic_undefined_weak = Some(false),
         s if s.starts_with("start-stop-visibility=") => {
-            z.flags.symbols.start_stop_visibility =
-                Some(match &s["start-stop-visibility=".len()..] {
-                    "default" => 0,
-                    "internal" => 1,
-                    "hidden" => 2,
-                    "protected" => 3,
-                    other => {
-                        return Err(msg(format!(
-                            "-z start-stop-visibility: unknown visibility `{other}'"
-                        )));
-                    }
-                })
+            z.flags.symbols.start_stop_visibility = Some(match &s["start-stop-visibility=".len()..] {
+                "default" => 0,
+                "internal" => 1,
+                "hidden" => 2,
+                "protected" => 3,
+                other => {
+                    return Err(msg(format!("-z start-stop-visibility: unknown visibility `{other}'")));
+                }
+            })
         }
         "start-stop-gc" => z.flags.symbols.start_stop_gc = true,
         "nostart-stop-gc" => z.flags.symbols.start_stop_gc = false,
@@ -145,14 +129,11 @@ pub fn handle_z(diagnostics: &Diagnostics, kw: &str, z: &mut ZOptions, lld: bool
         "nosectionheader" => z.no_section_headers = true,
         "sectionheader" => z.no_section_headers = false,
         s if s.starts_with("max-page-size=") => {
-            let v = number(&s["max-page-size=".len()..])
-                .ok_or_else(|| msg(format!("-z {s}: bad value")))?;
+            let v = number(&s["max-page-size=".len()..]).ok_or_else(|| msg(format!("-z {s}: bad value")))?;
             // Any power of two, as in GNU ld: glibc's tests ask for 0x100 to
             // check that the loader refuses segments aligned below a page.
             if !v.is_power_of_two() && (lld || v != 0) {
-                return Err(msg(format!(
-                    "-z max-page-size={v:#x}: must be a power of two"
-                )));
+                return Err(msg(format!("-z max-page-size={v:#x}: must be a power of two")));
             }
             z.max_page_size = (v != 0).then_some(v);
         }
@@ -168,10 +149,7 @@ pub fn handle_z(diagnostics: &Diagnostics, kw: &str, z: &mut ZOptions, lld: bool
             let value = &s["call-nop=".len()..];
             z.flags.call_nop = match value {
                 "prefix-addr" => bald_args_elf::CallNop::default(),
-                "suffix-nop" => bald_args_elf::CallNop {
-                    suffix: true,
-                    byte: 0x90,
-                },
+                "suffix-nop" => bald_args_elf::CallNop { suffix: true, byte: 0x90 },
                 _ => {
                     let (suffix, byte) = value
                         .strip_prefix("prefix-")
@@ -180,9 +158,7 @@ pub fn handle_z(diagnostics: &Diagnostics, kw: &str, z: &mut ZOptions, lld: bool
                         .ok_or_else(|| missing_msg(format!("-z {s}: unknown padding")))?;
                     let byte = bald_args_spelling::numbers::gnu_unsigned(byte)
                         .and_then(|byte| u8::try_from(byte).ok())
-                        .ok_or_else(|| {
-                            missing_msg(format!("-z {s}: the padding must be one byte"))
-                        })?;
+                        .ok_or_else(|| missing_msg(format!("-z {s}: the padding must be one byte")))?;
                     bald_args_elf::CallNop { suffix, byte }
                 }
             };
@@ -223,14 +199,8 @@ pub fn handle_z(diagnostics: &Diagnostics, kw: &str, z: &mut ZOptions, lld: bool
         }
         "retpolineplt" => {
             if z.flags.cet.ibt {
-                let ibt = if z.flags.cet.force_ibt {
-                    "force-ibt"
-                } else {
-                    "ibt"
-                };
-                return Err(msg(format!(
-                    "-z {ibt} may not be used with -z retpolineplt"
-                )));
+                let ibt = if z.flags.cet.force_ibt { "force-ibt" } else { "ibt" };
+                return Err(msg(format!("-z {ibt} may not be used with -z retpolineplt")));
             }
             if z.mark_plt {
                 return Err(literal("-z mark-plt may not be used with -z retpolineplt"));
@@ -243,9 +213,7 @@ pub fn handle_z(diagnostics: &Diagnostics, kw: &str, z: &mut ZOptions, lld: bool
         "cet-report=warning" => z.flags.cet.report = bald_args_elf::CetReport::Warning,
         "cet-report=error" => z.flags.cet.report = bald_args_elf::CetReport::Error,
         // The last level given is the one GNU ld marks.
-        "x86-64-baseline" => {
-            z.flags.cet.isa_level = bald_elf_types::GNU_PROPERTY_X86_ISA_1_BASELINE
-        }
+        "x86-64-baseline" => z.flags.cet.isa_level = bald_elf_types::GNU_PROPERTY_X86_ISA_1_BASELINE,
         "x86-64-v2" => z.flags.cet.isa_level = bald_elf_types::GNU_PROPERTY_X86_ISA_1_V2,
         "x86-64-v3" => z.flags.cet.isa_level = bald_elf_types::GNU_PROPERTY_X86_ISA_1_V3,
         "x86-64-v4" => z.flags.cet.isa_level = bald_elf_types::GNU_PROPERTY_X86_ISA_1_V4,
@@ -272,8 +240,7 @@ pub fn handle_z(diagnostics: &Diagnostics, kw: &str, z: &mut ZOptions, lld: bool
             z.flags.cet.bti_report = Some(feature_report(s, &s["bti-report".len()..])?);
         }
         s if s.starts_with("gcs-report-dynamic") => {
-            z.flags.cet.gcs_report_dynamic =
-                Some(feature_report(s, &s["gcs-report-dynamic".len()..])?);
+            z.flags.cet.gcs_report_dynamic = Some(feature_report(s, &s["gcs-report-dynamic".len()..])?);
         }
         s if s.starts_with("gcs-report") => {
             z.flags.cet.gcs_report = Some(feature_report(s, &s["gcs-report".len()..])?);
@@ -311,9 +278,7 @@ pub fn handle_z(diagnostics: &Diagnostics, kw: &str, z: &mut ZOptions, lld: bool
                 "used" => 2,
                 "all" => 3,
                 other => {
-                    return Err(msg(format!(
-                        "-z isa-level-report: unknown report `{other}'"
-                    )));
+                    return Err(msg(format!("-z isa-level-report: unknown report `{other}'")));
                 }
             }
         }
@@ -341,23 +306,18 @@ pub fn handle_z(diagnostics: &Diagnostics, kw: &str, z: &mut ZOptions, lld: bool
         // lld's tombstone for a dead reference from a non-allocated section.
         s if s.starts_with("dead-reloc-in-nonalloc=") => {
             let rule = &s["dead-reloc-in-nonalloc=".len()..];
-            let (glob, value) = rule.rsplit_once('=').ok_or_else(|| {
-                literal("-z dead-reloc-in-nonalloc: expected <section_glob>=<value>")
-            })?;
+            let (glob, value) = rule
+                .rsplit_once('=')
+                .ok_or_else(|| literal("-z dead-reloc-in-nonalloc: expected <section_glob>=<value>"))?;
             let value = bald_args_spelling::numbers::llvm_unsigned(value, 0).ok_or_else(|| {
-                msg(format!(
-                    "-z dead-reloc-in-nonalloc: expected a non-negative integer, but got '{value}'"
-                ))
+                msg(format!("-z dead-reloc-in-nonalloc: expected a non-negative integer, but got '{value}'"))
             })?;
             z.flags.dead_reloc.push((glob.to_string(), value));
         }
         s if s.starts_with("common-page-size=") => {
-            let v = number(&s["common-page-size=".len()..])
-                .ok_or_else(|| msg(format!("-z {s}: bad value")))?;
+            let v = number(&s["common-page-size=".len()..]).ok_or_else(|| msg(format!("-z {s}: bad value")))?;
             if !v.is_power_of_two() && (lld || v != 0) {
-                return Err(msg(format!(
-                    "-z common-page-size={v:#x}: must be a power of two"
-                )));
+                return Err(msg(format!("-z common-page-size={v:#x}: must be a power of two")));
             }
             z.flags.common_page_size = (v != 0).then_some(v);
         }
@@ -400,15 +360,9 @@ pub fn lld_ignores_z(kw: &str) -> bool {
             | "report-relative-reloc"
             | "rewrite-endbr"
             | "norewrite-endbr"
-    ) || [
-        "call-nop=",
-        "isa-level-report=",
-        "lam-report=",
-        "lam-u48-report=",
-        "lam-u57-report=",
-    ]
-    .iter()
-    .any(|prefix| kw.starts_with(prefix))
+    ) || ["call-nop=", "isa-level-report=", "lam-report=", "lam-u48-report=", "lam-u57-report="]
+        .iter()
+        .any(|prefix| kw.starts_with(prefix))
 }
 /// The `=none|warning|error` of `-z bti-report`, `-z gcs-report` or `-z
 /// gcs-report-dynamic`; GNU ld reads the bare option as `=warning`.
@@ -435,9 +389,7 @@ pub fn parse_prot(v: &str) -> Result<i32> {
     for c in v.bytes() {
         let mask = MASKS[usize::from(c)];
         if mask == u8::MAX {
-            return Err(msg(format!(
-                "-segprot: invalid protection {v:?}: expected r, w, x, or -"
-            )));
+            return Err(msg(format!("-segprot: invalid protection {v:?}: expected r, w, x, or -")));
         }
         p |= i32::from(mask);
     }
@@ -448,30 +400,26 @@ pub fn parse_macho_platform(platform: &str) -> Result<u32> {
     if let Ok(number @ 1..=12) = platform.parse::<u32>() {
         return Ok(number);
     }
-    Ok(
-        match platform.to_ascii_lowercase().replace(' ', "-").as_str() {
-            "macos" => 1,
-            "ios" => 2,
-            "tvos" => 3,
-            "watchos" => 4,
-            "bridgeos" => 5,
-            "maccatalyst" | "mac-catalyst" | "ios-macabi" => 6,
-            "iossimulator" | "ios-simulator" => 7,
-            "tvossimulator" | "tvos-simulator" => 8,
-            "watchossimulator" | "watchos-simulator" => 9,
-            "driverkit" => 10,
-            "xros" | "visionos" => 11,
-            "xrsimulator" | "xros-simulator" | "visionos-simulator" => 12,
-            other => return Err(msg(format!("unknown Mach-O platform {other:?}"))),
-        },
-    )
+    Ok(match platform.to_ascii_lowercase().replace(' ', "-").as_str() {
+        "macos" => 1,
+        "ios" => 2,
+        "tvos" => 3,
+        "watchos" => 4,
+        "bridgeos" => 5,
+        "maccatalyst" | "mac-catalyst" | "ios-macabi" => 6,
+        "iossimulator" | "ios-simulator" => 7,
+        "tvossimulator" | "tvos-simulator" => 8,
+        "watchossimulator" | "watchos-simulator" => 9,
+        "driverkit" => 10,
+        "xros" | "visionos" => 11,
+        "xrsimulator" | "xros-simulator" | "visionos-simulator" => 12,
+        other => return Err(msg(format!("unknown Mach-O platform {other:?}"))),
+    })
 }
 pub fn expand_sysroot_path(path: &Path, sysroot: Option<&Path>) -> PathBuf {
     let text = path.to_string_lossy();
-    let tail = text
-        .strip_prefix('=')
-        .or_else(|| text.strip_prefix("$SYSROOT"))
-        .or_else(|| text.strip_prefix("${SYSROOT}"));
+    let tail =
+        text.strip_prefix('=').or_else(|| text.strip_prefix("$SYSROOT")).or_else(|| text.strip_prefix("${SYSROOT}"));
     let Some(tail) = tail else {
         return path.to_path_buf();
     };
@@ -489,9 +437,7 @@ pub fn expand_sysroot_path(path: &Path, sysroot: Option<&Path>) -> PathBuf {
 /// corrupt the next one — `1.0.256` must be rejected, not wrapped.
 pub fn parse_dylib_version(v: &str) -> Result<u32> {
     if v.bytes().all(|b| b == b'.') {
-        return Err(msg(format!(
-            "bad dylib version \"{v}\": expected a decimal component"
-        )));
+        return Err(msg(format!("bad dylib version \"{v}\": expected a decimal component")));
     }
     // ld64 skips empty components in dylib identities, unlike deployments.
     let mut parts = v.split('.').filter(|part| !part.is_empty());
@@ -500,17 +446,12 @@ pub fn parse_dylib_version(v: &str) -> Result<u32> {
             None | Some("") => Ok(0),
             Some(t) => {
                 if !t.bytes().all(|b| b.is_ascii_digit()) {
-                    return Err(msg(format!(
-                        "bad dylib version \"{v}\": {what} is not unsigned decimal"
-                    )));
+                    return Err(msg(format!("bad dylib version \"{v}\": {what} is not unsigned decimal")));
                 }
-                let n: u32 = t.parse().map_err(|_| {
-                    msg(format!("bad dylib version \"{v}\": {what} is not a number"))
-                })?;
+                let n: u32 =
+                    t.parse().map_err(|_| msg(format!("bad dylib version \"{v}\": {what} is not a number")))?;
                 if n > max {
-                    return Err(msg(format!(
-                        "bad dylib version \"{v}\": {what} must be 0..={max}"
-                    )));
+                    return Err(msg(format!("bad dylib version \"{v}\": {what} must be 0..={max}")));
                 }
                 Ok(n)
             }
@@ -520,18 +461,14 @@ pub fn parse_dylib_version(v: &str) -> Result<u32> {
     let minor = field(0xff, "minor")?;
     let patch = field(0xff, "patch")?;
     if parts.next().is_some() {
-        return Err(msg(format!(
-            "bad dylib version \"{v}\": expected at most x.y.z"
-        )));
+        return Err(msg(format!("bad dylib version \"{v}\": expected at most x.y.z")));
     }
     Ok((major << 16) | (minor << 8) | patch)
 }
 /// Deployment versions require every explicitly spelled component to be present.
 pub fn parse_deployment_version(v: &str) -> Result<u32> {
     if v.split('.').any(str::is_empty) {
-        return Err(msg(format!(
-            "bad deployment version \"{v}\": empty component"
-        )));
+        return Err(msg(format!("bad deployment version \"{v}\": empty component")));
     }
     parse_dylib_version(v)
 }
@@ -540,12 +477,10 @@ pub fn parse_deployment_version(v: &str) -> Result<u32> {
 pub fn check_emulation(emu: &str) -> Result<Option<bald_elf_types::Arch>> {
     match emu {
         "i386pep" | "i386pe" | "arm64pe" => Ok(None),
-        "thumb2pe" => Err(literal(
-            "unsupported emulation thumb2pe: Bald does not link 32-bit ARM (Thumb-2) PE images",
-        )),
-        "arm64ecpe" | "arm64xpe" => Err(msg(format!(
-            "unsupported emulation {emu}: Bald does not link ARM64EC or ARM64X PE images"
-        ))),
+        "thumb2pe" => Err(literal("unsupported emulation thumb2pe: Bald does not link 32-bit ARM (Thumb-2) PE images")),
+        "arm64ecpe" | "arm64xpe" => {
+            Err(msg(format!("unsupported emulation {emu}: Bald does not link ARM64EC or ARM64X PE images")))
+        }
         other => match bald_elf_types::Arch::from_emulation(other) {
             Some(target) => Ok(Some(target)),
             None => Err(msg(format!(
@@ -573,12 +508,8 @@ pub fn parse_remap_bytes_for(rule: &[u8], lld: bool) -> Result<(Vec<u8>, PathBuf
         separator
     });
     let parts = separator.map(|at| (&rule[..at], &rule[at + 1..]));
-    let Some((from, to)) = parts.filter(|(_, to)| !to.is_empty() && (!lld || !to.contains(&b'=')))
-    else {
-        return Err(msg(format!(
-            "--remap-inputs needs <glob>=<file>, not {:?}",
-            String::from_utf8_lossy(rule)
-        )));
+    let Some((from, to)) = parts.filter(|(_, to)| !to.is_empty() && (!lld || !to.contains(&b'='))) else {
+        return Err(msg(format!("--remap-inputs needs <glob>=<file>, not {:?}", String::from_utf8_lossy(rule))));
     };
     #[cfg(unix)]
     let path = {
@@ -610,39 +541,26 @@ pub fn parse_unresolved(mode: &str) -> Result<Unresolved> {
 }
 pub fn parse_section_start(spec: &str, lld: bool) -> Result<(String, u64)> {
     let Some((name, addr)) = spec.split_once('=').filter(|(_, addr)| !addr.is_empty()) else {
-        return Err(msg(format!(
-            "--section-start expects NAME=ADDRESS, got `{spec}`"
-        )));
+        return Err(msg(format!("--section-start expects NAME=ADDRESS, got `{spec}`")));
     };
     Ok((name.to_string(), parse_section_address(addr, lld)?))
 }
 /// Hexadecimal section/segment addresses. GNU also takes leading ASCII space, a
 /// sign (mod 2^64), `0X`, and "" as 0 (strtoul). No trailing padding.
 pub fn parse_section_address(text: &str, lld: bool) -> Result<u64> {
-    let body = if lld {
-        text
-    } else {
-        text.trim_start_matches([' ', '\t', '\n', '\r', '\x0b', '\x0c'])
-    };
+    let body = if lld { text } else { text.trim_start_matches([' ', '\t', '\n', '\r', '\x0b', '\x0c']) };
     let (negative, body) = match (lld, body.as_bytes().first()) {
         (false, Some(b'-')) => (true, &body[1..]),
         (false, Some(b'+')) => (false, &body[1..]),
         _ => (false, body),
     };
-    let hex = body
-        .strip_prefix("0x")
-        .or_else(|| if lld { None } else { body.strip_prefix("0X") })
-        .unwrap_or(body);
+    let hex = body.strip_prefix("0x").or_else(|| if lld { None } else { body.strip_prefix("0X") }).unwrap_or(body);
     let value = match u64::from_str_radix(hex, 16) {
         _ if !lld && text.is_empty() => 0,
         Ok(value) if hex.bytes().all(|b| b.is_ascii_hexdigit()) => value,
         _ => return Err(msg(format!("cannot parse address `{text}`"))),
     };
-    Ok(if negative {
-        value.wrapping_neg()
-    } else {
-        value
-    })
+    Ok(if negative { value.wrapping_neg() } else { value })
 }
 pub fn parse_u64(val: &str) -> Result<u64, std::num::ParseIntError> {
     if let Some(hex) = val.strip_prefix("0x").or_else(|| val.strip_prefix("0X")) {
@@ -678,8 +596,7 @@ const DEFSYM_NAME_BYTES: [u8; 256] = {
     let mut index = 0;
     while index < 256 {
         let byte = index as u8;
-        table[index] = if byte.is_ascii_alphanumeric() || matches!(byte, b'_' | b'.' | b'$' | b'-')
-        {
+        table[index] = if byte.is_ascii_alphanumeric() || matches!(byte, b'_' | b'.' | b'$' | b'-') {
             3
         } else if matches!(byte, b'/' | b'~' | b'\\') {
             1
@@ -696,20 +613,14 @@ pub fn parse_defsym(s: &str, lld: bool) -> Result<(String, DefsymRhs)> {
 }
 
 #[inline(always)]
-fn parse_defsym_for(
-    s: &str,
-    lld: bool,
-    diagnostics: Option<&Diagnostics>,
-) -> Result<(String, DefsymRhs)> {
+fn parse_defsym_for(s: &str, lld: bool, diagnostics: Option<&Diagnostics>) -> Result<(String, DefsymRhs)> {
     let text = s;
     if let Some((name, val)) = text.split_once('=') {
         let (name, val) = (name.trim_ascii(), val.trim_ascii());
         // Keep ordinary options allocation-equivalent to the direct path.
         if !name.is_empty()
             && !val.is_empty()
-            && name
-                .bytes()
-                .all(|b| DEFSYM_NAME_BYTES[b as usize] & if lld { 2 } else { 1 } != 0)
+            && name.bytes().all(|b| DEFSYM_NAME_BYTES[b as usize] & if lld { 2 } else { 1 } != 0)
             && !name.starts_with('-')
             && (lld || !name.as_bytes()[0].is_ascii_digit())
             && !name.ends_with('-')
@@ -744,9 +655,7 @@ fn defsym_rhs(val: &str, lld: bool) -> DefsymRhs {
         Ok(n) => DefsymRhs::Abs(n),
         // `SIZEOF_HEADERS` is a keyword even standing alone, as in GNU ld.
         Err(_)
-            if val
-                .bytes()
-                .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'_' | b'.' | b'$'))
+            if val.bytes().all(|b| b.is_ascii_alphanumeric() || matches!(b, b'_' | b'.' | b'$'))
                 && !val.starts_with(|c: char| c.is_ascii_digit())
                 && !matches!(val, "." | "SIZEOF_HEADERS")
                 && (lld || !val.starts_with('$'))
@@ -757,9 +666,7 @@ fn defsym_rhs(val: &str, lld: bool) -> DefsymRhs {
                                 val.as_bytes().last(),
                                 Some(b'x' | b'X' | b'b' | b'B' | b'o' | b'O' | b'd' | b'D')
                             ))
-                    && val.as_bytes()[..val.len() - 1]
-                        .iter()
-                        .all(u8::is_ascii_hexdigit)) =>
+                    && val.as_bytes()[..val.len() - 1].iter().all(u8::is_ascii_hexdigit)) =>
         {
             DefsymRhs::Alias(val.to_string())
         }
@@ -777,17 +684,14 @@ pub fn push_defsym(
 ) -> Result<()> {
     use bald_args_state::DefsymKind;
     if let Some(assign) = bald_args_defsym_lex::wrapper(text, lld)? {
-        state.extraction_definitions.push((
-            assign.name.as_bytes().to_vec(),
-            position,
-            assign.provide,
-            group,
-        ));
+        state.extraction_definitions.push((assign.name.as_bytes().to_vec(), position, assign.provide, group));
         bald_input_script::cli::start(&mut state.cli_script_order, state.defsyms.len());
-        state.cli_script_order.as_mut().unwrap().events.push((
-            position,
-            bald_input_script::CliScriptEvent::Frozen(Box::new(assign)),
-        ));
+        state
+            .cli_script_order
+            .as_mut()
+            .unwrap()
+            .events
+            .push((position, bald_input_script::CliScriptEvent::Frozen(Box::new(assign))));
         return Ok(());
     }
     let (name, rhs) = parse_defsym_for(text, lld, Some(diagnostics))?;
@@ -796,9 +700,7 @@ pub fn push_defsym(
         bald_input_script::cli::push(&mut state.cli_script_order, position, text, number);
     }
     if !lld {
-        state
-            .extraction_definitions
-            .push((name.as_bytes().to_vec(), position, false, group));
+        state.extraction_definitions.push((name.as_bytes().to_vec(), position, false, group));
     }
     match (name, rhs) {
         (n, DefsymRhs::Abs(v)) => {
@@ -817,19 +719,13 @@ pub fn push_defsym(
     Ok(())
 }
 
-fn record_defsym(
-    state: &mut bald_args_state::ElfDynamicState,
-    kind: bald_args_state::DefsymKind,
-    index: usize,
-) {
+fn record_defsym(state: &mut bald_args_state::ElfDynamicState, kind: bald_args_state::DefsymKind, index: usize) {
     use bald_args_state::DefsymKind;
     if state.defsym_order.is_empty() {
         if kind == DefsymKind::Absolute {
             return;
         }
-        state
-            .defsym_order
-            .extend((0..state.defsyms.len()).map(|index| (DefsymKind::Absolute, index)));
+        state.defsym_order.extend((0..state.defsyms.len()).map(|index| (DefsymKind::Absolute, index)));
     }
     state.defsym_order.push((kind, index));
 }
@@ -872,11 +768,7 @@ pub fn fnv1a(bytes: &[u8]) -> u64 {
 pub const HELP: &str = include_str!("help.txt");
 
 /// Includes GNU compatibility for Meson and libtool detection.
-pub const VERSION: &str = concat!(
-    "bald ",
-    env!("CARGO_PKG_VERSION"),
-    " (compatible with GNU linkers)"
-);
+pub const VERSION: &str = concat!("bald ", env!("CARGO_PKG_VERSION"), " (compatible with GNU linkers)");
 
 /// The stdout response to an informational option.
 pub fn print_text(request: PrintRequest) -> String {

@@ -20,48 +20,35 @@ fn cpu_defaults_change_full_and_thin_capi_codegen() {
     let (bin, library) = llvm_toolchain();
     let directory = tempfile::tempdir().unwrap();
     let source = directory.path().join("vector.ll");
-    fs::write(&source, r#"
+    fs::write(
+        &source,
+        r#"
         target datalayout = "e-m:o-p270:32:32-p271:32:32-p272:64:64-i64:64-i128:128-f80:128-n8:16:32:64-S128"
         target triple = "x86_64-apple-macosx13.0.0"
         define <8 x i32> @add8(<8 x i32> %a, <8 x i32> %b) {
             %c = add <8 x i32> %a, %b
             ret <8 x i32> %c
         }
-    "#).unwrap();
+    "#,
+    )
+    .unwrap();
     let full = directory.path().join("full.bc");
     let thin = directory.path().join("thin.bc");
-    run(Command::new(bin.join("llvm-as"))
-        .arg(&source)
-        .arg("-o")
-        .arg(&full));
-    run(Command::new(bin.join("opt"))
-        .arg("-module-summary")
-        .arg(&full)
-        .arg("-o")
-        .arg(&thin));
+    run(Command::new(bin.join("llvm-as")).arg(&source).arg("-o").arg(&full));
+    run(Command::new(bin.join("opt")).arg("-module-summary").arg(&full).arg("-o").arg(&thin));
     let options = ["-mcpu=haswell".to_owned()];
     let session = Session::open_with_options(&library, &options).unwrap();
     for input in [&full, &thin] {
         let bytes = fs::read(input).unwrap();
         let module = NativeInput::new(&bytes);
         let generated = session
-            .native_link(
-                &[&module],
-                CompileOptions {
-                    threads: 1,
-                    cache_dir: None,
-                    backend: &options,
-                    tuning: None,
-                },
-            )
+            .native_link(&[&module], CompileOptions { threads: 1, cache_dir: None, backend: &options, tuning: None })
             .compile_liblto(&[b"_add8"])
             .unwrap();
         assert_eq!(generated.len(), 1);
         let object = directory.path().join("native.o");
         fs::write(&object, &generated[0]).unwrap();
-        let code = run(Command::new(bin.join("llvm-objdump"))
-            .arg("--disassemble")
-            .arg(&object));
+        let code = run(Command::new(bin.join("llvm-objdump")).arg("--disassemble").arg(&object));
         assert!(code.contains("vpaddd"), "{input:?}: {code}");
     }
 }

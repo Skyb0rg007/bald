@@ -20,10 +20,7 @@ struct Snapshot {
 }
 impl Snapshot {
     fn now() -> Self {
-        Self {
-            wall: Instant::now(),
-            cpu: bald_timing::own_usage().cpu_seconds(),
-        }
+        Self { wall: Instant::now(), cpu: bald_timing::own_usage().cpu_seconds() }
     }
     fn elapsed(&self) -> Cost {
         Cost {
@@ -101,10 +98,7 @@ impl<'link> Strategy<'link> {
         }
         if let Some(recovery) = cache.read().recovery() {
             strategy.before_null = cache.output_path().and_then(inputs::output_identity);
-            strategy.path = Some(bald_input_cache_io::side_file(
-                &recovery.path,
-                ".relink-policy",
-            ));
+            strategy.path = Some(bald_input_cache_io::side_file(&recovery.path, ".relink-policy"));
             strategy.history = Some(History {
                 executable: bald_input_cache_format::exe_identity(),
                 arguments: recovery.arguments.args_hash(),
@@ -132,9 +126,7 @@ impl<'link> Strategy<'link> {
             || !args.elf.linking.plugin_opts.is_empty()
             || args.elf.linking.fat_lto_objects
             || !args.elf.optimization.remap_inputs.is_empty()
-            || loaded.is_some_and(|loaded| {
-                loaded.out_size < 1 << 20 || !(129..=65536).contains(&loaded.index.len())
-            })
+            || loaded.is_some_and(|loaded| loaded.out_size < 1 << 20 || !(129..=65536).contains(&loaded.index.len()))
             || (loaded.is_none() && args.common.inputs.len() < 129)
         {
             return strategy;
@@ -178,12 +170,7 @@ impl<'link> Strategy<'link> {
                 .skipped
                 .then(|| {
                     cache.output_path().and_then(|output| {
-                        inputs::read(
-                            strategy.path.as_ref().unwrap(),
-                            history.cold_inputs,
-                            loaded.index.len(),
-                            output,
-                        )
+                        inputs::read(strategy.path.as_ref().unwrap(), history.cold_inputs, loaded.index.len(), output)
                     })
                 })
                 .flatten();
@@ -235,17 +222,9 @@ impl<'link> Strategy<'link> {
         if self.cold
             && cfg!(unix)
             && self.work <= 64 << 20
-            && self
-                .cache
-                .read()
-                .loaded()
-                .is_some_and(|l| l.out_size <= 64 << 20)
+            && self.cache.read().loaded().is_some_and(|l| l.out_size <= 64 << 20)
         {
-            if self.capture_layout {
-                original.inputs_and_placements()
-            } else {
-                original.inputs_only()
-            }
+            if self.capture_layout { original.inputs_and_placements() } else { original.inputs_only() }
         } else if self.cold {
             CacheHandles::new(None)
         } else {
@@ -323,11 +302,8 @@ impl<'link> Strategy<'link> {
         }
         let measure = self.history.is_some();
         let refresh = measure.then(Snapshot::now);
-        let direct_inputs = if bald_input_cache_state::needs_direct_inputs(cache) {
-            direct_inputs()
-        } else {
-            Vec::new()
-        };
+        let direct_inputs =
+            if bald_input_cache_state::needs_direct_inputs(cache) { direct_inputs() } else { Vec::new() };
         input.run_before_cache();
         let result = bald_input_cache_state::finish_recording(cache, direct_inputs);
         let result = match result {
@@ -356,10 +332,7 @@ impl<'link> Strategy<'link> {
         if let Some(history) = &mut self.history {
             history.cold_inputs = 0;
             if let Some(records) = &self.cold_inputs
-                && let Some(data) = self
-                    .cache
-                    .output_path()
-                    .and_then(|output| inputs::encode(records, output))
+                && let Some(data) = self.cache.output_path().and_then(|output| inputs::encode(records, output))
                 && let Some(path) = &self.path
                 && write_advice(&inputs::path(path), &data).is_ok()
             {
@@ -368,11 +341,7 @@ impl<'link> Strategy<'link> {
             if !self.previous_fast {
                 history.observe(
                     self.work,
-                    if self.cold {
-                        self.execution.plus(refresh.as_ref().unwrap().elapsed())
-                    } else {
-                        self.execution
-                    },
+                    if self.cold { self.execution.plus(refresh.as_ref().unwrap().elapsed()) } else { self.execution },
                     refresh.unwrap().elapsed(),
                     self.fast,
                     self.cold,
@@ -392,28 +361,20 @@ impl<'link> Strategy<'link> {
 fn fresh_history(cache: CacheCommit<'_>) -> History {
     History {
         executable: bald_input_cache_format::exe_identity(),
-        arguments: bald_input_cache_state::args_identity(cache.read())
-            .map_or(0, |args| args.args_hash()),
+        arguments: bald_input_cache_state::args_identity(cache.read()).map_or(0, |args| args.args_hash()),
         ..History::default()
     }
 }
 fn read_history(path: &std::path::Path, scope: &History) -> Option<History> {
     let mut bytes = Vec::with_capacity(ENCODED_LEN + 1);
-    std::fs::File::open(path)
-        .ok()?
-        .take((ENCODED_LEN + 1) as u64)
-        .read_to_end(&mut bytes)
-        .ok()?;
+    std::fs::File::open(path).ok()?.take((ENCODED_LEN + 1) as u64).read_to_end(&mut bytes).ok()?;
     History::decode(&bytes, scope.executable, scope.arguments)
 }
 fn write_history(path: &std::path::Path, history: &History) {
     let _ = write_advice(path, &history.encode());
 }
 fn write_advice(path: &std::path::Path, bytes: &[u8]) -> std::io::Result<()> {
-    let parent = path
-        .parent()
-        .filter(|p| !p.as_os_str().is_empty())
-        .unwrap_or(std::path::Path::new("."));
+    let parent = path.parent().filter(|p| !p.as_os_str().is_empty()).unwrap_or(std::path::Path::new("."));
     let mut file = tempfile::NamedTempFile::new_in(parent)?;
     file.write_all(bytes)?;
     file.persist(path).map_err(|error| error.error)?;
@@ -443,9 +404,7 @@ fn initial_work(cache: CacheCommit<'_>) -> Option<u64> {
         if !(129..=65536).contains(&notes.len()) {
             return None;
         }
-        let bytes = notes
-            .iter()
-            .try_fold(0u64, |sum, note| sum.checked_add(note.size))?;
+        let bytes = notes.iter().try_fold(0u64, |sum, note| sum.checked_add(note.size))?;
         Some(work(bytes, notes.len()))
     })
 }
@@ -490,13 +449,8 @@ fn broad_edit<'a>(
         // to reuse bytes. Same-size broad edits can also make preparing a
         // cache unprofitable after a measured run of full links. An unknown
         // recorded stamp alone is not evidence that an input changed.
-        let old_time = before.map_or(
-            bald_input_name::NoteTime {
-                mtime_ns: note.mtime_ns,
-                stamp: note.stamp,
-            },
-            |record| record.time,
-        );
+        let old_time = before
+            .map_or(bald_input_name::NoteTime { mtime_ns: note.mtime_ns, stamp: note.stamp }, |record| record.time);
         if size != before.map_or(note.size, |record| record.size)
             || time.mtime_ns != old_time.mtime_ns
             || (old_time.stamp != 0 && time.stamp != old_time.stamp)
@@ -507,22 +461,14 @@ fn broad_edit<'a>(
             }
             changed += 1;
             let expected = before.map_or(note.content_hash, |record| record.sample_hash);
-            if size == before.map_or(note.size, |record| record.size)
-                && size <= 65536
-                && expected != 0
-                && !sampled
-            {
+            if size == before.map_or(note.size, |record| record.size) && size <= 65536 && expected != 0 && !sampled {
                 // Abort timestamp-only churn before opening the rest. This
                 // sample is advice only; it never authorizes cached bytes.
                 let hash = if let Some(read) = opened.read_cold(path, paths, false) {
                     bald_input_fingerprint::probe_hash(read.data)
                 } else {
                     let mut bytes = Vec::with_capacity(size as usize + 1);
-                    std::fs::File::open(path)
-                        .ok()?
-                        .take(size + 1)
-                        .read_to_end(&mut bytes)
-                        .ok()?;
+                    std::fs::File::open(path).ok()?.take(size + 1).read_to_end(&mut bytes).ok()?;
                     if bytes.len() as u64 != size {
                         return None;
                     }

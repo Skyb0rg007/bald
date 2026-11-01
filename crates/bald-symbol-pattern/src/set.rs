@@ -31,9 +31,7 @@ impl StarSet {
         }
         // Keep construction and storage bounded. Unsupported CPUs or pattern
         // shapes retain the ordinary matcher when packed construction fails.
-        if !(8..=64).contains(&needles.len())
-            || needles.iter().map(|p| p.len()).sum::<usize>() > 1024
-        {
+        if !(8..=64).contains(&needles.len()) || needles.iter().map(|p| p.len()).sum::<usize>() > 1024 {
             return None;
         }
         let searcher = Searcher::new(&needles)?;
@@ -44,7 +42,6 @@ impl StarSet {
     }
 
     pub fn matches(&self, name: &[u8]) -> bool {
-        self.searcher.find(name).is_some()
-            || self.fallback.iter().any(|pattern| pattern.matches(name))
+        self.searcher.find(name).is_some() || self.fallback.iter().any(|pattern| pattern.matches(name))
     }
 }

@@ -19,11 +19,7 @@ fn object(import: &str, symbol: bool) -> Vec<u8> {
 
 #[test]
 fn only_the_legacy_indirect_table_can_omit_its_symbol() {
-    for import in [
-        "__indirect_function_table",
-        "__indirect_function_tablX",
-        "other",
-    ] {
+    for import in ["__indirect_function_table", "__indirect_function_tablX", "other"] {
         for symbol in [false, true] {
             let bytes = object(import, symbol);
             let parsed = parse::parse("table.o".into(), &bytes);
@@ -31,12 +27,7 @@ fn only_the_legacy_indirect_table_can_omit_its_symbol() {
             assert_eq!(parsed.is_ok(), accepted, "import={import}, symbol={symbol}");
             if !accepted {
                 let error = format!("{:#}", parsed.err().unwrap());
-                assert!(
-                    error.contains(&format!(
-                        "table import {import} is missing a symbol table entry"
-                    )),
-                    "{error}"
-                );
+                assert!(error.contains(&format!("table import {import} is missing a symbol table entry")), "{error}");
             }
         }
     }

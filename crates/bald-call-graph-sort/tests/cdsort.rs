@@ -29,11 +29,7 @@ fn complete_cache_directed_orders_match_frozen_reference() {
                     },
                 })
                 .collect();
-            assert_eq!(
-                cdsort::sort(&sizes, &edges),
-                cdsort_reference::sort(&sizes, &edges),
-                "nodes={n} case={case}"
-            );
+            assert_eq!(cdsort::sort(&sizes, &edges), cdsort_reference::sort(&sizes, &edges), "nodes={n} case={case}");
         }
     }
 }
@@ -55,10 +51,7 @@ fn forward_reverse_and_duplicate_chains_preserve_merge_order() {
                         });
                     }
                 }
-                assert_eq!(
-                    cdsort::sort(&sizes, &edges),
-                    cdsort_reference::sort(&sizes, &edges)
-                );
+                assert_eq!(cdsort::sort(&sizes, &edges), cdsort_reference::sort(&sizes, &edges));
             }
         }
     }
@@ -72,20 +65,10 @@ fn self_only_profiles_preserve_first_encounter_order_and_ignore_zero_edges() {
         to: NodeId::from_usize_unchecked(to),
         weight,
     };
-    let edges = [
-        edge(7, 7, 100),
-        edge(0, 1, 0),
-        edge(2, 2, 9),
-        edge(7, 7, 1),
-        edge(5, 5, 50),
-        edge(2, 2, 3),
-    ];
+    let edges = [edge(7, 7, 100), edge(0, 1, 0), edge(2, 2, 9), edge(7, 7, 1), edge(5, 5, 50), edge(2, 2, 3)];
     let actual = cdsort::sort(&sizes, &edges);
     assert_eq!(actual, cdsort_reference::sort(&sizes, &edges));
-    assert_eq!(
-        actual.into_iter().map(NodeId::index).collect::<Vec<_>>(),
-        [7, 2, 5]
-    );
+    assert_eq!(actual.into_iter().map(NodeId::index).collect::<Vec<_>>(), [7, 2, 5]);
 }
 
 #[test]
@@ -102,9 +85,6 @@ fn high_degree_reverse_and_duplicate_calls_keep_reference_edge_order() {
                 });
             }
         }
-        assert_eq!(
-            cdsort::sort(&sizes, &edges),
-            cdsort_reference::sort(&sizes, &edges)
-        );
+        assert_eq!(cdsort::sort(&sizes, &edges), cdsort_reference::sort(&sizes, &edges));
     }
 }

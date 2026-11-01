@@ -11,18 +11,10 @@ pub fn full_head(data: &[u8], section: u32, value: u64) -> Option<bool> {
     };
     let u64_at = |at: usize| -> Option<u64> {
         let bytes = data.get(at..at.checked_add(8)?)?.try_into().ok()?;
-        Some(if big {
-            u64::from_be_bytes(bytes)
-        } else {
-            u64::from_le_bytes(bytes)
-        })
+        Some(if big { u64::from_be_bytes(bytes) } else { u64::from_le_bytes(bytes) })
     };
     let stride: [u8; 2] = data.get(58..60)?.try_into().ok()?;
-    let stride = if big {
-        u16::from_be_bytes(stride)
-    } else {
-        u16::from_le_bytes(stride)
-    };
+    let stride = if big { u16::from_be_bytes(stride) } else { u16::from_le_bytes(stride) };
     if stride != 64 {
         return None;
     }

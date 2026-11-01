@@ -14,11 +14,7 @@ impl<'a> Elf<'a> {
             2 => true,
             _ => return None,
         };
-        let mut elf = Self {
-            bytes,
-            be,
-            headers: &[],
-        };
+        let mut elf = Self { bytes, be, headers: &[] };
         if elf.u16(bytes, 58)? != 64 {
             return None;
         }
@@ -28,33 +24,20 @@ impl<'a> Elf<'a> {
             0 => elf.u64(first, 32)?,
             n => u64::from(n),
         };
-        elf.headers =
-            bytes.get(at..at.checked_add(usize::try_from(count).ok()?.checked_mul(64)?)?)?;
+        elf.headers = bytes.get(at..at.checked_add(usize::try_from(count).ok()?.checked_mul(64)?)?)?;
         Some(elf)
     }
     fn u16(&self, b: &[u8], at: usize) -> Option<u16> {
         let a = b.get(at..at.checked_add(2)?)?.try_into().ok()?;
-        Some(if self.be {
-            u16::from_be_bytes(a)
-        } else {
-            u16::from_le_bytes(a)
-        })
+        Some(if self.be { u16::from_be_bytes(a) } else { u16::from_le_bytes(a) })
     }
     fn u32(&self, b: &[u8], at: usize) -> Option<u32> {
         let a = b.get(at..at.checked_add(4)?)?.try_into().ok()?;
-        Some(if self.be {
-            u32::from_be_bytes(a)
-        } else {
-            u32::from_le_bytes(a)
-        })
+        Some(if self.be { u32::from_be_bytes(a) } else { u32::from_le_bytes(a) })
     }
     fn u64(&self, b: &[u8], at: usize) -> Option<u64> {
         let a = b.get(at..at.checked_add(8)?)?.try_into().ok()?;
-        Some(if self.be {
-            u64::from_be_bytes(a)
-        } else {
-            u64::from_le_bytes(a)
-        })
+        Some(if self.be { u64::from_be_bytes(a) } else { u64::from_le_bytes(a) })
     }
     fn header(&self, index: usize) -> Option<&'a [u8]> {
         let at = index.checked_mul(64)?;

@@ -4,11 +4,8 @@ use bald_macho_incr_place::place::Mini;
 use bald_macho_incr_state::StateView;
 use rustc_hash::FxHashMap;
 
-pub(crate) type Source<'a, 'link> = (
-    &'a bald_input_load::InputContext<'link>,
-    &'a crate::DylibSearch<'a>,
-    &'a FxHashMap<String, i64>,
-);
+pub(crate) type Source<'a, 'link> =
+    (&'a bald_input_load::InputContext<'link>, &'a crate::DylibSearch<'a>, &'a FxHashMap<String, i64>);
 
 pub fn rewrite(
     source: Source<'_, '_>,
@@ -77,20 +74,14 @@ pub fn rewrite(
         if let Some(&(any, strong)) = optional.get(&ordinal) {
             let wanted: u32 = if any && !strong { 0x8000_0018 } else { 0xc };
             if command != wanted {
-                overlay
-                    .write(at as u64, &wanted.to_le_bytes())
-                    .ok_or("dylib command cannot be updated")?;
+                overlay.write(at as u64, &wanted.to_le_bytes()).ok_or("dylib command cannot be updated")?;
             }
         }
     }
     Ok(added_optional
         .iter()
         .copied()
-        .filter(|ordinal| {
-            optional
-                .get(&i64::from(*ordinal))
-                .is_some_and(|&(any, strong)| any && !strong)
-        })
+        .filter(|ordinal| optional.get(&i64::from(*ordinal)).is_some_and(|&(any, strong)| any && !strong))
         .collect())
 }
 
@@ -112,13 +103,9 @@ pub fn prepare(
                     && !entry.is_stab()
                     && entry.n_desc & bald_macho_types::N_WEAK_REF == 0
                 {
-                    let name = mini.object_names.get(
-                        bald_macho_ids::InputSymbolId::from_indices_unchecked(object, symbol),
-                    );
-                    if state
-                        .import(std::str::from_utf8(mini.names.get(name)).unwrap_or(""))
-                        .is_none()
-                    {
+                    let name =
+                        mini.object_names.get(bald_macho_ids::InputSymbolId::from_indices_unchecked(object, symbol));
+                    if state.import(std::str::from_utf8(mini.names.get(name)).unwrap_or("")).is_none() {
                         mini.weak_imports.remove(&name);
                     }
                 }
@@ -128,10 +115,7 @@ pub fn prepare(
     let weak: Vec<i64> = image
         .dylib_commands()
         .filter(|(ordinal, _, command)| {
-            *command == 0x8000_0018
-                && !state
-                    .optional_dylibs()
-                    .any(|auto| i64::from(auto) == *ordinal)
+            *command == 0x8000_0018 && !state.optional_dylibs().any(|auto| i64::from(auto) == *ordinal)
         })
         .map(|(ordinal, _, _)| ordinal)
         .collect();
@@ -153,14 +137,8 @@ pub fn prepare(
         if weak.contains(&ordinal) {
             mini.weak_imports.insert(name);
         } else if mini.weak_imports.contains(&name)
-            && state
-                .import(
-                    std::str::from_utf8(mini.names.get(name)).map_err(|_| "invalid import name")?,
-                )
-                .is_none()
-            && image
-                .dylib_commands()
-                .any(|(index, _, command)| index == ordinal && command == 0xc)
+            && state.import(std::str::from_utf8(mini.names.get(name)).map_err(|_| "invalid import name")?).is_none()
+            && image.dylib_commands().any(|(index, _, command)| index == ordinal && command == 0xc)
         {
             added_optional.push(ordinal as u32);
         }

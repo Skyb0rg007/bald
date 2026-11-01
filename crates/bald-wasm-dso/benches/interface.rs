@@ -59,18 +59,9 @@ fn main() {
             let start = Instant::now();
             for _ in 0..iterations {
                 if new {
-                    black_box(
-                        bald_wasm_dso::dso::Library::parse(
-                            Path::new("bench.so"),
-                            black_box(&bytes),
-                        )
-                        .unwrap(),
-                    );
+                    black_box(bald_wasm_dso::dso::Library::parse(Path::new("bench.so"), black_box(&bytes)).unwrap());
                 } else {
-                    black_box(
-                        support::old::Library::parse(Path::new("bench.so"), black_box(&bytes))
-                            .unwrap(),
-                    );
+                    black_box(support::old::Library::parse(Path::new("bench.so"), black_box(&bytes)).unwrap());
                 }
             }
             start.elapsed().as_nanos() / iterations
@@ -90,8 +81,6 @@ fn main() {
                 before.push(run(false));
             }
         }
-        println!(
-            "{{\"case\":\"{case}\",\"records\":{n},\"before_ns\":{before:?},\"after_ns\":{after:?}}}"
-        );
+        println!("{{\"case\":\"{case}\",\"records\":{n},\"before_ns\":{before:?},\"after_ns\":{after:?}}}");
     }
 }

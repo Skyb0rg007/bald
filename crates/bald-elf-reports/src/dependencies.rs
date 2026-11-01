@@ -46,13 +46,7 @@ pub struct DependencyInputs<'a, 'link> {
 /// Runs only when the option is given, after resolution; an ordinary link
 /// never reaches it.
 pub fn print_dependencies(inputs: DependencyInputs<'_, '_>) -> Result<()> {
-    let DependencyInputs {
-        files,
-        dsos,
-        resolution,
-        comdat_discarded,
-        diagnostics,
-    } = inputs;
+    let DependencyInputs { files, dsos, resolution, comdat_discarded, diagnostics } = inputs;
     let owners = Owners::new(files, resolution);
     let file_names: Vec<String> = files.iter().map(|object| clean_path(object.name)).collect();
     let dso_names: Vec<String> = dsos.iter().map(|dso| clean_path(&dso.name)).collect();
@@ -62,11 +56,9 @@ pub fn print_dependencies(inputs: DependencyInputs<'_, '_>) -> Result<()> {
     };
     let describe = |provider: &Provider| -> String {
         match *provider {
-            Provider::Section(file, section) => format!(
-                "{}:({})",
-                file_names[file.index()],
-                section_name(file.index(), section)
-            ),
+            Provider::Section(file, section) => {
+                format!("{}:({})", file_names[file.index()], section_name(file.index(), section))
+            }
             Provider::File(file) => file_names[file.index()].clone(),
             Provider::Common(file) => format!("{}:(.common)", file_names[file.index()]),
             Provider::Dso(dso) => dso_names[dso].clone(),
@@ -103,10 +95,9 @@ pub fn print_dependencies(inputs: DependencyInputs<'_, '_>) -> Result<()> {
                 if relocation.rtype() == 0 || index < object.first_global {
                     continue;
                 }
-                let (Some(symbol_entry), Some(&global)) = (
-                    object.symbols.get(index),
-                    globals.get(index - object.first_global),
-                ) else {
+                let (Some(symbol_entry), Some(&global)) =
+                    (object.symbols.get(index), globals.get(index - object.first_global))
+                else {
                     continue;
                 };
                 if !symbol_entry.is_undef() || !seen.insert(global) {
@@ -133,10 +124,7 @@ pub fn print_dependencies(inputs: DependencyInputs<'_, '_>) -> Result<()> {
         }
         Ok(out)
     };
-    let lines = (0..files.len())
-        .into_par_iter()
-        .map(file_lines)
-        .collect::<Result<Vec<_>>>()?;
+    let lines = (0..files.len()).into_par_iter().map(file_lines).collect::<Result<Vec<_>>>()?;
     let stdout = std::io::stdout();
     let mut out = std::io::BufWriter::new(stdout.lock());
     out.write_all(HEADER.as_bytes())?;
@@ -157,11 +145,8 @@ pub fn print_dependencies(inputs: DependencyInputs<'_, '_>) -> Result<()> {
             // A versioned reference binds only to a library's versioned
             // definition, as in mold; any other one to whatever resolution
             // chose, or — when no object mentions the name — to a library.
-            let from_library = || {
-                dsos.iter()
-                    .position(|other| other.defs.contains_key(reference.name))
-                    .map(Provider::Dso)
-            };
+            let from_library =
+                || dsos.iter().position(|other| other.defs.contains_key(reference.name)).map(Provider::Dso);
             let provider = match resolution.lookup_idx(reference.name) {
                 _ if reference.versioned => from_library(),
                 Some(global) => owners.provider(global, dsos),
@@ -243,9 +228,7 @@ impl<'a, 'link> Owners<'a, 'link> {
                     Definition::WeakUndef | Definition::DeferredUndef if symbol.is_undef() => {
                         claims.entry(global).or_insert(file);
                     }
-                    Definition::Dynamic { source, .. }
-                        if source.dso().is_none() && symbol.is_undef() =>
-                    {
+                    Definition::Dynamic { source, .. } if source.dso().is_none() && symbol.is_undef() => {
                         claims.entry(global).or_insert(file);
                     }
                     Definition::Section(_)
@@ -259,19 +242,10 @@ impl<'a, 'link> Owners<'a, 'link> {
                 }
             }
         }
-        Self {
-            files,
-            resolution,
-            commons,
-            claims,
-        }
+        Self { files, resolution, commons, claims }
     }
 
-    fn provider(
-        &self,
-        global: GlobalId,
-        dsos: &[bald_dynamic::SharedObject<'_>],
-    ) -> Option<Provider> {
+    fn provider(&self, global: GlobalId, dsos: &[bald_dynamic::SharedObject<'_>]) -> Option<Provider> {
         Some(match self.resolution.globals[global.index()].def {
             Definition::Section(symbol) => {
                 let object = self.files[symbol.file.index()];
@@ -279,10 +253,7 @@ impl<'a, 'link> Owners<'a, 'link> {
                 // once merged; mold names the file.
                 match object.sym_real_section(symbol.sym.index()) {
                     Some(section)
-                        if object
-                            .sections
-                            .get(section.index())
-                            .is_some_and(|shdr| shdr.sh_flags & SHF_MERGE == 0) =>
+                        if object.sections.get(section.index()).is_some_and(|shdr| shdr.sh_flags & SHF_MERGE == 0) =>
                     {
                         Provider::Section(symbol.file, section.index())
                     }
@@ -295,9 +266,7 @@ impl<'a, 'link> Owners<'a, 'link> {
                 Some(dso) if dso.index() < dsos.len() => Provider::Dso(dso.index()),
                 _ => Provider::File(*self.claims.get(&global)?),
             },
-            Definition::WeakUndef | Definition::DeferredUndef => {
-                Provider::File(*self.claims.get(&global)?)
-            }
+            Definition::WeakUndef | Definition::DeferredUndef => Provider::File(*self.claims.get(&global)?),
             Definition::LinkerDefined | Definition::Absolute { .. } => Provider::Internal,
         })
     }

@@ -2,8 +2,7 @@
 use bald_test_support_base::bald_executable;
 use bald_test_support_lld::{Flavor, reference_lld_path};
 use bald_test_support_pe::pe::{
-    P, assert_runs_42, has, pe_command, pe_has_section, pe_section, read_at_rva, read_u32, readobj,
-    run, tools,
+    P, assert_runs_42, has, pe_command, pe_has_section, pe_section, read_at_rva, read_u32, readobj, run, tools,
 };
 use std::path::Path;
 use std::process::Command;
@@ -16,10 +15,7 @@ fn directory(image: &Path, index: usize) -> (u32, u32) {
         0x20b => 112,
         magic => panic!("bad PE magic {magic:x}"),
     };
-    (
-        read_u32(&file, optional + base + index * 8),
-        read_u32(&file, optional + base + index * 8 + 4),
-    )
+    (read_u32(&file, optional + base + index * 8), read_u32(&file, optional + base + index * 8 + 4))
 }
 
 #[test]
@@ -28,10 +24,7 @@ fn merged_unwind_ranges_exclude_neighboring_data_on_all_pe_targets() {
         return;
     }
     let t = P::new();
-    for (target, machine) in [
-        ("x86_64-pc-windows-msvc", "x64"),
-        ("aarch64-pc-windows-msvc", "arm64"),
-    ] {
+    for (target, machine) in [("x86_64-pc-windows-msvc", "x64"), ("aarch64-pc-windows-msvc", "arm64")] {
         let object = t.cc_target(
             target,
             "unwind.c",
@@ -40,13 +33,7 @@ const volatile int values[4] = {1,2,3,4};
 __declspec(noinline) int entry(void) { volatile int x=38; return x+values[3]; }
 "#,
         );
-        for rule in [
-            ".pdata=.rdata",
-            ".rdata=.pdata",
-            ".pdata=.text",
-            ".pdata=middle",
-            ".pdata=.bss",
-        ] {
+        for rule in [".pdata=.rdata", ".rdata=.pdata", ".pdata=.text", ".pdata=middle", ".pdata=.bss"] {
             let mut sizes = Vec::new();
             for linker in [bald_executable(), reference_lld_path(Flavor::LldLink)] {
                 let image = t.path("unwind.exe");
@@ -99,41 +86,16 @@ __declspec(dllexport) int exported(void) { return 42; }
 int entry(void) { if (!GetCurrentProcessId()) return 1; for (int i=0;i<64;i++) if(zeros[i]) return 2; return common+exported(); }
 "#, &["-g", "-gcodeview", "-fcommon"]);
     for rules in [
-        vec![
-            ".idata=.data",
-            ".edata=.data",
-            ".pdata=.rdata",
-            ".tls=.data",
-        ],
-        vec![
-            ".idata=.text",
-            ".edata=.text",
-            ".tls=.text",
-            ".bss=.text",
-            ".pdata=.text",
-        ],
-        vec![
-            ".idata=middle",
-            "middle=.data",
-            ".edata=.rdata",
-            ".data=.tls",
-        ],
+        vec![".idata=.data", ".edata=.data", ".pdata=.rdata", ".tls=.data"],
+        vec![".idata=.text", ".edata=.text", ".tls=.text", ".bss=.text", ".pdata=.text"],
+        vec![".idata=middle", "middle=.data", ".edata=.rdata", ".data=.tls"],
     ] {
-        for (i, linker) in [bald_executable(), reference_lld_path(Flavor::LldLink)]
-            .iter()
-            .enumerate()
-        {
+        for (i, linker) in [bald_executable(), reference_lld_path(Flavor::LldLink)].iter().enumerate() {
             let image = t.path("directories.exe");
             let pdb = t.path("directories.pdb");
             let mut command = Command::new(linker);
             command
-                .args([
-                    "/entry:entry",
-                    "/subsystem:console",
-                    "/nodefaultlib",
-                    "/debug",
-                    "/section:.text,ERW",
-                ])
+                .args(["/entry:entry", "/subsystem:console", "/nodefaultlib", "/debug", "/section:.text,ERW"])
                 .arg(format!("/out:{}", image.display()))
                 .arg(format!("/pdb:{}", pdb.display()));
             for rule in &rules {
@@ -144,10 +106,7 @@ int entry(void) { if (!GetCurrentProcessId()) return 1; for (int i=0;i<64;i++) i
                 let (rva, size) = directory(&image, index);
                 assert!(rva != 0 && size != 0, "directory {index} {rules:?}");
             }
-            let imports_dump = readobj(
-                &["--coff-imports", "--coff-exports", "--coff-tls-directory"],
-                &image,
-            );
+            let imports_dump = readobj(&["--coff-imports", "--coff-exports", "--coff-tls-directory"], &image);
             assert!(
                 imports_dump.contains("GetCurrentProcessId")
                     && imports_dump.contains("exported")
@@ -167,16 +126,10 @@ int entry(void) { if (!GetCurrentProcessId()) return 1; for (int i=0;i<64;i++) i
             }
             if let Some(mut command) = pe_command(&image) {
                 let output = command.output().unwrap();
-                assert_eq!(
-                    output.status.code(),
-                    Some(42),
-                    "linker={linker:?} rules={rules:?} output={output:?}"
-                );
+                assert_eq!(output.status.code(), Some(42), "linker={linker:?} rules={rules:?} output={output:?}");
             }
             if has("llvm-pdbutil") {
-                run(Command::new("llvm-pdbutil")
-                    .args(["dump", "-summary", "-publics"])
-                    .arg(pdb));
+                run(Command::new("llvm-pdbutil").args(["dump", "-summary", "-publics"]).arg(pdb));
             }
         }
     }
@@ -240,16 +193,10 @@ fn merged_delay_imports_keep_their_tables_and_helper_thunks() {
         return;
     }
     let t = P::new();
-    for (target, machine) in [
-        ("x86_64-pc-windows-msvc", "x64"),
-        ("i686-pc-windows-msvc", "x86"),
-        ("aarch64-pc-windows-msvc", "arm64"),
-    ] {
-        let payload = t.cc_target(
-            target,
-            "payload.c",
-            "__declspec(dllexport) int answer(void) { return 1; }",
-        );
+    for (target, machine) in
+        [("x86_64-pc-windows-msvc", "x64"), ("i686-pc-windows-msvc", "x86"), ("aarch64-pc-windows-msvc", "arm64")]
+    {
+        let payload = t.cc_target(target, "payload.c", "__declspec(dllexport) int answer(void) { return 1; }");
         run(Command::new(bald_executable())
             .args(["/dll", "/noentry", "/nodefaultlib", "/safeseh:no"])
             .arg(format!("/machine:{machine}"))
@@ -287,10 +234,7 @@ int entry(void) { return answer(); }
             assert_ne!(rva, 0);
             assert_eq!(size, 64);
             let dump = readobj(&["--coff-imports"], &image);
-            assert!(
-                dump.contains("DelayImport {") && dump.contains("payload.dll"),
-                "{dump}"
-            );
+            assert!(dump.contains("DelayImport {") && dump.contains("payload.dll"), "{dump}");
             if machine == "x64" {
                 assert_runs_42(&image);
             }

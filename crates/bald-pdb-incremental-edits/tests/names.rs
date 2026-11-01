@@ -14,14 +14,10 @@ fn stream(buffer: &[u8]) -> Vec<u8> {
 }
 
 fn compare(input: &[u8], wanted: &[String]) {
-    let normalize =
-        |result: anyhow::Result<Option<Vec<u8>>>| result.map_err(|error| format!("{error:#}"));
+    let normalize = |result: anyhow::Result<Option<Vec<u8>>>| result.map_err(|error| format!("{error:#}"));
     assert_eq!(
         normalize(extend_names(input, wanted.iter().map(String::as_str))),
-        normalize(reference::extend_names(
-            input,
-            wanted.iter().map(String::as_str)
-        ))
+        normalize(reference::extend_names(input, wanted.iter().map(String::as_str)))
     );
 }
 
@@ -29,11 +25,7 @@ fn compare(input: &[u8], wanted: &[String]) {
 fn borrowed_keys_preserve_offsets_buckets_and_no_change_results() {
     for count in [0, 1, 7, 32, 256, 4096, 65536] {
         for long in [false, true] {
-            let prefix = if long {
-                "directory/".repeat(25)
-            } else {
-                String::new()
-            };
+            let prefix = if long { "directory/".repeat(25) } else { String::new() };
             let names: Vec<_> = (0..count).map(|i| format!("{prefix}file{i}.cpp")).collect();
             let mut buffer = vec![0];
             for (i, name) in names.iter().enumerate() {
@@ -48,11 +40,7 @@ fn borrowed_keys_preserve_offsets_buckets_and_no_change_results() {
             buffer.extend_from_slice(b"\0\xff\xfe\0");
             let input = stream(&buffer);
             let known: Vec<_> = names.iter().step_by(13).cloned().collect();
-            assert!(
-                extend_names(&input, known.iter().map(String::as_str))
-                    .unwrap()
-                    .is_none()
-            );
+            assert!(extend_names(&input, known.iter().map(String::as_str)).unwrap().is_none());
             for added in [
                 vec![],
                 vec!["new.cpp".to_owned()],
@@ -67,11 +55,7 @@ fn borrowed_keys_preserve_offsets_buckets_and_no_change_results() {
         }
     }
     for buffer in [b"".as_slice(), b"\0", b"\0\0", b"x\0existing\0"] {
-        for wanted in [
-            vec![],
-            vec!["new".to_owned()],
-            vec!["a\0b".to_owned(), "\0".to_owned()],
-        ] {
+        for wanted in [vec![], vec!["new".to_owned()], vec!["a\0b".to_owned(), "\0".to_owned()]] {
             compare(&stream(buffer), &wanted);
         }
     }

@@ -20,11 +20,7 @@ fn size_relocations_compare_definition_sizes_instead_of_addresses() {
             for separate in [false, true] {
                 let mut t = TestDir::new();
                 let declarations = if globals { ".globl a,b\n" } else { "" };
-                let second = if separate {
-                    ".section .text.b,\"ax\",@progbits\n"
-                } else {
-                    ""
-                };
+                let second = if separate { ".section .text.b,\"ax\",@progbits\n" } else { "" };
                 let first = if separate { "nop; ret" } else { "" };
                 let source = format!(
                     "{START}.section .text.f,\"ax\",@progbits\n.globl f\nf: {instruction} $a@SIZE,{register}; ret\n\
@@ -105,30 +101,19 @@ fn retained_candidates_observe_current_dynamic_binding_policy() {
         }
         output_ok(&mut command, "link retained shared wrappers")
     };
-    for (index, (symbol, folded)) in [
-        ("unused", true),
-        ("foo", false),
-        ("bar", false),
-        ("unused", true),
-    ]
-    .into_iter()
-    .enumerate()
+    for (index, (symbol, folded)) in
+        [("unused", true), ("foo", false), ("bar", false), ("unused", true)].into_iter().enumerate()
     {
         std::fs::write(t.path("dynamic.list"), format!("{{ {symbol}; }};")).unwrap();
         let linked = link(false);
         if index > 0 {
-            assert!(
-                String::from_utf8_lossy(&linked.stderr).contains("incremental icf-candidates:")
-            );
+            assert!(String::from_utf8_lossy(&linked.stderr).contains("incremental icf-candidates:"));
         }
         let addresses = sym_addrs(&output, &["f", "g"]);
         assert_eq!(addresses[0] == addresses[1], folded, "{symbol}");
         let retained = std::fs::read(&output).unwrap();
         link(true);
-        assert!(
-            retained == std::fs::read(&output).unwrap(),
-            "{symbol}: retained candidates differ from fresh linking"
-        );
+        assert!(retained == std::fs::read(&output).unwrap(), "{symbol}: retained candidates differ from fresh linking");
     }
 }
 
@@ -142,12 +127,7 @@ fn shared_wrappers_keep_independently_interposable_targets() {
         ("", vec!["-Bsymbolic"], 0, true),
         ("", vec!["-Bsymbolic-functions"], 0, true),
         ("", vec!["--version-script=local.map"], 0, true),
-        (
-            "",
-            vec!["-Bsymbolic", "--dynamic-list=dynamic.list"],
-            255,
-            false,
-        ),
+        ("", vec!["-Bsymbolic", "--dynamic-list=dynamic.list"], 255, false),
         (".protected foo,bar\n", vec![], 0, true),
         (".hidden foo,bar\n", vec![], 0, true),
         ("", vec!["-Bsymbolic-non-weak"], 0, true),
@@ -170,7 +150,11 @@ fn shared_wrappers_keep_independently_interposable_targets() {
         let addresses = sym_addrs(&lib, &["f", "g"]);
         assert_eq!(addresses[0] == addresses[1], folded, "{extra:?}");
         let main = t.path("main.c");
-        std::fs::write(&main, "int foo(void){return 2;} int bar(void){return 3;} int f(void),g(void); int main(void){return g()-f();}").unwrap();
+        std::fs::write(
+            &main,
+            "int foo(void){return 2;} int bar(void){return 3;} int f(void),g(void); int main(void){return g()-f();}",
+        )
+        .unwrap();
         let exe = t.path("main");
         output_ok(
             Command::new("cc")
@@ -221,23 +205,13 @@ g: mov .Lg_size(%rip),%eax; ret
     let lib = t.path("libsizes.so");
     output_ok(
         Command::new(bald_executable())
-            .args([
-                "--no-fork",
-                "-shared",
-                "--icf=all",
-                "--ignore-data-address-equality",
-                "-o",
-            ])
+            .args(["--no-fork", "-shared", "--icf=all", "--ignore-data-address-equality", "-o"])
             .arg(&lib)
             .args(&t.objects),
         "link shared sizes",
     );
     let main = t.path("main.c");
-    std::fs::write(
-        &main,
-        "char foo[4],bar[8]; int f(void),g(void); int main(void){return g()-f();}",
-    )
-    .unwrap();
+    std::fs::write(&main, "char foo[4],bar[8]; int f(void),g(void); int main(void){return g()-f();}").unwrap();
     let exe = t.path("main");
     output_ok(
         Command::new("cc")

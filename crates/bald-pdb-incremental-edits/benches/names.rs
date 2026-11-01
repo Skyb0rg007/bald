@@ -8,14 +8,8 @@ fn main() {
     let iterations: usize = args.get(2).map(|arg| arg.parse().unwrap()).unwrap_or(100);
     let parts: Vec<_> = case.split('-').collect();
     let count: usize = parts[0].parse().unwrap();
-    let prefix = if parts[1] == "long" {
-        "directory/".repeat(25)
-    } else {
-        "src/".to_owned()
-    };
-    let names: Vec<_> = (0..count)
-        .map(|i| format!("{prefix}file{i:08}.cpp"))
-        .collect();
+    let prefix = if parts[1] == "long" { "directory/".repeat(25) } else { "src/".to_owned() };
+    let names: Vec<_> = (0..count).map(|i| format!("{prefix}file{i:08}.cpp")).collect();
     let mut buffer = vec![0];
     for name in &names {
         buffer.extend_from_slice(name.as_bytes());
@@ -47,27 +41,19 @@ fn main() {
     match parts[2] {
         "hit" => {}
         "one" => wanted.push(format!("{prefix}added.cpp")),
-        "many" => {
-            wanted.extend((0..count.div_ceil(8).max(1)).map(|i| format!("{prefix}new{i:08}.cpp")))
-        }
+        "many" => wanted.extend((0..count.div_ceil(8).max(1)).map(|i| format!("{prefix}new{i:08}.cpp"))),
         _ => panic!("unknown workload"),
     }
     let run = || extend_names(black_box(&stream), wanted.iter().map(String::as_str)).unwrap();
     let output = run();
     assert_eq!(output.is_none(), parts[2] == "hit");
     if let Some(output) = &output {
-        assert!(
-            extend_names(output, wanted.iter().map(String::as_str))
-                .unwrap()
-                .is_none()
-        );
+        assert!(extend_names(output, wanted.iter().map(String::as_str)).unwrap().is_none());
     }
     let size = output.as_ref().map_or(0, Vec::len);
-    let fingerprint = output.as_ref().map_or(0, |bytes| {
-        bytes.iter().fold(0u64, |hash, &b| {
-            hash.wrapping_mul(31).wrapping_add(u64::from(b))
-        })
-    });
+    let fingerprint = output
+        .as_ref()
+        .map_or(0, |bytes| bytes.iter().fold(0u64, |hash, &b| hash.wrapping_mul(31).wrapping_add(u64::from(b))));
     drop(output);
     let start = Instant::now();
     for _ in 0..iterations {

@@ -50,20 +50,13 @@ pub fn configure_plt_relocations(
     let ibt = protection.pads && !retpoline;
     let word = arch.word_size();
     let rel_bytes = arch.reloc_entry_size();
-    let ifunc_count = if routing.in_jmprel {
-        iplt.keys.len() as u64
-    } else {
-        0
-    };
+    let ifunc_count = if routing.in_jmprel { iplt.keys.len() as u64 } else { 0 };
     if metadata.plt_syms.is_empty() && ifunc_count == 0 {
         return PltLayout::default();
     }
 
-    let (name, section_type) = if arch.uses_rela() {
-        (b".rela.plt".as_slice(), SHT_RELA)
-    } else {
-        (b".rel.plt".as_slice(), SHT_REL)
-    };
+    let (name, section_type) =
+        if arch.uses_rela() { (b".rela.plt".as_slice(), SHT_RELA) } else { (b".rel.plt".as_slice(), SHT_REL) };
     let rela_plt = outsecs.get_payload_sec(name, SHF_ALLOC, section_type);
     let section = &mut outsecs.secs[rela_plt];
     let payload_alignment = word;
@@ -71,10 +64,7 @@ pub fn configure_plt_relocations(
     section.set_generated_alignment(payload_alignment);
 
     if metadata.plt_syms.is_empty() {
-        return PltLayout {
-            relocations: Some(rela_plt),
-            sections: None,
-        };
+        return PltLayout { relocations: Some(rela_plt), sections: None };
     }
     let plt_count = metadata.plt_syms.len() as u64;
     // SPARC's loader binds a symbol by rewriting its PLT entry's code, so its
@@ -99,11 +89,7 @@ pub fn configure_plt_relocations(
     let payload_alignment = 16;
     // An ARM entry opens with a 4-byte Thumb stub; the entry's address, which
     // is also an import's canonical address, is the ARM code after it.
-    let stub = if arch.is_arm() && !protection.arm_thumb {
-        4
-    } else {
-        0
-    };
+    let stub = if arch.is_arm() && !protection.arm_thumb { 4 } else { 0 };
     let (retpoline_header, retpoline_entry) =
         bald_x86_retpoline::plt_geometry(arch == Arch::X86_64, protection.bind_now);
     let header_size = match arch {
@@ -135,11 +121,7 @@ pub fn configure_plt_relocations(
     section.set_generated_alignment(payload_alignment);
     section.size += u64::from(matches!(arch, Arch::Ppc64 | Arch::Ppc64Be))
         * (bald_elf_ppc64::plt_notoc_shift(plt_count)
-            + if protection.ppc64_power10_stubs && metadata.canonical_plts.iter().next().is_none() {
-                0
-            } else {
-                32
-            });
+            + if protection.ppc64_power10_stubs && metadata.canonical_plts.iter().next().is_none() { 0 } else { 32 });
     // It doubles as the `.got.plt` the other targets keep: DT_PLTGOT names it.
     if sparc {
         section.set_generated_alignment(256);

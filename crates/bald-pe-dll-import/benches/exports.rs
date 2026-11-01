@@ -15,11 +15,7 @@ fn dll(count: usize, length: usize, machine: u16, shape: &str) -> Vec<u8> {
     image[0x46..0x48].copy_from_slice(&1u16.to_le_bytes());
     image[0x54..0x56].copy_from_slice(&240u16.to_le_bytes());
     image[0x56..0x58].copy_from_slice(&0x2022u16.to_le_bytes());
-    let (magic, directories) = if machine == 0x14c {
-        (0x10bu16, 92)
-    } else {
-        (0x20bu16, 108)
-    };
+    let (magic, directories) = if machine == 0x14c { (0x10bu16, 92) } else { (0x20bu16, 108) };
     image[0x58..0x5a].copy_from_slice(&magic.to_le_bytes());
     put(&mut image, 0x58 + 60, 0x200);
     put(&mut image, 0x58 + directories, 16);
@@ -78,16 +74,11 @@ fn main() {
     if let Some(path) = args.get(6) {
         std::fs::write(path, &wire).unwrap();
     }
-    let fingerprint = wire.iter().fold(0u64, |h, &b| {
-        h.wrapping_mul(0x100000001b3).wrapping_add(u64::from(b))
-    });
+    let fingerprint = wire.iter().fold(0u64, |h, &b| h.wrapping_mul(0x100000001b3).wrapping_add(u64::from(b)));
     drop(wire);
     let start = Instant::now();
     for _ in 0..iterations {
         black_box(run());
     }
-    println!(
-        "{{\"ns\":{},\"fingerprint\":{fingerprint}}}",
-        start.elapsed().as_nanos()
-    );
+    println!("{{\"ns\":{},\"fingerprint\":{fingerprint}}}", start.elapsed().as_nanos());
 }

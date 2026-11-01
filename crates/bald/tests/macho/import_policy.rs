@@ -33,14 +33,7 @@ fn link(t: &Md, name: &str, inputs: &[&Path], extra: &[&str], cached: bool) -> (
         .args(inputs)
         .arg("-o")
         .arg(&path)
-        .env(
-            "BALD_CACHE",
-            if cached {
-                t.path(&format!("cache-{name}"))
-            } else {
-                PathBuf::from("0")
-            },
-        )
+        .env("BALD_CACHE", if cached { t.path(&format!("cache-{name}")) } else { PathBuf::from("0") })
         .output()
         .unwrap();
     (path, output)
@@ -52,10 +45,8 @@ fn library_load(path: &Path, library: &Path) -> u32 {
         .into_iter()
         .find(|command| {
             [0xc, 0x8000_0018].contains(&command.cmd)
-                && c_str(
-                    &bytes,
-                    command.offset + le32(&bytes, command.offset + 8) as usize,
-                ) == library.to_str().unwrap()
+                && c_str(&bytes, command.offset + le32(&bytes, command.offset + 8) as usize)
+                    == library.to_str().unwrap()
         })
         .unwrap()
         .cmd
@@ -68,26 +59,18 @@ fn weak_definition_replacing_import_updates_unchanged_references() {
     }
     let t = Md::new();
     let library = stub(&t, "value", "_value");
-    let stable = t.cc_with(
-        "stable.c",
-        "extern int value; int stable(void){return value;}",
-        &["-O1", "-g"],
-    );
+    let stable = t.cc_with("stable.c", "extern int value; int stable(void){return value;}", &["-O1", "-g"]);
     for chained in [false, true] {
         let name = format!("shadow-{chained}");
-        let extra = if chained {
-            vec![]
-        } else {
-            vec!["-no_fixup_chains"]
-        };
-        let edited = t.cc_with(
-            &format!("{name}.c"),
-            "int other(void){return 1;}",
-            &["-O1", "-g"],
-        );
+        let extra = if chained { vec![] } else { vec!["-no_fixup_chains"] };
+        let edited = t.cc_with(&format!("{name}.c"), "int other(void){return 1;}", &["-O1", "-g"]);
         let (_, result) = link(&t, &name, &[&stable, &edited, &library], &extra, true);
         assert_success(&result, "initial imported value");
-        let unrelated = t.cc_with(&format!("{name}.c"), "__attribute__((weak,visibility(\"hidden\"))) int unrelated=9; int other(void){return 1;}", &["-O1","-g"]);
+        let unrelated = t.cc_with(
+            &format!("{name}.c"),
+            "__attribute__((weak,visibility(\"hidden\"))) int unrelated=9; int other(void){return 1;}",
+            &["-O1", "-g"],
+        );
         let (_, result) = link(&t, &name, &[&stable, &unrelated, &library], &extra, true);
         assert_success(&result, "unrelated hidden weak definition");
         assert!(String::from_utf8_lossy(&result.stderr).contains("patch-link"));
@@ -122,23 +105,18 @@ fn new_weak_import_obeys_no_weak_imports() {
         if !chained {
             extra.push("-no_fixup_chains");
         }
+        let source =
+            t.cc_with(&format!("{name}.c"), "extern int anchor; int use(void){return anchor;}", &["-O1", "-g"]);
+        assert_success(&link(&t, &name, &[&source, &library], &extra, true).1, "initial strong import");
         let source = t.cc_with(
             &format!("{name}.c"),
-            "extern int anchor; int use(void){return anchor;}",
+            "extern int anchor; extern int value __attribute__((weak_import)); int use(void){return anchor+value;}",
             &["-O1", "-g"],
         );
-        assert_success(
-            &link(&t, &name, &[&source, &library], &extra, true).1,
-            "initial strong import",
-        );
-        let source = t.cc_with(&format!("{name}.c"), "extern int anchor; extern int value __attribute__((weak_import)); int use(void){return anchor+value;}", &["-O1","-g"]);
         let (_, cached) = link(&t, &name, &[&source, &library], &extra, true);
         let (_, fresh) = link(&t, &name, &[&source, &library], &extra, false);
         assert!(!fresh.status.success());
-        assert!(
-            !cached.status.success(),
-            "cached link accepted forbidden weak import"
-        );
+        assert!(!cached.status.success(), "cached link accepted forbidden weak import");
         assert!(String::from_utf8_lossy(&cached.stderr).contains("-no_weak_imports"));
     }
 }
@@ -161,26 +139,22 @@ fn first_weak_use_of_unused_library_makes_it_optional() {
             if flat {
                 extra.push("-flat_namespace");
             }
-            let source = t.cc_with(
-                &format!("{name}.c"),
-                "extern int anchor; int use(void){return anchor;}",
-                &["-O1", "-g"],
-            );
+            let source =
+                t.cc_with(&format!("{name}.c"), "extern int anchor; int use(void){return anchor;}", &["-O1", "-g"]);
             let (out, result) = link(&t, &name, &[&source, &anchor, &library], &extra, true);
             assert_success(&result, "initial unused library");
             assert_eq!(library_load(&out, &library), 0xc);
-            let source = t.cc_with(&format!("{name}.c"),"extern int anchor; extern int value __attribute__((weak_import)); int use(void){return anchor+value;}",&["-O1","-g"]);
+            let source = t.cc_with(
+                &format!("{name}.c"),
+                "extern int anchor; extern int value __attribute__((weak_import)); int use(void){return anchor+value;}",
+                &["-O1", "-g"],
+            );
             let (out, result) = link(&t, &name, &[&source, &anchor, &library], &extra, true);
             assert_success(&result, "first optional import");
-            let (fresh, fresh_result) =
-                link(&t, &name, &[&source, &anchor, &library], &extra, false);
+            let (fresh, fresh_result) = link(&t, &name, &[&source, &anchor, &library], &extra, false);
             assert_success(&fresh_result, "fresh optional import");
             assert_eq!(library_load(&fresh, &library), 0x8000_0018);
-            assert_eq!(
-                library_load(&out, &library),
-                0x8000_0018,
-                "cached library remained required"
-            );
+            assert_eq!(library_load(&out, &library), 0x8000_0018, "cached library remained required");
             assert!(String::from_utf8_lossy(&result.stderr).contains("patch-link"));
             let source = t.cc_with(&format!("{name}.c"),"extern int anchor,other; extern int value __attribute__((weak_import)); int use(void){return anchor+value+other;}",&["-O1","-g"]);
             let (out, result) = link(&t, &name, &[&source, &anchor, &library], &extra, true);
@@ -206,14 +180,7 @@ fn custom_section(path: &Path) -> (u32, Vec<u8>) {
             if c_str(&bytes, at) == "__custom" {
                 let flags = le32(&bytes, at + 64);
                 let offset = le32(&bytes, at + 48) as usize;
-                return (
-                    flags,
-                    if flags & 0xff == 1 {
-                        vec![0; 8]
-                    } else {
-                        bytes[offset..offset + 8].to_vec()
-                    },
-                );
+                return (flags, if flags & 0xff == 1 { vec![0; 8] } else { bytes[offset..offset + 8].to_vec() });
             }
         }
     }
@@ -227,19 +194,11 @@ fn changed_section_type_updates_contents_and_initializer_metadata() {
     }
     let t = Md::new();
     let library = stub(&t, "section-anchor", "_anchor");
-    let stable = t.cc_with(
-        "section-stable.c",
-        "extern int anchor; int stable(void){return anchor;}",
-        &["-O1", "-g"],
-    );
+    let stable = t.cc_with("section-stable.c", "extern int anchor; int stable(void){return anchor;}", &["-O1", "-g"]);
     for chained in [false, true] {
         for init in [false, true] {
             let name = format!("section-{chained}-{init}");
-            let extra = if chained {
-                vec![]
-            } else {
-                vec!["-no_fixup_chains"]
-            };
+            let extra = if chained { vec![] } else { vec!["-no_fixup_chains"] };
             let code = ".section __TEXT,__text,regular,pure_instructions\n.globl _other\n_other: ret\n.subsections_via_symbols\n";
             let initial = if init {
                 ".section __DATA,__custom,regular\n.p2align 3\n.globl _value\n_value: .quad _other\n"
@@ -247,10 +206,7 @@ fn changed_section_type_updates_contents_and_initializer_metadata() {
                 ".zerofill __DATA,__custom,_value,8,3\n"
             };
             let source = t.cc(&format!("{name}.s"), &(code.to_owned() + initial));
-            assert_success(
-                &link(&t, &name, &[&stable, &source, &library], &extra, true).1,
-                "initial section type",
-            );
+            assert_success(&link(&t, &name, &[&stable, &source, &library], &extra, true).1, "initial section type");
             let control = code.replace("_other: ret", "_other: nop\nret");
             let source = t.cc(&format!("{name}.s"), &(control + initial));
             let (_, result) = link(&t, &name, &[&stable, &source, &library], &extra, true);
@@ -266,17 +222,9 @@ fn changed_section_type_updates_contents_and_initializer_metadata() {
             assert_success(&result, "edited section type");
             let (fresh, result) = link(&t, &name, &[&stable, &source, &library], &extra, false);
             assert_success(&result, "fresh section type");
-            assert_eq!(
-                custom_section(&cached).0,
-                custom_section(&fresh).0,
-                "stale section type, {name}"
-            );
+            assert_eq!(custom_section(&cached).0, custom_section(&fresh).0, "stale section type, {name}");
             if !init {
-                assert_eq!(
-                    custom_section(&cached).1,
-                    42u64.to_le_bytes(),
-                    "initialized data was left zerofilled"
-                );
+                assert_eq!(custom_section(&cached).1, 42u64.to_le_bytes(), "initialized data was left zerofilled");
             }
         }
     }
@@ -297,32 +245,19 @@ fn no_weak_imports_accepts_a_strong_declaration_in_another_object() {
         }
         let first_name = format!("first-{name}.c");
         let second_name = format!("second-{name}.c");
+        let first = t.cc_with(&first_name, "extern int anchor; int first(void){return anchor;}", &["-O1", "-g"]);
+        let second = t.cc_with(&second_name, "extern int anchor; int second(void){return anchor;}", &["-O1", "-g"]);
+        assert_success(&link(&t, &name, &[&first, &second, &library], &extra, true).1, "initial mixed declarations");
         let first = t.cc_with(
             &first_name,
-            "extern int anchor; int first(void){return anchor;}",
+            "extern int anchor; extern int value __attribute__((weak_import)); int first(void){return anchor+value;}",
             &["-O1", "-g"],
         );
-        let second = t.cc_with(
-            &second_name,
-            "extern int anchor; int second(void){return anchor;}",
-            &["-O1", "-g"],
-        );
-        assert_success(
-            &link(&t, &name, &[&first, &second, &library], &extra, true).1,
-            "initial mixed declarations",
-        );
-        let first = t.cc_with(&first_name,"extern int anchor; extern int value __attribute__((weak_import)); int first(void){return anchor+value;}",&["-O1","-g"]);
-        let second = t.cc_with(
-            &second_name,
-            "extern int anchor,value; int second(void){return anchor+value;}",
-            &["-O1", "-g"],
-        );
+        let second =
+            t.cc_with(&second_name, "extern int anchor,value; int second(void){return anchor+value;}", &["-O1", "-g"]);
         let (_, result) = link(&t, &name, &[&first, &second, &library], &extra, true);
         assert_success(&result, "strong declaration wins with -no_weak_imports");
         assert!(String::from_utf8_lossy(&result.stderr).contains("patch-link"));
-        assert_success(
-            &link(&t, &name, &[&first, &second, &library], &extra, false).1,
-            "fresh mixed declarations",
-        );
+        assert_success(&link(&t, &name, &[&first, &second, &library], &extra, false).1, "fresh mixed declarations");
     }
 }

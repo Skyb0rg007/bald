@@ -11,9 +11,7 @@ fn main() {
     let output = virtual_name(&input);
     let size = output.len();
     let capacity = output.capacity();
-    let fingerprint = output
-        .bytes()
-        .fold(0u64, |h, b| h.wrapping_mul(31).wrapping_add(u64::from(b)));
+    let fingerprint = output.bytes().fold(0u64, |h, b| h.wrapping_mul(31).wrapping_add(u64::from(b)));
     drop(output);
     black_box(virtual_name(&input));
     let begin = Instant::now();

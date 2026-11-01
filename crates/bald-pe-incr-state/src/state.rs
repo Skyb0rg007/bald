@@ -1,9 +1,7 @@
 //! The re-placing patch's state, recorded by a full incremental link and
 //! rewritten by each patch: `<cache>.pe-incr`.
 use bald_cache_codec::{Cursor, write_blob as blob, write_usize as put};
-use bald_pe_incr_model::{
-    FIXED_RUN, ObjectDetail, ObjectState, OutputState, Pinned, Resolved, SectionState,
-};
+use bald_pe_incr_model::{FIXED_RUN, ObjectDetail, ObjectState, OutputState, Pinned, Resolved, SectionState};
 
 use bald_pe_incr_container::STATE_MAGIC as MAGIC;
 use bald_pe_incr_names::dynamic::{Binding, put_names, read_names};
@@ -221,11 +219,7 @@ impl<'proof> State<'proof> {
 
     /// Loader roots do not follow weak external fallback bindings.
     pub fn load_config(&self) -> Option<u64> {
-        let name: &[u8] = if self.machine == 0x14c {
-            b"__load_config_used"
-        } else {
-            b"_load_config_used"
-        };
+        let name: &[u8] = if self.machine == 0x14c { b"__load_config_used" } else { b"_load_config_used" };
         let key = name_key(name);
         if self.weak_default(key) || self.weak_binding(key) {
             return None;
@@ -237,27 +231,19 @@ impl<'proof> State<'proof> {
     }
 
     pub fn weak_binding(&self, key: u128) -> bool {
-        self.added
-            .binary_search_by_key(&key, |row| row.key)
-            .is_ok_and(|at| self.added[at].is_weak())
+        self.added.binary_search_by_key(&key, |row| row.key).is_ok_and(|at| self.added[at].is_weak())
     }
 
     /// Whether anything but its definer may use the name: conservatively
     /// true for names patches defined.
     pub fn is_used(&self, key: u128) -> bool {
         if self.referenced.binary_search_by_key(&key, |r| r.0).is_ok()
-            || self
-                .added
-                .binary_search_by_key(&key, |entry| entry.key)
-                .is_ok()
+            || self.added.binary_search_by_key(&key, |entry| entry.key).is_ok()
         {
             return true;
         }
         match self.names.search(key) {
-            Ok(at) => self
-                .used
-                .get(at / 64)
-                .is_none_or(|word| word >> (at % 64) & 1 == 1),
+            Ok(at) => self.used.get(at / 64).is_none_or(|word| word >> (at % 64) & 1 == 1),
             Err(_) => true,
         }
     }
@@ -277,10 +263,7 @@ impl<'proof> State<'proof> {
     /// default, which a member GNU ld pulls would override.
     pub fn weak_default(&self, key: u128) -> bool {
         self.weak_defaults.binary_search(&key).is_ok()
-            && self
-                .added
-                .binary_search_by_key(&key, |entry| entry.key)
-                .map_or(true, |at| self.added[at].is_weak())
+            && self.added.binary_search_by_key(&key, |entry| entry.key).map_or(true, |at| self.added[at].is_weak())
     }
 
     /// Whether a patch laid the object out since the full link: what it
@@ -297,29 +280,18 @@ impl<'proof> State<'proof> {
     /// Whether every object that refers to the name is one the patch under
     /// way lays out again: then it need not keep its address.
     pub fn movable(&self, key: u128) -> bool {
-        if let Some(users) = self
-            .roots
-            .as_ref()
-            .and_then(|roots| roots.numeric_users.as_ref())
-            .and_then(|map| map.get(&key))
+        if let Some(users) =
+            self.roots.as_ref().and_then(|roots| roots.numeric_users.as_ref()).and_then(|map| map.get(&key))
         {
-            return self.root_covered(key)
-                && users
-                    .iter()
-                    .all(|oi| self.in_patch.contains(&(*oi as usize)));
+            return self.root_covered(key) && users.iter().all(|oi| self.in_patch.contains(&(*oi as usize)));
         }
         if !self.is_used(key) {
             return true;
         }
-        let added = self
-            .added
-            .binary_search_by_key(&key, |entry| entry.key)
-            .is_ok();
+        let added = self.added.binary_search_by_key(&key, |entry| entry.key).is_ok();
         let start = self.referenced.partition_point(|r| r.0 < key);
-        let patched = self.referenced[start..]
-            .iter()
-            .take_while(|r| r.0 == key)
-            .all(|r| self.in_patch.contains(&(r.1 as usize)));
+        let patched =
+            self.referenced[start..].iter().take_while(|r| r.0 == key).all(|r| self.in_patch.contains(&(r.1 as usize)));
         let Ok(at) = self.names.search(key) else {
             // A name new since the full link: only objects patches laid out
             // refer to it, and each patch records what its objects use.
@@ -328,35 +300,23 @@ impl<'proof> State<'proof> {
         // A name the full link knew, even one a patch since moved (added
         // again), has its users in the full link's record and the patches'.
         // One nothing used then has only the patches'.
-        let used_then = self
-            .used
-            .get(at / 64)
-            .is_none_or(|word| word >> (at % 64) & 1 == 1);
+        let used_then = self.used.get(at / 64).is_none_or(|word| word >> (at % 64) & 1 == 1);
         if !used_then {
             return patched;
         }
         if !patched {
             return false;
         }
-        let retired =
-            |&object: &u32| self.in_patch.contains(&(object as usize)) || self.superseded(object);
+        let retired = |&object: &u32| self.in_patch.contains(&(object as usize)) || self.superseded(object);
         let at = at as u32;
         match self.referencers.binary_search_by_key(&at, |r| r.0) {
             Ok(i) => {
                 let start = self.referencers[i].1 as usize;
-                let end = self
-                    .referencers
-                    .get(i + 1)
-                    .map_or(self.referencer_objects.len(), |next| next.1 as usize);
+                let end = self.referencers.get(i + 1).map_or(self.referencer_objects.len(), |next| next.1 as usize);
                 self.referencer_objects[start..end].iter().all(retired)
             }
-            Err(_) => {
-                bald_pe_incr_dependencies::users(&self.overflow_users, at, self.objects.len())
-                    .is_some_and(|users| {
-                        (!users.rooted || self.root_covered(key))
-                            && users.objects.iter().all(retired)
-                    })
-            }
+            Err(_) => bald_pe_incr_dependencies::users(&self.overflow_users, at, self.objects.len())
+                .is_some_and(|users| (!users.rooted || self.root_covered(key)) && users.objects.iter().all(retired)),
         }
     }
 
@@ -374,10 +334,8 @@ impl<'proof> State<'proof> {
     /// there, the first).
     pub fn owner_of(&self, rva: u64) -> Option<usize> {
         let placed = |object: u32| self.placed_owners.iter().any(|o| o.2 == object);
-        if let Some(owner) = (self.placed_owners.iter())
-            .filter(|o| (o.0..o.1).contains(&rva))
-            .map(|o| o.2 as usize)
-            .min()
+        if let Some(owner) =
+            (self.placed_owners.iter()).filter(|o| (o.0..o.1).contains(&rva)).map(|o| o.2 as usize).min()
         {
             return Some(owner);
         }
@@ -402,10 +360,7 @@ impl<'proof> State<'proof> {
         let last = owners.partition_point(|o| o.0 <= rva).checked_sub(1)?;
         let start = owners[last].0;
         let first = owners[..last].partition_point(|o| o.0 < start);
-        (owners[first..=last].iter())
-            .filter(|o| rva < o.1 && !placed(o.2))
-            .map(|o| o.2 as usize)
-            .min()
+        (owners[first..=last].iter()).filter(|o| rva < o.1 && !placed(o.2)).map(|o| o.2 as usize).min()
     }
 
     /// Record an archive's new index.
@@ -435,10 +390,7 @@ impl<'proof> State<'proof> {
 
     /// The whole state, as a full link records it.
     pub fn encode(&self) -> Vec<u8> {
-        let ordered = self
-            .roots
-            .as_ref()
-            .is_some_and(|r| r.selection_order.is_some());
+        let ordered = self.roots.as_ref().is_some_and(|r| r.selection_order.is_some());
         let mut fixed = if ordered && self.pseudo.is_some() {
             bald_pe_incr_container::ORDERED_PSEUDO_STATE_MAGIC
         } else if ordered {
@@ -464,10 +416,7 @@ impl<'proof> State<'proof> {
         }
         put(&mut fixed, self.referencers.len());
         for (i, (at, start)) in self.referencers.iter().enumerate() {
-            let end = self
-                .referencers
-                .get(i + 1)
-                .map_or(self.referencer_objects.len(), |next| next.1 as usize);
+            let end = self.referencers.get(i + 1).map_or(self.referencer_objects.len(), |next| next.1 as usize);
             fixed.extend_from_slice(&at.to_le_bytes());
             put(&mut fixed, end - *start as usize);
             for object in &self.referencer_objects[*start as usize..end] {
@@ -513,14 +462,8 @@ impl<'proof> State<'proof> {
                 fixed.extend_from_slice(&user.to_le_bytes());
             }
         }
-        blob(
-            &mut fixed,
-            self.guard.as_ref().map_or(&[], |guard| guard.proof.bytes()),
-        );
-        blob(
-            &mut fixed,
-            self.ordered.as_ref().map_or(&[], |g| g.proof.bytes()),
-        );
+        blob(&mut fixed, self.guard.as_ref().map_or(&[], |guard| guard.proof.bytes()));
+        blob(&mut fixed, self.ordered.as_ref().map_or(&[], |g| g.proof.bytes()));
         let prefix = (fixed.len() - 16) as u64;
         fixed[8..16].copy_from_slice(&prefix.to_le_bytes());
         fixed.reserve(bald_pe_incr_model::tail_hint(&self.objects).min(fixed.capacity()));
@@ -553,15 +496,7 @@ impl<'proof> State<'proof> {
         put(out, self.outputs.len());
         for o in &self.outputs {
             blob(out, &o.name);
-            for n in [
-                o.chars as u64,
-                o.rva,
-                o.file_off,
-                o.size,
-                o.reserve.0,
-                o.reserve.1,
-                o.cursor,
-            ] {
+            for n in [o.chars as u64, o.rva, o.file_off, o.size, o.reserve.0, o.reserve.1, o.cursor] {
                 put(out, n as usize);
             }
         }
@@ -571,11 +506,7 @@ impl<'proof> State<'proof> {
             out.extend_from_slice(&object.to_le_bytes());
             out.extend_from_slice(&alignment.to_le_bytes());
         }
-        put(
-            out,
-            self.dependent_load_flags
-                .map_or(0, |flags| usize::from(flags) + 1),
-        );
+        put(out, self.dependent_load_flags.map_or(0, |flags| usize::from(flags) + 1));
         put(out, usize::from(self.exports_all));
         put_names(out, &self.added);
         put(out, self.referenced.len());
@@ -588,20 +519,14 @@ impl<'proof> State<'proof> {
             blob(out, path.as_bytes());
             out.extend_from_slice(digest);
         }
-        put_indexes(
-            out,
-            self.updated_indexes.iter().map(|&at| &self.indexes[at]),
-        );
+        put_indexes(out, self.updated_indexes.iter().map(|&at| &self.indexes[at]));
         put(out, self.objects.len());
         for object in &self.objects {
             blob(out, object.name.as_bytes());
             out.extend_from_slice(&object.digest);
             out.extend_from_slice(&object.invariants.to_le_bytes());
             out.extend_from_slice(&object.discarded_comdats.to_le_bytes());
-            put(
-                out,
-                usize::from(object.has_directives) | (usize::from(object.private_weak) << 1),
-            );
+            put(out, usize::from(object.has_directives) | (usize::from(object.private_weak) << 1));
             bald_pe_incr_refs::policy::write_flags(out, &object.section_flags);
             let Some(detail) = &object.detail else {
                 put(out, 0);
@@ -662,11 +587,7 @@ impl<'proof> State<'proof> {
         if let Some(pseudo) = &self.pseudo {
             blob(out, pseudo);
         }
-        bald_pe_guid::codec::write_current(
-            out,
-            self.guid_imports_updated,
-            self.guid_imports.as_deref(),
-        );
+        bald_pe_guid::codec::write_current(out, self.guid_imports_updated, self.guid_imports.as_deref());
         put_binding_root(out, self.binding_root);
     }
 
@@ -710,9 +631,8 @@ impl<'proof> State<'proof> {
             let object = u32::from_le_bytes(fixed.array::<4>()?);
             kept_aliases.push((object, u128::from_le_bytes(fixed.array::<16>()?)));
         }
-        let weak_defaults = (0..fixed.count(16)?)
-            .map(|_| Some(u128::from_le_bytes(fixed.array::<16>()?)))
-            .collect::<Option<_>>()?;
+        let weak_defaults =
+            (0..fixed.count(16)?).map(|_| Some(u128::from_le_bytes(fixed.array::<16>()?))).collect::<Option<_>>()?;
         let missing_entry = match fixed.flag()? {
             true => Some(u128::from_le_bytes(fixed.array::<16>()?)),
             false => None,
@@ -738,11 +658,7 @@ impl<'proof> State<'proof> {
                 .collect::<Option<_>>()?;
             let users = match fixed.num()? {
                 0 => None,
-                n => Some(
-                    (1..n)
-                        .map(|_| Some(u32::from_le_bytes(fixed.array::<4>()?)))
-                        .collect::<Option<_>>()?,
-                ),
+                n => Some((1..n).map(|_| Some(u32::from_le_bytes(fixed.array::<4>()?))).collect::<Option<_>>()?),
             };
             exporters.push((object, keys, users));
         }
@@ -777,9 +693,7 @@ impl<'proof> State<'proof> {
             });
         }
         let guard = bald_pe_incr_synthetic::Guard::decode_option(&mut c, guard_seed)?;
-        if guard.as_ref().map_or(!guard_seed.is_empty(), |g| {
-            guard_seed.is_empty() && g.active & 31 != 0
-        }) {
+        if guard.as_ref().map_or(!guard_seed.is_empty(), |g| guard_seed.is_empty() && g.active & 31 != 0) {
             return None;
         }
         let mut tls_alignments = Vec::new();
@@ -799,10 +713,7 @@ impl<'proof> State<'proof> {
         let added = read_names(&mut c)?;
         let mut referenced = Vec::new();
         for _ in 0..c.count(20)? {
-            referenced.push((
-                u128::from_le_bytes(c.array::<16>()?),
-                u32::from_le_bytes(c.array::<4>()?),
-            ));
+            referenced.push((u128::from_le_bytes(c.array::<16>()?), u32::from_le_bytes(c.array::<4>()?)));
         }
         let count = c.count(24)?;
         let mut archives = Vec::with_capacity(count);
@@ -813,9 +724,7 @@ impl<'proof> State<'proof> {
         // Indexes patches changed replace the full link's.
         let mut updated_indexes = Vec::new();
         for entry in read_indexes(&mut c)? {
-            let at = indexes
-                .iter()
-                .position(|e: &bald_pe_write_plan::ArchiveIndex| e.0 == entry.0)?;
+            let at = indexes.iter().position(|e: &bald_pe_write_plan::ArchiveIndex| e.0 == entry.0)?;
             indexes[at] = entry;
             updated_indexes.push(at);
         }
@@ -856,11 +765,7 @@ impl<'proof> State<'proof> {
                     });
                 }
                 let pdb_state = c.blob()?.to_vec();
-                Some(ObjectDetail {
-                    sections,
-                    pinned,
-                    pdb_state,
-                })
+                Some(ObjectDetail { sections, pinned, pdb_state })
             } else {
                 None
             };
@@ -882,20 +787,13 @@ impl<'proof> State<'proof> {
                 ranges,
             });
         }
-        if guard
-            .as_ref()
-            .is_some_and(|g| !g.valid_indices(objects.len(), outputs.len()))
-        {
+        if guard.as_ref().is_some_and(|g| !g.valid_indices(objects.len(), outputs.len())) {
             return None;
         }
         if !bald_pe_incr_ordered_state::valid_alignments(&tls_alignments, objects.len()) {
             return None;
         }
-        let pdata = if c.flag()? {
-            Some((u32::try_from(c.num()?).ok()?, num(&mut c)?))
-        } else {
-            None
-        };
+        let pdata = if c.flag()? { Some((u32::try_from(c.num()?).ok()?, num(&mut c)?)) } else { None };
         let modules = c.num()?;
         let spare_used = num(&mut c)?;
         let mut merges = Vec::new();
@@ -908,16 +806,11 @@ impl<'proof> State<'proof> {
         }
         let mut stand_ins = Vec::new();
         for _ in 0..c.count(20)? {
-            stand_ins.push((
-                u128::from_le_bytes(c.array::<16>()?),
-                u32::from_le_bytes(c.array::<4>()?),
-            ));
+            stand_ins.push((u128::from_le_bytes(c.array::<16>()?), u32::from_le_bytes(c.array::<4>()?)));
         }
         let code = bald_pe_incr_refs::CodeReferences::decode(c.blob()?)?;
-        let symbol_shapes =
-            bald_pe_incr_symbol_policy::read_shapes(&mut c, &symtab_policy, objects.len())?;
-        let ordered =
-            bald_pe_incr_ordered_state::Groups::decode_option(ordered_seed, &mut c, objects.len())?;
+        let symbol_shapes = bald_pe_incr_symbol_policy::read_shapes(&mut c, &symtab_policy, objects.len())?;
+        let ordered = bald_pe_incr_ordered_state::Groups::decode_option(ordered_seed, &mut c, objects.len())?;
         if let Some(roots) = &mut roots {
             if !roots.valid_owners(objects.len()) {
                 return None;

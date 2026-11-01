@@ -19,13 +19,8 @@ pub fn replace_contributions(
     moved: Option<(u16, &[(u32, u32)])>,
 ) -> Result<()> {
     let replaced: FxHashSet<usize> = modules.iter().map(|m| m.0).collect();
-    let old = dbi
-        .get(module_end + 4..contribution_end)
-        .context("truncated DBI contributions")?;
-    ensure!(
-        old.len().is_multiple_of(28),
-        "unsupported DBI contribution version"
-    );
+    let old = dbi.get(module_end + 4..contribution_end).context("truncated DBI contributions")?;
+    ensure!(old.len().is_multiple_of(28), "unsupported DBI contribution version");
     let key = |e: &[u8; 28]| {
         (
             u16::from_le_bytes([e[0], e[1]]),
@@ -45,10 +40,8 @@ pub fn replace_contributions(
         e[4..8].copy_from_slice(&list[at].1.to_le_bytes());
         Some(e)
     };
-    let mut added: Vec<[u8; 28]> = modules
-        .iter()
-        .flat_map(|(_, list)| list.iter().map(bald_pdb_sections::sections::contribution))
-        .collect();
+    let mut added: Vec<[u8; 28]> =
+        modules.iter().flat_map(|(_, list)| list.iter().map(bald_pdb_sections::sections::contribution)).collect();
     let mut kept: Vec<&[u8; 28]> = Vec::with_capacity(old.len() / 28);
     for e in old.as_chunks::<28>().0 {
         if replaced.contains(&usize::from(u16::from_le_bytes([e[16], e[17]]))) {
@@ -96,30 +89,20 @@ pub fn replace_records(
     replacements: &BTreeMap<(usize, usize), Vec<u8>>,
 ) -> Result<types::Records> {
     use rayon::prelude::*;
-    let replaced: BTreeMap<usize, &[u8]> = replacements
-        .range((space, 0)..(space + 1, 0))
-        .map(|(&(_, i), bytes)| (i, bytes.as_slice()))
-        .collect();
+    let replaced: BTreeMap<usize, &[u8]> =
+        replacements.range((space, 0)..(space + 1, 0)).map(|(&(_, i), bytes)| (i, bytes.as_slice())).collect();
     let values: FxHashSet<&[u8]> = replaced.values().copied().collect();
-    ensure!(
-        values.len() == replaced.len(),
-        "type edit changes deduplication"
-    );
+    ensure!(values.len() == replaced.len(), "type edit changes deduplication");
     let lengths: FxHashSet<usize> = values.iter().map(|v| v.len()).collect();
     let collides = (0..current.len()).into_par_iter().any(|i| {
         let record = current.get(i).unwrap();
         lengths.contains(&record.len()) && !replaced.contains_key(&i) && values.contains(record)
     });
     ensure!(!collides, "type edit changes deduplication");
-    let mut updated = types::Records {
-        bytes: Vec::with_capacity(current.bytes.len()),
-        offsets: Vec::with_capacity(current.len()),
-    };
+    let mut updated =
+        types::Records { bytes: Vec::with_capacity(current.bytes.len()), offsets: Vec::with_capacity(current.len()) };
     // Keep the stream header the records follow.
-    let header = current
-        .offsets
-        .first()
-        .map_or(current.bytes.len(), |&o| o as usize);
+    let header = current.offsets.first().map_or(current.bytes.len(), |&o| o as usize);
     updated.bytes.extend_from_slice(&current.bytes[..header]);
     let mut next = 0usize;
     for (&index, &bytes) in &replaced {
@@ -128,11 +111,7 @@ pub fn replace_records(
             let start = current.offsets[next] as usize;
             let end = current.offsets[index] as usize;
             let delta = updated.bytes.len() as i64 - start as i64;
-            updated.offsets.extend(
-                current.offsets[next..index]
-                    .iter()
-                    .map(|&o| (o as i64 + delta) as u32),
-            );
+            updated.offsets.extend(current.offsets[next..index].iter().map(|&o| (o as i64 + delta) as u32));
             updated.bytes.extend_from_slice(&current.bytes[start..end]);
         }
         updated.push(bytes)?;
@@ -141,36 +120,23 @@ pub fn replace_records(
     if next < current.len() {
         let start = current.offsets[next] as usize;
         let delta = updated.bytes.len() as i64 - start as i64;
-        updated.offsets.extend(
-            current.offsets[next..]
-                .iter()
-                .map(|&o| (o as i64 + delta) as u32),
-        );
+        updated.offsets.extend(current.offsets[next..].iter().map(|&o| (o as i64 + delta) as u32));
         updated.bytes.extend_from_slice(&current.bytes[start..]);
     }
-    ensure!(
-        updated.bytes.len() <= u32::MAX as usize,
-        "PDB type stream exceeds 4 GiB"
-    );
+    ensure!(updated.bytes.len() <= u32::MAX as usize, "PDB type stream exceeds 4 GiB");
     Ok(updated)
 }
 
 /// The names stream's strings by offset.
 pub fn name_ids(bytes: &[u8]) -> Result<FxHashMap<&str, u32>> {
-    ensure!(
-        types::u32_at(bytes, 0)? == 0xeffe_effe && types::u32_at(bytes, 4)? == 1,
-        "unsupported names stream"
-    );
+    ensure!(types::u32_at(bytes, 0)? == 0xeffe_effe && types::u32_at(bytes, 4)? == 1, "unsupported names stream");
     let len = types::u32_at(bytes, 8)? as usize;
     let names = bytes.get(12..12 + len).context("truncated names")?;
     let mut out = FxHashMap::default();
     let mut at = 1;
     while at < names.len() {
         let end = types::cstring_end(names, at)?;
-        out.insert(
-            std::str::from_utf8(&names[at..end - 1])?,
-            u32::try_from(at)?,
-        );
+        out.insert(std::str::from_utf8(&names[at..end - 1])?, u32::try_from(at)?);
         at = end;
     }
     Ok(out)
@@ -274,9 +240,7 @@ pub fn retire_definitions(
         let end = start + record.len();
         let bytes = &mut records.bytes[start..end];
         let value = if count_len == 2 { count } else { count + 2 };
-        (bytes.get_mut(value..count + count_len))
-            .context("a superseded type's member count is cut short")?
-            .fill(0);
+        (bytes.get_mut(value..count + count_len)).context("a superseded type's member count is cut short")?.fill(0);
         bytes[property..property + 2].copy_from_slice(&(options | 0x80).to_le_bytes());
         for &at in fields {
             bytes[at..at + 4].fill(0);
@@ -294,11 +258,7 @@ pub fn retire_definitions(
 
 /// Whether recorded type records (raw, or their digest) are `input`.
 pub fn same_types(stored: &[u8], input: &[u8]) -> bool {
-    if is_digest(stored) {
-        stored == type_digest(input).as_slice()
-    } else {
-        stored == input
-    }
+    if is_digest(stored) { stored == type_digest(input).as_slice() } else { stored == input }
 }
 
 #[cfg(test)]

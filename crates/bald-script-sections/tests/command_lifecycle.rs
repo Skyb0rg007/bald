@@ -19,20 +19,10 @@ fn spec(rank: u32, file: &str, pattern: &str) -> bald_script_sections::InputSpec
 /// Every query over derived state answers as a script built from scratch
 /// with the same commands does.
 fn assert_matches_fresh(sections: &Sections) {
-    let fresh = Sections::from_parsed(
-        sections.commands().to_vec(),
-        vec![],
-        vec![],
-        vec![],
-        vec![],
-        vec![],
-    );
+    let fresh = Sections::from_parsed(sections.commands().to_vec(), vec![], vec![], vec![], vec![], vec![]);
     assert_eq!(sections.file_sensitive(), fresh.file_sensitive());
     assert_eq!(sections.has_deferred_types(), fresh.has_deferred_types());
-    assert_eq!(
-        sections.has_output_addresses(),
-        fresh.has_output_addresses()
-    );
+    assert_eq!(sections.has_output_addresses(), fresh.has_output_addresses());
     for file in ["a.o", "crt0.o", "lib.a(m.o)"] {
         for section in [".text", ".text.hot", ".data", ".bss", ".rodata", ".late"] {
             for flags in [0, 1] {
@@ -63,25 +53,15 @@ fn every_command_edit_rebuilds_derived_queries() {
             only_if_write: Some(false),
             addr: Some(bald_script_expr::Expr::Num(0x1000)),
             type_expression: Some(Box::new(bald_script_expr::Expr::Num(1))),
-            body: vec![
-                SecCommand::Input(spec(0, "crt0.o", ".text*")),
-                SecCommand::Input(spec(1, "*", ".late")),
-            ],
+            body: vec![SecCommand::Input(spec(0, "crt0.o", ".text*")), SecCommand::Input(spec(1, "*", ".late"))],
             ..Default::default()
         })));
         commands.insert(0, Command::Discard(vec![spec(2, "*", ".bss")]));
     });
     assert!(sections.file_sensitive() && sections.has_deferred_types());
     assert!(sections.has_output_addresses());
-    assert!(matches!(
-        sections.place("a.o", b".bss", 1),
-        Some(Place::Discard)
-    ));
-    assert!(
-        sections
-            .constrained_matches("crt0.o", b".text", 0)
-            .is_some()
-    );
+    assert!(matches!(sections.place("a.o", b".bss", 1), Some(Place::Discard)));
+    assert!(sections.constrained_matches("crt0.o", b".text", 0).is_some());
     assert_matches_fresh(&sections);
     // Removing them again restores the original answers.
     sections.edit_commands(|commands| {
@@ -99,13 +79,7 @@ fn every_command_edit_rebuilds_derived_queries() {
             ..Default::default()
         }));
     });
-    assert!(matches!(
-        sections.place("a.o", b".data", 1),
-        Some(Place::Into {
-            name: b".ordinary2",
-            ..
-        })
-    ));
+    assert!(matches!(sections.place("a.o", b".data", 1), Some(Place::Into { name: b".ordinary2", .. })));
     assert_matches_fresh(&sections);
 }
 
@@ -113,9 +87,8 @@ fn every_command_edit_rebuilds_derived_queries() {
 fn edits_after_constraint_decisions_are_rejected_before_mutation() {
     let mut sections = sections();
     sections.decide_constraints(&[]);
-    let rejected = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-        sections.edit_commands(|commands| commands.clear())
-    }));
+    let rejected =
+        std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| sections.edit_commands(|commands| commands.clear())));
     assert!(rejected.is_err());
     assert_eq!(sections.commands().len(), 2);
     assert!(sections.dropped(0));
@@ -144,9 +117,7 @@ fn resolving_types_is_valid_after_decisions_and_changes_no_derived_query() {
             _ => Err(()),
         })
         .unwrap();
-    let Command::Output(output) = &sections.commands()[0] else {
-        panic!()
-    };
+    let Command::Output(output) = &sections.commands()[0] else { panic!() };
     assert_eq!(output.sh_type, Some(7));
     assert_matches_fresh(&sections);
 }
@@ -159,10 +130,7 @@ fn sections() -> Sections {
                 only_if_write: Some(true),
                 ..Default::default()
             })),
-            Command::Output(Box::new(OutputSection {
-                name: ".ordinary".into(),
-                ..Default::default()
-            })),
+            Command::Output(Box::new(OutputSection { name: ".ordinary".into(), ..Default::default() })),
         ],
         vec![],
         vec![],
@@ -181,9 +149,7 @@ fn argument_preparation_can_reorder_before_input_constraints() {
     sections.decide_constraints(&[]);
     assert!(!sections.dropped(0));
     assert!(sections.dropped(1));
-    let Command::Output(constrained) = &sections.commands()[1] else {
-        panic!()
-    };
+    let Command::Output(constrained) = &sections.commands()[1] else { panic!() };
     assert_eq!(constrained.name.as_bytes(), b".constrained");
 }
 
@@ -195,15 +161,11 @@ fn reordering_after_constraint_decisions_is_rejected_before_mutation() {
     assert!(!sections.dropped(1));
     let mut reversed = sections.commands().to_vec();
     reversed.reverse();
-    let rejected = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-        sections.replace_commands(reversed)
-    }));
+    let rejected = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| sections.replace_commands(reversed)));
     assert!(rejected.is_err());
     assert!(sections.dropped(0));
     assert!(!sections.dropped(1));
-    let Command::Output(constrained) = &sections.commands()[0] else {
-        panic!()
-    };
+    let Command::Output(constrained) = &sections.commands()[0] else { panic!() };
     assert_eq!(constrained.name.as_bytes(), b".constrained");
 }
 
@@ -212,12 +174,7 @@ fn lld_insert_discards_linker_generated_inputs() {
     let mut script = Sections::from_parsed(
         vec![Command::Discard(vec![spec(0, "*", ".eh_frame*")])],
         vec![],
-        vec![bald_script_decls::Insert {
-            start: 0,
-            end: 1,
-            after: true,
-            section: ".text".into(),
-        }],
+        vec![bald_script_decls::Insert { start: 0, end: 1, after: true, section: ".text".into() }],
         vec![],
         vec![],
         vec![],

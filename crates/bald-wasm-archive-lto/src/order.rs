@@ -31,11 +31,7 @@ pub fn replay_definitions<'a>(
 ) -> Option<()> {
     if !duplicates {
         // Each name has one definition: follow the moved objects' own.
-        for (index, &old) in order
-            .iter()
-            .enumerate()
-            .filter(|(index, old)| index != *old)
-        {
+        for (index, &old) in order.iter().enumerate().filter(|(index, old)| index != *old) {
             for symbol in symbols.get(old).iter() {
                 if symbol.definition
                     && let Some((_, definition)) = &mut slots[symbol.id as usize]
@@ -48,10 +44,7 @@ pub fn replay_definitions<'a>(
         // Parse-order replay can switch COMDAT ownership without an ordinary
         // duplicate definition. Rebind only when a retained slot now lost.
         if !objects.iter().any(|object| !object.comdats.is_empty())
-            || !slots
-                .iter()
-                .flatten()
-                .any(|(_, r)| objects[r.0].discarded(&objects[r.0].symbols[r.1]))
+            || !slots.iter().flatten().any(|(_, r)| objects[r.0].discarded(&objects[r.0].symbols[r.1]))
         {
             return Some(());
         }
@@ -65,14 +58,7 @@ pub fn replay_definitions<'a>(
         }
         for symbol in symbols.get(old).iter() {
             if symbol.definition {
-                record_definition(
-                    slots,
-                    symbol.id as usize,
-                    objects,
-                    opts,
-                    lto,
-                    (index, symbol.index as usize),
-                )?;
+                record_definition(slots, symbol.id as usize, objects, opts, lto, (index, symbol.index as usize))?;
             }
         }
     }

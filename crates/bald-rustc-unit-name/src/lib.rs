@@ -21,12 +21,8 @@ pub fn unit_name(file: &str) -> Cow<'_, str> {
 
 fn session_head(stem: &str) -> Option<&str> {
     let (head, session) = stem.rsplit_once('.')?;
-    (session.len() == 7
-        && session
-            .bytes()
-            .all(|b| b.is_ascii_digit() || b.is_ascii_lowercase())
-        && head.contains('.'))
-    .then_some(head)
+    (session.len() == 7 && session.bytes().all(|b| b.is_ascii_digit() || b.is_ascii_lowercase()) && head.contains('.'))
+        .then_some(head)
 }
 
 #[derive(PartialEq, Eq)]
@@ -37,14 +33,8 @@ struct UnitKey<'a> {
 impl<'a> UnitKey<'a> {
     fn new(file: &'a str) -> Self {
         match file.strip_suffix(".rcgu.o") {
-            Some(stem) => Self {
-                stem: session_head(stem).unwrap_or(stem),
-                codegen: true,
-            },
-            None => Self {
-                stem: file,
-                codegen: false,
-            },
+            Some(stem) => Self { stem: session_head(stem).unwrap_or(stem), codegen: true },
+            None => Self { stem: file, codegen: false },
         }
     }
 }
@@ -76,8 +66,7 @@ pub fn match_units<'a>(
         return now.into_iter().map(|_| None).collect();
     }
     let mut next = Vec::new();
-    let mut by_unit: rustc_hash::FxHashMap<UnitKey<'a>, (usize, usize)> =
-        rustc_hash::FxHashMap::default();
+    let mut by_unit: rustc_hash::FxHashMap<UnitKey<'a>, (usize, usize)> = rustc_hash::FxHashMap::default();
     for (index, name) in recorded.enumerate() {
         match by_unit.entry(UnitKey::new(name)) {
             std::collections::hash_map::Entry::Vacant(entry) => {
@@ -105,11 +94,7 @@ pub fn match_units<'a>(
             if index > *tail {
                 return None;
             }
-            *head = next
-                .get(index)
-                .copied()
-                .filter(|&next| next != 0)
-                .unwrap_or(index + 1);
+            *head = next.get(index).copied().filter(|&next| next != 0).unwrap_or(index + 1);
             Some(index)
         })
         .collect()
@@ -122,14 +107,9 @@ fn match_unsized<'a>(
     let mut by_unit: rustc_hash::FxHashMap<UnitKey<'a>, std::collections::VecDeque<usize>> =
         rustc_hash::FxHashMap::default();
     for (index, name) in recorded.enumerate() {
-        by_unit
-            .entry(UnitKey::new(name))
-            .or_default()
-            .push_back(index);
+        by_unit.entry(UnitKey::new(name)).or_default().push_back(index);
     }
-    (now.into_iter())
-        .map(|name| by_unit.get_mut(&UnitKey::new(name))?.pop_front())
-        .collect()
+    (now.into_iter()).map(|name| by_unit.get_mut(&UnitKey::new(name))?.pop_front()).collect()
 }
 
 #[cfg(test)]
@@ -138,14 +118,8 @@ mod tests {
 
     #[test]
     fn only_the_per_invocation_component_is_dropped() {
-        assert_eq!(
-            unit_name("rg.02d829b2u57j508eutiwnebzm.0ei4v51.rcgu.o"),
-            "rg.02d829b2u57j508eutiwnebzm.rcgu.o"
-        );
-        assert_eq!(
-            unit_name("grep-1f2e.abc123.17lsz2s.rcgu.o"),
-            "grep-1f2e.abc123.rcgu.o"
-        );
+        assert_eq!(unit_name("rg.02d829b2u57j508eutiwnebzm.0ei4v51.rcgu.o"), "rg.02d829b2u57j508eutiwnebzm.rcgu.o");
+        assert_eq!(unit_name("grep-1f2e.abc123.17lsz2s.rcgu.o"), "grep-1f2e.abc123.rcgu.o");
         for name in [
             // Without incremental compilation: numbered units, all kept.
             "a-1234abcd.a.ae7c48acefc6d09a-cgu.0.rcgu.o",
@@ -175,10 +149,7 @@ mod tests {
         ));
         // Non-incremental units of one crate share their second component
         // and differ only by number.
-        assert!(!same(
-            "a-1234abcd.a.ae7c48acefc6d09a-cgu.0.rcgu.o",
-            "a-1234abcd.a.ae7c48acefc6d09a-cgu.1.rcgu.o",
-        ));
+        assert!(!same("a-1234abcd.a.ae7c48acefc6d09a-cgu.0.rcgu.o", "a-1234abcd.a.ae7c48acefc6d09a-cgu.1.rcgu.o",));
         // A different unit of the same length is no rename.
         assert!(!same(
             "a-1234abcd.11jd5sivzr8zd1erlutcj6h6o.131wxgi.rcgu.o",
@@ -202,23 +173,13 @@ mod tests {
         // that went is left over.
         let old = |unit: &str| format!("a-1234abcd.{unit}.131wxgi.rcgu.o");
         let new = |unit: &str| format!("a-1234abcd.{unit}.0nu6zro.rcgu.o");
-        let (x, y, w) = (
-            "11jd5sivzr8zd1erlutcj6h6o",
-            "eb94a6sgs1to7c4mxeyc1mynt",
-            "57lz2kx52zylzgo1gfjr55wbh",
-        );
+        let (x, y, w) = ("11jd5sivzr8zd1erlutcj6h6o", "eb94a6sgs1to7c4mxeyc1mynt", "57lz2kx52zylzgo1gfjr55wbh");
         let (recorded, now) = ([old(x), old(y)], [new(w), new(y)]);
         assert_eq!(
-            match_units(
-                recorded.each_ref().map(String::as_str),
-                now.each_ref().map(String::as_str)
-            ),
+            match_units(recorded.each_ref().map(String::as_str), now.each_ref().map(String::as_str)),
             [None, Some(1)]
         );
         // Same-named members pair in order.
-        assert_eq!(
-            match_units(["a.o", "b.o", "a.o"], ["a.o", "a.o", "a.o"]),
-            [Some(0), Some(2), None]
-        );
+        assert_eq!(match_units(["a.o", "b.o", "a.o"], ["a.o", "a.o", "a.o"]), [Some(0), Some(2), None]);
     }
 }

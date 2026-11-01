@@ -65,8 +65,7 @@ pub fn prepare(
     replacing: Replacing<'_>,
     phase: &mut dyn FnMut(&str),
 ) -> Result<Update, String> {
-    prepare_checked(bytes, guid, changes, sections, page_size, replacing, phase)
-        .map_err(|error| format!("{error:#}"))
+    prepare_checked(bytes, guid, changes, sections, page_size, replacing, phase).map_err(|error| format!("{error:#}"))
 }
 fn prepare_checked(
     bytes: &[u8],
@@ -74,11 +73,7 @@ fn prepare_checked(
     changes: &[Change<'_>],
     sections: Option<bald_pdb_incremental_edits::sections::Sections<'_>>,
     page_size: Option<u32>,
-    Replacing {
-        uses,
-        linker: edits,
-        moved,
-    }: Replacing<'_>,
+    Replacing { uses, linker: edits, moved }: Replacing<'_>,
     phase: &mut dyn FnMut(&str),
 ) -> Result<Update> {
     let reader = crate::msf::Reader::new(bytes)?;
@@ -105,10 +100,7 @@ fn prepare_checked(
         })
         .collect::<Result<Vec<_>>>()?;
     phase("pe-patch-type-state");
-    let types_changed = changes
-        .iter()
-        .zip(&states)
-        .any(|(c, s)| !same_types(s.types, c.input.types));
+    let types_changed = changes.iter().zip(&states).any(|(c, s)| !same_types(s.types, c.input.types));
     // Each type stream's hash stream, and its record count before the patch.
     let mut hash_streams = [0; 2];
     // Each type stream's hash stream, read once: its block offsets index the
@@ -143,15 +135,9 @@ fn prepare_checked(
         .zip(&states)
         .map(|(c, s)| {
             // A re-placing patch extends /names with what modules need.
-            ensure!(
-                s.fresh || replacing || names(&c.input) == *s.names,
-                "module names changed"
-            );
+            ensure!(s.fresh || replacing || names(&c.input) == *s.names, "module names changed");
             let same = same_types(s.types, c.input.types);
-            ensure!(
-                same || s.can_change_types || replacing,
-                "type allocation proof retired"
-            );
+            ensure!(same || s.can_change_types || replacing, "type allocation proof retired");
             Ok(match (same, replacing) {
                 (true, _) => None,
                 // A re-placing patch appends the graph: no records to match.
@@ -163,13 +149,9 @@ fn prepare_checked(
     // A re-placing patch moves the edited modules' use counts, and retires
     // what no module uses any more (`bald_pdb_uses`).
     let info = stream(1)?;
-    let mut uses = uses
-        .filter(|_| replacing)
-        .and_then(|[types, globals]| Uses::decode(types, globals, info.get(12..28)?));
-    ensure!(
-        !replacing || uses.is_some(),
-        "the PDB records no use counts"
-    );
+    let mut uses =
+        uses.filter(|_| replacing).and_then(|[types, globals]| Uses::decode(types, globals, info.get(12..28)?));
+    ensure!(!replacing || uses.is_some(), "the PDB records no use counts");
     let mut retired = rustc_hash::FxHashSet::default();
     let mut retired_ranges = Vec::new();
     if replacing && graphs.iter().any(Option::is_some) {
@@ -209,15 +191,9 @@ fn prepare_checked(
         changed_spaces = [true; 2];
         appended = true;
     } else if graphs.iter().flatten().any(Result::is_err)
-        || graphs
-            .iter()
-            .zip(&states)
-            .any(|(g, s)| g.is_some() && s.history.is_some())
+        || graphs.iter().zip(&states).any(|(g, s)| g.is_some() && s.history.is_some())
     {
-        ensure!(
-            graphs.iter().filter(|g| g.is_some()).count() == 1,
-            "multiple type graphs changed"
-        );
+        ensure!(graphs.iter().filter(|g| g.is_some()).count() == 1, "multiple type graphs changed");
         let i = graphs.iter().position(Option::is_some).unwrap();
         let bounded = if states[i].history.is_none() {
             rebuild_graph(changes[i].input.types, &mut states[i], &types).ok()
@@ -228,13 +204,8 @@ fn prepare_checked(
         if let Some(next) = bounded {
             types = next;
         } else {
-            let (next, repair) = reindex::rebuild(
-                changes[i].input.types,
-                &mut states[i],
-                &types,
-                changes[i].module,
-                phase,
-            )?;
+            let (next, repair) =
+                reindex::rebuild(changes[i].input.types, &mut states[i], &types, changes[i].module, phase)?;
             for (j, state) in states.iter_mut().enumerate() {
                 if j != i {
                     repair.update_state(state)?;
@@ -243,10 +214,7 @@ fn prepare_checked(
             types = next;
             reindexed = Some(repair);
         }
-        new_states.push((
-            changes[i].module,
-            serialize_state(changes[i].input.types, &states[i]),
-        ));
+        new_states.push((changes[i].module, serialize_state(changes[i].input.types, &states[i])));
         changed_spaces = [true; 2];
     } else {
         let mut replacements: BTreeMap<(usize, usize), Vec<u8>> = BTreeMap::new();
@@ -257,10 +225,7 @@ fn prepare_checked(
             let mut mapped = BTreeMap::new();
             for (i, types::StableRecord { index, old, new }) in records?.into_iter().enumerate() {
                 let (space, ordinal) = position(&index);
-                ensure!(
-                    types[space].get(ordinal) == Some(old.as_slice()),
-                    "type predecessor changed"
-                );
+                ensure!(types[space].get(ordinal) == Some(old.as_slice()), "type predecessor changed");
                 if let Some(previous) = mapped.insert((space, ordinal), new.clone()) {
                     ensure!(previous == new, "type alias split");
                 }
@@ -274,8 +239,7 @@ fn prepare_checked(
             if !replacements.keys().any(|(s, _)| *s == space) {
                 continue;
             }
-            *current =
-                bald_pdb_incremental_edits::edits::replace_records(current, space, &replacements)?;
+            *current = bald_pdb_incremental_edits::edits::replace_records(current, space, &replacements)?;
         }
         for (space, _) in replacements.keys() {
             changed_spaces[*space] = true;
@@ -292,33 +256,19 @@ fn prepare_checked(
     let mut objects = bald_pdb_incremental_linker::object_modules(&dbi)?;
     let known = objects.len();
     let added: Vec<&Change<'_>> = changes.iter().filter(|c| c.module >= known).collect();
-    let thunks = bald_pdb_incremental_linker::modules::existing_thunks(
-        &reader,
-        &mut dbi,
-        &edits,
-        &mut streams,
-    )?;
+    let thunks = bald_pdb_incremental_linker::modules::existing_thunks(&reader, &mut dbi, &edits, &mut streams)?;
     if replacing {
         let strings = changes.iter().flat_map(|c| {
-            c.input
-                .sources
-                .iter()
-                .chain(c.input.symbol_names.iter().map(|(_, _, name)| name))
-                .map(String::as_str)
+            c.input.sources.iter().chain(c.input.symbol_names.iter().map(|(_, _, name)| name)).map(String::as_str)
         });
-        if let Some(extended) =
-            bald_pdb_incremental_edits::modules::extend_names(&name_stream, strings)?
-        {
+        if let Some(extended) = bald_pdb_incremental_edits::modules::extend_names(&name_stream, strings)? {
             name_stream = extended;
             streams.insert(6, name_stream.clone());
         }
     }
     let inserted = !added.is_empty() || !thunks.is_empty();
     if inserted {
-        ensure!(
-            added.iter().enumerate().all(|(k, c)| c.module == known + k),
-            "new PDB modules out of order"
-        );
+        ensure!(added.iter().enumerate().all(|(k, c)| c.module == known + k), "new PDB modules out of order");
         let first = reader.stream_count();
         let mut records: Vec<((&str, &str), u16, u16)> = added
             .iter()
@@ -326,18 +276,15 @@ fn prepare_checked(
             .map(|(k, c)| {
                 let name = c.input.name.as_str();
                 Ok((
-                    (c.input.dbi_name.as_ref())
-                        .map_or((name, name), |(m, o)| (m.as_str(), o.as_str())),
+                    (c.input.dbi_name.as_ref()).map_or((name, name), |(m, o)| (m.as_str(), o.as_str())),
                     u16::try_from(first + k).map_err(|e| int_context(e, "too many PDB streams"))?,
-                    u16::try_from(c.input.sources.len())
-                        .map_err(|e| int_context(e, "too many source files"))?,
+                    u16::try_from(c.input.sources.len()).map_err(|e| int_context(e, "too many source files"))?,
                 ))
             })
             .collect::<Result<_>>()?;
         records.extend(thunks.records(first + added.len())?);
         bald_pdb_incremental_edits::modules::add_modules(&mut dbi, &records)?;
-        let mut sources: Vec<&[String]> =
-            added.iter().map(|c| c.input.sources.as_slice()).collect();
+        let mut sources: Vec<&[String]> = added.iter().map(|c| c.input.sources.as_slice()).collect();
         sources.resize(records.len(), &[]);
         bald_pdb_incremental_edits::modules::add_file_info(&mut dbi, &sources, linker)?;
         // A module stream of its signature and no global references.
@@ -357,24 +304,14 @@ fn prepare_checked(
         let built = crate::build_module_stream(&change.input, &names, &state.map, &types[1])?;
         updates.push((change, built));
     }
-    let module_end = 64usize
-        .checked_add(u32_at(&dbi, 24)? as usize)
-        .context("DBI overflow")?;
-    let contribution_end = module_end
-        .checked_add(u32_at(&dbi, 28)? as usize)
-        .context("DBI overflow")?;
+    let module_end = 64usize.checked_add(u32_at(&dbi, 24)? as usize).context("DBI overflow")?;
+    let contribution_end = module_end.checked_add(u32_at(&dbi, 28)? as usize).context("DBI overflow")?;
     let records_stream = u16_at(&dbi, 20)? as usize;
     let mut global = stream(records_stream)?;
     let globals_hash_stream = u16_at(&dbi, 12)? as usize;
     let mut globals_hash: Option<bald_pdb_globals::globals::GlobalsHash> = None;
     if let Some(repair) = &reindexed {
-        streams.extend(reindex::modules(
-            &reader,
-            &dbi,
-            repair,
-            &types[1],
-            &mut global,
-        )?);
+        streams.extend(reindex::modules(&reader, &dbi, repair, &types[1], &mut global)?);
     }
     phase("pe-patch-module-symbols");
     let mut module_streams = Vec::with_capacity(updates.len());
@@ -385,9 +322,8 @@ fn prepare_checked(
         let module_stream = usize::from(u16_at(&dbi, at + 34)?);
         module_streams.push(module_stream);
         let old_size = u32_at(&dbi, at + 36)?;
-        let old_lines_end = (old_size as usize)
-            .checked_add(u32_at(&dbi, at + 44)? as usize)
-            .context("module size overflow")?;
+        let old_lines_end =
+            (old_size as usize).checked_add(u32_at(&dbi, at + 44)? as usize).context("module size overflow")?;
         let previous;
         let old_module = if let Some(data) = streams.get(&module_stream) {
             data.as_slice()
@@ -395,21 +331,13 @@ fn prepare_checked(
             previous = stream(module_stream)?;
             &previous
         };
-        let patched = crate::index::patch_procedures(
-            old_module,
-            old_size,
-            &built.bytes,
-            built.symbols_size,
-            module,
-            &mut global,
-        );
+        let patched =
+            crate::index::patch_procedures(old_module, old_size, &built.bytes, built.symbols_size, module, &mut global);
         match patched {
             Ok(()) => {}
             Err(_) if change.contributions.is_some() => {
                 if globals_hash.is_none() {
-                    globals_hash = Some(bald_pdb_globals::globals::GlobalsHash::parse(&stream(
-                        globals_hash_stream,
-                    )?)?);
+                    globals_hash = Some(bald_pdb_globals::globals::GlobalsHash::parse(&stream(globals_hash_stream)?)?);
                 }
                 phase("pe-patch-globals-parse");
                 bald_pdb_globals::globals::replace_procedures(
@@ -425,29 +353,20 @@ fn prepare_checked(
             Err(error) => return Err(error),
         }
         if let Some(first) = change.contributions.as_ref().and_then(|c| c.first()) {
-            dbi.get_mut(at + 4..at + 32)
-                .context("truncated DBI module")?
-                .copy_from_slice(&bald_pdb_sections::sections::contribution(
-                    &bald_pdb_model::Contribution {
-                        module: u16::try_from(module)?,
-                        ..*first
-                    },
-                ));
+            dbi.get_mut(at + 4..at + 32).context("truncated DBI module")?.copy_from_slice(
+                &bald_pdb_sections::sections::contribution(&bald_pdb_model::Contribution {
+                    module: u16::try_from(module)?,
+                    ..*first
+                }),
+            );
         }
-        let carried = crate::index::carry_global_references(
-            old_module,
-            old_lines_end,
-            &built.globals,
-            &global,
-        );
+        let carried = crate::index::carry_global_references(old_module, old_lines_end, &built.globals, &global);
         let references = match carried {
             Ok(references) => references,
             Err(_) if change.contributions.is_some() => {
                 phase("pe-patch-procedures");
                 if globals_hash.is_none() {
-                    globals_hash = Some(bald_pdb_globals::globals::GlobalsHash::parse(&stream(
-                        globals_hash_stream,
-                    )?)?);
+                    globals_hash = Some(bald_pdb_globals::globals::GlobalsHash::parse(&stream(globals_hash_stream)?)?);
                 }
                 let previous: Vec<u32> = old_module
                     .get(old_lines_end + 4..)
@@ -488,18 +407,13 @@ fn prepare_checked(
                 }
             }
             ensure!(found == 1, "ambiguous or changed contribution");
-            if u16_at(&dbi, at + 4)? == section
-                && u32_at(&dbi, at + 8)? == offset
-                && u32_at(&dbi, at + 12)? == old
-            {
+            if u16_at(&dbi, at + 4)? == section && u32_at(&dbi, at + 8)? == offset && u32_at(&dbi, at + 12)? == old {
                 crate::put32(&mut dbi, at + 12, new);
             }
         }
         for &(section, offset, size, crc) in &change.data_crcs {
             let same = |dbi: &[u8], p: usize| -> Result<bool> {
-                Ok(u16_at(dbi, p)? == section
-                    && u32_at(dbi, p + 4)? == offset
-                    && u32_at(dbi, p + 8)? == size)
+                Ok(u16_at(dbi, p)? == section && u32_at(dbi, p + 4)? == offset && u32_at(dbi, p + 8)? == size)
             };
             let mut found = 0;
             for p in (module_end + 4..contribution_end).step_by(28) {
@@ -528,31 +442,23 @@ fn prepare_checked(
         for c in changes {
             if let Some(list) = &c.contributions {
                 let module = u16::try_from(index_of(c.module)?)?;
-                let list = list
-                    .iter()
-                    .map(|&c| bald_pdb_model::Contribution { module, ..c });
+                let list = list.iter().map(|&c| bald_pdb_model::Contribution { module, ..c });
                 replaced.push((usize::from(module), list.collect()));
             }
         }
         if linker && (inserted || !edits.removed.is_empty() || !edits.added.is_empty()) {
             let at = module_end + 4..contribution_end;
-            let list = bald_pdb_incremental_linker::modules::contributions(
-                &dbi[at], old_linker, &edits, &dbi,
-            )?;
+            let list = bald_pdb_incremental_linker::modules::contributions(&dbi[at], old_linker, &edits, &dbi)?;
             replaced.push((old_linker, list));
         }
-        let replaced: Vec<(usize, &[bald_pdb_model::Contribution])> = replaced
-            .iter()
-            .map(|(m, list)| (*m, list.as_slice()))
-            .collect();
+        let replaced: Vec<(usize, &[bald_pdb_model::Contribution])> =
+            replaced.iter().map(|(m, list)| (*m, list.as_slice())).collect();
         bald_pdb_incremental_edits::edits::replace_contributions(
             &mut dbi,
             module_end,
             contribution_end,
             &replaced,
-            moved
-                .as_ref()
-                .map(|(section, list)| (*section, list.as_slice())),
+            moved.as_ref().map(|(section, list)| (*section, list.as_slice())),
         )?;
     }
     phase("pe-patch-global-references");
@@ -560,10 +466,8 @@ fn prepare_checked(
         streams.insert(globals_hash_stream, hash.encode()?);
         phase("pe-patch-globals-hash");
     }
-    let publics: Vec<bald_pdb_model::PublicSymbol<'_>> = changes
-        .iter()
-        .flat_map(|c| c.publics.iter().cloned())
-        .collect();
+    let publics: Vec<bald_pdb_model::PublicSymbol<'_>> =
+        changes.iter().flat_map(|c| c.publics.iter().cloned()).collect();
     let retiring = changes.iter().any(|c| c.retired.is_some());
     if !publics.is_empty() || retiring {
         let retired = |name: &[u8]| changes.iter().any(|c| c.retired.is_some_and(|f| f(name)));
@@ -579,16 +483,12 @@ fn prepare_checked(
     }
     streams.insert(records_stream, global);
     if let Some(headers) = sections
-        && let Some(index) =
-            bald_pdb_incremental_edits::sections::replace_section_map(&mut dbi, headers.headers)?
+        && let Some(index) = bald_pdb_incremental_edits::sections::replace_section_map(&mut dbi, headers.headers)?
     {
         streams.insert(index, headers.headers.to_vec());
     }
     if linker {
-        let sizes: Vec<_> = changes
-            .iter()
-            .flat_map(|c| c.sizes.iter().copied())
-            .collect();
+        let sizes: Vec<_> = changes.iter().flat_map(|c| c.sizes.iter().copied()).collect();
         bald_pdb_incremental_linker::modules::refresh(
             &reader,
             &mut dbi,
@@ -611,10 +511,7 @@ fn prepare_checked(
             continue;
         }
         if appended {
-            let end = records
-                .offsets
-                .get(before[space])
-                .map_or(records.bytes.len(), |&o| o as usize);
+            let end = records.offsets.get(before[space]).map_or(records.bytes.len(), |&o| o as usize);
             // Less, in TPI, the definitions retired in place.
             let mut ranges = Vec::new();
             let mut from = 56;
@@ -628,10 +525,7 @@ fn prepare_checked(
         let index = if space == 0 { 2 } else { 4 };
         let hash = hash_streams[space];
         // Bald places the two type hashes immediately before GSI/PSI/records.
-        ensure!(
-            usize::from(hash) + 4 - space == records_stream,
-            "wrong type hash stream"
-        );
+        ensure!(usize::from(hash) + 4 - space == records_stream, "wrong type hash stream");
         // Appended records leave the others' hashes as they were.
         let (data, hashes) = if appended {
             let old = match old_hashes[space].take() {
@@ -647,9 +541,7 @@ fn prepare_checked(
     }
     phase("pe-patch-type-hashes");
     let mut info = info;
-    info.get_mut(12..28)
-        .context("truncated GUID")?
-        .copy_from_slice(&guid);
+    info.get_mut(12..28).context("truncated GUID")?.copy_from_slice(&guid);
     streams.insert(1, info);
     let uses = uses.map(|mut uses| uses.writes(guid));
     // A re-placing patch matches a full link in behaviour, not bytes, so it

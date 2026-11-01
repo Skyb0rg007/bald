@@ -60,8 +60,7 @@ impl Memtag {
                     return Ok(false);
                 };
                 self.mode = Some(
-                    MemtagMode::parse(mode)
-                        .ok_or_else(|| anyhow::anyhow!("unknown -z memtag-mode= value: {mode}"))?,
+                    MemtagMode::parse(mode).ok_or_else(|| anyhow::anyhow!("unknown -z memtag-mode= value: {mode}"))?,
                 );
             }
         }
@@ -95,9 +94,10 @@ impl Memtag {
                 None => return Ok(false),
             },
         };
-        self.mode = Some(MemtagMode::parse(mode).ok_or_else(|| {
-            anyhow::anyhow!("--android-memtag-mode: expected none, sync or async, got {mode}")
-        })?);
+        self.mode = Some(
+            MemtagMode::parse(mode)
+                .ok_or_else(|| anyhow::anyhow!("--android-memtag-mode: expected none, sync or async, got {mode}"))?,
+        );
         self.legacy = true;
         Ok(true)
     }
@@ -108,11 +108,9 @@ impl Memtag {
         if self.legacy || self.tags().is_some() {
             return;
         }
-        for (given, name) in [
-            (self.stack, "-z memtag-stack"),
-            (self.heap, "-z memtag-heap"),
-            (self.note, "--android-memtag-note"),
-        ] {
+        for (given, name) in
+            [(self.stack, "-z memtag-stack"), (self.heap, "-z memtag-heap"), (self.note, "--android-memtag-note")]
+        {
             if given {
                 warn(&format!("-z memtag-mode is none, leaving {name} a no-op"));
             }
@@ -126,11 +124,7 @@ impl Memtag {
 
     /// The note's descriptor word, when the output carries the note.
     pub fn note_bits(&self, aarch64: bool) -> Option<u32> {
-        let mode = if self.legacy {
-            self.mode?
-        } else {
-            self.tags().filter(|_| self.note && aarch64)?
-        };
+        let mode = if self.legacy { self.mode? } else { self.tags().filter(|_| self.note && aarch64)? };
         Some(mode.bits() | u32::from(self.heap) << 2 | u32::from(self.stack) << 3)
     }
 

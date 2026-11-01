@@ -41,37 +41,19 @@ impl Backend {
 
     fn read(manifest: &Path) -> Result<Self> {
         let value: serde_json::Value = serde_json::from_slice(&std::fs::read(manifest)?)?;
-        let major = value["llvm_major"]
-            .as_u64()
-            .context("missing LLVM major version")?;
+        let major = value["llvm_major"].as_u64().context("missing LLVM major version")?;
         let resolve = |key: &str| -> Result<PathBuf> {
-            let path = Path::new(
-                value[key]
-                    .as_str()
-                    .with_context(|| format!("missing {key}"))?,
-            );
+            let path = Path::new(value[key].as_str().with_context(|| format!("missing {key}"))?);
             ensure!(
-                !path.as_os_str().is_empty()
-                    && path
-                        .components()
-                        .all(|c| matches!(c, std::path::Component::Normal(_))),
+                !path.as_os_str().is_empty() && path.components().all(|c| matches!(c, std::path::Component::Normal(_))),
                 "backend {key} must be a relative path within the installation"
             );
             let path = manifest.parent().unwrap().join(path);
-            ensure!(
-                path.is_file(),
-                "backend {key} not found: {}",
-                path.display()
-            );
+            ensure!(path.is_file(), "backend {key} not found: {}", path.display());
             Ok(path)
         };
-        let digest = value["helper_sha256"]
-            .as_str()
-            .context("missing or invalid adapter SHA256")?;
-        ensure!(
-            digest.len() == 64 && digest.bytes().all(|b| b.is_ascii_hexdigit()),
-            "invalid adapter SHA256"
-        );
+        let digest = value["helper_sha256"].as_str().context("missing or invalid adapter SHA256")?;
+        ensure!(digest.len() == 64 && digest.bytes().all(|b| b.is_ascii_hexdigit()), "invalid adapter SHA256");
         let helper_sha256 = digest.to_ascii_lowercase();
         Ok(Self {
             library: resolve("library")?,
@@ -92,15 +74,8 @@ impl Backend {
         );
         // Verify consistency with the packaged helper, not its origin.
         let bytes = std::fs::read(&self.helper)?;
-        let actual: String = bald_sha256::sha256(&bytes)
-            .iter()
-            .map(|byte| format!("{byte:02x}"))
-            .collect();
-        ensure!(
-            actual == self.helper_sha256,
-            "backend adapter SHA256 mismatch: {}",
-            self.helper.display()
-        );
+        let actual: String = bald_sha256::sha256(&bytes).iter().map(|byte| format!("{byte:02x}")).collect();
+        ensure!(actual == self.helper_sha256, "backend adapter SHA256 mismatch: {}", self.helper.display());
         Compiler::open(&self.helper, runtime)?;
         Ok(())
     }
@@ -159,11 +134,7 @@ impl Options {
         mut probe: impl FnMut(&Path) -> Result<()>,
     ) -> Result<PathBuf> {
         let version = runtime.version();
-        if let Some(path) = self
-            .helper
-            .clone()
-            .or_else(|| std::env::var_os("BALD_LTO_ADAPTER").map(Into::into))
-        {
+        if let Some(path) = self.helper.clone().or_else(|| std::env::var_os("BALD_LTO_ADAPTER").map(Into::into)) {
             probe(&path)?;
             Compiler::open(&path, runtime)?;
             return Ok(path);
@@ -181,10 +152,7 @@ impl Options {
         } else {
             ("lib", ".so")
         };
-        let names = [
-            format!("{prefix}bald-lto-{major}{suffix}"),
-            format!("{prefix}bald-lto{suffix}"),
-        ];
+        let names = [format!("{prefix}bald-lto-{major}{suffix}"), format!("{prefix}bald-lto{suffix}")];
         let mut dirs = Vec::new();
         if let Some(dir) = library.parent() {
             dirs.push(dir.to_path_buf());
@@ -194,9 +162,7 @@ impl Options {
             dirs.push(dir.to_path_buf());
             dirs.push(dir.join("../lib/bald/wasm-lto"));
         }
-        dirs.extend(std::env::split_paths(
-            &std::env::var_os("PATH").unwrap_or_default(),
-        ));
+        dirs.extend(std::env::split_paths(&std::env::var_os("PATH").unwrap_or_default()));
         let mut checked = std::collections::HashSet::new();
         // A discovered helper that does not load with this libLTO (built for
         // another LLVM, or for another build of the same release, so that
@@ -265,14 +231,10 @@ impl Options {
 /// What to run to give `library` a helper: build one with its LLVM's
 /// llvm-config into this linker's directory, which discovery searches.
 fn helper_message(version: &str, library: &Path, skipped: &[String]) -> String {
-    let library = library
-        .canonicalize()
-        .unwrap_or_else(|_| library.to_owned());
+    let library = library.canonicalize().unwrap_or_else(|_| library.to_owned());
     let directory = library.parent().unwrap_or(Path::new("."));
-    let config = directory
-        .parent()
-        .unwrap_or(directory)
-        .join(format!("bin/llvm-config{}", std::env::consts::EXE_SUFFIX));
+    let config =
+        directory.parent().unwrap_or(directory).join(format!("bin/llvm-config{}", std::env::consts::EXE_SUFFIX));
     let sdk = if config.is_file() {
         String::new()
     } else {
@@ -284,11 +246,7 @@ fn helper_message(version: &str, library: &Path, skipped: &[String]) -> String {
         .ok()
         .and_then(|exe| Some(exe.parent()?.to_owned()))
         .unwrap_or_else(|| directory.to_owned());
-    let embedded = if bald_lto_built::builtin::embedded() {
-        ""
-    } else {
-        "; this bald embeds no LLVM LTO helper"
-    };
+    let embedded = if bald_lto_built::builtin::embedded() { "" } else { "; this bald embeds no LLVM LTO helper" };
     format!(
         "LTO requires a shared helper matching libLTO {} ({version}); build one with \
          `bald-lto-build --llvm-config {} --install-dir {}`{sdk} (install that tool with \
@@ -296,18 +254,13 @@ fn helper_message(version: &str, library: &Path, skipped: &[String]) -> String {
         library.display(),
         config.display(),
         install.display(),
-        if skipped.is_empty() {
-            String::new()
-        } else {
-            format!("; skipped: {}", skipped.join(", "))
-        }
+        if skipped.is_empty() { String::new() } else { format!("; skipped: {}", skipped.join(", ")) }
     )
 }
 
 /// The command that installs `bald-lto-build` (`--path crates/bald-lto-build`
 /// in a checkout).
-pub const INSTALL_BUILD_TOOL: &str =
-    "cargo install --locked --git https://github.com/kevinheavey/bald bald-lto-build";
+pub const INSTALL_BUILD_TOOL: &str = "cargo install --locked --git https://github.com/kevinheavey/bald bald-lto-build";
 
 /// No helper, or only discovered helpers that do not load with this libLTO:
 /// a driver with another way to compile may use it.
@@ -323,10 +276,7 @@ impl std::fmt::Display for NoMatchingHelper {
 impl std::error::Error for NoMatchingHelper {}
 
 pub(crate) fn llvm_major(text: &str) -> Option<u32> {
-    text.split(|c: char| !c.is_ascii_digit())
-        .find(|s| !s.is_empty())?
-        .parse()
-        .ok()
+    text.split(|c: char| !c.is_ascii_digit()).find(|s| !s.is_empty())?.parse().ok()
 }
 
 pub struct Request<'a> {
@@ -366,94 +316,54 @@ fn compile_request<'a>(
     let emits = request.options.emit_llvm || request.options.emit_asm || request.options.index_only;
     if request.options.index_only {
         if let Some(root) = request.cache {
-            std::fs::create_dir_all(root)
-                .with_context(|| format!("creating ThinLTO cache {}", root.display()))?;
+            std::fs::create_dir_all(root).with_context(|| format!("creating ThinLTO cache {}", root.display()))?;
         }
     }
     // Saved-stage hooks must run even when a cached native object exists.
-    let cache = (request
-        .cache
-        .filter(|_| !emits && !request.options.save_temps))
-    .map(|root| crate::cache::namespace(root, compiler.cache_fingerprints()?, &request))
-    .transpose()?;
-    let request = Request {
-        cache: cache.as_deref(),
-        ..request
-    };
+    let cache = (request.cache.filter(|_| !emits && !request.options.save_temps))
+        .map(|root| crate::cache::namespace(root, compiler.cache_fingerprints()?, &request))
+        .transpose()?;
+    let request = Request { cache: cache.as_deref(), ..request };
     let opts = request.options;
     let mut modules = vec![];
     for module in request.modules {
         let mut identifier = Cow::Borrowed(module.identifier);
         if let Some(replacement) = opts.suffix_replace.as_ref().filter(|_| opts.index_only) {
-            let (old, new) = replacement
-                .split_once(';')
-                .context("invalid ThinLTO suffix replacement")?;
+            let (old, new) = replacement.split_once(';').context("invalid ThinLTO suffix replacement")?;
             if let Some(prefix) = identifier.strip_suffix(old) {
                 identifier = Cow::Owned(format!("{prefix}{new}"));
             }
         }
         // Retain borrowed resolutions until the compact message is encoded.
-        modules.push(ModulePayload {
-            identifier,
-            symbols: &module.resolutions,
-        });
+        modules.push(ModulePayload { identifier, symbols: &module.resolutions });
     }
-    let prefixes: Vec<_> = opts
-        .prefix_replace
-        .as_deref()
-        .unwrap_or("")
-        .split(';')
-        .collect();
+    let prefixes: Vec<_> = opts.prefix_replace.as_deref().unwrap_or("").split(';').collect();
     let mut flags = 0;
     for (enabled, bit) in [
         (opts.process_lifetime, request_data::PROCESS_LIFETIME),
         (request.pic, request_data::PIC),
-        (
-            opts.preserve_relocation_model,
-            request_data::PRESERVE_RELOCATION_MODEL,
-        ),
-        (
-            request
-                .llvm_args
-                .iter()
-                .any(|a| a == "-disable-llvm-verifier"),
-            request_data::DISABLE_VERIFY,
-        ),
+        (opts.preserve_relocation_model, request_data::PRESERVE_RELOCATION_MODEL),
+        (request.llvm_args.iter().any(|a| a == "-disable-llvm-verifier"), request_data::DISABLE_VERIFY),
         (opts.debug_pass_manager, request_data::DEBUG_PASS_MANAGER),
         (opts.index_only, request_data::INDEX_ONLY),
-        (
-            opts.emit_indexes || opts.index_only,
-            request_data::EMIT_INDEXES,
-        ),
+        (opts.emit_indexes || opts.index_only, request_data::EMIT_INDEXES),
         (opts.emit_imports, request_data::EMIT_IMPORTS),
         (opts.emit_llvm, request_data::EMIT_LLVM),
         (opts.emit_asm, request_data::EMIT_ASM),
         (opts.force_multiple, request_data::FORCE_MULTIPLE),
         (opts.save_macho_objects, request_data::SAVE_MACHO_OBJECTS),
-        (
-            opts.profiles
-                .as_ref()
-                .is_some_and(|profile| profile.generate_cs),
-            request_data::CS_PROFILE_GENERATE,
-        ),
+        (opts.profiles.as_ref().is_some_and(|profile| profile.generate_cs), request_data::CS_PROFILE_GENERATE),
     ] {
         if enabled {
             flags |= bit;
         }
     }
     fn optional_path(path: Option<&Path>) -> Result<&str> {
-        path.map(request_data::path)
-            .transpose()
-            .map(|p| p.unwrap_or(""))
+        path.map(request_data::path).transpose().map(|p| p.unwrap_or(""))
     }
     let config = request_data::Config {
         discarded_comdats: &opts.discarded_comdats,
-        flags: flags
-            | if native.is_some_and(|s| s.linker_redefined) {
-                request_data::LINKER_REDEFINED
-            } else {
-                0
-            },
+        flags: flags | if native.is_some_and(|s| s.linker_redefined) { request_data::LINKER_REDEFINED } else { 0 },
         opt: u32::from(request.optimize),
         cgo: u32::from(opts.codegen_level.unwrap_or(2)),
         threads: bald_execution::limit(request.threads).try_into()?,
@@ -480,10 +390,7 @@ fn compile_request<'a>(
     };
     let payload = request_data::encode(&config, &modules)?;
     let objects = compiler.run_selected(&payload, request.modules, select)?;
-    ensure!(
-        opts.index_only || !objects.is_empty(),
-        "LLVM helper produced no objects"
-    );
+    ensure!(opts.index_only || !objects.is_empty(), "LLVM helper produced no objects");
     Ok(objects)
 }
 
@@ -508,29 +415,15 @@ mod tests {
         std::fs::create_dir_all(library.parent().unwrap()).unwrap();
         std::fs::write(&library, b"").unwrap();
         let message = helper_message("LLVM version 18.1.3", &library, &[]);
-        let config = library
-            .canonicalize()
-            .unwrap()
-            .parent()
-            .unwrap()
-            .parent()
-            .unwrap()
-            .join("bin/llvm-config");
+        let config = library.canonicalize().unwrap().parent().unwrap().parent().unwrap().join("bin/llvm-config");
         let exe = std::env::current_exe().unwrap();
         let install = exe.parent().unwrap_or(Path::new("."));
-        let command = format!(
-            "`bald-lto-build --llvm-config {} --install-dir {}`",
-            config.display(),
-            install.display()
-        );
+        let command =
+            format!("`bald-lto-build --llvm-config {} --install-dir {}`", config.display(), install.display());
         assert!(message.contains(&command), "{message}");
         assert!(message.contains(INSTALL_BUILD_TOOL), "{message}");
         assert!(message.contains("llvm-<major>-dev"), "{message}");
         assert!(!message.contains("cargo run"), "{message}");
-        assert_eq!(
-            message.contains("embeds no LLVM LTO helper"),
-            !bald_lto_built::builtin::embedded(),
-            "{message}"
-        );
+        assert_eq!(message.contains("embeds no LLVM LTO helper"), !bald_lto_built::builtin::embedded(), "{message}");
     }
 }

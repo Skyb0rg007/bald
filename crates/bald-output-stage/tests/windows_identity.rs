@@ -13,10 +13,7 @@ fn input_and_output_identity_agree_for_hardlinks() {
     let output = file_identity(&file, &metadata).unwrap();
     assert_eq!(output, FileIdentity(input.device, input.inode));
     let peer = std::fs::File::open(&peer).unwrap();
-    assert_eq!(
-        file_identity(&peer, &peer.metadata().unwrap()),
-        Some(output)
-    );
+    assert_eq!(file_identity(&peer, &peer.metadata().unwrap()), Some(output));
     assert!(!windows_single_link(&file));
     drop(peer);
     std::fs::remove_file(directory.path().join("peer")).unwrap();

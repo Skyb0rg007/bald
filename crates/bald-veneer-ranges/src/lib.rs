@@ -30,11 +30,7 @@ impl AllocatedRanges {
         ranges.sort_unstable();
         let starts = ranges.iter().map(|&(start, _, _)| start).collect();
         ends.sort_unstable();
-        Self {
-            starts,
-            ends,
-            isolated: isolated(&ranges, outsecs.len()),
-        }
+        Self { starts, ends, isolated: isolated(&ranges, outsecs.len()) }
     }
 
     fn unique(&self, target: u64) -> bool {
@@ -45,12 +41,7 @@ impl AllocatedRanges {
 
     /// Overlapping script sections must still be treated as cross-section
     /// calls because their relative movement is not known.
-    pub fn local_target_offset(
-        &self,
-        output: OutputSectionId,
-        source: &OutputSection,
-        target: u64,
-    ) -> Option<u64> {
+    pub fn local_target_offset(&self, output: OutputSectionId, source: &OutputSection, target: u64) -> Option<u64> {
         (source.flags & SHF_ALLOC != 0
             && target >= source.addr
             && target < source.addr.saturating_add(source.size)
@@ -78,26 +69,11 @@ mod tests {
 
     #[test]
     fn isolation_matches_pairwise_overlap() {
-        let ranges = [
-            (0, 10),
-            (10, 20),
-            (12, 15),
-            (30, 40),
-            (35, 36),
-            (50, 60),
-            (50, 60),
-        ];
-        let indexed: Vec<_> = ranges
-            .iter()
-            .enumerate()
-            .map(|(index, &(start, end))| (start, end, index))
-            .collect();
+        let ranges = [(0, 10), (10, 20), (12, 15), (30, 40), (35, 36), (50, 60), (50, 60)];
+        let indexed: Vec<_> = ranges.iter().enumerate().map(|(index, &(start, end))| (start, end, index)).collect();
         let actual = isolated(&indexed, ranges.len());
         for (index, &(start, end)) in ranges.iter().enumerate() {
-            let overlaps = ranges
-                .iter()
-                .enumerate()
-                .any(|(other, &(s, e))| other != index && s < end && start < e);
+            let overlaps = ranges.iter().enumerate().any(|(other, &(s, e))| other != index && s < end && start < e);
             assert_eq!(actual[index], !overlaps, "range {index}");
         }
     }
@@ -113,10 +89,7 @@ mod tests {
         index.starts.sort_unstable();
         index.ends.sort_unstable();
         for target in (0..40).chain([u64::MAX - 1, u64::MAX]) {
-            let count = ranges
-                .iter()
-                .filter(|&&(start, end)| start <= target && target < end)
-                .count();
+            let count = ranges.iter().filter(|&&(start, end)| start <= target && target < end).count();
             assert_eq!(index.unique(target), count == 1, "address {target}");
         }
     }

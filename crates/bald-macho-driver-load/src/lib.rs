@@ -10,9 +10,7 @@ use bald_macho_driver_lto::run_lto;
 use bald_macho_driver_paths::{Search, find_framework, find_lib, macho_target_cputype};
 use bald_macho_fat::{fat_slice_for, is_fat};
 use bald_macho_input as macho_input;
-use bald_macho_load_types::{
-    ArchiveMember, DylibKind, LoadRequest, LoadedInput, LoadedInputs, LoadedState,
-};
+use bald_macho_load_types::{ArchiveMember, DylibKind, LoadRequest, LoadedInput, LoadedInputs, LoadedState};
 use bald_macho_types as macho;
 use rayon::prelude::*;
 use rustc_hash::{FxHashMap, FxHashSet};
@@ -33,22 +31,13 @@ pub fn load<'link>(
     let paths = resolve_input_paths(input_context, &request)?;
     let target = macho_target_cputype(request.options.arch.as_deref(), &paths);
     let target_cputype = target.0;
-    let loaded = load_resolved_inputs(
-        input_context,
-        &paths,
-        target,
-        request.options.objc_load,
-        diagnostics,
-    )?;
+    let loaded = load_resolved_inputs(input_context, &paths, target, request.options.objc_load, diagnostics)?;
     let mut duplicate_archives = Vec::new();
     if request.options.warn_duplicate_libraries {
         let mut seen = FxHashSet::default();
         let mut warned = FxHashSet::default();
         for ((path, _, _, _), input) in paths.iter().zip(&loaded) {
-            if matches!(
-                input,
-                LoadedInput::Object(_) | LoadedInput::Bitcode(..) | LoadedInput::Dylib(..)
-            ) {
+            if matches!(input, LoadedInput::Object(_) | LoadedInput::Bitcode(..) | LoadedInput::Dylib(..)) {
                 continue;
             }
             let identity = std::fs::canonicalize(path).unwrap_or_else(|_| path.clone());
@@ -63,21 +52,10 @@ pub fn load<'link>(
     let explicit_dylibs = state.dylibs.len();
     let mut foreign_objects = Vec::new();
     let arch = request.options.arch.as_deref();
-    drop_foreign_objects(
-        &mut state.objects,
-        arch,
-        target_cputype,
-        &mut foreign_objects,
-    );
+    drop_foreign_objects(&mut state.objects, arch, target_cputype, &mut foreign_objects);
 
-    let mut missing_autolinks = add_autolinked_libraries(
-        input_context,
-        &mut state,
-        &request,
-        &paths,
-        target,
-        diagnostics,
-    )?;
+    let mut missing_autolinks =
+        add_autolinked_libraries(input_context, &mut state, &request, &paths, target, diagnostics)?;
     phase("parse");
     let entries = if request.shared || request.options.bundle || request.relocatable {
         Vec::new()
@@ -95,44 +73,35 @@ pub fn load<'link>(
             .filter(|name| !name.bytes().any(|byte| b"*?[".contains(&byte)))
             .map(|name| name.as_bytes()),
     );
-    run_lto(
-        input_context,
-        &mut state,
-        &request,
-        &roots,
-        phase,
-        &mut |state| {
-            let before = (
+    run_lto(input_context, &mut state, &request, &roots, phase, &mut |state| {
+        let before = (
+            state.objects.len(),
+            state.dylibs.len(),
+            state.archive_members.len(),
+            state.bitcode.len(),
+            state.bitcode_members.len(),
+        );
+        missing_autolinks.extend(add_autolinked_libraries(
+            input_context,
+            state,
+            &request,
+            &paths,
+            target,
+            diagnostics,
+        )?);
+        Ok(before
+            != (
                 state.objects.len(),
                 state.dylibs.len(),
                 state.archive_members.len(),
                 state.bitcode.len(),
                 state.bitcode_members.len(),
-            );
-            missing_autolinks.extend(add_autolinked_libraries(
-                input_context,
-                state,
-                &request,
-                &paths,
-                target,
-                diagnostics,
-            )?);
-            Ok(before
-                != (
-                    state.objects.len(),
-                    state.dylibs.len(),
-                    state.archive_members.len(),
-                    state.bitcode.len(),
-                    state.bitcode_members.len(),
-                ))
-        },
-    )?;
+            ))
+    })?;
     // LTO selection takes members out; its links are left unshadowed.
     let preceding = preceding.filter(|p| p.len() == state.archive_members.len());
     let first_exporters = match &preceding {
-        Some(preceding) => {
-            dylib_first_exporters(input_context, &state, &request, (preceding, target_cputype))?
-        }
+        Some(preceding) => dylib_first_exporters(input_context, &state, &request, (preceding, target_cputype))?,
         None => FxHashMap::default(),
     };
     // A member is not loaded for a name a dylib before its archive exports.
@@ -150,24 +119,13 @@ pub fn load<'link>(
         preceding.is_some().then_some(&shadowed),
     )?;
     phase("extract");
-    drop_foreign_objects(
-        &mut state.objects,
-        arch,
-        target_cputype,
-        &mut foreign_objects,
-    );
+    drop_foreign_objects(&mut state.objects, arch, target_cputype, &mut foreign_objects);
 
     if state.objects.is_empty() && Arch::from_cputype(target_cputype).is_some() {
-        state
-            .objects
-            .push(macho_input::MachoObject::empty(target_cputype));
+        state.objects.push(macho_input::MachoObject::empty(target_cputype));
     }
     for object in &state.objects {
-        if request
-            .options
-            .platform_variant
-            .is_none_or(|variant| u32::from(object.platform) != variant.0)
-        {
+        if request.options.platform_variant.is_none_or(|variant| u32::from(object.platform) != variant.0) {
             object.validate_platform(request.options.platform_version.0)?;
         }
         bald_macho_eh_prune::validate_personalities(object)?;
@@ -207,19 +165,11 @@ pub fn load<'link>(
 fn dylibs_preceding_members(loaded: &[LoadedInput<'_>]) -> Option<Vec<usize>> {
     let members = |input: &LoadedInput<'_>| match input {
         LoadedInput::Archive(members) => members.len(),
-        LoadedInput::ObjcArchive(_, members) | LoadedInput::ArchiveBitcode { members, .. } => {
-            members.len()
-        }
-        LoadedInput::Object(_)
-        | LoadedInput::Dylib(..)
-        | LoadedInput::WholeArchive(_)
-        | LoadedInput::Bitcode(..) => 0,
+        LoadedInput::ObjcArchive(_, members) | LoadedInput::ArchiveBitcode { members, .. } => members.len(),
+        LoadedInput::Object(_) | LoadedInput::Dylib(..) | LoadedInput::WholeArchive(_) | LoadedInput::Bitcode(..) => 0,
     };
     let first_dylib = (loaded.iter()).position(|input| matches!(input, LoadedInput::Dylib(..)))?;
-    if !loaded[first_dylib..]
-        .iter()
-        .any(|input| members(input) != 0)
-    {
+    if !loaded[first_dylib..].iter().any(|input| members(input) != 0) {
         return None;
     }
     let mut dylibs = 0;
@@ -244,18 +194,13 @@ fn dylib_first_exporters<'link>(
         .filter(|&(_, &dylibs)| dylibs != 0)
         .map(|(member, _)| member.symbols())
         .collect();
-    let roots: Vec<&[u8]> = (symbols.iter())
-        .flat_map(|symbols| symbols.defined.iter().map(|name| name.bytes))
-        .collect();
+    let roots: Vec<&[u8]> =
+        (symbols.iter()).flat_map(|symbols| symbols.defined.iter().map(|name| name.bytes)).collect();
     let options = request.options;
     let parsed = bald_macho_driver_dylibs::parse(bald_macho_driver_dylibs::DylibRequest {
         input_context,
         record_paths: false,
-        missing: request
-            .options
-            .dependency_info
-            .as_ref()
-            .map(|_| &request.options.dependency_misses),
+        missing: request.options.dependency_info.as_ref().map(|_| &request.options.dependency_misses),
         overrides: &options.dylib_files,
         inputs,
         objects: &state.objects,
@@ -278,8 +223,7 @@ fn dylib_first_exporters<'link>(
     })?;
     let mut first = FxHashMap::default();
     for (index, dylib) in parsed.dylibs.iter().enumerate() {
-        let position = (index.checked_sub(inputs.len()))
-            .map_or(index, |implicit| parsed.implicit_parents[implicit]);
+        let position = (index.checked_sub(inputs.len())).map_or(index, |implicit| parsed.implicit_parents[implicit]);
         let weak: FxHashSet<_> = dylib.weak_exports.iter().collect();
         for name in &dylib.exports {
             if weak.contains(name) {
@@ -324,11 +268,7 @@ fn drop_foreign_objects(
 
 fn search<'a>(request: &'a LoadRequest<'_, '_>) -> Search<'a> {
     Search {
-        missing: request
-            .options
-            .dependency_info
-            .as_ref()
-            .map(|_| &request.options.dependency_misses),
+        missing: request.options.dependency_info.as_ref().map(|_| &request.options.dependency_misses),
         syslibroot: &request.options.syslibroot,
         dylibs_first: request.options.search_dylibs_first,
         no_defaults: request.options.no_default_search,
@@ -337,23 +277,14 @@ fn search<'a>(request: &'a LoadRequest<'_, '_>) -> Search<'a> {
 }
 
 /// Resolve only `-hidden-l` inputs when applying visibility to a patch.
-pub fn hidden_archives(
-    context: &InputContext<'_>,
-    request: &LoadRequest<'_, '_>,
-) -> Result<Vec<PathBuf>> {
+pub fn hidden_archives(context: &InputContext<'_>, request: &LoadRequest<'_, '_>) -> Result<Vec<PathBuf>> {
     let mut paths = Vec::with_capacity(request.options.hidden_inputs.len());
     if request.options.hidden_inputs.is_empty() {
         return Ok(paths);
     }
     let mut seen = FxHashSet::default();
     for (index, input) in request.inputs.iter().enumerate() {
-        let resolved = resolve_input_paths(
-            context,
-            &LoadRequest {
-                inputs: std::slice::from_ref(input),
-                ..*request
-            },
-        )?;
+        let resolved = resolve_input_paths(context, &LoadRequest { inputs: std::slice::from_ref(input), ..*request })?;
         for (path, _, _, _) in resolved {
             if seen.insert(path.clone()) && request.options.hidden_inputs.contains(&index) {
                 paths.push(path);
@@ -374,17 +305,12 @@ fn resolve_input_paths(
             InputKind::File(path) => PathBuf::from(path.as_ref()),
             InputKind::NativeFile(path) => path.clone(),
             InputKind::ScriptFile(file) => file.path.clone(),
-            InputKind::Lib(name) => {
-                find_lib(input_context, name, request.lib_dirs, &search(request))
-                    .ok_or_else(|| anyhow::anyhow!("library -l{name} not found"))?
+            InputKind::Lib(name) => find_lib(input_context, name, request.lib_dirs, &search(request))
+                .ok_or_else(|| anyhow::anyhow!("library -l{name} not found"))?,
+            InputKind::Framework(name) => {
+                find_framework(input_context, name, &request.options.framework_dirs, &search(request))
+                    .ok_or_else(|| anyhow::anyhow!("framework {name} not found"))?
             }
-            InputKind::Framework(name) => find_framework(
-                input_context,
-                name,
-                &request.options.framework_dirs,
-                &search(request),
-            )
-            .ok_or_else(|| anyhow::anyhow!("framework {name} not found"))?,
         };
         if matches!(input.kind, InputKind::Framework(_)) && !frameworks.insert(path.clone()) {
             continue;
@@ -405,15 +331,7 @@ fn load_resolved_inputs<'link>(
     // Collection remains ordered: first definition wins and section layout
     // follows command-line order even though parsing happens in parallel.
     let mut loaded = par_collect_ok(paths.par_iter().map(|(path, whole, weak, _)| {
-        load_resolved_input(
-            input_context,
-            path,
-            *whole,
-            *weak,
-            target,
-            objc_load,
-            diagnostics,
-        )
+        load_resolved_input(input_context, path, *whole, *weak, target, objc_load, diagnostics)
     }))?;
     // --start-lib contributes lazy providers without loading the object body.
     for (index, input) in loaded.iter_mut().enumerate() {
@@ -422,9 +340,7 @@ fn load_resolved_inputs<'link>(
         }
         let value = std::mem::replace(input, LoadedInput::Archive(Vec::new()));
         *input = match value {
-            LoadedInput::Object(object) => {
-                LoadedInput::Archive(vec![ArchiveMember::Parsed(object)])
-            }
+            LoadedInput::Object(object) => LoadedInput::Archive(vec![ArchiveMember::Parsed(object)]),
             LoadedInput::Bitcode(name, data) => LoadedInput::ArchiveBitcode {
                 source_order: vec![data.as_ptr() as usize],
                 forced: Vec::new(),
@@ -445,18 +361,14 @@ fn load_resolved_inputs<'link>(
     if objc_load || paths.iter().any(|(_, whole, _, _)| *whole) {
         let mut seen = FxHashMap::default();
         for index in 0..loaded.len() {
-            if matches!(
-                loaded[index],
-                LoadedInput::Object(_) | LoadedInput::Bitcode(..) | LoadedInput::Dylib(..)
-            ) {
+            if matches!(loaded[index], LoadedInput::Object(_) | LoadedInput::Bitcode(..) | LoadedInput::Dylib(..)) {
                 continue;
             }
             // LLD keys repeated archives by their resolved spelling: a
             // distinct symlink path remains a distinct input occurrence.
             let identity = &paths[index].0;
             if let Some(&previous) = seen.get(identity) {
-                let duplicate =
-                    std::mem::replace(&mut loaded[index], LoadedInput::Archive(Vec::new()));
+                let duplicate = std::mem::replace(&mut loaded[index], LoadedInput::Archive(Vec::new()));
                 // A later force_load upgrades the first occurrence in place,
                 // retaining its precedence relative to intervening dylibs.
                 if paths[index].1 {
@@ -481,50 +393,22 @@ fn load_resolved_input<'link>(
 ) -> Result<LoadedInput<'link>> {
     let data = mmap_input_meta(input_context, path)?.0;
     let data = if is_fat(data) {
-        fat_slice_for(
-            &bald_input_file_name::of_path(path),
-            data,
-            target_cputype,
-            target_subtype,
-        )?
+        fat_slice_for(&bald_input_file_name::of_path(path), data, target_cputype, target_subtype)?
     } else {
         data
     };
 
     if bald_llvm_lto::is_bitcode(data) {
-        return Ok(LoadedInput::Bitcode(
-            bald_input_file_name::of_path(path).into_owned(),
-            data,
-        ));
+        return Ok(LoadedInput::Bitcode(bald_input_file_name::of_path(path).into_owned(), data));
     }
     if bald_macho_dylib::is_tbd(data) {
-        return Ok(LoadedInput::Dylib(
-            path.to_path_buf(),
-            DylibKind::Tbd,
-            weak,
-            data,
-        ));
+        return Ok(LoadedInput::Dylib(path.to_path_buf(), DylibKind::Tbd, weak, data));
     }
-    if matches!(
-        bald_macho_read::filetype(data),
-        macho::MH_DYLIB | macho::MH_DYLIB_STUB
-    ) {
-        return Ok(LoadedInput::Dylib(
-            path.to_path_buf(),
-            DylibKind::Binary,
-            weak,
-            data,
-        ));
+    if matches!(bald_macho_read::filetype(data), macho::MH_DYLIB | macho::MH_DYLIB_STUB) {
+        return Ok(LoadedInput::Dylib(path.to_path_buf(), DylibKind::Binary, weak, data));
     }
     if data.starts_with(bald_ar::ARCHIVE_MAGIC) || data.starts_with(bald_ar::THIN_MAGIC) {
-        return load_archive(
-            input_context,
-            path,
-            data,
-            whole_archive,
-            objc_load,
-            diagnostics,
-        );
+        return load_archive(input_context, path, data, whole_archive, objc_load, diagnostics);
     }
 
     Ok(LoadedInput::Object(
@@ -537,12 +421,7 @@ fn partition_loaded_inputs<'link>(loaded: Vec<LoadedInput<'link>>) -> LoadedStat
     let mut state = LoadedState {
         input_order: loaded
             .iter()
-            .any(|input| {
-                matches!(
-                    input,
-                    LoadedInput::Bitcode(..) | LoadedInput::ArchiveBitcode { .. }
-                )
-            })
+            .any(|input| matches!(input, LoadedInput::Bitcode(..) | LoadedInput::ArchiveBitcode { .. }))
             .then(Default::default),
         objects: Vec::with_capacity(loaded.len()),
         ..LoadedState::default()
@@ -556,12 +435,7 @@ fn partition_loaded_inputs<'link>(loaded: Vec<LoadedInput<'link>>) -> LoadedStat
 fn add_loaded_input<'link>(state: &mut LoadedState<'link>, input: LoadedInput<'link>) {
     let position = state.next_input;
     state.next_input += 1;
-    if state.input_order.is_none()
-        && matches!(
-            input,
-            LoadedInput::Bitcode(..) | LoadedInput::ArchiveBitcode { .. }
-        )
-    {
+    if state.input_order.is_none() && matches!(input, LoadedInput::Bitcode(..) | LoadedInput::ArchiveBitcode { .. }) {
         state.input_order = Some(Box::new(
             state
                 .objects
@@ -615,30 +489,19 @@ fn add_loaded_input<'link>(state: &mut LoadedState<'link>, input: LoadedInput<'l
             state.dylibs.push((path, kind, weak, data));
         }
         LoadedInput::Bitcode(name, data) => state.bitcode.push(NativeInput::named(data, name)),
-        LoadedInput::ArchiveBitcode {
-            forced,
-            members,
-            bitcode,
-            whole,
-            ..
-        } => {
+        LoadedInput::ArchiveBitcode { forced, members, bitcode, whole, .. } => {
             state.objects.extend(forced);
             state.archive_members.extend(members);
             if whole {
-                state
-                    .bitcode
-                    .extend(bitcode.into_iter().map(|(name, identifier, data)| {
-                        NativeInput::named(data, name).with_identifier(identifier)
-                    }));
+                state.bitcode.extend(
+                    bitcode
+                        .into_iter()
+                        .map(|(name, identifier, data)| NativeInput::named(data, name).with_identifier(identifier)),
+                );
             } else {
-                state.bitcode_members.extend(bitcode.into_iter().map(
-                    |(name, identifier, data)| {
-                        (
-                            name.clone(),
-                            NativeInput::named(data, name).with_identifier(identifier),
-                        )
-                    },
-                ));
+                state.bitcode_members.extend(bitcode.into_iter().map(|(name, identifier, data)| {
+                    (name.clone(), NativeInput::named(data, name).with_identifier(identifier))
+                }));
             }
         }
         LoadedInput::Archive(members) => state.archive_members.extend(members),
@@ -669,8 +532,7 @@ fn add_autolinked_libraries<'link>(
     if seen.is_empty() {
         seen.extend(paths.iter().map(|(path, _, _, _)| path.clone()));
     }
-    let options = |objects: &[macho_input::MachoObject<'link>],
-                   members: &[ArchiveMember<'link>]| {
+    let options = |objects: &[macho_input::MachoObject<'link>], members: &[ArchiveMember<'link>]| {
         objects
             .iter()
             .map(|object| object.linker_options.as_slice())
@@ -709,18 +571,14 @@ fn add_autolinked_libraries<'link>(
             };
             let Some(path) = resolved else {
                 let spelled = if framework { "framework" } else { "library" };
-                missing.push(format!(
-                    "auto-linked {spelled} not found for {}",
-                    option.join(" ")
-                ));
+                missing.push(format!("auto-linked {spelled} not found for {}", option.join(" ")));
                 continue;
             };
             if !seen.insert(path.clone()) {
                 continue;
             }
             // -force_load_swift_libs: lld loads `-lswift*` archives whole.
-            let whole =
-                !framework && request.options.force_load_swift_libs && name.starts_with("swift");
+            let whole = !framework && request.options.force_load_swift_libs && name.starts_with("swift");
             let loaded = load_resolved_input(
                 input_context,
                 &path,
@@ -758,10 +616,7 @@ fn archive_link_roots<'a>(
     roots
 }
 
-fn trace_loaded_inputs(
-    objects: &[macho_input::MachoObject<'_>],
-    dylibs: &[(PathBuf, DylibKind, bool, &[u8])],
-) {
+fn trace_loaded_inputs(objects: &[macho_input::MachoObject<'_>], dylibs: &[(PathBuf, DylibKind, bool, &[u8])]) {
     for object in objects {
         use std::io::Write;
         let mut stdout = std::io::stdout().lock();
@@ -782,18 +637,13 @@ pub fn enable_copy_hashes(context: &InputContext<'_>, ordinary: bool) {
         context.cache_recorder().enable_copy_hash();
     }
 }
-fn attach_copy_hashes<'link>(
-    context: &InputContext<'link>,
-    objects: &mut [macho_input::MachoObject<'link>],
-) {
+fn attach_copy_hashes<'link>(context: &InputContext<'link>, objects: &mut [macho_input::MachoObject<'link>]) {
     let Some(slot) = context.cache_recorder().copy_hashes() else {
         return;
     };
     let plans = slot.get_or_init(|| {
         context.cache_read().with_recorded_inputs(|notes| {
-            bald_input_copy_hash::Plans::new(
-                notes.iter().filter_map(|note| note.content_hash.plan()),
-            )
+            bald_input_copy_hash::Plans::new(notes.iter().filter_map(|note| note.content_hash.plan()))
         })
     });
     if plans.is_empty() {
@@ -820,10 +670,7 @@ pub fn report_copy_hashes(context: &InputContext<'_>, stats: bool) {
 }
 
 /// Only a full image emission needs a predecessor signature view.
-pub fn attach_signature_reuse(
-    context: &InputContext<'_>,
-    objects: &mut [macho_input::MachoObject<'_>],
-) {
+pub fn attach_signature_reuse(context: &InputContext<'_>, objects: &mut [macho_input::MachoObject<'_>]) {
     let reuse = bald_macho_sign_reuse::Reuse::open(context.cache_read()).map(std::sync::Arc::new);
     for object in objects {
         object.signature_reuse = reuse.clone();

@@ -29,13 +29,11 @@ impl Arena {
             && output.reserve.1 <= output.size
             && output.rva != 0
             && self.alignment.is_power_of_two()
-            && output.rva.checked_add(self.offset).is_some_and(|rva| {
-                rva.is_multiple_of(self.alignment) && rva.checked_add(self.capacity).is_some()
-            })
-            && self
-                .offset
-                .checked_add(self.capacity)
-                .is_some_and(|end| end <= output.cursor && end <= output.size)
+            && output
+                .rva
+                .checked_add(self.offset)
+                .is_some_and(|rva| rva.is_multiple_of(self.alignment) && rva.checked_add(self.capacity).is_some())
+            && self.offset.checked_add(self.capacity).is_some_and(|end| end <= output.cursor && end <= output.size)
     }
 }
 /// The caller supplies the independently proved selected size and alignment;
@@ -69,13 +67,8 @@ pub fn allocate(
         .and_then(|at| at.checked_add(alignment - 1))
         .ok_or("COMMON alignment overflows")?
         & !(alignment - 1);
-    let offset = coordinate
-        .checked_sub(output.rva)
-        .ok_or("COMMON coordinate overflows")?;
-    let capacity = size
-        .checked_add(size / 2)
-        .and_then(|n| n.checked_add(64))
-        .ok_or("COMMON capacity overflows")?;
+    let offset = coordinate.checked_sub(output.rva).ok_or("COMMON coordinate overflows")?;
+    let capacity = size.checked_add(size / 2).and_then(|n| n.checked_add(64)).ok_or("COMMON capacity overflows")?;
     let remaining = output
         .reserve
         .1
@@ -83,31 +76,13 @@ pub fn allocate(
         .checked_sub(offset)
         .ok_or_else(|| Decline::new(Kind::Capacity, "COMMON output reserve is exhausted"))?;
     let capacity = capacity.min(remaining);
-    let end = offset
-        .checked_add(capacity)
-        .ok_or("COMMON allocation overflows")?;
-    if capacity < size
-        || end > output.reserve.1
-        || end > output.size
-        || coordinate.checked_add(capacity).is_none()
-    {
-        return Err(Decline::new(
-            Kind::Capacity,
-            "COMMON output reserve is exhausted",
-        ));
+    let end = offset.checked_add(capacity).ok_or("COMMON allocation overflows")?;
+    if capacity < size || end > output.reserve.1 || end > output.size || coordinate.checked_add(capacity).is_none() {
+        return Err(Decline::new(Kind::Capacity, "COMMON output reserve is exhausted"));
     }
-    let arena = Arena {
-        output: output_index,
-        offset,
-        capacity,
-        alignment,
-    };
+    let arena = Arena { output: output_index, offset, capacity, alignment };
     output.cursor = end;
-    Ok(Allocation {
-        arena,
-        rva: coordinate,
-        size,
-    })
+    Ok(Allocation { arena, rva: coordinate, size })
 }
 pub fn key(generation: [u8; 16], name: u128) -> [u8; 16] {
     let mut key = Key::default();
@@ -122,11 +97,7 @@ pub fn load(session: &Session, generation: [u8; 16], name: u128) -> Option<Arena
 /// Cold COMMONs have exactly their selected size; subsequent native growth
 /// reserves spare room only for the changed binding. Full links save the same
 /// session after all derived records are staged.
-pub fn record(
-    session: &Session,
-    generation: [u8; 16],
-    prepared: &bald_pe_write_prepare::Prepared<'_>,
-) -> Option<()> {
+pub fn record(session: &Session, generation: [u8; 16], prepared: &bald_pe_write_prepare::Prepared<'_>) -> Option<()> {
     let Some(index) = prepared.common_out else {
         return Some(());
     };
@@ -139,10 +110,7 @@ pub fn record(
     let base = source.rva.checked_sub(output.rva)?;
     let mut rows = Vec::with_capacity(prepared.common_place.len());
     for (&name, &offset) in &prepared.common_place {
-        let at = prepared
-            .common_spans
-            .binary_search_by_key(&offset, |&(at, _)| at)
-            .ok()?;
+        let at = prepared.common_spans.binary_search_by_key(&offset, |&(at, _)| at).ok()?;
         let size = prepared.common_spans[at].1;
         let offset = base.checked_add(offset)?;
         let end = offset.checked_add(size)?;
@@ -153,12 +121,7 @@ pub fn record(
         // New selected alignments are independently checked before slot reuse.
         let address = output.rva.checked_add(offset)?;
         let alignment = 1u64.checked_shl(address.trailing_zeros().min(31))?;
-        let arena = Arena {
-            output: u32::try_from(index.index()).ok()?,
-            offset,
-            capacity: size,
-            alignment,
-        };
+        let arena = Arena { output: u32::try_from(index.index()).ok()?, offset, capacity: size, alignment };
         // Use the PE name key, rather than a separate hash namespace.
         let name = bald_pe_incr_ordered_state::symbol_key(name);
         rows.push((key(generation, name), codec::encode(arena)?));

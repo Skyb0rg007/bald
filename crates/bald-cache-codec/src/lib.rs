@@ -60,11 +60,7 @@ impl<'a> Cursor<'a> {
     /// Decode a counted collection after bounding its allocation by the
     /// remaining input. Each record must use at least `min_record_len` bytes.
     #[inline]
-    pub fn list<T>(
-        &mut self,
-        min_record_len: usize,
-        mut read: impl FnMut(&mut Self) -> Option<T>,
-    ) -> Option<Vec<T>> {
+    pub fn list<T>(&mut self, min_record_len: usize, mut read: impl FnMut(&mut Self) -> Option<T>) -> Option<Vec<T>> {
         let count = self.count(min_record_len)?;
         let mut records = Vec::with_capacity(count);
         for _ in 0..count {
@@ -99,8 +95,7 @@ impl<'a> Cursor<'a> {
         let bytes = &self.remaining()[..count * 16];
         let mut records = Vec::with_capacity(count);
         for (index, pair) in bytes.as_chunks::<16>().0.iter().enumerate() {
-            let Ok(start) = usize::try_from(u64::from_le_bytes(pair[..8].try_into().unwrap()))
-            else {
+            let Ok(start) = usize::try_from(u64::from_le_bytes(pair[..8].try_into().unwrap())) else {
                 self.take(index * 16 + 8)?;
                 return None;
             };
@@ -178,10 +173,7 @@ mod tests {
             assert!(!called);
         }
         bytes[..8].copy_from_slice(&2u64.to_le_bytes());
-        assert_eq!(
-            Cursor::new(&bytes).list(8, |c| u32::try_from(c.word()?).ok()),
-            None
-        );
+        assert_eq!(Cursor::new(&bytes).list(8, |c| u32::try_from(c.word()?).ok()), None);
     }
 
     #[test]
@@ -204,13 +196,7 @@ mod tests {
         write_usize(&mut bytes, 0x0102);
         write_blob(&mut bytes, b"abc");
         write_blob(&mut bytes, b"");
-        assert_eq!(
-            bytes,
-            [
-                2, 1, 0, 0, 0, 0, 0, 0, 3, 0, 0, 0, 0, 0, 0, 0, b'a', b'b', b'c', 0, 0, 0, 0, 0, 0,
-                0, 0
-            ]
-        );
+        assert_eq!(bytes, [2, 1, 0, 0, 0, 0, 0, 0, 3, 0, 0, 0, 0, 0, 0, 0, b'a', b'b', b'c', 0, 0, 0, 0, 0, 0, 0, 0]);
         let mut cursor = Cursor::new(&bytes);
         assert_eq!(cursor.num(), Some(0x0102));
         let blob = cursor.blob().unwrap();
@@ -261,10 +247,7 @@ mod tests {
         for value in [2, 0, 3, 3, 4] {
             write_usize(&mut bytes, value);
         }
-        assert_eq!(
-            Cursor::new(&bytes).ranges(4),
-            Some(Vec::from([(0, 3), (3, 4)]))
-        );
+        assert_eq!(Cursor::new(&bytes).ranges(4), Some(Vec::from([(0, 3), (3, 4)])));
         assert_eq!(Cursor::new(&bytes).ranges(3), None);
         bytes[8] = 4;
         assert_eq!(Cursor::new(&bytes).ranges(4), None);

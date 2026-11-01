@@ -15,11 +15,7 @@ pub struct ShardEntry {
 impl ShardEntry {
     #[inline(always)]
     pub const fn new(confirm: u64, name_len: u32, global_index: u32) -> Self {
-        Self {
-            confirm,
-            name_len,
-            global_index,
-        }
+        Self { confirm, name_len, global_index }
     }
 
     #[inline(always)]
@@ -132,11 +128,7 @@ impl DynamicSource {
 
     #[inline]
     pub const fn dso(self) -> Option<DsoId> {
-        if self.0 == 0 {
-            None
-        } else {
-            Some(DsoId::from_u32(self.0 - 1))
-        }
+        if self.0 == 0 { None } else { Some(DsoId::from_u32(self.0 - 1)) }
     }
 }
 
@@ -179,11 +171,7 @@ impl UniqueState {
         self.0 >= 2
     }
     pub const fn lost_file(self) -> Option<usize> {
-        if self.0 >= 2 && self.0 != u8::MAX {
-            Some(self.0 as usize - 2)
-        } else {
-            None
-        }
+        if self.0 >= 2 && self.0 != u8::MAX { Some(self.0 as usize - 2) } else { None }
     }
     pub const fn encode(self) -> u8 {
         self.0
@@ -213,11 +201,7 @@ pub const TLS_COMMON: u8 = 4;
 /// Whether a definition of the given TLS-ness conflicts with the references recorded in `tls`.
 #[inline]
 pub const fn tls_mismatch(tls: u8, definition_is_tls: bool) -> bool {
-    if definition_is_tls {
-        tls & TLS_PLAIN_REFERENCE != 0
-    } else {
-        tls & TLS_REFERENCE != 0
-    }
+    if definition_is_tls { tls & TLS_PLAIN_REFERENCE != 0 } else { tls & TLS_REFERENCE != 0 }
 }
 
 // Definition-history and TLS state must not enlarge this hot table.
@@ -233,8 +217,7 @@ pub enum StrongReference {
 
 // Replacing the sentinel-bearing Option<u32> must not enlarge the hot Global
 // record: the explicit state is representationally free.
-const _: [(); std::mem::size_of::<Option<u32>>()] =
-    [(); std::mem::size_of::<Option<StrongReference>>()];
+const _: [(); std::mem::size_of::<Option<u32>>()] = [(); std::mem::size_of::<Option<StrongReference>>()];
 
 /// Sparse regular-object history that final global resolution deliberately forgets but positional `--as-needed` selection still needs.
 #[derive(Clone, Copy, Debug)]
@@ -350,11 +333,7 @@ pub fn merge_visibility(current: u8, incoming: u8) -> u8 {
         3 => 1, // STV_PROTECTED
         _ => 0, // STV_DEFAULT
     };
-    if strength(incoming) > strength(current) {
-        incoming
-    } else {
-        current
-    }
+    if strength(incoming) > strength(current) { incoming } else { current }
 }
 
 pub fn visibility_name(visibility: u8) -> &'static str {
@@ -379,15 +358,13 @@ const _: [(); 32] = [(); std::mem::size_of::<RejectedSymbol>()];
 /// Zero or one boxed table, carried in a Vec to preserve the resolution record width. Ordinary links allocate nothing; populated scripts retain constant-time lookup.
 #[derive(Default)]
 pub struct RejectedSymbols(Vec<FxHashMap<GlobalId, RejectedSymbol>>);
-const _: [(); std::mem::size_of::<FxHashMap<GlobalId, RejectedSymbol>>()] = [();
-    std::mem::size_of::<RejectedSymbols>()
-        + std::mem::size_of::<Option<Box<FxHashMap<GlobalId, u32>>>>()];
+const _: [(); std::mem::size_of::<FxHashMap<GlobalId, RejectedSymbol>>()] =
+    [(); std::mem::size_of::<RejectedSymbols>() + std::mem::size_of::<Option<Box<FxHashMap<GlobalId, u32>>>>()];
 
 impl std::ops::Deref for RejectedSymbols {
     type Target = FxHashMap<GlobalId, RejectedSymbol>;
     fn deref(&self) -> &Self::Target {
-        static EMPTY: FxHashMap<GlobalId, RejectedSymbol> =
-            FxHashMap::with_hasher(rustc_hash::FxBuildHasher);
+        static EMPTY: FxHashMap<GlobalId, RejectedSymbol> = FxHashMap::with_hasher(rustc_hash::FxBuildHasher);
         self.0.first().unwrap_or(&EMPTY)
     }
 }
@@ -529,8 +506,7 @@ impl<'link> Resolution<'link> {
             }
             ProvideActivation::Resolved => {}
         }
-        self.lookup(name)
-            .is_some_and(|g| matches!(g.def, Definition::LinkerDefined))
+        self.lookup(name).is_some_and(|g| matches!(g.def, Definition::LinkerDefined))
     }
 
     pub fn lookup(&self, name: &[u8]) -> Option<&Global<'link>> {
@@ -557,9 +533,7 @@ impl<'link> Resolution<'link> {
         if self.script_symbols.is_empty() {
             return None;
         }
-        let at = self
-            .script_symbols
-            .binary_search_by_key(&global, |s| s.global);
+        let at = self.script_symbols.binary_search_by_key(&global, |s| s.global);
         at.ok().map(|at| &self.script_symbols[at])
     }
 
@@ -572,25 +546,17 @@ impl<'link> Resolution<'link> {
     /// The COMMON a chain of `--defsym` aliases starting at `name` ends at.
     pub fn aliased_common(&self, name: &'link [u8]) -> Option<GlobalId> {
         let index = self.aliased_layout_target(name)?;
-        matches!(
-            self.globals[index.index()].def,
-            Definition::Common { .. } | Definition::DiscardedCommon { .. }
-        )
-        .then_some(index)
+        matches!(self.globals[index.index()].def, Definition::Common { .. } | Definition::DiscardedCommon { .. })
+            .then_some(index)
     }
 
     /// An alias target whose address is assigned during layout.
     pub fn aliased_layout_target(&self, mut name: &'link [u8]) -> Option<GlobalId> {
         for _ in 0..self.linker_aliases.len() {
-            let &(_, target) = self
-                .linker_aliases
-                .iter()
-                .find(|(alias, _)| *alias == name)?;
+            let &(_, target) = self.linker_aliases.iter().find(|(alias, _)| *alias == name)?;
             let index = self.lookup_idx(target)?;
             match self.globals[index.index()].def {
-                Definition::Common { .. }
-                | Definition::DiscardedCommon { .. }
-                | Definition::Dynamic { .. } => {
+                Definition::Common { .. } | Definition::DiscardedCommon { .. } | Definition::Dynamic { .. } => {
                     return Some(index);
                 }
                 Definition::LinkerDefined => name = target,
@@ -652,9 +618,7 @@ pub fn intern_extra<'link>(
     }
     let g = globals.len() as u32;
     globals.push(Global::undefined(name));
-    shard.insert_unique(c, ShardEntry::new(c, name.len() as u32, g), |entry| {
-        entry.table_hash()
-    });
+    shard.insert_unique(c, ShardEntry::new(c, name.len() as u32, g), |entry| entry.table_hash());
     GlobalId::from_u32(g)
 }
 
@@ -662,10 +626,7 @@ pub fn intern_extra<'link>(
 pub fn intern_alias(shards: &mut [Shard], keys: &NameHashKeys, name: &[u8], target: GlobalId) {
     let c = name_confirm(keys, name);
     let shard = &mut shards[shard_of_hash(name_hash(name))];
-    if shard
-        .find(c, |entry| entry.matches(c, name.len()))
-        .is_none()
-    {
+    if shard.find(c, |entry| entry.matches(c, name.len())).is_none() {
         let entry = ShardEntry::new(c, name.len() as u32, target.index() as u32);
         shard.insert_unique(c, entry, |entry| entry.table_hash());
     }
@@ -674,18 +635,14 @@ pub fn intern_alias(shards: &mut [Shard], keys: &NameHashKeys, name: &[u8], targ
 /// `__start_SECNAME` / `__stop_SECNAME` encapsulation symbols: if SECNAME is a valid C identifier, the linker defines them as the bounds of the output
 /// section of that name. Returns the section name.
 pub fn start_stop_target(name: &[u8]) -> Option<&[u8]> {
-    let sec = name
-        .strip_prefix(b"__start_")
-        .or_else(|| name.strip_prefix(b"__stop_"))?;
+    let sec = name.strip_prefix(b"__start_").or_else(|| name.strip_prefix(b"__stop_"))?;
     c_identifier(sec)
 }
 
 /// `__phys_start_SECNAME` / `__phys_stop_SECNAME`: under
 /// `--physical-image-base`, the bounds of that section's load image.
 pub fn phys_start_stop_target(name: &[u8]) -> Option<&[u8]> {
-    let sec = name
-        .strip_prefix(b"__phys_start_")
-        .or_else(|| name.strip_prefix(b"__phys_stop_"))?;
+    let sec = name.strip_prefix(b"__phys_start_").or_else(|| name.strip_prefix(b"__phys_stop_"))?;
     c_identifier(sec)
 }
 
@@ -695,16 +652,12 @@ fn c_identifier(sec: &[u8]) -> Option<&[u8]> {
     if !(first.is_ascii_alphabetic() || *first == b'_') {
         return None;
     }
-    bytes
-        .all(|b| b.is_ascii_alphanumeric() || *b == b'_')
-        .then_some(sec)
+    bytes.all(|b| b.is_ascii_alphanumeric() || *b == b'_').then_some(sec)
 }
 
 /// The part of a `__start_`/`__stop_` name after the prefix, whatever it is.
 pub fn start_stop_suffix(name: &[u8]) -> Option<&[u8]> {
-    name.strip_prefix(b"__start_")
-        .or_else(|| name.strip_prefix(b"__stop_"))
-        .filter(|suffix| !suffix.is_empty())
+    name.strip_prefix(b"__start_").or_else(|| name.strip_prefix(b"__stop_")).filter(|suffix| !suffix.is_empty())
 }
 
 /// Does mold's `--start-stop` spell `section` as `suffix`? It drops one
@@ -712,14 +665,10 @@ pub fn start_stop_suffix(name: &[u8]) -> Option<&[u8]> {
 pub fn start_stop_spells(section: &[u8], suffix: &[u8]) -> bool {
     let section = section.strip_prefix(b".").unwrap_or(section);
     section.len() == suffix.len()
-        && section.iter().zip(suffix).all(|(&byte, &spelled)| {
-            spelled
-                == if byte.is_ascii_alphanumeric() {
-                    byte
-                } else {
-                    b'_'
-                }
-        })
+        && section
+            .iter()
+            .zip(suffix)
+            .all(|(&byte, &spelled)| spelled == if byte.is_ascii_alphanumeric() { byte } else { b'_' })
 }
 
 /// Is `name` the IRELATIVE table's bound in the spelling of the other
@@ -738,16 +687,8 @@ pub fn is_other_iplt_bound(name: &[u8], rela: bool) -> bool {
 /// bounds when anything names them, a shared library's definition
 /// included (LLD's `addReservedSymbols`; GNU ld's default script). An
 /// executable defines its own and exports it, as both linkers do.
-pub const STANDARD_LINKER_SYMBOLS: [&[u8]; 8] = [
-    b"__bss_start",
-    b"end",
-    b"_end",
-    b"etext",
-    b"_etext",
-    b"__etext",
-    b"edata",
-    b"_edata",
-];
+pub const STANDARD_LINKER_SYMBOLS: [&[u8]; 8] =
+    [b"__bss_start", b"end", b"_end", b"etext", b"_etext", b"__etext", b"edata", b"_edata"];
 
 /// Exact wrap mappings with a conservative name-length rejection filter.
 pub struct WrapRenames<'link> {
@@ -803,12 +744,7 @@ pub fn redirect_wrapped_definitions(
     }
     let mut slots: Vec<_> = (files.iter())
         .zip(resolution.file_globals.iter_mut())
-        .map(|(file, slots)| {
-            (
-                &file.symbols[file.first_global.min(file.symbols.len())..],
-                &mut **slots,
-            )
-        })
+        .map(|(file, slots)| (&file.symbols[file.first_global.min(file.symbols.len())..], &mut **slots))
         .collect();
     slots.par_iter_mut().for_each(|(symbols, slots)| {
         for (symbol, slot) in symbols.iter().zip(slots.iter_mut()) {
@@ -857,11 +793,7 @@ impl OccNameLength {
 
     #[inline(always)]
     const fn original_len(self) -> Option<usize> {
-        if self.0 == Self::WRAPPED.0 {
-            None
-        } else {
-            Some(self.0 as usize)
-        }
+        if self.0 == Self::WRAPPED.0 { None } else { Some(self.0 as usize) }
     }
 }
 
@@ -874,32 +806,19 @@ pub enum OccName {
 impl Occ {
     #[inline(always)]
     pub const fn original(sym: u32, name_len: u32, confirm: u64) -> Self {
-        Self {
-            sym,
-            name_len: OccNameLength::original(name_len),
-            identity_or_wrapped: confirm,
-        }
+        Self { sym, name_len: OccNameLength::original(name_len), identity_or_wrapped: confirm }
     }
 
     #[inline]
     pub const fn wrapped(sym: u32, index: u32) -> Self {
-        Self {
-            sym,
-            name_len: OccNameLength::WRAPPED,
-            identity_or_wrapped: index as u64,
-        }
+        Self { sym, name_len: OccNameLength::WRAPPED, identity_or_wrapped: index as u64 }
     }
 
     #[inline]
     pub fn name(self) -> OccName {
         match self.name_len.original_len() {
-            Some(len) => OccName::Original {
-                len,
-                confirm: self.identity_or_wrapped,
-            },
-            None => OccName::Wrapped {
-                index: self.identity_or_wrapped as usize,
-            },
+            Some(len) => OccName::Original { len, confirm: self.identity_or_wrapped },
+            None => OccName::Wrapped { index: self.identity_or_wrapped as usize },
         }
     }
 }
@@ -922,16 +841,12 @@ pub struct WrappedOccurrence<'link> {
     pub confirm: u64,
 }
 
-const _: [(); size_of::<WrappedOccurrence<'static>>()] =
-    [(); size_of::<(u32, &'static [u8], u64, u64)>()];
+const _: [(); size_of::<WrappedOccurrence<'static>>()] = [(); size_of::<(u32, &'static [u8], u64, u64)>()];
 
 /// Canonical section identity shared by resolution and final bound metadata.
 #[inline]
 pub fn start_stop_section_name<'a>(renamed: &[(&'a [u8], &'a [u8])], suffix: &'a [u8]) -> &'a [u8] {
-    renamed
-        .iter()
-        .find(|(spelled, _)| *spelled == suffix)
-        .map_or(suffix, |(_, section)| section)
+    renamed.iter().find(|(spelled, _)| *spelled == suffix).map_or(suffix, |(_, section)| section)
 }
 
 #[cfg(test)]
@@ -941,16 +856,7 @@ mod tests {
     #[test]
     fn occurrence_name_state_round_trips_without_growing_the_record() {
         let occurrence = Occ::original(3, 17, 23);
-        assert!(matches!(
-            occurrence.name(),
-            OccName::Original {
-                len: 17,
-                confirm: 23
-            }
-        ));
-        assert!(matches!(
-            Occ::wrapped(3, 7).name(),
-            OccName::Wrapped { index: 7 }
-        ));
+        assert!(matches!(occurrence.name(), OccName::Original { len: 17, confirm: 23 }));
+        assert!(matches!(Occ::wrapped(3, 7).name(), OccName::Wrapped { index: 7 }));
     }
 }

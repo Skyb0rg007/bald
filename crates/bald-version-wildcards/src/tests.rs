@@ -8,18 +8,16 @@ fn filter_preserves_matches_for_every_two_byte_prefix() {
         vec!["a?", "[[:alpha:]]*", "*tail"],
         vec!["begin*middle*end", "literal", "*"],
         vec!["é*", "a\\*b"],
-        vec![
-            "*abc*", "*bcd*", "*cde*", "*def*", "*ghi*", "*ijk*", "*klm*", "*xyz*", "literal", "*",
-        ],
+        vec!["*abc*", "*bcd*", "*cde*", "*def*", "*ghi*", "*ijk*", "*klm*", "*xyz*", "literal", "*"],
         vec![""],
         vec![],
     ] {
         let patterns: Vec<_> = patterns.into_iter().map(Pattern::parse).collect();
         let filter = Wildcards::new(&patterns);
         let check = |name: &[u8]| {
-            let specific = patterns.iter().any(|pattern| {
-                !matches!(pattern, Pattern::Any | Pattern::Exact(_)) && pattern.matches(name)
-            });
+            let specific = patterns
+                .iter()
+                .any(|pattern| !matches!(pattern, Pattern::Any | Pattern::Exact(_)) && pattern.matches(name));
             let star = patterns.iter().any(|p| matches!(p, Pattern::Any));
             let actual = filter.matches(&patterns, name, true);
             assert_eq!(actual, (specific, star), "{name:?}");

@@ -31,21 +31,12 @@ fn x8_4_pe_optional_values_belong_to_the_last_option() {
             "/subsystem:windows",
         ],
     );
-    assert_eq!(
-        (args.pe.stack_reserve, args.pe.stack_commit),
-        (0x300000, 0x1000)
-    );
-    assert_eq!(
-        (args.pe.heap_reserve, args.pe.heap_commit),
-        (0x500000, 0x1000)
-    );
+    assert_eq!((args.pe.stack_reserve, args.pe.stack_commit), (0x300000, 0x1000));
+    assert_eq!((args.pe.heap_reserve, args.pe.heap_commit), (0x500000, 0x1000));
     assert_eq!(args.pe.subsystem.as_deref(), Some("windows"));
     assert_eq!(args.pe.subsystem_version, (6, 0));
     let args = parse("lld-link", &["/stack:0x300000", "/stack:0x200000,0x2000"]);
-    assert_eq!(
-        (args.pe.stack_reserve, args.pe.stack_commit),
-        (0x200000, 0x2000)
-    );
+    assert_eq!((args.pe.stack_reserve, args.pe.stack_commit), (0x200000, 0x2000));
 }
 
 #[test]
@@ -70,22 +61,8 @@ fn x8_6_section_addresses_use_the_last_spelling() {
         assert_eq!(
             args.elf.layout.section_start,
             [
-                (
-                    ".text".into(),
-                    if program == "ld.lld" {
-                        0x30000
-                    } else {
-                        0x40000
-                    }
-                ),
-                (
-                    ".data".into(),
-                    if program == "ld.lld" {
-                        0x50000
-                    } else {
-                        0x60000
-                    }
-                ),
+                (".text".into(), if program == "ld.lld" { 0x30000 } else { 0x40000 }),
+                (".data".into(), if program == "ld.lld" { 0x50000 } else { 0x60000 }),
                 (".bss".into(), 0x80000),
             ]
         );
@@ -104,41 +81,20 @@ fn x8_7_no_undefined_overrides_an_earlier_ignore_policy() {
             let mut options = vec!["-shared"];
             options.extend_from_slice(&strict);
             options.push("--unresolved-symbols=ignore-all");
-            assert_eq!(
-                parse(program, &options).elf.linking.unresolved,
-                Unresolved::IgnoreAll
-            );
+            assert_eq!(parse(program, &options).elf.linking.unresolved, Unresolved::IgnoreAll);
         }
     }
 }
 
 #[test]
 fn x8_9_gnu_filters_replace_while_lld_filters_accumulate() {
-    let options = [
-        "-Ffirst.so",
-        "--filter",
-        "second.so",
-        "-F",
-        "third.so",
-        "--filter=last.so",
-    ];
+    let options = ["-Ffirst.so", "--filter", "second.so", "-F", "third.so", "--filter=last.so"];
     assert_eq!(parse("bald", &options).elf.dynamic.filter, ["last.so"]);
     assert_eq!(
-        parse(
-            "ld.lld",
-            &[
-                "-F",
-                "first.so",
-                "--filter",
-                "second.so",
-                "-F",
-                "third.so",
-                "--filter=last.so"
-            ]
-        )
-        .elf
-        .dynamic
-        .filter,
+        parse("ld.lld", &["-F", "first.so", "--filter", "second.so", "-F", "third.so", "--filter=last.so"])
+            .elf
+            .dynamic
+            .filter,
         ["first.so", "second.so", "third.so", "last.so"]
     );
 }
@@ -163,40 +119,21 @@ fn x8_12_lld_requires_versioned_symbols_unless_overridden() {
     assert!(parse("ld.lld", &[]).elf.dynamic.no_undefined_version);
     assert!(!parse("bald", &[]).elf.dynamic.no_undefined_version);
     for program in ["bald", "ld.lld"] {
-        assert!(
-            !parse(program, &["--no-undefined-version", "--undefined-version"])
-                .elf
-                .dynamic
-                .no_undefined_version
-        );
-        assert!(
-            parse(program, &["--undefined-version", "--no-undefined-version"])
-                .elf
-                .dynamic
-                .no_undefined_version
-        );
+        assert!(!parse(program, &["--no-undefined-version", "--undefined-version"]).elf.dynamic.no_undefined_version);
+        assert!(parse(program, &["--undefined-version", "--no-undefined-version"]).elf.dynamic.no_undefined_version);
     }
 }
 
 #[test]
 fn x8_14_y_adds_colon_separated_search_directories() {
     let args = parse("bald", &["-Lbefore", "-Y", "first:second", "-Lafter"]);
-    assert_eq!(
-        args.common.lib_dirs,
-        ["before", "after", "first", "second"].map(PathBuf::from)
-    );
+    assert_eq!(args.common.lib_dirs, ["before", "after", "first", "second"].map(PathBuf::from));
 }
 
 #[test]
 fn x8_16_joined_auxiliary_is_a_loader_name() {
-    let args = parse(
-        "bald",
-        &["-ffirst.so", "--auxiliary=second.so", "-f", "third.so"],
-    );
-    assert_eq!(
-        args.elf.dynamic.auxiliary,
-        ["first.so", "second.so", "third.so"]
-    );
+    let args = parse("bald", &["-ffirst.so", "--auxiliary=second.so", "-f", "third.so"]);
+    assert_eq!(args.elf.dynamic.auxiliary, ["first.so", "second.so", "third.so"]);
 }
 
 #[test]
@@ -227,15 +164,9 @@ fn x19_4_lld_shared_and_pie_are_independent_options() {
         vec!["-shared", "-pie", "-no-pie"],
         vec!["-pie", "-no-pie", "-shared"],
     ] {
-        assert_eq!(
-            parse("ld.lld", &options).elf.output_kind,
-            OutputKind::Shared
-        );
+        assert_eq!(parse("ld.lld", &options).elf.output_kind, OutputKind::Shared);
     }
-    assert_eq!(
-        parse("bald", &["-shared", "-no-pie"]).elf.output_kind,
-        OutputKind::Executable
-    );
+    assert_eq!(parse("bald", &["-shared", "-no-pie"]).elf.output_kind, OutputKind::Executable);
     for options in [vec!["-shared", "-pie"], vec!["-pie", "-shared"]] {
         assert!(
             parse_with_diagnostics_and_program(
@@ -250,10 +181,9 @@ fn x19_4_lld_shared_and_pie_are_independent_options() {
 
 #[test]
 fn x8_13_lld_explicit_export_survives_exclusion_in_both_orders() {
-    for options in [
-        ["--export-all-symbols", "--exclude-all-symbols"],
-        ["--exclude-all-symbols", "--export-all-symbols"],
-    ] {
+    for options in
+        [["--export-all-symbols", "--exclude-all-symbols"], ["--exclude-all-symbols", "--export-all-symbols"]]
+    {
         let args = parse("ld.lld", &[&["-m", "i386pep"][..], &options[..]].concat());
         assert!(args.pe.export_all_symbols && args.pe.exclude_all_symbols);
     }
@@ -277,18 +207,9 @@ fn y4_2_branch_to_branch_follows_the_o_level_only_as_ld_lld() {
 
 #[test]
 fn f131_gnu_no_pie_exits_relocatable_mode_but_does_not_erase_conflicts() {
-    assert_eq!(
-        parse("ld", &["-r", "-no-pie"]).elf.output_kind,
-        OutputKind::Executable
-    );
-    assert_eq!(
-        parse("ld", &["-r", "-no-pie", "-shared"]).elf.output_kind,
-        OutputKind::Shared
-    );
-    assert_eq!(
-        parse("ld.lld", &["-r", "-no-pie"]).elf.output_kind,
-        OutputKind::Relocatable
-    );
+    assert_eq!(parse("ld", &["-r", "-no-pie"]).elf.output_kind, OutputKind::Executable);
+    assert_eq!(parse("ld", &["-r", "-no-pie", "-shared"]).elf.output_kind, OutputKind::Shared);
+    assert_eq!(parse("ld.lld", &["-r", "-no-pie"]).elf.output_kind, OutputKind::Relocatable);
     for options in [
         ["-shared", "-r", "-no-pie"],
         ["-r", "-shared", "-no-pie"],

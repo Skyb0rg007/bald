@@ -4,12 +4,7 @@ use std::path::Path;
 use std::process::Command;
 
 fn compile(dir: &Path, wide: bool, name: &str, source: &str) {
-    bald_test_support_incremental::compile_asm(
-        dir,
-        if wide { "wasm64" } else { "wasm32" },
-        name,
-        source,
-    );
+    bald_test_support_incremental::compile_asm(dir, if wide { "wasm64" } else { "wasm32" }, name, source);
 }
 fn link(dir: &Path, fresh: bool) -> String {
     link_order(dir, fresh, false)
@@ -23,16 +18,8 @@ fn link_order(dir: &Path, fresh: bool, padding_first: bool) -> String {
                 "--incremental",
                 "--stats",
                 "-r",
-                if padding_first {
-                    "padding.o"
-                } else {
-                    "target.o"
-                },
-                if padding_first {
-                    "target.o"
-                } else {
-                    "padding.o"
-                },
+                if padding_first { "padding.o" } else { "target.o" },
+                if padding_first { "target.o" } else { "padding.o" },
                 "pointer.o",
                 "-o",
                 if fresh { "scratch/out" } else { "out" },
@@ -78,10 +65,7 @@ fn data_proof(wide: bool, tls: bool) {
         );
         link(dir, false);
         link(dir, true);
-        assert_eq!(
-            std::fs::read(dir.join("out")).unwrap(),
-            std::fs::read(dir.join("scratch/out")).unwrap()
-        );
+        assert_eq!(std::fs::read(dir.join("out")).unwrap(), std::fs::read(dir.join("scratch/out")).unwrap());
     }
     let log = link(dir, false);
     assert!(log.contains("null-link:"), "{log}");
@@ -155,12 +139,7 @@ fn partial_patches_copy_fields_preserved_by_the_partial_linker() {
             "target",
             ".functype target () -> ()\n.globl target\ntarget:\n.functype target () -> ()\nend_function\n",
         );
-        compile(
-            dir,
-            wide,
-            "padding",
-            ".section .data.padding,\"\",@\n.int32 0\n",
-        );
+        compile(dir, wide, "padding", ".section .data.padding,\"\",@\n.int32 0\n");
         let bits = if wide { 64 } else { 32 };
         let source = if code {
             format!(
@@ -262,10 +241,7 @@ fn relative_proof(wide: bool) {
         );
         link_order(dir, false, true);
         link_order(dir, true, true);
-        assert_eq!(
-            std::fs::read(dir.join("out")).unwrap(),
-            std::fs::read(dir.join("scratch/out")).unwrap()
-        );
+        assert_eq!(std::fs::read(dir.join("out")).unwrap(), std::fs::read(dir.join("scratch/out")).unwrap());
     }
 }
 #[test]

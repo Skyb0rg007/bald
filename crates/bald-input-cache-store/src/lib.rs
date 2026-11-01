@@ -6,17 +6,15 @@ use bald_input_cache_format::{
 use bald_input_cache_io::output_digest::{confirm, seal, take};
 use bald_input_cache_io::time_now;
 use bald_input_cache_io::{
-    mtime_moves_at_writeback, mtime_moves_at_writeback_at, open_loaded_cache, stat_path,
-    touch_modified, write_at,
+    mtime_moves_at_writeback, mtime_moves_at_writeback_at, open_loaded_cache, stat_path, touch_modified, write_at,
 };
 use bald_input_cache_notes::{CacheNoteRecord, cache_notes_encoded_len, encode_cache_notes};
 use bald_input_cache_prepare::{OutputGeometry, Prepared, fresh};
 use bald_input_cache_state::{
-    CacheCommit, CacheRead, CacheRecorder, FinalizedCache, PendingCacheData, Record,
-    append_record_merge_scans, args_identity, cache_stale, fast_relink_committed,
-    incremental_enabled, mark_cache_stale, null_allowed, output_digests, push_record,
-    record_settled_output, recorded_build_id, set_recent_fast_relink_best_effort, set_record_gcpre,
-    settled_output,
+    CacheCommit, CacheRead, CacheRecorder, FinalizedCache, PendingCacheData, Record, append_record_merge_scans,
+    args_identity, cache_stale, fast_relink_committed, incremental_enabled, mark_cache_stale, null_allowed,
+    output_digests, push_record, record_settled_output, recorded_build_id, set_recent_fast_relink_best_effort,
+    set_record_gcpre, settled_output,
 };
 use bald_input_fingerprint::{UNKNOWN_CONTENT_HASH, eh_records, probe_hash};
 use bald_input_name::NoteTime;
@@ -59,11 +57,7 @@ pub fn settle_output_before_release(cache: CacheCommit<'_>, releasing: bool) {
 /// one of the digest's length, or else the digest of the bytes it wrote, or
 /// a hash of the output. Taken where the identity settles, or the digest
 /// taken at an earlier release if it holds.
-fn sealed(
-    cache: CacheCommit<'_>,
-    out: &Path,
-    identity: CacheOutputIdentity,
-) -> CacheOutputIdentity {
+fn sealed(cache: CacheCommit<'_>, out: &Path, identity: CacheOutputIdentity) -> CacheOutputIdentity {
     let digests = output_digests(cache.read());
     match digests.and_then(|digests| digests.released()) {
         Some(released) => {
@@ -137,11 +131,7 @@ pub fn finalize_output_best_effort(cache: CacheCommit<'_>) {
     };
     // A cache this link renamed into place already holds the identity; don't
     // settle (touch) the output again for nothing then.
-    let Some(file) = cache
-        .read()
-        .loaded()
-        .and_then(|loaded| open_loaded_cache(cache_path, loaded.file))
-    else {
+    let Some(file) = cache.read().loaded().and_then(|loaded| open_loaded_cache(cache_path, loaded.file)) else {
         return;
     };
     if let Some(identity) = output_identity(cache, out) {
@@ -190,24 +180,17 @@ pub fn lookup<'link>(
         && e.tables_intact(loaded.key_check))
     .then(|| {
         e.validated.store(true, Ordering::Release);
-        CachedParseTables {
-            globals: e.meta,
-            comdat_signatures: e.sig,
-            section_name_lengths: e.seclens,
-        }
+        CachedParseTables { globals: e.meta, comdat_signatures: e.sig, section_name_lengths: e.seclens }
     })
 }
 
 /// Whether every cached name length stays inside the string table, as the
 /// symbol-table walks that slice names by them without a check assume.
-fn names_in_bounds(
-    globals: &[GsymMeta],
-    st_names: impl Iterator<Item = u32>,
-    strtab_len: usize,
-) -> bool {
-    globals.iter().zip(st_names).all(|(meta, st_name)| {
-        meta.len == 0 || (st_name as usize).saturating_add(meta.len as usize) < strtab_len
-    })
+fn names_in_bounds(globals: &[GsymMeta], st_names: impl Iterator<Item = u32>, strtab_len: usize) -> bool {
+    globals
+        .iter()
+        .zip(st_names)
+        .all(|(meta, st_name)| meta.len == 0 || (st_name as usize).saturating_add(meta.len as usize) < strtab_len)
 }
 
 /// The gc-precompute blob for a file that passed every validator during
@@ -280,22 +263,8 @@ pub struct ParsedFileRecord<'link> {
 }
 
 /// Note a file's table (hit or miss) for the teardown write.
-pub fn record<'link>(
-    cache: CacheRecorder<'link>,
-    input: &ParsedFileRecord<'link>,
-) -> Option<CacheRecordId> {
-    let &ParsedFileRecord {
-        key,
-        data,
-        nsyms,
-        first_global,
-        strtab_len,
-        symtab_hash,
-        meta,
-        sig,
-        seclens,
-        hit,
-    } = input;
+pub fn record<'link>(cache: CacheRecorder<'link>, input: &ParsedFileRecord<'link>) -> Option<CacheRecordId> {
+    let &ParsedFileRecord { key, data, nsyms, first_global, strtab_len, symtab_hash, meta, sig, seclens, hit } = input;
     if !cache.is_enabled() {
         return None;
     }
@@ -355,13 +324,10 @@ pub fn disown_output(cache: CacheCommit<'_>) -> std::io::Result<()> {
     let file = open_loaded_cache(path, loaded.file)
         .ok_or_else(|| std::io::Error::other("loaded cache changed before invalidation"))?;
     // Eagerly attempt both writes, rename first, even if either fails.
-    [
-        CacheHeader::rename_args_hash_patch(0),
-        CacheHeader::args_hash_patch(0),
-    ]
-    .map(|patch| write_at(&file, patch.bytes(), patch.offset() as u64).map(|_| ()))
-    .into_iter()
-    .collect()
+    [CacheHeader::rename_args_hash_patch(0), CacheHeader::args_hash_patch(0)]
+        .map(|patch| write_at(&file, patch.bytes(), patch.offset() as u64).map(|_| ()))
+        .into_iter()
+        .collect()
 }
 
 const FOREGROUND_HASH_LIMIT: usize = 4 << 20;
@@ -379,16 +345,10 @@ struct EntryPlan<'r, 'link> {
     patch_len: usize,
 }
 
-fn try_persist(
-    cache: CacheCommit<'_>,
-    pending: PendingCacheData<'_>,
-    foreground: bool,
-) -> std::io::Result<()> {
-    let (Some(path), Some(output_path), Some(name_hash_keys)) = (
-        cache.cache_path(),
-        cache.output_path(),
-        cache.name_hash_keys(),
-    ) else {
+fn try_persist(cache: CacheCommit<'_>, pending: PendingCacheData<'_>, foreground: bool) -> std::io::Result<()> {
+    let (Some(path), Some(output_path), Some(name_hash_keys)) =
+        (cache.cache_path(), cache.output_path(), cache.name_hash_keys())
+    else {
         return Ok(());
     };
     let read = cache.read();
@@ -407,11 +367,7 @@ fn try_persist(
     };
     let args_hash = arguments.args_hash();
     let rename_args_hash = arguments.rename_args_hash();
-    let eff_args = if null_allowed(read) && out_stat.is_some() {
-        args_hash
-    } else {
-        0
-    };
+    let eff_args = if null_allowed(read) && out_stat.is_some() { args_hash } else { 0 };
     let eff_rename_args = if eff_args != 0 { rename_args_hash } else { 0 };
     // A rewrite is due when any input changed, or the stored null-path
     // state (args hash, notes) doesn't describe this invocation. Otherwise
@@ -423,17 +379,13 @@ fn try_persist(
             bald_input_cache_notes::retained::notes_moved(
                 l.notes,
                 l.notes_off,
-                pending
-                    .notes
-                    .iter()
-                    .map(|n| (n.path.as_str(), n.size, n.time, n.racy)),
+                pending.notes.iter().map(|n| (n.path.as_str(), n.size, n.time, n.racy)),
             )
         });
     if !needs_rewrite {
         if let Some(loaded) = stored {
-            let file = open_loaded_cache(path, loaded.file).ok_or_else(|| {
-                std::io::Error::other("cache changed before generation publication")
-            })?;
+            let file = open_loaded_cache(path, loaded.file)
+                .ok_or_else(|| std::io::Error::other("cache changed before generation publication"))?;
             if loaded.code_root != pending.code_root {
                 let invalid = CacheHeader::output_identity_patch(loaded.output().disowned());
                 write_at(&file, invalid.bytes(), invalid.offset() as u64)?;
@@ -471,18 +423,11 @@ fn try_persist(
     let symtab_off = symbol_tables.symtab_offset().unwrap_or(0);
     let has_dynsym = symbol_tables.dynsym_offset().is_some();
     let dynsym_off = symbol_tables.dynsym_offset().unwrap_or(0);
-    let geometry = OutputGeometry {
-        incremental,
-        has_dynsym,
-        symtab_off,
-        dynsym_off,
-    };
-    let paths_off = CacheHeader::data_offset(count)
-        .ok_or_else(|| std::io::Error::other("cache entry table size overflow"))?;
+    let geometry = OutputGeometry { incremental, has_dynsym, symtab_off, dynsym_off };
+    let paths_off =
+        CacheHeader::data_offset(count).ok_or_else(|| std::io::Error::other("cache entry table size overflow"))?;
     let paths_len = records.iter().try_fold(0usize, |total, record| {
-        total
-            .checked_add(record.path.len())
-            .ok_or_else(|| std::io::Error::other("cache path table size overflow"))
+        total.checked_add(record.path.len()).ok_or_else(|| std::io::Error::other("cache path table size overflow"))
     })?;
     let mut layout = CacheLayout::new(paths_off);
     layout.take(paths_len)?;
@@ -494,9 +439,7 @@ fn try_persist(
         .filter(|_| !incremental && !has_dynsym)
         .and_then(|l| bald_input_cache_refresh::Refresh::new(l, eff_args, symtab_off));
     let size_relocations = AtomicBool::new(false);
-    let threads = std::thread::available_parallelism()
-        .map_or(1, usize::from)
-        .min(16);
+    let threads = std::thread::available_parallelism().map_or(1, usize::from).min(16);
     let blobs = parallel_map(
         threads,
         &records,
@@ -506,14 +449,10 @@ fn try_persist(
                 return Ok(archives.record_blob(r).map(Prepared::Encoded));
             }
             let hash = memo.prepare(r.path, r.data, r.size, (r.mtime_ns, r.stamp));
-            let blob = if let Some(blob) = refresh
-                .as_ref()
-                .and_then(|f| f.record(r, hash.map(|h| h.1)))
-            {
+            let blob = if let Some(blob) = refresh.as_ref().and_then(|f| f.record(r, hash.map(|h| h.1))) {
                 Prepared::Encoded(blob)
             } else {
-                let (prepared, sized) =
-                    fresh(r, archives.stable_data(r), geometry, memo.stable(hash))?;
+                let (prepared, sized) = fresh(r, archives.stable_data(r), geometry, memo.stable(hash))?;
                 if sized {
                     size_relocations.store(true, Ordering::Relaxed);
                 }
@@ -526,11 +465,7 @@ fn try_persist(
             let unmoved = memo.validate(
                 hash,
                 (r.mtime_ns, r.stamp),
-                if memo.stable(hash) {
-                    None
-                } else {
-                    time_now(source_path(read, r.path), size)
-                },
+                if memo.stable(hash) { None } else { time_now(source_path(read, r.path), size) },
                 || bald_input_cache_io::vanished(source_path(read, r.path)),
             );
             Ok((unmoved && archives.stable_data(r).len() == r.data.len()).then_some(blob))
@@ -543,21 +478,14 @@ fn try_persist(
         bald_input_cache_notes::retained::RetainedNotes::for_large_inputs(
             l.notes,
             l.notes_off,
-            notes
-                .iter()
-                .filter(|n| !n.racy && n.content_hash.is_none())
-                .map(|n| n.data.len()),
+            notes.iter().filter(|n| !n.racy && n.content_hash.is_none()).map(|n| n.data.len()),
         )
     });
     let note_hashes = parallel_map(
         threads,
         &notes,
         |note| {
-            if note.content_hash.is_none() {
-                note.data.len()
-            } else {
-                0
-            }
+            if note.content_hash.is_none() { note.data.len() } else { 0 }
         },
         |note| {
             let current = || time_now(source_path(read, &note.path), note.size) == Some(note.time);
@@ -565,9 +493,8 @@ fn try_persist(
                 if foreground && !note.racy && note.data.len() > FOREGROUND_HASH_LIMIT {
                     return UNKNOWN_CONTENT_HASH;
                 }
-                let probed = read
-                    .probe_digests()
-                    .and_then(|d| d.get(&source_path(read, &note.path), note.data, note.time));
+                let probed =
+                    read.probe_digests().and_then(|d| d.get(&source_path(read, &note.path), note.data, note.time));
                 let hash = probed
                     .or_else(|| {
                         retained
@@ -578,10 +505,7 @@ fn try_persist(
                             .filter(|_| !note.stable || current())
                     })
                     .unwrap_or_else(|| probe_hash(note.data));
-                if note.stable
-                    || current()
-                    || bald_input_cache_io::vanished(source_path(read, &note.path))
-                {
+                if note.stable || current() || bald_input_cache_io::vanished(source_path(read, &note.path)) {
                     hash
                 } else {
                     UNKNOWN_CONTENT_HASH
@@ -597,11 +521,7 @@ fn try_persist(
         layout.align(8)?;
         let gc_plan = r
             .gcpre
-            .map(|parts| {
-                parts
-                    .encode_plan()
-                    .ok_or_else(|| std::io::Error::other("invalid GC cache record layout"))
-            })
+            .map(|parts| parts.encode_plan().ok_or_else(|| std::io::Error::other("invalid GC cache record layout")))
             .transpose()?;
         let gc_len = gc_plan.map_or(0, |plan| plan.encoded_len());
         let gc = layout.take(gc_len)?;
@@ -665,18 +585,12 @@ fn try_persist(
     }
     .encode_into(name_hash_keys, &mut *buf);
     encode_cache_notes(
-        notes
-            .iter()
-            .zip(&note_hashes)
-            .map(|(note, &content_hash)| CacheNoteRecord {
-                path: note.path.as_str(),
-                size: note.size,
-                time: NoteTime {
-                    stamp: if note.racy { 0 } else { note.time.stamp },
-                    ..note.time
-                },
-                content_hash,
-            }),
+        notes.iter().zip(&note_hashes).map(|(note, &content_hash)| CacheNoteRecord {
+            path: note.path.as_str(),
+            size: note.size,
+            time: NoteTime { stamp: if note.racy { 0 } else { note.time.stamp }, ..note.time },
+            content_hash,
+        }),
         misses.iter().map(String::as_str),
         direct_inputs.iter().copied(),
         cache_range_mut(&mut *buf, notes_off, notes_len)?,
@@ -710,13 +624,10 @@ fn try_persist(
             patch_len: plan.patch_len,
         }
         .encode_at(&mut *buf, i)
-        .ok_or_else(|| {
-            std::io::Error::other("cache entry fields exceed their wire representation")
-        })?;
+        .ok_or_else(|| std::io::Error::other("cache entry fields exceed their wire representation"))?;
         cache_range_mut(&mut *buf, path_cursor, r.path.len())?.copy_from_slice(r.path.as_bytes());
-        path_cursor = path_cursor
-            .checked_add(r.path.len())
-            .ok_or_else(|| std::io::Error::other("cache path cursor overflow"))?;
+        path_cursor =
+            path_cursor.checked_add(r.path.len()).ok_or_else(|| std::io::Error::other("cache path cursor overflow"))?;
         for (offset, bytes) in [
             (plan.meta, bytemuck::cast_slice::<_, u8>(r.meta)),
             (plan.sig, bytemuck::cast_slice(r.sig)),
@@ -730,21 +641,11 @@ fn try_persist(
                 .ok_or_else(|| std::io::Error::other("GC cache write diverged from its plan"))?;
         }
         plan.mergescan_plan
-            .encode_into(cache_range_mut(
-                &mut *buf,
-                plan.mergescan,
-                plan.mergescan_len,
-            )?)
-            .ok_or_else(|| {
-                std::io::Error::other("merge-scan cache write diverged from its plan")
-            })?;
+            .encode_into(cache_range_mut(&mut *buf, plan.mergescan, plan.mergescan_len)?)
+            .ok_or_else(|| std::io::Error::other("merge-scan cache write diverged from its plan"))?;
         if let Some(blob) = blob {
-            blob.encode_into(
-                r,
-                geometry,
-                cache_range_mut(&mut *buf, plan.patch, plan.patch_len)?,
-            )
-            .ok_or_else(|| std::io::Error::other("patch cache write diverged from its plan"))?;
+            blob.encode_into(r, geometry, cache_range_mut(&mut *buf, plan.patch, plan.patch_len)?)
+                .ok_or_else(|| std::io::Error::other("patch cache write diverged from its plan"))?;
         }
     }
     let key_seed = bald_input_cache_check::key_check(name_hash_keys.words());
@@ -754,12 +655,7 @@ fn try_persist(
     }
     replace_cache_atomically(path, buf)?;
     if notes.len() >= 64 && read.input_snapshots_enabled() {
-        let _ = bald_input_snapshots::store::publish(
-            path,
-            read.input_snapshots(),
-            &notes,
-            &note_hashes,
-        );
+        let _ = bald_input_snapshots::store::publish(path, read.input_snapshots(), &notes, &note_hashes);
     }
     Ok(())
 }
@@ -770,9 +666,7 @@ fn replace_cache_atomically(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
         #[cfg(unix)]
         {
             use std::os::unix::fs::PermissionsExt as _;
-            file.set_permissions(std::fs::Permissions::from_mode(
-                bald_output_stage::output_mode(false),
-            ))?;
+            file.set_permissions(std::fs::Permissions::from_mode(bald_output_stage::output_mode(false)))?;
         }
         file.write_all(bytes)
     })
@@ -798,20 +692,12 @@ struct MergeScanEncodePlan<'records, 'link> {
 impl<'records, 'link> MergeScanEncodePlan<'records, 'link> {
     fn new(sections: &'records [MergeScanSec<'link>]) -> Option<Self> {
         if sections.is_empty() {
-            return Some(Self {
-                sections,
-                section_count: 0,
-                offsets_bytes: 0,
-                encoded_len: 0,
-            });
+            return Some(Self { sections, section_count: 0, offsets_bytes: 0, encoded_len: 0 });
         }
         let section_count = u32::try_from(sections.len()).ok()?;
         let offsets_len = sections.first()?.offsets.len();
         let offsets_bytes = u32::try_from(offsets_len).ok()?;
-        if sections
-            .iter()
-            .any(|section| section.offsets.len() != offsets_len)
-        {
+        if sections.iter().any(|section| section.offsets.len() != offsets_len) {
             return None;
         }
         let mut encoded_len = 8usize;
@@ -820,12 +706,7 @@ impl<'records, 'link> MergeScanEncodePlan<'records, 'link> {
             encoded_len = encoded_len.checked_next_multiple_of(8)?;
             encoded_len = encoded_len.checked_add(section.frags.len())?;
         }
-        Some(Self {
-            sections,
-            section_count,
-            offsets_bytes,
-            encoded_len,
-        })
+        Some(Self { sections, section_count, offsets_bytes, encoded_len })
     }
 
     fn encoded_len(self) -> usize {
@@ -856,9 +737,7 @@ impl<'records, 'link> MergeScanEncodePlan<'records, 'link> {
             write(buf, offset.checked_add(4)?, &section.nfrags.to_le_bytes())?;
             offset = offset.checked_add(8)?;
             write(buf, offset, section.offsets)?;
-            offset = offset
-                .checked_add(section.offsets.len())?
-                .checked_next_multiple_of(8)?;
+            offset = offset.checked_add(section.offsets.len())?.checked_next_multiple_of(8)?;
             write(buf, offset, section.frags)?;
             offset = offset.checked_add(section.frags.len())?;
         }

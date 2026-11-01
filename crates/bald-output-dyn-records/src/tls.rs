@@ -21,21 +21,13 @@ pub fn write(
                 let (target, addend) = if let GotEntry::NegTpOff(target) = entry {
                     (target, 0)
                 } else {
-                    layout
-                        .got
-                        .tpoff_entry(entry)
-                        .internal_context("internal error: missing GOT TP-relative target")?
+                    layout.got.tpoff_entry(entry).internal_context("internal error: missing GOT TP-relative target")?
                 };
                 // i386's negated slot adds this offset; other types subtract it.
                 let negated = matches!(entry, GotEntry::NegTpOff(_));
-                let relocation_type = if negated {
-                    u64::from(bald_elf_types::R_386_TLS_TPOFF32)
-                } else {
-                    r_tpoff64(layout.arch) as u64
-                };
-                if let Some(symbol) =
-                    bald_reloc::got_target_dynsym(target, layout.global_flags, dynamic.dynsym_map)
-                {
+                let relocation_type =
+                    if negated { u64::from(bald_elf_types::R_386_TLS_TPOFF32) } else { r_tpoff64(layout.arch) as u64 };
+                if let Some(symbol) = bald_reloc::got_target_dynsym(target, layout.global_flags, dynamic.dynsym_map) {
                     layout.put(
                         out,
                         offset,
@@ -52,12 +44,8 @@ pub fn write(
                         Rela {
                             r_offset: address,
                             r_info: relocation_type,
-                            r_addend: (bald_reloc::got_target_value(
-                                target,
-                                resolution,
-                                layout.values,
-                            )
-                            .wrapping_sub(tls_base) as i64)
+                            r_addend: (bald_reloc::got_target_value(target, resolution, layout.values)
+                                .wrapping_sub(tls_base) as i64)
                                 .wrapping_add(addend)
                                 .wrapping_mul(if negated { -1 } else { 1 }),
                         },
@@ -69,9 +57,7 @@ pub fn write(
                     .got
                     .dtpoff_entry(entry)
                     .internal_context("internal error: missing GOT DTP-relative target")?;
-                if let Some(symbol) =
-                    bald_reloc::got_target_dynsym(target, layout.global_flags, dynamic.dynsym_map)
-                {
+                if let Some(symbol) = bald_reloc::got_target_dynsym(target, layout.global_flags, dynamic.dynsym_map) {
                     layout.put(
                         out,
                         offset,
@@ -85,17 +71,11 @@ pub fn write(
             }
             GotEntry::TlsIndex(target) => {
                 let dtpmod = r_dtpmod(layout.arch) as u64;
-                if let Some(symbol) =
-                    bald_reloc::got_target_dynsym(target, layout.global_flags, dynamic.dynsym_map)
-                {
+                if let Some(symbol) = bald_reloc::got_target_dynsym(target, layout.global_flags, dynamic.dynsym_map) {
                     layout.put(
                         out,
                         offset,
-                        Rela {
-                            r_offset: address,
-                            r_info: ((symbol.get() as u64) << 32) | dtpmod,
-                            r_addend: 0,
-                        },
+                        Rela { r_offset: address, r_info: ((symbol.get() as u64) << 32) | dtpmod, r_addend: 0 },
                     )?;
                     layout.put(
                         out,
@@ -108,40 +88,25 @@ pub fn write(
                     )?;
                 } else if dynamic.loader {
                     // Only the module ID needs the loader; its offset is fixed.
-                    layout.put(
-                        out,
-                        offset,
-                        Rela {
-                            r_offset: address,
-                            r_info: dtpmod,
-                            r_addend: 0,
-                        },
-                    )?;
+                    layout.put(out, offset, Rela { r_offset: address, r_info: dtpmod, r_addend: 0 })?;
                 }
             }
             GotEntry::TlsLdIndex if !dynamic.loader => {}
             GotEntry::TlsLdIndex => layout.put(
                 out,
                 offset,
-                Rela {
-                    r_offset: address,
-                    r_info: r_dtpmod(layout.arch) as u64,
-                    r_addend: 0,
-                },
+                Rela { r_offset: address, r_info: r_dtpmod(layout.arch) as u64, r_addend: 0 },
             )?,
             GotEntry::TlsDesc(target) | GotEntry::AuthTlsDesc(target) => {
-                let (symbol, addend) = match bald_reloc::got_target_dynsym(
-                    target,
-                    layout.global_flags,
-                    dynamic.dynsym_map,
-                ) {
-                    Some(symbol) => ((symbol.get() as u64) << 32, 0),
-                    None => (
-                        0,
-                        bald_reloc::got_target_value(target, resolution, layout.values)
-                            .wrapping_sub(tls_base) as i64,
-                    ),
-                };
+                let (symbol, addend) =
+                    match bald_reloc::got_target_dynsym(target, layout.global_flags, dynamic.dynsym_map) {
+                        Some(symbol) => ((symbol.get() as u64) << 32, 0),
+                        None => (
+                            0,
+                            bald_reloc::got_target_value(target, resolution, layout.values).wrapping_sub(tls_base)
+                                as i64,
+                        ),
+                    };
                 layout.put(
                     out,
                     offset,

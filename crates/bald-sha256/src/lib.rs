@@ -5,39 +5,29 @@
 //! in the round loops fall away).
 
 const K: [u32; 64] = [
-    0x428a2f98, 0x71374491, 0xb5c0fbcf, 0xe9b5dba5, 0x3956c25b, 0x59f111f1, 0x923f82a4, 0xab1c5ed5,
-    0xd807aa98, 0x12835b01, 0x243185be, 0x550c7dc3, 0x72be5d74, 0x80deb1fe, 0x9bdc06a7, 0xc19bf174,
-    0xe49b69c1, 0xefbe4786, 0x0fc19dc6, 0x240ca1cc, 0x2de92c6f, 0x4a7484aa, 0x5cb0a9dc, 0x76f988da,
-    0x983e5152, 0xa831c66d, 0xb00327c8, 0xbf597fc7, 0xc6e00bf3, 0xd5a79147, 0x06ca6351, 0x14292967,
-    0x27b70a85, 0x2e1b2138, 0x4d2c6dfc, 0x53380d13, 0x650a7354, 0x766a0abb, 0x81c2c92e, 0x92722c85,
-    0xa2bfe8a1, 0xa81a664b, 0xc24b8b70, 0xc76c51a3, 0xd192e819, 0xd6990624, 0xf40e3585, 0x106aa070,
-    0x19a4c116, 0x1e376c08, 0x2748774c, 0x34b0bcb5, 0x391c0cb3, 0x4ed8aa4a, 0x5b9cca4f, 0x682e6ff3,
-    0x748f82ee, 0x78a5636f, 0x84c87814, 0x8cc70208, 0x90befffa, 0xa4506ceb, 0xbef9a3f7, 0xc67178f2,
+    0x428a2f98, 0x71374491, 0xb5c0fbcf, 0xe9b5dba5, 0x3956c25b, 0x59f111f1, 0x923f82a4, 0xab1c5ed5, 0xd807aa98,
+    0x12835b01, 0x243185be, 0x550c7dc3, 0x72be5d74, 0x80deb1fe, 0x9bdc06a7, 0xc19bf174, 0xe49b69c1, 0xefbe4786,
+    0x0fc19dc6, 0x240ca1cc, 0x2de92c6f, 0x4a7484aa, 0x5cb0a9dc, 0x76f988da, 0x983e5152, 0xa831c66d, 0xb00327c8,
+    0xbf597fc7, 0xc6e00bf3, 0xd5a79147, 0x06ca6351, 0x14292967, 0x27b70a85, 0x2e1b2138, 0x4d2c6dfc, 0x53380d13,
+    0x650a7354, 0x766a0abb, 0x81c2c92e, 0x92722c85, 0xa2bfe8a1, 0xa81a664b, 0xc24b8b70, 0xc76c51a3, 0xd192e819,
+    0xd6990624, 0xf40e3585, 0x106aa070, 0x19a4c116, 0x1e376c08, 0x2748774c, 0x34b0bcb5, 0x391c0cb3, 0x4ed8aa4a,
+    0x5b9cca4f, 0x682e6ff3, 0x748f82ee, 0x78a5636f, 0x84c87814, 0x8cc70208, 0x90befffa, 0xa4506ceb, 0xbef9a3f7,
+    0xc67178f2,
 ];
 
-const H0: [u32; 8] = [
-    0x6a09e667, 0xbb67ae85, 0x3c6ef372, 0xa54ff53a, 0x510e527f, 0x9b05688c, 0x1f83d9ab, 0x5be0cd19,
-];
+const H0: [u32; 8] = [0x6a09e667, 0xbb67ae85, 0x3c6ef372, 0xa54ff53a, 0x510e527f, 0x9b05688c, 0x1f83d9ab, 0x5be0cd19];
 
 /// The SHA-256 block compression: fold a 64-byte `block` into state `h`,
 /// reusing the caller's message-schedule scratch `w`. Fixed-size arrays keep
 /// every index provably in range, so no bounds checks land in the round loops.
 fn compress(h: &mut [u32; 8], w: &mut [u32; 64], block: &[u8; 64]) {
     for i in 0..16 {
-        w[i] = u32::from_be_bytes([
-            block[i * 4],
-            block[i * 4 + 1],
-            block[i * 4 + 2],
-            block[i * 4 + 3],
-        ]);
+        w[i] = u32::from_be_bytes([block[i * 4], block[i * 4 + 1], block[i * 4 + 2], block[i * 4 + 3]]);
     }
     for i in 16..64 {
         let s0 = w[i - 15].rotate_right(7) ^ w[i - 15].rotate_right(18) ^ (w[i - 15] >> 3);
         let s1 = w[i - 2].rotate_right(17) ^ w[i - 2].rotate_right(19) ^ (w[i - 2] >> 10);
-        w[i] = w[i - 16]
-            .wrapping_add(s0)
-            .wrapping_add(w[i - 7])
-            .wrapping_add(s1);
+        w[i] = w[i - 16].wrapping_add(s0).wrapping_add(w[i - 7]).wrapping_add(s1);
     }
 
     let [mut a, mut b, mut c, mut d, mut e, mut f, mut g, mut hh] = *h;
@@ -46,11 +36,7 @@ fn compress(h: &mut [u32; 8], w: &mut [u32; 64], block: &[u8; 64]) {
     for (&ki, &wi) in K.iter().zip(w.iter()) {
         let s1 = e.rotate_right(6) ^ e.rotate_right(11) ^ e.rotate_right(25);
         let ch = (e & f) ^ ((!e) & g);
-        let t1 = hh
-            .wrapping_add(s1)
-            .wrapping_add(ch)
-            .wrapping_add(ki)
-            .wrapping_add(wi);
+        let t1 = hh.wrapping_add(s1).wrapping_add(ch).wrapping_add(ki).wrapping_add(wi);
         let s0 = a.rotate_right(2) ^ a.rotate_right(13) ^ a.rotate_right(22);
         let maj = (a & b) ^ (a & c) ^ (b & c);
         let t2 = s0.wrapping_add(maj);
@@ -153,21 +139,18 @@ unsafe fn sha256_shani(msg: &[u8]) -> [u8; 32] {
     #[cfg(target_arch = "x86")]
     use std::arch::x86::{
         __m128i, _mm_add_epi32, _mm_alignr_epi8, _mm_blend_epi16, _mm_loadu_si128, _mm_set_epi64x,
-        _mm_sha256msg1_epu32, _mm_sha256msg2_epu32, _mm_sha256rnds2_epu32, _mm_shuffle_epi8,
-        _mm_shuffle_epi32, _mm_storeu_si128,
+        _mm_sha256msg1_epu32, _mm_sha256msg2_epu32, _mm_sha256rnds2_epu32, _mm_shuffle_epi8, _mm_shuffle_epi32,
+        _mm_storeu_si128,
     };
     #[cfg(target_arch = "x86_64")]
     use std::arch::x86_64::{
         __m128i, _mm_add_epi32, _mm_alignr_epi8, _mm_blend_epi16, _mm_loadu_si128, _mm_set_epi64x,
-        _mm_sha256msg1_epu32, _mm_sha256msg2_epu32, _mm_sha256rnds2_epu32, _mm_shuffle_epi8,
-        _mm_shuffle_epi32, _mm_storeu_si128,
+        _mm_sha256msg1_epu32, _mm_sha256msg2_epu32, _mm_sha256rnds2_epu32, _mm_shuffle_epi8, _mm_shuffle_epi32,
+        _mm_storeu_si128,
     };
 
     // Byte-swap mask: each 4-byte big-endian word → little-endian for the ops.
-    let mask = _mm_set_epi64x(
-        0x0c0d_0e0f_0809_0a0bu64 as i64,
-        0x0405_0607_0001_0203u64 as i64,
-    );
+    let mask = _mm_set_epi64x(0x0c0d_0e0f_0809_0a0bu64 as i64, 0x0405_0607_0001_0203u64 as i64);
     // Round constants, paired as the schedule consumes them (four per group).
     let k = [
         _mm_set_epi64x(0xE9B5DBA5B5C0FBCFu64 as i64, 0x71374491428A2F98u64 as i64),
@@ -191,10 +174,7 @@ unsafe fn sha256_shani(msg: &[u8]) -> [u8; 32] {
     // Load H0 and shuffle into the {a,b,e,f} / {c,d,g,h} layout.
     // SAFETY: H0 contains both complete 128-bit lanes.
     let (abcd, efgh) = unsafe {
-        (
-            _mm_loadu_si128(H0.as_ptr() as *const __m128i),
-            _mm_loadu_si128(H0.as_ptr().add(4) as *const __m128i),
-        )
+        (_mm_loadu_si128(H0.as_ptr() as *const __m128i), _mm_loadu_si128(H0.as_ptr().add(4) as *const __m128i))
     };
     let tmp = _mm_shuffle_epi32(abcd, 0xB1); // CDAB
     let shuf_efgh = _mm_shuffle_epi32(efgh, 0x1B); // HGFE
@@ -287,13 +267,12 @@ unsafe fn sha256_shani(msg: &[u8]) -> [u8; 32] {
 // The whole body is SHA/NEON intrinsics; the caller guarantees the features.
 unsafe fn sha256_arm(msg: &[u8]) -> [u8; 32] {
     use std::arch::aarch64::{
-        uint32x4_t, vaddq_u32, vld1q_u8, vld1q_u32, vreinterpretq_u32_u8, vrev32q_u8,
-        vsha256h2q_u32, vsha256hq_u32, vsha256su0q_u32, vsha256su1q_u32, vst1q_u32,
+        uint32x4_t, vaddq_u32, vld1q_u8, vld1q_u32, vreinterpretq_u32_u8, vrev32q_u8, vsha256h2q_u32, vsha256hq_u32,
+        vsha256su0q_u32, vsha256su1q_u32, vst1q_u32,
     };
 
     // SAFETY: H0 contains both complete 128-bit lanes.
-    let (mut state0, mut state1) =
-        unsafe { (vld1q_u32(H0.as_ptr()), vld1q_u32(H0.as_ptr().add(4))) }; // a b c d / e f g h
+    let (mut state0, mut state1) = unsafe { (vld1q_u32(H0.as_ptr()), vld1q_u32(H0.as_ptr().add(4))) }; // a b c d / e f g h
 
     let block = |state0: &mut uint32x4_t, state1: &mut uint32x4_t, p: *const u8| {
         let abcd = *state0;
@@ -310,12 +289,8 @@ unsafe fn sha256_arm(msg: &[u8]) -> [u8; 32] {
         };
         // Two round-constant buffers, consumed two groups after being produced.
         // SAFETY: K contains all 64 round constants.
-        let mut tmp = unsafe {
-            [
-                vaddq_u32(m[0], vld1q_u32(K.as_ptr())),
-                vaddq_u32(m[1], vld1q_u32(K.as_ptr().add(4))),
-            ]
-        };
+        let mut tmp =
+            unsafe { [vaddq_u32(m[0], vld1q_u32(K.as_ptr())), vaddq_u32(m[1], vld1q_u32(K.as_ptr().add(4)))] };
         for g in 0..16usize {
             let t = tmp[g & 1];
             // Groups 0..12 schedule the words used four groups later.
@@ -364,18 +339,10 @@ mod tests {
 
     #[test]
     fn known_vectors() {
+        assert_eq!(hex(&sha256(b"")), "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855");
+        assert_eq!(hex(&sha256(b"abc")), "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad");
         assert_eq!(
-            hex(&sha256(b"")),
-            "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
-        );
-        assert_eq!(
-            hex(&sha256(b"abc")),
-            "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"
-        );
-        assert_eq!(
-            hex(&sha256(
-                b"abcdbcdecdefdefgefghfghighijhijkijkljklmklmnlmnomnopnopq"
-            )),
+            hex(&sha256(b"abcdbcdecdefdefgefghfghighijhijkijkljklmklmnlmnomnopnopq")),
             "248d6a61d20638b8e5c026930c3e6039a33ce45964ff2167f6ecedd419db06c1"
         );
     }
@@ -384,24 +351,15 @@ mod tests {
     fn multi_block() {
         // 1,000,000 'a' → known digest, exercises many blocks.
         let a = vec![b'a'; 1_000_000];
-        assert_eq!(
-            hex(&sha256(&a)),
-            "cdc76e5c9914fb9281a1c7e284d73e67f1809a48a497200e046d39ccc7112cd0"
-        );
+        assert_eq!(hex(&sha256(&a)), "cdc76e5c9914fb9281a1c7e284d73e67f1809a48a497200e046d39ccc7112cd0");
     }
 
     // The scalar fallback must match the known vectors independently of which
     // path `sha256` dispatches to on the test host.
     #[test]
     fn scalar_known_vectors() {
-        assert_eq!(
-            hex(&sha256_scalar(b"")),
-            "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
-        );
-        assert_eq!(
-            hex(&sha256_scalar(b"abc")),
-            "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"
-        );
+        assert_eq!(hex(&sha256_scalar(b"")), "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855");
+        assert_eq!(hex(&sha256_scalar(b"abc")), "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad");
     }
 
     // Whichever path `sha256` picks must agree with the scalar reference at
@@ -409,27 +367,19 @@ mod tests {
     #[test]
     fn dispatch_matches_scalar() {
         for n in 0..=200usize {
-            let msg: Vec<u8> = (0..n)
-                .map(|i| (i as u8).wrapping_mul(31).wrapping_add(7))
-                .collect();
+            let msg: Vec<u8> = (0..n).map(|i| (i as u8).wrapping_mul(31).wrapping_add(7)).collect();
             assert_eq!(sha256(&msg), sha256_scalar(&msg), "mismatch at len {n}");
         }
     }
 
     #[test]
     fn multi_block_dispatch_matches_scalar_for_unaligned_pages() {
-        let lengths: Vec<_> = (0..=1024)
-            .chain([4095, 4096, 4097, 8191, 8192, 8193, 16_384])
-            .collect();
+        let lengths: Vec<_> = (0..=1024).chain([4095, 4096, 4097, 8191, 8192, 8193, 16_384]).collect();
         let bytes: Vec<_> = (0..16_400).map(|i| (i * 73 + i / 64 + 19) as u8).collect();
         for length in lengths {
             for offset in 0..16 {
                 let msg = &bytes[offset..offset + length];
-                assert_eq!(
-                    sha256(msg),
-                    sha256_scalar(msg),
-                    "len {length}, offset {offset}"
-                );
+                assert_eq!(sha256(msg), sha256_scalar(msg), "len {length}, offset {offset}");
             }
         }
     }

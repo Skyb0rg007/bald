@@ -18,10 +18,7 @@ impl std::fmt::Display for MissingSdk {
 impl std::error::Error for MissingSdk {}
 
 pub fn query(program: &OsString, args: &[&str]) -> Result<String> {
-    let output = Command::new(program)
-        .args(args)
-        .output()
-        .with_context(|| format!("cannot run {program:?}"))?;
+    let output = Command::new(program).args(args).output().with_context(|| format!("cannot run {program:?}"))?;
     ensure!(
         output.status.success(),
         "{program:?} {} failed: {}",
@@ -39,30 +36,16 @@ pub fn find() -> Result<OsString> {
     }
     let mut candidates = Vec::new();
     if let Some(root) = std::env::var_os("BALD_PE_LTO_SDK") {
-        candidates.push(
-            PathBuf::from(root)
-                .join("install/bin/llvm-config.exe")
-                .into_os_string(),
-        );
+        candidates.push(PathBuf::from(root).join("install/bin/llvm-config.exe").into_os_string());
     }
     candidates.push("llvm-config".into());
-    candidates.extend(
-        (14..=30)
-            .rev()
-            .map(|major| format!("llvm-config-{major}").into()),
-    );
-    candidates.extend([
-        "/opt/homebrew/opt/llvm/bin/llvm-config".into(),
-        "/usr/local/opt/llvm/bin/llvm-config".into(),
-    ]);
+    candidates.extend((14..=30).rev().map(|major| format!("llvm-config-{major}").into()));
+    candidates.extend(["/opt/homebrew/opt/llvm/bin/llvm-config".into(), "/usr/local/opt/llvm/bin/llvm-config".into()]);
     find_from(candidates)
 }
 
 fn find_from(candidates: Vec<OsString>) -> Result<OsString> {
-    if let Some(program) = candidates
-        .into_iter()
-        .find(|program| query(program, &["--version"]).is_ok())
-    {
+    if let Some(program) = candidates.into_iter().find(|program| query(program, &["--version"]).is_ok()) {
         return Ok(program);
     }
     bail!(MissingSdk)
@@ -83,11 +66,7 @@ pub fn library(program: &OsString) -> Result<PathBuf> {
             return Ok(path.canonicalize()?);
         }
     }
-    bail!(
-        "the SDK must supply {} in {}",
-        names.join(" or "),
-        directory.display()
-    )
+    bail!("the SDK must supply {} in {}", names.join(" or "), directory.display())
 }
 
 pub fn prerequisites() -> String {
@@ -118,10 +97,7 @@ mod tests {
     #[test]
     fn an_empty_sdk_search_reports_the_missing_sdk() {
         assert!(
-            super::find_from(Vec::new())
-                .unwrap_err()
-                .to_string()
-                .contains("LLVM development files were not found.")
+            super::find_from(Vec::new()).unwrap_err().to_string().contains("LLVM development files were not found.")
         );
     }
 }
@@ -132,31 +108,21 @@ mod tests {
 pub fn toolchain(config: &Path, release: &str, major: u32) -> std::result::Result<PathBuf, String> {
     let exe = std::env::consts::EXE_SUFFIX;
     let program = config.as_os_str().to_owned();
-    let query =
-        |args: &[&str]| crate::sdk::query(&program, args).map_err(|error| format!("{error:#}"));
+    let query = |args: &[&str]| crate::sdk::query(&program, args).map_err(|error| format!("{error:#}"));
     let reported = query(&["--version"])?;
     if reported != release {
-        return Err(format!(
-            "{} is LLVM {reported}, not {release}",
-            config.display()
-        ));
+        return Err(format!("{} is LLVM {reported}, not {release}", config.display()));
     }
     let header = PathBuf::from(query(&["--includedir"])?).join("llvm/LTO/LTO.h");
     if !header.is_file() {
-        return Err(format!(
-            "{} is missing (on Debian and Ubuntu, install llvm-{major}-dev)",
-            header.display()
-        ));
+        return Err(format!("{} is missing (on Debian and Ubuntu, install llvm-{major}-dev)", header.display()));
     }
     if query(&["--shared-mode", "lto", "all-targets"])? != "shared" {
         return Err(format!("LLVM {release} is not built as a shared library"));
     }
     let cxx = PathBuf::from(query(&["--bindir"])?).join(format!("clang++{exe}"));
     if !cxx.is_file() {
-        return Err(format!(
-            "{} is missing (on Debian and Ubuntu, install clang-{major})",
-            cxx.display()
-        ));
+        return Err(format!("{} is missing (on Debian and Ubuntu, install clang-{major})", cxx.display()));
     }
     Ok(cxx)
 }
@@ -172,12 +138,7 @@ pub fn runtime_toolchain(
     let mut configs: Vec<_> = [library, image]
         .into_iter()
         .filter_map(|path| {
-            Some(
-                path.parent()?
-                    .parent()?
-                    .join("bin")
-                    .join(format!("llvm-config{}", std::env::consts::EXE_SUFFIX)),
-            )
+            Some(path.parent()?.parent()?.join("bin").join(format!("llvm-config{}", std::env::consts::EXE_SUFFIX)))
         })
         .collect();
     configs.dedup();
@@ -238,18 +199,12 @@ mod toolchain_tests {
     fn a_failing_llvm_config_query_is_a_reason_not_an_error() {
         let root = tempfile::tempdir().unwrap();
         let config = fake(root.path(), "none");
-        assert_eq!(
-            toolchain(&config, "23.1.4", 23),
-            Ok(root.path().join("bin/clang++"))
-        );
+        assert_eq!(toolchain(&config, "23.1.4", 23), Ok(root.path().join("bin/clang++")));
         for failing in ["--version", "--includedir", "--shared-mode", "--bindir"] {
             let root = tempfile::tempdir().unwrap();
             let config = fake(root.path(), failing);
             let why = toolchain(&config, "23.1.4", 23).unwrap_err();
-            assert!(
-                why.contains(&format!("{failing} broke")),
-                "{failing}: {why}"
-            );
+            assert!(why.contains(&format!("{failing} broke")), "{failing}: {why}");
         }
     }
 
@@ -261,14 +216,7 @@ mod toolchain_tests {
         let config = fake(&core, "none");
         let library = wrapper.join("lib/libLTO.so");
         let image = core.join("lib/libLLVM.so");
-        for failing in [
-            "missing",
-            "--version",
-            "--includedir",
-            "--shared-mode",
-            "--bindir",
-            "wrong-version",
-        ] {
+        for failing in ["missing", "--version", "--includedir", "--shared-mode", "--bindir", "wrong-version"] {
             let other = fake(&wrapper, failing);
             if failing == "missing" {
                 std::fs::remove_file(&other).unwrap();
@@ -284,9 +232,6 @@ mod toolchain_tests {
         }
         std::fs::remove_file(core.join("bin/clang++")).unwrap();
         let why = runtime_toolchain(&library, &image, "23.1.4", 23).unwrap_err();
-        assert!(
-            why.contains("18.1.8, not 23.1.4") && why.contains("clang++"),
-            "{why}"
-        );
+        assert!(why.contains("18.1.8, not 23.1.4") && why.contains("clang++"), "{why}");
     }
 }

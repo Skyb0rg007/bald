@@ -10,15 +10,10 @@ use bald_elf_types::{SHF_ALLOC, SHF_EXECINSTR, STT_SECTION};
 use bald_input_storage::LinkStorage;
 use bald_input_types::{FileRef, InputSectionId, InputSymbolId, ObjectFile, SymbolId};
 use bald_layout_bin_merge_core::merge_index::MergeIndex;
-use bald_layout_bin_merge_core::{
-    LARGE_MERGE_OFFSETS, LARGE_MERGE_SHARDS, SMALL_MERGE_OFFSETS, SMALL_MERGE_SHARDS,
-};
-use bald_layout_bin_merge_dedup::{
-    MergeNameId, PreDedup, PreDedupN, expand_ordered, expand_results, first_result,
-};
+use bald_layout_bin_merge_core::{LARGE_MERGE_OFFSETS, LARGE_MERGE_SHARDS, SMALL_MERGE_OFFSETS, SMALL_MERGE_SHARDS};
+use bald_layout_bin_merge_dedup::{MergeNameId, PreDedup, PreDedupN, expand_ordered, expand_results, first_result};
 use bald_layout_merge_types::{
-    FragMap, LazyFrags, MergeFrag, MergeMapId, MergeWrite, MergeWritePlan, MergeWritePlanBuilder,
-    OutputSectionId,
+    FragMap, LazyFrags, MergeFrag, MergeMapId, MergeWrite, MergeWritePlan, MergeWritePlanBuilder, OutputSectionId,
 };
 use bald_layout_placement::{DROPPED, Placement};
 use bald_layout_script_types::OutSecs;
@@ -111,17 +106,14 @@ impl ShardLiveness {
 
     fn mark(&self, name: MergeNameId, offset: u32) {
         if let Self::Dense(names) = self {
-            names[name.index()][offset as usize / 64]
-                .fetch_or(1 << (offset % 64), Ordering::Relaxed);
+            names[name.index()][offset as usize / 64].fetch_or(1 << (offset % 64), Ordering::Relaxed);
         }
     }
 
     fn contains(&self, name: MergeNameId, offset: u32) -> bool {
         match self {
             Self::Dense(names) => {
-                names[name.index()][offset as usize / 64].load(Ordering::Relaxed)
-                    & (1 << (offset % 64))
-                    != 0
+                names[name.index()][offset as usize / 64].load(Ordering::Relaxed) & (1 << (offset % 64)) != 0
             }
             Self::Sparse(set) => set.contains(&(name, offset)),
         }
@@ -165,10 +157,8 @@ fn gc_merge_fragments<'link, const SHARDS: usize, const OFFSETS: usize>(
     merge_roots: Option<&[MergeRoot]>,
 ) -> Result<Option<Vec<bool>>> {
     debug_assert_eq!(OFFSETS, SHARDS + 1);
-    let merge_index = MergeIndex::new(
-        files.len(),
-        (merge_inputs.iter()).map(|s| (s.file().index(), s.section().index())),
-    );
+    let merge_index =
+        MergeIndex::new(files.len(), (merge_inputs.iter()).map(|s| (s.file().index(), s.section().index())));
     let mut wholly_live_names = vec![true; pd.names.len()];
 
     // the fragments for which an ordinary relocation happens to survive.
@@ -179,11 +169,7 @@ fn gc_merge_fragments<'link, const SHARDS: usize, const OFFSETS: usize>(
         let shdr = &obj.sections[section.section().index()];
         let keep = script.is_some_and(|script| {
             matches!(
-                script.place(
-                    obj.origin.source(obj.name),
-                    obj.section_name(shdr),
-                    shdr.sh_flags
-                ),
+                script.place(obj.origin.source(obj.name), obj.section_name(shdr), shdr.sh_flags),
                 Some(bald_script_sections::Place::Into { keep: true, .. })
             )
         });
@@ -202,11 +188,7 @@ fn gc_merge_fragments<'link, const SHARDS: usize, const OFFSETS: usize>(
     // debug-string pools need no per-occurrence mark arrays.
     // Marking is idempotent, so roots are applied from many workers.
     let live = FragLive::new(pd.scanned.iter().enumerate().map(|(si, (scan, _))| {
-        if wholly_live_names[pd.sec_ni[si].index()] {
-            (0, false)
-        } else {
-            (scan.len(), whole_inputs[si])
-        }
+        if wholly_live_names[pd.sec_ni[si].index()] { (0, false) } else { (scan.len(), whole_inputs[si]) }
     }));
 
     // Relocations in discarded allocated sections do not keep their target;
@@ -231,9 +213,7 @@ fn gc_merge_fragments<'link, const SHARDS: usize, const OFFSETS: usize>(
                 "{}: live relocation references offset {:#x} outside merge section {}",
                 source_obj.name,
                 in_off,
-                String::from_utf8_lossy(
-                    target_obj.section_name(&target_obj.sections[target.section().index()])
-                )
+                String::from_utf8_lossy(target_obj.section_name(&target_obj.sections[target.section().index()]))
             );
         }
         Ok(())
@@ -269,14 +249,12 @@ fn gc_merge_fragments<'link, const SHARDS: usize, const OFFSETS: usize>(
                 }
                 // Section GC records merge roots from allocated sources only.
                 debug_assert!(
-                    source >= source_obj.sections.len()
-                        || source_obj.sections[source].sh_flags & SHF_ALLOC != 0
+                    source >= source_obj.sections.len() || source_obj.sections[source].sh_flags & SHF_ALLOC != 0
                 );
                 if source >= source_obj.sections.len() {
                     if root.is_whole()
                         && !dropped(root.file.index(), root.target_section.index())
-                        && let Some(si) =
-                            merge_index.get(root.file.index(), root.target_section.index())
+                        && let Some(si) = merge_index.get(root.file.index(), root.target_section.index())
                     {
                         let si = si.index();
                         if !wholly_live_names[pd.sec_ni[si].index()] {
@@ -290,11 +268,7 @@ fn gc_merge_fragments<'link, const SHARDS: usize, const OFFSETS: usize>(
                 if dropped(root.file.index(), source) {
                     return Ok(());
                 }
-                mark_root(
-                    source_obj,
-                    InputSectionId::new(root.file, root.target_section),
-                    root.offset as i128,
-                )
+                mark_root(source_obj, InputSectionId::new(root.file, root.target_section), root.offset as i128)
             })
             .find_first(Result::is_err)
     {
@@ -309,8 +283,7 @@ fn gc_merge_fragments<'link, const SHARDS: usize, const OFFSETS: usize>(
                 }
                 Some(InputSymbolId::from_usize_unchecked(fi, input_sym))
             } else {
-                let Some(&gidx) = resolution.file_globals[fi].get(input_sym - obj.first_global)
-                else {
+                let Some(&gidx) = resolution.file_globals[fi].get(input_sym - obj.first_global) else {
                     continue;
                 };
                 match resolution.globals[gidx.index()].def {
@@ -334,10 +307,7 @@ fn gc_merge_fragments<'link, const SHARDS: usize, const OFFSETS: usize>(
             let Some(target_section) = target_obj.sym_real_section(target.sym.index()) else {
                 continue;
             };
-            if merge_index
-                .get(target.file.index(), target_section.index())
-                .is_none()
-            {
+            if merge_index.get(target.file.index(), target_section.index()).is_none() {
                 continue;
             }
             // Only a section-symbol relocation uses its addend to select the
@@ -349,11 +319,7 @@ fn gc_merge_fragments<'link, const SHARDS: usize, const OFFSETS: usize>(
             } else {
                 sym.st_value as i128
             };
-            mark_root(
-                obj,
-                InputSectionId::new(target.file, target_section),
-                in_off,
-            )?;
+            mark_root(obj, InputSectionId::new(target.file, target_section), in_off)?;
         }
         Ok(())
     };
@@ -398,31 +364,25 @@ fn gc_merge_fragments<'link, const SHARDS: usize, const OFFSETS: usize>(
     // pass below touches one content shard's fragments per worker.
     let mut live_unique = ShardLiveness::new_all(pd, &wholly_live_names);
     let pd_view = &*pd;
-    let dense = live_unique
-        .iter()
-        .all(|shard| matches!(shard, ShardLiveness::Dense(_)));
+    let dense = live_unique.iter().all(|shard| matches!(shard, ShardLiveness::Dense(_)));
     let (owners, kept) = if dense {
         // Per input section instead of per shard: every worker participates,
         // and no shard walks the whole section list for its own slices.
         let live_unique = &live_unique;
-        pd_view
-            .scanned
-            .par_iter()
-            .enumerate()
-            .for_each(|(si, &(scan, offsets))| {
-                let name = pd_view.sec_ni[si];
-                if wholly_live_names[name.index()] {
-                    return;
-                }
-                let frags = pd_view.fragments(si);
-                for (sh, shard_live) in live_unique.iter().enumerate() {
-                    for e in &scan[offsets[sh] as usize..offsets[sh + 1] as usize] {
-                        if live.get(si, e.fi.index()) {
-                            shard_live.mark(name, frags[e.fi.index()].out_off);
-                        }
+        pd_view.scanned.par_iter().enumerate().for_each(|(si, &(scan, offsets))| {
+            let name = pd_view.sec_ni[si];
+            if wholly_live_names[name.index()] {
+                return;
+            }
+            let frags = pd_view.fragments(si);
+            for (sh, shard_live) in live_unique.iter().enumerate() {
+                for e in &scan[offsets[sh] as usize..offsets[sh + 1] as usize] {
+                    if live.get(si, e.fi.index()) {
+                        shard_live.mark(name, frags[e.fi.index()].out_off);
                     }
                 }
-            });
+            }
+        });
         pd_view
             .scanned
             .par_iter()
@@ -461,8 +421,7 @@ fn gc_merge_fragments<'link, const SHARDS: usize, const OFFSETS: usize>(
                 let (mut owners, mut kept) = (0usize, 0usize);
                 for (si, _) in pd_view.scanned.iter().enumerate() {
                     let name = pd_view.sec_ni[si];
-                    if pd_view.representatives[si].index() != si || wholly_live_names[name.index()]
-                    {
+                    if pd_view.representatives[si].index() != si || wholly_live_names[name.index()] {
                         continue;
                     }
                     let (owned, live) = shard_live.count_owned(pd_view, si, sh);
@@ -482,11 +441,7 @@ fn gc_merge_fragments<'link, const SHARDS: usize, const OFFSETS: usize>(
     // Fragment GC replaces every shard's size table. Move the old tables
     // into the compaction workspace instead of copying them; they are put
     // back after the fragment offsets have been rewritten.
-    let mut new_sizes: Vec<Vec<u64>> = pd
-        .shards
-        .iter_mut()
-        .map(|shard| std::mem::take(&mut shard.sizes))
-        .collect();
+    let mut new_sizes: Vec<Vec<u64>> = pd.shards.iter_mut().map(|shard| std::mem::take(&mut shard.sizes)).collect();
     let pd_view = &*pd;
     // Every shard visits every compacted section: read each one's cold
     // header once here rather than once per shard.
@@ -500,9 +455,7 @@ fn gc_merge_fragments<'link, const SHARDS: usize, const OFFSETS: usize>(
             if pd_view.representatives[si].index() != si || wholly_live_names[name.index()] {
                 return 1;
             }
-            files[section.file().index()]
-                .section_geometry(section.section().index())
-                .1
+            files[section.file().index()].section_geometry(section.section().index()).1
         })
         .collect();
     // Dedup let a stricter section share an owner only where the owner's
@@ -567,30 +520,27 @@ fn gc_merge_fragments<'link, const SHARDS: usize, const OFFSETS: usize>(
         .collect();
     drop(live_unique);
     let (scanned, sec_ni, representatives) = (&pd.scanned, &pd.sec_ni, &pd.representatives);
-    pd.frag_tables
-        .par_iter_mut()
-        .zip(&pd.frag_table_sections)
-        .for_each(|(frags, &owner)| {
-            let si = owner.index();
-            let name = sec_ni[si];
-            if representatives[si].index() != si || wholly_live_names[name.index()] {
-                return;
-            }
-            let (scan, offsets) = scanned[si];
-            for (sh, remap) in remaps.iter().enumerate() {
-                for e in &scan[offsets[sh] as usize..offsets[sh + 1] as usize] {
-                    let f = &mut frags[e.fi.index()];
-                    match remap.get(&(name, f.out_off)) {
-                        Some(&new) => f.out_off = new,
-                        None => {
-                            f.out_off = 0;
-                            f.owned = false;
-                            f.discarded = true;
-                        }
+    pd.frag_tables.par_iter_mut().zip(&pd.frag_table_sections).for_each(|(frags, &owner)| {
+        let si = owner.index();
+        let name = sec_ni[si];
+        if representatives[si].index() != si || wholly_live_names[name.index()] {
+            return;
+        }
+        let (scan, offsets) = scanned[si];
+        for (sh, remap) in remaps.iter().enumerate() {
+            for e in &scan[offsets[sh] as usize..offsets[sh + 1] as usize] {
+                let f = &mut frags[e.fi.index()];
+                match remap.get(&(name, f.out_off)) {
+                    Some(&new) => f.out_off = new,
+                    None => {
+                        f.out_off = 0;
+                        f.owned = false;
+                        f.discarded = true;
                     }
                 }
             }
-        });
+        }
+    });
     for (sh, sizes) in new_sizes.into_iter().enumerate() {
         pd.shards[sh].sizes = sizes;
         // Coalesced runs for a compacted name cannot be filtered safely, but
@@ -632,15 +582,7 @@ pub fn gc_prescanned<'link>(
     context: MergeDedupContext<'_, '_, 'link>,
     dropped: &(dyn Fn(usize, usize) -> bool + Sync),
 ) -> Result<Option<Vec<bool>>> {
-    let MergeDedupContext {
-        files,
-        resolution,
-        script,
-        merge_inputs,
-        merge_roots,
-        lld,
-        ..
-    } = context;
+    let MergeDedupContext { files, resolution, script, merge_inputs, merge_roots, lld, .. } = context;
     match dedup {
         PreDedup::Small(pd) => gc_merge_fragments::<SMALL_MERGE_SHARDS, SMALL_MERGE_OFFSETS>(
             pd,
@@ -678,17 +620,8 @@ pub fn finish_merge_dedup<'link, const SHARDS: usize, const OFFSETS: usize>(
     placements: &mut [&'link mut [Placement]],
     merge: &mut Vec<FragMap<'link>>,
 ) -> Result<(bool, MergeWritePlan<'link>)> {
-    let MergeDedupContext {
-        storage,
-        naming,
-        files,
-        resolution,
-        gc_sections,
-        lld,
-        script,
-        merge_inputs,
-        merge_roots,
-    } = context;
+    let MergeDedupContext { storage, naming, files, resolution, gc_sections, lld, script, merge_inputs, merge_roots } =
+        context;
     debug_assert_eq!(OFFSETS, SHARDS + 1);
     // Prove the u32 fragment-offset bound before GC compacts the shards.
     // no branch is added to either per-fragment dedup loop.
@@ -710,11 +643,7 @@ pub fn finish_merge_dedup<'link, const SHARDS: usize, const OFFSETS: usize>(
             &mut pd,
             files,
             resolution,
-            &|file, section| {
-                placements[file]
-                    .get(section)
-                    .is_none_or(|p| p.out_sec == DROPPED)
-            },
+            &|file, section| placements[file].get(section).is_none_or(|p| p.out_sec == DROPPED),
             merge_inputs,
             (script, lld),
             merge_roots,
@@ -747,7 +676,11 @@ pub fn finish_merge_dedup<'link, const SHARDS: usize, const OFFSETS: usize>(
         let meta = name_meta[ni];
         let (fl, ty) = (meta.flags, meta.kind);
         let idx = if meta.mbind == 0 {
-            if script.is_some_and(|s| (s.default_precedes || s.insert().is_some()) && !s.lld) { outsecs.get_default_sec(nm, fl, ty) } else { outsecs.get_sec(nm, fl, ty) }
+            if script.is_some_and(|s| (s.default_precedes || s.insert().is_some()) && !s.lld) {
+                outsecs.get_default_sec(nm, fl, ty)
+            } else {
+                outsecs.get_sec(nm, fl, ty)
+            }
         } else {
             bald_layout_mbind::merge_section(outsecs, nm, fl, ty, meta.mbind)
         };
@@ -763,10 +696,7 @@ pub fn finish_merge_dedup<'link, const SHARDS: usize, const OFFSETS: usize>(
             let id = osec_of[name.index()];
             {
                 let sh = &files[input.file().index()].sections[input.section().index()];
-                let metadata = (
-                    sh.sh_entsize,
-                    sh.sh_flags & (bald_elf_types::SHF_MERGE | bald_elf_types::SHF_STRINGS),
-                );
+                let metadata = (sh.sh_entsize, sh.sh_flags & (bald_elf_types::SHF_MERGE | bald_elf_types::SHF_STRINGS));
                 let size = &mut entry_sizes[name.index()];
                 *size = Some(match *size {
                     None => metadata,
@@ -789,15 +719,8 @@ pub fn finish_merge_dedup<'link, const SHARDS: usize, const OFFSETS: usize>(
     }
     let small_tail = (!naming.lld
         && !naming.replacing_script
-        && files
-            .first()
-            .is_some_and(|file| file.e_machine == bald_elf_types::EM_RISCV))
-    .then(|| {
-        osec_of
-            .iter()
-            .copied()
-            .find(|&id| outsecs.secs[id].name.as_ref() == b".sdata")
-    })
+        && files.first().is_some_and(|file| file.e_machine == bald_elf_types::EM_RISCV))
+    .then(|| osec_of.iter().copied().find(|&id| outsecs.secs[id].name.as_ref() == b".sdata"))
     .flatten()
     .filter(|&id| outsecs.secs[id].size > 0)
     .map(|id| {
@@ -859,21 +782,16 @@ pub fn finish_merge_dedup<'link, const SHARDS: usize, const OFFSETS: usize>(
     // scan-order results on first use: relocation apply, in the parallel
     // write, rather than this barrier. Deferred names are unallocated, so
     // fragment GC never compacts them.
-    frag_tables
-        .par_iter_mut()
-        .zip(&frag_table_sections)
-        .enumerate()
-        .for_each(|(table, (frags, &si))| {
-            if deferred[table] {
-                return;
-            }
-            let bases = shard_base[sec_out[si.index()].index()].map(|base| base as u32);
-            for f in frags.iter_mut() {
-                f.out_off += bases[usize::from(f.shard)];
-            }
-        });
-    let results: Option<&'link [u32]> =
-        (deferred.iter().any(|&d| d)).then(|| &storage.retain(results)[..]);
+    frag_tables.par_iter_mut().zip(&frag_table_sections).enumerate().for_each(|(table, (frags, &si))| {
+        if deferred[table] {
+            return;
+        }
+        let bases = shard_base[sec_out[si.index()].index()].map(|base| base as u32);
+        for f in frags.iter_mut() {
+            f.out_off += bases[usize::from(f.shard)];
+        }
+    });
+    let results: Option<&'link [u32]> = (deferred.iter().any(|&d| d)).then(|| &storage.retain(results)[..]);
     let tables: Vec<FinishedTable<'link>> = frag_tables
         .into_iter()
         .zip(&frag_table_sections)
@@ -889,27 +807,16 @@ pub fn finish_merge_dedup<'link, const SHARDS: usize, const OFFSETS: usize>(
             let first = first_result::<SHARDS, OFFSETS>(scan, results, bases);
             let finish = move || match order {
                 Some(order) => {
-                    let (frags, radix) = expand_ordered::<SHARDS, OFFSETS>(
-                        storage,
-                        scan,
-                        order,
-                        results,
-                        bases,
-                        compact_merge_radix,
-                    );
+                    let (frags, radix) =
+                        expand_ordered::<SHARDS, OFFSETS>(storage, scan, order, results, bases, compact_merge_radix);
                     (frags, Some(radix))
                 }
-                None => (
-                    &*expand_results::<SHARDS, OFFSETS>(storage, scan, results, bases),
-                    None,
-                ),
+                None => (&*expand_results::<SHARDS, OFFSETS>(storage, scan, results, bases), None),
             };
             // SAFETY: the validated nonempty scan expands to scan.0.len()
             // fragments; expand_ordered builds its radix from those same
             // offsets and indices. Metadata teardown does not read input.
-            FinishedTable::Lazy(unsafe {
-                storage.retain_borrowed(LazyFrags::new(scan.0.len(), first, finish))
-            })
+            FinishedTable::Lazy(unsafe { storage.retain_borrowed(LazyFrags::new(scan.0.len(), first, finish)) })
         })
         .collect();
 
@@ -956,8 +863,7 @@ pub fn finish_merge_dedup<'link, const SHARDS: usize, const OFFSETS: usize>(
                                 continue;
                             }
                             let start = f.in_off as usize;
-                            let write =
-                                MergeWrite::new(&data[start..start + f.len as usize], f.out_off);
+                            let write = MergeWrite::new(&data[start..start + f.len as usize], f.out_off);
                             // SAFETY: every record since `first_write` points into
                             // this input section's `data` slice.
                             unsafe { write.push_coalesced(&mut writes, first_write) };
@@ -981,15 +887,9 @@ pub fn finish_merge_dedup<'link, const SHARDS: usize, const OFFSETS: usize>(
         debug_assert_eq!(sec_out[si], sec_out[rep.index()]);
         let owner = rep.index() == si;
         merge.push(match tables[frag_table_of[si].index()] {
-            FinishedTable::Eager(frags) if owner => {
-                FragMap::new(storage, sec_out[si], frags, compact_merge_radix)
-            }
-            FinishedTable::Eager(frags) => {
-                FragMap::alias(storage, sec_out[si], frags, compact_merge_radix)
-            }
-            FinishedTable::Lazy(frags) => {
-                FragMap::lazy(storage, sec_out[si], frags, compact_merge_radix, owner)
-            }
+            FinishedTable::Eager(frags) if owner => FragMap::new(storage, sec_out[si], frags, compact_merge_radix),
+            FinishedTable::Eager(frags) => FragMap::alias(storage, sec_out[si], frags, compact_merge_radix),
+            FinishedTable::Lazy(frags) => FragMap::lazy(storage, sec_out[si], frags, compact_merge_radix, owner),
         });
     }
     Ok((many_merge_frags, merge_writes.finish()))

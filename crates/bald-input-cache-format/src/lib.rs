@@ -173,11 +173,7 @@ impl CacheOutputIdentity {
     /// move them, so only the digest proves the output unchanged.
     pub fn coarse(self) -> bool {
         // Windows has no ctime: there the mtime, which bald sets, shows it.
-        let changed = if cfg!(windows) {
-            self.mtime_ns
-        } else {
-            self.ctime_ns
-        };
+        let changed = if cfg!(windows) { self.mtime_ns } else { self.ctime_ns };
         let since = std::time::Duration::from_nanos(changed);
         !bald_input_name::timestamp_tick(since).is_zero()
     }
@@ -194,11 +190,7 @@ impl CacheOutputIdentity {
     /// the cache must not vouch for: every proof's identity check misses,
     /// while the input tables recorded with it stay usable.
     pub fn disowned(self) -> Self {
-        Self {
-            size: u64::MAX,
-            digest: None,
-            ..self
-        }
+        Self { size: u64::MAX, digest: None, ..self }
     }
 
     /// The output at `metadata` (see `bald_input_cache_io::stat_path`).
@@ -207,27 +199,13 @@ impl CacheOutputIdentity {
     }
 
     pub fn identity(self) -> MetadataIdentity {
-        MetadataIdentity {
-            size: self.size,
-            mtime_ns: self.mtime_ns,
-            inode: self.inode,
-            device: self.device,
-        }
+        MetadataIdentity { size: self.size, mtime_ns: self.mtime_ns, inode: self.inode, device: self.device }
     }
 
     fn encode(self) -> [u8; OUTPUT_FIELD_LEN] {
         let mut bytes = [0u8; OUTPUT_FIELD_LEN];
         bytes[40..].copy_from_slice(&OutputDigest::encode(self.digest));
-        for (i, value) in [
-            self.size,
-            self.mtime_ns,
-            self.ctime_ns,
-            self.inode,
-            self.device,
-        ]
-        .into_iter()
-        .enumerate()
-        {
+        for (i, value) in [self.size, self.mtime_ns, self.ctime_ns, self.inode, self.device].into_iter().enumerate() {
             bytes[i * 8..i * 8 + 8].copy_from_slice(&value.to_le_bytes());
         }
         bytes
@@ -284,10 +262,7 @@ impl CacheHeader {
         }
         let header = Self {
             code_root: data.get(HEADER_CODE_ROOT..HEADER_LEN)?.try_into().ok()?,
-            generation: data
-                .get(HEADER_GENERATION..HEADER_GENERATION + 16)?
-                .try_into()
-                .ok()?,
+            generation: data.get(HEADER_GENERATION..HEADER_GENERATION + 16)?.try_into().ok()?,
             entry_count: usize::try_from(rd_u64(data, 16)?).ok()?,
             args_hash: rd_u64(data, HEADER_ARGS)?,
             rename_args_hash: rd_u64(data, HEADER_RENAME_ARGS)?,
@@ -363,9 +338,7 @@ impl CacheHeader {
         CacheHeaderPatch::new(HEADER_RENAME_ARGS, value.to_le_bytes())
     }
 
-    pub fn output_identity_patch(
-        identity: CacheOutputIdentity,
-    ) -> CacheHeaderPatch<OUTPUT_FIELD_LEN> {
+    pub fn output_identity_patch(identity: CacheOutputIdentity) -> CacheHeaderPatch<OUTPUT_FIELD_LEN> {
         CacheHeaderPatch::new(HEADER_OUT_SIZE, identity.encode())
     }
 
@@ -406,8 +379,7 @@ impl CacheHeader {
 pub fn seal_notes(data: &mut [u8]) -> Option<()> {
     let (offset, len) = CacheHeader::notes_span(data)?;
     let patch = CacheHeader::notes_check_patch(data.get(offset..offset.checked_add(len)?)?);
-    data.get_mut(patch.offset()..patch.offset() + 4)?
-        .copy_from_slice(patch.bytes());
+    data.get_mut(patch.offset()..patch.offset() + 4)?.copy_from_slice(patch.bytes());
     Some(())
 }
 
@@ -464,8 +436,7 @@ pub struct DecodedCacheEntry {
     record: CacheEntryRecord,
 }
 
-const _: [(); std::mem::size_of::<(usize, CacheEntryRecord)>()] =
-    [(); std::mem::size_of::<DecodedCacheEntry>()];
+const _: [(); std::mem::size_of::<(usize, CacheEntryRecord)>()] = [(); std::mem::size_of::<DecodedCacheEntry>()];
 
 impl CacheEntryRecord {
     fn decode_at(data: &[u8], index: usize) -> Option<DecodedCacheEntry> {
@@ -509,42 +480,18 @@ impl CacheEntryRecord {
         put_u32(entry, ENTRY_STAMP, self.stamp);
         put_u32(entry, ENTRY_NSYMS, self.symbol_count);
         put_u32(entry, ENTRY_FIRST_GLOBAL, self.first_global);
-        put_u32(
-            entry,
-            ENTRY_STRTAB_LEN,
-            u32::try_from(self.string_table_len).ok()?,
-        );
+        put_u32(entry, ENTRY_STRTAB_LEN, u32::try_from(self.string_table_len).ok()?);
         put_u64(entry, ENTRY_META_OFF, self.metadata_offset as u64);
         put_u64(entry, ENTRY_SYMTAB_HASH, self.symbol_table_hash);
-        put_u32(
-            entry,
-            ENTRY_META_COUNT,
-            u32::try_from(self.metadata_count).ok()?,
-        );
+        put_u32(entry, ENTRY_META_COUNT, u32::try_from(self.metadata_count).ok()?);
         put_u64(entry, ENTRY_SIG_OFF, self.signature_offset as u64);
-        put_u32(
-            entry,
-            ENTRY_SIG_COUNT,
-            u32::try_from(self.signature_count).ok()?,
-        );
+        put_u32(entry, ENTRY_SIG_COUNT, u32::try_from(self.signature_count).ok()?);
         put_u64(entry, ENTRY_SECLENS_OFF, self.section_lengths_offset as u64);
-        put_u32(
-            entry,
-            ENTRY_SECLENS_COUNT,
-            u32::try_from(self.section_lengths_count).ok()?,
-        );
+        put_u32(entry, ENTRY_SECLENS_COUNT, u32::try_from(self.section_lengths_count).ok()?);
         put_u64(entry, ENTRY_GCPRE_OFF, self.gc_precompute_offset as u64);
-        put_u32(
-            entry,
-            ENTRY_GCPRE_LEN,
-            u32::try_from(self.gc_precompute_len).ok()?,
-        );
+        put_u32(entry, ENTRY_GCPRE_LEN, u32::try_from(self.gc_precompute_len).ok()?);
         put_u64(entry, ENTRY_MERGESCAN_OFF, self.merge_scan_offset as u64);
-        put_u32(
-            entry,
-            ENTRY_MERGESCAN_LEN,
-            u32::try_from(self.merge_scan_len).ok()?,
-        );
+        put_u32(entry, ENTRY_MERGESCAN_LEN, u32::try_from(self.merge_scan_len).ok()?);
         put_u64(entry, ENTRY_PATCH_OFF, self.patch_offset as u64);
         put_u32(entry, ENTRY_PATCH_LEN, u32::try_from(self.patch_len).ok()?);
         Some(offset)
@@ -562,27 +509,15 @@ impl CacheEntryRecord {
     /// Checksum entry `index`'s regions of `data`, a whole cache image with
     /// its keys and every region written, into the entry's check fields.
     pub fn seal_at(data: &mut [u8], index: usize, key_seed: Option<u32>) -> Option<()> {
-        let DecodedCacheEntry {
-            wire_offset,
-            record,
-        } = Self::decode_at(data, index)?;
+        let DecodedCacheEntry { wire_offset, record } = Self::decode_at(data, index)?;
         let region = |offset: usize, len: usize| data.get(offset..offset.checked_add(len)?);
         let keys = data.get(HEADER_LEN..ENTRIES_OFFSET)?;
         let tables = table_check_seed(
             key_seed.unwrap_or_else(|| blob_check(keys)),
             [
-                region(
-                    record.metadata_offset,
-                    record.metadata_count.checked_mul(size_of::<GsymMeta>())?,
-                )?,
-                region(
-                    record.signature_offset,
-                    record.signature_count.checked_mul(size_of::<GsymMeta>())?,
-                )?,
-                region(
-                    record.section_lengths_offset,
-                    record.section_lengths_count.checked_mul(size_of::<u32>())?,
-                )?,
+                region(record.metadata_offset, record.metadata_count.checked_mul(size_of::<GsymMeta>())?)?,
+                region(record.signature_offset, record.signature_count.checked_mul(size_of::<GsymMeta>())?)?,
+                region(record.section_lengths_offset, record.section_lengths_count.checked_mul(size_of::<u32>())?)?,
                 region(record.gc_precompute_offset, record.gc_precompute_len)?,
                 region(record.merge_scan_offset, record.merge_scan_len)?,
             ],
@@ -694,12 +629,7 @@ pub struct Loaded<'link> {
 
 impl Loaded<'_> {
     /// Refresh only the path binding after a proved positional rename.
-    pub fn renamed_key_check(
-        &self,
-        entry: &EntryView<'_>,
-        old: &[u8],
-        new: &[u8],
-    ) -> Option<(usize, u32)> {
+    pub fn renamed_key_check(&self, entry: &EntryView<'_>, old: &[u8], new: &[u8]) -> Option<(usize, u32)> {
         let offset = entry.entry_off + ENTRY_KEY_CHECK;
         let check = rd_u32(self.entries, offset.checked_sub(ENTRIES_OFFSET)?)?;
         Some((offset, check ^ blob_check(old) ^ blob_check(new)))
@@ -775,13 +705,9 @@ pub fn exe_identity() -> u64 {
         let Some(identity) = file_identity(&file, &m) else {
             return 0;
         };
-        for v in [
-            identity.size,
-            identity.mtime_ns,
-            identity.inode,
-            identity.device,
-            bald_input_name::change_time_ns(&m),
-        ] {
+        for v in
+            [identity.size, identity.mtime_ns, identity.inode, identity.device, bald_input_name::change_time_ns(&m)]
+        {
             h = (h ^ v).wrapping_mul(0x0000_0100_0000_01B3);
         }
         h | 1
@@ -810,21 +736,13 @@ pub fn load<'link>(storage: &'link LinkStorage, path: &Path) -> Option<Loaded<'l
     let data: &'link [u8] = storage.retain(mmap);
     let notes_off = header.notes_offset;
     let notes_len = header.notes_len;
-    let notes: &'link [u8] = if notes_len > 0
-        && notes_off
-            .checked_add(notes_len)
-            .is_some_and(|end| end <= data.len())
-    {
+    let notes: &'link [u8] = if notes_len > 0 && notes_off.checked_add(notes_len).is_some_and(|end| end <= data.len()) {
         &data[notes_off..notes_off + notes_len]
     } else {
         &[]
     };
     // Unsealed notes cannot prove output reuse.
-    let notes = if rd_u32(data, HEADER_NOTES_CHECK)? == blob_check(notes) {
-        notes
-    } else {
-        &[]
-    };
+    let notes = if rd_u32(data, HEADER_NOTES_CHECK)? == blob_check(notes) { notes } else { &[] };
     if !bald_input_cache_notes::environment::valid_notes(notes) {
         return None;
     }
@@ -837,10 +755,7 @@ pub fn load<'link>(storage: &'link LinkStorage, path: &Path) -> Option<Loaded<'l
     let mut index = FxHashMap::default();
     index.reserve(count);
     for i in 0..count {
-        let DecodedCacheEntry {
-            wire_offset: entry_off,
-            record: entry,
-        } = CacheEntryRecord::decode_at(data, i)?;
+        let DecodedCacheEntry { wire_offset: entry_off, record: entry } = CacheEntryRecord::decode_at(data, i)?;
         let (path_off, path_len) = (entry.path_offset, entry.path_len);
         let path = span(path_off, path_len, 1)?;
         let key_check = rd_u32(data, entry_off + ENTRY_KEY_CHECK)?;
@@ -852,11 +767,7 @@ pub fn load<'link>(storage: &'link LinkStorage, path: &Path) -> Option<Loaded<'l
         let sig_len = entry.signature_count.checked_mul(size_of::<GsymMeta>())?;
         let sig = span(entry.signature_offset, sig_len, align_of::<GsymMeta>())?;
         let seclens_len = entry.section_lengths_count.checked_mul(size_of::<u32>())?;
-        let seclens = span(
-            entry.section_lengths_offset,
-            seclens_len,
-            align_of::<SectionNameLength>(),
-        )?;
+        let seclens = span(entry.section_lengths_offset, seclens_len, align_of::<SectionNameLength>())?;
         let gcpre = span(entry.gc_precompute_offset, entry.gc_precompute_len, 8)?;
         let mergescan = span(entry.merge_scan_offset, entry.merge_scan_len, 8)?;
         let patch = span(entry.patch_offset, entry.patch_len, 8)?;

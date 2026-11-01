@@ -12,23 +12,12 @@ fn omitted_def_commits_inherit_only_in_lld_mode() {
             let suffix = suffix.replace("STACKSIZE", keyword);
             let text = format!("{keyword} 131072,32768\n{keyword} {suffix}\n");
             let def = parse_module_definition("sizes.def", text.as_bytes(), false).unwrap();
-            let value = if keyword == "STACKSIZE" {
-                def.stack
-            } else {
-                def.heap
-            };
+            let value = if keyword == "STACKSIZE" { def.stack } else { def.heap };
             assert_eq!(value.unwrap().1, expected, "{text}");
         }
         let text = format!("{keyword} 131072,32768\n{keyword} 262144\n");
         let def = parse_module_definition("gnu.def", text.as_bytes(), true).unwrap();
-        assert_eq!(
-            if keyword == "STACKSIZE" {
-                def.stack
-            } else {
-                def.heap
-            },
-            Some((262144, None))
-        );
+        assert_eq!(if keyword == "STACKSIZE" { def.stack } else { def.heap }, Some((262144, None)));
     }
 }
 
@@ -46,8 +35,7 @@ fn invalid_comment_bytes_preserve_unicode_imports_and_sections() {
 fn gnu_multiline_tokens_preserve_following_statement_locations() {
     for quote in ['\'', '"'] {
         for newline in ["\n", "\r\n"] {
-            let text =
-                format!("EXPORTS\n{quote}a{newline}b{quote}=foo\nLIBRARY x\nVERSION invalid\n");
+            let text = format!("EXPORTS\n{quote}a{newline}b{quote}=foo\nLIBRARY x\nVERSION invalid\n");
             let error = parse_module_definition("multi.def", text.as_bytes(), true).unwrap_err();
             assert!(error.to_string().contains("multi.def:5:"), "{error:#}");
         }

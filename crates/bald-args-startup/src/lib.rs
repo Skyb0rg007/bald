@@ -6,15 +6,16 @@ use std::path::PathBuf;
 /// Record the selected native pathname, so newly created earlier candidates
 /// invalidate reuse without changing ordinary links that have no STARTUP.
 pub fn resolve(state: &mut bald_args_state::ParseState<'_>, file: PathBuf) -> InputKind<'static> {
-    let found = std::iter::once(file.clone())
-        .chain(state.input.lib_dirs.iter().map(|dir| {
-            bald_args_values::expand_sysroot_path(dir, state.elf_link.sysroot.as_deref())
-                .join(&file)
-        }))
-        .find(|path| bald_chroot::resolve(state.common.chroot.as_deref(), path).is_file())
-        .unwrap_or(file);
-    state.common.aux_hash =
-        state.common.aux_hash.rotate_left(11) ^ fnv1a(found.as_os_str().as_encoded_bytes());
+    let found =
+        std::iter::once(file.clone())
+            .chain(
+                state.input.lib_dirs.iter().map(|dir| {
+                    bald_args_values::expand_sysroot_path(dir, state.elf_link.sysroot.as_deref()).join(&file)
+                }),
+            )
+            .find(|path| bald_chroot::resolve(state.common.chroot.as_deref(), path).is_file())
+            .unwrap_or(file);
+    state.common.aux_hash = state.common.aux_hash.rotate_left(11) ^ fnv1a(found.as_os_str().as_encoded_bytes());
     InputKind::NativeFile(found)
 }
 

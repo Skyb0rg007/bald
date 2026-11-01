@@ -17,11 +17,7 @@ pub struct MapLayout<'a, 'link> {
     pub deletions: Option<&'a Deletions>,
 }
 
-pub fn render_map(
-    files: &[input::FileRef],
-    resolution: &Resolution,
-    layout: MapLayout<'_, '_>,
-) -> Vec<u8> {
+pub fn render_map(files: &[input::FileRef], resolution: &Resolution, layout: MapLayout<'_, '_>) -> Vec<u8> {
     use std::io::Write;
     let mut out = Vec::new();
     let _ = writeln!(out, "{:<24} {:>18} {:>10}", "SECTION", "VMA", "SIZE");
@@ -31,10 +27,7 @@ pub fn render_map(
         let _ = writeln!(out, "{:<24} {:>#18x} {:>#10x}", name, osec.addr, osec.size);
         for (fi, obj) in files.iter().enumerate() {
             for (shndx, p) in layout.placements[fi].iter().enumerate() {
-                if p.out_sec
-                    .output_section()
-                    .is_some_and(|section| section == i)
-                {
+                if p.out_sec.output_section().is_some_and(|section| section == i) {
                     let (size, _) = obj.section_geometry(shndx);
                     let section = input::InputSectionId::new(
                         input::FileId::from_usize_unchecked(fi),
@@ -57,12 +50,7 @@ pub fn render_map(
     let mut symbols: Vec<(u64, &[u8])> = resolution
         .globals
         .iter()
-        .filter(|g| {
-            matches!(
-                g.def,
-                Definition::Section(_) | Definition::Common { .. } | Definition::Absolute { .. }
-            )
-        })
+        .filter(|g| matches!(g.def, Definition::Section(_) | Definition::Common { .. } | Definition::Absolute { .. }))
         .map(|g| (symtab_value(files, layout, g), g.name))
         .collect();
     symbols.sort_unstable();
@@ -75,11 +63,7 @@ pub fn render_map(
 
 /// The value `.symtab` gives a global, which GNU ld's map lists: an IFUNC's
 /// is its resolver, where references (and `Global::value`) use its stub.
-fn symtab_value(
-    files: &[input::FileRef],
-    layout: MapLayout<'_, '_>,
-    global: &bald_resolve_types::Global<'_>,
-) -> u64 {
+fn symtab_value(files: &[input::FileRef], layout: MapLayout<'_, '_>, global: &bald_resolve_types::Global<'_>) -> u64 {
     if let Definition::Section(origin) = global.def
         && let Some(sym) = files[origin.file.index()].symbols.get(origin.sym.index())
         && sym.sym_type() == bald_elf_types::STT_GNU_IFUNC
@@ -88,9 +72,7 @@ fn symtab_value(
         && p.out_sec.output_section().is_some()
     {
         let id = input::InputSectionId::new(origin.file, section);
-        let value = layout
-            .deletions
-            .map_or(sym.st_value, |d| d.remap(id, sym.st_value));
+        let value = layout.deletions.map_or(sym.st_value, |d| d.remap(id, sym.st_value));
         return layout.outsecs[p.out_sec.output_index()].addr + p.offset + value;
     }
     global.value.resolved_value()
@@ -115,9 +97,7 @@ pub fn loaded_unit_name<'a>(file: &'a input::LoadedFile<'_>) -> Source<'a> {
 }
 
 fn member_source(name: &str, archive_name_len: u32) -> Source<'_> {
-    Origin::default()
-        .with_archive_name_len(archive_name_len)
-        .source(name)
+    Origin::default().with_archive_name_len(archive_name_len).source(name)
 }
 
 /// `--why-extract` and `--print-archive-stats`, both answered from the
@@ -167,16 +147,12 @@ pub fn warn_backward_references<'a>(
         let WhyReferrer::File(referrer) = record.referrer else {
             continue;
         };
-        if !backward(record.member, referrer)
-            || weak(record.member, record.symbol)
-            || later(referrer, record.symbol)
-        {
+        if !backward(record.member, referrer) || weak(record.member, record.symbol) || later(referrer, record.symbol) {
             continue;
         }
         // LLD globs the member's native name, not the link-internal encoding.
         let to = name_of(record.member).display_bytes();
-        let excluded =
-            (exclude.iter()).any(|pattern| bald_symbol_pattern::matches_glob(pattern, &to));
+        let excluded = (exclude.iter()).any(|pattern| bald_symbol_pattern::matches_glob(pattern, &to));
         if !excluded {
             diagnostics.warn(format_args!(
                 "backward reference detected: {} in {} refers to {}",
@@ -191,10 +167,7 @@ pub fn warn_backward_references<'a>(
 /// GNU ld's opening map section: each extracted archive member, then the
 /// file and symbol whose reference extracted it. Tools read it (glibc's
 /// build finds the dynamic loader's archive members there).
-pub fn render_archive_members<'a>(
-    why: &[WhyExtract],
-    name_of: &dyn Fn(input::FileId) -> Source<'a>,
-) -> Vec<u8> {
+pub fn render_archive_members<'a>(why: &[WhyExtract], name_of: &dyn Fn(input::FileId) -> Source<'a>) -> Vec<u8> {
     let mut out = b"Archive member included to satisfy reference by file (symbol)\n\n".to_vec();
     for record in why {
         let member = name_of(record.member).display_bytes();
@@ -228,13 +201,7 @@ pub fn write_extraction_reports<'a>(
     use std::io::Write as _;
     if reports.trace != 0 {
         let mut out = std::io::stdout().lock();
-        out.write_all(&render_trace(
-            reports.trace,
-            reports.lld,
-            live,
-            units,
-            name_of,
-        ))?;
+        out.write_all(&render_trace(reports.trace, reports.lld, live, units, name_of))?;
         out.flush()?;
     }
     if let Some(path) = reports.why_extract {
@@ -245,9 +212,7 @@ pub fn write_extraction_reports<'a>(
         writeln!(out, "reference\textracted\tsymbol")?;
         for record in why {
             match record.referrer {
-                WhyReferrer::CommandLine
-                    if reports.entry.is_some_and(|entry| entry == record.symbol) =>
-                {
+                WhyReferrer::CommandLine if reports.entry.is_some_and(|entry| entry == record.symbol) => {
                     out.write_all(b"--entry")?
                 }
                 WhyReferrer::CommandLine => out.write_all(b"<internal>")?,
@@ -265,9 +230,8 @@ pub fn write_extraction_reports<'a>(
         let counts = archive_extraction_counts(live, units, name_of);
         if let Some(path) = reports.archive_stats {
             let mut out = std::io::BufWriter::new(
-                bald_output_io::create_artifact(path, output_transaction).with_context(|| {
-                    format!("cannot write --print-archive-stats {}", path.display())
-                })?,
+                bald_output_io::create_artifact(path, output_transaction)
+                    .with_context(|| format!("cannot write --print-archive-stats {}", path.display()))?,
             );
             writeln!(out, "members\textracted\tarchive")?;
             for (archive, members, extracted) in &counts {
@@ -402,9 +366,7 @@ pub fn write_symbol_counts(
     for (fi, obj) in files.iter().enumerate() {
         let defined = obj.symbols[obj.first_global..]
             .iter()
-            .filter(|sym| {
-                sym.st_shndx != bald_elf_types::SHN_UNDEF && !obj.sym_name(sym).is_empty()
-            })
+            .filter(|sym| sym.st_shndx != bald_elf_types::SHN_UNDEF && !obj.sym_name(sym).is_empty())
             .count();
         out.write_all(b"symbols ")?;
         out.write_all(&obj.origin.source(obj.name).display_bytes())?;

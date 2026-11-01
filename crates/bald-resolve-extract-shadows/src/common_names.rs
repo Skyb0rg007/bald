@@ -10,9 +10,7 @@ pub struct Names {
 impl Names {
     #[inline]
     pub fn contains(&self, key: usize) -> bool {
-        self.bits
-            .get(key / 64)
-            .is_some_and(|bits| bits & (1 << (key % 64)) != 0)
+        self.bits.get(key / 64).is_some_and(|bits| bits & (1 << (key % 64)) != 0)
     }
     #[inline(always)]
     fn insert(&mut self, key: usize, bound: usize) {
@@ -36,14 +34,8 @@ impl Names {
         bound: usize,
     ) {
         let (entry, versioned) = match metadata {
-            Some(meta) => (
-                lazy.entry(meta.h, meta.c, name.len()),
-                meta.flags & GsymMeta::DEFAULT_VERSION != 0,
-            ),
-            None => (
-                lazy.entry_by_name(keys, name),
-                name.windows(2).any(|part| part == b"@@"),
-            ),
+            Some(meta) => (lazy.entry(meta.h, meta.c, name.len()), meta.flags & GsymMeta::DEFAULT_VERSION != 0),
+            None => (lazy.entry_by_name(keys, name), name.windows(2).any(|part| part == b"@@")),
         };
         if let Some(entry) = entry {
             self.insert(entry.key(), bound);
@@ -68,17 +60,11 @@ impl Names {
         }
     }
 }
-pub fn potential<'link, T: ExtractionInput<'link>>(
-    keys: &NameHashKeys,
-    files: &[T],
-    lazy: &LazyTable,
-) -> Names {
+pub fn potential<'link, T: ExtractionInput<'link>>(keys: &NameHashKeys, files: &[T], lazy: &LazyTable) -> Names {
     let mut names = Names::default();
     if lazy.order().is_lld()
         || !lazy.has_common_queries()
-        || !files
-            .iter()
-            .any(|file| matches!(file.extraction_view(), ExtractionView::Dso(_)))
+        || !files.iter().any(|file| matches!(file.extraction_view(), ExtractionView::Dso(_)))
     {
         return names;
     }
@@ -89,13 +75,7 @@ pub fn potential<'link, T: ExtractionInput<'link>>(
                 let metadata = object.gsym_meta_all();
                 for (index, symbol) in object.symbols[object.first_global..].iter().enumerate() {
                     if symbol.is_common() {
-                        names.record(
-                            keys,
-                            lazy,
-                            object.sym_name(symbol),
-                            metadata.get(index),
-                            bound,
-                        );
+                        names.record(keys, lazy, object.sym_name(symbol), metadata.get(index), bound);
                     }
                 }
             }

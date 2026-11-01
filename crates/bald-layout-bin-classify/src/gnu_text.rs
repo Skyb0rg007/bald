@@ -24,9 +24,7 @@ pub fn group(name: &[u8]) -> u8 {
     if name.len() < 9 {
         return 5;
     }
-    if name[1] != b't'
-        || (!matches!(name[6], b'u' | b'e' | b's' | b'h') && name[name.len() - 1] != b'y')
-    {
+    if name[1] != b't' || (!matches!(name[6], b'u' | b'e' | b's' | b'h') && name[name.len() - 1] != b'y') {
         return 5;
     }
     special_group(name)
@@ -59,15 +57,9 @@ pub fn rank(builtin: bool, lld: bool, name: &[u8]) -> Result<ContribRank> {
     Ok(ContribRank::ORPHAN)
 }
 pub fn mask(bins: &[&mut super::FileBin<'_>]) -> u8 {
-    bins.iter()
-        .flat_map(|bin| bin.chunks.as_slice())
-        .fold(0, |mask, chunk| {
-            if chunk.name == b".text" {
-                mask | chunk.rank.spec().map_or(0, |group| 1u8 << group.get())
-            } else {
-                mask
-            }
-        })
+    bins.iter().flat_map(|bin| bin.chunks.as_slice()).fold(0, |mask, chunk| {
+        if chunk.name == b".text" { mask | chunk.rank.spec().map_or(0, |group| 1u8 << group.get()) } else { mask }
+    })
 }
 pub fn place(
     bins: &[&mut super::FileBin<'_>],
@@ -93,9 +85,7 @@ pub fn place(
         size = bald_arithmetic::checked_align_up_pow2(size, chunk.align)
             .ok_or_else(|| missing("text group alignment overflows"))?;
         places[fi][ci].1 = size;
-        size = size
-            .checked_add(chunk.size)
-            .ok_or_else(|| missing("text group size overflows"))?;
+        size = size.checked_add(chunk.size).ok_or_else(|| missing("text group size overflows"))?;
     }
     outputs[output.index()].size = size;
     Ok(())

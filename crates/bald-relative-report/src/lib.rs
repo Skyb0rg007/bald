@@ -39,10 +39,8 @@ pub fn report(
             let placement = &layout.sections.placements[file_index][section];
             let output_section = &layout.sections.outsecs[placement.out_sec.output_index()];
             let relocation = &object.relas_for(section)?.at(site.relocation().index());
-            let target = InputSymbolId::new(
-                FileId::from_usize_unchecked(file_index),
-                SymbolId::from_u32(relocation.sym()),
-            );
+            let target =
+                InputSymbolId::new(FileId::from_usize_unchecked(file_index), SymbolId::from_u32(relocation.sym()));
             // The writer's own test: a SIZE site, and an i386 word naming an
             // IFUNC (R_386_IRELATIVE), take no RELATIVE record.
             let flags = &layout.relocations.global_flags;
@@ -61,15 +59,11 @@ pub fn report(
             let value = match symbol_section {
                 Some(index)
                     if symbol.sym_type() == STT_SECTION
-                        && layout.sections.placements[file_index][index.index()].out_sec
-                            == MERGE_SEC =>
+                        && layout.sections.placements[file_index][index.index()].out_sec == MERGE_SEC =>
                 {
                     let merged = &layout.sections.placements[file_index][index.index()];
                     layout.sections.merge[merged.merge_map().index()]
-                        .map_addr(
-                            &layout.sections.outsecs,
-                            symbol.st_value.wrapping_add(relocation.r_addend as u64),
-                        )
+                        .map_addr(&layout.sections.outsecs, symbol.st_value.wrapping_add(relocation.r_addend as u64))
                         .map_err(|error| anyhow::anyhow!("{}: {error}", object.name))?
                 }
                 _ => layout.symbols.values[file_index][target.sym.index()]
@@ -77,27 +71,16 @@ pub fn report(
                     .wrapping_add(relocation.r_addend as u64),
             };
             let against = match symbol_section {
-                Some(index) if symbol.sym_type() == STT_SECTION => {
-                    object.section_name(&object.sections[index.index()])
-                }
+                Some(index) if symbol.sym_type() == STT_SECTION => object.section_name(&object.sections[index.index()]),
                 _ => object.sym_name(symbol),
             };
             // `.ctors`/`.dtors` words placed in `.init_array`/`.fini_array`
             // move, as the writer moves their records.
             let offset = output_section.addr
                 + placement.offset
-                + bald_layout_placement::legacy::offset(
-                    object,
-                    section,
-                    &output_section.name,
-                    relocation.r_offset,
-                )?;
+                + bald_layout_placement::legacy::offset(object, section, &output_section.name, relocation.r_offset)?;
             let info = r_relative(arch);
-            let addend = if arch.uses_rela() {
-                format!(", addend: {value:#x}")
-            } else {
-                String::new()
-            };
+            let addend = if arch.uses_rela() { format!(", addend: {value:#x}") } else { String::new() };
             lines.push(format!(
                 "{output}: {name} (offset: {offset:#x}, info: {info:#x}{addend}) against '{}' \
                  for section '{}' in {}",

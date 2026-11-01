@@ -13,12 +13,7 @@ fn raw_structural_relinks_and_timestamp_churn_agree_with_cold_links() {
             &format!(".data\n.local payload\npayload:\n.fill {size},1,{value}\n"),
         );
     }
-    bald_test_support_incremental::compile_asm(
-        dir,
-        "x86_64-linux-gnu",
-        "entry",
-        ".text\n.globl entry\nentry: ret\n",
-    );
+    bald_test_support_incremental::compile_asm(dir, "x86_64-linux-gnu", "entry", ".text\n.globl entry\nentry: ret\n");
     let inputs: Vec<_> = (0..129).map(|i| format!("input-{i}.o")).collect();
     let stage = |variant: &str| {
         for input in &inputs {
@@ -29,24 +24,12 @@ fn raw_structural_relinks_and_timestamp_churn_agree_with_cold_links() {
         let output = Command::new(env!("CARGO_BIN_EXE_bald"))
             .current_dir(dir)
             .env("BALD_CACHE", if cold { "0" } else { "cache" })
-            .args([
-                "--no-fork",
-                "--threads=1",
-                "--stats",
-                "--build-id=none",
-                "-e",
-                "entry",
-                "entry.o",
-            ])
+            .args(["--no-fork", "--threads=1", "--stats", "--build-id=none", "-e", "entry", "entry.o"])
             .args(&inputs)
             .args(["-o", "out"])
             .output()
             .unwrap();
-        assert!(
-            output.status.success(),
-            "{}",
-            String::from_utf8_lossy(&output.stderr)
-        );
+        assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
         String::from_utf8(output.stderr).unwrap()
     };
     stage("base");

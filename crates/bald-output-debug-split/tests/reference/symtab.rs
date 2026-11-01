@@ -8,8 +8,7 @@ use bald_binary_read::slice_u64;
 use bald_elf_section_table::Shdr;
 use bald_elf_section_table::format::Format;
 use bald_elf_types::{
-    SHF_ALLOC, SHN_LORESERVE, SHN_XINDEX, SHT_GROUP, SHT_REL, SHT_RELA, SHT_SYMTAB,
-    SHT_SYMTAB_SHNDX,
+    SHF_ALLOC, SHN_LORESERVE, SHN_XINDEX, SHT_GROUP, SHT_REL, SHT_RELA, SHT_SYMTAB, SHT_SYMTAB_SHNDX,
 };
 
 /// New contents for the sections a rewrite changes, by old index, with the
@@ -33,21 +32,15 @@ pub fn rewrite_symbols(
     let symbol_size = if format.is64 { 24 } else { 16 };
     let shndx_at = if format.is64 { 6 } else { 14 };
     let endian = format.endian;
-    let mut out = Rewritten {
-        bytes: vec![None; shdrs.len()],
-        info: vec![None; shdrs.len()],
-    };
+    let mut out = Rewritten { bytes: vec![None; shdrs.len()], info: vec![None; shdrs.len()] };
     for &table in kept {
         let sh = &shdrs[table];
         if sh.sh_type != SHT_SYMTAB || sh.sh_entsize != symbol_size as u64 {
             continue;
         }
-        let symbols = slice_u64(data, sh.sh_offset, sh.sh_size)
-            .context("ELF symbol table is outside the image")?;
-        let shndx_table = kept
-            .iter()
-            .copied()
-            .find(|&i| shdrs[i].sh_type == SHT_SYMTAB_SHNDX && shdrs[i].sh_link as usize == table);
+        let symbols = slice_u64(data, sh.sh_offset, sh.sh_size).context("ELF symbol table is outside the image")?;
+        let shndx_table =
+            kept.iter().copied().find(|&i| shdrs[i].sh_type == SHT_SYMTAB_SHNDX && shdrs[i].sh_link as usize == table);
         let extended = shndx_table
             .map(|i| {
                 slice_u64(data, shdrs[i].sh_offset, shdrs[i].sh_size)
@@ -79,18 +72,13 @@ pub fn rewrite_symbols(
                 _ if shndx >= SHN_LORESERVE => None,
                 _ => Some(usize::from(shndx)),
             };
-            let gone =
-                index > 0 && section.is_some_and(|s| dropped.get(s).copied().unwrap_or(false));
+            let gone = index > 0 && section.is_some_and(|s| dropped.get(s).copied().unwrap_or(false));
             if gone && !pinned {
                 continue;
             }
-            let moved = if gone {
-                Some(0)
-            } else {
-                section.and_then(|s| new_index.get(s).copied())
-            };
-            renumbered[index] = u32::try_from(new_symbols.len() / symbol_size)
-                .context("ELF symbol count exceeds u32")?;
+            let moved = if gone { Some(0) } else { section.and_then(|s| new_index.get(s).copied()) };
+            renumbered[index] =
+                u32::try_from(new_symbols.len() / symbol_size).context("ELF symbol count exceeds u32")?;
             if (index as u64) < u64::from(sh.sh_info) {
                 locals += 1;
             }
@@ -101,8 +89,7 @@ pub fn rewrite_symbols(
                 (SHN_XINDEX, Some(to)) => new_xindex = to,
                 (_, Some(to)) => {
                     let to = u16::try_from(to).context("ELF section index exceeds u16")?;
-                    new_symbols[start + shndx_at..start + shndx_at + 2]
-                        .copy_from_slice(&endian.bytes16(to));
+                    new_symbols[start + shndx_at..start + shndx_at + 2].copy_from_slice(&endian.bytes16(to));
                 }
                 _ => {}
             }
@@ -122,8 +109,7 @@ pub fn rewrite_symbols(
             if g.sh_type != SHT_GROUP || g.sh_link as usize != table {
                 continue;
             }
-            let body = slice_u64(data, g.sh_offset, g.sh_size)
-                .context("ELF section group is outside the image")?;
+            let body = slice_u64(data, g.sh_offset, g.sh_size).context("ELF section group is outside the image")?;
             let mut bytes = body.get(..4).unwrap_or_default().to_vec();
             for m in body.get(4..).unwrap_or_default().as_chunks::<4>().0 {
                 let m = endian.read32(m, 0).unwrap_or_default() as usize;
@@ -166,10 +152,7 @@ pub fn rewrite_symbols(
                 let info = format.word(reloc, at).context("truncated ELF relocation")?;
                 let shift = if format.is64 { 32 } else { 8 };
                 let mask = if format.is64 { 0xffff_ffff } else { 0xff };
-                let symbol = renumbered
-                    .get((info >> shift) as usize)
-                    .copied()
-                    .unwrap_or(0);
+                let symbol = renumbered.get((info >> shift) as usize).copied().unwrap_or(0);
                 let info = (u64::from(symbol) << shift) | (info & mask);
                 reloc[at..at * 2].copy_from_slice(&format.word_bytes(info)?);
             }

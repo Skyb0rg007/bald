@@ -45,7 +45,5 @@ fn probe(source: &Path, directory: &Path, driver: &str, flags: &[&str]) -> bool 
         command.arg("-C").arg(format!("link-arg={flag}"));
     }
     command.output().is_ok_and(|result| result.status.success())
-        && Command::new(binary)
-            .output()
-            .is_ok_and(|result| result.status.success())
+        && Command::new(binary).output().is_ok_and(|result| result.status.success())
 }

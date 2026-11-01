@@ -1,8 +1,6 @@
 //! Delete x86-64 tail jumps to the following input section.
 use anyhow::Result;
-use bald_elf_types::{
-    R_X86_64_32, R_X86_64_32S, R_X86_64_64, R_X86_64_PC32, R_X86_64_PLT32, SHF_EXECINSTR, SHF_WRITE,
-};
+use bald_elf_types::{R_X86_64_32, R_X86_64_32S, R_X86_64_64, R_X86_64_PC32, R_X86_64_PLT32, SHF_EXECINSTR, SHF_WRITE};
 use bald_input_types::{FileRef, InputSectionId, SectionFold};
 use bald_layout_placement::{Deletions, SectionDels};
 use bald_layout_types::{Layout, X86JumpFlip};
@@ -22,10 +20,7 @@ pub fn plan<'link>(
     folds: &[SectionFold],
 ) -> Result<Plan> {
     let view = RelocationLayout::from_layout(layout, files);
-    let aliases: FxHashMap<_, _> = folds
-        .iter()
-        .map(|fold| (fold.removed(), fold.representative()))
-        .collect();
+    let aliases: FxHashMap<_, _> = folds.iter().map(|fold| (fold.removed(), fold.representative())).collect();
     let canonical = |id| aliases.get(&id).copied().unwrap_or(id);
     let mut sections = Vec::new();
     let mut last_symbol = FxHashMap::<InputSectionId, u64>::default();
@@ -37,10 +32,7 @@ pub fn plan<'link>(
             {
                 let id = canonical(InputSectionId::from_usize_unchecked(fi, section.index()));
                 let offset = symbol.st_value;
-                last_symbol
-                    .entry(id)
-                    .and_modify(|old| *old = (*old).max(offset))
-                    .or_insert(offset);
+                last_symbol.entry(id).and_modify(|old| *old = (*old).max(offset)).or_insert(offset);
             }
         }
         for si in 0..file.sections.len() {
@@ -65,15 +57,10 @@ pub fn plan<'link>(
                 };
                 let object = &files[target_file];
                 if let Some(section) = object.sym_real_section(target_symbol) {
-                    let offset = object.symbols[target_symbol]
-                        .st_value
-                        .wrapping_add_signed(rela.r_addend)
-                        .wrapping_add(bias);
+                    let offset =
+                        object.symbols[target_symbol].st_value.wrapping_add_signed(rela.r_addend).wrapping_add(bias);
                     references.insert((
-                        canonical(InputSectionId::from_usize_unchecked(
-                            target_file,
-                            section.index(),
-                        )),
+                        canonical(InputSectionId::from_usize_unchecked(target_file, section.index())),
                         offset,
                     ));
                 }
@@ -99,10 +86,7 @@ pub fn plan<'link>(
         }
     }
     sections.sort_unstable();
-    let mut plan = Plan {
-        deletions: Deletions::default(),
-        flips: FxHashMap::default(),
-    };
+    let mut plan = Plan { deletions: Deletions::default(), flips: FxHashMap::default() };
     for pair in sections.windows(2) {
         let (out, _, id) = pair[0];
         let (next_out, next_offset, _) = pair[1];
@@ -117,11 +101,8 @@ pub fn plan<'link>(
         if bytes[start] != 0xe9 || start > u32::MAX as usize {
             continue;
         }
-        if last_symbol
-            .get(&id)
-            .is_some_and(|&offset| offset > start as u64)
-            || (start as u64 + 1..bytes.len() as u64)
-                .any(|offset| references.contains(&(id, offset)))
+        if last_symbol.get(&id).is_some_and(|&offset| offset > start as u64)
+            || (start as u64 + 1..bytes.len() as u64).any(|offset| references.contains(&(id, offset)))
         {
             continue;
         }
@@ -131,23 +112,13 @@ pub fn plan<'link>(
         }
         let relas = file.relas_for(id.section().index())?;
         let direct = |kind| matches!(kind, R_X86_64_PC32 | R_X86_64_PLT32);
-        let Some(jump) = relas
-            .iter()
-            .find(|r| r.r_offset == (start + 1) as u64 && direct(r.rtype()))
-        else {
+        let Some(jump) = relas.iter().find(|r| r.r_offset == (start + 1) as u64 && direct(r.rtype())) else {
             continue;
         };
         let next_addr = view.outsecs[out].addr + next_offset;
         let target = |sym, addend| {
-            bald_branch_chain::resolved_target(
-                files,
-                resolution,
-                &view,
-                id.file().index(),
-                sym,
-                addend,
-            )
-            .map(|(value, addend)| value.wrapping_add_signed(addend).wrapping_add(4))
+            bald_branch_chain::resolved_target(files, resolution, &view, id.file().index(), sym, addend)
+                .map(|(value, addend)| value.wrapping_add_signed(addend).wrapping_add(4))
         };
         if target(jump.sym() as usize, jump.r_addend) != Some(next_addr) {
             let Some(cond_start) = start.checked_sub(6) else {
@@ -156,10 +127,7 @@ pub fn plan<'link>(
             if bytes[cond_start] != 0x0f || bytes[cond_start + 1] & 0xf0 != 0x80 {
                 continue;
             }
-            let Some(cond) = relas
-                .iter()
-                .find(|r| r.r_offset == (cond_start + 2) as u64 && direct(r.rtype()))
-            else {
+            let Some(cond) = relas.iter().find(|r| r.r_offset == (cond_start + 2) as u64 && direct(r.rtype())) else {
                 continue;
             };
             if target(cond.sym() as usize, cond.r_addend) != Some(next_addr) {
@@ -175,15 +143,10 @@ pub fn plan<'link>(
             }
             plan.flips.insert(
                 id,
-                X86JumpFlip {
-                    offset: cond.r_offset,
-                    target_info: jump.r_info,
-                    target_addend: jump.r_addend,
-                },
+                X86JumpFlip { offset: cond.r_offset, target_info: jump.r_info, target_addend: jump.r_addend },
             );
         }
-        plan.deletions
-            .insert(id, SectionDels::new(vec![(start as u32, 5)]));
+        plan.deletions.insert(id, SectionDels::new(vec![(start as u32, 5)]));
     }
     // Folded aliases retain their representative's byte geometry even when
     // deleting a whole jump block makes several placements share one address.

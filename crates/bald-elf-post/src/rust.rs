@@ -27,10 +27,7 @@ fn output_units(section: &[u8], endian: Endian) -> Result<Vec<PubUnit<'_>>> {
                 4
             };
             reader.u16()?;
-            Ok(PubUnit {
-                bytes,
-                unit_offset: reader.offset(width)?,
-            })
+            Ok(PubUnit { bytes, unit_offset: reader.offset(width)? })
         })
         .collect()
 }
@@ -67,24 +64,15 @@ pub(super) fn supplement<'a>(
     // the output mapping. No self-reference or leaked allocation is needed.
     let extra = storage.retain(extra);
     let mut pubs = match input {
-        Some(input) => InputPubs {
-            names: input.names.clone(),
-            types: input.types.clone(),
-        },
+        Some(input) => InputPubs { names: input.names.clone(), types: input.types.clone() },
         None => InputPubs {
             names: output_units(sections.pubnames, sections.endian)?,
             types: output_units(sections.pubtypes, sections.endian)?,
         },
     };
     for unit in extra {
-        pubs.names.push(PubUnit {
-            bytes: &unit.names,
-            unit_offset: unit.unit_offset,
-        });
-        pubs.types.push(PubUnit {
-            bytes: &unit.types,
-            unit_offset: unit.unit_offset,
-        });
+        pubs.names.push(PubUnit { bytes: &unit.names, unit_offset: unit.unit_offset });
+        pubs.types.push(PubUnit { bytes: &unit.types, unit_offset: unit.unit_offset });
     }
     // No retained plan can omit these additional string-section dependencies.
     let index = bald_output_gdb_index::prepare(sections, Some(&pubs), hint)?

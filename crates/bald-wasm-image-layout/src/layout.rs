@@ -136,8 +136,7 @@ pub fn prepare<'ctx, 'a>(mut input: Image<'ctx, 'a>) -> Result<(Image<'ctx, 'a>,
         weak_start,
         ..
     } = input;
-    let resolve =
-        |r| resolution_cache.resolve(r, || bald_wasm_resolution::link::resolve(objects, defs, r));
+    let resolve = |r| resolution_cache.resolve(r, || bald_wasm_resolution::link::resolve(objects, defs, r));
     // wasm-ld always defines __wasm_call_ctors, and keeps it without
     // garbage collection.
     let emit_ctors = want_ctors || !constructors.is_empty() || (!opts.gc && !opts.relocatable);
@@ -205,26 +204,13 @@ pub fn prepare<'ctx, 'a>(mut input: Image<'ctx, 'a>) -> Result<(Image<'ctx, 'a>,
     let command = !want_ctors && (!constructors.is_empty() || dtors.is_some());
     let synthetic_tls = command && tls_id.is_some() && runtime_exports.contains("__wasm_init_tls");
     let synthetic_data = command && emit_data_relocs;
-    let init_memory_id = ctors_id
-        + u32::from(emit_ctors)
-        + wrappers.len() as u32
-        + u32::from(synthetic_tls)
-        + u32::from(synthetic_data);
+    let init_memory_id =
+        ctors_id + u32::from(emit_ctors) + wrappers.len() as u32 + u32::from(synthetic_tls) + u32::from(synthetic_data);
     let data_relocs_id = init_memory_id + u32::from(emit_memory_init);
     let mut synthetic_wrapper_ids = HashMap::new();
     for (name, target, ty, params) in [
-        (
-            "__wasm_init_tls",
-            tls_id.filter(|_| synthetic_tls),
-            tls_type,
-            1,
-        ),
-        (
-            "__wasm_apply_data_relocs",
-            synthetic_data.then_some(data_relocs_id),
-            void_type,
-            0,
-        ),
+        ("__wasm_init_tls", tls_id.filter(|_| synthetic_tls), tls_type, 1),
+        ("__wasm_apply_data_relocs", synthetic_data.then_some(data_relocs_id), void_type, 0),
     ] {
         if let Some(target) = target {
             let mut body = vec![0, 0x10];
@@ -240,57 +226,36 @@ pub fn prepare<'ctx, 'a>(mut input: Image<'ctx, 'a>) -> Result<(Image<'ctx, 'a>,
                 uint(&mut body, values[&dtor].try_into()?);
             }
             body.push(0x0b);
-            synthetic_wrapper_ids.insert(
-                name,
-                ctors_id + u32::from(emit_ctors) + wrappers.len() as u32,
-            );
+            synthetic_wrapper_ids.insert(name, ctors_id + u32::from(emit_ctors) + wrappers.len() as u32);
             wrappers.push((ty, body));
         }
     }
     let global_relocs_id = data_relocs_id + u32::from(emit_data_relocs);
     // As in wasm-ld, table slots and GOT entries follow the first reference,
     // walking each object's functions and then its data segments.
-    let mut table_data: Vec<_> = data
-        .iter()
-        .copied()
-        .filter(|&(oi, di)| objects[oi].data[di].needs_table_or_got())
-        .collect();
+    let mut table_data: Vec<_> =
+        data.iter().copied().filter(|&(oi, di)| objects[oi].data[di].needs_table_or_got()).collect();
     table_data.sort_unstable();
-    let mut table_code = functions
-        .iter()
-        .copied()
-        .filter(|&(oi, ci)| objects[oi].code[ci].needs_table_or_got())
-        .peekable();
+    let mut table_code =
+        functions.iter().copied().filter(|&(oi, ci)| objects[oi].code[ci].needs_table_or_got()).peekable();
     let mut table_data = table_data.into_iter().peekable();
     let chunks = std::iter::from_fn(|| {
         let next_code = table_code.peek().map(|&(oi, _)| oi);
         match (next_code, table_data.peek()) {
-            (Some(code), Some(&(data, _))) if data < code => table_data
-                .next()
-                .map(|(oi, di)| (oi, &objects[oi].data[di])),
-            (Some(_), _) => table_code
-                .next()
-                .map(|(oi, ci)| (oi, &objects[oi].code[ci])),
-            (None, _) => table_data
-                .next()
-                .map(|(oi, di)| (oi, &objects[oi].data[di])),
+            (Some(code), Some(&(data, _))) if data < code => {
+                table_data.next().map(|(oi, di)| (oi, &objects[oi].data[di]))
+            }
+            (Some(_), _) => table_code.next().map(|(oi, ci)| (oi, &objects[oi].code[ci])),
+            (None, _) => table_data.next().map(|(oi, di)| (oi, &objects[oi].data[di])),
         }
     })
-    .chain(
-        live_globals
-            .iter()
-            .map(|&(oi, gi)| (oi, &objects[oi].defined_globals[gi])),
-    );
-    let signature_stub_ids: HashSet<_> = signature_stubs
-        .iter()
-        .filter_map(|r| values.get(r).copied())
-        .collect();
+    .chain(live_globals.iter().map(|&(oi, gi)| (oi, &objects[oi].defined_globals[gi])));
+    let signature_stub_ids: HashSet<_> = signature_stubs.iter().filter_map(|r| values.get(r).copied()).collect();
     // As in wasm-ld, a missing function's address is null unless its stub
     // has a table slot (see bald-wasm-imports).
     let weak_end = weak_start + weak_functions.partition_point(|stub| !stub.slot) as u32;
     let is_stub = |value: u64| {
-        (u64::from(weak_start)..u64::from(weak_end)).contains(&value)
-            || signature_stub_ids.contains(&value)
+        (u64::from(weak_start)..u64::from(weak_end)).contains(&value) || signature_stub_ids.contains(&value)
     };
     let mut table_functions = Vec::new();
     let mut got = dynamic_got.clone();
@@ -310,8 +275,7 @@ pub fn prepare<'ctx, 'a>(mut input: Image<'ctx, 'a>) -> Result<(Image<'ctx, 'a>,
                 // PIC data takes such a function's address from that import
                 // too, in __wasm_apply_data_relocs.
                 let served = got_function
-                    || ((opts.pic() || opts.import_dynamic || !libraries.is_empty())
-                        && matches!(r.kind, 2 | 19));
+                    || ((opts.pic() || opts.import_dynamic || !libraries.is_empty()) && matches!(r.kind, 2 | 19));
                 let target = resolve((i, r.index()));
                 if let Some(&value) = values.get(&target)
                     && !is_stub(value)
@@ -361,14 +325,9 @@ pub fn prepare<'ctx, 'a>(mut input: Image<'ctx, 'a>) -> Result<(Image<'ctx, 'a>,
             }
         }
     }
-    let table_size = opts
-        .table_base
-        .checked_add(table_functions.len().try_into()?)
-        .context("function table size overflow")?;
-    ensure!(
-        table64 || table_size <= u64::from(u32::MAX),
-        "32-bit function table size overflow"
-    );
+    let table_size =
+        opts.table_base.checked_add(table_functions.len().try_into()?).context("function table size overflow")?;
+    ensure!(table64 || table_size <= u64::from(u32::MAX), "32-bit function table size overflow");
     // Like wasm-ld, an object that names the table through a symbol needs
     // it only while that symbol is live; dead code's uses do not keep it.
     // Older (MVP) objects import it without any table symbol, and always
@@ -381,9 +340,7 @@ pub fn prepare<'ctx, 'a>(mut input: Image<'ctx, 'a>) -> Result<(Image<'ctx, 'a>,
         })
         || objects.iter().enumerate().any(|(i, o)| {
             active[i]
-                && o.tables
-                    .iter()
-                    .any(|t| t.name == bald_wasm_types::table_type::INDIRECT)
+                && o.tables.iter().any(|t| t.name == bald_wasm_types::table_type::INDIRECT)
                 && !o.symbols.iter().any(|s| s.kind == 5)
         });
     // Like wasm-ld, --import-table imports the table only when something
@@ -418,10 +375,7 @@ pub fn prepare<'ctx, 'a>(mut input: Image<'ctx, 'a>) -> Result<(Image<'ctx, 'a>,
         for (i, o) in objects.iter().enumerate() {
             ensure!(
                 !active[i]
-                    || !o
-                        .tables
-                        .iter()
-                        .any(|t| t.name == bald_wasm_types::table_type::INDIRECT)
+                    || !o.tables.iter().any(|t| t.name == bald_wasm_types::table_type::INDIRECT)
                     || o.symbols.iter().any(|s| s.kind == 5),
                 "object without reference-types conflicts with imported table: {}",
                 member(&o.name)
@@ -431,10 +385,8 @@ pub fn prepare<'ctx, 'a>(mut input: Image<'ctx, 'a>) -> Result<(Image<'ctx, 'a>,
     for (&r, &index) in &tables.values {
         values.insert(r, u64::from(index));
     }
-    let table_ids = crate::values::TableIndices::new(&table_functions, opts.table_base)
-        .with_symbols(imported_slots);
-    let emit_global_relocs =
-        opts.pic() && (local_got_count != 0 || opts.startup_tls_base(synthetic_globals));
+    let table_ids = crate::values::TableIndices::new(&table_functions, opts.table_base).with_symbols(imported_slots);
+    let emit_global_relocs = opts.pic() && (local_got_count != 0 || opts.startup_tls_base(synthetic_globals));
     // __wasm_start, after __wasm_apply_global_relocs, calls it and
     // __wasm_init_memory when there are both.
     let function_count = u32::from(emit_global_relocs) * (1 + u32::from(emit_memory_init))
@@ -446,9 +398,8 @@ pub fn prepare<'ctx, 'a>(mut input: Image<'ctx, 'a>) -> Result<(Image<'ctx, 'a>,
         + u32::from(emit_ctors)
         + wrappers.len() as u32;
     timer.phase("wasm-layout");
-    let mut code_offsets = bald_wasm_compress::compress::locations::Locations::new(
-        objects.iter().map(|object| object.code.len()),
-    );
+    let mut code_offsets =
+        bald_wasm_compress::compress::locations::Locations::new(objects.iter().map(|object| object.code.len()));
     let mut code_offset = uint_len(function_count) as u32;
     for group in functions.chunk_by(|a, b| a.0 == b.0) {
         let oi = group[0].0;
@@ -458,11 +409,7 @@ pub fn prepare<'ctx, 'a>(mut input: Image<'ctx, 'a>) -> Result<(Image<'ctx, 'a>,
         let padded = bald_wasm_incr_fingerprint::padded(object, opts.incremental);
         let span = |len: usize| -> Result<u32> {
             let len = len as u64;
-            let span = if padded {
-                bald_wasm_incr_fingerprint::slot(len)
-            } else {
-                len
-            };
+            let span = if padded { bald_wasm_incr_fingerprint::slot(len) } else { len };
             Ok(span.try_into()?)
         };
         // Relocation-only bodies keep their input length, so their starts
@@ -475,9 +422,7 @@ pub fn prepare<'ctx, 'a>(mut input: Image<'ctx, 'a>) -> Result<(Image<'ctx, 'a>,
                 let body_len = span(object.code[ci].bytes.len())?;
                 code_offset += uint_len(body_len) as u32;
                 starts[ci] = code_offset;
-                code_offset = code_offset
-                    .checked_add(body_len)
-                    .context("code section overflow")?;
+                code_offset = code_offset.checked_add(body_len).context("code section overflow")?;
             }
             continue;
         }
@@ -493,9 +438,7 @@ pub fn prepare<'ctx, 'a>(mut input: Image<'ctx, 'a>) -> Result<(Image<'ctx, 'a>,
             code_offset += uint_len(body_len) as u32;
             location.start = code_offset;
             code_offsets.insert((oi, ci), location);
-            code_offset = code_offset
-                .checked_add(body_len)
-                .context("code section overflow")?;
+            code_offset = code_offset.checked_add(body_len).context("code section overflow")?;
         }
     }
     let custom_strings = crate::strings::Strings::custom(opts, objects, active)?;
@@ -512,14 +455,10 @@ pub fn prepare<'ctx, 'a>(mut input: Image<'ctx, 'a>) -> Result<(Image<'ctx, 'a>,
             }
             let size = custom_sizes.entry(custom.name.clone()).or_default();
             if custom.name == "__llvm_covfun" {
-                *size = size
-                    .checked_next_multiple_of(8)
-                    .context("custom section overflow")?;
+                *size = size.checked_next_multiple_of(8).context("custom section overflow")?;
             }
             custom_offsets.insert((oi, custom.section), *size);
-            *size = size
-                .checked_add(custom.chunk.bytes.len().try_into()?)
-                .context("custom section overflow")?;
+            *size = size.checked_add(custom.chunk.bytes.len().try_into()?).context("custom section overflow")?;
         }
     }
     Ok((

@@ -8,8 +8,7 @@ use bald_test_support_base::elf_core::{TestDir, output_ok, run};
 use bald_test_support_base::elf_tools::{available, readelf, readelf_stdout};
 use bald_test_support_dynamic::elf_cross_dynamic::{
     EXC_CPP, cross_cxx_exceptions, cross_dso_polymorphism, gc_keeps_definitions_dsos_reference,
-    interpose_intra_dso_call, nopie_dynamic_lazy_binding,
-    protected_function_pointer_in_writable_data,
+    interpose_intra_dso_call, nopie_dynamic_lazy_binding, protected_function_pointer_in_writable_data,
 };
 use bald_test_support_elf::elf_harness::{driver, write_file, x86_64_host};
 
@@ -17,36 +16,12 @@ use bald_test_support_elf::elf_harness::{driver, write_file, x86_64_host};
 type Target = [&'static str; 3];
 
 const NATIVE: Target = ["", "", ""];
-const AARCH64: Target = [
-    "aarch64-linux-gnu-",
-    "qemu-aarch64-static",
-    "/usr/aarch64-linux-gnu",
-];
-const RISCV64: Target = [
-    "riscv64-linux-gnu-",
-    "qemu-riscv64-static",
-    "/usr/riscv64-linux-gnu",
-];
-const ARM: Target = [
-    "arm-linux-gnueabihf-",
-    "qemu-arm-static",
-    "/usr/arm-linux-gnueabihf",
-];
-const S390X: Target = [
-    "s390x-linux-gnu-",
-    "qemu-s390x-static",
-    "/usr/s390x-linux-gnu",
-];
-const SPARC64: Target = [
-    "sparc64-linux-gnu-",
-    "qemu-sparc64-static",
-    "/usr/sparc64-linux-gnu",
-];
-const LOONGARCH64: Target = [
-    "loongarch64-linux-gnu-",
-    "qemu-loongarch64-static",
-    "/usr/loongarch64-linux-gnu",
-];
+const AARCH64: Target = ["aarch64-linux-gnu-", "qemu-aarch64-static", "/usr/aarch64-linux-gnu"];
+const RISCV64: Target = ["riscv64-linux-gnu-", "qemu-riscv64-static", "/usr/riscv64-linux-gnu"];
+const ARM: Target = ["arm-linux-gnueabihf-", "qemu-arm-static", "/usr/arm-linux-gnueabihf"];
+const S390X: Target = ["s390x-linux-gnu-", "qemu-s390x-static", "/usr/s390x-linux-gnu"];
+const SPARC64: Target = ["sparc64-linux-gnu-", "qemu-sparc64-static", "/usr/sparc64-linux-gnu"];
+const LOONGARCH64: Target = ["loongarch64-linux-gnu-", "qemu-loongarch64-static", "/usr/loongarch64-linux-gnu"];
 const LOONGARCH64_GCC: &str = "loongarch64-linux-gnu-gcc-14";
 const M68K: Target = ["m68k-linux-gnu-", "qemu-m68k-static", "/usr/m68k-linux-gnu"];
 const SH4: Target = ["sh4-linux-gnu-", "qemu-sh4-static", "/usr/sh4-linux-gnu"];
@@ -71,17 +46,10 @@ fn cxx_exceptions_unwind_and_catch_native() {
     let t = TestDir::new();
     let src = write_file(&t, "exc.cpp", EXC_CPP);
     let exe = t.path("exc.out");
-    output_ok(
-        driver(&t, "g++").args(["-O2", "-o"]).arg(&exe).arg(&src),
-        "g++ -> bald link",
-    );
+    output_ok(driver(&t, "g++").args(["-O2", "-o"]).arg(&exe).arg(&src), "g++ -> bald link");
     let res = run(&exe);
     assert_eq!(String::from_utf8_lossy(&res.stdout), "score=3\n");
-    assert_eq!(
-        res.status.code(),
-        Some(0),
-        "C++ exceptions should be caught, not terminate"
-    );
+    assert_eq!(res.status.code(), Some(0), "C++ exceptions should be caught, not terminate");
 }
 
 #[test]
@@ -142,10 +110,7 @@ fn preinit_array_does_not_drag_got_plt_into_relro() {
          int main(void){ printf(\"ok\\n\"); return 0; }\n",
     );
     let exe = t.path("pre.out");
-    output_ok(
-        driver(&t, "cc").args(["-no-pie", "-o"]).arg(&exe).arg(&src),
-        "cc -no-pie link",
-    );
+    output_ok(driver(&t, "cc").args(["-no-pie", "-o"]).arg(&exe).arg(&src), "cc -no-pie link");
 
     let gotplt = readelf_stdout(&["-SW"], &exe)
         .lines()
@@ -158,10 +123,7 @@ fn preinit_array_does_not_drag_got_plt_into_relro() {
         .expect("no .got.plt in output");
 
     let segs = readelf_stdout(&["-lW"], &exe);
-    let relro = segs
-        .lines()
-        .find(|l| l.contains("GNU_RELRO"))
-        .expect("no GNU_RELRO segment");
+    let relro = segs.lines().find(|l| l.contains("GNU_RELRO")).expect("no GNU_RELRO segment");
     let c: Vec<&str> = relro.split_whitespace().collect();
     // GNU_RELRO Offset VirtAddr PhysAddr FileSiz MemSiz Flg Align
     let vaddr = u64::from_str_radix(c[2].trim_start_matches("0x"), 16).unwrap();
@@ -264,9 +226,7 @@ fn data_pointers_in_writable_data_are_bound_by_name() {
                 .output()
                 .unwrap();
             if !probe.status.success() {
-                eprintln!(
-                    "skipping gcc -m32: reference multilib startup objects/libraries unavailable"
-                );
+                eprintln!("skipping gcc -m32: reference multilib startup objects/libraries unavailable");
                 continue;
             }
         }
@@ -306,14 +266,10 @@ fn data_pointers_in_writable_data_are_bound_by_name() {
 /// Whether the compiler driver finds its C startup files: `gcc -m32`
 /// without the multilib packages prints the bare name back.
 fn has_startup_files(cc: &[&str]) -> bool {
-    std::process::Command::new(cc[0])
-        .args(&cc[1..])
-        .arg("-print-file-name=crti.o")
-        .output()
-        .is_ok_and(|out| {
-            let path = String::from_utf8_lossy(&out.stdout);
-            std::path::Path::new(path.trim()).is_absolute()
-        })
+    std::process::Command::new(cc[0]).args(&cc[1..]).arg("-print-file-name=crti.o").output().is_ok_and(|out| {
+        let path = String::from_utf8_lossy(&out.stdout);
+        std::path::Path::new(path.trim()).is_absolute()
+    })
 }
 
 /// Local-exec TLS reaches only the executable's own thread-locals: the
@@ -342,36 +298,20 @@ fn local_exec_tls_against_a_library_thread_local_is_refused() {
         }
         let t = TestDir::new();
         write_file(&t, "lib.c", "__thread int lib_tls = 11;\n");
-        write_file(
-            &t,
-            "le.c",
-            "extern __thread int lib_tls;\nint main(void) { return lib_tls; }\n",
-        );
+        write_file(&t, "le.c", "extern __thread int lib_tls;\nint main(void) { return lib_tls; }\n");
         let mut command = driver(&t, cc[0]);
-        command
-            .current_dir(t.dir.path())
-            .args(&cc[1..])
-            .args(["-fPIC", "-shared", "lib.c", "-o", "libtl.so"]);
+        command.current_dir(t.dir.path()).args(&cc[1..]).args(["-fPIC", "-shared", "lib.c", "-o", "libtl.so"]);
         output_ok(&mut command, &format!("{cc:?} libtl.so"));
         let out = driver(&t, cc[0])
             .current_dir(t.dir.path())
             .args(&cc[1..])
-            .args([
-                "-O1",
-                "-ftls-model=local-exec",
-                "-fno-pie",
-                "-no-pie",
-                "le.c",
-                "./libtl.so",
-            ])
+            .args(["-O1", "-ftls-model=local-exec", "-fno-pie", "-no-pie", "le.c", "./libtl.so"])
             .output()
             .unwrap();
         let stderr = String::from_utf8_lossy(&out.stderr);
         assert!(
             !out.status.success()
-                && stderr.contains(&format!(
-                    "relocation {relocation} cannot be used against symbol 'lib_tls'"
-                )),
+                && stderr.contains(&format!("relocation {relocation} cannot be used against symbol 'lib_tls'")),
             "{cc:?}: {stderr}"
         );
     }
@@ -400,11 +340,7 @@ fn weak_undefined_words_follow_target_runtime_binding_defaults() {
         }
         let t = TestDir::new();
         let build = |args: &[&str]| build_cross(&t, cc, args);
-        write_file(
-            &t,
-            "hook.c",
-            "int hook = 42;\nint hookf(void) { return 5; }\n",
-        );
+        write_file(&t, "hook.c", "int hook = 42;\nint hookf(void) { return 5; }\n");
         write_file(
             &t,
             "m.c",
@@ -418,8 +354,7 @@ fn weak_undefined_words_follow_target_runtime_binding_defaults() {
             build(&[flags[0], flags[1], "-O1", "m.c", "-o", "m"]);
             // GNU-mode non-PIE words bind to zero on x86-64, RISC-V and LoongArch,
             // even when a preloaded library supplies the weak symbols.
-            let preloaded = if flags[0] == "-no-pie"
-                && matches!(cc, "gcc" | "riscv64-linux-gnu-gcc" | LOONGARCH64_GCC)
+            let preloaded = if flags[0] == "-no-pie" && matches!(cc, "gcc" | "riscv64-linux-gnu-gcc" | LOONGARCH64_GCC)
             {
                 "0 0\n"
             } else {
@@ -468,34 +403,17 @@ fn called_and_got_addressed_imports_stay_the_librarys_in_a_pie() {
         }
         let t = TestDir::new();
         let build = |args: &[&str]| build_cross(&t, cc, args);
-        write_file(
-            &t,
-            "l.c",
-            "int f(void) { return 1; }\nvoid *lf(void) { return (void *)f; }\n",
-        );
+        write_file(&t, "l.c", "int f(void) { return 1; }\nvoid *lf(void) { return (void *)f; }\n");
         write_file(
             &t,
             "m.c",
             "#include <stdio.h>\nextern int f(void); extern void *lf(void);\n\
              int main(void) { printf(\"%d %d\\n\", f(), (void *)f == lf()); return 0; }\n",
         );
-        build(&[
-            "-O1",
-            "-fPIC",
-            "-shared",
-            "-Wl,-Bsymbolic",
-            "l.c",
-            "-o",
-            "libl.so",
-        ]);
+        build(&["-O1", "-fPIC", "-shared", "-Wl,-Bsymbolic", "l.c", "-o", "libl.so"]);
         build(&["-O1", "-fPIE", "-pie", "m.c", "-L.", "-ll", "-o", "m"]);
         let out = run_cross(&t, qemu, sysroot);
-        assert_eq!(
-            String::from_utf8_lossy(&out.stdout),
-            "1 1\n",
-            "{cc}: {}",
-            String::from_utf8_lossy(&out.stderr)
-        );
+        assert_eq!(String::from_utf8_lossy(&out.stdout), "1 1\n", "{cc}: {}", String::from_utf8_lossy(&out.stderr));
     }
 }
 
@@ -507,16 +425,10 @@ fn run_cross(t: &TestDir, qemu: &str, sysroot: &str) -> std::process::Output {
         command.env("QEMU_LD_PREFIX", sysroot).arg(t.path("m"));
         command
     };
-    command
-        .env("LD_LIBRARY_PATH", t.dir.path())
-        .output()
-        .unwrap()
+    command.env("LD_LIBRARY_PATH", t.dir.path()).output().unwrap()
 }
 fn build_cross(t: &TestDir, cc: &str, args: &[&str]) {
-    output_ok(
-        driver(t, cc).current_dir(t.dir.path()).args(args),
-        &format!("{cc} {args:?}"),
-    );
+    output_ok(driver(t, cc).current_dir(t.dir.path()).args(args), &format!("{cc} {args:?}"));
 }
 
 /// Without `-dynamic-linker`, a dynamic executable names its own target's
@@ -528,31 +440,19 @@ fn default_interpreter_follows_the_target() {
     }
     let t = TestDir::new();
     let lib_src = write_file(&t, "lib.c", "int f(void) { return 1; }\n");
-    let main_src = write_file(
-        &t,
-        "main.c",
-        "int f(void);\nint _start(void) { return f(); }\n",
-    );
+    let main_src = write_file(&t, "main.c", "int f(void);\nint _start(void) { return f(); }\n");
     for (target, flags, interpreter) in [
         ("x86_64-linux-gnu", &[][..], "/lib64/ld-linux-x86-64.so.2"),
         ("i386-linux-gnu", &[], "/lib/ld-linux.so.2"),
         ("aarch64-linux-gnu", &[], "/lib/ld-linux-aarch64.so.1"),
         ("riscv64-linux-gnu", &[], "/lib/ld-linux-riscv64-lp64d.so.1"),
-        (
-            "riscv64-linux-gnu",
-            &["-march=rv64imac", "-mabi=lp64"],
-            "/lib/ld-linux-riscv64-lp64.so.1",
-        ),
+        ("riscv64-linux-gnu", &["-march=rv64imac", "-mabi=lp64"], "/lib/ld-linux-riscv64-lp64.so.1"),
         ("armv7a-linux-gnueabihf", &[], "/lib/ld-linux-armhf.so.3"),
         ("armv7a-linux-gnueabi", &[], "/lib/ld-linux.so.3"),
         ("powerpc64le-linux-gnu", &[], "/lib64/ld64.so.2"),
         ("powerpc64-linux-gnu", &[], "/lib64/ld64.so.1"),
         ("s390x-linux-gnu", &[], "/lib/ld64.so.1"),
-        (
-            "loongarch64-linux-gnu",
-            &[],
-            "/lib64/ld-linux-loongarch-lp64d.so.1",
-        ),
+        ("loongarch64-linux-gnu", &[], "/lib64/ld-linux-loongarch-lp64d.so.1"),
     ] {
         let compile = |src: &std::path::Path, out: &str| {
             let object = t.path(out);
@@ -586,9 +486,6 @@ fn default_interpreter_follows_the_target() {
             &format!("{target} executable"),
         );
         let headers = readelf_stdout(&["-lW"], &exe);
-        assert!(
-            headers.contains(&format!("interpreter: {interpreter}]")),
-            "{target} {flags:?}:\n{headers}"
-        );
+        assert!(headers.contains(&format!("interpreter: {interpreter}]")), "{target} {flags:?}:\n{headers}");
     }
 }

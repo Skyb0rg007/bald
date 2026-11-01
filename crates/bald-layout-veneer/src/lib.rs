@@ -6,9 +6,7 @@ use bald_layout_records::Veneer;
 use bald_reloc_scan_ppc64::calls::{thunk_slots, thunk_slots_bound};
 use bald_veneer_bins::{Call, FileWalk, Origin, call_chunks};
 use bald_veneer_boundaries::BoundarySearch;
-use bald_veneer_calls::{
-    VeneerLayout, aarch64_target, file_calls, group_bytes, in_range, shares_addresses,
-};
+use bald_veneer_calls::{VeneerLayout, aarch64_target, file_calls, group_bytes, in_range, shares_addresses};
 use bald_veneer_pads::{PAD_SIZE, PAD_TAG, Pads};
 use bald_veneer_routes::{calls::CallRoutes, first_use_targets, merge_keys};
 use rayon::prelude::*;
@@ -17,15 +15,12 @@ const VENEER_SIZE: u64 = 16;
 const REAL_THUNK_MARGIN: u64 = 1024 * 1024;
 const NEAR_SLACK_SHIFT: u32 = 3;
 fn route_group(plan: &Plan, planned: u32, call: &Call) -> anyhow::Result<usize> {
-    let group = (planned as usize)
-        .checked_sub(1)
-        .filter(|&group| group < plan.groups.len())
-        .ok_or_else(|| {
-            bald_error::internal(format!(
-                "aarch64 branch at {:#x} became out of range after its batch was finalized",
-                call.site,
-            ))
-        })?;
+    let group = (planned as usize).checked_sub(1).filter(|&group| group < plan.groups.len()).ok_or_else(|| {
+        bald_error::internal(format!(
+            "aarch64 branch at {:#x} became out of range after its batch was finalized",
+            call.site,
+        ))
+    })?;
     let island = plan.groups[group];
     let section = plan
         .islands
@@ -33,9 +28,7 @@ fn route_group(plan: &Plan, planned: u32, call: &Call) -> anyhow::Result<usize> 
         .get(island.section)
         .ok_or_else(|| bald_error::internal("aarch64 thunk plan lost an output section"))?;
     if section.output != call.out_sec {
-        return Err(bald_error::internal(
-            "aarch64 thunk plan routed a branch through another output section",
-        ));
+        return Err(bald_error::internal("aarch64 thunk plan routed a branch through another output section"));
     }
     Ok(group)
 }
@@ -64,31 +57,17 @@ pub struct Islands {
 impl Islands {
     pub fn groups(&self) -> Vec<(OutputSectionId, u64)> {
         (self.sections.iter())
-            .flat_map(|s| {
-                s.positions
-                    .iter()
-                    .zip(&s.counts)
-                    .map(move |p| (s.output, p))
-            })
+            .flat_map(|s| s.positions.iter().zip(&s.counts).map(move |p| (s.output, p)))
             .filter_map(|(output, (&position, &count))| (count > 0).then_some((output, position)))
             .collect()
     }
-    fn slot_offsets(
-        &self,
-        base: u64,
-        targets: &[u64],
-        policy: bald_elf_ppc64::ThunkPolicy,
-    ) -> (Vec<u64>, usize) {
+    fn slot_offsets(&self, base: u64, targets: &[u64], policy: bald_elf_ppc64::ThunkPolicy) -> (Vec<u64>, usize) {
         let mut slots = 0u64;
         let offsets = targets
             .iter()
             .map(|&target| {
                 let offset = slots * self.stride;
-                slots += if self.ppc64 {
-                    thunk_slots(base + offset, target, policy)
-                } else {
-                    1
-                };
+                slots += if self.ppc64 { thunk_slots(base + offset, target, policy) } else { 1 };
                 offset
             })
             .collect();
@@ -96,19 +75,11 @@ impl Islands {
     }
     pub fn apply(&self, bin: &mut Bin) {
         let pad_outputs = self.pads.sections().iter().map(|pads| pads.output);
-        let mut outputs: Vec<OutputSectionId> = self
-            .sections
-            .iter()
-            .map(|s| s.output)
-            .chain(pad_outputs)
-            .collect();
+        let mut outputs: Vec<OutputSectionId> = self.sections.iter().map(|s| s.output).chain(pad_outputs).collect();
         outputs.sort_unstable();
         outputs.dedup();
         for output in outputs {
-            let thunks = self
-                .sections
-                .iter()
-                .find(|section| section.output == output);
+            let thunks = self.sections.iter().find(|section| section.output == output);
             let mut prefix = vec![0u64];
             for (_, bytes) in thunks.iter().flat_map(|s| s.spans(self.stride)) {
                 prefix.push(prefix.last().copied().unwrap() + bytes);
@@ -149,18 +120,14 @@ impl Islands {
                 continue;
             }
             let size = bin.outsecs.secs[output].size;
-            let padding = thunks
-                .and_then(|section| section.positions.last())
-                .map_or(0, |&last| last.saturating_sub(size));
+            let padding =
+                thunks.and_then(|section| section.positions.last()).map_or(0, |&last| last.saturating_sub(size));
             bin.outsecs.secs[output].size += total + padding;
         }
     }
     fn thunk_shift(&self, output: OutputSectionId, offset: u64) -> u64 {
-        (self
-            .sections
-            .iter()
-            .find(|section| section.output == output))
-        .map_or(0, |section| preceding_shift(section, offset, self.stride))
+        (self.sections.iter().find(|section| section.output == output))
+            .map_or(0, |section| preceding_shift(section, offset, self.stride))
     }
     fn address(&self, outsecs: &[OutputSection], output: OutputSectionId, offset: u64) -> u64 {
         let pads = self.pads.shift(output, offset, true);
@@ -183,9 +150,10 @@ impl Islands {
         placements: &[&mut [bald_layout_placement::Placement]],
         island: IslandRef,
     ) -> anyhow::Result<u64> {
-        let section = self.sections.get(island.section).ok_or_else(|| {
-            bald_error::internal("aarch64 thunk route names a missing output section")
-        })?;
+        let section = self
+            .sections
+            .get(island.section)
+            .ok_or_else(|| bald_error::internal("aarch64 thunk route names a missing output section"))?;
         let position = *section
             .positions
             .get(island.group)
@@ -195,24 +163,13 @@ impl Islands {
             // Input placement already includes shifts surviving script replay.
             // A zero-delta island precedes that input, so undo its own bytes.
             let before = if delta == 0 {
-                group_bytes(
-                    section.positions[island.group] | section.phase,
-                    section.counts[island.group],
-                    self.stride,
-                )
+                group_bytes(section.positions[island.group] | section.phase, section.counts[island.group], self.stride)
             } else {
                 0
             };
-            return Ok(
-                (outsecs[section.output].addr + placement.offset + delta - before)
-                    .next_multiple_of(4),
-            );
+            return Ok((outsecs[section.output].addr + placement.offset + delta - before).next_multiple_of(4));
         }
-        let shift: u64 = section
-            .spans(self.stride)
-            .take(island.group)
-            .map(|(_, b)| b)
-            .sum();
+        let shift: u64 = section.spans(self.stride).take(island.group).map(|(_, b)| b).sum();
         let pads = self.pads.shift(section.output, position, false);
         let start = (outsecs[section.output].addr + position).next_multiple_of(4);
         Ok(start + shift + pads)
@@ -222,27 +179,19 @@ impl Islands {
         let needed: usize = route.counts.iter().flatten().sum();
         let unused = reserved.saturating_sub(needed) as u64 * self.stride
             + (self.pads.count() - route.pads.count()) as u64 * PAD_SIZE;
-        let sections: u64 = self
-            .sections
-            .iter()
-            .map(|section| outsecs[section.output].size)
-            .sum();
+        let sections: u64 = self.sections.iter().map(|section| outsecs[section.output].size).sum();
         unused.saturating_mul(256) <= sections
     }
     pub fn shrink_to(&self, route: &Route) -> anyhow::Result<Option<Self>> {
         if self.sections.len() != route.counts.len() {
-            return Err(bald_error::internal(
-                "aarch64 thunk cleanup returned the wrong number of output sections",
-            ));
+            return Err(bald_error::internal("aarch64 thunk cleanup returned the wrong number of output sections"));
         }
         let mut shrunk = self.clone();
         let mut changed = route.pads != self.pads;
         shrunk.pads = route.pads.clone();
         for (section, routed) in shrunk.sections.iter_mut().zip(&route.counts) {
             if section.counts.len() != routed.len() {
-                return Err(bald_error::internal(
-                    "aarch64 thunk cleanup returned the wrong number of groups",
-                ));
+                return Err(bald_error::internal("aarch64 thunk cleanup returned the wrong number of groups"));
             }
             for (reserved, &needed) in section.counts.iter_mut().zip(routed) {
                 if needed > *reserved {
@@ -283,9 +232,7 @@ impl Plan {
     }
 }
 fn preceding_shift(groups: &IslandSection, offset: u64, stride: u64) -> u64 {
-    let spans = groups
-        .spans(stride)
-        .take_while(|&(position, _)| position <= offset);
+    let spans = groups.spans(stride).take_while(|&(position, _)| position <= offset);
     spans.map(|(_, bytes)| bytes).sum()
 }
 /// Build a grow-only thunk plan in a single forward scan of each executable
@@ -314,15 +261,9 @@ fn plan_spaced(
     stub_ends: &[(OutputSectionId, u64)],
 ) -> anyhow::Result<Option<Plan>> {
     if range <= 0 {
-        return Err(bald_error::internal(
-            "aarch64 branch range must be positive",
-        ));
+        return Err(bald_error::internal("aarch64 branch range must be positive"));
     }
-    let near_limit = if skip_near {
-        (range as u64) - ((range as u64) >> NEAR_SLACK_SHIFT)
-    } else {
-        0
-    };
+    let near_limit = if skip_near { (range as u64) - ((range as u64) >> NEAR_SLACK_SHIFT) } else { 0 };
     let walked = (0..files.len())
         .into_par_iter()
         .map(|file_idx| -> anyhow::Result<FileWalk> {
@@ -345,11 +286,7 @@ fn plan_spaced(
     }
     let short_range = layout.conditional_range();
     if spacing > short_range && walked.iter().any(|walk| walk.short) {
-        let branches = if layout.ppc64.is_some() {
-            range
-        } else {
-            short_range
-        };
+        let branches = if layout.ppc64.is_some() { range } else { short_range };
         return plan_spaced(files, layout, branches, short_range, skip_near, stub_ends);
     }
     let mut bases = Vec::with_capacity(files.len() + 1);
@@ -369,9 +306,7 @@ fn plan_spaced(
     }
     bases.push(total);
     if u32::try_from(total).is_err() {
-        return Err(bald_error::unsupported(
-            "more than 4 billion aarch64 branch relocations",
-        ));
+        return Err(bald_error::unsupported("more than 4 billion aarch64 branch relocations"));
     }
     let by_file: Vec<Vec<Call>> = walked
         .into_par_iter()
@@ -381,8 +316,7 @@ fn plan_spaced(
                 call.index += base as u32;
             }
             if layout.arm.is_some() {
-                walk.far
-                    .retain(|call| !call.in_reach(spacing - (spacing >> 3)));
+                walk.far.retain(|call| !call.in_reach(spacing - (spacing >> 3)));
             }
             walk.far
         })
@@ -426,15 +360,13 @@ fn plan_spaced(
         let end = (stubs.map(|&(_, end)| end)).fold(layout.inputs_end(files, output), u64::max);
         let mut boundaries = BoundarySearch::new(layout, output, end, range);
         if layout.outsecs[output].script_index().is_some() {
-            boundaries = boundaries.with_ends(layout.placements.iter().zip(files).flat_map(
-                |(placed, file)| {
-                    placed.iter().enumerate().filter_map(move |(i, p)| {
-                        (p.out_sec.output_section() == Some(output))
-                            .then(|| p.offset.checked_add(file.section_geometry(i).0))
-                            .flatten()
-                    })
-                },
-            ));
+            boundaries = boundaries.with_ends(layout.placements.iter().zip(files).flat_map(|(placed, file)| {
+                placed.iter().enumerate().filter_map(move |(i, p)| {
+                    (p.out_sec.output_section() == Some(output))
+                        .then(|| p.offset.checked_add(file.section_geometry(i).0))
+                        .flatten()
+                })
+            }));
         }
         // Calls below this offset belong to groups already placed.
         let mut lower = 0u64;
@@ -448,9 +380,10 @@ fn plan_spaced(
             let Some(first) = first else {
                 break;
             };
-            let first_offset = first.site.checked_sub(osec.addr).ok_or_else(|| {
-                bald_error::internal("aarch64 branch site precedes its output section")
-            })?;
+            let first_offset = first
+                .site
+                .checked_sub(osec.addr)
+                .ok_or_else(|| bald_error::internal("aarch64 branch site precedes its output section"))?;
             // Prefer a forward boundary within reach.
             let reach = first_offset.saturating_add(leading_reach);
             let mut group_position = boundaries
@@ -471,11 +404,8 @@ fn plan_spaced(
                         first.target & !(1u64 << 63),
                     )
                 })?;
-            let mut batch_end = if layout.arm.is_some() {
-                group_position.saturating_add(leading_reach)
-            } else {
-                group_position
-            };
+            let mut batch_end =
+                if layout.arm.is_some() { group_position.saturating_add(leading_reach) } else { group_position };
             let (needed_calls, count) = loop {
                 // All calls in a batch see the same already-finalized groups, so
                 // their relocation decisions are data-parallel.
@@ -505,10 +435,7 @@ fn plan_spaced(
                     !known_direct
                 };
                 let batch = bins.between(output, lower, batch_end);
-                let chunk = batch
-                    .len()
-                    .div_ceil(rayon::current_num_threads())
-                    .max(1 << 14);
+                let chunk = batch.len().div_ceil(rayon::current_num_threads()).max(1 << 14);
                 let (needed_calls, keys): (Vec<Vec<u32>>, Vec<FxHashSet<u64>>) = batch
                     .par_chunks(chunk)
                     .map(|part| {
@@ -524,34 +451,23 @@ fn plan_spaced(
                 let keys = merge_keys(keys);
                 let count = match layout.ppc64 {
                     Some(_) => {
-                        let group = osec.addr
-                            + group_position
-                            + preceding_shift(&section, group_position, stride);
-                        keys.iter()
-                            .map(|&key| thunk_slots_bound(group, key, layout.ppc64_thunks))
-                            .sum::<u64>() as usize
+                        let group = osec.addr + group_position + preceding_shift(&section, group_position, stride);
+                        keys.iter().map(|&key| thunk_slots_bound(group, key, layout.ppc64_thunks)).sum::<u64>() as usize
                     }
                     None => keys.len(),
                 };
                 // Pads between the batch's first call and its group lengthen
                 // that branch as much as the group's own entries.
-                let pads_between = pads
-                    .shift(output, group_position, false)
-                    .saturating_sub(pads.shift(output, first_offset, true));
-                let bytes =
-                    group_bytes(group_position | section.phase, count, stride) + pads_between;
+                let pads_between =
+                    pads.shift(output, group_position, false).saturating_sub(pads.shift(output, first_offset, true));
+                let bytes = group_bytes(group_position | section.phase, count, stride) + pads_between;
                 if bytes <= margin {
                     break (needed_calls, count);
                 }
                 // A dense batch can need more stubs than its reserved gap.
                 let midpoint = first_offset + group_position.saturating_sub(first_offset) / 2;
-                let Some(position) = boundaries.below(midpoint + 1).filter(|&p| p > first_offset)
-                else {
-                    if group_position
-                        .saturating_sub(first_offset)
-                        .saturating_add(bytes)
-                        < range
-                    {
+                let Some(position) = boundaries.below(midpoint + 1).filter(|&p| p > first_offset) else {
+                    if group_position.saturating_sub(first_offset).saturating_add(bytes) < range {
                         break (needed_calls, count);
                     }
                     return Err(anyhow::anyhow!(
@@ -564,14 +480,8 @@ fn plan_spaced(
                 batch_end = position;
             };
             if needed_calls.iter().any(|needed| !needed.is_empty()) {
-                let island = IslandRef {
-                    section: section_index,
-                    group: section.positions.len(),
-                };
-                section.anchors.push(
-                    osec.script_index()
-                        .and_then(|_| layout.insertion_anchor(output, group_position)),
-                );
+                let island = IslandRef { section: section_index, group: section.positions.len() };
+                section.anchors.push(osec.script_index().and_then(|_| layout.insertion_anchor(output, group_position)));
                 section.positions.push(group_position);
                 section.counts.push(count);
                 groups.push(island);
@@ -589,20 +499,10 @@ fn plan_spaced(
         }
     }
     Ok(Some(Plan {
-        islands: Islands {
-            range: range as i64,
-            sections,
-            stride,
-            ppc64: layout.ppc64.is_some(),
-            pads,
-        },
+        islands: Islands { range: range as i64, sections, stride, ppc64: layout.ppc64.is_some(), pads },
         bases,
         far: exact.then_some(by_file),
-        addresses: layout
-            .outsecs
-            .iter()
-            .map(|section| (section.addr, section.size))
-            .collect(),
+        addresses: layout.outsecs.iter().map(|section| (section.addr, section.size)).collect(),
         skipped_near: skip_near,
         groups,
         routes: planned_routes,
@@ -667,9 +567,7 @@ fn walk_parts(
                     None => {}
                 }
                 if next != end {
-                    return Err(bald_error::internal(
-                        "aarch64 branch relocation order changed during thunk layout",
-                    ));
+                    return Err(bald_error::internal("aarch64 branch relocation order changed during thunk layout"));
                 }
             }
             Ok(Some(buckets))
@@ -682,12 +580,7 @@ fn walk_parts(
 /// out of range. Addresses only move up, by at most an output section's
 /// move plus its islands (up to its alignment, for symbols assigned between
 /// sections), so that bound also bounds any change in a branch's distance.
-fn far_bases(
-    plan: &Plan,
-    layout: VeneerLayout<'_, '_>,
-    islands: &Islands,
-    range: i64,
-) -> Option<Vec<usize>> {
+fn far_bases(plan: &Plan, layout: VeneerLayout<'_, '_>, islands: &Islands, range: i64) -> Option<Vec<usize>> {
     let far = plan.far.as_ref()?;
     if plan.skipped_near {
         if plan.addresses.len() != layout.outsecs.len() {
@@ -736,9 +629,7 @@ fn far_parts(
 ) -> anyhow::Result<Option<Vec<Buckets>>> {
     let far = plan.far.as_deref().unwrap_or_default();
     if far.len() != files.len() {
-        return Err(bald_error::internal(
-            "aarch64 thunk plan lost its branch relocation counts",
-        ));
+        return Err(bald_error::internal("aarch64 thunk plan lost its branch relocation counts"));
     }
     let total = bases.last().copied().unwrap_or(0);
     let size = total.div_ceil(rayon::current_num_threads()).max(1 << 14);
@@ -749,39 +640,20 @@ fn far_parts(
             for file_idx in chunk {
                 let obj = &files[file_idx];
                 for planned_call in &far[file_idx] {
-                    let Origin::Known {
-                        shndx,
-                        at,
-                        sym,
-                        addend,
-                    } = planned_call.origin
-                    else {
-                        return Err(bald_error::internal(
-                            "aarch64 thunk plan kept a branch of unknown origin",
-                        ));
+                    let Origin::Known { shndx, at, sym, addend } = planned_call.origin else {
+                        return Err(bald_error::internal("aarch64 thunk plan kept a branch of unknown origin"));
                     };
                     let placement = layout.placements[file_idx]
                         .get(shndx as usize)
                         .filter(|p| p.out_sec.output_section() == Some(planned_call.out_sec));
-                    let target = aarch64_target(
-                        layout,
-                        obj,
-                        file_idx,
-                        shndx as usize,
-                        sym.index(),
-                        addend.into(),
-                    );
+                    let target = aarch64_target(layout, obj, file_idx, shndx as usize, sym.index(), addend.into());
                     let (Some(placement), Some(target)) = (placement, target) else {
                         return Err(bald_error::internal(
                             "aarch64 branch changed its section or symbol during thunk layout",
                         ));
                     };
                     let osec = &layout.outsecs[planned_call.out_sec];
-                    let call = Call {
-                        site: osec.addr + placement.offset + u64::from(at),
-                        target,
-                        ..*planned_call
-                    };
+                    let call = Call { site: osec.addr + placement.offset + u64::from(at), target, ..*planned_call };
                     if call.in_reach(range) {
                         continue;
                     }
@@ -809,17 +681,11 @@ pub fn route(
     plan: &Plan,
     islands: &Islands,
 ) -> anyhow::Result<Option<Route>> {
-    let range = if layout.ppc64.is_some() {
-        range
-    } else {
-        range.min(plan.islands.range)
-    };
+    let range = if layout.ppc64.is_some() { range } else { range.min(plan.islands.range) };
     let bases = &plan.bases;
     let total = bases.last().copied().unwrap_or(0);
     if bases.len() != files.len() + 1 || total != plan.routes.len() {
-        return Err(bald_error::internal(
-            "aarch64 thunk plan lost its branch relocation counts",
-        ));
+        return Err(bald_error::internal("aarch64 thunk plan lost its branch relocation counts"));
     }
     let parts = match far_bases(plan, layout, islands, range) {
         Some(far_bases) => far_parts(files, layout, range, plan, &far_bases)?,
@@ -839,27 +705,15 @@ pub fn route(
     let groups: Vec<RoutedGroup> = by_group
         .into_par_iter()
         .zip(&plan.groups)
-        .map(|(parts, &island)| RoutedGroup {
-            island,
-            targets: first_use_targets(&parts),
-            parts,
-        })
+        .map(|(parts, &island)| RoutedGroup { island, targets: first_use_targets(&parts), parts })
         .collect();
-    let mut counts: Vec<Vec<usize>> = plan
-        .islands
-        .sections
-        .iter()
-        .map(|section| vec![0; section.positions.len()])
-        .collect();
+    let mut counts: Vec<Vec<usize>> =
+        plan.islands.sections.iter().map(|section| vec![0; section.positions.len()]).collect();
     for group in &groups {
         counts[group.island.section][group.island.group] = if islands.ppc64 {
             let base = islands.group_addr(layout.outsecs, layout.placements, group.island)?;
             // Cleanup changes cache-line phase too: retain bounds for live keys.
-            group
-                .targets
-                .iter()
-                .map(|&key| thunk_slots_bound(base, key, layout.ppc64_thunks) as usize)
-                .sum()
+            group.targets.iter().map(|&key| thunk_slots_bound(base, key, layout.ppc64_thunks) as usize).sum()
         } else {
             group.targets.len()
         };
@@ -869,14 +723,8 @@ pub fn route(
         .copied()
         .filter(|target| addresses.contains_key(target))
         .collect();
-    let pads = (islands.pads)
-        .retain(|output, target| used.contains(&islands.address(layout.outsecs, output, target)));
-    Ok(Some(Route {
-        ppc64: layout.ppc64_thunks,
-        counts,
-        groups,
-        pads,
-    }))
+    let pads = (islands.pads).retain(|output, target| used.contains(&islands.address(layout.outsecs, output, target)));
+    Ok(Some(Route { ppc64: layout.ppc64_thunks, counts, groups, pads }))
 }
 /// One thunk group's (site, veneer) redirects and its veneers by target.
 type GroupRoutes = (Vec<(u64, u64)>, Vec<Veneer>);
@@ -894,25 +742,13 @@ pub fn finalize(
 ) -> anyhow::Result<()> {
     let range = range.min(islands.range);
     if !veneer_route.is_empty() {
-        return Err(bald_error::internal(
-            "aarch64 veneer redirects were finalized twice",
-        ));
+        return Err(bald_error::internal("aarch64 veneer redirects were finalized twice"));
     }
     let pads = islands.pad_addresses(outsecs);
     let groups = route
         .groups
         .par_iter()
-        .map(|group| {
-            group_routes(
-                outsecs,
-                placements,
-                islands,
-                group,
-                range,
-                &pads,
-                route.ppc64,
-            )
-        })
+        .map(|group| group_routes(outsecs, placements, islands, group, range, &pads, route.ppc64))
         .collect::<Vec<_>>();
     let mut redirects = Vec::with_capacity(groups.len());
     let mut aliased = Vec::new();
@@ -927,11 +763,7 @@ pub fn finalize(
             }
         }
         redirects.push(group_redirects);
-        veneers.extend(
-            group_veneers
-                .into_iter()
-                .map(|v| v.in_section(output.index())),
-        );
+        veneers.extend(group_veneers.into_iter().map(|v| v.in_section(output.index())));
     }
     let mut pad_stubs: Vec<Veneer> = Vec::with_capacity(pads.len());
     for (&target, &pad) in &pads {
@@ -965,27 +797,20 @@ fn group_routes(
     let base = islands.group_addr(outsecs, placements, group.island)?;
     let (offsets, used) = islands.slot_offsets(base, &group.targets, policy);
     if used > capacity {
-        return Err(bald_error::internal(format!(
-            "thunk group reserved {capacity} entries but needs more"
-        )));
+        return Err(bald_error::internal(format!("thunk group reserved {capacity} entries but needs more")));
     }
     let output = &outsecs[islands.sections[group.island.section].output];
     if base + used as u64 * islands.stride > output.addr + output.size {
-        return Err(bald_error::internal(
-            "thunk group extends beyond its output section",
-        ));
+        return Err(bald_error::internal("thunk group extends beyond its output section"));
     }
-    let slots: FxHashMap<u64, u64> = (group.targets.iter().copied())
-        .zip(offsets.iter().map(|offset| base + offset))
-        .collect();
+    let slots: FxHashMap<u64, u64> =
+        (group.targets.iter().copied()).zip(offsets.iter().map(|offset| base + offset)).collect();
     let redirects: Vec<(u64, u64)> = group
         .parts
         .par_iter()
         .flat_map_iter(|part| part.iter().map(|&(site, target)| (site, slots[&target])))
         .collect();
-    if let Some(&(site, address)) = redirects
-        .par_iter()
-        .find_first(|&&(site, address)| !in_range(site, address, range))
+    if let Some(&(site, address)) = redirects.par_iter().find_first(|&&(site, address)| !in_range(site, address, range))
     {
         return Err(bald_error::internal(format!(
             "aarch64 veneer at {address:#x} is out of range of the branch at {site:#x}"

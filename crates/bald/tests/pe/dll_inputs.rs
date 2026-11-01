@@ -16,10 +16,7 @@ struct Mingw {
 
 impl Mingw {
     fn find(triple: &'static str) -> Option<Self> {
-        ["gcc", "ld", "objdump"]
-            .iter()
-            .all(|tool| has(&format!("{triple}-{tool}")))
-            .then_some(Mingw { triple })
+        ["gcc", "ld", "objdump"].iter().all(|tool| has(&format!("{triple}-{tool}"))).then_some(Mingw { triple })
     }
 
     fn tool(&self, tool: &str) -> Command {
@@ -36,12 +33,7 @@ impl Mingw {
         let source = t.path(&format!("{name}.c"));
         std::fs::write(&source, src).unwrap();
         let object = t.path(&format!("{name}.o"));
-        run(self
-            .tool("gcc")
-            .args(["-O1", "-c"])
-            .arg(&source)
-            .arg("-o")
-            .arg(&object));
+        run(self.tool("gcc").args(["-O1", "-c"]).arg(&source).arg("-o").arg(&object));
         object
     }
 
@@ -50,13 +42,7 @@ impl Mingw {
         let source = t.path(&format!("{name}.c"));
         std::fs::write(&source, src).unwrap();
         let dll = t.path(&format!("{name}.dll"));
-        run(self
-            .tool("gcc")
-            .arg("-shared")
-            .arg(&source)
-            .args(extra)
-            .arg("-o")
-            .arg(&dll));
+        run(self.tool("gcc").arg("-shared").arg(&source).args(extra).arg("-o").arg(&dll));
         dll
     }
 
@@ -69,11 +55,7 @@ impl Mingw {
         if linker == BALD {
             command.arg("--no-fork").env_remove("BALD_CACHE");
         }
-        let emulation = if self.triple.starts_with("i686") {
-            "i386pe"
-        } else {
-            "i386pep"
-        };
+        let emulation = if self.triple.starts_with("i686") { "i386pe" } else { "i386pep" };
         command
             .args(["-m", emulation, "-Bdynamic", "-o"])
             .arg(out)
@@ -83,15 +65,7 @@ impl Mingw {
             .arg(format!("-L{}", crt2.parent().unwrap().display()))
             .args(args);
         for _ in 0..2 {
-            command.args([
-                "-lmingw32",
-                "-lgcc",
-                "-lgcc_eh",
-                "-lmoldname",
-                "-lmingwex",
-                "-lmsvcrt",
-                "-lkernel32",
-            ]);
+            command.args(["-lmingw32", "-lgcc", "-lgcc_eh", "-lmoldname", "-lmingwex", "-lmsvcrt", "-lkernel32"]);
         }
         command.arg(self.file("crtend.o"));
         command
@@ -134,11 +108,7 @@ impl Mingw {
                 && let Some((hint, name)) = entry.trim().split_once(char::is_whitespace)
                 && let Ok(hint) = hint.parse()
             {
-                tables
-                    .last_mut()
-                    .unwrap()
-                    .1
-                    .push((hint, name.trim().to_owned()));
+                tables.last_mut().unwrap().1.push((hint, name.trim().to_owned()));
             }
         }
         // Lookup-table order within a DLL is the linker's own.
@@ -165,13 +135,7 @@ fn assert_exit(image: &Path, expected: i32) {
         return;
     };
     let output = command.output().unwrap();
-    assert_eq!(
-        output.status.code(),
-        Some(expected),
-        "{}: {}",
-        image.display(),
-        stderr(&output)
-    );
+    assert_eq!(output.status.code(), Some(expected), "{}: {}", image.display(), stderr(&output));
 }
 
 /// Name order need not equal ordinal order, export directories can occupy
@@ -197,41 +161,31 @@ fn dll_inputs_classify_reordered_forwarded_and_custom_exports() {
             "int a_func(void) { return 35; } int z_value = 7;",
             &[definition.to_str().unwrap(), &library_flag],
         );
-        let root = mingw.cc(&t, "reordered", "int a_func(void); __declspec(dllimport) extern int z_value; int main(void) { return a_func() + z_value; }");
+        let root = mingw.cc(
+            &t,
+            "reordered",
+            "int a_func(void); __declspec(dllimport) extern int z_value; int main(void) { return a_func() + z_value; }",
+        );
         for input in [&provider, &implib] {
             let image = t.path("reordered.exe");
             output(&mut mingw.link(BALD, &image, &[root.as_os_str(), input.as_os_str()]));
             assert_exit(&image, 42);
         }
 
-        let target = if triple.starts_with("i686") {
-            "i686-pc-windows-msvc"
-        } else {
-            "x86_64-pc-windows-msvc"
-        };
+        let target = if triple.starts_with("i686") { "i686-pc-windows-msvc" } else { "x86_64-pc-windows-msvc" };
         let dummy = t.cc_flags(target, "dummy.c", "int unused(void) { return 0; }", &[]);
         let forward = t.path("forward.dll");
         let forward_lib = t.path("forward.lib");
         run(reference_lld(Flavor::LldLink)
             // LLVM 18's i386 DEF parser prefixes the forwarder's DLL name
             // with '_'; the command-line export preserves the requested name.
-            .args([
-                "/dll",
-                "/noentry",
-                "/nodefaultlib",
-                "/safeseh:no",
-                "/export:forwarded=provider.a_func",
-            ])
+            .args(["/dll", "/noentry", "/nodefaultlib", "/safeseh:no", "/export:forwarded=provider.a_func"])
             .arg(format!("/out:{}", forward.display()))
             .arg(format!("/implib:{}", forward_lib.display()))
             .arg(dummy));
         let (rva, data) = pe_section(&forward, b".rdata");
         assert!(rva != 0 && data.windows(16).any(|s| s == b"provider.a_func\0"));
-        let root = mingw.cc(
-            &t,
-            "forwarded",
-            "int forwarded(void); int main(void) { return forwarded() + 7; }",
-        );
+        let root = mingw.cc(&t, "forwarded", "int forwarded(void); int main(void) { return forwarded() + 7; }");
         for input in [&forward, &forward_lib] {
             let image = t.path("forwarded.exe");
             output(&mut mingw.link(BALD, &image, &[root.as_os_str(), input.as_os_str()]));
@@ -248,11 +202,7 @@ fn dll_inputs_classify_reordered_forwarded_and_custom_exports() {
         );
         let (_, data) = pe_section(&custom, b".custom");
         assert_eq!(&data[..4], &42u32.to_le_bytes());
-        let root = mingw.cc(
-            &t,
-            "custom",
-            "extern int custom_value; int main(void) { return custom_value; }",
-        );
+        let root = mingw.cc(&t, "custom", "extern int custom_value; int main(void) { return custom_value; }");
         for input in [&custom, &implib] {
             let image = t.path("custom.exe");
             output(&mut mingw.link(BALD, &image, &[root.as_os_str(), input.as_os_str()]));
@@ -268,14 +218,22 @@ fn dll_input_metadata_uses_image_rvas_and_raw_section_extents() {
             continue;
         };
         let t = P::new();
-        let provider = mingw.dll(&t, "provider", "__declspec(dllexport) int a_func(void) { return 35; } __declspec(dllexport) int z_value = 7;", &[]);
-        let root = mingw.cc(&t, "root", "int a_func(void); __declspec(dllimport) extern int z_value; int main(void) { return a_func() + z_value; }");
+        let provider = mingw.dll(
+            &t,
+            "provider",
+            "__declspec(dllexport) int a_func(void) { return 35; } __declspec(dllexport) int z_value = 7;",
+            &[],
+        );
+        let root = mingw.cc(
+            &t,
+            "root",
+            "int a_func(void); __declspec(dllimport) extern int z_value; int main(void) { return a_func() + z_value; }",
+        );
         let original = std::fs::read(&provider).unwrap();
         let pe = read_u32(&original, 0x3c) as usize;
         let optional = pe + 24;
         let count = u16::from_le_bytes(original[pe + 6..pe + 8].try_into().unwrap()) as usize;
-        let sections =
-            optional + u16::from_le_bytes(original[pe + 20..pe + 22].try_into().unwrap()) as usize;
+        let sections = optional + u16::from_le_bytes(original[pe + 20..pe + 22].try_into().unwrap()) as usize;
         let directories = optional + if triple.starts_with("i686") { 96 } else { 112 };
         let export_rva = read_u32(&original, directories);
         let file_offset = |rva: u32| {
@@ -284,30 +242,21 @@ fn dll_input_metadata_uses_image_rvas_and_raw_section_extents() {
                     let section = sections + index * 40;
                     let address = read_u32(&original, section + 12);
                     let size = read_u32(&original, section + 16);
-                    (address <= rva && rva - address < size).then(|| {
-                        read_u32(&original, section + 20) as usize + (rva - address) as usize
-                    })
+                    (address <= rva && rva - address < size)
+                        .then(|| read_u32(&original, section + 20) as usize + (rva - address) as usize)
                 })
                 .unwrap()
         };
         let export = file_offset(export_rva);
         let spare_header = (sections + count * 40).next_multiple_of(16);
         assert!(spare_header + 40 <= read_u32(&original, optional + 60) as usize);
-        for variant in [
-            "short-directory",
-            "header-directory",
-            "header-name",
-            "zero-virtual-size",
-        ] {
+        for variant in ["short-directory", "header-directory", "header-name", "zero-virtual-size"] {
             let mut image = original.clone();
             match variant {
-                "short-directory" => {
-                    image[directories + 4..directories + 8].copy_from_slice(&40u32.to_le_bytes())
-                }
+                "short-directory" => image[directories + 4..directories + 8].copy_from_slice(&40u32.to_le_bytes()),
                 "header-directory" => {
                     image.copy_within(export..export + 40, spare_header);
-                    image[directories..directories + 4]
-                        .copy_from_slice(&(spare_header as u32).to_le_bytes());
+                    image[directories..directories + 4].copy_from_slice(&(spare_header as u32).to_le_bytes());
                     image[directories + 4..directories + 8].copy_from_slice(&40u32.to_le_bytes());
                 }
                 "header-name" => {
@@ -331,11 +280,7 @@ fn dll_input_metadata_uses_image_rvas_and_raw_section_extents() {
             output(&mut mingw.link(
                 BALD,
                 &output_image,
-                &[
-                    root.as_os_str(),
-                    provider.as_os_str(),
-                    "--disable-auto-import".as_ref(),
-                ],
+                &[root.as_os_str(), provider.as_os_str(), "--disable-auto-import".as_ref()],
             ));
             assert_exit(&output_image, 42);
         }
@@ -394,28 +339,16 @@ fn dll_inputs_import_like_gnu_ld() {
     let names = ["add", "constant", "difference", "mul", "value"];
     assert_eq!(
         *entries,
-        names
-            .iter()
-            .enumerate()
-            .map(|(hint, name)| (hint as u32, (*name).to_owned()))
-            .collect::<Vec<_>>()
+        names.iter().enumerate().map(|(hint, name)| (hint as u32, (*name).to_owned())).collect::<Vec<_>>()
     );
     assert_exit(&image, 42);
 
     // ld imports only named exports: one only an ordinal names is undefined.
-    let ordinal = mingw.cc(
-        &t,
-        "ordinal",
-        "int by_ordinal(void); int main(void) { return by_ordinal(); }",
-    );
+    let ordinal = mingw.cc(&t, "ordinal", "int by_ordinal(void); int main(void) { return by_ordinal(); }");
     let args = [ordinal.as_os_str(), dll.as_os_str()];
     let error = run_err(&mut mingw.link(BALD, &t.path("ordinal.exe"), &args));
     assert!(error.contains("undefined symbol `by_ordinal`"), "{error}");
-    run_err(&mut mingw.link(
-        &format!("{}-ld", mingw.triple),
-        &t.path("ordinal-ld.exe"),
-        &args,
-    ));
+    run_err(&mut mingw.link(&format!("{}-ld", mingw.triple), &t.path("ordinal-ld.exe"), &args));
 
     // lld-link links import libraries only, as link.exe does.
     let error = run_err(
@@ -435,11 +368,7 @@ fn library_search_prefers_import_libraries_then_dlls() {
         return;
     };
     let t = P::new();
-    let main = mingw.cc(
-        &t,
-        "main",
-        "int add(int, int); int main(void) { return add(40, 2); }",
-    );
+    let main = mingw.cc(&t, "main", "int add(int, int); int main(void) { return add(40, 2); }");
     let source = "__declspec(dllexport) int add(int a, int b) { return a + b; }";
     // Each DLL's export directory names it, so the import table tells
     // which file the search took.
@@ -450,10 +379,7 @@ fn library_search_prefers_import_libraries_then_dlls() {
         std::fs::rename(built, dir.join(format!("{name}.dll"))).unwrap();
     };
     // The import library is real.dll's.
-    let implib = format!(
-        "-Wl,--out-implib,{}",
-        t.path("implib/libfoo.dll.a").display()
-    );
+    let implib = format!("-Wl,--out-implib,{}", t.path("implib/libfoo.dll.a").display());
     place("implib", "real", &[&implib]);
     place("implib", "foo", &[]);
     place("lib", "foo", &[]);
@@ -474,11 +400,7 @@ fn library_search_prefers_import_libraries_then_dlls() {
         args.extend(os(extra));
         args.push("-lfoo".as_ref());
         let (image, ..) = mingw.link_both(&t, &args);
-        assert_eq!(
-            mingw.imports(&image).last().unwrap().0,
-            expected,
-            "{dir} {extra:?}"
-        );
+        assert_eq!(mingw.imports(&image).last().unwrap().0, expected, "{dir} {extra:?}");
     }
     // -Bstatic searches libfoo.a only.
     let search = format!("-L{}", t.path("plain").display());
@@ -519,24 +441,13 @@ fn i386_dll_exports_take_gnu_ld_names() {
         let dll = mingw.dll(&t, name, LIBRARY, extra);
         let (image, gnu, bald) = mingw.link_both(&t, &[main.as_os_str(), dll.as_os_str()]);
         let imports = mingw.imports(&image);
-        let entries: Vec<&str> = imports
-            .last()
-            .unwrap()
-            .1
-            .iter()
-            .map(|(_, name)| name.as_str())
-            .collect();
+        let entries: Vec<&str> = imports.last().unwrap().1.iter().map(|(_, name)| name.as_str()).collect();
         if name == "decorated" {
-            assert_eq!(
-                entries,
-                ["@difference@8", "add", "constant", "mul@8", "value"]
-            );
+            assert_eq!(entries, ["@difference@8", "add", "constant", "mul@8", "value"]);
         } else {
             assert_eq!(entries, ["add", "constant", "difference", "mul", "value"]);
-            for warning in [
-                "resolving _mul@8 by linking to _mul",
-                "resolving @difference@8 by linking to _difference",
-            ] {
+            for warning in ["resolving _mul@8 by linking to _mul", "resolving @difference@8 by linking to _difference"]
+            {
                 assert!(gnu.contains(warning), "{gnu}");
                 assert!(bald.contains(warning), "{bald}");
             }
@@ -557,11 +468,7 @@ fn incremental_links_follow_dll_changes() {
     let source = "__declspec(dllexport) int add(int a, int b) { return a + b; }\n";
     let dll = mingw.dll(&t, "provider", source, &[]);
     let entry = |body: &str| {
-        mingw.cc(
-            &t,
-            "entry",
-            &format!("int add(int, int); int sub(int, int); int entry(void) {{ return {body}; }}"),
-        )
+        mingw.cc(&t, "entry", &format!("int add(int, int); int sub(int, int); int entry(void) {{ return {body}; }}"))
     };
     let object = entry("add(40, 2)");
     let link = || {
@@ -586,25 +493,14 @@ fn incremental_links_follow_dll_changes() {
         format!("{source}__declspec(dllexport) int sub(int a, int b) {{ return a - b; }}\n"),
     )
     .unwrap();
-    mingw.dll(
-        &t,
-        "provider",
-        &std::fs::read_to_string(t.path("provider.c")).unwrap(),
-        &[],
-    );
+    mingw.dll(&t, "provider", &std::fs::read_to_string(t.path("provider.c")).unwrap(), &[]);
     entry("sub(add(40, 3), 1)");
     let log = link();
-    assert!(
-        !log.contains("null-link") && !log.contains("patch-link"),
-        "{log}"
-    );
+    assert!(!log.contains("null-link") && !log.contains("patch-link"), "{log}");
     assert_exit(&t.path("app.exe"), 42);
     let tables = mingw.imports(&t.path("app.exe"));
     assert_eq!(
         tables.last().unwrap(),
-        &(
-            "provider.dll".to_owned(),
-            vec![(0, "add".to_owned()), (1, "sub".to_owned())]
-        )
+        &("provider.dll".to_owned(), vec![(0, "add".to_owned()), (1, "sub".to_owned())])
     );
 }

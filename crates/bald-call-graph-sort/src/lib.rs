@@ -93,12 +93,7 @@ fn density(weight: u64, size: u64) -> f64 {
 
 /// Sort `nodes` densest cluster first, ties by node index.
 fn sort_densest_first(clusters: &[Cluster], nodes: &mut [NodeId]) {
-    nodes.sort_by(|&a, &b| {
-        clusters[b.index()]
-            .density()
-            .total_cmp(&clusters[a.index()].density())
-            .then(a.cmp(&b))
-    });
+    nodes.sort_by(|&a, &b| clusters[b.index()].density().total_cmp(&clusters[a.index()].density()).then(a.cmp(&b)));
 }
 
 /// Order `sizes.len()` nodes by the call graph. Returns the node indices of
@@ -151,9 +146,7 @@ pub fn sort(sizes: &[u64], edges: &[Edge]) -> Vec<NodeId> {
 
     // Union-find over cluster leaders: every later edge into a merged member
     // means the cluster it joined.
-    let mut leader: Vec<NodeId> = (0..clusters.len())
-        .map(NodeId::from_usize_unchecked)
-        .collect();
+    let mut leader: Vec<NodeId> = (0..clusters.len()).map(NodeId::from_usize_unchecked).collect();
     fn find(leader: &mut [NodeId], mut node: NodeId) -> NodeId {
         while leader[node.index()] != node {
             leader[node.index()] = leader[leader[node.index()].index()];
@@ -164,10 +157,8 @@ pub fn sort(sizes: &[u64], edges: &[Edge]) -> Vec<NodeId> {
 
     // Densest first, so a hot callee gets to pick its caller before a cold
     // one drags it away.
-    let mut order: Vec<NodeId> = (0..clusters.len())
-        .map(NodeId::from_usize_unchecked)
-        .filter(|&node| !clusters[node.index()].merged)
-        .collect();
+    let mut order: Vec<NodeId> =
+        (0..clusters.len()).map(NodeId::from_usize_unchecked).filter(|&node| !clusters[node.index()].merged).collect();
     sort_densest_first(&clusters, &mut order);
 
     for &node in &order {
@@ -185,12 +176,8 @@ pub fn sort(sizes: &[u64], edges: &[Edge]) -> Vec<NodeId> {
             continue;
         }
         let (size, weight_sum) = (
-            clusters[pred.index()]
-                .size
-                .saturating_add(clusters[this.index()].size),
-            clusters[pred.index()]
-                .weight
-                .saturating_add(clusters[this.index()].weight),
+            clusters[pred.index()].size.saturating_add(clusters[this.index()].size),
+            clusters[pred.index()].weight.saturating_add(clusters[this.index()].weight),
         );
         if size > MAX_CLUSTER_SIZE {
             continue;
@@ -261,18 +248,7 @@ mod tests {
     #[test]
     fn a_hot_chain_comes_out_in_call_order() {
         let sizes = [100, 100, 100, 100];
-        let edges = [
-            Edge {
-                from: node(1),
-                to: node(2),
-                weight: 50,
-            },
-            Edge {
-                from: node(0),
-                to: node(1),
-                weight: 100,
-            },
-        ];
+        let edges = [Edge { from: node(1), to: node(2), weight: 50 }, Edge { from: node(0), to: node(1), weight: 100 }];
         assert_eq!(sort(&sizes, &edges), ids(&[0, 1, 2]));
     }
 
@@ -281,11 +257,7 @@ mod tests {
     #[test]
     fn untouched_sections_are_left_out() {
         let sizes = [10, 10, 10];
-        let edges = [Edge {
-            from: node(0),
-            to: node(1),
-            weight: 5,
-        }];
+        let edges = [Edge { from: node(0), to: node(1), weight: 5 }];
         let order = sort(&sizes, &edges);
         assert!(!order.contains(&node(2)), "{order:?}");
         assert_eq!(order, ids(&[0, 1]));
@@ -296,18 +268,7 @@ mod tests {
     #[test]
     fn the_denser_chain_leads() {
         let sizes = [100, 100, 100, 100];
-        let edges = [
-            Edge {
-                from: node(0),
-                to: node(1),
-                weight: 5,
-            },
-            Edge {
-                from: node(2),
-                to: node(3),
-                weight: 5000,
-            },
-        ];
+        let edges = [Edge { from: node(0), to: node(1), weight: 5 }, Edge { from: node(2), to: node(3), weight: 5000 }];
         assert_eq!(sort(&sizes, &edges), ids(&[2, 3, 0, 1]));
     }
 
@@ -316,11 +277,7 @@ mod tests {
     #[test]
     fn clusters_stop_at_the_size_limit() {
         let sizes = [MAX_CLUSTER_SIZE, MAX_CLUSTER_SIZE];
-        let edges = [Edge {
-            from: node(0),
-            to: node(1),
-            weight: 1000,
-        }];
+        let edges = [Edge { from: node(0), to: node(1), weight: 1000 }];
         let order = sort(&sizes, &edges);
         assert_eq!(order.len(), 2);
         // Both are still ordered, just not merged into one cluster.
@@ -332,18 +289,8 @@ mod tests {
     #[test]
     fn the_heaviest_caller_takes_the_callee() {
         let sizes = [100, 100, 100];
-        let edges = [
-            Edge {
-                from: node(0),
-                to: node(2),
-                weight: 10,
-            },
-            Edge {
-                from: node(1),
-                to: node(2),
-                weight: 1000,
-            },
-        ];
+        let edges =
+            [Edge { from: node(0), to: node(2), weight: 10 }, Edge { from: node(1), to: node(2), weight: 1000 }];
         let order = sort(&sizes, &edges);
         let at = |n: usize| order.iter().position(|&x| x == node(n)).unwrap();
         assert_eq!(at(2), at(1) + 1, "{order:?}");
@@ -354,18 +301,8 @@ mod tests {
     #[test]
     fn a_self_edge_is_ignored() {
         let sizes = [100, 100];
-        let edges = [
-            Edge {
-                from: node(0),
-                to: node(0),
-                weight: 10_000,
-            },
-            Edge {
-                from: node(0),
-                to: node(1),
-                weight: 10,
-            },
-        ];
+        let edges =
+            [Edge { from: node(0), to: node(0), weight: 10_000 }, Edge { from: node(0), to: node(1), weight: 10 }];
         assert_eq!(sort(&sizes, &edges), ids(&[0, 1]));
     }
 
@@ -373,16 +310,8 @@ mod tests {
     fn maximum_profile_weights_do_not_overflow() {
         let nodes = ids(&[0, 1, 2]);
         let edges = [
-            Edge {
-                from: nodes[0],
-                to: nodes[1],
-                weight: u64::MAX,
-            },
-            Edge {
-                from: nodes[1],
-                to: nodes[2],
-                weight: u64::MAX,
-            },
+            Edge { from: nodes[0], to: nodes[1], weight: u64::MAX },
+            Edge { from: nodes[1], to: nodes[2], weight: u64::MAX },
         ];
         assert_eq!(sort(&[16, 16, 16], &edges), nodes);
     }

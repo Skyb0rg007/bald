@@ -38,32 +38,13 @@ fn exercise<const PREPARED: bool>(base: u64, shift: u32) {
         shard: 0,
     });
     let maps = [
-        FragMap::new(
-            &storage,
-            OutputSectionId::from_u32(0),
-            &fragments[..2],
-            false,
-        ),
-        FragMap::new(
-            &storage,
-            OutputSectionId::from_u32(0),
-            &fragments[2..],
-            true,
-        ),
+        FragMap::new(&storage, OutputSectionId::from_u32(0), &fragments[..2], false),
+        FragMap::new(&storage, OutputSectionId::from_u32(0), &fragments[2..], true),
     ];
     let mut placements = [
-        Placement {
-            out_sec: MERGE_SEC,
-            offset: 0,
-        },
-        Placement {
-            out_sec: MERGE_SEC,
-            offset: 0,
-        },
-        Placement {
-            out_sec: MERGE_SEC,
-            offset: 1,
-        },
+        Placement { out_sec: MERGE_SEC, offset: 0 },
+        Placement { out_sec: MERGE_SEC, offset: 0 },
+        Placement { out_sec: MERGE_SEC, offset: 1 },
     ];
     let placements = [&mut placements[..]];
     let sections = [OutputSection {
@@ -100,16 +81,9 @@ fn exercise<const PREPARED: bool>(base: u64, shift: u32) {
     };
     let mut state = MergeState::<PREPARED>::new(&job, obj, &layout);
     for _ in 0..2 {
-        for (symbol, addend, expected) in [
-            (0, 0, 10),
-            (0, 9, 31),
-            (1, 1, 31),
-            (1, -1, 17),
-            (2, 1, 81),
-            (2, 9, 91),
-            (0, 1, 11),
-            (0, 16, 38),
-        ] {
+        for (symbol, addend, expected) in
+            [(0, 0, 10), (0, 9, 31), (1, 1, 31), (1, -1, 17), (2, 1, 81), (2, 9, 91), (0, 1, 11), (0, 16, 38)]
+        {
             // SAFETY: every test symbol has a valid merge-section placement.
             assert_eq!(
                 unsafe { state.resolve(&job, obj, &layout, symbol, addend) }.unwrap(),

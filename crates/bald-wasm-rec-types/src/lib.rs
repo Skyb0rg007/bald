@@ -40,10 +40,7 @@ fn count(reader: &mut Reader<'_>, limit: u32) -> Result<usize> {
     let n = reader.u32()?;
     ensure!(n <= limit, "type count exceeds implementation limit");
     // Each item needs at least one byte; do not allocate from untrusted counts.
-    ensure!(
-        n as usize <= reader.bytes.len() - reader.pos,
-        "truncated type list"
-    );
+    ensure!(n as usize <= reader.bytes.len() - reader.pos, "truncated type list");
     Ok(n as usize)
 }
 fn field(reader: &mut Reader<'_>) -> Result<Field> {
@@ -53,10 +50,7 @@ fn field(reader: &mut Reader<'_>) -> Result<Field> {
     };
     let mutable = reader.byte()?;
     ensure!(mutable <= 1, "invalid field mutability");
-    Ok(Field {
-        value,
-        mutable: mutable != 0,
-    })
+    Ok(Field { value, mutable: mutable != 0 })
 }
 fn subtype(reader: &mut Reader<'_>) -> Result<SubType> {
     let mut opcode = reader.byte()?;
@@ -82,10 +76,7 @@ fn subtype(reader: &mut Reader<'_>) -> Result<SubType> {
             for _ in 0..results {
                 values.push(read_value(reader)?);
             }
-            Composite::Func(FuncType {
-                values: values.into_boxed_slice(),
-                params,
-            })
+            Composite::Func(FuncType { values: values.into_boxed_slice(), params })
         }
         0x5f => {
             let n = count(reader, 10_000)?;
@@ -98,11 +89,7 @@ fn subtype(reader: &mut Reader<'_>) -> Result<SubType> {
         0x5e => Composite::Array(field(reader)?),
         _ => bail!("unsupported composite type {opcode:#x}"),
     };
-    Ok(SubType {
-        final_,
-        parent,
-        composite,
-    })
+    Ok(SubType { final_, parent, composite })
 }
 
 pub fn read_group(reader: &mut Reader<'_>) -> Result<(Vec<SubType>, bool)> {
@@ -120,10 +107,7 @@ pub fn read_group(reader: &mut Reader<'_>) -> Result<(Vec<SubType>, bool)> {
         modern |= !ty.final_
             || ty.parent.is_some()
             || match &ty.composite {
-                Composite::Func(f) => f
-                    .values
-                    .iter()
-                    .any(|&v| !matches!(v, 0x7b..=0x7f | 0x70 | 0x6f | 0x69)),
+                Composite::Func(f) => f.values.iter().any(|&v| !matches!(v, 0x7b..=0x7f | 0x70 | 0x6f | 0x69)),
                 Composite::Struct(_) | Composite::Array(_) => true,
             };
         members.push(ty);
@@ -131,15 +115,8 @@ pub fn read_group(reader: &mut Reader<'_>) -> Result<(Vec<SubType>, bool)> {
     Ok((members, modern))
 }
 
-pub fn encode_group(
-    group: &[SubType],
-    remap: &mut impl FnMut(u32) -> Result<u32, String>,
-) -> Result<Vec<u8>> {
-    fn value(
-        out: &mut Vec<u8>,
-        v: u32,
-        remap: &mut impl FnMut(u32) -> Result<u32, String>,
-    ) -> Result<()> {
+pub fn encode_group(group: &[SubType], remap: &mut impl FnMut(u32) -> Result<u32, String>) -> Result<Vec<u8>> {
+    fn value(out: &mut Vec<u8>, v: u32, remap: &mut impl FnMut(u32) -> Result<u32, String>) -> Result<()> {
         if let Some(i) = concrete(v) {
             out.push(v as u8);
             // Shape keys deliberately use indices outside the packed-value range.

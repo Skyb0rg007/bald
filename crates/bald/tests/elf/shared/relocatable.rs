@@ -2,24 +2,15 @@ use super::*;
 
 /// `bald -r -o <output> <inputs>`, asserting success.
 fn bald_relocatable(output: &Path, inputs: &[PathBuf]) {
-    output_ok(
-        Command::new(env!("CARGO_BIN_EXE_bald"))
-            .arg("-r")
-            .arg("-o")
-            .arg(output)
-            .args(inputs),
-        "bald -r",
-    );
+    output_ok(Command::new(env!("CARGO_BIN_EXE_bald")).arg("-r").arg("-o").arg(output).args(inputs), "bald -r");
 }
 
 #[test]
 fn relocatable_link_merges_objects() {
     // A bald -r merge keeps relocations and undefined symbols for the system
     // linker's final link.
-    if !bald_test_support_dynamic::prerequisites::runtime_host(
-        glibc_static_available,
-        "skipping: glibc not installed",
-    ) {
+    if !bald_test_support_dynamic::prerequisites::runtime_host(glibc_static_available, "skipping: glibc not installed")
+    {
         return;
     }
     let mut t = TestDir::new();
@@ -48,18 +39,9 @@ int addend(void) { return local_state + 5; }
 
     // Structural checks: ET_REL, relocations preserved, undef survives.
     let text = readelf_stdout(&["-h", "-r", "-sW"], &merged);
-    assert!(
-        text.contains("REL (Relocatable file)"),
-        "not ET_REL:\n{text}"
-    );
-    assert!(
-        text.contains(".rela.text") || text.contains("R_X86_64"),
-        "relocations lost:\n{text}"
-    );
-    assert!(
-        text.contains("UND from_final_link"),
-        "undefined symbol lost:\n{text}"
-    );
+    assert!(text.contains("REL (Relocatable file)"), "not ET_REL:\n{text}");
+    assert!(text.contains(".rela.text") || text.contains("R_X86_64"), "relocations lost:\n{text}");
+    assert!(text.contains("UND from_final_link"), "undefined symbol lost:\n{text}");
 
     // Final link with gcc and run.
     let mainsrc = t.path("main.c");
@@ -69,14 +51,7 @@ int addend(void) { return local_state + 5; }
     )
     .unwrap();
     let exe = t.path("m.out");
-    output_ok(
-        Command::new("gcc")
-            .arg("-o")
-            .arg(&exe)
-            .arg(&mainsrc)
-            .arg(&merged),
-        "final link",
-    );
+    output_ok(Command::new("gcc").arg("-o").arg(&exe).arg(&mainsrc).arg(&merged), "final link");
     let res = run(&exe);
     assert_eq!(String::from_utf8_lossy(&res.stdout), "combined=42\n");
 
@@ -102,22 +77,12 @@ void _start(void) { exit(two() + 20); }
 "#,
         PLAIN,
     );
-    t.compile(
-        "two.c",
-        "static int t = 22; int two(void) { return t; }",
-        PLAIN,
-    );
+    t.compile("two.c", "static int t = 22; int two(void) { return t; }", PLAIN);
     let merged = t.path("merged.o");
     bald_relocatable(&merged, &t.objects);
 
     let exe = t.path("out");
-    output_ok(
-        Command::new(env!("CARGO_BIN_EXE_bald"))
-            .arg("-o")
-            .arg(&exe)
-            .arg(&merged),
-        "final bald link",
-    );
+    output_ok(Command::new(env!("CARGO_BIN_EXE_bald")).arg("-o").arg(&exe).arg(&merged), "final bald link");
     assert_eq!(run(&exe).status.code(), Some(42));
 }
 
@@ -150,24 +115,16 @@ int main(void) { printf("static pie %d\n", answer()); return answer(); }
 
     let text = readelf_stdout(&["-hl", "-W"], &exe);
     assert!(text.contains("DYN"), "static PIE must be ET_DYN:\n{text}");
-    assert!(
-        !text.contains("INTERP"),
-        "static PIE must have no interpreter:\n{text}"
-    );
-    assert!(
-        text.contains("DYNAMIC"),
-        "static PIE needs PT_DYNAMIC:\n{text}"
-    );
+    assert!(!text.contains("INTERP"), "static PIE must have no interpreter:\n{text}");
+    assert!(text.contains("DYNAMIC"), "static PIE needs PT_DYNAMIC:\n{text}");
 }
 
 #[test]
 fn relocatable_link_preserves_comdat_groups() {
     // bald -r deduplicates an inline function and keeps the survivor in a
     // SHT_GROUP, so a later link with another copy still deduplicates.
-    if !bald_test_support_dynamic::prerequisites::runtime_host(
-        glibc_static_available,
-        "skipping: glibc not installed",
-    ) {
+    if !bald_test_support_dynamic::prerequisites::runtime_host(glibc_static_available, "skipping: glibc not installed")
+    {
         return;
     }
     let t = TestDir::new();
@@ -178,13 +135,7 @@ inline int shared_inline(int x) { return x * 2 + 1; }
         let src = t.path(name);
         std::fs::write(&src, format!("{header}{body}")).unwrap();
         let obj = src.with_extension("o");
-        output_ok(
-            Command::new("g++")
-                .args(["-c", "-O0", "-fpie", "-o"])
-                .arg(&obj)
-                .arg(&src),
-            "g++",
-        );
+        output_ok(Command::new("g++").args(["-c", "-O0", "-fpie", "-o"]).arg(&obj).arg(&src), "g++");
         obj
     };
     let a = mk("ga.cpp", "int use_a(void) { return shared_inline(4); }\n");
@@ -195,10 +146,7 @@ inline int shared_inline(int x) { return x * 2 + 1; }
 
     // Structural: one surviving group naming the inline's section.
     let text = readelf_stdout(&["-g", "-W"], &merged);
-    assert!(
-        text.contains("shared_inline"),
-        "no COMDAT group in output:\n{text}"
-    );
+    assert!(text.contains("shared_inline"), "no COMDAT group in output:\n{text}");
 
     // Final link mixes the merged object with a *third* instantiation.
     let c = mk(
@@ -209,22 +157,12 @@ int main(void) { return shared_inline(1) + use_a() + use_b() - 33; }  /* 3+9+21-
 ",
     );
     let exe = t.path("m.out");
-    output_ok(
-        Command::new("g++").arg("-o").arg(&exe).arg(&c).arg(&merged),
-        "final link",
-    );
+    output_ok(Command::new("g++").arg("-o").arg(&exe).arg(&c).arg(&merged), "final link");
     assert_eq!(run(&exe).status.code(), Some(0));
 
     // Bald consumes its own -r output, including the R_X86_64_NONE entries
     // left in .rela.eh_frame for discarded COMDAT FDEs.
     let bald_exe = t.path("bald-final.out");
-    output_ok(
-        with_bald("g++", &t)
-            .arg("-o")
-            .arg(&bald_exe)
-            .arg(&c)
-            .arg(&merged),
-        "final Bald link",
-    );
+    output_ok(with_bald("g++", &t).arg("-o").arg(&bald_exe).arg(&c).arg(&merged), "final Bald link");
     assert_eq!(run(&bald_exe).status.code(), Some(0));
 }

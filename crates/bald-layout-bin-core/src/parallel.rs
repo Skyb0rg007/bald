@@ -17,10 +17,7 @@ use bald_layout_script_types::OutSecs;
 use rayon::prelude::*;
 const SEC_CACHE_BITS: u32 = 6;
 const SEC_CACHE_SLOTS: usize = 1 << SEC_CACHE_BITS;
-#[expect(
-    clippy::too_many_arguments,
-    reason = "the parallel phase boundary has eight independent narrow inputs"
-)]
+#[expect(clippy::too_many_arguments, reason = "the parallel phase boundary has eight independent narrow inputs")]
 #[expect(clippy::wildcard_enum_match_arm)]
 pub(super) fn bin<'link>(
     storage: &'link LinkStorage,
@@ -35,8 +32,7 @@ pub(super) fn bin<'link>(
     let strip_debug = opts.debug;
     let execstack = opts.notes.execstack();
     let script = opts.script;
-    let orphan_classes =
-        script.map(|sc| bald_layout_script_flags::orphans::Classes::new(sc, files, discarded));
+    let orphan_classes = script.map(|sc| bald_layout_script_flags::orphans::Classes::new(sc, files, discarded));
     let mut outsecs = OutSecs::default();
     outsecs.append_descriptions = opts.script.is_some_and(|s| (s.default_precedes || s.insert().is_some()) && !s.lld);
     let bindings = bald_layout_script_types::ScriptBindings::new(opts.script);
@@ -82,50 +78,31 @@ pub(super) fn bin<'link>(
         for &shndx in fb.merge_secs {
             merge_inputs.push(InputSectionId::new(file, shndx));
         }
-        priority_inputs.extend(
-            fb.priority_secs
-                .iter()
-                .map(|&shndx| InputSectionId::new(file, shndx)),
-        );
-        link_order_inputs.extend(
-            fb.link_order_secs
-                .iter()
-                .map(|&shndx| InputSectionId::new(file, shndx)),
-        );
+        priority_inputs.extend(fb.priority_secs.iter().map(|&shndx| InputSectionId::new(file, shndx)));
+        link_order_inputs.extend(fb.link_order_secs.iter().map(|&shndx| InputSectionId::new(file, shndx)));
         link_warnings.extend(
             fb.warning_secs
                 .iter()
-                .filter(|(section, _)| {
-                    !discarded[fi]
-                        .as_deref()
-                        .is_some_and(|mask| mask[section.index()])
-                })
+                .filter(|(section, _)| !discarded[fi].as_deref().is_some_and(|mask| mask[section.index()]))
                 .map(|&(_, warning)| warning),
         );
     }
-    if script.is_none()
-        && bald_performance_policy::merge::PRODUCTION.reserve_outputs(maximum_file_names)
-    {
+    if script.is_none() && bald_performance_policy::merge::PRODUCTION.reserve_outputs(maximum_file_names) {
         outsecs.secs.reserve(maximum_file_names.next_power_of_two());
         outsecs.by_name.reserve(maximum_file_names);
     }
     let mut has_eh_frame = false;
-    let mut chunk_places: Vec<&'link mut [(OutputSectionId, u64)]> =
-        Vec::with_capacity(files.len());
+    let mut chunk_places: Vec<&'link mut [(OutputSectionId, u64)]> = Vec::with_capacity(files.len());
     let mut fold_chunks = |scripted: bool| -> Result<()> {
         let mut sec_cache = [(0usize, 0usize, OutputSectionId::from_u32(0)); SEC_CACHE_SLOTS];
         for (fi, fb) in file_bins.iter().enumerate() {
             let chunks = fb.chunks.as_slice();
-            let places = storage
-                .with_arena(|arena| arena.slice_zeroed::<(OutputSectionId, u64)>(chunks.len()));
+            let places = storage.with_arena(|arena| arena.slice_zeroed::<(OutputSectionId, u64)>(chunks.len()));
             for (ci, c) in chunks.iter().enumerate() {
                 let key = (c.name.as_ptr() as usize, c.name.len());
-                let slot =
-                    key.0.wrapping_mul(0x9E37_79B9_7F4A_7C15) >> (usize::BITS - SEC_CACHE_BITS);
+                let slot = key.0.wrapping_mul(0x9E37_79B9_7F4A_7C15) >> (usize::BITS - SEC_CACHE_BITS);
                 let e = &mut sec_cache[slot];
-                let idx = if scripted
-                    && let Some(command) = c.rank.spec().and_then(|spec| bindings.command(spec))
-                {
+                let idx = if scripted && let Some(command) = c.rank.spec().and_then(|spec| bindings.command(spec)) {
                     outsecs.get_script_sec(c.name, c.first_flags, c.sh_type, command)
                 } else if (e.0, e.1) == key && {
                     let previous = &outsecs.secs[e.2];
@@ -135,30 +112,24 @@ pub(super) fn bin<'link>(
                         c.first_flags,
                         c.sh_type,
                         opts.mode.lld(),
-                    ) || script.is_none()
-                        && !opts.mode.lld()
-                        && bald_layout_section_init::default_statement(c.name)
+                    ) || script.is_none() && !opts.mode.lld() && bald_layout_section_init::default_statement(c.name)
                 } {
                     e.2
                 } else {
                     let idx = match &orphan_classes {
-                        Some(classes) => classes.section(
-                            &mut outsecs,
-                            c.name,
-                            c.first_flags,
-                            c.sh_type,
-                            opts.mode.lld(),
-                        ),
-                        None if outsecs.append_descriptions => outsecs.get_default_sec(c.name, c.first_flags, c.sh_type),
+                        Some(classes) => {
+                            classes.section(&mut outsecs, c.name, c.first_flags, c.sh_type, opts.mode.lld())
+                        }
+                        None if outsecs.append_descriptions => {
+                            outsecs.get_default_sec(c.name, c.first_flags, c.sh_type)
+                        }
                         None if !opts.mode.lld()
                             && bald_layout_section_init::default_statement(c.name)
                             && outsecs.by_name.contains_key(c.name) =>
                         {
                             outsecs.by_name[c.name]
                         }
-                        None => {
-                            outsecs.get_sec_for(c.name, c.first_flags, c.sh_type, opts.mode.lld())
-                        }
+                        None => outsecs.get_sec_for(c.name, c.first_flags, c.sh_type, opts.mode.lld()),
                     };
                     *e = (key.0, key.1, idx);
                     idx
@@ -170,13 +141,9 @@ pub(super) fn bin<'link>(
                     osec.sh_type = c.sh_type;
                 }
                 osec.align = osec.align.max(c.align);
-                osec.size = align_up(osec.size, c.align)
-                    .context("output section alignment overflows u64")?;
+                osec.size = align_up(osec.size, c.align).context("output section alignment overflows u64")?;
                 places[ci] = (idx, osec.size);
-                osec.size = osec
-                    .size
-                    .checked_add(c.size)
-                    .context("output section size overflows u64")?;
+                osec.size = osec.size.checked_add(c.size).context("output section size overflows u64")?;
             }
             chunk_places.push(places);
             has_eh_frame |= fb.has_eh_frame;
@@ -187,8 +154,7 @@ pub(super) fn bin<'link>(
                         property_inputs.push(InputSectionId::from_usize_unchecked(fi, shndx));
                     }
                     SecClass::RiscvAttrs => {
-                        riscv_attribute_inputs
-                            .push(InputSectionId::from_usize_unchecked(fi, shndx));
+                        riscv_attribute_inputs.push(InputSectionId::from_usize_unchecked(fi, shndx));
                     }
                     _ => {}
                 }
@@ -212,10 +178,7 @@ pub(super) fn bin<'link>(
         }
         pipeline => {
             let (folded, r) = rayon::join(fold, || match pipeline {
-                Some(MergePreparation::Pipeline {
-                    loaded_indices,
-                    scans,
-                }) => scan_merge_sections_dispatch_pipelined(
+                Some(MergePreparation::Pipeline { loaded_indices, scans }) => scan_merge_sections_dispatch_pipelined(
                     storage,
                     cache.read(),
                     files,
@@ -226,14 +189,7 @@ pub(super) fn bin<'link>(
                 _ => scan_merge_sections_dispatch(storage, cache.read(), files, &merge_inputs),
             });
             folded?;
-            Some(record_and_dedup(
-                storage,
-                cache,
-                files,
-                &merge_inputs,
-                r?,
-                opts.naming(),
-            )?)
+            Some(record_and_dedup(storage, cache, files, &merge_inputs, r?, opts.naming())?)
         }
     };
     let gnu_text_groups = if !opts.mode.lld() && script.is_none() {
@@ -244,11 +200,7 @@ pub(super) fn bin<'link>(
         0
     };
     if gnu_text_groups & !bald_layout_bin_classify::gnu_text::DEFERRED != 0 {
-        bald_layout_bin_classify::gnu_text::place(
-            &file_bins,
-            &mut chunk_places,
-            &mut outsecs.secs,
-        )?;
+        bald_layout_bin_classify::gnu_text::place(&file_bins, &mut chunk_places, &mut outsecs.secs)?;
     }
     let placements = files
         .par_iter()
@@ -258,24 +210,14 @@ pub(super) fn bin<'link>(
             let places = &chunk_places[fi];
             let out = storage.with_arena(|arena| arena.slice_zeroed::<Placement>(fb.classes.len()));
             let placement = |class: SecClass| match class {
-                SecClass::Dropped | SecClass::Property | SecClass::RiscvAttrs => Placement {
-                    out_sec: DROPPED,
-                    offset: 0,
-                },
-                SecClass::Merge => Placement {
-                    out_sec: MERGE_SEC,
-                    offset: 0,
-                },
-                SecClass::EhFrame => Placement {
-                    out_sec: EH_FRAME_SEC,
-                    offset: 0,
-                },
+                SecClass::Dropped | SecClass::Property | SecClass::RiscvAttrs => {
+                    Placement { out_sec: DROPPED, offset: 0 }
+                }
+                SecClass::Merge => Placement { out_sec: MERGE_SEC, offset: 0 },
+                SecClass::EhFrame => Placement { out_sec: EH_FRAME_SEC, offset: 0 },
                 SecClass::Normal { chunk, rel } => {
                     let (idx, base) = places[chunk.index()];
-                    Placement {
-                        out_sec: idx.into(),
-                        offset: base + rel as u64,
-                    }
+                    Placement { out_sec: idx.into(), offset: base + rel as u64 }
                 }
             };
             if let Some(active) = fb.active_secs {
@@ -319,15 +261,13 @@ pub(super) fn bin<'link>(
                         let c = &fb.chunks.as_slice()[chunk.index()];
                         let shdr = &obj.sections[shndx];
                         let (sec_size, align) = obj.section_geometry(shndx);
-                        let sec_size = sec_size
-                            - deletions.total(InputSectionId::from_usize_unchecked(fi, shndx));
-                        let advance = if opts.incremental
-                            && incremental_pad_eligible(shdr.sh_type, shdr.sh_flags, c.name)
-                        {
-                            incremental_slot(sec_size)
-                        } else {
-                            sec_size
-                        };
+                        let sec_size = sec_size - deletions.total(InputSectionId::from_usize_unchecked(fi, shndx));
+                        let advance =
+                            if opts.incremental && incremental_pad_eligible(shdr.sh_type, shdr.sh_flags, c.name) {
+                                incremental_slot(sec_size)
+                            } else {
+                                sec_size
+                            };
                         out.push(Contrib {
                             out_sec,
                             rank: c.rank,

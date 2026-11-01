@@ -7,8 +7,8 @@ use std::sync::Arc;
 
 use bald_pe_driver_lto::lto;
 use bald_pe_extract_types::{
-    ArchiveSymbols, ExportRoots, ExtractionCache, ParsedCoff, PlannedSymbols,
-    cached_archive_symbols, cached_archive_symbols_all,
+    ArchiveSymbols, ExportRoots, ExtractionCache, ParsedCoff, PlannedSymbols, cached_archive_symbols,
+    cached_archive_symbols_all,
 };
 mod command_line;
 mod export_roots;
@@ -23,18 +23,8 @@ pub struct Input<'ctx, 'lto, 'a> {
     pub lto: &'ctx mut lto::Lto<'lto, 'a>,
     pub phase: &'ctx mut dyn FnMut(&str),
 }
-pub fn extract<'a>(
-    input: Input<'_, '_, 'a>,
-) -> Result<(Vec<ParsedCoff<'a>>, Vec<coff_archive::ShortImport>)> {
-    let Input {
-        paths,
-        entry,
-        exports,
-        mut objects,
-        cache,
-        lto,
-        phase,
-    } = input;
+pub fn extract<'a>(input: Input<'_, '_, 'a>) -> Result<(Vec<ParsedCoff<'a>>, Vec<coff_archive::ShortImport>)> {
+    let Input { paths, entry, exports, mut objects, cache, lto, phase } = input;
     let ExtractionCache {
         names,
         scan_groups,
@@ -66,19 +56,13 @@ pub fn extract<'a>(
         .collect();
     // Cache compact symbol IDs once per object. Repeated reachability rounds
     // must not clone and rehash every long C++ name in the corpus.
-    let keyed: Vec<_> = objects
-        .iter()
-        .zip(object_slots.iter())
-        .map(|(object, &slot)| (object.as_ref(), (slot, u64::MAX)))
-        .collect();
+    let keyed: Vec<_> =
+        objects.iter().zip(object_slots.iter()).map(|(object, &slot)| (object.as_ref(), (slot, u64::MAX))).collect();
     let mut summaries = cached_archive_symbols_all(&keyed, names, symbol_cache, exports.gnu);
     // GNU ld treats a weak external as no definition and pulls a member that
     // defines the name; only lld-link lets the alias keep the member out.
-    let weak_defined = if !exports.gnu {
-        weak_definitions(&objects, &summaries, object_slots, ar_index, names)
-    } else {
-        Vec::new()
-    };
+    let weak_defined =
+        if !exports.gnu { weak_definitions(&objects, &summaries, object_slots, ar_index, names) } else { Vec::new() };
     phase("pe-archive-names");
     // A command-line local export is the same liveness root as an embedded
     // `.drectve` export. Forwarders name another DLL and therefore pull no
@@ -106,9 +90,8 @@ pub fn extract<'a>(
     let mut archive_claims: rustc_hash::FxHashSet<usize> = Default::default();
     let mut previous_state: Option<archive_extract::IdState> = None;
     let eager_count = summaries.len();
-    let keep_out: rustc_hash::FxHashSet<usize> = (weak_defined.iter().copied())
-        .chain(import_ids.iter().flat_map(|&(public, slot)| [public, slot]))
-        .collect();
+    let keep_out: rustc_hash::FxHashSet<usize> =
+        (weak_defined.iter().copied()).chain(import_ids.iter().flat_map(|&(public, slot)| [public, slot])).collect();
     // Generated objects (`<lto:N>`, `<auto-import>`) stand for definitions
     // the command line made earlier: they never pull a member themselves.
     let definition_slots: Vec<usize> = (object_slots.iter())
@@ -117,17 +100,9 @@ pub fn extract<'a>(
             if generated { 0 } else { slot }
         })
         .collect();
-    let gnu = exports.gnu.then(|| {
-        gnu::Providers::new(
-            paths,
-            scan_groups,
-            archives,
-            names,
-            &summaries,
-            object_slots,
-            ar_index,
-        )
-    });
+    let gnu = exports
+        .gnu
+        .then(|| gnu::Providers::new(paths, scan_groups, archives, names, &summaries, object_slots, ar_index));
     let initial_definers = gnu.as_ref().map(|g| g.initial(ar_index));
     let command_line_roots = command_line::roots(
         command_line::Inputs {
@@ -165,14 +140,8 @@ pub fn extract<'a>(
         // The entry is a root even if no object references it (test frameworks
         // routinely ship main in a static library).
         eager.undefined.push(names.intern(entry.as_bytes()));
-        eager.undefined.push(names.intern(if exports.i386 {
-            b"__load_config_used"
-        } else {
-            b"_load_config_used"
-        }));
-        eager
-            .undefined
-            .extend(export_roots.iter().map(|&(id, _)| id));
+        eager.undefined.push(names.intern(if exports.i386 { b"__load_config_used" } else { b"_load_config_used" }));
+        eager.undefined.extend(export_roots.iter().map(|&(id, _)| id));
         eager.undefined.extend(decorated_roots.iter().copied());
         eager.undefined.extend(alternate_roots.iter().cloned());
         eager.undefined.extend(runtime_roots.iter().copied());
@@ -186,15 +155,8 @@ pub fn extract<'a>(
         // A malformed index can lie about definitions; preserve the original
         // full restart and claim handling for that case.
         let previous = previous_state.take().filter(|state| state.can_extend());
-        let initial = if previous.is_some() {
-            Vec::new()
-        } else {
-            summaries.clone()
-        };
-        let defined = initial
-            .iter()
-            .flat_map(|symbols| symbols.defined.iter().copied())
-            .chain(eager.defined);
+        let initial = if previous.is_some() { Vec::new() } else { summaries.clone() };
+        let defined = initial.iter().flat_map(|symbols| symbols.defined.iter().copied()).chain(eager.defined);
         // A restart replays the command line's queue, then the members
         // selected so far; continuation has nothing new to replay.
         let (command_line, selected) = match initial.get(eager_count..) {
@@ -202,10 +164,7 @@ pub fn extract<'a>(
             None => (&[][..], &[][..]),
         };
         let roots = (command_line.iter().copied())
-            .chain(
-                (selected.iter())
-                    .flat_map(|symbols| symbols.undefined.iter().map(|&id| (id, false))),
-            )
+            .chain((selected.iter()).flat_map(|symbols| symbols.undefined.iter().map(|&id| (id, false))))
             .chain(eager.undefined.into_iter().map(|id| (id, false)));
         let state = match previous {
             Some(state) => state,
@@ -216,10 +175,8 @@ pub fn extract<'a>(
             defined,
             roots,
             |id| {
-                let member = gnu.as_ref().map_or_else(
-                    || ar_index.get(id).copied().flatten(),
-                    |g| g.resolve(id, ar_index),
-                );
+                let member =
+                    gnu.as_ref().map_or_else(|| ar_index.get(id).copied().flatten(), |g| g.resolve(id, ar_index));
                 if member.is_none() {
                     missing_definers.insert(id);
                 }
@@ -228,24 +185,16 @@ pub fn extract<'a>(
             |loc, reason, frontier| {
                 archive_claims.insert(*reason);
                 if !loaded_archive_members.insert(loc) {
-                    return Ok(Arc::new(ArchiveSymbols {
-                        defined: vec![*reason],
-                        ..Default::default()
-                    }));
+                    return Ok(Arc::new(ArchiveSymbols { defined: vec![*reason], ..Default::default() }));
                 }
                 if rayon::current_num_threads() > 1
                     && !cached_objects.contains_key(&loc)
                     && coff_member(archives, loc).is_some()
                     && speculated.insert(loc)
                 {
-                    let seeds = std::iter::once(loc).chain(
-                        frontier
-                            .pending()
-                            .filter_map(|id| ar_index.get(id).copied().flatten()),
-                    );
-                    let mut level: Vec<_> = seeds
-                        .filter(|&key| key == loc || speculated.insert(key))
-                        .collect();
+                    let seeds = std::iter::once(loc)
+                        .chain(frontier.pending().filter_map(|id| ar_index.get(id).copied().flatten()));
+                    let mut level: Vec<_> = seeds.filter(|&key| key == loc || speculated.insert(key)).collect();
                     // Parse, level by level and in parallel, what selection
                     // can reach from here: members the pending names pull,
                     // then members their references pull, skipping names
@@ -289,10 +238,8 @@ pub fn extract<'a>(
                     }
                 }
                 let members = &archives[&loc.0].members;
-                let member = members
-                    .binary_search_by_key(&loc.1, |(offset, _)| *offset)
-                    .ok()
-                    .map(|index| &members[index].1);
+                let member =
+                    members.binary_search_by_key(&loc.1, |(offset, _)| *offset).ok().map(|index| &members[index].1);
                 let (bytes, thin_path) = match member {
                     Some(coff_archive::Member::Coff(bytes)) => (*bytes, None),
                     Some(coff_archive::Member::Import(bytes)) => {
@@ -304,8 +251,7 @@ pub fn extract<'a>(
                         import.library = bald_input_file_name::of_path(&paths[loc.0]).into_owned();
                         import.member = (loc.0, loc.1);
                         let public = names.intern(import.name.as_slice());
-                        let indirect = names
-                            .intern_owned([b"__imp_".as_slice(), import.name.as_slice()].concat());
+                        let indirect = names.intern_owned([b"__imp_".as_slice(), import.name.as_slice()].concat());
                         imports.push(import);
                         import_ids.push((public, indirect));
                         return Ok(Arc::new(ArchiveSymbols {
@@ -314,10 +260,7 @@ pub fn extract<'a>(
                         }));
                     }
                     Some(coff_archive::Member::Thin(name)) => {
-                        let path = paths[loc.0]
-                            .parent()
-                            .unwrap_or_else(|| std::path::Path::new("."))
-                            .join(name);
+                        let path = paths[loc.0].parent().unwrap_or_else(|| std::path::Path::new(".")).join(name);
                         let bytes = lto.load_thin(&path).with_context(|| {
                             format!(
                                 "cannot read thin archive member {} from {}",
@@ -325,9 +268,7 @@ pub fn extract<'a>(
                                 paths[loc.0].display()
                             )
                         })?;
-                        let bytes = rewrite_member
-                            .and_then(|rewrite| rewrite(bytes))
-                            .unwrap_or(bytes);
+                        let bytes = rewrite_member.and_then(|rewrite| rewrite(bytes)).unwrap_or(bytes);
                         (bytes, Some(path))
                     }
                     Some(coff_archive::Member::Meta) | None => anyhow::bail!(
@@ -359,8 +300,7 @@ pub fn extract<'a>(
                     cached_objects.insert(loc, object.clone());
                     object
                 };
-                let symbols =
-                    cached_archive_symbols(&object, loc, names, symbol_cache, exports.gnu);
+                let symbols = cached_archive_symbols(&object, loc, names, symbol_cache, exports.gnu);
                 let selected = symbols.clone();
                 if let Some(gnu) = &gnu {
                     gnu.references(&symbols, loc.0);
@@ -395,9 +335,7 @@ pub fn extract<'a>(
                 .map(|(object, _)| object.as_ref()),
         )?;
         let pending_exports = (exports.i386 || exports.msvc)
-            && export_roots.iter().any(|&(id, _)| {
-                live_state.referenced_undefined(id) && !archive_claims.contains(&id)
-            });
+            && export_roots.iter().any(|&(id, _)| live_state.referenced_undefined(id) && !archive_claims.contains(&id));
         if alternate_names.is_empty() && !pending_exports {
             // Ordinary references and COFF weak fallbacks are complete.
             break;
@@ -511,9 +449,7 @@ fn coff_member<'a>(
     (archive, offset): (usize, u64),
 ) -> Option<&'a [u8]> {
     let members = &archives.get(&archive)?.members;
-    let index = members
-        .binary_search_by_key(&offset, |(offset, _)| *offset)
-        .ok()?;
+    let index = members.binary_search_by_key(&offset, |(offset, _)| *offset).ok()?;
     match members[index].1 {
         coff_archive::Member::Coff(bytes) if coff::is_coff(bytes) => Some(bytes),
         coff_archive::Member::Coff(_)

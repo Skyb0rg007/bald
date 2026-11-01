@@ -8,8 +8,8 @@
 //! `b.w` to a PLT entry never needs one, because every entry opens with a
 //! Thumb stub.
 use crate::{
-    R_ARM_CALL, R_ARM_JUMP24, R_ARM_PLT32, R_ARM_THM_CALL, R_ARM_THM_JUMP8, R_ARM_THM_JUMP11,
-    R_ARM_THM_JUMP19, R_ARM_THM_JUMP24, R_ARM_THM_TLS_CALL, R_ARM_TLS_CALL,
+    R_ARM_CALL, R_ARM_JUMP24, R_ARM_PLT32, R_ARM_THM_CALL, R_ARM_THM_JUMP8, R_ARM_THM_JUMP11, R_ARM_THM_JUMP19,
+    R_ARM_THM_JUMP24, R_ARM_THM_TLS_CALL, R_ARM_TLS_CALL,
 };
 /// Branch reach used to plan thunks: the Thumb range, less mold's margin,
 /// for both instruction sets.
@@ -69,10 +69,7 @@ impl ThunkStyle {
         self
     }
     pub fn thumb_only(self) -> bool {
-        matches!(
-            self,
-            Self::ThumbMovw { .. } | Self::ThumbV6m { .. } | Self::ThumbV6mPure { .. }
-        )
+        matches!(self, Self::ThumbMovw { .. } | Self::ThumbV6m { .. } | Self::ThumbV6mPure { .. })
     }
 }
 /// Whether Thumb BL has the J1/J2 displacement bits (ARMv6T2 or v7+, including v6-M).
@@ -89,23 +86,14 @@ impl BranchContext {
         const V4T: u64 = 2;
         const V6T2: u64 = 8;
         const V6K: u64 = 9;
-        !if fix_arm1176 {
-            cpu_arch == V6T2 || cpu_arch > V6K
-        } else {
-            cpu_arch > V4T
-        }
+        !if fix_arm1176 { cpu_arch == V6T2 || cpu_arch > V6K } else { cpu_arch > V4T }
     }
 }
 
 pub fn is_thumb_reloc(rtype: u32) -> bool {
     matches!(
         rtype,
-        R_ARM_THM_CALL
-            | R_ARM_THM_JUMP8
-            | R_ARM_THM_JUMP11
-            | R_ARM_THM_JUMP19
-            | R_ARM_THM_JUMP24
-            | R_ARM_THM_TLS_CALL
+        R_ARM_THM_CALL | R_ARM_THM_JUMP8 | R_ARM_THM_JUMP11 | R_ARM_THM_JUMP19 | R_ARM_THM_JUMP24 | R_ARM_THM_TLS_CALL
     )
 }
 
@@ -128,11 +116,7 @@ pub fn encoded_call_thumb<const BE: bool>(bytes: &[u8], offset: usize, rtype: u3
         _ => return None,
     };
     let word = crate::load::<BE>(bytes.get(offset..offset.checked_add(4)?)?, field);
-    let blx = if thumb {
-        word & 0x1000_0000 == 0
-    } else {
-        word & 0xfe00_0000 == 0xfa00_0000
-    };
+    let blx = if thumb { word & 0x1000_0000 == 0 } else { word & 0xfe00_0000 == 0xfa00_0000 };
     Some(thumb != blx)
 }
 
@@ -157,11 +141,7 @@ pub fn thunk_target(
 ) -> Option<u64> {
     let thumb = is_thumb_reloc(rtype);
     // An old-style ARM branch (B, BL, conditional) is a JUMP24, as in lld.
-    let rtype = if rtype == crate::R_ARM_PC24 {
-        R_ARM_JUMP24
-    } else {
-        rtype
-    };
+    let rtype = if rtype == crate::R_ARM_PC24 { R_ARM_JUMP24 } else { rtype };
     if matches!(rtype, R_ARM_TLS_CALL | R_ARM_THM_TLS_CALL) {
         return ctx.shared.then_some(TLSDESC_TRAMPOLINE);
     }
@@ -183,11 +163,7 @@ pub fn thunk_target(
         _ => false,
     };
     // A place's destination carries its state explicitly.
-    let dest = if place.is_some() {
-        (dest & !1) | u64::from(to_thumb)
-    } else {
-        dest
-    };
+    let dest = if place.is_some() { (dest & !1) | u64::from(to_thumb) } else { dest };
     Some(if forced { dest | FORCED } else { dest })
 }
 
@@ -243,11 +219,7 @@ fn thumb_thunk_code(at: u64, target: u64, big_endian: bool, style: ThunkStyle) -
     // Each PC-relative form reads `pc` 12 bytes in.
     let delta = target.wrapping_sub(at as u32 + 12);
     let data = |word: u32| {
-        if big_endian {
-            word.to_be_bytes()
-        } else {
-            word.to_le_bytes()
-        }
+        if big_endian { word.to_be_bytes() } else { word.to_le_bytes() }
     };
     let mut code = Vec::with_capacity(16);
     match style {
@@ -262,11 +234,7 @@ fn thumb_thunk_code(at: u64, target: u64, big_endian: bool, style: ThunkStyle) -
             code.extend(tail.iter().flat_map(|half| half.to_le_bytes()));
         }
         ThunkStyle::ThumbV6mPure { pic } => {
-            let value = if pic {
-                target.wrapping_sub(at as u32 + 20)
-            } else {
-                target
-            };
+            let value = if pic { target.wrapping_sub(at as u32 + 20) } else { target };
             let mut halfwords = vec![0xb403, 0x2000 | (value >> 24) as u16];
             for shift in [16, 8, 0] {
                 halfwords.extend([0x0200, 0x3000 | ((value >> shift) as u16 & 0xff)]);
@@ -313,19 +281,12 @@ pub fn thunk_code(at: u64, target: u64, big_endian: bool, style: ThunkStyle) -> 
             code.extend_from_slice(&word.to_le_bytes());
         }
         let delta = target.wrapping_sub(at + 16) as u32;
-        code.extend_from_slice(&if big_endian {
-            delta.to_be_bytes()
-        } else {
-            delta.to_le_bytes()
-        });
+        code.extend_from_slice(&if big_endian { delta.to_be_bytes() } else { delta.to_le_bytes() });
         return code;
     }
     let mut code = vec![0u8; 16];
     if target == TLSDESC_TRAMPOLINE {
-        for (i, word) in [0xe08e_0000u32, 0xe590_1004, 0xe12f_ff11, 0xe320_f000]
-            .iter()
-            .enumerate()
-        {
+        for (i, word) in [0xe08e_0000u32, 0xe590_1004, 0xe12f_ff11, 0xe320_f000].iter().enumerate() {
             // add r0, lr, r0; ldr r1, [r0, #4]; bx r1; nop
             code[i * 4..i * 4 + 4].copy_from_slice(&word.to_le_bytes());
         }
@@ -339,11 +300,7 @@ pub fn thunk_code(at: u64, target: u64, big_endian: bool, style: ThunkStyle) -> 
     code[4..8].copy_from_slice(&0xe59f_c000u32.to_le_bytes());
     code[8..12].copy_from_slice(&0xe08c_f00fu32.to_le_bytes());
     let delta = target.wrapping_sub(at + 16) as u32;
-    let delta = if big_endian {
-        delta.to_be_bytes()
-    } else {
-        delta.to_le_bytes()
-    };
+    let delta = if big_endian { delta.to_be_bytes() } else { delta.to_le_bytes() };
     code[12..16].copy_from_slice(&delta);
     code
 }
@@ -366,18 +323,11 @@ mod tests {
         assert_eq!(v6m, ThunkStyle::ThumbV6m { pic: false });
         assert_eq!(
             thunk_code(0x0800_000c, 0x2000_0001, false, v6m),
-            [
-                0x03, 0xb4, 0x01, 0x48, 0x01, 0x90, 0x01, 0xbd, 0x01, 0x00, 0x00, 0x20
-            ]
+            [0x03, 0xb4, 0x01, 0x48, 0x01, 0x90, 0x01, 0xbd, 0x01, 0x00, 0x00, 0x20]
         );
         // movw ip, #lo; movt ip, #hi; add ip, pc; bx ip: `pc` reads +12.
         let pi = thunk_code(0x1000, 0x5001, false, ThunkStyle::ThumbMovw { pic: true });
-        assert_eq!(
-            pi,
-            [
-                0x43, 0xf6, 0xf5, 0x7c, 0xc0, 0xf2, 0x00, 0x0c, 0xfc, 0x44, 0x60, 0x47
-            ]
-        );
+        assert_eq!(pi, [0x43, 0xf6, 0xf5, 0x7c, 0xc0, 0xf2, 0x00, 0x0c, 0xfc, 0x44, 0x60, 0x47]);
         let pi = thunk_code(0x1000, 0x5001, false, ThunkStyle::ThumbV6m { pic: true });
         assert_eq!(pi[12..], 0x3ff5u32.to_le_bytes());
         // A-profile cores keep the interworking thunk.
@@ -396,10 +346,7 @@ mod tests {
         assert!(place_state::<false>(&thumb_bl, 0, R_ARM_THM_CALL));
         let ctx = BranchContext::default();
         let place = Some(place_state::<false>(&blx, 0, R_ARM_CALL));
-        assert_eq!(
-            thunk_target(ctx, R_ARM_CALL, 0x1000, -8, place, false),
-            Some(0x1001)
-        );
+        assert_eq!(thunk_target(ctx, R_ARM_CALL, 0x1000, -8, place, false), Some(0x1001));
         // Without a place, the value's Thumb bit decides.
         assert!(target_is_thumb(0x1001, None) && !target_is_thumb(0x1000, None));
         assert!(target_is_thumb(0x1000, Some(true)));

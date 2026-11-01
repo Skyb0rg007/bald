@@ -3,9 +3,7 @@
 use anyhow::{Context, Result, ensure};
 use bald_arithmetic::checked_align_up;
 use bald_coff::CoffObject;
-use bald_coff_types::{
-    IMAGE_SCN_CNT_CODE, IMAGE_SCN_CNT_INITIALIZED_DATA, IMAGE_SCN_CNT_UNINITIALIZED_DATA,
-};
+use bald_coff_types::{IMAGE_SCN_CNT_CODE, IMAGE_SCN_CNT_INITIALIZED_DATA, IMAGE_SCN_CNT_UNINITIALIZED_DATA};
 use bald_pe_write_plan::OutSec;
 use bald_pe_write_prepare::{MergedSection, Prepared};
 use bald_pe_write_types::OutputSectionId;
@@ -24,35 +22,23 @@ pub fn apply(prepared: &mut Prepared<'_>, section_layout: &[Vec<u8>]) -> Result<
 }
 
 // Separate instantiations keep the single-rule placement loop unchanged.
-fn apply_impl<const BATCH: bool>(
-    prepared: &mut Prepared<'_>,
-    section_layout: &[Vec<u8>],
-) -> Result<()> {
+fn apply_impl<const BATCH: bool>(prepared: &mut Prepared<'_>, section_layout: &[Vec<u8>]) -> Result<()> {
     if prepared.deferred_merges.is_empty() {
         return Ok(());
     }
     let mut rules = std::mem::take(&mut prepared.deferred_merges);
-    prepared.original_sizes = prepared
-        .outsecs
-        .iter()
-        .map(|section| section.size)
-        .collect();
+    prepared.original_sizes = prepared.outsecs.iter().map(|section| section.size).collect();
     prepared.merged = vec![None; prepared.outsecs.len()];
     // Keep zero storage last, as for ordinary merges.
     rules.sort_by_key(|(from, _)| *from == b".bss");
     for (from, to) in rules {
         let first = prepared.out_index.get(from).copied().or_else(|| {
-            prepared
-                .outsecs
-                .iter()
-                .position(|section| section.name == from)
-                .map(OutputSectionId::from_usize_unchecked)
+            prepared.outsecs.iter().position(|section| section.name == from).map(OutputSectionId::from_usize_unchecked)
         });
         let Some(first) = first else {
             continue;
         };
-        let chars =
-            prepared.outsecs[first.index()].chars & bald_coff_types::OUTPUT_CHARACTERISTICS_MASK;
+        let chars = prepared.outsecs[first.index()].chars & bald_coff_types::OUTPUT_CHARACTERISTICS_MASK;
         let sources: Vec<_> = prepared
             .outsecs
             .iter()
@@ -104,40 +90,29 @@ fn apply_impl<const BATCH: bool>(
             target.initialized_size = Some(target.raw_size().max(if source_initialized == 0 {
                 0
             } else {
-                offset
-                    .checked_add(source_initialized)
-                    .context("merged initialized size overflows")?
+                offset.checked_add(source_initialized).context("merged initialized size overflows")?
             }));
-            target.size = offset
-                .checked_add(source_size)
-                .context("merged PE directory size overflows")?;
+            target.size = offset.checked_add(source_size).context("merged PE directory size overflows")?;
             target.align = target.align.max(source_align);
             target.has_raw |= source_raw;
             if source_chars & IMAGE_SCN_CNT_CODE != 0 {
                 target.chars = (target.chars | IMAGE_SCN_CNT_CODE)
                     & !(IMAGE_SCN_CNT_INITIALIZED_DATA | IMAGE_SCN_CNT_UNINITIALIZED_DATA);
             } else if target.has_raw && target.chars & IMAGE_SCN_CNT_CODE == 0 {
-                target.chars = (target.chars | IMAGE_SCN_CNT_INITIALIZED_DATA)
-                    & !IMAGE_SCN_CNT_UNINITIALIZED_DATA;
+                target.chars = (target.chars | IMAGE_SCN_CNT_INITIALIZED_DATA) & !IMAGE_SCN_CNT_UNINITIALIZED_DATA;
             }
             if !BATCH {
                 for placements in &mut prepared.placements {
-                    for placement in placements
-                        .iter_mut()
-                        .filter(|placement| !placement.dropped && placement.out == source)
+                    for placement in
+                        placements.iter_mut().filter(|placement| !placement.dropped && placement.out == source)
                     {
                         placement.out = destination;
-                        placement.off = placement
-                            .off
-                            .checked_add(offset)
-                            .context("merged PE contribution overflows")?;
+                        placement.off =
+                            placement.off.checked_add(offset).context("merged PE contribution overflows")?;
                     }
                 }
             }
-            prepared.merged[source.index()] = Some(MergedSection {
-                target: destination,
-                offset,
-            });
+            prepared.merged[source.index()] = Some(MergedSection { target: destination, offset });
         }
     }
     // Follow the planned moves once per contribution. Rescanning every input
@@ -149,24 +124,16 @@ fn apply_impl<const BATCH: bool>(
                 continue;
             }
             while let Some(merged) = prepared.merged[placement.out.index()] {
-                placement.off = placement
-                    .off
-                    .checked_add(merged.offset)
-                    .context("merged PE contribution overflows")?;
+                placement.off = placement.off.checked_add(merged.offset).context("merged PE contribution overflows")?;
                 placement.out = merged.target;
             }
         }
     }
     prepared.order = bald_pe_write_prepare::synthetics::output_order(&prepared.outsecs);
-    prepared
-        .order
-        .retain(|section| prepared.merged[section.index()].is_none());
+    prepared.order.retain(|section| prepared.merged[section.index()].is_none());
     if !section_layout.is_empty() {
         prepared.order.sort_by_key(|section| {
-            section_layout
-                .iter()
-                .position(|name| *name == prepared.outsecs[section.index()].name)
-                .unwrap_or(usize::MAX)
+            section_layout.iter().position(|name| *name == prepared.outsecs[section.index()].name).unwrap_or(usize::MAX)
         });
     }
     Ok(())
@@ -174,11 +141,7 @@ fn apply_impl<const BATCH: bool>(
 
 /// Hidden source sections remain addressable by their original reserved ranges.
 pub fn place_virtual(prepared: &mut Prepared<'_>) -> Result<()> {
-    for (id, merged) in prepared
-        .merged
-        .iter()
-        .enumerate()
-        .filter_map(|(id, merged)| merged.map(|merged| (id, merged)))
+    for (id, merged) in prepared.merged.iter().enumerate().filter_map(|(id, merged)| merged.map(|merged| (id, merged)))
     {
         let root = &prepared.outsecs[merged.target.index()];
         let (rva, file) = (root.rva, root.file_off);
@@ -186,22 +149,14 @@ pub fn place_virtual(prepared: &mut Prepared<'_>) -> Result<()> {
         let source = &mut prepared.outsecs[id];
         source.initialized_size = Some(initialized.min(source.size));
         source.has_raw = initialized != 0;
-        source.rva = rva
-            .checked_add(merged.offset)
-            .context("merged PE directory RVA overflows")?;
-        source.file_off = file
-            .checked_add(merged.offset)
-            .context("merged PE directory file offset overflows")?;
+        source.rva = rva.checked_add(merged.offset).context("merged PE directory RVA overflows")?;
+        source.file_off = file.checked_add(merged.offset).context("merged PE directory file offset overflows")?;
     }
     Ok(())
 }
 
 /// Trap-filled executable destinations must still contain zero-initialized storage.
-pub fn zero_storage(
-    file: &mut [u8],
-    objects: &[CoffObject<'_>],
-    prepared: &Prepared<'_>,
-) -> Result<()> {
+pub fn zero_storage(file: &mut [u8], objects: &[CoffObject<'_>], prepared: &Prepared<'_>) -> Result<()> {
     if let Some(import) = prepared.traditional_import {
         let section = &prepared.outsecs[import.out.index()];
         let range = bald_pe_write_plan::output_range(
@@ -220,8 +175,7 @@ pub fn zero_storage(
             let section = &prepared.outsecs[id.index()];
             section.has_raw
                 && section.chars & IMAGE_SCN_CNT_CODE != 0
-                && (*name != section.name.as_slice()
-                    || section.chars & IMAGE_SCN_CNT_UNINITIALIZED_DATA != 0)
+                && (*name != section.name.as_slice() || section.chars & IMAGE_SCN_CNT_UNINITIALIZED_DATA != 0)
         })
     {
         return Ok(());
@@ -236,8 +190,8 @@ pub fn zero_storage(
                 continue;
             }
             let raw = bald_pe_write_plan::aligned_size(target.raw_size(), prepared.file_align)?;
-            let size = u64::from(section.size_of_raw_data.max(section.virtual_size))
-                .min(raw.saturating_sub(placement.off));
+            let size =
+                u64::from(section.size_of_raw_data.max(section.virtual_size)).min(raw.saturating_sub(placement.off));
             let range = bald_pe_write_plan::output_range(
                 file.len(),
                 target.file_off + placement.off.min(raw),

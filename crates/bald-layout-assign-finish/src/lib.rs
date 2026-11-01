@@ -7,15 +7,13 @@ use rustc_hash::FxHashMap;
 use bald_elf_abi::Sym;
 use bald_elf_types::Arch;
 use bald_input_types::{FileRef, InputSymbolId, SymbolValue};
-use bald_layout_assign_state::{
-    PreparedImage, PreparedLayout, PreparedScript, PreparedSections, PreparedSynthetic,
-};
+use bald_layout_assign_state::{PreparedImage, PreparedLayout, PreparedScript, PreparedSections, PreparedSynthetic};
 use bald_layout_assign_symbols::section_sym_value;
 use bald_layout_placement::Deletions;
 use bald_layout_records::NoteSegment;
 use bald_layout_types::{
-    DynamicState, ImageLayout, Layout, OutputRelocationSection, RelocationLayout, ScriptLayout,
-    SectionLayout, SymChunk, SymbolLayout, SymtabPlan, SyntheticLayout, TargetLayout,
+    DynamicState, ImageLayout, Layout, OutputRelocationSection, RelocationLayout, ScriptLayout, SectionLayout,
+    SymChunk, SymbolLayout, SymtabPlan, SyntheticLayout, TargetLayout,
 };
 use bald_resolve_types::{Definition, Resolution};
 
@@ -152,32 +150,11 @@ pub fn finish<'link>(inputs: FinishInputs<'_, 'link>) -> Result<Layout<'link>> {
                 filler,
                 incremental,
             },
-        script:
-            PreparedScript {
-                type_choices: _,
-                script_writes,
-                mut script_phdrs,
-                script_regions,
-                assertion_failure,
-            },
+        script: PreparedScript { type_choices: _, script_writes, mut script_phdrs, script_regions, assertion_failure },
     } = prepared;
-    let FinishOptions {
-        arch,
-        entry,
-        entry_warning,
-        thumb_entry,
-        pie,
-        shared,
-        ..
-    } = opts;
+    let FinishOptions { arch, entry, entry_warning, thumb_entry, pie, shared, .. } = opts;
     let pic = pie || shared;
-    let symtab = SymtabPlan {
-        local_chunks,
-        global_syms,
-        local_globals,
-        local_idxs,
-        global_origins,
-    };
+    let symtab = SymtabPlan { local_chunks, global_syms, local_globals, local_idxs, global_origins };
 
     // Raw resolver addresses for the IRELATIVE records (the canonical
     // values above point at the stubs, deliberately).
@@ -206,11 +183,9 @@ pub fn finish<'link>(inputs: FinishInputs<'_, 'link>) -> Result<Layout<'link>> {
                 GotTarget::Local(file, sym) => InputSymbolId::new(file, sym),
             };
             let obj = &files[origin.file.index()];
-            let placed = obj.sym_real_section(origin.sym.index()).and_then(|x| {
-                placements[origin.file.index()]
-                    .get(x.index())
-                    .map(|p| (x, p))
-            });
+            let placed = obj
+                .sym_real_section(origin.sym.index())
+                .and_then(|x| placements[origin.file.index()].get(x.index()).map(|p| (x, p)));
             section_sym_value(obj, origin, placed, &outsecs, &merge, &deletions)
         })
         .collect::<Result<_>>()?;
@@ -220,21 +195,11 @@ pub fn finish<'link>(inputs: FinishInputs<'_, 'link>) -> Result<Layout<'link>> {
         Some(addr) if thumb_entry => addr | 1,
         Some(addr) => addr,
         // ld.lld never falls back to `.text`.
-        None => missing_entry(
-            entry,
-            shared || opts.lld,
-            opts.lld,
-            arch,
-            &outsecs,
-            |what| {
-                if entry_warning {
-                    diagnostics.warn(format_args!(
-                        "cannot find entry symbol {}; {what}",
-                        String::from_utf8_lossy(entry)
-                    ));
-                }
-            },
-        ),
+        None => missing_entry(entry, shared || opts.lld, opts.lld, arch, &outsecs, |what| {
+            if entry_warning {
+                diagnostics.warn(format_args!("cannot find entry symbol {}; {what}", String::from_utf8_lossy(entry)));
+            }
+        }),
     };
 
     // Flatten the GOT's per-global `Addr` offsets into a gidx-indexed table so
@@ -251,12 +216,7 @@ pub fn finish<'link>(inputs: FinishInputs<'_, 'link>) -> Result<Layout<'link>> {
         .map(|&(first, last, align)| {
             let start = &outsecs[order[first].index()];
             let end = &outsecs[order[last].index()];
-            NoteSegment::new(
-                start.offset.get(),
-                start.addr,
-                end.addr + end.size - start.addr,
-                align.max(1),
-            )
+            NoteSegment::new(start.offset.get(), start.addr, end.addr + end.size - start.addr, align.max(1))
         })
         .collect();
     // Common-page adjustment affects placement, not the backend's default
@@ -277,23 +237,15 @@ pub fn finish<'link>(inputs: FinishInputs<'_, 'link>) -> Result<Layout<'link>> {
     }
     // NOBITS-only file offsets keep placement-page congruence, too.
     if let Some(headers) = &mut script_phdrs {
-        for header in headers
-            .iter_mut()
-            .filter(|header| header.p_type == bald_elf_types::PT_LOAD)
-        {
-            header.p_align = if one_segment || header.p_align > load_align {
-                page.max(header.p_align)
-            } else {
-                load_align
-            };
+        for header in headers.iter_mut().filter(|header| header.p_type == bald_elf_types::PT_LOAD) {
+            header.p_align =
+                if one_segment || header.p_align > load_align { page.max(header.p_align) } else { load_align };
         }
     }
 
     if arch == bald_elf_types::Arch::M68k
         && opts.e_flags != 0
-        && dyn_info
-            .as_ref()
-            .is_some_and(|d| d.layout.plt.entries().is_some())
+        && dyn_info.as_ref().is_some_and(|d| d.layout.plt.entries().is_some())
     {
         anyhow::bail!(
             "m68k processor variant {:#x} (ColdFire/CPU32/68000) requires an unsupported PLT format",
@@ -310,11 +262,7 @@ pub fn finish<'link>(inputs: FinishInputs<'_, 'link>) -> Result<Layout<'link>> {
             .flat_map(|chunk| chunk.iter())
             .chain(symtab.global_syms.iter())
             .any(|(sym, _)| sym.sym_type() == STT_GNU_IFUNC || sym.binding() == STB_GNU_UNIQUE);
-        if static_gnu {
-            bald_elf_types::ELFOSABI_GNU
-        } else {
-            0
-        }
+        if static_gnu { bald_elf_types::ELFOSABI_GNU } else { 0 }
     };
     Ok(Layout {
         target: TargetLayout {
@@ -338,12 +286,7 @@ pub fn finish<'link>(inputs: FinishInputs<'_, 'link>) -> Result<Layout<'link>> {
             arm_v7a: metadata.arm_attributes.is_some_and(|a| a.v7a),
             arm_m_profile: metadata.arm_attributes.is_some_and(|a| a.m_profile),
         },
-        script: ScriptLayout {
-            script_writes,
-            script_regions,
-            script_phdrs,
-            assertion_failure,
-        },
+        script: ScriptLayout { script_writes, script_regions, script_phdrs, assertion_failure },
         sections: SectionLayout {
             common_sec,
             outsecs,
@@ -361,10 +304,7 @@ pub fn finish<'link>(inputs: FinishInputs<'_, 'link>) -> Result<Layout<'link>> {
         },
         synthetic: SyntheticLayout {
             ppc64_toc: if arch.is_ppc64() {
-                resolution
-                    .lookup(b".TOC.")
-                    .and_then(|g| g.value())
-                    .unwrap_or_else(|| got_addr.wrapping_add(0x8000))
+                resolution.lookup(b".TOC.").and_then(|g| g.value()).unwrap_or_else(|| got_addr.wrapping_add(0x8000))
             } else {
                 0
             },
@@ -435,11 +375,7 @@ pub fn finish<'link>(inputs: FinishInputs<'_, 'link>) -> Result<Layout<'link>> {
             filler,
             incremental,
         },
-        symbols: SymbolLayout {
-            values,
-            symtab,
-            symbol_flags,
-        },
+        symbols: SymbolLayout { values, symtab, symbol_flags },
         metadata,
     })
 }
@@ -474,9 +410,7 @@ fn missing_entry(
             } else {
                 (false, body.strip_prefix('+').unwrap_or(body))
             };
-            let (radix, digits) = if let Some(bits) =
-                body.strip_prefix("0b").or_else(|| body.strip_prefix("0B"))
-            {
+            let (radix, digits) = if let Some(bits) = body.strip_prefix("0b").or_else(|| body.strip_prefix("0B")) {
                 (2, bits)
             } else if let Some(hex) = body.strip_prefix("0x").or_else(|| body.strip_prefix("0X")) {
                 (16, hex)
@@ -498,11 +432,7 @@ fn missing_entry(
     }) {
         return addr;
     }
-    let section: &[u8] = if arch == Arch::Ppc64V1 {
-        b".opd"
-    } else {
-        b".text"
-    };
+    let section: &[u8] = if arch == Arch::Ppc64V1 { b".opd" } else { b".text" };
     match outsecs.iter().find(|o| o.name.as_ref() == section) {
         Some(text) if !shared => {
             warn(format_args!("defaulting to {:016x}", text.addr));
@@ -531,9 +461,7 @@ fn scan_vma(text: &str) -> Option<u64> {
     }
     // BFD wraps an oversized number rather than refusing it.
     Some(digits.chars().fold(0u64, |value, c| {
-        value
-            .wrapping_mul(u64::from(radix))
-            .wrapping_add(u64::from(c.to_digit(radix).unwrap_or(0)))
+        value.wrapping_mul(u64::from(radix)).wrapping_add(u64::from(c.to_digit(radix).unwrap_or(0)))
     }))
 }
 
@@ -542,14 +470,9 @@ mod entry_regressions {
     #[test]
     fn empty_gnu_entry_is_silent_zero() {
         assert_eq!(
-            super::missing_entry(
-                b"",
-                false,
-                false,
-                bald_elf_types::Arch::X86_64,
-                &[],
-                |_| panic!("unexpected warning")
-            ),
+            super::missing_entry(b"", false, false, bald_elf_types::Arch::X86_64, &[], |_| panic!(
+                "unexpected warning"
+            )),
             0
         );
     }

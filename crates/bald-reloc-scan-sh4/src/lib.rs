@@ -9,8 +9,8 @@
 use anyhow::Result;
 use bald_elf_abi::Rela;
 use bald_elf_sh4::{
-    R_SH_DIR32, R_SH_GOT32, R_SH_GOTOFF, R_SH_GOTPC, R_SH_NONE, R_SH_PLT32, R_SH_REL32,
-    R_SH_TLS_GD_32, R_SH_TLS_IE_32, R_SH_TLS_LD_32, R_SH_TLS_LDO_32, R_SH_TLS_LE_32, rtype_name,
+    R_SH_DIR32, R_SH_GOT32, R_SH_GOTOFF, R_SH_GOTPC, R_SH_NONE, R_SH_PLT32, R_SH_REL32, R_SH_TLS_GD_32, R_SH_TLS_IE_32,
+    R_SH_TLS_LD_32, R_SH_TLS_LDO_32, R_SH_TLS_LE_32, rtype_name,
 };
 use bald_got_types::GotEntry;
 use bald_input_types::{FileId, ObjectFile};
@@ -87,11 +87,7 @@ impl RelocScan for Sh4 {
             // both on the targets it has. An executable gets a canonical
             // PLT or a copy for an import.
             R_SH_REL32 | R_SH_GOTOFF => {
-                if rtype == R_SH_REL32
-                    && self.pic
-                    && !shared
-                    && !s.cx.common.lld
-                    && s.flags() & GF_UNDEFINED_WEAK != 0
+                if rtype == R_SH_REL32 && self.pic && !shared && !s.cx.common.lld && s.flags() & GF_UNDEFINED_WEAK != 0
                 {
                     if let Some(global) = s.interposable() {
                         out.loader_word(s, global);

@@ -14,17 +14,9 @@ fn noise(len: usize) -> Vec<u8> {
 #[test]
 fn literal_references_preserve_real_codec_outputs() {
     let data = noise((1 << 20) - 13);
-    for encoded in [
-        crate::zlib(&data, 0),
-        crate::zlib(&data, 6),
-        crate::zstd(&data),
-    ] {
+    for encoded in [crate::zlib(&data, 0), crate::zlib(&data, 6), crate::zstd(&data)] {
         let stored = pack(&data, &encoded).unwrap();
-        assert!(
-            stored.len() < data.len() / 8,
-            "{} bytes retained",
-            stored.len()
-        );
+        assert!(stored.len() < data.len() / 8, "{} bytes retained", stored.len());
         assert_eq!(unpack(&data, &stored, 1).unwrap(), encoded);
     }
 }

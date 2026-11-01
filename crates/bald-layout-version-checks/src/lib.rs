@@ -9,10 +9,7 @@ use bald_version_script::{ExportVersion, VersionNode, VersionScript};
 use rustc_hash::{FxHashMap, FxHashSet};
 
 fn defined(definition: Definition) -> bool {
-    !matches!(
-        definition,
-        Definition::WeakUndef | Definition::DeferredUndef | Definition::Dynamic { .. }
-    )
+    !matches!(definition, Definition::WeakUndef | Definition::DeferredUndef | Definition::Dynamic { .. })
 }
 fn missing(name: &[u8]) -> anyhow::Error {
     bald_error::invalid_invocation(format!(
@@ -32,16 +29,8 @@ fn anonymous_warning(diagnostics: Option<&bald_args_diagnostics::Diagnostics>, n
 
 /// Does an ld.lld `local:` name with no plain definition find a versioned
 /// one? LLD looks for `name@NODE`, and for `name@@VER` under `name`.
-fn versioned_local(
-    script: &VersionScript,
-    node: &VersionNode,
-    name: &[u8],
-    has: &dyn Fn(&[u8]) -> bool,
-) -> bool {
-    let named = |n: &VersionNode, at: &[u8]| {
-        n.name()
-            .is_some_and(|v| has(&[name, at, v.as_ref()].concat()))
-    };
+fn versioned_local(script: &VersionScript, node: &VersionNode, name: &[u8], has: &dyn Fn(&[u8]) -> bool) -> bool {
+    let named = |n: &VersionNode, at: &[u8]| n.name().is_some_and(|v| has(&[name, at, v.as_ref()].concat()));
     named(node, b"@") || script.nodes.iter().any(|n| named(n, b"@@"))
 }
 
@@ -57,17 +46,12 @@ pub fn check(
         .lazy_definitions
         .iter()
         .flat_map(|&name| {
-            let base = name
-                .windows(2)
-                .position(|bytes| bytes == b"@@")
-                .map(|at| &name[..at]);
+            let base = name.windows(2).position(|bytes| bytes == b"@@").map(|at| &name[..at]);
             std::iter::once(name).chain(base)
         })
         .collect();
-    let has = |name: &[u8]| {
-        resolution.lookup(name).is_some_and(|g| defined(g.def))
-            || (script.lld && lazy.contains(name))
-    };
+    let has =
+        |name: &[u8]| resolution.lookup(name).is_some_and(|g| defined(g.def)) || (script.lld && lazy.contains(name));
     // A plain reference can have its own global ID. Its winning versioned
     // spelling, including hidden definitions, owns the version-script policy.
     let explicit = |id: bald_input_types::GlobalId, name: &[u8]| {
@@ -87,14 +71,10 @@ pub fn check(
             return true;
         }
         let target = &resolution.globals[canonical.index()];
-        target.name != name
-            && target.name.contains(&b'@')
-            && matches!(target.def, Definition::Section(_))
+        target.name != name && target.name.contains(&b'@') && matches!(target.def, Definition::Section(_))
     };
     let plain = |name: &[u8]| {
-        resolution
-            .lookup_idx(name)
-            .is_some_and(|id| defined(resolution.globals[id.index()].def) && !explicit(id, name))
+        resolution.lookup_idx(name).is_some_and(|id| defined(resolution.globals[id.index()].def) && !explicit(id, name))
             || (script.lld && lazy.contains(name))
     };
     if !strict && !script.lld {
@@ -103,11 +83,7 @@ pub fn check(
     // Duplicate exact assignments retain the first node in LLD, even with
     // --no-undefined-version. GNU requires a definition of each version.
     for (name, version, assigned) in script.exact_globals() {
-        if script.lld
-            && resolution
-                .lookup_idx(name)
-                .is_some_and(|id| explicit(id, name))
-        {
+        if script.lld && resolution.lookup_idx(name).is_some_and(|id| explicit(id, name)) {
             continue;
         }
         if script.lld && version.is_none() && plain(name) && script.classify(name).is_none() {
@@ -125,9 +101,8 @@ pub fn check(
             }
             continue;
         }
-        let versioned = |separator: &[u8]| {
-            version.is_some_and(|version| has(&[name, separator, version.as_ref()].concat()))
-        };
+        let versioned =
+            |separator: &[u8]| version.is_some_and(|version| has(&[name, separator, version.as_ref()].concat()));
         if strict
             && !(assigned && (if script.lld { has(name) } else { plain(name) }))
             && !versioned(b"@")
@@ -139,44 +114,24 @@ pub fn check(
     // Exact C++ checks index definitions once, rather than rescanning all
     // globals for every pattern. Raw-only scripts allocate no such index.
     let cpp = script.nodes.iter().any(|node| {
-        node.patterns(true, false)
-            .iter()
-            .chain(node.patterns(true, true))
-            .any(|p| p.exact_name().is_some())
+        node.patterns(true, false).iter().chain(node.patterns(true, true)).any(|p| p.exact_name().is_some())
     });
     let mut all_cpp = FxHashSet::default();
-    let mut assigned_cpp: Vec<FxHashSet<Vec<u8>>> = (0..if cpp { script.nodes.len() } else { 0 })
-        .map(|_| FxHashSet::default())
-        .collect();
+    let mut assigned_cpp: Vec<FxHashSet<Vec<u8>>> =
+        (0..if cpp { script.nodes.len() } else { 0 }).map(|_| FxHashSet::default()).collect();
     if cpp {
-        let versions: FxHashMap<_, _> = script
-            .nodes
-            .iter()
-            .enumerate()
-            .filter_map(|(i, n)| n.name().map(|name| (name.as_ref(), i)))
-            .collect();
-        for (index, global) in resolution
-            .globals
-            .iter()
-            .enumerate()
-            .filter(|(_, g)| defined(g.def))
-        {
+        let versions: FxHashMap<_, _> =
+            script.nodes.iter().enumerate().filter_map(|(i, n)| n.name().map(|name| (name.as_ref(), i))).collect();
+        for (index, global) in resolution.globals.iter().enumerate().filter(|(_, g)| defined(g.def)) {
             let at = global.name.iter().position(|&b| b == b'@');
             let base = at.map_or(global.name, |at| &global.name[..at]);
             // Undefined-version checks use the same frontend identity as
             // export selection, including explicit .symver definitions.
-            let name = (if script.lld {
-                bald_demangle::llvm(base)
-            } else {
-                bald_demangle::gnu(base)
-            })
-            .map_or_else(|| base.to_vec(), String::into_bytes);
+            let name = (if script.lld { bald_demangle::llvm(base) } else { bald_demangle::gnu(base) })
+                .map_or_else(|| base.to_vec(), String::into_bytes);
             let node = if let Some(at) = at {
                 let version = &global.name[at..];
-                let start = version
-                    .iter()
-                    .position(|&b| b != b'@')
-                    .unwrap_or(version.len());
+                let start = version.iter().position(|&b| b != b'@').unwrap_or(version.len());
                 versions.get(&version[start..]).copied()
             } else {
                 match script.classify_global(&resolution.globals, index, global.name, true) {
@@ -193,15 +148,10 @@ pub fn check(
     }
     if cpp && script.lld {
         for &name in &resolution.lazy_definitions {
-            let demangled =
-                bald_demangle::llvm(name).map_or_else(|| name.to_vec(), String::into_bytes);
+            let demangled = bald_demangle::llvm(name).map_or_else(|| name.to_vec(), String::into_bytes);
             all_cpp.insert(demangled.clone());
             for (index, node) in script.nodes.iter().enumerate() {
-                if node
-                    .patterns(true, false)
-                    .iter()
-                    .any(|pattern| pattern.exact_name() == Some(demangled.as_slice()))
-                {
+                if node.patterns(true, false).iter().any(|pattern| pattern.exact_name() == Some(demangled.as_slice())) {
                     assigned_cpp[index].insert(demangled.clone());
                 }
             }
@@ -214,11 +164,7 @@ pub fn check(
                 continue;
             };
             let first = *first_cpp.entry(name).or_insert(index);
-            if script.lld
-                && node.name().is_none()
-                && all_cpp.contains(name)
-                && !assigned_cpp[index].contains(name)
-            {
+            if script.lld && node.name().is_none() && all_cpp.contains(name) && !assigned_cpp[index].contains(name) {
                 anonymous_warning(diagnostics, name);
                 continue;
             }

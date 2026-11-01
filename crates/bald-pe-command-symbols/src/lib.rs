@@ -39,11 +39,8 @@ fn u32_at(data: &[u8], at: usize) -> Option<u32> {
 /// object is malformed, which its parser then reports.
 pub fn rewrite(data: &[u8], renames: &FxHashMap<Vec<u8>, Vec<u8>>) -> Option<Vec<u8>> {
     let bigobj = data.get(..4)? == [0, 0, 0xff, 0xff];
-    let (table, count, size) = if bigobj {
-        (u32_at(data, 48)?, u32_at(data, 52)?, 20)
-    } else {
-        (u32_at(data, 8)?, u32_at(data, 12)?, 18)
-    };
+    let (table, count, size) =
+        if bigobj { (u32_at(data, 48)?, u32_at(data, 52)?, 20) } else { (u32_at(data, 8)?, u32_at(data, 12)?, 18) };
     let table = table as usize;
     let strings = table.checked_add((count as usize).checked_mul(size)?)?;
     let strings_size = u32_at(data, strings).map_or(0, |size| size as usize);
@@ -56,13 +53,9 @@ pub fn rewrite(data: &[u8], renames: &FxHashMap<Vec<u8>, Vec<u8>>) -> Option<Vec
     let mut index = 0;
     while index < count as usize {
         let record = data.get(table + index * size..table + (index + 1) * size)?;
-        let section = if bigobj {
-            u32_at(record, 12)?
-        } else {
-            u32::from(u16::from_le_bytes([record[12], record[13]]))
-        };
-        let undefined =
-            u32_at(record, 8)? == 0 && section == 0 && record[size - 2] == IMAGE_SYM_CLASS_EXTERNAL;
+        let section =
+            if bigobj { u32_at(record, 12)? } else { u32::from(u16::from_le_bytes([record[12], record[13]])) };
+        let undefined = u32_at(record, 8)? == 0 && section == 0 && record[size - 2] == IMAGE_SYM_CLASS_EXTERNAL;
         if undefined {
             let name = if record[..4] == [0; 4] {
                 let start = strings.checked_add(u32_at(record, 4)? as usize)?;
@@ -186,19 +179,8 @@ mod tests {
         bytes.extend_from_slice(&strings);
         let rewritten = rewrite(&bytes, &renames).unwrap();
         let parsed = bald_coff::CoffObject::parse("x", &rewritten).unwrap();
-        let names: Vec<_> = parsed
-            .symbols
-            .iter()
-            .map(|symbol| parsed.symbol_name(symbol).to_vec())
-            .collect();
-        assert_eq!(
-            names,
-            [
-                b"__wrap_malloc".to_vec(),
-                b"__wrap_malloc".to_vec(),
-                b"malloc".to_vec()
-            ]
-        );
+        let names: Vec<_> = parsed.symbols.iter().map(|symbol| parsed.symbol_name(symbol).to_vec()).collect();
+        assert_eq!(names, [b"__wrap_malloc".to_vec(), b"__wrap_malloc".to_vec(), b"malloc".to_vec()]);
         assert_eq!(parsed.symbols[0].section_number, -1);
         assert_eq!(parsed.symbols[1].section_number, 0);
         let i386 = wrap_renames(&["f".into()], true);
@@ -223,13 +205,7 @@ mod tests {
     #[test]
     fn wide_values_have_only_an_internal_low_word_record() {
         let bytes = absolute_object(0x8664, &[("big".into(), (1 << 32) + 7)]).unwrap();
-        assert_eq!(
-            bald_coff::CoffObject::parse("<defsym>", &bytes)
-                .unwrap()
-                .symbols[0]
-                .value,
-            7
-        );
+        assert_eq!(bald_coff::CoffObject::parse("<defsym>", &bytes).unwrap().symbols[0].value, 7);
         assert!(absolute_object(0x14c, &[("big".into(), 1 << 32)]).is_err());
     }
 }

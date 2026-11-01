@@ -17,12 +17,7 @@ impl Record {
     pub fn new(path: &str, size: u64, time: bald_input_name::NoteTime) -> Self {
         let mut hash = DefaultHasher::new();
         path.hash(&mut hash);
-        Self {
-            path: hash.finish(),
-            size,
-            time,
-            sample_hash: 0,
-        }
+        Self { path: hash.finish(), size, time, sample_hash: 0 }
     }
     pub fn matches_path(self, other: Self) -> bool {
         self.path == other.path
@@ -47,12 +42,7 @@ pub(super) fn encode(records: &[Record], output: &Path) -> Option<Vec<u8>> {
     data.extend_from_slice(&index.to_le_bytes());
     data.extend_from_slice(&hash.to_le_bytes());
     for record in records {
-        for word in [
-            record.path,
-            record.size,
-            record.time.mtime_ns,
-            u64::from(record.time.stamp),
-        ] {
+        for word in [record.path, record.size, record.time.mtime_ns, u64::from(record.time.stamp)] {
             data.extend_from_slice(&word.to_le_bytes());
         }
     }
@@ -72,9 +62,7 @@ pub(super) fn output_identity(path: &Path) -> Option<u64> {
     Some(hash.finish())
 }
 pub(super) fn checksum(data: &[u8]) -> u64 {
-    data.iter().fold(0xcbf29ce484222325, |h, b| {
-        (h ^ u64::from(*b)).wrapping_mul(0x100000001b3)
-    })
+    data.iter().fold(0xcbf29ce484222325, |h, b| (h ^ u64::from(*b)).wrapping_mul(0x100000001b3))
 }
 /// Rebind only the output timestamp of a proven null. The caller captures
 /// both identities before release and verifies the policy's original scope.
@@ -85,11 +73,7 @@ pub(super) fn rebind(history: &Path, expected: u64, before: u64, after: u64) -> 
         .take((MAX_LEN + 1) as u64)
         .read_to_end(&mut data)
         .ok()?;
-    if expected == 0
-        || data.len() < HEADER_LEN
-        || data.get(..8)? != MAGIC
-        || checksum(&data) != expected
-    {
+    if expected == 0 || data.len() < HEADER_LEN || data.get(..8)? != MAGIC || checksum(&data) != expected {
         return None;
     }
     let count = usize::try_from(u64::from_le_bytes(data.get(8..16)?.try_into().ok()?)).ok()?;
@@ -103,25 +87,13 @@ pub(super) fn rebind(history: &Path, expected: u64, before: u64, after: u64) -> 
     Some(data)
 }
 
-pub(super) fn read(
-    history: &Path,
-    expected: u64,
-    count: usize,
-    output: &Path,
-) -> Option<Vec<Record>> {
+pub(super) fn read(history: &Path, expected: u64, count: usize, output: &Path) -> Option<Vec<Record>> {
     if expected == 0 || !(129..=65536).contains(&count) {
         return None;
     }
     let mut data = Vec::with_capacity(HEADER_LEN + count * RECORD_LEN + 1);
-    std::fs::File::open(path(history))
-        .ok()?
-        .take((MAX_LEN + 1) as u64)
-        .read_to_end(&mut data)
-        .ok()?;
-    if data.len() != HEADER_LEN + count * RECORD_LEN
-        || data.get(..8)? != MAGIC
-        || checksum(&data) != expected
-    {
+    std::fs::File::open(path(history)).ok()?.take((MAX_LEN + 1) as u64).read_to_end(&mut data).ok()?;
+    if data.len() != HEADER_LEN + count * RECORD_LEN || data.get(..8)? != MAGIC || checksum(&data) != expected {
         return None;
     }
     let word = |offset: usize| u64::from_le_bytes(data[offset..offset + 8].try_into().unwrap());
@@ -159,20 +131,11 @@ mod tests {
         let output = dir.path().join("out");
         std::fs::write(&output, b"output").unwrap();
         let file = std::fs::File::open(&output).unwrap();
-        file.set_modified(
-            std::time::UNIX_EPOCH + std::time::Duration::new(1_700_000_001, 123_456_789),
-        )
-        .unwrap();
+        file.set_modified(std::time::UNIX_EPOCH + std::time::Duration::new(1_700_000_001, 123_456_789)).unwrap();
         let records: Vec<_> = (0..129)
             .map(|i| {
-                let mut record = Record::new(
-                    &format!("{i}.o"),
-                    1024 + i,
-                    NoteTime {
-                        mtime_ns: 456 + i,
-                        stamp: i as u32 + 1,
-                    },
-                );
+                let mut record =
+                    Record::new(&format!("{i}.o"), 1024 + i, NoteTime { mtime_ns: 456 + i, stamp: i as u32 + 1 });
                 if i == 3 {
                     record.sample_hash = 789;
                 }
@@ -182,17 +145,12 @@ mod tests {
         let data = encode(&records, &output).unwrap();
         let history = dir.path().join("policy");
         std::fs::write(path(&history), &data).unwrap();
-        assert_eq!(
-            read(&history, checksum(&data), records.len(), &output),
-            Some(records.clone())
-        );
+        assert_eq!(read(&history, checksum(&data), records.len(), &output), Some(records.clone()));
         // Even with a matching checksum, invalid optional-sample indices and
         // stamps, and the old wire format, must fall back to preparing.
-        for (at, bytes) in [
-            (24, 129u64.to_le_bytes()),
-            (HEADER_LEN + 24, (1u64 << 40).to_le_bytes()),
-            (0, *b"BALDRSI2"),
-        ] {
+        for (at, bytes) in
+            [(24, 129u64.to_le_bytes()), (HEADER_LEN + 24, (1u64 << 40).to_le_bytes()), (0, *b"BALDRSI2")]
+        {
             let mut bad = data.clone();
             bad[at..at + 8].copy_from_slice(&bytes);
             std::fs::write(path(&history), &bad).unwrap();
@@ -207,10 +165,7 @@ mod tests {
         assert!(rebind(&history, checksum(&data) ^ 1, before, after).is_none());
         let rebound = rebind(&history, checksum(&data), before, after).unwrap();
         std::fs::write(path(&history), &rebound).unwrap();
-        assert_eq!(
-            read(&history, checksum(&rebound), 129, &output),
-            Some(records)
-        );
+        assert_eq!(read(&history, checksum(&rebound), 129, &output), Some(records));
         assert!(read(&history, checksum(&data), 129, &output).is_none());
     }
 }

@@ -1,12 +1,12 @@
 //! Archive provider choices and where GNU scan order may choose another.
 pub mod reasons;
-use rustc_hash::{FxHashMap, FxHashSet};
-use std::sync::Mutex;
-use std::sync::atomic::{AtomicBool, Ordering};
 use bald_input_types::{GsymMeta, LazySym};
 use bald_resolve_extract_queue::{NO_DEF, QueueEntry};
 use bald_resolve_lazy_table::{EntryRef, LazyTable};
 use bald_resolve_scan_order::{ScanOrder, Visit};
+use rustc_hash::{FxHashMap, FxHashSet};
+use std::sync::Mutex;
+use std::sync::atomic::{AtomicBool, Ordering};
 /// How a name more than one archive provides got its provider in `Chosen`.
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Claim {
@@ -130,22 +130,16 @@ impl FirstSweep {
         M: Fn(usize) -> Option<MemberSymbols<'a, 'link, 'table>>,
     {
         let order = lazy.order();
-        let end = (archive..order.inputs())
-            .find(|&member| order.archive_start(member) != archive)
-            .unwrap_or(order.inputs());
+        let end =
+            (archive..order.inputs()).find(|&member| order.archive_start(member) != archive).unwrap_or(order.inputs());
         let within = |member: usize| (archive..end).contains(&member);
-        let first_in =
-            |entry: EntryRef<'_>, target: usize| leads(lazy, entry, target) && within(target);
+        let first_in = |entry: EntryRef<'_>, target: usize| leads(lazy, entry, target) && within(target);
         let mut first = vec![false; end - archive];
         // A seed not read after its provider finds its name undefined when
         // the visit starts, and no member before its provider defines it.
         for seed in &queue[..seeds] {
             let target = seed.target();
-            if !seed.after_provider
-                && !seed.upgrade_common
-                && !seed.local
-                && first_in(seed.entry, target)
-            {
+            if !seed.after_provider && !seed.upgrade_common && !seed.local && first_in(seed.entry, target) {
                 first[target - archive] = true;
             }
         }
@@ -172,11 +166,7 @@ impl FirstSweep {
                 }
             }
         }
-        Self {
-            found_at: queue.len(),
-            archive,
-            first,
-        }
+        Self { found_at: queue.len(), archive, first }
     }
 }
 
@@ -184,10 +174,7 @@ impl<'tracking> Chosen<'tracking> {
     /// Drain in GNU ld's scan order, so that the first reference to choose
     /// a provider is the one its scan meets first.
     pub fn in_scan_order(lazy: &LazyTable, inputs: usize) -> Self {
-        Self {
-            visits: Some((0..inputs).map(|input| lazy.order().read(input)).collect()),
-            ..Self::default()
-        }
+        Self { visits: Some((0..inputs).map(|input| lazy.order().read(input)).collect()), ..Self::default() }
     }
 
     pub fn in_scan_order_seeded<T, R>(
@@ -208,9 +195,10 @@ impl<'tracking> Chosen<'tracking> {
             keys,
             files,
             lazy,
-            seeds.iter().enumerate().map(|(index, seed)| {
-                (index, seed.weak_undefined.as_slice(), seed.queue.as_slice())
-            }),
+            seeds
+                .iter()
+                .enumerate()
+                .map(|(index, seed)| (index, seed.weak_undefined.as_slice(), seed.queue.as_slice())),
         );
         chosen.group_passes.seed(files, lazy, roots, keys, rename);
         chosen
@@ -226,28 +214,16 @@ impl<'tracking> Chosen<'tracking> {
     /// ld reads before it scans `upgrade` defines the name strongly, and a
     /// strong definition replaces a common, so the scan finds it defined.
     #[inline]
-    pub fn upgrade_blocked(
-        &self,
-        order: &ScanOrder,
-        entry: EntryRef<'_>,
-        member: usize,
-        upgrade: usize,
-    ) -> bool {
+    pub fn upgrade_blocked(&self, order: &ScanOrder, entry: EntryRef<'_>, member: usize, upgrade: usize) -> bool {
         self.strong_definers
             .get(&entry.key())
-            .is_some_and(|&definer| {
-                definer < member || order.key(definer, member) < order.key(upgrade, member)
-            })
-            || self
-                .shared_commons
-                .blocks(order, entry.key(), member, upgrade, self.visit)
+            .is_some_and(|&definer| definer < member || order.key(definer, member) < order.key(upgrade, member))
+            || self.shared_commons.blocks(order, entry.key(), member, upgrade, self.visit)
     }
 
     /// The archive map finds a regular strong definition already read.
     pub fn strong_before(&self, order: &ScanOrder, entry: EntryRef<'_>, visit: Visit) -> bool {
-        self.strong_definers
-            .get(&entry.key())
-            .is_some_and(|&file| order.read(file) <= visit)
+        self.strong_definers.get(&entry.key()).is_some_and(|&file| order.read(file) <= visit)
             || self.shared_commons.before(order, entry.key(), visit)
     }
 
@@ -280,18 +256,8 @@ impl<'tracking> Chosen<'tracking> {
 
     #[cold]
     #[inline(never)]
-    fn group_shadowed(
-        &self,
-        order: &ScanOrder,
-        entry: EntryRef<'_>,
-        member: usize,
-        local: bool,
-    ) -> bool {
-        let Some(&definer) = self
-            .group_shadows
-            .get(&entry.key())
-            .map(|first| &first[usize::from(local)])
-        else {
+    fn group_shadowed(&self, order: &ScanOrder, entry: EntryRef<'_>, member: usize, local: bool) -> bool {
+        let Some(&definer) = self.group_shadows.get(&entry.key()).map(|first| &first[usize::from(local)]) else {
             return false;
         };
         if definer == usize::MAX || definer < member || order.key(definer, member).0 != 0 {
@@ -340,25 +306,16 @@ impl<'tracking> Chosen<'tracking> {
     /// a name another member was extracted for (`note_lld_pick`) may have
     /// been defined by this one first in lld's order.
     #[inline]
-    pub fn note_lld_definitions(
-        &self,
-        member: usize,
-        (symbols, _, resolved): MemberSymbols<'_, '_, '_>,
-    ) {
+    pub fn note_lld_definitions(&self, member: usize, (symbols, _, resolved): MemberSymbols<'_, '_, '_>) {
         if self.lld_picks.is_empty() {
             return;
         }
         let conflict = symbols.iter().zip(resolved).any(|(symbol, entry)| {
-            matches!(
-                symbol,
-                LazySym::Def(_) | LazySym::StrongDef(_) | LazySym::Common(_)
-            ) && entry.is_some_and(|entry| {
-                (entry.multi() || entry.dup())
-                    && self
-                        .lld_picks
-                        .get(&entry.key())
-                        .is_some_and(|&pick| pick != member)
-            })
+            matches!(symbol, LazySym::Def(_) | LazySym::StrongDef(_) | LazySym::Common(_))
+                && entry.is_some_and(|entry| {
+                    (entry.multi() || entry.dup())
+                        && self.lld_picks.get(&entry.key()).is_some_and(|&pick| pick != member)
+                })
         });
         if conflict {
             self.lld_conflict.store(true, Ordering::Relaxed);
@@ -384,12 +341,7 @@ impl<'tracking> Chosen<'tracking> {
 
     /// Stop speculation only when the owner guarantees an ordered replay.
     pub fn needs_restart(&self) -> bool {
-        self.restart_on_conflict
-            && if self.lld_watch {
-                self.lld_conflict()
-            } else {
-                self.contested()
-            }
+        self.restart_on_conflict && if self.lld_watch { self.lld_conflict() } else { self.contested() }
     }
 
     #[cold]
@@ -476,10 +428,8 @@ impl<'tracking> Chosen<'tracking> {
                 self.contest();
             }
         }
-        let mut noted: Vec<Unproved> = std::mem::take(&mut self.redefined)
-            .into_iter()
-            .map(|member| (member, None))
-            .collect();
+        let mut noted: Vec<Unproved> =
+            std::mem::take(&mut self.redefined).into_iter().map(|member| (member, None)).collect();
         match self.unproved.get_mut() {
             Ok(unproved) => noted.append(unproved),
             Err(_) => self.contest(),
@@ -511,9 +461,8 @@ impl<'tracking> Chosen<'tracking> {
             // GNU ld's walk takes the next provider after the referrer, if
             // it takes any: where that one is extracted all the same, the
             // walk extracts the members the drain did.
-            let walked_on = |(key, referrer)| {
-                next_provider(members, order, key, referrer).is_some_and(|next| !live[next])
-            };
+            let walked_on =
+                |(key, referrer)| next_provider(members, order, key, referrer).is_some_and(|next| !live[next]);
             if !self.first_swept((lazy, members), queue, member) && unless.is_none_or(walked_on) {
                 self.contest();
             }
@@ -528,10 +477,7 @@ impl<'tracking> Chosen<'tracking> {
         let mut archives: FxHashMap<usize, Vec<usize>> = FxHashMap::default();
         for (position, &member) in extracted.iter().enumerate() {
             if self.weak_order.contains(&member) {
-                archives
-                    .entry(order.archive_start(member))
-                    .or_default()
-                    .push(position);
+                archives.entry(order.archive_start(member)).or_default().push(position);
             }
         }
         for positions in archives.values() {
@@ -616,18 +562,13 @@ impl<'tracking> Chosen<'tracking> {
     #[inline]
     pub fn admits(&mut self, lazy: &LazyTable, entry: &QueueEntry<'_>, member: usize) -> bool {
         let order = lazy.order();
-        if entry.entry.dup()
-            && (entry.upgrade_common || entry.entry.definition_state(lazy) != NO_DEF)
-        {
+        if entry.entry.dup() && (entry.upgrade_common || entry.entry.definition_state(lazy) != NO_DEF) {
             self.note_redefined(order, member);
         }
         if entry.upgrade_common || !entry.entry.multi() {
             return true;
         }
-        let chosen = self
-            .providers
-            .entry(entry.entry.key())
-            .or_insert((member, Claim::Picked));
+        let chosen = self.providers.entry(entry.entry.key()).or_insert((member, Claim::Picked));
         match *chosen {
             (provider, _) if provider == member => true,
             // lld extracts both; GNU ld's scan may find the name defined.
@@ -646,9 +587,7 @@ impl<'tracking> Chosen<'tracking> {
     /// order makes: not the name's first provider, which lld takes.
     #[inline]
     fn scan_pick(lazy: &LazyTable, entry: &QueueEntry<'_>, member: usize) -> bool {
-        !entry.upgrade_common
-            && entry.entry.multi()
-            && entry.entry.as_match(lazy).member.index() != member
+        !entry.upgrade_common && entry.entry.multi() && entry.entry.as_match(lazy).member.index() != member
     }
 
     /// Record `member`, just extracted for `entry`, as the provider of every
@@ -669,11 +608,7 @@ impl<'tracking> Chosen<'tracking> {
         names: impl IntoIterator<Item = (usize, u8)>,
     ) {
         let order = lazy.order();
-        let claim = if Self::scan_pick(lazy, entry, member) {
-            Claim::Scan
-        } else {
-            Claim::Lld
-        };
+        let claim = if Self::scan_pick(lazy, entry, member) { Claim::Scan } else { Claim::Lld };
         for (key, weak) in names {
             if weak != 0 && !self.in_order() {
                 if let Some(&first) = self.weak_definers.get(&key) {
@@ -695,27 +630,12 @@ impl<'tracking> Chosen<'tracking> {
     /// Classify the member once, before sharing its definition-state walk.
     /// The claim depends on immutable metadata, not definition states.
     #[inline]
-    pub fn ordered_claim(
-        &self,
-        lazy: &LazyTable,
-        entry: &QueueEntry<'_>,
-        member: usize,
-    ) -> OrderedClaim {
+    pub fn ordered_claim(&self, lazy: &LazyTable, entry: &QueueEntry<'_>, member: usize) -> OrderedClaim {
         debug_assert!(self.in_order());
-        OrderedClaim(if Self::scan_pick(lazy, entry, member) {
-            Claim::Scan
-        } else {
-            Claim::Lld
-        })
+        OrderedClaim(if Self::scan_pick(lazy, entry, member) { Claim::Scan } else { Claim::Lld })
     }
     #[inline]
-    pub fn claim_ordered_name(
-        &mut self,
-        order: &ScanOrder,
-        member: usize,
-        key: usize,
-        claim: OrderedClaim,
-    ) {
+    pub fn claim_ordered_name(&mut self, order: &ScanOrder, member: usize, key: usize, claim: OrderedClaim) {
         self.claim_name(order, member, claim.0, key);
     }
     #[inline]
@@ -738,7 +658,8 @@ impl<'tracking> Chosen<'tracking> {
             .zip(resolved)
             .enumerate()
             .flat_map(move |(index, (symbol, entry))| {
-                [*entry, entry.and_then(|entry| entry.default_plain(lazy))].into_iter()
+                [*entry, entry.and_then(|entry| entry.default_plain(lazy))]
+                    .into_iter()
                     .map(move |entry| (index, (symbol, entry)))
             })
             .filter_map(move |(index, (symbol, entry))| match (symbol, entry) {
@@ -748,9 +669,7 @@ impl<'tracking> Chosen<'tracking> {
                     Some((
                         entry.key(),
                         if matches!(symbol, LazySym::Def(_))
-                            && !metadata
-                                .get(index)
-                                .is_some_and(|m| m.flags & GsymMeta::GROUPED_DEFINITION != 0)
+                            && !metadata.get(index).is_some_and(|m| m.flags & GsymMeta::GROUPED_DEFINITION != 0)
                         {
                             1 + u8::from(entry.regular_state(lazy) == NO_DEF)
                         } else {
@@ -765,11 +684,8 @@ impl<'tracking> Chosen<'tracking> {
 
 /// A lazy member's symbols, their metadata and their resolved table
 /// entries, in symbol order.
-pub type MemberSymbols<'a, 'link, 'table> = (
-    &'link [LazySym<'link>],
-    &'link [GsymMeta],
-    &'a [Option<EntryRef<'table>>],
-);
+pub type MemberSymbols<'a, 'link, 'table> =
+    (&'link [LazySym<'link>], &'link [GsymMeta], &'a [Option<EntryRef<'table>>]);
 
 /// The first member after `extracted` in its archive that defines the name
 /// `entry` refers to (with a real definition, for a common's upgrade):
@@ -801,12 +717,7 @@ fn leads(lazy: &LazyTable, entry: EntryRef<'_>, member: usize) -> bool {
 /// The first member after `referrer` in its archive that provides the name
 /// with table key `key`.
 #[cold]
-fn next_provider<'a, 'link, 'table, M>(
-    members: &M,
-    order: &ScanOrder,
-    key: usize,
-    referrer: usize,
-) -> Option<usize>
+fn next_provider<'a, 'link, 'table, M>(members: &M, order: &ScanOrder, key: usize, referrer: usize) -> Option<usize>
 where
     'link: 'a,
     'table: 'a,
@@ -843,13 +754,8 @@ where
         LazySym::StrongUndef(_) | LazySym::WeakUndef(_) => false,
     };
     members(member).is_some_and(|(symbols, metadata, resolved)| {
-        symbols
-            .iter()
-            .zip(metadata)
-            .zip(resolved)
-            .any(|((symbol, meta), slot)| {
-                (defines(symbol) || meta.flags & GsymMeta::GCC_IR_DEFINITION != 0)
-                    && slot.is_some_and(|e| e.key() == key)
-            })
+        symbols.iter().zip(metadata).zip(resolved).any(|((symbol, meta), slot)| {
+            (defines(symbol) || meta.flags & GsymMeta::GCC_IR_DEFINITION != 0) && slot.is_some_and(|e| e.key() == key)
+        })
     })
 }

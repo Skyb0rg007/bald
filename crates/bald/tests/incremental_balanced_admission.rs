@@ -30,18 +30,12 @@ fn balanced_ordering_rebuilds_changed_bytes_but_keeps_null_proofs() {
         let inputs: Vec<_> = (0..64).map(|i| format!("input-{i}.o")).collect();
         let stage = |variant| {
             for (index, name) in inputs.iter().enumerate() {
-                std::fs::copy(
-                    dir.join(format!("{variant}-{}.o", index == 0)),
-                    dir.join(name),
-                )
-                .unwrap();
+                std::fs::copy(dir.join(format!("{variant}-{}.o", index == 0)), dir.join(name)).unwrap();
             }
         };
         let link = |cold| {
             let mut command = Command::new(env!("CARGO_BIN_EXE_bald"));
-            command
-                .current_dir(dir)
-                .env("BALD_CACHE", if cold { "0" } else { "cache" });
+            command.current_dir(dir).env("BALD_CACHE", if cold { "0" } else { "cache" });
             if incremental {
                 command.arg("--incremental");
             }
@@ -63,10 +57,7 @@ fn balanced_ordering_rebuilds_changed_bytes_but_keeps_null_proofs() {
         };
         let fresh_equal = |exit| {
             let actual = std::fs::read(dir.join("out")).unwrap();
-            assert_eq!(
-                Command::new(dir.join("out")).status().unwrap().code(),
-                Some(exit)
-            );
+            assert_eq!(Command::new(dir.join("out")).status().unwrap().code(), Some(exit));
             link(true);
             assert_eq!(actual, std::fs::read(dir.join("fresh")).unwrap());
         };
@@ -78,10 +69,7 @@ fn balanced_ordering_rebuilds_changed_bytes_but_keeps_null_proofs() {
         fresh_equal(1);
         stage("body");
         let changed = link(false);
-        assert!(
-            changed.contains("changed input bytes affect section ordering"),
-            "{changed}"
-        );
+        assert!(changed.contains("changed input bytes affect section ordering"), "{changed}");
         assert!(!changed.contains("patch-link"), "{changed}");
         fresh_equal(2);
         assert!(link(false).contains("null-link"));

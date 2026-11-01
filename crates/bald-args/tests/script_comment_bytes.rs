@@ -42,14 +42,7 @@ fn ignored_script_bytes_are_accepted_and_hashed_before_decoding() {
                 .unwrap() else {
                     panic!("informational option")
                 };
-                assert!(
-                    args.elf
-                        .dynamic
-                        .dynamic_list
-                        .as_ref()
-                        .unwrap()
-                        .matches(b"foo", false)
-                );
+                assert!(args.elf.dynamic.dynamic_list.as_ref().unwrap().matches(b"foo", false));
                 hashes.push(args.elf.dynamic.aux_hash);
             }
             assert_ne!(hashes[0], hashes[1], "{program}: included={included}");

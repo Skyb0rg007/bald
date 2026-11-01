@@ -27,10 +27,7 @@ mod tests {
     fn block(slots: &[(usize, &[u16])]) -> Vec<u8> {
         let mut out = Vec::new();
         for slot in 0..16 {
-            let text = slots
-                .iter()
-                .find(|(i, _)| *i == slot)
-                .map_or(&[][..], |(_, s)| *s);
+            let text = slots.iter().find(|(i, _)| *i == slot).map_or(&[][..], |(_, s)| *s);
             out.extend_from_slice(&(text.len() as u16).to_le_bytes());
             for ch in text {
                 out.extend_from_slice(&ch.to_le_bytes());

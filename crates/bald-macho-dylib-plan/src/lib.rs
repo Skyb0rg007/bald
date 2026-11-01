@@ -61,9 +61,7 @@ pub fn plan(
     let exports: Vec<Vec<Vec<u8>>> = (dylibs.iter_mut())
         .map(|dylib| {
             // Inlined libraries moved to separate load commands leave this set too.
-            dylib
-                .thread_local_exports
-                .retain(|name| dylib.exports.contains(name));
+            dylib.thread_local_exports.retain(|name| dylib.exports.contains(name));
             dylib.thread_local_exports.sort_unstable();
             dylib.thread_local_exports.dedup();
             std::mem::take(&mut dylib.exports)
@@ -73,19 +71,13 @@ pub fn plan(
     // strong export in preference, where dyld would otherwise coalesce to the
     // first dylib's copy. `weak_choice` holds names whose chosen dylib
     // exports them weak.
-    let weak_exports: Vec<FxHashSet<&[u8]>> = dylibs
-        .iter()
-        .map(|dylib| dylib.weak_exports.iter().map(Vec::as_slice).collect())
-        .collect();
+    let weak_exports: Vec<FxHashSet<&[u8]>> =
+        dylibs.iter().map(|dylib| dylib.weak_exports.iter().map(Vec::as_slice).collect()).collect();
     let mut weak_choice: FxHashSet<NameId> = FxHashSet::default();
     for reexported in [false, true] {
         for (index, (dylib, exports)) in dylibs.iter().zip(&exports).enumerate() {
             let own = dylib.own_exports.min(exports.len());
-            let range = if reexported {
-                own..exports.len()
-            } else {
-                0..own
-            };
+            let range = if reexported { own..exports.len() } else { 0..own };
             let ordinal = DylibOrdinal::from_load_command_index_unchecked(index);
             let weak = &weak_exports[index];
             for name in &exports[range] {
@@ -107,32 +99,22 @@ pub fn plan(
             }
         }
     }
-    let loader = DylibOrdinal::from_raw(i64::from(
-        bald_macho_types::BIND_SPECIAL_DYLIB_MAIN_EXECUTABLE,
-    ));
+    let loader = DylibOrdinal::from_raw(i64::from(bald_macho_types::BIND_SPECIAL_DYLIB_MAIN_EXECUTABLE));
     for name in loader_exports {
         import_ordinal.insert(names.intern_unchecked(name), loader);
     }
     let flat = DylibOrdinal::from_raw(i64::from(bald_macho_types::BIND_SPECIAL_DYLIB_FLAT_LOOKUP));
     for name in dynamic_lookup {
-        import_ordinal
-            .entry(names.intern_unchecked(name.as_bytes()))
-            .or_insert(flat);
+        import_ordinal.entry(names.intern_unchecked(name.as_bytes())).or_insert(flat);
     }
-    Plan {
-        dylibs,
-        uses,
-        import_ordinal,
-    }
+    Plan { dylibs, uses, import_ordinal }
 }
 
 /// `-flat_namespace`: dyld finds every import by name in all images, so
 /// each binds with the flat-lookup ordinal, whichever dylib exports it.
 pub fn flatten(import_ordinal: &mut FxHashMap<NameId, DylibOrdinal>) {
     let flat = DylibOrdinal::from_raw(i64::from(bald_macho_types::BIND_SPECIAL_DYLIB_FLAT_LOOKUP));
-    import_ordinal
-        .values_mut()
-        .for_each(|ordinal| *ordinal = flat);
+    import_ordinal.values_mut().for_each(|ordinal| *ordinal = flat);
 }
 
 /// The indices of the dylibs none of `imports` comes from.
@@ -141,12 +123,9 @@ pub fn unused<'a>(
     imports: impl IntoIterator<Item = &'a NameId>,
     import_ordinal: &FxHashMap<NameId, DylibOrdinal>,
 ) -> Vec<usize> {
-    let used: FxHashSet<i64> = (imports.into_iter())
-        .filter_map(|name| import_ordinal.get(name).map(|ordinal| ordinal.raw()))
-        .collect();
-    (0..count)
-        .filter(|index| !used.contains(&(*index as i64 + 1)))
-        .collect()
+    let used: FxHashSet<i64> =
+        (imports.into_iter()).filter_map(|name| import_ordinal.get(name).map(|ordinal| ordinal.raw())).collect();
+    (0..count).filter(|index| !used.contains(&(*index as i64 + 1))).collect()
 }
 
 /// Drop the `unused` dylibs that are neither needed nor re-exported, of
@@ -246,17 +225,9 @@ mod tests {
             inlined: Vec::new(),
             allowable_clients: Vec::new(),
         };
-        let weak = DylibUse {
-            weak: true,
-            ..DylibUse::default()
-        };
+        let weak = DylibUse { weak: true, ..DylibUse::default() };
         let mut names = NameTable::default();
-        let plan = plan(
-            vec![dylib(), dylib()],
-            &[DylibUse::default(), weak],
-            (&[], &[]),
-            &mut names,
-        );
+        let plan = plan(vec![dylib(), dylib()], &[DylibUse::default(), weak], (&[], &[]), &mut names);
         assert_eq!(plan.dylibs.len(), 1);
         assert!(plan.uses[0].weak);
     }
@@ -287,15 +258,8 @@ mod tests {
                     autolinked: bits & 16 != 0,
                     ..DylibUse::default()
                 };
-                let auto = DylibUse {
-                    autolinked: true,
-                    ..DylibUse::default()
-                };
-                let uses = if reverse {
-                    [requested, auto]
-                } else {
-                    [auto, requested]
-                };
+                let auto = DylibUse { autolinked: true, ..DylibUse::default() };
+                let uses = if reverse { [requested, auto] } else { [auto, requested] };
                 let mut names = NameTable::default();
                 let mut second = dylib("/one");
                 second.exports = vec![b"_other".to_vec()];
@@ -309,34 +273,13 @@ mod tests {
                 assert!(names.find(b"_other").is_some());
                 let kept = result.uses[0];
                 assert_eq!(
-                    (
-                        kept.weak,
-                        kept.needed,
-                        kept.reexport,
-                        kept.upward,
-                        kept.autolinked
-                    ),
-                    (
-                        requested.weak,
-                        requested.needed,
-                        requested.reexport,
-                        requested.upward,
-                        requested.autolinked
-                    )
+                    (kept.weak, kept.needed, kept.reexport, kept.upward, kept.autolinked),
+                    (requested.weak, requested.needed, requested.reexport, requested.upward, requested.autolinked)
                 );
                 let value = names.find(b"_value").unwrap();
                 assert_eq!(result.import_ordinal[&value].raw(), 1);
-                strip(
-                    &[0, 1],
-                    true,
-                    &mut result.dylibs,
-                    &mut result.uses,
-                    &mut result.import_ordinal,
-                );
-                assert_eq!(
-                    result.dylibs.len(),
-                    usize::from(requested.needed || requested.reexport)
-                );
+                strip(&[0, 1], true, &mut result.dylibs, &mut result.uses, &mut result.import_ordinal);
+                assert_eq!(result.dylibs.len(), usize::from(requested.needed || requested.reexport));
             }
         }
     }

@@ -26,10 +26,7 @@ impl Snapshot {
         for _ in 0..decoded.counts.misses {
             cursor.next_path()?;
         }
-        let current: FxHashMap<_, _> = incoming
-            .iter()
-            .map(|(old, new)| (old.as_str(), new.as_str()))
-            .collect();
+        let current: FxHashMap<_, _> = incoming.iter().map(|(old, new)| (old.as_str(), new.as_str())).collect();
         let mut paths = Vec::new();
         let mut historical = false;
         for index in &self.direct_files {

@@ -98,11 +98,7 @@ pub fn repeated_members(units: &mut Vec<RawInput<'_>>, object_bytes: u64) -> u64
     }
     dedup_members(units, &mut [])
 }
-pub fn repeated_members_positioned(
-    units: &mut Vec<RawInput<'_>>,
-    object_bytes: u64,
-    positions: &mut [u32],
-) -> u64 {
+pub fn repeated_members_positioned(units: &mut Vec<RawInput<'_>>, object_bytes: u64, positions: &mut [u32]) -> u64 {
     if object_bytes < 256 << 20 {
         return 0;
     }
@@ -160,10 +156,7 @@ fn dedup_members(units: &mut Vec<RawInput<'_>>, positions: &mut [u32]) -> u64 {
                     entry.get().grouped.store(true, Ordering::Relaxed);
                 }
                 let read_until = member.read_until.load(Ordering::Relaxed);
-                entry
-                    .get()
-                    .read_until
-                    .fetch_max(read_until, Ordering::Relaxed);
+                entry.get().read_until.fetch_max(read_until, Ordering::Relaxed);
                 removed = removed.saturating_add(member.data.len() as u64);
                 kept -= 1;
                 false
@@ -250,10 +243,7 @@ mod tests {
             RawInput::Member(&repeated),
         ];
         let mut positions = [0, 1, 2, 3, 4, 5, 6, 7, 7];
-        assert_eq!(
-            repeated_members_positioned(&mut units, 256 << 20, &mut positions),
-            6
-        );
+        assert_eq!(repeated_members_positioned(&mut units, 256 << 20, &mut positions), 6);
         assert_eq!(positions, [0, 1, 1, 2, 3, 4, 5, 5, 5]);
         assert_eq!(units.len(), 5);
         assert!(matches!(&units[0], RawInput::Member(m) if std::ptr::eq(*m, &first)));

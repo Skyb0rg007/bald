@@ -29,10 +29,7 @@ fn stable_radix_sort(contributions: &mut Vec<Contribution>) {
     stable_radix_sort_reusing(contributions, &mut scratch);
 }
 
-fn stable_radix_sort_reusing(
-    contributions: &mut Vec<Contribution>,
-    scratch: &mut Vec<Contribution>,
-) {
+fn stable_radix_sort_reusing(contributions: &mut Vec<Contribution>, scratch: &mut Vec<Contribution>) {
     // One variability pass is cheaper than counting every invariant high byte
     // in the section-name and output-section keys.
     let first = contributions[0];
@@ -46,27 +43,19 @@ fn stable_radix_sort_reusing(
         if (key_diff >> shift) as u8 == 0 {
             continue;
         }
-        radix_pass(contributions, scratch, |contribution| {
-            (contribution.2 >> shift) as u8
-        });
+        radix_pass(contributions, scratch, |contribution| (contribution.2 >> shift) as u8);
         std::mem::swap(contributions, scratch);
     }
     for shift in (0..32).step_by(8) {
         if (output_diff >> shift) as u8 == 0 {
             continue;
         }
-        radix_pass(contributions, scratch, |contribution| {
-            (contribution.1.get() >> shift) as u8
-        });
+        radix_pass(contributions, scratch, |contribution| (contribution.1.get() >> shift) as u8);
         std::mem::swap(contributions, scratch);
     }
 }
 
-fn radix_pass(
-    source: &[Contribution],
-    destination: &mut [Contribution],
-    byte: impl Fn(&Contribution) -> u8 + Sync,
-) {
+fn radix_pass(source: &[Contribution], destination: &mut [Contribution], byte: impl Fn(&Contribution) -> u8 + Sync) {
     if source.len() >= LARGE_SORT_MIN_CONTRIBUTIONS && rayon::current_num_threads() > 1 {
         const CHUNK: usize = 16384;
         let counts: Vec<_> = source
@@ -88,20 +77,17 @@ fn radix_pass(
             }
         }
         let writer = bald_parallel_write::SharedMut::new(destination);
-        source
-            .par_chunks(CHUNK)
-            .zip(positions)
-            .for_each(|(chunk, mut positions)| {
-                for &value in chunk {
-                    let bucket = usize::from(byte(&value));
-                    // SAFETY: ordered bucket/chunk prefix sums assign each input
-                    // a unique output slot, preserving input order within a key.
-                    unsafe {
-                        writer.write(positions[bucket], value);
-                    }
-                    positions[bucket] += 1;
+        source.par_chunks(CHUNK).zip(positions).for_each(|(chunk, mut positions)| {
+            for &value in chunk {
+                let bucket = usize::from(byte(&value));
+                // SAFETY: ordered bucket/chunk prefix sums assign each input
+                // a unique output slot, preserving input order within a key.
+                unsafe {
+                    writer.write(positions[bucket], value);
                 }
-            });
+                positions[bucket] += 1;
+            }
+        });
         return;
     }
     let mut positions = [0usize; 256];
@@ -124,21 +110,13 @@ fn radix_pass(
 /// Keys are the first eight bytes of the full name (or GNU placement keys no
 /// name begins with); equal name keys fall back to the whole names, so
 /// `.CRT$XCA` sorts before `.CRT$XCAA` whatever the input order.
-fn key_order<'a>(
-    a_key: u64,
-    b_key: u64,
-    names: impl FnOnce() -> (&'a [u8], &'a [u8]),
-) -> std::cmp::Ordering {
+fn key_order<'a>(a_key: u64, b_key: u64, names: impl FnOnce() -> (&'a [u8], &'a [u8])) -> std::cmp::Ordering {
     let order = a_key.cmp(&b_key);
     if order != std::cmp::Ordering::Equal {
         return order;
     }
     let (a_name, b_name) = names();
-    if name_key(a_name) == a_key && name_key(b_name) == b_key {
-        a_name.cmp(b_name)
-    } else {
-        order
-    }
+    if name_key(a_name) == a_key && name_key(b_name) == b_key { a_name.cmp(b_name) } else { order }
 }
 
 pub fn order(
@@ -170,9 +148,7 @@ pub fn order(
         let Some(descriptor) = object.symbols.iter().find(|symbol| {
             symbol.storage_class == IMAGE_SYM_CLASS_EXTERNAL
                 && symbol.section_number > 0
-                && object
-                    .symbol_name(symbol)
-                    .starts_with(b"__DELAY_IMPORT_DESCRIPTOR_")
+                && object.symbol_name(symbol).starts_with(b"__DELAY_IMPORT_DESCRIPTOR_")
         }) else {
             continue;
         };
@@ -190,12 +166,7 @@ pub fn order(
             let symbol = object
                 .symbols
                 .get(relocation.symbol.index())
-                .with_context(|| {
-                    format!(
-                        "{}: relocation symbol is outside the symbol table",
-                        object.name
-                    )
-                })?;
+                .with_context(|| format!("{}: relocation symbol is outside the symbol table", object.name))?;
             tail_group.insert(object.symbol_name(symbol).to_vec(), group.clone());
         }
         import_heads.insert(group.clone());
@@ -211,8 +182,7 @@ pub fn order(
                 .symbols
                 .iter()
                 .find(|symbol| {
-                    symbol.storage_class == IMAGE_SYM_CLASS_EXTERNAL
-                        && symbol.section_number as usize == si + 1
+                    symbol.storage_class == IMAGE_SYM_CLASS_EXTERNAL && symbol.section_number as usize == si + 1
                 })
                 .map(|symbol| object.symbol_name(symbol).to_vec())
             else {
@@ -228,12 +198,7 @@ pub fn order(
                 let symbol = object
                     .symbols
                     .get(relocation.symbol.index())
-                    .with_context(|| {
-                        format!(
-                            "{}: relocation symbol is outside the symbol table",
-                            object.name
-                        )
-                    })?;
+                    .with_context(|| format!("{}: relocation symbol is outside the symbol table", object.name))?;
                 tail_group.insert(object.symbol_name(symbol).to_vec(), group.clone());
             }
         }
@@ -254,12 +219,7 @@ pub fn order(
                 let symbol = object
                     .symbols
                     .get(relocation.symbol.index())
-                    .with_context(|| {
-                        format!(
-                            "{}: relocation symbol is outside the symbol table",
-                            object.name
-                        )
-                    })?;
+                    .with_context(|| format!("{}: relocation symbol is outside the symbol table", object.name))?;
                 let name = object.symbol_name(symbol);
                 if import_heads.contains(name) {
                     group = Some(name.to_vec());
@@ -271,9 +231,7 @@ pub fn order(
             group = object
                 .symbols
                 .iter()
-                .filter(|symbol| {
-                    symbol.storage_class == IMAGE_SYM_CLASS_EXTERNAL && symbol.section_number == 0
-                })
+                .filter(|symbol| symbol.storage_class == IMAGE_SYM_CLASS_EXTERNAL && symbol.section_number == 0)
                 .find_map(|symbol| {
                     let name = object.symbol_name(symbol);
                     import_heads.get(name).cloned()
@@ -283,9 +241,7 @@ pub fn order(
             group = object
                 .symbols
                 .iter()
-                .filter(|symbol| {
-                    symbol.storage_class == IMAGE_SYM_CLASS_EXTERNAL && symbol.section_number == 0
-                })
+                .filter(|symbol| symbol.storage_class == IMAGE_SYM_CLASS_EXTERNAL && symbol.section_number == 0)
                 .find_map(|symbol| delay_heads.get(object.symbol_name(symbol)).cloned());
         }
         if let Some(group) = group {
@@ -310,37 +266,33 @@ pub fn order(
     // identical full section names remains contiguous while retaining input
     // order within that block, except for the GNU import groups above. Parallel
     // sorting only pays off for large contribution sets.
-    let compare =
-        |&(a_input, a_out, a_key): &(InputSectionRef, OutputSectionId, u64),
-         &(b_input, b_out, b_key): &(InputSectionRef, OutputSectionId, u64)| {
-            let a_object = a_input.object().index();
-            let b_object = b_input.object().index();
-            let out_order = a_out.cmp(&b_out);
-            if out_order != std::cmp::Ordering::Equal {
-                return out_order;
-            }
-            let name_order = key_order(a_key, b_key, || {
-                (
-                    objects[a_object].section_name_at(a_input.section().index()),
-                    objects[b_object].section_name_at(b_input.section().index()),
-                )
-            });
-            let grouped_import = name_order == std::cmp::Ordering::Equal
-                && matches!(a_key, IDATA_2_KEY | IDATA_4_KEY | IDATA_5_KEY);
-            if name_order != std::cmp::Ordering::Equal || !grouped_import {
-                return name_order;
-            }
-            import_group[a_object]
-                .cmp(&import_group[b_object])
-                .then_with(|| import_role[a_object].cmp(&import_role[b_object]))
-        };
+    let compare = |&(a_input, a_out, a_key): &(InputSectionRef, OutputSectionId, u64),
+                   &(b_input, b_out, b_key): &(InputSectionRef, OutputSectionId, u64)| {
+        let a_object = a_input.object().index();
+        let b_object = b_input.object().index();
+        let out_order = a_out.cmp(&b_out);
+        if out_order != std::cmp::Ordering::Equal {
+            return out_order;
+        }
+        let name_order = key_order(a_key, b_key, || {
+            (
+                objects[a_object].section_name_at(a_input.section().index()),
+                objects[b_object].section_name_at(b_input.section().index()),
+            )
+        });
+        let grouped_import =
+            name_order == std::cmp::Ordering::Equal && matches!(a_key, IDATA_2_KEY | IDATA_4_KEY | IDATA_5_KEY);
+        if name_order != std::cmp::Ordering::Equal || !grouped_import {
+            return name_order;
+        }
+        import_group[a_object]
+            .cmp(&import_group[b_object])
+            .then_with(|| import_role[a_object].cmp(&import_role[b_object]))
+    };
     let fixed_width_order = contributions.len() >= LARGE_SORT_MIN_CONTRIBUTIONS
         && contributions.iter().all(|&(input, _, key)| {
             !matches!(key, IDATA_2_KEY | IDATA_4_KEY | IDATA_5_KEY)
-                && objects[input.object().index()]
-                    .section_name_at(input.section().index())
-                    .len()
-                    <= 8
+                && objects[input.object().index()].section_name_at(input.section().index()).len() <= 8
         });
     if fixed_width_order {
         // Numeric order of the big-endian name key is bytewise COFF name
@@ -377,30 +329,12 @@ mod tests {
     #[test]
     fn equal_name_keys_compare_whole_names() {
         let key = |name: &'static [u8]| (name_key(name), name);
-        let mut names = [
-            key(b".CRT$XCZ"),
-            key(b".CRT$XCAA"),
-            key(b".CRT$XCA"),
-            key(b".CRT$XCU"),
-            key(b".CRT$XCAB"),
-        ];
+        let mut names = [key(b".CRT$XCZ"), key(b".CRT$XCAA"), key(b".CRT$XCA"), key(b".CRT$XCU"), key(b".CRT$XCAB")];
         names.sort_by(|a, b| key_order(a.0, b.0, || (a.1, b.1)));
         let sorted: Vec<&[u8]> = names.iter().map(|&(_, name)| name).collect();
-        assert_eq!(
-            sorted,
-            [
-                &b".CRT$XCA"[..],
-                b".CRT$XCAA",
-                b".CRT$XCAB",
-                b".CRT$XCU",
-                b".CRT$XCZ"
-            ]
-        );
+        assert_eq!(sorted, [&b".CRT$XCA"[..], b".CRT$XCAA", b".CRT$XCAB", b".CRT$XCU", b".CRT$XCZ"]);
         // GNU placement keys keep input order among themselves.
-        assert_eq!(
-            key_order(1, 1, || (&b".eh_frame$b"[..], &b".eh_frame$a"[..])),
-            std::cmp::Ordering::Equal
-        );
+        assert_eq!(key_order(1, 1, || (&b".eh_frame$b"[..], &b".eh_frame$a"[..])), std::cmp::Ordering::Equal);
     }
 
     #[test]

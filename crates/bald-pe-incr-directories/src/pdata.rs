@@ -18,24 +18,14 @@ pub fn rewrite(
     added: &[u8],
 ) -> Result<(), String> {
     let Some((out, used)) = state.pdata else {
-        return if added.is_empty() {
-            Ok(())
-        } else {
-            Err("the image has no exception table".into())
-        };
+        return if added.is_empty() { Ok(()) } else { Err("the image has no exception table".into()) };
     };
     let o = &state.outputs[out as usize];
     let start = o.file_off as usize;
-    let old = image
-        .read(start, used as usize)
-        .ok_or("the exception table is outside the image")?;
-    let table = tables::rebuild_pdata(&old, state.pdata_record(), removed, added)
-        .ok_or("the exception table is malformed")?;
-    let capacity = if o.reserve.1 == 0 {
-        o.size
-    } else {
-        o.reserve.1
-    };
+    let old = image.read(start, used as usize).ok_or("the exception table is outside the image")?;
+    let table =
+        tables::rebuild_pdata(&old, state.pdata_record(), removed, added).ok_or("the exception table is malformed")?;
+    let capacity = if o.reserve.1 == 0 { o.size } else { o.reserve.1 };
     if table.len() as u64 > capacity {
         return Err("the exception table's reserve is full".into());
     }

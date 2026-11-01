@@ -5,9 +5,7 @@ pub mod x86_errors;
 use anyhow::Result;
 use bald_elf_types::{Arch, R_X86_64_CODE_4_GOTTPOFF, STT_FUNC, STT_GNU_IFUNC};
 use bald_got_types::{GotEntry, GotTarget};
-use bald_input_types::{
-    FileId, FileRef, GlobalId, InputSymbolId, ObjectFile, SectionRelocationId, SymbolId,
-};
+use bald_input_types::{FileId, FileRef, GlobalId, InputSymbolId, ObjectFile, SectionRelocationId, SymbolId};
 use bald_layout_types::ImportKind;
 use bald_resolve_types::{Definition, Resolution};
 use bald_x86_got_relax::rex2_reg_to_rm;
@@ -80,18 +78,10 @@ fn dedup<T: Copy + Eq + std::hash::Hash>(items: &mut Vec<T>) {
 /// Whether a relocation target's address moves with the load address: a
 /// global the image relocates or imports, or a local defined in a section.
 #[inline(always)]
-pub fn target_moves(
-    obj: &ObjectFile,
-    global_flags: &[u8],
-    gidx: Option<GlobalId>,
-    si: usize,
-) -> bool {
+pub fn target_moves(obj: &ObjectFile, global_flags: &[u8], gidx: Option<GlobalId>, si: usize) -> bool {
     match gidx {
         Some(g) => global_flags[g.index()] & (GF_BASE_REL | GF_DYNAMIC) != 0,
-        None => obj
-            .symbols
-            .get(si)
-            .is_some_and(|s| !s.is_abs() && !s.is_undef()),
+        None => obj.symbols.get(si).is_some_and(|s| !s.is_abs() && !s.is_undef()),
     }
 }
 
@@ -122,13 +112,7 @@ pub fn symbol_name(obj: &ObjectFile, si: usize) -> String {
 /// A relocation against symbol `si` that position-independent code would
 /// not have used; `what` says why the output cannot carry it out. `name` is
 /// the target's relocation-name table.
-pub fn pic_error(
-    name: fn(u32) -> String,
-    obj: &ObjectFile,
-    rtype: u32,
-    si: usize,
-    what: &str,
-) -> anyhow::Error {
+pub fn pic_error(name: fn(u32) -> String, obj: &ObjectFile, rtype: u32, si: usize, what: &str) -> anyhow::Error {
     bald_error::unsupported(format!(
         "{}: {} against `{}` {what}; recompile with -fPIC",
         obj.name,
@@ -246,13 +230,7 @@ impl<'a> EhInputs<'a> {
     pub unsafe fn new(files: &'a [FileRef<'a>], placements: &'a [(usize, usize)]) -> Self {
         Self { files, placements }
     }
-    pub fn dead_target(
-        &self,
-        resolution: &Resolution<'_>,
-        file: FileId,
-        symbol: u32,
-        lld: bool,
-    ) -> bool {
+    pub fn dead_target(&self, resolution: &Resolution<'_>, file: FileId, symbol: u32, lld: bool) -> bool {
         bald_eh_frame_policy::dead_target(
             self.files,
             &resolution.globals,
@@ -270,9 +248,7 @@ impl<'a> EhInputs<'a> {
                 }
                 let row = (address as *const bald_layout_placement::Placement).wrapping_add(index);
                 // SAFETY: constructor guarantees validity and an immutable out_sec field.
-                unsafe {
-                    std::ptr::addr_of!((*row).out_sec).read() == bald_layout_placement::DROPPED
-                }
+                unsafe { std::ptr::addr_of!((*row).out_sec).read() == bald_layout_placement::DROPPED }
             },
         )
     }
@@ -325,21 +301,14 @@ pub fn notext_protected_words(arch: Arch, notext: bool, lld: bool, pic: bool) ->
     notext
         && !lld
         && !pic
-        && (arch.is_riscv()
-            || arch.is_arm()
-            || arch.is_ppc64()
-            || matches!(arch, Arch::S390x | Arch::Ppc32))
+        && (arch.is_riscv() || arch.is_arm() || arch.is_ppc64() || matches!(arch, Arch::S390x | Arch::Ppc32))
 }
 
 /// What an executable's read-only absolute word asks of the shared library
 /// symbol it names: a copy or canonical PLT entry ([`notext_protected_words`]).
 #[inline(always)]
 pub fn readonly_word_import(common: &ScanCommonInputs<'_>) -> ImportKind {
-    if common.notext_protected {
-        ImportKind::NotextDirect
-    } else {
-        ImportKind::Direct
-    }
+    if common.notext_protected { ImportKind::NotextDirect } else { ImportKind::Direct }
 }
 
 /// GNU ld under `-z nocopyreloc`: an executable's read-only absolute word
@@ -360,15 +329,7 @@ pub fn nocopy_object_word(common: &ScanCommonInputs<'_>, global: GlobalId) -> bo
 #[inline]
 pub fn nopie_weak_words(arch: Arch, lld: bool) -> bool {
     !lld && arch != Arch::Aarch64
-        && !matches!(
-            arch,
-            Arch::X86
-                | Arch::X86_64
-                | Arch::Riscv64
-                | Arch::Riscv32
-                | Arch::Riscv64Be
-                | Arch::Riscv32Be
-        )
+        && !matches!(arch, Arch::X86 | Arch::X86_64 | Arch::Riscv64 | Arch::Riscv32 | Arch::Riscv64Be | Arch::Riscv32Be)
         && !arch.is_loongarch()
 }
 
@@ -383,8 +344,7 @@ pub fn loader_type_word(arch: Arch, rtype: u32) -> bool {
     use bald_elf_m68k::{R_68K_8, R_68K_16, R_68K_PC32};
     use bald_elf_ppc32::{R_PPC_DTPREL32, R_PPC_REL32, R_PPC_TPREL32};
     use bald_elf_ppc64::{
-        R_PPC64_ADDR16, R_PPC64_ADDR32, R_PPC64_DTPREL64, R_PPC64_REL32, R_PPC64_REL64,
-        R_PPC64_TPREL64,
+        R_PPC64_ADDR16, R_PPC64_ADDR32, R_PPC64_DTPREL64, R_PPC64_REL32, R_PPC64_REL64, R_PPC64_TPREL64,
     };
     use bald_elf_sh4::R_SH_REL32;
     use bald_elf_sparc64 as sparc;
@@ -426,12 +386,7 @@ pub fn loader_type_word(arch: Arch, rtype: u32) -> bool {
     arch.is_ppc64()
         && matches!(
             rtype,
-            R_PPC64_DTPREL64
-                | R_PPC64_TPREL64
-                | R_PPC64_ADDR32
-                | R_PPC64_ADDR16
-                | R_PPC64_REL32
-                | R_PPC64_REL64
+            R_PPC64_DTPREL64 | R_PPC64_TPREL64 | R_PPC64_ADDR32 | R_PPC64_ADDR16 | R_PPC64_REL32 | R_PPC64_REL64
         )
         || arch.is_loongarch() && matches!(rtype, R_LARCH_TLS_DTPREL32 | R_LARCH_TLS_DTPREL64)
 }
@@ -475,8 +430,7 @@ pub fn check_narrow_field(
     let refused = if lld {
         flags & GF_INTERPOSABLE != 0
     } else {
-        gnu == NarrowField::RefuseAll
-            || gnu == NarrowField::RefuseWeak && flags & GF_UNDEFINED_WEAK != 0
+        gnu == NarrowField::RefuseAll || gnu == NarrowField::RefuseWeak && flags & GF_UNDEFINED_WEAK != 0
     };
     if refused {
         return Err(pic_error(
@@ -515,12 +469,7 @@ pub struct X86ScanOptions<'a> {
 /// address: a defined target the loader cannot preempt, whose value moves
 /// with a position-independent image. `global` holds a global target's
 /// flags; a local target is `local`. The scan and apply passes both ask.
-pub fn gotpcrel_relaxable(
-    global: Option<u8>,
-    local: &bald_elf_abi::Sym,
-    pic: bool,
-    ifuncs: bool,
-) -> bool {
+pub fn gotpcrel_relaxable(global: Option<u8>, local: &bald_elf_abi::Sym, pic: bool, ifuncs: bool) -> bool {
     match global {
         Some(flags) => {
             flags & (GF_RELAXABLE | GF_INTERPOSABLE) == GF_RELAXABLE
@@ -528,9 +477,7 @@ pub fn gotpcrel_relaxable(
                 && !(ifuncs && flags & GF_IFUNC != 0)
         }
         None => {
-            !local.is_undef()
-                && !(pic && local.is_abs()
-                    || ifuncs && local.sym_type() == bald_elf_types::STT_GNU_IFUNC)
+            !local.is_undef() && !(pic && local.is_abs() || ifuncs && local.sym_type() == bald_elf_types::STT_GNU_IFUNC)
         }
     }
 }
@@ -584,8 +531,7 @@ pub fn tlsgd_form(sec: &[u8], r_offset: u64) -> Option<GdForm> {
     }
     if off >= 4 && sec[off - 4..off] == [0x66, 0x48, 0x8d, 0x3d] {
         let call = &sec[off + 4..off + 8];
-        return (call == [0x66, 0x66, 0x48, 0xe8] || call == [0x66, 0x48, 0xff, 0x15])
-            .then_some(GdForm::Small);
+        return (call == [0x66, 0x66, 0x48, 0xe8] || call == [0x66, 0x48, 0xff, 0x15]).then_some(GdForm::Small);
     }
     (sec[off - 3..off] == [0x48, 0x8d, 0x3d] && large_model_call(sec, off)).then_some(GdForm::Large)
 }
@@ -610,11 +556,7 @@ pub fn tlsdesc_relaxable(sec: &[u8], r_offset: u64, apx: bool) -> bool {
     let (rex, opcode, modrm) = (sec[off - 3], sec[off - 2], sec[off - 1]);
     // REX.W, optionally REX.R for %r8-%r15; RIP-relative operand (mod 00,
     // rm 101) is what makes the displacement this relocation's field.
-    let prefix = if apx {
-        sec[off - 4] == 0xd5 && rex & 0x08 != 0
-    } else {
-        rex == 0x48 || rex == 0x4c
-    };
+    let prefix = if apx { sec[off - 4] == 0xd5 && rex & 0x08 != 0 } else { rex == 0x48 || rex == 0x4c };
     prefix && opcode == 0x8d && modrm & 0xc7 == 0x05
 }
 
@@ -665,14 +607,7 @@ pub fn gottpoff_relaxable(rtype: u32, sec: &[u8], r_offset: u64) -> Option<GotTp
 /// Rewrite the instruction ahead of a relaxable GOTTPOFF field in `dst` from
 /// its input bytes `src`; the caller then stores the TP offset in the field.
 /// `apx` marks the REX2 form, which has only the `mov` rewrite.
-pub fn rewrite_gottpoff(
-    dst: &mut [u8],
-    off: usize,
-    src: &[u8],
-    src_off: usize,
-    rewrite: GotTpRewrite,
-    apx: bool,
-) {
+pub fn rewrite_gottpoff(dst: &mut [u8], off: usize, src: &[u8], src_off: usize, rewrite: GotTpRewrite, apx: bool) {
     let (prefix, modrm) = (src[src_off - 3], src[src_off - 1]);
     let reg = (modrm >> 3) & 7;
     dst[off - 3] = if apx {
@@ -767,12 +702,7 @@ pub fn absolute_global(flags: u8) -> bool {
 /// position-independent output, which would resolve to the load address
 /// plus the value. GNU ld, lld and mold all refuse it.
 #[cold]
-pub fn absolute_pc_error(
-    name: fn(u32) -> String,
-    obj: &ObjectFile,
-    rtype: u32,
-    si: usize,
-) -> anyhow::Error {
+pub fn absolute_pc_error(name: fn(u32) -> String, obj: &ObjectFile, rtype: u32, si: usize) -> anyhow::Error {
     bald_error::unsupported(format!(
         "{}: relocation {} cannot refer to absolute symbol `{}` in a position-independent output",
         obj.name,
@@ -788,23 +718,12 @@ pub fn absolute_pc_error(
 /// only under `-z notext` in code).
 #[inline]
 pub fn dynamic_pc32(resolution: &Resolution, global: GlobalId) -> bool {
-    matches!(
-        resolution.globals[global.index()].def,
-        Definition::Dynamic {
-            sym_type: STT_FUNC | STT_GNU_IFUNC,
-            ..
-        }
-    )
+    matches!(resolution.globals[global.index()].def, Definition::Dynamic { sym_type: STT_FUNC | STT_GNU_IFUNC, .. })
 }
 
 #[cold]
 #[inline(never)]
-pub fn local_exec_error(
-    name: fn(u32) -> String,
-    obj: &ObjectFile,
-    rtype: u32,
-    si: usize,
-) -> anyhow::Error {
+pub fn local_exec_error(name: fn(u32) -> String, obj: &ObjectFile, rtype: u32, si: usize) -> anyhow::Error {
     bald_error::unsupported(format!(
         "{}: relocation {} cannot be used against symbol '{}', which a shared library \
          defines; recompile with -fPIC",
@@ -817,8 +736,8 @@ pub fn local_exec_error(
 /// Direct addresses of locally bound IFUNCs use a canonical IPLT in LLD.
 pub fn canonical_ifunc_address(machine: u16, kind: u32) -> bool {
     use bald_elf_types::{
-        EM_X86_64, R_X86_64_8, R_X86_64_16, R_X86_64_32, R_X86_64_32S, R_X86_64_64,
-        R_X86_64_GOTOFF64, R_X86_64_PC8, R_X86_64_PC16, R_X86_64_PC32, R_X86_64_PC64,
+        EM_X86_64, R_X86_64_8, R_X86_64_16, R_X86_64_32, R_X86_64_32S, R_X86_64_64, R_X86_64_GOTOFF64, R_X86_64_PC8,
+        R_X86_64_PC16, R_X86_64_PC32, R_X86_64_PC64,
     };
     if machine == bald_elf_types::EM_386 {
         return matches!(

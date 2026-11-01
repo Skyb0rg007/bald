@@ -7,10 +7,7 @@ use std::collections::HashSet;
 
 /// Buffer speculative LTO observations until the accepted pass is known.
 /// Errors emit their observations on scope exit; retries explicitly discard them.
-#[expect(
-    clippy::box_collection,
-    reason = "keep the disabled trace buffer pointer-sized"
-)]
+#[expect(clippy::box_collection, reason = "keep the disabled trace buffer pointer-sized")]
 #[derive(Default)]
 pub struct Deferred(Option<Box<Vec<String>>>);
 impl Deferred {
@@ -54,9 +51,7 @@ pub fn observe<'link, T: ExtractionInput<'link>>(
 ) {
     if let Some(pending) = pending {
         let mut lines = Vec::new();
-        visit(units, live, requested, lld, ir, |line| {
-            lines.push(line.to_string())
-        });
+        visit(units, live, requested, lld, ir, |line| lines.push(line.to_string()));
         pending.set(lines);
     } else {
         report(units, live, requested, lld, ir);
@@ -91,10 +86,7 @@ fn visit<'link, T: ExtractionInput<'link>>(
             }
             _ => {}
         }
-        output(format_args!(
-            "bald: {file}: {what} {}",
-            String::from_utf8_lossy(name)
-        ));
+        output(format_args!("bald: {file}: {what} {}", String::from_utf8_lossy(name)));
     };
     for (index, unit) in units.iter().enumerate() {
         match unit.extraction_view() {
@@ -103,41 +95,23 @@ fn visit<'link, T: ExtractionInput<'link>>(
                     emit(
                         object.name,
                         object.sym_name(symbol),
-                        if symbol.st_shndx == bald_elf_types::SHN_UNDEF {
-                            "reference to"
-                        } else {
-                            "definition of"
-                        },
+                        if symbol.st_shndx == bald_elf_types::SHN_UNDEF { "reference to" } else { "definition of" },
                     );
                 }
             }
             ExtractionView::Summary { name, syms, .. } => {
                 let is_ir = ir.is_some_and(|flags| flags[index]);
-                let display = if is_ir && !lld {
-                    format!("{name} (symbol from plugin)")
-                } else {
-                    name.to_owned()
-                };
+                let display = if is_ir && !lld { format!("{name} (symbol from plugin)") } else { name.to_owned() };
                 for symbol in syms {
                     let (symbol, defined) = match symbol {
-                        LazySym::Def(name) | LazySym::StrongDef(name) | LazySym::Common(name) => {
-                            (*name, true)
-                        }
+                        LazySym::Def(name) | LazySym::StrongDef(name) | LazySym::Common(name) => (*name, true),
                         LazySym::StrongUndef(name) | LazySym::WeakUndef(name) => (*name, false),
                     };
                     if live[index] {
                         if is_ir && defined && names.contains(symbol) {
                             ir_defined.insert(symbol);
                         }
-                        emit(
-                            &display,
-                            symbol,
-                            if defined {
-                                "definition of"
-                            } else {
-                                "reference to"
-                            },
-                        );
+                        emit(&display, symbol, if defined { "definition of" } else { "reference to" });
                     } else if lld && defined {
                         emit(name, symbol, "lazy definition of");
                     }
@@ -147,23 +121,10 @@ fn visit<'link, T: ExtractionInput<'link>>(
                 // DsoSym records occupy a single arena slice in dynsym order.
                 // Sort just requested keys, deduplicating repeated -y options;
                 // no extra index or traversal is added to ordinary DSO links.
-                let mut matches: Vec<_> = dso
-                    .defs
-                    .iter()
-                    .filter(|(name, _)| names.contains(**name))
-                    .collect();
-                matches
-                    .sort_unstable_by_key(|(name, symbol)| (**symbol as *const _ as usize, **name));
+                let mut matches: Vec<_> = dso.defs.iter().filter(|(name, _)| names.contains(**name)).collect();
+                matches.sort_unstable_by_key(|(name, symbol)| (**symbol as *const _ as usize, **name));
                 for (&symbol, _) in matches {
-                    emit(
-                        &dso.name,
-                        symbol,
-                        if lld {
-                            "shared definition of"
-                        } else {
-                            "definition of"
-                        },
-                    );
+                    emit(&dso.name, symbol, if lld { "shared definition of" } else { "definition of" });
                 }
             }
             ExtractionView::Object(_) => {}

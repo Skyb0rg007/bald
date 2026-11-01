@@ -15,20 +15,11 @@ fn main() {
         4096
     };
     let lower = case.starts_with("gnu-lower");
-    let (noname, private, data) = if lower {
-        ("noname", "private", "data")
-    } else {
-        ("NONAME", "PRIVATE", "DATA")
-    };
+    let (noname, private, data) = if lower { ("noname", "private", "data") } else { ("NONAME", "PRIVATE", "DATA") };
     let mut text = String::from("LIBRARY test.dll\nEXPORTS\n");
     for i in 0..count {
         match i % 4 {
-            0 => writeln!(
-                text,
-                "symbol_{i}=internal_{i} @{} {noname} {private}",
-                i + 1
-            )
-            .unwrap(),
+            0 => writeln!(text, "symbol_{i}=internal_{i} @{} {noname} {private}", i + 1).unwrap(),
             1 => writeln!(text, "\"symbol_{i}\" {data}").unwrap(),
             2 => writeln!(text, "symbol_{i}=OTHER.target_{i}").unwrap(),
             _ => writeln!(text, "symbol_{i}").unwrap(),

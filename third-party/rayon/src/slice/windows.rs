@@ -52,10 +52,7 @@ impl<T: Sync> IndexedParallelIterator for Windows<'_, T> {
     where
         CB: ProducerCallback<Self::Item>,
     {
-        callback.callback(WindowsProducer {
-            window_size: self.window_size,
-            slice: self.slice,
-        })
+        callback.callback(WindowsProducer { window_size: self.window_size, slice: self.slice })
     }
 }
 
@@ -77,14 +74,8 @@ impl<'data, T: Sync> Producer for WindowsProducer<'data, T> {
         let left = &self.slice[..left_index];
         let right = &self.slice[index..];
         (
-            WindowsProducer {
-                window_size: self.window_size,
-                slice: left,
-            },
-            WindowsProducer {
-                window_size: self.window_size,
-                slice: right,
-            },
+            WindowsProducer { window_size: self.window_size, slice: left },
+            WindowsProducer { window_size: self.window_size, slice: right },
         )
     }
 }
@@ -140,8 +131,6 @@ impl<T: Sync, const N: usize> IndexedParallelIterator for ArrayWindows<'_, T, N>
         CB: ProducerCallback<Self::Item>,
     {
         // TODO (MSRV 1.94): use our own producer and the standard `array_windows`
-        Windows::new(N, self.slice)
-            .map(|slice| slice.try_into().unwrap())
-            .with_producer(callback)
+        Windows::new(N, self.slice).map(|slice| slice.try_into().unwrap()).with_producer(callback)
     }
 }

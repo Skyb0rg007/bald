@@ -1,8 +1,6 @@
 //! Complete global preparation; section, resolution and order setup are untimed.
 use bald_elf_abi::Sym;
-use bald_elf_types::{
-    Arch, SHF_ALLOC, SHF_EXECINSTR, SHF_TLS, SHF_WRITE, SHN_ABS, SHT_NOBITS, SHT_PROGBITS,
-};
+use bald_elf_types::{Arch, SHF_ALLOC, SHF_EXECINSTR, SHF_TLS, SHF_WRITE, SHN_ABS, SHT_NOBITS, SHT_PROGBITS};
 use bald_input_name::NameHashContext;
 use bald_input_types::GlobalId;
 use bald_layout_assign_symbols::prep::{GlobalPrep, GlobalPrepRequest, prepare_globals};
@@ -35,20 +33,10 @@ fn capture(p: &GlobalPrep, globals: &[Global<'_>]) -> String {
         u64::from(p.other_mask),
         p.ifunc_address(IpltSlotId::from_usize_unchecked(3), 0x1000, 0x2000),
     ];
-    let mut text = format!(
-        "{values:?}\n{:?}\n{:?}\n",
-        p.sec_shndx,
-        globals.iter().map(|g| g.value()).collect::<Vec<_>>()
-    );
+    let mut text =
+        format!("{values:?}\n{:?}\n{:?}\n", p.sec_shndx, globals.iter().map(|g| g.value()).collect::<Vec<_>>());
     for shndx in [1, SHN_ABS] {
-        let sym = Sym {
-            st_name: 0,
-            st_info: 6,
-            st_other: 0,
-            st_shndx: shndx,
-            st_value: 0,
-            st_size: 0,
-        };
+        let sym = Sym { st_name: 0, st_info: 6, st_other: 0, st_shndx: shndx, st_value: 0, st_size: 0 };
         text.push_str(&format!(
             "{:?} {} {:?}\n",
             p.tls_offset(&sym, 1234, "input").map_err(|e| e.to_string()),
@@ -132,11 +120,7 @@ fn main() {
                 "code" => (SHF_ALLOC | SHF_EXECINSTR, SHT_PROGBITS, 16),
                 "data" => (SHF_ALLOC | SHF_WRITE, SHT_PROGBITS, 16),
                 "bss" => (SHF_ALLOC | SHF_WRITE, SHT_NOBITS, 16),
-                "excluded" => (
-                    if i % 2 == 0 { 0 } else { SHF_ALLOC },
-                    SHT_PROGBITS,
-                    if i % 2 == 0 { 16 } else { 0 },
-                ),
+                "excluded" => (if i % 2 == 0 { 0 } else { SHF_ALLOC }, SHT_PROGBITS, if i % 2 == 0 { 16 } else { 0 }),
                 "tbss" => (SHF_ALLOC | SHF_TLS | SHF_WRITE, SHT_NOBITS, 16),
                 "mixed" | "reverse" | "sparse" | "omitted" | "late" | "two" => match i % 8 {
                     0 | 1 => (SHF_ALLOC | SHF_EXECINSTR, SHT_PROGBITS, 16),
@@ -158,21 +142,11 @@ fn main() {
             } else {
                 format!(".s{i}")
             };
-            sections.push(fixtures::section(
-                name.as_bytes(),
-                flags,
-                typ,
-                size,
-                16,
-                0x400000 + i as u64 * 128,
-            ));
+            sections.push(fixtures::section(name.as_bytes(), flags, typ, size, 16, 0x400000 + i as u64 * 128));
         }
     }
-    let mut order: Vec<_> = recorded_order.unwrap_or_else(|| {
-        (0..sections.len())
-            .map(OutputSectionId::from_usize_unchecked)
-            .collect()
-    });
+    let mut order: Vec<_> =
+        recorded_order.unwrap_or_else(|| (0..sections.len()).map(OutputSectionId::from_usize_unchecked).collect());
     if shape == "reverse" {
         order.reverse();
     }
@@ -194,15 +168,10 @@ fn main() {
         if let Some(path) = std::env::var_os("BALD_BOUNDS_CAPTURE") {
             std::fs::write(path, &text).unwrap();
         }
-        let fingerprint = text
-            .bytes()
-            .fold(0u64, |h, b| h.wrapping_mul(31).wrapping_add(u64::from(b)));
+        let fingerprint = text.bytes().fold(0u64, |h, b| h.wrapping_mul(31).wrapping_add(u64::from(b)));
         let start = Instant::now();
         for _ in 0..iterations {
-            drop(black_box(bald_layout_segments::header_indices(
-                black_box(&sections),
-                black_box(&order),
-            )));
+            drop(black_box(bald_layout_segments::header_indices(black_box(&sections), black_box(&order))));
         }
         let ns = start.elapsed().as_nanos();
         println!(
@@ -211,11 +180,8 @@ fn main() {
         );
         return;
     }
-    let mut by_name: SectionNames = sections
-        .iter()
-        .enumerate()
-        .map(|(i, s)| (s.name.clone(), OutputSectionId::from_usize_unchecked(i)))
-        .collect();
+    let mut by_name: SectionNames =
+        sections.iter().enumerate().map(|(i, s)| (s.name.clone(), OutputSectionId::from_usize_unchecked(i))).collect();
     let bss = sections
         .iter()
         .position(|s| s.is_nobits() && s.flags & SHF_TLS == 0)
@@ -248,9 +214,8 @@ fn main() {
             Vec::new()
         }
     };
-    let offsets: Vec<_> = (0..if mode == "common" { 8 } else { 0 })
-        .map(|i| (GlobalId::from_usize_unchecked(i), i as u64 * 8))
-        .collect();
+    let offsets: Vec<_> =
+        (0..if mode == "common" { 8 } else { 0 }).map(|i| (GlobalId::from_usize_unchecked(i), i as u64 * 8)).collect();
     let make_resolution = || fixtures::resolution(keys.keys(), make_globals());
     let arch = match mode {
         "riscv" => Arch::Riscv64,
@@ -307,15 +272,10 @@ fn main() {
     if let Some(path) = std::env::var_os("BALD_BOUNDS_CAPTURE") {
         std::fs::write(path, &text).unwrap();
     }
-    let fingerprint = text
-        .bytes()
-        .fold(0u64, |h, b| h.wrapping_mul(31).wrapping_add(u64::from(b)));
+    let fingerprint = text.bytes().fold(0u64, |h, b| h.wrapping_mul(31).wrapping_add(u64::from(b)));
     // Ordinary requests do not mutate resolution. Commons get a fresh input per call.
-    let mut work: Vec<_> = if mode == "common" {
-        (0..iterations).map(|_| make_resolution()).collect()
-    } else {
-        Vec::new()
-    };
+    let mut work: Vec<_> =
+        if mode == "common" { (0..iterations).map(|_| make_resolution()).collect() } else { Vec::new() };
     let start = Instant::now();
     if mode == "common" {
         for r in &mut work {

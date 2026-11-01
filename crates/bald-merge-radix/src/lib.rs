@@ -24,25 +24,16 @@ pub struct PreparedOffsetMap<'link> {
 }
 
 impl<'link> PreparedOffsetMap<'link> {
-    pub const EMPTY: Self = Self {
-        slots: &[],
-        coarse: 0,
-    };
+    pub const EMPTY: Self = Self { slots: &[], coarse: 0 };
 
     pub fn wide(slots: &'link [u32]) -> Self {
-        Self {
-            slots: bytemuck::cast_slice(slots),
-            coarse: 0,
-        }
+        Self { slots: bytemuck::cast_slice(slots), coarse: 0 }
     }
 
     /// `coarse` holds one entry per (possibly partial) block of `fine`.
     pub fn compact(fine: &'link [u16], coarse: &'link [u32]) -> Self {
         debug_assert_eq!(coarse.len(), fine.len().div_ceil(BLOCK_BUCKETS));
-        Self {
-            slots: bytemuck::cast_slice(fine),
-            coarse: coarse.as_ptr() as usize,
-        }
+        Self { slots: bytemuck::cast_slice(fine), coarse: coarse.as_ptr() as usize }
     }
 
     #[inline]
@@ -74,23 +65,11 @@ impl OrderedRadix {
         // Debug strings average a few dozen bytes: about one bucket per
         // fragment, so reserve that and let rare outliers grow.
         let (fine, coarse, wide) = if compact {
-            (
-                Vec::with_capacity(fragments),
-                Vec::with_capacity(fragments.div_ceil(BLOCK_BUCKETS)),
-                Vec::new(),
-            )
+            (Vec::with_capacity(fragments), Vec::with_capacity(fragments.div_ceil(BLOCK_BUCKETS)), Vec::new())
         } else {
             (Vec::new(), Vec::new(), Vec::with_capacity(fragments))
         };
-        Self {
-            compact,
-            fine,
-            coarse,
-            wide,
-            base: 0,
-            next_bucket: 0,
-            last: None,
-        }
+        Self { compact, fine, coarse, wide, base: 0, next_bucket: 0, last: None }
     }
 
     #[inline]
@@ -179,9 +158,7 @@ mod tests {
         for case in 0..40 {
             let mut starts = vec![0u32];
             for _ in 0..(case * 37 + 1) {
-                seed = seed
-                    .wrapping_mul(6364136223846793005)
-                    .wrapping_add(1442695040888963407);
+                seed = seed.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407);
                 let step = match (seed >> 40) % 5 {
                     0 => 1 + (seed >> 20) as u32 % 3,
                     1 => 64,
@@ -195,11 +172,7 @@ mod tests {
                 for (fragment, &start) in starts.iter().enumerate() {
                     radix.push(fragment as u32, start);
                 }
-                assert_eq!(
-                    decode(radix.finish(&storage)),
-                    naive(&starts),
-                    "case {case}"
-                );
+                assert_eq!(decode(radix.finish(&storage)), naive(&starts), "case {case}");
             }
         }
     }
@@ -216,11 +189,7 @@ mod tests {
             vec![0, 1 << 20, (1 << 20) + 1, 2 << 20],
             dense,
         ] {
-            let expected = if starts.is_empty() {
-                Vec::new()
-            } else {
-                naive(&starts)
-            };
+            let expected = if starts.is_empty() { Vec::new() } else { naive(&starts) };
             for compact in [false, true] {
                 let storage = LinkStorage::new();
                 let mut builder = OrderedRadix::new(compact, starts.len());
@@ -231,17 +200,9 @@ mod tests {
                 assert_eq!(decode(map), expected);
                 if compact && !expected.is_empty() {
                     let fine: &[u16] = bytemuck::cast_slice(map.slots());
-                    for (actual, values) in fine
-                        .chunks(BLOCK_BUCKETS)
-                        .zip(expected.chunks(BLOCK_BUCKETS))
-                    {
+                    for (actual, values) in fine.chunks(BLOCK_BUCKETS).zip(expected.chunks(BLOCK_BUCKETS)) {
                         let base = values[0];
-                        assert!(
-                            actual
-                                .iter()
-                                .zip(values)
-                                .all(|(&a, &v)| u32::from(a) == v - base)
-                        );
+                        assert!(actual.iter().zip(values).all(|(&a, &v)| u32::from(a) == v - base));
                     }
                 }
             }

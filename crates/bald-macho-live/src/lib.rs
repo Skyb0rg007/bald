@@ -9,11 +9,7 @@ use bald_macho_names::{NameTable, ObjectNames};
 use bald_macho_unwind_graph as unwind;
 use bald_ragged_table::RaggedTable;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
-pub fn compute(
-    objects: &[MachoObject],
-    root_candidates: &[&[u8]],
-    keep_all_globals: bool,
-) -> LiveSections {
+pub fn compute(objects: &[MachoObject], root_candidates: &[&[u8]], keep_all_globals: bool) -> LiveSections {
     let (names, object_names) = index_names(objects);
     compute_with_edges(
         objects,
@@ -59,10 +55,7 @@ pub fn compute_with_edges(
     compute_rooted(
         objects,
         root_candidates,
-        roots::Globals {
-            all: keep_all_globals,
-            exported: None,
-        },
+        roots::Globals { all: keep_all_globals, exported: None },
         (names, object_names),
         edges,
         record_parents,
@@ -92,14 +85,8 @@ pub fn compute_rooted(
     let mut definitions = graph::definitions(objects, object_names, names);
     definitions.add_aliases(aliases, names);
     graph::add_objc_dispatcher(&mut definitions, objects, object_names, names);
-    let (roots, commons, private_common) = roots::collect(
-        objects,
-        root_candidates,
-        globals,
-        &definitions,
-        names,
-        object_names,
-    );
+    let (roots, commons, private_common) =
+        roots::collect(objects, root_candidates, globals, &definitions, names, object_names);
     let taken = not_taken(names.len());
     for name in commons {
         taken[name.index()].store(true, Ordering::Relaxed);
@@ -112,36 +99,25 @@ pub fn compute_rooted(
     let mut live = reachable(
         objects,
         object_names,
-        &graph::Taken {
-            definitions: &definitions,
-            taken: Some(&taken),
-        },
+        &graph::Taken { definitions: &definitions, taken: Some(&taken) },
         &edges,
         roots,
         record_parents,
     );
     live.names = (!globals.all || private_common).then(|| {
-        let mut referenced: Vec<bool> = taken
-            .iter()
-            .map(|taken| taken.load(Ordering::Relaxed))
-            .collect();
+        let mut referenced: Vec<bool> = taken.iter().map(|taken| taken.load(Ordering::Relaxed)).collect();
         // A synthesized selector call demands the dispatcher alias as well as
         // its atom. Otherwise export filtering drops the alias after GC.
         if aliases.iter().any(|(_, alias)| alias == "_objc_msgSend")
             && let Some(dispatcher) = names.find(b"_objc_msgSend")
             && objects.iter().enumerate().any(|(oi, object)| {
                 object.symbols.iter().enumerate().any(|(si, symbol)| {
-                    if !symbol.is_undef()
-                        || symbol.is_stab()
-                        || !object.sym_name(symbol).starts_with(b"_objc_msgSend$")
+                    if !symbol.is_undef() || symbol.is_stab() || !object.sym_name(symbol).starts_with(b"_objc_msgSend$")
                     {
                         return false;
                     }
-                    let name = object_names.get(
-                        bald_macho_ids::InputSymbolId::from_indices_unchecked(oi, si),
-                    );
-                    referenced[name.index()]
-                        && definitions.get(name.index()) == definitions.get(dispatcher.index())
+                    let name = object_names.get(bald_macho_ids::InputSymbolId::from_indices_unchecked(oi, si));
+                    referenced[name.index()] && definitions.get(name.index()) == definitions.get(dispatcher.index())
                 })
             })
         {
@@ -152,8 +128,7 @@ pub fn compute_rooted(
         loop {
             let mut changed = false;
             for (real, alias) in aliases {
-                if let (Some(real), Some(alias)) =
-                    (names.find(real.as_bytes()), names.find(alias.as_bytes()))
+                if let (Some(real), Some(alias)) = (names.find(real.as_bytes()), names.find(alias.as_bytes()))
                     && referenced[alias.index()]
                     && !referenced[real.index()]
                 {
@@ -190,10 +165,7 @@ pub fn compute_selected(
     let (mut roots, _, _) = roots::collect(
         objects,
         &[],
-        roots::Globals {
-            all: keep_all_globals,
-            exported: None,
-        },
+        roots::Globals { all: keep_all_globals, exported: None },
         &definitions,
         names,
         object_names,
@@ -202,23 +174,14 @@ pub fn compute_selected(
     // A localized link has no atom for an unchanged external definition.
     // Such an edge still activates a live_support contribution.
     for atom in roots::live_support(objects) {
-        if objects[atom.object().index()].sections[atom.section().index()]
-            .relocs
-            .iter()
-            .any(|r| {
-                r.is_extern()
-                    && objects[atom.object().index()]
-                        .symbols
-                        .get(r.symbolnum() as usize)
-                        .is_some()
-                    && external_live(object_names.get(
-                        bald_macho_ids::InputSymbolId::from_indices_unchecked(
-                            atom.object().index(),
-                            r.symbolnum() as usize,
-                        ),
-                    ))
-            })
-        {
+        if objects[atom.object().index()].sections[atom.section().index()].relocs.iter().any(|r| {
+            r.is_extern()
+                && objects[atom.object().index()].symbols.get(r.symbolnum() as usize).is_some()
+                && external_live(object_names.get(bald_macho_ids::InputSymbolId::from_indices_unchecked(
+                    atom.object().index(),
+                    r.symbolnum() as usize,
+                )))
+        }) {
             roots.push(atom);
         }
     }
@@ -226,10 +189,7 @@ pub fn compute_selected(
     reachable(
         objects,
         object_names,
-        &graph::Taken {
-            definitions: &definitions,
-            taken: Some(&taken),
-        },
+        &graph::Taken { definitions: &definitions, taken: Some(&taken) },
         &graph::unwind_edges(objects),
         roots,
         false,
@@ -256,9 +216,8 @@ fn reachable(
         atoms += row.len();
     }
     let marks: Vec<AtomicBool> = (0..atoms).map(|_| AtomicBool::new(false)).collect();
-    let parents: Vec<AtomicU64> = (0..if record_parents { atoms } else { 0 })
-        .map(|_| AtomicU64::new(u64::MAX))
-        .collect();
+    let parents: Vec<AtomicU64> =
+        (0..if record_parents { atoms } else { 0 }).map(|_| AtomicU64::new(u64::MAX)).collect();
     // Most references are to atoms already claimed; reading first leaves
     // their cache lines shared instead of pulling them to every core.
     let claim = |atom: &AtomId| {
@@ -290,13 +249,9 @@ fn reachable(
     // A live_support atom lives only once it refers to something live, as
     // ld64 decides: retry the unreached ones until none joins.
     let mut support = roots::live_support(objects);
-    let probe = graph::Taken {
-        definitions: definitions.definitions,
-        taken: None,
-    };
-    let is_marked = |atom: &AtomId| {
-        marks[starts[atom.object().index()] + atom.section().index()].load(Ordering::Relaxed)
-    };
+    let probe = graph::Taken { definitions: definitions.definitions, taken: None };
+    let is_marked =
+        |atom: &AtomId| marks[starts[atom.object().index()] + atom.section().index()].load(Ordering::Relaxed);
     loop {
         while !frontier.is_empty() {
             frontier = if frontier.len() < 64 {
@@ -327,9 +282,8 @@ fn reachable(
         parents: record_parents.then(|| {
             RaggedTable::from_fn(edges.iter().map(|row| row.len()), |object, section| {
                 let packed = parents[starts[object] + section].load(Ordering::Relaxed);
-                (packed != u64::MAX).then(|| {
-                    AtomId::from_indices_unchecked((packed >> 32) as usize, packed as u32 as usize)
-                })
+                (packed != u64::MAX)
+                    .then(|| AtomId::from_indices_unchecked((packed >> 32) as usize, packed as u32 as usize))
             })
         }),
     }

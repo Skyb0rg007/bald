@@ -22,18 +22,7 @@ fn object_bytes(directives: &[u8]) -> Vec<u8> {
 fn fixture(count: usize, sources: usize) -> Discovered<'static> {
     let mut outsecs = Vec::new();
     let mut out_index: rustc_hash::FxHashMap<&'static [u8], OutputSectionId> = Default::default();
-    for name in [
-        b"a".as_slice(),
-        b"b",
-        b"c",
-        b"d",
-        b"e",
-        b"f",
-        b"g",
-        b"h",
-        b"target",
-        b"unmoved",
-    ] {
+    for name in [b"a".as_slice(), b"b", b"c", b"d", b"e", b"f", b"g", b"h", b"target", b"unmoved"] {
         let id = OutputSectionId::from_usize_unchecked(outsecs.len());
         outsecs.push(OutSec {
             name: name.to_vec(),
@@ -63,33 +52,19 @@ fn fixture(count: usize, sources: usize) -> Discovered<'static> {
                 .collect()
         })
         .collect();
-    Discovered {
-        outsecs,
-        out_index,
-        placements,
-        contributions: Vec::new(),
-    }
+    Discovered { outsecs, out_index, placements, contributions: Vec::new() }
 }
 fn main() {
     let args: Vec<_> = std::env::args().filter(|a| a != "--bench").collect();
     let case = args.get(1).map(String::as_str).unwrap_or("8-65536");
-    let (place, case) = case
-        .strip_prefix("place-")
-        .map_or((false, case), |rest| (true, rest));
-    let (missing, case) = case
-        .strip_prefix("missing-")
-        .map_or((false, case), |rest| (true, rest));
+    let (place, case) = case.strip_prefix("place-").map_or((false, case), |rest| (true, rest));
+    let (missing, case) = case.strip_prefix("missing-").map_or((false, case), |rest| (true, rest));
     let (sources, count) = case.split_once('-').unwrap();
     let sources: usize = sources.parse().unwrap();
     let count: usize = count.parse().unwrap();
     let iterations: usize = args.get(2).map(|s| s.parse().unwrap()).unwrap_or(100);
     let directives = (0..sources)
-        .map(|i| {
-            format!(
-                " /merge:{}=target",
-                char::from(if missing { b'A' } else { b'a' } + i as u8)
-            )
-        })
+        .map(|i| format!(" /merge:{}=target", char::from(if missing { b'A' } else { b'a' } + i as u8)))
         .collect::<String>();
     let first = object_bytes(directives.as_bytes());
     let empty = object_bytes(&[]);
@@ -103,11 +78,7 @@ fn main() {
         if place {
             for (object, row) in discovered.placements.iter().enumerate() {
                 for (section, p) in row.iter().enumerate().filter(|(_, p)| !p.dropped) {
-                    discovered.contributions.push((
-                        InputSectionRef::from_indices_unchecked(object, section),
-                        p.out,
-                        0,
-                    ));
+                    discovered.contributions.push((InputSectionRef::from_indices_unchecked(object, section), p.out, 0));
                 }
             }
         }
@@ -124,15 +95,9 @@ fn main() {
         .unwrap();
         elapsed += start.elapsed();
         fingerprint = plan.placements.iter().flatten().fold(0u64, |h, p| {
-            h.wrapping_mul(31)
-                .wrapping_add(p.out.index() as u64)
-                .wrapping_mul(31)
-                .wrapping_add(p.off)
+            h.wrapping_mul(31).wrapping_add(p.out.index() as u64).wrapping_mul(31).wrapping_add(p.off)
         });
         black_box(plan);
     }
-    println!(
-        "{{\"ns\":{},\"fingerprint\":{fingerprint}}}",
-        elapsed.as_nanos()
-    );
+    println!("{{\"ns\":{},\"fingerprint\":{fingerprint}}}", elapsed.as_nanos());
 }

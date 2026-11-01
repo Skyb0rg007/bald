@@ -5,28 +5,15 @@ use bald_input_storage::LinkStorage;
 use bald_macho_core::{Arch, HeaderOptions, OutSec, OutputMode};
 use bald_macho_layout::{ImageLayout, LayoutOptions, LayoutRequest, layout_reusing};
 use bald_macho_section_renames::Routing;
-use bald_macho_types::{
-    S_ATTR_PURE_INSTRUCTIONS, S_THREAD_LOCAL_REGULAR, S_THREAD_LOCAL_ZEROFILL, S_ZEROFILL,
-};
+use bald_macho_types::{S_ATTR_PURE_INSTRUCTIONS, S_THREAD_LOCAL_REGULAR, S_THREAD_LOCAL_ZEROFILL, S_ZEROFILL};
 use bald_relink_reuse::{Key, Session};
 use std::{path::Path, sync::Arc};
 fn session(path: &Path) -> Arc<Session> {
     let storage = LinkStorage::new();
-    let cache = open_for_output(
-        &storage,
-        &CacheMode::Path(path.to_owned()),
-        &path.with_extension("out"),
-        1,
-        1,
-        0,
-        true,
-    )
-    .unwrap();
-    Session::open_proven(
-        CacheHandles::new(Some(&cache)).commit().read(),
-        "macho-order-test",
-    )
-    .unwrap()
+    let cache =
+        open_for_output(&storage, &CacheMode::Path(path.to_owned()), &path.with_extension("out"), 1, 1, 0, true)
+            .unwrap();
+    Session::open_proven(CacheHandles::new(Some(&cache)).commit().read(), "macho-order-test").unwrap()
 }
 fn section(name: &str, flags: u32, text: bool) -> OutSec {
     OutSec {
@@ -159,51 +146,19 @@ fn section_order_keeps_equal_keys_tls_groups_and_incremental_selectors() {
     ];
     for incremental in [false, true] {
         for (arm, arch) in [(false, Arch::X86_64), (true, Arch::Arm64)] {
-            for (dylib, mode) in [
-                (false, OutputMode::StaticExecutable),
-                (true, OutputMode::Dylib),
-            ] {
-                let header = HeaderOptions {
-                    incremental,
-                    ..HeaderOptions::default()
-                };
+            for (dylib, mode) in [(false, OutputMode::StaticExecutable), (true, OutputMode::Dylib)] {
+                let header = HeaderOptions { incremental, ..HeaderOptions::default() };
                 let expected = run(sections.clone(), &header, arch, mode, None);
-                assert_eq!(
-                    expected
-                        .0
-                        .text_out
-                        .iter()
-                        .map(|id| id.index())
-                        .collect::<Vec<_>>(),
-                    [1, 3, 0, 2]
-                );
-                let data = if incremental {
-                    [9, 4, 6, 5, 11, 7, 8, 10]
-                } else {
-                    [9, 4, 6, 11, 5, 7, 8, 10]
-                };
-                assert_eq!(
-                    expected
-                        .0
-                        .data_out
-                        .iter()
-                        .map(|id| id.index())
-                        .collect::<Vec<_>>(),
-                    data
-                );
+                assert_eq!(expected.0.text_out.iter().map(|id| id.index()).collect::<Vec<_>>(), [1, 3, 0, 2]);
+                let data = if incremental { [9, 4, 6, 5, 11, 7, 8, 10] } else { [9, 4, 6, 11, 5, 7, 8, 10] };
+                assert_eq!(expected.0.data_out.iter().map(|id| id.index()).collect::<Vec<_>>(), data);
                 let path = temp.path().join(format!("{incremental}-{arm}-{dylib}"));
                 let cold = session(&path);
-                assert_eq!(
-                    snapshot(&run(sections.clone(), &header, arch, mode, Some(&cold))),
-                    snapshot(&expected)
-                );
+                assert_eq!(snapshot(&run(sections.clone(), &header, arch, mode, Some(&cold))), snapshot(&expected));
                 cold.save();
                 let warm = session(&path);
                 assert!(warm.warm);
-                assert_eq!(
-                    snapshot(&run(sections.clone(), &header, arch, mode, Some(&warm))),
-                    snapshot(&expected)
-                );
+                assert_eq!(snapshot(&run(sections.clone(), &header, arch, mode, Some(&warm))), snapshot(&expected));
             }
         }
     }
@@ -215,22 +170,8 @@ fn utf8_names_keep_lexicographic_and_stable_tie_order() {
         section("__az", S_ATTR_PURE_INSTRUCTIONS, true),
         section("__aé", S_ATTR_PURE_INSTRUCTIONS, true),
     ];
-    let result = run(
-        sections,
-        &HeaderOptions::default(),
-        Arch::Arm64,
-        OutputMode::StaticExecutable,
-        None,
-    );
-    assert_eq!(
-        result
-            .0
-            .text_out
-            .iter()
-            .map(|id| id.index())
-            .collect::<Vec<_>>(),
-        [1, 0, 2]
-    );
+    let result = run(sections, &HeaderOptions::default(), Arch::Arm64, OutputMode::StaticExecutable, None);
+    assert_eq!(result.0.text_out.iter().map(|id| id.index()).collect::<Vec<_>>(), [1, 0, 2]);
 }
 
 fn legacy_key(sections: &[OutSec], header: &HeaderOptions) -> [u8; 16] {
@@ -282,19 +223,10 @@ fn borrowed_serialization_preserves_original_keys_bytes_and_replay() {
         section.reserved2 = 13 + i as u32;
     }
     for incremental in [false, true] {
-        let header = HeaderOptions {
-            incremental,
-            ..HeaderOptions::default()
-        };
+        let header = HeaderOptions { incremental, ..HeaderOptions::default() };
         let key = legacy_key(&sections, &header);
         let cold = session(&temp.path().join(format!("new-{incremental}")));
-        let mut expected = run(
-            sections.clone(),
-            &header,
-            Arch::Arm64,
-            OutputMode::StaticExecutable,
-            Some(&cold),
-        );
+        let mut expected = run(sections.clone(), &header, Arch::Arm64, OutputMode::StaticExecutable, Some(&cold));
         let original_bytes = wire_reference::plan(&expected.0, &expected.1);
         assert_eq!(cold.recorded(key).unwrap().as_ref(), original_bytes);
         // A distinctive parent result proves actual replay through the old key.
@@ -309,13 +241,7 @@ fn borrowed_serialization_preserves_original_keys_bytes_and_replay() {
         assert!(warm.warm);
         expected.0.text_vmsize = 0x12345;
         assert_eq!(
-            snapshot(&run(
-                sections.clone(),
-                &header,
-                Arch::Arm64,
-                OutputMode::StaticExecutable,
-                Some(&warm)
-            )),
+            snapshot(&run(sections.clone(), &header, Arch::Arm64, OutputMode::StaticExecutable, Some(&warm))),
             snapshot(&expected)
         );
     }
@@ -326,19 +252,10 @@ fn section_then_segment_rename_accepts_an_absent_source() {
     for arch in [Arch::Arm64, Arch::X86_64] {
         for reverse in [false, true] {
             let mut header = HeaderOptions::default();
-            header.section_renames.push([
-                "__DATA".into(),
-                "__original".into(),
-                "__CUSTOM".into(),
-                "__final".into(),
-            ]);
-            header
-                .segment_renames
-                .push(("__DATA".into(), "__CUSTOM".into()));
+            header.section_renames.push(["__DATA".into(), "__original".into(), "__CUSTOM".into(), "__final".into()]);
+            header.segment_renames.push(("__DATA".into(), "__CUSTOM".into()));
             if reverse {
-                header
-                    .segment_renames
-                    .insert(0, ("__absent".into(), "__CUSTOM".into()));
+                header.segment_renames.insert(0, ("__absent".into(), "__CUSTOM".into()));
             }
             let (_, sections) = run(
                 routed_inputs(
@@ -363,38 +280,17 @@ fn section_then_segment_rename_accepts_an_absent_source() {
 #[test]
 fn explicit_section_placement_overrides_automatic_const_data() {
     for name in ["__const", "__original"] {
-        let mut header = HeaderOptions {
-            data_const: Some(true),
-            ..HeaderOptions::default()
-        };
-        header.section_renames.push([
-            "__DATA".into(),
-            name.into(),
-            "__DATA".into(),
-            "__const".into(),
-        ]);
+        let mut header = HeaderOptions { data_const: Some(true), ..HeaderOptions::default() };
+        header.section_renames.push(["__DATA".into(), name.into(), "__DATA".into(), "__const".into()]);
         // A distinct target proves the explicit placement was applied.
         header.section_renames[0][3] = "__placed".into();
-        let (_, sections) = run(
-            routed_inputs(vec![section(name, 0, false)], &header),
-            &header,
-            Arch::Arm64,
-            OutputMode::Dylib,
-            None,
-        );
+        let (_, sections) =
+            run(routed_inputs(vec![section(name, 0, false)], &header), &header, Arch::Arm64, OutputMode::Dylib, None);
         assert_eq!(sections[0].segname, "__DATA");
         assert_eq!(sections[0].sectname, "__placed");
     }
-    let mut header = HeaderOptions {
-        data_const: Some(true),
-        ..HeaderOptions::default()
-    };
-    header.section_renames.push([
-        "__DATA".into(),
-        "__original".into(),
-        "__DATA".into(),
-        "__const".into(),
-    ]);
+    let mut header = HeaderOptions { data_const: Some(true), ..HeaderOptions::default() };
+    header.section_renames.push(["__DATA".into(), "__original".into(), "__DATA".into(), "__const".into()]);
     let (_, sections) = run(
         routed_inputs(vec![section("__original", 0, false)], &header),
         &header,
@@ -428,27 +324,12 @@ fn thread_variable_descriptors_have_pointer_alignment() {
             let path = temp.path().join("cache");
             let cold = session(&path);
             assert_eq!(
-                snapshot(&run(
-                    sections.clone(),
-                    &header,
-                    arch,
-                    OutputMode::Dylib,
-                    Some(&cold)
-                )),
+                snapshot(&run(sections.clone(), &header, arch, OutputMode::Dylib, Some(&cold))),
                 snapshot(&fresh)
             );
             cold.save();
             let warm = session(&path);
-            assert_eq!(
-                snapshot(&run(
-                    sections,
-                    &header,
-                    arch,
-                    OutputMode::Dylib,
-                    Some(&warm)
-                )),
-                snapshot(&fresh)
-            );
+            assert_eq!(snapshot(&run(sections, &header, arch, OutputMode::Dylib, Some(&warm))), snapshot(&fresh));
         }
     }
 }

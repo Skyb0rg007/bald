@@ -32,18 +32,14 @@ pub fn handle<'arg>(
     if !slash && !(arg.starts_with('-') && !arg.starts_with("--") && program_is_lld_link) {
         return Ok(false);
     }
-    let (key, value) = arg[1..]
-        .split_once(':')
-        .map_or((&arg[1..], None), |(k, v)| (k, Some(v)));
+    let (key, value) = arg[1..].split_once(':').map_or((&arg[1..], None), |(k, v)| (k, Some(v)));
     let lower = key.to_ascii_lowercase();
     let value_lower = value.map(str::to_ascii_lowercase);
     if value == Some("") && bald_args_pe_compat::empty_joined(key, state) {
         return Ok(true);
     }
     let required = || -> Result<&'arg str> {
-        value
-            .filter(|s| !s.is_empty())
-            .ok_or_else(|| msg(format!("{arg} requires a value")))
+        value.filter(|s| !s.is_empty()).ok_or_else(|| msg(format!("{arg} requires a value")))
     };
     let no_value = || -> Result<()> {
         if value.is_some() {
@@ -56,11 +52,7 @@ pub fn handle<'arg>(
         match value_lower.as_deref() {
             None => Ok(true),
             Some("no") => Ok(false),
-            Some(_) => Err(msg(format!(
-                "{arg}: expected {} or {}:NO",
-                &arg[..1 + key.len()],
-                &arg[..1 + key.len()]
-            ))),
+            Some(_) => Err(msg(format!("{arg}: expected {} or {}:NO", &arg[..1 + key.len()], &arg[..1 + key.len()]))),
         }
     };
     let pe = &mut state.pe;
@@ -107,10 +99,7 @@ pub fn handle<'arg>(
             pe.function_pad_min = Some(match value {
                 // The machine's default, resolved once the machine is known.
                 None | Some("") => u32::MAX,
-                Some(text) => match bald_args_pe_values::number(text)
-                    .ok()
-                    .and_then(|n| u32::try_from(n).ok())
-                {
+                Some(text) => match bald_args_pe_values::number(text).ok().and_then(|n| u32::try_from(n).ok()) {
                     Some(n) => n,
                     None => return Err(msg(format!("/functionpadmin: invalid argument: {text}"))),
                 },
@@ -118,9 +107,7 @@ pub fn handle<'arg>(
         }
         "dependentloadflag" => {
             let text = value.unwrap_or("");
-            let parsed = bald_args_pe_values::number(text)
-                .ok()
-                .and_then(|n| u16::try_from(n).ok());
+            let parsed = bald_args_pe_values::number(text).ok().and_then(|n| u16::try_from(n).ok());
             match parsed {
                 Some(n) => pe.dependent_load_flags = Some(n),
                 None => return Err(msg(format!("/dependentloadflag: invalid argument: {text}"))),
@@ -143,9 +130,7 @@ pub fn handle<'arg>(
             Some("unresolved") => pe.force_unresolved = true,
             Some("multiple") => pe.force_multiple = true,
             Some("multipleres") => pe.force_multiple_res = true,
-            Some(_) => bail!(
-                "{arg}: expected /FORCE, /FORCE:UNRESOLVED, /FORCE:MULTIPLE or /FORCE:MULTIPLERES"
-            ),
+            Some(_) => bail!("{arg}: expected /FORCE, /FORCE:UNRESOLVED, /FORCE:MULTIPLE or /FORCE:MULTIPLERES"),
         },
         "wholearchive" => match value {
             None => pe.whole_archive_all = true,
@@ -190,8 +175,7 @@ pub fn handle<'arg>(
         }
         "errorlimit" => {
             let text = value.unwrap_or("");
-            let Some(limit) = bald_args_spelling::numbers::llvm_signed(text, 10)
-                .and_then(|n| i32::try_from(n).ok())
+            let Some(limit) = bald_args_spelling::numbers::llvm_signed(text, 10).and_then(|n| i32::try_from(n).ok())
             else {
                 return Err(msg(format!("/errorlimit: number expected, but got {text}")));
             };
@@ -204,9 +188,7 @@ pub fn handle<'arg>(
         }
         "threads" => {
             let text = value.unwrap_or("");
-            match bald_args_spelling::numbers::llvm_unsigned(text, 0)
-                .and_then(|n| usize::try_from(n).ok())
-            {
+            match bald_args_spelling::numbers::llvm_unsigned(text, 0).and_then(|n| usize::try_from(n).ok()) {
                 Some(n) if n > 0 => state.common.threads = Some(n),
                 _ => bail!("/threads: expected a positive integer, but got '{text}'"),
             }
@@ -229,9 +211,9 @@ pub fn handle<'arg>(
         }
         "aligncomm" => {
             let value = required()?;
-            let valid = value.split_once(',').is_some_and(|(name, align)| {
-                !name.is_empty() && bald_args_pe_values::number(align).is_ok()
-            });
+            let valid = value
+                .split_once(',')
+                .is_some_and(|(name, align)| !name.is_empty() && bald_args_pe_values::number(align).is_ok());
             if !valid {
                 return Err(msg(format!("/aligncomm: invalid argument: {value}")));
             }
@@ -247,20 +229,15 @@ pub fn handle<'arg>(
         }
         "pdbstripped" => {
             required()?;
-            diagnostics.warn(format_args!(
-                "ignoring /pdbstripped flag, it is not yet supported"
-            ));
+            diagnostics.warn(format_args!("ignoring /pdbstripped flag, it is not yet supported"));
         }
         "nodbgdirmerge" => {
             no_value()?;
             pe.no_dbg_dir_merge = true;
         }
-        "exclude-symbols" => pe.excluded_symbols.extend(
-            required()?
-                .split(',')
-                .filter(|name| !name.is_empty())
-                .map(str::to_owned),
-        ),
+        "exclude-symbols" => {
+            pe.excluded_symbols.extend(required()?.split(',').filter(|name| !name.is_empty()).map(str::to_owned))
+        }
         "includeoptional" => pe.include_optional.push(required()?.to_owned()),
         "includeglob" => pe.include_glob.push(required()?.to_owned()),
         "discard-section" => pe.discard_sections.push(required()?.to_owned()),
@@ -325,23 +302,16 @@ pub fn handle<'arg>(
         }
         "inferasanlibs" => {
             no_value()?;
-            diagnostics.warn(format_args!(
-                "ignoring '/inferasanlibs', this flag is not supported"
-            ));
+            diagnostics.warn(format_args!("ignoring '/inferasanlibs', this flag is not supported"));
         }
         "link" => {
             no_value()?;
-            diagnostics.warn(format_args!(
-                "ignoring /link, did you pass it multiple times?"
-            ));
+            diagnostics.warn(format_args!("ignoring /link, did you pass it multiple times?"));
         }
         _ if bald_args_pe_compat::ignored(&lower, value) => {}
         _ if bald_args_pe_compat::lto_option(&lower, value, pe)? => {}
         _ if bald_args_pe_compat::unsupported(lower.as_str()) => {
-            return Err(msg(format!(
-                "option {} is not supported by bald",
-                &arg[..1 + key.len()]
-            )));
+            return Err(msg(format!("option {} is not supported by bald", &arg[..1 + key.len()])));
         }
         _ => return Ok(false),
     }

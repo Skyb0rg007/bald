@@ -1,12 +1,11 @@
 //! Mach-O backend tests: layout options.
 
 use bald_test_support_macho::image::{
-    LC_ID_DYLIB, Segment, dylib_commands, le32, macho_sections, read_at_vmaddr, section,
-    section_size, segments,
+    LC_ID_DYLIB, Segment, dylib_commands, le32, macho_sections, read_at_vmaddr, section, section_size, segments,
 };
 use bald_test_support_macho::macho::{
-    ARM64, Md, Sdk, assert_success, can_execute_macho, exit_code, exports_text, have_arm64_clang,
-    have_clangxx, have_tools, ld64, native_sdk, nm, nm_has, objdump_d, sym_addr,
+    ARM64, Md, Sdk, assert_success, can_execute_macho, exit_code, exports_text, have_arm64_clang, have_clangxx,
+    have_tools, ld64, native_sdk, nm, nm_has, objdump_d, sym_addr,
 };
 use std::{
     path::{Path, PathBuf},
@@ -144,16 +143,10 @@ fn dead_strip_keeps_symbols_referenced_dynamically() {
         let exe = t.link_to_ok(&format!("{label}.out"), &[&object], &sdk.with(&flags));
         let symbols = bald_test_support_macho::macho::nm_with(&["-m"], &exe);
         assert!(
-            symbols
-                .lines()
-                .any(|line| line.contains("[referenced dynamically]") && line.ends_with(" _rd")),
+            symbols.lines().any(|line| line.contains("[referenced dynamically]") && line.ends_with(" _rd")),
             "{label}:\n{symbols}"
         );
-        assert_eq!(
-            symbols.lines().any(|line| line.ends_with(" _plain")),
-            label == "plain",
-            "{label}:\n{symbols}"
-        );
+        assert_eq!(symbols.lines().any(|line| line.ends_with(" _plain")), label == "plain", "{label}:\n{symbols}");
     }
 }
 
@@ -186,20 +179,10 @@ _ls2: .quad _deadfn
     let exe = t.link_to_ok("support.out", &[&object], &sdk.with(&["-dead_strip"]));
     let symbols = nm(&exe);
     for kept in ["_ls", "_kept_by_support", "_main"] {
-        assert!(
-            symbols
-                .lines()
-                .any(|line| line.ends_with(&format!(" {kept}"))),
-            "{kept} was stripped:\n{symbols}"
-        );
+        assert!(symbols.lines().any(|line| line.ends_with(&format!(" {kept}"))), "{kept} was stripped:\n{symbols}");
     }
     for dropped in ["_ls2", "_deadfn"] {
-        assert!(
-            !symbols
-                .lines()
-                .any(|line| line.ends_with(&format!(" {dropped}"))),
-            "{dropped} survived:\n{symbols}"
-        );
+        assert!(!symbols.lines().any(|line| line.ends_with(&format!(" {dropped}"))), "{dropped} survived:\n{symbols}");
     }
 }
 
@@ -234,24 +217,12 @@ fn dead_strip_removes_unreachable_code_and_keeps_exceptions() {
 
     let mut text = Vec::new();
     for (label, extra) in [("plain", vec![]), ("strip", vec!["-dead_strip"])] {
-        let exe = t.link_to_ok(
-            &format!("ds_{label}.out"),
-            &[&obj],
-            &sdk.with(&[&extra[..], &["-lc++"]].concat()),
-        );
-        assert_eq!(
-            exit_code(&exe),
-            Some(42),
-            "{label}: the program misbehaved (exceptions broken by stripping?)"
-        );
+        let exe = t.link_to_ok(&format!("ds_{label}.out"), &[&obj], &sdk.with(&[&extra[..], &["-lc++"]].concat()));
+        assert_eq!(exit_code(&exe), Some(42), "{label}: the program misbehaved (exceptions broken by stripping?)");
         text.push(section_size(&exe, "__text"));
         if label == "strip" {
             for dead in ["_never_called", "_also_never"] {
-                assert!(
-                    !nm_has(&exe, dead),
-                    "-dead_strip kept {dead}:\n{}",
-                    nm(&exe)
-                );
+                assert!(!nm_has(&exe, dead), "-dead_strip kept {dead}:\n{}", nm(&exe));
             }
         }
     }
@@ -288,18 +259,10 @@ fn data_atoms_keep_offset_references_pointing_at_the_right_bytes() {
            if (helper(0) == 12345678) return 4;\n\
            return 42; }\n";
     for arch in [ARM64, "x86_64-apple-macos11"] {
-        let obj = t.compile(
-            &["clang", "-target", arch],
-            &format!("da_{arch}.c"),
-            src,
-            &["-isysroot", &sdk.path, "-O2"],
-        );
+        let obj =
+            t.compile(&["clang", "-target", arch], &format!("da_{arch}.c"), src, &["-isysroot", &sdk.path, "-O2"]);
         // -dead_strip is what turns atom splitting on.
-        let exe = t.link_to_ok(
-            &format!("da_{arch}.out"),
-            &[&obj],
-            &sdk.with(&["-dead_strip"]),
-        );
+        let exe = t.link_to_ok(&format!("da_{arch}.out"), &[&obj], &sdk.with(&["-dead_strip"]));
         if !arch.starts_with("arm64") {
             continue; // linked, but this host cannot run it
         }
@@ -327,21 +290,11 @@ fn undefined_symbols_in_a_bundle_are_an_error_unless_dynamic_lookup() {
     );
 
     let (_, out) = t.link_to("strict.bundle", &[&plug], &sdk.with(&["-bundle"]));
-    assert!(
-        !out.status.success(),
-        "an undefined symbol in a bundle linked silently; it will fail at dlopen instead"
-    );
+    assert!(!out.status.success(), "an undefined symbol in a bundle linked silently; it will fail at dlopen instead");
     let err = String::from_utf8_lossy(&out.stderr);
-    assert!(
-        err.contains("host_provides"),
-        "the error must name the symbol, got: {err}"
-    );
+    assert!(err.contains("host_provides"), "the error must name the symbol, got: {err}");
 
-    let bundle = t.link_to_ok(
-        "dyn.bundle",
-        &[&plug],
-        &sdk.with(&["-bundle", "-undefined", "dynamic_lookup"]),
-    );
+    let bundle = t.link_to_ok("dyn.bundle", &[&plug], &sdk.with(&["-bundle", "-undefined", "dynamic_lookup"]));
 
     // A host that defines the symbol, loads the bundle, and calls into it.
     let host = t.host_exe(
@@ -356,11 +309,7 @@ fn undefined_symbols_in_a_bundle_are_an_error_unless_dynamic_lookup() {
         &["-target", ARM64, "-isysroot", &sdk.path],
     );
     let run = Command::new(&host).arg(&bundle).output().unwrap();
-    assert_eq!(
-        run.status.code(),
-        Some(42),
-        "the dynamic-lookup symbol did not bind to the loader's definition"
-    );
+    assert_eq!(run.status.code(), Some(42), "the dynamic-lookup symbol did not bind to the loader's definition");
 }
 
 /// `-compatibility_version` and `-current_version` reach LC_ID_DYLIB in the
@@ -391,23 +340,13 @@ fn dylib_versions_are_recorded_and_validated() {
         .rfind(|c| c.cmd == LC_ID_DYLIB)
         .map(|c| (c.current, c.compat));
     // 4.5.6 -> 0x00040506, 2.3.0 -> 0x00020300
-    assert_eq!(
-        found,
-        Some((0x0004_0506, 0x0002_0300)),
-        "LC_ID_DYLIB versions"
-    );
+    assert_eq!(found, Some((0x0004_0506, 0x0002_0300)), "LC_ID_DYLIB versions");
 
     for bad in ["1.0.256", "70000.0", "nope", "1.2.3.4"] {
         let (_, out) = t.link_to(
             &format!("bad{bad}.dylib"),
             &[&o],
-            &sdk.with(&[
-                "-dylib",
-                "-install_name",
-                "/tmp/x.dylib",
-                "-current_version",
-                bad,
-            ]),
+            &sdk.with(&["-dylib", "-install_name", "/tmp/x.dylib", "-current_version", bad]),
         );
         assert!(!out.status.success(), "-current_version {bad} was accepted");
     }
@@ -425,29 +364,14 @@ fn macho_flags_starting_with_m_are_not_read_as_emulations() {
     let map = t.path("m.map");
     let map = map.to_str().unwrap();
     for extra in [vec!["-multiply_defined", "suppress"], vec!["-map", map]] {
-        let exe = t.link_to_ok(
-            &format!("m{}.out", extra[0].len()),
-            &[&o],
-            &sdk.with(&extra),
-        );
+        let exe = t.link_to_ok(&format!("m{}.out", extra[0].len()), &[&o], &sdk.with(&extra));
         check_exit(&exe, 42);
     }
 
-    let exe = t.link_to_ok(
-        "max-common-align.out",
-        &[&o],
-        &sdk.with(&["-max_default_common_align", "8"]),
-    );
+    let exe = t.link_to_ok("max-common-align.out", &[&o], &sdk.with(&["-max_default_common_align", "8"]));
     check_exit(&exe, 42);
-    let (_, out) = t.link_to(
-        "bad-common-align.out",
-        &[&o],
-        &sdk.with(&["-max_default_common_align", "bad!"]),
-    );
-    assert!(
-        !out.status.success(),
-        "an invalid alignment cap was accepted"
-    );
+    let (_, out) = t.link_to("bad-common-align.out", &[&o], &sdk.with(&["-max_default_common_align", "bad!"]));
+    assert!(!out.status.success(), "an invalid alignment cap was accepted");
     let error = String::from_utf8_lossy(&out.stderr);
     assert!(
         error.contains("-max_default_common_align")
@@ -475,33 +399,15 @@ fn dependency_info_records_the_inputs_and_the_output() {
     let mut i = 0usize;
     while i < raw.len() {
         let op = raw[i];
-        let end = raw[i + 1..]
-            .iter()
-            .position(|&b| b == 0)
-            .expect("unterminated record")
-            + i
-            + 1;
+        let end = raw[i + 1..].iter().position(|&b| b == 0).expect("unterminated record") + i + 1;
         recs.push((op, String::from_utf8_lossy(&raw[i + 1..end]).into_owned()));
         i = end + 1;
     }
-    assert_eq!(
-        recs.first().map(|r| r.0),
-        Some(0x00),
-        "first record is the linker version"
-    );
+    assert_eq!(recs.first().map(|r| r.0), Some(0x00), "first record is the linker version");
+    assert!(recs[0].1.starts_with("bald "), "version record: {}", recs[0].1);
+    assert!(recs.iter().any(|(op, p)| *op == 0x10 && p.ends_with("dep.o")), "the object input is not listed: {recs:?}");
     assert!(
-        recs[0].1.starts_with("bald "),
-        "version record: {}",
-        recs[0].1
-    );
-    assert!(
-        recs.iter()
-            .any(|(op, p)| *op == 0x10 && p.ends_with("dep.o")),
-        "the object input is not listed: {recs:?}"
-    );
-    assert!(
-        recs.iter()
-            .any(|(op, p)| *op == 0x40 && p == &exe.display().to_string()),
+        recs.iter().any(|(op, p)| *op == 0x40 && p == &exe.display().to_string()),
         "the output is not listed: {recs:?}"
     );
 }
@@ -523,11 +429,7 @@ fn exported_symbols_list_demotes_everything_else_to_local() {
     let list = t.path("exports.txt");
     std::fs::write(&list, "_main\n_keep_me\n").unwrap();
     let list_s = list.display().to_string();
-    let exe = t.link_to_ok(
-        "ex.out",
-        &[&o],
-        &sdk.with(&["-exported_symbols_list", &list_s]),
-    );
+    let exe = t.link_to_ok("ex.out", &[&o], &sdk.with(&["-exported_symbols_list", &list_s]));
     assert_eq!(exit_code(&exe), Some(42), "the program stopped working");
 
     // Defined symbols and their nm class, ignoring undefined imports.
@@ -541,15 +443,11 @@ fn exported_symbols_list_demotes_everything_else_to_local() {
         })
         .collect();
     defined.sort();
-    let want: Vec<(String, String)> = [
-        ("__mh_execute_header", "t"),
-        ("_hide_me", "t"),
-        ("_keep_me", "T"),
-        ("_main", "T"),
-    ]
-    .iter()
-    .map(|(n, k)| (n.to_string(), k.to_string()))
-    .collect();
+    let want: Vec<(String, String)> =
+        [("__mh_execute_header", "t"), ("_hide_me", "t"), ("_keep_me", "T"), ("_main", "T")]
+            .iter()
+            .map(|(n, k)| (n.to_string(), k.to_string()))
+            .collect();
     assert_eq!(defined, want, "uppercase means still external:\n{syms}");
 }
 
@@ -569,11 +467,7 @@ fn sectcreate_embeds_a_file_as_a_section() {
     std::fs::write(&plist, body).unwrap();
     let plist_s = plist.display().to_string();
 
-    let exe = t.link_to_ok(
-        "sc.out",
-        &[&o],
-        &sdk.with(&["-sectcreate", "__TEXT", "__info_plist", &plist_s]),
-    );
+    let exe = t.link_to_ok("sc.out", &[&o], &sdk.with(&["-sectcreate", "__TEXT", "__info_plist", &plist_s]));
     assert_eq!(exit_code(&exe), Some(42), "the program stopped working");
 
     let d = std::fs::read(&exe).unwrap();
@@ -587,73 +481,35 @@ fn sectcreate_embeds_a_file_as_a_section() {
     let (foff, size, seg) = found.expect("__info_plist is not in the output");
     assert_eq!(seg, "__TEXT");
     assert_eq!(size, body.len(), "section size");
-    assert_eq!(
-        &d[foff..foff + size],
-        body.as_bytes(),
-        "the contents did not survive"
-    );
+    assert_eq!(&d[foff..foff + size], body.as_bytes(), "the contents did not survive");
 
     // A segment bald does not otherwise emit gets one of its own.
     let custom = t.link_to_ok(
         "sc_custom.out",
         &[&o],
-        &sdk.with(&[
-            "-sectcreate",
-            "__CUSTOM",
-            "__blob",
-            &plist_s,
-            "-segprot",
-            "__CUSTOM",
-            "r",
-            "r",
-        ]),
+        &sdk.with(&["-sectcreate", "__CUSTOM", "__blob", &plist_s, "-segprot", "__CUSTOM", "r", "r"]),
     );
-    assert_eq!(
-        exit_code(&custom),
-        Some(42),
-        "a custom segment broke the program"
-    );
+    assert_eq!(exit_code(&custom), Some(42), "a custom segment broke the program");
 
-    let custom_segments: Vec<Segment> = segments(&std::fs::read(&custom).unwrap())
-        .into_iter()
-        .filter(|s| s.name == "__CUSTOM")
-        .collect();
+    let custom_segments: Vec<Segment> =
+        segments(&std::fs::read(&custom).unwrap()).into_iter().filter(|s| s.name == "__CUSTOM").collect();
     for s in custom_segments.iter().flat_map(|seg| &seg.sections) {
-        assert_eq!(
-            s.segment, "__CUSTOM",
-            "the section names a segment it is not in"
-        );
+        assert_eq!(s.segment, "__CUSTOM", "the section names a segment it is not in");
     }
-    let seg = custom_segments
-        .last()
-        .expect("no __CUSTOM segment was emitted");
+    let seg = custom_segments.last().expect("no __CUSTOM segment was emitted");
     let secs: Vec<&str> = seg.sections.iter().map(|s| s.name.as_str()).collect();
     assert_eq!(secs, vec!["__blob"], "__CUSTOM holds the wrong sections");
     // -segprot asked for read-only; the default for a data segment is rw.
-    assert_eq!(
-        (seg.maxprot, seg.initprot),
-        (1, 1),
-        "-segprot did not set the protections"
-    );
+    assert_eq!((seg.maxprot, seg.initprot), (1, 1), "-segprot did not set the protections");
 
     // A protection that is not r/w/x is a mistake, not something to ignore.
-    let (_, out) = t.link_to(
-        "sc_badprot.out",
-        &[&o],
-        &sdk.with(&["-segprot", "__DATA", "rq", "r"]),
-    );
+    let (_, out) = t.link_to("sc_badprot.out", &[&o], &sdk.with(&["-segprot", "__DATA", "rq", "r"]));
     assert!(!out.status.success(), "-segprot rq was accepted");
 
     // A missing file fails before anything is written.
-    let (_, out) = t.link_to(
-        "sc_missing.out",
-        &[&o],
-        &sdk.with(&["-sectcreate", "__TEXT", "__x", "/nonexistent/nope"]),
-    );
-    assert!(
-        !out.status.success(),
-        "a missing -sectcreate file was accepted"
-    );
+    let (_, out) =
+        t.link_to("sc_missing.out", &[&o], &sdk.with(&["-sectcreate", "__TEXT", "__x", "/nonexistent/nope"]));
+    assert!(!out.status.success(), "a missing -sectcreate file was accepted");
 }
 
 /// `-sectalign` raises a section's alignment; under-aligning is the direction
@@ -665,8 +521,7 @@ fn sectalign_raises_a_sections_alignment() {
     };
     let t = Md::new();
     let o = t.cc("sa.c", "int main(void){ return 42; }\n");
-    let text_addr =
-        |exe: &Path| section(&std::fs::read(exe).unwrap(), "__text").map_or(0, |s| s.address);
+    let text_addr = |exe: &Path| section(&std::fs::read(exe).unwrap(), "__text").map_or(0, |s| s.address);
 
     let plain = t.link_to_ok("sa_plain.out", &[&o], &sdk.libs());
     let before = text_addr(&plain);
@@ -678,25 +533,13 @@ fn sectalign_raises_a_sections_alignment() {
             &[&o],
             &sdk.with(&["-sectalign", "__TEXT", "__text", spelling]),
         );
-        assert_eq!(
-            exit_code(&exe),
-            Some(42),
-            "{spelling}: the program stopped working"
-        );
+        assert_eq!(exit_code(&exe), Some(42), "{spelling}: the program stopped working");
         let after = text_addr(&exe);
         assert_ne!(after, before, "{spelling}: -sectalign changed nothing");
-        assert_eq!(
-            after % 0x4000,
-            0,
-            "{spelling}: __text at {after:#x} is not 16K-aligned"
-        );
+        assert_eq!(after % 0x4000, 0, "{spelling}: __text at {after:#x} is not 16K-aligned");
     }
 
-    let (_, out) = t.link_to(
-        "sa_bad.out",
-        &[&o],
-        &sdk.with(&["-sectalign", "__TEXT", "__text", "3"]),
-    );
+    let (_, out) = t.link_to("sa_bad.out", &[&o], &sdk.with(&["-sectalign", "__TEXT", "__text", "3"]));
     assert!(!out.status.success(), "-sectalign 3 was accepted");
 }
 
@@ -717,11 +560,7 @@ fn large_section_alignments_are_honoured() {
     );
     let exe = t.link_to_ok("big.out", &[&o], &sdk.libs());
     assert_eq!(sym_addr(&exe, "_x") % 0x1_0000, 0, "_x is not 64K-aligned");
-    assert_eq!(
-        sym_addr(&exe, "_page") % 0x10_0000,
-        0,
-        "_page is not 1M-aligned"
-    );
+    assert_eq!(sym_addr(&exe, "_page") % 0x10_0000, 0, "_page is not 1M-aligned");
     check_exit(&exe, 1 + i32::from(b'a'));
 }
 
@@ -747,18 +586,12 @@ fn alignment_padding_does_not_count_as_image_contents() {
     let mut bytes = std::fs::read(&o).unwrap();
     for name in [&b"__const\0"[..], b"__data\0"] {
         // section_64: align follows the names, address, size and offset.
-        let header = (bytes.windows(name.len()))
-            .position(|n| n == name)
-            .expect("no section header");
+        let header = (bytes.windows(name.len())).position(|n| n == name).expect("no section header");
         bytes[header + 52..header + 56].copy_from_slice(&28u32.to_le_bytes());
     }
     let patched = t.path("al28.o");
     std::fs::write(&patched, bytes).unwrap();
-    let exe = t.link_to_ok(
-        "al28.out",
-        &[&patched],
-        &["-arch", "arm64", "-static", "-e", "_main"],
-    );
+    let exe = t.link_to_ok("al28.out", &[&patched], &["-arch", "arm64", "-static", "-e", "_main"]);
     assert_eq!(sym_addr(&exe, "_ro"), 0x1_1000_0000);
     assert_eq!(sym_addr(&exe, "_page"), 0x1_2000_0000);
     // The padding is left as holes, as in ld64.lld's output: the file is
@@ -769,11 +602,7 @@ fn alignment_padding_does_not_count_as_image_contents() {
         use std::os::unix::fs::MetadataExt as _;
         let metadata = std::fs::metadata(&exe).unwrap();
         assert!(metadata.len() > 512 << 20, "{}", metadata.len());
-        assert!(
-            metadata.blocks() * 512 < 64 << 20,
-            "{} blocks",
-            metadata.blocks()
-        );
+        assert!(metadata.blocks() * 512 < 64 << 20, "{} blocks", metadata.blocks());
     }
     std::fs::remove_file(&exe).unwrap();
 }
@@ -861,10 +690,7 @@ fn a_small_addend_does_not_pin_its_whole_section() {
             r_type == 10 && r_extern == 0 && symnum == 1
         })
     });
-    assert!(
-        has_addend_1,
-        "the test object carries no ARM64_RELOC_ADDEND of 1; it proves nothing"
-    );
+    assert!(has_addend_1, "the test object carries no ARM64_RELOC_ADDEND of 1; it proves nothing");
 
     let exe = t.link_to_ok("pin.out", &[&obj], &sdk.with(&["-dead_strip"]));
     assert_eq!(exit_code(&exe), Some(42), "the program misbehaved");
@@ -894,8 +720,7 @@ fn headerpad_max_install_names_leaves_room_to_rewrite_an_install_name() {
     };
     let t = Md::new();
     let o = t.cc("hp.c", "int f(void){ return 42; }\n");
-    const LONG: &str =
-        "/a/very/long/replacement/path/that/is/much/longer/than/the/original/libx.dylib";
+    const LONG: &str = "/a/very/long/replacement/path/that/is/much/longer/than/the/original/libx.dylib";
 
     let link = |name: &str, pad: bool| -> PathBuf {
         let mut args: Vec<&str> = vec!["-dylib", "-install_name", "/tmp/libx.dylib"];
@@ -904,13 +729,7 @@ fn headerpad_max_install_names_leaves_room_to_rewrite_an_install_name() {
         }
         t.link_to_ok(name, &[&o], &sdk.with(&args))
     };
-    let rename = |dylib: &Path| {
-        Command::new("install_name_tool")
-            .args(["-id", LONG])
-            .arg(dylib)
-            .output()
-            .unwrap()
-    };
+    let rename = |dylib: &Path| Command::new("install_name_tool").args(["-id", LONG]).arg(dylib).output().unwrap();
 
     let plain = link("hp_plain.dylib", false);
     assert!(
@@ -922,11 +741,7 @@ fn headerpad_max_install_names_leaves_room_to_rewrite_an_install_name() {
     let padded = link("hp_padded.dylib", true);
     let r = rename(&padded);
     assert_success(&r, "install_name_tool could not rewrite the install name");
-    let id = Command::new("otool")
-        .arg("-D")
-        .arg(&padded)
-        .output()
-        .unwrap();
+    let id = Command::new("otool").arg("-D").arg(&padded).output().unwrap();
     let id = String::from_utf8_lossy(&id.stdout);
     assert!(id.contains(LONG), "the install name did not change:\n{id}");
 }
@@ -944,36 +759,19 @@ fn headerpad_size_is_hexadecimal() {
     let pad_of = |exe: &Path| -> u64 {
         let d = std::fs::read(exe).unwrap();
         let sizeofcmds = le32(&d, 20) as u64;
-        let first = macho_sections(&d)
-            .1
-            .iter()
-            .map(|s| s.file_offset as u64)
-            .filter(|&fo| fo != 0)
-            .min()
-            .unwrap_or(u64::MAX);
+        let first =
+            macho_sections(&d).1.iter().map(|s| s.file_offset as u64).filter(|&fo| fo != 0).min().unwrap_or(u64::MAX);
         first - 32 - sizeofcmds
     };
 
     for (spelling, want) in [("0x100", 256u64), ("100", 256), ("20", 32)] {
-        let exe = t.link_to_ok(
-            &format!("hx_{spelling}.out"),
-            &[&o],
-            &sdk.with(&["-headerpad", spelling]),
-        );
+        let exe = t.link_to_ok(&format!("hx_{spelling}.out"), &[&o], &sdk.with(&["-headerpad", spelling]));
         assert_eq!(pad_of(&exe), want, "-headerpad {spelling}");
-        assert_eq!(
-            exit_code(&exe),
-            Some(42),
-            "-headerpad {spelling} broke the program"
-        );
+        assert_eq!(exit_code(&exe), Some(42), "-headerpad {spelling} broke the program");
     }
 
     let deflt = t.link_to_ok("hx_default.out", &[&o], &sdk.libs());
-    assert_eq!(
-        pad_of(&deflt),
-        32,
-        "the default headerpad does not match ld64's"
-    );
+    assert_eq!(pad_of(&deflt), 32, "the default headerpad does not match ld64's");
 
     let (_, out) = t.link_to("hx_bad.out", &[&o], &sdk.with(&["-headerpad", "zz"]));
     assert!(!out.status.success(), "-headerpad zz was accepted");
@@ -993,10 +791,7 @@ fn dead_strip_keeps_only_the_chosen_weak_copy() {
         return;
     };
     let t = Md::new();
-    let first = t.cc(
-        "first.c",
-        "__attribute__((weak, noinline)) int f(void){ return 0x12; }",
-    );
+    let first = t.cc("first.c", "__attribute__((weak, noinline)) int f(void){ return 0x12; }");
     let second = t.cc(
         "second.c",
         "__attribute__((weak, noinline)) int f(void){ return 0x5678; }\n\
@@ -1005,10 +800,7 @@ fn dead_strip_keeps_only_the_chosen_weak_copy() {
     let main = t.cc("main.c", "int g(void); int main(void){ return g(); }");
     let exe = dead_strip_run(&t, &sdk, &[&main, &first, &second], 0x12);
     let text = objdump_d(&exe);
-    assert!(
-        !text.contains("#0x5678"),
-        "the unchosen weak copy survived dead stripping:\n{text}"
-    );
+    assert!(!text.contains("#0x5678"), "the unchosen weak copy survived dead stripping:\n{text}");
 }
 
 /// A public weak copy makes the chosen definition an export root, even when
@@ -1038,16 +830,15 @@ fn dead_strip_dylib_roots_follow_weak_resolution() {
     ] {
         let t = Md::new();
         for (kind, visibility) in [
-            (
-                "private",
-                ".weak_definition _answer\n.private_extern _answer",
-            ),
+            ("private", ".weak_definition _answer\n.private_extern _answer"),
             ("auto-hidden", ".weak_def_can_be_hidden _answer"),
             ("public", ".weak_definition _answer"),
         ] {
-            let first = t.cc_for(target, "first.S", &format!(
-                ".text\n.globl _answer\n{visibility}\n_answer:\n{first_body}\n.subsections_via_symbols\n"
-            ));
+            let first = t.cc_for(
+                target,
+                "first.S",
+                &format!(".text\n.globl _answer\n{visibility}\n_answer:\n{first_body}\n.subsections_via_symbols\n"),
+            );
             let second = t.cc_for(target, "second.S", &format!(
                 ".text\n.globl _answer\n.weak_definition _answer\n_answer:\n{second_body}\n.subsections_via_symbols\n"
             ));
@@ -1057,50 +848,24 @@ fn dead_strip_dylib_roots_follow_weak_resolution() {
                 } else {
                     ([first.as_path(), second.as_path()], &first_bytes)
                 };
-                let flags = [
-                    "-arch",
-                    arch,
-                    "-dylib",
-                    "-dead_strip",
-                    "-platform_version",
-                    "macos",
-                    "11.0",
-                    "11.0",
-                ];
+                let flags = ["-arch", arch, "-dylib", "-dead_strip", "-platform_version", "macos", "11.0", "11.0"];
                 let image = t.link_to_ok("weak-roots.dylib", &objects, &flags);
                 let exports = exports_text(&image);
-                assert!(
-                    exports.contains("_answer [weak_def]"),
-                    "{kind}, {reverse}: {exports}"
-                );
+                assert!(exports.contains("_answer [weak_def]"), "{kind}, {reverse}: {exports}");
                 let data = std::fs::read(&image).unwrap();
-                assert_eq!(
-                    read_at_vmaddr(&data, sym_addr(&image, "_answer"), expected.len()).as_ref(),
-                    Some(expected)
-                );
+                assert_eq!(read_at_vmaddr(&data, sym_addr(&image, "_answer"), expected.len()).as_ref(), Some(expected));
                 assert_eq!(
                     section_size(&image, "__text"),
                     expected.len() as u64,
                     "losing copy survived: {kind}, {reverse}"
                 );
                 let reference = t.path("reference.dylib");
-                let result = Command::new(ld64())
-                    .args(flags)
-                    .args(objects)
-                    .arg("-o")
-                    .arg(&reference)
-                    .output()
-                    .unwrap();
+                let result = Command::new(ld64()).args(flags).args(objects).arg("-o").arg(&reference).output().unwrap();
                 assert_success(&result, "ld64 weak roots");
                 assert!(exports_text(&reference).contains("_answer [weak_def]"));
                 let reference_data = std::fs::read(&reference).unwrap();
                 assert_eq!(
-                    read_at_vmaddr(
-                        &reference_data,
-                        sym_addr(&reference, "_answer"),
-                        expected.len()
-                    )
-                    .as_ref(),
+                    read_at_vmaddr(&reference_data, sym_addr(&reference, "_answer"), expected.len()).as_ref(),
                     Some(expected)
                 );
             }
@@ -1144,10 +909,7 @@ fn dead_strip_drops_unreferenced_commons() {
         return;
     };
     let t = Md::new();
-    let commons = t.cc(
-        "commons.S",
-        "    .comm _used_common, 4, 2\n    .comm _unused_common, 64, 3\n",
-    );
+    let commons = t.cc("commons.S", "    .comm _used_common, 4, 2\n    .comm _unused_common, 64, 3\n");
     let main = t.cc(
         "main.c",
         "extern int used_common;\n\
@@ -1171,11 +933,7 @@ fn optimized_links_deduplicate_unobservable_functions() {
     let t = Md::new();
     let mut functions = String::from("    .section __TEXT,__text,regular,pure_instructions\n");
     for (name, hidden) in [("_h1", false), ("_h2", false), ("_h3", true), ("_h4", true)] {
-        let directive = if hidden {
-            ".weak_def_can_be_hidden"
-        } else {
-            ".weak_definition"
-        };
+        let directive = if hidden { ".weak_def_can_be_hidden" } else { ".weak_definition" };
         functions.push_str(&format!(
             "    .globl {name}\n    {directive} {name}\n    .p2align 2\n{name}:\n\
              \x20   mov w8, #9\n    madd w0, w0, w8, w8\n    ret\n"
@@ -1196,11 +954,7 @@ fn optimized_links_deduplicate_unobservable_functions() {
          int main(int c, char **v){ (void)v;\n\
            return h1(c) + h2(c) + h3(c) + h4(c) == 72 && p1(c) + p2(c) == 44 ? 0 : 1; }",
     );
-    for (flags, folded) in [
-        (vec!["-O2"], true),
-        (vec!["-O2", "-no_deduplicate"], false),
-        (vec![], false),
-    ] {
+    for (flags, folded) in [(vec!["-O2"], true), (vec!["-O2", "-no_deduplicate"], false), (vec![], false)] {
         let exe = t.link_ok(&[&main, &functions], &sdk.with(&flags));
         check_exit(&exe, 0);
         let address = |name: &str| sym_addr(&exe, name);
@@ -1214,11 +968,7 @@ fn optimized_links_deduplicate_unobservable_functions() {
 fn weak_functions(functions: &[(&str, bool, u32)]) -> String {
     let mut source = String::from("    .section __TEXT,__text,regular,pure_instructions\n");
     for &(name, hidden, value) in functions {
-        let directive = if hidden {
-            ".weak_def_can_be_hidden"
-        } else {
-            ".weak_definition"
-        };
+        let directive = if hidden { ".weak_def_can_be_hidden" } else { ".weak_definition" };
         source.push_str(&format!(
             "    .globl {name}\n    {directive} {name}\n    .p2align 2\n{name}:\n\
              \x20   mov w0, #{value:#x}\n    ret\n"
@@ -1241,10 +991,7 @@ fn unchosen_weak_copies_are_discarded_without_dead_stripping() {
     let exe = t.link_ok(&[&main, &first, &second], &sdk.libs());
     check_exit(&exe, 0x12);
     let text = objdump_d(&exe);
-    assert!(
-        !text.contains("#0x5678"),
-        "the unchosen copy was placed:\n{text}"
-    );
+    assert!(!text.contains("#0x5678"), "the unchosen copy was placed:\n{text}");
 }
 
 /// When a fold class's representative is a discarded weak copy, a live
@@ -1259,14 +1006,8 @@ fn folds_survive_their_representative_being_discarded() {
     // The chosen `_k` differs from the second object's copy, which is
     // identical to `_j`: the class is {second's `_k`, `_j`}.
     let first = t.cc("first.S", &weak_functions(&[("_k", true, 1)]));
-    let second = t.cc(
-        "second.S",
-        &weak_functions(&[("_k", true, 2), ("_j", true, 2)]),
-    );
-    let main = t.cc(
-        "main.c",
-        "int k(void), j(void); int main(void){ return k() * 10 + j(); }",
-    );
+    let second = t.cc("second.S", &weak_functions(&[("_k", true, 2), ("_j", true, 2)]));
+    let main = t.cc("main.c", "int k(void), j(void); int main(void){ return k() * 10 + j(); }");
     let exe = t.link_ok(&[&main, &first, &second], &sdk.with(&["-O2"]));
     assert_eq!(exit_code(&exe), Some(12));
 }
@@ -1295,15 +1036,7 @@ fn zerofill_takes_no_file_space() {
         let dylib = t.link_to_ok(
             &format!("libbss{version}.dylib"),
             &[&o],
-            &[
-                "-dylib",
-                "-platform_version",
-                "macos",
-                version,
-                version,
-                "-undefined",
-                "dynamic_lookup",
-            ],
+            &["-dylib", "-platform_version", "macos", version, version, "-undefined", "dynamic_lookup"],
         );
         let image = std::fs::read(&dylib).unwrap();
         assert!(image.len() < 1 << 20, "{version}: {} bytes", image.len());
@@ -1316,26 +1049,13 @@ fn zerofill_takes_no_file_space() {
         let ptrs = section(&image, "__ptrs").unwrap();
         assert_eq!(u64::from(ptrs.file_offset), zzz.fileoff, "{version}");
         let huge = sym_addr(&dylib, "_huge");
-        let pointer =
-            u64::from_le_bytes(image[ptrs.file_offset as usize..][..8].try_into().unwrap());
+        let pointer = u64::from_le_bytes(image[ptrs.file_offset as usize..][..8].try_into().unwrap());
         // A classic rebase leaves the address, a chained one its image
         // offset in the low 36 bits: the same in a dylib based at 0.
-        assert_eq!(
-            pointer & 0xf_ffff_ffff,
-            huge + 8,
-            "{version}: _z does not point 8 bytes into _huge: {pointer:#x}"
-        );
-        let bind = u64::from_le_bytes(
-            image[ptrs.file_offset as usize + 8..][..8]
-                .try_into()
-                .unwrap(),
-        );
+        assert_eq!(pointer & 0xf_ffff_ffff, huge + 8, "{version}: _z does not point 8 bytes into _huge: {pointer:#x}");
+        let bind = u64::from_le_bytes(image[ptrs.file_offset as usize + 8..][..8].try_into().unwrap());
         if version == "13" {
-            assert_ne!(
-                bind >> 63,
-                0,
-                "the second slot is no chained bind: {bind:#x}"
-            );
+            assert_ne!(bind >> 63, 0, "the second slot is no chained bind: {bind:#x}");
         }
     }
 }

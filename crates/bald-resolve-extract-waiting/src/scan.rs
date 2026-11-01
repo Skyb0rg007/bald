@@ -64,9 +64,7 @@ impl Waiting {
         } else if priority < self.priority {
             // Preserve backward priorities too; no monotone-key assumption.
             if !self.current.is_empty() {
-                let previous = self
-                    .later
-                    .insert(self.priority, std::mem::take(&mut self.current));
+                let previous = self.later.insert(self.priority, std::mem::take(&mut self.current));
                 debug_assert!(previous.is_none());
             }
             self.priority = priority;

@@ -8,14 +8,7 @@ use std::path::Path;
 
 /// `gcc -shared -nostdlib -o <output> <inputs>` linked with bald.
 fn shared_nostdlib(fixture: &AsNeeded, output: &Path, inputs: &[&Path]) {
-    output_ok(
-        fixture
-            .gcc()
-            .args(["-shared", "-nostdlib", "-o"])
-            .arg(output)
-            .args(inputs),
-        "gcc -shared",
-    );
+    output_ok(fixture.gcc().args(["-shared", "-nostdlib", "-o"]).arg(output).args(inputs), "gcc -shared");
 }
 
 #[test]
@@ -32,11 +25,8 @@ fn naked_undefined_symbols_are_dynamic_imports_with_stable_types() {
     assert!(leaf.contains(" UND "));
     assert!(leaf.contains(" OBJECT "));
 
-    let notype = fixture.compile(
-        "naked-notype.s",
-        ".globl typed_order\n.section .note.GNU-stack,\"\",@progbits\n",
-        &[],
-    );
+    let notype =
+        fixture.compile("naked-notype.s", ".globl typed_order\n.section .note.GNU-stack,\"\",@progbits\n", &[]);
     let typed = fixture.compile(
         "typed-order.s",
         ".globl typed_order\n.type typed_order,@object\n\
@@ -53,16 +43,8 @@ fn naked_undefined_symbols_are_dynamic_imports_with_stable_types() {
     let type_order = fixture.t.path("libtype-order.so");
     shared_nostdlib(&fixture, &type_order, &[&notype, &typed, &later]);
     let dynamic = fixture.dynamic(&type_order);
-    assert!(
-        dynamic_row(&dynamic, "typed_order")
-            .unwrap()
-            .contains(" OBJECT ")
-    );
-    assert!(
-        dynamic_row(&dynamic, "first_typed")
-            .unwrap()
-            .contains(" FUNC ")
-    );
+    assert!(dynamic_row(&dynamic, "typed_order").unwrap().contains(" OBJECT "));
+    assert!(dynamic_row(&dynamic, "first_typed").unwrap().contains(" FUNC "));
 }
 
 #[test]
@@ -75,10 +57,7 @@ fn naked_undefined_symbols_retain_the_provider_that_survives() {
     let retained = fixture.link(
         "naked-provider",
         "int main(void){ return 0; }\n",
-        &[
-            ("--as-needed", naked.as_path()),
-            ("--as-needed", provider.as_path()),
-        ],
+        &[("--as-needed", naked.as_path()), ("--as-needed", provider.as_path())],
     );
     let dynamic = fixture.dynamic(&retained);
     assert!(dynamic.contains("libprovider.so"));
@@ -88,11 +67,7 @@ fn naked_undefined_symbols_retain_the_provider_that_survives() {
     let retained = fixture.link(
         "naked-alternate-provider",
         "int main(void){ return 0; }\n",
-        &[
-            ("--as-needed", provider.as_path()),
-            ("--as-needed", naked.as_path()),
-            ("--as-needed", alternate.as_path()),
-        ],
+        &[("--as-needed", provider.as_path()), ("--as-needed", naked.as_path()), ("--as-needed", alternate.as_path())],
     );
     let dynamic = fixture.dynamic(&retained);
     assert!(!dynamic.contains("libprovider.so"));
@@ -107,11 +82,8 @@ fn relocation_classification_uses_the_retained_provider() {
     };
     let (function_provider, _, _) = fixture.base_dsos();
     let object_provider = fixture.build_dso("object-provider", "int leaf = 40;\n", &[]);
-    let call = fixture.compile(
-        "late-call.c",
-        "extern int leaf(void); int late_call(void){ return leaf(); }\n",
-        &["-fpic"],
-    );
+    let call =
+        fixture.compile("late-call.c", "extern int leaf(void); int late_call(void){ return leaf(); }\n", &["-fpic"]);
     let output = fixture.link(
         "alternate-provider-type",
         "extern int late_call(void); int main(void){ return late_call()==40 ? 0 : 1; }\n",

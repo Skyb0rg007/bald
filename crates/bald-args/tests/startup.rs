@@ -50,21 +50,11 @@ fn explicit_startup_search_and_duplicate_declarations() {
     };
     assert!(matches!(&args.common.inputs[0].kind, InputKind::NativeFile(path) if path == &obj));
     assert!(args.elf.script.startup_declared);
-    let extra = [
-        "-T",
-        script.to_str().unwrap(),
-        "-T",
-        second.to_str().unwrap(),
-        "a.o",
-    ];
-    let error = parse_with_diagnostics_and_program(
-        &Diagnostics::default(),
-        extra.into_iter(),
-        Some(OsStr::new("ld")),
-    )
-    .err()
-    .unwrap()
-    .to_string();
+    let extra = ["-T", script.to_str().unwrap(), "-T", second.to_str().unwrap(), "a.o"];
+    let error = parse_with_diagnostics_and_program(&Diagnostics::default(), extra.into_iter(), Some(OsStr::new("ld")))
+        .err()
+        .unwrap()
+        .to_string();
     assert!(error.contains("multiple STARTUP files"), "{error}");
     assert!(
         parse_with_diagnostics_and_program(
@@ -86,19 +76,10 @@ fn quoted_native_startup_path_survives_search() {
     std::fs::write(&path, b"object").unwrap();
     let script = f.0.join("raw.ld");
     std::fs::write(&script, b"STARTUP(\"start-\xff.o\")").unwrap();
-    let argv = [
-        "-L",
-        f.0.to_str().unwrap(),
-        "-T",
-        script.to_str().unwrap(),
-        "a.o",
-    ];
-    let ControlFlow::Continue(args) = parse_with_diagnostics_and_program(
-        &Diagnostics::default(),
-        argv.into_iter(),
-        Some(OsStr::new("ld")),
-    )
-    .unwrap() else {
+    let argv = ["-L", f.0.to_str().unwrap(), "-T", script.to_str().unwrap(), "a.o"];
+    let ControlFlow::Continue(args) =
+        parse_with_diagnostics_and_program(&Diagnostics::default(), argv.into_iter(), Some(OsStr::new("ld"))).unwrap()
+    else {
         panic!()
     };
     assert!(matches!(&args.common.inputs[0].kind, InputKind::NativeFile(got) if got == &path));

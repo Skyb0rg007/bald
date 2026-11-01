@@ -36,21 +36,13 @@ fn run(arm: bool) {
             dir.join("input.s"),
             format!(
                 ".text\n.globl _entry\n_entry: ret\n{}ret\n.subsections_via_symbols\n",
-                if split {
-                    ".globl _marker\n_marker:\n"
-                } else {
-                    ""
-                }
+                if split { ".globl _marker\n_marker:\n" } else { "" }
             ),
         )
         .unwrap();
         checked(Command::new("clang").current_dir(dir).args([
             "-target",
-            if arm {
-                "arm64-apple-macos11"
-            } else {
-                "x86_64-apple-macos11"
-            },
+            if arm { "arm64-apple-macos11" } else { "x86_64-apple-macos11" },
             "-c",
             "input.s",
             "-o",
@@ -61,16 +53,10 @@ fn run(arm: bool) {
         }
         let log = link(dir, arm, false);
         if step > 0 {
-            assert!(
-                log.contains("incremental layout: reused 1 groups, rebuilt 0 groups"),
-                "arm={arm}: {log}"
-            );
+            assert!(log.contains("incremental layout: reused 1 groups, rebuilt 0 groups"), "arm={arm}: {log}");
         }
         link(dir, arm, true);
-        assert_eq!(
-            std::fs::read(dir.join("out")).unwrap(),
-            std::fs::read(dir.join("scratch/out")).unwrap()
-        );
+        assert_eq!(std::fs::read(dir.join("out")).unwrap(), std::fs::read(dir.join("scratch/out")).unwrap());
     }
 }
 #[test]

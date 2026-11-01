@@ -22,10 +22,7 @@ fn fixture() -> (Vec<u8>, Vec<u8>) {
     ] {
         put(&mut table, at, value);
     }
-    for (i, flags) in [1024, 0, 1024 | 8 | 16 | 1, 1024 | 32 | 2, 1024 | 2048]
-        .into_iter()
-        .enumerate()
-    {
+    for (i, flags) in [1024, 0, 1024 | 8 | 16 | 1, 1024 | 32 | 2, 1024 | 2048].into_iter().enumerate() {
         put(&mut table, 100 + i * 24, 10 + i as u32);
         put(&mut table, 104 + i * 24, 1);
         put(&mut table, 116 + i * 24, u32::MAX);
@@ -46,10 +43,7 @@ fn preserves_module_order_flags_and_borrowed_names() {
             (Cow::Borrowed(b"d".as_slice()), 0x2200)
         ]
     );
-    assert!(metadata
-        .symbols
-        .iter()
-        .all(|(name, _)| matches!(name, Cow::Borrowed(_))));
+    assert!(metadata.symbols.iter().all(|(name, _)| matches!(name, Cow::Borrowed(_))));
 }
 #[test]
 fn incompatible_tables_fall_back() {
@@ -69,10 +63,7 @@ fn version_four_preserves_order_and_requires_the_exact_producer() {
     assert!(new.adapter_symbols_ordered);
     assert_eq!(new.triple, old.triple);
     assert_eq!(new.symbols, old.symbols);
-    assert_eq!(
-        names(&table, &strings, b"LLVM", 2).unwrap().unwrap(),
-        [b"a", b"b", b"c", b"d", b"e"]
-    );
+    assert_eq!(names(&table, &strings, b"LLVM", 2).unwrap().unwrap(), [b"a", b"b", b"c", b"d", b"e"]);
     assert!(read(&table, &strings, b"other", 2).unwrap().is_none());
     assert!(names(&table, &strings, b"other", 2).unwrap().is_none());
     assert!(read(&table, &strings, b"LLVM", 1).unwrap().is_none());
@@ -83,10 +74,7 @@ fn version_four_preserves_order_and_requires_the_exact_producer() {
 fn malformed_ranges_and_truncation_never_panic() {
     let (table, strings) = fixture();
     for length in 0..table.len() {
-        assert!(!matches!(
-            read(&table[..length], &strings, b"LLVM", 2),
-            Ok(Some(_))
-        ));
+        assert!(!matches!(read(&table[..length], &strings, b"LLVM", 2), Ok(Some(_))));
     }
     for at in [12, 28, 32, 44, 48, 76, 80, 100, 104] {
         let mut corrupt = table.clone();

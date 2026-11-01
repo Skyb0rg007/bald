@@ -26,12 +26,7 @@ fn shifted_large_member_views_preserve_native_and_converted_patches() {
         );
         let stage = |len| {
             std::fs::write(dir.join("metadata.bin"), vec![0; len]).unwrap();
-            checked(Command::new("llvm-ar").current_dir(dir).args([
-                "rcs",
-                "input.a",
-                "metadata.bin",
-                "selected.o",
-            ]));
+            checked(Command::new("llvm-ar").current_dir(dir).args(["rcs", "input.a", "metadata.bin", "selected.o"]));
         };
         let link = |cold: bool| {
             checked(

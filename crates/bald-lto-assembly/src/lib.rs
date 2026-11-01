@@ -32,14 +32,8 @@ struct Replacement {
 }
 
 fn temporary(target: &Path) -> Result<tempfile::TempPath> {
-    let parent = target
-        .parent()
-        .filter(|p| !p.as_os_str().is_empty())
-        .unwrap_or(Path::new("."));
-    Ok(tempfile::Builder::new()
-        .prefix(".bald-lto-assembly-")
-        .tempfile_in(parent)?
-        .into_temp_path())
+    let parent = target.parent().filter(|p| !p.as_os_str().is_empty()).unwrap_or(Path::new("."));
+    Ok(tempfile::Builder::new().prefix(".bald-lto-assembly-").tempfile_in(parent)?.into_temp_path())
 }
 
 impl Publication {
@@ -47,10 +41,7 @@ impl Publication {
         self.publish_with(|source, target| std::fs::rename(source, target))
     }
 
-    fn publish_with(
-        &self,
-        mut install: impl FnMut(&Path, &Path) -> std::io::Result<()>,
-    ) -> Result<()> {
+    fn publish_with(&self, mut install: impl FnMut(&Path, &Path) -> std::io::Result<()>) -> Result<()> {
         let mut replacements = Vec::new();
         // Stage every replacement before touching any existing output. A bad
         // destination or missing directory cannot leave a partially published set.
@@ -58,8 +49,7 @@ impl Publication {
             if !source.is_file() {
                 continue;
             }
-            let prepared = temporary(target)
-                .with_context(|| format!("preparing LTO assembly {}", target.display()))?;
+            let prepared = temporary(target).with_context(|| format!("preparing LTO assembly {}", target.display()))?;
             match std::fs::rename(source, &prepared) {
                 Err(error) if error.kind() == std::io::ErrorKind::CrossesDevices => {
                     std::fs::copy(source, &prepared)?;
@@ -70,10 +60,7 @@ impl Publication {
             let backup = match std::fs::symlink_metadata(target) {
                 Ok(metadata) => {
                     if metadata.is_dir() {
-                        return Err(message(format!(
-                            "LTO assembly target {} is a directory",
-                            target.display()
-                        )));
+                        return Err(message(format!("LTO assembly target {} is a directory", target.display())));
                     }
                     Some(temporary(target)?)
                 }
@@ -100,10 +87,7 @@ impl Publication {
             }
             for replacement in &mut replacements {
                 install(&replacement.prepared, &replacement.target).map_err(|error| {
-                    io_context_message(
-                        error,
-                        format!("publishing LTO assembly {}", replacement.target.display()),
-                    )
+                    io_context_message(error, format!("publishing LTO assembly {}", replacement.target.display()))
                 })?;
                 replacement.installed = true;
             }
@@ -139,10 +123,7 @@ impl Publication {
 pub fn register(publication: Publication) -> Result<Option<Registration>> {
     use std::ffi::{c_int, c_void};
     unsafe extern "C" {
-        fn on_exit(
-            callback: unsafe extern "C" fn(c_int, *mut c_void),
-            argument: *mut c_void,
-        ) -> c_int;
+        fn on_exit(callback: unsafe extern "C" fn(c_int, *mut c_void), argument: *mut c_void) -> c_int;
     }
     struct Completion {
         publication: Publication,
@@ -175,10 +156,7 @@ pub fn register(publication: Publication) -> Result<Option<Registration>> {
         }
     }
     let active = Arc::new(AtomicBool::new(true));
-    let argument = Box::into_raw(Box::new(Completion {
-        publication,
-        active: active.clone(),
-    }));
+    let argument = Box::into_raw(Box::new(Completion { publication, active: active.clone() }));
     // SAFETY: glibc retains the owned context until complete receives it once.
     let status = unsafe { on_exit(complete, argument.cast()) };
     if status != 0 {
@@ -213,10 +191,7 @@ mod tests {
             std::fs::write(&target, b"old").unwrap();
             files.push((source, target));
         }
-        let publication = Publication {
-            directory: directory.path().to_owned(),
-            files,
-        };
+        let publication = Publication { directory: directory.path().to_owned(), files };
         let mut installs = 0;
         let result = publication.publish_with(|source, target| {
             installs += 1;
@@ -227,16 +202,10 @@ mod tests {
         });
         let error = result.unwrap_err();
         assert_eq!(error.chain().count(), 2);
-        assert_eq!(
-            error.downcast_ref::<std::io::Error>().unwrap().kind(),
-            std::io::ErrorKind::PermissionDenied
-        );
+        assert_eq!(error.downcast_ref::<std::io::Error>().unwrap().kind(), std::io::ErrorKind::PermissionDenied);
         assert_eq!(
             error.downcast_ref::<String>().unwrap(),
-            &format!(
-                "publishing LTO assembly {}",
-                publication.files[1].1.display()
-            )
+            &format!("publishing LTO assembly {}", publication.files[1].1.display())
         );
         for (_, target) in &publication.files {
             assert_eq!(std::fs::read(target).unwrap(), b"old");
@@ -246,29 +215,18 @@ mod tests {
     #[test]
     fn rejected_publication_preserves_literal_and_owned_payloads() {
         let directory = tempfile::tempdir().unwrap();
-        let mut publication = Publication {
-            directory: directory.path().to_owned(),
-            files: Vec::new(),
-        };
+        let mut publication = Publication { directory: directory.path().to_owned(), files: Vec::new() };
         let error = publication.publish().unwrap_err();
         assert_eq!(error.chain().count(), 1);
-        assert_eq!(
-            error.downcast_ref::<&str>(),
-            Some(&"LLVMgold produced no assembly outputs")
-        );
+        assert_eq!(error.downcast_ref::<&str>(), Some(&"LLVMgold produced no assembly outputs"));
         let source = directory.path().join("input.s");
         std::fs::write(&source, b"assembly").unwrap();
-        publication
-            .files
-            .push((source, directory.path().to_owned()));
+        publication.files.push((source, directory.path().to_owned()));
         let error = publication.publish().unwrap_err();
         assert_eq!(error.chain().count(), 1);
         assert_eq!(
             error.downcast_ref::<String>(),
-            Some(&format!(
-                "LTO assembly target {} is a directory",
-                directory.path().display()
-            ))
+            Some(&format!("LTO assembly target {} is a directory", directory.path().display()))
         );
     }
 }

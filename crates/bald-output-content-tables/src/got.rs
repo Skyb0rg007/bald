@@ -33,10 +33,7 @@ pub struct GotLayout<'view, 'link> {
 }
 
 impl<'view, 'link> GotLayout<'view, 'link> {
-    pub fn of(
-        relocation: RelocationLayout<'view, 'link>,
-        got_sec: Option<OutputSectionId>,
-    ) -> Self {
+    pub fn of(relocation: RelocationLayout<'view, 'link>, got_sec: Option<OutputSectionId>) -> Self {
         let dynamic = relocation.dynamic.as_ref();
         Self {
             arch: relocation.arch,
@@ -54,8 +51,7 @@ impl<'view, 'link> GotLayout<'view, 'link> {
             global_flags: relocation.global_flags,
             files: relocation.files,
             pie: relocation.pie,
-            arm_plt: relocation.arch.is_arm()
-                && dynamic.is_some_and(|dynamic| dynamic.plt_sec.is_some()),
+            arm_plt: relocation.arch.is_arm() && dynamic.is_some_and(|dynamic| dynamic.plt_sec.is_some()),
         }
     }
 
@@ -69,8 +65,7 @@ impl<'view, 'link> GotLayout<'view, 'link> {
         match target {
             GotTarget::Global(global) => {
                 imports.contains(&global)
-                    || (relative
-                        && self.global_flags[global.index()] & bald_reloc_scan::GF_BASE_REL != 0)
+                    || (relative && self.global_flags[global.index()] & bald_reloc_scan::GF_BASE_REL != 0)
             }
             GotTarget::Local(file, symbol) => {
                 let symbol = &self.files[file.index()].symbols[symbol.index()];
@@ -84,10 +79,7 @@ pub fn write(output: &mut [u8], resolution: &Resolution, layout: GotLayout<'_, '
     let Some(got_section) = layout.got_sec else {
         return Ok(());
     };
-    let output_section = layout
-        .outsecs
-        .get(got_section.index())
-        .context("GOT output-section index is out of range")?;
+    let output_section = layout.outsecs.get(got_section.index()).context("GOT output-section index is out of range")?;
     if output_section.is_nobits() {
         return Ok(());
     }
@@ -105,9 +97,7 @@ pub fn write(output: &mut [u8], resolution: &Resolution, layout: GotLayout<'_, '
                     )
                 })?
             }
-            GotTarget::Local(file, section) => {
-                layout.values[file.index()][section.index()].resolved_value()
-            }
+            GotTarget::Local(file, section) => layout.values[file.index()][section.index()].resolved_value(),
         })
     };
     let loader_bound = |target: GotTarget| -> bool {
@@ -119,22 +109,15 @@ pub fn write(output: &mut [u8], resolution: &Resolution, layout: GotLayout<'_, '
             if matches!(resolution.globals[index.index()].def, Definition::WeakUndef))
     };
     let dtp_value = |target| -> Result<u64> {
-        Ok(if weak_undefined(target) {
-            0
-        } else {
-            target_value(target)?.wrapping_sub(tls_base)
-        }
-        .wrapping_sub(dtv_bias(layout.arch)))
+        Ok(if weak_undefined(target) { 0 } else { target_value(target)?.wrapping_sub(tls_base) }
+            .wrapping_sub(dtv_bias(layout.arch)))
     };
-    let word = usize::try_from(layout.arch.word_size())
-        .map_err(|e| int_context(e, "ELF word size exceeds usize"))?;
-    let section_start = usize::try_from(output_section.offset)
-        .map_err(|e| int_context(e, "GOT output offset exceeds usize"))?;
-    let section_size = usize::try_from(output_section.size)
-        .map_err(|e| int_context(e, "GOT output size exceeds usize"))?;
-    let section_end = section_start
-        .checked_add(section_size)
-        .context("GOT output range overflows usize")?;
+    let word = usize::try_from(layout.arch.word_size()).map_err(|e| int_context(e, "ELF word size exceeds usize"))?;
+    let section_start =
+        usize::try_from(output_section.offset).map_err(|e| int_context(e, "GOT output offset exceeds usize"))?;
+    let section_size =
+        usize::try_from(output_section.size).map_err(|e| int_context(e, "GOT output size exceeds usize"))?;
+    let section_end = section_start.checked_add(section_size).context("GOT output range overflows usize")?;
     if section_end > output.len() {
         bail!("GOT output range exceeds the image");
     }
@@ -149,25 +132,16 @@ pub fn write(output: &mut [u8], resolution: &Resolution, layout: GotLayout<'_, '
     {
         return Ok(());
     }
-    let imports = layout
-        .unapplied
-        .map(|unapplied| GlobalSet::from_slice(unapplied.glob_dat, resolution.globals.len()));
+    let imports = layout.unapplied.map(|unapplied| GlobalSet::from_slice(unapplied.glob_dat, resolution.globals.len()));
     if layout.arch == Arch::X86_64
         && layout.got.entries.len() >= 64
-        && write_globals(
-            &mut output[section_start..section_end],
-            &layout.got.entries,
-            |global| {
-                if imports
-                    .as_ref()
-                    .is_some_and(|imports| layout.loader_fills(imports, GotTarget::Global(global)))
-                {
-                    Ok(0)
-                } else {
-                    target_value(GotTarget::Global(global))
-                }
-            },
-        )?
+        && write_globals(&mut output[section_start..section_end], &layout.got.entries, |global| {
+            if imports.as_ref().is_some_and(|imports| layout.loader_fills(imports, GotTarget::Global(global))) {
+                Ok(0)
+            } else {
+                target_value(GotTarget::Global(global))
+            }
+        })?
     {
         return Ok(());
     }
@@ -175,9 +149,9 @@ pub fn write(output: &mut [u8], resolution: &Resolution, layout: GotLayout<'_, '
         let write_size = match entry {
             GotEntry::TlsDesc(_) => continue,
             GotEntry::AuthTlsDesc(_) => word * 2,
-            GotEntry::TlsIndex(_) | GotEntry::TlsLdIndex => word
-                .checked_mul(2)
-                .context("GOT TLS-index width overflows usize")?,
+            GotEntry::TlsIndex(_) | GotEntry::TlsLdIndex => {
+                word.checked_mul(2).context("GOT TLS-index width overflows usize")?
+            }
             GotEntry::Addr(_)
             | GotEntry::AddrAt(..)
             | GotEntry::TpOff(_)
@@ -187,11 +161,8 @@ pub fn write(output: &mut [u8], resolution: &Resolution, layout: GotLayout<'_, '
             | GotEntry::DtpOffAt(..)
             | GotEntry::AuthAddr(_) => word,
         };
-        let offset = usize::try_from(got_offset)
-            .map_err(|e| int_context(e, "GOT entry offset exceeds usize"))?;
-        let end = offset
-            .checked_add(write_size)
-            .context("GOT entry range overflows usize")?;
+        let offset = usize::try_from(got_offset).map_err(|e| int_context(e, "GOT entry offset exceeds usize"))?;
+        let end = offset.checked_add(write_size).context("GOT entry range overflows usize")?;
         if end > section_size {
             bail!("GOT entry range exceeds its output section");
         }
@@ -220,12 +191,7 @@ pub fn write(output: &mut [u8], resolution: &Resolution, layout: GotLayout<'_, '
     ) && section_size >= word
         || (layout.arch.is_arm() || layout.arch.is_loongarch())
             && !layout.arm_plt
-            && layout
-                .got
-                .entries
-                .first()
-                .map_or(layout.got.size, |entry| entry.1)
-                >= layout.got.word
+            && layout.got.entries.first().map_or(layout.got.size, |entry| entry.1) >= layout.got.word
             && section_size >= word
     {
         let base = section_start + layout.got.ppc32_base as usize;
@@ -241,43 +207,24 @@ pub fn write(output: &mut [u8], resolution: &Resolution, layout: GotLayout<'_, '
         let output_offset = || section_start + got_offset as usize;
         match entry {
             GotEntry::Addr(_) | GotEntry::AddrAt(..) => {
-                let (target, addend) = layout
-                    .got
-                    .address_entry(entry)
-                    .context("missing addended GOT target")?;
-                if !imports
-                    .as_ref()
-                    .is_some_and(|imports| layout.loader_fills(imports, target))
-                {
-                    put(
-                        output,
-                        output_offset(),
-                        target_value(target)?.wrapping_add(addend as u64),
-                    );
+                let (target, addend) = layout.got.address_entry(entry).context("missing addended GOT target")?;
+                if !imports.as_ref().is_some_and(|imports| layout.loader_fills(imports, target)) {
+                    put(output, output_offset(), target_value(target)?.wrapping_add(addend as u64));
                 }
             }
             GotEntry::DtpOff(_) | GotEntry::DtpOffAt(..) => {
-                let (target, addend) = layout
-                    .got
-                    .dtpoff_entry(entry)
-                    .context("missing GOT DTP-relative target")?;
+                let (target, addend) = layout.got.dtpoff_entry(entry).context("missing GOT DTP-relative target")?;
                 if !loader_bound(target) {
                     let value = dtp_value(target)?.wrapping_add_signed(addend);
                     put(output, output_offset(), value);
                 }
             }
             GotEntry::TpOff(_) | GotEntry::TpOffAt(..) => {
-                let (target, addend) = layout
-                    .got
-                    .tpoff_entry(entry)
-                    .context("missing GOT TP-relative target")?;
+                let (target, addend) = layout.got.tpoff_entry(entry).context("missing GOT TP-relative target")?;
                 if !(layout.shared || loader_bound(target)) {
                     // Undefined weak TLS slots have TP offset zero, even unrelaxed.
-                    let value = if weak_undefined(target) {
-                        0
-                    } else {
-                        target_value(target)?.wrapping_sub(layout.tp_addr)
-                    };
+                    let value =
+                        if weak_undefined(target) { 0 } else { target_value(target)?.wrapping_sub(layout.tp_addr) };
                     put(output, output_offset(), value.wrapping_add_signed(addend));
                 }
             }
@@ -286,11 +233,7 @@ pub fn write(output: &mut [u8], resolution: &Resolution, layout: GotLayout<'_, '
                     put(
                         output,
                         output_offset(),
-                        if weak_undefined(target) {
-                            0
-                        } else {
-                            layout.tp_addr.wrapping_sub(target_value(target)?)
-                        },
+                        if weak_undefined(target) { 0 } else { layout.tp_addr.wrapping_sub(target_value(target)?) },
                     );
                 }
             }
@@ -335,25 +278,19 @@ fn write_globals(
         return Ok(true);
     };
     if !entries.iter().enumerate().all(|(index, &(entry, offset))| {
-        matches!(entry, GotEntry::Addr(GotTarget::Global(_)))
-            && offset == first.wrapping_add(index as u64 * 8)
+        matches!(entry, GotEntry::Addr(GotTarget::Global(_))) && offset == first.wrapping_add(index as u64 * 8)
     }) {
         return Ok(false);
     }
-    let start =
-        usize::try_from(first).map_err(|e| int_context(e, "GOT entry offset exceeds usize"))?;
+    let start = usize::try_from(first).map_err(|e| int_context(e, "GOT entry offset exceeds usize"))?;
     let end = entries
         .len()
         .checked_mul(8)
         .and_then(|bytes| start.checked_add(bytes))
         .context("GOT entry range overflows usize")?;
-    let slots = output
-        .get_mut(start..end)
-        .context("GOT entry range exceeds its output section")?;
+    let slots = output.get_mut(start..end).context("GOT entry range exceeds its output section")?;
     for (&(entry, _), slot) in entries.iter().zip(slots.as_chunks_mut::<8>().0) {
-        let GotEntry::Addr(GotTarget::Global(global)) = entry else {
-            unreachable!()
-        };
+        let GotEntry::Addr(GotTarget::Global(global)) = entry else { unreachable!() };
         slot.copy_from_slice(&value(global)?.to_le_bytes());
     }
     Ok(true)

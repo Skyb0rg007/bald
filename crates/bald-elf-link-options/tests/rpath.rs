@@ -4,16 +4,8 @@ fn runtime_paths_match_gnu_and_lld_at_colon_and_empty_boundaries() {
     for (paths, gnu, lld) in [
         (vec!["/foo", "/bar", "/foo"], "/foo:/bar", "/foo:/bar:/foo"),
         (vec!["/foo:/bar", "/foo"], "/foo:/bar", "/foo:/bar:/foo"),
-        (
-            vec!["/foo:/bar", "/bar:/baz"],
-            "/foo:/bar:/bar:/baz",
-            "/foo:/bar:/bar:/baz",
-        ),
-        (
-            vec!["/foo", "/foo:/bar"],
-            "/foo:/foo:/bar",
-            "/foo:/foo:/bar",
-        ),
+        (vec!["/foo:/bar", "/bar:/baz"], "/foo:/bar:/bar:/baz", "/foo:/bar:/bar:/baz"),
+        (vec!["/foo", "/foo:/bar"], "/foo:/foo:/bar", "/foo:/foo:/bar"),
         (vec!["/foo", ""], "/foo:", "/foo:"),
         (vec!["", "/foo"], ":/foo", ":/foo"),
         (vec!["/foo::", ""], "/foo::", "/foo:::"),

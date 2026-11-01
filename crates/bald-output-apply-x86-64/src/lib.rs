@@ -5,16 +5,14 @@ mod tls;
 use anyhow::Result;
 use bald_elf_abi::Rela;
 use bald_elf_types::{
-    R_X86_64_8, R_X86_64_16, R_X86_64_32, R_X86_64_32S, R_X86_64_64,
-    R_X86_64_CODE_4_GOTPC32_TLSDESC, R_X86_64_CODE_4_GOTPCRELX, R_X86_64_CODE_4_GOTTPOFF,
-    R_X86_64_CODE_5_GOTPC32_TLSDESC, R_X86_64_CODE_5_GOTPCRELX, R_X86_64_CODE_5_GOTTPOFF,
-    R_X86_64_CODE_6_GOTPC32_TLSDESC, R_X86_64_CODE_6_GOTPCRELX, R_X86_64_CODE_6_GOTTPOFF,
-    R_X86_64_DTPOFF32, R_X86_64_DTPOFF64, R_X86_64_GOT32, R_X86_64_GOT64, R_X86_64_GOTOFF64,
-    R_X86_64_GOTPC32, R_X86_64_GOTPC32_TLSDESC, R_X86_64_GOTPC64, R_X86_64_GOTPCREL,
-    R_X86_64_GOTPCREL64, R_X86_64_GOTPCRELX, R_X86_64_GOTPLT64, R_X86_64_GOTTPOFF, R_X86_64_PC8,
-    R_X86_64_PC16, R_X86_64_PC32, R_X86_64_PC64, R_X86_64_PLT32, R_X86_64_PLTOFF64,
-    R_X86_64_REX_GOTPCRELX, R_X86_64_SIZE32, R_X86_64_SIZE64, R_X86_64_TLSDESC_CALL,
-    R_X86_64_TLSGD, R_X86_64_TLSLD, R_X86_64_TPOFF32, R_X86_64_TPOFF64,
+    R_X86_64_8, R_X86_64_16, R_X86_64_32, R_X86_64_32S, R_X86_64_64, R_X86_64_CODE_4_GOTPC32_TLSDESC,
+    R_X86_64_CODE_4_GOTPCRELX, R_X86_64_CODE_4_GOTTPOFF, R_X86_64_CODE_5_GOTPC32_TLSDESC, R_X86_64_CODE_5_GOTPCRELX,
+    R_X86_64_CODE_5_GOTTPOFF, R_X86_64_CODE_6_GOTPC32_TLSDESC, R_X86_64_CODE_6_GOTPCRELX, R_X86_64_CODE_6_GOTTPOFF,
+    R_X86_64_DTPOFF32, R_X86_64_DTPOFF64, R_X86_64_GOT32, R_X86_64_GOT64, R_X86_64_GOTOFF64, R_X86_64_GOTPC32,
+    R_X86_64_GOTPC32_TLSDESC, R_X86_64_GOTPC64, R_X86_64_GOTPCREL, R_X86_64_GOTPCREL64, R_X86_64_GOTPCRELX,
+    R_X86_64_GOTPLT64, R_X86_64_GOTTPOFF, R_X86_64_PC8, R_X86_64_PC16, R_X86_64_PC32, R_X86_64_PC64, R_X86_64_PLT32,
+    R_X86_64_PLTOFF64, R_X86_64_REX_GOTPCRELX, R_X86_64_SIZE32, R_X86_64_SIZE64, R_X86_64_TLSDESC_CALL, R_X86_64_TLSGD,
+    R_X86_64_TLSLD, R_X86_64_TPOFF32, R_X86_64_TPOFF64,
 };
 use bald_input_types::{GlobalId, ObjectFile};
 use bald_layout_merge_types::OutputSection;
@@ -35,11 +33,7 @@ fn preemptible_plt_target(
     let Some(dynamic) = dynamic else {
         return symbol;
     };
-    let Some(global) = sym_idx
-        .checked_sub(first_global)
-        .and_then(|index| file_globals.get(index))
-        .copied()
-    else {
+    let Some(global) = sym_idx.checked_sub(first_global).and_then(|index| file_globals.get(index)).copied() else {
         return symbol;
     };
     dynamic
@@ -71,24 +65,13 @@ pub struct ApplyInput<'a, 'link> {
 impl ApplyInput<'_, '_> {
     #[inline(always)]
     fn range_error<const INSPECT: bool>(&self, what: &str) -> Result<()> {
-        bald_output_apply_x86_64_errors::range_error::<INSPECT>(
-            self.layout,
-            self.obj,
-            self.rtype,
-            self.sym_idx,
-            what,
-        )
+        bald_output_apply_x86_64_errors::range_error::<INSPECT>(self.layout, self.obj, self.rtype, self.sym_idx, what)
     }
 }
 #[inline(always)]
 pub fn apply<const INSPECT: bool>(dst: &mut [u8], input: ApplyInput<'_, '_>) -> Result<bool> {
     if !field_fits(dst, input.off, input.rtype) {
-        return Err(reloc_err(
-            input.obj,
-            input.rtype,
-            input.sym_idx,
-            "has out-of-bounds offset",
-        ));
+        return Err(reloc_err(input.obj, input.rtype, input.sym_idx, "has out-of-bounds offset"));
     }
     use basic::Kind as Basic;
     use got::Kind as Got;
@@ -122,10 +105,9 @@ pub fn apply<const INSPECT: bool>(dst: &mut [u8], input: ApplyInput<'_, '_>) -> 
         R_X86_64_TPOFF64 => tls::apply::<INSPECT>(dst, input, Tls::TpOffset64)?,
         R_X86_64_DTPOFF32 => tls::apply::<INSPECT>(dst, input, Tls::DtpOffset32)?,
         R_X86_64_DTPOFF64 => tls::apply::<INSPECT>(dst, input, Tls::DtpOffset64)?,
-        R_X86_64_GOTTPOFF
-        | R_X86_64_CODE_4_GOTTPOFF
-        | R_X86_64_CODE_5_GOTTPOFF
-        | R_X86_64_CODE_6_GOTTPOFF => tls::apply::<INSPECT>(dst, input, Tls::GotTpOffset)?,
+        R_X86_64_GOTTPOFF | R_X86_64_CODE_4_GOTTPOFF | R_X86_64_CODE_5_GOTTPOFF | R_X86_64_CODE_6_GOTTPOFF => {
+            tls::apply::<INSPECT>(dst, input, Tls::GotTpOffset)?
+        }
         R_X86_64_TLSGD => tls::apply::<INSPECT>(dst, input, Tls::GeneralDynamic)?,
         R_X86_64_TLSLD => tls::apply::<INSPECT>(dst, input, Tls::LocalDynamic)?,
         R_X86_64_GOTPC32_TLSDESC

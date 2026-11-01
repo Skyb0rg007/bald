@@ -36,10 +36,7 @@ pub fn edits(
     library: &dyn Fn(&str) -> String,
     groups: bool,
 ) -> LinkerEdits {
-    let mut edits = LinkerEdits {
-        machine: state.machine,
-        ..LinkerEdits::default()
-    };
+    let mut edits = LinkerEdits { machine: state.machine, ..LinkerEdits::default() };
     let base = image.base();
     let patched = Patched(image);
     let (Some(old), Some(new)) = (Image::parse(&base), Image::parse(&patched)) else {
@@ -54,10 +51,9 @@ pub fn edits(
             continue;
         };
         let entry = names[at].1;
-        let (Some(spec), Some((section, offset, characteristics))) = (
-            state.importable.specs.get((entry >> 1) as usize),
-            new.place(*rva),
-        ) else {
+        let (Some(spec), Some((section, offset, characteristics))) =
+            (state.importable.specs.get((entry >> 1) as usize), new.place(*rva))
+        else {
             continue;
         };
         if entry & 1 == 0 {
@@ -66,12 +62,7 @@ pub fn edits(
         edits.thunks.push(NewThunk {
             dll: spec.dll.to_string(),
             library: library(&spec.library),
-            thunk: ImportThunk {
-                name: name.to_vec(),
-                section,
-                offset,
-                size,
-            },
+            thunk: ImportThunk { name: name.to_vec(), section, offset, size },
             characteristics,
         });
         added.push(Chunk::new(*rva, u64::from(size)));
@@ -92,27 +83,24 @@ pub fn edits(
     added.extend(&fresh);
     edits.added = bald_pe_pdb_chunks::contributions(&new, &added, 0);
     // The groups now reach the changed objects' sections and new tables.
-    let sections = objects
-        .iter()
-        .zip(layouts)
-        .flat_map(|((_, object), layout)| {
-            layout.placed.iter().filter_map(move |p| {
-                let header = &object.sections[p.section];
-                let size = if header.characteristics & IMAGE_SCN_CNT_UNINITIALIZED_DATA != 0 {
-                    header.size_of_raw_data.max(header.virtual_size)
-                } else {
-                    header.size_of_raw_data
-                };
-                let section = *numbers.get(p.out as usize)?;
-                (section != 0).then_some((
-                    section,
-                    object.section_name_at(p.section),
-                    header.characteristics,
-                    u32::try_from(p.off).ok()?,
-                    size,
-                ))
-            })
-        });
+    let sections = objects.iter().zip(layouts).flat_map(|((_, object), layout)| {
+        layout.placed.iter().filter_map(move |p| {
+            let header = &object.sections[p.section];
+            let size = if header.characteristics & IMAGE_SCN_CNT_UNINITIALIZED_DATA != 0 {
+                header.size_of_raw_data.max(header.virtual_size)
+            } else {
+                header.size_of_raw_data
+            };
+            let section = *numbers.get(p.out as usize)?;
+            (section != 0).then_some((
+                section,
+                object.section_name_at(p.section),
+                header.characteristics,
+                u32::try_from(p.off).ok()?,
+                size,
+            ))
+        })
+    });
     let tables = fresh.iter().filter_map(|chunk| {
         let (section, offset, _) = new.place(chunk.rva)?;
         Some(chunk.group?.member(section, offset, chunk.size as u32))
@@ -120,10 +108,8 @@ pub fn edits(
     // The re-sorted exception table: its group spans all its records.
     let pdata = state.pdata.and_then(|(out, used)| {
         let section = *numbers.get(out as usize)?;
-        let (object, si) = objects
-            .iter()
-            .zip(layouts)
-            .find_map(|((_, object), layout)| Some((object, *layout.pdata.first()?)))?;
+        let (object, si) =
+            objects.iter().zip(layouts).find_map(|((_, object), layout)| Some((object, *layout.pdata.first()?)))?;
         (section != 0 && used != 0).then_some((
             section,
             object.section_name_at(si),
@@ -147,31 +133,24 @@ pub fn common(
     edits: &mut LinkerEdits,
     groups: bool,
 ) -> Result<(), String> {
-    let contribution =
-        |span: bald_pe_incr_common::Span| -> Result<bald_pdb_model::Contribution, String> {
-            let output = state
-                .outputs
-                .get(span.output as usize)
-                .ok_or("COMMON PDB output is absent")?;
-            let section = *numbers
-                .get(span.output as usize)
-                .filter(|&&n| n != 0)
-                .ok_or("COMMON PDB section is absent")?;
-            let offset = span
-                .rva
-                .checked_sub(output.rva)
-                .and_then(|v| u32::try_from(v).ok())
-                .ok_or("COMMON PDB coordinate overflows")?;
-            let size = u32::try_from(span.size).map_err(|_| "COMMON PDB size overflows")?;
-            Ok(bald_pdb_model::Contribution {
-                module: 0,
-                section,
-                offset,
-                size,
-                characteristics: output.chars,
-                data_crc: 0,
-            })
-        };
+    let contribution = |span: bald_pe_incr_common::Span| -> Result<bald_pdb_model::Contribution, String> {
+        let output = state.outputs.get(span.output as usize).ok_or("COMMON PDB output is absent")?;
+        let section = *numbers.get(span.output as usize).filter(|&&n| n != 0).ok_or("COMMON PDB section is absent")?;
+        let offset = span
+            .rva
+            .checked_sub(output.rva)
+            .and_then(|v| u32::try_from(v).ok())
+            .ok_or("COMMON PDB coordinate overflows")?;
+        let size = u32::try_from(span.size).map_err(|_| "COMMON PDB size overflows")?;
+        Ok(bald_pdb_model::Contribution {
+            module: 0,
+            section,
+            offset,
+            size,
+            characteristics: output.chars,
+            data_crc: 0,
+        })
+    };
     for change in changes {
         if change.before == change.after {
             continue;
@@ -182,8 +161,7 @@ pub fn common(
         if let Some(after) = change.after {
             let value = contribution(after)?;
             if groups {
-                let (_, name, characteristics, _, _) =
-                    Group::Common.member(value.section, value.offset, value.size);
+                let (_, name, characteristics, _, _) = Group::Common.member(value.section, value.offset, value.size);
                 edits.groups.push(bald_pdb_model::CoffGroup {
                     name: name.to_vec(),
                     section: value.section,

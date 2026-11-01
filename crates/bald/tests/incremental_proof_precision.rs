@@ -1,27 +1,13 @@
 //! Reuse must follow the dependencies of a phase or relocation form.
-use bald_test_support_incremental::{
-    checked, compile, fixture, fresh_equal, hits, link, relocated,
-};
+use bald_test_support_incremental::{checked, compile, fixture, fresh_equal, hits, link, relocated};
 use std::process::Command;
 
 #[test]
 fn wasm_archive_selection_uses_metadata_and_current_native_bodies() {
     let temp = fixture();
     let dir = temp.path();
-    compile(
-        dir,
-        "wasm32",
-        "entry",
-        "int member(int); int fixed(int x){return member(x);}",
-        true,
-    );
-    compile(
-        dir,
-        "wasm32",
-        "helper",
-        "int helper(int x){return x+17;}",
-        true,
-    );
+    compile(dir, "wasm32", "entry", "int member(int); int fixed(int x){return member(x);}", true);
+    compile(dir, "wasm32", "helper", "int helper(int x){return x+17;}", true);
     let args = [
         "--wasm",
         "--stats",
@@ -43,17 +29,10 @@ fn wasm_archive_selection_uses_metadata_and_current_native_bodies() {
             dir,
             "wasm32",
             "unused",
-            &format!(
-                "int unused(int x){{return x+{};}}",
-                if i < 3 { 9 } else { 10 }
-            ),
+            &format!("int unused(int x){{return x+{};}}", if i < 3 { 9 } else { 10 }),
             true,
         );
-        checked(
-            Command::new("llvm-ar")
-                .current_dir(dir)
-                .args(["rcs", "lib.a", "member.o", "unused.o", "helper.o"]),
-        );
+        checked(Command::new("llvm-ar").current_dir(dir).args(["rcs", "lib.a", "member.o", "unused.o", "helper.o"]));
         link(dir, &args, false);
         fresh_equal(dir, &args);
     }
@@ -62,23 +41,8 @@ fn wasm_archive_selection_uses_metadata_and_current_native_bodies() {
 fn elf_archive_selection_ignores_irrelevant_eager_geometry_and_symbol_sizes() {
     let temp = fixture();
     let dir = temp.path();
-    compile(
-        dir,
-        "x86_64-linux-gnu",
-        "helper",
-        ".text\n.globl helper\nhelper: ret\n",
-        false,
-    );
-    let args = [
-        "--no-fork",
-        "--stats",
-        "--incremental",
-        "-t",
-        "-e",
-        "entry",
-        "entry.o",
-        "lib.a",
-    ];
+    compile(dir, "x86_64-linux-gnu", "helper", ".text\n.globl helper\nhelper: ret\n", false);
+    let args = ["--no-fork", "--stats", "--incremental", "-t", "-e", "entry", "entry.o", "lib.a"];
     for i in 0..5 {
         let target = if i == 4 { "helper" } else { "member" };
         compile(
@@ -95,17 +59,10 @@ fn elf_archive_selection_ignores_irrelevant_eager_geometry_and_symbol_sizes() {
             dir,
             "x86_64-linux-gnu",
             "member",
-            &format!(
-                ".text\n.globl member\n.type member,@function\nmember: ret\n.size member,{}\n",
-                i + 1
-            ),
+            &format!(".text\n.globl member\n.type member,@function\nmember: ret\n.size member,{}\n", i + 1),
             false,
         );
-        checked(
-            Command::new("llvm-ar")
-                .current_dir(dir)
-                .args(["rcs", "lib.a", "member.o", "helper.o"]),
-        );
+        checked(Command::new("llvm-ar").current_dir(dir).args(["rcs", "lib.a", "member.o", "helper.o"]));
         let log = link(dir, &args, false);
         if (1..4).contains(&i) {
             assert!(hits(&log, "archive-closure") > 0, "{i}: {log}");
@@ -139,21 +96,8 @@ fn macho_definition_selection_ignores_local_symbol_edits() {
         "11",
         "entry.o",
     ];
-    for extra in [
-        "",
-        ".set unused_a,17\n",
-        ".set unused_longer_name,19\n",
-        ".globl _new\n.set _new,17\n",
-    ]
-    .iter()
-    {
-        compile(
-            dir,
-            "x86_64-apple-macos11",
-            "entry",
-            &format!(".text\n.globl _entry\n_entry: ret\n{extra}"),
-            false,
-        );
+    for extra in ["", ".set unused_a,17\n", ".set unused_longer_name,19\n", ".globl _new\n.set _new,17\n"].iter() {
+        compile(dir, "x86_64-apple-macos11", "entry", &format!(".text\n.globl _entry\n_entry: ret\n{extra}"), false);
         link(dir, &args, false);
         fresh_equal(dir, &args);
     }
@@ -162,27 +106,9 @@ fn macho_definition_selection_ignores_local_symbol_edits() {
 fn wasm_direct_calls_ignore_tls_base_but_tls_addresses_stay_current() {
     let temp = fixture();
     let dir = temp.path();
-    compile(
-        dir,
-        "wasm32",
-        "target",
-        "int target(int x){return x+11;}",
-        true,
-    );
-    compile(
-        dir,
-        "wasm32",
-        "fixed",
-        "int target(int); int fixed(int x){return target(x);}",
-        true,
-    );
-    compile(
-        dir,
-        "wasm32",
-        "data",
-        "__thread int tls=7; int read_tls(void){return tls;} char data[32]={1};",
-        true,
-    );
+    compile(dir, "wasm32", "target", "int target(int x){return x+11;}", true);
+    compile(dir, "wasm32", "fixed", "int target(int); int fixed(int x){return target(x);}", true);
+    compile(dir, "wasm32", "data", "__thread int tls=7; int read_tls(void){return tls;} char data[32]={1};", true);
     for base in [131072, 262144, 393216] {
         let base = format!("--global-base={base}");
         let args = [
@@ -205,11 +131,7 @@ fn wasm_direct_calls_ignore_tls_base_but_tls_addresses_stay_current() {
 }
 #[test]
 fn pe_rvas_ignore_image_base_while_absolute_addresses_and_loader_records_change() {
-    for triple in [
-        "x86_64-pc-windows-msvc",
-        "i686-pc-windows-msvc",
-        "aarch64-pc-windows-msvc",
-    ] {
+    for triple in ["x86_64-pc-windows-msvc", "i686-pc-windows-msvc", "aarch64-pc-windows-msvc"] {
         let temp = fixture();
         let dir = temp.path();
         let narrow = triple.starts_with("i686");
@@ -249,29 +171,13 @@ fn pe_rvas_ignore_image_base_while_absolute_addresses_and_loader_records_change(
 }
 #[test]
 fn elf_calls_ignore_callee_sizes_but_still_follow_moved_bodies() {
-    for (triple, call, ret) in [
-        ("riscv64-linux-gnu", "call target", "ret"),
-        ("powerpc64le-linux-gnu", "bl target", "blr"),
-    ] {
+    for (triple, call, ret) in
+        [("riscv64-linux-gnu", "call target", "ret"), ("powerpc64le-linux-gnu", "bl target", "blr")]
+    {
         let temp = fixture();
         let dir = temp.path();
-        compile(
-            dir,
-            triple,
-            "entry",
-            &format!(".text\n.globl entry\nentry: {call}\n{ret}\n"),
-            false,
-        );
-        let args = [
-            "--no-fork",
-            "--stats",
-            "--incremental",
-            "-t",
-            "-e",
-            "entry",
-            "entry.o",
-            "target.o",
-        ];
+        compile(dir, triple, "entry", &format!(".text\n.globl entry\nentry: {call}\n{ret}\n"), false);
+        let args = ["--no-fork", "--stats", "--incremental", "-t", "-e", "entry", "entry.o", "target.o"];
         for i in 0u32..4 {
             let padding = if i == 3 { 32 } else { 0 };
             compile(
@@ -300,33 +206,11 @@ fn elf_build_id_only_edits_retain_relocations() {
     // AArch64 retains relocation results; x86-64 applies them directly.
     let temp = fixture();
     let dir = temp.path();
-    compile(
-        dir,
-        "aarch64-linux-gnu",
-        "entry",
-        ".text\n.globl entry\nentry: bl target; ret\n",
-        false,
-    );
-    compile(
-        dir,
-        "aarch64-linux-gnu",
-        "target",
-        ".text\n.globl target\ntarget: ret\n",
-        false,
-    );
+    compile(dir, "aarch64-linux-gnu", "entry", ".text\n.globl entry\nentry: bl target; ret\n", false);
+    compile(dir, "aarch64-linux-gnu", "target", ".text\n.globl target\ntarget: ret\n", false);
     for (i, id) in ["01020304", "05060708", "090a0b0c"].into_iter().enumerate() {
         let id = format!("--build-id=0x{id}");
-        let args = [
-            "--no-fork",
-            "--stats",
-            "--incremental",
-            "-t",
-            "-e",
-            "entry",
-            &id,
-            "entry.o",
-            "target.o",
-        ];
+        let args = ["--no-fork", "--stats", "--incremental", "-t", "-e", "entry", &id, "entry.o", "target.o"];
         let log = link(dir, &args, false);
         if i > 0 {
             assert!(relocated(&log) > 0, "{log}");
@@ -350,23 +234,10 @@ fn elf_relocations_still_observe_relaxation_and_size_options() {
             dir,
             "x86_64-linux-gnu",
             "target",
-            &format!(
-                ".text\n.globl target\n.type target,@function\ntarget: ret\n.size target,{}\n",
-                i + 1
-            ),
+            &format!(".text\n.globl target\n.type target,@function\ntarget: ret\n.size target,{}\n", i + 1),
             false,
         );
-        let args = [
-            "--no-fork",
-            "--stats",
-            "--incremental",
-            "-t",
-            "-e",
-            "entry",
-            relax,
-            "entry.o",
-            "target.o",
-        ];
+        let args = ["--no-fork", "--stats", "--incremental", "-t", "-e", "entry", relax, "entry.o", "target.o"];
         link(dir, &args, false);
         fresh_equal(dir, &args);
     }
@@ -389,17 +260,7 @@ fn elf_dynamic_place_proofs_observe_apply_and_relr_modes() {
         ("--apply-dynamic-relocs", "--pack-dyn-relocs=relr"),
         ("--apply-dynamic-relocs", "--pack-dyn-relocs=none"),
     ] {
-        let args = [
-            "--no-fork",
-            "--stats",
-            "--incremental",
-            "-t",
-            "-shared",
-            "-Bsymbolic",
-            apply,
-            packing,
-            "entry.o",
-        ];
+        let args = ["--no-fork", "--stats", "--incremental", "-t", "-shared", "-Bsymbolic", apply, packing, "entry.o"];
         link(dir, &args, false);
         fresh_equal(dir, &args);
     }
@@ -408,13 +269,7 @@ fn elf_dynamic_place_proofs_observe_apply_and_relr_modes() {
 fn wasm_archive_body_edits_with_dwarf_retain_selection() {
     let temp = fixture();
     let dir = temp.path();
-    compile(
-        dir,
-        "wasm32",
-        "entry",
-        "int member(int); int fixed(int x){return member(x);}",
-        true,
-    );
+    compile(dir, "wasm32", "entry", "int member(int); int fixed(int x){return member(x);}", true);
     let args = [
         "--wasm",
         "--stats",
@@ -426,19 +281,13 @@ fn wasm_archive_body_edits_with_dwarf_retain_selection() {
         "lib.a",
     ];
     for expression in ["x+7", "x*x+8", "x*x*x+9"] {
-        std::fs::write(
-            dir.join("member.c"),
-            format!("int member(int x){{return {expression};}}\n"),
-        )
-        .unwrap();
-        checked(Command::new("clang").current_dir(dir).args([
-            "-target", "wasm32", "-O1", "-g", "-c", "member.c", "-o", "member.o",
-        ]));
+        std::fs::write(dir.join("member.c"), format!("int member(int x){{return {expression};}}\n")).unwrap();
         checked(
-            Command::new("llvm-ar")
+            Command::new("clang")
                 .current_dir(dir)
-                .args(["rcs", "lib.a", "member.o"]),
+                .args(["-target", "wasm32", "-O1", "-g", "-c", "member.c", "-o", "member.o"]),
         );
+        checked(Command::new("llvm-ar").current_dir(dir).args(["rcs", "lib.a", "member.o"]));
         link(dir, &args, false);
         fresh_equal(dir, &args);
     }
@@ -448,20 +297,8 @@ fn wasm_archive_body_edits_with_dwarf_retain_selection() {
 fn wasm_archive_closures_keep_independent_native_call_variants() {
     let temp = fixture();
     let dir = temp.path();
-    compile(
-        dir,
-        "wasm32",
-        "entry",
-        "int member(int); int fixed(int x){return member(x);}",
-        true,
-    );
-    compile(
-        dir,
-        "wasm32",
-        "helper",
-        "int helper(int x){return x+17;}",
-        true,
-    );
+    compile(dir, "wasm32", "entry", "int member(int); int fixed(int x){return member(x);}", true);
+    compile(dir, "wasm32", "helper", "int helper(int x){return x+17;}", true);
     let args = [
         "--wasm",
         "--stats",
@@ -473,23 +310,9 @@ fn wasm_archive_closures_keep_independent_native_call_variants() {
         "lib.a",
     ];
     for i in 0..5 {
-        let body = if i % 2 == 0 {
-            "helper(x)"
-        } else {
-            "(int)(unsigned long)&helper+x"
-        };
-        compile(
-            dir,
-            "wasm32",
-            "member",
-            &format!("int helper(int); int member(int x){{return {body};}}"),
-            true,
-        );
-        checked(
-            Command::new("llvm-ar")
-                .current_dir(dir)
-                .args(["rcs", "lib.a", "member.o", "helper.o"]),
-        );
+        let body = if i % 2 == 0 { "helper(x)" } else { "(int)(unsigned long)&helper+x" };
+        compile(dir, "wasm32", "member", &format!("int helper(int); int member(int x){{return {body};}}"), true);
+        checked(Command::new("llvm-ar").current_dir(dir).args(["rcs", "lib.a", "member.o", "helper.o"]));
         link(dir, &args, false);
         fresh_equal(dir, &args);
     }
@@ -499,20 +322,8 @@ fn wasm_archive_closures_keep_independent_native_call_variants() {
 fn wasm_retained_closure_still_rejects_malformed_current_selected_bodies() {
     let temp = fixture();
     let dir = temp.path();
-    compile(
-        dir,
-        "wasm32",
-        "entry",
-        "int member(int); int fixed(int x){return member(x);}",
-        true,
-    );
-    compile(
-        dir,
-        "wasm32",
-        "member",
-        "int member(int x){return x+7;}",
-        true,
-    );
+    compile(dir, "wasm32", "entry", "int member(int); int fixed(int x){return member(x);}", true);
+    compile(dir, "wasm32", "member", "int member(int x){return x+7;}", true);
     let args = [
         "--wasm",
         "--stats",
@@ -523,11 +334,7 @@ fn wasm_retained_closure_still_rejects_malformed_current_selected_bodies() {
         "entry.o",
         "lib.a",
     ];
-    checked(
-        Command::new("llvm-ar")
-            .current_dir(dir)
-            .args(["rcs", "lib.a", "member.o"]),
-    );
+    checked(Command::new("llvm-ar").current_dir(dir).args(["rcs", "lib.a", "member.o"]));
     link(dir, &args, false);
     let mut bytes = std::fs::read(dir.join("member.o")).unwrap();
     fn leb(bytes: &[u8], at: &mut usize) -> usize {
@@ -561,10 +368,7 @@ fn wasm_retained_closure_still_rejects_malformed_current_selected_bodies() {
     // bodies while constructing an archive, before the linker can inspect it.
     let original = std::fs::read(dir.join("member.o")).unwrap();
     let mut archive = std::fs::read(dir.join("lib.a")).unwrap();
-    let offset = archive
-        .windows(original.len())
-        .position(|w| w == original)
-        .unwrap();
+    let offset = archive.windows(original.len()).position(|w| w == original).unwrap();
     archive[offset..offset + bytes.len()].copy_from_slice(&bytes);
     std::fs::write(dir.join("lib.a"), archive).unwrap();
     for cache in [dir.join("cache").into_os_string(), "0".into()] {
@@ -576,9 +380,6 @@ fn wasm_retained_closure_still_rejects_malformed_current_selected_bodies() {
             .env("DEBUGINFOD_URLS", "")
             .output()
             .unwrap();
-        assert!(
-            !output.status.success(),
-            "malformed selected body was accepted"
-        );
+        assert!(!output.status.success(), "malformed selected body was accepted");
     }
 }

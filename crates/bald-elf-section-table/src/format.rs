@@ -56,22 +56,14 @@ impl Format {
     }
 
     pub fn word(self, data: &[u8], at: usize) -> Option<u64> {
-        if self.is64 {
-            self.endian.read64(data, at)
-        } else {
-            self.endian.read32(data, at).map(u64::from)
-        }
+        if self.is64 { self.endian.read64(data, at) } else { self.endian.read32(data, at).map(u64::from) }
     }
 
     pub fn word_bytes(self, value: u64) -> Result<Vec<u8>> {
         Ok(if self.is64 {
             self.endian.bytes64(value).to_vec()
         } else {
-            self.endian
-                .bytes32(
-                    u32::try_from(value).map_err(|e| int_context(e, "ELF32 field exceeds u32"))?,
-                )
-                .to_vec()
+            self.endian.bytes32(u32::try_from(value).map_err(|e| int_context(e, "ELF32 field exceeds u32"))?).to_vec()
         })
     }
 
@@ -79,9 +71,9 @@ impl Format {
         if self.is64 {
             out.extend_from_slice(&self.endian.bytes64(value));
         } else {
-            out.extend_from_slice(&self.endian.bytes32(
-                u32::try_from(value).map_err(|e| int_context(e, "ELF32 field exceeds u32"))?,
-            ));
+            out.extend_from_slice(
+                &self.endian.bytes32(u32::try_from(value).map_err(|e| int_context(e, "ELF32 field exceeds u32"))?),
+            );
         }
         Ok(())
     }
@@ -89,9 +81,7 @@ impl Format {
     pub fn patch_header(self, out: &mut [u8], shoff: u64, count: u16, names: u16) -> Result<()> {
         for (at, bytes) in self.header_updates(shoff, count, names)? {
             let at = at as usize;
-            out.get_mut(at..at + bytes.len())
-                .context("truncated ELF header")?
-                .copy_from_slice(&bytes);
+            out.get_mut(at..at + bytes.len()).context("truncated ELF header")?.copy_from_slice(&bytes);
         }
         Ok(())
     }
@@ -103,12 +93,8 @@ impl Format {
             .and_then(|offset| offset.checked_add(if self.is64 { 32 } else { 16 }))
             .context("ELF program-header offset overflows usize")?;
         let bytes = self.word_bytes(size)?;
-        let end = at
-            .checked_add(bytes.len())
-            .context("ELF program-header range overflows usize")?;
-        out.get_mut(at..end)
-            .context("ELF p_filesz field is outside the rewritten image")?
-            .copy_from_slice(&bytes);
+        let end = at.checked_add(bytes.len()).context("ELF program-header range overflows usize")?;
+        out.get_mut(at..end).context("ELF p_filesz field is outside the rewritten image")?.copy_from_slice(&bytes);
         Ok(())
     }
 
@@ -116,10 +102,7 @@ impl Format {
         Ok([
             (self.shoff_at() as u64, self.word_bytes(shoff)?),
             (self.shnum_at() as u64, self.endian.bytes16(count).to_vec()),
-            (
-                self.shstrndx_at() as u64,
-                self.endian.bytes16(names).to_vec(),
-            ),
+            (self.shstrndx_at() as u64, self.endian.bytes16(names).to_vec()),
         ])
     }
 }

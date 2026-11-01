@@ -22,11 +22,7 @@ const INDIRECT_FLAGS: u32 = 0xC000_0000;
 /// streams.
 pub enum Dyld {
     Chained(Vec<u8>),
-    Classic {
-        rebase: Vec<u8>,
-        bind: Vec<u8>,
-        weak_bind: Vec<u8>,
-    },
+    Classic { rebase: Vec<u8>, bind: Vec<u8>, weak_bind: Vec<u8> },
 }
 
 /// The link's symbol-table options, as the full link applied them.
@@ -149,26 +145,16 @@ pub fn rebuild(
     let used = match u32::try_from(state.strings_used) {
         Ok(used) if used != 0 && used <= symtab.strsize => used,
         _ => {
-            let last = symbols
-                .iter()
-                .map(|symbol| symbol.n_strx)
-                .max()
-                .unwrap_or(0);
+            let last = symbols.iter().map(|symbol| symbol.n_strx).max().unwrap_or(0);
             let at = u64::from(symtab.stroff) + u64::from(last);
-            let name =
-                read_string(file, at, string_end).ok_or("the string table cannot be read")?;
+            let name = read_string(file, at, string_end).ok_or("the string table cannot be read")?;
             (last + name.len() as u32 + 1).min(symtab.strsize)
         }
     };
     let dysymtab = image.dysymtab;
     let (nlocal, ndef) = (dysymtab.nlocal as usize, dysymtab.ndef as usize);
     let string = |overlay: &mut Overlay<'_, '_>, strx: u32| -> Option<Vec<u8>> {
-        string_at(
-            file,
-            overlay,
-            string_end,
-            u64::from(symtab.stroff) + u64::from(strx),
-        )
+        string_at(file, overlay, string_end, u64::from(symtab.stroff) + u64::from(strx))
     };
 
     let dropped: FxHashSet<Vec<u8>> = (mini.old.iter().chain(&mini.removed))
@@ -176,12 +162,7 @@ pub fn rebuild(
         .map(|&index| resolved(state.object_name(index), options.oso_prefix))
         .collect();
     let paths: FxHashMap<Vec<u8>, Vec<u8>> = (renamed.iter())
-        .map(|(old, new)| {
-            (
-                resolved(old, options.oso_prefix),
-                resolved(new, options.oso_prefix),
-            )
-        })
+        .map(|(old, new)| (resolved(old, options.oso_prefix), resolved(new, options.oso_prefix)))
         .collect();
     let raw_names: FxHashMap<Vec<u8>, Vec<u8>> = renamed
         .iter()
@@ -194,16 +175,14 @@ pub fn rebuild(
         .collect();
     // Each debug-map group's object path, read up front and in parallel:
     // there is one per object, and each is a separate read of the file.
-    let oso: Vec<usize> = (1..nlocal)
-        .filter(|&index| symbols[index].n_type == N_OSO && symbols[index - 1].n_type == N_SO)
-        .collect();
+    let oso: Vec<usize> =
+        (1..nlocal).filter(|&index| symbols[index].n_type == N_OSO && symbols[index - 1].n_type == N_SO).collect();
     let oso_paths: FxHashMap<usize, Vec<u8>> = {
         use rayon::prelude::*;
         (oso.par_iter())
             .map(|&index| {
                 let at = u64::from(symtab.stroff) + u64::from(symbols[index].n_strx);
-                let path =
-                    read_string(file, at, string_end).ok_or("a debug-map path cannot be read")?;
+                let path = read_string(file, at, string_end).ok_or("a debug-map path cannot be read")?;
                 Ok((index, path))
             })
             .collect::<Result<_, String>>()?
@@ -214,9 +193,7 @@ pub fn rebuild(
         .flat_map(|&object| state.defines(object))
         .map(|index| state.global_at(index))
         .filter(|global| {
-            global.flags
-                & (bald_macho_incr_state::GlobalState::ABSOLUTE
-                    | bald_macho_incr_state::GlobalState::THUNK)
+            global.flags & (bald_macho_incr_state::GlobalState::ABSOLUTE | bald_macho_incr_state::GlobalState::THUNK)
                 != 0
         })
         .map(|global| global.name.as_bytes())
@@ -227,8 +204,7 @@ pub fn rebuild(
             N_SECT if in_old(symbol.n_value) => true,
             N_ABS | N_SECT
                 if !absolute.is_empty()
-                    && symbol.n_type & (bald_macho_types::N_EXT | bald_macho_types::N_PEXT)
-                        != 0 =>
+                    && symbol.n_type & (bald_macho_types::N_EXT | bald_macho_types::N_PEXT) != 0 =>
             {
                 let name = string(overlay, symbol.n_strx).ok_or("a name cannot be read")?;
                 absolute.contains(name.as_slice())
@@ -257,22 +233,15 @@ pub fn rebuild(
             // object itself when its DWARF names no source.
             if !dropping && let Some(new) = rename_path(path, &paths) {
                 let next = symbols[index + 1];
-                write_string(
-                    overlay,
-                    u64::from(symtab.stroff) + u64::from(next.n_strx),
-                    &new,
-                )?;
-                let name =
-                    string(overlay, symbol.n_strx).ok_or("a debug-map name cannot be read")?;
+                write_string(overlay, u64::from(symtab.stroff) + u64::from(next.n_strx), &new)?;
+                let name = string(overlay, symbol.n_strx).ok_or("a debug-map name cannot be read")?;
                 rename(overlay, &symbol, &name, &raw_names, symtab.stroff)?;
             }
         }
         if !dropping && !(symbol.n_type & N_STAB == 0 && stale(&symbol, overlay)?) {
             locals.push(symbol);
         } else {
-            offsets
-                .entry(string(overlay, symbol.n_strx).ok_or("a name cannot be read")?)
-                .or_insert(symbol.n_strx);
+            offsets.entry(string(overlay, symbol.n_strx).ok_or("a name cannot be read")?).or_insert(symbol.n_strx);
         }
     }
     let mut defined = Vec::with_capacity(ndef);
@@ -280,9 +249,7 @@ pub fn rebuild(
         if !stale(symbol, overlay)? {
             defined.push(*symbol);
         } else {
-            offsets
-                .entry(string(overlay, symbol.n_strx).ok_or("a name cannot be read")?)
-                .or_insert(symbol.n_strx);
+            offsets.entry(string(overlay, symbol.n_strx).ok_or("a name cannot be read")?).or_insert(symbol.n_strx);
         }
     }
     let mut undefined = symbols[nlocal + ndef..].to_vec();
@@ -348,9 +315,7 @@ pub fn rebuild(
         use rayon::prelude::*;
         (0..mini.objects.len())
             .into_par_iter()
-            .map(|object| {
-                bald_macho_write::object_symbols(&input, ObjectId::from_usize_unchecked(object))
-            })
+            .map(|object| bald_macho_write::object_symbols(&input, ObjectId::from_usize_unchecked(object)))
             .collect::<Result<_, _>>()
             .map_err(|error| error.to_string())?
     };
@@ -362,10 +327,8 @@ pub fn rebuild(
     let retarget = |name: &[u8], symbol: &mut Nlist64| {
         if let Some(&at) = public.get(name) {
             symbol.n_value = at;
-            if let Some(section) = image
-                .sections
-                .iter()
-                .find(|section| section.addr <= at && at < section.addr + section.size)
+            if let Some(section) =
+                image.sections.iter().find(|section| section.addr <= at && at < section.addr + section.size)
             {
                 symbol.n_sect = section.number;
             }
@@ -376,11 +339,9 @@ pub fn rebuild(
             retarget(&name, &mut symbol);
             (name, symbol)
         }));
-        for (target, entries) in [
-            (&mut new_maps, built.debug_map),
-            (&mut new_locals, built.locals),
-            (&mut defined, built.defined),
-        ] {
+        for (target, entries) in
+            [(&mut new_maps, built.debug_map), (&mut new_locals, built.locals), (&mut defined, built.defined)]
+        {
             for (name, mut symbol) in entries {
                 if symbol.n_type & bald_macho_types::N_TYPE == bald_macho_types::N_SECT {
                     retarget(&name, &mut symbol);
@@ -390,12 +351,8 @@ pub fn rebuild(
             }
         }
     }
-    let exported_index = options
-        .exported
-        .map(bald_symbol_pattern::bytes::PatternSet::new);
-    let unexported_index = options
-        .unexported
-        .map(bald_symbol_pattern::bytes::PatternSet::new);
+    let exported_index = options.exported.map(bald_symbol_pattern::bytes::PatternSet::new);
+    let unexported_index = options.unexported.map(bald_symbol_pattern::bytes::PatternSet::new);
     for (name, mut symbol) in bald_macho_aliases::collect(
         options.aliases,
         |name| alias_targets.get(name).copied(),
@@ -422,31 +379,20 @@ pub fn rebuild(
             }
             let bytes = mini.names.get(name);
             let text = std::str::from_utf8(bytes).ok()?;
-            let known = state
-                .import_index(text)
-                .is_some_and(|index| state.import_users(index) != 0);
+            let known = state.import_index(text).is_some_and(|index| state.import_users(index) != 0);
             let ordinal = mini.import_ordinal.get(&name)?.raw();
             (!known).then(|| (bytes.to_vec(), ordinal, mini.weak_imports.contains(&name)))
         })
         .collect();
     if !unnamed.is_empty()
         || !strengths.is_empty()
-        || slots
-            .iter()
-            .any(|slot| slot.local.is_none() && slot.objc.is_none())
+        || slots.iter().any(|slot| slot.local.is_none() && slot.objc.is_none())
     {
         for (index, symbol) in undefined.iter_mut().enumerate() {
             let name = string(overlay, symbol.n_strx).ok_or("an import's name cannot be read")?;
-            if let Some(&weak) = std::str::from_utf8(&name)
-                .ok()
-                .and_then(|name| strengths.get(name))
-            {
+            if let Some(&weak) = std::str::from_utf8(&name).ok().and_then(|name| strengths.get(name)) {
                 symbol.n_desc = (symbol.n_desc & !bald_macho_types::N_WEAK_REF)
-                    | if weak {
-                        bald_macho_types::N_WEAK_REF
-                    } else {
-                        0
-                    };
+                    | if weak { bald_macho_types::N_WEAK_REF } else { 0 };
             }
             undefined_index.insert(name, index as u32);
         }
@@ -454,14 +400,10 @@ pub fn rebuild(
     // An import the image recorded may have no symbol yet, when nothing
     // live referred to it: it gets one as a new import does.
     let missing: Vec<&NewSlots> = (slots.iter())
-        .filter(|slot| {
-            slot.local.is_none() && slot.objc.is_none() && !undefined_index.contains_key(&slot.name)
-        })
+        .filter(|slot| slot.local.is_none() && slot.objc.is_none() && !undefined_index.contains_key(&slot.name))
         .collect();
-    let missing: Vec<(Vec<u8>, i64, bool)> = (missing.into_iter())
-        .map(|slot| (slot.name.clone(), slot.ordinal, slot.weak))
-        .chain(unnamed)
-        .collect();
+    let missing: Vec<(Vec<u8>, i64, bool)> =
+        (missing.into_iter()).map(|slot| (slot.name.clone(), slot.ordinal, slot.weak)).chain(unnamed).collect();
     for (name, ordinal, weak) in missing {
         if undefined_index.contains_key(&name) {
             continue;
@@ -481,12 +423,7 @@ pub fn rebuild(
             n_strx: intern(name),
             n_type: bald_macho_types::N_EXT,
             n_sect: 0,
-            n_desc: (ordinal << 8)
-                | if weak {
-                    bald_macho_types::N_WEAK_REF
-                } else {
-                    0
-                },
+            n_desc: (ordinal << 8) | if weak { bald_macho_types::N_WEAK_REF } else { 0 },
             n_value: 0,
         });
     }
@@ -494,8 +431,7 @@ pub fn rebuild(
     locals.extend(new_locals);
     let new_nlocal = locals.len() as u32;
     let new_ndef = defined.len() as u32;
-    let mut table: Vec<u8> =
-        Vec::with_capacity((locals.len() + defined.len() + undefined.len()) * 16);
+    let mut table: Vec<u8> = Vec::with_capacity((locals.len() + defined.len() + undefined.len()) * 16);
     for symbol in locals.iter().chain(&defined).chain(&undefined) {
         table.extend_from_slice(&symbol.n_strx.to_le_bytes());
         table.push(symbol.n_type);
@@ -506,56 +442,32 @@ pub fn rebuild(
     // The indirect table names undefined symbols by index, which moved.
     let old_undef = (nlocal + ndef) as u32;
     let new_undef = new_nlocal + new_ndef;
-    let indirect = OutputImage::read_at(
-        file,
-        u64::from(dysymtab.indirect_offset),
-        dysymtab.indirect_count as usize * 4,
-    )
-    .ok_or("the indirect symbol table cannot be read")?;
+    let indirect =
+        OutputImage::read_at(file, u64::from(dysymtab.indirect_offset), dysymtab.indirect_count as usize * 4)
+            .ok_or("the indirect symbol table cannot be read")?;
     // One naming a defined symbol, whose index moved too, links in full.
     let mut indirect: Vec<u32> = (indirect.as_chunks::<4>().0.iter())
         .map(|bytes| {
             let entry = u32::from_le_bytes(*bytes);
-            if entry & INDIRECT_FLAGS != 0 {
-                Some(entry)
-            } else {
-                entry.checked_sub(old_undef)?.checked_add(new_undef)
-            }
+            if entry & INDIRECT_FLAGS != 0 { Some(entry) } else { entry.checked_sub(old_undef)?.checked_add(new_undef) }
         })
         .collect::<Option<_>>()
         .ok_or("an indirect symbol entry names a defined symbol")?;
     // The new stub and GOT entries name their imports.
-    let table_of = |name: &str| {
-        image
-            .sections
-            .iter()
-            .find(|section| section.sectname == name)
-    };
-    for slot in slots
-        .iter()
-        .filter(|slot| slot.local.is_none() && slot.objc.is_none())
-    {
-        let symbol = undefined_index
-            .get(&slot.name)
-            .ok_or("a new import's symbol is missing")?
-            + new_undef;
-        for (address, table, width) in [
-            (slot.stub, "__stubs", image.arch.stub_size() as u64),
-            (slot.new_got.then_some(slot.got), "__got", 8),
-        ] {
+    let table_of = |name: &str| image.sections.iter().find(|section| section.sectname == name);
+    for slot in slots.iter().filter(|slot| slot.local.is_none() && slot.objc.is_none()) {
+        let symbol = undefined_index.get(&slot.name).ok_or("a new import's symbol is missing")? + new_undef;
+        for (address, table, width) in
+            [(slot.stub, "__stubs", image.arch.stub_size() as u64), (slot.new_got.then_some(slot.got), "__got", 8)]
+        {
             let (Some(address), Some(section)) = (address, table_of(table)) else {
                 continue;
             };
             let entry = section.reserved1 as usize + ((address - section.addr) / width) as usize;
-            *indirect
-                .get_mut(entry)
-                .ok_or("a new entry lies past the indirect symbol table")? = symbol;
+            *indirect.get_mut(entry).ok_or("a new entry lies past the indirect symbol table")? = symbol;
         }
     }
-    let indirect: Vec<u8> = indirect
-        .iter()
-        .flat_map(|entry| entry.to_le_bytes())
-        .collect();
+    let indirect: Vec<u8> = indirect.iter().flat_map(|entry| entry.to_le_bytes()).collect();
     // Function starts: the changed objects' old functions out, new ones in.
     let blob = |data: bald_macho_incr_image::image::LinkeditData| {
         OutputImage::read_at(file, u64::from(data.offset), data.size as usize).unwrap_or_default()
@@ -575,17 +487,13 @@ pub fn rebuild(
     }
     for (object_index, object) in mini.objects.iter().enumerate() {
         for (symbol_index, symbol) in object.symbols.iter().enumerate() {
-            if symbol.is_stab()
-                || !symbol.is_defined_sect()
-                || object.sym_name(symbol).starts_with(b"L")
-            {
+            if symbol.is_stab() || !symbol.is_defined_sect() || object.sym_name(symbol).starts_with(b"L") {
                 continue;
             }
             let atom = object.sym_sect[symbol_index];
-            let Some(placement) = mini.placements.get(bald_macho_ids::AtomId::new(
-                ObjectId::from_usize_unchecked(object_index),
-                atom,
-            )) else {
+            let Some(placement) =
+                mini.placements.get(bald_macho_ids::AtomId::new(ObjectId::from_usize_unchecked(object_index), atom))
+            else {
                 continue;
             };
             let section = &mini.out_secs[placement.out_sec.index()];
@@ -597,11 +505,8 @@ pub fn rebuild(
             starts.push(section.addr + placement.offset + (symbol.n_value - input.addr) - base);
         }
     }
-    let function_starts = if image.function_starts.command == 0 {
-        Vec::new()
-    } else {
-        bald_macho_dyld::encode_function_starts(starts)
-    };
+    let function_starts =
+        if image.function_starts.command == 0 { Vec::new() } else { bald_macho_dyld::encode_function_starts(starts) };
     // Keep untouched entries, then map changed inputs through their current
     // atom placements using exactly the full writer's translation.
     let dic_blob = blob(image.data_in_code);
@@ -610,30 +515,22 @@ pub fn rebuild(
         .collect();
     let mut data_in_code: Vec<u8> = (dic_blob.as_chunks::<8>().0.iter())
         .filter(|entry| {
-            let offset = u64::from(u32::from_le_bytes(
-                entry[..4].try_into().unwrap_or_default(),
-            ));
-            !old_files
-                .iter()
-                .any(|&(from, to)| offset >= from && offset < to)
+            let offset = u64::from(u32::from_le_bytes(entry[..4].try_into().unwrap_or_default()));
+            !old_files.iter().any(|&(from, to)| offset >= from && offset < to)
         })
         .flatten()
         .copied()
         .collect();
-    let added =
-        bald_macho_finish_emit::data_in_code(&mini.objects, &mini.placements, &mini.out_secs);
+    let added = bald_macho_finish_emit::data_in_code(&mini.objects, &mini.placements, &mini.out_secs);
     if !added.is_empty() {
         data_in_code.extend(added);
-        data_in_code
-            .as_chunks_mut::<8>()
-            .0
-            .sort_unstable_by_key(|entry| {
-                (
-                    u32::from_le_bytes(entry[..4].try_into().unwrap()),
-                    u16::from_le_bytes(entry[4..6].try_into().unwrap()),
-                    u16::from_le_bytes(entry[6..].try_into().unwrap()),
-                )
-            });
+        data_in_code.as_chunks_mut::<8>().0.sort_unstable_by_key(|entry| {
+            (
+                u32::from_le_bytes(entry[..4].try_into().unwrap()),
+                u16::from_le_bytes(entry[4..6].try_into().unwrap()),
+                u16::from_le_bytes(entry[6..].try_into().unwrap()),
+            )
+        });
     }
     // The export trie: the patch's new one, else the image's, read only to
     // move it.
@@ -642,21 +539,14 @@ pub fn rebuild(
 
     let (rebase, bind, chained, weak_bind): (&[u8], &[u8], &[u8], &[u8]) = match dyld {
         Dyld::Chained(chained) => (&[], &[], chained, &[]),
-        Dyld::Classic {
-            rebase,
-            bind,
-            weak_bind,
-        } => (rebase, bind, &[], weak_bind),
+        Dyld::Classic { rebase, bind, weak_bind } => (rebase, bind, &[], weak_bind),
     };
 
-    let mut strings = overlay
-        .read(u64::from(symtab.stroff), used as usize)
-        .ok_or("the string table cannot be read")?;
+    let mut strings = overlay.read(u64::from(symtab.stroff), used as usize).ok_or("the string table cannot be read")?;
     strings.extend_from_slice(&appended);
     let exports = match new_exports {
         Some(trie) => trie.to_vec(),
-        None => OutputImage::read_at(file, exports_old, exports_len)
-            .ok_or("the export trie cannot be read")?,
+        None => OutputImage::read_at(file, exports_old, exports_len).ok_or("the export trie cannot be read")?,
     };
     crate::rewrite::rebuild(
         image,
@@ -717,7 +607,5 @@ pub fn write_string(overlay: &mut Overlay<'_, '_>, at: u64, bytes: &[u8]) -> Res
     if old.iter().position(|&byte| byte == 0) != Some(bytes.len()) {
         return Err("a rename changes a debug map path's length".into());
     }
-    overlay
-        .write(at, bytes)
-        .ok_or_else(|| "a debug-map path cannot be written".into())
+    overlay.write(at, bytes).ok_or_else(|| "a debug-map path cannot be written".into())
 }

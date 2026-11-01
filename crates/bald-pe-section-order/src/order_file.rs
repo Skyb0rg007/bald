@@ -8,10 +8,7 @@ pub fn comdat_leaders<'a>(object: &'a CoffObject<'a>) -> Vec<(usize, &'a [u8])> 
     let mut leaders = Vec::new();
     let mut seen = FxHashSet::default();
     for (index, symbol) in object.symbols.iter().enumerate() {
-        let Some(section) = usize::try_from(symbol.section_number)
-            .ok()
-            .and_then(|number| number.checked_sub(1))
-        else {
+        let Some(section) = usize::try_from(symbol.section_number).ok().and_then(|number| number.checked_sub(1)) else {
             continue;
         };
         let Some(header) = object.sections.get(section) else {
@@ -41,11 +38,7 @@ pub fn missing_order_symbols<'a>(
     if order.is_empty() {
         return Vec::new();
     }
-    let leaders: rustc_hash::FxHashSet<&[u8]> = objects
-        .iter()
-        .flat_map(comdat_leaders)
-        .map(|(_, name)| name)
-        .collect();
+    let leaders: rustc_hash::FxHashSet<&[u8]> = objects.iter().flat_map(comdat_leaders).map(|(_, name)| name).collect();
     order
         .iter()
         .filter(|name| {
@@ -60,11 +53,7 @@ pub fn missing_order_symbols<'a>(
 
 /// Within each run of one output section and one input section name, put
 /// the listed leaders first, in list order; the rest keep their order.
-pub(super) fn apply(
-    objects: &[CoffObject<'_>],
-    contributions: &mut [Contribution],
-    order: &[bstr::BString],
-) {
+pub(super) fn apply(objects: &[CoffObject<'_>], contributions: &mut [Contribution], order: &[bstr::BString]) {
     let mut priority: FxHashMap<&[u8], usize> = FxHashMap::default();
     for (index, name) in order.iter().enumerate() {
         priority.entry(name.as_slice()).or_insert(index);
@@ -80,21 +69,15 @@ pub(super) fn apply(
     if ranks.is_empty() {
         return;
     }
-    let name = |input: InputSectionRef| {
-        objects[input.object().index()].section_name_at(input.section().index())
-    };
+    let name = |input: InputSectionRef| objects[input.object().index()].section_name_at(input.section().index());
     let mut start = 0;
     while start < contributions.len() {
         let (first, out, _) = contributions[start];
         let mut end = start + 1;
-        while end < contributions.len()
-            && contributions[end].1 == out
-            && name(contributions[end].0) == name(first)
-        {
+        while end < contributions.len() && contributions[end].1 == out && name(contributions[end].0) == name(first) {
             end += 1;
         }
-        contributions[start..end]
-            .sort_by_key(|&(input, _, _)| ranks.get(&input).copied().unwrap_or(usize::MAX));
+        contributions[start..end].sort_by_key(|&(input, _, _)| ranks.get(&input).copied().unwrap_or(usize::MAX));
         start = end;
     }
 }

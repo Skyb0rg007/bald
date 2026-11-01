@@ -3,8 +3,8 @@
 //! `.drectve` bare tokens, `LINK`/`_LINK_` and `/lib`.
 
 use bald_test_support_pe::pe::{
-    P, bald, bald_as_lld_link, lld_link, pe_data_directory, pe_has_section, pe_section, readobj,
-    run, run_err, stderr, tools,
+    P, bald, bald_as_lld_link, lld_link, pe_data_directory, pe_has_section, pe_section, readobj, run, run_err, stderr,
+    tools,
 };
 use std::path::Path;
 
@@ -65,9 +65,7 @@ fn input_edata_is_the_export_table_in_both_personalities() {
     assert!(stderr(&output).contains("literal .edata sections override exports"));
     assert_eq!(exports(&dll), ["only"]);
     let reference = t.path("reference.dll");
-    run(lld_link("_DllMainCRTStartup", &reference)
-        .args(["/dll", "/noentry", "/export:g"])
-        .arg(&object));
+    run(lld_link("_DllMainCRTStartup", &reference).args(["/dll", "/noentry", "/export:g"]).arg(&object));
     for image in [&dll, &reference] {
         assert_eq!(exports(image), ["only"]);
         assert!(!pe_has_section(image, b".edata"));
@@ -78,9 +76,7 @@ fn input_edata_is_the_export_table_in_both_personalities() {
     }
     // GNU ld takes the input table too, instead of auto-exporting.
     let gnu = t.path("gnu.dll");
-    run(bald("_DllMainCRTStartup", &gnu)
-        .arg("--shared")
-        .arg(&object));
+    run(bald("_DllMainCRTStartup", &gnu).arg("--shared").arg(&object));
     assert_eq!(exports(&gnu), ["only"]);
 }
 
@@ -94,18 +90,12 @@ fn lnk_info_sections_are_discarded_in_lld_personalities() {
     let object = t.assemble("i", TRIPLE, &source);
     let exe = t.path("i.exe");
     let error = run_err(
-        bald_as_lld_link(t.dir.path())
-            .arg("/subsystem:console")
-            .arg(format!("/out:{}", exe.display()))
-            .arg(&object),
+        bald_as_lld_link(t.dir.path()).arg("/subsystem:console").arg(format!("/out:{}", exe.display())).arg(&object),
     );
     assert!(error.contains("discarded"), "{error}");
     let source = source.replace("movl info(%rip), %eax", "movl $42, %eax");
     let object = t.assemble("unused", TRIPLE, &source);
-    run(bald_as_lld_link(t.dir.path())
-        .arg("/subsystem:console")
-        .arg(format!("/out:{}", exe.display()))
-        .arg(&object));
+    run(bald_as_lld_link(t.dir.path()).arg("/subsystem:console").arg(format!("/out:{}", exe.display())).arg(&object));
     assert!(!pe_has_section(&exe, b".inf"));
 }
 
@@ -135,22 +125,12 @@ counter: .long 0
         .arg(format!("/out:{}", dll.display()))
         .arg(&object));
     let reference = t.path("reference.dll");
-    run(lld_link("_DllMainCRTStartup", &reference)
-        .args(["/dll", "/noentry", "/section:.data,RWS"])
-        .arg(&object));
+    run(lld_link("_DllMainCRTStartup", &reference).args(["/dll", "/noentry", "/section:.data,RWS"]).arg(&object));
     for image in [&dll, &reference] {
         let sections = readobj(&["--sections"], image);
         for name in [".data", ".bss"] {
-            let header = sections
-                .split("Section {")
-                .find(|block| block.contains(&format!("Name: {name} ")))
-                .unwrap();
-            assert_eq!(
-                header.contains("IMAGE_SCN_MEM_SHARED"),
-                name == ".data",
-                "{}: {header}",
-                image.display()
-            );
+            let header = sections.split("Section {").find(|block| block.contains(&format!("Name: {name} "))).unwrap();
+            assert_eq!(header.contains("IMAGE_SCN_MEM_SHARED"), name == ".data", "{}: {header}", image.display());
             assert!(header.contains("IMAGE_SCN_MEM_READ"), "{header}");
             assert!(header.contains("IMAGE_SCN_MEM_WRITE"), "{header}");
         }
@@ -189,32 +169,22 @@ fn bare_input_names_are_searched_and_get_obj() {
     std::fs::create_dir(&sub).unwrap();
     std::fs::copy(&object, sub.join("main.obj")).unwrap();
     std::fs::copy(&object, sub.join("other.o")).unwrap();
-    for (name, input, env) in [
-        ("a", "main", None),
-        ("b", "other.o", None),
-        ("c", "main.obj", Some("sub")),
-    ] {
+    for (name, input, env) in [("a", "main", None), ("b", "other.o", None), ("c", "main.obj", Some("sub"))] {
         let mut command = bald_as_lld_link(t.dir.path());
         command.current_dir(t.dir.path()).env_remove("LIB");
         match env {
             Some(lib) => command.env("LIB", lib),
             None => command.arg("/libpath:sub"),
         };
-        run(command
-            .args(["/subsystem:console", input])
-            .arg(format!("/out:{name}.exe")));
+        run(command.args(["/subsystem:console", input]).arg(format!("/out:{name}.exe")));
         assert!(t.path(&format!("{name}.exe")).exists());
     }
-    let error = run_err(
-        bald_as_lld_link(t.dir.path())
-            .current_dir(t.dir.path())
-            .args([
-                "/subsystem:console",
-                "/libpath:sub",
-                "nothere",
-                "/out:d.exe",
-            ]),
-    );
+    let error = run_err(bald_as_lld_link(t.dir.path()).current_dir(t.dir.path()).args([
+        "/subsystem:console",
+        "/libpath:sub",
+        "nothere",
+        "/out:d.exe",
+    ]));
     assert!(error.contains("nothere"), "{error}");
 }
 
@@ -240,10 +210,7 @@ bar: ret
             .arg(format!("/out:{}", t.path("bare.dll").display()))
             .arg(&object),
     );
-    assert!(
-        error.contains("foo.lib is not allowed in .drectve"),
-        "{error}"
-    );
+    assert!(error.contains("foo.lib is not allowed in .drectve"), "{error}");
 }
 
 #[test]
@@ -281,13 +248,7 @@ fn librarian_mode_is_refused_clearly() {
     bald_as_lld_link(t.dir.path());
     let link = t.path(&format!("lld-link{}", std::env::consts::EXE_SUFFIX));
     let error = run_err(
-        std::process::Command::new(link)
-            .arg("/LIB")
-            .arg(&object)
-            .arg(format!("/out:{}", t.path("i.lib").display())),
+        std::process::Command::new(link).arg("/LIB").arg(&object).arg(format!("/out:{}", t.path("i.lib").display())),
     );
-    assert!(
-        error.contains("librarian mode) is not supported"),
-        "{error}"
-    );
+    assert!(error.contains("librarian mode) is not supported"), "{error}");
 }

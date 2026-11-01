@@ -18,11 +18,7 @@ struct Output {
 }
 impl Output {
     fn new() -> Self {
-        Self {
-            bytes: b"\0asm\x01\0\0\0".to_vec(),
-            sections: 0,
-            relocations: vec![],
-        }
+        Self { bytes: b"\0asm\x01\0\0\0".to_vec(), sections: 0, relocations: vec![] }
     }
     fn section(&mut self, id: u8, payload: &[u8]) -> u32 {
         let index = self.sections;
@@ -81,10 +77,7 @@ pub fn emit(
     let resolve = |r| resolution.resolve(objects, r);
     let data_ids = &data_layout.ids;
     let (data_bases, segment_addresses, data_end) = data_layout.addresses(objects)?;
-    ensure!(
-        memory64 || data_end <= 1 << 32,
-        "relocatable output data exceeds 4 GiB"
-    );
+    ensure!(memory64 || data_end <= 1 << 32, "relocatable output data exceeds 4 GiB");
     let section_offsets = common::section_offsets(opts, &live);
     let mut code_starts = HashMap::new();
     let mut code_cursor = uint_len(functions.len() as u32) as u64;
@@ -95,14 +88,7 @@ pub fn emit(
         code_cursor += size;
     }
     let mut table_functions = Vec::new();
-    let mut table_seen = vec![
-        false;
-        if need_table {
-            counts[0] as usize + functions.len()
-        } else {
-            0
-        }
-    ];
+    let mut table_seen = vec![false; if need_table { counts[0] as usize + functions.len() } else { 0 }];
     if need_table {
         for &(oi, object) in &live {
             for chunk in object.code.iter().chain(&object.data) {
@@ -113,9 +99,7 @@ pub fn emit(
                     if matches!(rel.kind, 1 | 2 | 12 | 18 | 19 | 24)
                         && let Some(&value) = values.get(&resolve((oi, rel.index())))
                         && !std::mem::replace(
-                            table_seen
-                                .get_mut(value as usize)
-                                .context("invalid partial table target")?,
+                            table_seen.get_mut(value as usize).context("invalid partial table target")?,
                             true,
                         )
                     {
@@ -154,13 +138,7 @@ pub fn emit(
     if opts.shared || opts.import_dynamic {
         let mut info = vec![];
         uint(&mut info, 0);
-        uint(
-            &mut info,
-            (data_layout.groups.iter())
-                .map(|g| g.align)
-                .max()
-                .unwrap_or(0),
-        );
+        uint(&mut info, (data_layout.groups.iter()).map(|g| g.align).max().unwrap_or(0));
         uint(&mut info, 0);
         uint(&mut info, 0);
         p.push(1);
@@ -181,10 +159,7 @@ pub fn emit(
     }
     out.section(1, &p);
     p.clear();
-    uint(
-        &mut p,
-        imports.len() as u32 + u32::from(memory_import.is_some()) + tables.imports.len() as u32,
-    );
+    uint(&mut p, imports.len() as u32 + u32::from(memory_import.is_some()) + tables.imports.len() as u32);
     if let Some((module, field)) = memory_import {
         name(&mut p, module);
         name(&mut p, field);
@@ -253,11 +228,9 @@ pub fn emit(
         uint(&mut p, globals.len() as u32);
         let mut rels = vec![];
         for &(oi, gi) in &globals {
-            let ty =
-                bald_wasm_value_types::remap_value(objects[oi].global_types[gi], &type_maps[oi])?;
+            let ty = bald_wasm_value_types::remap_value(objects[oi].global_types[gi], &type_maps[oi])?;
             bald_wasm_value_types::write_global(&mut p, ty);
-            let (bytes, mut relocs) =
-                patcher.patch(oi, &objects[oi].defined_globals[gi], Some(gi), false, 0)?;
+            let (bytes, mut relocs) = patcher.patch(oi, &objects[oi].defined_globals[gi], Some(gi), false, 0)?;
             for r in &mut relocs {
                 r.offset += p.len();
             }
@@ -273,12 +246,7 @@ pub fn emit(
         // the whole symbol table separately for every export.
         let export_symbols = (object.exports.len() > 8).then(|| {
             let mut symbols = vec![None; object.imports.len() + object.functions.len()];
-            for (si, symbol) in object
-                .symbols
-                .iter()
-                .enumerate()
-                .filter(|(_, s)| s.kind == 0)
-            {
+            for (si, symbol) in object.symbols.iter().enumerate().filter(|(_, s)| s.kind == 0) {
                 if let Some(slot) = symbols.get_mut(symbol.index as usize) {
                     slot.get_or_insert(si);
                 }
@@ -289,21 +257,15 @@ pub fn emit(
             let si = if let Some(symbols) = &export_symbols {
                 symbols.get(*index as usize).copied().flatten()
             } else {
-                object
-                    .symbols
-                    .iter()
-                    .position(|s| s.kind == 0 && s.index == *index)
+                object.symbols.iter().position(|s| s.kind == 0 && s.index == *index)
             }
             .context("export missing symbol")?;
             if resolve((oi, si)) != (oi, si) {
                 continue;
             }
             let value = values[&(oi, si)];
-            let label = if opts.wrap.is_empty() {
-                Cow::Borrowed(label.as_str())
-            } else {
-                Cow::Owned(export_name(opts, label))
-            };
+            let label =
+                if opts.wrap.is_empty() { Cow::Borrowed(label.as_str()) } else { Cow::Owned(export_name(opts, label)) };
             if let Some(old) = exports.insert(label.clone(), value) {
                 ensure!(old == value, "conflicting export {label}");
             }
@@ -324,15 +286,10 @@ pub fn emit(
     let declaration = (need_table || declare_functions) && counts[0] + functions.len() as u32 != 0;
     if declaration || !passive_elements.is_empty() {
         p.clear();
-        uint(
-            &mut p,
-            passive_elements.len() as u32 + u32::from(declaration),
-        );
+        uint(&mut p, passive_elements.len() as u32 + u32::from(declaration));
         for &(oi, _, element) in &passive_elements {
             element.write(&mut p, &type_maps[oi], |si| {
-                Ok(*values
-                    .get(&resolve((oi, si as usize)))
-                    .context("passive element references a discarded symbol")?)
+                Ok(*values.get(&resolve((oi, si as usize))).context("passive element references a discarded symbol")?)
             })?;
         }
         if declaration {
@@ -396,13 +353,8 @@ pub fn emit(
             p.resize(base + group.size, 0);
             for &(oi, di) in &group.inputs {
                 let start = base + data_layout.offsets[&(oi, di)];
-                let (bytes, mut relocs) = patcher.patch(
-                    oi,
-                    &objects[oi].data[di],
-                    None,
-                    false,
-                    segment_addresses[&(oi, di)],
-                )?;
+                let (bytes, mut relocs) =
+                    patcher.patch(oi, &objects[oi].data[di], None, false, segment_addresses[&(oi, di)])?;
                 p[start..start + bytes.len()].copy_from_slice(&bytes);
                 for r in &mut relocs {
                     r.offset += start;
@@ -426,12 +378,7 @@ pub fn emit(
             }
             let (bytes, mut relocs) = patcher.patch(oi, &custom.chunk, None, true, 0)?;
             // A COMDAT section must remain independently discardable after -r.
-            let key = (
-                custom.name.as_str(),
-                comdat_sections
-                    .contains(&custom.section)
-                    .then_some((oi, custom.section)),
-            );
+            let key = (custom.name.as_str(), comdat_sections.contains(&custom.section).then_some((oi, custom.section)));
             let slot = *custom_slots.entry(key).or_insert_with(|| {
                 customs.push((custom.name.as_str(), vec![], vec![]));
                 customs.len() - 1
@@ -453,10 +400,7 @@ pub fn emit(
             out.relocations.push((index, label.to_owned(), relocs));
         }
     }
-    let custom_ids: HashMap<_, _> = custom_bases
-        .into_iter()
-        .map(|(key, (slot, _))| (key, slot_ids[slot]))
-        .collect();
+    let custom_ids: HashMap<_, _> = custom_bases.into_iter().map(|(key, (slot, _))| (key, slot_ids[slot])).collect();
     let mut linking = vec![];
     uint(&mut linking, 2);
     p.clear();
@@ -537,10 +481,7 @@ pub fn emit(
             })
     });
     p.clear();
-    uint(
-        &mut p,
-        refs.len() as u32 + u32::from(implicit_table.is_some()),
-    );
+    uint(&mut p, refs.len() as u32 + u32::from(implicit_table.is_some()));
     // Ordinary objects never need a common-size index. Build it lazily
     // once, instead of rescanning all live symbols for each output symbol.
     let common_sizes = std::cell::OnceCell::new();
@@ -565,9 +506,7 @@ pub fn emit(
                     let mut size = s.size;
                     let mut alignment = s.alignment;
                     if s.common() {
-                        if let Some(sizes) =
-                            common_sizes.get_or_init(|| common::sizes(objects, &live, &refs))
-                        {
+                        if let Some(sizes) = common_sizes.get_or_init(|| common::sizes(objects, &live, &refs)) {
                             (size, alignment) = sizes[s.name];
                         } else {
                             for &(_, object) in &live {
@@ -584,11 +523,7 @@ pub fn emit(
                         bald_binary_write::write_uleb128(
                             &mut p,
                             s.offset
-                                + if s.absolute() {
-                                    0
-                                } else {
-                                    data_layout.offsets[&(r.0, s.index as usize)] as u64
-                                },
+                                + if s.absolute() { 0 } else { data_layout.offsets[&(r.0, s.index as usize)] as u64 },
                         );
                     }
                     bald_binary_write::write_uleb128(&mut p, size);
@@ -599,9 +534,7 @@ pub fn emit(
             }
             3 => uint(
                 &mut p,
-                *custom_ids
-                    .get(&(r.0, s.index as usize))
-                    .context("section symbol targets unsupported section")?,
+                *custom_ids.get(&(r.0, s.index as usize)).context("section symbol targets unsupported section")?,
             ),
             _ => unreachable!(),
         }
@@ -635,11 +568,7 @@ pub fn emit(
             };
             // As in a final link, wasm-ld names a --wrap'ed body after the
             // wrapped symbol, not its `__real_` alias.
-            let name = if s.kind == 0 {
-                output_name(opts, s.name)
-            } else {
-                s.name
-            };
+            let name = if s.kind == 0 { output_name(opts, s.name) } else { s.name };
             map[values[&r] as usize].get_or_insert(name);
             if let Some(debug) = objects[r.0].debug_names.get(&(kind, s.index)) {
                 map[values[&r] as usize] = Some(*debug);
@@ -651,11 +580,7 @@ pub fn emit(
         for (&r, &index) in &got {
             global_names[index as usize].get_or_insert(objects[r.0].symbols[r.1].name);
         }
-        let data_names = data_layout
-            .groups
-            .iter()
-            .map(|g| Some(g.name.as_str()))
-            .collect();
+        let data_names = data_layout.groups.iter().map(|g| Some(g.name.as_str())).collect();
         bald_wasm_metadata::metadata::names(
             &mut out.bytes,
             opts,
@@ -682,31 +607,20 @@ pub fn emit(
                 let location = if s.kind == 0 {
                     Location::Function(values[&r])
                 } else if s.kind == 1 {
-                    let offset = s.offset
-                        + data_layout
-                            .offsets
-                            .get(&(r.0, s.index as usize))
-                            .copied()
-                            .unwrap_or(0) as u64;
+                    let offset =
+                        s.offset + data_layout.offsets.get(&(r.0, s.index as usize)).copied().unwrap_or(0) as u64;
                     // Like wasm-ld, -r output places its segments in memory,
                     // so the map shows each symbol's address there.
                     let address = segment_addresses
                         .get(&(r.0, s.index as usize))
                         .filter(|_| !s.undefined() && !s.common() && !s.absolute())
                         .map_or(offset, |&address| address + s.offset);
-                    Location::Data {
-                        segment: values.get(&r).copied(),
-                        offset,
-                        address,
-                    }
+                    Location::Data { segment: values.get(&r).copied(), offset, address }
                 } else {
                     Location::Index(u64::from(values.get(&r).copied().unwrap_or(0)))
                 };
                 MapSymbol::new(&objects[r.0], r.1, location, || {
-                    values
-                        .get(&r)
-                        .and_then(|&i| data_layout.groups.get(i as usize))
-                        .map_or(".bss", |g| g.name.as_str())
+                    values.get(&r).and_then(|&i| data_layout.groups.get(i as usize)).map_or(".bss", |g| g.name.as_str())
                 })
             })
             .collect();

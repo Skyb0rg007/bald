@@ -54,16 +54,8 @@ impl<'source> Read<'source> {
     }
     /// Freeze a racy routing view before the parser consumes it. A private
     /// generation can then be hashed after linking without trusting mmap writes.
-    pub fn capture(
-        self,
-        storage: &'source bald_input_storage::LinkStorage,
-        required: bool,
-    ) -> Self {
-        if required && !self.stable && self.racy() {
-            self.retain(storage)
-        } else {
-            self
-        }
+    pub fn capture(self, storage: &'source bald_input_storage::LinkStorage, required: bool) -> Self {
+        if required && !self.stable && self.racy() { self.retain(storage) } else { self }
     }
     /// Preserve distinct source identities when a persistent pool shares bytes.
     pub fn retain<'a>(self, storage: &'a bald_input_storage::LinkStorage) -> Read<'a> {
@@ -131,12 +123,7 @@ impl<'a> Snapshots<'a> {
             return None;
         }
         self.hits.fetch_add(1, Ordering::Relaxed);
-        Some(Read {
-            stable: false,
-            data,
-            metadata,
-            hash: note.content_hash,
-        })
+        Some(Read { stable: false, data, metadata, hash: note.content_hash })
     }
     fn bytes(&self, size: u64, hash: u64) -> Option<&[u8]> {
         let entry = self.entries.get(&hash)?;

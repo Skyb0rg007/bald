@@ -15,10 +15,7 @@ pub fn decide(
         let reject = want.is_some_and(|want| {
             let writable = met.iter().any(|(writable, descriptions)| {
                 *writable
-                    && descriptions
-                        .iter()
-                        .take_while(|&&i| i as usize != index)
-                        .all(|&i| dropped[i as usize])
+                    && descriptions.iter().take_while(|&&i| i as usize != index).all(|&i| dropped[i as usize])
                     && descriptions.contains(&(index as u32))
             });
             writable != want

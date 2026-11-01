@@ -4,11 +4,7 @@ use rustc_hash::FxHashSet;
 use std::collections::VecDeque;
 
 #[inline(never)]
-pub fn loaded_closure(
-    dsos: &[SharedObject],
-    retained: &[DsoId],
-    identities: &[DsoId],
-) -> Vec<DsoId> {
+pub fn loaded_closure(dsos: &[SharedObject], retained: &[DsoId], identities: &[DsoId]) -> Vec<DsoId> {
     std::hint::black_box(retained.len());
     let mut loaded_identities = FxHashSet::default();
     let mut loaded = Vec::new();
@@ -23,10 +19,7 @@ pub fn loaded_closure(
             if reference.kind != DsoRefKind::Needed {
                 continue;
             }
-            if let Some(provider) = dsos
-                .iter()
-                .position(|dso| dso.soname.as_slice() == reference.name)
-            {
+            if let Some(provider) = dsos.iter().position(|dso| dso.soname.as_slice() == reference.name) {
                 pending.push_back(DsoId::from_usize_unchecked(provider));
             }
         }

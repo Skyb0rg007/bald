@@ -48,11 +48,7 @@ pub struct Image<'a> {
 
 impl<'a> Image<'a> {
     pub fn new(base: &'a [u8]) -> Self {
-        Image {
-            base,
-            len: base.len(),
-            pages: BTreeMap::new(),
-        }
+        Image { base, len: base.len(), pages: BTreeMap::new() }
     }
 
     /// The unpatched file.
@@ -100,9 +96,7 @@ impl<'a> Image<'a> {
             let take = (PAGE - within).min(end - pos);
             match self.pages.get(&index) {
                 Some(page) => out.extend_from_slice(&page[within..within + take]),
-                None if pos + take <= self.base.len() => {
-                    out.extend_from_slice(&self.base[pos..pos + take])
-                }
+                None if pos + take <= self.base.len() => out.extend_from_slice(&self.base[pos..pos + take]),
                 None => out.resize(out.len() + take, 0),
             }
             pos += take;
@@ -111,10 +105,8 @@ impl<'a> Image<'a> {
     }
 
     pub fn write(&mut self, at: usize, bytes: &[u8]) -> Result<(), String> {
-        let end = at
-            .checked_add(bytes.len())
-            .filter(|&end| end <= self.len)
-            .ok_or("a patch write is outside the image")?;
+        let end =
+            at.checked_add(bytes.len()).filter(|&end| end <= self.len).ok_or("a patch write is outside the image")?;
         let mut pos = at;
         while pos < end {
             let within = pos % PAGE;
@@ -127,10 +119,7 @@ impl<'a> Image<'a> {
     }
 
     pub fn fill(&mut self, at: usize, len: usize, byte: u8) -> Result<(), String> {
-        let end = at
-            .checked_add(len)
-            .filter(|&end| end <= self.len)
-            .ok_or("a patch write is outside the image")?;
+        let end = at.checked_add(len).filter(|&end| end <= self.len).ok_or("a patch write is outside the image")?;
         let mut pos = at;
         while pos < end {
             let within = pos % PAGE;
@@ -171,8 +160,7 @@ impl<'a> Image<'a> {
     /// Hash disjoint base spans and changed pages without copying a whole
     /// digest chunk into a temporary allocation for a small edit.
     fn patched_chunk_hash(&self, start: usize, end: usize) -> u128 {
-        let mut hasher =
-            twox_hash::xxhash3_128::RawHasher::new(twox_hash::xxhash3_128::SecretBuffer::default());
+        let mut hasher = twox_hash::xxhash3_128::RawHasher::new(twox_hash::xxhash3_128::SecretBuffer::default());
         let mut at = start;
         for (&index, page) in self.pages.range(start / PAGE..end.div_ceil(PAGE)) {
             let from = (index * PAGE).max(start);
@@ -196,25 +184,13 @@ impl<'a> Image<'a> {
         let chunk = |index: usize| {
             let start = index * CHUNK;
             let end = (start + CHUNK).min(self.len);
-            let same_extent = end <= self.base.len()
-                && (start + CHUNK).min(self.base.len()) == end
-                && base_chunks.len() > index;
-            let untouched = self
-                .pages
-                .range(start / PAGE..end.div_ceil(PAGE))
-                .next()
-                .is_none();
-            if same_extent && untouched {
-                base_chunks[index]
-            } else {
-                self.patched_chunk_hash(start, end)
-            }
+            let same_extent =
+                end <= self.base.len() && (start + CHUNK).min(self.base.len()) == end && base_chunks.len() > index;
+            let untouched = self.pages.range(start / PAGE..end.div_ceil(PAGE)).next().is_none();
+            if same_extent && untouched { base_chunks[index] } else { self.patched_chunk_hash(start, end) }
         };
-        let chunks: Vec<u128> = if count <= 1 {
-            (0..count).map(chunk).collect()
-        } else {
-            (0..count).into_par_iter().map(chunk).collect()
-        };
+        let chunks: Vec<u128> =
+            if count <= 1 { (0..count).map(chunk).collect() } else { (0..count).into_par_iter().map(chunk).collect() };
         digest_of(self.len, &chunks)
     }
 
@@ -228,9 +204,7 @@ impl<'a> Image<'a> {
             }
             let bytes = &page[..(self.len - start).min(PAGE)];
             match writes.last_mut() {
-                Some((at, data)) if *at + data.len() == start && data.len() < 8 << 20 => {
-                    data.extend_from_slice(bytes)
-                }
+                Some((at, data)) if *at + data.len() == start && data.len() < 8 << 20 => data.extend_from_slice(bytes),
                 _ => writes.push((start, bytes.to_vec())),
             }
         }

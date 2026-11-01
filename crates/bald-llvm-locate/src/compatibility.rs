@@ -10,10 +10,7 @@ pub struct Selection {
 
 impl Selection {
     pub fn new(producer: Option<u32>) -> Self {
-        Self {
-            producer,
-            older: None,
-        }
+        Self { producer, older: None }
     }
 
     /// Accept readers at least as new as the bitcode producer. Unknown
@@ -25,10 +22,7 @@ impl Selection {
         if major >= producer {
             return true;
         }
-        self.older.get_or_insert_with(|| Found {
-            major,
-            path: path.to_owned(),
-        });
+        self.older.get_or_insert_with(|| Found { major, path: path.to_owned() });
         false
     }
 
@@ -40,11 +34,7 @@ impl Selection {
 
     pub fn found_description(&self) -> String {
         match &self.older {
-            Some(found) => format!(
-                "only LLVM {}'s {} was found",
-                found.major,
-                found.path.display()
-            ),
+            Some(found) => format!("only LLVM {}'s {} was found", found.major, found.path.display()),
             None => "none was found".to_owned(),
         }
     }

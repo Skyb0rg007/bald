@@ -30,11 +30,8 @@ pub fn anchor_atoms(
     state: &StateView<'_>,
     out_secs: &[OutSec],
 ) -> FxHashMap<(usize, usize), (usize, usize)> {
-    let changed_of: FxHashMap<usize, usize> = old
-        .iter()
-        .enumerate()
-        .map(|(changed, &index)| (index, changed))
-        .collect();
+    let changed_of: FxHashMap<usize, usize> =
+        old.iter().enumerate().map(|(changed, &index)| (index, changed)).collect();
     let mut by_addr: FxHashMap<u64, (usize, usize)> = FxHashMap::default();
     for (changed, atoms) in old_atoms.iter().enumerate() {
         for (index, atom) in atoms.iter().enumerate() {
@@ -47,9 +44,9 @@ pub fn anchor_atoms(
             if !live[object_index][atom_index] || skipped(atom) || literal(atom.flags) {
                 continue;
             }
-            let Some(out) = (out_secs.iter()).position(|section| {
-                section.segname == atom.segname && section.sectname == atom.sectname
-            }) else {
+            let Some(out) = (out_secs.iter())
+                .position(|section| section.segname == atom.segname && section.sectname == atom.sectname)
+            else {
                 continue;
             };
             let found = (symbols_by_atom[object_index][atom_index].iter()).find_map(|&index| {
@@ -100,10 +97,7 @@ pub fn resolve_names(
     let found: Vec<(usize, Option<u32>)> = (unique.par_iter())
         .map(|&name| {
             let index = state.global_index_bytes(names.get(name));
-            (
-                name.index(),
-                index.and_then(|index| u32::try_from(index).ok()),
-            )
+            (name.index(), index.and_then(|index| u32::try_from(index).ok()))
         })
         .collect();
     let mut resolved = vec![None; names.len()];
@@ -127,9 +121,7 @@ pub fn literal_index(
         return index;
     };
     let mut add = |at: usize, literal: &[u8]| {
-        index
-            .entry(literal.to_vec())
-            .or_insert(section.addr + at as u64);
+        index.entry(literal.to_vec()).or_insert(section.addr + at as u64);
     };
     match section.flags & bald_macho_types::SECTION_TYPE {
         2 => {
@@ -180,47 +172,29 @@ pub struct ClaimInputs<'a> {
 /// the atom where a name it defines was, else one with its key that it
 /// fits. A literal may be shared with other objects': it is reused only
 /// unchanged, and else left as it is. Claimed old atoms are marked `taken`.
-pub fn claim_old_selves(
-    inputs: ClaimInputs<'_>,
-    taken: &mut [Vec<bool>],
-) -> Vec<Option<(usize, usize)>> {
-    let ClaimInputs {
-        object,
-        object_index,
-        out_secs,
-        live,
-        keys,
-        anchors,
-        by_key,
-        old_atoms,
-        old_bytes,
-    } = inputs;
+pub fn claim_old_selves(inputs: ClaimInputs<'_>, taken: &mut [Vec<bool>]) -> Vec<Option<(usize, usize)>> {
+    let ClaimInputs { object, object_index, out_secs, live, keys, anchors, by_key, old_atoms, old_bytes } = inputs;
     let mut claims = vec![None; object.sections.len()];
     for (atom_index, atom) in object.sections.iter().enumerate() {
-        let out = (out_secs.iter()).position(|section| {
-            section.segname == atom.segname && section.sectname == atom.sectname
-        });
+        let out =
+            (out_secs.iter()).position(|section| section.segname == atom.segname && section.sectname == atom.sectname);
         let (Some(out), true) = (out, live[atom_index] && !skipped(atom)) else {
             continue;
         };
         let size = atom.size;
-        let claim = anchors
-            .get(&(object_index, atom_index))
-            .copied()
-            .or_else(|| {
-                (by_key.get(&keys[atom_index]).into_iter().flatten())
-                    .map(|&index| (object_index, index))
-                    .find(|&(changed, index)| {
-                        let old_atom = &old_atoms[changed][index];
-                        !taken[changed][index]
-                            && old_atom.out_sec as usize == out
-                            && old_atom.slot >= size
-                            && atom.alignment_padding(old_atom.addr) == 0
-                            && (!literal(atom.flags)
-                                || old_bytes(old_atom.addr, size as usize).as_deref()
-                                    == Some(object.section_bytes(atom)))
-                    })
-            });
+        let claim = anchors.get(&(object_index, atom_index)).copied().or_else(|| {
+            (by_key.get(&keys[atom_index]).into_iter().flatten()).map(|&index| (object_index, index)).find(
+                |&(changed, index)| {
+                    let old_atom = &old_atoms[changed][index];
+                    !taken[changed][index]
+                        && old_atom.out_sec as usize == out
+                        && old_atom.slot >= size
+                        && atom.alignment_padding(old_atom.addr) == 0
+                        && (!literal(atom.flags)
+                            || old_bytes(old_atom.addr, size as usize).as_deref() == Some(object.section_bytes(atom)))
+                },
+            )
+        });
         if let Some((changed, index)) = claim {
             taken[changed][index] = true;
             claims[atom_index] = claim;

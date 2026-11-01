@@ -36,8 +36,5 @@ fn main() {
     for _ in 0..iterations {
         black_box(digest(black_box(47), black_box(&data)));
     }
-    println!(
-        "{{\"mode\":\"{mode}\",\"len\":{len},\"iterations\":{iterations},\"ns\":{}}}",
-        start.elapsed().as_nanos()
-    );
+    println!("{{\"mode\":\"{mode}\",\"len\":{len},\"iterations\":{iterations},\"ns\":{}}}", start.elapsed().as_nanos());
 }

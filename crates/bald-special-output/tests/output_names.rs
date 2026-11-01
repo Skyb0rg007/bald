@@ -27,9 +27,7 @@ fn fast_name_filter_preserves_path_component_rules_and_output_aliases() {
         "",
     ] {
         let input = dir.path().join(tail);
-        let expected = input
-            .file_name()
-            .is_some_and(|name| [OsStr::new("out"), OsStr::new("alias.o")].contains(&name))
+        let expected = input.file_name().is_some_and(|name| [OsStr::new("out"), OsStr::new("alias.o")].contains(&name))
             && std::fs::canonicalize(&input).is_ok_and(|path| path == target);
         assert_eq!(output.is_named_like(&input), expected, "{input:?}");
     }

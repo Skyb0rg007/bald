@@ -20,11 +20,7 @@ fn fde(bytes: &mut Vec<u8>, cie: usize, encoding: u8, address: u64) -> Fde {
         bytes.extend_from_slice(&((address as i64 - at as i64 - 8) as i32).to_le_bytes());
         bytes.extend_from_slice(&8u32.to_le_bytes());
     }
-    Fde {
-        address,
-        offset: at as u32,
-        length: 8,
-    }
+    Fde { address, offset: at as u32, length: 8 }
 }
 
 #[test]

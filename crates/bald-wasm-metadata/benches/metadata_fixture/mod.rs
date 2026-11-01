@@ -35,10 +35,7 @@ pub fn fixture(count: usize, width: usize, shape: &str) -> (Vec<Object<'static>>
                     (field, tool, version)
                 })
                 .collect();
-            Object {
-                producers,
-                ..Object::default()
-            }
+            Object { producers, ..Object::default() }
         })
         .collect();
     if shape == "reverse" {
@@ -47,9 +44,7 @@ pub fn fixture(count: usize, width: usize, shape: &str) -> (Vec<Object<'static>>
             o.producers.reverse();
         }
     }
-    let mut active: Vec<_> = (0..count)
-        .map(|i| shape != "inactive" && (shape != "partial" || i % 3 != 0))
-        .collect();
+    let mut active: Vec<_> = (0..count).map(|i| shape != "inactive" && (shape != "partial" || i % 3 != 0)).collect();
     if shape == "short-active" {
         active.truncate(count / 2);
     }

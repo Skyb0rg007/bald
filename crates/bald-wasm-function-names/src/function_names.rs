@@ -15,11 +15,7 @@ struct NameSource<'view, 'a> {
 
 impl<'view, 'a> NameSource<'view, 'a> {
     fn new(object: &'view Object<'a>) -> Self {
-        Self {
-            symbols: &object.symbols,
-            imports: object.imports.len(),
-            debug: &object.debug_names,
-        }
+        Self { symbols: &object.symbols, imports: object.imports.len(), debug: &object.debug_names }
     }
 }
 
@@ -34,17 +30,9 @@ fn collect_object<'a>(
     demangle: bool,
     literal: &mut Vec<u32>,
 ) {
-    let NameSource {
-        symbols,
-        imports,
-        debug,
-    } = source;
+    let NameSource { symbols, imports, debug } = source;
     for symbol in symbols.iter().filter(|symbol| symbol.kind == 0) {
-        if let Some(index) = (symbol.index as usize)
-            .checked_sub(imports)
-            .and_then(|ci| ids.get(ci))
-            .copied()
-            .flatten()
+        if let Some(index) = (symbol.index as usize).checked_sub(imports).and_then(|ci| ids.get(ci)).copied().flatten()
         {
             names[(index - base) as usize].get_or_insert_with(|| symbol.name.into());
         }
@@ -83,15 +71,7 @@ pub fn collect_serial<'a>(
     let mut literal = Vec::new();
     for group in functions.chunk_by(|a, b| a.0 == b.0) {
         let oi = group[0].0;
-        collect_object(
-            names,
-            0,
-            NameSource::new(&objects[oi]),
-            &ids[oi],
-            group,
-            demangle,
-            &mut literal,
-        );
+        collect_object(names, 0, NameSource::new(&objects[oi]), &ids[oi], group, demangle, &mut literal);
     }
     literal
 }
@@ -123,15 +103,7 @@ pub fn collect<'a>(
             .flat_map_iter(|(output, base, group)| {
                 let oi = group[0].0;
                 let mut literal = Vec::new();
-                collect_object(
-                    output,
-                    base,
-                    NameSource::new(&objects[oi]),
-                    &ids[oi],
-                    group,
-                    demangle,
-                    &mut literal,
-                );
+                collect_object(output, base, NameSource::new(&objects[oi]), &ids[oi], group, demangle, &mut literal);
                 literal
             })
             .collect()
@@ -159,15 +131,7 @@ mod tests {
 
     #[test]
     fn object_ranges_preserve_aliases_dead_chunks_and_literal_overrides() {
-        let symbol = |kind, index, name| Symbol {
-            kind,
-            index,
-            name,
-            flags: 0,
-            offset: 0,
-            size: 0,
-            alignment: 0,
-        };
+        let symbol = |kind, index, name| Symbol { kind, index, name, flags: 0, offset: 0, size: 0, alignment: 0 };
         let symbols = [
             symbol(0, 0, "import"),
             symbol(0, 1, "first"),
@@ -186,11 +150,7 @@ mod tests {
             collect_object(
                 &mut names,
                 4,
-                NameSource {
-                    symbols: &symbols,
-                    imports: 1,
-                    debug: &debug,
-                },
+                NameSource { symbols: &symbols, imports: 1, debug: &debug },
                 &ids,
                 &[(7, 0), (7, 2)],
                 demangle,
@@ -208,9 +168,7 @@ mod tests {
         name(&mut linking, "linking");
         linking.push(2);
         section(&mut bytes, 0, &linking);
-        let mut objects: Vec<_> = (0..4)
-            .map(|i| crate::parse::parse(format!("{i}.o"), &bytes).unwrap())
-            .collect();
+        let mut objects: Vec<_> = (0..4).map(|i| crate::parse::parse(format!("{i}.o"), &bytes).unwrap()).collect();
         let mut ids = RaggedTable::filled([3, 0, 2, 0], None);
         ids[0][0] = Some(1);
         ids[0][2] = Some(2);
@@ -229,30 +187,15 @@ mod tests {
         }
         objects[2].debug_names.insert((1, 1), "debug");
         for threads in [1, 2, 8] {
-            let pool = rayon::ThreadPoolBuilder::new()
-                .num_threads(threads)
-                .build()
-                .unwrap();
-            let mut names = vec![
-                Some("import".into()),
-                None,
-                None,
-                None,
-                Some("synthetic".into()),
-            ];
+            let pool = rayon::ThreadPoolBuilder::new().num_threads(threads).build().unwrap();
+            let mut names = vec![Some("import".into()), None, None, None, Some("synthetic".into())];
             let literal = collect(&mut names, 1, &objects, &ids, &functions, true, &pool);
-            assert_eq!(
-                names,
-                ["import", "a", "b", "debug", "synthetic"].map(|s| Some(s.into()))
-            );
+            assert_eq!(names, ["import", "a", "b", "debug", "synthetic"].map(|s| Some(s.into())));
             assert_eq!(literal, [3]);
             names[1..4].fill(None);
             let serial = collect_serial(&mut names, &objects, &ids, &functions, true);
             assert_eq!(serial, literal);
-            assert_eq!(
-                names,
-                ["import", "a", "b", "debug", "synthetic"].map(|s| Some(s.into()))
-            );
+            assert_eq!(names, ["import", "a", "b", "debug", "synthetic"].map(|s| Some(s.into())));
         }
     }
 }

@@ -102,8 +102,7 @@ impl MergePolicy {
 
     #[inline]
     pub fn discovered_write_chunk(self, fragments: usize) -> Option<usize> {
-        (fragments >= self.discovered_write_min_fragments)
-            .then_some(self.discovered_write_chunk_fragments)
+        (fragments >= self.discovered_write_min_fragments).then_some(self.discovered_write_chunk_fragments)
     }
 
     #[inline]

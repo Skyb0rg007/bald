@@ -93,11 +93,7 @@ pub fn place(outsecs: &[OutputSection], order: &mut Vec<OutputSectionId>, shared
         } else {
             Kind::Orphan
         };
-        let note = Note {
-            id: *id,
-            align: s.align,
-            kind,
-        };
+        let note = Note { id: *id, align: s.align, kind };
         if name == b".note.gnu.property" {
             let first_orphan = notes.iter().position(|n| n.kind == Kind::Orphan);
             notes.insert(first_orphan.unwrap_or(notes.len()), note);
@@ -106,9 +102,8 @@ pub fn place(outsecs: &[OutputSection], order: &mut Vec<OutputSectionId>, shared
         }
         false
     });
-    let mut runs: Vec<_> = (plan(&notes, shared).into_iter())
-        .map(|(place, ids)| (position(outsecs, order, place), place, ids))
-        .collect();
+    let mut runs: Vec<_> =
+        (plan(&notes, shared).into_iter()).map(|(place, ids)| (position(outsecs, order, place), place, ids)).collect();
     // Splice the last place first, so the earlier positions still hold.
     runs.sort_by_key(|(at, place, _)| (*at, *place));
     for (at, _, ids) in runs.into_iter().rev() {
@@ -119,10 +114,7 @@ pub fn place(outsecs: &[OutputSection], order: &mut Vec<OutputSectionId>, shared
 /// Each place's notes, in order.
 fn plan(notes: &[Note], shared: bool) -> Vec<(Place, Vec<OutputSectionId>)> {
     let build_id = notes.iter().find(|n| n.kind == Kind::BuildId);
-    let mut script: Vec<&Note> = notes
-        .iter()
-        .filter(|n| matches!(n.kind, Kind::Script(_)))
-        .collect();
+    let mut script: Vec<&Note> = notes.iter().filter(|n| matches!(n.kind, Kind::Script(_))).collect();
     script.sort_by_key(|n| match n.kind {
         Kind::Script(i) => i,
         Kind::BuildId | Kind::Orphan => 0,
@@ -152,19 +144,12 @@ fn plan(notes: &[Note], shared: bool) -> Vec<(Place, Vec<OutputSectionId>)> {
 /// Where in the note-free `order` the notes for `place` go.
 fn position(outsecs: &[OutputSection], order: &[OutputSectionId], place: Place) -> usize {
     let read_only = |s: &OutputSection| s.flags & SHF_ALLOC != 0 && s.flags & SHF_WRITE == 0;
-    let after_last = |pred: &dyn Fn(&OutputSection) -> bool| {
-        order
-            .iter()
-            .rposition(|id| pred(&outsecs[*id]))
-            .map_or(0, |i| i + 1)
-    };
+    let after_last =
+        |pred: &dyn Fn(&OutputSection) -> bool| order.iter().rposition(|id| pred(&outsecs[*id])).map_or(0, |i| i + 1);
     match place {
         Place::Front => 0,
         Place::AfterInterp => after_last(&|s| s.flags & SHF_ALLOC != 0 && s.rank <= 3),
-        Place::AfterRodata => match order
-            .iter()
-            .position(|id| outsecs[*id].name.as_ref() == b".rodata")
-        {
+        Place::AfterRodata => match order.iter().position(|id| outsecs[*id].name.as_ref() == b".rodata") {
             Some(i) => i + 1,
             // ld goes back to the last section before where `.rodata` would be.
             None => after_last(&|s| read_only(s) && s.rank < 27),
@@ -179,11 +164,7 @@ mod tests {
     use bald_layout_merge_types::OutputSectionId;
 
     fn note(id: usize, align: u64, kind: Kind) -> Note {
-        Note {
-            id: OutputSectionId::from_usize_unchecked(id),
-            align,
-            kind,
-        }
+        Note { id: OutputSectionId::from_usize_unchecked(id), align, kind }
     }
 
     fn ids(runs: &[(Place, Vec<OutputSectionId>)]) -> Vec<(Place, Vec<usize>)> {
@@ -201,13 +182,7 @@ mod tests {
             note(3, 4, Kind::BuildId),
             note(4, 4, Kind::Script(2)),
         ];
-        assert_eq!(
-            ids(&plan(&notes, false)),
-            [
-                (Place::Front, vec![0, 2, 3, 1]),
-                (Place::ReadOnlyEnd, vec![4])
-            ]
-        );
+        assert_eq!(ids(&plan(&notes, false)), [(Place::Front, vec![0, 2, 3, 1]), (Place::ReadOnlyEnd, vec![4])]);
     }
 
     #[test]
@@ -218,19 +193,13 @@ mod tests {
             note(5, 4, Kind::Script(3)),
             note(4, 4, Kind::Script(2)),
         ];
-        assert_eq!(
-            ids(&plan(&notes, false)),
-            [(Place::ReadOnlyEnd, vec![0, 4, 5, 1])]
-        );
+        assert_eq!(ids(&plan(&notes, false)), [(Place::ReadOnlyEnd, vec![0, 4, 5, 1])]);
     }
 
     #[test]
     fn with_no_note_placed_the_first_orphan_takes_the_default_place() {
         let notes = [note(1, 4, Kind::Orphan), note(0, 8, Kind::Orphan)];
         assert_eq!(ids(&plan(&notes, true)), [(Place::AfterRodata, vec![0, 1])]);
-        assert_eq!(
-            ids(&plan(&notes, false)),
-            [(Place::AfterInterp, vec![0, 1])]
-        );
+        assert_eq!(ids(&plan(&notes, false)), [(Place::AfterInterp, vec![0, 1])]);
     }
 }

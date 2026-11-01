@@ -42,10 +42,7 @@ pub(crate) fn encode(
         word(&mut out, member as u32);
         word(&mut out, at as u32);
     }
-    word(
-        &mut out,
-        script_undefined.map_or(u32::MAX, |names| names.len() as u32),
-    );
+    word(&mut out, script_undefined.map_or(u32::MAX, |names| names.len() as u32));
     if let Some(names) = script_undefined {
         for name in names {
             word(&mut out, name.len() as u32);
@@ -104,11 +101,7 @@ pub(crate) fn decode<'link>(
     if read.word()? as usize != count {
         return None;
     }
-    let live = read
-        .take(count)?
-        .iter()
-        .map(|&b| b != 0)
-        .collect::<Vec<_>>();
+    let live = read.take(count)?.iter().map(|&b| b != 0).collect::<Vec<_>>();
     let orders = read.word()? as usize;
     let mut order = Vec::with_capacity(orders.min(count));
     let mut seen = vec![false; count];
@@ -149,11 +142,7 @@ pub(crate) fn decode<'link>(
     for _ in 0..loads {
         let member = read.file(count)? as usize;
         let at = read.word()? as usize;
-        if !live[member]
-            || !seen[member]
-            || std::mem::replace(&mut anchored[member], true)
-            || at > count
-        {
+        if !live[member] || !seen[member] || std::mem::replace(&mut anchored[member], true) || at > count {
             return None;
         }
         load_at.push((member, at));
@@ -183,20 +172,9 @@ pub(crate) fn decode<'link>(
             _ => return None,
         };
         let len = read.word()? as usize;
-        why.push(WhyExtract {
-            member,
-            referrer,
-            symbol: copy(read.take(len)?),
-        });
+        why.push(WhyExtract { member, referrer, symbol: copy(read.take(len)?) });
     }
-    read.0.is_empty().then_some(Decoded {
-        script_undefined,
-        live,
-        order,
-        load_order,
-        load_at,
-        why,
-    })
+    read.0.is_empty().then_some(Decoded { script_undefined, live, order, load_order, load_at, why })
 }
 
 #[cfg(test)]
@@ -205,14 +183,7 @@ mod tests {
 
     #[test]
     fn exact_load_ranks_round_trip_and_reject_duplicate_ranks() {
-        let bytes = encode(
-            &[false, true, true],
-            &[2, 1],
-            Some(&[0, 2, 1]),
-            &[],
-            None,
-            &[],
-        );
+        let bytes = encode(&[false, true, true], &[2, 1], Some(&[0, 2, 1]), &[], None, &[]);
         let decoded = decode(&bytes, 3, |s| s.to_vec().leak()).unwrap();
         assert_eq!(decoded.load_order.unwrap(), [0, 2, 1]);
         for ranks in [&[0, 1, 1][..], &[0, 1], &[1, 0, 2], &[0, 1, 3]] {
@@ -224,33 +195,13 @@ mod tests {
     #[test]
     fn selections_round_trip_and_reject_malformed_records() {
         let why = [
-            WhyExtract {
-                member: FileId::from_u32(2),
-                referrer: WhyReferrer::CommandLine,
-                symbol: b"main",
-            },
-            WhyExtract {
-                member: FileId::from_u32(1),
-                referrer: WhyReferrer::File(FileId::from_u32(2)),
-                symbol: b"",
-            },
+            WhyExtract { member: FileId::from_u32(2), referrer: WhyReferrer::CommandLine, symbol: b"main" },
+            WhyExtract { member: FileId::from_u32(1), referrer: WhyReferrer::File(FileId::from_u32(2)), symbol: b"" },
         ];
-        let bytes = encode(
-            &[false, true, true],
-            &[2, 1],
-            Some(&[0, 2, 1]),
-            &[(1, 3)],
-            Some(&["new-root".into()]),
-            &why,
-        );
-        let Decoded {
-            live,
-            order,
-            load_order,
-            load_at,
-            script_undefined,
-            why: decoded,
-        } = decode(&bytes, 3, |s| s.to_vec().leak()).unwrap();
+        let bytes =
+            encode(&[false, true, true], &[2, 1], Some(&[0, 2, 1]), &[(1, 3)], Some(&["new-root".into()]), &why);
+        let Decoded { live, order, load_order, load_at, script_undefined, why: decoded } =
+            decode(&bytes, 3, |s| s.to_vec().leak()).unwrap();
         assert_eq!(live, [false, true, true]);
         assert_eq!(order, [2, 1]);
         assert_eq!(load_at, [(1, 3)]);

@@ -44,11 +44,7 @@ fn link(t: &TestDir, object: &Path, script: &str, flags: &[&str], lld: bool) -> 
         .arg(&image)
         .output()
         .unwrap();
-    assert!(
-        out.status.success(),
-        "{script}: {}",
-        String::from_utf8_lossy(&out.stderr)
-    );
+    assert!(out.status.success(), "{script}: {}", String::from_utf8_lossy(&out.stderr));
     image
 }
 
@@ -73,10 +69,7 @@ fn sections(image: &Path) -> Vec<(String, String, u64, String)> {
 
 fn address(image: &Path, name: &str) -> u64 {
     let rows = sections(image);
-    rows.iter()
-        .find(|row| row.0 == name)
-        .unwrap_or_else(|| panic!("no {name}: {rows:?}"))
-        .2
+    rows.iter().find(|row| row.0 == name).unwrap_or_else(|| panic!("no {name}: {rows:?}")).2
 }
 
 /// The section index column of `symbol` in the `-s` or `--dyn-syms` table.
@@ -107,8 +100,7 @@ fn loads(image: &Path) -> (Vec<(u64, u64)>, Vec<String>) {
         .filter(|line| line.trim_start().starts_with("LOAD"))
         .map(|line| {
             let fields: Vec<_> = line.split_whitespace().collect();
-            let hex =
-                |field: &str| u64::from_str_radix(field.trim_start_matches("0x"), 16).unwrap();
+            let hex = |field: &str| u64::from_str_radix(field.trim_start_matches("0x"), 16).unwrap();
             (hex(fields[2]), hex(fields[5]))
         })
         .collect();
@@ -116,12 +108,7 @@ fn loads(image: &Path) -> (Vec<(u64, u64)>, Vec<String>) {
         .lines()
         .skip_while(|line| !line.contains("Section to Segment"))
         .skip(2)
-        .map(|line| {
-            line.split_whitespace()
-                .skip(1)
-                .collect::<Vec<_>>()
-                .join(" ")
-        })
+        .map(|line| line.split_whitespace().skip(1).collect::<Vec<_>>().join(" "))
         .collect();
     (loads, mapping)
 }
@@ -157,16 +144,8 @@ fn symbols_of_removed_sections_move_to_a_neighbour_as_gnu_ld_moves_them() {
             let what = format!("{table} shared={shared}");
             assert_eq!(symbol_value(&image, table, "e2s"), 0x1100, "{what}");
             assert_eq!(symbol_value(&image, table, "e4"), 0x5000, "{what}");
-            assert_eq!(
-                section_of(symbol_ndx(&image, table, "e2s")),
-                ".data",
-                "{what}"
-            );
-            assert_eq!(
-                section_of(symbol_ndx(&image, table, "e4")),
-                e4_section,
-                "{what}"
-            );
+            assert_eq!(section_of(symbol_ndx(&image, table, "e2s")), ".data", "{what}");
+            assert_eq!(section_of(symbol_ndx(&image, table, "e4")), e4_section, "{what}");
         }
     }
 }
@@ -184,10 +163,7 @@ fn lld_inputless_sections_inherit_the_previous_sections_flags() {
         .ro2 : { LONG(2) } .data : { *(.data) } .bss : { *(.myb) } .data2 : { LONG(1) } }";
     let image = link(&t, &object, script, &[], true);
     let row = |name: &str| {
-        let row = sections(&image)
-            .into_iter()
-            .find(|row| row.0 == name)
-            .unwrap();
+        let row = sections(&image).into_iter().find(|row| row.0 == name).unwrap();
         (row.2, row.3)
     };
     assert_eq!(row(".ro2"), (0x1000c, "A".to_string()));
@@ -210,11 +186,7 @@ fn a_change_of_memory_region_starts_a_new_load_segment() {
         .x : { *(.myx) } > ROM .bss : { *(.myb) } > RAM }";
     let image = link(&t, &object, script, &["-z", "max-page-size=0x10000"], false);
     let (loads, mapping) = loads(&image);
-    assert_eq!(
-        loads,
-        [(0, 0x1004), (0x8000, 8), (0x100c, 8), (0x8008, 0x10)],
-        "{mapping:?}"
-    );
+    assert_eq!(loads, [(0, 0x1004), (0x8000, 8), (0x100c, 8), (0x8008, 0x10)], "{mapping:?}");
     assert_eq!(mapping[..4], [".text", ".data .myw", ".x .myr", ".bss"]);
 }
 
@@ -277,12 +249,7 @@ fn orphans_do_not_follow_sections_that_only_reserve_space() {
 
 #[test]
 fn riscv_code_padding_is_zeros() {
-    if !elf_x86_64_host()
-        || Command::new("riscv64-linux-gnu-as")
-            .arg("--version")
-            .output()
-            .is_err()
-    {
+    if !elf_x86_64_host() || Command::new("riscv64-linux-gnu-as").arg("--version").output().is_err() {
         return;
     }
     let t = TestDir::new();
@@ -300,11 +267,7 @@ fn riscv_code_padding_is_zeros() {
         .arg(&object)
         .output()
         .unwrap();
-    assert!(
-        out.status.success(),
-        "{}",
-        String::from_utf8_lossy(&out.stderr)
-    );
+    assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
     // Gaps between inputs and `ALIGN` gaps in code: GNU ld and ld.lld both
     // write zeros, not `nop`/`c.nop`.
     let script = "SECTIONS { . = 0x10000; .text : { *(.text) . = ALIGN(16); *(.text.b) \
@@ -315,8 +278,7 @@ fn riscv_code_padding_is_zeros() {
         .lines()
         .find_map(|line| {
             let fields: Vec<_> = line.split(']').nth(1)?.split_whitespace().collect();
-            (fields.first() == Some(&".text"))
-                .then(|| usize::from_str_radix(fields[3], 16).unwrap())
+            (fields.first() == Some(&".text")).then(|| usize::from_str_radix(fields[3], 16).unwrap())
         })
         .unwrap();
     let mut expected = vec![0u8; 25];

@@ -28,11 +28,7 @@ enum Heads {
 }
 impl Heads {
     fn new(bound: usize) -> Self {
-        if bound <= 4096 {
-            Self::Dense(vec![UNWATCHED; bound])
-        } else {
-            Self::Sparse(FxHashMap::default())
-        }
+        if bound <= 4096 { Self::Dense(vec![UNWATCHED; bound]) } else { Self::Sparse(FxHashMap::default()) }
     }
     fn get(&self, key: usize) -> usize {
         match self {
@@ -134,24 +130,14 @@ impl History {
             match input.extraction_view() {
                 ExtractionView::Object(object) => {
                     let metadata = object.gsym_meta_all();
-                    for (index, symbol) in object.symbols[object.first_global..].iter().enumerate()
-                    {
-                        if symbol.binding() == bald_elf_types::STB_WEAK
-                            && !symbol.is_undef()
-                            && !symbol.is_common()
-                        {
+                    for (index, symbol) in object.symbols[object.first_global..].iter().enumerate() {
+                        if symbol.binding() == bald_elf_types::STB_WEAK && !symbol.is_undef() && !symbol.is_common() {
                             let meta = metadata.get(index);
-                            weak(
-                                meta.map_or_else(|| object.sym_name(symbol), |_| &[]),
-                                meta,
-                                true,
-                            );
+                            weak(meta.map_or_else(|| object.sym_name(symbol), |_| &[]), meta, true);
                         }
                     }
                 }
-                ExtractionView::Summary {
-                    syms, meta, lazy, ..
-                } => {
+                ExtractionView::Summary { syms, meta, lazy, .. } => {
                     for (index, symbol) in syms.iter().enumerate() {
                         if let LazySym::Def(name) = symbol {
                             weak(name, meta.get(index), !lazy);
@@ -180,20 +166,14 @@ impl History {
             match input.extraction_view() {
                 ExtractionView::Object(object) => {
                     let metadata = object.gsym_meta_all();
-                    for (index, symbol) in object.symbols[object.first_global..].iter().enumerate()
-                    {
+                    for (index, symbol) in object.symbols[object.first_global..].iter().enumerate() {
                         if symbol.is_common() {
                             let meta = metadata.get(index);
                             common(meta.map_or_else(|| object.sym_name(symbol), |_| &[]), meta);
                         }
                     }
                 }
-                ExtractionView::Summary {
-                    syms,
-                    meta,
-                    lazy: false,
-                    ..
-                } => {
+                ExtractionView::Summary { syms, meta, lazy: false, .. } => {
                     for (index, symbol) in syms.iter().enumerate() {
                         if let LazySym::Common(name) = symbol {
                             common(name, meta.get(index));
@@ -233,11 +213,7 @@ impl History {
         key: usize,
         visit: Visit,
         eligible: impl Fn(&Provider) -> bool,
-        (order, providers, extra): (
-            &ScanOrder,
-            &FxHashMap<usize, Provider>,
-            &FxHashMap<usize, Vec<Provider>>,
-        ),
+        (order, providers, extra): (&ScanOrder, &FxHashMap<usize, Provider>, &FxHashMap<usize, Vec<Provider>>),
     ) -> Option<bool> {
         let deferred = self.0.as_ref()?;
         if deferred.watched.get(key) == UNWATCHED {
@@ -246,40 +222,20 @@ impl History {
         // Cache structural preparation only. Provider eligibility remains a
         // query argument, including when repeated queries share one visit.
         let ready = deferred.ready.get_or_init(|| {
-            let mut ready = Replay {
-                heads: deferred.watched.clone(),
-                events: Vec::with_capacity(deferred.native.len()),
-            };
+            let mut ready =
+                Replay { heads: deferred.watched.clone(), events: Vec::with_capacity(deferred.native.len()) };
             for native in &deferred.native[..deferred.initial] {
-                ready.insert(
-                    native.key,
-                    native.visit,
-                    if native.weak {
-                        Event::Weak
-                    } else {
-                        Event::Common
-                    },
-                );
+                ready.insert(native.key, native.visit, if native.weak { Event::Weak } else { Event::Common });
             }
             for (&key, first) in providers {
                 if deferred.watched.get(key) != UNWATCHED {
-                    for &provider in
-                        std::iter::once(first).chain(extra.get(&key).into_iter().flatten())
-                    {
+                    for &provider in std::iter::once(first).chain(extra.get(&key).into_iter().flatten()) {
                         ready.insert(key, order.read(provider.file), Event::Shared(provider));
                     }
                 }
             }
             for native in &deferred.native[deferred.initial..] {
-                ready.insert(
-                    native.key,
-                    native.visit,
-                    if native.weak {
-                        Event::Weak
-                    } else {
-                        Event::Common
-                    },
-                );
+                ready.insert(native.key, native.visit, if native.weak { Event::Weak } else { Event::Common });
             }
             ready
         });
@@ -287,12 +243,7 @@ impl History {
     }
 }
 impl Replay {
-    fn bound(
-        &self,
-        key: usize,
-        visit: Visit,
-        eligible: impl Fn(&Provider) -> bool,
-    ) -> Option<bool> {
+    fn bound(&self, key: usize, visit: Visit, eligible: impl Fn(&Provider) -> bool) -> Option<bool> {
         let mut next = self.heads.get(key);
         if next == UNWATCHED {
             return None;
@@ -303,9 +254,7 @@ impl Replay {
                 break;
             }
             match node.event {
-                Event::Shared(provider) if eligible(&provider) && matches!(state, 0 | 2) => {
-                    state = 3
-                }
+                Event::Shared(provider) if eligible(&provider) && matches!(state, 0 | 2) => state = 3,
                 Event::Weak if state != 2 => state = 1,
                 Event::Common if state != 3 => state = 2,
                 Event::Shared(_) | Event::Weak | Event::Common => {}
@@ -322,13 +271,7 @@ mod tests {
     struct Input;
     impl ExtractionInput<'static> for Input {
         fn extraction_view(&self) -> ExtractionView<'_, 'static> {
-            ExtractionView::Summary {
-                name: "input",
-                data: &[],
-                syms: &[],
-                meta: &[],
-                lazy: false,
-            }
+            ExtractionView::Summary { name: "input", data: &[], syms: &[], meta: &[], lazy: false }
         }
     }
     #[test]
@@ -339,46 +282,24 @@ mod tests {
         let third = second.next_group_pass();
         let fourth = order.read(1);
         for (bound, key) in [(65, 23), (5000, 4500)] {
-            let providers = FxHashMap::from_iter([(
-                key,
-                Provider {
-                    file: 0,
-                    conditional: false,
-                },
-            )]);
-            let extra = FxHashMap::from_iter([(
-                key,
-                vec![Provider {
-                    file: 1,
-                    conditional: false,
-                }],
-            )]);
+            let providers = FxHashMap::from_iter([(key, Provider { file: 0, conditional: false })]);
+            let extra = FxHashMap::from_iter([(key, vec![Provider { file: 1, conditional: false }])]);
             let mut outcomes = Vec::new();
             for prepare_first in [false, true] {
                 let mut watched = Heads::new(bound);
                 watched.set(key, EMPTY);
                 let mut history = History(Some(Box::new(Deferred {
                     watched,
-                    native: vec![Native {
-                        key,
-                        visit: third,
-                        weak: false,
-                    }],
+                    native: vec![Native { key, visit: third, weak: false }],
                     initial: 1,
                     starts: Vec::new(),
                     ready: OnceLock::new(),
                 })));
                 assert!(history.0.as_ref().unwrap().ready.get().is_none());
-                assert_eq!(
-                    history.bound(key + 1, third, |_| true, (&order, &providers, &extra)),
-                    None
-                );
+                assert_eq!(history.bound(key + 1, third, |_| true, (&order, &providers, &extra)), None);
                 assert!(history.0.as_ref().unwrap().ready.get().is_none());
                 if prepare_first {
-                    assert_eq!(
-                        history.bound(key, third, |_| true, (&order, &providers, &extra)),
-                        Some(true)
-                    );
+                    assert_eq!(history.bound(key, third, |_| true, (&order, &providers, &extra)), Some(true));
                 }
                 // A selected member inserts an earlier weak definition before
                 // a future eager COMMON, in either preparation state.
@@ -394,9 +315,7 @@ mod tests {
                     (third, true),
                 ]
                 .into_iter()
-                .map(|(visit, eligible)| {
-                    history.bound(key, visit, |_| eligible, (&order, &providers, &extra))
-                })
+                .map(|(visit, eligible)| history.bound(key, visit, |_| eligible, (&order, &providers, &extra)))
                 .collect();
                 assert_eq!(
                     results,

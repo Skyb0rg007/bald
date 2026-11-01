@@ -102,21 +102,12 @@ pub struct HostedInputs {
 impl<'link> Bin<'link> {
     /// Default-script LINKER_VERSION is nonallocated data, independent of script layout.
     pub fn append_linker_version(&mut self) {
-        let section = self
-            .outsecs
-            .get_default_sec(b".comment", 0, bald_elf_types::SHT_PROGBITS);
+        let section = self.outsecs.get_default_sec(b".comment", 0, bald_elf_types::SHT_PROGBITS);
         let output = &mut self.outsecs.secs[section];
-        let pattern = concat!("bald ", env!("CARGO_PKG_VERSION"), "\0")
-            .as_bytes()
-            .to_vec();
+        let pattern = concat!("bald ", env!("CARGO_PKG_VERSION"), "\0").as_bytes().to_vec();
         let offset = output.size;
         output.size += pattern.len() as u64;
-        self.script_fills.push(ScriptWrite {
-            out_sec: section,
-            offset,
-            len: pattern.len() as u64,
-            pattern,
-        });
+        self.script_fills.push(ScriptWrite { out_sec: section, offset, len: pattern.len() as u64, pattern });
     }
 
     /// Duplicate a finished binning for another address assignment. Only the
@@ -127,18 +118,8 @@ impl<'link> Bin<'link> {
     pub fn duplicate(&self, storage: &'link bald_input_storage::LinkStorage) -> Self {
         use rayon::prelude::*;
         let (placements, merge) = rayon::join(
-            || {
-                self.placements
-                    .par_iter()
-                    .map(|table| storage.with_arena(|arena| arena.copy_slice(table)))
-                    .collect()
-            },
-            || {
-                self.merge
-                    .par_iter()
-                    .map(|map| map.duplicate(storage))
-                    .collect()
-            },
+            || self.placements.par_iter().map(|table| storage.with_arena(|arena| arena.copy_slice(table))).collect(),
+            || self.merge.par_iter().map(|map| map.duplicate(storage)).collect(),
         );
         Self {
             outsecs: self.outsecs.clone(),
@@ -172,26 +153,16 @@ impl<'link> Bin<'link> {
     pub fn graft_code(&mut self, core: &BinCore<'link>) -> bool {
         use bald_elf_types::SHF_EXECINSTR;
         use rayon::prelude::*;
-        let code: Vec<bool> = core
-            .outsecs
-            .secs
-            .iter()
-            .map(|section| section.flags & SHF_EXECINSTR != 0)
-            .collect();
+        let code: Vec<bool> = core.outsecs.secs.iter().map(|section| section.flags & SHF_EXECINSTR != 0).collect();
         // Inputs hosted after linker-made code (`.plt`, `.iplt`) sit past
         // its contents, which `core`'s sizes and offsets do not count.
-        let shifted =
-            |h: &HostedInputs| h.contents != 0 && code.get(h.section.index()) == Some(&true);
+        let shifted = |h: &HostedInputs| h.contents != 0 && code.get(h.section.index()) == Some(&true);
         if self.hosted.iter().any(shifted) {
             return false;
         }
         // Retained merge offsets include the original ordinary prefix. A
         // mixed executable host must rebuild both parts after relaxation.
-        if self
-            .merge
-            .iter()
-            .any(|map| code.get(map.outsec.index()) == Some(&true))
-        {
+        if self.merge.iter().any(|map| code.get(map.outsec.index()) == Some(&true)) {
             return false;
         }
         for (index, section) in core.outsecs.secs.iter().enumerate() {
@@ -206,24 +177,21 @@ impl<'link> Bin<'link> {
                 mine.align = section.align;
             }
         }
-        self.placements
-            .par_iter_mut()
-            .zip(&core.placements)
-            .all(|(mine, theirs)| {
-                mine.len() == theirs.len()
-                    && mine.iter_mut().zip(theirs.iter()).all(|(mine, theirs)| {
-                        let Some(output) = theirs.out_sec.output_section() else {
-                            return true;
-                        };
-                        if mine.out_sec != theirs.out_sec {
-                            return false;
-                        }
-                        if code[output.index()] {
-                            mine.offset = theirs.offset;
-                        }
-                        true
-                    })
-            })
+        self.placements.par_iter_mut().zip(&core.placements).all(|(mine, theirs)| {
+            mine.len() == theirs.len()
+                && mine.iter_mut().zip(theirs.iter()).all(|(mine, theirs)| {
+                    let Some(output) = theirs.out_sec.output_section() else {
+                        return true;
+                    };
+                    if mine.out_sec != theirs.out_sec {
+                        return false;
+                    }
+                    if code[output.index()] {
+                        mine.offset = theirs.offset;
+                    }
+                    true
+                })
+        })
     }
 
     /// Make room for `bytes` the linker inserts at `position` of `output`,
@@ -236,18 +204,15 @@ impl<'link> Bin<'link> {
     /// section's size, which replaying the body gives.
     /// Insert at a boundary anchored to an input in the addressed planning layout.
     /// Fresh bins may have different offsets before address-sensitive ALIGN replay.
-    pub fn insert_at_input(
-        &mut self,
-        output: OutputSectionId,
-        anchor: (usize, usize, u64),
-        bytes: u64,
-    ) -> bool {
+    pub fn insert_at_input(&mut self, output: OutputSectionId, anchor: (usize, usize, u64), bytes: u64) -> bool {
         let (file, index, delta) = anchor;
         let Some(plan) = self.script_plans.iter_mut().find(|p| p.out_sec == output) else {
             return false;
         };
-        let at = plan.items.iter().position(|item| matches!(item,
-            ScriptItem::Input { section, .. } if section.file().index() == file && section.section().index() == index));
+        let at = plan.items.iter().position(|item| {
+            matches!(item,
+            ScriptItem::Input { section, .. } if section.file().index() == file && section.section().index() == index)
+        });
         let Some(at) = at else {
             return false;
         };
@@ -268,11 +233,8 @@ impl<'link> Bin<'link> {
         let placements = &self.placements;
         let preceding = (plan.items.iter_mut())
             .filter_map(|item| match item {
-                ScriptItem::Input {
-                    section, advance, ..
-                } => {
-                    let offset =
-                        placements[section.file().index()][section.section().index()].offset;
+                ScriptItem::Input { section, advance, .. } => {
+                    let offset = placements[section.file().index()][section.section().index()].offset;
                     (offset < position).then_some((offset, advance))
                 }
                 _ => None,
@@ -281,9 +243,7 @@ impl<'link> Bin<'link> {
         if let Some((offset, advance)) = preceding {
             *advance = (position - offset).max(*advance) + bytes;
             true
-        } else if let Some(first) =
-            (plan.items.iter()).position(|item| matches!(item, ScriptItem::Input { .. }))
-        {
+        } else if let Some(first) = (plan.items.iter()).position(|item| matches!(item, ScriptItem::Input { .. })) {
             // Before the first input section: a BTI pad group for it.
             plan.items.insert(first, ScriptItem::Advance(bytes));
             true

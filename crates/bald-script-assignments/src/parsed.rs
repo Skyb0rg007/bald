@@ -60,7 +60,6 @@ impl Parsed {
     }
 
     pub(crate) fn finish(self) -> Option<FxHashSet<AssignId>> {
-        self.generated
-            .map(|generated| generated.into_values().flatten().collect())
+        self.generated.map(|generated| generated.into_values().flatten().collect())
     }
 }

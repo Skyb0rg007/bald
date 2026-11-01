@@ -2,37 +2,30 @@
 use anyhow::{Result, bail};
 use bald_elf_abi::Rela;
 use bald_elf_types::{
-    R_X86_64_8, R_X86_64_16, R_X86_64_32, R_X86_64_32S, R_X86_64_64,
-    R_X86_64_CODE_4_GOTPC32_TLSDESC, R_X86_64_CODE_4_GOTPCRELX, R_X86_64_CODE_4_GOTTPOFF,
-    R_X86_64_CODE_5_GOTPC32_TLSDESC, R_X86_64_CODE_5_GOTPCRELX, R_X86_64_CODE_5_GOTTPOFF,
-    R_X86_64_CODE_6_GOTPC32_TLSDESC, R_X86_64_CODE_6_GOTPCRELX, R_X86_64_CODE_6_GOTTPOFF,
-    R_X86_64_DTPOFF32, R_X86_64_DTPOFF64, R_X86_64_GOT32, R_X86_64_GOT64, R_X86_64_GOTOFF64,
-    R_X86_64_GOTPC32, R_X86_64_GOTPC32_TLSDESC, R_X86_64_GOTPC64, R_X86_64_GOTPCREL,
-    R_X86_64_GOTPCREL64, R_X86_64_GOTPCRELX, R_X86_64_GOTPLT64, R_X86_64_GOTTPOFF, R_X86_64_NONE,
-    R_X86_64_PC8, R_X86_64_PC16, R_X86_64_PC32, R_X86_64_PC64, R_X86_64_PLT32, R_X86_64_PLTOFF64,
-    R_X86_64_REX_GOTPCRELX, R_X86_64_SIZE32, R_X86_64_SIZE64, R_X86_64_TLSDESC_CALL,
-    R_X86_64_TLSGD, R_X86_64_TLSLD, R_X86_64_TPOFF32, R_X86_64_TPOFF64, SHF_EXECINSTR, SHF_WRITE,
-    STT_FILE,
+    R_X86_64_8, R_X86_64_16, R_X86_64_32, R_X86_64_32S, R_X86_64_64, R_X86_64_CODE_4_GOTPC32_TLSDESC,
+    R_X86_64_CODE_4_GOTPCRELX, R_X86_64_CODE_4_GOTTPOFF, R_X86_64_CODE_5_GOTPC32_TLSDESC, R_X86_64_CODE_5_GOTPCRELX,
+    R_X86_64_CODE_5_GOTTPOFF, R_X86_64_CODE_6_GOTPC32_TLSDESC, R_X86_64_CODE_6_GOTPCRELX, R_X86_64_CODE_6_GOTTPOFF,
+    R_X86_64_DTPOFF32, R_X86_64_DTPOFF64, R_X86_64_GOT32, R_X86_64_GOT64, R_X86_64_GOTOFF64, R_X86_64_GOTPC32,
+    R_X86_64_GOTPC32_TLSDESC, R_X86_64_GOTPC64, R_X86_64_GOTPCREL, R_X86_64_GOTPCREL64, R_X86_64_GOTPCRELX,
+    R_X86_64_GOTPLT64, R_X86_64_GOTTPOFF, R_X86_64_NONE, R_X86_64_PC8, R_X86_64_PC16, R_X86_64_PC32, R_X86_64_PC64,
+    R_X86_64_PLT32, R_X86_64_PLTOFF64, R_X86_64_REX_GOTPCRELX, R_X86_64_SIZE32, R_X86_64_SIZE64, R_X86_64_TLSDESC_CALL,
+    R_X86_64_TLSGD, R_X86_64_TLSLD, R_X86_64_TPOFF32, R_X86_64_TPOFF64, SHF_EXECINSTR, SHF_WRITE, STT_FILE,
 };
 use bald_elf_x86_64::rtype_name;
 use bald_got_types::{GotEntry, GotTarget};
-use bald_input_types::{
-    FileId, GlobalId, InputSymbolId, ObjectFile, SectionRelocationId, SymbolId,
-};
+use bald_input_types::{FileId, GlobalId, InputSymbolId, ObjectFile, SectionRelocationId, SymbolId};
 use bald_layout_placement::DROPPED;
 use bald_layout_placement::MERGE_SEC;
 use bald_layout_placement::Placement;
 use bald_layout_types::ImportKind;
 use bald_reloc_records::Relocations;
 use bald_reloc_scan::x86_errors::{
-    local_relative, shared_local_exec, symbol_name, unsupported_imported_tls,
-    unsupported_relocation,
+    local_relative, shared_local_exec, symbol_name, unsupported_imported_tls, unsupported_relocation,
 };
 use bald_reloc_scan::{
-    GF_BASE_REL, GF_DYNAMIC, GF_INTERPOSABLE, GF_UNDEFINED_WEAK, ScanCommonInputs, ScanResult,
-    X86ScanOptions, absolute_global, absolute_pc_error, gotpcrel_relaxable, gottpoff_relaxable,
-    ifunc_target, nocopy_object_word, pic_error, target_of, tlsdesc_relaxable, tlsgd_form,
-    tlsld_form,
+    GF_BASE_REL, GF_DYNAMIC, GF_INTERPOSABLE, GF_UNDEFINED_WEAK, ScanCommonInputs, ScanResult, X86ScanOptions,
+    absolute_global, absolute_pc_error, gotpcrel_relaxable, gottpoff_relaxable, ifunc_target, nocopy_object_word,
+    pic_error, target_of, tlsdesc_relaxable, tlsgd_form, tlsld_form,
 };
 use bald_reloc_scan_loop::demands::Demands;
 use bald_reloc_scan_loop::{FileCx, RelocScan, Site, scan_sections};
@@ -53,13 +46,7 @@ const RK_DTPOFF_SH: u8 = 5;
 const RK_ABSDIRECT: u8 = 6;
 const RK_SIZE: u8 = 7;
 const RK_MASK: u8 = 7;
-const fn build_rclass(
-    pie: bool,
-    shared: bool,
-    symbols: bool,
-    no_overflow: bool,
-    absolute: bool,
-) -> [u8; 256] {
+const fn build_rclass(pie: bool, shared: bool, symbols: bool, no_overflow: bool, absolute: bool) -> [u8; 256] {
     let mut classes = [0u8; 256];
     macro_rules! set {
         ($relocation:expr, $bits:expr, $kind:expr) => {
@@ -68,11 +55,7 @@ const fn build_rclass(
         };
     }
     set!(R_X86_64_NONE, 0, RK_NONE);
-    set!(
-        R_X86_64_64,
-        RC_ABS64,
-        if shared { RK_ABSREF } else { RK_ABSDIRECT }
-    );
+    set!(R_X86_64_64, RC_ABS64, if shared { RK_ABSREF } else { RK_ABSDIRECT });
     let pc_relative = if pie && absolute { RC_FULL } else { 0 };
     set!(R_X86_64_PC32, pc_relative, RK_DIRECT);
     set!(R_X86_64_PLT32, pc_relative, RK_PLTCALL);
@@ -89,26 +72,10 @@ const fn build_rclass(
     set!(R_X86_64_32S, pie_absolute, absolute_direct);
     set!(R_X86_64_16, pie_absolute, RK_DIRECT);
     set!(R_X86_64_8, pie_absolute, RK_DIRECT);
-    set!(
-        R_X86_64_DTPOFF32,
-        0,
-        if shared { RK_DTPOFF_SH } else { RK_TLSERR }
-    );
-    set!(
-        R_X86_64_DTPOFF64,
-        0,
-        if shared { RK_DTPOFF_SH } else { RK_TLSERR }
-    );
-    set!(
-        R_X86_64_TPOFF32,
-        if shared { RC_FULL } else { 0 },
-        RK_TLSERR
-    );
-    set!(
-        R_X86_64_TPOFF64,
-        if shared { RC_FULL } else { 0 },
-        RK_TLSERR
-    );
+    set!(R_X86_64_DTPOFF32, 0, if shared { RK_DTPOFF_SH } else { RK_TLSERR });
+    set!(R_X86_64_DTPOFF64, 0, if shared { RK_DTPOFF_SH } else { RK_TLSERR });
+    set!(R_X86_64_TPOFF32, if shared { RC_FULL } else { 0 }, RK_TLSERR);
+    set!(R_X86_64_TPOFF64, if shared { RC_FULL } else { 0 }, RK_TLSERR);
     set!(R_X86_64_SIZE32, 0, RK_SIZE);
     set!(R_X86_64_SIZE64, 0, RK_SIZE);
     let full = [
@@ -153,15 +120,10 @@ const fn build_rclasses() -> ClassTables {
     let mut tables = [[[[[[0u8; 256]; 2]; 2]; 2]; 2]; 2];
     let mut bits = 0;
     while bits < 32 {
-        let [pie, shared, symbols, no_overflow, absolute] = [
-            bits & 16 != 0,
-            bits & 8 != 0,
-            bits & 4 != 0,
-            bits & 2 != 0,
-            bits & 1 != 0,
-        ];
-        tables[pie as usize][shared as usize][symbols as usize][no_overflow as usize]
-            [absolute as usize] = build_rclass(pie, shared, symbols, no_overflow, absolute);
+        let [pie, shared, symbols, no_overflow, absolute] =
+            [bits & 16 != 0, bits & 8 != 0, bits & 4 != 0, bits & 2 != 0, bits & 1 != 0];
+        tables[pie as usize][shared as usize][symbols as usize][no_overflow as usize][absolute as usize] =
+            build_rclass(pie, shared, symbols, no_overflow, absolute);
         bits += 1;
     }
     tables
@@ -186,18 +148,9 @@ impl RelocScan for X86<'_> {
     type Class = u8;
     type Section<'a> = X86Section<'a>;
     #[inline(always)]
-    fn section<'a>(
-        &self,
-        cx: &FileCx<'a>,
-        shndx: usize,
-        relas: &'a Relocations<'a>,
-    ) -> Result<X86Section<'a>> {
+    fn section<'a>(&self, cx: &FileCx<'a>, shndx: usize, relas: &'a Relocations<'a>) -> Result<X86Section<'a>> {
         if relas.is_empty() {
-            return Ok(X86Section {
-                bytes: &[],
-                executable: false,
-                writable: false,
-            });
+            return Ok(X86Section { bytes: &[], executable: false, writable: false });
         }
         Ok(X86Section {
             bytes: cx.obj.section_bytes(shndx)?,
@@ -209,11 +162,7 @@ impl RelocScan for X86<'_> {
     #[inline(always)]
     fn classify(&self, cx: &FileCx<'_>, rela: &Rela, _: bool) -> Result<Option<u8>> {
         let rtype = rela.rtype();
-        let class = if rtype < 256 {
-            self.classes[rtype as usize]
-        } else {
-            0
-        };
+        let class = if rtype < 256 { self.classes[rtype as usize] } else { 0 };
         if class & RC_KNOWN == 0 {
             return Err(unsupported_relocation(cx.obj, rela));
         }
@@ -231,13 +180,7 @@ impl RelocScan for X86<'_> {
     }
 
     #[inline(always)]
-    fn scan(
-        &mut self,
-        class: u8,
-        s: &Site<'_>,
-        section: &mut X86Section<'_>,
-        out: &mut Demands,
-    ) -> Result<usize> {
+    fn scan(&mut self, class: u8, s: &Site<'_>, section: &mut X86Section<'_>, out: &mut Demands) -> Result<usize> {
         if class & (RC_FULL | RC_PIE_ABS) == 0 {
             let Some(global) = s.interposable() else {
                 return Ok(0);
@@ -263,8 +206,7 @@ impl RelocScan for X86<'_> {
                 RK_DIRECT
                     if !s.cx.common.lld
                         && (s.shared() || loader_weak(s.cx, s.flags()))
-                        && (s.rtype() == R_X86_64_PC64
-                            || section.writable && s.rtype() == R_X86_64_PC32) =>
+                        && (s.rtype() == R_X86_64_PC64 || section.writable && s.rtype() == R_X86_64_PC32) =>
                 {
                     loader_site(out, s.shndx, s.index, global, ImportKind::AbsRef);
                 }
@@ -272,11 +214,7 @@ impl RelocScan for X86<'_> {
                     if (s.shared() || loader_weak(s.cx, s.flags()))
                         && matches!(
                             s.rtype(),
-                            R_X86_64_PC32
-                                | R_X86_64_PC64
-                                | R_X86_64_PC16
-                                | R_X86_64_PC8
-                                | R_X86_64_GOTOFF64
+                            R_X86_64_PC32 | R_X86_64_PC64 | R_X86_64_PC16 | R_X86_64_PC8 | R_X86_64_GOTOFF64
                         ) =>
                 {
                     bald_elf_error_policy::report(
@@ -309,15 +247,9 @@ impl RelocScan for X86<'_> {
                 RK_PLTCALL => out.import(global, ImportKind::PltCall),
                 // Undefined weak SIZE fields are link-time zero, including GNU PIE.
                 RK_SIZE
-                    if s.flags() & GF_UNDEFINED_WEAK != 0
-                        && (!s.cx.common.pic || !s.cx.common.lld && !s.shared()) => {}
+                    if s.flags() & GF_UNDEFINED_WEAK != 0 && (!s.cx.common.pic || !s.cx.common.lld && !s.shared()) => {}
                 // LLD read-only SIZE fields require a copy or canonical PLT.
-                RK_SIZE
-                    if s.cx.common.lld
-                        && !s.shared()
-                        && !section.writable
-                        && s.flags() & GF_DYNAMIC != 0 =>
-                {
+                RK_SIZE if s.cx.common.lld && !s.shared() && !section.writable && s.flags() & GF_DYNAMIC != 0 => {
                     out.import(global, ImportKind::Size);
                     out.import(global, ImportKind::Direct);
                 }
@@ -337,23 +269,10 @@ impl RelocScan for X86<'_> {
         if !s.shared() && matches!(s.rtype(), R_X86_64_TLSGD | R_X86_64_TLSLD) {
             // Only executable GD/LD rewrites consume the following call.
             // Keep their state and validation out of unrelated scan paths.
-            return scan_tls_call(
-                s.cx,
-                s.rela,
-                section,
-                s.relas.get(s.index + 1).as_ref(),
-                out,
-            );
+            return scan_tls_call(s.cx, s.rela, section, s.relas.get(s.index + 1).as_ref(), out);
         }
         self.full(
-            Full {
-                cx: s.cx,
-                rela: s.rela,
-                rtype: s.rtype(),
-                si: s.si(),
-                gidx: s.gidx(),
-                flags: s.flags(),
-            },
+            Full { cx: s.cx, rela: s.rela, rtype: s.rtype(), si: s.si(), gidx: s.gidx(), flags: s.flags() },
             section,
             out,
             Some(SectionRelocationId::from_usize_unchecked(s.shndx, s.index)),
@@ -379,8 +298,7 @@ fn nocopy_word(out: &mut Demands, global: GlobalId) {
 #[cold]
 #[inline(never)]
 fn loader_site(out: &mut Demands, shndx: usize, index: usize, global: GlobalId, kind: ImportKind) {
-    out.absolute
-        .push(SectionRelocationId::from_usize_unchecked(shndx, index));
+    out.absolute.push(SectionRelocationId::from_usize_unchecked(shndx, index));
     out.import(global, kind);
 }
 
@@ -428,8 +346,7 @@ fn record_interposable_import(
                 && (s.shared() || loader_weak(s.cx, s.flags))
                 && (s.rtype == R_X86_64_PC64 || section.writable) =>
         {
-            out.absolute
-                .push(site.expect("PC32 relocation has an input location"));
+            out.absolute.push(site.expect("PC32 relocation has an input location"));
             out.import(global, ImportKind::AbsRef);
         }
         R_X86_64_GOTPCREL
@@ -468,11 +385,10 @@ fn record_interposable_import(
         R_X86_64_TPOFF32 | R_X86_64_TPOFF64 | R_X86_64_DTPOFF32 | R_X86_64_DTPOFF64
             if !s.shared() && s.flags & GF_DYNAMIC == 0 => {}
         R_X86_64_TPOFF32 | R_X86_64_TPOFF64
-            if !s.shared()
-                && (!s.cx.common.lld || !s.cx.common.pic)
-                && s.flags & GF_UNDEFINED_WEAK != 0 => {}
-        R_X86_64_TLSLD | R_X86_64_TPOFF32 | R_X86_64_TPOFF64 | R_X86_64_DTPOFF32
-        | R_X86_64_DTPOFF64 => return Err(unsupported_imported_tls(s.cx.obj, s.rela)),
+            if !s.shared() && (!s.cx.common.lld || !s.cx.common.pic) && s.flags & GF_UNDEFINED_WEAK != 0 => {}
+        R_X86_64_TLSLD | R_X86_64_TPOFF32 | R_X86_64_TPOFF64 | R_X86_64_DTPOFF32 | R_X86_64_DTPOFF64 => {
+            return Err(unsupported_imported_tls(s.cx.obj, s.rela));
+        }
         R_X86_64_NONE | R_X86_64_TLSDESC_CALL => {}
         R_X86_64_PLT32 | R_X86_64_PLTOFF64 if s.flags & bald_reloc_scan::GF_RELAXABLE == 0 => {
             out.import(global, ImportKind::PltCall)
@@ -517,9 +433,7 @@ fn scan_tls_call(
     let bytes = section.bytes;
     let (distance, large, indirect) = if s.rtype == R_X86_64_TLSGD {
         match tlsgd_form(bytes, s.rela.r_offset) {
-            Some(bald_reloc_scan::GdForm::Small) => {
-                (8, false, bytes[s.rela.r_offset as usize + 7] == 0x15)
-            }
+            Some(bald_reloc_scan::GdForm::Small) => (8, false, bytes[s.rela.r_offset as usize + 7] == 0x15),
             Some(bald_reloc_scan::GdForm::Large) => (6, true, false),
             None => bail!(
                 "{}: unrecognized TLSGD code sequence for {} (cannot relax)",
@@ -533,10 +447,7 @@ fn scan_tls_call(
             Some(bald_reloc_scan::LdForm::Direct) => (5, false, false),
             Some(bald_reloc_scan::LdForm::Indirect) => (6, false, true),
             Some(bald_reloc_scan::LdForm::Large) => (6, true, false),
-            None => bail!(
-                "{}: unrecognized TLSLD code sequence (cannot relax to LE)",
-                s.cx.obj.name
-            ),
+            None => bail!("{}: unrecognized TLSLD code sequence (cannot relax to LE)", s.cx.obj.name),
         }
     };
     let valid = next.is_some_and(|next| {
@@ -556,11 +467,7 @@ fn scan_tls_call(
                 .is_some_and(|symbol| s.cx.obj.sym_name(symbol) == b"__tls_get_addr")
     });
     if !valid {
-        bail!(
-            "{}: {} has no matching __tls_get_addr resolver relocation",
-            s.cx.obj.name,
-            rtype_name(s.rtype)
-        );
+        bail!("{}: {} has no matching __tls_get_addr resolver relocation", s.cx.obj.name, rtype_name(s.rtype));
     }
     if s.rtype == R_X86_64_TLSGD && s.interposable().is_some() {
         out.got.push(GotEntry::TpOff(s.got_target()));
@@ -597,10 +504,7 @@ impl Full<'_> {
 
     #[inline(always)]
     fn got_target(&self) -> GotTarget {
-        target_of(
-            self.gidx,
-            InputSymbolId::new(self.cx.file, SymbolId::from_u32(self.rela.sym())),
-        )
+        target_of(self.gidx, InputSymbolId::new(self.cx.file, SymbolId::from_u32(self.rela.sym())))
     }
 }
 
@@ -632,7 +536,9 @@ impl X86<'_> {
             shared_local_exec(s.cx.obj, s.rela, s.cx.common.report_errors, s.cx.common.lld)?;
             return Ok(0);
         }
-        if !s.shared() && !s.cx.common.lld && section.executable
+        if !s.shared()
+            && !s.cx.common.lld
+            && section.executable
             && s.flags & GF_UNDEFINED_WEAK != 0
             && matches!(s.rtype, R_X86_64_64 | R_X86_64_32 | R_X86_64_32S | R_X86_64_PC64)
             && let Some(global) = s.gidx
@@ -676,12 +582,7 @@ impl X86<'_> {
 
     #[inline(always)]
     fn reject_pie_absolute(&self, s: Full<'_>) -> Result<bool> {
-        if !self.options.pie
-            || !matches!(
-                s.rtype,
-                R_X86_64_32 | R_X86_64_32S | R_X86_64_16 | R_X86_64_8
-            )
-        {
+        if !self.options.pie || !matches!(s.rtype, R_X86_64_32 | R_X86_64_32S | R_X86_64_16 | R_X86_64_8) {
             return Ok(false);
         }
         let obj = s.cx.obj;
@@ -691,8 +592,7 @@ impl X86<'_> {
             Some(_) => {
                 s.flags & (GF_BASE_REL | GF_DYNAMIC) != 0
                     || s.shared() && s.flags & GF_INTERPOSABLE != 0
-                    || s.flags & GF_UNDEFINED_WEAK != 0
-                        && (!s.cx.common.lld || s.flags & GF_INTERPOSABLE != 0)
+                    || s.flags & GF_UNDEFINED_WEAK != 0 && (!s.cx.common.lld || s.flags & GF_INTERPOSABLE != 0)
             }
             None => {
                 s.si < obj.first_global && s.si < obj.symbols.len() && {
@@ -720,12 +620,7 @@ impl X86<'_> {
     }
 
     #[inline(always)]
-    fn scan_tls_need(
-        &self,
-        s: Full<'_>,
-        section: &X86Section<'_>,
-        out: &mut Demands,
-    ) -> Result<Option<usize>> {
+    fn scan_tls_need(&self, s: Full<'_>, section: &X86Section<'_>, out: &mut Demands) -> Result<Option<usize>> {
         let relocation = s.rela;
         let obj = s.cx.obj;
         let shared = s.shared();
@@ -737,12 +632,10 @@ impl X86<'_> {
             R_X86_64_GOTTPOFF | R_X86_64_CODE_4_GOTTPOFF
                 if !shared
                     && !interposable
-                    && gottpoff_relaxable(s.rtype, section.bytes, relocation.r_offset)
-                        .is_some() => {}
-            R_X86_64_GOTTPOFF
-            | R_X86_64_CODE_4_GOTTPOFF
-            | R_X86_64_CODE_5_GOTTPOFF
-            | R_X86_64_CODE_6_GOTTPOFF => out.got.push(GotEntry::TpOff(s.got_target())),
+                    && gottpoff_relaxable(s.rtype, section.bytes, relocation.r_offset).is_some() => {}
+            R_X86_64_GOTTPOFF | R_X86_64_CODE_4_GOTTPOFF | R_X86_64_CODE_5_GOTTPOFF | R_X86_64_CODE_6_GOTTPOFF => {
+                out.got.push(GotEntry::TpOff(s.got_target()))
+            }
             // Executable GD/LD uses scan_tls_call before the full path.
             R_X86_64_TLSGD => {
                 debug_assert!(shared);
@@ -762,11 +655,9 @@ impl X86<'_> {
             }
             // EVEX-encoded descriptors have no executable rewrite, in mold
             // or here: the instruction cannot become a plain `mov`.
-            R_X86_64_CODE_5_GOTPC32_TLSDESC | R_X86_64_CODE_6_GOTPC32_TLSDESC => bail!(
-                "{}: {} cannot be relaxed in an executable",
-                obj.name,
-                rtype_name(s.rtype)
-            ),
+            R_X86_64_CODE_5_GOTPC32_TLSDESC | R_X86_64_CODE_6_GOTPC32_TLSDESC => {
+                bail!("{}: {} cannot be relaxed in an executable", obj.name, rtype_name(s.rtype))
+            }
             R_X86_64_GOTPC32_TLSDESC | R_X86_64_CODE_4_GOTPC32_TLSDESC => {
                 let apx = s.rtype == R_X86_64_CODE_4_GOTPC32_TLSDESC;
                 if !tlsdesc_relaxable(section.bytes, relocation.r_offset, apx) {
@@ -782,14 +673,8 @@ impl X86<'_> {
             }
             R_X86_64_TLSDESC_CALL => {
                 let offset = relocation.r_offset as usize;
-                if !shared
-                    && (offset + 2 > section.bytes.len()
-                        || section.bytes[offset..offset + 2] != [0xff, 0x10])
-                {
-                    bail!(
-                        "{}: unrecognized TLSDESC call (expected `call *(%rax)`)",
-                        obj.name
-                    );
+                if !shared && (offset + 2 > section.bytes.len() || section.bytes[offset..offset + 2] != [0xff, 0x10]) {
+                    bail!("{}: unrecognized TLSDESC call (expected `call *(%rax)`)", obj.name);
                 }
             }
             _ => return Ok(None),
@@ -798,12 +683,7 @@ impl X86<'_> {
     }
 
     #[inline(always)]
-    fn record_got_need(
-        &self,
-        s: Full<'_>,
-        section: &X86Section<'_>,
-        out: &mut Demands,
-    ) -> Result<usize> {
+    fn record_got_need(&self, s: Full<'_>, section: &X86Section<'_>, out: &mut Demands) -> Result<usize> {
         let relocation = s.rela;
         let obj = s.cx.obj;
         // The IPLT already owns a loader-filled address slot for an IFUNC.
@@ -841,10 +721,9 @@ impl X86<'_> {
                 obj.name,
                 symbol_name(obj, relocation)
             ),
-            R_X86_64_NONE | R_X86_64_64 | R_X86_64_PC32 | R_X86_64_PLT32 | R_X86_64_32
-            | R_X86_64_32S | R_X86_64_16 | R_X86_64_PC16 | R_X86_64_8 | R_X86_64_PC8
-            | R_X86_64_PC64 | R_X86_64_GOTPC32 | R_X86_64_GOTPC64 | R_X86_64_GOTOFF64
-            | R_X86_64_PLTOFF64 | R_X86_64_TPOFF32 | R_X86_64_TPOFF64 | R_X86_64_DTPOFF32
+            R_X86_64_NONE | R_X86_64_64 | R_X86_64_PC32 | R_X86_64_PLT32 | R_X86_64_32 | R_X86_64_32S | R_X86_64_16
+            | R_X86_64_PC16 | R_X86_64_8 | R_X86_64_PC8 | R_X86_64_PC64 | R_X86_64_GOTPC32 | R_X86_64_GOTPC64
+            | R_X86_64_GOTOFF64 | R_X86_64_PLTOFF64 | R_X86_64_TPOFF32 | R_X86_64_TPOFF64 | R_X86_64_DTPOFF32
             | R_X86_64_DTPOFF64 => Ok(0),
             R_X86_64_GOT32 | R_X86_64_GOT64 | R_X86_64_GOTPCREL64 | R_X86_64_GOTPLT64 => {
                 out.got.push(GotEntry::Addr(s.got_target()));
@@ -912,10 +791,9 @@ pub fn scan_file_x86_64(
     let scan = X86 {
         placements,
         options,
-        classes: &RCLASS[options.pie as usize][inputs.shared as usize][(options.has_interposable
-            || inputs.has_ifuncs
-            || has_absolute && options.pie)
-            as usize][options.no_reloc_overflow as usize][has_absolute as usize],
+        classes: &RCLASS[options.pie as usize][inputs.shared as usize]
+            [(options.has_interposable || inputs.has_ifuncs || has_absolute && options.pie) as usize]
+            [options.no_reloc_overflow as usize][has_absolute as usize],
     };
     // A fully static link has no interposable symbol, so no scan can record
     // an import: only then is the repeat filter worth its table.
@@ -929,13 +807,7 @@ pub fn scan_file_x86_64(
     let ranges = split_sections(object, placements);
     if ranges.len() <= 1 {
         let mut demands = new_demands();
-        scan_sections(
-            &mut { scan },
-            &cx,
-            placements,
-            0..placements.len(),
-            &mut demands,
-        )?;
+        scan_sections(&mut { scan }, &cx, placements, 0..placements.len(), &mut demands)?;
         return Ok(demands.finish());
     }
     // One large object (Firefox has a few) held a worker for 10 ms after
@@ -978,9 +850,7 @@ fn split_sections(object: &ObjectFile, placements: &[Placement]) -> Vec<std::ops
     let total = placements
         .iter()
         .enumerate()
-        .fold(0u64, |total, (index, placement)| {
-            total.saturating_add(weight(index, placement))
-        });
+        .fold(0u64, |total, (index, placement)| total.saturating_add(weight(index, placement)));
     if total < SPLIT {
         return Vec::new();
     }

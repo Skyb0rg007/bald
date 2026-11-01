@@ -10,18 +10,12 @@ pub(super) fn redundant(base: &[PathBuf], earlier: &[(usize, PathBuf)], own: &[P
         .enumerate()
         .filter(|(index, dir)| {
             !base.iter().any(|base| base.as_os_str() == dir.as_os_str())
-                && !own[..*index]
-                    .iter()
-                    .any(|own| own.as_os_str() == dir.as_os_str())
+                && !own[..*index].iter().any(|own| own.as_os_str() == dir.as_os_str())
         })
         .map(|(_, dir)| dir);
     earlier.iter().enumerate().all(|(index, (_, dir))| {
         base.iter().any(|base| base.as_os_str() == dir.as_os_str())
-            || earlier[..index]
-                .iter()
-                .any(|(_, previous)| previous.as_os_str() == dir.as_os_str())
-            || own_order
-                .next()
-                .is_some_and(|own| own.as_os_str() == dir.as_os_str())
+            || earlier[..index].iter().any(|(_, previous)| previous.as_os_str() == dir.as_os_str())
+            || own_order.next().is_some_and(|own| own.as_os_str() == dir.as_os_str())
     })
 }

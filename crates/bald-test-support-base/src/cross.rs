@@ -5,32 +5,20 @@ use crate::elf_tools::available;
 use crate::fs::make_file_link;
 
 /// Find a GNU cross compiler and one of the matching QEMU user emulators.
-pub fn gnu_and_qemu(
-    gcc: &'static str,
-    qemu_candidates: &[&'static str],
-) -> Option<(&'static str, &'static str)> {
-    let qemu = qemu_candidates
-        .iter()
-        .copied()
-        .find(|candidate| available(candidate))?;
+pub fn gnu_and_qemu(gcc: &'static str, qemu_candidates: &[&'static str]) -> Option<(&'static str, &'static str)> {
+    let qemu = qemu_candidates.iter().copied().find(|candidate| available(candidate))?;
     available(gcc).then_some((gcc, qemu))
 }
 
 pub fn gcc_file(gcc: &str, name: &str) -> PathBuf {
-    let output = Command::new(gcc)
-        .arg(format!("-print-file-name={name}"))
-        .output()
-        .unwrap();
+    let output = Command::new(gcc).arg(format!("-print-file-name={name}")).output().unwrap();
     PathBuf::from(String::from_utf8_lossy(&output.stdout).trim())
 }
 
 /// Link `obj` with bald against `gcc`'s glibc into `exe`: statically, or as a
 /// PIE loaded by `interp`.
 pub fn link_glibc(gcc: &str, obj: &Path, exe: &Path, interp: Option<&str>) {
-    let libgcc = Command::new(gcc)
-        .arg("-print-libgcc-file-name")
-        .output()
-        .unwrap();
+    let libgcc = Command::new(gcc).arg("-print-libgcc-file-name").output().unwrap();
     let libgcc = PathBuf::from(String::from_utf8_lossy(&libgcc.stdout).trim());
     let libc = gcc_file(gcc, "libc.a");
     let mut link = Command::new(crate::bald_executable());
@@ -58,8 +46,7 @@ pub fn link_glibc(gcc: &str, obj: &Path, exe: &Path, interp: Option<&str>) {
     for dir in [&libgcc, &libc] {
         link.arg(format!("-L{}", dir.parent().unwrap().display()));
     }
-    link.args(libs)
-        .args([end, "crtn.o"].map(|crt| gcc_file(gcc, crt)));
+    link.args(libs).args([end, "crtn.o"].map(|crt| gcc_file(gcc, crt)));
     crate::elf_core::output_ok(&mut link, "bald glibc link");
 }
 
@@ -136,14 +123,7 @@ impl Cross {
         let bdir = dir.path().join("bdir");
         std::fs::create_dir_all(&bdir).unwrap();
         make_file_link(crate::bald_executable(), bdir.join("ld")).unwrap();
-        Cross {
-            dir,
-            prefix,
-            sysroot,
-            qemu,
-            env: Vec::new(),
-            trailing_args: &[],
-        }
+        Cross { dir, prefix, sysroot, qemu, env: Vec::new(), trailing_args: &[] }
     }
 
     pub fn path(&self, name: &str) -> PathBuf {
@@ -190,11 +170,7 @@ impl Cross {
 
     pub fn ok(&self, driver: &str, ld: Ld, args: &[&str]) {
         let out = self.driver(driver, ld, args);
-        assert!(
-            out.status.success(),
-            "{driver} ({ld:?}) {args:?} failed:\n{}",
-            String::from_utf8_lossy(&out.stderr)
-        );
+        assert!(out.status.success(), "{driver} ({ld:?}) {args:?} failed:\n{}", String::from_utf8_lossy(&out.stderr));
     }
 
     /// Compile or link C with bald as the driver's `ld`.
@@ -221,20 +197,12 @@ impl Cross {
 
     /// Run bald itself in the directory.
     pub fn bald(&self, args: &[&str]) -> Output {
-        Command::new(crate::bald_executable())
-            .current_dir(self.dir.path())
-            .args(args)
-            .output()
-            .expect("run bald")
+        Command::new(crate::bald_executable()).current_dir(self.dir.path()).args(args).output().expect("run bald")
     }
 
     pub fn bald_ok(&self, args: &[&str]) {
         let out = self.bald(args);
-        assert!(
-            out.status.success(),
-            "bald {args:?}:\n{}",
-            String::from_utf8_lossy(&out.stderr)
-        );
+        assert!(out.status.success(), "bald {args:?}:\n{}", String::from_utf8_lossy(&out.stderr));
     }
 
     /// Run the toolchain's `<prefix><tool>` in the directory, requiring
@@ -245,11 +213,7 @@ impl Cross {
             .args(args)
             .output()
             .unwrap_or_else(|error| panic!("run {tool}: {error}"));
-        assert!(
-            out.status.success(),
-            "{tool} {args:?}: {}",
-            String::from_utf8_lossy(&out.stderr)
-        );
+        assert!(out.status.success(), "{tool} {args:?}: {}", String::from_utf8_lossy(&out.stderr));
         out
     }
 
@@ -267,11 +231,7 @@ impl Cross {
 
     /// The ELF header's `Flags:` line.
     pub fn header_flags(&self, name: &str) -> String {
-        self.readelf(&["-h"], name)
-            .lines()
-            .find(|line| line.contains("Flags:"))
-            .unwrap_or_default()
-            .to_string()
+        self.readelf(&["-h"], name).lines().find(|line| line.contains("Flags:")).unwrap_or_default().to_string()
     }
 
     /// Dynamic relocations of the `kind` family (such as `R_SH_`) as sorted
@@ -296,25 +256,18 @@ impl Cross {
             let rest = line.trim_start().strip_prefix('[')?.split_once(']')?.1;
             let fields: Vec<&str> = rest.split_whitespace().collect();
             (*fields.first()? == section).then_some(())?;
-            Some((
-                u64::from_str_radix(fields.get(2)?, 16).ok()?,
-                u64::from_str_radix(fields.get(4)?, 16).ok()?,
-            ))
+            Some((u64::from_str_radix(fields.get(2)?, 16).ok()?, u64::from_str_radix(fields.get(4)?, 16).ok()?))
         })
     }
 
     pub fn section_size(&self, name: &str, section: &str) -> u64 {
-        self.section(name, section)
-            .unwrap_or_else(|| panic!("no {section} in {name}"))
-            .1
+        self.section(name, section).unwrap_or_else(|| panic!("no {section} in {name}")).1
     }
 
     pub fn symbol(&self, name: &str, symbol: &str) -> Option<u64> {
         self.readelf(&["-s"], name).lines().find_map(|line| {
             let fields: Vec<&str> = line.split_whitespace().collect();
-            (fields.last() == Some(&symbol))
-                .then(|| u64::from_str_radix(fields.get(1)?, 16).ok())
-                .flatten()
+            (fields.last() == Some(&symbol)).then(|| u64::from_str_radix(fields.get(1)?, 16).ok()).flatten()
         })
     }
 
@@ -339,11 +292,7 @@ impl Cross {
             .arg(self.path(exe))
             .output()
             .expect("run under qemu");
-        (
-            String::from_utf8_lossy(&out.stdout).into_owned()
-                + &String::from_utf8_lossy(&out.stderr),
-            out.status.code(),
-        )
+        (String::from_utf8_lossy(&out.stdout).into_owned() + &String::from_utf8_lossy(&out.stderr), out.status.code())
     }
 
     pub fn run(&self, exe: &str, env: &[(&str, &str)]) -> (String, Option<i32>) {
@@ -364,12 +313,7 @@ impl Cross {
 
 pub fn compile_object(compiler: &str, source: &Path, object: &Path, flags: &[&str]) {
     crate::elf_core::output_ok(
-        Command::new(compiler)
-            .args(flags)
-            .arg("-c")
-            .arg(source)
-            .arg("-o")
-            .arg(object),
+        Command::new(compiler).args(flags).arg("-c").arg(source).arg("-o").arg(object),
         "cross compile",
     );
 }

@@ -10,8 +10,8 @@ pub mod pages;
 use anyhow::{Context, Result, bail};
 use bald_error::implementation::integer_context as int_context;
 use bald_macho_types::{
-    CODEDIRECTORY_VERSION, CS_ADHOC, CS_EXECSEG_MAIN_BINARY, CS_HASHTYPE_SHA256, CS_LINKER_SIGNED,
-    CS_PAGE_SIZE_LOG2, CSMAGIC_CODEDIRECTORY, CSMAGIC_EMBEDDED_SIGNATURE, CSSLOT_CODEDIRECTORY,
+    CODEDIRECTORY_VERSION, CS_ADHOC, CS_EXECSEG_MAIN_BINARY, CS_HASHTYPE_SHA256, CS_LINKER_SIGNED, CS_PAGE_SIZE_LOG2,
+    CSMAGIC_CODEDIRECTORY, CSMAGIC_EMBEDDED_SIGNATURE, CSSLOT_CODEDIRECTORY,
 };
 use bald_sha256::sha256;
 use rayon::prelude::*;
@@ -36,11 +36,7 @@ pub fn signature_size(ident: &str, n_slots: usize) -> Result<usize> {
     let cd_len = CD_HEADER
         .checked_add(ident.len())
         .and_then(|len| len.checked_add(1))
-        .and_then(|len| {
-            n_slots
-                .checked_mul(32)
-                .and_then(|hashes| len.checked_add(hashes))
-        })
+        .and_then(|len| n_slots.checked_mul(32).and_then(|hashes| len.checked_add(hashes)))
         .context("Mach-O CodeDirectory size overflows usize")?;
     u32::try_from(cd_len).map_err(|e| int_context(e, "Mach-O CodeDirectory exceeds 4 GiB"))?;
     u32::try_from(n_slots).map_err(|e| int_context(e, "Mach-O code-slot count exceeds u32"))?;
@@ -55,8 +51,8 @@ pub fn signature_size(ident: &str, n_slots: usize) -> Result<usize> {
 // SHA-256 of a complete 4 KiB zero page. Alignment padding can fill many
 // identical code-signature slots; verify this constant with the general hash.
 const ZERO_PAGE_HASH: [u8; 32] = [
-    0xad, 0x7f, 0xac, 0xb2, 0x58, 0x6f, 0xc6, 0xe9, 0x66, 0xc0, 0x04, 0xd7, 0xd1, 0xd1, 0x6b, 0x02,
-    0x4f, 0x58, 0x05, 0xff, 0x7c, 0xb4, 0x7c, 0x7a, 0x85, 0xda, 0xbd, 0x8b, 0x48, 0x89, 0x2c, 0xa7,
+    0xad, 0x7f, 0xac, 0xb2, 0x58, 0x6f, 0xc6, 0xe9, 0x66, 0xc0, 0x04, 0xd7, 0xd1, 0xd1, 0x6b, 0x02, 0x4f, 0x58, 0x05,
+    0xff, 0x7c, 0xb4, 0x7c, 0x7a, 0x85, 0xda, 0xbd, 0x8b, 0x48, 0x89, 0x2c, 0xa7,
 ];
 
 /// Hash a code-signature page, reusing the digest of full zero padding pages.
@@ -107,15 +103,7 @@ fn build(
     let limit = usize::try_from(code_limit)
         .map_err(|e| int_context(e, "Mach-O CodeDirectory code limit exceeds usize"))?
         .min(file.len());
-    build_with_hashes(
-        ident,
-        file.len(),
-        code_limit,
-        exec_base,
-        exec_limit,
-        main_binary,
-        &page_hashes(&file[..limit]),
-    )
+    build_with_hashes(ident, file.len(), code_limit, exec_base, exec_limit, main_binary, &page_hashes(&file[..limit]))
 }
 
 /// `build`, with `hashes` the `page_hashes` of `file` up to `code_limit`.
@@ -128,10 +116,10 @@ pub fn build_with_hashes(
     main_binary: bool,
     hashes: &[[u8; 32]],
 ) -> Result<Vec<u8>> {
-    let code_limit_u32 = u32::try_from(code_limit)
-        .map_err(|e| int_context(e, "Mach-O CodeDirectory code limit exceeds 4 GiB"))?;
-    let code_limit = usize::try_from(code_limit)
-        .map_err(|e| int_context(e, "Mach-O CodeDirectory code limit exceeds usize"))?;
+    let code_limit_u32 =
+        u32::try_from(code_limit).map_err(|e| int_context(e, "Mach-O CodeDirectory code limit exceeds 4 GiB"))?;
+    let code_limit =
+        usize::try_from(code_limit).map_err(|e| int_context(e, "Mach-O CodeDirectory code limit exceeds usize"))?;
     if code_limit > file_len {
         bail!("Mach-O CodeDirectory code limit {code_limit} exceeds the {file_len}-byte image");
     }
@@ -145,22 +133,13 @@ pub fn build_with_hashes(
     out.resize(SUPERBLOB_HEADER + BLOB_INDEX, 0);
     let ident_off = u32::try_from(CD_HEADER).expect("fixed CodeDirectory header fits u32");
     let hash_off = ident_off
-        .checked_add(
-            u32::try_from(ident.len())
-                .map_err(|e| int_context(e, "Mach-O signature identifier exceeds u32"))?,
-        )
+        .checked_add(u32::try_from(ident.len()).map_err(|e| int_context(e, "Mach-O signature identifier exceeds u32"))?)
         .and_then(|offset| offset.checked_add(1))
         .context("Mach-O CodeDirectory hash offset exceeds u32")?; // no special slots
-    let cd_len_u32 =
-        u32::try_from(cd_len).map_err(|e| int_context(e, "Mach-O CodeDirectory exceeds u32"))?;
-    let n_slots_u32 =
-        u32::try_from(n_slots).map_err(|e| int_context(e, "Mach-O code-slot count exceeds u32"))?;
+    let cd_len_u32 = u32::try_from(cd_len).map_err(|e| int_context(e, "Mach-O CodeDirectory exceeds u32"))?;
+    let n_slots_u32 = u32::try_from(n_slots).map_err(|e| int_context(e, "Mach-O code-slot count exceeds u32"))?;
     let flags = CS_ADHOC | CS_LINKER_SIGNED;
-    let exec_flags = if main_binary {
-        CS_EXECSEG_MAIN_BINARY
-    } else {
-        0
-    };
+    let exec_flags = if main_binary { CS_EXECSEG_MAIN_BINARY } else { 0 };
 
     out.extend_from_slice(&CSMAGIC_CODEDIRECTORY.to_be_bytes());
     out.extend_from_slice(&cd_len_u32.to_be_bytes());
@@ -187,10 +166,7 @@ pub fn build_with_hashes(
     out.extend_from_slice(ident.as_bytes());
     out.push(0);
     if hashes.len() != n_slots {
-        bail!(
-            "Mach-O CodeDirectory has {n_slots} code slots, but {} page hashes",
-            hashes.len()
-        );
+        bail!("Mach-O CodeDirectory has {n_slots} code slots, but {} page hashes", hashes.len());
     }
     out.extend_from_slice(hashes.as_flattened());
     debug_assert_eq!(out.len(), total);
@@ -198,16 +174,12 @@ pub fn build_with_hashes(
     // Seal the outer SuperBlob header without copying the CodeDirectory.
     out[..4].copy_from_slice(&CSMAGIC_EMBEDDED_SIGNATURE.to_be_bytes());
     out[4..8].copy_from_slice(
-        &u32::try_from(total)
-            .map_err(|e| int_context(e, "Mach-O embedded signature exceeds u32"))?
-            .to_be_bytes(),
+        &u32::try_from(total).map_err(|e| int_context(e, "Mach-O embedded signature exceeds u32"))?.to_be_bytes(),
     );
     out[8..12].copy_from_slice(&1u32.to_be_bytes()); // one blob
     out[12..16].copy_from_slice(&CSSLOT_CODEDIRECTORY.to_be_bytes());
     out[16..20].copy_from_slice(
-        &u32::try_from(SUPERBLOB_HEADER + BLOB_INDEX)
-            .expect("fixed SuperBlob headers fit u32")
-            .to_be_bytes(),
+        &u32::try_from(SUPERBLOB_HEADER + BLOB_INDEX).expect("fixed SuperBlob headers fit u32").to_be_bytes(),
     );
     Ok(out)
 }

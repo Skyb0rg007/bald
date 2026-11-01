@@ -18,25 +18,9 @@ fn mapped_header_requires_complete_elf_header_and_honors_declared_table() {
             align: 0x1000,
         };
         let address = |segments: &[Segment], raw, declared| {
-            Policy::new(
-                false,
-                None,
-                Geometry {
-                    raw,
-                    base: 0x400000,
-                    arch,
-                    segments,
-                    declared,
-                },
-                false,
-                false,
-            )
-            .address
+            Policy::new(false, None, Geometry { raw, base: 0x400000, arch, segments, declared }, false, false).address
         };
-        assert_eq!(
-            address(std::slice::from_ref(&segment), false, None),
-            Some(0x10000)
-        );
+        assert_eq!(address(std::slice::from_ref(&segment), false, None), Some(0x10000));
         assert_eq!(address(std::slice::from_ref(&segment), true, None), None);
         segment.filesz -= 1;
         assert_eq!(address(std::slice::from_ref(&segment), false, None), None);
@@ -50,10 +34,7 @@ fn mapped_header_requires_complete_elf_header_and_honors_declared_table() {
             p_memsz: 0x1000,
             p_align: 0x1000,
         };
-        assert_eq!(
-            address(&[], false, Some(std::slice::from_ref(&phdr))),
-            Some(0x20000)
-        );
+        assert_eq!(address(&[], false, Some(std::slice::from_ref(&phdr))), Some(0x20000));
         let note = Phdr { p_type: 4, ..phdr };
         assert_eq!(address(&[], false, Some(std::slice::from_ref(&note))), None);
     }

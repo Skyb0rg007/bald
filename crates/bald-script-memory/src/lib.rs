@@ -45,10 +45,7 @@ impl<'a> MemoryEnv<'a> {
             bail!("cyclic or excessively deep MEMORY expression dependency");
         }
         let expression = match node {
-            Node::Symbol(name) => self
-                .assignments
-                .get(name)
-                .map(|&(_, expression)| expression),
+            Node::Symbol(name) => self.assignments.get(name).map(|&(_, expression)| expression),
             Node::Origin(index) => Some(&self.sections.regions()[index].origin),
             Node::Length(index) => Some(&self.sections.regions()[index].length),
         };
@@ -63,27 +60,17 @@ impl<'a> MemoryEnv<'a> {
         }
         let previous = self.symbol_position.get();
         if let Node::Symbol(name) = node {
-            self.symbol_position
-                .set(self.assignments.get(name).map(|&(index, _)| index));
+            self.symbol_position.set(self.assignments.get(name).map(|&(index, _)| index));
         }
         let previous_align = self.implicit_align.replace(false);
         let mut result = expression
             .ok_or_else(|| anyhow!("undefined symbol in MEMORY expression"))
-            .and_then(|expression| {
-                fold::evaluate(
-                    expression,
-                    self,
-                    matches!(node, Node::Symbol(_)),
-                    self.cursor,
-                )
-            });
+            .and_then(|expression| fold::evaluate(expression, self, matches!(node, Node::Symbol(_)), self.cursor));
         self.symbol_position.set(previous);
         self.active.borrow_mut().remove(&node);
         let invalid = self.implicit_align.replace(previous_align);
         if invalid && self.sections.lld {
-            result = Err(anyhow!(
-                "location counter is unavailable in MEMORY expressions"
-            ));
+            result = Err(anyhow!("location counter is unavailable in MEMORY expressions"));
         } else if invalid {
             match node {
                 Node::Symbol(name) => {
@@ -92,10 +79,9 @@ impl<'a> MemoryEnv<'a> {
                 }
                 Node::Origin(index) | Node::Length(index) if result.is_ok() => {
                     let origin = matches!(node, Node::Origin(_));
-                    self.sections.lazy_warnings.invalid_memory_field(
-                        self.sections.regions()[index].name.as_bytes(),
-                        origin,
-                    );
+                    self.sections
+                        .lazy_warnings
+                        .invalid_memory_field(self.sections.regions()[index].name.as_bytes(), origin);
                     result = Ok(if origin { 0 } else { u64::MAX });
                 }
                 Node::Origin(_) | Node::Length(_) => {}
@@ -109,9 +95,7 @@ impl<'a> MemoryEnv<'a> {
     fn query(&self, node: Node<'a>) -> Option<u64> {
         self.value(node)
             .map_err(|error| {
-                self.failure
-                    .borrow_mut()
-                    .get_or_insert_with(|| error.to_string());
+                self.failure.borrow_mut().get_or_insert_with(|| error.to_string());
             })
             .ok()
     }
@@ -129,23 +113,15 @@ impl<'a> MemoryEnv<'a> {
                 last
             } else {
                 let Some(index) = regions[prefix..].iter().position(|r| r.name == name) else {
-                    return bald_script_decls::undeclared_region(
-                        name,
-                        self.sections.lld,
-                        &self.sections.lazy_warnings,
-                    )
-                    .map(|value| if origin { value.0 } else { value.1 });
+                    return bald_script_decls::undeclared_region(name, self.sections.lld, &self.sections.lazy_warnings)
+                        .map(|value| if origin { value.0 } else { value.1 });
                 };
                 let index = prefix + index;
                 self.last_region.set(index);
                 index
             }
         };
-        let node = if origin {
-            Node::Origin(index)
-        } else {
-            Node::Length(index)
-        };
+        let node = if origin { Node::Origin(index) } else { Node::Length(index) };
         if index >= self.current.get() {
             return self.initial_region(index, node, origin);
         }
@@ -170,7 +146,9 @@ impl BaseEnv for MemoryEnv<'_> {
     fn lld(&self) -> bool {
         self.sections.lld
     }
-    fn note_headers_read(&self) { self.headers_used.set(true); }
+    fn note_headers_read(&self) {
+        self.headers_used.set(true);
+    }
     fn headers_size(&self) -> u64 {
         0
     }
@@ -192,17 +170,15 @@ impl BaseEnv for MemoryEnv<'_> {
         if (self.definitions)(name) || self.sections.cli_defined.contains(self.sections.lld, name) {
             return true;
         }
-        let at = if self.sections.lld {
-            self.sections.regions()[self.current.get()].command_index
-        } else {
-            usize::MAX
-        };
-        self.sections.commands().iter().take(at).any(|command| match command {
+        let at = if self.sections.lld { self.sections.regions()[self.current.get()].command_index } else { usize::MAX };
+        self.sections.commands().iter().take(at).any(|command| {
+            match command {
             Command::Assign(assign) => assign.name.as_bytes() == name && !assign.provide,
             Command::Output(output) => output.body.iter().any(|command| {
                 matches!(command, SecCommand::Assign(assign) if assign.name.as_bytes() == name && !assign.provide)
             }),
             Command::Discard(_) | Command::Assert(..) => false,
+        }
         })
     }
     fn section(&self, name: &[u8]) -> Option<(u64, u64)> {
@@ -228,11 +204,7 @@ impl BaseEnv for MemoryEnv<'_> {
 }
 /// Each field is memoized independently: LENGTH may depend on its own ORIGIN.
 /// No dependency tables are built on links without MEMORY.
-pub fn evaluate(
-    sections: &Sections,
-    page: u64,
-    symbols: &dyn Fn(&[u8]) -> Option<u64>,
-) -> Result<Vec<(u64, u64)>> {
+pub fn evaluate(sections: &Sections, page: u64, symbols: &dyn Fn(&[u8]) -> Option<u64>) -> Result<Vec<(u64, u64)>> {
     evaluate_defined(sections, page, symbols, &|name| symbols(name).is_some())
 }
 
@@ -257,25 +229,15 @@ pub fn field_at(
     definitions: &dyn Fn(&[u8]) -> bool,
 ) -> Result<Option<u64>> {
     let name = sections.region_of(name);
-    let Some(index) = sections
-        .regions()
-        .iter()
-        .position(|region| region.name == name)
-    else {
+    let Some(index) = sections.regions().iter().position(|region| region.name == name) else {
         return Ok(None);
     };
     let region = &sections.regions()[index];
-    if let Expr::Num(value) = if origin {
-        &region.origin
-    } else {
-        &region.length
-    } {
+    if let Expr::Num(value) = if origin { &region.origin } else { &region.length } {
         return Ok(Some(*value));
     }
     let values = evaluate_defined_at(sections, page, cursor, symbols, definitions)?;
-    Ok(values
-        .get(index)
-        .map(|&(start, length)| if origin { start } else { length }))
+    Ok(values.get(index).map(|&(start, length)| if origin { start } else { length }))
 }
 
 /// Evaluate fields at a specific consumer cursor; early MEMORY/PHDR phases use0.
@@ -290,30 +252,36 @@ pub fn evaluate_defined_at(
 }
 /// Evaluate MEMORY while retaining actually executed header-size reads.
 pub fn evaluate_defined_observed(
-    sections: &Sections, page: u64, symbols: &dyn Fn(&[u8]) -> Option<u64>,
-    definitions: &dyn Fn(&[u8]) -> bool, headers_used: &Cell<bool>,
+    sections: &Sections,
+    page: u64,
+    symbols: &dyn Fn(&[u8]) -> Option<u64>,
+    definitions: &dyn Fn(&[u8]) -> bool,
+    headers_used: &Cell<bool>,
 ) -> Result<Vec<(u64, u64)>> {
     evaluate_observed(sections, page, 0, symbols, definitions, headers_used)
 }
 fn evaluate_observed(
-    sections: &Sections, page: u64, cursor: u64, symbols: &dyn Fn(&[u8]) -> Option<u64>,
-    definitions: &dyn Fn(&[u8]) -> bool, headers_used: &Cell<bool>,
+    sections: &Sections,
+    page: u64,
+    cursor: u64,
+    symbols: &dyn Fn(&[u8]) -> Option<u64>,
+    definitions: &dyn Fn(&[u8]) -> bool,
+    headers_used: &Cell<bool>,
 ) -> Result<Vec<(u64, u64)>> {
     if sections.regions().is_empty() {
         return Ok(Vec::new());
     }
     // Constant-only MEMORY is the common firmware path and needs no graph.
-    if sections.regions().iter().all(|region| {
-        matches!(region.origin, Expr::Num(_)) && matches!(region.length, Expr::Num(_))
-    }) {
+    if sections
+        .regions()
+        .iter()
+        .all(|region| matches!(region.origin, Expr::Num(_)) && matches!(region.length, Expr::Num(_)))
+    {
         return Ok(sections
             .regions()
             .iter()
             .map(|region| {
-                let (Expr::Num(origin), Expr::Num(length)) = (&region.origin, &region.length)
-                else {
-                    unreachable!()
-                };
+                let (Expr::Num(origin), Expr::Num(length)) = (&region.origin, &region.length) else { unreachable!() };
                 (*origin, *length)
             })
             .collect());
@@ -339,11 +307,7 @@ fn evaluate_observed(
     let environment = MemoryEnv {
         sections,
         headers_used,
-        constants: ConstEnv {
-            lld: sections.lld,
-            max_page_size: page,
-            common_page_size: sections.common_page_size(),
-        },
+        constants: ConstEnv { lld: sections.lld, max_page_size: page, common_page_size: sections.common_page_size() },
         symbols,
         definitions,
         assignments,
@@ -369,10 +333,8 @@ fn evaluate_observed(
                 bail!("memory region `{}`: {error}", region.name);
             }
             Ok((
-                origin
-                    .map_err(|error| anyhow!("memory region `{}` ORIGIN: {error}", region.name))?,
-                length
-                    .map_err(|error| anyhow!("memory region `{}` LENGTH: {error}", region.name))?,
+                origin.map_err(|error| anyhow!("memory region `{}` ORIGIN: {error}", region.name))?,
+                length.map_err(|error| anyhow!("memory region `{}` LENGTH: {error}", region.name))?,
             ))
         })
         .collect()

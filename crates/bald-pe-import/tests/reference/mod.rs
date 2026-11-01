@@ -23,8 +23,7 @@ fn align_up(value: u64, alignment: u64) -> DiagnosticResult<u64> {
 }
 
 fn add(left: u64, right: u64) -> DiagnosticResult<u64> {
-    left.checked_add(right)
-        .ok_or_else(|| malformed("PE import-table layout overflows u64"))
+    left.checked_add(right).ok_or_else(|| malformed("PE import-table layout overflows u64"))
 }
 
 fn bytes_for(count: usize, extra: u64, width: u64) -> DiagnosticResult<u64> {
@@ -83,10 +82,7 @@ fn group(needed: &[Needed]) -> Vec<(String, Vec<Needed>)> {
     // Independent, deliberately simple oracle for case-folded first appearance.
     let mut groups: Vec<(String, Vec<Needed>)> = Vec::new();
     for n in needed {
-        if let Some((_, imports)) = groups
-            .iter_mut()
-            .find(|(dll, _)| dll.eq_ignore_ascii_case(&n.dll))
-        {
+        if let Some((_, imports)) = groups.iter_mut().find(|(dll, _)| dll.eq_ignore_ascii_case(&n.dll)) {
             imports.push(n.clone());
         } else {
             groups.push((n.dll.clone(), vec![n.clone()]));
@@ -156,24 +152,14 @@ fn plan_at(
         cur = add(cur, d.name.len() as u64 + 1)?;
     }
 
-    Ok(Idata {
-        size: cur,
-        dir_off,
-        dir_size,
-        iat_off,
-        iat_size,
-        slot_off,
-        entry,
-        dlls,
-    })
+    Ok(Idata { size: cur, dir_off, dir_size, iat_off, iat_size, slot_off, entry, dlls })
 }
 
 /// Plan the `.idata` layout: import directory, then per-DLL ILTs, then all
 /// IATs contiguously (so the IAT data directory can span them), then the
 /// hint/name entries and DLL-name strings.
 pub fn plan(needed: &[Needed], entry: u64) -> bald_error::Result<Idata> {
-    plan_inner(needed, entry)
-        .map_err(|diagnostic| bald_error::categorize(ErrorKind::MalformedInput, diagnostic))
+    plan_inner(needed, entry).map_err(|diagnostic| bald_error::categorize(ErrorKind::MalformedInput, diagnostic))
 }
 
 fn plan_inner(needed: &[Needed], entry: u64) -> DiagnosticResult<Idata> {
@@ -199,9 +185,7 @@ fn plan_inner(needed: &[Needed], entry: u64) -> DiagnosticResult<Idata> {
     // them out: an ARM64 `ldr x` reaches an IAT slot only at a multiple of
     // eight, and an odd number of 20-byte descriptors ends at four.
     let ilt_off = align_up(dir_size, entry)?;
-    let ilt_size = groups.iter().try_fold(0u64, |size, (_, imports)| {
-        add(size, bytes_for(imports.len(), 1, entry)?)
-    })?;
+    let ilt_size = groups.iter().try_fold(0u64, |size, (_, imports)| add(size, bytes_for(imports.len(), 1, entry)?))?;
     let iat_off = add(ilt_off, ilt_size)?;
     plan_at(&groups, 0, dir_size, ilt_off, iat_off, entry)
 }
@@ -236,25 +220,17 @@ fn plan_mixed_inner(
 
 /// Serialize the planned `.idata` at image RVA `rva`.
 pub fn write(idata: &Idata, rva: u64) -> bald_error::Result<Vec<u8>> {
-    write_inner(idata, rva)
-        .map_err(|diagnostic| bald_error::categorize(ErrorKind::InternalInvariant, diagnostic))
+    write_inner(idata, rva).map_err(|diagnostic| bald_error::categorize(ErrorKind::InternalInvariant, diagnostic))
 }
 
 fn planned_size(idata: &Idata) -> DiagnosticResult<usize> {
-    usize::try_from(idata.size).map_err(|_| {
-        invariant(format!(
-            "PE import-table size {:#x} exceeds usize",
-            idata.size
-        ))
-    })
+    usize::try_from(idata.size).map_err(|_| invariant(format!("PE import-table size {:#x} exceeds usize", idata.size)))
 }
 
 fn write_inner(idata: &Idata, rva: u64) -> DiagnosticResult<Vec<u8>> {
     let size = planned_size(idata)?;
     let mut buf = vec![0u8; size];
-    visit_writes::<false>(idata, rva, size, |write| {
-        apply_validated_write(&mut buf, write)
-    })?;
+    visit_writes::<false>(idata, rva, size, |write| apply_validated_write(&mut buf, write))?;
     Ok(buf)
 }
 
@@ -266,17 +242,9 @@ enum ValidatedWrite<'a> {
     Bytes(usize, &'a [u8]),
 }
 
-fn checked_range(
-    offset: u64,
-    width: usize,
-    planned_size: usize,
-    field: &str,
-) -> DiagnosticResult<usize> {
-    let start = usize::try_from(offset).map_err(|_| {
-        invariant(format!(
-            "PE import {field} offset {offset:#x} exceeds usize"
-        ))
-    })?;
+fn checked_range(offset: u64, width: usize, planned_size: usize, field: &str) -> DiagnosticResult<usize> {
+    let start = usize::try_from(offset)
+        .map_err(|_| invariant(format!("PE import {field} offset {offset:#x} exceeds usize")))?;
     let range = bald_arithmetic::checked_range(start, width)
         .ok_or_else(|| invariant(format!("PE import {field} range overflows usize")))?;
     if range.end > planned_size {
@@ -289,11 +257,8 @@ fn checked_range(
 }
 
 fn encoded_rva(rva: u64, offset: u64, field: &str) -> DiagnosticResult<u32> {
-    let value = rva
-        .checked_add(offset)
-        .ok_or_else(|| invariant(format!("PE import {field} RVA overflows u64")))?;
-    u32::try_from(value)
-        .map_err(|_| invariant(format!("PE import {field} RVA {value:#x} exceeds u32")))
+    let value = rva.checked_add(offset).ok_or_else(|| invariant(format!("PE import {field} RVA overflows u64")))?;
+    u32::try_from(value).map_err(|_| invariant(format!("PE import {field} RVA {value:#x} exceeds u32")))
 }
 
 // Fresh tables are zeroed; only overlays need explicit terminator writes.
@@ -305,10 +270,7 @@ fn visit_writes<'a, const OVERLAY: bool>(
 ) -> DiagnosticResult<()> {
     if OVERLAY && !idata.dlls.is_empty() {
         let null = add(idata.dir_off, bytes_for(idata.dlls.len(), 0, 20)?)?;
-        visit(ValidatedWrite::Zero(
-            checked_range(null, 20, planned_size, "null descriptor")?,
-            20,
-        ));
+        visit(ValidatedWrite::Zero(checked_range(null, 20, planned_size, "null descriptor")?, 20));
     }
     for (index, dll) in idata.dlls.iter().enumerate() {
         let descriptor = add(
@@ -323,14 +285,8 @@ fn visit_writes<'a, const OVERLAY: bool>(
             ValidatedWrite::U32(descriptor, encoded_rva(rva, dll.ilt_off, "lookup table")?),
             ValidatedWrite::U32(descriptor + 4, 0),
             ValidatedWrite::U32(descriptor + 8, 0),
-            ValidatedWrite::U32(
-                descriptor + 12,
-                encoded_rva(rva, dll.name_rva_off, "DLL name")?,
-            ),
-            ValidatedWrite::U32(
-                descriptor + 16,
-                encoded_rva(rva, dll.iat_off, "address table")?,
-            ),
+            ValidatedWrite::U32(descriptor + 12, encoded_rva(rva, dll.name_rva_off, "DLL name")?),
+            ValidatedWrite::U32(descriptor + 16, encoded_rva(rva, dll.iat_off, "address table")?),
         ] {
             visit(write);
         }
@@ -340,18 +296,10 @@ fn visit_writes<'a, const OVERLAY: bool>(
                 .ok()
                 .and_then(|index| index.checked_mul(idata.entry))
                 .ok_or_else(|| invariant("PE import entry offset overflows u64"))?;
-            let ilt = checked_range(
-                add(dll.ilt_off, entry_offset)?,
-                idata.entry as usize,
-                planned_size,
-                "lookup entry",
-            )?;
-            let iat = checked_range(
-                add(dll.iat_off, entry_offset)?,
-                idata.entry as usize,
-                planned_size,
-                "address entry",
-            )?;
+            let ilt =
+                checked_range(add(dll.ilt_off, entry_offset)?, idata.entry as usize, planned_size, "lookup entry")?;
+            let iat =
+                checked_range(add(dll.iat_off, entry_offset)?, idata.entry as usize, planned_size, "address entry")?;
             // The ordinal flag is the entry's top bit, 31 in a PE32 image.
             let ordinal_flag = 1u64 << (idata.entry * 8 - 1);
             let entry = if import.by_ordinal {
@@ -380,23 +328,14 @@ fn visit_writes<'a, const OVERLAY: bool>(
                 }
             }
         }
-        let name_width = dll
-            .name
-            .len()
-            .checked_add(1)
-            .ok_or_else(|| invariant("PE DLL name range overflows usize"))?;
+        let name_width = dll.name.len().checked_add(1).ok_or_else(|| invariant("PE DLL name range overflows usize"))?;
         let name_offset = checked_range(dll.name_rva_off, name_width, planned_size, "DLL name")?;
         visit(ValidatedWrite::Bytes(name_offset, dll.name.as_bytes()));
         if OVERLAY {
             visit(ValidatedWrite::Zero(name_offset + dll.name.len(), 1));
             let end = bytes_for(dll.imports.len(), 0, idata.entry)?;
             for start in [dll.ilt_off, dll.iat_off] {
-                let offset = checked_range(
-                    add(start, end)?,
-                    idata.entry as usize,
-                    planned_size,
-                    "null thunk",
-                )?;
+                let offset = checked_range(add(start, end)?, idata.entry as usize, planned_size, "null thunk")?;
                 visit(ValidatedWrite::Zero(offset, idata.entry as usize));
             }
         }

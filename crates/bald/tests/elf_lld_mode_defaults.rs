@@ -49,11 +49,7 @@ fn warned_undefined_symbols_stay_imports_of_a_shared_library() {
     let t = TestDir::new();
     let object = x86_64(&t, "u.s", ".globl g\ng: call undef_fn@PLT\n ret\n");
     for lld in [false, true] {
-        for refusal in [
-            "-zdefs",
-            "--no-undefined",
-            "--unresolved-symbols=report-all",
-        ] {
+        for refusal in ["-zdefs", "--no-undefined", "--unresolved-symbols=report-all"] {
             for waiver in ["--warn-unresolved-symbols", "--noinhibit-exec"] {
                 let flags = ["-shared", refusal, waiver];
                 let stderr = success(&link(&t, lld, &[&object], &flags));
@@ -77,12 +73,8 @@ fn lld_retain_symbols_file_preserves_dynamic_exports() {
     std::fs::write(&list, "keep1\n").unwrap();
     let list = list.to_str().unwrap();
     let flags = ["-shared", "--retain-symbols-file", list];
-    let symbol = |table: &str, name: &str| {
-        table
-            .lines()
-            .find(|line| line.ends_with(&format!(" {name}")))
-            .map(str::to_owned)
-    };
+    let symbol =
+        |table: &str, name: &str| table.lines().find(|line| line.ends_with(&format!(" {name}"))).map(str::to_owned);
     success(&link(&t, true, &[&object], &flags));
     let dynsym = readelf_stdout(&["--dyn-syms", "-W"], &t.path("image"));
     assert!(symbol(&dynsym, "keep1").is_some(), "{dynsym}");
@@ -114,10 +106,7 @@ fn lld_missing_entry_sets_no_start_address() {
             .to_owned()
     };
     let stderr = success(&link(&t, true, &[&object], &["-e", "nosuch"]));
-    assert!(
-        stderr.contains("cannot find entry symbol nosuch; not setting start address"),
-        "{stderr}"
-    );
+    assert!(stderr.contains("cannot find entry symbol nosuch; not setting start address"), "{stderr}");
     assert_eq!(entry(&t), "0x0");
     success(&link(&t, true, &[&object], &["-e", "0x1234"]));
     assert_eq!(entry(&t), "0x1234");
@@ -153,15 +142,9 @@ fn lld_ignores_gnu_only_z_keywords() {
     let dynamic = readelf_stdout(&["-dW"], &t.path("image"));
     assert!(dynamic.contains("NODUMP"), "{dynamic}");
     let stderr = success(&link(&t, true, &[&object], &flags));
-    assert!(
-        stderr.contains("-z nodump ignored") && stderr.contains("-z loadfltr ignored"),
-        "{stderr}"
-    );
+    assert!(stderr.contains("-z nodump ignored") && stderr.contains("-z loadfltr ignored"), "{stderr}");
     let dynamic = readelf_stdout(&["-dW"], &t.path("image"));
-    assert!(
-        !dynamic.contains("NODUMP") && !dynamic.contains("LOADFLTR"),
-        "{dynamic}"
-    );
+    assert!(!dynamic.contains("NODUMP") && !dynamic.contains("LOADFLTR"), "{dynamic}");
 }
 
 /// GNU ld refuses `.preinit_array` in a shared library; ld.lld writes it
@@ -169,11 +152,7 @@ fn lld_ignores_gnu_only_z_keywords() {
 #[test]
 fn lld_keeps_a_shared_library_preinit_array() {
     let t = TestDir::new();
-    let object = x86_64(
-        &t,
-        "p.s",
-        ".section .preinit_array,\"aw\",@preinit_array\n.quad 0\n",
-    );
+    let object = x86_64(&t, "p.s", ".section .preinit_array,\"aw\",@preinit_array\n.quad 0\n");
     assert!(!link(&t, false, &[&object], &["-shared"]).status.success());
     success(&link(&t, true, &[&object], &["-shared"]));
     let dynamic = readelf_stdout(&["-dW"], &t.path("image"));
@@ -190,18 +169,8 @@ fn lld_option_defaults() {
     success(&link(&t, true, &[&object], &["--no-fat-lto-objects"]));
     success(&link(&t, true, &[&object], &["--fat-lto-objects"]));
 
-    success(&link(
-        &t,
-        true,
-        &[&object],
-        &["--push-state", "--as-needed"],
-    ));
-    success(&link(
-        &t,
-        false,
-        &[&object],
-        &["--push-state", "--as-needed"],
-    ));
+    success(&link(&t, true, &[&object], &["--push-state", "--as-needed"]));
+    success(&link(&t, false, &[&object], &["--push-state", "--as-needed"]));
 
     let order = t.path("order");
     std::fs::write(&order, "_start\nnowhere\n").unwrap();
@@ -222,11 +191,7 @@ fn lld_relocatable_keeps_referenced_merge_string_temporaries() {
     let source = ".globl _start\n_start: leaq .Lused(%rip), %rax\n ret\n\
                   .section .rodata.str1.1,\"aMS\",@progbits,1\n\
                   .Lunused: .asciz \"zzz\"\n.Lused: .asciz \"hello\"\n";
-    let object = clang_object(
-        &t.path("m.s"),
-        source,
-        &["-target", "x86_64-linux-gnu", "-Wa,-L"],
-    );
+    let object = clang_object(&t.path("m.s"), source, &["-target", "x86_64-linux-gnu", "-Wa,-L"]);
     assert!(readelf_stdout(&["-sW"], &object).contains(".Lunused"));
     success(&link(&t, true, &[&object], &["-r"]));
     let symbols = readelf_stdout(&["-sW"], &t.path("image"));
@@ -251,17 +216,9 @@ fn lld_waived_undefined_tls_get_addr_is_settled() {
     let t = TestDir::new();
     let source = ".globl _start\n_start: la.tls.gd $a0, x\n bl %plt(__tls_get_addr)\n ret\n\
                   .section .tbss,\"awT\",@nobits\n.globl x\nx: .space 4\n";
-    let object = clang_object(
-        &t.path("g.s"),
-        source,
-        &["-target", "loongarch64-linux-gnu"],
-    );
+    let object = clang_object(&t.path("g.s"), source, &["-target", "loongarch64-linux-gnu"]);
     assert!(!link(&t, true, &[&object], &[]).status.success());
-    for flags in [
-        &["-z", "undefs"][..],
-        &["-pie", "--unresolved-symbols=ignore-all"],
-        &["--warn-unresolved-symbols"],
-    ] {
+    for flags in [&["-z", "undefs"][..], &["-pie", "--unresolved-symbols=ignore-all"], &["--warn-unresolved-symbols"]] {
         let near = [flags, &["--image-base=0x10000"]].concat();
         let stderr = success(&link(&t, true, &[&object], &near));
         assert!(!stderr.contains("R_LARCH_B26"), "{flags:?}: {stderr}");

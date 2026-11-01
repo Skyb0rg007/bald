@@ -64,17 +64,11 @@ fn discard_all_omits_local_symbols_but_keeps_the_symbol_table() {
 
     let ordinary = t.link_ok(&[]);
     let ordinary_symbols = readelf_stdout(&["-Ws"], &ordinary);
-    assert!(
-        ordinary_symbols.contains("named_local"),
-        "{ordinary_symbols}"
-    );
+    assert!(ordinary_symbols.contains("named_local"), "{ordinary_symbols}");
 
     let discarded = t.link_ok(&["-x"]);
     let discarded_symbols = readelf_ok(&["-Ws"], &discarded);
-    assert!(
-        !discarded_symbols.contains("named_local"),
-        "{discarded_symbols}"
-    );
+    assert!(!discarded_symbols.contains("named_local"), "{discarded_symbols}");
     assert!(discarded_symbols.contains("_start"), "{discarded_symbols}");
     assert!(discarded_symbols.contains(".symtab"), "{discarded_symbols}");
 
@@ -110,10 +104,8 @@ fn emitted_relocations_into_an_empty_section_name_it() {
     );
     let exe = t.link_ok(&["-q"]);
     let relocs = readelf_ok(&["-rW"], &exe);
-    let record = relocs
-        .lines()
-        .find(|line| line.contains("R_X86_64_PC32"))
-        .unwrap_or_else(|| panic!("no kept PC32:\n{relocs}"));
+    let record =
+        relocs.lines().find(|line| line.contains("R_X86_64_PC32")).unwrap_or_else(|| panic!("no kept PC32:\n{relocs}"));
     assert!(record.contains(".tm_clone_table"), "{relocs}");
     assert!(readelf_ok(&["-SW"], &exe).contains(".tm_clone_table"));
     assert_eq!(run(&exe).status.code(), Some(0));
@@ -171,11 +163,7 @@ void _start(void) { exit(add(base_value, 7)); }
 "#,
         PLAIN,
     );
-    t.compile(
-        "b.c",
-        "extern int base_value; int add(int a, int b) { return a + b + base_value; }",
-        PLAIN,
-    );
+    t.compile("b.c", "extern int base_value; int add(int a, int b) { return a + b + base_value; }", PLAIN);
     t.compile("c.c", "int base_value = 10;", PLAIN);
     let exe = t.link_ok(&[]);
     // 10 + 7 + 10 = 27
@@ -204,11 +192,7 @@ void _start(void) {
 "#,
         PIC,
     );
-    t.compile(
-        "counter.c",
-        "int shared_counter = 5; int bump(void) { return ++shared_counter; }",
-        PIC,
-    );
+    t.compile("counter.c", "int shared_counter = 5; int bump(void) { return ++shared_counter; }", PIC);
     let exe = t.link_ok(&[]);
     assert_eq!(run(&exe).status.code(), Some(7));
 }
@@ -253,11 +237,7 @@ local_data:
     );
     let exe = t.link_ok(&[]);
     assert_eq!(run(&exe).status.code(), Some(33));
-    assert_eq!(
-        got_size(&exe),
-        0,
-        "local legacy GOTPCREL references should not allocate GOT slots"
-    );
+    assert_eq!(got_size(&exe), 0, "local legacy GOTPCREL references should not allocate GOT slots");
 }
 
 #[test]
@@ -323,10 +303,7 @@ _start:
     );
     let exe = t.link_ok(&[]);
     assert_eq!(run(&exe).status.code(), Some(0));
-    assert!(
-        got_size(&exe) > 0,
-        "legacy GOTPCREL data must retain a GOT slot"
-    );
+    assert!(got_size(&exe) > 0, "legacy GOTPCREL data must retain a GOT slot");
 }
 
 /// An absolute symbol's value does not move with a position-independent
@@ -342,30 +319,19 @@ fn gotpcrel_to_an_absolute_symbol_relaxes_only_at_a_fixed_address() {
     let t = TestDir::new();
     let mut objects = Vec::new();
     for (name, source) in [
-        (
-            "use.s",
-            ".text\n.globl _start\n_start:\nmovq abs_sym@GOTPCREL(%rip), %rax\nret\n",
-        ),
+        ("use.s", ".text\n.globl _start\n_start:\nmovq abs_sym@GOTPCREL(%rip), %rax\nret\n"),
         ("def.s", ".globl abs_sym\nabs_sym = 0x1234\n"),
     ] {
         let src = write_file(&t, name, source);
         let obj = src.with_extension("o");
         output_ok(
-            Command::new("clang")
-                .args(["-target", "x86_64-linux-gnu", "-c"])
-                .arg(&src)
-                .arg("-o")
-                .arg(&obj),
+            Command::new("clang").args(["-target", "x86_64-linux-gnu", "-c"]).arg(&src).arg("-o").arg(&obj),
             "clang",
         );
         objects.push(obj);
     }
     // 48 8b 05 is the GOT load; 48 c7 c0 the relaxed `mov $imm32`.
-    for (flags, opcode) in [
-        (&["-static"][..], 0xc7),
-        (&["-pie"][..], 0x8b),
-        (&["-shared"][..], 0x8b),
-    ] {
+    for (flags, opcode) in [(&["-static"][..], 0xc7), (&["-pie"][..], 0x8b), (&["-shared"][..], 0x8b)] {
         let image = t.path("out");
         output_ok(
             Command::new(env!("CARGO_BIN_EXE_bald"))
@@ -523,11 +489,7 @@ void _start(void) { set(); exit(shared[2]); }
 "#,
         &flags,
     );
-    t.compile(
-        "c2.c",
-        "int shared[4]; void set(void) { shared[2] = 17; }",
-        &flags,
-    );
+    t.compile("c2.c", "int shared[4]; void set(void) { shared[2] = 17; }", &flags);
     let exe = t.link_ok(&[]);
     assert_eq!(run(&exe).status.code(), Some(17));
 }
@@ -586,18 +548,11 @@ fn undefined_symbol_is_an_error() {
         return;
     }
     let mut t = TestDir::new();
-    t.compile(
-        "undef.c",
-        "extern int nowhere(void); void _start(void) { nowhere(); }",
-        PLAIN,
-    );
+    t.compile("undef.c", "extern int nowhere(void); void _start(void) { nowhere(); }", PLAIN);
     let (_, out) = t.link(&[]);
     assert!(!out.status.success());
     let stderr = String::from_utf8_lossy(&out.stderr);
-    assert!(
-        stderr.contains("undefined symbol") && stderr.contains("nowhere"),
-        "unexpected error output: {stderr}"
-    );
+    assert!(stderr.contains("undefined symbol") && stderr.contains("nowhere"), "unexpected error output: {stderr}");
 }
 
 #[test]
@@ -606,19 +561,12 @@ fn duplicate_symbol_is_an_error() {
         return;
     }
     let mut t = TestDir::new();
-    t.compile(
-        "d1.c",
-        "int clash(void) { return 1; } void _start(void) {}",
-        PLAIN,
-    );
+    t.compile("d1.c", "int clash(void) { return 1; } void _start(void) {}", PLAIN);
     t.compile("d2.c", "int clash(void) { return 2; }", PLAIN);
     let (_, out) = t.link(&[]);
     assert!(!out.status.success());
     let stderr = String::from_utf8_lossy(&out.stderr);
-    assert!(
-        stderr.contains("duplicate symbol") && stderr.contains("clash"),
-        "unexpected error output: {stderr}"
-    );
+    assert!(stderr.contains("duplicate symbol") && stderr.contains("clash"), "unexpected error output: {stderr}");
 }
 
 #[test]
@@ -631,21 +579,10 @@ fn many_objects_stress() {
     let mut t = TestDir::new();
     let n = 60;
     for i in 0..n {
-        let next_decl = if i + 1 < n {
-            format!("extern int step{}(int);", i + 1)
-        } else {
-            String::new()
-        };
-        let body = if i + 1 < n {
-            format!("return step{}(x + val{});", i + 1, i)
-        } else {
-            format!("return x + val{i};")
-        };
-        t.compile(
-            &format!("s{i}.c"),
-            &format!("{next_decl}\nint val{i} = 1;\nint step{i}(int x) {{ {body} }}"),
-            PLAIN,
-        );
+        let next_decl = if i + 1 < n { format!("extern int step{}(int);", i + 1) } else { String::new() };
+        let body =
+            if i + 1 < n { format!("return step{}(x + val{});", i + 1, i) } else { format!("return x + val{i};") };
+        t.compile(&format!("s{i}.c"), &format!("{next_decl}\nint val{i} = 1;\nint step{i}(int x) {{ {body} }}"), PLAIN);
     }
     t.compile(
         "main.c",
@@ -671,11 +608,7 @@ fn archive_basic_extraction() {
         &format!("{EXIT_HELPERS} extern int lib_fn(int); void _start(void) {{ exit(lib_fn(4)); }}"),
         PLAIN,
     );
-    let a = t.obj(
-        "a.c",
-        "extern int helper(int); int lib_fn(int x) { return helper(x) + 1; }",
-        PLAIN,
-    );
+    let a = t.obj("a.c", "extern int helper(int); int lib_fn(int x) { return helper(x) + 1; }", PLAIN);
     let b = t.obj("b.c", "int helper(int x) { return x * 10; }", PLAIN);
     t.archive("libtest.a", &[&a, &b], "rcs");
     let exe = t.link_ok(&[]);
@@ -696,11 +629,7 @@ fn archive_members_are_lazy() {
         PLAIN,
     );
     let used = t.obj("used.c", "int wanted(void) { return 8; }", PLAIN);
-    let unused = t.obj(
-        "unused.c",
-        "void _start(void) {} int unrelated(void) { return 1; }",
-        PLAIN,
-    );
+    let unused = t.obj("unused.c", "void _start(void) {} int unrelated(void) { return 1; }", PLAIN);
     t.archive("liblazy.a", &[&used, &unused], "rcs");
     let exe = t.link_ok(&[]);
     assert_eq!(run(&exe).status.code(), Some(8));
@@ -729,10 +658,7 @@ fn huge_archive_keeps_raw_members_lazy() {
     assert_eq!(run(&exe).status.code(), Some(29));
     assert_eq!(
         std::fs::read_to_string(report).unwrap(),
-        format!(
-            "members\textracted\tarchive\n8192\t1\t{}\n",
-            archive.display()
-        )
+        format!("members\textracted\tarchive\n8192\t1\t{}\n", archive.display())
     );
 }
 
@@ -755,22 +681,12 @@ fn trace_names_inputs_and_extracted_members() {
     let (main, archive) = (main.display(), archive.display());
     for (flags, expected) in [
         (&["-t"][..], format!("{main}\n{archive}\n")),
-        (
-            &["--trace", "-t"],
-            format!("{main}\n{archive}\n({archive})used.o\n"),
-        ),
-        (
-            &["-t", "-t", "--whole-archive"],
-            format!("{main}\n{archive}\n({archive})unused.o\n({archive})used.o\n"),
-        ),
+        (&["--trace", "-t"], format!("{main}\n{archive}\n({archive})used.o\n")),
+        (&["-t", "-t", "--whole-archive"], format!("{main}\n{archive}\n({archive})unused.o\n({archive})used.o\n")),
     ] {
         let (_, output) = t.link(flags);
         assert!(output.status.success(), "{flags:?}");
-        assert_eq!(
-            String::from_utf8_lossy(&output.stdout),
-            expected,
-            "{flags:?}"
-        );
+        assert_eq!(String::from_utf8_lossy(&output.stdout), expected, "{flags:?}");
     }
 }
 
@@ -782,21 +698,9 @@ fn archive_circular_deps_without_groups() {
     // memberA needs memberB and vice versa, split across two archives listed
     // once each. GNU ld needs --start-group for this; the fixpoint doesn't.
     let mut t = TestDir::new();
-    t.compile(
-        "main.c",
-        &format!("{EXIT_HELPERS} extern int ping(int); void _start(void) {{ exit(ping(3)); }}"),
-        PLAIN,
-    );
-    let ping = t.obj(
-        "ping.c",
-        "extern int pong(int); int ping(int x) { return x <= 0 ? 0 : 1 + pong(x - 1); }",
-        PLAIN,
-    );
-    let pong = t.obj(
-        "pong.c",
-        "extern int ping(int); int pong(int x) { return x <= 0 ? 0 : 1 + ping(x - 1); }",
-        PLAIN,
-    );
+    t.compile("main.c", &format!("{EXIT_HELPERS} extern int ping(int); void _start(void) {{ exit(ping(3)); }}"), PLAIN);
+    let ping = t.obj("ping.c", "extern int pong(int); int ping(int x) { return x <= 0 ? 0 : 1 + pong(x - 1); }", PLAIN);
+    let pong = t.obj("pong.c", "extern int ping(int); int pong(int x) { return x <= 0 ? 0 : 1 + ping(x - 1); }", PLAIN);
     t.archive("libping.a", &[&ping], "rcs");
     t.archive("libpong.a", &[&pong], "rcs");
     let exe = t.link_ok(&[]);
@@ -811,9 +715,7 @@ fn library_search_with_dash_l() {
     let mut t = TestDir::new();
     t.compile(
         "main.c",
-        &format!(
-            "{EXIT_HELPERS} extern int from_lib(void); void _start(void) {{ exit(from_lib()); }}"
-        ),
+        &format!("{EXIT_HELPERS} extern int from_lib(void); void _start(void) {{ exit(from_lib()); }}"),
         PLAIN,
     );
     let m = t.obj("m.c", "int from_lib(void) { return 23; }", PLAIN);
@@ -853,11 +755,7 @@ fn missing_library_is_an_error() {
         return;
     }
     let mut t = TestDir::new();
-    t.compile(
-        "main.c",
-        &format!("{EXIT_HELPERS} void _start(void) {{ exit(0); }}"),
-        PLAIN,
-    );
+    t.compile("main.c", &format!("{EXIT_HELPERS} void _start(void) {{ exit(0); }}"), PLAIN);
     let dir = t.dir.path().to_str().unwrap().to_string();
     let (_, out) = t.link(&["-L", &dir, "-lnothere"]);
     assert!(!out.status.success());
@@ -873,9 +771,7 @@ fn thin_archive() {
     let mut t = TestDir::new();
     t.compile(
         "main.c",
-        &format!(
-            "{EXIT_HELPERS} extern int thin_fn(void); void _start(void) {{ exit(thin_fn()); }}"
-        ),
+        &format!("{EXIT_HELPERS} extern int thin_fn(void); void _start(void) {{ exit(thin_fn()); }}"),
         PLAIN,
     );
     let m = t.obj("thin_member.c", "int thin_fn(void) { return 29; }", PLAIN);
@@ -923,11 +819,7 @@ void _start(void) {{ exit(bar() + use_foo()); }}"
         ),
         PLAIN,
     );
-    t.compile(
-        "use_foo.c",
-        "extern int foo(void); int use_foo(void) { return foo(); }",
-        PLAIN,
-    );
+    t.compile("use_foo.c", "extern int foo(void); int use_foo(void) { return foo(); }", PLAIN);
 }
 
 #[test]
@@ -941,11 +833,8 @@ fn earlier_archive_strong_definition_beats_later_weak_member() {
     let mut t = TestDir::new();
     bar_then_foo_objects(&mut t);
     let strong = t.obj("foo3.c", "int foo(void) { return 3; }", PLAIN);
-    let weak = t.obj(
-        "foobarw.c",
-        "__attribute__((weak)) int foo(void) { return 2; } int bar(void) { return 20; }",
-        PLAIN,
-    );
+    let weak =
+        t.obj("foobarw.c", "__attribute__((weak)) int foo(void) { return 2; } int bar(void) { return 20; }", PLAIN);
     t.archive("libf3.a", &[&strong], "rcs");
     t.archive("libfbw.a", &[&weak], "rcs");
     assert_eq!(run(&t.link_ok(&[])).status.code(), Some(23));
@@ -954,22 +843,16 @@ fn earlier_archive_strong_definition_beats_later_weak_member() {
     let mut t = TestDir::new();
     bar_then_foo_objects(&mut t);
     let strong = t.obj("foo3.c", "int foo(void) { return 3; }", PLAIN);
-    let weak = t.obj(
-        "foobarw.c",
-        "__attribute__((weak)) int foo(void) { return 2; } int bar(void) { return 20; }",
-        PLAIN,
-    );
+    let weak =
+        t.obj("foobarw.c", "__attribute__((weak)) int foo(void) { return 2; } int bar(void) { return 20; }", PLAIN);
     t.archive("libone.a", &[&strong, &weak], "rcs");
     assert_eq!(run(&t.link_ok(&[])).status.code(), Some(23));
 
     // The weak member's archive first: it provides `foo`, as in GNU ld.
     let mut t = TestDir::new();
     bar_then_foo_objects(&mut t);
-    let weak = t.obj(
-        "foobarw.c",
-        "__attribute__((weak)) int foo(void) { return 2; } int bar(void) { return 20; }",
-        PLAIN,
-    );
+    let weak =
+        t.obj("foobarw.c", "__attribute__((weak)) int foo(void) { return 2; } int bar(void) { return 20; }", PLAIN);
     let strong = t.obj("foo3.c", "int foo(void) { return 3; }", PLAIN);
     t.archive("libfbw.a", &[&weak], "rcs");
     t.archive("libf3.a", &[&strong], "rcs");
@@ -986,20 +869,13 @@ fn archive_members_defining_one_symbol_strongly_collide() {
     let mut t = TestDir::new();
     bar_then_foo_objects(&mut t);
     let foo = t.obj("foo3.c", "int foo(void) { return 3; }", PLAIN);
-    let both = t.obj(
-        "foobar2.c",
-        "int foo(void) { return 2; } int bar(void) { return 20; }",
-        PLAIN,
-    );
+    let both = t.obj("foobar2.c", "int foo(void) { return 2; } int bar(void) { return 20; }", PLAIN);
     t.archive("libf3.a", &[&foo], "rcs");
     t.archive("libfb.a", &[&both], "rcs");
     let (_, out) = t.link(&[]);
     let stderr = String::from_utf8_lossy(&out.stderr);
     assert!(!out.status.success(), "linked a duplicate foo");
-    assert!(
-        stderr.contains("duplicate symbol: foo"),
-        "unexpected error: {stderr}"
-    );
+    assert!(stderr.contains("duplicate symbol: foo"), "unexpected error: {stderr}");
 }
 
 #[test]
@@ -1011,28 +887,14 @@ fn entry_and_defsym_names_extract_archive_members() {
     // undefined, so archive members that define them are extracted.
     let mut t = TestDir::new();
     t.compile("main.c", "int unrelated;", PLAIN);
-    let entry = t.obj(
-        "entry.c",
-        &format!("{EXIT_HELPERS} void my_entry(void) {{ exit(7); }}"),
-        PLAIN,
-    );
+    let entry = t.obj("entry.c", &format!("{EXIT_HELPERS} void my_entry(void) {{ exit(7); }}"), PLAIN);
     let alias = t.obj("alias.c", "int alias_target(void) { return 1; }", PLAIN);
     let expr = t.obj("expr.c", "int expr_target(void) { return 2; }", PLAIN);
     t.archive("libroots.a", &[&entry, &alias, &expr], "rcs");
-    let exe = t.link_ok(&[
-        "-e",
-        "my_entry",
-        "--defsym",
-        "aliased=alias_target",
-        "--defsym",
-        "computed=expr_target+4",
-    ]);
+    let exe = t.link_ok(&["-e", "my_entry", "--defsym", "aliased=alias_target", "--defsym", "computed=expr_target+4"]);
     assert_eq!(run(&exe).status.code(), Some(7));
     assert_eq!(sym_addr(&exe, "aliased"), sym_addr(&exe, "alias_target"));
-    assert_eq!(
-        sym_addr(&exe, "computed"),
-        sym_addr(&exe, "expr_target") + 4
-    );
+    assert_eq!(sym_addr(&exe, "computed"), sym_addr(&exe, "expr_target") + 4);
 }
 
 #[test]
@@ -1053,11 +915,7 @@ fn archives_ignore_members_that_are_not_objects() {
     let empty = write_file(&t, "empty.o", Vec::new());
     let junk = write_file(&t, "junk.o", b"garbage\x7fELF");
     let symdef = write_file(&t, "__.SYMDEF", b"x");
-    t.archive(
-        "libjunk.a",
-        &[&readme, &empty, &member, &junk, &symdef],
-        "rcs",
-    );
+    t.archive("libjunk.a", &[&readme, &empty, &member, &junk, &symdef], "rcs");
     assert_eq!(run(&t.link_ok(&[])).status.code(), Some(12));
 }
 
@@ -1070,11 +928,7 @@ fn common_symbol_upgraded_by_archive_definition() {
     // real initialized definition. The member must be extracted.
     let mut t = TestDir::new();
     let flags = plain_with(&["-fcommon"]);
-    t.compile(
-        "main.c",
-        &format!("{EXIT_HELPERS} int setting; void _start(void) {{ exit(setting); }}"),
-        &flags,
-    );
+    t.compile("main.c", &format!("{EXIT_HELPERS} int setting; void _start(void) {{ exit(setting); }}"), &flags);
     let real = t.obj("real.c", "int setting = 31;", &flags);
     t.archive("libreal.a", &[&real], "rcs");
     let exe = t.link_ok(&[]);
@@ -1104,11 +958,9 @@ fn sysroot_applies_to_absolute_inputs_in_nested_library_scripts() {
     let output = t.path("out");
     for sysroot in ["sdk".to_string(), root.display().to_string()] {
         for entry in ["-lrooted".to_string(), outside.display().to_string()] {
-            for target in [
-                archive.display().to_string(),
-                "=/usr/lib/librooted.a".into(),
-                "$SYSROOT/usr/lib/librooted.a".into(),
-            ] {
+            for target in
+                [archive.display().to_string(), "=/usr/lib/librooted.a".into(), "$SYSROOT/usr/lib/librooted.a".into()]
+            {
                 std::fs::write(&outside, format!("GROUP ( {target} )")).unwrap();
                 output_ok(
                     Command::new(env!("CARGO_BIN_EXE_bald"))
@@ -1169,11 +1021,7 @@ fn narrow_absolute_fields_take_signed_or_unsigned_values() {
         let src = write_file(&t, name, source);
         let obj = src.with_extension("o");
         output_ok(
-            Command::new("clang")
-                .args(["-target", "x86_64-linux-gnu", "-c"])
-                .arg(&src)
-                .arg("-o")
-                .arg(&obj),
+            Command::new("clang").args(["-target", "x86_64-linux-gnu", "-c"]).arg(&src).arg("-o").arg(&obj),
             "clang",
         );
         obj
@@ -1201,15 +1049,8 @@ fn narrow_absolute_fields_take_signed_or_unsigned_values() {
         (image, out)
     };
     let (image, out) = link(-0x8000, 0xffff, -0x80, 0xff);
-    assert!(
-        out.status.success(),
-        "{}",
-        String::from_utf8_lossy(&out.stderr)
-    );
-    assert_eq!(
-        read_at_va(&image, sym_addr(&image, "fields"), 6),
-        [0x00, 0x80, 0xff, 0xff, 0x80, 0xff]
-    );
+    assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
+    assert_eq!(read_at_va(&image, sym_addr(&image, "fields"), 6), [0x00, 0x80, 0xff, 0xff, 0x80, 0xff]);
     for (bounds, rtype) in [
         ((-0x10001, 0, 0, 0), "R_X86_64_16"),
         ((0, 0x10000, 0, 0), "R_X86_64_16"),
@@ -1219,9 +1060,6 @@ fn narrow_absolute_fields_take_signed_or_unsigned_values() {
         let (_, out) = link(bounds.0, bounds.1, bounds.2, bounds.3);
         let stderr = String::from_utf8_lossy(&out.stderr);
         assert!(!out.status.success(), "{bounds:?}");
-        assert!(
-            stderr.contains(&format!("out of range for {rtype}")),
-            "{stderr}"
-        );
+        assert!(stderr.contains(&format!("out of range for {rtype}")), "{stderr}");
     }
 }

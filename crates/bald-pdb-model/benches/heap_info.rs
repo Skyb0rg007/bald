@@ -73,9 +73,7 @@ fn main() {
     ACTIVE.store(true, Relaxed);
     let output = info_stream([0x5a; 16], &named).unwrap();
     ACTIVE.store(false, Relaxed);
-    let fingerprint = output
-        .iter()
-        .fold(0u64, |h, &b| h.wrapping_mul(31).wrapping_add(u64::from(b)));
+    let fingerprint = output.iter().fold(0u64, |h, &b| h.wrapping_mul(31).wrapping_add(u64::from(b)));
     println!(
         "{{\"case\":\"{}\",\"allocations\":{},\"reallocations\":{},\"requested\":{},\"size\":{},\"capacity\":{},\"fingerprint\":{fingerprint}}}",
         args[1],
@@ -88,24 +86,15 @@ fn main() {
 }
 
 fn injected(count: usize) {
-    let sources: Vec<_> = (0..count)
-        .map(|i| (format!("view_{i}.natvis"), vec![i as u8; 32]))
-        .collect();
-    let names: FxHashMap<_, _> = sources
-        .iter()
-        .enumerate()
-        .map(|(i, (name, _))| (name.as_str(), i as u32))
-        .collect();
+    let sources: Vec<_> = (0..count).map(|i| (format!("view_{i}.natvis"), vec![i as u8; 32])).collect();
+    let names: FxHashMap<_, _> = sources.iter().enumerate().map(|(i, (name, _))| (name.as_str(), i as u32)).collect();
     let mut streams = vec![Vec::new(); 7];
     ACTIVE.store(true, Relaxed);
     let named = add(&sources, &names, &mut streams).unwrap();
     ACTIVE.store(false, Relaxed);
     let size: usize = streams.iter().map(Vec::len).sum();
     let capacity: usize = streams.iter().map(Vec::capacity).sum();
-    let mut fingerprint = streams
-        .iter()
-        .flatten()
-        .fold(0u64, |h, &b| h.wrapping_mul(31).wrapping_add(u64::from(b)));
+    let mut fingerprint = streams.iter().flatten().fold(0u64, |h, &b| h.wrapping_mul(31).wrapping_add(u64::from(b)));
     for (name, index) in named {
         for b in name.bytes().chain(index.to_le_bytes()) {
             fingerprint = fingerprint.wrapping_mul(31).wrapping_add(u64::from(b));
@@ -124,9 +113,7 @@ fn virtual_name(case: &str) {
     ACTIVE.store(true, Relaxed);
     let output = bald_pdb_model::injected::virtual_name(&input);
     ACTIVE.store(false, Relaxed);
-    let fingerprint = output
-        .bytes()
-        .fold(0u64, |h, b| h.wrapping_mul(31).wrapping_add(u64::from(b)));
+    let fingerprint = output.bytes().fold(0u64, |h, b| h.wrapping_mul(31).wrapping_add(u64::from(b)));
     println!(
         "{{\"case\":\"virtual-{case}\",\"allocations\":{},\"reallocations\":{},\"requested\":{},\"size\":{},\"capacity\":{},\"fingerprint\":{fingerprint}}}",
         ALLOCATIONS.load(Relaxed),

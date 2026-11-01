@@ -13,21 +13,10 @@ use std::{path::Path, sync::Arc};
 
 fn session(path: &Path) -> Arc<Session> {
     let storage = LinkStorage::new();
-    let cache = open_for_output(
-        &storage,
-        &CacheMode::Path(path.to_owned()),
-        &path.with_extension("out"),
-        1,
-        1,
-        0,
-        true,
-    )
-    .unwrap();
-    Session::open_proven(
-        CacheHandles::new(Some(&cache)).commit().read(),
-        "elf-step-bench",
-    )
-    .unwrap()
+    let cache =
+        open_for_output(&storage, &CacheMode::Path(path.to_owned()), &path.with_extension("out"), 1, 1, 0, true)
+            .unwrap();
+    Session::open_proven(CacheHandles::new(Some(&cache)).commit().read(), "elf-step-bench").unwrap()
 }
 fn section() -> OutputSection {
     OutputSection {
@@ -162,10 +151,7 @@ fn original_keys_replay_all_words_and_dependency_changes_miss() {
     let saved = [71, 72, 73, 74, 75, 0, 6, 77, 8, 9, 0, 11];
     let normalized = [71, 72, 73, 74, 75, 0, 1, 77, 1, 1, 0, 1];
     let bytes = saved.map(u64::to_le_bytes);
-    for (i, magic) in [Magic::Normal, Magic::NMagic, Magic::OMagic]
-        .into_iter()
-        .enumerate()
-    {
+    for (i, magic) in [Magic::Normal, Magic::NMagic, Magic::OMagic].into_iter().enumerate() {
         let path = temp.path().join(format!("cache{i}"));
         let key = run(magic, None, 0, 16, 35).2;
         let cold = session(&path);
@@ -180,15 +166,8 @@ fn original_keys_replay_all_words_and_dependency_changes_miss() {
             assert_ne!(expected.2, key);
             assert_eq!(run(magic, Some(&warm), change, 16, 35), expected);
         }
-        let other = if magic == Magic::Normal {
-            Magic::NMagic
-        } else {
-            Magic::Normal
-        };
-        assert_eq!(
-            run(other, Some(&warm), 0, 16, 35),
-            run(other, None, 0, 16, 35)
-        );
+        let other = if magic == Magic::Normal { Magic::NMagic } else { Magic::Normal };
+        assert_eq!(run(other, Some(&warm), 0, 16, 35), run(other, None, 0, 16, 35));
     }
 }
 #[test]
@@ -206,10 +185,7 @@ fn wrong_payload_lengths_fall_back_and_errors_do_not_record() {
             assert_eq!(run(Magic::Normal, Some(&warm), 0, align, size), expected);
             let recorded = warm.recorded(expected.2);
             if expected.0.is_some() {
-                assert_eq!(
-                    recorded.unwrap().as_ref(),
-                    expected.1.map(u64::to_le_bytes).as_flattened()
-                );
+                assert_eq!(recorded.unwrap().as_ref(), expected.1.map(u64::to_le_bytes).as_flattened());
             } else {
                 assert!(recorded.is_none());
             }

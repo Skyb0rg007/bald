@@ -39,10 +39,9 @@ where
             let (left_consumer, right_consumer, _) = consumer.split_at(capped_size);
             consumer = right_consumer;
 
-            leftmost_res = consumer.to_reducer().reduce(
-                leftmost_res,
-                bridge_producer_consumer(capped_size, left_producer, left_consumer),
-            );
+            leftmost_res = consumer
+                .to_reducer()
+                .reduce(leftmost_res, bridge_producer_consumer(capped_size, left_producer, left_consumer));
         }
         leftmost_res
     }
@@ -119,11 +118,7 @@ where
     where
         C: UnindexedConsumer<Self::Item>,
     {
-        let callback = BlocksCallback {
-            consumer,
-            sizes: std::iter::repeat(self.block_size),
-            len: self.base.len(),
-        };
+        let callback = BlocksCallback { consumer, sizes: std::iter::repeat(self.block_size), len: self.base.len() };
         self.base.with_producer(callback)
     }
 }

@@ -4,11 +4,7 @@ use bald_layout_merge_types::OutputSection;
 use bald_layout_placement::Placement;
 use bald_layout_script_state::PassInputs;
 
-pub fn validate(
-    outsecs: &[OutputSection],
-    placements: &[&mut [Placement]],
-    inputs: &PassInputs<'_>,
-) -> Result<()> {
+pub fn validate(outsecs: &[OutputSection], placements: &[&mut [Placement]], inputs: &PassInputs<'_>) -> Result<()> {
     if !inputs.layout.page.is_power_of_two() {
         return Err(bald_error::internal(format!(
             "internal error: script layout page size {} is not a power of two",
@@ -36,9 +32,7 @@ pub fn validate(
     for output in inputs.layout.order {
         let section = output.index();
         let slot = seen.get_mut(section).ok_or_else(|| {
-            bald_error::internal(format!(
-                "internal error: script order names missing output section {section}"
-            ))
+            bald_error::internal(format!("internal error: script order names missing output section {section}"))
         })?;
         if *slot & 1 != 0 {
             return Err(bald_error::internal(format!(
@@ -66,10 +60,7 @@ pub fn validate(
             };
             let file = section.file().index();
             let section_index = section.section().index();
-            if placements
-                .get(file)
-                .is_none_or(|file| section_index >= file.len())
-            {
+            if placements.get(file).is_none_or(|file| section_index >= file.len()) {
                 return Err(bald_error::internal(format!(
                     "internal error: script plan names missing input section {file}:{section_index}"
                 )));
@@ -98,23 +89,15 @@ pub fn backend(
         if let bald_layout_script_types::ScriptItem::Synthetic { name } = item
             && let Some(input) = made.iter().find(|m| m.name == *name && m.size != 0)
         {
-            if lld && host.inputs.any() && (host.flags ^ input.flags) & bald_elf_types::SHF_TLS != 0
-            {
+            if lld && host.inputs.any() && (host.flags ^ input.flags) & bald_elf_types::SHF_TLS != 0 {
                 anyhow::bail!(
                     "incompatible section flags for {}: <internal>:({})",
                     String::from_utf8_lossy(&host.name),
                     String::from_utf8_lossy(name)
                 );
             }
-            if !lld
-                && plan.noload()
-                && host.name.as_ref() != *name
-                && matches!(*name, b".dynamic" | b".dynsym")
-            {
-                anyhow::bail!(
-                    "section {} has no contents (NOLOAD)",
-                    String::from_utf8_lossy(&host.name)
-                );
+            if !lld && plan.noload() && host.name.as_ref() != *name && matches!(*name, b".dynamic" | b".dynsym") {
+                anyhow::bail!("section {} has no contents (NOLOAD)", String::from_utf8_lossy(&host.name));
             }
         }
     }

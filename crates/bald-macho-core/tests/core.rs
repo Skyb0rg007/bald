@@ -4,27 +4,11 @@ use bald_macho_core::{OutputKind, OutputMode, checked_align_up, matches_symbol_p
 
 #[test]
 fn output_mode_resolves_executable_dependencies_without_invalid_states() {
-    assert_eq!(
-        OutputMode::resolve(OutputKind::Executable, false),
-        OutputMode::StaticExecutable
-    );
-    assert_eq!(
-        OutputMode::resolve(OutputKind::Executable, true),
-        OutputMode::DynamicExecutable
-    );
-    assert_eq!(
-        OutputMode::resolve(OutputKind::Dylib, false),
-        OutputMode::Dylib
-    );
-    assert_eq!(
-        OutputMode::resolve(OutputKind::Bundle, false),
-        OutputMode::Bundle
-    );
-    for mode in [
-        OutputMode::DynamicExecutable,
-        OutputMode::Dylib,
-        OutputMode::Bundle,
-    ] {
+    assert_eq!(OutputMode::resolve(OutputKind::Executable, false), OutputMode::StaticExecutable);
+    assert_eq!(OutputMode::resolve(OutputKind::Executable, true), OutputMode::DynamicExecutable);
+    assert_eq!(OutputMode::resolve(OutputKind::Dylib, false), OutputMode::Dylib);
+    assert_eq!(OutputMode::resolve(OutputKind::Bundle, false), OutputMode::Bundle);
+    for mode in [OutputMode::DynamicExecutable, OutputMode::Dylib, OutputMode::Bundle] {
         assert!(mode.has_dyld());
     }
     assert!(!OutputMode::StaticExecutable.has_dyld());
@@ -38,10 +22,7 @@ fn symbol_patterns_match_raw_names() {
     assert!(!matches_symbol_pattern(b"_exact_suffix", &patterns));
     assert!(!matches_symbol_pattern(b"\xff", &[String::new()]));
     assert!(matches_symbol_pattern(b"_raw\xff", &[b"_raw\xff".to_vec()]));
-    assert!(matches_symbol_pattern(
-        b"_raw\xfftail",
-        &[b"_raw\xff*".to_vec()]
-    ));
+    assert!(matches_symbol_pattern(b"_raw\xfftail", &[b"_raw\xff*".to_vec()]));
     assert!(!matches_symbol_pattern(b"_raw", &[b"_raw\xff".to_vec()]));
 }
 
@@ -68,14 +49,7 @@ fn compiled_byte_policies_agree_with_generic_matching() {
     use bald_symbol_pattern::bytes::BytePattern;
     for raw in [b"".as_slice(), br"_f\oo", br"_f\oo*", b"_f[ab]", b"_f\xff*"] {
         let patterns = [BytePattern::new(raw.to_vec())];
-        for name in [
-            b"".as_slice(),
-            br"_f\oo",
-            b"_foo",
-            b"_fa",
-            b"_fb",
-            b"_f\xfftail",
-        ] {
+        for name in [b"".as_slice(), br"_f\oo", b"_foo", b"_fa", b"_fb", b"_f\xfftail"] {
             assert_eq!(
                 matches_compiled_pattern(name, &patterns),
                 matches_symbol_pattern(name, &[raw]),

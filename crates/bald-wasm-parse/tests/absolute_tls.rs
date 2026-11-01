@@ -18,8 +18,5 @@ fn absolute_tls_symbol_is_rejected_instead_of_wrapping_export_offsets() {
     let mut bytes = b"\0asm\x01\0\0\0".to_vec();
     section(&mut bytes, 0, &linking);
     let error = parse("absolute-tls.o".into(), &bytes).err().unwrap();
-    assert!(
-        format!("{error:#}").contains("TLS data symbol cannot be absolute"),
-        "{error:#}"
-    );
+    assert!(format!("{error:#}").contains("TLS data symbol cannot be absolute"), "{error:#}");
 }

@@ -58,20 +58,16 @@ impl Wildcards {
             return (set.matches(name), self.star);
         }
         let possible = self.other
-            || name
-                .first()
-                .is_some_and(|&first| self.short[first as usize / 64] & (1 << (first % 64)) != 0)
+            || name.first().is_some_and(|&first| self.short[first as usize / 64] & (1 << (first % 64)) != 0)
             || name.get(..2).is_some_and(|prefix| {
                 let bit = pair(prefix[0], prefix[1]);
                 self.pairs[bit / 64] & (1 << (bit % 64)) != 0
             });
         (
             possible
-                && patterns.iter().any(|pattern| {
-                    pattern.is_wildcard()
-                        && !matches!(pattern, Pattern::Any)
-                        && pattern.matches(name)
-                }),
+                && patterns
+                    .iter()
+                    .any(|pattern| pattern.is_wildcard() && !matches!(pattern, Pattern::Any) && pattern.matches(name)),
             self.star,
         )
     }

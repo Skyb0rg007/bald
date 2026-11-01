@@ -15,38 +15,26 @@ pub fn rewrite(
     removed: &[(u64, u64)],
     added: &[(u64, u16)],
 ) -> Result<(), bald_relink_reason::Decline> {
-    let (rva, size) = headers
-        .directory(image.base(), DIRECTORY_BASERELOC)
-        .ok_or("unreadable headers")?;
+    let (rva, size) = headers.directory(image.base(), DIRECTORY_BASERELOC).ok_or("unreadable headers")?;
     if size == 0 {
         return if added.is_empty() {
             Ok(())
         } else {
             if let Some(section) = headers.sections.iter().find(|s| &s.name == b".reloc\0\0") {
-                let table = tables::rebuild_relocs(&[], &[], added)
-                    .ok_or("cannot encode base relocations")?;
+                let table = tables::rebuild_relocs(&[], &[], added).ok_or("cannot encode base relocations")?;
                 crate::new_relocs::bounded(headers, section, image, &table)
             } else {
                 crate::new_relocs::create(headers, image, added).map_err(Into::into)
             }
         };
     }
-    let section = headers
-        .sections
-        .iter()
-        .find(|s| s.rva == rva)
-        .ok_or("the base relocations are not a section of their own")?;
-    let last = headers
-        .sections
-        .iter()
-        .all(|s| s.rva <= section.rva && s.raw_offset <= section.raw_offset);
+    let section =
+        headers.sections.iter().find(|s| s.rva == rva).ok_or("the base relocations are not a section of their own")?;
+    let last = headers.sections.iter().all(|s| s.rva <= section.rva && s.raw_offset <= section.raw_offset);
     let start = section.raw_offset as usize;
-    let old = image
-        .read(start, size as usize)
-        .ok_or("the base relocations are outside the image")?;
+    let old = image.read(start, size as usize).ok_or("the base relocations are outside the image")?;
     let sites = tables::parse_relocs(&old).ok_or("the base relocations are malformed")?;
-    let table =
-        tables::rebuild_relocs(&sites, removed, added).ok_or("cannot encode base relocations")?;
+    let table = tables::rebuild_relocs(&sites, removed, added).ok_or("cannot encode base relocations")?;
     if !last {
         return crate::new_relocs::bounded(headers, section, image, &table);
     }
@@ -79,11 +67,7 @@ pub fn rewrite(
     image.fill(start + table.len(), raw as usize - table.len(), 0)?;
     put32(image, section.at + 8, table.len() as u32)?;
     put32(image, section.at + 16, raw)?;
-    put32(
-        image,
-        headers.directory_at(DIRECTORY_BASERELOC) + 4,
-        table.len() as u32,
-    )?;
+    put32(image, headers.directory_at(DIRECTORY_BASERELOC) + 4, table.len() as u32)?;
     let end = (rva + table.len() as u32).next_multiple_of(headers.section_alignment.max(1));
     put32(image, headers.size_of_image_at(), end)?;
     put32(image, initialized_at, others + raw)?;
@@ -97,6 +81,5 @@ pub fn changed_sections(headers: &Headers, image: &image::Image<'_>) -> Option<V
     let count = image.read(headers.optional - 18, 2)?;
     let count = usize::from(u16::from_le_bytes([count[0], count[1]]));
     let new = image.read(at, count * 40)?;
-    (image.base().get(at..at + headers.sections.len() * 40) != Some(&new[..]))
-        .then(|| new.into_owned())
+    (image.base().get(at..at + headers.sections.len() * 40) != Some(&new[..])).then(|| new.into_owned())
 }

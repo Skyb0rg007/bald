@@ -6,11 +6,7 @@ use std::ffi::OsStr;
 use std::ops::ControlFlow;
 
 fn parsed<'a>(program: &str, argv: &[&'a str]) -> Result<Args<'a>, String> {
-    match parse_with_diagnostics_and_program(
-        &Diagnostics::default(),
-        argv.iter().copied(),
-        Some(OsStr::new(program)),
-    ) {
+    match parse_with_diagnostics_and_program(&Diagnostics::default(), argv.iter().copied(), Some(OsStr::new(program))) {
         Ok(ControlFlow::Continue(args)) => Ok(args),
         Ok(ControlFlow::Break(_)) => panic!("unexpected print request"),
         Err(error) => Err(error.to_string()),
@@ -19,35 +15,10 @@ fn parsed<'a>(program: &str, argv: &[&'a str]) -> Result<Args<'a>, String> {
 
 #[test]
 fn lld_ignores_d_and_rejects_gnu_define_common_spellings() {
-    assert!(
-        !parsed("ld.lld", &["-r", "-d", "a.o"])
-            .unwrap()
-            .elf
-            .linking
-            .force_common
-    );
-    assert!(
-        parsed("ld", &["-r", "-d", "a.o"])
-            .unwrap()
-            .elf
-            .linking
-            .force_common
-    );
-    for option in [
-        "-dc",
-        "-dp",
-        "--dc",
-        "--dp",
-        "--define-common",
-        "--no-define-common",
-    ] {
-        assert!(
-            parsed("ld.lld", &[option, "a.o"])
-                .err()
-                .unwrap()
-                .contains("unknown argument"),
-            "{option}"
-        );
+    assert!(!parsed("ld.lld", &["-r", "-d", "a.o"]).unwrap().elf.linking.force_common);
+    assert!(parsed("ld", &["-r", "-d", "a.o"]).unwrap().elf.linking.force_common);
+    for option in ["-dc", "-dp", "--dc", "--dp", "--define-common", "--no-define-common"] {
+        assert!(parsed("ld.lld", &[option, "a.o"]).err().unwrap().contains("unknown argument"), "{option}");
     }
 }
 
@@ -62,11 +33,9 @@ fn symbol_donor_is_an_input_even_without_regular_objects() {
 #[test]
 fn debug_compression_consumes_separate_values() {
     for program in ["ld", "ld.lld"] {
-        for (value, expected) in [
-            ("zlib", DebugCompress::Zlib),
-            ("zstd", DebugCompress::Zstd),
-            ("none", DebugCompress::None),
-        ] {
+        for (value, expected) in
+            [("zlib", DebugCompress::Zlib), ("zstd", DebugCompress::Zstd), ("none", DebugCompress::None)]
+        {
             let args = parsed(program, &["a.o", "--compress-debug-sections", value]).unwrap();
             assert_eq!(args.elf.layout.compress_debug, expected);
             assert_eq!(args.common.inputs.len(), 1);
@@ -82,20 +51,8 @@ fn lld_dynamic_lists_do_not_search_library_directories() {
     std::fs::write(&list, b"{ visible_name; };").unwrap();
     let directory = temporary.path().to_str().unwrap();
     for option in ["--dynamic-list", "--export-dynamic-symbol-list"] {
-        assert!(
-            parsed(
-                "ld",
-                &["-L", directory, option, "backlog-401-symbols.list", "a.o"]
-            )
-            .is_ok()
-        );
-        assert!(
-            parsed(
-                "ld.lld",
-                &["-L", directory, option, "backlog-401-symbols.list", "a.o"]
-            )
-            .is_err()
-        );
+        assert!(parsed("ld", &["-L", directory, option, "backlog-401-symbols.list", "a.o"]).is_ok());
+        assert!(parsed("ld.lld", &["-L", directory, option, "backlog-401-symbols.list", "a.o"]).is_err());
         assert!(parsed("ld.lld", &[option, list.to_str().unwrap(), "a.o"]).is_ok());
     }
 }
@@ -153,21 +110,10 @@ fn gnu_pe_option_prefixes_use_the_emulation_union() {
         assert_eq!(a.pe.section_alignment, b.pe.section_alignment);
         assert_eq!(a.pe.subsystem, b.pe.subsystem);
     }
-    for flag in [
-        "--export-all",
-        "--enable-auto-imp",
-        "--disable-auto-imp",
-        "--high-entropy",
-        "--dynamicb",
-    ] {
-        assert!(
-            parsed("ld", &["-m", "i386pep", flag, "a.o"]).is_ok(),
-            "{flag}"
-        );
+    for flag in ["--export-all", "--enable-auto-imp", "--disable-auto-imp", "--high-entropy", "--dynamicb"] {
+        assert!(parsed("ld", &["-m", "i386pep", flag, "a.o"]).is_ok(), "{flag}");
     }
-    let error = parsed("ld", &["-m", "i386pep", "--disable-auto", "a.o"])
-        .err()
-        .unwrap();
+    let error = parsed("ld", &["-m", "i386pep", "--disable-auto", "a.o"]).err().unwrap();
     assert!(error.contains("ambiguous"), "{error}");
 }
 

@@ -11,8 +11,7 @@ fn input(big: bool, length: u32, offset: u32, payload: &[u8]) -> Vec<u8> {
         bytes[4..6].copy_from_slice(&2u16.to_le_bytes());
         bytes[6..8].copy_from_slice(&0x8664u16.to_le_bytes());
         bytes[12..28].copy_from_slice(&[
-            0xc7, 0xa1, 0xba, 0xd1, 0xee, 0xba, 0xa9, 0x4b, 0xaf, 0x20, 0xfa, 0xf6, 0x6a, 0xa4,
-            0xdc, 0xb8,
+            0xc7, 0xa1, 0xba, 0xd1, 0xee, 0xba, 0xa9, 0x4b, 0xaf, 0x20, 0xfa, 0xf6, 0x6a, 0xa4, 0xdc, 0xb8,
         ]);
         bytes[48..52].copy_from_slice(&(header as u32).to_le_bytes());
         bytes[52..56].copy_from_slice(&1u32.to_le_bytes());
@@ -37,15 +36,8 @@ fn exhaustive_declared_extent_and_terminator_matrix() {
                 for offset in 0..=18 {
                     let bytes = input(big, length, offset, &payload);
                     let result = CoffObject::parse("extent", &bytes);
-                    let valid = length >= 4
-                        && offset >= 4
-                        && offset <= nul as u32 + 4
-                        && nul as u32 + 4 < length;
-                    assert_eq!(
-                        result.is_ok(),
-                        valid,
-                        "big={big} length={length} offset={offset} nul={nul}"
-                    );
+                    let valid = length >= 4 && offset >= 4 && offset <= nul as u32 + 4 && nul as u32 + 4 < length;
+                    assert_eq!(result.is_ok(), valid, "big={big} length={length} offset={offset} nul={nul}");
                     if let Ok(object) = result {
                         let expected = &payload[(offset - 4) as usize..nul];
                         assert_eq!(object.symbol_name_at(SymbolId::from_u32(0)), expected);

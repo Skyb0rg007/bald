@@ -10,17 +10,11 @@ pub struct Reader<'a> {
 
 impl<'a> Reader<'a> {
     pub fn new(d: &'a [u8]) -> Self {
-        Reader {
-            endian: Endian::Little,
-            bytes: bald_binary_read::Cursor::new(d),
-        }
+        Reader { endian: Endian::Little, bytes: bald_binary_read::Cursor::new(d) }
     }
 
     pub fn at(d: &'a [u8], p: usize) -> Result<Self> {
-        Ok(Reader {
-            endian: Endian::Little,
-            bytes: bald_binary_read::Cursor::at(d, p).ok_or_else(short)?,
-        })
+        Ok(Reader { endian: Endian::Little, bytes: bald_binary_read::Cursor::at(d, p).ok_or_else(short)? })
     }
     pub fn with_endian(mut self, endian: Endian) -> Self {
         self.endian = endian;
@@ -62,21 +56,13 @@ impl<'a> Reader<'a> {
     /// A section offset: 8 bytes in 64-bit DWARF, 4 in 32-bit.
     #[inline]
     pub fn offset(&mut self, offset_size: u8) -> Result<u64> {
-        if offset_size == 8 {
-            self.u64()
-        } else {
-            Ok(u64::from(self.u32()?))
-        }
+        if offset_size == 8 { self.u64() } else { Ok(u64::from(self.u32()?)) }
     }
     pub fn uleb(&mut self) -> Result<u64> {
-        self.bytes
-            .read_uleb128()
-            .map_err(|error| leb_error(error, "unsigned", "u64"))
+        self.bytes.read_uleb128().map_err(|error| leb_error(error, "unsigned", "u64"))
     }
     pub fn sleb(&mut self) -> Result<i64> {
-        self.bytes
-            .read_sleb128()
-            .map_err(|error| leb_error(error, "signed", "i64"))
+        self.bytes.read_sleb128().map_err(|error| leb_error(error, "signed", "i64"))
     }
     pub fn cstr(&mut self) -> Result<&'a [u8]> {
         let remaining = self.bytes.remaining();
@@ -114,13 +100,8 @@ pub struct Abbrevs {
 
 /// Decode a table and report its consumed end and explicit terminator.
 /// The callback permits dependency proofs without rescanning the table.
-pub fn parse_abbrevs_traced(
-    section: &[u8],
-    offset: u64,
-    trace: impl FnOnce(usize, bool),
-) -> Result<Abbrevs> {
-    let offset = usize::try_from(offset)
-        .map_err(|e| int_context(e, "DWARF abbreviation offset exceeds usize"))?;
+pub fn parse_abbrevs_traced(section: &[u8], offset: u64, trace: impl FnOnce(usize, bool)) -> Result<Abbrevs> {
+    let offset = usize::try_from(offset).map_err(|e| int_context(e, "DWARF abbreviation offset exceeds usize"))?;
     let mut r = Reader::at(section, offset)?;
     let mut decls = rustc_hash::FxHashMap::default();
     let mut terminated = false;
@@ -136,19 +117,11 @@ pub fn parse_abbrevs_traced(
         loop {
             let attr = r.uleb()?;
             let form = r.uleb()?;
-            let implicit_const = if form == DW_FORM_IMPLICIT_CONST {
-                r.sleb()?
-            } else {
-                0
-            };
+            let implicit_const = if form == DW_FORM_IMPLICIT_CONST { r.sleb()? } else { 0 };
             if attr == 0 && form == 0 {
                 break;
             }
-            attrs.push(AttrSpec {
-                attr,
-                form,
-                implicit_const,
-            });
+            attrs.push(AttrSpec { attr, form, implicit_const });
         }
         decls.insert(code, attrs);
     }
@@ -239,9 +212,7 @@ pub fn read_form(
             4 => u64::from(r.u32()?),
             2 => u64::from(r.u16()?),
             n => {
-                return Err(bald_error::unsupported(format!(
-                    "unsupported DWARF address size {n}"
-                )));
+                return Err(bald_error::unsupported(format!("unsupported DWARF address size {n}")));
             }
         }),
         DW_FORM_BLOCK1 => {
@@ -255,20 +226,16 @@ pub fn read_form(
             Value::Other
         }
         DW_FORM_BLOCK4 => {
-            let n = usize::try_from(r.u32()?)
-                .map_err(|e| int_context(e, "DWARF block length exceeds usize"))?;
+            let n = usize::try_from(r.u32()?).map_err(|e| int_context(e, "DWARF block length exceeds usize"))?;
             r.bytes(n)?;
             Value::Other
         }
         DW_FORM_BLOCK | DW_FORM_EXPRLOC => {
-            let n = usize::try_from(r.uleb()?)
-                .map_err(|e| int_context(e, "DWARF block length exceeds usize"))?;
+            let n = usize::try_from(r.uleb()?).map_err(|e| int_context(e, "DWARF block length exceeds usize"))?;
             r.bytes(n)?;
             Value::Other
         }
-        DW_FORM_DATA1 | DW_FORM_REF1 | DW_FORM_FLAG | DW_FORM_STRX1 => {
-            Value::Num(u64::from(r.u8()?))
-        }
+        DW_FORM_DATA1 | DW_FORM_REF1 | DW_FORM_FLAG | DW_FORM_STRX1 => Value::Num(u64::from(r.u8()?)),
         DW_FORM_DATA2 | DW_FORM_REF2 | DW_FORM_STRX2 => Value::Num(u64::from(r.u16()?)),
         DW_FORM_STRX3 | DW_FORM_ADDRX3 => {
             let b = r.bytes(3)?;
@@ -276,24 +243,16 @@ pub fn read_form(
                 Endian::Little => u32::from_le_bytes([b[0], b[1], b[2], 0]),
                 Endian::Big => u32::from_be_bytes([0, b[0], b[1], b[2]]),
             });
-            if form == DW_FORM_ADDRX3 {
-                Value::AddrIndex(index)
-            } else {
-                Value::Num(index)
-            }
+            if form == DW_FORM_ADDRX3 { Value::AddrIndex(index) } else { Value::Num(index) }
         }
-        DW_FORM_DATA4 | DW_FORM_REF4 | DW_FORM_REF_SUP4 | DW_FORM_STRX4 => {
-            Value::Num(u64::from(r.u32()?))
-        }
+        DW_FORM_DATA4 | DW_FORM_REF4 | DW_FORM_REF_SUP4 | DW_FORM_STRX4 => Value::Num(u64::from(r.u32()?)),
         DW_FORM_DATA8 | DW_FORM_REF8 | DW_FORM_REF_SIG8 | DW_FORM_REF_SUP8 => Value::Num(r.u64()?),
         DW_FORM_DATA16 => {
             r.bytes(16)?;
             Value::Other
         }
         DW_FORM_SDATA => Value::Num(u64::from_ne_bytes(r.sleb()?.to_ne_bytes())),
-        DW_FORM_UDATA | DW_FORM_REF_UDATA | DW_FORM_STRX | DW_FORM_LOCLISTX => {
-            Value::Num(r.uleb()?)
-        }
+        DW_FORM_UDATA | DW_FORM_REF_UDATA | DW_FORM_STRX | DW_FORM_LOCLISTX => Value::Num(r.uleb()?),
         // An index into .debug_addr: the value is only an address once the
         // unit's addr_base is known, which may come later in this same DIE,
         // so it retains its index class and is resolved by the caller.
@@ -310,8 +269,9 @@ pub fn read_form(
             Value::Addr(offset) => Value::Num(offset),
             other => other,
         },
-        DW_FORM_STRP | DW_FORM_LINE_STRP | DW_FORM_SEC_OFFSET | DW_FORM_REF_ADDR
-        | DW_FORM_STRP_SUP => Value::Num(r.offset(offset_size)?),
+        DW_FORM_STRP | DW_FORM_LINE_STRP | DW_FORM_SEC_OFFSET | DW_FORM_REF_ADDR | DW_FORM_STRP_SUP => {
+            Value::Num(r.offset(offset_size)?)
+        }
         DW_FORM_FLAG_PRESENT => Value::Num(1),
         DW_FORM_IMPLICIT_CONST => Value::Num(u64::from_ne_bytes(implicit_const.to_ne_bytes())),
         DW_FORM_INDIRECT => {
@@ -324,9 +284,7 @@ pub fn read_form(
             read_form(r, inner, 0, addr_size, offset_size, version)?
         }
         other => {
-            return Err(bald_error::unsupported(format!(
-                "unsupported DWARF form {other:#x}"
-            )));
+            return Err(bald_error::unsupported(format!("unsupported DWARF form {other:#x}")));
         }
     })
 }
@@ -334,8 +292,7 @@ pub fn read_form(
 #[cfg(test)]
 mod tests {
     use super::{
-        DW_FORM_ADDRX3, DW_FORM_DATA1, DW_FORM_INDIRECT, DW_FORM_REF_ADDR, DW_FORM_STRX3, Reader,
-        Value, read_form,
+        DW_FORM_ADDRX3, DW_FORM_DATA1, DW_FORM_INDIRECT, DW_FORM_REF_ADDR, DW_FORM_STRX3, Reader, Value, read_form,
     };
     use bald_binary_read::endian::Endian;
 
@@ -344,26 +301,16 @@ mod tests {
         let mut bytes = vec![DW_FORM_INDIRECT as u8; 1 << 20];
         bytes.extend_from_slice(&[DW_FORM_DATA1 as u8, 0x2a]);
         let mut reader = Reader::new(&bytes);
-        assert!(matches!(
-            read_form(&mut reader, DW_FORM_INDIRECT, 0, 8, 4, 4).unwrap(),
-            Value::Num(0x2a)
-        ));
+        assert!(matches!(read_form(&mut reader, DW_FORM_INDIRECT, 0, 8, 4, 4).unwrap(), Value::Num(0x2a)));
         assert_eq!(reader.left(), 0);
     }
 
     #[test]
     fn three_byte_indexes_follow_the_target_byte_order() {
-        for (endian, bytes) in [
-            (Endian::Little, [0x56, 0x34, 0x12]),
-            (Endian::Big, [0x12, 0x34, 0x56]),
-        ] {
+        for (endian, bytes) in [(Endian::Little, [0x56, 0x34, 0x12]), (Endian::Big, [0x12, 0x34, 0x56])] {
             for form in [DW_FORM_ADDRX3, DW_FORM_STRX3] {
                 let mut reader = Reader::new(&bytes).with_endian(endian);
-                let expected = if form == DW_FORM_ADDRX3 {
-                    Value::AddrIndex(0x123456)
-                } else {
-                    Value::Num(0x123456)
-                };
+                let expected = if form == DW_FORM_ADDRX3 { Value::AddrIndex(0x123456) } else { Value::Num(0x123456) };
                 assert!(read_form(&mut reader, form, 0, 8, 4, 4).unwrap() == expected);
                 assert_eq!(reader.left(), 0);
             }
@@ -374,10 +321,7 @@ mod tests {
     fn dwarf2_ref_addr_is_address_sized() {
         let bytes = [1, 0, 0, 0, 0, 0, 0, 0];
         let mut reader = Reader::new(&bytes);
-        assert!(matches!(
-            read_form(&mut reader, DW_FORM_REF_ADDR, 0, 8, 4, 2).unwrap(),
-            Value::Num(1)
-        ));
+        assert!(matches!(read_form(&mut reader, DW_FORM_REF_ADDR, 0, 8, 4, 2).unwrap(), Value::Num(1)));
         assert_eq!(reader.left(), 0);
         let mut reader = Reader::new(&bytes);
         read_form(&mut reader, DW_FORM_REF_ADDR, 0, 8, 4, 3).unwrap();

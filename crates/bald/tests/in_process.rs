@@ -28,13 +28,7 @@ impl Inputs {
         let dir = t.dir.path().to_path_buf();
         let start = t.obj("start.s", START, &[]);
         let bar = t.obj("bar.s", BAR, &[]);
-        output_ok(
-            Command::new("ar")
-                .arg("crs")
-                .arg(dir.join("libbar.a"))
-                .arg(&bar),
-            "ar",
-        );
+        output_ok(Command::new("ar").arg("crs").arg(dir.join("libbar.a")).arg(&bar), "ar");
         // The same files again, at their logical paths under a --chroot root.
         let root = dir.join("root");
         for sub in ["src", "libs"] {
@@ -58,21 +52,8 @@ impl Inputs {
         let output = |name: &str| out.join(name).display().to_string();
         let words = |words: &[&str]| words.iter().map(|word| word.to_string()).collect();
         vec![
-            (
-                words(&[
-                    &start,
-                    &library,
-                    "-lbar",
-                    "--gc-sections",
-                    "-o",
-                    &output("gc"),
-                ]),
-                Some(out.join("gc")),
-            ),
-            (
-                words(&[&start, &library, "-lbar", "-o", &output("plain")]),
-                Some(out.join("plain")),
-            ),
+            (words(&[&start, &library, "-lbar", "--gc-sections", "-o", &output("gc")]), Some(out.join("gc"))),
+            (words(&[&start, &library, "-lbar", "-o", &output("plain")]), Some(out.join("plain"))),
             (
                 words(&[
                     &format!("--chroot={}", self.root.display()),
@@ -86,15 +67,7 @@ impl Inputs {
                 ]),
                 Some(self.root.join("out").join(tag).join("prog")),
             ),
-            (
-                words(&[
-                    "-shared",
-                    &format!("{dir}/bar.o"),
-                    "-o",
-                    &output("libbar.so"),
-                ]),
-                Some(out.join("libbar.so")),
-            ),
+            (words(&["-shared", &format!("{dir}/bar.o"), "-o", &output("libbar.so")]), Some(out.join("libbar.so"))),
             (words(&[&start, &library, "-lbar", "-o", "/dev/null"]), None),
         ]
     }
@@ -113,20 +86,10 @@ fn assert_same_outputs(inputs: &Inputs, tag: &str, expected: &[Option<Vec<u8>>])
     for ((_, output), expected) in inputs.links(tag).iter().zip(expected) {
         if let Some(output) = output {
             let bytes = std::fs::read(output).unwrap();
-            assert!(
-                Some(&bytes) == expected.as_ref(),
-                "{} differs from the separate-process link",
-                output.display()
-            );
+            assert!(Some(&bytes) == expected.as_ref(), "{} differs from the separate-process link", output.display());
         }
     }
-    assert!(
-        std::fs::metadata("/dev/null")
-            .unwrap()
-            .file_type()
-            .is_char_device(),
-        "/dev/null was replaced"
-    );
+    assert!(std::fs::metadata("/dev/null").unwrap().file_type().is_char_device(), "/dev/null was replaced");
     for dir in [inputs.dir.join(tag), inputs.root.join("out").join(tag)] {
         for entry in std::fs::read_dir(&dir).unwrap() {
             let name = entry.unwrap().file_name();
@@ -136,9 +99,7 @@ fn assert_same_outputs(inputs: &Inputs, tag: &str, expected: &[Option<Vec<u8>>])
             assert!(!working, "{name} left in {}", dir.display());
         }
     }
-    let status = Command::new(inputs.dir.join(tag).join("gc"))
-        .status()
-        .unwrap();
+    let status = Command::new(inputs.dir.join(tag).join("gc")).status().unwrap();
     assert_eq!(status.code(), Some(7));
 }
 

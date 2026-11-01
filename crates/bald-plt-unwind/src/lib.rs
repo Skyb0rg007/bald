@@ -34,10 +34,7 @@ pub fn attach(
     (arch, files, hints): (Arch, &[FileRef<'_>], Hints),
 ) -> Result<()> {
     // Retpolines are an LLD extension. GNU ld has no such generated CFI.
-    if eh.input != bald_eh_frame_policy::Input::Gnu
-        || plt.retpoline
-        || !matches!(arch, Arch::X86 | Arch::X86_64)
-    {
+    if eh.input != bald_eh_frame_policy::Input::Gnu || plt.retpoline || !matches!(arch, Arch::X86 | Arch::X86_64) {
         return Ok(());
     }
     let span = sections[plt.code].size;
@@ -92,10 +89,7 @@ pub fn attach(
     let mut reusable = None;
     for frag in &eh.frags {
         if !matches!(frag.kind, FragKind::Cie { relative_at: 0 })
-            || plan
-                .offset
-                .checked_sub(frag.out_off)
-                .is_none_or(|n| n > u64::from(u32::MAX) - 4)
+            || plan.offset.checked_sub(frag.out_off).is_none_or(|n| n > u64::from(u32::MAX) - 4)
         {
             continue;
         }
@@ -108,8 +102,7 @@ pub fn attach(
         );
         if record == Some(standard.as_slice())
             && !object.relas_for(section)?.iter().any(|rela| {
-                (u64::from(frag.in_off)..u64::from(frag.in_off) + u64::from(frag.len))
-                    .contains(&{ rela.r_offset })
+                (u64::from(frag.in_off)..u64::from(frag.in_off) + u64::from(frag.len)).contains(&{ rela.r_offset })
             })
         {
             reusable = Some(frag.out_off);
@@ -178,10 +171,7 @@ pub fn attach(
         .checked_add(len as u64)
         .and_then(|n| n.checked_add(4))
         .ok_or_else(|| missing("generated PLT unwind size overflows"))?;
-    eh.fde_count = eh
-        .fde_count
-        .checked_add(1)
-        .ok_or_else(|| missing("generated PLT FDE count overflows"))?;
+    eh.fde_count = eh.fde_count.checked_add(1).ok_or_else(|| missing("generated PLT FDE count overflows"))?;
     eh.generated = Some(plan);
     Ok(())
 }
@@ -198,28 +188,14 @@ pub fn write(
     let Some(plan) = &eh.generated else {
         return Ok(());
     };
-    let offset = eh
-        .base
-        .checked_add(plan.offset)
-        .ok_or_else(|| missing("PLT unwind offset overflows"))?;
-    let file = section
-        .offset
-        .checked_add(offset)
-        .ok_or_else(|| missing("PLT unwind file offset overflows"))?;
-    let at = usize::try_from(file)
-        .map_err(|error| integer(error, "PLT unwind file offset exceeds usize"))?;
-    let end = at
-        .checked_add(usize::from(plan.len))
-        .ok_or_else(|| missing("PLT unwind file range overflows"))?;
-    let bytes = out
-        .get_mut(at..end)
-        .ok_or_else(|| missing("PLT unwind records exceed output"))?;
+    let offset = eh.base.checked_add(plan.offset).ok_or_else(|| missing("PLT unwind offset overflows"))?;
+    let file = section.offset.checked_add(offset).ok_or_else(|| missing("PLT unwind file offset overflows"))?;
+    let at = usize::try_from(file).map_err(|error| integer(error, "PLT unwind file offset exceeds usize"))?;
+    let end = at.checked_add(usize::from(plan.len)).ok_or_else(|| missing("PLT unwind file range overflows"))?;
+    let bytes = out.get_mut(at..end).ok_or_else(|| missing("PLT unwind records exceed output"))?;
     bytes.copy_from_slice(&plan.bytes[..usize::from(plan.len)]);
     let pc = sections[plan.section].addr;
-    let record = section
-        .addr
-        .checked_add(offset)
-        .ok_or_else(|| missing("PLT unwind address overflows"))?;
+    let record = section.addr.checked_add(offset).ok_or_else(|| missing("PLT unwind address overflows"))?;
     let fde_pc = plan.pc_offset();
     let delta = pc.wrapping_sub(record.wrapping_add(fde_pc as u64));
     if plan.wide {
@@ -227,16 +203,12 @@ pub fn write(
         bytes[fde_pc + 8..fde_pc + 16].copy_from_slice(&plan.span.to_le_bytes());
     } else {
         if plan.x64 {
-            i32::try_from(delta as i64)
-                .map_err(|error| integer(error, "PLT unwind pointer exceeds sdata4"))?;
-            i32::try_from(plan.span)
-                .map_err(|error| integer(error, "PLT unwind span exceeds sdata4"))?;
+            i32::try_from(delta as i64).map_err(|error| integer(error, "PLT unwind pointer exceeds sdata4"))?;
+            i32::try_from(plan.span).map_err(|error| integer(error, "PLT unwind span exceeds sdata4"))?;
         }
         bytes[fde_pc..fde_pc + 4].copy_from_slice(&(delta as u32).to_le_bytes());
         bytes[fde_pc + 4..fde_pc + 8].copy_from_slice(
-            &u32::try_from(plan.span)
-                .map_err(|error| integer(error, "i386 PLT span exceeds u32"))?
-                .to_le_bytes(),
+            &u32::try_from(plan.span).map_err(|error| integer(error, "i386 PLT span exceeds u32"))?.to_le_bytes(),
         );
     }
     if let Some(bias) = plan.bias {

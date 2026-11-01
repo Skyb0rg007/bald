@@ -39,11 +39,7 @@ fn nul_len(rest: &[u8]) -> usize {
 #[cfg(target_arch = "x86_64")]
 #[cold]
 unsafe fn nul_len_resolve(rest: &[u8]) -> usize {
-    let implementation: NulLenFn = if bald_x86_features::has_avx2() {
-        nul_len_avx2
-    } else {
-        nul_len_sse2
-    };
+    let implementation: NulLenFn = if bald_x86_features::has_avx2() { nul_len_avx2 } else { nul_len_sse2 };
     NUL_LEN_IMPL.store(implementation as *mut (), Ordering::Relaxed);
     // SAFETY: the selected implementation is supported by this CPU, and its
     // loads are bounded by rest.len().
@@ -54,8 +50,8 @@ unsafe fn nul_len_resolve(rest: &[u8]) -> usize {
 #[target_feature(enable = "avx2")]
 unsafe fn nul_len_avx2(rest: &[u8]) -> usize {
     use core::arch::x86_64::{
-        _mm_cmpeq_epi8, _mm_loadu_si128, _mm_movemask_epi8, _mm_setzero_si128, _mm256_cmpeq_epi8,
-        _mm256_loadu_si256, _mm256_movemask_epi8, _mm256_setzero_si256,
+        _mm_cmpeq_epi8, _mm_loadu_si128, _mm_movemask_epi8, _mm_setzero_si128, _mm256_cmpeq_epi8, _mm256_loadu_si256,
+        _mm256_movemask_epi8, _mm256_setzero_si256,
     };
     // SAFETY: every load is bounded by its loop condition.
     unsafe {
@@ -90,9 +86,7 @@ unsafe fn nul_len_avx2(rest: &[u8]) -> usize {
 
 #[cfg(target_arch = "x86_64")]
 unsafe fn nul_len_sse2(rest: &[u8]) -> usize {
-    use core::arch::x86_64::{
-        _mm_cmpeq_epi8, _mm_loadu_si128, _mm_movemask_epi8, _mm_setzero_si128,
-    };
+    use core::arch::x86_64::{_mm_cmpeq_epi8, _mm_loadu_si128, _mm_movemask_epi8, _mm_setzero_si128};
     // SAFETY: every load is bounded by its loop condition.
     unsafe {
         let p = rest.as_ptr();
@@ -169,17 +163,10 @@ fn name_route_hash(name: &[u8]) -> u64 {
             )
         }
     } else {
-        let word = if len == 0 {
-            0
-        } else {
-            load_partial_word(name, 0)
-        };
+        let word = if len == 0 { 0 } else { load_partial_word(name, 0) };
         (word, word, word)
     };
-    let sampled = head
-        ^ middle.rotate_left(42)
-        ^ tail.rotate_left(21)
-        ^ (len as u64).wrapping_mul(NAME_HASH_K);
+    let sampled = head ^ middle.rotate_left(42) ^ tail.rotate_left(21) ^ (len as u64).wrapping_mul(NAME_HASH_K);
     name_hash_finish(sampled, len)
 }
 
@@ -208,15 +195,7 @@ fn load_partial_word(bytes: &[u8], start: usize) -> u64 {
         // SAFETY: the unaligned word is exactly the last eight bytes of the
         // slice. After little-endian conversion, its high `n` bytes are the
         // requested tail.
-        let word = unsafe {
-            u64::from_le(
-                bytes
-                    .as_ptr()
-                    .add(bytes.len() - 8)
-                    .cast::<u64>()
-                    .read_unaligned(),
-            )
-        };
+        let word = unsafe { u64::from_le(bytes.as_ptr().add(bytes.len() - 8).cast::<u64>().read_unaligned()) };
         word >> ((8 - n) * 8)
     } else {
         // Overlapping reads cover exactly the short suffix, without overread.
@@ -249,17 +228,10 @@ fn short_confirm(keys: &NameHashKeys, name: &[u8]) -> u64 {
     } else {
         0
     };
-    let second = if len <= 8 {
-        len as u64
-    } else {
-        load_partial_word(name, 8)
-    };
-    let mut acc = (first.wrapping_add(keys.0[0]) as u128)
-        .wrapping_mul(second.wrapping_add(keys.0[1]) as u128);
+    let second = if len <= 8 { len as u64 } else { load_partial_word(name, 8) };
+    let mut acc = (first.wrapping_add(keys.0[0]) as u128).wrapping_mul(second.wrapping_add(keys.0[1]) as u128);
     if len > 8 {
-        acc = acc.wrapping_add(
-            ((len as u64).wrapping_add(keys.0[2]) as u128).wrapping_mul(keys.0[3] as u128),
-        );
+        acc = acc.wrapping_add(((len as u64).wrapping_add(keys.0[2]) as u128).wrapping_mul(keys.0[3] as u128));
     }
     (acc as u64) ^ ((acc >> 64) as u64)
 }
@@ -334,13 +306,7 @@ pub fn c_str_hash2<'a>(keys: &NameHashKeys, strtab: &'a [u8], offset: u32) -> (&
                 i += 8;
             }
             if i < len {
-                nh_push(
-                    load_partial_word(name, i),
-                    &mut wi,
-                    &mut pending,
-                    &mut acc,
-                    keys,
-                );
+                nh_push(load_partial_word(name, i), &mut wi, &mut pending, &mut acc, keys);
             }
         }
         nh_push(len as u64, &mut wi, &mut pending, &mut acc, keys);
@@ -419,15 +385,11 @@ impl NameHashContext {
     /// keys.
     pub fn install(&self, keys: &[u64; NH_KEY_WORDS]) -> bool {
         self.keys.set(Box::new(NameHashKeys(*keys))).is_ok()
-            || self
-                .keys
-                .get()
-                .is_some_and(|current| current.words() == keys)
+            || self.keys.get().is_some_and(|current| current.words() == keys)
     }
 
     pub fn keys(&self) -> &NameHashKeys {
-        self.keys
-            .get_or_init(|| Box::new(NameHashKeys(generate_nh_keys(self as *const _ as u64))))
+        self.keys.get_or_init(|| Box::new(NameHashKeys(generate_nh_keys(self as *const _ as u64))))
     }
 }
 
@@ -479,15 +441,8 @@ const _: [(); 32] = [(); std::mem::size_of::<MetadataIdentity>()];
 #[cfg(unix)]
 pub fn metadata_identity(md: &std::fs::Metadata) -> MetadataIdentity {
     use std::os::unix::fs::MetadataExt;
-    let mtime_ns = (md.mtime() as u64)
-        .wrapping_mul(1_000_000_000)
-        .wrapping_add(md.mtime_nsec() as u64);
-    MetadataIdentity {
-        size: md.len(),
-        mtime_ns,
-        inode: md.ino(),
-        device: md.dev(),
-    }
+    let mtime_ns = (md.mtime() as u64).wrapping_mul(1_000_000_000).wrapping_add(md.mtime_nsec() as u64);
+    MetadataIdentity { size: md.len(), mtime_ns, inode: md.ino(), device: md.dev() }
 }
 
 /// A file's status-change time (ctime) in nanoseconds: what an in-place
@@ -497,9 +452,7 @@ pub fn metadata_identity(md: &std::fs::Metadata) -> MetadataIdentity {
 #[cfg(unix)]
 pub fn change_time_ns(md: &std::fs::Metadata) -> u64 {
     use std::os::unix::fs::MetadataExt;
-    (md.ctime() as u64)
-        .wrapping_mul(1_000_000_000)
-        .wrapping_add(md.ctime_nsec() as u64)
+    (md.ctime() as u64).wrapping_mul(1_000_000_000).wrapping_add(md.ctime_nsec() as u64)
 }
 
 #[cfg(windows)]
@@ -534,23 +487,15 @@ pub struct NoteTime {
 #[cfg(unix)]
 pub fn note_time(md: &std::fs::Metadata) -> NoteTime {
     use std::os::unix::fs::MetadataExt;
-    let ctime_ns = (md.ctime() as u64)
-        .wrapping_mul(1_000_000_000)
-        .wrapping_add(md.ctime_nsec() as u64);
-    NoteTime {
-        mtime_ns: metadata_identity(md).mtime_ns,
-        stamp: fold_stamp(md.ino(), ctime_ns),
-    }
+    let ctime_ns = (md.ctime() as u64).wrapping_mul(1_000_000_000).wrapping_add(md.ctime_nsec() as u64);
+    NoteTime { mtime_ns: metadata_identity(md).mtime_ns, stamp: fold_stamp(md.ino(), ctime_ns) }
 }
 
 /// Windows has no ctime: a replacement shows as a new creation time.
 #[cfg(windows)]
 pub fn note_time(md: &std::fs::Metadata) -> NoteTime {
     use std::os::windows::fs::MetadataExt;
-    NoteTime {
-        mtime_ns: metadata_identity(md).mtime_ns,
-        stamp: fold_stamp(md.creation_time(), 0),
-    }
+    NoteTime { mtime_ns: metadata_identity(md).mtime_ns, stamp: fold_stamp(md.creation_time(), 0) }
 }
 
 /// A file's size and the times a relink cache records, by path. Windows
@@ -563,20 +508,16 @@ pub fn path_note_time(path: &std::path::Path) -> Option<(u64, NoteTime)> {
     use std::os::windows::ffi::OsStrExt;
     use windows_sys::Win32::Foundation::FILETIME;
     use windows_sys::Win32::Storage::FileSystem::{
-        FILE_ATTRIBUTE_DIRECTORY, FILE_ATTRIBUTE_REPARSE_POINT, GetFileAttributesExW,
-        GetFileExInfoStandard, WIN32_FILE_ATTRIBUTE_DATA,
+        FILE_ATTRIBUTE_DIRECTORY, FILE_ATTRIBUTE_REPARSE_POINT, GetFileAttributesExW, GetFileExInfoStandard,
+        WIN32_FILE_ATTRIBUTE_DATA,
     };
     let wide: Vec<u16> = path.as_os_str().encode_wide().chain([0]).collect();
     // SAFETY: an all-zero WIN32_FILE_ATTRIBUTE_DATA is valid plain data.
     let mut data: WIN32_FILE_ATTRIBUTE_DATA = unsafe { std::mem::zeroed() };
     // SAFETY: `wide` is NUL-terminated and `data` is the standard level's
     // output structure.
-    let read = unsafe {
-        GetFileAttributesExW(wide.as_ptr(), GetFileExInfoStandard, (&raw mut data).cast())
-    };
-    if read == 0
-        || data.dwFileAttributes & (FILE_ATTRIBUTE_DIRECTORY | FILE_ATTRIBUTE_REPARSE_POINT) != 0
-    {
+    let read = unsafe { GetFileAttributesExW(wide.as_ptr(), GetFileExInfoStandard, (&raw mut data).cast()) };
+    if read == 0 || data.dwFileAttributes & (FILE_ATTRIBUTE_DIRECTORY | FILE_ATTRIBUTE_REPARSE_POINT) != 0 {
         return None;
     }
     let ticks = |t: FILETIME| (u64::from(t.dwHighDateTime) << 32) | u64::from(t.dwLowDateTime);
@@ -615,8 +556,7 @@ pub fn racy_at(changed: std::time::SystemTime, now: std::time::SystemTime) -> bo
     const RACY: std::time::Duration = std::time::Duration::from_millis(25);
     let since = changed.duration_since(std::time::UNIX_EPOCH);
     let tick = timestamp_tick(since.unwrap_or_default());
-    now.duration_since(changed)
-        .map_or(true, |age| age < tick + RACY)
+    now.duration_since(changed).map_or(true, |age| age < tick + RACY)
 }
 
 /// The filesystem timestamp tick a time `since` the epoch shows in its
@@ -674,9 +614,7 @@ pub struct WindowsFileIdentity {
 #[cfg(windows)]
 pub fn windows_file_identity(file: &std::fs::File) -> Option<WindowsFileIdentity> {
     use std::os::windows::io::AsRawHandle;
-    use windows_sys::Win32::Storage::FileSystem::{
-        BY_HANDLE_FILE_INFORMATION, GetFileInformationByHandle,
-    };
+    use windows_sys::Win32::Storage::FileSystem::{BY_HANDLE_FILE_INFORMATION, GetFileInformationByHandle};
 
     let mut information = BY_HANDLE_FILE_INFORMATION::default();
     // SAFETY: File owns a live handle and the output record is writable for
@@ -700,10 +638,7 @@ fn generate_nh_keys(context_address: u64) -> [u64; NH_KEY_WORDS] {
         // Weaker, but the scheme degrades toward "hard to predict", never
         // toward wrong linking — equality still requires the length to
         // agree, and sharded tables also require the deterministic route.
-        let t = std::time::SystemTime::UNIX_EPOCH
-            .elapsed()
-            .map(|d| d.as_nanos())
-            .unwrap_or(0);
+        let t = std::time::SystemTime::UNIX_EPOCH.elapsed().map(|d| d.as_nanos()).unwrap_or(0);
         let mut x = (t as u64) ^ context_address.rotate_left(17) ^ 0x9e37_79b9_7f4a_7c15;
         for word in &mut keys {
             // splitmix64
@@ -830,12 +765,7 @@ pub fn stable_input_name(path: &str) -> std::borrow::Cow<'_, str> {
             .strip_prefix("rustc")
             .is_some_and(|tail| tail.len() == 6 && tail.bytes().all(|b| b.is_ascii_alphanumeric()));
     match (random, file) {
-        (true, file) => format!(
-            "{}rustc{}{file}",
-            &path[..start],
-            &directory[parent.len()..]
-        )
-        .into(),
+        (true, file) => format!("{}rustc{}{file}", &path[..start], &directory[parent.len()..]).into(),
         (false, std::borrow::Cow::Owned(file)) => format!("{directory}{file}").into(),
         (false, std::borrow::Cow::Borrowed(_)) => path.into(),
     }
@@ -852,14 +782,8 @@ mod tests {
                 seed.wrapping_add((i as u64).wrapping_mul(0xd6e8_feb8_6659_fd93))
             }));
             for len in 0..=40 {
-                let name: Vec<u8> = (0..len)
-                    .map(|i| ((i * 73 + len * 11) % 255 + 1) as u8)
-                    .collect();
-                let expected = (
-                    name.as_slice(),
-                    name_bytes_hash(&name),
-                    name_confirm(&keys, &name),
-                );
+                let name: Vec<u8> = (0..len).map(|i| ((i * 73 + len * 11) % 255 + 1) as u8).collect();
+                let expected = (name.as_slice(), name_bytes_hash(&name), name_confirm(&keys, &name));
                 for offset in 0..16 {
                     let mut table = vec![0x55; offset];
                     table.extend_from_slice(&name);
@@ -881,18 +805,10 @@ mod tests {
                 table.push(0);
                 assert_eq!(
                     c_str_hash2(&keys, &table, 0),
-                    (
-                        name.as_slice(),
-                        name_bytes_hash(&name),
-                        name_confirm(&keys, &name)
-                    ),
+                    (name.as_slice(), name_bytes_hash(&name), name_confirm(&keys, &name)),
                 );
             }
-            let empty = (
-                b"".as_slice(),
-                name_bytes_hash(b""),
-                name_confirm(&keys, b""),
-            );
+            let empty = (b"".as_slice(), name_bytes_hash(b""), name_confirm(&keys, b""));
             for offset in [0, 1, u32::MAX] {
                 assert_eq!(c_str_hash2(&keys, &[], offset), empty);
             }
@@ -924,11 +840,8 @@ mod tests {
         // Every length through several NH pair/word/chunk boundaries, the 8KB
         // chunk edge (8185..8200 crosses the recursive fallback), and a deep
         // multi-chunk name.
-        let lengths: Vec<usize> = (0..64)
-            .chain([100, 255, 1000, 4095, 4096, 4097])
-            .chain(8185..8200)
-            .chain([16384, 40000])
-            .collect();
+        let lengths: Vec<usize> =
+            (0..64).chain([100, 255, 1000, 4095, 4096, 4097]).chain(8185..8200).chain([16384, 40000]).collect();
         for &len in &lengths {
             for pad in [1usize, 9] {
                 // strtab = [prefix byte][name][NUL][pad garbage] so reads are
@@ -944,20 +857,13 @@ mod tests {
                 assert_eq!(name, name1);
                 assert_eq!(name.len(), len);
                 assert_eq!(h, h1, "routing lane diverged at len {len} pad {pad}");
-                assert_eq!(
-                    c,
-                    name_confirm(keys, name),
-                    "confirm lane diverged at len {len} pad {pad}"
-                );
+                assert_eq!(c, name_confirm(keys, name), "confirm lane diverged at len {len} pad {pad}");
                 assert_eq!(h, name_bytes_hash(name));
             }
         }
         // Degenerate offsets: empty name, offset at/past the end.
         let strtab = b"\0abc\0";
-        assert_eq!(
-            c_str_hash2(keys, strtab, 0),
-            (&b""[..], c_str_hash(strtab, 0).1, name_confirm(keys, b""))
-        );
+        assert_eq!(c_str_hash2(keys, strtab, 0), (&b""[..], c_str_hash(strtab, 0).1, name_confirm(keys, b"")));
         assert_eq!(c_str_hash2(keys, strtab, 5).2, name_confirm(keys, b""));
         assert_eq!(c_str_hash2(keys, strtab, 9).2, name_confirm(keys, b""));
         // Unterminated name running to the end of the strtab.

@@ -26,34 +26,25 @@ pub struct LocalImports<'a> {
 /// that no import, alias or definition supplies while the link defines X
 /// (or X is an alias). lld-link makes such a pointer for every one, before
 /// it collects unreferenced sections.
-fn local_imports<'a>(
-    objects: &'a [CoffObject<'a>],
-    prepared: &Prepared<'a>,
-    imports: &[ShortImport],
-) -> Vec<&'a [u8]> {
+fn local_imports<'a>(objects: &'a [CoffObject<'a>], prepared: &Prepared<'a>, imports: &[ShortImport]) -> Vec<&'a [u8]> {
     let slots = import_addresses(prepared).slots;
-    let imported: FxHashSet<&[u8]> = (imports.iter().map(|import| import.name.as_slice()))
-        .chain(slots.keys().map(|s| s.as_slice()))
-        .collect();
+    let imported: FxHashSet<&[u8]> =
+        (imports.iter().map(|import| import.name.as_slice())).chain(slots.keys().map(|s| s.as_slice())).collect();
     let undefined = (objects.iter()).flat_map(|object| {
         (object.symbols.iter())
             .filter(|symbol| {
-                symbol.storage_class == IMAGE_SYM_CLASS_EXTERNAL
-                    && symbol.section_number == 0
-                    && symbol.value == 0
+                symbol.storage_class == IMAGE_SYM_CLASS_EXTERNAL && symbol.section_number == 0 && symbol.value == 0
             })
             .map(|symbol| object.symbol_name(symbol))
     });
     let aliased = |name: &[u8]| {
-        prepared.coff_weak_by_source.contains_key(name)
-            || prepared.alternate_by_source.contains_key(name)
+        prepared.coff_weak_by_source.contains_key(name) || prepared.alternate_by_source.contains_key(name)
     };
     let mut seen = FxHashSet::default();
     let mut candidates: Vec<&[u8]> = (prepared.forced_symbols.iter().copied())
         .chain(undefined)
         .filter(|&name| {
-            name.strip_prefix(b"__imp_")
-                .is_some_and(|target| !aliased(name) && !imported.contains(target))
+            name.strip_prefix(b"__imp_").is_some_and(|target| !aliased(name) && !imported.contains(target))
                 && seen.insert(name)
         })
         .collect();
@@ -61,9 +52,7 @@ fn local_imports<'a>(
         return candidates;
     }
     // Which of the candidates and their targets the inputs define.
-    let wanted: FxHashSet<&[u8]> = (candidates.iter())
-        .flat_map(|&name| [name, &name[b"__imp_".len()..]])
-        .collect();
+    let wanted: FxHashSet<&[u8]> = (candidates.iter()).flat_map(|&name| [name, &name[b"__imp_".len()..]]).collect();
     let mut defined: FxHashSet<&[u8]> = FxHashSet::default();
     // The names lld-link's symbol table holds as undefined references; only
     // such a name can take its `/ALTERNATENAME`.
@@ -88,9 +77,9 @@ fn local_imports<'a>(
                 IMAGE_SYM_ABSOLUTE => true,
                 // A common symbol (its value is its size).
                 0 => true,
-                number if number > 0 => (prepared.placements[oi])
-                    .get(number as usize - 1)
-                    .is_some_and(|placement| !placement.dropped),
+                number if number > 0 => {
+                    (prepared.placements[oi]).get(number as usize - 1).is_some_and(|placement| !placement.dropped)
+                }
                 _ => false,
             };
             if live {
@@ -139,16 +128,9 @@ pub fn reserve<'a>(
     imports: &[ShortImport],
     lld_link: bool,
 ) -> Result<LocalImports<'a>> {
-    let names = if lld_link {
-        local_imports(objects, prepared, imports)
-    } else {
-        Vec::new()
-    };
+    let names = if lld_link { local_imports(objects, prepared, imports) } else { Vec::new() };
     if names.is_empty() {
-        return Ok(LocalImports {
-            out: None,
-            slots: Vec::new(),
-        });
+        return Ok(LocalImports { out: None, slots: Vec::new() });
     }
     // An `/INCLUDE` of one is satisfied, as one of an import is.
     for &name in &names {
@@ -160,13 +142,8 @@ pub fn reserve<'a>(
     // `.rdata` offsets are 4-aligned; room to align the pointers to 8.
     let (out, offset) = reserve_rdata(prepared, width * names.len() as u64 + width - 4)?;
     let first = offset.next_multiple_of(width);
-    let slots = (names.into_iter().enumerate())
-        .map(|(index, name)| (name, first + index as u64 * width))
-        .collect();
-    Ok(LocalImports {
-        out: Some(out),
-        slots,
-    })
+    let slots = (names.into_iter().enumerate()).map(|(index, name)| (name, first + index as u64 * width)).collect();
+    Ok(LocalImports { out: Some(out), slots })
 }
 
 impl<'a> LocalImports<'a> {
@@ -187,8 +164,7 @@ impl<'a> LocalImports<'a> {
         let warn = |warnings: &mut Vec<String>, file: &str, name: &[u8]| {
             let target = &name[b"__imp_".len()..];
             // lld-link names an alias's target, and a common's object.
-            let source =
-                (symbols.definitions.get(target)).and_then(|definition| definition.source());
+            let source = (symbols.definitions.get(target)).and_then(|definition| definition.source());
             let (target, definer) = match source {
                 Some((object, symbol)) => {
                     let object = &objects[object];
@@ -197,8 +173,7 @@ impl<'a> LocalImports<'a> {
                 }
                 None => (
                     target,
-                    common_definer(objects, target)
-                        .map_or("<internal>", |object| objects[object].name.as_str()),
+                    common_definer(objects, target).map_or("<internal>", |object| objects[object].name.as_str()),
                 ),
             };
             warnings.push(format!(
@@ -206,11 +181,7 @@ impl<'a> LocalImports<'a> {
                 String::from_utf8_lossy(target)
             ));
         };
-        for &name in prepared
-            .forced_symbols
-            .iter()
-            .filter(|name| names.contains(*name))
-        {
+        for &name in prepared.forced_symbols.iter().filter(|name| names.contains(*name)) {
             warn(warnings, "<root>", name);
         }
         for object in objects {
@@ -226,14 +197,8 @@ impl<'a> LocalImports<'a> {
                 }
             }
         }
-        if prepared
-            .debug_plan
-            .as_ref()
-            .is_some_and(|debug| debug.has_pdb())
-        {
-            symbols
-                .local_import_publics
-                .extend(self.slots.iter().map(|&(name, _)| name));
+        if prepared.debug_plan.as_ref().is_some_and(|debug| debug.has_pdb()) {
+            symbols.local_import_publics.extend(self.slots.iter().map(|&(name, _)| name));
         }
         for &(name, offset) in &self.slots {
             symbols.replace_definition(name, Def::synthetic(rva + offset, out));
@@ -271,15 +236,10 @@ impl<'a> LocalImports<'a> {
             let Ok(target) = resolve_name(target, &context, || None) else {
                 bail!("undefined symbol `{}`", String::from_utf8_lossy(name));
             };
-            let address = if target.absolute {
-                target.rva
-            } else {
-                image_base + target.rva
-            };
+            let address = if target.absolute { target.rva } else { image_base + target.rva };
             let at = usize::try_from(section.file_off + offset)?;
             let (bytes, kind) = if prepared.i386 {
-                let address = u32::try_from(address)
-                    .map_err(|e| int_context(e, "i386 address exceeds 32 bits"))?;
+                let address = u32::try_from(address).map_err(|e| int_context(e, "i386 address exceeds 32 bits"))?;
                 (address.to_le_bytes().to_vec(), IMAGE_REL_BASED_HIGHLOW)
             } else {
                 (address.to_le_bytes().to_vec(), IMAGE_REL_BASED_DIR64)

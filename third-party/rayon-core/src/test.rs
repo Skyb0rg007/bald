@@ -29,9 +29,7 @@ fn start_callback_called() {
         b.wait();
     };
 
-    let conf = ThreadPoolBuilder::new()
-        .num_threads(n_threads)
-        .start_handler(start_handler);
+    let conf = ThreadPoolBuilder::new().num_threads(n_threads).start_handler(start_handler);
     let _ = conf.build().unwrap();
 
     // Wait for all the threads to have been scheduled to run.
@@ -56,9 +54,7 @@ fn exit_callback_called() {
         b.wait();
     };
 
-    let conf = ThreadPoolBuilder::new()
-        .num_threads(n_threads)
-        .exit_handler(exit_handler);
+    let conf = ThreadPoolBuilder::new().num_threads(n_threads).exit_handler(exit_handler);
     {
         let _ = conf.build().unwrap();
         // Drop the pool so it stops the running threads.
@@ -202,21 +198,12 @@ fn cleared_current_thread() -> Result<(), ThreadPoolBuildError> {
 #[test]
 fn short_idle_search_preserves_nested_work_and_wakeup() {
     for current in [false, true] {
-        let builder = ThreadPoolBuilder::new()
-            .num_threads(4)
-            .short_idle_search(true);
-        let pool = if current {
-            builder.use_current_thread().build().unwrap()
-        } else {
-            builder.build().unwrap()
-        };
+        let builder = ThreadPoolBuilder::new().num_threads(4).short_idle_search(true);
+        let pool = if current { builder.use_current_thread().build().unwrap() } else { builder.build().unwrap() };
         for round in 0..16 {
             std::thread::sleep(std::time::Duration::from_millis(1));
             let result = pool.install(|| {
-                crate::join(
-                    || crate::join(|| round + 1, || round + 2),
-                    || crate::join(|| round + 3, || round + 4),
-                )
+                crate::join(|| crate::join(|| round + 1, || round + 2), || crate::join(|| round + 3, || round + 4))
             });
             assert_eq!(result, ((round + 1, round + 2), (round + 3, round + 4)));
         }
@@ -226,21 +213,12 @@ fn short_idle_search_preserves_nested_work_and_wakeup() {
 #[test]
 fn empty_queue_hint_preserves_nested_work_and_wakeup() {
     for current in [false, true] {
-        let builder = ThreadPoolBuilder::new()
-            .num_threads(4)
-            .skip_empty_stealers(true);
-        let pool = if current {
-            builder.use_current_thread().build().unwrap()
-        } else {
-            builder.build().unwrap()
-        };
+        let builder = ThreadPoolBuilder::new().num_threads(4).skip_empty_stealers(true);
+        let pool = if current { builder.use_current_thread().build().unwrap() } else { builder.build().unwrap() };
         for round in 0..16 {
             std::thread::sleep(std::time::Duration::from_millis(1));
             let result = pool.install(|| {
-                crate::join(
-                    || crate::join(|| round + 1, || round + 2),
-                    || crate::join(|| round + 3, || round + 4),
-                )
+                crate::join(|| crate::join(|| round + 1, || round + 2), || crate::join(|| round + 3, || round + 4))
             });
             assert_eq!(result, ((round + 1, round + 2), (round + 3, round + 4)));
         }

@@ -10,18 +10,13 @@ use rustc_hash::FxHashSet;
 use std::sync::atomic::{AtomicU64, Ordering};
 
 fn lengths(names: &[&[u8]]) -> u64 {
-    names
-        .iter()
-        .fold(0, |bits, name| bits | 1u64 << name.len().min(63))
+    names.iter().fold(0, |bits, name| bits | 1u64 << name.len().min(63))
 }
 
 /// Only requested names are needed. Stop the parallel search when all have
 /// witnesses; an absent name still scans every input. The wide fallback
 /// retains the full collector without imposing a bound on accepted inputs.
-pub fn present<'link>(
-    files: &[FileRef<'link>],
-    requested: &[&'link [u8]],
-) -> FxHashSet<&'link [u8]> {
+pub fn present<'link>(files: &[FileRef<'link>], requested: &[&'link [u8]]) -> FxHashSet<&'link [u8]> {
     let mut names = requested.to_vec();
     names.retain(|name| name.first().is_some_and(identifier_prefix));
     names.sort_unstable();
@@ -35,11 +30,7 @@ pub fn present<'link>(
         found.retain(|name| names.binary_search(name).is_ok());
         return found;
     }
-    let all = if names.len() == 64 {
-        u64::MAX
-    } else {
-        (1u64 << names.len()) - 1
-    };
+    let all = if names.len() == 64 { u64::MAX } else { (1u64 << names.len()) - 1 };
     // Bits only accumulate witnesses. Stale relaxed loads may repeat work;
     // cancellation requires every bit, and the parallel join precedes reads.
     let found = AtomicU64::new(0);
@@ -62,25 +53,13 @@ pub fn present<'link>(
             return Ok(());
         }
         let seen = scan(candidates(object, lengths), &names, possible);
-        if seen != 0 && found.fetch_or(seen, Ordering::Relaxed) | seen == all {
-            Err(())
-        } else {
-            Ok(())
-        }
+        if seen != 0 && found.fetch_or(seen, Ordering::Relaxed) | seen == all { Err(()) } else { Ok(()) }
     });
     let bits = found.into_inner();
-    names
-        .into_iter()
-        .enumerate()
-        .filter_map(|(i, name)| (bits & (1u64 << i) != 0).then_some(name))
-        .collect()
+    names.into_iter().enumerate().filter_map(|(i, name)| (bits & (1u64 << i) != 0).then_some(name)).collect()
 }
 
-fn scan<'a>(
-    candidates: impl Iterator<Item = &'a [u8]>,
-    names: &[&[u8]],
-    mut remaining: u64,
-) -> u64 {
+fn scan<'a>(candidates: impl Iterator<Item = &'a [u8]>, names: &[&[u8]], mut remaining: u64) -> u64 {
     let mut seen = 0;
     for candidate in candidates {
         let mut pending = remaining;
@@ -118,17 +97,13 @@ fn allocated<'link>(files: &[FileRef<'link>], lengths: u64) -> FxHashSet<&'link 
     per_file.into_iter().flatten().collect()
 }
 
-fn candidates<'a, 'link: 'a>(
-    object: &'a ObjectFile<'link>,
-    lengths: u64,
-) -> impl Iterator<Item = &'link [u8]> + 'a {
+fn candidates<'a, 'link: 'a>(object: &'a ObjectFile<'link>, lengths: u64) -> impl Iterator<Item = &'link [u8]> + 'a {
     let candidate = move |index: usize| {
         let header = object.sections.get(index)?;
-        let length_matches = object.sec_name_lens.get(index).is_none_or(|length| {
-            length
-                .get()
-                .is_none_or(|length| lengths & (1u64 << length.min(63)) != 0)
-        });
+        let length_matches = object
+            .sec_name_lens
+            .get(index)
+            .is_none_or(|length| length.get().is_none_or(|length| lengths & (1u64 << length.min(63)) != 0));
         length_matches.then_some(header)
     };
     // Sparse matching lengths need explicit header prefetching. Each result
@@ -136,9 +111,7 @@ fn candidates<'a, 'link: 'a>(
     const AHEAD: usize = 8;
     let mut ring = [false; AHEAD];
     for (index, slot) in ring.iter_mut().enumerate() {
-        *slot = candidate(index)
-            .inspect(|header| prefetch_read(*header))
-            .is_some();
+        *slot = candidate(index).inspect(|header| prefetch_read(*header)).is_some();
     }
     (0..object.sections.len()).filter_map(move |index| {
         let ahead = candidate(index + AHEAD);
@@ -149,11 +122,7 @@ fn candidates<'a, 'link: 'a>(
             return None;
         }
         let header = &object.sections[index];
-        object
-            .shstrtab
-            .get(header.sh_name as usize)
-            .is_some_and(identifier_prefix)
-            .then(|| object.section_name(header))
+        object.shstrtab.get(header.sh_name as usize).is_some_and(identifier_prefix).then(|| object.section_name(header))
     })
 }
 
@@ -163,9 +132,8 @@ pub fn dso_markers<'a, 'link: 'a>(
     files: &[FileRef<'link>],
     references: impl Iterator<Item = &'link [u8]>,
 ) -> Vec<&'link [u8]> {
-    let mut markers: Vec<(&[u8], &[u8])> = references
-        .filter_map(|name| Some((name, start_stop_target(name)?)))
-        .collect();
+    let mut markers: Vec<(&[u8], &[u8])> =
+        references.filter_map(|name| Some((name, start_stop_target(name)?))).collect();
     if !markers.is_empty() {
         let requested: Vec<_> = markers.iter().map(|(_, section)| *section).collect();
         let names = present(files, &requested);
@@ -176,7 +144,12 @@ pub fn dso_markers<'a, 'link: 'a>(
 
 /// In LLD an explicit C-identifier description is a marker target even empty.
 pub fn script_present(script: Option<&bald_script_sections::Sections>, name: &[u8]) -> bool {
-    script.is_some_and(|script| script.commands().iter().enumerate().any(|(index, command)| !script.dropped(index) && matches!(command, bald_script_sections::Command::Output(output) if output.name.as_bytes() == name)))
+    script.is_some_and(|script| {
+        script.commands().iter().enumerate().any(|(index, command)| {
+            !script.dropped(index)
+                && matches!(command, bald_script_sections::Command::Output(output) if output.name.as_bytes() == name)
+        })
+    })
 }
 
 /// Encapsulation markers take the more restrictive of their requested and
@@ -199,12 +172,7 @@ pub fn alloc_output_names<'link>(files: &[FileRef<'link>]) -> Vec<&'link [u8]> {
                 .sections
                 .iter()
                 .filter(|section| section.sh_flags & SHF_ALLOC != 0)
-                .map(|section| {
-                    bald_layout_bin_names::output_name_from(
-                        object.name,
-                        object.section_name(section),
-                    )
-                })
+                .map(|section| bald_layout_bin_names::output_name_from(object.name, object.section_name(section)))
                 .collect()
         })
         .collect();
@@ -250,16 +218,9 @@ mod tests {
                 })
                 .collect();
             let expected = names.iter().enumerate().fold(0, |bits, (index, name)| {
-                bits | if remaining & (1u64 << index) != 0 && candidates.contains(name) {
-                    1u64 << index
-                } else {
-                    0
-                }
+                bits | if remaining & (1u64 << index) != 0 && candidates.contains(name) { 1u64 << index } else { 0 }
             });
-            assert_eq!(
-                scan(candidates.iter().copied(), &names, remaining),
-                expected
-            );
+            assert_eq!(scan(candidates.iter().copied(), &names, remaining), expected);
         }
     }
 }

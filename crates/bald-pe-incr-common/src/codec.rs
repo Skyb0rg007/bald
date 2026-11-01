@@ -2,10 +2,7 @@
 use crate::Arena;
 use bald_cache_codec::Cursor;
 pub fn encode(arena: Arena) -> Option<Vec<u8>> {
-    if arena.capacity == 0
-        || !arena.alignment.is_power_of_two()
-        || arena.offset.checked_add(arena.capacity).is_none()
-    {
+    if arena.capacity == 0 || !arena.alignment.is_power_of_two() || arena.offset.checked_add(arena.capacity).is_none() {
         return None;
     }
     let mut bytes = b"PECOMAR1".to_vec();
@@ -25,12 +22,7 @@ pub fn decode(bytes: &[u8]) -> Option<Arena> {
     if c.array::<4>()? != [0; 4] {
         return None;
     }
-    let arena = Arena {
-        output,
-        offset: c.word()?,
-        capacity: c.word()?,
-        alignment: c.word()?,
-    };
+    let arena = Arena { output, offset: c.word()?, capacity: c.word()?, alignment: c.word()? };
     (c.is_done()
         && arena.capacity != 0
         && arena.alignment.is_power_of_two()

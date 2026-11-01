@@ -9,10 +9,8 @@ use std::collections::hash_map::Entry;
 /// lld-link's first contribution of a module that has none of its own (the
 /// linker module, or an import library's `<dll>` one): no section, size -1,
 /// module -1.
-pub const NO_CONTRIBUTION: [u8; 28] = [
-    0xff, 0xff, 0, 0, 0, 0, 0, 0, 0xff, 0xff, 0xff, 0xff, 0, 0, 0, 0, 0xff, 0xff, 0, 0, 0, 0, 0, 0,
-    0, 0, 0, 0,
-];
+pub const NO_CONTRIBUTION: [u8; 28] =
+    [0xff, 0xff, 0, 0, 0, 0, 0, 0, 0xff, 0xff, 0xff, 0xff, 0, 0, 0, 0, 0xff, 0xff, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0];
 
 /// One DBI module record.
 pub struct DbiModule<'a> {
@@ -40,11 +38,7 @@ pub struct DbiExtra<'a> {
     pub old_fpo: Option<u16>,
 }
 
-pub fn dbi_stream(
-    machine: u16,
-    modules: &[DbiModule<'_>],
-    extra: &DbiExtra<'_>,
-) -> Result<Vec<u8>> {
+pub fn dbi_stream(machine: u16, modules: &[DbiModule<'_>], extra: &DbiExtra<'_>) -> Result<Vec<u8>> {
     let mut out = vec![0u8; 64];
     for module in modules {
         let start = out.len();
@@ -62,9 +56,7 @@ pub fn dbi_stream(
                 .map_err(|e| int_context(e, "too many source files in one PDB module"))?,
         );
         put32(&mut out, start + 60, module.ec_name);
-        out.extend_from_slice(&bald_input_file_name::restore(
-            module.module_name.as_bytes(),
-        ));
+        out.extend_from_slice(&bald_input_file_name::restore(module.module_name.as_bytes()));
         out.push(0);
         out.extend_from_slice(&bald_input_file_name::restore(module.obj_name.as_bytes()));
         out.push(0);
@@ -82,49 +74,20 @@ pub fn dbi_stream(
     put16(&mut out, 14, 0x8e0b);
     put16(&mut out, 16, extra.global_index + 1); // publics stream
     put16(&mut out, 20, extra.global_index + 2); // symbol-record stream
-    put32(
-        &mut out,
-        24,
-        u32::try_from(modules_size).map_err(|e| int_context(e, "PDB module table is too large"))?,
-    );
-    put32(
-        &mut out,
-        36,
-        u32::try_from(file_info.len())
-            .map_err(|e| int_context(e, "PDB file table is too large"))?,
-    );
-    put32(
-        &mut out,
-        28,
-        u32::try_from(extra.section_contributions.len())?,
-    );
+    put32(&mut out, 24, u32::try_from(modules_size).map_err(|e| int_context(e, "PDB module table is too large"))?);
+    put32(&mut out, 36, u32::try_from(file_info.len()).map_err(|e| int_context(e, "PDB file table is too large"))?);
+    put32(&mut out, 28, u32::try_from(extra.section_contributions.len())?);
     put32(&mut out, 32, u32::try_from(extra.section_map.len())?);
     put32(&mut out, 48, 22); // eleven optional-debug stream indices
     // The EC name table (module NIs address it): the PDB path for the
     // linker module, else empty.
     let ec_names = extra.linker_pdb.map_or_else(
-        || {
-            vec![
-                0xfe, 0xef, 0xfe, 0xef, 1, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
-                0,
-            ]
-        },
+        || vec![0xfe, 0xef, 0xfe, 0xef, 1, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0],
         bald_pdb_linker::ec_names,
     );
-    put32(
-        &mut out,
-        52,
-        u32::try_from(ec_names.len())
-            .map_err(|e| int_context(e, "PDB EC name table is too large"))?,
-    );
+    put32(&mut out, 52, u32::try_from(ec_names.len()).map_err(|e| int_context(e, "PDB EC name table is too large"))?);
     put16(&mut out, 58, machine);
-    out.reserve(
-        extra.section_contributions.len()
-            + extra.section_map.len()
-            + file_info.len()
-            + ec_names.len()
-            + 22,
-    );
+    out.reserve(extra.section_contributions.len() + extra.section_map.len() + file_info.len() + ec_names.len() + 22);
     out.extend_from_slice(&extra.section_contributions);
     out.extend_from_slice(&extra.section_map);
     out.extend_from_slice(&file_info);
@@ -149,11 +112,7 @@ pub fn dbi_stream(
 /// records `order` lists by index in the contributions (the inputs first),
 /// and, for a module's first contribution, the copy in the module's
 /// record; 0 where there is none.
-pub fn crc_positions(
-    dbi: &[u8],
-    order: &[u32],
-    inputs: &[bald_pdb_model::Contribution],
-) -> Result<Vec<[usize; 2]>> {
+pub fn crc_positions(dbi: &[u8], order: &[u32], inputs: &[bald_pdb_model::Contribution]) -> Result<Vec<[usize; 2]>> {
     let at32 = |at: usize| -> Result<usize> {
         let bytes = dbi.get(at..at + 4).context("truncated DBI stream")?;
         Ok(u32::from_le_bytes(bytes.try_into().unwrap()) as usize)
@@ -187,33 +146,22 @@ pub fn crc_positions(
 /// The offset just past the NUL that ends the string at `at`.
 fn string_end(bytes: &[u8], at: usize) -> Result<usize> {
     let tail = bytes.get(at..).context("truncated DBI module record")?;
-    let nul = tail
-        .iter()
-        .position(|&b| b == 0)
-        .context("unterminated DBI module name")?;
+    let nul = tail.iter().position(|&b| b == 0).context("unterminated DBI module name")?;
     Ok(at + nul + 1)
 }
 
 #[inline(never)]
 fn build_file_info(modules: &[DbiModule<'_>]) -> Result<Vec<u8>> {
     let total = modules.iter().try_fold(0usize, |total, module| {
-        total
-            .checked_add(module.sources.len())
-            .context("PDB source-file count overflows usize")
+        total.checked_add(module.sources.len()).context("PDB source-file count overflows usize")
     })?;
     let mut out = Vec::new();
-    push16(
-        &mut out,
-        u16::try_from(modules.len()).map_err(|e| int_context(e, "PDB module count exceeds u16"))?,
-    );
+    push16(&mut out, u16::try_from(modules.len()).map_err(|e| int_context(e, "PDB module count exceeds u16"))?);
     // NumSourceFiles is a legacy, saturated count of unique names. Readers
     // derive the actual offset-array length from the per-module file counts.
     push16(&mut out, 0);
     for index in 0..modules.len() {
-        push16(
-            &mut out,
-            u16::try_from(index).map_err(|e| int_context(e, "PDB module index exceeds u16"))?,
-        );
+        push16(&mut out, u16::try_from(index).map_err(|e| int_context(e, "PDB module index exceeds u16"))?);
     }
     for module in modules {
         push16(
@@ -223,12 +171,8 @@ fn build_file_info(modules: &[DbiModule<'_>]) -> Result<Vec<u8>> {
         );
     }
     let offsets_at = out.len();
-    let offsets_size = total
-        .checked_mul(4)
-        .context("PDB source-file offset table overflows usize")?;
-    let offsets_end = offsets_at
-        .checked_add(offsets_size)
-        .context("PDB source-file offset table overflows usize")?;
+    let offsets_size = total.checked_mul(4).context("PDB source-file offset table overflows usize")?;
+    let offsets_end = offsets_at.checked_add(offsets_size).context("PDB source-file offset table overflows usize")?;
     out.resize(offsets_end, 0);
     let mut name_bytes = Vec::new();
     let mut names = FxHashMap::default();
@@ -238,8 +182,8 @@ fn build_file_info(modules: &[DbiModule<'_>]) -> Result<Vec<u8>> {
             let offset = match names.entry(source.as_str()) {
                 Entry::Occupied(entry) => *entry.get(),
                 Entry::Vacant(entry) => {
-                    let offset = u32::try_from(name_bytes.len())
-                        .map_err(|e| int_context(e, "PDB source names exceed 4 GiB"))?;
+                    let offset =
+                        u32::try_from(name_bytes.len()).map_err(|e| int_context(e, "PDB source names exceed 4 GiB"))?;
                     entry.insert(offset);
                     name_bytes.extend_from_slice(&bald_input_file_name::restore(source.as_bytes()));
                     name_bytes.push(0);

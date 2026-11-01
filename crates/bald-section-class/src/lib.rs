@@ -25,8 +25,8 @@ impl SectionClass {
     #[inline]
     pub fn of(shdr: &Shdr) -> Self {
         use bald_elf_types::{
-            SHF_ALLOC, SHF_MERGE, SHT_CREL, SHT_GROUP, SHT_LLVM_ADDRSIG, SHT_NOBITS, SHT_NULL,
-            SHT_PROGBITS, SHT_REL, SHT_RELA, SHT_STRTAB, SHT_SYMTAB, SHT_SYMTAB_SHNDX,
+            SHF_ALLOC, SHF_MERGE, SHT_CREL, SHT_GROUP, SHT_LLVM_ADDRSIG, SHT_NOBITS, SHT_NULL, SHT_PROGBITS, SHT_REL,
+            SHT_RELA, SHT_STRTAB, SHT_SYMTAB, SHT_SYMTAB_SHNDX,
         };
         let mut class = 0;
         if shdr.sh_flags & SHF_ALLOC != 0 {
@@ -39,10 +39,9 @@ impl SectionClass {
         if shdr.sh_type == SHT_PROGBITS {
             return Self(class | Self::COPIED | Self::NAMED);
         }
-        let metadata = matches!(
-            shdr.sh_type,
-            SHT_NULL | SHT_SYMTAB | SHT_STRTAB | SHT_REL | SHT_RELA | SHT_CREL | SHT_GROUP
-        ) || matches!(shdr.sh_type, SHT_SYMTAB_SHNDX | SHT_LLVM_ADDRSIG);
+        let metadata =
+            matches!(shdr.sh_type, SHT_NULL | SHT_SYMTAB | SHT_STRTAB | SHT_REL | SHT_RELA | SHT_CREL | SHT_GROUP)
+                || matches!(shdr.sh_type, SHT_SYMTAB_SHNDX | SHT_LLVM_ADDRSIG);
         if !metadata && shdr.sh_type != SHT_NOBITS {
             class |= Self::COPIED;
         }
@@ -66,9 +65,7 @@ impl SectionClass {
         let mut bytes = 0u64;
         for (class, header) in classes.iter_mut().zip(headers) {
             if header.sh_type == bald_elf_types::SHT_STRTAB
-                && names
-                    .get(header.sh_name as usize..)
-                    .is_some_and(|name| name.starts_with(b".stabstr\0"))
+                && names.get(header.sh_name as usize..).is_some_and(|name| name.starts_with(b".stabstr\0"))
             {
                 class.0 |= Self::COPIED | Self::NAMED;
                 bytes = bytes.saturating_add(header.sh_size);
@@ -202,8 +199,7 @@ pub fn keeps_pin(name: &[u8], shdr: &Shdr, lld: bool, replacing: bool) -> bool {
     if replacing && !lld && is_pinned(name, shdr) {
         return shdr.sh_flags & SHF_GNU_RETAIN != 0
             || shdr.sh_type == bald_elf_types::SHT_NOTE
-                && shdr.sh_flags & (bald_elf_types::SHF_GROUP | bald_elf_types::SHF_LINK_ORDER)
-                    == 0;
+                && shdr.sh_flags & (bald_elf_types::SHF_GROUP | bald_elf_types::SHF_LINK_ORDER) == 0;
     }
     !is_pinned(name, shdr) || is_pinned_for(name, shdr, lld)
 }
@@ -226,18 +222,13 @@ pub fn is_pinned_for(name: &[u8], shdr: &Shdr, lld: bool) -> bool {
         return false;
     }
     use bald_elf_types::{
-        SHF_ALLOC, SHF_GROUP, SHF_LINK_ORDER, SHT_FINI_ARRAY, SHT_INIT_ARRAY, SHT_NOTE,
-        SHT_PREINIT_ARRAY,
+        SHF_ALLOC, SHF_GROUP, SHF_LINK_ORDER, SHT_FINI_ARRAY, SHT_INIT_ARRAY, SHT_NOTE, SHT_PREINIT_ARRAY,
     };
     if shdr.sh_flags & SHF_GNU_RETAIN != 0
         || (shdr.sh_type == SHT_NOTE
             && shdr.sh_flags & (SHF_GROUP | SHF_LINK_ORDER) == 0
             && (!lld || shdr.sh_flags & SHF_ALLOC != 0))
-        || (lld
-            && matches!(
-                shdr.sh_type,
-                SHT_INIT_ARRAY | SHT_FINI_ARRAY | SHT_PREINIT_ARRAY
-            ))
+        || (lld && matches!(shdr.sh_type, SHT_INIT_ARRAY | SHT_FINI_ARRAY | SHT_PREINIT_ARRAY))
     {
         return true;
     }
@@ -259,8 +250,7 @@ pub fn is_pinned_for(name: &[u8], shdr: &Shdr, lld: bool) -> bool {
 #[inline]
 pub fn gc_source_header(header: &Shdr) -> bool {
     header.sh_flags & (bald_elf_types::SHF_ALLOC | bald_elf_types::SHF_LINK_ORDER) != 0
-        || header.sh_type == bald_elf_types::SHT_NOTE
-            && header.sh_flags & bald_elf_types::SHF_GROUP == 0
+        || header.sh_type == bald_elf_types::SHT_NOTE && header.sh_flags & bald_elf_types::SHF_GROUP == 0
 }
 
 #[cfg(test)]
@@ -286,20 +276,10 @@ mod tests {
             assert!(!keeps_pin_with_script(name, &header, false, false));
             assert!(keeps_pin_with_script(name, &header, false, true));
             assert_eq!(keeps_pin_with_script(name, &header, true, false), lld_keeps);
-            assert!(keeps_pin_with_script(
-                name,
-                &shdr(SHF_GNU_RETAIN),
-                false,
-                false
-            ));
+            assert!(keeps_pin_with_script(name, &shdr(SHF_GNU_RETAIN), false, false));
         }
         // A CIE personality edge is in pre.pinned but is not an implicit root.
-        assert!(keeps_pin_with_script(
-            b".text.personality",
-            &shdr(2),
-            false,
-            false
-        ));
+        assert!(keeps_pin_with_script(b".text.personality", &shdr(2), false, false));
         let mut array = shdr(2);
         array.sh_type = bald_elf_types::SHT_INIT_ARRAY;
         assert!(!keeps_pin_with_script(b".custom", &array, false, false));
@@ -327,29 +307,14 @@ mod tests {
         };
         use bald_elf_types::{SHF_GROUP, SHT_INIT_ARRAY, SHT_NOTE};
         assert!(is_pinned(b".mynote", &typed(SHT_NOTE, SHF_ALLOC)));
-        assert!(!is_pinned(
-            b".mynote",
-            &typed(SHT_NOTE, SHF_ALLOC | SHF_GROUP)
-        ));
+        assert!(!is_pinned(b".mynote", &typed(SHT_NOTE, SHF_ALLOC | SHF_GROUP)));
         assert!(is_pinned(b".myinit", &typed(SHT_INIT_ARRAY, SHF_ALLOC)));
         let class = SectionClass::of(&alloc);
         assert_eq!(class.gc_name(), None);
-        assert_eq!(
-            class.with_gc_name(b".init", &alloc).gc_name(),
-            Some((true, false, false))
-        );
-        assert_eq!(
-            class.with_gc_name(b".eh_frame.x", &alloc).gc_name(),
-            Some((false, true, false))
-        );
-        assert_eq!(
-            class.with_gc_name(b".eh_frame_hdr", &alloc).gc_name(),
-            Some((false, false, false))
-        );
-        assert_eq!(
-            class.with_gc_name(b".sframe", &alloc).gc_name(),
-            Some((false, false, true))
-        );
+        assert_eq!(class.with_gc_name(b".init", &alloc).gc_name(), Some((true, false, false)));
+        assert_eq!(class.with_gc_name(b".eh_frame.x", &alloc).gc_name(), Some((false, true, false)));
+        assert_eq!(class.with_gc_name(b".eh_frame_hdr", &alloc).gc_name(), Some((false, false, false)));
+        assert_eq!(class.with_gc_name(b".sframe", &alloc).gc_name(), Some((false, false, true)));
     }
 }
 
@@ -359,9 +324,7 @@ mod tests {
 pub fn stabs_strings(header: &Shdr, names: &[u8], lld: bool) -> bool {
     header.sh_type == bald_elf_types::SHT_STRTAB
         && !lld
-        && names
-            .get(header.sh_name as usize..)
-            .is_some_and(|tail| tail.starts_with(b".stabstr\0"))
+        && names.get(header.sh_name as usize..).is_some_and(|tail| tail.starts_with(b".stabstr\0"))
 }
 
 #[cfg(test)]
@@ -373,16 +336,10 @@ mod stabs_payload {
 
     #[test]
     fn only_gnu_object_owned_stabstr_is_payload() {
-        let header = Shdr {
-            sh_type: SHT_STRTAB,
-            sh_name: 1,
-            ..Shdr::zeroed()
-        };
-        for (name, exact) in [
-            (b"\0.stabstr\0".as_slice(), true),
-            (b"\0.stabstr.extra\0", false),
-            (b"\0.strtab\0", false),
-        ] {
+        let header = Shdr { sh_type: SHT_STRTAB, sh_name: 1, ..Shdr::zeroed() };
+        for (name, exact) in
+            [(b"\0.stabstr\0".as_slice(), true), (b"\0.stabstr.extra\0", false), (b"\0.strtab\0", false)]
+        {
             for lld in [false, true] {
                 let class = SectionClass::for_input(&header, name, lld);
                 assert_eq!(class.named(), exact && !lld);

@@ -9,8 +9,8 @@ use rustc_hash::FxHashMap;
 
 use bald_elf_abi::{Rela, Sym};
 use bald_elf_types::{
-    Arch, EM_X86_64, R_RISCV_CALL, R_RISCV_CALL_PLT, R_RISCV_JAL, R_RISCV_RVC_JUMP, R_X86_64_PC32,
-    R_X86_64_PLT32, SHF_ALLOC, SHF_EXECINSTR, SHT_RELA, STB_LOCAL, STT_SECTION,
+    Arch, EM_X86_64, R_RISCV_CALL, R_RISCV_CALL_PLT, R_RISCV_JAL, R_RISCV_RVC_JUMP, R_X86_64_PC32, R_X86_64_PLT32,
+    SHF_ALLOC, SHF_EXECINSTR, SHT_RELA, STB_LOCAL, STT_SECTION,
 };
 use bald_input_storage::LinkStorage;
 use bald_input_types::{FileId, FileRef, InputSectionId, InputSymbolId, ObjectFile, SymbolId};
@@ -24,10 +24,7 @@ pub struct EmitRelocInputs<'a, 'link> {
     pub files: &'a [FileRef<'link>],
     pub resolution: &'a Resolution<'link>,
     pub deletions: &'a Deletions,
-    pub eh: (
-        Option<OutputSectionId>,
-        &'a bald_layout_script_types::EhFrames,
-    ),
+    pub eh: (Option<OutputSectionId>, &'a bald_layout_script_types::EhFrames),
     pub emit_reloc_secs: &'a [OutputRelocationPlan],
     pub emit_symtab: bool,
     pub outsecs: &'a [OutputSection],
@@ -130,10 +127,7 @@ pub fn build<'link>(inputs: EmitRelocInputs<'_, 'link>) -> Result<EmitRelocOutpu
     let first_global_out = (1 + n_file_locals + section_syms.len()) as u32;
     let mut global_sym: Vec<u32> = vec![0; resolution.globals.len()];
     let mut local_slot = 0u32;
-    let mut slot = global_present
-        .iter()
-        .filter(|&&present| present == 2)
-        .count() as u32;
+    let mut slot = global_present.iter().filter(|&&present| present == 2).count() as u32;
     for (gidx, &present) in global_present.iter().enumerate() {
         match present {
             1 => {
@@ -158,19 +152,12 @@ pub fn build<'link>(inputs: EmitRelocInputs<'_, 'link>) -> Result<EmitRelocOutpu
     // per relocation section — rather than a scan of every section in the
     // link once per output section, which is quadratic in a link with a
     // hundred of them.
-    let slot_of: FxHashMap<_, usize> = emit_reloc_secs
-        .iter()
-        .enumerate()
-        .map(|(slot, plan)| (plan.target, slot))
-        .collect();
+    let slot_of: FxHashMap<_, usize> =
+        emit_reloc_secs.iter().enumerate().map(|(slot, plan)| (plan.target, slot)).collect();
     let slots_per_file = emit_reloc_secs.len();
-    let mut per_file: Vec<Vec<Rela>> = (0..files.len() * slots_per_file)
-        .map(|_| Vec::new())
-        .collect();
-    per_file
-        .par_chunks_mut(slots_per_file)
-        .zip(files.par_iter().enumerate())
-        .try_for_each(|(buckets, (fi, obj))| -> Result<()> {
+    let mut per_file: Vec<Vec<Rela>> = (0..files.len() * slots_per_file).map(|_| Vec::new()).collect();
+    per_file.par_chunks_mut(slots_per_file).zip(files.par_iter().enumerate()).try_for_each(
+        |(buckets, (fi, obj))| -> Result<()> {
             let got2 = if obj.e_machine == bald_elf_types::EM_PPC {
                 obj.sections
                     .iter()
@@ -182,11 +169,7 @@ pub fn build<'link>(inputs: EmitRelocInputs<'_, 'link>) -> Result<EmitRelocOutpu
             };
             for (shndx, p) in placements[fi].iter().enumerate() {
                 let rebuilt = p.out_sec == bald_layout_placement::EH_FRAME_SEC;
-                let Some(output_section) =
-                    p.out_sec
-                        .output_section()
-                        .or(if rebuilt { eh.0 } else { None })
-                else {
+                let Some(output_section) = p.out_sec.output_section().or(if rebuilt { eh.0 } else { None }) else {
                     continue;
                 };
                 let Some(&slot) = slot_of.get(&output_section) else {
@@ -201,11 +184,8 @@ pub fn build<'link>(inputs: EmitRelocInputs<'_, 'link>) -> Result<EmitRelocOutpu
                 // record points at where its instruction ended up, and a
                 // record whose instruction is gone is dropped.
                 let sec_dels = deletions.section(InputSectionId::from_usize_unchecked(fi, shndx));
-                let legacy = bald_layout_placement::legacy::Array::for_section(
-                    obj,
-                    shndx,
-                    &outsecs[output_section].name,
-                )?;
+                let legacy =
+                    bald_layout_placement::legacy::Array::for_section(obj, shndx, &outsecs[output_section].name)?;
                 let relas = obj.relas_for(shndx)?;
                 let mut relative_fields = None;
                 for (relocation_index, rela) in relas.iter().enumerate() {
@@ -213,10 +193,9 @@ pub fn build<'link>(inputs: EmitRelocInputs<'_, 'link>) -> Result<EmitRelocOutpu
                         continue;
                     }
                     let mapped = if rebuilt {
-                        let Some(mapped) = eh.1.relocation_offset(
-                            InputSectionId::from_usize_unchecked(fi, shndx),
-                            rela.r_offset,
-                        ) else {
+                        let Some(mapped) =
+                            eh.1.relocation_offset(InputSectionId::from_usize_unchecked(fi, shndx), rela.r_offset)
+                        else {
                             continue;
                         };
                         mapped
@@ -227,9 +206,7 @@ pub fn build<'link>(inputs: EmitRelocInputs<'_, 'link>) -> Result<EmitRelocOutpu
                         Some(sd) => sd.remap(rela.r_offset),
                         None => mapped,
                     };
-                    let mut r_offset = legacy
-                        .as_ref()
-                        .map_or(r_offset, |array| array.offset(r_offset));
+                    let mut r_offset = legacy.as_ref().map_or(r_offset, |array| array.offset(r_offset));
                     // A call whose `jalr` relaxation removed is a `jal` now.
                     let mut rtype = match rela.rtype() {
                         R_RISCV_CALL | R_RISCV_CALL_PLT
@@ -276,14 +253,9 @@ pub fn build<'link>(inputs: EmitRelocInputs<'_, 'link>) -> Result<EmitRelocOutpu
                         || rebuilt
                             && pic
                             && !lld
-                            && Arch::from_header(
-                                obj.e_machine,
-                                obj.elf32,
-                                obj.big_endian,
-                                obj.e_flags,
-                            )
-                            .and_then(|arch| bald_output_eh_reloc::kind::<true>(arch, rtype, lld))
-                            .is_some_and(|kind| kind.absolute())
+                            && Arch::from_header(obj.e_machine, obj.elf32, obj.big_endian, obj.e_flags)
+                                .and_then(|arch| bald_output_eh_reloc::kind::<true>(arch, rtype, lld))
+                                .is_some_and(|kind| kind.absolute())
                             && bald_eh_frame_policy::converted_field(
                                 obj,
                                 shndx,
@@ -293,31 +265,16 @@ pub fn build<'link>(inputs: EmitRelocInputs<'_, 'link>) -> Result<EmitRelocOutpu
                                 &mut relative_fields,
                             )?
                     {
-                        buckets[slot].push(Rela {
-                            r_offset: sec_addr + p.offset + r_offset,
-                            r_info: 0,
-                            r_addend: 0,
-                        });
+                        buckets[slot].push(Rela { r_offset: sec_addr + p.offset + r_offset, r_info: 0, r_addend: 0 });
                         continue;
                     }
                     // An executable's traditional TLS rewrite consumes its call.
                     if obj.e_machine == bald_elf_types::EM_AARCH64
                         && !shared
-                        && matches!(
-                            rtype,
-                            bald_elf_types::R_AARCH64_CALL26 | bald_elf_types::R_AARCH64_JUMP26
-                        )
-                        && tls_calls::consumed(
-                            obj,
-                            relas.get(relocation_index.wrapping_sub(1)),
-                            rela,
-                        )
+                        && matches!(rtype, bald_elf_types::R_AARCH64_CALL26 | bald_elf_types::R_AARCH64_JUMP26)
+                        && tls_calls::consumed(obj, relas.get(relocation_index.wrapping_sub(1)), rela)
                     {
-                        buckets[slot].push(Rela {
-                            r_offset: sec_addr + p.offset + r_offset,
-                            r_info: 0,
-                            r_addend: 0,
-                        });
+                        buckets[slot].push(Rela { r_offset: sec_addr + p.offset + r_offset, r_info: 0, r_addend: 0 });
                         continue;
                     }
                     // Retained records describe the instructions we actually wrote.
@@ -330,16 +287,12 @@ pub fn build<'link>(inputs: EmitRelocInputs<'_, 'link>) -> Result<EmitRelocOutpu
                                 | bald_elf_types::R_AARCH64_TLSIE_LD64_GOTTPREL_LO12_NC
                         )
                     {
-                        let global = si
-                            .checked_sub(obj.first_global)
-                            .map(|slot| resolution.file_globals[fi][slot]);
-                        let bound = global.is_some_and(|g| {
-                            global_flags[g.index()] & bald_reloc_scan::GF_INTERPOSABLE != 0
-                        });
+                        let global = si.checked_sub(obj.first_global).map(|slot| resolution.file_globals[fi][slot]);
+                        let bound =
+                            global.is_some_and(|g| global_flags[g.index()] & bald_reloc_scan::GF_INTERPOSABLE != 0);
                         let value = values[fi][si].resolved_value();
                         let offset = if value == 0
-                            && global
-                                .is_some_and(|g| resolution.globals[g.index()].is_undefined_weak())
+                            && global.is_some_and(|g| resolution.globals[g.index()].is_undefined_weak())
                         {
                             0
                         } else {
@@ -347,8 +300,7 @@ pub fn build<'link>(inputs: EmitRelocInputs<'_, 'link>) -> Result<EmitRelocOutpu
                         }
                         .wrapping_add_signed(rela.r_addend);
                         if !bound && u32::try_from(offset).is_ok() {
-                            rtype = if rtype == bald_elf_types::R_AARCH64_TLSIE_ADR_GOTTPREL_PAGE21
-                            {
+                            rtype = if rtype == bald_elf_types::R_AARCH64_TLSIE_ADR_GOTTPREL_PAGE21 {
                                 bald_elf_types::R_AARCH64_TLSLE_MOVW_TPREL_G1
                             } else {
                                 bald_elf_types::R_AARCH64_TLSLE_MOVW_TPREL_G0_NC
@@ -372,8 +324,7 @@ pub fn build<'link>(inputs: EmitRelocInputs<'_, 'link>) -> Result<EmitRelocOutpu
                                 lld,
                             );
                             if kind != GotUse::Slot {
-                                let absolute = global
-                                    .map_or_else(|| obj.symbols[si].is_abs(), absolute_global);
+                                let absolute = global.map_or_else(|| obj.symbols[si].is_abs(), absolute_global);
                                 let target = if si < obj.first_global {
                                     bald_got_types::GotTarget::Local(
                                         FileId::from_usize_unchecked(fi),
@@ -385,12 +336,10 @@ pub fn build<'link>(inputs: EmitRelocInputs<'_, 'link>) -> Result<EmitRelocOutpu
                                     )
                                 };
                                 let stub = iplt.1.and_then(|section| {
-                                    iplt.0.slots.get(&target).map(|slot| {
-                                        (
-                                            section,
-                                            slot.byte_offset(bald_layout_types::IPLT_ENTRY_SIZE),
-                                        )
-                                    })
+                                    iplt.0
+                                        .slots
+                                        .get(&target)
+                                        .map(|slot| (section, slot.byte_offset(bald_layout_types::IPLT_ENTRY_SIZE)))
                                 });
                                 let symbol = stub.map_or_else(
                                     || values[fi][si].get(symbol_flags[fi][si]).unwrap_or(0),
@@ -429,13 +378,8 @@ pub fn build<'link>(inputs: EmitRelocInputs<'_, 'link>) -> Result<EmitRelocOutpu
                         (0, 0)
                     } else if si < obj.first_global {
                         let local = &obj.symbols[si];
-                        let size = bald_reloc::size_site(
-                            Arch::from_machine(obj.e_machine).unwrap(),
-                            rtype,
-                        );
-                        let target = obj
-                            .sym_real_section(si)
-                            .and_then(|t| placements[fi].get(t.index()));
+                        let size = bald_reloc::size_site(Arch::from_machine(obj.e_machine).unwrap(), rtype);
+                        let target = obj.sym_real_section(si).and_then(|t| placements[fi].get(t.index()));
                         // Where a reference into a merged section ended up:
                         // the fragment map answers it, and the record names
                         // the output section plus that offset.
@@ -443,10 +387,7 @@ pub fn build<'link>(inputs: EmitRelocInputs<'_, 'link>) -> Result<EmitRelocOutpu
                             let tp = target?;
                             let fm = &merge[tp.merge_map().index()];
                             let addr = fm.map_addr(outsecs, in_off.max(0) as u64).ok()?;
-                            Some((
-                                section_sym[fm.outsec.index()],
-                                addr as i64 - outsecs[fm.outsec].addr as i64,
-                            ))
+                            Some((section_sym[fm.outsec.index()], addr as i64 - outsecs[fm.outsec].addr as i64))
                         };
                         let in_merge = target.is_some_and(|tp| tp.out_sec == MERGE_SEC);
                         let plain = target.filter(|tp| tp.out_sec.output_section().is_some());
@@ -462,8 +403,7 @@ pub fn build<'link>(inputs: EmitRelocInputs<'_, 'link>) -> Result<EmitRelocOutpu
                                 ) as i64,
                             )
                         } else if !lld
-                            && target
-                                .is_some_and(|tp| tp.out_sec == bald_layout_placement::EH_FRAME_SEC)
+                            && target.is_some_and(|tp| tp.out_sec == bald_layout_placement::EH_FRAME_SEC)
                             && let Some(section) = eh.0
                         {
                             // Value assignment already translated the label,
@@ -471,10 +411,7 @@ pub fn build<'link>(inputs: EmitRelocInputs<'_, 'link>) -> Result<EmitRelocOutpu
                             // Retain the applied S+A arithmetic in the record.
                             (
                                 section_sym[section.index()],
-                                values[fi][si]
-                                    .resolved_value()
-                                    .wrapping_sub(outsecs[section].addr)
-                                    as i64,
+                                values[fi][si].resolved_value().wrapping_sub(outsecs[section].addr) as i64,
                             )
                         } else if local.sym_type() == STT_SECTION {
                             if in_merge {
@@ -492,18 +429,11 @@ pub fn build<'link>(inputs: EmitRelocInputs<'_, 'link>) -> Result<EmitRelocOutpu
                                             obj.sym_real_section(si).unwrap(),
                                         );
                                         let bias = x86_branch_bias(obj, shndx, &rela)?;
-                                        let addend = deletions.remap_addend(
-                                            input,
-                                            local.st_value,
-                                            rela.r_addend,
-                                            bias,
-                                        );
+                                        let addend = deletions.remap_addend(input, local.st_value, rela.r_addend, bias);
                                         (
                                             section_sym[tp.out_sec.output_index()],
                                             (tp.offset as i64)
-                                                .wrapping_add(
-                                                    deletions.remap(input, local.st_value) as i64,
-                                                )
+                                                .wrapping_add(deletions.remap(input, local.st_value) as i64)
                                                 .wrapping_add(addend)
                                                 .wrapping_sub(rela.r_addend),
                                         )
@@ -514,10 +444,7 @@ pub fn build<'link>(inputs: EmitRelocInputs<'_, 'link>) -> Result<EmitRelocOutpu
                         } else {
                             // A local that survived into the symbol table keeps
                             // its name; otherwise describe it by section/offset.
-                            match local_idxs
-                                .get(fi)
-                                .and_then(|idxs| idxs.binary_search(&(si as u32)).ok())
-                            {
+                            match local_idxs.get(fi).and_then(|idxs| idxs.binary_search(&(si as u32)).ok()) {
                                 Some(pos) => (local_base[fi] + pos as u32, 0),
                                 None if size => (
                                     0,
@@ -535,10 +462,7 @@ pub fn build<'link>(inputs: EmitRelocInputs<'_, 'link>) -> Result<EmitRelocOutpu
                                         section_sym[tp.out_sec.output_index()],
                                         (tp.offset
                                             + deletions.remap(
-                                                InputSectionId::from_usize_unchecked(
-                                                    fi,
-                                                    obj.sym_shndx(si) as usize,
-                                                ),
+                                                InputSectionId::from_usize_unchecked(fi, obj.sym_shndx(si) as usize),
                                                 local.st_value,
                                             )) as i64,
                                     ),
@@ -550,9 +474,8 @@ pub fn build<'link>(inputs: EmitRelocInputs<'_, 'link>) -> Result<EmitRelocOutpu
                         let gidx = resolution.file_globals[fi][si - obj.first_global];
                         (global_sym[gidx.index()], 0)
                     };
-                    let (sym, extra) = relaxed_ifunc.map_or((sym, extra), |(section, offset)| {
-                        (section_sym[section.index()], offset as i64)
-                    });
+                    let (sym, extra) = relaxed_ifunc
+                        .map_or((sym, extra), |(section, offset)| (section_sym[section.index()], offset as i64));
                     buckets[slot].push(Rela {
                         r_offset: sec_addr + p.offset + r_offset,
                         r_info: ((sym as u64) << 32) | rtype as u64,
@@ -576,7 +499,8 @@ pub fn build<'link>(inputs: EmitRelocInputs<'_, 'link>) -> Result<EmitRelocOutpu
                 }
             }
             Ok(())
-        })?;
+        },
+    )?;
 
     // Concatenate each bucket in command-line order, which is the order ld
     // emits them in.
@@ -586,16 +510,9 @@ pub fn build<'link>(inputs: EmitRelocInputs<'_, 'link>) -> Result<EmitRelocOutpu
         for file in 0..files.len() {
             entries.extend_from_slice(&per_file[file * slots_per_file + slot]);
         }
-        emit_relocs.push(OutputRelocationSection {
-            section: plan.section,
-            target: plan.target,
-            entries,
-        });
+        emit_relocs.push(OutputRelocationSection { section: plan.section, target: plan.target, entries });
     }
-    Ok(EmitRelocOutput {
-        emit_relocs,
-        section_syms: Some(section_syms),
-    })
+    Ok(EmitRelocOutput { emit_relocs, section_syms: Some(section_syms) })
 }
 
 /// The bias `remap_addend` applies for an x86-64 relocation: 4 for the

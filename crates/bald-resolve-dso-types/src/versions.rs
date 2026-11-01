@@ -29,39 +29,26 @@ pub(super) fn filter(
             let file = reference.file.index();
             if name.contains(&b'@')
                 || (files[file].versioned_globals
-                    && files[file]
-                        .sym_name(&files[file].symbols[reference.sym.index()])
-                        .contains(&b'@'))
+                    && files[file].sym_name(&files[file].symbols[reference.sym.index()]).contains(&b'@'))
             {
                 continue;
             }
-            let before =
-                super::position(file_positions.get(file).copied().unwrap_or(file), arrivals);
-            let after = super::position(
-                dso_positions.get(library).copied().unwrap_or(usize::MAX),
-                arrivals,
-            );
+            let before = super::position(file_positions.get(file).copied().unwrap_or(file), arrivals);
+            let after = super::position(dso_positions.get(library).copied().unwrap_or(usize::MAX), arrivals);
             if before >= after {
                 continue;
             }
-            let Some(assigned) = script.classify_explicit(name, resolution.globals.len() >= 4096)
-            else {
+            let Some(assigned) = script.classify_explicit(name, resolution.globals.len() >= 4096) else {
                 continue;
             };
             let matches = match assigned {
                 ExportVersion::Base => false,
-                ExportVersion::Node(node) => script.nodes[node]
-                    .name()
-                    .is_some_and(|name| name == version),
+                ExportVersion::Node(node) => script.nodes[node].name().is_some_and(|name| name == version),
             };
             if !matches {
                 resolution.dso_name_globals[current] = None;
             }
         }
-        slot += dso
-            .refs
-            .iter()
-            .filter(|reference| reference.kind != DsoRefKind::Needed)
-            .count();
+        slot += dso.refs.iter().filter(|reference| reference.kind != DsoRefKind::Needed).count();
     }
 }

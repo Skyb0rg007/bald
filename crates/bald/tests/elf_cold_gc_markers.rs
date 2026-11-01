@@ -43,11 +43,7 @@ fn marker_queries_keep_distinct_lengths_siblings_and_missing_weak_bounds() {
         for threads in ["--threads=1", "--threads=8"] {
             let output = t.path("lengths");
             let mut command = Command::new(bald_executable());
-            command
-                .env("BALD_CACHE", "off")
-                .args(["--no-fork", threads, "-o"])
-                .arg(&output)
-                .args(&t.objects);
+            command.env("BALD_CACHE", "off").args(["--no-fork", threads, "-o"]).arg(&output).args(&t.objects);
             if gc {
                 command.args(["--gc-sections", "-z", "nostart-stop-gc"]);
             }
@@ -85,14 +81,7 @@ fn renamed_markers_become_undefined_when_their_section_is_collected() {
                 let mut command = Command::new(bald_executable());
                 command
                     .env("BALD_CACHE", "off")
-                    .args([
-                        "--no-fork",
-                        "--gc-sections",
-                        "--start-stop",
-                        "-z",
-                        mode,
-                        threads,
-                    ])
+                    .args(["--no-fork", "--gc-sections", "--start-stop", "-z", mode, threads])
                     .arg("-o")
                     .arg(&output)
                     .args(&t.objects);
@@ -103,10 +92,7 @@ fn renamed_markers_become_undefined_when_their_section_is_collected() {
                     assert!(!sections.contains(" .unused "), "{sections}");
                 } else {
                     let result = command.output().unwrap();
-                    assert!(
-                        !result.status.success(),
-                        "collected marker silently bound to zero"
-                    );
+                    assert!(!result.status.success(), "collected marker silently bound to zero");
                     let stderr = String::from_utf8_lossy(&result.stderr);
                     assert!(
                         (stderr.contains("undefined") || stderr.contains("isn't defined"))
@@ -175,16 +161,7 @@ fn explicit_marker_roots_survive_start_stop_gc() {
                 output_ok(
                     Command::new(bald_executable())
                         .env("BALD_CACHE", "off")
-                        .args([
-                            "--no-fork",
-                            "--gc-sections",
-                            "-z",
-                            "start-stop-gc",
-                            threads,
-                            root,
-                            marker,
-                            "-o",
-                        ])
+                        .args(["--no-fork", "--gc-sections", "-z", "start-stop-gc", threads, root, marker, "-o"])
                         .arg(&output)
                         .args(&t.objects),
                     "link explicit marker GC root",
@@ -207,21 +184,10 @@ fn private_markers_need_live_references_in_shared_libraries() {
     for visibility in ["hidden", "internal", "version-local"] {
         for retained in [false, true] {
             let mut t = TestDir::new();
-            let directive = if visibility == "version-local" {
-                String::new()
-            } else {
-                format!(".{visibility} __start_items\n")
-            };
-            let body = if retained {
-                "lea __start_items(%rip),%rax\n mov (%rax),%eax"
-            } else {
-                "mov $7,%eax"
-            };
-            let payload = if retained {
-                ".long 37"
-            } else {
-                ".quad missing_definition"
-            };
+            let directive =
+                if visibility == "version-local" { String::new() } else { format!(".{visibility} __start_items\n") };
+            let body = if retained { "lea __start_items(%rip),%rax\n mov (%rax),%eax" } else { "mov $7,%eax" };
+            let payload = if retained { ".long 37" } else { ".quad missing_definition" };
             t.compile(
                 "private.s",
                 &format!(
@@ -238,27 +204,13 @@ fn private_markers_need_live_references_in_shared_libraries() {
             for threads in ["--threads=1", "--threads=8"] {
                 let library = t.path("private.so");
                 let mut command = Command::new(bald_executable());
-                command.env("BALD_CACHE", "off").args([
-                    "--no-fork",
-                    "-shared",
-                    "--gc-sections",
-                    "-z",
-                    "defs",
-                    threads,
-                ]);
+                command.env("BALD_CACHE", "off").args(["--no-fork", "-shared", "--gc-sections", "-z", "defs", threads]);
                 if visibility == "version-local" {
                     command.arg(format!("--version-script={}", script.display()));
                 }
-                output_ok(
-                    command.arg("-o").arg(&library).args(&t.objects),
-                    "link private marker",
-                );
+                output_ok(command.arg("-o").arg(&library).args(&t.objects), "link private marker");
                 let sections = readelf_stdout(&["-SW"], &library);
-                assert_eq!(
-                    sections.contains(" items "),
-                    retained,
-                    "{visibility}: {sections}"
-                );
+                assert_eq!(sections.contains(" items "), retained, "{visibility}: {sections}");
                 let dynsyms = readelf_stdout(&["--dyn-syms", "-W"], &library);
                 assert!(!dynsyms.contains("missing_definition"), "{dynsyms}");
             }

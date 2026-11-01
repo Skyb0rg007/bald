@@ -20,13 +20,8 @@ impl CachePaths {
         };
         let base = absolute(path);
         let base_name_start = base.as_os_str().as_encoded_bytes().len() - tail_name(&base).len();
-        let identity = bald_input_cache_io::stat_path(&base)
-            .map(|(_, identity)| (identity.device, identity.inode));
-        Some(Self {
-            identity,
-            base_name_start,
-            base,
-        })
+        let identity = bald_input_cache_io::stat_path(&base).map(|(_, identity)| (identity.device, identity.inode));
+        Some(Self { identity, base_name_start, base })
     }
     #[inline(always)]
     pub fn check(&self, path: &Path) -> Result<()> {
@@ -48,11 +43,9 @@ impl CachePaths {
             return Ok(());
         };
         #[cfg(unix)]
-        let identity = metadata.map(bald_input_cache_io::stat_id).or_else(|| {
-            file.and_then(|file| file.metadata().ok())
-                .as_ref()
-                .map(bald_input_cache_io::stat_id)
-        });
+        let identity = metadata
+            .map(bald_input_cache_io::stat_id)
+            .or_else(|| file.and_then(|file| file.metadata().ok()).as_ref().map(bald_input_cache_io::stat_id));
         #[cfg(windows)]
         let identity = match (file, metadata) {
             (Some(file), Some(metadata)) => bald_input_name::file_identity(file, metadata),
@@ -66,19 +59,14 @@ impl CachePaths {
     /// No-follow changes no ordinary open. A final-name symlink is resolved
     /// only on that uncommon path, so aliases of derived cache files are safe.
     pub fn open_input(&self, path: &Path) -> Result<(std::fs::File, Option<std::fs::Metadata>)> {
-        self.open_protected(path, false)
-            .with_context(|| format!("cannot open {}", path.display()))
+        self.open_protected(path, false).with_context(|| format!("cannot open {}", path.display()))
     }
     /// Routing inspects ordinary files only; never wait for a FIFO producer.
     pub fn inspect_input(&self, path: &Path) -> Result<(std::fs::File, Option<std::fs::Metadata>)> {
         self.check(path)?;
         self.open_protected(path, true)
     }
-    fn open_protected(
-        &self,
-        path: &Path,
-        nonblocking: bool,
-    ) -> Result<(std::fs::File, Option<std::fs::Metadata>)> {
+    fn open_protected(&self, path: &Path, nonblocking: bool) -> Result<(std::fs::File, Option<std::fs::Metadata>)> {
         #[cfg(unix)]
         {
             use std::os::unix::fs::OpenOptionsExt as _;
@@ -95,10 +83,7 @@ impl CachePaths {
         #[cfg(windows)]
         {
             use std::os::windows::fs::{MetadataExt as _, OpenOptionsExt as _};
-            let file = std::fs::OpenOptions::new()
-                .read(true)
-                .custom_flags(0x00200000)
-                .open(path)?;
+            let file = std::fs::OpenOptions::new().read(true).custom_flags(0x00200000).open(path)?;
             let metadata = file.metadata()?;
             if metadata.file_attributes() & 0x400 == 0 {
                 return Ok((file, Some(metadata)));
@@ -145,10 +130,7 @@ impl CachePaths {
             let target = match std::fs::read_link(&path) {
                 Ok(target) => target,
                 Err(error)
-                    if matches!(
-                        error.kind(),
-                        std::io::ErrorKind::NotFound | std::io::ErrorKind::InvalidInput
-                    ) =>
+                    if matches!(error.kind(), std::io::ErrorKind::NotFound | std::io::ErrorKind::InvalidInput) =>
                 {
                     return Ok(());
                 }
@@ -157,10 +139,7 @@ impl CachePaths {
             path = path.parent().unwrap_or(Path::new(".")).join(target);
             self.check(&path)?;
         }
-        anyhow::bail!(
-            "too many symbolic links in declared output {}",
-            path.display()
-        )
+        anyhow::bail!("too many symbolic links in declared output {}", path.display())
     }
     #[cold]
     fn check_namespace(&self, path: &Path) -> Result<()> {
@@ -178,19 +157,11 @@ impl CachePaths {
 #[inline]
 fn tail_name(path: &Path) -> &[u8] {
     let bytes = path.as_os_str().as_encoded_bytes();
-    let separator = if cfg!(windows) {
-        memchr::memrchr2(b'/', b'\\', bytes)
-    } else {
-        memchr::memrchr(b'/', bytes)
-    };
+    let separator = if cfg!(windows) { memchr::memrchr2(b'/', b'\\', bytes) } else { memchr::memrchr(b'/', bytes) };
     separator.map_or(bytes, |at| &bytes[at + 1..])
 }
 fn absolute(path: &Path) -> PathBuf {
-    if path.is_absolute() {
-        path.to_owned()
-    } else {
-        std::env::current_dir().unwrap_or_default().join(path)
-    }
+    if path.is_absolute() { path.to_owned() } else { std::env::current_dir().unwrap_or_default().join(path) }
 }
 fn normalized(path: &Path) -> PathBuf {
     let absolute = absolute(path);
@@ -225,12 +196,8 @@ pub fn native(args: &bald_args_types::Args<'_>, mode: &CacheMode) -> Result<Opti
     {
         paths.check_declared(&args.common.output_name)?;
     }
-    for path in args
-        .pe
-        .natvis
-        .iter()
-        .chain(&args.pe.manifest_inputs)
-        .chain(args.pe.pdb_streams.iter().map(|(_, path)| path))
+    for path in
+        args.pe.natvis.iter().chain(&args.pe.manifest_inputs).chain(args.pe.pdb_streams.iter().map(|(_, path)| path))
     {
         paths.check_declared(path)?;
     }
@@ -302,9 +269,7 @@ impl Drop for FailedOutput {
         if let Some(cache) = &self.cache {
             use std::io::Read as _;
             let mut magic = [0; 8];
-            if std::fs::File::open(cache)
-                .and_then(|mut file| file.read_exact(&mut magic))
-                .is_ok()
+            if std::fs::File::open(cache).and_then(|mut file| file.read_exact(&mut magic)).is_ok()
                 && &magic == b"BALDHCE\0"
             {
                 let _ = std::fs::remove_file(cache);
@@ -321,26 +286,19 @@ pub fn input_named_as_output(
     output: &bald_special_output::OutputFile,
 ) -> Option<String> {
     let root = parsed.common.chroot.as_deref();
-    let files = parsed
-        .common
-        .inputs
-        .iter()
-        .filter_map(|input| match &input.kind {
-            bald_args_common::InputKind::File(path) => Some(path.as_ref()),
-            bald_args_common::InputKind::NativeFile(_)
-            | bald_args_common::InputKind::ScriptFile(_)
-            | bald_args_common::InputKind::Lib(_)
-            | bald_args_common::InputKind::Framework(_) => None,
-        });
+    let files = parsed.common.inputs.iter().filter_map(|input| match &input.kind {
+        bald_args_common::InputKind::File(path) => Some(path.as_ref()),
+        bald_args_common::InputKind::NativeFile(_)
+        | bald_args_common::InputKind::ScriptFile(_)
+        | bald_args_common::InputKind::Lib(_)
+        | bald_args_common::InputKind::Framework(_) => None,
+    });
     let resolve = |name| bald_chroot::resolve(root, std::path::Path::new(name));
     // An input through a symbolic link of another name is caught as the ELF
     // link opens it (`bald_input_load`), without a lookup of every input
     // here; --just-symbols names few.
     let mut files = files
         .filter(|&name| output.is_named_like(&resolve(name)))
-        .chain(
-            (parsed.elf.linking.just_symbols.iter().map(String::as_str))
-                .filter(|&name| output.is(&resolve(name))),
-        );
+        .chain((parsed.elf.linking.just_symbols.iter().map(String::as_str)).filter(|&name| output.is(&resolve(name))));
     files.next().map(str::to_owned)
 }

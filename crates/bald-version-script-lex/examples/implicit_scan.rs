@@ -1,6 +1,4 @@
-use bald_version_script_lex::{
-    implicit::valid_gnu_version_bytes, tokenize_bytes_for, tokenize_gnu_implicit,
-};
+use bald_version_script_lex::{implicit::valid_gnu_version_bytes, tokenize_bytes_for, tokenize_gnu_implicit};
 fn main() {
     let arguments: Vec<_> = std::env::args().collect();
     let input = std::fs::read(&arguments[2]).unwrap();

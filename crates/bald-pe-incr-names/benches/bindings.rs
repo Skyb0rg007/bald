@@ -16,11 +16,7 @@ fn main() {
         seed ^= seed << 13;
         seed ^= seed >> 7;
         seed ^= seed << 17;
-        let kind = if shape == "defined" {
-            0
-        } else {
-            (i % 4) as u64
-        };
+        let kind = if shape == "defined" { 0 } else { (i % 4) as u64 };
         let mut tag = kind;
         if kind == 0 {
             tag |= (seed & 0xffff_ffff) << 8;
@@ -54,10 +50,8 @@ fn main() {
     let result = read_names(&mut cursor);
     let valid = result.is_some();
     let remaining = cursor.remaining_len();
-    let fingerprint = result.as_ref().map_or(0, |rows| {
-        rows.iter()
-            .fold(0u128, |h, r| h.wrapping_mul(31).wrapping_add(r.key))
-    });
+    let fingerprint =
+        result.as_ref().map_or(0, |rows| rows.iter().fold(0u128, |h, r| h.wrapping_mul(31).wrapping_add(r.key)));
     drop(result);
     let start = Instant::now();
     for _ in 0..iterations {

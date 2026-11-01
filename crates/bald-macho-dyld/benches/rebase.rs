@@ -46,10 +46,7 @@ fn main() {
     let decoded = actions(&output);
     assert_eq!(decoded.len(), input.len());
     let fingerprint = decoded.iter().fold(0u64, |h, &(seg, off)| {
-        h.wrapping_mul(31)
-            .wrapping_add(u64::from(seg))
-            .wrapping_mul(31)
-            .wrapping_add(off)
+        h.wrapping_mul(31).wrapping_add(u64::from(seg)).wrapping_mul(31).wrapping_add(off)
     });
     let start = Instant::now();
     for _ in 0..iterations {

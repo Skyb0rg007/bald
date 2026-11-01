@@ -48,16 +48,9 @@ fn relocations(t: &Cross, name: &str) -> Vec<String> {
 /// A shared object's non-local dynamic symbols as sorted (type, binding,
 /// name) triples.
 fn dynamic_symbols(t: &Cross, name: &str) -> Vec<String> {
-    bald_test_support_elf::elf_metadata::dynamic_symbols(
-        &t.readelf(&["--dyn-syms"], name),
-        |name| {
-            name.replace("__tls_get_addr_opt@GLIBC_2.22", "__tls_get_addr")
-                .split('@')
-                .next()
-                .unwrap_or("")
-                .to_string()
-        },
-    )
+    bald_test_support_elf::elf_metadata::dynamic_symbols(&t.readelf(&["--dyn-syms"], name), |name| {
+        name.replace("__tls_get_addr_opt@GLIBC_2.22", "__tls_get_addr").split('@').next().unwrap_or("").to_string()
+    })
 }
 
 fn hello() -> String {
@@ -131,31 +124,10 @@ fn shared_libraries_bind_eagerly_and_lazily_and_match_gnu_ld_and_mold() {
         // The same objects through GNU ld: identical dynamic relocations
         // and symbols, and each linker's library under the other's program.
         t.gnu(&[pic, "-shared", "-O2", "lib.c", "-o", "libgnu.so"]);
-        t.gnu(&[
-            "-fPIE",
-            "-pie",
-            pic,
-            "-O2",
-            "main.c",
-            "libgnu.so",
-            "-o",
-            "gnu",
-        ]);
-        t.cc(&[
-            "-fPIE",
-            "-pie",
-            pic,
-            "-O2",
-            "main.c",
-            "libgnu.so",
-            "-o",
-            "pie-gnu-lib",
-        ]);
+        t.gnu(&["-fPIE", "-pie", pic, "-O2", "main.c", "libgnu.so", "-o", "gnu"]);
+        t.cc(&["-fPIE", "-pie", pic, "-O2", "main.c", "libgnu.so", "-o", "pie-gnu-lib"]);
         assert_eq!(relocations(&t, "libl.so"), relocations(&t, "libgnu.so"));
-        assert_eq!(
-            dynamic_symbols(&t, "libl.so"),
-            dynamic_symbols(&t, "libgnu.so")
-        );
+        assert_eq!(dynamic_symbols(&t, "libl.so"), dynamic_symbols(&t, "libgnu.so"));
         t.expect("pie-gnu-lib", MAIN_OUT);
         std::fs::copy(t.path("libl.so"), t.path("libgnu.so")).unwrap();
         t.expect("gnu", MAIN_OUT);
@@ -163,36 +135,19 @@ fn shared_libraries_bind_eagerly_and_lazily_and_match_gnu_ld_and_mold() {
     // A PIE's `.got2` words take symbolic relocations, as GNU ld's and
     // mold's do, rather than copies or canonical PLT entries.
     let relocs = relocations(&t, "pie");
-    assert!(
-        relocs.contains(&"R_PPC_ADDR32 lib_data".to_string()),
-        "{relocs:?}"
-    );
-    assert!(
-        !relocs.iter().any(|r| r.starts_with("R_PPC_COPY")),
-        "{relocs:?}"
-    );
+    assert!(relocs.contains(&"R_PPC_ADDR32 lib_data".to_string()), "{relocs:?}");
+    assert!(!relocs.iter().any(|r| r.starts_with("R_PPC_COPY")), "{relocs:?}");
     // A fixed-position executable's half-address references copy the data.
-    t.cc(&[
-        "-fno-pic", "-no-pie", "-O2", "main.c", "-L.", "-ll", "-o", "abs",
-    ]);
+    t.cc(&["-fno-pic", "-no-pie", "-O2", "main.c", "-L.", "-ll", "-o", "abs"]);
     t.expect("abs", MAIN_OUT);
     let relocs = relocations(&t, "abs");
-    assert!(
-        relocs.contains(&"R_PPC_COPY lib_data".to_string()),
-        "{relocs:?}"
-    );
+    assert!(relocs.contains(&"R_PPC_COPY lib_data".to_string()), "{relocs:?}");
     if t.mold_dir().is_some() {
-        t.ok(
-            "gcc",
-            Ld::Mold,
-            &["-fPIC", "-shared", "-O2", "lib.c", "-o", "libmold.so"],
-        );
+        t.ok("gcc", Ld::Mold, &["-fPIC", "-shared", "-O2", "lib.c", "-o", "libmold.so"]);
         t.cc(&["-fPIC", "-shared", "-O2", "lib.c", "-o", "libl.so"]);
         // mold gives crti's guarded `__gmon_start__` call no PLT entry.
-        let ours: Vec<String> = relocations(&t, "libl.so")
-            .into_iter()
-            .filter(|r| r != "R_PPC_JMP_SLOT __gmon_start__")
-            .collect();
+        let ours: Vec<String> =
+            relocations(&t, "libl.so").into_iter().filter(|r| r != "R_PPC_JMP_SLOT __gmon_start__").collect();
         assert_eq!(ours, relocations(&t, "libmold.so"));
     }
 }
@@ -207,12 +162,7 @@ fn every_tls_model_links_statically_dynamically_and_in_a_library() {
         return;
     };
     bald_test_support_elf::cross_cases::prepare_tls(&t, TLS, TLS_MAIN);
-    for model in [
-        "global-dynamic",
-        "local-dynamic",
-        "initial-exec",
-        "local-exec",
-    ] {
+    for model in ["global-dynamic", "local-dynamic", "initial-exec", "local-exec"] {
         for pic in ["-fpic", "-fPIC"] {
             let pic = if model == "local-exec" { "-fPIE" } else { pic };
             let object = format!("{model}{pic}.o");
@@ -234,32 +184,16 @@ fn every_tls_model_links_statically_dynamically_and_in_a_library() {
             let exe = format!("{model}{pic}-dso");
             t.cc(&["main.o", &lib, "-L.", "-ldef", "-o", &exe, "-lpthread"]);
             // `ext` forced local-dynamic names this library's block.
-            let want = if model == "local-dynamic" {
-                "48 48\n"
-            } else {
-                "1048 1048\n"
-            };
+            let want = if model == "local-dynamic" { "48 48\n" } else { "1048 1048\n" };
             t.expect(&exe, want);
         }
     }
     let relocs = relocations(&t, "libglobaldynamic-fPIC.so");
-    assert!(
-        relocs.iter().any(|r| r == "R_PPC_DTPMOD32 ext"),
-        "{relocs:?}"
-    );
-    assert!(
-        relocs.iter().any(|r| r == "R_PPC_DTPREL32 ext"),
-        "{relocs:?}"
-    );
+    assert!(relocs.iter().any(|r| r == "R_PPC_DTPMOD32 ext"), "{relocs:?}");
+    assert!(relocs.iter().any(|r| r == "R_PPC_DTPREL32 ext"), "{relocs:?}");
     let relocs = relocations(&t, "libinitialexec-fpic.so");
-    assert!(
-        relocs.iter().any(|r| r == "R_PPC_TPREL32 ext"),
-        "{relocs:?}"
-    );
-    assert!(
-        t.readelf(&["-d"], "libinitialexec-fpic.so")
-            .contains("STATIC_TLS")
-    );
+    assert!(relocs.iter().any(|r| r == "R_PPC_TPREL32 ext"), "{relocs:?}");
+    assert!(t.readelf(&["-d"], "libinitialexec-fpic.so").contains("STATIC_TLS"));
 }
 
 const THROWER: &str = r#"
@@ -299,45 +233,13 @@ fn forced_unwinding_crosses_a_library_and_survives_gc_icf_and_relocatable_links(
     t.write("thrower.c", THROWER);
     t.write("catcher.c", CATCHER);
     let eh = "-fexceptions";
-    t.cc(&[
-        "-fPIC",
-        "-shared",
-        "-O2",
-        eh,
-        "thrower.c",
-        "-o",
-        "libthrower.so",
-    ]);
+    t.cc(&["-fPIC", "-shared", "-O2", eh, "thrower.c", "-o", "libthrower.so"]);
     // Non-PIC code names its personality routine by absolute address in
     // the CIE: the import needs a canonical PLT entry.
-    t.cc(&[
-        "-O2",
-        eh,
-        "catcher.c",
-        "-L.",
-        "-lthrower",
-        "-o",
-        "dso",
-        "-lpthread",
-    ]);
+    t.cc(&["-O2", eh, "catcher.c", "-L.", "-lthrower", "-o", "dso", "-lpthread"]);
     t.expect("dso", UNWOUND);
-    t.cc(&[
-        "-O2",
-        "-g",
-        eh,
-        "-ffunction-sections",
-        "-c",
-        "thrower.c",
-        "catcher.c",
-    ]);
-    t.cc(&[
-        "-static",
-        "thrower.o",
-        "catcher.o",
-        "-o",
-        "static",
-        "-lpthread",
-    ]);
+    t.cc(&["-O2", "-g", eh, "-ffunction-sections", "-c", "thrower.c", "catcher.c"]);
+    t.cc(&["-static", "thrower.o", "catcher.o", "-o", "static", "-lpthread"]);
     t.expect("static", UNWOUND);
     t.cc(&[
         "thrower.o",
@@ -417,15 +319,7 @@ fn inline_plt_calls_ifuncs_and_weak_calls_bind() {
     t.cc(&["-static", "main.o", "lib.o", "-o", "static"]);
     t.expect("static", "lib 103\n");
     assert!(t.readelf(&["-r"], "static").contains("R_PPC_IRELATIVE"));
-    t.cc(&[
-        "-O2",
-        "-fpic",
-        "-fno-plt",
-        "-c",
-        "main.c",
-        "-o",
-        "main_pic.o",
-    ]);
+    t.cc(&["-O2", "-fpic", "-fno-plt", "-c", "main.c", "-o", "main_pic.o"]);
     t.cc(&["-static", "main_pic.o", "lib.o", "-o", "static_pic"]);
     t.expect("static_pic", "lib 103\n");
 }
@@ -448,10 +342,7 @@ fn far_calls_go_through_thunks() {
     // 40 MiB of code between the callers and their callees: a `bl` reaches
     // 32 MiB, so every call across it needs a thunk, including those to
     // PLT entries.
-    t.write(
-        "pad.s",
-        ".section .text.pad,\"ax\",@progbits\n.space 40*1024*1024\n",
-    );
+    t.write("pad.s", ".section .text.pad,\"ax\",@progbits\n.space 40*1024*1024\n");
     let want = "in far\nfar 42\n";
     t.cc(&["-O2", "-fno-pic", "-c", "main.c", "far.c", "pad.s"]);
     for mode in ["-no-pie", "-static"] {
@@ -479,10 +370,7 @@ fn object_attributes_merge_and_unsupported_forms_are_refused_by_name() {
     let Some(t) = setup() else {
         return;
     };
-    t.write(
-        "f.c",
-        "double half(double x) { return x / 2; }\nint main(void) { return half(2.0) != 1.0; }\n",
-    );
+    t.write("f.c", "double half(double x) { return x / 2; }\nint main(void) { return half(2.0) != 1.0; }\n");
     t.cc(&["-O2", "-c", "f.c"]);
     t.cc(&["-static", "f.o", "-o", "static"]);
     // One merged "gnu" subsection, where concatenation would leave dozens.
@@ -503,10 +391,7 @@ fn object_attributes_merge_and_unsupported_forms_are_refused_by_name() {
     let error = t.fails(&["-Wl,--bss-plt", "f.o", "-o", "bss"]);
     assert!(error.contains("--bss-plt is not implemented"), "{error}");
     // Small data (`-msdata`): mold refuses SDAREL16 too.
-    t.write(
-        "s.c",
-        "int small = 1;\nint main(void) { return small - 1; }\n",
-    );
+    t.write("s.c", "int small = 1;\nint main(void) { return small - 1; }\n");
     t.cc(&["-O2", "-msdata=sysv", "-c", "s.c"]);
     let error = t.fails(&["s.o", "-o", "sdata"]);
     assert!(error.contains("R_PPC_SDAREL16"), "{error}");
@@ -542,23 +427,8 @@ fn relocatable_links_rebase_pltrel24_got2_addends() {
     t.gnu(&["-O2", "-fPIC", "-shared", "lib.c", "-o", "libml.so"]);
     t.gnu(&["-O2", "-fPIC", "-c", "m1.c", "m2.c"]);
     t.bald_ok(&["-r", "m1.o", "m2.o", "-o", "both.o"]);
-    t.gnu(&[
-        "-shared",
-        "both.o",
-        "-L.",
-        "-l:libml.so",
-        "-o",
-        "libboth.so",
-    ]);
-    t.gnu(&[
-        "-O2",
-        "main.c",
-        "-L.",
-        "-l:libboth.so",
-        "-l:libml.so",
-        "-o",
-        "main",
-    ]);
+    t.gnu(&["-shared", "both.o", "-L.", "-l:libml.so", "-o", "libboth.so"]);
+    t.gnu(&["-O2", "main.c", "-L.", "-l:libboth.so", "-l:libml.so", "-o", "main"]);
     t.expect("main", "c\nm2c\n10\n");
 }
 
@@ -570,16 +440,10 @@ fn addr16_ranges_follow_the_instruction() {
     let Some(t) = setup() else {
         return;
     };
-    for (name, field) in [
-        ("li", "li 3, big"),
-        ("ori", "ori 3, 3, big"),
-        ("cmpli", "cmpli 0, 0, 3, big"),
-        ("data", ".data\n.short big"),
-    ] {
-        t.write(
-            &format!("{name}.s"),
-            &format!(".text\n.globl f\nf: blr\n{field}\n"),
-        );
+    for (name, field) in
+        [("li", "li 3, big"), ("ori", "ori 3, 3, big"), ("cmpli", "cmpli 0, 0, 3, big"), ("data", ".data\n.short big")]
+    {
+        t.write(&format!("{name}.s"), &format!(".text\n.globl f\nf: blr\n{field}\n"));
         t.cc(&["-c", &format!("{name}.s"), "-o", &format!("{name}.o")]);
         for (value, li, ori, cmpli, data) in [
             ("0x7fff", true, true, true, true),
@@ -598,12 +462,7 @@ fn addr16_ranges_follow_the_instruction() {
             };
             let defsym = format!("--defsym=big={value}");
             let out = t.bald(&["-e", "f", &defsym, &format!("{name}.o"), "-o", "out"]);
-            assert_eq!(
-                out.status.success(),
-                want,
-                "{name} {value}: {}",
-                String::from_utf8_lossy(&out.stderr)
-            );
+            assert_eq!(out.status.success(), want, "{name} {value}: {}", String::from_utf8_lossy(&out.stderr));
         }
     }
 }
@@ -621,11 +480,7 @@ fn gnu_default_scripts_with_special_sections_link() {
     for (exe, mode, flags) in [
         ("script-nopie", "-no-pie", &["--verbose"][..]),
         ("script-pie", "-pie", &["--verbose", "-pie"][..]),
-        (
-            "script-now",
-            "-pie",
-            &["--verbose", "-pie", "-z", "now"][..],
-        ),
+        ("script-now", "-pie", &["--verbose", "-pie", "-z", "now"][..]),
     ] {
         let verbose = t.tool("ld", flags);
         let text = String::from_utf8_lossy(&verbose.stdout);
@@ -638,15 +493,7 @@ fn gnu_default_scripts_with_special_sections_link() {
         assert!(script.iter().any(|line| line.contains("SPECIAL")));
         let path = t.write(&format!("{exe}.ld"), &script.join("\n"));
         let script_arg = format!("-Wl,-T,{}", path.display());
-        let mut args = vec![
-            mode,
-            "-fPIE",
-            "-O2",
-            "hello.c",
-            "-o",
-            exe,
-            script_arg.as_str(),
-        ];
+        let mut args = vec![mode, "-fPIE", "-O2", "hello.c", "-o", exe, script_arg.as_str()];
         if exe == "script-now" {
             args.push("-Wl,-z,now");
         }
@@ -658,10 +505,7 @@ fn gnu_default_scripts_with_special_sections_link() {
             .find(|line| line.contains(" .plt "))
             .unwrap_or_else(|| panic!("{exe}: no .plt\n{sections}"));
         assert!(plt.contains(" WA "), "{exe}: {plt}");
-        assert!(
-            !sections.contains(" .glink "),
-            "{exe}: .glink belongs in .text"
-        );
+        assert!(!sections.contains(" .glink "), "{exe}: .glink belongs in .text");
     }
 }
 
@@ -703,11 +547,7 @@ fn addr30_is_pc_relative_and_keeps_the_low_bits() {
             .arg(&image)
             .output()
             .unwrap();
-        assert!(
-            out.status.success(),
-            "{flags:?}: {}",
-            String::from_utf8_lossy(&out.stderr)
-        );
+        assert!(out.status.success(), "{flags:?}: {}", String::from_utf8_lossy(&out.stderr));
         // `target` is 8 bytes past `word`: 8 >> 2 in bits 31:2, and the
         // original low bits (3).
         let word = read_at_va(&image, sym_addr(&image, "word"), 4);

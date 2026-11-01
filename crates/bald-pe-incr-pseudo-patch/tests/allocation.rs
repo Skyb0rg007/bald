@@ -13,25 +13,13 @@ fn output(cursor: u64) -> OutputState {
     }
 }
 fn old() -> Table {
-    Table {
-        output: 0,
-        rva: 0x3040,
-        used: 1,
-        capacity: 4,
-    }
+    Table { output: 0, rva: 0x3040, used: 1, capacity: 4 }
 }
 #[test]
 fn renamed_output_extends_only_its_own_terminal_capacity() {
     let mut outputs = [output(0x40 + 12 + 4 * 12)];
     let next = allocate(&mut outputs, old(), 8).unwrap();
-    assert_eq!(
-        next,
-        Table {
-            used: 8,
-            capacity: 8,
-            ..old()
-        }
-    );
+    assert_eq!(next, Table { used: 8, capacity: 8, ..old() });
     assert_eq!(outputs[0].cursor, 0x40 + 12 + 8 * 12);
 }
 #[test]
@@ -53,11 +41,7 @@ fn unowned_alignment_gap_is_not_an_extension_proof() {
 }
 #[test]
 fn exhaustion_or_bad_coordinates_never_advance_the_cursor() {
-    for (rva, cursor, used) in [
-        (0x3040, 0x1fc, 8),
-        (0x2ff0, 0x80, 8),
-        (0x3040, 0x80, u32::MAX),
-    ] {
+    for (rva, cursor, used) in [(0x3040, 0x1fc, 8), (0x2ff0, 0x80, 8), (0x3040, 0x80, u32::MAX)] {
         let mut outputs = [output(cursor)];
         assert!(allocate(&mut outputs, Table { rva, ..old() }, used).is_none());
         assert_eq!(outputs[0].cursor, cursor);

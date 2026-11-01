@@ -11,31 +11,13 @@ fn absolute_providers_rebind_unchanged_consumers_and_restore_auto_imports() {
         return;
     }
     for (target, machine, dll_machine, base, pointer, width) in [
-        (
-            "x86_64-w64-windows-gnu",
-            "x64",
-            "i386:x86-64",
-            "values",
-            ".quad",
-            8usize,
-        ),
+        ("x86_64-w64-windows-gnu", "x64", "i386:x86-64", "values", ".quad", 8usize),
         ("i686-w64-windows-gnu", "x86", "i386", "_values", ".long", 4),
-        (
-            "aarch64-pc-windows-msvc",
-            "arm64",
-            "arm64",
-            "values",
-            ".quad",
-            8,
-        ),
+        ("aarch64-pc-windows-msvc", "arm64", "arm64", "values", ".quad", 8),
     ] {
         for derived in [false, true] {
             let t = P::new();
-            std::fs::write(
-                t.path("provider.def"),
-                "LIBRARY provider.dll\nEXPORTS\nvalues DATA\n",
-            )
-            .unwrap();
+            std::fs::write(t.path("provider.def"), "LIBRARY provider.dll\nEXPORTS\nvalues DATA\n").unwrap();
             run(Command::new("llvm-dlltool")
                 .args(["-m", dll_machine, "-d"])
                 .arg(t.path("provider.def"))
@@ -78,10 +60,7 @@ fn absolute_providers_rebind_unchanged_consumers_and_restore_auto_imports() {
                         "/safeseh:no",
                     ])
                     .arg(format!("/machine:{machine}"))
-                    .arg(format!(
-                        "/out:{}",
-                        t.path(&format!("{prefix}.exe")).display()
-                    ))
+                    .arg(format!("/out:{}", t.path(&format!("{prefix}.exe")).display()))
                     .arg(t.path("consumer.obj"))
                     .arg(t.path("definition.obj"))
                     .arg(t.path("unchanged.obj"))
@@ -98,32 +77,16 @@ fn absolute_providers_rebind_unchanged_consumers_and_restore_auto_imports() {
                 );
                 String::from_utf8(output.stderr).unwrap()
             };
-            for (generation, value) in [
-                None,
-                Some(99u32),
-                Some(99u32),
-                Some(0),
-                Some(u32::MAX - 12),
-                None,
-                Some(103),
-                None,
-            ]
-            .into_iter()
-            .enumerate()
+            for (generation, value) in
+                [None, Some(99u32), Some(99u32), Some(0), Some(u32::MAX - 12), None, Some(103), None]
+                    .into_iter()
+                    .enumerate()
             {
-                let absolute = value.map_or_else(String::new, |value| {
-                    format!(".globl {base}\n.set {base},{value}\n")
-                });
+                let absolute = value.map_or_else(String::new, |value| format!(".globl {base}\n.set {base},{value}\n"));
                 let fixed = ".globl independent\n.set independent,13\n";
-                let definition = if generation % 2 == 0 {
-                    format!("{fixed}{absolute}")
-                } else {
-                    format!("{absolute}{fixed}")
-                };
-                compile(
-                    "definition",
-                    format!(".data\n.long {generation}\n{definition}"),
-                );
+                let definition =
+                    if generation % 2 == 0 { format!("{fixed}{absolute}") } else { format!("{absolute}{fixed}") };
+                compile("definition", format!(".data\n.long {generation}\n{definition}"));
                 let log = link(false);
                 assert!(
                     generation == 0 || log.contains("patch-link:"),
@@ -133,20 +96,10 @@ fn absolute_providers_rebind_unchanged_consumers_and_restore_auto_imports() {
                 let bytes = std::fs::read(t.path("warm.cache.pe-incr")).unwrap();
                 let state = State::decode(&bytes).unwrap();
                 let view = View::parse(state.pseudo.as_deref().unwrap()).unwrap();
-                assert_eq!(
-                    view.table.used,
-                    u32::from(value.is_none()),
-                    "{target} generation={generation}"
-                );
+                assert_eq!(view.table.used, u32::from(value.is_none()), "{target} generation={generation}");
                 if let Some(value) = value {
-                    assert_eq!(
-                        state.resolve(base.as_bytes()),
-                        Some(Resolved::Absolute(u64::from(value)))
-                    );
-                    assert_eq!(
-                        state.resolve(source.as_bytes()),
-                        state.resolve(base.as_bytes())
-                    );
+                    assert_eq!(state.resolve(base.as_bytes()), Some(Resolved::Absolute(u64::from(value))));
+                    assert_eq!(state.resolve(source.as_bytes()), state.resolve(base.as_bytes()));
                 }
                 let Some(Resolved::Defined { rva, .. }) = state.resolve(b"pointer") else {
                     panic!("missing consumer");
@@ -158,25 +111,17 @@ fn absolute_providers_rebind_unchanged_consumers_and_restore_auto_imports() {
                 }
                 let fresh_bytes = std::fs::read(t.path("fresh.cache.pe-incr")).unwrap();
                 let fresh_state = State::decode(&fresh_bytes).unwrap();
-                let output = Command::new("llvm-readobj")
-                    .arg("--coff-imports")
-                    .arg(t.path("warm.exe"))
-                    .output()
-                    .unwrap();
-                let fresh = Command::new("llvm-readobj")
-                    .arg("--coff-imports")
-                    .arg(t.path("fresh.exe"))
-                    .output()
-                    .unwrap();
+                let output =
+                    Command::new("llvm-readobj").arg("--coff-imports").arg(t.path("warm.exe")).output().unwrap();
+                let fresh =
+                    Command::new("llvm-readobj").arg("--coff-imports").arg(t.path("fresh.exe")).output().unwrap();
                 for name in ["provider.dll", "Symbol: values"] {
                     assert_eq!(
                         String::from_utf8_lossy(&output.stdout).contains(name),
                         String::from_utf8_lossy(&fresh.stdout).contains(name)
                     );
                 }
-                for (prefix, selected, imports) in
-                    [("warm", &state, &output), ("fresh", &fresh_state, &fresh)]
-                {
+                for (prefix, selected, imports) in [("warm", &state, &output), ("fresh", &fresh_state, &fresh)] {
                     let expected = if let Some(value) = value {
                         u64::from(value) + 12
                     } else {
@@ -185,18 +130,10 @@ fn absolute_providers_rebind_unchanged_consumers_and_restore_auto_imports() {
                             .lines()
                             .find_map(|line| line.trim().strip_prefix("ImportAddressTableRVA:"))
                             .map(str::trim)
-                            .and_then(|hex| {
-                                u64::from_str_radix(hex.trim_start_matches("0x"), 16).ok()
-                            })
+                            .and_then(|hex| u64::from_str_radix(hex.trim_start_matches("0x"), 16).ok())
                             .expect("missing loader IAT");
-                        assert_eq!(
-                            selected.resolve(format!("__imp_{base}").as_bytes()),
-                            Some(Resolved::Address(iat))
-                        );
-                        assert_eq!(
-                            selected.resolve(source.as_bytes()),
-                            Some(Resolved::Address(iat))
-                        );
+                        assert_eq!(selected.resolve(format!("__imp_{base}").as_bytes()), Some(Resolved::Address(iat)));
+                        assert_eq!(selected.resolve(source.as_bytes()), Some(Resolved::Address(iat)));
                         selected.image_base + iat + 12
                     };
                     let Some(Resolved::Defined { rva, .. }) = selected.resolve(b"pointer") else {

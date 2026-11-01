@@ -21,8 +21,7 @@ fn note(history: &mut FxHashMap<usize, [Option<Visit>; 2]>, key: usize, visit: V
 impl References {
     pub(super) fn known_at(&self, key: usize, visit: Visit, strong: bool) -> bool {
         self.history.get(&key).is_some_and(|&[defined, weak]| {
-            defined.is_some_and(|old| old <= visit)
-                || !strong && weak.is_some_and(|old| old <= visit)
+            defined.is_some_and(|old| old <= visit) || !strong && weak.is_some_and(|old| old <= visit)
         })
     }
     pub(super) fn tracked_names(&self) -> usize {
@@ -31,11 +30,7 @@ impl References {
     pub(super) fn has_history(&self) -> bool {
         !self.history.is_empty()
     }
-    pub(super) fn collect_members<
-        'link,
-        T: ExtractionInput<'link>,
-        R: Fn(&[u8]) -> Option<&'link [u8]>,
-    >(
+    pub(super) fn collect_members<'link, T: ExtractionInput<'link>, R: Fn(&[u8]) -> Option<&'link [u8]>>(
         &mut self,
         keys: &NameHashKeys,
         files: &[T],
@@ -47,13 +42,7 @@ impl References {
             return;
         }
         for (file, input) in files.iter().enumerate() {
-            let ExtractionView::Summary {
-                syms,
-                meta,
-                lazy: true,
-                ..
-            } = input.extraction_view()
-            else {
+            let ExtractionView::Summary { syms, meta, lazy: true, .. } = input.extraction_view() else {
                 continue;
             };
             let mut references = Vec::new();
@@ -63,11 +52,9 @@ impl References {
                 };
                 let name = *name;
                 let entry = match rename(name) {
-                    Some(name) => lazy.entry(
-                        bald_input_name::name_bytes_hash(name),
-                        name_confirm(keys, name),
-                        name.len(),
-                    ),
+                    Some(name) => {
+                        lazy.entry(bald_input_name::name_bytes_hash(name), name_confirm(keys, name), name.len())
+                    }
                     None => lazy.entry(metadata.h, metadata.c, name.len()),
                 };
                 if let Some(entry) = entry
@@ -116,14 +103,8 @@ impl References {
 
     pub(super) fn strong_roots(&mut self, commons: &FxHashSet<usize>, roots: &[QueueEntry<'_>]) {
         for entry in roots {
-            if commons.contains(&entry.entry.key()) && self.history.contains_key(&entry.entry.key())
-            {
-                note(
-                    &mut self.history,
-                    entry.entry.key(),
-                    Visit::default(),
-                    false,
-                );
+            if commons.contains(&entry.entry.key()) && self.history.contains_key(&entry.entry.key()) {
+                note(&mut self.history, entry.entry.key(), Visit::default(), false);
             }
         }
     }

@@ -14,16 +14,14 @@ pub const SYS_BIG: usize = 128 << 10;
 pub const PAGE: usize = 4096;
 
 #[cfg(target_os = "linux")]
-pub static PREFER_HUGE_PAGES: std::sync::atomic::AtomicBool =
-    std::sync::atomic::AtomicBool::new(false);
+pub static PREFER_HUGE_PAGES: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 
 // Large-page allocation may succeed but take milliseconds per magazine under
 // file-cache pressure. Stop asking after accumulated allocation cost becomes
 // excessive; retain acquired memory and use ordinary pages for later requests.
 // This is shared across both routes, with no lock around the OS allocator.
 #[cfg(windows)]
-pub static LARGE_PAGES_SLOW: std::sync::atomic::AtomicBool =
-    std::sync::atomic::AtomicBool::new(false);
+pub static LARGE_PAGES_SLOW: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 #[cfg(windows)]
 pub static LARGE_PAGE_NANOS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
 #[cfg(windows)]
@@ -60,11 +58,7 @@ pub fn allocate_large_pages(base: usize, size: usize) -> *mut std::ffi::c_void {
     // so concurrent completions cannot charge time before their own bytes.
     // The budget is a heuristic, not a hard elapsed-time bound: calls already
     // in flight finish and ordinary-page faults/release still have a cost.
-    let mib = if address.is_null() {
-        0
-    } else {
-        size.div_ceil(1 << 20) as u64
-    };
+    let mib = if address.is_null() { 0 } else { size.div_ceil(1 << 20) as u64 };
     LARGE_PAGE_MIB.fetch_add(mib, Ordering::Relaxed);
     let nanos = start.elapsed().as_nanos() as u64;
     let all_nanos = LARGE_PAGE_NANOS.fetch_add(nanos, Ordering::AcqRel) + nanos;
@@ -92,8 +86,8 @@ pub fn large_page_minimum() -> usize {
     use windows_sys::Win32::{
         Foundation::{CloseHandle, ERROR_SUCCESS, GetLastError},
         Security::{
-            AdjustTokenPrivileges, LookupPrivilegeValueW, SE_LOCK_MEMORY_NAME,
-            SE_PRIVILEGE_ENABLED, TOKEN_ADJUST_PRIVILEGES, TOKEN_PRIVILEGES, TOKEN_QUERY,
+            AdjustTokenPrivileges, LookupPrivilegeValueW, SE_LOCK_MEMORY_NAME, SE_PRIVILEGE_ENABLED,
+            TOKEN_ADJUST_PRIVILEGES, TOKEN_PRIVILEGES, TOKEN_QUERY,
         },
         System::{
             Environment::GetEnvironmentVariableW,
@@ -104,11 +98,7 @@ pub fn large_page_minimum() -> usize {
     static MINIMUM: std::sync::OnceLock<usize> = std::sync::OnceLock::new();
     *MINIMUM.get_or_init(|| unsafe {
         let mut setting = [0u16; 2];
-        if GetEnvironmentVariableW(
-            windows_sys::core::w!("BALD_LARGE_PAGES"),
-            setting.as_mut_ptr(),
-            2,
-        ) == 1
+        if GetEnvironmentVariableW(windows_sys::core::w!("BALD_LARGE_PAGES"), setting.as_mut_ptr(), 2) == 1
             && setting[0] == b'0' as u16
         {
             return 0;
@@ -118,31 +108,16 @@ pub fn large_page_minimum() -> usize {
             return 0;
         }
         let mut token = std::ptr::null_mut();
-        if OpenProcessToken(
-            GetCurrentProcess(),
-            TOKEN_ADJUST_PRIVILEGES | TOKEN_QUERY,
-            &mut token,
-        ) == 0
-        {
+        if OpenProcessToken(GetCurrentProcess(), TOKEN_ADJUST_PRIVILEGES | TOKEN_QUERY, &mut token) == 0 {
             return 0;
         }
         let mut privileges: TOKEN_PRIVILEGES = std::mem::zeroed();
         privileges.PrivilegeCount = 1;
         privileges.Privileges[0].Attributes = SE_PRIVILEGE_ENABLED;
-        let found = LookupPrivilegeValueW(
-            std::ptr::null(),
-            SE_LOCK_MEMORY_NAME,
-            &mut privileges.Privileges[0].Luid,
-        ) != 0;
+        let found =
+            LookupPrivilegeValueW(std::ptr::null(), SE_LOCK_MEMORY_NAME, &mut privileges.Privileges[0].Luid) != 0;
         let enabled = found
-            && AdjustTokenPrivileges(
-                token,
-                0,
-                &privileges,
-                0,
-                std::ptr::null_mut(),
-                std::ptr::null_mut(),
-            ) != 0
+            && AdjustTokenPrivileges(token, 0, &privileges, 0, std::ptr::null_mut(), std::ptr::null_mut()) != 0
             && GetLastError() == ERROR_SUCCESS;
         CloseHandle(token);
         if enabled { size } else { 0 }
@@ -173,11 +148,8 @@ pub fn try_large_pages(size: usize, minimum: usize) -> *mut u8 {
 pub unsafe fn outside_alloc(layout: Layout, zeroed: bool) -> *mut u8 {
     #[cfg(windows)]
     if virtual_layout(layout) {
-        use windows_sys::Win32::System::Memory::{
-            MEM_COMMIT, MEM_RESERVE, PAGE_READWRITE, VirtualAlloc,
-        };
-        static LARGE_PAGES_FAILED: std::sync::atomic::AtomicBool =
-            std::sync::atomic::AtomicBool::new(false);
+        use windows_sys::Win32::System::Memory::{MEM_COMMIT, MEM_RESERVE, PAGE_READWRITE, VirtualAlloc};
+        static LARGE_PAGES_FAILED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
         if !LARGE_PAGES_FAILED.load(Ordering::Relaxed) {
             let minimum = large_page_minimum();
             let large = try_large_pages(layout.size(), minimum);
@@ -189,22 +161,10 @@ pub unsafe fn outside_alloc(layout: Layout, zeroed: bool) -> *mut u8 {
             LARGE_PAGES_FAILED.store(true, Ordering::Relaxed);
         }
         return unsafe {
-            VirtualAlloc(
-                std::ptr::null(),
-                layout.size(),
-                MEM_RESERVE | MEM_COMMIT,
-                PAGE_READWRITE,
-            )
-            .cast()
+            VirtualAlloc(std::ptr::null(), layout.size(), MEM_RESERVE | MEM_COMMIT, PAGE_READWRITE).cast()
         };
     }
-    let ptr = unsafe {
-        if zeroed {
-            System.alloc_zeroed(layout)
-        } else {
-            System.alloc(layout)
-        }
-    };
+    let ptr = unsafe { if zeroed { System.alloc_zeroed(layout) } else { System.alloc(layout) } };
     #[cfg(target_os = "linux")]
     if !ptr.is_null() && layout.size() >= CHUNK && PREFER_HUGE_PAGES.load(Ordering::Relaxed) {
         advise_heap_pages(ptr, layout.size());

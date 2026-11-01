@@ -9,18 +9,14 @@ fn run() -> Result<()> {
     for name in ["LLVM_CONFIG", "CXX", "BALD_PE_LTO_SDK", "PATH"] {
         println!("cargo:rerun-if-env-changed={name}");
     }
-    let sources = PathBuf::from(
-        std::env::var_os("CARGO_MANIFEST_DIR").context("Cargo did not set CARGO_MANIFEST_DIR")?,
-    )
-    .join("../bald-llvm-lto/adapter");
+    let sources =
+        PathBuf::from(std::env::var_os("CARGO_MANIFEST_DIR").context("Cargo did not set CARGO_MANIFEST_DIR")?)
+            .join("../bald-llvm-lto/adapter");
     for (name, _) in bald_lto_build_lib::sources::SOURCES {
         println!("cargo:rerun-if-changed={}", sources.join(name).display());
     }
     let out = PathBuf::from(std::env::var_os("OUT_DIR").context("Cargo did not set OUT_DIR")?);
-    std::fs::write(
-        out.join("sources.sha256"),
-        bald_lto_build_lib::sources::fingerprint(),
-    )?;
+    std::fs::write(out.join("sources.sha256"), bald_lto_build_lib::sources::fingerprint())?;
     if std::env::var_os("CARGO_FEATURE_LTO").is_none() {
         std::fs::write(
             out.join("built.rs"),
@@ -38,10 +34,7 @@ fn run() -> Result<()> {
     let library = sdk::library(&program)?;
     println!("cargo:rerun-if-changed={}", library.display());
     for directory in ["--includedir", "--libdir"] {
-        println!(
-            "cargo:rerun-if-changed={}",
-            sdk::query(&program, &[directory])?
-        );
+        println!("cargo:rerun-if-changed={}", sdk::query(&program, &[directory])?);
     }
     let library = library.to_str().context("SDK library path is not UTF-8")?;
     let options = Options {
@@ -58,12 +51,8 @@ fn run() -> Result<()> {
         verify::check(path, version, bindir)?;
         verify::pair(path, Path::new(library))
     })?;
-    let name = built
-        .path
-        .file_name()
-        .context("helper has no filename")?
-        .to_str()
-        .context("helper filename is not UTF-8")?;
+    let name =
+        built.path.file_name().context("helper has no filename")?.to_str().context("helper filename is not UTF-8")?;
     let source = format!(
         "const VERSION: &str = {:?};\nconst NAME: &str = {name:?};\n\
          const LIBRARY: &str = {library:?};\n\

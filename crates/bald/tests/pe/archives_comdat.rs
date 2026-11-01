@@ -3,9 +3,9 @@
 use bald_test_support_base::bald_executable;
 use bald_test_support_lld::{Flavor, reference_lld_path};
 use bald_test_support_pe::pe::{
-    P, assert_runs_42, assert_windows_exit, bald, bald_as_lld_link, contains_bytes, file_has_u64,
-    has, header_field, hex, lld_link, pe_command, pe_data_directory, pe_has_section, pe_section,
-    pe_section_bytes, read_u32, readobj, run, run_err, stderr, tools,
+    P, assert_runs_42, assert_windows_exit, bald, bald_as_lld_link, contains_bytes, file_has_u64, has, header_field,
+    hex, lld_link, pe_command, pe_data_directory, pe_has_section, pe_section, pe_section_bytes, read_u32, readobj, run,
+    run_err, stderr, tools,
 };
 use std::{
     path::{Path, PathBuf},
@@ -26,10 +26,7 @@ fn defaultlib_primary_definition_replaces_a_previous_fallback() {
         "fallback",
         "volatile unsigned long long fallback_marker = 0x18395abcde76102fULL; int fallback(void) { return fallback_marker ? 7 : 0; }",
     );
-    archive(
-        "unused",
-        "#pragma comment(lib, \"missing_dormant_library\")\nint unused(void) { return 1; }",
-    );
+    archive("unused", "#pragma comment(lib, \"missing_dormant_library\")\nint unused(void) { return 1; }");
     archive(
         "primary",
         "volatile unsigned long long primary_marker = 0x971238efab6450cdULL; int primary(void) { return primary_marker ? 42 : 0; }",
@@ -37,11 +34,7 @@ fn defaultlib_primary_definition_replaces_a_previous_fallback() {
     for with_primary in [false, true] {
         let source = format!(
             "#pragma comment(linker, \"/alternatename:primary=fallback\")\n#pragma comment(lib, \"unused\")\n{}\nint primary(void); int entry(void) {{ return primary(); }}",
-            if with_primary {
-                "#pragma comment(lib, \"primary\")"
-            } else {
-                ""
-            }
+            if with_primary { "#pragma comment(lib, \"primary\")" } else { "" }
         );
         let object = t.cc("root.c", &source);
         for linker in [bald_executable(), reference_lld_path(Flavor::LldLink)] {
@@ -56,10 +49,7 @@ fn defaultlib_primary_definition_replaces_a_previous_fallback() {
             assert_eq!(file_has_u64(&image, 0x9712_38ef_ab64_50cd), with_primary);
             assert_eq!(file_has_u64(&image, 0x1839_5abc_de76_102f), !with_primary);
             if cfg!(windows) {
-                assert_eq!(
-                    Command::new(&image).status().unwrap().code(),
-                    Some(if with_primary { 42 } else { 7 })
-                );
+                assert_eq!(Command::new(&image).status().unwrap().code(), Some(if with_primary { 42 } else { 7 }));
             }
         }
     }
@@ -75,23 +65,13 @@ fn defaultlib_reconsiders_failed_lookups_even_when_later_members_define_them() {
         let object = t.cc(&format!("{name}.c"), source);
         t.llvm_ar(&format!("{name}.lib"), &[&object])
     };
-    let carrier = archive(
-        "carrier",
-        "int carrier(void) { return 1; } int primary(void) { return 7; }",
-    );
+    let carrier = archive("carrier", "int carrier(void) { return 1; } int primary(void) { return 7; }");
     // Omit primary from the archive index, while retaining its definition in
     // the payload. A reference can miss before carrier pulls the same member.
     let mut bytes = std::fs::read(&carrier).unwrap();
-    let index_size: usize = std::str::from_utf8(&bytes[56..66])
-        .unwrap()
-        .trim()
-        .parse()
-        .unwrap();
+    let index_size: usize = std::str::from_utf8(&bytes[56..66]).unwrap().trim().parse().unwrap();
     let index = &mut bytes[68..68 + index_size];
-    let offset = index
-        .windows(8)
-        .position(|name| name == b"primary\0")
-        .unwrap();
+    let offset = index.windows(8).position(|name| name == b"primary\0").unwrap();
     index[offset..offset + 7].copy_from_slice(b"omitted");
     std::fs::write(&carrier, bytes).unwrap();
     let late = archive("late", "int primary(void) { return 42; }");
@@ -118,9 +98,7 @@ fn defaultlib_reconsiders_failed_lookups_even_when_later_members_define_them() {
                 let output = command.output().unwrap();
                 let log = stderr(&output);
                 assert!(
-                    !output.status.success()
-                        && log.contains("duplicate")
-                        && log.contains("primary"),
+                    !output.status.success() && log.contains("duplicate") && log.contains("primary"),
                     "{} {calls} explicit={explicit}: {log}",
                     linker.display()
                 );
@@ -135,10 +113,7 @@ fn defaultlib_eager_objects_are_loaded_once_and_report_duplicates() {
         return;
     }
     let t = P::new();
-    let root = t.cc(
-        "root.c",
-        "#pragma comment(linker, \"/defaultlib:late.obj\")\nint entry(void) { return 42; }",
-    );
+    let root = t.cc("root.c", "#pragma comment(linker, \"/defaultlib:late.obj\")\nint entry(void) { return 42; }");
     t.cc("late.c", "int entry(void) { return 7; }");
     let unused = t.cc("unused.c", "int unused(void) { return 0; }");
     let library = t.llvm_ar("unused.lib", &[&unused]);
@@ -166,28 +141,16 @@ fn repeated_archives_preserve_first_definitions_and_pdb_bytes() {
         "int answer(void); int entry(void) { return answer(); }",
         &["-g", "-gcodeview"],
     );
-    let first = t.cc_flags(
-        "x86_64-pc-windows-msvc",
-        "first.c",
-        "int answer(void) { return 42; }",
-        &["-g", "-gcodeview"],
-    );
+    let first =
+        t.cc_flags("x86_64-pc-windows-msvc", "first.c", "int answer(void) { return 42; }", &["-g", "-gcodeview"]);
     let second = t.cc("second.c", "int answer(void) { return 7; }");
-    let libraries = [
-        t.llvm_ar("first.lib", &[&first]),
-        t.llvm_ar("second.lib", &[&second]),
-    ];
+    let libraries = [t.llvm_ar("first.lib", &[&first]), t.llvm_ar("second.lib", &[&second])];
     let image = t.path("repeat.exe");
     let pdb = t.path("repeat.pdb");
     let mut reference = None;
     for order in [vec![0, 1], vec![0, 0, 1, 0, 1, 0]] {
         run(Command::new(bald_executable())
-            .args([
-                "/ENTRY:entry",
-                "/SUBSYSTEM:CONSOLE",
-                "/NODEFAULTLIB",
-                "/DEBUG:FULL",
-            ])
+            .args(["/ENTRY:entry", "/SUBSYSTEM:CONSOLE", "/NODEFAULTLIB", "/DEBUG:FULL"])
             .arg(format!("/OUT:{}", image.display()))
             .arg(format!("/PDB:{}", pdb.display()))
             .arg(&main)
@@ -215,7 +178,10 @@ fn defaultlib_reuses_an_explicit_archive_outside_the_search_path() {
         return;
     }
     let t = P::new();
-    let main = t.cc("default-main.c", "#pragma comment(lib, \"PYTHON311\")\nint answer(void); int entry(void) { return answer(); }");
+    let main = t.cc(
+        "default-main.c",
+        "#pragma comment(lib, \"PYTHON311\")\nint answer(void); int entry(void) { return answer(); }",
+    );
     let implementation = t.cc("answer.c", "int answer(void) { return 42; }");
     std::fs::create_dir(t.path("private")).unwrap();
     let library = t.llvm_ar("private/python311.lib", &[&implementation]);
@@ -292,27 +258,13 @@ int mainCRTStartup(void){ return a(3) + b(2); }
             u64::from_str_radix(address.trim().trim_start_matches("0x"), 16).ok()
         })
         .collect();
-    assert!(
-        starts.len() >= 3,
-        "expected several RUNTIME_FUNCTIONs, got {}",
-        starts.len()
-    );
-    assert!(
-        starts.windows(2).all(|w| w[0] <= w[1]),
-        ".pdata not sorted by start address: {starts:?}"
-    );
+    assert!(starts.len() >= 3, "expected several RUNTIME_FUNCTIONs, got {}", starts.len());
+    assert!(starts.windows(2).all(|w| w[0] <= w[1]), ".pdata not sorted by start address: {starts:?}");
     let size = |exe: &Path| header_field(exe, "ExceptionTableSize");
-    assert!(
-        !size(&bald).ends_with("0x0"),
-        "exception directory not registered"
-    );
+    assert!(!size(&bald).ends_with("0x0"), "exception directory not registered");
 
     let lld = t.link_lld("u_lld.exe", "mainCRTStartup", &[&o]);
-    assert_eq!(
-        size(&bald),
-        size(&lld),
-        "exception table size differs from lld"
-    );
+    assert_eq!(size(&bald), size(&lld), "exception table size differs from lld");
 }
 
 /// Only static-library members that define a referenced symbol are pulled.
@@ -326,10 +278,7 @@ fn static_archive_members_are_pulled_lazily() {
     let used = t.cc("used.c", "int lib_used(int x){ return x*100; }\n");
     let unused = t.cc("unused.c", "int lib_unused(int x){ return x+999; }\n");
     let lib = t.llvm_lib("mylib.lib", &[&used, &unused]);
-    let m = t.cc(
-        "m.c",
-        "extern int lib_used(int); int mainCRTStartup(void){ return lib_used(3); }\n",
-    );
+    let m = t.cc("m.c", "extern int lib_used(int); int mainCRTStartup(void){ return lib_used(3); }\n");
     let bald = t.link_bald("m.exe", "mainCRTStartup", &[&m, &lib]);
     let lld = t.link_lld("m_lld.exe", "mainCRTStartup", &[&m, &lib]);
 
@@ -346,11 +295,7 @@ fn static_archive_members_are_pulled_lazily() {
         }
         0
     };
-    assert_eq!(
-        tsize(&bald),
-        tsize(&lld),
-        ".text size differs — wrong archive members pulled"
-    );
+    assert_eq!(tsize(&bald), tsize(&lld), ".text size differs — wrong archive members pulled");
 }
 
 /// `/INCLUDE:symbol` is an archive-reachability root even without a
@@ -376,14 +321,8 @@ int mainCRTStartup(void){ return 0; }
 unsigned long long first_registration = 0x13579bdf2468ace0ULL;
 "#,
     );
-    let second = t.cc(
-        "include_second.c",
-        "unsigned long long second_registration = 0x0f1e2d3c4b5a6978ULL;\n",
-    );
-    let unused = t.cc(
-        "include_unused.c",
-        "unsigned long long unused_registration = 0x8877665544332211ULL;\n",
-    );
+    let second = t.cc("include_second.c", "unsigned long long second_registration = 0x0f1e2d3c4b5a6978ULL;\n");
+    let unused = t.cc("include_unused.c", "unsigned long long unused_registration = 0x8877665544332211ULL;\n");
     let library = t.llvm_lib("registrations.lib", &[&first, &second, &unused]);
 
     let inputs = [root.as_path(), library.as_path()];
@@ -400,11 +339,7 @@ unsigned long long first_registration = 0x13579bdf2468ace0ULL;
             "{} did not pull the transitively forced member",
             image.display()
         );
-        assert!(
-            !file_has_u64(image, 0x8877_6655_4433_2211),
-            "{} eagerly pulled the unrelated member",
-            image.display()
-        );
+        assert!(!file_has_u64(image, 0x8877_6655_4433_2211), "{} eagerly pulled the unrelated member", image.display());
     }
 
     let missing = t.cc(
@@ -415,10 +350,7 @@ int missing_entry(void){ return 0; }
 "#,
     );
     let error = run_err(bald("missing_entry", &t.path("include_missing.exe")).arg(&missing));
-    assert!(
-        error.contains("undefined symbol `missing_registration` forced by /INCLUDE"),
-        "{error}"
-    );
+    assert!(error.contains("undefined symbol `missing_registration` forced by /INCLUDE"), "{error}");
     run_err(lld_link("missing_entry", &t.path("include_missing_lld.exe")).arg(&missing));
 }
 
@@ -447,11 +379,7 @@ int mainCRTStartup(void){ return 0; }
     let lld = t.link_lld("forced_import_lld.exe", "mainCRTStartup", &inputs);
     for image in [&bald, &lld] {
         let imports = readobj(&["--coff-imports"], image);
-        assert!(
-            imports.contains("ForcedImport"),
-            "{} omitted the forced import:\n{imports}",
-            image.display()
-        );
+        assert!(imports.contains("ForcedImport"), "{} omitted the forced import:\n{imports}", image.display());
     }
 }
 
@@ -463,10 +391,7 @@ fn archive_entry_symbol_is_pulled_without_an_eager_reference() {
         return;
     }
     let t = P::new();
-    let entry = t.cc(
-        "entry.c",
-        "int mainCRTStartup(void){ volatile int value = 42; return value; }\n",
-    );
+    let entry = t.cc("entry.c", "int mainCRTStartup(void){ volatile int value = 42; return value; }\n");
     let lib = t.llvm_lib("entry.lib", &[&entry]);
     let bald = t.link_bald("entry.exe", "mainCRTStartup", &[&lib]);
     let lld = t.link_lld("entry_lld.exe", "mainCRTStartup", &[&lib]);
@@ -489,10 +414,7 @@ fn comdat_sections_are_deduplicated() {
     let t = P::new();
     std::fs::write(t.path("inl.h"), "inline int si(int x){ return x*x + 1; }\n").unwrap();
     let mk = |name: &str, src: &str| t.cc_flags("x86_64-pc-windows-msvc", name, src, &["-O0"]);
-    let o1 = mk(
-        "c1.c",
-        "#include \"inl.h\"\nint f1(int x){ return si(x)+1; }\n",
-    );
+    let o1 = mk("c1.c", "#include \"inl.h\"\nint f1(int x){ return si(x)+1; }\n");
     let o2 = mk(
         "c2.c",
         "#include \"inl.h\"\nextern int f1(int);\nint f2(int x){ return si(x)+2; }\n\
@@ -518,12 +440,7 @@ fn comdat_selection_constraints_match_lld() {
     let t = P::new();
     let entry = t.cc("comdat_entry.c", "int entry(void){return 0;}\n");
     let make = |file: &str, key: &str, selection: &str, body: &str| -> PathBuf {
-        t.cc(
-            file,
-            &format!(
-                ".section .text${key},\"xr\",{selection},{key}\n.globl {key}\n{key}:\n{body}\n"
-            ),
-        )
+        t.cc(file, &format!(".section .text${key},\"xr\",{selection},{key}\n.globl {key}\n{key}:\n{body}\n"))
     };
 
     let cases = [
@@ -575,29 +492,13 @@ fn comdat_selection_constraints_match_lld() {
         let inputs = [&entry, &first, &second];
         let bald = bald_as_lld_link(t.dir.path())
             .args(["/entry:entry", "/subsystem:console"])
-            .arg(format!(
-                "/out:{}",
-                t.path(&format!("{name}-bald.exe")).display()
-            ))
+            .arg(format!("/out:{}", t.path(&format!("{name}-bald.exe")).display()))
             .args(inputs)
             .output()
             .unwrap();
-        let lld = lld_link("entry", &t.path(&format!("{name}-lld.exe")))
-            .args(inputs)
-            .output()
-            .unwrap();
-        assert_eq!(
-            bald.status.success(),
-            should_succeed,
-            "bald {name}: {}",
-            stderr(&bald)
-        );
-        assert_eq!(
-            lld.status.success(),
-            should_succeed,
-            "lld-link {name}: {}",
-            stderr(&lld)
-        );
+        let lld = lld_link("entry", &t.path(&format!("{name}-lld.exe"))).args(inputs).output().unwrap();
+        assert_eq!(bald.status.success(), should_succeed, "bald {name}: {}", stderr(&bald));
+        assert_eq!(lld.status.success(), should_succeed, "lld-link {name}: {}", stderr(&lld));
     }
 }
 
@@ -639,48 +540,23 @@ large_marker:
     );
     let small_any = t.cc(
         "small-any.s",
-        &std::fs::read_to_string(t.path("small.s"))
-            .unwrap()
-            .replace(",largest,pick", ",discard,pick"),
+        &std::fs::read_to_string(t.path("small.s")).unwrap().replace(",largest,pick", ",discard,pick"),
     );
     let large_any = t.cc(
         "large-any.s",
-        &std::fs::read_to_string(t.path("large.s"))
-            .unwrap()
-            .replace(",largest,pick", ",discard,pick"),
+        &std::fs::read_to_string(t.path("large.s")).unwrap().replace(",largest,pick", ",discard,pick"),
     );
-    let entry = t.cc(
-        "largest_entry.c",
-        "int pick(void);\nint entry(void){return pick()==42 ? 42 : 1;}\n",
-    );
+    let entry = t.cc("largest_entry.c", "int pick(void);\nint entry(void){return pick()==42 ? 42 : 1;}\n");
     let winner = 0x1234_5678u32.to_le_bytes();
     let loser = 0x7654_3210u32.to_le_bytes();
 
     for (name, inputs) in [
-        (
-            "small-any-first",
-            [entry.as_path(), small_any.as_path(), large.as_path()],
-        ),
-        (
-            "small-any-last",
-            [entry.as_path(), large.as_path(), small_any.as_path()],
-        ),
-        (
-            "large-any-first",
-            [entry.as_path(), large_any.as_path(), small.as_path()],
-        ),
-        (
-            "large-any-last",
-            [entry.as_path(), small.as_path(), large_any.as_path()],
-        ),
-        (
-            "largest-first",
-            [entry.as_path(), large.as_path(), small.as_path()],
-        ),
-        (
-            "largest-last",
-            [entry.as_path(), small.as_path(), large.as_path()],
-        ),
+        ("small-any-first", [entry.as_path(), small_any.as_path(), large.as_path()]),
+        ("small-any-last", [entry.as_path(), large.as_path(), small_any.as_path()]),
+        ("large-any-first", [entry.as_path(), large_any.as_path(), small.as_path()]),
+        ("large-any-last", [entry.as_path(), small.as_path(), large_any.as_path()]),
+        ("largest-first", [entry.as_path(), large.as_path(), small.as_path()]),
+        ("largest-last", [entry.as_path(), small.as_path(), large.as_path()]),
     ] {
         let bald = t.path(&format!("{name}-bald.exe"));
         run(bald_as_lld_link(t.dir.path())
@@ -707,30 +583,15 @@ fn import_free_images_omit_import_sections_and_directories() {
         return;
     }
     let t = P::new();
-    for (tag, target, machine) in [
-        ("amd64", "x86_64-pc-windows-msvc", "x64"),
-        ("arm64", "aarch64-pc-windows-msvc", "arm64"),
-    ] {
-        let object = t.cc_target(
-            target,
-            &format!("no_imports_{tag}.c"),
-            "void mainCRTStartup(void) {}\n",
-        );
-        let bald = t.link_bald(
-            &format!("no_imports_{tag}.exe"),
-            "mainCRTStartup",
-            &[&object],
-        );
+    for (tag, target, machine) in
+        [("amd64", "x86_64-pc-windows-msvc", "x64"), ("arm64", "aarch64-pc-windows-msvc", "arm64")]
+    {
+        let object = t.cc_target(target, &format!("no_imports_{tag}.c"), "void mainCRTStartup(void) {}\n");
+        let bald = t.link_bald(&format!("no_imports_{tag}.exe"), "mainCRTStartup", &[&object]);
         let lld = t.path(&format!("no_imports_{tag}_lld.exe"));
-        run(lld_link("mainCRTStartup", &lld)
-            .arg(format!("/machine:{machine}"))
-            .arg(&object));
+        run(lld_link("mainCRTStartup", &lld).arg(format!("/machine:{machine}")).arg(&object));
         for image in [&bald, &lld] {
-            assert!(
-                !pe_has_section(image, b".idata"),
-                "{tag}: {}",
-                image.display()
-            );
+            assert!(!pe_has_section(image, b".idata"), "{tag}: {}", image.display());
             assert_eq!(pe_data_directory(image, 1), (0, 0));
             assert_eq!(pe_data_directory(image, 12), (0, 0));
         }
@@ -750,9 +611,7 @@ fn nonadjacent_static_comdat_leaders_remain_object_local() {
             &["-ffunction-sections"]);
         let mut bytes = std::fs::read(&object).unwrap();
         let u32_at = |bytes: &[u8], at| read_u32(bytes, at) as usize;
-        let u16_at = |bytes: &[u8], at: usize| {
-            u16::from_le_bytes(bytes[at..at + 2].try_into().unwrap()) as usize
-        };
+        let u16_at = |bytes: &[u8], at: usize| u16::from_le_bytes(bytes[at..at + 2].try_into().unwrap()) as usize;
         let table = u32_at(&bytes, 8);
         let count = u32_at(&bytes, 12);
         let mut index = 0;
@@ -769,10 +628,7 @@ fn nonadjacent_static_comdat_leaders_remain_object_local() {
         }
         let leader = leader.expect("missing local function symbol");
         let record = bytes[table + leader * 18..table + (leader + 1) * 18].to_vec();
-        bytes.copy_within(
-            table + (leader + 1) * 18..table + count * 18,
-            table + leader * 18,
-        );
+        bytes.copy_within(table + (leader + 1) * 18..table + count * 18, table + leader * 18);
         bytes[table + (count - 1) * 18..table + count * 18].copy_from_slice(&record);
         // Moving the local leader after all section records reproduces MSVC's
         // layout. Relocations retain the same logical symbol references.
@@ -801,12 +657,7 @@ fn nonadjacent_static_comdat_leaders_remain_object_local() {
     ));
     let output = t.path("static-comdats.exe");
     run(Command::new(bald_executable())
-        .args([
-            "--no-fork",
-            "/OPT:REF,ICF",
-            "/ENTRY:mainCRTStartup",
-            "/SUBSYSTEM:CONSOLE",
-        ])
+        .args(["--no-fork", "/OPT:REF,ICF", "/ENTRY:mainCRTStartup", "/SUBSYSTEM:CONSOLE"])
         .arg(format!("/OUT:{}", output.display()))
         .args(&objects));
     assert_runs_42(&output);
@@ -837,11 +688,11 @@ shared_type: .long 20
 shared_type: .long 22
 "#,
     );
-    for (tag, a, b, expected) in [
-        ("first", &first, &second, 20),
-        ("second", &second, &first, 22),
-    ] {
-        let main = t.cc(&format!("{tag}-main.c"), &format!("extern int shared_type; int mainCRTStartup(void) {{ return shared_type=={expected} ? 42 : 1; }}"));
+    for (tag, a, b, expected) in [("first", &first, &second, 20), ("second", &second, &first, 22)] {
+        let main = t.cc(
+            &format!("{tag}-main.c"),
+            &format!("extern int shared_type; int mainCRTStartup(void) {{ return shared_type=={expected} ? 42 : 1; }}"),
+        );
         for gc in [false, true] {
             let output = t.path(&format!("rtti-{tag}-{gc}.exe"));
             let mut cmd = Command::new(bald_executable());
@@ -877,23 +728,15 @@ fn infer_wide_crt_startup_before_archive_extraction() {
         eprintln!("skipping: tools unavailable");
         return;
     }
-    for (subsystem, user_entry, crt_entry) in [
-        ("console", "wmain", "wmainCRTStartup"),
-        ("windows", "wWinMain", "wWinMainCRTStartup"),
-    ] {
+    for (subsystem, user_entry, crt_entry) in
+        [("console", "wmain", "wmainCRTStartup"), ("windows", "wWinMain", "wWinMainCRTStartup")]
+    {
         for lazy in [false, true] {
             let t = P::new();
             let app = t.cc("app.c", &format!("int {user_entry}(void) {{ return 42; }}"));
-            let wide = t.cc(
-                "wide.c",
-                &format!(
-                    "int {user_entry}(void); int {crt_entry}(void) {{ return {user_entry}(); }}"
-                ),
-            );
-            let narrow = t.cc(
-                "narrow.c",
-                "int main(void); int mainCRTStartup(void) { return main(); }",
-            );
+            let wide =
+                t.cc("wide.c", &format!("int {user_entry}(void); int {crt_entry}(void) {{ return {user_entry}(); }}"));
+            let narrow = t.cc("narrow.c", "int main(void); int mainCRTStartup(void) { return main(); }");
             let mut members = vec![wide.as_path(), narrow.as_path()];
             if lazy {
                 members.push(&app);
@@ -926,9 +769,7 @@ fn parallel_comdat_and_reachability_match_serial_on_a_large_cyclic_graph() {
     let t = P::new();
     // Enough leaders and externals to use sharded merging and parallel GC.
     // Half the graph is a rooted cycle; the other half is an unreachable cycle.
-    let mut roots = String::from(
-        ".text\n.globl mainCRTStartup\nmainCRTStartup: jmp node0\n.section .rdata,\"dr\"\n",
-    );
+    let mut roots = String::from(".text\n.globl mainCRTStartup\nmainCRTStartup: jmp node0\n.section .rdata,\"dr\"\n");
     // A wide rooted frontier exercises concurrent marking, including repeated
     // edges to the same targets. A single cycle alone drains one node at a time.
     for i in 0..512 {
@@ -957,13 +798,7 @@ fn parallel_comdat_and_reachability_match_serial_on_a_large_cyclic_graph() {
         let output = t.path(&format!("graph-{threads}.exe"));
         run(Command::new(bald_executable())
             .env("RAYON_NUM_THREADS", threads.to_string())
-            .args([
-                "--no-fork",
-                "/ENTRY:mainCRTStartup",
-                "/SUBSYSTEM:CONSOLE",
-                "/OPT:REF,NOICF",
-                "/TIMESTAMP:0",
-            ])
+            .args(["--no-fork", "/ENTRY:mainCRTStartup", "/SUBSYSTEM:CONSOLE", "/OPT:REF,NOICF", "/TIMESTAMP:0"])
             .arg(format!("/OUT:{}", output.display()))
             .args([&object, &duplicate]));
         let (_, text) = pe_section(&output, b".text");
@@ -999,11 +834,7 @@ fn archive_prefetch_ignores_unused_malformed_members_but_rejects_selected_ones()
     loop {
         let header = &bytes[at..at + 60];
         let name = std::str::from_utf8(&header[..16]).unwrap().trim();
-        let size: usize = std::str::from_utf8(&header[48..58])
-            .unwrap()
-            .trim()
-            .parse()
-            .unwrap();
+        let size: usize = std::str::from_utf8(&header[48..58]).unwrap().trim().parse().unwrap();
         if name == "bad.obj/" || name == "bad.obj" {
             bytes[at + 60 + 8..at + 60 + 12].copy_from_slice(&u32::MAX.to_le_bytes());
             break;
@@ -1048,14 +879,8 @@ fn a_weak_alias_keeps_archive_definitions_out_unless_queued_first() {
         "weak_alias.s",
         ".text\n.globl fallback\nfallback:\n movl $1, %eax\n ret\n.weak chosen\nchosen = fallback\n",
     );
-    let user = t.cc(
-        "weak_user.s",
-        ".text\n.globl entry\nentry:\n call chosen\n ret\n",
-    );
-    let strong = t.cc(
-        "weak_strong.s",
-        ".text\n.globl chosen\nchosen:\n movl $0x5a5a5a5a, %eax\n ret\n",
-    );
+    let user = t.cc("weak_user.s", ".text\n.globl entry\nentry:\n call chosen\n ret\n");
+    let strong = t.cc("weak_strong.s", ".text\n.globl chosen\nchosen:\n movl $0x5a5a5a5a, %eax\n ret\n");
     let library = t.llvm_lib("weak_strong.lib", &[&strong]);
     let marker = 0x5a5a5a5au32.to_le_bytes();
     let (weak, user, library) = (weak.as_path(), user.as_path(), library.as_path());
@@ -1125,9 +950,7 @@ fn archive_members_load_in_symbol_table_order() {
                 .arg(format!("/out:{}", image.display()))
                 .args(inputs));
             let reference = t.path("sel_lld.exe");
-            run(lld_link("entry", &reference)
-                .args(mingw.then_some("-lldmingw"))
-                .args(inputs));
+            run(lld_link("entry", &reference).args(mingw.then_some("-lldmingw")).args(inputs));
             for image in [image, reference] {
                 let data = pe_section_bytes(&image, b".data");
                 assert!(
@@ -1151,14 +974,8 @@ fn a_later_definition_does_not_cancel_a_queued_member() {
         return;
     }
     let t = P::new();
-    let main = t.cc(
-        "late_main.c",
-        "extern int s_ma; int entry(void) { return s_ma; }\n",
-    );
-    let member = t.cc(
-        "late_ma.c",
-        "__declspec(selectany) int s_ma = 1; int ma_marker = 0x5a5a5a5a;\n",
-    );
+    let main = t.cc("late_main.c", "extern int s_ma; int entry(void) { return s_ma; }\n");
+    let member = t.cc("late_ma.c", "__declspec(selectany) int s_ma = 1; int ma_marker = 0x5a5a5a5a;\n");
     let library = t.llvm_lib("late.lib", &[&member]);
     let comdat = t.cc("late_z.c", "__declspec(selectany) int s_ma = 7;\n");
     let plain = t.cc("late_zp.c", "int s_ma = 7;\n");
@@ -1181,19 +998,11 @@ fn a_later_definition_does_not_cancel_a_queued_member() {
     assert!(lld.status.success(), "{}", stderr(&lld));
     for image in [&image, &reference] {
         let data = pe_section_bytes(image, b".data");
-        assert!(
-            contains_bytes(&data, &0x5a5a_5a5au32.to_le_bytes()),
-            "{}",
-            image.display()
-        );
+        assert!(contains_bytes(&data, &0x5a5a_5a5au32.to_le_bytes()), "{}", image.display());
     }
     let ours = link(&mut bald(), &plain, &image);
     let lld = link(&mut lld_link("entry", &reference), &plain, &reference);
     assert!(!lld.status.success() && stderr(&lld).contains("duplicate symbol"));
     assert!(!ours.status.success(), "a plain later definition links");
-    assert!(
-        stderr(&ours).contains("duplicate symbol"),
-        "{}",
-        stderr(&ours)
-    );
+    assert!(stderr(&ours).contains("duplicate symbol"), "{}", stderr(&ours));
 }

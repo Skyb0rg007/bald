@@ -6,9 +6,7 @@ pub mod runtime;
 use anyhow::{Result, bail};
 use bald_error::implementation::{io_context as io_lit, io_context_message as io_msg};
 use bald_gcc_lto_discovery::{default_llvm_plugin, default_lto_wrapper, default_plugin};
-use bald_gcc_lto_route::{
-    GccLtoWrapper, route_gcc_lto_options, route_gcc_lto_tunables, route_gcc_relocatable_options,
-};
+use bald_gcc_lto_route::{GccLtoWrapper, route_gcc_lto_options, route_gcc_lto_tunables, route_gcc_relocatable_options};
 use bald_input_load::InputContext;
 use bald_input_scan::is_slim_lto;
 use bald_input_types::RawInput;
@@ -90,9 +88,7 @@ pub fn load_plugin<'link>(
     let storage = input_context.storage();
     // Without -plugin, only slim IR requires a plugin; fat objects retain native code.
     if config.path.is_none()
-        && !raw.iter().any(|unit| {
-            matches!(unit, RawInput::Lto(unit) if is_slim_lto(storage, unit.name, unit.data))
-        })
+        && !raw.iter().any(|unit| matches!(unit, RawInput::Lto(unit) if is_slim_lto(storage, unit.name, unit.data)))
     {
         return Ok(None);
     }
@@ -105,20 +101,14 @@ pub fn load_plugin<'link>(
             "GNU LTO plugins require LinkOptions::with_isolated_linker for embedded linking",
         ));
     }
-    let llvm = raw
-        .iter()
-        .any(|unit| matches!(unit, RawInput::Lto(unit) if bald_input_scan::is_bitcode(unit.data)));
+    let llvm = raw.iter().any(|unit| matches!(unit, RawInput::Lto(unit) if bald_input_scan::is_bitcode(unit.data)));
     let default = || {
         if llvm {
             let bitcode = raw.iter().filter_map(|unit| match unit {
                 RawInput::Lto(unit) => Some(unit.data),
                 RawInput::Object(_) | RawInput::Member(_) | RawInput::Dso(_) => None,
             });
-            let minimum = config
-                .arguments
-                .iter()
-                .any(|option| option.starts_with("bald-unified-lto="))
-                .then_some(20);
+            let minimum = config.arguments.iter().any(|option| option.starts_with("bald-unified-lto=")).then_some(20);
             default_llvm_plugin(bitcode, input_context.verbose(), minimum)
         } else {
             Ok(default_plugin())
@@ -143,9 +133,7 @@ pub fn load_plugin<'link>(
     let mut resolution_file = None;
     let mut gcc_wrapper = None;
     if gcc {
-        let wrapper_option = options
-            .iter()
-            .position(|option| option.ends_with("lto-wrapper"));
+        let wrapper_option = options.iter().position(|option| option.ends_with("lto-wrapper"));
         let explicit_wrapper = wrapper_option.map(|index| PathBuf::from(&options[index]));
         let real_wrapper = match explicit_wrapper {
             Some(path) => path.is_file().then_some(path),
@@ -159,13 +147,7 @@ pub fn load_plugin<'link>(
             bail!("GCC LTO plugin {plugin_path} has no usable lto-wrapper");
         };
         let wrapper = GccLtoWrapper::create(&real_wrapper).map_err(|error| {
-            io_msg(
-                error,
-                format!(
-                    "cannot create child environment proxy for {}",
-                    real_wrapper.display()
-                ),
-            )
+            io_msg(error, format!("cannot create child environment proxy for {}", real_wrapper.display()))
         })?;
         let proxy = bald_input_file_name::of_path(wrapper.plugin_path()).into_owned();
         if let Some(index) = wrapper_option {
@@ -174,26 +156,17 @@ pub fn load_plugin<'link>(
             options.insert(0, proxy);
         }
         gcc_wrapper = Some(wrapper);
-        let have_resolution = options
-            .iter()
-            .any(|option| option.starts_with("-fresolution="));
+        let have_resolution = options.iter().any(|option| option.starts_with("-fresolution="));
         if !have_resolution {
             let file = tempfile::Builder::new()
                 .prefix("bald-lto-")
                 .suffix(".res")
                 .tempfile()
                 .map_err(|error| io_lit(error, "cannot create GCC LTO resolution control file"))?;
-            options.push(format!(
-                "-fresolution={}",
-                bald_input_file_name::of_path(file.path())
-            ));
+            options.push(format!("-fresolution={}", bald_input_file_name::of_path(file.path())));
             resolution_file = Some(file);
         }
-        if config.kind.is_relocatable()
-            && !options
-                .iter()
-                .any(|option| option == "-linker-output-known")
-        {
+        if config.kind.is_relocatable() && !options.iter().any(|option| option == "-linker-output-known") {
             options.push("-linker-output-known".to_owned());
         }
     }
@@ -215,28 +188,14 @@ pub fn load_plugin<'link>(
     }
     let output = direct_assembly_output(&mut options, raw, config.output, config.save_temps);
     let mut index = if !gcc {
-        bald_lto_index::Plan::take(
-            &plugin_path,
-            &mut options,
-            config.output,
-            config.kind.plugin_type(),
-            wrap,
-        )
+        bald_lto_index::Plan::take(&plugin_path, &mut options, config.output, config.kind.plugin_type(), wrap)
     } else {
         options.retain(|s| !s.starts_with("bald-thinlto-"));
         None
     };
-    let assembly_output = index
-        .as_mut()
-        .map(|plan| plan.prepare_assembly())
-        .transpose()?
-        .flatten();
+    let assembly_output = index.as_mut().map(|plan| plan.prepare_assembly()).transpose()?.flatten();
     let output = assembly_output.as_deref().unwrap_or(output.as_ref());
-    let fd_policy = if gcc {
-        InputFdPolicy::ReleaseAfterClaim
-    } else {
-        InputFdPolicy::RetainThroughFinish
-    };
+    let fd_policy = if gcc { InputFdPolicy::ReleaseAfterClaim } else { InputFdPolicy::RetainThroughFinish };
     let mut plugin = match LtoPlugin::load(
         &plugin_path,
         &options,
@@ -255,13 +214,7 @@ pub fn load_plugin<'link>(
     if config.save_temps {
         plugin.preserve_temporaries_on_drop();
     }
-    Ok(Some(PluginSetup {
-        plugin,
-        index,
-        gcc,
-        resolution_file,
-        gcc_wrapper,
-    }))
+    Ok(Some(PluginSetup { plugin, index, gcc, resolution_file, gcc_wrapper }))
 }
 
 /// A regular single-task assembly link can retain LLVMgold's direct exit path.
@@ -277,14 +230,10 @@ fn direct_assembly_output<'a>(
         && !options.iter().any(|option| {
             option.starts_with("thinlto-index-only")
                 || option == "bald-thinlto-emit-index-files"
-                || option
-                    .strip_prefix("lto-partitions=")
-                    .is_some_and(|count| count != "1")
+                || option.strip_prefix("lto-partitions=").is_some_and(|count| count != "1")
         })
         && raw.iter().all(|input| match input {
-            RawInput::Lto(unit) => {
-                bald_llvm_irsymtab::bitstream::is_thin(unit.data).is_ok_and(|thin| !thin)
-            }
+            RawInput::Lto(unit) => bald_llvm_irsymtab::bitstream::is_thin(unit.data).is_ok_and(|thin| !thin),
             RawInput::Object(_) | RawInput::Member(_) | RawInput::Dso(_) => true,
         })
     {
@@ -310,11 +259,7 @@ pub fn finish_plugin(
     shape: BackendShape,
     gcc_wrapper: Option<&mut GccLtoWrapper>,
 ) -> Result<GeneratedInputs> {
-    let BackendShape {
-        claimed_units,
-        claimed_bytes,
-        has_regular,
-    } = shape;
+    let BackendShape { claimed_units, claimed_bytes, has_regular } = shape;
     let final_executable = output_kind.is_final_executable();
     let mut options_routed = false;
     if let Some(wrapper) = gcc_wrapper {
@@ -328,8 +273,7 @@ pub fn finish_plugin(
         }
         if final_executable && let Some(options) = wrapper.collect_gcc_options() {
             let cpus = std::thread::available_parallelism().map_or(1, usize::from);
-            if let Some(routed) = route_gcc_lto_options(options, cpus, claimed_units, claimed_bytes)
-            {
+            if let Some(routed) = route_gcc_lto_options(options, cpus, claimed_units, claimed_bytes) {
                 options_routed = true;
                 wrapper
                     .set_collect_gcc_options(routed)
@@ -337,20 +281,14 @@ pub fn finish_plugin(
             }
         }
         if final_executable
-            && let Some(tunables) =
-                route_gcc_lto_tunables(std::env::var_os("GLIBC_TUNABLES").as_deref(), claimed_bytes)
+            && let Some(tunables) = route_gcc_lto_tunables(std::env::var_os("GLIBC_TUNABLES").as_deref(), claimed_bytes)
         {
             wrapper
                 .set_glibc_tunables(tunables)
                 .map_err(|error| io_lit(error, "cannot configure GCC LTO child allocator"))?;
         }
         wrapper
-            .configure_ltrans_route(
-                options_routed,
-                final_executable,
-                claimed_units,
-                claimed_bytes,
-            )
+            .configure_ltrans_route(options_routed, final_executable, claimed_units, claimed_bytes)
             .map_err(|error| io_lit(error, "cannot configure GCC LTRANS child routing"))?;
     }
     plugin.finish(resolutions)
@@ -376,19 +314,10 @@ pub fn load_plugins<'link>(
 ) -> Result<Vec<PluginSetup<'link>>> {
     if !config.previous.is_empty() {
         let mut seen = std::collections::HashSet::new();
-        for path in config
-            .previous
-            .iter()
-            .map(|(path, _)| path.as_str())
-            .chain(config.path)
-        {
+        for path in config.previous.iter().map(|(path, _)| path.as_str()).chain(config.path) {
             let path = PathBuf::from(path);
             let path = path.canonicalize().unwrap_or(path);
-            anyhow::ensure!(
-                seen.insert(path.clone()),
-                "LTO plugin {} is already loaded",
-                path.display()
-            );
+            anyhow::ensure!(seen.insert(path.clone()), "LTO plugin {} is already loaded", path.display());
         }
     }
     let session = bald_dynamic_library::library::plugin_session();
@@ -397,12 +326,7 @@ pub fn load_plugins<'link>(
         if let Some(plugin) = load_plugin(
             input_context,
             raw,
-            PluginOptions {
-                path: Some(path),
-                arguments,
-                previous: &[],
-                ..config
-            },
+            PluginOptions { path: Some(path), arguments, previous: &[], ..config },
             wrap,
             session.clone(),
         )? {
@@ -427,10 +351,8 @@ pub fn module_name(
     if prefix == 0 {
         return std::borrow::Cow::Borrowed(name);
     }
-    let Some(member) = name
-        .get(prefix..)
-        .and_then(|tail| tail.strip_prefix('('))
-        .and_then(|tail| tail.strip_suffix(')'))
+    let Some(member) =
+        name.get(prefix..).and_then(|tail| tail.strip_prefix('(')).and_then(|tail| tail.strip_suffix(')'))
     else {
         return std::borrow::Cow::Borrowed(name);
     };

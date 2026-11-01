@@ -4,11 +4,7 @@ use bald_macho_ids::OutputSegmentId;
 use bald_test_support_macho::rebase::actions;
 
 fn entry(segment: usize, offset: u64) -> Rebase {
-    Rebase {
-        seg: OutputSegmentId::from_usize_unchecked(segment),
-        seg_off: offset,
-        auth: None,
-    }
+    Rebase { seg: OutputSegmentId::from_usize_unchecked(segment), seg_off: offset, auth: None }
 }
 fn check(input: Vec<Rebase>) {
     let expected = rebase_reference::encode_rebase(input.clone());
@@ -28,9 +24,7 @@ fn check(input: Vec<Rebase>) {
 }
 #[test]
 fn counted_runs_preserve_all_actions_and_error_diagnostics() {
-    for count in [
-        0usize, 1, 2, 14, 15, 16, 17, 63, 127, 128, 129, 16383, 16384, 65536,
-    ] {
+    for count in [0usize, 1, 2, 14, 15, 16, 17, 63, 127, 128, 129, 16383, 16384, 65536] {
         for base in [0u64, 127, 128, 16383, 16384, 1 << 32] {
             check((0..count).map(|i| entry(1, base + i as u64 * 8)).collect());
         }
@@ -69,12 +63,9 @@ fn counted_runs_preserve_all_actions_and_error_diagnostics() {
 }
 #[test]
 fn count_operands_cross_immediate_and_uleb_boundaries() {
-    for (count, expected) in [
-        (15, vec![0x5f]),
-        (16, vec![0x60, 16]),
-        (127, vec![0x60, 127]),
-        (128, vec![0x60, 0x80, 1]),
-    ] {
+    for (count, expected) in
+        [(15, vec![0x5f]), (16, vec![0x60, 16]), (127, vec![0x60, 127]), (128, vec![0x60, 0x80, 1])]
+    {
         let stream = encode_rebase((0..count).map(|i| entry(0, i * 8)).collect()).unwrap();
         assert_eq!(&stream[..3], &[0x11, 0x20, 0]);
         assert_eq!(&stream[3..3 + expected.len()], expected);

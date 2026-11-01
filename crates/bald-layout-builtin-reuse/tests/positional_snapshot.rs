@@ -27,11 +27,7 @@ fn section(name: &[u8], flags: u64) -> OutputSection {
         script_input_policy: bald_output_section_bits::ScriptInputPolicy::NONE,
     }
 }
-fn options<'a>(
-    control: &'a LayoutControl,
-    starts: &'a [(String, u64)],
-    relro: bool,
-) -> SnapshotOptions<'a> {
+fn options<'a>(control: &'a LayoutControl, starts: &'a [(String, u64)], relro: bool) -> SnapshotOptions<'a> {
     SnapshotOptions {
         minimum_headers: 0,
         lld: false,
@@ -56,53 +52,26 @@ fn default_code_and_data_keep_their_ordinary_page_separation() {
     let mut sections = [section(b".text", 6), section(b".data", 3)];
     let order = [OutputSectionId::from_u32(0), OutputSectionId::from_u32(1)];
     let policy = LayoutControl::default();
-    let snapshot = positional_snapshot(
-        &Diagnostics::default(),
-        &mut sections,
-        &order,
-        options(&policy, &[], false),
-    )
-    .unwrap();
+    let snapshot =
+        positional_snapshot(&Diagnostics::default(), &mut sections, &order, options(&policy, &[], false)).unwrap();
     assert_eq!(sections[0].addr, 0x401000);
     assert_eq!(sections[1].addr, 0x402000);
-    assert!(
-        sections
-            .iter()
-            .all(|section| section.addr == section.lma.get())
-    );
+    assert!(sections.iter().all(|section| section.addr == section.lma.get()));
     assert_eq!(snapshot.headers_size, 64 + 4 * 56);
     assert_eq!(snapshot.relro, None);
 }
 #[test]
 fn section_start_and_default_relro_are_available_to_positional_convergence() {
-    let order = [
-        OutputSectionId::from_u32(0),
-        OutputSectionId::from_u32(1),
-        OutputSectionId::from_u32(2),
-    ];
+    let order = [OutputSectionId::from_u32(0), OutputSectionId::from_u32(1), OutputSectionId::from_u32(2)];
     let policy = LayoutControl::default();
     let starts = [(".text".to_owned(), 0x700000)];
-    let initial = [
-        section(b".text", 6),
-        section(b".data.rel.ro", 3),
-        section(b".data", 3),
-    ];
+    let initial = [section(b".text", 6), section(b".data.rel.ro", 3), section(b".data", 3)];
     let mut ordinary = initial.clone();
-    let plain = positional_snapshot(
-        &Diagnostics::default(),
-        &mut ordinary,
-        &order,
-        options(&policy, &starts, false),
-    )
-    .unwrap();
+    let plain =
+        positional_snapshot(&Diagnostics::default(), &mut ordinary, &order, options(&policy, &starts, false)).unwrap();
     let mut protected = initial;
-    let relro = positional_snapshot(
-        &Diagnostics::default(),
-        &mut protected,
-        &order,
-        options(&policy, &starts, true),
-    )
-    .unwrap();
+    let relro =
+        positional_snapshot(&Diagnostics::default(), &mut protected, &order, options(&policy, &starts, true)).unwrap();
     assert_eq!(ordinary[0].addr, 0x700000);
     assert_eq!(protected[0].addr, 0x700000);
     let (start, end) = relro.relro.unwrap();

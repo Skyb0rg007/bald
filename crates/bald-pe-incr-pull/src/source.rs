@@ -9,16 +9,13 @@ pub struct Inputs {
 }
 impl Default for Inputs {
     fn default() -> Self {
-        Self {
-            storage: LazyCell::new(bald_input_storage::LinkStorage::new),
-            notes: RefCell::default(),
-        }
+        Self { storage: LazyCell::new(bald_input_storage::LinkStorage::new), notes: RefCell::default() }
     }
 }
 impl Inputs {
     pub(crate) fn read(&self, path: &str) -> Result<&[u8], String> {
-        let source = bald_input_cache_manifest::read(path)
-            .ok_or_else(|| format!("{path} changed or could not be read"))?;
+        let source =
+            bald_input_cache_manifest::read(path).ok_or_else(|| format!("{path} changed or could not be read"))?;
         self.notes.borrow_mut().push(source.note.clone());
         Ok(self.storage.retain(source).bytes())
     }
@@ -37,10 +34,7 @@ pub fn thin_path<'a>(state: &State<'_>, name: &'a str) -> Option<&'a str> {
             if bald_pe_incr_archive::selection::is_thin(index) != Some(true) {
                 return None;
             }
-            let member = name
-                .strip_prefix(archive)?
-                .strip_prefix('(')?
-                .strip_suffix(')')?;
+            let member = name.strip_prefix(archive)?.strip_prefix('(')?.strip_suffix(')')?;
             Some((archive.len(), member))
         })
         .max_by_key(|(length, _)| *length)
@@ -100,11 +94,7 @@ pub fn external_paths(state: &State<'_>, paths: &[&str]) -> bool {
     }
     // New native bytes do not prove this was a native source last time.
     // Selected IR contributes through <lto:N> objects, losing its old owner.
-    if state
-        .objects
-        .iter()
-        .any(|object| object.name.starts_with("<lto:"))
-    {
+    if state.objects.iter().any(|object| object.name.starts_with("<lto:")) {
         return false;
     }
     let mut missing: BTreeSet<_> = paths.iter().copied().collect();
@@ -127,9 +117,7 @@ pub fn external_paths(state: &State<'_>, paths: &[&str]) -> bool {
         if bald_pe_incr_archive::digest(&archive) != Some(*expected) {
             return false;
         }
-        let parent = std::path::Path::new(path)
-            .parent()
-            .unwrap_or_else(|| std::path::Path::new("."));
+        let parent = std::path::Path::new(path).parent().unwrap_or_else(|| std::path::Path::new("."));
         for (_, member) in &archive.members {
             if let bald_coff_archive::Member::Thin(name) = member {
                 let path = parent.join(name);
@@ -153,15 +141,12 @@ pub(crate) fn location(
     stored: &str,
 ) -> (String, Option<std::path::PathBuf>) {
     let external = match member {
-        bald_coff_archive::Member::Thin(name) => Some(
-            std::path::Path::new(archive)
-                .parent()
-                .unwrap_or_else(|| std::path::Path::new("."))
-                .join(name),
-        ),
-        bald_coff_archive::Member::Coff(_)
-        | bald_coff_archive::Member::Import(_)
-        | bald_coff_archive::Member::Meta => None,
+        bald_coff_archive::Member::Thin(name) => {
+            Some(std::path::Path::new(archive).parent().unwrap_or_else(|| std::path::Path::new(".")).join(name))
+        }
+        bald_coff_archive::Member::Coff(_) | bald_coff_archive::Member::Import(_) | bald_coff_archive::Member::Meta => {
+            None
+        }
     };
     let name = match &external {
         Some(path) => format!("{archive}({})", bald_coff_archive::path_identity(path)),
@@ -185,40 +170,20 @@ mod tests {
         );
         assert_eq!(name, "/build/lib(.a(/build/../src/provider).o)");
         assert_eq!(external, Some(PathBuf::from("/build/../src/provider).o")));
-        let (regular, external) = location(
-            "/build/lib(.a",
-            &Member::Coff(&[]),
-            "provider.cgu.123.rcgu.o",
-        );
+        let (regular, external) = location("/build/lib(.a", &Member::Coff(&[]), "provider.cgu.123.rcgu.o");
         assert_eq!(regular, "/build/lib(.a(provider.cgu.123.rcgu.o)");
         assert!(external.is_none());
     }
 
     #[test]
     fn an_external_source_does_not_erase_its_selecting_archive() {
-        let (one, path) = location(
-            "one.a",
-            &Member::Thin(std::path::Path::new("/objects/shared.o")),
-            "shared.o",
-        );
-        let (two, same) = location(
-            "two.a",
-            &Member::Thin(std::path::Path::new("/objects/shared.o")),
-            "shared.o",
-        );
+        let (one, path) = location("one.a", &Member::Thin(std::path::Path::new("/objects/shared.o")), "shared.o");
+        let (two, same) = location("two.a", &Member::Thin(std::path::Path::new("/objects/shared.o")), "shared.o");
         assert_eq!(one, "one.a(/objects/shared.o)");
         assert_eq!(two, "two.a(/objects/shared.o)");
         assert_ne!(one, two);
         assert_eq!(path, same);
         assert_eq!(path, Some(PathBuf::from("/objects/shared.o")));
-        assert_eq!(
-            location(
-                "lib.a",
-                &Member::Thin(std::path::Path::new("unit.o")),
-                "ignored.o"
-            )
-            .0,
-            "lib.a(unit.o)"
-        );
+        assert_eq!(location("lib.a", &Member::Thin(std::path::Path::new("unit.o")), "ignored.o").0, "lib.a(unit.o)");
     }
 }

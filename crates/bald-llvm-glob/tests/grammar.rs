@@ -8,10 +8,7 @@ fn exact_names_and_common_globs_need_no_normalization() {
 }
 #[test]
 fn llvm_class_bytes_escape_gnu_extensions() {
-    assert_eq!(
-        normalize(b"f[[:alpha:]]o").unwrap(),
-        Some(br"f[\[:alpha:]]o".to_vec())
-    );
+    assert_eq!(normalize(b"f[[:alpha:]]o").unwrap(), Some(br"f[\[:alpha:]]o".to_vec()));
     assert_eq!(normalize(br"f[\a]o").unwrap(), Some(br"f[\\a]o".to_vec()));
     assert_eq!(class_len(b"[[:alpha:]]").unwrap(), Some(10));
 }

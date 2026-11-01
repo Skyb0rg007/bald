@@ -13,9 +13,7 @@ pub fn definition_section(files: &[FileRef], def: Definition) -> Option<InputSec
     let Definition::Section(r) = def else {
         return None;
     };
-    files[r.file.index()]
-        .sym_real_section(r.sym.index())
-        .map(|section| InputSectionId::new(r.file, section))
+    files[r.file.index()].sym_real_section(r.sym.index()).map(|section| InputSectionId::new(r.file, section))
 }
 
 /// A COMDAT group lives or dies as a unit, as in GNU ld and lld: each
@@ -105,26 +103,20 @@ impl Live {
 /// Apply the precompute's sweep-eligibility bitmap: the work after the mark
 /// is only liveness probes and bit sets, with no section flags or names.
 pub fn sweep_pre(pre: &GcPre, live: &Live, files: &[FileRef], discarded: &mut [Option<Vec<bool>>]) {
-    discarded
-        .par_iter_mut()
-        .zip(pre.collectable.par_iter())
-        .enumerate()
-        .for_each(|(fi, (disc, candidates))| {
-            for (w, &word) in candidates.iter().enumerate() {
-                let mut bits = word;
-                while bits != 0 {
-                    let section_id =
-                        SectionId::from_usize_unchecked(w * 64 + bits.trailing_zeros() as usize);
-                    bits &= bits - 1;
-                    let section = InputSectionId::new(FileId::from_usize_unchecked(fi), section_id);
-                    if live.get(section) {
-                        continue;
-                    }
-                    disc.get_or_insert_with(|| vec![false; files[fi].sections.len()])
-                        [section_id.index()] = true;
+    discarded.par_iter_mut().zip(pre.collectable.par_iter()).enumerate().for_each(|(fi, (disc, candidates))| {
+        for (w, &word) in candidates.iter().enumerate() {
+            let mut bits = word;
+            while bits != 0 {
+                let section_id = SectionId::from_usize_unchecked(w * 64 + bits.trailing_zeros() as usize);
+                bits &= bits - 1;
+                let section = InputSectionId::new(FileId::from_usize_unchecked(fi), section_id);
+                if live.get(section) {
+                    continue;
                 }
+                disc.get_or_insert_with(|| vec![false; files[fi].sections.len()])[section_id.index()] = true;
             }
-        });
+        }
+    });
 }
 
 /// An explicit KEEP of ordinary metadata roots its allocated relocation targets.
@@ -150,8 +142,7 @@ pub fn kept_metadata_targets(
                 continue;
             }
             let name = object.section_name(header);
-            if bald_layout_bin_names::gnu_debugging_section(name)
-                || matches!(name, b".eh_frame" | b".gcc_except_table")
+            if bald_layout_bin_names::gnu_debugging_section(name) || matches!(name, b".eh_frame" | b".gcc_except_table")
             {
                 continue;
             }
@@ -170,14 +161,10 @@ pub fn kept_metadata_targets(
                 } else {
                     resolution.file_globals[file]
                         .get(symbol - object.first_global)
-                        .and_then(|id| {
-                            definition_section(files, resolution.globals[id.index()].def)
-                        })
+                        .and_then(|id| definition_section(files, resolution.globals[id.index()].def))
                 };
                 if let Some(target) = target
-                    && !discarded[target.file().index()]
-                        .as_ref()
-                        .is_some_and(|mask| mask[target.section().index()])
+                    && !discarded[target.file().index()].as_ref().is_some_and(|mask| mask[target.section().index()])
                 {
                     roots.push(target);
                 }
@@ -204,9 +191,7 @@ pub fn sweep_metadata(
             header.sh_flags & bald_elf_types::SHF_ALLOC != 0
                 && header.sh_type != bald_elf_types::SHT_NOTE
                 && (live.get(InputSectionId::from_usize_unchecked(file, section))
-                    || pre.collectable[file]
-                        .get(section / 64)
-                        .is_none_or(|word| word & (1u64 << (section % 64)) == 0))
+                    || pre.collectable[file].get(section / 64).is_none_or(|word| word & (1u64 << (section % 64)) == 0))
                 && !discarded[file].as_ref().is_some_and(|mask| mask[section])
         });
         if !has_live_alloc {
@@ -216,8 +201,7 @@ pub fn sweep_metadata(
                     && object.sec_class[section].named()
                     && !live.get(InputSectionId::from_usize_unchecked(file, section))
                 {
-                    discarded[file].get_or_insert_with(|| vec![false; object.sections.len()])
-                        [section] = true;
+                    discarded[file].get_or_insert_with(|| vec![false; object.sections.len()])[section] = true;
                 }
             }
         }
@@ -234,8 +218,7 @@ pub fn sweep_metadata(
                 continue;
             }
             let name = object.section_name(header);
-            if bald_layout_bin_names::gnu_debugging_section(name)
-                || matches!(name, b".eh_frame" | b".gcc_except_table")
+            if bald_layout_bin_names::gnu_debugging_section(name) || matches!(name, b".eh_frame" | b".gcc_except_table")
             {
                 continue;
             }
@@ -255,16 +238,12 @@ pub fn sweep_metadata(
                 } else {
                     resolution.file_globals[file]
                         .get(symbol - object.first_global)
-                        .and_then(|id| {
-                            definition_section(files, resolution.globals[id.index()].def)
-                        })
+                        .and_then(|id| definition_section(files, resolution.globals[id.index()].def))
                 };
                 if let Some(target) = target
                     && files[target.file().index()].sec_class[target.section().index()].alloc()
                     && !live.get(target)
-                    && !discarded[target.file().index()]
-                        .as_ref()
-                        .is_some_and(|mask| mask[target.section().index()])
+                    && !discarded[target.file().index()].as_ref().is_some_and(|mask| mask[target.section().index()])
                 {
                     dropped.push((file, section));
                     break;
@@ -273,8 +252,7 @@ pub fn sweep_metadata(
         }
     }
     for (file, section) in dropped {
-        discarded[file].get_or_insert_with(|| vec![false; files[file].sections.len()])[section] =
-            true;
+        discarded[file].get_or_insert_with(|| vec![false; files[file].sections.len()])[section] = true;
     }
 }
 
@@ -321,11 +299,7 @@ pub fn merge_roots_from_pre_if(
 /// Resolve chains iteratively: every section is visited at most once.
 pub fn sweep_link_order(files: &[FileRef<'_>], discarded: &mut [Option<Vec<bool>>]) {
     use bald_elf_types::SHF_LINK_ORDER;
-    for (fi, obj) in files
-        .iter()
-        .enumerate()
-        .filter(|(_, obj)| obj.may_have_link_order)
-    {
+    for (fi, obj) in files.iter().enumerate().filter(|(_, obj)| obj.may_have_link_order) {
         let mut state = vec![0u8; obj.sections.len()];
         let mut path = Vec::new();
         for start in 0..obj.sections.len() {
@@ -376,11 +350,8 @@ pub fn gnu_frame_roots(
         for &(symbol, _) in frames {
             if symbol.index() >= object.first_global
                 && object.symbols[symbol.index()].is_undef()
-                && let Some(section) = target(
-                    file,
-                    bald_gc_pre::dense_idx(pre.referenced[file], pre.rank[file], symbol.index())
-                        as usize,
-                )
+                && let Some(section) =
+                    target(file, bald_gc_pre::dense_idx(pre.referenced[file], pre.rank[file], symbol.index()) as usize)
                 && live.mark(section)
             {
                 work.push(section);
@@ -403,23 +374,15 @@ pub fn sweep_partial_merge(
             let file = files[root.file.index()];
             for (si, header) in file.sections.iter().enumerate() {
                 let name = file.section_name(header);
-                let unwind =
-                    name == b".eh_frame" || name.starts_with(b".eh_frame.") || name == b".sframe";
-                if !unwind
-                    && !live.get(InputSectionId::new(
-                        root.file,
-                        SectionId::from_usize_unchecked(si),
-                    ))
-                {
+                let unwind = name == b".eh_frame" || name.starts_with(b".eh_frame.") || name == b".sframe";
+                if !unwind && !live.get(InputSectionId::new(root.file, SectionId::from_usize_unchecked(si))) {
                     continue;
                 }
                 if let Ok(relocations) = file.relas_for(si) {
                     for relocation in relocations {
-                        if let Some(local) =
-                            (relocation.sym() as usize).checked_sub(file.first_global)
+                        if let Some(local) = (relocation.sym() as usize).checked_sub(file.first_global)
                             && let Some(id) = resolution.file_globals[root.file.index()].get(local)
-                            && let Some(target) =
-                                definition_section(files, resolution.globals[id.index()].def)
+                            && let Some(target) = definition_section(files, resolution.globals[id.index()].def)
                         {
                             retained.insert(target);
                         }
@@ -440,8 +403,7 @@ pub fn sweep_partial_merge(
     for (fi, file) in files.iter().enumerate() {
         for (si, class) in file.sec_class.iter().enumerate() {
             let section = InputSectionId::from_usize_unchecked(fi, si);
-            if class.alloc() && class.merge() && !live.get(section) && !retained.contains(&section)
-            {
+            if class.alloc() && class.merge() && !live.get(section) && !retained.contains(&section) {
                 discarded[fi].get_or_insert_with(|| vec![false; file.sections.len()])[si] = true;
             }
         }

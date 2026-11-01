@@ -11,12 +11,7 @@ impl Writes {
         let Some((output_offset, value)) = metadata else {
             return self;
         };
-        let write = FieldWrite {
-            target: FieldTarget::Section,
-            output_offset,
-            value,
-            width: 8,
-        };
+        let write = FieldWrite { target: FieldTarget::Section, output_offset, value, width: 8 };
         match self {
             Self::Empty => Self::One(write),
             Self::One(old) => Self::Fragments(vec![old, write]),
@@ -36,13 +31,7 @@ impl Writes {
             Self::Fragments(writes) => output.extend(writes),
         }
     }
-    pub(crate) fn fragments(
-        offset: u64,
-        mask: u8,
-        stored: &[u8],
-        old: [u8; 8],
-        new: [u8; 8],
-    ) -> Option<Self> {
+    pub(crate) fn fragments(offset: u64, mask: u8, stored: &[u8], old: [u8; 8], new: [u8; 8]) -> Option<Self> {
         let mut changed = 0u8;
         for i in 0..stored.len() {
             if mask & (1 << i) != 0 {

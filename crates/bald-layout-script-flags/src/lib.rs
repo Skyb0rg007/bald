@@ -25,9 +25,7 @@ pub fn apply(
     // GNU keeps its typed inputs' type unless data commands give the section
     // contents while READONLY strips the inputs' SHF_WRITE.
     if let Some(sh_type) = description.sh_type
-        && (lld
-            || !section.inputs.any()
-            || (writes_bytes && description.readonly && section.flags & SHF_WRITE != 0))
+        && (lld || !section.inputs.any() || (writes_bytes && description.readonly && section.flags & SHF_WRITE != 0))
     {
         section.sh_type = sh_type;
     }
@@ -83,12 +81,7 @@ pub fn clear_contents(plan: &ScriptSecPlan, replayed: &mut ReplayOut) {
     }
     replayed.data.clear();
     replayed.fills.clear();
-    replayed.fills.push(ScriptWrite {
-        out_sec: plan.out_sec,
-        offset: 0,
-        len: replayed.size,
-        pattern: vec![0],
-    });
+    replayed.fills.push(ScriptWrite { out_sec: plan.out_sec, offset: 0, len: replayed.size, pattern: vec![0] });
 }
 
 /// Avoid per-input script queries when no NOLOAD description exists.
@@ -97,9 +90,7 @@ pub fn has_noload(script: &Sections) -> bool {
         .commands()
         .iter()
         .enumerate()
-        .any(|(index, command)| {
-            !script.dropped(index) && matches!(command, Command::Output(o) if o.noload)
-        })
+        .any(|(index, command)| !script.dropped(index) && matches!(command, Command::Output(o) if o.noload))
 }
 
 /// Can [`input_relocations_discarded`] hold for any input? Only NOLOAD
@@ -110,9 +101,7 @@ pub fn may_discard_relocations(script: &Sections) -> bool {
             .commands()
             .iter()
             .enumerate()
-            .any(|(index, command)| {
-                !script.dropped(index) && matches!(command, Command::Discard(_))
-            })
+            .any(|(index, command)| !script.dropped(index) && matches!(command, Command::Discard(_)))
 }
 
 /// Does the script suppress the relocations in this input section?
@@ -134,21 +123,9 @@ pub fn input_relocations_discarded(
 /// A data command creates read-only storage. An earlier assignment or FILL
 /// initializes the section as writable instead; unmatched input specs do not.
 /// `name_flags` adds what the output's name implies (see [`bald_gnu_section_policy::name_flags`]).
-pub fn script_only_flags(
-    description: &bald_script_sections::OutputSection,
-    name_flags: u64,
-) -> u64 {
-    let first = description
-        .body
-        .iter()
-        .find(|command| !matches!(command, SecCommand::Input(_)));
-    SHF_ALLOC
-        | name_flags
-        | if matches!(first, Some(SecCommand::Data(_))) {
-            0
-        } else {
-            SHF_WRITE
-        }
+pub fn script_only_flags(description: &bald_script_sections::OutputSection, name_flags: u64) -> u64 {
+    let first = description.body.iter().find(|command| !matches!(command, SecCommand::Input(_)));
+    SHF_ALLOC | name_flags | if matches!(first, Some(SecCommand::Data(_))) { 0 } else { SHF_WRITE }
 }
 
 #[cold]
@@ -159,20 +136,12 @@ pub fn addressed_outputs(script: &Sections) -> Vec<&[u8]> {
             Command::Assign(assignment) => assignment.expr.section_address_refs(&mut names),
             Command::Assert(expr, _) => expr.section_address_refs(&mut names),
             Command::Output(output) => {
-                for expr in output
-                    .addr
-                    .iter()
-                    .chain(&output.at)
-                    .chain(&output.align)
-                    .chain(&output.subalign)
-                {
+                for expr in output.addr.iter().chain(&output.at).chain(&output.align).chain(&output.subalign) {
                     expr.section_address_refs(&mut names);
                 }
                 for command in &output.body {
                     match command {
-                        SecCommand::Assign(assignment) => {
-                            assignment.expr.section_address_refs(&mut names)
-                        }
+                        SecCommand::Assign(assignment) => assignment.expr.section_address_refs(&mut names),
                         SecCommand::Data(data) => data.expr.section_address_refs(&mut names),
                         SecCommand::Input(_) | SecCommand::Fill(_) => {}
                     }
@@ -186,12 +155,8 @@ pub fn addressed_outputs(script: &Sections) -> Vec<&[u8]> {
 
 /// LLD's generated name table participates in script discard matching.
 pub fn invalid_name_table(script: Option<&Sections>, lld: bool) -> bool {
-    lld && script.is_some_and(|script| {
-        matches!(
-            script.place(script.linker_file(), b".shstrtab", 0),
-            Some(Place::Discard)
-        )
-    })
+    lld && script
+        .is_some_and(|script| matches!(script.place(script.linker_file(), b".shstrtab", 0), Some(Place::Discard)))
 }
 
 /// INSERT data-only descriptions take the anchor's allocation/write policy.
@@ -199,11 +164,7 @@ pub fn insert_flags(script: &Sections, sections: &[OutputSection]) -> u64 {
     script
         .insert()
         .filter(|_| script.lld)
-        .and_then(|insert| {
-            sections
-                .iter()
-                .find(|section| section.name.as_ref() == insert.section.as_bytes())
-        })
+        .and_then(|insert| sections.iter().find(|section| section.name.as_ref() == insert.section.as_bytes()))
         .map_or(SHF_ALLOC, |section| section.flags & (SHF_ALLOC | SHF_WRITE))
 }
 
@@ -219,29 +180,16 @@ pub fn empty_sets<'a, 'link: 'a>(
     }
     files
         .iter()
-        .flat_map(|file| {
-            file.symbols[file.first_global..]
-                .iter()
-                .map(|symbol| file.sym_name(symbol))
-        })
+        .flat_map(|file| file.symbols[file.first_global..].iter().map(|symbol| file.sym_name(symbol)))
         .chain(script.symbol_refs())
         .filter_map(|name| {
-            let suffix = name
-                .strip_prefix(b"__start_")
-                .or_else(|| name.strip_prefix(b"__stop_"))?;
+            let suffix = name.strip_prefix(b"__start_").or_else(|| name.strip_prefix(b"__stop_"))?;
             // Script definitions have values without synthesizing set boundaries.
-            (!script
-                .symbols()
-                .iter()
-                .any(|&(assigned, _, _)| assigned == name))
-            .then_some(suffix)
+            (!script.symbols().iter().any(|&(assigned, _, _)| assigned == name)).then_some(suffix)
         })
         .filter(|name| {
-            name.first()
-                .is_some_and(|byte| byte.is_ascii_alphabetic() || *byte == b'_')
-                && name
-                    .iter()
-                    .all(|byte| byte.is_ascii_alphanumeric() || *byte == b'_')
+            name.first().is_some_and(|byte| byte.is_ascii_alphabetic() || *byte == b'_')
+                && name.iter().all(|byte| byte.is_ascii_alphanumeric() || *byte == b'_')
         })
         .collect()
 }
@@ -280,14 +228,7 @@ mod tests {
         assert_eq!(gnu(b".lrodata"), SHF_ALLOC | 0x1000_0000);
         assert_eq!(name_flags(b".ldata", false, false), 0);
         // Exact entries and `.`-suffixed ones do not match longer names.
-        for name in [
-            &b".data2"[..],
-            b".gotx",
-            b".got.plt",
-            b".textual",
-            b".rodata",
-            b".foo",
-        ] {
+        for name in [&b".data2"[..], b".gotx", b".got.plt", b".textual", b".rodata", b".foo"] {
             assert_eq!(gnu(name), 0, "{}", String::from_utf8_lossy(name));
         }
         assert_eq!(name_flags(b".data", true, true), 0);

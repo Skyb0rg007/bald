@@ -3,8 +3,8 @@ use anyhow::{Context, Result, bail, ensure};
 use bald_coff::CoffObject;
 use bald_coff_types::{
     IMAGE_REL_AMD64_ADDR32, IMAGE_REL_AMD64_ADDR64, IMAGE_REL_AMD64_REL32, IMAGE_REL_AMD64_REL32_5,
-    IMAGE_REL_ARM64_ADDR32, IMAGE_REL_ARM64_ADDR64, IMAGE_REL_ARM64_REL32,
-    IMAGE_SCN_MEM_DISCARDABLE, IMAGE_SYM_ABSOLUTE, IMAGE_SYM_CLASS_EXTERNAL,
+    IMAGE_REL_ARM64_ADDR32, IMAGE_REL_ARM64_ADDR64, IMAGE_REL_ARM64_REL32, IMAGE_SCN_MEM_DISCARDABLE,
+    IMAGE_SYM_ABSOLUTE, IMAGE_SYM_CLASS_EXTERNAL,
 };
 use bald_pe_image_layout::symbols::{ImportAddresses, Symbols};
 use bald_pe_write_plan::PeOptions;
@@ -50,8 +50,7 @@ pub fn reserve<'a>(
                 (symbol.storage_class == IMAGE_SYM_CLASS_EXTERNAL
                     && (symbol.section_number == IMAGE_SYM_ABSOLUTE
                         || (symbol.section_number == 0 && symbol.value != 0)
-                        || (symbol.section_number > 0
-                            && !placements[oi][symbol.section_number as usize - 1].dropped)))
+                        || (symbol.section_number > 0 && !placements[oi][symbol.section_number as usize - 1].dropped)))
                     .then_some(object.symbol_name(symbol))
             })
         })
@@ -64,19 +63,11 @@ pub fn reserve<'a>(
         .collect();
     loop {
         let before = imported.len();
-        for &(from, to) in prepared
-            .weak_aliases
-            .iter()
-            .chain(&prepared.directive_aliases)
-        {
+        for &(from, to) in prepared.weak_aliases.iter().chain(&prepared.directive_aliases) {
             if defined.contains(from) || imported.contains_key(from) {
                 continue;
             }
-            let to = prepared
-                .coff_weak_by_source
-                .get(from)
-                .copied()
-                .unwrap_or(to);
+            let to = prepared.coff_weak_by_source.get(from).copied().unwrap_or(to);
             if let Some(&target) = imported.get(to) {
                 imported.insert(from, target);
             }
@@ -124,10 +115,7 @@ pub fn reserve<'a>(
                         reloc.rtype
                     ),
                     (false, IMAGE_REL_AMD64_ADDR64) | (true, IMAGE_REL_ARM64_ADDR64) => 64,
-                    (
-                        false,
-                        IMAGE_REL_AMD64_ADDR32 | IMAGE_REL_AMD64_REL32..=IMAGE_REL_AMD64_REL32_5,
-                    )
+                    (false, IMAGE_REL_AMD64_ADDR32 | IMAGE_REL_AMD64_REL32..=IMAGE_REL_AMD64_REL32_5)
                     | (true, IMAGE_REL_ARM64_ADDR32 | IMAGE_REL_ARM64_REL32) => 32,
                     _ => bail!(
                         "{}: auto-import of `{display}` uses unsupported runtime pseudo-relocation type {:#x}; use __declspec(dllimport) or a compiler-generated reference pointer",
@@ -159,14 +147,12 @@ pub fn reserve<'a>(
                         placement.out,
                         placement.off + off as u64,
                     );
-                    prepared.outsecs[placement.out.index()].chars |=
-                        bald_coff_types::IMAGE_SCN_MEM_WRITE;
+                    prepared.outsecs[placement.out.index()].chars |= bald_coff_types::IMAGE_SCN_MEM_WRITE;
                     continue;
                 }
                 if let Some(recorder) = &mut table.record {
-                    let keys = keys.get_or_init(|| {
-                        bald_pe_incr_model::keys::section_keys(object, &prepared.comdats[oi])
-                    });
+                    let keys =
+                        keys.get_or_init(|| bald_pe_incr_model::keys::section_keys(object, &prepared.comdats[oi]));
                     recorder.capture(record::Source {
                         owner: u32::try_from(oi)?,
                         source: bald_pe_incr_ordered_state::symbol_key(object.symbol_name(symbol)),
@@ -214,23 +200,15 @@ impl Table<'_> {
         imports: &ImportAddresses,
         original: [u64; 4],
     ) -> Result<[u64; 4]> {
-        self.loader.as_ref().map_or(Ok(original), |plan| {
-            plan.write(file, prepared, symbols, imports, original)
-        })
+        self.loader.as_ref().map_or(Ok(original), |plan| plan.write(file, prepared, symbols, imports, original))
     }
     pub fn ownership(&self, symbols: &Symbols<'_>, gnu: bool) -> Option<u8> {
-        self.record
-            .as_ref()
-            .map(|_| record::ownership(symbols, gnu))
+        self.record.as_ref().map(|_| record::ownership(symbols, gnu))
     }
     pub fn snapshot(self, prepared: &Prepared<'_>, owned: Option<u8>) -> Result<Option<Vec<u8>>> {
         match self.record {
             Some(recorder) => recorder
-                .finish(
-                    &self.entries,
-                    prepared,
-                    owned.context("missing pseudo-relocation ownership")?,
-                )
+                .finish(&self.entries, prepared, owned.context("missing pseudo-relocation ownership")?)
                 .map(Some),
             None => Ok(None),
         }
@@ -242,29 +220,20 @@ impl Table<'_> {
         symbols: &Symbols<'_>,
         imports: &ImportAddresses,
     ) -> Result<()> {
-        let Some((out, offset, size)) = prepared
-            .runtime_pseudo_reloc
-            .filter(|&(_, _, size)| size != 0)
-        else {
+        let Some((out, offset, size)) = prepared.runtime_pseudo_reloc.filter(|&(_, _, size)| size != 0) else {
             return Ok(());
         };
         ensure!(
             self.entries.is_empty()
-                || [
-                    b"_pei386_runtime_relocator".as_slice(),
-                    b"__pei386_runtime_relocator"
-                ]
-                .iter()
-                .any(|name| symbols.definitions.contains_key(name)),
+                || [b"_pei386_runtime_relocator".as_slice(), b"__pei386_runtime_relocator"]
+                    .iter()
+                    .any(|name| symbols.definitions.contains_key(name)),
             "auto-import requires the MinGW runtime function `_pei386_runtime_relocator`"
         );
         let start = usize::try_from(prepared.outsecs[out.index()].file_off + offset)?;
-        let end = start
-            .checked_add(usize::try_from(size)?)
-            .context("runtime pseudo-relocation table range overflows")?;
-        let bytes = file
-            .get_mut(start..end)
-            .context("runtime pseudo-relocation table extends past image")?;
+        let end =
+            start.checked_add(usize::try_from(size)?).context("runtime pseudo-relocation table range overflows")?;
+        let bytes = file.get_mut(start..end).context("runtime pseudo-relocation table extends past image")?;
         bytes[..12].copy_from_slice(&[0, 0, 0, 0, 0, 0, 0, 0, 1, 0, 0, 0]);
         for (entry, bytes) in self.entries.iter().zip(bytes[12..].as_chunks_mut::<12>().0) {
             let indirect = [b"__imp_".as_slice(), entry.import].concat();
@@ -279,11 +248,9 @@ impl Table<'_> {
                 })?;
             let placement = prepared.placements[entry.input.0][entry.input.1];
             let site = prepared.outsecs[placement.out.index()].rva + placement.off + entry.input.2;
-            for (dst, value) in bytes.as_chunks_mut::<4>().0.iter_mut().zip([
-                u32::try_from(iat)?,
-                u32::try_from(site)?,
-                entry.bits,
-            ]) {
+            for (dst, value) in
+                bytes.as_chunks_mut::<4>().0.iter_mut().zip([u32::try_from(iat)?, u32::try_from(site)?, entry.bits])
+            {
                 *dst = value.to_le_bytes();
             }
         }

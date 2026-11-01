@@ -1,8 +1,8 @@
 //! Discarded i386 locals: GNU zeros the field; LLD preserves the input addend.
 use anyhow::Result;
 use bald_coff_types::{
-    IMAGE_REL_I386_ABSOLUTE, IMAGE_REL_I386_DIR32, IMAGE_REL_I386_DIR32NB, IMAGE_REL_I386_REL32,
-    IMAGE_REL_I386_SECREL, IMAGE_REL_I386_SECTION, Reloc,
+    IMAGE_REL_I386_ABSOLUTE, IMAGE_REL_I386_DIR32, IMAGE_REL_I386_DIR32NB, IMAGE_REL_I386_REL32, IMAGE_REL_I386_SECREL,
+    IMAGE_REL_I386_SECTION, Reloc,
 };
 
 #[cold]
@@ -21,14 +21,9 @@ pub fn field(
     let width = match relocation.rtype {
         IMAGE_REL_I386_ABSOLUTE => return Ok(()),
         IMAGE_REL_I386_SECTION => 2,
-        IMAGE_REL_I386_DIR32
-        | IMAGE_REL_I386_DIR32NB
-        | IMAGE_REL_I386_REL32
-        | IMAGE_REL_I386_SECREL => 4,
+        IMAGE_REL_I386_DIR32 | IMAGE_REL_I386_DIR32NB | IMAGE_REL_I386_REL32 | IMAGE_REL_I386_SECREL => 4,
         other => {
-            return Err(bald_error::unsupported(format!(
-                "unsupported i386 relocation type {other:#x}"
-            )));
+            return Err(bald_error::unsupported(format!("unsupported i386 relocation type {other:#x}")));
         }
     };
     let at = relocation.virtual_address as usize;
@@ -65,15 +60,13 @@ fn address_field(bytes: &mut [u8], relocation: Reloc, machine: u16, gnu: bool) -
         (IMAGE_FILE_MACHINE_AMD64, 10) | (IMAGE_FILE_MACHINE_ARM64, 13) => 2,
         (IMAGE_FILE_MACHINE_AMD64, 2..=9 | 11) | (IMAGE_FILE_MACHINE_ARM64, 1..=2 | 8 | 17) => 4,
         _ => {
-            return Err(bald_error::unsupported(
-                "unsupported discarded PE address relocation",
-            ));
+            return Err(bald_error::unsupported("unsupported discarded PE address relocation"));
         }
     };
     let at = relocation.virtual_address as usize;
-    let field = bytes.get_mut(at..at.saturating_add(width)).ok_or_else(|| {
-        bald_error::invalid_invocation("discarded PE relocation field is outside its section")
-    })?;
+    let field = bytes
+        .get_mut(at..at.saturating_add(width))
+        .ok_or_else(|| bald_error::invalid_invocation("discarded PE relocation field is outside its section"))?;
     if gnu {
         field.fill(0);
     }
@@ -87,20 +80,13 @@ mod tests {
 
     #[test]
     fn discarded_fields_preserve_lld_addends_and_gnu_loader_policy() {
-        for (kind, width, base_kind) in [
-            (6, 4, Some(3)),
-            (7, 4, None),
-            (20, 4, None),
-            (10, 2, Some(2)),
-            (11, 4, Some(3)),
-        ] {
+        for (kind, width, base_kind) in
+            [(6, 4, Some(3)), (7, 4, None), (20, 4, None), (10, 2, Some(2)), (11, 4, Some(3))]
+        {
             for gnu in [false, true] {
                 for unloaded in [false, true] {
-                    let relocation = Reloc {
-                        virtual_address: 2,
-                        symbol: SymbolId::from_usize_unchecked(0),
-                        rtype: kind,
-                    };
+                    let relocation =
+                        Reloc { virtual_address: 2, symbol: SymbolId::from_usize_unchecked(0), rtype: kind };
                     let mut bytes = [0xa5; 8];
                     let mut bases = vec![];
                     field(
@@ -115,17 +101,10 @@ mod tests {
                     .unwrap();
                     assert_eq!(&bytes[..2], &[0xa5; 2]);
                     assert_eq!(&bytes[2 + width..], &[0xa5; 8][2 + width..]);
-                    assert!(
-                        bytes[2..2 + width]
-                            .iter()
-                            .all(|&b| b == if gnu { 0 } else { 0xa5 })
-                    );
+                    assert!(bytes[2..2 + width].iter().all(|&b| b == if gnu { 0 } else { 0xa5 }));
                     assert_eq!(
                         bases,
-                        base_kind
-                            .filter(|_| gnu && !unloaded)
-                            .map(|kind| vec![(0x1234, kind)])
-                            .unwrap_or_default()
+                        base_kind.filter(|_| gnu && !unloaded).map(|kind| vec![(0x1234, kind)]).unwrap_or_default()
                     );
                 }
             }
@@ -134,34 +113,19 @@ mod tests {
 
     #[test]
     fn discarded_non_i386_addresses_keep_personality_tombstones_and_bounds() {
-        for (machine, kind, width) in [
-            (0x8664, 1, 8),
-            (0xaa64, 14, 8),
-            (0x8664, 2, 4),
-            (0xaa64, 1, 4),
-            (0x8664, 10, 2),
-            (0xaa64, 13, 2),
-        ] {
+        for (machine, kind, width) in
+            [(0x8664, 1, 8), (0xaa64, 14, 8), (0x8664, 2, 4), (0xaa64, 1, 4), (0x8664, 10, 2), (0xaa64, 13, 2)]
+        {
             for gnu in [false, true] {
-                let reloc = Reloc {
-                    virtual_address: 1,
-                    symbol: SymbolId::from_usize_unchecked(0),
-                    rtype: kind,
-                };
+                let reloc = Reloc { virtual_address: 1, symbol: SymbolId::from_usize_unchecked(0), rtype: kind };
                 let mut bytes = [0xa5; 10];
                 let mut base = vec![];
                 field(&mut bytes, reloc, machine, gnu, true, 0, &mut base).unwrap();
                 assert_eq!(bytes[0], 0xa5);
                 assert_eq!(bytes[width + 1], 0xa5);
-                assert!(
-                    bytes[1..width + 1]
-                        .iter()
-                        .all(|&b| b == if gnu { 0 } else { 0xa5 })
-                );
+                assert!(bytes[1..width + 1].iter().all(|&b| b == if gnu { 0 } else { 0xa5 }));
                 assert!(base.is_empty());
-                assert!(
-                    field(&mut bytes[..width], reloc, machine, gnu, true, 0, &mut base).is_err()
-                );
+                assert!(field(&mut bytes[..width], reloc, machine, gnu, true, 0, &mut base).is_err());
             }
         }
     }
@@ -172,42 +136,18 @@ mod tests {
             for kind in [6, 7, 20, 10, 11, 0xffff] {
                 let mut bytes = [0xa5; 3];
                 let mut bases = vec![];
-                let relocation = Reloc {
-                    virtual_address: 2,
-                    symbol: SymbolId::from_usize_unchecked(0),
-                    rtype: kind,
-                };
+                let relocation = Reloc { virtual_address: 2, symbol: SymbolId::from_usize_unchecked(0), rtype: kind };
                 assert!(
-                    field(
-                        &mut bytes,
-                        relocation,
-                        bald_coff_types::IMAGE_FILE_MACHINE_I386,
-                        gnu,
-                        false,
-                        0,
-                        &mut bases
-                    )
-                    .is_err()
+                    field(&mut bytes, relocation, bald_coff_types::IMAGE_FILE_MACHINE_I386, gnu, false, 0, &mut bases)
+                        .is_err()
                 );
                 assert_eq!(bytes, [0xa5; 3]);
                 assert!(bases.is_empty());
             }
-            let relocation = Reloc {
-                virtual_address: u32::MAX,
-                symbol: SymbolId::from_usize_unchecked(0),
-                rtype: 0,
-            };
+            let relocation = Reloc { virtual_address: u32::MAX, symbol: SymbolId::from_usize_unchecked(0), rtype: 0 };
             assert!(
-                field(
-                    &mut [],
-                    relocation,
-                    bald_coff_types::IMAGE_FILE_MACHINE_I386,
-                    gnu,
-                    false,
-                    0,
-                    &mut vec![]
-                )
-                .is_ok()
+                field(&mut [], relocation, bald_coff_types::IMAGE_FILE_MACHINE_I386, gnu, false, 0, &mut vec![])
+                    .is_ok()
             );
         }
     }

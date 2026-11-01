@@ -2,8 +2,8 @@
 //! writes for them, and the signed MOVW forms.
 
 use bald_elf_types::{
-    R_AARCH64_MOVW_PREL_G0, R_AARCH64_MOVW_PREL_G1, R_AARCH64_MOVW_SABS_G0,
-    R_AARCH64_TLSLD_ADD_LO12_NC, R_AARCH64_TLSLD_ADR_PAGE21, R_AARCH64_TLSLD_ADR_PREL21,
+    R_AARCH64_MOVW_PREL_G0, R_AARCH64_MOVW_PREL_G1, R_AARCH64_MOVW_SABS_G0, R_AARCH64_TLSLD_ADD_LO12_NC,
+    R_AARCH64_TLSLD_ADR_PAGE21, R_AARCH64_TLSLD_ADR_PREL21,
 };
 use bald_output_apply_aarch64::{ApplyInput, apply, tlsld};
 
@@ -22,30 +22,20 @@ fn input(offset: usize, rtype: u32, symbol: i64, slot: Option<u64>) -> ApplyInpu
 }
 
 fn words(bytes: &[u8]) -> Vec<u32> {
-    bytes
-        .chunks(4)
-        .map(|chunk| u32::from_le_bytes(chunk.try_into().unwrap()))
-        .collect()
+    bytes.chunks(4).map(|chunk| u32::from_le_bytes(chunk.try_into().unwrap())).collect()
 }
 
 /// `adrp x0, :tlsldm:v; add x0, x0, :tlsldm_lo12_nc:v; bl __tls_get_addr`
 /// at 0x10000 (or `adr x0, :tlsldm:v; bl __tls_get_addr`), with the TLS
 /// block at 0x30000, 16 bytes past TP, and the module's pair at 0x20ff0.
 fn sequence(tiny: bool, slot: Option<u64>) -> (Vec<u32>, bool) {
-    let code: &[u32] = if tiny {
-        &[0x1000_0000, 0x9400_0000]
-    } else {
-        &[0x9000_0000, 0x9100_0000, 0x9400_0000]
-    };
+    let code: &[u32] = if tiny { &[0x1000_0000, 0x9400_0000] } else { &[0x9000_0000, 0x9100_0000, 0x9400_0000] };
     let mut bytes: Vec<u8> = code.iter().flat_map(|w| w.to_le_bytes()).collect();
     let err = |message: &str| anyhow::anyhow!("{message}");
     let relocations: &[(usize, u32)] = if tiny {
         &[(0, R_AARCH64_TLSLD_ADR_PREL21)]
     } else {
-        &[
-            (0, R_AARCH64_TLSLD_ADR_PAGE21),
-            (4, R_AARCH64_TLSLD_ADD_LO12_NC),
-        ]
+        &[(0, R_AARCH64_TLSLD_ADR_PAGE21), (4, R_AARCH64_TLSLD_ADD_LO12_NC)]
     };
     let mut consumed = false;
     for &(offset, rtype) in relocations {
@@ -57,20 +47,11 @@ fn sequence(tiny: bool, slot: Option<u64>) -> (Vec<u32>, bool) {
 #[test]
 fn sequences_kept_and_relaxed() {
     // Kept: adrp x0, 0x20000; add x0, x0, #0xff0; the call stays.
-    assert_eq!(
-        sequence(false, Some(0x2_0ff0)),
-        (vec![0x9000_0080, 0x913f_c000, 0x9400_0000], false)
-    );
-    assert_eq!(
-        sequence(true, Some(0x1_0ff0)),
-        (vec![0x1000_7f80, 0x9400_0000], false)
-    );
+    assert_eq!(sequence(false, Some(0x2_0ff0)), (vec![0x9000_0080, 0x913f_c000, 0x9400_0000], false));
+    assert_eq!(sequence(true, Some(0x1_0ff0)), (vec![0x1000_7f80, 0x9400_0000], false));
     // Relaxed: mrs x0, tpidr_el0; add x0, x0, #0x10; nop (small), and the
     // add in the call's place (tiny).
-    assert_eq!(
-        sequence(false, None),
-        (vec![0xd53b_d040, 0x9100_4000, 0xd503_201f], true)
-    );
+    assert_eq!(sequence(false, None), (vec![0xd53b_d040, 0x9100_4000, 0xd503_201f], true));
     assert_eq!(sequence(true, None), (vec![0xd53b_d040, 0x9100_4000], true));
 }
 

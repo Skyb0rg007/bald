@@ -46,10 +46,7 @@ impl Thunks {
     ) -> Result<()> {
         let names = modules(dbi)?;
         for (j, (dll, import, _, thunks, characteristics)) in self.dlls.iter().enumerate() {
-            let index = names
-                .iter()
-                .rposition(|(name, _)| name == import)
-                .context("an import module was not added")?;
+            let index = names.iter().rposition(|(name, _)| name == import).context("an import module was not added")?;
             let (stream, size) = import_stream(edits.machine, dll, thunks)?;
             streams.insert(first + j, stream);
             let at = module_record(dbi, index - 1)?;
@@ -64,13 +61,7 @@ impl Thunks {
 }
 
 /// An import module's first contribution: its last thunk's, as lld-link's.
-fn set_first(
-    dbi: &mut [u8],
-    at: usize,
-    module: usize,
-    thunks: &[ImportThunk],
-    characteristics: u32,
-) -> Result<()> {
+fn set_first(dbi: &mut [u8], at: usize, module: usize, thunks: &[ImportThunk], characteristics: u32) -> Result<()> {
     if let Some(thunk) = thunks.last() {
         let first = bald_pdb_sections::sections::contribution(&Contribution {
             module: u16::try_from(module)?,
@@ -101,16 +92,9 @@ pub fn existing_thunks(
     let mut appended: BTreeMap<usize, Vec<ImportThunk>> = BTreeMap::new();
     for thunk in &edits.thunks {
         let module = format!("Import:{}", thunk.dll);
-        if let Some(index) = names
-            .iter()
-            .position(|(name, _)| name.eq_ignore_ascii_case(&module))
-        {
+        if let Some(index) = names.iter().position(|(name, _)| name.eq_ignore_ascii_case(&module)) {
             appended.entry(index).or_default().push(thunk.thunk.clone());
-        } else if let Some(dll) = new
-            .dlls
-            .iter_mut()
-            .find(|dll| dll.1.eq_ignore_ascii_case(&module))
-        {
+        } else if let Some(dll) = new.dlls.iter_mut().find(|dll| dll.1.eq_ignore_ascii_case(&module)) {
             dll.3.push(thunk.thunk.clone());
         } else {
             new.dlls.push((
@@ -127,9 +111,7 @@ pub fn existing_thunks(
         let stream_index = usize::from(u16_at(dbi, at + 34)?);
         let old = match streams.remove(&stream_index) {
             Some(old) => old,
-            None => reader
-                .stream(stream_index)?
-                .context("missing import module")?,
+            None => reader.stream(stream_index)?.context("missing import module")?,
         };
         let dll = &names[index].0["Import:".len()..];
         let size = u32_at(dbi, at + 36)? as usize;
@@ -145,18 +127,10 @@ pub fn existing_thunks(
 /// The linker module's contributions after the patch: those of module
 /// `old` in the DBI's contribution array `sc` but `edits`' removed ones,
 /// and its added ones, as the linker module's index now in `dbi`.
-pub fn contributions(
-    sc: &[u8],
-    old: usize,
-    edits: &LinkerEdits,
-    dbi: &[u8],
-) -> Result<Vec<Contribution>> {
+pub fn contributions(sc: &[u8], old: usize, edits: &LinkerEdits, dbi: &[u8]) -> Result<Vec<Contribution>> {
     let module = u16::try_from(module_count(dbi)? - 1)?;
-    let removed: rustc_hash::FxHashSet<(u16, u32, u32)> = edits
-        .removed
-        .iter()
-        .map(|c| (c.section, c.offset, c.size))
-        .collect();
+    let removed: rustc_hash::FxHashSet<(u16, u32, u32)> =
+        edits.removed.iter().map(|c| (c.section, c.offset, c.size)).collect();
     let mut out = Vec::new();
     for entry in sc.as_chunks::<28>().0 {
         if usize::from(u16_at(entry, 16)?) != old {
@@ -199,9 +173,7 @@ pub fn refresh(
         None => reader.stream(index)?.context("missing linker module")?,
     };
     let size = u32_at(dbi, at + 36)? as usize;
-    if let Some((new, size)) =
-        bald_pdb_incremental_linker::linker_stream(&old, size, sections, sizes, groups)?
-    {
+    if let Some((new, size)) = bald_pdb_incremental_linker::linker_stream(&old, size, sections, sizes, groups)? {
         put32(dbi, at + 36, size);
         streams.insert(index, new);
     }

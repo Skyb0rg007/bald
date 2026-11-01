@@ -26,14 +26,10 @@ pub const fn gnu(arch: Arch) -> Backend {
         | Arch::Riscv64Be
         | Arch::Ppc32
         | Arch::S390x
-        | Arch::Sparc64 => Backend {
-            copy_with_warning: true,
-            function_address: FunctionAddress::Accept,
-        },
-        Arch::M68k | Arch::Sh4 | Arch::Sh4Be => Backend {
-            copy_with_warning: false,
-            function_address: FunctionAddress::Warn,
-        },
+        | Arch::Sparc64 => Backend { copy_with_warning: true, function_address: FunctionAddress::Accept },
+        Arch::M68k | Arch::Sh4 | Arch::Sh4Be => {
+            Backend { copy_with_warning: false, function_address: FunctionAddress::Warn }
+        }
         Arch::X86
         | Arch::X86_64
         | Arch::Aarch64
@@ -42,10 +38,7 @@ pub const fn gnu(arch: Arch) -> Backend {
         | Arch::Ppc64Be
         | Arch::Ppc64V1
         | Arch::LoongArch32
-        | Arch::LoongArch64 => Backend {
-            copy_with_warning: false,
-            function_address: FunctionAddress::Refuse,
-        },
+        | Arch::LoongArch64 => Backend { copy_with_warning: false, function_address: FunctionAddress::Refuse },
     }
 }
 

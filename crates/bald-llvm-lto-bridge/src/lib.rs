@@ -25,10 +25,7 @@ struct Bytes {
 }
 impl From<&[u8]> for Bytes {
     fn from(bytes: &[u8]) -> Self {
-        Self {
-            data: bytes.as_ptr().cast(),
-            size: bytes.len(),
-        }
+        Self { data: bytes.as_ptr().cast(), size: bytes.len() }
     }
 }
 pub struct Probe<'a> {
@@ -72,8 +69,7 @@ impl Compiler {
         // SAFETY: a lookup in the live library; the symbol is checked below.
         let abi = unsafe { library.symbol(c"bald_lto_abi_version".as_ptr()) };
         // SAFETY: bald_lto_abi_version takes nothing and returns a u32.
-        let abi = (!abi.is_null())
-            .then(|| unsafe { std::mem::transmute::<*mut c_void, AbiVersion>(abi)() });
+        let abi = (!abi.is_null()).then(|| unsafe { std::mem::transmute::<*mut c_void, AbiVersion>(abi)() });
         if abi != Some(ABI_VERSION) {
             return Err(bald_llvm_lto_core::runtime::HelperMismatch(format!(
                 "LLVM helper {} speaks request ABI {}, not {ABI_VERSION}; rebuild it",
@@ -88,26 +84,10 @@ impl Compiler {
             runtime_image: runtime.image().to_owned(),
             fingerprints: Default::default(),
             create: bald_dynamic_library::symbol!(&library, "bald_lto_inputs_create", abi::Create),
-            destroy: bald_dynamic_library::symbol!(
-                &library,
-                "bald_lto_inputs_destroy",
-                abi::Destroy
-            ),
-            inspect: bald_dynamic_library::symbol!(
-                &library,
-                "bald_lto_inputs_inspect",
-                abi::Inspect
-            ),
-            discard: bald_dynamic_library::symbol!(
-                &library,
-                "bald_lto_inputs_discard",
-                abi::Discard
-            ),
-            skip_index: bald_dynamic_library::symbol!(
-                &library,
-                "bald_lto_skip_index",
-                abi::SkipIndex
-            ),
+            destroy: bald_dynamic_library::symbol!(&library, "bald_lto_inputs_destroy", abi::Destroy),
+            inspect: bald_dynamic_library::symbol!(&library, "bald_lto_inputs_inspect", abi::Inspect),
+            discard: bald_dynamic_library::symbol!(&library, "bald_lto_inputs_discard", abi::Discard),
+            skip_index: bald_dynamic_library::symbol!(&library, "bald_lto_skip_index", abi::SkipIndex),
             run: bald_dynamic_library::symbol!(&library, "bald_lto_run_configured", abi::Run),
             _library: library,
             path: path.to_owned(),
@@ -140,10 +120,7 @@ impl Compiler {
     ) -> Result<Vec<Vec<u8>>> {
         let _operation = bald_llvm_lto_core::runtime::operation()?;
         let request = bald_lto_request::decode::decode(request)?;
-        ensure!(
-            request.modules.len() == modules.len(),
-            "LTO input count does not match module count"
-        );
+        ensure!(request.modules.len() == modules.len(), "LTO input count does not match module count");
         orchestration::compile(self, &request, modules, select)
     }
 }
@@ -162,11 +139,7 @@ unsafe extern "C" fn emit(context: *mut c_void, kind: u32, data: *const c_char, 
     // SAFETY: C++ serializes callbacks, joins its workers before returning,
     // and supplies a unique Output and readable bytes for each call.
     let output = unsafe { &mut *context.cast::<Output>() };
-    let bytes = if len == 0 {
-        &[]
-    } else {
-        unsafe { std::slice::from_raw_parts(data.cast(), len) }
-    };
+    let bytes = if len == 0 { &[] } else { unsafe { std::slice::from_raw_parts(data.cast(), len) } };
     match kind {
         0 => output.objects.push(bytes.to_vec()),
         1 => output.error.extend_from_slice(bytes),
@@ -198,9 +171,7 @@ unsafe extern "C" fn emit(context: *mut c_void, kind: u32, data: *const c_char, 
             }
             None => output.error.extend_from_slice(b"invalid emitted task name"),
         },
-        _ => output
-            .error
-            .extend_from_slice(b"invalid LLVM callback kind"),
+        _ => output.error.extend_from_slice(b"invalid LLVM callback kind"),
     }
 }
 unsafe extern "C" fn emit_object(context: *mut c_void, task: u32, data: *const c_char, len: usize) {
@@ -220,11 +191,7 @@ impl Output {
         (self as *mut Self).cast()
     }
     fn check(&self, status: u32) -> Result<()> {
-        ensure!(
-            status == 0 && self.error.is_empty(),
-            "LLVM helper failed: {}",
-            String::from_utf8_lossy(&self.error)
-        );
+        ensure!(status == 0 && self.error.is_empty(), "LLVM helper failed: {}", String::from_utf8_lossy(&self.error));
         Ok(())
     }
 }

@@ -18,11 +18,7 @@ fn word(exe: &Path, va: u64) -> u32 {
 /// The target of the `b` at `va`.
 fn branch_target(exe: &Path, va: u64) -> u64 {
     let insn = word(exe, va);
-    assert_eq!(
-        insn & 0xfc00_0000,
-        0x1400_0000,
-        "no b at {va:#x}: {insn:#010x}"
-    );
+    assert_eq!(insn & 0xfc00_0000, 0x1400_0000, "no b at {va:#x}: {insn:#010x}");
     let offset = ((insn & 0x03ff_ffff) << 6) as i32 >> 4;
     va.wrapping_add_signed(offset as i64)
 }
@@ -43,20 +39,12 @@ fn assemble(t: &A, name: &str, src: &str) -> PathBuf {
 fn link(t: &A, out: &str, objs: &[&Path], args: &[&str], range: Option<u64>) -> PathBuf {
     let exe = t.path(out);
     let mut command = Command::new(env!("CARGO_BIN_EXE_bald"));
-    command
-        .args(["--no-fork", "-static", "-e", "_start", "-o"])
-        .arg(&exe)
-        .args(args)
-        .args(objs);
+    command.args(["--no-fork", "-static", "-e", "_start", "-o"]).arg(&exe).args(args).args(objs);
     if let Some(range) = range {
         command.env("BALD_INTERNAL_TEST_AARCH64_BRANCH_RANGE", range.to_string());
     }
     let result = command.output().unwrap();
-    assert!(
-        result.status.success(),
-        "link failed:\n{}",
-        String::from_utf8_lossy(&result.stderr)
-    );
+    assert!(result.status.success(), "link failed:\n{}", String::from_utf8_lossy(&result.stderr));
     exe
 }
 
@@ -66,14 +54,7 @@ fn run(exe: &Path) -> Option<i32> {
     let qemu = ["qemu-aarch64-static", "qemu-aarch64"]
         .into_iter()
         .find(|qemu| Command::new(qemu).arg("--version").output().is_ok())?;
-    Some(
-        Command::new(qemu)
-            .arg(exe)
-            .status()
-            .unwrap()
-            .code()
-            .unwrap(),
-    )
+    Some(Command::new(qemu).arg(exe).status().unwrap().code().unwrap())
 }
 
 /// `ldr xt, [xn, #imm]` for the eight-byte slot at `address`.
@@ -146,10 +127,7 @@ fn erratum_843419_moves_relocated_loads_to_stubs() {
     // Without the option nothing moves. (The data's address is plain's own:
     // without page separation, the default here as in GNU ld, the stubs
     // push the data along.)
-    assert_eq!(
-        word(&plain, sym_addr(&plain, "site3")),
-        ldr64(3, 1, sym_addr(&plain, "value"))
-    );
+    assert_eq!(word(&plain, sym_addr(&plain, "site3")), ldr64(3, 1, sym_addr(&plain, "value")));
     // The relocated loads moved into consecutive stubs after the code, as
     // lld places them.
     let stub3 = assert_patched(&fixed, site3, load3);
@@ -183,20 +161,10 @@ fn erratum_843419_stubs_precede_linker_script_data() {
     )
     .unwrap();
     let script = script.to_str().unwrap();
-    let fixed = link(
-        &t,
-        "fixed",
-        &[&o],
-        &["--fix-cortex-a53-843419=adrp", "-T", script],
-        None,
-    );
+    let fixed = link(&t, "fixed", &[&o], &["--fix-cortex-a53-843419=adrp", "-T", script], None);
     let tail = sym_addr(&fixed, "tail");
     assert_eq!(word(&fixed, tail), 0x1234_5678);
-    let stub = assert_patched(
-        &fixed,
-        sym_addr(&fixed, "site3"),
-        ldr64(3, 1, sym_addr(&fixed, "value")),
-    );
+    let stub = assert_patched(&fixed, sym_addr(&fixed, "site3"), ldr64(3, 1, sym_addr(&fixed, "value")));
     // Two stubs, site3's then site4's.
     assert_eq!(stub + 16, tail);
     if let Some(status) = run(&fixed) {
@@ -257,16 +225,8 @@ value2: .quad 2
     assert_eq!(sym_addr(&plain, "site_b") & 0xfff, 0xff8);
     let fixed = link(&t, "fixed", &[&o], &["--fix-cortex-a53-843419=adrp"], None);
     assert_eq!(sym_addr(&fixed, "site_b") & 0xfff, 0x000);
-    assert_patched(
-        &fixed,
-        sym_addr(&fixed, "site_a"),
-        ldr64(3, 1, sym_addr(&fixed, "value")),
-    );
-    assert_patched(
-        &fixed,
-        sym_addr(&fixed, "site_b"),
-        ldr64(5, 1, sym_addr(&fixed, "value2")),
-    );
+    assert_patched(&fixed, sym_addr(&fixed, "site_a"), ldr64(3, 1, sym_addr(&fixed, "value")));
+    assert_patched(&fixed, sym_addr(&fixed, "site_b"), ldr64(5, 1, sym_addr(&fixed, "value2")));
     if let Some(status) = run(&fixed) {
         assert_eq!(status, 42);
     }
@@ -284,19 +244,10 @@ fn erratum_843419_stubs_follow_their_section_beyond_branch_reach() {
     let src = ERRATUM_REACH;
     let t = A::new();
     let o = assemble(&t, "reach.s", src);
-    let fixed = link(
-        &t,
-        "fixed",
-        &[&o],
-        &["--fix-cortex-a53-843419=adrp"],
-        Some(8192),
-    );
+    let fixed = link(&t, "fixed", &[&o], &["--fix-cortex-a53-843419=adrp"], Some(8192));
     let site = sym_addr(&fixed, "site");
     let stub = branch_target(&fixed, site);
-    assert!(
-        stub > site && stub < sym_addr(&fixed, "far"),
-        "stub at {stub:#x}"
-    );
+    assert!(stub > site && stub < sym_addr(&fixed, "far"), "stub at {stub:#x}");
     assert_patched(&fixed, site, ldr64(3, 1, sym_addr(&fixed, "value")));
     if let Some(status) = run(&fixed) {
         assert_eq!(status, 42);
@@ -362,25 +313,13 @@ fn erratum_843419_turns_a_reachable_adrp_into_adr_by_default() {
     // whose page an ADR reaches becomes that ADR, and nothing moves.
     let t = A::new();
     let o = assemble(&t, "e843419.s", SEQUENCES);
-    for flag in [
-        "--fix-cortex-a53-843419",
-        "--fix-cortex-a53-843419=full",
-        "--fix-cortex-a53-843419=adr",
-    ] {
+    for flag in ["--fix-cortex-a53-843419", "--fix-cortex-a53-843419=full", "--fix-cortex-a53-843419=adr"] {
         let exe = link(&t, "adr", &[&o], &[flag], None);
         for (site, adrp_back) in [("site3", 8), ("site4", 12)] {
             let site = sym_addr(&exe, site);
-            assert_eq!(
-                word(&exe, site) & 0xffc0_0000,
-                0xf940_0000,
-                "{flag}: the load stays"
-            );
+            assert_eq!(word(&exe, site) & 0xffc0_0000, 0xf940_0000, "{flag}: the load stays");
             let adr = word(&exe, site - adrp_back);
-            assert_eq!(
-                adr & 0x9f00_0000,
-                0x1000_0000,
-                "{flag}: {adr:#010x} is no ADR"
-            );
+            assert_eq!(adr & 0x9f00_0000, 0x1000_0000, "{flag}: {adr:#010x} is no ADR");
             assert_eq!(adr & 0x1f, 1);
         }
         if let Some(status) = run(&exe) {
@@ -401,9 +340,7 @@ fn unused_843419_stubs_read_the_same_over_a_reused_output() {
     let o = assemble(&t, "e843419.s", SEQUENCES);
     let args = ["--fix-cortex-a53-843419", "--fix-cortex-a53-835769"];
     let fresh = std::fs::read(link(&t, "reused", &[&o], &args, None)).unwrap();
-    let garbage: Vec<u8> = (0..fresh.len() + 4096)
-        .map(|i| ((i * 167) ^ (i >> 8)) as u8)
-        .collect();
+    let garbage: Vec<u8> = (0..fresh.len() + 4096).map(|i| ((i * 167) ^ (i >> 8)) as u8).collect();
     std::fs::write(t.path("reused"), garbage).unwrap();
     // Without the input cache the relink writes the whole reused file.
     let relink = Command::new(env!("CARGO_BIN_EXE_bald"))
@@ -416,10 +353,7 @@ fn unused_843419_stubs_read_the_same_over_a_reused_output() {
         .unwrap();
     assert!(relink.status.success());
     let relinked = std::fs::read(t.path("reused")).unwrap();
-    assert!(
-        relinked == fresh,
-        "relinking over an existing file changed the output"
-    );
+    assert!(relinked == fresh, "relinking over an existing file changed the output");
 }
 
 /// Under a linker script a stub group between two input sections keeps its
@@ -441,11 +375,7 @@ fn erratum_843419_stubs_between_scripted_inputs_keep_their_room() {
          . = ALIGN(0x10000); .data : { *(.data) } }\n",
     )
     .unwrap();
-    let args = [
-        "--fix-cortex-a53-843419=adrp",
-        "-T",
-        script.to_str().unwrap(),
-    ];
+    let args = ["--fix-cortex-a53-843419=adrp", "-T", script.to_str().unwrap()];
     let fixed = link(&t, "fixed", &[&o], &args, Some(8192));
     let (site, far) = (sym_addr(&fixed, "site"), sym_addr(&fixed, "far"));
     let stub = branch_target(&fixed, site);
@@ -521,13 +451,7 @@ sym: .quad 5
          .farcode 0x20000000 : { *(.farcode) }\n}\n",
     )
     .unwrap();
-    let args = [
-        "-z",
-        "force-bti",
-        "--fix-cortex-a53-843419=adrp",
-        "-T",
-        script.to_str().unwrap(),
-    ];
+    let args = ["-z", "force-bti", "--fix-cortex-a53-843419=adrp", "-T", script.to_str().unwrap()];
     let fixed = link(&t, "fixed", &[&o], &args, None);
     if let Some(status) = run(&fixed) {
         assert_eq!(status, 42);
@@ -585,11 +509,7 @@ sym: .quad 5
          .data 0x10000000 : { *(.data) }\n.farcode 0x20000000 : { *(.farcode) } }\n",
     )
     .unwrap();
-    let plain = [
-        "-Ttext=0x400000",
-        "-Tdata=0x10000000",
-        "--section-start=.farcode=0x20000000",
-    ];
+    let plain = ["-Ttext=0x400000", "-Tdata=0x10000000", "--section-start=.farcode=0x20000000"];
     let scripted = ["-T", script.to_str().unwrap()];
     for (name, layout) in [("plain", &plain[..]), ("scripted", &scripted[..])] {
         let args = [&["--fix-cortex-a53-843419=adrp"][..], layout].concat();
@@ -674,11 +594,7 @@ value: .quad 40
          .data 0x400000 : { *(.data) }\n}\n",
     )
     .unwrap();
-    let args = [
-        "--fix-cortex-a53-843419=adrp",
-        "-T",
-        script.to_str().unwrap(),
-    ];
+    let args = ["--fix-cortex-a53-843419=adrp", "-T", script.to_str().unwrap()];
     let exe = link(&t, "ov", &[&o], &args, None);
     // `.ov1` computes 40 + 2, `.ov2` 40 + 4.
     for (loaded, dropped, status) in [(".ov1", ".ov2", 42), (".ov2", ".ov1", 44)] {

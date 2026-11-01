@@ -35,12 +35,7 @@ fn only_lld_partial_loadaddr_reads_vma_across_expression_phases() {
             output.sh_type = bald_elf_types::SHT_NOBITS;
         }
         let outputs = [output];
-        let snapshots = [(
-            b".data".to_vec(),
-            SectionSnapshot::new(0x600000, 0x900000, 4),
-        )]
-        .into_iter()
-        .collect();
+        let snapshots = [(b".data".to_vec(), SectionSnapshot::new(0x600000, 0x900000, 4))].into_iter().collect();
         let mut empty = EmptySections::default();
         empty.listed.insert(b".empty".to_vec(), (0x400000, 1));
         empty.load_addresses.insert(b".empty".to_vec(), 0x700000);
@@ -87,14 +82,7 @@ fn only_lld_partial_loadaddr_reads_vma_across_expression_phases() {
                             lma
                         })
                     );
-                    assert_eq!(
-                        env.section_lma(b".empty"),
-                        Some(if lld && relocatable {
-                            0x400000
-                        } else {
-                            0x700000
-                        })
-                    );
+                    assert_eq!(env.section_lma(b".empty"), Some(if lld && relocatable { 0x400000 } else { 0x700000 }));
                     assert_eq!(env.section_lma(b".forward"), Some(0));
                 }
             }

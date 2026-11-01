@@ -25,10 +25,9 @@ fn targets(program: &str, options: &[String]) -> anyhow::Result<Vec<String>> {
     args.elf.linking.ld_lld = lld;
     let storage = LinkStorage::new();
     let context = InputContext::new(&storage, Default::default(), false, false, None).with_lld(lld);
-    context.script_format.configure(
-        args.elf.script.script_targets.first().map(String::as_str),
-        args.elf.optimization.big_endian,
-    );
+    context
+        .script_format
+        .configure(args.elf.script.script_targets.first().map(String::as_str), args.elf.optimization.big_endian);
     let mut expanded = if lld {
         expand_inputs_with_format_events(
             &context,
@@ -41,15 +40,9 @@ fn targets(program: &str, options: &[String]) -> anyhow::Result<Vec<String>> {
     } else {
         expand_inputs_with_stats(&context, &args.common.inputs, &args.common.lib_dirs, false)?
     };
-    let link = LinkArgs {
-        common: &args.common,
-        elf: &args.elf,
-    };
+    let link = LinkArgs { common: &args.common, elf: &args.elf };
     let applied = bald_args_script::implicit_script_args(&link, &mut expanded.scripts)?;
-    Ok(applied.map_or_else(
-        || args.elf.script.script_targets.clone(),
-        |(_, elf)| elf.script.script_targets,
-    ))
+    Ok(applied.map_or_else(|| args.elf.script.script_targets.clone(), |(_, elf)| elf.script.script_targets))
 }
 
 #[test]
@@ -63,37 +56,14 @@ fn explicit_and_positional_formats_keep_actual_encounter_order() {
     let bad = bad.to_str().unwrap().to_owned();
     for program in ["ld", "ld.lld"] {
         for (options, first_lld, first_gnu) in [
-            (
-                vec![bad.clone(), "-T".into(), good.clone()],
-                "unknown-format",
-                "elf64-x86-64",
-            ),
-            (
-                vec!["-T".into(), good.clone(), bad.clone()],
-                "elf64-x86-64",
-                "elf64-x86-64",
-            ),
-            (
-                vec!["-T".into(), bad.clone(), "-T".into(), good.clone()],
-                "unknown-format",
-                "unknown-format",
-            ),
-            (
-                vec!["-T".into(), good.clone(), "-T".into(), bad.clone()],
-                "elf64-x86-64",
-                "elf64-x86-64",
-            ),
+            (vec![bad.clone(), "-T".into(), good.clone()], "unknown-format", "elf64-x86-64"),
+            (vec!["-T".into(), good.clone(), bad.clone()], "elf64-x86-64", "elf64-x86-64"),
+            (vec!["-T".into(), bad.clone(), "-T".into(), good.clone()], "unknown-format", "unknown-format"),
+            (vec!["-T".into(), good.clone(), "-T".into(), bad.clone()], "elf64-x86-64", "elf64-x86-64"),
         ] {
             assert_eq!(
-                targets(program, &options)
-                    .unwrap()
-                    .first()
-                    .map(String::as_str),
-                Some(if program == "ld.lld" {
-                    first_lld
-                } else {
-                    first_gnu
-                }),
+                targets(program, &options).unwrap().first().map(String::as_str),
+                Some(if program == "ld.lld" { first_lld } else { first_gnu }),
                 "{program} {options:?}"
             );
         }
@@ -110,11 +80,7 @@ fn formats_after_nested_inputs_wait_for_their_position_without_reopening_explici
         for before in [false, true] {
             let input = format!("INPUT(\"{}\")", inner.display());
             let format = "OUTPUT_FORMAT(outer-format)";
-            let mut script = if before {
-                format!("{format} {input}")
-            } else {
-                format!("{input} {format}")
-            };
+            let mut script = if before { format!("{format} {input}") } else { format!("{input} {format}") };
             if has_sections {
                 script.push_str(" SECTIONS { .text : { BYTE(1) } }");
             }
@@ -127,11 +93,7 @@ fn formats_after_nested_inputs_wait_for_their_position_without_reopening_explici
                 options.push(outer.to_str().unwrap().to_owned());
                 assert_eq!(
                     targets("ld.lld", &options).unwrap(),
-                    [if before {
-                        "outer-format"
-                    } else {
-                        "inner-format"
-                    }],
+                    [if before { "outer-format" } else { "inner-format" }],
                     "sections={has_sections} before={before} explicit={explicit}"
                 );
             }
@@ -144,31 +106,14 @@ fn ignored_later_formats_preserve_byte_names_and_selected_endian_alternatives() 
     let dir = tempfile::tempdir().unwrap();
     let file = dir.path().join("formats.ld");
     let path = file.to_str().unwrap().to_owned();
-    std::fs::write(
-        &file,
-        b"OUTPUT_FORMAT(elf64-x86-64) OUTPUT_FORMAT(\"raw-\xff\")",
-    )
-    .unwrap();
+    std::fs::write(&file, b"OUTPUT_FORMAT(elf64-x86-64) OUTPUT_FORMAT(\"raw-\xff\")").unwrap();
     for program in ["ld", "ld.lld"] {
-        assert_eq!(
-            targets(program, &["-T".into(), path.clone()]).unwrap(),
-            ["elf64-x86-64"]
-        );
+        assert_eq!(targets(program, &["-T".into(), path.clone()]).unwrap(), ["elf64-x86-64"]);
     }
-    std::fs::write(
-        &file,
-        b"OUTPUT_FORMAT(elf64-x86-64 , \"raw-\xff\" , elf64-little)",
-    )
-    .unwrap();
+    std::fs::write(&file, b"OUTPUT_FORMAT(elf64-x86-64 , \"raw-\xff\" , elf64-little)").unwrap();
     for program in ["ld", "ld.lld"] {
-        assert_eq!(
-            targets(program, &["-T".into(), path.clone()]).unwrap(),
-            ["elf64-x86-64"]
-        );
-        assert_eq!(
-            targets(program, &["-EL".into(), "-T".into(), path.clone()]).unwrap(),
-            ["elf64-little"]
-        );
+        assert_eq!(targets(program, &["-T".into(), path.clone()]).unwrap(), ["elf64-x86-64"]);
+        assert_eq!(targets(program, &["-EL".into(), "-T".into(), path.clone()]).unwrap(), ["elf64-little"]);
     }
 }
 
@@ -191,10 +136,7 @@ fn gnu_input_script_formats_are_compatibility_constraints() {
                 options.push("-T".to_owned());
             }
             options.push(outer.to_str().unwrap().to_owned());
-            assert!(
-                targets("ld", &options).is_err(),
-                "{body} explicit={explicit}"
-            );
+            assert!(targets("ld", &options).is_err(), "{body} explicit={explicit}");
         }
         assert!(targets("ld", &[inner.to_str().unwrap().to_owned()]).is_ok());
     }
@@ -237,11 +179,7 @@ fn searched_script_formats_match_target_aliases_without_merging_endianness_or_ge
         ("elf64-x86-64-freebsd", "elf64-x86-64-freebsd", true),
     ] {
         std::fs::write(&inner, format!("OUTPUT_FORMAT({declaration})")).unwrap();
-        std::fs::write(
-            &outer,
-            format!("OUTPUT_FORMAT({target}) INPUT(\"{}\")", inner.display()),
-        )
-        .unwrap();
+        std::fs::write(&outer, format!("OUTPUT_FORMAT({target}) INPUT(\"{}\")", inner.display())).unwrap();
         assert_eq!(
             targets("ld", &["-T".into(), outer.to_str().unwrap().into()]).is_ok(),
             compatible,

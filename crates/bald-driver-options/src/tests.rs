@@ -16,46 +16,30 @@ fn rows(source: &str) -> Vec<(&str, u8)> {
 fn reference(rows: &[(&str, u8)], arg: &str, coff: bool) -> Option<Matched> {
     let exact = |token: &str| {
         rows.iter()
-            .find(|(name, _)| {
-                if coff {
-                    name.eq_ignore_ascii_case(token)
-                } else {
-                    *name == token
-                }
-            })
+            .find(|(name, _)| if coff { name.eq_ignore_ascii_case(token) } else { *name == token })
             .map(|(_, kind)| *kind)
     };
     if exact(arg).is_some() {
-        return Some(Matched {
-            short_joined: false,
-        });
+        return Some(Matched { short_joined: false });
     }
     if let Some(at) = arg.find(if coff { ':' } else { '=' })
         && (exact(&arg[..=at]).is_some_and(|kind| matches!(kind, 2 | 3))
-            || !coff
-                && arg.starts_with("--")
-                && exact(&arg[..at]).is_some_and(|kind| matches!(kind, 1 | 3)))
+            || !coff && arg.starts_with("--") && exact(&arg[..at]).is_some_and(|kind| matches!(kind, 1 | 3)))
     {
-        return Some(Matched {
-            short_joined: false,
-        });
+        return Some(Matched { short_joined: false });
     }
     rows.iter()
         .filter(|(name, kind)| {
             matches!(kind, 2 | 3)
                 && !name.ends_with(['=', ':'])
-                && arg.get(..name.len()).is_some_and(|head| {
-                    if coff {
-                        name.eq_ignore_ascii_case(head)
-                    } else {
-                        *name == head
-                    }
-                })
+                && arg.get(..name.len()).is_some_and(
+                    |head| {
+                        if coff { name.eq_ignore_ascii_case(head) } else { *name == head }
+                    },
+                )
         })
         .max_by_key(|(name, _)| name.len())
-        .map(|(name, _)| Matched {
-            short_joined: name.len() == 2 && arg.len() > 2,
-        })
+        .map(|(name, _)| Matched { short_joined: name.len() == 2 && arg.len() > 2 })
 }
 
 #[test]
@@ -86,23 +70,12 @@ fn packed_tables_preserve_every_option_prefix_and_arity() {
                 cases.push(String::from_utf8(wrong).unwrap());
             }
             for arg in cases {
-                assert_eq!(
-                    matched(*driver, &arg),
-                    reference(rows, &arg, *driver == Driver::Coff),
-                    "{driver:?}: {arg}"
-                );
+                assert_eq!(matched(*driver, &arg), reference(rows, &arg, *driver == Driver::Coff), "{driver:?}: {arg}");
                 let (mask, short) = lookup(GNU, &arg, false);
-                for (bit, (_, rows)) in [1, 2, 4]
-                    .into_iter()
-                    .zip([&tables[0], &tables[1], &tables[3]])
-                {
+                for (bit, (_, rows)) in [1, 2, 4].into_iter().zip([&tables[0], &tables[1], &tables[3]]) {
                     let old = reference(rows, &arg, false);
                     assert_eq!(mask & bit != 0, old.is_some(), "union: {arg}");
-                    assert_eq!(
-                        short & bit != 0,
-                        old.is_some_and(|m| m.short_joined),
-                        "joined union: {arg}"
-                    );
+                    assert_eq!(short & bit != 0, old.is_some_and(|m| m.short_joined), "joined union: {arg}");
                 }
             }
         }

@@ -13,11 +13,7 @@ use references::References;
 use rustc_hash::FxHashSet;
 use skipped::Skipped;
 
-type MemberSymbols<'a, 'link, 'table> = (
-    &'link [LazySym<'link>],
-    &'link [GsymMeta],
-    &'a [Option<EntryRef<'table>>],
-);
+type MemberSymbols<'a, 'link, 'table> = (&'link [LazySym<'link>], &'link [GsymMeta], &'a [Option<EntryRef<'table>>]);
 
 #[derive(Default)]
 pub struct MapWalk {
@@ -34,12 +30,7 @@ pub struct MapWalk {
 }
 
 impl MapWalk {
-    pub fn script_providers<
-        'link,
-        'roots,
-        T: ExtractionInput<'link>,
-        R: Fn(&[u8]) -> Option<&'link [u8]>,
-    >(
+    pub fn script_providers<'link, 'roots, T: ExtractionInput<'link>, R: Fn(&[u8]) -> Option<&'link [u8]>>(
         &mut self,
         keys: &NameHashKeys,
         files: &[T],
@@ -48,8 +39,7 @@ impl MapWalk {
         commands: bald_resolve_script_opening::Commands<'_>,
         roots: impl Iterator<Item = &'roots bald_script_name::Name>,
     ) {
-        self.script =
-            bald_resolve_script_opening::State::new(keys, files, lazy, rename, commands, roots);
+        self.script = bald_resolve_script_opening::State::new(keys, files, lazy, rename, commands, roots);
     }
     #[inline]
     pub fn script_visit(&mut self, lazy: &LazyTable, visit: Visit) -> bool {
@@ -60,40 +50,24 @@ impl MapWalk {
     }
     #[inline]
     pub fn script_source(&self, lazy: &LazyTable, cause: &[u8]) -> Option<Visit> {
-        self.script
-            .as_ref()
-            .and_then(|script| script.source(lazy.order(), cause))
+        self.script.as_ref().and_then(|script| script.source(lazy.order(), cause))
     }
     #[inline]
-    pub fn script_allows(
-        &mut self,
-        lazy: &LazyTable,
-        entry: &QueueEntry<'_>,
-        cause: Option<&[u8]>,
-    ) -> bool {
-        self.script
-            .as_mut()
-            .is_none_or(|script| script.allows(lazy.order(), entry, cause))
+    pub fn script_allows(&mut self, lazy: &LazyTable, entry: &QueueEntry<'_>, cause: Option<&[u8]>) -> bool {
+        self.script.as_mut().is_none_or(|script| script.allows(lazy.order(), entry, cause))
     }
     pub fn script_seeds<'table>(
         &mut self,
         keys: &NameHashKeys,
         lazy: &'table LazyTable,
     ) -> Vec<bald_resolve_script_opening::Seed<'table>> {
-        self.script
-            .as_mut()
-            .map_or_else(Vec::new, |script| script.seeds(keys, lazy))
+        self.script.as_mut().map_or_else(Vec::new, |script| script.seeds(keys, lazy))
     }
     pub fn script_cause(&mut self, command: usize, cause: &[u8]) {
-        self.script
-            .as_mut()
-            .unwrap()
-            .note_cause(command, cause.as_ptr() as usize);
+        self.script.as_mut().unwrap().note_cause(command, cause.as_ptr() as usize);
     }
     pub fn finish_script(&mut self, lazy: &LazyTable) -> Option<Vec<bald_script_name::Name>> {
-        self.script
-            .as_mut()
-            .and_then(|script| script.finish(lazy.order()))
+        self.script.as_mut().and_then(|script| script.finish(lazy.order()))
     }
     /// Find every name that can ask whether the archive map skipped its
     /// provider. Include unselected members: extraction can reveal a COMMON
@@ -128,10 +102,7 @@ impl MapWalk {
                 }
                 ExtractionView::Summary { syms, meta, .. } => {
                     // The scanner certifies that every symbol is strong, never COMMON.
-                    if meta
-                        .first()
-                        .is_some_and(|row| row.flags & GsymMeta::PLAIN_NATIVE_MEMBER != 0)
-                    {
+                    if meta.first().is_some_and(|row| row.flags & GsymMeta::PLAIN_NATIVE_MEMBER != 0) {
                         return;
                     }
                     for symbol in syms {
@@ -168,8 +139,7 @@ impl MapWalk {
                     },
                 )
         };
-        self.references
-            .collect_members(keys, files, lazy, &commons, rename);
+        self.references.collect_members(keys, files, lazy, &commons, rename);
         self.commons = Some(commons);
         self.common_archives = Some(archives);
     }
@@ -189,12 +159,7 @@ impl MapWalk {
             }
         }
     }
-    pub fn strong_roots(
-        &mut self,
-        keys: &NameHashKeys,
-        lazy: &LazyTable,
-        roots: &[QueueEntry<'_>],
-    ) {
+    pub fn strong_roots(&mut self, keys: &NameHashKeys, lazy: &LazyTable, roots: &[QueueEntry<'_>]) {
         self.revisit.roots(keys, lazy, roots);
         if let Some(commons) = &self.commons {
             self.references.strong_roots(commons, roots);
@@ -210,8 +175,7 @@ impl MapWalk {
         entries: &[Option<EntryRef<'_>>],
     ) {
         self.references.extracted(member, visit, symbols, entries);
-        self.revisit
-            .extracted((visit, self.at.map_or(0, |at| at.1)), symbols, metadata);
+        self.revisit.extracted((visit, self.at.map_or(0, |at| at.1)), symbols, metadata);
         if let Some(script) = &mut self.script {
             script.extracted(visit, symbols, entries);
         }
@@ -231,27 +195,20 @@ impl MapWalk {
         M: Fn(usize) -> Option<MemberSymbols<'a, 'link, 'table>>,
     {
         let order = lazy.order();
-        let same = self
-            .at
-            .is_some_and(|(old, pass, _)| old == visit && pass == sweep);
+        let same = self.at.is_some_and(|(old, pass, _)| old == visit && pass == sweep);
         let empty = self.commons.as_ref().is_some_and(FxHashSet::is_empty);
         if !empty
             && !same
             && let Some((_, _, next)) = self.at
         {
             let archive = order.archive_start(next - 1);
-            for member in (next..order.inputs()).take_while(|&i| order.archive_start(i) == archive)
-            {
+            for member in (next..order.inputs()).take_while(|&i| order.archive_start(i) == archive) {
                 self.inspect(lazy, members, member, visit);
             }
         }
         if self.at.is_some_and(|(old, _, _)| old != visit) {
             self.skipped.clear();
-        } else if !same
-            && self
-                .at
-                .is_some_and(|(old, pass, _)| self.revisit.grew((old, pass)))
-        {
+        } else if !same && self.at.is_some_and(|(old, pass, _)| self.revisit.grew((old, pass))) {
             self.skipped.retain_strong();
         }
         while let Some(definition) = definitions.get(self.read)
@@ -263,43 +220,26 @@ impl MapWalk {
         if empty {
             return;
         }
-        let start = if same {
-            self.at.unwrap().2
-        } else {
-            order.archive_start(target)
-        };
+        let start = if same { self.at.unwrap().2 } else { order.archive_start(target) };
         for member in start..=target {
             self.inspect(lazy, members, member, visit);
         }
         self.at = Some((visit, sweep, target + 1));
     }
 
-    fn inspect<'a, 'link: 'a, 'table: 'a, M>(
-        &mut self,
-        lazy: &LazyTable,
-        members: &M,
-        member: usize,
-        visit: Visit,
-    ) where
+    fn inspect<'a, 'link: 'a, 'table: 'a, M>(&mut self, lazy: &LazyTable, members: &M, member: usize, visit: Visit)
+    where
         M: Fn(usize) -> Option<MemberSymbols<'a, 'link, 'table>>,
     {
-        if self
-            .common_archives
-            .as_ref()
-            .is_some_and(|archives| !archives.contains(&lazy.order().archive_start(member)))
+        if self.common_archives.as_ref().is_some_and(|archives| !archives.contains(&lazy.order().archive_start(member)))
         {
             return;
         }
         if let Some((symbols, _, entries)) = members(member) {
             for (symbol, entry) in symbols.iter().zip(entries) {
-                if matches!(
-                    symbol,
-                    LazySym::StrongDef(_) | LazySym::Def(_) | LazySym::Common(_)
-                ) && let Some(entry) = entry
-                    && self
-                        .commons
-                        .as_ref()
-                        .is_none_or(|names| names.contains(&entry.key()))
+                if matches!(symbol, LazySym::StrongDef(_) | LazySym::Def(_) | LazySym::Common(_))
+                    && let Some(entry) = entry
+                    && self.commons.as_ref().is_none_or(|names| names.contains(&entry.key()))
                 {
                     let state = entry.definition_state(lazy);
                     if matches!(state, WEAK_DEF | REAL_DEF) {

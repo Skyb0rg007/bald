@@ -31,9 +31,7 @@ pub struct OutputDigests {
 impl OutputDigests {
     /// Remember an already computed final content-hash ID; never request hashing.
     pub fn record_retained(&self, size: u64, at: u64, digest: [u8; OUTPUT_DIGEST_LEN]) {
-        let _ = self
-            .retained
-            .set((size, OutputDigest::new(Some(at), digest)));
+        let _ = self.retained.set((size, OutputDigest::new(Some(at), digest)));
     }
     pub fn retained(&self, size: u64) -> Option<OutputDigest> {
         let &(written, digest) = self.retained.get()?;
@@ -74,13 +72,9 @@ impl OutputDigests {
         let digest = std::fs::File::open(path).ok().and_then(|file| {
             let len = usize::try_from(file.metadata().ok()?.len()).ok()?;
             let old = usize::try_from(*size).ok()?;
-            let digest = bald_output_digest::digest_updating(
-                &mut partials.clone(),
-                old,
-                len,
-                dirty,
-                |buffer, at| crate::read_exact_at(&file, buffer, at).is_ok(),
-            )?;
+            let digest = bald_output_digest::digest_updating(&mut partials.clone(), old, len, dirty, |buffer, at| {
+                crate::read_exact_at(&file, buffer, at).is_ok()
+            })?;
             Some((len as u64, digest))
         });
         if let Some((size, digest)) = digest {
@@ -133,9 +127,7 @@ pub fn needed(file: &std::fs::File) -> bool {
 /// that will hold it (the file may still be at its working name), without
 /// opening anything.
 pub fn needed_at(path: &Path) -> bool {
-    let dir = (path.parent())
-        .filter(|dir| !dir.as_os_str().is_empty())
-        .unwrap_or(Path::new("."));
+    let dir = (path.parent()).filter(|dir| !dir.as_os_str().is_empty()).unwrap_or(Path::new("."));
     (FORKED.load(Ordering::Relaxed) && crate::mtime_moves_at_writeback_at(dir))
         || std::fs::metadata(dir).is_ok_and(|md| coarse(&md))
 }
@@ -167,11 +159,7 @@ pub fn seal(
     identity.with_digest(digest(path, identity, build_id_at))
 }
 
-fn digest(
-    path: &Path,
-    identity: CacheOutputIdentity,
-    build_id_at: Option<u64>,
-) -> Option<OutputDigest> {
+fn digest(path: &Path, identity: CacheOutputIdentity, build_id_at: Option<u64>) -> Option<OutputDigest> {
     let file = std::fs::File::open(path).ok()?;
     digest_sized(&file, identity.identity().size, build_id_at)
 }
@@ -196,11 +184,7 @@ fn digest_sized(file: &std::fs::File, size: u64, build_id_at: Option<u64>) -> Op
 /// of which can make a FUSE mount write back and drop the file's pages, and
 /// `confirm` checks the size with the bytes. A build ID reads twenty bytes,
 /// and otherwise the output is hashed by reading it.
-pub fn take(
-    path: &Path,
-    build_id_at: Option<u64>,
-    digests: Option<&OutputDigests>,
-) -> Option<OutputDigest> {
+pub fn take(path: &Path, build_id_at: Option<u64>, digests: Option<&OutputDigests>) -> Option<OutputDigest> {
     let written = digests.filter(|d| build_id_at.is_none() || d.required());
     if let Some(&(_, bytes)) = written.and_then(|digests| digests.written.get()) {
         return Some(OutputDigest::new(None, bytes));
@@ -213,11 +197,7 @@ pub fn take(
 /// still holds the bytes `released` (see `take`) describes, with that digest
 /// where its times are coarse; otherwise, or without one, `disowned`, so the
 /// next link is full rather than keeping an output the build rewrote.
-pub fn confirm(
-    identity: CacheOutputIdentity,
-    path: &Path,
-    released: Option<OutputDigest>,
-) -> CacheOutputIdentity {
+pub fn confirm(identity: CacheOutputIdentity, path: &Path, released: Option<OutputDigest>) -> CacheOutputIdentity {
     match released {
         Some(digest) if holds(path, identity.identity().size, digest, None) => {
             identity.with_digest(identity.coarse().then_some(digest))
@@ -231,17 +211,11 @@ pub fn confirm(
 /// coarse ones only if its digest matches. A coarse record without one (an
 /// older cache, a failed read) proves nothing. `digests` keeps the chunks
 /// hashed, for a patch to update (see `OutputDigests::note_patched`).
-pub fn matches(
-    recorded: CacheOutputIdentity,
-    path: &Path,
-    digests: Option<&OutputDigests>,
-) -> bool {
+pub fn matches(recorded: CacheOutputIdentity, path: &Path, digests: Option<&OutputDigests>) -> bool {
     if !recorded.coarse() {
         return true;
     }
-    recorded
-        .digest()
-        .is_some_and(|digest| holds(path, recorded.identity().size, digest, digests))
+    recorded.digest().is_some_and(|digest| holds(path, recorded.identity().size, digest, digests))
 }
 
 /// Whether the file at `path` is `size` bytes whose digest is `digest`;
@@ -285,11 +259,7 @@ pub fn matches_file(file: &std::fs::File, size: u64, digest: OutputDigest) -> bo
 
 /// Manifest-only records carry an explicit content seal; validate it even
 /// when metadata appears precise. Derived-table caches keep their usual gate.
-pub fn matches_cached(
-    loaded: &bald_input_cache_format::Loaded<'_>,
-    path: &Path,
-    keep: Option<&OutputDigests>,
-) -> bool {
+pub fn matches_cached(loaded: &bald_input_cache_format::Loaded<'_>, path: &Path, keep: Option<&OutputDigests>) -> bool {
     if let Some(digest) = loaded.out_digest.filter(|_| loaded.index.is_empty()) {
         holds(path, loaded.out_size, digest, keep)
     } else {
@@ -325,8 +295,7 @@ fn partials_of(
         let end = zeroed.end.min(at as usize + buffer.len());
         start >= end
             || expected_id.is_none_or(|id| {
-                buffer[start - at as usize..end - at as usize]
-                    == id[start - zeroed.start..end - zeroed.start]
+                buffer[start - at as usize..end - at as usize] == id[start - zeroed.start..end - zeroed.start]
             })
     })
 }

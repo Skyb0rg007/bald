@@ -16,9 +16,7 @@ pub struct ProcessLifetime<T> {
 impl<T> ProcessLifetime<T> {
     #[inline]
     pub const fn new(value: T) -> Self {
-        Self {
-            value: ManuallyDrop::new(value),
-        }
+        Self { value: ManuallyDrop::new(value) }
     }
 
     #[inline]
@@ -41,10 +39,7 @@ impl<T> LinkLifetime<T> {
     /// (`StorageOwner::is_one_shot`).
     #[inline]
     pub const fn new(value: T, one_shot: bool) -> Self {
-        Self {
-            value: ManuallyDrop::new(value),
-            scoped: !one_shot,
-        }
+        Self { value: ManuallyDrop::new(value), scoped: !one_shot }
     }
 
     #[inline]
@@ -97,14 +92,8 @@ mod tests {
 
     #[test]
     fn wrapper_preserves_size_and_alignment() {
-        assert_eq!(
-            std::mem::size_of::<ProcessLifetime<[usize; 3]>>(),
-            std::mem::size_of::<[usize; 3]>()
-        );
-        assert_eq!(
-            std::mem::align_of::<ProcessLifetime<[usize; 3]>>(),
-            std::mem::align_of::<[usize; 3]>()
-        );
+        assert_eq!(std::mem::size_of::<ProcessLifetime<[usize; 3]>>(), std::mem::size_of::<[usize; 3]>());
+        assert_eq!(std::mem::align_of::<ProcessLifetime<[usize; 3]>>(), std::mem::align_of::<[usize; 3]>());
     }
 
     #[test]

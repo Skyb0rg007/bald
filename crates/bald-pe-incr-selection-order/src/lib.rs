@@ -17,13 +17,7 @@ mod small;
 type Id = [u8; 16];
 const MAGIC: &[u8] = b"PEORDR08";
 fn indices(state: &State<'_>) -> Option<Vec<u32>> {
-    state
-        .objects
-        .iter()
-        .enumerate()
-        .filter(|(_, o)| semantic(&o.name))
-        .map(|(i, _)| u32::try_from(i).ok())
-        .collect()
+    state.objects.iter().enumerate().filter(|(_, o)| semantic(&o.name)).map(|(i, _)| u32::try_from(i).ok()).collect()
 }
 fn encode(owners: &[u32]) -> Vec<u8> {
     let mut bytes = Vec::new();
@@ -40,9 +34,7 @@ fn decode(bytes: &[u8], state: &State<'_>) -> Option<Vec<u32>> {
         return None;
     }
     let actual = indices(state)?;
-    if owners.len() != actual.len()
-        || owners.iter().copied().collect::<BTreeSet<_>>() != actual.into_iter().collect()
-    {
+    if owners.len() != actual.len() || owners.iter().copied().collect::<BTreeSet<_>>() != actual.into_iter().collect() {
         return None;
     }
     Some(owners)
@@ -76,12 +68,7 @@ fn record_present(
     // A complete positive witness already proves global uniqueness. Mark
     // those exact owner-tagged rows without rebuilding and sorting their union.
     let shared_marked = shared.is_some()
-        && names.mark_owners_strong(|owner| {
-            inputs
-                .objects
-                .get(owner as usize)
-                .is_some_and(|o| semantic(&o.name))
-        });
+        && names.mark_owners_strong(|owner| inputs.objects.get(owner as usize).is_some_and(|o| semantic(&o.name)));
     if !shared_marked {
         shared = None;
     }
@@ -91,12 +78,7 @@ fn record_present(
     let mut order = Vec::new();
     let mut commutative = true;
     let mut native_order_independent = !inputs.options.auto_import;
-    for (oi, object) in inputs
-        .objects
-        .iter()
-        .enumerate()
-        .filter(|(_, o)| semantic(&o.name))
-    {
+    for (oi, object) in inputs.objects.iter().enumerate().filter(|(_, o)| semantic(&o.name)) {
         native_order_independent &= namespace::native_order_independent(object);
         let scope = match &mut shared {
             Some(scopes) => scopes.get_mut(oi)?.take(),
@@ -128,10 +110,7 @@ fn record_present(
     });
     common.sort_unstable();
     common.dedup();
-    if common
-        .iter()
-        .any(|key| strong.binary_search_by_key(key, |(key, _)| *key).is_ok())
-    {
+    if common.iter().any(|key| strong.binary_search_by_key(key, |(key, _)| *key).is_ok()) {
         commutative = false;
     }
     let shared = shared_marked || names.mark_strong(strong.iter().map(|row| row.0));
@@ -145,22 +124,12 @@ fn record_present(
             native_order_independent,
         )
     {
-        return Some(Box::new(Order {
-            root: [0; 16],
-            inline,
-            owners: None,
-        }));
+        return Some(Box::new(Order { root: [0; 16], inline, owners: None }));
     }
     let strong_root = if shared {
         bald_relink_state_map::empty()
     } else {
-        initial(
-            session,
-            strong
-                .into_iter()
-                .map(|(key, owner)| (key, owner.to_le_bytes().to_vec()))
-                .collect(),
-        )?
+        initial(session, strong.into_iter().map(|(key, owner)| (key, owner.to_le_bytes().to_vec())).collect())?
     };
     let root = initial(
         session,
@@ -178,11 +147,7 @@ fn record_present(
             (10, vec![u8::from(shared_marked)]),
         ],
     )?;
-    Some(Box::new(Order {
-        root,
-        inline: Vec::new(),
-        owners: None,
-    }))
+    Some(Box::new(Order { root, inline: Vec::new(), owners: None }))
 }
 fn directory<'a>(session: &'a Session, root: Id, generation: Id) -> Option<Tree<'a>> {
     let tree = Tree::new(session, root)?;
@@ -196,20 +161,10 @@ fn id(tree: &Tree<'_>, key: u128) -> Option<Id> {
 }
 #[inline(always)]
 fn active(state: &State<'_>) -> Option<Id> {
-    state
-        .roots
-        .as_ref()?
-        .selection_order
-        .as_ref()
-        .filter(|o| o.active())
-        .map(|o| o.root)
+    state.roots.as_ref()?.selection_order.as_ref().filter(|o| o.active()).map(|o| o.root)
 }
 fn archive<'a>(name: &'a str, state: &'a State<'_>) -> Option<&'a str> {
-    state.archives.iter().find_map(|(path, _)| {
-        name.strip_prefix(path)?
-            .starts_with('(')
-            .then_some(path.as_str())
-    })
+    state.archives.iter().find_map(|(path, _)| name.strip_prefix(path)?.starts_with('(').then_some(path.as_str()))
 }
 /// Whether a dirty owner retired, and whether every dirty owner's native
 /// order is independent. Only dirty owners are inspected. The cold directory
@@ -220,14 +175,9 @@ fn dirty_owners(
     objects: &[(usize, CoffObject<'_>)],
     needs_guid_order: bool,
 ) -> Result<(bool, bool), String> {
-    let retired = objects
-        .iter()
-        .any(|(oi, _)| state.objects[*oi].name == "<removed>");
+    let retired = objects.iter().any(|(oi, _)| state.objects[*oi].name == "<removed>");
     if retired && needs_guid_order {
-        return Err(
-            "archive selection dependencies changed: GUID owner retirement needs current selection"
-                .into(),
-        );
+        return Err("archive selection dependencies changed: GUID owner retirement needs current selection".into());
     }
     let independent = objects
         .iter()
@@ -251,15 +201,7 @@ fn admit_owner(
     if (oi as u64) < ceiling
         || !(new_cgu || new_member)
         || needs_guid_order
-        || state
-            .roots
-            .as_ref()
-            .unwrap()
-            .selection_order
-            .as_ref()
-            .unwrap()
-            .owners
-            .is_some()
+        || state.roots.as_ref().unwrap().selection_order.as_ref().unwrap().owners.is_some()
     {
         return Err("selected namespace owner is absent".into());
     }
@@ -294,15 +236,10 @@ fn begin_present(
     let (prior, commutative) = if root == [0; 16] {
         small::prior(state).ok_or("inline selected order membership changed")?
     } else {
-        let session =
-            Session::open_proven(cache, "pe").ok_or("selected order session is unavailable")?;
-        let tree = directory(&session, root, state.generation)
-            .ok_or("selected order directory is unavailable")?;
-        let prior = decode(
-            &tree.get(4).flatten().ok_or("selected order is absent")?,
-            state,
-        )
-        .ok_or("selected order membership changed")?;
+        let session = Session::open_proven(cache, "pe").ok_or("selected order session is unavailable")?;
+        let tree = directory(&session, root, state.generation).ok_or("selected order directory is unavailable")?;
+        let prior = decode(&tree.get(4).flatten().ok_or("selected order is absent")?, state)
+            .ok_or("selected order membership changed")?;
         (prior, tree.get(6).flatten().as_deref() == Some(&[1]))
     };
     let owners = if let Some(selected) = selected {
@@ -318,9 +255,7 @@ fn begin_present(
             .map(|name| names.get(name).copied())
             .collect::<Option<Vec<_>>>()
             .ok_or("selected member is new")?;
-        if current.len() != prior.len()
-            || current.iter().copied().collect::<BTreeSet<_>>().len() != prior.len()
-        {
+        if current.len() != prior.len() || current.iter().copied().collect::<BTreeSet<_>>().len() != prior.len() {
             return Err("selected member membership changed".into());
         }
         if current != prior {
@@ -342,14 +277,7 @@ fn begin_present(
     } else {
         prior
     };
-    state
-        .roots
-        .as_mut()
-        .unwrap()
-        .selection_order
-        .as_mut()
-        .unwrap()
-        .owners = Some(owners.into_boxed_slice());
+    state.roots.as_mut().unwrap().selection_order.as_mut().unwrap().owners = Some(owners.into_boxed_slice());
     Ok(())
 }
 /// Validate only dirty namespaces. Shared Pending preserves COMMON source facts.
@@ -365,37 +293,20 @@ pub fn prepare(
     // Placement refuses a changed object whose DWARF the image keeps. Say so
     // first: a changed selection would instead retry after extraction, only
     // to be refused the same way.
-    if let Some(name) = objects
-        .iter()
-        .find_map(|(oi, object)| kept_dwarf(state, *oi, object).then_some(object.name.as_str()))
+    if let Some(name) =
+        objects.iter().find_map(|(oi, object)| kept_dwarf(state, *oi, object).then_some(object.name.as_str()))
     {
-        return Err(format!(
-            "{name} has DWARF sections a patch would not rewrite"
-        ));
+        return Err(format!("{name} has DWARF sections a patch would not rewrite"));
     }
     if active(state).is_none() {
         return Ok(());
     }
     if active(state) == Some([0; 16])
-        && small::prepare(
-            state,
-            objects,
-            cache,
-            selection_proven,
-            needs_guid_order,
-            pending,
-        )?
+        && small::prepare(state, objects, cache, selection_proven, needs_guid_order, pending)?
     {
         return Ok(());
     }
-    prepare_present(
-        state,
-        objects,
-        cache,
-        selection_proven,
-        needs_guid_order,
-        pending,
-    )
+    prepare_present(state, objects, cache, selection_proven, needs_guid_order, pending)
 }
 #[inline(never)]
 fn prepare_present(
@@ -409,21 +320,14 @@ fn prepare_present(
     let Some(root) = active(state) else {
         return Ok(());
     };
-    let session = Pending::ensure(cache, pending)
-        .ok_or("selected order publication session is unavailable")?;
-    let mut tree = directory(&session, root, state.generation)
-        .ok_or("selected order directory is unavailable")?;
-    let mut owners = Tree::new(
-        &session,
-        id(&tree, 2).ok_or("selected owners root is absent")?,
-    )
-    .ok_or("selected owners are absent")?;
+    let session = Pending::ensure(cache, pending).ok_or("selected order publication session is unavailable")?;
+    let mut tree = directory(&session, root, state.generation).ok_or("selected order directory is unavailable")?;
+    let mut owners = Tree::new(&session, id(&tree, 2).ok_or("selected owners root is absent")?)
+        .ok_or("selected owners are absent")?;
     let strong_root = id(&tree, 3).ok_or("selected definitions root is absent")?;
     let strong = match tree.get(9).flatten().as_deref() {
         Some([1]) if strong_root == bald_relink_state_map::empty() => None,
-        Some([0]) => {
-            Some(Tree::new(&session, strong_root).ok_or("selected definitions are absent")?)
-        }
+        Some([0]) => Some(Tree::new(&session, strong_root).ok_or("selected definitions are absent")?),
         _ => return Err("selected definitions mode is invalid".into()),
     };
     let counts = match tree.get(10).flatten().as_deref() {
@@ -432,18 +336,12 @@ fn prepare_present(
         _ => return Err("selected namespace witness mode is invalid".into()),
     };
     let (retired, independent) = dirty_owners(state, objects, needs_guid_order)?;
-    let native_selection =
-        !needs_guid_order && independent && tree.get(8).flatten().as_deref() == Some(&[1]);
+    let native_selection = !needs_guid_order && independent && tree.get(8).flatten().as_deref() == Some(&[1]);
     let mut valid = tree.get(6).flatten().as_deref() == Some(&[1]) && !retired;
     let mut born = false;
-    for (oi, object) in objects
-        .iter()
-        .filter(|(oi, _)| semantic(&state.objects[*oi].name))
-    {
+    for (oi, object) in objects.iter().filter(|(oi, _)| semantic(&state.objects[*oi].name)) {
         let digest = bald_pe_write_plan::coff_content_digest(object);
-        let previous = owners
-            .get(*oi as u128)
-            .ok_or("selected owner lookup failed")?;
+        let previous = owners.get(*oi as u128).ok_or("selected owner lookup failed")?;
         if let Some(previous) = &previous {
             if previous.len() != 48 || previous[..16] != state.objects[*oi].digest {
                 return Err("selected namespace owner is stale".into());
@@ -459,10 +357,7 @@ fn prepare_present(
             valid = false;
         }
         let dependencies = namespace::dependencies(object);
-        if previous.as_ref().is_some_and(|p| p[32..] != dependencies)
-            && !selection_proven
-            && !native_selection
-        {
+        if previous.as_ref().is_some_and(|p| p[32..] != dependencies) && !selection_proven && !native_selection {
             return Err("archive selection dependencies changed".into());
         }
         let scope = namespace::parse(object);
@@ -491,9 +386,7 @@ fn prepare_present(
         let mut row = digest.to_vec();
         row.extend_from_slice(&guard);
         row.extend_from_slice(&dependencies);
-        owners
-            .set(*oi as u128, Some(&row))
-            .ok_or("selected owner publication failed")?;
+        owners.set(*oi as u128, Some(&row)).ok_or("selected owner publication failed")?;
     }
     if !valid {
         // Keep dependency tracking when an identity-order graph leaves the
@@ -516,65 +409,37 @@ fn prepare_present(
         {
             return Err("changed namespace cannot consume reordered selection".into());
         }
-        tree.set(6, Some(&[0]))
-            .ok_or("selected dependency mode publication failed")?;
+        tree.set(6, Some(&[0])).ok_or("selected dependency mode publication failed")?;
     }
     if born || retired {
         // Without an image-input GUID consumer, preserve the current physical
         // membership and selection-only mode. A later
         // permutation still needs a complete commutative namespace proof.
         let physical = indices(state).ok_or("physical owner index overflows")?;
-        tree.set(4, Some(&encode(&physical)))
-            .ok_or("selected membership publication failed")?;
+        tree.set(4, Some(&encode(&physical))).ok_or("selected membership publication failed")?;
         tree.set(7, Some(&(state.objects.len() as u64).to_le_bytes()))
             .ok_or("selected owner ceiling publication failed")?;
     }
     if !independent {
-        tree.set(8, Some(&[0]))
-            .ok_or("native selection scope publication failed")?;
+        tree.set(8, Some(&[0])).ok_or("native selection scope publication failed")?;
     }
-    tree.set(2, Some(&owners.root()))
-        .ok_or("selected owner directory publication failed")?;
-    if let Some(order) = state
-        .roots
-        .as_ref()
-        .unwrap()
-        .selection_order
-        .as_ref()
-        .unwrap()
-        .owners
-        .as_deref()
-    {
-        tree.set(4, Some(&encode(order)))
-            .ok_or("selected order publication failed")?;
+    tree.set(2, Some(&owners.root())).ok_or("selected owner directory publication failed")?;
+    if let Some(order) = state.roots.as_ref().unwrap().selection_order.as_ref().unwrap().owners.as_deref() {
+        tree.set(4, Some(&encode(order))).ok_or("selected order publication failed")?;
         let physical = indices(state).ok_or("physical owner index overflows")?;
         tree.set(5, Some(&[u8::from(order == physical.as_slice())]))
             .ok_or("selected order identity publication failed")?;
     }
-    state
-        .roots
-        .as_mut()
-        .unwrap()
-        .selection_order
-        .as_mut()
-        .unwrap()
-        .root = tree.root();
+    state.roots.as_mut().unwrap().selection_order.as_mut().unwrap().root = tree.root();
     Ok(())
 }
 
 /// `bald_pe_incr_place::place`'s DWARF refusal: a patch leaves kept DWARF out.
 fn kept_dwarf(state: &State<'_>, oi: usize, object: &CoffObject<'_>) -> bool {
     let dwarf = |name: &[u8]| name.starts_with(b".debug_");
-    state
-        .objects
-        .get(oi)
-        .and_then(|o| o.detail.as_ref())
-        .is_some_and(|detail| {
-            detail
-                .sections
-                .iter()
-                .any(|s| dwarf(&state.outputs[s.out as usize].name))
-                || state.outputs.iter().any(|o| dwarf(&o.name))
-                    && (0..object.sections.len()).any(|si| dwarf(object.section_name_at(si)))
-        })
+    state.objects.get(oi).and_then(|o| o.detail.as_ref()).is_some_and(|detail| {
+        detail.sections.iter().any(|s| dwarf(&state.outputs[s.out as usize].name))
+            || state.outputs.iter().any(|o| dwarf(&o.name))
+                && (0..object.sections.len()).any(|si| dwarf(object.section_name_at(si)))
+    })
 }

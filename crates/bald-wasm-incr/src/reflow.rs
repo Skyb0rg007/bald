@@ -42,23 +42,16 @@ pub fn finish(
             Place::Dead | Place::Fixed => false,
         })
     });
-    let moved_fields = fields
-        .iter()
-        .any(|(&old, &(body, relative))| old != body + relative);
+    let moved_fields = fields.iter().any(|(&old, &(body, relative))| old != body + relative);
     if !resized && !moved_fields && snapshot.offsets.iter().all(|r| r.delta == r.previous_delta) {
         writes.extend(bodies);
-        return Ok(Reflow {
-            size: old_size,
-            map: None,
-        });
+        return Ok(Reflow { size: old_size, map: None });
     }
     if snapshot.code_offsets {
         return Err("capability: CODE resizing needs refreshed function-offset relocations".into());
     }
     let mut image = Vec::new();
-    file.seek(SeekFrom::Start(0))
-        .and_then(|_| file.read_to_end(&mut image))
-        .map_err(|e| e.to_string())?;
+    file.seek(SeekFrom::Start(0)).and_then(|_| file.read_to_end(&mut image)).map_err(|e| e.to_string())?;
     for (offset, bytes) in writes.iter() {
         let at = usize::try_from(*offset).map_err(|_| "patch offset overflow")?;
         image
@@ -73,10 +66,7 @@ pub fn finish(
         let id = image[at];
         at += 1;
         let len = uleb(&image, &mut at)?;
-        let end = at
-            .checked_add(len)
-            .filter(|&v| v <= image.len())
-            .ok_or("invalid section size")?;
+        let end = at.checked_add(len).filter(|&v| v <= image.len()).ok_or("invalid section size")?;
         if id == 0 {
             let mut cursor = at;
             let n = uleb(&image[..end], &mut cursor)?;
@@ -86,18 +76,11 @@ pub fn finish(
                 .ok_or("invalid custom name")?;
             // These sections contain code/file positions. Unknown custom
             // sections are opaque too: their absence of addresses is unproven.
-            if !matches!(
-                name,
-                b"name" | b"producers" | b"target_features" | b"build_id"
-            ) && !(opts.emit_relocs || opts.relocatable)
-                && snapshot
-                    .customs
-                    .binary_search(&bald_input_fingerprint::probe_hash(name))
-                    .is_err()
+            if !matches!(name, b"name" | b"producers" | b"target_features" | b"build_id")
+                && !(opts.emit_relocs || opts.relocatable)
+                && snapshot.customs.binary_search(&bald_input_fingerprint::probe_hash(name)).is_err()
             {
-                return Err(
-                    "capability: CODE resizing needs rewritten custom-section addresses".into(),
-                );
+                return Err("capability: CODE resizing needs rewritten custom-section addresses".into());
             }
         } else if id == 10 && code.replace((start, at, end)).is_some() {
             return Err("duplicate CODE section".into());
@@ -114,24 +97,15 @@ pub fn finish(
     for _ in 0..count {
         let len = uleb(&image[..end], &mut cursor)?;
         let old = cursor;
-        cursor = cursor
-            .checked_add(len)
-            .filter(|&v| v <= end)
-            .ok_or("invalid function size")?;
+        cursor = cursor.checked_add(len).filter(|&v| v <= end).ok_or("invalid function size")?;
         let body = if let Some(body) = bodies.get(&(old as u64)) {
             used += 1;
             body.as_slice()
         } else {
             &image[old..cursor]
         };
-        uint(
-            &mut framed,
-            u32::try_from(body.len()).map_err(|_| "body size overflow")?,
-        );
-        places.insert(
-            old as u64,
-            (framed.len() as u64, body.len() as u64, len as u64),
-        );
+        uint(&mut framed, u32::try_from(body.len()).map_err(|_| "body size overflow")?);
+        places.insert(old as u64, (framed.len() as u64, body.len() as u64, len as u64));
         framed.extend_from_slice(body);
     }
     if cursor != end || used != bodies.len() {
@@ -142,41 +116,24 @@ pub fn finish(
             .map_err(|e| format!("{e:#}"))?;
     for reference in &mut snapshot.offsets {
         if reference.width == 0 {
-            reference.body = layout
-                .offset(reference.body)
-                .ok_or("partial function target is outside CODE")?;
+            reference.body = layout.offset(reference.body).ok_or("partial function target is outside CODE")?;
             continue;
         }
-        let at = layout
-            .offset(reference.at)
-            .ok_or("function offset field is outside retained sections")?;
-        let body = layout
-            .offset(reference.body)
-            .ok_or("function offset target is outside CODE")?;
-        let value = reference
-            .value(body, layout.code_base)
-            .map_err(|e| e.to_string())?;
+        let at = layout.offset(reference.at).ok_or("function offset field is outside retained sections")?;
+        let body = layout.offset(reference.body).ok_or("function offset target is outside CODE")?;
+        let value = reference.value(body, layout.code_base).map_err(|e| e.to_string())?;
         let at_index = usize::try_from(at).map_err(|_| "function offset place overflow")?;
         rebuilt
-            .get_mut(
-                at_index
-                    ..at_index
-                        .checked_add(value.len())
-                        .ok_or("function offset range overflow")?,
-            )
+            .get_mut(at_index..at_index.checked_add(value.len()).ok_or("function offset range overflow")?)
             .ok_or("function offset field exceeds output")?
             .copy_from_slice(&value);
         reference.at = at;
         reference.body = body;
     }
-    let map = map
-        .map(|bytes| super::map::rewrite(bytes, &layout))
-        .transpose()?;
+    let map = map.map(|bytes| super::map::rewrite(bytes, &layout)).transpose()?;
     let shift = |place: &mut Place| -> Result<(), String> {
         if let Place::At(at) = place {
-            *at = layout
-                .offset(*at)
-                .ok_or("a recorded placement is outside retained sections")?;
+            *at = layout.offset(*at).ok_or("a recorded placement is outside retained sections")?;
         }
         Ok(())
     };

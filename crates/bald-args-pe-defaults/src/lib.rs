@@ -12,9 +12,7 @@ use std::path::PathBuf;
 /// `main.sys` with `/DRIVER`), and a DLL gets an import library beside it
 /// unless `/NOIMPLIB` is given.
 pub fn apply(state: &mut ParseState<'_>) {
-    let definition = (!state.common.output_explicit)
-        .then(|| definition_output(state))
-        .flatten();
+    let definition = (!state.common.output_explicit).then(|| definition_output(state)).flatten();
     let derive_input_name = !state.common.output_explicit && definition.is_none();
     if let Some(name) = definition {
         state.common.output = name;
@@ -41,11 +39,7 @@ pub fn apply(state: &mut ParseState<'_>) {
         name.push(extension);
         state.common.output = name.into();
     }
-    if state.common.shared
-        && !state.pe.lld_mingw
-        && !state.pe.no_implib
-        && state.pe.out_implib.is_none()
-    {
+    if state.common.shared && !state.pe.lld_mingw && !state.pe.no_implib && state.pe.out_implib.is_none() {
         state.pe.out_implib = Some(state.common.output.with_extension("lib"));
     }
 }
@@ -56,8 +50,7 @@ fn definition_output(state: &ParseState<'_>) -> Option<std::path::PathBuf> {
     let path = state.pe.definitions.first()?;
     let data = std::fs::read(bald_chroot::resolve(state.common.chroot.as_deref(), path)).ok()?;
     let source = path.display().to_string();
-    let definition =
-        bald_pe_definition::parse_module_definition(&source, &data, !state.pe.lld_link).ok()?;
+    let definition = bald_pe_definition::parse_module_definition(&source, &data, !state.pe.lld_link).ok()?;
     let name: Vec<u8> = definition.output_name()?.into();
     #[cfg(unix)]
     {
@@ -104,10 +97,7 @@ mod tests {
         state.common.shared = true;
         apply(&mut state);
         assert_eq!(state.common.output, Path::new("first.o.dll"));
-        assert_eq!(
-            state.pe.out_implib.as_deref(),
-            Some(Path::new("first.o.lib"))
-        );
+        assert_eq!(state.pe.out_implib.as_deref(), Some(Path::new("first.o.lib")));
 
         // A `/DEF` file is no first input, even one with no name to give.
         let mut state = ParseState::default();
@@ -130,10 +120,7 @@ mod tests {
         state.common.output_explicit = true;
         apply(&mut state);
         assert_eq!(state.common.output, Path::new("named.exe"));
-        assert_eq!(
-            state.pe.out_implib, None,
-            "an EXE gets no import library by default"
-        );
+        assert_eq!(state.pe.out_implib, None, "an EXE gets no import library by default");
 
         let mut state = ParseState::default();
         state.input.push_file("lib.obj");

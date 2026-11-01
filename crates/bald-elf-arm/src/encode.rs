@@ -35,11 +35,7 @@ pub(crate) fn read(field: Field, word: u32) -> i64 {
             let s = bit(lo, 10);
             let i1 = 1 ^ bit(hi, 13) ^ s;
             let i2 = 1 ^ bit(hi, 11) ^ s;
-            let v = (s << 24)
-                | (i1 << 23)
-                | (i2 << 22)
-                | (bits(lo, 9, 0) << 12)
-                | (bits(hi, 10, 0) << 1);
+            let v = (s << 24) | (i1 << 23) | (i2 << 22) | (bits(lo, 9, 0) << 12) | (bits(hi, 10, 0) << 1);
             sign_extend(v, 25)
         }
         Field::ThumbBranch21 => {
@@ -51,10 +47,7 @@ pub(crate) fn read(field: Field, word: u32) -> i64 {
             sign_extend(v, 21)
         }
         Field::ThumbMov => {
-            let v = (bits(lo, 3, 0) << 12)
-                | (bit(lo, 10) << 11)
-                | (bits(hi, 14, 12) << 8)
-                | bits(hi, 7, 0);
+            let v = (bits(lo, 3, 0) << 12) | (bit(lo, 10) << 11) | (bits(hi, 14, 12) << 8) | bits(hi, 7, 0);
             sign_extend(v, 16)
         }
         Field::ThumbBranch12 => sign_extend(lo & 0x7ff, 11) << 1,
@@ -111,22 +104,10 @@ mod tests {
     #[test]
     fn fields_round_trip() {
         let cases: &[(Field, u32, &[i64])] = &[
-            (
-                Field::ArmBranch,
-                0xeb00_0000,
-                &[-8, 0, 0x1ff_fffc, -0x200_0000],
-            ),
+            (Field::ArmBranch, 0xeb00_0000, &[-8, 0, 0x1ff_fffc, -0x200_0000]),
             (Field::ArmMov, 0xe300_0000, &[0, 0x1234, -1, -0x8000]),
-            (
-                Field::ThumbBranch25,
-                0xd000_f000,
-                &[-4, 2, 0xff_fffe, -0x100_0000],
-            ),
-            (
-                Field::ThumbBranch21,
-                0x8000_f000,
-                &[-4, 2, 0xf_fffe, -0x10_0000],
-            ),
+            (Field::ThumbBranch25, 0xd000_f000, &[-4, 2, 0xff_fffe, -0x100_0000]),
+            (Field::ThumbBranch21, 0x8000_f000, &[-4, 2, 0xf_fffe, -0x10_0000]),
             (Field::ThumbMov, 0x0000_f240, &[0, 0x1234, -1, 0x7fff]),
             (Field::Prel31, 0x8000_0000, &[0, -4, 0x3fff_fffc]),
             (Field::ThumbBranch12, 0xe000, &[-4, 0x7fe]),

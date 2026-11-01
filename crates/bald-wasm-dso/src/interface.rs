@@ -59,10 +59,7 @@ pub(crate) fn table(r: &mut Reader<'_>, definition: bool) -> Result<()> {
         r.byte()?;
         ensure!(r.byte()? == 0, "invalid table initializer prefix");
     }
-    ensure!(
-        !matches!(r.bytes.get(r.pos), Some(0x7b..=0x7f)),
-        "table element must be a reference"
-    );
+    ensure!(!matches!(r.bytes.get(r.pos), Some(0x7b..=0x7f)), "table element must be a reference");
     skip_value(r)?;
     let flags = r.byte()?;
     ensure!(flags & !7 == 0, "invalid table limits flags");
@@ -102,10 +99,7 @@ fn import<'a>(r: &mut Reader<'a>) -> Result<Import<'a>> {
         }
     })
 }
-pub(crate) fn imports<'a>(
-    r: &mut Reader<'a>,
-    mut emit: impl FnMut(Import<'a>) -> Result<()>,
-) -> Result<()> {
+pub(crate) fn imports<'a>(r: &mut Reader<'a>, mut emit: impl FnMut(Import<'a>) -> Result<()>) -> Result<()> {
     for _ in 0..r.u32()? {
         name(r)?;
         let item = name(r)?;

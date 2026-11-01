@@ -19,24 +19,10 @@ fn main() {
         "skewed" => 262_144,
         _ => panic!("unknown shape"),
     };
-    let total = if shape == "skewed" {
-        16 << 20
-    } else {
-        count * width
-    };
-    let bytes: Vec<_> = (0..total)
-        .map(|i| (i.wrapping_mul(4051) >> 7) as u8)
-        .collect();
+    let total = if shape == "skewed" { 16 << 20 } else { count * width };
+    let bytes: Vec<_> = (0..total).map(|i| (i.wrapping_mul(4051) >> 7) as u8).collect();
     let inputs: Vec<&[u8]> = if shape == "skewed" {
-        (0..count)
-            .map(|i| {
-                if i + 1 == count {
-                    bytes.as_slice()
-                } else {
-                    &[]
-                }
-            })
-            .collect()
+        (0..count).map(|i| if i + 1 == count { bytes.as_slice() } else { &[] }).collect()
     } else if width == 0 {
         vec![&[]; count]
     } else {
@@ -45,9 +31,7 @@ fn main() {
     let run = || parallel_hashes(black_box(&inputs));
     let output = run();
     assert_eq!(output.len(), inputs.len());
-    let fingerprint = output.iter().fold(0u64, |hash, &value| {
-        hash.wrapping_mul(31).wrapping_add(value)
-    });
+    let fingerprint = output.iter().fold(0u64, |hash, &value| hash.wrapping_mul(31).wrapping_add(value));
     drop(output);
     for _ in 0..3 {
         black_box(run());

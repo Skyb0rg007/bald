@@ -6,16 +6,7 @@ use std::{hint::black_box, sync::Arc, time::Instant};
 
 fn fixture(count: usize, long: bool) -> (Vec<u8>, Vec<String>) {
     let names: Vec<_> = (0..count)
-        .map(|i| {
-            format!(
-                "{}symbol_{i:08x}",
-                if long {
-                    "Namespace".repeat(28)
-                } else {
-                    String::new()
-                }
-            )
-        })
+        .map(|i| format!("{}symbol_{i:08x}", if long { "Namespace".repeat(28) } else { String::new() }))
         .collect();
     let mut symbols = Vec::new();
     uint(&mut symbols, count as u32);
@@ -61,31 +52,23 @@ fn main() {
     let long = args.get(5).is_some_and(|s| s == "long");
     let (bytes, names) = fixture(count, long);
     let trace = Arc::new(Trace::default());
-    let mut opts = Options {
-        input_trace: Some(trace.clone()),
-        ..Options::default()
-    };
-    opts.trace = matches!(
-        policy,
-        "file" | "both" | "file-single" | "lto" | "lto-symbol" | "synthetic" | "synthetic-symbol"
-    );
+    let mut opts = Options { input_trace: Some(trace.clone()), ..Options::default() };
+    opts.trace =
+        matches!(policy, "file" | "both" | "file-single" | "lto" | "lto-symbol" | "synthetic" | "synthetic-symbol");
     match policy {
         "miss" => {
             opts.trace_symbols.insert("absent".into());
         }
-        "single" | "single-local" | "single-ref" | "file-single" | "lto-symbol"
-        | "synthetic-symbol" => {
+        "single" | "single-local" | "single-ref" | "file-single" | "lto-symbol" | "synthetic-symbol" => {
             let index = match policy {
                 "single-local" => 7,
                 "single-ref" => 0,
                 _ => 1,
             };
-            opts.trace_symbols
-                .insert(names.get(index).cloned().unwrap_or_else(|| "absent".into()));
+            opts.trace_symbols.insert(names.get(index).cloned().unwrap_or_else(|| "absent".into()));
         }
         "multi-miss" => {
-            opts.trace_symbols
-                .extend((0..32).map(|i| format!("missing_{i}")));
+            opts.trace_symbols.extend((0..32).map(|i| format!("missing_{i}")));
         }
         "hit" | "both" => {
             for n in names.iter().take(8) {
@@ -118,21 +101,13 @@ fn main() {
     run();
     trace.flush();
     let fingerprint = object.symbols.iter().fold(0u64, |h, s| {
-        let h = h
-            .wrapping_mul(31)
-            .wrapping_add(s.index as u64)
-            .wrapping_add(s.flags as u64);
-        s.name
-            .bytes()
-            .fold(h, |h, b| h.wrapping_mul(31).wrapping_add(u64::from(b)))
+        let h = h.wrapping_mul(31).wrapping_add(s.index as u64).wrapping_add(s.flags as u64);
+        s.name.bytes().fold(h, |h, b| h.wrapping_mul(31).wrapping_add(u64::from(b)))
     });
     let start = Instant::now();
     for _ in 0..iterations {
         run();
         trace.replace(Vec::new());
     }
-    println!(
-        "{{\"ns\":{},\"symbols\":{count},\"fingerprint\":{fingerprint}}}",
-        start.elapsed().as_nanos()
-    );
+    println!("{{\"ns\":{},\"symbols\":{count},\"fingerprint\":{fingerprint}}}", start.elapsed().as_nanos());
 }

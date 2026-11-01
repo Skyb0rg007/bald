@@ -21,12 +21,7 @@ fn retained_refinement_matches_fresh_after_edits_with_colliding_hashes() {
         let equal = |a: usize, b: usize, classes: &[u32]| {
             classes[a] == classes[b] && classes[targets[a]] == classes[targets[b]]
         };
-        let expected = crate::refine_classes(
-            initial.clone(),
-            |i| std::iter::once(targets[i]),
-            |_, _| 0,
-            equal,
-        );
+        let expected = crate::refine_classes(initial.clone(), |i| std::iter::once(targets[i]), |_, _| 0, equal);
         let session = Session::open_proven(read, "test-icf").unwrap();
         let actual = super::refine(
             initial.clone(),
@@ -92,8 +87,5 @@ fn component_positions_keep_legacy_keys_and_reuse_classes() {
     let session = Session::open_proven(read, "legacy-key").unwrap();
     assert_eq!(&*session.probe(key).unwrap(), b"[0,0]");
     assert_eq!(run(&session), [0, 0, 2, 2]);
-    assert!(
-        calls.load(Relaxed) < cold,
-        "cached components must skip final equality work"
-    );
+    assert!(calls.load(Relaxed) < cold, "cached components must skip final equality work");
 }

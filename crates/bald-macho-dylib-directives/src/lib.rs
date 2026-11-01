@@ -45,9 +45,8 @@ pub fn apply(dylib: &mut MachoDylib, target: Target) -> Vec<MachoDylib> {
     let mut added: Vec<(usize, Vec<u8>)> = Vec::new();
     let mut moved: Vec<MachoDylib> = Vec::new();
     // Which document lists the export: None for the library's own.
-    let document = |dylib: &MachoDylib, index: usize| {
-        (dylib.inlined.iter()).position(|inlined| inlined.exports.contains(&index))
-    };
+    let document =
+        |dylib: &MachoDylib, index: usize| (dylib.inlined.iter()).position(|inlined| inlined.exports.contains(&index));
     for index in 0..dylib.exports.len() {
         let Some(directive) = dylib.exports[index].strip_prefix(b"$ld$") else {
             continue;
@@ -68,11 +67,7 @@ pub fn apply(dylib: &mut MachoDylib, target: Target) -> Vec<MachoDylib> {
         }
         match action {
             "hide" => {
-                let name = if rest.starts_with("os") {
-                    for_target(rest, target)
-                } else {
-                    Some(rest)
-                };
+                let name = if rest.starts_with("os") { for_target(rest, target) } else { Some(rest) };
                 hidden.extend(name.map(|name| name.as_bytes().to_vec()));
             }
             "add" => added.extend(for_target(rest, target).map(|name| (index, name.into()))),
@@ -127,9 +122,7 @@ pub fn apply(dylib: &mut MachoDylib, target: Target) -> Vec<MachoDylib> {
 // Do not diagnose valid versions merely because they exceed our packed format.
 fn valid_version(text: &str) -> bool {
     text.split('.').count() <= 4
-        && text
-            .split('.')
-            .all(|field| !field.is_empty() && field.bytes().all(|b| b.is_ascii_digit()))
+        && text.split('.').all(|field| !field.is_empty() && field.bytes().all(|b| b.is_ascii_digit()))
 }
 
 fn invalid_version(action: &str, rest: &str, target: Target) -> Option<&'static str> {
@@ -174,13 +167,9 @@ fn previous(
     moved: &mut Vec<MachoDylib>,
 ) {
     let mut fields = rest.splitn(6, '$');
-    let (Some(install), Some(compat), Some(platform), Some(start), Some(end)) = (
-        fields.next(),
-        fields.next(),
-        fields.next(),
-        fields.next(),
-        fields.next(),
-    ) else {
+    let (Some(install), Some(compat), Some(platform), Some(start), Some(end)) =
+        (fields.next(), fields.next(), fields.next(), fields.next(), fields.next())
+    else {
         return;
     };
     let symbol = fields.next().unwrap_or("");
@@ -246,14 +235,8 @@ fn previous(
             moved.last_mut().unwrap()
         }
     };
-    if dylib
-        .thread_local_exports
-        .iter()
-        .any(|name| name == symbol.as_bytes())
-    {
-        library
-            .thread_local_exports
-            .push(symbol.as_bytes().to_vec());
+    if dylib.thread_local_exports.iter().any(|name| name == symbol.as_bytes()) {
+        library.thread_local_exports.push(symbol.as_bytes().to_vec());
     }
     library.exports.push(symbol.as_bytes().to_vec());
     library.own_exports = library.exports.len();
@@ -270,10 +253,7 @@ mod tests {
             dead_strippable: false,
             thread_local_exports: Vec::new(),
             install_name: "/usr/lib/libldm.dylib".into(),
-            exports: exports
-                .iter()
-                .map(|name| name.as_bytes().to_vec())
-                .collect(),
+            exports: exports.iter().map(|name| name.as_bytes().to_vec()).collect(),
             weak_exports: Vec::new(),
             reexported: Vec::new(),
             compatibility_version: 0x1_0000,
@@ -284,15 +264,10 @@ mod tests {
         }
     }
 
-    const MACOS_13: Target = Target {
-        platform: 1,
-        min_os: 13 << 16,
-    };
+    const MACOS_13: Target = Target { platform: 1, min_os: 13 << 16 };
 
     fn names(dylib: &MachoDylib) -> Vec<&str> {
-        (dylib.exports.iter())
-            .map(|name| std::str::from_utf8(name).unwrap())
-            .collect()
+        (dylib.exports.iter()).map(|name| std::str::from_utf8(name).unwrap()).collect()
     }
 
     #[test]
@@ -313,10 +288,7 @@ mod tests {
         assert_eq!(dylib.install_name, "/usr/lib/libnewname.dylib");
 
         let mut other = stub(&directives);
-        let macos_12 = Target {
-            min_os: 12 << 16,
-            ..MACOS_13
-        };
+        let macos_12 = Target { min_os: 12 << 16, ..MACOS_13 };
         apply(&mut other, macos_12);
         assert_eq!(names(&other), ["_crfn2"]);
         assert_eq!(other.install_name, "/usr/lib/libldm.dylib");
@@ -336,10 +308,7 @@ mod tests {
         assert_eq!(moved[0].install_name, "/usr/lib/libprevold.dylib");
         assert_eq!(names(&moved[0]), ["_crfn"]);
 
-        let mut whole = stub(&[
-            "_crfn",
-            "$ld$previous$/usr/lib/libold.dylib$1.2$1$10$13.1$$",
-        ]);
+        let mut whole = stub(&["_crfn", "$ld$previous$/usr/lib/libold.dylib$1.2$1$10$13.1$$"]);
         assert!(apply(&mut whole, MACOS_13).is_empty());
         assert_eq!(names(&whole), ["_crfn"]);
         assert_eq!(whole.install_name, "/usr/lib/libold.dylib");

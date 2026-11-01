@@ -14,8 +14,7 @@ pub fn real(
     wrap: &[String],
 ) -> Option<Vec<Name>> {
     if !roots.iter().any(|root| {
-        root.strip_prefix(b"__real_")
-            .is_some_and(|name| wrap.iter().any(|wrapped| wrapped.as_bytes() == name))
+        root.strip_prefix(b"__real_").is_some_and(|name| wrap.iter().any(|wrapped| wrapped.as_bytes() == name))
     }) {
         return None;
     }
@@ -23,9 +22,8 @@ pub fn real(
         roots
             .iter()
             .filter_map(|root| {
-                let Some(name) = root
-                    .strip_prefix(b"__real_")
-                    .filter(|name| wrap.iter().any(|wrapped| wrapped.as_bytes() == *name))
+                let Some(name) =
+                    root.strip_prefix(b"__real_").filter(|name| wrap.iter().any(|wrapped| wrapped.as_bytes() == *name))
                 else {
                     return Some(root.clone());
                 };

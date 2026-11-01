@@ -4,11 +4,11 @@ use anyhow::Result;
 use bald_elf_abi::Rela;
 use bald_elf_ppc64::field::{insn, read32, write_ds, write_prefixed, write16, write32};
 use bald_elf_ppc64::{
-    ADD_R3_R3_R13, ADDI_R3_R3, ADDIS_R3_R13, Abi, LD_R3, NOP, PADDI_R3_R13, PLD_R3_PCREL,
-    R_PPC64_GOT_TLSGD_PCREL34, R_PPC64_GOT_TLSGD16, R_PPC64_GOT_TLSGD16_HA, R_PPC64_GOT_TLSGD16_HI,
-    R_PPC64_GOT_TLSLD_PCREL34, R_PPC64_GOT_TLSLD16, R_PPC64_GOT_TLSLD16_HA, R_PPC64_GOT_TLSLD16_HI,
-    R_PPC64_GOT_TPREL_PCREL34, R_PPC64_GOT_TPREL16_DS, R_PPC64_GOT_TPREL16_HA,
-    R_PPC64_GOT_TPREL16_HI, R_PPC64_GOT_TPREL16_LO_DS, R_PPC64_TLS, ha, hi, lo, tls_d_form,
+    ADD_R3_R3_R13, ADDI_R3_R3, ADDIS_R3_R13, Abi, LD_R3, NOP, PADDI_R3_R13, PLD_R3_PCREL, R_PPC64_GOT_TLSGD_PCREL34,
+    R_PPC64_GOT_TLSGD16, R_PPC64_GOT_TLSGD16_HA, R_PPC64_GOT_TLSGD16_HI, R_PPC64_GOT_TLSLD_PCREL34,
+    R_PPC64_GOT_TLSLD16, R_PPC64_GOT_TLSLD16_HA, R_PPC64_GOT_TLSLD16_HI, R_PPC64_GOT_TPREL_PCREL34,
+    R_PPC64_GOT_TPREL16_DS, R_PPC64_GOT_TPREL16_HA, R_PPC64_GOT_TPREL16_HI, R_PPC64_GOT_TPREL16_LO_DS, R_PPC64_TLS, ha,
+    hi, lo, tls_d_form,
 };
 use bald_got_types::GotEntry;
 use bald_output_apply_util::ppc64::put34;
@@ -16,11 +16,7 @@ use bald_reloc_records::Relocations;
 use bald_reloc_scan_ppc64::{MarkerSite, TlsForm, marker_site};
 // GNU preserves a hoisted sequence's destination; lld uses r3.
 fn destination<A: Abi>(s: &Section<'_, '_>, dst: &[u8], at: usize, opcode: u32) -> u32 {
-    if s.layout.lld {
-        opcode
-    } else {
-        (opcode & !0x03e0_0000) | (read32::<A>(dst, at) & 0x03e0_0000)
-    }
+    if s.layout.lld { opcode } else { (opcode & !0x03e0_0000) | (read32::<A>(dst, at) & 0x03e0_0000) }
 }
 fn prefixed<A: Abi>(s: &Section<'_, '_>, dst: &mut [u8], off: usize, opcode: (u32, u32)) {
     let suffix = destination::<A>(s, dst, off + 4, opcode.1);
@@ -254,13 +250,7 @@ pub(crate) fn initial_exec<A: Abi>(
 }
 /// The half a GOT-relative 16-bit TLS form names, `v` being its slot's
 /// offset from the TOC pointer, after the check of the field's reach.
-fn put_half<A: Abi>(
-    s: &Section<'_, '_>,
-    dst: &mut [u8],
-    rela: &Rela,
-    sym: usize,
-    v: i64,
-) -> Result<()> {
+fn put_half<A: Abi>(s: &Section<'_, '_>, dst: &mut [u8], rela: &Rela, sym: usize, v: i64) -> Result<()> {
     let rtype = rela.rtype();
     let half = match rtype {
         R_PPC64_GOT_TLSGD16_HA | R_PPC64_GOT_TLSLD16_HA => {

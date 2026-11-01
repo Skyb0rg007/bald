@@ -37,16 +37,10 @@ fn read_only_didat_keeps_delay_handles_and_iat_in_writable_data() {
         return;
     }
     let t = P::new();
-    for (target, machine, width) in [
-        ("x86_64-windows-msvc", "x64", 8),
-        ("i686-windows-msvc", "x86", 4),
-        ("aarch64-windows-msvc", "arm64", 8),
-    ] {
-        let payload = t.cc_target(
-            target,
-            "payload.c",
-            "__declspec(dllexport) int answer(void) { return 1; }",
-        );
+    for (target, machine, width) in
+        [("x86_64-windows-msvc", "x64", 8), ("i686-windows-msvc", "x86", 4), ("aarch64-windows-msvc", "arm64", 8)]
+    {
+        let payload = t.cc_target(target, "payload.c", "__declspec(dllexport) int answer(void) { return 1; }");
         let library = t.path("payload.lib");
         run(reference_lld(Flavor::LldLink)
             .args(["/dll", "/noentry", "/nodefaultlib", "/safeseh:no"])
@@ -77,11 +71,8 @@ int entry(void) { return answer(); }
         for option in ["/merge:.didat=.rdata", "/section:.didat,R"] {
             for reference in [true, false] {
                 let image = t.path("delay.exe");
-                let mut command = if reference {
-                    reference_lld(Flavor::LldLink)
-                } else {
-                    bald_as_lld_link(t.dir.path())
-                };
+                let mut command =
+                    if reference { reference_lld(Flavor::LldLink) } else { bald_as_lld_link(t.dir.path()) };
                 run(command
                     .args([
                         "/entry:entry",
@@ -113,10 +104,7 @@ int entry(void) { return answer(); }
                 let name_table = read_u32(&descriptor, 16);
                 let bytes = read_at_rva(&image, u64::from(name_table), width);
                 let hint_name = u32::from_le_bytes(bytes[..4].try_into().unwrap());
-                assert_eq!(
-                    read_at_rva(&image, u64::from(hint_name) + 2, 7),
-                    b"answer\0"
-                );
+                assert_eq!(read_at_rva(&image, u64::from(hint_name) + 2, 7), b"answer\0");
             }
         }
     }

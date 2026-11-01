@@ -52,10 +52,7 @@ int entry(void){ int r = helper(5); return fp(r) + global; }
 
     // Structural: a PE32+ console image whose entry resolved.
     assert_eq!(header_field(&exe, "Magic"), "0x20B", "not PE32+");
-    assert!(
-        header_field(&exe, "Subsystem").contains("CUI"),
-        "not a console subsystem"
-    );
+    assert!(header_field(&exe, "Subsystem").contains("CUI"), "not a console subsystem");
     let entry_rva = hex(&header_field(&exe, "AddressOfEntryPoint"));
     assert!(entry_rva >= 0x1000, "entry RVA looks wrong: {entry_rva:#x}");
 
@@ -71,12 +68,7 @@ int entry(void){ int r = helper(5); return fp(r) + global; }
 /// C++ SEH unwinding, native TLS, and two same-base DLLs that must be rebased.
 #[test]
 fn end_to_end_mingw_crt_program_runs() {
-    let have = |c: &str| {
-        Command::new(c)
-            .arg("--version")
-            .output()
-            .is_ok_and(|o| o.status.success())
-    };
+    let have = |c: &str| Command::new(c).arg("--version").output().is_ok_and(|o| o.status.success());
     if !have("x86_64-w64-mingw32-gcc")
         || !have("x86_64-w64-mingw32-g++")
         || !tools()
@@ -98,35 +90,23 @@ fn end_to_end_mingw_crt_program_runs() {
             .current_dir(t.dir.path())
             .output()
             .expect("run PE image");
-        (
-            String::from_utf8_lossy(&out.stdout).into_owned(),
-            out.status.code(),
-        )
+        (String::from_utf8_lossy(&out.stdout).into_owned(), out.status.code())
     };
     let link = |cc: &str, src_name: &str, src: &str, exe: &str, extra: &[&str]| -> PathBuf {
         let s = t.path(src_name);
         std::fs::write(&s, src).unwrap();
         let object = s.with_extension("o");
-        run(Command::new(cc)
-            .args(["-fno-lto", "-O1", "-c"])
-            .args(extra)
-            .arg(&s)
-            .arg("-o")
-            .arg(&object));
+        run(Command::new(cc).args(["-fno-lto", "-O1", "-c"]).args(extra).arg(&s).arg("-o").arg(&object));
         let find_tool_file = |name: &str| -> Option<PathBuf> {
-            let output = Command::new(cc)
-                .arg(format!("-print-file-name={name}"))
-                .output()
-                .ok()?;
+            let output = Command::new(cc).arg(format!("-print-file-name={name}")).output().ok()?;
             if !output.status.success() {
                 return None;
             }
             let path = PathBuf::from(String::from_utf8_lossy(&output.stdout).trim());
             (path.is_absolute() && path.exists()).then_some(path)
         };
-        let tool_file = |name: &str| -> PathBuf {
-            find_tool_file(name).unwrap_or_else(|| panic!("{cc} did not locate {name}"))
-        };
+        let tool_file =
+            |name: &str| -> PathBuf { find_tool_file(name).unwrap_or_else(|| panic!("{cc} did not locate {name}")) };
         let crt2 = tool_file("crt2.o");
         let crtbegin = tool_file("crtbegin.o");
         let crtend = tool_file("crtend.o");
@@ -148,11 +128,7 @@ fn end_to_end_mingw_crt_program_runs() {
             command.arg("-Bstatic");
         }
         if cc.ends_with("g++") {
-            command.arg(if compiler_rt.is_some() {
-                "-lc++"
-            } else {
-                "-lstdc++"
-            });
+            command.arg(if compiler_rt.is_some() { "-lc++" } else { "-lstdc++" });
         }
         if let Some(builtins) = &compiler_rt {
             // LLVM-MinGW uses compiler-rt + libunwind where GNU MinGW uses
@@ -172,13 +148,7 @@ fn end_to_end_mingw_crt_program_runs() {
                     "-lmingw32",
                 ])
                 .arg(builtins)
-                .args([
-                    "-lunwind",
-                    "-lmoldname",
-                    "-lmingwex",
-                    "-lmsvcrt",
-                    "-lkernel32",
-                ]);
+                .args(["-lunwind", "-lmoldname", "-lmingwex", "-lmsvcrt", "-lkernel32"]);
         } else {
             command.args([
                 "-lmingw32",
@@ -310,10 +280,7 @@ int main(void) {
     let build_dll = |name: &str, bias: i32| -> PathBuf {
         let obj = t.cc(&format!("{name}.c"), &dispatch_dll_source(name, bias));
         let dll = t.path(&format!("{name}.dll"));
-        run(Command::new(bald_executable())
-            .args(["--no-fork", "-shared", "-e", "DllMain", "-o"])
-            .arg(&dll)
-            .arg(&obj));
+        run(Command::new(bald_executable()).args(["--no-fork", "-shared", "-e", "DllMain", "-o"]).arg(&dll).arg(&obj));
         dll
     };
     let one = build_dll("one", 1);
@@ -359,9 +326,8 @@ int main(void) {
 
     // A second consumer imports one.dll through its import library (IAT path):
     // a code import plus the exported, base-relocated function pointer.
-    let one_lib = t
-        .import_lib("one", &["call_one", "one_dispatch"])
-        .expect("llvm-dlltool disappeared after the tool probe");
+    let one_lib =
+        t.import_lib("one", &["call_one", "one_dispatch"]).expect("llvm-dlltool disappeared after the tool probe");
     let imported_obj = t.cc(
         "imported.c",
         r"
@@ -374,25 +340,14 @@ int mainCRTStartup(void) {
     );
     let imported = t.link_bald("imported.exe", "mainCRTStartup", &[&imported_obj, &one_lib]);
     let (out, code) = run_pe(&imported);
-    assert!(
-        out.is_empty(),
-        "freestanding importer wrote output: {out:?}"
-    );
+    assert!(out.is_empty(), "freestanding importer wrote output: {out:?}");
     assert_eq!(code, Some(0), "direct DLL imports failed");
 }
 
 #[test]
 fn mingw_gcc_dll_links_like_gnu_ld() {
-    let have = |c: &str| {
-        Command::new(c)
-            .arg("--version")
-            .output()
-            .is_ok_and(|o| o.status.success())
-    };
-    if !have("x86_64-w64-mingw32-gcc")
-        || !have("x86_64-w64-mingw32-objdump")
-        || (cfg!(not(windows)) && !have("wine"))
-    {
+    let have = |c: &str| Command::new(c).arg("--version").output().is_ok_and(|o| o.status.success());
+    if !have("x86_64-w64-mingw32-gcc") || !have("x86_64-w64-mingw32-objdump") || (cfg!(not(windows)) && !have("wine")) {
         eprintln!("skipping: mingw-w64 and/or a PE runner not installed");
         return;
     }
@@ -405,14 +360,9 @@ fn mingw_gcc_dll_links_like_gnu_ld() {
     let gcc = "x86_64-w64-mingw32-gcc";
     let compile = |name: &str, src: &str| {
         std::fs::write(t.path(name), src).unwrap();
-        run(Command::new(gcc)
-            .current_dir(t.dir.path())
-            .args(["-O1", "-c", name]));
+        run(Command::new(gcc).current_dir(t.dir.path()).args(["-O1", "-c", name]));
     };
-    compile(
-        "nd.c",
-        "int add(int a, int b) { return a + b; }\nint counter = 7;\n",
-    );
+    compile("nd.c", "int add(int a, int b) { return a + b; }\nint counter = 7;\n");
     compile(
         "un.c",
         "#include <stdio.h>\nint add(int, int);\nextern int counter;\n\
@@ -420,38 +370,19 @@ fn mingw_gcc_dll_links_like_gnu_ld() {
     );
     // gcc's collect2 line, with bald in collect2's place.
     let link_with_bald = |args: &[&str]| {
-        let out = Command::new(gcc)
-            .current_dir(t.dir.path())
-            .arg("-###")
-            .args(args)
-            .output()
-            .unwrap();
+        let out = Command::new(gcc).current_dir(t.dir.path()).arg("-###").args(args).output().unwrap();
         let text = String::from_utf8_lossy(&out.stderr);
-        let line = text
-            .lines()
-            .find(|l| l.contains("collect2"))
-            .expect("gcc -### shows the link line");
+        let line = text.lines().find(|l| l.contains("collect2")).expect("gcc -### shows the link line");
         // collect2's line quotes some words; none here holds a space.
-        let words: Vec<&str> = line
-            .split_whitespace()
-            .map(|w| w.trim_matches('"'))
-            .collect();
-        run(Command::new(bald_executable())
-            .current_dir(t.dir.path())
-            .args(&words[1..]));
+        let words: Vec<&str> = line.split_whitespace().map(|w| w.trim_matches('"')).collect();
+        run(Command::new(bald_executable()).current_dir(t.dir.path()).args(&words[1..]));
     };
     let objdump = |file: &Path| {
-        let out = Command::new("x86_64-w64-mingw32-objdump")
-            .arg("-p")
-            .arg(file)
-            .output()
-            .unwrap();
+        let out = Command::new("x86_64-w64-mingw32-objdump").arg("-p").arg(file).output().unwrap();
         String::from_utf8_lossy(&out.stdout).into_owned()
     };
     let image_base = |dump: &str| {
-        dump.lines()
-            .find(|l| l.starts_with("ImageBase"))
-            .map(|l| l.split_whitespace().last().unwrap().to_string())
+        dump.lines().find(|l| l.starts_with("ImageBase")).map(|l| l.split_whitespace().last().unwrap().to_string())
     };
     let exports = |dump: &str| -> Vec<String> {
         dump.lines()
@@ -461,18 +392,10 @@ fn mingw_gcc_dll_links_like_gnu_ld() {
             .map(|l| l.split_whitespace().last().unwrap().to_string())
             .collect()
     };
-    link_with_bald(&[
-        "-shared",
-        "nd.o",
-        "-o",
-        "nd.dll",
-        "-Wl,--out-implib,libnd.dll.a",
-    ]);
+    link_with_bald(&["-shared", "nd.o", "-o", "nd.dll", "-Wl,--out-implib,libnd.dll.a"]);
     let ld_dir = t.path("ld");
     std::fs::create_dir_all(&ld_dir).unwrap();
-    run(Command::new(gcc)
-        .current_dir(&ld_dir)
-        .args(["-shared", "../nd.o", "-o", "nd.dll"]));
+    run(Command::new(gcc).current_dir(&ld_dir).args(["-shared", "../nd.o", "-o", "nd.dll"]));
     let (ours, theirs) = (objdump(&t.path("nd.dll")), objdump(&ld_dir.join("nd.dll")));
     assert_eq!(image_base(&ours), image_base(&theirs));
     assert_eq!(exports(&ours), ["add", "counter"]);
@@ -495,10 +418,7 @@ fn gcc_link_with_bald(gcc: &str, dir: &Path, args: &[&str]) {
 #[test]
 fn mingw_i386_cxx_program_runs() {
     let gcc = "i686-w64-mingw32-g++";
-    let have = Command::new(gcc)
-        .arg("--version")
-        .output()
-        .is_ok_and(|o| o.status.success());
+    let have = Command::new(gcc).arg("--version").output().is_ok_and(|o| o.status.success());
     if !have || (cfg!(not(windows)) && Command::new("wine").arg("--version").output().is_err()) {
         eprintln!("skipping: i686 mingw-w64 and/or a PE runner not installed");
         return;
@@ -517,9 +437,7 @@ fn mingw_i386_cxx_program_runs() {
            tl += 1;\n  std::printf(\"g=%d tl=%d score=%d\\n\", g.v, tl, score);\n  return 0;\n}\n",
     )
     .unwrap();
-    run(Command::new(gcc)
-        .current_dir(t.dir.path())
-        .args(["-O2", "-c", "x.cc"]));
+    run(Command::new(gcc).current_dir(t.dir.path()).args(["-O2", "-c", "x.cc"]));
     gcc_link_with_bald(gcc, t.dir.path(), &["-static", "x.o", "-o", "x.exe"]);
     assert_eq!(header_field(&t.path("x.exe"), "Magic"), "0x10B");
     let out = pe_command(&t.path("x.exe"))
@@ -534,17 +452,8 @@ fn mingw_i386_cxx_program_runs() {
 #[test]
 fn mingw_i386_dll_exports_c_names_and_takes_stdcall_options() {
     let gcc = "i686-w64-mingw32-gcc";
-    let have = |tool: &str| {
-        Command::new(tool)
-            .arg("--version")
-            .output()
-            .is_ok_and(|o| o.status.success())
-    };
-    if !have(gcc)
-        || !have("i686-w64-mingw32-objdump")
-        || !have("llvm-nm")
-        || (cfg!(not(windows)) && !have("wine"))
-    {
+    let have = |tool: &str| Command::new(tool).arg("--version").output().is_ok_and(|o| o.status.success());
+    if !have(gcc) || !have("i686-w64-mingw32-objdump") || !have("llvm-nm") || (cfg!(not(windows)) && !have("wine")) {
         eprintln!("skipping: i686 mingw-w64, llvm-nm and/or a PE runner not installed");
         return;
     }
@@ -566,15 +475,9 @@ fn mingw_i386_dll_exports_c_names_and_takes_stdcall_options() {
          int main(void) { printf(\"%d %d %d %d\\n\", add(2, 3), mul(4, 5), fm(9, 1), counter); return 0; }\n",
     )
     .unwrap();
-    run(Command::new(gcc)
-        .current_dir(t.dir.path())
-        .args(["-O1", "-c", "nd.c", "un.c"]));
+    run(Command::new(gcc).current_dir(t.dir.path()).args(["-O1", "-c", "nd.c", "un.c"]));
     let exports = |dll: &str| -> Vec<String> {
-        let out = Command::new("i686-w64-mingw32-objdump")
-            .arg("-p")
-            .arg(t.path(dll))
-            .output()
-            .unwrap();
+        let out = Command::new("i686-w64-mingw32-objdump").arg("-p").arg(t.path(dll)).output().unwrap();
         String::from_utf8_lossy(&out.stdout)
             .lines()
             .skip_while(|l| !l.contains("[Ordinal/Name Pointer] Table"))
@@ -593,10 +496,7 @@ fn mingw_i386_dll_exports_c_names_and_takes_stdcall_options() {
     // Fastcall's leading `@` goes with the `@N`, as GNU ld's lead_at has it;
     // the aliases' import symbols are the plain C names'.
     assert_eq!(
-        dll(
-            &["-Wl,--add-stdcall-alias", "-Wl,--out-implib,libalias.a"],
-            "alias.dll"
-        ),
+        dll(&["-Wl,--add-stdcall-alias", "-Wl,--out-implib,libalias.a"], "alias.dll"),
         ["@fm@8", "add", "counter", "fm", "mul", "mul@8"]
     );
     let symbols = run(Command::new("llvm-nm").arg(t.path("libalias.a")));
@@ -607,19 +507,9 @@ fn mingw_i386_dll_exports_c_names_and_takes_stdcall_options() {
         .collect();
     defined.sort_unstable();
     assert_eq!(defined, ["@fm@8", "_add", "_fm", "_mul", "_mul@8"]);
-    let out = Command::new("i686-w64-mingw32-objdump")
-        .arg("-p")
-        .arg(t.path("plain.dll"))
-        .output()
-        .unwrap();
-    assert!(
-        String::from_utf8_lossy(&out.stdout).contains("ImageBase\t\t6"),
-        "an auto image base"
-    );
-    assert_eq!(
-        dll(&["-Wl,--kill-at", "-Wl,--out-implib,libnd.dll.a"], "nd.dll"),
-        ["add", "counter", "fm", "mul"]
-    );
+    let out = Command::new("i686-w64-mingw32-objdump").arg("-p").arg(t.path("plain.dll")).output().unwrap();
+    assert!(String::from_utf8_lossy(&out.stdout).contains("ImageBase\t\t6"), "an auto image base");
+    assert_eq!(dll(&["-Wl,--kill-at", "-Wl,--out-implib,libnd.dll.a"], "nd.dll"), ["add", "counter", "fm", "mul"]);
     gcc_link_with_bald(gcc, t.dir.path(), &["un.o", "-L.", "-lnd", "-o", "un.exe"]);
     let out = pe_command(&t.path("un.exe"))
         .expect("PE runner")
@@ -633,11 +523,7 @@ fn mingw_i386_dll_exports_c_names_and_takes_stdcall_options() {
 /// The `.debug_*` section names and COFF symbol count of `image`.
 fn dwarf_and_symbols(objdump: &str, image: &Path) -> (Vec<String>, u64) {
     let headers = run(Command::new(objdump).arg("-h").arg(image));
-    let sections = headers
-        .split_whitespace()
-        .filter(|word| word.starts_with(".debug_"))
-        .map(str::to_owned)
-        .collect();
+    let sections = headers.split_whitespace().filter(|word| word.starts_with(".debug_")).map(str::to_owned).collect();
     let count = readobj(&["--file-headers"], image)
         .lines()
         .find_map(|line| line.trim().strip_prefix("SymbolCount:"))
@@ -648,12 +534,7 @@ fn dwarf_and_symbols(objdump: &str, image: &Path) -> (Vec<String>, u64) {
 
 #[test]
 fn mingw_images_keep_dwarf_and_a_symbol_table_as_gnu_ld_does() {
-    let have = |tool: &str| {
-        Command::new(tool)
-            .arg("--version")
-            .output()
-            .is_ok_and(|o| o.status.success())
-    };
+    let have = |tool: &str| Command::new(tool).arg("--version").output().is_ok_and(|o| o.status.success());
     if cfg!(not(windows)) && !have("wine") {
         eprintln!("skipping: no PE runner");
         return;
@@ -669,11 +550,7 @@ fn mingw_images_keep_dwarf_and_a_symbol_table_as_gnu_ld_does() {
             continue;
         }
         let t = P::new();
-        std::fs::write(
-            t.path("a.cc"),
-            format!("{shared}int fa() {{ return twice(8); }}\n"),
-        )
-        .unwrap();
+        std::fs::write(t.path("a.cc"), format!("{shared}int fa() {{ return twice(8); }}\n")).unwrap();
         std::fs::write(
             t.path("b.cc"),
             format!(
@@ -695,65 +572,32 @@ fn mingw_images_keep_dwarf_and_a_symbol_table_as_gnu_ld_does() {
             t.path(out)
         };
         let image = link(&[], "g.exe");
-        let out = pe_command(&image)
-            .expect("PE runner")
-            .env("WINEPREFIX", t.path("wineprefix"))
-            .output()
-            .unwrap();
+        let out = pe_command(&image).expect("PE runner").env("WINEPREFIX", t.path("wineprefix")).output().unwrap();
         assert_eq!(String::from_utf8_lossy(&out.stdout), "42\r\n", "{arch}");
         // GNU ld's sections, with their long names, and named symbols.
-        run(Command::new(&gxx)
-            .current_dir(t.dir.path())
-            .args(["-static", "-g", "a.o", "b.o", "-o", "ld.exe"]));
+        run(Command::new(&gxx).current_dir(t.dir.path()).args(["-static", "-g", "a.o", "b.o", "-o", "ld.exe"]));
         let (ours, symbols) = dwarf_and_symbols(&objdump, &image);
         let (theirs, _) = dwarf_and_symbols(&objdump, &t.path("ld.exe"));
         assert_eq!(ours, theirs, "{arch}");
-        assert!(
-            ours.contains(&".debug_info".to_string()),
-            "{arch}: {ours:?}"
-        );
+        assert!(ours.contains(&".debug_info".to_string()), "{arch}: {ours:?}");
         let names = run(Command::new(format!("{arch}-w64-mingw32-nm")).arg(&image));
         // i386 C names carry their leading underscore.
-        assert!(
-            names
-                .lines()
-                .any(|l| l.ends_with(" T main") || l.ends_with(" T _main")),
-            "{arch}"
-        );
+        assert!(names.lines().any(|l| l.ends_with(" T main") || l.ends_with(" T _main")), "{arch}");
         assert!(symbols > 100, "{arch}: {symbols}");
         // The debug sections hold no base relocations: the image's are
         // those of the same link without them.
-        let relocs = |image: &Path| {
-            readobj(&["--coff-basereloc"], image)
-                .matches("Entry {")
-                .count()
-        };
-        assert_eq!(
-            relocs(&image),
-            relocs(&link(&["-Wl,-S"], "S.exe")),
-            "{arch}"
-        );
+        let relocs = |image: &Path| readobj(&["--coff-basereloc"], image).matches("Entry {").count();
+        assert_eq!(relocs(&image), relocs(&link(&["-Wl,-S"], "S.exe")), "{arch}");
         // -S drops the DWARF, -s the symbol table too.
-        assert_eq!(
-            dwarf_and_symbols(&objdump, &t.path("S.exe")),
-            (Vec::new(), symbols)
-        );
-        assert_eq!(
-            dwarf_and_symbols(&objdump, &link(&["-s"], "s.exe")),
-            (Vec::new(), 0)
-        );
+        assert_eq!(dwarf_and_symbols(&objdump, &t.path("S.exe")), (Vec::new(), symbols));
+        assert_eq!(dwarf_and_symbols(&objdump, &link(&["-s"], "s.exe")), (Vec::new(), 0));
     }
 }
 
 #[test]
 fn mingw_images_define_gnu_ld_script_symbols_and_list_the_winning_definitions() {
     let gcc = "x86_64-w64-mingw32-gcc";
-    let have = |tool: &str| {
-        Command::new(tool)
-            .arg("--version")
-            .output()
-            .is_ok_and(|o| o.status.success())
-    };
+    let have = |tool: &str| Command::new(tool).arg("--version").output().is_ok_and(|o| o.status.success());
     if !have(gcc) || (cfg!(not(windows)) && !have("wine")) {
         eprintln!("skipping: x86_64 mingw-w64 and/or a PE runner not installed");
         return;
@@ -775,19 +619,12 @@ fn mingw_images_define_gnu_ld_script_symbols_and_list_the_winning_definitions() 
          }\n",
     )
     .unwrap();
-    run(Command::new(gcc)
-        .current_dir(t.dir.path())
-        .args(["-c", "r.c"]));
+    run(Command::new(gcc).current_dir(t.dir.path()).args(["-c", "r.c"]));
     gcc_link_with_bald(gcc, t.dir.path(), &["r.o", "-o", "bald.exe"]);
-    run(Command::new(gcc)
-        .current_dir(t.dir.path())
-        .args(["r.o", "-o", "ld.exe"]));
+    run(Command::new(gcc).current_dir(t.dir.path()).args(["r.o", "-o", "ld.exe"]));
     let output = |name: &str| {
-        let out = pe_command(&t.path(name))
-            .expect("PE runner")
-            .env("WINEPREFIX", t.path("wineprefix"))
-            .output()
-            .unwrap();
+        let out =
+            pe_command(&t.path(name)).expect("PE runner").env("WINEPREFIX", t.path("wineprefix")).output().unwrap();
         String::from_utf8_lossy(&out.stdout).into_owned()
     };
     assert_eq!(output("bald.exe"), output("ld.exe"));
@@ -800,9 +637,7 @@ fn mingw_images_define_gnu_ld_script_symbols_and_list_the_winning_definitions() 
         .find_map(|line| line.strip_suffix(" __CTOR_LIST__"))
         .and_then(|line| u64::from_str_radix(line.split_whitespace().next()?, 16).ok())
         .unwrap();
-    let headers = run(Command::new("x86_64-w64-mingw32-objdump")
-        .arg("-h")
-        .arg(&image));
+    let headers = run(Command::new("x86_64-w64-mingw32-objdump").arg("-h").arg(&image));
     let ctors = headers
         .lines()
         .find_map(|line| {
@@ -816,12 +651,7 @@ fn mingw_images_define_gnu_ld_script_symbols_and_list_the_winning_definitions() 
 
 #[test]
 fn mingw_header_defaults_are_gnu_lds() {
-    let have = |tool: &str| {
-        Command::new(tool)
-            .arg("--version")
-            .output()
-            .is_ok_and(|o| o.status.success())
-    };
+    let have = |tool: &str| Command::new(tool).arg("--version").output().is_ok_and(|o| o.status.success());
     // Version, stack and Characteristics fields; the linker's own version
     // and the (name-hashed) DLL bases differ by design, and sizes follow
     // the layout.
@@ -844,10 +674,7 @@ fn mingw_header_defaults_are_gnu_lds() {
             .lines()
             .map(str::trim)
             .filter(|line| {
-                NAMES.iter().any(|name| {
-                    line.strip_prefix(name)
-                        .is_some_and(|rest| rest.starts_with([':', ' ']))
-                })
+                NAMES.iter().any(|name| line.strip_prefix(name).is_some_and(|rest| rest.starts_with([':', ' '])))
             })
             .map(str::to_owned)
             .collect()
@@ -862,17 +689,11 @@ fn mingw_header_defaults_are_gnu_lds() {
         std::fs::write(t.path("m.c"), "int main(void) { return 0; }\n").unwrap();
         std::fs::write(t.path("d.c"), "int api(int x) { return x + 1; }\n").unwrap();
         for unit in ["m", "d"] {
-            run(Command::new(&gcc)
-                .current_dir(t.dir.path())
-                .args(["-c", &format!("{unit}.c")]));
+            run(Command::new(&gcc).current_dir(t.dir.path()).args(["-c", &format!("{unit}.c")]));
         }
         // GNU ld's 64-bit emulation alone takes --high-entropy-va.
         let wide = |options: &[&'static str]| -> Vec<&'static str> {
-            options
-                .iter()
-                .copied()
-                .filter(|option| arch == "x86_64" || !option.contains("high-entropy-va"))
-                .collect()
+            options.iter().copied().filter(|option| arch == "x86_64" || !option.contains("high-entropy-va")).collect()
         };
         // Defaults, a DLL, and a major version alone (the minor keeps GNU
         // ld's default) with an explicit stack; rustc's windows-gnu link
@@ -883,10 +704,7 @@ fn mingw_header_defaults_are_gnu_lds() {
         for (inputs, extra) in [
             (&["m.o"][..], vec![]),
             (&["-shared", "d.o"][..], vec![]),
-            (
-                &["m.o"][..],
-                vec!["-Wl,--major-subsystem-version,6", "-Wl,--stack,0x300000"],
-            ),
+            (&["m.o"][..], vec!["-Wl,--major-subsystem-version,6", "-Wl,--stack,0x300000"]),
             (
                 &["m.o"][..],
                 wide(&[
@@ -917,10 +735,7 @@ fn mingw_header_defaults_are_gnu_lds() {
             ),
             (
                 &["m.o"][..],
-                wide(&[
-                    "-Wl,--disable-reloc-section,--dynamicbase",
-                    "-Wl,--disable-dynamicbase,--high-entropy-va",
-                ]),
+                wide(&["-Wl,--disable-reloc-section,--dynamicbase", "-Wl,--disable-dynamicbase,--high-entropy-va"]),
             ),
         ] {
             let mut args: Vec<&str> = inputs.to_vec();
@@ -931,35 +746,17 @@ fn mingw_header_defaults_are_gnu_lds() {
             let mut theirs = args.clone();
             theirs.extend(["-o", "ld.out"]);
             run(Command::new(&gcc).current_dir(t.dir.path()).args(&theirs));
-            assert_eq!(
-                fields(&t.path("bald.out")),
-                fields(&t.path("ld.out")),
-                "{arch} {args:?}"
-            );
+            assert_eq!(fields(&t.path("bald.out")), fields(&t.path("ld.out")), "{arch} {args:?}");
         }
         // Without the CRT's DWARF the image has no debug section, which
         // GNU ld flags as debug-stripped without `-S`.
         let ld = format!("{arch}-w64-mingw32-ld");
         if have(&ld) {
-            let emulation = if arch == "x86_64" {
-                "i386pep"
-            } else {
-                "i386pe"
-            };
+            let emulation = if arch == "x86_64" { "i386pep" } else { "i386pe" };
             let args = ["-m", emulation, "-dll", "d.o", "-o"];
-            run(Command::new(env!("CARGO_BIN_EXE_bald"))
-                .current_dir(t.dir.path())
-                .args(args)
-                .arg("bald.dll"));
-            run(Command::new(&ld)
-                .current_dir(t.dir.path())
-                .args(args)
-                .arg("ld.dll"));
-            assert_eq!(
-                fields(&t.path("bald.dll")),
-                fields(&t.path("ld.dll")),
-                "{arch} bare DLL"
-            );
+            run(Command::new(env!("CARGO_BIN_EXE_bald")).current_dir(t.dir.path()).args(args).arg("bald.dll"));
+            run(Command::new(&ld).current_dir(t.dir.path()).args(args).arg("ld.dll"));
+            assert_eq!(fields(&t.path("bald.dll")), fields(&t.path("ld.dll")), "{arch} bare DLL");
         }
     }
 }
@@ -981,14 +778,8 @@ fn mingw_base_file_lists_the_base_relocations() {
         "int value = 1;\nint *volatile pointer = &value;\nint main(void) { return *pointer; }\n",
     )
     .unwrap();
-    run(Command::new(gcc)
-        .current_dir(t.dir.path())
-        .args(["-c", "r.c"]));
-    gcc_link_with_bald(
-        gcc,
-        t.dir.path(),
-        &["r.o", "-Wl,-base-file,r.base", "-o", "r.exe"],
-    );
+    run(Command::new(gcc).current_dir(t.dir.path()).args(["-c", "r.c"]));
+    gcc_link_with_bald(gcc, t.dir.path(), &["r.o", "-Wl,-base-file,r.base", "-o", "r.exe"]);
     let bytes = std::fs::read(t.path("r.base")).unwrap();
     let (words, rest) = bytes.as_chunks::<8>();
     assert!(rest.is_empty());
@@ -1033,9 +824,7 @@ fn mingw_programs_see_their_arguments() {
              return 0;\n}\n",
         )
         .unwrap();
-        run(Command::new(&gcc)
-            .current_dir(t.dir.path())
-            .args(["-c", "a.c"]));
+        run(Command::new(&gcc).current_dir(t.dir.path()).args(["-c", "a.c"]));
         gcc_link_with_bald(&gcc, t.dir.path(), &["a.o", "-o", "a.exe"]);
         let out = pe_command(&t.path("a.exe"))
             .expect("PE runner")
@@ -1044,11 +833,7 @@ fn mingw_programs_see_their_arguments() {
             .args(["one", "two"])
             .output()
             .unwrap();
-        assert_eq!(
-            String::from_utf8_lossy(&out.stdout),
-            "3 one two\r\n",
-            "{arch}"
-        );
+        assert_eq!(String::from_utf8_lossy(&out.stdout), "3 one two\r\n", "{arch}");
     }
 }
 
@@ -1064,12 +849,9 @@ fn gnu_ld_links_against_bald_import_libraries() {
         eprintln!("skipping: no PE runner");
         return;
     }
-    for (arch, dll) in [
-        ("x86_64", "mid"),
-        ("i686", "mid"),
-        ("x86_64", "averylonglibraryname1"),
-        ("i686", "averylonglibraryname1"),
-    ] {
+    for (arch, dll) in
+        [("x86_64", "mid"), ("i686", "mid"), ("x86_64", "averylonglibraryname1"), ("i686", "averylonglibraryname1")]
+    {
         let gcc = format!("{arch}-w64-mingw32-gcc");
         if Command::new(&gcc).arg("--version").output().is_err() {
             eprintln!("skipping {arch}: mingw-w64 not installed");
@@ -1091,28 +873,14 @@ fn gnu_ld_links_against_bald_import_libraries() {
              int main(void) { printf(\"%d %d %d\\n\", aaa(1), zzz(5), counter); return 0; }\n",
         )
         .unwrap();
-        run(Command::new(&gcc)
-            .current_dir(t.dir.path())
-            .args(["-c", "lib.c", "use.c"]));
+        run(Command::new(&gcc).current_dir(t.dir.path()).args(["-c", "lib.c", "use.c"]));
         gcc_link_with_bald(
             &gcc,
             t.dir.path(),
-            &[
-                "-shared",
-                "lib.o",
-                "-o",
-                &format!("{dll}.dll"),
-                "-Wl,--out-implib,libmid.a",
-            ],
+            &["-shared", "lib.o", "-o", &format!("{dll}.dll"), "-Wl,--out-implib,libmid.a"],
         );
-        run(Command::new(&gcc)
-            .current_dir(t.dir.path())
-            .args(["use.o", "-L.", "-lmid", "-o", "gnu.exe"]));
-        gcc_link_with_bald(
-            &gcc,
-            t.dir.path(),
-            &["use.o", "-L.", "-lmid", "-o", "bald.exe"],
-        );
+        run(Command::new(&gcc).current_dir(t.dir.path()).args(["use.o", "-L.", "-lmid", "-o", "gnu.exe"]));
+        gcc_link_with_bald(&gcc, t.dir.path(), &["use.o", "-L.", "-lmid", "-o", "bald.exe"]);
         run(Command::new(&gcc)
             .current_dir(t.dir.path())
             .args(fuse_ld_lld())
@@ -1124,11 +892,7 @@ fn gnu_ld_links_against_bald_import_libraries() {
                 .current_dir(t.dir.path())
                 .output()
                 .unwrap();
-            assert_eq!(
-                String::from_utf8_lossy(&out.stdout),
-                "2 10 7\r\n",
-                "{arch} {dll} {exe}"
-            );
+            assert_eq!(String::from_utf8_lossy(&out.stdout), "2 10 7\r\n", "{arch} {dll} {exe}");
         }
     }
 }
@@ -1153,33 +917,19 @@ fn mingw_i386_references_take_the_stdcall_fixup() {
          int main(void) { printf(\"%d %d\\n\", loc2(4), cd(5)); return 0; }\n",
     )
     .unwrap();
-    std::fs::write(
-        t.path("def.c"),
-        "int __stdcall loc2(int a) { return a * 3; }\nint cd(int a) { return a + 1; }\n",
-    )
-    .unwrap();
-    run(Command::new(gcc)
-        .current_dir(t.dir.path())
-        .args(["-c", "use.c", "def.c"]));
+    std::fs::write(t.path("def.c"), "int __stdcall loc2(int a) { return a * 3; }\nint cd(int a) { return a + 1; }\n")
+        .unwrap();
+    run(Command::new(gcc).current_dir(t.dir.path()).args(["-c", "use.c", "def.c"]));
     let link = |flag: &str| {
         let mut args = vec!["use.o", "def.o", "-o", "a.exe"];
         args.extend((!flag.is_empty()).then_some(flag));
         let out = gcc_bald_command(gcc, t.dir.path(), &args).output().unwrap();
-        (
-            out.status.success(),
-            String::from_utf8_lossy(&out.stderr).into_owned(),
-        )
+        (out.status.success(), String::from_utf8_lossy(&out.stderr).into_owned())
     };
     let (ok, stderr) = link("");
     assert!(ok, "{stderr}");
-    assert!(
-        stderr.contains("resolving _loc2 by linking to _loc2@4"),
-        "{stderr}"
-    );
-    assert!(
-        stderr.contains("resolving _cd@4 by linking to _cd"),
-        "{stderr}"
-    );
+    assert!(stderr.contains("resolving _loc2 by linking to _loc2@4"), "{stderr}");
+    assert!(stderr.contains("resolving _cd@4 by linking to _cd"), "{stderr}");
     let out = pe_command(&t.path("a.exe"))
         .expect("PE runner")
         .env("WINEPREFIX", t.path("wineprefix"))
@@ -1203,23 +953,11 @@ fn mingw_def_exports_find_fastcall_definitions() {
         return;
     }
     let t = P::new();
-    std::fs::write(
-        t.path("l.c"),
-        "int __fastcall fadd(int a, int b) { return a + b; }\n",
-    )
-    .unwrap();
+    std::fs::write(t.path("l.c"), "int __fastcall fadd(int a, int b) { return a + b; }\n").unwrap();
     std::fs::write(t.path("f.def"), "LIBRARY f.dll\nEXPORTS\nfadd\n").unwrap();
-    run(Command::new(gcc)
-        .current_dir(t.dir.path())
-        .args(["-c", "l.c"]));
-    gcc_link_with_bald(
-        gcc,
-        t.dir.path(),
-        &["-shared", "l.o", "f.def", "-o", "b.dll"],
-    );
-    run(Command::new(gcc)
-        .current_dir(t.dir.path())
-        .args(["-shared", "l.o", "f.def", "-o", "g.dll"]));
+    run(Command::new(gcc).current_dir(t.dir.path()).args(["-c", "l.c"]));
+    gcc_link_with_bald(gcc, t.dir.path(), &["-shared", "l.o", "f.def", "-o", "b.dll"]);
+    run(Command::new(gcc).current_dir(t.dir.path()).args(["-shared", "l.o", "f.def", "-o", "g.dll"]));
     let exports = |dll: &str| {
         readobj(&["--coff-exports"], &t.path(dll))
             .lines()
@@ -1247,39 +985,22 @@ fn mingw_library_search_skips_other_machines() {
     }
     let t = P::new();
     std::fs::write(t.path("foo.c"), "int foo(void) { return 7; }\n").unwrap();
-    std::fs::write(
-        t.path("main.c"),
-        "int foo(void);\nint main(void) { return foo(); }\n",
-    )
-    .unwrap();
+    std::fs::write(t.path("main.c"), "int foo(void);\nint main(void) { return foo(); }\n").unwrap();
     std::fs::write(t.path("crt.c"), "int mainCRTStartup(void) { return 5; }\n").unwrap();
     for (arch, other) in [("x86_64", "i686"), ("i686", "x86_64")] {
         for (cc, dir) in [(arch, "own"), (other, "other")] {
             let dir = t.path(&format!("{arch}-{dir}"));
             std::fs::create_dir_all(&dir).unwrap();
-            run(Command::new(format!("{cc}-w64-mingw32-gcc"))
-                .current_dir(&dir)
-                .args(["-c", "../foo.c"]));
-            run(Command::new(format!("{cc}-w64-mingw32-ar"))
-                .current_dir(&dir)
-                .args(["rcs", "libfoo.a", "foo.o"]));
+            run(Command::new(format!("{cc}-w64-mingw32-gcc")).current_dir(&dir).args(["-c", "../foo.c"]));
+            run(Command::new(format!("{cc}-w64-mingw32-ar")).current_dir(&dir).args(["rcs", "libfoo.a", "foo.o"]));
         }
         let gcc = format!("{arch}-w64-mingw32-gcc");
-        run(Command::new(&gcc)
-            .current_dir(t.dir.path())
-            .args(["-c", "main.c"]));
+        run(Command::new(&gcc).current_dir(t.dir.path()).args(["-c", "main.c"]));
         let exe = format!("{arch}.exe");
         let out = gcc_bald_command(
             &gcc,
             t.dir.path(),
-            &[
-                "main.o",
-                &format!("-L{arch}-other"),
-                &format!("-L{arch}-own"),
-                "-lfoo",
-                "-o",
-                &exe,
-            ],
+            &["main.o", &format!("-L{arch}-other"), &format!("-L{arch}-own"), "-lfoo", "-o", &exe],
         )
         .output()
         .unwrap();
@@ -1296,15 +1017,9 @@ fn mingw_library_search_skips_other_machines() {
         assert_eq!(code, Some(7), "{arch}");
     }
     // The entry of an i386 link of an archive alone is `_mainCRTStartup`.
-    run(Command::new("i686-w64-mingw32-gcc")
-        .current_dir(t.dir.path())
-        .args(["-c", "crt.c"]));
-    run(Command::new("i686-w64-mingw32-ar")
-        .current_dir(t.dir.path())
-        .args(["rcs", "libcrt.a", "crt.o"]));
-    run(Command::new(bald_executable())
-        .current_dir(t.dir.path())
-        .args(["-o", "crt.exe", "libcrt.a"]));
+    run(Command::new("i686-w64-mingw32-gcc").current_dir(t.dir.path()).args(["-c", "crt.c"]));
+    run(Command::new("i686-w64-mingw32-ar").current_dir(t.dir.path()).args(["rcs", "libcrt.a", "crt.o"]));
+    run(Command::new(bald_executable()).current_dir(t.dir.path()).args(["-o", "crt.exe", "libcrt.a"]));
     let code = pe_command(&t.path("crt.exe"))
         .expect("PE runner")
         .env("WINEPREFIX", t.path("wineprefix"))
@@ -1327,24 +1042,16 @@ fn mingw_dwarf_of_discarded_comdats_is_dropped() {
         return;
     }
     let t = P::new();
-    std::fs::write(
-        t.path("a.cc"),
-        "inline int f(int x) { return x * 3; }\nint a(int x) { return f(x); }\n",
-    )
-    .unwrap();
+    std::fs::write(t.path("a.cc"), "inline int f(int x) { return x * 3; }\nint a(int x) { return f(x); }\n").unwrap();
     std::fs::write(
         t.path("b.cc"),
         "inline int f(int x) { return x * 3; }\nint b(int x) { return f(x); }\n\
          int a(int);\nint main() { return a(1) + b(2); }\n",
     )
     .unwrap();
-    run(Command::new(gxx)
-        .current_dir(t.dir.path())
-        .args(["-g", "-O0", "-c", "a.cc", "b.cc"]));
+    run(Command::new(gxx).current_dir(t.dir.path()).args(["-g", "-O0", "-c", "a.cc", "b.cc"]));
     let frames = |image: &str| {
-        let out = run(Command::new(objdump)
-            .arg("--dwarf=frames")
-            .arg(t.path(image)));
+        let out = run(Command::new(objdump).arg("--dwarf=frames").arg(t.path(image)));
         let fdes: Vec<String> = out
             .lines()
             .filter(|line| line.contains(" FDE "))
@@ -1363,9 +1070,6 @@ fn mingw_dwarf_of_discarded_comdats_is_dropped() {
         run(Command::new(gxx).current_dir(t.dir.path()).args(&theirs));
         let (ours, theirs) = (frames("bald.exe"), frames("ld.exe"));
         assert_eq!(ours.len(), theirs.len(), "{gc:?}: {ours:?}");
-        assert!(
-            !ours.iter().any(|pc| pc.starts_with("0000000000000000")),
-            "{gc:?}: {ours:?}"
-        );
+        assert!(!ours.iter().any(|pc| pc.starts_with("0000000000000000")), "{gc:?}: {ours:?}");
     }
 }

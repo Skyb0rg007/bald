@@ -17,10 +17,7 @@ pub fn link<'a>(
                 !object.symbols.iter().any(|s| s.kind == 2
                     && s.undefined()
                     && s.name == "__stack_pointer"
-                    && object
-                        .globals
-                        .get(s.index as usize)
-                        .is_some_and(|g| g.module == "env")),
+                    && object.globals.get(s.index as usize).is_some_and(|g| g.module == "env")),
                 "{}: object file uses globals for thread context, but --cooperative-threading was specified",
                 member(&object.name)
             );
@@ -31,12 +28,8 @@ pub fn link<'a>(
     let placed = if opts.record_patch {
         use bald_wasm_incr_snapshot::record::{Spot, place_mapped};
         let (_, addresses, _) = plan.data_layout.addresses(objects)?;
-        let positions: std::collections::HashMap<_, _> = plan
-            .functions
-            .iter()
-            .enumerate()
-            .map(|(i, &key)| (key, i as u32))
-            .collect();
+        let positions: std::collections::HashMap<_, _> =
+            plan.functions.iter().enumerate().map(|(i, &key)| (key, i as u32)).collect();
         Some(
             objects
                 .iter()
@@ -47,12 +40,7 @@ pub fn link<'a>(
                         object,
                         opts,
                         |ci| positions.get(&(oi, ci)).copied(),
-                        |di| {
-                            addresses
-                                .get(&(oi, di))
-                                .copied()
-                                .map_or(Spot::Fixed, Spot::Address)
-                        },
+                        |di| addresses.get(&(oi, di)).copied().map_or(Spot::Fixed, Spot::Address),
                         |element, index| {
                             if element {
                                 plan.element_ids.get(&(oi, index)).copied()
@@ -69,9 +57,7 @@ pub fn link<'a>(
                         ),
                         // Positions come from retained relocation tables; these
                         // references never rewrite a partial output's raw bytes.
-                        |custom| {
-                            (!custom.chunk.discarded && opts.keep_custom(&custom.name)).then_some(0)
-                        },
+                        |custom| (!custom.chunk.discarded && opts.keep_custom(&custom.name)).then_some(0),
                     )
                 })
                 .collect(),
@@ -79,9 +65,8 @@ pub fn link<'a>(
     } else {
         None
     };
-    let mut linked = bald_wasm_output::output::Linked::new(bald_wasm_partial_emit::emit(
-        opts, objects, active, roots, plan,
-    )?);
+    let mut linked =
+        bald_wasm_output::output::Linked::new(bald_wasm_partial_emit::emit(opts, objects, active, roots, plan)?);
     linked.placed = placed;
     Ok(linked)
 }
@@ -101,12 +86,7 @@ fn check_position_independence(
     }
     let mut errors = Vec::new();
     for (object, _) in objects.iter().zip(active).filter(|(_, active)| **active) {
-        for chunk in object
-            .code
-            .iter()
-            .chain(&object.data)
-            .filter(|c| !c.discarded)
-        {
+        for chunk in object.code.iter().chain(&object.data).filter(|c| !c.discarded) {
             for rel in object.relocs(chunk) {
                 let kind = match rel.kind {
                     1 => "TABLE_INDEX_SLEB",
@@ -119,8 +99,7 @@ fn check_position_independence(
                 };
                 let symbol = &object.symbols[rel.index()];
                 let undefined = symbol.undefined()
-                    && (defs.get(symbol.name))
-                        .is_none_or(|&(o, s)| objects[o].symbols[s].undefined());
+                    && (defs.get(symbol.name)).is_none_or(|&(o, s)| objects[o].symbols[s].undefined());
                 if opts.shared || undefined {
                     errors.push(format!(
                         "{}: relocation R_WASM_{kind} cannot be used against symbol `{}`; \

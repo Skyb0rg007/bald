@@ -29,10 +29,7 @@ pub struct Patched {
     pub state: State,
 }
 fn cursor(area: Area) -> Cursor {
-    Cursor {
-        next: area.vaddr + area.used,
-        end: area.end(),
-    }
+    Cursor { next: area.vaddr + area.used, end: area.end() }
 }
 pub fn patch(
     data: &[u8],
@@ -66,11 +63,7 @@ pub fn patch(
         return Err("the image has no spare program headers".into());
     }
     let mut state = state.unwrap_or_else(|| layout::first(&image, generation, data.len() as u64));
-    let mut areas = Areas {
-        code: cursor(state.code),
-        rodata: cursor(state.rodata),
-        data: cursor(state.data),
-    };
+    let mut areas = Areas { code: cursor(state.code), rodata: cursor(state.rodata), data: cursor(state.data) };
     let objects: Vec<_> = changed.iter().map(|c| (&c.object, &c.old)).collect();
     let options = bald_elf_replace_plan::Options {
         gc: options.gc,
@@ -81,35 +74,13 @@ pub fn patch(
     };
     let plan = bald_elf_replace_plan::plan(&image, &objects, &mut areas, &options)?;
     let mut writes = Writes::default();
-    let applied = apply::apply(
-        &image,
-        &state,
-        &objects,
-        &plan,
-        &areas,
-        &options,
-        &mut writes,
-    )?;
+    let applied = apply::apply(&image, &state, &objects, &plan, &areas, &options, &mut writes)?;
     state.code.used = areas.code.next - state.code.vaddr;
     state.rodata.used = areas.rodata.next - state.rodata.vaddr;
     state.data.used = areas.data.next - state.data.vaddr;
-    let tables = tables::rewrite(
-        &image,
-        &mut state,
-        first,
-        &objects,
-        &plan,
-        &applied,
-        &mut writes,
-    )?;
-    let debug = bald_elf_replace_debug::rewrite::rewrite(
-        &image,
-        &mut state,
-        &objects,
-        &plan,
-        &mut writes,
-        options.lld,
-    )?;
+    let tables = tables::rewrite(&image, &mut state, first, &objects, &plan, &applied, &mut writes)?;
+    let debug =
+        bald_elf_replace_debug::rewrite::rewrite(&image, &mut state, &objects, &plan, &mut writes, options.lld)?;
     let symbols = symtab::rewrite(&image, &state, &objects, &plan, &tables)?;
     let headers = headers::rewrite(&image, &mut state, first, &tables, symbols, &mut writes)?;
     for ((k, changed), debug) in changed.iter().enumerate().zip(debug) {
@@ -118,10 +89,5 @@ pub fn patch(
     }
     let length = state.end().max(data.len() as u64);
     state.output_size = length;
-    Ok(Patched {
-        writes,
-        length,
-        build_id: headers.build_id,
-        state,
-    })
+    Ok(Patched { writes, length, build_id: headers.build_id, state })
 }

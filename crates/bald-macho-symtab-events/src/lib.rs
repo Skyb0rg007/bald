@@ -9,23 +9,11 @@ pub enum Name<'data> {
 }
 
 pub enum Event<'data> {
-    Symbol {
-        name: Name<'data>,
-        n_type: u8,
-        n_sect: u8,
-        n_desc: u16,
-        n_value: u64,
-    },
+    Symbol { name: Name<'data>, n_type: u8, n_sect: u8, n_desc: u16, n_value: u64 },
     Intern(Name<'data>),
     Defined(&'data [u8], Nlist64),
 }
 
 pub fn symbol<'data>(name: Name<'data>, n_type: u8, n_sect: u8, n_value: u64) -> Event<'data> {
-    Event::Symbol {
-        name,
-        n_type,
-        n_sect,
-        n_desc: 0,
-        n_value,
-    }
+    Event::Symbol { name, n_type, n_sect, n_desc: 0, n_value }
 }

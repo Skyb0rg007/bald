@@ -21,11 +21,7 @@ fn invoke(binary: &Path, cwd: &Path, output: &Path, cache: &Path, args: &[&str])
 }
 
 fn success(output: Output) -> String {
-    assert!(
-        output.status.success(),
-        "{}",
-        String::from_utf8_lossy(&output.stderr)
-    );
+    assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
     String::from_utf8(output.stderr).unwrap()
 }
 
@@ -52,15 +48,7 @@ fn changed_directory_rechecks_origin_dependencies() {
         checked(
             Command::new(&binary)
                 .current_dir(cwd)
-                .args([
-                    "--no-fork",
-                    "-shared",
-                    "-soname",
-                    "libdep.so",
-                    "dep.o",
-                    "-o",
-                    "libdep.so",
-                ])
+                .args(["--no-fork", "-shared", "-soname", "libdep.so", "dep.o", "-o", "libdep.so"])
                 .env("BALD_CACHE", "0"),
         );
     }
@@ -94,11 +82,7 @@ fn changed_directory_rechecks_origin_dependencies() {
     // changes which libdep.so $ORIGIN should find.
     for cache in [&cache, Path::new("0")] {
         let result = invoke(&binary, &b, &output, cache, &args);
-        assert!(
-            !result.status.success(),
-            "{}",
-            String::from_utf8_lossy(&result.stderr)
-        );
+        assert!(!result.status.success(), "{}", String::from_utf8_lossy(&result.stderr));
         assert!(String::from_utf8_lossy(&result.stderr).contains("undefined reference to `dep'"));
     }
 }
@@ -141,8 +125,7 @@ fn in_place_linker_upgrade_cannot_reuse_its_old_output() {
         for at in range.start..range.end.saturating_sub(5) {
             // Preserve suffixes of other symbols such as __bss_start: changing
             // those too can make the simulated linker revision invalid itself.
-            let embedded = at > range.start
-                && (bytes[at - 1].is_ascii_alphanumeric() || bytes[at - 1] == b'_');
+            let embedded = at > range.start && (bytes[at - 1].is_ascii_alphanumeric() || bytes[at - 1] == b'_');
             if !embedded && &bytes[at..at + 6] == b"_start" {
                 bytes[at..at + 6].copy_from_slice(b"_entry");
                 replaced += 1;
@@ -150,13 +133,9 @@ fn in_place_linker_upgrade_cannot_reuse_its_old_output() {
         }
     }
     assert!(replaced > 0);
-    let mut file = std::fs::OpenOptions::new()
-        .write(true)
-        .open(&binary)
-        .unwrap();
+    let mut file = std::fs::OpenOptions::new().write(true).open(&binary).unwrap();
     file.write_all(&bytes).unwrap();
-    file.set_times(std::fs::FileTimes::new().set_modified(metadata.modified().unwrap()))
-        .unwrap();
+    file.set_times(std::fs::FileTimes::new().set_modified(metadata.modified().unwrap())).unwrap();
     drop(file);
     let upgraded = std::fs::metadata(&binary).unwrap();
     assert_eq!(upgraded.ino(), metadata.ino());

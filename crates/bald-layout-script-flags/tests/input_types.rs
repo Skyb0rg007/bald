@@ -37,10 +37,7 @@ fn output(inputs: u8, sh_type: u32) -> OutputSection {
 
 #[test]
 fn gnu_typed_inputs_override_explicit_type_but_byte_only_outputs_do_not() {
-    let description = Description {
-        sh_type: Some(0x70000001),
-        ..Description::default()
-    };
+    let description = Description { sh_type: Some(0x70000001), ..Description::default() };
     for inputs in [1, 2, 3] {
         let mut section = output(inputs, SHT_PROGBITS);
         validate_type(&section, &description, false).unwrap();
@@ -63,29 +60,16 @@ fn lld_accepts_matching_types_and_nobits_conversion_but_rejects_conflicts() {
             (SHT_NOBITS, SHT_NOBITS, true),
         ] {
             let mut section = output(inputs, natural);
-            let description = Description {
-                sh_type: Some(wanted),
-                ..Description::default()
-            };
-            assert_eq!(
-                validate_type(&section, &description, true).is_ok(),
-                accepted
-            );
+            let description = Description { sh_type: Some(wanted), ..Description::default() };
+            assert_eq!(validate_type(&section, &description, true).is_ok(), accepted);
             if accepted {
                 apply(&mut section, &description, false, true);
                 assert_eq!(section.sh_type, wanted);
             }
         }
     }
-    validate_type(
-        &output(0, SHT_PROGBITS),
-        &Description {
-            sh_type: Some(0x70000001),
-            ..Description::default()
-        },
-        true,
-    )
-    .unwrap();
+    validate_type(&output(0, SHT_PROGBITS), &Description { sh_type: Some(0x70000001), ..Description::default() }, true)
+        .unwrap();
 }
 
 /// GNU ld 2.44 applies `READONLY (TYPE = t)` over typed inputs once data
@@ -95,11 +79,7 @@ fn lld_accepts_matching_types_and_nobits_conversion_but_rejects_conflicts() {
 /// are already read-only, the inputs' type wins.
 #[test]
 fn gnu_readonly_type_overrides_writable_inputs_only_with_data_commands() {
-    let description = Description {
-        readonly: true,
-        sh_type: Some(SHT_NOTE),
-        ..Description::default()
-    };
+    let description = Description { readonly: true, sh_type: Some(SHT_NOTE), ..Description::default() };
     for natural in [SHT_PROGBITS, SHT_NOBITS] {
         for (flags, writes_bytes, expected) in [
             (SHF_ALLOC | SHF_WRITE, true, SHT_NOTE),
@@ -109,10 +89,7 @@ fn gnu_readonly_type_overrides_writable_inputs_only_with_data_commands() {
             let mut section = output(1, natural);
             section.flags = flags;
             apply(&mut section, &description, writes_bytes, false);
-            assert_eq!(
-                section.sh_type, expected,
-                "{natural} {flags:#x} {writes_bytes}"
-            );
+            assert_eq!(section.sh_type, expected, "{natural} {flags:#x} {writes_bytes}");
             assert_eq!(section.flags & SHF_WRITE, 0);
         }
     }

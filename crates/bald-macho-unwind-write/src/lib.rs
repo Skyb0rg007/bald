@@ -7,16 +7,14 @@ use rayon::prelude::*;
 use rustc_hash::{FxHashMap, FxHashSet};
 
 use bald_macho_core::{Arch, Def, Imports, MachoPlacements, OutSec};
-use bald_macho_ids::{
-    InputSectionId, InputSymbolId, ObjectId, OutputSectionId, PersonalityId, SymbolId,
-};
+use bald_macho_ids::{InputSectionId, InputSymbolId, ObjectId, OutputSectionId, PersonalityId, SymbolId};
 use bald_macho_input::MachoObject;
 use bald_macho_names::{ObjectNames, SymbolKey};
 use bald_macho_reloc_target::{final_addr, section_out_addr};
 use bald_macho_types::{
     RelocationInfo, S_ATTR_PURE_INSTRUCTIONS, S_ATTR_SOME_INSTRUCTIONS, UNWIND_ARM64_MODE_DWARF,
-    UNWIND_DWARF_OFFSET_MASK, UNWIND_HAS_LSDA, UNWIND_IS_NOT_FUNCTION_START, UNWIND_MODE_MASK,
-    UNWIND_PERSONALITY_MASK, UNWIND_PERSONALITY_SHIFT, UNWIND_X86_64_MODE_DWARF,
+    UNWIND_DWARF_OFFSET_MASK, UNWIND_HAS_LSDA, UNWIND_IS_NOT_FUNCTION_START, UNWIND_MODE_MASK, UNWIND_PERSONALITY_MASK,
+    UNWIND_PERSONALITY_SHIFT, UNWIND_X86_64_MODE_DWARF,
 };
 use bald_macho_unwind::{Fde, UnwindEntry};
 
@@ -91,47 +89,27 @@ pub struct UnwindInfoInputs<'a> {
 /// Build and write the `__unwind_info` section from every object's
 /// `__compact_unwind` records.
 pub fn write_unwind_info(out: &mut [u8], inputs: &UnwindInfoInputs<'_>) -> Result<()> {
-    let &UnwindInfoInputs {
-        unwind_sec,
-        out_secs,
-        objects,
-        ..
-    } = inputs;
+    let &UnwindInfoInputs { unwind_sec, out_secs, objects, .. } = inputs;
     use bald_macho_unwind::encode;
     let personalities = personalities(inputs)?;
     // Each object's records resolve independently; concatenating them in
     // object order keeps the stable sort and first-wins dedup below exact.
-    let per_object = objects
-        .par_iter()
-        .enumerate()
-        .map(|(oi, _)| object_entries(inputs, oi))
-        .collect::<Result<Vec<_>>>()?;
+    let per_object =
+        objects.par_iter().enumerate().map(|(oi, _)| object_entries(inputs, oi)).collect::<Result<Vec<_>>>()?;
     let end_off = per_object.iter().map(|(_, end)| *end).max().unwrap_or(0);
-    let entries: Vec<UnwindEntry> = per_object
-        .into_iter()
-        .flat_map(|(entries, _)| entries)
-        .collect();
+    let entries: Vec<UnwindEntry> = per_object.into_iter().flat_map(|(entries, _)| entries).collect();
     let (entries, end_off) = complete_entries(inputs, entries, end_off)?;
     let blob = encode(&entries, &personalities, end_off)?;
-    let section = out_secs
-        .get(unwind_sec.index())
-        .context("Mach-O unwind output-section index is out of range")?;
-    let off = usize::try_from(section.offset)
-        .map_err(|e| int_context(e, "Mach-O unwind output offset exceeds usize"))?;
-    let reserved = usize::try_from(section.size)
-        .map_err(|e| int_context(e, "Mach-O unwind output size exceeds usize"))?;
+    let section = out_secs.get(unwind_sec.index()).context("Mach-O unwind output-section index is out of range")?;
+    let off =
+        usize::try_from(section.offset).map_err(|e| int_context(e, "Mach-O unwind output offset exceeds usize"))?;
+    let reserved =
+        usize::try_from(section.size).map_err(|e| int_context(e, "Mach-O unwind output size exceeds usize"))?;
     if blob.len() > reserved {
-        bail!(
-            "Mach-O unwind section reserved {reserved} bytes, but encoding produced {}",
-            blob.len()
-        );
+        bail!("Mach-O unwind section reserved {reserved} bytes, but encoding produced {}", blob.len());
     }
-    let end = off
-        .checked_add(blob.len())
-        .context("Mach-O unwind output range overflows usize")?;
-    out.get_mut(off..end)
-        .context("Mach-O unwind output range exceeds the image")?
-        .copy_from_slice(&blob);
+    let end = off.checked_add(blob.len()).context("Mach-O unwind output range overflows usize")?;
+    out.get_mut(off..end).context("Mach-O unwind output range exceeds the image")?.copy_from_slice(&blob);
     Ok(())
 }
 
@@ -178,17 +156,8 @@ pub fn complete_entries(
     mut entries: Vec<UnwindEntry>,
     mut end_off: u32,
 ) -> Result<(Vec<UnwindEntry>, u32)> {
-    let &UnwindInfoInputs {
-        arch,
-        out_secs,
-        fde_offsets,
-        base,
-        ..
-    } = inputs;
-    let mut covered: Vec<u32> = (entries.iter())
-        .filter(|entry| !is_empty(entry))
-        .map(|entry| entry.func_off)
-        .collect();
+    let &UnwindInfoInputs { arch, out_secs, fde_offsets, base, .. } = inputs;
+    let mut covered: Vec<u32> = (entries.iter()).filter(|entry| !is_empty(entry)).map(|entry| entry.func_off).collect();
     covered.sort_unstable();
     let code = |address: u64| {
         out_secs.iter().any(|section| {
@@ -201,8 +170,7 @@ pub fn complete_entries(
         if !code(fde.address) {
             continue;
         }
-        let Some(func_off) = (fde.address.checked_sub(base)).and_then(|o| u32::try_from(o).ok())
-        else {
+        let Some(func_off) = (fde.address.checked_sub(base)).and_then(|o| u32::try_from(o).ok()) else {
             continue;
         };
         if covered.binary_search(&func_off).is_ok() {
@@ -210,26 +178,11 @@ pub fn complete_entries(
         }
         // An offset the field cannot hold leaves the unwinder to search
         // from the start of `__eh_frame`, as lld does.
-        let hint = if fde.offset & !UNWIND_DWARF_OFFSET_MASK == 0 {
-            fde.offset
-        } else {
-            0
-        };
-        entries.push(UnwindEntry {
-            func_off,
-            encoding: dwarf_mode(arch) | hint,
-            lsda_off: None,
-        });
-        if let Some(end) = u32::try_from(fde.length)
-            .ok()
-            .and_then(|length| func_off.checked_add(length))
-        {
+        let hint = if fde.offset & !UNWIND_DWARF_OFFSET_MASK == 0 { fde.offset } else { 0 };
+        entries.push(UnwindEntry { func_off, encoding: dwarf_mode(arch) | hint, lsda_off: None });
+        if let Some(end) = u32::try_from(fde.length).ok().and_then(|length| func_off.checked_add(length)) {
             end_off = end_off.max(end);
-            entries.push(UnwindEntry {
-                func_off: end,
-                encoding: 0,
-                lsda_off: None,
-            });
+            entries.push(UnwindEntry { func_off: end, encoding: 0, lsda_off: None });
         }
     }
     // A function's own entry wins over the end of the one before it.
@@ -246,37 +199,22 @@ pub fn complete_entries(
 /// The personality array: the image offset of each discovered
 /// personality's GOT slot, by its index.
 pub fn personalities(inputs: &UnwindInfoInputs<'_>) -> Result<Vec<u32>> {
-    let &UnwindInfoInputs {
-        imports,
-        personality_indices: pers_idx,
-        base,
-        ..
-    } = inputs;
+    let &UnwindInfoInputs { imports, personality_indices: pers_idx, base, .. } = inputs;
     // Personalities array: GOT-slot image offset per discovered personality,
     // ordered by their assigned index. The slot is the import GOT's for a
     // dylib's personality, the local GOT's for one defined here.
     let mut personalities = vec![0u32; pers_idx.len()];
     for (key, &i) in pers_idx {
         let slot = match key {
-            SymbolKey::Name(name) => imports
-                .got
-                .get(name)
-                .or_else(|| imports.local_got.get(name)),
+            SymbolKey::Name(name) => imports.got.get(name).or_else(|| imports.local_got.get(name)),
             SymbolKey::Local(symbol) => imports.local_got_symbol.get(symbol),
         };
         if let Some(&slot) = slot {
-            let personality = personalities
-                .get_mut(i.index())
-                .context("Mach-O compact-unwind personality index is out of range")?;
-            let offset = slot
-                .checked_sub(base)
-                .context("Mach-O compact-unwind personality precedes the image base")?;
-            *personality = u32::try_from(offset).map_err(|error| {
-                int_context(
-                    error,
-                    "Mach-O compact-unwind personality offset exceeds u32",
-                )
-            })?;
+            let personality =
+                personalities.get_mut(i.index()).context("Mach-O compact-unwind personality index is out of range")?;
+            let offset = slot.checked_sub(base).context("Mach-O compact-unwind personality precedes the image base")?;
+            *personality = u32::try_from(offset)
+                .map_err(|error| int_context(error, "Mach-O compact-unwind personality offset exceeds u32"))?;
         }
     }
     Ok(personalities)
@@ -304,11 +242,8 @@ pub fn object_entries(inputs: &UnwindInfoInputs<'_>, oi: usize) -> Result<(Vec<U
             continue;
         }
         let cu = obj.section_bytes(sec);
-        let reloc_at: FxHashMap<i64, RelocationInfo> = sec
-            .relocs
-            .iter()
-            .map(|r| (i64::from(r.r_address), *r))
-            .collect();
+        let reloc_at: FxHashMap<i64, RelocationInfo> =
+            sec.relocs.iter().map(|r| (i64::from(r.r_address), *r)).collect();
         let resolver = CuResolver {
             out_secs,
             placements,
@@ -318,13 +253,10 @@ pub fn object_entries(inputs: &UnwindInfoInputs<'_>, oi: usize) -> Result<(Vec<U
             relocations: &reloc_at,
             base,
         };
-        let n = usize::try_from(sec.size / 32).map_err(|error| {
-            int_context(error, "Mach-O compact-unwind record count exceeds usize")
-        })?;
+        let n = usize::try_from(sec.size / 32)
+            .map_err(|error| int_context(error, "Mach-O compact-unwind record count exceeds usize"))?;
         for e in 0..n {
-            let bebase = e
-                .checked_mul(32)
-                .context("Mach-O compact-unwind record offset overflows usize")?;
+            let bebase = e.checked_mul(32).context("Mach-O compact-unwind record offset overflows usize")?;
             let Some(func_off) = resolver.resolve(bebase) else {
                 continue;
             };
@@ -352,19 +284,12 @@ pub fn object_entries(inputs: &UnwindInfoInputs<'_>, oi: usize) -> Result<(Vec<U
                         obj.name
                     );
                 };
-                let name = object_names.get(InputSymbolId::new(
-                    ObjectId::from_usize_unchecked(oi),
-                    symbol_id,
-                ));
-                let input_symbol =
-                    InputSymbolId::new(ObjectId::from_usize_unchecked(oi), symbol_id);
-                let key =
-                    SymbolKey::new(name, input_symbol, obj.symbols[symbol_id.index()].is_ext());
+                let name = object_names.get(InputSymbolId::new(ObjectId::from_usize_unchecked(oi), symbol_id));
+                let input_symbol = InputSymbolId::new(ObjectId::from_usize_unchecked(oi), symbol_id);
+                let key = SymbolKey::new(name, input_symbol, obj.symbols[symbol_id.index()].is_ext());
                 if let Some(&pi) = pers_idx.get(&key) {
-                    let pi = pi
-                        .get()
-                        .checked_add(1)
-                        .context("Mach-O compact-unwind personality index overflows u32")?;
+                    let pi =
+                        pi.get().checked_add(1).context("Mach-O compact-unwind personality index overflows u32")?;
                     if pi > UNWIND_PERSONALITY_MASK >> UNWIND_PERSONALITY_SHIFT {
                         bail!("Mach-O compact unwind supports at most three personalities");
                     }
@@ -373,11 +298,7 @@ pub fn object_entries(inputs: &UnwindInfoInputs<'_>, oi: usize) -> Result<(Vec<U
             }
             // LSDA (field +24): image offset of the exception table.
             let lsda_off = resolver
-                .resolve(
-                    bebase
-                        .checked_add(24)
-                        .context("Mach-O compact-unwind LSDA field overflows usize")?,
-                )
+                .resolve(bebase.checked_add(24).context("Mach-O compact-unwind LSDA field overflows usize")?)
                 .map(u32::try_from)
                 .transpose()
                 .context("Mach-O compact-unwind LSDA offset exceeds u32")?;
@@ -388,9 +309,8 @@ pub fn object_entries(inputs: &UnwindInfoInputs<'_>, oi: usize) -> Result<(Vec<U
             // which the compiler leaves zero, hold that FDE's offset in
             // __eh_frame.
             if encoding & UNWIND_MODE_MASK == dwarf_mode(arch) {
-                let function_address = func_off
-                    .checked_add(base)
-                    .context("Mach-O compact-unwind function address overflows u64")?;
+                let function_address =
+                    func_off.checked_add(base).context("Mach-O compact-unwind function address overflows u64")?;
                 let found = fde_at
                     .binary_search_by_key(&function_address, |fde| fde.address)
                     .ok()
@@ -407,23 +327,13 @@ pub fn object_entries(inputs: &UnwindInfoInputs<'_>, oi: usize) -> Result<(Vec<U
                 }
                 encoding = (encoding & !UNWIND_DWARF_OFFSET_MASK) | o;
             }
-            let func_off = u32::try_from(func_off).map_err(|error| {
-                int_context(error, "Mach-O compact-unwind function offset exceeds u32")
-            })?;
-            let function_end = func_off
-                .checked_add(length)
-                .context("Mach-O compact-unwind function end exceeds u32")?;
+            let func_off = u32::try_from(func_off)
+                .map_err(|error| int_context(error, "Mach-O compact-unwind function offset exceeds u32"))?;
+            let function_end =
+                func_off.checked_add(length).context("Mach-O compact-unwind function end exceeds u32")?;
             end_off = end_off.max(function_end);
-            entries.push(UnwindEntry {
-                func_off,
-                encoding,
-                lsda_off,
-            });
-            entries.push(UnwindEntry {
-                func_off: function_end,
-                encoding: 0,
-                lsda_off: None,
-            });
+            entries.push(UnwindEntry { func_off, encoding, lsda_off });
+            entries.push(UnwindEntry { func_off: function_end, encoding: 0, lsda_off: None });
         }
     }
     Ok((entries, end_off))

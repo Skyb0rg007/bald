@@ -12,9 +12,7 @@ pub fn keeps(lazy: &LazyTable, entry: &QueueEntry<'_>, commons: &FxHashMap<usize
         || !entry.after_provider
             && !entry.blocked
             && entry.entry.definition_state(lazy) == COMMON_DEF
-            && commons
-                .get(&entry.entry.key())
-                .is_some_and(|&input| input > entry.target())
+            && commons.get(&entry.entry.key()).is_some_and(|&input| input > entry.target())
 }
 
 pub fn commons<'link, T: ExtractionInput<'link>>(
@@ -26,11 +24,10 @@ pub fn commons<'link, T: ExtractionInput<'link>>(
     let lazy = worklist.lazy;
     let mut commons = FxHashMap::default();
     if !held.iter().any(|h| {
-        h.seed.queue.iter().any(|entry| {
-            !entry.after_provider
-                && !entry.blocked
-                && entry.entry.definition_state(lazy) == COMMON_DEF
-        })
+        h.seed
+            .queue
+            .iter()
+            .any(|entry| !entry.after_provider && !entry.blocked && entry.entry.definition_state(lazy) == COMMON_DEF)
     }) {
         return commons;
     }
@@ -75,13 +72,8 @@ pub fn requires_replay<'link, T: ExtractionInput<'link>>(
 ) -> bool {
     seeds.iter().enumerate().any(|(index, seed)| {
         seed.as_needed
-            && seed
-                .queue
-                .iter()
-                .any(|entry| !entry.after_provider && !entry.blocked && !live[entry.target()])
-            && bald_resolve_extract_demand::as_needed_libraries_demanded_at_read(
-                keys, files, index, live, scan,
-            )
+            && seed.queue.iter().any(|entry| !entry.after_provider && !entry.blocked && !live[entry.target()])
+            && bald_resolve_extract_demand::as_needed_libraries_demanded_at_read(keys, files, index, live, scan)
     })
 }
 pub fn defer_unneeded<'link, T: ExtractionInput<'link>>(
@@ -92,12 +84,6 @@ pub fn defer_unneeded<'link, T: ExtractionInput<'link>>(
     held: &mut Vec<HeldReferences<'_, 'link, '_>>,
 ) {
     held.retain(|library| {
-        !bald_resolve_extract_demand::as_needed_libraries_demanded_at_read(
-            keys,
-            files,
-            library.library,
-            live,
-            scan,
-        )
+        !bald_resolve_extract_demand::as_needed_libraries_demanded_at_read(keys, files, library.library, live, scan)
     });
 }

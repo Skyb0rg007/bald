@@ -36,7 +36,5 @@ pub fn pays(data: &[u8]) -> bool {
     let Some(section) = live.next() else {
         return false;
     };
-    live.next().is_none()
-        && direct_section(&object, section)
-        && section.size >= data.len() as u64 / 2
+    live.next().is_none() && direct_section(&object, section) && section.size >= data.len() as u64 / 2
 }

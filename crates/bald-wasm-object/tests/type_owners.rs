@@ -46,11 +46,7 @@ fn check<R: Representation>(functions: usize, refs: usize, order: usize, gap: us
         .filter_map(|(position, &(kind, index))| {
             (kind == 6)
                 .then(|| {
-                    object
-                        .code
-                        .iter()
-                        .position(|chunk| chunk.relocs.contains(&position))
-                        .map(|owner| (owner, index))
+                    object.code.iter().position(|chunk| chunk.relocs.contains(&position)).map(|owner| (owner, index))
                 })
                 .flatten()
         })
@@ -58,10 +54,7 @@ fn check<R: Representation>(functions: usize, refs: usize, order: usize, gap: us
     object.relocations = R::finish(encoded);
     let mut actual = Vec::new();
     object.type_relocs(|owner, index| actual.push((owner, index)));
-    assert_eq!(
-        actual, expected,
-        "functions={functions} refs={refs} order={order}"
-    );
+    assert_eq!(actual, expected, "functions={functions} refs={refs} order={order}");
 }
 
 #[test]

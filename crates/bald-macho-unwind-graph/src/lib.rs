@@ -63,21 +63,12 @@ pub fn add_edges(objects: &[MachoObject], edges: &mut RaggedTable<Vec<AtomId>>) 
 }
 
 fn add_compact_unwind_edges(object: &MachoObject, object_id: ObjectId, row: &mut [Vec<AtomId>]) {
-    for section in object
-        .sections
-        .iter()
-        .filter(|section| section.sectname == "__compact_unwind")
-    {
+    for section in object.sections.iter().filter(|section| section.sectname == "__compact_unwind") {
         let record_count = section.size / 32;
         // Without LSDA or personality relocations there are no edges here.
         // Detect that once instead of searching its full relocation list
         // twice per record. Leave single-record sections on the small path.
-        if record_count > 1
-            && !section
-                .relocs
-                .iter()
-                .any(|reloc| matches!(reloc.r_address as u64 % 32, 16 | 24))
-        {
+        if record_count > 1 && !section.relocs.iter().any(|reloc| matches!(reloc.r_address as u64 % 32, 16 | 24)) {
             continue;
         }
         let ordered = ordered_relocations(&section.relocs);
@@ -91,13 +82,7 @@ fn add_compact_unwind_edges(object: &MachoObject, object_id: ObjectId, row: &mut
                 row[function.index()].push(AtomId::new(object_id, lsda));
             }
             let personality = relocation_at(relocs, offset + 16)
-                .filter(|r| {
-                    !r.is_extern()
-                        || object
-                            .symbols
-                            .get(r.symbolnum() as usize)
-                            .is_some_and(|s| !s.is_ext())
-                })
+                .filter(|r| !r.is_extern() || object.symbols.get(r.symbolnum() as usize).is_some_and(|s| !s.is_ext()))
                 .and_then(|reloc| atom(object, reloc));
             if let (Some(function), Some(personality)) = (function, personality) {
                 row[function.index()].push(AtomId::new(object_id, personality));
@@ -112,11 +97,7 @@ fn add_eh_frame_edges(
     row: &mut [Vec<AtomId>],
     named: &mut Option<NamedRow>,
 ) {
-    for section in object
-        .sections
-        .iter()
-        .filter(|section| section.sectname == "__eh_frame")
-    {
+    for section in object.sections.iter().filter(|section| section.sectname == "__eh_frame") {
         index_eh_frame(object, object_id, section, row, named);
     }
 }
@@ -153,9 +134,7 @@ fn index_eh_frame(
                     relocations: Vec::new(),
                 });
                 let begin = named.relocations.len();
-                named
-                    .relocations
-                    .extend(relocs.iter().copied().filter(|r| r.r_type() != subtractor));
+                named.relocations.extend(relocs.iter().copied().filter(|r| r.r_type() != subtractor));
                 let span = begin..named.relocations.len();
                 cies.insert(record.offset(), span.clone());
                 last_cie = Some((record.offset(), span));
@@ -176,33 +155,24 @@ fn index_eh_frame(
                     // The initial-location field names this already-live
                     // function; keep the other FDE references, including LSDAs.
                     let initial_location = record.id_offset() + 4;
-                    named.relocations.extend(relocs.iter().copied().filter(|r| {
-                        r.r_type() != subtractor && r.r_address as usize != initial_location
-                    }));
+                    named.relocations.extend(
+                        relocs
+                            .iter()
+                            .copied()
+                            .filter(|r| r.r_type() != subtractor && r.r_address as usize != initial_location),
+                    );
                     let old_head = named.heads[function.index()];
                     if begin != named.relocations.len() {
-                        named.links.push(NamedLink {
-                            span: begin..named.relocations.len(),
-                            next: old_head,
-                        });
+                        named.links.push(NamedLink { span: begin..named.relocations.len(), next: old_head });
                         named.heads[function.index()] = named.links.len();
                     }
-                    if begin != named.relocations.len()
-                        || old_head == 0
-                        || named.links[old_head - 1].span != cie
-                    {
-                        named.links.push(NamedLink {
-                            span: cie,
-                            next: named.heads[function.index()],
-                        });
+                    if begin != named.relocations.len() || old_head == 0 || named.links[old_head - 1].span != cie {
+                        named.links.push(NamedLink { span: cie, next: named.heads[function.index()] });
                         named.heads[function.index()] = named.links.len();
                     }
                 }
                 for &(_, other) in &references[1..] {
-                    if object
-                        .sections
-                        .get(other.index())
-                        .is_some_and(|section| section.sectname == "__gcc_except_tab")
+                    if object.sections.get(other.index()).is_some_and(|section| section.sectname == "__gcc_except_tab")
                     {
                         row[function.index()].push(AtomId::new(object_id, other));
                     }
@@ -244,19 +214,14 @@ fn ordered_relocations(relocs: &[RelocationInfo]) -> Cow<'_, [RelocationInfo]> {
 /// Records are contiguous and visited in offset order. Consume each relocation
 /// once rather than searching the entire section again for every record.
 fn take_before<'a>(remaining: &mut &'a [RelocationInfo], end: u64) -> &'a [RelocationInfo] {
-    let count = remaining
-        .iter()
-        .take_while(|reloc| (reloc.r_address as u64) < end)
-        .count();
+    let count = remaining.iter().take_while(|reloc| (reloc.r_address as u64) < end).count();
     let (record, rest) = remaining.split_at(count);
     *remaining = rest;
     record
 }
 
 fn relocation_at(relocs: &[RelocationInfo], address: u64) -> Option<&RelocationInfo> {
-    relocs
-        .iter()
-        .find(|reloc| reloc.r_address as u64 == address)
+    relocs.iter().find(|reloc| reloc.r_address as u64 == address)
 }
 
 fn atom(object: &MachoObject, reloc: &RelocationInfo) -> Option<InputSectionId> {
@@ -274,11 +239,7 @@ fn atom(object: &MachoObject, reloc: &RelocationInfo) -> Option<InputSectionId> 
 
 #[inline]
 pub fn subtractor_type(object: &MachoObject) -> u8 {
-    if object.cputype == CPU_TYPE_X86_64 {
-        X86_64_RELOC_SUBTRACTOR
-    } else {
-        ARM64_RELOC_SUBTRACTOR
-    }
+    if object.cputype == CPU_TYPE_X86_64 { X86_64_RELOC_SUBTRACTOR } else { ARM64_RELOC_SUBTRACTOR }
 }
 
 #[cfg(test)]
@@ -301,14 +262,8 @@ mod tests {
                 })
                 .collect();
             input.extend([
-                RelocationInfo {
-                    r_address: -1,
-                    r_info: 1,
-                },
-                RelocationInfo {
-                    r_address: count * 32,
-                    r_info: 2,
-                },
+                RelocationInfo { r_address: -1, r_info: 1 },
+                RelocationInfo { r_address: count * 32, r_info: 2 },
             ]);
             for order in 0..3 {
                 if order == 1 {
@@ -349,18 +304,9 @@ mod tests {
     #[test]
     fn duplicate_addresses_keep_the_first_relocation() {
         let input = [
-            RelocationInfo {
-                r_address: 24,
-                r_info: 99,
-            },
-            RelocationInfo {
-                r_address: 0,
-                r_info: 1,
-            },
-            RelocationInfo {
-                r_address: 24,
-                r_info: 2,
-            },
+            RelocationInfo { r_address: 24, r_info: 99 },
+            RelocationInfo { r_address: 0, r_info: 1 },
+            RelocationInfo { r_address: 24, r_info: 2 },
         ];
         let ordered = ordered_relocations(&input);
         assert_eq!(relocation_at(&ordered, 24).unwrap().r_info, 99);

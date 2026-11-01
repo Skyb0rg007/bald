@@ -37,11 +37,7 @@ impl TopologySnapshot {
 
     /// Prefer performance cores, then report the affinity the kernel applied.
     pub fn place_on_performance_cores() -> Self {
-        if bald_execution::embedded() {
-            Self::current()
-        } else {
-            placed_topology().capped(cpu_budget())
-        }
+        if bald_execution::embedded() { Self::current() } else { placed_topology().capped(cpu_budget()) }
     }
 
     /// At most `cpus` workers' worth of CPUs, whatever the affinity mask
@@ -50,9 +46,7 @@ impl TopologySnapshot {
     /// be throttled.
     fn capped(mut self, cpus: usize) -> Self {
         self.logical_cpus = bald_execution::limit(self.logical_cpus.min(cpus).max(1));
-        self.performance_cores = self
-            .performance_cores
-            .map(|cores| bald_execution::limit(cores.min(cpus).max(1)));
+        self.performance_cores = self.performance_cores.map(|cores| bald_execution::limit(cores.min(cpus).max(1)));
         self
     }
 
@@ -77,8 +71,7 @@ impl TopologySnapshot {
             if logical_per_core(&current) <= 1 {
                 return;
             }
-            let Some(desired) = distinct_core_mask(&current, cores.clamp(16, 32), thread_siblings)
-            else {
+            let Some(desired) = distinct_core_mask(&current, cores.clamp(16, 32), thread_siblings) else {
                 return;
             };
             if desired.count() >= 16 && desired.count() < current.count() {
@@ -256,12 +249,7 @@ fn macos_performance_cores() -> Option<usize> {
 
 #[cfg(target_os = "macos")]
 fn current_topology() -> TopologySnapshot {
-    TopologySnapshot::new(
-        available_parallelism(),
-        1,
-        macos_performance_cores(),
-        PerformancePlacement::NotAttempted,
-    )
+    TopologySnapshot::new(available_parallelism(), 1, macos_performance_cores(), PerformancePlacement::NotAttempted)
 }
 
 #[cfg(target_os = "macos")]
@@ -271,12 +259,7 @@ fn placed_topology() -> TopologySnapshot {
 
 #[cfg(not(any(target_os = "macos", target_os = "linux")))]
 fn current_topology() -> TopologySnapshot {
-    TopologySnapshot::new(
-        available_parallelism(),
-        1,
-        None,
-        PerformancePlacement::NotAttempted,
-    )
+    TopologySnapshot::new(available_parallelism(), 1, None, PerformancePlacement::NotAttempted)
 }
 
 #[cfg(not(any(target_os = "macos", target_os = "linux")))]
@@ -296,11 +279,7 @@ static INHERITED: std::sync::OnceLock<Option<Vec<usize>>> = std::sync::OnceLock:
 fn remember_inherited() {
     INHERITED.get_or_init(|| {
         let mask = CpuMask::current()?;
-        Some(
-            (0..libc::CPU_SETSIZE as usize)
-                .filter(|&cpu| mask.contains(cpu))
-                .collect(),
-        )
+        Some((0..libc::CPU_SETSIZE as usize).filter(|&cpu| mask.contains(cpu)).collect())
     });
 }
 
@@ -319,10 +298,7 @@ pub fn affinity_topology() -> Option<(usize, usize)> {
 }
 
 #[cfg(target_os = "linux")]
-fn mask_topology(
-    current: &CpuMask,
-    siblings: impl FnMut(usize) -> Option<CpuMask>,
-) -> Option<(usize, usize)> {
+fn mask_topology(current: &CpuMask, siblings: impl FnMut(usize) -> Option<CpuMask>) -> Option<(usize, usize)> {
     let cores = distinct_core_mask(current, usize::MAX, siblings)?;
     Some((current.count(), cores.count()))
 }
@@ -351,18 +327,14 @@ impl CpuMask {
     fn current() -> Option<Self> {
         let mut mask = Self::empty();
         // SAFETY: `mask` has exactly the size reported to the kernel.
-        let result = unsafe {
-            libc::sched_getaffinity(0, std::mem::size_of::<libc::cpu_set_t>(), &mut mask.0)
-        };
+        let result = unsafe { libc::sched_getaffinity(0, std::mem::size_of::<libc::cpu_set_t>(), &mut mask.0) };
         (result == 0).then_some(mask)
     }
 
     fn set_thread(&self, tid: libc::pid_t) -> bool {
         remember_inherited();
         // SAFETY: `self.0` is a valid cpu_set_t of exactly the reported size.
-        unsafe {
-            libc::sched_setaffinity(tid, std::mem::size_of::<libc::cpu_set_t>(), &self.0) == 0
-        }
+        unsafe { libc::sched_setaffinity(tid, std::mem::size_of::<libc::cpu_set_t>(), &self.0) == 0 }
     }
 
     fn set_current(&self) -> bool {
@@ -382,18 +354,13 @@ impl CpuMask {
     }
 
     fn count(&self) -> usize {
-        (0..libc::CPU_SETSIZE as usize)
-            .filter(|&cpu| self.contains(cpu))
-            .count()
+        (0..libc::CPU_SETSIZE as usize).filter(|&cpu| self.contains(cpu)).count()
     }
 
     /// The first `count` CPUs of this mask.
     fn prefix(&self, count: usize) -> Self {
         let mut out = Self::empty();
-        for cpu in (0..libc::CPU_SETSIZE as usize)
-            .filter(|&cpu| self.contains(cpu))
-            .take(count)
-        {
+        for cpu in (0..libc::CPU_SETSIZE as usize).filter(|&cpu| self.contains(cpu)).take(count) {
             out.insert(cpu);
         }
         out
@@ -508,8 +475,7 @@ pub fn cached_linux_hybrid_host() -> Option<bool> {
 pub fn linux_hybrid_host() -> bool {
     #[cfg(target_os = "linux")]
     {
-        *LINUX_HYBRID_HOST
-            .get_or_init(|| std::path::Path::new("/sys/devices/cpu_atom/cpus").exists())
+        *LINUX_HYBRID_HOST.get_or_init(|| std::path::Path::new("/sys/devices/cpu_atom/cpus").exists())
     }
     #[cfg(not(target_os = "linux"))]
     {
@@ -525,9 +491,7 @@ fn thread_siblings(cpu: usize) -> Option<CpuMask> {
 
 #[cfg(target_os = "linux")]
 fn logical_per_core(mask: &CpuMask) -> usize {
-    mask.first()
-        .and_then(thread_siblings)
-        .map_or(1, |siblings| siblings.intersection(mask).count().max(1))
+    mask.first().and_then(thread_siblings).map_or(1, |siblings| siblings.intersection(mask).count().max(1))
 }
 
 #[cfg(target_os = "linux")]
@@ -573,26 +537,16 @@ fn resolve_performance_placement(
         };
     }
     match install(&desired) {
-        AffinityInstall::Rejected => PlacementResolution {
-            actual: current,
-            performance_only: false,
-            placement: PerformancePlacement::Failed,
-        },
+        AffinityInstall::Rejected => {
+            PlacementResolution { actual: current, performance_only: false, placement: PerformancePlacement::Failed }
+        }
         // The kernel accepted `desired`; retain that conservative requested
         // width, but do not claim performance-core placement without a readback.
-        AffinityInstall::AcceptedUnverified => PlacementResolution {
-            actual: desired,
-            performance_only: false,
-            placement: PerformancePlacement::Failed,
-        },
-        AffinityInstall::Verified(actual)
-            if actual.count() != 0 && actual.is_subset_of(&preferred) =>
-        {
-            PlacementResolution {
-                actual,
-                performance_only: true,
-                placement: PerformancePlacement::Applied,
-            }
+        AffinityInstall::AcceptedUnverified => {
+            PlacementResolution { actual: desired, performance_only: false, placement: PerformancePlacement::Failed }
+        }
+        AffinityInstall::Verified(actual) if actual.count() != 0 && actual.is_subset_of(&preferred) => {
+            PlacementResolution { actual, performance_only: true, placement: PerformancePlacement::Applied }
         }
         AffinityInstall::Verified(actual) => PlacementResolution {
             actual: if actual.count() == 0 { current } else { actual },
@@ -606,15 +560,8 @@ fn resolve_performance_placement(
 fn snapshot_from_resolution(resolution: PlacementResolution) -> TopologySnapshot {
     let logical_cpus = resolution.actual.count().max(1);
     let logical_per_core = logical_per_core(&resolution.actual);
-    let performance_cores = resolution
-        .performance_only
-        .then_some(logical_cpus.div_ceil(logical_per_core));
-    TopologySnapshot::new(
-        logical_cpus,
-        logical_per_core,
-        performance_cores,
-        resolution.placement,
-    )
+    let performance_cores = resolution.performance_only.then_some(logical_cpus.div_ceil(logical_per_core));
+    TopologySnapshot::new(logical_cpus, logical_per_core, performance_cores, resolution.placement)
 }
 
 #[cfg(target_os = "linux")]
@@ -624,43 +571,23 @@ fn current_topology() -> TopologySnapshot {
     // core) halved the i9-14900K's 24 cores to a 16-worker pool. Clang's
     // debug link took 5% less time with 24; 32 only added stragglers.
     if EFFICIENCY_CORES_WELCOME.load(std::sync::atomic::Ordering::Relaxed)
-        && let Some(cores) = CpuMask::current()
-            .and_then(|current| distinct_core_mask(&current, usize::MAX, thread_siblings))
+        && let Some(cores) =
+            CpuMask::current().and_then(|current| distinct_core_mask(&current, usize::MAX, thread_siblings))
     {
-        return TopologySnapshot::new(
-            cores.count().max(1),
-            1,
-            None,
-            PerformancePlacement::NotAttempted,
-        );
+        return TopologySnapshot::new(cores.count().max(1), 1, None, PerformancePlacement::NotAttempted);
     }
     let Some(current) = CpuMask::current() else {
-        return TopologySnapshot::new(
-            available_parallelism(),
-            1,
-            None,
-            PerformancePlacement::NotAttempted,
-        );
+        return TopologySnapshot::new(available_parallelism(), 1, None, PerformancePlacement::NotAttempted);
     };
-    let performance_only = performance_cpu_mask()
-        .as_ref()
-        .is_some_and(|preferred| current.is_subset_of(preferred));
-    let placement = if performance_only {
-        PerformancePlacement::AlreadyApplied
-    } else {
-        PerformancePlacement::NotAttempted
-    };
-    snapshot_from_resolution(PlacementResolution {
-        actual: current,
-        performance_only,
-        placement,
-    })
+    let performance_only = performance_cpu_mask().as_ref().is_some_and(|preferred| current.is_subset_of(preferred));
+    let placement =
+        if performance_only { PerformancePlacement::AlreadyApplied } else { PerformancePlacement::NotAttempted };
+    snapshot_from_resolution(PlacementResolution { actual: current, performance_only, placement })
 }
 
 /// Set for giant links on hybrid hosts: run on every allowed core.
 #[cfg(target_os = "linux")]
-static EFFICIENCY_CORES_WELCOME: std::sync::atomic::AtomicBool =
-    std::sync::atomic::AtomicBool::new(false);
+static EFFICIENCY_CORES_WELCOME: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 
 #[cfg(target_os = "linux")]
 fn placed_topology() -> TopologySnapshot {
@@ -668,21 +595,13 @@ fn placed_topology() -> TopologySnapshot {
         return current_topology();
     }
     let Some(current) = CpuMask::current() else {
-        return TopologySnapshot::new(
-            available_parallelism(),
-            1,
-            None,
-            PerformancePlacement::Failed,
-        );
+        return TopologySnapshot::new(available_parallelism(), 1, None, PerformancePlacement::Failed);
     };
     let resolution = resolve_performance_placement(current, performance_cpu_mask(), |desired| {
         if !desired.set_current() {
             return AffinityInstall::Rejected;
         }
-        CpuMask::current().map_or(
-            AffinityInstall::AcceptedUnverified,
-            AffinityInstall::Verified,
-        )
+        CpuMask::current().map_or(AffinityInstall::AcceptedUnverified, AffinityInstall::Verified)
     });
     snapshot_from_resolution(resolution)
 }
@@ -705,15 +624,9 @@ mod tests {
     fn affinity_shape_preserves_wide_and_partly_paired_masks() {
         let snapshot = TopologySnapshot::new(96, 2, None, PerformancePlacement::NotAttempted);
         assert_eq!(snapshot.capped(32).logical_cpus(), 32);
-        for (cpus, expected) in [
-            ("0-95", (96, 48)),
-            ("0-31", (32, 16)),
-            ("0-23,32,34,36,38,40,42,44,46", (32, 20)),
-        ] {
+        for (cpus, expected) in [("0-95", (96, 48)), ("0-31", (32, 16)), ("0-23,32,34,36,38,40,42,44,46", (32, 20))] {
             let current = parse_cpu_list(cpus).unwrap();
-            let shape = mask_topology(&current, |cpu| {
-                parse_cpu_list(&format!("{}-{}", cpu & !1, (cpu & !1) + 1))
-            });
+            let shape = mask_topology(&current, |cpu| parse_cpu_list(&format!("{}-{}", cpu & !1, (cpu & !1) + 1)));
             assert_eq!(shape, Some(expected));
         }
     }
@@ -743,10 +656,7 @@ mod tests {
         assert!(distinct_core_mask(&current, 32, |_| None).is_none());
         assert!(distinct_core_mask(&current, 32, |_| parse_cpu_list("1-3")).is_none());
         assert!(
-            distinct_core_mask(&current, 32, |cpu| {
-                parse_cpu_list(if cpu == 0 { "0-1" } else { "1-3" })
-            })
-            .is_none()
+            distinct_core_mask(&current, 32, |cpu| { parse_cpu_list(if cpu == 0 { "0-1" } else { "1-3" }) }).is_none()
         );
     }
 
@@ -754,18 +664,16 @@ mod tests {
     #[test]
     fn distinct_core_budget_keeps_at_most_32_cores() {
         let current = parse_cpu_list("0-79").unwrap();
-        let selected = distinct_core_mask(&current, 32, |cpu| {
-            parse_cpu_list(&format!("{}-{}", cpu & !1, (cpu & !1) + 1))
-        })
-        .unwrap();
+        let selected =
+            distinct_core_mask(&current, 32, |cpu| parse_cpu_list(&format!("{}-{}", cpu & !1, (cpu & !1) + 1)))
+                .unwrap();
         assert_eq!(selected.count(), 32);
         assert!(selected.is_subset_of(&current));
         assert!(selected.contains(62));
         assert!(!selected.contains(63) && !selected.contains(64));
-        let selected = distinct_core_mask(&current, 16, |cpu| {
-            parse_cpu_list(&format!("{}-{}", cpu & !1, (cpu & !1) + 1))
-        })
-        .unwrap();
+        let selected =
+            distinct_core_mask(&current, 16, |cpu| parse_cpu_list(&format!("{}-{}", cpu & !1, (cpu & !1) + 1)))
+                .unwrap();
         assert_eq!(selected.count(), 16);
         assert!(selected.is_subset_of(&current));
         assert!(selected.contains(30) && !selected.contains(31) && !selected.contains(32));
@@ -812,9 +720,7 @@ mod tests {
     #[test]
     fn rejected_placement_keeps_the_verified_original_mask() {
         let resolution =
-            resolve_performance_placement(mask(&[0, 1, 2, 3]), Some(mask(&[0, 1])), |_| {
-                AffinityInstall::Rejected
-            });
+            resolve_performance_placement(mask(&[0, 1, 2, 3]), Some(mask(&[0, 1])), |_| AffinityInstall::Rejected);
         let topology = snapshot_from_resolution(resolution);
         assert_eq!(topology.logical_cpus(), 4);
         assert_eq!(topology.worker_capacity(), 4);
@@ -825,10 +731,9 @@ mod tests {
     #[cfg(target_os = "linux")]
     #[test]
     fn verified_placement_uses_the_post_syscall_mask() {
-        let resolution =
-            resolve_performance_placement(mask(&[0, 1, 2, 3]), Some(mask(&[0, 1])), |_| {
-                AffinityInstall::Verified(mask(&[0]))
-            });
+        let resolution = resolve_performance_placement(mask(&[0, 1, 2, 3]), Some(mask(&[0, 1])), |_| {
+            AffinityInstall::Verified(mask(&[0]))
+        });
         assert_eq!(resolution.actual.count(), 1);
         assert!(resolution.performance_only);
         assert_eq!(resolution.placement, PerformancePlacement::Applied);

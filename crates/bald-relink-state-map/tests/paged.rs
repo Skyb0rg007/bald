@@ -9,21 +9,9 @@ use std::sync::Arc;
 
 fn session(dir: &Path) -> Arc<Session> {
     let storage = LinkStorage::new();
-    let cache = open_for_output(
-        &storage,
-        &CacheMode::Path(dir.join("cache")),
-        &dir.join("out"),
-        1,
-        1,
-        0,
-        true,
-    )
-    .unwrap();
-    Session::open_proven(
-        CacheHandles::new(Some(&cache)).commit().read(),
-        "paged-map-test",
-    )
-    .unwrap()
+    let cache =
+        open_for_output(&storage, &CacheMode::Path(dir.join("cache")), &dir.join("out"), 1, 1, 0, true).unwrap();
+    Session::open_proven(CacheHandles::new(Some(&cache)).commit().read(), "paged-map-test").unwrap()
 }
 fn value(key: u128) -> Vec<u8> {
     format!("value-{key:08}-entry").into_bytes()
@@ -38,13 +26,9 @@ fn large_initial_maps_support_scoped_ranges_overlays_and_reopening() {
     s.save();
     let s = session(dir.path());
     let mut tree = Tree::new(&s, root).unwrap();
-    for (key, next) in [
-        (0, Some(b"first".as_slice())),
-        (1299, None),
-        (4096, Some(b"changed")),
-        (8191, None),
-        (9000, Some(b"new")),
-    ] {
+    for (key, next) in
+        [(0, Some(b"first".as_slice())), (1299, None), (4096, Some(b"changed")), (8191, None), (9000, Some(b"new"))]
+    {
         let key = key << 65;
         tree.set(key, next).unwrap();
         if let Some(next) = next {
@@ -55,19 +39,8 @@ fn large_initial_maps_support_scoped_ranges_overlays_and_reopening() {
     }
     for (low, high) in [(0, 2), (1200, 1500), (4000, 4100), (8000, 9500), (0, 10000)] {
         let (low, high) = (low << 65, high << 65);
-        let actual: Vec<_> = tree
-            .range(low, high)
-            .unwrap()
-            .into_iter()
-            .map(|(key, v)| (key, v.to_vec()))
-            .collect();
-        assert_eq!(
-            actual,
-            expected
-                .range(low..high)
-                .map(|(&key, v)| (key, v.clone()))
-                .collect::<Vec<_>>()
-        );
+        let actual: Vec<_> = tree.range(low, high).unwrap().into_iter().map(|(key, v)| (key, v.to_vec())).collect();
+        assert_eq!(actual, expected.range(low..high).map(|(&key, v)| (key, v.clone())).collect::<Vec<_>>());
     }
     let updated = tree.root();
     s.save();
@@ -75,10 +48,7 @@ fn large_initial_maps_support_scoped_ranges_overlays_and_reopening() {
     let tree = Tree::new(&s, updated).unwrap();
     for key in [0, 1299, 4096, 8191, 9000, 10000] {
         let key = key << 65;
-        assert_eq!(
-            tree.get(key).unwrap().map(|v| v.to_vec()),
-            expected.get(&key).cloned()
-        );
+        assert_eq!(tree.get(key).unwrap().map(|v| v.to_vec()), expected.get(&key).cloned());
     }
 }
 
@@ -92,11 +62,8 @@ fn a_damaged_unrequested_page_does_not_invalidate_independent_keys() {
     let path = dir.path().join("cache.paged-map-test-reuse");
     let mut bytes = std::fs::read(&path).unwrap();
     let needle = value(4095);
-    let matches: Vec<_> = bytes
-        .windows(needle.len())
-        .enumerate()
-        .filter_map(|(at, v)| (v == needle).then_some(at))
-        .collect();
+    let matches: Vec<_> =
+        bytes.windows(needle.len()).enumerate().filter_map(|(at, v)| (v == needle).then_some(at)).collect();
     assert_eq!(matches.len(), 1);
     bytes[matches[0]] ^= 1;
     std::fs::write(&path, bytes).unwrap();
@@ -154,14 +121,7 @@ fn first_rows_cross_page_boundaries_and_deleted_prefixes_without_wrapping() {
     assert_eq!(tree.first_at_or_after(0).unwrap().unwrap().0, 157);
     assert_eq!(tree.first_at_or_after(158).unwrap().unwrap().0, 160);
     tree.set(u128::MAX, Some(b"last")).unwrap();
-    assert_eq!(
-        tree.first_at_or_after(u128::MAX)
-            .unwrap()
-            .unwrap()
-            .1
-            .as_ref(),
-        b"last"
-    );
+    assert_eq!(tree.first_at_or_after(u128::MAX).unwrap().unwrap().1.as_ref(), b"last");
     tree.set(u128::MAX, None).unwrap();
     assert!(tree.first_at_or_after(u128::MAX).unwrap().is_none());
     let root = tree.root();
@@ -185,9 +145,9 @@ fn compact_directory_wire_identity_is_unchanged() {
     let dir = tempfile::tempdir().unwrap();
     let s = session(dir.path());
     let wire = [
-        1, 64, 0, 0, 0, 0, 0, 0, 0, 3, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
-        0, 0, 0, 2, 0, 0, 0, 0, 0, 0, 0, 10, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 2, 0, 0,
-        0, 0, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0, 3, 0, 0, 0, 0, 0, 0, 0, 7, 8, 4,
+        1, 64, 0, 0, 0, 0, 0, 0, 0, 3, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 2, 0, 0, 0,
+        0, 0, 0, 0, 10, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 2, 0, 0, 0, 0, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0, 3,
+        0, 0, 0, 0, 0, 0, 0, 7, 8, 4,
     ];
     let root = initial(&s, vec![(10, vec![4]), (3, vec![7, 8])]).unwrap();
     let mut key = bald_relink_reuse::Key::default();
@@ -210,15 +170,7 @@ fn compact_fixed_width_edits_preserve_old_roots_and_reopen() {
         assert_eq!(tree.get(2).unwrap().unwrap().as_ref(), &[4; 16]);
     }
     let changed = tree.root();
-    assert_eq!(
-        Tree::new(&s, root)
-            .unwrap()
-            .get(1)
-            .unwrap()
-            .unwrap()
-            .as_ref(),
-        &[3; 48]
-    );
+    assert_eq!(Tree::new(&s, root).unwrap().get(1).unwrap().unwrap().as_ref(), &[3; 48]);
     s.save();
     let s = session(dir.path());
     let mut tree = Tree::new(&s, changed).unwrap();
@@ -344,40 +296,17 @@ fn variable_sized_pages_keep_their_legacy_roots_and_values() {
         .collect();
     let shared = initial(&s, expected.clone().into_iter().collect()).unwrap();
     let local = initial_local(&s, expected.clone().into_iter().collect()).unwrap();
-    assert_eq!(
-        shared,
-        [
-            31, 182, 193, 17, 86, 28, 136, 53, 221, 78, 218, 244, 9, 114, 10, 58
-        ]
-    );
-    assert_eq!(
-        local,
-        [
-            183, 75, 192, 244, 198, 134, 40, 49, 141, 29, 17, 170, 66, 232, 43, 217
-        ]
-    );
+    assert_eq!(shared, [31, 182, 193, 17, 86, 28, 136, 53, 221, 78, 218, 244, 9, 114, 10, 58]);
+    assert_eq!(local, [183, 75, 192, 244, 198, 134, 40, 49, 141, 29, 17, 170, 66, 232, 43, 217]);
     s.save();
     let reopened = session(dir.path());
     for root in [shared, local] {
         let tree = Tree::new(&reopened, root).unwrap();
-        let rows: Vec<_> = tree
-            .range(0, u128::MAX)
-            .unwrap()
-            .into_iter()
-            .map(|(key, value)| (key, value.to_vec()))
-            .collect();
-        assert_eq!(
-            rows,
-            expected
-                .iter()
-                .map(|(&key, value)| (key, value.clone()))
-                .collect::<Vec<_>>()
-        );
+        let rows: Vec<_> =
+            tree.range(0, u128::MAX).unwrap().into_iter().map(|(key, value)| (key, value.to_vec())).collect();
+        assert_eq!(rows, expected.iter().map(|(&key, value)| (key, value.clone())).collect::<Vec<_>>());
         for n in [0u128, 1, 127, 257, 511, 512] {
-            assert_eq!(
-                tree.get(n * 2).unwrap().unwrap().as_ref(),
-                expected[&(n * 2)]
-            );
+            assert_eq!(tree.get(n * 2).unwrap().unwrap().as_ref(), expected[&(n * 2)]);
             assert!(tree.get(n * 2 + 1).unwrap().is_none());
             assert_eq!(tree.first_at_or_after(n * 2).unwrap().unwrap().0, n * 2);
         }

@@ -44,17 +44,16 @@ fn raise_with<'table>(
             LazySym::StrongUndef(_) | LazySym::WeakUndef(_) => continue,
         };
         let Some(entry) = entry else {
-            if metadata
-                .get(index)
-                .is_some_and(|meta| lazy.definition_is_unused(meta))
-            {
+            if metadata.get(index).is_some_and(|meta| lazy.definition_is_unused(meta)) {
                 continue;
             }
             return Err(missing_lazy_definition());
         };
         entry.raise_definition(lazy, state);
         observe(entry, state);
-        if let Some(plain) = entry.default_plain(lazy) { observe(plain, state); }
+        if let Some(plain) = entry.default_plain(lazy) {
+            observe(plain, state);
+        }
     }
     Ok(())
 }
@@ -92,16 +91,10 @@ where
                 LazySym::StrongUndef(_) | LazySym::WeakUndef(_) => None,
             };
             if let Some(state) = state {
-                if entry.is_none()
-                    && metadata
-                        .get(index)
-                        .is_some_and(|m| lazy.definition_is_unused(m))
-                {
+                if entry.is_none() && metadata.get(index).is_some_and(|m| lazy.definition_is_unused(m)) {
                     continue;
                 }
-                entry
-                    .ok_or_else(missing_lazy_definition)?
-                    .raise_definition(lazy, state);
+                entry.ok_or_else(missing_lazy_definition)?.raise_definition(lazy, state);
             }
         }
         match *symbol {
@@ -110,11 +103,7 @@ where
                     continue;
                 };
                 let state = entry.definition_state(lazy);
-                let local = || {
-                    metadata
-                        .get(index)
-                        .is_some_and(|meta| meta.flags & GsymMeta::LOCAL_REFERENCE != 0)
-                };
+                let local = || metadata.get(index).is_some_and(|meta| meta.flags & GsymMeta::LOCAL_REFERENCE != 0);
                 // A shared library's definition does not satisfy a hidden
                 // reference, which needs one in the output.
                 let unmet = state == NO_DEF || (entry.regular_state(lazy) == NO_DEF && local());

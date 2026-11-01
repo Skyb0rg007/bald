@@ -6,22 +6,12 @@ use bald_resolve_group_growing::{EagerName, GrowingPasses};
 use bald_resolve_scan_order::ScanOrder;
 use std::borrow::Cow;
 
-struct Member<'a>(
-    &'static str,
-    &'a [LazySym<'a>],
-    &'a [bald_input_types::GsymMeta],
-);
+struct Member<'a>(&'static str, &'a [LazySym<'a>], &'a [bald_input_types::GsymMeta]);
 
 struct Eager<'a>(&'a [LazySym<'a>], &'a [bald_input_types::GsymMeta]);
 impl<'a> ExtractionInput<'a> for Eager<'a> {
     fn extraction_view(&self) -> ExtractionView<'_, 'a> {
-        ExtractionView::Summary {
-            name: "eager",
-            data: &[],
-            syms: self.0,
-            meta: self.1,
-            lazy: false,
-        }
+        ExtractionView::Summary { name: "eager", data: &[], syms: self.0, meta: self.1, lazy: false }
     }
     fn rank(&self) -> u32 {
         2
@@ -32,21 +22,14 @@ impl<'a> ExtractionInput<'a> for Eager<'a> {
 fn seeded_wrapped_references_keep_group_rescans_with_short_metadata() {
     let context = NameHashContext::default();
     let keys = context.keys();
-    let symbols = [
-        LazySym::StrongUndef(b"foo"),
-        LazySym::StrongDef(b"provider"),
-    ];
+    let symbols = [LazySym::StrongUndef(b"foo"), LazySym::StrongDef(b"provider")];
     let metadata = [b"foo".as_slice(), b"provider"].map(|name| bald_input_types::GsymMeta {
         len: name.len() as u32,
         flags: 0,
         h: bald_input_name::name_bytes_hash(name),
         c: bald_input_name::name_confirm(keys, name),
     });
-    let lazy = bald_resolve_lazy_table::build_lazy_table::<bald_input_types::LoadedFile<'_>>(
-        keys,
-        &[],
-        &[],
-    );
+    let lazy = bald_resolve_lazy_table::build_lazy_table::<bald_input_types::LoadedFile<'_>>(keys, &[], &[]);
     let rename = |name: &[u8]| (name == b"foo").then_some(b"__wrap_foo".as_slice());
     for length in 0..=metadata.len() {
         let files = [Eager(&symbols, &metadata[..length]), Eager(&[], &[])];
@@ -67,25 +50,12 @@ fn seeded_wrapped_references_keep_group_rescans_with_short_metadata() {
         assert!(original.allows(next));
         assert!(dense.allows(next));
         original.extracted(&lazy, next, &symbols, &[None, None], &rename);
-        dense.extracted(
-            &lazy,
-            next,
-            &symbols,
-            &metadata[..length],
-            &[None, None],
-            &rename,
-        );
+        dense.extracted(&lazy, next, &symbols, &metadata[..length], &[None, None], &rename);
     }
 }
 impl<'a> ExtractionInput<'a> for Member<'a> {
     fn extraction_view(&self) -> ExtractionView<'_, 'a> {
-        ExtractionView::Summary {
-            name: self.0,
-            data: &[],
-            syms: self.1,
-            meta: self.2,
-            lazy: true,
-        }
+        ExtractionView::Summary { name: self.0, data: &[], syms: self.1, meta: self.2, lazy: true }
     }
     fn archive_name_len(&self) -> u32 {
         3
@@ -107,27 +77,17 @@ fn prepared_references_and_definitions_preserve_group_pass_decisions() {
         LazySym::StrongUndef(b"d"),
     ];
     let other = [LazySym::StrongDef(b"d"), LazySym::StrongUndef(b"c")];
-    let files = [
-        Member("one(a)", &symbols, &[]),
-        Member("two(b)", &other, &[]),
-    ];
+    let files = [Member("one(a)", &symbols, &[]), Member("two(b)", &other, &[])];
     let order = ScanOrder::new(&files);
-    let lazy =
-        bald_resolve_lazy_table::build_lazy_table(context.keys(), &files, &[(&[], 0), (&[], 0)]);
+    let lazy = bald_resolve_lazy_table::build_lazy_table(context.keys(), &files, &[(&[], 0), (&[], 0)]);
     for root in [None, Some("a"), Some("b")] {
         for length in 0..=symbols.len() {
             let roots: Vec<_> = root.into_iter().map(bald_script_name::Name::from).collect();
             let eager = vec![(order.read(0), EagerName::hashed(context.keys(), b"c"), 2)];
-            let mut original = GroupPasses {
-                eager: eager.clone(),
-                ..Default::default()
-            };
-            original.flags.extend(roots.iter().map(|root| {
-                (
-                    Cow::Owned(root.as_bytes().to_vec()),
-                    bald_resolve_group_growing::SEEN,
-                )
-            }));
+            let mut original = GroupPasses { eager: eager.clone(), ..Default::default() };
+            original.flags.extend(
+                roots.iter().map(|root| (Cow::Owned(root.as_bytes().to_vec()), bald_resolve_group_growing::SEEN)),
+            );
             let mut names = bald_resolve_group_queries::QueryNames::new();
             for name in [b"a".as_slice(), b"b", b"c", b"d"] {
                 let hash = bald_input_name::name_confirm(context.keys(), name);
@@ -160,10 +120,7 @@ fn wrapped_undefined_names_grow_dense_and_prepared_passes() {
         h: bald_input_name::name_bytes_hash(b"foo"),
         c: bald_input_name::name_confirm(keys, b"foo"),
     }];
-    let files = [
-        Member("one(a)", &symbols, &metadata),
-        Member("two(b)", &[], &[]),
-    ];
+    let files = [Member("one(a)", &symbols, &metadata), Member("two(b)", &[], &[])];
     let lazy = bald_resolve_lazy_table::build_lazy_table(keys, &files, &[(&[], 0), (&[], 0)]);
     let rename = |name: &[u8]| (name == b"foo").then_some(b"__wrap_foo".as_slice());
     let names = bald_resolve_group_queries::collect(&files, &lazy, keys, &rename);

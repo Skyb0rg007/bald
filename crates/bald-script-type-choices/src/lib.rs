@@ -33,9 +33,7 @@ pub fn prime(
             let mut observations = rustc_hash::FxHashSet::default();
             let mut names = FxHashMap::default();
             for assign in script.effective_assignments() {
-                if needed(&assign.expr)
-                    && potential(&assign.expr, script, files, resolution, &mut names)
-                {
+                if needed(&assign.expr) && potential(&assign.expr, script, files, resolution, &mut names) {
                     observations.insert(assign.id);
                 }
             }
@@ -55,43 +53,31 @@ fn potential<'e>(
     use bald_resolve_types::Definition;
     match expression {
         Expr::Sym(name) => *names.entry(name.as_bytes()).or_insert_with(|| {
-            resolution
-                .lookup(name.as_bytes())
-                .is_some_and(|global| match global.def {
-                    Definition::Section(origin) => {
-                        files[origin.file.index()].symbols[origin.sym.index()].sym_type()
-                            != bald_elf_types::STT_NOTYPE
-                    }
-                    Definition::Absolute { sym_type, .. }
-                    | Definition::Dynamic { sym_type, .. } => {
-                        sym_type != bald_elf_types::STT_NOTYPE
-                    }
-                    Definition::LinkerDefined | Definition::Common { .. } => true,
-                    Definition::WeakUndef
-                    | Definition::DeferredUndef
-                    | Definition::DiscardedCommon { .. } => false,
-                })
+            resolution.lookup(name.as_bytes()).is_some_and(|global| match global.def {
+                Definition::Section(origin) => {
+                    files[origin.file.index()].symbols[origin.sym.index()].sym_type() != bald_elf_types::STT_NOTYPE
+                }
+                Definition::Absolute { sym_type, .. } | Definition::Dynamic { sym_type, .. } => {
+                    sym_type != bald_elf_types::STT_NOTYPE
+                }
+                Definition::LinkerDefined | Definition::Common { .. } => true,
+                Definition::WeakUndef | Definition::DeferredUndef | Definition::DiscardedCommon { .. } => false,
+            })
         }),
         Expr::Cond(_, yes, no) => {
-            potential(yes, script, files, resolution, names)
-                || potential(no, script, files, resolution, names)
+            potential(yes, script, files, resolution, names) || potential(no, script, files, resolution, names)
         }
         Expr::SegmentStart(name, fallback) => {
-            script.overrides().segment(name).is_none()
-                && potential(fallback, script, files, resolution, names)
+            script.overrides().segment(name).is_none() && potential(fallback, script, files, resolution, names)
         }
-        Expr::Absolute(inner) | Expr::Align(Some(inner), _) => {
-            potential(inner, script, files, resolution, names)
-        }
+        Expr::Absolute(inner) | Expr::Align(Some(inner), _) => potential(inner, script, files, resolution, names),
         _ => false,
     }
 }
 
 pub fn observes(script: &bald_script_sections::Sections, id: AssignId, expression: &Expr) -> bool {
     match script.type_observations.get() {
-        Some(observations) => observations
-            .as_deref()
-            .is_some_and(|observations| observations.contains(&id)),
+        Some(observations) => observations.as_deref().is_some_and(|observations| observations.contains(&id)),
         None => needed(expression),
     }
 }
@@ -101,17 +87,10 @@ pub fn source<'a>(expr: &'a Expr, env: &dyn Env) -> bald_error::Result<Option<&'
     Ok(match expr {
         Expr::Sym(name) => Some(name),
         Expr::Absolute(inner) | Expr::Align(Some(inner), _) => source(inner, env)?,
-        Expr::Cond(condition, yes, no) => source(
-            if bald_script_expr::eval(condition, env)? == 0 {
-                no
-            } else {
-                yes
-            },
-            env,
-        )?,
-        Expr::SegmentStart(name, default) if env.segment_start(name).is_none() => {
-            source(default, env)?
+        Expr::Cond(condition, yes, no) => {
+            source(if bald_script_expr::eval(condition, env)? == 0 { no } else { yes }, env)?
         }
+        Expr::SegmentStart(name, default) if env.segment_start(name).is_none() => source(default, env)?,
         _ => None,
     })
 }
@@ -139,7 +118,5 @@ pub fn settle<'link, T>(
         }
         drop(output);
     }
-    Err(bald_error::invalid_invocation(
-        "linker script symbol types do not settle",
-    ))
+    Err(bald_error::invalid_invocation("linker script symbol types do not settle"))
 }

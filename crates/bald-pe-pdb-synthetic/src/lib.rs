@@ -43,11 +43,7 @@ pub fn thunk_size(arm64: bool) -> u16 {
 }
 
 pub fn synthetic(inputs: &Inputs<'_>) -> Synthetic {
-    let mut out = Synthetic {
-        imports: Vec::new(),
-        contributions: Vec::new(),
-        groups: Vec::new(),
-    };
+    let mut out = Synthetic { imports: Vec::new(), contributions: Vec::new(), groups: Vec::new() };
     let Some(image) = Image::parse(&inputs.image) else {
         return out;
     };
@@ -69,54 +65,32 @@ pub fn synthetic(inputs: &Inputs<'_>) -> Synthetic {
         let Some((section, offset, characteristics)) = image.place(rva) else {
             continue;
         };
-        let index = *by_dll
-            .entry(import.dll.to_ascii_lowercase())
-            .or_insert_with(|| {
-                out.imports.push(ImportModule {
-                    dll: import.dll.to_string(),
-                    library: (inputs.library)(&import.library),
-                    thunks: Vec::new(),
-                    characteristics,
-                });
-                out.imports.len() - 1
+        let index = *by_dll.entry(import.dll.to_ascii_lowercase()).or_insert_with(|| {
+            out.imports.push(ImportModule {
+                dll: import.dll.to_string(),
+                library: (inputs.library)(&import.library),
+                thunks: Vec::new(),
+                characteristics,
             });
-        out.imports[index].thunks.push(ImportThunk {
-            name: import.name.as_slice().to_vec(),
-            section,
-            offset,
-            size,
+            out.imports.len() - 1
         });
+        out.imports[index].thunks.push(ImportThunk { name: import.name.as_slice().to_vec(), section, offset, size });
     }
-    let mut chunks: Vec<Chunk> = inputs
-        .thunks
-        .values()
-        .map(|&rva| Chunk::new(rva, u64::from(size)))
-        .collect();
+    let mut chunks: Vec<Chunk> = inputs.thunks.values().map(|&rva| Chunk::new(rva, u64::from(size))).collect();
     let rva = |out: bald_pe_write_types::OutputSectionId| prepared.outsecs[out.index()].rva;
     if let Some(layout) = prepared.delay_layout {
         let code = prepared.delay_plan.code_chunks();
         let text = rva(layout.text) + layout.text_off;
         let pdata = rva(layout.pdata) + layout.pdata_off;
-        chunks.extend(
-            code.text
-                .iter()
-                .map(|&(at, len)| Chunk::new(text + at, len)),
-        );
-        chunks.extend(
-            code.pdata
-                .iter()
-                .map(|&(at, len)| Chunk::new(pdata + at, len)),
-        );
+        chunks.extend(code.text.iter().map(|&(at, len)| Chunk::new(text + at, len)));
+        chunks.extend(code.pdata.iter().map(|&(at, len)| Chunk::new(pdata + at, len)));
         let unwind = prepared.delay_plan.unwind_size();
         if unwind != 0 {
             chunks.push(Chunk::new(rva(layout.xdata) + layout.xdata_off, unwind));
         }
     }
-    let mut range_thunks: Vec<u64> = prepared
-        .arm64_range_thunks
-        .values()
-        .map(|thunk| rva(thunk.out) + thunk.off)
-        .collect();
+    let mut range_thunks: Vec<u64> =
+        prepared.arm64_range_thunks.values().map(|thunk| rva(thunk.out) + thunk.off).collect();
     range_thunks.sort_unstable();
     range_thunks.dedup();
     chunks.extend(range_thunks.into_iter().map(|at| Chunk::new(at, 12)));
@@ -124,10 +98,7 @@ pub fn synthetic(inputs: &Inputs<'_>) -> Synthetic {
     // the common symbols, are lld-link's own chunks (in lld-link's MinGW
     // mode too); the commons join the `.bss` group.
     let width = if prepared.i386 { 4 } else { 8 };
-    for out in [prepared.ctor_list_out, prepared.dtor_list_out]
-        .into_iter()
-        .flatten()
-    {
+    for out in [prepared.ctor_list_out, prepared.dtor_list_out].into_iter().flatten() {
         let section = &prepared.outsecs[out.index()];
         let used = (prepared.reserves.get(out.index()))
             .filter(|reserve| reserve.1 != 0)
@@ -138,10 +109,12 @@ pub fn synthetic(inputs: &Inputs<'_>) -> Synthetic {
         }
     }
     if let Some(out) = prepared.common_out {
-        chunks.extend(prepared.common_spans.iter().map(|&(offset, size)| Chunk {
-            group: Some(Group::Common),
-            ..Chunk::new(rva(out) + offset, size)
-        }));
+        chunks.extend(
+            prepared
+                .common_spans
+                .iter()
+                .map(|&(offset, size)| Chunk { group: Some(Group::Common), ..Chunk::new(rva(out) + offset, size) }),
+        );
     }
     if let Some((out, offset, len)) = prepared.runtime_pseudo_reloc
         && len != 0
@@ -152,10 +125,7 @@ pub fn synthetic(inputs: &Inputs<'_>) -> Synthetic {
     // that input's.
     let mut taken: FxHashMap<u16, Vec<(u32, u32)>> = FxHashMap::default();
     for c in inputs.inputs {
-        taken
-            .entry(c.section)
-            .or_default()
-            .push((c.offset, c.offset.saturating_add(c.size)));
+        taken.entry(c.section).or_default().push((c.offset, c.offset.saturating_add(c.size)));
     }
     for ranges in taken.values_mut() {
         ranges.sort_unstable();
@@ -185,9 +155,7 @@ type Spans<'a> = FxHashMap<(u16, &'a [u8], u32), (u32, u32)>;
 
 fn merge<'a>(mut a: Spans<'a>, b: Spans<'a>) -> Spans<'a> {
     for (key, (start, end)) in b {
-        a.entry(key)
-            .and_modify(|span| *span = (span.0.min(start), span.1.max(end)))
-            .or_insert((start, end));
+        a.entry(key).and_modify(|span| *span = (span.0.min(start), span.1.max(end))).or_insert((start, end));
     }
     a
 }
@@ -208,10 +176,7 @@ fn groups(inputs: &Inputs<'_>, image: &Image<'_>, chunks: &[Chunk]) -> Vec<CoffG
                 let section = inputs.section_numbers[placement.out.index()];
                 let name = object.section_name_at(si);
                 // Debug and directive sections are no image contributions.
-                if section == 0
-                    || name.starts_with(b".debug$")
-                    || header.characteristics & 0xa00 != 0
-                {
+                if section == 0 || name.starts_with(b".debug$") || header.characteristics & 0xa00 != 0 {
                     continue;
                 }
                 let size = if header.characteristics & IMAGE_SCN_CNT_UNINITIALIZED_DATA != 0 {
@@ -219,9 +184,7 @@ fn groups(inputs: &Inputs<'_>, image: &Image<'_>, chunks: &[Chunk]) -> Vec<CoffG
                 } else {
                     header.size_of_raw_data
                 };
-                let (Ok(start), characteristics) =
-                    (u32::try_from(placement.off), header.characteristics)
-                else {
+                let (Ok(start), characteristics) = (u32::try_from(placement.off), header.characteristics) else {
                     continue;
                 };
                 let end = start.saturating_add(size);

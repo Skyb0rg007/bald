@@ -28,25 +28,14 @@ struct Scan<'a, F, const INTERFACE: bool = false, const TABLES: bool = false> {
     reader: Reader<'a>,
     emit: F,
 }
-impl<F: FnMut(Operand) -> Result<()>, const INTERFACE: bool, const TABLES: bool>
-    Scan<'_, F, INTERFACE, TABLES>
-{
+impl<F: FnMut(Operand) -> Result<()>, const INTERFACE: bool, const TABLES: bool> Scan<'_, F, INTERFACE, TABLES> {
     fn index(&mut self, kind: Kind) -> Result<()> {
         let start = self.reader.pos;
         let index = self.reader.u32()?;
-        (self.emit)(Operand {
-            kind,
-            start,
-            end: self.reader.pos,
-            index,
-        })
+        (self.emit)(Operand { kind, start, end: self.reader.pos, index })
     }
     fn table_use(&mut self) -> Result<()> {
-        if TABLES {
-            self.index(Kind::TableUse)
-        } else {
-            self.reader.u32().map(|_| ())
-        }
+        if TABLES { self.index(Kind::TableUse) } else { self.reader.u32().map(|_| ()) }
     }
     fn skip_indices(&mut self, count: u32) -> Result<()> {
         for _ in 0..count {
@@ -65,11 +54,7 @@ impl<F: FnMut(Operand) -> Result<()>, const INTERFACE: bool, const TABLES: bool>
         Ok(())
     }
     fn block(&mut self) -> Result<()> {
-        let first = *self
-            .reader
-            .bytes
-            .get(self.reader.pos)
-            .ok_or_else(|| anyhow::anyhow!("missing block type"))?;
+        let first = *self.reader.bytes.get(self.reader.pos).ok_or_else(|| anyhow::anyhow!("missing block type"))?;
         if first == 0x40 {
             self.reader.pos += 1;
             return Ok(());
@@ -80,12 +65,7 @@ impl<F: FnMut(Operand) -> Result<()>, const INTERFACE: bool, const TABLES: bool>
             let start = self.reader.pos;
             let value = self.reader.i33()?;
             ensure!(value >= 0, "invalid function type");
-            (self.emit)(Operand {
-                kind: Kind::Type,
-                start,
-                end: self.reader.pos,
-                index: value as u32,
-            })?;
+            (self.emit)(Operand { kind: Kind::Type, start, end: self.reader.pos, index: value as u32 })?;
         }
         Ok(())
     }
@@ -101,14 +81,8 @@ pub fn scan(bytes: &[u8], emit: impl FnMut(Operand) -> Result<()>) -> Result<()>
 pub fn scan_table_uses(bytes: &[u8], emit: impl FnMut(Operand) -> Result<()>) -> Result<()> {
     scan_with::<true>(bytes, emit)
 }
-fn scan_with<const TABLES: bool>(
-    bytes: &[u8],
-    emit: impl FnMut(Operand) -> Result<()>,
-) -> Result<()> {
-    let mut s = Scan::<_, false, TABLES> {
-        reader: Reader::new(bytes),
-        emit,
-    };
+fn scan_with<const TABLES: bool>(bytes: &[u8], emit: impl FnMut(Operand) -> Result<()>) -> Result<()> {
+    let mut s = Scan::<_, false, TABLES> { reader: Reader::new(bytes), emit };
     for _ in 0..s.reader.u32()? {
         s.reader.u32()?;
         s.value(true)?;
@@ -119,13 +93,7 @@ fn scan_with<const TABLES: bool>(
 /// Skip one DSO initializer using the same instruction grammar as the body
 /// scanner, without relocation policy or operand-stack validation.
 pub fn skip_expression(reader: &mut Reader<'_>) -> Result<()> {
-    let mut s = Scan::<_, true> {
-        reader: Reader {
-            bytes: reader.bytes,
-            pos: reader.pos,
-        },
-        emit: |_| Ok(()),
-    };
+    let mut s = Scan::<_, true> { reader: Reader { bytes: reader.bytes, pos: reader.pos }, emit: |_| Ok(()) };
     operators(&mut s)?;
     reader.pos = s.reader.pos;
     Ok(())
@@ -133,13 +101,7 @@ pub fn skip_expression(reader: &mut Reader<'_>) -> Result<()> {
 
 /// Skip the broader value-type grammar used by opaque DSO table/import types.
 pub fn skip_value(reader: &mut Reader<'_>) -> Result<()> {
-    let mut s = Scan::<_, true> {
-        reader: Reader {
-            bytes: reader.bytes,
-            pos: reader.pos,
-        },
-        emit: |_| Ok(()),
-    };
+    let mut s = Scan::<_, true> { reader: Reader { bytes: reader.bytes, pos: reader.pos }, emit: |_| Ok(()) };
     s.value(true)?;
     reader.pos = s.reader.pos;
     Ok(())
@@ -151,10 +113,7 @@ fn operators<F: FnMut(Operand) -> Result<()>, const INTERFACE: bool, const TABLE
     let mut parents = Vec::new();
     let mut frame = Some(0);
     while !s.reader.done() {
-        ensure!(
-            frame.is_some(),
-            "operators remaining after end of function body"
-        );
+        ensure!(frame.is_some(), "operators remaining after end of function body");
         let opcode = s.reader.byte()?;
         match opcode {
             0x00 | 0x01 | 0x0a | 0x0f | 0x1a | 0x1b | 0x45..=0xc4 | 0xd1 | 0xd3 | 0xd4 => {}
@@ -182,25 +141,11 @@ fn operators<F: FnMut(Operand) -> Result<()>, const INTERFACE: bool, const TABLE
             0x0b => {
                 frame = parents.pop();
                 if INTERFACE {
-                    ensure!(
-                        frame.is_none(),
-                        "control frames remain at end of expression"
-                    );
+                    ensure!(frame.is_none(), "control frames remain at end of expression");
                     return Ok(());
                 }
             }
-            0x08
-            | 0x09
-            | 0x0c
-            | 0x0d
-            | 0x10
-            | 0x12
-            | 0x20..=0x24
-            | 0x3f
-            | 0x40
-            | 0xd5
-            | 0xd6
-            | 0xe2 => {
+            0x08 | 0x09 | 0x0c | 0x0d | 0x10 | 0x12 | 0x20..=0x24 | 0x3f | 0x40 | 0xd5 | 0xd6 | 0xe2 => {
                 s.reader.u32()?;
             }
             0x25 | 0x26 => s.table_use()?,
@@ -253,9 +198,7 @@ fn operators<F: FnMut(Operand) -> Result<()>, const INTERFACE: bool, const TABLE
             0xfc => s.bulk()?,
             0xfd => s.simd()?,
             0xfe => s.atomic()?,
-            0xe0 | 0xe1 | 0xe6 if INTERFACE => {
-                s.skip_indices(if opcode == 0xe0 { 1 } else { 2 })?
-            }
+            0xe0 | 0xe1 | 0xe6 if INTERFACE => s.skip_indices(if opcode == 0xe0 { 1 } else { 2 })?,
             0xe3..=0xe5 if INTERFACE => {
                 s.skip_indices(if opcode == 0xe4 { 2 } else { 1 })?;
                 let n = s.reader.u32()?;

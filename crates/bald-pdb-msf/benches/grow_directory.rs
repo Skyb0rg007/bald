@@ -13,17 +13,10 @@ fn main() {
     let file = build_msf_with_block_size(&streams, block).unwrap();
     let reader = Reader::new(&file).unwrap();
     let updates = BTreeMap::from([(0, vec![0xa5; size + block + 19])]);
-    let run = || {
-        reader
-            .grow_streams(black_box(&updates), Some(block as u32))
-            .unwrap()
-            .unwrap()
-    };
+    let run = || reader.grow_streams(black_box(&updates), Some(block as u32)).unwrap().unwrap();
     let (patch, length) = run();
     let fingerprint = patch.writes.iter().fold(length as u64, |h, (at, bytes)| {
-        bytes.iter().fold(h.wrapping_add(*at as u64), |h, &b| {
-            h.wrapping_mul(0x100000001b3).wrapping_add(u64::from(b))
-        })
+        bytes.iter().fold(h.wrapping_add(*at as u64), |h, &b| h.wrapping_mul(0x100000001b3).wrapping_add(u64::from(b)))
     });
     let mut expected = streams;
     expected.resize(count.max(1), Vec::new());
@@ -42,8 +35,5 @@ fn main() {
     for _ in 0..iterations {
         black_box(run());
     }
-    println!(
-        "{{\"ns\":{},\"fingerprint\":{fingerprint},\"file_bytes\":{length}}}",
-        start.elapsed().as_nanos()
-    );
+    println!("{{\"ns\":{},\"fingerprint\":{fingerprint},\"file_bytes\":{length}}}", start.elapsed().as_nanos());
 }

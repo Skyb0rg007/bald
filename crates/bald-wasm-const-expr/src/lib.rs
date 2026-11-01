@@ -41,37 +41,25 @@ impl Expression {
     }
 
     pub fn function(index: u32) -> Self {
-        Self {
-            body: Body::Function(index),
-            symbols: Vec::new(),
-        }
+        Self { body: Body::Function(index), symbols: Vec::new() }
     }
 
     pub fn read(reader: &mut Reader<'_>, passive: bool) -> Result<Self> {
         if reader.bytes.get(reader.pos) == Some(&0xd2) {
-            let mut probe = Reader {
-                bytes: reader.bytes,
-                pos: reader.pos + 1,
-            };
+            let mut probe = Reader { bytes: reader.bytes, pos: reader.pos + 1 };
             let index = probe.u32()?;
             if probe.bytes.get(probe.pos) == Some(&0x0b) {
                 reader.pos = probe.pos + 1;
                 return Ok(Self::function(index));
             }
         }
-        Ok(Self {
-            body: Body::Decoded(Box::new(decode::read(reader, passive)?)),
-            symbols: Vec::new(),
-        })
+        Ok(Self { body: Body::Decoded(Box::new(decode::read(reader, passive)?)), symbols: Vec::new() })
     }
 
     pub fn validate_indices(&self, types: usize, functions: usize, globals: usize) -> Result<()> {
         let decoded = match &self.body {
             Body::Function(index) => {
-                ensure!(
-                    (*index as usize) < functions,
-                    "invalid element function index"
-                );
+                ensure!((*index as usize) < functions, "invalid element function index");
                 return Ok(());
             }
             Body::Decoded(decoded) => decoded,
@@ -90,16 +78,10 @@ impl Expression {
         Ok(())
     }
 
-    pub fn bind(
-        &mut self,
-        symbols: &hashbrown::HashMap<(u8, u32), u32>,
-        type_count: usize,
-    ) -> Result<()> {
+    pub fn bind(&mut self, symbols: &hashbrown::HashMap<(u8, u32), u32>, type_count: usize) -> Result<()> {
         let decoded = match &mut self.body {
             Body::Function(index) => {
-                let bound = *symbols
-                    .get(&(0, *index))
-                    .context("passive element reference has no linking symbol")?;
+                let bound = *symbols.get(&(0, *index)).context("passive element reference has no linking symbol")?;
                 *index = bound;
                 self.symbols = vec![(0, bound)];
                 return Ok(());
@@ -110,10 +92,7 @@ impl Expression {
         let mut bound = Vec::new();
         for reference in &decoded.references {
             if reference.kind == 6 {
-                ensure!(
-                    (reference.index as usize) < type_count,
-                    "invalid element type index"
-                );
+                ensure!((reference.index as usize) < type_count, "invalid element type index");
             } else {
                 let index = *symbols
                     .get(&(reference.kind, reference.index))
@@ -131,12 +110,7 @@ impl Expression {
         Ok(())
     }
 
-    fn write(
-        &self,
-        out: &mut Vec<u8>,
-        types: &[u32],
-        symbol: &mut impl FnMut(u32) -> Result<u32>,
-    ) -> Result<()> {
+    fn write(&self, out: &mut Vec<u8>, types: &[u32], symbol: &mut impl FnMut(u32) -> Result<u32>) -> Result<()> {
         let decoded = match &self.body {
             Body::Function(index) => {
                 out.push(0xd2);
@@ -150,9 +124,7 @@ impl Expression {
         for reference in &decoded.references {
             out.extend_from_slice(&decoded.bytes[copied..reference.start]);
             let index = if reference.kind == 6 {
-                *types
-                    .get(reference.index as usize)
-                    .context("invalid element type index")?
+                *types.get(reference.index as usize).context("invalid element type index")?
             } else {
                 symbol(reference.index)?
             };
@@ -174,36 +146,20 @@ pub struct Element {
 }
 
 impl Element {
-    pub fn write(
-        &self,
-        out: &mut Vec<u8>,
-        types: &[u32],
-        mut symbol: impl FnMut(u32) -> Result<u32>,
-    ) -> Result<()> {
+    pub fn write(&self, out: &mut Vec<u8>, types: &[u32], mut symbol: impl FnMut(u32) -> Result<u32>) -> Result<()> {
         // Keep the compact LLVM-readable function-index encoding. Inspect the
         // recorded operands instead of reparsing each expression or allocating
         // an intermediate vector of all function indices.
-        if self.ty == 0x70
-            && self
-                .values
-                .iter()
-                .all(|value| value.function_symbol().is_some())
-        {
+        if self.ty == 0x70 && self.values.iter().all(|value| value.function_symbol().is_some()) {
             out.extend([1, 0]);
             uint(out, self.values.len().try_into()?);
             for value in &self.values {
-                uint(
-                    out,
-                    symbol(value.function_symbol().expect("checked above"))?,
-                );
+                uint(out, symbol(value.function_symbol().expect("checked above"))?);
             }
             return Ok(());
         }
         out.push(5);
-        bald_wasm_value_types::write_value(
-            out,
-            bald_wasm_value_types::remap_value(self.ty, types)?,
-        );
+        bald_wasm_value_types::write_value(out, bald_wasm_value_types::remap_value(self.ty, types)?);
         uint(out, self.values.len().try_into()?);
         for value in &self.values {
             value.write(out, types, &mut symbol)?;

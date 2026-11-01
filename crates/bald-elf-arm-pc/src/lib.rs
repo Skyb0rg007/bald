@@ -28,11 +28,7 @@ impl PcField {
     pub const fn width(self) -> usize {
         match self {
             PcField::ThumbPc8 => 2,
-            PcField::ArmAlu
-            | PcField::ArmLdr
-            | PcField::ArmLdrs
-            | PcField::ThumbAdr
-            | PcField::ThumbLdr => 4,
+            PcField::ArmAlu | PcField::ArmLdr | PcField::ArmLdrs | PcField::ThumbAdr | PcField::ThumbLdr => 4,
         }
     }
 
@@ -57,20 +53,12 @@ impl PcField {
     pub fn read(self, word: u32) -> i64 {
         let (lo, hi) = (word & 0xffff, word >> 16);
         match self {
-            PcField::ArmAlu => signed(
-                word & 0x0040_0000 != 0,
-                (word & 0xff).rotate_right(((word >> 8) & 0xf) * 2),
-            ),
+            PcField::ArmAlu => signed(word & 0x0040_0000 != 0, (word & 0xff).rotate_right(((word >> 8) & 0xf) * 2)),
             PcField::ArmLdr => signed(word & 0x0080_0000 == 0, word & 0xfff),
-            PcField::ArmLdrs => {
-                signed(word & 0x0080_0000 == 0, ((word >> 4) & 0xf0) | (word & 0xf))
-            }
+            PcField::ArmLdrs => signed(word & 0x0080_0000 == 0, ((word >> 4) & 0xf0) | (word & 0xf)),
             // ((imm8:00 + 4) & 0x3ff) - 4: imm8 0xff is the pipeline bias -4.
             PcField::ThumbPc8 => i64::from((((lo & 0xff) << 2) + 4) & 0x3ff) - 4,
-            PcField::ThumbAdr => signed(
-                lo & 0xf0 != 0,
-                ((lo & 0x400) << 1) | ((hi & 0x7000) >> 4) | (hi & 0xff),
-            ),
+            PcField::ThumbAdr => signed(lo & 0xf0 != 0, ((lo & 0x400) << 1) | ((hi & 0x7000) >> 4) | (hi & 0xff)),
             PcField::ThumbLdr => signed(lo & 0x80 == 0, hi & 0xfff),
         }
     }
@@ -106,22 +94,14 @@ impl PcField {
 }
 
 fn signed(negative: bool, magnitude: u32) -> i64 {
-    if negative {
-        -i64::from(magnitude)
-    } else {
-        i64::from(magnitude)
-    }
+    if negative { -i64::from(magnitude) } else { i64::from(magnitude) }
 }
 
 /// An ARM modified immediate for `v`'s top eight significant bits (from an
 /// even position), as the rotation field and imm8 make it.
 fn rotated_imm(v: u32) -> u32 {
     let lz = v.leading_zeros() & !1;
-    if lz < 24 {
-        ((lz + 8) << 7) | (v.rotate_right(24 - lz) & 0xff)
-    } else {
-        v
-    }
+    if lz < 24 { ((lz + 8) << 7) | (v.rotate_right(24 - lz) & 0xff) } else { v }
 }
 
 /// What group `group` of a group relocation's magnitude leaves to its
@@ -152,11 +132,7 @@ mod tests {
     #[test]
     fn fields_round_trip() {
         let cases: &[(PcField, u32, &[i64])] = &[
-            (
-                PcField::ArmAlu,
-                0xe28f_0000,
-                &[0, 8, -8, 0xff00, -0x3fc0_0000],
-            ),
+            (PcField::ArmAlu, 0xe28f_0000, &[0, 8, -8, 0xff00, -0x3fc0_0000]),
             (PcField::ArmLdr, 0xe59f_1000, &[0, 4, -8, 0xfff, -0xfff]),
             (PcField::ArmLdrs, 0xe1cf_20d0, &[0, 4, -8, 0xff, -0xff]),
             (PcField::ThumbPc8, 0x4a00, &[-4, 0, 0x3f8]),

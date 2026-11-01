@@ -2,16 +2,7 @@
 use bald_test_support_incremental::{compile_asm, fixture, fresh_equal, link};
 use std::path::Path;
 
-const ARGS: &[&str] = &[
-    "--no-fork",
-    "--threads=1",
-    "--stats",
-    "--incremental",
-    "--build-id",
-    "-e",
-    "_start",
-    "edit.o",
-];
+const ARGS: &[&str] = &["--no-fork", "--threads=1", "--stats", "--incremental", "--build-id", "-e", "_start", "edit.o"];
 
 fn object(dir: &Path, name: &str, source: &str) {
     compile_asm(dir, "x86_64-linux-gnu", name, source);
@@ -21,8 +12,7 @@ fn object(dir: &Path, name: &str, source: &str) {
 fn corrupt_build_id_offset_cannot_redirect_a_patch() {
     let temp = fixture();
     let dir = temp.path();
-    let source =
-        |value| format!(".text\n.globl _start\n_start:mov ${value},%edi;mov $60,%eax;syscall\n");
+    let source = |value| format!(".text\n.globl _start\n_start:mov ${value},%edi;mov $60,%eax;syscall\n");
     object(dir, "edit", &source(7));
     link(dir, ARGS, false);
     let path = dir.join("cache");
@@ -85,9 +75,7 @@ fn corrupt_entry_path_cannot_transfer_an_objects_output_slots() {
     let (at, _, _) = entries[1];
     bytes[at..at + 8].copy_from_slice(&(entries[0].1 as u64).to_le_bytes());
     std::fs::write(path, bytes).unwrap();
-    let name = std::str::from_utf8(&entries[0].2)
-        .unwrap()
-        .trim_end_matches(".o");
+    let name = std::str::from_utf8(&entries[0].2).unwrap().trim_end_matches(".o");
     object(dir, name, ".data\n.weak value\nvalue:.long 11\n");
     link(dir, args, false);
     fresh_equal(dir, args);

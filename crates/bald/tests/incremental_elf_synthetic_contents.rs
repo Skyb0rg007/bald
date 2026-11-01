@@ -17,10 +17,7 @@ fn link(dir: &Path, args: &[&str], fresh: bool, range: Option<u64>) -> String {
 }
 fn equal(dir: &Path, args: &[&str], range: Option<u64>) {
     link(dir, args, true, range);
-    assert_eq!(
-        std::fs::read(dir.join("out")).unwrap(),
-        std::fs::read(dir.join("scratch/out")).unwrap()
-    );
+    assert_eq!(std::fs::read(dir.join("out")).unwrap(), std::fs::read(dir.join("scratch/out")).unwrap());
 }
 #[test]
 fn aarch64_body_patches_preserve_trailing_veneers() {
@@ -50,22 +47,11 @@ fn resized_bodies_track_their_current_size_and_clear_shrunken_tails() {
     for arm in [false, true] {
         let temp = fixture();
         let dir = temp.path();
-        let triple = if arm {
-            "aarch64-linux-gnu"
-        } else {
-            "x86_64-linux-gnu"
-        };
+        let triple = if arm { "aarch64-linux-gnu" } else { "x86_64-linux-gnu" };
         let pointer = if arm { "" } else { ".quad target\n" };
         let args = ["--incremental", "-e", "_start", "input.o"];
-        for (step, (count, value)) in [(8, 1), (9, 1), (9, 2), (9, 2), (7, 2), (8, 2), (8, 2)]
-            .into_iter()
-            .enumerate()
-        {
-            let instruction = if arm {
-                format!("mov w0,#{value}")
-            } else {
-                format!("mov ${value},%eax")
-            };
+        for (step, (count, value)) in [(8, 1), (9, 1), (9, 2), (9, 2), (7, 2), (8, 2), (8, 2)].into_iter().enumerate() {
+            let instruction = if arm { format!("mov w0,#{value}") } else { format!("mov ${value},%eax") };
             compile_asm(
                 dir,
                 triple,
@@ -76,11 +62,7 @@ fn resized_bodies_track_their_current_size_and_clear_shrunken_tails() {
             );
             let log = link(dir, &args, false, None);
             if step > 0 {
-                let phase = if step == 3 || step == 6 {
-                    "bald: null-link"
-                } else {
-                    "bald: patch-link"
-                };
+                let phase = if step == 3 || step == 6 { "bald: null-link" } else { "bald: patch-link" };
                 assert!(log.contains(phase), "{arm} {step}: {log}");
             }
             equal(dir, &args, None);
@@ -159,12 +141,7 @@ fn section_resizes_do_not_invalidate_unchanged_symbol_sizes() {
 
 #[test]
 fn noload_attribute_headers_converge_with_sizeof_headers_and_spares() {
-    for triple in [
-        "riscv64-linux-gnu",
-        "riscv32-linux-gnu",
-        "x86_64-linux-gnu",
-        "i686-linux-gnu",
-    ] {
+    for triple in ["riscv64-linux-gnu", "riscv32-linux-gnu", "x86_64-linux-gnu", "i686-linux-gnu"] {
         for interpreter in [false, true] {
             let temp = fixture();
             let dir = temp.path();
@@ -176,15 +153,7 @@ fn noload_attribute_headers_converge_with_sizeof_headers_and_spares() {
                  .tail : { BYTE(0x5a); } }",
             )
             .unwrap();
-            let args = [
-                "--incremental",
-                "--spare-program-headers=3",
-                "-T",
-                "layout.ld",
-                "-e",
-                "_start",
-                "input.o",
-            ];
+            let args = ["--incremental", "--spare-program-headers=3", "-T", "layout.ld", "-e", "_start", "input.o"];
             for value in 1..=3 {
                 let body = if triple.starts_with("riscv") {
                     format!(
@@ -193,38 +162,19 @@ fn noload_attribute_headers_converge_with_sizeof_headers_and_spares() {
                 } else {
                     format!(".text\n.globl _start\n_start: mov ${value},%eax\nret\n")
                 };
-                let loader = if interpreter {
-                    ".section .interp,\"a\",@progbits\n.asciz \"/test/loader\"\n"
-                } else {
-                    ""
-                };
-                compile_asm(
-                    dir,
-                    triple,
-                    "input",
-                    &format!("{body}.section .ro_payload,\"a\"\n.byte 1,2,3\n{loader}"),
-                );
+                let loader =
+                    if interpreter { ".section .interp,\"a\",@progbits\n.asciz \"/test/loader\"\n" } else { "" };
+                compile_asm(dir, triple, "input", &format!("{body}.section .ro_payload,\"a\"\n.byte 1,2,3\n{loader}"));
                 let log = link(dir, &args, false, None);
                 if value > 1 {
                     assert!(log.contains("bald: patch-link"), "{triple}: {log}");
                 }
-                let headers = Command::new("llvm-readelf")
-                    .arg("-lW")
-                    .arg(dir.join("out"))
-                    .output()
-                    .unwrap();
-                assert!(
-                    headers.status.success(),
-                    "{triple}: {}",
-                    String::from_utf8_lossy(&headers.stderr)
-                );
+                let headers = Command::new("llvm-readelf").arg("-lW").arg(dir.join("out")).output().unwrap();
+                assert!(headers.status.success(), "{triple}: {}", String::from_utf8_lossy(&headers.stderr));
                 let headers = String::from_utf8(headers.stdout).unwrap();
                 for (kind, count) in [("NULL", 3), ("INTERP", usize::from(interpreter))] {
                     assert_eq!(
-                        headers
-                            .lines()
-                            .filter(|line| line.split_whitespace().next() == Some(kind))
-                            .count(),
+                        headers.lines().filter(|line| line.split_whitespace().next() == Some(kind)).count(),
                         count,
                         "{triple}: {headers}"
                     );

@@ -15,19 +15,8 @@ impl Tree<'_> {
         let (base, delta) = self.roots()?;
         loop {
             let candidate = self.first_base(base, low, None, None, 0)?;
-            let query = Span {
-                low,
-                high: candidate.as_ref().map_or(u128::MAX, |row| row.0),
-            };
-            if let Some((key, value)) = self.first_delta(
-                delta,
-                query,
-                Span {
-                    low: 0,
-                    high: u128::MAX,
-                },
-                None,
-            )? {
+            let query = Span { low, high: candidate.as_ref().map_or(u128::MAX, |row| row.0) };
+            if let Some((key, value)) = self.first_delta(delta, query, Span { low: 0, high: u128::MAX }, None)? {
                 return Some(Some((key, self.load(value)?)));
             }
             let Some((key, value)) = candidate else {
@@ -69,13 +58,7 @@ impl Tree<'_> {
             let start = index.0.partition_point(|row| entry(row).1 < low);
             for row in &index.0[start..] {
                 let (first, last, child) = entry(row);
-                let found = self.first_base(
-                    child,
-                    low.max(first),
-                    Some(first),
-                    last.checked_add(1),
-                    depth + 1,
-                )?;
+                let found = self.first_base(child, low.max(first), Some(first), last.checked_add(1), depth + 1)?;
                 if found.is_some() {
                     return Some(found);
                 }
@@ -104,21 +87,9 @@ impl Tree<'_> {
                 return Some(first);
             }
         }
-        self.first_base(
-            branch.right,
-            low.max(branch.pivot),
-            Some(branch.pivot),
-            upper,
-            depth + 1,
-        )
+        self.first_base(branch.right, low.max(branch.pivot), Some(branch.pivot), upper, depth + 1)
     }
-    fn first_delta(
-        &self,
-        root: Id,
-        query: Span,
-        bounds: Span,
-        previous: Option<u8>,
-    ) -> Option<Option<(u128, Id)>> {
+    fn first_delta(&self, root: Id, query: Span, bounds: Span, previous: Option<u8>) -> Option<Option<(u128, Id)>> {
         if root == empty() || query.high < bounds.low || query.low > bounds.high {
             return Some(None);
         }
@@ -128,38 +99,16 @@ impl Tree<'_> {
                 if key < bounds.low || key > bounds.high {
                     return None;
                 }
-                Some(
-                    value
-                        .filter(|_| query.low <= key && key <= query.high)
-                        .map(|v| (key, v)),
-                )
+                Some(value.filter(|_| query.low <= key && key <= query.high).map(|v| (key, v)))
             }
-            Node::Branch {
-                representative,
-                bit,
-                left,
-                right,
-            } => {
+            Node::Branch { representative, bit, left, right } => {
                 let low = prefix(representative, bit);
-                let high = low
-                    | if bit == 0 {
-                        u128::MAX
-                    } else {
-                        u128::MAX >> bit
-                    };
+                let high = low | if bit == 0 { u128::MAX } else { u128::MAX >> bit };
                 if previous.is_some_and(|p| p >= bit) || low < bounds.low || high > bounds.high {
                     return None;
                 }
                 let middle = low | (1u128 << (127 - bit));
-                let first = self.first_delta(
-                    left,
-                    query,
-                    Span {
-                        low,
-                        high: middle - 1,
-                    },
-                    Some(bit),
-                )?;
+                let first = self.first_delta(left, query, Span { low, high: middle - 1 }, Some(bit))?;
                 if first.is_some() {
                     return Some(first);
                 }

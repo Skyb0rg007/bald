@@ -3,10 +3,7 @@ use libfuzzer_sys::fuzz_target;
 use std::io::Write;
 
 fn quoted(out: &mut Vec<u8>, value: &[u8]) -> bool {
-    if value
-        .iter()
-        .any(|byte| matches!(byte, b'"' | b'\r' | b'\n'))
-    {
+    if value.iter().any(|byte| matches!(byte, b'"' | b'\r' | b'\n')) {
         return false;
     }
     out.push(b'"');
@@ -33,10 +30,7 @@ fn check_round_trip(definition: &bald_pe_definition_types::ModuleDefinition) {
     let mut canonical = Vec::new();
     if definition.name.is_some() || definition.image_base.is_some() {
         canonical.extend_from_slice(b"LIBRARY ");
-        let name = definition
-            .name
-            .as_ref()
-            .map_or(&[][..], |name| name.as_slice());
+        let name = definition.name.as_ref().map_or(&[][..], |name| name.as_slice());
         if !quoted(&mut canonical, name) {
             return;
         }

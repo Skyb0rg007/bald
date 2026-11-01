@@ -20,10 +20,7 @@ pub enum TargetSection<'a> {
 }
 
 fn mapped_global(globals: &[GlobalId], first: usize, symbol: usize) -> Option<GlobalId> {
-    symbol
-        .checked_sub(first)
-        .and_then(|index| globals.get(index))
-        .copied()
+    symbol.checked_sub(first).and_then(|index| globals.get(index)).copied()
 }
 
 /// `NOCROSSREFS(.a .b)`: none of these output sections may reference
@@ -70,9 +67,7 @@ pub fn check<'link>(
                         Some(global) => match resolution.globals[global.index()].def {
                             Definition::Section(reference) => files[reference.file.index()]
                                 .sym_real_section(reference.sym.index())
-                                .and_then(|section| {
-                                    placements[reference.file.index()].get(section.index())
-                                })
+                                .and_then(|section| placements[reference.file.index()].get(section.index()))
                                 .and_then(|placement| placement.out_sec.output_section())
                                 .map(TargetSection::Output),
                             Definition::Common { .. }
@@ -81,9 +76,9 @@ pub fn check<'link>(
                             | Definition::WeakUndef
                             | Definition::DeferredUndef
                             | Definition::Dynamic { .. }
-                            | Definition::DiscardedCommon { .. } => target_section(
-                                files, resolution, placements, outsecs, base, bounds, global,
-                            ),
+                            | Definition::DiscardedCommon { .. } => {
+                                target_section(files, resolution, placements, outsecs, base, bounds, global)
+                            }
                         },
                         None => obj
                             .sym_real_section(si)
@@ -98,20 +93,14 @@ pub fn check<'link>(
                         TargetSection::Output(section) => outsec_name(section),
                         TargetSection::Named(name) => name,
                     };
-                    let Some(to) = sections
-                        .iter()
-                        .position(|name| name.as_slice() == target_name)
-                    else {
+                    let Some(to) = sections.iter().position(|name| name.as_slice() == target_name) else {
                         continue;
                     };
                     if to == from || (*to_only && to != 0) {
                         continue;
                     }
-                    let sym = if si < obj.symbols.len() {
-                        obj.sym_display_name(si).into_owned()
-                    } else {
-                        String::new()
-                    };
+                    let sym =
+                        if si < obj.symbols.len() { obj.sym_display_name(si).into_owned() } else { String::new() };
                     bail!(
                         "{}: NOCROSSREFS: `{}` in section {} references `{sym}` in section {}",
                         obj.name,
@@ -148,31 +137,21 @@ pub fn target_section<'a>(
         }
         if let Some(owners) = resolution.cross_ref_sections.as_ref() {
             if let Some(&section) = owners.symbols.get(&global) {
-                return (section != SCRIPT_ABSOLUTE)
-                    .then(|| TargetSection::Output(OutputSectionId::from_u32(section)));
+                return (section != SCRIPT_ABSOLUTE).then(|| TargetSection::Output(OutputSectionId::from_u32(section)));
             }
             if let Some(name) = owners.named.get(&global) {
                 return Some(TargetSection::Named(name));
             }
             if matches!(symbol.def, Definition::Common { .. }) {
-                let target = if symbol.tls & bald_resolve_types::TLS_COMMON != 0 {
-                    &owners.tls_common
-                } else {
-                    &owners.common
-                };
+                let target =
+                    if symbol.tls & bald_resolve_types::TLS_COMMON != 0 { &owners.tls_common } else { &owners.common };
                 return target.as_ref().map(|target| match target {
-                    CrossRefTarget::Output(section) => {
-                        TargetSection::Output(OutputSectionId::from_u32(*section))
-                    }
+                    CrossRefTarget::Output(section) => TargetSection::Output(OutputSectionId::from_u32(*section)),
                     CrossRefTarget::Named(name) => TargetSection::Named(name),
                 });
             }
         }
-        if let Some(&(_, target)) = resolution
-            .linker_aliases
-            .iter()
-            .find(|(name, _)| *name == symbol.name)
-        {
+        if let Some(&(_, target)) = resolution.linker_aliases.iter().find(|(name, _)| *name == symbol.name) {
             global = resolution.lookup_idx(target)?;
             continue;
         }
@@ -204,10 +183,7 @@ pub struct OwnerInputs<'a, 'link> {
 
 /// Only invoked for a requested check. Ordinary links neither allocate nor
 /// walk symbols for this diagnostic. Explicit absolutes block bound fallback.
-pub fn record<'link>(
-    resolution: &mut Resolution<'link>,
-    input: OwnerInputs<'_, 'link>,
-) -> Result<()> {
+pub fn record<'link>(resolution: &mut Resolution<'link>, input: OwnerInputs<'_, 'link>) -> Result<()> {
     use bald_script_env::SectionRef;
     use bald_script_expr::eval::SymbolSection;
     let mut owners = CrossRefOwners::default();
@@ -216,9 +192,9 @@ pub fn record<'link>(
         common::imports(&input, dynamic, resolution, &mut owners);
     }
     let early = match (input.lld, input.script, input.symbols) {
-        (true, Some(script), Some(symbols)) if !symbols.values.is_empty() => Some(early::sections(
-            script, symbols, &input, resolution, &owners,
-        )?),
+        (true, Some(script), Some(symbols)) if !symbols.values.is_empty() => {
+            Some(early::sections(script, symbols, &input, resolution, &owners)?)
+        }
         _ => None,
     };
     if let Some(symbols) = input.symbols.filter(|symbols| !symbols.values.is_empty()) {
@@ -228,27 +204,17 @@ pub fn record<'link>(
             let Some(global) = resolution.lookup_idx(name) else {
                 continue;
             };
-            if !matches!(
-                resolution.globals[global.index()].def,
-                Definition::LinkerDefined
-            ) {
+            if !matches!(resolution.globals[global.index()].def, Definition::LinkerDefined) {
                 continue;
             }
-            let reference = match early
-                .as_ref()
-                .and_then(|sections| sections.get(name))
-                .or_else(|| symbols.sections.get(name))
-            {
-                Some(SymbolSection::Section(section) | SymbolSection::Input(section)) => {
-                    Some(section)
-                }
-                Some(SymbolSection::DotIn(section) | SymbolSection::BodyDot(section))
-                    if !input.lld =>
-                {
-                    Some(section)
-                }
-                _ => None,
-            };
+            let reference =
+                match early.as_ref().and_then(|sections| sections.get(name)).or_else(|| symbols.sections.get(name)) {
+                    Some(SymbolSection::Section(section) | SymbolSection::Input(section)) => Some(section),
+                    Some(SymbolSection::DotIn(section) | SymbolSection::BodyDot(section)) if !input.lld => {
+                        Some(section)
+                    }
+                    _ => None,
+                };
             match reference {
                 Some(SectionRef::Output(index)) => {
                     owners.symbols.insert(global, *index);
@@ -316,13 +282,5 @@ pub fn partial<'link>(
             dynamic: None,
         },
     )?;
-    check(
-        files,
-        resolution,
-        &bin.placements,
-        &bin.outsecs.secs,
-        0,
-        policy.groups,
-        BoundPolicy::Deferred,
-    )
+    check(files, resolution, &bin.placements, &bin.outsecs.secs, 0, policy.groups, BoundPolicy::Deferred)
 }

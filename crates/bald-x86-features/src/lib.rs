@@ -11,12 +11,7 @@ fn cached_flags() -> u32 {
     *FLAGS.get_or_init(|| unsafe { bald_cached_cpu_features() })
 }
 
-#[cfg(all(
-    target_arch = "x86_64",
-    target_os = "linux",
-    target_env = "gnu",
-    not(bald_glibc_cpu_features)
-))]
+#[cfg(all(target_arch = "x86_64", target_os = "linux", target_env = "gnu", not(bald_glibc_cpu_features)))]
 fn leaf_one_ecx() -> u32 {
     static FEATURES: std::sync::OnceLock<u32> = std::sync::OnceLock::new();
     // Older GNU SDKs lack the public cache API. CPUID leaf 1 and OS-managed
@@ -31,19 +26,11 @@ pub fn has_aes() -> bool {
     {
         cfg!(target_feature = "aes") || cached_flags() & 1 != 0
     }
-    #[cfg(all(
-        target_arch = "x86_64",
-        target_os = "linux",
-        target_env = "gnu",
-        not(bald_glibc_cpu_features)
-    ))]
+    #[cfg(all(target_arch = "x86_64", target_os = "linux", target_env = "gnu", not(bald_glibc_cpu_features)))]
     {
         cfg!(target_feature = "aes") || leaf_one_ecx() & (1 << 25) != 0
     }
-    #[cfg(all(
-        target_arch = "x86_64",
-        not(all(target_os = "linux", target_env = "gnu"))
-    ))]
+    #[cfg(all(target_arch = "x86_64", not(all(target_os = "linux", target_env = "gnu"))))]
     {
         std::arch::is_x86_feature_detected!("aes")
     }
@@ -60,19 +47,11 @@ pub fn has_popcnt() -> bool {
     {
         cfg!(target_feature = "popcnt") || cached_flags() & 2 != 0
     }
-    #[cfg(all(
-        target_arch = "x86_64",
-        target_os = "linux",
-        target_env = "gnu",
-        not(bald_glibc_cpu_features)
-    ))]
+    #[cfg(all(target_arch = "x86_64", target_os = "linux", target_env = "gnu", not(bald_glibc_cpu_features)))]
     {
         cfg!(target_feature = "popcnt") || leaf_one_ecx() & (1 << 23) != 0
     }
-    #[cfg(all(
-        target_arch = "x86_64",
-        not(all(target_os = "linux", target_env = "gnu"))
-    ))]
+    #[cfg(all(target_arch = "x86_64", not(all(target_os = "linux", target_env = "gnu"))))]
     {
         std::arch::is_x86_feature_detected!("popcnt")
     }
@@ -92,10 +71,7 @@ pub fn has_sha256() -> bool {
             && (cfg!(target_feature = "sse4.1") || flags & 8 != 0)
             && (cfg!(target_feature = "ssse3") || flags & 16 != 0)
     }
-    #[cfg(all(
-        any(target_arch = "x86_64", target_arch = "x86"),
-        not(bald_glibc_cpu_features)
-    ))]
+    #[cfg(all(any(target_arch = "x86_64", target_arch = "x86"), not(bald_glibc_cpu_features)))]
     {
         std::arch::is_x86_feature_detected!("sha")
             && std::arch::is_x86_feature_detected!("sse4.1")
@@ -129,10 +105,7 @@ mod tests {
     #[test]
     fn matches_standard_feature_detection() {
         assert_eq!(super::has_aes(), std::arch::is_x86_feature_detected!("aes"));
-        assert_eq!(
-            super::has_popcnt(),
-            std::arch::is_x86_feature_detected!("popcnt")
-        );
+        assert_eq!(super::has_popcnt(), std::arch::is_x86_feature_detected!("popcnt"));
         assert_eq!(
             super::has_sha256(),
             std::arch::is_x86_feature_detected!("sha")

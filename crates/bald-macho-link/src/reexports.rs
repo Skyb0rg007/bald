@@ -24,25 +24,10 @@ pub(crate) struct Request<'a> {
 
 /// Add the command line's dylib names to `imports`, and return the imports
 /// the output re-exports.
-pub(crate) fn plan<'a>(
-    request: Request<'a>,
-    imports: &mut FxHashSet<NameId>,
-) -> Result<Vec<(NameId, NameId)>> {
-    let Request {
-        opts,
-        mode,
-        objects,
-        names,
-        globals,
-        commons,
-        import_ordinal,
-        import_aliases,
-    } = request;
+pub(crate) fn plan<'a>(request: Request<'a>, imports: &mut FxHashSet<NameId>) -> Result<Vec<(NameId, NameId)>> {
+    let Request { opts, mode, objects, names, globals, commons, import_ordinal, import_aliases } = request;
     let reexported = opts.reexported_symbols;
-    if opts.undefined.is_empty()
-        && reexported.is_none()
-        && opts.exported_symbols.is_none()
-        && import_aliases.is_empty()
+    if opts.undefined.is_empty() && reexported.is_none() && opts.exported_symbols.is_none() && import_aliases.is_empty()
     {
         return Ok(Vec::new());
     }
@@ -50,13 +35,10 @@ pub(crate) fn plan<'a>(
     let from_dylib = |id: &NameId| {
         !globals.contains_key(id)
             && !commons.contains_key(id)
-            && import_ordinal
-                .get(&canonical(id))
-                .is_some_and(|ordinal| ordinal.raw() > 0)
+            && import_ordinal.get(&canonical(id)).is_some_and(|ordinal| ordinal.raw() > 0)
     };
     let plain = |patterns: Option<&'a [BytePattern]>| {
-        (patterns.into_iter().flatten())
-            .filter(|name| !name.bytes().any(|byte| b"*?[".contains(&byte)))
+        (patterns.into_iter().flatten()).filter(|name| !name.bytes().any(|byte| b"*?[".contains(&byte)))
     };
     for name in plain(reexported) {
         match names.find(name.as_bytes()) {
@@ -86,12 +68,8 @@ pub(crate) fn plan<'a>(
         return Ok(Vec::new());
     }
     let reexported_index = reexported.map(bald_symbol_pattern::bytes::PatternSet::new);
-    let exported_index = opts
-        .exported_symbols
-        .map(bald_symbol_pattern::bytes::PatternSet::new);
-    let unexported_index = opts
-        .unexported_symbols
-        .map(bald_symbol_pattern::bytes::PatternSet::new);
+    let exported_index = opts.exported_symbols.map(bald_symbol_pattern::bytes::PatternSet::new);
+    let unexported_index = opts.unexported_symbols.map(bald_symbol_pattern::bytes::PatternSet::new);
     if reexported
         .into_iter()
         .chain(opts.exported_symbols)
@@ -112,9 +90,7 @@ pub(crate) fn plan<'a>(
         .filter(|id| from_dylib(id))
         .filter(|&id| {
             let name = &names[id];
-            reexported_index
-                .as_ref()
-                .is_some_and(|patterns| patterns.matches(name))
+            reexported_index.as_ref().is_some_and(|patterns| patterns.matches(name))
                 || (exported_index.as_ref()).is_some_and(|patterns| patterns.matches(name))
                     && !(unexported_index.as_ref()).is_some_and(|patterns| patterns.matches(name))
         })

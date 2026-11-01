@@ -13,14 +13,9 @@ impl AlignedBytes {
         let mut words = vec![0u64; data.len().div_ceil(8).max(1)];
         // SAFETY: `words` owns `words.len() * 8` initialized bytes. Viewing
         // those bytes as u8 preserves the allocation's 8-byte alignment.
-        let bytes = unsafe {
-            std::slice::from_raw_parts_mut(words.as_mut_ptr().cast::<u8>(), words.len() * 8)
-        };
+        let bytes = unsafe { std::slice::from_raw_parts_mut(words.as_mut_ptr().cast::<u8>(), words.len() * 8) };
         bytes[..data.len()].copy_from_slice(data);
-        Self {
-            words,
-            len: data.len(),
-        }
+        Self { words, len: data.len() }
     }
 
     pub fn as_slice(&self) -> &[u8] {

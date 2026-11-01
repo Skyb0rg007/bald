@@ -25,27 +25,10 @@ pub struct Policy {
 
 impl Policy {
     pub fn inactive() -> Self {
-        Self {
-            address: None,
-            assigned: true,
-            lld: false,
-            noinhibit: false,
-        }
+        Self { address: None, assigned: true, lld: false, noinhibit: false }
     }
-    pub fn new(
-        lld: bool,
-        script: Option<&Sections>,
-        geometry: Geometry<'_>,
-        assigned: bool,
-        noinhibit: bool,
-    ) -> Self {
-        let Geometry {
-            raw,
-            base,
-            arch,
-            segments,
-            declared,
-        } = geometry;
+    pub fn new(lld: bool, script: Option<&Sections>, geometry: Geometry<'_>, assigned: bool, noinhibit: bool) -> Self {
+        let Geometry { raw, base, arch, segments, declared } = geometry;
         let bytes = ehdr_size(arch);
         let mapped = (!raw)
             .then(|| {
@@ -55,28 +38,13 @@ impl Policy {
                         .find(|p| p.p_type == PT_LOAD && p.p_offset == 0 && p.p_filesz >= bytes)
                         .map(|p| p.p_vaddr)
                 } else {
-                    segments
-                        .iter()
-                        .find(|p| p.offset == 0 && p.filesz >= bytes)
-                        .map(|p| p.vaddr)
+                    segments.iter().find(|p| p.offset == 0 && p.filesz >= bytes).map(|p| p.vaddr)
                 }
             })
             .flatten();
-        let address = mapped.or_else(|| {
-            lld.then(|| {
-                if script.is_some_and(|s| s.insert().is_none()) {
-                    0
-                } else {
-                    base
-                }
-            })
-        });
-        Self {
-            address,
-            assigned,
-            lld,
-            noinhibit,
-        }
+        let address =
+            mapped.or_else(|| lld.then(|| if script.is_some_and(|s| s.insert().is_none()) { 0 } else { base }));
+        Self { address, assigned, lld, noinhibit }
     }
 
     pub fn auto(self, name: &[u8]) -> bool {
@@ -88,8 +56,7 @@ impl Policy {
             return Ok(false);
         }
         if diagnose && global.strong_reference().is_some() && live {
-            let message =
-                "undefined symbol: __ehdr_start (ELF headers are not mapped by a PT_LOAD segment)";
+            let message = "undefined symbol: __ehdr_start (ELF headers are not mapped by a PT_LOAD segment)";
             if !self.noinhibit {
                 return Err(bald_error::implementation::message(message.to_owned()));
             }
@@ -110,22 +77,13 @@ pub fn settle<'link>(
     arch: Arch,
     mut compute: impl FnMut(&mut Resolution<'link>) -> Result<Layout<'link>>,
 ) -> Result<Layout<'link>> {
-    let index = (!lld)
-        .then(|| resolution.lookup_idx(b"__ehdr_start"))
-        .flatten()
-        .filter(|id| {
-            let g = &resolution.globals[id.index()];
-            g.rank == RANK_UNDEF
-                && matches!(g.def, Definition::LinkerDefined | Definition::WeakUndef)
-                && !script.is_some_and(|s| {
-                    s.effective_assignments()
-                        .any(|a| a.name.as_bytes() == b"__ehdr_start")
-                })
-                && !resolution
-                    .linker_aliases
-                    .iter()
-                    .any(|(a, _)| *a == b"__ehdr_start")
-        });
+    let index = (!lld).then(|| resolution.lookup_idx(b"__ehdr_start")).flatten().filter(|id| {
+        let g = &resolution.globals[id.index()];
+        g.rank == RANK_UNDEF
+            && matches!(g.def, Definition::LinkerDefined | Definition::WeakUndef)
+            && !script.is_some_and(|s| s.effective_assignments().any(|a| a.name.as_bytes() == b"__ehdr_start"))
+            && !resolution.linker_aliases.iter().any(|(a, _)| *a == b"__ehdr_start")
+    });
     let Some(index) = index else {
         return compute(resolution);
     };
@@ -150,14 +108,8 @@ pub fn settle<'link>(
         if missing == matches!(global.def, Definition::WeakUndef) {
             return Ok(layout);
         }
-        global.def = if missing {
-            Definition::WeakUndef
-        } else {
-            Definition::LinkerDefined
-        };
+        global.def = if missing { Definition::WeakUndef } else { Definition::LinkerDefined };
         global.visibility = if missing { 2 } else { visibility };
     }
-    Err(bald_error::implementation::literal(
-        "__ehdr_start header mapping did not stabilize",
-    ))
+    Err(bald_error::implementation::literal("__ehdr_start header mapping did not stabilize"))
 }

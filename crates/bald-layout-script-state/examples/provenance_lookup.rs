@@ -52,12 +52,8 @@ fn main() {
     let mut sum = 0;
     for _ in 0..100 {
         for expression in std::hint::black_box(&expressions) {
-            let (value, section) = bald_script_expr::eval::eval_in_section(
-                std::hint::black_box(expression),
-                &environment,
-                None,
-            )
-            .unwrap();
+            let (value, section) =
+                bald_script_expr::eval::eval_in_section(std::hint::black_box(expression), &environment, None).unwrap();
             sum += value;
             std::hint::black_box(section);
         }

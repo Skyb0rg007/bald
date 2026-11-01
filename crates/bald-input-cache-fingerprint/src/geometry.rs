@@ -30,16 +30,10 @@ impl<'a> Ordinary<'a> {
             return None;
         }
         let flags = bytes.get(PATCH_BLOB_HEADER_LEN..PATCH_BLOB_HEADER_LEN + h.section_count)?;
-        if flags
-            .iter()
-            .any(|f| f & !63 != 0 || !matches!(f & CHECK_BITS, 0 | 8 | 16 | 32))
-        {
+        if flags.iter().any(|f| f & !63 != 0 || !matches!(f & CHECK_BITS, 0 | 8 | 16 | 32)) {
             return None;
         }
-        let sized = flags
-            .iter()
-            .filter(|&&f| matches!(f & CHECK_BITS, 0 | 8))
-            .count();
+        let sized = flags.iter().filter(|&&f| matches!(f & CHECK_BITS, 0 | 8)).count();
         let hashed = flags.iter().filter(|&&f| f & CHECK_BITS == 0).count();
         let windows = flags.iter().filter(|&&f| f & 4 != 0).count();
         let mut at = (PATCH_BLOB_HEADER_LEN + h.section_count).checked_next_multiple_of(8)?;
@@ -50,32 +44,18 @@ impl<'a> Ordinary<'a> {
         let slots = rows::<8>(bytes, &mut at, h.symtab_slot_count)?;
         let jobs_offset = at;
         let jobs = rows::<16>(bytes, &mut at, h.job_count)?;
-        (at == bytes.len()).then_some(Self {
-            slots_offset,
-            jobs_offset,
-            slots,
-            jobs,
-            flags,
-            sizes,
-        })
+        (at == bytes.len()).then_some(Self { slots_offset, jobs_offset, slots, jobs, flags, sizes })
     }
     pub fn section_size(&self, section: u32) -> Option<u32> {
         let i = section as usize;
         if !matches!(*self.flags.get(i)? & CHECK_BITS, 0 | 8) {
             return None;
         }
-        let slot = self.flags[..i]
-            .iter()
-            .filter(|&&f| matches!(f & CHECK_BITS, 0 | 8))
-            .count();
+        let slot = self.flags[..i].iter().filter(|&&f| matches!(f & CHECK_BITS, 0 | 8)).count();
         read_u32_le(self.sizes, slot * 4)
     }
 }
-fn rows<'a, const N: usize>(
-    bytes: &'a [u8],
-    at: &mut usize,
-    count: usize,
-) -> Option<&'a [[u8; N]]> {
+fn rows<'a, const N: usize>(bytes: &'a [u8], at: &mut usize, count: usize) -> Option<&'a [[u8; N]]> {
     let end = at.checked_add(count.checked_mul(N)?)?;
     let data = bytes.get(*at..end)?.as_chunks::<N>().0;
     *at = end;

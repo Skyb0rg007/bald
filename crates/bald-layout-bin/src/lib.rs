@@ -11,9 +11,7 @@ use bald_input_types::{FileRef, GlobalId};
 use bald_layout_bin_attrs::merge_riscv_attributes;
 use bald_layout_bin_classify::PreClass;
 use bald_layout_bin_core::bin_core;
-use bald_layout_bin_merge_core::{
-    LARGE_MERGE_OFFSETS, LARGE_MERGE_SHARDS, SMALL_MERGE_OFFSETS, SMALL_MERGE_SHARDS,
-};
+use bald_layout_bin_merge_core::{LARGE_MERGE_OFFSETS, LARGE_MERGE_SHARDS, SMALL_MERGE_OFFSETS, SMALL_MERGE_SHARDS};
 use bald_layout_bin_merge_dedup::{PreDedup, record_and_dedup};
 use bald_layout_bin_merge_finish::{MergeDedupContext, finish_merge_dedup};
 use bald_layout_bin_merge_scan::scan_merge_sections_dispatch;
@@ -116,10 +114,7 @@ pub fn bin_finish<'link>(inputs: BinInputs<'_, 'link>, core: BinCore<'link>) -> 
     } = core;
     if !opts.lld
         && opts.script.is_none()
-        && matches!(
-            opts.orphan_handling,
-            bald_args_elf::OrphanHandling::Warn | bald_args_elf::OrphanHandling::Error
-        )
+        && matches!(opts.orphan_handling, bald_args_elf::OrphanHandling::Warn | bald_args_elf::OrphanHandling::Error)
     {
         bald_layout_orphan_diagnostics::report_default(
             diagnostics,
@@ -157,9 +152,7 @@ pub fn bin_finish<'link>(inputs: BinInputs<'_, 'link>, core: BinCore<'link>) -> 
                 .parallel_bin(files.iter().map(|file| file.sections.len()).sum())
             || core_options.unique.is_some()
             || core_options.orphan_policy.unique()
-            || files
-                .iter()
-                .any(|file| file.section_features.has_gnu_mbind()))
+            || files.iter().any(|file| file.section_features.has_gnu_mbind()))
     {
         ordering::gnu_text::sort(files, deletions, &mut outsecs, &mut placements, incremental);
     }
@@ -203,8 +196,7 @@ pub fn bin_finish<'link>(inputs: BinInputs<'_, 'link>, core: BinCore<'link>) -> 
             if opts.lld { &mut script_plans } else { &mut [] },
             opts.call_graph_profile_sort,
             opts.call_graph_order,
-            opts.print_symbol_order
-                .filter(|_| !opts.balanced_order.enabled()),
+            opts.print_symbol_order.filter(|_| !opts.balanced_order.enabled()),
             deletions,
             &mut outsecs,
             &mut placements,
@@ -218,17 +210,13 @@ pub fn bin_finish<'link>(inputs: BinInputs<'_, 'link>, core: BinCore<'link>) -> 
         (opts.lld
             && matches!(
                 opts.section_order,
-                bald_args_elf::SectionOrder::SortByName
-                    | bald_args_elf::SectionOrder::SortByAlignment
+                bald_args_elf::SectionOrder::SortByName | bald_args_elf::SectionOrder::SortByAlignment
             ))
             || scripted
                 && (!matches!(
                     opts.section_order,
-                    bald_args_elf::SectionOrder::SortByName
-                        | bald_args_elf::SectionOrder::SortByAlignment
-                ) || opts
-                    .script
-                    .is_some_and(|sc| sc.insert().is_none() && sc.only_assignments().is_none())),
+                    bald_args_elf::SectionOrder::SortByName | bald_args_elf::SectionOrder::SortByAlignment
+                ) || opts.script.is_some_and(|sc| sc.insert().is_none() && sc.only_assignments().is_none())),
         opts.section_order,
         deletions,
         &mut outsecs,
@@ -286,16 +274,8 @@ pub fn bin_finish<'link>(inputs: BinInputs<'_, 'link>, core: BinCore<'link>) -> 
         let pd: PreDedup<'link> = match prescanned {
             Some(pd) => pd,
             None => {
-                let scanned =
-                    scan_merge_sections_dispatch(storage, cache.read(), files, &merge_inputs)?;
-                record_and_dedup(
-                    storage,
-                    cache,
-                    files,
-                    &merge_inputs,
-                    scanned,
-                    core_options.naming(),
-                )?
+                let scanned = scan_merge_sections_dispatch(storage, cache.read(), files, &merge_inputs)?;
+                record_and_dedup(storage, cache, files, &merge_inputs, scanned, core_options.naming())?
             }
         };
         let context = MergeDedupContext {
@@ -331,18 +311,12 @@ pub fn bin_finish<'link>(inputs: BinInputs<'_, 'link>, core: BinCore<'link>) -> 
     let mut common_offsets: Vec<(GlobalId, u64)> = Vec::new();
     let has_commons = (!relocatable || opts.force_common)
         && resolution.has_common
-        && resolution
-            .globals
-            .iter()
-            .any(|g| matches!(g.def, Definition::Common { .. }));
+        && resolution.globals.iter().any(|g| matches!(g.def, Definition::Common { .. }));
     let mut common_sec = None;
     let mut tls_commons = Vec::new();
     let mut tls_common_sec = None;
     if !resolution.has_common {
-        for plan in script_plans
-            .iter_mut()
-            .filter(|plan| plan.subalign.is_some_and(|align| align > 1))
-        {
+        for plan in script_plans.iter_mut().filter(|plan| plan.subalign.is_some_and(|align| align > 1)) {
             for item in &mut plan.items {
                 if matches!(item, ScriptItem::Commons { .. }) {
                     *item = ScriptItem::Advance(0);
@@ -362,15 +336,13 @@ pub fn bin_finish<'link>(inputs: BinInputs<'_, 'link>, core: BinCore<'link>) -> 
             bald_script_sections::Place::Discard => None,
         });
         let bss = match command {
-            Some(command) => {
-                outsecs.get_script_sec(cname, SHF_ALLOC | SHF_WRITE, SHT_NOBITS, command)
-            }
+            Some(command) => outsecs.get_script_sec(cname, SHF_ALLOC | SHF_WRITE, SHT_NOBITS, command),
             None => outsecs.get_sec(cname, SHF_ALLOC | SHF_WRITE, SHT_NOBITS),
         };
         outsecs.secs[bss].flags |= SHF_ALLOC | SHF_WRITE;
-        if let Some(description) = opts.script.and_then(|script| {
-            bald_layout_script_types::output_description(script, &outsecs.secs[bss])
-        }) {
+        if let Some(description) =
+            opts.script.and_then(|script| bald_layout_script_types::output_description(script, &outsecs.secs[bss]))
+        {
             bald_layout_script_flags::apply(&mut outsecs.secs[bss], description, false, opts.lld);
         }
         common_sec = Some(bss);
@@ -393,11 +365,7 @@ pub fn bin_finish<'link>(inputs: BinInputs<'_, 'link>, core: BinCore<'link>) -> 
         if opts.lld {
             bald_layout_bin_order::sort_commons(&mut commons, files, resolution, opts.symbol_order);
         }
-        match if opts.lld {
-            bald_args_elf::SortCommon::None
-        } else {
-            opts.sort_common
-        } {
+        match if opts.lld { bald_args_elf::SortCommon::None } else { opts.sort_common } {
             bald_args_elf::SortCommon::None => {}
             bald_args_elf::SortCommon::Ascending => commons.sort_by_key(|&(_, _, align)| align),
             bald_args_elf::SortCommon::Descending => {
@@ -414,11 +382,7 @@ pub fn bin_finish<'link>(inputs: BinInputs<'_, 'link>, core: BinCore<'link>) -> 
                 size += csize;
             }
             outsecs.secs[bss].align = outsecs.secs[bss].align.max(plan.subalign.unwrap_or(align));
-            if let Some(item) = plan
-                .items
-                .iter_mut()
-                .find(|i| matches!(i, ScriptItem::Commons { .. }))
-            {
+            if let Some(item) = plan.items.iter_mut().find(|i| matches!(i, ScriptItem::Commons { .. })) {
                 *item = ScriptItem::Commons { align, size };
             } else {
                 plan.items.push(ScriptItem::Commons { align, size });
@@ -435,14 +399,11 @@ pub fn bin_finish<'link>(inputs: BinInputs<'_, 'link>, core: BinCore<'link>) -> 
     }
     if !tls_commons.is_empty() {
         let flags = SHF_ALLOC | SHF_WRITE | bald_elf_types::SHF_TLS;
-        let place = opts
-            .script
-            .and_then(|sc| sc.place(sc.linker_file(), b".tcommon", flags));
+        let place = opts.script.and_then(|sc| sc.place(sc.linker_file(), b".tcommon", flags));
         let (name, command) = match place {
-            Some(bald_script_sections::Place::Into { name, rank, .. }) => (
-                name,
-                bald_layout_script_types::ScriptBindings::new(opts.script).command(rank),
-            ),
+            Some(bald_script_sections::Place::Into { name, rank, .. }) => {
+                (name, bald_layout_script_types::ScriptBindings::new(opts.script).command(rank))
+            }
             _ => (b".tbss".as_slice(), None),
         };
         let sec = match command {
@@ -462,8 +423,7 @@ pub fn bin_finish<'link>(inputs: BinInputs<'_, 'link>, core: BinCore<'link>) -> 
         osec.align = osec.align.max(alignment);
         osec.size = align_up(osec.size, alignment) + bytes;
         if let Some(plan) = script_plans.iter_mut().find(|p| p.out_sec == sec) {
-            plan.items
-                .push(ScriptItem::Align(plan.subalign.unwrap_or(alignment)));
+            plan.items.push(ScriptItem::Align(plan.subalign.unwrap_or(alignment)));
             plan.items.push(ScriptItem::Advance(bytes));
         }
     }
@@ -502,51 +462,34 @@ pub fn bin_finish<'link>(inputs: BinInputs<'_, 'link>, core: BinCore<'link>) -> 
             let merged = bald_gnu_properties::aarch64_attributes(&gnu_properties, big);
             (merged, b".ARM.attributes".as_slice())
         } else if machine == bald_elf_types::EM_ARM {
-            let (merged, summary) = bald_arm_attributes::merge_output(
-                files,
-                &riscv_attribute_inputs,
-                opts.lld,
-                |name, error| {
+            let (merged, summary) =
+                bald_arm_attributes::merge_output(files, &riscv_attribute_inputs, opts.lld, |name, error| {
                     if opts.lld {
                         diagnostics.warn(format_args!("{name}: invalid .ARM.attributes: {error}"));
                     }
-                },
-            )?;
+                })?;
             arm_attributes = Some(summary);
             (merged, b".ARM.attributes".as_slice())
         } else if matches!(machine, bald_elf_types::EM_PPC | bald_elf_types::EM_PPC64) {
             let merged = if opts.lld {
-                files[first.file().index()]
-                    .section_bytes(first.section().index())?
-                    .to_vec()
+                files[first.file().index()].section_bytes(first.section().index())?.to_vec()
             } else {
-                bald_ppc32_attributes::merge_attributes(
-                    files,
-                    &riscv_attribute_inputs,
-                    |name, error| {
-                        if opts.lld {
-                            diagnostics
-                                .warn(format_args!("{name}: invalid .gnu.attributes: {error}"));
-                        }
-                    },
-                )?
+                bald_ppc32_attributes::merge_attributes(files, &riscv_attribute_inputs, |name, error| {
+                    if opts.lld {
+                        diagnostics.warn(format_args!("{name}: invalid .gnu.attributes: {error}"));
+                    }
+                })?
             };
             (merged, b".gnu.attributes".as_slice())
         } else {
-            let merged =
-                merge_riscv_attributes(files, &riscv_attribute_inputs, opts.lld, |name, error| {
-                    if opts.lld {
-                        diagnostics
-                            .warn(format_args!("{name}: invalid .riscv.attributes: {error}"));
-                    }
-                })?;
+            let merged = merge_riscv_attributes(files, &riscv_attribute_inputs, opts.lld, |name, error| {
+                if opts.lld {
+                    diagnostics.warn(format_args!("{name}: invalid .riscv.attributes: {error}"));
+                }
+            })?;
             (merged, b".riscv.attributes".as_slice())
         };
-        let sh_type = if name == b".gnu.attributes" {
-            0x6fff_fff5
-        } else {
-            SHT_RISCV_ATTRIBUTES
-        };
+        let sh_type = if name == b".gnu.attributes" { 0x6fff_fff5 } else { SHT_RISCV_ATTRIBUTES };
         let sec = outsecs.get_sec(name, 0, sh_type);
         let osec = &mut outsecs.secs[sec];
         osec.flags = bald_layout_bin_names::attribute_flags(&script_plans, sec, osec.flags);
@@ -554,41 +497,29 @@ pub fn bin_finish<'link>(inputs: BinInputs<'_, 'link>, core: BinCore<'link>) -> 
         osec.size = attributes.len() as u64;
         Some(MetadataSection::new(sec, attributes))
     };
-    let gnu_property =
-        if gnu_properties.is_empty() || discarded_note(opts.script, b".note.gnu.property") {
-            None
-        } else {
-            let note_type = bald_layout_bin_names::property_type(files, &property_inputs);
-            let s = outsecs.get_sec(b".note.gnu.property", SHF_ALLOC, note_type);
-            let osec = &mut outsecs.secs[s];
-            osec.sh_type = note_type;
-            let align = if opts.elf32 { 4 } else { 8 };
-            osec.set_metadata_alignment(align);
-            let size = gnu_properties
-                .iter()
-                .map(|p| p.encoded_size(opts.elf32))
-                .sum::<u64>();
-            osec.size = 16 + size;
-            Some(MetadataSection::new(s, gnu_properties))
-        };
-    let sframe = bald_layout_bin_sframe::merge(
-        diagnostics,
-        files,
-        &mut placements,
-        &mut outsecs,
-        opts.sframe_relocation,
-    )?;
+    let gnu_property = if gnu_properties.is_empty() || discarded_note(opts.script, b".note.gnu.property") {
+        None
+    } else {
+        let note_type = bald_layout_bin_names::property_type(files, &property_inputs);
+        let s = outsecs.get_sec(b".note.gnu.property", SHF_ALLOC, note_type);
+        let osec = &mut outsecs.secs[s];
+        osec.sh_type = note_type;
+        let align = if opts.elf32 { 4 } else { 8 };
+        osec.set_metadata_alignment(align);
+        let size = gnu_properties.iter().map(|p| p.encoded_size(opts.elf32)).sum::<u64>();
+        osec.size = 16 + size;
+        Some(MetadataSection::new(s, gnu_properties))
+    };
+    let sframe =
+        bald_layout_bin_sframe::merge(diagnostics, files, &mut placements, &mut outsecs, opts.sframe_relocation)?;
     // /DISCARD/ takes synthetic notes too; warn if it discards the build ID.
     let discarded = |name: &[u8]| {
-        opts.script.and_then(|sc| sc.claim_linker_made(name))
-            == Some(bald_script_sections::Place::Discard)
+        opts.script.and_then(|sc| sc.claim_linker_made(name)) == Some(bald_script_sections::Place::Discard)
     };
     let build_id = build_id.filter(|_| {
         let gone = discarded(b".note.gnu.build-id");
         if gone {
-            diagnostics.warn(format_args!(
-                ".note.gnu.build-id section discarded, --build-id ignored"
-            ));
+            diagnostics.warn(format_args!(".note.gnu.build-id section discarded, --build-id ignored"));
         }
         !gone
     });
@@ -619,18 +550,17 @@ pub fn bin_finish<'link>(inputs: BinInputs<'_, 'link>, core: BinCore<'link>) -> 
         .transpose()?;
     // Android's four-byte memory-tagging mode and heap/stack policy.
     // LLD 23 writes this note only into AArch64 images.
-    let memtag = opts
-        .memtag
-        .note_bits(opts.aarch64 && !relocatable)
-        .filter(|_| !discarded(b".note.android.memtag"))
-        .map(|bits| {
-            let s = outsecs.get_sec(b".note.android.memtag", SHF_ALLOC, SHT_NOTE);
-            let osec = &mut outsecs.secs[s];
-            osec.set_metadata_alignment(4);
-            // namesz/descsz/type + "Android\0" + the four-byte descriptor.
-            osec.size = 12 + 8 + 4;
-            MetadataSection::new(s, bits)
-        });
+    let memtag =
+        opts.memtag.note_bits(opts.aarch64 && !relocatable).filter(|_| !discarded(b".note.android.memtag")).map(
+            |bits| {
+                let s = outsecs.get_sec(b".note.android.memtag", SHF_ALLOC, SHT_NOTE);
+                let osec = &mut outsecs.secs[s];
+                osec.set_metadata_alignment(4);
+                // namesz/descsz/type + "Android\0" + the four-byte descriptor.
+                osec.size = 12 + 8 + 4;
+                MetadataSection::new(s, bits)
+            },
+        );
     let metadata = MetadataLayout {
         build_id,
         package,
@@ -642,16 +572,11 @@ pub fn bin_finish<'link>(inputs: BinInputs<'_, 'link>, core: BinCore<'link>) -> 
                     bald_aarch64_encoding::GNU_PROPERTY_AARCH64_FEATURE_1_BTI,
                 )
             } else if opts.x86 {
-                (
-                    bald_elf_types::GNU_PROPERTY_X86_FEATURE_1_AND,
-                    bald_elf_types::GNU_PROPERTY_X86_FEATURE_1_IBT,
-                )
+                (bald_elf_types::GNU_PROPERTY_X86_FEATURE_1_AND, bald_elf_types::GNU_PROPERTY_X86_FEATURE_1_IBT)
             } else {
                 return false;
             };
-            note.value
-                .iter()
-                .any(|property| property.kind == kind && property.value & bit != 0)
+            note.value.iter().any(|property| property.kind == kind && property.value & bit != 0)
         }),
         gnu_property,
         riscv_attributes,
@@ -659,10 +584,7 @@ pub fn bin_finish<'link>(inputs: BinInputs<'_, 'link>, core: BinCore<'link>) -> 
         sframe,
     };
     mark_metadata_storage(files, &metadata, &mut script_plans, &mut outsecs.secs);
-    if script_plans
-        .iter()
-        .any(|plan| plan.input_policy & (16 | 64) != 0)
-    {
+    if script_plans.iter().any(|plan| plan.input_policy & (16 | 64) != 0) {
         bald_layout_script_input_order::order(
             &mut script_plans,
             files,
@@ -681,12 +603,8 @@ pub fn bin_finish<'link>(inputs: BinInputs<'_, 'link>, core: BinCore<'link>) -> 
         &mut placements,
         merge.len(),
         script_merge::Policy {
-            script: opts
-                .script
-                .filter(|_| !relocatable && core_options.mode.merge_sections()),
-            gc: opts
-                .gc_sections
-                .then_some((resolution, merge_roots.unwrap_or(&[]))),
+            script: opts.script.filter(|_| !relocatable && core_options.mode.merge_sections()),
+            gc: opts.gc_sections.then_some((resolution, merge_roots.unwrap_or(&[]))),
         },
     )?;
     let own = hosted::own_contents(&outsecs, &script_plans);
@@ -700,12 +618,7 @@ pub fn bin_finish<'link>(inputs: BinInputs<'_, 'link>, core: BinCore<'link>) -> 
         rebase_commons,
     )?;
     if metadata.riscv_attributes.is_some() {
-        bald_layout_script_pass::initialize_attribute_hosts(
-            &mut script_plans,
-            &mut outsecs.secs,
-            &own,
-            opts.script,
-        )?;
+        bald_layout_script_pass::initialize_attribute_hosts(&mut script_plans, &mut outsecs.secs, &own, opts.script)?;
     }
     hosted::restore_own(&mut outsecs, own);
     let (mut merge, mut merge_inputs, mut merge_writes) = (merge, merge_inputs, merge_writes);

@@ -16,20 +16,10 @@ fn import_traversal_permutations_preserve_identity_but_object_order_does_not() {
     let a = [b"machine".as_slice(), b"first.dll", b"function"];
     let b = [b"machine".as_slice(), b"second.dll", b"data"];
     let c = [b"other-machine".as_slice(), b"first.dll", b"data"];
-    for imports in [
-        [&a[..], &b[..], &c[..]],
-        [&b[..], &c[..], &a[..]],
-        [&c[..], &a[..], &b[..]],
-    ] {
-        assert_eq!(
-            hash(&[b"one", b"two"], &imports),
-            hash(&[b"one", b"two"], &[&a, &b, &c])
-        );
+    for imports in [[&a[..], &b[..], &c[..]], [&b[..], &c[..], &a[..]], [&c[..], &a[..], &b[..]]] {
+        assert_eq!(hash(&[b"one", b"two"], &imports), hash(&[b"one", b"two"], &[&a, &b, &c]));
     }
-    assert_ne!(
-        hash(&[b"one", b"two"], &[&a]),
-        hash(&[b"two", b"one"], &[&a])
-    );
+    assert_ne!(hash(&[b"one", b"two"], &[&a]), hash(&[b"two", b"one"], &[&a]));
 }
 #[test]
 fn record_multiplicity_and_field_boundaries_remain_observable() {

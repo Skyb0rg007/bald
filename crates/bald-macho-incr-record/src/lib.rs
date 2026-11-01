@@ -26,8 +26,7 @@ pub fn record(uuid: [u8; 16], source: &PatchSource<'_>) -> Option<IncrState> {
         .flat_map(|(object_index, object)| {
             (object.sections.iter().enumerate()).filter_map(move |(atom_index, atom)| {
                 let id = AtomId::from_indices_unchecked(object_index, atom_index);
-                (atom.segname == "__TEXT" && atom.sectname == "__eh_frame")
-                    .then_some((id, atom.size))
+                (atom.segname == "__TEXT" && atom.sectname == "__eh_frame").then_some((id, atom.size))
             })
         })
         .filter(|&(id, _)| source.placements.get(id).is_some() && !folded.contains(&id))
@@ -44,9 +43,7 @@ pub fn record(uuid: [u8; 16], source: &PatchSource<'_>) -> Option<IncrState> {
         let by_atom = atom_symbols(object);
         let mut ranks: FxHashMap<(&str, &str), usize> = FxHashMap::default();
         for (atom_index, atom) in object.sections.iter().enumerate() {
-            let rank = ranks
-                .entry((atom.segname.as_str(), atom.sectname.as_str()))
-                .or_default();
+            let rank = ranks.entry((atom.segname.as_str(), atom.sectname.as_str())).or_default();
             *rank += 1;
             let id = AtomId::from_indices_unchecked(object_index, atom_index);
             let Some(placement) = source.placements.get(id) else {
@@ -73,19 +70,13 @@ pub fn record(uuid: [u8; 16], source: &PatchSource<'_>) -> Option<IncrState> {
         let mut seen = FxHashSet::default();
         let live_symbols = link.dead_strip.then(|| {
             bald_macho_incr_live::imports::live_symbols(object, |section| {
-                source
-                    .placements
-                    .get(AtomId::from_indices_unchecked(object_index, section))
-                    .is_some()
+                source.placements.get(AtomId::from_indices_unchecked(object_index, section)).is_some()
             })
         });
         let (mut refs, mut weak_refs) = bald_macho_incr_live::imports::references(
             object,
             |symbol_index| {
-                let name = link.object_names.get(InputSymbolId::from_indices_unchecked(
-                    object_index,
-                    symbol_index,
-                ));
+                let name = link.object_names.get(InputSymbolId::from_indices_unchecked(object_index, symbol_index));
                 allocated(&mut cursor, link, name, &object.symbols[symbol_index]);
                 if link.imports.objc_stub.contains_key(&name) {
                     return None;
@@ -106,19 +97,12 @@ pub fn record(uuid: [u8; 16], source: &PatchSource<'_>) -> Option<IncrState> {
             &link.imports.objc_stub,
             object_index,
         );
-        bald_macho_incr_refs::slots::objc_references(
-            &mut refs,
-            &mut weak_refs,
-            !selector_refs.is_empty(),
-        );
+        bald_macho_incr_refs::slots::objc_references(&mut refs, &mut weak_refs, !selector_refs.is_empty());
         states.push(ObjectState {
             commons: bald_macho_incr_refs::commons::shape(object, |name| {
-                link.names.find(name).is_some_and(|name| {
-                    matches!(
-                        link.globals.get(&name),
-                        Some(bald_macho_core::Def::Common { .. })
-                    )
-                })
+                link.names
+                    .find(name)
+                    .is_some_and(|name| matches!(link.globals.get(&name), Some(bald_macho_core::Def::Common { .. })))
             }),
             selector_refs,
             name: object.name.clone(),
@@ -127,10 +111,7 @@ pub fn record(uuid: [u8; 16], source: &PatchSource<'_>) -> Option<IncrState> {
             weak_refs,
             weak_copies: (bald_macho_incr_live::weak::weak_copies(object))
                 .map(|(symbol_index, hidden)| {
-                    let name = link.object_names.get(InputSymbolId::from_indices_unchecked(
-                        object_index,
-                        symbol_index,
-                    ));
+                    let name = link.object_names.get(InputSymbolId::from_indices_unchecked(object_index, symbol_index));
                     (name_string(link, name), hidden)
                 })
                 .collect(),
@@ -141,13 +122,7 @@ pub fn record(uuid: [u8; 16], source: &PatchSource<'_>) -> Option<IncrState> {
     for (index, section) in link.sections.iter().enumerate() {
         let (slots, width): (Vec<u64>, u64) = match section.sectname.as_str() {
             "__stubs" => (
-                (link
-                    .imports
-                    .stub
-                    .values()
-                    .chain(link.imports.weak_stub.values())
-                    .copied())
-                .collect(),
+                (link.imports.stub.values().chain(link.imports.weak_stub.values()).copied()).collect(),
                 u64::from(section.reserved2.max(1)),
             ),
             "__got" => (
@@ -163,19 +138,11 @@ pub fn record(uuid: [u8; 16], source: &PatchSource<'_>) -> Option<IncrState> {
             ),
             _ => continue,
         };
-        cursor[index] = slots
-            .iter()
-            .map(|&slot| slot - section.addr + width)
-            .max()
-            .unwrap_or(0);
+        cursor[index] = slots.iter().map(|&slot| slot - section.addr + width).max().unwrap_or(0);
     }
     let arch = (objects.first()).and_then(|o| bald_macho_core::Arch::from_cputype(o.cputype));
     let mut objc = bald_macho_incr_refs::slots::objc(link, &cursor, arch);
-    objc.count(
-        states
-            .iter()
-            .flat_map(|object| object.selector_refs.values()),
-    );
+    objc.count(states.iter().flat_map(|object| object.selector_refs.values()));
     let sections = (link.sections.iter().zip(cursor))
         .map(|(section, cursor)| SectionState {
             segname: section.segname.clone(),
@@ -197,9 +164,7 @@ pub fn record(uuid: [u8; 16], source: &PatchSource<'_>) -> Option<IncrState> {
         sections,
         globals: bald_macho_incr_refs::globals(source, link),
         imports: bald_macho_incr_refs::slots::imports(link, &objc),
-        local_got: (link.imports.local_got.iter())
-            .map(|(&name, &slot)| (name_string(link, name), slot))
-            .collect(),
+        local_got: (link.imports.local_got.iter()).map(|(&name, &slot)| (name_string(link, name), slot)).collect(),
         local_symbol_slots: bald_macho_incr_refs::slots::record(link)?,
         objects: states,
     })

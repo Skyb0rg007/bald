@@ -40,11 +40,8 @@ pub(super) fn inherit<'a>(
             }
         }
     }
-    let mut pending: Vec<_> = visibility
-        .iter()
-        .enumerate()
-        .filter_map(|(index, &value)| (value != 0).then_some(index))
-        .collect();
+    let mut pending: Vec<_> =
+        visibility.iter().enumerate().filter_map(|(index, &value)| (value != 0).then_some(index)).collect();
     while let Some(source) = pending.pop() {
         let mut edge = heads[source];
         while edge != usize::MAX {

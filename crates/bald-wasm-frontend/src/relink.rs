@@ -30,11 +30,7 @@ fn caching(opts: &Options) -> Option<bald_env::CacheMode> {
 
 /// The session that keys this link's cache by its command line and the
 /// linker binary, or `None` when caching is off.
-pub fn open<'link>(
-    storage: &'link LinkStorage,
-    opts: &Options,
-    argv: &[&str],
-) -> Option<CacheSession<'link>> {
+pub fn open<'link>(storage: &'link LinkStorage, opts: &Options, argv: &[&str]) -> Option<CacheSession<'link>> {
     let mode = caching(opts)?;
     let hash = args_hash(argv, opts.aux_hash);
     // No rename proof: the rename key is the strict one.
@@ -55,10 +51,7 @@ fn args_hash(argv: &[&str], aux_hash: u64) -> u64 {
         mix(&[0]);
     }
     mix(&aux_hash.to_le_bytes());
-    if let Some(metadata) = std::env::current_exe()
-        .ok()
-        .and_then(|exe| std::fs::metadata(exe).ok())
-    {
+    if let Some(metadata) = std::env::current_exe().ok().and_then(|exe| std::fs::metadata(exe).ok()) {
         let modified = metadata
             .modified()
             .ok()
@@ -107,10 +100,7 @@ pub fn try_fast(
         }
         return false;
     }
-    let map = opts
-        .map
-        .as_ref()
-        .map(|_| bald_relink_artifact::load(cache.read()));
+    let map = opts.map.as_ref().map(|_| bald_relink_artifact::load(cache.read()));
     if matches!(map, Some(None)) {
         if opts.stats {
             eprintln!("bald: fast relink declined: side-output contract: no valid recorded map");
@@ -118,10 +108,8 @@ pub fn try_fast(
         return false;
     }
     let replay_map = |replacement: Option<&[u8]>| -> bool {
-        let Some((path, bytes)) = opts
-            .map
-            .as_ref()
-            .zip(replacement.or_else(|| map.as_ref().and_then(|v| v.as_deref())))
+        let Some((path, bytes)) =
+            opts.map.as_ref().zip(replacement.or_else(|| map.as_ref().and_then(|v| v.as_deref())))
         else {
             return true;
         };
@@ -162,13 +150,7 @@ pub fn try_fast(
             }
         }
         ForeignVerdict::Changed(changes) if opts.record_patch => {
-            match bald_wasm_incr::patch(
-                context,
-                cache,
-                opts,
-                &changes,
-                map.as_ref().and_then(|v| v.as_deref()),
-            ) {
+            match bald_wasm_incr::patch(context, cache, opts, &changes, map.as_ref().and_then(|v| v.as_deref())) {
                 Ok(replacement) => {
                     if replay_map(replacement.as_deref()) {
                         timer.phase("patch-link");
@@ -242,9 +224,7 @@ pub fn record(
     let path = bald_wasm_incr_snapshot::path_beside(cache_path);
     let saved = placed
         .filter(|_| bald_input_cache_state::null_allowed(cache.read()))
-        .and_then(|placed| {
-            bald_wasm_incr_snapshot::record::record_output(&opts.output, files, placed)?.save(&path)
-        });
+        .and_then(|placed| bald_wasm_incr_snapshot::record::record_output(&opts.output, files, placed)?.save(&path));
     if saved.is_none() {
         let _ = std::fs::remove_file(&path);
     }

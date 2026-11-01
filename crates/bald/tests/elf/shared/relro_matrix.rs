@@ -26,9 +26,7 @@ fn elf_page_sizes() -> impl Iterator<Item = usize> {
     eprintln!("RELRO kernel page size: {kernel_page}");
     // ELF LOAD offsets/addresses must be congruent at the kernel's page size.
     // A user-requested maximum page size below it is not a portable image.
-    [4096, 16384, 65536]
-        .into_iter()
-        .filter(move |page| *page as u64 >= kernel_page)
+    [4096, 16384, 65536].into_iter().filter(move |page| *page as u64 >= kernel_page)
 }
 
 const PROBE: &str = r#"
@@ -108,16 +106,11 @@ fn fixture(t: &TestDir, page: usize, size: usize, tail: &str) {
         last = size - 1,
     );
     if tail == "data" {
-        source.push_str(&format!(
-            "char data_bytes[{size}] = {{[0] = 7, [{}] = 8}};\n",
-            size - 1,
-        ));
+        source.push_str(&format!("char data_bytes[{size}] = {{[0] = 7, [{}] = 8}};\n", size - 1,));
     } else if tail == "bss" {
         source.push_str(&format!("char bss_bytes[{size}];\n"));
     } else if tail == "tls" {
-        source.push_str(&format!(
-            "__thread char tls_bytes[{size}] __attribute__((aligned({page})));\n"
-        ));
+        source.push_str(&format!("__thread char tls_bytes[{size}] __attribute__((aligned({page})));\n"));
     }
     std::fs::write(t.path("lib.c"), source).unwrap();
     checked(Command::new("gcc").current_dir(t.dir.path()).args([
@@ -151,13 +144,8 @@ fn check_mapping(t: &TestDir, relro: bool, page: usize) {
         let hex = |i: usize| u64::from_str_radix(f[i].trim_start_matches("0x"), 16).unwrap();
         (hex(2), hex(2) + hex(5))
     };
-    let protected = headers
-        .lines()
-        .find(|l| l.trim_start().starts_with("GNU_RELRO "));
-    for load in headers
-        .lines()
-        .filter(|l| l.trim_start().starts_with("LOAD "))
-    {
+    let protected = headers.lines().find(|l| l.trim_start().starts_with("GNU_RELRO "));
+    for load in headers.lines().filter(|l| l.trim_start().starts_with("LOAD ")) {
         let f: Vec<_> = load.split_whitespace().collect();
         let hex = |i: usize| u64::from_str_radix(f[i].trim_start_matches("0x"), 16).unwrap();
         let align = u64::from_str_radix(f.last().unwrap().trim_start_matches("0x"), 16).unwrap();
@@ -169,23 +157,15 @@ fn check_mapping(t: &TestDir, relro: bool, page: usize) {
     assert_eq!(protected.is_some(), relro, "{headers}");
     if let Some(protected) = protected {
         let (start, end) = range(protected);
-        assert_eq!(
-            end % page as u64,
-            0,
-            "RELRO ends before its maximum-page boundary: {headers}"
-        );
+        assert_eq!(end % page as u64, 0, "RELRO ends before its maximum-page boundary: {headers}");
         // LOAD mappings are rounded by the running kernel, independently of
         // ELF p_align. Do not reject valid sub-page tails on a 4 KiB kernel.
         let kernel_page = kernel_page_size();
         assert!(
-            headers
-                .lines()
-                .filter(|l| l.trim_start().starts_with("LOAD "))
-                .any(|l| {
-                    let (lo, hi) = range(l);
-                    lo / kernel_page <= start / kernel_page
-                        && end / kernel_page <= hi.div_ceil(kernel_page)
-                }),
+            headers.lines().filter(|l| l.trim_start().starts_with("LOAD ")).any(|l| {
+                let (lo, hi) = range(l);
+                lo / kernel_page <= start / kernel_page && end / kernel_page <= hi.div_ceil(kernel_page)
+            }),
             "RELRO extends beyond LOAD: {headers}"
         );
     }
@@ -193,22 +173,13 @@ fn check_mapping(t: &TestDir, relro: bool, page: usize) {
 
 fn prepare_probe(t: &TestDir) {
     std::fs::write(t.path("probe.c"), PROBE).unwrap();
-    checked(Command::new("gcc").current_dir(t.dir.path()).args([
-        "probe.c",
-        "-rdynamic",
-        "-ldl",
-        "-o",
-        "probe",
-    ]));
+    checked(Command::new("gcc").current_dir(t.dir.path()).args(["probe.c", "-rdynamic", "-ldl", "-o", "probe"]));
 }
 
 fn default_script(t: &TestDir, binding: &str) {
     let output = checked(Command::new("ld").args(["-shared", "-z", binding, "--verbose"]));
     let text = String::from_utf8(output.stdout).unwrap();
-    let script = text
-        .split("==================================================")
-        .nth(1)
-        .unwrap();
+    let script = text.split("==================================================").nth(1).unwrap();
     std::fs::write(t.path("layout.ld"), script).unwrap();
 }
 
@@ -223,15 +194,7 @@ struct Case<'a> {
 }
 
 fn link_and_probe(t: &TestDir, case: Case<'_>) {
-    let Case {
-        page,
-        size,
-        gc,
-        binding,
-        relro,
-        script,
-        tail,
-    } = case;
+    let Case { page, size, gc, binding, relro, script, tail } = case;
     let mut cmd = Command::new(bald_executable());
     cmd.current_dir(t.dir.path()).args([
         "--no-fork",
@@ -290,21 +253,8 @@ fn relro_boundaries_and_permissions() {
                 for tail in ["none", "data", "bss", "tls"] {
                     fixture(&t, page, size, tail);
                     for gc in [false, true] {
-                        eprintln!(
-                            "RELRO case: page={page} size={size} tail={tail} gc={gc} script={script}"
-                        );
-                        link_and_probe(
-                            &t,
-                            Case {
-                                page,
-                                size,
-                                gc,
-                                binding: "now",
-                                relro: true,
-                                script,
-                                tail,
-                            },
-                        );
+                        eprintln!("RELRO case: page={page} size={size} tail={tail} gc={gc} script={script}");
+                        link_and_probe(&t, Case { page, size, gc, binding: "now", relro: true, script, tail });
                     }
                 }
             }
@@ -327,21 +277,8 @@ fn lazy_binding_and_norelro_permissions() {
             for relro in [false, true] {
                 for page in elf_page_sizes() {
                     fixture(&t, page, page + 1, "data");
-                    eprintln!(
-                        "RELRO binding: page={page} binding={binding} relro={relro} script={script}"
-                    );
-                    link_and_probe(
-                        &t,
-                        Case {
-                            page,
-                            size: page + 1,
-                            gc: true,
-                            binding,
-                            relro,
-                            script,
-                            tail: "data",
-                        },
-                    );
+                    eprintln!("RELRO binding: page={page} binding={binding} relro={relro} script={script}");
+                    link_and_probe(&t, Case { page, size: page + 1, gc: true, binding, relro, script, tail: "data" });
                 }
             }
         }
@@ -357,13 +294,7 @@ fn script_relro_uses_data_segment_maximum_like_gnu_ld() {
     fixture(&t, 4096, 4097, "data");
     default_script(&t, "now");
     let default = std::fs::read_to_string(t.path("layout.ld")).unwrap();
-    assert_eq!(
-        default
-            .lines()
-            .filter(|line| line.contains("DATA_SEGMENT_ALIGN"))
-            .count(),
-        1
-    );
+    assert_eq!(default.lines().filter(|line| line.contains("DATA_SEGMENT_ALIGN")).count(), 1);
     for maximum in [16384, 65536] {
         let script = default
             .lines()
@@ -394,19 +325,12 @@ fn script_relro_uses_data_segment_maximum_like_gnu_ld() {
                 "lib.so",
             ]));
             let headers = readelf_stdout(&["-lW"], &t.path("lib.so"));
-            let relro = headers
-                .lines()
-                .find(|line| line.trim_start().starts_with("GNU_RELRO "))
-                .unwrap();
+            let relro = headers.lines().find(|line| line.trim_start().starts_with("GNU_RELRO ")).unwrap();
             let fields: Vec<_> = relro.split_whitespace().collect();
-            let hex =
-                |i: usize| u64::from_str_radix(fields[i].trim_start_matches("0x"), 16).unwrap();
+            let hex = |i: usize| u64::from_str_radix(fields[i].trim_start_matches("0x"), 16).unwrap();
             ends.push(hex(2) + hex(5));
         }
-        assert_eq!(
-            ends[0], ends[1],
-            "GNU/Bald RELRO ends differ for DATA_SEGMENT_ALIGN({maximum}, 4096)"
-        );
+        assert_eq!(ends[0], ends[1], "GNU/Bald RELRO ends differ for DATA_SEGMENT_ALIGN({maximum}, 4096)");
         assert_eq!(ends[1] % maximum, 0);
     }
 }

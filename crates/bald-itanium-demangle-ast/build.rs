@@ -5,11 +5,7 @@ use std::path::Path;
 fn rows(name: &str) -> Vec<Vec<String>> {
     let path = format!("src/tables/{name}.tsv");
     println!("cargo:rerun-if-changed={path}");
-    std::fs::read_to_string(path)
-        .unwrap()
-        .lines()
-        .map(|row| row.split('\t').map(str::to_owned).collect())
-        .collect()
+    std::fs::read_to_string(path).unwrap().lines().map(|row| row.split('\t').map(str::to_owned).collect()).collect()
 }
 fn main() {
     let mut names = Names::default();
@@ -26,10 +22,7 @@ fn main() {
         assert_eq!(row.len(), 3);
         let bytes: [u8; 2] = row[0].as_bytes().try_into().unwrap();
         let code = u16::from_be_bytes(bytes);
-        assert!(
-            previous.is_none_or(|last| last < code),
-            "operator ABI codes must be sorted and unique"
-        );
+        assert!(previous.is_none_or(|last| last < code), "operator ABI codes must be sorted and unique");
         previous = Some(code);
         let code_span = names.intern(&row[0]);
         let name_span = names.intern(&row[1]);

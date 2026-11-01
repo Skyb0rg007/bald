@@ -25,11 +25,7 @@ fn merged_end_labels_and_section_addends_keep_their_addresses() {
             } else {
                 "endstr".to_owned()
             };
-            let label = if binding == "section" {
-                String::new()
-            } else {
-                format!(".{binding} endstr\nendstr:\n")
-            };
+            let label = if binding == "section" { String::new() } else { format!(".{binding} endstr\nendstr:\n") };
             // The indirect-only consumer makes the end reference itself
             // responsible for retaining the last fragment under GC.
             for direct_tail_reference in [true, false] {
@@ -64,12 +60,7 @@ fn merged_end_labels_and_section_addends_keep_their_addresses() {
                             command.arg("--gc-sections");
                         }
                         output_ok(
-                            command
-                                .env("BALD_CACHE", "off")
-                                .arg("--emit-relocs")
-                                .arg(&object)
-                                .arg("-o")
-                                .arg(&image),
+                            command.env("BALD_CACHE", "off").arg("--emit-relocs").arg(&object).arg("-o").arg(&image),
                             "link merge end label",
                         );
                         assert_eq!(
@@ -109,13 +100,7 @@ fn relative_end_pointers_in_shared_libraries_are_relocated() {
     )
     .unwrap();
     let consumer = t.path("load");
-    output_ok(
-        Command::new("cc")
-            .arg(&source)
-            .args(["-ldl", "-o"])
-            .arg(&consumer),
-        "compile merged pointer consumer",
-    );
+    output_ok(Command::new("cc").arg(&source).args(["-ldl", "-o"]).arg(&consumer), "compile merged pointer consumer");
     for target in ["endstr", ".rodata.str1.1+6"] {
         let object = t.obj(
             "library.s",
@@ -140,18 +125,10 @@ fn relative_end_pointers_in_shared_libraries_are_relocated() {
                 command
             };
             output_ok(
-                command
-                    .env("BALD_CACHE", "off")
-                    .arg("-shared")
-                    .arg(&object)
-                    .arg("-o")
-                    .arg(&library),
+                command.env("BALD_CACHE", "off").arg("-shared").arg(&object).arg("-o").arg(&library),
                 "link relative merged pointer",
             );
-            output_ok(
-                Command::new(&consumer).arg(&library),
-                "load relative merged pointer",
-            );
+            output_ok(Command::new(&consumer).arg(&library), "load relative merged pointer");
         }
     }
 }

@@ -4,21 +4,14 @@ use std::borrow::Cow;
 mod reference;
 
 fn check(input: &[u8]) {
-    let prefix = || {
-        (
-            Cow::Borrowed(b"KEEP".as_slice()),
-            Some(Cow::Borrowed(b"old".as_slice())),
-        )
-    };
+    let prefix = || (Cow::Borrowed(b"KEEP".as_slice()), Some(Cow::Borrowed(b"old".as_slice())));
     let mut actual: Vec<Directive<'_>> = vec![prefix()];
     let mut expected = vec![prefix()];
     append(input, &mut actual);
     reference::append(input, &mut expected);
     assert_eq!(actual, expected, "input {input:?}");
     for (actual, expected) in actual.iter().zip(&expected) {
-        for (a, b) in
-            std::iter::once((&actual.0, &expected.0)).chain(actual.1.iter().zip(&expected.1))
-        {
+        for (a, b) in std::iter::once((&actual.0, &expected.0)).chain(actual.1.iter().zip(&expected.1)) {
             assert_eq!(matches!(a, Cow::Borrowed(_)), matches!(b, Cow::Borrowed(_)));
             if let (Cow::Borrowed(a), Cow::Borrowed(b)) = (a, b)
                 && !a.is_empty()

@@ -19,11 +19,10 @@ pub mod site;
 use anyhow::Result;
 
 use bald_elf_types::{
-    R_386_8, R_386_16, R_386_32, R_386_GOT32, R_386_GOT32X, R_386_GOTOFF, R_386_GOTPC, R_386_NONE,
-    R_386_PC8, R_386_PC16, R_386_PC32, R_386_PLT32, R_386_SIZE32, R_386_TLS_DESC_CALL,
-    R_386_TLS_GD, R_386_TLS_GD_32, R_386_TLS_GOTDESC, R_386_TLS_GOTIE, R_386_TLS_IE,
-    R_386_TLS_IE_32, R_386_TLS_LDM, R_386_TLS_LDM_32, R_386_TLS_LDO_32, R_386_TLS_LE,
-    R_386_TLS_LE_32,
+    R_386_8, R_386_16, R_386_32, R_386_GOT32, R_386_GOT32X, R_386_GOTOFF, R_386_GOTPC, R_386_NONE, R_386_PC8,
+    R_386_PC16, R_386_PC32, R_386_PLT32, R_386_SIZE32, R_386_TLS_DESC_CALL, R_386_TLS_GD, R_386_TLS_GD_32,
+    R_386_TLS_GOTDESC, R_386_TLS_GOTIE, R_386_TLS_IE, R_386_TLS_IE_32, R_386_TLS_LDM, R_386_TLS_LDM_32,
+    R_386_TLS_LDO_32, R_386_TLS_LE, R_386_TLS_LE_32,
 };
 
 fn check_range(v: i64, bits: u32, signed: bool, lld: bool) -> bool {
@@ -88,9 +87,7 @@ pub fn apply(dst: &mut [u8], input: ApplyInput, err: &dyn Fn(&str) -> anyhow::Er
         return Err(err("has out-of-bounds offset"));
     }
     let slot = |what: &str| -> Result<i64> {
-        got_slot
-            .map(|v| v as i64)
-            .ok_or_else(|| err(&format!("{what} without a GOT slot")))
+        got_slot.map(|v| v as i64).ok_or_else(|| err(&format!("{what} without a GOT slot")))
     };
     match rtype {
         R_386_NONE => {}
@@ -141,11 +138,7 @@ pub fn apply(dst: &mut [u8], input: ApplyInput, err: &dyn Fn(&str) -> anyhow::Er
         // no base register in the instruction, the slot's own address (the
         // scan refuses that form in a PIC image).
         R_386_GOT32 | R_386_GOT32X => {
-            let base = if bald_elf_i386::got32_has_base(dst, off as u64) {
-                got
-            } else {
-                0
-            };
+            let base = if bald_elf_i386::got32_has_base(dst, off as u64) { got } else { 0 };
             let v = slot("R_386_GOT32")? - base + a;
             write32(dst, off, v as u32);
         }
@@ -162,8 +155,7 @@ pub fn apply(dst: &mut [u8], input: ApplyInput, err: &dyn Fn(&str) -> anyhow::Er
         // slot. `_32` spells the slot's offset from the GOT base, the plain
         // form its absolute address.
         R_386_TLS_GOTIE if got_slot.is_none() => {
-            let modrm = desc_lea_operand(dst, off)
-                .ok_or_else(|| err("is not in a movl, addl or subl TLS load"))?;
+            let modrm = desc_lea_operand(dst, off).ok_or_else(|| err("is not in a movl, addl or subl TLS load"))?;
             let sub = dst[off - 2] == 0x2b;
             dst[off - 2] = if dst[off - 2] == 0x8b { 0xc7 } else { 0x81 };
             dst[off - 1] = (if sub { 0xe8 } else { 0xc0 }) | ((modrm >> 3) & 7);

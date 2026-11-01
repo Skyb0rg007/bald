@@ -330,23 +330,14 @@ fn test_char_range_inclusive_at_surrogate_boundary() {
 #[cfg(target_pointer_width = "64")]
 fn test_u32_opt_len() {
     assert_eq!(Some(101), (0..=100u32).into_par_iter().opt_len());
-    assert_eq!(
-        Some(u32::MAX as usize),
-        (0..=u32::MAX - 1).into_par_iter().opt_len()
-    );
-    assert_eq!(
-        Some(u32::MAX as usize + 1),
-        (0..=u32::MAX).into_par_iter().opt_len()
-    );
+    assert_eq!(Some(u32::MAX as usize), (0..=u32::MAX - 1).into_par_iter().opt_len());
+    assert_eq!(Some(u32::MAX as usize + 1), (0..=u32::MAX).into_par_iter().opt_len());
 }
 
 #[test]
 fn test_u64_opt_len() {
     assert_eq!(Some(101), (0..=100u64).into_par_iter().opt_len());
-    assert_eq!(
-        Some(usize::MAX),
-        (0..=usize::MAX as u64 - 1).into_par_iter().opt_len()
-    );
+    assert_eq!(Some(usize::MAX), (0..=usize::MAX as u64 - 1).into_par_iter().opt_len());
     assert_eq!(None, (0..=usize::MAX as u64).into_par_iter().opt_len());
     assert_eq!(None, (0..=u64::MAX).into_par_iter().opt_len());
 }
@@ -354,10 +345,7 @@ fn test_u64_opt_len() {
 #[test]
 fn test_u128_opt_len() {
     assert_eq!(Some(101), (0..=100u128).into_par_iter().opt_len());
-    assert_eq!(
-        Some(usize::MAX),
-        (0..=usize::MAX as u128 - 1).into_par_iter().opt_len()
-    );
+    assert_eq!(Some(usize::MAX), (0..=usize::MAX as u128 - 1).into_par_iter().opt_len());
     assert_eq!(None, (0..=usize::MAX as u128).into_par_iter().opt_len());
     assert_eq!(None, (0..=u128::MAX).into_par_iter().opt_len());
 }
@@ -391,8 +379,5 @@ fn test_issue_833() {
     let pos = (0..=100).into_par_iter().position_any(|x| x == 50i16);
     assert_eq!(pos, Some(50usize));
 
-    assert!((0..=100)
-        .into_par_iter()
-        .zip(0..=100)
-        .all(|(a, b)| i16::eq(&a, &b)));
+    assert!((0..=100).into_par_iter().zip(0..=100).all(|(a, b)| i16::eq(&a, &b)));
 }

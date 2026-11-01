@@ -3,11 +3,7 @@ use anyhow::Result;
 use bald_wasm_definitions::definitions::Definitions;
 use bald_wasm_object::object::{Import, Object};
 
-pub fn resolve<'a>(
-    objects: &mut Vec<Object<'a>>,
-    active: &mut Vec<bool>,
-    defs: &mut Definitions<'a>,
-) -> Result<()> {
+pub fn resolve<'a>(objects: &mut Vec<Object<'a>>, active: &mut Vec<bool>, defs: &mut Definitions<'a>) -> Result<()> {
     let mut imports = Vec::new();
     for (oi, object) in objects.iter().enumerate().filter(|(oi, _)| active[*oi]) {
         if object.shared_weak.is_empty() {
@@ -37,10 +33,7 @@ pub fn resolve<'a>(
             } else {
                 0
             };
-            defs.insert(
-                symbol.name,
-                (objects.len() + imports.len(), proxy.symbols.len()),
-            );
+            defs.insert(symbol.name, (objects.len() + imports.len(), proxy.symbols.len()));
             proxy.symbols.push(imported);
         }
         if !proxy.symbols.is_empty() {

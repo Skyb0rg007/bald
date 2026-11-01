@@ -16,43 +16,19 @@ fn target_width_and_byte_order_do_not_change_pc_relative_coordinates() {
             for base in [0u64, 0x10000, 0x7fff_ffff, 0xffff_fff0] {
                 for delta in [0u32, 1, 0x7fff_ffff, 0x8000_0000, 0xffff_ffff] {
                     for signed in [false, true] {
-                        let mut bytes = if big {
-                            delta.to_be_bytes()
-                        } else {
-                            delta.to_le_bytes()
-                        }
-                        .to_vec();
+                        let mut bytes = if big { delta.to_be_bytes() } else { delta.to_le_bytes() }.to_vec();
                         bytes.extend_from_slice(&[0; 4]);
-                        let displacement = if signed {
-                            i64::from(delta as i32)
-                        } else {
-                            i64::from(delta)
-                        };
+                        let displacement = if signed { i64::from(delta as i32) } else { i64::from(delta) };
                         let expected = base.wrapping_add_signed(displacement);
-                        let expected = if word == 4 {
-                            expected & 0xffff_ffff
-                        } else {
-                            expected
-                        };
+                        let expected = if word == 4 { expected & 0xffff_ffff } else { expected };
                         let encoding = if signed { 0x1b } else { 0x13 };
-                        let (pc, empty) =
-                            decode_pc_begin_in(&bytes, encoding, base, word, big).unwrap();
-                        assert_eq!(
-                            pc, expected,
-                            "big={big} word={word} base={base:x} delta={delta:x}"
-                        );
+                        let (pc, empty) = decode_pc_begin_in(&bytes, encoding, base, word, big).unwrap();
+                        assert_eq!(pc, expected, "big={big} word={word} base={base:x} delta={delta:x}");
                         assert!(empty);
                         bytes[7] = 1;
-                        assert!(
-                            !decode_pc_begin_in(&bytes, encoding, base, word, big)
-                                .unwrap()
-                                .1
-                        );
+                        assert!(!decode_pc_begin_in(&bytes, encoding, base, word, big).unwrap().1);
                         for length in 0..4 {
-                            assert!(
-                                decode_pc_begin_in(&bytes[..length], encoding, base, word, big)
-                                    .is_err()
-                            );
+                            assert!(decode_pc_begin_in(&bytes[..length], encoding, base, word, big).is_err());
                         }
                     }
                 }

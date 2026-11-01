@@ -10,11 +10,7 @@ use std::num::NonZeroU32;
 fn empty_backend_history_preserves_the_dot_but_updates_the_prior_load_position() {
     for memory in [false, true] {
         for fixed in ["", "0x4000"] {
-            let prefix = if memory {
-                "MEMORY { R : ORIGIN = 0x1000, LENGTH = 0x10000 }"
-            } else {
-                ""
-            };
+            let prefix = if memory { "MEMORY { R : ORIGIN = 0x1000, LENGTH = 0x10000 }" } else { "" };
             let region = if memory { ">R" } else { "" };
             let script = bald_script_parse::parse_linking_for(&format!(
                 "{prefix} SECTIONS {{ .text 0x1000 : AT(0x2000) {{ *(.text) }} {region} .data {fixed} : {{ *(.data) }} {region} .tail : {{ *(.tail) }} {region} }}"
@@ -28,8 +24,10 @@ fn empty_backend_history_preserves_the_dot_but_updates_the_prior_load_position()
             ]
             .into_iter()
             .map(|(name, size, flags, sh_type, align)| {
-                let command = script.commands().iter().position(|command|
-                    matches!(command, Command::Output(output) if output.name.as_bytes() == name));
+                let command = script
+                    .commands()
+                    .iter()
+                    .position(|command| matches!(command, Command::Output(output) if output.name.as_bytes() == name));
                 OutputSection {
                     mbind_node: 0,
                     name: name.into(),

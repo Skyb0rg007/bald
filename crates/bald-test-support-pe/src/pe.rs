@@ -14,11 +14,7 @@ pub fn pe_command(image: &Path) -> Option<Command> {
     }
     #[cfg(not(windows))]
     {
-        if !Command::new("wine")
-            .arg("--version")
-            .output()
-            .is_ok_and(|output| output.status.success())
-        {
+        if !Command::new("wine").arg("--version").output().is_ok_and(|output| output.status.success()) {
             return None;
         }
         let mut command = Command::new("wine");
@@ -30,11 +26,7 @@ pub fn pe_command(image: &Path) -> Option<Command> {
 /// Captured process execution with a portable deadline. The polling is test
 /// harness only; production linker timing is unaffected.
 pub fn output_with_timeout(command: &mut Command, timeout: Duration) -> (Output, bool) {
-    let mut child = command
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped())
-        .spawn()
-        .unwrap();
+    let mut child = command.stdout(Stdio::piped()).stderr(Stdio::piped()).spawn().unwrap();
     let start = Instant::now();
     loop {
         if child.try_wait().unwrap().is_some() {
@@ -59,14 +51,7 @@ pub fn tools() -> bool {
         return false;
     };
     let clang_coff = Command::new("clang")
-        .args([
-            "--target=x86_64-pc-windows-msvc",
-            "-c",
-            "-x",
-            "c",
-            "-",
-            "-o",
-        ])
+        .args(["--target=x86_64-pc-windows-msvc", "-c", "-x", "c", "-", "-o"])
         .arg(probe_dir.path().join("probe.obj"))
         .stdin(Stdio::null())
         .output()
@@ -82,21 +67,14 @@ pub fn has(program: &str) -> bool {
 /// Run a command that must succeed and return its stdout.
 pub fn run(command: &mut Command) -> String {
     let output = command.output().unwrap();
-    assert!(
-        output.status.success(),
-        "{command:?}: {}",
-        String::from_utf8_lossy(&output.stderr)
-    );
+    assert!(output.status.success(), "{command:?}: {}", String::from_utf8_lossy(&output.stderr));
     String::from_utf8_lossy(&output.stdout).into_owned()
 }
 
 /// Run a command that must fail and return its stderr.
 pub fn run_err(command: &mut Command) -> String {
     let output = command.output().unwrap();
-    assert!(
-        !output.status.success(),
-        "{command:?} unexpectedly succeeded"
-    );
+    assert!(!output.status.success(), "{command:?} unexpectedly succeeded");
     stderr(&output)
 }
 
@@ -154,9 +132,7 @@ pub fn lld_link(entry: &str, out: &Path) -> Command {
 
 /// Whether `needle` occurs anywhere in `haystack`.
 pub fn contains_bytes(haystack: &[u8], needle: &[u8]) -> bool {
-    haystack
-        .windows(needle.len())
-        .any(|window| window == needle)
+    haystack.windows(needle.len()).any(|window| window == needle)
 }
 
 /// Whether the file at `path` contains the little-endian bytes of `marker`.
@@ -185,18 +161,8 @@ pub fn assert_exit_in_prefix(image: &Path, prefix: &Path, expected: i32) {
     let Some(mut command) = pe_command(image) else {
         return;
     };
-    let output = command
-        .env("WINEPREFIX", prefix)
-        .env("WINEARCH", "win64")
-        .output()
-        .unwrap();
-    assert_eq!(
-        output.status.code(),
-        Some(expected),
-        "{}: {}",
-        image.display(),
-        stderr(&output)
-    );
+    let output = command.env("WINEPREFIX", prefix).env("WINEARCH", "win64").output().unwrap();
+    assert_eq!(output.status.code(), Some(expected), "{}: {}", image.display(), stderr(&output));
 }
 
 /// Parse a `0x`-prefixed (or bare) hexadecimal field.
@@ -214,9 +180,7 @@ impl Default for P {
 }
 impl P {
     pub fn new() -> Self {
-        P {
-            dir: tempfile::tempdir().unwrap(),
-        }
+        P { dir: tempfile::tempdir().unwrap() }
     }
     pub fn path(&self, n: &str) -> PathBuf {
         self.dir.path().join(n)
@@ -225,10 +189,7 @@ impl P {
         let path = self.path(&format!("{name}.s"));
         std::fs::write(&path, source).unwrap();
         let object = self.path(&format!("{name}.obj"));
-        run(Command::new("llvm-mc")
-            .args(["-triple", triple, "-filetype=obj", "-o"])
-            .arg(&object)
-            .arg(&path));
+        run(Command::new("llvm-mc").args(["-triple", triple, "-filetype=obj", "-o"]).arg(&object).arg(&path));
         object
     }
     pub fn cc(&self, name: &str, src: &str) -> PathBuf {
@@ -271,24 +232,13 @@ impl P {
     /// An MSVC-style static library built by llvm-lib.
     pub fn llvm_lib(&self, name: &str, members: &[&Path]) -> PathBuf {
         let lib = self.path(name);
-        output_ok(
-            Command::new("llvm-lib")
-                .arg(format!("/out:{}", lib.display()))
-                .args(members),
-            "llvm-lib",
-        );
+        output_ok(Command::new("llvm-lib").arg(format!("/out:{}", lib.display())).args(members), "llvm-lib");
         lib
     }
     /// A GNU-style archive; LLVM can otherwise infer COFF from its members.
     pub fn llvm_ar(&self, name: &str, members: &[&Path]) -> PathBuf {
         let lib = self.path(name);
-        output_ok(
-            Command::new("llvm-ar")
-                .args(["--format=gnu", "rcs"])
-                .arg(&lib)
-                .args(members),
-            "llvm-ar",
-        );
+        output_ok(Command::new("llvm-ar").args(["--format=gnu", "rcs"]).arg(&lib).args(members), "llvm-ar");
         lib
     }
     /// Synthesize an import library from a .def with llvm-dlltool.
@@ -297,18 +247,10 @@ impl P {
             return None;
         }
         let def = self.path(&format!("{dll}.def"));
-        std::fs::write(
-            &def,
-            format!("LIBRARY {dll}.dll\nEXPORTS\n{}\n", exports.join("\n")),
-        )
-        .unwrap();
+        std::fs::write(&def, format!("LIBRARY {dll}.dll\nEXPORTS\n{}\n", exports.join("\n"))).unwrap();
         let lib = self.path(&format!("{dll}.lib"));
         output_ok(
-            Command::new("llvm-dlltool")
-                .args(["-m", "i386:x86-64", "-d"])
-                .arg(&def)
-                .arg("-l")
-                .arg(&lib),
+            Command::new("llvm-dlltool").args(["-m", "i386:x86-64", "-d"]).arg(&def).arg("-l").arg(&lib),
             "llvm-dlltool",
         );
         Some(lib)
@@ -317,11 +259,7 @@ impl P {
 
 /// One field of `llvm-readobj --file-headers`, e.g. "AddressOfEntryPoint".
 pub fn header_field(exe: &Path, key: &str) -> String {
-    let out = Command::new("llvm-readobj")
-        .arg("--file-headers")
-        .arg(exe)
-        .output()
-        .unwrap();
+    let out = Command::new("llvm-readobj").arg("--file-headers").arg(exe).output().unwrap();
     let text = String::from_utf8_lossy(&out.stdout);
     text.lines()
         .find(|l| l.trim_start().starts_with(&format!("{key}:")))
@@ -362,10 +300,7 @@ pub fn pdb_streams_without_invocation(bytes: &[u8]) -> Vec<Vec<u8>> {
     let count = le_u32(&pdb_directory(bytes), 0);
     let mut streams: Vec<Vec<u8>> = (0..count).map(|i| pdb_stream(bytes, i)).collect();
     let mut dbi = streams[3].clone();
-    let sizes: Vec<usize> = [24, 28, 32, 36, 40, 52]
-        .into_iter()
-        .map(|at| le_u32(&dbi, at))
-        .collect();
+    let sizes: Vec<usize> = [24, 28, 32, 36, 40, 52].into_iter().map(|at| le_u32(&dbi, at)).collect();
     // The last module record.
     let (mut at, mut last) = (64, None);
     while at < 64 + sizes[0] {
@@ -414,8 +349,7 @@ fn pdb_directory(bytes: &[u8]) -> Vec<u8> {
     for i in 0..directory_size.div_ceil(block) {
         let directory_block = le_u32(bytes, block_map * block + i * 4);
         let take = (directory_size - directory.len()).min(block);
-        directory
-            .extend_from_slice(&bytes[directory_block * block..directory_block * block + take]);
+        directory.extend_from_slice(&bytes[directory_block * block..directory_block * block + take]);
     }
     directory
 }
@@ -423,11 +357,7 @@ fn pdb_directory(bytes: &[u8]) -> Vec<u8> {
 /// The little-endian value at a virtual address, mapped through the section
 /// that contains it (llvm-readobj --sections gives RVA/offset/size).
 pub fn read_at_rva(exe: &Path, rva: u64, n: usize) -> Vec<u8> {
-    let out = Command::new("llvm-readobj")
-        .args(["--sections"])
-        .arg(exe)
-        .output()
-        .unwrap();
+    let out = Command::new("llvm-readobj").args(["--sections"]).arg(exe).output().unwrap();
     let text = String::from_utf8_lossy(&out.stdout);
     // Parse whole `Section { … }` blocks: llvm-readobj prints VirtualAddress
     // several fields before PointerToRawData, so a line-by-line scan could
@@ -435,15 +365,12 @@ pub fn read_at_rva(exe: &Path, rva: u64, n: usize) -> Vec<u8> {
     for block in text.split("Section {").skip(1) {
         let field = |key: &str| -> Option<u64> {
             block.lines().map(str::trim).find_map(|l| {
-                l.strip_prefix(key)
-                    .and_then(|v| u64::from_str_radix(v.trim().trim_start_matches("0x"), 16).ok())
+                l.strip_prefix(key).and_then(|v| u64::from_str_radix(v.trim().trim_start_matches("0x"), 16).ok())
             })
         };
-        let (Some(va), Some(off), Some(size)) = (
-            field("VirtualAddress:"),
-            field("PointerToRawData:"),
-            field("VirtualSize:"),
-        ) else {
+        let (Some(va), Some(off), Some(size)) =
+            (field("VirtualAddress:"), field("PointerToRawData:"), field("VirtualSize:"))
+        else {
             continue;
         };
         if rva >= va && rva + n as u64 <= va + size {
@@ -469,23 +396,17 @@ fn section_header(file: &[u8], wanted: &[u8]) -> Option<usize> {
     let le_u16 = |at: usize| u16::from_le_bytes(file[at..at + 2].try_into().unwrap()) as usize;
     let coff = le_u32(file, 0x3c) + 4;
     let headers = coff + 20 + le_u16(coff + 16);
-    (0..le_u16(coff + 2))
-        .map(|index| headers + index * 40)
-        .find(|&header| {
-            let name = &file[header..header + 8];
-            &name[..name.iter().position(|&byte| byte == 0).unwrap_or(8)] == wanted
-        })
+    (0..le_u16(coff + 2)).map(|index| headers + index * 40).find(|&header| {
+        let name = &file[header..header + 8];
+        &name[..name.iter().position(|&byte| byte == 0).unwrap_or(8)] == wanted
+    })
 }
 
 /// RVA and raw initialized bytes of one generated PE section.
 pub fn pe_section(exe: &Path, wanted: &[u8]) -> (u64, Vec<u8>) {
     let file = std::fs::read(exe).unwrap();
     let Some(header) = section_header(&file, wanted) else {
-        panic!(
-            "section {} not found in {}",
-            String::from_utf8_lossy(wanted),
-            exe.display()
-        );
+        panic!("section {} not found in {}", String::from_utf8_lossy(wanted), exe.display());
     };
     let virtual_size = le_u32(&file, header + 8);
     let rva = le_u32(&file, header + 12) as u64;
@@ -527,24 +448,13 @@ pub fn pe_data_directory(exe: &Path, index: usize) -> (u32, u32) {
 }
 
 pub fn coff_relocation_offset(object: &Path, kind: &str, symbol: &str) -> usize {
-    let output = Command::new("llvm-readobj")
-        .arg("--relocations")
-        .arg(object)
-        .output()
-        .unwrap();
+    let output = Command::new("llvm-readobj").arg("--relocations").arg(object).output().unwrap();
     let text = String::from_utf8_lossy(&output.stdout);
     let line = text
         .lines()
         .find(|line| line.contains(kind) && line.contains(symbol))
         .unwrap_or_else(|| panic!("no {kind} relocation against {symbol}:\n{text}"));
-    usize::from_str_radix(
-        line.split_whitespace()
-            .next()
-            .unwrap()
-            .trim_start_matches("0x"),
-        16,
-    )
-    .unwrap()
+    usize::from_str_radix(line.split_whitespace().next().unwrap().trim_start_matches("0x"), 16).unwrap()
 }
 
 pub fn arm64_veneer_target(text_rva: u64, text: &[u8], veneer: usize) -> u64 {
@@ -560,12 +470,7 @@ pub fn arm64_veneer_target(text_rva: u64, text: &[u8], veneer: usize) -> u64 {
 /// section at ImageBase+RVA in a tiny ELF carrier. The instructions and data
 /// are the exact bytes bald emitted; only the Windows image loader is replaced.
 pub fn run_arm64_pe_payload(t: &P, exe: &Path, resolve_first_import: bool) -> Option<i32> {
-    for tool in [
-        "qemu-aarch64-static",
-        "aarch64-linux-gnu-as",
-        "aarch64-linux-gnu-ld",
-        "aarch64-linux-gnu-objcopy",
-    ] {
+    for tool in ["qemu-aarch64-static", "aarch64-linux-gnu-as", "aarch64-linux-gnu-ld", "aarch64-linux-gnu-objcopy"] {
         if !has(tool) {
             return None;
         }
@@ -578,22 +483,12 @@ pub fn run_arm64_pe_payload(t: &P, exe: &Path, resolve_first_import: bool) -> Op
     let opt = coff + 20;
     let entry_rva = u32::from_le_bytes(image[opt + 16..opt + 20].try_into().unwrap()) as u64;
     let image_base = u64::from_le_bytes(image[opt + 24..opt + 32].try_into().unwrap());
-    let iat_rva = u32::from_le_bytes(
-        image[opt + 112 + 12 * 8..opt + 116 + 12 * 8]
-            .try_into()
-            .unwrap(),
-    ) as u64;
+    let iat_rva = u32::from_le_bytes(image[opt + 112 + 12 * 8..opt + 116 + 12 * 8].try_into().unwrap()) as u64;
 
     let wrapper = t.path("arm64_payload_start.s");
     let loader = if resolve_first_import {
-        assert_ne!(
-            iat_rva, 0,
-            "requested an IAT patch for an image with no IAT"
-        );
-        format!(
-            " ldr x16, ={:#x}\n adr x17, imported_exit\n str x17, [x16]\n",
-            image_base + iat_rva
-        )
+        assert_ne!(iat_rva, 0, "requested an IAT patch for an image with no IAT");
+        format!(" ldr x16, ={:#x}\n adr x17, imported_exit\n str x17, [x16]\n", image_base + iat_rva)
     } else {
         String::new()
     };
@@ -607,17 +502,10 @@ pub fn run_arm64_pe_payload(t: &P, exe: &Path, resolve_first_import: bool) -> Op
     )
     .unwrap();
     let wrapper_obj = t.path("arm64_payload_start.o");
-    output_ok(
-        Command::new("aarch64-linux-gnu-as")
-            .arg(&wrapper)
-            .arg("-o")
-            .arg(&wrapper_obj),
-        "aarch64 as",
-    );
+    output_ok(Command::new("aarch64-linux-gnu-as").arg(&wrapper).arg("-o").arg(&wrapper_obj), "aarch64 as");
 
     let sh = opt + opt_size;
-    let mut script =
-        String::from("ENTRY(_start)\nSECTIONS {\n . = 0x10000; .boot : { *(.text) }\n");
+    let mut script = String::from("ENTRY(_start)\nSECTIONS {\n . = 0x10000; .boot : { *(.text) }\n");
     let mut payload_objects = Vec::new();
     for i in 0..nsec {
         let at = sh + i * 40;
@@ -648,10 +536,7 @@ pub fn run_arm64_pe_payload(t: &P, exe: &Path, resolve_first_import: bool) -> Op
                 .arg(format!(".data={section},{flags}")),
             "aarch64 objcopy",
         );
-        script.push_str(&format!(
-            " . = {:#x}; {section} : {{ *({section}) }}\n",
-            image_base + rva
-        ));
+        script.push_str(&format!(" . = {:#x}; {section} : {{ *({section}) }}\n", image_base + rva));
         payload_objects.push(obj);
     }
     script.push_str("}\n");
@@ -668,10 +553,7 @@ pub fn run_arm64_pe_payload(t: &P, exe: &Path, resolve_first_import: bool) -> Op
             .arg(&carrier),
         "aarch64 ld",
     );
-    let status = Command::new("qemu-aarch64-static")
-        .arg(&carrier)
-        .status()
-        .unwrap();
+    let status = Command::new("qemu-aarch64-static").arg(&carrier).status().unwrap();
     Some(status.code().unwrap_or(139))
 }
 
@@ -696,24 +578,14 @@ pub fn run_arm64_pe_payload_on_macos(t: &P, exe: &Path) -> Option<i32> {
     for i in 0..u16_at(pe + 6) {
         let at = opt + u16_at(pe + 20) + i * 40;
         let rva = u32_at(at + 12);
-        assert_eq!(
-            rva % 16384,
-            0,
-            "native PE payload needs --section-alignment=16384"
-        );
+        assert_eq!(rva % 16384, 0, "native PE payload needs --section-alignment=16384");
         let raw = u32_at(at + 20);
         let len = u32_at(at + 16);
         image[rva..rva + len].copy_from_slice(&bytes[raw..raw + len]);
         if u32_at(at + 36) & 0x20000000 != 0 {
-            assert_eq!(
-                u32_at(at + 36) & 0x80000000,
-                0,
-                "native payload needs separate code and writable data"
-            );
+            assert_eq!(u32_at(at + 36) & 0x80000000, 0, "native payload needs separate code and writable data");
             let length = (u32_at(at + 8).max(len) + 16383) & !16383;
-            protect.push_str(&format!(
-                "assert(mprotect(p+{rva},{length},PROT_READ|PROT_EXEC)==0);\n"
-            ));
+            protect.push_str(&format!("assert(mprotect(p+{rva},{length},PROT_READ|PROT_EXEC)==0);\n"));
         }
     }
     let payload = t.path("native-arm64-payload.bin");
@@ -742,31 +614,17 @@ int main(int argc,char **argv) {{
     )
     .unwrap();
     let loader = t.path("native-arm64-loader");
-    let output = Command::new("/usr/bin/clang")
-        .arg(&source)
-        .arg("-o")
-        .arg(&loader)
-        .output()
-        .unwrap();
+    let output = Command::new("/usr/bin/clang").arg(&source).arg("-o").arg(&loader).output().unwrap();
     assert!(output.status.success(), "{output:?}");
     let output = Command::new(loader).arg(payload).output().unwrap();
-    Some(
-        output
-            .status
-            .code()
-            .unwrap_or_else(|| panic!("native PE payload failed: {output:?}")),
-    )
+    Some(output.status.code().unwrap_or_else(|| panic!("native PE payload failed: {output:?}")))
 }
 
 pub fn export_rva(image: &Path, name: &str) -> u64 {
     readobj(&["--coff-exports"], image)
         .split("Export {")
         .skip(1)
-        .find(|block| {
-            block
-                .lines()
-                .any(|line| line.trim() == format!("Name: {name}"))
-        })
+        .find(|block| block.lines().any(|line| line.trim() == format!("Name: {name}")))
         .unwrap()
         .lines()
         .find_map(|line| line.trim().strip_prefix("RVA: 0x"))
@@ -776,17 +634,9 @@ pub fn export_rva(image: &Path, name: &str) -> u64 {
 
 /// `gcc`'s own link line for `args` in `dir`, with bald as the linker.
 pub fn gcc_bald_command(gcc: &str, dir: &Path, args: &[&str]) -> Command {
-    let out = Command::new(gcc)
-        .current_dir(dir)
-        .arg("-###")
-        .args(args)
-        .output()
-        .unwrap();
+    let out = Command::new(gcc).current_dir(dir).arg("-###").args(args).output().unwrap();
     let text = String::from_utf8_lossy(&out.stderr);
-    let line = text
-        .lines()
-        .find(|l| l.contains("collect2"))
-        .expect("gcc -### shows the link line");
+    let line = text.lines().find(|l| l.contains("collect2")).expect("gcc -### shows the link line");
     let words: Vec<&str> = line
         .split_whitespace()
         .map(|w| w.trim_matches('"'))

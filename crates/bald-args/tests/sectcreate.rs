@@ -21,10 +21,7 @@ fn sectcreate_hashes_and_retains_one_snapshot() {
         assert!(first.common.aux_files.contains(&path));
         std::fs::remove_file(&path).unwrap();
         assert_eq!(first.macho.sectcreate[0].2, b"first");
-        let error = bald_args::parse(argv.into_iter())
-            .err()
-            .unwrap()
-            .to_string();
+        let error = bald_args::parse(argv.into_iter()).err().unwrap().to_string();
         assert!(error.contains(flag), "{error}");
     }
     std::fs::remove_dir(&dir).unwrap();

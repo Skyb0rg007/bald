@@ -51,18 +51,11 @@ fn counted<T>(make: impl FnOnce() -> T) -> (T, usize, usize, usize) {
     ACTIVE.store(true, Relaxed);
     let value = make();
     ACTIVE.store(false, Relaxed);
-    (
-        value,
-        ALLOCATIONS.load(Relaxed),
-        REALLOCATIONS.load(Relaxed),
-        REQUESTED.load(Relaxed),
-    )
+    (value, ALLOCATIONS.load(Relaxed), REALLOCATIONS.load(Relaxed), REQUESTED.load(Relaxed))
 }
 fn main() {
     for count in [0, 1, 16, 1024] {
-        for shape in [
-            "plain", "space", "quote", "dense", "long", "unicode", "empty",
-        ] {
+        for shape in ["plain", "space", "quote", "dense", "long", "unicode", "empty"] {
             let inputs: Vec<_> = (0..count)
                 .map(|i| match shape {
                     "plain" => format!("directory/object_{i:08}.obj"),

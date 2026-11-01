@@ -21,20 +21,12 @@ fn lld_ignores_empty_standalone_tokens_but_preserves_empty_values() {
             .iter()
             .map(|input| match &input.kind {
                 InputKind::File(path) => path.as_ref(),
-                InputKind::NativeFile(_)
-                | InputKind::ScriptFile(_)
-                | InputKind::Lib(_)
-                | InputKind::Framework(_) => panic!("expected file"),
+                InputKind::NativeFile(_) | InputKind::ScriptFile(_) | InputKind::Lib(_) | InputKind::Framework(_) => {
+                    panic!("expected file")
+                }
             })
             .collect();
-        assert_eq!(
-            paths,
-            if program == "ld.lld" {
-                vec!["a.o"]
-            } else {
-                vec!["", "a.o", ""]
-            }
-        );
+        assert_eq!(paths, if program == "ld.lld" { vec!["a.o"] } else { vec!["", "a.o", ""] });
         assert_eq!(args.common.rpath, [""]);
     }
 }

@@ -12,17 +12,8 @@ use rustc_hash::{FxHashMap, FxHashSet};
 /// A pointer dyld must fix: a rebase to `target` (an offset from the base),
 /// or a bind to an import.
 pub enum Fixup {
-    Rebase {
-        target: u64,
-        auth: Option<bald_macho_chain_encoding::Auth>,
-    },
-    Bind {
-        name: Vec<u8>,
-        addend: i64,
-        ordinal: i64,
-        weak: bool,
-        auth: Option<bald_macho_chain_encoding::Auth>,
-    },
+    Rebase { target: u64, auth: Option<bald_macho_chain_encoding::Auth> },
+    Bind { name: Vec<u8>, addend: i64, ordinal: i64, weak: bool, auth: Option<bald_macho_chain_encoding::Auth> },
 }
 
 pub struct Relocated {
@@ -45,9 +36,7 @@ pub fn relocate(
     let len = usize::try_from(image.file_len).map_err(|_| "the output is too large")?;
     let mut buffer = memmap2::MmapMut::map_anon(len).map_err(|error| error.to_string())?;
     let file_offset = |object: usize, atom: usize| -> Option<usize> {
-        let placement = mini
-            .placements
-            .get(bald_macho_ids::AtomId::from_indices_unchecked(object, atom))?;
+        let placement = mini.placements.get(bald_macho_ids::AtomId::from_indices_unchecked(object, atom))?;
         let section = &mini.out_secs[placement.out_sec.index()];
         (!section.zerofill).then(|| section.offset as usize + placement.offset as usize)
     };
@@ -55,10 +44,7 @@ pub fn relocate(
         .placed
         .iter()
         .filter_map(|&(object, atom, _)| {
-            Some((
-                (object, atom),
-                crate::source::bytes(&mini.objects[object], atom, borrowed_inputs)?,
-            ))
+            Some(((object, atom), crate::source::bytes(&mini.objects[object], atom, borrowed_inputs)?))
         })
         .collect();
     // Atoms without relocations are copied here; the relocation pass copies
@@ -70,10 +56,7 @@ pub fn relocate(
         if let Some(at) = file_offset(object, atom) {
             let objects = &mini.objects;
             let bytes = objects[object].section_bytes(&objects[object].sections[atom]);
-            buffer
-                .get_mut(at..at + bytes.len())
-                .ok_or("an atom lies outside the image")?
-                .copy_from_slice(bytes);
+            buffer.get_mut(at..at + bytes.len()).ok_or("an atom lies outside the image")?.copy_from_slice(bytes);
         }
     }
     let no_folds = FxHashMap::default();
@@ -81,9 +64,7 @@ pub fn relocate(
     // Other objects reach a thunked function at its thunk.
     let mut globals = std::borrow::Cow::Borrowed(&mini.globals);
     for thunk in &mini.thunks {
-        globals
-            .to_mut()
-            .insert(thunk.name, bald_macho_core::Def::Common { addr: thunk.at });
+        globals.to_mut().insert(thunk.name, bald_macho_core::Def::Common { addr: thunk.at });
     }
     bald_macho_finish_relocate::relocate(bald_macho_finish_relocate::RelocateInput {
         output: &mut buffer,
@@ -112,13 +93,8 @@ pub fn relocate(
     }
     let mut writes = Vec::with_capacity(mini.placed.len() + mini.thunks.len());
     for thunk in &mini.thunks {
-        let at = image
-            .file_offset(thunk.at)
-            .ok_or("a thunk lies outside the file")?;
-        writes.push((
-            at,
-            bald_macho_incr_thunks::code(image.arch, thunk.at, thunk.target)?,
-        ));
+        let at = image.file_offset(thunk.at).ok_or("a thunk lies outside the file")?;
+        writes.push((at, bald_macho_incr_thunks::code(image.arch, thunk.at, thunk.target)?));
     }
     let mut frames = Vec::new();
     let mut borrowed = Vec::new();
@@ -137,9 +113,8 @@ pub fn relocate(
     }
 
     // The pointers among those bytes that dyld fixes.
-    let text_index = (image.segments.iter())
-        .position(|segment| segment.name == "__TEXT")
-        .ok_or("the image has no __TEXT")?;
+    let text_index =
+        (image.segments.iter()).position(|segment| segment.name == "__TEXT").ok_or("the image has no __TEXT")?;
     let data_segments: Vec<SegOut> = (image.segments.iter().skip(text_index + 1))
         .filter(|segment| segment.name != "__LINKEDIT")
         .map(|segment| SegOut {
@@ -156,10 +131,7 @@ pub fn relocate(
         .collect();
     let text = &image.segments[text_index];
     let text_segment_index = OutputSegmentId::from_usize_unchecked(text_index);
-    let DataPointers {
-        rebases,
-        weak_binds,
-    } = bald_macho_link_util::collect_rebases(&RebaseInputs {
+    let DataPointers { rebases, weak_binds } = bald_macho_link_util::collect_rebases(&RebaseInputs {
         out_sections: &mini.out_secs,
         placements: &mini.placements,
         objects: &mini.objects,
@@ -191,26 +163,15 @@ pub fn relocate(
     })
     .map_err(|error| error.to_string())?;
     let address = |segment: OutputSegmentId, offset: u64| -> Result<u64, String> {
-        let segment = image
-            .segments
-            .get(segment.index())
-            .ok_or("a fixup names no segment")?;
+        let segment = image.segments.get(segment.index()).ok_or("a fixup names no segment")?;
         Ok(segment.vmaddr + offset)
     };
     let mut fixups = Vec::with_capacity(rebases.len() + binds.len());
     for rebase in rebases {
         let at = address(rebase.seg, rebase.seg_off)?;
-        let field = image
-            .file_offset(at)
-            .ok_or("a rebase lies outside the file")? as usize;
+        let field = image.file_offset(at).ok_or("a rebase lies outside the file")? as usize;
         let value = u64::from_le_bytes(buffer[field..field + 8].try_into().unwrap_or_default());
-        fixups.push((
-            at,
-            Fixup::Rebase {
-                target: value.wrapping_sub(text.vmaddr),
-                auth: rebase.auth,
-            },
-        ));
+        fixups.push((at, Fixup::Rebase { target: value.wrapping_sub(text.vmaddr), auth: rebase.auth }));
     }
     for named in binds {
         let at = address(named.bind.seg, named.bind.seg_off)?;
@@ -226,10 +187,5 @@ pub fn relocate(
         ));
     }
     fixups.sort_unstable_by_key(|&(at, _)| at);
-    Ok(Relocated {
-        writes,
-        borrowed,
-        fixups,
-        frames,
-    })
+    Ok(Relocated { writes, borrowed, fixups, frames })
 }

@@ -7,14 +7,12 @@ use bald_binary_write::{write_sleb128 as sleb, write_uleb128 as uleb};
 use bald_macho_chain_encoding::{Auth, DiagnosticResult, unsupported};
 use bald_macho_ids::{DylibOrdinal, OutputSegmentId};
 use bald_macho_types::{
-    BIND_OPCODE_DO_BIND, BIND_OPCODE_DONE, BIND_OPCODE_SET_ADDEND_SLEB,
-    BIND_OPCODE_SET_DYLIB_ORDINAL_ULEB, BIND_OPCODE_SET_DYLIB_SPECIAL_IMM,
-    BIND_OPCODE_SET_SEGMENT_AND_OFFSET_ULEB, BIND_OPCODE_SET_SYMBOL_TRAILING_FLAGS_IMM,
-    BIND_OPCODE_SET_TYPE_IMM, BIND_SYMBOL_FLAGS_NON_WEAK_DEFINITION, BIND_TYPE_POINTER,
-    EXPORT_SYMBOL_FLAGS_KIND_ABSOLUTE, EXPORT_SYMBOL_FLAGS_KIND_REGULAR,
-    EXPORT_SYMBOL_FLAGS_KIND_THREAD_LOCAL, EXPORT_SYMBOL_FLAGS_REEXPORT,
-    EXPORT_SYMBOL_FLAGS_WEAK_DEFINITION, REBASE_OPCODE_DO_REBASE_IMM_TIMES,
-    REBASE_OPCODE_DO_REBASE_ULEB_TIMES, REBASE_OPCODE_DONE,
+    BIND_OPCODE_DO_BIND, BIND_OPCODE_DONE, BIND_OPCODE_SET_ADDEND_SLEB, BIND_OPCODE_SET_DYLIB_ORDINAL_ULEB,
+    BIND_OPCODE_SET_DYLIB_SPECIAL_IMM, BIND_OPCODE_SET_SEGMENT_AND_OFFSET_ULEB,
+    BIND_OPCODE_SET_SYMBOL_TRAILING_FLAGS_IMM, BIND_OPCODE_SET_TYPE_IMM, BIND_SYMBOL_FLAGS_NON_WEAK_DEFINITION,
+    BIND_TYPE_POINTER, EXPORT_SYMBOL_FLAGS_KIND_ABSOLUTE, EXPORT_SYMBOL_FLAGS_KIND_REGULAR,
+    EXPORT_SYMBOL_FLAGS_KIND_THREAD_LOCAL, EXPORT_SYMBOL_FLAGS_REEXPORT, EXPORT_SYMBOL_FLAGS_WEAK_DEFINITION,
+    REBASE_OPCODE_DO_REBASE_IMM_TIMES, REBASE_OPCODE_DO_REBASE_ULEB_TIMES, REBASE_OPCODE_DONE,
     REBASE_OPCODE_SET_SEGMENT_AND_OFFSET_ULEB, REBASE_OPCODE_SET_TYPE_IMM, REBASE_TYPE_POINTER,
 };
 use rayon::prelude::*;
@@ -67,10 +65,7 @@ pub fn encode_rebase(mut rebases: Vec<Rebase>) -> DiagnosticResult<Vec<u8>> {
             }
             if pending <= 15 {
                 // One append for the run and the next location's opcode.
-                out.extend_from_slice(&[
-                    REBASE_OPCODE_DO_REBASE_IMM_TIMES | pending as u8,
-                    segment_opcode,
-                ]);
+                out.extend_from_slice(&[REBASE_OPCODE_DO_REBASE_IMM_TIMES | pending as u8, segment_opcode]);
             } else {
                 rebase_run(&mut out, pending);
                 out.push(segment_opcode);
@@ -92,11 +87,8 @@ pub fn encode_rebase(mut rebases: Vec<Rebase>) -> DiagnosticResult<Vec<u8>> {
 
 #[inline]
 fn rebase_run(out: &mut Vec<u8>, count: u64) {
-    let opcode = if count <= 15 {
-        REBASE_OPCODE_DO_REBASE_IMM_TIMES | count as u8
-    } else {
-        REBASE_OPCODE_DO_REBASE_ULEB_TIMES
-    };
+    let opcode =
+        if count <= 15 { REBASE_OPCODE_DO_REBASE_IMM_TIMES | count as u8 } else { REBASE_OPCODE_DO_REBASE_ULEB_TIMES };
     out.push(opcode);
     if count > 15 {
         uleb(out, count);
@@ -131,14 +123,10 @@ pub fn encode_bind(binds: &[Bind]) -> DiagnosticResult<Vec<u8>> {
                 out.push(BIND_OPCODE_SET_DYLIB_ORDINAL_ULEB);
                 uleb(
                     &mut out,
-                    u64::try_from(b.dylib_ordinal.raw())
-                        .expect("non-special Mach-O dylib ordinal is nonnegative"),
+                    u64::try_from(b.dylib_ordinal.raw()).expect("non-special Mach-O dylib ordinal is nonnegative"),
                 );
             } else {
-                out.push(
-                    BIND_OPCODE_SET_DYLIB_SPECIAL_IMM
-                        | (b.dylib_ordinal.raw().to_le_bytes()[0] & 0x0f),
-                );
+                out.push(BIND_OPCODE_SET_DYLIB_SPECIAL_IMM | (b.dylib_ordinal.raw().to_le_bytes()[0] & 0x0f));
             }
             cur_ord = Some(b.dylib_ordinal);
         }
@@ -151,10 +139,7 @@ pub fn encode_bind(binds: &[Bind]) -> DiagnosticResult<Vec<u8>> {
             sleb(&mut out, b.addend);
             cur_addend = b.addend;
         }
-        out.push(with_segment(
-            BIND_OPCODE_SET_SEGMENT_AND_OFFSET_ULEB,
-            b.seg,
-        )?);
+        out.push(with_segment(BIND_OPCODE_SET_SEGMENT_AND_OFFSET_ULEB, b.seg)?);
         uleb(&mut out, b.seg_off);
         out.push(BIND_OPCODE_DO_BIND);
     }
@@ -179,10 +164,7 @@ pub struct WeakBind {
 /// Encode the weak-bind opcode stream. dyld merges the streams of all images
 /// by symbol name, so bindings and strong-definition notifications share
 /// one name order. Notifications have no location to bind.
-pub fn encode_weak_bind(
-    mut binds: Vec<WeakBind>,
-    strong_definitions: &[&[u8]],
-) -> DiagnosticResult<Vec<u8>> {
+pub fn encode_weak_bind(mut binds: Vec<WeakBind>, strong_definitions: &[&[u8]]) -> DiagnosticResult<Vec<u8>> {
     let mut out = Vec::new();
     if binds.is_empty() && strong_definitions.is_empty() {
         return Ok(out);
@@ -198,16 +180,11 @@ pub fn encode_weak_bind(
     let mut current: Option<&[u8]> = None;
     let mut addend = 0i64;
     for bind in &binds {
-        while strong
-            .peek()
-            .is_some_and(|name| *name < bind.name.as_slice())
-        {
+        while strong.peek().is_some_and(|name| *name < bind.name.as_slice()) {
             write_weak_symbol(&mut out, strong.next().unwrap(), true);
         }
         if current != Some(bind.name.as_slice()) {
-            let non_weak = strong
-                .peek()
-                .is_some_and(|name| *name == bind.name.as_slice());
+            let non_weak = strong.peek().is_some_and(|name| *name == bind.name.as_slice());
             if non_weak {
                 strong.next();
             }
@@ -219,10 +196,7 @@ pub fn encode_weak_bind(
             sleb(&mut out, bind.addend);
             addend = bind.addend;
         }
-        out.push(with_segment(
-            BIND_OPCODE_SET_SEGMENT_AND_OFFSET_ULEB,
-            bind.seg,
-        )?);
+        out.push(with_segment(BIND_OPCODE_SET_SEGMENT_AND_OFFSET_ULEB, bind.seg)?);
         uleb(&mut out, bind.seg_off);
         out.push(BIND_OPCODE_DO_BIND);
     }
@@ -238,12 +212,7 @@ pub fn encode_weak_bind(
 
 fn write_weak_symbol(out: &mut Vec<u8>, name: &[u8], non_weak: bool) {
     out.push(
-        BIND_OPCODE_SET_SYMBOL_TRAILING_FLAGS_IMM
-            | if non_weak {
-                BIND_SYMBOL_FLAGS_NON_WEAK_DEFINITION
-            } else {
-                0
-            },
+        BIND_OPCODE_SET_SYMBOL_TRAILING_FLAGS_IMM | if non_weak { BIND_SYMBOL_FLAGS_NON_WEAK_DEFINITION } else { 0 },
     );
     out.extend_from_slice(name);
     out.push(0);
@@ -284,10 +253,7 @@ struct NodeSize {
     total: usize,
 }
 
-pub fn encode_exports_reusing(
-    exports: Vec<Export<'_>>,
-    reuse: Option<&bald_relink_reuse::Session>,
-) -> Vec<u8> {
+pub fn encode_exports_reusing(exports: Vec<Export<'_>>, reuse: Option<&bald_relink_reuse::Session>) -> Vec<u8> {
     let Some(session) = reuse else {
         return encode_exports(exports);
     };
@@ -306,9 +272,7 @@ pub fn encode_exports_reusing(
         }
     }
     session
-        .generate("export-metadata", key.finish(), || {
-            Ok::<_, std::convert::Infallible>(encode_exports(exports))
-        })
+        .generate("export-metadata", key.finish(), || Ok::<_, std::convert::Infallible>(encode_exports(exports)))
         .unwrap()
         .to_vec()
 }
@@ -330,42 +294,25 @@ pub fn encode_exports(exports: Vec<Export<'_>>) -> Vec<u8> {
             u128::from_be_bytes(key[16..].try_into().expect("16 bytes")),
         )
     };
-    let mut order: Vec<((u128, u128), usize)> = (exports.par_iter().enumerate())
-        .map(|(index, export)| (prefix_key(export.name), index))
-        .collect();
+    let mut order: Vec<((u128, u128), usize)> =
+        (exports.par_iter().enumerate()).map(|(index, export)| (prefix_key(export.name), index)).collect();
     order.par_sort_unstable_by(|a, b| {
-        a.0.cmp(&b.0)
-            .then_with(|| {
-                exports[a.1]
-                    .name
-                    .get(32..)
-                    .cmp(&exports[b.1].name.get(32..))
-            })
-            .then(a.1.cmp(&b.1))
+        a.0.cmp(&b.0).then_with(|| exports[a.1].name.get(32..).cmp(&exports[b.1].name.get(32..))).then(a.1.cmp(&b.1))
     });
     let sorted: Vec<&Export<'_>> = order.iter().map(|&(_, index)| &exports[index]).collect();
     let mut nodes = build_trie(&sorted);
 
     // Only child-offset widths vary during layout. Cache terminal and edge
     // label sizes once instead of recomputing them on every fixed-point pass.
-    let size_of = |node: &TrieNode<'_>| NodeSize {
-        fixed: fixed_node_size(node),
-        total: 0,
-    };
-    let mut sizes: Vec<NodeSize> = if nodes.len() < RUN {
-        nodes.iter().map(size_of).collect()
-    } else {
-        nodes.par_iter().map(size_of).collect()
-    };
+    let size_of = |node: &TrieNode<'_>| NodeSize { fixed: fixed_node_size(node), total: 0 };
+    let mut sizes: Vec<NodeSize> =
+        if nodes.len() < RUN { nodes.iter().map(size_of).collect() } else { nodes.par_iter().map(size_of).collect() };
 
     // Each pass sizes every node from the previous pass's child offsets,
     // then lays them out in order. Offsets only grow, and a pass that moves
     // none is a fixed point: every size agrees with the offsets it read.
     let encoded_size = loop {
-        sizes
-            .par_iter_mut()
-            .enumerate()
-            .for_each(|(index, size)| size.total = node_size(&nodes, index, size.fixed));
+        sizes.par_iter_mut().enumerate().for_each(|(index, size)| size.total = node_size(&nodes, index, size.fixed));
         let mut offset = 0usize;
         let mut changed = false;
         for (node, size) in nodes.iter_mut().zip(&sizes) {
@@ -410,16 +357,10 @@ fn build_trie<'a>(exports: &[&Export<'a>]) -> Vec<TrieNode<'a>> {
     let shared: Vec<usize> = (0..exports.len())
         .into_par_iter()
         .map(|index| {
-            index.checked_sub(1).map_or(0, |previous| {
-                common_prefix(exports[previous].name, exports[index].name)
-            })
+            index.checked_sub(1).map_or(0, |previous| common_prefix(exports[previous].name, exports[index].name))
         })
         .collect();
-    let empty = || TrieNode {
-        terminal: None,
-        edges: Vec::new(),
-        offset: 0,
-    };
+    let empty = || TrieNode { terminal: None, edges: Vec::new(), offset: 0 };
     let mut nodes = Vec::with_capacity(exports.len() * 2);
     nodes.push(empty());
     // (node, depth) from the root down to the previous name's node.
@@ -436,11 +377,7 @@ fn build_trie<'a>(exports: &[&Export<'a>]) -> Vec<TrieNode<'a>> {
             // parent's latest edge: split it there.
             let (child, child_depth) = below.expect("a deeper node was popped");
             let middle = nodes.len();
-            nodes.push(TrieNode {
-                terminal: None,
-                edges: vec![(&name[common..common], child)],
-                offset: 0,
-            });
+            nodes.push(TrieNode { terminal: None, edges: vec![(&name[common..common], child)], offset: 0 });
             let edge = nodes[parent].edges.last_mut().expect("the edge to split");
             let label = edge.0;
             *edge = (&label[..common - parent_depth], middle);
@@ -464,15 +401,8 @@ fn build_trie<'a>(exports: &[&Export<'a>]) -> Vec<TrieNode<'a>> {
         } else {
             EXPORT_SYMBOL_FLAGS_KIND_REGULAR
         };
-        let flags = if export.weak {
-            kind | EXPORT_SYMBOL_FLAGS_WEAK_DEFINITION
-        } else {
-            kind
-        } | if export.reexport.is_some() {
-            EXPORT_SYMBOL_FLAGS_REEXPORT
-        } else {
-            0
-        };
+        let flags = if export.weak { kind | EXPORT_SYMBOL_FLAGS_WEAK_DEFINITION } else { kind }
+            | if export.reexport.is_some() { EXPORT_SYMBOL_FLAGS_REEXPORT } else { 0 };
         nodes[node].terminal = Some((flags, export.addr, export.reexport.unwrap_or_default()));
     }
     nodes
@@ -491,10 +421,7 @@ fn common_prefix(a: &[u8], b: &[u8]) -> usize {
         }
         at += 8;
     }
-    at + (a[at..length].iter())
-        .zip(&b[at..length])
-        .take_while(|(x, y)| x == y)
-        .count()
+    at + (a[at..length].iter()).zip(&b[at..length]).take_while(|(x, y)| x == y).count()
 }
 
 // Layout needs only ULEB widths; do not allocate an encoded buffer per field.
@@ -508,32 +435,17 @@ fn terminal_size(terminal: Option<(u64, u64, &[u8])>) -> usize {
     terminal.map_or(0, |(flags, addr, import_name)| {
         uleb_size(flags)
             + uleb_size(addr)
-            + if flags & EXPORT_SYMBOL_FLAGS_REEXPORT != 0 {
-                import_name.len() + 1
-            } else {
-                0
-            }
+            + if flags & EXPORT_SYMBOL_FLAGS_REEXPORT != 0 { import_name.len() + 1 } else { 0 }
     })
 }
 
 fn fixed_node_size(n: &TrieNode<'_>) -> usize {
     let term = terminal_size(n.terminal);
-    uleb_size(term as u64)
-        + term
-        + 1
-        + n.edges
-            .iter()
-            .map(|(edge, _)| edge.len() + 1)
-            .sum::<usize>()
+    uleb_size(term as u64) + term + 1 + n.edges.iter().map(|(edge, _)| edge.len() + 1).sum::<usize>()
 }
 
 fn node_size(nodes: &[TrieNode], i: usize, fixed: usize) -> usize {
-    fixed
-        + nodes[i]
-            .edges
-            .iter()
-            .map(|(_, child)| uleb_size(nodes[*child].offset as u64))
-            .sum::<usize>()
+    fixed + nodes[i].edges.iter().map(|(_, child)| uleb_size(nodes[*child].offset as u64)).sum::<usize>()
 }
 
 /// Write node `i` at `out[*at..]`, which the layout sized for it exactly.
@@ -598,14 +510,7 @@ mod tests {
     #[test]
     fn export_trie_nonempty_and_padded() {
         let blob = encode_exports(vec![
-            Export {
-                name: b"_foo",
-                addr: 0x1000,
-                weak: false,
-                thread_local: false,
-                absolute: false,
-                reexport: None,
-            },
+            Export { name: b"_foo", addr: 0x1000, weak: false, thread_local: false, absolute: false, reexport: None },
             Export {
                 name: b"_foobar",
                 addr: 0x2000,
@@ -614,14 +519,7 @@ mod tests {
                 absolute: false,
                 reexport: None,
             },
-            Export {
-                name: b"_baz",
-                addr: 0x3000,
-                weak: false,
-                thread_local: false,
-                absolute: false,
-                reexport: None,
-            },
+            Export { name: b"_baz", addr: 0x3000, weak: false, thread_local: false, absolute: false, reexport: None },
         ]);
         assert!(!blob.is_empty());
         assert_eq!(blob.len() % 8, 0);
@@ -640,12 +538,7 @@ mod tests {
                 }
             }
         }
-        fn walk(
-            blob: &[u8],
-            node: usize,
-            prefix: &mut Vec<u8>,
-            out: &mut Vec<(Vec<u8>, u64, u64)>,
-        ) {
+        fn walk(blob: &[u8], node: usize, prefix: &mut Vec<u8>, out: &mut Vec<(Vec<u8>, u64, u64)>) {
             let mut pos = node;
             let size = read(blob, &mut pos) as usize;
             let after = pos + size;
@@ -674,15 +567,8 @@ mod tests {
 
     #[test]
     fn common_prefix_matches_a_bytewise_scan() {
-        let names: &[&[u8]] = &[
-            b"",
-            b"a",
-            b"abcdefgh",
-            b"abcdefghi",
-            b"abcdefgX",
-            b"abcdefghijklmnopq",
-            b"abcdefghijklmnoZ",
-        ];
+        let names: &[&[u8]] =
+            &[b"", b"a", b"abcdefgh", b"abcdefghi", b"abcdefgX", b"abcdefghijklmnopq", b"abcdefghijklmnoZ"];
         for a in names {
             for b in names {
                 let slow = a.iter().zip(*b).take_while(|(x, y)| x == y).count();
@@ -695,17 +581,7 @@ mod tests {
     /// are prefixes of others and a repeated name, whose last entry wins.
     #[test]
     fn export_trie_round_trips() {
-        let names: &[&[u8]] = &[
-            b"_a",
-            b"_ab",
-            b"_abc",
-            b"_abd",
-            b"_b",
-            b"_ba",
-            b"__mh_execute_header",
-            b"_",
-            b"_ab",
-        ];
+        let names: &[&[u8]] = &[b"_a", b"_ab", b"_abc", b"_abd", b"_b", b"_ba", b"__mh_execute_header", b"_", b"_ab"];
         let exports = names
             .iter()
             .enumerate()
@@ -725,11 +601,8 @@ mod tests {
             .enumerate()
             .filter(|&(index, name)| !names[index + 1..].contains(name))
             .map(|(index, name)| {
-                let flags = if index % 3 == 0 {
-                    EXPORT_SYMBOL_FLAGS_WEAK_DEFINITION
-                } else {
-                    EXPORT_SYMBOL_FLAGS_KIND_REGULAR
-                };
+                let flags =
+                    if index % 3 == 0 { EXPORT_SYMBOL_FLAGS_WEAK_DEFINITION } else { EXPORT_SYMBOL_FLAGS_KIND_REGULAR };
                 (name.to_vec(), flags, 0x100 * index as u64 + 0x4000)
             })
             .collect();

@@ -57,23 +57,14 @@ fn header_and_entry_codec_preserve_the_existing_wire_layout() {
     let entry_offset = entry.encode_at(&mut data, 0).unwrap();
 
     assert_eq!(CacheHeader::decode(&data), Some(header));
-    assert_eq!(
-        CacheHeader::decode_name_hash_keys(&data).unwrap(),
-        *keys.words()
-    );
+    assert_eq!(CacheHeader::decode_name_hash_keys(&data).unwrap(), *keys.words());
     assert_eq!(
         CacheEntryRecord::decode_at(&data, 0),
-        Some(DecodedCacheEntry {
-            wire_offset: entry_offset,
-            record: entry,
-        })
+        Some(DecodedCacheEntry { wire_offset: entry_offset, record: entry })
     );
     assert_eq!(rd_u64(&data, 32), Some(header.args_hash));
     assert_eq!(rd_u64(&data, HEADER_OUT_SIZE), Some(header.output.size));
-    assert_eq!(
-        rd_u64(&data, HEADER_OUT_CTIME),
-        Some(header.output.ctime_ns)
-    );
+    assert_eq!(rd_u64(&data, HEADER_OUT_CTIME), Some(header.output.ctime_ns));
     assert_eq!(rd_u64(&data, entry_offset + 24), Some(entry.mtime_ns));
 
     let patch = CacheHeader::output_times_patch(909, 919);

@@ -3,18 +3,9 @@ use bald_macho_dylib::{MachoDylib, parse_tbd_bytes, parse_tbd_metadata_bytes};
 const BASE: &str = "--- !tapi-tbd\ntbd-version: 4\ntargets: [ arm64-macos ]\ninstall-name: /usr/lib/libTest.dylib\ncurrent-version: 2.3.4\ncompatibility-version: 1.2.3\nexports:\n  - targets: [ arm64-macos ]\n    symbols: [ _foo ]\n    weak-symbols: [ _weak ]\n";
 fn check(text: &str, metadata: bool) -> bald_error::Result<MachoDylib> {
     if metadata {
-        parse_tbd_metadata_bytes(
-            std::path::Path::new("test.tbd"),
-            text.as_bytes(),
-            Some("arm64-macos"),
-        )
+        parse_tbd_metadata_bytes(std::path::Path::new("test.tbd"), text.as_bytes(), Some("arm64-macos"))
     } else {
-        parse_tbd_bytes(
-            std::path::Path::new("test.tbd"),
-            text.as_bytes(),
-            Some("arm64-macos"),
-            &|_| true,
-        )
+        parse_tbd_bytes(std::path::Path::new("test.tbd"), text.as_bytes(), Some("arm64-macos"), &|_| true)
     }
 }
 fn correct(text: &str) {
@@ -36,13 +27,7 @@ fn correct(text: &str) {
 fn scalar_properties_do_not_enter_identities_versions_or_selectors() {
     correct(&BASE.replace("--- !tapi-tbd", "--- !tapi-tbd &root"));
     for property in ["&value", "!!str", "&value !!str", "!!str &value"] {
-        for value in [
-            "/usr/lib/libTest.dylib",
-            "2.3.4",
-            "1.2.3",
-            "_foo",
-            "arm64-macos",
-        ] {
+        for value in ["/usr/lib/libTest.dylib", "2.3.4", "1.2.3", "_foo", "arm64-macos"] {
             correct(&BASE.replacen(value, &format!("{property} {value}"), 1));
         }
     }
@@ -63,14 +48,8 @@ fn scalar_and_sequence_aliases_are_resolved_before_selection() {
             "compatibility-version: 1.2.3",
             "parent-umbrella:\n  - targets: [ arm64-macos ]\n    umbrella: &version 1.2.3\ncompatibility-version: *version",
         ),
-        (
-            "targets: [ arm64-macos ]",
-            "undefineds:\n  - targets: &selector [ arm64-macos ]\ntargets: *selector",
-        ),
-        (
-            "exports:",
-            "undefineds:\n  - targets: [ arm64-macos ]\n    symbols: [ &name _foo ]\nexports:",
-        ),
+        ("targets: [ arm64-macos ]", "undefineds:\n  - targets: &selector [ arm64-macos ]\ntargets: *selector"),
+        ("exports:", "undefineds:\n  - targets: [ arm64-macos ]\n    symbols: [ &name _foo ]\nexports:"),
     ] {
         let text = BASE.replacen(value, replacement, 1);
         let text = if replacement.contains("&name _foo") {
@@ -81,31 +60,23 @@ fn scalar_and_sequence_aliases_are_resolved_before_selection() {
         correct(&text);
     }
     let text = BASE
-        .replace(
-            "exports:",
-            "undefineds:\n  - symbols: &symbols [ _foo ]\nexports:",
-        )
+        .replace("exports:", "undefineds:\n  - symbols: &symbols [ _foo ]\nexports:")
         .replace("symbols: [ _foo ]", "symbols: *symbols");
     correct(&text);
-    correct(&BASE.replace(
-        "    targets: [ arm64-macos ]",
-        "    targets: &selector [ arm64-macos ]",
-    ));
+    correct(&BASE.replace("    targets: [ arm64-macos ]", "    targets: &selector [ arm64-macos ]"));
 }
 
 #[test]
 fn mapping_and_record_container_aliases_keep_entry_boundaries() {
-    let text = BASE
-        .replace(
-            "exports:\n  - targets:",
-            "undefineds:\n  - &entry\n    targets:",
-        )
-        .to_owned()
+    let text = BASE.replace("exports:\n  - targets:", "undefineds:\n  - &entry\n    targets:").to_owned()
         + "exports: [ *entry ]\n";
     correct(&text);
     let text = BASE.replace("exports:", "undefineds: &entries").to_owned() + "exports: *entries\n";
     correct(&text);
-    let excluded = BASE.replace("exports:", "undefineds:\n  - &entry\n    targets: [ x86_64-macos ]\n    symbols: [ _excluded ]\nexports:") + "  - *entry\n";
+    let excluded = BASE.replace(
+        "exports:",
+        "undefineds:\n  - &entry\n    targets: [ x86_64-macos ]\n    symbols: [ _excluded ]\nexports:",
+    ) + "  - *entry\n";
     correct(&excluded);
 }
 
@@ -124,10 +95,7 @@ fn alias_scope_cycles_and_undefined_names_fail_without_expansion() {
     let scoped = BASE.replace("_foo", "&name _foo")
         + "--- !tapi-tbd\ninstall-name: &name /inline\nexports:\n  - symbols: [ _inline ]\n";
     for metadata in [false, true] {
-        assert_eq!(
-            check(&scoped, metadata).unwrap().inlined[0].install_name,
-            "/inline"
-        );
+        assert_eq!(check(&scoped, metadata).unwrap().inlined[0].install_name, "/inline");
     }
 }
 
@@ -184,10 +152,7 @@ fn normalization_retains_empty_inlined_client_policy_and_tls_filters() {
         assert!(ordinary.inlined[0].allowable_clients);
         assert!(properties.inlined[0].allowable_clients);
         assert_eq!(properties.exports, ordinary.exports);
-        assert_eq!(
-            properties.thread_local_exports,
-            ordinary.thread_local_exports
-        );
+        assert_eq!(properties.thread_local_exports, ordinary.thread_local_exports);
         assert_eq!(properties.weak_exports, ordinary.weak_exports);
     }
 }
@@ -210,13 +175,8 @@ fn yaml_version_unicode_whitespace_is_scalar_content_not_separation() {
     for space in ['\u{a0}', '\u{2003}'] {
         for key in ["current-version", "compatibility-version"] {
             for property in ["", "!!str "] {
-                for version in [
-                    format!("{space}1.0"),
-                    format!("1.0{space}"),
-                    format!("{space}1.0{space}"),
-                ] {
-                    let text =
-                        format!("--- !tapi-tbd\ninstall-name: /root\n{key}: {property}{version}\n");
+                for version in [format!("{space}1.0"), format!("1.0{space}"), format!("{space}1.0{space}")] {
+                    let text = format!("--- !tapi-tbd\ninstall-name: /root\n{key}: {property}{version}\n");
                     for metadata in [false, true] {
                         assert!(check(&text, metadata).is_err(), "accepted {text}");
                     }

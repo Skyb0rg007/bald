@@ -24,36 +24,22 @@ pub struct Flags {
 impl Flags {
     /// Decide executable-name defaults from the original, already-loaded argv[0].
     pub fn for_program(program: Option<&std::ffi::OsStr>) -> Self {
-        let program_is_lld_link = bald_args_spelling::program::flavor(program)
-            == Some(bald_args_spelling::program::Flavor::Coff);
-        Self {
-            program_is_lld_link,
-            ..Self::default()
-        }
+        let program_is_lld_link =
+            bald_args_spelling::program::flavor(program) == Some(bald_args_spelling::program::Flavor::Coff);
+        Self { program_is_lld_link, ..Self::default() }
     }
     /// Note the GNU spellings that also decide lld-link's late defaults.
     pub fn gnu_option(&mut self, arg: &str) {
         // Bald's own process and LTO controls say nothing about the driver.
-        const NEUTRAL: [&str; 7] = [
-            "--no-fork",
-            "--fork",
-            "--stats",
-            "--perf",
-            "--threads",
-            "--lto-library",
-            "--lto-cache-dir",
-        ];
-        self.gnu |= !NEUTRAL.iter().any(|neutral| {
-            arg.strip_prefix(neutral)
-                .is_some_and(|rest| rest.is_empty() || rest.starts_with('='))
-        });
+        const NEUTRAL: [&str; 7] =
+            ["--no-fork", "--fork", "--stats", "--perf", "--threads", "--lto-library", "--lto-cache-dir"];
+        self.gnu |= !NEUTRAL
+            .iter()
+            .any(|neutral| arg.strip_prefix(neutral).is_some_and(|rest| rest.is_empty() || rest.starts_with('=')));
         self.explicit_os_version |= matches!(
             arg.split('=').next(),
             Some(
-                "--major-os-version"
-                    | "--minor-os-version"
-                    | "--major-subsystem-version"
-                    | "--minor-subsystem-version"
+                "--major-os-version" | "--minor-os-version" | "--major-subsystem-version" | "--minor-subsystem-version"
             )
         );
         self.explicit_ref |= matches!(arg, "--gc-sections" | "--no-gc-sections");
@@ -96,9 +82,7 @@ pub fn handle<'arg>(
     Ok(taken)
 }
 fn other<'arg>(arg: &'arg str, state: &mut ParseState<'arg>, flags: &mut Flags) -> Result<bool> {
-    if let Some(options) =
-        strip_prefix_ignore_case(arg, "/opt:").or_else(|| strip_prefix_ignore_case(arg, "-opt:"))
-    {
+    if let Some(options) = strip_prefix_ignore_case(arg, "/opt:").or_else(|| strip_prefix_ignore_case(arg, "-opt:")) {
         let named = bald_args_pe_compat::opt(options, state)?;
         flags.explicit_ref |= named.reference;
         flags.explicit_icf |= named.icf;
@@ -106,8 +90,7 @@ fn other<'arg>(arg: &'arg str, state: &mut ParseState<'arg>, flags: &mut Flags) 
     }
     // Keep slash-form recognition narrow so ordinary absolute Unix paths
     // such as `/tmp/input.obj` remain input filenames.
-    if let Some(value) = strip_prefix_ignore_case(arg, "/export:")
-        .or_else(|| strip_prefix_ignore_case(arg, "-export:"))
+    if let Some(value) = strip_prefix_ignore_case(arg, "/export:").or_else(|| strip_prefix_ignore_case(arg, "-export:"))
     {
         if value.is_empty() || value.starts_with('\0') {
             return Err(literal("/EXPORT: requires an export specification"));
@@ -115,9 +98,7 @@ fn other<'arg>(arg: &'arg str, state: &mut ParseState<'arg>, flags: &mut Flags) 
         state.pe.exports.push(value.to_string());
         return Ok(true);
     }
-    if let Some(value) =
-        strip_prefix_ignore_case(arg, "/def:").or_else(|| strip_prefix_ignore_case(arg, "-def:"))
-    {
+    if let Some(value) = strip_prefix_ignore_case(arg, "/def:").or_else(|| strip_prefix_ignore_case(arg, "-def:")) {
         if value.is_empty() {
             return Err(literal("/DEF: requires a module-definition path"));
         }
@@ -148,11 +129,7 @@ fn other<'arg>(arg: &'arg str, state: &mut ParseState<'arg>, flags: &mut Flags) 
 /// A slash before the first colon rules out a PE option name.
 /// Slashes in option values, such as `/out:/tmp/app.exe`, do not.
 pub fn is_nested_absolute_path(arg: &str) -> bool {
-    arg.strip_prefix('/').is_some_and(|rest| {
-        rest.bytes()
-            .take_while(|byte| *byte != b':')
-            .any(|byte| byte == b'/')
-    })
+    arg.strip_prefix('/').is_some_and(|rest| rest.bytes().take_while(|byte| *byte != b':').any(|byte| byte == b'/'))
 }
 /// Refuse a `/name` or `/name:value` that is no lld-link option and names
 /// no file: lld-link would report it as a missing input, which hides the
@@ -162,10 +139,8 @@ pub fn check_input(arg: &str) -> Result<()> {
         return Ok(());
     };
     let name = rest.split_once(':').map_or(rest, |(name, _)| name);
-    let option_like = !name.is_empty()
-        && name
-            .bytes()
-            .all(|byte| byte.is_ascii_alphanumeric() || byte == b'-' || byte == b'_');
+    let option_like =
+        !name.is_empty() && name.bytes().all(|byte| byte.is_ascii_alphanumeric() || byte == b'-' || byte == b'_');
     if option_like && !std::path::Path::new(arg).exists() {
         return Err(msg(format!("unknown option /{name}")));
     }
@@ -186,9 +161,7 @@ pub fn finish(state: &mut ParseState<'_>, flags: Flags) -> Result<()> {
             state.pe.manifest_side_by_side = true;
         }
     }
-    if (flags.native_subsystem || (state.common.lld && state.pe.subsystem.is_some()))
-        && !flags.explicit_os_version
-    {
+    if (flags.native_subsystem || (state.common.lld && state.pe.subsystem.is_some())) && !flags.explicit_os_version {
         state.pe.os_version = state.pe.subsystem_version;
     }
     anyhow::ensure!(
@@ -206,8 +179,7 @@ pub fn finish(state: &mut ParseState<'_>, flags: Flags) -> Result<()> {
             state.optimization.call_graph_order.is_empty(),
             "/order and /call-graph-order-file may not be used together"
         );
-        state.optimization.call_graph_profile_sort =
-            bald_call_graph_types::CallGraphProfileSort::None;
+        state.optimization.call_graph_profile_sort = bald_call_graph_types::CallGraphProfileSort::None;
     }
     if state.pe.no_implib {
         state.pe.out_implib = None;
@@ -220,22 +192,14 @@ pub fn finish(state: &mut ParseState<'_>, flags: Flags) -> Result<()> {
     } else if unnamed && !state.pe.lld_link && !state.common.lld {
         // GNU ld's `--pdb=`: the output's base name, in the working
         // directory.
-        let mut name = state
-            .common
-            .output
-            .file_stem()
-            .unwrap_or_default()
-            .to_owned();
+        let mut name = state.common.output.file_stem().unwrap_or_default().to_owned();
         name.push(".pdb");
         state.pe.pdb = Some(name.into());
     } else if state.pe.debug && state.pe.pdb.is_none() || unnamed {
         state.pe.pdb = Some(state.common.output.with_extension("pdb"));
     }
     // lld-link: a map without a file name goes beside the output, as `.map`.
-    for map in [&mut state.pe.lld_map, &mut state.pe.map]
-        .into_iter()
-        .flatten()
-    {
+    for map in [&mut state.pe.lld_map, &mut state.pe.map].into_iter().flatten() {
         if map.as_os_str().is_empty() {
             *map = state.common.output.with_extension("map");
         }
@@ -245,17 +209,12 @@ pub fn finish(state: &mut ParseState<'_>, flags: Flags) -> Result<()> {
         && let Some(dir) = state.common.reproduce.as_ref().and_then(|tar| tar.parent())
         && !dir.is_dir()
     {
-        return Err(msg(format!(
-            "/linkrepro: {} is not a directory",
-            dir.display()
-        )));
+        return Err(msg(format!("/linkrepro: {} is not a directory", dir.display())));
     }
     crate::sysroot::add_search_paths(&pending, state);
     Ok(())
 }
 /// `arg` without `prefix`, compared ASCII-case-insensitively.
 fn strip_prefix_ignore_case<'a>(arg: &'a str, prefix: &str) -> Option<&'a str> {
-    arg.get(..prefix.len())
-        .filter(|head| head.eq_ignore_ascii_case(prefix))
-        .map(|_| &arg[prefix.len()..])
+    arg.get(..prefix.len()).filter(|head| head.eq_ignore_ascii_case(prefix)).map(|_| &arg[prefix.len()..])
 }

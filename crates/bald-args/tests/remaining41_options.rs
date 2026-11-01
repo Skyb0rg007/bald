@@ -35,10 +35,7 @@ fn response_quoting_accepts_all_lld_forms_but_not_gnu() {
 
 #[test]
 fn direct_remap_rules_follow_the_selected_dialect() {
-    for flags in [
-        vec!["--remap-inputs=a.o=b=c.o"],
-        vec!["--remap-inputs", "a.o=b=c.o"],
-    ] {
+    for flags in [vec!["--remap-inputs=a.o=b=c.o"], vec!["--remap-inputs", "a.o=b=c.o"]] {
         assert!(accepted("ld", &flags));
         assert!(!accepted("ld.lld", &flags));
     }

@@ -62,11 +62,7 @@ impl Diagnostics {
         if let Ok(mut retained) = self.retained.lock()
             && let Some(messages) = retained.as_mut()
         {
-            messages.push(if warning {
-                what.to_string()
-            } else {
-                format!("{RECOVERED_ERROR}{what}")
-            });
+            messages.push(if warning { what.to_string() } else { format!("{RECOVERED_ERROR}{what}") });
         }
         let prefix = match (warning, self.color.load(Ordering::Relaxed)) {
             (true, true) => "bald: \x1b[1;35mwarning:\x1b[0m ",
@@ -106,8 +102,7 @@ impl Diagnostics {
     /// `--demangle` / `--no-demangle`.
     pub fn set_demangle(&self, enabled: bool) {
         let style = self.name_style.load(Ordering::Relaxed);
-        self.name_style
-            .store((style & !1) | u8::from(enabled), Ordering::Relaxed);
+        self.name_style.store((style & !1) | u8::from(enabled), Ordering::Relaxed);
     }
 
     pub fn demangles(&self) -> bool {
@@ -117,8 +112,7 @@ impl Diagnostics {
     /// Configure the frontend before diagnostic-producing workers start.
     pub fn set_lld(&self, lld: bool) {
         let style = self.name_style.load(Ordering::Relaxed);
-        self.name_style
-            .store((style & !2) | (u8::from(lld) << 1), Ordering::Relaxed);
+        self.name_style.store((style & !2) | (u8::from(lld) << 1), Ordering::Relaxed);
     }
 
     /// A symbol name as a diagnostic should show it.
@@ -163,9 +157,7 @@ impl Diagnostics {
         }
         let dropped = messages.len() - limit;
         messages.truncate(limit);
-        messages.push(format!(
-            "too many errors emitted, stopping now (use --error-limit=0 to see all {dropped} more)"
-        ));
+        messages.push(format!("too many errors emitted, stopping now (use --error-limit=0 to see all {dropped} more)"));
         messages
     }
 }
@@ -173,13 +165,7 @@ impl Diagnostics {
 /// Render a symbol using its frontend's GNU or LLVM demangling policy.
 /// Names that do not parse, and names under `--no-demangle`, stay literal.
 pub fn symbol_name(name: &[u8], demangle: bool, lld: bool) -> std::borrow::Cow<'_, str> {
-    if demangle
-        && let Some(text) = if lld {
-            bald_demangle::llvm(name)
-        } else {
-            bald_demangle::gnu(name)
-        }
-    {
+    if demangle && let Some(text) = if lld { bald_demangle::llvm(name) } else { bald_demangle::gnu(name) } {
         return std::borrow::Cow::Owned(text);
     }
     String::from_utf8_lossy(name)
@@ -187,12 +173,7 @@ pub fn symbol_name(name: &[u8], demangle: bool, lld: bool) -> std::borrow::Cow<'
 
 /// A duplicate has already retained its first definition; only severity varies.
 #[cold]
-pub fn report_duplicate(
-    warnings: Option<&Diagnostics>,
-    errors: &mut Vec<String>,
-    message: String,
-    lld: bool,
-) {
+pub fn report_duplicate(warnings: Option<&Diagnostics>, errors: &mut Vec<String>, message: String, lld: bool) {
     if let Some(diagnostics) = warnings {
         if lld {
             diagnostics.warn(format_args!("{message}"));

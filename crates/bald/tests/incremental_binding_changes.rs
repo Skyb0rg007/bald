@@ -29,10 +29,7 @@ fn check(old: &str, new: &str, script: Option<&str>, expected: i32) {
                 .args(&inputs)
                 .arg("-o")
                 .arg(&exe)
-                .env(
-                    "BALD_CACHE",
-                    if cold { "0".into() } else { t.path("cache") },
-                ),
+                .env("BALD_CACHE", if cold { "0".into() } else { t.path("cache") }),
             "binding relink",
         );
         if source.is_some() || cold {
@@ -60,12 +57,7 @@ fn object_definition_replaces_provided_alias() {
 }
 #[test]
 fn default_version_can_be_removed() {
-    check(
-        "int impl(void){return 1;} __asm__(\".symver impl,g@@V1\");",
-        "int g(void){return 42;}",
-        None,
-        42,
-    );
+    check("int impl(void){return 1;} __asm__(\".symver impl,g@@V1\");", "int g(void){return 42;}", None, 42);
 }
 #[test]
 fn new_weak_eh_frame_header_reference() {

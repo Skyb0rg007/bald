@@ -3,11 +3,7 @@
 use crate::{Id, empty, id};
 use bald_cache_codec::{Cursor, write_usize};
 use bald_relink_reuse::Session;
-pub(crate) fn initial(
-    session: &Session,
-    mut items: Vec<(u128, Vec<u8>)>,
-    page: usize,
-) -> Option<Id> {
+pub(crate) fn initial(session: &Session, mut items: Vec<(u128, Vec<u8>)>, page: usize) -> Option<Id> {
     if items.is_empty() {
         return Some(empty());
     }
@@ -15,12 +11,8 @@ pub(crate) fn initial(
     if items.windows(2).any(|p| p[0].0 == p[1].0) || items.iter().any(|(_, v)| v.is_empty()) {
         return None;
     }
-    let total = items
-        .iter()
-        .try_fold(0usize, |n, (_, v)| n.checked_add(v.len()))?;
-    let encoded = 17usize
-        .checked_add(items.len().checked_mul(32)?)?
-        .checked_add(total)?;
+    let total = items.iter().try_fold(0usize, |n, (_, v)| n.checked_add(v.len()))?;
+    let encoded = 17usize.checked_add(items.len().checked_mul(32)?)?.checked_add(total)?;
     if encoded > page {
         return crate::pages::initial(session, items, page);
     }
@@ -124,8 +116,6 @@ pub(crate) fn replace(bytes: &[u8], key: u128, value: &[u8]) -> Option<Vec<u8>> 
     }
     let at = current.as_ptr().addr().checked_sub(bytes.as_ptr().addr())?;
     let mut replaced = bytes.to_vec();
-    replaced
-        .get_mut(at..at.checked_add(value.len())?)?
-        .copy_from_slice(value);
+    replaced.get_mut(at..at.checked_add(value.len())?)?.copy_from_slice(value);
     Some(replaced)
 }

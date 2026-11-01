@@ -1,0 +1,3 @@
+# Keep small expressions compact while respecting the first-party crate line limit.
+max_width = 120
+use_small_heuristics = "Max"

@@ -14,21 +14,14 @@ fn run<'a>(
 
 fn main() {
     let args: Vec<_> = std::env::args().filter(|arg| arg != "--bench").collect();
-    let case = args
-        .get(1)
-        .map(String::as_str)
-        .unwrap_or("65536-16384-interleaved");
+    let case = args.get(1).map(String::as_str).unwrap_or("65536-16384-interleaved");
     let parts: Vec<_> = case.split('-').collect();
     let count: usize = parts[0].parse().unwrap();
     let keys: usize = parts[1].parse().unwrap();
     let shape = parts[2];
     let iterations: usize = args.get(2).map(|s| s.parse().unwrap()).unwrap_or(10);
     let prefixes = [".rodata.", ".data.", "other.", ".tdata.", ".bss."];
-    let names: Vec<_> = (0..if shape == "detached" {
-        count.max(1)
-    } else {
-        keys
-    })
+    let names: Vec<_> = (0..if shape == "detached" { count.max(1) } else { keys })
         .map(|i| {
             let category = if shape == "tailfirst" {
                 if i == 0 { 4 } else { 0 }
@@ -45,11 +38,7 @@ fn main() {
                 format!(
                     "{}{}{:08x}",
                     prefixes[category],
-                    if shape == "long" {
-                        "Namespace".repeat(28)
-                    } else {
-                        String::new()
-                    },
+                    if shape == "long" { "Namespace".repeat(28) } else { String::new() },
                     i
                 )
             }
@@ -69,15 +58,7 @@ fn main() {
     let input: Vec<_> = (0..count).map(|i| (i / 1024, i % 1024)).collect();
     let key = |r: (usize, usize)| {
         let id = ids[r.0 * 1024 + r.1];
-        (
-            names[if shape == "detached" {
-                r.0 * 1024 + r.1
-            } else {
-                id
-            }]
-            .as_str(),
-            id.is_multiple_of(7),
-        )
+        (names[if shape == "detached" { r.0 * 1024 + r.1 } else { id }].as_str(), id.is_multiple_of(7))
     };
     let mut groups = vec![Vec::new(); keys];
     let mut encountered = Vec::new();

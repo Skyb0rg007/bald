@@ -14,13 +14,8 @@ pub fn compile<'a>(
     modules: &[Module<'_>],
     mut select: Option<&'a mut Select<'a>>,
 ) -> Result<Vec<Vec<u8>>> {
-    let mut inputs = compiler.inputs(
-        request
-            .modules
-            .iter()
-            .zip(modules)
-            .map(|(m, data)| (m.identifier, data.bytes)),
-    )?;
+    let mut inputs =
+        compiler.inputs(request.modules.iter().zip(modules).map(|(m, data)| (m.identifier, data.bytes)))?;
     if !request.discarded_comdats.is_empty() {
         inputs.discard(&request.discarded_comdats)?;
     }
@@ -45,23 +40,12 @@ pub fn compile<'a>(
             },
         )?;
         if !groups.is_empty() {
-            let selector = select
-                .as_mut()
-                .context("native COMDAT selection requires the object-format selector")?;
-            let weak: BTreeSet<_> = groups
-                .iter()
-                .filter_map(|name| name.strip_prefix(b"\0"))
-                .collect();
+            let selector = select.as_mut().context("native COMDAT selection requires the object-format selector")?;
+            let weak: BTreeSet<_> = groups.iter().filter_map(|name| name.strip_prefix(b"\0")).collect();
             let mut objects = Vec::new();
             for (i, file) in inputs.files.iter().enumerate() {
-                if !file
-                    .groups
-                    .iter()
-                    .any(|group| groups.contains(group.name.as_ref()))
-                    && !file
-                        .symbols
-                        .iter()
-                        .any(|symbol| weak.contains(symbol.name.as_ref()))
+                if !file.groups.iter().any(|group| groups.contains(group.name.as_ref()))
+                    && !file.symbols.iter().any(|symbol| weak.contains(symbol.name.as_ref()))
                 {
                     continue;
                 }
@@ -72,22 +56,12 @@ pub fn compile<'a>(
                     objects.push((i, bytes));
                 }
             }
-            let probes: Vec<_> = objects
-                .iter()
-                .map(|(module, bytes)| Probe {
-                    module: *module,
-                    bytes,
-                })
-                .collect();
-            let chosen =
-                std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| selector(&probes)))
-                    .map_err(|_| anyhow::anyhow!("COMDAT selector panicked"))??;
+            let probes: Vec<_> = objects.iter().map(|(module, bytes)| Probe { module: *module, bytes }).collect();
+            let chosen = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| selector(&probes)))
+                .map_err(|_| anyhow::anyhow!("COMDAT selector panicked"))??;
             // Selectors return only keys from the supplied probes. Check the module
             // coordinate before handing decisions back to LLVM.
-            ensure!(
-                chosen.iter().all(|(i, _)| *i < modules.len()),
-                "invalid COMDAT selection module"
-            );
+            ensure!(chosen.iter().all(|(i, _)| *i < modules.len()), "invalid COMDAT selection module");
             rejected.extend(chosen);
         }
         if !rejected.is_empty() {
@@ -110,11 +84,7 @@ pub fn compile<'a>(
     }
     inputs.compile(request, &resolutions)
 }
-fn native_resolutions(
-    request: &Request<'_>,
-    files: &[native::File<'_>],
-    probe: bool,
-) -> Result<Vec<Vec<u8>>> {
+fn native_resolutions(request: &Request<'_>, files: &[native::File<'_>], probe: bool) -> Result<Vec<Vec<u8>>> {
     let mut result = vec![vec![]; files.len()];
     native::plan(
         if probe { 2 } else { 1 },
@@ -125,10 +95,7 @@ fn native_resolutions(
         request.settings[0] & request_data::FORCE_MULTIPLE != 0,
         |kind, module, bytes| {
             if kind == 3 {
-                eprintln!(
-                    "bald: warning: duplicate LLVM symbol: {}",
-                    String::from_utf8_lossy(bytes)
-                );
+                eprintln!("bald: warning: duplicate LLVM symbol: {}", String::from_utf8_lossy(bytes));
             } else {
                 result[module] = bytes.to_vec();
             }
@@ -160,15 +127,7 @@ fn probe_request<'a>(request: &'a Request<'a>, module: usize) -> Request<'a> {
         discarded_comdats: vec![],
         settings,
         strings,
-        lists: [
-            vec![],
-            request.lists[1].clone(),
-            request.lists[2].clone(),
-            request.lists[3].clone(),
-        ],
-        modules: vec![DecodedModule {
-            identifier: request.modules[module].identifier,
-            symbols: Symbols::Ordered(&[]),
-        }],
+        lists: [vec![], request.lists[1].clone(), request.lists[2].clone(), request.lists[3].clone()],
+        modules: vec![DecodedModule { identifier: request.modules[module].identifier, symbols: Symbols::Ordered(&[]) }],
     }
 }

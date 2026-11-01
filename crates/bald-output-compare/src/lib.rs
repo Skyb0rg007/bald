@@ -30,29 +30,14 @@ impl<'link> Context<'_, 'link> {
         copy: impl FnOnce(&mut [u8], &[u8]),
     ) -> Result<()> {
         let index = job.section.section().index();
-        let identity = self
-            .reuse
-            .and_then(|r| r.key(job, source, relaxed, self.layout, self.resolution));
+        let identity = self.reuse.and_then(|r| r.key(job, source, relaxed, self.layout, self.resolution));
         if let Some((reuse, identity)) = self.reuse.zip(identity)
-            && reuse.replay(
-                job,
-                identity,
-                destination,
-                self.layout,
-                !object.relas_for(index)?.is_empty(),
-            )
+            && reuse.replay(job, identity, destination, self.layout, !object.relas_for(index)?.is_empty())
         {
             return Ok(());
         }
         copy(destination, relaxed);
-        bald_output_apply::apply_relocations(
-            job,
-            destination,
-            object,
-            self.resolution,
-            &self.layout,
-            source,
-        )?;
+        bald_output_apply::apply_relocations(job, destination, object, self.resolution, &self.layout, source)?;
         if INSPECT && self.layout.report_errors.is_some() && self.layout.lld {
             bald_output_apply_inspection::restore_fields(
                 destination,
@@ -65,9 +50,7 @@ impl<'link> Context<'_, 'link> {
         }
         let placement = self.layout.placements[job.section.file().index()][index];
         let output = &self.layout.outsecs[placement.out_sec.output_index()];
-        if let Some(array) =
-            bald_layout_placement::legacy::Array::for_section(object, index, &output.name)?
-        {
+        if let Some(array) = bald_layout_placement::legacy::Array::for_section(object, index, &output.name)? {
             array.reverse(destination);
         }
         if let Some((reuse, identity)) = self.reuse.zip(identity) {
@@ -98,10 +81,8 @@ impl<'link> Context<'_, 'link> {
             && bald_layout_placement::legacy::Array::for_section(
                 object,
                 index,
-                &self.layout.outsecs[self.layout.placements[job.section.file().index()][index]
-                    .out_sec
-                    .output_index()]
-                .name,
+                &self.layout.outsecs[self.layout.placements[job.section.file().index()][index].out_sec.output_index()]
+                    .name,
             )?
             .is_none()
             && destination == relaxed.as_ref()
@@ -112,14 +93,7 @@ impl<'link> Context<'_, 'link> {
             return Ok(false);
         }
         scratch::update_bounded(destination, limit, |buffer| {
-            self.materialize::<false>(
-                job,
-                object,
-                buffer,
-                source,
-                &relaxed,
-                bald_output_bytes::copy_bytes,
-            )
+            self.materialize::<false>(job, object, buffer, source, &relaxed, bald_output_bytes::copy_bytes)
         })
     }
 }
@@ -169,11 +143,7 @@ pub unsafe fn run<F>(
     spans.par_iter().for_each(|span| {
         let section = &context.layout.outsecs[span.output_section];
         let code = (section.flags & SHF_EXECINSTR != 0).then_some(context.layout.arch);
-        let limit = if section.flags & SHF_ALLOC == 0 {
-            metadata_limit
-        } else {
-            scratch::LIMIT
-        };
+        let limit = if section.flags & SHF_ALLOC == 0 { metadata_limit } else { scratch::LIMIT };
 
         let range = span.range();
         let jobs = &all_jobs[range.clone()];
@@ -198,12 +168,7 @@ pub unsafe fn run<F>(
                         )?;
                     }
                     if gap.trailing() > 0 {
-                        fill(
-                            output.range(end..end + gap.trailing()),
-                            code,
-                            end,
-                            context.layout.lld,
-                        )?;
+                        fill(output.range(end..end + gap.trailing()), code, end, context.layout.lld)?;
                     }
                 }
                 Ok(true)
@@ -211,11 +176,7 @@ pub unsafe fn run<F>(
             match result {
                 Ok(true) => {}
                 Ok(false) => fallback(job, (gap, code)),
-                Err(value) => {
-                    *error
-                        .lock()
-                        .unwrap_or_else(std::sync::PoisonError::into_inner) = Some(value)
-                }
+                Err(value) => *error.lock().unwrap_or_else(std::sync::PoisonError::into_inner) = Some(value),
             }
         });
     });

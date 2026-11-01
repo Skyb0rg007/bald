@@ -68,11 +68,7 @@ pub struct BranchThunks {
 
 impl BranchThunks {
     /// Routing dependencies in relocation order, including shared slots.
-    pub fn dependencies(
-        &self,
-        atom: AtomId,
-        relocations: usize,
-    ) -> Vec<(u32, OutputSectionId, u64, bool)> {
+    pub fn dependencies(&self, atom: AtomId, relocations: usize) -> Vec<(u32, OutputSectionId, u64, bool)> {
         (0..relocations)
             .filter_map(|r| {
                 let s = self.sites.get(&(atom, r as u32))?;
@@ -82,12 +78,7 @@ impl BranchThunks {
     }
 
     /// Disjoint thunk ranges owned by this atom, in relocation order.
-    pub fn output_ranges(
-        &self,
-        atom: AtomId,
-        relocations: usize,
-        sections: &[OutSec],
-    ) -> Vec<std::ops::Range<usize>> {
+    pub fn output_ranges(&self, atom: AtomId, relocations: usize, sections: &[OutSec]) -> Vec<std::ops::Range<usize>> {
         self.dependencies(atom, relocations)
             .into_iter()
             .filter(|(_, _, _, writes)| *writes)
@@ -141,19 +132,13 @@ fn sites(object: &MachoObject, object_names: &ObjectNames, atom: AtomId) -> Vec<
             Some(_) if relocation.is_extern() => Target::Local(atom.object(), symbol, addend),
             _ => Target::Unique(atom, index),
         };
-        sites.push(Site {
-            relocation: index,
-            offset: relocation.r_address as u64,
-            target,
-        });
+        sites.push(Site { relocation: index, offset: relocation.r_address as u64, target });
     }
     sites
 }
 
 fn align_up(value: u64, alignment: u64) -> Result<u64> {
-    value
-        .checked_next_multiple_of(alignment)
-        .context("ARM64 branch thunks overflow their section")
+    value.checked_next_multiple_of(alignment).context("ARM64 branch thunks overflow their section")
 }
 
 /// Plan the thunks of an arm64 image whose sections are sized but not yet
@@ -222,27 +207,13 @@ pub fn plan(
                 {
                     let writes = false;
                     let offset = slot;
-                    thunks.sites.insert(
-                        key,
-                        Slot {
-                            out_sec,
-                            offset,
-                            writes,
-                        },
-                    );
+                    thunks.sites.insert(key, Slot { out_sec, offset, writes });
                     continue;
                 }
                 let next = island + slots.len() as u64 * THUNK_SIZE;
                 let offset = *slots.entry(site.target).or_insert(next);
                 let writes = offset == next;
-                thunks.sites.insert(
-                    key,
-                    Slot {
-                        out_sec,
-                        offset,
-                        writes,
-                    },
-                );
+                thunks.sites.insert(key, Slot { out_sec, offset, writes });
             }
             if slots.is_empty() {
                 continue;
@@ -253,12 +224,8 @@ pub fn plan(
             islands.push((end, inserted));
             shift = (shift.checked_add(inserted)).context("ARM64 branch thunks overflow")?;
         }
-        let moved = |offset: u64| -> u64 {
-            (islands.iter())
-                .take_while(|&&(at, _)| at <= offset)
-                .map(|&(_, size)| size)
-                .sum()
-        };
+        let moved =
+            |offset: u64| -> u64 { (islands.iter()).take_while(|&&(at, _)| at <= offset).map(|&(_, size)| size).sum() };
         // Folded atoms share their representative's placement, so every
         // placement in the section moves, not just its parts.
         for (object_index, object) in objects.iter().enumerate() {
@@ -319,22 +286,8 @@ mod tests {
         let atom = AtomId::from_indices_unchecked(0, 0);
         let mut thunks = BranchThunks::default();
         let section = OutputSectionId::from_usize_unchecked(0);
-        thunks.sites.insert(
-            (atom, 0),
-            Slot {
-                out_sec: section,
-                offset: 8,
-                writes: true,
-            },
-        );
-        thunks.sites.insert(
-            (atom, 2),
-            Slot {
-                out_sec: section,
-                offset: 8,
-                writes: false,
-            },
-        );
+        thunks.sites.insert((atom, 0), Slot { out_sec: section, offset: 8, writes: true });
+        thunks.sites.insert((atom, 2), Slot { out_sec: section, offset: 8, writes: false });
         let sections = vec![OutSec {
             segname: "__TEXT".into(),
             sectname: "__text".into(),
@@ -356,28 +309,14 @@ mod tests {
         let mut output = [0u8; 52];
         route(&mut output, &sections, &thunks, (atom, 0), 0x1000, 0x2000).unwrap();
         assert_eq!(&output[40..52], &code(0x1008, 0x2000).unwrap());
-        assert_eq!(
-            route(
-                &mut output,
-                &sections,
-                &thunks,
-                (atom, 2),
-                0x1000,
-                0x2000_0000
-            )
-            .unwrap(),
-            0x1008
-        );
+        assert_eq!(route(&mut output, &sections, &thunks, (atom, 2), 0x1000, 0x2000_0000).unwrap(), 0x1008);
         assert_eq!(&output[40..52], &code(0x1008, 0x2000).unwrap());
     }
 
     #[test]
     fn thunks_branch_directly_or_through_x16() {
         let near = code(0x1000, 0x2000).unwrap();
-        assert_eq!(
-            u32::from_le_bytes(near[..4].try_into().unwrap()),
-            0x1400_0400
-        );
+        assert_eq!(u32::from_le_bytes(near[..4].try_into().unwrap()), 0x1400_0400);
         let far = code(0x1_0000_1000, 0x1_2000_2abc).unwrap();
         let word = |index: usize| u32::from_le_bytes(far[index * 4..][..4].try_into().unwrap());
         assert_eq!(word(0) & 0x9f00_001f, 0x9000_0010);
@@ -402,16 +341,9 @@ mod tests {
             parts: Vec::new(),
         };
         let thunks = BranchThunks {
-            sites: [(
-                (atom, 0),
-                Slot {
-                    out_sec: OutputSectionId::from_usize_unchecked(0),
-                    offset: 0,
-                    writes: true,
-                },
-            )]
-            .into_iter()
-            .collect(),
+            sites: [((atom, 0), Slot { out_sec: OutputSectionId::from_usize_unchecked(0), offset: 0, writes: true })]
+                .into_iter()
+                .collect(),
         };
         let mut output = [0; 12];
         route(&mut output, &[section], &thunks, (atom, 0), at - 4, target)?;

@@ -33,11 +33,7 @@ fn placement_options_enforce_cardinality_and_order() {
     }
     assert!(parse("0x420000", "ONLY_IF_RO ONLY_IF_RW", false).is_err());
     assert!(parse("0x420000", "ONLY_IF_RO ONLY_IF_RW", true).is_ok());
-    for after in [
-        "ALIGN_WITH_INPUT",
-        "SPECIAL",
-        "AT(0x430000) ALIGN_WITH_INPUT SUBALIGN(4) SPECIAL",
-    ] {
+    for after in ["ALIGN_WITH_INPUT", "SPECIAL", "AT(0x430000) ALIGN_WITH_INPUT SUBALIGN(4) SPECIAL"] {
         assert!(parse("0x420000", after, false).is_ok());
         assert!(parse("0x420000", after, true).is_err());
     }

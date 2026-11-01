@@ -10,14 +10,12 @@ fn lld_retains_only_the_empty_overlay_lead_header_while_gnu_and_ordinary_empty_s
     for lld in [false, true] {
         for (overlay, overlay_lead) in [(None, false), (Some(1), false), (Some(1), true)] {
             let script = Sections::from_parsed(
-                vec![Command::Output(Box::new(
-                    bald_script_sections::OutputSection {
-                        name: ".one".into(),
-                        overlay,
-                        overlay_lead,
-                        ..Default::default()
-                    },
-                ))],
+                vec![Command::Output(Box::new(bald_script_sections::OutputSection {
+                    name: ".one".into(),
+                    overlay,
+                    overlay_lead,
+                    ..Default::default()
+                }))],
                 vec![],
                 vec![],
                 vec![],
@@ -53,14 +51,7 @@ fn lld_retains_only_the_empty_overlay_lead_header_while_gnu_and_ordinary_empty_s
                 |_| false,
                 || (vec![false], vec![false]),
             );
-            assert_eq!(
-                order,
-                if lld && overlay_lead {
-                    vec![id]
-                } else {
-                    vec![]
-                }
-            );
+            assert_eq!(order, if lld && overlay_lead { vec![id] } else { vec![] });
         }
     }
 }

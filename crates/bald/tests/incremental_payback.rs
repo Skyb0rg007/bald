@@ -9,22 +9,19 @@ fn link(dir: &Path, cold: bool, extra: &[&str]) -> String {
 }
 fn link_command(dir: &Path, cold: bool) -> Command {
     let mut command = Command::new(env!("CARGO_BIN_EXE_bald"));
-    command
-        .current_dir(dir)
-        .env("BALD_CACHE", if cold { "0" } else { "cache" })
-        .args([
-            "--no-fork",
-            "--threads=1",
-            "--stats",
-            "--incremental",
-            "--build-id=none",
-            "-e",
-            "entry",
-            "entry.o",
-            "@inputs.rsp",
-            "-o",
-            if cold { "reference" } else { "out" },
-        ]);
+    command.current_dir(dir).env("BALD_CACHE", if cold { "0" } else { "cache" }).args([
+        "--no-fork",
+        "--threads=1",
+        "--stats",
+        "--incremental",
+        "--build-id=none",
+        "-e",
+        "entry",
+        "entry.o",
+        "@inputs.rsp",
+        "-o",
+        if cold { "reference" } else { "out" },
+    ]);
     command
 }
 fn fixture() -> tempfile::TempDir {
@@ -39,12 +36,8 @@ fn fixture_with(extra: &[&str]) -> tempfile::TempDir {
         "entry",
         ".text\n.globl entry\nentry: ret\n.section .debug_blob,\"\",@progbits\n.fill 8192,1,7\n.section .note.GNU-stack,\"\",@progbits\n",
     );
-    for (name, size, value) in [
-        ("base", 16384, 1),
-        ("resize", 16400, 2),
-        ("local", 16384, 3),
-        ("local-next", 16384, 4),
-    ] {
+    for (name, size, value) in [("base", 16384, 1), ("resize", 16400, 2), ("local", 16384, 3), ("local-next", 16384, 4)]
+    {
         compile_asm(
             dir,
             "x86_64-linux-gnu",
@@ -54,13 +47,7 @@ fn fixture_with(extra: &[&str]) -> tempfile::TempDir {
             ),
         );
     }
-    std::fs::write(
-        dir.join("inputs.rsp"),
-        (0..129)
-            .map(|i| format!("input-{i}.o\n"))
-            .collect::<String>(),
-    )
-    .unwrap();
+    std::fs::write(dir.join("inputs.rsp"), (0..129).map(|i| format!("input-{i}.o\n")).collect::<String>()).unwrap();
     stage(dir, "base");
     link(dir, false, extra);
     stage(dir, "resize");
@@ -69,11 +56,7 @@ fn fixture_with(extra: &[&str]) -> tempfile::TempDir {
 }
 fn stage(dir: &Path, variant: &str) {
     for i in 0..129 {
-        std::fs::copy(
-            dir.join(format!("{variant}.o")),
-            dir.join(format!("input-{i}.o")),
-        )
-        .unwrap();
+        std::fs::copy(dir.join(format!("{variant}.o")), dir.join(format!("input-{i}.o"))).unwrap();
     }
 }
 fn history(dir: &Path) -> History {
@@ -86,34 +69,20 @@ fn train(dir: &Path) {
         history(dir)
     } else {
         let bytes = std::fs::read(dir.join("cache")).unwrap();
-        let word =
-            |offset: usize| u64::from_le_bytes(bytes[offset..offset + 8].try_into().unwrap());
-        History {
-            arguments: word(32),
-            executable: word(104),
-            ..History::default()
-        }
+        let word = |offset: usize| u64::from_le_bytes(bytes[offset..offset + 8].try_into().unwrap());
+        History { arguments: word(32), executable: word(104), ..History::default() }
     };
     h.samples = 32;
     h.full_samples = 32;
     h.outcomes = 0;
     h.cooldown = 0;
-    h.full = Cost {
-        wall: 10_000_000,
-        cpu: 10_000_000,
-    };
-    h.refresh = Cost {
-        wall: 100_000_000,
-        cpu: 100_000_000,
-    };
+    h.full = Cost { wall: 10_000_000, cpu: 10_000_000 };
+    h.refresh = Cost { wall: 100_000_000, cpu: 100_000_000 };
     std::fs::write(dir.join("cache.relink-policy"), h.encode()).unwrap();
 }
 fn fresh_equal(dir: &Path) {
     link(dir, true, &[]);
-    assert_eq!(
-        std::fs::read(dir.join("out")).unwrap(),
-        std::fs::read(dir.join("reference")).unwrap()
-    );
+    assert_eq!(std::fs::read(dir.join("out")).unwrap(), std::fs::read(dir.join("reference")).unwrap());
 }
 #[test]
 fn cold_records_null_and_lazy_data_proofs_then_recovers_structural_edits() {
@@ -123,21 +92,11 @@ fn cold_records_null_and_lazy_data_proofs_then_recovers_structural_edits() {
     let mut before = std::fs::read(dir.join("cache")).unwrap();
     stage(dir, "base");
     let log = link(dir, false, &[]);
-    assert!(
-        log.contains("cold execution; cache preparation deferred"),
-        "{log}"
-    );
-    assert!(
-        !log.contains("patch-link") && !log.contains("null-link"),
-        "{log}"
-    );
+    assert!(log.contains("cold execution; cache preparation deferred"), "{log}");
+    assert!(!log.contains("patch-link") && !log.contains("null-link"), "{log}");
     before[32..40].fill(0);
     before[112..120].fill(0);
-    assert_eq!(
-        before,
-        std::fs::read(dir.join("cache")).unwrap(),
-        "cold must leave only invalidated reuse keys"
-    );
+    assert_eq!(before, std::fs::read(dir.join("cache")).unwrap(), "cold must leave only invalidated reuse keys");
     assert!(history(dir).skipped);
     fresh_equal(dir);
     // Returning to the old cache's sizes is still a broad edit relative to
@@ -160,24 +119,14 @@ fn cold_records_null_and_lazy_data_proofs_then_recovers_structural_edits() {
     let mut after_null = history(dir);
     assert_ne!(after_null.cold_inputs, binding);
     after_null.cold_inputs = binding;
-    assert_eq!(
-        after_null.encode(),
-        advice,
-        "null must change only the advisory binding"
-    );
+    assert_eq!(after_null.encode(), advice, "null must change only the advisory binding");
     let advice = std::fs::read(dir.join("cache.relink-policy")).unwrap();
     assert_eq!(before, std::fs::read(dir.join("cache")).unwrap());
     std::fs::copy(dir.join("local.o"), dir.join("input-0.o")).unwrap();
     let patch = link(dir, false, &[]);
-    assert!(
-        patch.contains("lazy data patch") && patch.contains("patch-link"),
-        "{patch}"
-    );
+    assert!(patch.contains("lazy data patch") && patch.contains("patch-link"), "{patch}");
     assert_eq!(before, std::fs::read(dir.join("cache")).unwrap());
-    assert_eq!(
-        advice,
-        std::fs::read(dir.join("cache.relink-policy")).unwrap()
-    );
+    assert_eq!(advice, std::fs::read(dir.join("cache.relink-policy")).unwrap());
     fresh_equal(dir);
     std::fs::copy(dir.join("local-next.o"), dir.join("input-0.o")).unwrap();
     let patch = link(dir, false, &[]);
@@ -185,25 +134,11 @@ fn cold_records_null_and_lazy_data_proofs_then_recovers_structural_edits() {
     fresh_equal(dir);
     stage(dir, "resize");
     assert!(!link(dir, false, &[]).contains("cold execution"));
-    assert_eq!(
-        (
-            history(dir).samples,
-            history(dir).full_samples,
-            history(dir).outcomes
-        ),
-        (1, 0, 1)
-    );
+    assert_eq!((history(dir).samples, history(dir).full_samples, history(dir).outcomes), (1, 0, 1));
 }
 #[test]
 fn corrupt_or_wrong_scope_advice_prepares_and_unknown_inputs_abstain() {
-    for mode in [
-        "corrupt",
-        "arguments",
-        "executable",
-        "archive",
-        "unchanged",
-        "timestamp-only",
-    ] {
+    for mode in ["corrupt", "arguments", "executable", "archive", "unchanged", "timestamp-only"] {
         let temp = fixture();
         let dir = temp.path();
         train(dir);
@@ -227,11 +162,7 @@ fn corrupt_or_wrong_scope_advice_prepares_and_unknown_inputs_abstain() {
             stage(dir, "base");
         }
         if mode == "archive" {
-            checked(Command::new("llvm-ar").current_dir(dir).args([
-                "rcs",
-                "replacement.a",
-                "base.o",
-            ]));
+            checked(Command::new("llvm-ar").current_dir(dir).args(["rcs", "replacement.a", "base.o"]));
             std::fs::copy(dir.join("replacement.a"), dir.join("input-0.o")).unwrap();
         } else if mode == "timestamp-only" {
             stage(dir, "resize");
@@ -399,22 +330,12 @@ fn strong_early_evidence_still_charges_a_short_burst_and_rearms_fast_links() {
     let temp = fixture();
     let dir = temp.path();
     let scope = history(dir);
-    let mut h = History {
-        executable: scope.executable,
-        arguments: scope.arguments,
-        ..History::default()
-    };
+    let mut h = History { executable: scope.executable, arguments: scope.arguments, ..History::default() };
     for _ in 0..3 {
         h.observe(
             1 << 20,
-            Cost {
-                wall: 10_000_000,
-                cpu: 10_000_000,
-            },
-            Cost {
-                wall: 100_000_000,
-                cpu: 100_000_000,
-            },
+            Cost { wall: 10_000_000, cpu: 10_000_000 },
+            Cost { wall: 100_000_000, cpu: 100_000_000 },
             false,
             false,
         );
@@ -428,10 +349,7 @@ fn strong_early_evidence_still_charges_a_short_burst_and_rearms_fast_links() {
     assert!(link(dir, false, &[]).contains("null-link"));
     std::fs::copy(dir.join("local.o"), dir.join("input-0.o")).unwrap();
     let recovery = link(dir, false, &[]);
-    assert!(
-        !recovery.contains("cache preparation deferred") && !recovery.contains("null-link"),
-        "{recovery}"
-    );
+    assert!(!recovery.contains("cache preparation deferred") && !recovery.contains("null-link"), "{recovery}");
     assert!(recovery.contains("lazy data patch"));
     assert!(history(dir).skipped);
     assert!(link(dir, false, &[]).contains("null-link"));
@@ -453,15 +371,7 @@ fn cold_fixture() -> tempfile::TempDir {
 
 #[test]
 fn damaged_cold_proofs_and_restored_mtime_edits_recover_without_stale_reuse() {
-    for damage in [
-        "missing",
-        "truncated",
-        "checksum",
-        "unsealed",
-        "output",
-        "input",
-        "renamed",
-    ] {
+    for damage in ["missing", "truncated", "checksum", "unsealed", "output", "input", "renamed"] {
         let temp = cold_fixture();
         let dir = temp.path();
         let side = dir.join("cache.null");
@@ -478,11 +388,7 @@ fn damaged_cold_proofs_and_restored_mtime_edits_recover_without_stale_reuse() {
                 std::fs::write(side, data).unwrap();
             }
             "input" | "output" => {
-                let path = dir.join(if damage == "input" {
-                    "input-0.o"
-                } else {
-                    "out"
-                });
+                let path = dir.join(if damage == "input" { "input-0.o" } else { "out" });
                 let old = std::fs::metadata(&path).unwrap().modified().unwrap();
                 if damage == "input" {
                     std::fs::copy(dir.join("local.o"), &path).unwrap();
@@ -491,10 +397,7 @@ fn damaged_cold_proofs_and_restored_mtime_edits_recover_without_stale_reuse() {
                     *data.last_mut().unwrap() ^= 1;
                     std::fs::write(&path, data).unwrap();
                 }
-                std::fs::File::open(path)
-                    .unwrap()
-                    .set_modified(old)
-                    .unwrap();
+                std::fs::File::open(path).unwrap().set_modified(old).unwrap();
             }
             _ => {
                 std::fs::copy(dir.join("out"), dir.join("new")).unwrap();
@@ -502,16 +405,10 @@ fn damaged_cold_proofs_and_restored_mtime_edits_recover_without_stale_reuse() {
             }
         }
         let log = link(dir, false, &[]);
-        assert!(
-            !log.contains("null-link") && !log.contains("cold execution"),
-            "{damage}: {log}"
-        );
+        assert!(!log.contains("null-link") && !log.contains("cold execution"), "{damage}: {log}");
         fresh_equal(dir);
         let next = link(dir, false, &[]);
-        assert!(
-            next.contains("null-link"),
-            "{damage}: first {log} next {next}"
-        );
+        assert!(next.contains("null-link"), "{damage}: first {log} next {next}");
     }
 }
 
@@ -525,10 +422,7 @@ fn unavailable_cold_proof_publication_leaves_a_successful_link_and_normal_recove
     assert!(link(dir, false, &[]).contains("cache preparation deferred"));
     fresh_equal(dir);
     let log = link(dir, false, &[]);
-    assert!(
-        !log.contains("null-link") && !log.contains("cold execution"),
-        "{log}"
-    );
+    assert!(!log.contains("null-link") && !log.contains("cold execution"), "{log}");
     fresh_equal(dir);
 }
 
@@ -537,17 +431,10 @@ fn copied_cold_proofs_cannot_cross_cache_namespaces() {
     let temp = cold_fixture();
     let dir = temp.path();
     for suffix in ["", ".null", ".relink-policy", ".relink-policy.inputs"] {
-        std::fs::copy(
-            dir.join(format!("cache{suffix}")),
-            dir.join(format!("other{suffix}")),
-        )
-        .unwrap();
+        std::fs::copy(dir.join(format!("cache{suffix}")), dir.join(format!("other{suffix}"))).unwrap();
     }
     let log = checked(link_command(dir, false).env("BALD_CACHE", "other"));
-    assert!(
-        !log.contains("null-link") && !log.contains("cold execution"),
-        "{log}"
-    );
+    assert!(!log.contains("null-link") && !log.contains("cold execution"), "{log}");
     fresh_equal(dir);
 }
 
@@ -580,19 +467,10 @@ fn cold_null_replays_warnings_and_honors_changed_diagnostic_arguments() {
     train(dir);
     stage(dir, "base");
     let cold = link(dir, false, &[]);
-    assert!(
-        cold.contains("cache preparation deferred") && cold.contains("cold null warning"),
-        "{cold}"
-    );
+    assert!(cold.contains("cache preparation deferred") && cold.contains("cold null warning"), "{cold}");
     let null = link(dir, false, &[]);
-    assert!(
-        null.contains("null-link") && null.contains("cold null warning"),
-        "{null}"
-    );
-    let result = link_command(dir, false)
-        .arg("--fatal-warnings")
-        .output()
-        .unwrap();
+    assert!(null.contains("null-link") && null.contains("cold null warning"), "{null}");
+    let result = link_command(dir, false).arg("--fatal-warnings").output().unwrap();
     assert!(!result.status.success());
     assert!(String::from_utf8_lossy(&result.stderr).contains("cold null warning"));
 }
@@ -649,17 +527,10 @@ fn disabled_cache_and_input_reports_do_not_reuse_the_cold_proof() {
             command.arg("--dependency-file=dependencies");
         }
         let log = checked(&mut command);
-        assert!(
-            !log.contains("null-link") && !log.contains("cold execution"),
-            "{log}"
-        );
+        assert!(!log.contains("null-link") && !log.contains("cold execution"), "{log}");
         assert_eq!(before, std::fs::read(dir.join("cache.null")).unwrap());
         if !disabled {
-            assert!(
-                std::fs::read_to_string(dir.join("dependencies"))
-                    .unwrap()
-                    .contains("input-0.o")
-            );
+            assert!(std::fs::read_to_string(dir.join("dependencies")).unwrap().contains("input-0.o"));
         }
         fresh_equal(dir);
     }
@@ -678,11 +549,7 @@ fn cold_layout_maps_recover_once_without_selecting_an_incomplete_artifact_cache(
     assert!(!recovery.contains("null-link"), "{recovery}");
     let null = link(dir, false, extra);
     assert!(null.contains("null-link"), "{null}");
-    assert!(
-        std::fs::read_to_string(dir.join("layout.map"))
-            .unwrap()
-            .contains("input-0.o")
-    );
+    assert!(std::fs::read_to_string(dir.join("layout.map")).unwrap().contains("input-0.o"));
     fresh_equal(dir);
 }
 
@@ -729,10 +596,7 @@ fn missing_corrupt_or_wrong_generation_lazy_layout_recovers_once() {
         }
         std::fs::copy(dir.join("local.o"), dir.join("input-0.o")).unwrap();
         let recovery = link(dir, false, &[]);
-        assert!(
-            !recovery.contains("patch-link") && !recovery.contains("null-link"),
-            "{damage}: {recovery}"
-        );
+        assert!(!recovery.contains("patch-link") && !recovery.contains("null-link"), "{damage}: {recovery}");
         fresh_equal(dir);
         let null = link(dir, false, &[]);
         assert!(null.contains("null-link"), "{damage}: {null}");
@@ -755,10 +619,7 @@ fn lazy_data_patch_rejects_changed_relocations_and_preserves_applied_windows() {
     let path = dir.join("input-0.o");
     let mut data = std::fs::read(&path).unwrap();
     let view = bald_elf64_view::Elf64View::parse(&data).unwrap();
-    let section = view
-        .sections()
-        .find(|s| view.section_name(*s) == Some(b".data"))
-        .unwrap();
+    let section = view.sections().find(|s| view.section_name(*s) == Some(b".data")).unwrap();
     let start = section.file_range(data.len()).unwrap().start;
     data[start..start + 8].fill(0x7f);
     std::fs::write(path, data).unwrap();
@@ -774,10 +635,7 @@ fn lazy_data_patch_rejects_changed_relocations_and_preserves_applied_windows() {
     );
     std::fs::copy(dir.join("relocation.o"), dir.join("input-0.o")).unwrap();
     let recovery = link(dir, false, &[]);
-    assert!(
-        !recovery.contains("patch-link") && !recovery.contains("null-link"),
-        "{recovery}"
-    );
+    assert!(!recovery.contains("patch-link") && !recovery.contains("null-link"), "{recovery}");
     fresh_equal(dir);
     assert!(link(dir, false, &[]).contains("null-link"));
 }
@@ -793,15 +651,9 @@ fn lazy_data_patch_retains_full_recovery_for_content_build_ids() {
     assert!(!dir.join("cache.null.layout").exists());
     std::fs::copy(dir.join("local.o"), dir.join("input-0.o")).unwrap();
     let recovery = link(dir, false, extra);
-    assert!(
-        !recovery.contains("patch-link") && !recovery.contains("null-link"),
-        "{recovery}"
-    );
+    assert!(!recovery.contains("patch-link") && !recovery.contains("null-link"), "{recovery}");
     link(dir, true, extra);
-    assert_eq!(
-        std::fs::read(dir.join("out")).unwrap(),
-        std::fs::read(dir.join("reference")).unwrap()
-    );
+    assert_eq!(std::fs::read(dir.join("out")).unwrap(), std::fs::read(dir.join("reference")).unwrap());
     assert!(link(dir, false, extra).contains("null-link"));
 }
 
@@ -820,17 +672,11 @@ fn a_lazy_data_edit_changes_the_running_program_without_replacing_its_code() {
     train(dir);
     stage(dir, "base");
     assert!(link(dir, false, &[]).contains("cache preparation deferred"));
-    assert_eq!(
-        Command::new(dir.join("out")).status().unwrap().code(),
-        Some(7)
-    );
+    assert_eq!(Command::new(dir.join("out")).status().unwrap().code(), Some(7));
     compile_asm(dir, "x86_64-linux-gnu", "entry", &source(9));
     let patch = link(dir, false, &[]);
     assert!(patch.contains("lazy data patch"), "{patch}");
-    assert_eq!(
-        Command::new(dir.join("out")).status().unwrap().code(),
-        Some(9)
-    );
+    assert_eq!(Command::new(dir.join("out")).status().unwrap().code(), Some(9));
     fresh_equal(dir);
     assert!(link(dir, false, &[]).contains("null-link"));
 }
@@ -841,9 +687,7 @@ fn lazy_data_patch_does_not_reuse_layout_when_zero_data_can_become_bss() {
     let temp = fixture_with(extra);
     let dir = temp.path();
     let source = |value| {
-        format!(
-            ".text\n.globl entry\nentry: ret\n.data\n.quad {value}\n.section .note.GNU-stack,\"\",@progbits\n"
-        )
+        format!(".text\n.globl entry\nentry: ret\n.data\n.quad {value}\n.section .note.GNU-stack,\"\",@progbits\n")
     };
     compile_asm(dir, "x86_64-linux-gnu", "entry", &source(1));
     link(dir, false, extra);
@@ -855,10 +699,7 @@ fn lazy_data_patch_does_not_reuse_layout_when_zero_data_can_become_bss() {
     let recovery = link(dir, false, extra);
     assert!(!recovery.contains("lazy data patch"), "{recovery}");
     link(dir, true, extra);
-    assert_eq!(
-        std::fs::read(dir.join("out")).unwrap(),
-        std::fs::read(dir.join("reference")).unwrap()
-    );
+    assert_eq!(std::fs::read(dir.join("out")).unwrap(), std::fs::read(dir.join("reference")).unwrap());
     assert!(link(dir, false, extra).contains("null-link"));
 }
 
@@ -880,10 +721,7 @@ fn lazy_data_patch_keeps_every_supported_rela_field_and_copies_its_raw_gaps() {
     assert!(cold.contains("cache preparation deferred"), "{cold}");
     let mut data = std::fs::read(&path).unwrap();
     let view = bald_elf64_view::Elf64View::parse(&data).unwrap();
-    let section = view
-        .sections()
-        .find(|s| view.section_name(*s) == Some(b".data"))
-        .unwrap();
+    let section = view.sections().find(|s| view.section_name(*s) == Some(b".data")).unwrap();
     let start = section.file_range(data.len()).unwrap().start;
     data[start..start + 28].fill(0x7f);
     data[start + 28..start + 92].fill(8);

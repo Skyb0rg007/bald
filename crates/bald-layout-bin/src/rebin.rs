@@ -41,17 +41,10 @@ impl<'a, 'link> CodeRebin<'a, 'link> {
             && finish.symbol_order.is_empty()
             && finish.section_ordering.is_empty()
             && finish.call_graph_order.is_empty()
-            && !(finish.call_graph_profile_sort.enabled()
-                && files.iter().any(|f| f.section_features.has_cg_profile()))
+            && !(finish.call_graph_profile_sort.enabled() && files.iter().any(|f| f.section_features.has_cg_profile()))
             && !finish.balanced_order.enabled()
             && *finish.section_order == bald_args_elf::SectionOrder::Input;
-        exact.then_some(Self {
-            storage,
-            cache,
-            files,
-            discarded,
-            options,
-        })
+        exact.then_some(Self { storage, cache, files, discarded, options })
     }
     /// `bin`, a copy of the unrelaxed layout's binning, with its code laid
     /// out under `deletions`, carrying the merge write plan out of `writes`
@@ -110,11 +103,7 @@ pub struct RelaxationCycle<T> {
 }
 impl<T: Clone + Eq> RelaxationCycle<T> {
     pub fn new(checkpoint: T) -> Self {
-        Self {
-            checkpoint,
-            distance: 0,
-            window: 1,
-        }
+        Self { checkpoint, distance: 0, window: 1 }
     }
 
     pub fn repeats(&mut self, next: &T) -> bool {

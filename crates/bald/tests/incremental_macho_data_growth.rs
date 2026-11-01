@@ -13,8 +13,11 @@ fn plain_data_growth_and_shrink_preserve_addresses_and_clear_old_tails() {
             let t = Md::new();
             std::fs::create_dir(t.path("fresh")).unwrap();
             let stage = |length, value| {
-                let object = t.cc_for("arm64-apple-macos11", "data.s", &format!(
-                ".data\n.globl _payload\n_payload: .fill {length},1,{value}\n.subsections_via_symbols\n"));
+                let object = t.cc_for(
+                    "arm64-apple-macos11",
+                    "data.s",
+                    &format!(".data\n.globl _payload\n_payload: .fill {length},1,{value}\n.subsections_via_symbols\n"),
+                );
                 if archive {
                     let _ = std::fs::remove_file(t.path("data.a"));
                     t.archive("data.a", &[&object])
@@ -46,26 +49,13 @@ fn plain_data_growth_and_shrink_preserve_addresses_and_clear_old_tails() {
                     .arg(input)
                     .arg("-o")
                     .arg(t.path(if cold { "fresh/out" } else { "out" }))
-                    .env(
-                        "BALD_CACHE",
-                        if cold {
-                            "0".into()
-                        } else {
-                            t.path("cache").into_os_string()
-                        },
-                    )
+                    .env("BALD_CACHE", if cold { "0".into() } else { t.path("cache").into_os_string() })
                     .output()
                     .unwrap();
                 assert_success(&result, "data growth link");
                 String::from_utf8_lossy(&result.stderr).into_owned()
             };
-            let address = |bytes: &[u8]| {
-                symbol_table(bytes)
-                    .iter()
-                    .find(|s| s.name == "_payload")
-                    .unwrap()
-                    .n_value
-            };
+            let address = |bytes: &[u8]| symbol_table(bytes).iter().find(|s| s.name == "_payload").unwrap().n_value;
             let input = stage(size, 1);
             link(&input, false);
             let original = std::fs::read(t.path("out")).unwrap();
@@ -77,18 +67,10 @@ fn plain_data_growth_and_shrink_preserve_addresses_and_clear_old_tails() {
                 assert!(log.contains("patch-link:"), "{log}");
                 let patched = std::fs::read(t.path("out")).unwrap();
                 assert_eq!(address(&patched), original_address);
-                assert_eq!(
-                    read_at_vmaddr(&patched, original_address, length).unwrap(),
-                    vec![value; length]
-                );
+                assert_eq!(read_at_vmaddr(&patched, original_address, length).unwrap(), vec![value; length]);
                 if length < previous {
                     assert_eq!(
-                        read_at_vmaddr(
-                            &patched,
-                            original_address + length as u64,
-                            previous - length
-                        )
-                        .unwrap(),
+                        read_at_vmaddr(&patched, original_address + length as u64, previous - length).unwrap(),
                         vec![0; previous - length]
                     );
                 }

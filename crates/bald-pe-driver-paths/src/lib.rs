@@ -55,10 +55,7 @@ fn find_pe_default_library(
         }
     }
     if mingw && !filename.contains(&b'/') && !filename.contains(&b'\\') {
-        let stem = path
-            .file_stem()
-            .unwrap_or(path.as_os_str())
-            .as_encoded_bytes();
+        let stem = path.file_stem().unwrap_or(path.as_os_str()).as_encoded_bytes();
         let mut mingw = b"lib".to_vec();
         mingw.extend_from_slice(stem);
         mingw.extend_from_slice(b".a");
@@ -117,10 +114,7 @@ pub fn load_unique_inputs<'a>(
             }
         }
     }
-    Ok(StagedInputs {
-        data: slots.into_iter().map(|index| loaded[index]).collect(),
-        duplicates,
-    })
+    Ok(StagedInputs { data: slots.into_iter().map(|index| loaded[index]).collect(), duplicates })
 }
 
 #[cfg(test)]
@@ -130,10 +124,7 @@ mod input_tests {
 
     #[test]
     fn repeated_paths_share_one_read_but_retain_all_occurrences() {
-        let paths: Vec<_> = ["a.lib", "b.obj", "a.lib", "b.obj", "a.lib"]
-            .into_iter()
-            .map(PathBuf::from)
-            .collect();
+        let paths: Vec<_> = ["a.lib", "b.obj", "a.lib", "b.obj", "a.lib"].into_iter().map(PathBuf::from).collect();
         let calls = [AtomicUsize::new(0), AtomicUsize::new(0)];
         let loaded = load_unique_inputs(&paths, |path| {
             let index = usize::from(path == Path::new("b.obj"));
@@ -141,16 +132,7 @@ mod input_tests {
             Ok(if index == 0 { b"archive" } else { b"object" })
         })
         .unwrap();
-        assert_eq!(
-            loaded.data,
-            [
-                b"archive".as_slice(),
-                b"object",
-                b"archive",
-                b"object",
-                b"archive"
-            ]
-        );
+        assert_eq!(loaded.data, [b"archive".as_slice(), b"object", b"archive", b"object", b"archive"]);
         assert_eq!(loaded.duplicates, [(0, 2), (1, 3), (0, 4)]);
         assert!(calls.iter().all(|calls| calls.load(Ordering::Relaxed) == 1));
         assert!(load_unique_inputs(&paths, |_| bail!("read failed")).is_err());
@@ -183,17 +165,13 @@ pub struct DefaultLibraryCache {
 }
 impl DefaultLibraryCache {
     pub fn with_overlay(overlay: Option<bald_vfs_overlay::Overlay>) -> Self {
-        Self {
-            overlay,
-            ..Default::default()
-        }
+        Self { overlay, ..Default::default() }
     }
 
     pub fn mark_loaded(&mut self, path: &Path) {
         self.loaded.insert(pe_library_key(path));
         if let Some(name) = path.file_name() {
-            self.loaded_names
-                .insert(name.as_encoded_bytes().to_ascii_lowercase());
+            self.loaded_names.insert(name.as_encoded_bytes().to_ascii_lowercase());
         }
     }
     fn resolve(
@@ -203,19 +181,10 @@ impl DefaultLibraryCache {
         recorder: bald_input_cache_state::CacheRecorder<'_>,
     ) -> Result<&ResolvedLibrary> {
         if !self.resolved.contains_key(name) {
-            let (path, found) =
-                find_pe_default_library(name, dirs, recorder, self.overlay.as_ref(), self.mingw)?;
+            let (path, found) = find_pe_default_library(name, dirs, recorder, self.overlay.as_ref(), self.mingw)?;
             let key = pe_library_key(&path);
             let spelling = path.as_os_str().as_encoded_bytes().to_ascii_lowercase();
-            self.resolved.insert(
-                name.to_vec(),
-                ResolvedLibrary {
-                    path,
-                    key,
-                    spelling,
-                    found,
-                },
-            );
+            self.resolved.insert(name.to_vec(), ResolvedLibrary { path, key, spelling, found });
         }
         Ok(&self.resolved[name])
     }
@@ -248,14 +217,9 @@ pub fn next_pe_default_library(
     'objects: for object in objects {
         let deferred = object.name == COMMAND_LINE;
         for (option, value) in object.directives() {
-            if option.eq_ignore_ascii_case(b"nodefaultlib")
-                || option.eq_ignore_ascii_case(b"disallowlib")
-            {
+            if option.eq_ignore_ascii_case(b"nodefaultlib") || option.eq_ignore_ascii_case(b"disallowlib") {
                 let Some(name) = value else {
-                    bail!(
-                        "{}: /NODEFAULTLIB is not allowed without a library name in .drectve",
-                        object.name
-                    );
+                    bail!("{}: /NODEFAULTLIB is not allowed without a library name in .drectve", object.name);
                 };
                 // lld-link suppresses nothing for an empty name.
                 if name.is_empty() {
@@ -288,12 +252,7 @@ pub fn next_pe_default_library(
                 command_line.push(name);
                 continue;
             }
-            let request = Request {
-                name,
-                source: &object.name,
-                suppress_all,
-                suppressed: &suppressed,
-            };
+            let request = Request { name, source: &object.name, suppress_all, suppressed: &suppressed };
             if let Some(found) = request.select(cache, &mut visited_names, dirs, recorder)? {
                 from_objects = Some(found);
                 break 'objects;
@@ -302,12 +261,7 @@ pub fn next_pe_default_library(
     }
     if from_objects.is_none() || cache.command_line_read {
         for name in command_line {
-            let request = Request {
-                name,
-                source: COMMAND_LINE,
-                suppress_all,
-                suppressed: &suppressed,
-            };
+            let request = Request { name, source: COMMAND_LINE, suppress_all, suppressed: &suppressed };
             if let Some(found) = request.select(cache, &mut visited_names, dirs, recorder)? {
                 cache.command_line_read = true;
                 return Ok(Some(found));
@@ -359,11 +313,7 @@ impl Request<'_> {
         // Resolution already tested the selected file. Retain that result
         // instead of issuing a duplicate stat after every cache lookup.
         if !library.found {
-            bail!(
-                "{}: cannot find default library `{}`",
-                self.source,
-                String::from_utf8_lossy(name)
-            );
+            bail!("{}: cannot find default library `{}`", self.source, String::from_utf8_lossy(name));
         }
         Ok(Some((library.path, self.source.to_owned())))
     }

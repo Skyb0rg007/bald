@@ -20,15 +20,11 @@ pub struct Plan {
     key: [u8; 16],
 }
 impl Plan {
-    pub fn open<'link>(
-        cache: CacheRead<'_>,
-        units: &[impl ExtractionInput<'link>],
-        policy: &[u8],
-    ) -> Option<Self> {
-        if units.iter().all(|unit| {
-            unit.archive_name_len() == 0
-                && matches!(unit.extraction_view(), ExtractionView::Object(_))
-        }) {
+    pub fn open<'link>(cache: CacheRead<'_>, units: &[impl ExtractionInput<'link>], policy: &[u8]) -> Option<Self> {
+        if units
+            .iter()
+            .all(|unit| unit.archive_name_len() == 0 && matches!(unit.extraction_view(), ExtractionView::Object(_)))
+        {
             return None;
         }
         let session = Session::open_derived(cache, "elf-archives")?;
@@ -55,35 +51,14 @@ impl Plan {
         for unit in &units {
             key.bytes(unit);
         }
-        Some(Self {
-            session,
-            key: key.finish(),
-        })
+        Some(Self { session, key: key.finish() })
     }
-    pub fn load<'link>(
-        &self,
-        storage: &'link LinkStorage,
-        count: usize,
-    ) -> Option<Selection<'link>> {
+    pub fn load<'link>(&self, storage: &'link LinkStorage, count: usize) -> Option<Selection<'link>> {
         let bytes = self.session.probe_plan("archive-closure", self.key)?;
-        let record::Decoded {
-            live,
-            order,
-            load_order,
-            load_at,
-            script_undefined,
-            why,
-        } = storage
-            .with_arena(|arena| record::decode(&bytes, count, |symbol| arena.copy_slice(symbol)))?;
+        let record::Decoded { live, order, load_order, load_at, script_undefined, why } =
+            storage.with_arena(|arena| record::decode(&bytes, count, |symbol| arena.copy_slice(symbol)))?;
         self.session.accept_plan("archive-closure", self.key, bytes);
-        Some(Selection {
-            live,
-            order,
-            load_order,
-            load_at,
-            script_undefined,
-            why,
-        })
+        Some(Selection { live, order, load_order, load_at, script_undefined, why })
     }
     pub fn finish(
         &self,
@@ -97,10 +72,7 @@ impl Plan {
         let (load_order, script_undefined) = proofs;
         // A retained plan was accepted as is; re-encoding it changes nothing.
         if self.session.recorded(self.key).is_none() {
-            self.session.record(
-                self.key,
-                &record::encode(live, order, load_order, load_at, script_undefined, why),
-            );
+            self.session.record(self.key, &record::encode(live, order, load_order, load_at, script_undefined, why));
         }
         self.session.save();
         if stats {
@@ -138,13 +110,7 @@ fn unit_key<'link>(unit: &impl ExtractionInput<'link>) -> Option<[u8; 16]> {
                 key.word(u64::from(extra.flags));
             }
         }
-        ExtractionView::Summary {
-            name,
-            syms,
-            meta,
-            lazy,
-            ..
-        } => {
+        ExtractionView::Summary { name, syms, meta, lazy, .. } => {
             key.word(1);
             key.bytes(name.as_bytes());
             key.word(u64::from(lazy));

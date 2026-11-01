@@ -25,8 +25,5 @@ fn diagnostic_keeps_the_first_incompatible_default() {
     assert_eq!(search.found_description(), "none was found");
     assert!(!search.accepts(Path::new("build-sdk/libLTO"), Some(18)));
     assert!(!search.accepts(Path::new("host/libLTO"), Some(20)));
-    assert_eq!(
-        search.found_description(),
-        "only LLVM 18's build-sdk/libLTO was found"
-    );
+    assert_eq!(search.found_description(), "only LLVM 18's build-sdk/libLTO was found");
 }

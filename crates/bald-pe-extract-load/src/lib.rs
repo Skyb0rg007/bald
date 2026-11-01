@@ -57,14 +57,10 @@ pub fn prepare<'a>(
         let d = datas[i];
         if let Some(archive) = archive {
             parsed.push((i, archive?, false));
-        } else if lazy.get(i).copied().unwrap_or(false)
-            && (coff::is_coff(d) || bald_llvm_lto::is_bitcode(d))
-        {
+        } else if lazy.get(i).copied().unwrap_or(false) && (coff::is_coff(d) || bald_llvm_lto::is_bitcode(d)) {
             // A `/START-LIB` object: an archive of one member, indexed by its
             // external definitions, as lld-link indexes lazy objects.
-            let name =
-                bald_input_name::stable_input_name(&bald_input_file_name::of_path(&paths[i]))
-                    .into_owned();
+            let name = bald_input_name::stable_input_name(&bald_input_file_name::of_path(&paths[i])).into_owned();
             let object = if coff::is_coff(d) {
                 Arc::new(coff::CoffObject::parse(name, d).map_err(bald_error::Error::into_anyhow)?)
             } else {
@@ -97,19 +93,12 @@ pub fn prepare<'a>(
             object_slots.push(i);
             bitcode_slots.push(i);
         } else {
-            anyhow::bail!(
-                "{} is neither a supported COFF object nor an archive",
-                paths[i].display()
-            );
+            anyhow::bail!("{} is neither a supported COFF object nor an archive", paths[i].display());
         }
     }
     let batch = parsed
         .iter()
-        .flat_map(|(_, ar, _)| {
-            ar.index
-                .iter()
-                .map(|&(name, _)| std::borrow::Cow::Borrowed(name))
-        })
+        .flat_map(|(_, ar, _)| ar.index.iter().map(|&(name, _)| std::borrow::Cow::Borrowed(name)))
         .collect();
     let mut ids = names.intern_all(batch).into_iter();
     ar_index.resize(ar_index.len().max(names.symbol_count()), None);
@@ -161,12 +150,8 @@ pub fn prepare<'a>(
 
     // libLTO's global context is serial; keep native COFF parsing parallel.
     for &i in bitcode_slots.iter() {
-        if let std::collections::hash_map::Entry::Vacant(slot) = cached_objects.entry((i, u64::MAX))
-        {
-            slot.insert(lto.parse(
-                bald_input_file_name::of_path(&paths[i]).into_owned(),
-                datas[i],
-            )?);
+        if let std::collections::hash_map::Entry::Vacant(slot) = cached_objects.entry((i, u64::MAX)) {
+            slot.insert(lto.parse(bald_input_file_name::of_path(&paths[i]).into_owned(), datas[i])?);
         }
     }
     if !same_bytes.is_empty() {
@@ -183,32 +168,24 @@ pub fn prepare<'a>(
         let name = bald_input_name::stable_input_name(&name).into_owned();
         coff::CoffObject::parse(name, datas[i])
             .map(|mut object| {
-                object.origin = object.origin.with_rank(i as u32).with_archive_name_len(
-                    cache.archive_origins.get(&paths[i]).copied().unwrap_or(0),
-                );
+                object.origin = object
+                    .origin
+                    .with_rank(i as u32)
+                    .with_archive_name_len(cache.archive_origins.get(&paths[i]).copied().unwrap_or(0));
                 Arc::new(object)
             })
             .map_err(bald_error::Error::into_anyhow)
     }))?;
     let gnu = lto.gnu_ld();
     for (&slot, object) in object_slots.iter().zip(&mut objects) {
-        let length = cache
-            .archive_origins
-            .get(&paths[slot])
-            .copied()
-            .unwrap_or(0);
+        let length = cache.archive_origins.get(&paths[slot]).copied().unwrap_or(0);
         if object.origin.archive_name_len() != length || object.origin.rank() != slot as u32 {
-            Arc::make_mut(object).origin = object
-                .origin
-                .with_archive_name_len(length)
-                .with_rank(slot as u32);
+            Arc::make_mut(object).origin = object.origin.with_archive_name_len(length).with_rank(slot as u32);
         }
         if gnu && object.has_non_gnu_directives() {
             Arc::make_mut(object).retain_gnu_directives();
         }
-        cached_objects
-            .entry((slot, u64::MAX))
-            .or_insert_with(|| object.clone());
+        cached_objects.entry((slot, u64::MAX)).or_insert_with(|| object.clone());
     }
     phase("pe-coff-objects");
     // Pure object links have no lazy members to discover. Avoid walking and

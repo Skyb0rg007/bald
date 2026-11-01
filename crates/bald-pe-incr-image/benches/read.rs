@@ -3,10 +3,7 @@ use std::{borrow::Cow, hint::black_box, time::Instant};
 
 fn main() {
     let args: Vec<_> = std::env::args().filter(|arg| arg != "--bench").collect();
-    let case = args
-        .get(1)
-        .map(String::as_str)
-        .unwrap_or("gap-1048576-4096");
+    let case = args.get(1).map(String::as_str).unwrap_or("gap-1048576-4096");
     let iterations: usize = args.get(2).map(|n| n.parse().unwrap()).unwrap_or(100);
     let fields: Vec<_> = case.split('-').collect();
     let shape = fields[0];
@@ -47,9 +44,7 @@ fn main() {
     }
     let out = image.read(at, len).unwrap();
     let owned = matches!(out, Cow::Owned(_));
-    let fingerprint = out
-        .iter()
-        .fold(0u64, |h, &b| h.wrapping_mul(31).wrapping_add(u64::from(b)));
+    let fingerprint = out.iter().fold(0u64, |h, &b| h.wrapping_mul(31).wrapping_add(u64::from(b)));
     drop(out);
     let start = Instant::now();
     for _ in 0..iterations {

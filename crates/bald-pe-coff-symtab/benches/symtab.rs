@@ -13,10 +13,7 @@ fn main() {
     let shape = fields[0];
     let length: usize = fields[1].parse().unwrap();
     let count: usize = fields[2].parse().unwrap();
-    rayon::ThreadPoolBuilder::new()
-        .num_threads(1)
-        .build_global()
-        .unwrap();
+    rayon::ThreadPoolBuilder::new().num_threads(1).build_global().unwrap();
     let names: Vec<_> = (0..count)
         .map(|i| {
             let mut name = format!("S{:07x}", i.wrapping_mul(4051) % count).into_bytes();
@@ -118,9 +115,7 @@ fn main() {
     };
     let file = run();
     let size = file.len();
-    let fingerprint = file
-        .iter()
-        .fold(0u64, |h, &b| h.wrapping_mul(31).wrapping_add(u64::from(b)));
+    let fingerprint = file.iter().fold(0u64, |h, &b| h.wrapping_mul(31).wrapping_add(u64::from(b)));
     drop(file);
     let start = Instant::now();
     for _ in 0..iterations {

@@ -11,14 +11,7 @@ fn provider(t: &TestDir, name: &str, source: &str) -> PathBuf {
     let input = t.path(&format!("{name}.c"));
     std::fs::write(&input, source).unwrap();
     let library = t.path(&format!("{name}.so"));
-    output_ok(
-        Command::new("cc")
-            .args(["-shared", "-fPIC"])
-            .arg(&input)
-            .arg("-o")
-            .arg(&library),
-        "build weak provider",
-    );
+    output_ok(Command::new("cc").args(["-shared", "-fPIC"]).arg(&input).arg("-o").arg(&library), "build weak provider");
     library
 }
 
@@ -35,23 +28,15 @@ fn check(t: &TestDir, source: &Path, library: &Path, model: &[&str], names: &[&s
                         let mut cc = Command::new("cc");
                         cc.env("BALD_CACHE", "off");
                         if !reference {
-                            cc.arg(format!("-B{}", driver.display()))
-                                .arg(format!("-Wl,--threads={threads},--no-fork"));
+                            cc.arg(format!("-B{}", driver.display())).arg(format!("-Wl,--threads={threads},--no-fork"));
                         }
-                        let binding = if dynamic {
-                            "-Wl,-z,dynamic-undefined-weak"
-                        } else {
-                            "-Wl,-z,nodynamic-undefined-weak"
-                        };
+                        let binding =
+                            if dynamic { "-Wl,-z,dynamic-undefined-weak" } else { "-Wl,-z,nodynamic-undefined-weak" };
                         output_ok(
                             cc.args(["-fPIC", pie, binding])
                                 .args(model)
                                 .arg(source)
-                                .arg(if retained {
-                                    "-Wl,--no-as-needed"
-                                } else {
-                                    "-Wl,--as-needed"
-                                })
+                                .arg(if retained { "-Wl,--no-as-needed" } else { "-Wl,--as-needed" })
                                 .arg(library)
                                 .arg("-o")
                                 .arg(&image),
@@ -64,9 +49,7 @@ fn check(t: &TestDir, source: &Path, library: &Path, model: &[&str], names: &[&s
                             Command::new(&image)
                                 .arg(if dynamic || retained { "1" } else { "0" })
                                 .env("LD_PRELOAD", library),
-                            &format!(
-                                "weak binding {pie}/{dynamic}/{retained}/{threads}/{reference}"
-                            ),
+                            &format!("weak binding {pie}/{dynamic}/{retained}/{threads}/{reference}"),
                         );
                         if !dynamic && !retained {
                             let records = readelf_stdout(&["-rW"], &image);
@@ -90,11 +73,7 @@ fn dropped_providers_do_not_make_locally_bound_weak_references_dynamic() {
         return;
     }
     let t = TestDir::new();
-    let library = provider(
-        &t,
-        "provider",
-        "int hookfn(void) { return 42; } int hookdata = 42;",
-    );
+    let library = provider(&t, "provider", "int hookfn(void) { return 42; } int hookdata = 42;");
     let source = t.path("main.c");
     std::fs::write(
         &source,
@@ -125,11 +104,7 @@ fn dropped_tls_providers_do_not_change_executable_relaxation_binding() {
         eprintln!("skipping: x86-64 ELF compiler required");
         return;
     }
-    for model in [
-        &[][..],
-        &["-mtls-dialect=gnu2"][..],
-        &["-ftls-model=initial-exec"][..],
-    ] {
+    for model in [&[][..], &["-mtls-dialect=gnu2"][..], &["-ftls-model=initial-exec"][..]] {
         let t = TestDir::new();
         let library = provider(&t, "tlsprovider", "__thread int hooktls = 42;");
         let source = t.path("main.c");
@@ -192,40 +167,24 @@ fn locally_bound_versioned_weak_references_need_no_dropped_provider() {
                 let mut command = Command::new("cc");
                 command.env("BALD_CACHE", "off");
                 if !reference {
-                    command
-                        .arg(format!("-B{}", driver.display()))
-                        .arg("-Wl,--no-fork,--threads=4");
+                    command.arg(format!("-B{}", driver.display())).arg("-Wl,--no-fork,--threads=4");
                 }
                 let result = command
                     .args(["-fPIC", "-pie"])
-                    .arg(if dynamic {
-                        "-Wl,-z,dynamic-undefined-weak"
-                    } else {
-                        "-Wl,-z,nodynamic-undefined-weak"
-                    })
+                    .arg(if dynamic { "-Wl,-z,dynamic-undefined-weak" } else { "-Wl,-z,nodynamic-undefined-weak" })
                     .arg(&main)
-                    .arg(if retained {
-                        "-Wl,--no-as-needed"
-                    } else {
-                        "-Wl,--as-needed"
-                    })
+                    .arg(if retained { "-Wl,--no-as-needed" } else { "-Wl,--as-needed" })
                     .arg(&library)
                     .arg("-o")
                     .arg(&image)
                     .output()
                     .unwrap();
                 if dynamic && !retained {
-                    assert!(
-                        !result.status.success(),
-                        "version requirement lost its provider"
-                    );
+                    assert!(!result.status.success(), "version requirement lost its provider");
                     continue;
                 }
                 assert!(result.status.success(), "{result:?}");
-                let result = Command::new(&image)
-                    .env("LD_PRELOAD", &library)
-                    .output()
-                    .unwrap();
+                let result = Command::new(&image).env("LD_PRELOAD", &library).output().unwrap();
                 assert_eq!(result.status.code(), Some(if retained { 42 } else { 0 }));
                 let records = readelf_stdout(&["-rW"], &image);
                 assert_eq!(records.contains("hookfn"), retained, "{records}");
@@ -290,10 +249,7 @@ fn undefined_weak_size_is_link_time_zero_without_pie() {
             );
             let records = readelf_stdout(&["-rW"], &image);
             assert!(!records.contains("R_X86_64_SIZE"), "{fuse}:\n{records}");
-            assert!(
-                !readelf_stdout(&["-dW"], &image).contains("TEXTREL"),
-                "{fuse}"
-            );
+            assert!(!readelf_stdout(&["-dW"], &image).contains("TEXTREL"), "{fuse}");
             assert_eq!(run(&image).status.code(), Some(0), "{fuse} {threads}");
 
             output_ok(
@@ -310,9 +266,7 @@ fn undefined_weak_size_is_link_time_zero_without_pie() {
             // GNU ld gives it size 0 in place; lld leaves it to the loader.
             let records = readelf_stdout(&["-rW"], &image);
             assert_eq!(
-                records
-                    .lines()
-                    .any(|line| line.contains("R_X86_64_SIZE64") && line.contains("wsym")),
+                records.lines().any(|line| line.contains("R_X86_64_SIZE64") && line.contains("wsym")),
                 fuse == "-fuse-ld=lld",
                 "{fuse}: PIE loader record:\n{records}"
             );

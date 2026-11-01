@@ -7,9 +7,7 @@ fn library_machine(mut read: impl FnMut(u64, &mut [u8]) -> Option<()>) -> Option
         let machine = match head {
             [0x7f, b'E', b'L', b'F', ..] => return Some(u16::MAX),
             // A short import or a bigobj names its machine after its signature.
-            [0, 0, 0xff, 0xff, _, _, low, high] | [low, high, ..] => {
-                u16::from_le_bytes([*low, *high])
-            }
+            [0, 0, 0xff, 0xff, _, _, low, high] | [low, high, ..] => u16::from_le_bytes([*low, *high]),
         };
         // i386, ARMNT, AMD64, ARM64.
         matches!(machine, 0x014c | 0x01c4 | 0x8664 | 0xaa64).then_some(machine)
@@ -22,9 +20,7 @@ fn library_machine(mut read: impl FnMut(u64, &mut [u8]) -> Option<()>) -> Option
         let mut at = [0; 4];
         read(0x3c, &mut at)?;
         read(u64::from(u32::from_le_bytes(at)), &mut head)?;
-        return head
-            .starts_with(b"PE\0\0")
-            .then(|| machine(&[head[4], head[5], 0, 0, 0, 0, 0, 0]))?;
+        return head.starts_with(b"PE\0\0").then(|| machine(&[head[4], head[5], 0, 0, 0, 0, 0, 0]))?;
     }
     if &head != b"!<arch>\n" {
         return machine(&head);
@@ -35,11 +31,7 @@ fn library_machine(mut read: impl FnMut(u64, &mut [u8]) -> Option<()>) -> Option
         let mut header = [0; 60];
         read(at, &mut header)?;
         let name = std::str::from_utf8(&header[..16]).ok()?.trim_end();
-        let size: u64 = std::str::from_utf8(&header[48..58])
-            .ok()?
-            .trim()
-            .parse()
-            .ok()?;
+        let size: u64 = std::str::from_utf8(&header[48..58]).ok()?.trim().parse().ok()?;
         if !matches!(name, "/" | "//" | "/SYM64/") && !name.starts_with("__.SYMDEF") {
             read(at + 60, &mut head)?;
             return machine(&head);

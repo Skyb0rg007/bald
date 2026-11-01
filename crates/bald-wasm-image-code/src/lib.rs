@@ -46,10 +46,7 @@ pub fn emit(input: Input<'_, '_>) -> Result<()> {
     // Padding is an object property. Scanning all its bodies for each emitted
     // function makes large code-only objects quadratic.
     let padded: Vec<bool> = if opts.incremental && !opts.compress_relocations {
-        objects
-            .iter()
-            .map(|object| bald_wasm_incr_fingerprint::padded(object, true))
-            .collect()
+        objects.iter().map(|object| bald_wasm_incr_fingerprint::padded(object, true)).collect()
     } else {
         Vec::new()
     };
@@ -63,31 +60,19 @@ pub fn emit(input: Input<'_, '_>) -> Result<()> {
         // Data and names normally trigger Vec's next geometric growth after
         // CODE. Reserve that same capacity before filling the code bytes, so
         // the later append need not copy the complete native section again.
-        if (output_data_count != 0 || opts.keep_metadata("name"))
-            && (!opts.pic() || opts.shared_memory)
-        {
+        if (output_data_count != 0 || opts.keep_metadata("name")) && (!opts.pic() || opts.shared_memory) {
             let reserve = (|| {
-                let end = output
-                    .len()
-                    .checked_add(1)?
-                    .checked_add(uint_len(size))?
-                    .checked_add(size as usize)?;
+                let end = output.len().checked_add(1)?.checked_add(uint_len(size))?.checked_add(size as usize)?;
                 if end <= output.capacity() {
                     return None;
                 }
                 let data_bytes = passive_data
                     .iter()
                     .map(|&(oi, di)| objects[oi].data[di].bytes.len())
-                    .chain(
-                        output_segments
-                            .iter()
-                            .filter(|s| s.runtime.index.is_some())
-                            .map(|s| s.bytes.len()),
-                    )
+                    .chain(output_segments.iter().filter(|s| s.runtime.index.is_some()).map(|s| s.bytes.len()))
                     .try_fold(0usize, |total, bytes| total.checked_add(bytes))?;
-                let data_bound = data_bytes
-                    .checked_add((output_data_count as usize).checked_mul(24)?)?
-                    .checked_add(16)?;
+                let data_bound =
+                    data_bytes.checked_add((output_data_count as usize).checked_mul(24)?)?.checked_add(16)?;
                 if data_bound > end {
                     return None;
                 }
@@ -156,10 +141,7 @@ pub fn emit(input: Input<'_, '_>) -> Result<()> {
                         |ei| element_ids[&(oi, ei)],
                         false,
                     )?;
-                    ensure!(
-                        output.len() == bytes.len(),
-                        "rewritten code size changed after layout"
-                    );
+                    ensure!(output.len() == bytes.len(), "rewritten code size changed after layout");
                     output.copy_from_slice(&bytes);
                     Ok(())
                 }

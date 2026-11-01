@@ -16,10 +16,7 @@ pub fn compact_relocations(binary: &str) {
     if !target.ends_with("-linux-gnu")
         || env::var("HOST").unwrap_or_default() != target
         || env::var("PROFILE").as_deref() != Ok("release")
-        || env::var("CARGO_CFG_TARGET_FEATURE")
-            .unwrap_or_default()
-            .split(',')
-            .any(|feature| feature == "crt-static")
+        || env::var("CARGO_CFG_TARGET_FEATURE").unwrap_or_default().split(',').any(|feature| feature == "crt-static")
     {
         return;
     }
@@ -32,26 +29,15 @@ pub fn compact_relocations(binary: &str) {
     let flag = "-Wl,-z,pack-relative-relocs";
     let linked = Command::new(env::var_os("RUSTC").unwrap_or_else(|| "rustc".into()))
         .arg(&source)
-        .args([
-            "--crate-name",
-            "bald_runtime_probe",
-            "-C",
-            "opt-level=1",
-            "-C",
-        ])
-        .arg(format!(
-            "linker={}",
-            env::var("RUSTC_LINKER").unwrap_or_else(|_| "cc".into())
-        ))
+        .args(["--crate-name", "bald_runtime_probe", "-C", "opt-level=1", "-C"])
+        .arg(format!("linker={}", env::var("RUSTC_LINKER").unwrap_or_else(|_| "cc".into())))
         .arg("-C")
         .arg(format!("link-arg={flag}"))
         .arg("-o")
         .arg(&probe)
         .output();
     if linked.is_ok_and(|result| result.status.success() && result.stderr.is_empty())
-        && Command::new(probe)
-            .output()
-            .is_ok_and(|result| result.status.success())
+        && Command::new(probe).output().is_ok_and(|result| result.status.success())
     {
         println!("cargo:rustc-link-arg-bin={binary}={flag}");
     }

@@ -26,19 +26,14 @@ fn symbol_ranks(resolution: &Resolution<'_>) -> Vec<usize> {
     }
     ranks
 }
-pub fn gnu_ifuncs_last(
-    files: &[FileRef<'_>],
-    resolution: &Resolution<'_>,
-    import_order: &mut [GlobalId],
-) {
+pub fn gnu_ifuncs_last(files: &[FileRef<'_>], resolution: &Resolution<'_>, import_order: &mut [GlobalId]) {
     import_order.sort_by_key(|id| match resolution.globals[id.index()].def {
         Definition::Section(origin) => {
-            files[origin.file.index()].symbols[origin.sym.index()].sym_type()
-                == bald_elf_types::STT_GNU_IFUNC
+            files[origin.file.index()].symbols[origin.sym.index()].sym_type() == bald_elf_types::STT_GNU_IFUNC
         }
-        Definition::LinkerDefined => resolution
-            .script_symbol(*id)
-            .is_some_and(|s| s.sym_type == bald_elf_types::STT_GNU_IFUNC),
+        Definition::LinkerDefined => {
+            resolution.script_symbol(*id).is_some_and(|s| s.sym_type == bald_elf_types::STT_GNU_IFUNC)
+        }
         Definition::Common { .. }
         | Definition::Absolute { .. }
         | Definition::WeakUndef
@@ -49,15 +44,10 @@ pub fn gnu_ifuncs_last(
 }
 pub fn iplt(iplt: &mut bald_layout_types::IpltTable, ranks: &[usize]) {
     iplt.keys.sort_by_key(|target| match target {
-        bald_got_types::GotTarget::Global(id) => {
-            (0, ranks.get(id.index()).copied().unwrap_or(usize::MAX), 0)
-        }
+        bald_got_types::GotTarget::Global(id) => (0, ranks.get(id.index()).copied().unwrap_or(usize::MAX), 0),
         bald_got_types::GotTarget::Local(file, sym) => (1, file.index(), sym.index()),
     });
     for (index, target) in iplt.keys.iter().enumerate() {
-        iplt.slots.insert(
-            *target,
-            bald_layout_types::IpltSlotId::try_from_usize(index).unwrap(),
-        );
+        iplt.slots.insert(*target, bald_layout_types::IpltSlotId::try_from_usize(index).unwrap());
     }
 }

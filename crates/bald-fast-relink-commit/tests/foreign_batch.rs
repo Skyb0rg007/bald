@@ -3,9 +3,7 @@ use bald_fast_relink_commit::commit_foreign;
 use bald_fast_relink_plan::{CacheUpdatePlan, ChangedInput, ForeignChanges};
 use bald_input_cache_format::{CacheHeader, CacheOutputIdentity, load, seal_notes};
 use bald_input_cache_io::stat_path;
-use bald_input_cache_notes::{
-    CacheNoteRecord, DecodedCacheNotes, cache_notes_encoded_len, encode_cache_notes,
-};
+use bald_input_cache_notes::{CacheNoteRecord, DecodedCacheNotes, cache_notes_encoded_len, encode_cache_notes};
 use bald_input_cache_state::{CacheHandles, open_for_output};
 use bald_input_name::NoteTime;
 use bald_input_storage::LinkStorage;
@@ -21,12 +19,8 @@ fn foreign_batches_seal_all_fields_before_committing_the_output_identity() {
         let storage = LinkStorage::new();
         let names: Vec<_> = (0..64).map(|i| format!("part-{i}.o")).collect();
         let offset = CacheHeader::data_offset(0).unwrap();
-        let len = cache_notes_encoded_len(
-            names.iter(),
-            std::iter::empty::<&str>(),
-            std::iter::empty::<&str>(),
-        )
-        .unwrap();
+        let len =
+            cache_notes_encoded_len(names.iter(), std::iter::empty::<&str>(), std::iter::empty::<&str>()).unwrap();
         let mut bytes = vec![0; offset + len];
         CacheHeader {
             code_root: [0; 16],
@@ -49,10 +43,7 @@ fn foreign_batches_seal_all_fields_before_committing_the_output_identity() {
             names.iter().map(|path| CacheNoteRecord {
                 path,
                 size: 3,
-                time: NoteTime {
-                    mtime_ns: 10,
-                    stamp: 20,
-                },
+                time: NoteTime { mtime_ns: 10, stamp: 20 },
                 content_hash: 30,
             }),
             std::iter::empty::<&str>(),
@@ -73,39 +64,19 @@ fn foreign_batches_seal_all_fields_before_committing_the_output_identity() {
                     data: b"new bytes",
                     read_time: None,
                     content_hash: 100 + i as u64,
-                    verified_time: Some(NoteTime {
-                        mtime_ns: 40,
-                        stamp: 50,
-                    }),
+                    verified_time: Some(NoteTime { mtime_ns: 40, stamp: 50 }),
                     note_size_off: note.size_field_offset,
                     note_mtime_off: note.mtime_field_offset,
-                    note_chash_off: if invalid && i == 63 {
-                        bytes.len() + 8
-                    } else {
-                        note.content_hash_field_offset
-                    },
+                    note_chash_off: if invalid && i == 63 { bytes.len() + 8 } else { note.content_hash_field_offset },
                 }
             })
             .collect();
         std::fs::write(&cache, &bytes).unwrap();
-        let session = open_for_output(
-            &storage,
-            &CacheMode::Path(cache.clone()),
-            &output,
-            1,
-            1,
-            0,
-            false,
-        )
-        .unwrap();
+        let session = open_for_output(&storage, &CacheMode::Path(cache.clone()), &output, 1, 1, 0, false).unwrap();
         let handles = CacheHandles::new(Some(&session));
         assert!(handles.commit().read().loaded().is_some());
         std::fs::write(&output, b"new output bytes").unwrap();
-        commit_foreign(
-            handles.commit(),
-            &ForeignChanges::new(CacheUpdatePlan::default(), files),
-            &[],
-        );
+        commit_foreign(handles.commit(), &ForeignChanges::new(CacheUpdatePlan::default(), files), &[]);
         let next_storage = LinkStorage::new();
         let loaded = load(&next_storage, &cache);
         if invalid {
@@ -117,10 +88,7 @@ fn foreign_batches_seal_all_fields_before_committing_the_output_identity() {
         let mut notes = DecodedCacheNotes::decode(loaded.notes, loaded.notes_off).unwrap();
         for i in 0..64 {
             let note = notes.cursor.next_note().unwrap();
-            assert_eq!(
-                (note.size, note.mtime_ns, note.stamp, note.content_hash),
-                (9, 40, 50, 100 + i)
-            );
+            assert_eq!((note.size, note.mtime_ns, note.stamp, note.content_hash), (9, 40, 50, 100 + i));
         }
     }
 }

@@ -17,18 +17,17 @@ use anyhow::{Result, bail};
 use bald_binary_write::write_u32_le as write32;
 use bald_elf_byteorder::{get16, get32, get64, put16, put32, put64};
 use bald_elf_types::{
-    R_RISCV_32, R_RISCV_32_PCREL, R_RISCV_64, R_RISCV_ADD8, R_RISCV_ADD16, R_RISCV_ADD32,
-    R_RISCV_ADD64, R_RISCV_ALIGN, R_RISCV_BRANCH, R_RISCV_CALL, R_RISCV_CALL_PLT, R_RISCV_GOT_HI20,
-    R_RISCV_GOT32_PCREL, R_RISCV_HI20, R_RISCV_JAL, R_RISCV_LO12_I, R_RISCV_LO12_S, R_RISCV_NONE,
-    R_RISCV_PCREL_HI20, R_RISCV_PCREL_LO12_I, R_RISCV_PCREL_LO12_S, R_RISCV_PLT32, R_RISCV_RELAX,
-    R_RISCV_RVC_BRANCH, R_RISCV_RVC_JUMP, R_RISCV_SET_ULEB128, R_RISCV_SET6, R_RISCV_SET8,
-    R_RISCV_SET16, R_RISCV_SET32, R_RISCV_SUB_ULEB128, R_RISCV_SUB6, R_RISCV_SUB8, R_RISCV_SUB16,
-    R_RISCV_SUB32, R_RISCV_SUB64, R_RISCV_TLS_GD_HI20, R_RISCV_TLS_GOT_HI20, R_RISCV_TPREL_ADD,
-    R_RISCV_TPREL_HI20, R_RISCV_TPREL_LO12_I, R_RISCV_TPREL_LO12_S,
+    R_RISCV_32, R_RISCV_32_PCREL, R_RISCV_64, R_RISCV_ADD8, R_RISCV_ADD16, R_RISCV_ADD32, R_RISCV_ADD64, R_RISCV_ALIGN,
+    R_RISCV_BRANCH, R_RISCV_CALL, R_RISCV_CALL_PLT, R_RISCV_GOT_HI20, R_RISCV_GOT32_PCREL, R_RISCV_HI20, R_RISCV_JAL,
+    R_RISCV_LO12_I, R_RISCV_LO12_S, R_RISCV_NONE, R_RISCV_PCREL_HI20, R_RISCV_PCREL_LO12_I, R_RISCV_PCREL_LO12_S,
+    R_RISCV_PLT32, R_RISCV_RELAX, R_RISCV_RVC_BRANCH, R_RISCV_RVC_JUMP, R_RISCV_SET_ULEB128, R_RISCV_SET6,
+    R_RISCV_SET8, R_RISCV_SET16, R_RISCV_SET32, R_RISCV_SUB_ULEB128, R_RISCV_SUB6, R_RISCV_SUB8, R_RISCV_SUB16,
+    R_RISCV_SUB32, R_RISCV_SUB64, R_RISCV_TLS_GD_HI20, R_RISCV_TLS_GOT_HI20, R_RISCV_TPREL_ADD, R_RISCV_TPREL_HI20,
+    R_RISCV_TPREL_LO12_I, R_RISCV_TPREL_LO12_S,
 };
 use bald_elf_types::{
-    R_RISCV_TLS_DTPREL32, R_RISCV_TLS_DTPREL64, R_RISCV_TLSDESC_ADD_LO12, R_RISCV_TLSDESC_CALL,
-    R_RISCV_TLSDESC_HI20, R_RISCV_TLSDESC_LOAD_LO12, SHF_ALLOC,
+    R_RISCV_TLS_DTPREL32, R_RISCV_TLS_DTPREL64, R_RISCV_TLSDESC_ADD_LO12, R_RISCV_TLSDESC_CALL, R_RISCV_TLSDESC_HI20,
+    R_RISCV_TLSDESC_LOAD_LO12, SHF_ALLOC,
 };
 use bald_got_types::{GotEntry, GotTarget};
 use bald_input_types::{InputSymbolId, ObjectFile, SymbolId, SymbolValue};
@@ -39,9 +38,8 @@ use bald_output_apply_util::riscv::read_uleb128;
 use bald_ragged_table::dense::DenseRange;
 use bald_resolve_types::Resolution;
 use bald_riscv_encoding::{
-    fits_branch, is_pcrel_hi20, padding_alignment, patch_hi20 as set_hi20,
-    patch_lo12_i as set_lo12_i, patch_lo12_s as set_lo12_s, set_branch, set_jal, set_rvc_branch,
-    set_rvc_jump,
+    fits_branch, is_pcrel_hi20, padding_alignment, patch_hi20 as set_hi20, patch_lo12_i as set_lo12_i,
+    patch_lo12_s as set_lo12_s, set_branch, set_jal, set_rvc_branch, set_rvc_jump,
 };
 use rustc_hash::FxHashMap;
 #[derive(Default)]
@@ -53,20 +51,14 @@ enum HighParts {
     Dense(DenseRange<i64>),
 }
 impl HighParts {
-    fn insert(
-        &mut self,
-        address: u64,
-        value: i64,
-        bounds: impl FnOnce() -> (u64, u64, usize, bool),
-    ) {
+    fn insert(&mut self, address: u64, value: i64, bounds: impl FnOnce() -> (u64, u64, usize, bool)) {
         match self {
             Self::Empty => *self = Self::One(address, value),
             Self::One(key, previous) if *key == address => *previous = value,
             Self::One(key, previous) => {
                 let (first, last, count, aligned) = bounds();
-                let dense = aligned
-                    .then(|| DenseRange::with_bounds(first / 2, last / 2, count.saturating_mul(8)))
-                    .flatten();
+                let dense =
+                    aligned.then(|| DenseRange::with_bounds(first / 2, last / 2, count.saturating_mul(8))).flatten();
                 if let Some(mut index) = dense {
                     index.insert(*key / 2, *previous);
                     index.insert(address / 2, value);
@@ -116,9 +108,7 @@ fn recover_tlsdesc_bases(
 ) -> Result<()> {
     for rela in obj.relas_for(section)? {
         if rela.rtype() == R_RISCV_TLSDESC_ADD_LO12
-            && let Some(label) = values
-                .get(rela.sym() as usize)
-                .and_then(|value| value.get(flags[rela.sym() as usize]))
+            && let Some(label) = values.get(rela.sym() as usize).and_then(|value| value.get(flags[rela.sym() as usize]))
         {
             bases.entry(label).or_insert_with(|| place(rela.r_offset));
         }
@@ -179,29 +169,14 @@ pub fn apply_section<'link, const BE: bool>(
             bail!("{}: relocation references bad symbol index {i}", obj.name);
         }
         if symbol_flags[i] & bald_input_types::symbol_flags::DISCARDED != 0 {
-            return Ok((bald_output_apply_routing::discarded::nonalloc_value(
-                job,
-                obj,
-                layout,
-                i,
-                0,
-                addend,
-            )? as i64)
+            return Ok((bald_output_apply_routing::discarded::nonalloc_value(job, obj, layout, i, 0, addend)? as i64)
                 .wrapping_sub(addend));
         }
-        if addend != 0
-            && symbol_flags
-                .get(i)
-                .is_some_and(|flags| flags & bald_input_types::symbol_flags::MERGE != 0)
-        {
+        if addend != 0 && symbol_flags.get(i).is_some_and(|flags| flags & bald_input_types::symbol_flags::MERGE != 0) {
             return Ok((merged(i, addend)? as i64).wrapping_sub(addend));
         }
         let Some(value) = values[i].get(symbol_flags[i]) else {
-            bail!(
-                "{}: undefined symbol {}",
-                obj.name,
-                String::from_utf8_lossy(obj.sym_name(&obj.symbols[i]))
-            );
+            bail!("{}: undefined symbol {}", obj.name, String::from_utf8_lossy(obj.sym_name(&obj.symbols[i])));
         };
         let mapped = if addend != 0 {
             bald_reloc::relaxed_addend(
@@ -222,8 +197,7 @@ pub fn apply_section<'link, const BE: bool>(
         if let Some(dynamic) = layout.dynamic.as_ref() {
             let i = idx as usize;
             if dynamic.shared && i >= obj.first_global {
-                let gidx =
-                    resolution.file_globals[job.section.file().index()][i - obj.first_global];
+                let gidx = resolution.file_globals[job.section.file().index()][i - obj.first_global];
                 if let Some(address) = dynamic.preemptible_plt(layout.outsecs, gidx) {
                     return Ok(address as i64);
                 }
@@ -250,25 +224,18 @@ pub fn apply_section<'link, const BE: bool>(
         {
             let g = resolution.file_globals[job.section.file().index()][i];
             if layout.global_flags[g.index()] & bald_reloc_scan::GF_DYNAMIC != 0
-                || layout.dynamic.as_ref().is_some_and(|d| {
-                    resolution.globals[g.index()].visibility() == 0 && d.preemptible.contains(&g)
-                })
-            {
-                if let Some(address) = layout
+                || layout
                     .dynamic
                     .as_ref()
-                    .and_then(|d| d.plt_addr(layout.outsecs, g))
-                {
+                    .is_some_and(|d| resolution.globals[g.index()].visibility() == 0 && d.preemptible.contains(&g))
+            {
+                if let Some(address) = layout.dynamic.as_ref().and_then(|d| d.plt_addr(layout.outsecs, g)) {
                     return Ok(address as i64);
                 }
                 bail!(
                     "{}: {} against a preemptible symbol requires a PLT entry",
                     obj.name,
-                    if kind == R_RISCV_JAL {
-                        "R_RISCV_JAL"
-                    } else {
-                        "R_RISCV_RVC_JUMP"
-                    }
+                    if kind == R_RISCV_JAL { "R_RISCV_JAL" } else { "R_RISCV_RVC_JUMP" }
                 );
             }
         }
@@ -280,11 +247,7 @@ pub fn apply_section<'link, const BE: bool>(
     let relative_branch = |sym: u32, addend: i64, target: i64, place: i64| -> Result<i64> {
         let value = if layout.lld
             && target.wrapping_sub(addend) == 0
-            && layout.undefined_weak(
-                obj,
-                resolution,
-                InputSymbolId::new(job.section.file(), SymbolId::from_u32(sym)),
-            )
+            && layout.undefined_weak(obj, resolution, InputSymbolId::new(job.section.file(), SymbolId::from_u32(sym)))
             && call_target(sym, addend)? == 0
         {
             addend
@@ -297,16 +260,10 @@ pub fn apply_section<'link, const BE: bool>(
     let tpoff = |sym: u32, addend: i64| -> Result<i64> {
         let value = sa(sym, 0)?;
         let id = InputSymbolId::new(job.section.file(), SymbolId::from_u32(sym));
-        Ok(layout
-            .tls_symbol(obj, resolution, id, value)
-            .wrapping_add(addend)
-            .wrapping_sub(tp))
+        Ok(layout.tls_symbol(obj, resolution, id, value).wrapping_add(addend).wrapping_sub(tp))
     };
     let slot_of = |sym: u32, kind: fn(GotTarget) -> GotEntry| -> Result<i64> {
-        if symbol_flags
-            .get(sym as usize)
-            .is_some_and(|flags| flags & bald_input_types::symbol_flags::DISCARDED != 0)
-        {
+        if symbol_flags.get(sym as usize).is_some_and(|flags| flags & bald_input_types::symbol_flags::DISCARDED != 0) {
             bald_output_apply_routing::discarded::value(job, obj, layout, sym as usize, 0, 0)?;
         }
         let id = InputSymbolId::new(job.section.file(), SymbolId::from_u32(sym));
@@ -317,8 +274,7 @@ pub fn apply_section<'link, const BE: bool>(
         }
         if matches!(entry, GotEntry::Addr(_))
             && (layout.pie || !layout.lld)
-            && let Some(slot) =
-                bald_output_apply_routing::ifunc_address_slot(obj, resolution, layout, id)?
+            && let Some(slot) = bald_output_apply_routing::ifunc_address_slot(obj, resolution, layout, id)?
         {
             return Ok(slot as i64);
         }
@@ -329,19 +285,12 @@ pub fn apply_section<'link, const BE: bool>(
     let mut descriptors: FxHashMap<u64, TlsDescForm> = FxHashMap::default();
     // Where an initial-exec rewrite put its auipc, for the load that follows.
     let mut initial_exec_base: FxHashMap<u64, i64> = FxHashMap::default();
-    for rela in relas
-        .iter()
-        .filter(|rela| rela.rtype() == R_RISCV_TLSDESC_HI20)
-    {
+    for rela in relas.iter().filter(|rela| rela.rtype() == R_RISCV_TLSDESC_HI20) {
         let mapped = sec_dels.map_or(rela.r_offset, |section| section.remap(rela.r_offset));
         let p = (job.addr + mapped) as i64;
         let target = InputSymbolId::new(job.section.file(), SymbolId::from_u32(rela.sym()));
         let form = if layout.shared {
-            TlsDescForm::Descriptor(
-                slot_of(rela.sym(), GotEntry::TlsDesc)?
-                    .wrapping_add(rela.r_addend)
-                    .wrapping_sub(p),
-            )
+            TlsDescForm::Descriptor(slot_of(rela.sym(), GotEntry::TlsDesc)?.wrapping_add(rela.r_addend).wrapping_sub(p))
         } else if layout.tls_loader_bound(obj, resolution, target) {
             TlsDescForm::InitialExec(slot_of(rela.sym(), GotEntry::TpOff)?)
         } else {
@@ -359,9 +308,8 @@ pub fn apply_section<'link, const BE: bool>(
         if !is_pcrel_hi20(rela.rtype()) {
             continue;
         }
-        let (mapped, deleted) = remapper.as_mut().map_or((rela.r_offset, false), |cursor| {
-            cursor.remap_deleted(rela.r_offset)
-        });
+        let (mapped, deleted) =
+            remapper.as_mut().map_or((rela.r_offset, false), |cursor| cursor.remap_deleted(rela.r_offset));
         let p = (job.addr + mapped) as i64;
         let v = match rela.rtype() {
             // A deleted `auipc` means the planner made this pair
@@ -425,15 +373,9 @@ pub fn apply_section<'link, const BE: bool>(
             let align = if padding_checked {
                 (n + 1).next_power_of_two()
             } else {
-                padding_alignment(rela.r_addend, rela.r_offset, input.len() as u64).ok_or_else(
-                    || {
-                        anyhow::anyhow!(
-                            "{}: R_RISCV_ALIGN at {:#x} has invalid padding",
-                            obj.name,
-                            { rela.r_offset }
-                        )
-                    },
-                )?
+                padding_alignment(rela.r_addend, rela.r_offset, input.len() as u64).ok_or_else(|| {
+                    anyhow::anyhow!("{}: R_RISCV_ALIGN at {:#x} has invalid padding", obj.name, { rela.r_offset })
+                })?
             };
             let end = sec_dels.map_or(rela.r_offset + n, |d| d.remap(rela.r_offset + n));
             if (job.addr + end) & (align - 1) != 0 {
@@ -462,11 +404,8 @@ pub fn apply_section<'link, const BE: bool>(
             }
             continue;
         }
-        let (mapped, deleted, rebased) = remapper
-            .as_mut()
-            .map_or((rela.r_offset, false, None), |cursor| {
-                cursor.relocation(rela.r_offset)
-            });
+        let (mapped, deleted, rebased) =
+            remapper.as_mut().map_or((rela.r_offset, false, None), |cursor| cursor.relocation(rela.r_offset));
         let off = mapped as usize;
         // Every field is at most 8 bytes: only near the end does its width
         // matter.
@@ -483,20 +422,21 @@ pub fn apply_section<'link, const BE: bool>(
                 }))
                 .is_none_or(|end| end > dst.len())
         {
-            bail!(
-                "{}: relocation offset {:#x} is outside its {}-byte section",
-                obj.name,
-                { rela.r_offset },
-                dst.len()
-            );
+            bail!("{}: relocation offset {:#x} is outside its {}-byte section", obj.name, { rela.r_offset }, dst.len());
         }
         if let Some(debug) = &debug_tombstones {
-            if rtype == R_RISCV_SUB_ULEB128 && tombstone_uleb.take() == Some(off) { continue; }
-            if rtype == R_RISCV_SET_ULEB128 { tombstone_uleb = None; }
+            if rtype == R_RISCV_SUB_ULEB128 && tombstone_uleb.take() == Some(off) {
+                continue;
+            }
+            if rtype == R_RISCV_SET_ULEB128 {
+                tombstone_uleb = None;
+            }
             if let Some(value) = debug.value(obj, layout, resolution, job, rela.sym() as usize)
                 && debug.write(rtype, dst, off, value)?
             {
-                if rtype == R_RISCV_SET_ULEB128 { tombstone_uleb = Some(off); }
+                if rtype == R_RISCV_SET_ULEB128 {
+                    tombstone_uleb = Some(off);
+                }
                 continue;
             }
         }
@@ -516,9 +456,7 @@ pub fn apply_section<'link, const BE: bool>(
         // low part's own sign extension rounds by 0x800.
         let hi20 = |v: i64| -> Result<i64> {
             if rv64 && i32::try_from(v.wrapping_add(0x800)).is_err() {
-                return Err(err(&format!(
-                    "is out of range: {v:#x} does not fit a 32-bit %hi/%lo pair"
-                )));
+                return Err(err(&format!("is out of range: {v:#x} does not fit a 32-bit %hi/%lo pair")));
             }
             Ok(v)
         };
@@ -526,18 +464,11 @@ pub fn apply_section<'link, const BE: bool>(
             let label = obj
                 .symbols
                 .get(rela.sym() as usize)
-                .filter(|_| {
-                    obj.sym_real_section(rela.sym() as usize)
-                        .is_some_and(|section| section.index() == shndx)
-                })
+                .filter(|_| obj.sym_real_section(rela.sym() as usize).is_some_and(|section| section.index() == shndx))
                 .ok_or_else(|| err("has no matching PCREL_HI20 in this section"))?;
-            hi.get(
-                label
-                    .st_value
-                    .wrapping_add(if layout.lld { rela.r_addend as u64 } else { 0 }),
-            )
-            .map(|value| value.wrapping_add(rela.r_addend))
-            .ok_or_else(|| err("has no matching PCREL_HI20"))
+            hi.get(label.st_value.wrapping_add(if layout.lld { rela.r_addend as u64 } else { 0 }))
+                .map(|value| value.wrapping_add(rela.r_addend))
+                .ok_or_else(|| err("has no matching PCREL_HI20"))
         };
         match rtype {
             R_RISCV_32 => {
@@ -568,9 +499,7 @@ pub fn apply_section<'link, const BE: bool>(
                 };
                 let v = s.wrapping_add(rela.r_addend).wrapping_sub(p);
                 if rv64 && i32::try_from(v).is_err() {
-                    return Err(err(&format!(
-                        "is out of range: {v:#x} does not fit a signed 32-bit offset"
-                    )));
+                    return Err(err(&format!("is out of range: {v:#x} does not fit a signed 32-bit offset")));
                 }
                 put32::<BE>(&mut dst[off..], v as u32);
             }
@@ -586,8 +515,8 @@ pub fn apply_section<'link, const BE: bool>(
             // Low parts. A rebased one lost the high part that set up its
             // base register and now reads gp (or, for TPREL, tp) directly.
             // The planner decided that; its pair may be nowhere near it.
-            R_RISCV_LO12_I | R_RISCV_LO12_S | R_RISCV_PCREL_LO12_I | R_RISCV_PCREL_LO12_S
-            | R_RISCV_TPREL_LO12_I | R_RISCV_TPREL_LO12_S => {
+            R_RISCV_LO12_I | R_RISCV_LO12_S | R_RISCV_PCREL_LO12_I | R_RISCV_PCREL_LO12_S | R_RISCV_TPREL_LO12_I
+            | R_RISCV_TPREL_LO12_S => {
                 let (v, base) = match rtype {
                     R_RISCV_LO12_I | R_RISCV_LO12_S => {
                         let v = sa(rela.sym(), rela.r_addend)?;
@@ -604,10 +533,7 @@ pub fn apply_section<'link, const BE: bool>(
                     }
                     insn = set_rs1(insn, reg);
                 }
-                let insn = if matches!(
-                    rtype,
-                    R_RISCV_LO12_I | R_RISCV_PCREL_LO12_I | R_RISCV_TPREL_LO12_I
-                ) {
+                let insn = if matches!(rtype, R_RISCV_LO12_I | R_RISCV_PCREL_LO12_I | R_RISCV_TPREL_LO12_I) {
                     set_lo12_i(insn, v)
                 } else {
                     set_lo12_s(insn, v)
@@ -636,9 +562,8 @@ pub fn apply_section<'link, const BE: bool>(
                     R_RISCV_TLS_GOT_HI20 => GotEntry::TpOff,
                     _ => GotEntry::TlsIndex,
                 };
-                let v = slot_of(rela.sym(), kind)?
-                    .wrapping_add(if layout.lld { rela.r_addend } else { 0 })
-                    .wrapping_sub(p);
+                let v =
+                    slot_of(rela.sym(), kind)?.wrapping_add(if layout.lld { rela.r_addend } else { 0 }).wrapping_sub(p);
                 let insn = set_hi20(read32(dst, off), hi20(v)?);
                 write32(dst, off, insn);
             }
@@ -665,10 +590,8 @@ pub fn apply_section<'link, const BE: bool>(
                     // should it still be out of reach, refuse rather than
                     // write a jal to somewhere else.
                     if !(-(1 << 20)..(1 << 20)).contains(&v) {
-                        return Err(err(
-                            "was relaxed to a jal that cannot reach its target in the final \
-                             layout (link with --no-relax)",
-                        ));
+                        return Err(err("was relaxed to a jal that cannot reach its target in the final \
+                             layout (link with --no-relax)"));
                     }
                     let rd = (read32(input, rela.r_offset as usize + 4) >> 7) & 0x1f;
                     write32(dst, off, set_jal(0x6f | (rd << 7), v)); // jal rd, target
@@ -807,11 +730,7 @@ pub fn apply_section<'link, const BE: bool>(
             R_RISCV_ADD64 | R_RISCV_SUB64 => {
                 let v = sa(rela.sym(), rela.r_addend)? as u64;
                 let cur = get64::<BE>(&dst[off..]);
-                let out = if rtype == R_RISCV_ADD64 {
-                    cur.wrapping_add(v)
-                } else {
-                    cur.wrapping_sub(v)
-                };
+                let out = if rtype == R_RISCV_ADD64 { cur.wrapping_add(v) } else { cur.wrapping_sub(v) };
                 put64::<BE>(&mut dst[off..], out);
             }
             // ULEB128 label differences (`.gcc_except_table`): SET seeds S+A, a
@@ -826,11 +745,7 @@ pub fn apply_section<'link, const BE: bool>(
                     continue;
                 }
                 let (cur, len) = read_uleb128(dst, off)?;
-                let v = if unallocated && rela.sym() == 0 {
-                    0
-                } else {
-                    sa(rela.sym(), rela.r_addend)? as u64
-                };
+                let v = if unallocated && rela.sym() == 0 { 0 } else { sa(rela.sym(), rela.r_addend)? as u64 };
                 let out = if rtype == R_RISCV_SET_ULEB128 {
                     uleb_set = (off, v);
                     v
@@ -840,9 +755,7 @@ pub fn apply_section<'link, const BE: bool>(
                 if !bald_binary_write::write_uleb128_fixed(&mut dst[off..off + len], out)
                     && rtype == R_RISCV_SUB_ULEB128
                 {
-                    return Err(err(&format!(
-                        "is out of range: {out:#x} exceeds {len} bytes"
-                    )));
+                    return Err(err(&format!("is out of range: {out:#x} exceeds {len} bytes")));
                 }
             }
             // TLS local-exec: TP-relative offset split like an absolute
@@ -862,25 +775,15 @@ pub fn apply_section<'link, const BE: bool>(
             // the auipc and load become NOPs and the addi/jalr pair loads
             // the TP offset (initial-exec) or builds it (local-exec), leaving
             // it in a0 for the `add a0, a0, tp` the compiler emitted after.
-            R_RISCV_TLSDESC_HI20
-            | R_RISCV_TLSDESC_LOAD_LO12
-            | R_RISCV_TLSDESC_ADD_LO12
-            | R_RISCV_TLSDESC_CALL => {
-                let label = if rtype == R_RISCV_TLSDESC_HI20 {
-                    p as u64
-                } else {
-                    sym_val(rela.sym(), 0)? as u64
-                };
-                let form = *descriptors
-                    .get(&label)
-                    .ok_or_else(|| err("has no matching TLSDESC_HI20"))?;
+            R_RISCV_TLSDESC_HI20 | R_RISCV_TLSDESC_LOAD_LO12 | R_RISCV_TLSDESC_ADD_LO12 | R_RISCV_TLSDESC_CALL => {
+                let label = if rtype == R_RISCV_TLSDESC_HI20 { p as u64 } else { sym_val(rela.sym(), 0)? as u64 };
+                let form = *descriptors.get(&label).ok_or_else(|| err("has no matching TLSDESC_HI20"))?;
                 let insn = read32(dst, off);
                 let out = match (form, rtype) {
                     (TlsDescForm::Descriptor(v), R_RISCV_TLSDESC_HI20) => set_hi20(insn, hi20(v)?),
-                    (
-                        TlsDescForm::Descriptor(v),
-                        R_RISCV_TLSDESC_LOAD_LO12 | R_RISCV_TLSDESC_ADD_LO12,
-                    ) => set_lo12_i(insn, v),
+                    (TlsDescForm::Descriptor(v), R_RISCV_TLSDESC_LOAD_LO12 | R_RISCV_TLSDESC_ADD_LO12) => {
+                        set_lo12_i(insn, v)
+                    }
                     (TlsDescForm::Descriptor(_), _) => insn,
                     (_, R_RISCV_TLSDESC_HI20 | R_RISCV_TLSDESC_LOAD_LO12) => NOP,
                     (TlsDescForm::InitialExec(slot), R_RISCV_TLSDESC_ADD_LO12) => {
@@ -894,24 +797,13 @@ pub fn apply_section<'link, const BE: bool>(
                         let base = if let Some(&base) = initial_exec_base.get(&label) {
                             base
                         } else {
-                            recover_tlsdesc_bases(
-                                obj,
-                                shndx,
-                                values,
-                                symbol_flags,
-                                &mut initial_exec_base,
-                                |add| (job.addr + sec_dels.map_or(add, |d| d.remap(add))) as i64,
-                            )?;
-                            *initial_exec_base
-                                .get(&label)
-                                .ok_or_else(|| err("has no matching TLSDESC_ADD_LO12"))?
+                            recover_tlsdesc_bases(obj, shndx, values, symbol_flags, &mut initial_exec_base, |add| {
+                                (job.addr + sec_dels.map_or(add, |d| d.remap(add))) as i64
+                            })?;
+                            *initial_exec_base.get(&label).ok_or_else(|| err("has no matching TLSDESC_ADD_LO12"))?
                         };
                         // ld a0, %lo(a0) — lw on RV32
-                        let load = if layout.arch.is_32bit() {
-                            0x0005_2503
-                        } else {
-                            0x0005_3503
-                        };
+                        let load = if layout.arch.is_32bit() { 0x0005_2503 } else { 0x0005_3503 };
                         set_lo12_i(load, slot.wrapping_sub(base))
                     }
                     (TlsDescForm::LocalExec(v), R_RISCV_TLSDESC_ADD_LO12) => {
@@ -933,9 +825,7 @@ pub fn apply_section<'link, const BE: bool>(
                 write32(dst, off, out);
             }
             other => {
-                return Err(bald_error::unsupported(
-                    err(&format!("is unsupported (type {other})")).to_string(),
-                ));
+                return Err(bald_error::unsupported(err(&format!("is unsupported (type {other})")).to_string()));
             }
         }
     }
@@ -946,12 +836,7 @@ mod high_part_tests {
     use super::*;
     #[test]
     fn dense_and_sparse_highs_preserve_full_keys_and_last_values() {
-        for keys in [
-            [0, 4, 8],
-            [1, 5, 9],
-            [0, 4, 1 << 40],
-            [u64::MAX - 9, u64::MAX - 5, u64::MAX - 1],
-        ] {
+        for keys in [[0, 4, 8], [1, 5, 9], [0, 4, 1 << 40], [u64::MAX - 9, u64::MAX - 5, u64::MAX - 1]] {
             for rotation in 0..3 {
                 let mut keys = keys;
                 keys.rotate_left(rotation);

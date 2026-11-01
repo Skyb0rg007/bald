@@ -2,21 +2,19 @@
 //! Speculation preserves the serial live set, extraction order and causes;
 //! competing providers trigger an ordered replay through `Chosen`.
 use anyhow::Result;
+use bald_input_types::LazySym;
+use bald_resolve_extract_chosen::{Chosen, MemberSymbols, later_provider, provides};
+use bald_resolve_extract_members::symbols::{append_references, raise_and_record_definitions, raise_definitions};
+use bald_resolve_extract_queue::{COMMON_DEF, Cause, NO_DEF, QueueEntry, ReadDefinition, WEAK_DEF};
+use bald_resolve_extract_types::WhyReferrer;
 use bald_resolve_extract_waiting::scan::Waiting;
+use bald_resolve_lazy_buffers::seen::DefinitionSet;
 use bald_resolve_lazy_providers::MemberIndex;
+use bald_resolve_lazy_table::LazyTable;
+use bald_resolve_scan_order::Visit;
 use rayon::prelude::*;
 use rustc_hash::{FxHashMap, FxHashSet};
 use std::cell::Cell;
-use bald_input_types::LazySym;
-use bald_resolve_extract_chosen::{Chosen, MemberSymbols, later_provider, provides};
-use bald_resolve_extract_members::symbols::{
-    append_references, raise_and_record_definitions, raise_definitions,
-};
-use bald_resolve_extract_queue::{COMMON_DEF, Cause, NO_DEF, QueueEntry, ReadDefinition, WEAK_DEF};
-use bald_resolve_extract_types::WhyReferrer;
-use bald_resolve_lazy_buffers::seen::DefinitionSet;
-use bald_resolve_lazy_table::LazyTable;
-use bald_resolve_scan_order::Visit;
 mod lld_order;
 /// Serial threshold tuned on Godot release archive queues.
 const SPECULATION_MIN: usize = 256;
@@ -50,14 +48,7 @@ where
     R: Fn(&[u8]) -> Option<&'link [u8]> + Sync,
     E: FnMut(usize, Option<Cause<'link>>),
 {
-    drain_with_threshold(
-        members,
-        rename,
-        want_why,
-        state,
-        on_extract,
-        SPECULATION_MIN,
-    )
+    drain_with_threshold(members, rename, want_why, state, on_extract, SPECULATION_MIN)
 }
 /// `drain` with an explicit speculation threshold, for equivalence tests.
 #[doc(hidden)]
@@ -76,21 +67,10 @@ where
     R: Fn(&[u8]) -> Option<&'link [u8]> + Sync,
     E: FnMut(usize, Option<Cause<'link>>),
 {
-    let DrainState {
-        lazy,
-        queue,
-        causes,
-        live,
-        chosen,
-        own_pool,
-        read_definitions,
-    } = state;
+    let DrainState { lazy, queue, causes, live, chosen, own_pool, read_definitions } = state;
     // lld decides every reference when it reads it.
-    let late = if chosen.lld_order {
-        Vec::new()
-    } else {
-        take_late_references(queue, causes, want_why, chosen.in_order())
-    };
+    let late =
+        if chosen.lld_order { Vec::new() } else { take_late_references(queue, causes, want_why, chosen.in_order()) };
     chosen.start_drain(queue.len());
     let mut head = 0usize;
     settle(
@@ -225,24 +205,16 @@ where
         let end = queue.len();
         // COMMON upgrades are decided serially: their state may still rise
         // into the value that extracts them.
-        let segment_end = queue[*head..end]
-            .iter()
-            .position(|entry| entry.upgrade_common)
-            .map_or(end, |offset| *head + offset);
+        let segment_end =
+            queue[*head..end].iter().position(|entry| entry.upgrade_common).map_or(end, |offset| *head + offset);
         let serial_reasons = want_why
             && !chosen.causal_only
-            && bald_resolve_extract_chosen::reasons::needs_serial(
-                lazy,
-                members,
-                &queue[*head..segment_end],
-                live,
-            );
+            && bald_resolve_extract_chosen::reasons::needs_serial(lazy, members, &queue[*head..segment_end], live);
         if segment_end - *head < speculation_min.max(1) || serial_reasons {
             let stop = segment_end.max(*head + 1).min(end);
             while *head < stop && !chosen.needs_restart() {
                 serial_step::<false, _, _, _>(
-                    lazy, chosen, members, rename, want_why, queue, causes, live, *head,
-                    on_extract, None,
+                    lazy, chosen, members, rename, want_why, queue, causes, live, *head, on_extract, None,
                 )?;
                 *head += 1;
             }
@@ -295,13 +267,12 @@ where
     let order = lazy.order();
     let mut pending = Waiting::default();
     for (position, entry) in queue.iter().enumerate().skip(*head) {
-        let from = causes
-            .get(position)
-            .and_then(|cause| chosen.map_walk.script_source(lazy, cause.0))
-            .unwrap_or_else(|| match (causes.get(position), &chosen.visits) {
+        let from = causes.get(position).and_then(|cause| chosen.map_walk.script_source(lazy, cause.0)).unwrap_or_else(
+            || match (causes.get(position), &chosen.visits) {
                 (Some(&(_, WhyReferrer::File(file))), Some(visits)) => visits[file.index()],
                 _ => Visit::default(),
-            });
+            },
+        );
         let target = entry.target();
         pending.push((order.next_visit(target, from), 0), target, position);
     }
@@ -309,10 +280,7 @@ where
     // The names the members extracted in the current visit define, as
     // commons too (that another member provides too: a reference to any
     // other is to them).
-    let mut defined = (
-        Visit::default(),
-        DefinitionSet::new(lazy.name_key_bound(), lazy.is_partitioned()),
-    );
+    let mut defined = (Visit::default(), DefinitionSet::new(lazy.name_key_bound(), lazy.is_partitioned()));
     while let Some((visit, sweep, position)) = pending.pop() {
         let script_growth = chosen.map_walk.script_visit(lazy, visit);
         if !chosen.group_passes.allows(visit) && !script_growth {
@@ -321,17 +289,8 @@ where
         if live[queue[position].target()] {
             continue;
         }
-        chosen.map_walk.advance(
-            lazy,
-            members,
-            (visit, sweep, queue[position].target()),
-            read_definitions,
-        );
-        if !chosen.map_walk.script_allows(
-            lazy,
-            &queue[position],
-            causes.get(position).map(|cause| cause.0),
-        ) {
+        chosen.map_walk.advance(lazy, members, (visit, sweep, queue[position].target()), read_definitions);
+        if !chosen.map_walk.script_allows(lazy, &queue[position], causes.get(position).map(|cause| cause.0)) {
             continue;
         }
         if defined.0 != visit {
@@ -353,8 +312,7 @@ where
             continue;
         }
         if !entry.upgrade_common
-            && (defined.1.contains(key)
-                || (entry.entry.dup() && chosen.walked.contains(&(key, archive))))
+            && (defined.1.contains(key) || (entry.entry.dup() && chosen.walked.contains(&(key, archive))))
         {
             continue;
         }
@@ -386,17 +344,8 @@ where
             chosen.load_at.push((extracted, at));
         }
         if let Some((symbols, metadata, entries)) = members(extracted) {
-            chosen
-                .map_walk
-                .extracted(extracted, visit, symbols, metadata, entries);
-            chosen.group_passes.extracted(
-                lazy,
-                (extracted, visit),
-                symbols,
-                metadata,
-                entries,
-                rename,
-            );
+            chosen.map_walk.extracted(extracted, visit, symbols, metadata, entries);
+            chosen.group_passes.extracted(lazy, (extracted, visit), symbols, metadata, entries, rename);
         }
         for (position, entry) in queue.iter_mut().enumerate().skip(*head) {
             let target = entry.target();
@@ -510,13 +459,9 @@ where
             }
         }
         if !LLD {
-            chosen
-                .shared_commons
-                .selected((member, chosen.visit), symbols.0, symbols.1, symbols.2);
+            chosen.shared_commons.selected((member, chosen.visit), symbols.0, symbols.1, symbols.2);
         }
-        append_references::<LLD, _>(
-            lazy, chosen, symbols, rename, want_why, member, live, queue, causes,
-        )?;
+        append_references::<LLD, _>(lazy, chosen, symbols, rename, want_why, member, live, queue, causes)?;
     }
     Ok(Some(member))
 }
@@ -567,16 +512,12 @@ where
     let segment = &queue[range];
     let claimed = {
         let live: &[bool] = live;
-        on_drain_pool(pool, || {
-            claim_segment(segment, live, (chosen, lazy), members)
-        })
+        on_drain_pool(pool, || claim_segment(segment, live, (chosen, lazy), members))
     };
     for &(offset, member) in &claimed {
         live[member] = true;
         if let Some(symbols) = members(member) {
-            chosen
-                .shared_commons
-                .selected((member, chosen.visit), symbols.0, symbols.1, symbols.2);
+            chosen.shared_commons.selected((member, chosen.visit), symbols.0, symbols.1, symbols.2);
         }
         let cause = chosen.extraction_cause(lazy, member, members, (queue, causes), head + offset);
         on_extract(member, cause);
@@ -620,18 +561,8 @@ where
         drop_defined_earlier(members, tables, &claimed, &mut found, want_why);
         Ok(found)
     })?;
-    bald_parallel_write::append_runs(
-        pool,
-        queue,
-        found.iter().map(|(entries, _)| entries.as_slice()),
-    );
-    bald_parallel_write::append_runs(
-        pool,
-        causes,
-        found
-            .iter()
-            .map(|(_, member_causes)| member_causes.as_slice()),
-    );
+    bald_parallel_write::append_runs(pool, queue, found.iter().map(|(entries, _)| entries.as_slice()));
+    bald_parallel_write::append_runs(pool, causes, found.iter().map(|(_, member_causes)| member_causes.as_slice()));
     Ok(end)
 }
 /// Claimed (offset, member) pairs of a segment: the first reference to
@@ -673,9 +604,7 @@ where
     let names: Vec<Vec<(usize, u8)>> = candidates
         .par_iter()
         .with_min_len(64)
-        .map(|&member| {
-            members(member).map_or_else(Vec::new, |s| Chosen::multi_names(lazy, s).collect())
-        })
+        .map(|&member| members(member).map_or_else(Vec::new, |s| Chosen::multi_names(lazy, s).collect()))
         .collect();
     let mut taken = vec![false; candidates.len()];
     tentative
@@ -719,10 +648,7 @@ fn drop_defined_earlier<'a, 'link, 'table, M>(
     let risen: FxHashSet<usize> = found
         .par_iter()
         .flat_map_iter(|(entries, _)| {
-            entries
-                .iter()
-                .filter(|entry| entry.entry.definition_state(lazy) != NO_DEF)
-                .map(|entry| entry.entry.key())
+            entries.iter().filter(|entry| entry.entry.definition_state(lazy) != NO_DEF).map(|entry| entry.entry.key())
         })
         .collect();
     if risen.is_empty() {
@@ -736,10 +662,7 @@ fn drop_defined_earlier<'a, 'link, 'table, M>(
                 return first;
             };
             for (symbol, entry) in symbols.iter().zip(resolved) {
-                if !matches!(
-                    symbol,
-                    LazySym::Common(_) | LazySym::Def(_) | LazySym::StrongDef(_)
-                ) {
+                if !matches!(symbol, LazySym::Common(_) | LazySym::Def(_) | LazySym::StrongDef(_)) {
                     continue;
                 }
                 if let Some(entry) = entry
@@ -755,34 +678,28 @@ fn drop_defined_earlier<'a, 'link, 'table, M>(
         })
         .reduce(FxHashMap::default, |mut left, right| {
             for (key, position) in right {
-                left.entry(key)
-                    .and_modify(|earliest| *earliest = (*earliest).min(position))
-                    .or_insert(position);
+                left.entry(key).and_modify(|earliest| *earliest = (*earliest).min(position)).or_insert(position);
             }
             left
         });
-    found
-        .par_iter_mut()
-        .enumerate()
-        .for_each(|(position, (entries, member_causes))| {
-            let kept = |entry: &QueueEntry<'_>| {
-                let kept = (first_definer.get(&entry.entry.key()))
-                    .is_none_or(|&definer| definer > position);
-                if !kept && entry.entry.multi() {
-                    chosen.note_defined(lazy, entry.entry, claimed[position].1);
-                }
-                if !kept && entry.entry.dup() && !live[entry.target()] {
-                    chosen.contest();
-                }
-                kept
-            };
-            if want_why {
-                let mut index = 0;
-                member_causes.retain(|_| {
-                    index += 1;
-                    kept(&entries[index - 1])
-                });
+    found.par_iter_mut().enumerate().for_each(|(position, (entries, member_causes))| {
+        let kept = |entry: &QueueEntry<'_>| {
+            let kept = (first_definer.get(&entry.entry.key())).is_none_or(|&definer| definer > position);
+            if !kept && entry.entry.multi() {
+                chosen.note_defined(lazy, entry.entry, claimed[position].1);
             }
-            entries.retain(kept);
-        });
+            if !kept && entry.entry.dup() && !live[entry.target()] {
+                chosen.contest();
+            }
+            kept
+        };
+        if want_why {
+            let mut index = 0;
+            member_causes.retain(|_| {
+                index += 1;
+                kept(&entries[index - 1])
+            });
+        }
+        entries.retain(kept);
+    });
 }

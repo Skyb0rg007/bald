@@ -38,9 +38,7 @@ impl<'a, V: Copy + Send + Sync> NameMap<'a, V> {
                     }
                 }
             }
-            return Self {
-                shards: vec![table],
-            };
+            return Self { shards: vec![table] };
         }
         let shards = SHARDS;
         // Coarse indexed batches limit temporary allocations, and retain object
@@ -51,8 +49,7 @@ impl<'a, V: Copy + Send + Sync> NameMap<'a, V> {
                 // Start near the expected per-shard size instead of growing
                 // every bucket from zero. Skewed hashes still grow normally.
                 let capacity = batch.iter().map(Vec::len).sum::<usize>().div_ceil(shards);
-                let mut buckets: [Vec<Entry<'a, V>>; SHARDS] =
-                    std::array::from_fn(|_| Vec::with_capacity(capacity));
+                let mut buckets: [Vec<Entry<'a, V>>; SHARDS] = std::array::from_fn(|_| Vec::with_capacity(capacity));
                 for group in batch {
                     for &(name, value) in group {
                         let hash = hash(name);
@@ -69,9 +66,7 @@ impl<'a, V: Copy + Send + Sync> NameMap<'a, V> {
                 let mut table: HashTable<Entry<'a, V>> = HashTable::with_capacity(capacity);
                 for batch in &batches {
                     for &entry in &batch[index] {
-                        if let Some(previous) =
-                            table.find_mut(entry.hash, |old| old.name == entry.name)
-                        {
+                        if let Some(previous) = table.find_mut(entry.hash, |old| old.name == entry.name) {
                             merge(&mut previous.value, entry.value);
                         } else {
                             table.insert_unique(entry.hash, entry, |entry| entry.hash);
@@ -85,10 +80,7 @@ impl<'a, V: Copy + Send + Sync> NameMap<'a, V> {
     }
     /// Reuse partitioning and cached name hashes when a later stage changes
     /// definition values. Each input key is already unique within its shard.
-    pub fn filter_map<T: Copy + Send + Sync>(
-        self,
-        map: impl Fn(V) -> Option<T> + Sync,
-    ) -> NameMap<'a, T> {
+    pub fn filter_map<T: Copy + Send + Sync>(self, map: impl Fn(V) -> Option<T> + Sync) -> NameMap<'a, T> {
         let shards = self
             .shards
             .into_par_iter()
@@ -96,15 +88,9 @@ impl<'a, V: Copy + Send + Sync> NameMap<'a, V> {
                 let mut table = HashTable::with_capacity(source.len());
                 for entry in source.iter() {
                     if let Some(value) = map(entry.value) {
-                        table.insert_unique(
-                            entry.hash,
-                            Entry {
-                                hash: entry.hash,
-                                name: entry.name,
-                                value,
-                            },
-                            |entry| entry.hash,
-                        );
+                        table.insert_unique(entry.hash, Entry { hash: entry.hash, name: entry.name, value }, |entry| {
+                            entry.hash
+                        });
                     }
                 }
                 table
@@ -140,10 +126,7 @@ impl<'a, V: Copy + Send + Sync> NameMap<'a, V> {
     pub fn remove(&mut self, name: &[u8]) -> Option<V> {
         let hash = hash(name);
         let index = shard(hash) & (self.shards.len() - 1);
-        self.shards[index]
-            .find_entry(hash, |entry| entry.name == name)
-            .ok()
-            .map(|entry| entry.remove().0.value)
+        self.shards[index].find_entry(hash, |entry| entry.name == name).ok().map(|entry| entry.remove().0.value)
     }
     fn insert_with(&mut self, name: &'a [u8], value: V, replace: bool) {
         let hash = hash(name);
@@ -158,31 +141,21 @@ impl<'a, V: Copy + Send + Sync> NameMap<'a, V> {
         }
     }
     pub fn par_values(&self) -> impl ParallelIterator<Item = &V> {
-        self.shards
-            .par_iter()
-            .flat_map_iter(|shard| shard.iter().map(|entry| &entry.value))
+        self.shards.par_iter().flat_map_iter(|shard| shard.iter().map(|entry| &entry.value))
     }
     /// Every name with its value, in no particular order.
     pub fn par_iter(&self) -> impl ParallelIterator<Item = (&'a [u8], &V)> {
-        self.shards
-            .par_iter()
-            .flat_map_iter(|shard| shard.iter().map(|entry| (entry.name, &entry.value)))
+        self.shards.par_iter().flat_map_iter(|shard| shard.iter().map(|entry| (entry.name, &entry.value)))
     }
     /// Every name with its value, without entering the worker pool.
     pub fn entries(&self) -> impl Iterator<Item = (&'a [u8], &V)> {
-        self.shards
-            .iter()
-            .flat_map(|shard| shard.iter().map(|entry| (entry.name, &entry.value)))
+        self.shards.iter().flat_map(|shard| shard.iter().map(|entry| (entry.name, &entry.value)))
     }
     pub fn values_mut(&mut self) -> impl Iterator<Item = &mut V> {
-        self.shards
-            .iter_mut()
-            .flat_map(|shard| shard.iter_mut().map(|entry| &mut entry.value))
+        self.shards.iter_mut().flat_map(|shard| shard.iter_mut().map(|entry| &mut entry.value))
     }
     pub fn values(&self) -> impl Iterator<Item = &V> {
-        self.shards
-            .iter()
-            .flat_map(|shard| shard.iter().map(|entry| &entry.value))
+        self.shards.iter().flat_map(|shard| shard.iter().map(|entry| &entry.value))
     }
 }
 
@@ -192,24 +165,12 @@ mod tests {
     #[test]
     fn remapping_preserves_partition_lookup_and_filters_values() {
         for count in [0usize, 17, 17000] {
-            let names: Vec<_> = (0..count)
-                .map(|i| format!("remapped-{i}").into_bytes())
-                .collect();
-            let groups = vec![
-                names
-                    .iter()
-                    .enumerate()
-                    .map(|(i, name)| (name.as_slice(), i))
-                    .collect(),
-            ];
+            let names: Vec<_> = (0..count).map(|i| format!("remapped-{i}").into_bytes()).collect();
+            let groups = vec![names.iter().enumerate().map(|(i, name)| (name.as_slice(), i)).collect()];
             let original = NameMap::from_groups(&groups, |_, _| {});
-            let mut mapped =
-                original.filter_map(|value| (value % 2 == 0).then_some(value as u64 * 3));
+            let mut mapped = original.filter_map(|value| (value % 2 == 0).then_some(value as u64 * 3));
             for (i, name) in names.iter().enumerate() {
-                assert_eq!(
-                    mapped.get(name).copied(),
-                    (i % 2 == 0).then_some(i as u64 * 3)
-                );
+                assert_eq!(mapped.get(name).copied(), (i % 2 == 0).then_some(i as u64 * 3));
             }
             assert_eq!(mapped.len(), count.div_ceil(2));
             mapped.insert(b"synthetic", 42);
@@ -219,9 +180,7 @@ mod tests {
 
     #[test]
     fn late_synthetic_names_grow_tables_and_obey_replacement_policy() {
-        let names: Vec<_> = (0..10000)
-            .map(|i| format!("late-{i}").into_bytes())
-            .collect();
+        let names: Vec<_> = (0..10000).map(|i| format!("late-{i}").into_bytes()).collect();
         let mut map = NameMap::from_groups(&[], |_: &mut usize, _| {});
         assert!(map.is_empty());
         for (i, name) in names.iter().enumerate() {
@@ -239,56 +198,33 @@ mod tests {
 
     #[test]
     fn ordered_merges_match_scalar_even_when_every_hash_collides() {
-        let names: Vec<_> = (0..73)
-            .map(|i| format!("symbol-{i}").into_bytes())
-            .collect();
+        let names: Vec<_> = (0..73).map(|i| format!("symbol-{i}").into_bytes()).collect();
         let groups: Vec<_> = (0..1777)
             .map(|i| {
                 if i % 11 == 0 {
                     return Vec::new();
                 }
-                (0..17)
-                    .map(|j| {
-                        (
-                            names[(i * 11 + j * 5) % names.len()].as_slice(),
-                            (i * 17 + j) as u64,
-                        )
-                    })
-                    .collect()
+                (0..17).map(|j| (names[(i * 11 + j * 5) % names.len()].as_slice(), (i * 17 + j) as u64)).collect()
             })
             .collect();
         let merge = |old: &mut u64, new: u64| {
             *old = old.wrapping_mul(37).wrapping_add(new);
         };
         for workers in [1, 4] {
-            let pool = rayon::ThreadPoolBuilder::new()
-                .num_threads(workers)
-                .build()
-                .unwrap();
+            let pool = rayon::ThreadPoolBuilder::new().num_threads(workers).build().unwrap();
             pool.install(|| {
                 for count in [0, 3, groups.len()] {
                     let groups = &groups[..count];
                     let mut reference = rustc_hash::FxHashMap::default();
                     for group in groups {
                         for &(name, value) in group {
-                            reference
-                                .entry(name)
-                                .and_modify(|old| merge(old, value))
-                                .or_insert(value);
+                            reference.entry(name).and_modify(|old| merge(old, value)).or_insert(value);
                         }
                     }
                     for collide in [false, true] {
-                        let map =
-                            NameMap::build(
-                                groups,
-                                merge,
-                                |name| if collide { 0 } else { hash(name) },
-                            );
+                        let map = NameMap::build(groups, merge, |name| if collide { 0 } else { hash(name) });
                         for (name, expected) in &reference {
-                            assert_eq!(
-                                map.get_hashed(name, if collide { 0 } else { hash(name) }),
-                                Some(expected)
-                            );
+                            assert_eq!(map.get_hashed(name, if collide { 0 } else { hash(name) }), Some(expected));
                         }
                         assert_eq!(map.values().count(), reference.len());
                     }

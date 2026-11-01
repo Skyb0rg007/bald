@@ -13,11 +13,7 @@ pub fn key(
 ) -> Option<[u8; 16]> {
     let mut k = Key::default();
     k.bytes(b"wasm-archive-definitions-v2");
-    for flag in [
-        opts.allow_multiple_definition,
-        opts.no_inhibit_exec,
-        opts.relocatable,
-    ] {
+    for flag in [opts.allow_multiple_definition, opts.no_inhibit_exec, opts.relocatable] {
         k.word(flag as u64);
     }
     k.word(generated.len() as u64);

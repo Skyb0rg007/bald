@@ -92,12 +92,8 @@ pub fn functions(image: &[u8], memory64: bool) -> Result<Vec<Option<u64>>> {
                     if kind == 0 && !undefined {
                         Some(
                             *bodies
-                                .get(
-                                    index
-                                        .checked_sub(imports)
-                                        .context("defined retained function is imported")?
-                                        as usize,
-                                )
+                                .get(index.checked_sub(imports).context("defined retained function is imported")?
+                                    as usize)
                                 .context("invalid retained function index")?,
                         )
                     } else {

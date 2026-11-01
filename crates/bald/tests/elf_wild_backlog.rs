@@ -12,10 +12,7 @@ fn cc_link(t: &TestDir, inputs: &[&Path], flags: &[&str]) -> PathBuf {
     let script = directory.join("ld");
     std::fs::write(
         &script,
-        format!(
-            "#!/bin/bash\nexec -a ld \"{}\" --no-fork --threads=1 \"$@\"\n",
-            bald_executable().display()
-        ),
+        format!("#!/bin/bash\nexec -a ld \"{}\" --no-fork --threads=1 \"$@\"\n", bald_executable().display()),
     )
     .unwrap();
     std::fs::set_permissions(&script, std::fs::Permissions::from_mode(0o755)).unwrap();
@@ -38,8 +35,7 @@ fn symbol(image: &Path, name: &str) -> Vec<String> {
         .lines()
         .find_map(|line| {
             let fields: Vec<_> = line.split_whitespace().collect();
-            (fields.len() >= 8 && fields[7] == name)
-                .then(|| fields.iter().map(|s| s.to_string()).collect())
+            (fields.len() >= 8 && fields[7] == name).then(|| fields.iter().map(|s| s.to_string()).collect())
         })
         .unwrap_or_else(|| panic!("missing symbol {name}"))
 }
@@ -47,7 +43,11 @@ fn symbol(image: &Path, name: &str) -> Vec<String> {
 #[test]
 fn unwind_search_header_is_opt_in() {
     let mut t = TestDir::new();
-    let obj = t.obj("frame.s", ".text\n.globl _start\n_start:\n.cfi_startproc\nret\n.cfi_endproc\n.section .note.GNU-stack,\"\",@progbits\n", &[]);
+    let obj = t.obj(
+        "frame.s",
+        ".text\n.globl _start\n_start:\n.cfi_startproc\nret\n.cfi_endproc\n.section .note.GNU-stack,\"\",@progbits\n",
+        &[],
+    );
     let image = t.path("out");
     bald_ok(&image, &[], &[&obj]);
     assert!(readelf_stdout(&["-SW"], &image).contains(".eh_frame "));
@@ -61,7 +61,11 @@ fn unwind_search_header_is_opt_in() {
 fn allocated_merged_strings_keep_their_element_metadata() {
     let mut t = TestDir::new();
     let obj = t.obj("strings.s", ".text\n.globl _start\n_start: ret\n.section .rodata.str1.1,\"aMS\",@progbits,1\n.asciz \"hello\"\n.section .note.GNU-stack,\"\",@progbits\n", &[]);
-    let comment = t.obj("comment.s", ".section .comment,\"MS\",@progbits,1\n.asciz \"producer\"\n.section .note.GNU-stack,\"\",@progbits\n", &[]);
+    let comment = t.obj(
+        "comment.s",
+        ".section .comment,\"MS\",@progbits,1\n.asciz \"producer\"\n.section .note.GNU-stack,\"\",@progbits\n",
+        &[],
+    );
     let image = t.path("out");
     bald_ok(&image, &[], &[&obj]);
     let sections = readelf_stdout(&["-SW"], &image);
@@ -69,7 +73,11 @@ fn allocated_merged_strings_keep_their_element_metadata() {
     assert!(row.contains("AMS"), "{row}");
     assert!(row.contains(" 01 "), "{row}");
     let script = t.path("layout.ld");
-    std::fs::write(&script, "SECTIONS { .text 0x401000 : { *(.text) } .rodata : { *(.rodata*) } .comment : { *(.comment) } }").unwrap();
+    std::fs::write(
+        &script,
+        "SECTIONS { .text 0x401000 : { *(.text) } .rodata : { *(.rodata*) } .comment : { *(.comment) } }",
+    )
+    .unwrap();
     bald_ok(&image, &["-T", script.to_str().unwrap()], &[&obj, &comment]);
     let sections = readelf_stdout(&["-SW"], &image);
     for name in [" .rodata ", " .comment "] {
@@ -86,10 +94,7 @@ fn gc_keeps_the_systemtap_base_referenced_by_probe_notes() {
     let image = t.path("out");
     bald_ok(&image, &["--gc-sections"], &[&obj]);
     assert!(readelf_stdout(&["-SW"], &image).contains(".stapsdt.base"));
-    assert_ne!(
-        u64::from_str_radix(&symbol(&image, "probe_base")[1], 16).unwrap(),
-        0
-    );
+    assert_ne!(u64::from_str_radix(&symbol(&image, "probe_base")[1], 16).unwrap(), 0);
     assert_eq!(Command::new(image).status().unwrap().code(), Some(42));
 }
 
@@ -110,16 +115,8 @@ fn partial_local_stripping_preserves_relocation_values() {
 #[test]
 fn tls_common_coalesces_size_alignment_and_thread_storage() {
     let mut t = TestDir::new();
-    let a = t.obj(
-        "a.c",
-        "__thread char tls[3] __attribute__((common,aligned(32))); int ordinary[3];",
-        &["-fcommon"],
-    );
-    let b = t.obj(
-        "b.c",
-        "__thread char tls[7] __attribute__((common,aligned(16))); int ordinary[7];",
-        &["-fcommon"],
-    );
+    let a = t.obj("a.c", "__thread char tls[3] __attribute__((common,aligned(32))); int ordinary[3];", &["-fcommon"]);
+    let b = t.obj("b.c", "__thread char tls[7] __attribute__((common,aligned(16))); int ordinary[7];", &["-fcommon"]);
     let main = t.obj(
         "main.c",
         r#"
@@ -162,16 +159,7 @@ fn exported_unwind_terminator_retains_its_storage() {
     let mut t = TestDir::new();
     let obj = t.obj("exports.s", ".section .debug_info,\"\",@progbits\n.globl debug_symbol\n.type debug_symbol,@object\ndebug_symbol: .byte 0\n.size debug_symbol,1\n.section .eh_frame,\"a\",@progbits\n.globl frame_symbol\n.type frame_symbol,@object\nframe_symbol: .long 0\n.size frame_symbol,4\n.section .note.GNU-stack,\"\",@progbits\n", &[]);
     let image = t.path("out.so");
-    bald_ok(
-        &image,
-        &[
-            "-shared",
-            "--export-dynamic",
-            "--gc-sections",
-            "--eh-frame-hdr",
-        ],
-        &[&obj],
-    );
+    bald_ok(&image, &["-shared", "--export-dynamic", "--gc-sections", "--eh-frame-hdr"], &[&obj]);
     assert_eq!(symbol(&image, "frame_symbol")[2], "4");
     assert_eq!(symbol(&image, "debug_symbol")[2], "1");
     assert!(readelf_stdout(&["-SW"], &image).contains(".eh_frame"));
@@ -181,7 +169,11 @@ fn exported_unwind_terminator_retains_its_storage() {
 #[test]
 fn full_scripts_compose_and_empty_sections_keep_explicit_load_addresses() {
     let mut t = TestDir::new();
-    let obj = t.obj("script.s", ".text\n.globl _start\n_start: ret\n.data\n.quad 42\n.section .note.GNU-stack,\"\",@progbits\n", &[]);
+    let obj = t.obj(
+        "script.s",
+        ".text\n.globl _start\n_start: ret\n.data\n.quad 42\n.section .note.GNU-stack,\"\",@progbits\n",
+        &[],
+    );
     let first = t.path("first.ld");
     let second = t.path("second.ld");
     // `value=1;` with no spaces is a syntax error in GNU ld 2.44 (inside
@@ -190,62 +182,24 @@ fn full_scripts_compose_and_empty_sections_keep_explicit_load_addresses() {
     // empty_start=.") -- the script lexer takes `=` as a name character. With
     // the spaces both accept the scripts, give `value` 2 (`^=` is XOR in
     // both) and pass the ASSERTs.
-    std::fs::write(
-        &first,
-        "SECTIONS { .text 0x401000 : { *(.text) } value = 1; value ^= 3; }",
-    )
-    .unwrap();
+    std::fs::write(&first, "SECTIONS { .text 0x401000 : { *(.text) } value = 1; value ^= 3; }").unwrap();
     std::fs::write(&second, "SECTIONS { .data 0x403000 : { *(.data) } .empty : AT(0x700000) ALIGN(4096) { empty_start = .; } ASSERT(value==2,\"xor\") ASSERT(LOADADDR(.empty)==0x700000,\"empty LMA\") }").unwrap();
     let image = t.path("out");
-    bald_ok(
-        &image,
-        &[
-            "-T",
-            first.to_str().unwrap(),
-            "-T",
-            second.to_str().unwrap(),
-        ],
-        &[&obj],
-    );
-    assert_eq!(
-        u64::from_str_radix(&symbol(&image, "value")[1], 16).unwrap(),
-        2
-    );
+    bald_ok(&image, &["-T", first.to_str().unwrap(), "-T", second.to_str().unwrap()], &[&obj]);
+    assert_eq!(u64::from_str_radix(&symbol(&image, "value")[1], 16).unwrap(), 2);
 }
 
 #[test]
 fn shared_references_demand_provide_definitions() {
     let mut t = TestDir::new();
-    let provider = t.obj(
-        "provider.c",
-        "extern char provided; long read_provided(void) { return (long)&provided; }",
-        &["-fPIC"],
-    );
+    let provider =
+        t.obj("provider.c", "extern char provided; long read_provided(void) { return (long)&provided; }", &["-fPIC"]);
     let shared = t.path("provider.so");
-    output_ok(
-        Command::new("cc")
-            .arg("-shared")
-            .arg(&provider)
-            .arg("-o")
-            .arg(&shared),
-        "reference DSO",
-    );
-    let main = t.obj(
-        "main.c",
-        "long read_provided(void); int main(void) { return read_provided()!=42; }",
-        &[],
-    );
+    output_ok(Command::new("cc").arg("-shared").arg(&provider).arg("-o").arg(&shared), "reference DSO");
+    let main = t.obj("main.c", "long read_provided(void); int main(void) { return read_provided()!=42; }", &[]);
     let script = t.path("provide.ld");
-    std::fs::write(
-        &script,
-        "SECTIONS { PROVIDE(provided = 42); } INSERT AFTER .text;",
-    )
-    .unwrap();
-    let image = cc_link(
-        &t,
-        &[&main, &shared],
-        &["-no-pie", "-Wl,-T", script.to_str().unwrap()],
-    );
+    std::fs::write(&script, "SECTIONS { PROVIDE(provided = 42); } INSERT AFTER .text;").unwrap();
+    let image = cc_link(&t, &[&main, &shared], &["-no-pie", "-Wl,-T", script.to_str().unwrap()]);
     output_ok(&mut Command::new(image), "DSO-demanded PROVIDE");
 }
 
@@ -254,43 +208,35 @@ fn old_tags_undefs_and_last_emulation_match_gnu() {
     let mut t = TestDir::new();
     let obj = t.obj("options.s", ".text\n.globl _start\n_start: ret\n.data\n.globl data\ndata: .quad 1\n.section .note.GNU-stack,\"\",@progbits\n", &[]);
     let image = t.path("out");
-    bald_ok(
-        &image,
-        &["-shared", "--disable-new-dtags", "-z", "now"],
-        &[&obj],
-    );
+    bald_ok(&image, &["-shared", "--disable-new-dtags", "-z", "now"], &[&obj]);
     let dynamic = readelf_stdout(&["-Wd"], &image);
     assert!(dynamic.contains("(BIND_NOW)"), "{dynamic}");
     assert!(!dynamic.contains("(FLAGS)"), "{dynamic}");
     bald_ok(&image, &["-m", "invalid", "-m", "elf_x86_64"], &[&obj]);
-    let undef = t.obj("undef.s", ".text\n.globl _start\n_start: ret\n.data\n.quad missing\n.section .note.GNU-stack,\"\",@progbits\n", &[]);
+    let undef = t.obj(
+        "undef.s",
+        ".text\n.globl _start\n_start: ret\n.data\n.quad missing\n.section .note.GNU-stack,\"\",@progbits\n",
+        &[],
+    );
     bald_ok(&image, &["-z", "undefs"], &[&undef]);
 }
 
 #[test]
 fn explicit_stack_warnings_and_default_script_rwx_policy() {
     let mut t = TestDir::new();
-    let obj = t.obj("warning.s", ".text\n.globl _start\n_start: ret\n.data\n.long 1\n.section .note.GNU-stack,\"\",@progbits\n", &[]);
+    let obj = t.obj(
+        "warning.s",
+        ".text\n.globl _start\n_start: ret\n.data\n.long 1\n.section .note.GNU-stack,\"\",@progbits\n",
+        &[],
+    );
     let image = t.path("out");
     let result = bald_ok(&image, &["-z", "execstack", "--warn-execstack"], &[&obj]);
     assert!(String::from_utf8_lossy(&result.stderr).contains("executable stack"));
     let script = t.path("rwx.ld");
-    std::fs::write(
-        &script,
-        "SECTIONS { . = 0x401000; .text : { *(.text) } .data : { *(.data) } }",
-    )
-    .unwrap();
+    std::fs::write(&script, "SECTIONS { . = 0x401000; .text : { *(.text) } .data : { *(.data) } }").unwrap();
     let result = bald_ok(&image, &["-T", script.to_str().unwrap()], &[&obj]);
-    assert!(
-        result.stderr.is_empty(),
-        "{}",
-        String::from_utf8_lossy(&result.stderr)
-    );
-    let result = bald_ok(
-        &image,
-        &["-T", script.to_str().unwrap(), "--warn-rwx-segments"],
-        &[&obj],
-    );
+    assert!(result.stderr.is_empty(), "{}", String::from_utf8_lossy(&result.stderr));
+    let result = bald_ok(&image, &["-T", script.to_str().unwrap(), "--warn-rwx-segments"], &[&obj]);
     assert!(String::from_utf8_lossy(&result.stderr).contains("RWX"));
 }
 
@@ -302,11 +248,7 @@ fn gdb_index_is_built_after_the_final_multi_cu_link() {
     let b = t.obj("b.c", "int b(int x) { return x+3; }", flags);
     let partial = t.path("partial.o");
     bald_ok(&partial, &["-r", "--gdb-index"], &[&a, &b]);
-    let main = t.obj(
-        "main.c",
-        "int a(int),b(int); int main(void) { return a(21)!=42 || b(39)!=42; }",
-        flags,
-    );
+    let main = t.obj("main.c", "int a(int),b(int); int main(void) { return a(21)!=42 || b(39)!=42; }", flags);
     let image = cc_link(&t, &[&main, &partial], &["-Wl,--gdb-index"]);
     assert!(readelf_stdout(&["-SW"], &image).contains(".gdb_index"));
     output_ok(&mut Command::new(image), "multi-CU final link");
@@ -318,19 +260,12 @@ fn empty_array_bounds_are_local_and_section_relative_in_gnu_mode() {
     let obj = t.obj("bounds.s", ".text\n.globl _start\n_start: ret\n.data\n.quad __preinit_array_start,__preinit_array_end,__ehdr_start\n.section .note.GNU-stack,\"\",@progbits\n", &[]);
     let image = t.path("out");
     bald_ok(&image, &[], &[&obj]);
-    for name in [
-        "__preinit_array_start",
-        "__preinit_array_end",
-        "__ehdr_start",
-    ] {
+    for name in ["__preinit_array_start", "__preinit_array_end", "__ehdr_start"] {
         let row = symbol(&image, name);
         assert_eq!(row[4], "LOCAL");
         assert_ne!(row[6], "ABS");
     }
-    assert_eq!(
-        symbol(&image, "__preinit_array_start")[1],
-        symbol(&image, "__preinit_array_end")[1]
-    );
+    assert_eq!(symbol(&image, "__preinit_array_start")[1], symbol(&image, "__preinit_array_end")[1]);
 }
 
 /// A script that loads the headers away from the default base moves
@@ -338,13 +273,14 @@ fn empty_array_bounds_are_local_and_section_relative_in_gnu_mode() {
 #[test]
 fn ehdr_start_follows_headers_a_script_places() {
     let mut t = TestDir::new();
-    let obj = t.obj("ehdr.s", ".text\n.globl _start\n_start: ret\n.data\n.quad __ehdr_start\n.section .note.GNU-stack,\"\",@progbits\n", &[]);
+    let obj = t.obj(
+        "ehdr.s",
+        ".text\n.globl _start\n_start: ret\n.data\n.quad __ehdr_start\n.section .note.GNU-stack,\"\",@progbits\n",
+        &[],
+    );
     let script = t.path("ehdr.ld");
-    std::fs::write(
-        &script,
-        "SECTIONS { . = 0x20000000 + SIZEOF_HEADERS; .text : { *(.text) } .data : { *(.data) } }",
-    )
-    .unwrap();
+    std::fs::write(&script, "SECTIONS { . = 0x20000000 + SIZEOF_HEADERS; .text : { *(.text) } .data : { *(.data) } }")
+        .unwrap();
     let image = t.path("out");
     bald_ok(&image, &["-T", script.to_str().unwrap()], &[&obj]);
     assert_eq!(sym_addr(&image, "__ehdr_start"), 0x2000_0000);
@@ -362,7 +298,11 @@ fn partial_group_signatures_and_discarded_function_declarations_keep_metadata() 
     assert_ne!(row[6], "ABS");
     let winner = t.obj("winner.s", ".section .text.keep,\"axG\",@progbits,key,comdat\n.globl keep\nkeep: ret\n.section .note.GNU-stack,\"\",@progbits\n", &[]);
     let loser = t.obj("loser.s", ".section .text.keep,\"axG\",@progbits,key,comdat\n.globl missing\n.type missing,@function\nmissing: ret\n.section .note.GNU-stack,\"\",@progbits\n", &[]);
-    let reference = t.obj("reference.s", ".text\n.globl _start\n_start: call missing\nret\n.section .note.GNU-stack,\"\",@progbits\n", &[]);
+    let reference = t.obj(
+        "reference.s",
+        ".text\n.globl _start\n_start: call missing\nret\n.section .note.GNU-stack,\"\",@progbits\n",
+        &[],
+    );
     bald_ok(&partial, &["-r"], &[&reference, &winner, &loser]);
     assert_eq!(symbol(&partial, "missing")[3], "FUNC");
 }
@@ -390,41 +330,30 @@ fn partial_strip_all_discards_unnamed_locals() {
     bald_ok(&partial, &["-r", "-s"], &[&obj]);
     let symbols = readelf_stdout(&["-Ws"], &partial);
     assert!(symbols.lines().any(|line| line.ends_with(" _start")));
-    assert!(
-        !symbols.lines().any(|line| line.ends_with(" unused")),
-        "{symbols}"
-    );
+    assert!(!symbols.lines().any(|line| line.ends_with(" unused")), "{symbols}");
 }
 
 #[test]
 fn tls_common_storage_survives_script_replay_and_partial_allocation() {
     let mut t = TestDir::new();
-    let common = t.obj(
-        "common.c",
-        "__thread char value[7] __attribute__((common,aligned(32)));",
-        &[],
-    );
+    let common = t.obj("common.c", "__thread char value[7] __attribute__((common,aligned(32)));", &[]);
     let existing = t.obj("existing.s", ".section .tbss,\"awT\",@nobits\n.globl existing\n.type existing,@tls_object\nexisting: .zero 5\n.section .note.GNU-stack,\"\",@progbits\n", &[]);
     let partial = t.path("allocated.o");
     bald_ok(&partial, &["-r", "-d"], &[&existing, &common]);
     let row = symbol(&partial, "value");
     assert_eq!(row[3], "TLS");
     assert_eq!(u64::from_str_radix(&row[1], 16).unwrap(), 32);
-    let main = t.obj("main.c", "extern __thread char value[7]; int main(void) { if(value[6]) return 1; value[6]=42; return value[6]!=42; }", &[]);
+    let main = t.obj(
+        "main.c",
+        "extern __thread char value[7]; int main(void) { if(value[6]) return 1; value[6]=42; return value[6]!=42; }",
+        &[],
+    );
     let image = cc_link(&t, &[&main, &partial], &["-no-pie"]);
     output_ok(&mut Command::new(image), "allocated partial TLS COMMON");
     let script = t.path("tls.ld");
-    std::fs::write(
-        &script,
-        "SECTIONS { .mytls 0x20000 : { *(.tbss) *(.tcommon) } }",
-    )
-    .unwrap();
+    std::fs::write(&script, "SECTIONS { .mytls 0x20000 : { *(.tbss) *(.tcommon) } }").unwrap();
     let shared = t.path("scripted.so");
-    bald_ok(
-        &shared,
-        &["-shared", "-T", script.to_str().unwrap()],
-        &[&existing, &common],
-    );
+    bald_ok(&shared, &["-shared", "-T", script.to_str().unwrap()], &[&existing, &common]);
     let row = symbol(&shared, "value");
     assert_eq!(row[3], "TLS");
     assert_eq!(u64::from_str_radix(&row[1], 16).unwrap(), 32);
@@ -441,25 +370,20 @@ fn losing_comdat_weak_names_survive_only_with_live_references() {
         ".weak losing_only\n.data\n.quad losing_only\n.section .note.GNU-stack,\"\",@progbits\n",
         &[],
     );
-    let main = t.obj("main.s", ".text\n.globl _start\n_start: mov $60,%eax\nmov $42,%edi\nsyscall\n.section .note.GNU-stack,\"\",@progbits\n", &[]);
+    let main = t.obj(
+        "main.s",
+        ".text\n.globl _start\n_start: mov $60,%eax\nmov $42,%edi\nsyscall\n.section .note.GNU-stack,\"\",@progbits\n",
+        &[],
+    );
     let image = t.path("out");
     bald_ok(&image, &[], &[&main, &winner, &loser, &reference]);
     assert_eq!(symbol(&image, "losing_only")[6], "UND");
-    bald_ok(
-        &image,
-        &["--gc-sections"],
-        &[&main, &winner, &loser, &reference],
-    );
+    bald_ok(&image, &["--gc-sections"], &[&main, &winner, &loser, &reference]);
     assert!(!readelf_stdout(&["-Ws"], &image).contains("losing_only"));
     assert_eq!(Command::new(&image).status().unwrap().code(), Some(42));
     bald_ok(
         &image,
-        &[
-            "--gc-sections",
-            "-u",
-            "losing_only",
-            "--unresolved-symbols=ignore-all",
-        ],
+        &["--gc-sections", "-u", "losing_only", "--unresolved-symbols=ignore-all"],
         &[&main, &winner, &loser, &reference],
     );
     assert_eq!(symbol(&image, "losing_only")[6], "UND");
@@ -470,19 +394,9 @@ fn script_merging_reads_wide_terminators_as_whole_characters() {
     let mut t = TestDir::new();
     let obj = t.obj("wide.s", ".text\n.globl _start\n_start: ret\n.section .wide,\"aMS\",@progbits,4\n.p2align 2\n.globl long_string,short_string\nlong_string: .long 0x100,0x41,0\nshort_string: .long 0x41,0\n.section .note.GNU-stack,\"\",@progbits\n", &[]);
     let script = t.path("wide.ld");
-    std::fs::write(
-        &script,
-        "SECTIONS { .text 0x401000 : { *(.text) } .wide : { *(.wide) } }",
-    )
-    .unwrap();
+    std::fs::write(&script, "SECTIONS { .text 0x401000 : { *(.text) } .wide : { *(.wide) } }").unwrap();
     let image = t.path("out");
     bald_ok(&image, &["-T", script.to_str().unwrap()], &[&obj]);
-    assert_eq!(
-        sym_addr(&image, "short_string"),
-        sym_addr(&image, "long_string") + 4
-    );
-    assert_eq!(
-        read_at_va(&image, sym_addr(&image, "long_string"), 12),
-        [0, 1, 0, 0, 0x41, 0, 0, 0, 0, 0, 0, 0]
-    );
+    assert_eq!(sym_addr(&image, "short_string"), sym_addr(&image, "long_string") + 4);
+    assert_eq!(read_at_va(&image, sym_addr(&image, "long_string"), 12), [0, 1, 0, 0, 0x41, 0, 0, 0, 0, 0, 0, 0]);
 }

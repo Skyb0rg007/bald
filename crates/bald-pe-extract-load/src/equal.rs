@@ -12,10 +12,7 @@ pub(super) fn reuse<'a>(
     equal: &FxHashMap<usize, usize>,
     cache: &mut FxHashMap<(usize, u64), ParsedCoff<'a>>,
 ) -> Result<()> {
-    let by_data: FxHashMap<_, _> = slots
-        .iter()
-        .map(|&slot| (datas[slot].as_ptr() as usize, slot))
-        .collect();
+    let by_data: FxHashMap<_, _> = slots.iter().map(|&slot| (datas[slot].as_ptr() as usize, slot)).collect();
     let fresh = cache.is_empty();
     let mut last: Option<(usize, ParsedCoff<'a>)> = None;
     for (&data, &prototype) in equal {
@@ -25,16 +22,12 @@ pub(super) fn reuse<'a>(
         if !fresh && cache.contains_key(&(slot, u64::MAX)) {
             continue;
         }
-        let name = |i: usize| {
-            bald_input_name::stable_input_name(&bald_input_file_name::of_path(&paths[i]))
-                .into_owned()
-        };
+        let name =
+            |i: usize| bald_input_name::stable_input_name(&bald_input_file_name::of_path(&paths[i])).into_owned();
         if last.as_ref().is_none_or(|(slot, _)| *slot != first) {
-            if let std::collections::hash_map::Entry::Vacant(entry) = cache.entry((first, u64::MAX))
-            {
+            if let std::collections::hash_map::Entry::Vacant(entry) = cache.entry((first, u64::MAX)) {
                 entry.insert(Arc::new(
-                    CoffObject::parse(name(first), datas[first])
-                        .map_err(bald_error::Error::into_anyhow)?,
+                    CoffObject::parse(name(first), datas[first]).map_err(bald_error::Error::into_anyhow)?,
                 ));
             }
             last = Some((first, cache.get(&(first, u64::MAX)).unwrap().clone()));

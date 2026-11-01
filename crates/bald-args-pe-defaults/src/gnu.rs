@@ -4,11 +4,7 @@ use bald_args_state::ParseState;
 use bald_error::implementation::{literal, message};
 
 /// Take the PE spellings whose behavior differs from the format-neutral arm.
-pub fn option<'a>(
-    state: &mut ParseState<'a>,
-    arg: &str,
-    mut next: impl FnMut() -> Option<&'a str>,
-) -> Result<bool> {
+pub fn option<'a>(state: &mut ParseState<'a>, arg: &str, mut next: impl FnMut() -> Option<&'a str>) -> Result<bool> {
     if state.common.lld && matches!(arg, "-o" | "--output") {
         let output = next().ok_or_else(|| message(format!("{arg}: missing argument")))?;
         state.common.output = output.into();
@@ -42,30 +38,16 @@ pub fn option<'a>(
 }
 
 pub fn finish(state: &mut ParseState<'_>) {
-    if state.common.lld
-        && !state.common.output_explicit
-        && state.common.output.as_os_str().is_empty()
-    {
+    if state.common.lld && !state.common.output_explicit && state.common.output.as_os_str().is_empty() {
         super::apply(state);
         state.common.output_explicit = true;
     }
     if !state.common.output_explicit {
-        state.common.output = if state.common.lld && state.common.shared {
-            "a.dll"
-        } else {
-            "a.exe"
-        }
-        .into();
+        state.common.output = if state.common.lld && state.common.shared { "a.dll" } else { "a.exe" }.into();
     }
     if !state.common.lld && !state.common.relocatable && state.pe.force_exe_suffix {
-        let extension = state
-            .common
-            .output
-            .extension()
-            .and_then(|value| value.to_str());
-        if !extension.is_some_and(|value| {
-            value.eq_ignore_ascii_case("exe") || value.eq_ignore_ascii_case("dll")
-        }) {
+        let extension = state.common.output.extension().and_then(|value| value.to_str());
+        if !extension.is_some_and(|value| value.eq_ignore_ascii_case("exe") || value.eq_ignore_ascii_case("dll")) {
             state.common.output.as_mut_os_string().push(".exe");
         }
     }
@@ -83,12 +65,7 @@ pub fn search_paths(state: &mut ParseState<'_>, program: Option<&std::ffi::OsStr
     if state.common.lld || state.common.information.no_standard_libraries {
         return;
     }
-    if let Some(triple) =
-        bald_args_spelling::program::target(program).filter(|triple| triple.contains("mingw32"))
-    {
-        state
-            .input
-            .lib_dirs
-            .push(format!("/usr/{triple}/lib").into());
+    if let Some(triple) = bald_args_spelling::program::target(program).filter(|triple| triple.contains("mingw32")) {
+        state.input.lib_dirs.push(format!("/usr/{triple}/lib").into());
     }
 }

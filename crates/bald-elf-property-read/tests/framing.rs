@@ -1,11 +1,7 @@
 use bald_elf_property_read::read;
 
 fn word(value: u32, big: bool) -> [u8; 4] {
-    if big {
-        value.to_be_bytes()
-    } else {
-        value.to_le_bytes()
-    }
+    if big { value.to_be_bytes() } else { value.to_le_bytes() }
 }
 
 fn note(owner: &[u8], kind: u32, payload: &[u8], big: bool) -> Vec<u8> {
@@ -50,11 +46,7 @@ fn foreign_owners_cannot_contribute_properties_or_hide_following_records() {
                 }
             }
             for owner in [b"GNU".as_slice(), b"GNUx", b"GNU\0x"] {
-                assert!(
-                    read(&note(owner, 5, &property, big), big, elf32, 4, |_, _| true)
-                        .unwrap()
-                        .is_empty()
-                );
+                assert!(read(&note(owner, 5, &property, big), big, elf32, 4, |_, _| true).unwrap().is_empty());
             }
         }
     }
@@ -65,11 +57,7 @@ fn descriptor_cannot_borrow_header_or_payload_from_the_next_note() {
     for big in [false, true] {
         for elf32 in [false, true] {
             for size in 1..8 {
-                let bytes = [
-                    note(b"GNU\0", 5, &vec![0; size], big),
-                    note(b"GNU\0", 5, &[0; 16], big),
-                ]
-                .concat();
+                let bytes = [note(b"GNU\0", 5, &vec![0; size], big), note(b"GNU\0", 5, &[0; 16], big)].concat();
                 assert!(read(&bytes, big, elf32, 4, |_, _| true).is_err());
             }
             let mut payload = Vec::new();
@@ -83,11 +71,7 @@ fn descriptor_cannot_borrow_header_or_payload_from_the_next_note() {
             // Incomplete trailing framing is ignored, as opposed to recognized
             // GNU descriptors whose declared extent must be validated.
             for size in 0..12 {
-                assert!(
-                    read(&vec![0xff; size], big, elf32, 4, |_, _| true)
-                        .unwrap()
-                        .is_empty()
-                );
+                assert!(read(&vec![0xff; size], big, elf32, 4, |_, _| true).unwrap().is_empty());
             }
         }
     }
@@ -112,20 +96,12 @@ fn eight_aligned_sections_pad_foreign_names_and_descriptors_to_eight() {
                 let foreign = framed_note(&vec![b'X'; length], 1, &vec![0; descsz], big, 8);
                 let bytes = [foreign, framed_note(b"GNU\0", 5, &property, big, 8)].concat();
                 let values = read(&bytes, big, false, 8, |_, size| size == 4).unwrap();
-                assert_eq!(
-                    values,
-                    vec![(0xc000_0002, &property[8..12])],
-                    "{length} {descsz}"
-                );
+                assert_eq!(values, vec![(0xc000_0002, &property[8..12])], "{length} {descsz}");
             }
         }
         // GNU ld parses no note of a section aligned to neither 4 nor 8.
         let bytes = framed_note(b"GNU\0", 5, &property, big, 8);
-        assert!(
-            read(&bytes, big, false, 16, |_, _| true)
-                .unwrap()
-                .is_empty()
-        );
+        assert!(read(&bytes, big, false, 16, |_, _| true).unwrap().is_empty());
         assert_eq!(read(&bytes, big, false, 1, |_, _| true).unwrap().len(), 1);
     }
 }

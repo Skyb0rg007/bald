@@ -35,10 +35,7 @@ impl Extension {
 }
 
 fn entry(name: &str) -> Option<&'static Extension> {
-    EXTENSIONS
-        .binary_search_by(|entry| entry.name().cmp(name))
-        .ok()
-        .map(|at| &EXTENSIONS[at])
+    EXTENSIONS.binary_search_by(|entry| entry.name().cmp(name)).ok().map(|at| &EXTENSIONS[at])
 }
 
 fn implied(name: &str) -> impl Iterator<Item = &'static str> {
@@ -46,15 +43,11 @@ fn implied(name: &str) -> impl Iterator<Item = &'static str> {
 }
 
 fn listed(indices: &'static [u16]) -> impl Iterator<Item = &'static str> {
-    indices
-        .iter()
-        .map(|&index| EXTENSIONS[usize::from(index)].name())
+    indices.iter().map(|&index| EXTENSIONS[usize::from(index)].name())
 }
 
 fn add_default(exts: &mut BTreeMap<String, Version>, name: &str) {
-    let version = entry(name).map_or((1, 0), |entry| {
-        (u64::from(entry.version.0), u64::from(entry.version.1))
-    });
+    let version = entry(name).map_or((1, 0), |entry| (u64::from(entry.version.0), u64::from(entry.version.1)));
     exts.insert(name.to_owned(), version);
 }
 
@@ -99,11 +92,7 @@ pub fn apply_lld_implications(xlen: u32, exts: &mut BTreeMap<String, Version>) {
         }
     }
     if !has(exts, "zce") && ["zca", "zcb", "zcmp", "zcmt"].iter().all(|n| has(exts, n)) {
-        let add_zce = if rv32 {
-            !has(exts, "f") || has(exts, "zcf") || has(exts, "y")
-        } else {
-            !has(exts, "y")
-        };
+        let add_zce = if rv32 { !has(exts, "f") || has(exts, "zcf") || has(exts, "y") } else { !has(exts, "y") };
         if add_zce {
             add_default(exts, "zce");
         }
@@ -131,8 +120,7 @@ pub fn apply_lld_implications(xlen: u32, exts: &mut BTreeMap<String, Version>) {
 /// and reports as a link error: the combinations no hart can implement.
 pub fn check_lld_dependencies(xlen: u32, exts: &BTreeMap<String, Version>) -> Result<(), String> {
     let has = |name: &str| exts.contains_key(name);
-    let incompatible =
-        |a: &str, b: &str| Err(format!("'{a}' and '{b}' extensions are incompatible"));
+    let incompatible = |a: &str, b: &str| Err(format!("'{a}' and '{b}' extensions are incompatible"));
     let base = |ext: &str, base: &str| Err(format!("'{ext}' is incompatible with {base} base"));
     let zvl = exts.keys().any(|name| {
         name.strip_prefix("zvl")
@@ -149,10 +137,7 @@ pub fn check_lld_dependencies(xlen: u32, exts: &BTreeMap<String, Version>) -> Re
         return Err("'zvl*b' requires 'v' or 'zve*' extension to also be specified".to_owned());
     }
     if has("xsfvfbfexp16e") && !(has("zvfbfmin") || has("zvfbfa")) {
-        return Err(
-            "'xsfvfbfexp16e' requires 'zvfbfmin' or 'zvfbfa' extension to also be specified"
-                .to_owned(),
-        );
+        return Err("'xsfvfbfexp16e' requires 'zvfbfmin' or 'zvfbfa' extension to also be specified".to_owned());
     }
     if has("zcd")
         && let Some(ext) = listed(ZCD_OVERLAPS).find(|ext| has(ext))
@@ -178,11 +163,7 @@ pub fn check_lld_dependencies(xlen: u32, exts: &BTreeMap<String, Version>) -> Re
             if let Some(ext) = ["zclsd", "zcf"].into_iter().find(|ext| has(ext)) {
                 return base(ext, "rv32y");
             }
-        } else if let Some(ext) = ["zcd"]
-            .into_iter()
-            .chain(listed(ZCD_OVERLAPS))
-            .find(|ext| has(ext))
-        {
+        } else if let Some(ext) = ["zcd"].into_iter().chain(listed(ZCD_OVERLAPS)).find(|ext| has(ext)) {
             return base(ext, "rv64y");
         }
     }
@@ -201,28 +182,17 @@ mod tests {
     use std::collections::BTreeMap;
 
     fn expand(xlen: u32, exts: &[&str]) -> Vec<String> {
-        let mut map: BTreeMap<String, Version> = exts
-            .iter()
-            .map(|name| ((*name).to_owned(), (9, 9)))
-            .collect();
+        let mut map: BTreeMap<String, Version> = exts.iter().map(|name| ((*name).to_owned(), (9, 9))).collect();
         apply_lld_implications(xlen, &mut map);
         map.into_keys().collect()
     }
 
     #[test]
     fn table_is_sorted_and_closed() {
-        assert!(
-            EXTENSIONS
-                .windows(2)
-                .all(|pair| pair[0].name() < pair[1].name())
-        );
+        assert!(EXTENSIONS.windows(2).all(|pair| pair[0].name() < pair[1].name()));
         for extension in EXTENSIONS {
             for implied in extension.implied() {
-                assert!(
-                    entry(implied).is_some(),
-                    "{} implies unknown {implied}",
-                    extension.name()
-                );
+                assert!(entry(implied).is_some(), "{} implies unknown {implied}", extension.name());
             }
         }
     }
@@ -231,13 +201,9 @@ mod tests {
     fn packed_facts_and_expansion_match_the_original_table() {
         use super::reference;
         assert_eq!(EXTENSIONS.len(), reference::EXTENSIONS.len());
-        for (packed, &(name, major, minor, implied)) in EXTENSIONS.iter().zip(reference::EXTENSIONS)
-        {
+        for (packed, &(name, major, minor, implied)) in EXTENSIONS.iter().zip(reference::EXTENSIONS) {
             assert_eq!(packed.name(), name);
-            assert_eq!(
-                (u64::from(packed.version.0), u64::from(packed.version.1)),
-                (major, minor)
-            );
+            assert_eq!((u64::from(packed.version.0), u64::from(packed.version.1)), (major, minor));
             assert_eq!(packed.implied().collect::<Vec<_>>(), implied);
         }
         let check = |xlen, names: &[&str]| {
@@ -262,10 +228,7 @@ mod tests {
                 }
             }
             for combined in reference::COMBINATIONS {
-                let row = reference::EXTENSIONS
-                    .iter()
-                    .find(|row| row.0 == combined)
-                    .unwrap();
+                let row = reference::EXTENSIONS.iter().find(|row| row.0 == combined).unwrap();
                 check(xlen, row.3);
                 for base in ["i", "e", "y"] {
                     let mut names = row.3.to_vec();
@@ -278,19 +241,10 @@ mod tests {
 
     #[test]
     fn rv32_and_rv64_differ_on_zcf_and_c() {
-        assert_eq!(
-            expand(32, &["i", "f", "c"]),
-            ["c", "f", "i", "zca", "zcf", "zicsr"]
-        );
-        assert_eq!(
-            expand(64, &["i", "f", "c"]),
-            ["c", "f", "i", "zca", "zicsr"]
-        );
+        assert_eq!(expand(32, &["i", "f", "c"]), ["c", "f", "i", "zca", "zcf", "zicsr"]);
+        assert_eq!(expand(64, &["i", "f", "c"]), ["c", "f", "i", "zca", "zicsr"]);
         // Zca with D needs Zcd before it stands for C.
-        assert_eq!(
-            expand(64, &["i", "d", "zca"]),
-            ["d", "f", "i", "zca", "zicsr"]
-        );
+        assert_eq!(expand(64, &["i", "d", "zca"]), ["d", "f", "i", "zca", "zicsr"]);
     }
 
     #[test]

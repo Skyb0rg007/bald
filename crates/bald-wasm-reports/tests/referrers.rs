@@ -8,15 +8,7 @@ fn object(name: &str, labels: &[(&'static str, u32)]) -> Object<'static> {
         name: name.into(),
         symbols: labels
             .iter()
-            .map(|&(name, flags)| Symbol {
-                name,
-                flags,
-                kind: 1,
-                index: 0,
-                offset: 0,
-                size: 0,
-                alignment: 0,
-            })
+            .map(|&(name, flags)| Symbol { name, flags, kind: 1, index: 0, offset: 0, size: 0, alignment: 0 })
             .collect(),
         ..Object::default()
     }
@@ -24,59 +16,28 @@ fn object(name: &str, labels: &[(&'static str, u32)]) -> Object<'static> {
 
 #[test]
 fn native_and_bitcode_positions_keep_the_first_active_referrer() {
-    let objects = [
-        object("first.o", &[("target", 0x10), ("weak", 0x11)]),
-        object("second.o", &[("target", 0x10)]),
-    ];
+    let objects = [object("first.o", &[("target", 0x10), ("weak", 0x11)]), object("second.o", &[("target", 0x10)])];
     let symbols = [(Cow::Borrowed(b"target".as_slice()), 0x400)];
     let inputs = [("middle.bc", symbols.as_slice())];
     let opts = Options::default();
     let mut index = Referrers::default();
-    assert_eq!(
-        index.first(&objects, &[true, true], &inputs, &[(1, 0)], &opts, "target"),
-        "first.o"
-    );
-    assert_eq!(
-        index.first(
-            &objects,
-            &[false, true],
-            &inputs,
-            &[(1, 0)],
-            &opts,
-            "target"
-        ),
-        "middle.bc"
-    );
-    assert_eq!(
-        index.first(&objects, &[false, true], &[], &[], &opts, "target"),
-        "second.o"
-    );
-    assert_eq!(
-        index.first(&objects, &[true, true], &[], &[], &opts, "weak"),
-        "<internal>"
-    );
+    assert_eq!(index.first(&objects, &[true, true], &inputs, &[(1, 0)], &opts, "target"), "first.o");
+    assert_eq!(index.first(&objects, &[false, true], &inputs, &[(1, 0)], &opts, "target"), "middle.bc");
+    assert_eq!(index.first(&objects, &[false, true], &[], &[], &opts, "target"), "second.o");
+    assert_eq!(index.first(&objects, &[true, true], &[], &[], &opts, "weak"), "<internal>");
 }
 
 #[test]
 fn option_fallbacks_keep_command_line_precedence() {
-    let mut opts = Options {
-        entry: Some("target".into()),
-        ..Options::default()
-    };
+    let mut opts = Options { entry: Some("target".into()), ..Options::default() };
     let mut index = Referrers::default();
     assert_eq!(index.first(&[], &[], &[], &[], &opts, "target"), "--entry");
     opts.export_if_defined.push("target".into());
     assert_eq!(index.first(&[], &[], &[], &[], &opts, "target"), "--export");
     opts.exports.push("target".into());
     opts.undefined.push("target".into());
-    assert_eq!(
-        index.first(&[], &[], &[], &[], &opts, "target"),
-        "<internal>"
-    );
-    assert_eq!(
-        index.first(&[], &[], &[], &[], &opts, "absent"),
-        "<internal>"
-    );
+    assert_eq!(index.first(&[], &[], &[], &[], &opts, "target"), "<internal>");
+    assert_eq!(index.first(&[], &[], &[], &[], &opts, "absent"), "<internal>");
 }
 
 /// A scan log, without a symbol hash table or per-symbol reference vectors.
@@ -104,11 +65,7 @@ impl Model {
             }
         }
         self.native_scanned = objects.len();
-        for (i, &(file, symbols)) in inputs
-            .iter()
-            .enumerate()
-            .skip(self.bitcode_scanned.min(inputs.len()))
-        {
+        for (i, &(file, symbols)) in inputs.iter().enumerate().skip(self.bitcode_scanned.min(inputs.len())) {
             for (name, flags) in symbols {
                 if flags & 0x700 == 0x400 {
                     self.bitcode.push((
@@ -128,15 +85,9 @@ impl Model {
         let bitcode = self
             .bitcode
             .iter()
-            .find(|(name, _, file)| {
-                name == query && inputs.iter().any(|(current, _)| current == file)
-            })
+            .find(|(name, _, file)| name == query && inputs.iter().any(|(current, _)| current == file))
             .map(|(_, p, file)| (2 * p, file.as_str()));
-        native
-            .into_iter()
-            .chain(bitcode)
-            .min()
-            .map_or_else(|| "<internal>".into(), |(_, file)| file.into())
+        native.into_iter().chain(bitcode).min().map_or_else(|| "<internal>".into(), |(_, file)| file.into())
     }
 }
 
@@ -146,44 +97,24 @@ fn staged_scans_match_a_log_model_through_growth_and_retirement() {
         .map(|i| {
             object(
                 &format!("native-{i}.o"),
-                &[
-                    ("a", if i % 3 == 0 { 0x11 } else { 0x10 }),
-                    ("b", 0x10),
-                    ("defined", 0),
-                ],
+                &[("a", if i % 3 == 0 { 0x11 } else { 0x10 }), ("b", 0x10), ("defined", 0)],
             )
         })
         .collect();
-    let files: Vec<_> = (0..16)
-        .map(|i| format!("library λ/{}-成员.bc", i % 9))
-        .collect();
+    let files: Vec<_> = (0..16).map(|i| format!("library λ/{}-成员.bc", i % 9)).collect();
     let symbols: Vec<Vec<(Cow<'_, [u8]>, u32)>> = (0..16)
         .map(|i| {
             (0..24)
                 .map(|j| {
-                    let name: &[u8] = [
-                        b"a".as_slice(),
-                        b"b",
-                        b"c",
-                        b"\xff",
-                        b"\0",
-                        "λ".as_bytes(),
-                        b"\xff\xfe",
-                        b"",
-                    ][j % 8];
-                    (
-                        Cow::Borrowed(name),
-                        [0x400, 0x500, 0x100, 0x408][(i + j / 8) % 4],
-                    )
+                    let name: &[u8] =
+                        [b"a".as_slice(), b"b", b"c", b"\xff", b"\0", "λ".as_bytes(), b"\xff\xfe", b""][j % 8];
+                    (Cow::Borrowed(name), [0x400, 0x500, 0x100, 0x408][(i + j / 8) % 4])
                 })
                 .collect()
         })
         .collect();
-    let inputs: Vec<_> = files
-        .iter()
-        .zip(&symbols)
-        .map(|(file, symbols)| (file.as_str(), symbols.as_slice()))
-        .collect();
+    let inputs: Vec<_> =
+        files.iter().zip(&symbols).map(|(file, symbols)| (file.as_str(), symbols.as_slice())).collect();
     let positions: Vec<_> = (0..16).map(|i| (i % 13, i)).collect();
     let opts = Options::default();
     let mut index = Referrers::default();

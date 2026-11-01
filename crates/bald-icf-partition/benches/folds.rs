@@ -16,10 +16,7 @@ fn main() {
     let expected: FxHashMap<_, _> = (0..count)
         .map(|i| {
             if wide {
-                (
-                    (i.wrapping_mul(1000003), usize::MAX / 2 + i),
-                    (i.wrapping_mul(1000003), usize::MAX / 2 - i),
-                )
+                ((i.wrapping_mul(1000003), usize::MAX / 2 + i), (i.wrapping_mul(1000003), usize::MAX / 2 - i))
             } else {
                 ((i / 4096, i % 4096 * 2), (i / 4096, i % 4096 * 2 + 1))
             }
@@ -55,26 +52,13 @@ fn main() {
     };
     if warm {
         let session = open();
-        let output = reuse(
-            Some(&session),
-            key,
-            |_, _| true,
-            |a, b| (a, b),
-            |(a, b)| [a, b],
-            || expected.clone(),
-        );
+        let output = reuse(Some(&session), key, |_, _| true, |a, b| (a, b), |(a, b)| [a, b], || expected.clone());
         assert_eq!(output, expected);
         session.save_current();
     }
-    let mut rows: Vec<_> = expected
-        .iter()
-        .map(|(&(a, b), &(c, d))| [a, b, c, d])
-        .collect();
+    let mut rows: Vec<_> = expected.iter().map(|(&(a, b), &(c, d))| [a, b, c, d]).collect();
     rows.sort_unstable();
-    let fingerprint = rows
-        .iter()
-        .flatten()
-        .fold(0u64, |h, &v| h.wrapping_mul(31).wrapping_add(v as u64));
+    let fingerprint = rows.iter().flatten().fold(0u64, |h, &v| h.wrapping_mul(31).wrapping_add(v as u64));
     let mut elapsed = 0;
     let mut size = None;
     for _ in 0..iterations {
@@ -89,7 +73,5 @@ fn main() {
         black_box(output);
     }
     let snapshot_bytes = size.unwrap();
-    println!(
-        "{{\"ns\":{elapsed},\"snapshot_bytes\":{snapshot_bytes},\"fingerprint\":{fingerprint}}}"
-    );
+    println!("{{\"ns\":{elapsed},\"snapshot_bytes\":{snapshot_bytes},\"fingerprint\":{fingerprint}}}");
 }

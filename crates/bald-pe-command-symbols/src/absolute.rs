@@ -22,9 +22,7 @@ pub fn numeric_assignments(sections: &Sections) -> Option<Vec<(String, u64)>> {
         if assign.provide || assign.hidden {
             return None;
         }
-        let Expr::Num(value) =
-            bald_script_fold::fold_constants_for(assign.expr.clone(), false).ok()?
-        else {
+        let Expr::Num(value) = bald_script_fold::fold_constants_for(assign.expr.clone(), false).ok()? else {
             return None;
         };
         let name = assign.name.as_bytes();

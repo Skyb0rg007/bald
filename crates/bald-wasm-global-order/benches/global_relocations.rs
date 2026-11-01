@@ -11,10 +11,7 @@ fn main() {
     let width: usize = args.get(2).map(|s| s.parse().unwrap()).unwrap_or(64);
     let shape = args.get(3).map(String::as_str).unwrap_or("ordered");
     let iterations: usize = args.get(4).map(|s| s.parse().unwrap()).unwrap_or(10);
-    let mut object = Object {
-        name: "globals.o".into(),
-        ..Object::default()
-    };
+    let mut object = Object { name: "globals.o".into(), ..Object::default() };
     let mut all = Vec::new();
     for i in 0..count {
         object.symbols.push(Symbol {
@@ -30,21 +27,11 @@ fn main() {
         let mut relocs = Vec::new();
         for (j, target) in (i.saturating_sub(width)..i).enumerate() {
             let start = 1 + j * 6;
-            refs.push(GlobalRef {
-                start,
-                end: start + 5,
-                kind: 2,
-                index: target as u32,
-            });
+            refs.push(GlobalRef { start, end: start + 5, kind: 2, index: target as u32 });
             if shape == "implicit" || (shape == "sparse" && j % 2 != 0) {
                 continue;
             }
-            let reloc = Reloc {
-                kind: 7,
-                offset: start,
-                index: target as u32,
-                addend: 0,
-            };
+            let reloc = Reloc { kind: 7, offset: start, index: target as u32, addend: 0 };
             relocs.push(reloc.clone());
             if shape == "duplicates" {
                 relocs.push(Reloc { index: 0, ..reloc });
@@ -67,9 +54,7 @@ fn main() {
         Wide::finish(all)
     } else {
         Narrow::finish(
-            all.iter()
-                .map(|r| Narrow::encode(r.kind, r.offset as u32, r.index, r.addend).unwrap())
-                .collect(),
+            all.iter().map(|r| Narrow::encode(r.kind, r.offset as u32, r.index, r.addend).unwrap()).collect(),
         )
     };
     let objects = [object];
@@ -90,9 +75,7 @@ fn main() {
     if let Some(path) = args.get(5) {
         std::fs::write(path, &wire).unwrap();
     }
-    let fingerprint = wire.iter().fold(0u64, |h, &b| {
-        h.wrapping_mul(0x100000001b3).wrapping_add(u64::from(b))
-    });
+    let fingerprint = wire.iter().fold(0u64, |h, &b| h.wrapping_mul(0x100000001b3).wrapping_add(u64::from(b)));
     drop(output);
     let start = Instant::now();
     for _ in 0..iterations {
@@ -100,8 +83,5 @@ fn main() {
         order(black_box(&objects), black_box(&mut globals), |r| r).unwrap();
         black_box(globals);
     }
-    println!(
-        "{{\"ns\":{},\"fingerprint\":{fingerprint}}}",
-        start.elapsed().as_nanos()
-    );
+    println!("{{\"ns\":{},\"fingerprint\":{fingerprint}}}", start.elapsed().as_nanos());
 }

@@ -32,32 +32,16 @@ pub fn prepare(
     let mut records = BTreeMap::new();
     let sources = notes
         .iter()
-        .map(|n| {
-            (
-                (n.path.as_str(), n.data.as_ptr() as usize, n.data.len()),
-                (),
-            )
-        })
+        .map(|n| ((n.path.as_str(), n.data.as_ptr() as usize, n.data.len()), ()))
         .collect::<BTreeMap<_, _>>();
     for input in pending {
-        if !sources.contains_key(&(
-            input.path,
-            input.source.as_ptr() as usize,
-            input.source.len(),
-        )) {
+        if !sources.contains_key(&(input.path, input.source.as_ptr() as usize, input.source.len())) {
             continue;
         }
         if records.contains_key(input.path) {
             return None;
         }
-        records.insert(
-            input.path,
-            Record {
-                size: input.source.len() as u64,
-                hash: input.hash,
-                jobs: input.jobs,
-            },
-        );
+        records.insert(input.path, Record { size: input.source.len() as u64, hash: input.hash, jobs: input.jobs });
     }
     if records.is_empty() || records.len() > 65536 {
         return None;
@@ -88,10 +72,7 @@ pub fn prepare(
 }
 pub fn publish(compact: &Path, bytes: &[u8]) -> Option<()> {
     let target = path(compact);
-    let parent = target
-        .parent()
-        .filter(|p| !p.as_os_str().is_empty())
-        .unwrap_or(Path::new("."));
+    let parent = target.parent().filter(|p| !p.as_os_str().is_empty()).unwrap_or(Path::new("."));
     let mut file = tempfile::NamedTempFile::new_in(parent).ok()?;
     file.write_all(bytes).ok()?;
     file.persist(target).ok()?;
@@ -143,17 +124,7 @@ pub fn load(compact: &Path, generation: [u8; 16], arguments: u64) -> Option<Blue
             ));
             at = at.checked_add(24)?;
         }
-        if records
-            .insert(
-                name,
-                Record {
-                    size,
-                    hash,
-                    jobs: places,
-                },
-            )
-            .is_some()
-        {
+        if records.insert(name, Record { size, hash, jobs: places }).is_some() {
             return None;
         }
     }

@@ -30,21 +30,9 @@ fn personality_cannot_escape_its_declared_augmentation() {
 fn complete_augmentation_orders_and_versions_keep_pointer_coordinates() {
     for version in [1, 3] {
         for (augmentation, payload, offset) in [
-            (
-                b"zPLR".as_slice(),
-                [0, 0, 0, 0, 0, 0, 0, 0, 0, 0x1b, 0x1b],
-                0,
-            ),
-            (
-                b"zLPR".as_slice(),
-                [0x1b, 4, 0, 0, 0, 0, 0, 0, 0, 0, 0x1b],
-                1,
-            ),
-            (
-                b"zLRP".as_slice(),
-                [0x1b, 0x1b, 0, 0, 0, 0, 0, 0, 0, 0, 0],
-                2,
-            ),
+            (b"zPLR".as_slice(), [0, 0, 0, 0, 0, 0, 0, 0, 0, 0x1b, 0x1b], 0),
+            (b"zLPR".as_slice(), [0x1b, 4, 0, 0, 0, 0, 0, 0, 0, 0, 0x1b], 1),
+            (b"zLRP".as_slice(), [0x1b, 0x1b, 0, 0, 0, 0, 0, 0, 0, 0, 0], 2),
         ] {
             let bytes = cie(augmentation, version, 11, &payload);
             let (encoding, pointer) = absolute(&bytes).unwrap();
@@ -64,10 +52,7 @@ fn a_neighboring_record_cannot_supply_a_missing_personality() {
     let second_start = broken.len();
     let (encoding, pointer) = absolute(&second).unwrap();
     broken.extend_from_slice(&second);
-    assert_eq!(
-        fields(&broken, false),
-        [(second_start + pointer, second_start + encoding)]
-    );
+    assert_eq!(fields(&broken, false), [(second_start + pointer, second_start + encoding)]);
 }
 
 #[test]

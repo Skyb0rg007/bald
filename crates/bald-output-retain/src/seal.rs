@@ -30,8 +30,7 @@ fn capture(cache: CacheCommit<'_>) -> Option<(PathBuf, CacheOutputIdentity)> {
             .then_some(header.build_id_offset)?
     } else {
         let id = recorded_build_id(cache.read())?;
-        (id.wire_kind() == 1 && id.descriptor_len() as usize == OUTPUT_DIGEST_LEN)
-            .then_some(id.descriptor_offset())?
+        (id.wire_kind() == 1 && id.descriptor_len() as usize == OUTPUT_DIGEST_LEN).then_some(id.descriptor_offset())?
     };
     let output = cache.output_path()?;
     Some((output.to_owned(), capture_at(output, at)?))
@@ -49,12 +48,7 @@ fn capture_at(output: &Path, at: u64) -> Option<CacheOutputIdentity> {
 }
 
 pub(super) fn get(path: &Path) -> Option<CacheOutputIdentity> {
-    PUBLISHED
-        .lock()
-        .ok()?
-        .as_ref()
-        .filter(|(published, _)| published == path)
-        .map(|(_, seal)| *seal)
+    PUBLISHED.lock().ok()?.as_ref().filter(|(published, _)| published == path).map(|(_, seal)| *seal)
 }
 
 /// Metadata proves an unchanged source cheaply. If Cargo has uplifted it,

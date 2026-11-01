@@ -6,9 +6,7 @@ use bald_wasm_output::output::Linked;
 use bald_wasm_partial::partial;
 use bald_wasm_reports::reports;
 use bald_wasm_resolution::link::signature_mismatch;
-use bald_wasm_select::select::{
-    make_signature_stub, normalize_import_signatures, recover_signature_mismatches,
-};
+use bald_wasm_select::select::{make_signature_stub, normalize_import_signatures, recover_signature_mismatches};
 use bald_wasm_wrap::wrap;
 use hashbrown::HashSet;
 
@@ -55,15 +53,10 @@ pub fn link(
     let cache = bald_input_cache_state::CacheHandles::new(session.as_ref());
     // Inputs are opened one at a time, as a narrow pool would: map all but
     // the smallest rather than copying each in turn.
-    let context = bald_input_load::InputContext::new(
-        &storage,
-        cache.recorder(),
-        opts.reproduce.is_some(),
-        opts.verbose,
-        None,
-    )
-    .with_read_cutoff(None, Some(1))
-    .with_cache_paths(cache_paths);
+    let context =
+        bald_input_load::InputContext::new(&storage, cache.recorder(), opts.reproduce.is_some(), opts.verbose, None)
+            .with_read_cutoff(None, Some(1))
+            .with_cache_paths(cache_paths);
     let mut timer = bald_timing::Timer::new(
         opts.time || opts.stats,
         opts.time_trace.is_some(),
@@ -85,16 +78,7 @@ pub fn link(
     bald_relink_artifact::forget(&context);
     let mut files = Vec::new();
     let result = crate::relink::note_side_inputs(&context, opts)
-        .and_then(|()| {
-            link_impl(
-                opts,
-                diagnostics,
-                &storage,
-                &context,
-                &mut timer,
-                &mut files,
-            )
-        })
+        .and_then(|()| link_impl(opts, diagnostics, &storage, &context, &mut timer, &mut files))
         .and_then(|mut linked| {
             let placed = linked.placed.take();
             let digests = bald_input_cache_state::output_digests(cache.commit().read());
@@ -112,19 +96,11 @@ pub fn link(
         if let Some(fd) = done {
             let _ = bald_subprocess::notify_parent(fd);
         }
-        let map_manifest = opts
-            .map
-            .as_ref()
-            .and_then(|_| bald_relink_artifact::input_manifest(cache.commit().read()));
+        let map_manifest = opts.map.as_ref().and_then(|_| bald_relink_artifact::input_manifest(cache.commit().read()));
         crate::relink::finish(&context, cache.commit(), diagnostics.warnings() > 0);
         timer.phase("wasm-cache");
         crate::relink::record(opts, cache.commit(), &files, placed);
-        if let Some(((cache, map), manifest)) = cache
-            .commit()
-            .cache_path()
-            .zip(opts.map.as_ref())
-            .zip(map_manifest)
-        {
+        if let Some(((cache, map), manifest)) = cache.commit().cache_path().zip(opts.map.as_ref()).zip(map_manifest) {
             bald_relink_artifact::save(cache, &opts.output, map, manifest);
         }
         timer.phase("wasm-snapshot");
@@ -138,11 +114,7 @@ pub fn link(
     timer.phase("wasm-finish");
     if let Some(path) = &opts.time_trace {
         let default_path = opts.output.with_extension("time-trace.json");
-        let path = if path.as_os_str().is_empty() {
-            &default_path
-        } else {
-            path
-        };
+        let path = if path.as_os_str().is_empty() { &default_path } else { path };
         let transaction = bald_output_io::OutputTransaction::default();
         bald_timing::write_time_trace(path, 0, timer.samples(), &transaction)?;
         transaction.commit()?;
@@ -162,9 +134,7 @@ pub fn link(
             false,
             false,
             &[],
-            |path, error| {
-                diagnostics.warn(format_args!("cannot reproduce {}: {error}", path.display()))
-            },
+            |path, error| diagnostics.warn(format_args!("cannot reproduce {}: {error}", path.display())),
         )?;
         transaction.commit()?;
     }
@@ -194,23 +164,13 @@ fn link_impl<'a>(
         stubs,
         files: input_files,
         skipped_members,
-    } = bald_wasm_load::load::run(bald_wasm_load::load::LoadedInputs {
-        context,
-        opts,
-        storage,
-    })?;
+    } = bald_wasm_load::load::run(bald_wasm_load::load::LoadedInputs { context, opts, storage })?;
     for member in skipped_members {
-        diagnostics.warn(format_args!(
-            "archive member '{member}' is neither Wasm object file nor LLVM bitcode"
-        ));
+        diagnostics.warn(format_args!("archive member '{member}' is neither Wasm object file nor LLVM bitcode"));
     }
     *files = input_files;
     // Code generation from bitcode is not something a stat sweep proves.
-    if lto.input_count() > 0
-        || lazy
-            .iter()
-            .any(|member| bald_llvm_lto::is_bitcode(member.bytes))
-    {
+    if lto.input_count() > 0 || lazy.iter().any(|member| bald_llvm_lto::is_bitcode(member.bytes)) {
         bald_input_cache_state::veto_null(context.cache_recorder());
     }
     let Some(bald_wasm_archive_resolve::archive_resolve::Resolved {
@@ -227,25 +187,23 @@ fn link_impl<'a>(
         variants,
         wrapped,
         lto_rounds: _,
-    }) = bald_wasm_archive_resolve::archive_resolve::run(
-        bald_wasm_archive_resolve::archive_resolve::ResolvedInputs {
-            archive_pool,
-            diagnostics,
-            environment,
-            input_names,
-            lazy,
-            lazy_positions,
-            bitcode_positions,
-            library_positions,
-            lto,
-            objects,
-            opts,
-            shared_definitions,
-            storage,
-            stubs,
-            timer,
-        },
-    )?
+    }) = bald_wasm_archive_resolve::archive_resolve::run(bald_wasm_archive_resolve::archive_resolve::ResolvedInputs {
+        archive_pool,
+        diagnostics,
+        environment,
+        input_names,
+        lazy,
+        lazy_positions,
+        bitcode_positions,
+        library_positions,
+        lto,
+        objects,
+        opts,
+        shared_definitions,
+        storage,
+        stubs,
+        timer,
+    })?
     else {
         return Ok(Linked::new(Vec::new()));
     };
@@ -297,21 +255,11 @@ fn link_impl<'a>(
     wrap::apply(opts, &mut objects, &mut active, &mut defs, storage)?;
     normalize_import_signatures(&mut objects, &active, &defs)?;
     if opts.relocatable {
-        recover_signature_mismatches(
-            &mut objects,
-            &active,
-            &defs,
-            diagnostics,
-            storage,
-            None,
-            None,
-        )?;
+        recover_signature_mismatches(&mut objects, &active, &defs, diagnostics, storage, None, None)?;
         // As in wasm-ld, a partial link holds --export to the same
         // unresolved-symbol policy as a final link.
         for name in roots.iter().filter(|name| opts.exports.contains(name)) {
-            let defined = defs
-                .get(name)
-                .is_some_and(|&(o, s)| !objects[o].symbols[s].undefined());
+            let defined = defs.get(name).is_some_and(|&(o, s)| !objects[o].symbols[s].undefined());
             if defined || opts.ignore_undefined || opts.import_dynamic {
                 continue;
             }
@@ -357,31 +305,21 @@ fn link_impl<'a>(
         type_maps,
         types,
         void_type,
-    } = bald_wasm_gc_walk::walk(bald_wasm_gc_roots::prepare(
-        bald_wasm_gc_types::LiveInputs {
-            active,
-            archive_pool,
-            definition_stubs,
-            defs,
-            diagnostics,
-            libraries,
-            objects,
-            opts,
-            roots,
-            storage,
-            suppressed_exports,
-            timer,
-        },
-    )?)?;
-    reports::garbage_collection(
+    } = bald_wasm_gc_walk::walk(bald_wasm_gc_roots::prepare(bald_wasm_gc_types::LiveInputs {
+        active,
+        archive_pool,
+        definition_stubs,
+        defs,
+        diagnostics,
+        libraries,
+        objects,
         opts,
-        &objects,
-        &active,
-        &live_code,
-        &live_data,
-        &live_globals,
-        &live_tags,
-    );
+        roots,
+        storage,
+        suppressed_exports,
+        timer,
+    })?)?;
+    reports::garbage_collection(opts, &objects, &active, &live_code, &live_data, &live_globals, &live_tags);
     let bald_wasm_imports::imports::Imports {
         active,
         collected_tls,
@@ -437,9 +375,7 @@ fn link_impl<'a>(
         &objects,
         &active,
         want_ctors || !constructors.is_empty(),
-        &(weak_functions.iter())
-            .map(|stub| objects[stub.symbol.0].symbols[stub.symbol.1].name)
-            .collect(),
+        &(weak_functions.iter()).map(|stub| objects[stub.symbol.0].symbols[stub.symbol.1].name).collect(),
         |name| synthetic_global_ids.contains_key(name) || defs.contains_key(name),
         &collected_tls,
     );
@@ -485,32 +421,30 @@ fn link_impl<'a>(
         ctors_id,
         tls_id,
         weak_start,
-    } = bald_wasm_memory_values::assign(bald_wasm_memory_layout::layout(
-        bald_wasm_memory_types::MemoryInputs {
-            active,
-            address_limit,
-            archive_pool,
-            defs,
-            global_imports,
-            imports,
-            init_tls,
-            live_code,
-            live_data,
-            live_globals,
-            live_tags,
-            memory64,
-            objects: &objects,
-            opts,
-            resolution_cache,
-            section_bounds,
-            symbols,
-            synthetic_globals,
-            synthetic_object,
-            tag_imports,
-            values,
-            weak_functions,
-        },
-    )?)?;
+    } = bald_wasm_memory_values::assign(bald_wasm_memory_layout::layout(bald_wasm_memory_types::MemoryInputs {
+        active,
+        address_limit,
+        archive_pool,
+        defs,
+        global_imports,
+        imports,
+        init_tls,
+        live_code,
+        live_data,
+        live_globals,
+        live_tags,
+        memory64,
+        objects: &objects,
+        opts,
+        resolution_cache,
+        section_bounds,
+        symbols,
+        synthetic_globals,
+        synthetic_object,
+        tag_imports,
+        values,
+        weak_functions,
+    })?)?;
     bald_wasm_image::image::image(bald_wasm_image_layout::layout::Image {
         active,
         address_limit,

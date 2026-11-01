@@ -44,8 +44,5 @@ fn parsed_hashes_match_raw_names_and_the_interner() {
     assert_eq!(names.len(), 3);
     // Synthetic records have no parsed metadata slot.
     object.symbols.push(object.symbols[2]);
-    assert_eq!(
-        object.sym_name_hashed(object.symbols.last().unwrap()),
-        (b"_\xff".as_slice(), name_hash(b"_\xff"))
-    );
+    assert_eq!(object.sym_name_hashed(object.symbols.last().unwrap()), (b"_\xff".as_slice(), name_hash(b"_\xff")));
 }

@@ -35,9 +35,7 @@ fn main() {
         })
         .collect();
     let output = info_stream([0x5a; 16], &named).unwrap();
-    let fingerprint = output
-        .iter()
-        .fold(0u64, |h, &b| h.wrapping_mul(31).wrapping_add(u64::from(b)));
+    let fingerprint = output.iter().fold(0u64, |h, &b| h.wrapping_mul(31).wrapping_add(u64::from(b)));
     for _ in 0..3 {
         black_box(info_stream([0x5a; 16], &named).unwrap());
     }

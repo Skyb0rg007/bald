@@ -13,13 +13,7 @@ fn reference(bytes: &[u8]) -> Result<Vec<(u8, Vec<u8>, usize)>, wasmparser::Erro
     }
     Ok(sections
         .into_iter()
-        .map(|(id, r)| {
-            (
-                id,
-                bytes[r.start as usize..r.end as usize].to_vec(),
-                r.start as usize,
-            )
-        })
+        .map(|(id, r)| (id, bytes[r.start as usize..r.end as usize].to_vec(), r.start as usize))
         .collect())
 }
 fn compare(bytes: &[u8]) {
@@ -32,11 +26,7 @@ fn compare(bytes: &[u8]) {
             })
             .collect::<anyhow::Result<Vec<_>>>()
     });
-    assert_eq!(
-        actual.is_ok(),
-        expected.is_ok(),
-        "{bytes:?}: {actual:?} vs {expected:?}"
-    );
+    assert_eq!(actual.is_ok(), expected.is_ok(), "{bytes:?}: {actual:?} vs {expected:?}");
     if let (Ok(a), Ok(b)) = (actual, expected) {
         assert_eq!(a, b);
     }
@@ -121,13 +111,7 @@ fn section_order_counts_and_scalar_boundaries() {
 #[test]
 fn custom_payloads_are_borrowed_and_errors_are_terminal() {
     let bytes = fixture(2);
-    let custom = Sections::new(&bytes)
-        .unwrap()
-        .next()
-        .unwrap()
-        .unwrap()
-        .custom
-        .unwrap();
+    let custom = Sections::new(&bytes).unwrap().next().unwrap().unwrap().custom.unwrap();
     assert_eq!(custom.name, "x");
     assert_eq!(custom.data, &[0xff]);
     assert!(custom.data.as_ptr() >= bytes.as_ptr());
@@ -145,11 +129,7 @@ fn custom_payloads_are_borrowed_and_errors_are_terminal() {
 #[test]
 fn opaque_bodies_do_not_invoke_program_validation() {
     let bytes = fixture(2);
-    assert!(
-        wasmparser::Parser::new(0)
-            .parse_all(&bytes)
-            .all(|p| p.is_ok())
-    );
+    assert!(wasmparser::Parser::new(0).parse_all(&bytes).all(|p| p.is_ok()));
     assert_eq!(
         Sections::new(&bytes)
             .unwrap()
@@ -160,11 +140,5 @@ fn opaque_bodies_do_not_invoke_program_validation() {
             .sum::<u32>(),
         2
     );
-    assert_eq!(
-        Parser::new(0)
-            .parse_all(&bytes)
-            .filter(|p| matches!(p, Ok(Payload::CodeSectionEntry(_))))
-            .count(),
-        2
-    );
+    assert_eq!(Parser::new(0).parse_all(&bytes).filter(|p| matches!(p, Ok(Payload::CodeSectionEntry(_)))).count(), 2);
 }

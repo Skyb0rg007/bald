@@ -13,13 +13,8 @@ use bald_pe_incr_state::state::State;
 use rustc_hash::{FxHashMap, FxHashSet};
 
 pub fn detail(state: &State, oi: usize, object: &CoffObject<'_>) -> Result<Cold, String> {
-    let ordered: Vec<_> = state
-        .ordered
-        .as_ref()
-        .into_iter()
-        .flat_map(|g| &g.previous)
-        .filter(|r| r.owner as usize == oi)
-        .collect();
+    let ordered: Vec<_> =
+        state.ordered.as_ref().into_iter().flat_map(|g| &g.previous).filter(|r| r.owner as usize == oi).collect();
     let ordered_key = |key: &[u8]| ordered.iter().any(|r| r.key == key);
     let roles = bald_pe_comdat::comdat_info(object).map_err(|e| e.to_string())?;
     let keys = bald_pe_incr_model::keys::section_keys(object, &roles);
@@ -83,17 +78,10 @@ pub fn detail(state: &State, oi: usize, object: &CoffObject<'_>) -> Result<Cold,
         if boundary_keys.contains(&key) {
             return Some(oi);
         }
-        if state
-            .added
-            .binary_search_by_key(&key, |row| row.key)
-            .is_ok()
-        {
+        if state.added.binary_search_by_key(&key, |row| row.key).is_ok() {
             return None;
         }
-        known_index
-            .or_else(|| state.names.search(key).ok())
-            .and_then(|at| state.names.owner(at))
-            .map(|o| o as usize)
+        known_index.or_else(|| state.names.search(key).ok()).and_then(|at| state.names.owner(at)).map(|o| o as usize)
     };
     for (si, key) in keys.iter().enumerate() {
         if let Some(&(base, out)) = private_starts.get(&bald_pe_incr_state::state::name_key(key))
@@ -124,18 +112,13 @@ pub fn detail(state: &State, oi: usize, object: &CoffObject<'_>) -> Result<Cold,
             continue;
         }
         if let Some(row) = ordered.iter().find(|r| r.key == keys[si]) {
-            if row
-                .definitions
-                .binary_search_by_key(&name_key, |d| d.0)
-                .is_ok()
-            {
+            if row.definitions.binary_search_by_key(&name_key, |d| d.0).is_ok() {
                 ordered_claimed.insert(name_key);
                 pinned.push((si, rva, name));
             }
             continue;
         }
-        if let Some(&(base, output)) =
-            private_starts.get(&bald_pe_incr_state::state::name_key(&keys[si]))
+        if let Some(&(base, output)) = private_starts.get(&bald_pe_incr_state::state::name_key(&keys[si]))
             && output == out
             && run_of(base).is_some()
         {
@@ -154,9 +137,7 @@ pub fn detail(state: &State, oi: usize, object: &CoffObject<'_>) -> Result<Cold,
                 && header.size_of_raw_data == 0
                 && header.virtual_size == 0
                 && let Some(output) = state.outputs.get(out as usize)
-                && let Some(off) = rva
-                    .checked_sub(u64::from(symbol.value))
-                    .and_then(|r| r.checked_sub(output.rva))
+                && let Some(off) = rva.checked_sub(u64::from(symbol.value)).and_then(|r| r.checked_sub(output.rva))
                 && off <= output.size
                 && bald_pe_incr_model::output_for(
                     &state.outputs,
@@ -187,10 +168,7 @@ pub fn detail(state: &State, oi: usize, object: &CoffObject<'_>) -> Result<Cold,
     if let Some(groups) = &state.ordered {
         for row in &groups.previous {
             for &(key, _) in &row.definitions {
-                if ordered_owners
-                    .insert(key, row.owner as usize)
-                    .is_some_and(|old| old != row.owner as usize)
-                {
+                if ordered_owners.insert(key, row.owner as usize).is_some_and(|old| old != row.owner as usize) {
                     return Err("ordered definition has ambiguous ownership".into());
                 }
             }
@@ -212,9 +190,7 @@ pub fn detail(state: &State, oi: usize, object: &CoffObject<'_>) -> Result<Cold,
         if state.roots.as_ref().is_some_and(|roots| {
             roots.has_aliases()
                 && !roots.suppressed(key)
-                && roots
-                    .for_key(key)
-                    .any(|r| matches!(r.action, bald_pe_incr_roots::Action::Alias(_)))
+                && roots.for_key(key).any(|r| matches!(r.action, bald_pe_incr_roots::Action::Alias(_)))
                 && !roots.for_key(key).any(|r| {
                     matches!(
                         r.action,
@@ -226,8 +202,7 @@ pub fn detail(state: &State, oi: usize, object: &CoffObject<'_>) -> Result<Cold,
             continue;
         }
         let named_owner = ordered_owners.get(&key).copied();
-        if (named_owner == Some(oi)
-            || named_owner.is_none() && (owner == Some(oi) || run_of(rva).is_some()))
+        if (named_owner == Some(oi) || named_owner.is_none() && (owner == Some(oi) || run_of(rva).is_some()))
             && if named_owner == Some(oi) {
                 !ordered_claimed.contains(&key)
             } else if owner == Some(oi) {
@@ -244,8 +219,7 @@ pub fn detail(state: &State, oi: usize, object: &CoffObject<'_>) -> Result<Cold,
     // define them now (a patch may pull one in), and their old addresses
     // become jumps there, so no slot may cover them.
     type Named = Vec<(u128, u64)>;
-    let (given_up, gone): (Named, Named) =
-        gone.into_iter().partition(|&(key, _)| !state.movable(key));
+    let (given_up, gone): (Named, Named) = gone.into_iter().partition(|&(key, _)| !state.movable(key));
     // A COMDAT this object provided must keep its place to stay its own.
     for (si, role) in roles.iter().enumerate() {
         if let Some(Comdat::Leader { key, .. }) = role
@@ -270,13 +244,8 @@ pub fn detail(state: &State, oi: usize, object: &CoffObject<'_>) -> Result<Cold,
             // A definition that changed sections (zero-filled data turned
             // read-only) keeps no slot in an output its section avoids.
             run_of(start).is_some_and(|run| {
-                bald_pe_incr_model::output_for(
-                    &state.outputs,
-                    &state.merges,
-                    name,
-                    object.sections[si].characteristics,
-                )
-                .is_none_or(|out| out == runs[run].0)
+                bald_pe_incr_model::output_for(&state.outputs, &state.merges, name, object.sections[si].characteristics)
+                    .is_none_or(|out| out == runs[run].0)
             }) && !fixed_position(name)
                 && !ordered_key(&keys[si])
         })
@@ -287,20 +256,11 @@ pub fn detail(state: &State, oi: usize, object: &CoffObject<'_>) -> Result<Cold,
     bounds.sort_unstable();
     let next_bound = |after: u64, own: usize, run_end: u64| {
         let at = bounds.partition_point(|b| b.0 <= after);
-        bounds[at..]
-            .iter()
-            .find(|b| b.1 != own)
-            .map_or(run_end, |b| b.0.min(run_end))
+        bounds[at..].iter().find(|b| b.1 != own).map_or(run_end, |b| b.0.min(run_end))
     };
     let mut sections: Vec<_> = boundaries
         .into_iter()
-        .map(|(si, (out, off))| SectionState {
-            key: keys[si].clone(),
-            out,
-            off,
-            len: 0,
-            capacity: 0,
-        })
+        .map(|(si, (out, off))| SectionState { key: keys[si].clone(), out, off, len: 0, capacity: 0 })
         .collect();
     let mut covered: Vec<(u64, u64)> = Vec::new();
     for row in &ordered {
@@ -335,10 +295,7 @@ pub fn detail(state: &State, oi: usize, object: &CoffObject<'_>) -> Result<Cold,
             fixed_position(object.section_name_at(si))
                 && roles[si].is_none()
                 && !state.ordered.as_ref().is_some_and(|g| {
-                    g.active
-                        & (1 << bald_pe_incr_ordered_state::group(object.section_name_at(si))
-                            .unwrap_or(7))
-                        != 0
+                    g.active & (1 << bald_pe_incr_ordered_state::group(object.section_name_at(si)).unwrap_or(7)) != 0
                 })
         })
         .map(|si| (object.section_name_at(si), si))
@@ -438,11 +395,7 @@ pub fn detail(state: &State, oi: usize, object: &CoffObject<'_>) -> Result<Cold,
             Pinned {
                 key: bald_pe_incr_state::state::name_key(name),
                 rva,
-                thunk_room: if code {
-                    next_bound(rva, usize::MAX, runs[run_of(rva).unwrap()].2) - rva
-                } else {
-                    0
-                },
+                thunk_room: if code { next_bound(rva, usize::MAX, runs[run_of(rva).unwrap()].2) - rva } else { 0 },
             }
         })
         .collect();
@@ -450,25 +403,12 @@ pub fn detail(state: &State, oi: usize, object: &CoffObject<'_>) -> Result<Cold,
         .iter()
         .map(|&(key, rva)| {
             let run = run_of(rva).map(|at| runs[at]);
-            let code =
-                run.is_some_and(|r| state.outputs[r.0 as usize].chars & IMAGE_SCN_CNT_CODE != 0);
-            Pinned {
-                key,
-                rva,
-                thunk_room: if code {
-                    next_bound(rva, usize::MAX, run.unwrap().2) - rva
-                } else {
-                    0
-                },
-            }
+            let code = run.is_some_and(|r| state.outputs[r.0 as usize].chars & IMAGE_SCN_CNT_CODE != 0);
+            Pinned { key, rva, thunk_room: if code { next_bound(rva, usize::MAX, run.unwrap().2) - rva } else { 0 } }
         })
         .collect();
     Ok(Cold {
-        detail: ObjectDetail {
-            sections,
-            pinned,
-            pdb_state: Vec::new(),
-        },
+        detail: ObjectDetail { sections, pinned, pdb_state: Vec::new() },
         gone: gone.into_iter().map(|(key, _)| key).collect(),
         given_up,
     })

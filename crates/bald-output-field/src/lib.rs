@@ -18,9 +18,7 @@ impl<'a, const N: usize> Field<'a, N> {
     #[inline(always)]
     pub fn at(output: &'a mut [u8], offset: usize) -> Option<Self> {
         let end = offset.checked_add(N)?;
-        Some(Self {
-            bytes: output.get_mut(offset..end)?.try_into().ok()?,
-        })
+        Some(Self { bytes: output.get_mut(offset..end)?.try_into().ok()? })
     }
 }
 

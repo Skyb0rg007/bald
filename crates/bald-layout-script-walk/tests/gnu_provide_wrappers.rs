@@ -12,11 +12,7 @@ fn gnu_provide_hidden_runs_with_other_selected_providers() {
     .sections
     .unwrap();
     script.default_precedes = true;
-    let provided = script
-        .effective_assignments()
-        .filter(|a| a.provide)
-        .map(|a| a.id)
-        .collect();
+    let provided = script.effective_assignments().filter(|a| a.provide).map(|a| a.id).collect();
     let (pass, _) = bald_layout_script_walk::one_pass(
         &mut [],
         &mut [],

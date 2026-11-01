@@ -36,11 +36,7 @@ fn record_inner(inputs: &Inputs<'_, '_>) -> State<'static> {
             let hidden = p.merged.get(index).is_some_and(Option::is_some);
             // An output section no input filled is not in the image: it has
             // no address, so no room to place anything in.
-            let reserve = p
-                .reserves
-                .get(index)
-                .filter(|_| o.rva != 0 && !hidden)
-                .map_or((0, 0), |r| (r.0, r.0 + r.1));
+            let reserve = p.reserves.get(index).filter(|_| o.rva != 0 && !hidden).map_or((0, 0), |r| (r.0, r.0 + r.1));
             OutputState {
                 name: o.name.clone(),
                 chars: o.chars,
@@ -74,19 +70,15 @@ fn record_inner(inputs: &Inputs<'_, '_>) -> State<'static> {
             && def.source().is_none()
             && (inputs.import_thunks.get::<[u8]>(name) != Some(&def.rva))
     };
-    let member = |def: &Def| {
-        (def.source_object())
-            .is_some_and(|o| inputs.objects.get(o).is_some_and(|o| o.name.ends_with(')')))
-    };
+    let member =
+        |def: &Def| (def.source_object()).is_some_and(|o| inputs.objects.get(o).is_some_and(|o| o.name.ends_with(')')));
     type Named = (u128, Resolved, Users, Option<u32>);
     // Input definitions already carry their exact EXTERNAL source. Only
     // alias resolution can publish that source under another spelling.
     let direct = p.weak_aliases.is_empty() && p.directive_aliases.is_empty();
     let observed = std::sync::Mutex::new(Vec::new());
-    let mut names: Vec<Named> = bald_pe_incr_root_record::observations::collect(
-        inputs.definitions,
-        &observed,
-        |batch, (name, def)| {
+    let mut names: Vec<Named> =
+        bald_pe_incr_root_record::observations::collect(inputs.definitions, &observed, |batch, (name, def)| {
             let source = def.source();
             if !direct || public_boundary || source.is_none() {
                 batch.observe(inputs.objects, direct, name, *def);
@@ -107,33 +99,19 @@ fn record_inner(inputs: &Inputs<'_, '_>) -> State<'static> {
                         .flatten()
                 }),
             )
-        },
+        });
+    names.extend(
+        inputs.absolutes.iter().map(|(name, &value)| (name_key(name), inputs.absolute(name, value), used(name), None)),
     );
-    names.extend(inputs.absolutes.iter().map(|(name, &value)| {
-        (
-            name_key(name),
-            inputs.absolute(name, value),
-            used(name),
-            None,
-        )
-    }));
     names.extend(inputs.import_slots.iter().map(|(name, &rva)| {
         let name = [b"__imp_".as_slice(), name.as_slice()].concat();
-        (
-            name_key(name.as_slice()),
-            Resolved::Address(rva),
-            used_by(name.as_slice(), true),
-            None,
-        )
+        (name_key(name.as_slice()), Resolved::Address(rva), used_by(name.as_slice(), true), None)
     }));
-    names.extend(inputs.import_thunks.iter().map(|(name, &rva)| {
-        (
-            name_key(name.as_slice()),
-            Resolved::Address(rva),
-            used_by(name.as_slice(), true),
-            None,
-        )
-    }));
+    names.extend(
+        inputs.import_thunks.iter().map(|(name, &rva)| {
+            (name_key(name.as_slice()), Resolved::Address(rva), used_by(name.as_slice(), true), None)
+        }),
+    );
     let direct_names = names.len();
     // Follow the full resolver's definition/absolute/import precedence.
     let direct = |name: &[u8]| -> Option<Resolved> {
@@ -161,11 +139,7 @@ fn record_inner(inputs: &Inputs<'_, '_>) -> State<'static> {
                     names.push((name_key(from), resolved, used_by(from, true), None));
                     break;
                 }
-                match p
-                    .coff_weak_by_source
-                    .get(name)
-                    .or_else(|| p.alternate_by_source.get(name))
-                {
+                match p.coff_weak_by_source.get(name).or_else(|| p.alternate_by_source.get(name)) {
                     Some(&next) => name = next,
                     None => break,
                 }
@@ -184,8 +158,7 @@ fn record_inner(inputs: &Inputs<'_, '_>) -> State<'static> {
                     && inputs.definitions.get(from).is_none_or(|def| {
                         def.source().is_none_or(|(o, s)| {
                             (inputs.objects.get(o)).is_none_or(|object| {
-                                (object.symbols.get(s))
-                                    .is_none_or(|sym| object.symbol_name(sym) != from)
+                                (object.symbols.get(s)).is_none_or(|sym| object.symbol_name(sym) != from)
                             })
                         })
                     })
@@ -197,11 +170,7 @@ fn record_inner(inputs: &Inputs<'_, '_>) -> State<'static> {
     bald_pe_incr_weak_state::record::retain_defaults(inputs, &mut weak_defaults);
     // The first resolution of a name wins, in the full link's order.
     // Sort keys and ordinals to preserve precedence without moving payloads.
-    let mut order: Vec<(u128, usize)> = names
-        .iter()
-        .enumerate()
-        .map(|(index, entry)| (entry.0, index))
-        .collect();
+    let mut order: Vec<(u128, usize)> = names.iter().enumerate().map(|(index, entry)| (entry.0, index)).collect();
     order.par_sort_unstable();
     order.dedup_by_key(|entry| entry.0);
     let mut used = vec![0u64; order.len().div_ceil(64)];
@@ -234,11 +203,7 @@ fn record_inner(inputs: &Inputs<'_, '_>) -> State<'static> {
         order
             .iter()
             .filter(|(_, index)| {
-                *index < direct_names
-                    && matches!(
-                        names[*index].1,
-                        Resolved::Absolute(_) | Resolved::Address(_)
-                    )
+                *index < direct_names && matches!(names[*index].1, Resolved::Absolute(_) | Resolved::Address(_))
             })
             .map(|(key, _)| *key),
         inputs.objects.iter().flat_map(|object| {
@@ -252,18 +217,13 @@ fn record_inner(inputs: &Inputs<'_, '_>) -> State<'static> {
                 .map(move |s| name_key(object.symbol_name(s)))
         }),
     );
-    let mut names = bald_pe_incr_names::Names::record(order.into_iter().map(|(key, index)| {
-        bald_pe_incr_names::Entry {
+    let mut names =
+        bald_pe_incr_names::Names::record(order.into_iter().map(|(key, index)| bald_pe_incr_names::Entry {
             key,
             resolved: names[index].1,
             owner: names[index].3,
-        }
-    }));
-    let hot: Vec<bool> = inputs
-        .objects
-        .iter()
-        .map(|object| inputs.hot.contains(&object.name))
-        .collect();
+        }));
+    let hot: Vec<bool> = inputs.objects.iter().map(|object| inputs.hot.contains(&object.name)).collect();
     let (mut ranges, ordered) = bald_pe_incr_ordered_record::record(inputs.objects, p, &hot);
     let objects: Vec<_> = inputs
         .objects
@@ -283,8 +243,7 @@ fn record_inner(inputs: &Inputs<'_, '_>) -> State<'static> {
                     |si| p.placements[oi][si].dropped && !p.placements[oi][si].collected,
                     |name| inputs.definitions.contains_key(name),
                 ),
-                has_directives: (0..object.sections.len())
-                    .any(|si| object.section_name_at(si) == b".drectve"),
+                has_directives: (0..object.sections.len()).any(|si| object.section_name_at(si) == b".drectve"),
                 section_flags: bald_pe_incr_refs::policy::section_flags(
                     object
                         .sections
@@ -294,11 +253,7 @@ fn record_inner(inputs: &Inputs<'_, '_>) -> State<'static> {
                         .map(|(s, place)| (place.out.index() as u32, s.characteristics)),
                 ),
                 detail: hot[oi].then(|| detail(inputs, oi, object)),
-                ranges: if hot[oi] {
-                    Vec::new()
-                } else {
-                    std::mem::take(ranges)
-                },
+                ranges: if hot[oi] { Vec::new() } else { std::mem::take(ranges) },
             }
         })
         .collect();
@@ -310,23 +265,13 @@ fn record_inner(inputs: &Inputs<'_, '_>) -> State<'static> {
             .map_or(p.outsecs[out.index()].size, |reserve| reserve.0);
         (u32::try_from(out.index()).unwrap_or(u32::MAX), used)
     });
-    let symbol_shapes = if inputs
-        .symtab_policy
-        .first()
-        .is_some_and(|flags| flags & 1 != 0)
-    {
-        inputs
-            .objects
-            .par_iter()
-            .map(bald_pe_incr_symbol_policy::symbol_shape)
-            .collect()
+    let symbol_shapes = if inputs.symtab_policy.first().is_some_and(|flags| flags & 1 != 0) {
+        inputs.objects.par_iter().map(bald_pe_incr_symbol_policy::symbol_shape).collect()
     } else {
         Vec::new()
     };
     let merges = merges(inputs);
-    let weak = private_weak
-        .then(|| bald_pe_incr_weak_state::record::record(inputs, &objects))
-        .flatten();
+    let weak = private_weak.then(|| bald_pe_incr_weak_state::record::record(inputs, &objects)).flatten();
     let mut roots = bald_pe_incr_root_record::record(
         &bald_pe_incr_root_record::Inputs {
             prepared: inputs.prepared,
@@ -351,8 +296,7 @@ fn record_inner(inputs: &Inputs<'_, '_>) -> State<'static> {
     State {
         binding_root: weak.as_ref().map_or([0; 16], |proof| proof.root),
         pseudo: None,
-        ordered: (!ordered.bytes().is_empty())
-            .then(|| Box::new(bald_pe_incr_ordered_state::Groups::new(ordered))),
+        ordered: (!ordered.bytes().is_empty()).then(|| Box::new(bald_pe_incr_ordered_state::Groups::new(ordered))),
         generation: inputs.options.incremental_generation,
         revision: inputs.options.incremental_generation,
         overflow_users: bald_pe_incr_dependencies::encode(overflow),
@@ -365,11 +309,7 @@ fn record_inner(inputs: &Inputs<'_, '_>) -> State<'static> {
         code: inputs.code.clone(),
         outputs,
         guard: inputs.guard.clone().map(|mut guard| {
-            for (name, oi) in inputs
-                .guard_pending
-                .iter()
-                .filter(|(name, _)| direct(name).is_none())
-            {
+            for (name, oi) in inputs.guard_pending.iter().filter(|(name, _)| direct(name).is_none()) {
                 guard.pending.entry(name_key(name)).or_default().push(*oi);
             }
             for users in guard.pending.values_mut() {
@@ -390,11 +330,7 @@ fn record_inner(inputs: &Inputs<'_, '_>) -> State<'static> {
                 && (inputs.objects.iter()).all(|o| o.directive_values(b"export").next().is_none())),
         names,
         roots: roots.roots,
-        added: roots
-            .added
-            .into_iter()
-            .map(bald_pe_incr_names::dynamic::Binding::direct)
-            .collect(),
+        added: roots.added.into_iter().map(bald_pe_incr_names::dynamic::Binding::direct).collect(),
         used,
         referencers,
         referencer_objects,
@@ -402,9 +338,8 @@ fn record_inner(inputs: &Inputs<'_, '_>) -> State<'static> {
         kept_aliases: kept_aliases(inputs),
         local_imports: local_imports(inputs),
         weak_defaults,
-        missing_entry: (!inputs.entry.is_empty()
-            && !inputs.definitions.contains_key(inputs.entry.as_bytes()))
-        .then(|| name_key(inputs.entry.as_bytes())),
+        missing_entry: (!inputs.entry.is_empty() && !inputs.definitions.contains_key(inputs.entry.as_bytes()))
+            .then(|| name_key(inputs.entry.as_bytes())),
         chain_names: chain_names(inputs),
         exporters: exporters(inputs, &refs),
         // As `codeview_guid_and_digests` mixes them.
@@ -469,23 +404,9 @@ fn referenced(inputs: &Inputs<'_, '_>) -> Vec<(u64, u32)> {
         .forced_symbols
         .iter()
         .copied()
-        .chain(
-            p.export_requests
-                .iter()
-                .flat_map(|e| [e.name.as_slice(), e.target.as_slice()]),
-        )
-        .chain(
-            p.directive_aliases
-                .iter()
-                .chain(&p.weak_aliases)
-                .flat_map(|&(a, b)| [a, b]),
-        )
-        .chain(
-            p.alternate_by_source
-                .iter()
-                .chain(&p.coff_weak_by_source)
-                .flat_map(|(&a, &b)| [a, b]),
-        )
+        .chain(p.export_requests.iter().flat_map(|e| [e.name.as_slice(), e.target.as_slice()]))
+        .chain(p.directive_aliases.iter().chain(&p.weak_aliases).flat_map(|&(a, b)| [a, b]))
+        .chain(p.alternate_by_source.iter().chain(&p.coff_weak_by_source).flat_map(|(&a, &b)| [a, b]))
         .chain([inputs.entry.as_bytes()]);
     keys.extend(roots.map(|name| (fx(name), u32::MAX)));
     // A local import's pointer (`__imp_X` the link made, not an import's
@@ -507,8 +428,7 @@ fn kept_aliases(inputs: &Inputs<'_, '_>) -> Vec<(u32, u128)> {
     let mut kept: Vec<(u32, u128)> = (inputs.objects.par_iter().enumerate())
         .flat_map_iter(|(oi, object)| {
             (0..object.symbols.len()).filter_map(move |index| {
-                object
-                    .weak_fallback_index(bald_coff_types::SymbolId::from_usize_unchecked(index))?;
+                object.weak_fallback_index(bald_coff_types::SymbolId::from_usize_unchecked(index))?;
                 let name = object.symbol_name(&object.symbols[index]);
                 let definer = inputs.definitions.get(name)?.source_object()?;
                 (definer != oi && inputs.objects.get(definer)?.name.ends_with(')'))
@@ -539,14 +459,8 @@ fn local_imports(inputs: &Inputs<'_, '_>) -> Vec<(u128, u32)> {
         return Vec::new();
     }
     // `u32::MAX - 1`: /IGNORE:4217, which warns of none.
-    let marks: &[u32] = if inputs.ignore_local_imports {
-        &[u32::MAX, u32::MAX - 1]
-    } else {
-        &[u32::MAX]
-    };
-    let mut out: Vec<(u128, u32)> = (names.iter())
-        .flat_map(|n| marks.iter().map(|&m| (name_key(n), m)))
-        .collect();
+    let marks: &[u32] = if inputs.ignore_local_imports { &[u32::MAX, u32::MAX - 1] } else { &[u32::MAX] };
+    let mut out: Vec<(u128, u32)> = (names.iter()).flat_map(|n| marks.iter().map(|&m| (name_key(n), m))).collect();
     for (oi, object) in inputs.objects.iter().enumerate() {
         out.extend(
             (object.symbols.iter())
@@ -572,10 +486,7 @@ fn chain_names(inputs: &Inputs<'_, '_>) -> Vec<(u128, u32, u8)> {
         return Vec::new();
     };
     let sources: FxHashSet<&[u8]> = aliases.iter().map(|&(from, _)| from).collect();
-    let mut names: FxHashSet<&[u8]> = (aliases.iter())
-        .map(|&(_, to)| to)
-        .filter(|to| sources.contains(to))
-        .collect();
+    let mut names: FxHashSet<&[u8]> = (aliases.iter()).map(|&(_, to)| to).filter(|to| sources.contains(to)).collect();
     if names.is_empty() {
         return Vec::new();
     }
@@ -603,15 +514,11 @@ fn chain_names(inputs: &Inputs<'_, '_>) -> Vec<(u128, u32, u8)> {
 }
 /// The external symbols of `object` among `names`, with bit 1 for a
 /// reference and bit 2 for a definition.
-fn chain_bits<'o>(
-    object: &'o CoffObject<'_>,
-    names: &FxHashSet<&[u8]>,
-) -> impl Iterator<Item = (&'o [u8], u8)> {
+fn chain_bits<'o>(object: &'o CoffObject<'_>, names: &FxHashSet<&[u8]>) -> impl Iterator<Item = (&'o [u8], u8)> {
     let mut bits: FxHashMap<&'o [u8], u8> = FxHashMap::default();
     for symbol in &object.symbols {
         let name = object.symbol_name(symbol);
-        if symbol.storage_class == bald_coff_types::IMAGE_SYM_CLASS_EXTERNAL && names.contains(name)
-        {
+        if symbol.storage_class == bald_coff_types::IMAGE_SYM_CLASS_EXTERNAL && names.contains(name) {
             *bits.entry(name).or_default() |= if symbol.section_number > 0 { 2 } else { 1 };
         }
     }
@@ -620,14 +527,9 @@ fn chain_bits<'o>(
 
 /// Each archive member with export directives, the names it defines, and
 /// the other objects that refer to them (`State::exporters`).
-fn exporters(
-    inputs: &Inputs<'_, '_>,
-    refs: &[(u64, u32)],
-) -> Vec<bald_pe_incr_state::state::Exporter> {
+fn exporters(inputs: &Inputs<'_, '_>, refs: &[(u64, u32)]) -> Vec<bald_pe_incr_state::state::Exporter> {
     (inputs.objects.iter().enumerate())
-        .filter(|(_, object)| {
-            object.name.ends_with(')') && object.directive_values(b"export").next().is_some()
-        })
+        .filter(|(_, object)| object.name.ends_with(')') && object.directive_values(b"export").next().is_some())
         .map(|(oi, object)| {
             let names: Vec<&[u8]> = (object.symbols.iter())
                 .filter(|s| s.storage_class == IMAGE_SYM_CLASS_EXTERNAL && s.section_number > 0)
@@ -682,8 +584,7 @@ fn merges(inputs: &Inputs<'_, '_>) -> Vec<(Vec<u8>, u32)> {
             merges.entry(name).or_insert(out.index() as u32);
         }
     }
-    let mut merges: Vec<(Vec<u8>, u32)> =
-        merges.into_iter().map(|(n, o)| (n.to_vec(), o)).collect();
+    let mut merges: Vec<(Vec<u8>, u32)> = merges.into_iter().map(|(n, o)| (n.to_vec(), o)).collect();
     merges.sort_unstable();
     merges
 }
@@ -703,9 +604,7 @@ fn groups(inputs: &Inputs<'_, '_>) -> Vec<Vec<u8>> {
         .zip(&p.placements)
         .fold(Seen::default, |mut seen, (object, placements)| {
             for (si, placement) in placements.iter().enumerate() {
-                if placement.dropped
-                    || object.sections[si].characteristics & IMAGE_SCN_CNT_CODE != 0
-                {
+                if placement.dropped || object.sections[si].characteristics & IMAGE_SCN_CNT_CODE != 0 {
                     continue;
                 }
                 let name = object.section_name_at(si);
@@ -721,11 +620,8 @@ fn groups(inputs: &Inputs<'_, '_>) -> Vec<Vec<u8>> {
             }
             a
         });
-    let mut groups: Vec<Vec<u8>> = seen
-        .into_iter()
-        .filter(|(_, (_, joined))| *joined)
-        .map(|(group, _)| group.to_vec())
-        .collect();
+    let mut groups: Vec<Vec<u8>> =
+        seen.into_iter().filter(|(_, (_, joined))| *joined).map(|(group, _)| group.to_vec()).collect();
     groups.sort_unstable();
     groups
 }
@@ -766,10 +662,7 @@ fn detail(inputs: &Inputs<'_, '_>, oi: usize, object: &CoffObject<'_>) -> Object
             continue;
         }
         let name = object.symbol_name(symbol);
-        if !inputs
-            .definitions
-            .get(name)
-            .is_some_and(|d| d.is_source(oi, i))
+        if !inputs.definitions.get(name).is_some_and(|d| d.is_source(oi, i))
             || locals.get(i).is_none_or(|&rva| rva == NO_RVA)
         {
             continue;
@@ -784,31 +677,19 @@ fn detail(inputs: &Inputs<'_, '_>, oi: usize, object: &CoffObject<'_>) -> Object
             let placement = p.placements[oi][si];
             let out = &p.outsecs[placement.out.index()];
             let code = object.sections[si].characteristics & IMAGE_SCN_CNT_CODE != 0;
-            let slot_end =
-                out.rva + placement.off + bald_pe_write_plan::incremental_slot(object, si);
-            let next = externals
-                .get(at + 1)
-                .filter(|next| next.0 == si)
-                .map_or(slot_end, |next| next.1);
+            let slot_end = out.rva + placement.off + bald_pe_write_plan::incremental_slot(object, si);
+            let next = externals.get(at + 1).filter(|next| next.0 == si).map_or(slot_end, |next| next.1);
             Pinned {
                 key: name_key(object.symbol_name(&object.symbols[i])),
                 rva,
-                thunk_room: if code {
-                    next.min(slot_end).saturating_sub(rva)
-                } else {
-                    0
-                },
+                thunk_room: if code { next.min(slot_end).saturating_sub(rva) } else { 0 },
             }
         })
         .collect();
     ObjectDetail {
         sections,
         pinned,
-        pdb_state: inputs
-            .pdb_states
-            .get(oi)
-            .map(|state| pdb_state(state))
-            .unwrap_or_default(),
+        pdb_state: inputs.pdb_states.get(oi).map(|state| pdb_state(state)).unwrap_or_default(),
     }
 }
 
@@ -846,8 +727,7 @@ pub fn ordered_renames(prepared: &Prepared<'_>, objects: &[CoffObject<'_>]) -> b
         // Image-coordinate proofs cover generated tables without input storage.
         if matches!(name, b".idata" | b".didat" | b".edata")
             && objects.iter().all(|object| {
-                (0..object.sections.len())
-                    .all(|si| bald_pe_write_plan::canonical(object.section_name_at(si)) != name)
+                (0..object.sections.len()).all(|si| bald_pe_write_plan::canonical(object.section_name_at(si)) != name)
             })
         {
             continue;
@@ -858,18 +738,13 @@ pub fn ordered_renames(prepared: &Prepared<'_>, objects: &[CoffObject<'_>]) -> b
         {
             return false;
         }
-        if prepared
-            .placements
-            .iter()
-            .enumerate()
-            .any(|(owner, placements)| {
-                placements.iter().enumerate().any(|(si, placement)| {
-                    !placement.dropped
-                        && placement.out == merged.target
-                        && bald_pe_write_plan::canonical(objects[owner].section_name_at(si)) != name
-                })
+        if prepared.placements.iter().enumerate().any(|(owner, placements)| {
+            placements.iter().enumerate().any(|(si, placement)| {
+                !placement.dropped
+                    && placement.out == merged.target
+                    && bald_pe_write_plan::canonical(objects[owner].section_name_at(si)) != name
             })
-        {
+        }) {
             return false;
         }
     }

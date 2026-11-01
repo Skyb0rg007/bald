@@ -3,21 +3,18 @@
 use anyhow::Result;
 use bald_elf_abi::Rela;
 use bald_elf_types::{
-    R_386_8, R_386_16, R_386_32, R_386_32PLT, R_386_GOT32, R_386_GOT32X, R_386_GOTOFF, R_386_GOTPC,
-    R_386_NONE, R_386_PC8, R_386_PC16, R_386_PC32, R_386_PLT32, R_386_SIZE32, R_386_TLS_DESC_CALL,
-    R_386_TLS_GD, R_386_TLS_GD_32, R_386_TLS_GD_CALL, R_386_TLS_GD_POP, R_386_TLS_GD_PUSH,
-    R_386_TLS_GOTDESC, R_386_TLS_GOTIE, R_386_TLS_IE, R_386_TLS_IE_32, R_386_TLS_LDM,
-    R_386_TLS_LDM_32, R_386_TLS_LDM_CALL, R_386_TLS_LDM_POP, R_386_TLS_LDM_PUSH, R_386_TLS_LDO_32,
-    R_386_TLS_LE, R_386_TLS_LE_32, SHF_EXECINSTR, SHF_WRITE,
+    R_386_8, R_386_16, R_386_32, R_386_32PLT, R_386_GOT32, R_386_GOT32X, R_386_GOTOFF, R_386_GOTPC, R_386_NONE,
+    R_386_PC8, R_386_PC16, R_386_PC32, R_386_PLT32, R_386_SIZE32, R_386_TLS_DESC_CALL, R_386_TLS_GD, R_386_TLS_GD_32,
+    R_386_TLS_GD_CALL, R_386_TLS_GD_POP, R_386_TLS_GD_PUSH, R_386_TLS_GOTDESC, R_386_TLS_GOTIE, R_386_TLS_IE,
+    R_386_TLS_IE_32, R_386_TLS_LDM, R_386_TLS_LDM_32, R_386_TLS_LDM_CALL, R_386_TLS_LDM_POP, R_386_TLS_LDM_PUSH,
+    R_386_TLS_LDO_32, R_386_TLS_LE, R_386_TLS_LE_32, SHF_EXECINSTR, SHF_WRITE,
 };
 use bald_got_types::GotEntry;
 use bald_input_types::{FileId, GlobalId, ObjectFile};
 use bald_layout_placement::Placement;
 use bald_layout_types::ImportKind;
 use bald_reloc_records::Relocations;
-use bald_reloc_scan::{
-    GF_UNDEFINED_WEAK, ScanInputs, ScanResult, dynamic_pc32, ifunc_target, scan_eh_frame_absolute,
-};
+use bald_reloc_scan::{GF_UNDEFINED_WEAK, ScanInputs, ScanResult, dynamic_pc32, ifunc_target, scan_eh_frame_absolute};
 use bald_reloc_scan_loop::demands::Demands;
 use bald_reloc_scan_loop::{FileCx, Ifunc, RelocScan, Site, scan_file};
 
@@ -88,11 +85,7 @@ fn pc32_import(s: Site<'_>, global: GlobalId, writable: bool) -> Pc32 {
     if s.shared() {
         Pc32::Address
     } else if s.cx.common.lld {
-        if writable {
-            Pc32::Loader
-        } else {
-            Pc32::Address
-        }
+        if writable { Pc32::Loader } else { Pc32::Address }
     } else if !function && (s.cx.common.no_copy_reloc || flags & SHF_WRITE != 0) {
         Pc32::Loader
     } else if function && !s.cx.common.pic && flags & SHF_EXECINSTR != 0 {
@@ -135,13 +128,7 @@ impl RelocScan for I386 {
     }
 
     #[inline(always)]
-    fn scan(
-        &mut self,
-        rtype: u32,
-        s: &Site<'_>,
-        writable: &mut bool,
-        out: &mut Demands,
-    ) -> Result<usize> {
+    fn scan(&mut self, rtype: u32, s: &Site<'_>, writable: &mut bool, out: &mut Demands) -> Result<usize> {
         let shared = s.shared();
         match rtype {
             R_386_NONE | R_386_GOTPC => {}
@@ -178,8 +165,7 @@ impl RelocScan for I386 {
             R_386_GOTOFF | R_386_PC32 | R_386_PC16 | R_386_PC8
                 if s.cx.common.pic
                     && !s.cx.common.lld
-                    && ifunc_target(s.cx.obj, s.cx.global_flags, s.gidx(), s.target())
-                        .is_some() =>
+                    && ifunc_target(s.cx.obj, s.cx.global_flags, s.gidx(), s.target()).is_some() =>
             {
                 return Err(relative_ifunc_error(*s, rtype));
             }
@@ -199,7 +185,8 @@ impl RelocScan for I386 {
                     && !shared
                     && let Some(g) = s.interposable()
                     && (dynamic_pc32(s.cx.common.resolution, g)
-                        || (!s.cx.common.lld || *writable) && s.cx.global_flags[g.index()] & GF_UNDEFINED_WEAK != 0) =>
+                        || (!s.cx.common.lld || *writable)
+                            && s.cx.global_flags[g.index()] & GF_UNDEFINED_WEAK != 0) =>
             {
                 out.loader_word(s, g);
                 // Only unresolved weak words need the direct-zero settlement
@@ -217,9 +204,7 @@ impl RelocScan for I386 {
                 if shared
                     && s.alloc
                     && let Some(g) = s.interposable()
-                    && s.cx.global_flags[g.index()]
-                        & (GF_UNDEFINED_WEAK | bald_reloc_scan::GF_RELAXABLE)
-                        == 0 =>
+                    && s.cx.global_flags[g.index()] & (GF_UNDEFINED_WEAK | bald_reloc_scan::GF_RELAXABLE) == 0 =>
             {
                 out.loader_word(s, g);
             }
@@ -255,24 +240,19 @@ impl RelocScan for I386 {
                 if (!s.cx.common.pic
                     || (!s.shared()
                         && !s.cx.common.lld
-                        && s.cx.obj.sections[s.shndx].sh_flags & bald_elf_types::SHF_EXECINSTR
-                            != 0))
+                        && s.cx.obj.sections[s.shndx].sh_flags & bald_elf_types::SHF_EXECINSTR != 0))
                     && s.flags() & GF_UNDEFINED_WEAK != 0
                 {
                     // Match x86-64: data-only words need no loader name;
                     // a direct word also settles any GOT view to zero.
-                    if !s.cx.common.lld
-                        && s.cx.obj.sections[s.shndx].sh_flags & bald_elf_types::SHF_EXECINSTR != 0
-                    {
+                    if !s.cx.common.lld && s.cx.obj.sections[s.shndx].sh_flags & bald_elf_types::SHF_EXECINSTR != 0 {
                         out.import(global, ImportKind::WeakCodeZero);
                     }
                 } else if s.cx.common.pic
                     || *writable
                     || (!s.cx.common.lld
                         && s.cx.common.no_copy_reloc
-                        && s.dso().is_some_and(|g| {
-                            !bald_reloc_scan::dynamic_pc32(s.cx.common.resolution, g)
-                        }))
+                        && s.dso().is_some_and(|g| !bald_reloc_scan::dynamic_pc32(s.cx.common.resolution, g)))
                 {
                     out.import(global, ImportKind::AbsRef);
                 } else if let Some(g) = s.dso() {
@@ -311,9 +291,7 @@ impl RelocScan for I386 {
             // Without a base register (`movl foo@GOT, %eax`) the field is
             // the slot's absolute address, which a PIC image does not have.
             R_386_GOT32 | R_386_GOT32X => {
-                if s.cx.common.pic
-                    && !bald_elf_i386::got32_has_base(s.section_bytes()?, s.rela.r_offset)
-                {
+                if s.cx.common.pic && !bald_elf_i386::got32_has_base(s.section_bytes()?, s.rela.r_offset) {
                     return Err(bald_reloc_scan::pic_error(
                         bald_elf_i386::rtype_name,
                         s.cx.obj,
@@ -346,19 +324,12 @@ impl RelocScan for I386 {
             R_386_TLS_IE | R_386_TLS_GOTIE => {
                 out.tp_offset(s);
                 if rtype == R_386_TLS_IE && s.cx.common.pic && s.alloc {
-                    out.absolute
-                        .push(bald_input_types::SectionRelocationId::from_usize_unchecked(
-                            s.shndx, s.index,
-                        ));
+                    out.absolute.push(bald_input_types::SectionRelocationId::from_usize_unchecked(s.shndx, s.index));
                 }
             }
             // `@gottpoff`: code subtracts the slot from the thread pointer,
             // so it holds the offset negated.
-            R_386_TLS_IE_32 => out.slot(
-                GotEntry::NegTpOff(s.got_target()),
-                s.interposable(),
-                ImportKind::Tls,
-            ),
+            R_386_TLS_IE_32 => out.slot(GotEntry::NegTpOff(s.got_target()), s.interposable(), ImportKind::Tls),
             // General dynamic: a two-word tls_index the loader fills,
             // read by __tls_get_addr.
             // An executable relaxes a local thread-local's sequence (and
@@ -368,26 +339,16 @@ impl RelocScan for I386 {
             // (GNU ld and lld): a slot of the negated TP offset.
             R_386_TLS_GD | R_386_TLS_LDM
                 if !shared
-                    && bald_i386_tls::relaxable(
-                        s.section_bytes()?,
-                        s.relas,
-                        s.index,
-                        |symbol| {
-                            s.cx.obj.symbols.get(symbol as usize).is_some_and(|symbol| {
-                                let name = s.cx.obj.sym_name_tail(symbol);
-                                name.starts_with(b"___tls_get_addr\0")
-                                    || name.starts_with(b"___tls_get_addr@")
-                            })
-                        },
-                    )
+                    && bald_i386_tls::relaxable(s.section_bytes()?, s.relas, s.index, |symbol| {
+                        s.cx.obj.symbols.get(symbol as usize).is_some_and(|symbol| {
+                            let name = s.cx.obj.sym_name_tail(symbol);
+                            name.starts_with(b"___tls_get_addr\0") || name.starts_with(b"___tls_get_addr@")
+                        })
+                    })
                     .is_some() =>
             {
                 if rtype == R_386_TLS_GD && s.interposable().is_some() {
-                    out.slot(
-                        GotEntry::NegTpOff(s.got_target()),
-                        s.interposable(),
-                        ImportKind::Tls,
-                    );
+                    out.slot(GotEntry::NegTpOff(s.got_target()), s.interposable(), ImportKind::Tls);
                 }
                 return Ok(1);
             }
@@ -398,17 +359,15 @@ impl RelocScan for I386 {
             // the loader fills (R_386_TLS_DESC). An executable relaxes the
             // sequence, as GNU ld and lld do: to initial-exec, a slot of the
             // TP offset, for an import; to local-exec, no slot, for its own.
-            R_386_TLS_GOTDESC if shared => out.slot(
-                GotEntry::TlsDesc(s.got_target()),
-                s.interposable(),
-                ImportKind::Tls,
-            ),
+            R_386_TLS_GOTDESC if shared => {
+                out.slot(GotEntry::TlsDesc(s.got_target()), s.interposable(), ImportKind::Tls)
+            }
             R_386_TLS_GOTDESC if s.interposable().is_some() => out.tp_offset(s),
             R_386_TLS_GOTDESC => {}
             // The pieces of the GD/LD/TLSDESC call sequences that carry no
             // value of their own.
-            R_386_TLS_GD_PUSH | R_386_TLS_GD_CALL | R_386_TLS_GD_POP | R_386_TLS_LDM_PUSH
-            | R_386_TLS_LDM_CALL | R_386_TLS_LDM_POP | R_386_TLS_DESC_CALL => {}
+            R_386_TLS_GD_PUSH | R_386_TLS_GD_CALL | R_386_TLS_GD_POP | R_386_TLS_LDM_PUSH | R_386_TLS_LDM_CALL
+            | R_386_TLS_LDM_POP | R_386_TLS_DESC_CALL => {}
             other => {
                 return Err(bald_error::unsupported(format!(
                     "{}: {} is not implemented for i386",
@@ -425,28 +384,14 @@ impl RelocScan for I386 {
     #[inline]
     fn eh_frame(&mut self, cx: &FileCx<'_>, shndx: usize, out: &mut Demands) -> Result<()> {
         if cx.common.pic && !cx.common.lld {
-            return bald_reloc_scan_loop::scan_eh_frame(
-                cx,
-                shndx,
-                out,
-                bald_elf_i386::rtype_name,
-                |rtype| {
-                    if rtype == R_386_32 {
-                        bald_reloc_scan_loop::EhField::Absolute
-                    } else {
-                        bald_reloc_scan_loop::EhField::Other
-                    }
-                },
-            );
+            return bald_reloc_scan_loop::scan_eh_frame(cx, shndx, out, bald_elf_i386::rtype_name, |rtype| {
+                if rtype == R_386_32 {
+                    bald_reloc_scan_loop::EhField::Absolute
+                } else {
+                    bald_reloc_scan_loop::EhField::Other
+                }
+            });
         }
-        scan_eh_frame_absolute(
-            cx.common,
-            cx.common.pic,
-            cx.obj,
-            cx.file,
-            shndx,
-            R_386_32,
-            &mut out.imports,
-        )
+        scan_eh_frame_absolute(cx.common, cx.common.pic, cx.obj, cx.file, shndx, R_386_32, &mut out.imports)
     }
 }

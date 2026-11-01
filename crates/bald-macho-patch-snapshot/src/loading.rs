@@ -13,11 +13,7 @@ pub struct Loading {
 }
 
 impl Loading {
-    pub const UNKNOWN: Self = Self {
-        fingerprint: 0,
-        objc: true,
-        autolink: true,
-    };
+    pub const UNKNOWN: Self = Self { fingerprint: 0, objc: true, autolink: true };
 
     /// Read only the bounded load commands, without parsing body bytes,
     /// relocations or symbols. Section geometry is not a loading dependency.
@@ -30,8 +26,7 @@ impl Loading {
             match command.cmd {
                 LC_LINKER_OPTION => {
                     autolink = true;
-                    fingerprint = (fingerprint.rotate_left(27) ^ probe_hash(bytes))
-                        .wrapping_mul(0x0000_0100_0000_01B3);
+                    fingerprint = (fingerprint.rotate_left(27) ^ probe_hash(bytes)).wrapping_mul(0x0000_0100_0000_01B3);
                 }
                 LC_SEGMENT_64 => {
                     let count = read_u32_le(bytes, 64)? as usize;
@@ -44,10 +39,6 @@ impl Loading {
                 _ => {}
             }
         }
-        Some(Self {
-            fingerprint,
-            objc,
-            autolink,
-        })
+        Some(Self { fingerprint, objc, autolink })
     }
 }

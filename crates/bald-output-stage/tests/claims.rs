@@ -17,11 +17,7 @@ fn barrier_controlled_alias_claims_survive_failure_and_publication() {
             let handles: Vec<_> = (0..8)
                 .map(|index| {
                     let barrier = barrier.clone();
-                    let path = if index % 2 == 0 {
-                        output.clone()
-                    } else {
-                        alias.join("out")
-                    };
+                    let path = if index % 2 == 0 { output.clone() } else { alias.join("out") };
                     scope.spawn(move || {
                         let staging = Staging::default();
                         barrier.wait();
@@ -55,10 +51,7 @@ fn barrier_controlled_alias_claims_survive_failure_and_publication() {
                     })
                 })
                 .collect();
-            handles
-                .into_iter()
-                .map(|h| h.join().unwrap())
-                .collect::<Vec<_>>()
+            handles.into_iter().map(|h| h.join().unwrap()).collect::<Vec<_>>()
         });
         let mut keys: Vec<_> = claims.iter().map(|(_, key)| key).collect();
         keys.sort();
@@ -71,9 +64,6 @@ fn barrier_controlled_alias_claims_survive_failure_and_publication() {
             retry.working_path(&output).unwrap(),
             bald_output_stage::working_path_of(&output, std::process::id()).unwrap()
         );
-        assert_eq!(
-            std::fs::read(directory.path().join("unrelated")).unwrap(),
-            b"keep"
-        );
+        assert_eq!(std::fs::read(directory.path().join("unrelated")).unwrap(), b"keep");
     }
 }

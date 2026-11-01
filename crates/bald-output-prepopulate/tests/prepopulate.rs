@@ -25,17 +25,11 @@ fn prepared_existing_output_survives_abort_and_retains_its_inode() {
     };
     let inode = fs::metadata(&path).unwrap().ino();
     let abandoned = OutputTransaction::default();
-    drop(
-        LayoutPrepopulate::start(abandoned.staging(), &path, (4 << 20, 4 << 20), 4, false)
-            .unwrap()
-            .unwrap(),
-    );
+    drop(LayoutPrepopulate::start(abandoned.staging(), &path, (4 << 20, 4 << 20), 4, false).unwrap().unwrap());
     assert_eq!(fs::read(&path).unwrap(), bytes);
     let transaction = OutputTransaction::default();
     let prepared =
-        LayoutPrepopulate::start(transaction.staging(), &path, (4 << 20, 4 << 20), 4, false)
-            .unwrap()
-            .unwrap();
+        LayoutPrepopulate::start(transaction.staging(), &path, (4 << 20, 4 << 20), 4, false).unwrap().unwrap();
     let (file, map, reused) = prepared.finish(&transaction).unwrap().unwrap();
     assert!(reused);
     assert_eq!(file.metadata().unwrap().ino(), inode);
@@ -50,9 +44,7 @@ fn preparation_rejects_replaced_output_without_deleting_replacement() {
         return;
     };
     let transaction = OutputTransaction::default();
-    let prepared = LayoutPrepopulate::start(transaction.staging(), &path, (8192, 8192), 2, false)
-        .unwrap()
-        .unwrap();
+    let prepared = LayoutPrepopulate::start(transaction.staging(), &path, (8192, 8192), 2, false).unwrap().unwrap();
     // Another process replaces the file being prepared.
     let working = transaction.staging().working_path(&path).unwrap();
     fs::rename(&working, directory.path().join("old")).unwrap();

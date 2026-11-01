@@ -12,11 +12,7 @@ fn put64(bytes: &mut [u8], at: usize, value: u64) {
 
 fn object(slim: bool) -> Vec<u8> {
     let names = b"\0.shstrtab\0.strtab\0.symtab\0.gnu.lto_.opts\0";
-    let strings: &[u8] = if slim {
-        b"\0__gnu_lto_slim\0"
-    } else {
-        b"\0entry\0"
-    };
+    let strings: &[u8] = if slim { b"\0__gnu_lto_slim\0" } else { b"\0entry\0" };
     let mut bytes = vec![0; 384];
     bytes[..7].copy_from_slice(b"\x7fELF\x02\x01\x01");
     put16(&mut bytes, 16, 1);
@@ -72,10 +68,7 @@ fn member<'a>(name: &'a str, data: &'a [u8], meta: &'a [GsymMeta]) -> MemberUnit
 #[test]
 fn one_and_two_workers_preserve_selected_order_prehashes_and_pipeline_origins() {
     for workers in [1, 2] {
-        let pool = rayon::ThreadPoolBuilder::new()
-            .num_threads(workers)
-            .build()
-            .unwrap();
+        let pool = rayon::ThreadPoolBuilder::new().num_threads(workers).build().unwrap();
         pool.install(|| {
             for raw in [false, true] {
                 for pipelined in [false, true] {
@@ -95,22 +88,14 @@ fn one_and_two_workers_preserve_selected_order_prehashes_and_pipeline_origins() 
                     let result = if raw {
                         materialize_selected_raw(
                             &storage,
-                            vec![
-                                RawInput::Object(eager),
-                                RawInput::Member(&dead),
-                                RawInput::Member(&live),
-                            ],
+                            vec![RawInput::Object(eager), RawInput::Member(&dead), RawInput::Member(&live)],
                             &[true, false, true],
                             pipelined.then_some(&pre),
                         )
                     } else {
                         materialize_pre_indexed(
                             &storage,
-                            vec![
-                                LoadedFile::Eager(eager),
-                                LoadedFile::Lazy(&dead),
-                                LoadedFile::Lazy(&live),
-                            ],
+                            vec![LoadedFile::Eager(eager), LoadedFile::Lazy(&dead), LoadedFile::Lazy(&live)],
                             &[true, false, true],
                             pipelined.then_some(&pre),
                         )
@@ -123,10 +108,7 @@ fn one_and_two_workers_preserve_selected_order_prehashes_and_pipeline_origins() 
                     assert_eq!(parsed.name, "lib.a(live.o)");
                     assert_eq!(parsed.origin.rank(), 7);
                     assert_eq!(parsed.origin.archive_name_len(), 5);
-                    assert_eq!(
-                        parsed.origin.file_names(parsed.name),
-                        ("lib.a", Some("live.o"))
-                    );
+                    assert_eq!(parsed.origin.file_names(parsed.name), ("lib.a", Some("live.o")));
                     assert!(std::ptr::eq(parsed.gsym_meta, scan.metadata));
                     if let Some(prepared) = prepared {
                         assert!(std::ptr::eq(parsed, prepared));
@@ -140,10 +122,7 @@ fn one_and_two_workers_preserve_selected_order_prehashes_and_pipeline_origins() 
 #[test]
 fn malformed_members_report_first_selected_error_in_both_collection_modes() {
     for workers in [1, 2] {
-        let pool = rayon::ThreadPoolBuilder::new()
-            .num_threads(workers)
-            .build()
-            .unwrap();
+        let pool = rayon::ThreadPoolBuilder::new().num_threads(workers).build().unwrap();
         pool.install(|| {
             for raw in [false, true] {
                 for pipelined in [false, true] {
@@ -152,14 +131,8 @@ fn malformed_members_report_first_selected_error_in_both_collection_modes() {
                     let second = member("lib.a(second.o)", b"second malformed ELF", &[]);
                     let pre = PreParsed::new(2);
                     if pipelined {
-                        assert!(
-                            pre.fill(&storage, 0, first.name, first.data, (5, 7))
-                                .is_none()
-                        );
-                        assert!(
-                            pre.fill(&storage, 1, second.name, second.data, (5, 7))
-                                .is_none()
-                        );
+                        assert!(pre.fill(&storage, 0, first.name, first.data, (5, 7)).is_none());
+                        assert!(pre.fill(&storage, 1, second.name, second.data, (5, 7)).is_none());
                     }
                     let result = if raw {
                         materialize_selected_raw(

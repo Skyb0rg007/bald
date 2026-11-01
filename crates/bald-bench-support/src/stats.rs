@@ -5,11 +5,7 @@ pub fn median(values: &[f64]) -> f64 {
     let mut values = values.to_vec();
     values.sort_unstable_by(f64::total_cmp);
     let middle = values.len() / 2;
-    if values.len().is_multiple_of(2) {
-        (values[middle - 1] + values[middle]) / 2.0
-    } else {
-        values[middle]
-    }
+    if values.len().is_multiple_of(2) { (values[middle - 1] + values[middle]) / 2.0 } else { values[middle] }
 }
 
 /// Upper order-statistic rank, with P(Binomial(n, 1/2) >= rank) <= alpha.
@@ -36,11 +32,7 @@ pub fn bounds(log_ratios: &[f64], alpha: f64) -> (f64, f64, f64) {
     }
     let mut values = log_ratios.to_vec();
     values.sort_unstable_by(f64::total_cmp);
-    (
-        point,
-        values[values.len() - rank].exp(),
-        values[rank - 1].exp(),
-    )
+    (point, values[values.len() - rank].exp(), values[rank - 1].exp())
 }
 
 /// Stable SplitMix64/Fisher-Yates schedule; raw orders are also saved in reports.
@@ -121,15 +113,7 @@ mod tests {
                 assert!((x - ratio).abs() < 1e-12);
             }
         }
-        let mixed: Vec<_> = (0..48)
-            .map(|i| {
-                if i % 2 == 0 {
-                    0.96_f64.ln()
-                } else {
-                    1.04_f64.ln()
-                }
-            })
-            .collect();
+        let mixed: Vec<_> = (0..48).map(|i| if i % 2 == 0 { 0.96_f64.ln() } else { 1.04_f64.ln() }).collect();
         let (_, low, high) = bounds(&mixed, 0.025);
         assert!((low - 0.96).abs() < 1e-12 && (high - 1.04).abs() < 1e-12);
     }
@@ -148,8 +132,7 @@ mod tests {
                         assert_eq!(
                             orders
                                 .iter()
-                                .filter(|o| o.iter().position(|x| *x == a)
-                                    < o.iter().position(|x| *x == b))
+                                .filter(|o| o.iter().position(|x| *x == a) < o.iter().position(|x| *x == b))
                                 .count(),
                             arms
                         );

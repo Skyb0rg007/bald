@@ -35,20 +35,14 @@ impl BodyOwners {
         }
         let kinds: Vec<_> = outputs.iter().map(|o| kind(o.flags)).collect();
         let mut primary = FxHashMap::default();
-        for (index, output) in outputs
-            .iter()
-            .enumerate()
-            .filter(|(_, o)| o.script_name_primary)
-        {
+        for (index, output) in outputs.iter().enumerate().filter(|(_, o)| o.script_name_primary) {
             primary.entry(output.name.as_ref()).or_insert(kinds[index]);
         }
         let commands = script
             .commands()
             .iter()
             .map(|command| match command {
-                Command::Output(output) => {
-                    primary.get(output.name.as_bytes()).copied().unwrap_or(0)
-                }
+                Command::Output(output) => primary.get(output.name.as_bytes()).copied().unwrap_or(0),
                 Command::Assign(_) | Command::Discard(_) | Command::Assert(..) => 0,
             })
             .collect();
@@ -61,20 +55,13 @@ impl BodyOwners {
                 first[usize::from(kinds[index])] = Some(index);
             }
         }
-        Some(Self {
-            commands,
-            kinds,
-            following,
-            first,
-        })
+        Some(Self { commands, kinds, following, first })
     }
     pub(super) fn owner(&self, command: usize, previous: Option<usize>) -> Option<usize> {
         let kind = usize::from(self.commands[command]);
         if previous.is_some_and(|index| usize::from(self.kinds[index]) == kind) {
             return previous;
         }
-        previous
-            .map_or(self.first[kind], |index| self.following[index][kind])
-            .or(previous)
+        previous.map_or(self.first[kind], |index| self.following[index][kind]).or(previous)
     }
 }

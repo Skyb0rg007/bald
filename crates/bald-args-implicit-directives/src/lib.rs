@@ -45,20 +45,12 @@ pub fn apply(
     elf.linking.no_define_common |= script.inhibit_common;
     elf.script.force_group_allocation |= script.force_group_allocation;
     if elf.linking.no_define_common && !common.shared {
-        bail!(
-            "{}: INHIBIT_COMMON_ALLOCATION requires -shared",
-            script.path
-        );
+        bail!("{}: INHIBIT_COMMON_ALLOCATION requires -shared", script.path);
     }
     for group in std::mem::take(&mut script.no_cross_refs) {
-        elf.linking.no_cross_refs.push((
-            group.to_only,
-            group
-                .sections
-                .into_iter()
-                .map(|name| name.into_bytes())
-                .collect(),
-        ));
+        elf.linking
+            .no_cross_refs
+            .push((group.to_only, group.sections.into_iter().map(|name| name.into_bytes()).collect()));
     }
     if !script.version.is_empty() {
         let text = std::mem::take(&mut script.version);
@@ -77,10 +69,8 @@ pub fn apply(
             let text = text.join(&b'\n');
             match &mut elf.dynamic.version_script {
                 Some(version) => version.append_bytes(&text),
-                None => {
-                    bald_version_script::VersionScript::parse_bytes_with(&text, elf.linking.ld_lld)
-                        .map(|version| elf.dynamic.version_script = Some(version))
-                }
+                None => bald_version_script::VersionScript::parse_bytes_with(&text, elf.linking.ld_lld)
+                    .map(|version| elf.dynamic.version_script = Some(version)),
             }
         };
         result.with_context(|| format!("{}: VERSION", script.path))?;
@@ -125,31 +115,19 @@ fn selected_target(
     format: &bald_script_types::OutputFormat,
     big: Option<bool>,
 ) -> Result<Option<&str>> {
-    let name = format
-        .selected_text(big)
-        .map_err(|error| error.into_anyhow())?;
+    let name = format.selected_text(big).map_err(|error| error.into_anyhow())?;
     // Explicit uniform raw extensions were already applied during argument parsing.
-    Ok((!explicit
-        || !format.uniform()
-        || bald_args_elf_formats::RawFormat::from_name(name).is_none())
-    .then_some(name))
+    Ok((!explicit || !format.uniform() || bald_args_elf_formats::RawFormat::from_name(name).is_none()).then_some(name))
 }
 
-fn format_replay<'script>(
-    elf: &ElfArgs,
-    scripts: &'script [ImplicitScript],
-) -> Result<FormatReplay<'script>> {
+fn format_replay<'script>(elf: &ElfArgs, scripts: &'script [ImplicitScript]) -> Result<FormatReplay<'script>> {
     if !elf.linking.ld_lld {
         return Ok(FormatReplay::Keep);
     }
     let mut replay = FormatReplay::Keep;
     for script in scripts {
         if let Some((explicit, format)) = &script.output_format {
-            replay = FormatReplay::Replace(selected_target(
-                *explicit,
-                format,
-                elf.optimization.big_endian,
-            )?);
+            replay = FormatReplay::Replace(selected_target(*explicit, format, elf.optimization.big_endian)?);
             if matches!(replay, FormatReplay::Replace(Some(_))) {
                 break;
             }
@@ -168,11 +146,7 @@ pub enum Replay {
 /// Check borrowed effects before cloning complete common/ELF/layout arguments.
 /// Legacy target names have already served input validation; only typed replay
 /// changes the selected output constraint here, exactly as `apply` does.
-pub fn replay(
-    common: &CommonArgs<'_>,
-    elf: &ElfArgs,
-    scripts: &[ImplicitScript],
-) -> Result<Replay> {
+pub fn replay(common: &CommonArgs<'_>, elf: &ElfArgs, scripts: &[ImplicitScript]) -> Result<Replay> {
     if scripts.iter().any(ImplicitScript::has_other_directives)
         || elf.linking.no_define_common && !common.shared
         || elf.script.cli_script_order.is_some()
@@ -192,31 +166,19 @@ pub fn replay(
             .filter_map(|script| script.bindings.as_ref())
             .any(|bindings| bald_input_script::registration::applies_to(sections, bindings))
     {
-        return Ok(
-            if scripts.iter().any(|script| script.output_format.is_some()) {
-                Replay::Directives
-            } else {
-                Replay::Bindings
-            },
-        );
+        return Ok(if scripts.iter().any(|script| script.output_format.is_some()) {
+            Replay::Directives
+        } else {
+            Replay::Bindings
+        });
     }
-    Ok(if formats_change {
-        Replay::Directives
-    } else {
-        Replay::None
-    })
+    Ok(if formats_change { Replay::Directives } else { Replay::None })
 }
 
 /// LLD validates each --version-script file before merging node indexes.
-pub fn version_files(
-    texts: &[Vec<u8>],
-    lld: bool,
-) -> anyhow::Result<bald_version_script::VersionScript> {
+pub fn version_files(texts: &[Vec<u8>], lld: bool) -> anyhow::Result<bald_version_script::VersionScript> {
     if !lld {
-        return Ok(bald_version_script::VersionScript::parse_bytes_with(
-            &texts.join(b"\n".as_slice()),
-            false,
-        )?);
+        return Ok(bald_version_script::VersionScript::parse_bytes_with(&texts.join(b"\n".as_slice()), false)?);
     }
     let mut files = texts.iter();
     let mut script = match files.next() {
@@ -231,24 +193,11 @@ pub fn version_files(
 
 /// GNU freezes extraction roots before it opens positional script inputs.
 pub fn capture_entry(common: &CommonArgs<'_>, elf: &mut ElfArgs, scripts: &[ImplicitScript]) {
-    if elf.linking.ld_lld
-        || common.entry_explicit
-        || !scripts.iter().any(|script| script.entry.is_some())
-    {
+    if elf.linking.ld_lld || common.entry_explicit || !scripts.iter().any(|script| script.entry.is_some()) {
         return;
     }
-    let default_script = elf
-        .script
-        .script_sections
-        .as_deref()
-        .is_none_or(|s| s.insert().is_some());
+    let default_script = elf.script.script_sections.as_deref().is_none_or(|s| s.insert().is_some());
     let root = (common.entry_from_script || default_script && !elf.output_kind.is_shared())
         .then(|| common.entry_name().into());
-    elf.script
-        .cli_script_order
-        .get_or_insert_default()
-        .opening
-        .get_or_insert_default()
-        .entry
-        .get_or_insert(root);
+    elf.script.cli_script_order.get_or_insert_default().opening.get_or_insert_default().entry.get_or_insert(root);
 }

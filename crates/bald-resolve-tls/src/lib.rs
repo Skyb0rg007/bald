@@ -45,9 +45,9 @@ pub fn diagnose_tls_mismatches(
                 // An untyped label in a TLS section is a TLS definition.
                 symbol.sym_type() == STT_TLS
                     || (symbol.sym_type() == STT_NOTYPE
-                        && file.sym_real_section(index).is_some_and(|section| {
-                            file.sections[section.index()].sh_flags & SHF_TLS != 0
-                        }))
+                        && file
+                            .sym_real_section(index)
+                            .is_some_and(|section| file.sections[section.index()].sh_flags & SHF_TLS != 0))
             }
             Definition::Dynamic { sym_type, .. } => {
                 if lld && sym_type == STT_NOTYPE {
@@ -64,14 +64,7 @@ pub fn diagnose_tls_mismatches(
             | Definition::DiscardedCommon { .. } => continue,
         };
         if tls_mismatch(global.tls, definition_is_tls) {
-            pending.insert(
-                id.get(),
-                Mismatch {
-                    definition_is_tls,
-                    reference: None,
-                    common: None,
-                },
-            );
+            pending.insert(id.get(), Mismatch { definition_is_tls, reference: None, common: None });
         }
     }
     if pending.is_empty() {
@@ -93,17 +86,12 @@ pub fn diagnose_tls_mismatches(
                     && symbol.sym_type() == STT_NOTYPE
                     && file
                         .sym_real_section(first + offset)
-                        .is_some_and(|section| {
-                            file.sections[section.index()].sh_flags & SHF_TLS != 0
-                        }));
+                        .is_some_and(|section| file.sections[section.index()].sh_flags & SHF_TLS != 0));
             if mismatch.reference.is_none() && is_tls != mismatch.definition_is_tls {
                 mismatch.reference = Some((file_index, !symbol.is_undef()));
             }
             // A merged COMMON is named after a copy of its own TLS-ness.
-            if symbol.is_common()
-                && mismatch.common.is_none()
-                && is_tls == mismatch.definition_is_tls
-            {
+            if symbol.is_common() && mismatch.common.is_none() && is_tls == mismatch.definition_is_tls {
                 mismatch.common = Some(file_index);
             }
         }
@@ -135,18 +123,16 @@ pub fn diagnose_tls_mismatches(
                 let index = symbol.sym.index();
                 let section = match file.sym_real_section(index) {
                     Some(section) => {
-                        String::from_utf8_lossy(file.section_name(&file.sections[section.index()]))
-                            .into_owned()
+                        String::from_utf8_lossy(file.section_name(&file.sections[section.index()])).into_owned()
                     }
                     None if file.symbols[index].st_shndx == SHN_ABS => "*ABS*".to_owned(),
                     None => "*UND*".to_owned(),
                 };
                 format!("{} section {section}", file.name)
             }
-            Definition::Dynamic { source, .. } => source
-                .dso()
-                .map_or("<unknown>", |dso| dsos[dso.index()].name.as_str())
-                .to_owned(),
+            Definition::Dynamic { source, .. } => {
+                source.dso().map_or("<unknown>", |dso| dsos[dso.index()].name.as_str()).to_owned()
+            }
             Definition::Absolute { .. } => "a --just-symbols file section *ABS*".to_owned(),
             Definition::Common { .. }
             | Definition::LinkerDefined
@@ -157,23 +143,13 @@ pub fn diagnose_tls_mismatches(
             }
         };
         let name = diagnostics.symbol(global.name);
-        let reference = dynamic_reference.map_or_else(
-            || file_name(mismatch.reference.map(|(index, _)| index)),
-            |dso| dso.name.as_str(),
-        );
-        let kind = if mismatch.reference.is_some_and(|(_, defined)| defined) {
-            "definition"
-        } else {
-            "reference"
-        };
+        let reference = dynamic_reference
+            .map_or_else(|| file_name(mismatch.reference.map(|(index, _)| index)), |dso| dso.name.as_str());
+        let kind = if mismatch.reference.is_some_and(|(_, defined)| defined) { "definition" } else { "reference" };
         errors.push(if mismatch.definition_is_tls {
-            format!(
-                "{name}: TLS definition in {definition} mismatches non-TLS {kind} in {reference}"
-            )
+            format!("{name}: TLS definition in {definition} mismatches non-TLS {kind} in {reference}")
         } else {
-            format!(
-                "{name}: TLS {kind} in {reference} mismatches non-TLS definition in {definition}"
-            )
+            format!("{name}: TLS {kind} in {reference} mismatches non-TLS definition in {definition}")
         });
     }
 }
@@ -190,11 +166,7 @@ pub fn diagnose_shared_tls(
         return;
     }
     let mut conflicts = FxHashMap::default();
-    for (tls_index, tls) in dsos
-        .iter()
-        .enumerate()
-        .filter(|(_, dso)| dso.has_tls_definitions)
-    {
+    for (tls_index, tls) in dsos.iter().enumerate().filter(|(_, dso)| dso.has_tls_definitions) {
         for (&name, symbol) in &tls.defs {
             if symbol.sym_type != STT_TLS {
                 continue;
@@ -205,16 +177,11 @@ pub fn diagnose_shared_tls(
                 }
                 let first = tls_index.min(other_index);
                 if dsos[first].as_needed
-                    && kept.is_some_and(|kept| {
-                        !kept.contains(&bald_input_types::DsoId::from_usize_unchecked(first))
-                    })
+                    && kept.is_some_and(|kept| !kept.contains(&bald_input_types::DsoId::from_usize_unchecked(first)))
                 {
                     continue;
                 }
-                if other
-                    .definition(name)
-                    .is_some_and(|symbol| symbol.sym_type != STT_TLS)
-                {
+                if other.definition(name).is_some_and(|symbol| symbol.sym_type != STT_TLS) {
                     conflicts
                         .entry(name)
                         .and_modify(|old: &mut (usize, usize)| {
@@ -234,14 +201,9 @@ pub fn diagnose_shared_tls(
     // definition do not revive that ignored definition as a provider.
     for global in globals {
         match global.def {
-            Definition::Dynamic {
-                source, sym_type, ..
-            } => {
+            Definition::Dynamic { source, sym_type, .. } => {
                 if let Some(winner) = source.dso() {
-                    if conflicts
-                        .get(global.name)
-                        .is_some_and(|&(tls, plain)| tls.min(plain) < winner.index())
-                    {
+                    if conflicts.get(global.name).is_some_and(|&(tls, plain)| tls.min(plain) < winner.index()) {
                         conflicts.remove(global.name);
                     } else if let Some(pair) = conflicts.get_mut(global.name) {
                         if sym_type == STT_TLS {

@@ -34,29 +34,16 @@ pub fn prepare<'ctx, 'a>(input: LiveInputs<'ctx, 'a>) -> Result<Prepared<'ctx, '
             "{}: must specify -mwasm64 to process wasm64 object files",
             member(&object.name)
         );
-        ensure!(
-            object.memory64 == memory64,
-            "memory width mismatch in {}",
-            member(&object.name)
-        );
+        ensure!(object.memory64 == memory64, "memory width mismatch in {}", member(&object.name));
     }
     // The final table ABI is selected after dead code is removed.
     let table64 = memory64;
     for library in &libraries {
-        ensure!(
-            library.memory64 == memory64,
-            "memory width mismatch in shared library {}",
-            library.name
-        );
+        ensure!(library.memory64 == memory64, "memory width mismatch in shared library {}", library.name);
     }
     let pointer_type = if memory64 { 0x7e } else { 0x7f };
     if !opts.relocatable {
-        for (name, kind) in [
-            (opts.stack_pointer_name(), 2),
-            ("__memory_base", 2),
-            ("__table_base", 2),
-            (INDIRECT, 5),
-        ] {
+        for (name, kind) in [(opts.stack_pointer_name(), 2), ("__memory_base", 2), ("__table_base", 2), (INDIRECT, 5)] {
             let synthesized = if name == INDIRECT {
                 objects
                     .iter()
@@ -64,9 +51,10 @@ pub fn prepare<'ctx, 'a>(input: LiveInputs<'ctx, 'a>) -> Result<Prepared<'ctx, '
                     .any(|(i, o)| active[i] && o.tables.iter().any(|table| table.name == INDIRECT))
             } else if matches!(name, "__memory_base" | "__table_base") {
                 opts.pic()
-                    || objects.iter().enumerate().any(|(i, o)| {
-                        active[i] && o.symbols.iter().any(|s| s.name == name && s.kind == 2)
-                    })
+                    || objects
+                        .iter()
+                        .enumerate()
+                        .any(|(i, o)| active[i] && o.symbols.iter().any(|s| s.name == name && s.kind == 2))
             } else {
                 true
             };
@@ -78,11 +66,7 @@ pub fn prepare<'ctx, 'a>(input: LiveInputs<'ctx, 'a>) -> Result<Prepared<'ctx, '
             }
         }
     }
-    let address_limit = if memory64 {
-        u64::MAX
-    } else {
-        u64::from(u32::MAX)
-    };
+    let address_limit = if memory64 { u64::MAX } else { u64::from(u32::MAX) };
     let mut linker_names: BTreeSet<String> = [
         "__heap_base",
         "__heap_end",
@@ -97,13 +81,7 @@ pub fn prepare<'ctx, 'a>(input: LiveInputs<'ctx, 'a>) -> Result<Prepared<'ctx, '
     .map(str::to_owned)
     .collect();
     if opts.pic() {
-        for name in [
-            "__heap_base",
-            "__heap_end",
-            "__stack_low",
-            "__stack_high",
-            "__global_base",
-        ] {
+        for name in ["__heap_base", "__heap_end", "__stack_low", "__stack_high", "__global_base"] {
             linker_names.remove(name);
         }
     }
@@ -120,9 +98,7 @@ pub fn prepare<'ctx, 'a>(input: LiveInputs<'ctx, 'a>) -> Result<Prepared<'ctx, '
     for (_, object) in objects.iter().enumerate().filter(|(i, _)| active[*i]) {
         for section in &object.data_names {
             if !section.is_empty()
-                && section
-                    .bytes()
-                    .all(|c| c.is_ascii_alphanumeric() || c == b'_')
+                && section.bytes().all(|c| c.is_ascii_alphanumeric() || c == b'_')
                 && !section.as_bytes()[0].is_ascii_digit()
             {
                 for prefix in ["__start_", "__stop_"] {
@@ -164,10 +140,7 @@ pub fn prepare<'ctx, 'a>(input: LiveInputs<'ctx, 'a>) -> Result<Prepared<'ctx, '
         }
     }
     let mut resolution_cache = bald_wasm_values::values::ResolutionCache::new(
-        objects
-            .iter()
-            .enumerate()
-            .map(|(i, o)| if active[i] { o.symbols.len() } else { 0 }),
+        objects.iter().enumerate().map(|(i, o)| if active[i] { o.symbols.len() } else { 0 }),
     );
     // Selection already proves that each winning definition resolves to
     // itself. Reuse that proof instead of hashing its spelling again. Wrapped
@@ -181,8 +154,7 @@ pub fn prepare<'ctx, 'a>(input: LiveInputs<'ctx, 'a>) -> Result<Prepared<'ctx, '
     let resolved_aliases = archive_pool
         .as_deref()
         .filter(|pool| {
-            pool.current_num_threads() > 1
-                && objects.iter().map(|o| o.symbols.len()).sum::<usize>() >= 16 * 1024
+            pool.current_num_threads() > 1 && objects.iter().map(|o| o.symbols.len()).sum::<usize>() >= 16 * 1024
         })
         .map(|pool| resolution_cache.prefill(pool, |r| resolve(&objects, &defs, r)));
     let mut ctors_used = false;
@@ -264,12 +236,7 @@ pub fn prepare<'ctx, 'a>(input: LiveInputs<'ctx, 'a>) -> Result<Prepared<'ctx, '
     )?;
     drop(resolved_aliases);
     signature_stubs.extend(definition_stubs);
-    let runtime_names = [
-        "__wasm_init_tls",
-        opts.tls_base_name(),
-        "__tls_size",
-        "__tls_align",
-    ];
+    let runtime_names = ["__wasm_init_tls", opts.tls_base_name(), "__tls_size", "__tls_align"];
     let mut runtime_exports = BTreeSet::new();
     let mut exports: BTreeMap<String, Ref> = BTreeMap::new();
     // --export-all exports __wasm_call_ctors, which wasm-ld always defines.
@@ -319,19 +286,13 @@ pub fn prepare<'ctx, 'a>(input: LiveInputs<'ctx, 'a>) -> Result<Prepared<'ctx, '
     // --entry find it, and export nothing, the name staying an import.
     let shared = |name: &str| libraries.iter().any(|lib| lib.exports.contains_key(name));
     // wasm-ld stops at a missing entry before it checks the exports.
-    if let Some(entry) = opts
-        .entry
-        .as_deref()
-        .filter(|entry| roots.iter().any(|n| n == entry))
-    {
+    if let Some(entry) = opts.entry.as_deref().filter(|entry| roots.iter().any(|n| n == entry)) {
         ensure!(
             ((entry == "__wasm_call_ctors"
                 || entry == opts.stack_pointer_name()
                 || (opts.multithreaded() && runtime_names.contains(&entry)))
                 && synthesized(entry))
-                || defs
-                    .get(&entry_name(entry))
-                    .is_some_and(|&r| r.0 != synthetic_object && defined(r))
+                || defs.get(&entry_name(entry)).is_some_and(|&r| r.0 != synthetic_object && defined(r))
                 || shared(entry),
             "entry symbol not defined (pass --no-entry to suppress): {entry}"
         );
@@ -341,10 +302,7 @@ pub fn prepare<'ctx, 'a>(input: LiveInputs<'ctx, 'a>) -> Result<Prepared<'ctx, '
     // now finds, too, and an --export of the name exports the wrapper.
     let mut wrapped_entry = None;
     let mut entry_exported = false;
-    if let Some(entry) = opts
-        .entry
-        .as_deref()
-        .filter(|entry| opts.wrap.contains(*entry))
+    if let Some(entry) = opts.entry.as_deref().filter(|entry| opts.wrap.contains(*entry))
         && roots.iter().any(|n| n == entry)
         && let Some(&r) = defs.get(entry_name(entry).as_str())
     {
@@ -353,9 +311,7 @@ pub fn prepare<'ctx, 'a>(input: LiveInputs<'ctx, 'a>) -> Result<Prepared<'ctx, '
         wrapped_entry = defs.get(entry).copied().filter(|&r| defined(r));
     }
     for name in roots {
-        if name == "__wasm_call_dtors"
-            && !opts.exports.contains(&name)
-            && opts.entry.as_deref() != Some(name.as_str())
+        if name == "__wasm_call_dtors" && !opts.exports.contains(&name) && opts.entry.as_deref() != Some(name.as_str())
         {
             continue;
         }
@@ -397,8 +353,7 @@ pub fn prepare<'ctx, 'a>(input: LiveInputs<'ctx, 'a>) -> Result<Prepared<'ctx, '
             }
             // wasm-ld 18 holds a missing --export (not the entry) to the
             // unresolved-symbol policy: ignored, imported or warned about.
-            let report =
-                entry || !(opts.ignore_undefined || opts.import_dynamic || opts.warn_unresolved);
+            let report = entry || !(opts.ignore_undefined || opts.import_dynamic || opts.warn_unresolved);
             if entry {
                 bail!("entry symbol not defined (pass --no-entry to suppress): {name}");
             }
@@ -406,9 +361,7 @@ pub fn prepare<'ctx, 'a>(input: LiveInputs<'ctx, 'a>) -> Result<Prepared<'ctx, '
                 bail!("symbol exported via --export not found: {name}");
             }
             if !(opts.ignore_undefined || opts.import_dynamic) {
-                diagnostics.warn(format_args!(
-                    "symbol exported via --export not found: {name}"
-                ));
+                diagnostics.warn(format_args!("symbol exported via --export not found: {name}"));
             }
             continue;
         };
@@ -416,11 +369,7 @@ pub fn prepare<'ctx, 'a>(input: LiveInputs<'ctx, 'a>) -> Result<Prepared<'ctx, '
             exports.insert(bald_wasm_wrap::wrap::export_name(opts, &name), r);
         }
     }
-    for name in opts
-        .export_if_defined
-        .iter()
-        .filter(|name| !suppressed_exports.contains(*name))
-    {
+    for name in opts.export_if_defined.iter().filter(|name| !suppressed_exports.contains(*name)) {
         if synthesized(name) {
             continue;
         }
@@ -428,11 +377,7 @@ pub fn prepare<'ctx, 'a>(input: LiveInputs<'ctx, 'a>) -> Result<Prepared<'ctx, '
             && defined(r)
             && !renamed(r)
         {
-            add_export(
-                &mut exports,
-                bald_wasm_wrap::wrap::export_name(opts, name),
-                r,
-            )?;
+            add_export(&mut exports, bald_wasm_wrap::wrap::export_name(opts, name), r)?;
         }
     }
     if opts.multithreaded() && opts.export_all {
@@ -440,11 +385,7 @@ pub fn prepare<'ctx, 'a>(input: LiveInputs<'ctx, 'a>) -> Result<Prepared<'ctx, '
     }
     // Without shared memory, wasm-ld defines an immutable __tls_base, the
     // start of the TLS block, when it is used or --export-all asks for it.
-    if opts.export_all
-        && !opts.relocatable
-        && !opts.cooperative_threading
-        && !defs.contains_key("__tls_base")
-    {
+    if opts.export_all && !opts.relocatable && !opts.cooperative_threading && !defs.contains_key("__tls_base") {
         runtime_exports.insert("__tls_base".to_owned());
     }
     // wasm-ld 23 defines a non-PIC __memory_base and __table_base, as
@@ -470,15 +411,9 @@ pub fn prepare<'ctx, 'a>(input: LiveInputs<'ctx, 'a>) -> Result<Prepared<'ctx, '
     // As in wasm-ld, -u only extracts archive members: it does not keep the
     // symbol alive for garbage collection.
     let mut queue: Vec<Ref> = exports.values().copied().chain(wrapped_entry).collect();
-    let dtors = opts
-        .command_dtors(ctors_used)
-        .then(|| defs.get("__wasm_call_dtors").copied())
-        .flatten();
+    let dtors = opts.command_dtors(ctors_used).then(|| defs.get("__wasm_call_dtors").copied()).flatten();
     if let Some(r) = dtors {
-        ensure!(
-            function_signature_is(&objects, r, &[])?,
-            "destructor dispatcher must have type () -> ()"
-        );
+        ensure!(function_signature_is(&objects, r, &[])?, "destructor dispatcher must have type () -> ()");
         queue.push(r);
     }
     // As in wasm-ld, cooperative threading keeps the definitions of the

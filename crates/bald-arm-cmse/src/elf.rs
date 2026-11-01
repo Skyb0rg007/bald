@@ -42,9 +42,7 @@ impl<'a> File<'a> {
 
     fn contents(&self, header: &[u32; 10]) -> Result<&'a [u8]> {
         let (offset, size) = (header[4] as usize, header[5] as usize);
-        self.bytes
-            .get(offset..offset + size)
-            .ok_or_else(|| anyhow::anyhow!("truncated ELF section"))
+        self.bytes.get(offset..offset + size).ok_or_else(|| anyhow::anyhow!("truncated ELF section"))
     }
 
     fn name(strings: &'a [u8], at: u32) -> &'a [u8] {
@@ -59,9 +57,7 @@ impl<'a> File<'a> {
             bail!("no symbol table");
         };
         let strings = self.contents(
-            self.sections
-                .get(symtab[6] as usize)
-                .ok_or_else(|| anyhow::anyhow!("bad symbol string table"))?,
+            self.sections.get(symtab[6] as usize).ok_or_else(|| anyhow::anyhow!("bad symbol string table"))?,
         )?;
         let data = self.contents(symtab)?;
         let mut symbols = Vec::new();
@@ -119,12 +115,7 @@ impl Symbols {
 
     pub(crate) fn push_bound(&mut self, name: &[u8], info: u8, shndx: u16, value: u64, size: u64) {
         let name = self.name(name);
-        self.entries.push([
-            name,
-            value as u32,
-            size as u32,
-            u32::from(info) | u32::from(shndx) << 16,
-        ]);
+        self.entries.push([name, value as u32, size as u32, u32::from(info) | u32::from(shndx) << 16]);
     }
 
     fn table(&self) -> Vec<u8> {
@@ -141,11 +132,7 @@ impl Symbols {
     }
 
     fn strings(&self) -> Vec<u8> {
-        if self.strings.is_empty() {
-            vec![0]
-        } else {
-            self.strings.clone()
-        }
+        if self.strings.is_empty() { vec![0] } else { self.strings.clone() }
     }
 }
 
@@ -186,16 +173,7 @@ fn write(flags: u32, sections: &[Section<'_>]) -> Vec<u8> {
     }
     let shoff = out.len() as u32;
     out.extend_from_slice(&[0u8; 40]);
-    let strtab = Section {
-        name: "",
-        kind: 3,
-        flags: 0,
-        data: &names,
-        link: 0,
-        info: 0,
-        align: 1,
-        entsize: 0,
-    };
+    let strtab = Section { name: "", kind: 3, flags: 0, data: &names, link: 0, info: 0, align: 1, entsize: 0 };
     for (k, section) in sections.iter().chain([&strtab]).enumerate() {
         for value in [
             name_at[k],
@@ -229,20 +207,12 @@ fn write(flags: u32, sections: &[Section<'_>]) -> Vec<u8> {
 
 /// A relocatable object of one code section, its REL relocations
 /// `(offset, info)` and `symbols`.
-pub(crate) fn relocatable(
-    code: &[u8],
-    relocations: &[(u32, u32)],
-    symbols: &Symbols,
-    first_global: usize,
-) -> Vec<u8> {
+pub(crate) fn relocatable(code: &[u8], relocations: &[(u32, u32)], symbols: &Symbols, first_global: usize) -> Vec<u8> {
     const SHF_ALLOC_EXECINSTR: u32 = 0x2 | 0x4;
     const SHF_INFO_LINK: u32 = 0x40;
     const SHF_GNU_RETAIN: u32 = 0x20_0000;
-    let rel: Vec<u8> = relocations
-        .iter()
-        .flat_map(|&(offset, info)| [offset.to_le_bytes(), info.to_le_bytes()])
-        .flatten()
-        .collect();
+    let rel: Vec<u8> =
+        relocations.iter().flat_map(|&(offset, info)| [offset.to_le_bytes(), info.to_le_bytes()]).flatten().collect();
     let (table, strings) = (symbols.table(), symbols.strings());
     write(
         0x0500_0000,
@@ -277,26 +247,8 @@ pub(crate) fn relocatable(
                 align: 4,
                 entsize: 16,
             },
-            Section {
-                name: ".strtab",
-                kind: 3,
-                flags: 0,
-                data: &strings,
-                link: 0,
-                info: 0,
-                align: 1,
-                entsize: 0,
-            },
-            Section {
-                name: ".note.GNU-stack",
-                kind: 1,
-                flags: 0,
-                data: &[],
-                link: 0,
-                info: 0,
-                align: 1,
-                entsize: 0,
-            },
+            Section { name: ".strtab", kind: 3, flags: 0, data: &strings, link: 0, info: 0, align: 1, entsize: 0 },
+            Section { name: ".note.GNU-stack", kind: 1, flags: 0, data: &[], link: 0, info: 0, align: 1, entsize: 0 },
         ],
     )
 }
@@ -308,26 +260,8 @@ pub(crate) fn symbols_only(symbols: &Symbols, flags: u32) -> Vec<u8> {
     write(
         flags,
         &[
-            Section {
-                name: ".symtab",
-                kind: 2,
-                flags: 0,
-                data: &table,
-                link: 2,
-                info: 1,
-                align: 4,
-                entsize: 16,
-            },
-            Section {
-                name: ".strtab",
-                kind: 3,
-                flags: 0,
-                data: &strings,
-                link: 0,
-                info: 0,
-                align: 1,
-                entsize: 0,
-            },
+            Section { name: ".symtab", kind: 2, flags: 0, data: &table, link: 2, info: 1, align: 4, entsize: 16 },
+            Section { name: ".strtab", kind: 3, flags: 0, data: &strings, link: 0, info: 0, align: 1, entsize: 0 },
         ],
     )
 }

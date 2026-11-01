@@ -18,9 +18,7 @@ fn main() {
         let length: usize = length.parse().unwrap();
         (0..4096)
             .map(|i| {
-                let mut name: Vec<u8> = (0..length)
-                    .map(|j| b'a' + ((i * 73 + j * 19) % 26) as u8)
-                    .collect();
+                let mut name: Vec<u8> = (0..length).map(|j| b'a' + ((i * 73 + j * 19) % 26) as u8).collect();
                 if length != 0 && shape != "absent" {
                     let at = match shape {
                         "first" => 0,
@@ -52,11 +50,7 @@ fn main() {
         fingerprint = fingerprint
             .wrapping_mul(31)
             .wrapping_add(actual.0.len() as u64)
-            .wrapping_add(
-                actual
-                    .1
-                    .map_or(0, |(v, d)| (v.len() as u64) << 1 | u64::from(d)),
-            );
+            .wrapping_add(actual.1.map_or(0, |(v, d)| (v.len() as u64) << 1 | u64::from(d)));
     }
     let start = Instant::now();
     for _ in 0..iterations {
@@ -64,9 +58,5 @@ fn main() {
             black_box(split_symver(black_box(name)));
         }
     }
-    println!(
-        "{{\"ns\":{},\"names\":{},\"fingerprint\":{fingerprint}}}",
-        start.elapsed().as_nanos(),
-        names.len()
-    );
+    println!("{{\"ns\":{},\"names\":{},\"fingerprint\":{fingerprint}}}", start.elapsed().as_nanos(), names.len());
 }

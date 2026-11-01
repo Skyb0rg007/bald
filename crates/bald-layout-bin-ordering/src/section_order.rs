@@ -28,10 +28,7 @@ impl<'a> Ranks<'a> {
     }
     pub fn get(&self, name: &[u8]) -> Option<usize> {
         self.exact.get(name).copied().or_else(|| {
-            self.globs
-                .iter()
-                .find(|(_, glob)| bald_symbol_pattern::matches_glob(glob, name))
-                .map(|&(i, _)| i)
+            self.globs.iter().find(|(_, glob)| bald_symbol_pattern::matches_glob(glob, name)).map(|&(i, _)| i)
         })
     }
 }
@@ -50,15 +47,10 @@ pub fn apply(files: &[FileRef], lines: &[Vec<u8>], plans: &mut [ScriptSecPlan]) 
                 start += 1;
                 continue;
             }
-            let end = start
-                + plan.items[start..]
-                    .iter()
-                    .take_while(|item| matches!(item, ScriptItem::Input { .. }))
-                    .count();
+            let end =
+                start + plan.items[start..].iter().take_while(|item| matches!(item, ScriptItem::Input { .. })).count();
             plan.items[start..end].sort_by_key(|item| {
-                let ScriptItem::Input { section, .. } = item else {
-                    unreachable!()
-                };
+                let ScriptItem::Input { section, .. } = item else { unreachable!() };
                 let file = files[section.file().index()];
                 ranks
                     .get(file.section_name(&file.sections[section.section().index()]))

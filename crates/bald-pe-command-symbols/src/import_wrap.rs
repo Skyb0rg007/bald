@@ -45,19 +45,13 @@ pub fn objects<'a>(
                 .symbols
                 .iter()
                 .filter(|symbol| {
-                    symbol.storage_class == IMAGE_SYM_CLASS_EXTERNAL
-                        && symbol.section_number == 0
-                        && symbol.value == 0
+                    symbol.storage_class == IMAGE_SYM_CLASS_EXTERNAL && symbol.section_number == 0 && symbol.value == 0
                 })
                 .map(|symbol| object.symbol_name(symbol))
         })
         .collect();
     let imported: FxHashSet<_> = imported.collect();
-    let prefix = if machine == IMAGE_FILE_MACHINE_I386 {
-        "_"
-    } else {
-        ""
-    };
+    let prefix = if machine == IMAGE_FILE_MACHINE_I386 { "_" } else { "" };
     let mut out = Vec::new();
     let mut seen = FxHashSet::default();
     for name in wrap {
@@ -76,14 +70,7 @@ pub fn objects<'a>(
     }
     Ok(out)
 }
-fn symbol(
-    out: &mut Vec<u8>,
-    strings: &mut Vec<u8>,
-    name: &[u8],
-    section: i16,
-    class: u8,
-    aux: u8,
-) -> Result<()> {
+fn symbol(out: &mut Vec<u8>, strings: &mut Vec<u8>, name: &[u8], section: i16, class: u8, aux: u8) -> Result<()> {
     let mut record = [0; 18];
     if name.len() <= 8 {
         record[..name.len()].copy_from_slice(name);
@@ -105,11 +92,7 @@ fn finish(mut out: Vec<u8>, mut strings: Vec<u8>) -> Result<Vec<u8>> {
     Ok(out)
 }
 fn pointer(machine: u16, slot: &[u8], target: &[u8]) -> Result<Vec<u8>> {
-    let word = if machine == IMAGE_FILE_MACHINE_I386 {
-        4u32
-    } else {
-        8
-    };
+    let word = if machine == IMAGE_FILE_MACHINE_I386 { 4u32 } else { 8 };
     let mut out = vec![0; 60 + word as usize + 10];
     out[..2].copy_from_slice(&machine.to_le_bytes());
     out[2..4].copy_from_slice(&1u16.to_le_bytes());

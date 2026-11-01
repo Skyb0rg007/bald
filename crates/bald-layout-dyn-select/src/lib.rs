@@ -45,13 +45,7 @@ impl RefFlags {
     /// A table of flags built with atomic bit updates.
     pub fn from_atomic(flags: Vec<std::sync::atomic::AtomicU16>) -> Vec<Self> {
         let mut flags = std::mem::ManuallyDrop::new(flags);
-        unsafe {
-            Vec::from_raw_parts(
-                flags.as_mut_ptr().cast::<Self>(),
-                flags.len(),
-                flags.capacity(),
-            )
-        }
+        unsafe { Vec::from_raw_parts(flags.as_mut_ptr().cast::<Self>(), flags.len(), flags.capacity()) }
     }
 }
 pub enum ImportFlags {
@@ -130,19 +124,8 @@ pub fn select_dynamic_inputs<'link>(
     import_order: &[GlobalId],
     naked_dynamic_imports: &[GlobalId],
 ) -> Result<DynamicSelection> {
-    let NeededSelection {
-        used_dsos,
-        dso_identities,
-        archive_order,
-    } = selection::select_needed(
-        files,
-        dsos,
-        resolution,
-        options,
-        import_flags,
-        import_order,
-        naked_dynamic_imports,
-    )?;
+    let NeededSelection { used_dsos, dso_identities, archive_order } =
+        selection::select_needed(files, dsos, resolution, options, import_flags, import_order, naked_dynamic_imports)?;
     let mut loader_scope = bald_layout_dyn_loader::loader_scope(
         dsos,
         resolution,
@@ -156,9 +139,7 @@ pub fn select_dynamic_inputs<'link>(
         for (rank, id) in order.iter().enumerate() {
             ranks[id.index()] = rank;
         }
-        loader_scope
-            .retained_dsos
-            .sort_by_key(|id| ranks[id.index()]);
+        loader_scope.retained_dsos.sort_by_key(|id| ranks[id.index()]);
     }
     let effective_dynamic = metadata::effective_dynamic(
         files,

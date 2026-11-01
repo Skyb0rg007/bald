@@ -35,10 +35,7 @@ impl<'a> Header<'a> {
         if &bytes[58..60] != b"`\n" {
             return Err(HeaderError::InvalidTrailer);
         }
-        Ok(Self {
-            bytes,
-            body_start: offset + 60,
-        })
+        Ok(Self { bytes, body_start: offset + 60 })
     }
     #[inline]
     pub fn name_field(&self) -> &'a [u8] {
@@ -55,11 +52,7 @@ impl<'a> Header<'a> {
 
     /// Decode an inline GNU/BSD member, updating GNU long names when needed.
     /// Names stay bytes so adapters retain UTF-8 and empty-name policies.
-    pub fn regular_member(
-        &self,
-        archive: &'a [u8],
-        long_names: &mut &'a [u8],
-    ) -> Option<Member<'a>> {
+    pub fn regular_member(&self, archive: &'a [u8], long_names: &mut &'a [u8]) -> Option<Member<'a>> {
         let size = decimal_field(self.size_field())?;
         let mut offset = self.body_start;
         let mut data = member_body(archive, offset, size)?;
@@ -79,12 +72,7 @@ impl<'a> Header<'a> {
         } else {
             Some(gnu_member_name(field, long_names)?)
         };
-        Some(Member {
-            name,
-            data,
-            offset,
-            next: next_member(self.body_start, size)?,
-        })
+        Some(Member { name, data, offset, next: next_member(self.body_start, size)? })
     }
 }
 
@@ -154,9 +142,7 @@ fn decimal_prefix(bytes: &[u8]) -> Option<(usize, usize)> {
     let mut value = 0usize;
     let mut count = 0;
     while count < bytes.len() && bytes[count].is_ascii_digit() {
-        value = value
-            .checked_mul(10)?
-            .checked_add((bytes[count] - b'0') as usize)?;
+        value = value.checked_mul(10)?.checked_add((bytes[count] - b'0') as usize)?;
         count += 1;
     }
     (count != 0).then_some((value, count))
@@ -190,19 +176,10 @@ mod tests {
         assert_eq!(next_member(60, 3), Some(64));
         assert_eq!(next_member(60, 0), Some(60));
         assert_eq!(next_member(usize::MAX, 1), None);
-        assert!(matches!(
-            Header::at(&bytes, usize::MAX),
-            Err(HeaderError::Truncated)
-        ));
-        assert!(matches!(
-            Header::at(&bytes[..59], 0),
-            Err(HeaderError::Truncated)
-        ));
+        assert!(matches!(Header::at(&bytes, usize::MAX), Err(HeaderError::Truncated)));
+        assert!(matches!(Header::at(&bytes[..59], 0), Err(HeaderError::Truncated)));
         bytes[59] = 0;
-        assert!(matches!(
-            Header::at(&bytes, 0),
-            Err(HeaderError::InvalidTrailer)
-        ));
+        assert!(matches!(Header::at(&bytes, 0), Err(HeaderError::InvalidTrailer)));
     }
 
     #[test]

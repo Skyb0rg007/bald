@@ -1,16 +1,11 @@
 use anyhow::Result;
 use bald_address_domains::{FileOffset, Lma};
 use bald_arithmetic::align_up_pow2 as align_up;
-use bald_elf_types::{
-    Arch, PF_R, PF_W, PF_X, SHF_ALLOC, SHF_EXECINSTR, SHF_TLS, SHF_WRITE, SHT_NOBITS, SHT_NOTE,
-};
+use bald_elf_types::{Arch, PF_R, PF_W, PF_X, SHF_ALLOC, SHF_EXECINSTR, SHF_TLS, SHF_WRITE, SHT_NOBITS, SHT_NOTE};
 use bald_layout_merge_types::{OutputSection, OutputSectionId};
 use bald_layout_placement::{Segment, TCB_SIZE_AARCH64};
 use bald_layout_types::TlsInfo;
-#[expect(
-    clippy::too_many_arguments,
-    reason = "segment construction keeps independent layout policies explicit"
-)]
+#[expect(clippy::too_many_arguments, reason = "segment construction keeps independent layout policies explicit")]
 pub fn build_load_segments(
     diagnostics: &bald_args_diagnostics::Diagnostics,
     outsecs: &[OutputSection],
@@ -22,8 +17,7 @@ pub fn build_load_segments(
     (execute_only, lld, xosegment): (bool, bool, bool),
     (scripted, gnu_insert, scriptless): (bool, Option<&bald_script_sections::Sections>, bool),
 ) -> (Vec<Segment>, bool) {
-    let one_segment =
-        magic == bald_args_elf::Magic::OMagic || !lld && magic == bald_args_elf::Magic::NMagic;
+    let one_segment = magic == bald_args_elf::Magic::OMagic || !lld && magic == bald_args_elf::Magic::NMagic;
     let mut segments: Vec<Segment> = Vec::new();
     let mut after_orphan = false;
     if !scripted {
@@ -41,18 +35,13 @@ pub fn build_load_segments(
             if magic == bald_args_elf::Magic::OMagic && perm & PF_X != 0 {
                 perm |= PF_W;
             }
-            let grouping_perm = gnu_insert
-                .filter(|_| outsecs[i].script_index().is_some())
-                .map_or(perm, |script| {
-                    let (rank, after) =
-                        bald_layout_builtin_segments::insert_position(script, &outsecs[i], outsecs);
-                    bald_layout_builtin_segments::insert_perm(rank, after)
-                });
+            let grouping_perm = gnu_insert.filter(|_| outsecs[i].script_index().is_some()).map_or(perm, |script| {
+                let (rank, after) = bald_layout_builtin_segments::insert_position(script, &outsecs[i], outsecs);
+                bald_layout_builtin_segments::insert_perm(rank, after)
+            });
             // A section placed by hand starts its own LOAD segment even when its permissions match the previous one.
             let name = &outsecs[i].name;
-            let placed = section_start
-                .iter()
-                .any(|(n, _)| n.as_bytes() == name.as_ref());
+            let placed = section_start.iter().any(|(n, _)| n.as_bytes() == name.as_ref());
             let resumes = std::mem::replace(
                 &mut after_orphan,
                 !lld && bald_layout_builtin_segments::orphan_placement(name, section_start),
@@ -84,21 +73,17 @@ pub fn build_load_segments(
                         && (outsecs[i].script_index().is_some() || prev.script_index().is_some())
                         && (prev.addr + prev.size.saturating_sub(1)) / page.max(1) == outsecs[i].addr / page.max(1)
                         && gnu_insert.is_some_and(|script| {
-                            let rank = |s: &OutputSection| {
-                                bald_layout_builtin_segments::insert_position(script, s, outsecs).0
-                            };
+                            let rank =
+                                |s: &OutputSection| bald_layout_builtin_segments::insert_position(script, s, outsecs).0;
                             !(rank(prev) < bald_layout_insert_contract::DATA_START_ORDER
-                                && rank(&outsecs[i])
-                                    >= bald_layout_insert_contract::DATA_START_ORDER)
+                                && rank(&outsecs[i]) >= bald_layout_insert_contract::DATA_START_ORDER)
                         }))
             });
             match segments.last_mut() {
                 Some(seg)
                     if (seg.flags == perm
                         || gnu_insert.is_some() && segment_perm == grouping_perm
-                        || !rosegment
-                            && !xosegment
-                            && (segment_perm | grouping_perm) & PF_W == 0)
+                        || !rosegment && !xosegment && (segment_perm | grouping_perm) & PF_W == 0)
                         && (!placed || lld && scriptless)
                         && !resumes
                         && !after_bss =>
@@ -143,17 +128,7 @@ pub fn validate_elf_program_header_count(program_headers: u64) -> Result<()> {
     Ok(())
 }
 fn empty_segment(flags: u32, pos: usize) -> Segment {
-    Segment {
-        flags,
-        first: pos,
-        last: pos,
-        vaddr: 0,
-        paddr: 0,
-        offset: 0,
-        filesz: 0,
-        memsz: 0,
-        align: 0,
-    }
+    Segment { flags, first: pos, last: pos, vaddr: 0, paddr: 0, offset: 0, filesz: 0, memsz: 0, align: 0 }
 }
 
 /// Each output section's index in the section header table: its position in
@@ -173,10 +148,7 @@ pub fn header_indices(outsecs: &[OutputSection], order: &[OutputSectionId]) -> V
     }
     // Inspect each output once. Zero/one omission needs no address index;
     // multiple omissions share the existing sorted lookup.
-    let mut missing = outsecs
-        .iter()
-        .enumerate()
-        .filter(|(i, o)| indices[*i] == 0 && o.flags & SHF_ALLOC != 0);
+    let mut missing = outsecs.iter().enumerate().filter(|(i, o)| indices[*i] == 0 && o.flags & SHF_ALLOC != 0);
     let Some((first_missing, first)) = missing.next() else {
         return indices;
     };
@@ -211,12 +183,7 @@ fn nearby_header_index(by_addr: &[(u64, u64, u32)], address: u64) -> u32 {
         .map_or(0, |&(_, _, index)| index)
 }
 
-fn single_header_index(
-    outsecs: &[OutputSection],
-    order: &[OutputSectionId],
-    indices: &[u32],
-    address: u64,
-) -> u32 {
+fn single_header_index(outsecs: &[OutputSection], order: &[OutputSectionId], indices: &[u32], address: u64) -> u32 {
     let (mut below, mut above, mut containing, mut overflowing) = (None, None, None, None);
     for &id in order {
         let s = &outsecs[id];
@@ -227,9 +194,7 @@ fn single_header_index(
         if s.addr <= address {
             below = Some(below.map_or(key, |old| key.max(old)));
             match s.addr.checked_add(s.size.max(1)) {
-                Some(end) if address < end => {
-                    containing = Some(containing.map_or(key, |old| key.max(old)))
-                }
+                Some(end) if address < end => containing = Some(containing.map_or(key, |old| key.max(old))),
                 None => overflowing = Some(overflowing.map_or(key, |old| key.max(old))),
                 _ => {}
             }
@@ -244,10 +209,7 @@ fn single_header_index(
     {
         let _ = key.0 + key.1.max(1);
     }
-    containing
-        .or(below)
-        .or(above)
-        .map_or(0, |(_, _, index)| index)
+    containing.or(below).or(above).map_or(0, |(_, _, index)| index)
 }
 
 /// Where ld's `_bfd_nearby_section` moves the symbols of the script's
@@ -266,14 +228,10 @@ pub fn removed_section_neighbour(
     name: &[u8],
     addr: u64,
 ) -> Option<OutputSectionId> {
-    let command = script.commands().iter().position(|command| {
-        matches!(command, bald_script_sections::Command::Output(os) if os.name.as_bytes() == name)
-    })?;
-    let after = |s: &OutputSectionId| {
-        outsecs[*s]
-            .script_index()
-            .is_some_and(|index| index > command)
-    };
+    let command = script.commands().iter().position(
+        |command| matches!(command, bald_script_sections::Command::Output(os) if os.name.as_bytes() == name),
+    )?;
+    let after = |s: &OutputSectionId| outsecs[*s].script_index().is_some_and(|index| index > command);
     let alloc = |s: &&OutputSectionId| outsecs[**s].flags & SHF_ALLOC != 0;
     let split = order.iter().position(after).unwrap_or(order.len());
     let prev = order[..split].iter().rev().find(alloc).copied();
@@ -327,9 +285,10 @@ pub fn drop_empty_sections(
         let inputs = || fed().0.get(s.index()).copied().unwrap_or(false);
         // LLD retains zero-size input sections, including their symbol identity.
         if keep_inputs
-            && (o.script_index().is_some_and(|command| {
-                script.is_some_and(|script| empty_retention.keeps(script, command))
-            }) || o.inputs.any()
+            && (o
+                .script_index()
+                .is_some_and(|command| script.is_some_and(|script| empty_retention.keeps(script, command)))
+                || o.inputs.any()
                 || o.inputs.boundary()
                 || script.is_some_and(|sc| {
                     bald_layout_script_types::output_description(sc, o)
@@ -345,8 +304,7 @@ pub fn drop_empty_sections(
                 }
                 bald_script_sections::SecCommand::Assign(assignment)
                     if assignment.is_dot_marker()
-                        || keep_inputs
-                            && (!assignment.provide || provided(assignment.name.as_bytes())) =>
+                        || keep_inputs && (!assignment.provide || provided(assignment.name.as_bytes())) =>
                 {
                     true
                 }
@@ -371,9 +329,7 @@ pub fn drop_empty_sections(
             }
         }
     };
-    order.retain(|&s| {
-        outsecs[s].size != 0 || named.get(s.index()).copied().unwrap_or(false) || kept(s)
-    });
+    order.retain(|&s| outsecs[s].size != 0 || named.get(s.index()).copied().unwrap_or(false) || kept(s));
 }
 
 /// Also wraps an empty 32-bit section that landed exactly at the end of the
@@ -408,12 +364,7 @@ pub fn validate_section_addresses(
         }
         let end = section.addr.checked_add(section.size);
         anyhow::ensure!(
-            !allocated
-                || end.is_some()
-                    && section
-                        .lma
-                        .checked_add(section.size.saturating_sub(1))
-                        .is_some(),
+            !allocated || end.is_some() && section.lma.checked_add(section.size.saturating_sub(1)).is_some(),
             "section {} address range overflows u64",
             String::from_utf8_lossy(&section.name)
         );
@@ -448,11 +399,8 @@ pub fn validate_section_addresses(
         .collect();
     // Loaded bytes may not share a load address, overlays or not: ld checks
     // that first, and names the later section first.
-    let mut loaded: Vec<&OutputSection> = placed
-        .iter()
-        .map(|&i| &outsecs[i])
-        .filter(|section| !section.is_nobits())
-        .collect();
+    let mut loaded: Vec<&OutputSection> =
+        placed.iter().map(|&i| &outsecs[i]).filter(|section| !section.is_nobits()).collect();
     loaded.sort_by_key(|section| section.lma);
     for pair in loaded.windows(2) {
         let (p, s) = (pair[0], pair[1]);
@@ -476,17 +424,11 @@ pub fn validate_section_addresses(
     // Two sections starting at one address are overlays, hand-written or
     // not, and ld then checks no addresses at all.
     let addr = |section: &OutputSectionId| outsecs[*section].addr;
-    if !lld
-        && placed
-            .windows(2)
-            .any(|pair| addr(&pair[0]) == addr(&pair[1]))
-    {
+    if !lld && placed.windows(2).any(|pair| addr(&pair[0]) == addr(&pair[1])) {
         return Ok(());
     }
     let overlay_of = |section: OutputSectionId| -> Option<u32> {
-        script
-            .and_then(|sc| sc.output(&outsecs[section].name))
-            .and_then(|os| os.overlay)
+        script.and_then(|sc| sc.output(&outsecs[section].name)).and_then(|os| os.overlay)
     };
     for pair in placed.windows(2) {
         let (a, b) = (&outsecs[pair[0].index()], &outsecs[pair[1].index()]);
@@ -525,9 +467,7 @@ pub fn validate_tls_adjacent_in(
         .iter()
         .map(|section| &outsecs[*section])
         .enumerate()
-        .filter(|(_, s)| {
-            s.flags & SHF_ALLOC != 0 && (s.size != 0 || s.flags & SHF_TLS != 0 && s.inputs.any())
-        });
+        .filter(|(_, s)| s.flags & SHF_ALLOC != 0 && (s.size != 0 || s.flags & SHF_TLS != 0 && s.inputs.any()));
     let is_tls = |(_, s): &(usize, &OutputSection)| s.flags & SHF_TLS != 0;
     let mut tail = placed.clone().skip_while(|s| !is_tls(s));
     let Some(mut previous) = tail.next() else {
@@ -580,10 +520,7 @@ fn tls_gap_intruder<'a>(
     before: usize,
 ) -> Option<&'a OutputSection> {
     if let Some(sections) = cached {
-        return sections
-            .iter()
-            .find(|(at, s)| *at < before && gap.contains(&s.addr))
-            .map(|(_, s)| *s);
+        return sections.iter().find(|(at, s)| *at < before && gap.contains(&s.addr)).map(|(_, s)| *s);
     }
     let mut sections = Vec::new();
     for (at, section) in placed.filter(|(_, s)| s.flags & SHF_TLS == 0) {
@@ -601,15 +538,9 @@ pub fn tls_layout(outsecs: &[OutputSection], arch: Arch, page: u64) -> (Option<T
 }
 
 /// Personality-specific TP placement, including an unaligned PT_TLS start.
-pub fn tls_layout_in(
-    outsecs: &[OutputSection],
-    arch: Arch,
-    page: u64,
-    lld: bool,
-) -> (Option<TlsInfo>, u64) {
-    let mut sections = outsecs.iter().filter(|section| {
-        section.flags & SHF_TLS != 0 && (section.size != 0 || section.inputs.any())
-    });
+pub fn tls_layout_in(outsecs: &[OutputSection], arch: Arch, page: u64, lld: bool) -> (Option<TlsInfo>, u64) {
+    let mut sections =
+        outsecs.iter().filter(|section| section.flags & SHF_TLS != 0 && (section.size != 0 || section.inputs.any()));
     let Some(first) = sections.next() else {
         return (None, 0);
     };
@@ -650,33 +581,22 @@ pub fn tls_layout_in(
             tls.vaddr.wrapping_sub(align_up(tcb, tls.align))
         }
     };
-    let block = if lld {
-        tls.vaddr & !(tls.align - 1)
-    } else {
-        tls.vaddr
-    };
+    let block = if lld { tls.vaddr & !(tls.align - 1) } else { tls.vaddr };
     let tp_addr = match arch {
         Arch::Aarch64 | Arch::Aarch64Be => variant_one(TCB_SIZE_AARCH64),
         // Variant 1 as on aarch64, with the ARM EABI's two-word TCB.
         Arch::Arm | Arch::ArmBe => variant_one(8),
         // Variant 2: TP (%g7 on SPARC) is the end of the block, on s390x
         // and SPARC as on x86.
-        Arch::X86_64 | Arch::X86 | Arch::S390x | Arch::Sparc64 => {
-            align_up(tls.vaddr + tls.memsz, tls.align)
+        Arch::X86_64 | Arch::X86 | Arch::S390x | Arch::Sparc64 => align_up(tls.vaddr + tls.memsz, tls.align),
+        Arch::Riscv64 | Arch::Riscv64Be | Arch::Riscv32 | Arch::Riscv32Be | Arch::LoongArch64 | Arch::LoongArch32 => {
+            block
         }
-        Arch::Riscv64
-        | Arch::Riscv64Be
-        | Arch::Riscv32
-        | Arch::Riscv32Be
-        | Arch::LoongArch64
-        | Arch::LoongArch32 => block,
         // Variant 1 with a two-word TCB at TP, as mold's get_tp_addr.
         Arch::Sh4 | Arch::Sh4Be => variant_one(8),
         // Variant 1 with PowerPC's bias: the thread pointer (r13, r2 on
         // ppc32) sits 0x7000 past the block.
-        Arch::Ppc64 | Arch::Ppc64Be | Arch::Ppc64V1 | Arch::Ppc32 => {
-            block.wrapping_add(bald_elf_ppc64::TP_OFFSET)
-        }
+        Arch::Ppc64 | Arch::Ppc64Be | Arch::Ppc64V1 | Arch::Ppc32 => block.wrapping_add(bald_elf_ppc64::TP_OFFSET),
         // m68k too (glibc's TLS_TCB_OFFSET), as mold's get_tp_addr.
         Arch::M68k => block.wrapping_add(bald_elf_m68k::TP_OFFSET),
     };
@@ -692,28 +612,17 @@ pub fn tls_layout_in(
 /// AT_PHDR from `e_phoff` in the LOAD that maps it.
 /// A nonempty TLS input or description reserves the TLS program header.
 pub fn has_tls_sections(outsecs: &[OutputSection]) -> bool {
-    outsecs
-        .iter()
-        .any(|section| section.flags & SHF_TLS != 0 && (section.size != 0 || section.inputs.any()))
+    outsecs.iter().any(|section| section.flags & SHF_TLS != 0 && (section.size != 0 || section.inputs.any()))
 }
 /// GNU emits its property header only for a mapped section of the ABI name.
-pub fn has_property_header(
-    outsecs: &[OutputSection],
-    order: &[OutputSectionId],
-    present: bool,
-) -> bool {
+pub fn has_property_header(outsecs: &[OutputSection], order: &[OutputSectionId], present: bool) -> bool {
     present
-        && order.iter().any(|&id| {
-            outsecs[id].name.as_ref() == b".note.gnu.property" && outsecs[id].flags & SHF_ALLOC != 0
-        })
+        && order
+            .iter()
+            .any(|&id| outsecs[id].name.as_ref() == b".note.gnu.property" && outsecs[id].flags & SHF_ALLOC != 0)
 }
 
-pub fn has_phdr_header(
-    interp: bool,
-    lld: bool,
-    magic: bald_args_elf::Magic,
-    headerless: bool,
-) -> bool {
+pub fn has_phdr_header(interp: bool, lld: bool, magic: bald_args_elf::Magic, headerless: bool) -> bool {
     if lld && (headerless || magic == bald_args_elf::Magic::NMagic) {
         return false;
     }
@@ -731,10 +640,7 @@ pub fn has_phdr_header(
 /// segment at its `p_align`, so a run at 8 cannot be read as one at 4 —
 /// which is why a glibc link comes out with two of them.
 /// Retain each run's alignment before script replay adjusts section headers.
-pub fn note_groups(
-    outsecs: &[OutputSection],
-    order: &[OutputSectionId],
-) -> Vec<(usize, usize, u64)> {
+pub fn note_groups(outsecs: &[OutputSection], order: &[OutputSectionId]) -> Vec<(usize, usize, u64)> {
     note_groups_for(outsecs, order, None, &[])
 }
 
@@ -760,16 +666,11 @@ pub fn note_groups_for(
                 if last.1 + 1 == pos
                     && outsecs[order[last.1].index()].align == osec.align
                     && !section_start.iter().any(|(name, _)| {
-                        name.as_bytes() == osec.name.as_ref()
-                            || name.as_bytes() == outsecs[order[last.1]].name.as_ref()
+                        name.as_bytes() == osec.name.as_ref() || name.as_bytes() == outsecs[order[last.1]].name.as_ref()
                     })
                     && (script.is_some()
-                        || (outsecs[order[last.1]].flags ^ osec.flags)
-                            & (SHF_WRITE | SHF_EXECINSTR)
-                            == 0)
-                    && script.is_none_or(|sc| {
-                        script_note_contiguous(&outsecs[order[last.1]], osec, sc)
-                    }) =>
+                        || (outsecs[order[last.1]].flags ^ osec.flags) & (SHF_WRITE | SHF_EXECINSTR) == 0)
+                    && script.is_none_or(|sc| script_note_contiguous(&outsecs[order[last.1]], osec, sc)) =>
             {
                 last.1 = pos
             }
@@ -797,7 +698,8 @@ fn script_note_contiguous(
         && output.lma_region.is_none()
         && let Some(command) = previous.script_index()
     {
-        return !script.commands()[command + 1..].iter()
+        return !script.commands()[command + 1..]
+            .iter()
             .take_while(|command| !matches!(command, bald_script_sections::Command::Output(_)))
             .any(|command| matches!(command, bald_script_sections::Command::Assign(assign) if assign.is_dot()));
     }
@@ -858,10 +760,7 @@ pub fn tls_file_size(
         .iter()
         .map(|&section| &outsecs[section])
         .filter(|section| {
-            !section.is_nobits()
-                && section.flags & SHF_ALLOC != 0
-                && section.addr >= start
-                && section.addr < end
+            !section.is_nobits() && section.flags & SHF_ALLOC != 0 && section.addr >= start && section.addr < end
         })
         .map(|section| (section.addr + section.size).min(end))
         .max()
@@ -871,8 +770,7 @@ pub fn tls_file_size(
 
 pub fn execute_only(segments: &mut [Segment], headers_size: u64) {
     for segment in segments {
-        if segment.flags == PF_R | PF_X && !(segment.offset == 0 && segment.filesz >= headers_size)
-        {
+        if segment.flags == PF_R | PF_X && !(segment.offset == 0 && segment.filesz >= headers_size) {
             segment.flags = PF_X;
         }
     }
@@ -982,19 +880,12 @@ mod tests {
             script_input_policy: bald_output_section_bits::ScriptInputPolicy::NONE,
         };
         let order: Vec<_> = (0..2).map(OutputSectionId::from_u32).collect();
-        let mut outsecs = vec![
-            section(b".reset", 0xffff_fff0, 0x10),
-            section(b".text", 1 << 32, 0),
-        ];
-        super::validate_section_addresses(&mut outsecs, &order, true, Arch::X86, false, None)
-            .unwrap();
+        let mut outsecs = vec![section(b".reset", 0xffff_fff0, 0x10), section(b".text", 1 << 32, 0)];
+        super::validate_section_addresses(&mut outsecs, &order, true, Arch::X86, false, None).unwrap();
         assert_eq!((outsecs[1].addr, outsecs[1].lma.get()), (0, 0));
         // A section with contents past the end still does not fit.
         let mut outsecs = vec![section(b".reset", 0xffff_fff0, 0x11)];
         let order = [OutputSectionId::from_u32(0)];
-        assert!(
-            super::validate_section_addresses(&mut outsecs, &order, true, Arch::X86, false, None)
-                .is_err()
-        );
+        assert!(super::validate_section_addresses(&mut outsecs, &order, true, Arch::X86, false, None).is_err());
     }
 }

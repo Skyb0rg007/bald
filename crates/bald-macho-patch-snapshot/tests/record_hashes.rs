@@ -36,13 +36,7 @@ fn snapshots_hash_derived_and_folded_bytes_and_retain_incremental_member_digests
                 let object = bald_macho_input::parse_bytes(name.into(), &bytes).unwrap();
                 let id = AtomId::from_indices_unchecked(0, 0);
                 let mut placements = MachoPlacements::new([2]);
-                placements.set(
-                    id,
-                    Some(Placement {
-                        out_sec: OutputSectionId::from_u32(0),
-                        offset: 0,
-                    }),
-                );
+                placements.set(id, Some(Placement { out_sec: OutputSectionId::from_u32(0), offset: 0 }));
                 let mut source = PatchSource {
                     objects: vec![object],
                     placements,
@@ -77,12 +71,8 @@ fn snapshots_hash_derived_and_folded_bytes_and_retain_incremental_member_digests
                 };
                 assert_ne!(object.structure, 0);
                 assert_eq!(object.sections[0].content != 0, folded);
-                assert_ne!(
-                    object.sections[1].content, 0,
-                    "discarded debug bytes need a digest"
-                );
-                let decoded =
-                    bald_macho_patch_snapshot::Snapshot::decode(&snapshot.encode()).unwrap();
+                assert_ne!(object.sections[1].content, 0, "discarded debug bytes need a digest");
+                let decoded = bald_macho_patch_snapshot::Snapshot::decode(&snapshot.encode()).unwrap();
                 assert_eq!(decoded.files[0].members[0].content, member.content);
             }
         }

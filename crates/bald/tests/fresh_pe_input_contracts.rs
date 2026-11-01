@@ -24,11 +24,7 @@ fn link(dir: &Path, reference: bool, args: &[&str]) -> Output {
 }
 
 fn success(output: Output) {
-    assert!(
-        output.status.success(),
-        "{}",
-        String::from_utf8_lossy(&output.stderr)
-    );
+    assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
 }
 
 fn object(dir: &Path, name: &str, source: &str) {
@@ -41,16 +37,9 @@ fn dash_export_has_the_same_meaning_as_slash_export() {
     let dir = temp.path();
     object(dir, "edit", ".text\n.globl foo,bar\nfoo:ret\nbar:ret\n");
     for reference in [true, false] {
-        success(link(
-            dir,
-            reference,
-            &["-export:foo", "/export:bar", "edit.o"],
-        ));
-        let exports = Command::new("llvm-readobj")
-            .current_dir(dir)
-            .args(["--coff-exports", "out.dll"])
-            .output()
-            .unwrap();
+        success(link(dir, reference, &["-export:foo", "/export:bar", "edit.o"]));
+        let exports =
+            Command::new("llvm-readobj").current_dir(dir).args(["--coff-exports", "out.dll"]).output().unwrap();
         assert!(exports.status.success());
         assert!(String::from_utf8_lossy(&exports.stdout).contains("Name: foo"));
     }
@@ -60,11 +49,7 @@ fn dash_export_has_the_same_meaning_as_slash_export() {
 fn label_class_comdat_leaders_are_object_local() {
     let temp = fixture();
     let dir = temp.path();
-    object(
-        dir,
-        "edit",
-        ".def label; .scl 6; .type 0; .endef\n.section .text,\"xr\",one_only,label\nlabel:ret\n",
-    );
+    object(dir, "edit", ".def label; .scl 6; .type 0; .endef\n.section .text,\"xr\",one_only,label\nlabel:ret\n");
     std::fs::copy(dir.join("edit.o"), dir.join("second.o")).unwrap();
     for reference in [true, false] {
         success(link(dir, reference, &["/opt:noref", "edit.o", "second.o"]));
@@ -102,17 +87,10 @@ fn load_configuration_size_is_read_only_from_initialized_input_bytes() {
         object(dir, "edit", source);
         for reference in [true, false] {
             let output = link(dir, reference, &["edit.o"]);
-            assert!(
-                !output.status.success(),
-                "accepted an invalid load configuration: {source}"
-            );
+            assert!(!output.status.success(), "accepted an invalid load configuration: {source}");
         }
     }
-    object(
-        dir,
-        "edit",
-        ".section .rdata,\"dr\"\n.globl _load_config_used\n_load_config_used:.long 4\n",
-    );
+    object(dir, "edit", ".section .rdata,\"dr\"\n.globl _load_config_used\n_load_config_used:.long 4\n");
     for reference in [true, false] {
         success(link(dir, reference, &["edit.o"]));
     }
@@ -136,10 +114,6 @@ fn mingw_keeps_unreachable_jump_table_relocations_to_discarded_comdats() {
     object(dir, "first", source);
     object(dir, "second", source);
     for reference in [true, false] {
-        success(link(
-            dir,
-            reference,
-            &["-lldmingw", "/opt:noref", "first.o", "second.o"],
-        ));
+        success(link(dir, reference, &["-lldmingw", "/opt:noref", "first.o", "second.o"]));
     }
 }

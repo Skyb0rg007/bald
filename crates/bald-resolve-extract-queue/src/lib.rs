@@ -62,11 +62,7 @@ impl<'table> QueueEntry<'table> {
         Self {
             entry,
             fallback: any_member,
-            member: if upgrade_common {
-                real_member
-            } else {
-                Some(any_member)
-            },
+            member: if upgrade_common { real_member } else { Some(any_member) },
             upgrade_common,
             after_provider: false,
             in_group: false,
@@ -115,11 +111,7 @@ impl<'table> QueueEntry<'table> {
     /// more: a definition raised since settles it.
     #[inline]
     pub fn settled(&self, lazy: &LazyTable) -> bool {
-        let state = if self.local {
-            self.entry.regular_state(lazy)
-        } else {
-            self.entry.definition_state(lazy)
-        };
+        let state = if self.local { self.entry.regular_state(lazy) } else { self.entry.definition_state(lazy) };
         self.blocked || (self.after_provider && state != NO_DEF)
     }
 }

@@ -12,22 +12,14 @@ use rustc_hash::FxHashMap;
 #[cold]
 #[inline(never)]
 pub fn capture(script: &Sections, mid: &ResolveMid<'_>) -> Vec<(Vec<u8>, RejectedSymbol)> {
-    if !script
-        .commands()
-        .iter()
-        .enumerate()
-        .any(|(i, _)| script.dropped(i))
-    {
+    if !script.commands().iter().enumerate().any(|(i, _)| script.dropped(i)) {
         return Vec::new();
     }
     capture_where(script, |i| script.dropped(i), |name| snapshot(mid, name))
 }
 
 #[cold]
-pub fn capture_potential(
-    script: &Sections,
-    mid: &ResolveMid<'_>,
-) -> Vec<(Vec<u8>, RejectedSymbol)> {
+pub fn capture_potential(script: &Sections, mid: &ResolveMid<'_>) -> Vec<(Vec<u8>, RejectedSymbol)> {
     capture_where(
         script,
         |i| matches!(&script.commands()[i], Command::Output(output) if output.only_if_write.is_some()),
@@ -62,10 +54,7 @@ pub fn retain_actual(script: &Sections, resolution: &mut Resolution<'_>) {
     );
     for id in resolution.rejected_symbols.keys() {
         let global = &mut resolution.globals[id.index()];
-        if matches!(
-            global.def,
-            Definition::Common { .. } | Definition::DiscardedCommon { .. }
-        ) {
+        if matches!(global.def, Definition::Common { .. } | Definition::DiscardedCommon { .. }) {
             global.def = Definition::LinkerDefined;
             global.rank = RANK_STRONG;
         }
@@ -107,10 +96,7 @@ fn capture_where(
             if dropped(i) {
                 names.insert(
                     a.name.as_bytes().to_vec(),
-                    RejectedSymbol {
-                        hidden: a.hidden,
-                        ..original(a.name.as_bytes())
-                    },
+                    RejectedSymbol { hidden: a.hidden, ..original(a.name.as_bytes()) },
                 );
             } else if !a.provide {
                 names.remove(a.name.as_bytes());
@@ -123,10 +109,7 @@ fn capture_where(
 pub fn install(names: Vec<(Vec<u8>, RejectedSymbol)>, resolution: &mut Resolution<'_>) {
     for (name, original) in names {
         if let Some(id) = resolution.lookup_idx(&name)
-            && matches!(
-                resolution.globals[id.index()].def,
-                Definition::LinkerDefined
-            )
+            && matches!(resolution.globals[id.index()].def, Definition::LinkerDefined)
         {
             resolution.rejected_symbols.insert(id, original);
         }
@@ -137,10 +120,7 @@ pub fn install(names: Vec<(Vec<u8>, RejectedSymbol)>, resolution: &mut Resolutio
 pub fn install_potential(names: Vec<(Vec<u8>, RejectedSymbol)>, resolution: &mut Resolution<'_>) {
     for (name, mut original) in names {
         if let Some(id) = resolution.lookup_idx(&name)
-            && matches!(
-                resolution.globals[id.index()].def,
-                Definition::LinkerDefined
-            )
+            && matches!(resolution.globals[id.index()].def, Definition::LinkerDefined)
         {
             if let Some(&definition) = resolution.original_script_defs.get(&id) {
                 original.original = Some(definition);
@@ -164,11 +144,7 @@ pub fn prepare_common(resolution: &mut Resolution<'_>) {
 }
 
 /// LLD drops a rejected late body's assignments as well as its section list.
-pub fn restore_late(
-    resolution: &mut Resolution<'_>,
-    dsos: &[bald_dynamic::SharedObject<'_>],
-    shared: bool,
-) {
+pub fn restore_late(resolution: &mut Resolution<'_>, dsos: &[bald_dynamic::SharedObject<'_>], shared: bool) {
     for (&id, original) in &*resolution.rejected_symbols {
         let global = &mut resolution.globals[id.index()];
         global.def = original.original.unwrap_or(Definition::WeakUndef);
@@ -182,17 +158,10 @@ pub fn restore_late(
             continue;
         }
         // The script override prevented the ordinary DSO classification.
-        if global.visibility() == 0
-            && matches!(
-                global.def,
-                Definition::WeakUndef | Definition::DeferredUndef
-            )
-        {
+        if global.visibility() == 0 && matches!(global.def, Definition::WeakUndef | Definition::DeferredUndef) {
             let weak = global.strong_ref.is_none();
-            if let Some((source, symbol)) = dsos
-                .iter()
-                .enumerate()
-                .find_map(|(i, d)| d.definition(global.name).map(|s| (i, s)))
+            if let Some((source, symbol)) =
+                dsos.iter().enumerate().find_map(|(i, d)| d.definition(global.name).map(|s| (i, s)))
             {
                 global.def = Definition::Dynamic {
                     source: DynamicSource::provider(DsoId::from_usize_unchecked(source)),
@@ -227,9 +196,7 @@ pub fn binding(original: &RejectedSymbol, files: &[FileRef<'_>], strong: bool) -
     let weak = match original.original {
         Some(Definition::WeakUndef) => !strong,
         Some(Definition::Dynamic { weak: true, .. }) => true,
-        Some(Definition::Section(r)) => {
-            files[r.file.index()].symbols[r.sym.index()].binding() == STB_WEAK
-        }
+        Some(Definition::Section(r)) => files[r.file.index()].symbols[r.sym.index()].binding() == STB_WEAK,
         _ => false,
     };
     if weak { STB_WEAK } else { STB_GLOBAL }
@@ -253,9 +220,9 @@ pub fn walk(
             SecCommand::Assign(_) => evaluate(command, dot)?,
             SecCommand::Data(d) => {
                 evaluate(command, dot)?;
-                dot = dot.checked_add(u64::from(d.size)).ok_or_else(|| {
-                    anyhow::anyhow!("linker script: rejected section counter overflows u64")
-                })?;
+                dot = dot
+                    .checked_add(u64::from(d.size))
+                    .ok_or_else(|| anyhow::anyhow!("linker script: rejected section counter overflows u64"))?;
             }
             SecCommand::Input(_) | SecCommand::Fill(_) => {}
         }
@@ -283,9 +250,7 @@ pub fn extend_absolute<'a>(
             let SecCommand::Assign(a) = item else {
                 continue;
             };
-            if resolution
-                .lookup_idx(a.name.as_bytes())
-                .is_some_and(|id| resolution.rejected_symbols.contains_key(&id))
+            if resolution.lookup_idx(a.name.as_bytes()).is_some_and(|id| resolution.rejected_symbols.contains_key(&id))
             {
                 if a.expr.has_absolute() {
                     assigned.insert(&a.name, &a.expr);

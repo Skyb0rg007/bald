@@ -26,10 +26,7 @@ fn compact_gc_sources_match_the_relocation_capacity_contract_after_name_caching(
             }
             if kind == SHT_NOTE && flags == 0 {
                 assert_eq!(class.gc_name(), Some((true, false, false)));
-                assert_eq!(
-                    class.with_gc_name(b".eh_frame", &header).gc_name(),
-                    class.gc_name()
-                );
+                assert_eq!(class.with_gc_name(b".eh_frame", &header).gc_name(), class.gc_name());
             }
         }
     }

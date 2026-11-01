@@ -16,10 +16,7 @@ pub fn check(
 ) -> Result<(), String> {
     let mut changed = BTreeMap::new();
     for ((index, object), layout) in objects.iter().zip(layouts) {
-        let sections = layout
-            .placed
-            .iter()
-            .map(|p| (p.out, object.sections[p.section].characteristics));
+        let sections = layout.placed.iter().map(|p| (p.out, object.sections[p.section].characteristics));
         let pdata = layout.pdata.iter().filter_map(|&si| {
             let out = output_named(state, b".pdata")?;
             Some((out, object.sections[si].characteristics))
@@ -38,26 +35,14 @@ pub fn check(
     }
     let before = combined_flags(state.objects.iter().map(|o| o.section_flags.as_slice()));
     let after = combined_flags(
-        state
-            .objects
-            .iter()
-            .enumerate()
-            .map(|(i, o)| changed.get(&i).unwrap_or(&o.section_flags).as_slice()),
+        state.objects.iter().enumerate().map(|(i, o)| changed.get(&i).unwrap_or(&o.section_flags).as_slice()),
     );
     let valid = !permission_routing_changed(&state.outputs, before.as_slice(), after.as_slice())
         && (before == after
             || flags_preserved(before.as_slice(), after.as_slice(), |out| {
                 state.outputs.get(out as usize).map(|o| o.chars)
             }));
-    if !valid
-        && !bald_pe_incr_ordered::content::repair(
-            state,
-            before.as_slice(),
-            after.as_slice(),
-            headers,
-            image,
-        )?
-    {
+    if !valid && !bald_pe_incr_ordered::content::repair(state, before.as_slice(), after.as_slice(), headers, image)? {
         return Err("changed contributions alter output section characteristics".into());
     }
     for (index, now) in changed {

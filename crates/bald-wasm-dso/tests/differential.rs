@@ -53,9 +53,7 @@ fn opaque_initializers_and_types() {
     for expr in [
         vec![0x41, 42, 0x0b],
         vec![0x1a, 0x0b],
-        vec![
-            0xfd, 12, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0x0b,
-        ],
+        vec![0xfd, 12, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0x0b],
         vec![0xd0, 0x62, 0, 0x0b],
         vec![0xfb, 34, 0, 0x0b],
         vec![0xe3, 0, 1, 0, 0, 0, 0x0b],
@@ -70,14 +68,7 @@ fn opaque_initializers_and_types() {
         table.extend(&expr);
         compare(&module(&[(4, &table)]));
     }
-    for value in [
-        vec![0x70],
-        vec![0x65, 0x70],
-        vec![0x68],
-        vec![0x75],
-        vec![0x63, 0x62, 0],
-        vec![0x7f],
-    ] {
+    for value in [vec![0x70], vec![0x65, 0x70], vec![0x68], vec![0x75], vec![0x63, 0x62, 0], vec![0x7f]] {
         for flags in 0..=16 {
             let mut table = vec![1];
             table.extend(&value);

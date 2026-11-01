@@ -2,9 +2,7 @@
 
 #[test]
 fn frozen_relocation_name_numbering_and_fallbacks_agree() {
-    let names: Vec<_> = include_str!("frozen/relocation-names.txt")
-        .lines()
-        .collect();
+    let names: Vec<_> = include_str!("frozen/relocation-names.txt").lines().collect();
     assert_eq!(names.len(), 139);
     for number in (0..=511_u32).chain([u32::MAX, u32::MAX - 1]) {
         let kind = number;
@@ -24,14 +22,8 @@ fn frozen_relocation_name_numbering_and_fallbacks_agree() {
             253 => "R_ARM_RABS32".to_owned(),
             254 => "R_ARM_RPC24".to_owned(),
             255 => "R_ARM_RBASE".to_owned(),
-            _ => names
-                .get(kind as usize)
-                .map_or_else(|| format!("R_ARM_<{kind}>"), |name| (*name).to_owned()),
+            _ => names.get(kind as usize).map_or_else(|| format!("R_ARM_<{kind}>"), |name| (*name).to_owned()),
         };
-        assert_eq!(
-            bald_elf_arm::names::rtype_name(number),
-            expected,
-            "number={number}"
-        );
+        assert_eq!(bald_elf_arm::names::rtype_name(number), expected, "number={number}");
     }
 }

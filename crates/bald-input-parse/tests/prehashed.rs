@@ -14,11 +14,7 @@ fn put64(bytes: &mut [u8], at: usize, value: u64) {
 
 fn object(slim: bool) -> Vec<u8> {
     let names = b"\0.shstrtab\0.strtab\0.symtab\0.gnu.lto_.opts\0";
-    let strings: &[u8] = if slim {
-        b"\0__gnu_lto_slim\0"
-    } else {
-        b"\0entry\0"
-    };
+    let strings: &[u8] = if slim { b"\0__gnu_lto_slim\0" } else { b"\0entry\0" };
     let mut bytes = vec![0; 384];
     bytes[..7].copy_from_slice(b"\x7fELF\x02\x01\x01");
     put16(&mut bytes, 16, 1);
@@ -74,10 +70,9 @@ fn prehashed_globals_do_not_hide_slim_lto() {
     let bytes = object(true);
     let scan = scan_elf_member(&storage, "slim.o", &bytes).unwrap();
     assert!(scan.is_lto);
-    for result in [
-        parse_object(&storage, "slim.o", &bytes),
-        parse_object_prehashed(&storage, "slim.o", &bytes, scan.metadata),
-    ] {
+    for result in
+        [parse_object(&storage, "slim.o", &bytes), parse_object_prehashed(&storage, "slim.o", &bytes, scan.metadata)]
+    {
         let error = result.err().expect("slim LTO must be rejected");
         assert!(format!("{error:#}").contains("slim LTO"), "{error:#}");
     }
@@ -92,11 +87,7 @@ fn empty_symbol_string_tables_preserve_unnamed_symbols() {
         let mut bytes = object(false);
         put64(&mut bytes, 64 + 2 * 64 + 32, 0);
         let symbol_header = 64 + 3 * 64;
-        let symbols_at = u64::from_le_bytes(
-            bytes[symbol_header + 24..symbol_header + 32]
-                .try_into()
-                .unwrap(),
-        ) as usize;
+        let symbols_at = u64::from_le_bytes(bytes[symbol_header + 24..symbol_header + 32].try_into().unwrap()) as usize;
         put32(&mut bytes, symbols_at + 24, 0);
         if !global {
             bytes[symbols_at + 28] = 3; // STB_LOCAL, STT_SECTION.
@@ -114,8 +105,7 @@ fn empty_symbol_string_tables_preserve_unnamed_symbols() {
                 let section = parsed.symbols[1].st_shndx;
                 assert_eq!(section, if global { 0xfff1 } else { 4 });
                 let scan = scan.unwrap();
-                let prehashed =
-                    parse_object_prehashed(&storage, "empty.o", &bytes, scan.metadata).unwrap();
+                let prehashed = parse_object_prehashed(&storage, "empty.o", &bytes, scan.metadata).unwrap();
                 assert_eq!(prehashed.symbols.len(), 2);
             } else {
                 assert!(parsed.is_err(), "accepted offset {name_offset}");

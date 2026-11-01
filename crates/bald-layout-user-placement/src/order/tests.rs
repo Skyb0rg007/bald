@@ -4,17 +4,7 @@ fn signature(segments: Vec<Segment>) -> Vec<[u64; 9]> {
     segments
         .into_iter()
         .map(|s| {
-            [
-                u64::from(s.flags),
-                s.first as u64,
-                s.last as u64,
-                s.vaddr,
-                s.paddr,
-                s.offset,
-                s.filesz,
-                s.memsz,
-                s.align,
-            ]
+            [u64::from(s.flags), s.first as u64, s.last as u64, s.vaddr, s.paddr, s.offset, s.filesz, s.memsz, s.align]
         })
         .collect()
 }
@@ -39,11 +29,7 @@ fn streaming_matches_collected_for_segment_boundaries() {
                     align: 16,
                     nobits: matches!(kind, 2..=4),
                     tbss: kind == 3,
-                    flags: if matches!(kind, 1 | 4) {
-                        PF_R | PF_X
-                    } else {
-                        PF_R
-                    },
+                    flags: if matches!(kind, 1 | 4) { PF_R | PF_X } else { PF_R },
                     offset: 0x1000 + i as u64 * 32 + if kind == 5 { 16 } else { 0 },
                 });
             }
@@ -57,9 +43,7 @@ fn streaming_matches_collected_for_segment_boundaries() {
 
 #[test]
 fn tls_bss_does_not_split_a_load_or_extend_its_range() {
-    let positions = (0..5)
-        .map(|i| (OutputSectionId::from_usize_unchecked(i), i))
-        .collect();
+    let positions = (0..5).map(|i| (OutputSectionId::from_usize_unchecked(i), i)).collect();
     let items: Vec<_> = (0..5)
         .map(|i| Item {
             section: Some(OutputSectionId::from_usize_unchecked(i)),
@@ -80,11 +64,7 @@ fn tls_bss_does_not_split_a_load_or_extend_its_range() {
 
 // Frozen pre-optimization algorithm: differential oracle for the streaming
 // iterator's consumption at every file-backed/NOBITS/permission boundary.
-fn collected_segments(
-    items: &[Item],
-    page: u64,
-    positions: &FxHashMap<OutputSectionId, usize>,
-) -> Vec<Segment> {
+fn collected_segments(items: &[Item], page: u64, positions: &FxHashMap<OutputSectionId, usize>) -> Vec<Segment> {
     let items: Vec<&Item> = items.iter().filter(|item| !item.tbss).collect();
     let pos = |item: &Item| item.section.map_or(0, |id| positions[&id]);
     let mut segments = Vec::new();
@@ -98,11 +78,7 @@ fn collected_segments(
             last: pos(first),
             vaddr: first.addr,
             paddr: first.addr,
-            offset: if first.nobits {
-                first.addr % page
-            } else {
-                first.offset
-            },
+            offset: if first.nobits { first.addr % page } else { first.offset },
             filesz: if first.nobits { 0 } else { first.size },
             memsz: first.size,
             align: 0,

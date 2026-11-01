@@ -30,10 +30,7 @@ pub struct FileCheck<'link> {
 
 impl FileCheck<'_> {
     pub fn time(&self) -> NoteTime {
-        NoteTime {
-            mtime_ns: self.mtime_ns,
-            stamp: self.stamp,
-        }
+        NoteTime { mtime_ns: self.mtime_ns, stamp: self.stamp }
     }
 }
 

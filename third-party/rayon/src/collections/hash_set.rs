@@ -34,9 +34,7 @@ pub struct Iter<'a, T> {
 
 impl<T> Clone for Iter<'_, T> {
     fn clone(&self) -> Self {
-        Iter {
-            inner: self.inner.clone(),
-        }
+        Iter { inner: self.inner.clone() }
     }
 }
 
@@ -66,10 +64,7 @@ impl<'a, T: Send, S> ParallelDrainFull for &'a mut HashSet<T, S> {
 
     fn par_drain(self) -> Self::Iter {
         let vec: Vec<_> = self.drain().collect();
-        Drain {
-            inner: vec.into_par_iter(),
-            marker: PhantomData,
-        }
+        Drain { inner: vec.into_par_iter(), marker: PhantomData }
     }
 }
 

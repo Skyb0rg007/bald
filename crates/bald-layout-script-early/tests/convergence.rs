@@ -8,10 +8,7 @@ use bald_script_symbol_types::snapshots::SectionSnapshot;
 use std::cell::{Cell, RefCell};
 
 fn arithmetic_error() -> bald_error::Error {
-    bald_error::message(
-        bald_error::ErrorKind::MalformedInput,
-        "division by zero in a script expression",
-    )
+    bald_error::message(bald_error::ErrorKind::MalformedInput, "division by zero in a script expression")
 }
 
 #[test]
@@ -34,16 +31,9 @@ fn forward_zero_defers_but_settled_zero_remains_an_error() {
         backend_metadata: bald_output_section_bits::BackendMetadata::NONE,
         script_input_policy: bald_output_section_bits::ScriptInputPolicy::NONE,
     };
-    let objects = [(
-        b"input".to_vec(),
-        ObjSym::Output(OutputSectionId::from_u32(0), 0),
-    )]
-    .into_iter()
-    .collect();
+    let objects = [(b"input".to_vec(), ObjSym::Output(OutputSectionId::from_u32(0), 0))].into_iter().collect();
     let snapshots = Default::default();
-    let known = [(b".data".to_vec(), SectionSnapshot::new(0, 0, 4))]
-        .into_iter()
-        .collect();
+    let known = [(b".data".to_vec(), SectionSnapshot::new(0, 0, 4))].into_iter().collect();
     let sections = Default::default();
     let symbols = Default::default();
     let symbol_sections = Default::default();
@@ -79,25 +69,12 @@ fn forward_zero_defers_but_settled_zero_remains_an_error() {
         empty: &empty,
     };
     let input = Expr::Sym("input".into());
-    assert_eq!(
-        bald_layout_script_early::defer(&input, &env, arithmetic_error())
-            .unwrap()
-            .0,
-        0
-    );
+    assert_eq!(bald_layout_script_early::defer(&input, &env, arithmetic_error()).unwrap().0, 0);
     assert!(bald_layout_script_early::defer(&Expr::Num(0), &env, arithmetic_error()).is_err());
-    let unrelated = bald_error::message(
-        bald_error::ErrorKind::MalformedInput,
-        "missing output section",
-    );
+    let unrelated = bald_error::message(bald_error::ErrorKind::MalformedInput, "missing output section");
     assert!(bald_layout_script_early::defer(&input, &env, unrelated).is_err());
     env.assignment = Some(b".");
-    assert_eq!(
-        bald_layout_script_early::defer(&input, &env, arithmetic_error())
-            .unwrap()
-            .0,
-        env.dot
-    );
+    assert_eq!(bald_layout_script_early::defer(&input, &env, arithmetic_error()).unwrap().0, env.dot);
     env.placed = &[true];
     assert!(bald_layout_script_early::defer(&input, &env, arithmetic_error()).is_err());
     env.placed = &[false];

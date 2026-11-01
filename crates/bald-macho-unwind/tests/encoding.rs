@@ -16,20 +16,14 @@ fn regular_pages_and_lsda_indexes_preserve_every_wire_word() {
                     .map(|i| UnwindEntry {
                         func_off: base + i as u32 * 32,
                         encoding: (i as u32).wrapping_mul(0x9182_3105),
-                        lsda_off: (shape == 2 || (shape == 1 && i % 19 == 0))
-                            .then_some(u32::MAX - i as u32),
+                        lsda_off: (shape == 2 || (shape == 1 && i % 19 == 0)).then_some(u32::MAX - i as u32),
                     })
                     .collect();
                 let end = base + count as u32 * 32;
                 let bytes = encode(&entries, &personalities, end).unwrap();
-                let lsdas: Vec<_> = entries
-                    .iter()
-                    .filter_map(|entry| entry.lsda_off.map(|lsda| (entry.func_off, lsda)))
-                    .collect();
-                assert_eq!(
-                    bytes.len(),
-                    section_size(count, lsdas.len(), personalities.len()).unwrap()
-                );
+                let lsdas: Vec<_> =
+                    entries.iter().filter_map(|entry| entry.lsda_off.map(|lsda| (entry.func_off, lsda))).collect();
+                assert_eq!(bytes.len(), section_size(count, lsdas.len(), personalities.len()).unwrap());
                 if count == 0 {
                     assert!(bytes.is_empty());
                     continue;
@@ -63,13 +57,9 @@ fn regular_pages_and_lsda_indexes_preserve_every_wire_word() {
                     let offset = word(&bytes, row + 4) as usize;
                     assert_eq!(offset, pages_start + i * 4096);
                     assert_eq!(word(&bytes, offset), UNWIND_SECOND_LEVEL_REGULAR);
+                    assert_eq!(u16::from_le_bytes(bytes[offset + 4..offset + 6].try_into().unwrap()), 8);
                     assert_eq!(
-                        u16::from_le_bytes(bytes[offset + 4..offset + 6].try_into().unwrap()),
-                        8
-                    );
-                    assert_eq!(
-                        u16::from_le_bytes(bytes[offset + 6..offset + 8].try_into().unwrap())
-                            as usize,
+                        u16::from_le_bytes(bytes[offset + 6..offset + 8].try_into().unwrap()) as usize,
                         page.len()
                     );
                     for (j, entry) in page.iter().enumerate() {

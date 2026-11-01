@@ -7,15 +7,11 @@ use std::sync::Arc;
 fn preparing_existing_pages_preserves_every_byte_and_length() {
     use std::io::Write as _;
     let mut file = tempfile::tempfile().unwrap();
-    let bytes: Vec<_> = (0..(2 * 1024 * 1024 + 17))
-        .map(|n| (n % 251) as u8)
-        .collect();
+    let bytes: Vec<_> = (0..(2 * 1024 * 1024 + 17)).map(|n| (n % 251) as u8).collect();
     file.write_all(&bytes).unwrap();
     let map = unsafe { memmap2::MmapMut::map_mut(&file).unwrap() };
     let control = Arc::new(Control::new(usize::MAX));
-    let (file, map) = bald_output_populate::start(file, map, control, 4, true)
-        .join()
-        .unwrap();
+    let (file, map) = bald_output_populate::start(file, map, control, 4, true).join().unwrap();
     assert_eq!(file.metadata().unwrap().len(), bytes.len() as u64);
     assert_eq!(&*map, bytes.as_slice());
 }
@@ -27,26 +23,16 @@ fn resident_pages(address: usize, len: usize) -> usize {
     use std::io::{Read as _, Seek as _};
     let page = 4096;
     let mut pagemap = std::fs::File::open("/proc/self/pagemap").unwrap();
-    pagemap
-        .seek(std::io::SeekFrom::Start((address / page * 8) as u64))
-        .unwrap();
+    pagemap.seek(std::io::SeekFrom::Start((address / page * 8) as u64)).unwrap();
     let mut entries = vec![0u8; len / page * 8];
     pagemap.read_exact(&mut entries).unwrap();
-    entries
-        .as_chunks::<8>()
-        .0
-        .iter()
-        .filter(|e| u64::from_le_bytes(**e) >> 63 == 1)
-        .count()
+    entries.as_chunks::<8>().0.iter().filter(|e| u64::from_le_bytes(**e) >> 63 == 1).count()
 }
 
 fn wait_for(mut done: impl FnMut() -> bool) {
     let start = std::time::Instant::now();
     while !done() {
-        assert!(
-            start.elapsed().as_secs() < 10,
-            "preparation never got there"
-        );
+        assert!(start.elapsed().as_secs() < 10, "preparation never got there");
         std::thread::sleep(std::time::Duration::from_millis(2));
     }
 }
@@ -62,11 +48,7 @@ fn fresh_preparation_waits_at_its_limit_until_settled() {
     let handle = bald_output_populate::start(file, map, control.clone(), 2, false);
     wait_for(|| resident_pages(address, 2 * MIB) == 2 * MIB / 4096);
     std::thread::sleep(std::time::Duration::from_millis(50));
-    assert_eq!(
-        resident_pages(address + 2 * MIB, 6 * MIB),
-        0,
-        "prepared past the limit"
-    );
+    assert_eq!(resident_pages(address + 2 * MIB, 6 * MIB), 0, "prepared past the limit");
     control.settle_at(8 * MIB);
     wait_for(|| resident_pages(address, 8 * MIB) == 8 * MIB / 4096);
     control.stop();
@@ -113,11 +95,7 @@ fn a_failed_reservation_prepares_nothing() {
     let handle = bald_output_populate::start(file, map, control.clone(), 2, false);
     let (_file, _map) = handle.join().unwrap();
     assert!(control.failed());
-    assert_eq!(
-        resident_pages(address, 8 * MIB),
-        0,
-        "prepared without a reservation"
-    );
+    assert_eq!(resident_pages(address, 8 * MIB), 0, "prepared without a reservation");
 }
 
 #[test]
@@ -126,9 +104,7 @@ fn deferred_preparation_waits_for_resume_and_preserves_existing_pages() {
     const MIB: usize = 1 << 20;
     for reused in [false, true] {
         let mut file = tempfile::tempfile().unwrap();
-        let expected: Vec<_> = (0..8 * MIB)
-            .map(|n| if reused { (n % 251) as u8 } else { 0 })
-            .collect();
+        let expected: Vec<_> = (0..8 * MIB).map(|n| if reused { (n % 251) as u8 } else { 0 }).collect();
         if reused {
             file.write_all(&expected).unwrap();
         } else {

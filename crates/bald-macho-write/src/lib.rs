@@ -16,9 +16,7 @@ use bald_macho_types::{
 mod records;
 use bald_macho_symtab_events::{Event, Name};
 
-use bald_macho_strtab::{
-    InternedNames, Pending, commit_pending, intern, intern_deferred, intern_hashed,
-};
+use bald_macho_strtab::{InternedNames, Pending, commit_pending, intern, intern_deferred, intern_hashed};
 
 pub struct BuiltSymtab {
     pub nlists: Vec<Nlist64>,
@@ -44,18 +42,10 @@ pub fn build_symtab(input: &SymtabInputs<'_>) -> Result<BuiltSymtab> {
     // Local and defined symbols' events are gathered while the debug map's
     // are placed: they read only the inputs, and placing is mostly serial.
     let debug_events = if input.debug_map {
-        let common_owners = input
-            .common_syms
-            .iter()
-            .map(|s| (s.name, s.object))
-            .collect();
-        Some(records::per_object(
-            input,
-            bald_macho_debug::OsoPathResolver::default,
-            |oso_paths, object_id, object| {
-                records::debug_map(input, &common_owners, oso_paths, object_id, object)
-            },
-        )?)
+        let common_owners = input.common_syms.iter().map(|s| (s.name, s.object)).collect();
+        Some(records::per_object(input, bald_macho_debug::OsoPathResolver::default, |oso_paths, object_id, object| {
+            records::debug_map(input, &common_owners, oso_paths, object_id, object)
+        })?)
     } else {
         None
     };
@@ -88,8 +78,8 @@ pub fn build_symtab(input: &SymtabInputs<'_>) -> Result<BuiltSymtab> {
         builder.write_header_symbol(header_name, text_section, input.base, false)?;
     }
     builder.write_common_symbols(input, true)?;
-    let mut nlocal = u32::try_from(builder.nlists.len())
-        .map_err(|e| int_context(e, "too many local Mach-O symbols"))?;
+    let mut nlocal =
+        u32::try_from(builder.nlists.len()).map_err(|e| int_context(e, "too many local Mach-O symbols"))?;
 
     builder.emit(input.names, defined_events)?;
     builder.write_common_symbols(input, false)?;
@@ -97,25 +87,13 @@ pub fn build_symtab(input: &SymtabInputs<'_>) -> Result<BuiltSymtab> {
         builder.write_header_symbol(header_name, text_section, input.base, true)?;
     }
     builder.write_aliases(input, &mut nlocal)?;
-    let defined_end = u32::try_from(builder.nlists.len())
-        .map_err(|e| int_context(e, "too many defined Mach-O symbols"))?;
-    let ndef = defined_end
-        .checked_sub(nlocal)
-        .context("Mach-O defined-symbol range precedes locals")?;
-    let import_index = builder.write_imports(
-        input.import_syms,
-        input.import_ordinal,
-        input.weak_imports,
-        input.names,
-    )?;
+    let defined_end =
+        u32::try_from(builder.nlists.len()).map_err(|e| int_context(e, "too many defined Mach-O symbols"))?;
+    let ndef = defined_end.checked_sub(nlocal).context("Mach-O defined-symbol range precedes locals")?;
+    let import_index =
+        builder.write_imports(input.import_syms, input.import_ordinal, input.weak_imports, input.names)?;
 
-    Ok(BuiltSymtab {
-        nlists: builder.nlists,
-        strtab: builder.strtab,
-        import_index,
-        nlocal,
-        ndef,
-    })
+    Ok(BuiltSymtab { nlists: builder.nlists, strtab: builder.strtab, import_index, nlocal, ndef })
 }
 
 struct SymtabBuilder<'data> {
@@ -141,13 +119,7 @@ impl<'data> SymtabBuilder<'data> {
 
     fn push_symbol(&mut self, name: &[u8], n_type: u8, n_sect: u8, n_value: u64) -> Result<()> {
         let n_strx = intern(&mut self.strtab, &mut self.interned, name)?;
-        self.nlists.push(Nlist64 {
-            n_strx,
-            n_type,
-            n_sect,
-            n_desc: 0,
-            n_value,
-        });
+        self.nlists.push(Nlist64 { n_strx, n_type, n_sect, n_desc: 0, n_value });
         Ok(())
     }
 
@@ -163,12 +135,7 @@ impl<'data> SymtabBuilder<'data> {
         if bytes.is_empty() {
             return Ok(0);
         }
-        let offset = intern_hashed(
-            &mut self.strtab,
-            &mut self.interned,
-            bytes,
-            names.hash(name),
-        )?;
+        let offset = intern_hashed(&mut self.strtab, &mut self.interned, bytes, names.hash(name))?;
         if self.named.len() <= name.index() {
             self.named.resize(names.len().max(name.index() + 1), 0);
         }
@@ -176,11 +143,7 @@ impl<'data> SymtabBuilder<'data> {
         Ok(offset)
     }
 
-    fn write_debug_map(
-        &mut self,
-        input: &View<'_, 'data>,
-        events: Option<Vec<Vec<Event<'data>>>>,
-    ) -> Result<()> {
+    fn write_debug_map(&mut self, input: &View<'_, 'data>, events: Option<Vec<Vec<Event<'data>>>>) -> Result<()> {
         let Some(events) = events else {
             return Ok(());
         };
@@ -208,13 +171,7 @@ impl<'data> SymtabBuilder<'data> {
         let mut pending = Pending::new(self.strtab.len());
         for event in events.iter().flatten() {
             match event {
-                Event::Symbol {
-                    name,
-                    n_type,
-                    n_sect,
-                    n_desc,
-                    n_value,
-                } => {
+                Event::Symbol { name, n_type, n_sect, n_desc, n_value } => {
                     let n_strx = self.intern_pending(names, name, &mut pending)?;
                     self.nlists.push(Nlist64 {
                         n_strx,
@@ -257,14 +214,7 @@ impl<'data> SymtabBuilder<'data> {
                 // The name table holds each name once, so no later name can
                 // repeat this one: it is looked up, against earlier paths,
                 // but not recorded.
-                let offset = intern_deferred(
-                    &self.strtab,
-                    &mut self.interned,
-                    pending,
-                    bytes,
-                    names.hash(*id),
-                    false,
-                )?;
+                let offset = intern_deferred(&self.strtab, &mut self.interned, pending, bytes, names.hash(*id), false)?;
                 self.named[id.index()] = offset;
                 return Ok(offset);
             }
@@ -286,8 +236,7 @@ impl<'data> SymtabBuilder<'data> {
         };
         for (symbol, emit) in records(input.common_syms, input.names, options) {
             if !input.aliases.is_empty() {
-                self.defined_at
-                    .insert(&input.names[symbol.name], symbol.record());
+                self.defined_at.insert(&input.names[symbol.name], symbol.record());
             }
             if emit {
                 let mut record = symbol.record();
@@ -299,13 +248,7 @@ impl<'data> SymtabBuilder<'data> {
         Ok(())
     }
 
-    fn write_header_symbol(
-        &mut self,
-        name: &[u8],
-        section: u8,
-        address: u64,
-        external: bool,
-    ) -> Result<()> {
+    fn write_header_symbol(&mut self, name: &[u8], section: u8, address: u64, external: bool) -> Result<()> {
         self.nlists.push(Nlist64 {
             n_strx: intern(&mut self.strtab, &mut self.interned, name)?,
             n_type: (if section == 0 { N_ABS } else { N_SECT }) | if external { N_EXT } else { 0 },
@@ -349,47 +292,32 @@ impl<'data> SymtabBuilder<'data> {
         let mut import_index = FxHashMap::default();
         for &name in imports {
             let bytes = &names[name];
-            let n_strx = u32::try_from(self.strtab.len())
-                .map_err(|e| int_context(e, "Mach-O string table exceeds 4 GiB"))?;
+            let n_strx =
+                u32::try_from(self.strtab.len()).map_err(|e| int_context(e, "Mach-O string table exceeds 4 GiB"))?;
             let new_size = self
                 .strtab
                 .len()
                 .checked_add(bytes.len())
                 .and_then(|size| size.checked_add(1))
                 .context("Mach-O string-table size overflows usize")?;
-            u32::try_from(new_size)
-                .map_err(|e| int_context(e, "Mach-O string table exceeds 4 GiB"))?;
+            u32::try_from(new_size).map_err(|e| int_context(e, "Mach-O string table exceeds 4 GiB"))?;
             self.strtab.extend_from_slice(bytes);
             self.strtab.push(0);
-            let ordinal = match import_ordinals
-                .get(&name)
-                .copied()
-                .unwrap_or(DylibOrdinal::SELF)
-                .raw()
-            {
-                value if value >= 1 => u16::try_from(value).map_err(|error| {
-                    int_context(error, "Mach-O import ordinal exceeds the n_desc field")
-                })?,
+            let ordinal = match import_ordinals.get(&name).copied().unwrap_or(DylibOrdinal::SELF).raw() {
+                value if value >= 1 => u16::try_from(value)
+                    .map_err(|error| int_context(error, "Mach-O import ordinal exceeds the n_desc field"))?,
                 // `-bundle_loader`'s exports: EXECUTABLE_ORDINAL, as ld64 and
                 // lld write it; anything else is DYNAMIC_LOOKUP_ORDINAL.
                 value if value == i64::from(BIND_SPECIAL_DYLIB_MAIN_EXECUTABLE) => 0xff,
                 _ => 0xfe,
             };
-            import_index.insert(
-                name,
-                OutputSymbolId::try_from_index(self.nlists.len())
-                    .context("too many Mach-O symbols")?,
-            );
+            import_index
+                .insert(name, OutputSymbolId::try_from_index(self.nlists.len()).context("too many Mach-O symbols")?);
             self.nlists.push(Nlist64 {
                 n_strx,
                 n_type: N_UNDF | N_EXT,
                 n_sect: 0,
-                n_desc: (ordinal << 8)
-                    | if weak_imports.contains(&name) {
-                        N_WEAK_REF
-                    } else {
-                        0
-                    },
+                n_desc: (ordinal << 8) | if weak_imports.contains(&name) { N_WEAK_REF } else { 0 },
                 n_value: 0,
             });
         }
@@ -423,25 +351,13 @@ pub fn object_symbols(input: &SymtabInputs<'_>, object_id: ObjectId) -> Result<O
     let entries = |events: Vec<Event<'_>>| -> Vec<(Vec<u8>, Nlist64)> {
         (events.into_iter())
             .filter_map(|event| match event {
-                Event::Symbol {
-                    name,
-                    n_type,
-                    n_sect,
-                    n_desc,
-                    n_value,
-                } => Some((
+                Event::Symbol { name, n_type, n_sect, n_desc, n_value } => Some((
                     match name {
                         Name::Bytes(bytes) => bytes.to_vec(),
                         Name::Owned(text) => text,
                         Name::Named(id) => input.names.get(id).to_vec(),
                     },
-                    Nlist64 {
-                        n_strx: 0,
-                        n_type,
-                        n_sect,
-                        n_desc,
-                        n_value,
-                    },
+                    Nlist64 { n_strx: 0, n_type, n_sect, n_desc, n_value },
                 )),
                 Event::Intern(_) | Event::Defined(..) => None,
             })
@@ -449,26 +365,13 @@ pub fn object_symbols(input: &SymtabInputs<'_>, object_id: ObjectId) -> Result<O
     };
     let debug_map = if input.debug_map {
         let mut paths = bald_macho_debug::OsoPathResolver::default();
-        let common_owners = input
-            .common_syms
-            .iter()
-            .map(|s| (s.name, s.object))
-            .collect();
-        entries(records::debug_map(
-            input,
-            &common_owners,
-            &mut paths,
-            object_id,
-            object,
-        )?)
+        let common_owners = input.common_syms.iter().map(|s| (s.name, s.object)).collect();
+        entries(records::debug_map(input, &common_owners, &mut paths, object_id, object)?)
     } else {
         Vec::new()
     };
-    let locals = if input.discard_locals {
-        Vec::new()
-    } else {
-        entries(records::local_symbols(input, object_id, object)?)
-    };
+    let locals =
+        if input.discard_locals { Vec::new() } else { entries(records::local_symbols(input, object_id, object)?) };
     let definitions = records::defined_symbols(input, object_id, object)?;
     let alias_targets = if input.aliases.is_empty() {
         Vec::new()
@@ -481,12 +384,7 @@ pub fn object_symbols(input: &SymtabInputs<'_>, object_id: ObjectId) -> Result<O
             })
             .collect()
     };
-    Ok(ObjectSymbols {
-        alias_targets,
-        debug_map,
-        locals,
-        defined: entries(definitions),
-    })
+    Ok(ObjectSymbols { alias_targets, debug_map, locals, defined: entries(definitions) })
 }
 
 #[cfg(test)]
@@ -505,13 +403,7 @@ mod tests {
         let second_cached = builder.intern_named(&names, second).unwrap();
         builder.push_symbol(b"_second", N_SECT, 1, 0).unwrap();
         let empty_cached = builder.intern_named(&names, empty).unwrap();
-        let offsets = [
-            builder.nlists[0].n_strx,
-            first_cached,
-            second_cached,
-            builder.nlists[1].n_strx,
-            empty_cached,
-        ];
+        let offsets = [builder.nlists[0].n_strx, first_cached, second_cached, builder.nlists[1].n_strx, empty_cached];
         assert_eq!(offsets, [1, 1, 8, 8, 0]);
         assert_eq!(builder.strtab, b"\0_first\0_second\0");
     }

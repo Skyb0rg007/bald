@@ -18,25 +18,10 @@ fn wasm_integer_options_reject_signs_and_whitespace() {
     ] {
         let joined_only = matches!(
             option,
-            "--initial-memory"
-                | "--max-memory"
-                | "--initial-heap"
-                | "--table-base"
-                | "--page-size"
-                | "--thinlto-jobs"
+            "--initial-memory" | "--max-memory" | "--initial-heap" | "--table-base" | "--page-size" | "--thinlto-jobs"
         );
-        assert_eq!(
-            parse(&["-o", "test.wasm", option, value, "input.o"], false).is_ok(),
-            !joined_only,
-            "{option}"
-        );
-        assert!(
-            parse(
-                &["-o", "test.wasm", &format!("{option}={value}"), "input.o"],
-                false
-            )
-            .is_ok()
-        );
+        assert_eq!(parse(&["-o", "test.wasm", option, value, "input.o"], false).is_ok(), !joined_only, "{option}");
+        assert!(parse(&["-o", "test.wasm", &format!("{option}={value}"), "input.o"], false).is_ok());
         for malformed in [
             format!("+{value}"),
             format!("-{value}"),
@@ -46,24 +31,14 @@ fn wasm_integer_options_reject_signs_and_whitespace() {
             String::new(),
             format!("{value}junk"),
         ] {
-            let negative_error_limit =
-                matches!(option, "--error-limit" | "-O") && malformed.starts_with('-');
+            let negative_error_limit = matches!(option, "--error-limit" | "-O") && malformed.starts_with('-');
             assert_eq!(
                 parse(&["-o", "test.wasm", option, &malformed, "input.o"], false).is_ok(),
                 negative_error_limit,
                 "{option} {malformed:?}"
             );
             assert_eq!(
-                parse(
-                    &[
-                        "-o",
-                        "test.wasm",
-                        &format!("{option}={malformed}"),
-                        "input.o"
-                    ],
-                    false
-                )
-                .is_ok(),
+                parse(&["-o", "test.wasm", &format!("{option}={malformed}"), "input.o"], false).is_ok(),
                 negative_error_limit,
                 "{option}={malformed:?}"
             );

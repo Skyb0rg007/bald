@@ -1,6 +1,6 @@
 use bald_elf_types::{
-    R_AARCH64_MOVW_PREL_G0_NC, R_AARCH64_MOVW_PREL_G1_NC, R_AARCH64_MOVW_PREL_G2_NC,
-    R_AARCH64_MOVW_PREL_G3, R_AARCH64_TLSLE_MOVW_TPREL_G0_NC, R_AARCH64_TLSLE_MOVW_TPREL_G1_NC,
+    R_AARCH64_MOVW_PREL_G0_NC, R_AARCH64_MOVW_PREL_G1_NC, R_AARCH64_MOVW_PREL_G2_NC, R_AARCH64_MOVW_PREL_G3,
+    R_AARCH64_TLSLE_MOVW_TPREL_G0_NC, R_AARCH64_TLSLE_MOVW_TPREL_G1_NC,
 };
 use bald_output_apply_aarch64::{ApplyInput, apply_with_mode};
 
@@ -37,11 +37,7 @@ fn signed_unchecked_slices_follow_frontend_opcode_policy() {
                     .unwrap();
                     let movk = opcode == 0xf2800005;
                     let negative = !movk
-                        && if lld {
-                            shift != 48 && (value >> shift) & 0x10000 != 0
-                        } else {
-                            shift == 48 && value < 0
-                        };
+                        && if lld { shift != 48 && (value >> shift) & 0x10000 != 0 } else { shift == 48 && value < 0 };
                     let expected_opcode = if movk {
                         opcode
                     } else if negative {
@@ -49,11 +45,7 @@ fn signed_unchecked_slices_follow_frontend_opcode_policy() {
                     } else {
                         opcode
                     };
-                    let immediate = if negative {
-                        !value >> shift
-                    } else {
-                        value >> shift
-                    };
+                    let immediate = if negative { !value >> shift } else { value >> shift };
                     assert_eq!(
                         u32::from_le_bytes(bytes),
                         (expected_opcode & !(0xffff << 5)) | ((immediate as u32 & 0xffff) << 5)

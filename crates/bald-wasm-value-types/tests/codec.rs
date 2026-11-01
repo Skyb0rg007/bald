@@ -8,21 +8,9 @@ fn compare(bytes: &[u8]) {
     for global in [false, true] {
         let mut old = Reader::new(bytes);
         let mut new = Reader::new(bytes);
-        let expected = if global {
-            support::read_global(&mut old)
-        } else {
-            support::read_value(&mut old)
-        };
-        let actual = if global {
-            read_global(&mut new)
-        } else {
-            read_value(&mut new)
-        };
-        assert_eq!(
-            actual.is_ok(),
-            expected.is_ok(),
-            "{bytes:?}, global={global}: {actual:?} vs {expected:?}"
-        );
+        let expected = if global { support::read_global(&mut old) } else { support::read_value(&mut old) };
+        let actual = if global { read_global(&mut new) } else { read_value(&mut new) };
+        assert_eq!(actual.is_ok(), expected.is_ok(), "{bytes:?}, global={global}: {actual:?} vs {expected:?}");
         if let (Ok(a), Ok(b)) = (actual, expected) {
             assert_eq!((a, new.pos), (b, old.pos), "{bytes:?}, global={global}");
             let mut canonical = Vec::new();
@@ -32,15 +20,7 @@ fn compare(bytes: &[u8]) {
                 write_value(&mut canonical, a)
             }
             let mut r = Reader::new(&canonical);
-            assert_eq!(
-                if global {
-                    read_global(&mut r)
-                } else {
-                    read_value(&mut r)
-                }
-                .unwrap(),
-                a
-            );
+            assert_eq!(if global { read_global(&mut r) } else { read_value(&mut r) }.unwrap(), a);
             r.finish().unwrap();
         }
     }

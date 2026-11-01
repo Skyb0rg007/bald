@@ -24,19 +24,14 @@ fn word(bytes: &[u8], offset: usize) -> Result<u64> {
 }
 
 fn position(value: u64, bytes: &[u8]) -> Result<usize> {
-    let value = usize::try_from(value)
-        .map_err(|e| int_context(e, "LLVM profile offset exceeds address space"))?;
+    let value = usize::try_from(value).map_err(|e| int_context(e, "LLVM profile offset exceeds address space"))?;
     ensure!(value <= bytes.len(), "LLVM profile offset exceeds input");
     Ok(value)
 }
 
 fn take<'a>(bytes: &'a [u8], at: &mut usize, count: usize) -> Result<&'a [u8]> {
-    let end = at
-        .checked_add(count)
-        .context("LLVM profile range overflow")?;
-    let value = bytes
-        .get(*at..end)
-        .context("truncated LLVM profile record")?;
+    let end = at.checked_add(count).context("LLVM profile range overflow")?;
+    let value = bytes.get(*at..end).context("truncated LLVM profile record")?;
     *at = end;
     Ok(value)
 }
@@ -54,31 +49,13 @@ fn indexed(bytes: &[u8]) -> Result<Vec<Vec<Vec<u8>>>> {
         "unsupported LLVM indexed profile version {}",
         version & 0xffff_ffff
     );
-    ensure!(
-        version & (1 << 63) != 0,
-        "LLVM profile contains no temporal traces"
-    );
-    ensure!(
-        word(bytes, 24)? == 0,
-        "unsupported LLVM profile hash algorithm"
-    );
+    ensure!(version & (1 << 63) != 0, "LLVM profile contains no temporal traces");
+    ensure!(word(bytes, 24)? == 0, "unsupported LLVM profile hash algorithm");
     let table = position(word(bytes, 32)?, bytes)?;
     let buckets = position(word(bytes, table)?, bytes)?;
-    let entries = position(
-        word(
-            bytes,
-            table.checked_add(8).context("profile table overflow")?,
-        )?,
-        bytes,
-    )?;
+    let entries = position(word(bytes, table.checked_add(8).context("profile table overflow")?)?, bytes)?;
     let mut cursor = table.checked_add(16).context("profile table overflow")?;
-    let offsets = take(
-        bytes,
-        &mut cursor,
-        buckets
-            .checked_mul(8)
-            .context("profile bucket count overflow")?,
-    )?;
+    let offsets = take(bytes, &mut cursor, buckets.checked_mul(8).context("profile bucket count overflow")?)?;
     let mut names = FxHashMap::default();
     let mut seen = FxHashSet::default();
     let mut count = 0usize;
@@ -88,10 +65,7 @@ fn indexed(bytes: &[u8]) -> Result<Vec<Vec<Vec<u8>>>> {
             continue;
         }
         let mut at = position(offset, bytes)?;
-        ensure!(
-            at < table && seen.insert(at),
-            "invalid or duplicate LLVM profile bucket"
-        );
+        ensure!(at < table && seen.insert(at), "invalid or duplicate LLVM profile bucket");
         let size = read_u16_le(bytes, at).context("truncated LLVM profile bucket")?;
         at += 2;
         for _ in 0..size {
@@ -112,21 +86,12 @@ fn indexed(bytes: &[u8]) -> Result<Vec<Vec<Vec<u8>>>> {
     let mut at = position(word(bytes, 56)?, bytes)?;
     let count = next(bytes, &mut at)?;
     next(bytes, &mut at)?; // Reservoir stream size; trace order is independent of sampling weight.
-    ensure!(
-        count <= (bytes.len() - at) as u64 / 16,
-        "truncated LLVM temporal traces"
-    );
+    ensure!(count <= (bytes.len() - at) as u64 / 16, "truncated LLVM temporal traces");
     let mut traces = Vec::new();
     for _ in 0..count {
         next(bytes, &mut at)?; // Sample weight, as in LLD's ordering input.
         let count = position(next(bytes, &mut at)?, bytes)?;
-        let refs = take(
-            bytes,
-            &mut at,
-            count
-                .checked_mul(8)
-                .context("temporal trace count overflow")?,
-        )?;
+        let refs = take(bytes, &mut at, count.checked_mul(8).context("temporal trace count overflow")?)?;
         let mut trace = Vec::with_capacity(count);
         for name in refs.as_chunks::<8>().0 {
             let hash = u64::from_le_bytes(*name);
@@ -146,13 +111,11 @@ mod tests {
     use super::*;
     #[test]
     fn text_traces_and_truncation() {
-        let traces = read(b":ir\n:temporal_prof_traces\n1\n1\n1\nfoo, file.cc:bar\nfoo\n0\n1\n1\nfile.cc:bar\n0\n1\n1\n").unwrap();
+        let traces =
+            read(b":ir\n:temporal_prof_traces\n1\n1\n1\nfoo, file.cc:bar\nfoo\n0\n1\n1\nfile.cc:bar\n0\n1\n1\n")
+                .unwrap();
         assert_eq!(traces, vec![vec![b"foo".to_vec(), b"file.cc:bar".to_vec()]]);
-        for input in [
-            b":temporal_prof_traces\n".as_slice(),
-            b":ir\n",
-            &INDEXED_MAGIC.to_le_bytes(),
-        ] {
+        for input in [b":temporal_prof_traces\n".as_slice(), b":ir\n", &INDEXED_MAGIC.to_le_bytes()] {
             assert!(read(input).is_err());
         }
     }

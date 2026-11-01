@@ -108,12 +108,7 @@ pub struct FdeRef {
 impl FdeRef {
     /// Narrow a sorted section's relocations to this record. Unsorted sections
     /// retain the full scan and the caller's existing offset filter.
-    pub fn relocations<'a>(
-        &self,
-        relas: &Relocations<'a>,
-        offset: u32,
-        len: u32,
-    ) -> Relocations<'a> {
+    pub fn relocations<'a>(&self, relas: &Relocations<'a>, offset: u32, len: u32) -> Relocations<'a> {
         if !self.relocations_sorted {
             return *relas;
         }
@@ -138,9 +133,7 @@ impl FdeRef {
             return *relas;
         }
         let (first, count) = if cie { self.cie_relas } else { self.fde_relas };
-        relas
-            .get_range(first as usize..(first + count) as usize)
-            .unwrap_or_default()
+        relas.get_range(first as usize..(first + count) as usize).unwrap_or_default()
     }
 }
 
@@ -152,11 +145,7 @@ impl FdeRef {
 pub fn fde_identity_end(bytes: &[u8], floor: usize, end: usize) -> usize {
     let end = end.min(bytes.len());
     let floor = floor.min(end);
-    floor
-        + bytes[floor..end]
-            .iter()
-            .rposition(|&byte| byte != 0)
-            .map_or(0, |last| last + 1)
+    floor + bytes[floor..end].iter().rposition(|&byte| byte != 0).map_or(0, |last| last + 1)
 }
 
 #[cfg(test)]
@@ -164,14 +153,8 @@ mod relocation_range_tests {
     use super::*;
     #[test]
     fn record_relocation_ranges_include_duplicates_and_keep_unsorted_fallback() {
-        let relas: Vec<_> = [1, 4, 4, 7, 8, 20]
-            .into_iter()
-            .map(|r_offset| Rela {
-                r_offset,
-                r_info: 0,
-                r_addend: 0,
-            })
-            .collect();
+        let relas: Vec<_> =
+            [1, 4, 4, 7, 8, 20].into_iter().map(|r_offset| Rela { r_offset, r_info: 0, r_addend: 0 }).collect();
         let relas = Relocations::Full(&relas);
         let mut fde = FdeRef {
             eh_shndx: SectionId::from_usize_unchecked(0),

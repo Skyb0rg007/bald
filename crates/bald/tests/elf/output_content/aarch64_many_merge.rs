@@ -3,49 +3,25 @@ use bald_test_support_base::bald_executable;
 use std::process::Command;
 
 fn put16(bytes: &mut [u8], at: usize, value: u16, be: bool) {
-    bytes[at..at + 2].copy_from_slice(&if be {
-        value.to_be_bytes()
-    } else {
-        value.to_le_bytes()
-    });
+    bytes[at..at + 2].copy_from_slice(&if be { value.to_be_bytes() } else { value.to_le_bytes() });
 }
 fn put32(bytes: &mut [u8], at: usize, value: u32, be: bool) {
-    bytes[at..at + 4].copy_from_slice(&if be {
-        value.to_be_bytes()
-    } else {
-        value.to_le_bytes()
-    });
+    bytes[at..at + 4].copy_from_slice(&if be { value.to_be_bytes() } else { value.to_le_bytes() });
 }
 fn put64(bytes: &mut [u8], at: usize, value: u64, be: bool) {
-    bytes[at..at + 8].copy_from_slice(&if be {
-        value.to_be_bytes()
-    } else {
-        value.to_le_bytes()
-    });
+    bytes[at..at + 8].copy_from_slice(&if be { value.to_be_bytes() } else { value.to_le_bytes() });
 }
 fn read16(bytes: &[u8], at: usize, be: bool) -> u16 {
     let value = bytes[at..at + 2].try_into().unwrap();
-    if be {
-        u16::from_be_bytes(value)
-    } else {
-        u16::from_le_bytes(value)
-    }
+    if be { u16::from_be_bytes(value) } else { u16::from_le_bytes(value) }
 }
 fn read32(bytes: &[u8], at: usize, be: bool) -> u32 {
     let value = bytes[at..at + 4].try_into().unwrap();
-    if be {
-        u32::from_be_bytes(value)
-    } else {
-        u32::from_le_bytes(value)
-    }
+    if be { u32::from_be_bytes(value) } else { u32::from_le_bytes(value) }
 }
 fn read64(bytes: &[u8], at: usize, be: bool) -> u64 {
     let value = bytes[at..at + 8].try_into().unwrap();
-    if be {
-        u64::from_be_bytes(value)
-    } else {
-        u64::from_le_bytes(value)
-    }
+    if be { u64::from_be_bytes(value) } else { u64::from_le_bytes(value) }
 }
 
 fn object(be: bool, rtype: u32) -> Vec<u8> {
@@ -56,12 +32,7 @@ fn object(be: bool, rtype: u32) -> Vec<u8> {
     let mut relas = vec![0; 48];
     for index in 0..2 {
         put64(&mut relas, index * 24, (index * 8) as u64, be);
-        put64(
-            &mut relas,
-            index * 24 + 8,
-            (1u64 << 32) | u64::from(rtype),
-            be,
-        );
+        put64(&mut relas, index * 24 + 8, (1u64 << 32) | u64::from(rtype), be);
         put64(&mut relas, index * 24 + 16, 12_345 * 10, be);
     }
     let mut symbols = vec![0; 72];
@@ -71,16 +42,8 @@ fn object(be: bool, rtype: u32) -> Vec<u8> {
     symbols[48 + 4] = 0x12; // global function
     put16(&mut symbols, 48 + 6, 1, be);
     put64(&mut symbols, 48 + 16, 4, be);
-    let names: &[&[u8]] = &[
-        b"",
-        b".text",
-        b".debug_str",
-        b".debug_info",
-        b".rela.debug_info",
-        b".symtab",
-        b".strtab",
-        b".shstrtab",
-    ];
+    let names: &[&[u8]] =
+        &[b"", b".text", b".debug_str", b".debug_info", b".rela.debug_info", b".symtab", b".strtab", b".shstrtab"];
     let mut shnames = Vec::new();
     let mut name_offsets = Vec::new();
     for name in names {
@@ -89,15 +52,8 @@ fn object(be: bool, rtype: u32) -> Vec<u8> {
         shnames.push(0);
     }
     // Instructions remain little endian for AArch64 BE targets too.
-    let data = [
-        0xd65f03c0u32.to_le_bytes().to_vec(),
-        strings,
-        vec![0; 16],
-        relas,
-        symbols,
-        b"\0_start\0".to_vec(),
-        shnames,
-    ];
+    let data =
+        [0xd65f03c0u32.to_le_bytes().to_vec(), strings, vec![0; 16], relas, symbols, b"\0_start\0".to_vec(), shnames];
     let mut elf = vec![0; 64];
     let mut offsets = Vec::new();
     for section in &data {
@@ -149,16 +105,14 @@ fn section<'a>(elf: &'a [u8], name: &[u8], be: bool) -> &'a [u8] {
     let shoff = read64(elf, 40, be) as usize;
     let shnum = usize::from(read16(elf, 60, be));
     let names = shoff + usize::from(read16(elf, 62, be)) * 64;
-    let names =
-        &elf[read64(elf, names + 24, be) as usize..][..read64(elf, names + 32, be) as usize];
+    let names = &elf[read64(elf, names + 24, be) as usize..][..read64(elf, names + 32, be) as usize];
     for index in 0..shnum {
         let header = shoff + index * 64;
         let at = read32(elf, header, be) as usize;
         let candidate = &names[at..];
         let candidate = &candidate[..candidate.iter().position(|&b| b == 0).unwrap()];
         if candidate == name {
-            return &elf[read64(elf, header + 24, be) as usize..]
-                [..read64(elf, header + 32, be) as usize];
+            return &elf[read64(elf, header + 24, be) as usize..][..read64(elf, header + 32, be) as usize];
         }
     }
     panic!("output section missing: {}", String::from_utf8_lossy(name));
@@ -180,21 +134,13 @@ fn many_fragment_aarch64_absolute_references_preserve_byte_order_and_memo_hits()
                 .arg(&input)
                 .output()
                 .unwrap();
-            assert!(
-                result.status.success(),
-                "{}",
-                String::from_utf8_lossy(&result.stderr)
-            );
+            assert!(result.status.success(), "{}", String::from_utf8_lossy(&result.stderr));
             let elf = std::fs::read(output).unwrap();
             let info = section(&elf, b".debug_info", be);
             let strings = section(&elf, b".debug_str", be);
             assert!(strings.iter().filter(|&&b| b == 0).count() >= 65_536);
             for at in [0, 8] {
-                let offset = if rtype == 257 {
-                    read64(info, at, be)
-                } else {
-                    u64::from(read32(info, at, be))
-                } as usize;
+                let offset = if rtype == 257 { read64(info, at, be) } else { u64::from(read32(info, at, be)) } as usize;
                 assert_eq!(&strings[offset..][..10], b"s00003039\0");
             }
         }
@@ -215,10 +161,7 @@ fn many_fragment_aarch64_rejects_unknown_codes_that_alias_x86_absolute_relocatio
                 .arg(input)
                 .output()
                 .unwrap();
-            assert!(
-                !result.status.success(),
-                "accepted unknown AArch64 type {rtype} (be={be})"
-            );
+            assert!(!result.status.success(), "accepted unknown AArch64 type {rtype} (be={be})");
             assert!(String::from_utf8_lossy(&result.stderr).contains("relocation"));
         }
     }
@@ -255,11 +198,7 @@ fn absolute_fields_preserve_signed_boundaries_and_byte_order() {
                     .arg(input)
                     .output()
                     .unwrap();
-                assert!(
-                    result.status.success(),
-                    "{}",
-                    String::from_utf8_lossy(&result.stderr)
-                );
+                assert!(result.status.success(), "{}", String::from_utf8_lossy(&result.stderr));
                 let elf = std::fs::read(output).unwrap();
                 let info = section(&elf, b".debug_info", be);
                 for at in [0, 8] {

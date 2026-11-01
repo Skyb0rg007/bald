@@ -76,19 +76,14 @@ syscall
             for stripped in [false, true] {
                 let image = t.path("sizes");
                 let mut command = Command::new(bald_executable());
-                command
-                    .env("BALD_CACHE", "off")
-                    .args(["--no-fork", threads]);
+                command.env("BALD_CACHE", "off").args(["--no-fork", threads]);
                 if optimized {
                     command.arg("--optimize-bb-jumps");
                 }
                 if stripped {
                     command.arg("--strip-all");
                 }
-                output_ok(
-                    command.arg(&functions).arg(&consumer).arg("-o").arg(&image),
-                    "link relaxed sizes",
-                );
+                output_ok(command.arg(&functions).arg(&consumer).arg("-o").arg(&image), "link relaxed sizes");
                 let expected = if optimized { 1 } else { 6 };
                 assert_eq!(run(&image).status.code(), Some(expected + 5));
                 if !stripped {
@@ -97,10 +92,7 @@ syscall
                     let bytes = read_at_va(&image, sym_addr(&image, "probes"), 28);
                     let word = |at| u64::from_le_bytes(bytes[at..at + 8].try_into().unwrap());
                     assert_eq!(word(0), expected as u64 + 7);
-                    assert_eq!(
-                        u32::from_le_bytes(bytes[8..12].try_into().unwrap()),
-                        expected as u32 - 1
-                    );
+                    assert_eq!(u32::from_le_bytes(bytes[8..12].try_into().unwrap()), expected as u32 - 1);
                     assert_eq!(word(12), expected as u64 + 3);
                     assert_eq!(word(20), 13);
                 }
@@ -159,19 +151,11 @@ gsize: .quad 0
             for threads in ["--threads=1", "--threads=4"] {
                 let image = t.path("records");
                 let mut command = Command::new(bald_executable());
-                command.env("BALD_CACHE", "off").args([
-                    "--no-fork",
-                    "--emit-relocs",
-                    discard,
-                    threads,
-                ]);
+                command.env("BALD_CACHE", "off").args(["--no-fork", "--emit-relocs", discard, threads]);
                 if optimized {
                     command.arg("--optimize-bb-jumps");
                 }
-                output_ok(
-                    command.args(&t.objects).arg("-o").arg(&image),
-                    "link retained expressions",
-                );
+                output_ok(command.args(&t.objects).arg("-o").arg(&image), "link retained expressions");
                 assert_eq!(run(&image).status.code(), Some(0));
                 let records = readelf_stdout(&["-rW"], &image);
                 for name in ["pointer", "sizeword", "gsize"] {
@@ -182,10 +166,7 @@ gsize: .quad 0
                     let record = records
                         .lines()
                         .find(|line| {
-                            line.split_whitespace()
-                                .next()
-                                .and_then(|s| u64::from_str_radix(s, 16).ok())
-                                == Some(place)
+                            line.split_whitespace().next().and_then(|s| u64::from_str_radix(s, 16).ok()) == Some(place)
                         })
                         .unwrap();
                     let fields: Vec<_> = record.split_whitespace().collect();
@@ -200,11 +181,7 @@ gsize: .quad 0
                         addend
                     };
                     let bytes = read_at_va(&image, place, 8);
-                    assert_eq!(
-                        u64::from_le_bytes(bytes.try_into().unwrap()),
-                        value,
-                        "{record}"
-                    );
+                    assert_eq!(u64::from_le_bytes(bytes.try_into().unwrap()), value, "{record}");
                 }
             }
         }

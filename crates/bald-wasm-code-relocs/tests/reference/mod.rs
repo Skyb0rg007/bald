@@ -12,20 +12,14 @@ pub fn check_code_relocations(object: &mut Object<'_>) -> Result<()> {
         let mut element_refs = Vec::new();
         let relocs: HashMap<_, _> = object.relocs(chunk).iter().map(|r| (r.offset, r)).collect();
         bald_wasm_instructions::scan(chunk.bytes, |operand| {
-            let Operand {
-                kind,
-                start,
-                end,
-                index,
-            } = operand;
+            let Operand { kind, start, end, index } = operand;
             match kind {
                 Kind::TableUse => {}
                 Kind::Type => {
-                    ensure!(
-                        (index as usize) < object.type_info.len(),
-                        "invalid code type index {index}"
-                    );
-                    let reloc = relocs.get(&start).context("GC/typed-reference code type index requires a padded R_WASM_TYPE_INDEX_LEB relocation")?;
+                    ensure!((index as usize) < object.type_info.len(), "invalid code type index {index}");
+                    let reloc = relocs.get(&start).context(
+                        "GC/typed-reference code type index requires a padded R_WASM_TYPE_INDEX_LEB relocation",
+                    )?;
                     ensure!(
                         reloc.kind == 6 && reloc.index() == index as usize && end - start == 5,
                         "code type index and relocation disagree"
@@ -43,19 +37,11 @@ pub fn check_code_relocations(object: &mut Object<'_>) -> Result<()> {
                             && object.symbols[reloc.index()].index == index
                             && (!table || end - start == 5),
                         "{} and relocation disagree",
-                        if table {
-                            "table.init table index"
-                        } else {
-                            "ref.func"
-                        }
+                        if table { "table.init table index" } else { "ref.func" }
                     );
                 }
-                Kind::Data => {
-                    check_segment_index(object, chunk, &relocs, operand, &mut data_refs, false)?
-                }
-                Kind::Element => {
-                    check_segment_index(object, chunk, &relocs, operand, &mut element_refs, true)?
-                }
+                Kind::Data => check_segment_index(object, chunk, &relocs, operand, &mut data_refs, false)?,
+                Kind::Element => check_segment_index(object, chunk, &relocs, operand, &mut element_refs, true)?,
             }
             Ok(())
         })?;
@@ -79,27 +65,15 @@ fn check_segment_index(
     let start = operand.start;
     let index = operand.index as usize;
     ensure!(
-        index
-            < if element {
-                object.elements.len()
-            } else {
-                object.data.len()
-            },
+        index < if element { object.elements.len() } else { object.data.len() },
         "invalid runtime {kind} segment index"
     );
     ensure!(
-        if element {
-            object.elements[index].is_some()
-        } else {
-            object.runtime_data(index)
-        },
+        if element { object.elements[index].is_some() } else { object.runtime_data(index) },
         "runtime {kind} indices require passive {kind} segments"
     );
     let end = operand.end;
-    ensure!(
-        !overlaps(object.relocs(chunk), relocs, start, end),
-        "runtime {kind} index overlaps a relocation"
-    );
+    ensure!(!overlaps(object.relocs(chunk), relocs, start, end), "runtime {kind} index overlaps a relocation");
     refs.push((start, index));
     Ok(())
 }
@@ -109,16 +83,10 @@ fn overlaps(rows: Relocs<'_>, indexed: &HashMap<usize, Reloc>, start: usize, end
     // Small tables keep their linear scan. Duplicate starts are rejected by
     // parsing, but preserve the scan's behavior for synthesized objects too.
     if rows.iter().len() <= 128 || indexed.len() != rows.iter().len() {
-        return rows
-            .iter()
-            .any(|r| r.offset < end && start < r.offset + r.width());
+        return rows.iter().any(|r| r.offset < end && start < r.offset + r.width());
     }
     // Relocation fields are at most ten bytes wide. Reuse the map already
     // built for type/function operands, probing only starts that can overlap.
     // A segment-index operand is at most five bytes, so at most 14 probes.
-    (start.saturating_sub(9)..end).any(|offset| {
-        indexed
-            .get(&offset)
-            .is_some_and(|r| start < offset + r.width())
-    })
+    (start.saturating_sub(9)..end).any(|offset| indexed.get(&offset).is_some_and(|r| start < offset + r.width()))
 }

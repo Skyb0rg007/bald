@@ -68,19 +68,12 @@ impl Control {
     /// [`Self::growable`] for a mapping that starts `base` bytes into its
     /// file: `file_len` and every size are then counted from `base`.
     pub fn growable_at(base: u64, limit: usize, file_len: usize, file: std::fs::File) -> Self {
-        Self {
-            end: AtomicUsize::new(file_len),
-            grow: Some(std::sync::Mutex::new(file)),
-            base,
-            ..Self::new(limit)
-        }
+        Self { end: AtomicUsize::new(file_len), grow: Some(std::sync::Mutex::new(file)), base, ..Self::new(limit) }
     }
 
     /// The bytes the file backs, if the mapping can grow past them.
     pub fn file_len(&self) -> Option<usize> {
-        self.grow
-            .is_some()
-            .then(|| self.end.load(Ordering::Acquire))
+        self.grow.is_some().then(|| self.end.load(Ordering::Acquire))
     }
 
     /// Extend a growable mapping's file to `bytes` (reserving its blocks) so
@@ -102,9 +95,7 @@ impl Control {
         let Some(file) = &self.grow else {
             return;
         };
-        let file = file
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let file = file.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
         let end = self.end.load(Ordering::Acquire);
         let bytes = self.requested.load(Ordering::Acquire);
         if bytes <= end || self.stopped() {
@@ -119,12 +110,7 @@ impl Control {
         // SAFETY: a plain allocation request on an owned file descriptor.
         unsafe {
             use std::os::fd::AsRawFd;
-            libc::fallocate(
-                file.as_raw_fd(),
-                0,
-                (self.base + end as u64) as libc::off_t,
-                (bytes - end) as libc::off_t,
-            );
+            libc::fallocate(file.as_raw_fd(), 0, (self.base + end as u64) as libc::off_t, (bytes - end) as libc::off_t);
         }
         self.end.store(bytes, Ordering::Release);
         self.notify_progress();
@@ -185,45 +171,27 @@ impl Control {
     }
 
     fn wait_for_start(&self) {
-        let guard = self
-            .progress
-            .0
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let guard = self.progress.0.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
         let _guard = self
             .progress
             .1
-            .wait_while(guard, |_| {
-                self.deferred_start.load(Ordering::Acquire) && !self.stopped()
-            })
+            .wait_while(guard, |_| self.deferred_start.load(Ordering::Acquire) && !self.stopped())
             .unwrap_or_else(std::sync::PoisonError::into_inner);
     }
 
     fn notify_progress(&self) {
-        let _guard = self
-            .progress
-            .0
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let _guard = self.progress.0.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
         self.progress.1.notify_all();
     }
 
     fn wait_for_progress(&self, off: usize, reused: bool) {
-        let guard = self
-            .progress
-            .0
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let guard = self.progress.0.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
         let _guard = self
             .progress
             .1
             .wait_while(guard, |_| {
                 let end = self.end.load(Ordering::Acquire);
-                let hold = if reused {
-                    usize::MAX
-                } else {
-                    self.fast_hold.load(Ordering::Acquire)
-                };
+                let hold = if reused { usize::MAX } else { self.fast_hold.load(Ordering::Acquire) };
                 !self.stopped()
                     && off >= self.limit.load(Ordering::Acquire).min(end).min(hold)
                     && !(off >= end && self.requested.load(Ordering::Acquire) > end)
@@ -274,11 +242,7 @@ pub fn start(
         }
         // Preserve the original rate clock for ordinary preparation. A
         // deferred worker's throughput excludes its intentional startup wait.
-        let started = if deferred {
-            std::time::Instant::now()
-        } else {
-            started
-        };
+        let started = if deferred { std::time::Instant::now() } else { started };
         const CHUNK: usize = 2 << 20;
         let len = map.len();
         let address = map.as_mut_ptr() as usize;
@@ -297,15 +261,11 @@ pub fn start(
                             break;
                         }
                         if off >= control.end.load(Ordering::Acquire)
-                            && control.requested.load(Ordering::Acquire)
-                                > control.end.load(Ordering::Acquire)
+                            && control.requested.load(Ordering::Acquire) > control.end.load(Ordering::Acquire)
                         {
                             control.extend();
                         }
-                        let bound = control
-                            .limit
-                            .load(Ordering::Acquire)
-                            .min(control.end.load(Ordering::Acquire));
+                        let bound = control.limit.load(Ordering::Acquire).min(control.end.load(Ordering::Acquire));
                         let hold = control.fast_hold.load(Ordering::Acquire);
                         if off >= hold && !reused {
                             // Decide once: a paused worker's rate only falls.
@@ -319,41 +279,24 @@ pub fn start(
                             control.wait_for_progress(off, reused);
                             continue;
                         }
-                        if next
-                            .compare_exchange_weak(
-                                off,
-                                off + CHUNK,
-                                Ordering::Relaxed,
-                                Ordering::Relaxed,
-                            )
-                            .is_err()
-                        {
+                        if next.compare_exchange_weak(off, off + CHUNK, Ordering::Relaxed, Ordering::Relaxed).is_err() {
                             continue;
                         }
                         // Never past the file: a chunk claimed below its end
                         // stops there, rather than at a page it does not back.
-                        let end = (off + CHUNK)
-                            .min(len)
-                            .min(control.end.load(Ordering::Acquire));
+                        let end = (off + CHUNK).min(len).min(control.end.load(Ordering::Acquire));
                         if reused {
                             #[cfg(target_os = "linux")]
                             // SAFETY: the map remains owned by this thread until
                             // all workers join. Advice preserves existing bytes;
                             // disjoint chunks stay inside the file mapping.
                             unsafe {
-                                libc::madvise(
-                                    (address + off) as *mut _,
-                                    end - off,
-                                    libc::MADV_POPULATE_WRITE,
-                                );
+                                libc::madvise((address + off) as *mut _, end - off, libc::MADV_POPULATE_WRITE);
                             }
                         } else {
                             let mut page = off;
                             while page < end {
-                                if page != off
-                                    && (page - off).is_multiple_of(64 << 10)
-                                    && control.stopped()
-                                {
+                                if page != off && (page - off).is_multiple_of(64 << 10) && control.stopped() {
                                     break;
                                 }
                                 // SAFETY: a newly extended file contains zero;
@@ -414,11 +357,7 @@ pub unsafe fn spawn_tail_write(
                 // SAFETY: the caller retains the writable mapping until join;
                 // the rounded tail and each bounded chunk lie inside it.
                 unsafe {
-                    libc::madvise(
-                        (address + offset) as *mut _,
-                        size,
-                        libc::MADV_POPULATE_WRITE,
-                    );
+                    libc::madvise((address + offset) as *mut _, size, libc::MADV_POPULATE_WRITE);
                 }
                 offset += size;
             }
@@ -452,11 +391,7 @@ mod tests {
         control.settle_at(4096);
         receiver.recv_timeout(Duration::from_secs(2)).unwrap();
         let receivers: Vec<_> = (0..8).map(|_| waiter(&control, 4096, false)).collect();
-        assert!(
-            receivers[0]
-                .recv_timeout(Duration::from_millis(20))
-                .is_err()
-        );
+        assert!(receivers[0].recv_timeout(Duration::from_millis(20)).is_err());
         control.stop();
         for receiver in receivers {
             receiver.recv_timeout(Duration::from_secs(2)).unwrap();
@@ -492,9 +427,7 @@ mod tests {
     fn fast_hold_requires_release_but_does_not_pause_reused_pages() {
         let control = Arc::new(Control::new(8192));
         control.hold_while_fast(4096, 1);
-        waiter(&control, 4096, true)
-            .recv_timeout(Duration::from_secs(2))
-            .unwrap();
+        waiter(&control, 4096, true).recv_timeout(Duration::from_secs(2)).unwrap();
         let receiver = waiter(&control, 4096, false);
         assert!(receiver.recv_timeout(Duration::from_millis(20)).is_err());
         control.settle_at(8192);

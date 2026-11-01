@@ -10,8 +10,7 @@ pub fn record(groups: [&[Row]; 2], owners: &[Owner]) -> Vec<u8> {
     }
     assert!(owners.windows(2).all(|w| w[0].id < w[1].id));
     let mut encoded: [Vec<u8>; 2] = std::array::from_fn(|_| Vec::new());
-    let mut offsets: [std::collections::BTreeMap<u32, (u64, u64)>; 2] =
-        std::array::from_fn(|_| Default::default());
+    let mut offsets: [std::collections::BTreeMap<u32, (u64, u64)>; 2] = std::array::from_fn(|_| Default::default());
     for id in 0..2 {
         let mut by_owner = std::collections::BTreeMap::<u32, Vec<&Row>>::new();
         for row in groups[id] {
@@ -69,10 +68,7 @@ pub fn updates(groups: &Groups<'_>, bytes: &mut Vec<u8>) {
             bytes.extend_from_slice(&shape);
         }
         for id in 0..2 {
-            let rows = groups
-                .changed_rows
-                .get(&owner.id)
-                .map_or(&[][..], |r| &r[id]);
+            let rows = groups.changed_rows.get(&owner.id).map_or(&[][..], |r| &r[id]);
             let mut data = Vec::new();
             write_usize(&mut data, rows.len());
             for row in rows {

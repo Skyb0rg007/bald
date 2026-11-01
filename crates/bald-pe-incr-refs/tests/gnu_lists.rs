@@ -16,11 +16,7 @@ fn geometry_is_fixed_only_for_null_terminated_lists() {
             } else {
                 format!(".section {section},\"dw\"\n.rept {count}\n.quad entry\n.endr\n")
             };
-            std::fs::write(
-                &source,
-                format!(".text\n.globl entry\nentry: {body}\n{table}"),
-            )
-            .unwrap();
+            std::fs::write(&source, format!(".text\n.globl entry\nentry: {body}\n{table}")).unwrap();
             let result = Command::new("clang")
                 .args(["-target", "x86_64-windows-gnu", "-c"])
                 .arg(&source)
@@ -28,11 +24,7 @@ fn geometry_is_fixed_only_for_null_terminated_lists() {
                 .arg(&output)
                 .output()
                 .unwrap();
-            assert!(
-                result.status.success(),
-                "{}",
-                String::from_utf8_lossy(&result.stderr)
-            );
+            assert!(result.status.success(), "{}", String::from_utf8_lossy(&result.stderr));
             let bytes = std::fs::read(output).unwrap();
             digests.push(invariants_digest(&CoffObject::parse("a", &bytes).unwrap()));
         }

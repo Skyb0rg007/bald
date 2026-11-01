@@ -9,30 +9,17 @@ use bald_layout_merge_types::OutputSection;
 /// into compact scratch. Ordinary links never allocate or copy through here.
 #[cold]
 #[inline(never)]
-pub(super) fn write(
-    out: &mut [u8],
-    streams: [&OutputSection; 3],
-    emission: Emission<'_>,
-) -> Result<()> {
+pub(super) fn write(out: &mut [u8], streams: [&OutputSection; 3], emission: Emission<'_>) -> Result<()> {
     if streams.iter().all(|section| section.is_nobits()) {
         return Ok(());
     }
     let count = emission.layout.symbols.len() as u64;
     let sections = emission.sections;
-    let code = sections.header_size
-        + count * sections.entry_size
-        + if emission.arch.is_ppc64() {
-            16 * count + 32
-        } else {
-            0
-        };
+    let code =
+        sections.header_size + count * sections.entry_size + if emission.arch.is_ppc64() { 16 * count + 32 } else { 0 };
     // ELFv1 slots are 24-byte descriptors. Other targets need at most 3
     // reserved words; retaining virtual sizes is unnecessary for omitted data.
-    let capacities = [
-        code,
-        (count + 3) * 24,
-        count * emission.arch.reloc_entry_size(),
-    ];
+    let capacities = [code, (count + 3) * 24, count * emission.arch.reloc_entry_size()];
     let mut copies = streams.map(Clone::clone);
     let mut spans = [(0usize, 0usize); 3];
     let mut end = 0usize;
@@ -49,14 +36,10 @@ pub(super) fn write(
             .max()
             .unwrap_or(0);
         let capacity = usize::try_from(required.max(if backed { streams[i].size } else { 0 }))
-            .map_err(|error| {
-                int_context(error, "synthetic PLT stream exceeds host address space")
-            })?;
+            .map_err(|error| int_context(error, "synthetic PLT stream exceeds host address space"))?;
         copies[i].offset = FileOffset::new(end as u64);
         spans[i] = (end, capacity);
-        end = end
-            .checked_add(capacity)
-            .context("synthetic PLT streams exceed host address space")?;
+        end = end.checked_add(capacity).context("synthetic PLT streams exceed host address space")?;
     }
     let mut scratch = vec![0; end];
     // A live section may also contain ordinary input bytes or padding. Preserve
@@ -68,9 +51,7 @@ pub(super) fn write(
         }
         let begin = section.offset.get() as usize;
         let len = section.size as usize;
-        let bytes = out
-            .get(begin..begin + len)
-            .context("synthetic PLT output range is invalid")?;
+        let bytes = out.get(begin..begin + len).context("synthetic PLT output range is invalid")?;
         scratch[spans[i].0..spans[i].0 + len].copy_from_slice(bytes);
     }
     write_payloads(&mut scratch, [&copies[0], &copies[1], &copies[2]], emission)?;

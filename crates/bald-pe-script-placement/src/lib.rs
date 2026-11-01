@@ -10,19 +10,12 @@ mod environment;
 mod statements;
 
 mod walk;
-pub fn place(
-    prepared: &mut Prepared<'_>,
-    objects: &[CoffObject<'_>],
-    opts: &PeOptions,
-) -> Result<()> {
+pub fn place(prepared: &mut Prepared<'_>, objects: &[CoffObject<'_>], opts: &PeOptions) -> Result<()> {
     let Some(script) = &opts.script_sections else {
         return Ok(());
     };
     ensure!(opts.gnu_ld, "PE placement scripts require GNU ld mode");
-    ensure!(
-        !opts.icf.enabled(),
-        "PE scripts with ICF need script-aware folding"
-    );
+    ensure!(!opts.icf.enabled(), "PE scripts with ICF need script-aware folding");
     bald_pe_script_synthetic::place(prepared, objects, opts)?;
     if prepared.script_outputs.iter().all(Option::is_none) {
         return Ok(());
@@ -49,10 +42,7 @@ pub fn place(
     } else {
         let ids = &prepared.script_outputs;
         for (insert, range) in script.insert_groups() {
-            let group: Vec<_> = range
-                .filter_map(|i| ids[i])
-                .filter(|id| membership[id.index()] == 1)
-                .collect();
+            let group: Vec<_> = range.filter_map(|i| ids[i]).filter(|id| membership[id.index()] == 1).collect();
             if group.is_empty() {
                 continue;
             }
@@ -94,14 +84,7 @@ pub fn layout<'a>(
     opts: &PeOptions,
     objects: &'a [CoffObject<'a>],
 ) -> Result<layout::ImageLayout> {
-    let mut result = layout::place_sections_at(
-        prepared,
-        pe_offset,
-        reuse,
-        &opts.section_starts,
-        &[],
-        opts.image_base,
-    )?;
+    let mut result = layout::place_sections_at(prepared, pe_offset, reuse, &opts.section_starts, &[], opts.image_base)?;
     if opts.script_sections.is_none() {
         return Ok(result);
     }
@@ -111,14 +94,7 @@ pub fn layout<'a>(
         let mut symbols = bald_pe_image_layout::symbols::resolve(objects, opts, prepared)?;
         let imports = bald_pe_image_layout::symbols::import_addresses(prepared);
         bald_pe_gnu_symbols::define_all(&mut symbols, objects, prepared, &imports, opts);
-        let program = walk::run(
-            prepared,
-            objects,
-            opts,
-            Some(&symbols),
-            result.headers_size,
-            false,
-        )?;
+        let program = walk::run(prepared, objects, opts, Some(&symbols), result.headers_size, false)?;
         let mut changed = false;
         for (kind, id, off, size) in program.tables {
             match kind {
@@ -148,14 +124,8 @@ pub fn layout<'a>(
         }
         let starts_by_id = program.starts;
         let before: Vec<_> = prepared.outsecs.iter().map(|s| s.rva).collect();
-        result = layout::place_sections_at(
-            prepared,
-            pe_offset,
-            None,
-            &opts.section_starts,
-            &starts_by_id,
-            opts.image_base,
-        )?;
+        result =
+            layout::place_sections_at(prepared, pe_offset, None, &opts.section_starts, &starts_by_id, opts.image_base)?;
         if !changed && prepared.outsecs.iter().map(|s| s.rva).eq(before) {
             return Ok(result);
         }
@@ -176,10 +146,9 @@ pub fn define<'a>(
     // table. The final write walk still validates expressions and assertions.
     if !script.commands().iter().any(|command| match command {
         Command::Assign(a) => !a.is_dot(),
-        Command::Output(o) => o
-            .body
-            .iter()
-            .any(|body| matches!(body, bald_script_sections::SecCommand::Assign(a) if !a.is_dot())),
+        Command::Output(o) => {
+            o.body.iter().any(|body| matches!(body, bald_script_sections::SecCommand::Assign(a) if !a.is_dot()))
+        }
         _ => false,
     }) {
         return Ok(());
@@ -187,21 +156,14 @@ pub fn define<'a>(
     let program = walk::run(prepared, objects, opts, Some(symbols), headers, true)?;
     for assignment in program.assignments {
         if assignment.provide
-            && (symbols.definitions.contains_key(assignment.name)
-                || symbols.absolutes.contains_key(assignment.name))
+            && (symbols.definitions.contains_key(assignment.name) || symbols.absolutes.contains_key(assignment.name))
         {
             continue;
         }
         symbols.absolutes.remove(assignment.name);
         symbols.unresolved.remove(assignment.name);
-        if let Some(out) = assignment
-            .out
-            .filter(|_| assignment.value >= opts.image_base)
-        {
-            symbols.replace_definition(
-                assignment.name,
-                Def::synthetic(assignment.value - opts.image_base, out),
-            );
+        if let Some(out) = assignment.out.filter(|_| assignment.value >= opts.image_base) {
+            symbols.replace_definition(assignment.name, Def::synthetic(assignment.value - opts.image_base, out));
         } else {
             symbols.definitions.remove(assignment.name);
             symbols.absolutes.insert(assignment.name, assignment.value);
@@ -226,10 +188,7 @@ pub fn write(
         if out.raw_size() == 0 {
             continue;
         }
-        ensure!(
-            offset + bytes.len() as u64 <= out.raw_size(),
-            "PE script data is outside section storage"
-        );
+        ensure!(offset + bytes.len() as u64 <= out.raw_size(), "PE script data is outside section storage");
         let offset = usize::try_from(out.file_off + offset)?;
         file.get_mut(offset..offset + bytes.len())
             .context("PE script generated data exceeds image")?

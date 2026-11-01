@@ -59,9 +59,7 @@ struct T {
 
 impl T {
     fn new() -> T {
-        T {
-            dir: tempfile::tempdir().expect("tempdir"),
-        }
+        T { dir: tempfile::tempdir().expect("tempdir") }
     }
     fn path(&self, name: &str) -> PathBuf {
         self.dir.path().join(name)
@@ -87,11 +85,7 @@ impl T {
             .arg(&o)
             .output()
             .unwrap();
-        assert!(
-            out.status.success(),
-            "clang {name}: {}",
-            String::from_utf8_lossy(&out.stderr)
-        );
+        assert!(out.status.success(), "clang {name}: {}", String::from_utf8_lossy(&out.stderr));
         o
     }
     fn asm(&self, name: &str, src: &str, defs: &[&str]) -> PathBuf {
@@ -104,22 +98,14 @@ impl T {
             cmd.args(["--defsym", &format!("{d}=1")]);
         }
         let out = cmd.arg(&s).arg("-o").arg(&o).output().unwrap();
-        assert!(
-            out.status.success(),
-            "as {name}: {}",
-            String::from_utf8_lossy(&out.stderr)
-        );
+        assert!(out.status.success(), "as {name}: {}", String::from_utf8_lossy(&out.stderr));
         o
     }
     /// The test program's objects, compiled for a static executable or a
     /// static PIE; `defs` select assembler-file variants other linkers need.
     fn program(&self, pie: bool, defs: &[&str]) -> Vec<PathBuf> {
         let tag = if pie { "pie" } else { "exe" };
-        let cflags: &[&str] = if pie {
-            &["-fPIE", "-DPIE"]
-        } else {
-            &["-fno-pic"]
-        };
+        let cflags: &[&str] = if pie { &["-fPIE", "-DPIE"] } else { &["-fno-pic"] };
         let mut asm_defs = defs.to_vec();
         if pie {
             asm_defs.push("PIC");
@@ -143,12 +129,7 @@ impl T {
             .arg(&o)
             .output()
             .unwrap();
-        assert!(
-            r.status.success(),
-            "{} {args:?}: {}",
-            linker.display(),
-            String::from_utf8_lossy(&r.stderr)
-        );
+        assert!(r.status.success(), "{} {args:?}: {}", linker.display(), String::from_utf8_lossy(&r.stderr));
         o
     }
 }
@@ -185,17 +166,7 @@ fn rewrap(src: &Path, dst: &Path, base: u64) {
         put(at, &1u32.to_le_bytes());
         put(at + 4, &p[6].to_le_bytes());
         let va = u64::from(p[2]) + base;
-        for (k, v) in [
-            u64::from(p[1]) + DELTA,
-            va,
-            va,
-            p[4].into(),
-            p[5].into(),
-            p[7].into(),
-        ]
-        .into_iter()
-        .enumerate()
-        {
+        for (k, v) in [u64::from(p[1]) + DELTA, va, va, p[4].into(), p[5].into(), p[7].into()].into_iter().enumerate() {
             put(at + 8 + k * 8, &v.to_le_bytes());
         }
     }
@@ -239,11 +210,7 @@ fn dynamic_relocations(file: &Path) -> Vec<String> {
         .filter_map(|line| {
             let f: Vec<&str> = line.split_whitespace().collect();
             (f.len() >= 3 && f[2].starts_with("R_LARCH_")).then(|| {
-                let sym = if f[2].ends_with("RELATIVE") {
-                    ""
-                } else {
-                    f.get(4).copied().unwrap_or("")
-                };
+                let sym = if f[2].ends_with("RELATIVE") { "" } else { f.get(4).copied().unwrap_or("") };
                 format!("{} {sym}", f[2])
             })
         })
@@ -606,35 +573,17 @@ fn static_programs_run_on_la64_qemu() {
     for (name, args) in [
         ("static", &["-static"][..]),
         ("norelax", &["-static", "--no-relax"]),
-        (
-            "gc_icf",
-            &["-static", "--emit-relocs", "--gc-sections", "--icf=all"],
-        ),
+        ("gc_icf", &["-static", "--emit-relocs", "--gc-sections", "--icf=all"]),
     ] {
         let image = t.link(&b, args, &exe, name);
         run_ok(&image, false);
         assert!(readelf(&["-h"], &image).contains("ELF32"));
     }
-    let image = t.link(
-        &b,
-        &["-static", "-pie", "--no-dynamic-linker"],
-        &pie,
-        "spie",
-    );
+    let image = t.link(&b, &["-static", "-pie", "--no-dynamic-linker"], &pie, "spie");
     assert!(readelf(&["-rW"], &image).contains("R_LARCH_RELATIVE"));
     run_ok(&image, true);
-    let image = t.link(
-        &b,
-        &[
-            "-static",
-            "-pie",
-            "--no-dynamic-linker",
-            "-z",
-            "pack-relative-relocs",
-        ],
-        &pie,
-        "spie_relr",
-    );
+    let image =
+        t.link(&b, &["-static", "-pie", "--no-dynamic-linker", "-z", "pack-relative-relocs"], &pie, "spie_relr");
     assert!(readelf(&["-SW"], &image).contains(".relr.dyn"));
 }
 
@@ -693,26 +642,16 @@ fn shared_library_matches_lld() {
     let src = LIB_C.replace("int lib_ifunc(void)", "static int lib_ifunc(void)");
     let obj = t.cc("lib", &src, &["-fPIC"]);
     let ours = t.link(&bald(), &["-shared"], std::slice::from_ref(&obj), "ours.so");
-    let lld = t.link(
-        &reference_lld_path(Flavor::LdLld),
-        &["-shared"],
-        &[obj],
-        "lld.so",
-    );
+    let lld = t.link(&reference_lld_path(Flavor::LdLld), &["-shared"], &[obj], "lld.so");
     let strip = |v: Vec<String>| -> Vec<String> {
-        v.into_iter()
-            .filter(|r| !r.contains("IRELATIVE") && !r.contains("lib_ifunc"))
-            .collect()
+        v.into_iter().filter(|r| !r.contains("IRELATIVE") && !r.contains("lib_ifunc")).collect()
     };
     let ours_relocs = strip(dynamic_relocations(&ours));
     let mut reference = strip(dynamic_relocations(&lld));
     // Clang 22 emits TLS_GD_PCADD_HI20 here. LLD 23.1.1 accepts it but
     // omits the external TLS index's loader records on LA32. Check those
     // mandatory psABI records independently; compare every other record.
-    let required = [
-        "R_LARCH_TLS_DTPMOD32 ext_tls",
-        "R_LARCH_TLS_DTPREL32 ext_tls",
-    ];
+    let required = ["R_LARCH_TLS_DTPMOD32 ext_tls", "R_LARCH_TLS_DTPREL32 ext_tls"];
     for record in required {
         assert!(ours_relocs.iter().any(|r| r == record), "{ours_relocs:?}");
     }
@@ -722,11 +661,7 @@ fn shared_library_matches_lld() {
     }
     assert_eq!(ours_relocs, reference);
     assert!(readelf(&["-h"], &ours).contains("ELF32"));
-    assert!(
-        readelf(&["-d"], &ours)
-            .lines()
-            .any(|l| l.contains("(RELAENT)") && l.contains(" 12 (bytes)"))
-    );
+    assert!(readelf(&["-d"], &ours).lines().any(|l| l.contains("(RELAENT)") && l.contains(" 12 (bytes)")));
 
     // A non-PIC executable against it — GOT loads of its data, a PLT call,
     // an initial-exec import — gets the same relocations as lld's. (A data
@@ -735,16 +670,8 @@ fn shared_library_matches_lld() {
     let exe_obj = t.cc("exe", EXE_C, &["-fno-pic"]);
     let args = ["-dynamic-linker", "/lib/ld.so", "--allow-shlib-undefined"];
     let exe_ours = t.link(&bald(), &args, &[exe_obj.clone(), ours.clone()], "ours.exe");
-    let exe_lld = t.link(
-        &reference_lld_path(Flavor::LdLld),
-        &args,
-        &[exe_obj, ours.clone()],
-        "lld.exe",
-    );
-    assert_eq!(
-        dynamic_relocations(&exe_ours),
-        dynamic_relocations(&exe_lld)
-    );
+    let exe_lld = t.link(&reference_lld_path(Flavor::LdLld), &args, &[exe_obj, ours.clone()], "lld.exe");
+    assert_eq!(dynamic_relocations(&exe_ours), dynamic_relocations(&exe_lld));
 
     // Decode each PLT entry's pcalau12i + ld.w and match it to the
     // JUMP_SLOT record at the same index.
@@ -800,13 +727,7 @@ fn refusals_are_named() {
     let t = T::new();
     // bald's diagnostics for a link it must refuse.
     let refused = |args: &[&str], inputs: &[&Path], out: &str| {
-        let r = Command::new(bald())
-            .args(args)
-            .args(inputs)
-            .arg("-o")
-            .arg(t.path(out))
-            .output()
-            .unwrap();
+        let r = Command::new(bald()).args(args).args(inputs).arg("-o").arg(t.path(out)).output().unwrap();
         assert!(!r.status.success());
         String::from_utf8_lossy(&r.stderr).into_owned()
     };
@@ -817,14 +738,7 @@ fn refusals_are_named() {
     let la32 = t.cc("w32", "int f(void) { return 1; }\n", &[]);
     let la64 = t.path("w64.o");
     let out = Command::new("clang")
-        .args([
-            "--target=loongarch64-unknown-linux-gnu",
-            "-c",
-            "-x",
-            "c",
-            "-",
-            "-o",
-        ])
+        .args(["--target=loongarch64-unknown-linux-gnu", "-c", "-x", "c", "-", "-o"])
         .arg(&la64)
         .stdin(std::process::Stdio::null())
         .output()
@@ -834,11 +748,7 @@ fn refusals_are_named() {
         assert!(err.contains("ELFCLASS64"));
     }
 
-    let le = t.cc(
-        "le",
-        "__thread int v; int g(void) { return v; }\n",
-        &["-ftls-model=local-exec"],
-    );
+    let le = t.cc("le", "__thread int v; int g(void) { return v; }\n", &["-ftls-model=local-exec"]);
     let err = refused(&["-m", "elf32loongarch", "-shared"], &[&le], "le.so");
     assert!(err.contains("-fPIC"));
 }

@@ -35,15 +35,10 @@ fn main() {
     let expected = bytes.len();
     bytes.resize(expected + 4096, 0); // Output reservations include zero padding.
     assert_eq!(encoded_len(&bytes, true).unwrap(), expected);
-    let fingerprint = bytes.iter().fold(0u64, |h, &b| {
-        h.wrapping_mul(0x100000001b3).wrapping_add(u64::from(b))
-    });
+    let fingerprint = bytes.iter().fold(0u64, |h, &b| h.wrapping_mul(0x100000001b3).wrapping_add(u64::from(b)));
     let start = Instant::now();
     for _ in 0..iterations {
         black_box(encoded_len(black_box(&bytes), true).unwrap());
     }
-    println!(
-        "{{\"ns\":{},\"bytes\":{expected},\"fingerprint\":{fingerprint}}}",
-        start.elapsed().as_nanos()
-    );
+    println!("{{\"ns\":{},\"bytes\":{expected},\"fingerprint\":{fingerprint}}}", start.elapsed().as_nanos());
 }

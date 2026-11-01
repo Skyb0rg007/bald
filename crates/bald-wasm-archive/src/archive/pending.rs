@@ -21,11 +21,7 @@ impl Drop for Running {
 
 impl<T> Pending<T> {
     pub fn new(limit: usize) -> Self {
-        Self {
-            entries: HashMap::new(),
-            active: Arc::new(AtomicUsize::new(0)),
-            limit,
-        }
+        Self { entries: HashMap::new(), active: Arc::new(AtomicUsize::new(0)), limit }
     }
     pub fn contains_key(&self, index: &usize) -> bool {
         self.entries.contains_key(index)
@@ -38,8 +34,7 @@ impl<T> Pending<T> {
         self.entries.len()
     }
     pub fn available(&self) -> usize {
-        self.limit
-            .saturating_sub(self.active.load(Ordering::Relaxed))
+        self.limit.saturating_sub(self.active.load(Ordering::Relaxed))
     }
     pub fn insert<'scope>(
         &mut self,
@@ -107,10 +102,7 @@ mod tests {
     use super::*;
     #[test]
     fn queue_bounds_live_work_and_keeps_selected_results_and_errors() {
-        let pool = rayon::ThreadPoolBuilder::new()
-            .num_threads(2)
-            .build()
-            .unwrap();
+        let pool = rayon::ThreadPoolBuilder::new().num_threads(2).build().unwrap();
         let gate = Arc::new(std::sync::Barrier::new(3));
         let mut pending = Pending::new(2);
         scoped(Some(&pool), |scope| {
@@ -151,10 +143,7 @@ mod tests {
 
     #[test]
     fn waiting_caller_executes_jobs_without_another_worker() {
-        let pool = rayon::ThreadPoolBuilder::new()
-            .num_threads(1)
-            .build()
-            .unwrap();
+        let pool = rayon::ThreadPoolBuilder::new().num_threads(1).build().unwrap();
         pool.install(|| {
             let mut pending = Pending::new(2);
             scoped(Some(&pool), |scope| {
@@ -169,10 +158,7 @@ mod tests {
 
     #[test]
     fn panicking_job_disconnects_consumer_and_scope_joins() {
-        let pool = rayon::ThreadPoolBuilder::new()
-            .num_threads(2)
-            .build()
-            .unwrap();
+        let pool = rayon::ThreadPoolBuilder::new().num_threads(2).build().unwrap();
         let mut pending = Pending::<()>::new(2);
         let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
             scoped(Some(&pool), |scope| {

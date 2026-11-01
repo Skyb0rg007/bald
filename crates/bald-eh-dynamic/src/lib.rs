@@ -12,11 +12,7 @@ pub fn trim(
     placements: &[&mut [Placement]],
     diagnostics: &bald_args_diagnostics::Diagnostics,
 ) -> anyhow::Result<()> {
-    let Some(info) = shape
-        .dyn_info
-        .as_ref()
-        .filter(|d| d.layout.dt_flags & 4 != 0)
-    else {
+    let Some(info) = shape.dyn_info.as_ref().filter(|d| d.layout.dt_flags & 4 != 0) else {
         return Ok(());
     };
     let Some(section) = info.layout.rela_dyn_sec else {
@@ -29,9 +25,7 @@ pub fn trim(
             if placements[file][site.section().index()].out_sec != EH_FRAME_SEC {
                 continue;
             }
-            let relocation = files[file]
-                .relas_for(site.section().index())?
-                .at(site.relocation().index());
+            let relocation = files[file].relas_for(site.section().index())?.at(site.relocation().index());
             if eh
                 .relocation_offset(
                     InputSectionId::new(FileId::from_usize_unchecked(file), site.section()),
@@ -51,9 +45,7 @@ pub fn trim(
         .ok_or_else(|| anyhow::anyhow!("CFI dynamic relocation reservation underflows"))?;
     if retained {
         diagnostics.warn(format_args!("relocation in read-only section .eh_frame"));
-        diagnostics.warn(format_args!(
-            "creating DT_TEXTREL in a position-independent output"
-        ));
+        diagnostics.warn(format_args!("creating DT_TEXTREL in a position-independent output"));
     }
     Ok(())
 }

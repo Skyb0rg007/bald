@@ -54,9 +54,9 @@ impl Expression {
         let mut ops = expression.get_operators_reader();
         while !ops.eof() {
             use wasmparser::Operator::{
-                AnyConvertExtern, ArrayNew, ArrayNewDefault, ArrayNewFixed, End, ExternConvertAny,
-                F32Const, F64Const, GlobalGet, I32Add, I32Const, I32Mul, I32Sub, I64Add, I64Const,
-                I64Mul, I64Sub, RefFunc, RefI31, RefNull, StructNew, StructNewDefault, V128Const,
+                AnyConvertExtern, ArrayNew, ArrayNewDefault, ArrayNewFixed, End, ExternConvertAny, F32Const, F64Const,
+                GlobalGet, I32Add, I32Const, I32Mul, I32Sub, I64Add, I64Const, I64Mul, I64Sub, RefFunc, RefI31,
+                RefNull, StructNew, StructNewDefault, V128Const,
             };
             let op = ops.read()?;
             ensure!(
@@ -93,16 +93,11 @@ impl Expression {
             );
             if let RefNull { hty } = op {
                 let mut ty = vec![0x63];
-                wasm_encoder::reencode::RoundtripReencoder
-                    .heap_type(hty)?
-                    .encode(&mut ty);
+                wasm_encoder::reencode::RoundtripReencoder.heap_type(hty)?.encode(&mut ty);
                 bald_wasm_value_types::read_value(&mut Reader::new(&ty))?;
             }
         }
-        Ok(Self {
-            bytes: reader.take(parser.original_position() as usize)?.to_vec(),
-            symbols: vec![],
-        })
+        Ok(Self { bytes: reader.take(parser.original_position() as usize)?.to_vec(), symbols: vec![] })
     }
     pub fn validate_indices(&self, types: usize, functions: usize, globals: usize) -> Result<()> {
         self.remap(
@@ -128,17 +123,10 @@ impl Expression {
     ) -> Result<Vec<u8>> {
         let expression = wasmparser::ConstExpr::new(wasmparser::BinaryReader::new(&self.bytes, 0));
         let mut bytes = Vec::new();
-        Remap { types, symbols }
-            .const_expr(expression)
-            .map_err(|e| anyhow::anyhow!("{e}"))?
-            .encode(&mut bytes);
+        Remap { types, symbols }.const_expr(expression).map_err(|e| anyhow::anyhow!("{e}"))?.encode(&mut bytes);
         Ok(bytes)
     }
-    pub fn bind(
-        &mut self,
-        symbols: &hashbrown::HashMap<(u8, u32), u32>,
-        type_count: usize,
-    ) -> Result<()> {
+    pub fn bind(&mut self, symbols: &hashbrown::HashMap<(u8, u32), u32>, type_count: usize) -> Result<()> {
         let mut refs = Vec::new();
         self.bytes = self.remap(
             |index| {
@@ -146,9 +134,7 @@ impl Expression {
                 Ok(index)
             },
             |kind, index| {
-                let si = *symbols
-                    .get(&(kind, index))
-                    .context("passive element reference has no linking symbol")?;
+                let si = *symbols.get(&(kind, index)).context("passive element reference has no linking symbol")?;
                 refs.push((kind, si));
                 Ok(si)
             },
@@ -164,20 +150,11 @@ pub struct Element {
 }
 
 impl Element {
-    pub fn write(
-        &self,
-        out: &mut Vec<u8>,
-        types: &[u32],
-        mut symbol: impl FnMut(u32) -> Result<u32>,
-    ) -> Result<()> {
+    pub fn write(&self, out: &mut Vec<u8>, types: &[u32], mut symbol: impl FnMut(u32) -> Result<u32>) -> Result<()> {
         // Plain function lists have a smaller, equivalent encoding and are
         // readable by LLVM tools that cannot parse element init expressions.
         if self.ty == 0x70
-            && let Some(functions) = self
-                .values
-                .iter()
-                .map(Expression::function_symbol)
-                .collect::<Option<Vec<_>>>()
+            && let Some(functions) = self.values.iter().map(Expression::function_symbol).collect::<Option<Vec<_>>>()
         {
             out.extend([1, 0]); // passive function indices, elemkind funcref
             uint(out, functions.len().try_into()?);
@@ -187,19 +164,11 @@ impl Element {
             return Ok(());
         }
         out.push(5); // passive, expression initializers with an explicit reftype
-        bald_wasm_value_types::write_value(
-            out,
-            bald_wasm_value_types::remap_value(self.ty, types)?,
-        );
+        bald_wasm_value_types::write_value(out, bald_wasm_value_types::remap_value(self.ty, types)?);
         uint(out, self.values.len() as u32);
         for value in &self.values {
             out.extend(value.remap(
-                |index| {
-                    types
-                        .get(index as usize)
-                        .copied()
-                        .context("invalid element type index")
-                },
+                |index| types.get(index as usize).copied().context("invalid element type index"),
                 |_, si| symbol(si),
             )?);
         }

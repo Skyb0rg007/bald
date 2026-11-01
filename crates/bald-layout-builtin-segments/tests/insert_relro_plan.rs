@@ -27,35 +27,22 @@ fn output(name: &[u8], command: Option<NonZeroU32>) -> OutputSection {
 
 #[test]
 fn header_plan_uses_the_same_insert_relro_context_as_address_assignment() {
-    let outputs = [
-        output(b".text", None),
-        output(b".init_array", NonZeroU32::new(1)),
-    ];
+    let outputs = [output(b".text", None), output(b".init_array", NonZeroU32::new(1))];
     let order = [OutputSectionId::from_u32(0), OutputSectionId::from_u32(1)];
     assert!(has_relro(&outputs, &order, false, (false, None)));
     for (anchor, after, expected) in [(".text", true, false), (".got", false, true)] {
         let script = Sections::from_parsed(
-            vec![Command::Output(Box::new(
-                bald_script_sections::OutputSection {
-                    name: ".init_array".into(),
-                    ..Default::default()
-                },
-            ))],
+            vec![Command::Output(Box::new(bald_script_sections::OutputSection {
+                name: ".init_array".into(),
+                ..Default::default()
+            }))],
             vec![],
-            vec![Insert {
-                start: 0,
-                end: 1,
-                section: anchor.into(),
-                after,
-            }],
+            vec![Insert { start: 0, end: 1, section: anchor.into(), after }],
             vec![],
             vec![],
             vec![],
         );
-        assert_eq!(
-            has_relro(&outputs, &order, false, (false, Some(&script))),
-            expected
-        );
+        assert_eq!(has_relro(&outputs, &order, false, (false, Some(&script))), expected);
         // LLD's section-name policy is independent of GNU virtual descriptions.
         assert!(has_relro(&outputs, &order, false, (true, Some(&script))));
     }
@@ -69,19 +56,12 @@ fn tls_nobits_does_not_create_insert_relro_but_tls_data_does() {
     let order = [OutputSectionId::from_u32(0), OutputSectionId::from_u32(1)];
     for after in [false, true] {
         let script = Sections::from_parsed(
-            vec![Command::Output(Box::new(
-                bald_script_sections::OutputSection {
-                    name: ".xx".into(),
-                    ..Default::default()
-                },
-            ))],
+            vec![Command::Output(Box::new(bald_script_sections::OutputSection {
+                name: ".xx".into(),
+                ..Default::default()
+            }))],
             vec![],
-            vec![Insert {
-                start: 0,
-                end: 1,
-                section: ".text".into(),
-                after,
-            }],
+            vec![Insert { start: 0, end: 1, section: ".text".into(), after }],
             vec![],
             vec![],
             vec![],

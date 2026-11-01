@@ -70,10 +70,7 @@ mod tests {
             (&[0][..], 0),
             (&[0x80, 0], 0),
             (&[0xe5, 0x8e, 0x26], 624485),
-            (
-                &[0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 1],
-                u64::MAX,
-            ),
+            (&[0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 1], u64::MAX),
         ] {
             let mut cursor = crate::Cursor::new(bytes);
             assert_eq!(cursor.read_uleb128(), Ok(expected));
@@ -83,14 +80,8 @@ mod tests {
             (&[0x7f][..], -1),
             (&[0xff, 0x7f], -1),
             (&[0x9b, 0xf1, 0x59], -624485),
-            (
-                &[0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0],
-                i64::MAX,
-            ),
-            (
-                &[0x80, 0x80, 0x80, 0x80, 0x80, 0x80, 0x80, 0x80, 0x80, 0x7f],
-                i64::MIN,
-            ),
+            (&[0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0], i64::MAX),
+            (&[0x80, 0x80, 0x80, 0x80, 0x80, 0x80, 0x80, 0x80, 0x80, 0x7f], i64::MIN),
         ] {
             let mut cursor = crate::Cursor::new(bytes);
             assert_eq!(cursor.read_sleb128(), Ok(expected));
@@ -113,10 +104,9 @@ mod tests {
             bytes[9] = last;
             let unsigned = read_uleb128(&bytes, &mut 0);
             let signed = read_sleb128(&bytes, &mut 0);
-            for (result, fits) in [
-                (unsigned.map(|_| ()), last & 0x7f <= 1),
-                (signed.map(|_| ()), matches!(last & 0x7f, 0 | 0x7f)),
-            ] {
+            for (result, fits) in
+                [(unsigned.map(|_| ()), last & 0x7f <= 1), (signed.map(|_| ()), matches!(last & 0x7f, 0 | 0x7f))]
+            {
                 assert_eq!(
                     result,
                     if !fits {

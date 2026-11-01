@@ -16,11 +16,7 @@ fn object(source: &str) -> Option<Vec<u8>> {
         .arg(&output)
         .output()
         .unwrap();
-    assert!(
-        status.status.success(),
-        "{}",
-        String::from_utf8_lossy(&status.stderr)
-    );
+    assert!(status.status.success(), "{}", String::from_utf8_lossy(&status.stderr));
     Some(std::fs::read(output).unwrap())
 }
 const BASE: &str = ".data\n.globl anchor\nanchor:.long 1\n";
@@ -29,9 +25,9 @@ fn common_sizes_and_alignment_are_coalescing_inputs_not_definition_precedence() 
     let Some(a) = object(&format!("{BASE}.comm values,16,2\n")) else {
         return;
     };
-    let Some(b) = object(&format!(
-        "{BASE}.comm values,32,2\n.section .drectve,\"yn\"\n.ascii \" /ALIGNCOMM:values,10\"\n"
-    )) else {
+    let Some(b) =
+        object(&format!("{BASE}.comm values,32,2\n.section .drectve,\"yn\"\n.ascii \" /ALIGNCOMM:values,10\"\n"))
+    else {
         return;
     };
     let a = CoffObject::parse("one", &a).unwrap();
@@ -88,10 +84,7 @@ fn empty_ordered_sections_public_boundaries_and_private_section_references_do_no
         let Some(bytes) = object(&format!("{BASE}{source}")) else {
             return;
         };
-        assert!(
-            parse(&CoffObject::parse("guarded", &bytes).unwrap()).is_none(),
-            "{source}"
-        );
+        assert!(parse(&CoffObject::parse("guarded", &bytes).unwrap()).is_none(), "{source}");
     }
 }
 
@@ -110,54 +103,35 @@ fn selection_dependencies_preserve_reference_order_but_ignore_storage_sizes() {
         facts(".comm value,16,2\n"),
         facts(".comm value,32,2\n.section .drectve,\"yn\"\n.ascii \" /ALIGNCOMM:value,10\"\n")
     );
-    assert_eq!(
-        facts(BASE),
-        facts(".data\n.globl anchor\nanchor:.long 99\n")
-    );
+    assert_eq!(facts(BASE), facts(".data\n.globl anchor\nanchor:.long 99\n"));
 }
 
 #[test]
 fn native_order_scope_leaves_functions_unwind_and_pdb_to_their_existing_proofs() {
     for (source, expected) in [
-        (
-            ".section .text$helper,\"xr\",discard,helper\n.globl helper\nhelper:ret\n",
-            true,
-        ),
+        (".section .text$helper,\"xr\",discard,helper\n.globl helper\nhelper:ret\n", true),
         (".section .pdata,\"dr\"\n.long 0,0,0\n", true),
         (".section .debug$S,\"dr\"\n.long 0\n", true),
         (".weak alternative\n", true),
         (".section .CRT$XCU,\"dr\"\n.quad anchor\n", false),
         (".section .tls,\"dw\"\n.long 0\n", false),
         (".section .data$values,\"dw\"\n.long 0\n", false),
-        (
-            ".section .drectve,\"yn\"\n.ascii \" /alternatename:a=b\"\n",
-            false,
-        ),
+        (".section .drectve,\"yn\"\n.ascii \" /alternatename:a=b\"\n", false),
     ] {
         let Some(bytes) = object(&format!("{BASE}{source}")) else {
             return;
         };
-        assert_eq!(
-            native_order_independent(&CoffObject::parse("input.obj", &bytes).unwrap()),
-            expected,
-            "{source}"
-        );
+        assert_eq!(native_order_independent(&CoffObject::parse("input.obj", &bytes).unwrap()), expected, "{source}");
     }
 }
 
 #[test]
 fn dense_namespace_order_is_canonical_and_duplicate_public_names_still_fail() {
     let make = |reverse: bool| {
-        let indices: Vec<_> = if reverse {
-            (0..2048).rev().collect()
-        } else {
-            (0..2048).collect()
-        };
+        let indices: Vec<_> = if reverse { (0..2048).rev().collect() } else { (0..2048).collect() };
         let mut source = String::from(".data\n");
         for index in indices {
-            source.push_str(&format!(
-                ".globl item_{index}\nitem_{index}:.long {index}\n"
-            ));
+            source.push_str(&format!(".globl item_{index}\nitem_{index}:.long {index}\n"));
         }
         object(&source)
     };
@@ -177,9 +151,7 @@ fn dense_namespace_order_is_canonical_and_duplicate_public_names_still_fail() {
         .unwrap()
         .symbols
         .iter()
-        .position(|symbol| {
-            symbol.storage_class == bald_coff_types::IMAGE_SYM_CLASS_EXTERNAL && symbol.value == 4
-        })
+        .position(|symbol| symbol.storage_class == bald_coff_types::IMAGE_SYM_CLASS_EXTERNAL && symbol.value == 4)
         .unwrap();
     let table = u32::from_le_bytes(bytes[8..12].try_into().unwrap()) as usize;
     let at = table + two * 18;
@@ -192,21 +164,14 @@ fn dense_namespace_order_is_canonical_and_duplicate_public_names_still_fail() {
 fn packed_dependencies_distinguish_definition_kinds_and_every_type_bit() {
     use super::dependencies;
     let mut seen = Vec::new();
-    for source in [
-        BASE,
-        ".data\n.quad anchor\n",
-        ".comm anchor,16,2\n",
-        ".globl anchor\n.set anchor,7\n",
-        ".weak anchor\n",
-    ] {
+    for source in
+        [BASE, ".data\n.quad anchor\n", ".comm anchor,16,2\n", ".globl anchor\n.set anchor,7\n", ".weak anchor\n"]
+    {
         let Some(bytes) = object(source) else {
             return;
         };
         let digest = dependencies(&CoffObject::parse("input", &bytes).unwrap());
-        assert!(
-            !seen.contains(&digest),
-            "lost definition-kind information: {source}"
-        );
+        assert!(!seen.contains(&digest), "lost definition-kind information: {source}");
         seen.push(digest);
     }
     let Some(mut bytes) = object(BASE) else {
@@ -221,13 +186,8 @@ fn packed_dependencies_distinguish_definition_kinds_and_every_type_bit() {
         .unwrap();
     let table = u32::from_le_bytes(bytes[8..12].try_into().unwrap()) as usize;
     for bit in 0..16 {
-        bytes[table + symbol * 18 + 14..table + symbol * 18 + 16]
-            .copy_from_slice(&(1u16 << bit).to_le_bytes());
-        assert_ne!(
-            dependencies(&CoffObject::parse("input", &bytes).unwrap()),
-            baseline,
-            "lost symbol type bit {bit}"
-        );
+        bytes[table + symbol * 18 + 14..table + symbol * 18 + 16].copy_from_slice(&(1u16 << bit).to_le_bytes());
+        assert_ne!(dependencies(&CoffObject::parse("input", &bytes).unwrap()), baseline, "lost symbol type bit {bit}");
     }
 }
 
@@ -253,14 +213,8 @@ fn shared_names_exhaust_raw_definitions_before_borrowing_their_owner_witness() {
     assert_eq!(actual.common, expected.common);
     let mut names = make(0, 0);
     assert!(names.mark_owners_strong(|owner| owner == 0));
-    assert_eq!(
-        super::shared::guard(&objects[0], &expected, &names, 0),
-        Some(actual.guard)
-    );
-    assert_eq!(
-        super::shared::guard(&objects[0], &expected, &names, 1),
-        None
-    );
+    assert_eq!(super::shared::guard(&objects[0], &expected, &names, 0), Some(actual.guard));
+    assert_eq!(super::shared::guard(&objects[0], &expected, &names, 1), None);
     let other = object(&format!("{BASE}.globl third\nthird:.long 3\n")).unwrap();
     let other = CoffObject::parse("one", &other).unwrap();
     let other_scope = parse(&other).unwrap();
@@ -268,20 +222,11 @@ fn shared_names_exhaust_raw_definitions_before_borrowing_their_owner_witness() {
     assert_eq!(super::shared::guard(&other, &other_scope, &names, 0), None);
     let fewer = object(BASE).unwrap();
     let fewer = CoffObject::parse("one", &fewer).unwrap();
-    assert_ne!(
-        super::shared::guard(&fewer, &parse(&fewer).unwrap(), &names, 0),
-        Some(actual.guard)
-    );
-    let common = object(&format!(
-        "{BASE}.globl second\nsecond:.long 2\n.comm common,16,2\n"
-    ))
-    .unwrap();
+    assert_ne!(super::shared::guard(&fewer, &parse(&fewer).unwrap(), &names, 0), Some(actual.guard));
+    let common = object(&format!("{BASE}.globl second\nsecond:.long 2\n.comm common,16,2\n")).unwrap();
     let common = CoffObject::parse("one", &common).unwrap();
     let common_scope = parse(&common).unwrap();
-    assert_eq!(
-        super::shared::guard(&common, &common_scope, &names, 0),
-        Some(actual.guard)
-    );
+    assert_eq!(super::shared::guard(&common, &common_scope, &names, 0), Some(actual.guard));
     assert!(!names.strong(common_scope.common[0]));
     assert!(super::shared::scopes(&objects, &make(1, 0)).is_none());
     assert!(super::shared::scopes(&objects, &make(0, 1)).is_none());
@@ -315,10 +260,7 @@ fn shared_command_line_witness_keeps_complete_policy_and_body_bytes() {
         let shared = super::shared::scopes(&objects, &names).unwrap();
         assert!(names.mark_owners_strong(|_| true));
         let guard = shared[0].as_ref().unwrap().guard;
-        assert_eq!(
-            super::shared::guard(&objects[0], &scope, &names, 0),
-            Some(guard)
-        );
+        assert_eq!(super::shared::guard(&objects[0], &scope, &names, 0), Some(guard));
         assert!(!guards.contains(&guard));
         guards.push(guard);
     }

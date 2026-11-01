@@ -33,9 +33,7 @@ fn lazy_queries_match_eager_twins_for_mixed_groups_and_legacy_sections() {
         // Dense discarded groups must preserve the same eager/lazy answers
         // under concurrent queries, including mismatched member sizes.
         for member in 0..64 {
-            source.push_str(&format!(
-                ".section .debug_dense_{member},\"G\",@progbits,sig,comdat\n.zero {size}\n"
-            ));
+            source.push_str(&format!(".section .debug_dense_{member},\"G\",@progbits,sig,comdat\n.zero {size}\n"));
         }
         let input = temp.path().join(format!("{index}.s"));
         let output = temp.path().join(format!("{index}.o"));
@@ -46,11 +44,7 @@ fn lazy_queries_match_eager_twins_for_mixed_groups_and_legacy_sections() {
             .arg(&input)
             .output()
             .unwrap();
-        assert!(
-            run.status.success(),
-            "{}",
-            String::from_utf8_lossy(&run.stderr)
-        );
+        assert!(run.status.success(), "{}", String::from_utf8_lossy(&run.stderr));
         data.push(fs::read(output).unwrap());
     }
     for collisions in [false, true] {
@@ -85,10 +79,7 @@ fn check_index(objects: &[FileRef<'_>]) {
         let eager = twins(lld, objects, wanted, dropped);
         assert!(!eager.is_empty());
         let lazy = TwinIndex::new(objects, lld, dropped);
-        assert!(
-            lazy.is_empty(),
-            "construction must not materialize file maps"
-        );
+        assert!(lazy.is_empty(), "construction must not materialize file maps");
         thread::scope(|scope| {
             for lane in 0..4 {
                 let eager = &eager;
@@ -110,29 +101,15 @@ fn check_index(objects: &[FileRef<'_>]) {
 #[test]
 fn gnu_group_symbol_attributes_and_linkonce_names() {
     let temp = tempfile::tempdir().unwrap();
-    for (section, expected) in [
-        (".text.f,\"axG\",@progbits,f,comdat", false),
-        (".gnu.linkonce.t.f,\"ax\",@progbits", true),
-    ] {
-        for change in [
-            ".hidden f",
-            ".type f,@function",
-            ".local label",
-            ".weak label",
-            "rename",
-            "",
-        ] {
+    for (section, expected) in
+        [(".text.f,\"axG\",@progbits,f,comdat", false), (".gnu.linkonce.t.f,\"ax\",@progbits", true)]
+    {
+        for change in [".hidden f", ".type f,@function", ".local label", ".weak label", "rename", ""] {
             let mut bytes = Vec::new();
             for index in 0..2 {
                 let extra = if index == 1 { change } else { "" };
-                let binding = if extra.ends_with("label") {
-                    ""
-                } else {
-                    ".globl label"
-                };
-                let mut source = format!(
-                    ".section {section}\n.globl f\n{binding}\nf: nop\nlabel: ret\n{extra}\n"
-                );
+                let binding = if extra.ends_with("label") { "" } else { ".globl label" };
+                let mut source = format!(".section {section}\n.globl f\n{binding}\nf: nop\nlabel: ret\n{extra}\n");
                 if extra == "rename" {
                     source = source.replace("label", "other").replace("rename", "");
                 }
@@ -152,10 +129,8 @@ fn gnu_group_symbol_attributes_and_linkonce_names() {
                 bytes.push(fs::read(output).unwrap());
             }
             let storage = LinkStorage::new();
-            let files: Vec<FileRef<'_>> = bytes
-                .iter()
-                .map(|data| &*parse_object(&storage, "test", data).unwrap())
-                .collect();
+            let files: Vec<FileRef<'_>> =
+                bytes.iter().map(|data| &*parse_object(&storage, "test", data).unwrap()).collect();
             let section = files[1]
                 .sections
                 .iter()
@@ -166,9 +141,7 @@ fn gnu_group_symbol_attributes_and_linkonce_names() {
                 .unwrap();
             let twins = TwinIndex::new(&files, false, |file, _| file == 1);
             assert_eq!(
-                twins
-                    .get(&InputSectionId::from_usize_unchecked(1, section))
-                    .is_some(),
+                twins.get(&InputSectionId::from_usize_unchecked(1, section)).is_some(),
                 expected || change.is_empty(),
                 "{section} {change}"
             );

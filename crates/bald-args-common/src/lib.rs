@@ -209,8 +209,6 @@ impl CommonArgs<'_> {
         if self.entry_explicit {
             return self.entry.as_bytes();
         }
-        self.entry_native
-            .as_deref()
-            .unwrap_or(self.entry.as_bytes())
+        self.entry_native.as_deref().unwrap_or(self.entry.as_bytes())
     }
 }

@@ -9,9 +9,8 @@
 use bald_coff::CoffObject;
 use bald_coff_archive::ShortImport;
 use bald_coff_types::{
-    IMAGE_SCN_CNT_CODE, IMAGE_SCN_CNT_UNINITIALIZED_DATA, IMAGE_SCN_MEM_EXECUTE,
-    IMAGE_SCN_MEM_READ, IMAGE_SYM_CLASS_EXTERNAL, IMAGE_SYM_CLASS_STATIC,
-    IMAGE_SYM_CLASS_WEAK_EXTERNAL,
+    IMAGE_SCN_CNT_CODE, IMAGE_SCN_CNT_UNINITIALIZED_DATA, IMAGE_SCN_MEM_EXECUTE, IMAGE_SCN_MEM_READ,
+    IMAGE_SYM_CLASS_EXTERNAL, IMAGE_SYM_CLASS_STATIC, IMAGE_SYM_CLASS_WEAK_EXTERNAL,
 };
 use bald_pe_image_layout::symbols::{ImportAddresses, Symbols};
 use bald_pe_write_plan::{NO_RVA, PeOptions};
@@ -73,20 +72,11 @@ pub fn write(
             at += 1 + usize::from(symbol.aux_count);
             let class = symbol.storage_class;
             let name = object.symbol_name(symbol);
-            if matches!(
-                class,
-                IMAGE_SYM_CLASS_EXTERNAL | IMAGE_SYM_CLASS_WEAK_EXTERNAL
-            ) {
+            if matches!(class, IMAGE_SYM_CLASS_EXTERNAL | IMAGE_SYM_CLASS_WEAK_EXTERNAL) {
                 if seen.contains(name) {
                     continue;
                 }
-                let resolved = global(
-                    name,
-                    (objects, prepared),
-                    symbols,
-                    (import_addresses, imports),
-                    image_base,
-                );
+                let resolved = global(name, (objects, prepared), symbols, (import_addresses, imports), image_base);
                 let entry = resolved.map(|(rva, out, kind)| match kind {
                     Kind::Object(definer) => {
                         let (section, offset) = section_of(out, rva);
@@ -102,13 +92,7 @@ pub fn write(
                 });
                 if let Some((rva, section, offset, file)) = entry {
                     seen.insert(name.into());
-                    publics.push(Entry {
-                        va: image_base.wrapping_add(rva),
-                        section,
-                        offset,
-                        name: name.into(),
-                        file,
-                    });
+                    publics.push(Entry { va: image_base.wrapping_add(rva), section, offset, name: name.into(), file });
                 }
             } else if symbol.section_number > 0
                 && class != IMAGE_SYM_CLASS_LABEL
@@ -120,13 +104,8 @@ pub fn write(
                     continue;
                 };
                 let (section, offset) = section_of(placement.out.index(), rva);
-                let entry = Entry {
-                    va: image_base.wrapping_add(rva),
-                    section,
-                    offset,
-                    name: name.into(),
-                    file: descr(index),
-                };
+                let entry =
+                    Entry { va: image_base.wrapping_add(rva), section, offset, name: name.into(), file: descr(index) };
                 if class == IMAGE_SYM_CLASS_STATIC {
                     statics.push(entry);
                 } else {
@@ -138,13 +117,7 @@ pub fn write(
             {
                 // A local absolute symbol is lld-link's DefinedAbsolute.
                 let va = u64::from(symbol.value);
-                publics.push(Entry {
-                    va,
-                    section: 0,
-                    offset: va,
-                    name: name.into(),
-                    file: "<absolute>".into(),
-                });
+                publics.push(Entry { va, section: 0, offset: va, name: name.into(), file: "<absolute>".into() });
             }
         }
     }
@@ -152,12 +125,8 @@ pub fn write(
     let mut ordered: Vec<&ShortImport> = imports.iter().collect();
     ordered.sort_by_key(|import| import.member);
     for import in ordered {
-        for name in [
-            BString::from([b"__imp_".as_slice(), import.name.as_slice()].concat()),
-            import.name.clone(),
-        ] {
-            let Some((rva, out)) = import_address(prepared, import_addresses, name.as_bytes())
-            else {
+        for name in [BString::from([b"__imp_".as_slice(), import.name.as_slice()].concat()), import.name.clone()] {
+            let Some((rva, out)) = import_address(prepared, import_addresses, name.as_bytes()) else {
                 continue;
             };
             let name: Cow<'_, [u8]> = Vec::<u8>::from(name).into();
@@ -165,13 +134,7 @@ pub fn write(
                 continue;
             }
             let (section, offset) = section_of(out, rva);
-            publics.push(Entry {
-                va: image_base.wrapping_add(rva),
-                section,
-                offset,
-                name,
-                file: import_file(import),
-            });
+            publics.push(Entry { va: image_base.wrapping_add(rva), section, offset, name, file: import_file(import) });
         }
     }
     // By address, then in the order met.
@@ -193,9 +156,7 @@ pub fn write(
          Start         Length     Name                   Class\n"
     );
     section_table(&mut text, objects, prepared, &number);
-    text.push_str(
-        "\n  Address         Publics by Value              Rva+Base               Lib:Object\n\n",
-    );
+    text.push_str("\n  Address         Publics by Value              Rva+Base               Lib:Object\n\n");
     for entry in &publics {
         line(&mut text, entry);
     }
@@ -203,11 +164,7 @@ pub fn write(
         .then(|| symbols.definitions.get(opts.entry.as_bytes()))
         .flatten()
         .map_or((0, 0), |entry| section_of(entry.out.index(), entry.rva));
-    let _ = write!(
-        text,
-        "\n entry point at         {:04x}:{:08x}\n\n Static symbols\n\n",
-        entry.0, entry.1
-    );
+    let _ = write!(text, "\n entry point at         {:04x}:{:08x}\n\n Static symbols\n\n", entry.0, entry.1);
     for entry in &statics {
         line(&mut text, entry);
     }
@@ -222,9 +179,7 @@ pub fn write(
             let _ = writeln!(text, "  {:7}    {}", export.ordinal, export.target);
             // lld-link's ExtName: the name the export was given, decorated
             // as a C name on x86, when it is not the symbol's.
-            let external = if i386
-                && !bald_pe_write_types::lld_decorated(export.name.as_slice(), opts.stdcall.mingw)
-            {
+            let external = if i386 && !bald_pe_write_types::lld_decorated(export.name.as_slice(), opts.stdcall.mingw) {
                 format!("_{}", export.name)
             } else {
                 export.name.to_string()
@@ -309,11 +264,7 @@ fn global(
 
 /// The RVA and output section of an import's pointer (`__imp_x`) or
 /// thunk (`x`).
-fn import_address(
-    prepared: &Prepared<'_>,
-    import_addresses: &ImportAddresses,
-    name: &[u8],
-) -> Option<(u64, usize)> {
+fn import_address(prepared: &Prepared<'_>, import_addresses: &ImportAddresses, name: &[u8]) -> Option<(u64, usize)> {
     let &rva = name
         .strip_prefix(b"__imp_")
         .and_then(|key| import_addresses.slots.get(key))
@@ -331,12 +282,7 @@ fn import_file(import: &ShortImport) -> String {
 }
 
 /// Each output section's runs of input sections sharing a name.
-fn section_table(
-    text: &mut String,
-    objects: &[CoffObject<'_>],
-    prepared: &Prepared<'_>,
-    number: &[usize],
-) {
+fn section_table(text: &mut String, objects: &[CoffObject<'_>], prepared: &Prepared<'_>, number: &[usize]) {
     let mut rows: Vec<(usize, u64, u64, &[u8])> = Vec::new();
     for (object, placements) in objects.iter().zip(&prepared.placements) {
         for (section, (placement, header)) in placements.iter().zip(&object.sections).enumerate() {
@@ -350,12 +296,7 @@ fn section_table(
             } else {
                 header.size_of_raw_data
             };
-            rows.push((
-                at,
-                placement.off,
-                size.into(),
-                object.section_name_at(section),
-            ));
+            rows.push((at, placement.off, size.into(), object.section_name_at(section)));
         }
     }
     rows.sort_by_key(|&(at, off, _, _)| (at, off));
@@ -363,20 +304,13 @@ fn section_table(
     while start < rows.len() {
         let (at, first, _, name) = rows[start];
         let mut end = start + 1;
-        while rows
-            .get(end)
-            .is_some_and(|row| row.0 == at && row.3 == name)
-        {
+        while rows.get(end).is_some_and(|row| row.0 == at && row.3 == name) {
             end += 1;
         }
         let (_, last, last_size, _) = rows[end - 1];
         let out = &prepared.outsecs[prepared.order[at - 1].index()];
         let code = IMAGE_SCN_CNT_CODE | IMAGE_SCN_MEM_READ | IMAGE_SCN_MEM_EXECUTE;
-        let class = if out.chars & code == code {
-            "CODE"
-        } else {
-            "DATA"
-        };
+        let class = if out.chars & code == code { "CODE" } else { "DATA" };
         let _ = writeln!(
             text,
             " {at:04x}:{first:08x} {:08x}H {:<23} {class}",
@@ -418,14 +352,9 @@ fn stem(name: &str) -> &str {
 /// link.exe's `%c`-like timestamp, in local time as lld-link prints it.
 fn format_timestamp(timestamp: u32) -> String {
     const DAYS: [&str; 7] = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
-    const MONTHS: [&str; 12] = [
-        "Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec",
-    ];
+    const MONTHS: [&str; 12] = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
     let (year, month, day, weekday, hour, minute, second) = local_time(i64::from(timestamp));
-    format!(
-        "{} {} {day:2} {hour:02}:{minute:02}:{second:02} {year}",
-        DAYS[weekday], MONTHS[month]
-    )
+    format!("{} {} {day:2} {hour:02}:{minute:02}:{second:02} {year}", DAYS[weekday], MONTHS[month])
 }
 
 /// (year, month 0-11, day, weekday 0-6 from Sunday, hour, minute, second).
@@ -468,15 +397,7 @@ fn utc(seconds: i64) -> (i64, usize, u32, usize, u32, u32, u32) {
     let month = if mp < 10 { mp + 3 } else { mp - 9 } as usize;
     let year = yoe + era * 400 + i64::from(month <= 2);
     let weekday = (days + 4).rem_euclid(7) as usize;
-    (
-        year,
-        month - 1,
-        day,
-        weekday,
-        rest / 3600,
-        rest / 60 % 60,
-        rest % 60,
-    )
+    (year, month - 1, day, weekday, rest / 3600, rest / 60 % 60, rest % 60)
 }
 
 #[cfg(test)]

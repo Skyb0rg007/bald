@@ -76,21 +76,13 @@ pub fn read_checked(
     // A section may hold several notes (glibc's abi-note.o has one for the
     // ISA level and one for the CET features); GNU ld reads them all.
     let mut note = 0usize;
-    while let (Some(namesz), Some(descsz), Some(ntype)) = (
-        u32at(data, note),
-        u32at(data, note.saturating_add(4)),
-        u32at(data, note.saturating_add(8)),
-    ) {
+    while let (Some(namesz), Some(descsz), Some(ntype)) =
+        (u32at(data, note), u32at(data, note.saturating_add(4)), u32at(data, note.saturating_add(8)))
+    {
         // Another owner's note may name itself at any length; its
         // descriptor follows the name's padding to the section alignment.
-        let framed = |start: usize, size: u32| {
-            start
-                .checked_add(size as usize)?
-                .checked_next_multiple_of(align)
-        };
-        let Some((desc, next)) =
-            framed(note + 12, namesz).and_then(|desc| Some((desc, framed(desc, descsz)?)))
-        else {
+        let framed = |start: usize, size: u32| start.checked_add(size as usize)?.checked_next_multiple_of(align);
+        let Some((desc, next)) = framed(note + 12, namesz).and_then(|desc| Some((desc, framed(desc, descsz)?))) else {
             break;
         };
         if namesz != 4 || ntype != 5 || data.get(note + 12..note + 16) != Some(b"GNU\0") {
@@ -102,25 +94,17 @@ pub fn read_checked(
             .checked_add(descsz as usize)
             .and_then(|end| data.get(desc..end))
             .filter(|bytes| bytes.len() >= 8 && bytes.len() % property_align == 0)
-            .ok_or_else(|| ReadError {
-                kind: None,
-                message: corrupt_size(),
-            })?;
+            .ok_or_else(|| ReadError { kind: None, message: corrupt_size() })?;
         let mut rest = descriptor;
         while !rest.is_empty() {
             let (Some(pr_type), Some(pr_datasz)) = (u32at(rest, 0), u32at(rest, 4)) else {
-                return Err(ReadError {
-                    kind: None,
-                    message: corrupt_size(),
-                });
+                return Err(ReadError { kind: None, message: corrupt_size() });
             };
             let payload = &rest[8..];
             if pr_datasz as usize > payload.len() || !valid_size(pr_type, pr_datasz) {
                 return Err(ReadError {
                     kind: Some(pr_type),
-                    message: format!(
-                        "corrupt GNU_PROPERTY_TYPE ({ntype}) type ({pr_type:#x}) datasz: {pr_datasz:#x}"
-                    ),
+                    message: format!("corrupt GNU_PROPERTY_TYPE ({ntype}) type ({pr_type:#x}) datasz: {pr_datasz:#x}"),
                 });
             }
             props.push((pr_type, &payload[..pr_datasz as usize]));

@@ -13,19 +13,13 @@ pub fn handle(arg: &str, state: &mut ParseState<'_>, program_is_lld_link: bool) 
     if !slash && !(dash && (program_is_lld_link || state.pe.lld_mingw)) {
         return Ok(false);
     }
-    let (key, value) = arg[1..]
-        .split_once(':')
-        .map_or((&arg[1..], None), |(k, v)| (k, Some(v)));
+    let (key, value) = arg[1..].split_once(':').map_or((&arg[1..], None), |(k, v)| (k, Some(v)));
     // `/FLAG` or `/FLAG:NO`, as lld-link's boolean options take them.
     let flag = || -> Result<bool> {
         match value.map(str::to_ascii_lowercase).as_deref() {
             None => Ok(true),
             Some("no") => Ok(false),
-            Some(_) => bail!(
-                "{arg}: expected {} or {}:NO",
-                &arg[..1 + key.len()],
-                &arg[..1 + key.len()]
-            ),
+            Some(_) => bail!("{arg}: expected {} or {}:NO", &arg[..1 + key.len()], &arg[..1 + key.len()]),
         }
     };
     let no_value = || -> Result<()> {
@@ -34,11 +28,8 @@ pub fn handle(arg: &str, state: &mut ParseState<'_>, program_is_lld_link: bool) 
         }
         Ok(())
     };
-    let required = || -> Result<&str> {
-        value
-            .filter(|s| !s.is_empty())
-            .ok_or_else(|| anyhow::anyhow!("{arg} requires a value"))
-    };
+    let required =
+        || -> Result<&str> { value.filter(|s| !s.is_empty()).ok_or_else(|| anyhow::anyhow!("{arg} requires a value")) };
     let pe = &mut state.pe;
     match key.to_ascii_lowercase().as_str() {
         "auto-import" => {

@@ -6,9 +6,9 @@ use crate::MemberKind;
 use bald_input_fingerprint::probe_hash;
 use bald_macho_input::{MachoObject, MachoSection};
 use bald_macho_types::{
-    ARM64_RELOC_ADDEND, CPU_TYPE_ARM64, CPU_TYPE_X86_64, LOH_ARM64_ADRP_ADD,
-    LOH_ARM64_ADRP_ADD_LDR, LOH_ARM64_ADRP_ADD_STR, LOH_ARM64_ADRP_ADRP, LOH_ARM64_ADRP_LDR,
-    LOH_ARM64_ADRP_LDR_GOT, LOH_ARM64_ADRP_LDR_GOT_LDR, LOH_ARM64_ADRP_LDR_GOT_STR,
+    ARM64_RELOC_ADDEND, CPU_TYPE_ARM64, CPU_TYPE_X86_64, LOH_ARM64_ADRP_ADD, LOH_ARM64_ADRP_ADD_LDR,
+    LOH_ARM64_ADRP_ADD_STR, LOH_ARM64_ADRP_ADRP, LOH_ARM64_ADRP_LDR, LOH_ARM64_ADRP_LDR_GOT,
+    LOH_ARM64_ADRP_LDR_GOT_LDR, LOH_ARM64_ADRP_LDR_GOT_STR,
 };
 
 /// Every byte of the object but its sections' contents: the header, load
@@ -51,10 +51,7 @@ pub fn raw_bytes<'a>(object: &MachoObject<'a>, section: &MachoSection) -> &'a [u
         return &[];
     }
     let start = section.offset as usize;
-    object
-        .data
-        .get(start..start + section.size as usize)
-        .unwrap_or_default()
+    object.data.get(start..start + section.size as usize).unwrap_or_default()
 }
 
 /// The section-relative byte ranges the linker may rewrite: every
@@ -62,25 +59,16 @@ pub fn raw_bytes<'a>(object: &MachoObject<'a>, section: &MachoSection) -> &'a [u
 /// last load of an ADRP/LDR-GOT/LDR chain carries no relocation of its own).
 pub fn windows(object: &MachoObject, section: &MachoSection) -> Vec<(u64, u64)> {
     let mut windows: Vec<(u64, u64)> = (section.relocs.iter())
-        .filter(|relocation| {
-            object.cputype != CPU_TYPE_ARM64 || relocation.r_type() != ARM64_RELOC_ADDEND
-        })
+        .filter(|relocation| object.cputype != CPU_TYPE_ARM64 || relocation.r_type() != ARM64_RELOC_ADDEND)
         .map(|relocation| {
             let offset = relocation.r_address as u32 as u64;
-            let start = if object.cputype == CPU_TYPE_X86_64 {
-                offset.saturating_sub(3)
-            } else {
-                offset
-            };
+            let start = if object.cputype == CPU_TYPE_X86_64 { offset.saturating_sub(3) } else { offset };
             (start, (1u64 << relocation.length()) + offset - start)
         })
         .collect();
     for hint in &object.optimization_hints {
         let count = match hint.kind {
-            LOH_ARM64_ADRP_ADRP
-            | LOH_ARM64_ADRP_LDR
-            | LOH_ARM64_ADRP_ADD
-            | LOH_ARM64_ADRP_LDR_GOT => 2,
+            LOH_ARM64_ADRP_ADRP | LOH_ARM64_ADRP_LDR | LOH_ARM64_ADRP_ADD | LOH_ARM64_ADRP_LDR_GOT => 2,
             LOH_ARM64_ADRP_ADD_LDR
             | LOH_ARM64_ADRP_LDR_GOT_LDR
             | LOH_ARM64_ADRP_ADD_STR
@@ -121,27 +109,18 @@ pub fn supported(object: &MachoObject) -> bool {
 /// read by the linker, and unwind sections are rewritten into other tables.
 pub fn plain(section: &MachoSection) -> bool {
     const REGULAR: u32 = 0;
-    let segment = matches!(
-        section.segname.as_str(),
-        "__TEXT" | "__DATA" | "__DATA_CONST"
-    );
+    let segment = matches!(section.segname.as_str(), "__TEXT" | "__DATA" | "__DATA_CONST");
     let name = section.sectname.as_str();
     let derived = name == "__eh_frame"
         || name == "__unwind_info"
         || name == "__cfstring"
         || name.starts_with("__objc")
         || name.starts_with("__swift");
-    section.sect_type() == REGULAR
-        && !section.is_zerofill()
-        && segment
-        && !derived
-        && section.rewritten.is_none()
+    section.sect_type() == REGULAR && !section.is_zerofill() && segment && !derived && section.rewritten.is_none()
 }
 
 fn mix(hash: u64, value: u64) -> u64 {
-    (hash ^ value)
-        .wrapping_mul(0x0000_0100_0000_01B3)
-        .rotate_left(29)
+    (hash ^ value).wrapping_mul(0x0000_0100_0000_01B3).rotate_left(29)
 }
 
 /// Large selected raw members whose bytes the plain patch can compare with

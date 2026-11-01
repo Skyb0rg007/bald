@@ -38,10 +38,8 @@ fn main() {
             records.push(&bytes).unwrap();
             if (start..end).contains(&i) {
                 baseline.extend_from_slice(&bytes);
-                indices.push(Index {
-                    space: if space == 0 { Space::Type } else { Space::Id },
-                    value: FIRST + i as u32,
-                });
+                indices
+                    .push(Index { space: if space == 0 { Space::Type } else { Space::Id }, value: FIRST + i as u32 });
             }
         }
     }
@@ -52,22 +50,8 @@ fn main() {
             raw.extend_from_slice(&record(space, i));
         }
     }
-    let previous = [
-        (0..count).map(|i| FIRST + i as u32).collect(),
-        (0..count).map(|i| FIRST + i as u32).collect(),
-    ];
-    let run = || {
-        replay(
-            black_box(&raw),
-            &baseline,
-            &map,
-            &old,
-            &previous,
-            [start; 2],
-            [end; 2],
-        )
-        .unwrap()
-    };
+    let previous = [(0..count).map(|i| FIRST + i as u32).collect(), (0..count).map(|i| FIRST + i as u32).collect()];
+    let run = || replay(black_box(&raw), &baseline, &map, &old, &previous, [start; 2], [end; 2]).unwrap();
     let output = run();
     assert_eq!(output.after, [end + added; 2]);
     for records in &output.records {

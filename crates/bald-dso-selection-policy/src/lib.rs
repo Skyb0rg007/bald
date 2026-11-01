@@ -10,20 +10,13 @@ use rustc_hash::FxHashSet;
 /// A command-line root can retain an archive DSO before a later regular
 /// definition replaces it; an earlier definition already settled the root.
 pub fn forced_archive_root(global: &Global<'_>, order: order::InputOrder<'_>, dso: usize) -> bool {
-    if !matches!(
-        global.strong_reference(),
-        Some(bald_resolve_types::StrongReference::Forced)
-    ) {
+    if !matches!(global.strong_reference(), Some(bald_resolve_types::StrongReference::Forced)) {
         return false;
     }
     match global.def {
         Definition::Dynamic { .. } => true,
         Definition::Section(origin) => {
-            let definition = order
-                .file_positions
-                .get(origin.file.index())
-                .copied()
-                .unwrap_or(origin.file.index());
+            let definition = order.file_positions.get(origin.file.index()).copied().unwrap_or(origin.file.index());
             let library = order.dso_positions.get(dso).copied().unwrap_or(dso);
             definition > library
         }
@@ -42,35 +35,20 @@ pub fn selected_metadata(
     retained: &[DsoId],
     lld: bool,
 ) -> (DynamicSource, u8, u64) {
-    if let Definition::Dynamic {
-        source,
-        sym_type,
-        size,
-        ..
-    } = global.def
-    {
+    if let Definition::Dynamic { source, sym_type, size, .. } = global.def {
         if !lld && source.dso().is_some_and(|id| retained.contains(&id)) {
             return (source, sym_type, size);
         }
         // LLD binds a weak reference once. Dropping that provider demotes the
         // reference; it must not search the remaining scope for a replacement.
-        if lld
-            && global.strong_reference().is_none()
-            && source.dso().is_some_and(|id| !retained.contains(&id))
-        {
+        if lld && global.strong_reference().is_none() && source.dso().is_some_and(|id| !retained.contains(&id)) {
             return (DynamicSource::UNRESOLVED, global.unresolved_type(), 0);
         }
     }
-    if let Some((dso, symbol)) = retained.iter().find_map(|&index| {
-        dsos[index.index()]
-            .definition(global.name)
-            .map(|symbol| (index, *symbol))
-    }) {
-        return (
-            DynamicSource::provider(dso),
-            symbol.import_type(),
-            symbol.size,
-        );
+    if let Some((dso, symbol)) =
+        retained.iter().find_map(|&index| dsos[index.index()].definition(global.name).map(|symbol| (index, *symbol)))
+    {
+        return (DynamicSource::provider(dso), symbol.import_type(), symbol.size);
     }
     let sym_type = retained
         .iter()
@@ -106,12 +84,7 @@ pub fn force_glob_providers(
             if patterns.iter().any(|pattern| pattern.matches(name))
                 && bound.insert(name)
                 && resolution.lookup(name).is_none_or(|id| {
-                    matches!(
-                        id.def,
-                        Definition::Dynamic { .. }
-                            | Definition::WeakUndef
-                            | Definition::DeferredUndef
-                    )
+                    matches!(id.def, Definition::Dynamic { .. } | Definition::WeakUndef | Definition::DeferredUndef)
                 })
             {
                 used.insert(identities[index]);
@@ -128,19 +101,15 @@ pub fn check_required(
     used: &FxHashSet<DsoId>,
 ) -> anyhow::Result<()> {
     for name in required {
-        let satisfied = resolution
-            .lookup(name.as_bytes())
-            .is_some_and(|id| match id.def {
-                Definition::Dynamic { .. } => used
-                    .iter()
-                    .any(|id| dsos[id.index()].defs.contains_key(name.as_bytes())),
-                Definition::WeakUndef | Definition::DeferredUndef => false,
-                Definition::Section(_)
-                | Definition::Common { .. }
-                | Definition::LinkerDefined
-                | Definition::Absolute { .. }
-                | Definition::DiscardedCommon { .. } => true,
-            });
+        let satisfied = resolution.lookup(name.as_bytes()).is_some_and(|id| match id.def {
+            Definition::Dynamic { .. } => used.iter().any(|id| dsos[id.index()].defs.contains_key(name.as_bytes())),
+            Definition::WeakUndef | Definition::DeferredUndef => false,
+            Definition::Section(_)
+            | Definition::Common { .. }
+            | Definition::LinkerDefined
+            | Definition::Absolute { .. }
+            | Definition::DiscardedCommon { .. } => true,
+        });
         anyhow::ensure!(satisfied, "required symbol `{name}' not defined");
     }
     Ok(())
@@ -158,9 +127,7 @@ pub fn common_positions(
     if !relevant.is_empty() {
         for (file, globals) in resolution.file_globals.iter().enumerate() {
             for (local, &global) in globals.iter().enumerate() {
-                if relevant.contains(&global)
-                    && files[file].symbols[files[file].first_global + local].is_common()
-                {
+                if relevant.contains(&global) && files[file].symbols[files[file].first_global + local].is_common() {
                     events.push((
                         positions.get(file).copied().unwrap_or(0),
                         global,
@@ -183,15 +150,11 @@ pub fn regular_demand(
 ) -> bool {
     global.strong_reference() != Some(bald_resolve_types::StrongReference::Forced)
         || files.iter().enumerate().any(|(fi, o)| {
-            o.symbols[o.first_global..]
-                .iter()
-                .enumerate()
-                .any(|(si, s)| {
-                    s.is_undef()
-                        && s.binding() != bald_elf_types::STB_WEAK
-                        && resolution.globals[resolution.file_globals[fi][si].index()].name
-                            == global.name
-                })
+            o.symbols[o.first_global..].iter().enumerate().any(|(si, s)| {
+                s.is_undef()
+                    && s.binding() != bald_elf_types::STB_WEAK
+                    && resolution.globals[resolution.file_globals[fi][si].index()].name == global.name
+            })
         })
 }
 
@@ -203,18 +166,13 @@ pub fn local_positions(
     positions: &[usize],
     relevant: &FxHashSet<GlobalId>,
 ) -> Vec<(usize, GlobalId)> {
-    let local: FxHashSet<_> = relevant
-        .iter()
-        .copied()
-        .filter(|id| resolution.globals[id.index()].visibility() != 0)
-        .collect();
+    let local: FxHashSet<_> =
+        relevant.iter().copied().filter(|id| resolution.globals[id.index()].visibility() != 0).collect();
     let mut events = Vec::new();
     if !local.is_empty() {
         for (file, globals) in resolution.file_globals.iter().enumerate() {
             for (index, &global) in globals.iter().enumerate() {
-                if local.contains(&global)
-                    && files[file].symbols[files[file].first_global + index].st_other & 3 != 0
-                {
+                if local.contains(&global) && files[file].symbols[files[file].first_global + index].st_other & 3 != 0 {
                     events.push((positions.get(file).copied().unwrap_or(0), global));
                 }
             }
@@ -231,9 +189,7 @@ pub fn collect_nonpositional_common<'link>(
     for dso in dsos {
         for (name, symbol) in &dso.defs {
             if dso.displaces_common(symbol)
-                && resolution
-                    .lookup(name)
-                    .is_some_and(|global| matches!(global.def, Definition::Common { .. }))
+                && resolution.lookup(name).is_some_and(|global| matches!(global.def, Definition::Common { .. }))
             {
                 state.unresolved.entry(name).or_default().common = true;
                 state.available_regular_defs.insert(name);

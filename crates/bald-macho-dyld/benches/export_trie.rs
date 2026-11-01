@@ -13,20 +13,10 @@ fn worker_cpus(threads: usize) -> Vec<usize> {
         // its supplied size. Enumerate only indices within that bitset.
         let cpus: Vec<usize> = unsafe {
             let mut allowed: libc::cpu_set_t = std::mem::zeroed();
-            assert_eq!(
-                libc::sched_getaffinity(0, std::mem::size_of_val(&allowed), &mut allowed),
-                0
-            );
-            (0..libc::CPU_SETSIZE as usize)
-                .filter(|&cpu| libc::CPU_ISSET(cpu, &allowed))
-                .take(threads)
-                .collect()
+            assert_eq!(libc::sched_getaffinity(0, std::mem::size_of_val(&allowed), &mut allowed), 0);
+            (0..libc::CPU_SETSIZE as usize).filter(|&cpu| libc::CPU_ISSET(cpu, &allowed)).take(threads).collect()
         };
-        assert_eq!(
-            cpus.len(),
-            threads,
-            "give each benchmark worker an allowed CPU"
-        );
+        assert_eq!(cpus.len(), threads, "give each benchmark worker an allowed CPU");
         cpus
     }
     #[cfg(not(target_os = "linux"))]
@@ -43,10 +33,7 @@ fn pin_worker(cpu: Option<usize>) {
         unsafe {
             let mut set: libc::cpu_set_t = std::mem::zeroed();
             libc::CPU_SET(cpu, &mut set);
-            assert_eq!(
-                libc::sched_setaffinity(0, std::mem::size_of_val(&set), &set),
-                0
-            );
+            assert_eq!(libc::sched_setaffinity(0, std::mem::size_of_val(&set), &set), 0);
         }
     }
     #[cfg(not(target_os = "linux"))]
@@ -67,11 +54,7 @@ fn main() {
     };
     let names: Vec<Vec<u8>> = (0..count)
         .map(|i| {
-            let prefix = if shape == "prefix" {
-                "shared_namespace_".repeat(8)
-            } else {
-                String::new()
-            };
+            let prefix = if shape == "prefix" { "shared_namespace_".repeat(8) } else { String::new() };
             format!("{prefix}_ZN6family{:02x}8function{i:08x}Ev", i % 64).into_bytes()
         })
         .collect();
@@ -99,9 +82,7 @@ fn main() {
         .unwrap();
     let (ns, fingerprint, bytes) = pool.install(|| {
         let output = encode_exports(make());
-        let fingerprint = output.iter().fold(0u64, |h, &b| {
-            h.wrapping_mul(0x100000001b3).wrapping_add(u64::from(b))
-        });
+        let fingerprint = output.iter().fold(0u64, |h, &b| h.wrapping_mul(0x100000001b3).wrapping_add(u64::from(b)));
         let bytes = output.len();
         let mut elapsed = Duration::ZERO;
         for _ in 0..iterations {

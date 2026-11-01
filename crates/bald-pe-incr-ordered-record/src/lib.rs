@@ -22,14 +22,8 @@ fn exception_records(name: &[u8]) -> bool {
     name == b".pdata" || name.starts_with(b".pdata$") || name.starts_with(b".pdata.")
 }
 
-pub fn record(
-    objects: &[CoffObject<'_>],
-    prepared: &Prepared<'_>,
-    hot: &[bool],
-) -> (Runs, Proof<'static>) {
-    if !prepared.out_index.contains_key(b".tls".as_slice())
-        && !prepared.out_index.contains_key(b".CRT".as_slice())
-    {
+pub fn record(objects: &[CoffObject<'_>], prepared: &Prepared<'_>, hot: &[bool]) -> (Runs, Proof<'static>) {
+    if !prepared.out_index.contains_key(b".tls".as_slice()) && !prepared.out_index.contains_key(b".CRT".as_slice()) {
         return (ordinary::runs(objects, prepared, hot), Proof::default());
     }
     let mut captured = objects
@@ -87,12 +81,7 @@ pub fn record(
                 // edits preserve these proofs.
                 let mut targets = vec![None; object.sections.len()];
                 for (id, rows) in capture.rows.iter().enumerate() {
-                    for (at, row) in rows
-                        .iter()
-                        .enumerate()
-                        .rev()
-                        .take_while(|(_, r)| r.owner == oi as u32)
-                    {
+                    for (at, row) in rows.iter().enumerate().rev().take_while(|(_, r)| r.owner == oi as u32) {
                         targets[row.ordinal as usize] = Some((id, at));
                     }
                 }
@@ -101,10 +90,9 @@ pub fn record(
                         && symbol.section_number > 0
                         && let Some((id, at)) = targets[symbol.section_number as usize - 1]
                     {
-                        capture.rows[id][at].definitions.push((
-                            bald_pe_incr_ordered_state::symbol_key(object.symbol_name(symbol)),
-                            symbol.value,
-                        ));
+                        capture.rows[id][at]
+                            .definitions
+                            .push((bald_pe_incr_ordered_state::symbol_key(object.symbol_name(symbol)), symbol.value));
                     }
                 }
                 for rows in &mut capture.rows {
@@ -121,46 +109,28 @@ pub fn record(
                     if let Some(id) = group(name) {
                         raw_groups |= 1 << id;
                         bald_cache_codec::write_blob(&mut bytes[id], name);
-                        let ordinal =
-                            if bald_pe_incr_model::keys::numbered(prepared.comdats[oi][si]) {
-                                let next = ordinals.entry(name).or_default();
-                                let value = *next;
-                                *next += 1;
-                                value
-                            } else {
-                                0
-                            };
-                        let key = bald_pe_incr_model::keys::section_key(
-                            object,
-                            &prepared.comdats[oi],
-                            si,
-                            ordinal,
-                        );
+                        let ordinal = if bald_pe_incr_model::keys::numbered(prepared.comdats[oi][si]) {
+                            let next = ordinals.entry(name).or_default();
+                            let value = *next;
+                            *next += 1;
+                            value
+                        } else {
+                            0
+                        };
+                        let key = bald_pe_incr_model::keys::section_key(object, &prepared.comdats[oi], si, ordinal);
                         bald_cache_codec::write_blob(&mut bytes[id], &key);
                         if let Some((id, at)) = targets[si] {
                             capture.rows[id][at].key = key;
                         }
-                        for value in [
-                            header.size_of_raw_data,
-                            header.virtual_size,
-                            header.characteristics,
-                        ] {
+                        for value in [header.size_of_raw_data, header.virtual_size, header.characteristics] {
                             bytes[id].extend_from_slice(&value.to_le_bytes());
                         }
                     }
                 }
                 let shapes = bytes.map(|bytes| {
-                    if bytes.is_empty() {
-                        [0; 16]
-                    } else {
-                        twox_hash::XxHash3_128::oneshot(&bytes).to_le_bytes()
-                    }
+                    if bytes.is_empty() { [0; 16] } else { twox_hash::XxHash3_128::oneshot(&bytes).to_le_bytes() }
                 });
-                capture.owners.push(Owner {
-                    id: oi as u32,
-                    groups: raw_groups,
-                    shapes,
-                });
+                capture.owners.push(Owner { id: oi as u32, groups: raw_groups, shapes });
             }
             capture
         })
@@ -191,8 +161,5 @@ pub fn record(
         runs[owner as usize].push((out | if fixed { FIXED_RUN } else { 0 }, start, end - start));
         i = j;
     }
-    (
-        runs,
-        Proof::record([&captured.rows[0], &captured.rows[1]], &captured.owners),
-    )
+    (runs, Proof::record([&captured.rows[0], &captured.rows[1]], &captured.owners))
 }

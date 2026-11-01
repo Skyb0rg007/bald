@@ -34,11 +34,7 @@ fn giant_eager_strings_upgrade_small_archive_scans() {
                 .arg(&source)
                 .output()
                 .unwrap();
-            assert!(
-                result.status.success(),
-                "{}",
-                String::from_utf8_lossy(&result.stderr)
-            );
+            assert!(result.status.success(), "{}", String::from_utf8_lossy(&result.stderr));
             data.push(fs::read(object).unwrap());
         }
         let storage = LinkStorage::new();
@@ -50,11 +46,7 @@ fn giant_eager_strings_upgrade_small_archive_scans() {
             .iter()
             .enumerate()
             .map(|(file, object)| {
-                let section = object
-                    .sections
-                    .iter()
-                    .position(|s| object.section_name(s) == b".debug_str")
-                    .unwrap();
+                let section = object.sections.iter().position(|s| object.section_name(s) == b".debug_str").unwrap();
                 InputSectionId::from_usize_unchecked(file, section)
             })
             .collect();
@@ -62,15 +54,8 @@ fn giant_eager_strings_upgrade_small_archive_scans() {
         // This estimate enables archive pipelining, but not second hashes.
         let pipeline = MergePipeline::new(2, DebugOutput::Keep, 8 << 20);
         pipeline.fill(&storage, cache, 0, files[0]);
-        let scans = scan_merge_sections_dispatch_pipelined(
-            &storage,
-            cache,
-            &files,
-            &inputs,
-            &[0, 1],
-            &pipeline,
-        )
-        .unwrap();
+        let scans =
+            scan_merge_sections_dispatch_pipelined(&storage, cache, &files, &inputs, &[0, 1], &pipeline).unwrap();
         let ScannedSectionsAny::Large(scans) = scans else {
             panic!("an extracted archive member must retain the large shard regime");
         };

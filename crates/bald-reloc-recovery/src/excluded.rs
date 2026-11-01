@@ -24,20 +24,14 @@ pub fn retain(
             section = site.section().index();
             relocations = Some(object.relas_for(section)?);
         }
-        let symbol = relocations
-            .as_ref()
-            .unwrap()
-            .at(site.relocation().index())
-            .sym() as usize;
+        let symbol = relocations.as_ref().unwrap().at(site.relocation().index()).sym() as usize;
         if symbol >= object.first_global {
             let id = resolution.file_globals[file.index()][symbol - object.first_global];
             let target = match resolution.globals[id.index()].def {
                 Definition::Section(reference) => Some((reference.file, reference.sym.index())),
-                Definition::Dynamic {
-                    source,
-                    weak: false,
-                    ..
-                } if !lld && source == DynamicSource::UNRESOLVED => Some((file, symbol)),
+                Definition::Dynamic { source, weak: false, .. } if !lld && source == DynamicSource::UNRESOLVED => {
+                    Some((file, symbol))
+                }
                 Definition::Dynamic { .. }
                 | Definition::Common { .. }
                 | Definition::LinkerDefined
@@ -47,12 +41,10 @@ pub fn retain(
                 | Definition::DiscardedCommon { .. } => None,
             };
             if target.is_some_and(|(file, symbol)| {
-                files[file.index()]
-                    .sym_real_section(symbol)
-                    .is_some_and(|section| {
-                        files[file.index()].sections[section.index()].sh_flags & SHF_EXCLUDE != 0
-                            && placements[file.index()][section.index()].out_sec == DROPPED
-                    })
+                files[file.index()].sym_real_section(symbol).is_some_and(|section| {
+                    files[file.index()].sections[section.index()].sh_flags & SHF_EXCLUDE != 0
+                        && placements[file.index()][section.index()].out_sec == DROPPED
+                })
             }) {
                 continue;
             }

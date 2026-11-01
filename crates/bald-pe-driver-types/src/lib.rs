@@ -121,22 +121,13 @@ impl<'view> LinkRequest<'view, '_> {
     /// The PDB, import library, .def and manifest outputs written beside
     /// the image.
     pub fn side_outputs(&self) -> Vec<std::path::PathBuf> {
-        [
-            &self.options.pdb,
-            &self.options.out_implib,
-            &self.options.output_def,
-            &self.options.base_file,
-        ]
-        .into_iter()
-        .flatten()
-        .cloned()
-        .chain(manifest_path(self.options, self.output_name))
-        .chain(
-            self.map_files()
-                .into_iter()
-                .map(std::path::Path::to_path_buf),
-        )
-        .collect()
+        [&self.options.pdb, &self.options.out_implib, &self.options.output_def, &self.options.base_file]
+            .into_iter()
+            .flatten()
+            .cloned()
+            .chain(manifest_path(self.options, self.output_name))
+            .chain(self.map_files().into_iter().map(std::path::Path::to_path_buf))
+            .collect()
     }
 
     /// Cache a possible dependency-derived manifest even when no directive is
@@ -154,13 +145,7 @@ impl<'view> LinkRequest<'view, '_> {
     /// Where the link map goes: each of `/LLDMAP`, `/MAP` and `-Map`, once.
     pub fn map_files(&self) -> Vec<&'view std::path::Path> {
         let mut paths: Vec<&std::path::Path> = Vec::new();
-        for path in [
-            self.options.lld_map.as_deref(),
-            self.options.map.as_deref(),
-            self.map_file,
-        ]
-        .into_iter()
-        .flatten()
+        for path in [self.options.lld_map.as_deref(), self.options.map.as_deref(), self.map_file].into_iter().flatten()
         {
             if !paths.contains(&path) {
                 paths.push(path);
@@ -211,11 +196,7 @@ pub fn with_implicit_assignments(
             sections
         });
         script.edit_commands(|commands| {
-            commands.extend(
-                implicit_assignments
-                    .into_iter()
-                    .map(bald_script_sections::Command::Assign),
-            )
+            commands.extend(implicit_assignments.into_iter().map(bald_script_sections::Command::Assign))
         });
     }
     script_sections

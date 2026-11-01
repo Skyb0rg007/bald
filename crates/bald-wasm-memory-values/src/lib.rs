@@ -4,21 +4,10 @@ use bald_wasm_memory_types::{LaidOut, Memory};
 use bald_wasm_values::values::IndexedValues;
 
 pub fn assign<'ctx, 'a>(laid_out: LaidOut<'ctx, 'a>) -> Result<Memory<'ctx, 'a>> {
-    let LaidOut {
-        mut memory,
-        init_tls,
-        opts,
-        objects,
-        section_bounds,
-        data_start,
-        stack_bottom,
-        heap_base,
-    } = laid_out;
+    let LaidOut { mut memory, init_tls, opts, objects, section_bounds, data_start, stack_bottom, heap_base } = laid_out;
     let weak_start = memory.imports.len() as u32 + memory.functions.len() as u32;
     for (i, stub) in memory.weak_functions.iter().enumerate() {
-        memory
-            .values
-            .insert(stub.symbol, u64::from(weak_start + i as u32));
+        memory.values.insert(stub.symbol, u64::from(weak_start + i as u32));
     }
     // A missing function's other references share its one stub.
     if !memory.weak_functions.is_empty() {
@@ -26,12 +15,7 @@ pub fn assign<'ctx, 'a>(laid_out: LaidOut<'ctx, 'a>) -> Result<Memory<'ctx, 'a>>
             .weak_functions
             .iter()
             .enumerate()
-            .map(|(i, stub)| {
-                (
-                    objects[stub.symbol.0].symbols[stub.symbol.1].name,
-                    u64::from(weak_start + i as u32),
-                )
-            })
+            .map(|(i, stub)| (objects[stub.symbol.0].symbols[stub.symbol.1].name, u64::from(weak_start + i as u32)))
             .collect();
         for r in &memory.symbols {
             let symbol = &objects[r.0].symbols[r.1];
@@ -108,8 +92,7 @@ pub fn assign<'ctx, 'a>(laid_out: LaidOut<'ctx, 'a>) -> Result<Memory<'ctx, 'a>>
         } else {
             match s.kind {
                 0 => Some(u64::from(
-                    memory.function_ids[r.0][s.index as usize - o.imports.len()]
-                        .expect("missing function index"),
+                    memory.function_ids[r.0][s.index as usize - o.imports.len()].expect("missing function index"),
                 )),
                 1 => Some(
                     o.data_strings[s.index as usize]
@@ -132,26 +115,16 @@ pub fn assign<'ctx, 'a>(laid_out: LaidOut<'ctx, 'a>) -> Result<Memory<'ctx, 'a>>
     let global_ids = IndexedValues::from_entries(
         objects.iter().map(|o| o.defined_globals.len()),
         memory.live_globals.iter().enumerate().map(|(index, &r)| {
-            (
-                r,
-                memory.global_imports.len() as u32
-                    + memory.synthetic_globals.len() as u32
-                    + index as u32,
-            )
+            (r, memory.global_imports.len() as u32 + memory.synthetic_globals.len() as u32 + index as u32)
         }),
     );
     let tag_ids = IndexedValues::from_entries(
         objects.iter().map(|o| o.tags.len()),
-        memory
-            .live_tags
-            .iter()
-            .enumerate()
-            .map(|(i, &r)| (r, memory.tag_imports.len() as u32 + i as u32)),
+        memory.live_tags.iter().enumerate().map(|(i, &r)| (r, memory.tag_imports.len() as u32 + i as u32)),
     );
-    for (kind, ids, live) in [
-        (2, &global_ids, !memory.live_globals.is_empty()),
-        (4, &tag_ids, !memory.live_tags.is_empty()),
-    ] {
+    for (kind, ids, live) in
+        [(2, &global_ids, !memory.live_globals.is_empty()), (4, &tag_ids, !memory.live_tags.is_empty())]
+    {
         if !live {
             continue;
         }
@@ -159,21 +132,10 @@ pub fn assign<'ctx, 'a>(laid_out: LaidOut<'ctx, 'a>) -> Result<Memory<'ctx, 'a>>
             let object = &objects[r.0];
             let symbol = &object.symbols[r.1];
             if symbol.kind == kind && !symbol.undefined() {
-                let imports = if kind == 2 {
-                    object.globals.len()
-                } else {
-                    object.tag_imports.len()
-                };
-                memory
-                    .values
-                    .insert(r, u64::from(ids[&(r.0, symbol.index as usize - imports)]));
+                let imports = if kind == 2 { object.globals.len() } else { object.tag_imports.len() };
+                memory.values.insert(r, u64::from(ids[&(r.0, symbol.index as usize - imports)]));
             }
         }
     }
-    Ok(Memory {
-        memory,
-        ctors_id,
-        tls_id,
-        weak_start,
-    })
+    Ok(Memory { memory, ctors_id, tls_id, weak_start })
 }

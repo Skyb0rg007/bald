@@ -16,24 +16,14 @@ fn fixture(lld: bool) -> (Sections, Vec<OutputSection>, Vec<ScriptDataSite>) {
         Expr::Length("R".into()),
         Expr::Origin("S".into()),
         Expr::Length("S".into()),
-        if lld {
-            Expr::Align(None, Box::new(Expr::Num(1)))
-        } else {
-            Expr::Dot
-        },
+        if lld { Expr::Align(None, Box::new(Expr::Num(1))) } else { Expr::Dot },
     ];
     let declaration = bald_script_sections::OutputSection {
         name: ".data".into(),
         body: expressions
             .into_iter()
             .enumerate()
-            .map(|(id, expr)| {
-                SecCommand::Data(DataCommand {
-                    id: DataCommandId::from_u32(id as u32),
-                    size: 8,
-                    expr,
-                })
-            })
+            .map(|(id, expr)| SecCommand::Data(DataCommand { id: DataCommandId::from_u32(id as u32), size: 8, expr }))
             .collect(),
         ..Default::default()
     };
@@ -90,14 +80,7 @@ fn fixture(lld: bool) -> (Sections, Vec<OutputSection>, Vec<ScriptDataSite>) {
         script_input_policy: bald_output_section_bits::ScriptInputPolicy::NONE,
     };
     let sites = (0..5)
-        .map(|id| {
-            ScriptDataSite::new(
-                DataCommandId::from_u32(id),
-                OutputSectionId::from_u32(0),
-                u64::from(id) * 8,
-                8,
-            )
-        })
+        .map(|id| ScriptDataSite::new(DataCommandId::from_u32(id), OutputSectionId::from_u32(0), u64::from(id) * 8, 8))
         .collect();
     (script, vec![output], sites)
 }
@@ -107,31 +90,13 @@ fn final_data_uses_one_captured_memory_cursor_and_keeps_site_dot() {
     for lld in [false, true] {
         let (script, outputs, sites) = fixture(lld);
         let values = FxHashMap::from_iter([(b"raw".to_vec(), 0x401031)]);
-        let objects = FxHashMap::from_iter([
-            (b"raw".to_vec(), ObjSym::Abs(0x999)),
-            (b"object".to_vec(), ObjSym::Abs(0x80)),
-        ]);
-        let symbols = ScriptSymbols {
-            values: &values,
-            sections: &Default::default(),
-        };
-        let empty = EmptySections {
-            memory_cursor: Some(0x509123),
-            ..Default::default()
-        };
-        let writes = data_writes(
-            &script,
-            &outputs,
-            symbols,
-            &objects,
-            &sites,
-            (4096, 64, &empty),
-        )
-        .unwrap();
-        let actual: Vec<_> = writes
-            .iter()
-            .map(|write| u64::from_le_bytes(write.pattern.as_slice().try_into().unwrap()))
-            .collect();
+        let objects =
+            FxHashMap::from_iter([(b"raw".to_vec(), ObjSym::Abs(0x999)), (b"object".to_vec(), ObjSym::Abs(0x80))]);
+        let symbols = ScriptSymbols { values: &values, sections: &Default::default() };
+        let empty = EmptySections { memory_cursor: Some(0x509123), ..Default::default() };
+        let writes = data_writes(&script, &outputs, symbols, &objects, &sites, (4096, 64, &empty)).unwrap();
+        let actual: Vec<_> =
+            writes.iter().map(|write| u64::from_le_bytes(write.pattern.as_slice().try_into().unwrap())).collect();
         assert_eq!(
             actual,
             if lld {
@@ -149,14 +114,9 @@ fn partial_data_keeps_raw_cursor_and_prefix_symbols_after_output_addresses_are_z
     let (script, mut outputs, sites) = fixture(true);
     outputs[0].addr = 0;
     let values = FxHashMap::from_iter([(b"raw".to_vec(), 0x401031)]);
-    let objects = FxHashMap::from_iter([
-        (b"raw".to_vec(), ObjSym::Abs(0x999)),
-        (b"object".to_vec(), ObjSym::Abs(0x80)),
-    ]);
-    let symbols = ScriptSymbols {
-        values: &values,
-        sections: &Default::default(),
-    };
+    let objects =
+        FxHashMap::from_iter([(b"raw".to_vec(), ObjSym::Abs(0x999)), (b"object".to_vec(), ObjSym::Abs(0x80))]);
+    let symbols = ScriptSymbols { values: &values, sections: &Default::default() };
     let mut bytes = [0; 40];
     write_relocatable_bytes(
         &script,
@@ -168,11 +128,6 @@ fn partial_data_keeps_raw_cursor_and_prefix_symbols_after_output_addresses_are_z
         &mut bytes,
     )
     .unwrap();
-    let actual: Vec<_> = bytes
-        .as_chunks::<8>()
-        .0
-        .iter()
-        .map(|chunk| u64::from_le_bytes(*chunk))
-        .collect();
+    let actual: Vec<_> = bytes.as_chunks::<8>().0.iter().map(|chunk| u64::from_le_bytes(*chunk)).collect();
     assert_eq!(actual, [0x50a000, 0x509130, 0x401031, 0x80, 0x20]);
 }

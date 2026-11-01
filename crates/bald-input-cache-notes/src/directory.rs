@@ -33,11 +33,7 @@ pub fn read(path: &Path) -> std::io::Result<Listing> {
         digest.write(bytes);
     }
     let time = note_time(&after);
-    let hash = if before.is_dir()
-        && after.is_dir()
-        && note_time(&before) == time
-        && before.len() == after.len()
-    {
+    let hash = if before.is_dir() && after.is_dir() && note_time(&before) == time && before.len() == after.len() {
         digest.finish().max(1)
     } else {
         0

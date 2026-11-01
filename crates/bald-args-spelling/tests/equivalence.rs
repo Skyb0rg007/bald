@@ -2,17 +2,12 @@
 
 mod frozen;
 
-use bald_args_spelling::{
-    JoinedValues, canonical_option, short_with_one_dash, splits_joined_value,
-};
+use bald_args_spelling::{JoinedValues, canonical_option, short_with_one_dash, splits_joined_value};
 use std::collections::BTreeSet;
 
 fn quoted_names(source: &str) -> impl Iterator<Item = &str> {
     source.split('"').skip(1).step_by(2).filter(|name| {
-        !name.is_empty()
-            && name
-                .bytes()
-                .all(|byte| byte.is_ascii_alphanumeric() || b"-_".contains(&byte))
+        !name.is_empty() && name.bytes().all(|byte| byte.is_ascii_alphanumeric() || b"-_".contains(&byte))
     })
 }
 
@@ -20,9 +15,7 @@ fn quoted_names(source: &str) -> impl Iterator<Item = &str> {
 fn frozen_option_language_and_nearby_nonmembers_agree() {
     let mut names = BTreeSet::new();
     names.extend(quoted_names(include_str!("frozen/mod.rs")).map(str::to_owned));
-    names.extend(
-        quoted_names(include_str!(concat!(env!("OUT_DIR"), "/long_options.rs"))).map(str::to_owned),
-    );
+    names.extend(quoted_names(include_str!(concat!(env!("OUT_DIR"), "/long_options.rs"))).map(str::to_owned));
     names.extend(["", "é", "☃", "--", "a=b"].map(str::to_owned));
     for byte in 0..=127_u8 {
         names.insert(char::from(byte).to_string());
@@ -38,10 +31,7 @@ fn frozen_option_language_and_nearby_nonmembers_agree() {
         }
     }
     for name in names {
-        assert_eq!(
-            short_with_one_dash(&name),
-            frozen::short_with_one_dash(&name)
-        );
+        assert_eq!(short_with_one_dash(&name), frozen::short_with_one_dash(&name));
         for lld in [false, true] {
             assert_eq!(
                 splits_joined_value(&name, !lld),

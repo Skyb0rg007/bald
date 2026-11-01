@@ -24,8 +24,7 @@ fn chosen_definitions(
                 ObjectId::from_usize_unchecked(object_index),
                 SymbolId::from_usize_unchecked(symbol_index),
             ));
-            let atom =
-                AtomId::from_indices_unchecked(object_index, object.sym_sect[symbol_index].index());
+            let atom = AtomId::from_indices_unchecked(object_index, object.sym_sect[symbol_index].index());
             let weak = symbol.is_weak_def();
             match chosen.get(name.index()).copied().flatten() {
                 None => chosen[name.index()] = Some((atom, weak)),
@@ -60,9 +59,10 @@ pub fn coalesce_with_aliases(
     // Only an external weak definition can lose an atom here. Ordinary
     // objects need neither the global winner table nor per-atom liveness.
     if !objects.iter().any(|object| {
-        object.symbols.iter().any(|symbol| {
-            symbol.is_weak_def() && symbol.is_ext() && symbol.is_defined_sect() && !symbol.is_stab()
-        })
+        object
+            .symbols
+            .iter()
+            .any(|symbol| symbol.is_weak_def() && symbol.is_ext() && symbol.is_defined_sect() && !symbol.is_stab())
     }) {
         return None;
     }
@@ -70,10 +70,7 @@ pub fn coalesce_with_aliases(
     for _ in 0..aliases.len() {
         let mut changed = false;
         for (real, alias) in aliases {
-            let Some((real, alias)) = names
-                .find(real.as_bytes())
-                .zip(names.find(alias.as_bytes()))
-            else {
+            let Some((real, alias)) = names.find(real.as_bytes()).zip(names.find(alias.as_bytes())) else {
                 continue;
             };
             let Some(target) = definitions[real.index()] else {
@@ -89,13 +86,9 @@ pub fn coalesce_with_aliases(
         }
     }
     let rows: Vec<Vec<bool>> = (objects.par_iter().enumerate())
-        .map(|(object_index, object)| {
-            coalesced_row(object, object_index, &definitions, object_names)
-        })
+        .map(|(object_index, object)| coalesced_row(object, object_index, &definitions, object_names))
         .collect();
-    rows.iter()
-        .any(|row| row.contains(&false))
-        .then(|| LiveSections::from_rows(&rows))
+    rows.iter().any(|row| row.contains(&false)).then(|| LiveSections::from_rows(&rows))
 }
 
 /// One object's atoms: false for an unchosen weak copy nothing else in
@@ -122,9 +115,7 @@ fn coalesced_row(
                 .get(name.index())
                 .copied()
                 .flatten()
-                .is_some_and(|(chosen, _)| {
-                    chosen != AtomId::from_indices_unchecked(object_index, atom)
-                })
+                .is_some_and(|(chosen, _)| chosen != AtomId::from_indices_unchecked(object_index, atom))
         };
         let label = !symbol.is_ext() && object.sym_name(symbol).starts_with(b"l");
         if unchosen {
@@ -145,15 +136,10 @@ fn coalesced_row(
     // Visit initial survivors without putting the ordinary all-live population
     // in a queue. Only copies newly reached by a local edge need another pass.
     let initial = live.clone();
-    let mut roots = initial
-        .iter()
-        .enumerate()
-        .filter_map(|(atom, &kept)| kept.then_some(atom));
+    let mut roots = initial.iter().enumerate().filter_map(|(atom, &kept)| kept.then_some(atom));
     while let Some(atom) = pending.pop().or_else(|| roots.next()) {
         let section = &object.sections[atom];
-        if section.segname == "__DWARF"
-            || matches!(section.sectname.as_str(), "__compact_unwind" | "__eh_frame")
-        {
+        if section.segname == "__DWARF" || matches!(section.sectname.as_str(), "__compact_unwind" | "__eh_frame") {
             continue;
         }
         for reloc in &section.relocs {
@@ -183,10 +169,7 @@ fn coalesced_row(
 /// ld64.lld does, final link or `-r`: the output has one record whose
 /// class-properties flag (0x40) needs every input to set it, and whose
 /// Swift ABI version (bits 8-15) is the one the Swift inputs agree on.
-pub fn merge_objc_image_info(
-    objects: &mut [MachoObject],
-    warn: &mut impl FnMut(String),
-) -> Result<(), String> {
+pub fn merge_objc_image_info(objects: &mut [MachoObject], warn: &mut impl FnMut(String)) -> Result<(), String> {
     const HAS_CATEGORY_CLASS_PROPERTIES: u32 = 1 << 6;
     let mut records = Vec::new();
     for (object_index, object) in objects.iter().enumerate() {
@@ -230,11 +213,7 @@ pub fn merge_objc_image_info(
             None => swift = Some((version, object_index)),
         }
     }
-    let properties = if properties {
-        HAS_CATEGORY_CLASS_PROPERTIES
-    } else {
-        0
-    };
+    let properties = if properties { HAS_CATEGORY_CLASS_PROPERTIES } else { 0 };
     let flags = properties | swift.map_or(0, |(version, _)| version << 8);
     for (position, &(object_index, section_index)) in records.iter().enumerate() {
         let section = &mut objects[object_index].sections[section_index];
@@ -264,16 +243,8 @@ fn swift_version_name(version: u32) -> String {
 }
 
 /// Losing weak atoms share the selected atom's placement, including local labels.
-pub fn weak_folds(
-    objects: &[MachoObject],
-    names: &NameTable,
-    object_names: &ObjectNames,
-) -> Vec<(AtomId, AtomId)> {
-    if !objects.iter().any(|o| {
-        o.symbols
-            .iter()
-            .any(|s| s.is_ext() && s.is_weak_def() && s.is_defined_sect())
-    }) {
+pub fn weak_folds(objects: &[MachoObject], names: &NameTable, object_names: &ObjectNames) -> Vec<(AtomId, AtomId)> {
+    if !objects.iter().any(|o| o.symbols.iter().any(|s| s.is_ext() && s.is_weak_def() && s.is_defined_sect())) {
         return Vec::new();
     }
     if !objects.iter().any(|object| {
@@ -285,10 +256,7 @@ pub fn weak_folds(
         }) || object
             .sections
             .iter()
-            .filter(|s| {
-                s.segname != "__DWARF"
-                    && !matches!(s.sectname.as_str(), "__eh_frame" | "__compact_unwind")
-            })
+            .filter(|s| s.segname != "__DWARF" && !matches!(s.sectname.as_str(), "__eh_frame" | "__compact_unwind"))
             .any(|section| {
                 section.relocs.iter().any(|r| {
                     if object.cputype != CPU_TYPE_X86_64 && r.r_type() == ARM64_RELOC_ADDEND {
@@ -311,17 +279,9 @@ pub fn weak_folds(
         .map(|object| {
             let mut weak = vec![false; object.sections.len()];
             for (si, symbol) in object.symbols.iter().enumerate() {
-                if symbol.is_ext()
-                    && symbol.is_weak_def()
-                    && symbol.is_defined_sect()
-                    && !symbol.is_stab()
-                {
+                if symbol.is_ext() && symbol.is_weak_def() && symbol.is_defined_sect() && !symbol.is_stab() {
                     let section = object.sym_sect[si].index();
-                    if object
-                        .sections
-                        .get(section)
-                        .is_some_and(|s| s.addr == symbol.n_value)
-                    {
+                    if object.sections.get(section).is_some_and(|s| s.addr == symbol.n_value) {
                         weak[section] = true;
                     }
                 }
@@ -334,9 +294,7 @@ pub fn weak_folds(
                     && !object.sym_name(symbol).starts_with(b"l")
                 {
                     let section = object.sym_sect[si].index();
-                    if weak.get(section) == Some(&true)
-                        && object.sections[section].addr == symbol.n_value
-                    {
+                    if weak.get(section) == Some(&true) && object.sections[section].addr == symbol.n_value {
                         needed[section] = true;
                     }
                 }
@@ -348,9 +306,7 @@ pub fn weak_folds(
                     continue;
                 }
                 for relocation in &section.relocs {
-                    if object.cputype != CPU_TYPE_X86_64
-                        && relocation.r_type() == ARM64_RELOC_ADDEND
-                    {
+                    if object.cputype != CPU_TYPE_X86_64 && relocation.r_type() == ARM64_RELOC_ADDEND {
                         continue;
                     }
                     let target = if relocation.is_extern() {
@@ -361,8 +317,7 @@ pub fn weak_folds(
                             .filter(|s| !s.is_ext() && s.is_defined_sect())
                             .map(|_| object.sym_sect[symbol].index())
                     } else {
-                        InputSectionId::from_macho_ordinal(relocation.symbolnum())
-                            .map(|s| s.index())
+                        InputSectionId::from_macho_ordinal(relocation.symbolnum()).map(|s| s.index())
                     };
                     if let Some(target) = target.filter(|&t| weak.get(t) == Some(&true)) {
                         needed[target] = true;
@@ -417,13 +372,8 @@ pub fn rehome_folds(
     live: Option<&bald_macho_live_state::LiveSections>,
     weak_folds: &[(AtomId, AtomId)],
 ) {
-    let selected = |atom: AtomId| {
-        weak_folds
-            .binary_search_by_key(&atom, |&(from, _)| from)
-            .is_err()
-    };
-    let is_live =
-        |atom: AtomId| live.is_none_or(|live| live.get(atom).unwrap_or(true)) && selected(atom);
+    let selected = |atom: AtomId| weak_folds.binary_search_by_key(&atom, |&(from, _)| from).is_err();
+    let is_live = |atom: AtomId| live.is_none_or(|live| live.get(atom).unwrap_or(true)) && selected(atom);
     let mut classes: rustc_hash::FxHashMap<AtomId, Vec<AtomId>> = Default::default();
     for (&atom, &representative) in folds.iter() {
         if !is_live(representative) {
@@ -434,11 +384,10 @@ pub fn rehome_folds(
         members.sort_unstable();
         // Even an entirely stripped class must not fold a selected weak
         // definition back to its loser before weak coalescing redirects it.
-        let stand_in = members.iter().find(|&&atom| is_live(atom)).or_else(|| {
-            (!selected(representative))
-                .then(|| members.iter().find(|&&atom| selected(atom)))
-                .flatten()
-        });
+        let stand_in = members
+            .iter()
+            .find(|&&atom| is_live(atom))
+            .or_else(|| (!selected(representative)).then(|| members.iter().find(|&&atom| selected(atom))).flatten());
         let Some(&stand_in) = stand_in else {
             continue;
         };

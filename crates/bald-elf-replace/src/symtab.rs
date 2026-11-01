@@ -18,10 +18,7 @@ pub fn rewrite(
 ) -> Result<Symbols, String> {
     let table = image.symtab.ok_or("the image has no symbol table")?;
     let section = image.elf.sections[table];
-    let old = image
-        .elf
-        .symbols(table)
-        .ok_or("the image's symbols are malformed")?;
+    let old = image.elf.symbols(table).ok_or("the image's symbols are malformed")?;
     let mut strtab = image
         .elf
         .bytes(usize::try_from(section.link).map_err(|_| "bad .strtab")?)
@@ -30,14 +27,10 @@ pub fn rewrite(
     let first_global = usize::try_from(section.info).map_err(|_| "bad .symtab")?;
     let replaced_spans = replaced(objects, false);
     let in_old = |address: u64| replaced_spans.contains(address);
-    let globals: rustc_hash::FxHashSet<&[u8]> = objects
-        .iter()
-        .flat_map(|(_, old)| old.globals.keys().map(Vec::as_slice))
-        .collect();
-    let locals: rustc_hash::FxHashSet<&[u8]> = objects
-        .iter()
-        .flat_map(|(_, old)| old.locals.iter().map(Vec::as_slice))
-        .collect();
+    let globals: rustc_hash::FxHashSet<&[u8]> =
+        objects.iter().flat_map(|(_, old)| old.globals.keys().map(Vec::as_slice)).collect();
+    let locals: rustc_hash::FxHashSet<&[u8]> =
+        objects.iter().flat_map(|(_, old)| old.locals.iter().map(Vec::as_slice)).collect();
     let replaced = |symbol: &Symbol| {
         symbol.in_section()
             && !matches!(symbol.kind(), STT_FILE | STT_SECTION)
@@ -49,8 +42,7 @@ pub fn rewrite(
                             && object.symbols.iter().enumerate().any(|(i, new)| {
                                 new.kind() == STT_TLS
                                     && new.in_section()
-                                    && object.symbol_name(i)
-                                        == string(&strtab, symbol.name).unwrap_or_default()
+                                    && object.symbol_name(i) == string(&strtab, symbol.name).unwrap_or_default()
                                     && plan.objects[k]
                                         .address
                                         .get(new.shndx as usize)
@@ -61,9 +53,7 @@ pub fn rewrite(
                     })
                     || objects.iter().any(|(_, old)| {
                         old.present.is_none()
-                            && old.tls.iter().any(|&(at, size)| {
-                                at <= address && address < at.saturating_add(size)
-                            })
+                            && old.tls.iter().any(|&(at, size)| at <= address && address < at.saturating_add(size))
                     })
             } else {
                 in_old(symbol.value) && {
@@ -71,8 +61,7 @@ pub fn rewrite(
                     if symbol.binding() == STB_LOCAL {
                         // Full links localize hidden globals. Retire their old
                         // entries too, rather than append a second definition.
-                        locals.contains(name)
-                            || (symbol.visibility() != STV_DEFAULT && globals.contains(name))
+                        locals.contains(name) || (symbol.visibility() != STV_DEFAULT && globals.contains(name))
                     } else {
                         globals.contains(name)
                     }
@@ -91,8 +80,8 @@ pub fn rewrite(
         if kept.in_section() && kept.kind() != STT_TLS {
             // Padding after an output section can legitimately own symbols.
             // Only changed ranges and rebuilt unwind data need a new owner.
-            let same = !in_old(kept.value)
-                && image.elf.section_name(kept.shndx as usize) != Some(b".eh_frame".as_slice());
+            let same =
+                !in_old(kept.value) && image.elf.section_name(kept.shndx as usize) != Some(b".eh_frame".as_slice());
             if !same {
                 kept.shndx = section_of(kept.value);
             }
@@ -150,12 +139,7 @@ pub fn rewrite(
             } else {
                 (value, section_of(value))
             };
-            let mut entry = Symbol {
-                name: offset,
-                value,
-                shndx,
-                ..*symbol
-            };
+            let mut entry = Symbol { name: offset, value, shndx, ..*symbol };
             // A moved pinned function's body is named too, as a local:
             // what runs there is the function, not its thunk.
             if !tls && !local && value != base + symbol.value {
@@ -191,9 +175,5 @@ pub fn rewrite(
         symtab.extend_from_slice(&symbol.encode());
     }
     let _ = string;
-    Ok(Symbols {
-        symtab,
-        strtab,
-        first_global: first,
-    })
+    Ok(Symbols { symtab, strtab, first_global: first })
 }

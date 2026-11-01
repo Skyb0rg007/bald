@@ -3,14 +3,8 @@ mod reference;
 use bald_input_patch_spans::merged_windows;
 
 fn compare(input: Vec<(usize, usize)>) {
-    let expected: Vec<_> = reference::merged_windows(input.clone())
-        .iter()
-        .map(|w| (w.start, w.end))
-        .collect();
-    let actual: Vec<_> = merged_windows(input)
-        .iter()
-        .map(|w| (w.start, w.end))
-        .collect();
+    let expected: Vec<_> = reference::merged_windows(input.clone()).iter().map(|w| (w.start, w.end)).collect();
+    let actual: Vec<_> = merged_windows(input).iter().map(|w| (w.start, w.end)).collect();
     assert_eq!(actual, expected);
 }
 
@@ -38,12 +32,7 @@ fn in_place_merge_preserves_disjoint_nested_touching_and_duplicate_ranges() {
         vec![(0, 1), (1, 2)],
         vec![(1, 7), (1, 7), (1, 7)],
         vec![(0, 100), (1, 2), (3, 4)],
-        vec![
-            (0, 0),
-            (1, 1),
-            (usize::MAX - 3, usize::MAX),
-            (usize::MAX, usize::MAX),
-        ],
+        vec![(0, 0), (1, 1), (usize::MAX - 3, usize::MAX), (usize::MAX, usize::MAX)],
         vec![(0, 10), (5, 1), (9, 8)],
         vec![(5, 1), (6, 2)],
     ] {

@@ -31,11 +31,7 @@ const LIST_AFTER_PROBES: usize = 64;
 /// Confirm `path` exists, recording a miss for `--verbose` and the relink cache.
 pub fn probe(input_context: &InputContext<'_>, path: PathBuf) -> Result<PathBuf, PathBuf> {
     // The found path stays logical; `--chroot` rebases only the lookup.
-    if input_context.resolve(&path).exists() {
-        Ok(path)
-    } else {
-        miss(input_context, path)
-    }
+    if input_context.resolve(&path).exists() { Ok(path) } else { miss(input_context, path) }
 }
 
 fn miss(input_context: &InputContext<'_>, path: PathBuf) -> Result<PathBuf, PathBuf> {
@@ -138,19 +134,16 @@ impl<'a> LibrarySearch<'a> {
         self.defaults
             .get_or_init(|| {
                 let dirs = context.default_library_dirs(self.target.and_then(Target::arch));
-                (!dirs.is_empty()).then(|| {
-                    Box::new(LibrarySearch::from_dirs(Cow::Owned(dirs)).with_target(self.target))
-                })
+                (!dirs.is_empty())
+                    .then(|| Box::new(LibrarySearch::from_dirs(Cow::Owned(dirs)).with_target(self.target)))
             })
             .as_deref()
     }
     /// Explicit paths precede lazy GNU defaults, including for script INPUTs.
     pub fn all_dirs(&self, context: &InputContext<'_>) -> impl Iterator<Item = &PathBuf> {
-        self.dirs.iter().chain(
-            std::iter::once_with(move || self.defaults(context))
-                .flatten()
-                .flat_map(|search| search.dirs.iter()),
-        )
+        self.dirs
+            .iter()
+            .chain(std::iter::once_with(move || self.defaults(context)).flatten().flat_map(|search| search.dirs.iter()))
     }
 
     /// Skip libraries built for anything but `target`.
@@ -180,10 +173,7 @@ impl<'a> LibrarySearch<'a> {
         if found.is_none_or(|found| found == target) {
             return true;
         }
-        eprintln!(
-            "bald: skipping incompatible {} when searching for -l{name}",
-            path.display()
-        );
+        eprintln!("bald: skipping incompatible {} when searching for -l{name}", path.display());
         // Replacing it may make it compatible: it is a dependency.
         let _ = bald_input_probe::record_file_probe(input_context, path);
         false
@@ -191,12 +181,7 @@ impl<'a> LibrarySearch<'a> {
 
     /// Probe `dirs[index]/file`, skipping the stat when the directory listing
     /// proves the name absent. Unlistable directories are probed directly.
-    fn candidate(
-        &self,
-        input_context: &InputContext<'_>,
-        index: usize,
-        file: &str,
-    ) -> Result<PathBuf, PathBuf> {
+    fn candidate(&self, input_context: &InputContext<'_>, index: usize, file: &str) -> Result<PathBuf, PathBuf> {
         let dir = &self.dirs[index];
         // BFD ignores an empty -L argument; LLD treats it as the current
         // directory. Check before joining, which would erase the distinction.
@@ -219,16 +204,9 @@ impl<'a> LibrarySearch<'a> {
             let listing = self.listings[index].get_or_init(|| {
                 std::fs::read_dir(input_context.resolve(dir))
                     .ok()
-                    .map(|entries| {
-                        entries
-                            .filter_map(|entry| entry.ok().map(|entry| entry.file_name()))
-                            .collect()
-                    })
+                    .map(|entries| entries.filter_map(|entry| entry.ok().map(|entry| entry.file_name())).collect())
             });
-            if listing
-                .as_ref()
-                .is_some_and(|names| !names.contains(OsStr::new(file)))
-            {
+            if listing.as_ref().is_some_and(|names| !names.contains(OsStr::new(file))) {
                 return miss(input_context, path);
             }
         }
@@ -238,26 +216,13 @@ impl<'a> LibrarySearch<'a> {
     /// Resolve `-l<name>` in GNU order: per directory, `lib<name>.so` then
     /// `lib<name>.a` (only the archive under `-static`); `-l:file` searches
     /// for the literal file name.
-    pub fn find(
-        &self,
-        input_context: &InputContext<'_>,
-        name: &str,
-        static_mode: bool,
-    ) -> Result<PathBuf> {
-        self.find_here(input_context, name, static_mode)
-            .or_else(|error| {
-                self.defaults(input_context).map_or_else(
-                    || Err(error),
-                    |search| search.find_here(input_context, name, static_mode),
-                )
-            })
+    pub fn find(&self, input_context: &InputContext<'_>, name: &str, static_mode: bool) -> Result<PathBuf> {
+        self.find_here(input_context, name, static_mode).or_else(|error| {
+            self.defaults(input_context)
+                .map_or_else(|| Err(error), |search| search.find_here(input_context, name, static_mode))
+        })
     }
-    pub fn find_native(
-        &self,
-        context: &InputContext<'_>,
-        name: &OsStr,
-        static_mode: bool,
-    ) -> Result<PathBuf> {
+    pub fn find_native(&self, context: &InputContext<'_>, name: &OsStr, static_mode: bool) -> Result<PathBuf> {
         if let Some(name) = name.to_str() {
             return self.find(context, name, static_mode);
         }
@@ -270,9 +235,7 @@ impl<'a> LibrarySearch<'a> {
                 [b".so".as_slice(), b".a".as_slice()]
                     .into_iter()
                     .skip(usize::from(static_mode))
-                    .map(|suffix| {
-                        std::ffi::OsString::from_vec([b"lib".as_slice(), bytes, suffix].concat())
-                    })
+                    .map(|suffix| std::ffi::OsString::from_vec([b"lib".as_slice(), bytes, suffix].concat()))
                     .collect()
             };
             for file in candidates {
@@ -288,12 +251,7 @@ impl<'a> LibrarySearch<'a> {
         }
         bail!("cannot find -l{}", name.to_string_lossy())
     }
-    fn find_here(
-        &self,
-        input_context: &InputContext<'_>,
-        name: &str,
-        static_mode: bool,
-    ) -> Result<PathBuf> {
+    fn find_here(&self, input_context: &InputContext<'_>, name: &str, static_mode: bool) -> Result<PathBuf> {
         if let Some(exact) = name.strip_prefix(':') {
             for index in 0..self.dirs.len() {
                 if let Ok(path) = self.candidate(input_context, index, exact)
@@ -329,26 +287,15 @@ impl<'a> LibrarySearch<'a> {
 /// The target `-l` libraries must suit: the first directly named ELF
 /// file's (including archive members), unless GNU names an explicit target.
 pub fn library_target(input_context: &InputContext<'_>, inputs: &[Input<'_>]) -> Option<Target> {
-    if !inputs
-        .iter()
-        .any(|input| matches!(input.kind, InputKind::Lib(_)))
-    {
+    if !inputs.iter().any(|input| matches!(input.kind, InputKind::Lib(_))) {
         return None;
     }
     if !input_context.lld()
-        && let Some(arch) = input_context.library_emulation().or_else(|| {
-            input_context
-                .script_format
-                .get()
-                .0
-                .and_then(bald_script_targets::format_arch)
-        })
+        && let Some(arch) = input_context
+            .library_emulation()
+            .or_else(|| input_context.script_format.get().0.and_then(bald_script_targets::format_arch))
     {
-        let machine = if arch.big_endian() {
-            arch.e_machine().to_be_bytes()
-        } else {
-            arch.e_machine().to_le_bytes()
-        };
+        let machine = if arch.big_endian() { arch.e_machine().to_be_bytes() } else { arch.e_machine().to_le_bytes() };
         return Some(Target([
             if arch.is_32bit() { 1 } else { 2 },
             if arch.big_endian() { 2 } else { 1 },
@@ -382,10 +329,7 @@ pub fn check_input_format(
     let (explicit, big) = context.script_format.get();
     let target = explicit.unwrap_or_else(|| inferred.get_or_init(|| infer_format(context, inputs)));
     for event in &script.output_formats {
-        let name = event
-            .format
-            .selected_text(big)
-            .map_err(|error| error.into_anyhow())?;
+        let name = event.format.selected_text(big).map_err(|error| error.into_anyhow())?;
         anyhow::ensure!(
             bald_script_targets::input_formats_equivalent(name, target),
             "OUTPUT_FORMAT {name:?} is incompatible with input target {target:?}"
@@ -395,10 +339,7 @@ pub fn check_input_format(
 }
 
 #[cold]
-fn infer_format(
-    context: &bald_input_load::InputContext<'_>,
-    inputs: &[bald_args_common::Input<'_>],
-) -> String {
+fn infer_format(context: &bald_input_load::InputContext<'_>, inputs: &[bald_args_common::Input<'_>]) -> String {
     use bald_args_common::InputKind;
     use std::io::Read;
     let arch = inputs
@@ -412,19 +353,13 @@ fn infer_format(
                 }
             };
             let mut head = [0u8; 20];
-            std::fs::File::open(context.resolve(path))
-                .ok()?
-                .read_exact(&mut head)
-                .ok()?;
+            std::fs::File::open(context.resolve(path)).ok()?.read_exact(&mut head).ok()?;
             if !head.starts_with(b"\x7fELF") {
                 return None;
             }
             let big = head[5] == 2;
-            let machine = if big {
-                u16::from_be_bytes([head[18], head[19]])
-            } else {
-                u16::from_le_bytes([head[18], head[19]])
-            };
+            let machine =
+                if big { u16::from_be_bytes([head[18], head[19]]) } else { u16::from_le_bytes([head[18], head[19]]) };
             bald_elf_types::Arch::from_ident(machine, head[4] == 1, big)
         })
         .unwrap_or(bald_elf_types::Arch::X86_64);
@@ -448,10 +383,9 @@ impl<'a> FilePath<'a> {
     pub fn name(self, storage: &'a LinkStorage) -> &'a str {
         match self {
             Self::Text(path) => path,
-            Self::Native(path) => retain_string(
-                storage,
-                bald_input_file_name::encode(path.as_os_str().as_encoded_bytes()).into_owned(),
-            ),
+            Self::Native(path) => {
+                retain_string(storage, bald_input_file_name::encode(path.as_os_str().as_encoded_bytes()).into_owned())
+            }
         }
     }
     #[inline]
@@ -481,14 +415,8 @@ mod tests {
         let directory = tempfile::tempdir().unwrap();
         std::fs::write(directory.path().join("liblocal.a"), b"!<arch>\n").unwrap();
         let storage = LinkStorage::new();
-        let context = InputContext::new(
-            &storage,
-            cache::CacheRecorder::disabled(),
-            false,
-            false,
-            None,
-        )
-        .with_default_library_dirs(true, Some(bald_elf_types::Arch::X86_64));
+        let context = InputContext::new(&storage, cache::CacheRecorder::disabled(), false, false, None)
+            .with_default_library_dirs(true, Some(bald_elf_types::Arch::X86_64));
         let dirs = [directory.path().to_path_buf()];
         let search = LibrarySearch::new(&dirs);
         assert!(search.find(&context, "local", true).is_ok());
@@ -507,9 +435,7 @@ mod tests {
         dirs.iter().find_map(|dir| {
             let so = dir.join(format!("lib{name}.so"));
             let a = dir.join(format!("lib{name}.a"));
-            (!static_mode && so.exists())
-                .then_some(so)
-                .or_else(|| a.exists().then_some(a))
+            (!static_mode && so.exists()).then_some(so).or_else(|| a.exists().then_some(a))
         })
     }
 
@@ -537,16 +463,7 @@ mod tests {
         let search = LibrarySearch::new(&dirs);
         // Repeat past the threshold so both probing and listings answer.
         for _ in 0..=LIST_AFTER_PROBES {
-            for name in [
-                "a",
-                "b",
-                "c",
-                ":sub/libc.a",
-                ":exact.o",
-                "d",
-                "missing",
-                ":nope",
-            ] {
+            for name in ["a", "b", "c", ":sub/libc.a", ":exact.o", "d", "missing", ":nope"] {
                 for static_mode in [false, true] {
                     assert_eq!(
                         search.find(&context, name, static_mode).ok(),
@@ -556,11 +473,6 @@ mod tests {
                 }
             }
         }
-        assert!(
-            search
-                .listings
-                .iter()
-                .any(|listing| listing.get().is_some())
-        );
+        assert!(search.listings.iter().any(|listing| listing.get().is_some()));
     }
 }

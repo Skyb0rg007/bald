@@ -7,10 +7,7 @@ fn main() {
     let iterations: usize = args.get(2).map(|arg| arg.parse().unwrap()).unwrap_or(1000);
     let (shape, count) = case.split_once('-').unwrap();
     let count: usize = count.parse().unwrap();
-    rayon::ThreadPoolBuilder::new()
-        .num_threads(1)
-        .build_global()
-        .unwrap();
+    rayon::ThreadPoolBuilder::new().num_threads(1).build_global().unwrap();
     let full = matches!(shape, "fresh" | "cached" | "patched");
     let mut seed = 0x9e3779b97f4a7c15u64;
     let chunks: Vec<_> = (0..if full { 0 } else { count })
@@ -31,9 +28,7 @@ fn main() {
         })
         .collect();
     let len = count.saturating_mul(1 << 20).saturating_sub(17);
-    let bytes: Vec<_> = (0..if full { count } else { 0 })
-        .map(|i| i.wrapping_mul(71) as u8)
-        .collect();
+    let bytes: Vec<_> = (0..if full { count } else { 0 }).map(|i| i.wrapping_mul(71) as u8).collect();
     let base_chunks = chunk_hashes(&bytes);
     let mut image = Image::new(&bytes);
     if shape == "patched" && !bytes.is_empty() {

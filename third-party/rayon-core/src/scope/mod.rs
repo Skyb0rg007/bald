@@ -411,9 +411,7 @@ where
     scope.base.complete(thread, || op(&scope))
 }
 
-fn get_in_place_thread_registry(
-    registry: Option<&Arc<Registry>>,
-) -> (Option<&WorkerThread>, Option<&Arc<Registry>>) {
+fn get_in_place_thread_registry(registry: Option<&Arc<Registry>>) -> (Option<&WorkerThread>, Option<&Arc<Registry>>) {
     let thread = unsafe { WorkerThread::current().as_ref() };
     if thread.is_none() && registry.is_none() {
         // A new global registry may use the current thread, especially on WebAssembly,
@@ -707,11 +705,7 @@ impl<'scope> ScopeBase<'scope> {
             let nil = ptr::null_mut();
             let mut err = ManuallyDrop::new(Box::new(err)); // box up the fat ptr
             let err_ptr: *mut Box<dyn Any + Send + 'static> = &mut **err;
-            if self
-                .panic
-                .compare_exchange(nil, err_ptr, Ordering::Release, Ordering::Relaxed)
-                .is_ok()
-            {
+            if self.panic.compare_exchange(nil, err_ptr, Ordering::Release, Ordering::Relaxed).is_ok() {
                 // ownership now transferred into self.panic
             } else {
                 // another panic raced in ahead of us, so drop ours

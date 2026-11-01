@@ -6,26 +6,22 @@ use anyhow::{Result, bail};
 use bald_binary_write::write_u32_le as write32;
 use bald_elf_abi::Rela;
 use bald_elf_loongarch::{
-    ADDI_D, B, BL, PCADDI, R_LARCH_32, R_LARCH_32_PCREL, R_LARCH_64, R_LARCH_64_PCREL,
-    R_LARCH_ABS_HI20, R_LARCH_ABS_LO12, R_LARCH_ABS64_HI12, R_LARCH_ABS64_LO20,
-    R_LARCH_ADD_ULEB128, R_LARCH_ADD6, R_LARCH_ADD8, R_LARCH_ADD16, R_LARCH_ADD32, R_LARCH_ADD64,
-    R_LARCH_ALIGN, R_LARCH_B16, R_LARCH_B21, R_LARCH_B26, R_LARCH_CALL36, R_LARCH_GOT_HI20,
-    R_LARCH_GOT_LO12, R_LARCH_GOT_PC_HI20, R_LARCH_GOT_PC_LO12, R_LARCH_GOT_PCADD_HI20,
-    R_LARCH_GOT64_HI12, R_LARCH_GOT64_LO20, R_LARCH_GOT64_PC_HI12, R_LARCH_GOT64_PC_LO20,
-    R_LARCH_MARK_LA, R_LARCH_MARK_PCREL, R_LARCH_NONE, R_LARCH_PCADD_HI20, R_LARCH_PCADD_LO12,
-    R_LARCH_PCALA_HI20, R_LARCH_PCALA_LO12, R_LARCH_PCALA64_HI12, R_LARCH_PCALA64_LO20,
-    R_LARCH_PCREL20_S2, R_LARCH_RELAX, R_LARCH_SUB_ULEB128, R_LARCH_SUB6, R_LARCH_SUB8,
-    R_LARCH_SUB16, R_LARCH_SUB32, R_LARCH_SUB64, R_LARCH_TLS_DESC_CALL, R_LARCH_TLS_DESC_LD,
-    R_LARCH_TLS_DESC_PC_HI20, R_LARCH_TLS_DESC_PC_LO12, R_LARCH_TLS_DESC_PCREL20_S2,
-    R_LARCH_TLS_DESC64_PC_HI12, R_LARCH_TLS_DESC64_PC_LO20, R_LARCH_TLS_DTPREL32,
-    R_LARCH_TLS_DTPREL64, R_LARCH_TLS_GD_HI20, R_LARCH_TLS_GD_PC_HI20, R_LARCH_TLS_GD_PCADD_HI20,
-    R_LARCH_TLS_GD_PCADD_LO12, R_LARCH_TLS_GD_PCREL20_S2, R_LARCH_TLS_IE_HI20, R_LARCH_TLS_IE_LO12,
-    R_LARCH_TLS_IE_PC_HI20, R_LARCH_TLS_IE_PC_LO12, R_LARCH_TLS_IE_PCADD_HI20,
-    R_LARCH_TLS_IE64_HI12, R_LARCH_TLS_IE64_LO20, R_LARCH_TLS_IE64_PC_HI12,
-    R_LARCH_TLS_IE64_PC_LO20, R_LARCH_TLS_LD_HI20, R_LARCH_TLS_LD_PC_HI20,
-    R_LARCH_TLS_LD_PCADD_HI20, R_LARCH_TLS_LD_PCREL20_S2, R_LARCH_TLS_LE_ADD_R,
-    R_LARCH_TLS_LE_HI20, R_LARCH_TLS_LE_HI20_R, R_LARCH_TLS_LE_LO12, R_LARCH_TLS_LE_LO12_R,
-    R_LARCH_TLS_LE64_HI12, R_LARCH_TLS_LE64_LO20, d5k16, d10k16, hi20, higher20, highest12,
+    ADDI_D, B, BL, PCADDI, R_LARCH_32, R_LARCH_32_PCREL, R_LARCH_64, R_LARCH_64_PCREL, R_LARCH_ABS_HI20,
+    R_LARCH_ABS_LO12, R_LARCH_ABS64_HI12, R_LARCH_ABS64_LO20, R_LARCH_ADD_ULEB128, R_LARCH_ADD6, R_LARCH_ADD8,
+    R_LARCH_ADD16, R_LARCH_ADD32, R_LARCH_ADD64, R_LARCH_ALIGN, R_LARCH_B16, R_LARCH_B21, R_LARCH_B26, R_LARCH_CALL36,
+    R_LARCH_GOT_HI20, R_LARCH_GOT_LO12, R_LARCH_GOT_PC_HI20, R_LARCH_GOT_PC_LO12, R_LARCH_GOT_PCADD_HI20,
+    R_LARCH_GOT64_HI12, R_LARCH_GOT64_LO20, R_LARCH_GOT64_PC_HI12, R_LARCH_GOT64_PC_LO20, R_LARCH_MARK_LA,
+    R_LARCH_MARK_PCREL, R_LARCH_NONE, R_LARCH_PCADD_HI20, R_LARCH_PCADD_LO12, R_LARCH_PCALA_HI20, R_LARCH_PCALA_LO12,
+    R_LARCH_PCALA64_HI12, R_LARCH_PCALA64_LO20, R_LARCH_PCREL20_S2, R_LARCH_RELAX, R_LARCH_SUB_ULEB128, R_LARCH_SUB6,
+    R_LARCH_SUB8, R_LARCH_SUB16, R_LARCH_SUB32, R_LARCH_SUB64, R_LARCH_TLS_DESC_CALL, R_LARCH_TLS_DESC_LD,
+    R_LARCH_TLS_DESC_PC_HI20, R_LARCH_TLS_DESC_PC_LO12, R_LARCH_TLS_DESC_PCREL20_S2, R_LARCH_TLS_DESC64_PC_HI12,
+    R_LARCH_TLS_DESC64_PC_LO20, R_LARCH_TLS_DTPREL32, R_LARCH_TLS_DTPREL64, R_LARCH_TLS_GD_HI20,
+    R_LARCH_TLS_GD_PC_HI20, R_LARCH_TLS_GD_PCADD_HI20, R_LARCH_TLS_GD_PCADD_LO12, R_LARCH_TLS_GD_PCREL20_S2,
+    R_LARCH_TLS_IE_HI20, R_LARCH_TLS_IE_LO12, R_LARCH_TLS_IE_PC_HI20, R_LARCH_TLS_IE_PC_LO12,
+    R_LARCH_TLS_IE_PCADD_HI20, R_LARCH_TLS_IE64_HI12, R_LARCH_TLS_IE64_LO20, R_LARCH_TLS_IE64_PC_HI12,
+    R_LARCH_TLS_IE64_PC_LO20, R_LARCH_TLS_LD_HI20, R_LARCH_TLS_LD_PC_HI20, R_LARCH_TLS_LD_PCADD_HI20,
+    R_LARCH_TLS_LD_PCREL20_S2, R_LARCH_TLS_LE_ADD_R, R_LARCH_TLS_LE_HI20, R_LARCH_TLS_LE_HI20_R, R_LARCH_TLS_LE_LO12,
+    R_LARCH_TLS_LE_LO12_R, R_LARCH_TLS_LE64_HI12, R_LARCH_TLS_LE64_LO20, d5k16, d10k16, hi20, higher20, highest12,
     is_jirl, j20, k12, k16, rd, rtype_name, with_rj,
 };
 use bald_elf_types::{STT_GNU_IFUNC, STT_SECTION, STT_TLS};
@@ -66,10 +62,8 @@ impl Calls<'_, '_, '_> {
                 let g = self.globals[sym - self.first_global];
                 self.cached.1 = if dynamic.shared {
                     dynamic.preemptible_plt(self.layout.outsecs, g)
-                } else if matches!(
-                    self.resolution.globals[g.index()].def,
-                    Definition::Dynamic { .. }
-                ) || self.resolution.globals[g.index()].is_unbound_weak()
+                } else if matches!(self.resolution.globals[g.index()].def, Definition::Dynamic { .. })
+                    || self.resolution.globals[g.index()].is_unbound_weak()
                 {
                     dynamic.plt_addr(self.layout.outsecs, g)
                 } else {
@@ -77,9 +71,7 @@ impl Calls<'_, '_, '_> {
                 };
             }
         }
-        self.cached
-            .1
-            .map_or(value, |plt| plt.wrapping_add_signed(addend))
+        self.cached.1.map_or(value, |plt| plt.wrapping_add_signed(addend))
     }
 
     #[cold]
@@ -105,10 +97,7 @@ fn fits(value: i64, bits: u32) -> bool {
 /// Whether the rounded high part of `target` lies within the PCALA range.
 #[inline]
 fn pcala_reaches(target: u64, p: u64) -> bool {
-    fits(
-        (target.wrapping_add(0x800) & !0xfff).wrapping_sub(p & !0xfff) as i64,
-        32,
-    )
+    fits((target.wrapping_add(0x800) & !0xfff).wrapping_sub(p & !0xfff) as i64, 32)
 }
 
 /// Does the previous high relocation begin a 64-bit sequence? Its upper relocation
@@ -119,15 +108,10 @@ fn extended(relas: &Relocations<'_>, next: usize, kind: u32, sym: u32) -> bool {
     let rest = relas.get_range(next..).unwrap_or_default();
     let ours = |r: Rela| r.rtype() == kind && r.sym() == sym;
     if kind == R_LARCH_ABS64_LO20 {
-        return rest
-            .iter()
-            .take_while(|r| !(r.rtype() == R_LARCH_ABS_HI20 && r.sym() == sym))
-            .any(ours);
+        return rest.iter().take_while(|r| !(r.rtype() == R_LARCH_ABS_HI20 && r.sym() == sym)).any(ours);
     }
     let at = relas.at(next - 1).r_offset + 8;
-    rest.iter()
-        .take_while(|r| r.r_offset <= at)
-        .any(|r| r.r_offset == at && ours(r))
+    rest.iter().take_while(|r| r.r_offset <= at).any(|r| r.r_offset == at && ours(r))
 }
 
 /// Whether the instruction after `relas[next - 1]`'s carries a `kind`
@@ -137,9 +121,7 @@ fn followed_by(relas: &Relocations<'_>, next: usize, kind: u32) -> bool {
     let low = &relas.at(next - 1);
     let at = low.r_offset + 4;
     let rest = relas.get_range(next..).unwrap_or_default();
-    rest.iter()
-        .take_while(|r| r.r_offset <= at)
-        .any(|r| r.r_offset == at && r.rtype() == kind && r.sym() == low.sym())
+    rest.iter().take_while(|r| r.r_offset <= at).any(|r| r.r_offset == at && r.rtype() == kind && r.sym() == low.sym())
 }
 
 /// Whether a `pcalau12i` pair at `p` (its relocation just before
@@ -163,39 +145,24 @@ fn pcadd_high<'a>(
     pairs: &mut Option<std::collections::BTreeMap<u64, usize>>,
 ) -> Result<Rela> {
     let symbol = low.sym() as usize;
-    if symbol >= obj.first_global
-        || obj
-            .sym_real_section(symbol)
-            .is_none_or(|s| s.index() != section)
-    {
-        bail!(
-            "{}: {} anchor must be local to its section",
-            obj.name,
-            rtype_name(low.rtype())
-        );
+    if symbol >= obj.first_global || obj.sym_real_section(symbol).is_none_or(|s| s.index() != section) {
+        bail!("{}: {} anchor must be local to its section", obj.name, rtype_name(low.rtype()));
     }
     let pairs = pairs.get_or_insert_with(|| {
         relas
             .iter()
             .enumerate()
             .filter(|(_, r)| {
-                (R_LARCH_PCADD_HI20..=R_LARCH_TLS_GD_PCADD_HI20).contains(&r.rtype())
-                    && r.rtype() & 1 == 0
+                (R_LARCH_PCADD_HI20..=R_LARCH_TLS_GD_PCADD_HI20).contains(&r.rtype()) && r.rtype() & 1 == 0
             })
             .map(|(i, r)| (r.r_offset, i))
             .collect()
     });
-    let anchor = obj.symbols[symbol]
-        .st_value
-        .wrapping_add_signed(low.r_addend);
+    let anchor = obj.symbols[symbol].st_value.wrapping_add_signed(low.r_addend);
     let high = pairs.get(&anchor).map(|&i| relas.at(i));
     match high {
         Some(high) if high.rtype() + 1 == low.rtype() => Ok(high),
-        _ => bail!(
-            "{}: {} has no matching PCADD high relocation at {anchor:#x}",
-            obj.name,
-            rtype_name(low.rtype())
-        ),
+        _ => bail!("{}: {} has no matching PCADD high relocation at {anchor:#x}", obj.name, rtype_name(low.rtype())),
     }
 }
 
@@ -208,8 +175,7 @@ fn width(rtype: u32, rebased: bool, removed: bool) -> usize {
         // At least one byte; the decoder checks the rest.
         R_LARCH_ADD_ULEB128 | R_LARCH_SUB_ULEB128 => 1,
         R_LARCH_ADD16 | R_LARCH_SUB16 => 2,
-        R_LARCH_64 | R_LARCH_ADD64 | R_LARCH_SUB64 | R_LARCH_64_PCREL | R_LARCH_TLS_DTPREL64
-        | R_LARCH_CALL36 => 8,
+        R_LARCH_64 | R_LARCH_ADD64 | R_LARCH_SUB64 | R_LARCH_64_PCREL | R_LARCH_TLS_DTPREL64 | R_LARCH_CALL36 => 8,
         // The rebased GOT load rewrites the `ld.d` after it too.
         R_LARCH_GOT_PC_HI20 if rebased => 8,
         _ => 4,
@@ -250,11 +216,7 @@ pub fn apply_section<'link>(
     let mut remapper = dels.map(|d| d.remapper());
 
     let interposable = |sym: usize| -> bool {
-        layout.tls_loader_bound(
-            obj,
-            resolution,
-            InputSymbolId::new(file, SymbolId::from_usize_unchecked(sym)),
-        )
+        layout.tls_loader_bound(obj, resolution, InputSymbolId::new(file, SymbolId::from_usize_unchecked(sym)))
     };
     // The address of this symbol's GOT entry of one kind (allocated in scan).
     let slot = |sym: usize, kind: fn(GotTarget) -> GotEntry| -> Result<u64> {
@@ -264,11 +226,7 @@ pub fn apply_section<'link>(
     // LoongArch names a GOT entry with the same relocations whether it holds
     // an address or a thread-local's tls_index; the symbol's type decides.
     let got_entry = |sym: usize| -> Result<u64> {
-        if obj.symbols[sym].sym_type() == STT_TLS {
-            slot(sym, GotEntry::TlsIndex)
-        } else {
-            slot(sym, GotEntry::Addr)
-        }
+        if obj.symbols[sym].sym_type() == STT_TLS { slot(sym, GotEntry::TlsIndex) } else { slot(sym, GotEntry::Addr) }
     };
 
     let mut pcadd_pairs = None;
@@ -285,9 +243,7 @@ pub fn apply_section<'link>(
         i += 1;
         let rtype = site.rtype();
         let high;
-        let rela = if (R_LARCH_PCADD_LO12..=R_LARCH_TLS_GD_PCADD_LO12).contains(&rtype)
-            && rtype & 1 != 0
-        {
+        let rela = if (R_LARCH_PCADD_LO12..=R_LARCH_TLS_GD_PCADD_LO12).contains(&rtype) && rtype & 1 != 0 {
             high = pcadd_high(obj, shndx, relas, site, &mut pcadd_pairs)?;
             &high
         } else {
@@ -297,28 +253,17 @@ pub fn apply_section<'link>(
         // layout; that holds only while the section keeps its address modulo
         // the alignment asked for. Refuse rather than misalign.
         if rtype == R_LARCH_ALIGN && !layout.deletions.is_empty() {
-            let alignment = if rela.sym() != 0 {
-                1u64 << (rela.r_addend & 63)
-            } else {
-                (rela.r_addend as u64).wrapping_add(4)
-            };
+            let alignment =
+                if rela.sym() != 0 { 1u64 << (rela.r_addend & 63) } else { (rela.r_addend as u64).wrapping_add(4) };
             let padded = rela.r_offset + alignment.saturating_sub(4);
             let end = dels.map_or(padded, |d| d.remap(padded));
             // Past a maximum skip (above the low byte) no padding is kept.
             let start = dels.map_or(rela.r_offset, |d| d.remap(rela.r_offset));
             let skip = job.addr.wrapping_add(start).wrapping_neg() & (alignment.max(1) - 1);
-            let max_skip = if rela.sym() != 0 {
-                rela.r_addend as u64 >> 8
-            } else {
-                0
-            };
+            let max_skip = if rela.sym() != 0 { rela.r_addend as u64 >> 8 } else { 0 };
             if max_skip != 0 && skip > max_skip {
                 if end != start {
-                    bail!(
-                        "{}: R_LARCH_ALIGN at {:#x} keeps padding past its maximum",
-                        obj.name,
-                        { rela.r_offset }
-                    );
+                    bail!("{}: R_LARCH_ALIGN at {:#x} keeps padding past its maximum", obj.name, { rela.r_offset });
                 }
             } else if !job.addr.wrapping_add(end).is_multiple_of(alignment.max(1)) {
                 bail!(
@@ -329,35 +274,23 @@ pub fn apply_section<'link>(
                 );
             }
         }
-        if matches!(
-            rtype,
-            R_LARCH_NONE | R_LARCH_RELAX | R_LARCH_ALIGN | R_LARCH_MARK_LA | R_LARCH_MARK_PCREL
-        ) {
+        if matches!(rtype, R_LARCH_NONE | R_LARCH_RELAX | R_LARCH_ALIGN | R_LARCH_MARK_LA | R_LARCH_MARK_PCREL) {
             continue;
         }
         let sym = SymbolId::from_u32(rela.sym()).index();
         if sym >= values.len() {
             bail!("{}: relocation references bad symbol index {sym}", obj.name);
         }
-        let (mapped, removed) = remapper
-            .as_mut()
-            .map_or((site.r_offset, false), |r| r.remap_deleted(site.r_offset));
+        let (mapped, removed) = remapper.as_mut().map_or((site.r_offset, false), |r| r.remap_deleted(site.r_offset));
         let rebased = dels.and_then(|d| d.rebased(rela.r_offset));
         let off = mapped as usize;
         let rebase_got = rebased == Some(REBASE_GOT_TO_ADDI);
         // Every field is at most 8 bytes: only near the end does its
         // width matter.
         if dst.len() < off.saturating_add(8)
-            && off
-                .checked_add(width(rtype, rebase_got, removed))
-                .is_none_or(|end| end > dst.len())
+            && off.checked_add(width(rtype, rebase_got, removed)).is_none_or(|end| end > dst.len())
         {
-            bail!(
-                "{}: relocation offset {:#x} is outside its {}-byte section",
-                obj.name,
-                { rela.r_offset },
-                dst.len()
-            );
+            bail!("{}: relocation offset {:#x} is outside its {}-byte section", obj.name, { rela.r_offset }, dst.len());
         }
         if let Some(debug) = &debug_tombstones
             && let Some(value) = debug.value(obj, layout, resolution, job, sym)
@@ -367,20 +300,10 @@ pub fn apply_section<'link>(
         }
         let p = job.addr.wrapping_add(mapped);
         let esym = &obj.symbols[sym];
-        let weak_undef = || {
-            layout.undefined_weak(
-                obj,
-                resolution,
-                InputSymbolId::new(file, SymbolId::from_u32(rela.sym())),
-            )
-        };
+        let weak_undef =
+            || layout.undefined_weak(obj, resolution, InputSymbolId::new(file, SymbolId::from_u32(rela.sym())));
         let err = |what: &str| {
-            anyhow::anyhow!(
-                "{}: {} against `{}` {what}",
-                obj.name,
-                rtype_name(rtype),
-                obj.sym_display_name(sym)
-            )
+            anyhow::anyhow!("{}: {} against `{}` {what}", obj.name, rtype_name(rtype), obj.sym_display_name(sym))
         };
         // Only locally bound weak TLS has no block. Loader-bound accesses
         // still need both halves patched to their allocated GOT slot.
@@ -397,30 +320,13 @@ pub fn apply_section<'link>(
             )
             && values[sym].get(layout.symbol_flags[file.index()][sym]) == Some(0)
             && weak_undef()
-            && !layout.tls_loader_bound(
-                obj,
-                resolution,
-                InputSymbolId::new(file, SymbolId::from_u32(rela.sym())),
-            )
+            && !layout.tls_loader_bound(obj, resolution, InputSymbolId::new(file, SymbolId::from_u32(rela.sym())))
         {
             continue;
         }
         let (s, a) = if symbol_flags[sym] & bald_input_types::symbol_flags::DISCARDED != 0 {
-            (
-                bald_output_apply_routing::discarded::value(
-                    job,
-                    obj,
-                    layout,
-                    sym,
-                    rela.r_offset,
-                    rela.r_addend,
-                )?,
-                0,
-            )
-        } else if symbol_flags
-            .get(sym)
-            .is_some_and(|flags| flags & bald_input_types::symbol_flags::MERGE != 0)
-        {
+            (bald_output_apply_routing::discarded::value(job, obj, layout, sym, rela.r_offset, rela.r_addend)?, 0)
+        } else if symbol_flags.get(sym).is_some_and(|flags| flags & bald_input_types::symbol_flags::MERGE != 0) {
             (merged(sym, rela.r_addend)?, 0i64)
         } else {
             let Some(value) = values[sym].get(layout.symbol_flags[file.index()][sym]) else {
@@ -477,10 +383,7 @@ pub fn apply_section<'link>(
             sa = calls.address(sym, sa, a);
         }
         // Only branches use the cached PLT address; address fields retain S.
-        if matches!(
-            rtype,
-            R_LARCH_B16 | R_LARCH_B21 | R_LARCH_B26 | R_LARCH_CALL36
-        ) {
+        if matches!(rtype, R_LARCH_B16 | R_LARCH_B21 | R_LARCH_B26 | R_LARCH_CALL36) {
             let target = calls.address(sym, sa, a);
             // GNU leaves an unresolved weak branch at its site. LLD instead
             // encodes the reference to zero and must check its actual reach.
@@ -497,9 +400,7 @@ pub fn apply_section<'link>(
             let in_range = match rtype {
                 R_LARCH_B16 => fits(d, 18),
                 R_LARCH_B21 => fits(d, 23),
-                R_LARCH_CALL36 if !removed => {
-                    (-(1i64 << 37) - 0x2_0000..(1i64 << 37) - 0x2_0000).contains(&d)
-                }
+                R_LARCH_CALL36 if !removed => (-(1i64 << 37) - 0x2_0000..(1i64 << 37) - 0x2_0000).contains(&d),
                 _ => fits(d, 28),
             };
             if !in_range {
@@ -514,23 +415,14 @@ pub fn apply_section<'link>(
                 R_LARCH_B21 => patch32(dst, off, |w| d5k16(w, low)),
                 R_LARCH_B26 => patch32(dst, off, |w| d10k16(w, low)),
                 R_LARCH_CALL36 if removed => {
-                    let Some(jirl) = input
-                        .get(rela.r_offset as usize + 4..)
-                        .and_then(|b| b.first_chunk::<4>())
-                    else {
+                    let Some(jirl) = input.get(rela.r_offset as usize + 4..).and_then(|b| b.first_chunk::<4>()) else {
                         return Err(err("has out-of-bounds offset"));
                     };
-                    let op = if rd(u32::from_le_bytes(*jirl)) == 0 {
-                        B
-                    } else {
-                        BL
-                    };
+                    let op = if rd(u32::from_le_bytes(*jirl)) == 0 { B } else { BL };
                     write32(dst, off, d10k16(op, low));
                 }
                 _ => {
-                    patch32(dst, off, |w| {
-                        j20(w, (d.wrapping_add(0x2_0000) >> 18) as u64)
-                    });
+                    patch32(dst, off, |w| j20(w, (d.wrapping_add(0x2_0000) >> 18) as u64));
                     patch32(dst, off + 4, |w| k16(w, low));
                 }
             }
@@ -563,11 +455,7 @@ pub fn apply_section<'link>(
             // GNU ld accepts PCALA_LO12 on a `jirl`, whose immediate is 16
             // bits scaled by 4, and so does mold.
             R_LARCH_PCALA_LO12 => patch32(dst, off, |w| {
-                if is_jirl(w) {
-                    k16(w, ((((sa << 52) as i64) >> 52) >> 2) as u64)
-                } else {
-                    k12(w, sa)
-                }
+                if is_jirl(w) { k16(w, ((((sa << 52) as i64) >> 52) >> 2) as u64) } else { k12(w, sa) }
             }),
             // The planner deleted the `pcalau12i`: what sits here now is the
             // `addi.d`, which becomes a `pcaddi` into the same register, and
@@ -577,32 +465,17 @@ pub fn apply_section<'link>(
                 if !fits(d, 22) || d & 3 != 0 {
                     return Err(err("was relaxed to pcaddi out of its range"));
                 }
-                write32(
-                    dst,
-                    off,
-                    j20(PCADDI | rd(read32(dst, off)), (d >> 2) as u64),
-                );
+                write32(dst, off, j20(PCADDI | rd(read32(dst, off)), (d >> 2) as u64));
                 i += 3;
             }
             R_LARCH_PCALA_HI20 => {
-                if far(
-                    layout.arch.is_32bit(),
-                    sa,
-                    p,
-                    relas,
-                    i,
-                    R_LARCH_PCALA64_LO20,
-                ) {
+                if far(layout.arch.is_32bit(), sa, p, relas, i, R_LARCH_PCALA64_LO20) {
                     return Err(err("is out of range"));
                 }
                 patch32(dst, off, |w| j20(w, hi20(sa, p) as u64));
             }
-            R_LARCH_PCALA64_LO20 => {
-                patch32(dst, off, |w| j20(w, higher20(sa, p.wrapping_sub(8)) as u64))
-            }
-            R_LARCH_PCALA64_HI12 => patch32(dst, off, |w| {
-                k12(w, highest12(sa, p.wrapping_sub(12)) as u64)
-            }),
+            R_LARCH_PCALA64_LO20 => patch32(dst, off, |w| j20(w, higher20(sa, p.wrapping_sub(8)) as u64)),
+            R_LARCH_PCALA64_HI12 => patch32(dst, off, |w| k12(w, highest12(sa, p.wrapping_sub(12)) as u64)),
             // A GOT load of a link-time-constant address, too far for
             // `pcaddi`: the load becomes an `addi.d` of the address itself.
             R_LARCH_GOT_PC_HI20 if rebase_got && pcala_reaches(sa, p) => {
@@ -616,36 +489,24 @@ pub fn apply_section<'link>(
                     R_LARCH_GOT_PCADD_HI20 => got_entry(sym)?.wrapping_add_signed(a),
                     R_LARCH_TLS_IE_PCADD_HI20 => {
                         if a != 0 {
-                            return Err(err(
-                                "initial-exec TLS GOT relocation requires a zero addend",
-                            ));
+                            return Err(err("initial-exec TLS GOT relocation requires a zero addend"));
                         }
                         slot(sym, GotEntry::TpOff)?
                     }
-                    R_LARCH_TLS_LD_PCADD_HI20 => (layout.got_addr
-                        + layout.got.offset_of(GotEntry::TlsLdIndex)?)
-                    .wrapping_add_signed(a),
-                    R_LARCH_TLS_GD_PCADD_HI20 => {
-                        slot(sym, GotEntry::TlsIndex)?.wrapping_add_signed(a)
+                    R_LARCH_TLS_LD_PCADD_HI20 => {
+                        (layout.got_addr + layout.got.offset_of(GotEntry::TlsLdIndex)?).wrapping_add_signed(a)
                     }
+                    R_LARCH_TLS_GD_PCADD_HI20 => slot(sym, GotEntry::TlsIndex)?.wrapping_add_signed(a),
                     _ => sa,
                 };
                 let high_offset = dels.map_or(rela.r_offset, |d| d.remap(rela.r_offset));
                 let delta = target.wrapping_sub(job.addr.wrapping_add(high_offset));
-                let delta = if obj.elf32 {
-                    delta as i32 as i64
-                } else {
-                    delta as i64
-                };
+                let delta = if obj.elf32 { delta as i32 as i64 } else { delta as i64 };
                 if !obj.elf32 && !fits(delta.wrapping_add(0x800), 32) {
                     return Err(err("is out of range"));
                 }
                 patch32(dst, off, |w| {
-                    if rtype & 1 == 0 {
-                        j20(w, (delta.wrapping_add(0x800) >> 12) as u64)
-                    } else {
-                        k12(w, delta as u64)
-                    }
+                    if rtype & 1 == 0 { j20(w, (delta.wrapping_add(0x800) >> 12) as u64) } else { k12(w, delta as u64) }
                 });
             }
             R_LARCH_TLS_IE_PC_HI20
@@ -657,16 +518,9 @@ pub fn apply_section<'link>(
                         resolution,
                         InputSymbolId::new(file, SymbolId::from_u32(rela.sym())),
                     )
-                    && let Some(low) = bald_reloc_scan_loongarch64::tls_ie_low_index(
-                        relas,
-                        i - 1,
-                        obj.section_bytes(shndx)?,
-                    )
-                    && let Ok(offset) = i32::try_from(if weak_undef() {
-                        a
-                    } else {
-                        sa.wrapping_sub(tp) as i64
-                    })
+                    && let Some(low) =
+                        bald_reloc_scan_loongarch64::tls_ie_low_index(relas, i - 1, obj.section_bytes(shndx)?)
+                    && let Ok(offset) = i32::try_from(if weak_undef() { a } else { sa.wrapping_sub(tp) as i64 })
                     && off + 8 <= dst.len() =>
             {
                 let offset = offset as u32;
@@ -674,19 +528,12 @@ pub fn apply_section<'link>(
                 write32(
                     dst,
                     off,
-                    if offset < 4096 {
-                        0x0340_0000
-                    } else {
-                        j20(0x1400_0000 | register, u64::from(offset >> 12))
-                    },
+                    if offset < 4096 { 0x0340_0000 } else { j20(0x1400_0000 | register, u64::from(offset >> 12)) },
                 );
                 write32(
                     dst,
                     off + 4,
-                    k12(
-                        0x0380_0000 | (if offset < 4096 { 0 } else { register << 5 }) | register,
-                        u64::from(offset),
-                    ),
+                    k12(0x0380_0000 | (if offset < 4096 { 0 } else { register << 5 }) | register, u64::from(offset)),
                 );
                 i = low + 1;
             }
@@ -716,20 +563,12 @@ pub fn apply_section<'link>(
                     | R_LARCH_GOT64_PC_HI12
                     | R_LARCH_GOT_HI20
                     | R_LARCH_GOT64_LO20
-                    | R_LARCH_GOT64_HI12 => {
-                        (got_entry(sym)?, R_LARCH_GOT_PC_HI20, R_LARCH_GOT64_PC_LO20)
-                    }
+                    | R_LARCH_GOT64_HI12 => (got_entry(sym)?, R_LARCH_GOT_PC_HI20, R_LARCH_GOT64_PC_LO20),
                     _ => {
                         if a != 0 {
-                            return Err(err(
-                                "initial-exec TLS GOT relocation requires a zero addend",
-                            ));
+                            return Err(err("initial-exec TLS GOT relocation requires a zero addend"));
                         }
-                        (
-                            slot(sym, GotEntry::TpOff)?,
-                            R_LARCH_TLS_IE_PC_HI20,
-                            R_LARCH_TLS_IE64_PC_LO20,
-                        )
+                        (slot(sym, GotEntry::TpOff)?, R_LARCH_TLS_IE_PC_HI20, R_LARCH_TLS_IE64_PC_LO20)
                     }
                 };
                 let g = g.wrapping_add_signed(a);
@@ -738,12 +577,8 @@ pub fn apply_section<'link>(
                 }
                 patch32(dst, off, |w| match rtype {
                     R_LARCH_GOT_PC_HI20 | R_LARCH_TLS_IE_PC_HI20 => j20(w, hi20(g, p) as u64),
-                    R_LARCH_GOT64_PC_LO20 | R_LARCH_TLS_IE64_PC_LO20 => {
-                        j20(w, higher20(g, p.wrapping_sub(8)) as u64)
-                    }
-                    R_LARCH_GOT64_PC_HI12 | R_LARCH_TLS_IE64_PC_HI12 => {
-                        k12(w, highest12(g, p.wrapping_sub(12)) as u64)
-                    }
+                    R_LARCH_GOT64_PC_LO20 | R_LARCH_TLS_IE64_PC_LO20 => j20(w, higher20(g, p.wrapping_sub(8)) as u64),
+                    R_LARCH_GOT64_PC_HI12 | R_LARCH_TLS_IE64_PC_HI12 => k12(w, highest12(g, p.wrapping_sub(12)) as u64),
                     R_LARCH_GOT_HI20 | R_LARCH_TLS_IE_HI20 => j20(w, g >> 12),
                     R_LARCH_GOT64_LO20 | R_LARCH_TLS_IE64_LO20 => j20(w, g >> 32),
                     R_LARCH_GOT64_HI12 | R_LARCH_TLS_IE64_HI12 => k12(w, g >> 52),
@@ -756,14 +591,7 @@ pub fn apply_section<'link>(
             R_LARCH_TLS_LE64_HI12 => patch32(dst, off, |w| k12(w, sa.wrapping_sub(tp) >> 52)),
             R_LARCH_TLS_GD_PC_HI20 | R_LARCH_TLS_LD_PC_HI20 => {
                 let g = slot(sym, GotEntry::TlsIndex)?.wrapping_add_signed(a);
-                if far(
-                    layout.arch.is_32bit(),
-                    g,
-                    p,
-                    relas,
-                    i,
-                    R_LARCH_GOT64_PC_LO20,
-                ) {
+                if far(layout.arch.is_32bit(), g, p, relas, i, R_LARCH_GOT64_PC_LO20) {
                     return Err(err("is out of range"));
                 }
                 patch32(dst, off, |w| j20(w, hi20(g, p) as u64));
@@ -790,36 +618,20 @@ pub fn apply_section<'link>(
             R_LARCH_SUB8 => dst[off] = dst[off].wrapping_sub(sa as u8),
             R_LARCH_ADD16 | R_LARCH_SUB16 => {
                 let cur = u16::from_le_bytes([dst[off], dst[off + 1]]);
-                let v = if rtype == R_LARCH_ADD16 {
-                    cur.wrapping_add(sa as u16)
-                } else {
-                    cur.wrapping_sub(sa as u16)
-                };
+                let v = if rtype == R_LARCH_ADD16 { cur.wrapping_add(sa as u16) } else { cur.wrapping_sub(sa as u16) };
                 dst[off..off + 2].copy_from_slice(&v.to_le_bytes());
             }
             R_LARCH_ADD32 | R_LARCH_SUB32 => patch32(dst, off, |w| {
-                if rtype == R_LARCH_ADD32 {
-                    w.wrapping_add(sa as u32)
-                } else {
-                    w.wrapping_sub(sa as u32)
-                }
+                if rtype == R_LARCH_ADD32 { w.wrapping_add(sa as u32) } else { w.wrapping_sub(sa as u32) }
             }),
             R_LARCH_ADD64 | R_LARCH_SUB64 => {
                 let cur = u64::from_le_bytes(dst[off..off + 8].try_into()?);
-                let v = if rtype == R_LARCH_ADD64 {
-                    cur.wrapping_add(sa)
-                } else {
-                    cur.wrapping_sub(sa)
-                };
+                let v = if rtype == R_LARCH_ADD64 { cur.wrapping_add(sa) } else { cur.wrapping_sub(sa) };
                 dst[off..off + 8].copy_from_slice(&v.to_le_bytes());
             }
             R_LARCH_ADD_ULEB128 | R_LARCH_SUB_ULEB128 => {
                 let (cur, len) = read_uleb128(dst, off)?;
-                let v = if rtype == R_LARCH_ADD_ULEB128 {
-                    cur.wrapping_add(sa)
-                } else {
-                    cur.wrapping_sub(sa)
-                };
+                let v = if rtype == R_LARCH_ADD_ULEB128 { cur.wrapping_add(sa) } else { cur.wrapping_sub(sa) };
                 // Rewritten in the bytes the assembler reserved, as binutils does.
                 bald_binary_write::write_uleb128_fixed(&mut dst[off..off + len], v);
             }
@@ -830,9 +642,7 @@ pub fn apply_section<'link>(
                 }
                 write32(dst, off, d as u32);
             }
-            R_LARCH_64_PCREL => {
-                dst[off..off + 8].copy_from_slice(&sa.wrapping_sub(p).to_le_bytes())
-            }
+            R_LARCH_64_PCREL => dst[off..off + 8].copy_from_slice(&sa.wrapping_sub(p).to_le_bytes()),
             // TLS descriptors: `pcalau12i`/`addi.d` build the descriptor's
             // address, `ld.d`/`jirl` call its resolver. Mold's rewrites, in
             // the slots the planner left: a kept descriptor may lose its
@@ -907,12 +717,7 @@ pub fn apply_section<'link>(
                         InputSymbolId::new(file, SymbolId::from_usize_unchecked(sym)),
                     )?;
                     let g = layout.got_addr
-                        + layout.got.tls_offset(
-                            target,
-                            GotEntry::TpOff,
-                            a,
-                            bald_got_types::tls::Addend::Reject,
-                        )?;
+                        + layout.got.tls_offset(target, GotEntry::TpOff, a, bald_got_types::tls::Addend::Reject)?;
                     write32(dst, off, j20(0x1a00_0004, hi20(g, p) as u64)); // pcalau12i $a0
                 }
                 TlsDescForm::LocalExec => {
@@ -929,18 +734,9 @@ pub fn apply_section<'link>(
                         InputSymbolId::new(file, SymbolId::from_usize_unchecked(sym)),
                     )?;
                     let g = layout.got_addr
-                        + layout.got.tls_offset(
-                            target,
-                            GotEntry::TpOff,
-                            a,
-                            bald_got_types::tls::Addend::Reject,
-                        )?;
+                        + layout.got.tls_offset(target, GotEntry::TpOff, a, bald_got_types::tls::Addend::Reject)?;
                     // ld.d $a0, $a0 (ld.w on LA32)
-                    let ld = if layout.arch.is_32bit() {
-                        0x2880_0084
-                    } else {
-                        0x28c0_0084
-                    };
+                    let ld = if layout.arch.is_32bit() { 0x2880_0084 } else { 0x28c0_0084 };
                     write32(dst, off, k12(ld, g));
                 }
                 TlsDescForm::LocalExec => {
@@ -975,8 +771,7 @@ pub fn apply_section<'link>(
             }
             // A discarded variable's tombstone is written as is.
             R_LARCH_TLS_DTPREL32 | R_LARCH_TLS_DTPREL64 => {
-                let v =
-                    sa.wrapping_sub(tls::dtp_base(layout, symbol_flags[sym], dtp as i64, 0) as u64);
+                let v = sa.wrapping_sub(tls::dtp_base(layout, symbol_flags[sym], dtp as i64, 0) as u64);
                 if rtype == R_LARCH_TLS_DTPREL32 {
                     write32(dst, off, v as u32);
                 } else {

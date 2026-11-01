@@ -50,13 +50,7 @@ pub fn map_stubs<'link>(
         layout.target.arm_m_profile,
         layout.image.pie || layout.dynamic.shared,
     )
-    .without_literals(
-        layout
-            .sections
-            .outsecs
-            .iter()
-            .any(|s| s.flags & 0x2000_0000 != 0),
-    );
+    .without_literals(layout.sections.outsecs.iter().any(|s| s.flags & 0x2000_0000 != 0));
     for veneer in &layout.relocations.veneers {
         for &(offset, name) in thunk_mapping(veneer.target, style) {
             runs.push((veneer.address + offset, name, Some(veneer.section as usize)));
@@ -75,9 +69,10 @@ pub fn map_stubs<'link>(
         } else {
             let stride = if layout.target.arm.long_plt { 20 } else { 16 };
             let entries = (size - 20) / stride;
-            let marks = PLT0.iter().copied().chain(
-                (0..entries).flat_map(|i| PLT_ENTRY.map(|(at, name)| (20 + i * stride + at, name))),
-            );
+            let marks = PLT0
+                .iter()
+                .copied()
+                .chain((0..entries).flat_map(|i| PLT_ENTRY.map(|(at, name)| (20 + i * stride + at, name))));
             runs.extend(marks.map(|(at, name)| (addr + at, name, Some(plt))));
         }
     }
@@ -99,9 +94,7 @@ pub fn map_stubs<'link>(
     for (at, name, own) in runs {
         let own = own.filter(|&own| own < outsecs.len());
         let Some(section) = own.or_else(|| {
-            outsecs.iter().position(|s| {
-                s.flags & SHF_EXECINSTR != 0 && (s.addr..s.addr + s.size).contains(&at)
-            })
+            outsecs.iter().position(|s| s.flags & SHF_EXECINSTR != 0 && (s.addr..s.addr + s.size).contains(&at))
         }) else {
             continue;
         };
@@ -135,7 +128,5 @@ pub fn map_stubs<'link>(
         symtab.local_idxs.push(&[]);
     }
     // SAFETY: metadata teardown drops owned containers without reading borrowed input.
-    symtab
-        .local_chunks
-        .push(unsafe { storage.retain_borrowed(symbols) }.as_slice());
+    symtab.local_chunks.push(unsafe { storage.retain_borrowed(symbols) }.as_slice());
 }

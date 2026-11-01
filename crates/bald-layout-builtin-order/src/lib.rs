@@ -6,23 +6,13 @@ use bald_layout_merge_types::{OutputSection, OutputSectionId};
 /// INSERT augments the GNU default statement order, including writable
 /// unwind descriptions after DATA_SEGMENT_ALIGN. Ordinary links retain the
 /// built-in rank path without looking up virtual statements.
-pub fn sort(
-    outsecs: &[OutputSection],
-    order: &mut [OutputSectionId],
-    lld: bool,
-    insert: bool,
-    machine: u16,
-) {
+pub fn sort(outsecs: &[OutputSection], order: &mut [OutputSectionId], lld: bool, insert: bool, machine: u16) {
     if !lld && insert {
         order.sort_by_key(|&id| {
             let section = &outsecs[id];
             (
                 section.flags & SHF_ALLOC == 0,
-                bald_layout_insert_contract::default_order(
-                    &section.name,
-                    section.flags,
-                    section.sh_type,
-                ),
+                bald_layout_insert_contract::default_order(&section.name, section.flags, section.sh_type),
                 key_for(section, lld, machine),
             )
         });
@@ -102,32 +92,21 @@ fn abi_tie_rank(name: &[u8], flags: u64, lld: bool) -> u8 {
 
 pub fn key_for(section: &OutputSection, lld: bool, machine: u16) -> (u32, bool, u8) {
     let (rank, nobits, tie) = key(section, lld);
-    (
-        bald_layout_default_names::small_rank(&section.name, machine, lld, rank),
-        nobits,
-        tie,
-    )
+    (bald_layout_default_names::small_rank(&section.name, machine, lld, rank), nobits, tie)
 }
 
 /// LLD places explicitly addressed alloc sections before its ordinary ranks.
-pub fn address_first(
-    outsecs: &[OutputSection],
-    order: &mut [OutputSectionId],
-    starts: &[(String, u64)],
-) {
+pub fn address_first(outsecs: &[OutputSection], order: &mut [OutputSectionId], starts: &[(String, u64)]) {
     if !order.iter().any(|&id| {
         outsecs[id].flags & SHF_ALLOC != 0
-            && starts
-                .iter()
-                .any(|(name, _)| name.as_bytes() == outsecs[id].name.as_ref())
+            && starts.iter().any(|(name, _)| name.as_bytes() == outsecs[id].name.as_ref())
     }) {
         return;
     }
     order.sort_by_key(|&id| {
         let section = &outsecs[id];
         let address = starts.iter().find_map(|(name, addr)| {
-            (section.flags & SHF_ALLOC != 0 && name.as_bytes() == section.name.as_ref())
-                .then_some(*addr)
+            (section.flags & SHF_ALLOC != 0 && name.as_bytes() == section.name.as_ref()).then_some(*addr)
         });
         (
             section.flags & SHF_ALLOC == 0,
@@ -150,12 +129,9 @@ pub fn sort_lld(
 ) {
     let wax = !headerless
         && order.iter().any(|&id| {
-            sections[id].flags & (SHF_ALLOC | SHF_WRITE | SHF_EXECINSTR)
-                == SHF_ALLOC | SHF_WRITE | SHF_EXECINSTR
+            sections[id].flags & (SHF_ALLOC | SHF_WRITE | SHF_EXECINSTR) == SHF_ALLOC | SHF_WRITE | SHF_EXECINSTR
         });
-    let tail = order
-        .iter()
-        .any(|&id| sections[id].is_nobits() && relro(&sections[id]));
+    let tail = order.iter().any(|&id| sections[id].is_nobits() && relro(&sections[id]));
     if !wax && !tail {
         sort(sections, order, true, false, machine);
         return;
@@ -163,10 +139,7 @@ pub fn sort_lld(
     let key = |id: OutputSectionId| {
         let section = &sections[id];
         let mut key = key_for(section, true, machine);
-        if wax
-            && section.flags & (SHF_ALLOC | SHF_WRITE | SHF_EXECINSTR)
-                == SHF_ALLOC | SHF_WRITE | SHF_EXECINSTR
-        {
+        if wax && section.flags & (SHF_ALLOC | SHF_WRITE | SHF_EXECINSTR) == SHF_ALLOC | SHF_WRITE | SHF_EXECINSTR {
             key.0 = 27;
         }
         key
@@ -177,9 +150,7 @@ pub fn sort_lld(
         order.sort_by_key(|&id| {
             let section = &sections[id];
             let key = key(id);
-            if section.flags & (SHF_ALLOC | SHF_WRITE | SHF_EXECINSTR) == SHF_ALLOC | SHF_WRITE
-                && relro(section)
-            {
+            if section.flags & (SHF_ALLOC | SHF_WRITE | SHF_EXECINSTR) == SHF_ALLOC | SHF_WRITE && relro(section) {
                 (30, section.is_nobits(), key)
             } else {
                 (key.0, false, key)
@@ -212,10 +183,7 @@ mod tests {
 
 /// Place read-only bytes with the headers before an execute-only LOAD.
 pub fn sort_execute_only(sections: &[OutputSection], order: &mut [OutputSectionId]) {
-    if !order
-        .iter()
-        .any(|&id| sections[id].perm_for(true) == bald_elf_types::PF_X)
-    {
+    if !order.iter().any(|&id| sections[id].perm_for(true) == bald_elf_types::PF_X) {
         return;
     }
     order.sort_by_key(|&id| {

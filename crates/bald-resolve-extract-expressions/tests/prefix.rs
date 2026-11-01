@@ -11,25 +11,11 @@ struct Member {
 }
 impl Member {
     fn new(symbols: Vec<LazySym<'static>>) -> Self {
-        let mut metadata = vec![
-            GsymMeta {
-                len: 0,
-                flags: 0,
-                h: 0,
-                c: 0
-            };
-            symbols.len()
-        ];
+        let mut metadata = vec![GsymMeta { len: 0, flags: 0, h: 0, c: 0 }; symbols.len()];
         if let Some(first) = metadata.first_mut() {
             first.flags = GsymMeta::PLAIN_NATIVE_MEMBER;
         }
-        Self {
-            symbols,
-            metadata,
-            rank: 2,
-            last_rank: 2,
-            name: "lib.a(member.o)",
-        }
+        Self { symbols, metadata, rank: 2, last_rank: 2, name: "lib.a(member.o)" }
     }
 }
 impl<'link> ExtractionInput<'link> for &'link Member {
@@ -58,29 +44,17 @@ impl<'link> ExtractionInput<'link> for &'link Member {
 fn provide_observes_selected_strong_closure_and_ignores_dead_references() {
     for selected_reference in [false, true] {
         let members = [
-            Member::new(vec![
-                LazySym::StrongDef(b"root"),
-                LazySym::StrongUndef(b"leaf"),
-            ]),
+            Member::new(vec![LazySym::StrongDef(b"root"), LazySym::StrongUndef(b"leaf")]),
             Member::new(if selected_reference {
-                vec![
-                    LazySym::StrongDef(b"leaf"),
-                    LazySym::StrongUndef(b"provided"),
-                ]
+                vec![LazySym::StrongDef(b"leaf"), LazySym::StrongUndef(b"provided")]
             } else {
                 vec![LazySym::StrongDef(b"leaf")]
             }),
-            Member::new(vec![
-                LazySym::StrongDef(b"dead"),
-                LazySym::StrongUndef(b"provided"),
-            ]),
+            Member::new(vec![LazySym::StrongDef(b"dead"), LazySym::StrongUndef(b"provided")]),
         ];
         let inputs: Vec<_> = members.iter().collect();
         let roots = ["root".into()];
-        assert_eq!(
-            prefix::observations(&inputs, &roots, &[], b"provided"),
-            Some((selected_reference, false))
-        );
+        assert_eq!(prefix::observations(&inputs, &roots, &[], b"provided"), Some((selected_reference, false)));
         let accepted = definitions::prepare(
             &inputs,
             &[(b"provided".to_vec(), members.len(), true)],
@@ -97,24 +71,10 @@ fn provide_observes_selected_strong_closure_and_ignores_dead_references() {
 
 #[test]
 fn competing_owners_and_uncertified_metadata_keep_exact_replay() {
-    let duplicate = [
-        Member::new(vec![LazySym::StrongDef(b"root")]),
-        Member::new(vec![LazySym::StrongDef(b"root")]),
-    ];
+    let duplicate = [Member::new(vec![LazySym::StrongDef(b"root")]), Member::new(vec![LazySym::StrongDef(b"root")])];
     let roots = ["root".into()];
-    assert!(
-        prefix::observations(
-            &duplicate.iter().collect::<Vec<_>>(),
-            &roots,
-            &[],
-            b"provided"
-        )
-        .is_none()
-    );
-    let mut unmarked = Member::new(vec![
-        LazySym::StrongDef(b"root"),
-        LazySym::WeakUndef(b"provided"),
-    ]);
+    assert!(prefix::observations(&duplicate.iter().collect::<Vec<_>>(), &roots, &[], b"provided").is_none());
+    let mut unmarked = Member::new(vec![LazySym::StrongDef(b"root"), LazySym::WeakUndef(b"provided")]);
     unmarked.metadata[0].flags = 0;
     assert!(prefix::observations(&[&unmarked], &roots, &[], b"provided").is_none());
     let boundary = ["__start_payload".into()];

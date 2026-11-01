@@ -13,10 +13,7 @@ use bald_test_support_lld::{Flavor, reference_lld};
 /// actually enforces. The dynamic half adds the loader's own view.
 #[test]
 fn glibc_programs_run_under_qemu() {
-    let Some((gcc, qemu)) = gnu_and_qemu(
-        "aarch64-linux-gnu-gcc",
-        &["qemu-aarch64-static", "qemu-aarch64"],
-    ) else {
+    let Some((gcc, qemu)) = gnu_and_qemu("aarch64-linux-gnu-gcc", &["qemu-aarch64-static", "qemu-aarch64"]) else {
         eprintln!("skipping: no aarch64 cross toolchain or qemu");
         return;
     };
@@ -86,15 +83,7 @@ int main(void) {
 }
 "#,
     );
-    t.cc(&[
-        "-O1",
-        "-fPIE",
-        "-pie",
-        "-Wl,-z,pack-relative-relocs",
-        "m.c",
-        "-o",
-        "m",
-    ]);
+    t.cc(&["-O1", "-fPIE", "-pie", "-Wl,-z,pack-relative-relocs", "m.c", "-o", "m"]);
     let relocations = t.dynamic_relocations("m", "R_AARCH64_RELATIVE");
     assert_eq!(relocations.len(), 3, "{relocations:?}");
     assert!(t.dynamic_tag("m", "RELR").is_some());
@@ -137,10 +126,7 @@ fn default_separate_code_follows_gnu_ld_per_target() {
     t.cc(&["-O1", "-c", "m.c", "-o", "m.o"]);
     for (extra, want) in [
         (&["-static"][..], &["RE", "RW"][..]),
-        (
-            &["-static", "-Wl,-z,separate-code"],
-            &["R", "RE", "R", "RW"],
-        ),
+        (&["-static", "-Wl,-z,separate-code"], &["R", "RE", "R", "RW"]),
         (&["-static", "-Wl,-z,noseparate-code"], &["RE", "RW"]),
         (&[], &["RE", "RW"]),
     ] {

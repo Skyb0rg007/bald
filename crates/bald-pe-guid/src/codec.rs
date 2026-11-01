@@ -4,15 +4,7 @@ use bald_coff_archive::ShortImport;
 const POLICY: &[u8] = b"bald-image-pdb-guid-policy-v1";
 
 pub fn with_policy(mut imports: Vec<Vec<u8>>, policy: [u8; 16]) -> Vec<Vec<u8>> {
-    imports.extend([
-        POLICY.to_vec(),
-        policy.to_vec(),
-        vec![],
-        vec![],
-        vec![],
-        vec![],
-        vec![],
-    ]);
+    imports.extend([POLICY.to_vec(), policy.to_vec(), vec![], vec![], vec![], vec![], vec![]]);
     imports
 }
 
@@ -24,10 +16,7 @@ pub fn split_policy(imports: &[Vec<u8>]) -> Option<PolicyRecords<'_>> {
         if imports[split + 2..].iter().any(|field| !field.is_empty()) {
             return None;
         }
-        Some((
-            &imports[..split],
-            Some(imports[split + 1].as_slice().try_into().ok()?),
-        ))
+        Some((&imports[..split], Some(imports[split + 1].as_slice().try_into().ok()?)))
     } else {
         Some((imports, None))
     }
@@ -48,10 +37,7 @@ pub fn refresh(imports: &mut Vec<Vec<u8>>, current: &[Vec<u8>]) -> bool {
     if old == current {
         return false;
     }
-    *imports = policy.map_or_else(
-        || current.to_vec(),
-        |policy| with_policy(current.to_vec(), policy),
-    );
+    *imports = policy.map_or_else(|| current.to_vec(), |policy| with_policy(current.to_vec(), policy));
     true
 }
 pub fn fields(imports: &[ShortImport]) -> Vec<Vec<u8>> {
@@ -84,11 +70,7 @@ pub fn read(cursor: &mut Cursor<'_>) -> Option<Option<Vec<Vec<u8>>>> {
     if !records.is_multiple_of(7) || records > cursor.remaining_len() {
         return None;
     }
-    Some(Some(
-        (0..records)
-            .map(|_| Some(cursor.blob()?.to_vec()))
-            .collect::<Option<_>>()?,
-    ))
+    Some(Some((0..records).map(|_| Some(cursor.blob()?.to_vec())).collect::<Option<_>>()?))
 }
 pub fn write_current(out: &mut Vec<u8>, updated: bool, imports: Option<&[Vec<u8>]>) {
     out.push(u8::from(updated));

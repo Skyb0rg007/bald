@@ -16,13 +16,7 @@ fn compile(t: &TestDir, name: &str, source: &str, flags: &[&str]) {
     );
 }
 fn archive(t: &TestDir, name: &str, object: &str) {
-    output_ok(
-        Command::new("ar")
-            .arg("rcs")
-            .arg(t.path(name))
-            .arg(t.path(object)),
-        "archive",
-    );
+    output_ok(Command::new("ar").arg("rcs").arg(t.path(name)).arg(t.path(object)), "archive");
 }
 fn run(t: &TestDir, inputs: &[&str], expected: &str) {
     let output = driver(t, "gcc")
@@ -34,11 +28,7 @@ fn run(t: &TestDir, inputs: &[&str], expected: &str) {
         .env("BALD_CACHE", "0")
         .output()
         .unwrap();
-    assert!(
-        output.status.success(),
-        "{}",
-        String::from_utf8_lossy(&output.stderr)
-    );
+    assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
     let output = Command::new(t.path("out")).output().unwrap();
     assert!(output.status.success());
     assert_eq!(String::from_utf8_lossy(&output.stdout), expected);
@@ -100,11 +90,7 @@ extern int d0[]; int u3(void) __attribute__((weak)); int main(){printf("%d %d\n"
                     } else {
                         "int d0[5]; int u3(void){return 3;}"
                     },
-                    if fat {
-                        &["-flto", "-ffat-lto-objects"]
-                    } else {
-                        &["-flto"]
-                    },
+                    if fat { &["-flto", "-ffat-lto-objects"] } else { &["-flto"] },
                 );
                 archive(&t, "lib.a", "member.o");
                 run(

@@ -15,10 +15,7 @@ fn amd64_import_thunk_checks_its_reach() {
 fn arm64_import_thunk_requires_reachable_aligned_slots() {
     let mut thunk = [0u8; 12];
     write_import_thunk(&mut thunk, true, 0x1000, 0x2000).unwrap();
-    assert_eq!(
-        u32::from_le_bytes(thunk[8..12].try_into().unwrap()),
-        0xd61f_0200
-    );
+    assert_eq!(u32::from_le_bytes(thunk[8..12].try_into().unwrap()), 0xd61f_0200);
 
     let error = write_import_thunk(&mut thunk, true, 0x1000, 0x2001).unwrap_err();
     assert!(error.to_string().contains("eight-byte aligned"), "{error}");
@@ -44,10 +41,7 @@ fn import_thunks_accept_the_signed_reach_boundaries() {
     for delta in [i64::from(i32::MIN), i64::from(i32::MAX)] {
         let slot = (rva as i64 + 6 + delta) as u64;
         write_import_thunk(&mut thunk, false, rva, slot).unwrap();
-        assert_eq!(
-            i32::from_le_bytes(thunk[2..6].try_into().unwrap()),
-            delta as i32
-        );
+        assert_eq!(i32::from_le_bytes(thunk[2..6].try_into().unwrap()), delta as i32);
         assert_eq!(&thunk[6..], &[0xcc; 10]);
     }
     for pages in [-(1i64 << 20), (1 << 20) - 1] {

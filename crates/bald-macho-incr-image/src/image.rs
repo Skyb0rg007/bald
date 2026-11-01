@@ -171,10 +171,7 @@ impl OutputImage {
                 command if DYLIB_LOADS.contains(&command) => {
                     let name = at + read_u32_le(&head, at + 8)? as usize;
                     let bytes = head.get(name..at + size)?;
-                    let end = bytes
-                        .iter()
-                        .position(|&byte| byte == 0)
-                        .unwrap_or(bytes.len());
+                    let end = bytes.iter().position(|&byte| byte == 0).unwrap_or(bytes.len());
                     dylibs.push(String::from_utf8_lossy(&bytes[..end]).into_owned());
                 }
                 LC_UUID => uuid_field = Some(at + 8),
@@ -200,10 +197,7 @@ impl OutputImage {
                 LC_DYLD_CHAINED_FIXUPS => linkedit[0] = data(at)?,
                 LC_DYLD_INFO_ONLY => {
                     let pair = |offset| -> Option<(u32, u32)> {
-                        Some((
-                            read_u32_le(&head, at + offset)?,
-                            read_u32_le(&head, at + offset + 4)?,
-                        ))
+                        Some((read_u32_le(&head, at + offset)?, read_u32_le(&head, at + offset + 4)?))
                     };
                     dyld_info = Some(DyldInfo {
                         command: at,
@@ -255,9 +249,8 @@ impl OutputImage {
 
     /// The file offset of `address`, through the segment holding it.
     pub fn file_offset(&self, address: u64) -> Option<u64> {
-        let segment = (self.segments.iter()).find(|segment| {
-            address >= segment.vmaddr && address < segment.vmaddr + segment.filesize
-        })?;
+        let segment = (self.segments.iter())
+            .find(|segment| address >= segment.vmaddr && address < segment.vmaddr + segment.filesize)?;
         Some(segment.fileoff + (address - segment.vmaddr))
     }
 
@@ -310,24 +303,14 @@ pub fn read_ahead(file: &std::fs::File, ranges: &[(u64, u64)]) {
         };
         #[cfg(target_vendor = "apple")]
         {
-            let advice = libc::radvisory {
-                ra_offset: offset,
-                ra_count: len,
-            };
+            let advice = libc::radvisory { ra_offset: offset, ra_count: len };
             // SAFETY: an advisory read of an open file; it changes nothing.
             unsafe { libc::fcntl(file.as_raw_fd(), libc::F_RDADVISE, &advice) };
         }
         #[cfg(not(target_vendor = "apple"))]
         {
             // SAFETY: as above.
-            unsafe {
-                libc::posix_fadvise(
-                    file.as_raw_fd(),
-                    offset,
-                    i64::from(len),
-                    libc::POSIX_FADV_WILLNEED,
-                )
-            };
+            unsafe { libc::posix_fadvise(file.as_raw_fd(), offset, i64::from(len), libc::POSIX_FADV_WILLNEED) };
         }
     }
 }

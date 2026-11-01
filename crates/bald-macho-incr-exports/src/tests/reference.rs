@@ -62,9 +62,7 @@ pub(super) fn lookup(trie: &[u8], name: &[u8]) -> Option<Option<Terminal>> {
             return Some(entry);
         }
         // Labels are never empty, so each step consumes some of the name.
-        let next = edges(trie, edges_at)?
-            .into_iter()
-            .find(|(label, _)| !label.is_empty() && rest.starts_with(label));
+        let next = edges(trie, edges_at)?.into_iter().find(|(label, _)| !label.is_empty() && rest.starts_with(label));
         let Some((label, child)) = next else {
             return Some(None);
         };

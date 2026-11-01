@@ -33,8 +33,7 @@ impl BaseEnv for Override {
 #[test]
 fn segment_override_preserves_each_dialects_default_read_policy() {
     for lld in [false, true] {
-        let expression =
-            parse_expression_for("SEGMENT_START(\"text-segment\", undefined)", lld).unwrap();
+        let expression = parse_expression_for("SEGMENT_START(\"text-segment\", undefined)", lld).unwrap();
         let result = eval(&expression, &Override(lld));
         if lld {
             assert!(result.unwrap_err().to_string().contains("undefined"));
@@ -42,9 +41,6 @@ fn segment_override_preserves_each_dialects_default_read_policy() {
             assert_eq!(result.unwrap(), 0x90000);
         }
         let constant = parse_expression_for("SEGMENT_START(\"text-segment\", 123)", lld).unwrap();
-        assert_eq!(
-            eval(&constant, &Override(lld)).unwrap(),
-            if lld { 123 } else { 0x90000 }
-        );
+        assert_eq!(eval(&constant, &Override(lld)).unwrap(), if lld { 123 } else { 0x90000 });
     }
 }

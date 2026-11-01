@@ -4,12 +4,8 @@ use bald_address_domains::FileOffset;
 use bald_layout_types::Layout;
 
 fn expected_end((start, count, stride): (u64, u64, usize)) -> Result<u64> {
-    let bytes = count
-        .checked_mul(stride as u64)
-        .context("relative prefix size overflows")?;
-    start
-        .checked_add(bytes)
-        .context("relative prefix end overflows")
+    let bytes = count.checked_mul(stride as u64).context("relative prefix size overflows")?;
+    start.checked_add(bytes).context("relative prefix end overflows")
 }
 
 /// Only the contiguous relative prefix is retained; symbolic records, gaps,
@@ -29,16 +25,8 @@ pub fn plan(layout: &Layout<'_>) -> Result<Option<(u64, u64)>> {
     if count == 0 {
         return Ok(None);
     }
-    let section = layout
-        .sections
-        .outsecs
-        .get(id.index())
-        .context("relative prefix has no output section")?;
-    let end = expected_end((
-        section.offset.get(),
-        count,
-        layout.target.arch.reloc_entry_size() as usize,
-    ))?;
+    let section = layout.sections.outsecs.get(id.index()).context("relative prefix has no output section")?;
+    let end = expected_end((section.offset.get(), count, layout.target.arch.reloc_entry_size() as usize))?;
     ensure!(
         FileOffset::new(end) - section.offset <= section.size && end <= layout.image.file_data_end,
         "relative prefix exceeds its output section or file data"
@@ -50,10 +38,7 @@ pub fn plan(layout: &Layout<'_>) -> Result<Option<(u64, u64)>> {
 /// All runs append in order; equality of their final end proves full coverage.
 pub fn check_end(prefix: (u64, u64, usize), actual: usize) -> Result<()> {
     let expected = expected_end(prefix)?;
-    ensure!(
-        actual as u64 == expected,
-        "relative prefix writer ended at {actual:#x}, expected {expected:#x}"
-    );
+    ensure!(actual as u64 == expected, "relative prefix writer ended at {actual:#x}, expected {expected:#x}");
     Ok(())
 }
 
@@ -67,30 +52,12 @@ pub fn unwind_plan(layout: &Layout<'_>, selected: bool) -> Result<Option<(u64, u
         return Ok(None);
     };
     let eh = &layout.synthetic.eh;
-    let section = layout
-        .sections
-        .outsecs
-        .get(id.index())
-        .context("EH has no output section")?;
-    let within = eh
-        .base
-        .checked_add(eh.size)
-        .context("EH extent overflows")?;
-    ensure!(
-        within <= section.size,
-        "EH extent exceeds its output section"
-    );
-    let start = section
-        .offset
-        .checked_add(eh.base)
-        .context("EH offset overflows")?;
-    let end = start
-        .checked_add(eh.size)
-        .context("EH file range overflows")?;
-    ensure!(
-        end <= FileOffset::new(layout.image.file_data_end),
-        "EH exceeds output file data"
-    );
+    let section = layout.sections.outsecs.get(id.index()).context("EH has no output section")?;
+    let within = eh.base.checked_add(eh.size).context("EH extent overflows")?;
+    ensure!(within <= section.size, "EH extent exceeds its output section");
+    let start = section.offset.checked_add(eh.base).context("EH offset overflows")?;
+    let end = start.checked_add(eh.size).context("EH file range overflows")?;
+    ensure!(end <= FileOffset::new(layout.image.file_data_end), "EH exceeds output file data");
     Ok((start < end).then_some((start.get(), end.get())))
 }
 

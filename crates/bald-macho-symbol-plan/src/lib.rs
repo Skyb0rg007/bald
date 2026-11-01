@@ -84,10 +84,7 @@ pub fn resolve(input: ResolveInputs<'_, '_>) -> Result<Plan> {
     let hidden_weak: FxHashSet<NameId> = (weak.into_iter())
         .filter_map(|(name, hidden)| {
             (hidden & 1 != 0
-                && (hidden & 2 != 0
-                    || explicit
-                        .as_ref()
-                        .is_none_or(|patterns| !patterns.matches(&names[name]))))
+                && (hidden & 2 != 0 || explicit.as_ref().is_none_or(|patterns| !patterns.matches(&names[name]))))
             .then_some(name)
         })
         .collect();
@@ -107,15 +104,7 @@ pub fn resolve(input: ResolveInputs<'_, '_>) -> Result<Plan> {
     let alias_warnings = aliases.warnings;
     let alias_common_targets = aliases.commons;
     let import_aliases = aliases.imports;
-    Ok(Plan {
-        alias_warnings,
-        globals,
-        commons,
-        alias_common_targets,
-        import_aliases,
-        weak_imports,
-        hidden_weak,
-    })
+    Ok(Plan { alias_warnings, globals, commons, alias_common_targets, import_aliases, weak_imports, hidden_weak })
 }
 
 fn defined_symbols(
@@ -145,14 +134,9 @@ fn defined_symbols(
                         && (!special || !symbol.is_defined_sect() || !ignored_label(object, *index))
                 })
                 .map(|(symbol_index, symbol)| {
-                    let name = object_names.get(InputSymbolId::from_indices_unchecked(
-                        object_index,
-                        symbol_index,
-                    ));
+                    let name = object_names.get(InputSymbolId::from_indices_unchecked(object_index, symbol_index));
                     let definition = if symbol.is_absolute() {
-                        Def::Absolute {
-                            value: symbol.n_value,
-                        }
+                        Def::Absolute { value: symbol.n_value }
                     } else {
                         Def::Section {
                             obj: ObjectId::from_usize_unchecked(object_index),
@@ -165,8 +149,7 @@ fn defined_symbols(
                         let auto = symbol.n_desc & N_WEAK_REF != 0
                             || (object.sym_name(symbol).starts_with(b"l")
                                 && symbol.n_desc & bald_macho_types::REFERENCED_DYNAMICALLY == 0);
-                        u8::from(symbol.is_private_ext() || auto)
-                            | (u8::from(symbol.is_private_ext()) << 1)
+                        u8::from(symbol.is_private_ext() || auto) | (u8::from(symbol.is_private_ext()) << 1)
                     });
                     (name, definition, weak, symbol_index)
                 })
@@ -218,10 +201,7 @@ fn ignored_label(object: &MachoObject<'_>, index: usize) -> bool {
     {
         return false;
     }
-    matches!(
-        object.sym_name(&object.symbols[index]).first(),
-        Some(b'l' | b'L')
-    )
+    matches!(object.sym_name(&object.symbols[index]).first(), Some(b'l' | b'L'))
 }
 
 fn common_symbols(
@@ -242,10 +222,7 @@ fn common_symbols(
             (object.symbols.iter().enumerate())
                 .filter(|(_, symbol)| symbol.is_common())
                 .filter_map(|(symbol_index, symbol)| {
-                    let name = object_names.get(InputSymbolId::from_indices_unchecked(
-                        object_index,
-                        symbol_index,
-                    ));
+                    let name = object_names.get(InputSymbolId::from_indices_unchecked(object_index, symbol_index));
                     (!globals.contains_key(&name)).then(|| {
                         (
                             name,
@@ -268,12 +245,7 @@ fn common_symbols(
     let mut commons: FxHashMap<NameId, CommonDefinition> = FxHashMap::default();
     for (object, found) in found.into_iter().enumerate() {
         for (name, size, align, private) in found {
-            let definition = CommonDefinition {
-                size,
-                align: u32::from(align),
-                private,
-                object,
-            };
+            let definition = CommonDefinition { size, align: u32::from(align), private, object };
             let entry = commons.entry(name).or_insert(definition);
             if definition.size >= entry.size {
                 entry.private = definition.private;
@@ -297,27 +269,21 @@ pub fn weak_imports(
     // then strike the names some other reference needs strongly.
     use rayon::prelude::*;
     let references = |weak_reference: bool| {
-        objects
-            .par_iter()
-            .enumerate()
-            .flat_map_iter(move |(object_index, object)| {
-                object
-                    .symbols
-                    .iter()
-                    .enumerate()
-                    .filter(move |(_, symbol)| {
-                        !symbol.is_stab()
-                            && symbol.is_ext()
-                            && symbol.is_undef()
-                            && (symbol.n_desc & N_WEAK_REF != 0) == weak_reference
-                    })
-                    .map(move |(symbol_index, _)| {
-                        object_names.get(InputSymbolId::from_indices_unchecked(
-                            object_index,
-                            symbol_index,
-                        ))
-                    })
-            })
+        objects.par_iter().enumerate().flat_map_iter(move |(object_index, object)| {
+            object
+                .symbols
+                .iter()
+                .enumerate()
+                .filter(move |(_, symbol)| {
+                    !symbol.is_stab()
+                        && symbol.is_ext()
+                        && symbol.is_undef()
+                        && (symbol.n_desc & N_WEAK_REF != 0) == weak_reference
+                })
+                .map(move |(symbol_index, _)| {
+                    object_names.get(InputSymbolId::from_indices_unchecked(object_index, symbol_index))
+                })
+        })
     };
     let mut weak: FxHashSet<NameId> = references(true).collect();
     if !weak.is_empty() {

@@ -33,10 +33,7 @@ where
         C: UnindexedConsumer<Self::Item>,
     {
         let full = AtomicBool::new(false);
-        let consumer1 = WhileSomeConsumer {
-            base: consumer,
-            full: &full,
-        };
+        let consumer1 = WhileSomeConsumer { base: consumer, full: &full };
         self.base.drive_unindexed(consumer1)
     }
 }
@@ -60,21 +57,11 @@ where
 
     fn split_at(self, index: usize) -> (Self, Self, Self::Reducer) {
         let (left, right, reducer) = self.base.split_at(index);
-        (
-            WhileSomeConsumer { base: left, ..self },
-            WhileSomeConsumer {
-                base: right,
-                ..self
-            },
-            reducer,
-        )
+        (WhileSomeConsumer { base: left, ..self }, WhileSomeConsumer { base: right, ..self }, reducer)
     }
 
     fn into_folder(self) -> Self::Folder {
-        WhileSomeFolder {
-            base: self.base.into_folder(),
-            full: self.full,
-        }
+        WhileSomeFolder { base: self.base.into_folder(), full: self.full }
     }
 
     fn full(&self) -> bool {
@@ -88,10 +75,7 @@ where
     T: Send,
 {
     fn split_off_left(&self) -> Self {
-        WhileSomeConsumer {
-            base: self.base.split_off_left(),
-            ..*self
-        }
+        WhileSomeConsumer { base: self.base.split_off_left(), ..*self }
     }
 
     fn to_reducer(&self) -> Self::Reducer {
@@ -132,11 +116,7 @@ where
             }
         }
 
-        self.base = self.base.consume_iter(
-            iter.into_iter()
-                .take_while(some(self.full))
-                .map(Option::unwrap),
-        );
+        self.base = self.base.consume_iter(iter.into_iter().take_while(some(self.full)).map(Option::unwrap));
         self
     }
 

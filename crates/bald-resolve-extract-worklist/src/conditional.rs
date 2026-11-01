@@ -71,20 +71,13 @@ impl<'link, 'table> References<'link, 'table> {
         want_why: bool,
         worklist: &mut Worklist<'link, 'table>,
     ) -> bool {
-        self.pending
-            .retain(|item| keeps_seed(worklist.lazy, &item.entry));
+        self.pending.retain(|item| keeps_seed(worklist.lazy, &item.entry));
         if self.pending.is_empty() {
             return false;
         }
         // Drain ordinary references first: newly extracted regular members may
         // keep a provider. The existing scan accounts for DT_NEEDED exclusions.
-        let kept = as_needed_libraries_demanded(
-            keys,
-            files,
-            &self.libraries,
-            &worklist.live,
-            &mut self.scan,
-        );
+        let kept = as_needed_libraries_demanded(keys, files, &self.libraries, &worklist.live, &mut self.scan);
         let active = |file| kept[self.libraries.binary_search(&file).unwrap()];
         let mut released = false;
         self.pending.retain(|item| {
@@ -96,10 +89,7 @@ impl<'link, 'table> References<'link, 'table> {
             }
             worklist.queue.push(item.entry);
             if want_why {
-                worklist.causes.push((
-                    item.name,
-                    WhyReferrer::File(FileId::from_usize_unchecked(item.source)),
-                ));
+                worklist.causes.push((item.name, WhyReferrer::File(FileId::from_usize_unchecked(item.source))));
             }
             released = true;
             false

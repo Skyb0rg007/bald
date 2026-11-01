@@ -17,14 +17,9 @@ pub fn clear(
         .iter()
         .find(|h| u64::from(h.rva) == output.rva)
         .ok_or("COMMON storage has no physical output header")?;
-    let offset = allocation
-        .rva
-        .checked_sub(output.rva)
-        .ok_or("COMMON storage precedes its output")?;
-    let end = offset
-        .checked_add(allocation.size)
-        .filter(|&n| n <= output.size)
-        .ok_or("COMMON storage exceeds its output")?;
+    let offset = allocation.rva.checked_sub(output.rva).ok_or("COMMON storage precedes its output")?;
+    let end =
+        offset.checked_add(allocation.size).filter(|&n| n <= output.size).ok_or("COMMON storage exceeds its output")?;
     if header.raw_size == 0 {
         return Ok(());
     }

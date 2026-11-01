@@ -2,18 +2,7 @@ use bald_pe_incr_tables::headers::Headers;
 use bald_pe_incr_tables::imports::{Added, directory};
 #[test]
 fn pe32_imports_use_four_byte_name_and_ordinal_entries() {
-    let added = [
-        Added {
-            dll: b"a.dll",
-            name: Some(b"F"),
-            hint: 5,
-        },
-        Added {
-            dll: b"a.dll",
-            name: None,
-            hint: 9,
-        },
-    ];
+    let added = [Added { dll: b"a.dll", name: Some(b"F"), hint: 5 }, Added { dll: b"a.dll", name: None, hint: 9 }];
     let table = directory(&[], &added, 0x1000, true).unwrap();
     let read = |at: usize| u32::from_le_bytes(table.bytes[at..at + 4].try_into().unwrap());
     let lookup = read(0) as usize - 0x1000;
@@ -23,10 +12,7 @@ fn pe32_imports_use_four_byte_name_and_ordinal_entries() {
     assert_eq!(read(address + 4), 0x8000_0009);
     assert_eq!(read(lookup + 8), 0);
     assert_eq!(read(address + 8), 0);
-    assert_eq!(
-        table.slots,
-        [0x1000 + address as u64, 0x1004 + address as u64]
-    );
+    assert_eq!(table.slots, [0x1000 + address as u64, 0x1004 + address as u64]);
 }
 #[test]
 fn directory_offsets_follow_optional_header_magic() {

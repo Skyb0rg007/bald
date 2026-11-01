@@ -11,9 +11,7 @@ fn fixture(count: usize, width: usize, shape: &str, kinds: usize) -> (Tables, Ta
             for j in 0..width {
                 let index = owner * width + (j * 7) % width;
                 let rva = match shape {
-                    "shared" | "rooted" => {
-                        0x1000 + ((owner * 7 + j * 17) % pool.min(512)) as u32 * 16
-                    }
+                    "shared" | "rooted" => 0x1000 + ((owner * 7 + j * 17) % pool.min(512)) as u32 * 16,
                     "sparse" => (index as u64 * u64::from(u32::MAX) / pool as u64) as u32,
                     _ => 0x1000 + index as u32 * 16,
                 } ^ ((kind as u32) << 20);
@@ -22,11 +20,7 @@ fn fixture(count: usize, width: usize, shape: &str, kinds: usize) -> (Tables, Ta
         }
         if shape == "rooted" {
             for j in 0..width {
-                let rva = if j % 2 == 0 {
-                    0x1000 + (j % pool.min(512)) as u32 * 16
-                } else {
-                    u32::MAX - j as u32
-                };
+                let rva = if j % 2 == 0 { 0x1000 + (j % pool.min(512)) as u32 * 16 } else { u32::MAX - j as u32 };
                 owners[kind].push((u32::MAX, rva ^ ((kind as u32) << 20)));
             }
         }
@@ -39,22 +33,15 @@ fn fixture(count: usize, width: usize, shape: &str, kinds: usize) -> (Tables, Ta
     (owners, counts)
 }
 fn record(owners: &Tables, counts: &Tables) -> Proof<'static> {
-    Proof::record(
-        std::array::from_fn(|i| owners[i].as_slice()),
-        std::array::from_fn(|i| counts[i].as_slice()),
-    )
+    Proof::record(std::array::from_fn(|i| owners[i].as_slice()), std::array::from_fn(|i| counts[i].as_slice()))
 }
 pub fn run() {
     let args: Vec<_> = std::env::args().filter(|s| s != "--bench").collect();
     let case = &args[1];
     let parts: Vec<_> = case.split('-').collect();
     let n: usize = args[2].parse().unwrap();
-    let (owners, counts) = fixture(
-        parts[0].parse().unwrap(),
-        parts[1].parse().unwrap(),
-        parts[2],
-        parts[3].parse().unwrap(),
-    );
+    let (owners, counts) =
+        fixture(parts[0].parse().unwrap(), parts[1].parse().unwrap(), parts[2], parts[3].parse().unwrap());
     let expected = record(&owners, &counts);
     let view = Proof::borrowed(expected.bytes()).unwrap();
     for kind in 0..5 {
@@ -68,21 +55,12 @@ pub fn run() {
             assert_eq!(table.owner(owner).unwrap().values(), Some(values));
             at = end;
         }
-        let mut wanted: Vec<_> = counts[kind]
-            .iter()
-            .step_by(127)
-            .map(|r| r.0)
-            .chain([0, u32::MAX])
-            .collect();
+        let mut wanted: Vec<_> = counts[kind].iter().step_by(127).map(|r| r.0).chain([0, u32::MAX]).collect();
         wanted.sort_unstable();
         wanted.dedup();
         let answers: Vec<_> = wanted
             .iter()
-            .map(|rva| {
-                counts[kind]
-                    .binary_search_by_key(rva, |r| r.0)
-                    .map_or(0, |i| counts[kind][i].1)
-            })
+            .map(|rva| counts[kind].binary_search_by_key(rva, |r| r.0).map_or(0, |i| counts[kind][i].1))
             .collect();
         assert_eq!(table.counts(&wanted), Some(answers));
     }

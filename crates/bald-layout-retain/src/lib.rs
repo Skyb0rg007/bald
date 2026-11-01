@@ -16,11 +16,7 @@ pub struct Prepared<'link> {
 
 impl<'link> Prepared<'link> {
     pub fn duplicate(&self, storage: &'link LinkStorage) -> Self {
-        Self {
-            bin: self.bin.duplicate(storage),
-            shape: self.shape.duplicate(),
-            jump_sites: self.jump_sites.clone(),
-        }
+        Self { bin: self.bin.duplicate(storage), shape: self.shape.duplicate(), jump_sites: self.jump_sites.clone() }
     }
 }
 
@@ -36,11 +32,7 @@ impl<'link> Retained<'link> {
     /// Copies carry no merge write plan, so the replaced layout's moves in:
     /// copying every placement again for the rare shrink retry of a thunked
     /// link cost more than preparing that retry from scratch.
-    pub fn take(
-        &mut self,
-        replaced: &mut Layout<'link>,
-        storage: &'link LinkStorage,
-    ) -> Option<Prepared<'link>> {
+    pub fn take(&mut self, replaced: &mut Layout<'link>, storage: &'link LinkStorage) -> Option<Prepared<'link>> {
         let mut prepared = match self.keep {
             true => self.prepared.as_ref()?.duplicate(storage),
             false => self.prepared.take()?,

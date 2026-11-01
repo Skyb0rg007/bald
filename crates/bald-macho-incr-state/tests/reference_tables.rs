@@ -13,28 +13,13 @@ fn object(name: &str, refs: &[&str], weak: &[&str]) -> ObjectState {
     }
 }
 fn import(name: &str) -> ImportState {
-    ImportState {
-        name: name.into(),
-        ordinal: 1,
-        weak: true,
-        stub: 16,
-        got: 32,
-        tlv: 0,
-        objc_stub: 0,
-        objc: None,
-    }
+    ImportState { name: name.into(), ordinal: 1, weak: true, stub: 16, got: 32, tlv: 0, objc_stub: 0, objc: None }
 }
 #[test]
 fn reference_runs_keep_legacy_bytes_order_duplicates_and_weak_flags() {
     let mut selector = import("_selector");
     selector.objc_stub = 16;
-    selector.objc = Some(ObjcSlot {
-        stub: 16,
-        selref: 32,
-        string: 48,
-        span: 16,
-        users: 1,
-    });
+    selector.objc = Some(ObjcSlot { stub: 16, selref: 32, string: 48, span: 16, users: 1 });
     let state = IncrState {
         optional_dylibs: vec![1],
         uuid: [9; 16],
@@ -57,17 +42,7 @@ fn reference_runs_keep_legacy_bytes_order_duplicates_and_weak_flags() {
         objects: vec![
             object(
                 "mixed.o",
-                &[
-                    "_z",
-                    "_weak",
-                    "_absent",
-                    "_a",
-                    "_selector",
-                    "_z",
-                    "_strong",
-                    "_weak",
-                    "_é",
-                ],
+                &["_z", "_weak", "_absent", "_a", "_selector", "_z", "_strong", "_weak", "_é"],
                 &["_weak"],
             ),
             object("empty.o", &[], &[]),
@@ -81,14 +56,8 @@ fn reference_runs_keep_legacy_bytes_order_duplicates_and_weak_flags() {
     assert_eq!(encoded, include_bytes!("legacy-state.bin"));
     let view = StateView::parse(&encoded).unwrap();
     assert_eq!(view.refs(0).collect::<Vec<_>>(), [1, 0, 1, 2]);
-    assert_eq!(
-        view.import_ref_strengths(0).collect::<Vec<_>>(),
-        [(2, true), (1, false), (2, true)]
-    );
-    assert_eq!(
-        view.import_ref_strengths(2).collect::<Vec<_>>(),
-        [(1, false), (2, false), (1, false)]
-    );
+    assert_eq!(view.import_ref_strengths(0).collect::<Vec<_>>(), [(2, true), (1, false), (2, true)]);
+    assert_eq!(view.import_ref_strengths(2).collect::<Vec<_>>(), [(1, false), (2, false), (1, false)]);
     assert_eq!(view.refs(3).collect::<Vec<_>>(), [2, 0]);
     for i in [1, 2, 4] {
         assert_eq!(view.refs(i).count(), 0);

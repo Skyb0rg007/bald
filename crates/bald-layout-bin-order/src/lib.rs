@@ -24,15 +24,7 @@ pub fn place_first(
     outsecs: &mut [OutputSection],
     incremental: bool,
 ) {
-    place(
-        wanted,
-        true,
-        files,
-        deletions,
-        (placements, outsecs),
-        incremental,
-        false,
-    );
+    place(wanted, true, files, deletions, (placements, outsecs), incremental, false);
 }
 
 /// Move the sections in `wanted` behind the rest of their output sections,
@@ -45,15 +37,7 @@ pub fn place_last(
     outsecs: &mut [OutputSection],
     incremental: bool,
 ) {
-    place(
-        wanted,
-        false,
-        files,
-        deletions,
-        (placements, outsecs),
-        incremental,
-        false,
-    );
+    place(wanted, false, files, deletions, (placements, outsecs), incremental, false);
 }
 
 /// Order LLD constructor arrays while retaining numeric priority precedence.
@@ -65,15 +49,7 @@ pub fn place_arrays(
     outsecs: &mut [OutputSection],
     incremental: bool,
 ) {
-    place(
-        wanted,
-        true,
-        files,
-        deletions,
-        (placements, outsecs),
-        incremental,
-        true,
-    );
+    place(wanted, true, files, deletions, (placements, outsecs), incremental, true);
 }
 
 fn place(
@@ -93,10 +69,7 @@ fn place(
             continue;
         };
         let name = outsecs[output_section].name.as_ref();
-        let array = matches!(
-            name,
-            b".init_array" | b".fini_array" | b".ctors" | b".dtors"
-        );
+        let array = matches!(name, b".init_array" | b".fini_array" | b".ctors" | b".dtors");
         if matches!(name, b".init" | b".fini") || array != arrays {
             continue;
         }
@@ -127,12 +100,7 @@ fn place(
         // exactly as it was.
         list.sort_by_key(|&(off, section)| {
             let requested = rank.get(&section).copied();
-            (
-                requested.is_none() == first,
-                requested.unwrap_or_default(),
-                off,
-                section,
-            )
+            (requested.is_none() == first, requested.unwrap_or_default(), off, section)
         });
         if arrays {
             list.sort_by_key(|&(_, section)| {
@@ -265,11 +233,7 @@ pub fn collect_call_graph(
             return;
         }
         let at = *index.entry((from, to)).or_insert_with(|| {
-            out.push(CallGraphEdge {
-                from,
-                to,
-                weight: 0,
-            });
+            out.push(CallGraphEdge { from, to, weight: 0 });
             out.len() - 1
         });
         out[at].weight = out[at].weight.saturating_add(weight);
@@ -282,20 +246,15 @@ pub fn collect_call_graph(
         for (fi, obj) in files.iter().enumerate() {
             for (si, symbol) in obj.symbols.iter().enumerate() {
                 if let Some(section) = obj.sym_real_section(si) {
-                    named_sections.insert(
-                        obj.sym_name(symbol),
-                        InputSectionId::from_usize_unchecked(fi, section.index()),
-                    );
+                    named_sections
+                        .insert(obj.sym_name(symbol), InputSectionId::from_usize_unchecked(fi, section.index()));
                 }
             }
         }
     }
     for edge in text_edges {
         let lookup = |name: &[u8]| named_sections.get(name).copied();
-        if let (Some(from), Some(to)) = (
-            lookup(edge.caller.as_bytes()),
-            lookup(edge.callee.as_bytes()),
-        ) {
+        if let (Some(from), Some(to)) = (lookup(edge.caller.as_bytes()), lookup(edge.callee.as_bytes())) {
             add(from, to, edge.weight);
         }
     }
@@ -309,66 +268,37 @@ pub fn collect_call_graph(
                     continue;
                 }
                 let counts = obj.section_bytes(idx)?;
-                ensure!(
-                    counts.len().is_multiple_of(8),
-                    "{}: truncated call-graph profile weight",
-                    obj.name
-                );
-                let Some((rel_idx, rel)) = obj.sections.iter().enumerate().find(|(_, r)| {
-                    matches!(r.sh_type, SHT_REL | SHT_RELA | SHT_CREL) && r.sh_info as usize == idx
-                }) else {
+                ensure!(counts.len().is_multiple_of(8), "{}: truncated call-graph profile weight", obj.name);
+                let Some((rel_idx, rel)) = obj
+                    .sections
+                    .iter()
+                    .enumerate()
+                    .find(|(_, r)| matches!(r.sh_type, SHT_REL | SHT_RELA | SHT_CREL) && r.sh_info as usize == idx)
+                else {
                     if !counts.is_empty() {
-                        diagnostics.warn(format_args!(
-                            "{}: call-graph profile has no relocation section",
-                            obj.name
-                        ));
+                        diagnostics.warn(format_args!("{}: call-graph profile has no relocation section", obj.name));
                     }
                     continue;
                 };
                 // ELF32 objects are normalized to ELF64 RELA by the input
                 // reader. Native ELF64 profiles normally use REL, even when
                 // the target's code relocations use RELA.
-                let decoded = if rel.sh_type == SHT_CREL {
-                    Some(obj.relas_for(idx)?)
-                } else {
-                    None
-                };
-                let raw = if decoded.is_none() {
-                    obj.section_bytes(rel_idx)?
-                } else {
-                    &[]
-                };
+                let decoded = if rel.sh_type == SHT_CREL { Some(obj.relas_for(idx)?) } else { None };
+                let raw = if decoded.is_none() { obj.section_bytes(rel_idx)? } else { &[] };
                 let stride = if rel.sh_type == SHT_REL { 16 } else { 24 };
                 let count_matches = match decoded {
-                    Some(rows) => {
-                        rows.len().is_multiple_of(2) && rows.len() / 2 == counts.len() / 8
-                    }
-                    None => {
-                        raw.len().is_multiple_of(2 * stride)
-                            && raw.len() / (2 * stride) == counts.len() / 8
-                    }
+                    Some(rows) => rows.len().is_multiple_of(2) && rows.len() / 2 == counts.len() / 8,
+                    None => raw.len().is_multiple_of(2 * stride) && raw.len() / (2 * stride) == counts.len() / 8,
                 };
-                ensure!(
-                    count_matches,
-                    "{}: call-graph profile relocation count does not match weights",
-                    obj.name
-                );
+                ensure!(count_matches, "{}: call-graph profile relocation count does not match weights", obj.name);
                 for (index, count) in counts.as_chunks::<8>().0.iter().enumerate() {
                     let (from_sym, to_sym) = if let Some(rows) = decoded {
-                        (
-                            rows.at(index * 2).sym() as usize,
-                            rows.at(index * 2 + 1).sym() as usize,
-                        )
+                        (rows.at(index * 2).sym() as usize, rows.at(index * 2 + 1).sym() as usize)
                     } else {
                         let pair = &raw[index * 2 * stride..(index + 1) * 2 * stride];
-                        let caller = FixedRecord::<16>::at(pair, 0)
-                            .context("call-graph caller relocation")?;
-                        let callee = FixedRecord::<16>::at(pair, stride)
-                            .context("call-graph callee relocation")?;
-                        (
-                            (caller.u64_le::<8>() >> 32) as usize,
-                            (callee.u64_le::<8>() >> 32) as usize,
-                        )
+                        let caller = FixedRecord::<16>::at(pair, 0).context("call-graph caller relocation")?;
+                        let callee = FixedRecord::<16>::at(pair, stride).context("call-graph callee relocation")?;
+                        ((caller.u64_le::<8>() >> 32) as usize, (callee.u64_le::<8>() >> 32) as usize)
                     };
                     ensure!(
                         from_sym < obj.symbols.len() && to_sym < obj.symbols.len(),
@@ -376,9 +306,7 @@ pub fn collect_call_graph(
                         obj.name
                     );
                     let weight = u64::from_le_bytes(*count);
-                    let (Some(from), Some(to)) =
-                        (section_of_sym(fi, from_sym), section_of_sym(fi, to_sym))
-                    else {
+                    let (Some(from), Some(to)) = (section_of_sym(fi, from_sym), section_of_sym(fi, to_sym)) else {
                         continue;
                     };
                     add(from, to, weight);
@@ -414,18 +342,14 @@ pub fn write_symbol_order(
             {
                 let key = InputSectionId::from_usize_unchecked(file_index, section.index());
                 if ordered.contains(&key) {
-                    by_section
-                        .entry(key)
-                        .or_default()
-                        .push(file.sym_name(symbol));
+                    by_section.entry(key).or_default().push(file.sym_name(symbol));
                 }
             }
         }
     }
     let mut out = std::io::BufWriter::new(
-        bald_output_io::create_artifact(path, output_transaction).map_err(|e| {
-            anyhow::anyhow!("cannot write --print-symbol-order {}: {e}", path.display())
-        })?,
+        bald_output_io::create_artifact(path, output_transaction)
+            .map_err(|e| anyhow::anyhow!("cannot write --print-symbol-order {}: {e}", path.display()))?,
     );
     for sec in order {
         let Some(names) = by_section.get(sec) else {
@@ -459,17 +383,11 @@ pub fn sort_commons(
             }
         }
     }
-    let rank: FxHashMap<&[u8], usize> = wanted
-        .iter()
-        .enumerate()
-        .rev()
-        .map(|(index, name)| (name.as_slice(), index))
-        .collect();
+    let rank: FxHashMap<&[u8], usize> =
+        wanted.iter().enumerate().rev().map(|(index, name)| (name.as_slice(), index)).collect();
     commons.sort_by_key(|&(id, _, _)| {
         (
-            rank.get(resolution.globals[id.index()].name)
-                .copied()
-                .unwrap_or(usize::MAX),
+            rank.get(resolution.globals[id.index()].name).copied().unwrap_or(usize::MAX),
             order.get(&id).copied().unwrap_or(usize::MAX),
         )
     });

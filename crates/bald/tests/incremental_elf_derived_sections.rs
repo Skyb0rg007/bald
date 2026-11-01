@@ -60,18 +60,13 @@ fn compressed_contributions_are_proved_after_output_name_mapping() {
                     dir,
                     "x86_64-linux-gnu",
                     "entry",
-                    &format!(
-                        ".text\n.globl entry\nentry: nop\n.section {name},\"\",@progbits\n.incbin \"payload\"\n"
-                    ),
+                    &format!(".text\n.globl entry\nentry: nop\n.section {name},\"\",@progbits\n.incbin \"payload\"\n"),
                     false,
                 );
                 pack(dir, archive);
                 let log = link(dir, &args, false);
                 if !archive {
-                    assert!(
-                        log.contains("patch-link"),
-                        "incremental={incremental} name={name}: {log}"
-                    );
+                    assert!(log.contains("patch-link"), "incremental={incremental} name={name}: {log}");
                 }
                 fresh_equal(dir, &args);
             }
@@ -84,14 +79,7 @@ fn gnu_property_payload_edits_rebuild_metadata_even_with_progbits_type() {
     for incremental in [false, true] {
         let temp = fixture();
         let dir = temp.path();
-        let mut args = vec![
-            "--no-fork",
-            "--threads=1",
-            "--stats",
-            "-e",
-            "entry",
-            "entry.o",
-        ];
+        let mut args = vec!["--no-fork", "--threads=1", "--stats", "-e", "entry", "entry.o"];
         if incremental {
             args.push("--incremental");
         }
@@ -127,9 +115,8 @@ fn progbits(dir: &std::path::Path, name: &[u8]) {
     let path = dir.join("entry.o");
     let mut bytes = std::fs::read(&path).unwrap();
     let view = bald_elf64_view::Elf64View::parse(&bytes).unwrap();
-    let index = (0..view.section_count())
-        .find(|&i| view.section(i).and_then(|s| view.section_name(s)) == Some(name))
-        .unwrap();
+    let index =
+        (0..view.section_count()).find(|&i| view.section(i).and_then(|s| view.section_name(s)) == Some(name)).unwrap();
     let table = u64::from_le_bytes(bytes[40..48].try_into().unwrap()) as usize;
     bytes[table + index * 64 + 4..table + index * 64 + 8].copy_from_slice(&1u32.to_le_bytes());
     std::fs::write(path, bytes).unwrap();
@@ -141,14 +128,7 @@ fn riscv_attribute_edits_rebuild_metadata_even_with_progbits_type() {
         let temp = fixture();
         let dir = temp.path();
         std::fs::write(dir.join("entry.s"), ".text\n.globl entry\nentry: ret\n").unwrap();
-        let mut args = vec![
-            "--no-fork",
-            "--threads=1",
-            "--stats",
-            "-e",
-            "entry",
-            "entry.o",
-        ];
+        let mut args = vec!["--no-fork", "--threads=1", "--stats", "-e", "entry", "entry.o"];
         if incremental {
             args.push("--incremental");
         }
@@ -172,11 +152,7 @@ fn riscv_attribute_edits_rebuild_metadata_even_with_progbits_type() {
 
 fn pack(dir: &std::path::Path, archive: bool) {
     if archive {
-        checked(
-            Command::new("llvm-ar")
-                .current_dir(dir)
-                .args(["rcs", "libentry.a", "entry.o"]),
-        );
+        checked(Command::new("llvm-ar").current_dir(dir).args(["rcs", "libentry.a", "entry.o"]));
     }
 }
 
@@ -186,20 +162,9 @@ fn gdb_index_ranges_follow_mapped_debug_inputs() {
         for name in [".gnu.linkonce.wi.unit", ".payload"] {
             let temp = fixture();
             let dir = temp.path();
-            std::fs::write(
-                dir.join("layout.ld"),
-                "SECTIONS { .text : { *(.text) } .debug_info : { *(.payload) } }",
-            )
-            .unwrap();
-            let mut args = vec![
-                "--no-fork",
-                "--threads=1",
-                "--stats",
-                "--gdb-index",
-                "-e",
-                "entry",
-                "entry.o",
-            ];
+            std::fs::write(dir.join("layout.ld"), "SECTIONS { .text : { *(.text) } .debug_info : { *(.payload) } }")
+                .unwrap();
+            let mut args = vec!["--no-fork", "--threads=1", "--stats", "--gdb-index", "-e", "entry", "entry.o"];
             if incremental {
                 args.push("--incremental");
             }

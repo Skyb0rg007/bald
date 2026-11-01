@@ -11,10 +11,7 @@ fn main() {
     let count: usize = count.parse().unwrap();
     let functions = if mode.ends_with("-many") { 1024 } else { 1 };
     let mode = mode.strip_suffix("-many").unwrap_or(mode);
-    assert!(matches!(
-        mode,
-        "data" | "wide" | "sparse" | "none" | "types" | "unordered"
-    ));
+    assert!(matches!(mode, "data" | "wide" | "sparse" | "none" | "types" | "unordered"));
     let iterations: usize = args.get(2).map(|s| s.parse().unwrap()).unwrap_or(10);
     let mut bytes = vec![0]; // No locals.
     let mut rows = Vec::new();
@@ -73,10 +70,7 @@ fn main() {
         Wide::finish(all_rows)
     } else {
         Narrow::finish(
-            all_rows
-                .iter()
-                .map(|r| Narrow::encode(r.kind, r.offset as u32, r.index, r.addend).unwrap())
-                .collect(),
+            all_rows.iter().map(|r| Narrow::encode(r.kind, r.offset as u32, r.index, r.addend).unwrap()).collect(),
         )
     };
     let mut object = Object {
@@ -90,14 +84,9 @@ fn main() {
     check_code_relocations(&mut object).unwrap();
     assert_eq!(object.code_data_refs, vec![expected; functions]);
     assert_eq!(object.code_element_refs, vec![Vec::new(); functions]);
-    let fingerprint = object
-        .code_data_refs
-        .iter()
-        .flatten()
-        .fold(0u64, |h, &(offset, index)| {
-            h.wrapping_mul(31)
-                .wrapping_add(offset as u64)
-                .wrapping_add(index as u64)
+    let fingerprint =
+        object.code_data_refs.iter().flatten().fold(0u64, |h, &(offset, index)| {
+            h.wrapping_mul(31).wrapping_add(offset as u64).wrapping_add(index as u64)
         });
     let start = Instant::now();
     for _ in 0..iterations {

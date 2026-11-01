@@ -48,9 +48,7 @@ fn physical_prefix_rebase_retains_logical_queries_and_default_rodata_offsets() {
             output(b".probe", 0x500000, 0xa00000, 0x601000, Some(2)),
             output(b".tail", 0x600000, 0xb00000, 0x701000, Some(3)),
         ]);
-        let order = (0..sections.len())
-            .map(OutputSectionId::from_usize_unchecked)
-            .collect::<Vec<_>>();
+        let order = (0..sections.len()).map(OutputSectionId::from_usize_unchecked).collect::<Vec<_>>();
         let mut headers = [Phdr {
             p_type: 1,
             p_flags: 5,
@@ -62,39 +60,16 @@ fn physical_prefix_rebase_retains_logical_queries_and_default_rodata_offsets() {
             p_align: 4096,
         }];
         let mut file_end = 0x701001;
-        apply_at_padding(
-            &script,
-            &mut sections,
-            &order,
-            &[],
-            &mut headers,
-            &mut file_end,
-        )
-        .unwrap();
+        apply_at_padding(&script, &mut sections, &order, &[], &mut headers, &mut file_end).unwrap();
         assert_eq!(sections[0].offset, FileOffset::new(4096));
         assert_eq!(sections[0].lma, Lma::new(0x400000));
         if rodata {
-            assert_eq!(
-                (sections[1].offset.get(), sections[1].lma.get()),
-                (8192, 0x401000)
-            );
+            assert_eq!((sections[1].offset.get(), sections[1].lma.get()), (8192, 0x401000));
         }
         let probe = sections.len() - 2;
-        assert_eq!(
-            (sections[probe].offset.get(), sections[probe].lma.get()),
-            (0x101000, 0xa00000)
-        );
-        assert_eq!(
-            (
-                sections[probe + 1].offset.get(),
-                sections[probe + 1].lma.get()
-            ),
-            (0x201000, 0xb00000)
-        );
-        assert_eq!(
-            (headers[0].p_filesz, headers[0].p_memsz),
-            (0x200001, 0x200001)
-        );
+        assert_eq!((sections[probe].offset.get(), sections[probe].lma.get()), (0x101000, 0xa00000));
+        assert_eq!((sections[probe + 1].offset.get(), sections[probe + 1].lma.get()), (0x201000, 0xb00000));
+        assert_eq!((headers[0].p_filesz, headers[0].p_memsz), (0x200001, 0x200001));
         assert_eq!(file_end, 0x201001);
     }
 }

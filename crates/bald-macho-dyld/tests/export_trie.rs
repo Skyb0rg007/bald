@@ -46,31 +46,15 @@ fn shared_prefixes_and_uleb_boundaries_round_trip() {
     let mut exports = Vec::new();
     let mut expected = BTreeMap::new();
     // Includes names which are themselves prefixes of other names.
-    let names: Vec<Vec<u8>> = (0..3000)
-        .map(|i| format!("_export{i}").into_bytes())
-        .collect();
+    let names: Vec<Vec<u8>> = (0..3000).map(|i| format!("_export{i}").into_bytes()).collect();
     for (i, name) in names.iter().enumerate() {
         let addr = addresses[i % addresses.len()];
         let weak = i % 2 == 0;
         expected.insert(
             name.clone(),
-            (
-                if weak {
-                    EXPORT_SYMBOL_FLAGS_WEAK_DEFINITION
-                } else {
-                    EXPORT_SYMBOL_FLAGS_KIND_REGULAR
-                },
-                addr,
-            ),
+            (if weak { EXPORT_SYMBOL_FLAGS_WEAK_DEFINITION } else { EXPORT_SYMBOL_FLAGS_KIND_REGULAR }, addr),
         );
-        exports.push(Export {
-            name,
-            addr,
-            weak,
-            thread_local: false,
-            absolute: false,
-            reexport: None,
-        });
+        exports.push(Export { name, addr, weak, thread_local: false, absolute: false, reexport: None });
     }
     exports.reverse();
     let blob = encode_exports(exports);

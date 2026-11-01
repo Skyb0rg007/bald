@@ -10,13 +10,7 @@ fn icf_reports_repeat_after_unchanged_and_data_only_edits() {
         return;
     }
     let mut t = TestDir::new();
-    let flags = [
-        "--no-fork",
-        "--threads=1",
-        "--stats",
-        "--icf=all",
-        "--print-icf-sections",
-    ];
+    let flags = ["--no-fork", "--threads=1", "--stats", "--icf=all", "--print-icf-sections"];
     let mut expected = None;
     for value in [1, 1, 2, 2] {
         t.objects.clear();
@@ -32,16 +26,9 @@ fn icf_reports_repeat_after_unchanged_and_data_only_edits() {
         );
         for _ in 0..2 {
             let (_, output) = t.link(&flags);
-            assert!(
-                output.status.success(),
-                "{}",
-                String::from_utf8_lossy(&output.stderr)
-            );
+            assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
             let report = String::from_utf8(output.stdout).unwrap();
-            assert!(
-                report.contains("removing identical section"),
-                "missing ICF report: {report}"
-            );
+            assert!(report.contains("removing identical section"), "missing ICF report: {report}");
             assert_eq!(expected.get_or_insert_with(|| report.clone()), &report);
             assert!(!String::from_utf8_lossy(&output.stderr).contains("null-link:"));
         }

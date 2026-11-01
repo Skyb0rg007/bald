@@ -17,22 +17,20 @@ pub const DIGEST_LEN: usize = 20;
 pub type DigestPartial = [[u8; 16]; DIGEST_LANES];
 
 const AES_SBOX: [u8; 256] = [
-    0x63, 0x7c, 0x77, 0x7b, 0xf2, 0x6b, 0x6f, 0xc5, 0x30, 0x01, 0x67, 0x2b, 0xfe, 0xd7, 0xab, 0x76,
-    0xca, 0x82, 0xc9, 0x7d, 0xfa, 0x59, 0x47, 0xf0, 0xad, 0xd4, 0xa2, 0xaf, 0x9c, 0xa4, 0x72, 0xc0,
-    0xb7, 0xfd, 0x93, 0x26, 0x36, 0x3f, 0xf7, 0xcc, 0x34, 0xa5, 0xe5, 0xf1, 0x71, 0xd8, 0x31, 0x15,
-    0x04, 0xc7, 0x23, 0xc3, 0x18, 0x96, 0x05, 0x9a, 0x07, 0x12, 0x80, 0xe2, 0xeb, 0x27, 0xb2, 0x75,
-    0x09, 0x83, 0x2c, 0x1a, 0x1b, 0x6e, 0x5a, 0xa0, 0x52, 0x3b, 0xd6, 0xb3, 0x29, 0xe3, 0x2f, 0x84,
-    0x53, 0xd1, 0x00, 0xed, 0x20, 0xfc, 0xb1, 0x5b, 0x6a, 0xcb, 0xbe, 0x39, 0x4a, 0x4c, 0x58, 0xcf,
-    0xd0, 0xef, 0xaa, 0xfb, 0x43, 0x4d, 0x33, 0x85, 0x45, 0xf9, 0x02, 0x7f, 0x50, 0x3c, 0x9f, 0xa8,
-    0x51, 0xa3, 0x40, 0x8f, 0x92, 0x9d, 0x38, 0xf5, 0xbc, 0xb6, 0xda, 0x21, 0x10, 0xff, 0xf3, 0xd2,
-    0xcd, 0x0c, 0x13, 0xec, 0x5f, 0x97, 0x44, 0x17, 0xc4, 0xa7, 0x7e, 0x3d, 0x64, 0x5d, 0x19, 0x73,
-    0x60, 0x81, 0x4f, 0xdc, 0x22, 0x2a, 0x90, 0x88, 0x46, 0xee, 0xb8, 0x14, 0xde, 0x5e, 0x0b, 0xdb,
-    0xe0, 0x32, 0x3a, 0x0a, 0x49, 0x06, 0x24, 0x5c, 0xc2, 0xd3, 0xac, 0x62, 0x91, 0x95, 0xe4, 0x79,
-    0xe7, 0xc8, 0x37, 0x6d, 0x8d, 0xd5, 0x4e, 0xa9, 0x6c, 0x56, 0xf4, 0xea, 0x65, 0x7a, 0xae, 0x08,
-    0xba, 0x78, 0x25, 0x2e, 0x1c, 0xa6, 0xb4, 0xc6, 0xe8, 0xdd, 0x74, 0x1f, 0x4b, 0xbd, 0x8b, 0x8a,
-    0x70, 0x3e, 0xb5, 0x66, 0x48, 0x03, 0xf6, 0x0e, 0x61, 0x35, 0x57, 0xb9, 0x86, 0xc1, 0x1d, 0x9e,
-    0xe1, 0xf8, 0x98, 0x11, 0x69, 0xd9, 0x8e, 0x94, 0x9b, 0x1e, 0x87, 0xe9, 0xce, 0x55, 0x28, 0xdf,
-    0x8c, 0xa1, 0x89, 0x0d, 0xbf, 0xe6, 0x42, 0x68, 0x41, 0x99, 0x2d, 0x0f, 0xb0, 0x54, 0xbb, 0x16,
+    0x63, 0x7c, 0x77, 0x7b, 0xf2, 0x6b, 0x6f, 0xc5, 0x30, 0x01, 0x67, 0x2b, 0xfe, 0xd7, 0xab, 0x76, 0xca, 0x82, 0xc9,
+    0x7d, 0xfa, 0x59, 0x47, 0xf0, 0xad, 0xd4, 0xa2, 0xaf, 0x9c, 0xa4, 0x72, 0xc0, 0xb7, 0xfd, 0x93, 0x26, 0x36, 0x3f,
+    0xf7, 0xcc, 0x34, 0xa5, 0xe5, 0xf1, 0x71, 0xd8, 0x31, 0x15, 0x04, 0xc7, 0x23, 0xc3, 0x18, 0x96, 0x05, 0x9a, 0x07,
+    0x12, 0x80, 0xe2, 0xeb, 0x27, 0xb2, 0x75, 0x09, 0x83, 0x2c, 0x1a, 0x1b, 0x6e, 0x5a, 0xa0, 0x52, 0x3b, 0xd6, 0xb3,
+    0x29, 0xe3, 0x2f, 0x84, 0x53, 0xd1, 0x00, 0xed, 0x20, 0xfc, 0xb1, 0x5b, 0x6a, 0xcb, 0xbe, 0x39, 0x4a, 0x4c, 0x58,
+    0xcf, 0xd0, 0xef, 0xaa, 0xfb, 0x43, 0x4d, 0x33, 0x85, 0x45, 0xf9, 0x02, 0x7f, 0x50, 0x3c, 0x9f, 0xa8, 0x51, 0xa3,
+    0x40, 0x8f, 0x92, 0x9d, 0x38, 0xf5, 0xbc, 0xb6, 0xda, 0x21, 0x10, 0xff, 0xf3, 0xd2, 0xcd, 0x0c, 0x13, 0xec, 0x5f,
+    0x97, 0x44, 0x17, 0xc4, 0xa7, 0x7e, 0x3d, 0x64, 0x5d, 0x19, 0x73, 0x60, 0x81, 0x4f, 0xdc, 0x22, 0x2a, 0x90, 0x88,
+    0x46, 0xee, 0xb8, 0x14, 0xde, 0x5e, 0x0b, 0xdb, 0xe0, 0x32, 0x3a, 0x0a, 0x49, 0x06, 0x24, 0x5c, 0xc2, 0xd3, 0xac,
+    0x62, 0x91, 0x95, 0xe4, 0x79, 0xe7, 0xc8, 0x37, 0x6d, 0x8d, 0xd5, 0x4e, 0xa9, 0x6c, 0x56, 0xf4, 0xea, 0x65, 0x7a,
+    0xae, 0x08, 0xba, 0x78, 0x25, 0x2e, 0x1c, 0xa6, 0xb4, 0xc6, 0xe8, 0xdd, 0x74, 0x1f, 0x4b, 0xbd, 0x8b, 0x8a, 0x70,
+    0x3e, 0xb5, 0x66, 0x48, 0x03, 0xf6, 0x0e, 0x61, 0x35, 0x57, 0xb9, 0x86, 0xc1, 0x1d, 0x9e, 0xe1, 0xf8, 0x98, 0x11,
+    0x69, 0xd9, 0x8e, 0x94, 0x9b, 0x1e, 0x87, 0xe9, 0xce, 0x55, 0x28, 0xdf, 0x8c, 0xa1, 0x89, 0x0d, 0xbf, 0xe6, 0x42,
+    0x68, 0x41, 0x99, 0x2d, 0x0f, 0xb0, 0x54, 0xbb, 0x16,
 ];
 
 #[inline]
@@ -145,10 +143,7 @@ pub unsafe fn digest_chunk_aes(ci: usize, chunk: &[u8]) -> DigestPartial {
 pub fn digest_chunk_partial(ci: usize, chunk: &[u8]) -> DigestPartial {
     #[cfg(target_arch = "x86_64")]
     // Short buffers do not amortize the wider loop's feature checks and setup.
-    if chunk.len() >= 1024
-        && bald_x86_features::has_avx2()
-        && std::arch::is_x86_feature_detected!("vaes")
-    {
+    if chunk.len() >= 1024 && bald_x86_features::has_avx2() && std::arch::is_x86_feature_detected!("vaes") {
         // SAFETY: runtime detection proves VAES and OS-enabled YMM state.
         return unsafe { digest_x86::digest_chunk_vaes(ci, chunk) };
     }
@@ -178,10 +173,7 @@ pub fn digest_partials(data: &[u8], from: usize, to: usize) -> Vec<DigestPartial
 }
 
 pub fn digest_partials_from(data: &[u8], first_chunk: usize) -> Vec<DigestPartial> {
-    data.par_chunks(DIGEST_CHUNK)
-        .enumerate()
-        .map(|(k, chunk)| digest_chunk_partial(first_chunk + k, chunk))
-        .collect()
+    data.par_chunks(DIGEST_CHUNK).enumerate().map(|(k, chunk)| digest_chunk_partial(first_chunk + k, chunk)).collect()
 }
 
 #[inline]
@@ -192,24 +184,16 @@ fn digest_avalanche(mut x: u64) -> u64 {
 }
 
 pub fn digest_finish(partials: &[DigestPartial], len: usize) -> [u8; DIGEST_LEN] {
-    let mut h = [
-        0x243f_6a88_85a3_08d3u64,
-        0x1319_8a2e_0370_7344,
-        0xa409_3822_299f_31d0,
-    ];
+    let mut h = [0x243f_6a88_85a3_08d3u64, 0x1319_8a2e_0370_7344, 0xa409_3822_299f_31d0];
     for (ci, p) in partials.iter().enumerate() {
         for (lane, lane_hash) in p.iter().enumerate() {
             let tag = ((ci as u64) << 32) ^ (lane as u64).wrapping_mul(0x9e37_79b9_7f4a_7c15);
             let lo = u64::from_le_bytes(lane_hash[..8].try_into().unwrap()) ^ tag;
             let hi = u64::from_le_bytes(lane_hash[8..].try_into().unwrap()) ^ tag.rotate_left(29);
             let d = lane % 3;
-            h[d] = (h[d] ^ digest_avalanche(lo))
-                .wrapping_mul(DIGEST_PRIME64)
-                .rotate_left(17);
+            h[d] = (h[d] ^ digest_avalanche(lo)).wrapping_mul(DIGEST_PRIME64).rotate_left(17);
             let e = (d + 1) % 3;
-            h[e] = (h[e] ^ digest_avalanche(hi))
-                .wrapping_mul(DIGEST_PRIME64)
-                .rotate_left(23);
+            h[e] = (h[e] ^ digest_avalanche(hi)).wrapping_mul(DIGEST_PRIME64).rotate_left(23);
         }
     }
     let all = h[0] ^ h[1].rotate_left(21) ^ h[2].rotate_left(43) ^ len as u64;
@@ -353,11 +337,7 @@ pub fn digest_updating(
 ) -> Option<[u8; DIGEST_LEN]> {
     (partials.len() == old_len.div_ceil(DIGEST_CHUNK)).then_some(())?;
     let count = len.div_ceil(DIGEST_CHUNK);
-    let resized = if old_len == len {
-        count
-    } else {
-        old_len.min(len) / DIGEST_CHUNK
-    };
+    let resized = if old_len == len { count } else { old_len.min(len) / DIGEST_CHUNK };
     let mut chunks: Vec<usize> = (dirty.iter())
         .filter(|range| range.start < range.end)
         .flat_map(|range| range.start / DIGEST_CHUNK..range.end.div_ceil(DIGEST_CHUNK))
@@ -383,9 +363,7 @@ mod digest_tests {
     fn digest_chunk_aes_matches_scalar() {
         if bald_x86_features::has_aes() {
             for &len in &[0, 1, 3, 4, 7, 31, 32, 33, 127, 1024, 1 << 20] {
-                let data: Vec<u8> = (0..len)
-                    .map(|i| (i as u8).wrapping_mul(37).wrapping_add(11))
-                    .collect();
+                let data: Vec<u8> = (0..len).map(|i| (i as u8).wrapping_mul(37).wrapping_add(11)).collect();
                 for &ci in &[0, 1, 47, usize::MAX >> 4] {
                     // SAFETY: guarded by the runtime AES-NI test.
                     let vector = unsafe { digest_chunk_aes(ci, &data) };
@@ -398,9 +376,7 @@ mod digest_tests {
     #[test]
     fn digest_partial_splice_matches_whole_file() {
         let len = DIGEST_CHUNK * 3 + 117;
-        let data: Vec<u8> = (0..len)
-            .map(|i| (i as u8).wrapping_mul(53).wrapping_add((i >> 9) as u8))
-            .collect();
+        let data: Vec<u8> = (0..len).map(|i| (i as u8).wrapping_mul(53).wrapping_add((i >> 9) as u8)).collect();
         let all = digest_partials(&data, 0, data.len().div_ceil(DIGEST_CHUNK));
         let mut spliced = digest_partials(&data, 0, 1);
         spliced.extend(digest_partials(&data, 1, 3));
@@ -413,18 +389,13 @@ mod digest_tests {
     fn digest_unaligned_tail_splice_matches_whole_file() {
         let len = DIGEST_CHUNK * 4 + 117;
         let split = DIGEST_CHUNK * 2 + 193;
-        let data: Vec<u8> = (0..len)
-            .map(|i| (i as u8).wrapping_mul(71).wrapping_add((i >> 7) as u8))
-            .collect();
+        let data: Vec<u8> = (0..len).map(|i| (i as u8).wrapping_mul(71).wrapping_add((i >> 7) as u8)).collect();
         let boundary = split / DIGEST_CHUNK;
         let tail_chunk = split.div_ceil(DIGEST_CHUNK);
         let mut spliced = digest_partials(&data, 0, 1);
         spliced.extend(digest_partials(&data[..split], 1, boundary));
         spliced.extend(digest_partials(&data, boundary, tail_chunk));
-        spliced.extend(digest_partials_from(
-            &data[tail_chunk * DIGEST_CHUNK..],
-            tail_chunk,
-        ));
+        spliced.extend(digest_partials_from(&data[tail_chunk * DIGEST_CHUNK..], tail_chunk));
         let all = digest_partials(&data, 0, data.len().div_ceil(DIGEST_CHUNK));
         assert_eq!(spliced, all);
         assert_eq!(digest_finish(&spliced, data.len()), build_id_digest(&data));
@@ -462,20 +433,13 @@ mod digest_tests {
     }
 
     fn sample(len: usize, salt: u8) -> Vec<u8> {
-        (0..len)
-            .map(|i| (i as u8).wrapping_mul(31) ^ salt)
-            .collect()
+        (0..len).map(|i| (i as u8).wrapping_mul(31) ^ salt).collect()
     }
 
     #[test]
     fn digest_parts_is_the_digest_of_their_concatenation() {
         let data = sample(DIGEST_CHUNK * 3 + 77, 5);
-        for cuts in [
-            vec![],
-            vec![0],
-            vec![10, DIGEST_CHUNK],
-            vec![DIGEST_CHUNK * 2, DIGEST_CHUNK * 3 + 77],
-        ] {
+        for cuts in [vec![], vec![0], vec![10, DIGEST_CHUNK], vec![DIGEST_CHUNK * 2, DIGEST_CHUNK * 3 + 77]] {
             let mut parts = Vec::new();
             let mut at = 0;
             for cut in cuts {
@@ -495,24 +459,15 @@ mod digest_tests {
         data[at.clone()].fill(0);
         let mut partials = partials_zeroing(&data, 0..0);
         data[at.clone()].fill(0xa5);
-        assert_eq!(
-            digest_rewritten(&mut partials, &data, at),
-            build_id_digest(&data)
-        );
+        assert_eq!(digest_rewritten(&mut partials, &data, at), build_id_digest(&data));
     }
 
     #[test]
     fn digest_updating_rereads_only_what_changed() {
         let old = sample(DIGEST_CHUNK * 4 + 100, 2);
         for (len, dirty) in [
-            (
-                old.len(),
-                vec![5..9, DIGEST_CHUNK * 3..DIGEST_CHUNK * 3 + 1],
-            ),
-            (
-                old.len() + DIGEST_CHUNK + 3,
-                vec![3..4, DIGEST_CHUNK + 1..DIGEST_CHUNK + 2],
-            ),
+            (old.len(), vec![5..9, DIGEST_CHUNK * 3..DIGEST_CHUNK * 3 + 1]),
+            (old.len() + DIGEST_CHUNK + 3, vec![3..4, DIGEST_CHUNK + 1..DIGEST_CHUNK + 2]),
             (DIGEST_CHUNK * 2 + 5, vec![]),
             (old.len(), vec![]),
         ] {
@@ -533,21 +488,11 @@ mod digest_tests {
             assert_eq!(digest, Some(build_id_digest(&new)));
             assert_eq!(partials, partials_zeroing(&new, 0..0));
             let unchanged = old.len().min(len) / DIGEST_CHUNK;
-            let at_most = dirty.len() * 2 + len.div_ceil(DIGEST_CHUNK)
-                - unchanged.min(len.div_ceil(DIGEST_CHUNK));
+            let at_most = dirty.len() * 2 + len.div_ceil(DIGEST_CHUNK) - unchanged.min(len.div_ceil(DIGEST_CHUNK));
             assert!(reads.into_inner() <= at_most.min(len.div_ceil(DIGEST_CHUNK)));
         }
         // Partials of some other length prove nothing.
         let mut partials = partials_zeroing(&old, 0..0);
-        assert_eq!(
-            digest_updating(
-                &mut partials,
-                old.len() + DIGEST_CHUNK,
-                old.len(),
-                &[],
-                |_, _| true
-            ),
-            None
-        );
+        assert_eq!(digest_updating(&mut partials, old.len() + DIGEST_CHUNK, old.len(), &[], |_, _| true), None);
     }
 }

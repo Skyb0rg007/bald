@@ -12,19 +12,11 @@ fn combined_and_legacy_queries_preserve_body_current_previous_and_self_assignmen
     let dot = |id| SymbolSection::BodyDot(SectionRef::Output(id));
     let relative = |id| SymbolSection::Section(SectionRef::Output(id));
     let values = FxHashMap::from_iter([(b"current".to_vec(), 7), (b"absolute".to_vec(), 8)]);
-    let sections = FxHashMap::from_iter([
-        (b"current".to_vec(), dot(2)),
-        (b"absolute".to_vec(), SymbolSection::Absolute),
-    ]);
+    let sections =
+        FxHashMap::from_iter([(b"current".to_vec(), dot(2)), (b"absolute".to_vec(), SymbolSection::Absolute)]);
     let body = FxHashMap::from_iter([(b"current".to_vec(), (9, relative(1)))]);
-    let previous = FxHashMap::from_iter([
-        (b"forward".to_vec(), dot(3)),
-        (b"priority".to_vec(), dot(4)),
-    ]);
-    let objects = FxHashMap::from_iter([(
-        b"priority".to_vec(),
-        ObjSym::Output(OutputSectionId::from_u32(5), 0),
-    )]);
+    let previous = FxHashMap::from_iter([(b"forward".to_vec(), dot(3)), (b"priority".to_vec(), dot(4))]);
+    let objects = FxHashMap::from_iter([(b"priority".to_vec(), ObjSym::Output(OutputSectionId::from_u32(5), 0))]);
     let mut env = LayoutEnv {
         relocatable: false,
         assignment: None,
@@ -34,10 +26,7 @@ fn combined_and_legacy_queries_preserve_body_current_previous_and_self_assignmen
         dot_section: None,
         syms: &values,
         sym_sections: &sections,
-        previous: Some(ScriptSymbols {
-            values: &FxHashMap::default(),
-            sections: &previous,
-        }),
+        previous: Some(ScriptSymbols { values: &FxHashMap::default(), sections: &previous }),
         asserts: None,
         body: &body,
         outsecs: &[],
@@ -54,43 +43,24 @@ fn combined_and_legacy_queries_preserve_body_current_previous_and_self_assignmen
         empty: &EmptySections::default(),
     };
     for (name, expected) in [
-        (
-            b"current".as_slice(),
-            (Some(SectionRef::Output(1)), SymbolOrigin::Ordinary),
-        ),
+        (b"current".as_slice(), (Some(SectionRef::Output(1)), SymbolOrigin::Ordinary)),
         (b"absolute".as_slice(), (None, SymbolOrigin::Ordinary)),
-        (
-            b"forward".as_slice(),
-            (Some(SectionRef::Output(3)), SymbolOrigin::Dot),
-        ),
-        (
-            b"priority".as_slice(),
-            (Some(SectionRef::Output(4)), SymbolOrigin::Dot),
-        ),
+        (b"forward".as_slice(), (Some(SectionRef::Output(3)), SymbolOrigin::Dot)),
+        (b"priority".as_slice(), (Some(SectionRef::Output(4)), SymbolOrigin::Dot)),
         (b"absent".as_slice(), (None, SymbolOrigin::Ordinary)),
     ] {
         assert_eq!(env.symbol_provenance(name), expected);
         assert_eq!(
             (
                 env.symbol_section(name),
-                if env.symbol_from_dot(name) {
-                    SymbolOrigin::Dot
-                } else {
-                    SymbolOrigin::Ordinary
-                }
+                if env.symbol_from_dot(name) { SymbolOrigin::Dot } else { SymbolOrigin::Ordinary }
             ),
             expected
         );
     }
     env.assignment = Some(b"priority");
-    assert_eq!(
-        env.symbol_provenance(b"priority"),
-        (Some(SectionRef::Output(5)), SymbolOrigin::Ordinary)
-    );
+    assert_eq!(env.symbol_provenance(b"priority"), (Some(SectionRef::Output(5)), SymbolOrigin::Ordinary));
     let empty_objects = FxHashMap::default();
     env.objsyms = &empty_objects;
-    assert_eq!(
-        env.symbol_provenance(b"priority"),
-        (Some(SectionRef::Output(4)), SymbolOrigin::Dot)
-    );
+    assert_eq!(env.symbol_provenance(b"priority"), (Some(SectionRef::Output(4)), SymbolOrigin::Dot));
 }

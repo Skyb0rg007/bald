@@ -4,9 +4,8 @@
 
 use bald_elf_replace_elf::{DYN_SIZE, Dyn, Elf, Rela, STV_DEFAULT, Symbol, string, u32_at, u64_at};
 use bald_elf_types::{
-    DT_NULL, DT_RELA, DT_RELACOUNT, DT_RELASZ, DT_RELR, ET_DYN, PT_DYNAMIC, PT_GNU_EH_FRAME,
-    PT_LOAD, PT_NULL, PT_TLS, R_X86_64_GLOB_DAT, R_X86_64_JUMP_SLOT, SHN_UNDEF, SHT_DYNSYM,
-    SHT_RELA, SHT_SYMTAB, STB_LOCAL,
+    DT_NULL, DT_RELA, DT_RELACOUNT, DT_RELASZ, DT_RELR, ET_DYN, PT_DYNAMIC, PT_GNU_EH_FRAME, PT_LOAD, PT_NULL, PT_TLS,
+    R_X86_64_GLOB_DAT, R_X86_64_JUMP_SLOT, SHN_UNDEF, SHT_DYNSYM, SHT_RELA, SHT_SYMTAB, STB_LOCAL,
 };
 use rustc_hash::{FxHashMap, FxHashSet};
 use std::sync::OnceLock;
@@ -47,10 +46,7 @@ pub struct Dynamic {
 
 impl Dynamic {
     pub fn get(&self, tag: u64) -> Option<(u64, u64)> {
-        self.entries
-            .iter()
-            .find(|(_, entry)| entry.tag == tag)
-            .map(|&(at, entry)| (at, entry.value))
+        self.entries.iter().find(|(_, entry)| entry.tag == tag).map(|&(at, entry)| (at, entry.value))
     }
 }
 
@@ -82,10 +78,7 @@ impl<'a> Image<'a> {
                 let mut at = segment.offset;
                 while at + DYN_SIZE as u64 <= segment.offset + segment.filesz {
                     let field = usize::try_from(at).ok()?;
-                    let entry = Dyn {
-                        tag: u64_at(data, field)?,
-                        value: u64_at(data, field + 8)?,
-                    };
+                    let entry = Dyn { tag: u64_at(data, field)?, value: u64_at(data, field + 8)? };
                     if entry.tag == DT_NULL as u64 {
                         break;
                     }
@@ -97,36 +90,21 @@ impl<'a> Image<'a> {
             .map(|dynamic| dynamic.ok_or("the dynamic section is malformed"))
             .transpose()?;
         if dynamic.as_ref().is_some_and(|d| {
-            d.get(DT_RELR as u64).is_some()
-                || d.get(0x6000000f).is_some()
-                || d.get(0x60000011).is_some()
+            d.get(DT_RELR as u64).is_some() || d.get(0x6000000f).is_some() || d.get(0x60000011).is_some()
         }) {
             return Err("packed dynamic relocations are not re-placed".into());
         }
         let ibt = elf
             .find(b".note.gnu.property")
             .and_then(|i| {
-                bald_elf_types::parse_gnu_properties(
-                    elf.bytes(i)?,
-                    false,
-                    false,
-                    elf.sections[i].align,
-                    |_| true,
-                )
-                .ok()
+                bald_elf_types::parse_gnu_properties(elf.bytes(i)?, false, false, elf.sections[i].align, |_| true).ok()
             })
-            .is_some_and(|properties| {
-                properties
-                    .iter()
-                    .any(|&(kind, value)| kind == 0xc0000002 && value & 1 != 0)
-            });
-        let tls = (elf.segments.iter())
-            .find(|s| s.kind == bald_elf_types::PT_TLS)
-            .map(|s| Tls {
-                start: s.vaddr,
-                initialized: s.vaddr + s.filesz,
-                end: s.vaddr + s.memsz.next_multiple_of(s.align.max(1)),
-            });
+            .is_some_and(|properties| properties.iter().any(|&(kind, value)| kind == 0xc0000002 && value & 1 != 0));
+        let tls = (elf.segments.iter()).find(|s| s.kind == bald_elf_types::PT_TLS).map(|s| Tls {
+            start: s.vaddr,
+            initialized: s.vaddr + s.filesz,
+            end: s.vaddr + s.memsz.next_multiple_of(s.align.max(1)),
+        });
         Ok(Self {
             elf,
             tls,
@@ -142,9 +120,7 @@ impl<'a> Image<'a> {
     }
 
     fn symbols(&self) -> Option<&[Symbol]> {
-        self.symbols
-            .get_or_init(|| self.elf.symbols(self.symtab?))
-            .as_deref()
+        self.symbols.get_or_init(|| self.elf.symbols(self.symtab?)).as_deref()
     }
 
     /// The global definitions of `names`: each name's `.symtab` entry that
@@ -162,11 +138,7 @@ impl<'a> Image<'a> {
         let Some(symbols) = self.symbols() else {
             return found;
         };
-        let Some(strings) = self
-            .elf
-            .sections
-            .get(table)
-            .and_then(|s| self.elf.bytes(usize::try_from(s.link).ok()?))
+        let Some(strings) = self.elf.sections.get(table).and_then(|s| self.elf.bytes(usize::try_from(s.link).ok()?))
         else {
             return found;
         };
@@ -181,10 +153,7 @@ impl<'a> Image<'a> {
             };
             if names.contains(name) {
                 let symbol = self.addressed(symbol);
-                found
-                    .entry(name.to_vec())
-                    .and_modify(|seen| *seen = None)
-                    .or_insert(Some(symbol));
+                found.entry(name.to_vec()).and_modify(|seen| *seen = None).or_insert(Some(symbol));
             }
         }
         self.add_copied_globals(names, &mut found);
@@ -215,10 +184,7 @@ impl<'a> Image<'a> {
             .and_then(|s| self.elf.bytes(usize::try_from(s.link).ok()?))
             .unwrap_or_default();
         let mut found: FxHashMap<Vec<u8>, Option<u64>> = FxHashMap::default();
-        for symbol in symbols
-            .iter()
-            .filter(|s| s.kind() == bald_elf_types::STT_TLS)
-        {
+        for symbol in symbols.iter().filter(|s| s.kind() == bald_elf_types::STT_TLS) {
             if let Some(name) = string(strings, symbol.name).filter(|n| names.contains(n)) {
                 found
                     .entry(name.to_vec())
@@ -226,9 +192,7 @@ impl<'a> Image<'a> {
                     .or_insert(Some(tls.start.wrapping_add(symbol.value)));
             }
         }
-        (found.into_iter())
-            .filter_map(|(name, at)| Some((name, at?)))
-            .collect()
+        (found.into_iter()).filter_map(|(name, at)| Some((name, at?))).collect()
     }
 
     /// The names `.dynsym` imports.
@@ -240,12 +204,7 @@ impl<'a> Image<'a> {
         (symbols.iter().skip(1))
             .filter(|symbol| symbol.shndx == u32::from(SHN_UNDEF))
             .filter_map(|symbol| self.elf.symbol_name(table, *symbol))
-            .chain(
-                self.copy_definitions()
-                    .unwrap_or_default()
-                    .iter()
-                    .map(|d| d.name),
-            )
+            .chain(self.copy_definitions().unwrap_or_default().iter().map(|d| d.name))
             .collect()
     }
 
@@ -320,20 +279,14 @@ impl<'a> Image<'a> {
                 if entry.get(jump..jump + 2) != Some(&[0xff, 0x25]) {
                     continue;
                 }
-                let displacement =
-                    i32::from_le_bytes(entry[jump + 2..jump + 6].try_into().unwrap()) as i64;
+                let displacement = i32::from_le_bytes(entry[jump + 2..jump + 6].try_into().unwrap()) as i64;
                 let at = section.addr + i as u64 * 16;
-                let slot = at
-                    .wrapping_add((jump + 6) as u64)
-                    .wrapping_add(displacement as u64);
+                let slot = at.wrapping_add((jump + 6) as u64).wrapping_add(displacement as u64);
                 plt_slots.insert(slot, at);
             }
         }
         for import in found.values_mut() {
-            import.plt = import
-                .plt_got
-                .or(import.got)
-                .and_then(|slot| plt_slots.get(&slot).copied());
+            import.plt = import.plt_got.or(import.got).and_then(|slot| plt_slots.get(&slot).copied());
         }
         found.extend(self.copied_imports(names).unwrap_or_default());
         found
@@ -351,34 +304,18 @@ impl<'a> Image<'a> {
         if version < 2 {
             return Ok(None);
         }
-        let table = self
-            .elf
-            .find(b".gnu.version_r")
-            .ok_or("missing required symbol versions")?;
-        let bytes = self
-            .elf
-            .bytes(table)
-            .ok_or("malformed required symbol versions")?;
-        let strings = self
-            .elf
-            .bytes(self.elf.sections[table].link as usize)
-            .ok_or("missing version strings")?;
+        let table = self.elf.find(b".gnu.version_r").ok_or("missing required symbol versions")?;
+        let bytes = self.elf.bytes(table).ok_or("malformed required symbol versions")?;
+        let strings = self.elf.bytes(self.elf.sections[table].link as usize).ok_or("missing version strings")?;
         let word = |at| bald_elf_replace_elf::u32_at(bytes, at).ok_or("truncated required version");
         let mut at = 0;
         for _ in 0..bytes.len() / 16 {
-            let count =
-                bald_elf_replace_elf::u16_at(bytes, at + 2).ok_or("truncated version count")?;
-            let mut aux = at
-                .checked_add(word(at + 8)? as usize)
-                .ok_or("version offset overflow")?;
+            let count = bald_elf_replace_elf::u16_at(bytes, at + 2).ok_or("truncated version count")?;
+            let mut aux = at.checked_add(word(at + 8)? as usize).ok_or("version offset overflow")?;
             for _ in 0..usize::from(count).min(bytes.len() / 16) {
-                let other = bald_elf_replace_elf::u16_at(bytes, aux + 6)
-                    .ok_or("truncated version auxiliary")?
-                    & 0x7fff;
+                let other = bald_elf_replace_elf::u16_at(bytes, aux + 6).ok_or("truncated version auxiliary")? & 0x7fff;
                 if other == version {
-                    return string(strings, word(aux + 8)?)
-                        .map(Some)
-                        .ok_or_else(|| "bad required version name".into());
+                    return string(strings, word(aux + 8)?).map(Some).ok_or_else(|| "bad required version name".into());
                 }
                 let next = word(aux + 12)? as usize;
                 if next == 0 {
@@ -408,8 +345,7 @@ impl<'a> Image<'a> {
         let stack = object.find(b".note.GNU-stack").map(|i| object.sections[i]);
         let output = self.elf.segments.iter().find(|s| s.kind == 0x6474e551);
         if let (Some(stack), Some(output)) = (stack, output)
-            && (stack.flags & bald_elf_types::SHF_EXECINSTR != 0)
-                == (output.flags & bald_elf_types::PF_X != 0)
+            && (stack.flags & bald_elf_types::SHF_EXECINSTR != 0) == (output.flags & bald_elf_types::PF_X != 0)
         {
             return Ok(());
         }
@@ -439,9 +375,7 @@ impl<'a> Image<'a> {
             (0..self.elf.sections.len())
                 .filter(|&i| {
                     let s = self.elf.sections[i];
-                    s.kind == SHT_RELA
-                        && s.flags & bald_elf_types::SHF_ALLOC != 0
-                        && Some(s.link) == dynsym
+                    s.kind == SHT_RELA && s.flags & bald_elf_types::SHF_ALLOC != 0 && Some(s.link) == dynsym
                 })
                 .filter_map(|i| self.elf.relas(i))
                 .flatten()
@@ -468,20 +402,12 @@ impl<'a> Image<'a> {
 
     /// The end of the highest loaded address.
     pub fn loaded_end(&self) -> u64 {
-        self.elf
-            .segments
-            .iter()
-            .filter(|s| s.kind == PT_LOAD)
-            .map(|s| s.vaddr + s.memsz)
-            .max()
-            .unwrap_or(0)
+        self.elf.segments.iter().filter(|s| s.kind == PT_LOAD).map(|s| s.vaddr + s.memsz).max().unwrap_or(0)
     }
 
     /// The program headers a patch may turn into segments.
     pub fn spare_segments(&self) -> Vec<usize> {
-        (0..self.elf.segments.len())
-            .filter(|&i| self.elf.segments[i].kind == PT_NULL)
-            .collect()
+        (0..self.elf.segments.len()).filter(|&i| self.elf.segments[i].kind == PT_NULL).collect()
     }
 
     pub fn eh_frame_header(&self) -> Option<usize> {
@@ -500,11 +426,7 @@ fn properties<'a>(elf: &Elf<'a>) -> Result<FxHashMap<u32, &'a [u8]>, String> {
     };
     let bytes = elf.bytes(i).ok_or("a GNU property note is malformed")?;
     let align = elf.sections[i].align;
-    Ok(
-        bald_elf_property_read::read(bytes, false, false, align, |_, _| true)?
-            .into_iter()
-            .collect(),
-    )
+    Ok(bald_elf_property_read::read(bytes, false, false, align, |_, _| true)?.into_iter().collect())
 }
 
 /// Whether a full link merging an object of properties `object` into an
@@ -519,9 +441,7 @@ fn merges_into(object: &FxHashMap<u32, &[u8]>, output: &FxHashMap<u32, &[u8]>) -
         let (mine, all) = (word(object.get(&kind)), word(output.get(&kind)));
         match kind {
             // GNU_PROPERTY_X86_UINT32_AND
-            0xc000_0002..=0xc000_7fff => {
-                all & !mine == 0 && (output.contains_key(&kind) || mine == 0)
-            }
+            0xc000_0002..=0xc000_7fff => all & !mine == 0 && (output.contains_key(&kind) || mine == 0),
             // GNU_PROPERTY_X86_UINT32_OR and GNU_PROPERTY_1_NEEDED
             0xc000_8000..=0xc000_ffff | 0xb000_8000..=0xb000_ffff => mine & !all == 0,
             // GNU_PROPERTY_X86_UINT32_OR_AND: recorded when every input has it.

@@ -5,11 +5,7 @@ use bald_itanium_demangle_print::Printer;
 
 fn code(p: &Printer<'_, '_>, id: Id) -> &'static str {
     let n = p.tree.node(id);
-    if n.kind == Kind::Operator {
-        operator_info(n.num).0
-    } else {
-        ""
-    }
+    if n.kind == Kind::Operator { operator_info(n.num).0 } else { "" }
 }
 fn op(p: &mut Printer<'_, '_>, id: Id) {
     if p.kind(id) == Kind::Operator {
@@ -27,9 +23,7 @@ fn precedence(p: &Printer<'_, '_>, id: Option<Id>) -> u8 {
     let op = node.left.map_or("", |op| code(p, op));
     match node.kind {
         Kind::Unary => {
-            if matches!(op, "pp" | "mm")
-                && node.right.is_some_and(|r| p.kind(r) == Kind::BinaryArgs)
-            {
+            if matches!(op, "pp" | "mm") && node.right.is_some_and(|r| p.kind(r) == Kind::BinaryArgs) {
                 1
             } else {
                 2
@@ -112,11 +106,7 @@ fn unary(p: &mut Printer<'_, '_>, id: Id) {
         return;
     }
     if matches!(op_code, "sZ" | "sP") {
-        p.s(if op_code == "sP" {
-            "sizeof... "
-        } else {
-            "sizeof..."
-        });
+        p.s(if op_code == "sP" { "sizeof... " } else { "sizeof..." });
         let hold = p.with_pack_index(-1);
         enclosed(p, Some(value));
         p.with_pack_index(hold);
@@ -189,9 +179,8 @@ fn binary(p: &mut Printer<'_, '_>, id: Id) {
         return;
     }
     // LLVM only protects > and >> where they would close template arguments.
-    let protect = matches!(op_code, "gt" | "rs")
-        && p.expression_context.template
-        && p.expression_context.parentheses == 0;
+    let protect =
+        matches!(op_code, "gt" | "rs") && p.expression_context.template && p.expression_context.parentheses == 0;
     if protect {
         p.c(b'(');
         p.expression_context.parentheses += 1;
@@ -243,13 +232,7 @@ fn trinary(p: &mut Printer<'_, '_>, id: Id) {
         }
     }
 }
-fn special(
-    p: &mut Printer<'_, '_>,
-    code: &str,
-    first: Option<Id>,
-    second: Option<Id>,
-    third: Option<Id>,
-) -> bool {
+fn special(p: &mut Printer<'_, '_>, code: &str, first: Option<Id>, second: Option<Id>, third: Option<Id>) -> bool {
     if matches!(code, "di" | "dx" | "dX") {
         p.c(if code == "di" { b'.' } else { b'[' });
         p.comp(first);
@@ -263,9 +246,7 @@ fn special(
         if code != "di" {
             p.c(b']');
         }
-        let chained = value
-            .and_then(|id| p.left(id))
-            .is_some_and(|op| matches!(self::code(p, op), "di" | "dx" | "dX"));
+        let chained = value.and_then(|id| p.left(id)).is_some_and(|op| matches!(self::code(p, op), "di" | "dx" | "dX"));
         if !chained {
             p.s(" = ");
         }
@@ -281,11 +262,7 @@ fn special(
     };
     let hold = p.with_pack_index(-1);
     let left = matches!(code, "fl" | "fL");
-    let (pack, init) = if left && third.is_some() {
-        (third, second)
-    } else {
-        (second, third)
-    };
+    let (pack, init) = if left && third.is_some() { (third, second) } else { (second, third) };
     p.c(b'(');
     p.expression_context.parentheses += 1;
     if left && let Some(init) = init {

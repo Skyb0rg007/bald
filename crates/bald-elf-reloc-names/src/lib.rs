@@ -17,10 +17,10 @@ pub fn rtype_name(arch: Arch, rtype: u32) -> String {
             name if name.starts_with("R_") => name.to_owned(),
             _ => format!("R_LARCH_<{rtype}>"),
         },
-        Arch::Ppc64 | Arch::Ppc64Be | Arch::Ppc64V1 => bald_elf_ppc64::rtype_name(rtype)
-            .map_or_else(|| format!("R_PPC64_<{rtype}>"), str::to_owned),
-        Arch::Ppc32 => bald_elf_ppc32::rtype_name(rtype)
-            .map_or_else(|| format!("R_PPC_<{rtype}>"), str::to_owned),
+        Arch::Ppc64 | Arch::Ppc64Be | Arch::Ppc64V1 => {
+            bald_elf_ppc64::rtype_name(rtype).map_or_else(|| format!("R_PPC64_<{rtype}>"), str::to_owned)
+        }
+        Arch::Ppc32 => bald_elf_ppc32::rtype_name(rtype).map_or_else(|| format!("R_PPC_<{rtype}>"), str::to_owned),
         Arch::Aarch64 | Arch::Aarch64Be => {
             aarch64_name(rtype).map_or_else(|| format!("R_AARCH64_<{rtype}>"), str::to_owned)
         }
@@ -166,10 +166,7 @@ mod tests {
         // Type 1 is R_X86_64_64 but R_386_32 and R_AARCH64_<1> elsewhere.
         assert_eq!(rtype_name(Arch::X86_64, 1), "R_X86_64_64");
         assert_eq!(rtype_name(Arch::X86, 1), "R_386_32");
-        assert_eq!(
-            rtype_name(Arch::Aarch64, 549),
-            "R_AARCH64_TLSLE_ADD_TPREL_HI12"
-        );
+        assert_eq!(rtype_name(Arch::Aarch64, 549), "R_AARCH64_TLSLE_ADD_TPREL_HI12");
         assert_eq!(rtype_name(Arch::Aarch64, 1), "R_AARCH64_<1>");
         assert_eq!(rtype_name(Arch::Aarch64, 257), "R_AARCH64_ABS64");
         assert_eq!(rtype_name(Arch::Riscv64, 2), "R_RISCV_64");

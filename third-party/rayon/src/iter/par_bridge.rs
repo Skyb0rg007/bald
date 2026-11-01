@@ -108,9 +108,7 @@ impl<Iter: Iterator + Send> UnindexedProducer for &IterParallelProducer<'_, Iter
 
     fn split(self) -> (Self, Option<Self>) {
         // Check if the iterator is exhausted
-        let update = self
-            .split_count
-            .fetch_update(Ordering::Relaxed, Ordering::Relaxed, |c| c.checked_sub(1));
+        let update = self.split_count.fetch_update(Ordering::Relaxed, Ordering::Relaxed, |c| c.checked_sub(1));
         (self, update.is_ok().then_some(self))
     }
 

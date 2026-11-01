@@ -11,10 +11,7 @@ fn main() {
     let iterations: usize = args[2].parse().unwrap();
     let mut names = Names::record((0..count).map(|i| Entry {
         key: i as u128 * 2 + 2,
-        resolved: Resolved::Defined {
-            rva: i as u64,
-            out: 7,
-        },
+        resolved: Resolved::Defined { rva: i as u64, out: 7 },
         owner: Some((i % 17) as u32),
     }));
     let positions: Vec<usize> = match shape {
@@ -23,9 +20,7 @@ fn main() {
         "last" => vec![count.saturating_sub(1)],
         "sparse" => {
             let n = count.min(64);
-            (0..n)
-                .map(|i| i * count.saturating_sub(1) / n.saturating_sub(1).max(1))
-                .collect()
+            (0..n).map(|i| i * count.saturating_sub(1) / n.saturating_sub(1).max(1)).collect()
         }
         "strided" => (0..count).step_by(3).collect(),
         "half" => (0..count / 2).collect(),
@@ -39,9 +34,7 @@ fn main() {
     assert_eq!(valid, expected);
     let mut bytes = Vec::new();
     names.encode(&mut bytes);
-    let fingerprint = bytes
-        .iter()
-        .fold(0u64, |h, &b| h.wrapping_mul(31).wrapping_add(u64::from(b)));
+    let fingerprint = bytes.iter().fold(0u64, |h, &b| h.wrapping_mul(31).wrapping_add(u64::from(b)));
     drop(bytes);
     let start = Instant::now();
     for _ in 0..iterations {

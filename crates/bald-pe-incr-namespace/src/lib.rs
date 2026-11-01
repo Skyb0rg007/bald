@@ -2,8 +2,7 @@
 pub mod shared;
 use bald_coff::CoffObject;
 use bald_coff_types::{
-    IMAGE_SCN_LNK_COMDAT, IMAGE_SYM_ABSOLUTE, IMAGE_SYM_CLASS_EXTERNAL,
-    IMAGE_SYM_CLASS_WEAK_EXTERNAL,
+    IMAGE_SCN_LNK_COMDAT, IMAGE_SYM_ABSOLUTE, IMAGE_SYM_CLASS_EXTERNAL, IMAGE_SYM_CLASS_WEAK_EXTERNAL,
 };
 use bald_pe_incr_state::state::name_key;
 use bald_relink_reuse::Key;
@@ -20,9 +19,7 @@ pub struct Namespace {
 fn eligible(object: &CoffObject<'_>) -> Option<()> {
     let command_line = object.name == "<command line>";
     if !command_line
-        && object
-            .directives()
-            .any(|(name, value)| !name.eq_ignore_ascii_case(b"aligncomm") || value.is_none())
+        && object.directives().any(|(name, value)| !name.eq_ignore_ascii_case(b"aligncomm") || value.is_none())
     {
         return None;
     }
@@ -33,10 +30,7 @@ fn eligible(object: &CoffObject<'_>) -> Option<()> {
         let name = object.section_name_at(si);
         if name != b".drectve"
             && (name.contains(&b'$')
-                || matches!(
-                    name,
-                    b".tls" | b".CRT" | b".pdata" | b".xdata" | b".llvm.call-graph-profile"
-                ))
+                || matches!(name, b".tls" | b".CRT" | b".pdata" | b".xdata" | b".llvm.call-graph-profile"))
         {
             return None;
         }
@@ -47,9 +41,7 @@ fn eligible(object: &CoffObject<'_>) -> Option<()> {
         // contribution, whose neighbour changes when archive members commute.
         for relocation in object.relocs(si).filter(|r| r.rtype != 0) {
             let target = object.symbols.get(relocation.symbol.index())?;
-            if target.storage_class != IMAGE_SYM_CLASS_EXTERNAL
-                && target.section_number != IMAGE_SYM_ABSOLUTE
-            {
+            if target.storage_class != IMAGE_SYM_CLASS_EXTERNAL && target.section_number != IMAGE_SYM_ABSOLUTE {
                 return None;
             }
         }
@@ -101,11 +93,7 @@ fn finish(object: &CoffObject<'_>, strong: Vec<u128>, common: Vec<u128>) -> Name
     for key in &strong {
         guard.compact_bytes(&key.to_le_bytes());
     }
-    Namespace {
-        strong,
-        common,
-        guard: guard.finish(),
-    }
+    Namespace { strong, common, guard: guard.finish() }
 }
 
 /// Selection consumes external declarations in symbol order, but not their
@@ -118,23 +106,14 @@ pub fn dependencies(object: &CoffObject<'_>) -> [u8; 16] {
         object
             .symbols
             .iter()
-            .filter(|symbol| {
-                matches!(
-                    symbol.storage_class,
-                    IMAGE_SYM_CLASS_EXTERNAL | IMAGE_SYM_CLASS_WEAK_EXTERNAL
-                )
-            })
+            .filter(|symbol| matches!(symbol.storage_class, IMAGE_SYM_CLASS_EXTERNAL | IMAGE_SYM_CLASS_WEAK_EXTERNAL))
             .count() as u64,
     );
     for (index, symbol) in object.symbols.iter().enumerate() {
-        if !matches!(
-            symbol.storage_class,
-            IMAGE_SYM_CLASS_EXTERNAL | IMAGE_SYM_CLASS_WEAK_EXTERNAL
-        ) {
+        if !matches!(symbol.storage_class, IMAGE_SYM_CLASS_EXTERNAL | IMAGE_SYM_CLASS_WEAK_EXTERNAL) {
             continue;
         }
-        let fallback =
-            object.weak_fallback_index(bald_coff_types::SymbolId::from_usize_unchecked(index));
+        let fallback = object.weak_fallback_index(bald_coff_types::SymbolId::from_usize_unchecked(index));
         key.compact_bytes(object.symbol_name(symbol));
         let flags = u64::from(symbol.storage_class)
             | u64::from(symbol.sym_type) << 8
@@ -157,12 +136,7 @@ pub fn dependencies(object: &CoffObject<'_>) -> [u8; 16] {
             }
         }
     }
-    key.word(
-        object
-            .directives()
-            .filter(|(directive, _)| !directive.eq_ignore_ascii_case(b"aligncomm"))
-            .count() as u64,
-    );
+    key.word(object.directives().filter(|(directive, _)| !directive.eq_ignore_ascii_case(b"aligncomm")).count() as u64);
     for (directive, argument) in object.directives() {
         if directive.eq_ignore_ascii_case(b"aligncomm") {
             continue;
@@ -183,27 +157,17 @@ pub fn dependencies(object: &CoffObject<'_>) -> [u8; 16] {
 /// this proof; their selection must still be recomputed.
 pub fn native_order_independent(object: &CoffObject<'_>) -> bool {
     if object.name != "<command line>"
-        && object
-            .directives()
-            .any(|(name, value)| !name.eq_ignore_ascii_case(b"aligncomm") || value.is_none())
+        && object.directives().any(|(name, value)| !name.eq_ignore_ascii_case(b"aligncomm") || value.is_none())
     {
         return false;
     }
     object.sections.iter().enumerate().all(|(index, _)| {
         let name = object.section_name_at(index);
         let base = name.split(|&byte| byte == b'$').next().unwrap_or(name);
-        ![
-            b".CRT".as_slice(),
-            b".tls",
-            b".ctors",
-            b".dtors",
-            b".eh_frame",
-            b".llvm.call-graph-profile",
-        ]
-        .iter()
-        .any(|section| base.eq_ignore_ascii_case(section))
-            && (!name.contains(&b'$')
-                || matches!(base, b".text" | b".pdata" | b".xdata" | b".debug"))
+        ![b".CRT".as_slice(), b".tls", b".ctors", b".dtors", b".eh_frame", b".llvm.call-graph-profile"]
+            .iter()
+            .any(|section| base.eq_ignore_ascii_case(section))
+            && (!name.contains(&b'$') || matches!(base, b".text" | b".pdata" | b".xdata" | b".debug"))
     })
 }
 

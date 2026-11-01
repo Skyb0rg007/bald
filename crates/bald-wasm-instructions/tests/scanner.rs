@@ -35,8 +35,8 @@ fn opcode_catalogues_and_immediates_match_previous_walk() {
 #[test]
 fn control_locals_and_reference_encodings_match_previous_walk() {
     for bytes in [
-        vec![0, 0xfb, 0x22, 0x6f, 0x0b], // ref.get_desc has a u32 type operand
-        vec![0, 0xfb, 24, 0, 101, 0x65, 0x6d, 11], // shared first heap hides second index in old raw walk
+        vec![0, 0xfb, 0x22, 0x6f, 0x0b],              // ref.get_desc has a u32 type operand
+        vec![0, 0xfb, 24, 0, 101, 0x65, 0x6d, 11],    // shared first heap hides second index in old raw walk
         vec![0, 0xfb, 24, 0, 0, 0x62, 0, 0x70, 0x0b], // exact first heap supplies its raw operand
         vec![0],
         vec![0, 0x0b],
@@ -79,10 +79,7 @@ fn fp16_immediates_preserve_following_relocation_operands() {
         })
         .unwrap();
         assert_eq!(operands.len(), 1);
-        assert_eq!(
-            (operands[0].kind, operands[0].index, operands[0].start),
-            (Kind::Function, 5, start)
-        );
+        assert_eq!((operands[0].kind, operands[0].index, operands[0].start), (Kind::Function, 5, start));
     }
     for opcode in [0x30, 0x31] {
         for memarg in [vec![1, 0], vec![0x41, 3, 0x80, 1]] {

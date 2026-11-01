@@ -29,8 +29,7 @@ pub fn prepare_link_expanded<'link>(
     (raw, input_positions): (Vec<input_types::RawInput<'link>>, &[u32]),
     layout_prepopulate: Option<LayoutPrepopulate>,
 ) -> Result<PreparedLink<'link>> {
-    let (raw, shifted_positions) =
-        bald_elf_driver_inputs::donors::insert(input_context, args, raw, input_positions)?;
+    let (raw, shifted_positions) = bald_elf_driver_inputs::donors::insert(input_context, args, raw, input_positions)?;
     let input_positions = shifted_positions.as_ref();
     // No archive member upgrades a common: lld's default, or asked for.
     let linking = &args.elf.linking;
@@ -60,55 +59,25 @@ pub fn prepare_link_expanded<'link>(
         .extraction_definitions
         .iter()
         .map(|(name, position, provide, _)| {
-            (
-                name.clone(),
-                input_positions
-                    .get(*position)
-                    .map_or(raw.len(), |&at| at as usize),
-                *provide,
-            )
+            (name.clone(), input_positions.get(*position).map_or(raw.len(), |&at| at as usize), *provide)
         })
         .collect();
 
-    if let Some(opening) = args
-        .elf
-        .script
-        .cli_script_order
-        .as_ref()
-        .and_then(|o| o.opening.as_ref())
-    {
+    if let Some(opening) = args.elf.script.cli_script_order.as_ref().and_then(|o| o.opening.as_ref()) {
         definitions.extend(
             opening
                 .definitions
                 .iter()
                 .zip(&opening.positions)
-                .map(|(d, p)| {
-                    (
-                        d.0.clone(),
-                        if p.deferred && !args.elf.linking.ld_lld {
-                            raw.len()
-                        } else {
-                            d.1
-                        },
-                        d.2,
-                    )
-                }),
+                .map(|(d, p)| (d.0.clone(), if p.deferred && !args.elf.linking.ld_lld { raw.len() } else { d.1 }, d.2)),
         );
     }
-    let mut provides = args
-        .elf
-        .script
-        .cli_script_order
-        .as_ref()
-        .map(|order| order.gnu_provides.clone())
-        .unwrap_or_default();
+    let mut provides =
+        args.elf.script.cli_script_order.as_ref().map(|order| order.gnu_provides.clone()).unwrap_or_default();
     let mut expression_plan = bald_elf_expression_demand::plan(args, input_positions, raw.len());
     let (extract_only, entry_root) = extraction_roots(args);
-    let lld_symbol_names = if linking.ld_lld {
-        bald_symbol_insertion::names(input_context.storage(), &raw)
-    } else {
-        Vec::new()
-    };
+    let lld_symbol_names =
+        if linking.ld_lld { bald_symbol_insertion::names(input_context.storage(), &raw) } else { Vec::new() };
     let mut raw = raw;
     let mut dependent_libraries = bald_elf_driver_inputs::DependentLibraries::default();
     dependent_libraries.append(
@@ -136,14 +105,14 @@ pub fn prepare_link_expanded<'link>(
     let line: Vec<_> = (raw.iter())
         .filter_map(|unit| match unit {
             input_types::RawInput::Dso(dso) => Some(&**dso),
-            input_types::RawInput::Object(_)
-            | input_types::RawInput::Lto(_)
-            | input_types::RawInput::Member(_) => None,
+            input_types::RawInput::Object(_) | input_types::RawInput::Lto(_) | input_types::RawInput::Member(_) => None,
         })
         .collect();
     let mut needed = bald_elf_needed::load(input_context, args, &line)?;
     drop(line);
-    if !needed.line.is_empty() { bald_elf_extraction_dependencies::annotate(&mut raw, &needed); }
+    if !needed.line.is_empty() {
+        bald_elf_extraction_dependencies::annotate(&mut raw, &needed);
+    }
     // Archive IR is selected before the plugin runs, so it needs every root
     // the ordinary extraction below starts from.
     if args.elf.linking.fat_lto_objects {
@@ -175,34 +144,28 @@ pub fn prepare_link_expanded<'link>(
         excluded_symbols: excluded_lto_symbols,
         lto_objects,
         mut trace,
-    } = if raw
-        .iter()
-        .any(|unit| matches!(unit, input_types::RawInput::Lto(_)))
-    {
+    } = if raw.iter().any(|unit| matches!(unit, input_types::RawInput::Lto(_))) {
         // Selection retires unclaimed IR members before the final raw scan.
         // LLD's version checker still sees their pre-LTO lazy definitions.
         if args.elf.linking.ld_lld && needs_lazy {
-            lazy_ir_definitions =
-                raw.iter()
-                    .filter_map(|unit| match unit {
-                        input_types::RawInput::Lto(unit) if unit.lazy => unit.syms,
-                        input_types::RawInput::Object(_)
-                        | input_types::RawInput::Dso(_)
-                        | input_types::RawInput::Member(_)
-                        | input_types::RawInput::Lto(_) => None,
-                    })
-                    .flatten()
-                    .filter_map(|symbol| match symbol {
-                        input_types::LazySym::Def(name)
-                        | input_types::LazySym::StrongDef(name)
-                        | input_types::LazySym::Common(name) => Some(*name),
-                        input_types::LazySym::StrongUndef(_)
-                        | input_types::LazySym::WeakUndef(_) => None,
-                    })
-                    .filter(|name| {
-                        args.elf.dynamic.version_script.is_some() || provide_names.contains(name)
-                    })
-                    .collect();
+            lazy_ir_definitions = raw
+                .iter()
+                .filter_map(|unit| match unit {
+                    input_types::RawInput::Lto(unit) if unit.lazy => unit.syms,
+                    input_types::RawInput::Object(_)
+                    | input_types::RawInput::Dso(_)
+                    | input_types::RawInput::Member(_)
+                    | input_types::RawInput::Lto(_) => None,
+                })
+                .flatten()
+                .filter_map(|symbol| match symbol {
+                    input_types::LazySym::Def(name)
+                    | input_types::LazySym::StrongDef(name)
+                    | input_types::LazySym::Common(name) => Some(*name),
+                    input_types::LazySym::StrongUndef(_) | input_types::LazySym::WeakUndef(_) => None,
+                })
+                .filter(|name| args.elf.dynamic.version_script.is_some() || provide_names.contains(name))
+                .collect();
         }
         let mut raw = raw;
         loop {
@@ -216,9 +179,7 @@ pub fn prepare_link_expanded<'link>(
                 }),
             );
             lto_roots.extend(extract_only.iter().cloned());
-            let has_dsos = raw
-                .iter()
-                .any(|unit| matches!(unit, input_types::RawInput::Dso(_)));
+            let has_dsos = raw.iter().any(|unit| matches!(unit, input_types::RawInput::Dso(_)));
             let replay = (args.elf.linking.dependent_libraries
                 && !args.elf.output_kind.is_relocatable()
                 && lto::summaries::needed(&raw))
@@ -249,10 +210,7 @@ pub fn prepare_link_expanded<'link>(
                         backrefs: diagnostics.backrefs_exclude().map(|_| diagnostics),
                         trace_symbols: &args.elf.diagnostics.trace_symbols,
                         entry: args.common.entry_name(),
-                        init_fini: [
-                            args.common.init.as_deref(),
-                            args.elf.linking.fini.as_deref(),
-                        ],
+                        init_fini: [args.common.init.as_deref(), args.elf.linking.fini.as_deref()],
                         undefined: &lto_roots,
                         undefined_globs: &args.elf.dynamic.undefined_glob,
                         wrap: &args.elf.dynamic.wrap,
@@ -318,9 +276,7 @@ pub fn prepare_link_expanded<'link>(
                 )?;
                 if added != 0 {
                     if input_context.verbose() {
-                        eprintln!(
-                            "bald: replaying LTO after reconstructed dependency metadata added {added} inputs"
-                        );
+                        eprintln!("bald: replaying LTO after reconstructed dependency metadata added {added} inputs");
                     }
                     result.trace.discard();
                     drop(result);
@@ -336,7 +292,9 @@ pub fn prepare_link_expanded<'link>(
                         .collect();
                     needed = bald_elf_needed::load(input_context, args, &line)?;
                     drop(line);
-                    if !needed.line.is_empty() { bald_elf_extraction_dependencies::annotate(&mut raw, &needed); }
+                    if !needed.line.is_empty() {
+                        bald_elf_extraction_dependencies::annotate(&mut raw, &needed);
+                    }
                     continue;
                 }
             }
@@ -362,19 +320,11 @@ pub fn prepare_link_expanded<'link>(
                 .reads
                 .iter_mut()
                 .flat_map(|r| [&mut r.position, &mut r.scan_position])
-                .chain(
-                    expression_plan
-                        .externs
-                        .iter_mut()
-                        .flat_map(|r| [&mut r.position, &mut r.scan_position]),
-                )
+                .chain(expression_plan.externs.iter_mut().flat_map(|r| [&mut r.position, &mut r.scan_position]))
                 .chain(expression_plan.openings.iter_mut().map(|p| &mut p.start))
                 .chain(expression_plan.provides.iter_mut().flat_map(|p| {
-                    std::iter::once(&mut p.position).chain(
-                        p.reads
-                            .iter_mut()
-                            .flat_map(|r| [&mut r.position, &mut r.scan_position]),
-                    )
+                    std::iter::once(&mut p.position)
+                        .chain(p.reads.iter_mut().flat_map(|r| [&mut r.position, &mut r.scan_position]))
                 })),
             (lto_objects.start, lto_objects.count),
         );
@@ -434,10 +384,7 @@ pub fn prepare_link_expanded<'link>(
             map: args.common.map_file.is_some() || args.elf.diagnostics.print_map,
             trace: args.common.trace,
             lld: args.elf.linking.ld_lld,
-            entry: extract_only
-                .first()
-                .filter(|_| entry_root)
-                .map(|name| name.as_bytes()),
+            entry: extract_only.first().filter(|_| entry_root).map(|name| name.as_bytes()),
             backrefs: diagnostics.backrefs_exclude().map(|_| diagnostics),
         },
     };
@@ -454,9 +401,9 @@ pub fn prepare_link_expanded<'link>(
             .filter_map(|unit| match unit {
                 input_types::RawInput::Member(member) => Some(member.syms),
                 input_types::RawInput::Lto(unit) if unit.lazy => unit.syms,
-                input_types::RawInput::Object(_)
-                | input_types::RawInput::Dso(_)
-                | input_types::RawInput::Lto(_) => None,
+                input_types::RawInput::Object(_) | input_types::RawInput::Dso(_) | input_types::RawInput::Lto(_) => {
+                    None
+                }
             })
             .flatten()
             .filter_map(|symbol| match symbol {
@@ -465,22 +412,15 @@ pub fn prepare_link_expanded<'link>(
                 | input_types::LazySym::Common(name) => Some(*name),
                 input_types::LazySym::StrongUndef(_) | input_types::LazySym::WeakUndef(_) => None,
             })
-            .filter(|name| {
-                args.elf.dynamic.version_script.is_some() || provide_names.contains(name)
-            })
+            .filter(|name| args.elf.dynamic.version_script.is_some() || provide_names.contains(name))
             .collect()
     } else {
         Vec::new()
     };
     lazy_definitions.extend(lazy_ir_definitions);
     lazy_definitions.extend_from_slice(lto_objects.version_definitions());
-    let raw_members = raw
-        .iter()
-        .filter(|unit| matches!(unit, input_types::RawInput::Member(_)))
-        .count();
-    let has_lto = raw
-        .iter()
-        .any(|unit| matches!(unit, input_types::RawInput::Lto(_)));
+    let raw_members = raw.iter().filter(|unit| matches!(unit, input_types::RawInput::Member(_))).count();
+    let has_lto = raw.iter().any(|unit| matches!(unit, input_types::RawInput::Lto(_)));
     if bald_performance_policy::extraction::PRODUCTION.direct_raw_members(raw_members, has_lto) {
         timer.phase("parse");
         let mut prepared = bald_elf_archive_prepare::prepare_raw(
@@ -496,28 +436,15 @@ pub fn prepare_link_expanded<'link>(
         if !args.elf.output_kind.is_relocatable() {
             prepared.lto_undefined = lto_objects.metadata.map_or_else(Vec::new, |m| m.undefined);
         }
-        early::record(
-            input_context.storage(),
-            args,
-            &mut prepared,
-            &definitions,
-            &provides,
-            input_positions,
-        );
+        early::record(input_context.storage(), args, &mut prepared, &definitions, &provides, input_positions);
         return secure_gateway_veneers(
             input_context,
             args,
-            PreparedLink {
-                needed,
-                lazy_definitions,
-                lld_symbol_names,
-                ..prepared
-            },
+            PreparedLink { needed, lazy_definitions, lld_symbol_names, ..prepared },
         )
         .and_then(|prepared| resume_output_preparation(prepared, args));
     }
-    let loaded =
-        input_materialize::materialize_raw(input_context.storage(), raw, args.elf.linking.ld_lld)?;
+    let loaded = input_materialize::materialize_raw(input_context.storage(), raw, args.elf.linking.ld_lld)?;
     timer.phase("parse");
 
     let mut prepared = bald_elf_archive_prepare::prepare_loaded(
@@ -534,25 +461,9 @@ pub fn prepare_link_expanded<'link>(
     if !args.elf.output_kind.is_relocatable() {
         prepared.lto_undefined = lto_objects.metadata.map_or_else(Vec::new, |m| m.undefined);
     }
-    early::record(
-        input_context.storage(),
-        args,
-        &mut prepared,
-        &definitions,
-        &provides,
-        input_positions,
-    );
-    secure_gateway_veneers(
-        input_context,
-        args,
-        PreparedLink {
-            needed,
-            lazy_definitions,
-            lld_symbol_names,
-            ..prepared
-        },
-    )
-    .and_then(|prepared| resume_output_preparation(prepared, args))
+    early::record(input_context.storage(), args, &mut prepared, &definitions, &provides, input_positions);
+    secure_gateway_veneers(input_context, args, PreparedLink { needed, lazy_definitions, lld_symbol_names, ..prepared })
+        .and_then(|prepared| resume_output_preparation(prepared, args))
 }
 
 // Input mappings and archive parsing are complete; deferred output faults
@@ -576,15 +487,10 @@ fn resume_output_preparation<'link>(
     for object in &prepared.files {
         if args.elf.layout.xosegment
             && !args.elf.output_kind.is_relocatable()
-            && object
-                .sections
-                .iter()
-                .any(|section| section.sh_flags & 0x2000_0000 != 0)
+            && object.sections.iter().any(|section| section.sh_flags & 0x2000_0000 != 0)
             && matches!(object.e_machine, bald_elf_types::EM_AARCH64)
         {
-            return Err(bald_error::unsupported(
-                "--xosegment with execute-only inputs is not implemented",
-            ));
+            return Err(bald_error::unsupported("--xosegment with execute-only inputs is not implemented"));
         }
         if args.elf.linking.ld_lld
             && !args.elf.output_kind.is_relocatable()
@@ -609,18 +515,11 @@ fn secure_gateway_veneers<'link>(
     mut prepared: PreparedLink<'link>,
 ) -> Result<PreparedLink<'link>> {
     if args.elf.output_kind.is_relocatable()
-        || !bald_arm_cmse::append(
-            input_context.storage(),
-            args.elf.linking.in_implib.as_deref(),
-            &mut prepared.files,
-        )?
+        || !bald_arm_cmse::append(input_context.storage(), args.elf.linking.in_implib.as_deref(), &mut prepared.files)?
     {
         return Ok(prepared);
     }
-    let position = (prepared.file_indices.iter())
-        .chain(&prepared.dso_indices)
-        .max()
-        .map_or(0, |last| last + 1);
+    let position = (prepared.file_indices.iter()).chain(&prepared.dso_indices).max().map_or(0, |last| last + 1);
     prepared.file_indices.push(position);
     prepared.merge_pipeline = None;
     prepared.gc_pipeline = None;
@@ -631,19 +530,12 @@ fn secure_gateway_veneers<'link>(
 fn check_bitcode_targets(raw: &[input_types::RawInput<'_>], live: Option<&[bool]>) -> Result<()> {
     use input_types::RawInput;
     let mut target = raw.iter().find_map(|unit| match unit {
-        RawInput::Object(object) => Some((
-            object.name,
-            Arch::from_header(
-                object.e_machine,
-                object.elf32,
-                object.big_endian,
-                object.e_flags,
-            )?,
-        )),
-        RawInput::Dso(dso) => Some((
-            dso.name.as_str(),
-            Arch::from_header(dso.e_machine, dso.elf32, dso.big_endian, dso.e_flags)?,
-        )),
+        RawInput::Object(object) => {
+            Some((object.name, Arch::from_header(object.e_machine, object.elf32, object.big_endian, object.e_flags)?))
+        }
+        RawInput::Dso(dso) => {
+            Some((dso.name.as_str(), Arch::from_header(dso.e_machine, dso.elf32, dso.big_endian, dso.e_flags)?))
+        }
         RawInput::Lto(_) | RawInput::Member(_) => None,
     });
     for (index, unit) in raw.iter().enumerate() {
@@ -653,9 +545,7 @@ fn check_bitcode_targets(raw: &[input_types::RawInput<'_>], live: Option<&[bool]
         // A lazy unit (an archive member, or --start-lib's) is compiled
         // only once extracted, and only then checked, as ld.lld checks it.
         let extracted = live.is_some_and(|live| live.get(index) == Some(&true));
-        let Some(triple) = (!unit.lazy || extracted)
-            .then(|| bald_llvm_irsymtab::target_triple(unit.data))
-            .flatten()
+        let Some(triple) = (!unit.lazy || extracted).then(|| bald_llvm_irsymtab::target_triple(unit.data)).flatten()
         else {
             continue;
         };
@@ -667,14 +557,9 @@ fn check_bitcode_targets(raw: &[input_types::RawInput<'_>], live: Option<&[bool]
             None => target = Some((unit.name, arch)),
             Some((name, expected))
                 if expected != arch
-                    && !(expected.is_ppc64()
-                        && arch.is_ppc64()
-                        && expected.big_endian() == arch.big_endian()) =>
+                    && !(expected.is_ppc64() && arch.is_ppc64() && expected.big_endian() == arch.big_endian()) =>
             {
-                bail!(
-                    "{}: LLVM bitcode for {triple} is incompatible with {name} ({expected:?})",
-                    unit.name
-                )
+                bail!("{}: LLVM bitcode for {triple} is incompatible with {name} ({expected:?})", unit.name)
             }
             Some(_) => {}
         }
@@ -686,20 +571,14 @@ fn check_bitcode_targets(raw: &[input_types::RawInput<'_>], live: Option<&[bool]
 fn extraction_roots(args: &LinkArgs<'_, '_>) -> (Vec<bald_script_name::Name>, bool) {
     let mut roots = Vec::new();
     if args.elf.output_kind.is_relocatable() {
-        let explicit =
-            args.common.entry_explicit || args.elf.linking.ld_lld && args.common.entry_from_script;
+        let explicit = args.common.entry_explicit || args.elf.linking.ld_lld && args.common.entry_from_script;
         if explicit {
             roots.push(args.common.entry_name().into());
         }
         return (roots, explicit);
     }
-    if let Some(entry) = args
-        .elf
-        .script
-        .cli_script_order
-        .as_ref()
-        .and_then(|o| o.opening.as_ref())
-        .and_then(|o| o.entry.as_ref())
+    if let Some(entry) =
+        args.elf.script.cli_script_order.as_ref().and_then(|o| o.opening.as_ref()).and_then(|o| o.entry.as_ref())
     {
         roots.extend(entry.iter().cloned());
         return (roots, entry.is_some());
@@ -729,9 +608,7 @@ fn copy_needed<'link>(
     let line: Vec<_> = (raw.iter())
         .filter_map(|unit| match unit {
             input_types::RawInput::Dso(dso) => Some(&**dso),
-            input_types::RawInput::Object(_)
-            | input_types::RawInput::Lto(_)
-            | input_types::RawInput::Member(_) => None,
+            input_types::RawInput::Object(_) | input_types::RawInput::Lto(_) | input_types::RawInput::Member(_) => None,
         })
         .collect();
     if !line.iter().any(|dso| dso.copy_needed) {
@@ -740,9 +617,7 @@ fn copy_needed<'link>(
     let libraries: Vec<_> = raw
         .iter()
         .enumerate()
-        .filter_map(|(index, unit)| {
-            matches!(unit, input_types::RawInput::Dso(dso) if dso.as_needed).then_some(index)
-        })
+        .filter_map(|(index, unit)| matches!(unit, input_types::RawInput::Dso(dso) if dso.as_needed).then_some(index))
         .collect();
     let mut kept = vec![true; line.len()];
     if !libraries.is_empty() {

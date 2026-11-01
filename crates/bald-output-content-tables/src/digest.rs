@@ -51,13 +51,11 @@ impl EarlyChunks {
         let copies = count(writers.copies);
         let others = count(writers.others);
         let kinds = (0..boundary_chunk)
-            .map(
-                |chunk| match (sections[chunk], groups[chunk], copies[chunk], others[chunk]) {
-                    (1, 0, _, 0) => COPY,
-                    (1, 1, 0, 0) => MERGE,
-                    _ => 0,
-                },
-            )
+            .map(|chunk| match (sections[chunk], groups[chunk], copies[chunk], others[chunk]) {
+                (1, 0, _, 0) => COPY,
+                (1, 1, 0, 0) => MERGE,
+                _ => 0,
+            })
             .collect();
         Self(kinds)
     }
@@ -77,18 +75,11 @@ pub fn hash_and_discard_chunks(
 ) {
     let mut run = None;
     for chunk in first_chunk..=end_chunk {
-        let partial = partials
-            .get(chunk)
-            .filter(|_| chunk < end_chunk && chunks.allows(chunk, merge));
+        let partial = partials.get(chunk).filter(|_| chunk < end_chunk && chunks.allows(chunk, merge));
         if let Some(partial) = partial {
             let byte_start = chunk * DIGEST_CHUNK;
-            let bytes = unsafe {
-                std::slice::from_raw_parts((out_base + byte_start) as *const u8, DIGEST_CHUNK)
-            };
-            *partial
-                .lock()
-                .unwrap_or_else(|poisoned| poisoned.into_inner()) =
-                Some(digest_chunk_partial(chunk, bytes));
+            let bytes = unsafe { std::slice::from_raw_parts((out_base + byte_start) as *const u8, DIGEST_CHUNK) };
+            *partial.lock().unwrap_or_else(|poisoned| poisoned.into_inner()) = Some(digest_chunk_partial(chunk, bytes));
             run.get_or_insert(chunk);
         } else if let Some(start) = run.take() {
             let len = (chunk - start) * DIGEST_CHUNK;
@@ -104,23 +95,15 @@ pub fn hash_missing_chunks(
     chunks: &EarlyChunks,
     partials: &[Mutex<Option<DigestPartial>>],
 ) {
-    for (chunk, partial_lock) in partials
-        .iter()
-        .enumerate()
-        .take(end_chunk)
-        .skip(first_chunk)
-        .filter(|&(chunk, _)| chunks.allows(chunk, false))
+    for (chunk, partial_lock) in
+        partials.iter().enumerate().take(end_chunk).skip(first_chunk).filter(|&(chunk, _)| chunks.allows(chunk, false))
     {
-        let mut partial = partial_lock
-            .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        let mut partial = partial_lock.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
         if partial.is_some() {
             continue;
         }
         let byte_start = chunk * DIGEST_CHUNK;
-        let bytes = unsafe {
-            std::slice::from_raw_parts((out_base + byte_start) as *const u8, DIGEST_CHUNK)
-        };
+        let bytes = unsafe { std::slice::from_raw_parts((out_base + byte_start) as *const u8, DIGEST_CHUNK) };
         *partial = Some(digest_chunk_partial(chunk, bytes));
         discard(byte_start, DIGEST_CHUNK, out_base);
     }
@@ -129,11 +112,7 @@ pub fn hash_missing_chunks(
 #[cfg(target_os = "linux")]
 fn discard(byte_start: usize, len: usize, out_base: usize) {
     unsafe {
-        libc::madvise(
-            (out_base + byte_start) as *mut libc::c_void,
-            len,
-            libc::MADV_DONTNEED,
-        );
+        libc::madvise((out_base + byte_start) as *mut libc::c_void, len, libc::MADV_DONTNEED);
     }
 }
 

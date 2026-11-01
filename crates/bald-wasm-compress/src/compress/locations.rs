@@ -15,11 +15,7 @@ pub struct View<'a> {
 impl View<'_> {
     /// Relocation values wrap below zero; byte coordinates remain checked.
     pub fn relocation_address(&self, addend: i64) -> anyhow::Result<u64> {
-        if addend < 0 {
-            Ok(u64::from(self.start).wrapping_add_signed(addend))
-        } else {
-            self.address(addend)
-        }
+        if addend < 0 { Ok(u64::from(self.start).wrapping_add_signed(addend)) } else { self.address(addend) }
     }
     pub fn address(&self, addend: i64) -> anyhow::Result<u64> {
         super::address(self.start, self.removed, addend)
@@ -45,12 +41,8 @@ impl Locations {
             && let Self::Simple(starts) = self
         {
             let starts = std::mem::replace(starts, RaggedTable::filled([], 0));
-            *self = Self::Adjusted(starts.map(|start| {
-                (start != 0).then(|| Location {
-                    start,
-                    removed: Box::default(),
-                })
-            }));
+            *self =
+                Self::Adjusted(starts.map(|start| (start != 0).then(|| Location { start, removed: Box::default() })));
         }
         match self {
             Self::Simple(starts) => starts[r.0][r.1] = location.start,
@@ -62,17 +54,11 @@ impl Locations {
         match self {
             Self::Simple(starts) => {
                 let start = *starts.get(r.0)?.get(r.1)?;
-                (start != 0).then_some(View {
-                    start,
-                    removed: &[],
-                })
+                (start != 0).then_some(View { start, removed: &[] })
             }
             Self::Adjusted(entries) => {
                 let location = entries.get(r.0)?.get(r.1)?.as_ref()?;
-                Some(View {
-                    start: location.start,
-                    removed: &location.removed,
-                })
+                Some(View { start: location.start, removed: &location.removed })
             }
         }
     }
@@ -89,13 +75,7 @@ mod tests {
         locations.unchanged_row(1).unwrap()[2] = 19;
         assert!(locations.get((1, 0)).is_none());
         assert_eq!(locations.get((1, 2)).unwrap().start, 19);
-        locations.insert(
-            (2, 0),
-            Location {
-                start: 23,
-                removed: vec![(3, -1)].into(),
-            },
-        );
+        locations.insert((2, 0), Location { start: 23, removed: vec![(3, -1)].into() });
         assert!(locations.unchanged_row(1).is_none());
         assert_eq!(locations.get((1, 2)).unwrap().address(4).unwrap(), 23);
         assert_eq!(locations.get((2, 0)).unwrap().address(4).unwrap(), 28);
@@ -116,13 +96,7 @@ mod tests {
                 ((1, 6), 1, vec![]),
             ];
             for (key, start, removed) in inputs {
-                actual.insert(
-                    key,
-                    Location {
-                        start,
-                        removed: removed.clone().into_boxed_slice(),
-                    },
-                );
+                actual.insert(key, Location { start, removed: removed.clone().into_boxed_slice() });
                 expected.insert(key, (start, removed));
                 for row in 0..4 {
                     for column in 0..9 {
@@ -133,10 +107,7 @@ mod tests {
                         if let (Some(actual), Some((start, removed))) = (actual, expected) {
                             assert_eq!(actual.start, *start);
                             assert_eq!(actual.removed, removed);
-                            let old = Location {
-                                start: *start,
-                                removed: removed.clone().into_boxed_slice(),
-                            };
+                            let old = Location { start: *start, removed: removed.clone().into_boxed_slice() };
                             for addend in [i64::MIN, -1, 0, 2, 3, 4, 5, 9, 10, 12, i64::MAX] {
                                 assert_eq!(
                                     actual.address(addend).map_err(|e| e.to_string()),

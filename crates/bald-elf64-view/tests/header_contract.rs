@@ -45,10 +45,7 @@ fn absent_section_name_table_is_valid() {
     let mut bytes = image();
     bytes[62..64].fill(0);
     let view = Elf64View::parse(&bytes).unwrap();
-    assert_eq!(
-        view.section_name(view.section(1).unwrap()),
-        Some(b"".as_slice())
-    );
+    assert_eq!(view.section_name(view.section(1).unwrap()), Some(b"".as_slice()));
 }
 #[test]
 fn empty_section_table_is_valid() {

@@ -3,9 +3,7 @@ const FB_UNDEFINED: u32 = 1 << 3;
 const FB_WEAK: u32 = 1 << 4;
 const FB_GLOBAL: u32 = 1 << 10;
 const FB_FORMAT_SPECIFIC: u32 = 1 << 11;
-use bald_llvm_irsymtab::{
-    SymbolKind, apple_producer, linker_symbols, producer_major, target_triple,
-};
+use bald_llvm_irsymtab::{SymbolKind, apple_producer, linker_symbols, producer_major, target_triple};
 use bald_test_support_bitcode::{Writer, bitcode_with_symtab};
 
 fn table(symbols: &[(&str, u32)]) -> (Vec<u8>, Vec<u8>) {
@@ -83,10 +81,7 @@ fn unknown_layouts_and_missing_tables_are_opaque() {
 /// unabridged record when a character is not Char6.
 fn identified(producer: &str) -> Vec<u8> {
     let mut block = Writer::default();
-    if producer
-        .bytes()
-        .all(|b| b.is_ascii_alphanumeric() || b == b'.')
-    {
+    if producer.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'.') {
         // DEFINE_ABBREV [literal 1, array, char6].
         block.bits(2, 3);
         block.vbr(3, 5);
@@ -134,10 +129,7 @@ fn reads_the_producer_major_version() {
     table[4..8].copy_from_slice(&(strings.len() as u32).to_le_bytes());
     table[8..12].copy_from_slice(&(producer.len() as u32).to_le_bytes());
     strings.extend_from_slice(producer);
-    assert_eq!(
-        producer_major(&bitcode_with_symtab(&table, &strings)),
-        Some(21)
-    );
+    assert_eq!(producer_major(&bitcode_with_symtab(&table, &strings)), Some(21));
     assert_eq!(producer_major(b"BC\xc0\xde"), None);
     assert_eq!(producer_major(b"not bitcode"), None);
 }
@@ -167,10 +159,7 @@ fn version_four_keeps_common_symbol_and_target_fields() {
     assert_eq!(producer_major(&file), Some(23));
     assert_eq!(
         linker_symbols(&file).unwrap(),
-        [
-            (b"def".as_slice(), SymbolKind::Defined),
-            (b"ref", SymbolKind::Undefined)
-        ]
+        [(b"def".as_slice(), SymbolKind::Defined), (b"ref", SymbolKind::Undefined)]
     );
     assert!(!bald_llvm_irsymtab::has_symbol_layout(&table[..75]));
 }
@@ -179,14 +168,7 @@ fn version_four_keeps_common_symbol_and_target_fields() {
 fn reads_the_newest_producer_among_archive_members() {
     let mut archive = b"!<arch>\n".to_vec();
     let mut member = |name: &str, body: &[u8]| {
-        let header = format!(
-            "{name:<16}{:<12}{:<6}{:<6}{:<8}{:<10}`\n",
-            0,
-            0,
-            0,
-            644,
-            body.len()
-        );
+        let header = format!("{name:<16}{:<12}{:<6}{:<6}{:<8}{:<10}`\n", 0, 0, 0, 644, body.len());
         archive.extend_from_slice(header.as_bytes());
         archive.extend_from_slice(body);
         if body.len() % 2 == 1 {
@@ -195,23 +177,11 @@ fn reads_the_newest_producer_among_archive_members() {
     };
     member("native.o/", b"\x7fELF");
     member("old.o/", &identified("LLVM18.1.3"));
-    member(
-        "#1/6",
-        &[b"new.o\0".as_slice(), &identified("LLVM23.1.4")].concat(),
-    );
+    member("#1/6", &[b"new.o\0".as_slice(), &identified("LLVM23.1.4")].concat());
     member("apple.o/", &identified("APPLE_1_1500.3.9.4_0"));
-    assert_eq!(
-        bald_llvm_irsymtab::archive_producer_major(&archive),
-        Some(23)
-    );
-    assert_eq!(
-        bald_llvm_irsymtab::archive_producer_major(&identified("LLVM23.1.4")),
-        None
-    );
-    assert_eq!(
-        bald_llvm_irsymtab::archive_producer_major(b"!<thin>\n"),
-        None
-    );
+    assert_eq!(bald_llvm_irsymtab::archive_producer_major(&archive), Some(23));
+    assert_eq!(bald_llvm_irsymtab::archive_producer_major(&identified("LLVM23.1.4")), None);
+    assert_eq!(bald_llvm_irsymtab::archive_producer_major(b"!<thin>\n"), None);
 }
 
 #[test]
@@ -245,14 +215,7 @@ fn hiding_refused_tables_preserves_container_coordinates_and_is_idempotent() {
         assert!(extract(&modified).unwrap().symbols.is_empty());
         assert!(without_symbol_tables(&modified).unwrap().is_none());
         assert!(linker_symbols(&modified).is_none());
-        assert!(
-            modified
-                .iter()
-                .zip(&original)
-                .filter(|(a, b)| a != b)
-                .count()
-                <= 2
-        );
+        assert!(modified.iter().zip(&original).filter(|(a, b)| a != b).count() <= 2);
     }
     assert!(without_symbol_tables(b"BC\xc0\xde\xff\xff\xff\xff\xff\xff\xff\xff\xff").is_err());
 }

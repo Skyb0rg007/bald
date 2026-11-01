@@ -2,9 +2,7 @@
 //! in place.
 
 use bald_macho_input::MachoObject;
-use bald_macho_types::{
-    ARM64_RELOC_SUBTRACTOR, CPU_TYPE_X86_64, RelocationInfo, X86_64_RELOC_SUBTRACTOR,
-};
+use bald_macho_types::{ARM64_RELOC_SUBTRACTOR, CPU_TYPE_X86_64, RelocationInfo, X86_64_RELOC_SUBTRACTOR};
 use rayon::prelude::*;
 use rustc_hash::FxHashSet;
 
@@ -42,22 +40,13 @@ pub fn explicit_frame_pointers(objects: &mut [MachoObject]) {
 fn implicit_pairs(object: &MachoObject, index: usize) -> Vec<RelocationInfo> {
     let section = &object.sections[index];
     let bytes = object.section_bytes(section);
-    let subtractor = u32::from(if object.cputype == CPU_TYPE_X86_64 {
-        X86_64_RELOC_SUBTRACTOR
-    } else {
-        ARM64_RELOC_SUBTRACTOR
-    });
+    let subtractor =
+        u32::from(if object.cputype == CPU_TYPE_X86_64 { X86_64_RELOC_SUBTRACTOR } else { ARM64_RELOC_SUBTRACTOR });
     let relocated: FxHashSet<i32> = section.relocs.iter().map(|r| r.r_address).collect();
     // Where an in-object address lies: (start, end, section ordinal).
     let mut ranges: Vec<(u64, u64, u32)> = (object.sections.iter().enumerate())
         .filter(|&(i, s)| i != index && s.size > 0)
-        .filter_map(|(i, s)| {
-            Some((
-                s.addr,
-                s.addr.checked_add(s.size)?,
-                u32::try_from(i + 1).ok()?,
-            ))
-        })
+        .filter_map(|(i, s)| Some((s.addr, s.addr.checked_add(s.size)?, u32::try_from(i + 1).ok()?)))
         .collect();
     ranges.sort_unstable();
     let Ok(own) = u32::try_from(index + 1) else {
@@ -90,9 +79,7 @@ fn implicit_pairs(object: &MachoObject, index: usize) -> Vec<RelocationInfo> {
         let Some(value) = value.filter(|&value| value != 0) else {
             return;
         };
-        let Some(target) =
-            (section.addr.checked_add(at as u64)).map(|field| field.wrapping_add_signed(value))
-        else {
+        let Some(target) = (section.addr.checked_add(at as u64)).map(|field| field.wrapping_add_signed(value)) else {
             return;
         };
         let at = ranges.partition_point(|&(start, _, _)| start <= target);
@@ -104,23 +91,15 @@ fn implicit_pairs(object: &MachoObject, index: usize) -> Vec<RelocationInfo> {
         }
         let length = if width == 8 { 3u32 } else { 2 };
         let info = |kind: u32, ordinal: u32| (kind << 28) | (length << 25) | ordinal;
-        pairs.push(RelocationInfo {
-            r_address: address,
-            r_info: info(subtractor, own),
-        });
-        pairs.push(RelocationInfo {
-            r_address: address,
-            r_info: info(UNSIGNED, ordinal),
-        });
+        pairs.push(RelocationInfo { r_address: address, r_info: info(subtractor, own) });
+        pairs.push(RelocationInfo { r_address: address, r_info: info(UNSIGNED, ordinal) });
     };
     // Each CIE's encodings, by its offset, in section order.
     let mut cies: Vec<(usize, bald_macho_unwind::CieEncodings)> = Vec::new();
     for entry in bald_eh_frame_read::records(bytes) {
         let record = match entry {
             Ok(bald_eh_frame_read::Entry::Terminator { .. }) => continue,
-            Ok(bald_eh_frame_read::Entry::Record(record))
-                if record.format() == bald_eh_frame_read::Format::Dwarf32 =>
-            {
+            Ok(bald_eh_frame_read::Entry::Record(record)) if record.format() == bald_eh_frame_read::Format::Dwarf32 => {
                 record
             }
             _ => break,
@@ -131,9 +110,8 @@ fn implicit_pairs(object: &MachoObject, index: usize) -> Vec<RelocationInfo> {
             }
             continue;
         }
-        let Some(cie_at) = usize::try_from(record.id())
-            .ok()
-            .and_then(|distance| record.id_offset().checked_sub(distance))
+        let Some(cie_at) =
+            usize::try_from(record.id()).ok().and_then(|distance| record.id_offset().checked_sub(distance))
         else {
             continue;
         };
@@ -148,10 +126,7 @@ fn implicit_pairs(object: &MachoObject, index: usize) -> Vec<RelocationInfo> {
             continue;
         };
         let pc_begin = record.id_offset() + 4;
-        let Some(augmentation) = pc_begin
-            .checked_add(2 * width)
-            .filter(|&end| end <= record.end())
-        else {
+        let Some(augmentation) = pc_begin.checked_add(2 * width).filter(|&end| end <= record.end()) else {
             continue;
         };
         add(pc_begin, fde, record.end());

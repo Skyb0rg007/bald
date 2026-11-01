@@ -41,10 +41,7 @@ pub struct FdeOutputSlot {
 impl FdeOutputSlot {
     #[inline]
     pub const fn new(input_offset: u32, output_offset: u64) -> Self {
-        Self {
-            input_offset,
-            output_offset,
-        }
+        Self { input_offset, output_offset }
     }
 }
 
@@ -67,11 +64,7 @@ impl SectionCopyRecord {
 
     #[inline]
     pub const fn new(section: SectionId, output_offset: u64, size: u64) -> Self {
-        Self {
-            section,
-            output_offset,
-            size,
-        }
+        Self { section, output_offset, size }
     }
 }
 
@@ -90,11 +83,7 @@ pub struct SectionDeletion {
 impl SectionDeletion {
     #[inline]
     pub const fn new(section: SectionId, start: u32, len: u32) -> Self {
-        Self {
-            section,
-            start,
-            len,
-        }
+        Self { section, start, len }
     }
 }
 

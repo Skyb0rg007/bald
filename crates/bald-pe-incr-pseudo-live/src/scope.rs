@@ -9,10 +9,7 @@ use std::collections::{BTreeMap, BTreeSet};
 /// Record the normal dependency edges and compare auto-import scopes in the
 /// same symbol pass. No untouched source is opened to prove an affected name.
 #[inline(always)]
-pub fn refer(
-    state: &mut State<'_>,
-    objects: &[(usize, CoffObject<'_>)],
-) -> Result<Vec<u128>, Decline> {
+pub fn refer(state: &mut State<'_>, objects: &[(usize, CoffObject<'_>)]) -> Result<Vec<u128>, Decline> {
     if state.pseudo.is_some() {
         return refer_present(state, objects);
     }
@@ -33,19 +30,14 @@ pub fn refer(
 }
 
 #[inline(never)]
-fn refer_present(
-    state: &mut State<'_>,
-    objects: &[(usize, CoffObject<'_>)],
-) -> Result<Vec<u128>, Decline> {
+fn refer_present(state: &mut State<'_>, objects: &[(usize, CoffObject<'_>)]) -> Result<Vec<u128>, Decline> {
     state.in_patch = objects.iter().map(|(index, _)| *index).collect();
     let view = state
         .pseudo
         .as_deref()
         .map(|bytes| View::parse(bytes).ok_or("unreadable runtime pseudo-relocation ledger"))
         .transpose()?;
-    let scopes = view
-        .map(|v| v.scopes().ok_or("missing exact auto-import source scopes"))
-        .transpose()?;
+    let scopes = view.map(|v| v.scopes().ok_or("missing exact auto-import source scopes")).transpose()?;
     let mut refs = Vec::new();
     let mut updates = BTreeMap::new();
     let mut changed = BTreeSet::new();
@@ -53,8 +45,7 @@ fn refer_present(
         let owner = u32::try_from(*owner).map_err(|_| "pseudo owner exceeds u32")?;
         let mut names = Vec::new();
         for symbol in &object.symbols {
-            let refers = (symbol.section_number == 0
-                && symbol.storage_class != IMAGE_SYM_CLASS_STATIC)
+            let refers = (symbol.section_number == 0 && symbol.storage_class != IMAGE_SYM_CLASS_STATIC)
                 || bald_pe_incr_refs::policy::refers(object, symbol);
             // Definitions also belong to the scope: removing a real provider
             // can restore an auto-import even when this owner has no sites.
@@ -75,19 +66,15 @@ fn refer_present(
             names.sort_unstable();
             names.dedup();
             let old = if owner < scopes.count() {
-                scopes
-                    .owner(owner)
-                    .ok_or("unreadable old auto-import source scope")?
+                scopes.owner(owner).ok_or("unreadable old auto-import source scope")?
             } else {
                 // Appended owners already carry an empty placement detail.
                 // A placed owner must still have its authenticated old scope.
                 if state.objects.get(owner as usize).is_none_or(|o| {
                     !o.ranges.is_empty()
-                        || o.detail.as_ref().is_some_and(|d| {
-                            !d.sections.is_empty()
-                                || !d.pinned.is_empty()
-                                || !d.pdb_state.is_empty()
-                        })
+                        || o.detail
+                            .as_ref()
+                            .is_some_and(|d| !d.sections.is_empty() || !d.pinned.is_empty() || !d.pdb_state.is_empty())
                 }) {
                     return Err("a retained owner is missing its auto-import source scope".into());
                 }
@@ -104,15 +91,9 @@ fn refer_present(
     let next = if let (Some(view), Some(scopes)) = (view, scopes)
         && (!updates.is_empty() || scopes.count() as usize != state.objects.len())
     {
-        let count =
-            u32::try_from(state.objects.len()).map_err(|_| "pseudo owner count exceeds u32")?;
-        let scopes = scopes
-            .replace(count, &updates)
-            .ok_or("cannot replace auto-import source scopes")?;
-        Some(
-            view.rebind_scopes(&scopes)
-                .ok_or("cannot publish auto-import source scopes")?,
-        )
+        let count = u32::try_from(state.objects.len()).map_err(|_| "pseudo owner count exceeds u32")?;
+        let scopes = scopes.replace(count, &updates).ok_or("cannot replace auto-import source scopes")?;
+        Some(view.rebind_scopes(&scopes).ok_or("cannot publish auto-import source scopes")?)
     } else {
         None
     };

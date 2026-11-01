@@ -55,11 +55,7 @@ type Read<'a> = EndianSlice<'a, RunTimeEndian>;
 
 /// Decline unless every requested unit can be indexed completely.
 #[expect(clippy::wildcard_enum_match_arm)]
-pub fn discover(
-    sections: &DebugSections<'_>,
-    strings: &Strings<'_>,
-    missing: &[Unit],
-) -> Result<Discovery> {
+pub fn discover(sections: &DebugSections<'_>, strings: &Strings<'_>, missing: &[Unit]) -> Result<Discovery> {
     let endian = match sections.endian {
         Endian::Little => RunTimeEndian::Little,
         Endian::Big => RunTimeEndian::Big,
@@ -80,11 +76,7 @@ pub fn discover(
     // Indexed collection preserves CU order and chooses the first unsupported
     // unit deterministically. Local parent indices are rebased only after the
     // independent parsers join; absolute origin offsets never change.
-    let parsed: Vec<_> = missing
-        .par_iter()
-        .with_max_len(1)
-        .map(|unit| units::decode(&dwarf, unit))
-        .collect();
+    let parsed: Vec<_> = missing.par_iter().with_max_len(1).map(|unit| units::decode(&dwarf, unit)).collect();
     let mut batches = Vec::with_capacity(parsed.len());
     for batch in parsed {
         match batch? {
@@ -104,11 +96,7 @@ pub fn discover(
         }
         nodes.append(&mut batch);
     }
-    let by_offset: FxHashMap<_, _> = nodes
-        .iter()
-        .enumerate()
-        .map(|(i, node)| (node.offset, i))
-        .collect();
+    let by_offset: FxHashMap<_, _> = nodes.iter().enumerate().map(|(i, node)| (node.offset, i)).collect();
     if by_offset.len() != nodes.len() {
         bail!("duplicate Rust DIE offsets")
     }

@@ -240,10 +240,7 @@ macro_rules! unindexed_range_impl {
 
                 if let Some(len) = iter.opt_len() {
                     // Drive this in indexed mode for better `collect`.
-                    (0..len)
-                        .into_par_iter()
-                        .map(offset(iter.range.start))
-                        .drive(consumer)
+                    (0..len).into_par_iter().map(offset(iter.range.start)).drive(consumer)
                 } else {
                     bridge_unindexed(IterProducer { range: iter.range }, consumer)
                 }
@@ -395,16 +392,11 @@ fn check_range_split_at_overflow() {
 fn test_i128_len_doesnt_overflow() {
     // Using parse because some versions of rust don't allow long literals
     let octillion: i128 = "1000000000000000000000000000".parse().unwrap();
-    let producer = IterProducer {
-        range: 0..octillion,
-    };
+    let producer = IterProducer { range: 0..octillion };
 
     assert_eq!(octillion as u128, producer.range.unindexed_len());
     assert_eq!(octillion as u128, (0..octillion).unindexed_len());
-    assert_eq!(
-        2 * octillion as u128,
-        (-octillion..octillion).unindexed_len()
-    );
+    assert_eq!(2 * octillion as u128, (-octillion..octillion).unindexed_len());
 
     assert_eq!(u128::MAX, (i128::MIN..i128::MAX).unindexed_len());
 }
@@ -412,17 +404,9 @@ fn test_i128_len_doesnt_overflow() {
 #[test]
 fn test_u64_opt_len() {
     assert_eq!(Some(100), (0..100u64).into_par_iter().opt_len());
-    assert_eq!(
-        Some(usize::MAX),
-        (0..usize::MAX as u64).into_par_iter().opt_len()
-    );
+    assert_eq!(Some(usize::MAX), (0..usize::MAX as u64).into_par_iter().opt_len());
     if (usize::MAX as u64) < u64::MAX {
-        assert_eq!(
-            None,
-            (0..(usize::MAX as u64).wrapping_add(1))
-                .into_par_iter()
-                .opt_len()
-        );
+        assert_eq!(None, (0..(usize::MAX as u64).wrapping_add(1)).into_par_iter().opt_len());
         assert_eq!(None, (0..u64::MAX).into_par_iter().opt_len());
     }
 }
@@ -430,10 +414,7 @@ fn test_u64_opt_len() {
 #[test]
 fn test_u128_opt_len() {
     assert_eq!(Some(100), (0..100u128).into_par_iter().opt_len());
-    assert_eq!(
-        Some(usize::MAX),
-        (0..usize::MAX as u128).into_par_iter().opt_len()
-    );
+    assert_eq!(Some(usize::MAX), (0..usize::MAX as u128).into_par_iter().opt_len());
     assert_eq!(None, (0..1 + usize::MAX as u128).into_par_iter().opt_len());
     assert_eq!(None, (0..u128::MAX).into_par_iter().opt_len());
 }
@@ -467,8 +448,5 @@ fn test_issue_833() {
     let pos = (0..100).into_par_iter().position_any(|x| x == 50i16);
     assert_eq!(pos, Some(50usize));
 
-    assert!((0..100)
-        .into_par_iter()
-        .zip(0..100)
-        .all(|(a, b)| i16::eq(&a, &b)));
+    assert!((0..100).into_par_iter().zip(0..100).all(|(a, b)| i16::eq(&a, &b)));
 }

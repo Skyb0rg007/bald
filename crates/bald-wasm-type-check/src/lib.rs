@@ -20,23 +20,14 @@ const EXN: i32 = -23;
 
 /// Check decoded types whose reference bounds were checked by the group codec.
 pub fn check(types: &[&SubType], ids: &[u32]) -> Result<()> {
-    ensure!(
-        types.len() == ids.len(),
-        "missing canonical type identities"
-    );
+    ensure!(types.len() == ids.len(), "missing canonical type identities");
     let mut depths = Vec::with_capacity(types.len());
     // Establish acyclic, bounded parent chains before following even references
     // to later members of the current recursion group during structural checks.
     for (i, ty) in types.iter().enumerate() {
         let depth = if let Some(parent) = ty.parent {
-            ensure!(
-                (parent as usize) < i,
-                "supertypes must be defined before subtypes"
-            );
-            ensure!(
-                !types[parent as usize].final_,
-                "subtype cannot extend a final type"
-            );
+            ensure!((parent as usize) < i, "supertypes must be defined before subtypes");
+            ensure!(!types[parent as usize].final_, "subtype cannot extend a final type");
             depths[parent as usize] + 1u8
         } else {
             0
@@ -65,14 +56,8 @@ impl Context<'_> {
             (Composite::Func(a), Composite::Func(b)) => {
                 a.params().len() == b.params().len()
                     && a.results().len() == b.results().len()
-                    && a.params()
-                        .iter()
-                        .zip(b.params())
-                        .all(|(&a, &b)| self.value(b, a))
-                    && a.results()
-                        .iter()
-                        .zip(b.results())
-                        .all(|(&a, &b)| self.value(a, b))
+                    && a.params().iter().zip(b.params()).all(|(&a, &b)| self.value(b, a))
+                    && a.results().iter().zip(b.results()).all(|(&a, &b)| self.value(a, b))
             }
             (Composite::Struct(a), Composite::Struct(b)) => {
                 a.len() >= b.len() && a.iter().zip(b.iter()).all(|(a, b)| self.field(a, b))
@@ -82,9 +67,7 @@ impl Context<'_> {
         }
     }
     fn field(&self, a: &Field, b: &Field) -> bool {
-        a.mutable == b.mutable
-            && self.value(a.value, b.value)
-            && (!a.mutable || self.value(b.value, a.value))
+        a.mutable == b.mutable && self.value(a.value, b.value) && (!a.mutable || self.value(b.value, a.value))
     }
     fn value(&self, a: u32, b: u32) -> bool {
         if a == b {
@@ -95,11 +78,7 @@ impl Context<'_> {
             return false;
         }
         let heap = |v: u32| {
-            if matches!(v as u8, 0x63 | 0x64) {
-                (i64::from(v >> 9) - 64) as i32
-            } else {
-                (v as i32) - 128
-            }
+            if matches!(v as u8, 0x63 | 0x64) { (i64::from(v >> 9) - 64) as i32 } else { (v as i32) - 128 }
         };
         match (concrete(a), concrete(b)) {
             (Some(mut a), Some(b)) => loop {

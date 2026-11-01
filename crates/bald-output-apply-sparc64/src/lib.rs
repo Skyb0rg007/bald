@@ -17,22 +17,19 @@
 
 use anyhow::{Result, bail};
 use bald_elf_sparc64::{
-    NOP, R_SPARC_5, R_SPARC_6, R_SPARC_7, R_SPARC_8, R_SPARC_10, R_SPARC_11, R_SPARC_13,
-    R_SPARC_16, R_SPARC_22, R_SPARC_32, R_SPARC_64, R_SPARC_DISP8, R_SPARC_DISP16, R_SPARC_DISP32,
-    R_SPARC_DISP64, R_SPARC_GOT10, R_SPARC_GOT13, R_SPARC_GOT22, R_SPARC_GOTDATA_HIX22,
-    R_SPARC_GOTDATA_LOX10, R_SPARC_GOTDATA_OP, R_SPARC_GOTDATA_OP_HIX22, R_SPARC_GOTDATA_OP_LOX10,
-    R_SPARC_H44, R_SPARC_HH22, R_SPARC_HI22, R_SPARC_HIPLT22, R_SPARC_HIX22, R_SPARC_HM10,
-    R_SPARC_L44, R_SPARC_LM22, R_SPARC_LO10, R_SPARC_LOPLT10, R_SPARC_LOX10, R_SPARC_M44,
-    R_SPARC_NONE, R_SPARC_OLO10, R_SPARC_PC_HH22, R_SPARC_PC_HM10, R_SPARC_PC_LM22, R_SPARC_PC10,
-    R_SPARC_PC22, R_SPARC_PCPLT10, R_SPARC_PCPLT22, R_SPARC_PCPLT32, R_SPARC_PLT32, R_SPARC_PLT64,
-    R_SPARC_REGISTER, R_SPARC_SIZE32, R_SPARC_SIZE64, R_SPARC_TLS_DTPOFF32, R_SPARC_TLS_DTPOFF64,
-    R_SPARC_TLS_GD_ADD, R_SPARC_TLS_GD_CALL, R_SPARC_TLS_GD_HI22, R_SPARC_TLS_GD_LO10,
-    R_SPARC_TLS_IE_ADD, R_SPARC_TLS_IE_HI22, R_SPARC_TLS_IE_LD, R_SPARC_TLS_IE_LDX,
-    R_SPARC_TLS_IE_LO10, R_SPARC_TLS_LDM_ADD, R_SPARC_TLS_LDM_CALL, R_SPARC_TLS_LDM_HI22,
-    R_SPARC_TLS_LDM_LO10, R_SPARC_TLS_LDO_ADD, R_SPARC_TLS_LDO_HIX22, R_SPARC_TLS_LDO_LOX10,
-    R_SPARC_TLS_LE_HIX22, R_SPARC_TLS_LE_LOX10, R_SPARC_UA16, R_SPARC_UA32, R_SPARC_UA64,
-    R_SPARC_WDISP16, R_SPARC_WDISP19, R_SPARC_WDISP22, R_SPARC_WDISP30, R_SPARC_WPLT30, r_type,
-    rtype_name, type_data,
+    NOP, R_SPARC_5, R_SPARC_6, R_SPARC_7, R_SPARC_8, R_SPARC_10, R_SPARC_11, R_SPARC_13, R_SPARC_16, R_SPARC_22,
+    R_SPARC_32, R_SPARC_64, R_SPARC_DISP8, R_SPARC_DISP16, R_SPARC_DISP32, R_SPARC_DISP64, R_SPARC_GOT10,
+    R_SPARC_GOT13, R_SPARC_GOT22, R_SPARC_GOTDATA_HIX22, R_SPARC_GOTDATA_LOX10, R_SPARC_GOTDATA_OP,
+    R_SPARC_GOTDATA_OP_HIX22, R_SPARC_GOTDATA_OP_LOX10, R_SPARC_H44, R_SPARC_HH22, R_SPARC_HI22, R_SPARC_HIPLT22,
+    R_SPARC_HIX22, R_SPARC_HM10, R_SPARC_L44, R_SPARC_LM22, R_SPARC_LO10, R_SPARC_LOPLT10, R_SPARC_LOX10, R_SPARC_M44,
+    R_SPARC_NONE, R_SPARC_OLO10, R_SPARC_PC_HH22, R_SPARC_PC_HM10, R_SPARC_PC_LM22, R_SPARC_PC10, R_SPARC_PC22,
+    R_SPARC_PCPLT10, R_SPARC_PCPLT22, R_SPARC_PCPLT32, R_SPARC_PLT32, R_SPARC_PLT64, R_SPARC_REGISTER, R_SPARC_SIZE32,
+    R_SPARC_SIZE64, R_SPARC_TLS_DTPOFF32, R_SPARC_TLS_DTPOFF64, R_SPARC_TLS_GD_ADD, R_SPARC_TLS_GD_CALL,
+    R_SPARC_TLS_GD_HI22, R_SPARC_TLS_GD_LO10, R_SPARC_TLS_IE_ADD, R_SPARC_TLS_IE_HI22, R_SPARC_TLS_IE_LD,
+    R_SPARC_TLS_IE_LDX, R_SPARC_TLS_IE_LO10, R_SPARC_TLS_LDM_ADD, R_SPARC_TLS_LDM_CALL, R_SPARC_TLS_LDM_HI22,
+    R_SPARC_TLS_LDM_LO10, R_SPARC_TLS_LDO_ADD, R_SPARC_TLS_LDO_HIX22, R_SPARC_TLS_LDO_LOX10, R_SPARC_TLS_LE_HIX22,
+    R_SPARC_TLS_LE_LOX10, R_SPARC_UA16, R_SPARC_UA32, R_SPARC_UA64, R_SPARC_WDISP16, R_SPARC_WDISP19, R_SPARC_WDISP22,
+    R_SPARC_WDISP30, R_SPARC_WPLT30, r_type, rtype_name, type_data,
 };
 use bald_elf_types::STT_TLS;
 use bald_got_types::{GotEntry, GotTarget};
@@ -41,9 +38,7 @@ use bald_input_types::{GlobalId, InputSymbolId, ObjectFile, SymbolId};
 use bald_output_apply_routing::tls;
 use bald_output_apply_types::{Job, RelocationLayout};
 use bald_output_apply_util::{read32_be, write32_be};
-use bald_reloc_scan::{
-    GF_BASE_REL, GF_DYNAMIC, GF_INTERPOSABLE, GF_UNDEFINED_WEAK, TlsForm, tls_form,
-};
+use bald_reloc_scan::{GF_BASE_REL, GF_DYNAMIC, GF_INTERPOSABLE, GF_UNDEFINED_WEAK, TlsForm, tls_form};
 use bald_reloc_scan_sparc64::{GotData, gotdata_form, tls_get_addr_symbol};
 use bald_resolve_types::Resolution;
 
@@ -94,8 +89,8 @@ fn width(rtype: u32) -> usize {
     match rtype {
         R_SPARC_8 | R_SPARC_DISP8 => 1,
         R_SPARC_16 | R_SPARC_UA16 | R_SPARC_DISP16 => 2,
-        R_SPARC_64 | R_SPARC_UA64 | R_SPARC_DISP64 | R_SPARC_PLT64 | R_SPARC_REGISTER
-        | R_SPARC_TLS_DTPOFF64 | R_SPARC_TLS_GD_CALL | R_SPARC_SIZE64 => 8,
+        R_SPARC_64 | R_SPARC_UA64 | R_SPARC_DISP64 | R_SPARC_PLT64 | R_SPARC_REGISTER | R_SPARC_TLS_DTPOFF64
+        | R_SPARC_TLS_GD_CALL | R_SPARC_SIZE64 => 8,
         _ => 4,
     }
 }
@@ -110,15 +105,12 @@ struct Section<'a, 'link> {
 
 impl Section<'_, '_> {
     fn global(&self, sym: usize) -> Option<GlobalId> {
-        (sym >= self.obj.first_global).then(|| {
-            self.resolution.file_globals[self.job.section.file().index()]
-                [sym - self.obj.first_global]
-        })
+        (sym >= self.obj.first_global)
+            .then(|| self.resolution.file_globals[self.job.section.file().index()][sym - self.obj.first_global])
     }
 
     fn flags(&self, sym: usize) -> u8 {
-        self.global(sym)
-            .map_or(0, |g| self.layout.global_flags[g.index()])
+        self.global(sym).map_or(0, |g| self.layout.global_flags[g.index()])
     }
 
     fn interposable(&self, sym: usize) -> bool {
@@ -196,12 +188,7 @@ pub fn apply_section<'link>(
     let relas = &relas.view();
     let values = &layout.values[file.index()];
     let symbol_flags = &layout.symbol_flags[file.index()];
-    let s = Section {
-        job,
-        obj,
-        resolution,
-        layout,
-    };
+    let s = Section { job, obj, resolution, layout };
     let tp = layout.tp_addr;
     let dtp = layout.tls_vaddr;
     let got = layout.got_base;
@@ -238,19 +225,11 @@ pub fn apply_section<'link>(
             )
         };
         let off = rela.r_offset as usize;
-        if off
-            .checked_add(width(rtype))
-            .is_none_or(|end| end > dst.len())
-        {
+        if off.checked_add(width(rtype)).is_none_or(|end| end > dst.len()) {
             return Err(err("has out-of-bounds offset"));
         }
-        let weak_undef = || {
-            layout.undefined_weak(
-                obj,
-                resolution,
-                InputSymbolId::new(file, SymbolId::from_u32(rela.sym())),
-            )
-        };
+        let weak_undef =
+            || layout.undefined_weak(obj, resolution, InputSymbolId::new(file, SymbolId::from_u32(rela.sym())));
         // Only locally bound weak TLS has no block. Loader-bound accesses
         // must follow the scan's GOT allocation and GD relaxation form.
         if esym.sym_type() == STT_TLS
@@ -263,10 +242,7 @@ pub fn apply_section<'link>(
         let a = rela.r_addend;
         let sa = if symbol_flags[sym] & bald_input_types::symbol_flags::DISCARDED != 0 {
             bald_output_apply_routing::discarded::value(job, obj, layout, sym, rela.r_offset, a)?
-        } else if symbol_flags
-            .get(sym)
-            .is_some_and(|flags| flags & bald_input_types::symbol_flags::MERGE != 0)
-        {
+        } else if symbol_flags.get(sym).is_some_and(|flags| flags & bald_input_types::symbol_flags::MERGE != 0) {
             merged(sym, a)?
         } else {
             let Some(value) = values[sym].get(layout.symbol_flags[file.index()][sym]) else {
@@ -278,16 +254,9 @@ pub fn apply_section<'link>(
         let pc = sa.wrapping_sub(p);
         // What a PLT form names: the PLT entry where the loader may bind
         // the call elsewhere.
-        let via_plt = || {
-            s.call(sym, sa.wrapping_sub_signed(a))
-                .wrapping_add_signed(a)
-        };
+        let via_plt = || s.call(sym, sa.wrapping_sub_signed(a)).wrapping_add_signed(a);
         let check = |v: i64, ok: bool| {
-            if ok {
-                Ok(v)
-            } else {
-                Err(err("is out of range"))
-            }
+            if ok { Ok(v) } else { Err(err("is out of range")) }
         };
         let field = |v: i64, n: u32| check(v, fits_field(v, n));
         let absolute_field = |v: i64, n: u32| {
@@ -300,11 +269,7 @@ pub fn apply_section<'link>(
             check(v, (v as u64).wrapping_add(bias) < width)
         };
         let signed = |v: i64, n: u32| check(v, fits_signed(v, n));
-        let insn = if width(rtype) >= 4 {
-            read32_be(dst, off)
-        } else {
-            0
-        };
+        let insn = if width(rtype) >= 4 { read32_be(dst, off) } else { 0 };
         match rtype {
             R_SPARC_64 | R_SPARC_UA64 | R_SPARC_REGISTER => {
                 let sa = sa.wrapping_sub(tls::tls_base(layout, unallocated, symbol_flags[sym]));
@@ -324,8 +289,7 @@ pub fn apply_section<'link>(
                 dst[off..off + 2].copy_from_slice(&(v as u16).to_be_bytes());
             }
             R_SPARC_8 => dst[off] = absolute_field(sa as i64, 8)? as u8,
-            R_SPARC_5 | R_SPARC_6 | R_SPARC_7 | R_SPARC_10 | R_SPARC_11 | R_SPARC_13
-            | R_SPARC_22 => {
+            R_SPARC_5 | R_SPARC_6 | R_SPARC_7 | R_SPARC_10 | R_SPARC_11 | R_SPARC_13 | R_SPARC_22 => {
                 let n = match rtype {
                     R_SPARC_5 => 5,
                     R_SPARC_6 => 6,
@@ -353,12 +317,7 @@ pub fn apply_section<'link>(
             // (bits 21:20 and 13:0), as GNU ld places it.
             R_SPARC_WDISP16 => {
                 let v = signed(via_plt().wrapping_sub(p) as i64, 18)? as u64;
-                patch(
-                    dst,
-                    off,
-                    0x0030_3fff,
-                    (bits(v, 17, 16) << 20) | bits(v, 15, 2),
-                );
+                patch(dst, off, 0x0030_3fff, (bits(v, 17, 16) << 20) | bits(v, 15, 2));
             }
             R_SPARC_WDISP19 => {
                 let v = signed(via_plt().wrapping_sub(p) as i64, 21)? as u64;
@@ -379,33 +338,18 @@ pub fn apply_section<'link>(
                 patch(dst, off, 0x3fff_ffff, bits(v as u64, 31, 2));
             }
             // `%hi` names a 32-bit address; `%lm` is the middle of a longer one.
-            R_SPARC_HI22 => patch(
-                dst,
-                off,
-                0x3f_ffff,
-                bits(check(sa as i64, sa >> 32 == 0)? as u64, 31, 10),
-            ),
+            R_SPARC_HI22 => patch(dst, off, 0x3f_ffff, bits(check(sa as i64, sa >> 32 == 0)? as u64, 31, 10)),
             R_SPARC_LM22 => patch(dst, off, 0x3f_ffff, bits(sa, 31, 10)),
             R_SPARC_LO10 => patch(dst, off, 0x3ff, bits(sa, 9, 0)),
             R_SPARC_HIPLT22 => {
                 let v = via_plt();
-                patch(
-                    dst,
-                    off,
-                    0x3f_ffff,
-                    bits(check(v as i64, v >> 32 == 0)? as u64, 31, 10),
-                );
+                patch(dst, off, 0x3f_ffff, bits(check(v as i64, v >> 32 == 0)? as u64, 31, 10));
             }
             R_SPARC_LOPLT10 => patch(dst, off, 0x3ff, bits(via_plt(), 9, 0)),
             R_SPARC_PC10 => patch(dst, off, 0x3ff, bits(pc, 9, 0)),
             // `%pc22` holds bits 31:10 of a 32-bit distance, GNU ld's
             // "bitfield" check; `%pc_lm22` is the middle of a longer one.
-            R_SPARC_PC22 => patch(
-                dst,
-                off,
-                0x3f_ffff,
-                bits(field(pc as i64, 32)? as u64, 31, 10),
-            ),
+            R_SPARC_PC22 => patch(dst, off, 0x3f_ffff, bits(field(pc as i64, 32)? as u64, 31, 10)),
             R_SPARC_PC_LM22 => patch(dst, off, 0x3f_ffff, bits(pc, 31, 10)),
             R_SPARC_PCPLT10 => patch(dst, off, 0x3ff, bits(via_plt().wrapping_sub(p), 9, 0)),
             R_SPARC_PCPLT22 => {
@@ -431,12 +375,7 @@ pub fn apply_section<'link>(
             R_SPARC_HIX22 => patch(dst, off, 0x3f_ffff, bits(!sa, 31, 10)),
             R_SPARC_LOX10 => patch(dst, off, 0x1fff, bits(sa, 9, 0) | LOX_SIGN),
             // The medium/low code model's 44-bit address space.
-            R_SPARC_H44 => patch(
-                dst,
-                off,
-                0x3f_ffff,
-                bits(check(sa as i64, sa < 1 << 44)? as u64, 43, 22),
-            ),
+            R_SPARC_H44 => patch(dst, off, 0x3f_ffff, bits(check(sa as i64, sa < 1 << 44)? as u64, 43, 22)),
             R_SPARC_M44 => patch(dst, off, 0x3ff, bits(sa, 21, 12)),
             R_SPARC_L44 => patch(dst, off, 0xfff, bits(sa, 11, 0)),
             // GOT-relative slot offsets (the psABI's G, with no addend).
@@ -468,9 +407,7 @@ pub fn apply_section<'link>(
                 // beyond keeps its GOT load, as GNU ld keeps it; the
                 // decision is the symbol's, so the three relocations of
                 // one sequence agree.
-                if form != GotData::Slot
-                    && !fits_signed(sa.wrapping_sub_signed(a).wrapping_sub(base) as i64, 33)
-                {
+                if form != GotData::Slot && !fits_signed(sa.wrapping_sub_signed(a).wrapping_sub(base) as i64, 33) {
                     if a != 0 {
                         return Err(err("is out of range"));
                     }
@@ -478,33 +415,23 @@ pub fn apply_section<'link>(
                 }
                 let value = match form {
                     GotData::Slot => s.slot(sym, GotEntry::Addr)?.wrapping_sub(got),
-                    GotData::Absolute | GotData::GotRelative => check(
-                        sa.wrapping_sub(base) as i64,
-                        fits_signed(sa.wrapping_sub(base) as i64, 33),
-                    )? as u64,
+                    GotData::Absolute | GotData::GotRelative => {
+                        check(sa.wrapping_sub(base) as i64, fits_signed(sa.wrapping_sub(base) as i64, 33))? as u64
+                    }
                 };
                 match (rtype, form) {
-                    (R_SPARC_GOTDATA_OP_HIX22, GotData::Slot) => {
-                        patch(dst, off, 0x3f_ffff, bits(value, 31, 10))
-                    }
+                    (R_SPARC_GOTDATA_OP_HIX22, GotData::Slot) => patch(dst, off, 0x3f_ffff, bits(value, 31, 10)),
                     (R_SPARC_GOTDATA_OP_HIX22, _) => patch(dst, off, 0x3f_ffff, hix22(value)),
-                    (R_SPARC_GOTDATA_OP_LOX10, GotData::Slot) => {
-                        patch(dst, off, 0x1fff, bits(value, 9, 0))
-                    }
+                    (R_SPARC_GOTDATA_OP_LOX10, GotData::Slot) => patch(dst, off, 0x1fff, bits(value, 9, 0)),
                     (R_SPARC_GOTDATA_OP_LOX10, _) => patch(dst, off, 0x1fff, lox10(value)),
                     (_, GotData::Slot) => {}
                     // ldx [%rs1 + %rs2], %rd  ->  mov %rs2, %rd
-                    (_, GotData::Absolute) => {
-                        write32_be(dst, off, 0x8010_0000 | rs2(insn) | rd(insn))
-                    }
+                    (_, GotData::Absolute) => write32_be(dst, off, 0x8010_0000 | rs2(insn) | rd(insn)),
                     // ldx [%rs1 + %rs2], %rd  ->  add %rs1, %rs2, %rd
-                    (_, GotData::GotRelative) => {
-                        write32_be(dst, off, 0x8000_0000 | rs1(insn) | rs2(insn) | rd(insn))
-                    }
+                    (_, GotData::GotRelative) => write32_be(dst, off, 0x8000_0000 | rs1(insn) | rs2(insn) | rd(insn)),
                 }
             }
-            R_SPARC_TLS_GD_HI22 | R_SPARC_TLS_GD_LO10 | R_SPARC_TLS_GD_ADD
-            | R_SPARC_TLS_GD_CALL => {
+            R_SPARC_TLS_GD_HI22 | R_SPARC_TLS_GD_LO10 | R_SPARC_TLS_GD_ADD | R_SPARC_TLS_GD_CALL => {
                 general_dynamic(&s, dst, rela, sym, sa, p, insn)?;
             }
             R_SPARC_TLS_LDM_HI22 | R_SPARC_TLS_LDM_LO10 => {
@@ -523,9 +450,7 @@ pub fn apply_section<'link>(
             }
             // add %rs1, %rs2, %rd  ->  sub %g7, %rs2, %rd: the block's start
             // is TP minus its size, which the HI22/LO10 pair now loads.
-            R_SPARC_TLS_LDM_ADD if !layout.shared => {
-                write32_be(dst, off, 0x8021_c000 | rs2(insn) | rd(insn))
-            }
+            R_SPARC_TLS_LDM_ADD if !layout.shared => write32_be(dst, off, 0x8021_c000 | rs2(insn) | rd(insn)),
             R_SPARC_TLS_LDM_CALL => {
                 if layout.shared {
                     let v = s.tls_get_addr()?.wrapping_add_signed(a).wrapping_sub(p);
@@ -537,10 +462,7 @@ pub fn apply_section<'link>(
             R_SPARC_TLS_LDO_HIX22 => patch(dst, off, 0x3f_ffff, bits(sa.wrapping_sub(dtp), 31, 10)),
             R_SPARC_TLS_LDO_LOX10 => patch(dst, off, 0x1fff, bits(sa.wrapping_sub(dtp), 9, 0)),
             R_SPARC_TLS_IE_HI22 | R_SPARC_TLS_IE_LO10 => {
-                let v = s
-                    .slot(sym, GotEntry::TpOff)?
-                    .wrapping_add_signed(a)
-                    .wrapping_sub(got);
+                let v = s.slot(sym, GotEntry::TpOff)?.wrapping_add_signed(a).wrapping_sub(got);
                 if rtype == R_SPARC_TLS_IE_HI22 {
                     patch(dst, off, 0x3f_ffff, bits(v, 31, 10));
                 } else {
@@ -551,26 +473,22 @@ pub fn apply_section<'link>(
             R_SPARC_TLS_LE_LOX10 => patch(dst, off, 0x1fff, lox10_tp(sa.wrapping_sub(tp))),
             // A discarded variable's tombstone is written as is.
             R_SPARC_TLS_DTPOFF32 | R_SPARC_TLS_DTPOFF64 => {
-                let v =
-                    sa.wrapping_sub(tls::dtp_base(layout, symbol_flags[sym], dtp as i64, 0) as u64);
+                let v = sa.wrapping_sub(tls::dtp_base(layout, symbol_flags[sym], dtp as i64, 0) as u64);
                 if rtype == R_SPARC_TLS_DTPOFF32 {
                     write32_be(dst, off, v as u32);
                 } else {
                     dst[off..off + 8].copy_from_slice(&v.to_be_bytes());
                 }
             }
-            R_SPARC_SIZE32 => {
-                write32_be(dst, off, symbol_size(&s, sym).wrapping_add_signed(a) as u32)
+            R_SPARC_SIZE32 => write32_be(dst, off, symbol_size(&s, sym).wrapping_add_signed(a) as u32),
+            R_SPARC_SIZE64 => {
+                dst[off..off + 8].copy_from_slice(&symbol_size(&s, sym).wrapping_add_signed(a).to_be_bytes())
             }
-            R_SPARC_SIZE64 => dst[off..off + 8]
-                .copy_from_slice(&symbol_size(&s, sym).wrapping_add_signed(a).to_be_bytes()),
             // Markers of sequences whose other members do the work.
-            R_SPARC_TLS_LDM_ADD | R_SPARC_TLS_LDO_ADD | R_SPARC_TLS_IE_LD | R_SPARC_TLS_IE_LDX
-            | R_SPARC_TLS_IE_ADD => {}
+            R_SPARC_TLS_LDM_ADD | R_SPARC_TLS_LDO_ADD | R_SPARC_TLS_IE_LD | R_SPARC_TLS_IE_LDX | R_SPARC_TLS_IE_ADD => {
+            }
             _ => {
-                return Err(bald_error::unsupported(
-                    err("is not supported for sparc64").to_string(),
-                ));
+                return Err(bald_error::unsupported(err("is not supported for sparc64").to_string()));
             }
         }
     }
@@ -636,42 +554,29 @@ fn general_dynamic(
     let got = layout.got_base;
     let tpoff = sa.wrapping_sub(layout.tp_addr);
     let form = tls_form(layout.shared, s.interposable(sym));
-    let slot =
-        |kind| -> Result<u64> { Ok(s.slot(sym, kind)?.wrapping_add_signed(a).wrapping_sub(got)) };
+    let slot = |kind| -> Result<u64> { Ok(s.slot(sym, kind)?.wrapping_add_signed(a).wrapping_sub(got)) };
     match (rtype, form) {
         (R_SPARC_TLS_GD_HI22, TlsForm::GeneralDynamic) => {
             patch(dst, off, 0x3f_ffff, bits(slot(GotEntry::TlsIndex)?, 31, 10))
         }
-        (R_SPARC_TLS_GD_HI22, TlsForm::InitialExec) => {
-            patch(dst, off, 0x3f_ffff, bits(slot(GotEntry::TpOff)?, 31, 10))
-        }
-        (R_SPARC_TLS_GD_HI22, TlsForm::LocalExec) => {
-            patch(dst, off, 0x3f_ffff, bits(!tpoff, 31, 10))
-        }
-        (R_SPARC_TLS_GD_LO10, TlsForm::GeneralDynamic) => {
-            patch(dst, off, 0x3ff, bits(slot(GotEntry::TlsIndex)?, 9, 0))
-        }
+        (R_SPARC_TLS_GD_HI22, TlsForm::InitialExec) => patch(dst, off, 0x3f_ffff, bits(slot(GotEntry::TpOff)?, 31, 10)),
+        (R_SPARC_TLS_GD_HI22, TlsForm::LocalExec) => patch(dst, off, 0x3f_ffff, bits(!tpoff, 31, 10)),
+        (R_SPARC_TLS_GD_LO10, TlsForm::GeneralDynamic) => patch(dst, off, 0x3ff, bits(slot(GotEntry::TlsIndex)?, 9, 0)),
         // add %rs1, %rs2, %rd  ->  or %rs1, slot, %rd
-        (R_SPARC_TLS_GD_LO10, TlsForm::InitialExec) => write32_be(
-            dst,
-            off,
-            0x8010_2000 | rs1(insn) | rd(insn) | bits(slot(GotEntry::TpOff)?, 9, 0),
-        ),
+        (R_SPARC_TLS_GD_LO10, TlsForm::InitialExec) => {
+            write32_be(dst, off, 0x8010_2000 | rs1(insn) | rd(insn) | bits(slot(GotEntry::TpOff)?, 9, 0))
+        }
         // add %rs1, %rs2, %rd  ->  xor %rs1, %lox(offset), %rd
-        (R_SPARC_TLS_GD_LO10, TlsForm::LocalExec) => write32_be(
-            dst,
-            off,
-            0x8018_2000 | rs1(insn) | rd(insn) | lox10_tp(tpoff),
-        ),
+        (R_SPARC_TLS_GD_LO10, TlsForm::LocalExec) => {
+            write32_be(dst, off, 0x8018_2000 | rs1(insn) | rd(insn) | lox10_tp(tpoff))
+        }
         (R_SPARC_TLS_GD_ADD, TlsForm::GeneralDynamic) => {}
         // add %rs1, %rs2, %rd  ->  ldx [%rs1 + %rs2], %rd
         (R_SPARC_TLS_GD_ADD, TlsForm::InitialExec) => {
             write32_be(dst, off, 0xc058_0000 | rs1(insn) | rs2(insn) | rd(insn))
         }
         // add %rs1, %rs2, %rd  ->  add %g7, %rs2, %rd
-        (R_SPARC_TLS_GD_ADD, TlsForm::LocalExec) => {
-            write32_be(dst, off, 0x8001_c000 | rs2(insn) | rd(insn))
-        }
+        (R_SPARC_TLS_GD_ADD, TlsForm::LocalExec) => write32_be(dst, off, 0x8001_c000 | rs2(insn) | rd(insn)),
         (R_SPARC_TLS_GD_CALL, TlsForm::GeneralDynamic) => {
             let v = s.tls_get_addr()?.wrapping_add_signed(a).wrapping_sub(p);
             patch(dst, off, 0x3fff_ffff, bits(v, 31, 2));

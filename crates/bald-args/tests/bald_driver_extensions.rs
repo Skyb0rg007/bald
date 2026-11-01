@@ -6,18 +6,10 @@ use std::ops::ControlFlow;
 use std::path::Path;
 
 fn parse<'a>(program: &str, flags: &[&'a str]) -> Args<'a> {
-    let target = if program == "ld64.lld" {
-        &["-arch", "x86_64"][..]
-    } else {
-        &[]
-    };
+    let target = if program == "ld64.lld" { &["-arch", "x86_64"][..] } else { &[] };
     let ControlFlow::Continue(args) = parse_with_diagnostics_and_program(
         &Diagnostics::default(),
-        flags
-            .iter()
-            .copied()
-            .chain(target.iter().copied())
-            .chain(["input.o"]),
+        flags.iter().copied().chain(target.iter().copied()).chain(["input.o"]),
         Some(OsStr::new(program)),
     )
     .unwrap() else {
@@ -47,16 +39,8 @@ fn documented_process_and_lto_controls_keep_the_selected_driver() {
         );
         assert!(args.common.stats);
         assert!(!args.common.quick_exit);
-        assert_eq!(
-            args.common.reproduce.as_deref(),
-            Some(Path::new("link.tar"))
-        );
-        assert!(
-            args.common
-                .llvm_options
-                .iter()
-                .any(|option| option == "-O2")
-        );
+        assert_eq!(args.common.reproduce.as_deref(), Some(Path::new("link.tar")));
+        assert!(args.common.llvm_options.iter().any(|option| option == "-O2"));
         assert_eq!(args.macho.lto_adapter.as_deref(), Some(Path::new("worker")));
         assert_eq!(args.pe.lto_adapter.as_deref(), Some(Path::new("worker")));
         assert_eq!(args.pe.lld_link, program == "lld-link");
@@ -85,10 +69,7 @@ fn lld_native_layout_controls_preserve_their_effects() {
     assert_eq!(args.elf.layout.spare_program_headers, Some(4));
     assert_eq!(args.elf.layout.control.physical_image_base, Some(0x200000));
     assert_eq!(args.elf.layout.control.section_align.len(), 1);
-    assert_eq!(
-        args.elf.diagnostics.separate_debug_file.as_deref(),
-        Some(Path::new("out.debug"))
-    );
+    assert_eq!(args.elf.diagnostics.separate_debug_file.as_deref(), Some(Path::new("out.debug")));
 }
 
 #[test]

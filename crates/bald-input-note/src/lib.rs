@@ -12,18 +12,10 @@ pub enum Bytes<'a> {
 impl<'a> Bytes<'a> {
     /// `stable` certifies that source-file writes cannot alter these bytes.
     pub fn new(data: &'a [u8], stable: bool) -> Self {
-        if stable {
-            Self::Stable(data)
-        } else {
-            Self::Unproven(data)
-        }
+        if stable { Self::Stable(data) } else { Self::Unproven(data) }
     }
     pub fn verified_hash(&self) -> Option<u64> {
-        if let Self::Verified(_, hash) = self {
-            Some(*hash)
-        } else {
-            None
-        }
+        if let Self::Verified(_, hash) = self { Some(*hash) } else { None }
     }
     pub fn parts(self) -> (&'a [u8], bool) {
         match self {
@@ -52,11 +44,7 @@ pub struct Note<'link> {
 /// Order reads by path, then contents. The same file is often recorded more
 /// than once; its identical slices compare equal without scanning the bytes.
 pub fn path_then_data(a: &Note<'_>, b: &Note<'_>) -> std::cmp::Ordering {
-    a.path.cmp(&b.path).then_with(|| {
-        if std::ptr::eq(a.data, b.data) {
-            std::cmp::Ordering::Equal
-        } else {
-            a.data.cmp(b.data)
-        }
-    })
+    a.path
+        .cmp(&b.path)
+        .then_with(|| if std::ptr::eq(a.data, b.data) { std::cmp::Ordering::Equal } else { a.data.cmp(b.data) })
 }

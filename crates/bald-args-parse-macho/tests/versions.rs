@@ -10,11 +10,7 @@ fn parse(args: &[&str]) -> anyhow::Result<MachoArgs> {
         assert!(bald_args_parse_macho::handle(
             arg,
             &mut argv,
-            bald_args_parse_macho::State {
-                common: &mut common,
-                elf_link: &mut elf_link,
-                macho: &mut macho,
-            },
+            bald_args_parse_macho::State { common: &mut common, elf_link: &mut elf_link, macho: &mut macho },
         )?);
     }
     Ok(macho)
@@ -22,19 +18,11 @@ fn parse(args: &[&str]) -> anyhow::Result<MachoArgs> {
 
 #[test]
 fn dylib_aliases_preserve_sparse_versions_and_reject_signs() {
-    for flag in [
-        "-current_version",
-        "-dylib_current_version",
-        "-compatibility_version",
-        "-dylib_compatibility_version",
-    ] {
+    for flag in ["-current_version", "-dylib_current_version", "-compatibility_version", "-dylib_compatibility_version"]
+    {
         let state = parse(&[flag, "1..3"]).unwrap();
         assert_eq!(
-            if flag.contains("compatibility") {
-                state.compatibility_version
-            } else {
-                state.current_version
-            },
+            if flag.contains("compatibility") { state.compatibility_version } else { state.current_version },
             Some(0x10300)
         );
         for bad in ["", ".", "..", "+1", "1.+2", "1.2.+3"] {
@@ -70,9 +58,7 @@ fn all_deployment_consumers_use_component_boundaries() {
         }
     }
     assert_eq!(
-        parse(&["-platform_version", "macos", "11.2.3", "12.3.4"])
-            .unwrap()
-            .platform_version,
+        parse(&["-platform_version", "macos", "11.2.3", "12.3.4"]).unwrap().platform_version,
         (1, 0xb0203, 0xc0304)
     );
     for bad in ["", ".11", "11.", "11..2", "+11"] {

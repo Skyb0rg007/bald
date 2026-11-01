@@ -21,15 +21,12 @@ fn encoded(notes: &[Note<'_>], hashes: &[u64]) -> Vec<u8> {
         .unwrap()
     ];
     encode_cache_notes(
-        notes
-            .iter()
-            .zip(hashes)
-            .map(|(n, &content_hash)| CacheNoteRecord {
-                path: &n.path,
-                size: n.size,
-                time: n.time,
-                content_hash,
-            }),
+        notes.iter().zip(hashes).map(|(n, &content_hash)| CacheNoteRecord {
+            path: &n.path,
+            size: n.size,
+            time: n.time,
+            content_hash,
+        }),
         std::iter::empty::<&str>(),
         std::iter::empty::<&str>(),
         &mut data,
@@ -44,9 +41,7 @@ fn owned_values_require_current_identity_and_digest_and_append_only_changes() {
     let original = object(7);
     let changed = object(9);
     let third = object(11);
-    let inputs: Vec<_> = (0..64)
-        .map(|i| dir.path().join(format!("input{i}.o")))
-        .collect();
+    let inputs: Vec<_> = (0..64).map(|i| dir.path().join(format!("input{i}.o"))).collect();
     for p in &inputs {
         std::fs::write(p, &original).unwrap();
     }
@@ -75,18 +70,10 @@ fn owned_values_require_current_identity_and_digest_and_append_only_changes() {
     assert_eq!(pool.hits(), 1);
     let modified = read.metadata.modified().unwrap();
     std::fs::write(&inputs[0], &changed).unwrap();
-    std::fs::File::options()
-        .write(true)
-        .open(&inputs[0])
-        .unwrap()
-        .set_modified(modified)
-        .unwrap();
+    std::fs::File::options().write(true).open(&inputs[0]).unwrap().set_modified(modified).unwrap();
     std::thread::sleep(std::time::Duration::from_millis(50));
     assert!(pool.read(&notes[0].path, &inputs[0]).is_none());
-    assert_eq!(
-        read.data, original,
-        "source writes cannot mutate the private generation"
-    );
+    assert_eq!(read.data, original, "source writes cannot mutate the private generation");
     notes[0].data = &changed;
     notes[0].time = note_time(&std::fs::metadata(&inputs[0]).unwrap());
     hashes[0] = probe_hash(&changed);
@@ -120,12 +107,7 @@ fn owned_values_require_current_identity_and_digest_and_append_only_changes() {
     let manifest = encoded(&notes, &hashes);
     assert!(std::fs::metadata(path(&cache)).unwrap().len() <= MAX_BYTES as u64);
     assert!(Snapshots::open(&cache, &manifest, 0).unwrap().complete);
-    std::fs::File::options()
-        .write(true)
-        .open(path(&cache))
-        .unwrap()
-        .set_len(MAX_BYTES as u64 + 8)
-        .unwrap();
+    std::fs::File::options().write(true).open(path(&cache)).unwrap().set_len(MAX_BYTES as u64 + 8).unwrap();
     assert!(Snapshots::open(&cache, &manifest, 0).is_none());
     store::publish(&cache, Some(&torn), &notes, &hashes).unwrap();
     assert!(std::fs::metadata(path(&cache)).unwrap().len() <= MAX_BYTES as u64);
@@ -143,10 +125,7 @@ fn malformed_and_truncated_pool_frames_never_create_unchecked_values() {
     let note = Note {
         path: "a.o".into(),
         size: 4096,
-        time: bald_input_name::NoteTime {
-            mtime_ns: 1,
-            stamp: 1,
-        },
+        time: bald_input_name::NoteTime { mtime_ns: 1, stamp: 1 },
         racy: false,
         stable: true,
         data: &raw,

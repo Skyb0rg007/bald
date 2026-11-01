@@ -25,17 +25,15 @@ pub fn collect(
             let mut bits = Vec::new();
             let mut raw_fallback = false;
             let global_merge = |input: usize| -> Option<(GlobalId, bool)> {
-                let global =
-                    *resolution.file_globals[file].get(input.checked_sub(object.first_global)?)?;
+                let global = *resolution.file_globals[file].get(input.checked_sub(object.first_global)?)?;
                 let Definition::Section(origin) = resolution.globals[global.index()].def else {
                     return None;
                 };
                 let owner = files[origin.file.index()];
                 let section = owner.sym_real_section(origin.sym.index())?;
-                owner.sec_class[section.index()].merge().then_some((
-                    global,
-                    owner.symbols[origin.sym.index()].sym_type() == STT_SECTION,
-                ))
+                owner.sec_class[section.index()]
+                    .merge()
+                    .then_some((global, owner.symbols[origin.sym.index()].sym_type() == STT_SECTION))
             };
             let count = *pre.rank[file].last().unwrap_or(&0) as usize;
             for &(dense, input) in &merge_slots[file] {
@@ -53,18 +51,14 @@ pub fn collect(
             }
             let graph = pre.per_file[file];
             for (source, range) in graph.offsets().windows(2).enumerate() {
-                if !object.sec_class[source].alloc()
-                    || discarded[file].as_ref().is_some_and(|mask| mask[source])
-                {
+                if !object.sec_class[source].alloc() || discarded[file].as_ref().is_some_and(|mask| mask[source]) {
                     continue;
                 }
                 let class = object.sec_class[source];
                 let unwind = class.gc_name().map_or_else(
                     || {
                         let name = object.section_name(&object.sections[source]);
-                        name == b".eh_frame"
-                            || name.starts_with(b".eh_frame.")
-                            || name == b".sframe"
+                        name == b".eh_frame" || name.starts_with(b".eh_frame.") || name == b".sframe"
                     },
                     |(_, eh, sf)| eh || sf,
                 );
@@ -74,9 +68,7 @@ pub fn collect(
                     match object.relas_for(source) {
                         Ok(relocations) => {
                             for relocation in relocations {
-                                if let Some((global, section_symbol)) =
-                                    global_merge(relocation.sym() as usize)
-                                {
+                                if let Some((global, section_symbol)) = global_merge(relocation.sym() as usize) {
                                     if section_symbol {
                                         raw_fallback = true;
                                     } else {
@@ -97,9 +89,7 @@ pub fn collect(
                 }
                 for edge in &graph.edges()[range[0] as usize..range[1] as usize] {
                     if let Some(index) = edge.global_index()
-                        && bits
-                            .get(index / 64)
-                            .is_some_and(|word| word & (1 << (index % 64)) != 0)
+                        && bits.get(index / 64).is_some_and(|word| word & (1 << (index % 64)) != 0)
                         && let Ok(at) = eligible.binary_search_by_key(&index, |&(index, _)| index)
                     {
                         roots.push(MergeRoot::global(

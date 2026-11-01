@@ -18,10 +18,7 @@ pub struct Plan {
 // Keep absent-feature checks in the caller: entering the full repair routine
 // needlessly faults in its code and stack on ordinary warm links.
 #[inline(always)]
-pub fn prepare(
-    state: &mut State<'_>,
-    affected: impl Iterator<Item = u128>,
-) -> Result<Plan, Decline> {
+pub fn prepare(state: &mut State<'_>, affected: impl Iterator<Item = u128>) -> Result<Plan, Decline> {
     if state.pseudo.is_none() {
         return Ok(Plan::default());
     }
@@ -29,19 +26,13 @@ pub fn prepare(
 }
 
 #[inline(never)]
-fn prepare_present(
-    state: &mut State<'_>,
-    affected: impl Iterator<Item = u128>,
-) -> Result<Plan, Decline> {
+fn prepare_present(state: &mut State<'_>, affected: impl Iterator<Item = u128>) -> Result<Plan, Decline> {
     let affected: BTreeSet<_> = affected.collect();
     if affected.is_empty() || state.pseudo.is_none() {
         return Ok(Plan::default());
     }
-    let view =
-        View::parse(state.pseudo.as_deref().unwrap()).ok_or("unreadable auto-import provenance")?;
-    let scopes = view
-        .scopes()
-        .ok_or("missing exact auto-import source scopes")?;
+    let view = View::parse(state.pseudo.as_deref().unwrap()).ok_or("unreadable auto-import provenance")?;
+    let scopes = view.scopes().ok_or("missing exact auto-import source scopes")?;
     let aliases = view.aliases();
     let mut bases = BTreeSet::new();
     let mut imports = BTreeSet::new();
@@ -55,28 +46,21 @@ fn prepare_present(
             bases.extend(aliases.rows().filter(|a| a.import == key).map(|a| a.base));
         }
     }
-    let used = |key| {
-        scopes
-            .users(key)
-            .ok_or("unreadable auto-import reverse source scope")
-            .map(|users| !users.is_empty())
-    };
+    let used =
+        |key| scopes.users(key).ok_or("unreadable auto-import reverse source scope").map(|users| !users.is_empty());
     let mut owned = BTreeMap::new();
     let mut needed_imports = BTreeSet::new();
     let mut plan = Plan::default();
     let mut values = BTreeMap::new();
     for base in bases {
-        let alias = aliases
-            .get(base)
-            .ok_or("an auto-import group has no canonical base proof")?;
+        let alias = aliases.get(base).ok_or("an auto-import group has no canonical base proof")?;
         let real = !alias.owned && state.resolve_key(base).is_some();
         let need = if real {
             false
         } else {
             let mut need = false;
-            for source in aliases
-                .for_base(base)
-                .filter(|a| a.owned || state.resolve_key(a.source).is_none() || a.source == base)
+            for source in
+                aliases.for_base(base).filter(|a| a.owned || state.resolve_key(a.source).is_none() || a.source == base)
             {
                 let active = source.pinned || used(source.source)?;
                 need |= active;
@@ -96,10 +80,7 @@ fn prepare_present(
             // Every generated spelling shares this allocation. Retiring only
             // the base leaves derived names pointing at the old IAT cell when
             // the loader later places the reactivated import elsewhere.
-            for source in aliases
-                .for_base(base)
-                .filter(|a| a.owned || a.source == base)
-            {
+            for source in aliases.for_base(base).filter(|a| a.owned || a.source == base) {
                 if state.resolve_key(source.source).is_some() {
                     values.insert(source.source, Resolved::Gone);
                     plan.changed.push(source.source);
@@ -112,14 +93,9 @@ fn prepare_present(
     }
     let generated = |import| -> Result<bool, Decline> {
         for source in aliases.rows().filter(|a| a.import == import) {
-            let base = aliases
-                .get(source.base)
-                .ok_or("an auto-import source has no base proof")?;
+            let base = aliases.get(source.base).ok_or("an auto-import source has no base proof")?;
             let base_owned = owned.get(&base.source).copied().unwrap_or(base.owned);
-            if base_owned
-                && (source.source == source.base || source.owned)
-                && (source.pinned || used(source.source)?)
-            {
+            if base_owned && (source.source == source.base || source.owned) && (source.pinned || used(source.source)?) {
                 return Ok(true);
             }
         }
@@ -127,12 +103,8 @@ fn prepare_present(
     };
     for import in imports {
         let rooted = state.roots.as_ref().is_some_and(|roots| {
-            roots
-                .for_key(import)
-                .any(|r| !matches!(r.action, Action::Selection | Action::Conditional))
-                || roots
-                    .aliases_for(import)
-                    .any(|r| aliases.get(r.key).is_none())
+            roots.for_key(import).any(|r| !matches!(r.action, Action::Selection | Action::Conditional))
+                || roots.aliases_for(import).any(|r| aliases.get(r.key).is_none())
         });
         if needed_imports.contains(&import) || generated(import)? || used(import)? || rooted {
             continue;
@@ -155,16 +127,11 @@ fn prepare_present(
                 a
             })
             .collect::<Vec<_>>();
-        state.pseudo = Some(
-            view.rebind(&rows)
-                .ok_or("cannot update generated auto-import ownership")?,
-        );
+        state.pseudo = Some(view.rebind(&rows).ok_or("cannot update generated auto-import ownership")?);
     }
     for (key, value) in values {
         if let Some(roots) = &mut state.roots
-            && roots
-                .for_key(key)
-                .any(|root| matches!(root.action, bald_pe_incr_roots::Action::Alias(_)))
+            && roots.for_key(key).any(|root| matches!(root.action, bald_pe_incr_roots::Action::Alias(_)))
         {
             roots.suppress(key, true);
         }
@@ -176,12 +143,7 @@ fn prepare_present(
 /// The early generic archive guard can defer these loader names to the exact
 /// transaction. Real archive definitions still retain their side-effect guard.
 pub fn managed(state: &State<'_>, key: u128) -> bool {
-    state
-        .pseudo
-        .as_deref()
-        .and_then(View::parse)
-        .is_some_and(|view| {
-            view.scopes().is_some()
-                && (view.aliases().get(key).is_some() || view.provider_name(key).is_some())
-        })
+    state.pseudo.as_deref().and_then(View::parse).is_some_and(|view| {
+        view.scopes().is_some() && (view.aliases().get(key).is_some() || view.provider_name(key).is_some())
+    })
 }

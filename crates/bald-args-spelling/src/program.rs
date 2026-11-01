@@ -13,13 +13,7 @@ pub enum Flavor {
 pub fn name(program: Option<&OsStr>) -> Option<&str> {
     let name = Path::new(program?).file_name()?.to_str()?;
     Some(match name.len().checked_sub(4) {
-        Some(at)
-            if name
-                .get(at..)
-                .is_some_and(|suffix| suffix.eq_ignore_ascii_case(".exe")) =>
-        {
-            &name[..at]
-        }
+        Some(at) if name.get(at..).is_some_and(|suffix| suffix.eq_ignore_ascii_case(".exe")) => &name[..at],
         _ => name,
     })
 }
@@ -51,8 +45,7 @@ pub fn flavor(program: Option<&OsStr>) -> Option<Flavor> {
         if component.eq_ignore_ascii_case("wasm") {
             return Some(Flavor::Wasm);
         }
-        if component.eq_ignore_ascii_case("ld.lld")
-            || component.eq_ignore_ascii_case("gnu") && name.starts_with("lld-")
+        if component.eq_ignore_ascii_case("ld.lld") || component.eq_ignore_ascii_case("gnu") && name.starts_with("lld-")
         {
             return Some(Flavor::Elf);
         }
@@ -80,25 +73,22 @@ pub fn target(program: Option<&OsStr>) -> Option<&str> {
 
 /// Unambiguous Darwin switches let the conventional name `ld` serve clang.
 pub fn macho_options(argv: &[&str]) -> bool {
-    argv.iter()
-        .copied()
-        .take_while(|arg| *arg != "--")
-        .any(|arg| {
-            matches!(
-                arg,
-                "-arch"
-                    | "-platform_version"
-                    | "-syslibroot"
-                    | "-dynamic"
-                    | "-dylib"
-                    | "-bundle"
-                    | "-dead_strip"
-                    | "-all_load"
-                    | "-search_paths_first"
-                    | "-no_deduplicate"
-                    | "-U"
-            ) || arg.starts_with('-') && arg.ends_with("_version_min")
-        })
+    argv.iter().copied().take_while(|arg| *arg != "--").any(|arg| {
+        matches!(
+            arg,
+            "-arch"
+                | "-platform_version"
+                | "-syslibroot"
+                | "-dynamic"
+                | "-dylib"
+                | "-bundle"
+                | "-dead_strip"
+                | "-all_load"
+                | "-search_paths_first"
+                | "-no_deduplicate"
+                | "-U"
+        ) || arg.starts_with('-') && arg.ends_with("_version_min")
+    })
 }
 
 /// GNU embedded emulations use the target's firmware layout defaults.

@@ -8,13 +8,7 @@ use std::sync::atomic::Ordering;
 /// A symbol-level view shared by materialized inputs and pre-plugin raw input.
 pub enum ExtractionView<'a, 'link> {
     Object(&'a ObjectFile<'link>),
-    Summary {
-        name: &'link str,
-        data: &'link [u8],
-        syms: &'link [LazySym<'link>],
-        meta: &'link [GsymMeta],
-        lazy: bool,
-    },
+    Summary { name: &'link str, data: &'link [u8], syms: &'link [LazySym<'link>], meta: &'link [GsymMeta], lazy: bool },
     Dso(&'a bald_dynamic::SharedObject<'link>),
 }
 
@@ -169,18 +163,10 @@ pub struct DefinitionRoutes {
 }
 
 impl DefinitionRoutes {
-    pub fn for_input<'link>(
-        file: &impl ExtractionInput<'link>,
-        meta: &[GsymMeta],
-        shards: usize,
-    ) -> Self {
+    pub fn for_input<'link>(file: &impl ExtractionInput<'link>, meta: &[GsymMeta], shards: usize) -> Self {
         let syms = match file.extraction_view() {
-            ExtractionView::Summary {
-                syms, lazy: true, ..
-            } => syms,
-            ExtractionView::Object(_) | ExtractionView::Summary { .. } | ExtractionView::Dso(_) => {
-                &[]
-            }
+            ExtractionView::Summary { syms, lazy: true, .. } => syms,
+            ExtractionView::Object(_) | ExtractionView::Summary { .. } | ExtractionView::Dso(_) => &[],
         };
         Self::new(syms, meta, shards)
     }
@@ -192,12 +178,8 @@ impl DefinitionRoutes {
         keep: &impl Fn(&GsymMeta) -> bool,
     ) -> Self {
         let syms = match file.extraction_view() {
-            ExtractionView::Summary {
-                syms, lazy: true, ..
-            } => syms,
-            ExtractionView::Object(_) | ExtractionView::Summary { .. } | ExtractionView::Dso(_) => {
-                &[]
-            }
+            ExtractionView::Summary { syms, lazy: true, .. } => syms,
+            ExtractionView::Object(_) | ExtractionView::Summary { .. } | ExtractionView::Dso(_) => &[],
         };
         Self::matching(syms, meta, shards, keep)
     }
@@ -206,20 +188,11 @@ impl DefinitionRoutes {
         Self::matching(syms, meta, shards, &|_| true)
     }
 
-    fn matching(
-        syms: &[LazySym<'_>],
-        meta: &[GsymMeta],
-        shards: usize,
-        keep: &impl Fn(&GsymMeta) -> bool,
-    ) -> Self {
+    fn matching(syms: &[LazySym<'_>], meta: &[GsymMeta], shards: usize, keep: &impl Fn(&GsymMeta) -> bool) -> Self {
         assert!(shards.is_power_of_two());
         let mut counts = vec![0usize; shards];
-        let is_definition = |sym: &LazySym<'_>| {
-            matches!(
-                sym,
-                LazySym::Def(_) | LazySym::Common(_) | LazySym::StrongDef(_)
-            )
-        };
+        let is_definition =
+            |sym: &LazySym<'_>| matches!(sym, LazySym::Def(_) | LazySym::Common(_) | LazySym::StrongDef(_));
         for (sym, m) in syms.iter().zip(meta) {
             if is_definition(sym) && keep(m) {
                 counts[m.h as usize & (shards - 1)] += 1;
@@ -254,10 +227,7 @@ impl DefinitionRoutes {
 /// Initial live mask: regular inputs are eager, archive members remain lazy.
 pub fn eager_inputs<'link, T: ExtractionInput<'link>>(files: &[T]) -> Vec<bool> {
     let member = |view| matches!(view, ExtractionView::Summary { lazy: true, .. });
-    files
-        .iter()
-        .map(|file| !member(file.extraction_view()))
-        .collect()
+    files.iter().map(|file| !member(file.extraction_view())).collect()
 }
 
 #[cfg(test)]
@@ -273,19 +243,12 @@ mod route_tests {
             LazySym::StrongDef(b"d"),
             LazySym::WeakUndef(b"v"),
         ];
-        let meta = [1, 3, 2, 1, 0].map(|h| GsymMeta {
-            len: 1,
-            flags: 0,
-            h,
-            c: 0,
-        });
+        let meta = [1, 3, 2, 1, 0].map(|h| GsymMeta { len: 1, flags: 0, h, c: 0 });
         for shards in [1, 2, 4, 8] {
             let routes = DefinitionRoutes::new(&syms, &meta, shards);
             for shard in 0..shards {
-                let expected: Vec<_> = [1, 2, 3]
-                    .into_iter()
-                    .filter(|&i| meta[i].h as usize & (shards - 1) == shard)
-                    .collect();
+                let expected: Vec<_> =
+                    [1, 2, 3].into_iter().filter(|&i| meta[i].h as usize & (shards - 1) == shard).collect();
                 assert_eq!(routes.shard(shard), expected);
             }
         }

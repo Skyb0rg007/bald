@@ -71,11 +71,7 @@ pub struct Member {
     pub owner: Option<u32>,
 }
 pub fn encode(members: &[Member]) -> Vec<u8> {
-    let size = 16
-        + members
-            .iter()
-            .map(|member| 25 + member.name.len() + 21 * member.heads.len())
-            .sum::<usize>();
+    let size = 16 + members.iter().map(|member| 25 + member.name.len() + 21 * member.heads.len()).sum::<usize>();
     let mut out = Vec::with_capacity(size);
     out.extend_from_slice(b"BENDMR08");
     write_usize(&mut out, members.len());
@@ -83,11 +79,10 @@ pub fn encode(members: &[Member]) -> Vec<u8> {
         write_blob(&mut out, member.name.as_bytes());
         write_usize(&mut out, member.heads.len());
         let base = member.heads.first().map_or(0, |head| head.offset);
-        let wide = member.heads.last().is_some_and(|head| {
-            head.offset
-                .checked_sub(base)
-                .is_none_or(|delta| delta > u64::from(u32::MAX))
-        });
+        let wide = member
+            .heads
+            .last()
+            .is_some_and(|head| head.offset.checked_sub(base).is_none_or(|delta| delta > u64::from(u32::MAX)));
         let values = member.heads.iter().any(|head| head.value != 0);
         out.push(u8::from(values) | (u8::from(wide) << 1));
         out.extend_from_slice(&base.to_le_bytes());
@@ -102,12 +97,7 @@ pub fn encode(members: &[Member]) -> Vec<u8> {
                 out.extend_from_slice(&head.baseline.count.to_le_bytes());
             }
         }
-        out.extend_from_slice(
-            &member
-                .owner
-                .map_or(0, |owner| u64::from(owner) + 1)
-                .to_le_bytes(),
-        );
+        out.extend_from_slice(&member.owner.map_or(0, |owner| u64::from(owner) + 1).to_le_bytes());
         write_usize(&mut out, member.bindings.len());
         for binding in &member.bindings {
             out.extend_from_slice(&binding.index.to_le_bytes());
@@ -130,11 +120,7 @@ pub fn encode(members: &[Member]) -> Vec<u8> {
     }
     out
 }
-fn rows<const N: usize, const WIDE: bool, const VALUES: bool>(
-    out: &mut Vec<u8>,
-    heads: &[Head],
-    base: u64,
-) {
+fn rows<const N: usize, const WIDE: bool, const VALUES: bool>(out: &mut Vec<u8>, heads: &[Head], base: u64) {
     let start = out.len();
     out.resize(start + N * heads.len(), 0);
     for (slot, head) in out[start..].as_chunks_mut::<N>().0.iter_mut().zip(heads) {
@@ -142,11 +128,7 @@ fn rows<const N: usize, const WIDE: bool, const VALUES: bool>(
         if WIDE {
             slot[..8].copy_from_slice(&head.offset.to_le_bytes());
         } else {
-            slot[..4].copy_from_slice(
-                &u32::try_from(head.offset - base)
-                    .expect("narrow coordinate")
-                    .to_le_bytes(),
-            );
+            slot[..4].copy_from_slice(&u32::try_from(head.offset - base).expect("narrow coordinate").to_le_bytes());
         }
         slot[word..word + 4].copy_from_slice(&head.section.to_le_bytes());
         if VALUES {
@@ -183,21 +165,13 @@ pub fn decode(bytes: &[u8]) -> Option<Vec<Member>> {
                 base.checked_add(u64::from(u32::from_le_bytes(c.array()?)))?
             };
             let section = u32::from_le_bytes(c.array()?);
-            let value = if values {
-                u64::from_le_bytes(c.array()?)
-            } else {
-                0
-            };
+            let value = if values { u64::from_le_bytes(c.array()?) } else { 0 };
             let flags = c.array::<1>()?[0];
             if flags & !31 != 0 {
                 return None;
             }
             heads.push(Head {
-                baseline: Target {
-                    count: u64::from(flags & 16 != 0),
-                    hard: flags & 4 != 0,
-                    raw: flags & 8 != 0,
-                },
+                baseline: Target { count: u64::from(flags & 16 != 0), hard: flags & 4 != 0, raw: flags & 8 != 0 },
                 offset,
                 section,
                 value,
@@ -205,10 +179,7 @@ pub fn decode(bytes: &[u8]) -> Option<Vec<Member>> {
                 complete: flags & 2 != 0,
             });
         }
-        if heads
-            .windows(2)
-            .any(|pair| pair[0].offset >= pair[1].offset)
-        {
+        if heads.windows(2).any(|pair| pair[0].offset >= pair[1].offset) {
             return None;
         }
         for head in &mut heads {
@@ -223,12 +194,8 @@ pub fn decode(bytes: &[u8]) -> Option<Vec<Member>> {
             0 => None,
             n => Some(u32::try_from(n - 1).ok()?),
         };
-        let bindings = c.list(12, |c| {
-            Some(Binding {
-                index: u32::from_le_bytes(c.array::<4>()?),
-                address: c.word()?,
-            })
-        })?;
+        let bindings =
+            c.list(12, |c| Some(Binding { index: u32::from_le_bytes(c.array::<4>()?), address: c.word()? }))?;
         if bindings.windows(2).any(|p| p[0].index >= p[1].index) {
             return None;
         }
@@ -256,19 +223,10 @@ pub fn decode(bytes: &[u8]) -> Option<Vec<Member>> {
                 executable: flags & 16 != 0,
             })
         })?;
-        if references
-            .windows(2)
-            .any(|p| (p[0].section, p[0].ordinal) >= (p[1].section, p[1].ordinal))
-        {
+        if references.windows(2).any(|p| (p[0].section, p[0].ordinal) >= (p[1].section, p[1].ordinal)) {
             return None;
         }
-        Some(Member {
-            bindings,
-            name,
-            heads,
-            references,
-            owner,
-        })
+        Some(Member { bindings, name, heads, references, owner })
     })?;
     c.is_done().then_some(members)
 }

@@ -3,15 +3,8 @@ use bald_script_expr::Expr;
 
 #[test]
 fn expression_state_names_end_at_equals_without_spaces() {
-    for (kind, provide, hidden) in [
-        ("HIDDEN", false, true),
-        ("PROVIDE", true, false),
-        ("PROVIDE_HIDDEN", true, true),
-    ] {
-        for text in [
-            format!("{kind}(name=0x1234)"),
-            format!("{kind}(name = 0x1234)"),
-        ] {
+    for (kind, provide, hidden) in [("HIDDEN", false, true), ("PROVIDE", true, false), ("PROVIDE_HIDDEN", true, true)] {
+        for text in [format!("{kind}(name=0x1234)"), format!("{kind}(name = 0x1234)")] {
             let assign = wrapper(&text, false).unwrap().unwrap();
             assert_eq!(assign.name.as_bytes(), b"name");
             assert_eq!((assign.provide, assign.hidden), (provide, hidden));

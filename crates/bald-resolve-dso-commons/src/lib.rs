@@ -22,12 +22,7 @@ pub fn bind(
     lld: bool,
 ) -> anyhow::Result<()> {
     if lld {
-        lld::grow(
-            resolution,
-            dsos,
-            files,
-            (input.file_positions, input.dso_positions, None),
-        );
+        lld::grow(resolution, dsos, files, (input.file_positions, input.dso_positions, None));
         return Ok(());
     }
     if simple::bind(resolution, dsos, files) {

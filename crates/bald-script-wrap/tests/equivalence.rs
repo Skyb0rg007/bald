@@ -16,16 +16,10 @@ fn assignment(i: usize, expr: Expr) -> Assign {
 }
 fn check(expressions: Vec<Expr>) {
     let mut original = Sections::default();
-    let assigns: Vec<_> = expressions
-        .into_iter()
-        .enumerate()
-        .map(|(i, e)| assignment(i, e))
-        .collect();
+    let assigns: Vec<_> = expressions.into_iter().enumerate().map(|(i, e)| assignment(i, e)).collect();
     for a in &assigns {
         original.edit_commands(|commands| commands.push(Command::Assign(a.clone())));
-        original.edit_commands(|commands| {
-            commands.push(Command::Assert(a.expr.clone(), "unchanged message".into()))
-        });
+        original.edit_commands(|commands| commands.push(Command::Assert(a.expr.clone(), "unchanged message".into())));
         original.edit_commands(|commands| {
             commands.push(Command::Output(Box::new(OutputSection {
                 name: "unchanged-section".into(),
@@ -38,23 +32,13 @@ fn check(expressions: Vec<Expr>) {
             })))
         });
     }
-    for wrap in [
-        vec![],
-        vec!["foo".to_owned()],
-        vec![
-            "foo".into(),
-            "bar".into(),
-            "__wrap_foo".into(),
-            "__real_foo".into(),
-        ],
-    ] {
+    for wrap in
+        [vec![], vec!["foo".to_owned()], vec!["foo".into(), "bar".into(), "__wrap_foo".into(), "__real_foo".into()]]
+    {
         let mut a = original.clone();
         let mut b = original.clone();
-        let mut aa = vec![
-            ("foo".into(), "foo".into()),
-            ("bar".into(), "__real_foo".into()),
-            ("baz".into(), "other".into()),
-        ];
+        let mut aa =
+            vec![("foo".into(), "foo".into()), ("bar".into(), "__real_foo".into()), ("baz".into(), "other".into())];
         let mut bb = aa.clone();
         bald_script_wrap::rename_references(Some(&mut a), &mut aa, &wrap);
         reference::rename_references(Some(&mut b), &mut bb, &wrap);
@@ -63,22 +47,13 @@ fn check(expressions: Vec<Expr>) {
         bald_script_wrap::rename_references(None, &mut aa, &wrap);
         reference::rename_references(None, &mut bb, &wrap);
         assert_eq!(aa, bb);
-        let mut a = ImplicitScript {
-            assignments: assigns.clone(),
-            sections: Some(original.clone()),
-            ..Default::default()
-        };
-        let mut b = ImplicitScript {
-            assignments: assigns.clone(),
-            sections: Some(original.clone()),
-            ..Default::default()
-        };
+        let mut a =
+            ImplicitScript { assignments: assigns.clone(), sections: Some(original.clone()), ..Default::default() };
+        let mut b =
+            ImplicitScript { assignments: assigns.clone(), sections: Some(original.clone()), ..Default::default() };
         bald_script_wrap::rename_implicit(&mut a, &wrap);
         reference::rename_implicit(&mut b, &wrap);
-        assert_eq!(
-            format!("{:?}", (&a.assignments, &a.sections)),
-            format!("{:?}", (&b.assignments, &b.sections))
-        );
+        assert_eq!(format!("{:?}", (&a.assignments, &a.sections)), format!("{:?}", (&b.assignments, &b.sections)));
     }
 }
 #[test]

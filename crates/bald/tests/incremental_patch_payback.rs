@@ -41,11 +41,7 @@ fn history(dir: &Path) -> History {
 
 fn stage(dir: &Path, variant: &str) {
     for i in 0..128 {
-        std::fs::copy(
-            dir.join(format!("{variant}.o")),
-            dir.join(format!("input-{i}.o")),
-        )
-        .unwrap();
+        std::fs::copy(dir.join(format!("{variant}.o")), dir.join(format!("input-{i}.o"))).unwrap();
     }
 }
 
@@ -63,18 +59,10 @@ fn fixture() -> tempfile::TempDir {
             dir,
             "x86_64-linux-gnu",
             name,
-            &format!(
-                ".data\n.quad entry\n.fill 16384,1,{value}\n.section .note.GNU-stack,\"\",@progbits\n"
-            ),
+            &format!(".data\n.quad entry\n.fill 16384,1,{value}\n.section .note.GNU-stack,\"\",@progbits\n"),
         );
     }
-    std::fs::write(
-        dir.join("inputs.rsp"),
-        (0..128)
-            .map(|i| format!("input-{i}.o\n"))
-            .collect::<String>(),
-    )
-    .unwrap();
+    std::fs::write(dir.join("inputs.rsp"), (0..128).map(|i| format!("input-{i}.o\n")).collect::<String>()).unwrap();
     stage(dir, "base");
     link(dir, false);
     temp
@@ -82,10 +70,7 @@ fn fixture() -> tempfile::TempDir {
 
 fn fresh_equal(dir: &Path) {
     link(dir, true);
-    assert_eq!(
-        std::fs::read(dir.join("out")).unwrap(),
-        std::fs::read(dir.join("fresh")).unwrap()
-    );
+    assert_eq!(std::fs::read(dir.join("out")).unwrap(), std::fs::read(dir.join("fresh")).unwrap());
 }
 
 #[test]
@@ -104,10 +89,7 @@ fn initial_full_execution_and_broad_patches_are_measured() {
     assert!(link(dir, false).contains("null-link"));
     let advice = std::fs::read(dir.join("cache.relink-policy")).unwrap();
     assert!(link(dir, false).contains("null-link"));
-    assert_eq!(
-        advice,
-        std::fs::read(dir.join("cache.relink-policy")).unwrap()
-    );
+    assert_eq!(advice, std::fs::read(dir.join("cache.relink-policy")).unwrap());
 }
 
 #[test]
@@ -118,18 +100,9 @@ fn measured_slow_patches_route_cold_at_the_patch_ceiling_then_recover() {
     h.samples = 9;
     h.full_samples = 1;
     h.outcomes = 255;
-    h.full = Cost {
-        wall: 1_000_000,
-        cpu: 1_000_000,
-    };
-    h.refresh = Cost {
-        wall: 100_000,
-        cpu: 100_000,
-    };
-    h.fast = Cost {
-        wall: 100_000_000,
-        cpu: 100_000_000,
-    };
+    h.full = Cost { wall: 1_000_000, cpu: 1_000_000 };
+    h.refresh = Cost { wall: 100_000, cpu: 100_000 };
+    h.fast = Cost { wall: 100_000_000, cpu: 100_000_000 };
     std::fs::write(dir.join("cache.relink-policy"), h.encode()).unwrap();
     stage(dir, "body");
     let log = link(dir, false);
@@ -203,10 +176,7 @@ fn compact_broad_edits_preserve_measured_cold_advice_and_local_recovery() {
         slow_patch_advice(dir);
         stage(dir, "body");
         let cold = link(dir, false);
-        assert!(
-            cold.contains("cache preparation deferred"),
-            "fork={fork}: {cold}"
-        );
+        assert!(cold.contains("cache preparation deferred"), "fork={fork}: {cold}");
         wait_samples(dir, 10);
         let primary = std::fs::read(dir.join("cache")).unwrap();
         for variant in ["base", "body", "base"] {
@@ -227,11 +197,7 @@ fn compact_broad_edits_preserve_measured_cold_advice_and_local_recovery() {
         }
         let mut after_null = history(dir);
         after_null.cold_inputs = binding;
-        assert_eq!(
-            after_null.encode(),
-            advice,
-            "null must preserve model observations"
-        );
+        assert_eq!(after_null.encode(), advice, "null must preserve model observations");
         std::fs::copy(dir.join("body.o"), dir.join("input-0.o")).unwrap();
         let local = link(dir, false);
         assert!(local.contains("lazy data patch"), "{local}");
@@ -247,11 +213,7 @@ fn damaged_cold_advice_keeps_the_complete_compact_patch_proof() {
         slow_patch_advice(dir);
         stage(dir, "body");
         assert!(link(dir, false).contains("cache preparation deferred"));
-        let name = if damage == "history" {
-            "cache.relink-policy"
-        } else {
-            "cache.relink-policy.inputs"
-        };
+        let name = if damage == "history" { "cache.relink-policy" } else { "cache.relink-policy.inputs" };
         let mut bytes = std::fs::read(dir.join(name)).unwrap();
         bytes[0] ^= 1;
         std::fs::write(dir.join(name), bytes).unwrap();
@@ -269,10 +231,7 @@ fn slow_patch_advice(dir: &Path) {
     h.outcomes = 255;
     h.full = Cost { wall: 1, cpu: 1 };
     h.refresh = Cost::default();
-    h.fast = Cost {
-        wall: 100_000_000,
-        cpu: 100_000_000,
-    };
+    h.fast = Cost { wall: 100_000_000, cpu: 100_000_000 };
     std::fs::write(dir.join("cache.relink-policy"), h.encode()).unwrap();
 }
 
@@ -293,9 +252,7 @@ fn broad_compact_edits_keep_expensive_unchanged_work() {
             dir,
             "x86_64-linux-gnu",
             name,
-            &format!(
-                ".data\n.quad entry\n.fill 131072,1,{value}\n.section .note.GNU-stack,\"\",@progbits\n"
-            ),
+            &format!(".data\n.quad entry\n.fill 131072,1,{value}\n.section .note.GNU-stack,\"\",@progbits\n"),
         );
     }
     let mut response = std::fs::read_to_string(dir.join("inputs.rsp")).unwrap();
@@ -320,31 +277,18 @@ fn compact_null_preserves_cold_summary_for_the_next_broad_change() {
     let temp = fixture();
     let dir = temp.path();
     let prior = history(dir);
-    let mut h = History {
-        executable: prior.executable,
-        arguments: prior.arguments,
-        ..History::default()
-    };
+    let mut h = History { executable: prior.executable, arguments: prior.arguments, ..History::default() };
     h.samples = 32;
     h.full_samples = 32;
-    h.full = Cost {
-        wall: 10_000_000,
-        cpu: 10_000_000,
-    };
-    h.refresh = Cost {
-        wall: 100_000_000,
-        cpu: 100_000_000,
-    };
+    h.full = Cost { wall: 10_000_000, cpu: 10_000_000 };
+    h.refresh = Cost { wall: 100_000_000, cpu: 100_000_000 };
     std::fs::write(dir.join("cache.relink-policy"), h.encode()).unwrap();
     stage(dir, "body");
     let cold = link(dir, false);
     assert!(cold.contains("cache preparation deferred"), "{cold}");
     stage(dir, "base");
     let cold_again = link(dir, false);
-    assert!(
-        cold_again.contains("cache preparation deferred"),
-        "{cold_again}"
-    );
+    assert!(cold_again.contains("cache preparation deferred"), "{cold_again}");
     fresh_equal(dir);
     let null_log = link(dir, false);
     assert!(null_log.contains("null-link"), "{null_log}");
@@ -363,10 +307,7 @@ fn compact_null_preserves_cold_summary_for_the_next_broad_change() {
             .unwrap();
     }
     let timestamp_only = link(dir, false);
-    assert!(
-        timestamp_only.contains("null-link") || timestamp_only.contains("lazy data patch"),
-        "{timestamp_only}"
-    );
+    assert!(timestamp_only.contains("null-link") || timestamp_only.contains("lazy data patch"), "{timestamp_only}");
     fresh_equal(dir);
     assert!(link(dir, false).contains("null-link"));
     std::fs::copy(dir.join("base.o"), dir.join("input-0.o")).unwrap();

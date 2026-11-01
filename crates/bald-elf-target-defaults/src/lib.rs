@@ -29,9 +29,7 @@ pub fn dynamic_linker<'a>(args: &'a LinkArgs<'_, '_>, arch: Arch, e_flags: u32) 
             2 => "/lib/ld-linux-riscv32-ilp32f.so.1",
             _ => "/lib/ld-linux-riscv32-ilp32d.so.1",
         },
-        Arch::Arm | Arch::ArmBe if e_flags & bald_elf_arm::EF_ARM_ABI_FLOAT_HARD != 0 => {
-            "/lib/ld-linux-armhf.so.3"
-        }
+        Arch::Arm | Arch::ArmBe if e_flags & bald_elf_arm::EF_ARM_ABI_FLOAT_HARD != 0 => "/lib/ld-linux-armhf.so.3",
         Arch::Arm | Arch::ArmBe => "/lib/ld-linux.so.3",
         Arch::Ppc64 | Arch::Ppc64Be => "/lib64/ld64.so.2",
         Arch::Ppc64V1 => "/lib64/ld64.so.1",
@@ -60,13 +58,7 @@ pub fn osabi(
     file_indices: &[usize],
     dso_indices: &[usize],
 ) -> u8 {
-    if args.elf.linking.ld_lld
-        && args
-            .elf
-            .script
-            .script_targets
-            .first()
-            .is_some_and(|name| name.ends_with("-freebsd"))
+    if args.elf.linking.ld_lld && args.elf.script.script_targets.first().is_some_and(|name| name.ends_with("-freebsd"))
     {
         return 9;
     }
@@ -76,11 +68,7 @@ pub fn osabi(
         } else if args.elf.linking.ld_lld {
             let object = files.iter().zip(file_indices).map(|(f, &i)| (i, f.data[7]));
             let shared = dsos.iter().zip(dso_indices).map(|(d, &i)| (i, d.osabi()));
-            object
-                .chain(shared)
-                .filter(|&(_, abi)| abi != 0)
-                .min_by_key(|&(i, _)| i)
-                .map_or(0, |(_, abi)| abi)
+            object.chain(shared).filter(|&(_, abi)| abi != 0).min_by_key(|&(i, _)| i).map_or(0, |(_, abi)| abi)
         } else {
             0
         }

@@ -10,11 +10,7 @@ fn compare(input: &[u32], actual_seen: &mut FxHashSet<u32>, old_seen: &mut FxHas
     dedup_cu_vector(&mut actual, actual_seen);
     assert_eq!(actual, expected);
     let mut distinct = FxHashSet::default();
-    let model: Vec<_> = input
-        .iter()
-        .copied()
-        .filter(|&v| distinct.insert(v))
-        .collect();
+    let model: Vec<_> = input.iter().copied().filter(|&v| distinct.insert(v)).collect();
     assert_eq!(actual, model);
     let mut compact = CuVector::default();
     for &value in input {
@@ -28,9 +24,7 @@ fn compare(input: &[u32], actual_seen: &mut FxHashSet<u32>, old_seen: &mut FxHas
 fn sorted_runs_preserve_first_occurrences_and_independent_flag_bytes() {
     let (mut seen, mut old_seen) = (FxHashSet::default(), FxHashSet::default());
     for case in 0u32..1000 {
-        let mut input: Vec<_> = (0..9 + case % 47)
-            .map(|i| (0x30 + i % 3) << 24 | (i * 2 + case % 11))
-            .collect();
+        let mut input: Vec<_> = (0..9 + case % 47).map(|i| (0x30 + i % 3) << 24 | (i * 2 + case % 11)).collect();
         input.extend((0..9 + case % 53).map(|i| {
             let flags = 0x30 + (i + case) % 3;
             flags << 24 | (i * 2 + case % 13)

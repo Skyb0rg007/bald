@@ -18,11 +18,7 @@ pub fn record(count: u32, scopes: BTreeMap<u32, Vec<u128>>) -> Option<Vec<u8>> {
         if scope.is_empty() {
             continue;
         }
-        for value in [
-            owner,
-            u32::try_from(names.len() / 16).ok()?,
-            u32::try_from(scope.len()).ok()?,
-        ] {
+        for value in [owner, u32::try_from(names.len() / 16).ok()?, u32::try_from(scope.len()).ok()?] {
             owners.extend_from_slice(&value.to_le_bytes());
         }
         let first = names.len();

@@ -8,12 +8,7 @@ use std::ops::ControlFlow::{self, Break, Continue};
 
 impl<I, U, ID, F> TryFold<I, U, ID, F> {
     pub(super) fn new(base: I, identity: ID, fold_op: F) -> Self {
-        TryFold {
-            base,
-            identity,
-            fold_op,
-            marker: PhantomData,
-        }
+        TryFold { base, identity, fold_op, marker: PhantomData }
     }
 }
 
@@ -49,12 +44,8 @@ where
     where
         C: UnindexedConsumer<Self::Item>,
     {
-        let consumer1 = TryFoldConsumer {
-            base: consumer,
-            identity: &self.identity,
-            fold_op: &self.fold_op,
-            marker: PhantomData,
-        };
+        let consumer1 =
+            TryFoldConsumer { base: consumer, identity: &self.identity, fold_op: &self.fold_op, marker: PhantomData };
         self.base.drive_unindexed(consumer1)
     }
 }
@@ -79,22 +70,11 @@ where
 
     fn split_at(self, index: usize) -> (Self, Self, Self::Reducer) {
         let (left, right, reducer) = self.base.split_at(index);
-        (
-            TryFoldConsumer { base: left, ..self },
-            TryFoldConsumer {
-                base: right,
-                ..self
-            },
-            reducer,
-        )
+        (TryFoldConsumer { base: left, ..self }, TryFoldConsumer { base: right, ..self }, reducer)
     }
 
     fn into_folder(self) -> Self::Folder {
-        TryFoldFolder {
-            base: self.base.into_folder(),
-            control: Continue((self.identity)()),
-            fold_op: self.fold_op,
-        }
+        TryFoldFolder { base: self.base.into_folder(), control: Continue((self.identity)()), fold_op: self.fold_op }
     }
 
     fn full(&self) -> bool {
@@ -110,10 +90,7 @@ where
     U: Try + Send,
 {
     fn split_off_left(&self) -> Self {
-        TryFoldConsumer {
-            base: self.base.split_off_left(),
-            ..*self
-        }
+        TryFoldConsumer { base: self.base.split_off_left(), ..*self }
     }
 
     fn to_reducer(&self) -> Self::Reducer {
@@ -163,11 +140,7 @@ where
 
 impl<I, U: Try, F> TryFoldWith<I, U, F> {
     pub(super) fn new(base: I, item: U::Output, fold_op: F) -> Self {
-        TryFoldWith {
-            base,
-            item,
-            fold_op,
-        }
+        TryFoldWith { base, item, fold_op }
     }
 }
 
@@ -189,10 +162,7 @@ where
     U: Try<Output: Debug>,
 {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.debug_struct("TryFoldWith")
-            .field("base", &self.base)
-            .field("item", &self.item)
-            .finish()
+        f.debug_struct("TryFoldWith").field("base", &self.base).field("item", &self.item).finish()
     }
 }
 
@@ -208,11 +178,7 @@ where
     where
         C: UnindexedConsumer<Self::Item>,
     {
-        let consumer1 = TryFoldWithConsumer {
-            base: consumer,
-            item: self.item,
-            fold_op: &self.fold_op,
-        };
+        let consumer1 = TryFoldWithConsumer { base: consumer, item: self.item, fold_op: &self.fold_op };
         self.base.drive_unindexed(consumer1)
     }
 }
@@ -236,25 +202,14 @@ where
     fn split_at(self, index: usize) -> (Self, Self, Self::Reducer) {
         let (left, right, reducer) = self.base.split_at(index);
         (
-            TryFoldWithConsumer {
-                base: left,
-                item: self.item.clone(),
-                ..self
-            },
-            TryFoldWithConsumer {
-                base: right,
-                ..self
-            },
+            TryFoldWithConsumer { base: left, item: self.item.clone(), ..self },
+            TryFoldWithConsumer { base: right, ..self },
             reducer,
         )
     }
 
     fn into_folder(self) -> Self::Folder {
-        TryFoldFolder {
-            base: self.base.into_folder(),
-            control: Continue(self.item),
-            fold_op: self.fold_op,
-        }
+        TryFoldFolder { base: self.base.into_folder(), control: Continue(self.item), fold_op: self.fold_op }
     }
 
     fn full(&self) -> bool {
@@ -269,11 +224,7 @@ where
     U: Try<Output: Clone + Send> + Send,
 {
     fn split_off_left(&self) -> Self {
-        TryFoldWithConsumer {
-            base: self.base.split_off_left(),
-            item: self.item.clone(),
-            ..*self
-        }
+        TryFoldWithConsumer { base: self.base.split_off_left(), item: self.item.clone(), ..*self }
     }
 
     fn to_reducer(&self) -> Self::Reducer {

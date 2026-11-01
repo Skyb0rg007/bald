@@ -12,11 +12,7 @@ int main(void) {
 "#;
 
 fn objdump_section(path: &Path, section: &str) -> String {
-    let output = Command::new("objdump")
-        .args(["-d", "-j", section])
-        .arg(path)
-        .output()
-        .unwrap();
+    let output = Command::new("objdump").args(["-d", "-j", section]).arg(path).output().unwrap();
     String::from_utf8_lossy(&output.stdout).into_owned()
 }
 
@@ -37,10 +33,7 @@ fn ibt_outputs_get_landing_pads_in_the_plt_and_still_bind_lazily() {
     let source = t.path("get.c");
     std::fs::write(&source, "int get(void) { return 41; }").unwrap();
     output_ok(
-        Command::new("cc")
-            .args(["-shared", "-fPIC", "-fcf-protection=full", "-o"])
-            .arg(&library)
-            .arg(&source),
+        Command::new("cc").args(["-shared", "-fPIC", "-fcf-protection=full", "-o"]).arg(&library).arg(&source),
         "cc -shared",
     );
     let rpath = format!("-Wl,-rpath,{}", t.path("").display());
@@ -85,10 +78,7 @@ void _start(void) { exit(5); }
     let exe = t.link_ok(&["-z", "ibt", "-z", "shstk", "-z", "x86-64-v3"]);
     assert_eq!(run(&exe).status.code(), Some(5));
     let text = notes(&exe);
-    assert!(
-        text.contains("IBT") && text.contains("SHSTK") && text.contains("x86-64-v3"),
-        "{text}"
-    );
+    assert!(text.contains("IBT") && text.contains("SHSTK") && text.contains("x86-64-v3"), "{text}");
 
     let (_, output) = t.link(&["-z", "cet-report=warning"]);
     let warning = assert_success(&output);
@@ -111,11 +101,7 @@ fn i386_program_properties_use_the_elf32_layout() {
     }
     let t = TestDir::new();
     let source = t.path("start.c");
-    std::fs::write(
-        &source,
-        "void _start(void) { __asm__ volatile(\"int $0x80\" :: \"a\"(1), \"b\"(3)); }",
-    )
-    .unwrap();
+    std::fs::write(&source, "void _start(void) { __asm__ volatile(\"int $0x80\" :: \"a\"(1), \"b\"(3)); }").unwrap();
     let object = t.path("start.o");
     let status = Command::new("cc")
         .args(["-m32", "-c", "-ffreestanding", "-fno-pic", "-o"])
@@ -136,12 +122,7 @@ fn i386_program_properties_use_the_elf32_layout() {
         "bald",
     );
     let text = notes(&exe);
-    assert!(
-        text.contains("x86 feature: IBT")
-            && text.contains("x86-64-v2")
-            && !text.contains("corrupt"),
-        "{text}"
-    );
+    assert!(text.contains("x86 feature: IBT") && text.contains("x86-64-v2") && !text.contains("corrupt"), "{text}");
 }
 
 #[test]
@@ -158,26 +139,15 @@ __attribute__((noinline)) int taken(int x) { return x + 1; }
 int (*volatile pointer)(int) = taken;
 int main(void) { return direct_only(2) + pointer(3) == 10 ? 0 : 1; }
 ";
-    let program = link_via_gcc(
-        &t,
-        "main.c",
-        source,
-        &["-O1", "-fcf-protection=full", "-Wl,-z,rewrite-endbr"],
-    );
+    let program = link_via_gcc(&t, "main.c", source, &["-O1", "-fcf-protection=full", "-Wl,-z,rewrite-endbr"]);
     assert_eq!(run(&program).status.code(), Some(0));
     let text = objdump_section(&program, ".text");
     let head = |name: &str| {
         let label = format!("<{name}>:");
-        let at = text
-            .find(&label)
-            .unwrap_or_else(|| panic!("{name} missing:\n{text}"));
+        let at = text.find(&label).unwrap_or_else(|| panic!("{name} missing:\n{text}"));
         text[at..].lines().nth(1).unwrap_or_default().to_string()
     };
-    assert!(
-        head("direct_only").contains("nop"),
-        "{}",
-        head("direct_only")
-    );
+    assert!(head("direct_only").contains("nop"), "{}", head("direct_only"));
     assert!(head("taken").contains("endbr64"), "{}", head("taken"));
     assert!(head("main").contains("endbr64"), "{}", head("main"));
 }

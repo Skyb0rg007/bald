@@ -20,14 +20,8 @@ pub fn section(chain: &[String], lld: bool) -> Result<SortKind, String> {
             [1] => Ok(SortKind::None),
             [2] => Ok(SortKind::ByName),
             [3] => Ok(SortKind::ByAlignment),
-            [outer] => Ok(SortKind::Lld {
-                outer: operation(*outer),
-                inner: None,
-            }),
-            [outer, inner] => Ok(SortKind::Lld {
-                outer: operation(*outer),
-                inner: Some(operation(*inner)),
-            }),
+            [outer] => Ok(SortKind::Lld { outer: operation(*outer), inner: None }),
+            [outer, inner] => Ok(SortKind::Lld { outer: operation(*outer), inner: Some(operation(*inner)) }),
             _ => Err("LLD section sorting permits at most two wrappers".into()),
         };
     }
@@ -44,10 +38,7 @@ pub fn section(chain: &[String], lld: bool) -> Result<SortKind, String> {
         [2, 3, 5] => SortKind::ByNameReverseThenAlignment,
         [3, 2, 5] => SortKind::ByAlignmentThenNameReverse,
         _ => {
-            return Err(format!(
-                "`{}(...)` is not a sort ld accepts",
-                chain.join("(")
-            ));
+            return Err(format!("`{}(...)` is not a sort ld accepts", chain.join("(")));
         }
     })
 }
@@ -57,14 +48,11 @@ pub fn file(chain: &[String]) -> Result<FileSort, String> {
     Ok(match words.as_slice() {
         ["SORT_NONE"] | ["SORT_NONE", "REVERSE"] => FileSort::None,
         ["SORT" | "SORT_BY_NAME"] => FileSort::ByName,
-        ["REVERSE"]
-        | ["SORT" | "SORT_BY_NAME", "REVERSE"]
-        | ["REVERSE", "SORT" | "SORT_BY_NAME"] => FileSort::ByNameReverse,
+        ["REVERSE"] | ["SORT" | "SORT_BY_NAME", "REVERSE"] | ["REVERSE", "SORT" | "SORT_BY_NAME"] => {
+            FileSort::ByNameReverse
+        }
         _ => {
-            return Err(format!(
-                "`{}(...)` cannot order file names",
-                chain.join("(")
-            ));
+            return Err(format!("`{}(...)` cannot order file names", chain.join("(")));
         }
     })
 }
@@ -74,8 +62,7 @@ pub fn file(chain: &[String]) -> Result<FileSort, String> {
 pub fn tie(kind: SortKind, order: Ordering) -> Ordering {
     let reverse = match kind {
         SortKind::Lld { outer, inner } => {
-            outer != SectionOrder::None
-                && ((outer == SectionOrder::Reverse) != (inner == Some(SectionOrder::Reverse)))
+            outer != SectionOrder::None && ((outer == SectionOrder::Reverse) != (inner == Some(SectionOrder::Reverse)))
         }
         _ => false,
     };
@@ -96,11 +83,7 @@ fn operation(code: u8) -> SectionOrder {
 /// pattern's kind. Per-pattern entries stay authoritative; parsing and
 /// `--sort-section` both derive the summary here, after the last change.
 pub fn summary(pattern_sorts: &[(SortKind, bool)]) -> SortKind {
-    pattern_sorts
-        .iter()
-        .map(|&(kind, _)| kind)
-        .find(|kind| *kind != SortKind::None)
-        .unwrap_or(SortKind::None)
+    pattern_sorts.iter().map(|&(kind, _)| kind).find(|kind| *kind != SortKind::None).unwrap_or(SortKind::None)
 }
 
 /// `--sort-section` applied to one pattern's sort, as GNU's
@@ -117,11 +100,7 @@ pub fn with_command_line(kind: SortKind, none: bool, by_alignment: bool) -> Sort
         SortKind::None => SortKind::ByName,
         SortKind::Lld { outer, inner: None } if outer != SectionOrder::None => SortKind::Lld {
             outer,
-            inner: Some(if by_alignment {
-                SectionOrder::Alignment
-            } else {
-                SectionOrder::Name
-            }),
+            inner: Some(if by_alignment { SectionOrder::Alignment } else { SectionOrder::Name }),
         },
         SortKind::ByName if by_alignment => SortKind::ByNameThenAlignment,
         SortKind::ByAlignment if !by_alignment => SortKind::ByAlignmentThenName,

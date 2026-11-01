@@ -7,15 +7,7 @@ use std::process::{Command, Output};
 fn link(t: &Md, name: &str, arch: &str, objects: &[&Path], flags: &[&str]) -> (PathBuf, Output) {
     let image = t.path(name);
     let output = Command::new(env!("CARGO_BIN_EXE_bald-macho"))
-        .args([
-            "--no-fork",
-            "-arch",
-            arch,
-            "-platform_version",
-            "macos",
-            "11",
-            "11",
-        ])
+        .args(["--no-fork", "-arch", arch, "-platform_version", "macos", "11", "11"])
         .args(flags)
         .arg("-o")
         .arg(&image)
@@ -33,18 +25,12 @@ fn linked(t: &Md, name: &str, arch: &str, objects: &[&Path], flags: &[&str]) -> 
 
 fn pointer(image: &Path, symbol: &str, offset: u64) -> u64 {
     let bytes = std::fs::read(image).unwrap();
-    le64(
-        &read_at_vmaddr(&bytes, sym_addr(image, symbol) + offset, 8).unwrap(),
-        0,
-    )
+    le64(&read_at_vmaddr(&bytes, sym_addr(image, symbol) + offset, 8).unwrap(), 0)
 }
 
 fn assert_string(image: &Path, address: u64) {
     let bytes = std::fs::read(image).unwrap();
-    assert_eq!(
-        read_at_vmaddr(&bytes, address, 4).as_deref(),
-        Some(&b"XYZ\0"[..])
-    );
+    assert_eq!(read_at_vmaddr(&bytes, address, 4).as_deref(), Some(&b"XYZ\0"[..]));
 }
 
 #[test]
@@ -53,11 +39,7 @@ fn arm64e_final_images_advertise_the_versioned_userland_abi() {
         return;
     }
     let t = Md::new();
-    let object = t.cc_for(
-        "arm64e-apple-macos11",
-        "pac.s",
-        ".text\n.globl _main\n.p2align 2\n_main: ret\n",
-    );
+    let object = t.cc_for("arm64e-apple-macos11", "pac.s", ".text\n.globl _main\n.p2align 2\n_main: ret\n");
     for flags in [&["-static", "-e", "_main"][..], &["-dylib"], &["-bundle"]] {
         let image = linked(&t, "pac", "arm64e", &[&object], flags);
         let bytes = std::fs::read(image).unwrap();
@@ -67,11 +49,7 @@ fn arm64e_final_images_advertise_the_versioned_userland_abi() {
 }
 
 fn prefix(t: &Md, arch: &str) -> PathBuf {
-    t.cc_for(
-        arch,
-        "prefix.s",
-        ".cstring\n.asciz \"abcdefg\"\n.asciz \"padding\"\n.subsections_via_symbols\n",
-    )
+    t.cc_for(arch, "prefix.s", ".cstring\n.asciz \"abcdefg\"\n.asciz \"padding\"\n.subsections_via_symbols\n")
 }
 
 #[test]
@@ -108,16 +86,8 @@ fn x86_pc_relative_addends_follow_reordered_literal_atoms() {
     let object = t.cc_for("x86_64-apple-macos11", "address.s", ".text\n.globl _main\n_main: leaq l_base+8(%rip),%rax\nret\n.cstring\nl_base: .asciz \"abcdefg\"\n.asciz \"XYZ\"\n.subsections_via_symbols\n");
     let prefix = prefix(&t, "x86_64-apple-macos11");
     for (name, objects, flags) in [
-        (
-            "address",
-            vec![object.as_path()],
-            vec!["-static", "-e", "_main", "--incremental", "-dead_strip"],
-        ),
-        (
-            "folded-address",
-            vec![prefix.as_path(), object.as_path()],
-            vec!["-dylib", "--deduplicate-strings"],
-        ),
+        ("address", vec![object.as_path()], vec!["-static", "-e", "_main", "--incremental", "-dead_strip"]),
+        ("folded-address", vec![prefix.as_path(), object.as_path()], vec!["-dylib", "--deduplicate-strings"]),
     ] {
         let image = linked(&t, name, "x86_64", &objects, &flags);
         let bytes = std::fs::read(&image).unwrap();
@@ -140,13 +110,7 @@ fn authenticated_pointer_addends_retain_their_literal() {
     assert_ne!(field >> 63, 0, "lost authentication");
     assert_string(&image, field & u64::from(u32::MAX));
     let prefix = prefix(&t, "arm64e-apple-macos11");
-    let image = linked(
-        &t,
-        "folded-auth",
-        "arm64e",
-        &[&prefix, &object],
-        &["-dylib", "--deduplicate-strings"],
-    );
+    let image = linked(&t, "folded-auth", "arm64e", &[&prefix, &object], &["-dylib", "--deduplicate-strings"]);
     assert_string(&image, pointer(&image, "_ptr", 0) & u64::from(u32::MAX));
 }
 
@@ -156,29 +120,25 @@ fn got_references_to_local_absolute_symbols_get_distinct_constant_slots() {
         return;
     }
     let t = Md::new();
-    let objects: Vec<_> = [42, 77].into_iter().enumerate().map(|(i, value)| {
-        t.cc_for("x86_64-apple-macos11", &format!("abs{i}.s"), &format!(".text\n.globl _get{i}\n_get{i}: movq l_abs@GOTPCREL(%rip),%rax\nret\nl_abs = {value}\n"))
-    }).collect();
-    let image = linked(
-        &t,
-        "absolute",
-        "x86_64",
-        &[&objects[0], &objects[1]],
-        &["-dylib", "-no_fixup_chains"],
-    );
+    let objects: Vec<_> = [42, 77]
+        .into_iter()
+        .enumerate()
+        .map(|(i, value)| {
+            t.cc_for(
+                "x86_64-apple-macos11",
+                &format!("abs{i}.s"),
+                &format!(".text\n.globl _get{i}\n_get{i}: movq l_abs@GOTPCREL(%rip),%rax\nret\nl_abs = {value}\n"),
+            )
+        })
+        .collect();
+    let image = linked(&t, "absolute", "x86_64", &[&objects[0], &objects[1]], &["-dylib", "-no_fixup_chains"]);
     let bytes = std::fs::read(&image).unwrap();
     for (i, value) in [42, 77].into_iter().enumerate() {
         let pc = sym_addr(&image, &format!("_get{i}"));
         let code = read_at_vmaddr(&bytes, pc, 7).unwrap();
         let disp = i32::from_le_bytes(code[3..7].try_into().unwrap());
         let slot = (pc + 7).wrapping_add_signed(i64::from(disp));
-        assert_eq!(
-            le64(
-                &read_at_vmaddr(&bytes, slot, 8).expect("GOT load has no slot"),
-                0
-            ),
-            value
-        );
+        assert_eq!(le64(&read_at_vmaddr(&bytes, slot, 8).expect("GOT load has no slot"), 0), value);
     }
     assert!(!objdump(&["--macho", "--rebase"], &image).contains("pointer"));
 }
@@ -189,19 +149,10 @@ fn object_indirect_aliases_resolve_and_export_the_target() {
         return;
     }
     let t = Md::new();
-    let alias = t.cc(
-        "alias.s",
-        ".globl _alias\n_alias = _target\n.private_extern _hidden\n_hidden = _target\n",
-    );
+    let alias = t.cc("alias.s", ".globl _alias\n_alias = _target\n.private_extern _hidden\n_hidden = _target\n");
     let target = t.cc("target.s", ".text\n.globl _target\n_target: ret\n");
     let user = t.cc("user.s", ".text\n.globl _main\n_main: b _alias\n");
-    let image = linked(
-        &t,
-        "alias",
-        "arm64",
-        &[&alias, &target, &user],
-        &["-dylib", "-dead_strip"],
-    );
+    let image = linked(&t, "alias", "arm64", &[&alias, &target, &user], &["-dylib", "-dead_strip"]);
     assert_eq!(sym_addr(&image, "_alias"), sym_addr(&image, "_target"));
     let exports = objdump(&["--macho", "--exports-trie"], &image);
     assert!(exports.contains("_alias"));
@@ -229,13 +180,7 @@ fn every_tls_descriptor_section_gets_template_relative_offsets() {
     }
     let t = Md::new();
     let object = t.cc("tls.s", ".text\n.globl _main\n_main: ret\n.section __DATA,__thread_data,thread_local_regular\n_value: .quad 42\n.section __DATA,__thread_vars,thread_local_variables\n.globl _a\n_a: .quad 0,0,_value\n.section __DATA,__other_vars,thread_local_variables\n.globl _b\n_b: .quad 0,0,_value\n");
-    let image = linked(
-        &t,
-        "tls",
-        "arm64",
-        &[&object],
-        &["-dylib", "-no_fixup_chains"],
-    );
+    let image = linked(&t, "tls", "arm64", &[&object], &["-dylib", "-no_fixup_chains"]);
     assert_eq!(pointer(&image, "_a", 16), 0);
     assert_eq!(pointer(&image, "_b", 16), 0);
 }
@@ -256,15 +201,11 @@ fn unrelated_inlined_stub_documents_cannot_satisfy_imports() {
     let library = t.path("lib.tbd");
     std::fs::write(
         &library,
-        stub("/private/root.dylib", "arm64", "_root", "")
-            + &stub("/private/other.dylib", "arm64", "_unrelated", ""),
+        stub("/private/root.dylib", "arm64", "_root", "") + &stub("/private/other.dylib", "arm64", "_unrelated", ""),
     )
     .unwrap();
     let (_, output) = link(&t, "unrelated", "arm64", &[&object, &library], &["-dylib"]);
-    assert!(
-        !output.status.success(),
-        "bound a symbol the dependency does not export"
-    );
+    assert!(!output.status.success(), "bound a symbol the dependency does not export");
     assert!(String::from_utf8_lossy(&output.stderr).contains("_unrelated"));
 }
 
@@ -276,16 +217,9 @@ fn stub_architecture_is_checked_even_when_no_symbols_are_imported() {
     let t = Md::new();
     let object = t.cc("main.s", ".text\n.globl _main\n_main: ret\n");
     let library = t.path("wrong.tbd");
-    std::fs::write(
-        &library,
-        stub("/private/wrong.dylib", "x86_64", "_other", ""),
-    )
-    .unwrap();
+    std::fs::write(&library, stub("/private/wrong.dylib", "x86_64", "_other", "")).unwrap();
     let (_, output) = link(&t, "wrong", "arm64", &[&object, &library], &["-dylib"]);
-    assert!(
-        !output.status.success(),
-        "loaded a dependency with no matching architecture"
-    );
+    assert!(!output.status.success(), "loaded a dependency with no matching architecture");
 }
 
 #[test]
@@ -299,14 +233,17 @@ fn direct_stub_exports_take_precedence_over_inlined_reexports() {
     let child = t.path("child.tbd");
     let child_text = stub("/private/child.dylib", "arm64", "_foo", "");
     std::fs::write(&child, &child_text).unwrap();
-    std::fs::write(&root, stub("/private/root.dylib", "arm64", "_root", "reexported-libraries:\n  - targets: [ arm64-macos ]\n    libraries: [ /private/child.dylib ]\n") + &child_text).unwrap();
-    let image = linked(
-        &t,
-        "precedence",
-        "arm64",
-        &[&object, &root, &child],
-        &["-dylib", "-no_fixup_chains"],
-    );
+    std::fs::write(
+        &root,
+        stub(
+            "/private/root.dylib",
+            "arm64",
+            "_root",
+            "reexported-libraries:\n  - targets: [ arm64-macos ]\n    libraries: [ /private/child.dylib ]\n",
+        ) + &child_text,
+    )
+    .unwrap();
+    let image = linked(&t, "precedence", "arm64", &[&object, &root, &child], &["-dylib", "-no_fixup_chains"]);
     let binds = objdump(&["--macho", "--bind"], &image);
     let binding = binds.lines().find(|line| line.contains("_foo")).unwrap();
     assert!(binding.contains("child"), "{binds}");
@@ -324,19 +261,11 @@ fn cached_x86_liveness_follows_implicit_addend_edits() {
             if name == "scratch" {
                 let _ = std::fs::remove_dir_all(t.path("scratch.bald-cache"));
             }
-            let image = linked(
-                &t,
-                name,
-                "x86_64",
-                &[&object],
-                &["-static", "-e", "_main", "--incremental", "-dead_strip"],
-            );
+            let image =
+                linked(&t, name, "x86_64", &[&object], &["-static", "-e", "_main", "--incremental", "-dead_strip"]);
             let bytes = std::fs::read(&image).unwrap();
             let address = pointer(&image, "_ptr", 0);
-            assert_eq!(
-                read_at_vmaddr(&bytes, address, 4).as_deref(),
-                Some(&expected[..])
-            );
+            assert_eq!(read_at_vmaddr(&bytes, address, 4).as_deref(), Some(&expected[..]));
         }
     }
 }
@@ -349,25 +278,10 @@ fn an_indirect_target_without_an_undefined_nlist_is_a_stub_import() {
     let t = Md::new();
     // An alias-only MH_OBJECT with LC_SYMTAB, and no separate N_UNDF target.
     let strings = b"\0_alias\0_target\0";
-    let mut bytes: Vec<u8> = [
-        0xfeedfacfu32,
-        0x0100000c,
-        0,
-        1,
-        1,
-        24,
-        0,
-        0,
-        2,
-        24,
-        56,
-        1,
-        72,
-        strings.len() as u32,
-    ]
-    .into_iter()
-    .flat_map(u32::to_le_bytes)
-    .collect();
+    let mut bytes: Vec<u8> = [0xfeedfacfu32, 0x0100000c, 0, 1, 1, 24, 0, 0, 2, 24, 56, 1, 72, strings.len() as u32]
+        .into_iter()
+        .flat_map(u32::to_le_bytes)
+        .collect();
     bytes.extend_from_slice(&1u32.to_le_bytes());
     bytes.extend_from_slice(&[0xb, 0, 0, 0]);
     bytes.extend_from_slice(&8u64.to_le_bytes());
@@ -377,13 +291,7 @@ fn an_indirect_target_without_an_undefined_nlist_is_a_stub_import() {
     let user = t.cc("user.s", ".text\n.globl _main\n_main: b _alias\n");
     let library = t.path("provider.tbd");
     std::fs::write(&library, stub("/provider.dylib", "arm64", "_target", "")).unwrap();
-    let image = linked(
-        &t,
-        "imported-alias",
-        "arm64",
-        &[&user, &alias, &library],
-        &["-dylib", "-no_fixup_chains"],
-    );
+    let image = linked(&t, "imported-alias", "arm64", &[&user, &alias, &library], &["-dylib", "-no_fixup_chains"]);
     assert!(objdump(&["--macho", "--bind"], &image).contains("_target"));
 }
 
@@ -394,8 +302,11 @@ fn dead_strip_follows_live_alias_chains_and_drops_unused_undefined_aliases() {
     }
     let t = Md::new();
     for arch in ["arm64", "x86_64"] {
-        let body = t.cc_for(&format!("{arch}-apple-macos11"), "body.s",
-            ".data\n.globl _body\n_body: .quad _chain\n.comm _common,8,3\n.subsections_via_symbols\n");
+        let body = t.cc_for(
+            &format!("{arch}-apple-macos11"),
+            "body.s",
+            ".data\n.globl _body\n_body: .quad _chain\n.comm _common,8,3\n.subsections_via_symbols\n",
+        );
         // Keep the definitions in a different object: otherwise the assembler
         // resolves these into ordinary N_SECT labels, rather than N_INDR aliases.
         let object = t.cc_for(&format!("{arch}-apple-macos11"), "aliases.s",
@@ -405,34 +316,17 @@ fn dead_strip_follows_live_alias_chains_and_drops_unused_undefined_aliases() {
             arch,
             arch,
             &[&body, &object],
-            &[
-                "-dylib",
-                "-dead_strip",
-                "-exported_symbol",
-                "_main",
-                "-no_fixup_chains",
-            ],
+            &["-dylib", "-dead_strip", "-exported_symbol", "_main", "-no_fixup_chains"],
         );
         assert_eq!(pointer(&image, "_main", 0), sym_addr(&image, "_common"));
         let symbols = objdump(&["--syms"], &image);
-        assert!(
-            !symbols
-                .lines()
-                .any(|line| line.ends_with(" _unused") || line.ends_with(" _dead"))
-        );
+        assert!(!symbols.lines().any(|line| line.ends_with(" _unused") || line.ends_with(" _dead")));
         let (_, failure) = link(
             &t,
             "required",
             arch,
             &[&body, &object],
-            &[
-                "-dylib",
-                "-dead_strip",
-                "-exported_symbol",
-                "_main",
-                "-u",
-                "_dead",
-            ],
+            &["-dylib", "-dead_strip", "-exported_symbol", "_main", "-u", "_dead"],
         );
         assert!(!failure.status.success());
         assert!(String::from_utf8_lossy(&failure.stderr).contains("_missing"));
@@ -455,9 +349,7 @@ fn dead_strip_follows_live_alias_chains_and_drops_unused_undefined_aliases() {
             ],
         );
         assert!(!duplicate.status.success());
-        assert!(
-            String::from_utf8_lossy(&duplicate.stderr).contains("duplicate symbol: _unreferenced")
-        );
+        assert!(String::from_utf8_lossy(&duplicate.stderr).contains("duplicate symbol: _unreferenced"));
     }
 }
 
@@ -476,13 +368,7 @@ fn stripped_data_atoms_keep_their_alignment_modulus_across_edits() {
                 arch,
                 arch,
                 &[&object],
-                &[
-                    "-dylib",
-                    "-dead_strip",
-                    "-exported_symbol",
-                    "_b",
-                    "--incremental",
-                ],
+                &["-dylib", "-dead_strip", "-exported_symbol", "_b", "--incremental"],
             );
             let address = sym_addr(&image, "_b");
             assert_eq!(address % 16, 3);
@@ -502,19 +388,10 @@ fn default_string_folding_preserves_the_strongest_alignment() {
         let target = format!("{arch}-apple-macos11");
         let low = t.cc_for(&target, "low.s", ".cstring\n.asciz \"pad\"\nLdup: .asciz \"same\"\n.data\n.globl _pa\n_pa: .quad Ldup\n.subsections_via_symbols\n");
         let high = t.cc_for(&target, "high.s", ".cstring\n.p2align 4\nLdup: .asciz \"same\"\n.data\n.globl _pb\n_pb: .quad Ldup\n.subsections_via_symbols\n");
-        let image = linked(
-            &t,
-            arch,
-            arch,
-            &[&low, &high],
-            &["-dylib", "-no_fixup_chains"],
-        );
+        let image = linked(&t, arch, arch, &[&low, &high], &["-dylib", "-no_fixup_chains"]);
         let address = pointer(&image, "_pa", 0);
         assert_eq!(pointer(&image, "_pb", 0), address);
         assert_eq!(address % 16, 0);
-        assert_eq!(
-            read_at_vmaddr(&std::fs::read(&image).unwrap(), address, 5).unwrap(),
-            b"same\0"
-        );
+        assert_eq!(read_at_vmaddr(&std::fs::read(&image).unwrap(), address, 5).unwrap(), b"same\0");
     }
 }

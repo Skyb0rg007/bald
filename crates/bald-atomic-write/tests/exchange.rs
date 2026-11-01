@@ -24,10 +24,7 @@ fn replacement_preserves_old_readers_and_hard_link_peers() {
     assert_eq!(retained, b"previous complete image");
     assert_eq!(std::fs::read(peer).unwrap(), retained);
     assert_eq!(std::fs::read(&path).unwrap(), b"next complete cache image");
-    assert_ne!(
-        old.metadata().unwrap().ino(),
-        std::fs::metadata(path).unwrap().ino()
-    );
+    assert_ne!(old.metadata().unwrap().ino(), std::fs::metadata(path).unwrap().ino());
     assert_eq!(std::fs::read_dir(directory.path()).unwrap().count(), 2);
 }
 
@@ -77,9 +74,6 @@ fn a_directory_destination_stays_in_place() {
     std::fs::create_dir(&path).unwrap();
     std::fs::write(path.join("marker"), b"directory contents").unwrap();
     assert!(publish(&path, b"new image").is_err());
-    assert_eq!(
-        std::fs::read(path.join("marker")).unwrap(),
-        b"directory contents"
-    );
+    assert_eq!(std::fs::read(path.join("marker")).unwrap(), b"directory contents");
     assert_eq!(std::fs::read_dir(directory.path()).unwrap().count(), 1);
 }

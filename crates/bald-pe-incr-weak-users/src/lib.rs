@@ -26,14 +26,8 @@ pub fn referenced(object: &CoffObject<'_>) -> Option<BTreeSet<u128>> {
         for reloc in object.relocs(si) {
             add(reloc.symbol.index())?;
         }
-        if [
-            b".gfids$y".as_slice(),
-            b".giats$y",
-            b".gljmp$y",
-            b".gehcont$y",
-            b".sxdata",
-        ]
-        .contains(&object.section_name_at(si))
+        if [b".gfids$y".as_slice(), b".giats$y", b".gljmp$y", b".gehcont$y", b".sxdata"]
+            .contains(&object.section_name_at(si))
         {
             let bytes = object.section_data(section);
             if !bytes.len().is_multiple_of(4) {
@@ -63,13 +57,8 @@ fn decode(bytes: &[u8]) -> Option<BTreeSet<u128>> {
     Some(keys.into_iter().collect())
 }
 /// Cold-only walk: every managed name has explicit coverage, including zero users.
-pub fn record(
-    session: &Session,
-    objects: &[CoffObject<'_>],
-    managed: &BTreeSet<u128>,
-) -> Option<(Id, Id)> {
-    let mut users: BTreeMap<_, BTreeMap<_, _>> =
-        managed.iter().map(|&key| (key, BTreeMap::new())).collect();
+pub fn record(session: &Session, objects: &[CoffObject<'_>], managed: &BTreeSet<u128>) -> Option<(Id, Id)> {
+    let mut users: BTreeMap<_, BTreeMap<_, _>> = managed.iter().map(|&key| (key, BTreeMap::new())).collect();
     let mut owners = Vec::new();
     for (oi, object) in objects.iter().enumerate() {
         let keys: BTreeSet<_> = referenced(object)?.intersection(managed).copied().collect();
@@ -80,12 +69,7 @@ pub fn record(
     }
     let users = users
         .into_iter()
-        .map(|(key, owners)| {
-            Some((
-                key,
-                frontier(session, owners.into_iter().collect())?.to_vec(),
-            ))
-        })
+        .map(|(key, owners)| Some((key, frontier(session, owners.into_iter().collect())?.to_vec())))
         .collect::<Option<Vec<_>>>()?;
     Some((initial(session, users)?, initial(session, owners)?))
 }

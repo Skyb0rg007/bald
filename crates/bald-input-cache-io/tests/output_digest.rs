@@ -20,12 +20,7 @@ fn scratch(name: &str, bytes: &[u8]) -> PathBuf {
 /// The identity a stat of `path` gives, with every time at `time_ns`.
 fn identity_at(path: &Path, time_ns: u64) -> CacheOutputIdentity {
     let size = std::fs::metadata(path).unwrap().len();
-    let identity = MetadataIdentity {
-        size,
-        mtime_ns: time_ns,
-        inode: 1,
-        device: 2,
-    };
+    let identity = MetadataIdentity { size, mtime_ns: time_ns, inode: 1, device: 2 };
     CacheOutputIdentity::new(identity, time_ns)
 }
 
@@ -82,21 +77,13 @@ fn a_content_hash_build_id_is_the_digest() {
     let path = scratch("build-id", &bytes);
     let recorded = seal(identity_at(&path, COARSE), &path, Some(at as u64), None);
     let digest = recorded.digest().unwrap();
-    assert_eq!(
-        (digest.build_id_at(), digest.bytes()),
-        (Some(at as u64), id)
-    );
+    assert_eq!((digest.build_id_at(), digest.bytes()), (Some(at as u64), id));
     assert!(matches(recorded, &path, None));
     // An edit elsewhere leaves the ID as it was, and no longer its digest.
     rewrite_last_byte(&path);
     assert!(!matches(recorded, &path, None));
     // A build ID past the end is no digest at all.
-    let past = seal(
-        identity_at(&path, COARSE),
-        &path,
-        Some(bytes.len() as u64),
-        None,
-    );
+    let past = seal(identity_at(&path, COARSE), &path, Some(bytes.len() as u64), None);
     assert_eq!(past.digest(), None);
     std::fs::remove_file(&path).unwrap();
 }
@@ -115,10 +102,7 @@ fn editing_only_the_build_id_invalidates_output_reuse() {
             std::fs::write(&path, edited).unwrap();
             assert!(!matches(recorded, &path, None));
             for time in [FINE, COARSE] {
-                assert_eq!(
-                    confirm(identity_at(&path, time), &path, released),
-                    identity_at(&path, time).disowned()
-                );
+                assert_eq!(confirm(identity_at(&path, time), &path, released), identity_at(&path, time).disowned());
             }
         }
         std::fs::remove_file(path).unwrap();
@@ -160,10 +144,7 @@ fn a_released_build_id_is_checked_against_the_whole_output() {
     let path = scratch("released-build-id", &bytes);
     // Twenty bytes read at release.
     let released = take(&path, Some(at as u64), None);
-    assert_eq!(
-        released.map(|digest| (digest.build_id_at(), digest.bytes())),
-        Some((Some(at as u64), id))
-    );
+    assert_eq!(released.map(|digest| (digest.build_id_at(), digest.bytes())), Some((Some(at as u64), id)));
     let coarse = confirm(identity_at(&path, COARSE), &path, released);
     assert_eq!(coarse.digest(), released);
     // An edit that leaves the build ID alone still disowns the output.
@@ -181,11 +162,7 @@ fn a_written_digest_is_recorded_without_reading_the_output() {
     let bytes: Vec<u8> = (0..(3 << 20) + 5).map(|i| (i % 253) as u8).collect();
     let path = scratch("written", &bytes);
     let digests = OutputDigests::default();
-    let parts = [
-        &bytes[..100],
-        &bytes[100..(2 << 20) + 1],
-        &bytes[(2 << 20) + 1..],
-    ];
+    let parts = [&bytes[..100], &bytes[100..(2 << 20) + 1], &bytes[(2 << 20) + 1..]];
     digests.record_written(bytes.len() as u64, bald_output_digest::digest_parts(&parts));
     let read_back = seal(identity_at(&path, COARSE), &path, None, None);
     let noted = seal(identity_at(&path, COARSE), &path, None, Some(&digests));
@@ -229,10 +206,7 @@ fn a_patched_digest_rereads_only_the_patched_chunks() {
     };
     patch(&mut bytes, chunk + 10, 30);
     patch(&mut bytes, 3 * chunk - 2, 4);
-    digests.note_patched(
-        &path,
-        &[chunk + 10..chunk + 40, 3 * chunk - 2..3 * chunk + 2],
-    );
+    digests.note_patched(&path, &[chunk + 10..chunk + 40, 3 * chunk - 2..3 * chunk + 2]);
     let noted = seal(identity_at(&path, COARSE), &path, None, Some(&digests));
     assert_eq!(noted, read_back(&path));
     assert!(matches(noted, &path, None));
@@ -243,10 +217,7 @@ fn a_patched_digest_rereads_only_the_patched_chunks() {
     assert!(matches(noted, &path, Some(&digests)));
     patch(&mut bytes, 10, 1);
     patch(&mut bytes, 2 * chunk, 1);
-    digests.note_patched(
-        &path,
-        &[2 * chunk..2 * chunk + 1, 2 * chunk + 5..2 * chunk + 6],
-    );
+    digests.note_patched(&path, &[2 * chunk..2 * chunk + 1, 2 * chunk + 5..2 * chunk + 6]);
     let stale = seal(identity_at(&path, COARSE), &path, None, Some(&digests));
     assert_ne!(stale, read_back(&path));
     assert!(!matches(stale, &path, None));
@@ -288,9 +259,7 @@ fn reading_the_output_proves_what_mapping_it_did() {
             let recorded = seal(identity_at(&path, COARSE), &path, build_id_at, None);
             let mapped = |path: &Path| {
                 let digest = recorded.digest().unwrap();
-                let zeroed = digest
-                    .build_id_at()
-                    .map_or(0..0, |at| at as usize..at as usize + OUTPUT_DIGEST_LEN);
+                let zeroed = digest.build_id_at().map_or(0..0, |at| at as usize..at as usize + OUTPUT_DIGEST_LEN);
                 let bytes = std::fs::read(path).unwrap();
                 bytes.len() as u64 == recorded.identity().size
                     && bald_output_digest::digest_zeroing(&bytes, zeroed) == digest.bytes()
@@ -310,9 +279,7 @@ fn reading_the_output_proves_what_mapping_it_did() {
 }
 
 fn build_id_image(at: usize, modulus: usize) -> (Vec<u8>, [u8; OUTPUT_DIGEST_LEN]) {
-    let mut bytes: Vec<u8> = (0..(3 * 4096).max(at + OUTPUT_DIGEST_LEN + 100))
-        .map(|i| (i % modulus) as u8)
-        .collect();
+    let mut bytes: Vec<u8> = (0..(3 * 4096).max(at + OUTPUT_DIGEST_LEN + 100)).map(|i| (i % modulus) as u8).collect();
     bytes[at..at + OUTPUT_DIGEST_LEN].fill(0);
     let id = bald_output_digest::build_id_digest(&bytes);
     bytes[at..at + OUTPUT_DIGEST_LEN].copy_from_slice(&id);
@@ -329,9 +296,6 @@ fn explicit_content_seals_use_written_bytes_even_on_fine_timestamp_hosts() {
     assert!(record.digest().is_some());
     // The content seal was taken from the produced bytes, not a later rewrite.
     rewrite_last_byte(&path);
-    assert_eq!(
-        record.digest(),
-        seal(identity_at(&path, FINE), &path, None, Some(&digests)).digest()
-    );
+    assert_eq!(record.digest(), seal(identity_at(&path, FINE), &path, None, Some(&digests)).digest());
     std::fs::remove_file(path).unwrap();
 }

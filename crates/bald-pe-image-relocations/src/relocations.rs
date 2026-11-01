@@ -36,15 +36,7 @@ pub fn apply(
 ) -> Result<Applied> {
     // Small images retain section parallelism: discovery is cheap, even for one object.
     if file.len() < 8 * 1024 * 1024 {
-        return apply_by_section(
-            file,
-            objects,
-            opts,
-            prepared,
-            symbols,
-            imports,
-            section_numbers,
-        );
+        return apply_by_section(file, objects, opts, prepared, symbols, imports, section_numbers);
     }
     let stage_debug = bald_pe_image_layout::layout::debug_tail(prepared, objects).is_some();
     let output = SharedMut::new(file);
@@ -90,36 +82,21 @@ fn object_jobs(
     file_len: usize,
     mut each: impl FnMut(SectionJob) -> Result<()>,
 ) -> Result<()> {
-    let placements = prepared.placements.get(object_index).with_context(|| {
-        format!(
-            "{}: PE placement state is missing object {object_index}",
-            object.name
-        )
-    })?;
+    let placements = prepared
+        .placements
+        .get(object_index)
+        .with_context(|| format!("{}: PE placement state is missing object {object_index}", object.name))?;
     for section_index in 0..object.sections.len() {
-        let placement = *placements.get(section_index).with_context(|| {
-            format!(
-                "{}: PE placement state is missing section {section_index}",
-                object.name
-            )
-        })?;
-        if let Some(job) = section_job(
-            object_index,
-            section_index,
-            object,
-            placement,
-            prepared,
-            file_len,
-        )? {
+        let placement = *placements
+            .get(section_index)
+            .with_context(|| format!("{}: PE placement state is missing section {section_index}", object.name))?;
+        if let Some(job) = section_job(object_index, section_index, object, placement, prepared, file_len)? {
             each(job)?;
         }
     }
     Ok(())
 }
-#[expect(
-    clippy::too_many_arguments,
-    reason = "the relocation job keeps its immutable link contexts explicit"
-)]
+#[expect(clippy::too_many_arguments, reason = "the relocation job keeps its immutable link contexts explicit")]
 fn apply_section(
     output: SharedMut<'_, u8>,
     objects: &[CoffObject<'_>],
@@ -156,9 +133,7 @@ fn apply_section(
         && opts.interiors.is_none()
         && symbols.local_rvas.get(job.object).is_some_and(|local| {
             bald_pe_resolve_target::import_rva::local(object, job.section, opts.machine, local)
-                .is_some_and(|(field, target)| {
-                    bald_pe_write_reloc::imports::write_local_rva(file, field, target)
-                })
+                .is_some_and(|(field, target)| bald_pe_write_reloc::imports::write_local_rva(file, field, target))
         })
     {
         return Ok(());
@@ -166,23 +141,13 @@ fn apply_section(
     // Debug information is not loaded: its addresses need no base relocation.
     let mut unloaded = Vec::new();
     let dwarf = object.is_kept_dwarf(job.section);
-    let discarded_local = if opts.mingw || dwarf {
-        DiscardedLocal::Ignore
-    } else {
-        DiscardedLocal::Forbid
-    };
-    let base_relocations = if dwarf {
-        &mut unloaded
-    } else {
-        &mut applied.base_relocations
-    };
+    let discarded_local = if opts.mingw || dwarf { DiscardedLocal::Ignore } else { DiscardedLocal::Forbid };
+    let base_relocations = if dwarf { &mut unloaded } else { &mut applied.base_relocations };
     let placements = &prepared.placements[job.object];
-    let local_rvas = symbols.local_rvas.get(job.object).with_context(|| {
-        format!(
-            "{}: PE symbol state is missing object {}",
-            object.name, job.object
-        )
-    })?;
+    let local_rvas = symbols
+        .local_rvas
+        .get(job.object)
+        .with_context(|| format!("{}: PE symbol state is missing object {}", object.name, job.object))?;
     let context = RelocTargetContext {
         objects,
         absolutes: &symbols.absolutes,
@@ -198,10 +163,8 @@ fn apply_section(
     let roles = &prepared.comdats[job.object];
     let mut proof = opts.proof(object, job.object, job.section, roles);
     for (reloc_index, reloc) in relocs.enumerate() {
-        let site_rva = job
-            .rva
-            .checked_add(u64::from(reloc.virtual_address))
-            .context("PE relocation site RVA overflows u64")?;
+        let site_rva =
+            job.rva.checked_add(u64::from(reloc.virtual_address)).context("PE relocation site RVA overflows u64")?;
         let symbol = object.symbols.get(reloc.symbol.index()).with_context(|| {
             format!(
                 "{}: relocation names symbol {} but the table has {}",
@@ -210,30 +173,28 @@ fn apply_section(
                 object.symbols.len()
             )
         })?;
-        let mut target =
-            match resolve_target(object, symbol, reloc.symbol, &context, discarded_local) {
-                // GCC retains ordinary jump tables and unwind sections belonging
-                // to losing COMDAT copies. Their dead edges keep their input
-                // fields, as with lld-link's MinGW mode and GNU ld.
-                Err(_)
-                    if opts.mingw
-                        && symbol.section_number > 0
-                        && placements
-                            .get(symbol.section_number as usize - 1)
-                            .is_some_and(|placement| placement.dropped)
-                        && symbol.storage_class != bald_coff_types::IMAGE_SYM_CLASS_EXTERNAL
-                        && symbol.storage_class
-                            != bald_coff_types::IMAGE_SYM_CLASS_WEAK_EXTERNAL =>
-                {
-                    continue;
-                }
-                // Debug information about code COMDAT selection or GC dropped
-                // names address zero, as in GNU ld.
-                Err(_) if dwarf && symbol.section_number > 0 => {
-                    continue;
-                }
-                target => target?,
-            };
+        let mut target = match resolve_target(object, symbol, reloc.symbol, &context, discarded_local) {
+            // GCC retains ordinary jump tables and unwind sections belonging
+            // to losing COMDAT copies. Their dead edges keep their input
+            // fields, as with lld-link's MinGW mode and GNU ld.
+            Err(_)
+                if opts.mingw
+                    && symbol.section_number > 0
+                    && placements
+                        .get(symbol.section_number as usize - 1)
+                        .is_some_and(|placement| placement.dropped)
+                    && symbol.storage_class != bald_coff_types::IMAGE_SYM_CLASS_EXTERNAL
+                    && symbol.storage_class != bald_coff_types::IMAGE_SYM_CLASS_WEAK_EXTERNAL =>
+            {
+                continue;
+            }
+            // Debug information about code COMDAT selection or GC dropped
+            // names address zero, as in GNU ld.
+            Err(_) if dwarf && symbol.section_number > 0 => {
+                continue;
+            }
+            target => target?,
+        };
         if discarded_local == DiscardedLocal::Ignore
             && target.absolute
             && target.rva == 0
@@ -255,19 +216,14 @@ fn apply_section(
         }
         let gnu_unresolved = opts.gnu && target.absolute && {
             let out = placements[job.section].out;
-            bald_pe_gnu_reach::bind_unresolved(
-                &mut target,
-                (prepared.outsecs[out.index()].rva, out),
-            )
+            bald_pe_gnu_reach::bind_unresolved(&mut target, (prepared.outsecs[out.index()].rva, out))
         };
-        deferred |= stage_debug
-            && target
-                .out
-                .is_some_and(|out| prepared.outsecs[out.index()].name.starts_with(b".debug_"));
+        deferred |=
+            stage_debug && target.out.is_some_and(|out| prepared.outsecs[out.index()].name.starts_with(b".debug_"));
         if let Some(proof) = &mut proof {
-            let code = target.out.is_some_and(|out| {
-                prepared.outsecs[out.index()].chars & bald_coff_types::IMAGE_SCN_CNT_CODE != 0
-            });
+            let code = target
+                .out
+                .is_some_and(|out| prepared.outsecs[out.index()].chars & bald_coff_types::IMAGE_SCN_CNT_CODE != 0);
             proof.record(reloc, local_rvas[reloc.symbol.index()], target.rva, code);
         }
         let gnu_section_relative = opts.gnu
@@ -284,9 +240,7 @@ fn apply_section(
                     if dwarf { 0 } else { opts.image_base },
                     gnu_unresolved,
                     opts.machine,
-                    placements
-                        .first()
-                        .and_then(|p| prepared.outsecs.get(p.out.index())),
+                    placements.first().and_then(|p| prepared.outsecs.get(p.out.index())),
                 )),
                 Some(0),
             )
@@ -295,14 +249,9 @@ fn apply_section(
         };
         if target.out.is_none()
             && target_section_offset.is_none()
-            && matches!(
-                (opts.machine, reloc.rtype),
-                (0x8664 | 0x14c, 10) | (0xaa64, 13)
-            )
+            && matches!((opts.machine, reloc.rtype), (0x8664 | 0x14c, 10) | (0xaa64, 13))
         {
-            applied
-                .absolute_sections
-                .push(job.file_start + reloc.virtual_address as usize);
+            applied.absolute_sections.push(job.file_start + reloc.virtual_address as usize);
         }
         let (target_rva, target_absolute) = maybe_write_range_thunk(
             output,
@@ -320,25 +269,15 @@ fn apply_section(
                 (opts.machine, reloc.rtype),
                 (
                     bald_coff_types::IMAGE_FILE_MACHINE_AMD64,
-                    bald_coff_types::IMAGE_REL_AMD64_ADDR32
-                        | bald_coff_types::IMAGE_REL_AMD64_ADDR64
+                    bald_coff_types::IMAGE_REL_AMD64_ADDR32 | bald_coff_types::IMAGE_REL_AMD64_ADDR64
                 ) | (
                     bald_coff_types::IMAGE_FILE_MACHINE_ARM64,
-                    bald_coff_types::IMAGE_REL_ARM64_ADDR32
-                        | bald_coff_types::IMAGE_REL_ARM64_ADDR64
-                ) | (
-                    bald_coff_types::IMAGE_FILE_MACHINE_I386,
-                    bald_coff_types::IMAGE_REL_I386_DIR32
-                )
+                    bald_coff_types::IMAGE_REL_ARM64_ADDR32 | bald_coff_types::IMAGE_REL_ARM64_ADDR64
+                ) | (bald_coff_types::IMAGE_FILE_MACHINE_I386, bald_coff_types::IMAGE_REL_I386_DIR32)
             )
-            && target
-                .out
-                .is_some_and(|out| prepared.outsecs[out.index()].name.starts_with(b".debug_"));
-        let (target_rva, target_absolute) = if debug_target {
-            (target_section_offset.unwrap_or(0), true)
-        } else {
-            (target_rva, target_absolute)
-        };
+            && target.out.is_some_and(|out| prepared.outsecs[out.index()].name.starts_with(b".debug_"));
+        let (target_rva, target_absolute) =
+            if debug_target { (target_section_offset.unwrap_or(0), true) } else { (target_rva, target_absolute) };
         if opts.gnu
             && !gnu_unresolved
             && !debug_target
@@ -377,12 +316,7 @@ fn apply_section(
         };
         if opts.gnu
             && (0x0f..=0x14).contains(&input.rtype)
-            && bald_pe_write_reloc::gnu_extensions::apply(
-                file,
-                input,
-                base_relocations,
-                opts.fixed,
-            )?
+            && bald_pe_write_reloc::gnu_extensions::apply(file, input, base_relocations, opts.fixed)?
         {
             continue;
         }
@@ -441,33 +375,19 @@ fn section_job(
     prepared: &Prepared<'_>,
     file_len: usize,
 ) -> Result<Option<SectionJob>> {
-    if placement.dropped
-        || placement.folded
-        || object
-            .section_data(&object.sections[section_index])
-            .is_empty()
-    {
+    if placement.dropped || placement.folded || object.section_data(&object.sections[section_index]).is_empty() {
         return Ok(None);
     }
-    let output_section = prepared
-        .outsecs
-        .get(placement.out.index())
-        .with_context(|| {
-            format!(
-                "{}: PE placement references missing output section {}",
-                object.name,
-                placement.out.index()
-            )
-        })?;
+    let output_section = prepared.outsecs.get(placement.out.index()).with_context(|| {
+        format!("{}: PE placement references missing output section {}", object.name, placement.out.index())
+    })?;
     if !output_section.has_raw {
         return Ok(None);
     }
-    let file_start = output_section
-        .file_off
-        .checked_add(placement.off)
-        .context("PE input-section file offset overflows u64")?;
-    let file_start = usize::try_from(file_start)
-        .map_err(|e| int_context(e, "PE input-section file offset exceeds usize"))?;
+    let file_start =
+        output_section.file_off.checked_add(placement.off).context("PE input-section file offset overflows u64")?;
+    let file_start =
+        usize::try_from(file_start).map_err(|e| int_context(e, "PE input-section file offset exceeds usize"))?;
     let file_end = file_start
         .checked_add(object.section_data(&object.sections[section_index]).len())
         .context("PE input-section file range overflows usize")?;
@@ -478,23 +398,11 @@ fn section_job(
             file_len
         );
     }
-    let rva = output_section
-        .rva
-        .checked_add(placement.off)
-        .context("PE input-section RVA overflows u64")?;
-    Ok(Some(SectionJob {
-        object: object_index,
-        section: section_index,
-        file_start,
-        file_end,
-        rva,
-    }))
+    let rva = output_section.rva.checked_add(placement.off).context("PE input-section RVA overflows u64")?;
+    Ok(Some(SectionJob { object: object_index, section: section_index, file_start, file_end, rva }))
 }
 /// Write deferred DWARF once, and refresh the rare loaded section referencing it.
-#[expect(
-    clippy::too_many_arguments,
-    reason = "same explicit contexts as the first pass"
-)]
+#[expect(clippy::too_many_arguments, reason = "same explicit contexts as the first pass")]
 pub fn finish_deferred(
     file: &mut [u8],
     objects: &[CoffObject<'_>],
@@ -514,14 +422,7 @@ pub fn finish_deferred(
         .par_iter()
         .map(|&(oi, si)| {
             let mut result = Applied::default();
-            if let Some(job) = section_job(
-                oi,
-                si,
-                &objects[oi],
-                prepared.placements[oi][si],
-                prepared,
-                output.len(),
-            )? {
+            if let Some(job) = section_job(oi, si, &objects[oi], prepared.placements[oi][si], prepared, output.len())? {
                 apply_section(
                     output,
                     objects,
@@ -564,11 +465,7 @@ pub fn entry_rva(
         thunk_rvas: &imports.thunks,
     };
     let target = bald_pe_resolve_target::resolve_name(name.as_bytes(), &context, || None).ok()?;
-    Some(if target.absolute {
-        target.rva.wrapping_sub(image_base) & u64::from(u32::MAX)
-    } else {
-        target.rva
-    })
+    Some(if target.absolute { target.rva.wrapping_sub(image_base) & u64::from(u32::MAX) } else { target.rva })
 }
 
 /// Include the generated .reloc header in SECTION's absolute-symbol sentinel.

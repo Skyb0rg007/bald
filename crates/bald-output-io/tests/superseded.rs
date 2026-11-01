@@ -10,11 +10,8 @@ fn cleanup_leaves_replaced_predecessors_alone() {
         let transaction = OutputTransaction::default();
         write_artifact(&output, b"new", &transaction).unwrap();
         let committed = transaction.commit().unwrap();
-        let backup = std::fs::read_dir(directory.path())
-            .unwrap()
-            .map(|e| e.unwrap().path())
-            .find(|p| p != &output)
-            .unwrap();
+        let backup =
+            std::fs::read_dir(directory.path()).unwrap().map(|e| e.unwrap().path()).find(|p| p != &output).unwrap();
         if replace {
             std::fs::rename(&backup, directory.path().join("saved")).unwrap();
             std::fs::write(&backup, b"unrelated").unwrap();

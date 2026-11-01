@@ -49,11 +49,7 @@ pub(super) fn claim<'link>(
         if !is_bitcode(unit.data) {
             continue;
         }
-        let name = if *seen == 1 {
-            base_name.into_owned()
-        } else {
-            format!("{base_name}#{seen}")
-        };
+        let name = if *seen == 1 { base_name.into_owned() } else { format!("{base_name}#{seen}") };
         let data = if unit.syms.is_none() {
             if verbose {
                 eprintln!("bald: reconstructing LLVM symbol summary for {}", unit.name);
@@ -87,8 +83,7 @@ pub(super) fn claim<'link>(
                         _ => LazySym::WeakUndef(name),
                     }
                 });
-                let (syms, meta) =
-                    retain_summary(storage, storage.name_hash().keys(), symbols.len(), rows);
+                let (syms, meta) = retain_summary(storage, storage.name_hash().keys(), symbols.len(), rows);
                 (Some(syms), meta)
             } else {
                 (unit.syms, unit.meta)
@@ -97,10 +92,7 @@ pub(super) fn claim<'link>(
             // paths. Borrowed rows belong to storage; teardown only drops metadata.
             let replacement = storage.with_arena(|arena| unsafe {
                 arena.boxed_borrowed(LtoUnit {
-                    grouped: unit
-                        .grouped
-                        .load(std::sync::atomic::Ordering::Relaxed)
-                        .into(),
+                    grouped: unit.grouped.load(std::sync::atomic::Ordering::Relaxed).into(),
                     archive_offset: unit.archive_offset,
                     syms,
                     meta,
@@ -108,10 +100,7 @@ pub(super) fn claim<'link>(
                     ..**unit
                 })
             });
-            claims.0.insert(
-                std::ptr::from_ref(replacement) as usize,
-                (owner, handle, symbols, name),
-            );
+            claims.0.insert(std::ptr::from_ref(replacement) as usize, (owner, handle, symbols, name));
             *unit = replacement;
             break;
         }

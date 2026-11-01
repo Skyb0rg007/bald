@@ -53,11 +53,7 @@ fn ordinary_list(bytes: &[u8], chunk: &Chunk<'_>, symbols: &[Symbol<'_>]) -> Opt
 }
 
 pub(super) fn filter(object: &mut Object<'_>, sections: usize, lists: &mut Vec<&[u8]>) {
-    if !object
-        .custom
-        .iter()
-        .any(|custom| custom.name.starts_with(".debug_"))
-    {
+    if !object.custom.iter().any(|custom| custom.name.starts_with(".debug_")) {
         return;
     }
     let mut counts = vec![0u8; sections];
@@ -102,15 +98,7 @@ mod tests {
     #[test]
     fn cached_indices_still_check_kind_bounds_and_layout() {
         let symbols: Vec<_> = (0..4)
-            .map(|kind| Symbol {
-                kind,
-                flags: 0,
-                index: 0,
-                offset: 0,
-                size: 0,
-                alignment: 0,
-                name: "symbol",
-            })
+            .map(|kind| Symbol { kind, flags: 0, index: 0, offset: 0, size: 0, alignment: 0, name: "symbol" })
             .collect();
         let bytes = [0; 128];
         let chunk = Chunk {

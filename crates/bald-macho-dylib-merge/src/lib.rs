@@ -9,8 +9,7 @@ pub fn merge(into: &mut MachoDylib, other: MachoDylib) {
     let incoming_own = other.own_exports.min(other.exports.len());
     let (keep, remove) = {
         let existing: FxHashSet<&[u8]> = into.exports.iter().map(Vec::as_slice).collect();
-        let existing_own: FxHashSet<&[u8]> =
-            into.exports[..own].iter().map(Vec::as_slice).collect();
+        let existing_own: FxHashSet<&[u8]> = into.exports[..own].iter().map(Vec::as_slice).collect();
         let mut added_own = FxHashSet::default();
         let mut added_reexports = FxHashSet::default();
         let keep: Vec<bool> = other
@@ -27,31 +26,16 @@ pub fn merge(into: &mut MachoDylib, other: MachoDylib) {
                 }
             })
             .collect();
-        let remove: Vec<bool> = into
-            .exports
-            .iter()
-            .enumerate()
-            .map(|(i, name)| i >= own && added_own.contains(name.as_slice()))
-            .collect();
+        let remove: Vec<bool> =
+            into.exports.iter().enumerate().map(|(i, name)| i >= own && added_own.contains(name.as_slice())).collect();
         let old_weak: FxHashSet<Vec<u8>> = into.weak_exports.iter().cloned().collect();
         let weak: FxHashSet<&[u8]> = other.weak_exports.iter().map(Vec::as_slice).collect();
-        let strong: FxHashSet<&[u8]> = other
-            .exports
-            .iter()
-            .map(Vec::as_slice)
-            .filter(|name| !weak.contains(name))
-            .collect();
-        let tls: FxHashSet<&[u8]> = other
-            .thread_local_exports
-            .iter()
-            .map(Vec::as_slice)
-            .collect();
-        into.weak_exports
-            .retain(|name| !strong.contains(name.as_slice()));
+        let strong: FxHashSet<&[u8]> =
+            other.exports.iter().map(Vec::as_slice).filter(|name| !weak.contains(name)).collect();
+        let tls: FxHashSet<&[u8]> = other.thread_local_exports.iter().map(Vec::as_slice).collect();
+        into.weak_exports.retain(|name| !strong.contains(name.as_slice()));
         into.thread_local_exports.retain(|name| {
-            !old_weak.contains(name)
-                || !strong.contains(name.as_slice())
-                || tls.contains(name.as_slice())
+            !old_weak.contains(name) || !strong.contains(name.as_slice()) || tls.contains(name.as_slice())
         });
         let additional_weak: Vec<_> = other
             .weak_exports
@@ -80,12 +64,7 @@ pub fn merge(into: &mut MachoDylib, other: MachoDylib) {
     });
     let mut added_own = Vec::new();
     let mut added_reexports = Vec::new();
-    for (index, name) in other
-        .exports
-        .into_iter()
-        .enumerate()
-        .filter(|(i, _)| keep[*i])
-    {
+    for (index, name) in other.exports.into_iter().enumerate().filter(|(i, _)| keep[*i]) {
         if index < incoming_own {
             added_own.push(name);
         } else {

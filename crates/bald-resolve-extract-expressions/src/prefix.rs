@@ -25,10 +25,7 @@ pub fn observations<'link, T: ExtractionInput<'link>>(
         }
         match file.extraction_view() {
             ExtractionView::Object(object) => {
-                if archive.is_some()
-                    || object.section_features.has_excluded(false)
-                    || !plain_object(object)
-                {
+                if archive.is_some() || object.section_features.has_excluded(false) || !plain_object(object) {
                     return None;
                 }
                 eager_rank = eager_rank.max(rank);
@@ -43,16 +40,8 @@ pub fn observations<'link, T: ExtractionInput<'link>>(
                     }
                 }
             }
-            ExtractionView::Summary {
-                name,
-                data,
-                syms,
-                meta,
-                lazy: true,
-            } => {
-                let name = name
-                    .get(..file.archive_name_len() as usize)
-                    .filter(|s| !s.is_empty())?;
+            ExtractionView::Summary { name, data, syms, meta, lazy: true } => {
+                let name = name.get(..file.archive_name_len() as usize).filter(|s| !s.is_empty())?;
                 let cohort = (name, rank);
                 // Eager inputs precede the sole archive with lower ranks, so
                 // no neighboring input can give it a group/rescan frontier.
@@ -97,8 +86,6 @@ pub fn observations<'link, T: ExtractionInput<'link>>(
             }
         }
     }
-    let defined = owners
-        .get(wanted)
-        .is_some_and(|&owner| owner == EAGER || live[owner]);
+    let defined = owners.get(wanted).is_some_and(|&owner| owner == EAGER || live[owner]);
     Some((reference, defined))
 }

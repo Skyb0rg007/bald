@@ -5,19 +5,12 @@ use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
 
 fn fixture(name: &str) -> PathBuf {
-    Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("tests/fixtures/fuzz")
-        .join(name)
+    Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/fuzz").join(name)
 }
 
 fn assert_rejected(out: &Output, expected: &str) {
     let stderr = String::from_utf8_lossy(&out.stderr);
-    assert_eq!(
-        out.status.code(),
-        Some(1),
-        "bald did not fail cleanly: status={:?}\nstderr={stderr}",
-        out.status
-    );
+    assert_eq!(out.status.code(), Some(1), "bald did not fail cleanly: status={:?}\nstderr={stderr}", out.status);
     assert!(
         stderr.contains("error[malformed-input]") && stderr.contains(expected),
         "expected a malformed-input error mentioning {expected:?}:\n{stderr}"
@@ -29,20 +22,11 @@ fn assert_rejected(out: &Output, expected: &str) {
 #[test]
 fn mach_o_symbol_outside_its_section_is_rejected() {
     let dir = tempfile::tempdir().unwrap();
-    for (arch, object) in [
-        ("arm64", "macho-arm64-symbol-outside-section.o"),
-        ("x86_64", "macho-x86_64-symbol-outside-section.o"),
-    ] {
+    for (arch, object) in
+        [("arm64", "macho-arm64-symbol-outside-section.o"), ("x86_64", "macho-x86_64-symbol-outside-section.o")]
+    {
         let out = Command::new(env!("CARGO_BIN_EXE_bald"))
-            .args([
-                "--no-fork",
-                "-arch",
-                arch,
-                "-platform_version",
-                "macos",
-                "11.0",
-                "11.0",
-            ])
+            .args(["--no-fork", "-arch", arch, "-platform_version", "macos", "11.0", "11.0"])
             .args(["-dylib", "-undefined", "dynamic_lookup", "-o"])
             .arg(dir.path().join(format!("{arch}.dylib")))
             .arg(fixture(object))
@@ -77,25 +61,12 @@ fn coff_debug_relocation_past_the_symbol_table_is_rejected() {
 fn coff_indices_past_their_tables_are_rejected_before_gc_order_and_icf() {
     let dir = tempfile::tempdir().unwrap();
     let object = |name: &str| fixture(&format!("coff-amd64-bad-indices/{name}.obj"));
-    let lld_link = [
-        "--no-fork",
-        "/entry:main",
-        "/subsystem:console",
-        "/nodefaultlib",
-    ];
+    let lld_link = ["--no-fork", "/entry:main", "/subsystem:console", "/nodefaultlib"];
     let cases: [(&[&str], &[&str], &str); 5] = [
         (&["gc_badsym"], &["/opt:ref"], "outside the symbol table"),
         (&["idata_badsym"], &[], "outside the symbol table"),
-        (
-            &["idata_head", "idata7_badsym"],
-            &["/force:unresolved"],
-            "outside the symbol table",
-        ),
-        (
-            &["icf_targets_secnum"],
-            &["/opt:noref,icf"],
-            "names section",
-        ),
+        (&["idata_head", "idata7_badsym"], &["/force:unresolved"], "outside the symbol table"),
+        (&["icf_targets_secnum"], &["/opt:noref,icf"], "names section"),
         (&["icf_targets_relsym"], &["/opt:noref,icf"], "names symbol"),
     ];
     for (objects, flags, expected) in cases {
@@ -111,15 +82,7 @@ fn coff_indices_past_their_tables_are_rejected_before_gc_order_and_icf() {
     }
     // GNU mode marks sequentially too.
     let out = Command::new(env!("CARGO_BIN_EXE_bald"))
-        .args([
-            "--no-fork",
-            "-m",
-            "i386pep",
-            "-e",
-            "main",
-            "--gc-sections",
-            "-o",
-        ])
+        .args(["--no-fork", "-m", "i386pep", "-e", "main", "--gc-sections", "-o"])
         .arg(dir.path().join("gnu.exe"))
         .arg(object("gc_badsym"))
         .env("BALD_CACHE", "0")
@@ -133,10 +96,9 @@ fn coff_indices_past_their_tables_are_rejected_before_gc_order_and_icf() {
 #[test]
 fn elf_got_relocation_in_debug_info_is_rejected() {
     let dir = tempfile::tempdir().unwrap();
-    for (emulation, object) in [
-        ("elf_x86_64", "elf-x86_64-debug-got-relocations.o"),
-        ("aarch64linux", "elf-aarch64-debug-got-relocation.o"),
-    ] {
+    for (emulation, object) in
+        [("elf_x86_64", "elf-x86_64-debug-got-relocations.o"), ("aarch64linux", "elf-aarch64-debug-got-relocation.o")]
+    {
         for mode in ["-static", "-shared"] {
             let out = Command::new(env!("CARGO_BIN_EXE_bald"))
                 .args(["--no-fork", "-m", emulation, mode, "-e", "_start", "-o"])
@@ -157,15 +119,7 @@ fn elf_got_relocation_in_debug_info_is_rejected() {
 fn elf_emitted_debug_relocation_past_the_symbol_table_is_rejected() {
     let dir = tempfile::tempdir().unwrap();
     let out = Command::new(env!("CARGO_BIN_EXE_bald"))
-        .args([
-            "--no-fork",
-            "-m",
-            "elf_x86_64",
-            "--emit-relocs",
-            "-e",
-            "f",
-            "-o",
-        ])
+        .args(["--no-fork", "-m", "elf_x86_64", "--emit-relocs", "-e", "f", "-o"])
         .arg(dir.path().join("out"))
         .arg(fixture("elf-x86_64-debug-relocation-bad-symbol.o"))
         .env("BALD_CACHE", "0")
@@ -191,12 +145,7 @@ fn elf_relocation_sums_wrap_instead_of_overflowing() {
     )
     .unwrap();
     let object = dir.path().join("wrap.o");
-    let Ok(assembled) = Command::new("as")
-        .arg(&source)
-        .arg("-o")
-        .arg(&object)
-        .status()
-    else {
+    let Ok(assembled) = Command::new("as").arg(&source).arg("-o").arg(&object).status() else {
         eprintln!("skipping: no assembler");
         return;
     };
@@ -209,11 +158,7 @@ fn elf_relocation_sums_wrap_instead_of_overflowing() {
         .env("BALD_CACHE", "0")
         .output()
         .unwrap();
-    assert!(
-        out.status.success(),
-        "{}",
-        String::from_utf8_lossy(&out.stderr)
-    );
+    assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
     let image = std::fs::read(dir.path().join("wrap")).unwrap();
     // `_start + i64::MAX` wrapped: _start's address with the top bit set.
     let start = 0x401000u64;
@@ -229,21 +174,14 @@ fn unsupported_machines_are_refused_naming_the_supported_ones() {
     let source = dir.path().join("m.s");
     std::fs::write(&source, "nop\n").unwrap();
     for (target, expected) in [
-        (
-            "mips64el-linux-gnuabi64",
-            "bald links x86-64, i386, AArch64",
-        ),
+        ("mips64el-linux-gnuabi64", "bald links x86-64, i386, AArch64"),
         ("mipsel-linux-gnu", "only i386, riscv32"),
         ("mips-linux-gnu", "only m68k, ppc32"),
         ("mips64-linux-gnuabi64", "only s390x, sparc64"),
     ] {
         let object = dir.path().join(format!("{target}.o"));
-        let Ok(compiled) = Command::new("clang")
-            .args(["-target", target, "-c"])
-            .arg(&source)
-            .arg("-o")
-            .arg(&object)
-            .output()
+        let Ok(compiled) =
+            Command::new("clang").args(["-target", target, "-c"]).arg(&source).arg("-o").arg(&object).output()
         else {
             eprintln!("skipping: no clang");
             return;
@@ -260,9 +198,7 @@ fn unsupported_machines_are_refused_naming_the_supported_ones() {
             .unwrap();
         let stderr = String::from_utf8_lossy(&out.stderr);
         assert!(
-            out.status.code() == Some(1)
-                && stderr.contains("machine 8")
-                && stderr.contains(expected),
+            out.status.code() == Some(1) && stderr.contains("machine 8") && stderr.contains(expected),
             "{target}: {stderr}"
         );
     }
@@ -304,9 +240,7 @@ fn relocation_field_past_its_section_is_rejected() {
         let source = dir.path().join(format!("{name}.s"));
         std::fs::write(
             &source,
-            format!(
-                ".text\n.globl _start\n_start: nop\n.data\n{data}\n.reloc .-2, {rtype}, _start\n"
-            ),
+            format!(".text\n.globl _start\n_start: nop\n.data\n{data}\n.reloc .-2, {rtype}, _start\n"),
         )
         .unwrap();
         let object = dir.path().join(format!("{name}.o"));

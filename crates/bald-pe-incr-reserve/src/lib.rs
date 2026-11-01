@@ -6,9 +6,7 @@ use rustc_hash::FxHashSet;
 
 /// Output sections a re-placing patch may add to.
 /// `.idata` takes the import directories of patches that add imports.
-pub const RESERVED: [&[u8]; 7] = [
-    b".text", b".rdata", b".data", b".xdata", b".pdata", b".bss", b".idata",
-];
+pub const RESERVED: [&[u8]; 7] = [b".text", b".rdata", b".data", b".xdata", b".pdata", b".bss", b".idata"];
 
 /// Room for moved and new contributions, beyond what the hot objects
 /// already occupy: as much again, plus a fixed amount for new ones, plus
@@ -18,11 +16,7 @@ pub const RESERVED: [&[u8]; 7] = [
 /// 256 KiB to 16 MiB, times the section's scale where patches ran out of
 /// room before.
 fn reserve_for(name: &[u8], hot: u64, section: u64, scale: u64) -> u64 {
-    let share = if name == b".text" {
-        section / 32
-    } else {
-        section / 8
-    };
+    let share = if name == b".text" { section / 32 } else { section / 8 };
     (hot + (64 << 10) + share.clamp(256 << 10, 16 << 20) * scale).next_multiple_of(4096)
 }
 
@@ -43,9 +37,7 @@ pub fn reserve(
         for (section, placement) in placements.iter().enumerate() {
             if !placement.dropped
                 && !placement.folded
-                && object.sections[section].characteristics
-                    & bald_coff_types::IMAGE_SCN_CNT_UNINITIALIZED_DATA
-                    == 0
+                && object.sections[section].characteristics & bald_coff_types::IMAGE_SCN_CNT_UNINITIALIZED_DATA == 0
             {
                 hot[placement.out.index()] += bald_pe_write_plan::incremental_slot(object, section);
             }
@@ -58,10 +50,7 @@ pub fn reserve(
         // Uninitialized data reserves address space only.
         if !RESERVED.contains(&outsec.name.as_slice())
             || (outsec.size == 0
-                && prepared
-                    .out_index
-                    .get(outsec.name.as_slice())
-                    .is_some_and(|id| id.index() != index))
+                && prepared.out_index.get(outsec.name.as_slice()).is_some_and(|id| id.index() != index))
         {
             continue;
         }
@@ -69,10 +58,7 @@ pub fn reserve(
         let virtual_tail = prefix < outsec.size && (outsec.has_raw || outsec.name != b".bss");
         let alignment = outsec.align.max(1);
         let start = if virtual_tail { prefix } else { outsec.size }.next_multiple_of(alignment);
-        let scale = scales
-            .iter()
-            .find(|(name, _)| *name == outsec.name)
-            .map_or(1, |&(_, scale)| u64::from(scale));
+        let scale = scales.iter().find(|(name, _)| *name == outsec.name).map_or(1, |&(_, scale)| u64::from(scale));
         let len = reserve_for(&outsec.name, hot[index], outsec.size, scale);
         prepared.reserves[index] = (start, len);
         if virtual_tail {
@@ -81,10 +67,7 @@ pub fn reserve(
             outsec.initialized_size = Some(start + len);
             for placements in &mut prepared.placements {
                 for placement in placements {
-                    if !placement.dropped
-                        && placement.out.index() == index
-                        && placement.off >= prefix
-                    {
+                    if !placement.dropped && placement.out.index() == index && placement.off >= prefix {
                         placement.off += shift;
                     }
                 }

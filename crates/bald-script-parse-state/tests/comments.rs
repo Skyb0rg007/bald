@@ -8,14 +8,7 @@ fn check(bytes: &[u8], pos: usize, prior: bool) {
     };
     let mut a = state();
     let mut b = state();
-    let make = |st| Parser {
-        src: bytes,
-        pos,
-        st,
-        load: None,
-        include_eof: false,
-        output_address: false,
-    };
+    let make = |st| Parser { src: bytes, pos, st, load: None, include_eof: false, output_address: false };
     let mut pa = make(&mut a);
     let mut pb = make(&mut b);
     pa.skip_ws();
@@ -24,10 +17,7 @@ fn check(bytes: &[u8], pos: usize, prior: bool) {
     pa.skip_ws();
     reference::Original(&mut pb).skip_ws();
     assert_eq!(pa.pos, pb.pos);
-    assert_eq!(
-        format!("{:?}", pa.st.lex_error),
-        format!("{:?}", pb.st.lex_error)
-    );
+    assert_eq!(format!("{:?}", pa.st.lex_error), format!("{:?}", pb.st.lex_error));
 }
 #[test]
 fn all_prefix_boundaries_alignments_and_truncations_match() {

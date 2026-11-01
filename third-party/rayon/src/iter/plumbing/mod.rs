@@ -258,9 +258,7 @@ struct Splitter {
 impl Splitter {
     #[inline]
     fn new() -> Splitter {
-        Splitter {
-            splits: crate::current_num_threads(),
-        }
+        Splitter { splits: crate::current_num_threads() }
     }
 
     #[inline]
@@ -306,10 +304,7 @@ impl LengthSplitter {
     /// smaller than the `min`.
     #[inline]
     fn new(min: usize, max: usize, len: usize) -> LengthSplitter {
-        let mut splitter = LengthSplitter {
-            inner: Splitter::new(),
-            min: Ord::max(min, 1),
-        };
+        let mut splitter = LengthSplitter { inner: Splitter::new(), min: Ord::max(min, 1) };
 
         // Divide the given length by the max working length to get the minimum
         // number of splits we need to get under that max.  This rounds down,
@@ -390,13 +385,7 @@ where
     let splitter = LengthSplitter::new(producer.min_len(), producer.max_len(), len);
     return helper(len, false, splitter, producer, consumer);
 
-    fn helper<P, C>(
-        len: usize,
-        migrated: bool,
-        mut splitter: LengthSplitter,
-        producer: P,
-        consumer: C,
-    ) -> C::Result
+    fn helper<P, C>(len: usize, migrated: bool, mut splitter: LengthSplitter, producer: P, consumer: C) -> C::Result
     where
         P: Producer,
         C: Consumer<P::Item>,
@@ -408,24 +397,8 @@ where
             let (left_producer, right_producer) = producer.split_at(mid);
             let (left_consumer, right_consumer, reducer) = consumer.split_at(mid);
             let (left_result, right_result) = join_context(
-                |context| {
-                    helper(
-                        mid,
-                        context.migrated(),
-                        splitter,
-                        left_producer,
-                        left_consumer,
-                    )
-                },
-                |context| {
-                    helper(
-                        len - mid,
-                        context.migrated(),
-                        splitter,
-                        right_producer,
-                        right_consumer,
-                    )
-                },
+                |context| helper(mid, context.migrated(), splitter, left_producer, left_consumer),
+                |context| helper(len - mid, context.migrated(), splitter, right_producer, right_consumer),
             );
             reducer.reduce(left_result, right_result)
         } else {

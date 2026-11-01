@@ -2,9 +2,7 @@
 pub mod gnu_text;
 use anyhow::{Context, Result, bail};
 use bald_arithmetic::checked_align_up_pow2 as align_up;
-use bald_elf_types::{
-    SHF_ALLOC, SHF_EXECINSTR, SHF_LINK_ORDER, SHF_MERGE, SHF_TLS, SHF_WRITE, SHT_NOBITS,
-};
+use bald_elf_types::{SHF_ALLOC, SHF_EXECINSTR, SHF_LINK_ORDER, SHF_MERGE, SHF_TLS, SHF_WRITE, SHT_NOBITS};
 use bald_input_storage::{LinkStorage, par_collect_ok};
 use bald_input_types::{FileId, FileRef, InputSectionId, ObjectFile, SectionId};
 use bald_layout_bin_chunks::ChunkId;
@@ -12,9 +10,8 @@ use bald_layout_bin_chunks::lookup::ChunkLookup;
 use bald_layout_bin_chunks::names::{NameKey, NameLookup};
 use bald_layout_bin_chunks::{Chunk, Chunks, PackedClass, SecClass};
 use bald_layout_bin_names::{
-    DebugOutput, OrphanNaming, classified_name, decompressed_debug_suffix,
-    incremental_pad_eligible, incremental_slot, is_eh_frame_section, is_gnu_property_section,
-    is_riscv_attributes_section, scripted_orphan_name,
+    DebugOutput, OrphanNaming, classified_name, decompressed_debug_suffix, incremental_pad_eligible, incremental_slot,
+    is_eh_frame_section, is_gnu_property_section, is_riscv_attributes_section, scripted_orphan_name,
 };
 use bald_layout_bin_script::ContribRank;
 use bald_layout_placement::Deletions;
@@ -26,8 +23,7 @@ use rayon::prelude::*;
 /// Metadata omitted from final output without consulting section names.
 #[inline(always)]
 pub fn dropped_final_metadata(obj: &ObjectFile<'_>, index: usize, lld: bool) -> Result<bool> {
-    Ok(bald_elf_section_contracts::empty_arm_exidx(obj, index)
-        || excluded_link_order(obj, index, lld)?)
+    Ok(bald_elf_section_contracts::empty_arm_exidx(obj, index) || excluded_link_order(obj, index, lld)?)
 }
 
 /// A final link cannot retain metadata whose SHF_EXCLUDE anchor is removed.
@@ -310,10 +306,7 @@ fn prepass_file_impl<'link, const COMMON: bool>(
         }
         if ahead_on
             && let Some(ahead) = obj.sections.get(shndx + 8)
-            && obj
-                .sec_class
-                .get(shndx + 8)
-                .is_some_and(|class| class.named())
+            && obj.sec_class.get(shndx + 8).is_some_and(|class| class.named())
             && let Some(name) = obj.shstrtab.get(ahead.sh_name as usize)
         {
             prefetch_read(name);
@@ -321,8 +314,7 @@ fn prepass_file_impl<'link, const COMMON: bool>(
         // These types are never placed, and their names are deliberately
         // left lazy by the parser. Test the structural verdict before asking
         // for a name; `.rela.*` alone mirrors ~12 MB of mangled names on W8.
-        if !obj.sec_class[shndx].named() || bald_elf_section_contracts::empty_arm_exidx(obj, shndx)
-        {
+        if !obj.sec_class[shndx].named() || bald_elf_section_contracts::empty_arm_exidx(obj, shndx) {
             continue;
         }
         if comdat_mask.is_some_and(|m| m[shndx]) {
@@ -340,15 +332,8 @@ fn prepass_file_impl<'link, const COMMON: bool>(
         {
             continue;
         }
-        let Some(in_name) = classified_name(
-            storage,
-            obj,
-            shndx,
-            strip_debug,
-            &mut stack_exec,
-            naming,
-            &mut warning_secs,
-        )?
+        let Some(in_name) =
+            classified_name(storage, obj, shndx, strip_debug, &mut stack_exec, naming, &mut warning_secs)?
         else {
             continue;
         };
@@ -371,11 +356,8 @@ fn prepass_file_impl<'link, const COMMON: bool>(
             && naming.merge_sections
             && !naming.replacing_script
             && shdr.sh_flags & SHF_MERGE != 0
-            && is_mergeable(
-                shdr,
-                obj.section_bytes(shndx)?,
-                !obj.relas_for(shndx)?.is_empty(),
-            ) {
+            && is_mergeable(shdr, obj.section_bytes(shndx)?, !obj.relas_for(shndx)?.is_empty())
+        {
             PreSec::Merge
         } else if is_gnu_property_section(in_name) {
             PreSec::Property
@@ -385,10 +367,9 @@ fn prepass_file_impl<'link, const COMMON: bool>(
             PreSec::EhFrame
         } else {
             let (oname, rank) = match placed {
-                Some(bald_script_sections::Place::Into { name, rank, .. }) => (
-                    retain_script_name(storage, &mut script_names, name),
-                    ContribRank::named(rank)?,
-                ),
+                Some(bald_script_sections::Place::Into { name, rank, .. }) => {
+                    (retain_script_name(storage, &mut script_names, name), ContribRank::named(rank)?)
+                }
                 _ => (
                     scripted_orphan_name(obj, in_name, shdr, naming),
                     gnu_text::rank(script.is_none(), naming.lld, in_name)?,
@@ -406,11 +387,7 @@ fn prepass_file_impl<'link, const COMMON: bool>(
                 link_order_secs.push(SectionId::from_usize_unchecked(shndx));
             }
             let ni = oname_lookup.intern(&mut onames, oname, rank);
-            PreSec::Place(if ni >= PLACE_OVERFLOW as usize {
-                PLACE_OVERFLOW
-            } else {
-                ni as u8
-            })
+            PreSec::Place(if ni >= PLACE_OVERFLOW as usize { PLACE_OVERFLOW } else { ni as u8 })
         };
         let code = class.packed();
         match &mut active_buf {
@@ -432,20 +409,10 @@ fn prepass_file_impl<'link, const COMMON: bool>(
         )
     });
     let active = match active_buf {
-        ActiveBuffer::Packed(buf) => {
-            ActiveSet::Packed(unsafe { assume_init_prefix(buf, active_n) })
-        }
+        ActiveBuffer::Packed(buf) => ActiveSet::Packed(unsafe { assume_init_prefix(buf, active_n) }),
         ActiveBuffer::Wide(buf) => ActiveSet::Wide(unsafe { assume_init_prefix(buf, active_n) }),
     };
-    Ok(PreFile {
-        active,
-        stack_exec,
-        names,
-        priority_secs,
-        link_order_secs,
-        warning_secs,
-        naming,
-    })
+    Ok(PreFile { active, stack_exec, names, priority_secs, link_order_secs, warning_secs, naming })
 }
 
 /// The cheap half of classify: pack a file's placed sections into chunks
@@ -467,15 +434,7 @@ pub fn pack_file<'link>(
     deletions: &Deletions,
     incremental: bool,
 ) -> Result<&'link mut FileBin<'link>> {
-    let PreFile {
-        active,
-        stack_exec,
-        names,
-        priority_secs,
-        link_order_secs,
-        warning_secs,
-        naming,
-    } = pre;
+    let PreFile { active, stack_exec, names, priority_secs, link_order_secs, warning_secs, naming } = pre;
     let (classes, fb, merge_buf, special_buf) = storage.with_arena(|arena| {
         let classes = arena.slice_zeroed::<PackedClass>(obj.sections.len());
         let fb = unsafe {
@@ -537,17 +496,11 @@ pub fn pack_file<'link>(
                         None => raw,
                     };
                     match script.and_then(|sc| {
-                        bald_layout_bin_names::script_place::<true>(
-                            sc,
-                            obj,
-                            in_name,
-                            obj.sections[shndx].sh_flags,
-                        )
+                        bald_layout_bin_names::script_place::<true>(sc, obj, in_name, obj.sections[shndx].sh_flags)
                     }) {
-                        Some(bald_script_sections::Place::Into { name, rank, .. }) => (
-                            storage.with_arena(|arena| arena.aligned_copy(name)),
-                            ContribRank::named(rank)?,
-                        ),
+                        Some(bald_script_sections::Place::Into { name, rank, .. }) => {
+                            (storage.with_arena(|arena| arena.aligned_copy(name)), ContribRank::named(rank)?)
+                        }
                         _ => (
                             scripted_orphan_name(obj, in_name, &obj.sections[shndx], naming),
                             gnu_text::rank(script.is_none(), naming.lld, in_name)?,
@@ -617,17 +570,7 @@ pub fn classify_file<'link>(
     naming: OrphanNaming,
 ) -> Result<&'link mut FileBin<'link>> {
     if obj.common_storage.is_some() {
-        classify_file_impl::<true>(
-            storage,
-            file,
-            obj,
-            comdat_mask,
-            strip_debug,
-            deletions,
-            incremental,
-            script,
-            naming,
-        )
+        classify_file_impl::<true>(storage, file, obj, comdat_mask, strip_debug, deletions, incremental, script, naming)
     } else {
         classify_file_impl::<false>(
             storage,
@@ -643,10 +586,7 @@ pub fn classify_file<'link>(
     }
 }
 
-#[expect(
-    clippy::too_many_arguments,
-    reason = "same inputs as the per-file dispatcher"
-)]
+#[expect(clippy::too_many_arguments, reason = "same inputs as the per-file dispatcher")]
 fn classify_file_impl<'link, const COMMON: bool>(
     storage: &'link LinkStorage,
     file: FileId,
@@ -686,8 +626,7 @@ fn classify_file_impl<'link, const COMMON: bool>(
     let mut warning_secs: Vec<(SectionId, LinkWarning<'link>)> = Vec::new();
     let mut chunk_lookup = ChunkLookup::new(naming.lld, script.is_none());
     for (shndx, shdr) in obj.sections.iter().enumerate() {
-        if !obj.sec_class[shndx].named() || bald_elf_section_contracts::empty_arm_exidx(obj, shndx)
-        {
+        if !obj.sec_class[shndx].named() || bald_elf_section_contracts::empty_arm_exidx(obj, shndx) {
             continue;
         }
         if comdat_mask.is_some_and(|m| m[shndx]) {
@@ -701,15 +640,8 @@ fn classify_file_impl<'link, const COMMON: bool>(
         {
             continue;
         }
-        let Some(in_name) = classified_name(
-            storage,
-            obj,
-            shndx,
-            strip_debug,
-            &mut fb.stack_exec,
-            naming,
-            &mut warning_secs,
-        )?
+        let Some(in_name) =
+            classified_name(storage, obj, shndx, strip_debug, &mut fb.stack_exec, naming, &mut warning_secs)?
         else {
             continue;
         };
@@ -726,11 +658,7 @@ fn classify_file_impl<'link, const COMMON: bool>(
             && naming.merge_sections
             && !naming.replacing_script
             && shdr.sh_flags & SHF_MERGE != 0
-            && is_mergeable(
-                shdr,
-                obj.section_bytes(shndx)?,
-                !obj.relas_for(shndx)?.is_empty(),
-            )
+            && is_mergeable(shdr, obj.section_bytes(shndx)?, !obj.relas_for(shndx)?.is_empty())
         {
             classes[shndx] = PackedClass::new(SecClass::Merge);
             merge_buf[merge_n] = SectionId::from_usize_unchecked(shndx);
@@ -755,18 +683,16 @@ fn classify_file_impl<'link, const COMMON: bool>(
             continue;
         }
         let (name, rank) = match placed {
-            Some(bald_script_sections::Place::Into { name, rank, .. }) => (
-                retain_script_name(storage, &mut script_names, name),
-                ContribRank::named(rank)?,
-            ),
+            Some(bald_script_sections::Place::Into { name, rank, .. }) => {
+                (retain_script_name(storage, &mut script_names, name), ContribRank::named(rank)?)
+            }
             _ => (
                 scripted_orphan_name(obj, in_name, shdr, naming),
                 gnu_text::rank(script.is_none(), naming.lld, in_name)?,
             ),
         };
         if script.is_none()
-            && (matches!(name, b".init_array" | b".fini_array")
-                || naming.lld && matches!(name, b".ctors" | b".dtors"))
+            && (matches!(name, b".init_array" | b".fini_array") || naming.lld && matches!(name, b".ctors" | b".dtors"))
         {
             priority_secs.push(SectionId::from_usize_unchecked(shndx));
         }
@@ -810,19 +736,11 @@ fn pack_section<'link>(
     let (sec_size, align) = obj.section_geometry(shndx);
     let sec_size = sec_size - deletions.total(section);
     if !align.is_power_of_two() {
-        bail!(
-            "{}: section alignment {} is not a power of two",
-            obj.name,
-            align
-        );
+        bail!("{}: section alignment {} is not a power of two", obj.name, align);
     }
     let ci = match lookup.find(chunks, name, rank, shdr.sh_type, shdr.sh_flags) {
         Some(ci) => ci,
-        None if let Some(ci) =
-            lookup.find_default(chunks, name, rank, shdr.sh_type, shdr.sh_flags) =>
-        {
-            ci
-        }
+        None if let Some(ci) = lookup.find_default(chunks, name, rank, shdr.sh_type, shdr.sh_flags) => ci,
         None => {
             let ci = chunks.push(Chunk {
                 name,
@@ -855,33 +773,20 @@ fn pack_section<'link>(
         )));
     }
     if ci >= PackedClass::MAX_CHUNKS {
-        return Err(bald_error::unsupported(format!(
-            "{}: too many distinct output sections in one object",
-            obj.name
-        )));
+        return Err(bald_error::unsupported(format!("{}: too many distinct output sections in one object", obj.name)));
     }
-    let class = PackedClass::new(SecClass::Normal {
-        chunk: ChunkId::from_usize_unchecked(ci),
-        rel: c.size as u32,
-    });
+    let class = PackedClass::new(SecClass::Normal { chunk: ChunkId::from_usize_unchecked(ci), rel: c.size as u32 });
     let advance = if incremental && incremental_pad_eligible(shdr.sh_type, shdr.sh_flags, name) {
         incremental_slot(sec_size)
     } else {
         sec_size
     };
-    c.size = c
-        .size
-        .checked_add(advance)
-        .context("input section size overflows u64")?;
+    c.size = c.size.checked_add(advance).context("input section size overflows u64")?;
     Ok(class)
 }
 
 /// Per file: which sections packing will place (not `DROPPED`).
-pub fn placed_sections(
-    files: &[FileRef<'_>],
-    discarded: &[Option<Vec<bool>>],
-    pre: &PreClass<'_>,
-) -> Vec<Vec<bool>> {
+pub fn placed_sections(files: &[FileRef<'_>], discarded: &[Option<Vec<bool>>], pre: &PreClass<'_>) -> Vec<Vec<bool>> {
     files
         .par_iter()
         .enumerate()

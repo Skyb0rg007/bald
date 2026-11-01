@@ -15,8 +15,7 @@
 #![forbid(unsafe_code)]
 
 use bald_elf_types::{
-    EM_AARCH64, EM_LOONGARCH, EM_PPC64, EM_RISCV, SHT_NULL, SHT_REL, SHT_RELA, SHT_STRTAB,
-    SHT_SYMTAB, SHT_SYMTAB_SHNDX,
+    EM_AARCH64, EM_LOONGARCH, EM_PPC64, EM_RISCV, SHT_NULL, SHT_REL, SHT_RELA, SHT_STRTAB, SHT_SYMTAB, SHT_SYMTAB_SHNDX,
 };
 use bald_input_types::FileRef;
 
@@ -66,33 +65,21 @@ pub fn contributes(file: FileRef<'_>) -> bool {
         && !file.section_features.just_symbols()
         && !holder
         && file.sections.iter().any(|section| {
-            !matches!(
-                section.sh_type,
-                SHT_NULL | SHT_SYMTAB | SHT_STRTAB | SHT_REL | SHT_RELA | SHT_SYMTAB_SHNDX
-            )
+            !matches!(section.sh_type, SHT_NULL | SHT_SYMTAB | SHT_STRTAB | SHT_REL | SHT_RELA | SHT_SYMTAB_SHNDX)
         })
 }
 
 /// GNU ld's decision for `files` linked for `machine`. `stack_size` is
 /// `-z stack-size`'s value (0 when absent); `notes_only` (mold's
 /// `-z execstack-if-needed`) lets only an executable note decide.
-pub fn gnu<'link>(
-    files: &[FileRef<'link>],
-    machine: u16,
-    stack_size: u64,
-    notes_only: bool,
-) -> GnuStack<'link> {
+pub fn gnu<'link>(files: &[FileRef<'link>], machine: u16, stack_size: u64, notes_only: bool) -> GnuStack<'link> {
     let implied = default_execstack(machine) && !notes_only;
     let (mut note, mut missing) = (false, None);
     for &file in files.iter().filter(|&&file| contributes(file)) {
         // The parser's header walk recorded the note.
         match file.section_features.stack_note() {
             Some(true) => {
-                return GnuStack {
-                    header: true,
-                    exec: true,
-                    missing: None,
-                };
+                return GnuStack { header: true, exec: true, missing: None };
             }
             Some(false) => note = true,
             None if implied => missing = Some(file.name),
@@ -100,11 +87,7 @@ pub fn gnu<'link>(
         }
     }
     let header = note || stack_size > 0;
-    GnuStack {
-        header,
-        exec: header && missing.is_some(),
-        missing: missing.filter(|_| header),
-    }
+    GnuStack { header, exec: header && missing.is_some(), missing: missing.filter(|_| header) }
 }
 
 #[cfg(test)]

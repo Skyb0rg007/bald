@@ -11,12 +11,7 @@ pub(super) enum Bucket {
     Hashed(Box<FxHashMap<u64, usize>>),
 }
 #[inline]
-pub(super) fn find(
-    bucket: &mut Bucket,
-    input: usize,
-    data: &[&[u8]],
-    next: &mut Option<Vec<usize>>,
-) -> Option<usize> {
+pub(super) fn find(bucket: &mut Bucket, input: usize, data: &[&[u8]], next: &mut Option<Vec<usize>>) -> Option<usize> {
     match bucket {
         Bucket::One(first) if *first == input => None,
         Bucket::One(first) if data[*first] == data[input] => Some(*first),
@@ -39,11 +34,7 @@ fn word(bytes: &[u8], offset: usize) -> u64 {
 }
 #[cold]
 fn upgrade_word(bucket: &mut Bucket, first: usize, input: usize, data: &[&[u8]]) -> Option<usize> {
-    let different = data[first]
-        .iter()
-        .zip(data[input])
-        .position(|(a, b)| a != b)
-        .unwrap();
+    let different = data[first].iter().zip(data[input]).position(|(a, b)| a != b).unwrap();
     let offset = different.min(data[input].len().saturating_sub(8));
     let buckets = FxHashMap::from_iter([
         (word(data[first], offset), Bucket::One(first)),
@@ -71,11 +62,7 @@ fn find_word<const REFINE: bool>(
         Bucket::One(first) if data[*first] == data[input] => Some(*first),
         Bucket::One(first) => {
             let first = *first;
-            if REFINE {
-                upgrade_word(leaf, first, input, data)
-            } else {
-                upgrade(leaf, first, input, data, next)
-            }
+            if REFINE { upgrade_word(leaf, first, input, data) } else { upgrade(leaf, first, input, data, next) }
         }
         Bucket::Hashed(hashes) => hashed(hashes, input, data, next),
         Bucket::Word(word) => {
@@ -157,12 +144,7 @@ mod tests {
     }
     #[test]
     fn a_second_unequal_word_collision_refines_before_full_hashing() {
-        let data = [
-            b"abcdefghXYZ".as_slice(),
-            b"ibcdefghXYZ",
-            b"abcdefghZYX",
-            b"abcdefghZYX",
-        ];
+        let data = [b"abcdefghXYZ".as_slice(), b"ibcdefghXYZ", b"abcdefghZYX", b"abcdefghZYX"];
         let mut bucket = Bucket::One(0);
         let mut next = None;
         for (input, expected) in [None, None, None, Some(2)].into_iter().enumerate() {
@@ -171,18 +153,8 @@ mod tests {
         let Bucket::Word(first) = bucket else {
             panic!("first discriminator missing");
         };
-        assert!(
-            first
-                .buckets
-                .values()
-                .any(|leaf| matches!(leaf, Bucket::Word(_)))
-        );
-        assert!(
-            !first
-                .buckets
-                .values()
-                .any(|leaf| matches!(leaf, Bucket::Hashed(_)))
-        );
+        assert!(first.buckets.values().any(|leaf| matches!(leaf, Bucket::Word(_))));
+        assert!(!first.buckets.values().any(|leaf| matches!(leaf, Bucket::Hashed(_))));
     }
     #[test]
     fn a_third_unequal_word_collision_is_bounded_by_full_hashing() {
@@ -196,10 +168,7 @@ mod tests {
         ];
         let mut bucket = Bucket::One(0);
         let mut next = None;
-        for (input, expected) in [None, None, None, None, Some(3), Some(0)]
-            .into_iter()
-            .enumerate()
-        {
+        for (input, expected) in [None, None, None, None, Some(3), Some(0)].into_iter().enumerate() {
             assert_eq!(find(&mut bucket, input, &data, &mut next), expected);
         }
         let Bucket::Word(first) = bucket else {

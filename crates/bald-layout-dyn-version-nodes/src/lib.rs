@@ -9,8 +9,8 @@ use bald_layout_dyn_select::DynamicSelection;
 use bald_layout_types::GlobalSet;
 use bald_resolve_defsym::{JustSymbol, bind_just_symbol};
 use bald_resolve_types::{
-    Definition, InheritedVersionNodes, NodeOriginal, RANK_STRONG, Resolution, ScriptSection,
-    ScriptSymbol, intern_extra, name_confirm, name_hash, shard_of_hash,
+    Definition, InheritedVersionNodes, NodeOriginal, RANK_STRONG, Resolution, ScriptSection, ScriptSymbol,
+    intern_extra, name_confirm, name_hash, shard_of_hash,
 };
 use rustc_hash::{FxHashMap, FxHashSet};
 
@@ -40,10 +40,10 @@ pub fn needed(dsos: &[SharedObject], dependencies: &[SharedObject], state: &Reso
     !state.start_stop_defined.is_empty()
         && dsos.iter().chain(dependencies).any(|dso| {
             dso.has_version_definitions
-                && state.start_stop_defined.iter().any(|id| {
-                    dso.definition(state.globals[id.index()].name)
-                        .is_some_and(|sym| sym.version.is_some())
-                })
+                && state
+                    .start_stop_defined
+                    .iter()
+                    .any(|id| dso.definition(state.globals[id.index()].name).is_some_and(|sym| sym.version.is_some()))
         })
 }
 
@@ -64,12 +64,8 @@ pub fn reset(state: &mut Resolution<'_>) {
     };
     for original in previous.originals {
         let global = &mut state.globals[original.global.index()];
-        (global.def, global.rank, global.value) =
-            (original.definition, original.rank, original.value);
-        match state
-            .script_symbols
-            .binary_search_by_key(&original.global, |symbol| symbol.global)
-        {
+        (global.def, global.rank, global.value) = (original.definition, original.rank, original.value);
+        match state.script_symbols.binary_search_by_key(&original.global, |symbol| symbol.global) {
             Ok(at) => match original.script_symbol {
                 Some(symbol) => state.script_symbols[at] = symbol,
                 None => {
@@ -101,14 +97,7 @@ fn append<'link>(
     files: &[FileRef],
     tables: NodeTables<'_>,
 ) -> Result<()> {
-    let NodeTables {
-        exports,
-        versions,
-        global_flags,
-        preemptible,
-        selection,
-        import_order,
-    } = tables;
+    let NodeTables { exports, versions, global_flags, preemptible, selection, import_order } = tables;
     let markers: FxHashSet<_> = state.start_stop_defined.iter().copied().collect();
     let exported: FxHashSet<_> = exports.iter().copied().collect();
     let mut required: Vec<_> = versions
@@ -127,12 +116,7 @@ fn append<'link>(
                 continue;
             }
             let name = arena.aligned_copy(&version);
-            let id = intern_extra(
-                &mut state.shards,
-                &mut state.globals,
-                state.name_hash_keys,
-                name,
-            );
+            let id = intern_extra(&mut state.shards, &mut state.globals, state.name_hash_keys, name);
             if id.index() < base_globals {
                 let global = &state.globals[id.index()];
                 originals.push(NodeOriginal {
@@ -148,13 +132,10 @@ fn append<'link>(
             if global.rank < RANK_STRONG
                 && let Definition::Section(reference) = global.def
             {
-                borrowed.size =
-                    files[reference.file.index()].symbols[reference.sym.index()].st_size;
+                borrowed.size = files[reference.file.index()].symbols[reference.sym.index()].st_size;
             }
             if let Some(error) = bind_just_symbol(global, &borrowed, files, true) {
-                return Err(message(
-                    error.replace("a --just-symbols file", "an inherited version node"),
-                ));
+                return Err(message(error.replace("a --just-symbols file", "an inherited version node")));
             }
             if let Definition::Section(reference) = global.def {
                 let symbol = &files[reference.file.index()].symbols[reference.sym.index()];
@@ -168,26 +149,14 @@ fn append<'link>(
                 }
             }
             // Explicit CLI/script assignments retain their values.
-            if let Definition::Absolute {
-                sym_type,
-                version_name,
-                ..
-            } = &mut global.def
-            {
+            if let Definition::Absolute { sym_type, version_name, .. } = &mut global.def {
                 *sym_type = STT_OBJECT;
                 *version_name = true;
             }
             if matches!(global.def, Definition::LinkerDefined) {
-                let record = ScriptSymbol {
-                    global: id,
-                    sym_type: STT_OBJECT,
-                    section: ScriptSection::Evaluated,
-                    alias: None,
-                };
-                match state
-                    .script_symbols
-                    .binary_search_by_key(&id, |symbol| symbol.global)
-                {
+                let record =
+                    ScriptSymbol { global: id, sym_type: STT_OBJECT, section: ScriptSection::Evaluated, alias: None };
+                match state.script_symbols.binary_search_by_key(&id, |symbol| symbol.global) {
                     Ok(at) => state.script_symbols[at].sym_type = STT_OBJECT,
                     Err(at) => state.script_symbols.insert(at, record),
                 }
@@ -204,30 +173,18 @@ fn append<'link>(
     if let GlobalSet::Dense(flags) = preemptible
         && flags.len() < state.globals.len()
     {
-        *flags = flags
-            .iter()
-            .copied()
-            .chain(std::iter::repeat_n(0, state.globals.len() - flags.len()))
-            .collect();
+        *flags = flags.iter().copied().chain(std::iter::repeat_n(0, state.globals.len() - flags.len())).collect();
     }
     if !nodes.is_empty() {
         nodes.sort_unstable();
-        state.inherited_version_nodes = Some(Box::new(InheritedVersionNodes {
-            base_globals,
-            originals,
-            nodes: nodes.clone(),
-        }));
+        state.inherited_version_nodes =
+            Some(Box::new(InheritedVersionNodes { base_globals, originals, nodes: nodes.clone() }));
         let nodes: FxHashSet<_> = nodes.into_iter().collect();
         import_order.retain(|id| !nodes.contains(id));
-        selection
-            .participating_naked
-            .retain(|id| !nodes.contains(id));
-        selection
-            .effective_dynamic
-            .retain(|id, _| !nodes.contains(id));
+        selection.participating_naked.retain(|id| !nodes.contains(id));
+        selection.effective_dynamic.retain(|id, _| !nodes.contains(id));
         for id in nodes {
-            global_flags[id.index()] =
-                bald_reloc_scan::GF_RELAXABLE | bald_reloc_scan::GF_STATIC_SIZE;
+            global_flags[id.index()] = bald_reloc_scan::GF_RELAXABLE | bald_reloc_scan::GF_STATIC_SIZE;
             match preemptible {
                 GlobalSet::Sparse(set) => {
                     set.remove(&id);

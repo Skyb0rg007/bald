@@ -31,13 +31,9 @@ pub fn select_needed<'link>(
     };
     let identities = bald_layout_dyn_common::groups::identities(dsos);
     let mut state = DemandState {
-        archive_order: dsos
-            .iter()
-            .any(|dso| dso.archive_mode.is_some())
-            .then(Vec::new),
-        direct_identities: (!options.lld
-            && identities.iter().enumerate().any(|(i, id)| id.index() != i))
-        .then(FxHashSet::default),
+        archive_order: dsos.iter().any(|dso| dso.archive_mode.is_some()).then(Vec::new),
+        direct_identities: (!options.lld && identities.iter().enumerate().any(|(i, id)| id.index() != i))
+            .then(FxHashSet::default),
         ..Default::default()
     };
     let mut schedule = RegularSchedule::default();
@@ -59,9 +55,7 @@ pub fn select_needed<'link>(
         &mut state,
         &mut schedule,
     );
-    if options.order.positional
-        && (resolution.has_common || !resolution.positional_history.is_empty())
-    {
+    if options.order.positional && (resolution.has_common || !resolution.positional_history.is_empty()) {
         collect_history_events(files, dsos, resolution, options.order, &mut schedule);
         if resolution.has_common {
             state.strong_regular_defs = Some(FxHashSet::default());
@@ -73,26 +67,12 @@ pub fn select_needed<'link>(
     if !options.lld {
         schedule
             .events
-            .extend(bald_dso_selection_policy::forced::script_events(
-                resolution,
-                options.order.file_positions,
-            ));
+            .extend(bald_dso_selection_policy::forced::script_events(resolution, options.order.file_positions));
     }
     schedule.events.sort_unstable_by_key(|event| event.0);
-    walk_occurrences(
-        (files, dsos),
-        resolution,
-        (options.order, options.lld),
-        &identities,
-        &mut state,
-        &mut schedule,
-    );
+    walk_occurrences((files, dsos), resolution, (options.order, options.lld), &identities, &mut state, &mut schedule);
     finish_regular_events(dsos, resolution, &mut state, &mut schedule);
-    state.forgive_dso_demands(
-        naked_dynamic_imports
-            .iter()
-            .map(|id| resolution.globals[id.index()].name),
-    );
+    state.forgive_dso_demands(naked_dynamic_imports.iter().map(|id| resolution.globals[id.index()].name));
     check_unresolved(dsos, options.unresolved, &state)?;
     check_required(dsos, resolution, options.require_defined, &state.used_dsos)?;
     Ok(crate::NeededSelection {
@@ -113,24 +93,22 @@ fn collect_initial_demands<'link>(
     let mut forced_files = None;
     for &global_index in import_order {
         let global = &resolution.globals[global_index.index()];
-        if let Definition::Dynamic {
-            source,
-            weak: false,
-            ..
-        } = global.def
+        if let Definition::Dynamic { source, weak: false, .. } = global.def
             && source.dso().is_some()
         {
             if order.positional {
                 let position = match global.strong_reference() {
-                    Some(StrongReference::File(file)) => {
-                        order.file_positions.get(file.index()).copied().unwrap_or(0)
+                    Some(StrongReference::File(file)) => order.file_positions.get(file.index()).copied().unwrap_or(0),
+                    None if resolution.positional_history.iter().any(|event| {
+                        matches!(
+                        event, PositionalHistory::CommonDefinition { global, .. } if *global == global_index)
+                    }) =>
+                    {
+                        continue;
                     }
-                    None if resolution.positional_history.iter().any(|event| matches!(
-                        event, PositionalHistory::CommonDefinition { global, .. } if *global == global_index)) => continue,
                     Some(StrongReference::Forced) => {
-                        let map = forced_files.get_or_insert_with(|| {
-                            bald_dso_selection_policy::forced::files(files, resolution)
-                        });
+                        let map = forced_files
+                            .get_or_insert_with(|| bald_dso_selection_policy::forced::files(files, resolution));
                         let Some(&file) = map.get(global.name) else {
                             continue;
                         };
@@ -144,15 +122,9 @@ fn collect_initial_demands<'link>(
                     }
                 };
                 let flags = import_flags[&global_index];
-                let diagnostic = flags.direct()
-                    || flags.got()
-                    || flags.tls()
-                    || flags.plt_call()
-                    || flags.abs_ref()
-                    || flags.size();
-                schedule
-                    .events
-                    .push((position, RegularEvent::Demand(global.name, diagnostic)));
+                let diagnostic =
+                    flags.direct() || flags.got() || flags.tls() || flags.plt_call() || flags.abs_ref() || flags.size();
+                schedule.events.push((position, RegularEvent::Demand(global.name, diagnostic)));
             } else if bald_dso_selection_policy::regular_demand(global, files, resolution) {
                 state.unresolved.entry(global.name).or_default().regular = true;
             }
@@ -174,9 +146,8 @@ fn collect_initial_demands<'link>(
                     continue;
                 }
                 Some(StrongReference::Forced) => {
-                    let map = forced_files.get_or_insert_with(|| {
-                        bald_dso_selection_policy::forced::files(files, resolution)
-                    });
+                    let map =
+                        forced_files.get_or_insert_with(|| bald_dso_selection_policy::forced::files(files, resolution));
                     let Some(&file) = map.get(global.name) else {
                         continue;
                     };
@@ -184,10 +155,9 @@ fn collect_initial_demands<'link>(
                 }
                 None => continue,
             };
-            schedule.events.push((
-                order.file_positions.get(file).copied().unwrap_or(0),
-                RegularEvent::Demand(global.name, false),
-            ));
+            schedule
+                .events
+                .push((order.file_positions.get(file).copied().unwrap_or(0), RegularEvent::Demand(global.name, false)));
         } else if bald_dso_selection_policy::regular_demand(global, files, resolution) {
             state.unresolved.entry(global.name).or_default().regular = true;
         }
@@ -236,10 +206,7 @@ fn collect_history_events<'link>(
                 return None;
             }
             let global_index = resolution.lookup_idx(name)?;
-            let final_common = matches!(
-                resolution.globals[global_index.index()].def,
-                Definition::Common { .. }
-            );
+            let final_common = matches!(resolution.globals[global_index.index()].def, Definition::Common { .. });
             let relevant = final_common || historical_globals.contains(&global_index);
             let common = final_common || prior_common_globals.contains(&global_index);
             (relevant || common).then_some((global_index, relevant, common))
@@ -266,16 +233,10 @@ fn collect_history_events<'link>(
         }
     }
     mark_referenced_dso_definitions(dsos, resolution, &after_reference, &mut relevant_globals);
-    for (at, global) in bald_dso_selection_policy::local_positions(
-        files,
-        resolution,
-        order.file_positions,
-        &relevant_globals,
-    ) {
-        schedule.events.push((
-            at,
-            RegularEvent::Definition(resolution.globals[global.index()].name),
-        ));
+    for (at, global) in
+        bald_dso_selection_policy::local_positions(files, resolution, order.file_positions, &relevant_globals)
+    {
+        schedule.events.push((at, RegularEvent::Definition(resolution.globals[global.index()].name)));
     }
     for &(global_index, file) in &after_reference {
         if !relevant_globals.contains(&global_index) {
@@ -297,20 +258,18 @@ fn collect_history_events<'link>(
             ));
         }
     }
-    schedule.events.extend(
-        common_positions(files, resolution, order.file_positions, &common_globals)
-            .into_iter()
-            .map(|(at, global, local)| {
-                (
-                    at,
-                    if local {
-                        RegularEvent::Definition(resolution.globals[global.index()].name)
-                    } else {
-                        RegularEvent::CommonDefinition(resolution.globals[global.index()].name)
-                    },
-                )
-            }),
-    );
+    schedule.events.extend(common_positions(files, resolution, order.file_positions, &common_globals).into_iter().map(
+        |(at, global, local)| {
+            (
+                at,
+                if local {
+                    RegularEvent::Definition(resolution.globals[global.index()].name)
+                } else {
+                    RegularEvent::CommonDefinition(resolution.globals[global.index()].name)
+                },
+            )
+        },
+    ));
     for global_index in historical_globals {
         if !relevant_globals.contains(&global_index) {
             continue;
@@ -319,11 +278,7 @@ fn collect_history_events<'link>(
         if let Definition::Section(definition) = global.def {
             schedule.scheduled_definitions.insert(global_index);
             schedule.events.push((
-                order
-                    .file_positions
-                    .get(definition.file.index())
-                    .copied()
-                    .unwrap_or(0),
+                order.file_positions.get(definition.file.index()).copied().unwrap_or(0),
                 RegularEvent::Definition(global.name),
             ));
         }
@@ -352,9 +307,7 @@ fn mark_referenced_dso_definitions(
             .par_iter()
             .filter_map(|&(global_index, _)| {
                 let name = resolution.globals[global_index.index()].name;
-                dsos.iter()
-                    .any(|dso| dso.defs.contains_key(name))
-                    .then_some(global_index)
+                dsos.iter().any(|dso| dso.defs.contains_key(name)).then_some(global_index)
             })
             .collect();
         relevant.extend(defined);
@@ -416,21 +369,13 @@ fn walk_occurrences<'link>(
                 Event::Library(index) => index,
             };
             let dso = &dsos[index];
-            let position = order
-                .dso_positions
-                .get(index)
-                .copied()
-                .map_or(InputBoundary::End, InputBoundary::At);
+            let position = order.dso_positions.get(index).copied().map_or(InputBoundary::End, InputBoundary::At);
             if order.positional {
                 apply_regular_before(position, dsos, state, schedule);
                 apply_definitions_before(position, dsos, resolution, state, schedule);
             }
             let already_available = state.available_dsos.contains(&identities[index]);
-            if state
-                .direct_identities
-                .as_ref()
-                .is_some_and(|seen| seen.contains(&identities[index]))
-            {
+            if state.direct_identities.as_ref().is_some_and(|seen| seen.contains(&identities[index])) {
                 return (state.used_dsos.len(), state.dso_undefined_generation);
             }
             let answers = |d: &Demand, symbol| {
@@ -440,23 +385,17 @@ fn walk_occurrences<'link>(
                     || d.archive && dso.archive_mode.is_some()
             };
             let demanded_directly = if dso.defs.len() < state.unresolved.len() {
-                (dso.defs.iter()).any(|(name, symbol)| {
-                    state
-                        .unresolved
-                        .get(name)
-                        .is_some_and(|d| answers(d, symbol))
-                })
+                (dso.defs.iter()).any(|(name, symbol)| state.unresolved.get(name).is_some_and(|d| answers(d, symbol)))
             } else {
-                (state.unresolved.iter())
-                    .any(|(name, demand)| dso.definition(name).is_some_and(|s| answers(demand, s)))
+                (state.unresolved.iter()).any(|(name, demand)| dso.definition(name).is_some_and(|s| answers(demand, s)))
             };
             let demanded_directly = demanded_directly
                 || (!lld && dso.as_needed && bald_dso_selection_policy::forced::self_demand(dso))
                 || defaults.iter().any(|name| {
-                    state.unresolved.get(name).is_some_and(|demand| {
-                        dso.definition(name)
-                            .is_some_and(|symbol| answers(demand, symbol))
-                    })
+                    state
+                        .unresolved
+                        .get(name)
+                        .is_some_and(|demand| dso.definition(name).is_some_and(|symbol| answers(demand, symbol)))
                 });
             if dso.as_needed
                 && !demanded_directly
@@ -468,21 +407,10 @@ fn walk_occurrences<'link>(
                 }
                 return (state.used_dsos.len(), state.dso_undefined_generation);
             }
-            let retained = if lld {
-                identities[index].index()
-            } else {
-                index
-            };
+            let retained = if lld { identities[index].index() } else { index };
             retain_direct_dso(retained, dsos, identities, state);
             if !lld {
-                record_strong_references(
-                    (index, position),
-                    dsos,
-                    resolution,
-                    order,
-                    state,
-                    schedule,
-                );
+                record_strong_references((index, position), dsos, resolution, order, state, schedule);
             }
             (state.used_dsos.len(), state.dso_undefined_generation)
         },
@@ -494,23 +422,15 @@ fn apply_regular_before<'link>(
     state: &mut DemandState<'link>,
     schedule: &mut RegularSchedule<'link>,
 ) {
-    while schedule.next < schedule.events.len()
-        && InputBoundary::At(schedule.events[schedule.next].0) < before
-    {
+    while schedule.next < schedule.events.len() && InputBoundary::At(schedule.events[schedule.next].0) < before {
         apply_regular_event(schedule.events[schedule.next].1, dsos, state);
         schedule.next += 1;
     }
 }
-fn apply_regular_event<'link>(
-    event: RegularEvent<'link>,
-    dsos: &[SharedObject],
-    state: &mut DemandState<'link>,
-) {
+fn apply_regular_event<'link>(event: RegularEvent<'link>, dsos: &[SharedObject], state: &mut DemandState<'link>) {
     match event {
         RegularEvent::Demand(name, diagnostic) => {
-            if !state.available_regular_defs.contains(name)
-                && !defined_by(dsos, &state.used_dsos, name)
-            {
+            if !state.available_regular_defs.contains(name) && !defined_by(dsos, &state.used_dsos, name) {
                 let demand = state.unresolved.entry(name).or_default();
                 demand.regular = true;
                 demand.regular_diagnostic |= diagnostic;
@@ -520,18 +440,13 @@ fn apply_regular_event<'link>(
             state.define_regular(name, matches!(event, RegularEvent::Definition(_)));
         }
         RegularEvent::CommonDefinition(name) => {
-            if state
-                .strong_regular_defs
-                .as_ref()
-                .is_some_and(|definitions| definitions.contains(name))
-            {
+            if state.strong_regular_defs.as_ref().is_some_and(|definitions| definitions.contains(name)) {
                 return;
             }
             state.available_regular_defs.insert(name);
             let already_direct = state.used_dsos.iter().any(|id| {
                 let dso = &dsos[id.index()];
-                dso.definition(name)
-                    .is_some_and(|symbol| dso.displaces_common(symbol))
+                dso.definition(name).is_some_and(|symbol| dso.displaces_common(symbol))
             });
             let demand = state.unresolved.entry(name).or_default();
             demand.regular = false;
@@ -569,25 +484,10 @@ fn apply_definitions_before<'link>(
         apply_regular_event(event, dsos, state);
     }
 }
-fn activate_indirect_dependencies(
-    index: usize,
-    dsos: &[SharedObject],
-    identities: &[DsoId],
-    state: &mut DemandState,
-) {
-    drop(mark_available_dsos(
-        dsos,
-        identities,
-        index,
-        &mut state.available_dsos,
-    ));
+fn activate_indirect_dependencies(index: usize, dsos: &[SharedObject], identities: &[DsoId], state: &mut DemandState) {
+    drop(mark_available_dsos(dsos, identities, index, &mut state.available_dsos));
 }
-fn retain_direct_dso(
-    index: usize,
-    dsos: &[SharedObject],
-    identities: &[DsoId],
-    state: &mut DemandState,
-) {
+fn retain_direct_dso(index: usize, dsos: &[SharedObject], identities: &[DsoId], state: &mut DemandState) {
     if state.used_dsos.insert(DsoId::from_usize_unchecked(index))
         && let Some(order) = &mut state.archive_order
     {
@@ -596,16 +496,9 @@ fn retain_direct_dso(
     if let Some(seen) = &mut state.direct_identities {
         seen.insert(identities[index]);
     }
-    drop(mark_available_dsos(
-        dsos,
-        identities,
-        index,
-        &mut state.available_dsos,
-    ));
+    drop(mark_available_dsos(dsos, identities, index, &mut state.available_dsos));
     state.unresolved.retain(|name, demand| {
-        dsos[index]
-            .definition(name)
-            .is_none_or(|symbol| demand.common && !dsos[index].displaces_common(symbol))
+        dsos[index].definition(name).is_none_or(|symbol| demand.common && !dsos[index].displaces_common(symbol))
     });
 }
 fn record_strong_references<'link>(
@@ -621,14 +514,7 @@ fn record_strong_references<'link>(
         if reference.kind != DsoRefKind::Strong {
             continue;
         }
-        let regular = regular_definition_available(
-            reference.name,
-            dso_position,
-            resolution,
-            order,
-            state,
-            schedule,
-        );
+        let regular = regular_definition_available(reference.name, dso_position, resolution, order, state, schedule);
         let available_dso = defined_by(dsos, &state.used_dsos, reference.name);
         if !regular && !available_dso {
             state.dso_demand(reference.name);
@@ -665,11 +551,7 @@ fn regular_definition_available<'link>(
             if state.available_regular_defs.contains(name) {
                 return true;
             }
-            let position = order
-                .file_positions
-                .get(definition.file.index())
-                .copied()
-                .unwrap_or(0);
+            let position = order.file_positions.get(definition.file.index()).copied().unwrap_or(0);
             if InputBoundary::At(position) < dso_position {
                 state.available_regular_defs.insert(global.name);
                 true
@@ -694,11 +576,7 @@ fn finish_regular_events<'link>(
     apply_regular_before(InputBoundary::End, dsos, state, schedule);
     apply_definitions_before(InputBoundary::End, dsos, resolution, state, schedule);
 }
-fn check_unresolved(
-    dsos: &[SharedObject],
-    policy: UnresolvedPolicy,
-    state: &DemandState,
-) -> Result<()> {
+fn check_unresolved(dsos: &[SharedObject], policy: UnresolvedPolicy, state: &DemandState) -> Result<()> {
     let report_regular = policy.no_undefined
         || match policy.unresolved {
             Unresolved::Default => !policy.shared,
@@ -717,15 +595,11 @@ fn check_unresolved(
         .iter()
         .filter_map(|(name, demand)| {
             ((demand.regular && demand.regular_diagnostic && report_regular)
-                || (demand.regular
-                    && !demand.regular_diagnostic
-                    && bound_indirectly(name)
-                    && report_dso)
+                || (demand.regular && !demand.regular_diagnostic && bound_indirectly(name) && report_dso)
                 || (demand.common
                     && state.available_dsos.iter().any(|id| {
                         let dso = &dsos[id.index()];
-                        dso.definition(name)
-                            .is_some_and(|symbol| dso.displaces_common(symbol))
+                        dso.definition(name).is_some_and(|symbol| dso.displaces_common(symbol))
                     })
                     && !defined_by(dsos, &state.used_dsos, name)
                     && report_dso))

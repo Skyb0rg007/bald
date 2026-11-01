@@ -25,22 +25,14 @@ fn main() {
     let header = Header::new();
     let storage = LinkStorage::new_one_shot();
     let dsos = fixture.dsos(&storage, &header.0);
-    let run = || {
-        loaded_closure(
-            black_box(&dsos),
-            black_box(&fixture.retained),
-            black_box(&fixture.identities),
-        )
-    };
+    let run = || loaded_closure(black_box(&dsos), black_box(&fixture.retained), black_box(&fixture.identities));
     let expected = reference::loaded_closure(&dsos, &fixture.retained, &fixture.identities);
     if let Some(captured) = &fixture.expected {
         assert_eq!(&expected, captured);
     }
     let result = run();
     assert_eq!(result, expected);
-    let fingerprint = result.iter().fold(0u64, |h, id| {
-        h.wrapping_mul(31).wrapping_add(id.index() as u64)
-    });
+    let fingerprint = result.iter().fold(0u64, |h, id| h.wrapping_mul(31).wrapping_add(id.index() as u64));
     let references: usize = dsos.iter().map(|dso| dso.refs.len()).sum();
     let start = Instant::now();
     for _ in 0..iterations {

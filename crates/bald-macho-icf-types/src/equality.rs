@@ -20,10 +20,7 @@ pub fn equivalent(
     let (a, b) = atoms;
     let (left_targets, right_targets) = targets;
     let (ao, bo) = (&objects[a.object().index()], &objects[b.object().index()]);
-    let (asec, bsec) = (
-        &ao.sections[a.section().index()],
-        &bo.sections[b.section().index()],
-    );
+    let (asec, bsec) = (&ao.sections[a.section().index()], &bo.sections[b.section().index()]);
     if asec.size != bsec.size
         || asec.flags != bsec.flags
         || asec.sectname != bsec.sectname

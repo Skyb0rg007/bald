@@ -5,50 +5,32 @@ use serde_json::{Map, Value};
 
 #[inline]
 fn entries<'a>(object: &'a Map<String, Value>, key: &str) -> &'a [Value] {
-    object
-        .get(key)
-        .and_then(Value::as_array)
-        .map_or(&[], Vec::as_slice)
+    object.get(key).and_then(Value::as_array).map_or(&[], Vec::as_slice)
 }
 
 /// LLVM intentionally consumes only the first install-name record.
 #[inline]
 pub fn install_name(library: &Value) -> Option<&str> {
-    library
-        .get("install_names")?
-        .as_array()?
-        .first()?
-        .get("name")?
-        .as_str()
+    library.get("install_names")?.as_array()?.first()?.get("name")?.as_str()
 }
 
 /// Missing/non-string values default; malformed first records do not.
 pub fn version(library: &Value, key: &str) -> Result<Option<u32>> {
-    let Some(first) = library
-        .get(key)
-        .and_then(Value::as_array)
-        .and_then(|a| a.first())
-    else {
+    let Some(first) = library.get(key).and_then(Value::as_array).and_then(|a| a.first()) else {
         return Ok(None);
     };
-    let object = first
-        .as_object()
-        .with_context(|| format!("invalid {key} section"))?;
+    let object = first.as_object().with_context(|| format!("invalid {key} section"))?;
     let Some(text) = object.get("version").and_then(Value::as_str) else {
         return Ok(None);
     };
-    bald_macho_tbd_syntax::parse_dotted(text)
-        .map(Some)
-        .with_context(|| format!("invalid {key} version {text:?}"))
+    bald_macho_tbd_syntax::parse_dotted(text).map(Some).with_context(|| format!("invalid {key} version {text:?}"))
 }
 
 #[inline]
 fn strings_valid(values: &[Value]) -> bool {
     // All input is already parsed; a branchless fold lets LLVM vectorize the
     // enum-discriminant check without changing the field's error diagnostic.
-    values
-        .iter()
-        .fold(true, |valid, value| valid & value.is_string())
+    values.iter().fold(true, |valid, value| valid & value.is_string())
 }
 
 fn string_array(object: &Map<String, Value>, key: &str) -> Result<()> {
@@ -60,8 +42,7 @@ fn string_array(object: &Map<String, Value>, key: &str) -> Result<()> {
 fn integer(value: &Value) -> bool {
     value.as_i64().is_some()
         || value.as_f64().is_some_and(|value| {
-            (-9_223_372_036_854_775_808.0..9_223_372_036_854_775_808.0).contains(&value)
-                && value.fract() == 0.0
+            (-9_223_372_036_854_775_808.0..9_223_372_036_854_775_808.0).contains(&value) && value.fract() == 0.0
         })
 }
 
@@ -69,11 +50,7 @@ fn first_object<'a>(value: &'a Value, key: &str) -> Result<Option<&'a Map<String
     value
         .as_array()
         .and_then(|a| a.first())
-        .map(|first| {
-            first
-                .as_object()
-                .with_context(|| format!("invalid {key} section"))
-        })
+        .map(|first| first.as_object().with_context(|| format!("invalid {key} section")))
         .transpose()
 }
 
@@ -87,8 +64,7 @@ fn deployment_version(text: &str) -> bool {
             return false;
         }
         let Some(value) = component.bytes().try_fold(0u32, |value, byte| {
-            byte.is_ascii_digit()
-                .then(|| value.wrapping_mul(10).wrapping_add(u32::from(byte - b'0')))
+            byte.is_ascii_digit().then(|| value.wrapping_mul(10).wrapping_add(u32::from(byte - b'0')))
         }) else {
             return false;
         };
@@ -148,17 +124,11 @@ fn known_target(target: &str) -> bool {
 }
 
 fn targets(object: &Map<String, Value>, arch: Option<&str>) -> Result<bool> {
-    let targets = object
-        .get("target_info")
-        .and_then(Value::as_array)
-        .context("invalid targets section")?;
+    let targets = object.get("target_info").and_then(Value::as_array).context("invalid targets section")?;
     let mut selected = arch.is_none();
     for target in targets {
         let target = target.as_object().context("invalid target section")?;
-        let name = target
-            .get("target")
-            .and_then(Value::as_str)
-            .context("invalid target section")?;
+        let name = target.get("target").and_then(Value::as_str).context("invalid target section")?;
         if let Some(arch) = arch
             && name.contains('-')
             && bald_macho_tbd_syntax::matches_target(arch, name)
@@ -177,12 +147,7 @@ fn targets(object: &Map<String, Value>, arch: Option<&str>) -> Result<bool> {
 }
 
 fn symbols(value: &Value, key: &str) -> Result<()> {
-    for record in value
-        .as_array()
-        .into_iter()
-        .flatten()
-        .filter_map(Value::as_object)
-    {
+    for record in value.as_array().into_iter().flatten().filter_map(Value::as_object) {
         let data = record.get("data").and_then(Value::as_object);
         let text = record.get("text").and_then(Value::as_object);
         ensure!(data.is_some() || text.is_some(), "invalid {key} section");
@@ -190,19 +155,9 @@ fn symbols(value: &Value, key: &str) -> Result<()> {
             for (key, value) in section {
                 if matches!(
                     key.as_str(),
-                    "global"
-                        | "weak"
-                        | "thread_local"
-                        | "objc_class"
-                        | "objc_eh_type"
-                        | "objc_ivar"
+                    "global" | "weak" | "thread_local" | "objc_class" | "objc_eh_type" | "objc_ivar"
                 ) {
-                    ensure!(
-                        value
-                            .as_array()
-                            .is_none_or(|a| a.iter().all(Value::is_string)),
-                        "invalid {key} section"
-                    );
+                    ensure!(value.as_array().is_none_or(|a| a.iter().all(Value::is_string)), "invalid {key} section");
                 }
             }
         }
@@ -224,11 +179,7 @@ pub fn validate_library_for_arch(library: &Value, arch: Option<&str>) -> Result<
 
 fn validate_impl<const VERSIONS: bool>(root: &Value) -> Result<()> {
     let main = root.get("main_library").context("no main_library")?;
-    let libraries = root
-        .get("libraries")
-        .and_then(Value::as_array)
-        .into_iter()
-        .flatten();
+    let libraries = root.get("libraries").and_then(Value::as_array).into_iter().flatten();
     for library in std::iter::once(main).chain(libraries) {
         validate_library::<VERSIONS>(library, None)?;
     }
@@ -238,10 +189,7 @@ fn validate_impl<const VERSIONS: bool>(root: &Value) -> Result<()> {
 fn validate_library<const VERSIONS: bool>(library: &Value, arch: Option<&str>) -> Result<bool> {
     let object = library.as_object().context("invalid library section")?;
     let selected = targets(object, arch)?;
-    ensure!(
-        install_name(library).is_some(),
-        "invalid install_names/name section"
-    );
+    ensure!(install_name(library).is_some(), "invalid install_names/name section");
     // Visit only present optional fields; ordinary documents need no missing
     // key searches for flags, umbrellas, clients, ABI or reexport metadata.
     for (key, value) in object {
@@ -261,13 +209,8 @@ fn validate_library<const VERSIONS: bool>(library: &Value, arch: Option<&str>) -
             }
             "parent_umbrellas" => {
                 for umbrella in value.as_array().into_iter().flatten() {
-                    let umbrella = umbrella
-                        .as_object()
-                        .context("invalid parent_umbrellas section")?;
-                    ensure!(
-                        umbrella.get("umbrella").is_some_and(Value::is_string),
-                        "invalid umbrella section"
-                    );
+                    let umbrella = umbrella.as_object().context("invalid parent_umbrellas section")?;
+                    ensure!(umbrella.get("umbrella").is_some_and(Value::is_string), "invalid umbrella section");
                 }
             }
             "allowable_clients" | "reexported_libraries" | "rpaths" => {
@@ -278,12 +221,7 @@ fn validate_library<const VERSIONS: bool>(library: &Value, arch: Option<&str>) -
                 } else {
                     "names"
                 };
-                for record in value
-                    .as_array()
-                    .into_iter()
-                    .flatten()
-                    .filter_map(Value::as_object)
-                {
+                for record in value.as_array().into_iter().flatten().filter_map(Value::as_object) {
                     string_array(record, names)?;
                 }
             }

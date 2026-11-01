@@ -16,9 +16,7 @@ pub struct FilterMap<I, P> {
 
 impl<I: Debug, P> Debug for FilterMap<I, P> {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.debug_struct("FilterMap")
-            .field("base", &self.base)
-            .finish()
+        f.debug_struct("FilterMap").field("base", &self.base).finish()
     }
 }
 
@@ -71,19 +69,12 @@ where
 
     fn split_at(self, index: usize) -> (Self, Self, Self::Reducer) {
         let (left, right, reducer) = self.base.split_at(index);
-        (
-            FilterMapConsumer::new(left, self.filter_op),
-            FilterMapConsumer::new(right, self.filter_op),
-            reducer,
-        )
+        (FilterMapConsumer::new(left, self.filter_op), FilterMapConsumer::new(right, self.filter_op), reducer)
     }
 
     fn into_folder(self) -> Self::Folder {
         let base = self.base.into_folder();
-        FilterMapFolder {
-            base,
-            filter_op: self.filter_op,
-        }
+        FilterMapFolder { base, filter_op: self.filter_op }
     }
 
     fn full(&self) -> bool {

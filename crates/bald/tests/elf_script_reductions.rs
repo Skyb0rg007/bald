@@ -47,25 +47,12 @@ fn observe(image: &Path) -> String {
     if !bytes.starts_with(b"\x7fELF") {
         return format!("raw {} bytes", bytes.len());
     }
-    let header = Command::new("readelf")
-        .arg("-hW")
-        .arg(image)
-        .output()
-        .unwrap();
+    let header = Command::new("readelf").arg("-hW").arg(image).output().unwrap();
     let entry = String::from_utf8_lossy(&header.stdout)
         .lines()
-        .find_map(|line| {
-            line.trim()
-                .strip_prefix("Entry point address:")
-                .map(str::trim)
-                .map(str::to_owned)
-        })
+        .find_map(|line| line.trim().strip_prefix("Entry point address:").map(str::trim).map(str::to_owned))
         .unwrap_or_default();
-    let table = Command::new("objdump")
-        .arg("-h")
-        .arg(image)
-        .output()
-        .unwrap();
+    let table = Command::new("objdump").arg("-h").arg(image).output().unwrap();
     let mut out = format!("entry {entry}\n");
     for line in String::from_utf8_lossy(&table.stdout).lines() {
         let fields: Vec<&str> = line.split_whitespace().collect();
@@ -74,18 +61,11 @@ fn observe(image: &Path) -> String {
             // which says nothing for an empty header outside every load.
             let empty = u64::from_str_radix(fields[2], 16) == Ok(0);
             let lma = if empty { "-" } else { fields[4] };
-            out += &format!(
-                "{} vma={} lma={lma} size={}\n",
-                fields[1], fields[3], fields[2]
-            );
+            out += &format!("{} vma={} lma={lma} size={}\n", fields[1], fields[3], fields[2]);
         }
     }
     // The order of contributions inside `.out`, when a case has one.
-    let dump = Command::new("objdump")
-        .args(["-s", "-j", ".out"])
-        .arg(image)
-        .output()
-        .unwrap();
+    let dump = Command::new("objdump").args(["-s", "-j", ".out"]).arg(image).output().unwrap();
     for line in String::from_utf8_lossy(&dump.stdout).lines() {
         if line.starts_with(' ') {
             out += line;
@@ -116,11 +96,7 @@ fn compare(t: &TestDir, lld: bool, script: &str, args: &[&str]) -> Option<(Strin
         seen.push(if output.status.success() {
             observe(&image)
         } else {
-            assert!(
-                !image.exists(),
-                "a failed link published {}",
-                image.display()
-            );
+            assert!(!image.exists(), "a failed link published {}", image.display());
             "rejected".to_owned()
         });
     }
@@ -177,8 +153,7 @@ fn only_the_first_output_format_selects_raw_or_elf_output() {
     let elf_then_binary = format!("OUTPUT_FORMAT(elf64-x86-64) OUTPUT_FORMAT(binary) {text}");
     let binary_then_elf = format!("OUTPUT_FORMAT(binary) OUTPUT_FORMAT(elf64-x86-64) {text}");
     let included = format!("OUTPUT_FORMAT(elf64-x86-64) INCLUDE binary.ld {text}");
-    let triple =
-        format!("OUTPUT_FORMAT(elf64-x86-64, binary, elf64-x86-64) OUTPUT_FORMAT(binary) {text}");
+    let triple = format!("OUTPUT_FORMAT(elf64-x86-64, binary, elf64-x86-64) OUTPUT_FORMAT(binary) {text}");
     assert_cases(
         &t,
         &[
@@ -186,11 +161,7 @@ fn only_the_first_output_format_selects_raw_or_elf_output() {
             ("binary then elf", &binary_then_elf, &["a.o"]),
             ("included", &included, &["a.o"]),
             ("selected triple", &triple, &["-EL", "a.o"]),
-            (
-                "--oformat=elf beside a script binary",
-                &binary_then_elf,
-                &["--oformat=elf64-x86-64", "a.o"],
-            ),
+            ("--oformat=elf beside a script binary", &binary_then_elf, &["--oformat=elf64-x86-64", "a.o"]),
         ],
     );
 }
@@ -198,11 +169,9 @@ fn only_the_first_output_format_selects_raw_or_elf_output() {
 #[test]
 fn input_prefix_clauses_keep_their_frontend_cardinality() {
     let Some(t) = fixture() else { return };
-    let case =
-        |body: &str| format!("SECTIONS {{ .text 0x401000 : {{ *(.text) }} .out : {{ {body} }} }}");
+    let case = |body: &str| format!("SECTIONS {{ .text 0x401000 : {{ *(.text) }} .out : {{ {body} }} }}");
     let flags = case("INPUT_SECTION_FLAGS(SHF_ALLOC) INPUT_SECTION_FLAGS(SHF_EXECINSTR) *(.data)");
-    let kept =
-        case("KEEP(INPUT_SECTION_FLAGS(SHF_ALLOC) INPUT_SECTION_FLAGS(SHF_EXECINSTR) *(.data))");
+    let kept = case("KEEP(INPUT_SECTION_FLAGS(SHF_ALLOC) INPUT_SECTION_FLAGS(SHF_EXECINSTR) *(.data))");
     let excludes = case("EXCLUDE_FILE(x.o) EXCLUDE_FILE(y.o) *(.data)");
     let misordered = case("EXCLUDE_FILE(x.o) INPUT_SECTION_FLAGS(SHF_ALLOC) *(.data)");
     let ordered = case("INPUT_SECTION_FLAGS(SHF_ALLOC) EXCLUDE_FILE(x.o) *(.data)");
@@ -282,10 +251,7 @@ fn overlay_group_effects_do_not_depend_on_emitted_members() {
     let group = |members: &str| format!("OVERLAY 0x500000 : AT(0x600000) {{ {members} }}");
     let first_empty = case(&group(".e1 { } .one { *(.one) } .two { *(.two) }"));
     let last_empty = case(&group(".one { *(.one) } .two { *(.two) } .e1 { }"));
-    let all_empty = case(&format!(
-        "/DISCARD/ : {{ *(.one) *(.two) }} {}",
-        group(".e1 { } .e2 { }")
-    ));
+    let all_empty = case(&format!("/DISCARD/ : {{ *(.one) *(.two) }} {}", group(".e1 { } .e2 { }")));
     let symbol_body = case(&group(".e1 { s = .; } .one { *(.one) } .two { *(.two) }"));
     let no_address = case("OVERLAY : AT(0x600000) { .e1 { } .one { *(.one) } .two { *(.two) } }")
         .replace("} OVERLAY", "} . = 0x500010; OVERLAY");
@@ -312,22 +278,11 @@ fn assert_insert_payload(t: &TestDir, name: &str, context: &str) {
             .arg(t.path(image))
             .output()
             .unwrap();
-        assert!(
-            output.status.success(),
-            "{}",
-            String::from_utf8_lossy(&output.stderr)
-        );
+        assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
         bytes.push(std::fs::read(dump).unwrap());
-        let table = Command::new("readelf")
-            .arg("-SW")
-            .arg(t.path(image))
-            .output()
-            .unwrap();
+        let table = Command::new("readelf").arg("-SW").arg(t.path(image)).output().unwrap();
         let table = String::from_utf8(table.stdout).unwrap();
-        let row = table
-            .lines()
-            .find(|l| l.split_whitespace().any(|v| v == name))
-            .unwrap();
+        let row = table.lines().find(|l| l.split_whitespace().any(|v| v == name)).unwrap();
         alignments.push(row.split_whitespace().last().unwrap().to_owned());
     }
     assert_eq!(bytes[0], bytes[1], "{context}");
@@ -339,11 +294,7 @@ fn insert_final_expression_environment() {
     let Some(mut t) = fixture() else {
         return;
     };
-    t.obj(
-        "extra.s",
-        ".section .tag,\"aw\"\n.byte 0x42\n.balign 16\n.byte 0x43\n",
-        &[],
-    );
+    t.obj("extra.s", ".section .tag,\"aw\"\n.byte 0x42\n.balign 16\n.byte 0x43\n", &[]);
     t.obj("extra2.s", ".section .tag,\"aw\"\n.byte 0x44\n", &[]);
     for expression in [
         "SIZEOF(.data) * 32",
@@ -360,17 +311,13 @@ fn insert_final_expression_environment() {
                     "zz = 32; SECTIONS {{ .text 0x400000 : {{ *(.text) }} .data : {{ *(.data) }} .out : SUBALIGN({expression}) {{ *(.tag) }} }}"
                 )
             } else {
-                format!(
-                    "zz = 32; SECTIONS {{ .out : SUBALIGN({expression}) {{ *(.tag) }} }} INSERT AFTER .data;"
-                )
+                format!("zz = 32; SECTIONS {{ .out : SUBALIGN({expression}) {{ *(.tag) }} }} INSERT AFTER .data;")
             };
             for lld in [false, true] {
                 if lld && (expression.contains("SIZEOF") || expression == "(_start & 0) + 32") {
                     continue;
                 }
-                if let Some((reference, candidate)) =
-                    compare(&t, lld, &script, &["a.o", "extra.o", "extra2.o"])
-                {
+                if let Some((reference, candidate)) = compare(&t, lld, &script, &["a.o", "extra.o", "extra2.o"]) {
                     assert_ne!(reference, "rejected", "{expression}");
                     assert_ne!(candidate, "rejected", "{expression}, lld={lld}");
                     assert_insert_payload(&t, ".out", &format!("{expression} lld={lld}"));
@@ -383,9 +330,7 @@ fn insert_final_expression_environment() {
             "zz = 16; SECTIONS {{ .out : {{ QUAD(0x1111) . = . + ({expression}); QUAD(0x3333) *(.tag) }} }} INSERT AFTER .data;"
         );
         for lld in [false, true] {
-            if let Some((reference, candidate)) =
-                compare(&t, lld, &script, &["a.o", "extra.o", "extra2.o"])
-            {
+            if let Some((reference, candidate)) = compare(&t, lld, &script, &["a.o", "extra.o", "extra2.o"]) {
                 assert_ne!(reference, "rejected", "{expression}");
                 assert_ne!(candidate, "rejected", "{expression}, lld={lld}");
                 assert_insert_payload(&t, ".out", &format!("{expression} lld={lld}"));
@@ -395,24 +340,12 @@ fn insert_final_expression_environment() {
     t.obj("native.s", ".text\n.globl helper\nhelper: .cfi_startproc\nret\n.cfi_endproc\n.section .rodata.str1.1,\"aMS\",@progbits,1\n.asciz \"hello\"\n", &[]);
     for name in [".text", ".rodata", ".eh_frame"] {
         let script = format!("SECTIONS {{ {name} : {{ *(.tag) }} }} INSERT AFTER .bss;");
-        if let Some((reference, candidate)) = compare(
-            &t,
-            false,
-            &script,
-            &["a.o", "extra.o", "extra2.o", "native.o"],
-        ) {
+        if let Some((reference, candidate)) = compare(&t, false, &script, &["a.o", "extra.o", "extra2.o", "native.o"]) {
             assert_ne!(reference, "rejected");
             assert_ne!(candidate, "rejected", "duplicate {name}");
-            assert_eq!(
-                Command::new(t.path("candidate")).status().unwrap().code(),
-                Some(7)
-            );
+            assert_eq!(Command::new(t.path("candidate")).status().unwrap().code(), Some(7));
             for image in ["reference", "candidate"] {
-                let table = Command::new("readelf")
-                    .arg("-SW")
-                    .arg(t.path(image))
-                    .output()
-                    .unwrap();
+                let table = Command::new("readelf").arg("-SW").arg(t.path(image)).output().unwrap();
                 assert_eq!(
                     String::from_utf8_lossy(&table.stdout)
                         .lines()

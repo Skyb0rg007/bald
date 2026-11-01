@@ -30,15 +30,7 @@ fn newer_llvm_offline_helper_catalog_needs_no_sdk_on_the_users_machine() {
     for config in [bin.join("llvm-config"), newer.tool("llvm-config")] {
         builds.push(
             Command::new(std::env::var_os("CARGO").unwrap_or_else(|| "cargo".into()))
-                .args([
-                    "run",
-                    "--quiet",
-                    "--locked",
-                    "-p",
-                    "bald-lto-build",
-                    "--",
-                    "--llvm-config",
-                ])
+                .args(["run", "--quiet", "--locked", "-p", "bald-lto-build", "--", "--llvm-config"])
                 .arg(config)
                 .arg("--bundle-dir")
                 .arg(&catalog)
@@ -53,20 +45,12 @@ fn newer_llvm_offline_helper_catalog_needs_no_sdk_on_the_users_machine() {
         assert!(output.status.success(), "{output:?}");
     }
     let manifest = catalog.join("helpers.json");
-    let value: serde_json::Value =
-        serde_json::from_slice(&std::fs::read(&manifest).unwrap()).unwrap();
+    let value: serde_json::Value = serde_json::from_slice(&std::fs::read(&manifest).unwrap()).unwrap();
     assert_eq!(value["helpers"].as_array().unwrap().len(), 2);
-    assert_eq!(
-        std::fs::metadata(&manifest).unwrap().permissions().mode() & 0o444,
-        0o444
-    );
+    assert_eq!(std::fs::metadata(&manifest).unwrap().permissions().mode() & 0o444, 0o444);
     for entry in value["helpers"].as_array().unwrap() {
         assert_eq!(
-            std::fs::metadata(catalog.join(entry["helper"].as_str().unwrap()))
-                .unwrap()
-                .permissions()
-                .mode()
-                & 0o444,
+            std::fs::metadata(catalog.join(entry["helper"].as_str().unwrap())).unwrap().permissions().mode() & 0o444,
             0o444
         );
     }
@@ -75,15 +59,8 @@ fn newer_llvm_offline_helper_catalog_needs_no_sdk_on_the_users_machine() {
     std::fs::write(path("blocked-cache"), "not a directory").unwrap();
     let source = path("answer.c");
     std::fs::write(&source, "int answer(void){return 42;}\n").unwrap();
-    for (sdk, library) in [
-        (bin, library),
-        (newer.root.join("bin"), newer.root.join("lib/libLTO.so")),
-    ] {
-        let mirror = path(if sdk.starts_with(&newer.root) {
-            "runtime-newer"
-        } else {
-            "runtime-build"
-        });
+    for (sdk, library) in [(bin, library), (newer.root.join("bin"), newer.root.join("lib/libLTO.so"))] {
+        let mirror = path(if sdk.starts_with(&newer.root) { "runtime-newer" } else { "runtime-build" });
         std::fs::create_dir_all(mirror.join("lib")).unwrap();
         std::fs::create_dir_all(mirror.join("bin")).unwrap();
         // Preserve the compiler resource-version marker used by installed-LLVM
@@ -99,37 +76,16 @@ fn newer_llvm_offline_helper_catalog_needs_no_sdk_on_the_users_machine() {
         let clang = mirror.join("bin/clang");
         std::fs::write(
             &clang,
-            format!(
-                "#!/bin/sh\nexec '{}' \"$@\"\n",
-                sdk.join("clang").to_string_lossy().replace('\'', "'\\''")
-            ),
+            format!("#!/bin/sh\nexec '{}' \"$@\"\n", sdk.join("clang").to_string_lossy().replace('\'', "'\\''")),
         )
         .unwrap();
         std::fs::set_permissions(&clang, std::fs::Permissions::from_mode(0o755)).unwrap();
         for (target, flags) in [
             ("wasm32", &["--wasm", "--no-entry", "--export=answer"][..]),
-            (
-                "x86_64-pc-windows-msvc",
-                &[
-                    "/machine:x64",
-                    "/dll",
-                    "/noentry",
-                    "/nodefaultlib",
-                    "/export:answer",
-                ][..],
-            ),
+            ("x86_64-pc-windows-msvc", &["/machine:x64", "/dll", "/noentry", "/nodefaultlib", "/export:answer"][..]),
             (
                 "arm64-apple-macos11",
-                &[
-                    "-dylib",
-                    "-arch",
-                    "arm64",
-                    "-platform_version",
-                    "macos",
-                    "11.0",
-                    "11.0",
-                    "--lto-CGO2",
-                ][..],
+                &["-dylib", "-arch", "arm64", "-platform_version", "macos", "11.0", "11.0", "--lto-CGO2"][..],
             ),
         ] {
             for mode in ["-flto=full", "-flto=thin"] {
@@ -159,11 +115,7 @@ fn newer_llvm_offline_helper_catalog_needs_no_sdk_on_the_users_machine() {
                     }
                     if explicit {
                         command
-                            .arg(if target.contains("apple") {
-                                "-lto_library"
-                            } else {
-                                "--lto-library"
-                            })
+                            .arg(if target.contains("apple") { "-lto_library" } else { "--lto-library" })
                             .arg(&runtime);
                     }
                     command
@@ -184,11 +136,7 @@ fn newer_llvm_offline_helper_catalog_needs_no_sdk_on_the_users_machine() {
                     assert!(bytes.starts_with(magic), "{target}: wrong output format");
                 }
                 // Explicit helper selections still win over a usable catalog.
-                let bad = link(true)
-                    .arg("--lto-adapter")
-                    .arg(path("missing.so"))
-                    .output()
-                    .unwrap();
+                let bad = link(true).arg("--lto-adapter").arg(path("missing.so")).output().unwrap();
                 assert!(!bad.status.success(), "{bad:?}");
             }
         }
@@ -197,11 +145,7 @@ fn newer_llvm_offline_helper_catalog_needs_no_sdk_on_the_users_machine() {
         .as_array()
         .unwrap()
         .iter()
-        .map(|entry| {
-            std::fs::metadata(catalog.join(Path::new(entry["helper"].as_str().unwrap())))
-                .unwrap()
-                .len()
-        })
+        .map(|entry| std::fs::metadata(catalog.join(Path::new(entry["helper"].as_str().unwrap()))).unwrap().len())
         .sum();
     eprintln!("offline catalog: two helpers, {size} bytes; no LLVM libraries bundled");
 }

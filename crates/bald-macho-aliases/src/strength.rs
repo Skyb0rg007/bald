@@ -62,20 +62,14 @@ pub fn select(
         let incoming = weak(real, &edges, &strength, &mut memo, &mut active).unwrap_or(false);
         if let Some(&(_, old)) = chosen.get(alias.as_str()) {
             if !old && !incoming {
-                bail!(
-                    "duplicate symbol: {}",
-                    bald_macho_names::diagnostic_symbol(alias.as_bytes(), demangle)
-                );
+                bail!("duplicate symbol: {}", bald_macho_names::diagnostic_symbol(alias.as_bytes(), demangle));
             }
             if incoming {
                 continue;
             }
         } else if let Some((old, position)) = definition(alias) {
             if !old && !incoming {
-                bail!(
-                    "duplicate symbol: {}",
-                    bald_macho_names::diagnostic_symbol(alias.as_bytes(), demangle)
-                );
+                bail!("duplicate symbol: {}", bald_macho_names::diagnostic_symbol(alias.as_bytes(), demangle));
             }
             if !old || incoming && position <= positions[index] {
                 continue;

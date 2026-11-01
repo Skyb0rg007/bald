@@ -15,11 +15,7 @@ pub(super) fn simplify_range(range: impl RangeBounds<usize>, len: usize) -> Rang
         bound => panic!("range end {bound:?} should be <= length {len}"),
     };
     if start > end {
-        panic!(
-            "range start {:?} should be <= range end {:?}",
-            range.start_bound(),
-            range.end_bound()
-        );
+        panic!("range start {:?} should be <= range end {:?}", range.start_bound(), range.end_bound());
     }
     start..end
 }

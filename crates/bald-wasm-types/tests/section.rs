@@ -5,7 +5,7 @@ fn sections_match_the_frozen_encoder_including_remapping_and_overflow() {
     for bytes in [
         &[0][..],
         &[1, 0x60, 2, 0x7f, 0x7e, 1, 0x7f],
-        &[1, 0x60, 0x80, 0, 0], // Non-minimal parameter-count LEB is canonicalized.
+        &[1, 0x60, 0x80, 0, 0],    // Non-minimal parameter-count LEB is canonicalized.
         &[1, 0x4e, 1, 0x60, 0, 0], // Explicit singleton recursion group.
         &[2, 0x5f, 1, 0x7f, 0, 0x5e, 0x7e, 1],
         &[1, 0x50, 0, 0x5f, 0], // Non-final type without a parent.

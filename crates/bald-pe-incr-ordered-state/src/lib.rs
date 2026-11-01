@@ -41,11 +41,7 @@ fn directory_owner(row: &[u8; 72]) -> Option<Owner> {
     if id == u32::MAX || row[4] == 0 || row[4] > 3 || row[5..8] != [0; 3] {
         return None;
     }
-    Some(Owner {
-        id,
-        groups: row[4],
-        shapes: [row[8..24].try_into().ok()?, row[24..40].try_into().ok()?],
-    })
+    Some(Owner { id, groups: row[4], shapes: [row[8..24].try_into().ok()?, row[24..40].try_into().ok()?] })
 }
 
 #[derive(Clone, Debug)]
@@ -70,8 +66,7 @@ impl Proof<'static> {
         }
         assert!(owners.windows(2).all(|w| w[0].id < w[1].id));
         let mut encoded: [Vec<u8>; 2] = std::array::from_fn(|_| Vec::new());
-        let mut offsets: [std::collections::BTreeMap<u32, (u64, u64)>; 2] =
-            std::array::from_fn(|_| Default::default());
+        let mut offsets: [std::collections::BTreeMap<u32, (u64, u64)>; 2] = std::array::from_fn(|_| Default::default());
         for id in 0..2 {
             let mut by_owner = std::collections::BTreeMap::<u32, Vec<&Row>>::new();
             for row in groups[id] {
@@ -142,8 +137,7 @@ impl<'a> Proof<'a> {
         let mut c = Cursor::new(self.bytes().strip_prefix(MAGIC)?);
         let directory = c.blob()?;
         let rows = directory.as_chunks::<72>().0;
-        let at =
-            rows.partition_point(|row| u32::from_le_bytes(row[..4].try_into().unwrap()) < wanted);
+        let at = rows.partition_point(|row| u32::from_le_bytes(row[..4].try_into().unwrap()) < wanted);
         let Some(row) = rows.get(at) else {
             return Some(None);
         };
@@ -201,10 +195,7 @@ pub fn encode_row(row: &Row, bytes: &mut Vec<u8>) {
     }
 }
 // Append a counted row blob and fill its byte length once the rows are encoded.
-fn encode_rows<'a>(
-    rows: impl ExactSizeIterator<Item = &'a Row> + Clone,
-    bytes: &mut Vec<u8>,
-) -> usize {
+fn encode_rows<'a>(rows: impl ExactSizeIterator<Item = &'a Row> + Clone, bytes: &mut Vec<u8>) -> usize {
     let size = rows
         .clone()
         .try_fold(16usize, |size, row| {
@@ -244,10 +235,7 @@ pub fn decode_rows(bytes: &[u8], id: usize) -> Option<Vec<Row>> {
         let count = c.count(20)?;
         let mut definitions = Vec::with_capacity(count);
         for _ in 0..count {
-            definitions.push((
-                u128::from_le_bytes(c.array()?),
-                u32::from_le_bytes(c.array()?),
-            ));
+            definitions.push((u128::from_le_bytes(c.array()?), u32::from_le_bytes(c.array()?)));
         }
         if definitions.windows(2).any(|w| w[0].0 >= w[1].0) {
             return None;
@@ -262,17 +250,7 @@ pub fn decode_rows(bytes: &[u8], id: usize) -> Option<Vec<Row>> {
         {
             return None;
         }
-        rows.push(Row {
-            owner,
-            ordinal,
-            output,
-            alignment,
-            offset,
-            len,
-            key,
-            name,
-            definitions,
-        });
+        rows.push(Row { owner, ordinal, output, alignment, offset, len, key, name, definitions });
     }
     c.is_done().then_some(rows)
 }
@@ -301,11 +279,7 @@ impl<'a> Groups<'a> {
         }
     }
     pub fn owner(&self, id: u32) -> Option<Option<Owner>> {
-        if let Some(owner) = self.updates.get(&id) {
-            Some(Some(*owner))
-        } else {
-            self.proof.owner(id)
-        }
+        if let Some(owner) = self.updates.get(&id) { Some(Some(*owner)) } else { self.proof.owner(id) }
     }
     pub fn note(&mut self, owner: Owner) -> Option<()> {
         let original = self.proof.owner(owner.id)?;
@@ -359,29 +333,16 @@ impl<'a> Groups<'a> {
             if id as usize >= count
                 || mask[0] > 3
                 || mask[1..] != [0; 3]
-                || this
-                    .updates
-                    .last_key_value()
-                    .is_some_and(|(&previous, _)| previous >= id)
+                || this.updates.last_key_value().is_some_and(|(&previous, _)| previous >= id)
             {
                 return None;
             }
-            let rows = [
-                decode_rows(c.blob()?, TLS)?,
-                decode_rows(c.blob()?, CALLBACKS)?,
-            ];
+            let rows = [decode_rows(c.blob()?, TLS)?, decode_rows(c.blob()?, CALLBACKS)?];
             if rows.iter().flatten().any(|row| row.owner != id) {
                 return None;
             }
             this.changed_rows.insert(id, rows);
-            this.updates.insert(
-                id,
-                Owner {
-                    id,
-                    groups: mask[0],
-                    shapes,
-                },
-            );
+            this.updates.insert(id, Owner { id, groups: mask[0], shapes });
         }
         Some(this)
     }
@@ -394,19 +355,11 @@ impl<'a> Groups<'a> {
             value.encode_updates(bytes);
         }
     }
-    pub fn decode_option(
-        seed: &'a [u8],
-        c: &mut Cursor<'_>,
-        count: usize,
-    ) -> Option<Option<Box<Self>>> {
+    pub fn decode_option(seed: &'a [u8], c: &mut Cursor<'_>, count: usize) -> Option<Option<Box<Self>>> {
         if !c.flag()? {
             return seed.is_empty().then_some(None);
         }
-        Some(Some(Box::new(Self::decode_updates(
-            Proof::borrowed(seed)?,
-            c,
-            count,
-        )?)))
+        Some(Some(Box::new(Self::decode_updates(Proof::borrowed(seed)?, c, count)?)))
     }
     pub fn participants(&self, mask: u8, count: usize) -> Option<Vec<u32>> {
         let mut owners = Vec::new();
@@ -435,16 +388,13 @@ impl<'a> Groups<'a> {
                 }
             }
         }
-        owners.extend(
-            updates.filter_map(|(_, owner)| (owner.groups & mask != 0).then_some(owner.id)),
-        );
+        owners.extend(updates.filter_map(|(_, owner)| (owner.groups & mask != 0).then_some(owner.id)));
         Some(owners)
     }
 }
 
 pub fn valid_alignments(alignments: &[(u32, u16)], objects: usize) -> bool {
-    alignments.iter().all(|&(oi, _)| (oi as usize) < objects)
-        && alignments.windows(2).all(|rows| rows[0].0 < rows[1].0)
+    alignments.iter().all(|&(oi, _)| (oi as usize) < objects) && alignments.windows(2).all(|rows| rows[0].0 < rows[1].0)
 }
 
 /// The shared stable PE incremental symbol identity.
@@ -463,19 +413,14 @@ impl Proof<'_> {
         }
         let mut c = Cursor::new(self.bytes().strip_prefix(MAGIC)?);
         let directory = c.blob()?.as_chunks::<72>().0;
-        let at =
-            directory.partition_point(|r| u32::from_le_bytes(r[..4].try_into().unwrap()) < owner);
-        let Some(row) = directory
-            .get(at)
-            .filter(|r| u32::from_le_bytes(r[..4].try_into().unwrap()) == owner)
-        else {
+        let at = directory.partition_point(|r| u32::from_le_bytes(r[..4].try_into().unwrap()) < owner);
+        let Some(row) = directory.get(at).filter(|r| u32::from_le_bytes(r[..4].try_into().unwrap()) == owner) else {
             return Some(Vec::new());
         };
         self.owner(owner)??;
         let at = 40 + group * 16;
         let start = usize::try_from(u64::from_le_bytes(row[at..at + 8].try_into().ok()?)).ok()?;
-        let len =
-            usize::try_from(u64::from_le_bytes(row[at + 8..at + 16].try_into().ok()?)).ok()?;
+        let len = usize::try_from(u64::from_le_bytes(row[at + 8..at + 16].try_into().ok()?)).ok()?;
         if len == 0 {
             return (start == 0).then(Vec::new);
         }

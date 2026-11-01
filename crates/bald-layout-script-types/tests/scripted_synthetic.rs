@@ -6,11 +6,7 @@ fn explicit_noload_accepts_synthetic_payload_on_small_and_wide_name_tables() {
     for fillers in [0, 256] {
         let mut outputs = OutSecs::default();
         for index in 0..fillers {
-            outputs.get_sec(
-                format!(".filler{index}").as_bytes(),
-                SHF_ALLOC,
-                SHT_PROGBITS,
-            );
+            outputs.get_sec(format!(".filler{index}").as_bytes(), SHF_ALLOC, SHT_PROGBITS);
         }
         let flags = SHF_ALLOC | SHF_WRITE;
         let scripted = outputs.get_script_sec(b".got.plt", flags, SHT_NOBITS, 0);

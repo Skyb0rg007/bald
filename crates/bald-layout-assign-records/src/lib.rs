@@ -4,9 +4,7 @@
 //! for `--defsym` aliases and localized by a version script.
 
 use bald_elf_abi::Sym;
-use bald_elf_types::{
-    SHN_ABS, SHN_UNDEF, STB_GLOBAL, STB_LOCAL, STB_WEAK, STT_FUNC, STT_GNU_IFUNC, STT_TLS,
-};
+use bald_elf_types::{SHN_ABS, SHN_UNDEF, STB_GLOBAL, STB_LOCAL, STB_WEAK, STT_FUNC, STT_GNU_IFUNC, STT_TLS};
 use bald_got_types::GotTarget;
 use bald_input_types::GlobalId;
 use bald_layout_assign_values::{GlobalRecords, GlobalResolveContext};
@@ -18,14 +16,12 @@ use rustc_hash::FxHashSet;
 /// Global `index`'s record, if it has one.
 fn record_mut<'r>(records: &'r mut GlobalRecords<'_>, index: usize) -> Option<&'r mut Sym> {
     match records {
-        GlobalRecords::General(records) => records
-            .get_mut(index)
-            .and_then(Option::as_mut)
-            .map(|record| &mut record.symbol),
-        GlobalRecords::Fast(records) => records
-            .get_mut(index)
-            .and_then(Option::as_mut)
-            .map(|record| &mut record.symbol),
+        GlobalRecords::General(records) => {
+            records.get_mut(index).and_then(Option::as_mut).map(|record| &mut record.symbol)
+        }
+        GlobalRecords::Fast(records) => {
+            records.get_mut(index).and_then(Option::as_mut).map(|record| &mut record.symbol)
+        }
     }
 }
 
@@ -38,11 +34,7 @@ fn filter_slice<T>(records: &mut [Option<T>], keep: impl Fn(usize, &T) -> bool) 
     }
 }
 
-pub fn filter_global_records(
-    records: &mut GlobalRecords<'_>,
-    retain: &FxHashSet<&[u8]>,
-    needed: &[bool],
-) {
+pub fn filter_global_records(records: &mut GlobalRecords<'_>, retain: &FxHashSet<&[u8]>, needed: &[bool]) {
     // Undefined ones too: the file lists the imports .symtab keeps, as in
     // lld and Mold.
     match records {
@@ -79,12 +71,7 @@ pub fn script_symbol_records(
         }
         let sym_type = if symbol.sym_type == STT_GNU_IFUNC
             && resolver.is_none()
-            && context
-                .layout()
-                .synthetic
-                .iplt
-                .slots
-                .contains_key(&GotTarget::global(symbol.global))
+            && context.layout().synthetic.iplt.slots.contains_key(&GotTarget::global(symbol.global))
         {
             STT_FUNC
         } else {
@@ -149,14 +136,9 @@ pub fn bulk_copy_records(
             (record.st_shndx, record.st_name) = symbol_section(shndx);
             record.st_value = copy.address;
             if !dynamic.metadata.lld {
-                record.st_info =
-                    (record.st_info & 15) | (if copy.weak { STB_WEAK } else { STB_GLOBAL } << 4);
+                record.st_info = (record.st_info & 15) | (if copy.weak { STB_WEAK } else { STB_GLOBAL } << 4);
             }
-            record.st_size = dynamic
-                .metadata
-                .dynsym_undef_overrides
-                .get(&copy.global)
-                .map_or(size, |&(_, size)| size);
+            record.st_size = dynamic.metadata.dynsym_undef_overrides.get(&copy.global).map_or(size, |&(_, size)| size);
         }
     }
 }
@@ -204,44 +186,27 @@ pub fn localize_script_records(
             && !resolution
                 .inherited_version_nodes
                 .as_ref()
-                .is_some_and(|nodes| {
-                    nodes
-                        .nodes
-                        .binary_search(&GlobalId::from_usize_unchecked(index))
-                        .is_ok()
-                })
+                .is_some_and(|nodes| nodes.nodes.binary_search(&GlobalId::from_usize_unchecked(index)).is_ok())
             && !(script.lld
                 && matches!(globals[index].def, Definition::LinkerDefined)
                 && bald_resolve_types::start_stop_suffix(name).is_some())
-            && !matches!(
-                globals[index].def,
-                Definition::Absolute {
-                    version_name: true,
-                    ..
-                }
-            )
-            && script
-                .classify_global(globals, index, name, false)
-                .is_none()
+            && !matches!(globals[index].def, Definition::Absolute { version_name: true, .. })
+            && script.classify_global(globals, index, name, false).is_none()
         {
             symbol.st_info = (STB_LOCAL << 4) | (symbol.st_info & 0xf);
         }
     };
     match records {
-        GlobalRecords::General(records) => {
-            (records.par_iter_mut().enumerate()).for_each(|(index, record)| {
-                if let Some(record) = record {
-                    localize(index, &mut record.symbol, record.name);
-                }
-            })
-        }
-        GlobalRecords::Fast(records) => {
-            (records.par_iter_mut().enumerate()).for_each(|(index, record)| {
-                if let Some(record) = record {
-                    localize(index, &mut record.symbol, record.name);
-                }
-            })
-        }
+        GlobalRecords::General(records) => (records.par_iter_mut().enumerate()).for_each(|(index, record)| {
+            if let Some(record) = record {
+                localize(index, &mut record.symbol, record.name);
+            }
+        }),
+        GlobalRecords::Fast(records) => (records.par_iter_mut().enumerate()).for_each(|(index, record)| {
+            if let Some(record) = record {
+                localize(index, &mut record.symbol, record.name);
+            }
+        }),
     }
 }
 
@@ -252,30 +217,16 @@ pub fn canonical_ifunc_records(
     context: &GlobalResolveContext<'_, '_>,
 ) {
     let dynamic = context.layout().synthetic.dyn_info.as_ref().filter(|info| {
-        !info.metadata.lld
-            && !info.metadata.shared
-            && info.layout.dt_flags_1 & bald_elf_types::DF_1_PIE == 0
+        !info.metadata.lld && !info.metadata.shared && info.layout.dt_flags_1 & bald_elf_types::DF_1_PIE == 0
     });
-    let canonical = dynamic
-        .into_iter()
-        .flat_map(|info| info.metadata.dynsyms.iter().copied().map(GotTarget::global));
-    for target in context
-        .layout()
-        .synthetic
-        .iplt
-        .canonical
-        .iter()
-        .copied()
-        .chain(canonical)
-    {
+    let canonical = dynamic.into_iter().flat_map(|info| info.metadata.dynsyms.iter().copied().map(GotTarget::global));
+    for target in context.layout().synthetic.iplt.canonical.iter().copied().chain(canonical) {
         if let GotTarget::Global(global) = target
             && let Some(record) = record_mut(records, global.index())
             && record.sym_type() == STT_GNU_IFUNC
         {
             let value = resolution.globals[global.index()].value.resolved_value();
-            if !context.layout().synthetic.iplt.canonical.contains(&target)
-                && value == record.st_value
-            {
+            if !context.layout().synthetic.iplt.canonical.contains(&target) && value == record.st_value {
                 continue;
             }
             record.st_info = (record.st_info & 0xf0) | STT_FUNC;
@@ -295,10 +246,7 @@ pub fn symtab_record(mut symbol: Sym, name: &[u8], local: bool, lld: bool) -> (S
         symbol.st_info = (STB_LOCAL << 4) | (symbol.st_info & 0xf);
     }
     let name = if lld && symbol.st_shndx != SHN_UNDEF {
-        &name[..name
-            .iter()
-            .position(|&byte| byte == b'@')
-            .unwrap_or(name.len())]
+        &name[..name.iter().position(|&byte| byte == b'@').unwrap_or(name.len())]
     } else {
         name
     };
@@ -316,12 +264,8 @@ pub fn imported_version_names<'link>(
         return;
     }
     match records {
-        GlobalRecords::General(records) => {
-            version_names_for(records, metadata, storage, |record| &mut record.name)
-        }
-        GlobalRecords::Fast(records) => {
-            version_names_for(records, metadata, storage, |record| &mut record.name)
-        }
+        GlobalRecords::General(records) => version_names_for(records, metadata, storage, |record| &mut record.name),
+        GlobalRecords::Fast(records) => version_names_for(records, metadata, storage, |record| &mut record.name),
     }
 }
 
@@ -336,13 +280,7 @@ fn version_names_for<'link, T>(
     }
     // Version builders assign dense indices; resizing also covers sparse
     // indices without a separate maximum-index walk on the common path.
-    let count = metadata.verdefs.len()
-        + metadata
-            .verneeds
-            .iter()
-            .map(|need| need.auxes.len())
-            .sum::<usize>()
-        + 2;
+    let count = metadata.verdefs.len() + metadata.verneeds.iter().map(|need| need.auxes.len()).sum::<usize>() + 2;
     let mut versions = vec![None; count];
     for auxiliary in metadata.verneeds.iter().flat_map(|need| &need.auxes) {
         let tail = &metadata.dynstr[auxiliary.name.index()..];
@@ -362,10 +300,7 @@ fn version_names_for<'link, T>(
             let Some(Some(version)) = versions.get(usize::from(version)) else {
                 continue;
             };
-            let name = records
-                .get_mut(global.index())
-                .and_then(Option::as_mut)
-                .map(&mut record_name);
+            let name = records.get_mut(global.index()).and_then(Option::as_mut).map(&mut record_name);
             let Some(name) = name.filter(|name| spelling_delimiter(b'@', name).is_none()) else {
                 continue;
             };
@@ -382,9 +317,7 @@ fn version_names_for<'link, T>(
             *name = {
                 let (base, suffix) = bytes.split_at_mut(name.len());
                 copy_spelling(base, name);
-                let (separator, suffix) = suffix
-                    .split_first_mut()
-                    .expect("symbol version has a separator");
+                let (separator, suffix) = suffix.split_first_mut().expect("symbol version has a separator");
                 *separator = b'@';
                 copy_spelling(suffix, version);
                 &*bytes

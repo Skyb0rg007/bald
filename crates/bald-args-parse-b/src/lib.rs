@@ -8,12 +8,12 @@ use bald_args_package_metadata::parse_package_metadata;
 use bald_args_pe::PeArgs;
 use bald_args_script::read_symbol_list;
 use bald_args_state::{
-    CommonState, DiagnosticsState, ElfDynamicState, ElfLayoutState, ElfLinkState, InputScope,
-    InputState, OptimizationState, ParseAction, SavedInputState,
+    CommonState, DiagnosticsState, ElfDynamicState, ElfLayoutState, ElfLinkState, InputScope, InputState,
+    OptimizationState, ParseAction, SavedInputState,
 };
 use bald_args_values::{
-    check_emulation, handle_z, parse_hash_style, parse_section_address, parse_section_start,
-    parse_unresolved, push_defsym,
+    check_emulation, handle_z, parse_hash_style, parse_section_address, parse_section_start, parse_unresolved,
+    push_defsym,
 };
 use std::path::PathBuf;
 pub struct State<'state, 'arg> {
@@ -75,9 +75,5 @@ pub fn handle<'arg, I: Iterator<Item = &'arg str>>(
         return Ok(ParseAction::Handled);
     }
     let lld = state.common.lld || state.pe.lld_link;
-    Ok(if pe::handle(arg, argv, lld, &mut *state.pe)? {
-        ParseAction::Handled
-    } else {
-        ParseAction::Unrecognized
-    })
+    Ok(if pe::handle(arg, argv, lld, &mut *state.pe)? { ParseAction::Handled } else { ParseAction::Unrecognized })
 }

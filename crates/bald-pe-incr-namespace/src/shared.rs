@@ -62,16 +62,8 @@ pub fn scopes(objects: &[CoffObject<'_>], names: &Names<'_>) -> Option<Vec<Optio
             if actual != count {
                 return None;
             }
-            let guard = if object.name == "<command line>" {
-                super::parse(object)?.guard
-            } else {
-                count_guard(count)
-            };
-            Some(Some(Namespace {
-                strong: Vec::new(),
-                common: Vec::new(),
-                guard,
-            }))
+            let guard = if object.name == "<command line>" { super::parse(object)?.guard } else { count_guard(count) };
+            Some(Some(Namespace { strong: Vec::new(), common: Vec::new(), guard }))
         })
         .collect()
 }
@@ -85,18 +77,9 @@ fn count_guard(count: usize) -> [u8; 16] {
     guard
 }
 
-pub fn guard(
-    object: &CoffObject<'_>,
-    scope: &Namespace,
-    names: &Names<'_>,
-    owner: u32,
-) -> Option<[u8; 16]> {
+pub fn guard(object: &CoffObject<'_>, scope: &Namespace, names: &Names<'_>, owner: u32) -> Option<[u8; 16]> {
     if object.name == "<command line>" {
         return Some(scope.guard);
     }
-    scope
-        .strong
-        .iter()
-        .all(|&key| names.owns_strong(key, owner))
-        .then(|| count_guard(scope.strong.len()))
+    scope.strong.iter().all(|&key| names.owns_strong(key, owner)).then(|| count_guard(scope.strong.len()))
 }

@@ -5,12 +5,7 @@ fn parse(text: &str, metadata: bool) -> MachoDylib {
     if metadata {
         parse_tbd_metadata_bytes(Path::new("test.tbd"), text.as_bytes(), Some("arm64-macos"))
     } else {
-        parse_tbd_bytes(
-            Path::new("test.tbd"),
-            text.as_bytes(),
-            Some("arm64-macos"),
-            &|_| true,
-        )
+        parse_tbd_bytes(Path::new("test.tbd"), text.as_bytes(), Some("arm64-macos"), &|_| true)
     }
     .unwrap()
 }
@@ -29,10 +24,7 @@ fn document(version: u8, name: &str, edges: &[&str]) -> String {
                 edges.join(", ")
             ));
         } else {
-            text.push_str(&format!(
-                "exports:\n  - archs: [ arm64 ]\n    re-exports: [ {} ]\n",
-                edges.join(", ")
-            ));
+            text.push_str(&format!("exports:\n  - archs: [ arm64 ]\n    re-exports: [ {} ]\n", edges.join(", ")));
         }
     }
     text
@@ -44,29 +36,15 @@ fn yaml_reexports_follow_root_edges_through_cycles_and_document_permutations() {
         for version in [3, 4] {
             for reachable in [false, true] {
                 for reverse in [false, true] {
-                    let root =
-                        document(version, "/root", if reachable { &["/child"] } else { &[] });
+                    let root = document(version, "/root", if reachable { &["/child"] } else { &[] });
                     let child = document(version, "/child", &["/sibling", "/external"]);
-                    let mut sibling =
-                        document(version, "/sibling", &["/root", "/child", "/external"]);
+                    let mut sibling = document(version, "/sibling", &["/root", "/child", "/external"]);
                     sibling.push_str("exports:\n  - symbols: [ _bar ]\n");
-                    let children = if reverse {
-                        [sibling, child]
-                    } else {
-                        [child, sibling]
-                    };
+                    let children = if reverse { [sibling, child] } else { [child, sibling] };
                     let parsed = parse(&format!("{root}{}{}", children[0], children[1]), metadata);
-                    assert_eq!(
-                        parsed.reexported,
-                        if reachable { vec!["/external"] } else { vec![] }
-                    );
+                    assert_eq!(parsed.reexported, if reachable { vec!["/external"] } else { vec![] });
                     assert_eq!(parsed.inlined.len(), 2);
-                    assert!(
-                        parsed
-                            .inlined
-                            .iter()
-                            .all(|library| library.reexported == reachable)
-                    );
+                    assert!(parsed.inlined.iter().all(|library| library.reexported == reachable));
                     assert_eq!(parsed.exports.len(), usize::from(!metadata));
                 }
             }
@@ -78,19 +56,11 @@ fn yaml_reexports_follow_root_edges_through_cycles_and_document_permutations() {
 fn yaml_clients_ignore_empty_targets_but_keep_foreign_nonempty_targets_library_wide() {
     for metadata in [false, true] {
         for targets in ["[]", "[ x86_64-macos ]", "[ arm64-macos ]"] {
-            let clients =
-                format!("allowable-clients:\n  - targets: {targets}\n    clients: [ Allowed ]\n");
-            let text = format!(
-                "{}{clients}{}{clients}",
-                document(4, "/root", &[]),
-                document(4, "/child", &[])
-            );
+            let clients = format!("allowable-clients:\n  - targets: {targets}\n    clients: [ Allowed ]\n");
+            let text = format!("{}{clients}{}{clients}", document(4, "/root", &[]), document(4, "/child", &[]));
             let parsed = parse(&text, metadata);
             let active = targets != "[]";
-            assert_eq!(
-                parsed.allowable_clients,
-                if active { vec!["Allowed"] } else { vec![] }
-            );
+            assert_eq!(parsed.allowable_clients, if active { vec!["Allowed"] } else { vec![] });
             assert_eq!(parsed.inlined[0].allowable_clients, active);
         }
         let text = format!(
@@ -138,21 +108,13 @@ fn yaml_properties_preserve_empty_target_client_suppression() {
 fn yaml_client_targets_can_follow_the_client_list() {
     for metadata in [false, true] {
         for field in ["allowable-clients", "exports"] {
-            let clients = if field == "exports" {
-                "allowable-clients"
-            } else {
-                "clients"
-            };
+            let clients = if field == "exports" { "allowable-clients" } else { "clients" };
             for suffix in ["", "--- !tapi-tbd\ninstall-name: /next\n"] {
                 let text = format!(
                     "{}{field}:\n  - {clients}: [ out ]\n    targets: []\n{suffix}",
                     document(if field == "exports" { 3 } else { 4 }, "/root", &[])
                 );
-                let text = if field == "exports" {
-                    text.replace("    targets: []", "    archs: []")
-                } else {
-                    text
-                };
+                let text = if field == "exports" { text.replace("    targets: []", "    archs: []") } else { text };
                 for text in [text.clone(), text.replacen("/root", "&root /root", 1)] {
                     assert!(parse(&text, metadata).allowable_clients.is_empty());
                 }

@@ -63,55 +63,30 @@ fn automatic_region_selection_uses_frontend_capabilities_and_toggle_state() {
             let text = format!(
                 "MEMORY {{ first ({attribute}) : ORIGIN = 0x500000, LENGTH = 0x10000 fallback (a) : ORIGIN = 0x600000, LENGTH = 0x10000 }}"
             );
-            let sections = parse_linking_for(&text, None, false, lld)
-                .unwrap()
-                .sections
-                .unwrap();
+            let sections = parse_linking_for(&text, None, false, lld).unwrap().sections.unwrap();
             let first = if lld { llvm } else { gnu };
             assert_eq!(
                 sections.implicit_region(writable, true, executable, initialized),
-                Some(if first {
-                    b"first".as_slice()
-                } else {
-                    b"fallback"
-                }),
+                Some(if first { b"first".as_slice() } else { b"fallback" }),
                 "lld={lld}, ({attribute}), w={writable}, x={executable}, i={initialized}"
             );
         }
     }
     for attribute in ["r!!w", "r!w!x"] {
-        let text =
-            format!("MEMORY {{ first ({attribute}) : ORIGIN = 0x500000, LENGTH = 0x10000 }}");
-        let sections = parse_linking_for(&text, None, false, true)
-            .unwrap()
-            .sections
-            .unwrap();
-        assert_eq!(
-            sections.implicit_region(false, true, true, true),
-            Some(b"first".as_slice())
-        );
+        let text = format!("MEMORY {{ first ({attribute}) : ORIGIN = 0x500000, LENGTH = 0x10000 }}");
+        let sections = parse_linking_for(&text, None, false, true).unwrap().sections.unwrap();
+        assert_eq!(sections.implicit_region(false, true, true, true), Some(b"first".as_slice()));
     }
 }
 
 #[test]
 fn duplicate_region_attributes_follow_frontend_redeclaration_policy() {
-    let text = "MEMORY { first (r) : ORIGIN = 0x500000, LENGTH = 0x10000 first (w) : ORIGIN = 0x600000, LENGTH = 0x20000 }";
+    let text =
+        "MEMORY { first (r) : ORIGIN = 0x500000, LENGTH = 0x10000 first (w) : ORIGIN = 0x600000, LENGTH = 0x20000 }";
     assert!(parse_linking_for(text, None, false, true).is_err());
-    let sections = parse_linking_for(text, None, false, false)
-        .unwrap()
-        .sections
-        .unwrap();
+    let sections = parse_linking_for(text, None, false, false).unwrap().sections.unwrap();
     assert_eq!(sections.regions().len(), 1);
-    assert_eq!(
-        sections.regions()[0].origin,
-        bald_script_expr::Expr::Num(0x600000)
-    );
-    assert_eq!(
-        sections.implicit_region(false, true, false, true),
-        Some(b"first".as_slice())
-    );
-    assert_eq!(
-        sections.implicit_region(true, true, false, true),
-        Some(b"first".as_slice())
-    );
+    assert_eq!(sections.regions()[0].origin, bald_script_expr::Expr::Num(0x600000));
+    assert_eq!(sections.implicit_region(false, true, false, true), Some(b"first".as_slice()));
+    assert_eq!(sections.implicit_region(true, true, false, true), Some(b"first".as_slice()));
 }

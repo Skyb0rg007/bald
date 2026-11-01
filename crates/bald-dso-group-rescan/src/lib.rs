@@ -28,9 +28,9 @@ pub fn required(
         let position = order.file_positions[file.index()];
         match global.def {
             Definition::Section(origin) => order.file_positions[origin.file.index()] > position,
-            Definition::Dynamic { source, .. } => source.dso().is_none_or(|id| {
-                dsos[id.index()].as_needed || order.dso_positions[id.index()] > position
-            }),
+            Definition::Dynamic { source, .. } => {
+                source.dso().is_none_or(|id| dsos[id.index()].as_needed || order.dso_positions[id.index()] > position)
+            }
             Definition::WeakUndef | Definition::DeferredUndef => true,
             Definition::Common { .. }
             | Definition::DiscardedCommon { .. }

@@ -26,11 +26,7 @@ fn report_range_error(
     sym_idx: usize,
     what: &str,
 ) -> Result<()> {
-    bald_elf_error_policy::report(
-        layout.report_errors,
-        layout.lld,
-        reloc_err(obj, rtype, sym_idx, what),
-    )
+    bald_elf_error_policy::report(layout.report_errors, layout.lld, reloc_err(obj, rtype, sym_idx, what))
 }
 
 #[cold]
@@ -46,23 +42,11 @@ pub fn reloc_err(obj: &ObjectFile, rtype: u32, sym_idx: usize, what: &str) -> an
 }
 #[cold]
 #[inline(never)]
-pub fn internal_reloc_err(
-    obj: &ObjectFile,
-    rtype: u32,
-    sym_idx: usize,
-    what: &str,
-) -> anyhow::Error {
-    bald_error::categorize(
-        bald_error::ErrorKind::InternalInvariant,
-        reloc_err(obj, rtype, sym_idx, what),
-    )
-    .into_anyhow()
+pub fn internal_reloc_err(obj: &ObjectFile, rtype: u32, sym_idx: usize, what: &str) -> anyhow::Error {
+    bald_error::categorize(bald_error::ErrorKind::InternalInvariant, reloc_err(obj, rtype, sym_idx, what)).into_anyhow()
 }
 #[cold]
 #[inline(never)]
 pub fn unsupported_relocation(name: &str, rtype: u32) -> anyhow::Error {
-    bald_error::unsupported(format!(
-        "{name}: unsupported relocation {}",
-        rtype_name(rtype)
-    ))
+    bald_error::unsupported(format!("{name}: unsupported relocation {}", rtype_name(rtype)))
 }

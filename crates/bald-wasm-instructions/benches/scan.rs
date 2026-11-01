@@ -10,12 +10,7 @@ fn main() {
         ("simd", simd),
         ("atomic", vec![0x41, 0, 0xfe, 0x10, 2, 0, 0x1a]),
         ("control", vec![0x02, 0x40, 0x41, 0, 0x0d, 0, 0x0b]),
-        (
-            "references",
-            vec![
-                0xd2, 0x80, 0x80, 0x80, 0x80, 0, 0x1a, 0xfb, 0, 0x80, 0x80, 0x80, 0x80, 0, 0x1a,
-            ],
-        ),
+        ("references", vec![0xd2, 0x80, 0x80, 0x80, 0x80, 0, 0x1a, 0xfb, 0, 0x80, 0x80, 0x80, 0x80, 0, 0x1a]),
     ];
     for (name, pattern) in cases {
         let mut body = vec![0];
@@ -47,12 +42,7 @@ fn main() {
                 }
             }
         }
-        println!(
-            "{name} bytes={} ns_per_body previous={:?} current={:?}",
-            body.len(),
-            samples[0],
-            samples[1]
-        );
+        println!("{name} bytes={} ns_per_body previous={:?} current={:?}", body.len(), samples[0], samples[1]);
         for row in &mut samples {
             row.sort_by(f64::total_cmp);
         }

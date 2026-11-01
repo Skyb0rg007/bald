@@ -10,9 +10,9 @@ type Values = FxHashMap<Vec<u8>, u64>;
 fn output(section: &SectionRef, sections: &[OutputSection]) -> Option<usize> {
     match section {
         SectionRef::Output(index) => Some(*index as usize),
-        SectionRef::Name(name) => sections.iter().position(|section| {
-            section.script_name_primary && section.name.as_ref() == name.as_bytes()
-        }),
+        SectionRef::Name(name) => {
+            sections.iter().position(|section| section.script_name_primary && section.name.as_ref() == name.as_bytes())
+        }
         SectionRef::Undefined => None,
     }
 }
@@ -50,11 +50,7 @@ impl Lookup<'_> {
         self.current
             .get(name)
             .copied()
-            .or_else(|| {
-                (self.assignment != Some(name))
-                    .then(|| self.previous?.get(name).copied())
-                    .flatten()
-            })
+            .or_else(|| (self.assignment != Some(name)).then(|| self.previous?.get(name).copied()).flatten())
             .or_else(object)
             .or_else(|| self.previous?.get(name).copied())
     }
@@ -102,11 +98,7 @@ impl DotSections {
         self.prefer_next = false;
     }
     pub fn owner(&self, lld: bool, next: Option<usize>) -> Option<usize> {
-        if lld {
-            self.lld_current.or(next)
-        } else {
-            self.previous.or(next)
-        }
+        if lld { self.lld_current.or(next) } else { self.previous.or(next) }
     }
     pub fn bind(
         &mut self,

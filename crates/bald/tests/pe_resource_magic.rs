@@ -47,22 +47,13 @@ fn link(dir: &Path, driver: Driver, reference: bool, inputs: &[&str], whole: boo
             }
         }
         Driver::Msvc => {
-            command.args([
-                "/entry:mainCRTStartup",
-                "/subsystem:console",
-                "/out:out.exe",
-            ]);
+            command.args(["/entry:mainCRTStartup", "/subsystem:console", "/out:out.exe"]);
             if whole {
                 command.arg("/wholearchive");
             }
         }
     }
-    command
-        .current_dir(dir)
-        .env("BALD_CACHE", "off")
-        .args(inputs)
-        .output()
-        .unwrap()
+    command.current_dir(dir).env("BALD_CACHE", "off").args(inputs).output().unwrap()
 }
 
 fn success(output: &Output, driver: Driver, reference: bool, name: &str) {
@@ -127,9 +118,7 @@ fn archives_named_res_keep_lazy_extraction_and_whole_archive_modes() {
     let temp = fixture();
     let dir = temp.path();
     resource_object(dir);
-    run(Command::new("llvm-ar")
-        .current_dir(dir)
-        .args(["rcs", "archive.res", "resource.o"]));
+    run(Command::new("llvm-ar").current_dir(dir).args(["rcs", "archive.res", "resource.o"]));
     for whole in [false, true] {
         entry(dir, !whole);
         for driver in DRIVERS {

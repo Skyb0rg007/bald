@@ -18,18 +18,11 @@ fn main() {
     let count: usize = count.parse().unwrap();
     let iterations: usize = args.get(2).map(|s| s.parse().unwrap()).unwrap_or(100);
     let geometry: Vec<[u64; 3]> = if shape == "native" {
-        let bytes = std::fs::read(format!(
-            "target/component-veneer-ranges-2026-10-24/native-{count}.bin"
-        ))
-        .unwrap();
+        let bytes = std::fs::read(format!("target/component-veneer-ranges-2026-10-24/native-{count}.bin")).unwrap();
         let (rows, tail) = bytes.as_chunks::<24>();
         assert!(tail.is_empty());
         rows.iter()
-            .map(|row| {
-                std::array::from_fn(|i| {
-                    u64::from_le_bytes(row[i * 8..i * 8 + 8].try_into().unwrap())
-                })
-            })
+            .map(|row| std::array::from_fn(|i| u64::from_le_bytes(row[i * 8..i * 8 + 8].try_into().unwrap())))
             .collect()
     } else {
         (0..count)
@@ -74,11 +67,7 @@ fn main() {
         .collect();
     let index = AllocatedRanges::new(&sections);
     let mut fingerprint = 0u64;
-    for (i, source) in sections
-        .iter()
-        .enumerate()
-        .step_by((sections.len() / 128).max(1))
-    {
+    for (i, source) in sections.iter().enumerate().step_by((sections.len() / 128).max(1)) {
         for target in [
             source.addr.saturating_sub(1),
             source.addr,
@@ -87,19 +76,13 @@ fn main() {
             u64::MAX,
         ] {
             let contains = |s: &OutputSection| {
-                s.flags & SHF_ALLOC != 0
-                    && s.addr <= target
-                    && target < s.addr.saturating_add(s.size)
+                s.flags & SHF_ALLOC != 0 && s.addr <= target && target < s.addr.saturating_add(s.size)
             };
-            let expected = (contains(source)
-                && sections.iter().filter(|s| contains(s)).count() == 1)
+            let expected = (contains(source) && sections.iter().filter(|s| contains(s)).count() == 1)
                 .then(|| target - source.addr);
-            let actual =
-                index.local_target_offset(OutputSectionId::from_usize_unchecked(i), source, target);
+            let actual = index.local_target_offset(OutputSectionId::from_usize_unchecked(i), source, target);
             assert_eq!(actual, expected);
-            fingerprint = fingerprint
-                .wrapping_mul(31)
-                .wrapping_add(actual.unwrap_or(u64::MAX));
+            fingerprint = fingerprint.wrapping_mul(31).wrapping_add(actual.unwrap_or(u64::MAX));
         }
     }
     let start = Instant::now();

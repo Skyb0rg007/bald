@@ -6,11 +6,7 @@ use bald_input_types::{InputSectionId, SectionId};
 use bald_relink_reuse::Key;
 use std::collections::BTreeSet;
 
-pub fn key(
-    context: &CandidateContext<'_>,
-    section: InputSectionId,
-    fingerprinted: bool,
-) -> Option<[u8; 16]> {
+pub fn key(context: &CandidateContext<'_>, section: InputSectionId, fingerprinted: bool) -> Option<[u8; 16]> {
     let mut key = Key::default();
     key.bytes(b"icf-candidate-inputs-v8");
     key.word(u64::from(fingerprinted));
@@ -23,10 +19,7 @@ pub fn key(
     let name = object.section_name(header);
     key.bytes(name);
     let (lsdas, bare) = &context.lsda_indexes[section.file().index()];
-    let lsda = name
-        .strip_prefix(b".text.")
-        .and_then(|suffix| lsdas.get(suffix))
-        .copied();
+    let lsda = name.strip_prefix(b".text.").and_then(|suffix| lsdas.get(suffix)).copied();
     key.optional(lsda.map(|id| id.get() as u64));
     key.word(u64::from(name == b".text" && *bare));
     key.word(u64::from(!lsdas.is_empty() || *bare));
@@ -49,16 +42,13 @@ pub fn key(
             // which the candidate builder excludes from fold identity.
             let contents = if cie { start } else { start.checked_add(8)? };
             let records = fde.record_relocations(&relas, cie);
-            let records = records
-                .iter()
-                .filter(|rela| rela.r_offset >= offset as u64 && rela.r_offset < end as u64);
+            let records = records.iter().filter(|rela| rela.r_offset >= offset as u64 && rela.r_offset < end as u64);
             let identity_end = if cie {
                 end
             } else {
                 let floor = records.clone().fold(contents, |floor, rela| {
                     floor.max(
-                        rela.r_offset as usize
-                            + bald_icf_relocations::field(context.relocations.arch, rela.rtype()).0,
+                        rela.r_offset as usize + bald_icf_relocations::field(context.relocations.arch, rela.rtype()).0,
                     )
                 });
                 fde_identity_end(bytes, floor, end)

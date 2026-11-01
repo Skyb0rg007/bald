@@ -41,11 +41,7 @@ fn archive(dir: &Path, name: &[u8], members: &[&[u8]]) {
 
 fn run(command: &mut Command) -> Output {
     let output = command.output().unwrap();
-    assert!(
-        output.status.success(),
-        "{command:?}: {}",
-        String::from_utf8_lossy(&output.stderr)
-    );
+    assert!(output.status.success(), "{command:?}: {}", String::from_utf8_lossy(&output.stderr));
     output
 }
 
@@ -78,12 +74,7 @@ fn relink_rechecks_native_negative_library_probes() {
         let library = |value: u8| format!(".globl lib\nlib: mov ${value}, %ebx\n ret\n");
         assemble(dir, b"good/l.o", &library(1));
         archive(dir, b"good/libfoo.a", &[b"good/l.o"]);
-        let script = [
-            b"SEARCH_DIR(\"".as_slice(),
-            search,
-            b"\") SEARCH_DIR(\"good\")\n",
-        ]
-        .concat();
+        let script = [b"SEARCH_DIR(\"".as_slice(), search, b"\") SEARCH_DIR(\"good\")\n"].concat();
         std::fs::write(dir.join("search.ld"), script).unwrap();
         let args = ["-static", "-T", "search.ld", "main.o", "-lfoo", "-o"];
         let cache = dir.join("cache");
@@ -101,10 +92,7 @@ fn relink_rechecks_native_negative_library_probes() {
         archive(dir, &[search, b"/libfoo.a"].concat(), &[&member]);
         assert_eq!(link("cached", true), 2, "{search:?}");
         assert_eq!(link("fresh", false), 2, "{search:?}");
-        assert_eq!(
-            std::fs::read(dir.join("cached")).unwrap(),
-            std::fs::read(dir.join("fresh")).unwrap()
-        );
+        assert_eq!(std::fs::read(dir.join("cached")).unwrap(), std::fs::read(dir.join("fresh")).unwrap());
         // The decoy is a different directory that no SEARCH_DIR names.
         if search != b"raw" {
             let decoy_member = [decoy.as_slice(), b"/l.o"].concat();
@@ -122,9 +110,7 @@ fn relink_rechecks_native_negative_library_probes() {
 }
 
 fn needed(dir: &Path, image: &str) -> Vec<Vec<u8>> {
-    let output = run(Command::new("readelf")
-        .current_dir(dir)
-        .args(["-dW", image]));
+    let output = run(Command::new("readelf").current_dir(dir).args(["-dW", image]));
     (output.stdout.split(|&b| b == b'\n'))
         .filter(|line| count(line, b"(NEEDED)") == 1)
         .filter_map(|line| {
@@ -149,18 +135,10 @@ fn copied_needed_entries_name_native_libraries_by_their_bytes() {
         run(bald(dir).args(["-shared", "b.o", "-o", "b.so"]));
         std::fs::rename(dir.join("b.so"), dir.join(native(name))).unwrap();
     }
-    run(bald(dir)
-        .args(["-shared", "-soname", "liba.so", "a.o", "-o", "liba.so"])
-        .arg(native(b"b\xff.so")));
+    run(bald(dir).args(["-shared", "-soname", "liba.so", "a.o", "-o", "liba.so"]).arg(native(b"b\xff.so")));
     let start = ".globl _start\n_start: call afn@PLT\n call bfn@PLT\n mov $60, %eax\n syscall\n";
     assemble(dir, b"main.o", start);
-    let args = [
-        "main.o",
-        "-rpath-link=.",
-        "--copy-dt-needed-entries",
-        "liba.so",
-        "-o",
-    ];
+    let args = ["main.o", "-rpath-link=.", "--copy-dt-needed-entries", "liba.so", "-o"];
     run(bald(dir).args(args).arg("bald"));
     let expected = [b"liba.so".to_vec(), b"b\xff.so".to_vec()];
     assert_eq!(needed(dir, "bald"), expected);
@@ -171,10 +149,7 @@ fn copied_needed_entries_name_native_libraries_by_their_bytes() {
 }
 
 fn count(haystack: &[u8], needle: &[u8]) -> usize {
-    haystack
-        .windows(needle.len())
-        .filter(|w| *w == needle)
-        .count()
+    haystack.windows(needle.len()).filter(|w| *w == needle).count()
 }
 
 fn report_inputs(dir: &Path) {
@@ -183,24 +158,12 @@ fn report_inputs(dir: &Path) {
     // An object whose name ends in `)` is not an archive member.
     assemble(dir, b"x(y)", ".globl f\n.section .text.f,\"ax\"\nf: ret\n");
     std::fs::create_dir(dir.join("m")).unwrap();
-    assemble(
-        dir,
-        b"m/a(b).o",
-        ".globl g\n.section .text.g,\"ax\"\ng: ret\n",
-    );
-    assemble(
-        dir,
-        b"m/c\xff.o",
-        ".globl h\n.section .text.h,\"ax\"\nh: ret\n",
-    );
+    assemble(dir, b"m/a(b).o", ".globl g\n.section .text.g,\"ax\"\ng: ret\n");
+    assemble(dir, b"m/c\xff.o", ".globl h\n.section .text.h,\"ax\"\nh: ret\n");
     let decoy = [b"m/c".as_slice(), DECOY, b".o"].concat();
     assemble(dir, &decoy, ".globl k\n.section .text.k,\"ax\"\nk: ret\n");
     assemble(dir, b"m/unused.o", ".globl u\nu: ret\n");
-    archive(
-        dir,
-        b"lib.a",
-        &[b"m/a(b).o", b"m/c\xff.o", &decoy, b"m/unused.o"],
-    );
+    archive(dir, b"lib.a", &[b"m/a(b).o", b"m/c\xff.o", &decoy, b"m/unused.o"]);
 }
 
 const REPORT_ARGS: [&str; 9] = ["-t", "-t", "main.o", "x(y)", "lib.a", "-u", "h", "-u", "k"];
@@ -214,15 +177,10 @@ fn trace_and_archive_reports_split_members_by_provenance() {
     let dir = temp.path();
     report_inputs(dir);
     let gnu_trace = b"main.o\nx(y)\nlib.a\n(lib.a)a(b).o\n(lib.a)c\xff.o\n(lib.a)c\xef\xbf\xbd.o\n";
-    let out = run(bald(dir)
-        .args(REPORT_ARGS)
-        .args(["-o", "gnu", "-Map", "gnu.map"]));
+    let out = run(bald(dir).args(REPORT_ARGS).args(["-o", "gnu", "-Map", "gnu.map"]));
     assert_eq!(out.stdout, gnu_trace, "{}", out.stdout.escape_ascii());
     if let Some(ld) = system_ld() {
-        let reference = run(Command::new(ld)
-            .current_dir(dir)
-            .args(REPORT_ARGS)
-            .args(["-o", "ref"]));
+        let reference = run(Command::new(ld).current_dir(dir).args(REPORT_ARGS).args(["-o", "ref"]));
         assert_eq!(out.stdout, reference.stdout);
     }
     let map = std::fs::read(dir.join("gnu.map")).unwrap();
@@ -232,18 +190,10 @@ fn trace_and_archive_reports_split_members_by_provenance() {
 
     let lld = dir.join("ld.lld");
     std::os::unix::fs::symlink(env!("CARGO_BIN_EXE_bald"), &lld).unwrap();
-    let reports = |tool: &str| {
-        [
-            format!("--why-extract={tool}.why"),
-            format!("--print-archive-stats={tool}.stats"),
-        ]
-    };
+    let reports = |tool: &str| [format!("--why-extract={tool}.why"), format!("--print-archive-stats={tool}.stats")];
     let mut command = Command::new(&lld);
     command.current_dir(dir).env("BALD_CACHE", "0");
-    let out = run(command
-        .args(REPORT_ARGS)
-        .args(reports("bald"))
-        .args(["-o", "lld"]));
+    let out = run(command.args(REPORT_ARGS).args(reports("bald")).args(["-o", "lld"]));
     let lld_trace = b"main.o\nx(y)\nlib.a(a(b).o)\nlib.a(c\xff.o)\nlib.a(c\xef\xbf\xbd.o)\n";
     assert_eq!(out.stdout, lld_trace, "{}", out.stdout.escape_ascii());
     let stats = std::fs::read(dir.join("bald.stats")).unwrap();
@@ -252,11 +202,8 @@ fn trace_and_archive_reports_split_members_by_provenance() {
     let expected_why = b"reference\textracted\tsymbol\nmain.o\tlib.a(a(b).o)\tg\n\
         <internal>\tlib.a(c\xff.o)\th\n<internal>\tlib.a(c\xef\xbf\xbd.o)\tk\n";
     assert_eq!(why, expected_why, "{}", why.escape_ascii());
-    let reference = run(reference_lld(Flavor::LdLld)
-        .current_dir(dir)
-        .args(REPORT_ARGS)
-        .args(reports("ref"))
-        .args(["-o", "ref"]));
+    let reference =
+        run(reference_lld(Flavor::LdLld).current_dir(dir).args(REPORT_ARGS).args(reports("ref")).args(["-o", "ref"]));
     assert_eq!(out.stdout, reference.stdout);
     assert_eq!(stats, std::fs::read(dir.join("ref.stats")).unwrap());
     assert_eq!(why, std::fs::read(dir.join("ref.why")).unwrap());
@@ -275,12 +222,7 @@ fn dependency_file_names_native_inputs_beside_lossy_decoys() {
     assemble(dir, &decoy, ".globl g\ng: ret\n");
     let inputs = [native(b"main.o"), native(b"a\xff.o"), native(&decoy)];
     let link = |command: &mut Command, tool: &str| {
-        run(command.current_dir(dir).args(inputs).args([
-            "-o",
-            tool,
-            "--dependency-file",
-            &format!("{tool}.d"),
-        ]));
+        run(command.current_dir(dir).args(inputs).args(["-o", tool, "--dependency-file", &format!("{tool}.d")]));
         std::fs::read(dir.join(format!("{tool}.d"))).unwrap()
     };
     let mut references = vec![link(&mut reference_lld(Flavor::LdLld), "lld")];
@@ -289,12 +231,7 @@ fn dependency_file_names_native_inputs_beside_lossy_decoys() {
     }
     let deps = link(&mut bald(dir), "bald");
     for reference in references.iter().chain([&deps]) {
-        assert_eq!(
-            count(reference, b"a\xff.o"),
-            2,
-            "{}",
-            reference.escape_ascii()
-        );
+        assert_eq!(count(reference, b"a\xff.o"), 2, "{}", reference.escape_ascii());
         assert_eq!(count(reference, &decoy), 2, "{}", reference.escape_ascii());
         assert!(!reference.contains(&0));
     }
@@ -310,11 +247,8 @@ fn diagnostics_name_native_inputs_beside_lossy_decoys() {
     assemble(dir, b"a\xff.o", ".globl f\nf: ret\n");
     let decoy = [b"a".as_slice(), DECOY, b".o"].concat();
     assemble(dir, &decoy, ".globl f\nf: ret\n");
-    let output = bald(dir)
-        .args([native(b"main.o"), native(b"a\xff.o"), native(&decoy)])
-        .args(["-o", "out"])
-        .output()
-        .unwrap();
+    let output =
+        bald(dir).args([native(b"main.o"), native(b"a\xff.o"), native(&decoy)]).args(["-o", "out"]).output().unwrap();
     assert!(!output.status.success());
     let stderr = output.stderr;
     assert!(!stderr.contains(&0), "{}", stderr.escape_ascii());

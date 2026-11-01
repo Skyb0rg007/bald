@@ -15,12 +15,7 @@ fn serial_and_parallel_merges_preserve_order_causes_and_held_libraries() {
     let names: [&[u8]; 3] = [b"first", b"held", b"last"];
     let metadata: Vec<_> = names
         .iter()
-        .map(|name| GsymMeta {
-            len: name.len() as u32,
-            flags: 0,
-            h: name_hash(name),
-            c: name_confirm(keys, name),
-        })
+        .map(|name| GsymMeta { len: name.len() as u32, flags: 0, h: name_hash(name), c: name_confirm(keys, name) })
         .collect();
     let symbols = names.map(LazySym::StrongDef);
     let member = MemberUnit {
@@ -49,22 +44,11 @@ fn serial_and_parallel_merges_preserve_order_causes_and_held_libraries() {
                 }
             })
             .collect();
-        let held = [HeldReferences {
-            library: 1,
-            seed: &seeds[1],
-        }];
+        let held = [HeldReferences { library: 1, seed: &seeds[1] }];
         for want_why in [false, true] {
             let mut queue = Vec::new();
             let mut causes = Vec::new();
-            queue_file_seeds(
-                &seeds,
-                &DsoShadows::default(),
-                &lazy,
-                want_why,
-                &held,
-                &mut queue,
-                &mut causes,
-            );
+            queue_file_seeds(&seeds, &DsoShadows::default(), &lazy, want_why, &held, &mut queue, &mut causes);
             assert_eq!(queue.len(), count * 2);
             assert_eq!(causes.len(), if want_why { queue.len() } else { 0 });
             for (index, entry) in queue.iter().enumerate() {

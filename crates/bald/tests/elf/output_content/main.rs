@@ -27,13 +27,7 @@ fn sections(file: &Path) -> Vec<(String, String, String)> {
 }
 
 fn gcc(t: &TestDir, args: &[&str], sources: &[&Path], out: &Path) -> Output {
-    with_bald("gcc", t)
-        .arg("-o")
-        .arg(out)
-        .args(sources)
-        .args(args)
-        .output()
-        .unwrap()
+    with_bald("gcc", t).arg("-o").arg(out).args(sources).args(args).output().unwrap()
 }
 
 fn gcc_ok(t: &TestDir, args: &[&str], sources: &[&Path], name: &str) -> PathBuf {
@@ -95,23 +89,12 @@ fn zero_to_bss_stores_all_zero_data_as_nobits() {
          }\n",
         &["-O1", "-fno-zero-initialized-in-bss"],
     );
-    let b = t.obj(
-        "b.c",
-        "__attribute__((section(\"arr\"))) int arr_b[2] = {20, 22};\n",
-        &["-O1"],
-    );
-    let c = t.obj(
-        "c.c",
-        "int zeros[1000] = {0};\n",
-        &["-O1", "-fno-zero-initialized-in-bss"],
-    );
+    let b = t.obj("b.c", "__attribute__((section(\"arr\"))) int arr_b[2] = {20, 22};\n", &["-O1"]);
+    let c = t.obj("c.c", "int zeros[1000] = {0};\n", &["-O1", "-fno-zero-initialized-in-bss"]);
     let plain = gcc_ok(&t, &[], &[&a, &b, &c], "plain");
     let converted = gcc_ok(&t, &["-Wl,--zero-to-bss"], &[&a, &b, &c], "converted");
     let printed = stdout_of(&plain, None);
-    assert!(
-        printed.starts_with("1 0 5 4 2 ") && printed.ends_with("42\n"),
-        "{printed}"
-    );
+    assert!(printed.starts_with("1 0 5 4 2 ") && printed.ends_with("42\n"), "{printed}");
     // The bracketed array stays one section, so the count and the sum of
     // its five elements come out as they do without the option.
     assert_eq!(stdout_of(&converted, None), printed);
@@ -119,10 +102,7 @@ fn zero_to_bss_stores_all_zero_data_as_nobits() {
     let before = sections(&plain);
     let after = sections(&converted);
     let kind = |rows: &[(String, String, String)], name: &str| -> Vec<String> {
-        rows.iter()
-            .filter(|row| row.0 == name)
-            .map(|row| row.1.clone())
-            .collect()
+        rows.iter().filter(|row| row.0 == name).map(|row| row.1.clone()).collect()
     };
     assert_eq!(kind(&before, "allzero"), ["PROGBITS"]);
     assert_eq!(kind(&after, "allzero"), ["NOBITS"]);
@@ -133,19 +113,10 @@ fn zero_to_bss_stores_all_zero_data_as_nobits() {
     // `zeros`' `.data` is split from `nonzero`'s into a NOBITS `.data` of its
     // own, as mold bins by (name, type).
     assert_eq!(kind(&after, ".data"), ["PROGBITS", "NOBITS"], "{after:?}");
-    assert_eq!(
-        kind(&after, ".tdata"),
-        ["PROGBITS"],
-        "TLS data must stay put"
-    );
+    assert_eq!(kind(&after, ".tdata"), ["PROGBITS"], "TLS data must stay put");
     assert_eq!(kind(&after, "arr"), ["PROGBITS"]);
     let size = |exe: &Path| std::fs::metadata(exe).unwrap().len();
-    assert!(
-        size(&converted) + 4000 <= size(&plain),
-        "no file bytes saved: {} vs {}",
-        size(&converted),
-        size(&plain)
-    );
+    assert!(size(&converted) + 4000 <= size(&plain), "no file bytes saved: {} vs {}", size(&converted), size(&plain));
 }
 
 #[test]
@@ -155,27 +126,13 @@ fn rodynamic_makes_dynamic_read_only_and_drops_debug() {
         return;
     }
     let t = TestDir::new();
-    let lib = source(
-        &t,
-        "lib.c",
-        "int base = 40; int get(void) { return base + 2; }\n",
-    );
+    let lib = source(&t, "lib.c", "int base = 40; int get(void) { return base + 2; }\n");
     let main = source(
         &t,
         "main.c",
         "#include <stdio.h>\nint get(void);\nint main(void) { printf(\"%d\\n\", get()); return 0; }\n",
     );
-    let so = gcc_ok(
-        &t,
-        &[
-            "-shared",
-            "-fPIC",
-            "-Wl,-z,rodynamic",
-            "-Wl,-soname,libro.so",
-        ],
-        &[&lib],
-        "libro.so",
-    );
+    let so = gcc_ok(&t, &["-shared", "-fPIC", "-Wl,-z,rodynamic", "-Wl,-soname,libro.so"], &[&lib], "libro.so");
     let lib_arg = format!("-L{}", t.dir.path().display());
     for (name, flags) in [
         ("pie", &["-pie", "-fPIE", "-Wl,-z,rodynamic"][..]),
@@ -190,15 +147,8 @@ fn rodynamic_makes_dynamic_read_only_and_drops_debug() {
         assert_eq!(stdout_of(&exe, Some(t.dir.path())), "42\n", "{name}");
         let dynamic = readelf_stdout(&["-dW"], &exe);
         let headers = readelf_stdout(&["-lW"], &exe);
-        let pt_dynamic = headers
-            .lines()
-            .find(|line| line.trim_start().starts_with("DYNAMIC"))
-            .unwrap();
-        let flags = sections(&exe)
-            .into_iter()
-            .find(|row| row.0 == ".dynamic")
-            .unwrap()
-            .2;
+        let pt_dynamic = headers.lines().find(|line| line.trim_start().starts_with("DYNAMIC")).unwrap();
+        let flags = sections(&exe).into_iter().find(|row| row.0 == ".dynamic").unwrap().2;
         if name == "default" {
             assert_eq!(flags, "WA");
             assert!(dynamic.contains("(DEBUG)"), "{dynamic}");
@@ -209,27 +159,16 @@ fn rodynamic_makes_dynamic_read_only_and_drops_debug() {
             assert!(!pt_dynamic.contains("RW"), "{name}: {pt_dynamic}");
             // Read-only, it is no part of RELRO but sits with the loader's
             // other read-only tables.
-            let relro = headers
-                .lines()
-                .find(|line| line.trim_start().starts_with("GNU_RELRO"))
-                .unwrap_or("");
+            let relro = headers.lines().find(|line| line.trim_start().starts_with("GNU_RELRO")).unwrap_or("");
             assert!(!relro.contains(pt_dynamic.split_whitespace().nth(2).unwrap()));
         }
     }
-    let flags = sections(&so)
-        .into_iter()
-        .find(|row| row.0 == ".dynamic")
-        .unwrap()
-        .2;
+    let flags = sections(&so).into_iter().find(|row| row.0 == ".dynamic").unwrap().2;
     assert_eq!(flags, "A");
     // A lazily bound library with a PLT and no startup files has nothing
     // left for RELRO: its `.got.plt` stays writable, so it gets no
     // PT_GNU_RELRO (as in lld).
-    let caller = source(
-        &t,
-        "caller.c",
-        "int get(void); int twice(void) { return get() * 2; }\n",
-    );
+    let caller = source(&t, "caller.c", "int get(void); int twice(void) { return get() * 2; }\n");
     let lazy = gcc_ok(
         &t,
         &[
@@ -252,12 +191,7 @@ fn rodynamic_makes_dynamic_read_only_and_drops_debug() {
         "user.c",
         "#include <stdio.h>\nint twice(void);\nint main(void) { printf(\"%d\\n\", twice()); return 0; }\n",
     );
-    let exe = gcc_ok(
-        &t,
-        &[lib_arg.as_str(), "-lcaller", "-lro"],
-        &[&user],
-        "user",
-    );
+    let exe = gcc_ok(&t, &[lib_arg.as_str(), "-lcaller", "-lro"], &[&user], "user");
     assert_eq!(stdout_of(&exe, Some(t.dir.path())), "84\n");
 }
 
@@ -330,10 +264,7 @@ fn no_apply_dynamic_relocs_leaves_rela_places_zero() {
     for (mode, extra) in [
         ("applied", None),
         ("zeroed", Some("-Wl,--no-apply-dynamic-relocs")),
-        (
-            "zeroed_relr",
-            Some("-Wl,--no-apply-dynamic-relocs,-z,pack-relative-relocs"),
-        ),
+        ("zeroed_relr", Some("-Wl,--no-apply-dynamic-relocs,-z,pack-relative-relocs")),
     ] {
         let so_name = format!("lib{mode}.so");
         let mut so_args = vec!["-shared", "-fPIC", "-O1"];
@@ -351,17 +282,11 @@ fn no_apply_dynamic_relocs_leaves_rela_places_zero() {
             if mode == "applied" {
                 // RELATIVE places hold the link-time address by default.
                 assert!(
-                    places
-                        .iter()
-                        .any(|(kind, word)| kind.ends_with("RELATIVE") && *word != 0),
+                    places.iter().any(|(kind, word)| kind.ends_with("RELATIVE") && *word != 0),
                     "{mode}: {places:?}"
                 );
             } else {
-                assert!(
-                    places.iter().all(|(_, word)| *word == 0),
-                    "{mode} {}: {places:?}",
-                    file.display()
-                );
+                assert!(places.iter().all(|(_, word)| *word == 0), "{mode} {}: {places:?}", file.display());
             }
         }
     }
@@ -386,13 +311,7 @@ fn no_apply_dynamic_relocs_clears_only_the_relocated_field() {
     output_ok(Command::new("as").arg("-o").arg(&obj).arg(&src), "as");
     let exe = t.path("out");
     let out = Command::new(env!("CARGO_BIN_EXE_bald"))
-        .args([
-            "-pie",
-            "-z",
-            "noreloc-overflow",
-            "--no-apply-dynamic-relocs",
-            "-o",
-        ])
+        .args(["-pie", "-z", "noreloc-overflow", "--no-apply-dynamic-relocs", "-o"])
         .arg(&exe)
         .arg(&obj)
         .output()
@@ -408,11 +327,7 @@ fn no_apply_dynamic_relocs_is_refused_on_rel_targets() {
     let t = TestDir::new();
     let src = source(&t, "a.s", ".globl _start\n_start: ret\n");
     let obj = t.path("a.o");
-    let assembled = Command::new("as")
-        .args(["--32", "-o"])
-        .arg(&obj)
-        .arg(&src)
-        .output();
+    let assembled = Command::new("as").args(["--32", "-o"]).arg(&obj).arg(&src).output();
     if !assembled.is_ok_and(|out| out.status.success()) {
         eprintln!("skipping: no 32-bit x86 assembler");
         return;
@@ -424,10 +339,7 @@ fn no_apply_dynamic_relocs_is_refused_on_rel_targets() {
         .output()
         .unwrap();
     let stderr = String::from_utf8_lossy(&out.stderr);
-    assert!(
-        !out.status.success() && stderr.contains("--no-apply-dynamic-relocs may not be used"),
-        "{stderr}"
-    );
+    assert!(!out.status.success() && stderr.contains("--no-apply-dynamic-relocs may not be used"), "{stderr}");
 }
 
 /// A 32-bit RELA target has addends to leave out, as mold allows there:
@@ -435,17 +347,9 @@ fn no_apply_dynamic_relocs_is_refused_on_rel_targets() {
 #[test]
 fn no_apply_dynamic_relocs_zeroes_places_on_32_bit_rela_targets() {
     let t = TestDir::new();
-    let src = source(
-        &t,
-        "a.s",
-        ".data\n.globl x\nx: .long 0x11111111\n.long x\n.long y\n",
-    );
+    let src = source(&t, "a.s", ".data\n.globl x\nx: .long 0x11111111\n.long x\n.long y\n");
     let obj = t.path("a.o");
-    let assembled = Command::new("powerpc-linux-gnu-as")
-        .arg("-o")
-        .arg(&obj)
-        .arg(&src)
-        .output();
+    let assembled = Command::new("powerpc-linux-gnu-as").arg("-o").arg(&obj).arg(&src).output();
     if !assembled.is_ok_and(|out| out.status.success()) {
         eprintln!("skipping: no powerpc-linux-gnu assembler");
         return;
@@ -456,12 +360,7 @@ fn no_apply_dynamic_relocs_zeroes_places_on_32_bit_rela_targets() {
         if !apply {
             command.arg("--no-apply-dynamic-relocs");
         }
-        let out = command
-            .args(["-shared", "-o"])
-            .arg(&lib)
-            .arg(&obj)
-            .output()
-            .unwrap();
+        let out = command.args(["-shared", "-o"]).arg(&lib).arg(&obj).output().unwrap();
         assert_success(&out);
         let data = readelf_stdout(&["-x", ".data"], &lib);
         assert!(data.contains(words), "apply={apply}: {data}");
@@ -474,10 +373,7 @@ fn no_apply_dynamic_relocs_zeroes_places_on_32_bit_rela_targets() {
 /// RISC-V's default is mold's and GNU ld's: RELA places stay zero.
 #[test]
 fn riscv64_leaves_dynamic_relocation_places_zero_by_default() {
-    let Some((cc, qemu)) = gnu_and_qemu(
-        "riscv64-linux-gnu-gcc",
-        &["qemu-riscv64-static", "qemu-riscv64"],
-    ) else {
+    let Some((cc, qemu)) = gnu_and_qemu("riscv64-linux-gnu-gcc", &["qemu-riscv64-static", "qemu-riscv64"]) else {
         eprintln!("skipping: no riscv64 cross toolchain or qemu");
         return;
     };
@@ -489,42 +385,20 @@ fn riscv64_leaves_dynamic_relocation_places_zero_by_default() {
          char *plus3 = (char *)&value + 3;\n\
          int main(void) { printf(\"%d %d\\n\", *ptr, (int)(plus3 - (char *)&value)); return 0; }\n",
     );
-    for (name, flags) in [
-        ("default", &[][..]),
-        ("applied", &["-Wl,--apply-dynamic-relocs"][..]),
-    ] {
+    for (name, flags) in [("default", &[][..]), ("applied", &["-Wl,--apply-dynamic-relocs"][..])] {
         let exe = t.path(name);
-        output_ok(
-            with_bald(cc, &t)
-                .args(["-O1", "-fPIE", "-pie"])
-                .args(flags)
-                .arg("-o")
-                .arg(&exe)
-                .arg(&src),
-            cc,
-        );
+        output_ok(with_bald(cc, &t).args(["-O1", "-fPIE", "-pie"]).args(flags).arg("-o").arg(&exe).arg(&src), cc);
         let places = dynamic_places(&exe);
-        let relative: Vec<u64> = places
-            .iter()
-            .filter(|(kind, _)| kind == "R_RISCV_RELATIVE")
-            .map(|&(_, word)| word)
-            .collect();
+        let relative: Vec<u64> =
+            places.iter().filter(|(kind, _)| kind == "R_RISCV_RELATIVE").map(|&(_, word)| word).collect();
         assert!(!relative.is_empty(), "{places:?}");
         if name == "default" {
             assert!(relative.iter().all(|&word| word == 0), "{places:?}");
         } else {
             assert!(relative.iter().all(|&word| word != 0), "{places:?}");
         }
-        let emulated = Command::new(qemu)
-            .args(["-L", "/usr/riscv64-linux-gnu"])
-            .arg(&exe)
-            .output()
-            .unwrap();
-        assert_eq!(
-            String::from_utf8_lossy(&emulated.stdout),
-            "42 3\n",
-            "{name}"
-        );
+        let emulated = Command::new(qemu).args(["-L", "/usr/riscv64-linux-gnu"]).arg(&exe).output().unwrap();
+        assert_eq!(String::from_utf8_lossy(&emulated.stdout), "42 3\n", "{name}");
     }
 }
 
@@ -561,27 +435,14 @@ fn relocatable_merge_sections_bins_by_output_name() {
     std::fs::rename(&merged, &merged_path).unwrap();
     let rows = sections(&merged_path);
     let names: Vec<&str> = rows.iter().map(|row| row.0.as_str()).collect();
-    for gone in [
-        ".text.foo",
-        ".text.bar",
-        ".data.data_a",
-        ".init_array.00101",
-    ] {
+    for gone in [".text.foo", ".text.bar", ".data.data_a", ".init_array.00101"] {
         assert!(!names.contains(&gone), "{gone} survived: {names:?}");
     }
     for present in [".text", ".data", ".init_array"] {
-        assert_eq!(
-            names.iter().filter(|&&name| name == present).count(),
-            1,
-            "{present}: {names:?}"
-        );
+        assert_eq!(names.iter().filter(|&&name| name == present).count(), 1, "{present}: {names:?}");
     }
     // Strings keep their own mergeable section for the final link.
-    assert!(
-        rows.iter()
-            .any(|row| row.0.starts_with(".rodata.str1") && row.2.contains("MS")),
-        "{rows:?}"
-    );
+    assert!(rows.iter().any(|row| row.0.starts_with(".rodata.str1") && row.2.contains("MS")), "{rows:?}");
     // The merged priorities were sorted here, as the final link would have.
     let exe = gcc_ok(&t, &[], &[&merged_path], "final");
     assert_eq!(stdout_of(&exe, None), "foo\nbar\n1 2\n101 200 1 \n");
@@ -608,12 +469,8 @@ fn discard_section_drops_named_input_sections() {
     assert!(has(&exe0, ".foo") && has(&exe0, ".bar"));
     let exe1 = gcc_ok(&t, &["-Wl,--discard-section=.foo"], &[&a], "exe1");
     assert!(!has(&exe1, ".foo") && has(&exe1, ".bar"));
-    let exe2 = gcc_ok(
-        &t,
-        &["-Wl,--discard-section=.foo,--discard-section,.bar,--no-discard-section=.foo"],
-        &[&a],
-        "exe2",
-    );
+    let exe2 =
+        gcc_ok(&t, &["-Wl,--discard-section=.foo,--discard-section,.bar,--no-discard-section=.foo"], &[&a], "exe2");
     assert!(has(&exe2, ".foo") && !has(&exe2, ".bar"));
     // Its FDE goes with the discarded function.
     let exe3 = gcc_ok(&t, &["-Wl,--discard-section=.extra"], &[&a], "exe3");
@@ -621,22 +478,10 @@ fn discard_section_drops_named_input_sections() {
     assert_eq!(stdout_of(&exe3, None), "hello\n");
 
     // A definition in a discarded section is no definition.
-    let user = t.obj(
-        "user.c",
-        "int extra_fn(void);\nint use_extra(void) { return extra_fn(); }\n",
-        &["-O1"],
-    );
-    let out = gcc(
-        &t,
-        &["-Wl,--discard-section=.extra"],
-        &[&a, &user],
-        &t.path("x"),
-    );
+    let user = t.obj("user.c", "int extra_fn(void);\nint use_extra(void) { return extra_fn(); }\n", &["-O1"]);
+    let out = gcc(&t, &["-Wl,--discard-section=.extra"], &[&a, &user], &t.path("x"));
     let stderr = String::from_utf8_lossy(&out.stderr);
-    assert!(
-        !out.status.success() && stderr.contains("undefined symbol: extra_fn"),
-        "{stderr}"
-    );
+    assert!(!out.status.success() && stderr.contains("undefined symbol: extra_fn"), "{stderr}");
     // A local reference into one would be a null pointer, so it is refused.
     let local = t.obj(
         "local.c",
@@ -644,17 +489,9 @@ fn discard_section_drops_named_input_sections() {
          const char *get(void) { return s; }\n",
         &["-O1"],
     );
-    let out = gcc(
-        &t,
-        &["-Wl,--discard-section=.junk"],
-        &[&a, &local],
-        &t.path("y"),
-    );
+    let out = gcc(&t, &["-Wl,--discard-section=.junk"], &[&a, &local], &t.path("y"));
     let stderr = String::from_utf8_lossy(&out.stderr);
-    assert!(
-        !out.status.success() && stderr.contains("defined in discarded section `.junk'"),
-        "{stderr}"
-    );
+    assert!(!out.status.success() && stderr.contains("defined in discarded section `.junk'"), "{stderr}");
 }
 
 #[test]
@@ -703,27 +540,10 @@ fn strip_all_leaves_out_the_symbol_table_headers() {
     std::fs::write(t.path("m.c"), "int main(void) { return 3; }\n").unwrap();
     for flags in [&["-s"][..], &["-s", "-static"], &["-s", "-shared", "-fPIC"]] {
         let out = t.path("m.out");
-        assert_success(
-            &with_bald("gcc", &t)
-                .args(flags)
-                .arg(t.path("m.c"))
-                .arg("-o")
-                .arg(&out)
-                .output()
-                .unwrap(),
-        );
+        assert_success(&with_bald("gcc", &t).args(flags).arg(t.path("m.c")).arg("-o").arg(&out).output().unwrap());
         let names: Vec<String> = sections(&out).into_iter().map(|(name, ..)| name).collect();
-        assert!(
-            !names
-                .iter()
-                .any(|name| name == ".symtab" || name == ".strtab"),
-            "{flags:?}: {names:?}"
-        );
-        assert_eq!(
-            names.last().map(String::as_str),
-            Some(".shstrtab"),
-            "{flags:?}"
-        );
+        assert!(!names.iter().any(|name| name == ".symtab" || name == ".strtab"), "{flags:?}: {names:?}");
+        assert_eq!(names.last().map(String::as_str), Some(".shstrtab"), "{flags:?}");
         if !flags.contains(&"-shared") {
             assert_eq!(Command::new(&out).output().unwrap().status.code(), Some(3));
         }

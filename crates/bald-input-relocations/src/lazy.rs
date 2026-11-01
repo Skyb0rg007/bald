@@ -24,22 +24,10 @@ pub struct LazyRelocations<'link> {
 }
 impl<'link> LazyRelocations<'link> {
     pub(crate) fn new(target: u32, bytes: &'link [u8], count: usize) -> Self {
-        Self {
-            target,
-            profile_symbols: 0,
-            bytes,
-            count,
-            decoded: OnceLock::new(),
-        }
+        Self { target, profile_symbols: 0, bytes, count, decoded: OnceLock::new() }
     }
     pub(crate) fn profile(target: u32, bytes: &'link [u8], symbols: u32) -> Self {
-        Self {
-            target,
-            profile_symbols: symbols,
-            bytes,
-            count: bytes.len() / 16,
-            decoded: OnceLock::new(),
-        }
+        Self { target, profile_symbols: symbols, bytes, count: bytes.len() / 16, decoded: OnceLock::new() }
     }
     pub fn count(&self) -> usize {
         self.count
@@ -51,23 +39,17 @@ impl<'link> LazyRelocations<'link> {
         let rows = if self.profile_symbols != 0 {
             crate::decoded::profile(storage, self.bytes, self.profile_symbols)?
         } else {
-            crate::decoded::retained(storage, self.bytes, self.count)
-                .context("invalid CREL relocation table")?
-                .0
+            crate::decoded::retained(storage, self.bytes, self.count).context("invalid CREL relocation table")?.0
         };
-        let decoded: &'link Relocations<'link> =
-            storage.with_arena(|arena| &arena.copy_slice(&[rows])[0]);
+        let decoded: &'link Relocations<'link> = storage.with_arena(|arena| &arena.copy_slice(&[rows])[0]);
         // Concurrent first users may produce equivalent copies, as before.
-        self.decoded
-            .get_or_init(|| std::ptr::from_ref(decoded) as usize);
+        self.decoded.get_or_init(|| std::ptr::from_ref(decoded) as usize);
         Ok(self.kept().unwrap_or(decoded))
     }
     fn kept(&self) -> Option<&'link Relocations<'link>> {
         // SAFETY: the address names an initialized arena-owned view whose
         // correctly typed rows and metadata both outlive all 'link borrows.
-        self.decoded
-            .get()
-            .map(|&address| unsafe { &*(address as *const Relocations<'link>) })
+        self.decoded.get().map(|&address| unsafe { &*(address as *const Relocations<'link>) })
     }
     pub fn scratch(&self) -> Result<ScratchRelocations<'link>> {
         if let Some(decoded) = self.kept() {
@@ -90,10 +72,7 @@ impl<'link> LazyRelocations<'link> {
         let mut buffer = SCRATCH.with(|scratch| std::mem::take(&mut scratch.borrow_mut().compact));
         buffer.clear();
         buffer.reserve(self.count);
-        match bald_elf_crel::try_decode_compact_into(
-            self.bytes,
-            &mut buffer.spare_capacity_mut()[..self.count],
-        ) {
+        match bald_elf_crel::try_decode_compact_into(self.bytes, &mut buffer.spare_capacity_mut()[..self.count]) {
             Ok(Some(_)) => {
                 // SAFETY: complete successful decoding initialized every row.
                 unsafe { buffer.set_len(self.count) };
@@ -113,8 +92,7 @@ impl<'link> LazyRelocations<'link> {
         let mut buffer = SCRATCH.with(|scratch| std::mem::take(&mut scratch.borrow_mut().full));
         buffer.clear();
         buffer.reserve(self.count);
-        match bald_elf_crel::decode_into(self.bytes, &mut buffer.spare_capacity_mut()[..self.count])
-        {
+        match bald_elf_crel::decode_into(self.bytes, &mut buffer.spare_capacity_mut()[..self.count]) {
             Ok(_) => {
                 // SAFETY: complete successful original decoding initialized all rows.
                 unsafe { buffer.set_len(self.count) };
@@ -192,10 +170,7 @@ mod tests {
     use bald_reloc_records::Relocations;
     const TABLE: &[u8] = &[30, 7, 2, 4, 0x7c, 9, 0x7f, 0x8e, 1, 0x7d, 8];
     fn fields(relas: Relocations<'_>) -> Vec<(u64, u32, u32, i64)> {
-        relas
-            .iter()
-            .map(|r| (r.r_offset, r.sym(), r.rtype(), r.r_addend))
-            .collect()
+        relas.iter().map(|r| (r.r_offset, r.sym(), r.rtype(), r.r_addend)).collect()
     }
     #[test]
     fn profile_lazy_rows_reuse_the_sparse_record_size() {
@@ -206,16 +181,7 @@ mod tests {
         assert_eq!(table.count(), 1);
         assert_eq!(table.scratch().unwrap().iter().next().unwrap().sym(), 1);
         let storage = bald_input_storage::LinkStorage::new();
-        assert_eq!(
-            table
-                .decoded(&storage)
-                .unwrap()
-                .iter()
-                .next()
-                .unwrap()
-                .sym(),
-            1
-        );
+        assert_eq!(table.decoded(&storage).unwrap().iter().next().unwrap().sym(), 1);
     }
     #[test]
     fn scratch_and_retained_decodes_agree() {

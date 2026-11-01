@@ -20,24 +20,16 @@ pub fn spill(
             if pair[0] == pair[1] {
                 continue;
             }
-            let Some(source) = plans
-                .iter()
-                .position(|p| sections[p.out_sec].name.as_ref() == pair[0].as_bytes())
+            let Some(source) = plans.iter().position(|p| sections[p.out_sec].name.as_ref() == pair[0].as_bytes())
             else {
                 continue;
             };
-            let Some(target) = plans
-                .iter()
-                .position(|p| sections[p.out_sec].name.as_ref() == pair[1].as_bytes())
+            let Some(target) = plans.iter().position(|p| sections[p.out_sec].name.as_ref() == pair[1].as_bytes())
             else {
                 continue;
             };
             let output = &sections[plans[source].out_sec];
-            let Some(description) = script
-                .commands()
-                .iter()
-                .filter_map(|c| c.output())
-                .find(|d| d.name == pair[0])
+            let Some(description) = script.commands().iter().filter_map(|c| c.output()).find(|d| d.name == pair[0])
             else {
                 continue;
             };
@@ -55,20 +47,13 @@ pub fn spill(
             let mut kept = Vec::new();
             for item in std::mem::take(&mut plans[source].items) {
                 if let ScriptItem::ClassSlot { rank, end } = &item {
-                    active = (!end && class.inputs.iter().any(|spec| spec.rank == *rank))
-                        .then_some(*rank);
+                    active = (!end && class.inputs.iter().any(|spec| spec.rank == *rank)).then_some(*rank);
                 }
                 if active.is_some()
-                    && let ScriptItem::Input {
-                        section, advance, ..
-                    } = &item
+                    && let ScriptItem::Input { section, advance, .. } = &item
                 {
-                    let placement =
-                        &mut placements[section.file().index()][section.section().index()];
-                    overflow |= u128::from(output.addr)
-                        + u128::from(placement.offset)
-                        + u128::from(*advance)
-                        > end;
+                    let placement = &mut placements[section.file().index()][section.section().index()];
+                    overflow |= u128::from(output.addr) + u128::from(placement.offset) + u128::from(*advance) > end;
                     if overflow {
                         placement.out_sec = plans[target].out_sec.into();
                         moved.push((active.unwrap(), item));

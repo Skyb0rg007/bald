@@ -28,51 +28,32 @@ fn swap_targets(value: &mut Value, arch: &str) {
 
 #[test]
 fn reference_backed_schema_matrix_covers_both_apis_and_unused_children() {
-    let cases: Vec<Value> =
-        serde_json::from_str(include_str!("fixtures/json_schema.json")).unwrap();
+    let cases: Vec<Value> = serde_json::from_str(include_str!("fixtures/json_schema.json")).unwrap();
     for arch in ["arm64", "x86_64"] {
         for scope in ["main", "inlined", "excluded"] {
             for case in &cases {
                 let mut root = json!({"tapi_tbd_version": 5, "main_library": library(arch, "/usr/lib/libTest.dylib")});
                 if scope != "main" {
-                    let child_arch = if scope == "excluded" {
-                        if arch == "arm64" { "x86_64" } else { "arm64" }
-                    } else {
-                        arch
-                    };
+                    let child_arch =
+                        if scope == "excluded" { if arch == "arm64" { "x86_64" } else { "arm64" } } else { arch };
                     root["libraries"] = json!([library(child_arch, "/usr/lib/libChild.dylib")]);
                 }
-                let subject = if scope == "main" {
-                    &mut root["main_library"]
-                } else {
-                    &mut root["libraries"][0]
-                };
+                let subject = if scope == "main" { &mut root["main_library"] } else { &mut root["libraries"][0] };
                 let key = case["key"].as_str().unwrap();
                 let mut value = case["value"].clone();
                 if key == "target_info" {
-                    let target_arch = if scope == "excluded" {
-                        if arch == "arm64" { "x86_64" } else { "arm64" }
-                    } else {
-                        arch
-                    };
+                    let target_arch =
+                        if scope == "excluded" { if arch == "arm64" { "x86_64" } else { "arm64" } } else { arch };
                     swap_targets(&mut value, target_arch);
                 }
                 if matches!(key, "exported_symbols" | "reexported_symbols")
-                    && value
-                        .get("targets")
-                        .is_some_and(|v| v == &json!(["x86_64-macos"]))
+                    && value.get("targets").is_some_and(|v| v == &json!(["x86_64-macos"]))
                 {
-                    value["targets"] = json!([format!(
-                        "{}-macos",
-                        if arch == "arm64" { "x86_64" } else { "arm64" }
-                    )]);
+                    value["targets"] = json!([format!("{}-macos", if arch == "arm64" { "x86_64" } else { "arm64" })]);
                 }
                 if key == "install_names" && scope != "main" {
                     for record in value.as_array_mut().unwrap() {
-                        if record
-                            .get("name")
-                            .is_some_and(|name| name == "/usr/lib/libTest.dylib")
-                        {
+                        if record.get("name").is_some_and(|name| name == "/usr/lib/libTest.dylib") {
                             record["name"] = json!("/usr/lib/libChild.dylib");
                         }
                     }
@@ -110,25 +91,18 @@ fn reference_backed_schema_matrix_covers_both_apis_and_unused_children() {
                             assert!(library.exports.contains(&b"_foo".to_vec()), "{label}");
                         }
                         if key == "current_versions" || key == "compatibility_versions" {
-                            let expected = if subject_version(case) {
-                                0x20304
-                            } else {
-                                0x10000
-                            };
+                            let expected = if subject_version(case) { 0x20304 } else { 0x10000 };
                             let subject = if scope == "main" {
                                 Some((library.current_version, library.compatibility_version))
                             } else {
-                                library.inlined.first().map(|child| {
-                                    (child.current_version, child.compatibility_version)
-                                })
+                                library
+                                    .inlined
+                                    .first()
+                                    .map(|child| (child.current_version, child.compatibility_version))
                             };
                             if let Some((current, compat)) = subject {
                                 assert_eq!(
-                                    if key == "current_versions" {
-                                        current
-                                    } else {
-                                        compat
-                                    },
+                                    if key == "current_versions" { current } else { compat },
                                     expected,
                                     "{label}"
                                 );

@@ -39,12 +39,8 @@ fn safe_icf_preserves_executable_exports_selected_by_library_definitions_and_dep
         "int exported_one(void) { return 1; } int exported_two(void) { return 2; } int trigger(void) { return 3; } int private_one(void) { return 4; } int private_two(void) { return 5; }",
         &[],
     );
-    let wrapper = library(
-        &t,
-        "libwrapper.so",
-        "extern int trigger(void); int wrapper(void) { return trigger(); }",
-        &[&provider],
-    );
+    let wrapper =
+        library(&t, "libwrapper.so", "extern int trigger(void); int wrapper(void) { return trigger(); }", &[&provider]);
     // No relocation in either library names exported_one/exported_two.
     // Their definitions nevertheless cause the executable to export its twins.
     let object = clang_object(
@@ -78,16 +74,10 @@ int main(void) {
                         let mut cc = Command::new("cc");
                         cc.env("BALD_CACHE", "off")
                             .arg(format!("-B{}", driver.display()))
-                            .arg(format!(
-                                "-Wl,--threads={threads},--no-fork,--print-icf-sections"
-                            ))
+                            .arg(format!("-Wl,--threads={threads},--no-fork,--print-icf-sections"))
                             .arg(format!("-Wl,-rpath-link,{}", t.dir.path().display()))
                             .args([pie, "-Wl,--no-as-needed"])
-                            .arg(if icf {
-                                "-Wl,--icf=safe"
-                            } else {
-                                "-Wl,--icf=none"
-                            });
+                            .arg(if icf { "-Wl,--icf=safe" } else { "-Wl,--icf=none" });
                         if gc {
                             cc.arg("-Wl,--gc-sections");
                         }
@@ -98,28 +88,19 @@ int main(void) {
                                 .arg(&image),
                             "link ICF exports",
                         );
-                        output_ok(
-                            Command::new(&image).env("LD_LIBRARY_PATH", t.dir.path()),
-                            "run ICF exports",
-                        );
+                        output_ok(Command::new(&image).env("LD_LIBRARY_PATH", t.dir.path()), "run ICF exports");
                         let symbols = readelf_stdout(&["--dyn-syms", "-W"], &image);
                         for name in ["exported_one", "exported_two"] {
                             assert!(
-                                symbols
-                                    .lines()
-                                    .any(|line| line.split_whitespace().last() == Some(name)),
+                                symbols.lines().any(|line| line.split_whitespace().last() == Some(name)),
                                 "{symbols}"
                             );
                         }
-                        assert_ne!(
-                            sym_addr(&image, "exported_one"),
-                            sym_addr(&image, "exported_two")
-                        );
+                        assert_ne!(sym_addr(&image, "exported_one"), sym_addr(&image, "exported_two"));
                         if !gc && icf {
                             let report = String::from_utf8_lossy(&linked.stdout);
                             assert!(
-                                report.contains(".text.private_one")
-                                    && report.contains(".text.private_two"),
+                                report.contains(".text.private_one") && report.contains(".text.private_two"),
                                 "{report}"
                             );
                         }
@@ -134,8 +115,7 @@ int main(void) {
         let image = t.path("reference-consumer");
         let mut cc = Command::new("cc");
         if let Some(driver) = reference {
-            cc.arg(format!("-B{}", driver.display()))
-                .arg("-Wl,--icf=safe");
+            cc.arg(format!("-B{}", driver.display())).arg("-Wl,--icf=safe");
         }
         output_ok(
             cc.arg(format!("-Wl,-rpath-link,{}", t.dir.path().display()))
@@ -146,10 +126,7 @@ int main(void) {
                 .arg(&image),
             "link reference exports",
         );
-        output_ok(
-            Command::new(&image).env("LD_LIBRARY_PATH", t.dir.path()),
-            "run reference exports",
-        );
+        output_ok(Command::new(&image).env("LD_LIBRARY_PATH", t.dir.path()), "run reference exports");
     }
 }
 
@@ -160,12 +137,7 @@ fn all_icf_preserves_exported_readonly_object_identity() {
         return;
     }
     let t = TestDir::new();
-    let provider = library(
-        &t,
-        "libobjects.so",
-        "const long exported_one = 1; const long exported_two = 2;",
-        &[],
-    );
+    let provider = library(&t, "libobjects.so", "const long exported_one = 1; const long exported_two = 2;", &[]);
     let object = clang_object(
         &t.path("objects.c"),
         r#"
@@ -192,20 +164,8 @@ int main(void) {
         if gc {
             cc.arg("-Wl,--gc-sections");
         }
-        output_ok(
-            cc.arg(&object)
-                .arg(&provider)
-                .args(["-ldl", "-o"])
-                .arg(&image),
-            "link readonly exports",
-        );
-        output_ok(
-            Command::new(&image).env("LD_LIBRARY_PATH", t.dir.path()),
-            "run readonly exports",
-        );
-        assert_ne!(
-            sym_addr(&image, "exported_one"),
-            sym_addr(&image, "exported_two")
-        );
+        output_ok(cc.arg(&object).arg(&provider).args(["-ldl", "-o"]).arg(&image), "link readonly exports");
+        output_ok(Command::new(&image).env("LD_LIBRARY_PATH", t.dir.path()), "run readonly exports");
+        assert_ne!(sym_addr(&image, "exported_one"), sym_addr(&image, "exported_two"));
     }
 }

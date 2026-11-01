@@ -41,22 +41,12 @@ impl Record<'_> {
 }
 
 pub fn u16_at(b: &[u8], at: usize) -> Result<u16> {
-    bald_binary_read::read_u16_le(b, at).with_context(|| {
-        if at > usize::MAX - 2 {
-            "CodeView offset overflow"
-        } else {
-            "truncated CodeView u16"
-        }
-    })
+    bald_binary_read::read_u16_le(b, at)
+        .with_context(|| if at > usize::MAX - 2 { "CodeView offset overflow" } else { "truncated CodeView u16" })
 }
 pub fn u32_at(b: &[u8], at: usize) -> Result<u32> {
-    bald_binary_read::read_u32_le(b, at).with_context(|| {
-        if at > usize::MAX - 4 {
-            "CodeView offset overflow"
-        } else {
-            "truncated CodeView u32"
-        }
-    })
+    bald_binary_read::read_u32_le(b, at)
+        .with_context(|| if at > usize::MAX - 4 { "CodeView offset overflow" } else { "truncated CodeView u32" })
 }
 pub fn cstring_end(b: &[u8], at: usize) -> Result<usize> {
     let tail = b.get(at..).context("truncated CodeView string")?;
@@ -115,36 +105,17 @@ pub fn record_iter(mut bytes: &[u8]) -> impl Iterator<Item = Result<&[u8]>> {
 fn intro_virtual(attrs: u16) -> bool {
     matches!((attrs >> 2) & 7, 4 | 6)
 }
-fn add_refs(
-    b: &[u8],
-    refs: &mut Vec<Reference>,
-    at: usize,
-    count: usize,
-    space: Space,
-) -> Result<()> {
-    ensure!(
-        count <= b.len().saturating_sub(at) / 4 && at <= b.len(),
-        "truncated CodeView type references"
-    );
-    ensure!(
-        b.len() <= u16::MAX as usize + 2,
-        "CodeView record exceeds its 16-bit length"
-    );
-    refs.extend((0..count).map(|i| Reference {
-        at: (at + i * 4) as u16,
-        space,
-    }));
+fn add_refs(b: &[u8], refs: &mut Vec<Reference>, at: usize, count: usize, space: Space) -> Result<()> {
+    ensure!(count <= b.len().saturating_sub(at) / 4 && at <= b.len(), "truncated CodeView type references");
+    ensure!(b.len() <= u16::MAX as usize + 2, "CodeView record exceeds its 16-bit length");
+    refs.extend((0..count).map(|i| Reference { at: (at + i * 4) as u16, space }));
     Ok(())
 }
 
 pub fn parse_record<'a>(b: &'a [u8], refs: &mut Vec<Reference>) -> Result<Record<'a>> {
     use Space::{Id, Type};
     let kind = u16_at(b, 2)?;
-    let space = if (0x1601..=0x1607).contains(&kind) {
-        Id
-    } else {
-        Type
-    };
+    let space = if (0x1601..=0x1607).contains(&kind) { Id } else { Type };
     let refs_start = refs.len();
     // Offsets below include the four-byte record prefix.
     match kind {
@@ -152,10 +123,7 @@ pub fn parse_record<'a>(b: &'a [u8], refs: &mut Vec<Reference>) -> Result<Record
         0x1002 => {
             add_refs(b, refs, 4, 1, Type)?;
             let attrs = u32_at(b, 8)?;
-            ensure!(
-                !matches!(attrs & 31, 3..=9),
-                "based CodeView pointers are not supported"
-            );
+            ensure!(!matches!(attrs & 31, 3..=9), "based CodeView pointers are not supported");
             if matches!((attrs >> 5) & 7, 2 | 3) {
                 add_refs(b, refs, 12, 1, Type)?;
             }
@@ -168,13 +136,7 @@ pub fn parse_record<'a>(b: &'a [u8], refs: &mut Vec<Reference>) -> Result<Record
             add_refs(b, refs, 4, 3, Type)?;
             add_refs(b, refs, 20, 1, Type)?;
         }
-        0x1201 | 0x1604 => add_refs(
-            b,
-            refs,
-            8,
-            u32_at(b, 4)? as usize,
-            if kind == 0x1201 { Type } else { Id },
-        )?,
+        0x1201 | 0x1604 => add_refs(b, refs, 8, u32_at(b, 4)? as usize, if kind == 0x1201 { Type } else { Id })?,
         0x1503 | 0x151d | 0x1602 => add_refs(b, refs, 4, 2, Type)?,
         0x1504 | 0x1505 | 0x1519 | 0x1608 | 0x1609 | 0x160b => add_refs(b, refs, 8, 3, Type)?,
         0x1506 | 0x160a => add_refs(b, refs, 8, 1, Type)?,
@@ -207,15 +169,9 @@ pub fn parse_record<'a>(b: &'a [u8], refs: &mut Vec<Reference>) -> Result<Record
             while at < b.len() {
                 if b[at] >= 0xf0 {
                     let size = usize::from(b[at] & 15);
-                    ensure!(
-                        size > 0 && size <= 3 && at + size <= b.len(),
-                        "invalid CodeView field padding"
-                    );
+                    ensure!(size > 0 && size <= 3 && at + size <= b.len(), "invalid CodeView field padding");
                     for i in 0..size {
-                        ensure!(
-                            b[at + i] == 0xf0 + (size - i) as u8,
-                            "invalid CodeView field padding"
-                        );
+                        ensure!(b[at + i] == 0xf0 + (size - i) as u8, "invalid CodeView field padding");
                     }
                     at += size;
                     continue;
@@ -242,15 +198,7 @@ pub fn parse_record<'a>(b: &'a [u8], refs: &mut Vec<Reference>) -> Result<Record
                     }
                     0x1511 => {
                         add_refs(b, refs, start + 4, 1, Type)?;
-                        cstring_end(
-                            b,
-                            start
-                                + if intro_virtual(u16_at(b, start + 2)?) {
-                                    12
-                                } else {
-                                    8
-                                },
-                        )?
+                        cstring_end(b, start + if intro_virtual(u16_at(b, start + 2)?) { 12 } else { 8 })?
                     }
                     0x1404 | 0x1409 => {
                         add_refs(b, refs, start + 4, 1, Type)?;
@@ -322,8 +270,7 @@ pub fn parse_record<'a>(b: &'a [u8], refs: &mut Vec<Reference>) -> Result<Record
     u32::try_from(refs.len()).map_err(|e| int_context(e, "too many CodeView references"))?;
     Ok(Record {
         bytes: b,
-        refs_start: u32::try_from(refs_start)
-            .map_err(|e| int_context(e, "too many CodeView references"))?,
+        refs_start: u32::try_from(refs_start).map_err(|e| int_context(e, "too many CodeView references"))?,
         refs_len: u16::try_from(refs.len() - refs_start)
             .map_err(|e| int_context(e, "too many references in one CodeView record"))?,
         space,
@@ -360,22 +307,14 @@ impl Default for Records {
     fn default() -> Self {
         // Leave the TPI/IPI header in place so stream assembly can transfer
         // the complete payload without another multi-gigabyte allocation.
-        Self {
-            bytes: vec![0; 56],
-            offsets: Vec::new(),
-        }
+        Self { bytes: vec![0; 56], offsets: Vec::new() }
     }
 }
 impl Records {
     /// Keep the gathered stream allocation; only its record-offset table is new.
     pub fn from_stream(mut bytes: Vec<u8>) -> Result<Self> {
-        ensure!(
-            u32_at(&bytes, 4)? == 56 && u32_at(&bytes, 8)? == FIRST,
-            "unsupported type stream"
-        );
-        let count = u32_at(&bytes, 12)?
-            .checked_sub(FIRST)
-            .context("invalid type range")? as usize;
+        ensure!(u32_at(&bytes, 4)? == 56 && u32_at(&bytes, 8)? == FIRST, "unsupported type stream");
+        let count = u32_at(&bytes, 12)?.checked_sub(FIRST).context("invalid type range")? as usize;
         let payload = bytes.get(56..).context("truncated types")?;
         ensure!(
             bytes.len() <= u32::MAX as usize
@@ -402,21 +341,14 @@ impl Records {
     }
     pub fn get(&self, index: usize) -> Option<&[u8]> {
         let &start = self.offsets.get(index)?;
-        let end = self
-            .offsets
-            .get(index + 1)
-            .map_or(self.bytes.len(), |&n| n as usize);
+        let end = self.offsets.get(index + 1).map_or(self.bytes.len(), |&n| n as usize);
         Some(&self.bytes[start as usize..end])
     }
     pub fn iter(&self) -> impl ExactSizeIterator<Item = &[u8]> {
         (0..self.len()).map(|i| self.get(i).unwrap())
     }
     pub fn push(&mut self, bytes: &[u8]) -> Result<()> {
-        let end = self
-            .bytes
-            .len()
-            .checked_add(bytes.len())
-            .context("PDB type stream overflow")?;
+        let end = self.bytes.len().checked_add(bytes.len()).context("PDB type stream overflow")?;
         ensure!(end <= u32::MAX as usize, "PDB type stream exceeds 4 GiB");
         self.offsets.push(self.bytes.len() as u32);
         self.bytes.extend_from_slice(bytes);
@@ -448,11 +380,7 @@ impl Table {
     /// A table over existing `records` that deduplicates only against the
     /// `seeds` (0-based); anything else inserted is appended.
     pub fn seeded(records: Records, seeds: impl IntoIterator<Item = usize>) -> Result<Self> {
-        let mut table = Self {
-            next: vec![u32::MAX; records.len()],
-            records,
-            heads: FxHashMap::default(),
-        };
+        let mut table = Self { next: vec![u32::MAX; records.len()], records, heads: FxHashMap::default() };
         let mut seeds: Vec<usize> = seeds.into_iter().collect();
         seeds.sort_unstable();
         seeds.dedup();
@@ -495,10 +423,7 @@ pub struct Map {
 }
 impl Map {
     pub fn embedded(records: Vec<Index>) -> Self {
-        Self {
-            records: records.into(),
-            id_start: None,
-        }
+        Self { records: records.into(), id_start: None }
     }
     pub fn remap(&self, value: u32, space: Space) -> Result<u32> {
         let records = match self.id_start {
@@ -537,12 +462,7 @@ pub fn merge_records_seeded(
     prefix: &[Index],
 ) -> Result<Vec<Index>> {
     let dependency = |value: u32, space: Space| {
-        (value - FIRST) as usize
-            + if space == Space::Id {
-                id_start.unwrap_or(0)
-            } else {
-                0
-            }
+        (value - FIRST) as usize + if space == Space::Id { id_start.unwrap_or(0) } else { 0 }
     };
     let mut map: Vec<Option<Index>> = vec![None; records.len()];
     for (slot, &index) in map.iter_mut().zip(prefix) {
@@ -560,10 +480,7 @@ pub fn merge_records_seeded(
             continue;
         }
         if is_precompiled_end(records[root].bytes) {
-            map[root] = Some(Index {
-                space: Space::Type,
-                value: u32::MAX,
-            });
+            map[root] = Some(Index { space: Space::Type, value: u32::MAX });
             continue;
         }
         stack.push((root, 0usize));
@@ -575,29 +492,15 @@ pub fn merge_records_seeded(
                 *next_ref += 1;
                 let value = u32_at(rec.bytes, reference.at as usize)?;
                 if value < FIRST {
-                    ensure!(
-                        reference.space == Space::Type || value == 0,
-                        "nonzero simple item ID {value:#x}"
-                    );
+                    ensure!(reference.space == Space::Type || value == 0, "nonzero simple item ID {value:#x}");
                     continue;
                 }
                 let dependency = dependency(value, reference.space);
-                let target = records
-                    .get(dependency)
-                    .context("CodeView type index is out of range")?;
-                ensure!(
-                    target.space == reference.space,
-                    "CodeView type/item index namespace mismatch"
-                );
-                ensure!(
-                    !is_precompiled_end(target.bytes),
-                    "removed CodeView type referenced"
-                );
+                let target = records.get(dependency).context("CodeView type index is out of range")?;
+                ensure!(target.space == reference.space, "CodeView type/item index namespace mismatch");
+                ensure!(!is_precompiled_end(target.bytes), "removed CodeView type referenced");
                 if map[dependency].is_none() {
-                    ensure!(
-                        !visiting[dependency],
-                        "CodeView type graph contains a cycle"
-                    );
+                    ensure!(!visiting[dependency], "CodeView type graph contains a cycle");
                     visiting[dependency] = true;
                     stack.push((dependency, 0));
                 }
@@ -611,33 +514,20 @@ pub fn merge_records_seeded(
                     put32(
                         &mut bytes,
                         reference.at as usize,
-                        map[dependency(value, reference.space)]
-                            .expect("visited type dependency")
-                            .value,
+                        map[dependency(value, reference.space)].expect("visited type dependency").value,
                     );
                 }
             }
             pad_record(&mut bytes);
-            let length = u16::try_from(bytes.len() - 2)
-                .map_err(|e| int_context(e, "PDB type record is too large"))?;
+            let length = u16::try_from(bytes.len() - 2).map_err(|e| int_context(e, "PDB type record is too large"))?;
             put16(&mut bytes, 0, length);
-            let value = if rec.space == Space::Type {
-                tpi.insert(&bytes)?
-            } else {
-                ipi.insert(&bytes)?
-            };
-            map[index] = Some(Index {
-                space: rec.space,
-                value,
-            });
+            let value = if rec.space == Space::Type { tpi.insert(&bytes)? } else { ipi.insert(&bytes)? };
+            map[index] = Some(Index { space: rec.space, value });
             visiting[index] = false;
             stack.pop();
         }
     }
-    Ok(map
-        .into_iter()
-        .map(|v| v.expect("merged all records"))
-        .collect())
+    Ok(map.into_iter().map(|v| v.expect("merged all records")).collect())
 }
 
 /// CodeView types in a PDB must be four-byte aligned, even for producers
@@ -651,19 +541,11 @@ fn pad_record(bytes: &mut Vec<u8>) {
 
 fn remap(map: &[Index], value: u32, space: Space) -> Result<u32> {
     if value < FIRST {
-        ensure!(
-            space == Space::Type || value == 0,
-            "nonzero simple CodeView item ID"
-        );
+        ensure!(space == Space::Type || value == 0, "nonzero simple CodeView item ID");
         return Ok(value);
     }
-    let mapped = map
-        .get((value - FIRST) as usize)
-        .context("CodeView symbol type index is out of range")?;
-    ensure!(
-        mapped.space == space,
-        "CodeView symbol type/item namespace mismatch"
-    );
+    let mapped = map.get((value - FIRST) as usize).context("CodeView symbol type index is out of range")?;
+    ensure!(mapped.space == space, "CodeView symbol type/item namespace mismatch");
     ensure!(mapped.value != u32::MAX, "removed CodeView type referenced");
     Ok(mapped.value)
 }
@@ -691,9 +573,7 @@ pub fn udt_name(b: &[u8], kind: u16) -> Result<Option<(usize, u16)>> {
 fn type_hash(bytes: &[u8]) -> Result<u32> {
     let kind = u16_at(bytes, 2)?;
     if matches!(kind, 0x1606 | 0x1607) {
-        return Ok(hash_string_v1(
-            bytes.get(4..8).context("truncated UDT source record")?,
-        ));
+        return Ok(hash_string_v1(bytes.get(4..8).context("truncated UDT source record")?));
     }
     let Some((name_start, options)) = udt_name(bytes, kind)? else {
         return Ok(record_crc(bytes));
@@ -729,28 +609,18 @@ pub fn stream(records: Records, hash_stream: u16) -> Result<(Vec<u8>, Vec<u8>)> 
 /// stream whose hash stream (as `stream` writes it) was `old_hashes`: the
 /// kept records' hash values and offsets carry over, and only the appended
 /// ones are hashed.
-pub fn stream_after(
-    records: Records,
-    hash_stream: u16,
-    kept: usize,
-    old_hashes: &[u8],
-) -> Result<(Vec<u8>, Vec<u8>)> {
+pub fn stream_after(records: Records, hash_stream: u16, kept: usize, old_hashes: &[u8]) -> Result<(Vec<u8>, Vec<u8>)> {
     let old_offsets = old_hashes.get(kept * 4..).unwrap_or(&[]);
-    let reusable =
-        kept <= records.len()
-            && old_hashes.len() >= kept * 4
-            && old_offsets.len().is_multiple_of(8)
-            && old_offsets.as_chunks::<8>().0.iter().all(|pair| {
-                u32::from_le_bytes(pair[..4].try_into().unwrap()) < FIRST + kept as u32
-            });
+    let reusable = kept <= records.len()
+        && old_hashes.len() >= kept * 4
+        && old_offsets.len().is_multiple_of(8)
+        && old_offsets
+            .as_chunks::<8>()
+            .0
+            .iter()
+            .all(|pair| u32::from_le_bytes(pair[..4].try_into().unwrap()) < FIRST + kept as u32);
     let kept = if reusable { kept } else { 0 };
-    let mut hashes = vec![
-        0;
-        records
-            .len()
-            .checked_mul(4)
-            .context("PDB type hash stream overflow")?
-    ];
+    let mut hashes = vec![0; records.len().checked_mul(4).context("PDB type hash stream overflow")?];
     hashes[..kept * 4].copy_from_slice(&old_hashes[..kept * 4]);
     // Hash values are independent once indices have been remapped. Write each
     // result to its fixed slot, preserving wire order and the earliest error.
@@ -758,24 +628,18 @@ pub fn stream_after(
         .par_chunks_mut(4)
         .enumerate()
         .map(|(i, destination)| (i + kept, destination))
-        .filter_map(
-            |(i, destination)| match type_hash(records.get(i).unwrap()) {
-                Ok(hash) => {
-                    destination.copy_from_slice(&(hash % 0x3ffff).to_le_bytes());
-                    None
-                }
-                Err(error) => Some((i, error)),
-            },
-        )
+        .filter_map(|(i, destination)| match type_hash(records.get(i).unwrap()) {
+            Ok(hash) => {
+                destination.copy_from_slice(&(hash % 0x3ffff).to_le_bytes());
+                None
+            }
+            Err(error) => Some((i, error)),
+        })
         .min_by_key(|(i, _)| *i)
     {
         return Err(error);
     }
-    let mut offsets = if kept == 0 {
-        Vec::new()
-    } else {
-        old_offsets.to_vec()
-    };
+    let mut offsets = if kept == 0 { Vec::new() } else { old_offsets.to_vec() };
     for (i, record) in records.iter().enumerate().skip(kept) {
         let offset = records.offsets[i] - 56;
         if i == 0 || offset as usize / 8192 != (offset as usize + record.len()) / 8192 {
@@ -788,15 +652,8 @@ pub fn stream_after(
     put32(&mut out, 0, 20040203);
     put32(&mut out, 4, 56);
     put32(&mut out, 8, FIRST);
-    put32(
-        &mut out,
-        12,
-        FIRST
-            .checked_add(u32::try_from(count)?)
-            .context("too many PDB types")?,
-    );
-    let size = u32::try_from(out.len() - 56)
-        .map_err(|e| int_context(e, "PDB type stream exceeds 4 GiB"))?;
+    put32(&mut out, 12, FIRST.checked_add(u32::try_from(count)?).context("too many PDB types")?);
+    let size = u32::try_from(out.len() - 56).map_err(|e| int_context(e, "PDB type stream exceeds 4 GiB"))?;
     put32(&mut out, 16, size);
     put16(&mut out, 20, hash_stream);
     put16(&mut out, 22, u16::MAX);
@@ -821,18 +678,12 @@ pub fn merge_prefix(raw: &[u8], old: &[Records; 2], before: [usize; 2]) -> Resul
     for (space, table) in tables.iter_mut().enumerate() {
         ensure!(before[space] <= old[space].len(), "invalid type prefix");
         for (i, record) in old[space].iter().take(before[space]).enumerate() {
-            ensure!(
-                table.insert(record)? == FIRST + i as u32,
-                "duplicate prefix type"
-            );
+            ensure!(table.insert(record)? == FIRST + i as u32, "duplicate prefix type");
         }
     }
     let [mut tpi, mut ipi] = tables;
     let map = embedded_map(raw, &mut tpi, &mut ipi)?;
-    Ok(PrefixMerge {
-        map,
-        records: [tpi.records, ipi.records],
-    })
+    Ok(PrefixMerge { map, records: [tpi.records, ipi.records] })
 }
 
 /// Merge an object's embedded `.debug$T` stream (signature included) into
@@ -843,27 +694,15 @@ pub fn embedded_map(raw: &[u8], tpi: &mut Table, ipi: &mut Table) -> Result<Map>
         Vec::new()
     } else {
         ensure!(u32_at(raw, 0)? == 4, "unsupported type signature");
-        record_iter(&raw[4..])
-            .map(|r| parse_record(r?, &mut references))
-            .collect::<Result<Vec<_>>>()?
+        record_iter(&raw[4..]).map(|r| parse_record(r?, &mut references)).collect::<Result<Vec<_>>>()?
     };
-    Ok(Map::embedded(merge_records(
-        &records,
-        &references,
-        None,
-        tpi,
-        ipi,
-    )?))
+    Ok(Map::embedded(merge_records(&records, &references, None, tpi, ipi)?))
 }
 
 /// Append an object's edited type graph to the type streams, reusing only
 /// the records its previous graph mapped to (`previous`); no existing index
 /// changes.
-pub fn append_graph(
-    raw: &[u8],
-    records: [Records; 2],
-    previous: &Map,
-) -> Result<(Map, [Records; 2])> {
+pub fn append_graph(raw: &[u8], records: [Records; 2], previous: &Map) -> Result<(Map, [Records; 2])> {
     let [tpi, ipi] = records;
     let seeds = |space: Space| {
         previous
@@ -889,22 +728,13 @@ pub fn stable_graph_records(old: &[u8], new: &[u8], map: &Map) -> Result<Vec<Sta
     if old.is_empty() && new.is_empty() {
         return Ok(Vec::new());
     }
-    ensure!(
-        u32_at(old, 0)? == 4 && u32_at(new, 0)? == 4,
-        "unsupported incremental type signature"
-    );
+    ensure!(u32_at(old, 0)? == 4 && u32_at(new, 0)? == 4, "unsupported incremental type signature");
     let shared = std::ptr::eq(old, new);
     let old = records(&old[4..])?;
     // Identical immutable input needs only one validated record-view table.
-    let new = if shared {
-        std::borrow::Cow::Borrowed(old.as_slice())
-    } else {
-        std::borrow::Cow::Owned(records(&new[4..])?)
-    };
-    ensure!(
-        old.len() == new.len() && old.len() == map.records.len(),
-        "type graph size changed"
-    );
+    let new =
+        if shared { std::borrow::Cow::Borrowed(old.as_slice()) } else { std::borrow::Cow::Owned(records(&new[4..])?) };
+    ensure!(old.len() == new.len() && old.len() == map.records.len(), "type graph size changed");
     let mut output = Vec::with_capacity(old.len());
     let (mut a, mut b) = (Vec::new(), Vec::new());
     for (i, (old, new)) in old.iter().zip(new.iter()).enumerate() {
@@ -912,10 +742,7 @@ pub fn stable_graph_records(old: &[u8], new: &[u8], map: &Map) -> Result<Vec<Sta
         b.clear();
         let ra = parse_record(old, &mut a)?;
         let rb = parse_record(new, &mut b)?;
-        ensure!(
-            ra.space == rb.space && a.len() == b.len(),
-            "type graph shape changed"
-        );
+        ensure!(ra.space == rb.space && a.len() == b.len(), "type graph shape changed");
         for (a, b) in a.iter().zip(&b) {
             ensure!(
                 a.at == b.at
@@ -938,11 +765,7 @@ pub fn stable_graph_records(old: &[u8], new: &[u8], map: &Map) -> Result<Vec<Sta
             put16(&mut bytes, 0, len);
             Ok(bytes)
         };
-        output.push(StableRecord {
-            index: map.records[i],
-            old: remap_record(old)?,
-            new: remap_record(new)?,
-        });
+        output.push(StableRecord { index: map.records[i], old: remap_record(old)?, new: remap_record(new)? });
     }
     Ok(output)
 }
@@ -973,14 +796,8 @@ mod stream_tests {
     fn appended_streams_keep_old_hashes_and_match_a_full_rebuild() {
         let (_, old_hashes) = stream(records(2000), 7).unwrap();
         let full = stream(records(3500), 7).unwrap();
-        assert_eq!(
-            stream_after(records(3500), 7, 2000, &old_hashes).unwrap(),
-            full
-        );
+        assert_eq!(stream_after(records(3500), 7, 2000, &old_hashes).unwrap(), full);
         // Hashes that do not belong to the kept records are recomputed.
-        assert_eq!(
-            stream_after(records(3500), 7, 2000, &old_hashes[..12]).unwrap(),
-            full
-        );
+        assert_eq!(stream_after(records(3500), 7, 2000, &old_hashes[..12]).unwrap(), full);
     }
 }

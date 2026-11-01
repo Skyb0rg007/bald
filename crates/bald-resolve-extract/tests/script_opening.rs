@@ -39,12 +39,7 @@ fn select_scope(
                         | LazySym::Def(name)
                         | LazySym::Common(name) => name,
                     };
-                    GsymMeta {
-                        len: name.len() as u32,
-                        flags: 0,
-                        h: name_bytes_hash(name),
-                        c: name_confirm(keys, name),
-                    }
+                    GsymMeta { len: name.len() as u32, flags: 0, h: name_bytes_hash(name), c: name_confirm(keys, name) }
                 })
                 .collect()
         })
@@ -74,21 +69,9 @@ fn select_scope(
     let raw: Vec<_> = units.iter().map(RawInput::Lto).collect();
     let definitions = [(b"xa".to_vec(), at, mode != 3)];
     let plan = Plan {
-        reads: if mode == 2 {
-            vec![Read {
-                name: "xa".into(),
-                position: at,
-                scan_position: at,
-            }]
-        } else {
-            Vec::new()
-        },
+        reads: if mode == 2 { vec![Read { name: "xa".into(), position: at, scan_position: at }] } else { Vec::new() },
         externs: if mode == 1 || mode == 4 {
-            vec![Read {
-                name: "xa".into(),
-                position: at,
-                scan_position: at,
-            }]
+            vec![Read { name: "xa".into(), position: at, scan_position: at }]
         } else {
             Vec::new()
         },
@@ -111,11 +94,7 @@ fn select_scope(
         &storage,
         &raw,
         Roots {
-            definitions: if mode == 0 || mode == 3 || mode == 4 {
-                &definitions
-            } else {
-                &[]
-            },
+            definitions: if mode == 0 || mode == 3 || mode == 4 { &definitions } else { &[] },
             expressions: Some(&plan),
             ld_lld: lld,
             ..Default::default()
@@ -139,26 +118,10 @@ fn only_actually_extracted_prior_members_can_activate_a_provider() {
     let request = [LazySym::StrongUndef(b"request")];
     let member = [LazySym::StrongDef(b"request"), LazySym::StrongUndef(b"xa")];
     let definition = [LazySym::StrongDef(b"xa")];
-    assert_eq!(
-        selected(
-            &[(&request, false), (&member, true), (&definition, true)],
-            2,
-            false
-        ),
-        [true, true, false]
-    );
+    assert_eq!(selected(&[(&request, false), (&member, true), (&definition, true)], 2, false), [true, true, false]);
     let later = [LazySym::StrongUndef(b"xa")];
     assert_eq!(
-        selected(
-            &[
-                (&[], false),
-                (&member, true),
-                (&definition, true),
-                (&later, false)
-            ],
-            2,
-            false
-        ),
+        selected(&[(&[], false), (&member, true), (&definition, true), (&later, false)], 2, false),
         [true, false, true, true]
     );
 }
@@ -167,14 +130,7 @@ fn a_late_backward_member_reference_is_not_a_prior_reference() {
     let member = [LazySym::StrongDef(b"request"), LazySym::StrongUndef(b"xa")];
     let request = [LazySym::StrongUndef(b"request")];
     let definition = [LazySym::StrongDef(b"xa")];
-    assert_eq!(
-        selected(
-            &[(&member, true), (&request, false), (&definition, true)],
-            1,
-            false
-        ),
-        [true, true, true]
-    );
+    assert_eq!(selected(&[(&member, true), (&request, false), (&definition, true)], 1, false), [true, true, true]);
 }
 
 #[test]
@@ -216,17 +172,7 @@ fn extern_tags_survive_late_reference_queue_compaction() {
     let weak = [LazySym::WeakUndef(b"xa")];
     let request = [LazySym::StrongUndef(b"other")];
     let definition = [LazySym::StrongDef(b"xa")];
-    let selected = select(
-        &[
-            (&other, true),
-            (&weak, false),
-            (&request, false),
-            (&definition, true),
-        ],
-        3,
-        false,
-        true,
-    );
+    let selected = select(&[(&other, true), (&weak, false), (&request, false), (&definition, true)], 3, false, true);
     assert_eq!(selected.live, [true, true, true, false]);
     assert!(selected.script_undefined.unwrap().is_empty());
 }
@@ -245,11 +191,7 @@ fn expression_reads_do_not_promote_an_existing_weak_undefined() {
 fn expression_lookup_does_not_extract_a_duplicate_of_an_already_defined_symbol() {
     let weak = [LazySym::WeakUndef(b"xa")];
     let definition = [LazySym::StrongDef(b"xa")];
-    let inputs = [
-        (&weak[..], false),
-        (&definition[..], false),
-        (&definition[..], true),
-    ];
+    let inputs = [(&weak[..], false), (&definition[..], false), (&definition[..], true)];
     assert_eq!(select_mode(&inputs, 2, false, 2).live, [true, true, false]);
     assert_eq!(select_mode(&inputs, 1, false, 2).live, [true, true, false]);
 }
@@ -259,23 +201,11 @@ fn selected_member_weakness_matters_but_unselected_weakness_does_not() {
     let member = [LazySym::StrongDef(b"request"), LazySym::WeakUndef(b"xa")];
     let definition = [LazySym::StrongDef(b"xa")];
     assert_eq!(
-        select_mode(
-            &[(&request, false), (&member, true), (&definition, true)],
-            2,
-            false,
-            2
-        )
-        .live,
+        select_mode(&[(&request, false), (&member, true), (&definition, true)], 2, false, 2).live,
         [true, true, false]
     );
     assert_eq!(
-        select_mode(
-            &[(&[], false), (&member, true), (&definition, true)],
-            2,
-            false,
-            2
-        )
-        .live,
+        select_mode(&[(&[], false), (&member, true), (&definition, true)], 2, false, 2).live,
         [true, false, true]
     );
 }
@@ -284,30 +214,14 @@ fn selected_member_weakness_matters_but_unselected_weakness_does_not() {
 fn closing_group_openings_precede_the_rescan_but_outside_openings_follow_it() {
     let definition = [LazySym::StrongDef(b"xa")];
     let reference = [LazySym::StrongUndef(b"xa")];
-    let inputs = [
-        (&definition[..], true),
-        (&reference[..], false),
-        (&[][..], false),
-    ];
+    let inputs = [(&definition[..], true), (&reference[..], false), (&[][..], false)];
     for mode in [0, 3] {
-        assert_eq!(
-            select_scope(&inputs, 2, false, mode, true, true, None).live,
-            [false, true, true]
-        );
-        assert_eq!(
-            select_scope(&inputs, 2, false, mode, true, false, None).live,
-            [true, true, true]
-        );
+        assert_eq!(select_scope(&inputs, 2, false, mode, true, true, None).live, [false, true, true]);
+        assert_eq!(select_scope(&inputs, 2, false, mode, true, false, None).live, [true, true, true]);
     }
     let no_reference = [(&definition[..], true), (&[][..], false), (&[][..], false)];
-    assert_eq!(
-        select_scope(&no_reference, 2, false, 1, true, true, None).live,
-        [true, true, true]
-    );
-    assert_eq!(
-        select_scope(&no_reference, 2, false, 1, true, false, None).live,
-        [false, true, true]
-    );
+    assert_eq!(select_scope(&no_reference, 2, false, 1, true, true, None).live, [true, true, true]);
+    assert_eq!(select_scope(&no_reference, 2, false, 1, true, false, None).live, [false, true, true]);
 }
 #[test]
 fn late_script_definitions_prevent_only_the_undefined_error_fallback() {
@@ -315,31 +229,16 @@ fn late_script_definitions_prevent_only_the_undefined_error_fallback() {
     let reference = [LazySym::StrongUndef(b"xa")];
     for mode in [0, 3] {
         assert_eq!(
-            select_mode(
-                &[(&definition, true), (&reference, false), (&[], false)],
-                2,
-                false,
-                mode
-            )
-            .live,
+            select_mode(&[(&definition, true), (&reference, false), (&[], false)], 2, false, mode).live,
             [false, true, true]
         );
-        assert_eq!(
-            select_mode(&[(&reference, false), (&definition, true)], 2, false, mode).live,
-            [true, true]
-        );
+        assert_eq!(select_mode(&[(&reference, false), (&definition, true)], 2, false, mode).live, [true, true]);
     }
 }
 #[test]
 fn consecutive_empty_scripts_keep_original_input_order() {
     let definition = [LazySym::StrongDef(b"xa")];
     let inputs = [(&[][..], false), (&definition[..], true)];
-    assert_eq!(
-        select_scope(&inputs, 1, false, 4, false, false, Some([3, 5])).live,
-        [true, true]
-    );
-    assert_eq!(
-        select_scope(&inputs, 1, false, 4, false, false, Some([5, 3])).live,
-        [true, false]
-    );
+    assert_eq!(select_scope(&inputs, 1, false, 4, false, false, Some([3, 5])).live, [true, true]);
+    assert_eq!(select_scope(&inputs, 1, false, 4, false, false, Some([5, 3])).live, [true, false]);
 }

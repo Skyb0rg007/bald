@@ -54,16 +54,16 @@ esac
         let plan = root.join("plan.json");
         // Concurrent macOS exec checks can exceed one second under CI load.
         // Keep fixture scheduling headroom independent of benchmark timing.
-        fs::write(&plan,serde_json::to_vec(&json!({"binaries":{"base":linker,"cand":linker,"sham":linker},
+        fs::write(
+            &plan,
+            serde_json::to_vec(&json!({"binaries":{"base":linker,"cand":linker,"sham":linker},
             "seed":"fixture","blocks":32,"validation":"reference","timeout":5,
             "comparisons":[{"before":"base","after":"cand"},{"before":"base","after":"sham","equivalence":true}],
-            "workloads":[{"name":"row","cwd":root,"args":extra,"expected":0,"rounds":6}]})).unwrap()).unwrap();
-        Self {
-            plan,
-            report: root.join("report.json"),
-            linker,
-            _dir: dir,
-        }
+            "workloads":[{"name":"row","cwd":root,"args":extra,"expected":0,"rounds":6}]}))
+            .unwrap(),
+        )
+        .unwrap();
+        Self { plan, report: root.join("report.json"), linker, _dir: dir }
     }
     fn dir(&self) -> &Path {
         self.plan.parent().unwrap()
@@ -78,9 +78,7 @@ esac
     }
     fn command(&self, screen: bool) -> Command {
         let mut c = Command::new(env!("CARGO_BIN_EXE_bald-bench"));
-        c.arg(if screen { "screen" } else { "confirm" })
-            .arg(&self.plan)
-            .arg(&self.report);
+        c.arg(if screen { "screen" } else { "confirm" }).arg(&self.plan).arg(&self.report);
         if screen {
             c.args(["--before", "base", "--after", "cand", "--workload", "row"]);
         }
@@ -119,9 +117,7 @@ fn estimate_does_not_launch_or_write_a_report() {
 fn failed_checks_and_different_or_late_corrupted_outputs_invalidate() {
     for mode in ["--bad", "--vary", "--corrupt-later"] {
         let f = Fixture::new(&[mode]);
-        f.change(|p| {
-            p["workloads"][0]["args"] = json!([mode, "--counter", f.dir().join("counter")])
-        });
+        f.change(|p| p["workloads"][0]["args"] = json!([mode, "--counter", f.dir().join("counter")]));
         let output = f.run(true, &["--blocks", "1"]);
         assert_eq!(output.status.code(), Some(2), "{mode}: {output:?}");
         assert_eq!(f.read()["status"], "invalid");
@@ -142,27 +138,15 @@ fn external_checker_is_fingerprinted_and_cannot_mutate_output_or_itself() {
         };
         write_executable(&checker, script);
         f.change(|p| p["workloads"][0]["check_command"] = json!([checker, "{output}"]));
-        assert_eq!(
-            f.run(true, &["--blocks", "1"]).status.code(),
-            Some(if mode == "good" { 0 } else { 2 })
-        );
-        assert!(
-            f.read()["fingerprints"]
-                .get(checker.to_str().unwrap())
-                .is_some()
-        );
+        assert_eq!(f.run(true, &["--blocks", "1"]).status.code(), Some(if mode == "good" { 0 } else { 2 }));
+        assert!(f.read()["fingerprints"].get(checker.to_str().unwrap()).is_some());
     }
 }
 
 #[test]
 fn time_cap_is_incomplete_not_an_acceptance_look() {
     let f = Fixture::new(&[]);
-    assert_eq!(
-        f.run(false, &["--blocks", "32", "--seconds", "0.000000001"])
-            .status
-            .code(),
-        Some(1)
-    );
+    assert_eq!(f.run(false, &["--blocks", "32", "--seconds", "0.000000001"]).status.code(), Some(1));
     let report = f.read();
     assert_eq!(report["status"], "incomplete");
     assert_eq!(report["acceptance_eligible"], false);
@@ -175,13 +159,7 @@ fn validation_modes_keep_their_check_frequency() {
         let f = Fixture::new(&[]);
         let counter = f.dir().join("checks");
         let checker = f.dir().join("checker");
-        write_executable(
-            &checker,
-            format!(
-                "#!/bin/sh\nprintf 'checked\\n' >> '{}'\n",
-                counter.display()
-            ),
-        );
+        write_executable(&checker, format!("#!/bin/sh\nprintf 'checked\\n' >> '{}'\n", counter.display()));
         f.change(|p| {
             p["validation"] = json!(mode);
             p["workloads"][0]["check_command"] = json!([checker, "{output}"]);
@@ -209,12 +187,8 @@ fn nonidentical_control_is_rejected() {
 fn interrupt_keeps_a_readable_invalid_report() {
     let f = Fixture::new(&["--hang"]);
     f.change(|plan| plan["timeout"] = json!(60));
-    let mut child = f
-        .command(true)
-        .stdout(std::process::Stdio::null())
-        .stderr(std::process::Stdio::null())
-        .spawn()
-        .unwrap();
+    let mut child =
+        f.command(true).stdout(std::process::Stdio::null()).stderr(std::process::Stdio::null()).spawn().unwrap();
     let deadline = Instant::now() + Duration::from_secs(5);
     while Instant::now() < deadline {
         if fs::read(&f.report)

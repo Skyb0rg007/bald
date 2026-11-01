@@ -4,15 +4,13 @@ mod indirect;
 
 use bald_elf_abi::Rela;
 use bald_elf_types::{
-    Arch, SHF_ALLOC, SHF_EXECINSTR, SHF_MERGE, SHF_TLS, SHF_WRITE, SHT_PROGBITS, SHT_SYMTAB,
-    SHT_X86_64_UNWIND, STT_GNU_IFUNC, STT_SECTION,
+    Arch, SHF_ALLOC, SHF_EXECINSTR, SHF_MERGE, SHF_TLS, SHF_WRITE, SHT_PROGBITS, SHT_SYMTAB, SHT_X86_64_UNWIND,
+    STT_GNU_IFUNC, STT_SECTION,
 };
 use bald_icf_relocations::{field, preserved, size_value};
 use bald_icf_types::{Cand, CandidateId, FdeRef, IcfMode, Target, fde_identity_end, h};
 use bald_icf_unwind::FdeIndex;
-use bald_input_types::{
-    FileId, FileRef, InputSectionId, InputSymbolId, ObjectFile, SectionId, SymbolId,
-};
+use bald_input_types::{FileId, FileRef, InputSectionId, InputSymbolId, ObjectFile, SectionId, SymbolId};
 use bald_resolve_types::{Definition, Resolution};
 use rayon::prelude::*;
 use rustc_hash::{FxHashMap, FxHashSet, FxHasher};
@@ -35,22 +33,15 @@ pub struct AddressSignificance {
 }
 
 impl AddressSignificance {
-    pub fn new(
-        files: &[FileRef<'_>],
-        resolution: &Resolution<'_>,
-        exported: &[InputSectionId],
-    ) -> Self {
+    pub fn new(files: &[FileRef<'_>], resolution: &Resolution<'_>, exported: &[InputSectionId]) -> Self {
         let mut starts = Vec::with_capacity(files.len());
         let mut slots = 0usize;
         for obj in files {
             starts.push(slots);
             slots += obj.sections.len();
         }
-        let mut significance = Self {
-            starts,
-            bits: (0..slots.div_ceil(64)).map(|_| AtomicU64::new(0)).collect(),
-            stale: Vec::new(),
-        };
+        let mut significance =
+            Self { starts, bits: (0..slots.div_ceil(64)).map(|_| AtomicU64::new(0)).collect(), stale: Vec::new() };
         let stale = files.par_iter().enumerate().filter_map(|(fi, obj)| {
             let file = FileId::from_usize_unchecked(fi);
             let mark_symbol = |index: usize| {
@@ -62,8 +53,7 @@ impl AddressSignificance {
                 }
                 let global = resolution.file_globals[fi][index - obj.first_global];
                 if let Definition::Section(reference) = resolution.globals[global.index()].def
-                    && let Some(section) =
-                        files[reference.file.index()].sym_real_section(reference.sym.index())
+                    && let Some(section) = files[reference.file.index()].sym_real_section(reference.sym.index())
                 {
                     significance.mark(InputSectionId::new(reference.file, section));
                 }
@@ -122,20 +112,11 @@ enum Addrsig {
 /// A file's SHT_LLVM_ADDRSIG table. Without a usable one nothing in the file
 /// is provably address-insignificant.
 fn addrsig_symbols(obj: &ObjectFile) -> Addrsig {
-    let Some((idx, table)) = obj
-        .sections
-        .iter()
-        .enumerate()
-        .find(|(_, s)| s.sh_type == SHT_LLVM_ADDRSIG)
-    else {
+    let Some((idx, table)) = obj.sections.iter().enumerate().find(|(_, s)| s.sh_type == SHT_LLVM_ADDRSIG) else {
         return Addrsig::Missing;
     };
     let link = table.sh_link;
-    if obj
-        .sections
-        .get(link as usize)
-        .is_none_or(|symtab| link == 0 || symtab.sh_type != SHT_SYMTAB)
-    {
+    if obj.sections.get(link as usize).is_none_or(|symtab| link == 0 || symtab.sh_type != SHT_SYMTAB) {
         return Addrsig::Stale(idx, link);
     }
     let Ok(data) = obj.section_bytes(idx) else {
@@ -172,11 +153,7 @@ impl CandidateIds {
     #[inline]
     fn get(&self, section: InputSectionId) -> Option<CandidateId> {
         let start = *self.starts.get(section.file().index())?;
-        let end = self
-            .starts
-            .get(section.file().index() + 1)
-            .copied()
-            .unwrap_or(self.ids.len());
+        let end = self.starts.get(section.file().index() + 1).copied().unwrap_or(self.ids.len());
         let slot = start + section.section().index();
         (slot < end)
             .then(|| self.ids[slot])
@@ -226,15 +203,10 @@ pub fn collect_candidates<'link>(
         .par_iter()
         .enumerate()
         .map(|(fi, obj)| {
-            let mut scan = FileScan {
-                candidates: Vec::new(),
-                lsda: (FxHashMap::default(), false),
-                eh_frames: Vec::new(),
-            };
-            let is_significant = |si: usize| {
-                significant
-                    .is_some_and(|set| set.contains(InputSectionId::from_usize_unchecked(fi, si)))
-            };
+            let mut scan =
+                FileScan { candidates: Vec::new(), lsda: (FxHashMap::default(), false), eh_frames: Vec::new() };
+            let is_significant =
+                |si: usize| significant.is_some_and(|set| set.contains(InputSectionId::from_usize_unchecked(fi, si)));
             let dead = discarded[fi].as_deref();
             for (si, s) in obj.sections.iter().enumerate() {
                 // Symbol, string, relocation, group and addrsig tables are
@@ -246,18 +218,13 @@ pub fn collect_candidates<'link>(
                 }
                 let name = obj.section_name(s);
                 if let Some(suffix) = name.strip_prefix(b".gcc_except_table.") {
-                    scan.lsda
-                        .0
-                        .insert(suffix, SectionId::from_usize_unchecked(si));
+                    scan.lsda.0.insert(suffix, SectionId::from_usize_unchecked(si));
                     continue;
                 } else if name == b".gcc_except_table" {
                     scan.lsda.1 = true;
                     continue;
                 }
-                if name == b".eh_frame"
-                    && matches!(s.sh_type, SHT_PROGBITS | SHT_X86_64_UNWIND)
-                    && s.sh_size != 0
-                {
+                if name == b".eh_frame" && matches!(s.sh_type, SHT_PROGBITS | SHT_X86_64_UNWIND) && s.sh_size != 0 {
                     scan.eh_frames.push(SectionId::from_usize_unchecked(si));
                     continue;
                 }
@@ -333,34 +300,21 @@ pub fn collect_candidates<'link>(
         file_slots.push(head);
         rest = tail;
     }
-    file_slots
-        .into_par_iter()
-        .zip(&per_file)
-        .zip(&first_ids)
-        .for_each(|((slots, secs), &first)| {
-            for (offset, si) in secs.iter().enumerate() {
-                slots[si.index()] = (first + offset) as u32;
-            }
-        });
+    file_slots.into_par_iter().zip(&per_file).zip(&first_ids).for_each(|((slots, secs), &first)| {
+        for (offset, si) in secs.iter().enumerate() {
+            slots[si.index()] = (first + offset) as u32;
+        }
+    });
     let order = bald_parallel_write::par_flatten(
         per_file
             .into_par_iter()
             .enumerate()
             .map(|(fi, secs)| {
-                secs.into_iter()
-                    .map(|si| InputSectionId::new(FileId::from_usize_unchecked(fi), si))
-                    .collect()
+                secs.into_iter().map(|si| InputSectionId::new(FileId::from_usize_unchecked(fi), si)).collect()
             })
             .collect(),
     );
-    CandidateLocations {
-        ids: CandidateIds { starts, ids },
-        order,
-        counts,
-        fingerprints,
-        lsda_indexes,
-        eh_frames,
-    }
+    CandidateLocations { ids: CandidateIds { starts, ids }, order, counts, fingerprints, lsda_indexes, eh_frames }
 }
 
 /// `.gcc_except_table.<suffix>` sections map back to their matching
@@ -442,10 +396,7 @@ fn decode_section(tag: u64) -> InputSectionId {
 /// record: kind tag and value.
 fn resolve_global(context: &RelocationContext<'_>, id: usize) -> (u64, u64) {
     let global = (KIND_GLOBAL << KIND_SHIFT) | READY;
-    if context
-        .binding
-        .preemptible_definition(context.files, context.resolution, id)
-    {
+    if context.binding.preemptible_definition(context.files, context.resolution, id) {
         return (global, 0);
     }
     let Definition::Section(reference) = context.resolution.globals[id].def else {
@@ -490,17 +441,8 @@ fn global_target(context: &RelocationContext<'_>, id: usize, addend: u64) -> Tar
         (tag, value) = resolved;
     }
     match tag >> KIND_SHIFT & 3 {
-        KIND_CAND => Target::Cand(
-            CandidateId::from_usize_unchecked(tag as u32 as usize),
-            value.wrapping_add(addend),
-        ),
-        KIND_MERGE => merge_target(
-            context,
-            decode_section(tag),
-            value,
-            tag & IS_SECTION_SYMBOL != 0,
-            addend,
-        ),
+        KIND_CAND => Target::Cand(CandidateId::from_usize_unchecked(tag as u32 as usize), value.wrapping_add(addend)),
+        KIND_MERGE => merge_target(context, decode_section(tag), value, tag & IS_SECTION_SYMBOL != 0, addend),
         KIND_SECTION => Target::Section(decode_section(tag), value.wrapping_add(addend)),
         _ => Target::Global(id as u32, addend),
     }
@@ -522,13 +464,7 @@ fn slow_global_target(context: &RelocationContext<'_>, id: usize, addend: u64) -
     if let Some(candidate) = context.candidate_ids.get(target) {
         Target::Cand(candidate, symbol.st_value.wrapping_add(addend))
     } else if object.sections[section.index()].sh_flags & SHF_MERGE != 0 {
-        merge_target(
-            context,
-            target,
-            symbol.st_value,
-            symbol.sym_type() == STT_SECTION,
-            addend,
-        )
+        merge_target(context, target, symbol.st_value, symbol.sym_type() == STT_SECTION, addend)
     } else {
         Target::Section(target, symbol.st_value.wrapping_add(addend))
     }
@@ -555,11 +491,8 @@ pub fn relocation_target(
             if matches!(
                 context.resolution.globals[id.index()].def,
                 Definition::Dynamic { .. } | Definition::WeakUndef | Definition::DeferredUndef
-            ) || context.binding.preemptible_definition(
-                context.files,
-                context.resolution,
-                id.index(),
-            ) {
+            ) || context.binding.preemptible_definition(context.files, context.resolution, id.index())
+            {
                 return Some(Target::Global(id.get(), addend));
             }
         }
@@ -574,18 +507,12 @@ pub fn relocation_target(
     }
     // Slot-address arithmetic applies the addend to the slot, not its
     // contents. Keep its input symbol identity even for aliases in one section.
-    if symbol.sym_type() == STT_GNU_IFUNC
-        || indirect::slot_identity(context.arch, obj, section, rela)
-    {
+    if symbol.sym_type() == STT_GNU_IFUNC || indirect::slot_identity(context.arch, obj, section, rela) {
         return Some(if symbol_index >= obj.first_global {
-            let global =
-                context.resolution.file_globals[file.index()][symbol_index - obj.first_global];
+            let global = context.resolution.file_globals[file.index()][symbol_index - obj.first_global];
             Target::Global(global.get(), addend)
         } else {
-            Target::Indirect(
-                InputSymbolId::new(file, SymbolId::from_u32(rela.sym())),
-                addend,
-            )
+            Target::Indirect(InputSymbolId::new(file, SymbolId::from_u32(rela.sym())), addend)
         });
     }
     if symbol_index >= obj.first_global {
@@ -599,13 +526,9 @@ pub fn relocation_target(
     let value = symbol.st_value;
     Some(match context.candidate_ids.get(target) {
         Some(candidate) => Target::Cand(candidate, value.wrapping_add(addend)),
-        None if obj.sections[section.index()].sh_flags & SHF_MERGE != 0 => merge_target(
-            context,
-            target,
-            value,
-            symbol.sym_type() == STT_SECTION,
-            addend,
-        ),
+        None if obj.sections[section.index()].sh_flags & SHF_MERGE != 0 => {
+            merge_target(context, target, value, symbol.sym_type() == STT_SECTION, addend)
+        }
         None => Target::Section(target, value.wrapping_add(addend)),
     })
 }
@@ -621,9 +544,7 @@ fn merge_target(
     addend: u64,
 ) -> Target {
     if is_section {
-        context
-            .merges
-            .target(section, value.wrapping_add(addend), 0)
+        context.merges.target(section, value.wrapping_add(addend), 0)
     } else {
         context.merges.target(section, value, addend)
     }
@@ -668,14 +589,7 @@ fn hash_stream<const PRICED: bool>(
     // The fingerprint covers length, unchanged bytes, offsets and types.
     // Preserved instruction bits and exact relocation targets still join
     // the seed below; equality/refinement remain authoritative.
-    *seed = h(
-        *seed,
-        if PRICED {
-            fingerprint
-        } else {
-            bytes.len() as u64
-        },
-    );
+    *seed = h(*seed, if PRICED { fingerprint } else { bytes.len() as u64 });
     let mut position = 0usize;
     targets.reserve(relas.len());
     for rela in relas {
@@ -700,10 +614,7 @@ fn hash_stream<const PRICED: bool>(
 
 /// Hash one CFI record; `visit` gives each of its relocations a value to
 /// hash beyond the field's offset, type and preserved bits.
-#[expect(
-    clippy::too_many_arguments,
-    reason = "the record's extent and its relocation visitor stay explicit"
-)]
+#[expect(clippy::too_many_arguments, reason = "the record's extent and its relocation visitor stay explicit")]
 fn hash_cfi_record(
     seed: &mut u64,
     bytes: &[u8],
@@ -735,18 +646,11 @@ fn hash_cfi_record(
         hash_range(position, relocation_offset, seed);
         *seed = h(*seed, (relocation_offset - start) as u64);
         *seed = h(*seed, rela.rtype() as u64);
-        *seed = h(
-            *seed,
-            preserved(arch, rela.rtype(), bytes, relocation_offset),
-        );
+        *seed = h(*seed, preserved(arch, rela.rtype(), bytes, relocation_offset));
         *seed = h(*seed, visit(&rela)?);
         position = position.max(relocation_offset + field(arch, rela.rtype()).0);
     }
-    let end = if is_fde {
-        fde_identity_end(bytes, position.max(start + 8), end)
-    } else {
-        end
-    };
+    let end = if is_fde { fde_identity_end(bytes, position.max(start + 8), end) } else { end };
     hash_range(position, end, seed);
     Some(())
 }
@@ -778,9 +682,7 @@ fn hash_cfi(
     // the section in the object that owns it.
     let is_exception_table = |section: InputSectionId| {
         let owner = &context.files[section.file().index()];
-        owner
-            .section_name(&owner.sections[section.section().index()])
-            .starts_with(b".gcc_except_table")
+        owner.section_name(&owner.sections[section.section().index()]).starts_with(b".gcc_except_table")
     };
     for fde in fdes {
         let bytes = obj.section_bytes(fde.eh_shndx.index()).ok()?;
@@ -819,11 +721,7 @@ fn hash_cfi(
     Some(lsda)
 }
 
-pub fn build_candidate(
-    context: &CandidateContext<'_>,
-    section: InputSectionId,
-    fingerprint: u64,
-) -> Option<Cand> {
+pub fn build_candidate(context: &CandidateContext<'_>, section: InputSectionId, fingerprint: u64) -> Option<Cand> {
     let relocations = &context.relocations;
     let file = section.file();
     let input = section.section();
@@ -840,23 +738,9 @@ pub fn build_candidate(
     let mut fdes = fde_index.span(input);
     let mut seed = h(0xB0_1D, 0);
     // LLD keeps distinct input flags, including GNU_RETAIN, in separate classes.
-    seed = h(
-        seed,
-        section_header.sh_flags & !(bald_elf_types::SHF_GROUP | bald_elf_types::SHF_INFO_LINK),
-    );
-    let mut targets = TargetBuilder::with_capacity(
-        obj.relocation_count(input.index()),
-        relocations.target_context,
-    );
-    hash_relocation_stream(
-        relocations,
-        file,
-        obj,
-        input,
-        fingerprint,
-        &mut seed,
-        &mut targets,
-    )?;
+    seed = h(seed, section_header.sh_flags & !(bald_elf_types::SHF_GROUP | bald_elf_types::SHF_INFO_LINK));
+    let mut targets = TargetBuilder::with_capacity(obj.relocation_count(input.index()), relocations.target_context);
+    hash_relocation_stream(relocations, file, obj, input, fingerprint, &mut seed, &mut targets)?;
     let find_lsda = !lsdas.is_empty() || *has_bare_lsda;
     let lsda = if relocations.binding.lld {
         // LLD excludes an FDE whose CIE advertises an LSDA, regardless of
@@ -872,15 +756,7 @@ pub fn build_candidate(
         fdes = 0..0;
         None
     } else {
-        hash_cfi(
-            relocations,
-            section,
-            lsda,
-            find_lsda,
-            (fde_index, fde_index.records(&fdes)),
-            &mut seed,
-            &mut targets,
-        )?
+        hash_cfi(relocations, section, lsda, find_lsda, (fde_index, fde_index.records(&fdes)), &mut seed, &mut targets)?
     };
     if let Some(lsda) = lsda {
         hash_relocation_stream(relocations, file, obj, lsda, 0, &mut seed, &mut targets)?;
@@ -890,11 +766,5 @@ pub fn build_candidate(
     for target in targets.iter() {
         seed = h(seed, target.seed(relocations.target_context));
     }
-    Some(Cand {
-        section,
-        lsda,
-        fdes,
-        seed,
-        targets: targets.into_vec(),
-    })
+    Some(Cand { section, lsda, fdes, seed, targets: targets.into_vec() })
 }

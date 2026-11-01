@@ -52,11 +52,8 @@ mod tests {
     use super::{scalar_hash, symbol_hash};
 
     fn serial(name: &[u8]) -> u32 {
-        name.iter().fold(0u32, |r, &c| {
-            r.wrapping_mul(67)
-                .wrapping_add(u32::from(c.to_ascii_lowercase()))
-                .wrapping_sub(113)
-        })
+        name.iter()
+            .fold(0u32, |r, &c| r.wrapping_mul(67).wrapping_add(u32::from(c.to_ascii_lowercase())).wrapping_sub(113))
     }
 
     #[test]
@@ -73,11 +70,7 @@ mod tests {
                 .collect();
             assert_eq!(symbol_hash(&name), serial(&name), "{name:?}");
         }
-        for name in [
-            &b"main"[..],
-            b"std::vector<int>::push_back",
-            b"ABCDEFGHijklmnop",
-        ] {
+        for name in [&b"main"[..], b"std::vector<int>::push_back", b"ABCDEFGHijklmnop"] {
             assert_eq!(symbol_hash(name), serial(name));
         }
     }
@@ -88,16 +81,8 @@ mod tests {
             for len in 0..513 {
                 let name = &data[start..start + len];
                 let expected = serial(name);
-                assert_eq!(
-                    scalar_hash(name),
-                    expected,
-                    "scalar start={start} len={len}"
-                );
-                assert_eq!(
-                    symbol_hash(name),
-                    expected,
-                    "dispatched start={start} len={len}"
-                );
+                assert_eq!(scalar_hash(name), expected, "scalar start={start} len={len}");
+                assert_eq!(symbol_hash(name), expected, "dispatched start={start} len={len}");
             }
         }
     }

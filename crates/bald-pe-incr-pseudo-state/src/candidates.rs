@@ -11,19 +11,10 @@ pub fn record<'n>(
 ) -> Option<Vec<u8>> {
     let pinned = pinned.collect::<std::collections::BTreeSet<_>>();
     let view = View::parse(bytes)?;
-    let mut aliases = view
-        .aliases()
-        .rows()
-        .map(|alias| (alias.source, alias))
-        .collect::<std::collections::BTreeMap<_, _>>();
+    let mut aliases =
+        view.aliases().rows().map(|alias| (alias.source, alias)).collect::<std::collections::BTreeMap<_, _>>();
     for (base, import, _) in candidates.clone() {
-        aliases.entry(base).or_insert(Alias {
-            source: base,
-            base,
-            import,
-            owned: false,
-            pinned: false,
-        });
+        aliases.entry(base).or_insert(Alias { source: base, base, import, owned: false, pinned: false });
     }
     for alias in aliases.values_mut() {
         alias.pinned = pinned.contains(&alias.source);
@@ -38,11 +29,7 @@ pub fn record<'n>(
 /// Active declarations keep the full resolver's original binding provenance.
 pub fn declarations(bytes: &[u8], pairs: impl Iterator<Item = (u128, u128)>) -> Option<Vec<u8>> {
     let view = View::parse(bytes)?;
-    let mut rows = view
-        .aliases()
-        .rows()
-        .map(|row| (row.source, row))
-        .collect::<std::collections::BTreeMap<_, _>>();
+    let mut rows = view.aliases().rows().map(|row| (row.source, row)).collect::<std::collections::BTreeMap<_, _>>();
     let mut changed = false;
     for (source, target) in pairs {
         if rows.contains_key(&source) {
@@ -51,16 +38,7 @@ pub fn declarations(bytes: &[u8], pairs: impl Iterator<Item = (u128, u128)>) -> 
         let Some(base) = view.aliases().get(target).filter(|a| a.source == a.base) else {
             continue;
         };
-        rows.insert(
-            source,
-            Alias {
-                source,
-                base: base.source,
-                import: base.import,
-                owned: false,
-                pinned: false,
-            },
-        );
+        rows.insert(source, Alias { source, base: base.source, import: base.import, owned: false, pinned: false });
         changed = true;
     }
     if !changed {

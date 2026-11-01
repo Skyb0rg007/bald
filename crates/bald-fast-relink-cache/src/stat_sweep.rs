@@ -15,34 +15,19 @@ pub(crate) fn sweep<'a, 'link>(
 ) -> Option<Vec<Candidate<'a, 'link>>> {
     // One statx per input dominates large null links, so large manifests use
     // the existing Rayon pool. Small lists stay serial to avoid wakeup cost.
-    let parallel = bald_performance_policy::fast_relink::PRODUCTION
-        .parallel_stat_sweep(manifest.files.len())
+    let parallel = bald_performance_policy::fast_relink::PRODUCTION.parallel_stat_sweep(manifest.files.len())
         && rayon::current_thread_index().is_some()
         && rayon::current_num_threads() > 1;
     let (verdicts, misses_ok): (Option<Vec<_>>, bool) = if parallel {
         use rayon::prelude::*;
         (
-            manifest
-                .files
-                .par_iter()
-                .map(|file| file_verdict(file, fixed, ordinary_elf))
-                .collect(),
-            manifest
-                .misses
-                .par_iter()
-                .all(|path| bald_input_file_name::absent(path)),
+            manifest.files.par_iter().map(|file| file_verdict(file, fixed, ordinary_elf)).collect(),
+            manifest.misses.par_iter().all(|path| bald_input_file_name::absent(path)),
         )
     } else {
         (
-            manifest
-                .files
-                .iter()
-                .map(|file| file_verdict(file, fixed, ordinary_elf))
-                .collect(),
-            manifest
-                .misses
-                .iter()
-                .all(|path| bald_input_file_name::absent(path)),
+            manifest.files.iter().map(|file| file_verdict(file, fixed, ordinary_elf)).collect(),
+            manifest.misses.iter().all(|path| bald_input_file_name::absent(path)),
         )
     };
     let verdicts = verdicts?;
@@ -55,11 +40,7 @@ pub(crate) fn sweep<'a, 'link>(
             .iter()
             .zip(verdicts)
             .filter_map(|(check, (verdict, observed))| match verdict {
-                FileVerdict::Candidate(kind) => Some(Candidate {
-                    check,
-                    kind,
-                    observed,
-                }),
+                FileVerdict::Candidate(kind) => Some(Candidate { check, kind, observed }),
                 FileVerdict::Unchanged => None,
             })
             .collect(),
@@ -124,17 +105,10 @@ fn file_verdict(
     #[cfg(windows)]
     let (identity, verdict) = if matches!(verdict, FileVerdict::Candidate(_)) {
         use bald_input_cache_io::stat_file;
-        let Some(opened) = std::fs::File::open(check.disk_path.as_ref())
-            .ok()
-            .and_then(|file| stat_file(&file))
-        else {
+        let Some(opened) = std::fs::File::open(check.disk_path.as_ref()).ok().and_then(|file| stat_file(&file)) else {
             return None;
         };
-        let kind = if opened.size != check.size {
-            CandidateKind::SizeChanged
-        } else {
-            CandidateKind::SameSize
-        };
+        let kind = if opened.size != check.size { CandidateKind::SizeChanged } else { CandidateKind::SameSize };
         (opened, FileVerdict::Candidate(kind))
     } else {
         (identity, verdict)
@@ -144,8 +118,6 @@ fn file_verdict(
 
 #[cold]
 fn directory_verdict(check: &FileCheck<'_>) -> Option<(FileVerdict, Option<MetadataIdentity>)> {
-    let listing =
-        bald_input_cache_notes::directory::read(std::path::Path::new(&*check.disk_path)).ok()?;
-    (!check.renamed && listing.hash != 0 && listing.hash == check.chash)
-        .then_some((FileVerdict::Unchanged, None))
+    let listing = bald_input_cache_notes::directory::read(std::path::Path::new(&*check.disk_path)).ok()?;
+    (!check.renamed && listing.hash != 0 && listing.hash == check.chash).then_some((FileVerdict::Unchanged, None))
 }

@@ -55,15 +55,15 @@ pub fn load_first<'arg>(
             continue;
         }
         let named = bald_script_text::native_path(name).map_err(anyhow::Error::msg)?;
-        let found =
-            std::iter::once(named.clone())
-                .chain(search.lib_dirs.iter().map(|dir| {
-                    bald_args_values::expand_sysroot_path(dir, search.sysroot).join(&named)
-                }))
-                .find(|path| bald_chroot::resolve(search.root, path).is_file());
-        let resolution = found
-            .as_deref()
-            .map_or(0, |path| fnv1a(path.as_os_str().as_encoded_bytes()) | 1);
+        let found = std::iter::once(named.clone())
+            .chain(
+                search
+                    .lib_dirs
+                    .iter()
+                    .map(|dir| bald_args_values::expand_sysroot_path(dir, search.sysroot).join(&named)),
+            )
+            .find(|path| bald_chroot::resolve(search.root, path).is_file());
+        let resolution = found.as_deref().map_or(0, |path| fnv1a(path.as_os_str().as_encoded_bytes()) | 1);
         *aux_hash = aux_hash.rotate_left(11) ^ fnv1a(name) ^ resolution;
         let path = found.unwrap_or_else(|| named.clone());
         selected.push(inputs.len() + added.len());
@@ -100,11 +100,7 @@ pub fn load_first<'arg>(
         };
     }
     let original = inputs.len();
-    let mut slots: Vec<_> = std::mem::take(inputs)
-        .into_iter()
-        .chain(added)
-        .map(Some)
-        .collect();
+    let mut slots: Vec<_> = std::mem::take(inputs).into_iter().chain(added).map(Some).collect();
     inputs.reserve(slots.len());
     for slot in &mut slots[..position.index] {
         inputs.push(slot.take().unwrap());
@@ -112,19 +108,10 @@ pub fn load_first<'arg>(
     for at in selected {
         inputs.push(slots[at].take().unwrap());
     }
-    inputs.extend(
-        slots[position.index..original]
-            .iter_mut()
-            .filter_map(Option::take),
-    );
+    inputs.extend(slots[position.index..original].iter_mut().filter_map(Option::take));
     Ok(())
 }
 
 fn marked_file(path: PathBuf) -> InputKind<'static> {
-    InputKind::ScriptFile(Box::new(ScriptFile {
-        registration: path.clone(),
-        path,
-        producer: false,
-        literal: true,
-    }))
+    InputKind::ScriptFile(Box::new(ScriptFile { registration: path.clone(), path, producer: false, literal: true }))
 }

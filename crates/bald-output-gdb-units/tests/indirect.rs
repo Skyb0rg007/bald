@@ -10,18 +10,8 @@ fn integer(out: &mut Vec<u8>, value: u64, width: usize, endian: Endian) {
 
 fn check(form: u8, depth: usize, ranges: bool, endian: Endian, dwarf64: bool) {
     let width = if dwarf64 { 8 } else { 4 };
-    let abbrev = vec![
-        1,
-        0x11,
-        0,
-        0x11,
-        1,
-        if ranges { 0x55 } else { 0x12 },
-        if depth == 0 { form } else { 0x16 },
-        0,
-        0,
-        0,
-    ];
+    let abbrev =
+        vec![1, 0x11, 0, 0x11, 1, if ranges { 0x55 } else { 0x12 }, if depth == 0 { form } else { 0x16 }, 0, 0, 0];
     let mut body = Vec::new();
     integer(&mut body, 5, 2, endian);
     body.extend_from_slice(&[1, 8]);
@@ -102,10 +92,7 @@ fn check(form: u8, depth: usize, ranges: bool, endian: Endian, dwarf64: bool) {
         let mut unit = unit;
         unit.end_offset -= 1;
         truncated.extend_from_slice(&info);
-        let sections = DebugSections {
-            info: &truncated,
-            ..sections
-        };
+        let sections = DebugSections { info: &truncated, ..sections };
         assert!(unit_ranges(&sections, &unit).is_err());
     }
 }

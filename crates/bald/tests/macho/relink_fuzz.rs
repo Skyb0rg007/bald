@@ -25,12 +25,7 @@ use bald_test_support_relink_program::program::{Dialect, Kind};
 const MAIN: &str = "int printf(const char *, ...);\n\
     int main(void) { printf(\"%08x\\n\", fuzz_check()); return 0; }\n";
 
-const FLAGS: &[&str] = &[
-    "--incremental",
-    "-dead_strip",
-    "-platform_version macos 14.0 14.0",
-    "-export_dynamic",
-];
+const FLAGS: &[&str] = &["--incremental", "-dead_strip", "-platform_version macos 14.0 14.0", "-export_dynamic"];
 
 const TBD: &str = "--- !tapi-tbd\ntbd-version: 4\ntargets: [ arm64-macos ]\n\
     install-name: '/usr/lib/libSystem.B.dylib'\ncurrent-version: 1319\n\
@@ -89,8 +84,7 @@ impl Format for Macho {
         if let Some(names) = spec.ordered_functions() {
             let text: String = names.iter().map(|n| format!("_{n}\n")).collect();
             let path = spec.aux.join("order.txt");
-            bald_test_support_base::fs::write_if_changed(&path, &text)
-                .map_err(|e| e.to_string())?;
+            bald_test_support_base::fs::write_if_changed(&path, &text).map_err(|e| e.to_string())?;
         }
         Ok(())
     }
@@ -102,43 +96,21 @@ impl Format for Macho {
         } else {
             command.env("BALD_CACHE", "0");
         }
-        let sdk = self
-            .sdk
-            .clone()
-            .unwrap_or_else(|| spec.aux.join("sdk").display().to_string());
+        let sdk = self.sdk.clone().unwrap_or_else(|| spec.aux.join("sdk").display().to_string());
         command
-            .args([
-                "--no-fork",
-                "--stats",
-                "-arch",
-                "arm64",
-                "-syslibroot",
-                &sdk,
-                "-lSystem",
-            ])
+            .args(["--no-fork", "--stats", "-arch", "arm64", "-syslibroot", &sdk, "-lSystem"])
             .args(spec.flags(FLAGS).iter().flat_map(|f| f.split(' ')));
         if spec.config.order.is_some() {
             command.arg("-order_file").arg(spec.aux.join("order.txt"));
         }
-        command
-            .arg("-o")
-            .arg(out.join("prog"))
-            .arg(spec.hub)
-            .args(spec.objects)
-            .args(spec.archive);
+        command.arg("-o").arg(out.join("prog")).arg(spec.hub).args(spec.objects).args(spec.archive);
         let mut run = LinkRun::default();
         run.run(&mut command);
         run.outputs.push("prog".into());
         run
     }
 
-    fn compare(
-        &self,
-        live: &Path,
-        scratch: &Path,
-        verdicts: &[&str],
-        spec: &Spec,
-    ) -> Result<Same, String> {
+    fn compare(&self, live: &Path, scratch: &Path, verdicts: &[&str], spec: &Spec) -> Result<Same, String> {
         let bytes = bytes_equal(live, scratch);
         let incremental = spec.flags(FLAGS).contains(&"--incremental");
         let patched = verdicts.iter().any(|v| *v == "patch" || *v == "diverged");
@@ -151,9 +123,7 @@ impl Format for Macho {
         let kept = |x: Vec<String>, y: &[String]| {
             let first = |line: &str| line.split([' ', ':', '+']).next().unwrap_or("").to_owned();
             let names: std::collections::BTreeSet<String> = y.iter().map(|l| first(l)).collect();
-            x.into_iter()
-                .filter(|l| !dead_strip || names.contains(&first(l)))
-                .collect()
+            x.into_iter().filter(|l| !dead_strip || names.contains(&first(l))).collect()
         };
         let (symbols, code) = (b.symbol_view(), b.code_view());
         let (exports, unwind) = (b.export_view(), b.unwind_view());
@@ -166,11 +136,7 @@ impl Format for Macho {
             ("unwind", kept(a.unwind_view(), &unwind), unwind),
         ] {
             if x != y {
-                let first = x
-                    .iter()
-                    .zip(&y)
-                    .position(|(p, q)| p != q)
-                    .unwrap_or(x.len().min(y.len()));
+                let first = x.iter().zip(&y).position(|(p, q)| p != q).unwrap_or(x.len().min(y.len()));
                 return Err(format!(
                     "{}: {what} differ from the scratch link symbolically at entry {first}:\n  live    {:?}\n  scratch {:?}",
                     live.display(),
@@ -233,9 +199,7 @@ fn trim_fill(words: &mut Vec<u32>) {
             || w & 0xffff_fc1f == 0xd61f_0000
             || w & 0xfc00_0000 == 0x1400_0000
     };
-    let fill = words
-        .windows(2)
-        .position(|pair| pair.iter().all(trap) || (leaves(pair[0]) && trap(&pair[1])));
+    let fill = words.windows(2).position(|pair| pair.iter().all(trap) || (leaves(pair[0]) && trap(&pair[1])));
     if let Some(at) = fill {
         // Keep a return or branch; cut from the first fill word.
         words.truncate(if trap(&words[at]) { at } else { at + 1 });
@@ -263,23 +227,12 @@ impl Image {
         let mut indirect = BTreeMap::new();
         for line in objdump(&["--macho", "--indirect-symbols"], path).lines() {
             let tokens: Vec<&str> = line.split_whitespace().collect();
-            if let (Some(address), Some(name)) =
-                (tokens.first().and_then(|t| hex(t)), tokens.last())
-            {
+            if let (Some(address), Some(name)) = (tokens.first().and_then(|t| hex(t)), tokens.last()) {
                 indirect.insert(address, (*name).to_owned());
             }
         }
-        let chained = load_commands(&data)
-            .iter()
-            .any(|c| c.cmd == LC_DYLD_CHAINED_FIXUPS);
-        Ok(Image {
-            path: path.to_owned(),
-            chained,
-            data,
-            sections,
-            symbols,
-            indirect,
-        })
+        let chained = load_commands(&data).iter().any(|c| c.cmd == LC_DYLD_CHAINED_FIXUPS);
+        Ok(Image { path: path.to_owned(), chained, data, sections, symbols, indirect })
     }
 
     /// Whether an indirect-table name is this image's own.
@@ -288,9 +241,7 @@ impl Image {
     }
 
     fn section_of(&self, address: u64) -> Option<&MachoSection> {
-        self.sections
-            .iter()
-            .find(|s| s.address <= address && address < s.address + s.size.max(1))
+        self.sections.iter().find(|s| s.address <= address && address < s.address + s.size.max(1))
     }
 
     fn bytes(&self, section: &MachoSection, address: u64, len: usize) -> Vec<u8> {
@@ -310,11 +261,7 @@ impl Image {
             return format!("{address:#x}");
         };
         // Literal pools are deduplicated and appended to: name by value.
-        if let Some(size) = section
-            .name
-            .strip_prefix("__literal")
-            .and_then(|n| n.parse().ok())
-        {
+        if let Some(size) = section.name.strip_prefix("__literal").and_then(|n| n.parse().ok()) {
             return format!("literal {:02x?}", self.bytes(section, address, size));
         }
         if section.name == "__cstring" {
@@ -350,21 +297,11 @@ impl Image {
         let mut functions: BTreeMap<String, Vec<String>> = BTreeMap::new();
         let texts = self.sections.iter().filter(|s| s.name == "__text");
         for text in texts {
-            let starts: Vec<(&u64, &String)> = self
-                .symbols
-                .range(text.address..text.address + text.size)
-                .collect();
+            let starts: Vec<(&u64, &String)> = self.symbols.range(text.address..text.address + text.size).collect();
             for (index, &(&start, name)) in starts.iter().enumerate() {
-                let end = starts
-                    .get(index + 1)
-                    .map_or(text.address + text.size, |n| *n.0);
+                let end = starts.get(index + 1).map_or(text.address + text.size, |n| *n.0);
                 let bytes = self.bytes(text, start, (end - start) as usize);
-                let mut words: Vec<u32> = bytes
-                    .as_chunks::<4>()
-                    .0
-                    .iter()
-                    .map(|c| u32::from_le_bytes(*c))
-                    .collect();
+                let mut words: Vec<u32> = bytes.as_chunks::<4>().0.iter().map(|c| u32::from_le_bytes(*c)).collect();
                 trim_fill(&mut words);
                 let mut state = Decoder::default();
                 let view = functions.entry((*name).clone()).or_default();
@@ -428,11 +365,7 @@ impl Image {
         if word & 0x3b00_0000 == 0x1800_0000 {
             let to = target(sign_extend((w >> 5) & 0x7ffff, 19) * 4);
             let kind = ["ldr32", "ldr64", "ldrsw", "prfm"][(w >> 30) as usize];
-            let kind = if word & 0x0400_0000 != 0 {
-                "vector"
-            } else {
-                kind
-            };
+            let kind = if word & 0x0400_0000 != 0 { "vector" } else { kind };
             return self.load(kind, rd, to, state);
         }
         if word & 0x3b00_0000 == 0x3900_0000
@@ -441,11 +374,7 @@ impl Image {
             let size = w >> 30;
             let opc = (w >> 22) & 3;
             let vector = word & 0x0400_0000 != 0;
-            let scale = if vector && size == 0 && opc & 2 != 0 {
-                4
-            } else {
-                size
-            };
+            let scale = if vector && size == 0 && opc & 2 != 0 { 4 } else { size };
             let to = base + (((w >> 10) & 0xfff) << scale);
             let kind = match (vector, size, opc) {
                 (false, 2, 1) => "ldr32",
@@ -467,11 +396,7 @@ impl Image {
         {
             // opc: 32/64-bit (and LDPSW), or S/D/Q registers.
             let opc = w >> 30;
-            let scale = if (w >> 26) & 1 == 1 {
-                2 + opc
-            } else {
-                2 + (opc >> 1)
-            };
+            let scale = if (w >> 26) & 1 == 1 { 2 + opc } else { 2 + (opc >> 1) };
             let to = base.wrapping_add_signed(sign_extend((w >> 15) & 0x7f, 7) << scale);
             if word & 0x0040_0000 != 0 {
                 state.set(rd, None, None);
@@ -505,10 +430,7 @@ impl Image {
     /// slot that holds a local address fills `rt` with that address.
     fn load(&self, kind: &str, rt: usize, from: u64, state: &mut Decoder) -> Option<String> {
         let section = self.section_of(from);
-        let local_slot = self
-            .indirect
-            .get(&from)
-            .is_some_and(|name| self.local(name))
+        let local_slot = self.indirect.get(&from).is_some_and(|name| self.local(name))
             || section.is_some_and(|s| s.name == "__thread_ptrs");
         if kind == "ldr64"
             && local_slot
@@ -519,11 +441,7 @@ impl Image {
             // offset format) its offset in the low 36 bits.
             let to = if self.chained {
                 let target = raw & 0xf_ffff_ffff;
-                if target >= 0x1_0000_0000 {
-                    target
-                } else {
-                    0x1_0000_0000 + target
-                }
+                if target >= 0x1_0000_0000 { target } else { 0x1_0000_0000 + target }
             } else {
                 raw
             };
@@ -538,8 +456,7 @@ impl Image {
 
     /// The model's globals, element by element.
     fn data_view(&self, spec: &Spec) -> Vec<String> {
-        let by_name: BTreeMap<&str, u64> =
-            self.symbols.iter().map(|(a, n)| (n.as_str(), *a)).collect();
+        let by_name: BTreeMap<&str, u64> = self.symbols.iter().map(|(a, n)| (n.as_str(), *a)).collect();
         let mut view = Vec::new();
         for unit in &spec.program.units {
             for global in &unit.globals {
@@ -560,13 +477,7 @@ impl Image {
 
     fn fixup_view(&self) -> Vec<String> {
         let mut text = String::new();
-        for flag in [
-            "--dyld-info",
-            "--bind",
-            "--weak-bind",
-            "--lazy-bind",
-            "--rebase",
-        ] {
+        for flag in ["--dyld-info", "--bind", "--weak-bind", "--lazy-bind", "--rebase"] {
             text.push_str(&objdump(&["--macho", flag], &self.path));
         }
         let mut view: Vec<String> = text
@@ -607,11 +518,7 @@ impl Image {
     }
 
     fn unwind_view(&self) -> Vec<String> {
-        let base = self
-            .sections
-            .iter()
-            .find(|s| s.segment == "__TEXT")
-            .map_or(0, |s| s.address & !0xffff_ffff);
+        let base = self.sections.iter().find(|s| s.segment == "__TEXT").map_or(0, |s| s.address & !0xffff_ffff);
         let mut view: Vec<String> = objdump(&["--macho", "--unwind-info"], &self.path)
             .lines()
             .filter_map(|line| {
@@ -678,19 +585,11 @@ fn symbolic_comparison_sees_a_misdirected_call() {
         .arg(path("a.o"))
         .output()
         .unwrap();
-    assert!(
-        link.status.success(),
-        "{}",
-        String::from_utf8_lossy(&link.stderr)
-    );
+    assert!(link.status.success(), "{}", String::from_utf8_lossy(&link.stderr));
     let mut bytes = std::fs::read(path("prog")).unwrap();
     let symbols = symbol_table(&bytes);
     let at = |name: &str| symbols.iter().find(|s| s.name == name).unwrap().n_value;
-    let text = macho_sections(&bytes)
-        .1
-        .into_iter()
-        .find(|s| s.name == "__text")
-        .unwrap();
+    let text = macho_sections(&bytes).1.into_iter().find(|s| s.name == "__text").unwrap();
     let offset = |address: u64| (address - text.address + u64::from(text.file_offset)) as usize;
     let call = (at("_main")..at("_main") + 64)
         .step_by(4)
@@ -700,14 +599,8 @@ fn symbolic_comparison_sees_a_misdirected_call() {
     let word = opcode | ((at("_g").wrapping_sub(call) >> 2) as u32 & 0x3ff_ffff);
     bytes[offset(call)..offset(call) + 4].copy_from_slice(&word.to_le_bytes());
     std::fs::write(path("misdirected"), bytes).unwrap();
-    let (good, bad) = (
-        Image::read(&path("prog")).unwrap(),
-        Image::read(&path("misdirected")).unwrap(),
-    );
-    assert_eq!(
-        good.code_view(),
-        Image::read(&path("prog")).unwrap().code_view()
-    );
+    let (good, bad) = (Image::read(&path("prog")).unwrap(), Image::read(&path("misdirected")).unwrap());
+    assert_eq!(good.code_view(), Image::read(&path("prog")).unwrap().code_view());
     assert_ne!(good.code_view(), bad.code_view());
 }
 

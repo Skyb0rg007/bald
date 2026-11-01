@@ -18,18 +18,9 @@ fn speculative_root_parse_errors_only_matter_for_selected_members() {
     }
     let first = t.obj("first.s", &first_source, &[]);
     let unused = t.obj("unused.s", ".data\n.globl bar\nbar: .quad missing\n", &[]);
-    let last = t.obj(
-        "last.s",
-        ".text\n.globl baz,bar\nbaz: ret\nbar: mov $60,%eax\n mov $37,%edi\n syscall\n",
-        &[],
-    );
+    let last = t.obj("last.s", ".text\n.globl baz,bar\nbaz: ret\nbar: mov $60,%eax\n mov $37,%edi\n syscall\n", &[]);
     for object in [&first, &unused] {
-        std::fs::OpenOptions::new()
-            .write(true)
-            .open(object)
-            .unwrap()
-            .set_len(8 << 20)
-            .unwrap();
+        std::fs::OpenOptions::new().write(true).open(object).unwrap().set_len(8 << 20).unwrap();
     }
     let archive = t.archive("providers.a", &[&first, &unused, &last], "crsT");
     // Leave the thin archive's symbol map and ELF summary readable, but
@@ -70,8 +61,5 @@ fn speculative_root_parse_errors_only_matter_for_selected_members() {
         .arg(&archive)
         .output()
         .unwrap();
-    assert!(
-        !required.status.success(),
-        "a selected malformed provider must still fail"
-    );
+    assert!(!required.status.success(), "a selected malformed provider must still fail");
 }

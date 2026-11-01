@@ -22,12 +22,7 @@ impl NameEntry<Vec<&[u8]>> for Entry {
         self.id
     }
 }
-fn add<'a>(
-    table: &mut HashTable<Entry>,
-    storage: &mut Vec<&'a [u8]>,
-    name: &'a [u8],
-    hash: u64,
-) -> usize {
+fn add<'a>(table: &mut HashTable<Entry>, storage: &mut Vec<&'a [u8]>, name: &'a [u8], hash: u64) -> usize {
     intern(table, storage, hash, name, |values, bytes, id| {
         values.push(bytes);
         Some(Entry { hash, id })
@@ -49,24 +44,11 @@ fn main() {
             name
         })
         .collect();
-    let hashes: Vec<_> = names
-        .iter()
-        .map(|name| {
-            if shape == "collisions" {
-                7
-            } else {
-                hash_bytes(name)
-            }
-        })
-        .collect();
+    let hashes: Vec<_> = names.iter().map(|name| if shape == "collisions" { 7 } else { hash_bytes(name) }).collect();
     let mut elapsed = Duration::ZERO;
     let mut identity = None;
     for _ in 0..iterations {
-        let mut table = if shape == "grow" {
-            HashTable::new()
-        } else {
-            HashTable::with_capacity(count)
-        };
+        let mut table = if shape == "grow" { HashTable::new() } else { HashTable::with_capacity(count) };
         let mut storage = Vec::with_capacity(count);
         if matches!(shape, "hits" | "full") {
             for (name, &hash) in names.iter().zip(&hashes) {
@@ -86,8 +68,5 @@ fn main() {
         black_box((table, storage));
     }
     let (unique, fingerprint) = identity.unwrap();
-    println!(
-        "{{\"ns\":{},\"unique\":{unique},\"fingerprint\":{fingerprint}}}",
-        elapsed.as_nanos()
-    );
+    println!("{{\"ns\":{},\"unique\":{unique},\"fingerprint\":{fingerprint}}}", elapsed.as_nanos());
 }

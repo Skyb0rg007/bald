@@ -8,20 +8,13 @@ use std::process::Command;
 fn dense_field_runs_patch_the_gap_and_refuse_paired_window_edits() {
     let temp = tempfile::tempdir().unwrap();
     let dir = temp.path();
-    compile_asm(
-        dir,
-        "x86_64-linux-gnu",
-        "entry",
-        ".text\n.globl entry\nentry: ret\n",
-    );
+    compile_asm(dir, "x86_64-linux-gnu", "entry", ".text\n.globl entry\nentry: ret\n");
     for (name, gap, tail) in [("base", 7, 1), ("body", 9, 2)] {
         compile_asm(
             dir,
             "x86_64-linux-gnu",
             name,
-            &format!(
-                ".data\n.rept 513\n.quad entry\n.endr\n.byte {gap}\n.quad entry\n.fill 1024,1,{tail}\n"
-            ),
+            &format!(".data\n.rept 513\n.quad entry\n.endr\n.byte {gap}\n.quad entry\n.fill 1024,1,{tail}\n"),
         );
     }
     let base = fs::read(dir.join("base.o")).unwrap();
@@ -29,18 +22,13 @@ fn dense_field_runs_patch_the_gap_and_refuse_paired_window_edits() {
     let (index, at) = (0..view.section_count())
         .find_map(|index| {
             let section = view.section(index)?;
-            (view.section_name(section)? == b".data")
-                .then(|| (index, section.file_range(base.len()).unwrap().start))
+            (view.section_name(section)? == b".data").then(|| (index, section.file_range(base.len()).unwrap().start))
         })
         .unwrap();
     let hash = fingerprint(&base).unwrap().secs[index].winhash;
     let retained = bald_input_fingerprint::fingerprint_for_patch(&base, &|_| false).unwrap();
     assert_eq!(
-        retained.patch_windows.unwrap()[index]
-            .view()
-            .iter()
-            .map(|w| (w.start, w.end))
-            .collect::<Vec<_>>(),
+        retained.patch_windows.unwrap()[index].view().iter().map(|w| (w.start, w.end)).collect::<Vec<_>>(),
         [(0, 4104), (4105, 4113)]
     );
     let mut gap = base.clone();
@@ -85,10 +73,7 @@ fn dense_field_runs_patch_the_gap_and_refuse_paired_window_edits() {
     body[at + 31] ^= 128;
     fs::write(dir.join("input.o"), body).unwrap();
     let declined = link(false);
-    assert!(
-        !declined.contains("patch-link") && !declined.contains("null-link"),
-        "{declined}"
-    );
+    assert!(!declined.contains("patch-link") && !declined.contains("null-link"), "{declined}");
     let output = fs::read(dir.join("out")).unwrap();
     link(true);
     assert_eq!(output, fs::read(dir.join("fresh")).unwrap());

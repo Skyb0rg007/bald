@@ -2,9 +2,7 @@
 
 use bald_test_support_base::bald_executable;
 use bald_test_support_base::elf_core::{TestDir, elf_x86_64_host, output_ok};
-use bald_test_support_base::elf_tools::{
-    available, clang_object, read_at_va, readelf_stdout, sym_addr,
-};
+use bald_test_support_base::elf_tools::{available, clang_object, read_at_va, readelf_stdout, sym_addr};
 use bald_test_support_elf::elf_debug::relr_places;
 use bald_test_support_lld::{Flavor, reference_lld_path};
 use std::path::Path;
@@ -24,20 +22,9 @@ fn weak_large_model_calls_use_the_plt_without_acquiring_a_canonical_address() {
         &[],
     );
     let library = t.path("provider.so");
-    output_ok(
-        Command::new("ld")
-            .arg("-shared")
-            .arg(&provider)
-            .arg("-o")
-            .arg(&library),
-        "link provider",
-    );
+    output_ok(Command::new("ld").arg("-shared").arg(&provider).arg("-o").arg(&library), "link provider");
     for literal in [false, true] {
-        let call = if literal {
-            "mov offset(%rip),%rax"
-        } else {
-            "movabs $hook@PLTOFF,%rax"
-        };
+        let call = if literal { "mov offset(%rip),%rax" } else { "movabs $hook@PLTOFF,%rax" };
         let object = t.obj(
             "consumer.s",
             &format!(
@@ -66,11 +53,7 @@ fn weak_large_model_calls_use_the_plt_without_acquiring_a_canonical_address() {
                         }
                         let image = t.path("consumer");
                         let mut command = Command::new(&linker);
-                        command.env("BALD_CACHE", "off").args([
-                            pie,
-                            "--dynamic-linker",
-                            "/lib64/ld-linux-x86-64.so.2",
-                        ]);
+                        command.env("BALD_CACHE", "off").args([pie, "--dynamic-linker", "/lib64/ld-linux-x86-64.so.2"]);
                         if linker == bald_executable() {
                             command.args(["--no-fork", threads]);
                         }
@@ -79,25 +62,15 @@ fn weak_large_model_calls_use_the_plt_without_acquiring_a_canonical_address() {
                             command.arg(&library);
                         }
                         output_ok(command.arg("-o").arg(&image), "link weak PLTOFF call");
-                        let output = Command::new(&image)
-                            .env("LD_PRELOAD", &library)
-                            .output()
-                            .unwrap();
+                        let output = Command::new(&image).env("LD_PRELOAD", &library).output().unwrap();
                         assert_eq!(
                             output.status.code(),
                             Some(0),
                             "{linker:?}/{literal}/{linked_provider}/{pie}/{threads}"
                         );
                         let symbols = readelf_stdout(&["--dyn-syms", "-W"], &image);
-                        let hook = symbols
-                            .lines()
-                            .find(|line| line.split_whitespace().last() == Some("hook"))
-                            .unwrap();
-                        assert_eq!(
-                            hook.split_whitespace().nth(1),
-                            Some("0000000000000000"),
-                            "{symbols}"
-                        );
+                        let hook = symbols.lines().find(|line| line.split_whitespace().last() == Some("hook")).unwrap();
+                        assert_eq!(hook.split_whitespace().nth(1), Some("0000000000000000"), "{symbols}");
                     }
                 }
             }
@@ -110,12 +83,8 @@ fn relative_records(image: &Path) -> Vec<(u64, u64)> {
         .lines()
         .filter_map(|line| {
             let fields: Vec<_> = line.split_whitespace().collect();
-            (fields.get(2) == Some(&"R_RISCV_RELATIVE")).then(|| {
-                (
-                    u64::from_str_radix(fields[0], 16).unwrap(),
-                    u64::from_str_radix(fields[3], 16).unwrap(),
-                )
-            })
+            (fields.get(2) == Some(&"R_RISCV_RELATIVE"))
+                .then(|| (u64::from_str_radix(fields[0], 16).unwrap(), u64::from_str_radix(fields[3], 16).unwrap()))
         })
         .collect()
 }
@@ -127,11 +96,8 @@ fn link_riscv(t: &TestDir, source: &str, check: impl Fn(&Path, bool, bool)) {
     }
     let object = clang_object(&t.path("input.s"), source, &["--target=riscv64-linux-gnu"]);
     // A shared object needs a dependency advertising glibc's RELR ABI.
-    let provider = clang_object(
-        &t.path("relr.s"),
-        ".data\n.globl marker\nmarker: .quad 0\n",
-        &["--target=riscv64-linux-gnu"],
-    );
+    let provider =
+        clang_object(&t.path("relr.s"), ".data\n.globl marker\nmarker: .quad 0\n", &["--target=riscv64-linux-gnu"]);
     let versions = t.path("relr.versions");
     std::fs::write(&versions, "GLIBC_ABI_DT_RELR { marker; };\n").unwrap();
     let library = t.path("relr.so");
@@ -154,9 +120,7 @@ fn link_riscv(t: &TestDir, source: &str, check: impl Fn(&Path, bool, bool)) {
                 for threads in ["--threads=1", "--threads=4"] {
                     let image = t.path("image");
                     let mut command = Command::new(&linker);
-                    command
-                        .env("BALD_CACHE", "off")
-                        .args([mode, "-Bsymbolic", "-z", "notext"]);
+                    command.env("BALD_CACHE", "off").args([mode, "-Bsymbolic", "-z", "notext"]);
                     if linker == bald_executable() {
                         command.args(["--no-fork", threads]);
                     }
@@ -169,10 +133,7 @@ fn link_riscv(t: &TestDir, source: &str, check: impl Fn(&Path, bool, bool)) {
                     if !relaxed {
                         command.arg("--no-relax");
                     }
-                    output_ok(
-                        command.arg(&object).arg("-o").arg(&image),
-                        "link relaxed dynamic relocations",
-                    );
+                    output_ok(command.arg(&object).arg("-o").arg(&image), "link relaxed dynamic relocations");
                     check(&image, packed, relaxed);
                 }
             }
@@ -201,42 +162,22 @@ fn symbolic_relocations_in_relaxed_code_follow_their_sites() {
     );
     let reference = reference_lld_path(Flavor::LdLld);
     let library = t.path("provider.so");
-    output_ok(
-        Command::new(&reference)
-            .arg("-shared")
-            .arg(&provider)
-            .arg("-o")
-            .arg(&library),
-        "link symbolic provider",
-    );
+    output_ok(Command::new(&reference).arg("-shared").arg(&provider).arg("-o").arg(&library), "link symbolic provider");
     let linker = bald_executable();
     for mode in ["-no-pie", "-pie", "-shared"] {
         for threads in ["--threads=1", "--threads=4"] {
             let image = t.path("consumer");
             let mut command = Command::new(&linker);
-            command
-                .env("BALD_CACHE", "off")
-                .args([mode, "-z", "notext"]);
+            command.env("BALD_CACHE", "off").args([mode, "-z", "notext"]);
             if linker == bald_executable() {
                 command.args(["--no-fork", threads]);
             }
-            output_ok(
-                command.arg(&object).arg(&library).arg("-o").arg(&image),
-                "link relaxed symbolic site",
-            );
+            output_ok(command.arg(&object).arg(&library).arg("-o").arg(&image), "link relaxed symbolic site");
             assert_eq!(sym_addr(&image, "pointer") - sym_addr(&image, "_start"), 8);
             let relocs = readelf_stdout(&["-rW"], &image);
-            let record: Vec<_> = relocs
-                .lines()
-                .find(|line| line.contains("R_RISCV_64"))
-                .unwrap()
-                .split_whitespace()
-                .collect();
-            assert_eq!(
-                u64::from_str_radix(record[0], 16).unwrap(),
-                sym_addr(&image, "pointer"),
-                "{relocs}"
-            );
+            let record: Vec<_> =
+                relocs.lines().find(|line| line.contains("R_RISCV_64")).unwrap().split_whitespace().collect();
+            assert_eq!(u64::from_str_radix(record[0], 16).unwrap(), sym_addr(&image, "pointer"), "{relocs}");
             assert_eq!(record.last(), Some(&"7"), "{relocs}");
         }
     }
@@ -254,16 +195,10 @@ fn relative_addends_follow_targets_in_relaxed_sections() {
         |image, packed, relaxed| {
             let pointer = sym_addr(image, "pointer");
             let target = sym_addr(image, "target");
-            assert_eq!(
-                target - sym_addr(image, "_start"),
-                if relaxed { 4 } else { 8 }
-            );
+            assert_eq!(target - sym_addr(image, "_start"), if relaxed { 4 } else { 8 });
             if packed {
                 assert_eq!(relr_places(image), [pointer]);
-                assert_eq!(
-                    u64::from_le_bytes(read_at_va(image, pointer, 8).try_into().unwrap()),
-                    target
-                );
+                assert_eq!(u64::from_le_bytes(read_at_va(image, pointer, 8).try_into().unwrap()), target);
             } else {
                 assert_eq!(relative_records(image), [(pointer, target)]);
             }
@@ -295,18 +230,11 @@ fn dynamic_relocation_sites_follow_deleted_instructions_and_recheck_relr_alignme
                     let pointer = sym_addr(image, "pointer");
                     let stable = sym_addr(image, "stable");
                     let target = sym_addr(image, "target");
-                    assert_eq!(
-                        target - sym_addr(image, "_start"),
-                        (calls * if relaxed { 4 } else { 8 }) as u64
-                    );
+                    assert_eq!(target - sym_addr(image, "_start"), (calls * if relaxed { 4 } else { 8 }) as u64);
                     let mut records = relative_records(image);
                     records.sort_unstable();
                     if packed {
-                        let mut expected = if stable_target == "target" {
-                            vec![stable]
-                        } else {
-                            vec![]
-                        };
+                        let mut expected = if stable_target == "target" { vec![stable] } else { vec![] };
                         if pointer.is_multiple_of(8) {
                             expected.push(pointer);
                         }
@@ -314,19 +242,9 @@ fn dynamic_relocation_sites_follow_deleted_instructions_and_recheck_relr_alignme
                         let mut places = relr_places(image);
                         places.sort_unstable();
                         assert_eq!(places, expected);
-                        assert_eq!(
-                            records,
-                            if pointer.is_multiple_of(8) {
-                                vec![]
-                            } else {
-                                vec![(pointer, target)]
-                            }
-                        );
+                        assert_eq!(records, if pointer.is_multiple_of(8) { vec![] } else { vec![(pointer, target)] });
                         for place in places {
-                            assert_eq!(
-                                u64::from_le_bytes(read_at_va(image, place, 8).try_into().unwrap()),
-                                target
-                            );
+                            assert_eq!(u64::from_le_bytes(read_at_va(image, place, 8).try_into().unwrap()), target);
                         }
                     } else {
                         let mut expected = vec![(pointer, target)];

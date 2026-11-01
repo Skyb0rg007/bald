@@ -34,9 +34,7 @@ pub fn anon_fd() -> Result<OwnedFd> {
 /// descriptor without requiring a filesystem extraction.
 pub fn claim_fd(name: &str, data: &[u8]) -> Result<OwnedFd> {
     if let Ok(file) = std::fs::File::open(bald_input_file_name::path(name).as_ref())
-        && file
-            .metadata()
-            .is_ok_and(|metadata| metadata.len() == data.len() as u64)
+        && file.metadata().is_ok_and(|metadata| metadata.len() == data.len() as u64)
     {
         return Ok(file.into());
     }
@@ -46,13 +44,7 @@ pub fn claim_fd(name: &str, data: &[u8]) -> Result<OwnedFd> {
     while written < data.len() {
         // SAFETY: `fd` is live, and the remaining slice is a valid readable
         // pointer/length pair for this synchronous write.
-        let n = unsafe {
-            libc::write(
-                fd.as_raw_fd(),
-                data[written..].as_ptr() as *const c_void,
-                data.len() - written,
-            )
-        };
+        let n = unsafe { libc::write(fd.as_raw_fd(), data[written..].as_ptr() as *const c_void, data.len() - written) };
         if n <= 0 {
             bail!("writing LTO input to memfd failed");
         }
@@ -77,9 +69,7 @@ pub fn anon_fd() -> Result<OwnedFd> {
     // left behind to clean up on any exit path.
     unsafe { libc::unlink(tmpl.as_ptr().cast()) };
     let flags = unsafe { libc::fcntl(fd.as_raw_fd(), libc::F_GETFD) };
-    if flags < 0
-        || unsafe { libc::fcntl(fd.as_raw_fd(), libc::F_SETFD, flags | libc::FD_CLOEXEC) } < 0
-    {
+    if flags < 0 || unsafe { libc::fcntl(fd.as_raw_fd(), libc::F_SETFD, flags | libc::FD_CLOEXEC) } < 0 {
         return Err(std::io::Error::last_os_error().into());
     }
     Ok(fd)
@@ -94,15 +84,10 @@ pub fn anon_fd() -> Result<OwnedFd> {
 pub fn raise_fd_limit() {
     static RAISED: std::sync::Once = std::sync::Once::new();
     RAISED.call_once(|| {
-        let mut limit = libc::rlimit {
-            rlim_cur: 0,
-            rlim_max: 0,
-        };
+        let mut limit = libc::rlimit { rlim_cur: 0, rlim_max: 0 };
         // SAFETY: `limit` is a valid, writable rlimit record for both calls.
         unsafe {
-            if libc::getrlimit(libc::RLIMIT_NOFILE, &mut limit) == 0
-                && limit.rlim_cur < limit.rlim_max
-            {
+            if libc::getrlimit(libc::RLIMIT_NOFILE, &mut limit) == 0 && limit.rlim_cur < limit.rlim_max {
                 limit.rlim_cur = limit.rlim_max;
                 libc::setrlimit(libc::RLIMIT_NOFILE, &limit);
             }
@@ -114,10 +99,7 @@ pub fn raise_fd_limit() {
 mod tests {
     #[test]
     fn raises_the_soft_descriptor_limit_to_the_hard_one() {
-        let mut limit = libc::rlimit {
-            rlim_cur: 0,
-            rlim_max: 0,
-        };
+        let mut limit = libc::rlimit { rlim_cur: 0, rlim_max: 0 };
         // SAFETY: `limit` is a valid, writable rlimit record for each call.
         unsafe {
             assert_eq!(libc::getrlimit(libc::RLIMIT_NOFILE, &mut limit), 0);

@@ -39,11 +39,7 @@ pub const fn plt_data_offset(index: u64, count: u64) -> u64 {
     let i = index - NUM_SMALL_PLT;
     let block = i / LARGE_BLOCK;
     let rest = count - NUM_SMALL_PLT - block * LARGE_BLOCK;
-    let stubs = if rest < LARGE_BLOCK {
-        rest
-    } else {
-        LARGE_BLOCK
-    };
+    let stubs = if rest < LARGE_BLOCK { rest } else { LARGE_BLOCK };
     0x10_0000 + block * LARGE_BLOCK * 32 + stubs * 24 + (i % LARGE_BLOCK) * 8
 }
 
@@ -62,10 +58,7 @@ mod tests {
         let count = NUM_SMALL_PLT + 200;
         assert_eq!(plt_data_offset(NUM_SMALL_PLT, count), 0x10_0000 + 160 * 24);
         // The short last block of 40.
-        assert_eq!(
-            plt_data_offset(NUM_SMALL_PLT + 161, count),
-            0x10_0000 + 5120 + 40 * 24 + 8
-        );
+        assert_eq!(plt_data_offset(NUM_SMALL_PLT + 161, count), 0x10_0000 + 5120 + 40 * 24 + 8);
         assert_eq!(plt_size(count), 0x10_0000 + 200 * 32);
         // The ldx reach: the first stub of a full block to its word.
         let reach = plt_data_offset(NUM_SMALL_PLT, count) - (0x10_0000 + 4);

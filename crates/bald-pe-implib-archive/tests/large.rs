@@ -9,10 +9,7 @@ fn large_export_archives_keep_a_complete_big_endian_index() {
         assert_eq!(&archive[..8], b"!<arch>\n");
         assert_eq!(&archive[8..24], b"/               ");
         let index = 8 + 60;
-        assert_eq!(
-            u32::from_be_bytes(archive[index..index + 4].try_into().unwrap()),
-            2
-        );
+        assert_eq!(u32::from_be_bytes(archive[index..index + 4].try_into().unwrap()), 2);
         for slot in [index + 4, index + 8] {
             let target = u32::from_be_bytes(archive[slot..slot + 4].try_into().unwrap()) as usize;
             assert_eq!(&archive[target..target + 12], b"exports.dll/");

@@ -4,9 +4,7 @@ use bald_macho_core::{Arch, Def, ImportRef};
 use bald_macho_ids::{InputSymbolId, ObjectId, SymbolId};
 use bald_macho_incr_place::place::Mini;
 use bald_macho_incr_state::StateView;
-use bald_macho_types::{
-    ARM64_RELOC_TLVP_LOAD_PAGE21, ARM64_RELOC_TLVP_LOAD_PAGEOFF12, X86_64_RELOC_TLV,
-};
+use bald_macho_types::{ARM64_RELOC_TLVP_LOAD_PAGE21, ARM64_RELOC_TLVP_LOAD_PAGEOFF12, X86_64_RELOC_TLV};
 use rustc_hash::{FxHashMap, FxHashSet};
 
 pub(super) fn allocate(mini: &mut Mini, state: &StateView<'_>) -> Result<Vec<NewSlots>, String> {
@@ -14,11 +12,7 @@ pub(super) fn allocate(mini: &mut Mini, state: &StateView<'_>) -> Result<Vec<New
     let mut seen = FxHashSet::default();
     for (oi, object) in mini.objects.iter().enumerate() {
         for (ai, atom) in object.sections.iter().enumerate() {
-            if mini
-                .placements
-                .get(bald_macho_ids::AtomId::from_indices_unchecked(oi, ai))
-                .is_none()
-            {
+            if mini.placements.get(bald_macho_ids::AtomId::from_indices_unchecked(oi, ai)).is_none() {
                 continue;
             }
             for r in &atom.relocs {
@@ -26,18 +20,10 @@ pub(super) fn allocate(mini: &mut Mini, state: &StateView<'_>) -> Result<Vec<New
                     continue;
                 }
                 let tlv = match mini.arch {
-                    Arch::Arm64 => matches!(
-                        r.r_type(),
-                        ARM64_RELOC_TLVP_LOAD_PAGE21 | ARM64_RELOC_TLVP_LOAD_PAGEOFF12
-                    ),
+                    Arch::Arm64 => matches!(r.r_type(), ARM64_RELOC_TLVP_LOAD_PAGE21 | ARM64_RELOC_TLVP_LOAD_PAGEOFF12),
                     Arch::X86_64 => r.r_type() == X86_64_RELOC_TLV,
                 };
-                if !tlv
-                    && !matches!(
-                        bald_macho_core::import_ref_kind(mini.arch, r.r_type()),
-                        Some(ImportRef::Got)
-                    )
-                {
+                if !tlv && !matches!(bald_macho_core::import_ref_kind(mini.arch, r.r_type()), Some(ImportRef::Got)) {
                     continue;
                 }
                 let si = r.symbolnum() as usize;
@@ -47,9 +33,7 @@ pub(super) fn allocate(mini: &mut Mini, state: &StateView<'_>) -> Result<Vec<New
                 if symbol.is_ext() || !(symbol.is_defined_sect() || symbol.is_absolute()) {
                     continue;
                 }
-                if mini.arch == Arch::X86_64
-                    && r.r_type() == bald_macho_types::X86_64_RELOC_GOT_LOAD
-                {
+                if mini.arch == Arch::X86_64 && r.r_type() == bald_macho_types::X86_64_RELOC_GOT_LOAD {
                     continue;
                 }
                 if seen.insert((oi, si, tlv)) {
@@ -61,15 +45,9 @@ pub(super) fn allocate(mini: &mut Mini, state: &StateView<'_>) -> Result<Vec<New
     if needed.is_empty() {
         return Ok(Vec::new());
     }
-    let owners: FxHashSet<u32> = needed
-        .iter()
-        .map(|&(oi, _, _)| mini.old[oi] as u32)
-        .collect();
+    let owners: FxHashSet<u32> = needed.iter().map(|&(oi, _, _)| mini.old[oi] as u32).collect();
     let mut old: FxHashMap<u32, Vec<u64>> = FxHashMap::default();
-    for slot in state
-        .local_symbol_slots()
-        .filter(|slot| owners.contains(&slot.object))
-    {
+    for slot in state.local_symbol_slots().filter(|slot| owners.contains(&slot.object)) {
         old.entry(slot.object).or_default().push(slot.slot);
     }
     let mut assigned: FxHashMap<(usize, usize), u64> = FxHashMap::default();
@@ -80,43 +58,26 @@ pub(super) fn allocate(mini: &mut Mini, state: &StateView<'_>) -> Result<Vec<New
         let owner = mini.old[oi] as u32;
         let rebased = !symbol.is_absolute();
         let def = if symbol.is_absolute() {
-            Def::Absolute {
-                value: symbol.n_value,
-            }
+            Def::Absolute { value: symbol.n_value }
         } else {
-            Def::Section {
-                obj: ObjectId::from_usize_unchecked(oi),
-                sect: object.sym_sect[si],
-                value: symbol.n_value,
-            }
+            Def::Section { obj: ObjectId::from_usize_unchecked(oi), sect: object.sym_sect[si], value: symbol.n_value }
         };
-        let target = bald_macho_reloc_target::final_addr(
-            &mini.out_secs,
-            &mini.placements,
-            &mini.objects,
-            def,
-        );
+        let target = bald_macho_reloc_target::final_addr(&mini.out_secs, &mini.placements, &mini.objects, def);
         let (slot, new_got, local_new) = if let Some(&slot) = assigned.get(&(oi, si)) {
             (slot, false, false)
         } else {
             let (slot, local_new) = match old.get_mut(&owner).and_then(|slots| slots.pop()) {
                 Some(slot) => (slot, false),
                 None => {
-                    let out = mini
-                        .out_secs
-                        .iter()
-                        .position(|out| out.sectname == "__got")
-                        .ok_or("the image has no __got")?;
+                    let out =
+                        mini.out_secs.iter().position(|out| out.sectname == "__got").ok_or("the image has no __got")?;
                     (take(mini, out, 8)?, true)
                 }
             };
             assigned.insert((oi, si), slot);
             (slot, true, local_new)
         };
-        let id = InputSymbolId::new(
-            ObjectId::from_usize_unchecked(oi),
-            SymbolId::from_usize_unchecked(si),
-        );
+        let id = InputSymbolId::new(ObjectId::from_usize_unchecked(oi), SymbolId::from_usize_unchecked(si));
         if tlv {
             mini.imports.tlv_symbol.insert(id, slot);
         } else {

@@ -3,9 +3,7 @@
 //! ELF end-to-end tests: relinks the cache must not patch or reuse.
 
 use bald_test_support_base::elf_core::{TestDir, output_ok, run};
-use bald_test_support_elf::elf_cache::{
-    FAST_A_ASM, FAST_START_ASM, assert_verdict, relink_verdict,
-};
+use bald_test_support_elf::elf_cache::{FAST_A_ASM, FAST_START_ASM, assert_verdict, relink_verdict};
 use bald_test_support_elf::elf_harness::{link_image, x86_64_host};
 use bald_test_support_relink::coarse_mount::CoarseMount;
 use std::process::Command;
@@ -17,10 +15,7 @@ const UNCACHED: &[(&str, &str)] = &[("BALD_CACHE", "0")];
 fn edit_value(t: &TestDir, old: u8, value: u8) {
     let object = t.path("a.o");
     let mut bytes = std::fs::read(&object).unwrap();
-    let imm = bytes
-        .windows(5)
-        .position(|w| w == [0xb8, old, 0, 0, 0])
-        .expect("movl $imm, %eax");
+    let imm = bytes.windows(5).position(|w| w == [0xb8, old, 0, 0, 0]).expect("movl $imm, %eax");
     bytes[imm + 1] = value;
     std::fs::write(&object, bytes).unwrap();
 }
@@ -50,20 +45,13 @@ fn converted_legacy_arrays_require_full_relinks_after_literal_edits() {
     assert_verdict(&output, "full");
     for value in [0x1122334455667788u64, 0x33445566778899aa] {
         let mut bytes = std::fs::read(&object).unwrap();
-        let at = bytes
-            .windows(8)
-            .position(|word| word == value.to_le_bytes())
-            .unwrap();
+        let at = bytes.windows(8).position(|word| word == value.to_le_bytes()).unwrap();
         bytes[at] ^= 1;
         std::fs::write(&object, bytes).unwrap();
         let (cached, output) = t.link(&["--no-fork", "--stats"]);
         assert_verdict(&output, "full");
         let fresh = link_image(&t, "fresh", &[], UNCACHED);
-        assert_eq!(
-            std::fs::read(cached).unwrap(),
-            fresh,
-            "legacy pointer order differs from a fresh link"
-        );
+        assert_eq!(std::fs::read(cached).unwrap(), fresh, "legacy pointer order differs from a fresh link");
     }
     let (_, output) = t.link(&["--no-fork", "--stats"]);
     assert_verdict(&output, "null");
@@ -104,14 +92,8 @@ fn relocatable_body_edits_patch_and_keep_build_ids_and_file_mode() {
                 );
                 assert_eq!(run(&final_image).status.code(), Some(i32::from(value)));
                 let fresh = link_image(&t, "fresh.o", &options, UNCACHED);
-                assert!(
-                    std::fs::read(&cached).unwrap() == fresh,
-                    "stale -r output: {id}"
-                );
-                assert_eq!(
-                    std::fs::metadata(cached).unwrap().permissions().mode() & 0o777,
-                    mode
-                );
+                assert!(std::fs::read(&cached).unwrap() == fresh, "stale -r output: {id}");
+                assert_eq!(std::fs::metadata(cached).unwrap().permissions().mode() & 0o777, mode);
                 let (_, out) = t.link(&args);
                 assert_verdict(&out, "null");
             }
@@ -133,11 +115,7 @@ fn patch_links_leave_hard_link_peers_alone() {
     let (exe, out) = t.link(&["--no-fork", "--stats"]);
     assert_verdict(&out, "full");
     assert_eq!(run(&exe).status.code(), Some(0x2b));
-    assert_eq!(
-        run(&peer).status.code(),
-        Some(0x2a),
-        "patched through a hard link"
-    );
+    assert_eq!(run(&peer).status.code(), Some(0x2a), "patched through a hard link");
 
     use std::os::unix::fs::PermissionsExt as _;
     let normal_mode = std::fs::metadata(&exe).unwrap().permissions().mode() & 0o777;
@@ -151,10 +129,7 @@ fn patch_links_leave_hard_link_peers_alone() {
     assert_verdict(&out, "full");
     assert_eq!(run(&exe).status.code(), Some(0x2c));
     let mode = std::fs::metadata(&exe).unwrap().permissions().mode() & 0o777;
-    assert_eq!(
-        mode, normal_mode,
-        "patched an output whose mode a full link replaces"
-    );
+    assert_eq!(mode, normal_mode, "patched an output whose mode a full link replaces");
     assert_ne!(before, std::fs::read(&exe).unwrap());
 }
 
@@ -223,12 +198,7 @@ fn null_and_patch_links_keep_side_reports() {
     let (_, out) = link();
     assert_verdict(&out, "patch");
     listed("patch");
-    for report in [
-        "--why-extract=",
-        "--print-archive-stats=",
-        "--print-symbol-counts=",
-        "--reproduce=",
-    ] {
+    for report in ["--why-extract=", "--print-archive-stats=", "--print-symbol-counts=", "--reproduce="] {
         let path = t.path("report");
         let arg = format!("{report}{}", path.display());
         let (_, out) = t.link(&["--no-fork", "--stats", &arg]);
@@ -274,10 +244,7 @@ fn patches_rolled_back_after_publication_leave_no_reusable_generation() {
         let (_, out) = t.link(&args);
         assert_verdict(&out, "full");
         assert_eq!(run(&exe).status.code(), Some(i32::from(value)));
-        assert_eq!(
-            std::fs::read(&exe).unwrap(),
-            link_image(&t, "fresh", &[], UNCACHED)
-        );
+        assert_eq!(std::fs::read(&exe).unwrap(), link_image(&t, "fresh", &[], UNCACHED));
         let (_, out) = t.link(&args);
         assert_verdict(&out, "null");
     }
@@ -295,17 +262,10 @@ fn archives_returning_to_earlier_contents_relink() {
     let mut t = TestDir::new();
     t.compile("start.s", FAST_START_ASM, &[]);
     let member = |t: &mut TestDir, value: u8| {
-        let object = t.obj(
-            "value.s",
-            &format!(".globl value\nvalue:\n movl ${value}, %eax\n ret\n"),
-            &[],
-        );
+        let object = t.obj("value.s", &format!(".globl value\nvalue:\n movl ${value}, %eax\n ret\n"), &[]);
         let _ = std::fs::remove_file(t.path("libvalue.a"));
         let archive = t.path("libvalue.a");
-        output_ok(
-            Command::new("ar").arg("rcs").arg(&archive).arg(&object),
-            "ar",
-        );
+        output_ok(Command::new("ar").arg("rcs").arg(&archive).arg(&object), "ar");
         std::thread::sleep(std::time::Duration::from_millis(20));
     };
     member(&mut t, 7);
@@ -335,11 +295,7 @@ fn symbol_list_file_edits_relink() {
         return;
     }
     for (option, before, after) in [
-        (
-            "--symbol-ordering-file",
-            "value\n_start\n",
-            "_start\nvalue\n",
-        ),
+        ("--symbol-ordering-file", "value\n_start\n", "_start\nvalue\n"),
         ("--retain-symbols-file", "value\n_start\n", "_start\n"),
     ] {
         let t = fast_objects();
@@ -352,10 +308,7 @@ fn symbol_list_file_edits_relink() {
         let (cached, out) = t.link(&args);
         assert_verdict(&out, "full");
         let fresh = link_image(&t, "fresh", &args[2..], UNCACHED);
-        assert!(
-            std::fs::read(cached).unwrap() == fresh,
-            "{option}: stale output"
-        );
+        assert!(std::fs::read(cached).unwrap() == fresh, "{option}: stale output");
     }
 }
 
@@ -398,10 +351,7 @@ fn assert_rename_relinks(t: &mut TestDir, args: &[&str], from: &str, to: &str) {
     let (cached, out) = t.link(&cached_args);
     assert_verdict(&out, "full");
     let fresh = link_image(t, "fresh", args, UNCACHED);
-    assert!(
-        std::fs::read(cached).unwrap() == fresh,
-        "{from:?} -> {to:?}"
-    );
+    assert!(std::fs::read(cached).unwrap() == fresh, "{from:?} -> {to:?}");
 }
 
 #[test]
@@ -426,21 +376,13 @@ fn renamed_inputs_whose_names_reach_the_output_relink() {
     // A linker script places sections by the name of their file.
     let mut t = fast_objects();
     let script = t.path("s.ld");
-    std::fs::write(
-        &script,
-        "SECTIONS { .mine : { *a.o(.data) } .text : { *(.text) } }\n",
-    )
-    .unwrap();
+    std::fs::write(&script, "SECTIONS { .mine : { *a.o(.data) } .text : { *(.text) } }\n").unwrap();
     assert_rename_relinks(&mut t, &["-T", script.to_str().unwrap()], "a.o", "b.o");
 
     // So does one read as an input file, which the options never see.
     let mut t = fast_objects();
     let script = t.path("i.ld");
-    std::fs::write(
-        &script,
-        "SECTIONS { .mine : { *a.o(.data*) } } INSERT AFTER .data;\n",
-    )
-    .unwrap();
+    std::fs::write(&script, "SECTIONS { .mine : { *a.o(.data*) } } INSERT AFTER .data;\n").unwrap();
     assert_rename_relinks(&mut t, &[script.to_str().unwrap()], "a.o", "b.o");
 
     // `.ctors` folds into `.init_array` except in crtbegin/crtend, whose
@@ -448,11 +390,7 @@ fn renamed_inputs_whose_names_reach_the_output_relink() {
     // set reroutes it.
     for (from, to) in [("legacy.o", "crtend.o"), ("crtend.o", "legacy.o")] {
         let mut t = fast_objects();
-        t.compile(
-            &from.replace(".o", ".s"),
-            ".section .ctors,\"aw\",@progbits\n.quad 0x1122334455667788\n",
-            &[],
-        );
+        t.compile(&from.replace(".o", ".s"), ".section .ctors,\"aw\",@progbits\n.quad 0x1122334455667788\n", &[]);
         assert_rename_relinks(&mut t, &[], from, to);
     }
 }
@@ -466,11 +404,7 @@ fn renaming_a_library_a_deplibs_request_names_relinks() {
         return;
     }
     let mut t = fast_objects();
-    t.compile(
-        "deps.s",
-        ".section .deplibs,\"MS\",@0x6fff4c04,1\n.asciz \"foo\"\n",
-        &[],
-    );
+    t.compile("deps.s", ".section .deplibs,\"MS\",@0x6fff4c04,1\n.asciz \"foo\"\n", &[]);
     let member = t.compile("x.s", ".globl x_value\nx_value: ret\n", &[]);
     t.objects.retain(|object| *object != member);
     let (from, to) = (t.path("libfoo.a"), t.path("libbar.a"));
@@ -483,10 +417,7 @@ fn renaming_a_library_a_deplibs_request_names_relinks() {
     *t.objects.last_mut().unwrap() = to;
     let (_, out) = t.link(&args);
     let stderr = String::from_utf8_lossy(&out.stderr);
-    assert!(
-        !out.status.success() && stderr.contains("cannot find -lfoo"),
-        "{stderr}"
-    );
+    assert!(!out.status.success() && stderr.contains("cannot find -lfoo"), "{stderr}");
 }
 
 #[test]
@@ -495,8 +426,7 @@ fn incremental_patches_keep_reordered_neighbours() {
         return;
     }
     // A replacing script supplies its own entry, just as with GNU ld.
-    let script =
-        "ENTRY(_start) SECTIONS { . = 0x400000 + SIZEOF_HEADERS; .code : { *(.text*) } }\n";
+    let script = "ENTRY(_start) SECTIONS { . = 0x400000 + SIZEOF_HEADERS; .code : { *(.text*) } }\n";
     for option in [
         "--sort-section=name",
         "--sort-section=alignment",
@@ -506,16 +436,8 @@ fn incremental_patches_keep_reordered_neighbours() {
         "-T",
     ] {
         let mut t = TestDir::new();
-        t.compile(
-            "a.s",
-            ".section .text.fa,\"ax\",@progbits\n.globl fa\nfa: movl $0x2a, %eax\nret\n",
-            &[],
-        );
-        t.compile(
-            "b.s",
-            ".section .text.fb,\"ax\",@progbits\n.globl fb\nfb: movl $1, %eax\nret\n",
-            &[],
-        );
+        t.compile("a.s", ".section .text.fa,\"ax\",@progbits\n.globl fa\nfa: movl $0x2a, %eax\nret\n", &[]);
+        t.compile("b.s", ".section .text.fb,\"ax\",@progbits\n.globl fb\nfb: movl $1, %eax\nret\n", &[]);
         t.compile(
             "start.s",
             ".section .text.start,\"ax\",@progbits\n.globl _start\n_start: call fa\n\
@@ -533,16 +455,9 @@ fn incremental_patches_keep_reordered_neighbours() {
         assert_eq!(run(&exe).status.code(), Some(0x2b), "{option}");
         edit_value(&t, 0x2a, 0x30);
         let (exe, out) = t.link(&args);
-        assert!(
-            out.status.success(),
-            "{}",
-            String::from_utf8_lossy(&out.stderr)
-        );
+        assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
         let fresh = link_image(&t, "fresh", &args[2..], UNCACHED);
-        assert!(
-            std::fs::read(&exe).unwrap() == fresh,
-            "{option}: patched neighbours"
-        );
+        assert!(std::fs::read(&exe).unwrap() == fresh, "{option}: patched neighbours");
         assert_eq!(run(&exe).status.code(), Some(0x31), "{option}");
     }
 }
@@ -563,23 +478,14 @@ fn same_size_same_mtime_rewrites_never_reuse_cached_tables() {
     };
     let one = t.obj("y1.s", &swap("aaa1", "aaa2"), &[]);
     let two = t.obj("y2.s", &swap("aaa2", "aaa1"), &[]);
-    t.compile(
-        "start.s",
-        ".globl _start\n_start: call aaa1\nmov %eax, %edi\nmov $60, %eax\nsyscall\n",
-        &[],
-    );
+    t.compile("start.s", ".globl _start\n_start: call aaa1\nmov %eax, %edi\nmov $60, %eax\nsyscall\n", &[]);
     let object = t.path("y.o");
     t.objects.push(object.clone());
     let mtime = std::time::SystemTime::UNIX_EPOCH + std::time::Duration::from_secs(1_000_000_000);
     // `cp -p`: rewrite in place, then put the old mtime back.
     let place = |from: &std::path::Path| {
         std::fs::write(&object, std::fs::read(from).unwrap()).unwrap();
-        std::fs::File::options()
-            .write(true)
-            .open(&object)
-            .unwrap()
-            .set_modified(mtime)
-            .unwrap();
+        std::fs::File::options().write(true).open(&object).unwrap().set_modified(mtime).unwrap();
     };
     place(&one);
     let (exe, out) = t.link(&["--no-fork", "--stats"]);
@@ -636,15 +542,8 @@ fn damaged_caches_are_ignored() {
             if edit {
                 edit_value(&t, 0x2b, 0x2a);
             }
-            assert!(
-                out.status.success(),
-                "byte {offset}: {}",
-                String::from_utf8_lossy(&out.stderr)
-            );
-            assert!(
-                std::fs::read(exe).unwrap() == *want,
-                "byte {offset} {args:?}"
-            );
+            assert!(out.status.success(), "byte {offset}: {}", String::from_utf8_lossy(&out.stderr));
+            assert!(std::fs::read(exe).unwrap() == *want, "byte {offset} {args:?}");
         }
     }
 }
@@ -684,8 +583,7 @@ fn damaged_input_notes_never_hide_an_edit() {
         damaged[offset] = byte.unwrap_or(damaged[offset] ^ 0x01);
         let file = std::fs::File::options().write(true).open(&cache).unwrap();
         let mtime = file.metadata().unwrap().modified().unwrap();
-        std::os::unix::fs::FileExt::write_all_at(&file, &damaged[offset..=offset], offset as u64)
-            .unwrap();
+        std::os::unix::fs::FileExt::write_all_at(&file, &damaged[offset..=offset], offset as u64).unwrap();
         file.set_modified(mtime).unwrap();
         drop(file);
         std::thread::sleep(std::time::Duration::from_millis(10));
@@ -722,10 +620,7 @@ fn output_edits_that_restore_the_mtime_relink() {
     drop(file);
     let (exe, out) = t.link(&["--no-fork", "--stats"]);
     assert_verdict(&out, "full");
-    assert!(
-        std::fs::read(&exe).unwrap() == reference,
-        "kept the edited output"
-    );
+    assert!(std::fs::read(&exe).unwrap() == reference, "kept the edited output");
     let (_, out) = t.link(&["--no-fork", "--stats"]);
     assert_verdict(&out, "null");
 }
@@ -745,17 +640,11 @@ fn output_edits_within_a_coarse_timestamp_tick_relink() {
         return;
     };
     for build_id in [None, Some("--build-id=md5"), Some("--build-id=0x1234abcd")] {
-        let mut t = TestDir {
-            dir: tempfile::tempdir_in(mount.path()).unwrap(),
-            objects: Vec::new(),
-        };
+        let mut t = TestDir { dir: tempfile::tempdir_in(mount.path()).unwrap(), objects: Vec::new() };
         t.compile("a.s", FAST_A_ASM, &[]);
         t.compile("start.s", FAST_START_ASM, &[]);
         let link = |t: &TestDir, want: &str| {
-            let args: Vec<&str> = ["--no-fork", "--stats"]
-                .into_iter()
-                .chain(build_id)
-                .collect();
+            let args: Vec<&str> = ["--no-fork", "--stats"].into_iter().chain(build_id).collect();
             let (exe, out) = t.link(&args);
             assert_eq!(relink_verdict(&out), want, "{build_id:?}");
             std::fs::read(exe).unwrap()
@@ -782,10 +671,7 @@ fn output_edits_within_a_coarse_timestamp_tick_relink() {
         // The patch's digest proves the output it patched.
         assert!(link(&t, "null") == patched);
         edit_output(&t);
-        assert!(
-            link(&t, "full") == patched,
-            "kept an edit after a patch link"
-        );
+        assert!(link(&t, "full") == patched, "kept an edit after a patch link");
         link(&t, "null");
     }
 }
@@ -808,15 +694,10 @@ fn output_edits_before_a_forked_teardown_relink() {
         };
         for build_id in [None, Some("--build-id")] {
             let case = format!("tick {tick}, {build_id:?}");
-            let mut t = TestDir {
-                dir: tempfile::tempdir_in(mount.path()).unwrap(),
-                objects: Vec::new(),
-            };
+            let mut t = TestDir { dir: tempfile::tempdir_in(mount.path()).unwrap(), objects: Vec::new() };
             t.compile("a.s", FAST_A_ASM, &[]);
             t.compile("start.s", FAST_START_ASM, &[]);
-            let args = |extra: &[&'static str]| -> Vec<&str> {
-                extra.iter().copied().chain(build_id).collect()
-            };
+            let args = |extra: &[&'static str]| -> Vec<&str> { extra.iter().copied().chain(build_id).collect() };
             // A forked link, the output it released, and that output edited
             // in place at its size before teardown records it.
             let forked_then_edited = |t: &TestDir| {
@@ -825,20 +706,14 @@ fn output_edits_before_a_forked_teardown_relink() {
                 let linked = std::fs::read(&exe).unwrap();
                 let last = linked.len() - 1;
                 let file = std::fs::File::options().write(true).open(&exe).unwrap();
-                std::os::unix::fs::FileExt::write_all_at(&file, &[linked[last] ^ 1], last as u64)
-                    .unwrap();
+                std::os::unix::fs::FileExt::write_all_at(&file, &[linked[last] ^ 1], last as u64).unwrap();
                 linked
             };
             let relink = |t: &TestDir, want: &str| {
                 // Past the forked link's teardown.
                 std::thread::sleep(std::time::Duration::from_millis(1500));
                 let (exe, out) = t.link(&args(&["--no-fork", "--stats"]));
-                assert_eq!(
-                    relink_verdict(&out),
-                    want,
-                    "{case}: {}",
-                    String::from_utf8_lossy(&out.stderr)
-                );
+                assert_eq!(relink_verdict(&out), want, "{case}: {}", String::from_utf8_lossy(&out.stderr));
                 std::fs::read(exe).unwrap()
             };
             // Untouched, the output a forked link released still null-links.
@@ -848,17 +723,11 @@ fn output_edits_before_a_forked_teardown_relink() {
             assert!(relink(&t, "null") == linked, "{case}");
             std::fs::remove_file(&exe).unwrap();
             let linked = forked_then_edited(&t);
-            assert!(
-                relink(&t, "full") == linked,
-                "kept the edited output: {case}"
-            );
+            assert!(relink(&t, "full") == linked, "kept the edited output: {case}");
             relink(&t, "null");
             edit_value(&t, 0x2a, 0x2b);
             let patched = forked_then_edited(&t);
-            assert!(
-                relink(&t, "full") == patched,
-                "kept an edit after a forked patch link: {case}"
-            );
+            assert!(relink(&t, "full") == patched, "kept an edit after a forked patch link: {case}");
             edit_value(&t, 0x2b, 0x2a);
         }
     }
@@ -896,10 +765,7 @@ fn a_crash_before_the_commit_marker_forces_a_full_link() {
     for coarse in [false, true] {
         let mut t = match (&mount, coarse) {
             (_, false) => TestDir::new(),
-            (Some(mount), true) => TestDir {
-                dir: tempfile::tempdir_in(mount.path()).unwrap(),
-                objects: Vec::new(),
-            },
+            (Some(mount), true) => TestDir { dir: tempfile::tempdir_in(mount.path()).unwrap(), objects: Vec::new() },
             (None, true) => continue,
         };
         t.compile("a.s", FAST_A_ASM, &[]);

@@ -9,30 +9,16 @@ fn main() {
     let count: usize = fields[0].parse().unwrap();
     let shape = fields[1];
     let iterations: usize = args[2].parse().unwrap();
-    let prefix = if shape == "long" {
-        "directory/".repeat(25)
-    } else {
-        "src/".to_owned()
-    };
-    let names: Vec<_> = (0..count)
-        .map(|i| {
-            (
-                format!("{prefix}module{i:08}.obj"),
-                format!("{prefix}object{i:08}.obj"),
-            )
-        })
-        .collect();
+    let prefix = if shape == "long" { "directory/".repeat(25) } else { "src/".to_owned() };
+    let names: Vec<_> =
+        (0..count).map(|i| (format!("{prefix}module{i:08}.obj"), format!("{prefix}object{i:08}.obj"))).collect();
     let sources: Vec<Vec<String>> = (0..count)
         .map(|i| match shape {
             "files" | "fileslong" => (0..32)
                 .map(|j| {
                     format!(
                         "{}src/unit{i:08}/header{j:03}.h",
-                        if shape == "fileslong" {
-                            "directory/".repeat(25)
-                        } else {
-                            String::new()
-                        }
+                        if shape == "fileslong" { "directory/".repeat(25) } else { String::new() }
                     )
                 })
                 .collect(),
@@ -40,11 +26,7 @@ fn main() {
                 .map(|j| {
                     format!(
                         "{}include/header{j:03}.h",
-                        if shape == "sharedlong" {
-                            "directory/".repeat(25)
-                        } else {
-                            String::new()
-                        }
+                        if shape == "sharedlong" { "directory/".repeat(25) } else { String::new() }
                     )
                 })
                 .collect(),
@@ -76,9 +58,7 @@ fn main() {
         old_fpo: Some(18),
     };
     let output = dbi_stream(0x8664, &modules, &extra).unwrap();
-    let fingerprint = output
-        .iter()
-        .fold(0u64, |h, &b| h.wrapping_mul(31).wrapping_add(u64::from(b)));
+    let fingerprint = output.iter().fold(0u64, |h, &b| h.wrapping_mul(31).wrapping_add(u64::from(b)));
     for _ in 0..3 {
         black_box(dbi_stream(0x8664, &modules, &extra).unwrap());
     }
@@ -86,8 +66,5 @@ fn main() {
     for _ in 0..iterations {
         black_box(dbi_stream(0x8664, black_box(&modules), &extra).unwrap());
     }
-    println!(
-        "case={case} iterations={iterations} fingerprint={fingerprint} ns={}",
-        start.elapsed().as_nanos()
-    );
+    println!("case={case} iterations={iterations} fingerprint={fingerprint} ns={}", start.elapsed().as_nanos());
 }

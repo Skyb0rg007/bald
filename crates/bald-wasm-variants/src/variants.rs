@@ -120,19 +120,13 @@ pub fn analyze(
                 if direct && !same_function_type(objects, p.ty, ty)? {
                     if p.definition.is_none() && !p.directly_called {
                         variants[primary].ty = ty;
-                    } else if let Some(index) = variants
-                        .iter()
-                        .position(|v| same_function_type(objects, v.ty, ty).unwrap_or(false))
+                    } else if let Some(index) =
+                        variants.iter().position(|v| same_function_type(objects, v.ty, ty).unwrap_or(false))
                     {
                         target = index;
                     } else {
                         target = variants.len();
-                        variants.push(Variant {
-                            ty,
-                            definition: None,
-                            directly_called: true,
-                            refs: vec![],
-                        });
+                        variants.push(Variant { ty, definition: None, directly_called: true, refs: vec![] });
                     }
                 }
                 if variants[primary].definition.is_none() {
@@ -140,13 +134,11 @@ pub fn analyze(
                 }
                 variants[target].refs.push(r);
             } else {
-                let mismatch = (p.definition.is_some() || p.directly_called)
-                    && !same_function_type(objects, p.ty, ty)?;
+                let mismatch = (p.definition.is_some() || p.directly_called) && !same_function_type(objects, p.ty, ty)?;
                 let mut target = primary;
                 if mismatch {
-                    if let Some(index) = variants
-                        .iter()
-                        .position(|v| same_function_type(objects, v.ty, ty).unwrap_or(false))
+                    if let Some(index) =
+                        variants.iter().position(|v| same_function_type(objects, v.ty, ty).unwrap_or(false))
                     {
                         target = index;
                         if replace(objects, variants[primary].definition, r, opts, warnings)? {
@@ -154,12 +146,7 @@ pub fn analyze(
                         }
                     } else {
                         target = variants.len();
-                        variants.push(Variant {
-                            ty,
-                            definition: Some(r),
-                            directly_called: false,
-                            refs: vec![],
-                        });
+                        variants.push(Variant { ty, definition: Some(r), directly_called: false, refs: vec![] });
                     }
                     primary = target;
                 } else if replace(objects, p.definition, r, opts, warnings)? {
@@ -169,10 +156,7 @@ pub fn analyze(
                 variants[target].refs.push(r);
             }
         }
-        let winner = variants
-            .iter()
-            .position(|v| v.definition.is_some())
-            .expect("group has definitions");
+        let winner = variants.iter().position(|v| v.definition.is_some()).expect("group has definitions");
         result.insert(
             name.into(),
             Resolution {

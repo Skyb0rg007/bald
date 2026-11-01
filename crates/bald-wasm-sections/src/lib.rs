@@ -34,30 +34,13 @@ pub struct Sections<'a> {
 impl<'a> Sections<'a> {
     pub fn new(bytes: &'a [u8]) -> Result<Self> {
         let mut reader = Reader::new(bytes);
-        ensure!(
-            reader.take(8)? == b"\0asm\x01\0\0\0",
-            "expected a core WebAssembly module"
-        );
-        Ok(Self {
-            reader,
-            order: 0,
-            functions: 0,
-            bodies: 0,
-            data_count: None,
-            data_entries: 0,
-            done: false,
-        })
+        ensure!(reader.take(8)? == b"\0asm\x01\0\0\0", "expected a core WebAssembly module");
+        Ok(Self { reader, order: 0, functions: 0, bodies: 0, data_count: None, data_entries: 0, done: false })
     }
 
     fn finish(&self) -> Result<()> {
-        ensure!(
-            self.functions == self.bodies,
-            "function/code count mismatch"
-        );
-        ensure!(
-            self.data_count.is_none_or(|n| n == self.data_entries),
-            "data count mismatch"
-        );
+        ensure!(self.functions == self.bodies, "function/code count mismatch");
+        ensure!(self.data_count.is_none_or(|n| n == self.data_entries), "data count mismatch");
         Ok(())
     }
 
@@ -68,19 +51,10 @@ impl<'a> Sections<'a> {
         let offset = self.reader.pos;
         let data = self.reader.take(length)?;
         let mut content = Reader::new(data);
-        let mut section = Section {
-            id,
-            offset,
-            data,
-            count: None,
-            custom: None,
-        };
+        let mut section = Section { id, offset, data, count: None, custom: None };
         if id == 0 {
             let name = content.name_ref()?;
-            section.custom = Some(Custom {
-                name,
-                data: &data[content.pos..],
-            });
+            section.custom = Some(Custom { name, data: &data[content.pos..] });
             return Ok(section);
         }
         // Unknown sections are bounded but left to the consumer's format policy.
@@ -114,10 +88,7 @@ impl<'a> Sections<'a> {
             }
             11 => {
                 self.data_entries = count;
-                ensure!(
-                    self.data_count.is_none_or(|n| n == count),
-                    "data count mismatch"
-                );
+                ensure!(self.data_count.is_none_or(|n| n == count), "data count mismatch");
             }
             12 => {
                 self.data_count = Some(count);
@@ -139,14 +110,9 @@ impl<'a> Iterator for Sections<'a> {
         let offset = self.reader.pos;
         if self.reader.done() {
             self.done = true;
-            return self
-                .finish()
-                .err()
-                .map(|error| Err(error.context(format!("at offset {offset:#x}"))));
+            return self.finish().err().map(|error| Err(error.context(format!("at offset {offset:#x}"))));
         }
-        let result = self
-            .section()
-            .with_context(|| format!("at section offset {offset:#x}"));
+        let result = self.section().with_context(|| format!("at section offset {offset:#x}"));
         self.done = result.is_err();
         Some(result)
     }

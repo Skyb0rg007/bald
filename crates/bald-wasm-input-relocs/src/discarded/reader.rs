@@ -85,21 +85,7 @@ mod tests {
                 bytes.push(0);
             }
         }
-        for value in [
-            i32::MIN,
-            i32::MIN + 1,
-            -16385,
-            -129,
-            -128,
-            -65,
-            -64,
-            -1,
-            0,
-            63,
-            64,
-            128,
-            i32::MAX,
-        ] {
+        for value in [i32::MIN, i32::MIN + 1, -16385, -129, -128, -65, -64, -1, 0, 63, 64, 128, i32::MAX] {
             let mut bytes = Vec::new();
             bald_wasm_binary::binary::sint(&mut bytes, value);
             loop {

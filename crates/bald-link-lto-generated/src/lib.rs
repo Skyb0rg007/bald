@@ -27,11 +27,7 @@ pub fn integrate_generated<'link>(
     library_options: LibraryOptions<'_>,
     (redirect_wrap, strong, gcc_objects): (&[String], &FxHashSet<&[u8]>, &FxHashSet<PathBuf>),
 ) -> Result<Vec<RawInput<'link>>> {
-    let GeneratedInputs {
-        objects,
-        libraries,
-        library_paths: extra_paths,
-    } = generated;
+    let GeneratedInputs { objects, libraries, library_paths: extra_paths } = generated;
     let storage = input_context.storage();
     let parse_generated = |(index, path): (usize, &PathBuf)| -> Result<RawInput<'link>> {
         let mut data = bald_input_load::mmap_host_input(input_context, path)
@@ -46,34 +42,22 @@ pub fn integrate_generated<'link>(
         {
             data = storage.retain(rewritten).as_slice();
         }
-        let name = storage
-            .retain(bald_input_file_name::of_path(path).into_owned())
-            .as_str();
+        let name = storage.retain(bald_input_file_name::of_path(path).into_owned()).as_str();
         let object = if output_kind.is_relocatable() {
             parse_relocatable_lto_object(storage, name, data)?
         } else {
             parse_object(storage, name, data)?
         };
         if let Some((output, names)) = report {
-            object.name = storage
-                .retain(names.generated(output, object, index, objects.len()))
-                .as_str();
+            object.name = storage.retain(names.generated(output, object, index, objects.len())).as_str();
         }
         Ok(RawInput::Object(object))
     };
     let generated: Vec<RawInput<'link>> =
         if bald_performance_policy::lto::PRODUCTION.parse_generated_in_parallel(objects.len()) {
-            objects
-                .par_iter()
-                .enumerate()
-                .map(parse_generated)
-                .collect::<Result<_>>()?
+            objects.par_iter().enumerate().map(parse_generated).collect::<Result<_>>()?
         } else {
-            objects
-                .iter()
-                .enumerate()
-                .map(parse_generated)
-                .collect::<Result<_>>()?
+            objects.iter().enumerate().map(parse_generated).collect::<Result<_>>()?
         };
     kept.splice(generated_at..generated_at, generated);
     input_context.forget_dependencies(&objects);
@@ -96,13 +80,7 @@ pub fn integrate_generated<'link>(
                 group: 0,
             })
             .collect::<Vec<_>>();
-        let added = expand_inputs(
-            input_context,
-            &inputs,
-            &library_dirs,
-            library_options.static_output,
-            &mut kept,
-        )?;
+        let added = expand_inputs(input_context, &inputs, &library_dirs, library_options.static_output, &mut kept)?;
         kept.extend(added);
     }
     Ok(kept)
@@ -126,17 +104,8 @@ impl ReportNames {
                 names.full = true;
                 continue;
             }
-            let module = bald_link_lto_plugin::module_name(
-                unit.name,
-                unit.archive_name_len,
-                unit.archive_offset,
-                lld,
-            );
-            let module = module
-                .rsplit(['/', '\\'])
-                .next()
-                .unwrap_or(&module)
-                .to_owned();
+            let module = bald_link_lto_plugin::module_name(unit.name, unit.archive_name_len, unit.archive_offset, lld);
+            let module = module.rsplit(['/', '\\']).next().unwrap_or(&module).to_owned();
             let index = names.modules.len();
             names.modules.push(module);
             for symbol in unit.syms.into_iter().flatten() {
@@ -144,8 +113,7 @@ impl ReportNames {
                     bald_input_types::LazySym::Def(name)
                     | bald_input_types::LazySym::StrongDef(name)
                     | bald_input_types::LazySym::Common(name) => name,
-                    bald_input_types::LazySym::StrongUndef(_)
-                    | bald_input_types::LazySym::WeakUndef(_) => continue,
+                    bald_input_types::LazySym::StrongUndef(_) | bald_input_types::LazySym::WeakUndef(_) => continue,
                 };
                 names.definitions.entry(name.to_vec()).or_insert(index);
             }
@@ -170,11 +138,7 @@ impl ReportNames {
                 "{}.lto.{}{}",
                 output.display(),
                 self.modules[module],
-                if self.modules[module].ends_with(')') {
-                    ".o"
-                } else {
-                    ""
-                }
+                if self.modules[module].ends_with(')') { ".o" } else { "" }
             )
         } else if self.full || count == 1 {
             format!("{}.lto.o", output.display())
@@ -193,11 +157,7 @@ pub fn version_definitions<'link>(
     if !enabled {
         return Vec::new();
     }
-    prevailing
-        .into_iter()
-        .flatten()
-        .map(|name| storage.retain(name.clone()).as_slice())
-        .collect()
+    prevailing.into_iter().flatten().map(|name| storage.retain(name.clone()).as_slice()).collect()
 }
 
 /// Archive selection must not erase known lazy definitions from version validation.
@@ -215,9 +175,7 @@ pub fn lazy_version_definitions<'link>(raw: &[RawInput<'link>], enabled: bool) -
             bald_input_types::LazySym::Def(name)
             | bald_input_types::LazySym::StrongDef(name)
             | bald_input_types::LazySym::Common(name) => Some(*name),
-            bald_input_types::LazySym::StrongUndef(_) | bald_input_types::LazySym::WeakUndef(_) => {
-                None
-            }
+            bald_input_types::LazySym::StrongUndef(_) | bald_input_types::LazySym::WeakUndef(_) => None,
         })
         .collect()
 }

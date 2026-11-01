@@ -50,52 +50,28 @@ pub fn order<'a>(
         let (source, name) = descriptor(item);
         let visits = prefixes
             .iter()
-            .filter(|(prefix, exact)| {
-                if *exact {
-                    name == prefix
-                } else {
-                    name.starts_with(prefix)
-                }
-            })
+            .filter(|(prefix, exact)| if *exact { name == prefix } else { name.starts_with(prefix) })
             .count();
         for _ in 0..visits {
             for (index, pattern) in spec.sections.iter().enumerate() {
                 if !pattern.matches(name)
-                    || spec
-                        .file
-                        .scopes()
-                        .is_some_and(|scope| !scope.section_matches(index, source))
+                    || spec.file.scopes().is_some_and(|scope| !scope.section_matches(index, source))
                 {
                     continue;
                 }
-                let kind = spec
-                    .pattern_sorts
-                    .get(index)
-                    .map_or(spec.sort, |&(kind, _)| kind);
+                let kind = spec.pattern_sorts.get(index).map_or(spec.sort, |&(kind, _)| kind);
                 let id = nodes.len();
-                nodes.push(Node {
-                    item,
-                    left: NONE,
-                    right: NONE,
-                });
+                nodes.push(Node { item, left: NONE, right: NONE });
                 if root == NONE {
                     root = id;
                     rightmost = id;
                     continue;
                 }
-                let mut parent = if kind == SortKind::None && !sorted_files {
-                    rightmost
-                } else {
-                    root
-                };
+                let mut parent = if kind == SortKind::None && !sorted_files { rightmost } else { root };
                 loop {
-                    let left = (kind != SortKind::None || sorted_files)
-                        && compare(kind, item, nodes[parent].item).is_lt();
-                    let slot = if left {
-                        &mut nodes[parent].left
-                    } else {
-                        &mut nodes[parent].right
-                    };
+                    let left =
+                        (kind != SortKind::None || sorted_files) && compare(kind, item, nodes[parent].item).is_lt();
+                    let slot = if left { &mut nodes[parent].left } else { &mut nodes[parent].right };
                     if *slot == NONE {
                         *slot = id;
                         if !left && parent == rightmost {

@@ -97,9 +97,9 @@ fn with_imports(source: &str) -> String {
         }
         function.push_str(line);
         if line.trim() == "a += fuzz_walk();" {
-            let hash = function.bytes().fold(0xcbf2_9ce4_8422_2325u64, |h, b| {
-                (h ^ u64::from(b)).wrapping_mul(0x100_0000_01b3)
-            });
+            let hash = function
+                .bytes()
+                .fold(0xcbf2_9ce4_8422_2325u64, |h, b| (h ^ u64::from(b)).wrapping_mul(0x100_0000_01b3));
             let picks: &[usize] = match hash % 10 {
                 0..=3 => &[],
                 4 => &[(hash >> 8) as usize % 3],
@@ -110,11 +110,7 @@ fn with_imports(source: &str) -> String {
             };
             for &pick in picks {
                 let (_, name, dllimport) = IMPORTS[pick];
-                let attribute = if dllimport {
-                    "__declspec(dllimport) "
-                } else {
-                    ""
-                };
+                let attribute = if dllimport { "__declspec(dllimport) " } else { "" };
                 declarations.insert(format!("{attribute}unsigned {name}(unsigned);\n"));
                 body.push_str(&format!("  a += {name}(a);\n"));
             }
@@ -136,14 +132,7 @@ impl Pe {
     fn new() -> Option<Self> {
         let probe = tempfile::tempdir().ok()?;
         let clang = Command::new("clang")
-            .args([
-                "--target=x86_64-pc-windows-msvc",
-                "-c",
-                "-x",
-                "c",
-                "-",
-                "-o",
-            ])
+            .args(["--target=x86_64-pc-windows-msvc", "-c", "-x", "c", "-", "-o"])
             .arg(probe.path().join("probe.obj"))
             .stdin(std::process::Stdio::null())
             .output()
@@ -200,26 +189,16 @@ impl Format for Pe {
 
     fn setup(&self, dir: &Path) -> Result<(), String> {
         let mut libraries = vec![
-            (
-                "kernel32",
-                "GetStdHandle\nWriteFile\nExitProcess\n".to_owned(),
-            ),
-            (
-                "ntdll",
-                "RtlCaptureStackBackTrace\nRtlLookupFunctionEntry\n".to_owned(),
-            ),
+            ("kernel32", "GetStdHandle\nWriteFile\nExitProcess\n".to_owned()),
+            ("ntdll", "RtlCaptureStackBackTrace\nRtlLookupFunctionEntry\n".to_owned()),
         ];
-        for dll in ["fuzzk", "fuzzn", "fuzzd"]
-            .into_iter()
-            .filter(|_| !self.wine)
-        {
+        for dll in ["fuzzk", "fuzzn", "fuzzd"].into_iter().filter(|_| !self.wine) {
             let names = IMPORTS.iter().filter(|i| i.0 == dll).map(|i| i.1);
             libraries.push((dll, names.map(|name| format!("{name}\n")).collect()));
         }
         for (dll, exports) in libraries {
             let def = dir.join(format!("aux/{dll}.def"));
-            std::fs::write(&def, format!("LIBRARY {dll}.dll\nEXPORTS\n{exports}"))
-                .map_err(|e| e.to_string())?;
+            std::fs::write(&def, format!("LIBRARY {dll}.dll\nEXPORTS\n{exports}")).map_err(|e| e.to_string())?;
             checked(
                 Command::new("llvm-dlltool")
                     .args(["-m", "i386:x86-64", "-d"])
@@ -251,13 +230,7 @@ impl Format for Pe {
     }
 
     fn archive(&self, archive: &Path, members: &[PathBuf]) -> Result<(), String> {
-        checked(
-            Command::new("llvm-lib")
-                .arg(format!("/out:{}", archive.display()))
-                .args(members),
-            60,
-        )
-        .map(drop)
+        checked(Command::new("llvm-lib").arg(format!("/out:{}", archive.display())).args(members), 60).map(drop)
     }
 
     fn link_flags(&self) -> &[&'static str] {
@@ -272,8 +245,7 @@ impl Format for Pe {
         if let Some(names) = spec.ordered_functions() {
             let path = spec.aux.join("order.txt");
             let text = names.join("\n") + "\n";
-            bald_test_support_base::fs::write_if_changed(&path, &text)
-                .map_err(|e| e.to_string())?;
+            bald_test_support_base::fs::write_if_changed(&path, &text).map_err(|e| e.to_string())?;
         }
         Ok(())
     }
@@ -292,9 +264,7 @@ impl Format for Pe {
             .args(spec.flags(FLAGS))
             .arg(format!("/out:{}", out.join("prog.exe").display()));
         if debug {
-            command
-                .arg(format!("/pdb:{}", out.join("prog.pdb").display()))
-                .arg("/pdbaltpath:prog.pdb");
+            command.arg(format!("/pdb:{}", out.join("prog.pdb").display())).arg("/pdbaltpath:prog.pdb");
         }
         if spec.config.order.is_some() {
             command.arg(format!("/order:@{}", spec.aux.join("order.txt").display()));
@@ -319,13 +289,7 @@ impl Format for Pe {
         run
     }
 
-    fn compare(
-        &self,
-        live: &Path,
-        scratch: &Path,
-        verdicts: &[&str],
-        _spec: &Spec,
-    ) -> Result<Same, String> {
+    fn compare(&self, live: &Path, scratch: &Path, verdicts: &[&str], _spec: &Spec) -> Result<Same, String> {
         let bytes = if live.extension().is_some_and(|e| e == "pdb") {
             pdb_equal(live, scratch)
         } else {
@@ -336,8 +300,7 @@ impl Format for Pe {
         // with a history lays sections out differently from a scratch one
         // (pe-incremental.md); within one layout, bytes must agree.
         let relaid = bytes.is_err()
-            && section_table(&live.with_extension("exe"))?
-                != section_table(&scratch.with_extension("exe"))?;
+            && section_table(&live.with_extension("exe"))? != section_table(&scratch.with_extension("exe"))?;
         if bytes.is_ok() || !(replaced || relaid) {
             return bytes.map(|()| Same::Bytes);
         }
@@ -372,11 +335,8 @@ impl Format for Pe {
 fn pdb_equal(live: &Path, scratch: &Path) -> Result<(), String> {
     let bytes = bytes_equal(live, scratch);
     if bytes.is_err() {
-        let read =
-            |path: &Path| std::fs::read(path).map_err(|e| format!("{}: {e}", path.display()));
-        if pdb_streams_without_invocation(&read(live)?)
-            == pdb_streams_without_invocation(&read(scratch)?)
-        {
+        let read = |path: &Path| std::fs::read(path).map_err(|e| format!("{}: {e}", path.display()));
+        if pdb_streams_without_invocation(&read(live)?) == pdb_streams_without_invocation(&read(scratch)?) {
             return Ok(());
         }
     }
@@ -406,17 +366,8 @@ struct PdbSummary {
 /// `line` with addresses (`0001:0040`), hexadecimal numbers (type indices)
 /// and the values of layout-dependent fields masked.
 fn mask(line: &str) -> String {
-    const FIELDS: &[&str] = &[
-        "end = ",
-        "parent = ",
-        "next = ",
-        "offset = ",
-        "module = ",
-        "length = ",
-        "rva = ",
-        "addr = ",
-        "size = ",
-    ];
+    const FIELDS: &[&str] =
+        &["end = ", "parent = ", "next = ", "offset = ", "module = ", "length = ", "rva = ", "addr = ", "size = "];
     let bytes = line.as_bytes();
     let mut out = String::new();
     let mut at = 0;
@@ -456,14 +407,7 @@ fn mask(line: &str) -> String {
 fn pdb_summary(pdb: &Path) -> Result<PdbSummary, String> {
     let text = checked(
         Command::new("llvm-pdbutil")
-            .args([
-                "dump",
-                "--modules",
-                "--symbols",
-                "--section-contribs",
-                "--globals",
-                "--publics",
-            ])
+            .args(["dump", "--modules", "--symbols", "--section-contribs", "--globals", "--publics"])
             .arg(pdb),
         120,
     )?;
@@ -477,18 +421,8 @@ fn pdb_summary(pdb: &Path) -> Result<PdbSummary, String> {
     let flush = |summary: &mut PdbSummary, record: &mut Option<(u8, String, String)>| {
         if let Some((kind, module, text)) = record.take() {
             match kind {
-                0 => summary
-                    .modules
-                    .entry(module)
-                    .or_default()
-                    .symbols
-                    .push(text),
-                1 => summary
-                    .modules
-                    .entry(module)
-                    .or_default()
-                    .contributions
-                    .push(text),
+                0 => summary.modules.entry(module).or_default().symbols.push(text),
+                1 => summary.modules.entry(module).or_default().contributions.push(text),
                 _ => summary.globals.push(text),
             }
         }
@@ -506,10 +440,7 @@ fn pdb_summary(pdb: &Path) -> Result<PdbSummary, String> {
         if t.is_empty() || t.starts_with("====") {
             continue;
         }
-        if matches!(
-            t,
-            "Modules" | "Symbols" | "Section Contributions" | "Global Symbols" | "Public Symbols"
-        ) {
+        if matches!(t, "Modules" | "Symbols" | "Section Contributions" | "Global Symbols" | "Public Symbols") {
             flush(&mut summary, &mut record);
             part = match t {
                 "Modules" => "modules",
@@ -534,9 +465,7 @@ fn pdb_summary(pdb: &Path) -> Result<PdbSummary, String> {
                 while summary.modules.contains_key(&name) {
                     name.push('+');
                 }
-                summary
-                    .modules
-                    .insert(name.clone(), ModuleRecords::default());
+                summary.modules.insert(name.clone(), ModuleRecords::default());
                 names.push(name);
             }
             "modules" if t.starts_with("Obj: ") => {
@@ -611,26 +540,13 @@ fn same_records(live: &PdbSummary, scratch: &PdbSummary) -> Result<(), String> {
         return Err(format!("publics missing: {missing:?}"));
     }
     if live.globals != scratch.globals {
-        let gone: Vec<_> = scratch
-            .globals
-            .iter()
-            .filter(|g| !live.globals.contains(g))
-            .collect();
-        let extra: Vec<_> = live
-            .globals
-            .iter()
-            .filter(|g| !scratch.globals.contains(g))
-            .collect();
+        let gone: Vec<_> = scratch.globals.iter().filter(|g| !live.globals.contains(g)).collect();
+        let extra: Vec<_> = live.globals.iter().filter(|g| !scratch.globals.contains(g)).collect();
         return Err(format!("globals differ: missing {gone:?}, extra {extra:?}"));
     }
     let contains = |big: &[String], small: &[String]| {
         let mut big = big.to_vec();
-        small.iter().all(|s| {
-            big.iter()
-                .position(|b| b == s)
-                .map(|i| big.remove(i))
-                .is_some()
-        })
+        small.iter().all(|s| big.iter().position(|b| b == s).map(|i| big.remove(i)).is_some())
     };
     let same = |name: &str, have: &ModuleRecords, want: &ModuleRecords| {
         if have.object != want.object {
@@ -640,11 +556,7 @@ fn same_records(live: &PdbSummary, scratch: &PdbSummary) -> Result<(), String> {
             let kept = |m: &ModuleRecords| -> Vec<String> {
                 m.symbols
                     .iter()
-                    .filter(|s| {
-                        !["S_ENVBLOCK", "S_COFFGROUP", "S_SECTION"]
-                            .iter()
-                            .any(|k| s.starts_with(k))
-                    })
+                    .filter(|s| !["S_ENVBLOCK", "S_COFFGROUP", "S_SECTION"].iter().any(|k| s.starts_with(k)))
                     .cloned()
                     .collect()
             };
@@ -668,10 +580,7 @@ fn same_records(live: &PdbSummary, scratch: &PdbSummary) -> Result<(), String> {
                 g
             };
             let sections = |m: &ModuleRecords| -> BTreeSet<String> {
-                m.contributions
-                    .iter()
-                    .map(|c| c.split(']').next().unwrap_or("").to_owned())
-                    .collect()
+                m.contributions.iter().map(|c| c.split(']').next().unwrap_or("").to_owned()).collect()
             };
             kept(have) == kept(want)
                 && contains(&groups(have), &groups(want))
@@ -687,10 +596,7 @@ fn same_records(live: &PdbSummary, scratch: &PdbSummary) -> Result<(), String> {
                 contributions: module
                     .contributions
                     .iter()
-                    .filter(|c| {
-                        c.split_once("] ")
-                            .is_none_or(|(_, rest)| rest.split(" |").next() != Some("0"))
-                    })
+                    .filter(|c| c.split_once("] ").is_none_or(|(_, rest)| rest.split(" |").next() != Some("0")))
                     .cloned()
                     .collect(),
                 ..module.clone()
@@ -704,16 +610,13 @@ fn same_records(live: &PdbSummary, scratch: &PdbSummary) -> Result<(), String> {
     let base = |name: &str| name.trim_end_matches('+').to_owned();
     let mut matched = BTreeSet::new();
     for (name, want) in &scratch.modules {
-        let candidates: Vec<(&String, &ModuleRecords)> = (live.modules.iter())
-            .filter(|(key, _)| base(key) == base(name) && !matched.contains(*key))
-            .collect();
+        let candidates: Vec<(&String, &ModuleRecords)> =
+            (live.modules.iter()).filter(|(key, _)| base(key) == base(name) && !matched.contains(*key)).collect();
         let Some(&(_, first)) = candidates.first() else {
             return Err(format!("module {name} missing"));
         };
         let Some(&(key, _)) = candidates.iter().find(|(_, have)| same(name, have, want)) else {
-            return Err(format!(
-                "module {name} differs:\nlive {first:#?}\nscratch {want:#?}"
-            ));
+            return Err(format!("module {name} differs:\nlive {first:#?}\nscratch {want:#?}"));
         };
         matched.insert(key.clone());
     }
@@ -723,16 +626,12 @@ fn same_records(live: &PdbSummary, scratch: &PdbSummary) -> Result<(), String> {
         }
         // A gone object is re-placed as one that defines nothing: its
         // module may keep contributions, all empty.
-        let empty = have.contributions.iter().all(|c| {
-            c.split_once("] ")
-                .is_some_and(|(_, rest)| rest.split(" |").next() == Some("0"))
-        }) && have.symbols.iter().all(|s| {
-            ["S_OBJNAME", "S_COMPILE3", "S_BUILDINFO"]
-                .iter()
-                .any(|k| s.starts_with(k))
-        });
-        let import =
-            name.starts_with("Import:") || live.modules.contains_key(&format!("Import:{name}"));
+        let empty = have
+            .contributions
+            .iter()
+            .all(|c| c.split_once("] ").is_some_and(|(_, rest)| rest.split(" |").next() == Some("0")))
+            && have.symbols.iter().all(|s| ["S_OBJNAME", "S_COMPILE3", "S_BUILDINFO"].iter().any(|k| s.starts_with(k)));
+        let import = name.starts_with("Import:") || live.modules.contains_key(&format!("Import:{name}"));
         if !empty && !import {
             return Err(format!("extra module {name}: {have:#?}"));
         }
@@ -741,18 +640,11 @@ fn same_records(live: &PdbSummary, scratch: &PdbSummary) -> Result<(), String> {
 }
 
 fn section_table(image: &Path) -> Result<Vec<String>, String> {
-    let text = checked(
-        Command::new("llvm-readobj").arg("--sections").arg(image),
-        60,
-    )?;
+    let text = checked(Command::new("llvm-readobj").arg("--sections").arg(image), 60)?;
     Ok(text
         .lines()
         .map(str::trim)
-        .filter(|l| {
-            ["Name:", "VirtualSize:", "VirtualAddress:", "RawDataSize:"]
-                .iter()
-                .any(|k| l.starts_with(k))
-        })
+        .filter(|l| ["Name:", "VirtualSize:", "VirtualAddress:", "RawDataSize:"].iter().any(|k| l.starts_with(k)))
         .map(str::to_owned)
         .collect())
 }

@@ -2,14 +2,7 @@
 use bald_elf_types::{SHF_ALLOC, SHF_COMPRESSED, SHF_EXECINSTR, SHF_MERGE, SHF_TLS, SHF_WRITE};
 use bald_layout_merge_types::OutputSection;
 #[inline]
-pub fn add(
-    osec: &mut OutputSection,
-    flags: u64,
-    entsize: u64,
-    machine: u16,
-    relocatable: bool,
-    lld: bool,
-) {
+pub fn add(osec: &mut OutputSection, flags: u64, entsize: u64, machine: u16, relocatable: bool, lld: bool) {
     // BFD copies private flags from the first contributor, including
     // empty sections; size is not a valid first-contributor test.
     let private = 0xfff0_0000;
@@ -24,17 +17,12 @@ pub fn add(
     }
     if relocatable || flags & SHF_MERGE != 0 || osec.entsize != 0 {
         let merge = SHF_MERGE | bald_elf_types::SHF_STRINGS;
-        let differs = osec.flags & merge != flags & merge
-            || (flags & SHF_MERGE != 0 && osec.entsize != entsize);
+        let differs = osec.flags & merge != flags & merge || (flags & SHF_MERGE != 0 && osec.entsize != entsize);
         if osec.size == 0 {
             (osec.flags, osec.entsize) = (osec.flags & !merge, 0);
         }
         osec.flags |= flags
-            & if relocatable {
-                !SHF_COMPRESSED & if preserve_private { !private } else { u64::MAX }
-            } else {
-                merge
-            };
+            & if relocatable { !SHF_COMPRESSED & if preserve_private { !private } else { u64::MAX } } else { merge };
         osec.entsize = osec.entsize.max(entsize);
         if osec.size != 0 && differs {
             (osec.flags, osec.entsize) = (osec.flags & !merge, 0);

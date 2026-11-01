@@ -62,12 +62,7 @@ pub fn discover<'a>(
     comdat_kept: &[Vec<bool>],
     selected: Option<&[Vec<bool>]>,
     folds: &FxHashMap<InputSectionRef, InputSectionRef>,
-    DiscoveryOptions {
-        guard_cf,
-        lld_link,
-        mingw_names,
-        ..
-    }: DiscoveryOptions,
+    DiscoveryOptions { guard_cf, lld_link, mingw_names, .. }: DiscoveryOptions,
 ) -> Discovered<'a> {
     let split = lld_link || mingw_names;
     // Classify contributions per object in parallel, then merge the handful of
@@ -95,10 +90,7 @@ pub fn discover<'a>(
                 // Traditional import members repeat these exact-width names.
                 // Their canonical name and complete sort key are already known.
                 let (cn, mut key) = if name.len() == 8 && name.starts_with(b".idata$") {
-                    (
-                        b".idata".as_slice(),
-                        u64::from_be_bytes(name.try_into().unwrap()),
-                    )
+                    (b".idata".as_slice(), u64::from_be_bytes(name.try_into().unwrap()))
                 } else if mingw_names {
                     let end = name
                         .iter()
@@ -107,8 +99,7 @@ pub fn discover<'a>(
                         .unwrap_or(name.len());
                     (&name[..end], bald_pe_section_order::name_key(name))
                 } else {
-                    gnu_placement(name, lld_link)
-                        .unwrap_or((canonical(name), bald_pe_section_order::name_key(name)))
+                    gnu_placement(name, lld_link).unwrap_or((canonical(name), bald_pe_section_order::name_key(name)))
                 };
                 // crtend's `.eh_frame` opens with the table's zero
                 // terminator: last, wherever its object falls among archive
@@ -148,13 +139,8 @@ pub fn discover<'a>(
                 }
                 let os = &mut outsecs[idx.index()];
                 os.chars |= chars;
-                let a = align_of_characteristics(sh.characteristics).max(
-                    if guard_cf && sh.characteristics & IMAGE_SCN_MEM_EXECUTE != 0 {
-                        16
-                    } else {
-                        1
-                    },
-                );
+                let a = align_of_characteristics(sh.characteristics)
+                    .max(if guard_cf && sh.characteristics & IMAGE_SCN_MEM_EXECUTE != 0 { 16 } else { 1 });
                 os.align = os.align.max(a);
                 pl[si] = Placement {
                     out: idx,
@@ -243,12 +229,7 @@ pub fn discover<'a>(
         contributions.extend(local);
     }
 
-    Discovered {
-        outsecs,
-        out_index,
-        placements,
-        contributions,
-    }
+    Discovered { outsecs, out_index, placements, contributions }
 }
 
 /// GNU ld's default PE script places sections GCC names in the ELF style:
@@ -263,9 +244,7 @@ fn gnu_placement(name: &[u8], lld_link: bool) -> Option<(&'static [u8], u64)> {
     const LAST: u64 = u64::MAX;
     let key = || bald_pe_section_order::name_key(name);
     let prefixed = |prefix: &[u8]| name.starts_with(prefix);
-    if lld_link
-        && (prefixed(b".gcc_except_table") || matches!(name, b".gcc_exc" | b".data2" | b".jcr"))
-    {
+    if lld_link && (prefixed(b".gcc_except_table") || matches!(name, b".gcc_exc" | b".data2" | b".jcr")) {
         return None;
     }
     Some(if prefixed(b".text.") || prefixed(b".gnu.linkonce.t.") {

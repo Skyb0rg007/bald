@@ -36,11 +36,7 @@ pub type Result<T> = std::result::Result<T, bald_error::Diagnostic>;
 impl State {
     pub fn class_output(&mut self, output: &bald_script_name::Name, start: usize) -> bool {
         for name in &self.class_references[start..] {
-            self.classes
-                .get_mut(name)
-                .expect("parsed class exists")
-                .outputs
-                .push(output.clone());
+            self.classes.get_mut(name).expect("parsed class exists").outputs.push(output.clone());
         }
         self.class_references.len() != start
     }
@@ -55,11 +51,7 @@ impl State {
         let index = self.last_region_reference;
         if let Some(region) = self.fill_regions.get(index) {
             let next = index + 1;
-            if self
-                .fill_regions
-                .get(next)
-                .is_some_and(|region| region.name == *name)
-            {
+            if self.fill_regions.get(next).is_some_and(|region| region.name == *name) {
                 self.last_region_reference = next;
                 return;
             }
@@ -71,11 +63,7 @@ impl State {
                 return;
             }
             let next = (!index) + 1;
-            if self
-                .fill_aliases
-                .get(next)
-                .is_some_and(|(alias, _)| alias == name)
-            {
+            if self.fill_aliases.get(next).is_some_and(|(alias, _)| alias == name) {
                 self.last_region_reference = !next;
                 return;
             }
@@ -83,27 +71,18 @@ impl State {
         self.find_region_reference(name);
     }
     fn find_region_reference(&mut self, name: &bald_script_name::Name) {
-        if let Some(index) = self
-            .fill_regions
-            .iter()
-            .position(|region| region.name == *name)
-        {
+        if let Some(index) = self.fill_regions.iter().position(|region| region.name == *name) {
             self.last_region_reference = index;
             return;
         }
-        if let Some(index) = self
-            .fill_aliases
-            .iter()
-            .position(|(alias, _)| alias == name)
-        {
+        if let Some(index) = self.fill_aliases.iter().position(|(alias, _)| alias == name) {
             self.last_region_reference = !index;
             return;
         }
         self.fill_regions.push(MemoryRegion::implicit(name.clone()));
         self.last_region_reference = self.fill_regions.len() - 1;
         self.has_implicit_regions = true;
-        self.lex_warnings
-            .push(format!("memory region `{name}` not declared"));
+        self.lex_warnings.push(format!("memory region `{name}` not declared"));
     }
 }
 
@@ -111,11 +90,7 @@ impl Acc {
     pub fn include_implicit_regions(&mut self, state: &State) {
         if state.has_implicit_regions {
             for region in &state.fill_regions {
-                if !self
-                    .regions
-                    .iter()
-                    .any(|existing| existing.name == region.name)
-                {
+                if !self.regions.iter().any(|existing| existing.name == region.name) {
                     self.regions.push(region.clone());
                 }
             }
@@ -123,11 +98,7 @@ impl Acc {
     }
     /// Bind aliases immediately: MEMORY redeclarations must see the same
     /// canonical region as the final layout, regardless of chain length.
-    pub fn region_alias(
-        &mut self,
-        alias: bald_script_name::Name,
-        target: bald_script_name::Name,
-    ) -> Result<()> {
+    pub fn region_alias(&mut self, alias: bald_script_name::Name, target: bald_script_name::Name) -> Result<()> {
         if self.regions.iter().any(|region| region.name == alias) {
             return Err(format!("REGION_ALIAS: redefinition of memory region `{alias}`").into());
         }
@@ -136,20 +107,17 @@ impl Acc {
         } else if let Some(region) = self.aliases.get(target.as_bytes()) {
             region.clone()
         } else {
-            return Err(
-                format!("REGION_ALIAS: no memory region `{target}` for alias `{alias}`").into(),
-            );
+            return Err(format!("REGION_ALIAS: no memory region `{target}` for alias `{alias}`").into());
         };
         match self.aliases.entry(alias.into_bytes().into_boxed_slice()) {
             std::collections::hash_map::Entry::Vacant(slot) => {
                 slot.insert(canonical);
                 Ok(())
             }
-            std::collections::hash_map::Entry::Occupied(slot) => Err(format!(
-                "REGION_ALIAS: redefinition of memory region `{}`",
-                String::from_utf8_lossy(slot.key())
-            )
-            .into()),
+            std::collections::hash_map::Entry::Occupied(slot) => {
+                Err(format!("REGION_ALIAS: redefinition of memory region `{}`", String::from_utf8_lossy(slot.key()))
+                    .into())
+            }
         }
     }
 
@@ -214,18 +182,14 @@ impl Acc {
             // symbols. Nothing is placed, so it behaves like an INSERT with
             // no anchor — the layout is the linker's, and the values come
             // from the walk over it.
-            let overwrite_only = self.commands.iter().any(
-                |command| matches!(command, Command::Output(output) if output.overwrite_orphan),
-            );
+            let overwrite_only = self
+                .commands
+                .iter()
+                .any(|command| matches!(command, Command::Output(output) if output.overwrite_orphan));
             let inserts = if self.saw_sections || memory_only || overwrite_only {
                 self.inserts
             } else {
-                vec![Insert {
-                    start: 0,
-                    after: true,
-                    section: Default::default(),
-                    end: self.commands.len(),
-                }]
+                vec![Insert { start: 0, after: true, section: Default::default(), end: self.commands.len() }]
             };
             let mut sections = Sections::from_parsed(
                 self.commands,
@@ -249,8 +213,7 @@ impl Acc {
                     bald_script_inserts::apply(&mut sections)?;
                 }
             }
-            sections.classes =
-                (!st.classes.is_empty()).then(|| Box::new(std::mem::take(&mut st.classes)));
+            sections.classes = (!st.classes.is_empty()).then(|| Box::new(std::mem::take(&mut st.classes)));
             sections.lld = st.lld;
             sections.default_precedes = overwrite_only && !self.saw_sections && !memory_only;
             sections.check_assignment_arithmetic = st.check_assignment_arithmetic;
@@ -277,11 +240,7 @@ impl Acc {
         if !self.inserts.is_empty() {
             return Err("OVERWRITE_SECTIONS cannot be combined with INSERT".into());
         }
-        bald_script_overwrite::apply(
-            &mut self.commands,
-            std::mem::take(&mut self.overwrite),
-            self.saw_sections,
-        );
+        bald_script_overwrite::apply(&mut self.commands, std::mem::take(&mut self.overwrite), self.saw_sections);
         // The replaced descriptions' specs are gone and the new ones were
         // numbered after everything: number them again in document order.
         self.renumber_specs(spec_flags);
@@ -300,9 +259,7 @@ impl Acc {
                 seen.push(output.name.clone());
                 !again
             }
-            Command::Assign(_) | Command::Output(_) | Command::Discard(_) | Command::Assert(..) => {
-                true
-            }
+            Command::Assign(_) | Command::Output(_) | Command::Discard(_) | Command::Assert(..) => true,
         });
         if self.commands.len() != before {
             self.renumber_specs(spec_flags);
@@ -337,10 +294,7 @@ impl Acc {
 /// glob needs, stopping only at the punctuation the grammar reserves.
 fn pattern_char(b: u8) -> bool {
     !(b.is_ascii_whitespace() || b == 0x0b)
-        && !matches!(
-            b,
-            b'(' | b')' | b'{' | b'}' | b';' | b',' | b'=' | b':' | b'"' | b'#'
-        )
+        && !matches!(b, b'(' | b')' | b'{' | b'}' | b';' | b',' | b'=' | b':' | b'"' | b'#')
 }
 
 /// Characters an *expression* identifier may contain. `-` and `*` are
@@ -349,11 +303,7 @@ pub fn expression_char(b: u8, lld: bool) -> bool {
     ident_char(b) || !lld && matches!(b, b'/' | b'~')
 }
 fn pattern_for(b: u8, lld: bool) -> bool {
-    if lld {
-        pattern_char(b)
-    } else {
-        (pattern_char(b) || matches!(b, b'=' | b',')) && b != b'&'
-    }
+    if lld { pattern_char(b) } else { (pattern_char(b) || matches!(b, b'=' | b',')) && b != b'&' }
 }
 pub fn ident_char(b: u8) -> bool {
     b.is_ascii_alphanumeric() || matches!(b, b'_' | b'.' | b'$' | b'\\')
@@ -451,9 +401,11 @@ pub struct Acc {
 impl<'a> Parser<'a> {
     #[inline]
     pub fn skip_ws(&mut self) {
-        if self.src.get(self.pos).is_some_and(|byte| {
-            !(byte.is_ascii_whitespace() || *byte == 0x0b) && !matches!(*byte, b'/' | b'#')
-        }) {
+        if self
+            .src
+            .get(self.pos)
+            .is_some_and(|byte| !(byte.is_ascii_whitespace() || *byte == 0x0b) && !matches!(*byte, b'/' | b'#'))
+        {
             return;
         }
         self.skip_ws_and_comments();
@@ -461,8 +413,7 @@ impl<'a> Parser<'a> {
 
     fn skip_ws_and_comments(&mut self) {
         loop {
-            while self.pos < self.src.len()
-                && (self.src[self.pos].is_ascii_whitespace() || self.src[self.pos] == 0x0b)
+            while self.pos < self.src.len() && (self.src[self.pos].is_ascii_whitespace() || self.src[self.pos] == 0x0b)
             {
                 self.pos += 1;
             }
@@ -516,11 +467,7 @@ impl<'a> Parser<'a> {
     }
 
     pub fn expect(&mut self, s: &str) -> Result<()> {
-        if self.eat(s) {
-            Ok(())
-        } else {
-            Err(self.expected(&format!("`{s}`")))
-        }
+        if self.eat(s) { Ok(()) } else { Err(self.expected(&format!("`{s}`"))) }
     }
 
     fn expected(&self, what: &str) -> bald_error::Diagnostic {
@@ -533,10 +480,7 @@ impl<'a> Parser<'a> {
 
     /// A short "at line N, near ..." for error messages.
     pub fn here(&self) -> String {
-        let line = 1 + self.src[..self.pos.min(self.src.len())]
-            .iter()
-            .filter(|&&b| b == b'\n')
-            .count();
+        let line = 1 + self.src[..self.pos.min(self.src.len())].iter().filter(|&&b| b == b'\n').count();
         let rest = &self.src[self.pos.min(self.src.len())..];
         let n = rest.len().min(24);
         let near = String::from_utf8_lossy(&rest[..n]);
@@ -558,8 +502,7 @@ impl<'a> Parser<'a> {
         self.token(|b| pattern_char(b) && b != b'!', "MEMORY attributes")
     }
     pub fn wild_word(&mut self) -> Result<String> {
-        String::from_utf8(self.wild_slice()?.to_vec())
-            .map_err(|_| "non-UTF-8 symbol or string in linker script".into())
+        String::from_utf8(self.wild_slice()?.to_vec()).map_err(|_| "non-UTF-8 symbol or string in linker script".into())
     }
     /// Borrow the existing filename token; compiled patterns own their storage.
     pub fn wild_slice(&mut self) -> Result<&'a [u8]> {
@@ -573,25 +516,19 @@ impl<'a> Parser<'a> {
         if self.st.lld {
             return self.lld_script_token().map(Into::into);
         }
-        Ok(self
-            .scan_token::<false>(|b| pattern_for(b, false), "a name")?
-            .into())
+        Ok(self.scan_token::<false>(|b| pattern_for(b, false), "a name")?.into())
     }
     /// An expression-mode identifier (or the location counter, `.`).
     pub fn ident(&mut self) -> Result<String> {
         let lld = self.st.lld;
-        self.scan_token::<false>(|b| expression_char(b, lld), "a symbol name")
-            .and_then(|bytes| {
-                std::str::from_utf8(bytes)
-                    .map(str::to_owned)
-                    .map_err(|_| "non-UTF-8 script symbol".into())
-            })
+        self.scan_token::<false>(|b| expression_char(b, lld), "a symbol name").and_then(|bytes| {
+            std::str::from_utf8(bytes).map(str::to_owned).map_err(|_| "non-UTF-8 script symbol".into())
+        })
     }
 
     pub fn symbol_name(&mut self) -> Result<bald_script_name::Name> {
         let lld = self.st.lld;
-        self.scan_token::<false>(|b| expression_char(b, lld), "a symbol name")
-            .map(Into::into)
+        self.scan_token::<false>(|b| expression_char(b, lld), "a symbol name").map(Into::into)
     }
     pub fn optional_ident(&mut self) -> Result<Option<String>> {
         self.skip_ws();
@@ -606,11 +543,7 @@ impl<'a> Parser<'a> {
                 }
             };
         }
-        if self
-            .src
-            .get(self.pos)
-            .is_some_and(|&b| b == b'"' || ident_char(b))
-        {
+        if self.src.get(self.pos).is_some_and(|&b| b == b'"' || ident_char(b)) {
             self.ident().map(Some)
         } else {
             Ok(None)
@@ -644,8 +577,7 @@ impl<'a> Parser<'a> {
     /// GNU query names retain `-`, `+`, `,` and `:` (e.g. `.note.gnu.build-id`).
     pub fn section_name(&mut self) -> Result<String> {
         self.section_bytes().and_then(|name| {
-            String::from_utf8(name.into_bytes())
-                .map_err(|_| "non-UTF-8 symbol or string in linker script".into())
+            String::from_utf8(name.into_bytes()).map_err(|_| "non-UTF-8 symbol or string in linker script".into())
         })
     }
     #[inline]
@@ -656,8 +588,7 @@ impl<'a> Parser<'a> {
         self.script_name_bytes()
     }
     pub fn flag_word(&mut self) -> Result<bald_script_name::Name> {
-        self.token_bytes(|byte| pattern_char(byte) && byte != b'&', "a section flag")
-            .map(Into::into)
+        self.token_bytes(|byte| pattern_char(byte) && byte != b'&', "a section flag").map(Into::into)
     }
     pub fn word_bytes(&mut self) -> Result<bald_script_name::Name> {
         self.token_bytes(pattern_char, "a name").map(Into::into)
@@ -675,20 +606,12 @@ impl<'a> Parser<'a> {
                 return Err(gnu_error("expected a GNU script name"));
             }
             let start = self.pos;
-            while self
-                .src
-                .get(self.pos)
-                .is_some_and(|&byte| gnu_name::rest(byte))
-            {
+            while self.src.get(self.pos).is_some_and(|&byte| gnu_name::rest(byte)) {
                 self.pos += 1;
             }
             let token = &self.src[start..self.pos];
-            if gnu_name::operator_or_number(token)
-                || (gnu_name::keyword(token) && !(INCLUDE && token == b"INCLUDE"))
-            {
-                return Err(gnu_error(
-                    "expected a GNU script name, not an operator or number",
-                ));
+            if gnu_name::operator_or_number(token) || (gnu_name::keyword(token) && !(INCLUDE && token == b"INCLUDE")) {
+                return Err(gnu_error("expected a GNU script name, not an operator or number"));
             }
             token.into()
         };
@@ -735,26 +658,14 @@ impl<'a> Parser<'a> {
     }
     #[inline]
     pub fn region_alias_name(&mut self) -> Result<bald_script_name::Name> {
-        if self.st.lld {
-            self.script_name_bytes()
-        } else {
-            self.gnu_name_bytes::<true, false, SCRIPT>()
-        }
+        if self.st.lld { self.script_name_bytes() } else { self.gnu_name_bytes::<true, false, SCRIPT>() }
     }
     /// Borrow the command probe; the committed AST name is read once afterward.
     pub fn command_bytes(&mut self) -> Result<&'a [u8]> {
-        if self.st.lld {
-            self.lld_script_token()
-        } else {
-            self.token_bytes(pattern_char, "a name")
-        }
+        if self.st.lld { self.lld_script_token() } else { self.token_bytes(pattern_char, "a name") }
     }
     pub fn script_name_bytes(&mut self) -> Result<bald_script_name::Name> {
-        if self.st.lld {
-            self.lld_script_token().map(Into::into)
-        } else {
-            self.section_bytes()
-        }
+        if self.st.lld { self.lld_script_token().map(Into::into) } else { self.section_bytes() }
     }
     /// LLD SCRIPT tokens keep attached comment spellings; # bounds a token.
     fn lld_script_token(&mut self) -> Result<&'a [u8]> {
@@ -767,11 +678,7 @@ impl<'a> Parser<'a> {
         if assignment != 0 {
             self.pos += assignment;
         } else {
-            while self
-                .src
-                .get(self.pos)
-                .is_some_and(|&byte| gnu_name::lld_script(byte))
-            {
+            while self.src.get(self.pos).is_some_and(|&byte| gnu_name::lld_script(byte)) {
                 self.pos += 1;
             }
             if self.pos == start {
@@ -782,27 +689,15 @@ impl<'a> Parser<'a> {
     }
     #[inline]
     pub fn memory_name(&mut self) -> Result<bald_script_name::Name> {
-        if self.st.lld {
-            self.declaration_name()
-        } else {
-            self.gnu_name_bytes::<false, true, SCRIPT>()
-        }
+        if self.st.lld { self.declaration_name() } else { self.gnu_name_bytes::<false, true, SCRIPT>() }
     }
     #[inline]
     pub fn output_name(&mut self) -> Result<bald_script_name::Name> {
-        if self.st.lld {
-            self.script_name_bytes()
-        } else {
-            self.gnu_name_bytes::<false, false, EXPRESSION>()
-        }
+        if self.st.lld { self.script_name_bytes() } else { self.gnu_name_bytes::<false, false, EXPRESSION>() }
     }
     #[inline]
     pub fn overlay_member_name(&mut self) -> Result<bald_script_name::Name> {
-        if self.st.lld {
-            self.script_name_bytes()
-        } else {
-            self.gnu_name_bytes::<false, false, WILD>()
-        }
+        if self.st.lld { self.script_name_bytes() } else { self.gnu_name_bytes::<false, false, WILD>() }
     }
     /// GNU unquotes declarations; LLD keeps the declaration token's quotes.
     #[inline]
@@ -835,11 +730,7 @@ impl<'a> Parser<'a> {
         self.scan_token::<true>(accept, what)
     }
     /// `COMMENTS`: an in-token `/*` opens a comment (GNU and LLD patterns: no).
-    fn scan_token<const COMMENTS: bool>(
-        &mut self,
-        accept: impl Fn(u8) -> bool,
-        what: &str,
-    ) -> Result<&'a [u8]> {
+    fn scan_token<const COMMENTS: bool>(&mut self, accept: impl Fn(u8) -> bool, what: &str) -> Result<&'a [u8]> {
         if self.peek() == Some(b'"') {
             return self.quoted_bytes();
         }
@@ -868,18 +759,12 @@ impl<'a> Parser<'a> {
     pub fn script_filename(&mut self) -> Result<std::path::PathBuf> {
         self.skip_file_noise();
         let first = self.peek();
-        if !self.st.lld
-            && matches!(
-                first,
-                Some(b',' | b'=' | b':' | b';' | b'{' | b'}' | b'[' | b']')
-            )
-        {
+        if !self.st.lld && matches!(first, Some(b',' | b'=' | b':' | b';' | b'{' | b'}' | b'[' | b']')) {
             return Err(self.expected("a filename"));
         }
         if self.st.lld && matches!(first, Some(b',' | b';' | b'{' | b'}')) {
             self.pos += 1;
-            return bald_script_text::native_path(&self.src[self.pos - 1..self.pos])
-                .map_err(Into::into);
+            return bald_script_text::native_path(&self.src[self.pos - 1..self.pos]).map_err(Into::into);
         }
         if self.st.lld && first.is_some_and(|byte| !byte.is_ascii()) {
             return self.file_word();
@@ -896,10 +781,7 @@ impl<'a> Parser<'a> {
         self.skip_ws();
         while !self.st.lld && self.src.get(self.pos).is_some_and(|byte| !byte.is_ascii()) {
             self.st.invalid_filename_token = true;
-            self.st.lex_warnings.push(format!(
-                "ignoring invalid filename byte 0x{:02x}",
-                self.src[self.pos]
-            ));
+            self.st.lex_warnings.push(format!("ignoring invalid filename byte 0x{:02x}", self.src[self.pos]));
             self.pos += 1;
             self.skip_ws();
         }
@@ -911,10 +793,7 @@ impl<'a> Parser<'a> {
             self.pos += 1;
             &self.src[start..self.pos]
         } else {
-            self.token_bytes(
-                |b| b.is_ascii() && (pattern_char(b) || b == b':'),
-                "a filename",
-            )?
+            self.token_bytes(|b| b.is_ascii() && (pattern_char(b) || b == b':'), "a filename")?
         };
         bald_script_text::native_path(bytes).map_err(Into::into)
     }
@@ -945,10 +824,7 @@ pub fn discard_trailer(source: &[u8]) -> bool {
         return false;
     };
     loop {
-        while tail
-            .first()
-            .is_some_and(|byte| byte.is_ascii_whitespace() || *byte == 0x0b)
-        {
+        while tail.first().is_some_and(|byte| byte.is_ascii_whitespace() || *byte == 0x0b) {
             tail = &tail[1..];
         }
         if let Some(comment) = tail.strip_prefix(b"/*") {

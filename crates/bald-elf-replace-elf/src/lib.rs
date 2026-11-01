@@ -1,9 +1,7 @@
 //! The little-endian ELF64 records a re-placing patch reads and writes, in
 //! both the relocatable objects it lays out and the image it patches.
 
-use bald_elf_types::{
-    SHN_LORESERVE, SHN_UNDEF, SHN_XINDEX, SHT_NOBITS, SHT_SYMTAB, SHT_SYMTAB_SHNDX,
-};
+use bald_elf_types::{SHN_LORESERVE, SHN_UNDEF, SHN_XINDEX, SHT_NOBITS, SHT_SYMTAB, SHT_SYMTAB_SHNDX};
 
 /// An ELF64 little-endian file's header fields a patch uses.
 #[derive(Clone, Copy, Debug)]
@@ -85,19 +83,13 @@ pub struct Dyn {
 }
 
 pub fn u16_at(data: &[u8], at: usize) -> Option<u16> {
-    Some(u16::from_le_bytes(
-        data.get(at..at.checked_add(2)?)?.try_into().ok()?,
-    ))
+    Some(u16::from_le_bytes(data.get(at..at.checked_add(2)?)?.try_into().ok()?))
 }
 pub fn u32_at(data: &[u8], at: usize) -> Option<u32> {
-    Some(u32::from_le_bytes(
-        data.get(at..at.checked_add(4)?)?.try_into().ok()?,
-    ))
+    Some(u32::from_le_bytes(data.get(at..at.checked_add(4)?)?.try_into().ok()?))
 }
 pub fn u64_at(data: &[u8], at: usize) -> Option<u64> {
-    Some(u64::from_le_bytes(
-        data.get(at..at.checked_add(8)?)?.try_into().ok()?,
-    ))
+    Some(u64::from_le_bytes(data.get(at..at.checked_add(8)?)?.try_into().ok()?))
 }
 
 /// `data[at..at + len]`, with offsets from file fields.
@@ -278,9 +270,7 @@ pub fn symbol_tables(data: &[u8]) -> Option<(&[u8], &[u8], usize)> {
     let header = |i: usize| shoff.checked_add(i.checked_mul(SECTION_SIZE)?);
     let symtab = (0..count).find_map(|i| {
         let at = header(i)?;
-        (u32_at(data, at + 4)? == SHT_SYMTAB)
-            .then(|| Section::read(data, at))
-            .flatten()
+        (u32_at(data, at + 4)? == SHT_SYMTAB).then(|| Section::read(data, at)).flatten()
     })?;
     let strtab = Section::read(data, header(usize::try_from(symtab.link).ok()?)?)?;
     Some((
@@ -338,17 +328,8 @@ impl<'a> Elf<'a> {
                 .map(|i| Section::read(data, shoff.checked_add(i.checked_mul(SECTION_SIZE)?)?))
                 .collect::<Option<Vec<_>>>()?
         };
-        let extended = sections
-            .iter()
-            .find(|s| s.kind == SHT_SYMTAB_SHNDX)
-            .and_then(|s| s.bytes(data));
-        Some(Self {
-            data,
-            header,
-            segments,
-            sections,
-            extended,
-        })
+        let extended = sections.iter().find(|s| s.kind == SHT_SYMTAB_SHNDX).and_then(|s| s.bytes(data));
+        Some(Self { data, header, segments, sections, extended })
     }
 
     pub fn section_name(&self, index: usize) -> Option<&'a [u8]> {
@@ -389,9 +370,7 @@ impl<'a> Elf<'a> {
     /// The records of `SHT_RELA` section `index`.
     pub fn relas(&self, index: usize) -> Option<Vec<Rela>> {
         let table = self.bytes(index)?;
-        (0..table.len() / RELA_SIZE)
-            .map(|i| Rela::read(table, i * RELA_SIZE))
-            .collect()
+        (0..table.len() / RELA_SIZE).map(|i| Rela::read(table, i * RELA_SIZE)).collect()
     }
 
     /// The file offset of loaded address `vaddr`, if a `PT_LOAD` maps it
@@ -399,11 +378,7 @@ impl<'a> Elf<'a> {
     pub fn offset_of(&self, vaddr: u64) -> Option<u64> {
         self.segments
             .iter()
-            .find(|s| {
-                s.kind == bald_elf_types::PT_LOAD
-                    && s.vaddr <= vaddr
-                    && vaddr < s.vaddr.saturating_add(s.filesz)
-            })
+            .find(|s| s.kind == bald_elf_types::PT_LOAD && s.vaddr <= vaddr && vaddr < s.vaddr.saturating_add(s.filesz))
             .map(|s| s.offset + (vaddr - s.vaddr))
     }
 }

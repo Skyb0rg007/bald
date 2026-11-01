@@ -28,24 +28,16 @@ pub fn append<'a>(data: &'a [u8], directives: &mut Vec<Directive<'a>>) {
             continue;
         }
         directives.extend(match token {
-            Cow::Borrowed(token) => {
-                split(token).map(|(name, value)| (Cow::Borrowed(name), value.map(Cow::Borrowed)))
-            }
-            Cow::Owned(token) => split(&token).map(|(name, value)| {
-                (
-                    Cow::Owned(name.to_vec()),
-                    value.map(|value| Cow::Owned(value.to_vec())),
-                )
-            }),
+            Cow::Borrowed(token) => split(token).map(|(name, value)| (Cow::Borrowed(name), value.map(Cow::Borrowed))),
+            Cow::Owned(token) => split(&token)
+                .map(|(name, value)| (Cow::Owned(name.to_vec()), value.map(|value| Cow::Owned(value.to_vec())))),
         });
     }
 }
 
 /// An option token's name and value, or None for a bare token.
 fn split(token: &[u8]) -> Option<(&[u8], Option<&[u8]>)> {
-    let rest = token
-        .strip_prefix(b"/")
-        .or_else(|| token.strip_prefix(b"-"))?;
+    let rest = token.strip_prefix(b"/").or_else(|| token.strip_prefix(b"-"))?;
     Some(match rest.iter().position(|&byte| byte == b':') {
         Some(colon) => (&rest[..colon], Some(&rest[colon + 1..])),
         None => (rest, None),

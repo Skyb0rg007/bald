@@ -30,8 +30,7 @@ impl Thunks {
     pub fn records(&self, first: usize) -> Result<Vec<ModuleRecord<'_>>> {
         let mut out = Vec::new();
         for (j, (dll, import, library, _, _)) in self.dlls.iter().enumerate() {
-            let stream =
-                u16::try_from(first + j).map_err(|e| int_context(e, "too many PDB streams"))?;
+            let stream = u16::try_from(first + j).map_err(|e| int_context(e, "too many PDB streams"))?;
             out.push(((dll.as_str(), library.as_str()), u16::MAX, 0));
             out.push(((import.as_str(), library.as_str()), stream, 0));
         }
@@ -49,10 +48,7 @@ impl Thunks {
     ) -> Result<()> {
         let names = modules(dbi)?;
         for (j, (dll, import, _, thunks, characteristics)) in self.dlls.iter().enumerate() {
-            let index = names
-                .iter()
-                .rposition(|(name, _)| name == import)
-                .context("an import module was not added")?;
+            let index = names.iter().rposition(|(name, _)| name == import).context("an import module was not added")?;
             let (stream, size) = import_stream(edits.machine, dll, thunks)?;
             streams.insert(first + j, stream);
             let at = module_record(dbi, index - 1)?;
@@ -67,13 +63,7 @@ impl Thunks {
 }
 
 /// An import module's first contribution: its last thunk's, as lld-link's.
-fn set_first(
-    dbi: &mut [u8],
-    at: usize,
-    module: usize,
-    thunks: &[ImportThunk],
-    characteristics: u32,
-) -> Result<()> {
+fn set_first(dbi: &mut [u8], at: usize, module: usize, thunks: &[ImportThunk], characteristics: u32) -> Result<()> {
     if let Some(thunk) = thunks.last() {
         let first = bald_pdb_sections::sections::contribution(&Contribution {
             module: u16::try_from(module)?,
@@ -111,16 +101,9 @@ pub fn existing_thunks(
         }
         if names.len() + new.dlls.len() > 32 && by_module.is_none() && edits.thunks.len() > 16 {
             let mut index = FxHashMap::default();
-            let modules = names
-                .iter()
-                .map(|(name, _)| name.as_str())
-                .chain(new.dlls.iter().map(|dll| dll.1.as_str()));
+            let modules = names.iter().map(|(name, _)| name.as_str()).chain(new.dlls.iter().map(|dll| dll.1.as_str()));
             for (i, name) in modules.enumerate() {
-                if name
-                    .as_bytes()
-                    .get(..7)
-                    .is_some_and(|p| p.eq_ignore_ascii_case(b"Import:"))
-                {
+                if name.as_bytes().get(..7).is_some_and(|p| p.eq_ignore_ascii_case(b"Import:")) {
                     index.entry(name.to_ascii_lowercase()).or_insert(i);
                 }
             }
@@ -136,12 +119,7 @@ pub fn existing_thunks(
             names
                 .iter()
                 .position(|(name, _)| name.eq_ignore_ascii_case(module))
-                .or_else(|| {
-                    new.dlls
-                        .iter()
-                        .position(|dll| dll.1.eq_ignore_ascii_case(module))
-                        .map(|i| names.len() + i)
-                })
+                .or_else(|| new.dlls.iter().position(|dll| dll.1.eq_ignore_ascii_case(module)).map(|i| names.len() + i))
                 .unwrap_or(names.len() + new.dlls.len())
         };
         if index < names.len() {
@@ -163,9 +141,7 @@ pub fn existing_thunks(
         let stream_index = usize::from(u16_at(dbi, at + 34)?);
         let old = match streams.remove(&stream_index) {
             Some(old) => old,
-            None => reader
-                .stream(stream_index)?
-                .context("missing import module")?,
+            None => reader.stream(stream_index)?.context("missing import module")?,
         };
         let dll = &names[index].0["Import:".len()..];
         let size = u32_at(dbi, at + 36)? as usize;
@@ -181,18 +157,10 @@ pub fn existing_thunks(
 /// The linker module's contributions after the patch: those of module
 /// `old` in the DBI's contribution array `sc` but `edits`' removed ones,
 /// and its added ones, as the linker module's index now in `dbi`.
-pub fn contributions(
-    sc: &[u8],
-    old: usize,
-    edits: &LinkerEdits,
-    dbi: &[u8],
-) -> Result<Vec<Contribution>> {
+pub fn contributions(sc: &[u8], old: usize, edits: &LinkerEdits, dbi: &[u8]) -> Result<Vec<Contribution>> {
     let module = u16::try_from(module_count(dbi)? - 1)?;
-    let removed: rustc_hash::FxHashSet<(u16, u32, u32)> = edits
-        .removed
-        .iter()
-        .map(|c| (c.section, c.offset, c.size))
-        .collect();
+    let removed: rustc_hash::FxHashSet<(u16, u32, u32)> =
+        edits.removed.iter().map(|c| (c.section, c.offset, c.size)).collect();
     let mut out = Vec::new();
     for entry in sc.as_chunks::<28>().0 {
         if usize::from(u16_at(entry, 16)?) != old {

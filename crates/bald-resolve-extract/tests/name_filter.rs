@@ -19,12 +19,7 @@ fn route_filter_collisions_still_require_keyed_name_identity() {
     assert_ne!(confirm, name_confirm(keys, &collision));
 
     let symbols = [LazySym::StrongDef(&first)];
-    let metadata = [GsymMeta {
-        len: first.len() as u32,
-        flags: 0,
-        h: hash,
-        c: confirm,
-    }];
+    let metadata = [GsymMeta { len: first.len() as u32, flags: 0, h: hash, c: confirm }];
     let members = [MemberUnit {
         grouped: false.into(),
         has_deplibs: false,
@@ -42,10 +37,7 @@ fn route_filter_collisions_still_require_keyed_name_identity() {
     let hit = table.find_name(keys, &first).unwrap();
     raise_definition_state(hit.state, REAL_DEF);
     let cached = table.find(hash, confirm, first.len()).unwrap();
-    assert_eq!(
-        cached.state.load(std::sync::atomic::Ordering::Relaxed),
-        REAL_DEF
-    );
+    assert_eq!(cached.state.load(std::sync::atomic::Ordering::Relaxed), REAL_DEF);
     assert!(table.find_name(keys, &collision).is_none());
     assert!(table.find_name(keys, b"unrelated").is_none());
 }

@@ -34,10 +34,7 @@ pub fn capture(
                 return None;
             }
             let name = resolution.globals[global.index()].name;
-            let base = &name[..name
-                .iter()
-                .position(|&byte| byte == b'@')
-                .unwrap_or(name.len())];
+            let base = &name[..name.iter().position(|&byte| byte == b'@').unwrap_or(name.len())];
             dsos.iter()
                 .filter_map(|dso| dso.definition(name).or_else(|| dso.definition(base)))
                 .any(|symbol| {
@@ -72,33 +69,18 @@ pub fn capture(
                 if symbol < object.first_global {
                     continue;
                 }
-                let Some(&global) = resolution.file_globals[file].get(symbol - object.first_global)
-                else {
+                let Some(&global) = resolution.file_globals[file].get(symbol - object.first_global) else {
                     continue;
                 };
                 if !candidates.contains(&global) {
                     continue;
                 }
                 let mut probe = (**object).clone();
-                probe.relas = RelaTables::singleton(
-                    object.storage,
-                    object.sections.len(),
-                    section,
-                    relocation,
-                );
+                probe.relas = RelaTables::singleton(object.storage, object.sections.len(), section, relocation);
                 probe.lazy_relas = &[];
                 probe.alloc_rela_count = 1;
-                let result = scan(
-                    context,
-                    FileId::from_usize_unchecked(file),
-                    &probe,
-                    placement,
-                )?;
-                if result
-                    .imports
-                    .iter()
-                    .any(|&(target, kind)| target == global && kind == ImportKind::Direct)
-                {
+                let result = scan(context, FileId::from_usize_unchecked(file), &probe, placement)?;
+                if result.imports.iter().any(|&(target, kind)| target == global && kind == ImportKind::Direct) {
                     sites.push(DirectSite {
                         section: InputSectionId::new(
                             FileId::from_usize_unchecked(file),

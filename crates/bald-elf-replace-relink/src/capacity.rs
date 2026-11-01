@@ -9,10 +9,8 @@ use bald_input_cache_state::CacheRead;
 /// A broad edit cannot use re-placement without these output tables. Check
 /// before mapping and hashing all changed inputs in the foreign proof.
 pub(super) fn image_supported(cache: CacheRead<'_>) -> Result<(), String> {
-    let file = cache
-        .output_path()
-        .and_then(|path| std::fs::File::open(path).ok())
-        .ok_or("the output cannot be opened")?;
+    let file =
+        cache.output_path().and_then(|path| std::fs::File::open(path).ok()).ok_or("the output cannot be opened")?;
     // SAFETY: a read-only view of the output checked by the in-place proof.
     // This inspection only declines; accepted attempts still run every proof.
     let map = unsafe { memmap2::Mmap::map(&file) }.map_err(|_| "the output cannot be mapped")?;
@@ -24,22 +22,13 @@ pub(super) fn supports(data: &[u8]) -> Result<(), String> {
         return Err("the image has no symbol table".into());
     }
     if image.elf.find(b".eh_frame").is_none()
-        || !image
-            .elf
-            .segments
-            .iter()
-            .any(|s| s.kind == bald_elf_types::PT_GNU_EH_FRAME)
+        || !image.elf.segments.iter().any(|s| s.kind == bald_elf_types::PT_GNU_EH_FRAME)
     {
         return Err("the image has no unwind tables for re-placement".into());
     }
     Ok(())
 }
-pub(super) fn check(
-    image: &[u8],
-    state: Option<&State>,
-    changes: &ForeignChanges,
-    gc: bool,
-) -> Result<(), String> {
+pub(super) fn check(image: &[u8], state: Option<&State>, changes: &ForeignChanges, gc: bool) -> Result<(), String> {
     // GC may drop any contribution, so its size is no lower bound.
     if gc {
         return Ok(());
@@ -61,11 +50,7 @@ pub(super) fn check(
         let Ok(object) = Object::parse(input.data) else {
             continue;
         };
-        if object
-            .symbols
-            .iter()
-            .any(|s| s.binding() != STB_LOCAL && s.in_section())
-        {
+        if object.symbols.iter().any(|s| s.binding() != STB_LOCAL && s.in_section()) {
             continue;
         }
         for (i, section) in object.elf.sections.iter().enumerate() {
@@ -77,9 +62,7 @@ pub(super) fn check(
             }
             required = required.saturating_add(section.size);
             if required > room {
-                return Err(
-                    "the changed local data exceeds the remaining patch segment capacity".into(),
-                );
+                return Err("the changed local data exceeds the remaining patch segment capacity".into());
             }
         }
     }

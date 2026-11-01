@@ -91,14 +91,7 @@ impl BackendMetadata {
     // A description with no producer uses the otherwise disjoint pair of flags.
     const DEFAULT_DESCRIPTION: u8 = 192;
     pub fn default_description(alignment: u64) -> Self {
-        Self(
-            Self::DEFAULT_DESCRIPTION
-                | if alignment == 0 {
-                    0
-                } else {
-                    Self::log2_plus_one(alignment)
-                },
-        )
+        Self(Self::DEFAULT_DESCRIPTION | if alignment == 0 { 0 } else { Self::log2_plus_one(alignment) })
     }
     pub const fn description_alignment(self) -> Option<u64> {
         if self.0 & 192 == Self::DEFAULT_DESCRIPTION {
@@ -132,11 +125,7 @@ impl BackendMetadata {
     }
     #[inline]
     pub const fn alignment(self) -> Option<u64> {
-        if !self.produced() {
-            None
-        } else {
-            Some(1 << ((self.0 & 63) - 1))
-        }
+        if !self.produced() { None } else { Some(1 << ((self.0 & 63) - 1)) }
     }
     #[inline]
     pub const fn empty_payload(self) -> bool {
@@ -150,23 +139,8 @@ impl BackendMetadata {
 
 /// Section types a script input can record compactly; any other type
 /// (SHT_DYNAMIC included) reads back as the output's own type.
-const SCRIPT_INPUT_TYPES: [u32; 15] = [
-    0,
-    7,
-    1,
-    0x7000_0003,
-    0x6fff_fff5,
-    11,
-    3,
-    5,
-    0x6fff_fff6,
-    0x6fff_ffff,
-    0x6fff_fffd,
-    0x6fff_fffe,
-    4,
-    9,
-    19,
-];
+const SCRIPT_INPUT_TYPES: [u32; 15] =
+    [0, 7, 1, 0x7000_0003, 0x6fff_fff5, 11, 3, 5, 0x6fff_fff6, 0x6fff_ffff, 0x6fff_fffd, 0x6fff_fffe, 4, 9, 19];
 const OWN_TYPE: u8 = 15;
 
 /// How a script's inputs shape its output section: whether they are
@@ -200,12 +174,7 @@ impl ScriptInputPolicy {
     #[inline]
     pub fn input_type(self, own: u32) -> Option<u32> {
         let code = (self.0 >> 1) & 15;
-        (self.0 & 32 != 0).then(|| {
-            SCRIPT_INPUT_TYPES
-                .get(usize::from(code))
-                .copied()
-                .unwrap_or(own)
-        })
+        (self.0 & 32 != 0).then(|| SCRIPT_INPUT_TYPES.get(usize::from(code)).copied().unwrap_or(own))
     }
     /// A SUBALIGN below eight bytes caps input alignment; larger ones need
     /// no cap.

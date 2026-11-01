@@ -41,11 +41,7 @@ fn early_guard_sees_later_cli_declaration_but_not_later_script_assignment() {
                     Expr::Cond(
                         Box::new(Expr::Defined("option".into())),
                         Box::new(Expr::Num(3)),
-                        Box::new(Expr::Bin(
-                            BinOp::Div,
-                            Box::new(Expr::Num(1)),
-                            Box::new(Expr::Dot),
-                        )),
+                        Box::new(Expr::Bin(BinOp::Div, Box::new(Expr::Num(1)), Box::new(Expr::Dot))),
                     ),
                 ),
                 assignment(1, "option", Expr::Num(0)),

@@ -6,8 +6,7 @@ use bald_resolve_types::{Definition, Resolution};
 pub fn needed(files: &[FileRef<'_>], discarded: &[Option<Vec<bool>>]) -> bool {
     files.iter().zip(discarded).any(|(file, mask)| {
         mask.as_ref().is_some_and(|mask| {
-            memchr::memmem::find(file.shstrtab, b".stab\0").is_some()
-                && mask.iter().any(|&gone| gone)
+            memchr::memmem::find(file.shstrtab, b".stab\0").is_some() && mask.iter().any(|&gone| gone)
         })
     })
 }
@@ -20,9 +19,7 @@ pub fn discard<'link>(
     let mut changed = false;
     for fi in 0..files.len() {
         let Some(mask) = &discarded[fi] else { continue };
-        if memchr::memmem::find(files[fi].shstrtab, b".stab\0").is_none()
-            || !mask.iter().any(|&gone| gone)
-        {
+        if memchr::memmem::find(files[fi].shstrtab, b".stab\0").is_none() || !mask.iter().any(|&gone| gone) {
             continue;
         }
         for si in 0..files[fi].sections.len() {
@@ -32,11 +29,7 @@ pub fn discard<'link>(
             }
             let original = file;
             let bytes = original.section_bytes(si)?;
-            ensure!(
-                bytes.len().is_multiple_of(12),
-                "{}: malformed .stab size",
-                original.name
-            );
+            ensure!(bytes.len().is_multiple_of(12), "{}: malformed .stab size", original.name);
             let relas = original.relas_for(si)?;
             let mut dead = vec![false; bytes.len() / 12];
             for rela in relas.iter() {
@@ -62,24 +55,16 @@ pub fn discard<'link>(
                         | Definition::DiscardedCommon { .. } => None,
                     }
                 };
-                dead[index] =
-                    target.is_some_and(|(f, s)| discarded[f].as_ref().is_some_and(|m| m[s]));
+                dead[index] = target.is_some_and(|(f, s)| discarded[f].as_ref().is_some_and(|m| m[s]));
             }
             if !dead.iter().any(|&gone| gone) {
                 continue;
             }
             let read32 = |bytes: &[u8]| {
                 let word: [u8; 4] = bytes.try_into().unwrap();
-                if original.big_endian {
-                    u32::from_be_bytes(word)
-                } else {
-                    u32::from_le_bytes(word)
-                }
+                if original.big_endian { u32::from_be_bytes(word) } else { u32::from_le_bytes(word) }
             };
-            let strings_section = original
-                .sections
-                .iter()
-                .position(|s| original.section_name(s) == b".stabstr");
+            let strings_section = original.sections.iter().position(|s| original.section_name(s) == b".stabstr");
             let mut strings = Vec::new();
             let mut string_offsets = std::collections::HashMap::new();
             if let Some(index) = strings_section {
@@ -97,11 +82,7 @@ pub fn discard<'link>(
                 }
             }
             let encode32 = |value: u32| {
-                if original.big_endian {
-                    value.to_be_bytes()
-                } else {
-                    value.to_le_bytes()
-                }
+                if original.big_endian { value.to_be_bytes() } else { value.to_le_bytes() }
             };
             let mut data = Vec::with_capacity(bytes.len());
             let mut offsets = vec![None; dead.len()];
@@ -110,11 +91,7 @@ pub fn discard<'link>(
             let mut count = 0u16;
             let finish_header = |data: &mut Vec<u8>, header: Option<usize>, count: u16| {
                 if let Some(at) = header {
-                    let word = if original.big_endian {
-                        count.to_be_bytes()
-                    } else {
-                        count.to_le_bytes()
-                    };
+                    let word = if original.big_endian { count.to_be_bytes() } else { count.to_le_bytes() };
                     data[at + 6..at + 8].copy_from_slice(&word);
                     if strings_section.is_some() {
                         data[at + 8..at + 12].copy_from_slice(&encode32(strings.len() as u32));
@@ -169,22 +146,12 @@ pub fn discard<'link>(
             contents.insert(si as u32, (data, original.sections[si].sh_addralign));
             if let Some(index) = strings_section {
                 let strings = storage.with_arena(|arena| arena.copy_slice(&strings));
-                contents.insert(
-                    index as u32,
-                    (strings, original.sections[index].sh_addralign),
-                );
+                contents.insert(index as u32, (strings, original.sections[index].sh_addralign));
             }
             // SAFETY: the map and object borrow only this link's storage.
             edited.decompressed = Some(unsafe { storage.retain_borrowed(contents) });
-            edited.relas = original
-                .relas
-                .replaced(storage, original.sections.len(), si, &rows);
-            let lazy: Vec<_> = original
-                .lazy_relas
-                .iter()
-                .filter(|r| r.target as usize != si)
-                .cloned()
-                .collect();
+            edited.relas = original.relas.replaced(storage, original.sections.len(), si, &rows);
+            let lazy: Vec<_> = original.lazy_relas.iter().filter(|r| r.target as usize != si).cloned().collect();
             edited.lazy_relas = unsafe { storage.retain_borrowed(lazy) }.as_slice();
             files[fi] = unsafe { storage.retain_borrowed(edited) };
             changed = true;

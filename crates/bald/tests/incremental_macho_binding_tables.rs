@@ -4,11 +4,7 @@ use std::path::Path;
 fn compile(dir: &Path, arm: bool, name: &str, body: &str) {
     bald_test_support_incremental::compile_asm(
         dir,
-        if arm {
-            "arm64-apple-macos11"
-        } else {
-            "x86_64-apple-macos11"
-        },
+        if arm { "arm64-apple-macos11" } else { "x86_64-apple-macos11" },
         name,
         body,
     );
@@ -61,12 +57,7 @@ fn run(arm: bool) {
         } else {
             "movq _target@GOTPCREL(%rip), %rax\nret\n"
         };
-        compile(
-            dir,
-            arm,
-            "edit",
-            &format!(".text\n.globl _edit\n_edit: {body}"),
-        );
+        compile(dir, arm, "edit", &format!(".text\n.globl _edit\n_edit: {body}"));
         if step > 0 {
             std::fs::remove_file(dir.join("out")).unwrap();
         }
@@ -81,10 +72,7 @@ fn run(arm: bool) {
             assert_eq!(hits, 0, "arm={arm}: {log}");
         }
         link(dir, arm, true);
-        assert_eq!(
-            std::fs::read(dir.join("out")).unwrap(),
-            std::fs::read(dir.join("scratch/out")).unwrap()
-        );
+        assert_eq!(std::fs::read(dir.join("out")).unwrap(), std::fs::read(dir.join("scratch/out")).unwrap());
     }
 }
 #[test]

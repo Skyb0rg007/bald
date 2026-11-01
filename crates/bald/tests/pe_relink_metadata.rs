@@ -5,44 +5,17 @@ use std::path::Path;
 use std::process::{Command, Output};
 
 fn compile(t: &P, arm: bool, name: &str, source: &str) -> std::path::PathBuf {
-    t.cc_flags(
-        if arm {
-            "aarch64-pc-windows-msvc"
-        } else {
-            "x86_64-pc-windows-msvc"
-        },
-        name,
-        source,
-        &[],
-    )
+    t.cc_flags(if arm { "aarch64-pc-windows-msvc" } else { "x86_64-pc-windows-msvc" }, name, source, &[])
 }
 fn try_link(t: &P, objects: &[&Path], fresh: bool) -> Output {
     if fresh {
         std::fs::create_dir_all(t.path("fresh")).unwrap();
     }
     Command::new(bald_executable())
-        .args([
-            "--no-fork",
-            "--stats",
-            "/incremental",
-            "/entry:entry",
-            "/subsystem:console",
-            "/nodefaultlib",
-        ])
-        .arg(format!(
-            "/out:{}",
-            t.path(if fresh { "fresh/app.exe" } else { "app.exe" })
-                .display()
-        ))
+        .args(["--no-fork", "--stats", "/incremental", "/entry:entry", "/subsystem:console", "/nodefaultlib"])
+        .arg(format!("/out:{}", t.path(if fresh { "fresh/app.exe" } else { "app.exe" }).display()))
         .args(objects)
-        .env(
-            "BALD_CACHE",
-            if fresh {
-                "0".into()
-            } else {
-                t.path("cache").into_os_string()
-            },
-        )
+        .env("BALD_CACHE", if fresh { "0".into() } else { t.path("cache").into_os_string() })
         .output()
         .unwrap()
 }
@@ -55,8 +28,7 @@ fn equal(t: &P, objects: &[&Path]) -> Output {
     let out = link(t, objects, false);
     link(t, objects, true);
     assert!(
-        std::fs::read(t.path("app.exe")).unwrap()
-            == std::fs::read(t.path("fresh/app.exe")).unwrap(),
+        std::fs::read(t.path("app.exe")).unwrap() == std::fs::read(t.path("fresh/app.exe")).unwrap(),
         "cached output differs from scratch: {}",
         stderr(&out)
     );
@@ -83,12 +55,7 @@ fn absolute_symbol_edits_refresh_unchanged_callers() {
             },
         );
         for value in [42, 43, 42, 43] {
-            let defs = compile(
-                &t,
-                arm,
-                "defs.s",
-                &format!(".globl value\n.set value,{value}\n"),
-            );
+            let defs = compile(&t, arm, "defs.s", &format!(".globl value\n.set value,{value}\n"));
             equal(&t, &[&entry, &defs]);
         }
     }
@@ -112,12 +79,7 @@ fn weak_alias_edits_refresh_unchanged_callers() {
             },
         );
         for target in ["foo", "bar", "foo", "bar"] {
-            let defs = compile(
-                &t,
-                arm,
-                "defs.s",
-                &format!(".weak alias\n.set alias,{target}\n"),
-            );
+            let defs = compile(&t, arm, "defs.s", &format!(".weak alias\n.set alias,{target}\n"));
             equal(&t, &[&entry, &defs]);
         }
     }
@@ -156,12 +118,7 @@ fn section_permission_edits_refresh_image_headers() {
         let t = P::new();
         let entry = compile(&t, arm, "entry.s", ".text\n.globl entry\nentry: ret\n");
         for flags in ["dr", "dw", "dr", "dw"] {
-            let defs = compile(
-                &t,
-                arm,
-                "defs.s",
-                &format!(".section .custom,\"{flags}\"\n.long 1\n"),
-            );
+            let defs = compile(&t, arm, "defs.s", &format!(".section .custom,\"{flags}\"\n.long 1\n"));
             equal(&t, &[&entry, &defs]);
         }
     }
@@ -173,12 +130,7 @@ fn unchanged_special_bindings_keep_body_patches() {
         return;
     }
     let t = P::new();
-    let entry = compile(
-        &t,
-        false,
-        "entry.s",
-        ".text\n.globl entry\nentry: jmp alias\n",
-    );
+    let entry = compile(&t, false, "entry.s", ".text\n.globl entry\nentry: jmp alias\n");
     for (step, value) in [42, 43, 44].into_iter().enumerate() {
         let defs = compile(
             &t,
@@ -205,16 +157,8 @@ fn removing_a_permission_donor_refreshes_surviving_contributions() {
     let entry = compile(&t, false, "entry.s", ".text\n.globl entry\nentry: ret\n");
     let kept = compile(&t, false, "kept.s", ".section .custom,\"dr\"\n.long 7\n");
     for present in [true, false, true, false] {
-        let donor = compile(
-            &t,
-            false,
-            "donor.s",
-            if present {
-                ".section .custom,\"dw\"\n.long 1\n"
-            } else {
-                ".text\n"
-            },
-        );
+        let donor =
+            compile(&t, false, "donor.s", if present { ".section .custom,\"dw\"\n.long 1\n" } else { ".text\n" });
         equal(&t, &[&entry, &kept, &donor]);
     }
 }
@@ -228,12 +172,7 @@ fn permission_edits_rebuild_same_named_physical_sections() {
     let entry = compile(&t, false, "entry.s", ".text\n.globl entry\nentry: ret\n");
     let donor = compile(&t, false, "donor.s", ".section .custom,\"dw\"\n.long 7\n");
     for (step, flags) in ["dr", "dw", "dr"].into_iter().enumerate() {
-        let edited = compile(
-            &t,
-            false,
-            "edited.s",
-            &format!(".section .custom,\"{flags}\"\n.long 1\n"),
-        );
+        let edited = compile(&t, false, "edited.s", &format!(".section .custom,\"{flags}\"\n.long 1\n"));
         let out = equal(&t, &[&entry, &edited, &donor]);
         if step > 0 {
             assert!(!stderr(&out).contains("patch-link"), "{}", stderr(&out));
@@ -261,17 +200,10 @@ fn unchanged_special_bindings_keep_growing_code_patchable() {
         return;
     }
     let t = P::new();
-    let entry = compile(
-        &t,
-        false,
-        "entry.s",
-        ".text\n.globl entry\nentry: jmp alias\n",
-    );
+    let entry = compile(&t, false, "entry.s", ".text\n.globl entry\nentry: jmp alias\n");
     // More than four outputs exercises the spilled flag summary too; other
     // tests cover the inline form used by ordinary objects.
-    let metadata: String = (0..6)
-        .map(|i| format!(".section .meta{i},\"dr\"\n.long 7\n"))
-        .collect();
+    let metadata: String = (0..6).map(|i| format!(".section .meta{i},\"dr\"\n.long 7\n")).collect();
     for (step, padding) in [0, 300, 600].into_iter().enumerate() {
         let defs = compile(
             &t,
@@ -290,10 +222,7 @@ fn unchanged_special_bindings_keep_growing_code_patchable() {
         }
         link(&t, &objects, true);
         assert_eq!(returned_constant(&t.path("app.exe")), 42 + step as u32);
-        assert_eq!(
-            returned_constant(&t.path("fresh/app.exe")),
-            42 + step as u32
-        );
+        assert_eq!(returned_constant(&t.path("fresh/app.exe")), 42 + step as u32);
         let null = link(&t, &objects, false);
         assert!(stderr(&null).contains("null-link"), "{}", stderr(&null));
     }
@@ -313,11 +242,7 @@ fn replacement_machine_changes_report_current_errors() {
         compile(&t, !arm, "defs.s", source);
         for fresh in [false, true] {
             let out = try_link(&t, &[&entry, &defs], fresh);
-            assert!(
-                !out.status.success(),
-                "wrong-machine object was accepted: {}",
-                stderr(&out)
-            );
+            assert!(!out.status.success(), "wrong-machine object was accepted: {}", stderr(&out));
             assert!(stderr(&out).contains("COFF machine"), "{}", stderr(&out));
         }
         compile(&t, arm, "defs.s", source);

@@ -35,26 +35,19 @@ fn clear<const SPARC: bool, const M68K: bool>(
     let (file, section) = (job.section.file(), job.section.section());
     let sites = &unapplied.abs64_sites[file.index()];
     let first = sites.partition_point(|site| site.section() < section);
-    let mut sites = sites[first..]
-        .iter()
-        .take_while(|site| site.section() == section)
-        .peekable();
+    let mut sites = sites[first..].iter().take_while(|site| site.section() == section).peekable();
     if sites.peek().is_none() {
         return Ok(());
     }
     let relas = obj.relas_for(section.index())?;
     let placement = layout.placements[file.index()][section.index()];
     let output = &layout.outsecs[placement.out_sec.output_index()];
-    let align =
-        bald_reloc::relr_input_alignment(output, obj.sections[section.index()].sh_addralign);
+    let align = bald_reloc::relr_input_alignment(output, obj.sections[section.index()].sh_addralign);
     let deleted = layout.deletions.section(job.section);
     for site in sites {
         let rela = &relas.at(site.relocation().index());
         let offset = deleted.map_or(rela.r_offset, |deleted| deleted.remap(rela.r_offset));
-        let target = bald_input_types::InputSymbolId::new(
-            file,
-            bald_input_types::SymbolId::from_u32(rela.sym()),
-        );
+        let target = bald_input_types::InputSymbolId::new(file, bald_input_types::SymbolId::from_u32(rela.sym()));
         let recorded = if unapplied.apply_relative {
             !bald_reloc::base_relative_target_cached(obj, resolution, layout.global_flags, target)
                 && bald_reloc::symbolic_word_gidx(
@@ -103,9 +96,7 @@ fn clear<const SPARC: bool, const M68K: bool>(
             && SPARC
             && !matches!(
                 bald_elf_sparc64::r_type(rela.rtype()),
-                bald_elf_sparc64::R_SPARC_64
-                    | bald_elf_sparc64::R_SPARC_UA64
-                    | bald_elf_sparc64::R_SPARC_REGISTER
+                bald_elf_sparc64::R_SPARC_64 | bald_elf_sparc64::R_SPARC_UA64 | bald_elf_sparc64::R_SPARC_REGISTER
             )
         {
             let (width, keep) = bald_elf_sparc64::icf_field(rela.rtype());
@@ -127,10 +118,8 @@ fn clear<const SPARC: bool, const M68K: bool>(
             }
         } else if SPARC {
             8
-        } else if layout.arch == Arch::X86_64
-            && matches!(rela.rtype(), R_X86_64_32 | R_X86_64_SIZE32)
-            || layout.arch.is_loongarch()
-                && rela.rtype() == bald_elf_loongarch::R_LARCH_TLS_DTPREL32
+        } else if layout.arch == Arch::X86_64 && matches!(rela.rtype(), R_X86_64_32 | R_X86_64_SIZE32)
+            || layout.arch.is_loongarch() && rela.rtype() == bald_elf_loongarch::R_LARCH_TLS_DTPREL32
         {
             4
         } else {

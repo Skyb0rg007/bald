@@ -14,12 +14,7 @@ fn recorded_lld_roots_retain_actual_lazy_ir_load_frontiers() {
     let metadata = |names: &[&[u8]]| {
         names
             .iter()
-            .map(|name| GsymMeta {
-                len: name.len() as u32,
-                flags: 0,
-                h: name_hash(name),
-                c: name_confirm(keys, name),
-            })
+            .map(|name| GsymMeta { len: name.len() as u32, flags: 0, h: name_hash(name), c: name_confirm(keys, name) })
             .collect::<Vec<_>>()
     };
     let a_meta = metadata(&[b"a", b"b"]);
@@ -53,21 +48,13 @@ fn recorded_lld_roots_retain_actual_lazy_ir_load_frontiers() {
         let selected = select_raw_recorded(
             &storage,
             &raw,
-            Roots {
-                ld_lld: true,
-                undefined: &roots,
-                forced: if early { &roots } else { &[] },
-                ..Default::default()
-            },
+            Roots { ld_lld: true, undefined: &roots, forced: if early { &roots } else { &[] }, ..Default::default() },
             Some(&mut reasons),
         )
         .unwrap()
         .unwrap();
         assert_eq!(selected.live, [true, true]);
         assert_eq!(selected.order, [0]);
-        assert_eq!(
-            selected.load_at,
-            if early { vec![] } else { vec![(0, raw.len())] }
-        );
+        assert_eq!(selected.load_at, if early { vec![] } else { vec![(0, raw.len())] });
     }
 }

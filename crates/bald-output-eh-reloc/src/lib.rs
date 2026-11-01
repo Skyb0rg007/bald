@@ -1,11 +1,10 @@
 //! Relocation effects supported by the ELF unwind-section writer.
 use bald_elf_types::{
-    Arch, R_386_32, R_386_PC32, R_386_PLT32, R_AARCH64_ABS32, R_AARCH64_ABS64, R_AARCH64_PREL32,
-    R_AARCH64_PREL64, R_RISCV_32, R_RISCV_32_PCREL, R_RISCV_64, R_RISCV_ADD8, R_RISCV_ADD16,
-    R_RISCV_ADD32, R_RISCV_ADD64, R_RISCV_SET6, R_RISCV_SET8, R_RISCV_SET16, R_RISCV_SET32,
-    R_RISCV_SUB6, R_RISCV_SUB8, R_RISCV_SUB16, R_RISCV_SUB32, R_RISCV_SUB64, R_X86_64_16,
-    R_X86_64_32, R_X86_64_32S, R_X86_64_64, R_X86_64_GOTPCREL, R_X86_64_PC16, R_X86_64_PC32,
-    R_X86_64_PC64, R_X86_64_PLT32,
+    Arch, R_386_32, R_386_PC32, R_386_PLT32, R_AARCH64_ABS32, R_AARCH64_ABS64, R_AARCH64_PREL32, R_AARCH64_PREL64,
+    R_RISCV_32, R_RISCV_32_PCREL, R_RISCV_64, R_RISCV_ADD8, R_RISCV_ADD16, R_RISCV_ADD32, R_RISCV_ADD64, R_RISCV_SET6,
+    R_RISCV_SET8, R_RISCV_SET16, R_RISCV_SET32, R_RISCV_SUB6, R_RISCV_SUB8, R_RISCV_SUB16, R_RISCV_SUB32,
+    R_RISCV_SUB64, R_X86_64_16, R_X86_64_32, R_X86_64_32S, R_X86_64_64, R_X86_64_GOTPCREL, R_X86_64_PC16,
+    R_X86_64_PC32, R_X86_64_PC64, R_X86_64_PLT32,
 };
 
 /// riscv in-place label-difference arithmetic used in `.eh_frame` CFI.
@@ -51,12 +50,7 @@ impl EhReloc {
     pub fn absolute(self) -> bool {
         matches!(
             self,
-            EhReloc::Abs64
-                | EhReloc::Unsigned32
-                | EhReloc::Abs32S
-                | EhReloc::Abs32
-                | EhReloc::Wrap32
-                | EhReloc::Abs16
+            EhReloc::Abs64 | EhReloc::Unsigned32 | EhReloc::Abs32S | EhReloc::Abs32 | EhReloc::Wrap32 | EhReloc::Abs16
         )
     }
 
@@ -164,9 +158,8 @@ pub fn kind<const EXTENDED: bool>(arch: Arch, rt: u32, lld: bool) -> Option<EhRe
         // which relaxation keeps honest by moving the labels.
         Arch::LoongArch64 | Arch::LoongArch32 => {
             use bald_elf_loongarch::{
-                R_LARCH_32, R_LARCH_32_PCREL, R_LARCH_64, R_LARCH_64_PCREL, R_LARCH_ADD6,
-                R_LARCH_ADD8, R_LARCH_ADD16, R_LARCH_ADD32, R_LARCH_ADD64, R_LARCH_SUB6,
-                R_LARCH_SUB8, R_LARCH_SUB16, R_LARCH_SUB32, R_LARCH_SUB64,
+                R_LARCH_32, R_LARCH_32_PCREL, R_LARCH_64, R_LARCH_64_PCREL, R_LARCH_ADD6, R_LARCH_ADD8, R_LARCH_ADD16,
+                R_LARCH_ADD32, R_LARCH_ADD64, R_LARCH_SUB6, R_LARCH_SUB8, R_LARCH_SUB16, R_LARCH_SUB32, R_LARCH_SUB64,
             };
             match rt {
                 R_LARCH_64 => EhReloc::Abs64,
@@ -206,22 +199,10 @@ mod tests {
     use super::*;
     #[test]
     fn only_modulo_width_architectures_use_wrapping_abs32() {
-        assert!(matches!(
-            kind::<false>(Arch::X86, R_386_32, false),
-            Some(EhReloc::Wrap32)
-        ));
-        assert!(matches!(
-            kind::<false>(Arch::Riscv64, R_RISCV_32, false),
-            Some(EhReloc::Wrap32)
-        ));
-        assert!(matches!(
-            kind::<false>(Arch::X86_64, R_X86_64_32, false),
-            Some(EhReloc::Unsigned32)
-        ));
+        assert!(matches!(kind::<false>(Arch::X86, R_386_32, false), Some(EhReloc::Wrap32)));
+        assert!(matches!(kind::<false>(Arch::Riscv64, R_RISCV_32, false), Some(EhReloc::Wrap32)));
+        assert!(matches!(kind::<false>(Arch::X86_64, R_X86_64_32, false), Some(EhReloc::Unsigned32)));
         // AAELF64 checks ABS32 as -2^31 <= X < 2^32.
-        assert!(matches!(
-            kind::<false>(Arch::Aarch64, R_AARCH64_ABS32, false),
-            Some(EhReloc::Abs32)
-        ));
+        assert!(matches!(kind::<false>(Arch::Aarch64, R_AARCH64_ABS32, false), Some(EhReloc::Abs32)));
     }
 }

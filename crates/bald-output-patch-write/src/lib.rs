@@ -9,17 +9,9 @@ use std::ops::Range;
 /// existing bytes, including relocation fields that the patch leaves in place.
 /// Call only after validating the plan and staging the output for mutation.
 #[cfg(target_os = "linux")]
-pub fn populate_writes(
-    map: &memmap2::MmapMut,
-    ranges: impl Iterator<Item = Range<usize>> + Clone,
-    minimum: usize,
-) {
+pub fn populate_writes(map: &memmap2::MmapMut, ranges: impl Iterator<Item = Range<usize>> + Clone, minimum: usize) {
     let ranges = ranges.filter(|r| r.start < r.end && r.end <= map.len());
-    if ranges
-        .clone()
-        .fold(0usize, |sum, r| sum.saturating_add(r.len()))
-        < minimum
-    {
+    if ranges.clone().fold(0usize, |sum, r| sum.saturating_add(r.len())) < minimum {
         return;
     }
     let mut ranges: Vec<_> = ranges.collect();
@@ -42,25 +34,16 @@ pub fn populate_writes(
 #[cfg(target_os = "linux")]
 fn populate_run(map: &memmap2::MmapMut, range: Range<usize>) {
     use rayon::prelude::*;
-    if range.len() >= 4 << 20
-        && rayon::current_thread_index().is_some()
-        && rayon::current_num_threads() > 1
-    {
+    if range.len() >= 4 << 20 && rayon::current_thread_index().is_some() && rayon::current_num_threads() > 1 {
         // Advice retains all existing bytes. Split only the proved run and
         // join before the writer borrows the mapping mutably. Mmap aligns
         // advice to the host's page size; boundary pages may be visited twice.
-        let chunk = range
-            .len()
-            .div_ceil(rayon::current_num_threads())
-            .max(1 << 20)
-            .next_multiple_of(64 << 10);
-        (0..range.len().div_ceil(chunk))
-            .into_par_iter()
-            .for_each(|i| {
-                let start = range.start + i * chunk;
-                let len = chunk.min(range.end - start);
-                let _ = map.advise_range(memmap2::Advice::PopulateWrite, start, len);
-            });
+        let chunk = range.len().div_ceil(rayon::current_num_threads()).max(1 << 20).next_multiple_of(64 << 10);
+        (0..range.len().div_ceil(chunk)).into_par_iter().for_each(|i| {
+            let start = range.start + i * chunk;
+            let len = chunk.min(range.end - start);
+            let _ = map.advise_range(memmap2::Advice::PopulateWrite, start, len);
+        });
     } else {
         // Older kernels or unsupported mappings retain ordinary faults.
         let _ = map.advise_range(memmap2::Advice::PopulateWrite, range.start, range.len());
@@ -77,11 +60,7 @@ pub fn write_mapped(file: &File, writes: &[(usize, Vec<u8>)], len: Option<u64>) 
     if new > old {
         file.set_len(new)?;
     }
-    let end = writes
-        .iter()
-        .map(|(at, bytes)| at + bytes.len())
-        .max()
-        .unwrap_or(0);
+    let end = writes.iter().map(|(at, bytes)| at + bytes.len()).max().unwrap_or(0);
     if end as u64 > new {
         return Err(io::Error::other("a patch write is past the file's end"));
     }
@@ -108,12 +87,8 @@ pub fn write_ranges<'a>(
     writes: impl IntoIterator<Item = (u64, &'a [u8])>,
     len: Option<u64>,
 ) -> io::Result<Vec<Range<usize>>> {
-    let writes: Vec<(u64, &[u8])> = (writes.into_iter())
-        .filter(|(_, bytes)| !bytes.is_empty())
-        .collect();
-    let dirty = (writes.iter())
-        .map(|&(at, bytes)| at as usize..at as usize + bytes.len())
-        .collect();
+    let writes: Vec<(u64, &[u8])> = (writes.into_iter()).filter(|(_, bytes)| !bytes.is_empty()).collect();
+    let dirty = (writes.iter()).map(|&(at, bytes)| at as usize..at as usize + bytes.len()).collect();
     write_all(file, &writes)?;
     if let Some(len) = len {
         file.set_len(len)?;
@@ -136,10 +111,7 @@ fn write_all(file: &File, writes: &[(u64, &[u8])]) -> io::Result<()> {
             && at == end
             && iovecs.len() < MAX_IOVECS
         {
-            iovecs.push(libc::iovec {
-                iov_base: bytes.as_ptr().cast_mut().cast(),
-                iov_len: bytes.len(),
-            });
+            iovecs.push(libc::iovec { iov_base: bytes.as_ptr().cast_mut().cast(), iov_len: bytes.len() });
             end += bytes.len() as u64;
             next += 1;
         }
@@ -164,12 +136,7 @@ fn write_vectored_all_at(file: &File, iovecs: &mut [libc::iovec], mut at: u64) -
         // SAFETY: each iovec names a live slice of a caller's write; the
         // kernel only reads them.
         let written = unsafe {
-            libc::pwritev(
-                file.as_raw_fd(),
-                pending.as_ptr(),
-                pending.len() as libc::c_int,
-                at as libc::off_t,
-            )
+            libc::pwritev(file.as_raw_fd(), pending.as_ptr(), pending.len() as libc::c_int, at as libc::off_t)
         };
         let mut written = match written {
             -1 => {
@@ -202,9 +169,7 @@ fn write_vectored_all_at(file: &File, iovecs: &mut [libc::iovec], mut at: u64) -
 #[cfg(all(unix, not(target_os = "linux")))]
 fn write_all(file: &File, writes: &[(u64, &[u8])]) -> io::Result<()> {
     use std::os::unix::fs::FileExt as _;
-    writes
-        .iter()
-        .try_for_each(|&(at, bytes)| file.write_all_at(bytes, at))
+    writes.iter().try_for_each(|&(at, bytes)| file.write_all_at(bytes, at))
 }
 
 /// Without positioned writes the patch owns this output's cursor: restore
@@ -255,12 +220,7 @@ mod tests {
         let mut file = tempfile::tempfile().unwrap();
         file.write_all(&[1; 64]).unwrap();
         file.seek(SeekFrom::Start(7)).unwrap();
-        let dirty = write_ranges(
-            &file,
-            [(8, &[2; 8][..]), (24, &[3; 8][..]), (32, &[4; 5][..])],
-            Some(37),
-        )
-        .unwrap();
+        let dirty = write_ranges(&file, [(8, &[2; 8][..]), (24, &[3; 8][..]), (32, &[4; 5][..])], Some(37)).unwrap();
         assert_eq!(file.stream_position().unwrap(), 7);
         assert_eq!(dirty, vec![8..16, 24..32, 32..37]);
         file.rewind().unwrap();

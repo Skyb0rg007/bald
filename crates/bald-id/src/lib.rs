@@ -166,10 +166,7 @@ mod tests {
         for value in [0, 1, 7, u32::MAX - 1] {
             let wrapped = NonMaxU32::new(value).unwrap();
             assert_eq!(wrapped.get(), value);
-            assert_eq!(
-                NonMaxU32::new(NonMaxU32::encode(Some(wrapped))),
-                Some(wrapped)
-            );
+            assert_eq!(NonMaxU32::new(NonMaxU32::encode(Some(wrapped))), Some(wrapped));
         }
         assert_eq!(NonMaxU32::encode(None), u32::MAX);
         assert!(NonMaxU32::new(1) < NonMaxU32::new(2));

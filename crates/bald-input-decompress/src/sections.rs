@@ -25,10 +25,7 @@ pub fn parse<'link>(
     }
     let mut sections = FxHashMap::default();
     for (index, header) in inputs.headers.iter().enumerate() {
-        let tail = inputs
-            .names
-            .get(header.sh_name as usize..)
-            .unwrap_or_default();
+        let tail = inputs.names.get(header.sh_name as usize..).unwrap_or_default();
         let legacy = tail.starts_with(b".zdebug_");
         let compressed = header.sh_flags & SHF_COMPRESSED != 0 || legacy;
         // HdrSym counts records and bytes in each object's string table.
@@ -45,21 +42,17 @@ pub fn parse<'link>(
         }
         let raw = crate::section_data(inputs.data, inputs.headers, index, name)?;
         let (bytes, alignment) = if compressed {
-            crate::decompress_section(storage, raw, header, legacy, inputs.elf32, inputs.lld)
-                .with_context(|| {
-                    format!(
-                        "{name}: cannot decompress section {}",
-                        String::from_utf8_lossy(
-                            tail.split(|byte| *byte == 0).next().unwrap_or_default()
-                        )
-                    )
-                })?
+            crate::decompress_section(storage, raw, header, legacy, inputs.elf32, inputs.lld).with_context(|| {
+                format!(
+                    "{name}: cannot decompress section {}",
+                    String::from_utf8_lossy(tail.split(|byte| *byte == 0).next().unwrap_or_default())
+                )
+            })?
         } else {
             (raw, stabs_alignment.unwrap_or(1))
         };
         sections.insert(index as u32, (bytes, alignment));
     }
     // SAFETY: metadata teardown never reads the borrowed input data.
-    Ok((!sections.is_empty())
-        .then(|| storage.with_arena(|arena| &*unsafe { arena.boxed_borrowed(sections) })))
+    Ok((!sections.is_empty()).then(|| storage.with_arena(|arena| &*unsafe { arena.boxed_borrowed(sections) })))
 }

@@ -21,10 +21,7 @@ pub fn key(
     key.bytes(&serde_json::to_vec(&unique).unwrap());
     key.word(objects.len() as u64);
     let mut referenced_names = FxHashSet::default();
-    let mut referenced: Vec<Vec<bool>> = objects
-        .iter()
-        .map(|object| vec![false; object.symbols.len()])
-        .collect();
+    let mut referenced: Vec<Vec<bool>> = objects.iter().map(|object| vec![false; object.symbols.len()]).collect();
     if contents {
         for (oi, object) in objects.iter().enumerate() {
             for si in 0..object.sections.len() {
@@ -60,8 +57,8 @@ pub fn key(
             key.word(u64::from(symbol.storage_class));
             // GC resolves whole sections. ICF additionally consumes the
             // referenced symbol offsets and absolute weak fallback values.
-            let reads_value = contents
-                && (referenced[oi][index] || referenced_names.contains(object.symbol_name(symbol)));
+            let reads_value =
+                contents && (referenced[oi][index] || referenced_names.contains(object.symbol_name(symbol)));
             key.word(if reads_value {
                 u64::from(symbol.value)
             } else if !contents && matches!(symbol.section_number, 0 | -1) {
@@ -85,10 +82,7 @@ pub fn key(
             match &roles[oi][index] {
                 None => key.word(0),
                 Some(Comdat::Discarded) => key.word(1),
-                Some(Comdat::Leader {
-                    key: name,
-                    selection,
-                }) => {
+                Some(Comdat::Leader { key: name, selection }) => {
                     key.word(2);
                     key.bytes(name);
                     key.word(u64::from(*selection));
@@ -138,18 +132,11 @@ pub fn key(
     }
     key.finish()
 }
-pub fn load_masks(
-    session: &Session,
-    key: [u8; 16],
-    objects: &[CoffObject<'_>],
-) -> Option<Vec<Vec<bool>>> {
+pub fn load_masks(session: &Session, key: [u8; 16], objects: &[CoffObject<'_>]) -> Option<Vec<Vec<bool>>> {
     let bytes = session.probe_plan("gc", key)?;
     let masks: Vec<Vec<bool>> = serde_json::from_slice(&bytes).ok()?;
     if masks.len() != objects.len()
-        || masks
-            .iter()
-            .zip(objects)
-            .any(|(mask, object)| mask.len() != object.sections.len())
+        || masks.iter().zip(objects).any(|(mask, object)| mask.len() != object.sections.len())
     {
         return None;
     }
@@ -170,11 +157,7 @@ pub fn folds(
     bald_icf_partition::folds::reuse(
         session,
         key,
-        |object, section| {
-            objects
-                .get(object)
-                .is_some_and(|o| section < o.sections.len())
-        },
+        |object, section| objects.get(object).is_some_and(|o| section < o.sections.len()),
         InputSectionRef::from_indices_unchecked,
         |id| [id.object().index(), id.section().index()],
         build,

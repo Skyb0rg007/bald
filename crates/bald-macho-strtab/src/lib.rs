@@ -22,12 +22,7 @@ impl InternedNames {
     /// The offset of `name`, if interned; `bytes(offset, len)` reads a
     /// candidate string.
     #[inline]
-    fn find<'a>(
-        &self,
-        hash: u64,
-        name: &[u8],
-        bytes: impl Fn(usize, usize) -> &'a [u8],
-    ) -> Option<u32> {
+    fn find<'a>(&self, hash: u64, name: &[u8], bytes: impl Fn(usize, usize) -> &'a [u8]) -> Option<u32> {
         let &(_, packed) = self.primary.find(hash, |&(stored, _)| stored == hash)?;
         let offset = (packed & u64::from(u32::MAX)) as u32;
         if bytes(offset as usize, (packed >> 32) as usize) == name {
@@ -35,8 +30,7 @@ impl InternedNames {
         }
         (self.collisions.iter())
             .find(|collision| {
-                collision.hash == hash
-                    && bytes(collision.offset as usize, collision.len as usize) == name
+                collision.hash == hash && bytes(collision.offset as usize, collision.len as usize) == name
             })
             .map(|collision| collision.offset)
     }
@@ -65,19 +59,12 @@ pub fn intern(strtab: &mut Vec<u8>, names: &mut InternedNames, name: &[u8]) -> R
     intern_hashed(strtab, names, name, bald_name_table::hash_bytes(name))
 }
 
-pub fn intern_hashed(
-    strtab: &mut Vec<u8>,
-    names: &mut InternedNames,
-    name: &[u8],
-    hash: u64,
-) -> Result<u32> {
+pub fn intern_hashed(strtab: &mut Vec<u8>, names: &mut InternedNames, name: &[u8], hash: u64) -> Result<u32> {
     if let Some(offset) = names.find(hash, name, |start, len| &strtab[start..start + len]) {
         return Ok(offset);
     }
-    let offset = u32::try_from(strtab.len())
-        .map_err(|e| int_context(e, "Mach-O string table exceeds 4 GiB"))?;
-    let name_len = u32::try_from(name.len())
-        .map_err(|e| int_context(e, "Mach-O symbol name exceeds 4 GiB"))?;
+    let offset = u32::try_from(strtab.len()).map_err(|e| int_context(e, "Mach-O string table exceeds 4 GiB"))?;
+    let name_len = u32::try_from(name.len()).map_err(|e| int_context(e, "Mach-O symbol name exceeds 4 GiB"))?;
     let new_size = strtab
         .len()
         .checked_add(name.len())
@@ -101,11 +88,7 @@ pub struct Pending<'s> {
 impl<'s> Pending<'s> {
     /// Nothing pending yet, after a table `committed` bytes long.
     pub fn new(committed: usize) -> Self {
-        Self {
-            committed,
-            end: committed,
-            strings: Vec::new(),
-        }
+        Self { committed, end: committed, strings: Vec::new() }
     }
 
     fn bytes<'t>(&'t self, strtab: &'t [u8], offset: usize, len: usize) -> &'t [u8] {
@@ -133,13 +116,9 @@ pub fn intern_deferred<'s>(
     if let Some(offset) = names.find(hash, name, |start, len| pending.bytes(strtab, start, len)) {
         return Ok(offset);
     }
-    let offset = u32::try_from(pending.end)
-        .map_err(|e| int_context(e, "Mach-O string table exceeds 4 GiB"))?;
-    let name_len = u32::try_from(name.len())
-        .map_err(|e| int_context(e, "Mach-O symbol name exceeds 4 GiB"))?;
-    let end = (pending.end)
-        .checked_add(name.len() + 1)
-        .context("Mach-O string-table size overflows usize")?;
+    let offset = u32::try_from(pending.end).map_err(|e| int_context(e, "Mach-O string table exceeds 4 GiB"))?;
+    let name_len = u32::try_from(name.len()).map_err(|e| int_context(e, "Mach-O symbol name exceeds 4 GiB"))?;
+    let end = (pending.end).checked_add(name.len() + 1).context("Mach-O string-table size overflows usize")?;
     u32::try_from(end).map_err(|e| int_context(e, "Mach-O string table exceeds 4 GiB"))?;
     pending.end = end;
     pending.strings.push((offset, name));
@@ -169,11 +148,7 @@ pub fn commit_pending(strtab: &mut Vec<u8>, pending: Pending<'_>) {
             // SAFETY: pending strings tile `base..pending.end` exactly, each
             // with its NUL, and every one belongs to a single chunk.
             unsafe {
-                shared.copy_from_nonoverlapping(
-                    start,
-                    bytes.as_ptr().cast::<MaybeUninit<u8>>(),
-                    bytes.len(),
-                );
+                shared.copy_from_nonoverlapping(start, bytes.as_ptr().cast::<MaybeUninit<u8>>(), bytes.len());
                 shared.write(start + bytes.len(), MaybeUninit::new(0));
             }
         }
@@ -198,10 +173,7 @@ mod tests {
         for _ in 0..10 {
             assert_eq!(intern_hashed(&mut bytes, &mut names, &[0], 0).unwrap(), 1);
             let mut pending = super::Pending::new(bytes.len());
-            assert_eq!(
-                super::intern_deferred(&bytes, &mut names, &mut pending, &[0], 0, true).unwrap(),
-                1
-            );
+            assert_eq!(super::intern_deferred(&bytes, &mut names, &mut pending, &[0], 0, true).unwrap(), 1);
         }
         assert_eq!(names.primary.capacity(), capacity);
     }
@@ -211,22 +183,10 @@ mod tests {
         let mut strtab = vec![0];
         let mut names = InternedNames::default();
 
-        assert_eq!(
-            intern_hashed(&mut strtab, &mut names, b"first", 7).unwrap(),
-            1
-        );
-        assert_eq!(
-            intern_hashed(&mut strtab, &mut names, b"second", 7).unwrap(),
-            7
-        );
-        assert_eq!(
-            intern_hashed(&mut strtab, &mut names, b"first", 7).unwrap(),
-            1
-        );
-        assert_eq!(
-            intern_hashed(&mut strtab, &mut names, b"second", 7).unwrap(),
-            7
-        );
+        assert_eq!(intern_hashed(&mut strtab, &mut names, b"first", 7).unwrap(), 1);
+        assert_eq!(intern_hashed(&mut strtab, &mut names, b"second", 7).unwrap(), 7);
+        assert_eq!(intern_hashed(&mut strtab, &mut names, b"first", 7).unwrap(), 1);
+        assert_eq!(intern_hashed(&mut strtab, &mut names, b"second", 7).unwrap(), 7);
         assert_eq!(strtab, b"\0first\0second\0");
     }
 }

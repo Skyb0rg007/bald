@@ -6,8 +6,8 @@ pub mod aliases;
 
 use bald_elf_replace_elf::{Elf, Rela, Symbol, u32_at};
 use bald_elf_types::{
-    EM_X86_64, ET_REL, SHF_ALLOC, SHF_LINK_ORDER, SHT_FINI_ARRAY, SHT_GROUP, SHT_INIT_ARRAY,
-    SHT_NOTE, SHT_PREINIT_ARRAY, SHT_REL, SHT_RELA, SHT_STRTAB, SHT_SYMTAB, STT_SECTION,
+    EM_X86_64, ET_REL, SHF_ALLOC, SHF_LINK_ORDER, SHT_FINI_ARRAY, SHT_GROUP, SHT_INIT_ARRAY, SHT_NOTE,
+    SHT_PREINIT_ARRAY, SHT_REL, SHT_RELA, SHT_STRTAB, SHT_SYMTAB, STT_SECTION,
 };
 
 pub struct Object<'a> {
@@ -81,9 +81,7 @@ impl<'a> Object<'a> {
         let symtab = (0..elf.sections.len())
             .find(|&i| elf.sections[i].kind == SHT_SYMTAB)
             .ok_or("a changed object has no symbol table")?;
-        let symbols = elf
-            .symbols(symtab)
-            .ok_or("a changed object's symbols are malformed")?;
+        let symbols = elf.symbols(symtab).ok_or("a changed object's symbols are malformed")?;
         for (index, symbol) in symbols.iter().enumerate() {
             if symbol.shndx < 0xff00 && symbol.shndx as usize >= elf.sections.len() {
                 return Err(format!(
@@ -100,11 +98,8 @@ impl<'a> Object<'a> {
             match section.kind {
                 SHT_REL => return Err("a changed object has REL relocations".into()),
                 SHT_RELA => {
-                    let target =
-                        usize::try_from(section.info).map_err(|_| "bad relocation target")?;
-                    let slot = relocations
-                        .get_mut(target)
-                        .ok_or("a relocation table names no section")?;
+                    let target = usize::try_from(section.info).map_err(|_| "bad relocation target")?;
+                    let slot = relocations.get_mut(target).ok_or("a relocation table names no section")?;
                     if slot.replace(i).is_some() {
                         return Err("a section has two relocation tables".into());
                     }
@@ -128,26 +123,14 @@ impl<'a> Object<'a> {
                         .collect::<Option<Vec<_>>>()
                         .ok_or("a group's members are malformed")?;
                     for &member in &members {
-                        *group_of.get_mut(member).ok_or("a group names no section")? =
-                            Some(groups.len());
+                        *group_of.get_mut(member).ok_or("a group names no section")? = Some(groups.len());
                     }
-                    groups.push(Group {
-                        signature,
-                        comdat: flags & 1 != 0,
-                        members,
-                    });
+                    groups.push(Group { signature, comdat: flags & 1 != 0, members });
                 }
                 _ => {}
             }
         }
-        Ok(Self {
-            elf,
-            symtab,
-            symbols,
-            relocations,
-            group_of,
-            groups,
-        })
+        Ok(Self { elf, symtab, symbols, relocations, group_of, groups })
     }
 
     pub fn section_name(&self, index: usize) -> &'a [u8] {
@@ -155,20 +138,12 @@ impl<'a> Object<'a> {
     }
 
     pub fn symbol_name(&self, index: usize) -> &'a [u8] {
-        self.symbols
-            .get(index)
-            .and_then(|&symbol| self.elf.symbol_name(self.symtab, symbol))
-            .unwrap_or_default()
+        self.symbols.get(index).and_then(|&symbol| self.elf.symbol_name(self.symtab, symbol)).unwrap_or_default()
     }
 
     /// The relocations against section `index`.
     pub fn relocations_of(&self, index: usize) -> Vec<Rela> {
-        self.relocations
-            .get(index)
-            .copied()
-            .flatten()
-            .and_then(|table| self.elf.relas(table))
-            .unwrap_or_default()
+        self.relocations.get(index).copied().flatten().and_then(|table| self.elf.relas(table)).unwrap_or_default()
     }
 
     /// The relocations against section `index` a patch applies: all but
@@ -193,10 +168,7 @@ impl<'a> Object<'a> {
 
     /// Whether section `index` is one a link places in memory.
     pub fn allocated(&self, index: usize) -> bool {
-        self.elf
-            .sections
-            .get(index)
-            .is_some_and(|s| s.flags & SHF_ALLOC != 0)
+        self.elf.sections.get(index).is_some_and(|s| s.flags & SHF_ALLOC != 0)
     }
 
     /// Sections a patch never lays out: they describe the object, not its image.
@@ -212,10 +184,8 @@ impl<'a> Object<'a> {
     pub fn ordered(&self, index: usize) -> bool {
         let section = self.elf.sections[index];
         let name = self.section_name(index);
-        matches!(
-            section.kind,
-            SHT_INIT_ARRAY | SHT_FINI_ARRAY | SHT_PREINIT_ARRAY
-        ) || name.starts_with(b".ctors")
+        matches!(section.kind, SHT_INIT_ARRAY | SHT_FINI_ARRAY | SHT_PREINIT_ARRAY)
+            || name.starts_with(b".ctors")
             || name.starts_with(b".dtors")
             || name.starts_with(b".init")
             || name.starts_with(b".fini")
@@ -226,11 +196,7 @@ impl<'a> Object<'a> {
     /// section keeps every section its relocations reach, other than those
     /// `skip` names (`.eh_frame`, whose records follow their functions, and
     /// sections a discarded group holds).
-    pub fn live(
-        &self,
-        roots: impl IntoIterator<Item = usize>,
-        skip: &dyn Fn(usize) -> bool,
-    ) -> Vec<bool> {
+    pub fn live(&self, roots: impl IntoIterator<Item = usize>, skip: &dyn Fn(usize) -> bool) -> Vec<bool> {
         // Index reverse sh_link edges once, rather than scanning all headers
         // for every newly marked section.
         let mut dependents = vec![Vec::new(); self.elf.sections.len()];
@@ -253,13 +219,13 @@ impl<'a> Object<'a> {
             }
         }
         while let Some(section) = pending.pop() {
-            let siblings = self.group_of[section]
-                .filter(|&group| !std::mem::replace(&mut expanded_groups[group], true));
-            for target in dependents[section].iter().copied().chain(
-                siblings
-                    .into_iter()
-                    .flat_map(|group| self.groups[group].members.iter().copied()),
-            ) {
+            let siblings =
+                self.group_of[section].filter(|&group| !std::mem::replace(&mut expanded_groups[group], true));
+            for target in dependents[section]
+                .iter()
+                .copied()
+                .chain(siblings.into_iter().flat_map(|group| self.groups[group].members.iter().copied()))
+            {
                 if !skip(target) && !live[target] {
                     live[target] = true;
                     pending.push(target);
@@ -300,30 +266,18 @@ mod tests {
         object.elf.sections[3].link = 2;
         object.elf.sections[4].flags = SHF_LINK_ORDER;
         object.elf.sections[4].link = 3;
-        object.groups = vec![Group {
-            signature: b"g",
-            comdat: true,
-            members: vec![1, 2],
-        }];
+        object.groups = vec![Group { signature: b"g", comdat: true, members: vec![1, 2] }];
         object.group_of = vec![None, Some(0), Some(0), None, None, None];
         object.relocations = vec![None; 6];
-        assert_eq!(
-            object.live([1], &|_| false),
-            [false, true, true, true, true, false]
-        );
-        assert_eq!(
-            object.live([1], &|i| i == 3),
-            [false, true, true, false, false, false]
-        );
+        assert_eq!(object.live([1], &|_| false), [false, true, true, true, true, false]);
+        assert_eq!(object.live([1], &|i| i == 3), [false, true, true, false, false, false]);
     }
 
     #[test]
     fn rejects_invalid_local_section_before_live_roots() {
         let mut bytes = empty().to_vec();
         bytes[70..72].copy_from_slice(&0x800du16.to_le_bytes());
-        let error = Object::parse(&bytes)
-            .err()
-            .expect("invalid local symbol accepted");
+        let error = Object::parse(&bytes).err().expect("invalid local symbol accepted");
         assert!(error.contains("section index 32781 exceeds 4 sections"));
     }
 

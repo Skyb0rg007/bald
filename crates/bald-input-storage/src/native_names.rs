@@ -7,11 +7,7 @@ impl LinkStorage {
             .get_or_init(Default::default)
             .lock()
             .unwrap_or_else(|e| e.into_inner())
-            .push(bald_input_origin::native::register(
-                name,
-                bytes,
-                archive_len,
-            ));
+            .push(bald_input_origin::native::register(name, bytes, archive_len));
     }
     /// Preserve an archive's physical coordinate without changing its display name.
     pub fn note_lto_archive_member(&self, name: &str, archive_len: usize, offset: usize) {
@@ -20,11 +16,7 @@ impl LinkStorage {
             .get_or_init(Default::default)
             .lock()
             .unwrap_or_else(|e| e.into_inner())
-            .push(bald_input_origin::native::register_lto_member(
-                name,
-                archive_len,
-                offset,
-            ));
+            .push(bald_input_origin::native::register_lto_member(name, archive_len, offset));
     }
     #[inline]
     pub fn has_native_name(&self, name: &str) -> bool {
@@ -34,18 +26,10 @@ impl LinkStorage {
 
 impl LinkStorage {
     pub fn note_archive_symbols(&self, path: &str, names: Vec<&[u8]>) {
-        self.parse
-            .archive_symbols
-            .get_or_init(Default::default)
-            .lock()
-            .unwrap()
-            .insert(
-                path.to_owned(),
-                names
-                    .into_iter()
-                    .flat_map(|n| n.iter().copied().chain(std::iter::once(0)))
-                    .collect(),
-            );
+        self.parse.archive_symbols.get_or_init(Default::default).lock().unwrap().insert(
+            path.to_owned(),
+            names.into_iter().flat_map(|n| n.iter().copied().chain(std::iter::once(0))).collect(),
+        );
     }
     pub fn archive_symbols<'a>(&'a self, path: &str) -> Option<Vec<&'a [u8]>> {
         let map = self.parse.archive_symbols.get()?.lock().unwrap();

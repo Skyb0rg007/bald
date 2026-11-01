@@ -25,16 +25,13 @@ pub fn unchanged(
             .and_then(|offset| u32::try_from(offset).ok())
             .ok_or_else(|| Elf32RangeError::new("symbol-name offset"))?;
         let narrow = class32.then(|| Sym32::try_from(&symbol)).transpose()?;
-        let bytes = narrow
-            .as_ref()
-            .map_or_else(|| bytemuck::bytes_of(&symbol), bytemuck::bytes_of);
+        let bytes = narrow.as_ref().map_or_else(|| bytemuck::bytes_of(&symbol), bytemuck::bytes_of);
         if symbols.get(index * stride..(index + 1) * stride) != Some(bytes) {
             return Ok(false);
         }
         if symbol.st_shndx == SHN_XINDEX
             && let Some(indices) = extended
-            && indices.get(index * 4..(index + 1) * 4)
-                != Some(section_index.to_le_bytes().as_slice())
+            && indices.get(index * 4..(index + 1) * 4) != Some(section_index.to_le_bytes().as_slice())
         {
             return Ok(false);
         }
@@ -69,17 +66,7 @@ mod tests {
             assert!(!unchanged(&entries, &bytes, b"y\0", None, 1, class32).unwrap());
             assert!(!unchanged(&entries, &bytes, b"x!", None, 1, class32).unwrap());
             assert!(!unchanged(&entries, &bytes, b"x\0!", None, 1, class32).unwrap());
-            assert!(
-                !unchanged(
-                    &entries,
-                    &bytes[..bytes.len() - 1],
-                    b"x\0",
-                    None,
-                    1,
-                    class32
-                )
-                .unwrap()
-            );
+            assert!(!unchanged(&entries, &bytes[..bytes.len() - 1], b"x\0", None, 1, class32).unwrap());
             bytes[1] = 1;
             assert!(!unchanged(&entries, &bytes, b"x\0", None, 1, class32).unwrap());
         }
@@ -93,17 +80,7 @@ mod tests {
         sym.st_value = 1u64 << 32;
         assert!(unchanged(&[(sym, b"x")], &bytes, b"x\0", None, 1, true).is_err());
         if let Ok(too_large) = usize::try_from(u64::from(u32::MAX) + 1) {
-            assert!(
-                unchanged(
-                    &[(Sym::zeroed(), b"x")],
-                    &bytes,
-                    b"x\0",
-                    None,
-                    too_large,
-                    true
-                )
-                .is_err()
-            );
+            assert!(unchanged(&[(Sym::zeroed(), b"x")], &bytes, b"x\0", None, too_large, true).is_err());
         }
     }
 
@@ -117,17 +94,7 @@ mod tests {
         bytes[6] = 0xff;
         bytes[7] = 0xff;
         let entries = [(sym, b"x".as_slice())];
-        assert!(
-            unchanged(
-                &entries,
-                &bytes,
-                b"x\0",
-                Some(&[0x34, 0x12, 0, 0]),
-                1,
-                false
-            )
-            .unwrap()
-        );
+        assert!(unchanged(&entries, &bytes, b"x\0", Some(&[0x34, 0x12, 0, 0]), 1, false).unwrap());
         assert!(!unchanged(&entries, &bytes, b"x\0", Some(&[0, 0, 0, 0]), 1, false).unwrap());
         assert!(!unchanged(&entries, &bytes, b"x\0", Some(&[]), 1, false).unwrap());
     }

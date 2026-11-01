@@ -13,12 +13,7 @@ fn map_history_includes_commons_in_unselected_members() {
     let names: [&[u8]; 2] = [b"common_later", b"ordinary"];
     let metadata: Vec<_> = names
         .iter()
-        .map(|name| GsymMeta {
-            len: name.len() as u32,
-            flags: 0,
-            h: name_hash(name),
-            c: name_confirm(keys, name),
-        })
+        .map(|name| GsymMeta { len: name.len() as u32, flags: 0, h: name_hash(name), c: name_confirm(keys, name) })
         .collect();
     let definitions = [LazySym::StrongDef(names[0]), LazySym::StrongDef(names[1])];
     let common = [LazySym::Common(names[0])];
@@ -49,17 +44,9 @@ fn map_history_includes_commons_in_unselected_members() {
     let files = members.each_ref().map(LoadedFile::Lazy);
     let lazy_metadata = [(&metadata[..], 2), (&metadata[..1], 1)];
     let table = build_lazy_table(keys, &files, &lazy_metadata);
-    let entries: Vec<_> = names
-        .iter()
-        .map(|name| table.entry_by_name(keys, name))
-        .collect();
-    let member_symbols = |index: usize| {
-        Some((
-            members[index].syms,
-            members[index].meta,
-            &entries[..members[index].syms.len()],
-        ))
-    };
+    let entries: Vec<_> = names.iter().map(|name| table.entry_by_name(keys, name)).collect();
+    let member_symbols =
+        |index: usize| Some((members[index].syms, members[index].meta, &entries[..members[index].syms.len()]));
     let mut full = bald_resolve_map_walk::MapWalk::default();
     let mut filtered = bald_resolve_map_walk::MapWalk::default();
     filtered.track_commons(keys, &files, &table, &|_| None);
@@ -73,10 +60,10 @@ fn map_history_includes_commons_in_unselected_members() {
     let ordinary = entries[1].unwrap().key();
     assert!(full.skipped(watched, 0) && filtered.skipped(watched, 0));
     assert!(full.skipped(ordinary, 0) && !filtered.skipped(ordinary, 0));
-    entries[0].unwrap().state(&table).store(
-        bald_resolve_extract_queue::COMMON_DEF,
-        std::sync::atomic::Ordering::Relaxed,
-    );
+    entries[0]
+        .unwrap()
+        .state(&table)
+        .store(bald_resolve_extract_queue::COMMON_DEF, std::sync::atomic::Ordering::Relaxed);
     for map in [&mut full, &mut filtered] {
         map.advance(&table, &member_symbols, (table.order().read(0), 1, 0), &[]);
         assert!(map.skipped(watched, 0));

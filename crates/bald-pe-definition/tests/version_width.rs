@@ -18,20 +18,11 @@ fn lld_version_accepts_unsigned_decimal_u32_before_narrowing() {
     ] {
         let text = format!("VERSION {version}\nEXPORTS\nfoo\n");
         let parsed = parse_module_definition("version.def", text.as_bytes(), false);
-        assert_eq!(
-            parsed.ok().and_then(|d| d.image_version),
-            expected,
-            "{version}"
-        );
+        assert_eq!(parsed.ok().and_then(|d| d.image_version), expected, "{version}");
     }
 }
 
 #[test]
 fn gnu_version_policy_remains_separate() {
-    assert_eq!(
-        parse_module_definition("gnu.def", b"VERSION +1.2", true)
-            .unwrap()
-            .image_version,
-        Some((1, 2))
-    );
+    assert_eq!(parse_module_definition("gnu.def", b"VERSION +1.2", true).unwrap().image_version, Some((1, 2)));
 }

@@ -23,31 +23,19 @@ fn profile(triple: &[u8]) -> Option<usize> {
             "unknown"
         };
         let key = format!("{arch}-unknown-{os}");
-        return include_str!("../runtime-data/profiles.txt")
-            .lines()
-            .position(|profile| profile == key);
+        return include_str!("../runtime-data/profiles.txt").lines().position(|profile| profile == key);
     }
     if triple.split('-').any(|part| part == "windows") {
-        let env = if triple.ends_with("gnu") {
-            "gnu"
-        } else {
-            "msvc"
-        };
+        let env = if triple.ends_with("gnu") { "gnu" } else { "msvc" };
         let key = format!("{arch}-unknown-windows-{env}");
-        return include_str!("../runtime-data/profiles.txt")
-            .lines()
-            .position(|profile| profile == key);
+        return include_str!("../runtime-data/profiles.txt").lines().position(|profile| profile == key);
     }
-    let os = [
-        "linux", "freebsd", "openbsd", "netbsd", "solaris", "fuchsia",
-    ]
-    .into_iter()
-    .find(|os| triple.split('-').any(|part| part == *os))
-    .unwrap_or("none");
+    let os = ["linux", "freebsd", "openbsd", "netbsd", "solaris", "fuchsia"]
+        .into_iter()
+        .find(|os| triple.split('-').any(|part| part == *os))
+        .unwrap_or("none");
     let env = if arch == "armv7" && (os == "linux" || os == "none") {
-        ["gnueabihf", "gnueabi", "eabihf", "eabi"]
-            .into_iter()
-            .find(|env| triple.ends_with(env))
+        ["gnueabihf", "gnueabi", "eabihf", "eabi"].into_iter().find(|env| triple.ends_with(env))
     } else {
         None
     };
@@ -59,9 +47,7 @@ fn profile(triple: &[u8]) -> Option<usize> {
         _ => os.into(),
     };
     let key = format!("{arch}-unknown-{suffix}");
-    include_str!("../runtime-data/profiles.txt")
-        .lines()
-        .position(|profile| profile == key)
+    include_str!("../runtime-data/profiles.txt").lines().position(|profile| profile == key)
 }
 
 /// Correct an optional compiler list for the target ABI, or use pinned fallback data.
@@ -115,10 +101,7 @@ mod tests {
     fn compiler_names_are_corrected_without_discarding_new_runtime_entries() {
         let symbols = runtime_names(
             b"x86_64-unknown-linux-gnu",
-            Some(vec![
-                b"__aeabi_dadd".to_vec(),
-                b"__new_compiler_runtime".to_vec(),
-            ]),
+            Some(vec![b"__aeabi_dadd".to_vec(), b"__new_compiler_runtime".to_vec()]),
         );
         assert!(symbols.contains(b"memset".as_slice()));
         assert!(symbols.contains(b"__udivti3".as_slice()));
@@ -130,19 +113,12 @@ mod tests {
     }
     #[test]
     fn wasm_profiles_correct_legacy_compiler_names_and_preserve_target_extensions() {
-        for triple in [
-            b"wasm32-unknown-unknown".as_slice(),
-            b"wasm64-unknown-wasi",
-            b"wasm32-wasip1",
-            b"wasm64-unknown-wasip2",
-        ] {
+        for triple in
+            [b"wasm32-unknown-unknown".as_slice(), b"wasm64-unknown-wasi", b"wasm32-wasip1", b"wasm64-unknown-wasip2"]
+        {
             let symbols = runtime_names(
                 triple,
-                Some(vec![
-                    b"__gnu_f2h_ieee".to_vec(),
-                    b"__gnu_h2f_ieee".to_vec(),
-                    b"__future_runtime".to_vec(),
-                ]),
+                Some(vec![b"__gnu_f2h_ieee".to_vec(), b"__gnu_h2f_ieee".to_vec(), b"__future_runtime".to_vec()]),
             );
             assert!(!symbols.contains(b"__gnu_f2h_ieee".as_slice()));
             assert!(!symbols.contains(b"__gnu_h2f_ieee".as_slice()));
@@ -151,10 +127,7 @@ mod tests {
             assert!(symbols.contains(b"__future_runtime".as_slice()));
             assert!(!symbols.contains(b"__small_printf".as_slice()));
         }
-        for triple in [
-            b"wasm32-unknown-emscripten".as_slice(),
-            b"wasm64-unknown-emscripten",
-        ] {
+        for triple in [b"wasm32-unknown-emscripten".as_slice(), b"wasm64-unknown-emscripten"] {
             assert!(runtime_names(triple, None).contains(b"__small_printf".as_slice()));
         }
     }

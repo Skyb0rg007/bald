@@ -55,17 +55,8 @@ pub(super) const EXCLUDED_OBJECTS: &[&str] = &[
 ];
 /// Import machinery, C++ runtime artifacts, artificial (`.refptr.`) and
 /// profiling symbols.
-pub(super) const EXCLUDED_PREFIXES: &[&str] = &[
-    "__imp_",
-    "__IMPORT_DESCRIPTOR_",
-    "__nm_",
-    "__rtti_",
-    "__builtin_",
-    ".",
-    "__profc_",
-    "__profd_",
-    "__profvp_",
-];
+pub(super) const EXCLUDED_PREFIXES: &[&str] =
+    &["__imp_", "__IMPORT_DESCRIPTOR_", "__nm_", "__rtti_", "__builtin_", ".", "__profc_", "__profd_", "__profvp_"];
 pub(super) const EXCLUDED_SUFFIXES: &[&str] = &["_iname", "_NULL_THUNK_DATA"];
 pub(super) const EXCLUDED_SYMBOLS: &[&str] = &[
     "__NULL_IMPORT_DESCRIPTOR",
@@ -106,11 +97,7 @@ pub(super) fn default_allows_for(object: &str, symbol: &[u8], i386: bool, eager:
     let Ok(symbol) = std::str::from_utf8(symbol) else {
         return true;
     };
-    let excluded = if i386 {
-        EXCLUDED_I386_SYMBOLS
-    } else {
-        EXCLUDED_SYMBOLS
-    };
+    let excluded = if i386 { EXCLUDED_I386_SYMBOLS } else { EXCLUDED_SYMBOLS };
     if excluded.contains(&symbol)
         || symbol.starts_with(if i386 { "__head_" } else { "_head_" })
         || EXCLUDED_PREFIXES.iter().any(|p| symbol.starts_with(p))

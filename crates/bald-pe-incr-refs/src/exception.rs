@@ -1,18 +1,13 @@
 //! Exception-table replacement removes records by their owning code ranges.
 use bald_coff::CoffObject;
 use bald_coff_types::{
-    IMAGE_FILE_MACHINE_ARM64, IMAGE_REL_AMD64_ADDR32NB, IMAGE_REL_ARM64_ADDR32NB,
-    IMAGE_SCN_CNT_CODE,
+    IMAGE_FILE_MACHINE_ARM64, IMAGE_REL_AMD64_ADDR32NB, IMAGE_REL_ARM64_ADDR32NB, IMAGE_SCN_CNT_CODE,
 };
 
 /// Opaque begin RVAs cannot prove which records a changed object owns. Keep
 /// such an object's entire input fixed rather than appending duplicate records.
 pub(crate) fn opaque(object: &CoffObject<'_>, section: usize) -> bool {
-    let width = if object.header.machine == IMAGE_FILE_MACHINE_ARM64 {
-        8
-    } else {
-        12
-    };
+    let width = if object.header.machine == IMAGE_FILE_MACHINE_ARM64 { 8 } else { 12 };
     let bytes = object.section_data(&object.sections[section]);
     if bytes.is_empty() {
         return false;
@@ -52,10 +47,7 @@ pub(crate) fn opaque(object: &CoffObject<'_>, section: usize) -> bool {
         }
         // Input relocation tables with noncanonical ordering cannot establish
         // the per-record ownership proof either.
-        while relocs
-            .peek()
-            .is_some_and(|r| (r.virtual_address as usize) < start + width)
-        {
+        while relocs.peek().is_some_and(|r| (r.virtual_address as usize) < start + width) {
             let at = relocs.next().unwrap().virtual_address as usize;
             if at <= start {
                 return true;

@@ -18,8 +18,7 @@ fn check(sections: &str, body: &str, start: &str, distinct: bool) {
 
 fn check_binding(sections: &str, body: &str, start: &str, distinct: bool, globals: bool) {
     let mut t = TestDir::new();
-    let mut source =
-        format!(".text\n.globl _start\n_start:\n{start}\nmov %eax,%edi\nmov $60,%eax\nsyscall\n");
+    let mut source = format!(".text\n.globl _start\n_start:\n{start}\nmov %eax,%edi\nmov $60,%eax\nsyscall\n");
     for (function, target) in [("f", "a"), ("g", "b"), ("h", "a")] {
         source += &format!(
             ".section .text.{function},\"ax\",@progbits\n.globl {function}\n\
@@ -48,24 +47,12 @@ fn check_binding(sections: &str, body: &str, start: &str, distinct: bool, global
                     .arg(&object)
                     .arg("-o")
                     .arg(&image)
-                    .env(
-                        "BALD_CACHE",
-                        if cache { t.path("cache") } else { "0".into() },
-                    ),
+                    .env("BALD_CACHE", if cache { t.path("cache") } else { "0".into() }),
                 "link merge eligibility regression",
             );
-            assert_eq!(
-                run(&image).status.code(),
-                Some(i32::from(distinct)),
-                "{mode}/{revision}"
-            );
+            assert_eq!(run(&image).status.code(), Some(i32::from(distinct)), "{mode}/{revision}");
             let pointers = read_at_va(&image, sym_addr(&image, "probes"), 24);
-            let pointers: Vec<_> = pointers
-                .as_chunks::<8>()
-                .0
-                .iter()
-                .map(|bytes| u64::from_le_bytes(*bytes))
-                .collect();
+            let pointers: Vec<_> = pointers.as_chunks::<8>().0.iter().map(|bytes| u64::from_le_bytes(*bytes)).collect();
             assert_eq!(
                 pointers[0] != pointers[1],
                 distinct || !cache,
@@ -82,10 +69,7 @@ fn check_binding(sections: &str, body: &str, start: &str, distinct: bool, global
                         .and_then(|text| text.split_whitespace().next())
                         .and_then(|count| count.parse::<usize>().ok())
                         .is_some_and(|count| count >= 3))
-                        || globals
-                            && stats
-                                .lines()
-                                .any(|line| line.starts_with("bald: patch-link:")),
+                        || globals && stats.lines().any(|line| line.starts_with("bald: patch-link:")),
                     "candidate analysis was not reused: {stats}"
                 );
             }
@@ -211,11 +195,7 @@ fn comdat_and_plain_code_fold() {
         let mode = "--icf=all";
         let image = t.path("groups");
         output_ok(
-            Command::new(bald_executable())
-                .args(["--no-fork", mode])
-                .arg(&object)
-                .arg("-o")
-                .arg(&image),
+            Command::new(bald_executable()).args(["--no-fork", mode]).arg(&object).arg("-o").arg(&image),
             "link group ICF",
         );
         let pointers = read_at_va(&image, sym_addr(&image, "probes"), 16);

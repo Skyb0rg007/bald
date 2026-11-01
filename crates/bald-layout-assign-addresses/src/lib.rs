@@ -73,18 +73,10 @@ pub fn assign_addresses(
     if script_plan.is_none()
         && inputs.script.is_some_and(|script| {
             script.insert().is_some()
-                && (!script.phdrs().is_empty()
-                    || insert_reflow_needed(script, inputs.script_plans, outsecs))
+                && (!script.phdrs().is_empty() || insert_reflow_needed(script, inputs.script_plans, outsecs))
         })
     {
-        return insert::assign(
-            inputs,
-            outsecs,
-            placements,
-            segments,
-            script_data,
-            script_fills,
-        );
+        return insert::assign(inputs, outsecs, placements, segments, script_data, script_fills);
     }
     let AddressInputs {
         diagnostics: _,
@@ -119,9 +111,7 @@ pub fn assign_addresses(
     } else {
         (
             base.checked_add(headers_size).ok_or_else(|| {
-                bald_error::invalid_invocation(
-                    "image base plus ELF headers overflows the address space",
-                )
+                bald_error::invalid_invocation("image base plus ELF headers overflows the address space")
             })?,
             headers_size,
         )
@@ -151,25 +141,14 @@ pub fn assign_addresses(
         block_bases = plan.replayed.bases;
         (plan.symbols, plan.symbol_sections)
     } else {
-        let regroup = !control.ld_lld
-            && script.is_none()
-            && !headerless
-            && magic != Magic::Normal
-            && !section_start.is_empty();
-        let original = regroup.then(|| {
-            segments
-                .iter()
-                .map(|s| (s.first, s.last, s.flags))
-                .collect::<Vec<_>>()
-        });
+        let regroup =
+            !control.ld_lld && script.is_none() && !headerless && magic != Magic::Normal && !section_start.is_empty();
+        let original = regroup.then(|| segments.iter().map(|s| (s.first, s.last, s.flags)).collect::<Vec<_>>());
         let original_count = segments.len();
         let mut current_headers = headers_size;
         if regroup {
-            current_headers -=
-                original_count.saturating_sub(1) as u64 * bald_layout_placement::phdr_size(arch);
-            vaddr = base
-                .checked_add(current_headers)
-                .ok_or_else(|| anyhow::anyhow!("unpaged headers overflow"))?;
+            current_headers -= original_count.saturating_sub(1) as u64 * bald_layout_placement::phdr_size(arch);
+            vaddr = base.checked_add(current_headers).ok_or_else(|| anyhow::anyhow!("unpaged headers overflow"))?;
             off = current_headers;
         }
         for attempt in 0..original_count.saturating_add(2) {
@@ -214,22 +193,17 @@ pub fn assign_addresses(
                 / bald_layout_placement::phdr_size(arch)
                 - original_count as u64
                 + next.len() as u64;
-            let planned_headers = bald_layout_placement::ehdr_size(arch)
-                + count * bald_layout_placement::phdr_size(arch);
+            let planned_headers =
+                bald_layout_placement::ehdr_size(arch) + count * bald_layout_placement::phdr_size(arch);
             adjusted_phnum = Some(count);
             if unpaged::same(&segments, &next) && current_headers == planned_headers {
                 break;
             }
-            anyhow::ensure!(
-                attempt <= original_count,
-                "unpaged LOAD grouping did not converge"
-            );
+            anyhow::ensure!(attempt <= original_count, "unpaged LOAD grouping did not converge");
             current_headers = planned_headers;
             segments = next;
             base = inputs_base;
-            vaddr = base
-                .checked_add(planned_headers)
-                .ok_or_else(|| anyhow::anyhow!("unpaged headers overflow"))?;
+            vaddr = base.checked_add(planned_headers).ok_or_else(|| anyhow::anyhow!("unpaged headers overflow"))?;
             off = planned_headers;
             relro_start = None;
             relro_end = 0;
@@ -250,11 +224,7 @@ pub fn assign_addresses(
                         order,
                         script_dots,
                         object_symbols: script_objsyms,
-                        provided_symbols: &bald_layout_script_imports::provided(
-                            sc,
-                            resolution,
-                            early_defined,
-                        ),
+                        provided_symbols: &bald_layout_script_imports::provided(sc, resolution, early_defined),
                         base,
                         page,
                         segments: SegmentRules::gnu(control.script_separate_code(arch)),
@@ -266,11 +236,7 @@ pub fn assign_addresses(
                     placements,
                     headers_size,
                     script_plans,
-                    script::SymbolReplay {
-                        reuse,
-                        defer_assertions: false,
-                        geometry: None,
-                    },
+                    script::SymbolReplay { reuse, defer_assertions: false, geometry: None },
                 )?;
                 let replayed = settled.replayed;
                 prepared_script.type_choices = replayed.type_choices;
@@ -292,10 +258,7 @@ pub fn assign_addresses(
         script_fills.extend(data_writes(
             sc,
             outsecs,
-            ScriptSymbols {
-                values: &script_syms,
-                sections: &script_sym_sections,
-            },
+            ScriptSymbols { values: &script_syms, sections: &script_sym_sections },
             replay_objects.as_ref().unwrap_or(script_objsyms),
             &script_data,
             (page, if headerless { 0 } else { headers_size }, &empty),
@@ -329,10 +292,7 @@ pub fn assign_addresses(
         vaddr,
         file_data_end: off,
         block_bases,
-        script: PreparedScript {
-            script_writes: script_fills,
-            ..prepared_script
-        },
+        script: PreparedScript { script_writes: script_fills, ..prepared_script },
         script_syms,
         script_sym_sections,
         relro_addr,

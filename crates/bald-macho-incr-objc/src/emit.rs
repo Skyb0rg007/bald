@@ -25,43 +25,17 @@ pub fn contents(added: &Added, image: &OutputImage) -> Result<Contents, String> 
             i32::try_from(i128::from(target) - i128::from(added.stub) - end)
                 .map_err(|_| "selector stub cannot reach its pointer cell")?;
         }
-        bald_macho_link_image::image::write_objc_stub_x86_64(
-            &mut code,
-            added.stub,
-            added.selref,
-            added.got,
-        );
+        bald_macho_link_image::image::write_objc_stub_x86_64(&mut code, added.stub, added.selref, added.got);
     }
-    let file = |address| {
-        image
-            .file_offset(address)
-            .ok_or("a selector synthetic is outside the file")
-    };
+    let file = |address| image.file_offset(address).ok_or("a selector synthetic is outside the file");
     let mut method = added.method.clone();
     method.push(0);
-    let references: Vec<u8> = (0..added.span / 8)
-        .flat_map(|_| added.string.to_le_bytes())
-        .collect();
+    let references: Vec<u8> = (0..added.span / 8).flat_map(|_| added.string.to_le_bytes()).collect();
     let fixups = (0..added.span)
         .step_by(8)
-        .map(|offset| {
-            (
-                added.selref + offset,
-                Fixup::Rebase {
-                    target: added.string - image.base(),
-                    auth: None,
-                },
-            )
-        })
+        .map(|offset| (added.selref + offset, Fixup::Rebase { target: added.string - image.base(), auth: None }))
         .collect();
-    Ok((
-        vec![
-            (file(added.stub)?, code),
-            (file(added.string)?, method),
-            (file(added.selref)?, references),
-        ],
-        fixups,
-    ))
+    Ok((vec![(file(added.stub)?, code), (file(added.string)?, method), (file(added.selref)?, references)], fixups))
 }
 
 pub fn geometry(mini: &Mini, image: &OutputImage) -> Result<Vec<(u64, Vec<u8>)>, String> {
@@ -77,25 +51,15 @@ pub fn geometry(mini: &Mini, image: &OutputImage) -> Result<Vec<(u64, Vec<u8>)>,
             let count = read_u32_le(&image.head, at + 64).ok_or("bad segment command")? as usize;
             for index in 0..count {
                 let field = at + 72 + index * 80;
-                let bytes = image
-                    .head
-                    .get(field..field + 80)
-                    .ok_or("bad section command")?;
+                let bytes = image.head.get(field..field + 80).ok_or("bad section command")?;
                 let text = |from: usize| {
                     let name = &bytes[from..from + 16];
-                    std::str::from_utf8(&name[..name.iter().position(|&b| b == 0).unwrap_or(16)])
-                        .unwrap_or("")
+                    std::str::from_utf8(&name[..name.iter().position(|&b| b == 0).unwrap_or(16)]).unwrap_or("")
                 };
                 let (name, seg) = (text(0), text(16));
-                let wanted = if name == "__const_objcinfo" {
-                    "__objc_imageinfo"
-                } else {
-                    name
-                };
-                let Some(section) = mini
-                    .out_secs
-                    .iter()
-                    .find(|section| section.segname == seg && section.sectname == wanted)
+                let wanted = if name == "__const_objcinfo" { "__objc_imageinfo" } else { name };
+                let Some(section) =
+                    mini.out_secs.iter().find(|section| section.segname == seg && section.sectname == wanted)
                 else {
                     continue;
                 };

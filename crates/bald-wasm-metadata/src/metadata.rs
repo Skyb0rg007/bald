@@ -14,17 +14,11 @@ pub fn append(
     if opts.keep_metadata("producers") {
         // Inputs outlive serialization, including repeated field/tool keys.
         let mut producers = BTreeMap::<&str, BTreeMap<&str, &str>>::new();
-        for (object, _) in objects
-            .iter()
-            .zip(active)
-            .filter(|(object, active)| **active && !object.producers.is_empty())
+        for (object, _) in
+            objects.iter().zip(active).filter(|(object, active)| **active && !object.producers.is_empty())
         {
             for (field, tool, version) in &object.producers {
-                producers
-                    .entry(field)
-                    .or_default()
-                    .entry(tool)
-                    .or_insert(version);
+                producers.entry(field).or_default().entry(tool).or_insert(version);
             }
         }
         if !producers.is_empty() {
@@ -68,22 +62,14 @@ pub fn display_name(symbol: &str, demangle: bool) -> Cow<'_, str> {
     if symbol == MAIN_ARGC_ARGV {
         return Cow::Borrowed("main");
     }
-    let (prefix, mangled_name) = if demangle {
-        stub_prefix(symbol)
-    } else {
-        ("", symbol)
-    };
+    let (prefix, mangled_name) = if demangle { stub_prefix(symbol) } else { ("", symbol) };
     if demangle
         && mangled(mangled_name)
         && let Some(name) = bald_demangle::llvm(mangled_name.as_bytes())
     {
         // Ordinary names already own the demangler's result. Only trap stubs
         // need a prefix; avoid allocating and copying every other C++ name.
-        return Cow::Owned(if prefix.is_empty() {
-            name
-        } else {
-            format!("{prefix}{name}")
-        });
+        return Cow::Owned(if prefix.is_empty() { name } else { format!("{prefix}{name}") });
     }
     Cow::Borrowed(symbol)
 }
@@ -106,11 +92,7 @@ fn append_display_name(output: &mut Vec<u8>, symbol: &str, demangle: bool) {
 // A literal subsection has a known encoded size. Count it before writing so
 // its entries can go straight into the section body without a growing scratch
 // buffer and a second copy. Oversized maps use the buffered encoder instead.
-fn literal_name_map<S: AsRef<str>>(
-    body: &mut Vec<u8>,
-    kind: u8,
-    names: &[Option<S>],
-) -> Option<()> {
+fn literal_name_map<S: AsRef<str>>(body: &mut Vec<u8>, kind: u8, names: &[Option<S>]) -> Option<()> {
     let mut count = 0u32;
     let mut size = 0usize;
     for (index, symbol) in names.iter().enumerate() {
@@ -118,9 +100,7 @@ fn literal_name_map<S: AsRef<str>>(
         let len: u32 = symbol.as_ref().len().try_into().ok()?;
         let index: u32 = index.try_into().ok()?;
         count = count.checked_add(1)?;
-        size = size
-            .checked_add(uint_len(index) + uint_len(len))?
-            .checked_add(len as usize)?;
+        size = size.checked_add(uint_len(index) + uint_len(len))?.checked_add(len as usize)?;
     }
     if count == 0 {
         return Some(());
@@ -145,12 +125,7 @@ fn module_name(opts: &crate::Options) -> &str {
     opts.soname
         .as_deref()
         .filter(|name| !name.is_empty())
-        .unwrap_or_else(|| {
-            opts.output
-                .file_name()
-                .and_then(|s| s.to_str())
-                .unwrap_or("")
-        })
+        .unwrap_or_else(|| opts.output.file_name().and_then(|s| s.to_str()).unwrap_or(""))
 }
 
 pub fn names<S: AsRef<str> + Sync>(
@@ -171,15 +146,10 @@ pub fn names<S: AsRef<str> + Sync>(
     name(output, "name");
     output.push(0);
     let module = module_name(opts);
-    uint(
-        output,
-        (uint_len(module.len() as u32) + module.len()) as u32,
-    );
+    uint(output, (uint_len(module.len() as u32) + module.len()) as u32);
     name(output, module);
     for (kind, names) in maps {
-        if (!opts.demangle || !matches!(kind, 1 | 7))
-            && literal_name_map(output, *kind, names).is_some()
-        {
+        if (!opts.demangle || !matches!(kind, 1 | 7)) && literal_name_map(output, *kind, names).is_some() {
             continue;
         }
         let count = names.iter().flatten().count();
@@ -189,10 +159,7 @@ pub fn names<S: AsRef<str> + Sync>(
         // Indices are bounded by the already-laid-out output, not raw input
         // names. Holes stay unnamed and enumeration supplies canonical order.
         let named = || {
-            names
-                .iter()
-                .enumerate()
-                .filter_map(|(index, symbol)| symbol.as_ref().map(|symbol| (index as u32, symbol)))
+            names.iter().enumerate().filter_map(|(index, symbol)| symbol.as_ref().map(|symbol| (index as u32, symbol)))
         };
         output.push(*kind);
         let subsection_start = begin_sized(output);
@@ -222,11 +189,7 @@ pub fn names<S: AsRef<str> + Sync>(
                         let mut encoded = Vec::new();
                         for &(index, symbol) in chunk {
                             uint(&mut encoded, index);
-                            append_display_name(
-                                &mut encoded,
-                                symbol.as_ref(),
-                                !literal.contains(&(*kind, index)),
-                            );
+                            append_display_name(&mut encoded, symbol.as_ref(), !literal.contains(&(*kind, index)));
                         }
                         encoded
                     })
@@ -289,10 +252,7 @@ mod tests {
                 .collect();
             let maps = [(1, values)];
             let literal: hashbrown::HashSet<_> = (0..count).map(|i| (1, i as u32)).collect();
-            let mut opts = crate::Options {
-                demangle: true,
-                ..Default::default()
-            };
+            let mut opts = crate::Options { demangle: true, ..Default::default() };
             let mut expected = Vec::new();
             // Explicit literals force the buffered path to keep every
             // spelling, even with demangling enabled for this subsection.
@@ -325,10 +285,7 @@ mod tests {
         assert_eq!(display_name(MAIN_ARGC_ARGV, false), "main");
         for prefix in ["undefined_weak:", "signature_mismatch:"] {
             let symbol = format!("{prefix}_ZN3BoxIS_IiEE1fEv");
-            assert_eq!(
-                display_name(&symbol, true),
-                format!("{prefix}Box<Box<int>>::f()")
-            );
+            assert_eq!(display_name(&symbol, true), format!("{prefix}Box<Box<int>>::f()"));
             assert_eq!(display_name(&symbol, false), symbol);
             let invalid = format!("{prefix}_Znot_valid");
             assert_eq!(display_name(&invalid, true), invalid);
@@ -370,10 +327,7 @@ mod tests {
             let mut serial = Vec::new();
             names(&mut serial, &opts, &maps, &literal, None);
             for threads in [1, 2, 4] {
-                let pool = rayon::ThreadPoolBuilder::new()
-                    .num_threads(threads)
-                    .build()
-                    .unwrap();
+                let pool = rayon::ThreadPoolBuilder::new().num_threads(threads).build().unwrap();
                 let mut parallel = Vec::new();
                 names(&mut parallel, &opts, &maps, &literal, Some(&pool));
                 assert_eq!(serial, parallel);
@@ -397,10 +351,7 @@ mod tests {
         let mut body = Vec::new();
         name(&mut body, "name");
         let mut entries = Vec::new();
-        name(
-            &mut entries,
-            opts.output.file_name().unwrap().to_str().unwrap(),
-        );
+        name(&mut entries, opts.output.file_name().unwrap().to_str().unwrap());
         body.push(0);
         blob(&mut body, &entries);
         for (kind, slots) in maps {
@@ -418,10 +369,7 @@ mod tests {
                 uint(&mut entries, index);
                 name(
                     &mut entries,
-                    &display_name(
-                        symbol,
-                        opts.demangle && matches!(kind, 1 | 7) && !literal.contains(&(kind, index)),
-                    ),
+                    &display_name(symbol, opts.demangle && matches!(kind, 1 | 7) && !literal.contains(&(kind, index))),
                 );
             }
             body.push(kind);

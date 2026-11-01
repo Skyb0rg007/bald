@@ -68,13 +68,7 @@ struct FindConsumer<'p, P> {
 
 impl<'p, P> FindConsumer<'p, P> {
     fn new(find_op: &'p P, match_position: MatchPosition, best_found: &'p AtomicUsize) -> Self {
-        FindConsumer {
-            find_op,
-            lower_bound: Cell::new(0),
-            upper_bound: usize::MAX,
-            match_position,
-            best_found,
-        }
+        FindConsumer { find_op, lower_bound: Cell::new(0), upper_bound: usize::MAX, match_position, best_found }
     }
 
     fn current_index(&self) -> usize {
@@ -96,13 +90,7 @@ where
 
     fn split_at(self, _index: usize) -> (Self, Self, Self::Reducer) {
         let dir = self.match_position;
-        (
-            self.split_off_left(),
-            self,
-            FindReducer {
-                match_position: dir,
-            },
-        )
+        (self.split_off_left(), self, FindReducer { match_position: dir })
     }
 
     fn into_folder(self) -> Self::Folder {
@@ -118,11 +106,7 @@ where
     fn full(&self) -> bool {
         // can stop consuming if the best found index so far is *strictly*
         // better than anything this consumer will find
-        better_position(
-            self.best_found.load(Ordering::Relaxed),
-            self.current_index(),
-            self.match_position,
-        )
+        better_position(self.best_found.load(Ordering::Relaxed), self.current_index(), self.match_position)
     }
 }
 
@@ -157,9 +141,7 @@ where
     }
 
     fn to_reducer(&self) -> Self::Reducer {
-        FindReducer {
-            match_position: self.match_position,
-        }
+        FindReducer { match_position: self.match_position }
     }
 }
 
@@ -182,12 +164,9 @@ impl<'p, P: 'p + Fn(&T) -> bool, T> Folder<T> for FindFolder<'p, T, P> {
 
         if !found_best_in_range && (self.find_op)(&item) {
             // Update the best found index if ours is better.
-            let update =
-                self.best_found
-                    .fetch_update(Ordering::Relaxed, Ordering::Relaxed, |current| {
-                        better_position(self.boundary, current, self.match_position)
-                            .then_some(self.boundary)
-                    });
+            let update = self.best_found.fetch_update(Ordering::Relaxed, Ordering::Relaxed, |current| {
+                better_position(self.boundary, current, self.match_position).then_some(self.boundary)
+            });
 
             // Save this item if our index was better or equal.
             if update.is_ok() || update == Err(self.boundary) {
@@ -208,11 +187,7 @@ impl<'p, P: 'p + Fn(&T) -> bool, T> Folder<T> for FindFolder<'p, T, P> {
         };
 
         found_best_in_range
-            || better_position(
-                self.best_found.load(Ordering::Relaxed),
-                self.boundary,
-                self.match_position,
-            )
+            || better_position(self.best_found.load(Ordering::Relaxed), self.boundary, self.match_position)
     }
 }
 

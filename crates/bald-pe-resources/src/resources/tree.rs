@@ -31,8 +31,8 @@ pub(super) fn take<'a>(object: &mut CoffObject<'a>) -> Result<Vec<Resource<'a>>>
     let Some(section) = root(object) else {
         return Ok(Vec::new());
     };
-    let resources = read(object, section)
-        .with_context(|| format!("{}: malformed .rsrc resource directory", object.name))?;
+    let resources =
+        read(object, section).with_context(|| format!("{}: malformed .rsrc resource directory", object.name))?;
     for index in 0..object.sections.len() {
         let name = object.section_name_at(index);
         if name == b".rsrc" || name.starts_with(b".rsrc$") {
@@ -45,8 +45,7 @@ pub(super) fn take<'a>(object: &mut CoffObject<'a>) -> Result<Vec<Resource<'a>>>
 fn read<'a>(object: &CoffObject<'a>, section: usize) -> Result<Vec<Resource<'a>>> {
     let tree = object.section_data(&object.sections[section]);
     let mut resources = Vec::new();
-    let mut relocations =
-        ForwardLookup::new(|| object.relocs(section), |r| r.virtual_address as usize);
+    let mut relocations = ForwardLookup::new(|| object.relocs(section), |r| r.virtual_address as usize);
 
     // A tree reaches each directory once; a shared one multiplies the walk.
     let mut seen = std::collections::HashSet::from([0]);
@@ -69,9 +68,7 @@ fn read<'a>(object: &CoffObject<'a>, section: usize) -> Result<Vec<Resource<'a>>
                 let size = u32_at(tree, leaf + 4).context("truncated data entry")? as usize;
                 let codepage = u32_at(tree, leaf + 8).context("truncated data entry")?;
                 let addend = u32_at(tree, leaf).context("truncated data entry")?;
-                let relocation = relocations
-                    .find(leaf)
-                    .context("a data entry has no relocation")?;
+                let relocation = relocations.find(leaf).context("a data entry has no relocation")?;
                 let symbol = object
                     .symbols
                     .get(relocation.symbol.index())
@@ -85,13 +82,7 @@ fn read<'a>(object: &CoffObject<'a>, section: usize) -> Result<Vec<Resource<'a>>
                     .section_data(target)
                     .get(start..start.saturating_add(size))
                     .context("resource data is outside its section")?;
-                resources.push(Resource {
-                    typ: typ.clone(),
-                    name: name.clone(),
-                    language,
-                    data,
-                    codepage,
-                });
+                resources.push(Resource { typ: typ.clone(), name: name.clone(), language, data, codepage });
             }
         }
     }

@@ -33,11 +33,7 @@ impl Layout {
         let bytes = data.get(offset..offset.checked_add(size)?)?;
         let mut value = 0u64;
         for index in 0..size {
-            let byte = if self.big {
-                bytes[index]
-            } else {
-                bytes[size - 1 - index]
-            };
+            let byte = if self.big { bytes[index] } else { bytes[size - 1 - index] };
             value = value << 8 | u64::from(byte);
         }
         Some(value)
@@ -66,11 +62,7 @@ struct Section {
 
 /// Field offsets of a section header: (offset, size, link, info).
 fn header_fields(layout: Layout) -> [usize; 4] {
-    if layout.wide {
-        [24, 32, 40, 44]
-    } else {
-        [16, 20, 24, 28]
-    }
+    if layout.wide { [24, 32, 40, 44] } else { [16, 20, 24, 28] }
 }
 
 /// An object's section headers, as read by `read_sections`.
@@ -88,28 +80,19 @@ fn read_sections(data: &[u8]) -> Option<Table> {
     if data.get(..4)? != b"\x7fELF" {
         return None;
     }
-    let layout = Layout {
-        wide: *data.get(4)? == 2,
-        big: *data.get(5)? == 2,
-    };
+    let layout = Layout { wide: *data.get(4)? == 2, big: *data.get(5)? == 2 };
     // MIPS64 packs relocation info differently; leave it alone.
     if layout.get(data, 18, 2)? == u64::from(EM_MIPS) {
         return None;
     }
     let word = layout.word();
-    let (shoff_at, shentsize_at) = if layout.wide {
-        (0x28, 0x3a)
-    } else {
-        (0x20, 0x2e)
-    };
+    let (shoff_at, shentsize_at) = if layout.wide { (0x28, 0x3a) } else { (0x20, 0x2e) };
     let section_offset = usize::try_from(layout.get(data, shoff_at, word)?).ok()?;
     let entry_size = layout.get(data, shentsize_at, 2)? as usize;
     let mut count = layout.get(data, shentsize_at + 2, 2)? as usize;
     if count == 0 {
         // Extended numbering keeps the count in section 0's size.
-        count =
-            usize::try_from(layout.get(data, section_offset + header_fields(layout)[1], word)?)
-                .ok()?;
+        count = usize::try_from(layout.get(data, section_offset + header_fields(layout)[1], word)?).ok()?;
     }
     let [offset_field, size_field, link_field, info_field] = header_fields(layout);
     let mut sections = Vec::with_capacity(count);
@@ -123,13 +106,7 @@ fn read_sections(data: &[u8]) -> Option<Table> {
             info: layout.get(data, header + info_field, 4)? as usize,
         });
     }
-    Some(Table {
-        layout,
-        section_offset,
-        entry_size,
-        count,
-        sections,
-    })
+    Some(Table { layout, section_offset, entry_size, count, sections })
 }
 
 /// Rewrite `data` so that its weak undefined symbols that `strong` names are
@@ -139,17 +116,11 @@ fn read_sections(data: &[u8]) -> Option<Table> {
 /// understands.
 pub fn strengthen_references(data: &[u8], strong: impl Fn(&[u8]) -> bool) -> Option<Vec<u8>> {
     const STB_WEAK: u8 = 2;
-    let Table {
-        layout, sections, ..
-    } = read_sections(data)?;
+    let Table { layout, sections, .. } = read_sections(data)?;
     let symtab = sections.iter().find(|s| s.kind == SHT_SYMTAB)?;
     let strtab = sections.get(symtab.link)?;
     let strings = data.get(strtab.offset..strtab.offset.checked_add(strtab.size)?)?;
-    let (symbol_size, info_at, shndx_at) = if layout.wide {
-        (24, 4, 6)
-    } else {
-        (16, 12, 14)
-    };
+    let (symbol_size, info_at, shndx_at) = if layout.wide { (24, 4, 6) } else { (16, 12, 14) };
     let mut out: Option<Vec<u8>> = None;
     for index in symtab.info..symtab.size / symbol_size {
         let symbol = symtab.offset.checked_add(index * symbol_size)?;
@@ -168,9 +139,7 @@ pub fn strengthen_references(data: &[u8], strong: impl Fn(&[u8]) -> bool) -> Opt
 /// A prevailing IR definition has already beaten these native copies at the
 /// original inputs' resolution positions. Generated sections can stay last.
 pub fn suppress_definitions(data: &[u8], losing: impl Fn(&[u8]) -> bool) -> Option<Vec<u8>> {
-    let Table {
-        layout, sections, ..
-    } = read_sections(data)?;
+    let Table { layout, sections, .. } = read_sections(data)?;
     let symtab = sections.iter().find(|s| s.kind == SHT_SYMTAB)?;
     let strtab = sections.get(symtab.link)?;
     let strings = data.get(strtab.offset..strtab.offset.checked_add(strtab.size)?)?;
@@ -199,13 +168,7 @@ pub fn suppress_definitions(data: &[u8], losing: impl Fn(&[u8]) -> bool) -> Opti
 /// Excluded members retain their relocation/symbol provenance but cannot claim
 /// the signature ahead of the winning generated group.
 pub fn discard_groups(data: &[u8], discarded: &[bool]) -> Option<Vec<u8>> {
-    let Table {
-        layout,
-        section_offset,
-        entry_size,
-        sections,
-        ..
-    } = read_sections(data)?;
+    let Table { layout, section_offset, entry_size, sections, .. } = read_sections(data)?;
     let mut out = data.to_vec();
     for (index, section) in sections.iter().enumerate() {
         let header = section_offset.checked_add(index.checked_mul(entry_size)?)?;
@@ -231,9 +194,7 @@ pub fn discard_groups(data: &[u8], discarded: &[bool]) -> Option<Vec<u8>> {
 /// only when a global's visibility actually changes, retaining ABI-specific
 /// bits in st_other and supporting both ELF classes and byte orders.
 pub fn constrain_visibility(data: &[u8], visibility: impl Fn(&[u8], u8) -> u8) -> Option<Vec<u8>> {
-    let Table {
-        layout, sections, ..
-    } = read_sections(data)?;
+    let Table { layout, sections, .. } = read_sections(data)?;
     let symtab = sections.iter().find(|s| s.kind == SHT_SYMTAB)?;
     let strtab = sections.get(symtab.link)?;
     let strings = data.get(strtab.offset..strtab.offset.checked_add(strtab.size)?)?;
@@ -259,13 +220,7 @@ pub fn redirect_wrapped_references(data: &[u8], wrap: &[String]) -> Option<Vec<u
     if wrap.is_empty() {
         return None;
     }
-    let Table {
-        layout,
-        section_offset,
-        entry_size,
-        count,
-        sections,
-    } = read_sections(data)?;
+    let Table { layout, section_offset, entry_size, count, sections } = read_sections(data)?;
     let word = layout.word();
     let shoff_at = if layout.wide { 0x28 } else { 0x20 };
     let [offset_field, size_field, ..] = header_fields(layout);
@@ -315,17 +270,9 @@ pub fn redirect_wrapped_references(data: &[u8], wrap: &[String]) -> Option<Vec<u
                 return None;
             }
             let info = layout.get(&out, start + word, word)?;
-            let (symbol, kind) = if layout.wide {
-                (info >> 32, info & 0xffff_ffff)
-            } else {
-                (info >> 8, info & 0xff)
-            };
+            let (symbol, kind) = if layout.wide { (info >> 32, info & 0xffff_ffff) } else { (info >> 8, info & 0xff) };
             if let Some(&replacement) = redirect.get(&symbol) {
-                let info = if layout.wide {
-                    replacement << 32 | kind
-                } else {
-                    replacement << 8 | kind
-                };
+                let info = if layout.wide { replacement << 32 | kind } else { replacement << 8 | kind };
                 layout.put(&mut out, start + word, word, info);
                 redirected = true;
             }
@@ -339,9 +286,7 @@ pub fn redirect_wrapped_references(data: &[u8], wrap: &[String]) -> Option<Vec<u
     // header table that points at them. The old copies become dead bytes.
     let align = |out: &mut Vec<u8>| out.resize(out.len().next_multiple_of(8), 0);
     let mut grown_strings = strings.to_vec();
-    let mut symbols = data
-        .get(symtab.offset..symtab.offset + symbol_count * symbol_size)?
-        .to_vec();
+    let mut symbols = data.get(symtab.offset..symtab.offset + symbol_count * symbol_size)?.to_vec();
     for name in &names {
         let mut symbol = vec![0u8; symbol_size];
         layout.put(&mut symbol, 0, 4, grown_strings.len() as u64);
@@ -352,20 +297,13 @@ pub fn redirect_wrapped_references(data: &[u8], wrap: &[String]) -> Option<Vec<u
         grown_strings.push(0);
     }
     let mut moved = vec![(symtab_index, symbols), (symtab.link, grown_strings)];
-    if let Some(index) = sections
-        .iter()
-        .position(|s| s.kind == SHT_SYMTAB_SHNDX && s.link == symtab_index)
-    {
+    if let Some(index) = sections.iter().position(|s| s.kind == SHT_SYMTAB_SHNDX && s.link == symtab_index) {
         let table = &sections[index];
-        let mut indices = data
-            .get(table.offset..table.offset + symbol_count * 4)?
-            .to_vec();
+        let mut indices = data.get(table.offset..table.offset + symbol_count * 4)?.to_vec();
         indices.resize(indices.len() + names.len() * 4, 0);
         moved.push((index, indices));
     }
-    let mut headers = data
-        .get(section_offset..section_offset + count * entry_size)?
-        .to_vec();
+    let mut headers = data.get(section_offset..section_offset + count * entry_size)?.to_vec();
     for (index, bytes) in moved {
         align(&mut out);
         let header = index * entry_size;
@@ -384,10 +322,7 @@ pub fn redirect_wrapped_references(data: &[u8], wrap: &[String]) -> Option<Vec<u
 mod tests {
     use super::{Layout, constrain_visibility, redirect_wrapped_references, strengthen_references};
 
-    const LE64: Layout = Layout {
-        big: false,
-        wide: true,
-    };
+    const LE64: Layout = Layout { big: false, wide: true };
 
     /// An ELF64 object whose one relocation targets the global `f` it defines.
     fn object() -> Vec<u8> {
@@ -432,10 +367,7 @@ mod tests {
 
     fn section(data: &[u8], index: usize) -> (usize, usize) {
         let header = LE64.get(data, 0x28, 8).unwrap() as usize + index * 64;
-        (
-            LE64.get(data, header + 24, 8).unwrap() as usize,
-            LE64.get(data, header + 32, 8).unwrap() as usize,
-        )
+        (LE64.get(data, header + 24, 8).unwrap() as usize, LE64.get(data, header + 32, 8).unwrap() as usize)
     }
 
     #[test]
@@ -473,9 +405,7 @@ mod tests {
         let (symbols, _) = section(&original, 2);
         original[symbols + 24 + 5] = 0x80;
         assert!(constrain_visibility(&original, |_, old| old).is_none());
-        let rewritten =
-            constrain_visibility(&original, |name, old| if name == b"f" { 2 } else { old })
-                .unwrap();
+        let rewritten = constrain_visibility(&original, |name, old| if name == b"f" { 2 } else { old }).unwrap();
         assert_eq!(rewritten[symbols + 24 + 5], 0x82);
         original[symbols + 24 + 5] = 0x82;
         assert_eq!(rewritten, original);

@@ -12,11 +12,7 @@ fn audited_reference_collection_matches_original() {
                 _ => format!("_import_{i}"),
             })
             .collect();
-        let new: FxHashMap<_, _> = names
-            .iter()
-            .enumerate()
-            .map(|(i, n)| (n.clone(), i as i64 - 2))
-            .collect();
+        let new: FxHashMap<_, _> = names.iter().enumerate().map(|(i, n)| (n.clone(), i as i64 - 2)).collect();
         for slots in [0, 1, 2, 16, 31, 32, 33, 64] {
             for mode in 0..4 {
                 let slot_names: Vec<_> = (0..slots)
@@ -27,11 +23,8 @@ fn audited_reference_collection_matches_original() {
                         _ => format!("_slot_{i}").into_bytes(),
                     })
                     .collect();
-                let mut actual: Vec<_> = slot_names
-                    .iter()
-                    .enumerate()
-                    .map(|(i, n)| (n.as_slice(), i as i64 + 1, i % 2 == 0))
-                    .collect();
+                let mut actual: Vec<_> =
+                    slot_names.iter().enumerate().map(|(i, n)| (n.as_slice(), i as i64 + 1, i % 2 == 0)).collect();
                 let mut expected = actual.clone();
                 // Frozen original growing-vector scan; compare every tuple in order.
                 for (name, &ordinal) in &new {
@@ -51,10 +44,7 @@ fn audited_reference_collection_matches_original() {
     assert_eq!(cases, 288);
 }
 
-fn append_new_references<'a>(
-    references: &mut Vec<(&'a [u8], i64, bool)>,
-    new_imports: &'a FxHashMap<String, i64>,
-) {
+fn append_new_references<'a>(references: &mut Vec<(&'a [u8], i64, bool)>, new_imports: &'a FxHashMap<String, i64>) {
     if new_imports.is_empty() {
         return;
     }
@@ -88,10 +78,7 @@ fn append_slot_unique_references<'a>(
     // Map keys are unique, so only the original slot references can overlap.
     let slots = references.len();
     for (name, &ordinal) in new_imports {
-        if !references[..slots]
-            .iter()
-            .any(|(n, _, _)| *n == name.as_bytes())
-        {
+        if !references[..slots].iter().any(|(n, _, _)| *n == name.as_bytes()) {
             references.push((name.as_bytes(), ordinal, false));
         }
     }

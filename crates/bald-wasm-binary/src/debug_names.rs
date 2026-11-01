@@ -47,9 +47,7 @@ impl<'a> DebugNames<'a> {
         if !matches!(self, Self::Ordered(_)) {
             return;
         }
-        let Self::Ordered(entries) = std::mem::take(self) else {
-            unreachable!()
-        };
+        let Self::Ordered(entries) = std::mem::take(self) else { unreachable!() };
         let mut map = HashMap::with_capacity(entries.len() + additional);
         map.extend(entries);
         *self = Self::Sparse(map);
@@ -60,9 +58,7 @@ impl<'a> DebugNames<'a> {
             Self::Ordered(entries) => (None, entries.as_slice()),
             Self::Dense(_) => unreachable!("name map already finalized"),
         };
-        map.into_iter()
-            .flat_map(|map| map.keys())
-            .chain(entries.iter().map(|(key, _)| key))
+        map.into_iter().flat_map(|map| map.keys()).chain(entries.iter().map(|(key, _)| key))
     }
     fn dense_lengths(&self) -> Option<[usize; 10]> {
         let count = match self {
@@ -79,9 +75,7 @@ impl<'a> DebugNames<'a> {
             *length = (*length).max((index as usize).checked_add(1)?);
         }
         // A sparse or adversarial index must never price an unbounded table.
-        let slots = lengths
-            .iter()
-            .try_fold(0usize, |sum, n| sum.checked_add(*n))?;
+        let slots = lengths.iter().try_fold(0usize, |sum, n| sum.checked_add(*n))?;
         (slots <= count.saturating_mul(2)).then_some(lengths)
     }
     pub fn compact(&mut self) {

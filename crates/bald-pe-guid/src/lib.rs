@@ -15,10 +15,7 @@ impl Default for GuidHash {
 
 impl GuidHash {
     pub fn new() -> Self {
-        Self {
-            a: 0xcbf2_9ce4_8422_2325,
-            b: 0x8422_2325_cbf2_9ce4,
-        }
+        Self { a: 0xcbf2_9ce4_8422_2325, b: 0x8422_2325_cbf2_9ce4 }
     }
 
     /// Auto-import directives are generated entirely from source objects and
@@ -40,9 +37,7 @@ impl GuidHash {
         for chunk in chunks {
             let word = u64::from_le_bytes(*chunk);
             *a = (*a ^ word).rotate_left(27).wrapping_mul(A_PRIME);
-            *b = (*b ^ word.swap_bytes())
-                .rotate_left(31)
-                .wrapping_mul(B_PRIME);
+            *b = (*b ^ word.swap_bytes()).rotate_left(31).wrapping_mul(B_PRIME);
         }
         let mut tail = 0u64;
         for (shift, &byte) in rest.iter().enumerate() {

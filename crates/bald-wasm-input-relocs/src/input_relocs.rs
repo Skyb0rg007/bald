@@ -54,23 +54,15 @@ fn decode_relocations<R: relocations::Representation>(
     for bytes in relocations {
         let mut s = Reader::new(bytes);
         let target = s.u32()? as usize;
-        let section = *sections
-            .get(target)
-            .context("invalid relocation section index")?;
+        let section = *sections.get(target).context("invalid relocation section index")?;
         let custom = custom_by_section.get(target).copied().flatten();
         if section == 0 && custom.is_none() {
             continue;
         }
-        ensure!(
-            matches!(section, 0 | 6 | 10 | 11),
-            "invalid relocation target"
-        );
+        ensure!(matches!(section, 0 | 6 | 10 | 11), "invalid relocation target");
         // The target section is constant for this entire relocation list.
         let (base, chunks): (usize, &mut [Chunk]) = if let Some(index) = custom {
-            (
-                custom_base + index,
-                std::slice::from_mut(&mut o.custom[index].chunk),
-            )
+            (custom_base + index, std::slice::from_mut(&mut o.custom[index].chunk))
         } else if section == 6 {
             (global_base, &mut o.defined_globals)
         } else if section == 10 {
@@ -104,10 +96,7 @@ fn decode_relocations<R: relocations::Representation>(
                 ensure!(index < o.type_info.len(), "invalid relocation type index");
                 o.custom_type_relocs |= section == 0;
             } else {
-                let sym = o
-                    .symbols
-                    .get(index)
-                    .context("invalid relocation symbol index")?;
+                let sym = o.symbols.get(index).context("invalid relocation symbol index")?;
                 let expected = match kind {
                     0..=2 | 8 | 12 | 18 | 19 | 22 | 24 | 26 => 0,
                     3..=5 | 11 | 14..=17 | 21 | 23 | 25 | 27 => 1,
@@ -123,9 +112,7 @@ fn decode_relocations<R: relocations::Representation>(
                 );
             }
             let width = Reloc::width_for(kind);
-            let end = offset
-                .checked_add(width)
-                .context("relocation offset overflow")?;
+            let end = offset.checked_add(width).context("relocation offset overflow")?;
             disjoint &= previous_end <= offset;
             previous_end = end;
             // Relocations usually cluster within a function or segment.
@@ -140,16 +127,13 @@ fn decode_relocations<R: relocations::Representation>(
                         .and_then(|(index, _, _)| {
                             let next = index + 1;
                             let c = chunks.get(next)?;
-                            (c.start as usize <= offset && end <= c.start as usize + c.bytes.len())
-                                .then_some(next)
+                            (c.start as usize <= offset && end <= c.start as usize + c.bytes.len()).then_some(next)
                         })
                         .or_else(|| {
                             chunks
                                 .partition_point(|c| c.start as usize <= offset)
                                 .checked_sub(1)
-                                .filter(|&index| {
-                                    end <= chunks[index].start as usize + chunks[index].bytes.len()
-                                })
+                                .filter(|&index| end <= chunks[index].start as usize + chunks[index].bytes.len())
                         })
                         .context("relocation outside function/data body")?;
                     let c = &chunks[chunk];
@@ -250,12 +234,8 @@ fn decode_relocations<R: relocations::Representation>(
     // Preserve input relocation order, but validate overlap in offset
     // order. Large C++ debug sections can have thousands of relocations;
     // rescanning every earlier relocation for each one is quadratic.
-    for chunk in o
-        .code
-        .iter()
-        .chain(&o.data)
-        .chain(&o.defined_globals)
-        .chain(o.custom.iter().map(|custom| &custom.chunk))
+    for chunk in
+        o.code.iter().chain(&o.data).chain(&o.defined_globals).chain(o.custom.iter().map(|custom| &custom.chunk))
     {
         // Compiler-produced relocations are normally already ordered.
         // Prove disjointness directly without allocating/sorting a second
@@ -268,16 +248,10 @@ fn decode_relocations<R: relocations::Representation>(
         }) {
             continue;
         }
-        let mut ranges: Vec<_> = o
-            .relocs(chunk)
-            .iter()
-            .map(|reloc| (reloc.offset, reloc.offset + reloc.width()))
-            .collect();
+        let mut ranges: Vec<_> =
+            o.relocs(chunk).iter().map(|reloc| (reloc.offset, reloc.offset + reloc.width())).collect();
         ranges.sort_unstable();
-        ensure!(
-            ranges.windows(2).all(|pair| pair[0].1 <= pair[1].0),
-            "overlapping relocations"
-        );
+        ensure!(ranges.windows(2).all(|pair| pair[0].1 <= pair[1].0), "overlapping relocations");
     }
     Ok(true)
 }

@@ -7,11 +7,10 @@ use bald_error::implementation::integer_context_message as int_context_message;
 use bald_macho_ids::{AtomId, InputSectionId, InputSymbolId, ObjectId, OutputSectionId};
 use bald_macho_names::NameId;
 use bald_macho_types::{
-    ARM64_RELOC_BRANCH26, ARM64_RELOC_GOT_LOAD_PAGE21, ARM64_RELOC_GOT_LOAD_PAGEOFF12,
-    ARM64_RELOC_POINTER_TO_GOT, ARM64_RELOC_TLVP_LOAD_PAGE21, ARM64_RELOC_TLVP_LOAD_PAGEOFF12,
-    CPU_SUBTYPE_ARM64_ALL, CPU_SUBTYPE_X86_64_ALL, CPU_TYPE_ARM64, CPU_TYPE_X86_64, DylibCommand,
-    LC_LOAD_DYLIB, LC_LOAD_UPWARD_DYLIB, LC_LOAD_WEAK_DYLIB, LC_REEXPORT_DYLIB, LC_RPATH,
-    X86_64_RELOC_BRANCH, X86_64_RELOC_GOT, X86_64_RELOC_GOT_LOAD, X86_64_RELOC_TLV,
+    ARM64_RELOC_BRANCH26, ARM64_RELOC_GOT_LOAD_PAGE21, ARM64_RELOC_GOT_LOAD_PAGEOFF12, ARM64_RELOC_POINTER_TO_GOT,
+    ARM64_RELOC_TLVP_LOAD_PAGE21, ARM64_RELOC_TLVP_LOAD_PAGEOFF12, CPU_SUBTYPE_ARM64_ALL, CPU_SUBTYPE_X86_64_ALL,
+    CPU_TYPE_ARM64, CPU_TYPE_X86_64, DylibCommand, LC_LOAD_DYLIB, LC_LOAD_UPWARD_DYLIB, LC_LOAD_WEAK_DYLIB,
+    LC_REEXPORT_DYLIB, LC_RPATH, X86_64_RELOC_BRANCH, X86_64_RELOC_GOT, X86_64_RELOC_GOT_LOAD, X86_64_RELOC_TLV,
 };
 use bald_symbol_pattern::bytes::BytePattern;
 use rustc_hash::{FxHashMap, FxHashSet};
@@ -69,9 +68,8 @@ impl Arch {
 }
 /// Validate a non-empty set of Mach-O input names and CPU types.
 pub fn validate_architecture<'a>(mut inputs: impl Iterator<Item = (&'a str, i32)>) -> Result<Arch> {
-    let (_, first_cputype) = inputs
-        .next()
-        .ok_or_else(|| bald_error::unsupported("no inputs, or unsupported Mach-O architecture"))?;
+    let (_, first_cputype) =
+        inputs.next().ok_or_else(|| bald_error::unsupported("no inputs, or unsupported Mach-O architecture"))?;
     let arch = Arch::from_cputype(first_cputype)
         .ok_or_else(|| bald_error::unsupported("no inputs, or unsupported Mach-O architecture"))?;
     for (name, cputype) in inputs {
@@ -184,11 +182,7 @@ pub fn chained_fixups_by_default(arch: Arch, (platform, minos, _): (u32, u32, u3
 /// Entry spellings, in preference order. Defaults name the ABI entry exactly.
 pub fn entry_candidates(entry: &str, static_executable: bool) -> Vec<String> {
     if entry.is_empty() {
-        vec![String::from(if static_executable {
-            "start"
-        } else {
-            "_main"
-        })]
+        vec![String::from(if static_executable { "start" } else { "_main" })]
     } else {
         vec![entry.to_string(), format!("_{entry}")]
     }
@@ -304,11 +298,7 @@ impl HeaderOptions {
 
     /// The image's base address: an executable's starts after __PAGEZERO.
     pub fn base(&self, mode: OutputMode) -> u64 {
-        if mode.is_dylib_like() {
-            self.image_base
-        } else {
-            self.pagezero_size.unwrap_or(PAGEZERO_SIZE)
-        }
+        if mode.is_dylib_like() { self.image_base } else { self.pagezero_size.unwrap_or(PAGEZERO_SIZE) }
     }
 }
 
@@ -462,10 +452,7 @@ pub fn incremental_section(segname: &str, sectname: &str, flags: u32) -> bool {
                 || THREAD_LOCAL.contains(&kind))
             && !(sectname.starts_with("__objc")
                 || sectname.starts_with("__swift")
-                || matches!(
-                    sectname,
-                    "__cfstring" | "__unwind_info" | "__const_objcinfo"
-                ))
+                || matches!(sectname, "__cfstring" | "__unwind_info" | "__const_objcinfo"))
 }
 
 /// The room an incremental image gives an atom of `size` bytes from a
@@ -474,13 +461,7 @@ pub fn incremental_section(segname: &str, sectname: &str, flags: u32) -> bool {
 /// object's whole data or exception tables are, an eighth more; anything
 /// else just its size. Literals are shared, never rewritten, and
 /// thread-local values are copied per thread.
-pub fn incremental_atom_slot(
-    segname: &str,
-    sectname: &str,
-    flags: u32,
-    size: u64,
-    frames_slack: u64,
-) -> u64 {
+pub fn incremental_atom_slot(segname: &str, sectname: &str, flags: u32, size: u64, frames_slack: u64) -> u64 {
     if flags & bald_macho_types::S_ATTR_PURE_INSTRUCTIONS != 0 {
         return bald_input_types::incremental_slot_of(size);
     }
@@ -488,11 +469,7 @@ pub fn incremental_atom_slot(
     // with its functions; `__unwind_info` finds each frame by offset, so
     // the gaps slots leave are never walked.
     if segname == "__TEXT" && sectname == "__eh_frame" {
-        return if frames_slack == 0 {
-            size
-        } else {
-            (size + size * frames_slack / 1000 + 32).next_multiple_of(8)
-        };
+        return if frames_slack == 0 { size } else { (size + size * frames_slack / 1000 + 32).next_multiple_of(8) };
     }
     let plain = matches!(flags & bald_macho_types::SECTION_TYPE, 0 | 1);
     if size >= 4096 && plain && incremental_section(segname, sectname, flags) {
@@ -504,7 +481,8 @@ pub fn incremental_atom_slot(
 
 /// Reserve common section kinds so a first new static or constant can patch.
 pub fn add_incremental_sections(sections: &mut Vec<OutSec>) {
-    const NAMES: &str = "__TEXT__const__cstring__literal4__literal8__literal16__gcc_except_tab__DATA__data__objc_selrefs__bss";
+    const NAMES: &str =
+        "__TEXT__const__cstring__literal4__literal8__literal16__gcc_except_tab__DATA__data__objc_selrefs__bss";
     const COMMON: [(u8, u8, u8, u8, u32, u32); 10] = [
         (0, 6, 6, 13, 0x0, 4),
         (0, 6, 13, 22, 0x2, 0),
@@ -520,20 +498,12 @@ pub fn add_incremental_sections(sections: &mut Vec<OutSec>) {
     // A first initialised thread-local beside zero-filled ones.
     let tlv = ("__DATA", "__thread_data", 0x11, 3);
     let thread_data = (sections.iter().any(|s| s.flags & 0xff == 0x12)).then_some(tlv);
-    let objc_info = (!sections.iter().any(|s| s.sectname == "__objc_imageinfo")).then_some((
-        "__DATA",
-        "__const_objcinfo",
-        0,
-        2,
-    ));
+    let objc_info =
+        (!sections.iter().any(|s| s.sectname == "__objc_imageinfo")).then_some(("__DATA", "__const_objcinfo", 0, 2));
     let name = |a: u8, b: u8| &NAMES[a as usize..b as usize];
-    let common = COMMON
-        .into_iter()
-        .map(|(a, b, c, d, f, l)| (name(a, b), name(c, d), f, l));
+    let common = COMMON.into_iter().map(|(a, b, c, d, f, l)| (name(a, b), name(c, d), f, l));
     for (segname, sectname, flags, align_pow2) in common.chain(thread_data).chain(objc_info) {
-        if !(sections.iter())
-            .any(|section| section.segname == segname && section.sectname == sectname)
-        {
+        if !(sections.iter()).any(|section| section.segname == segname && section.sectname == sectname) {
             sections.push(OutSec {
                 segname: segname.into(),
                 sectname: sectname.into(),
@@ -577,10 +547,7 @@ pub fn incremental_reserve(section: &OutSec) -> u64 {
         // object's whole section is one.
         _ => {
             let largest = largest_slot(section);
-            (section.size / 4)
-                .max(16 << 10)
-                .max(largest + largest / 8)
-                .next_multiple_of(16)
+            (section.size / 4).max(16 << 10).max(largest + largest / 8).next_multiple_of(16)
         }
     }
 }
@@ -606,11 +573,7 @@ fn largest_slot(section: &OutSec) -> u64 {
     let mut offsets: Vec<u64> = section.parts.iter().map(|&(_, offset)| offset).collect();
     offsets.sort_unstable();
     offsets.push(section.size);
-    offsets
-        .windows(2)
-        .map(|pair| pair[1] - pair[0])
-        .max()
-        .unwrap_or(0)
+    offsets.windows(2).map(|pair| pair[1] - pair[0]).max().unwrap_or(0)
 }
 
 /// A merged output section (all input sections sharing a seg/sect name).
@@ -641,8 +604,7 @@ pub struct Placement {
     pub offset: u64,
 }
 
-const _: [(); std::mem::size_of::<(OutputSectionId, u64)>()] =
-    [(); std::mem::size_of::<Placement>()];
+const _: [(); std::mem::size_of::<(OutputSectionId, u64)>()] = [(); std::mem::size_of::<Placement>()];
 
 /// Flat per-object placement table for one Mach-O link.
 ///
@@ -655,18 +617,12 @@ pub struct MachoPlacements {
 
 impl MachoPlacements {
     pub fn new(section_counts: impl IntoIterator<Item = usize>) -> Self {
-        Self {
-            entries: bald_ragged_table::RaggedTable::filled(section_counts, None),
-        }
+        Self { entries: bald_ragged_table::RaggedTable::filled(section_counts, None) }
     }
 
     #[inline]
     pub fn get(&self, atom: AtomId) -> Option<Placement> {
-        self.entries
-            .get(atom.object().index())?
-            .get(atom.section().index())
-            .copied()
-            .flatten()
+        self.entries.get(atom.object().index())?.get(atom.section().index()).copied().flatten()
     }
 
     #[inline]
@@ -679,11 +635,7 @@ impl MachoPlacements {
 #[derive(Clone, Copy)]
 pub enum Def {
     /// Defined in an object's section: (object, input section, in-object value).
-    Section {
-        obj: ObjectId,
-        sect: InputSectionId,
-        value: u64,
-    },
+    Section { obj: ObjectId, sect: InputSectionId, value: u64 },
     /// A common (tentative) symbol, allocated in __common at this final address.
     Common { addr: u64 },
     /// An `N_ABS` symbol: this value, which no slide moves.
@@ -739,10 +691,7 @@ pub enum ImportRef {
 pub fn is_tlvp_reloc(arch: Arch, rtype: u8) -> bool {
     match arch {
         Arch::Arm64 => {
-            matches!(
-                rtype,
-                ARM64_RELOC_TLVP_LOAD_PAGE21 | ARM64_RELOC_TLVP_LOAD_PAGEOFF12
-            )
+            matches!(rtype, ARM64_RELOC_TLVP_LOAD_PAGE21 | ARM64_RELOC_TLVP_LOAD_PAGEOFF12)
         }
         Arch::X86_64 => rtype == X86_64_RELOC_TLV,
     }
@@ -752,9 +701,9 @@ pub fn import_ref_kind(arch: Arch, rtype: u8) -> Option<ImportRef> {
     match arch {
         Arch::Arm64 => match rtype {
             ARM64_RELOC_BRANCH26 => Some(ImportRef::Call),
-            ARM64_RELOC_GOT_LOAD_PAGE21
-            | ARM64_RELOC_GOT_LOAD_PAGEOFF12
-            | ARM64_RELOC_POINTER_TO_GOT => Some(ImportRef::Got),
+            ARM64_RELOC_GOT_LOAD_PAGE21 | ARM64_RELOC_GOT_LOAD_PAGEOFF12 | ARM64_RELOC_POINTER_TO_GOT => {
+                Some(ImportRef::Got)
+            }
             _ => None,
         },
         Arch::X86_64 => match rtype {
@@ -773,11 +722,7 @@ pub fn write_stub(out: &mut [u8], arch: Arch, field: usize, stub_addr: u64, slot
             let page_s = slot_addr & !0xfff;
             let page_p = stub_addr & !0xfff;
             let disp = page_s as i64 - page_p as i64;
-            write32(
-                out,
-                field,
-                bald_aarch64_encoding::patch_adr(0x9000_0010, disp >> 12),
-            );
+            write32(out, field, bald_aarch64_encoding::patch_adr(0x9000_0010, disp >> 12));
             let off12 = ((slot_addr & 0xfff) >> 3) as u32;
             write32(out, field + 4, 0xf940_0210 | (off12 << 10));
             write32(out, field + 8, 0xd61f_0200);
@@ -797,42 +742,22 @@ pub fn write_stub(out: &mut [u8], arch: Arch, field: usize, stub_addr: u64, slot
 /// Apple Clang names these undefined call targets `_objc_msgSend$selector`.
 /// The linker-defined stub loads the selector reference into x1, then jumps
 /// through `_objc_msgSend`'s GOT slot.
-pub fn write_objc_stub(
-    out: &mut [u8],
-    field: usize,
-    stub_addr: u64,
-    selector_ref_addr: u64,
-    msg_send_slot_addr: u64,
-) {
+pub fn write_objc_stub(out: &mut [u8], field: usize, stub_addr: u64, selector_ref_addr: u64, msg_send_slot_addr: u64) {
     let write_adrp = |out: &mut [u8], field: usize, reg: u32, target: u64, pc: u64| {
         let disp = (target & !0xfff) as i64 - (pc & !0xfff) as i64;
-        write32(
-            out,
-            field,
-            bald_aarch64_encoding::patch_adr(0x9000_0000 | reg, disp >> 12),
-        );
+        write32(out, field, bald_aarch64_encoding::patch_adr(0x9000_0000 | reg, disp >> 12));
     };
     write_adrp(out, field, 1, selector_ref_addr, stub_addr);
     write32(
         out,
         field + 4,
-        bald_aarch64_encoding::patch_field(
-            0xf940_0021,
-            10,
-            12,
-            ((selector_ref_addr & 0xfff) >> 3) as u32,
-        ),
+        bald_aarch64_encoding::patch_field(0xf940_0021, 10, 12, ((selector_ref_addr & 0xfff) >> 3) as u32),
     );
     write_adrp(out, field + 8, 16, msg_send_slot_addr, stub_addr + 8);
     write32(
         out,
         field + 12,
-        bald_aarch64_encoding::patch_field(
-            0xf940_0210,
-            10,
-            12,
-            ((msg_send_slot_addr & 0xfff) >> 3) as u32,
-        ),
+        bald_aarch64_encoding::patch_field(0xf940_0210, 10, 12, ((msg_send_slot_addr & 0xfff) >> 3) as u32),
     );
     write32(out, field + 16, 0xd61f_0200);
     write32(out, field + 20, 0xd420_0020);
@@ -851,17 +776,13 @@ fn align_u32(v: u32, a: u32) -> u32 {
 /// writer boundary. The byte emitters can then stay simple without allowing
 /// an oversized user-provided path to wrap the command size.
 pub fn command_string_size(value: &str, header_size: u32, field: &str) -> Result<u32> {
-    let string_size = u32::try_from(value.len()).map_err(|conversion_error| {
-        int_context_message(conversion_error, format!("Mach-O {field} exceeds 4 GiB"))
-    })?;
+    let string_size = u32::try_from(value.len())
+        .map_err(|conversion_error| int_context_message(conversion_error, format!("Mach-O {field} exceeds 4 GiB")))?;
     let unaligned = header_size
         .checked_add(string_size)
         .and_then(|size| size.checked_add(1))
         .with_context(|| format!("Mach-O {field} command size exceeds u32"))?;
-    unaligned
-        .checked_add(7)
-        .map(|size| size & !7)
-        .with_context(|| format!("Mach-O {field} command size exceeds u32"))
+    unaligned.checked_add(7).map(|size| size & !7).with_context(|| format!("Mach-O {field} command size exceeds u32"))
 }
 
 /// One LC_LOAD_DYLIB, LC_LOAD_WEAK_DYLIB (the dependency may be missing at
@@ -920,9 +841,7 @@ pub fn put_rpath(out: &mut [u8], off: &mut usize, path: &str) {
 pub fn rpaths_size(paths: &[String]) -> Result<u32> {
     paths.iter().try_fold(0u32, |total, path| {
         let size = command_string_size(path, 12, "rpath")?;
-        total
-            .checked_add(size)
-            .context("Mach-O rpath load commands exceed u32")
+        total.checked_add(size).context("Mach-O rpath load commands exceed u32")
     })
 }
 

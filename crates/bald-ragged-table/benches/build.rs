@@ -32,17 +32,13 @@ fn main() {
     };
     let table = run();
     let fingerprint = table.iter().fold(0u64, |h, row| {
-        row.iter().fold(
-            h.wrapping_mul(31).wrapping_add(row.len() as u64),
-            |h, &v| h.wrapping_mul(0x100000001b3).wrapping_add(u64::from(v)),
-        )
+        row.iter().fold(h.wrapping_mul(31).wrapping_add(row.len() as u64), |h, &v| {
+            h.wrapping_mul(0x100000001b3).wrapping_add(u64::from(v))
+        })
     });
     let start = Instant::now();
     for _ in 0..iterations {
         black_box(run());
     }
-    println!(
-        "{{\"ns\":{},\"fingerprint\":{fingerprint}}}",
-        start.elapsed().as_nanos()
-    );
+    println!("{{\"ns\":{},\"fingerprint\":{fingerprint}}}", start.elapsed().as_nanos());
 }

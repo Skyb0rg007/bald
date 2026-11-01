@@ -2,15 +2,12 @@
 
 use bald_test_support_base::bald_executable;
 use bald_test_support_base::elf_core::{TestDir, output_ok};
-use bald_test_support_base::elf_tools::{
-    available, clang_object, read_at_va, readelf_stdout, sym_addr,
-};
+use bald_test_support_base::elf_tools::{available, clang_object, read_at_va, readelf_stdout, sym_addr};
 use bald_test_support_lld::{Flavor, reference_lld_path};
 use std::path::Path;
 use std::process::Command;
 
-const WEAK_TLS: &str =
-    "extern __thread int hook __attribute__((weak)); int *get(void) { return &hook; }";
+const WEAK_TLS: &str = "extern __thread int hook __attribute__((weak)); int *get(void) { return &hook; }";
 
 fn cold_link(image: &Path, objects: &[&Path], options: &[&str]) {
     output_ok(
@@ -29,11 +26,7 @@ fn unrelated_library(t: &TestDir, target: &str) -> std::path::PathBuf {
     let object = clang_object(&t.path("unrelated.c"), "int unrelated = 17;", &[target]);
     let library = t.path("unrelated.so");
     output_ok(
-        Command::new(reference_lld_path(Flavor::LdLld))
-            .arg("-shared")
-            .arg(&object)
-            .arg("-o")
-            .arg(&library),
+        Command::new(reference_lld_path(Flavor::LdLld)).arg("-shared").arg(&object).arg("-o").arg(&library),
         "link unrelated library to supply a dynamic runtime",
     );
     library
@@ -56,20 +49,11 @@ fn i386_runtime_weak_gd_relaxes_to_the_selected_binding() {
     );
     let library = t.path("resolver.so");
     output_ok(
-        Command::new(reference_lld_path(Flavor::LdLld))
-            .arg("-shared")
-            .arg(&resolver)
-            .arg("-o")
-            .arg(&library),
+        Command::new(reference_lld_path(Flavor::LdLld)).arg("-shared").arg(&resolver).arg("-o").arg(&library),
         "link i386 resolver provider",
     );
     for indirect in [false, true] {
-        let mut flags = vec![
-            "--target=i386-linux-gnu",
-            "-O1",
-            "-fPIC",
-            "-fno-asynchronous-unwind-tables",
-        ];
+        let mut flags = vec!["--target=i386-linux-gnu", "-O1", "-fPIC", "-fno-asynchronous-unwind-tables"];
         if indirect {
             flags.push("-fno-plt");
         }
@@ -86,11 +70,7 @@ fn i386_runtime_weak_gd_relaxes_to_the_selected_binding() {
                             threads,
                             "--dynamic-linker=/runtime/loader",
                             "-z",
-                            if dynamic {
-                                "dynamic-undefined-weak"
-                            } else {
-                                "nodynamic-undefined-weak"
-                            },
+                            if dynamic { "dynamic-undefined-weak" } else { "nodynamic-undefined-weak" },
                         ],
                     );
                     let code = read_at_va(&image, sym_addr(&image, "get"), 32);
@@ -120,12 +100,7 @@ fn s390x_runtime_weak_gd_loads_the_loader_bound_tp_offset() {
     let object = clang_object(
         &t.path("weak.c"),
         WEAK_TLS,
-        &[
-            "--target=s390x-linux-gnu",
-            "-O1",
-            "-fPIC",
-            "-fno-asynchronous-unwind-tables",
-        ],
+        &["--target=s390x-linux-gnu", "-O1", "-fPIC", "-fno-asynchronous-unwind-tables"],
     );
     let input_relocations = readelf_stdout(&["-rW"], &object);
     let marker = input_relocations
@@ -148,20 +123,12 @@ fn s390x_runtime_weak_gd_loads_the_loader_bound_tp_offset() {
                         threads,
                         "--dynamic-linker=/runtime/loader",
                         "-z",
-                        if dynamic {
-                            "dynamic-undefined-weak"
-                        } else {
-                            "nodynamic-undefined-weak"
-                        },
+                        if dynamic { "dynamic-undefined-weak" } else { "nodynamic-undefined-weak" },
                     ],
                 );
                 let code = read_at_va(&image, sym_addr(&image, "get") + marker, 6);
                 // GD -> IE must load the slot into r2; GD -> LE uses a NOP.
-                let expected = if dynamic {
-                    [0xe3, 0x22, 0xc0, 0, 0, 4]
-                } else {
-                    [0xc0, 4, 0, 0, 0, 0]
-                };
+                let expected = if dynamic { [0xe3, 0x22, 0xc0, 0, 0, 4] } else { [0xc0, 4, 0, 0, 0, 0] };
                 assert_eq!(code, expected, "{mode}/{threads}/dynamic={dynamic}");
                 let records = readelf_stdout(&["-rW"], &image);
                 assert_eq!(records.contains("R_390_TLS_TPOFF"), dynamic, "{records}");
@@ -214,11 +181,7 @@ fn riscv_runtime_weak_calls_use_the_plt_and_keep_zero_symbol_values() {
                                 relax,
                                 "--dynamic-linker=/runtime/loader",
                                 "-z",
-                                if dynamic {
-                                    "dynamic-undefined-weak"
-                                } else {
-                                    "nodynamic-undefined-weak"
-                                },
+                                if dynamic { "dynamic-undefined-weak" } else { "nodynamic-undefined-weak" },
                             ],
                         );
                         let address = sym_addr(&image, "get");
@@ -238,13 +201,10 @@ fn riscv_runtime_weak_calls_use_the_plt_and_keep_zero_symbol_values() {
                             );
                             assert!(records.contains("R_RISCV_JUMP_SLOT"), "{records}");
                             let symbols = readelf_stdout(&["--dyn-syms", "-W"], &image);
-                            let hook = symbols
-                                .lines()
-                                .find(|line| line.split_whitespace().last() == Some("hook"))
-                                .unwrap();
+                            let hook =
+                                symbols.lines().find(|line| line.split_whitespace().last() == Some("hook")).unwrap();
                             assert_eq!(
-                                u64::from_str_radix(hook.split_whitespace().nth(1).unwrap(), 16)
-                                    .unwrap(),
+                                u64::from_str_radix(hook.split_whitespace().nth(1).unwrap(), 16).unwrap(),
                                 0,
                                 "a call must not give the weak symbol a canonical address: {symbols}"
                             );

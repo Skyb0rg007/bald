@@ -8,12 +8,7 @@ fn thunk_record_preserves_non_utf8_symbol_identity() {
         &mut records,
         0x8664,
         "x.dll",
-        &ImportThunk {
-            name: b"a\xffb".to_vec(),
-            section: 1,
-            offset: 16,
-            size: 6,
-        },
+        &ImportThunk { name: b"a\xffb".to_vec(), section: 1, offset: 16, size: 6 },
     )
     .unwrap();
     let mut at = 0;

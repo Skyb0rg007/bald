@@ -21,9 +21,7 @@ impl<T: Send> IntoParallelIterator for BinaryHeap<T> {
     type Iter = IntoIter<T>;
 
     fn into_par_iter(self) -> Self::Iter {
-        IntoIter {
-            inner: Vec::from(self).into_par_iter(),
-        }
+        IntoIter { inner: Vec::from(self).into_par_iter() }
     }
 }
 
@@ -40,9 +38,7 @@ pub struct Iter<'a, T> {
 
 impl<T> Clone for Iter<'_, T> {
     fn clone(&self) -> Self {
-        Iter {
-            inner: self.inner.clone(),
-        }
+        Iter { inner: self.inner.clone() }
     }
 }
 
@@ -51,9 +47,7 @@ impl<'a, T: Sync> IntoParallelIterator for &'a BinaryHeap<T> {
     type Iter = Iter<'a, T>;
 
     fn into_par_iter(self) -> Self::Iter {
-        Iter {
-            inner: self.as_slice().into_par_iter(),
-        }
+        Iter { inner: self.as_slice().into_par_iter() }
     }
 }
 
@@ -113,9 +107,7 @@ impl<T: Ord + Send> IndexedParallelIterator for Drain<'_, T> {
     where
         CB: ProducerCallback<Self::Item>,
     {
-        super::DrainGuard::new(self.heap)
-            .par_drain(..)
-            .with_producer(callback)
+        super::DrainGuard::new(self.heap).par_drain(..).with_producer(callback)
     }
 }
 

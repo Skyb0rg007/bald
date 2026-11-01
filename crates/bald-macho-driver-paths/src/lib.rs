@@ -54,18 +54,12 @@ pub fn default_lto_library(producer: Option<u32>, apple: bool) -> anyhow::Result
 }
 
 fn xcode_lto_library() -> Option<PathBuf> {
-    let out = std::process::Command::new("xcrun")
-        .args(["-f", "clang"])
-        .output()
-        .ok()?;
+    let out = std::process::Command::new("xcrun").args(["-f", "clang"]).output().ok()?;
     if !out.status.success() {
         return None;
     }
     let clang = String::from_utf8_lossy(&out.stdout).trim().to_string();
-    let p = Path::new(&clang)
-        .parent()?
-        .parent()?
-        .join("lib/libLTO.dylib");
+    let p = Path::new(&clang).parent()?.parent()?.join("lib/libLTO.dylib");
     p.exists().then_some(p)
 }
 
@@ -128,16 +122,10 @@ pub fn find_lib(
     // ld64's -lcrt1.o names an object verbatim, without a lib prefix or
     // library suffix. It follows directory order in either search mode.
     if name.ends_with(".o") {
-        return dirs
-            .iter()
-            .map(|dir| dir.join(name))
-            .find(|path| search.probe(input_context, path));
+        return dirs.iter().map(|dir| dir.join(name)).find(|path| search.probe(input_context, path));
     }
-    let passes: &[&[&str]] = if search.dylibs_first {
-        &[&["tbd", "dylib", "so"], &["a"]]
-    } else {
-        &[&["tbd", "dylib", "so", "a"]]
-    };
+    let passes: &[&[&str]] =
+        if search.dylibs_first { &[&["tbd", "dylib", "so"], &["a"]] } else { &[&["tbd", "dylib", "so", "a"]] };
     for extensions in passes {
         for dir in &dirs {
             for ext in *extensions {
@@ -162,11 +150,7 @@ pub fn find_framework(
 ) -> Option<PathBuf> {
     let (name, suffix) = name.split_once(',').unwrap_or((name, ""));
     let suffixed = format!("{name}{suffix}");
-    let binaries: &[&str] = if suffix.is_empty() {
-        &[name]
-    } else {
-        &[&suffixed, name]
-    };
+    let binaries: &[&str] = if suffix.is_empty() { &[name] } else { &[&suffixed, name] };
     for dir in search.dirs(fw_dirs, ["Library/Frameworks", "System/Library/Frameworks"]) {
         let base = dir.join(format!("{name}.framework"));
         for binary in binaries {
@@ -216,15 +200,8 @@ fn search_dirs(syslibroot: &[PathBuf], dirs: &[PathBuf]) -> Vec<PathBuf> {
 ///
 /// Only ever consulted for universal files: a thin input carries its own
 /// cputype, and the link's target still comes from the objects.
-pub fn macho_target_cputype(
-    requested_arch: Option<&str>,
-    paths: &[(PathBuf, bool, bool, bool)],
-) -> (i32, Option<i32>) {
-    const HOST: i32 = if cfg!(target_arch = "aarch64") {
-        macho::CPU_TYPE_ARM64
-    } else {
-        macho::CPU_TYPE_X86_64
-    };
+pub fn macho_target_cputype(requested_arch: Option<&str>, paths: &[(PathBuf, bool, bool, bool)]) -> (i32, Option<i32>) {
+    const HOST: i32 = if cfg!(target_arch = "aarch64") { macho::CPU_TYPE_ARM64 } else { macho::CPU_TYPE_X86_64 };
     match requested_arch {
         Some("arm64") => return (macho::CPU_TYPE_ARM64, None),
         Some("arm64e") => return (macho::CPU_TYPE_ARM64, Some(macho::CPU_SUBTYPE_ARM64E)),
@@ -250,10 +227,9 @@ pub fn macho_target_cputype(
         let Some(file_type) = bald_binary_read::read_u32_le(&hdr, 12) else {
             continue;
         };
-        let (Some(cputype), Some(subtype)) = (
-            bald_binary_read::read_u32_le(&hdr, 4),
-            bald_binary_read::read_u32_le(&hdr, 8),
-        ) else {
+        let (Some(cputype), Some(subtype)) =
+            (bald_binary_read::read_u32_le(&hdr, 4), bald_binary_read::read_u32_le(&hdr, 8))
+        else {
             continue;
         };
         if bald_macho_read::is_macho(&hdr) && file_type == macho::MH_OBJECT {
@@ -262,8 +238,7 @@ pub fn macho_target_cputype(
             let sub = subtype as i32 & 0x00ff_ffff;
             let preferred = matches!(
                 (ct, sub),
-                (macho::CPU_TYPE_ARM64, macho::CPU_SUBTYPE_ARM64E)
-                    | (macho::CPU_TYPE_X86_64, X86_64_H)
+                (macho::CPU_TYPE_ARM64, macho::CPU_SUBTYPE_ARM64E) | (macho::CPU_TYPE_X86_64, X86_64_H)
             );
             if Arch::from_cputype(ct).is_some() {
                 return (ct, preferred.then_some(sub));

@@ -13,21 +13,10 @@ use std::{hint::black_box, path::Path, sync::Arc, time::Instant};
 
 fn session(path: &Path) -> Arc<Session> {
     let storage = LinkStorage::new();
-    let cache = open_for_output(
-        &storage,
-        &CacheMode::Path(path.to_owned()),
-        &path.with_extension("out"),
-        1,
-        1,
-        0,
-        true,
-    )
-    .unwrap();
-    Session::open_proven(
-        CacheHandles::new(Some(&cache)).commit().read(),
-        "elf-step-bench",
-    )
-    .unwrap()
+    let cache =
+        open_for_output(&storage, &CacheMode::Path(path.to_owned()), &path.with_extension("out"), 1, 1, 0, true)
+            .unwrap();
+    Session::open_proven(CacheHandles::new(Some(&cache)).commit().read(), "elf-step-bench").unwrap()
 }
 fn section() -> OutputSection {
     OutputSection {
@@ -206,10 +195,7 @@ pub fn run() {
     if let Some(reuse) = reuse {
         let recorded = reuse.recorded(key);
         if expected.0.is_some() {
-            assert_eq!(
-                recorded.unwrap().as_ref(),
-                expected.1.map(u64::to_le_bytes).as_flattened()
-            );
+            assert_eq!(recorded.unwrap().as_ref(), expected.1.map(u64::to_le_bytes).as_flattened());
         } else {
             assert!(recorded.is_none());
         }
@@ -219,7 +205,5 @@ pub fn run() {
         .into_iter()
         .chain([u64::from(expected.0.is_some())])
         .fold(0u64, |h, n| h.wrapping_mul(31).wrapping_add(n));
-    println!(
-        "{{\"case\":\"{case}\",\"iterations\":{iterations},\"ns\":{ns},\"fingerprint\":{hash}}}"
-    );
+    println!("{{\"case\":\"{case}\",\"iterations\":{iterations},\"ns\":{ns},\"fingerprint\":{hash}}}");
 }

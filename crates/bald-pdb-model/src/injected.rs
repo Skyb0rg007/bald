@@ -25,30 +25,20 @@ pub fn add(
     let mut seen = FxHashSet::default();
     for (name, content) in sources {
         let virtual_name = virtual_name(name);
-        ensure!(
-            seen.insert(virtual_name.clone()),
-            "duplicate injected source: {name}"
-        );
+        ensure!(seen.insert(virtual_name.clone()), "duplicate injected source: {name}");
         let key = names[virtual_name.as_str()];
         let mut entry = [0; 40];
         put32(&mut entry, 0, 40);
         put32(&mut entry, 4, 19980827);
         // PDB uses the reflected CRC polynomial with both init and xor-out 0.
-        let crc = if content.is_empty() {
-            0
-        } else {
-            source_crc(content)
-        };
+        let crc = if content.is_empty() { 0 } else { source_crc(content) };
         put32(&mut entry, 8, crc);
         put32(&mut entry, 12, u32::try_from(content.len())?);
         put32(&mut entry, 16, names[name.as_str()]);
         put32(&mut entry, 20, 1);
         put32(&mut entry, 24, key);
         entries.push((u32::from(key as u16), key, entry));
-        named.push((
-            format!("/src/files/{virtual_name}"),
-            u32::try_from(streams.len())?,
-        ));
+        named.push((format!("/src/files/{virtual_name}"), u32::try_from(streams.len())?));
         streams.push(content.clone());
     }
     let mut header = vec![0; 64];
@@ -68,18 +58,10 @@ pub(crate) fn info_stream(guid: [u8; 16], named: &[(String, u32)]) -> Result<Vec
         strings.extend_from_slice(name.as_bytes());
         strings.push(0);
         // Microsoft's named-stream table truncates to 16 bits before probing.
-        entries.push((
-            u32::from(hash_string_v1(name.as_bytes()) as u16),
-            offset,
-            stream.to_le_bytes(),
-        ));
+        entries.push((u32::from(hash_string_v1(name.as_bytes()) as u16), offset, stream.to_le_bytes()));
     }
     let strings_len = u32::try_from(strings.len())?;
-    let table = if entries.len() >= 16384 {
-        large_table(&entries)?
-    } else {
-        table(&entries)?
-    };
+    let table = if entries.len() >= 16384 { large_table(&entries)? } else { table(&entries)? };
     // Info header, name-byte count, names, hash table, and final IPI feature word.
     let capacity = strings
         .len()
@@ -126,21 +108,12 @@ fn table<const N: usize>(entries: &[(u32, u32, [u8; N])]) -> Result<Vec<u8>> {
         }
         buckets[bucket] = Some(index);
     }
-    let mut out = if N == 40 {
-        table_buffer::<N>(entries.len(), capacity)?
-    } else {
-        Vec::new()
-    };
+    let mut out = if N == 40 { table_buffer::<N>(entries.len(), capacity)? } else { Vec::new() };
     push32(&mut out, u32::try_from(entries.len())?);
     push32(&mut out, u32::try_from(capacity)?);
     push32(&mut out, u32::try_from(capacity.div_ceil(32))?);
     for word in buckets.chunks(32) {
-        push32(
-            &mut out,
-            word.iter()
-                .enumerate()
-                .fold(0, |bits, (i, b)| bits | (u32::from(b.is_some()) << i)),
-        );
+        push32(&mut out, word.iter().enumerate().fold(0, |bits, (i, b)| bits | (u32::from(b.is_some()) << i)));
     }
     push32(&mut out, 0); // no deleted buckets
     for index in buckets.into_iter().flatten() {

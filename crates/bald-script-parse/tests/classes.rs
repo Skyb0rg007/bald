@@ -10,10 +10,7 @@ fn classes_select_at_definition_position_and_emit_inputs_at_first_reference() {
             if first { class } else { text },
             if first { text } else { class }
         );
-        let sections = bald_script_parse::parse_linking_for(&source, None, false, true)
-            .unwrap()
-            .sections
-            .unwrap();
+        let sections = bald_script_parse::parse_linking_for(&source, None, false, true).unwrap().sections.unwrap();
         for name in [b".text.a".as_slice(), b".rodata"] {
             assert!(
                 matches!(sections.place("a.o", name, 2), Some(Place::Into { name, .. }) if name == expected.as_bytes())
@@ -69,15 +66,10 @@ fn deferred_explicit_scripts_share_class_namespace_without_losing_selection() {
     };
     let definitions = parse(b"SECTIONS { CLASS(c) { KEEP(*(.text.a)) } }", None);
     assert!(!definitions.classes.as_ref().unwrap()[b"c".as_slice()].used);
-    let references = parse(
-        b"SECTIONS { .text : { CLASS(c) } .again : { CLASS(c) } }",
-        definitions.classes.as_deref(),
-    );
+    let references = parse(b"SECTIONS { .text : { CLASS(c) } .again : { CLASS(c) } }", definitions.classes.as_deref());
     assert!(references.classes.as_ref().unwrap()[b"c".as_slice()].used);
     assert_eq!(references.output(b".again").unwrap().body.len(), 1);
-    assert!(
-        matches!(references.place("a.o", b".text.a", 6), Some(Place::Into { name, .. }) if name == b".text")
-    );
+    assert!(matches!(references.place("a.o", b".text.a", 6), Some(Place::Into { name, .. }) if name == b".text"));
     let duplicate = bald_script_parse::parse_linking_bytes_with_context(
         b"SECTIONS { CLASS(c) { *(.data) } }",
         None,
@@ -98,23 +90,14 @@ fn deferred_explicit_scripts_share_class_namespace_without_losing_selection() {
 
 #[test]
 fn common_selection_index_follows_command_replacement_and_class_expansion() {
-    for source in [
-        "SECTIONS { .common : { *(COMMON) } }",
-        "SECTIONS { CLASS(c) { *(COMMON) } .common : { CLASS(c) } }",
-    ] {
-        let mut sections = bald_script_parse::parse_linking_for(source, None, false, true)
-            .unwrap()
-            .sections
-            .unwrap();
-        assert!(
-            matches!(sections.common_place(), Some(Place::Into { name, .. }) if name == b".common")
-        );
+    for source in ["SECTIONS { .common : { *(COMMON) } }", "SECTIONS { CLASS(c) { *(COMMON) } .common : { CLASS(c) } }"]
+    {
+        let mut sections = bald_script_parse::parse_linking_for(source, None, false, true).unwrap().sections.unwrap();
+        assert!(matches!(sections.common_place(), Some(Place::Into { name, .. }) if name == b".common"));
         let original = sections.commands().to_vec();
         sections.edit_commands(Vec::clear);
         assert!(sections.common_place().is_none());
         sections.edit_commands(|commands| *commands = original);
-        assert!(
-            matches!(sections.common_place(), Some(Place::Into { name, .. }) if name == b".common")
-        );
+        assert!(matches!(sections.common_place(), Some(Place::Into { name, .. }) if name == b".common"));
     }
 }

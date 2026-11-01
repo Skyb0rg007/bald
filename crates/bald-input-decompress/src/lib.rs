@@ -23,50 +23,28 @@ pub fn decompress_section<'link>(
         return Err(literal("NOBITS sections cannot be compressed"));
     }
     let (ch_type, size, align, stream) = if shdr.sh_flags & SHF_COMPRESSED != 0 && elf32 {
-        let header = bald_binary_read::FixedRecord::<12>::at(raw, 0)
-            .context("truncated compression header")?;
-        (
-            header.u32_le::<0>(),
-            u64::from(header.u32_le::<4>()),
-            u64::from(header.u32_le::<8>()),
-            &raw[12..],
-        )
+        let header = bald_binary_read::FixedRecord::<12>::at(raw, 0).context("truncated compression header")?;
+        (header.u32_le::<0>(), u64::from(header.u32_le::<4>()), u64::from(header.u32_le::<8>()), &raw[12..])
     } else if shdr.sh_flags & SHF_COMPRESSED != 0 {
-        let header = bald_binary_read::FixedRecord::<24>::at(raw, 0)
-            .context("truncated compression header")?;
+        let header = bald_binary_read::FixedRecord::<24>::at(raw, 0).context("truncated compression header")?;
         if header.u32_le::<4>() != 0 {
             return Err(literal("nonzero reserved compression-header field"));
         }
-        (
-            header.u32_le::<0>(),
-            header.u64_le::<8>(),
-            header.u64_le::<16>(),
-            &raw[24..],
-        )
+        (header.u32_le::<0>(), header.u64_le::<8>(), header.u64_le::<16>(), &raw[24..])
     } else {
         debug_assert!(legacy_zdebug);
-        let Some(header) = bald_binary_read::FixedRecord::<12>::at(raw, 0)
-            .filter(|header| &header.bytes()[..4] == b"ZLIB")
+        let Some(header) =
+            bald_binary_read::FixedRecord::<12>::at(raw, 0).filter(|header| &header.bytes()[..4] == b"ZLIB")
         else {
             return Err(literal("legacy .zdebug section without ZLIB header"));
         };
-        (
-            ELFCOMPRESS_ZLIB,
-            header.u64_be::<4>(),
-            shdr.sh_addralign,
-            &raw[12..],
-        )
+        (ELFCOMPRESS_ZLIB, header.u64_be::<4>(), shdr.sh_addralign, &raw[12..])
     };
     if align > u64::from(u32::MAX) || (align != 0 && !align.is_power_of_two()) {
-        return Err(msg(format!(
-            "invalid decompressed section alignment {align}"
-        )));
+        return Err(msg(format!("invalid decompressed section alignment {align}")));
     }
-    let bytes = if !lld && ch_type == ELFCOMPRESS_ZLIB {
-        inflate_zlib(size, stream)?
-    } else {
-        inflate(ch_type, size, stream)?
-    };
+    let bytes =
+        if !lld && ch_type == ELFCOMPRESS_ZLIB { inflate_zlib(size, stream)? } else { inflate(ch_type, size, stream)? };
     Ok((storage.retain(bytes), align))
 }
 
@@ -77,10 +55,8 @@ pub fn inflate(ch_type: u32, size: u64, stream: &[u8]) -> Result<Vec<u8>> {
         return Err(msg(format!("implausible decompressed size {size}")));
     }
     let bytes = match ch_type {
-        ELFCOMPRESS_ZLIB => {
-            miniz_oxide::inflate::decompress_to_vec_zlib_with_limit(stream, size as usize)
-                .map_err(|e| msg(format!("zlib: {e}")))?
-        }
+        ELFCOMPRESS_ZLIB => miniz_oxide::inflate::decompress_to_vec_zlib_with_limit(stream, size as usize)
+            .map_err(|e| msg(format!("zlib: {e}")))?,
         ELFCOMPRESS_ZSTD => {
             if stream.is_empty() {
                 return Err(literal("missing zstd frame"));
@@ -101,34 +77,23 @@ pub fn inflate(ch_type: u32, size: u64, stream: &[u8]) -> Result<Vec<u8>> {
                         .context("truncated zstd skippable frame")?;
                     continue;
                 }
-                let dec = ruzstd::decoding::StreamingDecoder::new(&mut rest)
-                    .map_err(|e| msg(format!("zstd: {e}")))?;
+                let dec = ruzstd::decoding::StreamingDecoder::new(&mut rest).map_err(|e| msg(format!("zstd: {e}")))?;
                 // Stop one byte beyond the declared size. `read_to_end`
                 // without this bound lets a malformed stream expand without
                 // limit before the size-mismatch check below rejects it.
-                dec.take(size + 1 - out.len() as u64)
-                    .read_to_end(&mut out)
-                    .map_err(|e| msg(format!("zstd: {e}")))?;
+                dec.take(size + 1 - out.len() as u64).read_to_end(&mut out).map_err(|e| msg(format!("zstd: {e}")))?;
             }
             out
         }
         other => return Err(msg(format!("unknown compression type {other}"))),
     };
     if bytes.len() as u64 != size {
-        return Err(msg(format!(
-            "decompressed size {} does not match header's {size}",
-            bytes.len()
-        )));
+        return Err(msg(format!("decompressed size {} does not match header's {size}", bytes.len())));
     }
     Ok(bytes)
 }
 
-pub fn section_data<'link>(
-    data: &'link [u8],
-    sections: &[Shdr],
-    idx: usize,
-    name: &str,
-) -> Result<&'link [u8]> {
+pub fn section_data<'link>(data: &'link [u8], sections: &[Shdr], idx: usize, name: &str) -> Result<&'link [u8]> {
     if idx >= sections.len() {
         return Err(msg(format!("{name}: section index {idx} out of range")));
     }
@@ -149,14 +114,11 @@ mod tests {
         // `zstd` output for "hello " and "world!", concatenated; each frame
         // carries a content checksum.
         let frames = [
-            0x28, 0xb5, 0x2f, 0xfd, 0x04, 0x58, 0x31, 0x00, 0x00, 0x68, 0x65, 0x6c, 0x6c, 0x6f,
-            0x20, 0xd2, 0x3b, 0xe1, 0xa9, 0x28, 0xb5, 0x2f, 0xfd, 0x04, 0x58, 0x31, 0x00, 0x00,
-            0x77, 0x6f, 0x72, 0x6c, 0x64, 0x21, 0x26, 0x27, 0xbb, 0xcc,
+            0x28, 0xb5, 0x2f, 0xfd, 0x04, 0x58, 0x31, 0x00, 0x00, 0x68, 0x65, 0x6c, 0x6c, 0x6f, 0x20, 0xd2, 0x3b, 0xe1,
+            0xa9, 0x28, 0xb5, 0x2f, 0xfd, 0x04, 0x58, 0x31, 0x00, 0x00, 0x77, 0x6f, 0x72, 0x6c, 0x64, 0x21, 0x26, 0x27,
+            0xbb, 0xcc,
         ];
-        assert_eq!(
-            inflate(ELFCOMPRESS_ZSTD, 12, &frames).unwrap(),
-            b"hello world!"
-        );
+        assert_eq!(inflate(ELFCOMPRESS_ZSTD, 12, &frames).unwrap(), b"hello world!");
         assert!(inflate(ELFCOMPRESS_ZSTD, 6, &frames).is_err());
         assert!(inflate(ELFCOMPRESS_ZSTD, 13, &frames).is_err());
     }
@@ -169,8 +131,7 @@ mod skippable_tests {
     #[test]
     fn zstd_skips_every_magic_and_checks_the_payload_length() {
         let frame = [
-            0x28, 0xb5, 0x2f, 0xfd, 0x04, 0x58, 0x31, 0, 0, b'h', b'e', b'l', b'l', b'o', b' ',
-            0xd2, 0x3b, 0xe1, 0xa9,
+            0x28, 0xb5, 0x2f, 0xfd, 0x04, 0x58, 0x31, 0, 0, b'h', b'e', b'l', b'l', b'o', b' ', 0xd2, 0x3b, 0xe1, 0xa9,
         ];
         for magic in 0x184d2a50u32..=0x184d2a5f {
             let mut stream = magic.to_le_bytes().to_vec();
@@ -202,8 +163,7 @@ fn inflate_zlib(size: u64, mut stream: &[u8]) -> Result<Vec<u8>> {
             stream,
             &mut out[written..],
             0,
-            inflate_flags::TINFL_FLAG_PARSE_ZLIB_HEADER
-                | inflate_flags::TINFL_FLAG_USING_NON_WRAPPING_OUTPUT_BUF,
+            inflate_flags::TINFL_FLAG_PARSE_ZLIB_HEADER | inflate_flags::TINFL_FLAG_USING_NON_WRAPPING_OUTPUT_BUF,
         );
         if status != TINFLStatus::Done || consumed == 0 {
             return Err(literal("invalid or truncated zlib stream"));

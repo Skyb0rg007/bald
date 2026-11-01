@@ -19,13 +19,7 @@ fn host() -> bool {
 
 fn link(linker: &Path, output: &Path, inputs: &[PathBuf], flags: &[&str]) {
     output_ok(
-        Command::new(linker)
-            .env("BALD_CACHE", "off")
-            .arg("--no-fork")
-            .args(flags)
-            .arg("-o")
-            .arg(output)
-            .args(inputs),
+        Command::new(linker).env("BALD_CACHE", "off").arg("--no-fork").args(flags).arg("-o").arg(output).args(inputs),
         "cold alias link",
     );
 }
@@ -93,13 +87,7 @@ fn size_relocations_use_the_alias_size_instead_of_its_body_size() {
                 &bald_executable(),
                 &output,
                 &t.objects,
-                &[
-                    mode,
-                    "--no-dynamic-linker",
-                    "--gc-sections",
-                    "--defsym=alias=target",
-                    threads,
-                ],
+                &[mode, "--no-dynamic-linker", "--gc-sections", "--defsym=alias=target", threads],
             );
             assert_eq!(run(&output).status.code(), Some(6));
         }
@@ -126,14 +114,7 @@ fn aliases_of_unique_objects_are_global_and_stay_local_to_dlopen_groups() {
     )
     .unwrap();
     let loader = t.path("loader");
-    output_ok(
-        Command::new("cc")
-            .arg(&loader_source)
-            .arg("-ldl")
-            .arg("-o")
-            .arg(&loader),
-        "compile local-scope loader",
-    );
+    output_ok(Command::new("cc").arg(&loader_source).arg("-ldl").arg("-o").arg(&loader), "compile local-scope loader");
     for threads in ["--threads=1", "--threads=8"] {
         for partial in [false, true] {
             let mut libraries = Vec::new();
@@ -155,21 +136,12 @@ fn aliases_of_unique_objects_are_global_and_stay_local_to_dlopen_groups() {
                     &bald_executable(),
                     &library,
                     &[object],
-                    &[
-                        if partial { "-r" } else { "-shared" },
-                        &format!("--defsym=alias={target}"),
-                        threads,
-                    ],
+                    &[if partial { "-r" } else { "-shared" }, &format!("--defsym=alias={target}"), threads],
                 );
                 if partial {
                     let object = t.path(&format!("partial{index}.o"));
                     std::fs::rename(&library, &object).unwrap();
-                    link(
-                        &bald_executable(),
-                        &library,
-                        &[object],
-                        &["-shared", threads],
-                    );
+                    link(&bald_executable(), &library, &[object], &["-shared", threads]);
                 }
                 libraries.push((library, target));
             }
@@ -180,15 +152,9 @@ fn aliases_of_unique_objects_are_global_and_stay_local_to_dlopen_groups() {
             for (library, target) in libraries {
                 for table in ["--dyn-syms", "--syms"] {
                     let symbols = readelf_stdout(&[table, "-W"], &library);
-                    let alias = symbols
-                        .lines()
-                        .find(|line| line.ends_with(" alias"))
-                        .unwrap();
+                    let alias = symbols.lines().find(|line| line.ends_with(" alias")).unwrap();
                     assert!(alias.contains(" GLOBAL "), "{symbols}");
-                    let original = symbols
-                        .lines()
-                        .find(|line| line.ends_with(&format!(" {target}")))
-                        .unwrap();
+                    let original = symbols.lines().find(|line| line.ends_with(&format!(" {target}"))).unwrap();
                     assert!(original.contains(" UNIQUE "), "{symbols}");
                 }
             }
@@ -216,12 +182,7 @@ fn seeded_alias_cycles_keep_gnu_assignment_order_and_unseeded_cycles_fail() {
             &bald_executable(),
             &output,
             &t.objects,
-            &[
-                "--defsym=alias=middle",
-                "--defsym=middle=target",
-                "--defsym=target=middle",
-                threads,
-            ],
+            &["--defsym=alias=middle", "--defsym=middle=target", "--defsym=target=middle", threads],
         );
         assert_eq!(run(&output).status.code(), Some(23));
         let result = Command::new(bald_executable())

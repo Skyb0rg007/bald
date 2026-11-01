@@ -35,14 +35,10 @@ pub fn walk(
     let (file_positions, dso_positions) = positions;
     let mut ends = FxHashMap::<u32, usize>::default();
     for (file, &position) in files.iter().zip(file_positions) {
-        ends.entry(file.origin.rank())
-            .and_modify(|end| *end = (*end).max(position))
-            .or_insert(position);
+        ends.entry(file.origin.rank()).and_modify(|end| *end = (*end).max(position)).or_insert(position);
     }
     for (dso, &position) in dsos.iter().zip(dso_positions) {
-        ends.entry(dso.rank)
-            .and_modify(|end| *end = (*end).max(position))
-            .or_insert(position);
+        ends.entry(dso.rank).and_modify(|end| *end = (*end).max(position)).or_insert(position);
     }
     let mut first = 0;
     while first < dsos.len() {
@@ -57,14 +53,10 @@ pub fn walk(
         for index in first..end {
             visit(Event::Library(index));
         }
-        if dsos[first..end]
-            .iter()
-            .any(|dso| dso.as_needed && dso.grouped)
+        if dsos[first..end].iter().any(|dso| dso.as_needed && dso.grouped)
             && let Some(&last) = ends.get(&rank)
         {
-            let boundary = last
-                .checked_add(1)
-                .map_or(InputBoundary::End, InputBoundary::At);
+            let boundary = last.checked_add(1).map_or(InputBoundary::End, InputBoundary::At);
             let (mut kept, now_generation) = visit(Event::Advance(boundary));
             if now_generation != generation || rescan(rank) {
                 loop {
@@ -88,9 +80,7 @@ pub fn identities(dsos: &[SharedObject]) -> Vec<DsoId> {
     dsos.iter()
         .enumerate()
         .map(|(index, dso)| {
-            *identity_by_soname
-                .entry(dso.soname.as_slice())
-                .or_insert(DsoId::from_usize_unchecked(index))
+            *identity_by_soname.entry(dso.soname.as_slice()).or_insert(DsoId::from_usize_unchecked(index))
         })
         .collect()
 }

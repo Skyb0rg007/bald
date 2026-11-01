@@ -3,8 +3,7 @@
 #![forbid(unsafe_code)]
 use bald_coff::CoffObject;
 use bald_coff_types::{
-    IMAGE_FILE_MACHINE_AMD64, IMAGE_FILE_MACHINE_ARM64, IMAGE_FILE_MACHINE_I386,
-    IMAGE_SCN_MEM_DISCARDABLE,
+    IMAGE_FILE_MACHINE_AMD64, IMAGE_FILE_MACHINE_ARM64, IMAGE_FILE_MACHINE_I386, IMAGE_SCN_MEM_DISCARDABLE,
 };
 use bald_pe_incr_image::image::Image;
 use bald_pe_incr_model::Resolved;
@@ -27,10 +26,7 @@ fn bits(machine: u16, rtype: u16) -> Result<Option<u32>, Decline> {
         (IMAGE_FILE_MACHINE_AMD64, 1) | (IMAGE_FILE_MACHINE_ARM64, 0xe) => 64,
         (IMAGE_FILE_MACHINE_AMD64, 2 | 4..=9) | (IMAGE_FILE_MACHINE_ARM64, 1 | 0x11) => 32,
         _ => {
-            return Err(Decline::new(
-                Kind::Capability,
-                "an auto-import uses an unsupported runtime relocation",
-            ));
+            return Err(Decline::new(Kind::Capability, "an auto-import uses an unsupported runtime relocation"));
         }
     };
     Ok(Some(bits))
@@ -58,10 +54,7 @@ fn rows(
                 continue;
             }
             for reloc in object.relocs(p.section) {
-                let symbol = object
-                    .symbols
-                    .get(reloc.symbol.index())
-                    .ok_or("missing pseudo source symbol")?;
+                let symbol = object.symbols.get(reloc.symbol.index()).ok_or("missing pseudo source symbol")?;
                 if symbol.section_number != 0 || symbol.value != 0 {
                     continue;
                 }
@@ -72,9 +65,7 @@ fn rows(
                 if !alias.owned || aliases.get(alias.base).is_some_and(|base| !base.owned) {
                     continue;
                 }
-                let import = state
-                    .resolve_key(alias.import)
-                    .ok_or("auto-import lost its IAT provider")?;
+                let import = state.resolve_key(alias.import).ok_or("auto-import lost its IAT provider")?;
                 if state.resolve_key(source) != Some(import) {
                     return Err(Decline::new(
                         Kind::Capability,
@@ -112,10 +103,7 @@ fn rows(
                 });
             }
         }
-        replacements.insert(
-            u32::try_from(*owner).map_err(|_| "pseudo owner exceeds u32")?,
-            sites,
-        );
+        replacements.insert(u32::try_from(*owner).map_err(|_| "pseudo owner exceeds u32")?, sites);
     }
     Ok(replacements)
 }
@@ -156,13 +144,7 @@ fn prepare_present(
             view,
             &replacements,
             false,
-            |used| {
-                bald_pe_incr_pseudo_patch::allocation::allocate(
-                    &mut shared.borrow_mut().outputs,
-                    view.table,
-                    used,
-                )
-            },
+            |used| bald_pe_incr_pseudo_patch::allocation::allocate(&mut shared.borrow_mut().outputs, view.table, used),
             |key| match shared.borrow().resolve_key(key)? {
                 Resolved::Address(rva) | Resolved::Defined { rva, .. } => u32::try_from(rva).ok(),
                 Resolved::Absolute(_) | Resolved::Gone => None,
@@ -198,26 +180,16 @@ fn prepare_present(
 }
 
 pub fn write(state: &mut State<'_>, plan: Plan, image: &mut Image<'_>) -> Result<(), String> {
-    let output = state
-        .outputs
-        .get(plan.table.output as usize)
-        .ok_or("missing pseudo output")?;
-    let offset = u64::from(plan.table.rva)
-        .checked_sub(output.rva)
-        .ok_or("pseudo table precedes output")?;
+    let output = state.outputs.get(plan.table.output as usize).ok_or("missing pseudo output")?;
+    let offset = u64::from(plan.table.rva).checked_sub(output.rva).ok_or("pseudo table precedes output")?;
     let file = output
         .file_off
         .checked_add(offset)
         .and_then(|n| usize::try_from(n).ok())
         .ok_or("pseudo table file offset overflows")?;
     if let Some(clear) = plan.clear {
-        let output = state
-            .outputs
-            .get(plan.previous.output as usize)
-            .ok_or("missing retired pseudo output")?;
-        let off = u64::from(clear.start)
-            .checked_sub(output.rva)
-            .ok_or("retired pseudo table precedes output")?;
+        let output = state.outputs.get(plan.previous.output as usize).ok_or("missing retired pseudo output")?;
+        let off = u64::from(clear.start).checked_sub(output.rva).ok_or("retired pseudo table precedes output")?;
         image.fill(
             usize::try_from(output.file_off + off).map_err(|_| "pseudo offset exceeds usize")?,
             (clear.end - clear.start) as usize,

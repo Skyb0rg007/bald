@@ -70,19 +70,11 @@ where
 
     fn split_at(self, index: usize) -> (Self, Self, C::Reducer) {
         let (left, right, reducer) = self.base.split_at(index);
-        (
-            FlatMapConsumer::new(left, self.map_op),
-            FlatMapConsumer::new(right, self.map_op),
-            reducer,
-        )
+        (FlatMapConsumer::new(left, self.map_op), FlatMapConsumer::new(right, self.map_op), reducer)
     }
 
     fn into_folder(self) -> Self::Folder {
-        FlatMapFolder {
-            base: self.base,
-            map_op: self.map_op,
-            previous: None,
-        }
+        FlatMapFolder { base: self.base, map_op: self.map_op, previous: None }
     }
 
     fn full(&self) -> bool {
@@ -133,11 +125,7 @@ where
             }
         };
 
-        FlatMapFolder {
-            base: self.base,
-            map_op,
-            previous,
-        }
+        FlatMapFolder { base: self.base, map_op, previous }
     }
 
     fn complete(self) -> Self::Result {

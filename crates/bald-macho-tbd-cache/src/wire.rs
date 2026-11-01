@@ -31,12 +31,8 @@ pub(crate) fn encode(row: &MachoDylib, identity: u64, key: &[u8; 32]) -> Vec<u8>
     write_usize(&mut payload, row.inlined.len());
     for library in &row.inlined {
         write_blob(&mut payload, library.install_name.as_bytes());
-        for value in [
-            library.exports.start,
-            library.exports.end,
-            library.weak_exports.start,
-            library.weak_exports.end,
-        ] {
+        for value in [library.exports.start, library.exports.end, library.weak_exports.start, library.weak_exports.end]
+        {
             write_usize(&mut payload, value);
         }
         write_u64(&mut payload, u64::from(library.compatibility_version));
@@ -55,11 +51,7 @@ pub(crate) fn encode(row: &MachoDylib, identity: u64, key: &[u8; 32]) -> Vec<u8>
 
 pub(crate) fn decode(bytes: &[u8], identity: u64, key: &[u8; 32]) -> Option<MachoDylib> {
     let mut header = Cursor::new(bytes);
-    if identity == 0
-        || header.take(8)? != MAGIC
-        || header.word()? != identity
-        || header.take(32)? != key
-    {
+    if identity == 0 || header.take(8)? != MAGIC || header.word()? != identity || header.take(32)? != key {
         return None;
     }
     let hash = header.take(32)?;

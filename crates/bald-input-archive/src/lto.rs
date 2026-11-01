@@ -12,10 +12,7 @@ pub enum Port {
 pub fn parts(name: &str, archive_len: usize) -> Option<(&str, &str, u64)> {
     let archive = name.get(..archive_len)?;
     let suffix = name.get(archive_len..)?;
-    if let Some(rest) = suffix
-        .strip_prefix("(at ")
-        .and_then(|s| s.strip_suffix(')'))
-    {
+    if let Some(rest) = suffix.strip_prefix("(at ").and_then(|s| s.strip_suffix(')')) {
         let (offset, member) = rest.split_once(':')?;
         return Some((archive, member, offset.parse().ok()?));
     }
@@ -64,13 +61,7 @@ mod tests {
         let name = format!("{archive}(at 88:dir/日本(at 9:x).o)");
         let (path, member, offset) = parts(&name, archive.len()).unwrap();
         assert_eq!(display(path, member), "lib(at 7:old).a(dir/日本(at 9:x).o)");
-        assert_eq!(
-            format(path, member, offset, Port::Elf),
-            "lib(at 7:old).a(日本(at 9:x).o at 88)"
-        );
-        assert_eq!(
-            format(path, member, offset, Port::Macho),
-            "lib(at 7:old).a(日本(at 9:x).o)88"
-        );
+        assert_eq!(format(path, member, offset, Port::Elf), "lib(at 7:old).a(日本(at 9:x).o at 88)");
+        assert_eq!(format(path, member, offset, Port::Macho), "lib(at 7:old).a(日本(at 9:x).o)88");
     }
 }

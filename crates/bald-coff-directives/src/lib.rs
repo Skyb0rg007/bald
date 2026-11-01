@@ -26,11 +26,7 @@ impl<'a> RawSectionsCache<'a> {
         self.multiple |= self.first.replace(data).is_some();
     }
     pub fn iter<I: Iterator<Item = &'a [u8]>>(&self, fallback: I) -> RawSections<'a, I> {
-        if self.multiple {
-            RawSections::Multiple(fallback)
-        } else {
-            RawSections::Single(self.first.into_iter())
-        }
+        if self.multiple { RawSections::Multiple(fallback) } else { RawSections::Single(self.first.into_iter()) }
     }
 }
 pub enum RawSections<'a, I> {
@@ -57,18 +53,9 @@ pub fn append_sources<'a>(data: &'a [u8], directives: &mut Vec<SourceDirective<'
     append_section(data, 0, directives);
 }
 
-pub fn append_section<'a>(
-    data: &'a [u8],
-    source_section: u32,
-    directives: &mut Vec<SourceDirective<'a>>,
-) {
+pub fn append_section<'a>(data: &'a [u8], source_section: u32, directives: &mut Vec<SourceDirective<'a>>) {
     parse(data, |value, gnu_export, raw_tail| {
-        directives.push(SourceDirective {
-            value,
-            gnu_export,
-            source_section,
-            raw_tail,
-        })
+        directives.push(SourceDirective { value, gnu_export, source_section, raw_tail })
     });
 }
 
@@ -96,15 +83,9 @@ fn parse<'a>(data: &'a [u8], mut push: impl FnMut(Directive<'a>, bool, &'a [u8])
         let raw = &data[start..end];
         let gnu_export = raw.starts_with(b"-export:") || raw == b"-export";
         let directive = match token {
-            Cow::Borrowed(token) => {
-                split(token).map(|(name, value)| (Cow::Borrowed(name), value.map(Cow::Borrowed)))
-            }
-            Cow::Owned(token) => split(&token).map(|(name, value)| {
-                (
-                    Cow::Owned(name.to_vec()),
-                    value.map(|value| Cow::Owned(value.to_vec())),
-                )
-            }),
+            Cow::Borrowed(token) => split(token).map(|(name, value)| (Cow::Borrowed(name), value.map(Cow::Borrowed))),
+            Cow::Owned(token) => split(&token)
+                .map(|(name, value)| (Cow::Owned(name.to_vec()), value.map(|value| Cow::Owned(value.to_vec())))),
         };
         if let Some(directive) = directive {
             push(directive, gnu_export, &data[start..]);
@@ -114,9 +95,7 @@ fn parse<'a>(data: &'a [u8], mut push: impl FnMut(Directive<'a>, bool, &'a [u8])
 
 /// An option token's name and value, or None for a bare token.
 fn split(token: &[u8]) -> Option<(&[u8], Option<&[u8]>)> {
-    let rest = token
-        .strip_prefix(b"/")
-        .or_else(|| token.strip_prefix(b"-"))?;
+    let rest = token.strip_prefix(b"/").or_else(|| token.strip_prefix(b"-"))?;
     Some(match rest.iter().position(|&byte| byte == b':') {
         Some(colon) => (&rest[..colon], Some(&rest[colon + 1..])),
         None => (rest, None),
@@ -132,10 +111,7 @@ fn separator(byte: u8) -> bool {
 // inline, reserving the dispatched search for longer plain spans.
 fn quoted_run(data: &[u8]) -> usize {
     let prefix = data.len().min(16);
-    if let Some(end) = data[1..prefix]
-        .iter()
-        .position(|&b| matches!(b, b'\\' | b'"'))
-    {
+    if let Some(end) = data[1..prefix].iter().position(|&b| matches!(b, b'\\' | b'"')) {
         return end + 1;
     }
     if prefix == data.len() {
@@ -247,15 +223,11 @@ mod tests {
     fn parse(data: &[u8]) -> Vec<(Vec<u8>, Option<Vec<u8>>)> {
         let mut out = Vec::new();
         append(data, &mut out);
-        out.into_iter()
-            .map(|(name, value)| (name.into_owned(), value.map(Cow::into_owned)))
-            .collect()
+        out.into_iter().map(|(name, value)| (name.into_owned(), value.map(Cow::into_owned))).collect()
     }
 
     fn owned(expected: &[(&[u8], Option<&[u8]>)]) -> Vec<(Vec<u8>, Option<Vec<u8>>)> {
-        (expected.iter())
-            .map(|&(name, value)| (name.to_vec(), value.map(<[u8]>::to_vec)))
-            .collect()
+        (expected.iter()).map(|&(name, value)| (name.to_vec(), value.map(<[u8]>::to_vec))).collect()
     }
 
     #[test]
@@ -270,30 +242,17 @@ mod tests {
         );
         assert_eq!(
             parse(b"\"/export:a b\" /x:\\\"q\\\\\"r\" -y"),
-            owned(&[
-                (b"export".as_slice(), Some(b"a b".as_slice())),
-                (b"x", Some(b"\"q\\r")),
-                (b"y", None),
-            ])
+            owned(&[(b"export".as_slice(), Some(b"a b".as_slice())), (b"x", Some(b"\"q\\r")), (b"y", None),])
         );
     }
 
     #[test]
     fn export_producer_syntax_is_retained_without_changing_tokens() {
         let mut parsed = Vec::new();
-        append_sources(
-            b"-export:a,@3 /EXPORT:b,@4 /export:c -EXPORT:d",
-            &mut parsed,
-        );
+        append_sources(b"-export:a,@3 /EXPORT:b,@4 /export:c -EXPORT:d", &mut parsed);
+        assert_eq!(parsed.iter().map(|d| d.gnu_export).collect::<Vec<_>>(), [true, false, false, false]);
         assert_eq!(
-            parsed.iter().map(|d| d.gnu_export).collect::<Vec<_>>(),
-            [true, false, false, false]
-        );
-        assert_eq!(
-            parsed
-                .iter()
-                .map(|d| d.value.0.as_ref())
-                .collect::<Vec<_>>(),
+            parsed.iter().map(|d| d.value.0.as_ref()).collect::<Vec<_>>(),
             [b"export".as_slice(), b"EXPORT", b"export", b"EXPORT"]
         );
     }
@@ -328,9 +287,7 @@ mod tests {
                 cache.push(b"x");
             }
             let visited = std::cell::Cell::new(false);
-            let fallback = [b"a".as_slice(), b"b"]
-                .into_iter()
-                .inspect(|_| visited.set(true));
+            let fallback = [b"a".as_slice(), b"b"].into_iter().inspect(|_| visited.set(true));
             let values: Vec<_> = cache.iter(fallback).collect();
             assert_eq!(visited.get(), count > 1);
             assert_eq!(values.len(), count);
@@ -355,18 +312,13 @@ mod tests {
     fn doubled_quotes_inside_quotes_are_literal() {
         assert_eq!(
             parse(b"/export:\"a\"\"b\"=f -x:\"\"c\"\"\"\" /y:d\x0ce"),
-            owned(&[
-                (b"export".as_slice(), Some(b"a\"b=f".as_slice())),
-                (b"x", Some(b"c\"")),
-                (b"y", Some(b"d\x0ce")),
-            ])
+            owned(
+                &[(b"export".as_slice(), Some(b"a\"b=f".as_slice())), (b"x", Some(b"c\"")), (b"y", Some(b"d\x0ce")),]
+            )
         );
         assert_eq!(
             parse(b"/defaultlib:\"x\\\\\" /include:y"),
-            owned(&[
-                (b"defaultlib".as_slice(), Some(b"x\\".as_slice())),
-                (b"include", Some(b"y")),
-            ])
+            owned(&[(b"defaultlib".as_slice(), Some(b"x\\".as_slice())), (b"include", Some(b"y")),])
         );
     }
 }

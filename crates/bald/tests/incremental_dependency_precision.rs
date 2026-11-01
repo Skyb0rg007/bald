@@ -4,17 +4,10 @@ use std::path::Path;
 use std::process::Command;
 fn checked(command: &mut Command) -> String {
     let output = command.output().unwrap();
-    assert!(
-        output.status.success(),
-        "{}",
-        String::from_utf8_lossy(&output.stderr)
-    );
+    assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
     let log = String::from_utf8(output.stderr).unwrap();
     if log.contains("incremental replan:") {
-        assert!(
-            !log.contains("fell back to full link"),
-            "intermediate refusal misreported the final strategy: {log}"
-        );
+        assert!(!log.contains("fell back to full link"), "intermediate refusal misreported the final strategy: {log}");
     }
     log
 }
@@ -24,14 +17,7 @@ fn link(dir: &Path, args: &[&str], scratch: bool) -> String {
             .current_dir(dir)
             .args(args)
             .args(["-o", if scratch { "scratch/out" } else { "out" }])
-            .env(
-                "BALD_CACHE",
-                if scratch {
-                    "0".into()
-                } else {
-                    dir.join("cache").into_os_string()
-                },
-            ),
+            .env("BALD_CACHE", if scratch { "0".into() } else { dir.join("cache").into_os_string() }),
     )
 }
 fn fresh_equal(dir: &Path, args: &[&str]) {
@@ -42,11 +28,7 @@ fn fresh_equal(dir: &Path, args: &[&str]) {
     );
 }
 fn relocated(log: &str) -> usize {
-    log.split(" bytes; ")
-        .nth(1)
-        .and_then(|v| v.split_whitespace().next())
-        .and_then(|v| v.parse().ok())
-        .unwrap_or(0)
+    log.split(" bytes; ").nth(1).and_then(|v| v.split_whitespace().next()).and_then(|v| v.parse().ok()).unwrap_or(0)
 }
 
 #[test]
@@ -56,12 +38,7 @@ fn chroot_rename_checks_the_actual_input_kind() {
     let root = dir.join("root");
     std::fs::create_dir(&root).unwrap();
     std::fs::create_dir(dir.join("scratch")).unwrap();
-    compile(
-        dir,
-        "x86_64-linux-gnu",
-        "start",
-        ".text\n.globl _start\n_start: ret\n",
-    );
+    compile(dir, "x86_64-linux-gnu", "start", ".text\n.globl _start\n_start: ret\n");
     let old = dir.join("old.so");
     let new = dir.join("new.so");
     let rooted = |path: &Path| root.join(path.strip_prefix("/").unwrap());
@@ -78,19 +55,11 @@ fn chroot_rename_checks_the_actual_input_kind() {
     std::fs::copy(dir.join("start.o"), &new).unwrap();
     let root_option = format!("--chroot={}", root.display());
     for library in [&old, &new, &old] {
-        let args = [
-            "--no-fork",
-            "--stats",
-            &root_option,
-            "--no-as-needed",
-            "start.o",
-            library.to_str().unwrap(),
-        ];
+        let args = ["--no-fork", "--stats", &root_option, "--no-as-needed", "start.o", library.to_str().unwrap()];
         link(dir, &args, false);
         link(dir, &args, true);
         assert!(
-            std::fs::read(dir.join("out")).unwrap()
-                == std::fs::read(dir.join("scratch/out")).unwrap(),
+            std::fs::read(dir.join("out")).unwrap() == std::fs::read(dir.join("scratch/out")).unwrap(),
             "a renamed DSO must update DT_NEEDED through the current root"
         );
     }
@@ -104,12 +73,7 @@ fn chroot_rename_checks_the_actual_input_kind() {
         std::fs::copy(dir.join("start.o"), rooted(object)).unwrap();
     }
     for (step, object) in [&old, &new].into_iter().enumerate() {
-        let args = [
-            "--no-fork",
-            "--stats",
-            &root_option,
-            object.to_str().unwrap(),
-        ];
+        let args = ["--no-fork", "--stats", &root_option, object.to_str().unwrap()];
         let log = link(dir, &args, false);
         if step == 1 {
             assert!(log.contains("null-link:"), "{log}");
@@ -121,11 +85,7 @@ fn chroot_rename_checks_the_actual_input_kind() {
 /// PE applies relocation fields directly; neighbouring edits must still
 /// match a fresh link.
 fn pe_neighbor_edits_rewrite_only_the_actual_field() {
-    for triple in [
-        "x86_64-pc-windows-msvc",
-        "i686-pc-windows-msvc",
-        "aarch64-pc-windows-msvc",
-    ] {
+    for triple in ["x86_64-pc-windows-msvc", "i686-pc-windows-msvc", "aarch64-pc-windows-msvc"] {
         let temp = tempfile::tempdir().unwrap();
         let dir = temp.path();
         std::fs::create_dir(dir.join("scratch")).unwrap();
@@ -146,9 +106,7 @@ fn pe_neighbor_edits_rewrite_only_the_actual_field() {
                 dir,
                 triple,
                 "entry",
-                &format!(
-                    ".text\n.globl entry\nentry: {ret}\n.section .rdata,\"dr\"\n.rva entry\n.long {value}\n"
-                ),
+                &format!(".text\n.globl entry\nentry: {ret}\n.section .rdata,\"dr\"\n.rva entry\n.long {value}\n"),
             );
             let log = link(dir, &args, false);
             assert_eq!(relocated(&log), 0, "{triple}: {log}");
@@ -163,10 +121,7 @@ fn wasm_direct_call_does_not_depend_on_table_base() {
     std::fs::create_dir(dir.join("scratch")).unwrap();
     for (name, source) in [
         ("target", "int target(int x){return x+11;}"),
-        (
-            "fixed",
-            "int target(int); int fixed(int x){return target(x);}",
-        ),
+        ("fixed", "int target(int); int fixed(int x){return target(x);}"),
     ] {
         std::fs::write(dir.join(format!("{name}.c")), source).unwrap();
         checked(Command::new("clang").current_dir(dir).args([
@@ -217,26 +172,15 @@ fn chroot_proves_rooted_inputs_misses_and_logical_dependency_paths() {
         "-L/second",
         "-lvalue",
     ];
-    compile(
-        &root,
-        "x86_64-linux-gnu",
-        "member",
-        ".data\n.globl value\nvalue: .quad 7\n",
-    );
-    checked(Command::new("llvm-ar").current_dir(&root).args([
-        "rcs",
-        "second/libvalue.a",
-        "member.o",
-    ]));
+    compile(&root, "x86_64-linux-gnu", "member", ".data\n.globl value\nvalue: .quad 7\n");
+    checked(Command::new("llvm-ar").current_dir(&root).args(["rcs", "second/libvalue.a", "member.o"]));
     for (i, add) in [0, 0, 1, 2].into_iter().enumerate() {
         if i != 1 {
             compile(
                 &root,
                 "x86_64-linux-gnu",
                 "input",
-                &format!(
-                    ".text\n.globl entry\nentry: mov value(%rip),%rax; add ${add},%rax; ret\n"
-                ),
+                &format!(".text\n.globl entry\nentry: mov value(%rip),%rax; add ${add},%rax; ret\n"),
             );
         }
         let log = checked(
@@ -250,18 +194,11 @@ fn chroot_proves_rooted_inputs_misses_and_logical_dependency_paths() {
             assert!(log.contains("null-link:"), "{log}");
         }
         if i > 1 {
-            assert!(
-                log.contains("patch-link:") || log.contains("incremental replan:"),
-                "{log}"
-            );
+            assert!(log.contains("patch-link:") || log.contains("incremental replan:"), "{log}");
         }
         let deps = std::fs::read_to_string(dir.join("deps")).unwrap();
         assert!(
-            deps.contains("/input.o")
-                && deps
-                    .lines()
-                    .skip(1)
-                    .all(|line| !line.contains(root.to_str().unwrap())),
+            deps.contains("/input.o") && deps.lines().skip(1).all(|line| !line.contains(root.to_str().unwrap())),
             "{deps}"
         );
         checked(
@@ -271,23 +208,11 @@ fn chroot_proves_rooted_inputs_misses_and_logical_dependency_paths() {
                 .args(["-o", "/scratch/out"])
                 .env("BALD_CACHE", "0"),
         );
-        assert!(
-            std::fs::read(root.join("out")).unwrap()
-                == std::fs::read(root.join("scratch/out")).unwrap()
-        );
+        assert!(std::fs::read(root.join("out")).unwrap() == std::fs::read(root.join("scratch/out")).unwrap());
     }
     // A formerly missing higher-priority library must invalidate the null proof.
-    compile(
-        &root,
-        "x86_64-linux-gnu",
-        "member",
-        ".data\n.globl value\nvalue: .quad 19\n",
-    );
-    checked(Command::new("llvm-ar").current_dir(&root).args([
-        "rcs",
-        "first/libvalue.a",
-        "member.o",
-    ]));
+    compile(&root, "x86_64-linux-gnu", "member", ".data\n.globl value\nvalue: .quad 19\n");
+    checked(Command::new("llvm-ar").current_dir(&root).args(["rcs", "first/libvalue.a", "member.o"]));
     let log = checked(
         Command::new(env!("CARGO_BIN_EXE_bald"))
             .current_dir(dir)
@@ -303,10 +228,7 @@ fn chroot_proves_rooted_inputs_misses_and_logical_dependency_paths() {
             .args(["-o", "/scratch/out"])
             .env("BALD_CACHE", "0"),
     );
-    assert!(
-        std::fs::read(root.join("out")).unwrap()
-            == std::fs::read(root.join("scratch/out")).unwrap()
-    );
+    assert!(std::fs::read(root.join("out")).unwrap() == std::fs::read(root.join("scratch/out")).unwrap());
 }
 
 #[test]
@@ -316,11 +238,7 @@ fn chroot_reuses_native_foreign_formats() {
         let dir = temp.path();
         let root = dir.join("root");
         std::fs::create_dir_all(root.join("scratch")).unwrap();
-        let triple = if macho {
-            "x86_64-apple-macos11"
-        } else {
-            "x86_64-pc-windows-msvc"
-        };
+        let triple = if macho { "x86_64-apple-macos11" } else { "x86_64-pc-windows-msvc" };
         let name = if macho { "_entry" } else { "entry" };
         let root_option = format!("--chroot={}", root.display());
         let mut args = vec!["--no-fork", "--stats", "--incremental", &root_option];
@@ -339,22 +257,12 @@ fn chroot_reuses_native_foreign_formats() {
                 name,
             ]);
         } else {
-            args.extend([
-                "/entry:entry",
-                "/subsystem:console",
-                "/nodefaultlib",
-                "/timestamp:0",
-            ]);
+            args.extend(["/entry:entry", "/subsystem:console", "/nodefaultlib", "/timestamp:0"]);
         }
         args.push("/input.o");
         for (i, value) in [7, 7, 9].into_iter().enumerate() {
             if i != 1 {
-                compile(
-                    &root,
-                    triple,
-                    "input",
-                    &format!(".text\n.globl {name}\n{name}: mov ${value},%eax; ret\n"),
-                );
+                compile(&root, triple, "input", &format!(".text\n.globl {name}\n{name}: mov ${value},%eax; ret\n"));
             }
             let log = checked(
                 Command::new(env!("CARGO_BIN_EXE_bald"))
@@ -367,10 +275,7 @@ fn chroot_reuses_native_foreign_formats() {
                 assert!(log.contains("null-link:"), "{triple}: {log}");
             }
             if i > 1 {
-                assert!(
-                    log.contains("patch-link:") || log.contains("incremental replan:"),
-                    "{triple}: {log}"
-                );
+                assert!(log.contains("patch-link:") || log.contains("incremental replan:"), "{triple}: {log}");
             }
             checked(
                 Command::new(env!("CARGO_BIN_EXE_bald"))
@@ -379,10 +284,7 @@ fn chroot_reuses_native_foreign_formats() {
                     .args(["-o", "/scratch/out"])
                     .env("BALD_CACHE", "0"),
             );
-            assert!(
-                std::fs::read(root.join("out")).unwrap()
-                    == std::fs::read(root.join("scratch/out")).unwrap()
-            );
+            assert!(std::fs::read(root.join("out")).unwrap() == std::fs::read(root.join("scratch/out")).unwrap());
         }
     }
 }
@@ -396,24 +298,9 @@ fn pe_archive_body_growth_reselects_and_materializes_current_members() {
     let dir = temp.path();
     std::fs::create_dir(dir.join("scratch")).unwrap();
     let triple = "x86_64-pc-windows-msvc";
-    compile(
-        dir,
-        triple,
-        "entry",
-        ".text\n.globl entry\nentry: call first; call second; ret\n",
-    );
-    compile(
-        dir,
-        triple,
-        "second",
-        ".text\n.globl second\nsecond: mov $19,%eax; ret\n",
-    );
-    compile(
-        dir,
-        triple,
-        "third",
-        ".text\n.globl third\nthird: mov $23,%eax; ret\n",
-    );
+    compile(dir, triple, "entry", ".text\n.globl entry\nentry: call first; call second; ret\n");
+    compile(dir, triple, "second", ".text\n.globl second\nsecond: mov $19,%eax; ret\n");
+    compile(dir, triple, "third", ".text\n.globl third\nthird: mov $23,%eax; ret\n");
     let args = [
         "--no-fork",
         "--stats",
@@ -427,22 +314,9 @@ fn pe_archive_body_growth_reselects_and_materializes_current_members() {
         "lib.a",
     ];
     for (i, size) in [8, 96, 32, 8].into_iter().enumerate() {
-        let body = if i == 3 {
-            "call third".to_string()
-        } else {
-            format!("mov ${},%eax", 7 + i)
-        };
-        compile(
-            dir,
-            triple,
-            "first",
-            &format!(".text\n.globl first\nfirst: {body}; ret\n.space {size}\n"),
-        );
-        checked(
-            Command::new("llvm-ar")
-                .current_dir(dir)
-                .args(["rcs", "lib.a", "first.o", "second.o", "third.o"]),
-        );
+        let body = if i == 3 { "call third".to_string() } else { format!("mov ${},%eax", 7 + i) };
+        compile(dir, triple, "first", &format!(".text\n.globl first\nfirst: {body}; ret\n.space {size}\n"));
+        checked(Command::new("llvm-ar").current_dir(dir).args(["rcs", "lib.a", "first.o", "second.o", "third.o"]));
         let log = link(dir, &args, false);
         assert!(!log.contains("pe-archive-reuse:"), "{log}");
         fresh_equal(dir, &args);
@@ -453,19 +327,13 @@ fn pe_archive_body_growth_reselects_and_materializes_current_members() {
 /// Mach-O applies relocations directly; unrelated local geometry must
 /// still leave calls matching a fresh link.
 fn macho_unrelated_local_geometry_keeps_calls_current() {
-    for (triple, arch, instruction) in [
-        ("x86_64-apple-macos11", "x86_64", "callq _target"),
-        ("aarch64-apple-macos11", "arm64", "bl _target"),
-    ] {
+    for (triple, arch, instruction) in
+        [("x86_64-apple-macos11", "x86_64", "callq _target"), ("aarch64-apple-macos11", "arm64", "bl _target")]
+    {
         let temp = tempfile::tempdir().unwrap();
         let dir = temp.path();
         std::fs::create_dir(dir.join("scratch")).unwrap();
-        compile(
-            dir,
-            triple,
-            "target",
-            ".text\n.globl _target\n_target: ret\n",
-        );
+        compile(dir, triple, "target", ".text\n.globl _target\n_target: ret\n");
         let args = [
             "--no-fork",
             "--stats",
@@ -519,29 +387,10 @@ fn elf_candidate_proofs_ignore_unused_symbol_metadata() {
         "fixed",
         ".section .text.one,\"ax\"\n.globl one\none: mov $7,%eax; ret\n.section .text.two,\"ax\"\n.globl two\ntwo: mov $7,%eax; ret\n",
     );
-    let args = [
-        "--no-fork",
-        "--stats",
-        "--incremental",
-        "--icf=all",
-        "-t",
-        "-e",
-        "edit",
-        "fixed.o",
-        "edit.o",
-    ];
+    let args = ["--no-fork", "--stats", "--incremental", "--icf=all", "-t", "-e", "edit", "fixed.o", "edit.o"];
     for (i, name) in ["", "unused_one", "unused_two"].into_iter().enumerate() {
-        let metadata = if name.is_empty() {
-            String::new()
-        } else {
-            format!(".local {name}\n.set {name},17\n")
-        };
-        compile(
-            dir,
-            "x86_64-linux-gnu",
-            "edit",
-            &format!(".text\n.globl edit\nedit: mov $9,%eax; ret\n{metadata}"),
-        );
+        let metadata = if name.is_empty() { String::new() } else { format!(".local {name}\n.set {name},17\n") };
+        compile(dir, "x86_64-linux-gnu", "edit", &format!(".text\n.globl edit\nedit: mov $9,%eax; ret\n{metadata}"));
         let log = link(dir, &args, false);
         if i > 0 {
             assert!(plan_hits(&log, "icf-candidates") >= 3, "{log}");
@@ -555,21 +404,11 @@ fn native_candidate_analyses_survive_an_independent_body_edit() {
         let temp = tempfile::tempdir().unwrap();
         let dir = temp.path();
         std::fs::create_dir(dir.join("scratch")).unwrap();
-        let triple = if macho {
-            "aarch64-apple-macos11"
-        } else {
-            "x86_64-pc-windows-msvc"
-        };
+        let triple = if macho { "aarch64-apple-macos11" } else { "x86_64-pc-windows-msvc" };
         for (i, value) in [7, 9, 11].into_iter().enumerate() {
             for (name, source) in [
-                (
-                    "fixed",
-                    "int one(int x){return x+7;} int two(int x){return x+7;}".to_string(),
-                ),
-                (
-                    "edit",
-                    format!("int one(int); int edit(int x){{return one(x)+{value};}}"),
-                ),
+                ("fixed", "int one(int x){return x+7;} int two(int x){return x+7;}".to_string()),
+                ("edit", format!("int one(int); int edit(int x){{return one(x)+{value};}}")),
             ] {
                 if i > 0 && name == "fixed" {
                     continue;
@@ -638,16 +477,8 @@ fn native_candidate_analyses_survive_an_independent_body_edit() {
 fn elf_plain_data_transform_does_not_observe_an_unrelated_got() {
     // Relative data keeps a substantive reuse proof after absolute words go direct.
     for (triple, got_instruction, initial) in [
-        (
-            "x86_64-linux-gnu",
-            "mov target@GOTPCREL(%rip),%rax",
-            "mov $9,%rax",
-        ),
-        (
-            "aarch64-linux-gnu",
-            "adrp x0,:got:target; ldr x0,[x0,:got_lo12:target]",
-            "mov x0,#9",
-        ),
+        ("x86_64-linux-gnu", "mov target@GOTPCREL(%rip),%rax", "mov $9,%rax"),
+        ("aarch64-linux-gnu", "adrp x0,:got:target; ldr x0,[x0,:got_lo12:target]", "mov x0,#9"),
     ] {
         let temp = tempfile::tempdir().unwrap();
         let dir = temp.path();
@@ -673,12 +504,7 @@ fn elf_plain_data_transform_does_not_observe_an_unrelated_got() {
             "edit.o",
         ];
         for (i, instruction) in [initial, got_instruction, initial].into_iter().enumerate() {
-            compile(
-                dir,
-                triple,
-                "edit",
-                &format!(".text\n.globl edit\nedit: {instruction}; ret\n"),
-            );
+            compile(dir, triple, "edit", &format!(".text\n.globl edit\nedit: {instruction}; ret\n"));
             let log = link(dir, &args, false);
             // x86-64 applies its relocations directly rather than proving them.
             if i == 1 && !triple.starts_with("x86_64") {
@@ -729,22 +555,10 @@ fn elfv1_normalization_preserves_original_file_identity() {
     let temp = tempfile::tempdir().unwrap();
     let dir = temp.path();
     std::fs::create_dir(dir.join("scratch")).unwrap();
-    let args = [
-        "--no-fork",
-        "--stats",
-        "--incremental",
-        "--no-relax",
-        "-e",
-        "edit",
-        "input.o",
-    ];
+    let args = ["--no-fork", "--stats", "--incremental", "--no-relax", "-e", "edit", "input.o"];
     for (i, value) in [7, 7, 9, 9].into_iter().enumerate() {
         if i == 0 || i == 2 {
-            std::fs::write(
-                dir.join("input.c"),
-                format!("int edit(void){{return {value};}}"),
-            )
-            .unwrap();
+            std::fs::write(dir.join("input.c"), format!("int edit(void){{return {value};}}")).unwrap();
             checked(Command::new("clang").current_dir(dir).args([
                 "-target",
                 "powerpc64-linux-gnu",
@@ -757,16 +571,10 @@ fn elfv1_normalization_preserves_original_file_identity() {
         }
         let log = link(dir, &args, false);
         if i == 1 || i == 3 {
-            assert!(
-                log.contains("null-link:"),
-                "ELFv1 normalization changed the cached source identity: {log}"
-            );
+            assert!(log.contains("null-link:"), "ELFv1 normalization changed the cached source identity: {log}");
         }
         if i == 2 {
-            assert!(
-                log.contains("incremental replan:") || log.contains("patch-link:"),
-                "{log}"
-            );
+            assert!(log.contains("incremental replan:") || log.contains("patch-link:"), "{log}");
         }
         fresh_equal(dir, &args);
     }
@@ -777,17 +585,8 @@ fn pe_archive_proof_does_not_dereference_an_unused_invalid_weak_fallback() {
     let temp = tempfile::tempdir().unwrap();
     let dir = temp.path();
     std::fs::create_dir(dir.join("scratch")).unwrap();
-    compile(
-        dir,
-        "x86_64-pc-windows-msvc",
-        "entry",
-        ".text\n.globl entry\nentry: ret\n",
-    );
-    std::fs::write(
-        dir.join("unused.c"),
-        "__attribute__((weak)) int unused(void){return 7;}",
-    )
-    .unwrap();
+    compile(dir, "x86_64-pc-windows-msvc", "entry", ".text\n.globl entry\nentry: ret\n");
+    std::fs::write(dir.join("unused.c"), "__attribute__((weak)) int unused(void){return 7;}").unwrap();
     checked(Command::new("clang").current_dir(dir).args([
         "-target",
         "x86_64-pc-windows-msvc",
@@ -813,11 +612,7 @@ fn pe_archive_proof_does_not_dereference_an_unused_invalid_weak_fallback() {
     }
     assert!(changed, "fixture has no weak auxiliary record");
     std::fs::write(dir.join("unused.o"), bytes).unwrap();
-    checked(
-        Command::new("llvm-ar")
-            .current_dir(dir)
-            .args(["rcs", "lib.a", "unused.o"]),
-    );
+    checked(Command::new("llvm-ar").current_dir(dir).args(["rcs", "lib.a", "unused.o"]));
     let args = [
         "--no-fork",
         "--stats",

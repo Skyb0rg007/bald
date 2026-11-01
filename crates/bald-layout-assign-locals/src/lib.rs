@@ -9,20 +9,14 @@ use rustc_hash::FxHashSet;
 use bald_args_common::Temporaries;
 use bald_elf_abi::Sym;
 use bald_elf_abi::labels::assembler_local;
-use bald_elf_types::{
-    SHN_ABS, STT_FILE, STT_FUNC, STT_GNU_IFUNC, STT_SECTION, STT_TLS, plain_binding,
-};
+use bald_elf_types::{SHN_ABS, STT_FILE, STT_FUNC, STT_GNU_IFUNC, STT_SECTION, STT_TLS, plain_binding};
 use bald_input_storage::LinkStorage;
 use bald_input_types::symbol_flags::{DISCARDED, MERGE, SMALL_ADDRESS_LIMIT, TLS, WIDE_ADDRESS};
-use bald_input_types::{
-    FileId, FileRef, InputSectionId, InputSymbolId, SectionId, SymbolId, SymbolValue,
-};
+use bald_input_types::{FileId, FileRef, InputSectionId, InputSymbolId, SectionId, SymbolId, SymbolValue};
 use bald_layout_assign_state::PreparedLayout;
 use bald_layout_assign_symbols::prep::GlobalPrep;
 use bald_layout_assign_symbols::section_sym_value;
-use bald_layout_placement::{
-    DROPPED, Deletions, EH_FRAME_SEC, MERGE_SEC, Placement, symbol_section,
-};
+use bald_layout_placement::{DROPPED, Deletions, EH_FRAME_SEC, MERGE_SEC, Placement, symbol_section};
 use bald_parallel_write::{prefetch_ahead, prefetch_read};
 use bald_resolve_types::Resolution;
 
@@ -60,18 +54,12 @@ pub struct FileSymbolContext<'a, 'link, 'retain> {
 /// default keeps those outside SHF_MERGE sections, except on RISC-V and
 /// LoongArch, whose relaxation labels its backends never keep.
 #[cold]
-fn drops_temporary(
-    temporaries: Temporaries,
-    lld: bool,
-    machine: u16,
-    placed: Option<(SectionId, &Placement)>,
-) -> bool {
+fn drops_temporary(temporaries: Temporaries, lld: bool, machine: u16, placed: Option<(SectionId, &Placement)>) -> bool {
     match temporaries {
         Temporaries::None => true,
         Temporaries::All => false,
         Temporaries::OutsideMerge => {
-            !lld && relaxing_machine(machine)
-                || placed.is_some_and(|(_, placement)| placement.out_sec == MERGE_SEC)
+            !lld && relaxing_machine(machine) || placed.is_some_and(|(_, placement)| placement.out_sec == MERGE_SEC)
         }
     }
 }
@@ -88,21 +76,14 @@ fn relaxing_machine(machine: u16) -> bool {
 /// Rust library alone held a worker for 10 ms after every other file.
 const SPLIT_LOCALS: usize = 1 << 15;
 
-pub fn build_file_symbols<'link>(
-    context: &FileSymbolContext<'_, 'link, '_>,
-) -> Vec<FileSymbols<'link>> {
-    let mut result = if context.prep.arch == bald_elf_types::Arch::X86_64
-        && !context.layout.synthetic.got.no_relaxable_addresses
-    {
-        build_file_symbols_with_wide::<true>(context)
-    } else {
-        build_file_symbols_with_wide::<false>(context)
-    };
-    if context
-        .prep
-        .merge_section_globals
-        .load(std::sync::atomic::Ordering::Relaxed)
-    {
+pub fn build_file_symbols<'link>(context: &FileSymbolContext<'_, 'link, '_>) -> Vec<FileSymbols<'link>> {
+    let mut result =
+        if context.prep.arch == bald_elf_types::Arch::X86_64 && !context.layout.synthetic.got.no_relaxable_addresses {
+            build_file_symbols_with_wide::<true>(context)
+        } else {
+            build_file_symbols_with_wide::<false>(context)
+        };
+    if context.prep.merge_section_globals.load(std::sync::atomic::Ordering::Relaxed) {
         global_merge_sections(context, &mut result);
     }
     result
@@ -110,10 +91,7 @@ pub fn build_file_symbols<'link>(
 
 /// Global section symbols keep source identity even when their base fragment dies.
 #[cold]
-fn global_merge_sections<'link>(
-    context: &FileSymbolContext<'_, 'link, '_>,
-    result: &mut [FileSymbols<'link>],
-) {
+fn global_merge_sections<'link>(context: &FileSymbolContext<'_, 'link, '_>, result: &mut [FileSymbols<'link>]) {
     let globals: FxHashSet<_> = context
         .resolution
         .globals
@@ -127,9 +105,7 @@ fn global_merge_sections<'link>(
             let symbol = &object.symbols[reference.sym.index()];
             let section = object.sym_real_section(reference.sym.index())?;
             (symbol.sym_type() == STT_SECTION
-                && context.layout.sections.placements[reference.file.index()][section.index()]
-                    .out_sec
-                    == MERGE_SEC)
+                && context.layout.sections.placements[reference.file.index()][section.index()].out_sec == MERGE_SEC)
                 .then_some(bald_input_types::GlobalId::from_usize_unchecked(index))
         })
         .collect();
@@ -159,11 +135,7 @@ fn build_file_symbols_with_wide<'link, const WIDE: bool>(
     // planning passes. Batch short file tasks so idle workers do not
     // repeatedly steal tiny jobs. Leave at least one batch per worker and
     // retain fine splitting for the other backends.
-    let files_per_task = if context
-        .files
-        .first()
-        .is_some_and(|f| relaxing_machine(f.e_machine))
-    {
+    let files_per_task = if context.files.first().is_some_and(|f| relaxing_machine(f.e_machine)) {
         (context.files.len() / rayon::current_num_threads()).clamp(1, 4)
     } else {
         1
@@ -174,10 +146,7 @@ fn build_file_symbols_with_wide<'link, const WIDE: bool>(
         .with_min_len(files_per_task)
         .enumerate()
         .map(|(file_index, object)| {
-            if relaxing_machine(object.e_machine)
-                && object.first_global >= 4096
-                && !context.deletions.is_empty()
-            {
+            if relaxing_machine(object.e_machine) && object.first_global >= 4096 && !context.deletions.is_empty() {
                 build_object_symbols::<true, WIDE>(context, file_index, object)
             } else {
                 build_object_symbols::<false, WIDE>(context, file_index, object)
@@ -187,10 +156,7 @@ fn build_file_symbols_with_wide<'link, const WIDE: bool>(
 }
 
 /// The cursor relaxing links keep over the current section's deletions.
-type SectionCursor<'a> = Option<(
-    bald_input_types::SectionId,
-    Option<bald_layout_placement::SectionRemapper<'a>>,
-)>;
+type SectionCursor<'a> = Option<(bald_input_types::SectionId, Option<bald_layout_placement::SectionRemapper<'a>>)>;
 
 /// Local symbol `index` of file `file_index`: write its value and merge
 /// flag, and return its `.symtab` record when it has one. Inlined into both
@@ -215,34 +181,26 @@ fn visit_local<'a, 'link, const CURSOR: bool, const IFUNCS: bool, const WIDE: bo
     let undefined = symbol.is_undef();
     let placed: Option<(bald_input_types::SectionId, &Placement)> =
         object.sym_real_section(index).and_then(|section_index| {
-            placements[file_index]
-                .get(section_index.index())
-                .map(|placement| (section_index, placement))
+            placements[file_index].get(section_index.index()).map(|placement| (section_index, placement))
         });
     let discarded_merge = symbol_type != STT_SECTION
         && placed.is_some_and(|(_, placement)| {
-            placement.out_sec == MERGE_SEC
-                && merge[placement.merge_map().index()].is_discarded(symbol.st_value)
+            placement.out_sec == MERGE_SEC && merge[placement.merge_map().index()].is_discarded(symbol.st_value)
         });
-    let flags = (u8::from(
-        symbol_type == STT_SECTION
-            && placed.is_some_and(|(_, placement)| placement.out_sec == MERGE_SEC),
-    ) * MERGE)
-        | (u8::from(
-            discarded_merge || placed.is_some_and(|(_, placement)| placement.out_sec == DROPPED),
-        ) * DISCARDED)
-        | (u8::from(symbol_type == STT_TLS && !undefined) * TLS);
+    let flags =
+        (u8::from(symbol_type == STT_SECTION && placed.is_some_and(|(_, placement)| placement.out_sec == MERGE_SEC))
+            * MERGE)
+            | (u8::from(discarded_merge || placed.is_some_and(|(_, placement)| placement.out_sec == DROPPED))
+                * DISCARDED)
+            | (u8::from(symbol_type == STT_TLS && !undefined) * TLS);
     let dropped = discarded_merge
-        || placed.is_some_and(|(_, placement)| {
-            placement.out_sec == DROPPED || placement.out_sec == EH_FRAME_SEC
-        });
+        || placed.is_some_and(|(_, placement)| placement.out_sec == DROPPED || placement.out_sec == EH_FRAME_SEC);
     if !undefined
         && let Some((section, placement)) = placed
         && placement.out_sec == EH_FRAME_SEC
-        && let Some(address) = context.layout.eh_frame_label(
-            InputSectionId::new(FileId::from_usize_unchecked(file_index), section),
-            symbol.st_value,
-        )
+        && let Some(address) = context
+            .layout
+            .eh_frame_label(InputSectionId::new(FileId::from_usize_unchecked(file_index), section), symbol.st_value)
     {
         *value_slot = SymbolValue::resolved(address);
     }
@@ -256,10 +214,7 @@ fn visit_local<'a, 'link, const CURSOR: bool, const IFUNCS: bool, const WIDE: bo
             && let Some((_, placement)) = placed
             && placement.out_sec.output_section().is_some()
         {
-            outsecs[placement.out_sec.output_index()]
-                .addr
-                .wrapping_add(placement.offset)
-                .wrapping_add(symbol.st_value)
+            outsecs[placement.out_sec.output_index()].addr.wrapping_add(placement.offset).wrapping_add(symbol.st_value)
         } else if CURSOR
             && !symbol.is_abs()
             && let Some((section, placement)) = placed
@@ -274,17 +229,12 @@ fn visit_local<'a, 'link, const CURSOR: bool, const IFUNCS: bool, const WIDE: bo
                         section,
                         context
                             .deletions
-                            .section(InputSectionId::new(
-                                FileId::from_usize_unchecked(file_index),
-                                section,
-                            ))
+                            .section(InputSectionId::new(FileId::from_usize_unchecked(file_index), section))
                             .map(|deletions| deletions.remapper()),
                     ));
                 }
                 let (_, remapper) = ordinary_section.as_mut().unwrap();
-                base + remapper
-                    .as_mut()
-                    .map_or(symbol.st_value, |cursor| cursor.remap(symbol.st_value))
+                base + remapper.as_mut().map_or(symbol.st_value, |cursor| cursor.remap(symbol.st_value))
             }
         } else {
             section_sym_value(
@@ -300,18 +250,14 @@ fn visit_local<'a, 'link, const CURSOR: bool, const IFUNCS: bool, const WIDE: bo
         *value_slot = SymbolValue::resolved(value);
         if IFUNCS
             && symbol_type == STT_GNU_IFUNC
-            && let Some(&slot) = iplt.slots.get(&GotTarget::local(
-                FileId::from_usize_unchecked(file_index),
-                SymbolId::from_usize_unchecked(index),
-            ))
+            && let Some(&slot) = iplt
+                .slots
+                .get(&GotTarget::local(FileId::from_usize_unchecked(file_index), SymbolId::from_usize_unchecked(index)))
         {
             canonical_ifunc = context.prep.canonical_ifunc(
                 symbol,
                 iplt,
-                GotTarget::local(
-                    FileId::from_usize_unchecked(file_index),
-                    SymbolId::from_usize_unchecked(index),
-                ),
+                GotTarget::local(FileId::from_usize_unchecked(file_index), SymbolId::from_usize_unchecked(index)),
             );
             record_value = (!canonical_ifunc).then_some(value);
             *value_slot = SymbolValue::resolved(context.prep.ifunc_address(
@@ -321,50 +267,28 @@ fn visit_local<'a, 'link, const CURSOR: bool, const IFUNCS: bool, const WIDE: bo
             ));
         }
     }
-    merge_slot.write(
-        flags
-            | (u8::from(WIDE && value_slot.resolved_value() >= SMALL_ADDRESS_LIMIT) * WIDE_ADDRESS),
-    );
-    if !context.prep.emit_symtab
-        || context.discard_locals
-        || symbol_type == STT_SECTION
-        || undefined
-        || dropped
-    {
+    merge_slot.write(flags | (u8::from(WIDE && value_slot.resolved_value() >= SMALL_ADDRESS_LIMIT) * WIDE_ADDRESS));
+    if !context.prep.emit_symtab || context.discard_locals || symbol_type == STT_SECTION || undefined || dropped {
         return None;
     }
     let name_tail = object.sym_name_tail(symbol);
     if name_tail.first().copied().unwrap_or(0) == 0
         || assembler_local(name_tail, context.prep.lld)
             && !anchors.contains(&index)
-            && drops_temporary(
-                context.temporaries,
-                context.prep.lld,
-                object.e_machine,
-                placed,
-            )
+            && drops_temporary(context.temporaries, context.prep.lld, object.e_machine, placed)
     {
         return None;
     }
-    if context
-        .retain
-        .is_some_and(|retain| !retain.contains(object.sym_name(symbol)))
-    {
+    if context.retain.is_some_and(|retain| !retain.contains(object.sym_name(symbol))) {
         return None;
     }
     if let (Some(folded), Some((section, _))) = (context.folded, placed)
-        && folded.contains(&InputSectionId::new(
-            FileId::from_usize_unchecked(file_index),
-            section,
-        ))
+        && folded.contains(&InputSectionId::new(FileId::from_usize_unchecked(file_index), section))
     {
         return None;
     }
     let (shndx, extended) = if canonical_ifunc {
-        context
-            .prep
-            .ifunc_section(context.layout.synthetic.ifunc_sections)
-            .ok()?
+        context.prep.ifunc_section(context.layout.synthetic.ifunc_sections).ok()?
     } else if symbol.is_abs() {
         (SHN_ABS, 0)
     } else {
@@ -404,8 +328,7 @@ fn visit_local<'a, 'link, const CURSOR: bool, const IFUNCS: bool, const WIDE: bo
         record.st_info = (record.st_info & 0xf0) | STT_FUNC;
         record.st_value = value_slot.resolved_value();
         if let Some(sections) = context.layout.synthetic.ifunc_sections {
-            (record.st_shndx, record.st_name) =
-                symbol_section(context.prep.sec_shndx[sections.iplt.index()]);
+            (record.st_shndx, record.st_name) = symbol_section(context.prep.sec_shndx[sections.iplt.index()]);
         }
     }
     Some((record, object.sym_name(symbol)))
@@ -443,13 +366,7 @@ fn build_object_symbols<'a, 'link, const CURSOR: bool, const WIDE: bool>(
 }
 
 #[inline]
-fn build_object_symbols_inner<
-    'a,
-    'link,
-    const CURSOR: bool,
-    const IFUNCS: bool,
-    const WIDE: bool,
->(
+fn build_object_symbols_inner<'a, 'link, const CURSOR: bool, const IFUNCS: bool, const WIDE: bool>(
     context: &FileSymbolContext<'a, 'link, '_>,
     file_index: usize,
     object: FileRef<'link>,
@@ -487,10 +404,7 @@ fn build_object_symbols_inner<
         && object.symbols[1].is_abs();
     if (no_locals || file_local)
         && object.symbols.len() - local_capacity == 1
-        && !matches!(
-            object.symbols[local_capacity].sym_type(),
-            STT_TLS | STT_SECTION
-        )
+        && !matches!(object.symbols[local_capacity].sym_type(), STT_TLS | STT_SECTION)
     {
         let global = context.resolution.file_globals[file_index][0];
         let global = &context.resolution.globals[global.index()];
@@ -530,21 +444,14 @@ fn build_object_symbols_inner<
             });
             return FileSymbols {
                 values,
-                symbol_flags: match (
-                    file_local,
-                    WIDE && value.resolved_value() >= SMALL_ADDRESS_LIMIT,
-                ) {
+                symbol_flags: match (file_local, WIDE && value.resolved_value() >= SMALL_ADDRESS_LIMIT) {
                     (true, true) => &[0, 0, WIDE_ADDRESS],
                     (true, false) => &[0, 0, 0],
                     (false, true) => &[0, WIDE_ADDRESS],
                     (false, false) => &[0, 0],
                 },
                 local_symbols: records,
-                local_indices: if context.prep.record_origins && record.is_some() {
-                    &[1]
-                } else {
-                    &[]
-                },
+                local_indices: if context.prep.record_origins && record.is_some() { &[1] } else { &[] },
             };
         }
     }
@@ -554,37 +461,32 @@ fn build_object_symbols_inner<
     // names only if actual emitted locals exhaust this space. Temporary
     // labels need no extra counting pass and cannot overflow a compact
     // worker arena.
-    let local_record_capacity = if relaxing_machine(object.e_machine)
-        && context.prep.emit_symtab
-        && !context.discard_locals
-    {
-        local_capacity.min(64)
-    } else {
-        local_capacity
-    };
+    let local_record_capacity =
+        if relaxing_machine(object.e_machine) && context.prep.emit_symtab && !context.discard_locals {
+            local_capacity.min(64)
+        } else {
+            local_capacity
+        };
     let split = !CURSOR && local_capacity >= 2 * SPLIT_LOCALS && rayon::current_num_threads() > 1;
-    let (values, symbol_flags, mut local_symbols, mut local_indices) =
-        context.storage.with_arena(|arena| {
-            // SAFETY: both output records are smaller than each Sym in
-            // the already-valid symbol table supplying this count.
-            let values =
-                unsafe { arena.slice_zeroed_trusted_len::<SymbolValue>(object.symbols.len()) };
-            let symbol_flags =
-                unsafe { arena.slice_uninit_trusted_len::<u8>(object.symbols.len()) };
-            let local_symbols = if context.prep.emit_symtab && !context.discard_locals && !split {
-                arena.slice_uninit::<(Sym, &'link [u8])>(local_record_capacity)
-            } else {
-                &mut []
-            };
-            let local_indices = if context.prep.record_origins && !split {
-                // SAFETY: local_capacity is bounded by the validated
-                // Sym table and u32 is smaller than Sym.
-                unsafe { arena.slice_zeroed_trusted_len::<u32>(local_record_capacity) }
-            } else {
-                &mut []
-            };
-            (values, symbol_flags, local_symbols, local_indices)
-        });
+    let (values, symbol_flags, mut local_symbols, mut local_indices) = context.storage.with_arena(|arena| {
+        // SAFETY: both output records are smaller than each Sym in
+        // the already-valid symbol table supplying this count.
+        let values = unsafe { arena.slice_zeroed_trusted_len::<SymbolValue>(object.symbols.len()) };
+        let symbol_flags = unsafe { arena.slice_uninit_trusted_len::<u8>(object.symbols.len()) };
+        let local_symbols = if context.prep.emit_symtab && !context.discard_locals && !split {
+            arena.slice_uninit::<(Sym, &'link [u8])>(local_record_capacity)
+        } else {
+            &mut []
+        };
+        let local_indices = if context.prep.record_origins && !split {
+            // SAFETY: local_capacity is bounded by the validated
+            // Sym table and u32 is smaller than Sym.
+            unsafe { arena.slice_zeroed_trusted_len::<u32>(local_record_capacity) }
+        } else {
+            &mut []
+        };
+        (values, symbol_flags, local_symbols, local_indices)
+    });
     let mut local_count = 0usize;
     let file_placements: &[Placement] = &placements[file_index][..];
     let names = context.prep.emit_symtab && !context.discard_locals;
@@ -606,8 +508,7 @@ fn build_object_symbols_inner<
                 let mut records = Vec::new();
                 let mut cursor = None;
                 (first..first + LOCAL_AHEAD).for_each(prefetch);
-                for (offset, (value, merge_flag)) in values.iter_mut().zip(symbol_flags).enumerate()
-                {
+                for (offset, (value, merge_flag)) in values.iter_mut().zip(symbol_flags).enumerate() {
                     let index = first + offset;
                     prefetch(index + LOCAL_AHEAD);
                     if let Some((sym, name)) = visit_local::<CURSOR, IFUNCS, WIDE>(
@@ -671,9 +572,7 @@ fn build_object_symbols_inner<
                         name.first().copied().unwrap_or(0) != 0
                             && (!assembler_local(name, context.prep.lld)
                                 || !drops_temporary(
-                                    if context.prep.emit_relocs
-                                        && object.e_machine == bald_elf_types::EM_RISCV
-                                    {
+                                    if context.prep.emit_relocs && object.e_machine == bald_elf_types::EM_RISCV {
                                         Temporaries::All
                                     } else {
                                         context.temporaries
@@ -724,9 +623,7 @@ fn build_object_symbols_inner<
         let symbol_type = symbol.sym_type();
         let placed = if symbol_type == STT_SECTION {
             object.sym_real_section(index).and_then(|section_index| {
-                placements[file_index]
-                    .get(section_index.index())
-                    .map(|placement| (section_index, placement))
+                placements[file_index].get(section_index.index()).map(|placement| (section_index, placement))
             })
         } else {
             None
@@ -735,8 +632,7 @@ fn build_object_symbols_inner<
         let global = &context.resolution.globals[global_index.index()];
         values[index] = global.value;
         // A surviving definition at address zero is not a discarded target.
-        let discarded = global.value() == Some(0)
-            && discarded_global(context, object, file_index, index, global.def);
+        let discarded = global.value() == Some(0) && discarded_global(context, object, file_index, index, global.def);
         use bald_input_types::symbol_flags::{DEFERRED, UNBOUND_IMPORT};
         // Value assignment leaves every unbound/deferred import at zero.
         let import_flags = if global.value.resolved_value() != 0 {
@@ -746,23 +642,12 @@ fn build_object_symbols_inner<
                 bald_resolve_types::Definition::WeakUndef => UNBOUND_IMPORT,
                 bald_resolve_types::Definition::DeferredUndef => UNBOUND_IMPORT | DEFERRED,
                 bald_resolve_types::Definition::Dynamic { .. } => {
-                    u8::from(
-                        context
-                            .layout
-                            .synthetic
-                            .dyn_info
-                            .as_ref()
-                            .is_none_or(|dynamic| {
-                                dynamic.metadata.shared
-                                    || (global.value.resolved_value() == 0
-                                        && !dynamic.metadata.canonical_plts.contains(&global_index)
-                                        && !dynamic
-                                            .metadata
-                                            .copies
-                                            .iter()
-                                            .any(|copy| copy.global == global_index))
-                            }),
-                    ) * UNBOUND_IMPORT
+                    u8::from(context.layout.synthetic.dyn_info.as_ref().is_none_or(|dynamic| {
+                        dynamic.metadata.shared
+                            || (global.value.resolved_value() == 0
+                                && !dynamic.metadata.canonical_plts.contains(&global_index)
+                                && !dynamic.metadata.copies.iter().any(|copy| copy.global == global_index))
+                    })) * UNBOUND_IMPORT
                 }
                 bald_resolve_types::Definition::Section(_)
                 | bald_resolve_types::Definition::Common { .. }
@@ -773,11 +658,9 @@ fn build_object_symbols_inner<
         };
         symbol_flags[index].write(
             (u8::from(
-                symbol_type == STT_SECTION
-                    && placed.is_some_and(|(_, placement)| placement.out_sec == MERGE_SEC),
+                symbol_type == STT_SECTION && placed.is_some_and(|(_, placement)| placement.out_sec == MERGE_SEC),
             ) * MERGE)
-                | (u8::from(WIDE && global.value.resolved_value() >= SMALL_ADDRESS_LIMIT)
-                    * WIDE_ADDRESS)
+                | (u8::from(WIDE && global.value.resolved_value() >= SMALL_ADDRESS_LIMIT) * WIDE_ADDRESS)
                 | import_flags
                 | (u8::from(discarded) * DISCARDED)
                 | (u8::from(symbol_type == STT_TLS) * TLS),
@@ -793,45 +676,23 @@ fn build_object_symbols_inner<
     };
     // SAFETY: the symbol loops initialize every flag slot exactly
     // once before any per-file table is exposed.
-    let symbol_flags = unsafe {
-        std::slice::from_raw_parts(symbol_flags.as_ptr().cast::<u8>(), symbol_flags.len())
-    };
-    let mut indices: &'link [u32] = if context.prep.record_origins {
-        &local_indices[..local_count]
-    } else {
-        &[]
-    };
-    if !local_symbols.is_empty()
-        && !object.symbols[..local_capacity]
-            .iter()
-            .any(|symbol| symbol.sym_type() == STT_FILE)
+    let symbol_flags = unsafe { std::slice::from_raw_parts(symbol_flags.as_ptr().cast::<u8>(), symbol_flags.len()) };
+    let mut indices: &'link [u32] = if context.prep.record_origins { &local_indices[..local_count] } else { &[] };
+    if !local_symbols.is_empty() && !object.symbols[..local_capacity].iter().any(|symbol| symbol.sym_type() == STT_FILE)
     {
         let (path, member) = object.origin.file_names(object.name);
-        let name = member
-            .unwrap_or(path)
-            .rsplit(['/', '\\'])
-            .next()
-            .unwrap_or(path)
-            .as_bytes();
+        let name = member.unwrap_or(path).rsplit(['/', '\\']).next().unwrap_or(path).as_bytes();
         context.storage.with_arena(|arena| {
             let records = arena.slice_uninit::<(Sym, &'link [u8])>(local_count + 1);
             records[0].write((
-                Sym {
-                    st_info: STT_FILE,
-                    st_shndx: SHN_ABS,
-                    st_name: 0,
-                    st_other: 0,
-                    st_value: 0,
-                    st_size: 0,
-                },
+                Sym { st_info: STT_FILE, st_shndx: SHN_ABS, st_name: 0, st_other: 0, st_value: 0, st_size: 0 },
                 name,
             ));
             for (slot, &record) in records[1..].iter_mut().zip(local_symbols) {
                 slot.write(record);
             }
             // SAFETY: the FILE record and every copied local initialize the full slice.
-            local_symbols =
-                unsafe { std::slice::from_raw_parts(records.as_ptr().cast(), records.len()) };
+            local_symbols = unsafe { std::slice::from_raw_parts(records.as_ptr().cast(), records.len()) };
             if context.prep.record_origins {
                 let grown = arena.slice_zeroed::<u32>(local_count + 1);
                 grown[1..].copy_from_slice(indices);
@@ -839,12 +700,7 @@ fn build_object_symbols_inner<
             }
         });
     }
-    FileSymbols {
-        values,
-        symbol_flags,
-        local_symbols,
-        local_indices: indices,
-    }
+    FileSymbols { values, symbol_flags, local_symbols, local_indices: indices }
 }
 
 /// The zero-valued global's winning definition determines whether it was
@@ -860,15 +716,9 @@ fn discarded_global(
     use bald_resolve_types::Definition;
     let (object, file, symbol) = match definition {
         Definition::DiscardedCommon { .. } => return true,
-        Definition::Section(target) => (
-            context.files[target.file.index()],
-            target.file.index(),
-            target.sym.index(),
-        ),
+        Definition::Section(target) => (context.files[target.file.index()], target.file.index(), target.sym.index()),
         Definition::WeakUndef | Definition::DeferredUndef => (object, file_index, symbol),
-        Definition::Dynamic { source, .. }
-            if source == bald_resolve_types::DynamicSource::UNRESOLVED =>
-        {
+        Definition::Dynamic { source, .. } if source == bald_resolve_types::DynamicSource::UNRESOLVED => {
             // LLD shared output permits this ordinary dynamic import; GNU's
             // deliberate discarded-reference policy diagnoses it instead.
             if context.prep.lld {

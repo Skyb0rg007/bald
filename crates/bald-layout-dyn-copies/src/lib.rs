@@ -18,10 +18,7 @@ use bald_layout_dyn_strings::base::dynamic_metadata;
 /// one to initialized shared data). The program declared a variable of its
 /// own there, so the copy shares neither its slot nor the library's other
 /// names at that address, as in GNU ld.
-pub fn displaced_commons(
-    copies: &[CopyRelocation],
-    resolution: &Resolution,
-) -> FxHashSet<GlobalId> {
+pub fn displaced_commons(copies: &[CopyRelocation], resolution: &Resolution) -> FxHashSet<GlobalId> {
     if copies.is_empty() {
         return FxHashSet::default();
     }
@@ -34,10 +31,7 @@ pub fn displaced_commons(
     if commons.is_empty() {
         return commons;
     }
-    (copies.iter())
-        .map(|copy| copy.global)
-        .filter(|global| commons.contains(global))
-        .collect()
+    (copies.iter()).map(|copy| copy.global).filter(|global| commons.contains(global)).collect()
 }
 
 /// Give each copied library address one slot in `.bss`, as large as the
@@ -59,11 +53,8 @@ pub fn allocate(
     if copies.is_empty() {
         return Ok(());
     }
-    let common_alignments = if displaced.is_empty() {
-        FxHashMap::default()
-    } else {
-        copy_alignments(&resolution.positional_history)
-    };
+    let common_alignments =
+        if displaced.is_empty() { FxHashMap::default() } else { copy_alignments(&resolution.positional_history) };
     // The slot each copy shares, by library address, and each copy's
     // size; the first copy of an address leads its slot.
     // Strong GNU names retain separate storage; weak names share a strong copy.
@@ -90,9 +81,7 @@ pub fn allocate(
             let global = copies[index].global;
             if let Some(metadata) = dynamic_metadata(global, resolution, effective)
                 && let Some(dso) = metadata.source.dso()
-                && let Some(symbol) = dsos[dso.index()]
-                    .defs
-                    .get(resolution.globals[global.index()].name)
+                && let Some(symbol) = dsos[dso.index()].defs.get(resolution.globals[global.index()].name)
             {
                 strong.entry((dso, symbol.value)).or_insert(index);
             }
@@ -109,22 +98,19 @@ pub fn allocate(
                 global_index.get()
             ))
         })?;
-        let dso = metadata.source.dso().ok_or_else(|| {
-            bald_error::internal("internal error: COPY relocation provider is not a shared object")
-        })?;
-        let source = dsos.get(dso.index()).ok_or_else(|| {
-            bald_error::internal("internal error: COPY relocation source DSO is out of range")
-        })?;
+        let dso = metadata
+            .source
+            .dso()
+            .ok_or_else(|| bald_error::internal("internal error: COPY relocation provider is not a shared object"))?;
+        let source = dsos
+            .get(dso.index())
+            .ok_or_else(|| bald_error::internal("internal error: COPY relocation source DSO is out of range"))?;
         let global = resolution
             .globals
             .get(global_index.index())
-            .ok_or_else(|| {
-                bald_error::internal("internal error: COPY relocation global is out of range")
-            })?;
+            .ok_or_else(|| bald_error::internal("internal error: COPY relocation global is out of range"))?;
         let symbol = source.definition(global.name);
-        let (source_value, alignment) = symbol.map_or((0, 1), |symbol| {
-            (symbol.value, source.copy_alignment(symbol))
-        });
+        let (source_value, alignment) = symbol.map_or((0, 1), |symbol| (symbol.value, source.copy_alignment(symbol)));
         copy.weak = symbol.is_some_and(|s| s.weak);
         copy.readonly = symbol.is_some_and(|s| s.readonly);
         let solitary = if displaced.contains(&global_index) || !lld && !copy.weak {
@@ -135,10 +121,7 @@ pub fn allocate(
             None
         };
         let alignment = if solitary.is_some() && !common_alignments.is_empty() {
-            common_alignments
-                .get(&global_index)
-                .copied()
-                .unwrap_or(alignment)
+            common_alignments.get(&global_index).copied().unwrap_or(alignment)
         } else {
             alignment
         };
@@ -155,9 +138,7 @@ pub fn allocate(
         let slot = if !lld && !weak_copies {
             new_slot()
         } else {
-            *by_source
-                .entry((dso, source_value, solitary))
-                .or_insert_with(new_slot)
+            *by_source.entry((dso, source_value, solitary)).or_insert_with(new_slot)
         };
         slot_of_copy.push(slot);
         let slot = &mut slots[slot];
@@ -231,10 +212,9 @@ fn copy_alignments(history: &[PositionalHistory]) -> FxHashMap<GlobalId, u64> {
     history
         .iter()
         .filter_map(|entry| match *entry {
-            PositionalHistory::CommonDefinition {
-                global,
-                copy_alignment,
-            } => (copy_alignment != 0).then(|| (global, 1u64 << (copy_alignment - 1))),
+            PositionalHistory::CommonDefinition { global, copy_alignment } => {
+                (copy_alignment != 0).then(|| (global, 1u64 << (copy_alignment - 1)))
+            }
             PositionalHistory::Demand { .. } | PositionalHistory::WeakDefinition { .. } => None,
         })
         .collect()
@@ -249,12 +229,7 @@ mod common_alignment_tests {
     fn common_copy_alignment_uses_existing_history_padding() {
         let ids = [0, 1, 2, 3].map(GlobalId::from_usize_unchecked);
         let history = std::iter::zip(ids, [0, 1, 7, 64])
-            .map(
-                |(global, copy_alignment)| PositionalHistory::CommonDefinition {
-                    global,
-                    copy_alignment,
-                },
-            )
+            .map(|(global, copy_alignment)| PositionalHistory::CommonDefinition { global, copy_alignment })
             .collect::<Vec<_>>();
         let overrides = copy_alignments(&history);
         assert_eq!(overrides.get(&ids[0]), None);

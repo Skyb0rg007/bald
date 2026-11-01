@@ -25,26 +25,16 @@ pub(super) fn collect(
             .then_some((global, 0))
         })
         .collect();
-    if !nominations
-        .iter()
-        .flatten()
-        .any(|id| kinds.contains_key(id))
-    {
+    if !nominations.iter().flatten().any(|id| kinds.contains_key(id)) {
         return FxHashMap::default();
     }
     for (file, object) in files.iter().enumerate() {
-        for (symbol, id) in object.symbols[object.first_global..]
-            .iter()
-            .zip(resolution.file_globals[file].iter())
-        {
+        for (symbol, id) in object.symbols[object.first_global..].iter().zip(resolution.file_globals[file].iter()) {
             if !symbol.is_undef()
                 && let Some(mask) = kinds.get_mut(id)
             {
-                let kind = if symbol.is_common() && symbol.sym_type() != STT_TLS {
-                    STT_OBJECT
-                } else {
-                    symbol.sym_type()
-                };
+                let kind =
+                    if symbol.is_common() && symbol.sym_type() != STT_TLS { STT_OBJECT } else { symbol.sym_type() };
                 // Including discarded declarations is conservative: they can
                 // only request the original filtered replay, never bypass it.
                 *mask |= 1u16 << kind;

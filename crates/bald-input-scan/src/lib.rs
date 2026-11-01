@@ -3,8 +3,7 @@ use anyhow::{Context, Result, anyhow, bail};
 use bald_dynamic::validate_elf_string_table;
 use bald_elf_abi::Sym;
 use bald_elf_types::{
-    SHF_GROUP, SHN_COMMON, SHN_LORESERVE, SHN_UNDEF, SHN_XINDEX, SHT_STRTAB, SHT_SYMTAB,
-    SHT_SYMTAB_SHNDX, STB_WEAK,
+    SHF_GROUP, SHN_COMMON, SHN_LORESERVE, SHN_UNDEF, SHN_XINDEX, SHT_STRTAB, SHT_SYMTAB, SHT_SYMTAB_SHNDX, STB_WEAK,
 };
 use bald_elf64_view::{Elf64View, SymbolTable};
 use bald_input_elf32 as elf32;
@@ -25,13 +24,8 @@ pub fn is_bitcode(data: &[u8]) -> bool {
 /// for `foo` and `foo@V`, as GNU ld's and lld's archive lookups do.
 #[inline]
 fn default_version_flag(definition: bool, name: &[u8]) -> u32 {
-    let default = definition
-        && bald_byte_search::find(b'@', name).is_some_and(|at| name.get(at + 1) == Some(&b'@'));
-    if default {
-        GsymMeta::DEFAULT_VERSION
-    } else {
-        0
-    }
+    let default = definition && bald_byte_search::find(b'@', name).is_some_and(|at| name.get(at + 1) == Some(&b'@'));
+    if default { GsymMeta::DEFAULT_VERSION } else { 0 }
 }
 
 /// GCC's slim-LTO proxy ELF symbol table contains only `__gnu_lto_slim`.
@@ -86,18 +80,11 @@ fn scan_gcc_lto_symbols<'link>(
             symbol?;
             count += 1;
         }
-        return Some(retain_gcc_summary(
-            storage,
-            name_hash_keys,
-            count,
-            decode(data).flatten(),
-        ));
+        return Some(retain_gcc_summary(storage, name_hash_keys, count, decode(data).flatten()));
     }
     // Several tables: a relocatable link (`ld -r`) of LTO objects keeps each
     // input's. A name one of them defines is no longer undefined.
-    let symbols = (tables.iter())
-        .flat_map(|data| decode(data))
-        .collect::<Option<Vec<_>>>()?;
+    let symbols = (tables.iter()).flat_map(|data| decode(data)).collect::<Option<Vec<_>>>()?;
     let defined = (symbols.iter())
         .filter_map(|symbol| match *symbol {
             LazySym::StrongDef(name) | LazySym::Def(name) | LazySym::Common(name) => Some(name),
@@ -111,12 +98,7 @@ fn scan_gcc_lto_symbols<'link>(
             LazySym::Def(_) | LazySym::StrongDef(_) | LazySym::Common(_) => true,
         })
         .collect::<Vec<_>>();
-    Some(retain_gcc_summary(
-        storage,
-        name_hash_keys,
-        symbols.len(),
-        symbols.into_iter(),
-    ))
+    Some(retain_gcc_summary(storage, name_hash_keys, symbols.len(), symbols.into_iter()))
 }
 
 fn retain_gcc_summary<'link>(
@@ -172,12 +154,8 @@ fn retain_summary_flags<'link>(
     symbols: impl Iterator<Item = LazySym<'link>>,
     definition_flags: u32,
 ) -> (&'link [LazySym<'link>], &'link [GsymMeta]) {
-    let (meta, syms) = storage.with_arena(|arena| {
-        (
-            arena.slice_zeroed::<GsymMeta>(count),
-            arena.slice_uninit::<LazySym<'link>>(count),
-        )
-    });
+    let (meta, syms) = storage
+        .with_arena(|arena| (arena.slice_zeroed::<GsymMeta>(count), arena.slice_uninit::<LazySym<'link>>(count)));
     let mut written = 0;
     for ((row, slot), symbol) in meta.iter_mut().zip(syms.iter_mut()).zip(symbols) {
         let name = match symbol {
@@ -189,17 +167,12 @@ fn retain_summary_flags<'link>(
         };
         *row = GsymMeta {
             len: name.len() as u32,
-            flags: default_version_flag(
-                matches!(symbol, LazySym::StrongDef(_) | LazySym::Def(_)),
-                name,
-            ) | if matches!(
-                symbol,
-                LazySym::StrongDef(_) | LazySym::Def(_) | LazySym::Common(_)
-            ) {
-                definition_flags
-            } else {
-                0
-            },
+            flags: default_version_flag(matches!(symbol, LazySym::StrongDef(_) | LazySym::Def(_)), name)
+                | if matches!(symbol, LazySym::StrongDef(_) | LazySym::Def(_) | LazySym::Common(_)) {
+                    definition_flags
+                } else {
+                    0
+                },
             h: name_bytes_hash(name),
             c: name_confirm(name_hash_keys, name),
         };
@@ -234,13 +207,8 @@ pub struct MemberScan<'link> {
     pub has_deplibs: bool,
 }
 
-const _: [(); std::mem::size_of::<(
-    &'static [LazySym<'static>],
-    &'static [GsymMeta],
-    bool,
-    bool,
-    bool,
-)>()] = [(); std::mem::size_of::<MemberScan<'static>>()];
+const _: [(); std::mem::size_of::<(&'static [LazySym<'static>], &'static [GsymMeta], bool, bool, bool)>()] =
+    [(); std::mem::size_of::<MemberScan<'static>>()];
 
 #[inline]
 fn validate_compact_object(name: &str, data: &[u8]) -> Result<()> {
@@ -253,10 +221,7 @@ fn validate_compact_object(name: &str, data: &[u8]) -> Result<()> {
 #[cold]
 #[inline(never)]
 fn compact_object_error(name: &str) -> anyhow::Error {
-    bald_error::unsupported(format!(
-        "{name}: ELF object exceeds the supported {}-byte size limit",
-        u32::MAX as u64 - 1
-    ))
+    bald_error::unsupported(format!("{name}: ELF object exceeds the supported {}-byte size limit", u32::MAX as u64 - 1))
 }
 
 /// Archive-member probe whose immutable summary already has the process
@@ -280,11 +245,7 @@ pub fn scan_member_retained<'link>(
 /// Scan the proxy ELF symbols of a fat LTO object that the plugin declined,
 /// rather than its IR symbols. These rows must remain parallel to the ELF
 /// symbol table because full parsing can reuse them.
-pub fn scan_elf_member<'link>(
-    storage: &'link LinkStorage,
-    name: &str,
-    data: &'link [u8],
-) -> Result<MemberScan<'link>> {
+pub fn scan_elf_member<'link>(storage: &'link LinkStorage, name: &str, data: &'link [u8]) -> Result<MemberScan<'link>> {
     scan_member_impl(storage, name, data, false)
 }
 
@@ -313,16 +274,13 @@ fn checked_elf64_view<'a>(name: &str, data: &'a [u8]) -> Result<Elf64View<'a>> {
     // comparison out of the per-section and per-symbol loops.
     const MAX_ID_BACKED_OBJECT_SIZE: u64 = u32::MAX as u64 * std::mem::size_of::<Sym>() as u64;
     if data.len() as u64 > MAX_ID_BACKED_OBJECT_SIZE {
-        bail!(
-            "{name}: ELF object exceeds the supported {}-byte size limit",
-            MAX_ID_BACKED_OBJECT_SIZE
-        );
+        bail!("{name}: ELF object exceeds the supported {}-byte size limit", MAX_ID_BACKED_OBJECT_SIZE);
     }
     match Elf64View::parse(data) {
         Ok(view) => Ok(view),
-        Err(bald_elf64_view::Error::UnsupportedClass(class)) => Err(bald_error::unsupported(
-            format!("{name}: unsupported ELF class {class}"),
-        )),
+        Err(bald_elf64_view::Error::UnsupportedClass(class)) => {
+            Err(bald_error::unsupported(format!("{name}: unsupported ELF class {class}")))
+        }
         Err(bald_elf64_view::Error::UnsupportedEncoding(_)) => {
             bail!("{name}: only little-endian ELF is supported")
         }
@@ -343,11 +301,7 @@ fn scan_member_impl<'link>(
     // those tables, converted exactly as a later full parse of the same
     // member sees them. Most members are only ever scanned.
     let native = !elf32::needs_transcoding(data);
-    let data = if !native {
-        elf32::transcode_summary(storage, name, data)?
-    } else {
-        data
-    };
+    let data = if !native { elf32::transcode_summary(storage, name, data)? } else { data };
     if is_bitcode(data) {
         let summary = scan_bitcode_symbols(storage, name_hash_keys, data);
         return Ok(MemberScan {
@@ -388,9 +342,7 @@ fn scan_member_impl<'link>(
         }
         let name_off = sh.name_offset() as usize;
         if name_off >= shstr.len() {
-            bail!(
-                "{name}: section {i} name offset {name_off} is outside the section-name string table"
-            );
+            bail!("{name}: section {i} name offset {name_off} is outside the section-name string table");
         }
         let rest = &shstr[name_off..];
         plain &= sh.section_type() != bald_elf_types::SHT_GROUP && sh.flags() & SHF_GROUP == 0;
@@ -404,8 +356,7 @@ fn scan_member_impl<'link>(
                         lto = true;
                         // `ld -r` can retain a symbol table for each LTO input.
                         if prefer_lto_symbols
-                            && (lto_name.starts_with(b".symtab\0")
-                                || lto_name.starts_with(b".symtab."))
+                            && (lto_name.starts_with(b".symtab\0") || lto_name.starts_with(b".symtab."))
                             && let Some(range) = sh.file_range(data.len())
                         {
                             lto_symtabs.push(&data[range]);
@@ -423,9 +374,7 @@ fn scan_member_impl<'link>(
             if symtab_section.is_none() {
                 symtab_section = Some((i, sh));
                 extended_indices =
-                    extended_indices.filter(|table: &bald_elf64_view::SectionHeader<'_>| {
-                        table.link() as usize == i
-                    });
+                    extended_indices.filter(|table: &bald_elf64_view::SectionHeader<'_>| table.link() as usize == i);
             }
         }
         if sh.section_type() == SHT_SYMTAB_SHNDX
@@ -469,10 +418,8 @@ fn scan_member_impl<'link>(
         if ssh.section_type() != SHT_STRTAB {
             bail!("{name}: symbol string table is not SHT_STRTAB");
         }
-        let strtab = ssh
-            .file_range(data.len())
-            .map(|range| &data[range])
-            .with_context(|| format!("{name}: bad strtab"))?;
+        let strtab =
+            ssh.file_range(data.len()).map(|range| &data[range]).with_context(|| format!("{name}: bad strtab"))?;
         let strtab = validate_elf_string_table(name, strtab, "symbol string table")?;
         // A definition in section 0xff00 or later names it here (SHN_XINDEX).
         let extended = extended_indices
@@ -514,10 +461,8 @@ fn scan_member_impl<'link>(
                 h,
                 c,
             };
-            if matches!(
-                st_info & 15,
-                bald_elf_types::STT_FUNC | bald_elf_types::STT_GNU_IFUNC
-            ) || ((0xff00..=0xff1f).contains(&st_shndx) && st_shndx != 0xff02)
+            if matches!(st_info & 15, bald_elf_types::STT_FUNC | bald_elf_types::STT_GNU_IFUNC)
+                || ((0xff00..=0xff1f).contains(&st_shndx) && st_shndx != 0xff02)
             {
                 globals[gi].flags |= GsymMeta::NON_DATA_DEFINITION;
             }
@@ -537,21 +482,13 @@ fn scan_member_impl<'link>(
             };
             if binding == STB_WEAK
                 && !undefined
-                && view
-                    .section(section)
-                    .is_some_and(|section| section.flags() & SHF_GROUP != 0)
+                && view.section(section).is_some_and(|section| section.flags() & SHF_GROUP != 0)
             {
                 globals[gi].flags |= GsymMeta::GROUPED_DEFINITION;
             }
             let summary = if undefined {
-                if binding == STB_WEAK {
-                    LazySym::WeakUndef(nm)
-                } else {
-                    LazySym::StrongUndef(nm)
-                }
-            } else if st_shndx == SHN_COMMON
-                || st_shndx == 0xff02 && view.machine() == bald_elf_types::EM_X86_64
-            {
+                if binding == STB_WEAK { LazySym::WeakUndef(nm) } else { LazySym::StrongUndef(nm) }
+            } else if st_shndx == SHN_COMMON || st_shndx == 0xff02 && view.machine() == bald_elf_types::EM_X86_64 {
                 plain = false;
                 LazySym::Common(nm)
             } else if binding == STB_WEAK {
@@ -633,15 +570,11 @@ pub fn lld_reference_names<'a>(
     let mut symbols = symbols.to_vec();
     let mut strings = strings.to_vec();
     for (index, name) in replacements {
-        symbols[index].st_name =
-            u32::try_from(strings.len()).expect("symbol string table fits u32");
+        symbols[index].st_name = u32::try_from(strings.len()).expect("symbol string table fits u32");
         strings.extend_from_slice(name);
         strings.push(0);
     }
-    (
-        storage.retain(symbols).as_slice(),
-        storage.retain(strings).as_slice(),
-    )
+    (storage.retain(symbols).as_slice(), storage.retain(strings).as_slice())
 }
 
 #[cfg(test)]
@@ -680,8 +613,7 @@ mod tests {
 
         let strtab = SHOFF + 128;
         data[strtab + 4..strtab + 8].copy_from_slice(&SHT_STRTAB.to_le_bytes());
-        data[strtab + 24..strtab + 32]
-            .copy_from_slice(&((SYMOFF + sym_size as usize) as u64).to_le_bytes());
+        data[strtab + 24..strtab + 32].copy_from_slice(&((SYMOFF + sym_size as usize) as u64).to_le_bytes());
         data[strtab + 32..strtab + 40].copy_from_slice(&(1u64).to_le_bytes());
         data
     }
@@ -837,11 +769,7 @@ mod tests {
         let (symbols, metadata) = scan_gcc_lto_symbols(&storage, keys, &[&first, &second]).unwrap();
         assert!(matches!(
             symbols,
-            [
-                LazySym::StrongDef(b"first"),
-                LazySym::StrongDef(b"second"),
-                LazySym::StrongUndef(b"puts"),
-            ]
+            [LazySym::StrongDef(b"first"), LazySym::StrongDef(b"second"), LazySym::StrongUndef(b"puts"),]
         ));
         assert_eq!(metadata.len(), 3);
         assert!(scan_gcc_lto_symbols(&storage, keys, &[&first, &[1][..]]).is_none());

@@ -112,30 +112,16 @@ fn root(row: &[u8]) -> Root {
             4 => Action::Pointer(value as u32),
             5 => Action::Alias(value),
             6 => Action::Required,
-            7 => Action::PrivateSection {
-                owner: owners::owner(row),
-                section: value,
-            },
+            7 => Action::PrivateSection { owner: owners::owner(row), section: value },
             10 => Action::Topology {
                 owner: owners::owner(row),
                 output: u16::from_le_bytes(row[21..23].try_into().unwrap()),
                 alignment: 1u32 << row[23],
                 shape: value,
             },
-            11 => Action::TopologyOutput {
-                output: value as u32,
-                alignment: (value >> 32) as u32,
-            },
-            9 => Action::SectionBoundary {
-                owner: owners::owner(row),
-                section: value,
-                symbol: owners::symbol(row),
-            },
-            8 => Action::BoundarySource {
-                owner: owners::owner(row),
-                section: value,
-                symbol: owners::symbol(row),
-            },
+            11 => Action::TopologyOutput { output: value as u32, alignment: (value >> 32) as u32 },
+            9 => Action::SectionBoundary { owner: owners::owner(row), section: value, symbol: owners::symbol(row) },
+            8 => Action::BoundarySource { owner: owners::owner(row), section: value, symbol: owners::symbol(row) },
             _ => unreachable!("validated PE root action"),
         },
     }
@@ -170,21 +156,15 @@ impl Roots<'static> {
                     Action::PrivateSection { owner, .. }
                     | Action::BoundarySource { owner, .. }
                     | Action::SectionBoundary { owner, .. }
-                    | Action::Topology { owner, .. } => {
-                        row[17..21].copy_from_slice(&owner.to_le_bytes())
-                    }
+                    | Action::Topology { owner, .. } => row[17..21].copy_from_slice(&owner.to_le_bytes()),
                     _ => {}
                 }
-                if let Action::BoundarySource { symbol, .. }
-                | Action::SectionBoundary { symbol, .. } = r.action
+                if let Action::BoundarySource { symbol, .. } | Action::SectionBoundary { symbol, .. } = r.action
                     && let Some(index) = symbol.filter(|&i| i < 0xffffff)
                 {
                     row[21..24].copy_from_slice(&(index + 1).to_le_bytes()[..3]);
                 }
-                if let Action::Topology {
-                    output, alignment, ..
-                } = r.action
-                {
+                if let Action::Topology { output, alignment, .. } = r.action {
                     assert!(alignment.is_power_of_two());
                     row[21..23].copy_from_slice(&output.to_le_bytes());
                     row[23] = alignment.trailing_zeros() as u8;
@@ -203,11 +183,7 @@ impl Roots<'static> {
                 }
                 let mut entry = [0; 20];
                 entry[..16].copy_from_slice(&row[24..40]);
-                entry[16..].copy_from_slice(
-                    &u32::try_from(i)
-                        .expect("PE root index fits u32")
-                        .to_le_bytes(),
-                );
+                entry[16..].copy_from_slice(&u32::try_from(i).expect("PE root index fits u32").to_le_bytes());
                 Some(entry)
             })
             .collect();
@@ -258,9 +234,7 @@ impl<'a> Roots<'a> {
                 || row[16] > 12
                 || row[16] == 10 && row[23] >= 32
                 || row[16] == 11
-                    && (row[17..24] != [0; 7]
-                        || value >> 64 != 0
-                        || !((value >> 32) as u32).is_power_of_two())
+                    && (row[17..24] != [0; 7] || value >> 64 != 0 || !((value >> 32) as u32).is_power_of_two())
                 || (row[16] < 3 || row[16] == 6 || row[16] == 12) && value != 0
                 || matches!(row[16], 3 | 4) && value > u128::from(u32::MAX)
             {
@@ -290,19 +264,14 @@ impl<'a> Roots<'a> {
             let i = index(row) as usize;
             let source = bytes.as_chunks::<40>().0.get(i)?;
             let current = (key(row), i);
-            if source[16] != 5
-                || source[24..40] != row[..16]
-                || previous.is_some_and(|old| old >= current)
-            {
+            if source[16] != 5 || source[24..40] != row[..16] || previous.is_some_and(|old| old >= current) {
                 return None;
             }
             previous = Some(current);
         }
         let private = owners::parse(c, bytes, 7, counts[7])?;
         let sources = owners::parse(c, bytes, 8, counts[8] + counts[9] + counts[10])?;
-        let initial_boundaries = seeds::parse(c, bytes, 24, counts[8] + counts[9], |tag| {
-            matches!(tag, 8 | 9)
-        })?;
+        let initial_boundaries = seeds::parse(c, bytes, 24, counts[8] + counts[9], |tag| matches!(tag, 8 | 9))?;
         let initial_sizes = seeds::parse(c, bytes, 20, counts[7], |tag| tag == 7)?;
         Some(Self {
             initial_boundaries: Bytes::Borrowed(initial_boundaries),
@@ -364,38 +333,27 @@ impl<'a> Roots<'a> {
     pub fn for_key(&self, wanted: u128) -> impl Iterator<Item = Root> + '_ {
         let rows = self.bytes().as_chunks::<40>().0;
         let start = rows.partition_point(|r| key(r) < wanted);
-        rows[start..]
-            .iter()
-            .take_while(move |r| key(*r) == wanted)
-            .map(|r| root(r))
+        rows[start..].iter().take_while(move |r| key(*r) == wanted).map(|r| root(r))
     }
     pub fn owned_boundary(&self, key: u128) -> bool {
-        self.for_key(key)
-            .any(|r| matches!(r.action, Action::SectionBoundary { .. }))
+        self.for_key(key).any(|r| matches!(r.action, Action::SectionBoundary { .. }))
     }
     /// A concrete address cell can keep using an existing short entry thunk.
     #[inline]
     pub fn address_cell(&self, wanted: u128) -> bool {
         let rows = self.bytes().as_chunks::<40>().0;
         let start = rows.partition_point(|row| key(row) < wanted);
-        rows[start..]
-            .iter()
-            .take_while(|row| key(*row) == wanted)
-            .any(|row| matches!(row[16], 2..=4))
+        rows[start..].iter().take_while(|row| key(*row) == wanted).any(|row| matches!(row[16], 2..=4))
     }
     /// Image fields and required names need replay only if their value changes.
     #[inline(always)]
     pub fn value_cell(&self, wanted: u128) -> bool {
         let rows = self.bytes().as_chunks::<40>().0;
         let start = rows.partition_point(|row| key(row) < wanted);
-        rows[start..]
-            .iter()
-            .take_while(|row| key(*row) == wanted)
-            .any(|row| matches!(row[16], 2..=4 | 6))
+        rows[start..].iter().take_while(|row| key(*row) == wanted).any(|row| matches!(row[16], 2..=4 | 6))
     }
     pub fn covered(&self, key: u128) -> bool {
         let mut rows = self.for_key(key);
-        rows.next().is_some_and(|r| r.action != Action::Unknown)
-            && rows.all(|r| r.action != Action::Unknown)
+        rows.next().is_some_and(|r| r.action != Action::Unknown) && rows.all(|r| r.action != Action::Unknown)
     }
 }

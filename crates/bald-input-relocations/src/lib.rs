@@ -4,9 +4,7 @@ mod implicit;
 pub mod lazy;
 use anyhow::{Context, Result};
 use bald_elf_abi::{Rela, Shdr};
-use bald_elf_types::{
-    SHF_ALLOC, SHT_CREL, SHT_LLVM_CALL_GRAPH_PROFILE, SHT_REL, SHT_RELA, SHT_SYMTAB,
-};
+use bald_elf_types::{SHF_ALLOC, SHT_CREL, SHT_LLVM_CALL_GRAPH_PROFILE, SHT_REL, SHT_RELA, SHT_SYMTAB};
 use bald_error::implementation::message as msg;
 use bald_input_storage::LinkStorage;
 use bald_reloc_records::Relocations;
@@ -31,27 +29,14 @@ pub struct RelaTables<'link> {
 }
 impl<'link> RelaTables<'link> {
     pub const fn empty() -> Self {
-        Self {
-            slots: &[],
-            tables: &[],
-        }
+        Self { slots: &[], tables: &[] }
     }
     /// A cold scanner probe with the original module and exactly one relocation.
-    pub fn singleton(
-        storage: &'link LinkStorage,
-        count: usize,
-        section: usize,
-        rela: Rela,
-    ) -> Self {
+    pub fn singleton(storage: &'link LinkStorage, count: usize, section: usize, rela: Rela) -> Self {
         Self::section(storage, count, section, &[rela])
     }
     /// An arena-owned replacement for one section in a cold, temporary module view.
-    pub fn section(
-        storage: &'link LinkStorage,
-        count: usize,
-        section: usize,
-        rows: &[Rela],
-    ) -> Self {
+    pub fn section(storage: &'link LinkStorage, count: usize, section: usize, rows: &[Rela]) -> Self {
         storage.with_arena(|arena| {
             let slots = arena.slice(count, 0u32);
             slots[section] = 1;
@@ -61,23 +46,14 @@ impl<'link> RelaTables<'link> {
         })
     }
     /// Replace a cold edited section while retaining every other table.
-    pub fn replaced(
-        self,
-        storage: &'link LinkStorage,
-        count: usize,
-        section: usize,
-        rows: &[Rela],
-    ) -> Self {
+    pub fn replaced(self, storage: &'link LinkStorage, count: usize, section: usize, rows: &[Rela]) -> Self {
         storage.with_arena(|arena| {
             let slots = arena.slice(count, 0u32);
             slots[..self.slots.len()].copy_from_slice(self.slots);
             let mut tables = self.tables.to_vec();
             slots[section] = tables.len() as u32 + 1;
             tables.push(Relocations::Full(arena.copy_slice(rows)));
-            Self {
-                slots,
-                tables: arena.copy_slice(&tables),
-            }
+            Self { slots, tables: arena.copy_slice(&tables) }
         })
     }
     #[inline]
@@ -105,10 +81,7 @@ impl<'link> TableBuilder<'link> {
     fn finish(self) -> &'link [Relocations<'link>] {
         let written = &self.buf[..self.len];
         // SAFETY: `install` initialized every entry below `len`.
-        unsafe {
-            &*(written as *const [std::mem::MaybeUninit<Relocations<'link>>]
-                as *const [Relocations<'link>])
-        }
+        unsafe { &*(written as *const [std::mem::MaybeUninit<Relocations<'link>>] as *const [Relocations<'link>]) }
     }
 }
 fn is_relocation_table(sh_type: u32) -> bool {
@@ -124,14 +97,7 @@ pub fn parse<'link>(
     (symbol_count, symbol_table): (usize, Option<&Shdr>),
     relocation_tables: usize,
 ) -> Result<Parsed<'link>> {
-    parse_impl::<false>(
-        storage,
-        name,
-        data,
-        sections,
-        (symbol_count, symbol_table),
-        relocation_tables,
-    )
+    parse_impl::<false>(storage, name, data, sections, (symbol_count, symbol_table), relocation_tables)
 }
 pub fn parse_with_mode<'link>(
     storage: &'link LinkStorage,
@@ -143,23 +109,9 @@ pub fn parse_with_mode<'link>(
     lld: bool,
 ) -> Result<Parsed<'link>> {
     if lld {
-        parse_impl::<true>(
-            storage,
-            name,
-            data,
-            sections,
-            (symbol_count, symbol_table),
-            relocation_tables,
-        )
+        parse_impl::<true>(storage, name, data, sections, (symbol_count, symbol_table), relocation_tables)
     } else {
-        parse_impl::<false>(
-            storage,
-            name,
-            data,
-            sections,
-            (symbol_count, symbol_table),
-            relocation_tables,
-        )
+        parse_impl::<false>(storage, name, data, sections, (symbol_count, symbol_table), relocation_tables)
     }
 }
 fn parse_impl<'link, const LLD: bool>(
@@ -196,10 +148,7 @@ fn parse_impl<'link, const LLD: bool>(
     // The normalized ELF header is little-endian. Only these relaxers need
     // ordered records, so other targets retain the vectorized maxima pass.
     let mut allocated_ordered = data.get(18..20).is_some_and(|machine| {
-        matches!(
-            u16::from_le_bytes([machine[0], machine[1]]),
-            bald_elf_types::EM_RISCV | bald_elf_types::EM_LOONGARCH
-        )
+        matches!(u16::from_le_bytes([machine[0], machine[1]]), bald_elf_types::EM_RISCV | bald_elf_types::EM_LOONGARCH)
     });
     if relocation_tables != 0 {
         for shdr in sections {
@@ -209,12 +158,11 @@ fn parse_impl<'link, const LLD: bool>(
             // Validate before the lazy CREL path too: neither an empty nor
             // a deferred table may bypass its target/symbol-table contract.
             let target = shdr.sh_info as usize;
-            let Some(target_header) = sections.get(target).filter(|header| {
-                target != 0 && !std::ptr::eq(*header, shdr) && !is_relocation_table(header.sh_type)
-            }) else {
-                return Err(msg(format!(
-                    "{name}: relocation section names invalid target section {target}"
-                )));
+            let Some(target_header) = sections
+                .get(target)
+                .filter(|header| target != 0 && !std::ptr::eq(*header, shdr) && !is_relocation_table(header.sh_type))
+            else {
+                return Err(msg(format!("{name}: relocation section names invalid target section {target}")));
             };
             let graph_source = bald_section_class::gc_source_header(target_header);
             if slots[target] != 0 {
@@ -225,18 +173,13 @@ fn parse_impl<'link, const LLD: bool>(
             let linked = sections.get(shdr.sh_link as usize);
             if !(LLD && shdr.sh_type == SHT_RELA)
                 && !linked.is_some_and(|linked| {
-                    linked.sh_type == SHT_SYMTAB
-                        && symbol_table.is_some_and(|table| std::ptr::eq(linked, table))
+                    linked.sh_type == SHT_SYMTAB && symbol_table.is_some_and(|table| std::ptr::eq(linked, table))
                 })
             {
-                return Err(msg(format!(
-                    "{name}: relocation section does not link to the object's symbol table"
-                )));
+                return Err(msg(format!("{name}: relocation section does not link to the object's symbol table")));
             }
             if shdr.sh_type == SHT_REL {
-                if storage.lld_input_validation()
-                    && target_header.sh_type != SHT_LLVM_CALL_GRAPH_PROFILE
-                {
+                if storage.lld_input_validation() && target_header.sh_type != SHT_LLVM_CALL_GRAPH_PROFILE {
                     let rows = decoded::implicit(
                         storage,
                         data,
@@ -254,17 +197,11 @@ fn parse_impl<'link, const LLD: bool>(
                 }
                 // LLVM profiles use raw symbol pairs, decoded by the ordering
                 // reader rather than applied to section contents.
-                if target_header.sh_type != SHT_LLVM_CALL_GRAPH_PROFILE
-                    || target_header.sh_flags & SHF_ALLOC != 0
-                {
-                    return Err(msg(format!(
-                        "{name}: ELF64 REL relocations are not supported (use RELA or CREL)"
-                    )));
+                if target_header.sh_type != SHT_LLVM_CALL_GRAPH_PROFILE || target_header.sh_flags & SHF_ALLOC != 0 {
+                    return Err(msg(format!("{name}: ELF64 REL relocations are not supported (use RELA or CREL)")));
                 }
                 if shdr.sh_entsize != 16 {
-                    return Err(msg(format!(
-                        "{name}: invalid call-graph profile REL entry size (expected 16)"
-                    )));
+                    return Err(msg(format!("{name}: invalid call-graph profile REL entry size (expected 16)")));
                 }
                 let bytes = bald_binary_read::slice_u64(data, shdr.sh_offset, shdr.sh_size)
                     .with_context(|| format!("{name}: bad call-graph profile REL section"))?;
@@ -274,9 +211,7 @@ fn parse_impl<'link, const LLD: bool>(
                 tables.install(slots, target, Relocations::Full(&[]));
                 if !bytes.is_empty() {
                     if !(nsyms != 0) {
-                        return Err(msg(format!(
-                            "{name}: profile REL has no symbol table entries"
-                        )));
+                        return Err(msg(format!("{name}: profile REL has no symbol table entries")));
                     };
                     lazy.push(LazyRelocations::profile(target as u32, bytes, nsyms));
                 }
@@ -299,9 +234,7 @@ fn parse_impl<'link, const LLD: bool>(
                     }
                     let relocations = match bytemuck::try_cast_slice(bytes) {
                         Ok(relocations) => relocations,
-                        Err(_) => bytemuck::cast_slice(
-                            storage.with_arena(|arena| arena.aligned_copy(bytes)),
-                        ),
+                        Err(_) => bytemuck::cast_slice(storage.with_arena(|arena| arena.aligned_copy(bytes))),
                     };
                     (Relocations::Full(relocations), false)
                 }
@@ -317,15 +250,11 @@ fn parse_impl<'link, const LLD: bool>(
                         lazy.push(LazyRelocations::new(target as u32, bytes, count));
                         continue;
                     }
-                    let (decoded, max_symbol) =
-                        decoded::retained(storage, bytes, count).with_context(invalid)?;
+                    let (decoded, max_symbol) = decoded::retained(storage, bytes, count).with_context(invalid)?;
                     if count > 0 && max_symbol >= nsyms && target_header.sh_flags & SHF_ALLOC != 0 {
                         return Err(msg(format!(
                             "{name}: relocation references symbol {} but the table has {}",
-                            decoded
-                                .iter()
-                                .find(|r| r.sym() >= nsyms)
-                                .map_or(max_symbol, |record| record.sym()),
+                            decoded.iter().find(|r| r.sym() >= nsyms).map_or(max_symbol, |record| record.sym()),
                             nsyms
                         )));
                     }
@@ -340,28 +269,23 @@ fn parse_impl<'link, const LLD: bool>(
                 // searches for the culprit.
                 let size = target_header.sh_size;
                 let (max_symbol, max_offset) = if allocated_ordered {
-                    let (symbol, offset, _, ordered) = secrelas.iter().fold(
-                        (0, 0, 0, true),
-                        |(symbol, offset, previous, ordered), r| {
+                    let (symbol, offset, _, ordered) =
+                        secrelas.iter().fold((0, 0, 0, true), |(symbol, offset, previous, ordered), r| {
                             (
                                 r.sym().max(symbol),
                                 offset.max(r.r_offset),
                                 r.r_offset,
                                 ordered & (previous <= r.r_offset),
                             )
-                        },
-                    );
+                        });
                     allocated_ordered = ordered;
                     (symbol, offset)
                 } else {
-                    secrelas.iter().fold((0, 0), |(symbol, offset), r| {
-                        (r.sym().max(symbol), offset.max(r.r_offset))
-                    })
+                    secrelas.iter().fold((0, 0), |(symbol, offset), r| (r.sym().max(symbol), offset.max(r.r_offset)))
                 };
                 if ((!symbols_checked && max_symbol >= nsyms) || max_offset > size)
-                    && let Some(bad) = secrelas
-                        .iter()
-                        .find(|r| (!symbols_checked && r.sym() >= nsyms) || r.r_offset > size)
+                    && let Some(bad) =
+                        secrelas.iter().find(|r| (!symbols_checked && r.sym() >= nsyms) || r.r_offset > size)
                 {
                     let offset = bad.r_offset;
                     if offset > size {
@@ -390,10 +314,5 @@ fn parse_impl<'link, const LLD: bool>(
         unsafe { storage.retain_borrowed(lazy) }.as_slice()
     };
     let tables = tables.finish();
-    Ok(Parsed {
-        relas: RelaTables { slots, tables },
-        alloc_rela_count,
-        lazy,
-        allocated_ordered,
-    })
+    Ok(Parsed { relas: RelaTables { slots, tables }, alloc_rela_count, lazy, allocated_ordered })
 }

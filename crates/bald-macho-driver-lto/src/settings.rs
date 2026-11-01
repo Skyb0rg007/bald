@@ -66,10 +66,7 @@ pub fn settings(args: &MachoArgs) -> Result<LtoSettings> {
                 "jobs" => settings.threads = value.parse().ok().filter(|&jobs| jobs > 0),
                 // LLVM's own options, which the plugin passes to LLVM.
                 _ if key.starts_with('-') => settings.backend.push(option.clone()),
-                _ => bail!(
-                    "{given} is not supported for Mach-O LTO by bald: {}",
-                    unsupported(key)
-                ),
+                _ => bail!("{given} is not supported for Mach-O LTO by bald: {}", unsupported(key)),
             }
         }
     }
@@ -85,9 +82,7 @@ fn unsupported(key: &str) -> &'static str {
         "emit-asm" => "ld64.lld does not take it either",
         "cache-dir" => "ld64 names the cache directory with -cache_path_lto",
         "obj-path" => "ld64 names the object file with -object_path_lto",
-        "sample-profile" | "cs-profile-path" | "cs-profile-generate" => {
-            "PGO is not driven by the linker"
-        }
+        "sample-profile" | "cs-profile-path" | "cs-profile-generate" => "PGO is not driven by the linker",
         "whole-program-visibility" => "LTO keeps the bitcode's own visibility",
         _ => "the LTO helper does not take it",
     }

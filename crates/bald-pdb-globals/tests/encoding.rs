@@ -3,18 +3,13 @@ use bald_pdb_index::index::{Entry, hash_stream};
 use bald_pdb_model::hash_string_v1;
 
 fn scalar_stream(entries: &[Entry<'_>]) -> Vec<u8> {
-    let mut rows: Vec<_> = entries
-        .iter()
-        .map(|e| (hash_string_v1(e.name) % 4096, e))
-        .collect();
+    let mut rows: Vec<_> = entries.iter().map(|e| (hash_string_v1(e.name) % 4096, e)).collect();
     rows.sort_unstable_by(|(ab, a), (bb, b)| {
         ab.cmp(bb)
             .then(a.name.len().cmp(&b.name.len()))
             .then_with(|| {
                 if a.name.is_ascii() && b.name.is_ascii() {
-                    a.name
-                        .to_ascii_lowercase()
-                        .cmp(&b.name.to_ascii_lowercase())
+                    a.name.to_ascii_lowercase().cmp(&b.name.to_ascii_lowercase())
                 } else {
                     a.name.cmp(b.name)
                 }
@@ -33,18 +28,13 @@ fn scalar_stream(entries: &[Entry<'_>]) -> Vec<u8> {
         }
         words.extend([e.offset + 1, 1]);
     }
-    [
-        u32::MAX,
-        0xeffe0000 + 19990810,
-        (entries.len() * 8) as u32,
-        516 + (starts.len() * 4) as u32,
-    ]
-    .into_iter()
-    .chain(words)
-    .chain(bitmap)
-    .chain(starts)
-    .flat_map(u32::to_le_bytes)
-    .collect()
+    [u32::MAX, 0xeffe0000 + 19990810, (entries.len() * 8) as u32, 516 + (starts.len() * 4) as u32]
+        .into_iter()
+        .chain(words)
+        .chain(bitmap)
+        .chain(starts)
+        .flat_map(u32::to_le_bytes)
+        .collect()
 }
 
 #[test]
@@ -59,12 +49,7 @@ fn full_and_incremental_hash_records_match_scalar_wire_format() {
                 name
             })
             .collect();
-        names.extend([
-            b"".to_vec(),
-            b"foo".to_vec(),
-            b"Foo".to_vec(),
-            b"foo".to_vec(),
-        ]);
+        names.extend([b"".to_vec(), b"foo".to_vec(), b"Foo".to_vec(), b"foo".to_vec()]);
         let entries: Vec<_> = names
             .iter()
             .enumerate()
@@ -81,26 +66,14 @@ fn full_and_incremental_hash_records_match_scalar_wire_format() {
             .collect();
         let expected = scalar_stream(&entries);
         assert_eq!(hash_stream(&entries).unwrap(), expected);
-        assert_eq!(
-            GlobalsHash::parse(&expected).unwrap().encode().unwrap(),
-            expected
-        );
+        assert_eq!(GlobalsHash::parse(&expected).unwrap().encode().unwrap(), expected);
     }
     let empty = scalar_stream(&[]);
     assert_eq!(hash_stream(&[]).unwrap(), empty);
     assert_eq!(GlobalsHash::parse(&empty).unwrap().encode().unwrap(), empty);
-    assert!(
-        hash_stream(&[Entry {
-            name: b"bad",
-            offset: u32::MAX
-        }])
-        .is_err()
-    );
+    assert!(hash_stream(&[Entry { name: b"bad", offset: u32::MAX }]).is_err());
     // A valid one-based wire offset becomes u32::MAX - 1 in memory.
-    let mut invalid = scalar_stream(&[Entry {
-        name: b"bad",
-        offset: 0,
-    }]);
+    let mut invalid = scalar_stream(&[Entry { name: b"bad", offset: 0 }]);
     invalid[16..20].fill(0);
     assert!(GlobalsHash::parse(&invalid).is_err());
 }

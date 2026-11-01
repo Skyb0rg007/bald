@@ -77,19 +77,10 @@ pub fn refine_classes<D: Iterator<Item = usize>>(
             }
         }
     });
-    let mut offsets: Vec<usize> = counts
-        .into_par_iter()
-        .map(|count| count.into_inner() as usize)
-        .collect();
+    let mut offsets: Vec<usize> = counts.into_par_iter().map(|count| count.into_inner() as usize).collect();
     prefix_sums(&mut offsets);
-    let slots: Vec<AtomicU32> = (0..offsets[n])
-        .into_par_iter()
-        .map(|_| AtomicU32::new(0))
-        .collect();
-    let cursors: Vec<AtomicUsize> = offsets[..n]
-        .par_iter()
-        .map(|&offset| AtomicUsize::new(offset))
-        .collect();
+    let slots: Vec<AtomicU32> = (0..offsets[n]).into_par_iter().map(|_| AtomicU32::new(0)).collect();
+    let cursors: Vec<AtomicUsize> = offsets[..n].par_iter().map(|&offset| AtomicUsize::new(offset)).collect();
     active.par_iter().for_each(|&node| {
         for target in dependencies(node) {
             if live_target(target) {
@@ -115,25 +106,14 @@ pub fn refine_classes<D: Iterator<Item = usize>>(
     let mut next_active = Vec::new();
     // Only the classes whose members' targets the first pass changed can
     // split; the rest already agree with it.
-    let graph = Graph {
-        dependents: &dependents,
-        offsets: &offsets,
-    };
+    let graph = Graph { dependents: &dependents, offsets: &offsets };
     let mut active = Vec::new();
-    graph.schedule(
-        &first_changed,
-        &classes,
-        (&heads, &next_member),
-        &mut scheduled,
-        &mut active,
-    );
+    graph.schedule(&first_changed, &classes, (&heads, &next_member), &mut scheduled, &mut active);
     while !active.is_empty() {
         let (next, _) = partition(
             active.len(),
             |i| hash(active[i], &classes),
-            |a, b| {
-                classes[active[a]] == classes[active[b]] && equal(active[a], active[b], &classes)
-            },
+            |a, b| classes[active[a]] == classes[active[b]] && equal(active[a], active[b], &classes),
         );
         for &node in &active {
             heads[classes[node] as usize] = u32::MAX;
@@ -154,13 +134,7 @@ pub fn refine_classes<D: Iterator<Item = usize>>(
             next_member[node] = heads[class];
             heads[class] = node as u32;
         }
-        graph.schedule(
-            &changed,
-            &classes,
-            (&heads, &next_member),
-            &mut scheduled,
-            &mut next_active,
-        );
+        graph.schedule(&changed, &classes, (&heads, &next_member), &mut scheduled, &mut next_active);
         std::mem::swap(&mut active, &mut next_active);
     }
     classes
@@ -226,23 +200,16 @@ impl Graph<'_> {
         (heads, next_member): (&[u32], &[u32]),
         out: &mut Vec<usize>,
     ) {
-        let claimed: Vec<AtomicBool> = (0..classes.len())
-            .into_par_iter()
-            .map(|_| AtomicBool::new(false))
-            .collect();
+        let claimed: Vec<AtomicBool> = (0..classes.len()).into_par_iter().map(|_| AtomicBool::new(false)).collect();
         let shared: Vec<u32> = changed
             .par_iter()
-            .flat_map_iter(|&target| {
-                self.dependents[self.offsets[target]..self.offsets[target + 1]].iter()
-            })
+            .flat_map_iter(|&target| self.dependents[self.offsets[target]..self.offsets[target + 1]].iter())
             .filter_map(|&dependent| {
                 let class = classes[dependent as usize] as usize;
                 let head = heads[class];
                 let shared = head != u32::MAX && next_member[head as usize] != u32::MAX;
-                (shared
-                    && !claimed[class].load(Ordering::Relaxed)
-                    && !claimed[class].swap(true, Ordering::Relaxed))
-                .then_some(head)
+                (shared && !claimed[class].load(Ordering::Relaxed) && !claimed[class].swap(true, Ordering::Relaxed))
+                    .then_some(head)
             })
             .collect();
         *out = shared
@@ -263,10 +230,7 @@ impl Graph<'_> {
 /// so any other node naming a class marks it shared.
 fn shared_nodes(classes: &[u32]) -> (Vec<usize>, Vec<bool>) {
     let n = classes.len();
-    let shared: Vec<AtomicBool> = (0..n)
-        .into_par_iter()
-        .map(|_| AtomicBool::new(false))
-        .collect();
+    let shared: Vec<AtomicBool> = (0..n).into_par_iter().map(|_| AtomicBool::new(false)).collect();
     classes.par_iter().enumerate().for_each(|(node, &class)| {
         let class = class as usize;
         // Load first: a large class would otherwise contend on one line.
@@ -305,10 +269,7 @@ fn prefix_sums(values: &mut [usize]) {
             start
         })
         .collect();
-    values
-        .par_chunks_mut(CHUNK)
-        .zip(bases)
-        .for_each(|(chunk, base)| chunk.iter_mut().for_each(|value| *value += base));
+    values.par_chunks_mut(CHUNK).zip(bases).for_each(|(chunk, base)| chunk.iter_mut().for_each(|value| *value += base));
 }
 
 /// Partition at most u32::MAX nodes by exact equality, using hashes as buckets.
@@ -357,9 +318,7 @@ pub fn partition(
                 for &(hash, node) in &batch[shard] {
                     let head = heads.entry(hash).or_insert(usize::MAX);
                     let mut index = *head;
-                    while index != usize::MAX
-                        && !equal(node as usize, representatives[index].0 as usize)
-                    {
+                    while index != usize::MAX && !equal(node as usize, representatives[index].0 as usize) {
                         index = representatives[index].1;
                     }
                     let representative = if index != usize::MAX {
@@ -391,13 +350,7 @@ fn partition_serial(
     // Hashing code and relocation targets dominates large refinement rounds.
     // Comparisons and representative assignment stay in input order so hashes
     // remain only accelerators and the earliest equivalent section still wins.
-    let hashes = (n >= 1024).then(|| {
-        (0..n)
-            .into_par_iter()
-            .with_min_len(256)
-            .map(&hash)
-            .collect::<Vec<_>>()
-    });
+    let hashes = (n >= 1024).then(|| (0..n).into_par_iter().with_min_len(256).map(&hash).collect::<Vec<_>>());
     for i in 0..n {
         let value = hashes.as_ref().map_or_else(|| hash(i), |values| values[i]);
         let head = buckets.entry(value).or_insert(u32::MAX);
@@ -427,11 +380,7 @@ mod tests {
         equal: impl Fn(usize, usize, &[u32]) -> bool + Sync,
     ) -> Vec<u32> {
         loop {
-            let (next, _) = partition(
-                classes.len(),
-                |i| hash(i, &classes),
-                |a, b| equal(a, b, &classes),
-            );
+            let (next, _) = partition(classes.len(), |i| hash(i, &classes), |a, b| equal(a, b, &classes));
             if next == classes {
                 return classes;
             }
@@ -445,11 +394,8 @@ mod tests {
         let hash = |_: usize| 7;
         let equal = |a: usize, b: usize| a % 127 == b % 127;
         let expected = partition_serial(n, hash, equal);
-        let actual = rayon::ThreadPoolBuilder::new()
-            .num_threads(4)
-            .build()
-            .unwrap()
-            .install(|| partition(n, hash, equal));
+        let actual =
+            rayon::ThreadPoolBuilder::new().num_threads(4).build().unwrap().install(|| partition(n, hash, equal));
         assert_eq!(actual, expected);
         assert_eq!(actual.1, 127);
     }
@@ -473,10 +419,7 @@ mod tests {
                 }
                 reference = next;
             }
-            assert_eq!(
-                refine_classes(initial, |i| std::iter::once(targets[i]), |_, _| 0, equal),
-                reference
-            );
+            assert_eq!(refine_classes(initial, |i| std::iter::once(targets[i]), |_, _| 0, equal), reference);
         }
     }
 
@@ -489,14 +432,9 @@ mod tests {
         let equal = |a: usize, b: usize, classes: &[u32]| {
             classes[a] == classes[b] && classes[targets[a]] == classes[targets[b]]
         };
-        let hash = |i: usize, classes: &[u32]| {
-            u64::from(classes[i]) << 32 | u64::from(classes[targets[i]])
-        };
+        let hash = |i: usize, classes: &[u32]| u64::from(classes[i]) << 32 | u64::from(classes[targets[i]]);
         let reference = reference_fixpoint(initial.clone(), hash, equal);
-        assert_eq!(
-            refine_classes(initial, |i| std::iter::once(targets[i]), hash, equal),
-            reference
-        );
+        assert_eq!(refine_classes(initial, |i| std::iter::once(targets[i]), hash, equal), reference);
     }
 
     #[test]
@@ -505,31 +443,14 @@ mod tests {
         // unchanged in earlier rounds. A large disconnected class stays equal.
         let depth = 64;
         let n = 2 * depth + 512;
-        let dependencies: Vec<Vec<usize>> = (0..n)
-            .map(|i| {
-                if i < 2 * (depth - 1) {
-                    vec![i + 2, i + 2]
-                } else {
-                    vec![]
-                }
-            })
-            .collect();
-        let initial: Vec<u32> = (0..n)
-            .map(|i| {
-                if i < 2 * depth {
-                    (i / 2 * 2) as u32
-                } else {
-                    (2 * depth) as u32
-                }
-            })
-            .collect();
+        let dependencies: Vec<Vec<usize>> =
+            (0..n).map(|i| if i < 2 * (depth - 1) { vec![i + 2, i + 2] } else { vec![] }).collect();
+        let initial: Vec<u32> =
+            (0..n).map(|i| if i < 2 * depth { (i / 2 * 2) as u32 } else { (2 * depth) as u32 }).collect();
         let equal = |a: usize, b: usize, classes: &[u32]| {
             classes[a] == classes[b]
                 && (a == 2 * depth - 1) == (b == 2 * depth - 1)
-                && dependencies[a]
-                    .iter()
-                    .map(|&i| classes[i])
-                    .eq(dependencies[b].iter().map(|&i| classes[i]))
+                && dependencies[a].iter().map(|&i| classes[i]).eq(dependencies[b].iter().map(|&i| classes[i]))
         };
         let mut reference = initial.clone();
         let mut full_visits = 0;
@@ -558,31 +479,20 @@ mod tests {
     #[test]
     fn sharded_worklist_matches_full_graph_refinement() {
         for workers in [1, 4] {
-            rayon::ThreadPoolBuilder::new()
-                .num_threads(workers)
-                .build()
-                .unwrap()
-                .install(|| {
-                    let n = 20000;
-                    let targets: Vec<_> = (0..n).map(|i| (i * 37 + i / 128) % n).collect();
-                    let initial: Vec<_> = (0..n).map(|i| (i % 128) as u32).collect();
-                    let signature = |i: usize, classes: &[u32]| {
-                        (classes[i], classes[targets[i]], i.is_multiple_of(997))
-                    };
-                    let hash = |i: usize, classes: &[u32]| {
-                        let mut h = FxHasher::default();
-                        signature(i, classes).hash(&mut h);
-                        h.finish()
-                    };
-                    let equal = |a: usize, b: usize, classes: &[u32]| {
-                        signature(a, classes) == signature(b, classes)
-                    };
-                    let reference = reference_fixpoint(initial.clone(), hash, equal);
-                    assert_eq!(
-                        refine_classes(initial, |i| std::iter::once(targets[i]), hash, equal),
-                        reference
-                    );
-                });
+            rayon::ThreadPoolBuilder::new().num_threads(workers).build().unwrap().install(|| {
+                let n = 20000;
+                let targets: Vec<_> = (0..n).map(|i| (i * 37 + i / 128) % n).collect();
+                let initial: Vec<_> = (0..n).map(|i| (i % 128) as u32).collect();
+                let signature = |i: usize, classes: &[u32]| (classes[i], classes[targets[i]], i.is_multiple_of(997));
+                let hash = |i: usize, classes: &[u32]| {
+                    let mut h = FxHasher::default();
+                    signature(i, classes).hash(&mut h);
+                    h.finish()
+                };
+                let equal = |a: usize, b: usize, classes: &[u32]| signature(a, classes) == signature(b, classes);
+                let reference = reference_fixpoint(initial.clone(), hash, equal);
+                assert_eq!(refine_classes(initial, |i| std::iter::once(targets[i]), hash, equal), reference);
+            });
         }
     }
 

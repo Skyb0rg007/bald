@@ -20,10 +20,7 @@ use bald_section_class::is_pinned;
 /// Reconstruct the sweep bitmap for a cached GC precompute. Cache misses build
 /// the same bitmap in their existing section walk, so only cache hits pay this
 /// pass (and avoid serially repeating it after resolution).
-fn collectable_sections<'link>(
-    arena: &mut LinkArena<'_, 'link>,
-    obj: &ObjectFile<'link>,
-) -> &'link [u64] {
+fn collectable_sections<'link>(arena: &mut LinkArena<'_, 'link>, obj: &ObjectFile<'link>) -> &'link [u64] {
     // SAFETY: one u64 covers 64 entries of the already-valid section slice.
     let out = unsafe { arena.slice_zeroed_trusted_len::<u64>(obj.sections.len().div_ceil(64)) };
     for (si, shdr) in obj.sections.iter().enumerate() {
@@ -42,11 +39,7 @@ fn collectable_sections<'link>(
 
 fn group_companions(obj: &ObjectFile<'_>, collectable: &mut [u64]) {
     for group in obj.comdat_groups {
-        if group
-            .members
-            .iter()
-            .any(|m| obj.sec_class[m.index()].alloc())
-        {
+        if group.members.iter().any(|m| obj.sec_class[m.index()].alloc()) {
             for member in group.members {
                 if !obj.sec_class[member.index()].alloc() {
                     collectable[member.index() / 64] |= 1u64 << (member.index() % 64);
@@ -57,10 +50,7 @@ fn group_companions(obj: &ObjectFile<'_>, collectable: &mut [u64]) {
 }
 
 /// Explicit KEEP roots; GNU ordinary metadata also roots allocated targets.
-pub fn script_keep_roots(
-    files: &[FileRef],
-    sc: &bald_script_sections::Sections,
-) -> Vec<InputSectionId> {
+pub fn script_keep_roots(files: &[FileRef], sc: &bald_script_sections::Sections) -> Vec<InputSectionId> {
     use bald_script_sections::{Command, Place};
     if !sc.has_keep() {
         return Vec::new();
@@ -72,9 +62,7 @@ pub fn script_keep_roots(
     let keeps_section = |obj: &FileRef, shdr: &bald_elf_abi::Shdr| {
         let (file, name) = (obj.origin.source(obj.name), obj.section_name(shdr));
         match sc.place(file, name, shdr.sh_flags) {
-            Some(Place::Into { keep, .. }) => {
-                keep || keeps.iter().any(|s| s.matches(file, name, shdr.sh_flags))
-            }
+            Some(Place::Into { keep, .. }) => keep || keeps.iter().any(|s| s.matches(file, name, shdr.sh_flags)),
             None => keeps.iter().any(|s| s.matches(file, name, shdr.sh_flags)),
             Some(Place::Discard) => false,
         }
@@ -83,20 +71,15 @@ pub fn script_keep_roots(
         .par_iter()
         .enumerate()
         .flat_map_iter(|(fi, obj)| {
-            obj.sections
-                .iter()
-                .enumerate()
-                .filter_map(move |(si, shdr)| {
-                    ((shdr.sh_flags & SHF_ALLOC != 0
-                        || !sc.lld
-                            && obj.name_flags.gc_metadata()
-                            && obj.sec_class[si].named()
-                            && obj
-                                .name_flags
-                                .gc_metadata_section(obj.section_name(shdr), shdr.sh_type))
-                        && keeps_section(obj, shdr))
-                    .then_some(InputSectionId::from_usize_unchecked(fi, si))
-                })
+            obj.sections.iter().enumerate().filter_map(move |(si, shdr)| {
+                ((shdr.sh_flags & SHF_ALLOC != 0
+                    || !sc.lld
+                        && obj.name_flags.gc_metadata()
+                        && obj.sec_class[si].named()
+                        && obj.name_flags.gc_metadata_section(obj.section_name(shdr), shdr.sh_type))
+                    && keeps_section(obj, shdr))
+                .then_some(InputSectionId::from_usize_unchecked(fi, si))
+            })
         })
         .collect()
 }
@@ -157,9 +140,7 @@ pub struct GcPipeline<'link> {
 
 impl<'link> GcPipeline<'link> {
     pub fn new(n: usize) -> Self {
-        Self {
-            slots: (0..n).map(|_| std::sync::OnceLock::new()).collect(),
-        }
+        Self { slots: (0..n).map(|_| std::sync::OnceLock::new()).collect() }
     }
 
     pub fn fill(
@@ -169,8 +150,7 @@ impl<'link> GcPipeline<'link> {
         idx: usize,
         obj: &'link ObjectFile<'link>,
     ) {
-        self.slots[idx]
-            .get_or_init(|| precompute(storage, cache_session, std::slice::from_ref(&obj)).ok());
+        self.slots[idx].get_or_init(|| precompute(storage, cache_session, std::slice::from_ref(&obj)).ok());
     }
 }
 
@@ -194,11 +174,7 @@ pub struct FdeGroup {
 impl FdeGroup {
     #[inline]
     fn new(file: FileId, start: usize, end: usize) -> Self {
-        Self {
-            file,
-            start: FdeId::from_usize_unchecked(start),
-            end: FdeId::from_usize_unchecked(end),
-        }
+        Self { file, start: FdeId::from_usize_unchecked(start), end: FdeId::from_usize_unchecked(end) }
     }
 
     #[inline]
@@ -277,10 +253,7 @@ struct EdgeWriter<'a> {
 
 impl<'a> EdgeWriter<'a> {
     fn new(edges: &'a mut [GcEdge]) -> Self {
-        Self {
-            edges,
-            initialized: 0,
-        }
+        Self { edges, initialized: 0 }
     }
 
     #[inline]
@@ -381,12 +354,7 @@ impl<'a> DenseRanks<'a> {
         // SAFETY: the coupled slices cover the same symbol table and every
         // caller validates `symbol` against that table before constructing an
         // edge or asking for an FDE target.
-        unsafe {
-            (
-                *self.rank.get_unchecked(word),
-                *self.referenced.get_unchecked(word),
-            )
-        }
+        unsafe { (*self.rank.get_unchecked(word), *self.referenced.get_unchecked(word)) }
     }
 
     #[inline]
@@ -399,10 +367,7 @@ impl<'a> DenseRanks<'a> {
 
 impl EdgeFilter {
     fn new() -> Self {
-        Self {
-            keys: [std::mem::MaybeUninit::uninit(); 32],
-            valid: [false; 32],
-        }
+        Self { keys: [std::mem::MaybeUninit::uninit(); 32], valid: [false; 32] }
     }
 
     #[inline]
@@ -471,11 +436,7 @@ unsafe fn rank_and_renumber_popcnt(referenced: &[u64], rank: &mut [u32], edges: 
 /// section, or `None` when S+A is not even an unsigned input offset.
 #[inline]
 fn merge_offset(sym: &Sym, addend: i64) -> Option<MergeOffset> {
-    let off = if sym.sym_type() == STT_SECTION {
-        sym.st_value as i128 + addend as i128
-    } else {
-        sym.st_value as i128
-    };
+    let off = if sym.sym_type() == STT_SECTION { sym.st_value as i128 + addend as i128 } else { sym.st_value as i128 };
     MergeOffset::from_relocation(off)
 }
 
@@ -509,27 +470,26 @@ pub fn precompute<'link>(
         collectable: &'link [u64],
         merge_refs: Vec<MergeRef>,
     }
-    let decode =
-        |arena: &mut LinkArena<'_, 'link>, obj: &ObjectFile<'link>| -> Option<FilePre<'link>> {
-            let blob = gcpre(cache_session.read(), obj.name)?;
-            let p = GcPreParts::decode(blob, obj.sections.len(), obj.symbols.len().div_ceil(64))?;
-            // The cache file is input, not a soundness boundary. Validate the
-            // indices later consumed through GC's invariant-backed hot paths.
-            if p.pinned.iter().any(|&s| s as usize >= obj.sections.len()) {
-                return None;
-            }
-            let edges = GcFileEdges::validated(gc_edges(p.edges), p.offsets, obj.sections.len())?;
-            let merge_refs = extract_merge_refs(edges.edges(), edges.offsets());
-            Some(FilePre {
-                edges,
-                referenced: p.referenced,
-                rank: p.rank,
-                fdes: p.fdes,
-                pinned: p.pinned,
-                collectable: collectable_sections(arena, obj),
-                merge_refs,
-            })
-        };
+    let decode = |arena: &mut LinkArena<'_, 'link>, obj: &ObjectFile<'link>| -> Option<FilePre<'link>> {
+        let blob = gcpre(cache_session.read(), obj.name)?;
+        let p = GcPreParts::decode(blob, obj.sections.len(), obj.symbols.len().div_ceil(64))?;
+        // The cache file is input, not a soundness boundary. Validate the
+        // indices later consumed through GC's invariant-backed hot paths.
+        if p.pinned.iter().any(|&s| s as usize >= obj.sections.len()) {
+            return None;
+        }
+        let edges = GcFileEdges::validated(gc_edges(p.edges), p.offsets, obj.sections.len())?;
+        let merge_refs = extract_merge_refs(edges.edges(), edges.offsets());
+        Some(FilePre {
+            edges,
+            referenced: p.referenced,
+            rank: p.rank,
+            fdes: p.fdes,
+            pinned: p.pinned,
+            collectable: collectable_sections(arena, obj),
+            merge_refs,
+        })
+    };
     let record = |obj: &ObjectFile<'link>, fp: &FilePre<'link>, hit: bool| {
         record_gcpre(
             cache_session,
@@ -556,8 +516,7 @@ pub fn precompute<'link>(
             // and symbol slices; the extra offset sentinel is much smaller
             // than one section header.
             let offsets = unsafe { arena.slice_zeroed_trusted_len::<u32>(nsec + 1) };
-            let referenced =
-                unsafe { arena.slice_zeroed_trusted_len::<u64>(obj.symbols.len().div_ceil(64)) };
+            let referenced = unsafe { arena.slice_zeroed_trusted_len::<u64>(obj.symbols.len().div_ceil(64)) };
             let total = obj.alloc_rela_count;
             // SAFETY: the parser derives this aggregate from disjoint Rela
             // slices in one already-valid input buffer; GcEdge is smaller.
@@ -576,21 +535,19 @@ pub fn precompute<'link>(
                     offset_writer.begin_section(edge_writer.len());
                     // Compact flags skip unneeded metadata before decoding names.
                     if !obj.sec_class[si].gc_source()
-                        && !(obj.may_have_link_order
-                            && obj.sections[si].sh_flags & bald_elf_types::SHF_LINK_ORDER != 0)
+                        && !(obj.may_have_link_order && obj.sections[si].sh_flags & bald_elf_types::SHF_LINK_ORDER != 0)
                     {
                         continue;
                     }
                     // The parse records these name facts for GC links, so
                     // most sections' headers and names stay unread here.
                     let class = obj.sec_class[si];
-                    let (pinned_name, is_eh_frame, is_sframe) =
-                        class.gc_name().unwrap_or_else(|| {
-                            let shdr = &obj.sections[si];
-                            let name = obj.section_name(shdr);
-                            let eh = name == b".eh_frame" || name.starts_with(b".eh_frame.");
-                            (is_pinned(name, shdr), eh, name == b".sframe")
-                        });
+                    let (pinned_name, is_eh_frame, is_sframe) = class.gc_name().unwrap_or_else(|| {
+                        let shdr = &obj.sections[si];
+                        let name = obj.section_name(shdr);
+                        let eh = name == b".eh_frame" || name.starts_with(b".eh_frame.");
+                        (is_pinned(name, shdr), eh, name == b".sframe")
+                    });
                     if pinned_name {
                         pinned.push(si as u32);
                     }
@@ -662,17 +619,12 @@ pub fn precompute<'link>(
                                 break;
                             }
                             let below = |cursor: &mut usize, bound: usize| {
-                                while *cursor < relas.len()
-                                    && (relas.at(*cursor).r_offset as usize) < bound
-                                {
+                                while *cursor < relas.len() && (relas.at(*cursor).r_offset as usize) < bound {
                                     *cursor += 1;
                                 }
                                 *cursor
                             };
-                            let (lo, hi) = (
-                                below(&mut cursor, record.offset()),
-                                below(&mut cursor, record.end()),
-                            );
+                            let (lo, hi) = (below(&mut cursor, record.offset()), below(&mut cursor, record.end()));
                             if record.is_cie() {
                                 // A CIE. Its only relocation is the personality
                                 // routine, reached through a `DW.ref.*` pointer in
@@ -842,19 +794,14 @@ pub fn precompute<'link>(
         }
         const FDE_GROUP: usize = 4096;
         let nfde = file_fdes.len();
-        validate_fde_capacity(nfde)
-            .with_context(|| format!("{}: FDE count exceeds u32", files[fi].name))?;
+        validate_fde_capacity(nfde).with_context(|| format!("{}: FDE count exceeds u32", files[fi].name))?;
         pre.fdes.push(file_fdes);
         for start in (0..nfde).step_by(FDE_GROUP) {
-            pre.fde_groups.push(FdeGroup::new(
-                FileId::from_usize_unchecked(fi),
-                start,
-                (start + FDE_GROUP).min(nfde),
-            ));
+            pre.fde_groups.push(FdeGroup::new(FileId::from_usize_unchecked(fi), start, (start + FDE_GROUP).min(nfde)));
         }
-        pre.pinned.extend(fp.pinned.iter().map(|&si| {
-            InputSectionId::new(FileId::from_usize_unchecked(fi), SectionId::from_u32(si))
-        }));
+        pre.pinned.extend(
+            fp.pinned.iter().map(|&si| InputSectionId::new(FileId::from_usize_unchecked(fi), SectionId::from_u32(si))),
+        );
         pre.collectable.push(fp.collectable);
         pre.merge_refs.push(fp.merge_refs);
     }
@@ -975,10 +922,7 @@ mod tests {
 
     #[test]
     fn oversized_merge_offset_has_an_explicit_marker() {
-        assert_eq!(
-            MergeOffset::from_relocation(i128::from(u32::MAX) + 1),
-            Some(MergeOffset::OVERFLOW)
-        );
+        assert_eq!(MergeOffset::from_relocation(i128::from(u32::MAX) + 1), Some(MergeOffset::OVERFLOW));
         assert_eq!(MergeOffset::from_relocation(-1), None);
     }
     #[test]
@@ -989,9 +933,7 @@ mod tests {
         edges.push(GcEdge::local(SectionId::from_u32(7)));
         rank_and_renumber(&referenced, &mut rank, &mut edges);
         for (s, edge) in edges[..256].iter().enumerate() {
-            let expected = (0..s)
-                .filter(|&bit| referenced[bit / 64] >> (bit % 64) & 1 != 0)
-                .count();
+            let expected = (0..s).filter(|&bit| referenced[bit / 64] >> (bit % 64) & 1 != 0).count();
             assert_eq!(edge.global_index(), Some(expected));
         }
         assert_eq!(rank[4], referenced.iter().map(|w| w.count_ones()).sum());

@@ -21,25 +21,15 @@ pub fn expand<'link>(
     (source_path, position): (&Path, usize),
 ) -> Result<RawGroup<'link>> {
     let storage = input_context.storage();
-    let archive::ExpandedArchive {
-        members,
-        member_bytes,
-    } = archive::parse_archive_at_path_with_stats(
-        input_context,
-        path,
-        source_path,
-        data,
-        thin,
-        position,
-    )?;
+    let archive::ExpandedArchive { members, member_bytes } =
+        archive::parse_archive_at_path_with_stats(input_context, path, source_path, data, thin, position)?;
     let min_len = bald_performance_policy::extraction::PRODUCTION.archive_expansion_min_len(
         thin,
         members.len(),
         data.len(),
         rayon::current_num_threads,
     );
-    let archive_name_len =
-        u32::try_from(path.len()).map_err(|e| int_context(e, "archive path length overflow"))?;
+    let archive_name_len = u32::try_from(path.len()).map_err(|e| int_context(e, "archive path length overflow"))?;
     let rlib = path.ends_with(".rlib");
     members
         .into_par_iter()
@@ -47,11 +37,7 @@ pub fn expand<'link>(
         .map(|member| {
             let nonrel = member.data.starts_with(b"\x7fELF")
                 && member.data.get(16..18).is_some_and(|kind| {
-                    if member.data[5] == bald_elf_types::ELFDATA2MSB {
-                        kind != [0, 1]
-                    } else {
-                        kind != [1, 0]
-                    }
+                    if member.data[5] == bald_elf_types::ELFDATA2MSB { kind != [0, 1] } else { kind != [1, 0] }
                 });
             if nonrel {
                 anyhow::ensure!(
@@ -60,56 +46,35 @@ pub fn expand<'link>(
                     member.name
                 );
                 if !input_context.lld()
-                    && matches!(
-                        crate::kind::detect_kind(member.data),
-                        crate::kind::Kind::SharedObject
-                    )
+                    && matches!(crate::kind::detect_kind(member.data), crate::kind::Kind::SharedObject)
                 {
                     let fallback = archive::lto::parts(member.name, path.len())
                         .map(|(_, name, _)| name)
-                        .or_else(|| {
-                            member
-                                .name
-                                .strip_prefix(path)?
-                                .strip_prefix('(')?
-                                .strip_suffix(')')
-                        })
+                        .or_else(|| member.name.strip_prefix(path)?.strip_prefix('(')?.strip_suffix(')'))
                         .unwrap_or(member.name);
                     let data = storage.with_arena(|arena| arena.aligned_copy(member.data));
-                    let RawGroup::One(RawInput::Dso(mut dso), _) =
-                        bald_input_shared::expand_shared_object(
-                            input_context,
-                            (member.name, None),
-                            Some(fallback.as_bytes()),
-                            (!whole_archive, copy_needed),
-                            data,
-                            false,
-                            (rank, true),
-                        )?
+                    let RawGroup::One(RawInput::Dso(mut dso), _) = bald_input_shared::expand_shared_object(
+                        input_context,
+                        (member.name, None),
+                        Some(fallback.as_bytes()),
+                        (!whole_archive, copy_needed),
+                        data,
+                        false,
+                        (rank, true),
+                    )?
                     else {
                         unreachable!("shared expansion returns one DSO")
                     };
                     dso.archive_mode = Some(static_mode);
                     return Ok(RawInput::Dso(dso));
                 }
-                eprintln!(
-                    "bald: warning: archive member '{}' is neither ET_REL nor LLVM bitcode",
-                    member.name
-                );
+                eprintln!("bald: warning: archive member '{}' is neither ET_REL nor LLVM bitcode", member.name);
             }
             if whole_archive && !nonrel {
                 let recorder = cache::CacheRecorder::disabled();
-                return eager_unit(
-                    storage,
-                    recorder,
-                    member.name,
-                    member.data,
-                    None,
-                    (archive_name_len, rank),
-                );
+                return eager_unit(storage, recorder, member.name, member.data, None, (archive_name_len, rank));
             }
-            let foreign =
-                nonrel || (!member.data.starts_with(b"\x7fELF") && !is_bitcode(member.data));
+            let foreign = nonrel || (!member.data.starts_with(b"\x7fELF") && !is_bitcode(member.data));
             if foreign || (rlib && member.name.ends_with("(lib.rmeta)")) {
                 return Ok(RawInput::Member(storage.with_arena(|arena| unsafe {
                     arena.boxed_borrowed(MemberUnit {
@@ -128,12 +93,8 @@ pub fn expand<'link>(
             let unit = lazy_unit(storage, member.name, member.data, (archive_name_len, rank))?;
             if grouped {
                 match &unit {
-                    RawInput::Member(unit) => unit
-                        .grouped
-                        .store(true, std::sync::atomic::Ordering::Relaxed),
-                    RawInput::Lto(unit) => unit
-                        .grouped
-                        .store(true, std::sync::atomic::Ordering::Relaxed),
+                    RawInput::Member(unit) => unit.grouped.store(true, std::sync::atomic::Ordering::Relaxed),
+                    RawInput::Lto(unit) => unit.grouped.store(true, std::sync::atomic::Ordering::Relaxed),
                     RawInput::Object(_) | RawInput::Dso(_) => {}
                 }
             }

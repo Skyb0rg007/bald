@@ -2,8 +2,8 @@
 
 use bald_test_support_macho::image::{last_segment_end, le32};
 use bald_test_support_macho::macho::{
-    ARM64, Md, Sdk, assert_success, can_execute_macho, exit_code, fixups_text, have_tools,
-    llvm_tool, native_sdk, objdump, objdump_d, run,
+    ARM64, Md, Sdk, assert_success, can_execute_macho, exit_code, fixups_text, have_tools, llvm_tool, native_sdk,
+    objdump, objdump_d, run,
 };
 use std::{
     path::{Path, PathBuf},
@@ -12,29 +12,17 @@ use std::{
 
 /// The linker-optimization hints clang recorded in `object`.
 fn link_opt_hints(object: &Path) -> String {
-    let hints = llvm_tool("llvm-objdump")
-        .args(["--macho", "--link-opt-hints"])
-        .arg(object)
-        .output()
-        .unwrap();
+    let hints = llvm_tool("llvm-objdump").args(["--macho", "--link-opt-hints"]).arg(object).output().unwrap();
     assert!(hints.status.success(), "llvm-objdump could not read LOHs");
     String::from_utf8_lossy(&hints.stdout).into_owned()
 }
 
 /// Link `objects` with and without `-ignore_optimization_hints`, and check
 /// both programs return 42 where the host runs them. Returns (optimized, unoptimized).
-fn link_with_and_without_hints(
-    t: &Md,
-    sdk: &Sdk,
-    prefix: &str,
-    objects: &[&Path],
-) -> (PathBuf, PathBuf) {
+fn link_with_and_without_hints(t: &Md, sdk: &Sdk, prefix: &str, objects: &[&Path]) -> (PathBuf, PathBuf) {
     let optimized = t.link_to_ok(&format!("{prefix}optimized"), objects, &sdk.libs());
-    let unoptimized = t.link_to_ok(
-        &format!("{prefix}unoptimized"),
-        objects,
-        &sdk.with(&["-ignore_optimization_hints"]),
-    );
+    let unoptimized =
+        t.link_to_ok(&format!("{prefix}unoptimized"), objects, &sdk.with(&["-ignore_optimization_hints"]));
     if can_execute_macho() {
         for executable in [&optimized, &unoptimized] {
             assert_eq!(exit_code(executable), Some(42));
@@ -97,10 +85,7 @@ int main(void) { return give_answer() + fake_state; }
     let exe = t.link_ok(&[&main_o], &["-L", &dir, "-lfake"]);
 
     let text = objdump(&["--macho", "--all-headers"], &exe);
-    assert!(
-        text.contains("/usr/lib/libfake.dylib"),
-        "LC_LOAD_DYLIB must carry the stub's install-name:\n{text}"
-    );
+    assert!(text.contains("/usr/lib/libfake.dylib"), "LC_LOAD_DYLIB must carry the stub's install-name:\n{text}");
     let btext = fixups_text(&exe);
     assert!(btext.contains("_give_answer"), "missing bind:\n{btext}");
     assert!(btext.contains("_fake_state"), "missing bind:\n{btext}");
@@ -128,11 +113,7 @@ int main(void){
 "#,
     );
     let exe = t.link_ok(&[&o], &sdk.libs());
-    assert_eq!(
-        exit_code(&exe),
-        Some(6),
-        "linked program returned the wrong value"
-    );
+    assert_eq!(exit_code(&exe), Some(6), "linked program returned the wrong value");
 }
 
 #[test]
@@ -163,10 +144,7 @@ int main(void) { return *addr() + load() - 40; }
     let (optimized, unoptimized) = link_with_and_without_hints(&t, &sdk, "", &[&object]);
 
     let optimized_disasm = objdump_d(&optimized);
-    assert!(
-        optimized_disasm.contains("\tadr\tx0"),
-        "AdrpAdd was not relaxed to ADR:\n{optimized_disasm}"
-    );
+    assert!(optimized_disasm.contains("\tadr\tx0"), "AdrpAdd was not relaxed to ADR:\n{optimized_disasm}");
     assert_eq!(
         optimized_disasm.matches("\tadrp\t").count(),
         0,
@@ -228,16 +206,12 @@ int main(void) {
     );
 
     let hints = link_opt_hints(&uses_object);
-    if !hints.contains("AdrpLdrGotLdr")
-        || !hints.contains("AdrpLdrGotStr")
-        || !hints.contains("AdrpLdrGot")
-    {
+    if !hints.contains("AdrpLdrGotLdr") || !hints.contains("AdrpLdrGotStr") || !hints.contains("AdrpLdrGot") {
         eprintln!("skipping: clang did not emit the expected GOT LOHs\n{hints}");
         return;
     }
 
-    let (optimized, unoptimized) =
-        link_with_and_without_hints(&t, &sdk, "got-", &[&uses_object, &main_object]);
+    let (optimized, unoptimized) = link_with_and_without_hints(&t, &sdk, "got-", &[&uses_object, &main_object]);
 
     let optimized_disasm = objdump_d(&optimized);
     assert_eq!(
@@ -249,10 +223,7 @@ int main(void) {
         optimized_disasm.matches("\tadr\t").count() >= 4,
         "local GOT references were not relaxed to direct ADRs:\n{optimized_disasm}"
     );
-    assert!(
-        optimized_disasm.matches("\tnop").count() >= 6,
-        "local GOT loads were not removed:\n{optimized_disasm}"
-    );
+    assert!(optimized_disasm.matches("\tnop").count() >= 6, "local GOT loads were not removed:\n{optimized_disasm}");
 
     let unoptimized_disasm = objdump_d(&unoptimized);
     assert!(
@@ -291,10 +262,7 @@ _absval = 0x1234
 ",
         &[],
     );
-    for (name, extra) in [
-        ("absolute.out", &[][..]),
-        ("absolute.dylib", &["-dylib"][..]),
-    ] {
+    for (name, extra) in [("absolute.out", &[][..]), ("absolute.dylib", &["-dylib"][..])] {
         let image = t.link_to_ok(name, &[&object], &sdk.with(extra));
         let disasm = objdump_d(&image);
         assert!(
@@ -385,8 +353,7 @@ int main(void) {
         assert!(hints.contains(name), "missing {name} hint:\n{hints}");
     }
 
-    let (optimized, unoptimized) =
-        link_with_and_without_hints(&t, &sdk, "remaining-", &[&object, &main_object]);
+    let (optimized, unoptimized) = link_with_and_without_hints(&t, &sdk, "remaining-", &[&object, &main_object]);
 
     let optimized_disasm = objdump_d(&optimized);
     assert_eq!(
@@ -429,21 +396,13 @@ fn macho_output_is_executable_without_chmod() {
 
     let exe = t.link_ok(&[&o], &sdk.libs());
     let mode = std::fs::metadata(&exe).unwrap().permissions().mode();
-    assert_eq!(
-        mode & 0o111,
-        0o111,
-        "output is not executable (mode {mode:o})"
-    );
+    assert_eq!(mode & 0o111, 0o111, "output is not executable (mode {mode:o})");
     assert_eq!(exit_code(&exe), Some(3));
 
     std::fs::set_permissions(&exe, std::fs::Permissions::from_mode(0o644)).unwrap();
     let exe2 = t.link_ok(&[&o], &sdk.libs());
     let mode2 = std::fs::metadata(&exe2).unwrap().permissions().mode();
-    assert_eq!(
-        mode2 & 0o111,
-        0o111,
-        "relink left it non-executable (mode {mode2:o})"
-    );
+    assert_eq!(mode2 & 0o111, 0o111, "relink left it non-executable (mode {mode2:o})");
     assert_eq!(exit_code(&exe2), Some(3));
 }
 
@@ -468,11 +427,7 @@ fn macho_image_ends_at_the_signature_and_codesign_validates() {
         data.len()
     );
 
-    let cs = Command::new("codesign")
-        .args(["-vvv"])
-        .arg(&exe)
-        .output()
-        .unwrap();
+    let cs = Command::new("codesign").args(["-vvv"]).arg(&exe).output().unwrap();
     assert_success(&cs, "codesign rejected the image");
 }
 
@@ -499,11 +454,7 @@ int main(){
         return;
     };
     let exe = t.link_ok(&[&obj], &["-lSystem", "-lc++", "-L", sdk.lib_dir()]);
-    assert_eq!(
-        exit_code(&exe),
-        Some(8),
-        "exception did not unwind correctly (99 = not caught, signal = bad tables)"
-    );
+    assert_eq!(exit_code(&exe), Some(8), "exception did not unwind correctly (99 = not caught, signal = bad tables)");
 }
 
 /// A bald-linked dylib is loadable by dyld, and its symbols call.
@@ -513,15 +464,9 @@ fn dylib_is_dlopenable_and_its_symbols_call() {
         return;
     };
     let t = Md::new();
-    let libo = t.cc(
-        "lib.c",
-        "int twice(int x){ return x * 2; }\nint base = 20;\n",
-    );
-    let dylib = t.link_to_ok(
-        "libtwice.dylib",
-        &[&libo],
-        &sdk.with(&["-dylib", "-install_name", "@rpath/libtwice.dylib"]),
-    );
+    let libo = t.cc("lib.c", "int twice(int x){ return x * 2; }\nint base = 20;\n");
+    let dylib =
+        t.link_to_ok("libtwice.dylib", &[&libo], &sdk.with(&["-dylib", "-install_name", "@rpath/libtwice.dylib"]));
 
     // Declared, not #included: `cc` passes no -isysroot.
     let host = t.cc(
@@ -543,12 +488,7 @@ int main(int argc, char** argv){
     let exe = t.link_ok(&[&host], &sdk.libs());
 
     let run = Command::new(&exe).arg(&dylib).output().unwrap();
-    assert_eq!(
-        run.status.code(),
-        Some(11),
-        "dyld could not use the dylib: {}",
-        String::from_utf8_lossy(&run.stderr)
-    );
+    assert_eq!(run.status.code(), Some(11), "dyld could not use the dylib: {}", String::from_utf8_lossy(&run.stderr));
 }
 
 /// dyld coalesces weak definitions across images: a dylib's own references
@@ -570,11 +510,8 @@ fn weak_definitions_coalesce_between_a_dylib_and_its_executable() {
          int use(void){ return w + wf() + *pw; }\n",
         &["-O2"],
     );
-    let dylib = t.link_to_ok(
-        "libweak.dylib",
-        &[&libo],
-        &sdk.with(&["-dylib", "-install_name", "@rpath/libweak.dylib"]),
-    );
+    let dylib =
+        t.link_to_ok("libweak.dylib", &[&libo], &sdk.with(&["-dylib", "-install_name", "@rpath/libweak.dylib"]));
     let dir = dylib.parent().unwrap().to_str().unwrap().to_owned();
     // Strong and weak executable definitions both win over the dylib's; the
     // default (1 + 2 + 1 = 4) means nothing was coalesced.
@@ -609,35 +546,21 @@ fn a_strong_dylib_export_beats_an_earlier_weak_one() {
         return;
     };
     let t = Md::new();
-    let weak = t.cc(
-        "weakdef.c",
-        "__attribute__((weak)) int w = 1;\n__attribute__((weak)) int f(void){ return 10; }\n",
-    );
+    let weak = t.cc("weakdef.c", "__attribute__((weak)) int w = 1;\n__attribute__((weak)) int f(void){ return 10; }\n");
     let strong = t.cc("strongdef.c", "int w = 3;\nint f(void){ return 30; }\n");
     let link_lib = |name: &str, object: &Path| {
-        t.link_to_ok(
-            name,
-            &[object],
-            &sdk.with(&["-dylib", "-install_name", &format!("@rpath/{name}")]),
-        )
+        t.link_to_ok(name, &[object], &sdk.with(&["-dylib", "-install_name", &format!("@rpath/{name}")]))
     };
     let libweak = link_lib("libweakdef.dylib", &weak);
     let libstrong = link_lib("libstrongdef.dylib", &strong);
     let dir = libweak.parent().unwrap().to_str().unwrap().to_owned();
-    let main = t.cc(
-        "usemain.c",
-        "extern int w; int f(void);\nint main(void){ return w + f(); }\n",
-    );
+    let main = t.cc("usemain.c", "extern int w; int f(void);\nint main(void){ return w + f(); }\n");
     // Weak dylib first, then strong, and the reverse: both reach 3 + 30.
     for order in [[&libweak, &libstrong], [&libstrong, &libweak]] {
         let mut inputs: Vec<&Path> = vec![&main];
         inputs.extend(order.iter().map(|lib| lib.as_path()));
         let exe = t.link_ok(&inputs, &sdk.with(&["-rpath", &dir]));
-        assert_eq!(
-            exit_code(&exe),
-            Some(33),
-            "executable did not resolve to the strong definition"
-        );
+        assert_eq!(exit_code(&exe), Some(33), "executable did not resolve to the strong definition");
     }
 }
 
@@ -674,15 +597,8 @@ int main(){
     ) else {
         return;
     };
-    let exe = t.link_ok(
-        &[&obj],
-        &["-lSystem", "-lc++", "-lc++abi", "-L", sdk.lib_dir()],
-    );
-    assert_eq!(
-        exit_code(&exe),
-        Some(51),
-        "wrong result: a local vtable or typeinfo did not go through its GOT slot"
-    );
+    let exe = t.link_ok(&[&obj], &["-lSystem", "-lc++", "-lc++abi", "-L", sdk.lib_dir()]);
+    assert_eq!(exit_code(&exe), Some(51), "wrong result: a local vtable or typeinfo did not go through its GOT slot");
 }
 
 /// Every local GOT slot is marked INDIRECT_SYMBOL_LOCAL and rebased; the
@@ -700,10 +616,7 @@ fn local_got_slots_are_marked_local_and_rebased() {
     ) else {
         return;
     };
-    let exe = t.link_ok(
-        &[&obj],
-        &["-lSystem", "-lc++", "-lc++abi", "-L", sdk.lib_dir()],
-    );
+    let exe = t.link_ok(&[&obj], &["-lSystem", "-lc++", "-lc++abi", "-L", sdk.lib_dir()]);
 
     let ind = objdump(&["--macho", "--indirect-symbols"], &exe);
     let locals: Vec<&str> = ind.lines().filter(|l| l.contains("LOCAL")).collect();
@@ -712,20 +625,11 @@ fn local_got_slots_are_marked_local_and_rebased() {
     // The two dumps pad addresses differently, so compare numerically.
     let hex = |s: &str| u64::from_str_radix(s.trim().trim_start_matches("0x"), 16).ok();
     let rebases = fixups_text(&exe);
-    let rebased: Vec<u64> = rebases
-        .lines()
-        .filter_map(|l| {
-            l.split_whitespace()
-                .find(|t| t.starts_with("0x"))
-                .and_then(hex)
-        })
-        .collect();
+    let rebased: Vec<u64> =
+        rebases.lines().filter_map(|l| l.split_whitespace().find(|t| t.starts_with("0x")).and_then(hex)).collect();
     for l in &locals {
         let addr = hex(l.split_whitespace().next().unwrap()).expect("slot address");
-        assert!(
-            rebased.contains(&addr),
-            "local GOT slot {addr:#x} is not rebased:\n{rebases}"
-        );
+        assert!(rebased.contains(&addr), "local GOT slot {addr:#x} is not rebased:\n{rebases}");
     }
 }
 
@@ -761,19 +665,10 @@ int main(void){
     );
     let exe = t.link_ok(&[&o], &sdk.libs());
     let result = run(&exe);
-    assert_eq!(
-        result.status.code(),
-        Some(4),
-        "thread-locals wrong: {}",
-        String::from_utf8_lossy(&result.stderr)
-    );
+    assert_eq!(result.status.code(), Some(4), "thread-locals wrong: {}", String::from_utf8_lossy(&result.stderr));
 
     let flags = le32(&std::fs::read(&exe).unwrap(), 24);
-    assert_ne!(
-        flags & 0x0080_0000,
-        0,
-        "MH_HAS_TLV_DESCRIPTORS not set (flags {flags:#x})"
-    );
+    assert_ne!(flags & 0x0080_0000, 0, "MH_HAS_TLV_DESCRIPTORS not set (flags {flags:#x})");
 }
 
 /// The x86-64 backend's output runs, under Rosetta.
@@ -782,32 +677,17 @@ fn x86_64_executable_runs() {
     let Some(sdk) = native_sdk() else {
         return;
     };
-    let rosetta = Command::new("arch")
-        .args(["-x86_64", "/usr/bin/true"])
-        .status()
-        .map(|s| s.success())
-        .unwrap_or(false);
+    let rosetta =
+        Command::new("arch").args(["-x86_64", "/usr/bin/true"]).status().map(|s| s.success()).unwrap_or(false);
     if !rosetta {
         eprintln!("skipping: no Rosetta to execute x86-64");
         return;
     }
     let t = Md::new();
-    let h = t.cc_for(
-        "x86_64-apple-macos11",
-        "h.c",
-        "int helper(int x){ return x * 7; }",
-    );
-    let m = t.cc_for(
-        "x86_64-apple-macos11",
-        "m.c",
-        "extern int helper(int); int main(void){ return helper(6); }",
-    );
+    let h = t.cc_for("x86_64-apple-macos11", "h.c", "int helper(int x){ return x * 7; }");
+    let m = t.cc_for("x86_64-apple-macos11", "m.c", "extern int helper(int); int main(void){ return helper(6); }");
     let exe = t.link_ok(&[&m, &h], &sdk.libs());
-    assert_eq!(
-        exit_code(&exe),
-        Some(42),
-        "x86-64 output computed the wrong value"
-    );
+    assert_eq!(exit_code(&exe), Some(42), "x86-64 output computed the wrong value");
 }
 
 /// An x86-64 store of an immediate to a RIP-relative symbol carries a
@@ -820,11 +700,8 @@ fn x86_64_rip_relative_stores_with_immediates_hit_their_symbols() {
     let Some(sdk) = native_sdk() else {
         return;
     };
-    let rosetta = Command::new("arch")
-        .args(["-x86_64", "/usr/bin/true"])
-        .status()
-        .map(|s| s.success())
-        .unwrap_or(false);
+    let rosetta =
+        Command::new("arch").args(["-x86_64", "/usr/bin/true"]).status().map(|s| s.success()).unwrap_or(false);
     if !rosetta {
         eprintln!("skipping: no Rosetta to execute x86-64");
         return;
@@ -864,11 +741,7 @@ fn x86_64_rip_relative_stores_with_immediates_hit_their_symbols() {
     );
     let exe = t.link_ok(&[&c, &s], &sdk.libs());
     // 3 + 5 + 7 + 11 + 13 + 17 + 2 (lim) + (9 + 4 + 2)
-    assert_eq!(
-        exit_code(&exe),
-        Some(73),
-        "RIP-relative store with an immediate missed its symbol"
-    );
+    assert_eq!(exit_code(&exe), Some(73), "RIP-relative store with an immediate missed its symbol");
 }
 
 /// Linking the same inputs twice produces the same bytes. Same file name in
@@ -880,14 +753,8 @@ fn macho_links_are_deterministic() {
         return;
     }
     let t = Md::new();
-    let a = t.cc(
-        "da.c",
-        "extern int q(int); int p(int x){ return q(x) + 1; } int v = 7;",
-    );
-    let b = t.cc(
-        "db.c",
-        "int q(int x){ return x * 3; } const char s[] = \"payload\";",
-    );
+    let a = t.cc("da.c", "extern int q(int); int p(int x){ return q(x) + 1; } int v = 7;");
+    let b = t.cc("db.c", "int q(int x){ return x * 3; } const char s[] = \"payload\";");
     std::fs::create_dir_all(t.path("d1")).unwrap();
     std::fs::create_dir_all(t.path("d2")).unwrap();
 
@@ -895,9 +762,5 @@ fn macho_links_are_deterministic() {
         let out = t.link_to_ok(name, &[&a, &b], &["-e", "p", "-static"]);
         std::fs::read(out).unwrap()
     };
-    assert_eq!(
-        link("d1/out"),
-        link("d2/out"),
-        "two identical links produced different bytes"
-    );
+    assert_eq!(link("d1/out"), link("d2/out"), "two identical links produced different bytes");
 }

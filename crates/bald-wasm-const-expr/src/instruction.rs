@@ -17,21 +17,11 @@ pub(super) trait Sink {
 fn reference(reader: &mut Reader<'_>, kind: u8) -> Result<Reference> {
     let start = reader.pos;
     let index = reader.u32()?;
-    Ok(Reference {
-        start,
-        end: reader.pos,
-        kind,
-        index,
-        signed: false,
-    })
+    Ok(Reference { start, end: reader.pos, kind, index, signed: false })
 }
 
 #[inline]
-pub(super) fn read<const GLOBAL: bool>(
-    reader: &mut Reader<'_>,
-    passive: bool,
-    sink: &mut impl Sink,
-) -> Result<()> {
+pub(super) fn read<const GLOBAL: bool>(reader: &mut Reader<'_>, passive: bool, sink: &mut impl Sink) -> Result<()> {
     loop {
         let opcode = reader.byte()?;
         ensure!(
@@ -46,10 +36,7 @@ pub(super) fn read<const GLOBAL: bool>(
             0x43 => sink.bytes(reader.take(4)?),
             0x44 => sink.bytes(reader.take(8)?),
             0xfd if !GLOBAL => {
-                ensure!(
-                    reader.u32()? == 12,
-                    "unsupported element constant instruction"
-                );
+                ensure!(reader.u32()? == 12, "unsupported element constant instruction");
                 sink.u32(12);
                 sink.bytes(reader.take(16)?);
             }
@@ -60,24 +47,14 @@ pub(super) fn read<const GLOBAL: bool>(
                     let heap = reader.i33()?;
                     // A negative s33 spelled in five bytes is read as its low
                     // 32 bits, a type index, so the type-index checks apply.
-                    if reader.pos - start == 5 && heap < 0 {
-                        i64::from(heap as u32)
-                    } else {
-                        heap
-                    }
+                    if reader.pos - start == 5 && heap < 0 { i64::from(heap as u32) } else { heap }
                 } else {
                     bald_wasm_value_types::read_heap(reader)?
                 };
                 if heap < 0 {
                     sink.i64(heap);
                 } else {
-                    sink.reference(Reference {
-                        start,
-                        end: reader.pos,
-                        kind: 6,
-                        index: heap as u32,
-                        signed: true,
-                    });
+                    sink.reference(Reference { start, end: reader.pos, kind: 6, index: heap as u32, signed: true });
                 }
             }
             0xfb => {

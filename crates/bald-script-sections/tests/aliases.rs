@@ -18,10 +18,7 @@ fn alias_search_preserves_byte_identity_and_first_duplicate() {
     ]);
     let sections = sections(aliases);
     for index in 0..128 {
-        assert_eq!(
-            sections.region_of(format!("a{index}").as_bytes()),
-            format!("r{index}").as_bytes()
-        );
+        assert_eq!(sections.region_of(format!("a{index}").as_bytes()), format!("r{index}").as_bytes());
     }
     assert_eq!(sections.region_of(b"a\xff"), b"raw");
     assert_eq!(sections.region_of(b"a\xef\xbf\xbd"), b"a\xef\xbf\xbd");
@@ -35,13 +32,6 @@ fn alias_search_preserves_byte_identity_and_first_duplicate() {
 #[test]
 fn empty_aliases_and_eight_hop_cycle_bound_are_retained() {
     assert_eq!(sections(vec![]).region_of(b"ram"), b"ram");
-    let aliases = (0..10)
-        .map(|index| {
-            (
-                format!("a{index}").into(),
-                format!("a{}", (index + 1) % 10).into(),
-            )
-        })
-        .collect();
+    let aliases = (0..10).map(|index| (format!("a{index}").into(), format!("a{}", (index + 1) % 10).into())).collect();
     assert_eq!(sections(aliases).region_of(b"a0"), b"a8");
 }

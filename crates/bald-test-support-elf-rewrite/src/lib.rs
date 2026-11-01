@@ -2,17 +2,9 @@
 //! relocation retyping for assembler-made fixtures.
 use bald_binary_read::endian::Endian;
 use bald_elf_section_table::{format::Format, write_shdr};
-use bald_elf_types::{
-    SHF_ALLOC, SHF_EXECINSTR, SHT_NULL, SHT_PROGBITS, SHT_REL, SHT_RELA, SHT_STRTAB, SHT_SYMTAB,
-};
+use bald_elf_types::{SHF_ALLOC, SHF_EXECINSTR, SHT_NULL, SHT_PROGBITS, SHT_REL, SHT_RELA, SHT_STRTAB, SHT_SYMTAB};
 
-pub fn fixture(
-    is64: bool,
-    endian: Endian,
-    rela: bool,
-    relocations: usize,
-    debug_size: usize,
-) -> Vec<u8> {
+pub fn fixture(is64: bool, endian: Endian, rela: bool, relocations: usize, debug_size: usize) -> Vec<u8> {
     let format = Format { endian, is64 };
     let word = format.word_size();
     let symbol_size = if is64 { 24 } else { 16 };
@@ -22,8 +14,7 @@ pub fn fixture(
         let start = i * symbol_size;
         let (info, section) = if is64 { (4, 6) } else { (12, 14) };
         symbols[start + info] = 3; // STT_SECTION, local.
-        symbols[start + section..start + section + 2]
-            .copy_from_slice(&endian.bytes16(if i % 2 == 0 { 1 } else { 2 }));
+        symbols[start + section..start + section + 2].copy_from_slice(&endian.bytes16(if i % 2 == 0 { 1 } else { 2 }));
     }
     let mut relocs = Vec::with_capacity(relocations * entry_size);
     for i in 0..relocations {
@@ -34,15 +25,8 @@ pub fn fixture(
             format.append_word(&mut relocs, 0).unwrap();
         }
     }
-    let names = [
-        "",
-        ".text",
-        ".debug_info",
-        ".symtab",
-        ".strtab",
-        if rela { ".rela.text" } else { ".rel.text" },
-        ".shstrtab",
-    ];
+    let names =
+        ["", ".text", ".debug_info", ".symtab", ".strtab", if rela { ".rela.text" } else { ".rel.text" }, ".shstrtab"];
     let mut name_offsets = Vec::new();
     let mut strings = Vec::new();
     for name in names {
@@ -59,15 +43,7 @@ pub fn fixture(
             state as u8
         })
         .collect();
-    let bodies = [
-        vec![],
-        vec![0x90; 16],
-        debug,
-        symbols,
-        vec![0],
-        relocs,
-        strings,
-    ];
+    let bodies = [vec![], vec![0x90; 16], debug, symbols, vec![0], relocs, strings];
     let mut out = vec![0; format.ehdr_size()];
     out[..4].copy_from_slice(b"\x7fELF");
     out[4] = if is64 { 2 } else { 1 };
@@ -102,14 +78,7 @@ pub fn fixture(
             1 => (SHT_PROGBITS, SHF_ALLOC | SHF_EXECINSTR, 0, 0, 4, 0),
             2 => (SHT_PROGBITS, 0, 0, 0, 1, 0),
             3 => (SHT_SYMTAB, 0, 4, 513, word as u64, symbol_size as u64),
-            5 => (
-                if rela { SHT_RELA } else { SHT_REL },
-                0,
-                3,
-                1,
-                word as u64,
-                entry_size as u64,
-            ),
+            5 => (if rela { SHT_RELA } else { SHT_REL }, 0, 3, 1, word as u64, entry_size as u64),
             _ => (SHT_STRTAB, 0, 0, 0, 1, 0),
         };
         write_shdr(
@@ -128,9 +97,7 @@ pub fn fixture(
         )
         .unwrap();
     }
-    format
-        .patch_header(&mut out, shoff, bodies.len() as u16, 6)
-        .unwrap();
+    format.patch_header(&mut out, shoff, bodies.len() as u16, 6).unwrap();
     out
 }
 
@@ -178,16 +145,8 @@ pub fn retype_relocations(object: &std::path::Path, map: &[(u32, u32)]) {
             if let Some(n) = map.iter().position(|&(from, _)| from == rtype) {
                 let to = map[n].1;
                 assert!(width == 4 || to < 256, "ELF32 type {to} does not fit");
-                let new = if little {
-                    to.to_le_bytes()
-                } else {
-                    to.to_be_bytes()
-                };
-                let new = if little {
-                    &new[..width]
-                } else {
-                    &new[4 - width..]
-                };
+                let new = if little { to.to_le_bytes() } else { to.to_be_bytes() };
+                let new = if little { &new[..width] } else { &new[4 - width..] };
                 bytes[at..at + width].copy_from_slice(new);
                 rewritten[n] += 1;
             }

@@ -22,12 +22,7 @@ impl Compact {
     }
     #[inline]
     fn decode(self) -> Reloc {
-        Reloc {
-            offset: self.offset as usize,
-            index: self.index,
-            addend: i64::from(self.addend),
-            kind: self.kind,
-        }
+        Reloc { offset: self.offset as usize, index: self.index, addend: i64::from(self.addend), kind: self.kind }
     }
 }
 
@@ -74,12 +69,10 @@ impl Relocations {
     /// Each relocation of `kind`: its position and index, in order.
     pub(crate) fn each_of_kind(&self, kind: u8, mut f: impl FnMut(usize, u32)) {
         match &self.0 {
-            Storage::Compact(v) => (v.iter().enumerate())
-                .filter(|(_, r)| r.kind == kind)
-                .for_each(|(i, r)| f(i, r.index)),
-            Storage::Wide(v) => (v.iter().enumerate())
-                .filter(|(_, r)| r.kind == kind)
-                .for_each(|(i, r)| f(i, r.index)),
+            Storage::Compact(v) => {
+                (v.iter().enumerate()).filter(|(_, r)| r.kind == kind).for_each(|(i, r)| f(i, r.index))
+            }
+            Storage::Wide(v) => (v.iter().enumerate()).filter(|(_, r)| r.kind == kind).for_each(|(i, r)| f(i, r.index)),
         }
     }
     #[inline]
@@ -103,12 +96,7 @@ impl Representation for Narrow {
     type Record = Compact;
     #[inline]
     fn encode(kind: u8, offset: u32, index: u32, addend: i64) -> Option<Compact> {
-        Some(Compact {
-            kind,
-            offset,
-            index,
-            addend: addend.try_into().ok()?,
-        })
+        Some(Compact { kind, offset, index, addend: addend.try_into().ok()? })
     }
     fn finish(records: Vec<Compact>) -> Relocations {
         Relocations(Storage::Compact(records))
@@ -118,12 +106,7 @@ impl Representation for Wide {
     type Record = Reloc;
     #[inline]
     fn encode(kind: u8, offset: u32, index: u32, addend: i64) -> Option<Reloc> {
-        Some(Reloc {
-            kind,
-            offset: offset as usize,
-            index,
-            addend,
-        })
+        Some(Reloc { kind, offset: offset as usize, index, addend })
     }
     fn finish(records: Vec<Reloc>) -> Relocations {
         Relocations(Storage::Wide(records))
@@ -192,51 +175,23 @@ mod tests {
         assert_eq!(std::mem::size_of::<Compact>(), 16);
         let mut actual = Relocations::default();
         let mut expected = Vec::new();
-        for (i, addend) in [0, i32::MIN as i64, i32::MAX as i64, i64::MIN, i64::MAX, -1]
-            .into_iter()
-            .enumerate()
-        {
-            let r = Reloc {
-                kind: i as u8,
-                offset: u32::MAX as usize - i,
-                index: u32::MAX - i as u32,
-                addend,
-            };
+        for (i, addend) in [0, i32::MIN as i64, i32::MAX as i64, i64::MIN, i64::MAX, -1].into_iter().enumerate() {
+            let r = Reloc { kind: i as u8, offset: u32::MAX as usize - i, index: u32::MAX - i as u32, addend };
             actual.push(r.clone());
             expected.push(r);
             assert_eq!(matches!(actual.0, Storage::Compact(_)), i < 3);
             for kind in 0..6 {
                 let mut indices = Vec::new();
-                actual
-                    .slice(0..actual.len())
-                    .each_of_kind(kind, |index| indices.push(index));
-                assert_eq!(
-                    indices,
-                    expected
-                        .iter()
-                        .filter(|r| r.kind == kind)
-                        .map(|r| r.index)
-                        .collect::<Vec<_>>()
-                );
+                actual.slice(0..actual.len()).each_of_kind(kind, |index| indices.push(index));
+                assert_eq!(indices, expected.iter().filter(|r| r.kind == kind).map(|r| r.index).collect::<Vec<_>>());
             }
             for (a, e) in actual.slice(0..actual.len()).into_iter().zip(&expected) {
-                assert_eq!(
-                    (a.kind, a.offset, a.index, a.addend),
-                    (e.kind, e.offset, e.index, e.addend)
-                );
+                assert_eq!((a.kind, a.offset, a.index, a.addend), (e.kind, e.offset, e.index, e.addend));
             }
         }
         if usize::BITS > 32 {
-            actual.push(Reloc {
-                kind: 0,
-                offset: u32::MAX as usize + 1,
-                index: 0,
-                addend: 0,
-            });
-            assert_eq!(
-                actual.slice(6..7).into_iter().next().unwrap().offset,
-                u32::MAX as usize + 1
-            );
+            actual.push(Reloc { kind: 0, offset: u32::MAX as usize + 1, index: 0, addend: 0 });
+            assert_eq!(actual.slice(6..7).into_iter().next().unwrap().offset, u32::MAX as usize + 1);
         }
     }
 }

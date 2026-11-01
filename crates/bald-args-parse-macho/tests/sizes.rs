@@ -8,11 +8,7 @@ fn parse(option: &str, value: &str) -> anyhow::Result<MachoArgs> {
     bald_args_parse_macho::handle(
         option,
         &mut [value].into_iter(),
-        bald_args_parse_macho::State {
-            common: &mut common,
-            elf_link: &mut elf_link,
-            macho: &mut macho,
-        },
+        bald_args_parse_macho::State { common: &mut common, elf_link: &mut elf_link, macho: &mut macho },
     )?;
     Ok(macho)
 }
@@ -33,11 +29,7 @@ fn header_and_pagezero_sizes_preserve_signed_hexadecimal_bit_patterns() {
         ] {
             let args = parse(option, value).unwrap();
             assert_eq!(
-                if option == "-headerpad" {
-                    args.headerpad
-                } else {
-                    args.pagezero_size
-                },
+                if option == "-headerpad" { args.headerpad } else { args.pagezero_size },
                 Some(expected),
                 "{option} {value}"
             );
@@ -67,9 +59,6 @@ fn header_and_pagezero_sizes_preserve_signed_hexadecimal_bit_patterns() {
 #[test]
 fn stack_size_preserves_its_separate_unsigned_policy() {
     assert_eq!(parse("-stack_size", "+10").unwrap().stack_size, Some(16));
-    assert_eq!(
-        parse("-stack_size", "ffffffffffffffff").unwrap().stack_size,
-        Some(u64::MAX)
-    );
+    assert_eq!(parse("-stack_size", "ffffffffffffffff").unwrap().stack_size, Some(u64::MAX));
     assert!(parse("-stack_size", "-0").is_err());
 }

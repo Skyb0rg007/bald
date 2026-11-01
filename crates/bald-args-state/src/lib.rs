@@ -1,7 +1,7 @@
 use bald_args_common::{IcfArg, Input, InputKind};
 use bald_args_elf::{
-    Bsymbolic, BuildId, ContentOptions, DebugCompress, HashStyle, Magic, OrphanHandling,
-    SectionOrder, UndefAction, Unresolved, ZFlags,
+    Bsymbolic, BuildId, ContentOptions, DebugCompress, HashStyle, Magic, OrphanHandling, SectionOrder, UndefAction,
+    Unresolved, ZFlags,
 };
 use bald_args_elf_formats::Memtag;
 use bald_args_macho::MachoArgs;
@@ -49,10 +49,7 @@ pub struct InputScope<'state, 'arg> {
     stack: &'state mut Vec<SavedInputState>,
 }
 impl<'state, 'arg> InputScope<'state, 'arg> {
-    pub fn new(
-        input: &'state mut InputState<'arg>,
-        stack: &'state mut Vec<SavedInputState>,
-    ) -> Self {
+    pub fn new(input: &'state mut InputState<'arg>, stack: &'state mut Vec<SavedInputState>) -> Self {
         Self { input, stack }
     }
     pub fn push_state(&mut self) {
@@ -180,22 +177,16 @@ impl<'arg> InputState<'arg> {
             link_static: self.link_static,
             binary: self.binary_format,
             lazy: self.lazy_objects,
-            group: if self.in_group || self.lazy_objects {
-                self.groups
-            } else {
-                0
-            },
+            group: if self.in_group || self.lazy_objects { self.groups } else { 0 },
         }
     }
     #[inline]
     pub fn push_file(&mut self, path: &'arg str) {
-        self.inputs
-            .push(self.input(InputKind::File(path.into()), true));
+        self.inputs.push(self.input(InputKind::File(path.into()), true));
     }
     pub fn push_transported_file(&mut self, path: &str) -> anyhow::Result<bool> {
         if let Some(path) = self.native_argv.file(path).map_err(anyhow::Error::msg)? {
-            self.inputs
-                .push(self.input(InputKind::NativeFile(path), true));
+            self.inputs.push(self.input(InputKind::NativeFile(path), true));
             return Ok(true);
         }
         Ok(false)
@@ -338,8 +329,7 @@ impl ElfLinkState {
             return;
         }
         if let Some(previous) = self.plugin.replace(path) {
-            self.plugins
-                .push((previous, std::mem::take(&mut self.plugin_opts)));
+            self.plugins.push((previous, std::mem::take(&mut self.plugin_opts)));
         }
     }
     pub fn push_plugin_option(&mut self, option: String, lld: bool) {
@@ -357,10 +347,7 @@ impl ElfLinkState {
     /// GNU and LLD both apply command-line order.
     pub fn set_unresolved(&mut self, mode: Unresolved) {
         self.unresolved = mode;
-        if matches!(
-            mode,
-            Unresolved::IgnoreAll | Unresolved::IgnoreInObjectFiles
-        ) {
+        if matches!(mode, Unresolved::IgnoreAll | Unresolved::IgnoreInObjectFiles) {
             self.z.no_undefined = false;
         }
         self.allow_shlib_undefined = mode.ignores_shared_libs();
@@ -371,12 +358,8 @@ impl ElfLinkState {
     /// replacing that half of an earlier `--unresolved-symbols=MODE`.
     pub fn set_no_undefined(&mut self) {
         self.z.no_undefined = true;
-        if matches!(
-            self.unresolved,
-            Unresolved::IgnoreAll | Unresolved::IgnoreInObjectFiles
-        ) {
-            self.unresolved =
-                Unresolved::ReportAll.with_shlib_undefined(self.allow_shlib_undefined);
+        if matches!(self.unresolved, Unresolved::IgnoreAll | Unresolved::IgnoreInObjectFiles) {
+            self.unresolved = Unresolved::ReportAll.with_shlib_undefined(self.allow_shlib_undefined);
         }
     }
 
@@ -393,16 +376,9 @@ impl ElfLinkState {
     /// -z defs is a policy too. An explicit --no-allow-shlib-undefined still
     /// has shared libraries' references reported.
     pub fn keep_shared_unresolved(&mut self, common: &CommonState) {
-        if common.shared_seen
-            && !common.shared
-            && self.unresolved == Unresolved::Default
-            && !self.z.no_undefined
-        {
-            self.unresolved = if self.report_shlib_undefined {
-                Unresolved::IgnoreInObjectFiles
-            } else {
-                Unresolved::IgnoreAll
-            };
+        if common.shared_seen && !common.shared && self.unresolved == Unresolved::Default && !self.z.no_undefined {
+            self.unresolved =
+                if self.report_shlib_undefined { Unresolved::IgnoreInObjectFiles } else { Unresolved::IgnoreAll };
         }
     }
 }
@@ -425,12 +401,7 @@ impl ParseState<'_> {
             if !path.is_dir() {
                 return;
             }
-            let mut name = self
-                .common
-                .output
-                .file_name()
-                .unwrap_or_default()
-                .to_os_string();
+            let mut name = self.common.output.file_name().unwrap_or_default().to_os_string();
             name.push(".map");
             path.push(name);
         }
@@ -464,9 +435,7 @@ impl ParseState<'_> {
 
     pub fn finish_options(&mut self) -> Result<(), &'static str> {
         self.macho.finish_syslibroots();
-        self.diagnostics
-            .warn_textrel
-            .get_or_insert(!self.common.lld && self.elf_link.z.flags.notext != Some(true));
+        self.diagnostics.warn_textrel.get_or_insert(!self.common.lld && self.elf_link.z.flags.notext != Some(true));
         if self.common.lld && self.common.shared && self.elf_layout.pie {
             return Err("-shared and -pie may not be used together");
         }
@@ -484,21 +453,13 @@ impl ParseState<'_> {
 
 impl ElfLayoutState {
     pub fn set_section_start(&mut self, request: (String, u64), short: bool, lld: bool) {
-        if lld
-            && let Some(index) = [".text", ".data", ".bss"]
-                .iter()
-                .position(|&s| s == request.0)
-        {
+        if lld && let Some(index) = [".text", ".data", ".bss"].iter().position(|&s| s == request.0) {
             if !short && self.section_start_short[index] {
                 return;
             }
             self.section_start_short[index] |= short;
         }
-        if let Some(existing) = self
-            .section_start
-            .iter_mut()
-            .find(|(name, _)| *name == request.0)
-        {
+        if let Some(existing) = self.section_start.iter_mut().find(|(name, _)| *name == request.0) {
             existing.1 = request.1;
         } else {
             self.section_start.push(request);
@@ -626,9 +587,7 @@ impl ParseState<'_> {
                 }
             }
             self.common.entry_from_script = true;
-        } else if !self.common.lld
-            && (self.script.script_sections.as_ref()).is_some_and(|sc| sc.insert().is_none())
-        {
+        } else if !self.common.lld && (self.script.script_sections.as_ref()).is_some_and(|sc| sc.insert().is_none()) {
             self.common.entry = String::from("start");
         }
     }
@@ -649,10 +608,7 @@ impl ParseState<'_> {
         }
         if let Some(event) = first {
             let big = self.optimization.big_endian;
-            let text = event
-                .format
-                .selected_text(big)
-                .map_err(|error| error.into_anyhow())?;
+            let text = event.format.selected_text(big).map_err(|error| error.into_anyhow())?;
             raw = RawFormat::from_name(text);
             *targets = match raw {
                 Some(_) => Vec::new(),
@@ -930,11 +886,7 @@ impl Default for OptimizationState {
             optimize_bb_jumps: false,
             fix_cortex_a53_843419: false,
             fix_cortex_a53_843419_adr: false,
-            arm: bald_args_elf::ArmOptions {
-                merge_exidx: true,
-                fix_arm1176: true,
-                ..Default::default()
-            },
+            arm: bald_args_elf::ArmOptions { merge_exidx: true, fix_arm1176: true, ..Default::default() },
             fix_cortex_a53_835769: false,
             big_endian: None,
             arm_be8: None,

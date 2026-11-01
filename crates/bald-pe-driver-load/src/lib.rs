@@ -20,8 +20,8 @@ use bald_pe_driver_paths::{DefaultLibraryCache, load_unique_inputs, next_pe_defa
 use bald_pe_driver_types::LinkRequest;
 use bald_pe_driver_types::{LoadedInputs, is_gui_subsystem, subsystem_id};
 use bald_pe_extract_types::{
-    COMPACT_INPUT_ARENA_BLOCK, COMPACT_INPUT_ARENA_MIN_FILES, CompletedExtraction, ExportRoots,
-    ExtractionCache, MemberRewrite,
+    COMPACT_INPUT_ARENA_BLOCK, COMPACT_INPUT_ARENA_MIN_FILES, CompletedExtraction, ExportRoots, ExtractionCache,
+    MemberRewrite,
 };
 use bald_pe_write_plan::{SUBSYSTEM_CONSOLE, SUBSYSTEM_GUI};
 use std::sync::Arc;
@@ -59,11 +59,7 @@ pub fn load<'link>(
             library_file_machine(&input_context.resolve(path))
         });
         if let Some(machine) = machine {
-            bald_pe_driver_paths::retarget_sysroot(
-                &mut search_dirs,
-                &pe_args.provisional_sysroot_dirs,
-                machine,
-            );
+            bald_pe_driver_paths::retarget_sysroot(&mut search_dirs, &pe_args.provisional_sysroot_dirs, machine);
         }
     }
     if pe_args.lld_link
@@ -74,8 +70,7 @@ pub fn load<'link>(
         search_dirs.extend(bald_input_file_name::split_paths(&lib, b';'));
     }
     let lib_dirs = search_dirs.as_slice();
-    let overlay =
-        bald_pe_driver_paths::overlay::read(input_context, pe_args.vfs_overlay.as_deref())?;
+    let overlay = bald_pe_driver_paths::overlay::read(input_context, pe_args.vfs_overlay.as_deref())?;
     if pe_args.print_search_paths {
         let mut listing = String::from("Library search paths:\n  (cwd)\n");
         for dir in lib_dirs {
@@ -109,8 +104,7 @@ pub fn load<'link>(
     } else {
         "mainCRTStartup"
     };
-    let mut defaulted_entry =
-        !request.entry_explicit && (requested_entry == "_start" || requested_entry == "start");
+    let mut defaulted_entry = !request.entry_explicit && (requested_entry == "_start" || requested_entry == "start");
     let mut requested_entry = requested_entry.to_owned();
     let mut directive_entries = rustc_hash::FxHashSet::default();
     let mut settings;
@@ -133,11 +127,8 @@ pub fn load<'link>(
                     InputKind::NativeFile(path) => path.clone(),
                     InputKind::Lib(_) | InputKind::Framework(_) => unreachable!(),
                 };
-                let is_file = |p: &std::path::Path| {
-                    bald_input_probe::is_file(input_context.cache_recorder(), p)
-                };
-                let obj = (pe_args.lld_link || request.ld_lld)
-                    && !path.as_os_str().as_encoded_bytes().contains(&b'.');
+                let is_file = |p: &std::path::Path| bald_input_probe::is_file(input_context.cache_recorder(), p);
+                let obj = (pe_args.lld_link || request.ld_lld) && !path.as_os_str().as_encoded_bytes().contains(&b'.');
                 if overlay.is_none()
                     && (!(pe_args.lld_link || request.ld_lld) || !path.is_absolute())
                     && (pe_args.lld_link
@@ -219,20 +210,16 @@ pub fn load<'link>(
                     for cand in &candidates {
                         let p = d.join(cand);
                         let p = match &overlay {
-                            Some(overlay) => overlay.resolve(&p, |path| {
-                                bald_input_probe::exists(input_context.cache_recorder(), path)
-                            }),
+                            Some(overlay) => overlay
+                                .resolve(&p, |path| bald_input_probe::exists(input_context.cache_recorder(), path)),
                             None => p,
                         };
                         if bald_input_probe::exists(input_context.cache_recorder(), &p) {
                             if machine.is_some_and(|machine| {
-                                library_file_machine(&input_context.resolve(&p))
-                                    .is_some_and(|found| found != machine)
+                                library_file_machine(&input_context.resolve(&p)).is_some_and(|found| found != machine)
                             }) {
-                                warnings.push(format!(
-                                    "skipping incompatible {} when searching for -l{name}",
-                                    p.display()
-                                ));
+                                warnings
+                                    .push(format!("skipping incompatible {} when searching for -l{name}", p.display()));
                                 continue;
                             }
                             return Some(p);
@@ -248,26 +235,15 @@ pub fn load<'link>(
             }
         }
     }
-    let compact_arena = (paths.len() >= COMPACT_INPUT_ARENA_MIN_FILES
-        && rayon::current_num_threads() > 1)
-        .then(|| {
-            CompactArena::install_current_pool_with_block(
-                input_context.storage(),
-                COMPACT_INPUT_ARENA_BLOCK,
-            )
-        })
+    let compact_arena = (paths.len() >= COMPACT_INPUT_ARENA_MIN_FILES && rayon::current_num_threads() > 1)
+        .then(|| CompactArena::install_current_pool_with_block(input_context.storage(), COMPACT_INPUT_ARENA_BLOCK))
         .flatten();
     if pe_args.pdb.is_some() {
         input_context.read_medium_windows_inputs();
     }
     timer.phase("pe-inputs");
     if input_context.cache_recorder().is_enabled() {
-        for path in pe_args
-            .manifest_inputs
-            .iter()
-            .chain(&pe_args.stub)
-            .chain(&pe_args.section_layout)
-        {
+        for path in pe_args.manifest_inputs.iter().chain(&pe_args.stub).chain(&pe_args.section_layout) {
             mmap_input(input_context, path)?;
         }
         // A `/PDBSTREAM` or `/NATVIS` file that cannot be read is skipped with a warning.
@@ -283,23 +259,11 @@ pub fn load<'link>(
         Default::default()
     };
     let implicit_assignments = if !pe_args.lld_link && !request.ld_lld {
-        bald_pe_driver_paths::scripts::expand(
-            &mut paths,
-            &mut datas,
-            &mut modes,
-            lib_dirs,
-            input_context,
-        )?
+        bald_pe_driver_paths::scripts::expand(&mut paths, &mut datas, &mut modes, lib_dirs, input_context)?
     } else {
         Vec::new()
     };
-    bald_pe_driver_paths::binary::prepare(
-        &paths,
-        &mut datas,
-        &modes,
-        pe_args.machine,
-        input_context,
-    )?;
+    bald_pe_driver_paths::binary::prepare(&paths, &mut datas, &modes, pe_args.machine, input_context)?;
     let mut object_paths = Vec::with_capacity(paths.len());
     let mut object_datas = Vec::with_capacity(datas.len());
     let mut object_modes = Vec::with_capacity(datas.len());
@@ -363,14 +327,9 @@ pub fn load<'link>(
     }
     if let Some(definition) = module_definition.as_ref().filter(|d| !d.imports.is_empty()) {
         let machine = (pe_args.machine)
-            .or_else(|| {
-                object_datas
-                    .iter()
-                    .find_map(|data| library_data_machine(data))
-            })
+            .or_else(|| object_datas.iter().find_map(|data| library_data_machine(data)))
             .unwrap_or(bald_coff_types::IMAGE_FILE_MACHINE_AMD64);
-        for (name, archive) in bald_pe_dll_import::definition_imports(machine, &definition.imports)?
-        {
+        for (name, archive) in bald_pe_dll_import::definition_imports(machine, &definition.imports)? {
             object_paths.push(format!("<IMPORTS {name}>").into());
             object_datas.push(input_context.storage().retain(archive).as_slice());
             object_modes.push(InputMode::default());
@@ -383,50 +342,24 @@ pub fn load<'link>(
             (bald_coff::is_coff(data) || coff_archive::is_archive(data))
                 && library_data_machine(data) == Some(bald_coff_types::IMAGE_FILE_MACHINE_I386)
         });
-    let gnu_underscore =
-        !pe_args.lld_link && !request.ld_lld && pe_args.leading_underscore == Some(true);
+    let gnu_underscore = !pe_args.lld_link && !request.ld_lld && pe_args.leading_underscore == Some(true);
     let prefix = i386 || gnu_underscore;
     if gnu_underscore && !i386 && defaulted_entry && !pe_args.no_entry {
         entry.insert(0, '_');
     }
     if i386 && !pe_args.no_entry {
-        entry = i386_entry(
-            &entry,
-            defaulted_entry,
-            dll,
-            msvc_entries,
-            pe_args.lld_link,
-            request.ld_lld,
-        );
+        entry = i386_entry(&entry, defaulted_entry, dll, msvc_entries, pe_args.lld_link, request.ld_lld);
     }
-    let scan_groups = paths
-        .iter()
-        .cloned()
-        .zip(object_modes.iter().map(|m| m.group))
-        .collect();
+    let scan_groups = paths.iter().cloned().zip(object_modes.iter().map(|m| m.group)).collect();
     let mut archive_origins = Default::default();
-    let (mut lazy, mut whole_imports) = inputs::expand_whole_archives(
-        &mut paths,
-        &mut datas,
-        object_modes,
-        &mut archive_origins,
-        |path| {
-            mmap_input(input_context, path).map_err(|e| {
-                ctx(
-                    e,
-                    format!("cannot read thin archive member {}", path.display()),
-                )
-            })
-        },
-    )?;
-    let eager_exports =
-        bald_pe_auto_export::filter::eager_members(&paths, pe_args.lld_link || request.ld_lld);
+    let (mut lazy, mut whole_imports) =
+        inputs::expand_whole_archives(&mut paths, &mut datas, object_modes, &mut archive_origins, |path| {
+            mmap_input(input_context, path)
+                .map_err(|e| ctx(e, format!("cannot read thin archive member {}", path.display())))
+        })?;
+    let eager_exports = bald_pe_auto_export::filter::eager_members(&paths, pe_args.lld_link || request.ld_lld);
     let wrapping: Option<&'link MemberRewrite<'link>> = (!wrap.is_empty()).then(|| {
-        let renames = bald_pe_command_symbols::import_wrap::renames(
-            wrap,
-            i386,
-            pe_args.lld_link || request.ld_lld,
-        );
+        let renames = bald_pe_command_symbols::import_wrap::renames(wrap, i386, pe_args.lld_link || request.ld_lld);
         let definitions = (pe_args.lld_link || request.ld_lld)
             .then(|| bald_pe_command_symbols::redirect::wrapped_definitions(wrap, i386));
         let storage = input_context.storage();
@@ -434,9 +367,7 @@ pub fn load<'link>(
         let rewrite: &'link MemberRewrite<'link> = unsafe {
             storage.retain_borrowed(move |data: &'link [u8]| {
                 let redirected = (definitions.as_ref())
-                    .and_then(|wrapped| {
-                        bald_pe_command_symbols::redirect::redirect_definitions(data, wrapped)
-                    })
+                    .and_then(|wrapped| bald_pe_command_symbols::redirect::redirect_definitions(data, wrapped))
                     .map(|bytes| storage.retain(bytes).as_slice());
                 bald_pe_command_symbols::rewrite(redirected.unwrap_or(data), &renames)
                     .map(|bytes| storage.retain(bytes).as_slice())
@@ -555,11 +486,7 @@ pub fn load<'link>(
         });
         let machine = if let Some(machine) = machine {
             machine
-        } else if let Some((data, path)) = datas
-            .iter()
-            .zip(&paths)
-            .find(|(data, _)| bald_llvm_lto::is_bitcode(data))
-        {
+        } else if let Some((data, path)) = datas.iter().zip(&paths).find(|(data, _)| bald_llvm_lto::is_bitcode(data)) {
             lto.parse(path.display().to_string(), data)?.header.machine
         } else {
             IMAGE_FILE_MACHINE_AMD64
@@ -570,21 +497,9 @@ pub fn load<'link>(
                 command_directives[..optional_start]
                     .iter()
                     .map(String::as_bytes)
-                    .chain(
-                        whole_directives[imported_directives..]
-                            .iter()
-                            .map(Vec::as_slice),
-                    )
-                    .chain(
-                        command_directives[optional_start..]
-                            .iter()
-                            .map(String::as_bytes),
-                    )
-                    .chain(
-                        whole_directives[..imported_directives]
-                            .iter()
-                            .map(Vec::as_slice),
-                    ),
+                    .chain(whole_directives[imported_directives..].iter().map(Vec::as_slice))
+                    .chain(command_directives[optional_start..].iter().map(String::as_bytes))
+                    .chain(whole_directives[..imported_directives].iter().map(Vec::as_slice)),
             )?;
             paths.insert(0, "<command line>".into());
             datas.insert(0, input_context.storage().retain(data).as_slice());
@@ -655,10 +570,7 @@ pub fn load<'link>(
             &mut lto,
             &mut |name| timer.phase(name),
         )?;
-        if let Some(object) = objects
-            .iter()
-            .find(|object| bald_pe_driver_lto::is_gcc_lto_slim(object))
-        {
+        if let Some(object) = objects.iter().find(|object| bald_pe_driver_lto::is_gcc_lto_slim(object)) {
             bail!(
                 "{}: GCC LTO (-flto) input, but no linker plugin is available for PE: \
                  recompile without -flto or with -ffat-lto-objects",
@@ -678,14 +590,7 @@ pub fn load<'link>(
             && directive_entries.insert(name.clone())
         {
             entry = if i386 {
-                i386_entry(
-                    &name,
-                    false,
-                    dll,
-                    msvc_entries,
-                    pe_args.lld_link,
-                    request.ld_lld,
-                )
+                i386_entry(&name, false, dll, msvc_entries, pe_args.lld_link, request.ld_lld)
             } else {
                 name.clone()
             };
@@ -695,21 +600,10 @@ pub fn load<'link>(
         }
         let subsystem = settings.subsystem(pe_args.subsystem.as_deref());
         let lld_link_inference = msvc_entries && subsystem.is_none();
-        if !i386
-            && objects
-                .iter()
-                .any(|object| object.header.machine == bald_coff_types::IMAGE_FILE_MACHINE_I386)
-        {
+        if !i386 && objects.iter().any(|object| object.header.machine == bald_coff_types::IMAGE_FILE_MACHINE_I386) {
             i386 = true;
             if !pe_args.no_entry {
-                entry = i386_entry(
-                    &entry,
-                    defaulted_entry,
-                    dll,
-                    msvc_entries,
-                    pe_args.lld_link,
-                    request.ld_lld,
-                );
+                entry = i386_entry(&entry, defaulted_entry, dll, msvc_entries, pe_args.lld_link, request.ld_lld);
                 continue;
             }
         }
@@ -727,9 +621,7 @@ pub fn load<'link>(
             // application otherwise creates an unresolved reference to main.
             let mains = main_definitions(&mut eager_entry_definitions, &extraction_cache, prefix);
             // GNU ld's entries for `--subsystem native`, `posix` and `wince`.
-            let gnu = subsystem
-                .filter(|_| !pe_args.lld_link && !request.ld_lld)
-                .and_then(subsystem_id);
+            let gnu = subsystem.filter(|_| !pe_args.lld_link && !request.ld_lld).and_then(subsystem_id);
             let startup = if gnu == Some(1) {
                 "NtProcessStartup"
             } else if gnu == Some(7) {
@@ -739,21 +631,13 @@ pub fn load<'link>(
             } else if is_gui_subsystem(subsystem)
                 || (lld_link_inference && infer_subsystem(dll, mains) == Some(SUBSYSTEM_GUI))
             {
-                if msvc_entries && !mains[2] && mains[3] {
-                    "wWinMainCRTStartup"
-                } else {
-                    "WinMainCRTStartup"
-                }
+                if msvc_entries && !mains[2] && mains[3] { "wWinMainCRTStartup" } else { "WinMainCRTStartup" }
             } else if msvc_entries && !mains[0] && mains[1] {
                 "wmainCRTStartup"
             } else {
                 "mainCRTStartup"
             };
-            let startup = if prefix {
-                format!("_{startup}")
-            } else {
-                startup.to_owned()
-            };
+            let startup = if prefix { format!("_{startup}") } else { startup.to_owned() };
             let startup = if pe_args.lld_link {
                 mangled_entry(&startup, i386, &extraction_cache).unwrap_or(startup)
             } else {
@@ -789,18 +673,14 @@ pub fn load<'link>(
             if (i386
                 || !pe_args.lld_link
                     && !request.ld_lld
-                    && objects
-                        .first()
-                        .is_some_and(|object| object.header.machine == IMAGE_FILE_MACHINE_AMD64))
+                    && objects.first().is_some_and(|object| object.header.machine == IMAGE_FILE_MACHINE_AMD64))
                 && (!pe_args.lld_link || pe_args.lld_mingw)
                 && pe_args.stdcall.fixup
                 && let Some(directives) = stdcall_fixups.discover(
                     &objects,
                     &imports,
                     &entry,
-                    explicit_exports
-                        .iter()
-                        .filter_map(bald_pe_extract_types::explicit_local_export_target),
+                    explicit_exports.iter().filter_map(bald_pe_extract_types::explicit_local_export_target),
                     &extraction_cache,
                 )?
             {
@@ -812,14 +692,10 @@ pub fn load<'link>(
                 continue;
             }
             if (pe_args.auto_import || !(pe_args.lld_link || pe_args.auto_import_disabled))
-                && let Some(aliases) =
-                    auto_imports.discover(&objects, &imports, &extraction_cache)?
+                && let Some(aliases) = auto_imports.discover(&objects, &imports, &extraction_cache)?
             {
-                let machine = objects
-                    .first()
-                    .map(|o| o.header.machine)
-                    .or(pe_args.machine)
-                    .unwrap_or(IMAGE_FILE_MACHINE_AMD64);
+                let machine =
+                    objects.first().map(|o| o.header.machine).or(pe_args.machine).unwrap_or(IMAGE_FILE_MACHINE_AMD64);
                 let bytes = auto_import::object(machine, &aliases)?;
                 paths.push("<auto-import>".into());
                 datas.push(input_context.storage().retain(bytes).as_slice());
@@ -847,9 +723,7 @@ pub fn load<'link>(
                         lld: pe_args.lld_link || request.ld_lld,
                         eager_members: Some(&eager_exports),
                         symbols: &pe_args.excluded_symbols,
-                        excluded_bytes: module_definition
-                            .as_ref()
-                            .map_or(&[], |def| &def.excluded_symbols),
+                        excluded_bytes: module_definition.as_ref().map_or(&[], |def| &def.excluded_symbols),
                         libraries: &pe_args.excluded_libraries,
                         modules: &pe_args.excluded_modules,
                         version_script: request.version_script,
@@ -857,12 +731,7 @@ pub fn load<'link>(
                         no_default_excludes: pe_args.no_default_excludes,
                     },
                 },
-                (
-                    &imports,
-                    pe_args.force_unresolved
-                        || request.noinhibit_exec
-                        || request.ignore_ir_undefined,
-                ),
+                (&imports, pe_args.force_unresolved || request.noinhibit_exec || request.ignore_ir_undefined),
             )? {
                 let empty = directives::object(objects[0].header.machine, &[])?;
                 let empty = input_context.storage().retain(empty).as_slice();
@@ -897,23 +766,14 @@ pub fn load<'link>(
         });
         let data = mmap_input(input_context, &path).map_err(|e| {
             let path = path.display();
-            ctx(
-                e,
-                format!("cannot read default library {path} requested by {source}"),
-            )
+            ctx(e, format!("cannot read default library {path} requested by {source}"))
         })?;
         default_libraries.mark_loaded(&path);
         paths.push(path);
         datas.push(data);
     };
-    let subsystem = if pe_args.lld_mingw
-        && settings.subsystem(pe_args.subsystem.as_deref()).is_none()
-    {
-        Some(if dll {
-            SUBSYSTEM_GUI
-        } else {
-            SUBSYSTEM_CONSOLE
-        })
+    let subsystem = if pe_args.lld_mingw && settings.subsystem(pe_args.subsystem.as_deref()).is_none() {
+        Some(if dll { SUBSYSTEM_GUI } else { SUBSYSTEM_CONSOLE })
     } else if pe_args.lld_link && settings.subsystem(pe_args.subsystem.as_deref()).is_none() {
         if dll {
             Some(SUBSYSTEM_GUI)
@@ -924,21 +784,13 @@ pub fn load<'link>(
     } else {
         None
     };
-    let auto_export_exclusions =
-        if (dll || pe_args.export_all_symbols) && (pe_args.lld_link || request.ld_lld) {
-            extraction_cache
-                .names
-                .iter()
-                .filter_map(|(_, name)| name.strip_prefix(b"__imp_").map(<[u8]>::to_vec))
-                .collect()
-        } else {
-            Default::default()
-        };
+    let auto_export_exclusions = if (dll || pe_args.export_all_symbols) && (pe_args.lld_link || request.ld_lld) {
+        extraction_cache.names.iter().filter_map(|(_, name)| name.strip_prefix(b"__imp_").map(<[u8]>::to_vec)).collect()
+    } else {
+        Default::default()
+    };
     drop(extraction_cache);
-    let objects: Vec<_> = objects
-        .into_iter()
-        .filter(|object| !lto.is_summary(object.data))
-        .collect();
+    let objects: Vec<_> = objects.into_iter().filter(|object| !lto.is_summary(object.data)).collect();
     let lto_emitted = lto.take_emitted();
     let mut comdats = lto.take_comdats();
     if pe_args.force_multiple || request.allow_multiple_definition || request.noinhibit_exec {
@@ -949,12 +801,9 @@ pub fn load<'link>(
     let objects: Vec<_> = objects
         .into_iter()
         .map(|object| {
-            let mut object = Arc::into_inner(object)
-                .expect("live COFF input has unique ownership after extraction");
-            if let Some(selected) = comdats
-                .native
-                .get_mut(&(object.data.as_ptr() as usize))
-                .and_then(|rows| rows.pop_front())
+            let mut object = Arc::into_inner(object).expect("live COFF input has unique ownership after extraction");
+            if let Some(selected) =
+                comdats.native.get_mut(&(object.data.as_ptr() as usize)).and_then(|rows| rows.pop_front())
             {
                 object.selected_comdats = selected;
             }
@@ -963,17 +812,8 @@ pub fn load<'link>(
             object
         })
         .collect();
-    stdcall_fixups.append_warnings(
-        pe_args.stdcall.fixup_warnings,
-        pe_args.lld_link,
-        &mut warnings,
-    );
-    bald_pe_input_policy::script(
-        request.script_targets,
-        request.script_arch,
-        request.script_sections,
-        &objects,
-    )?;
+    stdcall_fixups.append_warnings(pe_args.stdcall.fixup_warnings, pe_args.lld_link, &mut warnings);
+    bald_pe_input_policy::script(request.script_targets, request.script_arch, request.script_sections, &objects)?;
     timer.phase("pe-parse");
     Ok((
         LoadedInputs {

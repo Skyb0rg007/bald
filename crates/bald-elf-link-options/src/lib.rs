@@ -5,8 +5,7 @@ use bald_elf_types::Arch;
 use bald_input_types::FileRef;
 use bald_layout_control::SeparateCode;
 use bald_layout_options::{
-    DynamicOptions, ImageOptions, Options, ScriptOptions, SectionOptions, SymbolOptions,
-    TargetOptions, Tuning,
+    DynamicOptions, ImageOptions, Options, ScriptOptions, SectionOptions, SymbolOptions, TargetOptions, Tuning,
 };
 use rustc_hash::FxHashSet;
 pub struct LinkOptionsInputs<'a> {
@@ -24,9 +23,7 @@ pub struct LinkOptionsInputs<'a> {
     pub rpath: Option<&'a str>,
 }
 pub fn ignores_byte_order(elf: &bald_args_elf::ElfArgs, arch: Arch) -> bool {
-    elf.optimization
-        .big_endian
-        .is_some_and(|big| big != arch.big_endian())
+    elf.optimization.big_endian.is_some_and(|big| big != arch.big_endian())
         && (elf.linking.ld_lld
             || matches!(
                 arch,
@@ -45,10 +42,7 @@ pub fn omit_gnu_pubnames(args: &LinkArgs<'_, '_>, arch: Arch) -> bool {
         && !args.elf.output_kind.is_relocatable()
         && !args.common.strip_debug
         && !args.common.strip_all
-        && matches!(
-            arch,
-            Arch::X86_64 | Arch::Aarch64 | Arch::Riscv64 | Arch::LoongArch64 | Arch::LoongArch32
-        )
+        && matches!(arch, Arch::X86_64 | Arch::Aarch64 | Arch::Riscv64 | Arch::LoongArch64 | Arch::LoongArch32)
 }
 pub fn output_final_at_write(args: &LinkArgs<'_, '_>) -> bool {
     args.elf.optimization.oformat.is_none()
@@ -61,10 +55,7 @@ pub fn apply_dynamic_relocs(args: &LinkArgs<'_, '_>, arch: Arch) -> bool {
         .layout
         .content
         .apply_dynamic_relocs
-        .unwrap_or(!matches!(
-            arch,
-            Arch::Riscv64 | Arch::Riscv64Be | Arch::Sparc64
-        ))
+        .unwrap_or(!matches!(arch, Arch::Riscv64 | Arch::Riscv64Be | Arch::Sparc64))
 }
 
 pub fn build(inputs: LinkOptionsInputs<'_>) -> Result<Options<'_>> {
@@ -103,10 +94,7 @@ pub fn build(inputs: LinkOptionsInputs<'_>) -> Result<Options<'_>> {
     let arch = files
         .iter()
         .find_map(|f| Arch::from_ident(f.e_machine, f.elf32, f.big_endian))
-        .or_else(|| {
-            dsos.iter()
-                .find_map(|dso| Arch::from_ident(dso.e_machine, dso.elf32, dso.big_endian))
-        })
+        .or_else(|| dsos.iter().find_map(|dso| Arch::from_ident(dso.e_machine, dso.elf32, dso.big_endian)))
         .or(args.elf.optimization.emulation)
         .unwrap_or(Arch::X86_64);
     let arch = if arch == Arch::Ppc64V1 {
@@ -114,14 +102,8 @@ pub fn build(inputs: LinkOptionsInputs<'_>) -> Result<Options<'_>> {
             .iter()
             .map(|f| (f.e_machine, f.e_flags))
             .chain(dsos.iter().map(|d| (d.e_machine, d.e_flags)))
-            .find_map(|(machine, flags)| {
-                (machine == bald_elf_types::EM_PPC64 && flags & 3 != 0).then_some(flags & 3)
-            });
-        if abi == Some(2) || (abi.is_none() && args.elf.linking.ld_lld) {
-            Arch::Ppc64Be
-        } else {
-            arch
-        }
+            .find_map(|(machine, flags)| (machine == bald_elf_types::EM_PPC64 && flags & 3 != 0).then_some(flags & 3));
+        if abi == Some(2) || (abi.is_none() && args.elf.linking.ld_lld) { Arch::Ppc64Be } else { arch }
     } else {
         arch
     };
@@ -140,11 +122,7 @@ pub fn build(inputs: LinkOptionsInputs<'_>) -> Result<Options<'_>> {
         && (
             want.e_machine(),
             want.is_32bit(),
-            args.elf
-                .optimization
-                .big_endian
-                .filter(|_| !args.elf.linking.ld_lld)
-                .unwrap_or(want.big_endian()),
+            args.elf.optimization.big_endian.filter(|_| !args.elf.linking.ld_lld).unwrap_or(want.big_endian()),
         ) != (arch.e_machine(), arch.is_32bit(), arch.big_endian())
     {
         // When only the byte order differs, say so, as GNU ld does ("compiled
@@ -168,16 +146,10 @@ pub fn build(inputs: LinkOptionsInputs<'_>) -> Result<Options<'_>> {
     let relocatable = args.elf.output_kind.is_relocatable();
     if args.elf.diagnostics.debug_names {
         if relocatable {
-            return Err(bald_error::invalid_invocation(
-                "-r and --debug-names may not be used together",
-            ));
+            return Err(bald_error::invalid_invocation("-r and --debug-names may not be used together"));
         }
-        if !args.elf.linking.ld_lld
-            && (args.elf.layout.no_section_headers || args.elf.optimization.oformat.is_some())
-        {
-            return Err(bald_error::invalid_invocation(
-                "--debug-names requires ELF output with section headers",
-            ));
+        if !args.elf.linking.ld_lld && (args.elf.layout.no_section_headers || args.elf.optimization.oformat.is_some()) {
+            return Err(bald_error::invalid_invocation("--debug-names requires ELF output with section headers"));
         }
     }
     match (arch, args.elf.optimization.arm_be8) {
@@ -234,28 +206,15 @@ pub fn build(inputs: LinkOptionsInputs<'_>) -> Result<Options<'_>> {
         .filter(|f| f.e_machine != 0)
         .find(|f| {
             Arch::from_ident(f.e_machine, f.elf32, f.big_endian)
-                != Some(if arch == Arch::Ppc64Be {
-                    Arch::Ppc64V1
-                } else {
-                    arch
-                })
+                != Some(if arch == Arch::Ppc64Be { Arch::Ppc64V1 } else { arch })
         })
     {
-        return Err(machine_mismatch(
-            "object",
-            bad.name,
-            bad.e_machine,
-            bad.elf32,
-            bad.big_endian,
-            arch,
-        ));
+        return Err(machine_mismatch("object", bad.name, bad.e_machine, bad.elf32, bad.big_endian, arch));
     }
     // Events select the first declaration and its endian alternative before validation.
     if let Some(want) = args.elf.script.script_targets.first() {
         let matches = bald_script_targets::format_matches(want, arch, args.elf.linking.ld_lld)
-            .ok_or_else(|| {
-                bald_error::invalid_invocation(format!("unknown output format `{want}`"))
-            })?;
+            .ok_or_else(|| bald_error::invalid_invocation(format!("unknown output format `{want}`")))?;
         if !matches {
             return Err(bald_error::invalid_invocation(format!(
                 "the linker script is written for {want}, but this link is {arch:?}"
@@ -271,20 +230,9 @@ pub fn build(inputs: LinkOptionsInputs<'_>) -> Result<Options<'_>> {
     }
     if let Some(bad) = dsos.iter().find(|dso| {
         Arch::from_ident(dso.e_machine, dso.elf32, dso.big_endian)
-            != Some(if arch == Arch::Ppc64Be {
-                Arch::Ppc64V1
-            } else {
-                arch
-            })
+            != Some(if arch == Arch::Ppc64Be { Arch::Ppc64V1 } else { arch })
     }) {
-        return Err(machine_mismatch(
-            "shared object",
-            &bad.name,
-            bad.e_machine,
-            bad.elf32,
-            bad.big_endian,
-            arch,
-        ));
+        return Err(machine_mismatch("shared object", &bad.name, bad.e_machine, bad.elf32, bad.big_endian, arch));
     }
     // RISC-V capability flags accumulate; ABI selectors must agree.
     // GNU includes DSO flags; LLD and partial links use regular objects only.
@@ -294,10 +242,7 @@ pub fn build(inputs: LinkOptionsInputs<'_>) -> Result<Options<'_>> {
             file.e_machine == arch.e_machine()
                 && (!arch.is_riscv()
                     || args.elf.linking.ld_lld
-                    || file
-                        .sections
-                        .iter()
-                        .any(|s| s.sh_flags & bald_elf_types::SHF_EXECINSTR != 0))
+                    || file.sections.iter().any(|s| s.sh_flags & bald_elf_types::SHF_EXECINSTR != 0))
         })
         .map(|file| file.e_flags);
     let dso_flags = dsos.iter().map(|dso| dso.e_flags);
@@ -331,13 +276,7 @@ pub fn build(inputs: LinkOptionsInputs<'_>) -> Result<Options<'_>> {
         let code_flags = files
             .iter()
             .filter(|file| file.e_machine == arch.e_machine())
-            .filter(|file| {
-                ld_lld
-                    || file
-                        .sections
-                        .iter()
-                        .any(|s| s.sh_flags & bald_elf_types::SHF_EXECINSTR != 0)
-            })
+            .filter(|file| ld_lld || file.sections.iter().any(|s| s.sh_flags & bald_elf_types::SHF_EXECINSTR != 0))
             .map(|file| file.e_flags);
         let mut flags = code_flags.chain(dso_flags.filter(|_| !ld_lld)).peekable();
         let first = flags.peek().copied().unwrap_or(0);
@@ -359,21 +298,16 @@ pub fn build(inputs: LinkOptionsInputs<'_>) -> Result<Options<'_>> {
         }
         // EABI version and float ABI must agree; a DSO's float ABI binds
         // the calls made into it as much as an object's does.
-        let arm_flags = files
-            .iter()
-            .filter(|file| file.e_machine == arch.e_machine())
-            .map(|file| {
-                (
-                    file.name,
-                    if args.elf.linking.ld_lld {
-                        file.e_flags
-                            & !(bald_elf_arm::EF_ARM_ABI_FLOAT_HARD
-                                | bald_elf_arm::EF_ARM_ABI_FLOAT_SOFT)
-                    } else {
-                        file.e_flags
-                    },
-                )
-            });
+        let arm_flags = files.iter().filter(|file| file.e_machine == arch.e_machine()).map(|file| {
+            (
+                file.name,
+                if args.elf.linking.ld_lld {
+                    file.e_flags & !(bald_elf_arm::EF_ARM_ABI_FLOAT_HARD | bald_elf_arm::EF_ARM_ABI_FLOAT_SOFT)
+                } else {
+                    file.e_flags
+                },
+            )
+        });
         let flags = bald_elf_arm::merge_eflags(
             arm_flags.chain(dsos.iter().map(|dso| (&*dso.name, dso.e_flags))),
             arch.big_endian(),
@@ -397,14 +331,12 @@ pub fn build(inputs: LinkOptionsInputs<'_>) -> Result<Options<'_>> {
                 .map(|file| file.e_flags)
                 .chain(dsos.iter().map(|dso| dso.e_flags))
                 .any(|flags| {
-                    flags & bald_elf_loongarch::EF_LOONGARCH_OBJABI_MASK
-                        != bald_elf_loongarch::EF_LOONGARCH_OBJABI_V1
+                    flags & bald_elf_loongarch::EF_LOONGARCH_OBJABI_MASK != bald_elf_loongarch::EF_LOONGARCH_OBJABI_V1
                 })
         {
             anyhow::bail!("unsupported object file ABI version");
         }
-        bald_elf_loongarch::merge_eflags(object_flags.chain(dso_flags))
-            .map_err(anyhow::Error::msg)?
+        bald_elf_loongarch::merge_eflags(object_flags.chain(dso_flags)).map_err(anyhow::Error::msg)?
     } else if arch.is_ppc64() {
         let expected = if arch == Arch::Ppc64V1 { 1 } else { 2 };
         for (name, flags) in files
@@ -427,22 +359,12 @@ pub fn build(inputs: LinkOptionsInputs<'_>) -> Result<Options<'_>> {
     let osabi = bald_elf_target_defaults::osabi(args, files, dsos, file_indices, dso_indices);
     let bare = !args.elf.linking.ld_lld
         && args.elf.optimization.arm.bare_metal
-        && args
-            .elf
-            .script
-            .script_sections
-            .as_ref()
-            .is_none_or(|s| s.insert().is_some());
-    let bare_image =
-        bare && !relocatable && !args.elf.output_kind.is_shared() && !args.elf.output_kind.is_pie();
+        && args.elf.script.script_sections.as_ref().is_none_or(|s| s.insert().is_some());
+    let bare_image = bare && !relocatable && !args.elf.output_kind.is_shared() && !args.elf.output_kind.is_pie();
     let common = args.elf.linking.z_flags.common_page_size;
     let page_size = args.elf.layout.max_page_size.unwrap_or_else(|| {
-        (if bare && arch.is_arm() {
-            4096
-        } else {
-            arch.default_max_page_size()
-        })
-        .max(common.filter(|_| !args.elf.linking.ld_lld).unwrap_or(0))
+        (if bare && arch.is_arm() { 4096 } else { arch.default_max_page_size() })
+            .max(common.filter(|_| !args.elf.linking.ld_lld).unwrap_or(0))
     });
     if !args.elf.linking.ld_lld
         && args.elf.layout.max_page_size.is_some()
@@ -453,19 +375,11 @@ pub fn build(inputs: LinkOptionsInputs<'_>) -> Result<Options<'_>> {
         )));
     }
     let common_page_size = common.unwrap_or(4096.min(page_size));
-    let common_page_size = if args.elf.linking.ld_lld {
-        common_page_size.min(page_size)
-    } else {
-        common_page_size
-    };
+    let common_page_size = if args.elf.linking.ld_lld { common_page_size.min(page_size) } else { common_page_size };
     let target = TargetOptions {
         aarch64_branch_range: tuning.aarch64_branch_range,
         ppc64_power10_stubs: arch.is_ppc64()
-            && bald_ppc64_calls::power10_stubs(
-                args.elf.optimization.power10_stubs,
-                args.elf.linking.ld_lld,
-                files,
-            ),
+            && bald_ppc64_calls::power10_stubs(args.elf.optimization.power10_stubs, args.elf.linking.ld_lld, files),
         arch,
         output_machine: bald_script_targets::output_machine(
             args.elf.script.script_targets.first().map(String::as_str),
@@ -493,8 +407,7 @@ pub fn build(inputs: LinkOptionsInputs<'_>) -> Result<Options<'_>> {
             a53_843419_adr: args.elf.optimization.fix_cortex_a53_843419_adr,
             // Decided by layout, which knows the merged attributes.
             cortex_a8: false,
-            v4bx_interworking: args.elf.optimization.arm.fix_v4bx
-                == bald_args_elf::FixV4bx::Interworking,
+            v4bx_interworking: args.elf.optimization.arm.fix_v4bx == bald_args_elf::FixV4bx::Interworking,
             a53_835769: args.elf.optimization.fix_cortex_a53_835769,
             vfp11: args.elf.optimization.arm.vfp11,
             stm32l4xx: args.elf.optimization.arm.stm32l4xx,
@@ -503,14 +416,9 @@ pub fn build(inputs: LinkOptionsInputs<'_>) -> Result<Options<'_>> {
     if args.elf.linking.ld_lld
         && !relocatable
         && args.elf.layout.execstack != Some(true)
-        && let Some(file) = files
-            .iter()
-            .find(|file| file.section_features.stack_note() == Some(true))
+        && let Some(file) = files.iter().find(|file| file.section_features.stack_note() == Some(true))
     {
-        let message = format!(
-            "{}: requires an executable stack, but -z execstack is not specified",
-            file.name
-        );
+        let message = format!("{}: requires an executable stack, but -z execstack is not specified", file.name);
         if args.elf.linking.noinhibit_exec {
             diagnostics.warn(format_args!("{message}"));
         } else {
@@ -518,19 +426,13 @@ pub fn build(inputs: LinkOptionsInputs<'_>) -> Result<Options<'_>> {
         }
     }
     // GNU partial links reduce input notes even with explicit stack flags.
-    let mut gnu_stack = (!args.elf.linking.ld_lld
-        && (relocatable || args.elf.layout.execstack.is_none()))
-    .then(|| {
+    let mut gnu_stack = (!args.elf.linking.ld_lld && (relocatable || args.elf.layout.execstack.is_none())).then(|| {
         let z = &args.elf.linking.z_flags;
         bald_elf_stack_policy::gnu(
             files,
             arch.e_machine(),
             // A partial link writes the inputs' note, not a stack size.
-            if relocatable {
-                0
-            } else {
-                z.stack_size.unwrap_or(0)
-            },
+            if relocatable { 0 } else { z.stack_size.unwrap_or(0) },
             z.execstack_if_needed,
         )
     });
@@ -539,9 +441,7 @@ pub fn build(inputs: LinkOptionsInputs<'_>) -> Result<Options<'_>> {
         && let Some(exec) = args.elf.layout.execstack
     {
         let first_missing = matches!(arch, Arch::Aarch64 | Arch::Aarch64Be)
-            || files
-                .first()
-                .is_some_and(|file| file.section_features.stack_note().is_none());
+            || files.first().is_some_and(|file| file.section_features.stack_note().is_none());
         let mut stack = bald_elf_stack_policy::gnu(files, arch.e_machine(), 0, true);
         stack.exec |= first_missing && exec;
         stack.header |= first_missing;
@@ -555,16 +455,9 @@ pub fn build(inputs: LinkOptionsInputs<'_>) -> Result<Options<'_>> {
         entry_warning: args.common.entry_explicit
             || (!args.elf.output_kind.is_shared()
                 && (args.common.entry_from_script
-                    || args
-                        .elf
-                        .script
-                        .script_sections
-                        .as_ref()
-                        .is_none_or(|sc| sc.insert().is_some()))),
+                    || args.elf.script.script_sections.as_ref().is_none_or(|sc| sc.insert().is_some()))),
         pie: args.elf.output_kind.is_pie(),
-        execstack: gnu_stack
-            .map(|stack| stack.exec)
-            .or(args.elf.layout.execstack),
+        execstack: gnu_stack.map(|stack| stack.exec).or(args.elf.layout.execstack),
         missing_stack_note: gnu_stack.and_then(|stack| stack.missing),
         just_symbols: &args.elf.linking.just_symbols,
         build_id: args
@@ -580,15 +473,14 @@ pub fn build(inputs: LinkOptionsInputs<'_>) -> Result<Options<'_>> {
         // whatever `--rosegment` says; lld keeps its R segment.
         rosegment: args.elf.layout.rosegment
             && (args.elf.linking.ld_lld
-                || args
-                    .elf
-                    .layout
-                    .control
-                    .builtin_separate_code(arch, args.elf.optimization.execute_only)
+                || args.elf.layout.control.builtin_separate_code(arch, args.elf.optimization.execute_only)
                     != SeparateCode::Off),
         // A re-placing patch turns spare headers into its segments.
-        spare_program_headers: (args.elf.layout.spare_program_headers)
-            .unwrap_or(if args.elf.linking.incremental { 4 } else { 0 }),
+        spare_program_headers: (args.elf.layout.spare_program_headers).unwrap_or(if args.elf.linking.incremental {
+            4
+        } else {
+            0
+        }),
         headerless: args.elf.optimization.oformat.is_some() || bare_image,
         memtag: args.elf.optimization.memtag,
         cet: args.elf.linking.z_flags.cet,
@@ -596,11 +488,9 @@ pub fn build(inputs: LinkOptionsInputs<'_>) -> Result<Options<'_>> {
         execute_only: args.elf.optimization.execute_only,
         // `-z nognustack` writes no PT_GNU_STACK, whose p_memsz is the size.
         dead_reloc: &args.elf.linking.z_flags.dead_reloc,
-        s390_pgste: arch == Arch::S390x
-            && args.elf.linking.target_options.contains(&"--s390-pgste"),
-        gnu_stack: (!args.elf.linking.z_flags.nognustack
-            && gnu_stack.is_none_or(|stack| stack.header))
-        .then(|| args.elf.linking.z_flags.stack_size.unwrap_or(0)),
+        s390_pgste: arch == Arch::S390x && args.elf.linking.target_options.contains(&"--s390-pgste"),
+        gnu_stack: (!args.elf.linking.z_flags.nognustack && gnu_stack.is_none_or(|stack| stack.header))
+            .then(|| args.elf.linking.z_flags.stack_size.unwrap_or(0)),
         shared: args.elf.output_kind.is_shared(),
         incremental: args.elf.linking.incremental
             && !args.elf.output_kind.is_relocatable()
@@ -619,12 +509,7 @@ pub fn build(inputs: LinkOptionsInputs<'_>) -> Result<Options<'_>> {
         && !args.elf.output_kind.is_relocatable();
     let sections = SectionOptions {
         section_order: args.elf.layout.section_order.clone(),
-        unique: args
-            .elf
-            .layout
-            .unique
-            .as_deref()
-            .map(bald_symbol_pattern::Pattern::parse),
+        unique: args.elf.layout.unique.as_deref().map(bald_symbol_pattern::Pattern::parse),
         balanced_order: &args.elf.optimization.balanced_order,
         call_graph_profile_sort: if symbol_order.is_empty() {
             args.elf.optimization.call_graph_profile_sort
@@ -661,10 +546,7 @@ pub fn build(inputs: LinkOptionsInputs<'_>) -> Result<Options<'_>> {
         unique_orphans: args.elf.optimization.unique_orphans,
         emit_relocs: args.elf.optimization.emit_relocs,
         eh_frame_hdr: args.elf.layout.eh_frame_hdr
-            && !bald_layout_bin_names::discarded_note(
-                args.elf.script.script_sections.as_deref(),
-                b".eh_frame_hdr",
-            ),
+            && !bald_layout_bin_names::discarded_note(args.elf.script.script_sections.as_deref(), b".eh_frame_hdr"),
         no_ld_generated_unwind_info: args.elf.layout.no_ld_generated_unwind_info,
         zero_to_bss: args.elf.layout.content.zero_to_bss,
         relocatable_merge_sections: args.elf.layout.content.relocatable_merge_sections,
@@ -722,11 +604,7 @@ pub fn build(inputs: LinkOptionsInputs<'_>) -> Result<Options<'_>> {
         output_basename: if args.elf.linking.ld_lld {
             args.common.output.to_str().unwrap_or("a.out")
         } else {
-            args.common
-                .output
-                .file_name()
-                .and_then(|n| n.to_str())
-                .unwrap_or("a.out")
+            args.common.output.file_name().and_then(|n| n.to_str()).unwrap_or("a.out")
         },
         init: args.common.init.as_deref(),
         fini: args.elf.linking.fini.as_deref(),
@@ -734,11 +612,7 @@ pub fn build(inputs: LinkOptionsInputs<'_>) -> Result<Options<'_>> {
     let symbols = SymbolOptions {
         ignore_data_address_equality: args.elf.layout.ignore_data_address_equality,
         ignore_function_address_equality: args.elf.layout.ignore_function_address_equality,
-        retain_symbols: if stripped_relocations {
-            Some(&[])
-        } else {
-            args.elf.linking.retain_symbols.as_deref()
-        },
+        retain_symbols: if stripped_relocations { Some(&[]) } else { args.elf.linking.retain_symbols.as_deref() },
         symbol_order: &args.elf.layout.symbol_order,
         section_ordering: &args.elf.layout.section_ordering,
         warn_symbol_ordering: args.elf.layout.warn_symbol_ordering,
@@ -762,28 +636,13 @@ pub fn build(inputs: LinkOptionsInputs<'_>) -> Result<Options<'_>> {
         force_common: args.elf.linking.force_common,
         sort_common: args.elf.linking.sort_common,
     };
-    Ok(Options {
-        stats: args.common.stats,
-        target,
-        image,
-        sections,
-        dynamic,
-        symbols,
-        script,
-    })
+    Ok(Options { stats: args.common.stats, target, image, sections, dynamic, symbols, script })
 }
 
 /// EF_RISCV_FLOAT_ABI and EF_RISCV_RVE.
 const RISCV_ABI_SELECTORS: u32 = 0x0006 | 0x0008;
 
-fn machine_mismatch(
-    kind: &str,
-    name: &str,
-    machine: u16,
-    elf32: bool,
-    big_endian: bool,
-    arch: Arch,
-) -> anyhow::Error {
+fn machine_mismatch(kind: &str, name: &str, machine: u16, elf32: bool, big_endian: bool, arch: Arch) -> anyhow::Error {
     anyhow::anyhow!(
         "{name}: {kind} machine {machine} ({}{}) does not match the link's architecture {arch:?}",
         if elf32 { "ELFCLASS32" } else { "ELFCLASS64" },
@@ -889,11 +748,7 @@ fn audit_names(arguments: &[String], lld: bool) -> Option<String> {
     }
     let mut seen = std::collections::HashSet::new();
     let mut result = String::new();
-    for name in arguments
-        .iter()
-        .flat_map(|text| text.split(':'))
-        .filter(|s| !s.is_empty())
-    {
+    for name in arguments.iter().flat_map(|text| text.split(':')).filter(|s| !s.is_empty()) {
         if seen.insert(name) {
             if !result.is_empty() {
                 result.push(':');

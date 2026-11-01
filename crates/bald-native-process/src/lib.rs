@@ -7,9 +7,7 @@ use bald_native_types::{CliFailure, Completion, Invocation};
 #[cfg(target_os = "linux")]
 pub fn configure_static_loader_guard() {
     bald_dynamic_library::library::set_process_loader_host(|| {
-        anyhow::bail!(
-            "bald cannot load shared plugins with static glibc; rebuild without forcing crt-static"
-        )
+        anyhow::bail!("bald cannot load shared plugins with static glibc; rebuild without forcing crt-static")
     });
 }
 
@@ -18,10 +16,7 @@ pub type WasmLink = fn(&[&str]) -> anyhow::Result<()>;
 #[cfg(unix)]
 mod verify;
 
-pub fn main(
-    link: impl Fn(&[&str], Invocation) -> Result<Completion, CliFailure>,
-    wasm: Option<WasmLink>,
-) {
+pub fn main(link: impl Fn(&[&str], Invocation) -> Result<Completion, CliFailure>, wasm: Option<WasmLink>) {
     #[cfg(unix)]
     if let Some(verifier) = bald_env::verify_output() {
         verify::link_then_verify(&verifier);
@@ -40,14 +35,7 @@ pub fn main(
         let heap = bald_bumpalloc::carved_range().filter(|_| !plugin);
         // SAFETY: all link jobs, reports and scoped drops are done; retained
         // pools and storage are never read again. Deferred teardown joins.
-        unsafe {
-            storage.exit_after_arena_cleanup(
-                workers,
-                heap,
-                &inputs,
-                bald_output_unmap::join_deferred,
-            )
-        }
+        unsafe { storage.exit_after_arena_cleanup(workers, heap, &inputs, bald_output_unmap::join_deferred) }
     }
     #[cfg(not(target_os = "linux"))]
     let _ = completion;
@@ -64,11 +52,7 @@ fn run(
     bald_memory_advice::clear_inherited_thp_disable();
     if let Err(error) = bald_gcc_lto_route::maybe_run_gcc_make_wrapper() {
         let exit_code = error.exit_code();
-        return Err(CliFailure::categorized(
-            ErrorKind::Environment,
-            error,
-            exit_code,
-        ));
+        return Err(CliFailure::categorized(ErrorKind::Environment, error, exit_code));
     }
     let timing_start = std::time::Instant::now();
     bald_bumpalloc::configure_one_shot_process();
@@ -87,16 +71,14 @@ fn run(
         std::process::exit(0);
     }
 
-    let wasm_program_name = bald_args_spelling::program::flavor(arguments.program())
-        == Some(bald_args_spelling::program::Flavor::Wasm);
+    let wasm_program_name =
+        bald_args_spelling::program::flavor(arguments.program()) == Some(bald_args_spelling::program::Flavor::Wasm);
     if wasm_program_name
         || argv.first() == Some(&"--wasm")
+        || argv.iter().any(|arg| matches!(*arg, "-mwasm32" | "-mwasm64"))
         || argv
-            .iter()
-            .any(|arg| matches!(*arg, "-mwasm32" | "-mwasm64"))
-        || argv.windows(2).any(|pair| {
-            (pair == ["-m", "wasm32"] || pair == ["-m", "wasm64"]) || pair == ["-flavor", "wasm"]
-        })
+            .windows(2)
+            .any(|pair| (pair == ["-m", "wasm32"] || pair == ["-m", "wasm64"]) || pair == ["-flavor", "wasm"])
     {
         bald_memory_advice::process_heap::advise();
         bald_bumpalloc::prefer_huge_pages();
@@ -107,16 +89,12 @@ fn run(
                 1,
             )
         })?;
-        wasm(&argv)
-            .map_err(|error| CliFailure::categorized(ErrorKind::InvalidInvocation, error, 1))?;
+        wasm(&argv).map_err(|error| CliFailure::categorized(ErrorKind::InvalidInvocation, error, 1))?;
         return Ok(Completion::default());
     }
     bald_alloc_pages::system_heap::limit_native_arenas();
     // Unlink this process's working files if it is interrupted. Installed
     // before the link forks: its child inherits it.
     bald_output_stage::cleanup::remove_working_files_on_interrupt();
-    link(
-        &argv,
-        Invocation::one_shot_process(timing_start).with_program(arguments.program()),
-    )
+    link(&argv, Invocation::one_shot_process(timing_start).with_program(arguments.program()))
 }

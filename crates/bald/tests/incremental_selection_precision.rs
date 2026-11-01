@@ -1,7 +1,5 @@
 //! Reuse must follow the dependencies of a phase or relocation form.
-use bald_test_support_incremental::{
-    checked, compile, fixture, fresh_equal, hits, link, relocated,
-};
+use bald_test_support_incremental::{checked, compile, fixture, fresh_equal, hits, link, relocated};
 use std::path::Path;
 use std::process::Command;
 
@@ -51,13 +49,7 @@ fn macho_selection_rebases_current_winners_after_geometry_and_file_edits() {
 fn macho_selection_ignores_losing_weak_geometry_but_tracks_strength() {
     let temp = fixture();
     let dir = temp.path();
-    compile(
-        dir,
-        "x86_64-apple-macos11",
-        "entry",
-        ".text\n.globl _entry\n_entry: call _chosen; ret\n",
-        false,
-    );
+    compile(dir, "x86_64-apple-macos11", "entry", ".text\n.globl _entry\n_entry: call _chosen; ret\n", false);
     compile(
         dir,
         "x86_64-apple-macos11",
@@ -87,19 +79,12 @@ fn macho_selection_ignores_losing_weak_geometry_but_tracks_strength() {
         "second.o",
     ];
     for step in 0..4 {
-        let weak = if step == 2 {
-            ""
-        } else {
-            ".weak_definition _chosen\n"
-        };
+        let weak = if step == 2 { "" } else { ".weak_definition _chosen\n" };
         compile(
             dir,
             "x86_64-apple-macos11",
             "second",
-            &format!(
-                ".text\n.space {}\n.globl _chosen\n{weak}_chosen: mov $9,%eax; ret\n",
-                step * 16
-            ),
+            &format!(".text\n.space {}\n.globl _chosen\n{weak}_chosen: mov $9,%eax; ret\n", step * 16),
             false,
         );
         link(dir, &args, false);
@@ -138,11 +123,7 @@ fn wasm_archive_geometry(selected: bool) {
         };
         compile(dir, "wasm32", "entry", &entry, true);
         compile(dir, "wasm32", "member", &member, true);
-        checked(
-            Command::new("llvm-ar")
-                .current_dir(dir)
-                .args(["rcs", "lib.a", "member.o"]),
-        );
+        checked(Command::new("llvm-ar").current_dir(dir).args(["rcs", "lib.a", "member.o"]));
         link(dir, &args, false);
         fresh_equal(dir, &args);
     }
@@ -193,42 +174,13 @@ fn wasm_definitions_ignore_local_metadata_and_unique_signature_edits() {
 fn wasm_direct_calls_ignore_data_merge_options_but_follow_function_indices() {
     let temp = fixture();
     let dir = temp.path();
-    compile(
-        dir,
-        "wasm32",
-        "entry",
-        "int member(int); int fixed(int x){return member(x);}",
-        true,
-    );
-    compile(
-        dir,
-        "wasm32",
-        "member",
-        "int member(int x){return x+7;}",
-        true,
-    );
-    compile(
-        dir,
-        "wasm32",
-        "before",
-        "int other(int x){return x+19;}",
-        true,
-    );
+    compile(dir, "wasm32", "entry", "int member(int); int fixed(int x){return member(x);}", true);
+    compile(dir, "wasm32", "member", "int member(int x){return x+7;}", true);
+    compile(dir, "wasm32", "before", "int other(int x){return x+19;}", true);
     for step in 0..3 {
-        let merge = if step == 0 {
-            "--merge-data-segments"
-        } else {
-            "--no-merge-data-segments"
-        };
-        let mut args = vec![
-            "--wasm",
-            "--stats",
-            "--incremental",
-            "--no-entry",
-            "--print-gc-sections",
-            "--export=fixed",
-            merge,
-        ];
+        let merge = if step == 0 { "--merge-data-segments" } else { "--no-merge-data-segments" };
+        let mut args =
+            vec!["--wasm", "--stats", "--incremental", "--no-entry", "--print-gc-sections", "--export=fixed", merge];
         if step == 2 {
             args.extend(["--export=other", "before.o"]);
         }
@@ -274,20 +226,8 @@ fn pe_arm64_fields_follow_the_address_bits_each_consumes() {
 fn wasm_duplicate_signatures_are_checked_against_current_types() {
     let temp = fixture();
     let dir = temp.path();
-    compile(
-        dir,
-        "wasm32",
-        "entry",
-        "int chosen(int); int fixed(int x){return chosen(x);}",
-        true,
-    );
-    compile(
-        dir,
-        "wasm32",
-        "first",
-        "__attribute__((weak)) int chosen(int x){return x+7;}",
-        true,
-    );
+    compile(dir, "wasm32", "entry", "int chosen(int); int fixed(int x){return chosen(x);}", true);
+    compile(dir, "wasm32", "first", "__attribute__((weak)) int chosen(int x){return x+7;}", true);
     for step in 0..4 {
         let ty = if step == 2 { "long long" } else { "int" };
         compile(
@@ -324,18 +264,12 @@ fn wasm_duplicate_signatures_are_checked_against_current_types() {
 
 fn alias_name_to_chosen(path: &Path) {
     let mut bytes = std::fs::read(path).unwrap();
-    let word = |bytes: &[u8], at: usize| {
-        u32::from_le_bytes(bytes[at..at + 4].try_into().unwrap()) as usize
-    };
+    let word = |bytes: &[u8], at: usize| u32::from_le_bytes(bytes[at..at + 4].try_into().unwrap()) as usize;
     let mut at = 32;
     let mut table = None;
     for _ in 0..word(&bytes, 16) {
         if word(&bytes, at) == 2 {
-            table = Some((
-                word(&bytes, at + 8),
-                word(&bytes, at + 12),
-                word(&bytes, at + 16),
-            ));
+            table = Some((word(&bytes, at + 8), word(&bytes, at + 12), word(&bytes, at + 16)));
         }
         at += word(&bytes, at + 4);
     }
@@ -382,11 +316,7 @@ fn macho_equal_valued_weak_and_strong_aliases_keep_the_selected_strength() {
         "edit.o",
     ];
     for step in 0..4 {
-        let weak = if step == 2 {
-            ".weak_definition _zzz_alias\n"
-        } else {
-            ""
-        };
+        let weak = if step == 2 { ".weak_definition _zzz_alias\n" } else { "" };
         compile(
             dir,
             "x86_64-apple-macos11",

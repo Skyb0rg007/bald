@@ -54,10 +54,7 @@ fn counted_storage_rejects_huge_counts_and_duplicate_subsections() {
     for id in [5, 6, 7, 8] {
         let mut bytes = HEADER.to_vec();
         section(&mut bytes, 0, &linking(&[(id, &[0]), (id, &[0])]));
-        assert!(
-            parse_error("duplicate.o", &bytes)
-                .contains(&format!("duplicate linking subsection {id}"))
-        );
+        assert!(parse_error("duplicate.o", &bytes).contains(&format!("duplicate linking subsection {id}")));
     }
     let mut bytes = HEADER.to_vec();
     section(&mut bytes, 0, &linking(&[(8, &count)]));
@@ -66,12 +63,7 @@ fn counted_storage_rejects_huge_counts_and_duplicate_subsections() {
 
 #[test]
 fn compact_relocations_preserve_full_index_and_addend_widths() {
-    let reloc = Reloc {
-        kind: 14,
-        offset: 17,
-        index: u32::MAX,
-        addend: i64::MIN,
-    };
+    let reloc = Reloc { kind: 14, offset: 17, index: u32::MAX, addend: i64::MIN };
     assert_eq!(reloc.index(), u32::MAX as usize);
     assert_eq!(reloc.addend, i64::MIN);
     #[cfg(target_pointer_width = "64")]
@@ -104,10 +96,7 @@ fn symbol_names_borrow_input_and_retain_rewrites() {
     assert_eq!(object.symbols[0].name, "defined");
     assert_eq!(renamed.name, "defined.alias");
     drop(object);
-    let offset = bytes
-        .windows(7)
-        .position(|name| name == b"defined")
-        .unwrap();
+    let offset = bytes.windows(7).position(|name| name == b"defined").unwrap();
     bytes[offset] = 0xff;
     assert!(parse::parse("invalid-name.o".into(), &bytes).is_err());
 }
@@ -124,11 +113,7 @@ fn imports_and_implicit_symbol_names_borrow_the_input() {
         imports.extend_from_slice(ty);
     }
     section(&mut bytes, 2, &imports);
-    section(
-        &mut bytes,
-        0,
-        &linking(&[(8, &[2, 0, 0x10, 0, 2, 0x10, 0])]),
-    );
+    section(&mut bytes, 0, &linking(&[(8, &[2, 0, 0x10, 0, 2, 0x10, 0])]));
     let object = parse::parse("imports.o".into(), &bytes).unwrap();
     let input = bytes.as_ptr_range();
     for (index, import) in object.imports.iter().chain(&object.globals).enumerate() {
@@ -138,11 +123,7 @@ fn imports_and_implicit_symbol_names_borrow_the_input() {
         }
     }
     let storage = LinkStorage::new();
-    let mut owned = Import {
-        module: "env",
-        name: storage.retain(String::from("generated")),
-        ty: 0,
-    };
+    let mut owned = Import { module: "env", name: storage.retain(String::from("generated")), ty: 0 };
     let copy = owned.clone();
     owned.name = storage.retain(format!("{}.changed", owned.name));
     assert_eq!(copy.name, "generated");
@@ -176,10 +157,7 @@ fn debug_and_comdat_names_borrow_validated_input_bytes() {
     assert_eq!(object.comdats[0].name, "group-☃");
     assert_eq!(object.debug_names[&(1, 0)], "debug-☃");
     for value in [object.comdats[0].name, object.debug_names[&(1, 0)]] {
-        let offset = bytes
-            .windows(value.len())
-            .position(|b| b == value.as_bytes())
-            .unwrap();
+        let offset = bytes.windows(value.len()).position(|b| b == value.as_bytes()).unwrap();
         assert_eq!(value.as_ptr(), bytes[offset..].as_ptr());
     }
     #[cfg(target_pointer_width = "64")]
@@ -189,10 +167,7 @@ fn debug_and_comdat_names_borrow_validated_input_bytes() {
     section(&mut bytes, 0, &debug);
     assert!(parse_error("duplicate.o", &bytes).contains("duplicate debug name index"));
     bytes.truncate(valid_length);
-    for entries in [
-        [(7, 3), (1, u32::MAX), (1, 1)],
-        [(1, 1), (1, u32::MAX), (7, 3)],
-    ] {
+    for entries in [[(7, 3), (1, u32::MAX), (1, 1)], [(1, 1), (1, u32::MAX), (7, 3)]] {
         let mut debug = Vec::new();
         name(&mut debug, "name");
         for (kind, index) in entries {
@@ -202,21 +177,14 @@ fn debug_and_comdat_names_borrow_validated_input_bytes() {
             section(&mut debug, kind, &entry);
         }
         section(&mut bytes, 0, &debug);
-        assert!(
-            parse_error("invalid-names.o", &bytes).contains("invalid name index 1 in subsection 1")
-        );
+        assert!(parse_error("invalid-names.o", &bytes).contains("invalid name index 1 in subsection 1"));
         bytes.truncate(valid_length);
     }
 }
 
 #[test]
 fn large_debug_name_lists_preserve_duplicate_and_index_diagnostics() {
-    for (reverse, duplicate) in [
-        (false, None),
-        (true, None),
-        (false, Some(2500)),
-        (false, Some(5000)),
-    ] {
+    for (reverse, duplicate) in [(false, None), (true, None), (false, Some(2500)), (false, Some(5000))] {
         let mut bytes = HEADER.to_vec();
         let mut debug = Vec::new();
         name(&mut debug, "name");
@@ -233,11 +201,8 @@ fn large_debug_name_lists_preserve_duplicate_and_index_diagnostics() {
         }
         section(&mut debug, 1, &entries);
         section(&mut bytes, 0, &debug);
-        let expected = if duplicate.is_some() {
-            "duplicate debug name index"
-        } else {
-            "invalid name index 1 in subsection 1"
-        };
+        let expected =
+            if duplicate.is_some() { "duplicate debug name index" } else { "invalid name index 1 in subsection 1" };
         assert!(parse_error("large-names.o", &bytes).contains(expected));
     }
 }
@@ -285,24 +250,14 @@ fn relocation_chunk_hint_handles_adjacent_reverse_and_empty_chunks() {
     let (bytes, _) = data_relocations(&[&[b + 8, c + 8, b, a + 12, a], &[a + 4, b + 4, c + 4]]);
     let object = parse::parse("data.o".into(), &bytes).unwrap();
     assert_eq!(
-        object
-            .data
-            .iter()
-            .map(|c| object
-                .relocs(c)
-                .iter()
-                .map(|r| r.offset)
-                .collect::<Vec<_>>())
-            .collect::<Vec<_>>(),
+        object.data.iter().map(|c| object.relocs(c).iter().map(|r| r.offset).collect::<Vec<_>>()).collect::<Vec<_>>(),
         [vec![12, 0, 4], vec![], vec![8, 0, 4], vec![8, 4]],
     );
     // Every body/header boundary: headers, straddling fields and overlaps fail.
     for first in [a, b, c] {
         for offset in 0..c + 20 {
             let (bytes, _) = data_relocations(&[&[first, offset]]);
-            let inside = [a, b, c]
-                .iter()
-                .any(|&start| start <= offset && offset + 4 <= start + 16);
+            let inside = [a, b, c].iter().any(|&start| start <= offset && offset + 4 <= start + 16);
             let disjoint = offset + 4 <= first || first + 4 <= offset;
             assert_eq!(
                 parse::parse("boundary.o".into(), &bytes).is_ok(),
@@ -322,10 +277,7 @@ fn indexed_custom_routes_reject_truncation_without_panicking() {
     }
     for offset in 0..32 {
         let bytes = debug_relocations(&[&[offset]]);
-        assert_eq!(
-            parse::parse("offset.o".into(), &bytes).is_ok(),
-            offset <= 12
-        );
+        assert_eq!(parse::parse("offset.o".into(), &bytes).is_ok(), offset <= 12);
     }
 }
 
@@ -345,22 +297,11 @@ fn initializer_alias_index_matches_first_symbol_oracle() {
             name: storage.retain(format!("alias{i}")),
         });
     }
-    let reference = |kind, index| GlobalRef {
-        start: 0,
-        end: 1,
-        kind,
-        index,
-    };
+    let reference = |kind, index| GlobalRef { start: 0, end: 1, kind, index };
     for kind in 0..4 {
         for index in 0..13 {
-            let expected = object
-                .symbols
-                .iter()
-                .position(|s| s.kind == kind && s.index == index);
-            assert_eq!(
-                object.initializer_symbol(&reference(kind, index)).ok(),
-                expected
-            );
+            let expected = object.symbols.iter().position(|s| s.kind == kind && s.index == index);
+            assert_eq!(object.initializer_symbol(&reference(kind, index)).ok(), expected);
         }
     }
     object.initializer_symbols.take();
@@ -375,11 +316,7 @@ fn relocation_overlap_fast_path_matches_pairwise_oracle() {
             for c in 0u32..=12 {
                 let bytes = debug_relocations(&[&[a, b], &[c]]);
                 let disjoint = a.abs_diff(b) >= 4 && a.abs_diff(c) >= 4 && b.abs_diff(c) >= 4;
-                assert_eq!(
-                    parse::parse("ranges.o".into(), &bytes).is_ok(),
-                    disjoint,
-                    "offsets={a},{b},{c}"
-                );
+                assert_eq!(parse::parse("ranges.o".into(), &bytes).is_ok(), disjoint, "offsets={a},{b},{c}");
                 let single = debug_relocations(&[&[a, b, c]]);
                 assert_eq!(
                     parse::parse("single.o".into(), &single).is_ok(),
@@ -397,10 +334,7 @@ fn error_text<T>(result: anyhow::Result<T>) -> Option<String> {
 
 #[test]
 fn stripped_debug_proofs_keep_full_decoder_errors_and_exceptional_records() {
-    let opts = Options {
-        strip_debug: true,
-        ..Options::default()
-    };
+    let opts = Options { strip_debug: true, ..Options::default() };
     let compare = |bytes: &[u8]| {
         let original = parse::parse("debug.o".into(), bytes);
         let filtered = parse::parse_for_link(&opts, "debug.o".into(), bytes);
@@ -495,10 +429,7 @@ fn stripped_global_index_proofs_preserve_kinds_flags_and_mixed_lists() {
                 let valid = before.is_ok();
                 assert_eq!(error_text(after), error_text(before), "{bytes:?}");
                 if valid {
-                    assert_eq!(
-                        filtered.custom[0].chunk.alignment_and_flags,
-                        full.custom[0].chunk.alignment_and_flags
-                    );
+                    assert_eq!(filtered.custom[0].chunk.alignment_and_flags, full.custom[0].chunk.alignment_and_flags);
                 }
                 if i == mixed.len() {
                     assert_eq!(valid, global_kind <= 2);
@@ -516,14 +447,7 @@ fn stripped_global_index_proofs_preserve_kinds_flags_and_mixed_lists() {
 fn validates_unordered_and_cross_section_relocations() {
     let bytes = debug_relocations(&[&[8, 0], &[4, 12]]);
     let object = parse::parse("debug.o".into(), &bytes).unwrap();
-    assert_eq!(
-        object
-            .relocs(&object.custom[0].chunk)
-            .iter()
-            .map(|r| r.offset)
-            .collect::<Vec<_>>(),
-        [8, 0, 4, 12]
-    );
+    assert_eq!(object.relocs(&object.custom[0].chunk).iter().map(|r| r.offset).collect::<Vec<_>>(), [8, 0, 4, 12]);
     for groups in [&[&[0, 0][..]][..], &[&[4, 2]], &[&[0], &[3]]] {
         let bytes = debug_relocations(groups);
         assert!(parse_error("overlap.o", &bytes).contains("overlapping relocations"));
@@ -539,21 +463,13 @@ fn fixed_width_values_round_trip_signed_unsigned_and_extremes() {
         values.extend([(1u64 << bit) - 1, 1u64 << bit]);
     }
     for kind in 0..=26 {
-        let reloc = Reloc {
-            kind,
-            offset: 0,
-            index: 0,
-            addend: 0,
-        };
+        let reloc = Reloc { kind, offset: 0, index: 0, addend: 0 };
         let width = reloc.width();
         for &value in &values {
             let mut field = vec![0; width];
             let result = reloc.write_value(&mut field, value);
             if width <= 5 && value > u32::MAX as u64 {
-                assert_eq!(
-                    result.unwrap_err().to_string(),
-                    "32-bit relocation overflow"
-                );
+                assert_eq!(result.unwrap_err().to_string(), "32-bit relocation overflow");
                 continue;
             }
             result.unwrap();
@@ -573,10 +489,7 @@ fn fixed_width_values_round_trip_signed_unsigned_and_extremes() {
             }
         }
         assert_eq!(
-            reloc
-                .write_value(&mut vec![0; width - 1], 0)
-                .unwrap_err()
-                .to_string(),
+            reloc.write_value(&mut vec![0; width - 1], 0).unwrap_err().to_string(),
             "invalid relocation field width"
         );
     }
@@ -594,21 +507,12 @@ fn wide_parser_replays_ranges_and_preserves_later_errors() {
             data.resize(data.len() + len as usize, 0);
         }
         section(&mut bytes, 11, &data);
-        section(
-            &mut bytes,
-            0,
-            &linking(&[(8, &[1, 1, 2, 1, b'd', 0, 0, 16])]),
-        );
+        section(&mut bytes, 0, &linking(&[(8, &[1, 1, 2, 1, b'd', 0, 0, 16])]));
         let mut relocs = Vec::new();
         name(&mut relocs, "reloc.DATA");
         relocs.extend([0, 3]);
-        for (index, (offset, addend)) in [
-            (starts[0], 0),
-            (starts[1], i64::MIN),
-            (starts[0] + 8, i64::MAX),
-        ]
-        .into_iter()
-        .enumerate()
+        for (index, (offset, addend)) in
+            [(starts[0], 0), (starts[1], i64::MIN), (starts[0] + 8, i64::MAX)].into_iter().enumerate()
         {
             relocs.push(16);
             uint(&mut relocs, offset);
@@ -622,13 +526,7 @@ fn wide_parser_replays_ranges_and_preserves_later_errors() {
         }
         let object = parse::parse("wide.o".into(), &bytes).unwrap();
         assert!(!object.relocations.is_compact());
-        let relocs = |chunk| {
-            object
-                .relocs(chunk)
-                .iter()
-                .map(|r| (r.offset, r.addend))
-                .collect::<Vec<_>>()
-        };
+        let relocs = |chunk| object.relocs(chunk).iter().map(|r| (r.offset, r.addend)).collect::<Vec<_>>();
         assert_eq!(relocs(&object.data[0]), [(0, 0), (8, i64::MAX)]);
         assert_eq!(relocs(&object.data[1]), [(0, i64::MIN)]);
     }
@@ -667,12 +565,7 @@ fn memory_limits_must_fit_the_declared_address_width() {
     for imported in [false, true] {
         for (flags, bound) in [(0, 1u64 << 16), (4, 1u64 << 48)] {
             for (minimum, maximum) in [(bound + 1, None), (0, Some(bound + 1))] {
-                let bytes = memory_object(
-                    flags | u32::from(maximum.is_some()),
-                    minimum,
-                    maximum,
-                    imported,
-                );
+                let bytes = memory_object(flags | u32::from(maximum.is_some()), minimum, maximum, imported);
                 assert!(parse::parse("oversized-memory.o".into(), &bytes).is_err());
             }
             let bytes = memory_object(flags | 1, bound, Some(bound), imported);

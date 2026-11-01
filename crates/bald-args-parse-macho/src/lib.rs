@@ -2,17 +2,13 @@
 //! prefix rules can misread them: `-bundle_loader` as `-b undle_loader`,
 //! `-macos_version_min` as an `-m` emulation, `-oso_prefix` as `-o`.
 
-use bald_error::implementation::{
-    anyhow_context as context_error_literal, anyhow_context_message as context_error,
-};
+use bald_error::implementation::{anyhow_context as context_error_literal, anyhow_context_message as context_error};
 mod more;
 
 use anyhow::{Result, bail};
 use bald_args_macho::MachoArgs;
 use bald_args_state::{CommonState, ElfLinkState};
-use bald_args_values::{
-    fnv1a, parse_deployment_version, parse_dylib_version, parse_macho_platform, parse_prot,
-};
+use bald_args_values::{fnv1a, parse_deployment_version, parse_dylib_version, parse_macho_platform, parse_prot};
 use bald_error::implementation::io_context_message as io_msg;
 use std::path::PathBuf;
 
@@ -22,11 +18,7 @@ pub struct State<'state> {
     pub macho: &'state mut MachoArgs,
 }
 
-pub fn handle<'arg, I: Iterator<Item = &'arg str>>(
-    arg: &str,
-    argv: &mut I,
-    mut state: State<'_>,
-) -> Result<bool> {
+pub fn handle<'arg, I: Iterator<Item = &'arg str>>(arg: &str, argv: &mut I, mut state: State<'_>) -> Result<bool> {
     let mut next = |flag: &str| bald_args_values::required_value(argv, flag);
     match arg {
         // Mach-O flags beginning with `-m` must be claimed here, ahead of
@@ -38,15 +30,12 @@ pub fn handle<'arg, I: Iterator<Item = &'arg str>>(
         "-max_default_common_align" => {
             let value = next(arg)?;
             let digits = (value.strip_prefix("0x").or(value.strip_prefix("0X"))).unwrap_or(value);
-            let align = u64::from_str_radix(digits, 16)
-                .ok()
-                .filter(|&align| align <= 0x8000)
-                .ok_or_else(|| {
-                    anyhow::anyhow!(
-                        "-max_default_common_align {value}: expected a hexadecimal number \
+            let align = u64::from_str_radix(digits, 16).ok().filter(|&align| align <= 0x8000).ok_or_else(|| {
+                anyhow::anyhow!(
+                    "-max_default_common_align {value}: expected a hexadecimal number \
                          up to 0x8000"
-                    )
-                })?;
+                )
+            })?;
             if align == 0 {
                 (state.macho.warnings).push("zero is not a valid -max_default_common_align".into());
             } else if !align.is_power_of_two() {
@@ -84,17 +73,14 @@ pub fn handle<'arg, I: Iterator<Item = &'arg str>>(
             let platform = parse_macho_platform(next(arg)?)?;
             let minos = parse_deployment_version(next(arg)?)
                 .map_err(|e| context_error_literal(e, "-platform_version minimum"))?;
-            let sdk = parse_deployment_version(next(arg)?)
-                .map_err(|e| context_error_literal(e, "-platform_version SDK"))?;
+            let sdk =
+                parse_deployment_version(next(arg)?).map_err(|e| context_error_literal(e, "-platform_version SDK"))?;
             state.macho.set_platform_version((platform, minos, sdk))?;
         }
         "-soname" | "-h" | "--soname" => state.common.soname = Some(next(arg)?.to_string()),
         "-E" | "--export-dynamic" | "-export-dynamic" => state.elf_link.export_dynamic = true,
         "--no-export-dynamic" => state.elf_link.export_dynamic = false,
-        "-syslibroot" => state
-            .macho
-            .syslibroot
-            .push(PathBuf::from(next("-syslibroot")?)),
+        "-syslibroot" => state.macho.syslibroot.push(PathBuf::from(next("-syslibroot")?)),
         "-dead_strip" => state.macho.dead_strip = true,
         "-demangle" => state.macho.demangle = true,
         "-keep_private_externs" => state.macho.keep_private_externs = true,
@@ -145,10 +131,7 @@ pub fn handle<'arg, I: Iterator<Item = &'arg str>>(
                 .split_once(':')
                 .filter(|(install, path)| !install.is_empty() && !path.is_empty())
                 .ok_or_else(|| anyhow::anyhow!("-dylib_file requires install_name:path"))?;
-            state
-                .macho
-                .dylib_files
-                .push((install.to_string(), PathBuf::from(path)));
+            state.macho.dylib_files.push((install.to_string(), PathBuf::from(path)));
         }
         "-cache_path_lto" => state.macho.lto_cache = Some(PathBuf::from(next(arg)?)),
         "-final_output" => state.macho.final_output = Some(next(arg)?.to_owned()),
@@ -183,36 +166,22 @@ pub fn handle<'arg, I: Iterator<Item = &'arg str>>(
             }
             treatment @ ("suppress" | "warning") => {
                 state.macho.undefined_dynamic = true;
-                state.macho.undefined_flat_only = Some(if treatment == "suppress" {
-                    "suppress"
-                } else {
-                    "warning"
-                });
+                state.macho.undefined_flat_only = Some(if treatment == "suppress" { "suppress" } else { "warning" });
             }
-            other => state
-                .macho
-                .warnings
-                .push(format!("unknown -undefined treatment: {other}; ignored")),
+            other => state.macho.warnings.push(format!("unknown -undefined treatment: {other}; ignored")),
         },
         // Dylib versions, recorded in LC_ID_DYLIB. The clang driver passes
         // them on with a -dylib_ prefix.
         "-compatibility_version" | "-dylib_compatibility_version" => {
-            state.macho.compatibility_version = Some(
-                parse_dylib_version(next(arg)?).map_err(|e| context_error(e, arg.to_owned()))?,
-            )
+            state.macho.compatibility_version =
+                Some(parse_dylib_version(next(arg)?).map_err(|e| context_error(e, arg.to_owned()))?)
         }
         "-current_version" | "-dylib_current_version" => {
-            state.macho.current_version = Some(
-                parse_dylib_version(next(arg)?).map_err(|e| context_error(e, arg.to_owned()))?,
-            )
+            state.macho.current_version =
+                Some(parse_dylib_version(next(arg)?).map_err(|e| context_error(e, arg.to_owned()))?)
         }
         "-no_exported_symbols" => {
-            if state
-                .macho
-                .exported_symbols
-                .as_ref()
-                .is_some_and(|names| !names.is_empty())
-            {
+            if state.macho.exported_symbols.as_ref().is_some_and(|names| !names.is_empty()) {
                 bail!("cannot use both -exported_symbol* and -no_exported_symbols");
             }
             state.macho.no_exported_symbols = true;
@@ -220,9 +189,7 @@ pub fn handle<'arg, I: Iterator<Item = &'arg str>>(
         }
         // Xcode passes -dependency_info on every link and reads the file
         // back to decide what to rebuild. See `write_dependency_info`.
-        "-dependency_info" => {
-            state.macho.dependency_info = bald_driver_options::report_path(next(arg)?)
-        }
+        "-dependency_info" => state.macho.dependency_info = bald_driver_options::report_path(next(arg)?),
         // -sectalign <segment> <section> <alignment>: raise a section's
         // alignment, hexadecimal with or without 0x, as ld64 and ld64.lld
         // read it (`1000` is 4096).
@@ -250,14 +217,10 @@ pub fn handle<'arg, I: Iterator<Item = &'arg str>>(
         "-alias_list" => {
             for line in read_name_list(state.common, arg, next(arg)?, 15)? {
                 let mut fields = line.split_whitespace();
-                let (Some(real), Some(alias), None) = (fields.next(), fields.next(), fields.next())
-                else {
+                let (Some(real), Some(alias), None) = (fields.next(), fields.next(), fields.next()) else {
                     bail!("-alias_list: expected `<symbol> <alias>`, got `{line}`");
                 };
-                state
-                    .macho
-                    .aliases
-                    .push((real.to_string(), alias.to_string()));
+                state.macho.aliases.push((real.to_string(), alias.to_string()));
             }
         }
         // -segprot <segment> <maxprot> <initprot>: override a segment's
@@ -282,8 +245,8 @@ pub fn handle<'arg, I: Iterator<Item = &'arg str>>(
             let path = PathBuf::from(next(arg)?);
             // Hash exactly the snapshot the backend emits. Reopening the
             // file there could cache output made from a different version.
-            let bytes = std::fs::read(&path)
-                .map_err(|error| io_msg(error, format!("cannot read {arg} {}", path.display())))?;
+            let bytes =
+                std::fs::read(&path).map_err(|error| io_msg(error, format!("cannot read {arg} {}", path.display())))?;
             state.common.aux_hash = state.common.aux_hash.rotate_left(15) ^ fnv1a(&bytes);
             state.macho.sectcreate_paths.push(path.clone());
             state.common.aux_files.push(path);
@@ -294,31 +257,20 @@ pub fn handle<'arg, I: Iterator<Item = &'arg str>>(
             if state.macho.no_exported_symbols && !names.is_empty() {
                 bail!("cannot use both -exported_symbol* and -no_exported_symbols");
             }
-            state
-                .macho
-                .exported_symbols
-                .get_or_insert_default()
-                .extend(names);
+            state.macho.exported_symbols.get_or_insert_default().extend(names);
         }
         // The names that must not be external.
         "-unexported_symbols_list" => {
             let names = read_pattern_list(state.common, arg, next(arg)?, 11)?;
-            state
-                .macho
-                .unexported_symbols
-                .get_or_insert_default()
-                .extend(names);
+            state.macho.unexported_symbols.get_or_insert_default().extend(names);
         }
         // Symbol layout order. Each line names a symbol, optionally prefixed
         // with an architecture and/or the object it came from
         // (`arm64:foo.o:_main`); bald keys on the symbol alone.
         "-order_file" => {
             let path = next(arg)?;
-            state.macho.order_file = if path.is_empty() {
-                None
-            } else {
-                Some(read_symbol_list(state.common, arg, path, 13)?)
-            };
+            state.macho.order_file =
+                if path.is_empty() { None } else { Some(read_symbol_list(state.common, arg, path, 13)?) };
         }
         "-no_fixup_chains" => state.macho.fixup_chains = Some(false),
         "-fixup_chains" => state.macho.fixup_chains = Some(true),
@@ -330,8 +282,7 @@ pub fn handle<'arg, I: Iterator<Item = &'arg str>>(
             if state.macho.no_exported_symbols {
                 bail!("cannot use both -exported_symbol* and -no_exported_symbols");
             }
-            (state.macho.exported_symbols.get_or_insert_default())
-                .push(parse_pattern(name.as_bytes().to_vec())?)
+            (state.macho.exported_symbols.get_or_insert_default()).push(parse_pattern(name.as_bytes().to_vec())?)
         }
         "-unexported_symbol" => (state.macho.unexported_symbols.get_or_insert_default())
             .push(parse_pattern(next(arg)?.as_bytes().to_vec())?),
@@ -342,8 +293,7 @@ pub fn handle<'arg, I: Iterator<Item = &'arg str>>(
         s if version_min_platform(s).is_some() => {
             state.macho.ld64_syntax = true;
             let platform = version_min_platform(s).unwrap_or(1);
-            let minos = parse_deployment_version(next(arg)?)
-                .map_err(|e| context_error(e, arg.to_owned()))?;
+            let minos = parse_deployment_version(next(arg)?).map_err(|e| context_error(e, arg.to_owned()))?;
             let sdk = state.macho.sdk_version.unwrap_or(minos);
             state.macho.set_platform_version((platform, minos, sdk))?;
             state.macho.legacy_platform_version = true;
@@ -351,8 +301,7 @@ pub fn handle<'arg, I: Iterator<Item = &'arg str>>(
         // ld64 ignores -sdk_version beside -platform_version, which names
         // the SDK itself.
         "-sdk_version" => {
-            let sdk = parse_deployment_version(next(arg)?)
-                .map_err(|e| context_error(e, arg.to_owned()))?;
+            let sdk = parse_deployment_version(next(arg)?).map_err(|e| context_error(e, arg.to_owned()))?;
             state.macho.sdk_version = Some(sdk);
             if !state.macho.explicit_platform_version || state.macho.legacy_platform_version {
                 state.macho.platform_version.2 = sdk;
@@ -391,12 +340,8 @@ pub fn handle<'arg, I: Iterator<Item = &'arg str>>(
                     Some(part) => part.parse::<u64>().ok().filter(|&n| n < 1 << width),
                     None => Some(0),
                 };
-                let part = part.ok_or_else(|| {
-                    anyhow::anyhow!(
-                        "-source_version {value}: component {} out of range",
-                        index + 1
-                    )
-                })?;
+                let part = part
+                    .ok_or_else(|| anyhow::anyhow!("-source_version {value}: component {} out of range", index + 1))?;
                 packed = packed << width | part;
             }
             state.macho.source_version = packed;
@@ -451,10 +396,7 @@ fn version_min_platform(option: &str) -> Option<u32> {
 
 /// ld64 reads sizes as hexadecimal, with or without an 0x prefix.
 fn hex_size(option: &str, value: &str) -> Result<u64> {
-    let digits = value
-        .strip_prefix("0x")
-        .or_else(|| value.strip_prefix("0X"))
-        .unwrap_or(value);
+    let digits = value.strip_prefix("0x").or_else(|| value.strip_prefix("0X")).unwrap_or(value);
     // LLD strips the radix prefix before reading these two options as signed
     // 64-bit integers. Preserve their bit patterns for checked layout arithmetic;
     // in particular, negative zero is an ordinary zero-sized request.
@@ -469,30 +411,18 @@ fn hex_size(option: &str, value: &str) -> Result<u64> {
     if option != "-stack_size" && digits.starts_with('+') {
         bail!("{option} {value}: not a hexadecimal size");
     }
-    u64::from_str_radix(digits, 16)
-        .map_err(|_| anyhow::anyhow!("{option} {value}: not a hexadecimal size"))
+    u64::from_str_radix(digits, 16).map_err(|_| anyhow::anyhow!("{option} {value}: not a hexadecimal size"))
 }
 
 /// The non-empty, `#`-comment-stripped lines of a symbol list file. Its
 /// content is folded into the aux hash so edits relink.
-fn read_name_list(
-    common: &mut CommonState,
-    option: &str,
-    path: &str,
-    rotate: u32,
-) -> Result<Vec<String>> {
+fn read_name_list(common: &mut CommonState, option: &str, path: &str, rotate: u32) -> Result<Vec<String>> {
     common.aux_files.push(path.into());
-    let text = std::fs::read_to_string(path)
-        .map_err(|error| io_msg(error, format!("cannot read {option} {path}")))?;
+    let text = std::fs::read_to_string(path).map_err(|error| io_msg(error, format!("cannot read {option} {path}")))?;
     common.aux_hash = common.aux_hash.rotate_left(rotate) ^ fnv1a(text.as_bytes());
     Ok(text
         .lines()
-        .map(|l| {
-            l.split('#')
-                .next()
-                .unwrap_or("")
-                .trim_matches([' ', '\t', '\n', '\r', '\x0b', '\x0c'])
-        })
+        .map(|l| l.split('#').next().unwrap_or("").trim_matches([' ', '\t', '\n', '\r', '\x0b', '\x0c']))
         .filter(|l| !l.is_empty())
         .map(str::to_string)
         .collect())
@@ -506,8 +436,7 @@ fn read_symbol_list(
 ) -> Result<Vec<bald_symbol_pattern::bytes::BytePattern>> {
     let path = PathBuf::from(file);
     common.aux_files.push(path.clone());
-    let bytes = std::fs::read(&path)
-        .map_err(|error| io_msg(error, format!("cannot read {flag} {file}")))?;
+    let bytes = std::fs::read(&path).map_err(|error| io_msg(error, format!("cannot read {flag} {file}")))?;
     common.aux_hash = common.aux_hash.rotate_left(rotate) ^ fnv1a(&bytes);
     Ok(bytes
         .split(|&b| b == b'\n')
@@ -530,8 +459,5 @@ fn read_pattern_list(
     file: &str,
     rotate: u32,
 ) -> Result<Vec<bald_symbol_pattern::bytes::BytePattern>> {
-    read_symbol_list(common, flag, file, rotate)?
-        .into_iter()
-        .map(|name| parse_pattern(name.into_bytes()))
-        .collect()
+    read_symbol_list(common, flag, file, rotate)?.into_iter().map(|name| parse_pattern(name.into_bytes())).collect()
 }

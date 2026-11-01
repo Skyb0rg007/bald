@@ -25,10 +25,7 @@ pub struct Decline {
 }
 impl Decline {
     pub fn new(kind: Kind, detail: impl Into<String>) -> Self {
-        Self {
-            kind,
-            detail: detail.into(),
-        }
+        Self { kind, detail: detail.into() }
     }
     pub fn proof(detail: impl Into<String>) -> Self {
         Self::new(Kind::Proof, detail)

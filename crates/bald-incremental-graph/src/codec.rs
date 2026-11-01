@@ -7,10 +7,9 @@ const MAGIC: &[u8; 8] = b"BALDGRF2";
 const RECORD: usize = 26; // ID, two byte flags, edge count
 
 pub(super) fn encode(nodes: &[Node]) -> Option<Vec<u8>> {
-    let size = nodes.iter().try_fold(16usize, |size, node| {
-        size.checked_add(RECORD)?
-            .checked_add(node.edges.len().checked_mul(16)?)
-    })?;
+    let size = nodes
+        .iter()
+        .try_fold(16usize, |size, node| size.checked_add(RECORD)?.checked_add(node.edges.len().checked_mul(16)?))?;
     let mut out = Vec::with_capacity(size);
     out.extend_from_slice(MAGIC);
     write_usize(&mut out, nodes.len());
@@ -43,12 +42,7 @@ pub(super) fn decode(bytes: &[u8]) -> Option<Vec<Node>> {
         for _ in 0..count {
             edges.push(cursor.array()?);
         }
-        nodes.push(Node {
-            id,
-            edges,
-            root: root == 1,
-            live: live == 1,
-        });
+        nodes.push(Node { id, edges, root: root == 1, live: live == 1 });
     }
     cursor.remaining().is_empty().then_some(nodes)
 }

@@ -10,11 +10,7 @@ fn check_resizes(tls: bool, lld: bool) {
         return;
     }
     for incremental in [false, true] {
-        let mut flags = if lld {
-            vec!["-flavor", "gnu"]
-        } else {
-            Vec::new()
-        };
+        let mut flags = if lld { vec!["-flavor", "gnu"] } else { Vec::new() };
         flags.extend(["--no-fork", "--stats"]);
         if incremental {
             flags.push("--incremental");
@@ -33,15 +29,9 @@ fn check_resizes(tls: bool, lld: bool) {
         };
         let mut t = TestDir::new();
         let (measure, section) = if tls {
-            (
-                "mov $buffer@TPOFF,%rdi; neg %edi",
-                ".section .tbss,\"awT\",@nobits\n.type buffer,@tls_object",
-            )
+            ("mov $buffer@TPOFF,%rdi; neg %edi", ".section .tbss,\"awT\",@nobits\n.type buffer,@tls_object")
         } else {
-            (
-                "lea _end(%rip),%rdi; lea buffer(%rip),%rax; sub %rax,%rdi",
-                ".bss",
-            )
+            ("lea _end(%rip),%rdi; lea buffer(%rip),%rax; sub %rax,%rdi", ".bss")
         };
         let source = |size, marker| {
             // A label need not have st_size. Its section still determines
@@ -75,8 +65,7 @@ fn check_resizes(tls: bool, lld: bool) {
                 "TLS={tls}, LLD={lld}, incremental={incremental}, size={size}"
             );
             assert!(
-                std::fs::read(&image).unwrap()
-                    == link_image(&t, "fresh", &flags, &[("BALD_CACHE", "0")]),
+                std::fs::read(&image).unwrap() == link_image(&t, "fresh", &flags, &[("BALD_CACHE", "0")]),
                 "cached image differs from a scratch link"
             );
             assert_verdict(&output, "full");

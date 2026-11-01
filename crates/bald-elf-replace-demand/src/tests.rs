@@ -13,29 +13,10 @@ fn object(binding: u8, section: u32) -> Vec<u8> {
     bytes[60..62].copy_from_slice(&3u16.to_le_bytes());
     bytes[62..64].copy_from_slice(&1u16.to_le_bytes());
     let mut symbols = vec![0; SYMBOL_SIZE];
-    symbols.extend(
-        Symbol {
-            name: 1,
-            info: binding << 4,
-            other: 0,
-            shndx: section,
-            value: 0,
-            size: 0,
-        }
-        .encode(),
-    );
-    for (index, kind, data, link) in [
-        (1, SHT_STRTAB, b"\0needed\0".to_vec(), 0),
-        (2, SHT_SYMTAB, symbols, 1),
-    ] {
-        let header = Section {
-            kind,
-            offset: bytes.len() as u64,
-            size: data.len() as u64,
-            link,
-            info: 1,
-            ..Default::default()
-        };
+    symbols.extend(Symbol { name: 1, info: binding << 4, other: 0, shndx: section, value: 0, size: 0 }.encode());
+    for (index, kind, data, link) in [(1, SHT_STRTAB, b"\0needed\0".to_vec(), 0), (2, SHT_SYMTAB, symbols, 1)] {
+        let header =
+            Section { kind, offset: bytes.len() as u64, size: data.len() as u64, link, info: 1, ..Default::default() };
         let start = 64 + index * SECTION_SIZE;
         bytes[start..start + SECTION_SIZE].copy_from_slice(&header.encode());
         bytes.extend(data);
@@ -47,24 +28,15 @@ fn object(binding: u8, section: u32) -> Vec<u8> {
 fn only_a_changed_revision_that_lost_an_undefined_name_is_risky() {
     let context = NameHashContext::default();
     let keys = context.keys();
-    let old = Object {
-        undefined: vec![b"needed".to_vec()],
-        ..Default::default()
-    };
-    for (binding, section, expected) in [
-        (STB_GLOBAL, 0, false),
-        (STB_WEAK, 0, false),
-        (STB_LOCAL, 0, true),
-        (STB_GLOBAL, 1, true),
-    ] {
+    let old = Object { undefined: vec![b"needed".to_vec()], ..Default::default() };
+    for (binding, section, expected) in
+        [(STB_GLOBAL, 0, false), (STB_WEAK, 0, false), (STB_LOCAL, 0, true), (STB_GLOBAL, 1, true)]
+    {
         let bytes = object(binding, section);
         let mut risky = FxHashSet::default();
         lost(&old, &bytes, keys, &mut risky);
         assert_eq!(risky.contains(&name_confirm(keys, b"needed")), expected);
-        let same = Object {
-            hash: probe_hash(&bytes),
-            ..old.clone()
-        };
+        let same = Object { hash: probe_hash(&bytes), ..old.clone() };
         risky.clear();
         lost(&same, &bytes, keys, &mut risky);
         assert!(risky.is_empty(), "unchanged members keep their null proof");
@@ -76,10 +48,7 @@ fn owned_definitions_and_unreadable_symbols_do_not_trigger_the_probe() {
     let context = NameHashContext::default();
     let old = Object {
         undefined: vec![b"needed".to_vec()],
-        names: vec![Name {
-            name: b"needed".to_vec(),
-            ..Default::default()
-        }],
+        names: vec![Name { name: b"needed".to_vec(), ..Default::default() }],
         ..Default::default()
     };
     let bytes = object(STB_GLOBAL, 1);
@@ -102,11 +71,7 @@ fn archive_filter_preserves_risky_members_across_rustc_session_paths() {
         .into_iter()
         .map(|(key, undefined)| Object {
             key: bald_elf_replace_old::stable(key),
-            undefined: if undefined {
-                vec![b"needed".to_vec()]
-            } else {
-                Vec::new()
-            },
+            undefined: if undefined { vec![b"needed".to_vec()] } else { Vec::new() },
             ..Default::default()
         })
         .collect(),
@@ -114,19 +79,10 @@ fn archive_filter_preserves_risky_members_across_rustc_session_paths() {
     };
     let archives = demanded_archives(&state);
     assert_eq!(archives.len(), 1);
-    for path in [
-        "root/rustcA1b2C3/lib.a",
-        "root/rustcZ9y8X7/lib.a",
-        "root/rustc/lib.a",
-    ] {
+    for path in ["root/rustcA1b2C3/lib.a", "root/rustcZ9y8X7/lib.a", "root/rustc/lib.a"] {
         assert!(archive_may_lose_demand(&archives, path), "{path}");
     }
-    for path in [
-        "other.a",
-        "loose.o",
-        "root/rustcZ9y8X7/lib.a.extra",
-        "root/else/lib.a",
-    ] {
+    for path in ["other.a", "loose.o", "root/rustcZ9y8X7/lib.a.extra", "root/else/lib.a"] {
         assert!(!archive_may_lose_demand(&archives, path), "{path}");
     }
 }

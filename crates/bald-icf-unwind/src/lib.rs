@@ -14,11 +14,7 @@ pub struct FdeIndex {
     normalized: Vec<(SectionId, Vec<Rela>)>,
 }
 impl FdeIndex {
-    fn new(
-        section_count: usize,
-        mut map: Vec<(u32, FdeRef)>,
-        normalized: Vec<(SectionId, Vec<Rela>)>,
-    ) -> Option<Self> {
+    fn new(section_count: usize, mut map: Vec<(u32, FdeRef)>, normalized: Vec<(SectionId, Vec<Rela>)>) -> Option<Self> {
         // Stable: each section keeps its original FDE record order.
         map.sort_by_key(|&(section, _)| section);
         let total = u32::try_from(map.len()).ok()?;
@@ -37,21 +33,13 @@ impl FdeIndex {
             offsets.resize(section_count + 1, total);
         }
         let fdes = map.into_iter().map(|(_, record)| record).collect();
-        Some(Self {
-            offsets,
-            fdes,
-            normalized,
-        })
+        Some(Self { offsets, fdes, normalized })
     }
 
     /// The same stable relocation order used when recording FDE/CIE ranges.
     /// Already sorted sections keep their original borrowed representation.
     #[inline]
-    pub fn relocations<'a>(
-        &'a self,
-        object: &ObjectFile<'a>,
-        section: SectionId,
-    ) -> Option<Relocations<'a>> {
+    pub fn relocations<'a>(&'a self, object: &ObjectFile<'a>, section: SectionId) -> Option<Relocations<'a>> {
         match self.normalized.iter().find(|(index, _)| *index == section) {
             Some((_, records)) => Some(Relocations::Full(records)),
             None => object.relas_for(section.index()).ok().copied(),
@@ -65,11 +53,7 @@ impl FdeIndex {
     /// Record range for a section, retaining the table's stable FDE order.
     #[inline]
     pub fn span(&self, section: SectionId) -> std::ops::Range<u32> {
-        match self
-            .offsets
-            .get(section.index()..)
-            .and_then(|tail| tail.get(..2))
-        {
+        match self.offsets.get(section.index()..).and_then(|tail| tail.get(..2)) {
             Some(pair) => pair[0]..pair[1],
             None => {
                 let end = self.fdes.len() as u32;
@@ -141,18 +125,13 @@ pub fn fde_index(
             if record.is_cie() {
                 cies.insert(pos_u32, (record_len, range(pos_u32, record_len)));
             } else {
-                let cie_off = u32::try_from(record.id_offset())
-                    .ok()?
-                    .checked_sub(record.id().try_into().ok()?)?;
+                let cie_off = u32::try_from(record.id_offset()).ok()?.checked_sub(record.id().try_into().ok()?)?;
                 let (cie_len, cie_relas) = *cies.get(&cie_off)?;
                 let fde_relas = range(pos_u32, record_len);
                 // pc_begin follows the record's CIE-pointer field.
                 let want = (record.id_offset() + 4) as u64;
                 let (first, count) = fde_relas;
-                let r = relas
-                    .slice(first as usize..(first + count) as usize)
-                    .iter()
-                    .find(|r| r.r_offset == want)?;
+                let r = relas.slice(first as usize..(first + count) as usize).iter().find(|r| r.r_offset == want)?;
                 let si = r.sym() as usize;
                 if si >= obj.symbols.len() {
                     return None;

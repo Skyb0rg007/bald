@@ -40,8 +40,9 @@ pub fn place(p: &mut Prepared<'_>, objects: &[CoffObject<'_>], opts: &PeOptions)
     // Remove only contributions actually claimed by a script. Orphan tables
     // retain their built-in placement.
     for (ti, &(name, id, _, size, _)) in tables.iter().enumerate() {
-        matched[ti] = script.commands().iter().filter_map(Command::output).any(|o|
-            o.body.iter().any(|b| matches!(b, SecCommand::Input(spec) if spec.matches("<linker>".into(), name, 0))));
+        matched[ti] = script.commands().iter().filter_map(Command::output).any(|o| {
+            o.body.iter().any(|b| matches!(b, SecCommand::Input(spec) if spec.matches("<linker>".into(), name, 0)))
+        });
         if matched[ti] {
             p.outsecs[id.index()].size -= size;
             if p.outsecs[id.index()].size == 0 {
@@ -49,10 +50,7 @@ pub fn place(p: &mut Prepared<'_>, objects: &[CoffObject<'_>], opts: &PeOptions)
             }
         }
     }
-    let mut claimed: Vec<Vec<bool>> = objects
-        .iter()
-        .map(|o| vec![false; o.sections.len()])
-        .collect();
+    let mut claimed: Vec<Vec<bool>> = objects.iter().map(|o| vec![false; o.sections.len()]).collect();
     let mut values = FxHashMap::default();
     values.insert(b"__section_alignment__".as_slice(), p.sect_align);
     values.insert(b"__image_base__".as_slice(), opts.image_base);
@@ -60,17 +58,19 @@ pub fn place(p: &mut Prepared<'_>, objects: &[CoffObject<'_>], opts: &PeOptions)
     for (command, id) in script.commands().iter().zip(ids) {
         let Command::Output(output) = command else {
             if let Command::Assign(a) = command
-                && let Ok(v) = bald_script_expr::eval(
-                    &a.expr,
-                    &bald_pe_script_plan::environment::Environment::new(0, &values),
-                )
+                && let Ok(v) =
+                    bald_script_expr::eval(&a.expr, &bald_pe_script_plan::environment::Environment::new(0, &values))
             {
                 values.insert(a.name.as_bytes(), v);
             }
             continue;
         };
-        if !output.body.iter().any(|b| matches!(b, SecCommand::Input(spec) if
-            tables.iter().enumerate().any(|(ti,(name,..))| matched[ti] && spec.matches("<linker>".into(), name, 0)))) { continue; }
+        if !output.body.iter().any(|b| {
+            matches!(b, SecCommand::Input(spec) if
+            tables.iter().enumerate().any(|(ti,(name,..))| matched[ti] && spec.matches("<linker>".into(), name, 0)))
+        }) {
+            continue;
+        }
         let id = id.expect("output description");
         let mut old_values = values.clone();
         let old_size = p.outsecs[id.index()].size;
@@ -89,11 +89,7 @@ pub fn place(p: &mut Prepared<'_>, objects: &[CoffObject<'_>], opts: &PeOptions)
                                     && !pl.dropped
                                     && pl.out == id
                                     && pattern.matches(object.section_name_at(si))
-                                    && spec.matches(
-                                        object.name.as_str().into(),
-                                        object.section_name_at(si),
-                                        0,
-                                    )
+                                    && spec.matches(object.name.as_str().into(), object.section_name_at(si), 0)
                                 {
                                     inputs.push((pl.off, oi, si, h));
                                 }
@@ -105,8 +101,7 @@ pub fn place(p: &mut Prepared<'_>, objects: &[CoffObject<'_>], opts: &PeOptions)
                             if writable_input {
                                 p.outsecs[id.index()].chars |= 0x80000000;
                             }
-                            old_cursor = old_cursor
-                                .max(off + u64::from(h.size_of_raw_data.max(h.virtual_size)));
+                            old_cursor = old_cursor.max(off + u64::from(h.size_of_raw_data.max(h.virtual_size)));
                             claimed[oi][si] = true;
                             let align = output
                                 .subalign
@@ -114,25 +109,18 @@ pub fn place(p: &mut Prepared<'_>, objects: &[CoffObject<'_>], opts: &PeOptions)
                                 .map(|e| {
                                     bald_script_expr::eval(
                                         e,
-                                        &bald_pe_script_plan::environment::Environment::new(
-                                            cursor, &values,
-                                        ),
+                                        &bald_pe_script_plan::environment::Environment::new(cursor, &values),
                                     )
                                 })
                                 .transpose()
                                 .unwrap_or(None)
-                                .unwrap_or_else(|| {
-                                    bald_coff_types::align_of_characteristics(h.characteristics)
-                                });
+                                .unwrap_or_else(|| bald_coff_types::align_of_characteristics(h.characteristics));
                             cursor = bald_pe_script_plan::environment::align(cursor, align)?;
                             p.placements[oi][si].off = cursor;
                             cursor += u64::from(h.size_of_raw_data.max(h.virtual_size));
                         }
                         for (ti, &(name, source, _, size, kind)) in tables.iter().enumerate() {
-                            if !matched[ti]
-                                || !pattern.matches(name)
-                                || !spec.matches("<linker>".into(), name, 0)
-                            {
+                            if !matched[ti] || !pattern.matches(name) || !spec.matches("<linker>".into(), name, 0) {
                                 continue;
                             }
                             matched[ti] = false;
@@ -176,10 +164,7 @@ pub fn place(p: &mut Prepared<'_>, objects: &[CoffObject<'_>], opts: &PeOptions)
                     } else {
                         if let Ok(v) = bald_script_expr::eval(
                             &a.expr,
-                            &bald_pe_script_plan::environment::Environment::new(
-                                old_cursor,
-                                &old_values,
-                            ),
+                            &bald_pe_script_plan::environment::Environment::new(old_cursor, &old_values),
                         ) {
                             old_values.insert(a.name.as_bytes(), v);
                         }
@@ -231,15 +216,11 @@ fn p_chars(kind: usize) -> u32 {
 pub fn reloc_needed(opts: &PeOptions) -> bool {
     !opts.fixed
         && opts.script_sections.as_ref().is_some_and(|script| {
-            script
-                .commands()
-                .iter()
-                .filter_map(Command::output)
-                .any(|o| {
-                    o.body.iter().any(|b| {
-                        matches!(b, SecCommand::Input(spec)
+            script.commands().iter().filter_map(Command::output).any(|o| {
+                o.body.iter().any(|b| {
+                    matches!(b, SecCommand::Input(spec)
                 if spec.matches("<linker>".into(), b".reloc", 0))
-                    })
                 })
+            })
         })
 }

@@ -7,8 +7,8 @@ use bald_macho_input::MachoObject;
 use bald_macho_live_state::LiveSections;
 use bald_macho_reloc_target::{RelocTargetContext, reloc_target};
 use bald_macho_types::{
-    ARM64_RELOC_BRANCH26, RelocationInfo, S_INIT_FUNC_OFFSETS, S_MOD_INIT_FUNC_POINTERS,
-    SECTION_TYPE, X86_64_RELOC_BRANCH,
+    ARM64_RELOC_BRANCH26, RelocationInfo, S_INIT_FUNC_OFFSETS, S_MOD_INIT_FUNC_POINTERS, SECTION_TYPE,
+    X86_64_RELOC_BRANCH,
 };
 
 #[derive(Default)]
@@ -23,11 +23,7 @@ struct Section {
 /// Run after atom liveness, before section merging and symbol placement.
 /// Discovery sees temporary call relocations so imported/weak initializers
 /// receive exactly the stubs and GOT slots a call to that function needs.
-pub fn convert(
-    objects: &mut [MachoObject<'_>],
-    live: Option<&LiveSections>,
-    arch: Arch,
-) -> Result<Plan> {
+pub fn convert(objects: &mut [MachoObject<'_>], live: Option<&LiveSections>, arch: Arch) -> Result<Plan> {
     let mut plan = Plan::default();
     let mut removed = rustc_hash::FxHashSet::default();
     let mut has_array_symbols = false;
@@ -39,32 +35,21 @@ pub fn convert(
             }
         }
         has_array_symbols |= removed.len() != before
-            && object
-                .symbols
-                .iter()
-                .zip(&object.sym_sect)
-                .any(|(symbol, &section)| {
-                    symbol.is_defined_sect()
-                        && removed.contains(&AtomId::new(
-                            bald_macho_ids::ObjectId::from_usize_unchecked(oi),
-                            section,
-                        ))
-                });
+            && object.symbols.iter().zip(&object.sym_sect).any(|(symbol, &section)| {
+                symbol.is_defined_sect()
+                    && removed.contains(&AtomId::new(bald_macho_ids::ObjectId::from_usize_unchecked(oi), section))
+            });
     }
     // A converted table no longer defines pointer-array symbols, as in LLD.
     // Referring to one would otherwise silently use offsets as pointers.
     if has_array_symbols {
         for (oi, object) in objects.iter().enumerate() {
             for (si, section) in object.sections.iter().enumerate() {
-                if live.is_some_and(|live| {
-                    live.get(AtomId::from_indices_unchecked(oi, si)) != Some(true)
-                }) {
+                if live.is_some_and(|live| live.get(AtomId::from_indices_unchecked(oi, si)) != Some(true)) {
                     continue;
                 }
                 for relocation in &section.relocs {
-                    let Some(symbol) = relocation
-                        .is_extern()
-                        .then(|| &object.symbols[relocation.symbolnum() as usize])
+                    let Some(symbol) = relocation.is_extern().then(|| &object.symbols[relocation.symbolnum() as usize])
                     else {
                         continue;
                     };
@@ -94,10 +79,7 @@ pub fn convert(
         let section = &object.sections[si];
         let bytes = object.section_bytes(section);
         if !bytes.len().is_multiple_of(8) {
-            return Err(message(format!(
-                "{}: initializer table size is not a multiple of 8",
-                object.name
-            )));
+            return Err(message(format!("{}: initializer table size is not a multiple of 8", object.name)));
         }
         let mut relocations = section.relocs.clone();
         relocations.sort_by_key(|relocation| relocation.r_address);
@@ -110,10 +92,7 @@ pub fn convert(
                 )));
             }
             if !relocation.is_extern() {
-                return Err(message(format!(
-                    "{}: unexpected section relocation in __mod_init_func",
-                    object.name
-                )));
+                return Err(message(format!("{}: unexpected section relocation in __mod_init_func", object.name)));
             }
             if relocation.r_address as usize != i * 8 {
                 return Err(message(format!(
@@ -169,9 +148,7 @@ pub fn convert(
 impl Plan {
     pub fn finish_discovery(&self, objects: &mut [MachoObject<'_>]) {
         for section in &self.sections {
-            objects[section.atom.object().index()].sections[section.atom.section().index()]
-                .relocs
-                .clear();
+            objects[section.atom.object().index()].sections[section.atom.section().index()].relocs.clear();
         }
     }
     pub fn write(
@@ -185,23 +162,14 @@ impl Plan {
             let Some(placement) = context.placements.get(section.atom) else {
                 continue;
             };
-            let destination = context.out_secs[placement.out_sec.index()].offset as usize
-                + placement.offset as usize;
+            let destination = context.out_secs[placement.out_sec.index()].offset as usize + placement.offset as usize;
             for (i, &relocation) in section.relocations.iter().enumerate() {
                 let symbol = SymbolId::from_raw(relocation.symbolnum());
-                let name = context
-                    .object_names
-                    .get(InputSymbolId::new(section.atom.object(), symbol));
-                let input_symbol =
-                    &context.objects[section.atom.object().index()].symbols[symbol.index()];
+                let name = context.object_names.get(InputSymbolId::new(section.atom.object(), symbol));
+                let input_symbol = &context.objects[section.atom.object().index()].symbols[symbol.index()];
                 let stub = input_symbol
                     .is_ext()
-                    .then(|| {
-                        imports
-                            .weak_stub
-                            .get(&name)
-                            .or_else(|| imports.stub.get(&name))
-                    })
+                    .then(|| imports.weak_stub.get(&name).or_else(|| imports.stub.get(&name)))
                     .flatten();
                 let target = match stub {
                     Some(&stub) => stub,

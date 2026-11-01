@@ -7,10 +7,8 @@ pub fn input() -> Vec<u8> {
 }
 
 pub fn run(mut operation: impl FnMut() -> Vec<u8>) {
-    let iterations: usize = std::env::var("BALD_COMPONENT_ITERATIONS")
-        .expect("component iteration count")
-        .parse()
-        .unwrap();
+    let iterations: usize =
+        std::env::var("BALD_COMPONENT_ITERATIONS").expect("component iteration count").parse().unwrap();
     let case = std::env::var("BALD_COMPONENT_CASE").expect("component case");
     let expected = operation();
     let begin = Instant::now();

@@ -31,10 +31,7 @@ exports:
     assert!(has("_both") && has("_also_both"));
     assert!(!has("_arm_only"), "arch filter failed");
     assert!(has("_printf") && has("_malloc"), "inlined reexport lost");
-    assert!(
-        d.reexported.is_empty(),
-        "inlined reexport would be reparsed"
-    );
+    assert!(d.reexported.is_empty(), "inlined reexport would be reparsed");
 }
 
 #[test]
@@ -52,10 +49,7 @@ exports:
 ...
 ";
     let d = parse_tbd_text::<true>(tbd, Some("arm64"), &|_| true).unwrap();
-    assert_eq!(
-        d.reexported,
-        ["/System/Library/Frameworks/Child.framework/Child"]
-    );
+    assert_eq!(d.reexported, ["/System/Library/Frameworks/Child.framework/Child"]);
 }
 
 #[test]
@@ -77,10 +71,7 @@ exports:
 ...
 ";
     let d = parse_tbd_text::<true>(tbd, Some("arm64"), &|_| true).unwrap();
-    assert_eq!(
-        d.reexported,
-        ["/System/Library/Frameworks/Child.framework/Child"]
-    );
+    assert_eq!(d.reexported, ["/System/Library/Frameworks/Child.framework/Child"]);
 }
 
 #[test]
@@ -113,10 +104,7 @@ exports:
     objc-classes: [ Unused ]
 ...
 ";
-    let d = parse_tbd_text::<false>(tbd, Some("arm64"), &|_| {
-        panic!("metadata parser inspected an export")
-    })
-    .unwrap();
+    let d = parse_tbd_text::<false>(tbd, Some("arm64"), &|_| panic!("metadata parser inspected an export")).unwrap();
     assert_eq!(d.install_name, "/usr/lib/libUnused.dylib");
     assert!(d.exports.is_empty());
 }

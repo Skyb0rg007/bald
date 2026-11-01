@@ -16,11 +16,7 @@ fn link(t: &TestDir, name: &str, objects: &[&Path], flags: &[&str]) -> std::path
         .arg(&path)
         .output()
         .unwrap();
-    assert!(
-        out.status.success(),
-        "{}",
-        String::from_utf8_lossy(&out.stderr)
-    );
+    assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
     path
 }
 fn script(t: &TestDir, name: &str, text: &str) -> String {
@@ -70,19 +66,9 @@ fn earlier_script_scoped_plain_definition_stays_separate() {
     let mut t = TestDir::new();
     let v = script(&t, "v.map", "VE { global: get; local: *; }; V {};");
     for weak in [false, true] {
-        let plain = t.obj(
-            "plain.s",
-            &format!(
-                ".data\n.{} foo\nfoo: .long 10\n",
-                if weak { "weak" } else { "globl" }
-            ),
-            &[],
-        );
-        let versioned = t.obj(
-            "versioned.s",
-            ".data\n.globl impl\nimpl: .long 12\n.symver impl,foo@@V\n",
-            &[],
-        );
+        let plain =
+            t.obj("plain.s", &format!(".data\n.{} foo\nfoo: .long 10\n", if weak { "weak" } else { "globl" }), &[]);
+        let versioned = t.obj("versioned.s", ".data\n.globl impl\nimpl: .long 12\n.symver impl,foo@@V\n", &[]);
         let out = link(&t, "out", &[&plain, &versioned], &["-shared", &v]);
         let syms = readelf_stdout(&["--dyn-syms", "-W"], &out);
         assert!(syms.contains("foo@@V"), "{syms}");
@@ -100,11 +86,7 @@ fn dso_references_override_export_dynamic_symver_local_filter() {
     let mut t = TestDir::new();
     let a = t.obj("a.s", ".globl call_foo\ncall_foo: jmp foo@PLT\n", &[]);
     let lib = link(&t, "libA.so", &[&a], &["-shared"]);
-    let main = t.obj(
-        "main.s",
-        ".globl _start,impl\n_start: ret\nimpl: ret\n.symver impl,foo@@V\n",
-        &[],
-    );
+    let main = t.obj("main.s", ".globl _start,impl\n_start: ret\nimpl: ret\n.symver impl,foo@@V\n", &[]);
     let v = script(&t, "v.map", "VE { global: _start; local: *; }; V {};");
     let out = link(&t, "out", &[&main, &lib], &["-pie", "-E", &v]);
     let syms = readelf_stdout(&["--dyn-syms", "-W"], &out);
@@ -119,11 +101,7 @@ fn script_override_preserves_positional_as_needed_demand() {
     let mut t = TestDir::new();
     let a = t.obj("a.s", ".data\n.globl foo\nfoo: .quad 5\n", &[]);
     let lib = link(&t, "libA.so", &[&a], &["-shared", "-soname", "libA.so"]);
-    let main = t.obj(
-        "main.s",
-        ".globl _start\n_start: mov foo(%rip),%eax\nret\n",
-        &[],
-    );
+    let main = t.obj("main.s", ".globl _start\n_start: mov foo(%rip),%eax\nret\n", &[]);
     for assignment in ["foo = 2;", "PROVIDE(foo = 2);"] {
         std::fs::write(t.path("override.ld"), assignment).unwrap();
         let script = t.path("override.ld");
@@ -131,12 +109,7 @@ fn script_override_preserves_positional_as_needed_demand() {
         let tags = readelf_stdout(&["-dW"], &out);
         assert!(tags.contains("libA.so"), "{tags}");
     }
-    let out = link(
-        &t,
-        "out",
-        &[&main, &lib],
-        &["--as-needed", "--defsym=foo=2"],
-    );
+    let out = link(&t, "out", &[&main, &lib], &["--as-needed", "--defsym=foo=2"]);
     assert!(readelf_stdout(&["-dW"], &out).contains("libA.so"));
 }
 
@@ -146,18 +119,11 @@ fn empty_bss_location_symbols_keep_section_identity() {
         return;
     }
     let mut t = TestDir::new();
-    let main = t.obj(
-        "main.s",
-        ".globl _start\n_start: ret\n.section .rodata,\"a\"\n.long 1\n",
-        &[],
-    );
+    let main = t.obj("main.s", ".globl _start\n_start: ret\n.section .rodata,\"a\"\n.long 1\n", &[]);
     let out = link(&t, "out", &[&main], &["-pie", "-E"]);
     for table in ["--dyn-syms", "--syms"] {
         let syms = readelf_stdout(&[table, "-W"], &out);
-        let line = syms
-            .lines()
-            .find(|line| line.ends_with(" __bss_start"))
-            .unwrap();
+        let line = syms.lines().find(|line| line.ends_with(" __bss_start")).unwrap();
         assert!(!line.contains(" ABS "), "{line}");
     }
 }
@@ -168,20 +134,12 @@ fn indirect_providers_do_not_impose_version_requirements() {
         return;
     }
     let mut t = TestDir::new();
-    let c = t.obj(
-        "c.s",
-        ".globl opt,cfun\n.type opt,@function\nopt: ret\ncfun: ret\n",
-        &[],
-    );
+    let c = t.obj("c.s", ".globl opt,cfun\n.type opt,@function\nopt: ret\ncfun: ret\n", &[]);
     let v = script(&t, "c.map", "VC { global: opt; cfun; local: *; };");
     let c = link(&t, "libC.so", &[&c], &["-shared", "-soname", "libC.so", &v]);
     let b = t.obj("b.s", ".globl bfun\nbfun: jmp cfun@PLT\n", &[]);
     let b = link(&t, "libB.so", &[&b, &c], &["-shared", "-soname", "libB.so"]);
-    let main = t.obj(
-        "main.s",
-        ".weak opt\n.globl _start\n_start: call bfun@PLT\ncall opt@PLT\nret\n",
-        &[],
-    );
+    let main = t.obj("main.s", ".weak opt\n.globl _start\n_start: call bfun@PLT\ncall opt@PLT\nret\n", &[]);
     let search = format!("-rpath-link={}", c.parent().unwrap().display());
     let out = link(&t, "out", &[&main, &b], &["-pie", &search]);
     let syms = readelf_stdout(&["--dyn-syms", "-W"], &out);
@@ -197,35 +155,13 @@ fn undefined_tls_export_is_below_gnu_hash_symoffset() {
     let mut t = TestDir::new();
     let main = t.obj("main.s", ".weak optional_tls\n.type optional_tls,@tls_object\n.globl _start\n_start: mov optional_tls@gottpoff(%rip),%rax\nret\n", &[]);
     for export in ["-E", "--export-dynamic-symbol=optional_tls"] {
-        let out = link(
-            &t,
-            "out",
-            &[&main],
-            &[
-                "-pie",
-                export,
-                "--dynamic-linker=/lib64/ld-linux-x86-64.so.2",
-            ],
-        );
+        let out = link(&t, "out", &[&main], &["-pie", export, "--dynamic-linker=/lib64/ld-linux-x86-64.so.2"]);
         let syms = readelf_stdout(&["--dyn-syms", "-W"], &out);
-        let line = syms
-            .lines()
-            .find(|line| line.ends_with(" optional_tls"))
-            .unwrap();
-        let index: u32 = line
-            .split_whitespace()
-            .next()
-            .unwrap()
-            .trim_end_matches(':')
-            .parse()
-            .unwrap();
+        let line = syms.lines().find(|line| line.ends_with(" optional_tls")).unwrap();
+        let index: u32 = line.split_whitespace().next().unwrap().trim_end_matches(':').parse().unwrap();
         let hash = readelf_stdout(&["-x", ".gnu.hash"], &out);
-        let words: Vec<_> = hash
-            .lines()
-            .find(|line| line.trim_start().starts_with("0x"))
-            .unwrap()
-            .split_whitespace()
-            .collect();
+        let words: Vec<_> =
+            hash.lines().find(|line| line.trim_start().starts_with("0x")).unwrap().split_whitespace().collect();
         let symoffset = u32::from_str_radix(words[2], 16).unwrap().swap_bytes();
         assert!(index < symoffset, "{syms}\n{hash}");
     }
@@ -237,15 +173,9 @@ fn target_default_end_aliases_keep_section_identity_without_bss() {
         return;
     }
     let t = TestDir::new();
-    for (arch, names) in [
-        ("aarch64", &["__bss_end__", "_bss_end__", "__end__"][..]),
-        ("riscv64", &["__BSS_END__"][..]),
-    ] {
-        std::fs::write(
-            t.path("a.s"),
-            ".globl _start\n_start: nop\n.data\n.long 3\n",
-        )
-        .unwrap();
+    for (arch, names) in [("aarch64", &["__bss_end__", "_bss_end__", "__end__"][..]), ("riscv64", &["__BSS_END__"][..])]
+    {
+        std::fs::write(t.path("a.s"), ".globl _start\n_start: nop\n.data\n.long 3\n").unwrap();
         let object = t.path("a.o");
         let status = Command::new("llvm-mc")
             .args(["-triple", arch, "-filetype=obj"])
@@ -259,10 +189,7 @@ fn target_default_end_aliases_keep_section_identity_without_bss() {
         for table in ["--dyn-syms", "--syms"] {
             let syms = readelf_stdout(&[table, "-W"], &out);
             for name in names {
-                let line = syms
-                    .lines()
-                    .find(|line| line.split_whitespace().last() == Some(name))
-                    .unwrap();
+                let line = syms.lines().find(|line| line.split_whitespace().last() == Some(name)).unwrap();
                 assert!(!line.contains(" ABS "), "{arch}: {line}");
             }
         }

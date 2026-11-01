@@ -32,27 +32,14 @@ int leaf_b(int x){ return x*7+3; }
 int leaf_d(int x){ return x*9+1; }
 int use(int x){ return call_a(x)+call_b(x)+call_c(x)+leaf_a(x)+leaf_b(x)+leaf_d(x); }
 ",
-        &[
-            "-target",
-            "aarch64-linux-gnu",
-            "-O1",
-            "-ffunction-sections",
-            "-fpic",
-        ],
+        &["-target", "aarch64-linux-gnu", "-O1", "-ffunction-sections", "-fpic"],
     );
     let so = t.path("icf.so");
     bald_ok(&so, &["-shared", "--icf=all"], &[&o]);
 
     // Valid AArch64 ELF that llvm-objdump fully parses.
-    let dis = Command::new("llvm-objdump")
-        .arg("-d")
-        .arg(&so)
-        .output()
-        .unwrap();
-    assert!(
-        dis.status.success(),
-        "folded aarch64 .so did not disassemble"
-    );
+    let dis = Command::new("llvm-objdump").arg("-d").arg(&so).output().unwrap();
+    assert!(dis.status.success(), "folded aarch64 .so did not disassemble");
 
     // Folded copies leave .symtab: exactly one name per folded pair stays,
     // and functions that stay distinct keep different addresses.
@@ -63,16 +50,8 @@ int use(int x){ return call_a(x)+call_b(x)+call_c(x)+leaf_a(x)+leaf_b(x)+leaf_d(
     };
     let kept = |n: &str| a(n).unwrap_or_else(|| panic!("unfolded {n} lost its name"));
     // Same body + same call target fold; different call target stays.
-    let call = survivor(
-        "call_a",
-        "call_b",
-        "identical CALL26 functions did not fold",
-    );
-    assert_ne!(
-        call,
-        kept("call_c"),
-        "different-target functions wrongly folded"
-    );
+    let call = survivor("call_a", "call_b", "identical CALL26 functions did not fold");
+    assert_ne!(call, kept("call_c"), "different-target functions wrongly folded");
     // Leaf twins fold; distinct leaf stays.
     let leaf = survivor("leaf_a", "leaf_b", "identical leaves did not fold");
     assert_ne!(leaf, kept("leaf_d"), "distinct leaf wrongly folded");
@@ -88,22 +67,11 @@ fn non_pic_reference_to_an_import_gets_a_plt_entry_and_a_copy() {
         return;
     }
     let t = A::new();
-    let libo = clang_object(
-        &t.path("lib.c"),
-        "int f(void){ return 5; }\nint shared_data = 7;\n",
-        AARCH64_PIC,
-    );
+    let libo = clang_object(&t.path("lib.c"), "int f(void){ return 5; }\nint shared_data = 7;\n", AARCH64_PIC);
     let so = t.path("libimp.so");
     assert!(
         reference_lld(Flavor::LdLld)
-            .args([
-                "-m",
-                "aarch64linux",
-                "-shared",
-                "-soname",
-                "libimp.so",
-                "-o"
-            ])
+            .args(["-m", "aarch64linux", "-shared", "-soname", "libimp.so", "-o"])
             .arg(&so)
             .arg(&libo)
             .output()
@@ -162,16 +130,7 @@ fn got_page_relative_loads_are_supported() {
     let helper = t.path("helper.c");
     std::fs::write(&helper, "int helper(void) { return 10; }\n").unwrap();
     let obj = t.path("gotpage.o");
-    assert!(
-        Command::new(cc)
-            .args(["-O1", "-fpie", "-c", "-o"])
-            .arg(&obj)
-            .arg(&src)
-            .output()
-            .unwrap()
-            .status
-            .success()
-    );
+    assert!(Command::new(cc).args(["-O1", "-fpie", "-c", "-o"]).arg(&obj).arg(&src).output().unwrap().status.success());
     let text = readelf_stdout(&["-rW"], &obj);
     if !text.contains("R_AARCH64_LD64_GOTPAGE_LO15") {
         eprintln!("skipping: this compiler does not emit LD64_GOTPAGE_LO15");
@@ -191,11 +150,7 @@ fn got_page_relative_loads_are_supported() {
         .arg("-lpthread")
         .output()
         .unwrap();
-    assert!(
-        out.status.success(),
-        "an ordinary GOT-page load must link:\n{}",
-        String::from_utf8_lossy(&out.stderr)
-    );
+    assert!(out.status.success(), "an ordinary GOT-page load must link:\n{}", String::from_utf8_lossy(&out.stderr));
 }
 
 /// `--execute-only`: on aarch64 the hardware honours a segment that is
@@ -223,22 +178,13 @@ void _start(void) { __asm__ volatile("mov x8, #93\n mov x0, #0\n svc #0"); __bui
     let exe = a.path("xo");
     bald_ok(&exe, &["--execute-only", "-e", "_start"], &[&obj]);
     let text = readelf_stdout(&["-l", "-W"], &exe);
-    let loads: Vec<&str> = text
-        .lines()
-        .filter(|l| l.trim_start().starts_with("LOAD"))
-        .collect();
+    let loads: Vec<&str> = text.lines().filter(|l| l.trim_start().starts_with("LOAD")).collect();
     // The headers stay readable; the code does not.
-    assert!(
-        loads.first().is_some_and(|l| l.contains(" R ")),
-        "first LOAD is not readable:\n{text}"
-    );
+    assert!(loads.first().is_some_and(|l| l.contains(" R ")), "first LOAD is not readable:\n{text}");
     let exec: Vec<&&str> = loads.iter().filter(|l| l.contains("E ")).collect();
     assert!(!exec.is_empty(), "no executable segment:\n{text}");
     for load in exec {
-        assert!(
-            !load.contains("R E"),
-            "executable segment is still readable:\n{load}"
-        );
+        assert!(!load.contains("R E"), "executable segment is still readable:\n{load}");
     }
 }
 
@@ -272,11 +218,7 @@ fn execute_only_is_refused_where_nothing_enforces_it() {
         .output()
         .unwrap();
     assert!(!out.status.success());
-    assert!(
-        String::from_utf8_lossy(&out.stderr).contains("aarch64"),
-        "{}",
-        String::from_utf8_lossy(&out.stderr)
-    );
+    assert!(String::from_utf8_lossy(&out.stderr).contains("aarch64"), "{}", String::from_utf8_lossy(&out.stderr));
 }
 
 /// `--android-memtag-mode` writes the note Android's loader reads to decide
@@ -291,21 +233,12 @@ fn android_memtag_note_is_the_one_the_loader_reads() {
     let a = A::new();
     let obj = a.cc("mt.c", "void _start(void){}\n");
     let exe = a.path("mt");
-    let memtag = [
-        "--android-memtag-mode=sync",
-        "--android-memtag-heap",
-        "--android-memtag-stack",
-        "-e",
-        "_start",
-    ];
+    let memtag = ["--android-memtag-mode=sync", "--android-memtag-heap", "--android-memtag-stack", "-e", "_start"];
     bald_ok(&exe, &memtag, &[&obj]);
     let dump = readelf_stdout(&["-x", ".note.android.memtag", "-W"], &exe);
     // namesz 8, descsz 4, type 4, "Android\0", then mode 2 (sync) | heap
     // (1<<2) | stack (1<<3) = 0x0e.
-    assert!(
-        dump.contains("08000000 04000000 04000000 416e6472"),
-        "{dump}"
-    );
+    assert!(dump.contains("08000000 04000000 04000000 416e6472"), "{dump}");
     assert!(dump.contains("6f696400 0e000000"), "{dump}");
 
     // The note is allocated and inside a PT_NOTE, or the loader never sees
@@ -340,13 +273,7 @@ fn lld_memtag_spellings_match_lld() {
             command.env("BALD_CACHE", "off").arg("--no-fork");
             command
         };
-        let out = command
-            .args(["-e", "_start", "-o"])
-            .arg(a.path(out))
-            .args(flags)
-            .arg(&obj)
-            .output()
-            .unwrap();
+        let out = command.args(["-e", "_start", "-o"]).arg(a.path(out)).args(flags).arg(&obj).output().unwrap();
         let stderr = String::from_utf8_lossy(&out.stderr).replace("bald:", "ld.lld:");
         (out.status.success(), stderr)
     };
@@ -394,13 +321,7 @@ fn lld_memtag_spellings_match_lld() {
             "--build-id=0x0102",
         ],
         &["-z", "memtag-mode=sync", "-z", "memtag-mode=none"],
-        &[
-            "-z",
-            "memtag-heap",
-            "-z",
-            "memtag-stack",
-            "--android-memtag-note",
-        ],
+        &["-z", "memtag-heap", "-z", "memtag-stack", "--android-memtag-note"],
         &["-shared", "-z", "memtag-mode=sync", "-z", "memtag-heap"],
         &[
             "-shared",
@@ -420,11 +341,7 @@ fn lld_memtag_spellings_match_lld() {
             assert_eq!(notes("bald"), notes("lld"), "{flags:?}");
         } else {
             assert!(!bald.0, "{flags:?}: {}", bald.1);
-            assert!(
-                bald.1.contains("unknown -z memtag-mode= value: bogus"),
-                "{}",
-                bald.1
-            );
+            assert!(bald.1.contains("unknown -z memtag-mode= value: bogus"), "{}", bald.1);
         }
     }
     // GNU ld 2.44 has no such keyword.
@@ -471,53 +388,26 @@ fn got_loads_of_image_addresses_relax_to_adrp_add() {
         ("shared", &["-shared"][..], false),
     ] {
         let image = t.path(&format!("relax-{kind}"));
-        bald_ok(
-            &image,
-            &[&["--defsym=abs_sym=0x1238"], flags].concat(),
-            &[&obj],
-        );
+        bald_ok(&image, &[&["--defsym=abs_sym=0x1238"], flags].concat(), &[&obj]);
         let start = sym_addr(&image, "_start");
         let relaxed_to = |pair: u64, register: u32| {
-            let (adrp, second) = (
-                word(&image, start + pair * 8),
-                word(&image, start + pair * 8 + 4),
-            );
+            let (adrp, second) = (word(&image, start + pair * 8), word(&image, start + pair * 8 + 4));
             let immediate = (((adrp >> 5) & 0x7ffff) << 2 | (adrp >> 29) & 3) as i64;
-            let page =
-                ((start + pair * 8) & !0xfff).wrapping_add_signed((immediate << 43 >> 43) << 12);
+            let page = ((start + pair * 8) & !0xfff).wrapping_add_signed((immediate << 43 >> 43) << 12);
             (second & 0xffc0_0000 == 0x9100_0000).then(|| {
-                assert_eq!(
-                    second & 0x3ff,
-                    register << 5 | register,
-                    "{kind}: add registers"
-                );
+                assert_eq!(second & 0x3ff, register << 5 | register, "{kind}: add registers");
                 page + u64::from((second >> 10) & 0xfff)
             })
         };
-        assert_eq!(
-            relaxed_to(0, 0),
-            Some(sym_addr(&image, "hidden_data")),
-            "{kind}"
-        );
+        assert_eq!(relaxed_to(0, 0), Some(sym_addr(&image, "hidden_data")), "{kind}");
         let exported = relaxed_to(1, 1);
         if exported_relaxes {
             assert_eq!(exported, Some(sym_addr(&image, "exported")), "{kind}");
         } else {
-            assert_eq!(
-                exported, None,
-                "{kind}: a preemptible export keeps its slot"
-            );
+            assert_eq!(exported, None, "{kind}: a preemptible export keeps its slot");
         }
-        assert_eq!(
-            relaxed_to(2, 3),
-            None,
-            "{kind}: the load uses another register"
-        );
-        assert_eq!(
-            relaxed_to(3, 4),
-            None,
-            "{kind}: an absolute symbol keeps its slot"
-        );
+        assert_eq!(relaxed_to(2, 3), None, "{kind}: the load uses another register");
+        assert_eq!(relaxed_to(3, 4), None, "{kind}: an absolute symbol keeps its slot");
     }
 }
 
@@ -544,10 +434,6 @@ _start: ret
 "#,
     );
     let (exe, out) = t.link_bald("attrs.elf", "_start", &[&obj]);
-    assert!(
-        out.status.success(),
-        "{}",
-        String::from_utf8_lossy(&out.stderr)
-    );
+    assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
     assert!(readelf_stdout(&["-SW"], &exe).contains(".ARM.attributes"));
 }

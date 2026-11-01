@@ -6,11 +6,7 @@ use anyhow::{Context, Result, bail};
 /// (big-endian, member order) and second (little-endian, sorted) linker
 /// members, the `//` long-name table when the DLL's name does not fit the
 /// 16-byte header field, then the members.
-pub fn write(
-    dll_name: &str,
-    members: &[Vec<u8>],
-    index_symbols: &[(Vec<u8>, usize)],
-) -> Result<Vec<u8>> {
+pub fn write(dll_name: &str, members: &[Vec<u8>], index_symbols: &[(Vec<u8>, usize)]) -> Result<Vec<u8>> {
     write_named(dll_name, members, &[], index_symbols)
 }
 
@@ -23,14 +19,10 @@ pub fn write_named(
     names: &[(usize, String)],
     index_symbols: &[(Vec<u8>, usize)],
 ) -> Result<Vec<u8>> {
-    let symbol_count =
-        u32::try_from(index_symbols.len()).context("PE import-library symbol count exceeds u32")?;
-    let member_count =
-        u32::try_from(members.len()).context("PE import-library member count exceeds u32")?;
+    let symbol_count = u32::try_from(index_symbols.len()).context("PE import-library symbol count exceeds u32")?;
+    let member_count = u32::try_from(members.len()).context("PE import-library member count exceeds u32")?;
     let names_size = index_symbols.iter().try_fold(0usize, |total, (name, _)| {
-        total
-            .checked_add(name.len() + 1)
-            .context("PE import-library index size overflows usize")
+        total.checked_add(name.len() + 1).context("PE import-library index size overflows usize")
     })?;
     let first_size = 4 + 4 * index_symbols.len() + names_size;
     let second_size = 4 + 4 * members.len() + 4 + 2 * index_symbols.len() + names_size;
@@ -50,10 +42,7 @@ pub fn write_named(
         }
     };
     let member_name = header_name(dll_name);
-    let own_names: Vec<(usize, String)> = names
-        .iter()
-        .map(|(index, name)| (*index, header_name(name)))
-        .collect();
+    let own_names: Vec<(usize, String)> = names.iter().map(|(index, name)| (*index, header_name(name))).collect();
     let padded = |size: usize| 60 + size + (size & 1);
     let mut cursor = 8 + padded(first_size) + padded(second_size);
     if !long_names.is_empty() {
@@ -61,11 +50,8 @@ pub fn write_named(
     }
     let mut member_offsets = Vec::with_capacity(members.len());
     for member in members {
-        member_offsets
-            .push(u32::try_from(cursor).context("PE import-library member offset exceeds u32")?);
-        cursor = cursor
-            .checked_add(padded(member.len()))
-            .context("PE import-library member range overflows usize")?;
+        member_offsets.push(u32::try_from(cursor).context("PE import-library member offset exceeds u32")?);
+        cursor = cursor.checked_add(padded(member.len())).context("PE import-library member range overflows usize")?;
     }
     let mut first = Vec::with_capacity(first_size);
     first.extend_from_slice(&symbol_count.to_be_bytes());
@@ -86,8 +72,8 @@ pub fn write_named(
     second.extend_from_slice(&symbol_count.to_le_bytes());
     for &(_, member) in &sorted {
         // One-based member numbers.
-        let number = u16::try_from(member + 1)
-            .context("PE import-library has too many members for its second linker member")?;
+        let number =
+            u16::try_from(member + 1).context("PE import-library has too many members for its second linker member")?;
         second.extend_from_slice(&number.to_le_bytes());
     }
     for (name, _) in &sorted {
@@ -102,10 +88,7 @@ pub fn write_named(
         push_member(&mut out, "//", &long_names, false)?;
     }
     for (index, member) in members.iter().enumerate() {
-        let name = own_names
-            .iter()
-            .find(|(own, _)| *own == index)
-            .map_or(&member_name, |(_, name)| name);
+        let name = own_names.iter().find(|(own, _)| *own == index).map_or(&member_name, |(_, name)| name);
         push_member(&mut out, name, member, true)?;
     }
     debug_assert_eq!(out.len(), cursor);

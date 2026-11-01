@@ -42,14 +42,10 @@ impl Call<'_, '_> {
         // so branch to the call itself rather than fail a range check.
         let v = if plan.target == 0 && s.obj.symbols[sym].is_undef() {
             0
-        } else if let Some(thunk) =
-            (s.layout.veneer_route).get_at(p as u64, || (s.job.output.start() + off) as u64)
-        {
+        } else if let Some(thunk) = (s.layout.veneer_route).get_at(p as u64, || (s.job.output.start() + off) as u64) {
             (thunk as i64).wrapping_sub(p)
         } else if plan.forced.is_some() {
-            return Err(bald_error::internal(
-                err("needs a thunk the layout did not plan").to_string(),
-            ));
+            return Err(bald_error::internal(err("needs a thunk the layout did not plan").to_string()));
         } else {
             (plan.target as i64).wrapping_sub(p)
         };
@@ -69,10 +65,8 @@ impl Call<'_, '_> {
             // it is preemptible. Prove the site belongs to that function.
             _ if recursive() => {}
             _ => {
-                return Err(err(
-                    "is a call that lacks a `nop` after it, so can't restore the TOC \
-                 pointer (r2) the call's stub saves",
-                ));
+                return Err(err("is a call that lacks a `nop` after it, so can't restore the TOC \
+                 pointer (r2) the call's stub saves"));
             }
         }
         Ok(())
@@ -92,9 +86,7 @@ pub fn recursive_call(
         sym
     } else {
         let global = resolution.file_globals[job.section.file().index()][sym - obj.first_global];
-        let bald_resolve_types::Definition::Section(target) =
-            resolution.globals[global.index()].def
-        else {
+        let bald_resolve_types::Definition::Section(target) = resolution.globals[global.index()].def else {
             return false;
         };
         if target.file != job.section.file() {

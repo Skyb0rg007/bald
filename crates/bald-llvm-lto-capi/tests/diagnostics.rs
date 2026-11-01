@@ -16,35 +16,18 @@ fn bitcode(directory: &Path, tools: &Path, name: &str, body: &str, thin: bool) -
     if thin {
         command.arg("-module-summary");
     }
-    let output = command
-        .arg(&source)
-        .arg("-o")
-        .arg(&object)
-        .output()
-        .unwrap();
-    assert!(
-        output.status.success(),
-        "{}",
-        String::from_utf8_lossy(&output.stderr)
-    );
+    let output = command.arg(&source).arg("-o").arg(&object).output().unwrap();
+    assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
     std::fs::read(object).unwrap()
 }
 
 fn options() -> CompileOptions<'static> {
-    CompileOptions {
-        threads: 1,
-        cache_dir: None,
-        backend: &[],
-        tuning: None,
-    }
+    CompileOptions { threads: 1, cache_dir: None, backend: &[], tuning: None }
 }
 
 fn sdk() -> Option<(Lib, PathBuf)> {
     let config = std::env::var_os("LLVM_CONFIG").unwrap_or_else(|| "llvm-config".into());
-    let output = Command::new(config)
-        .args(["--libdir", "--bindir"])
-        .output()
-        .ok()?;
+    let output = Command::new(config).args(["--libdir", "--bindir"]).output().ok()?;
     if !output.status.success() {
         return None;
     }
@@ -61,10 +44,7 @@ fn sdk() -> Option<(Lib, PathBuf)> {
     if !library.exists() {
         return None;
     }
-    Some((
-        Lib::open(&library).expect("test SDK can open libLTO (enable bald-lto-built/lto)"),
-        tools,
-    ))
+    Some((Lib::open(&library).expect("test SDK can open libLTO (enable bald-lto-built/lto)"), tools))
 }
 
 #[test]
@@ -74,37 +54,12 @@ fn capi_rejects_duplicate_strong_thin_definitions_and_keeps_weak_control() {
         eprintln!("skip: LLVM SDK unavailable");
         return;
     };
-    let a = bitcode(
-        directory.path(),
-        &tools,
-        "a",
-        "define i32 @foo() { ret i32 1 }",
-        true,
-    );
-    let b = bitcode(
-        directory.path(),
-        &tools,
-        "b",
-        "define i32 @foo() { ret i32 2 }",
-        true,
-    );
+    let a = bitcode(directory.path(), &tools, "a", "define i32 @foo() { ret i32 1 }", true);
+    let b = bitcode(directory.path(), &tools, "b", "define i32 @foo() { ret i32 2 }", true);
     let error = compile(&lib, &[&a, &b], &[b"_foo"], options(), None).unwrap_err();
-    assert!(
-        error.to_string().contains("duplicate LLVM symbol: _foo"),
-        "{error:#}"
-    );
-    let weak = bitcode(
-        directory.path(),
-        &tools,
-        "weak",
-        "define weak i32 @foo() { ret i32 3 }",
-        true,
-    );
-    assert!(
-        !compile(&lib, &[&a, &weak], &[b"_foo"], options(), None)
-            .unwrap()
-            .is_empty()
-    );
+    assert!(error.to_string().contains("duplicate LLVM symbol: _foo"), "{error:#}");
+    let weak = bitcode(directory.path(), &tools, "weak", "define weak i32 @foo() { ret i32 3 }", true);
+    assert!(!compile(&lib, &[&a, &weak], &[b"_foo"], options(), None).unwrap().is_empty());
 }
 
 #[test]
@@ -114,13 +69,8 @@ fn capi_treats_codegen_error_diagnostic_as_failure() {
         eprintln!("skip: LLVM SDK unavailable");
         return;
     };
-    let bad = bitcode(
-        directory.path(),
-        &tools,
-        "bad",
-        "module asm \"invalid\"\ndefine i32 @main() { ret i32 0 }",
-        false,
-    );
+    let bad =
+        bitcode(directory.path(), &tools, "bad", "module asm \"invalid\"\ndefine i32 @main() { ret i32 0 }", false);
     let error = compile(&lib, &[&bad], &[b"_main"], options(), None).unwrap_err();
     assert!(error.to_string().contains("invalid"), "{error:#}");
 }
@@ -148,26 +98,15 @@ fn thin_codegen_error_cannot_succeed() {
         std::process::exit(0);
     }
     let output = Command::new(std::env::current_exe().unwrap())
-        .args([
-            "--exact",
-            "thin_codegen_error_cannot_succeed",
-            "--nocapture",
-        ])
+        .args(["--exact", "thin_codegen_error_cannot_succeed", "--nocapture"])
         .env(CHILD, "1")
         .output()
         .unwrap();
     if output.status.code() == Some(77) {
         return;
     }
-    assert!(
-        !output.status.success(),
-        "ThinLTO silently accepted invalid module asm"
-    );
-    assert!(
-        String::from_utf8_lossy(&output.stderr).contains("invalid"),
-        "{}",
-        String::from_utf8_lossy(&output.stderr)
-    );
+    assert!(!output.status.success(), "ThinLTO silently accepted invalid module asm");
+    assert!(String::from_utf8_lossy(&output.stderr).contains("invalid"), "{}", String::from_utf8_lossy(&output.stderr));
 }
 
 #[test]
@@ -189,21 +128,11 @@ fn eager_metadata_retains_autolink_options_in_a_disposable_context() {
                 assert_eq!(linker_options, metadata.linker_options);
                 assert_eq!(
                     linker_options,
-                    if options {
-                        b" -framework Example -lprovider".as_slice()
-                    } else {
-                        b"".as_slice()
-                    }
+                    if options { b" -framework Example -lprovider".as_slice() } else { b"".as_slice() }
                 );
                 assert!(metadata.symbols.iter().any(|(name, _)| name == b"_foo"));
             }
-            assert!(
-                !Module::parse_metadata(&lib, &bytes)
-                    .unwrap()
-                    .metadata()
-                    .symbols
-                    .is_empty()
-            );
+            assert!(!Module::parse_metadata(&lib, &bytes).unwrap().metadata().symbols.is_empty());
         }
     }
 }

@@ -15,9 +15,7 @@ pub fn strtoul(text: &str) -> (Option<u64>, &str) {
         None if body.starts_with('0') => (8, body),
         None => (10, body),
     };
-    let len = digits
-        .find(|c: char| !c.is_digit(radix))
-        .unwrap_or(digits.len());
+    let len = digits.find(|c: char| !c.is_digit(radix)).unwrap_or(digits.len());
     if len == 0 {
         return (None, text);
     }
@@ -40,11 +38,7 @@ pub fn decimal_version(text: &str) -> Option<u16> {
 /// LLVM StringRef::getAsInteger: no whitespace or plus sign; base zero
 /// recognizes LLVM's radix prefixes, while base ten is decimal only.
 pub fn llvm_unsigned(text: &str, radix: u32) -> Option<u64> {
-    let (radix, digits) = if radix == 0 {
-        crate::auto_radix_digits(text)
-    } else {
-        (radix, text)
-    };
+    let (radix, digits) = if radix == 0 { crate::auto_radix_digits(text) } else { (radix, text) };
     if !digits.starts_with(|c: char| c.is_digit(radix)) {
         return None;
     }
@@ -55,11 +49,7 @@ pub fn llvm_unsigned(text: &str, radix: u32) -> Option<u64> {
 pub fn llvm_signed(text: &str, radix: u32) -> Option<i64> {
     if let Some(digits) = text.strip_prefix('-') {
         let magnitude = llvm_unsigned(digits, radix)?;
-        if magnitude == 1u64 << 63 {
-            Some(i64::MIN)
-        } else {
-            i64::try_from(magnitude).ok().map(|n| -n)
-        }
+        if magnitude == 1u64 << 63 { Some(i64::MIN) } else { i64::try_from(magnitude).ok().map(|n| -n) }
     } else {
         llvm_unsigned(text, radix).and_then(|n| i64::try_from(n).ok())
     }

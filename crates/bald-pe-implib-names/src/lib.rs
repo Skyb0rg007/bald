@@ -11,19 +11,10 @@ pub mod renames;
 /// takes off again for the loader (`_add` imports `add`, `_mul@8` imports
 /// `mul@8`). C++ (`?`), fastcall (`@`) and vectorcall (`x@@N`) names are
 /// decorated already.
-pub fn import_symbol(
-    machine: u16,
-    export: &ExportSymbol,
-    names: &HashSet<&[u8]>,
-) -> (BString, u16) {
+pub fn import_symbol(machine: u16, export: &ExportSymbol, names: &HashSet<&[u8]>) -> (BString, u16) {
     let name = &export.name;
-    if machine == IMAGE_FILE_MACHINE_I386
-        && export.renames.as_ref().is_some_and(|names| names.killed)
-    {
-        return (
-            BString::from(bstr::concat([b"_".as_slice(), name.as_slice()])),
-            IMPORT_NAME_NOPREFIX,
-        );
+    if machine == IMAGE_FILE_MACHINE_I386 && export.renames.as_ref().is_some_and(|names| names.killed) {
+        return (BString::from(bstr::concat([b"_".as_slice(), name.as_slice()])), IMPORT_NAME_NOPREFIX);
     }
     if machine == bald_coff_types::IMAGE_FILE_MACHINE_AMD64
         && let Some(symbol) = &export.symbol
@@ -57,10 +48,7 @@ pub fn import_symbol(
             return (symbol.clone(), IMPORT_NAME_UNDECORATE);
         }
     }
-    (
-        BString::from(bstr::concat([b"_".as_slice(), name.as_slice()])),
-        IMPORT_NAME_NOPREFIX,
-    )
+    (BString::from(bstr::concat([b"_".as_slice(), name.as_slice()])), IMPORT_NAME_NOPREFIX)
 }
 
 /// The symbol lld-link's import library offers for `export`, and its name
@@ -98,10 +86,7 @@ fn lld_link_naming(machine: u16, export: &ExportSymbol, mingw: bool) -> (BString
     let name = &export.name;
     let i386 = machine == IMAGE_FILE_MACHINE_I386;
     if i386 && export.renames.as_ref().is_some_and(|names| names.killed) {
-        return (
-            BString::from(bstr::concat([b"_".as_slice(), name.as_slice()])),
-            IMPORT_NAME_NOPREFIX,
-        );
+        return (BString::from(bstr::concat([b"_".as_slice(), name.as_slice()])), IMPORT_NAME_NOPREFIX);
     }
     let external = if i386 && !export.unprefixed() && !lld_decorated(name.as_bytes(), mingw) {
         BString::from(bstr::concat([b"_".as_slice(), name.as_slice()]))
@@ -133,20 +118,13 @@ fn bound_import_symbol(machine: u16, export: &ExportSymbol, mingw: bool) -> (BSt
     if let Some(symbol) = &export.symbol
         && let Some((start, end)) = decorated_base(symbol, i386)
     {
-        let offered = BString::from(bstr::concat([
-            &symbol[..start],
-            name.as_slice(),
-            &symbol[end..],
-        ]));
+        let offered = BString::from(bstr::concat([&symbol[..start], name.as_slice(), &symbol[end..]]));
         if renames::applied(IMPORT_NAME_UNDECORATE, &offered) == name {
             return (offered, IMPORT_NAME_UNDECORATE);
         }
     }
     if i386 && !lld_decorated(name.as_bytes(), mingw) {
-        (
-            BString::from(bstr::concat([b"_".as_slice(), name.as_slice()])),
-            IMPORT_NAME_NOPREFIX,
-        )
+        (BString::from(bstr::concat([b"_".as_slice(), name.as_slice()])), IMPORT_NAME_NOPREFIX)
     } else {
         (name.clone(), IMPORT_NAME_NAME)
     }
@@ -165,10 +143,7 @@ fn decorated_base(symbol: &[u8], i386: bool) -> Option<(usize, usize)> {
     if let Some(at) = symbol.find(b"@@") {
         return digits(&symbol[at + 2..]).then_some((0, at));
     }
-    let rest = symbol
-        .first()
-        .filter(|&&b| b == b'@' || b == b'_')
-        .map(|_| &symbol[1..])?;
+    let rest = symbol.first().filter(|&&b| b == b'@' || b == b'_').map(|_| &symbol[1..])?;
     let at = rest.rfind_byte(b'@')?;
     (at != 0 && digits(&rest[at + 1..])).then_some((1, at + 1))
 }
@@ -176,11 +151,7 @@ fn decorated_base(symbol: &[u8], i386: bool) -> Option<(usize, usize)> {
 fn replace(symbol: &[u8], from: &[u8], to: &[u8]) -> Option<BString> {
     let found = |from: &[u8], to: &[u8]| {
         let at = symbol.find(from)?;
-        Some(BString::from(bstr::concat([
-            &symbol[..at],
-            to,
-            &symbol[at + from.len()..],
-        ])))
+        Some(BString::from(bstr::concat([&symbol[..at], to, &symbol[at + from.len()..]])))
     };
     found(from, to).or_else(|| found(from.strip_prefix(b"_")?, to.strip_prefix(b"_")?))
 }

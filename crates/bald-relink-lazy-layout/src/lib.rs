@@ -33,12 +33,7 @@ impl<'a> Capture<'a> {
         let Some(hash) = shape::fingerprint(input.data, &input.jobs) else {
             return;
         };
-        records.push(Captured {
-            path: input.path,
-            source: input.data,
-            hash,
-            jobs: input.jobs,
-        });
+        records.push(Captured { path: input.path, source: input.data, hash, jobs: input.jobs });
     }
     pub fn take(&self) -> Vec<Captured<'a>> {
         self.pending.get().map_or_else(Vec::new, |p| {

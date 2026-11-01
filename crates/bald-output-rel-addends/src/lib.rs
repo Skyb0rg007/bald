@@ -16,9 +16,7 @@ use bald_layout_merge_types::OutputSection;
 
 fn field_width(arch: Arch, rtype: u32) -> Option<usize> {
     if arch.is_arm() {
-        bald_elf_arm::field(rtype)
-            .map(bald_elf_arm::Field::width)
-            .filter(|&width| width != 0)
+        bald_elf_arm::field(rtype).map(bald_elf_arm::Field::width).filter(|&width| width != 0)
     } else if arch.is_sh4() {
         bald_elf_sh4::addend_in_place(rtype).then_some(4)
     } else {
@@ -37,37 +35,27 @@ pub fn write_rel_addends(
     out: &mut [u8],
 ) -> Result<()> {
     for (section_index, relocations) in out_relas.iter().enumerate() {
-        let output_section = outsecs
-            .get(section_index)
-            .context("REL relocation plan references a missing output section")?;
+        let output_section =
+            outsecs.get(section_index).context("REL relocation plan references a missing output section")?;
         let name = || String::from_utf8_lossy(&output_section.name).into_owned();
         if output_section.is_nobits() {
-            if relocations.iter().any(|relocation| {
-                field_width(arch, relocation.rtype()).is_some() && relocation.r_addend != 0
-            }) {
-                bail!(
-                    "cannot encode a nonzero REL addend in NOBITS section {}",
-                    name()
-                );
+            if relocations
+                .iter()
+                .any(|relocation| field_width(arch, relocation.rtype()).is_some() && relocation.r_addend != 0)
+            {
+                bail!("cannot encode a nonzero REL addend in NOBITS section {}", name());
             }
             continue;
         }
-        let section_offset = *section_offsets
-            .get(section_index)
-            .context("REL relocation layout is missing an output section")?;
+        let section_offset =
+            *section_offsets.get(section_index).context("REL relocation layout is missing an output section")?;
         for relocation in relocations {
             let Some(width) = field_width(arch, relocation.rtype()) else {
                 continue;
             };
             let offset = relocation.r_offset;
-            if offset
-                .checked_add(width as u64)
-                .is_none_or(|end| end > output_section.size)
-            {
-                bail!(
-                    "REL relocation at {offset:#x} is outside section {}",
-                    name()
-                );
+            if offset.checked_add(width as u64).is_none_or(|end| end > output_section.size) {
+                bail!("REL relocation at {offset:#x} is outside section {}", name());
             }
             let at = section_offset
                 .checked_add(offset)
@@ -109,10 +97,7 @@ pub fn write_rel_addends(
 fn check_narrow_i386(rtype: u32, width: usize, addend: i64, name: &[u8]) -> Result<()> {
     let bits = width * 8;
     let min = -(1i64 << (bits - 1));
-    let pc = matches!(
-        rtype,
-        bald_elf_types::R_386_PC8 | bald_elf_types::R_386_PC16
-    );
+    let pc = matches!(rtype, bald_elf_types::R_386_PC8 | bald_elf_types::R_386_PC16);
     let max = (1i64 << (bits - usize::from(pc))) - 1;
     if !(min..=max).contains(&addend) {
         bail!(
@@ -129,25 +114,14 @@ fn check_narrow_i386(rtype: u32, width: usize, addend: i64, name: &[u8]) -> Resu
 /// MOVT or branch rebased past its immediate's range. Data words, a MOVW and
 /// the Thumb-1 address bytes keep only low bits of the result, which the
 /// truncated addend still gives.
-fn rewrite_arm<const BE: bool>(
-    field: &mut [u8],
-    kind: bald_elf_arm::Field,
-    rtype: u32,
-    addend: i64,
-) -> bool {
-    use bald_elf_arm::{
-        Field, R_ARM_MOVW_ABS_NC, R_ARM_MOVW_PREL_NC, R_ARM_THM_MOVW_ABS_NC, R_ARM_THM_MOVW_PREL_NC,
-    };
+fn rewrite_arm<const BE: bool>(field: &mut [u8], kind: bald_elf_arm::Field, rtype: u32, addend: i64) -> bool {
+    use bald_elf_arm::{Field, R_ARM_MOVW_ABS_NC, R_ARM_MOVW_PREL_NC, R_ARM_THM_MOVW_ABS_NC, R_ARM_THM_MOVW_PREL_NC};
     let word = bald_elf_arm::load::<BE>(field, kind);
     let new = bald_elf_arm::encode::write(kind, word, addend as u32);
     bald_elf_arm::store::<BE>(field, kind, new);
-    matches!(
-        kind,
-        Field::Word | Field::Half | Field::Byte | Field::ThumbImm8
-    ) || matches!(
-        rtype,
-        R_ARM_MOVW_ABS_NC | R_ARM_MOVW_PREL_NC | R_ARM_THM_MOVW_ABS_NC | R_ARM_THM_MOVW_PREL_NC
-    ) || bald_elf_arm::rel_addend::<BE>(rtype, field, 0) == addend
+    matches!(kind, Field::Word | Field::Half | Field::Byte | Field::ThumbImm8)
+        || matches!(rtype, R_ARM_MOVW_ABS_NC | R_ARM_MOVW_PREL_NC | R_ARM_THM_MOVW_ABS_NC | R_ARM_THM_MOVW_PREL_NC)
+        || bald_elf_arm::rel_addend::<BE>(rtype, field, 0) == addend
 }
 
 #[cfg(test)]
@@ -160,30 +134,10 @@ mod tests {
         let mut code = [0x00, 0x00, 0x00, 0xe3, 0x00, 0x00, 0x40, 0xe3];
         let field = bald_elf_arm::Field::ArmMov;
         let (movw, movt) = code.split_at_mut(4);
-        assert!(rewrite_arm::<false>(
-            movw,
-            field,
-            bald_elf_arm::R_ARM_MOVW_ABS_NC,
-            0x1_3888
-        ));
-        assert!(!rewrite_arm::<false>(
-            movt,
-            field,
-            bald_elf_arm::R_ARM_MOVT_ABS,
-            0x1_3888
-        ));
-        assert!(rewrite_arm::<false>(
-            movt,
-            field,
-            bald_elf_arm::R_ARM_MOVT_ABS,
-            0x7ff8
-        ));
-        assert!(rewrite_arm::<false>(
-            movt,
-            field,
-            bald_elf_arm::R_ARM_MOVT_ABS,
-            -8
-        ));
+        assert!(rewrite_arm::<false>(movw, field, bald_elf_arm::R_ARM_MOVW_ABS_NC, 0x1_3888));
+        assert!(!rewrite_arm::<false>(movt, field, bald_elf_arm::R_ARM_MOVT_ABS, 0x1_3888));
+        assert!(rewrite_arm::<false>(movt, field, bald_elf_arm::R_ARM_MOVT_ABS, 0x7ff8));
+        assert!(rewrite_arm::<false>(movt, field, bald_elf_arm::R_ARM_MOVT_ABS, -8));
     }
     #[test]
     fn narrow_i386_addends_obey_lld_signed_and_unsigned_boundaries() {

@@ -37,8 +37,7 @@ pub fn prepare(
     {
         return Ok(None);
     }
-    let Some(si) = (0..object.sections.len()).find(|&si| object.section_name_at(si) == b".tls")
-    else {
+    let Some(si) = (0..object.sections.len()).find(|&si| object.section_name_at(si) == b".tls") else {
         return Ok(None);
     };
     let roles = bald_pe_comdat::comdat_info(object).map_err(|e| e.to_string())?;
@@ -46,20 +45,12 @@ pub fn prepare(
         return Ok(None);
     }
     let keys = bald_pe_incr_model::keys::section_keys(object, &roles);
-    let detail = state.objects[owner]
-        .detail
-        .as_mut()
-        .ok_or("TLS input has no placement proof")?;
+    let detail = state.objects[owner].detail.as_mut().ok_or("TLS input has no placement proof")?;
     let Some(slot) = detail.sections.iter_mut().find(|s| s.key == keys[si]) else {
         return Ok(None);
     };
     let out = &mut state.outputs[slot.out as usize];
-    let Some((number, header)) = headers
-        .sections
-        .iter()
-        .enumerate()
-        .find(|(_, h)| u64::from(h.rva) == out.rva)
-    else {
+    let Some((number, header)) = headers.sections.iter().enumerate().find(|(_, h)| u64::from(h.rva) == out.rva) else {
         return Ok(None);
     };
     if out.name != b".tls"
@@ -70,8 +61,7 @@ pub fn prepare(
     {
         return Ok(None);
     }
-    let mapped = u64::from(header.virtual_size)
-        .next_multiple_of(u64::from(headers.section_alignment.max(1)));
+    let mapped = u64::from(header.virtual_size).next_multiple_of(u64::from(headers.section_alignment.max(1)));
     let next = headers
         .sections
         .iter()
@@ -85,10 +75,7 @@ pub fn prepare(
     if size > capacity
         || !out.rva.is_multiple_of(align)
         || u64::from(header.raw_offset) != out.file_off
-        || out
-            .file_off
-            .checked_add(capacity)
-            .is_none_or(|end| end > image.len() as u64)
+        || out.file_off.checked_add(capacity).is_none_or(|end| end > image.len() as u64)
     {
         return Ok(None);
     }
@@ -99,10 +86,7 @@ pub fn prepare(
     // The optional header's size totals count each section's virtual size
     // rounded to the file alignment, as a full link writes them.
     let file_align = u64::from(headers.file_alignment.max(1));
-    let (before, after) = (
-        out.size.next_multiple_of(file_align),
-        size.next_multiple_of(file_align),
-    );
+    let (before, after) = (out.size.next_multiple_of(file_align), size.next_multiple_of(file_align));
     if before != after {
         let total_at = headers.optional
             + if out.chars & bald_coff_types::IMAGE_SCN_CNT_CODE != 0 {

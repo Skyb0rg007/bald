@@ -6,16 +6,9 @@ use bald_relink_state_map::{Tree, empty};
 use std::{path::Path, sync::Arc};
 fn session(path: &Path) -> Arc<Session> {
     let storage = LinkStorage::new();
-    let cache = open_for_output(
-        &storage,
-        &CacheMode::Path(path.to_owned()),
-        &path.with_extension("out"),
-        1,
-        1,
-        0,
-        true,
-    )
-    .unwrap();
+    let cache =
+        open_for_output(&storage, &CacheMode::Path(path.to_owned()), &path.with_extension("out"), 1, 1, 0, true)
+            .unwrap();
     Session::open_proven(CacheHandles::new(Some(&cache)).commit().read(), "wire-test").unwrap()
 }
 fn id(bytes: &[u8]) -> [u8; 16] {

@@ -4,9 +4,7 @@ use bald_elf_estimate::{InputEstimate, PrimedSizes, input_size_estimate};
 #[cfg(test)]
 use bald_input_arena_seed::riscv_arena_seed;
 use bald_input_types::FileRef;
-use bald_output_policy::memory::{
-    CompactPrepopulateRoute, ModerateGcProbe, PRODUCTION as MEMORY_POLICY,
-};
+use bald_output_policy::memory::{CompactPrepopulateRoute, ModerateGcProbe, PRODUCTION as MEMORY_POLICY};
 use bald_output_prepopulate::LayoutPrepopulate;
 use bald_pool_policy::PRODUCTION as POOL_POLICY;
 use rayon::prelude::*;
@@ -17,9 +15,7 @@ use rayon::prelude::*;
 pub fn may_defer_initial_heap(inputs: &[Input<'_>], estimate: InputEstimate) -> bool {
     let short_direct = estimate.two_direct_files
         || (inputs.len() == 3
-            && inputs
-                .iter()
-                .all(|input| matches!(input.kind, InputKind::File(_) | InputKind::ScriptFile(_))));
+            && inputs.iter().all(|input| matches!(input.kind, InputKind::File(_) | InputKind::ScriptFile(_))));
     short_direct && estimate.bytes.is_some_and(|bytes| bytes <= 8 << 20)
 }
 
@@ -35,9 +31,7 @@ pub fn defer_layout_prepopulate(inputs: usize) -> bool {
         let topology = bald_pool_topology::TopologySnapshot::current();
         MEMORY_POLICY.defer_layout_prepopulate(
             inputs,
-            topology
-                .logical_cpus()
-                .max(bald_pool_topology::inherited_cpus().map_or(0, <[usize]>::len)),
+            topology.logical_cpus().max(bald_pool_topology::inherited_cpus().map_or(0, <[usize]>::len)),
             topology.logical_per_core(),
             topology.performance_cores(),
         )
@@ -50,24 +44,15 @@ pub fn defer_layout_prepopulate(inputs: usize) -> bool {
 }
 
 #[inline]
-pub fn compact_wide_arena(
-    input_count: usize,
-    estimate: InputEstimate,
-    expansion_workers: usize,
-) -> bool {
+pub fn compact_wide_arena(input_count: usize, estimate: InputEstimate, expansion_workers: usize) -> bool {
     MEMORY_POLICY.compact_wide_arena(
         input_count,
-        estimate
-            .bytes
-            .is_some_and(|bytes| POOL_POLICY.is_small_link(bytes)),
+        estimate.bytes.is_some_and(|bytes| POOL_POLICY.is_small_link(bytes)),
         expansion_workers,
     )
 }
 
-#[expect(
-    clippy::too_many_arguments,
-    reason = "the link's inputs, its output and the shape of the write stay explicit"
-)]
+#[expect(clippy::too_many_arguments, reason = "the link's inputs, its output and the shape of the write stay explicit")]
 pub fn start_layout_prepopulate(
     inputs: &[Input<'_>],
     primed: Option<&PrimedSizes>,
@@ -91,19 +76,13 @@ pub fn start_layout_prepopulate(
     // smaller existing output starts early too; with hundreds of inputs it
     // slows input loading more than it saves.
     if let Ok(metadata) = std::fs::symlink_metadata(output)
-        && ((inputs.len() >= 64 && metadata.len() >= 512 << 20)
-            || (inputs.len() < 256 && metadata.len() >= 32 << 20))
+        && ((inputs.len() >= 64 && metadata.len() >= 512 << 20) || (inputs.len() < 256 && metadata.len() >= 32 << 20))
     {
         let len = usize::try_from(metadata.len().min(8 << 30)).unwrap_or(usize::MAX & !4095);
         let workers = if len < 512 << 20 { 4 } else { 16 };
-        if let Some(prepared) = start_scheduled_preparation(
-            output_transaction,
-            output,
-            (len, len),
-            workers,
-            false,
-            link_workers,
-        )? {
+        if let Some(prepared) =
+            start_scheduled_preparation(output_transaction, output, (len, len), workers, false, link_workers)?
+        {
             return Ok(Some(prepared));
         }
     }
@@ -113,43 +92,33 @@ pub fn start_layout_prepopulate(
     if inputs.len() >= 200 && estimated_input_bytes.is_some_and(|bytes| bytes <= 4 << 20) {
         return Ok(None);
     }
-    let (mib, held_mib) =
-        if let Some(route) = compact_layout_prepopulate_mib(inputs, primed, gc_sections) {
-            route
-        } else {
-            // Starting early reserves disk space and adds faulting traffic to
-            // every phase. It pays when a long many-object layout can hide
-            // the faults of a substantial output. Rust compiler-driver links
-            // put their runtime and standard-library archives at the command
-            // tail, so the final inputs say more about the output work than
-            // the first ones do.
-            // Only a positive endpoint gate pays to price the middle.
-            let mut head_input_bytes = 0u64;
-            if let Some(total_input_bytes) =
-                MEMORY_POLICY.layout_prepopulate_input_bytes(inputs.len(), |index| {
-                    let bytes = input_size_estimate(primed, &inputs[index]);
-                    if MEMORY_POLICY.giant_head_sample(index) {
-                        head_input_bytes = head_input_bytes.saturating_add(bytes);
-                    }
-                    bytes
-                })
-            {
-                let mib = MEMORY_POLICY.layout_prepopulate_mib_for_shape(
-                    inputs.len(),
-                    total_input_bytes,
-                    head_input_bytes,
-                );
-                (mib, None)
-            } else {
-                let Some(mib) = gc_sections
-                    .then(|| moderate_gc_prepopulate_mib(inputs, primed))
-                    .flatten()
-                else {
-                    return Ok(None);
-                };
-                (mib, None)
+    let (mib, held_mib) = if let Some(route) = compact_layout_prepopulate_mib(inputs, primed, gc_sections) {
+        route
+    } else {
+        // Starting early reserves disk space and adds faulting traffic to
+        // every phase. It pays when a long many-object layout can hide
+        // the faults of a substantial output. Rust compiler-driver links
+        // put their runtime and standard-library archives at the command
+        // tail, so the final inputs say more about the output work than
+        // the first ones do.
+        // Only a positive endpoint gate pays to price the middle.
+        let mut head_input_bytes = 0u64;
+        if let Some(total_input_bytes) = MEMORY_POLICY.layout_prepopulate_input_bytes(inputs.len(), |index| {
+            let bytes = input_size_estimate(primed, &inputs[index]);
+            if MEMORY_POLICY.giant_head_sample(index) {
+                head_input_bytes = head_input_bytes.saturating_add(bytes);
             }
-        };
+            bytes
+        }) {
+            let mib = MEMORY_POLICY.layout_prepopulate_mib_for_shape(inputs.len(), total_input_bytes, head_input_bytes);
+            (mib, None)
+        } else {
+            let Some(mib) = gc_sections.then(|| moderate_gc_prepopulate_mib(inputs, primed)).flatten() else {
+                return Ok(None);
+            };
+            (mib, None)
+        }
+    };
     // Large predicted mappings spend otherwise-idle layout cores prefaulting
     // more of the output. Smaller links retain the established width.
     let prepopulate_workers = MEMORY_POLICY.prepopulate_workers(mib, link_workers);
@@ -170,14 +139,8 @@ pub fn start_layout_prepopulate(
     if let Some(bound) = compact_output_hold(len, output, early_liveness) {
         held.1 = held.1.min(bound);
     }
-    let prepared = start_scheduled_preparation(
-        output_transaction,
-        output,
-        held,
-        prepopulate_workers,
-        !strip_debug,
-        link_workers,
-    )?;
+    let prepared =
+        start_scheduled_preparation(output_transaction, output, held, prepopulate_workers, !strip_debug, link_workers)?;
     if let Some(prepared) = &prepared
         && held.1 == len
         && let Some(hold) = MEMORY_POLICY.fast_prepopulate_hold(len, gc_sections)
@@ -190,11 +153,7 @@ pub fn start_layout_prepopulate(
 /// Bound unpriced output faults on compact disk-backed links. Existing
 /// settle_at calls release the budget after COMDAT selection or section GC.
 /// Worker counts, reservation safety and growth requests are unchanged.
-fn compact_output_hold(
-    len: usize,
-    output: &std::path::Path,
-    early_liveness: bool,
-) -> Option<usize> {
+fn compact_output_hold(len: usize, output: &std::path::Path, early_liveness: bool) -> Option<usize> {
     #[cfg(all(target_os = "linux", target_arch = "x86_64"))]
     {
         if len < 1 << 30 {
@@ -203,9 +162,7 @@ fn compact_output_hold(
         let topology = bald_pool_topology::TopologySnapshot::current();
         let bound = MEMORY_POLICY.speculative_output_hold(
             len,
-            topology
-                .logical_cpus()
-                .max(bald_pool_topology::inherited_cpus().map_or(0, <[usize]>::len)),
+            topology.logical_cpus().max(bald_pool_topology::inherited_cpus().map_or(0, <[usize]>::len)),
             topology.logical_per_core(),
             topology.performance_cores(),
             early_liveness,
@@ -217,10 +174,7 @@ fn compact_output_hold(
         }
         // tmpfs has a separately measured preparation route. A fresh working
         // file lives in this directory even when the final spelling is a link.
-        let parent = output
-            .parent()
-            .filter(|p| !p.as_os_str().is_empty())
-            .unwrap_or_else(|| std::path::Path::new("."));
+        let parent = output.parent().filter(|p| !p.as_os_str().is_empty()).unwrap_or_else(|| std::path::Path::new("."));
         let directory = std::fs::File::open(parent).ok()?;
         bald_output_prepopulate::prepopulate_supported_on_file_system(&directory).then_some(bound)
     }
@@ -242,11 +196,7 @@ fn start_scheduled_preparation(
     #[cfg(all(target_os = "linux", target_arch = "x86_64"))]
     let workers = smt_preparation_workers(workers, foreground, span.0);
     let deferred = defer_output_until_inputs(foreground);
-    let start = if deferred {
-        LayoutPrepopulate::start_deferred
-    } else {
-        LayoutPrepopulate::start
-    };
+    let start = if deferred { LayoutPrepopulate::start_deferred } else { LayoutPrepopulate::start };
     start(transaction.staging(), output, span, workers, allow_tmpfs)
 }
 
@@ -256,11 +206,7 @@ fn smt_preparation_workers(workers: usize, foreground: usize, bytes: usize) -> u
         return workers;
     }
     let topology = bald_pool_topology::TopologySnapshot::current();
-    let host = (
-        topology.logical_cpus(),
-        topology.logical_per_core(),
-        topology.performance_cores(),
-    );
+    let host = (topology.logical_cpus(), topology.logical_per_core(), topology.performance_cores());
     let full = host == (32, 2, None)
         && !bald_pool_topology::linux_hybrid_host()
         && bald_pool_topology::affinity_topology() == Some((32, 16));
@@ -301,12 +247,9 @@ fn compact_layout_prepopulate_mib(
 ) -> Option<(usize, Option<usize>)> {
     match MEMORY_POLICY.compact_prepopulate(inputs.len(), gc_sections)? {
         CompactPrepopulateRoute::Gc => {
-            let total_bytes = inputs.iter().fold(0u64, |bytes, input| {
-                bytes.saturating_add(input_size_estimate(primed, input))
-            });
-            MEMORY_POLICY
-                .compact_gc_prepopulate_mib(inputs.len(), total_bytes)
-                .map(|mib| (mib, None))
+            let total_bytes =
+                inputs.iter().fold(0u64, |bytes, input| bytes.saturating_add(input_size_estimate(primed, input)));
+            MEMORY_POLICY.compact_gc_prepopulate_mib(inputs.len(), total_bytes).map(|mib| (mib, None))
         }
         route @ (CompactPrepopulateRoute::Archive | CompactPrepopulateRoute::ArchiveWide) => {
             // Non-GC links are much less predictable: restrict this route to
@@ -322,25 +265,14 @@ fn compact_layout_prepopulate_mib(
                 if !path.extension().is_some_and(|extension| extension == "a") {
                     return bytes;
                 }
-                bytes.saturating_add(
-                    std::fs::metadata(path)
-                        .map(|metadata| metadata.len())
-                        .unwrap_or(0),
-                )
+                bytes.saturating_add(std::fs::metadata(path).map(|metadata| metadata.len()).unwrap_or(0))
             });
             if matches!(route, CompactPrepopulateRoute::ArchiveWide) {
-                MEMORY_POLICY
-                    .compact_archive_wide_prepopulate_mib(archive_bytes)
-                    .map(|mib| (mib, None))
-                    .or_else(|| {
-                        MEMORY_POLICY
-                            .held_archive_wide_prepopulate_mib(archive_bytes)
-                            .map(|(mib, held)| (mib, Some(held)))
-                    })
+                MEMORY_POLICY.compact_archive_wide_prepopulate_mib(archive_bytes).map(|mib| (mib, None)).or_else(|| {
+                    MEMORY_POLICY.held_archive_wide_prepopulate_mib(archive_bytes).map(|(mib, held)| (mib, Some(held)))
+                })
             } else {
-                MEMORY_POLICY
-                    .compact_archive_prepopulate_mib(archive_bytes)
-                    .map(|mib| (mib, None))
+                MEMORY_POLICY.compact_archive_prepopulate_mib(archive_bytes).map(|mib| (mib, None))
             }
         }
     }
@@ -351,44 +283,30 @@ fn compact_layout_prepopulate_mib(
 /// predicts the output tightly, and their extraction and layout work is long
 /// enough to hide a bounded reservation. This is a fallback after both
 /// established routes decline, so it cannot resize an already-covered link.
-fn moderate_gc_prepopulate_mib(
-    inputs: &[Input<'_>],
-    primed: Option<&PrimedSizes>,
-) -> Option<usize> {
+fn moderate_gc_prepopulate_mib(inputs: &[Input<'_>], primed: Option<&PrimedSizes>) -> Option<usize> {
     let input_count = inputs.len();
     let probe = MEMORY_POLICY.moderate_gc_probe(input_count)?;
     let (mut total_input_bytes, head_input_bytes) = match probe {
-        ModerateGcProbe::Head {
-            inputs: sample_inputs,
-            min_bytes,
-        } => {
+        ModerateGcProbe::Head { inputs: sample_inputs, min_bytes } => {
             // Qualifying links have dense direct objects at the front; nearby
             // shapes fail this endpoint without pricing their other inputs.
             let head = inputs
                 .iter()
                 .take(sample_inputs)
-                .fold(0u64, |total, input| {
-                    total.saturating_add(input_size_estimate(primed, input))
-                });
+                .fold(0u64, |total, input| total.saturating_add(input_size_estimate(primed, input)));
             if head < min_bytes {
                 return None;
             }
             (head, head)
         }
-        ModerateGcProbe::Tail {
-            inputs: sample_inputs,
-            min_bytes,
-            max_bytes,
-        } => {
+        ModerateGcProbe::Tail { inputs: sample_inputs, min_bytes, max_bytes } => {
             // The giant route already accepts the largest tails; the lower
             // bound keeps this fallback away from sparse-runtime commands.
             let tail = inputs
                 .iter()
                 .rev()
                 .take(sample_inputs)
-                .fold(0u64, |total, input| {
-                    total.saturating_add(input_size_estimate(primed, input))
-                });
+                .fold(0u64, |total, input| total.saturating_add(input_size_estimate(primed, input)));
             if !(min_bytes..max_bytes).contains(&tail) {
                 return None;
             }
@@ -458,11 +376,7 @@ pub fn live_unmerged_section_bytes(files: &[FileRef], discarded: &[Option<Vec<bo
 }
 
 /// Live copied bytes, less GNU pubnames when `--gdb-index` omits them.
-pub fn live_output_bytes(
-    files: &[FileRef],
-    discarded: &[Option<Vec<bool>>],
-    omit_pubnames: bool,
-) -> u64 {
+pub fn live_output_bytes(files: &[FileRef], discarded: &[Option<Vec<bool>>], omit_pubnames: bool) -> u64 {
     let pubnames = omit_pubnames.then(|| live_gnu_pubnames_bytes(files, discarded));
     live_file_section_bytes(files, discarded) - pubnames.unwrap_or(0)
 }
@@ -487,15 +401,9 @@ pub fn live_gnu_pubnames_bytes(files: &[FileRef], discarded: &[Option<Vec<bool>>
         .sum()
 }
 
-pub fn build_primed_route_pool(
-    workers: usize,
-    empty_checks: bool,
-) -> anyhow::Result<rayon::ThreadPool> {
-    let pool = bald_execution::build(
-        rayon::ThreadPoolBuilder::new()
-            .num_threads(workers)
-            .skip_empty_stealers(empty_checks),
-    )?;
+pub fn build_primed_route_pool(workers: usize, empty_checks: bool) -> anyhow::Result<rayon::ThreadPool> {
+    let pool =
+        bald_execution::build(rayon::ThreadPoolBuilder::new().num_threads(workers).skip_empty_stealers(empty_checks))?;
     // Local pools may return from `build` before every worker is ready.
     pool.broadcast(|_| ());
     Ok(pool)

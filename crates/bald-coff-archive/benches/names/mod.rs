@@ -26,10 +26,7 @@ pub fn run() {
                 "temp" => "/rustcABC123/symbols.o".to_owned(),
                 _ => ".o".to_owned(),
             };
-            head.extend(std::iter::repeat_n(
-                'x',
-                length.saturating_sub(head.len() + tail.len()),
-            ));
+            head.extend(std::iter::repeat_n('x', length.saturating_sub(head.len() + tail.len())));
             head + &tail
         })
         .collect();
@@ -49,15 +46,11 @@ pub fn run() {
     for offset in offsets {
         archive_member(&mut bytes, &format!("/{offset}"), b"object");
     }
-    let mut expected: Vec<_> = names
-        .iter()
-        .map(|name| stable_input_name(name).into_owned())
-        .collect();
-    let counts: BTreeMap<String, usize> =
-        expected.iter().fold(BTreeMap::new(), |mut counts, name| {
-            *counts.entry(name.clone()).or_default() += 1;
-            counts
-        });
+    let mut expected: Vec<_> = names.iter().map(|name| stable_input_name(name).into_owned()).collect();
+    let counts: BTreeMap<String, usize> = expected.iter().fold(BTreeMap::new(), |mut counts, name| {
+        *counts.entry(name.clone()).or_default() += 1;
+        counts
+    });
     for name in &mut expected {
         if counts[name] > 1 {
             name.clear();
@@ -76,11 +69,7 @@ pub fn run() {
         .iter()
         .flat_map(|name| name.bytes())
         .fold(0u64, |h, b| h.wrapping_mul(31).wrapping_add(u64::from(b)));
-    let owned = parsed
-        .names
-        .iter()
-        .filter(|name| matches!(name, std::borrow::Cow::Owned(_)))
-        .count();
+    let owned = parsed.names.iter().filter(|name| matches!(name, std::borrow::Cow::Owned(_))).count();
     drop(parsed);
     drop(expected);
     for _ in 0..3 {

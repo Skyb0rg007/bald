@@ -58,11 +58,7 @@ pub fn discard_in_background(map: MmapMut) -> PendingUnmap {
                 // contents, dirty output bytes included; it only drops this
                 // process's translations, which nothing else uses.
                 unsafe {
-                    libc::madvise(
-                        (base + offset) as *mut libc::c_void,
-                        bytes,
-                        libc::MADV_DONTNEED,
-                    );
+                    libc::madvise((base + offset) as *mut libc::c_void, bytes, libc::MADV_DONTNEED);
                 }
                 offset += bytes;
             }
@@ -78,19 +74,12 @@ static DEFERRED: std::sync::Mutex<Vec<PendingUnmap>> = std::sync::Mutex::new(Vec
 /// exit reports completion: until then the mapping holds the output's
 /// write count.
 pub fn defer_until_exit(pending: PendingUnmap) {
-    DEFERRED
-        .lock()
-        .unwrap_or_else(std::sync::PoisonError::into_inner)
-        .push(pending);
+    DEFERRED.lock().unwrap_or_else(std::sync::PoisonError::into_inner).push(pending);
 }
 
 /// Wait for every deferred teardown.
 pub fn join_deferred() {
-    let pending = std::mem::take(
-        &mut *DEFERRED
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner),
-    );
+    let pending = std::mem::take(&mut *DEFERRED.lock().unwrap_or_else(std::sync::PoisonError::into_inner));
     drop(pending);
 }
 
@@ -99,10 +88,7 @@ static OPEN_UNTIL_EXIT: std::sync::Mutex<Vec<std::fs::File>> = std::sync::Mutex:
 /// Keep `file` open until the process exits, which closes it. Only for a
 /// one-shot process whose fork parent is released before that exit.
 pub fn close_at_exit(file: std::fs::File) {
-    OPEN_UNTIL_EXIT
-        .lock()
-        .unwrap_or_else(std::sync::PoisonError::into_inner)
-        .push(file);
+    OPEN_UNTIL_EXIT.lock().unwrap_or_else(std::sync::PoisonError::into_inner).push(file);
 }
 
 /// Drop a finished output mapping's page translations before unmapping it.
@@ -129,11 +115,7 @@ pub fn discard_pages(out: &mut [u8]) {
                 // borrowed shared file mapping. MADV_DONTNEED keeps the
                 // page-cache contents; it only drops this process's PTEs.
                 unsafe {
-                    libc::madvise(
-                        (base + start) as *mut libc::c_void,
-                        CHUNK.min(len - start),
-                        libc::MADV_DONTNEED,
-                    );
+                    libc::madvise((base + start) as *mut libc::c_void, CHUNK.min(len - start), libc::MADV_DONTNEED);
                 }
             }
         };
@@ -170,11 +152,7 @@ pub fn discard_fresh_pages(_out: &mut [u8], _streaming_write: bool) -> bool {
                 let end = (pages * (i + 1) / parts * page).min(len);
                 if end > start {
                     unsafe {
-                        libc::madvise(
-                            (base + start) as *mut libc::c_void,
-                            end - start,
-                            libc::MADV_DONTNEED,
-                        );
+                        libc::madvise((base + start) as *mut libc::c_void, end - start, libc::MADV_DONTNEED);
                     }
                 }
             });
@@ -240,11 +218,7 @@ mod tests {
 /// `data` must be a live writable shared file mapping, starting on a page
 /// boundary. All writers to the first `count` complete digest chunks must
 /// have joined. No advice may extend into any concurrent writer's range.
-pub unsafe fn digest_mapped_prefix(
-    data: &[u8],
-    count: usize,
-    discard: bool,
-) -> Vec<bald_output_digest::DigestPartial> {
+pub unsafe fn digest_mapped_prefix(data: &[u8], count: usize, discard: bool) -> Vec<bald_output_digest::DigestPartial> {
     if !discard {
         return bald_output_digest::digest_partials(data, 0, count);
     }
@@ -260,18 +234,12 @@ pub unsafe fn digest_mapped_prefix(
                 let partials = bytes
                     .chunks(chunk)
                     .enumerate()
-                    .map(|(index, bytes)| {
-                        bald_output_digest::digest_chunk_partial(batch * GROUP + index, bytes)
-                    })
+                    .map(|(index, bytes)| bald_output_digest::digest_chunk_partial(batch * GROUP + index, bytes))
                     .collect();
                 // SAFETY: the caller proved this completed shared-file prefix;
                 // groups are page-aligned and do not overlap other groups.
                 unsafe {
-                    libc::madvise(
-                        bytes.as_ptr() as *mut libc::c_void,
-                        bytes.len(),
-                        libc::MADV_DONTNEED,
-                    );
+                    libc::madvise(bytes.as_ptr() as *mut libc::c_void, bytes.len(), libc::MADV_DONTNEED);
                 }
                 partials
             })
@@ -296,10 +264,7 @@ mod digest_discard_tests {
         map.copy_from_slice(&expected);
         let reference = bald_output_digest::digest_partials(&expected, 0, prefix);
         for workers in [1, 8] {
-            let pool = rayon::ThreadPoolBuilder::new()
-                .num_threads(workers)
-                .build()
-                .unwrap();
+            let pool = rayon::ThreadPoolBuilder::new().num_threads(workers).build().unwrap();
             let seen = pool.install(|| {
                 // SAFETY: completed shared-file prefix; no other writer exists.
                 unsafe { super::digest_mapped_prefix(&map, prefix, true) }

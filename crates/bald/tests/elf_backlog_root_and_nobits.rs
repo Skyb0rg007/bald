@@ -12,7 +12,11 @@ fn late_gnu_roots_follow_transitive_metadata() {
         let mut t = TestDir::new();
         t.compile("roots.s", &format!(".text\n.globl _start\n_start: {}\nret\n.section keepme,\"aw\",@progbits\n.globl kk\nkk: .quad mx\n.section .meta,\"\",@progbits\nmx: .quad my\n.section .meta2,\"\",@progbits\nmy: .quad dd\n.section .data.dd,\"aw\",@progbits\ndd: .quad 42\n", if root == "marker" { "lea __start_keepme(%rip),%rax" } else { "nop" }), &[]);
         let script = t.path("roots.ld");
-        std::fs::write(&script, "SECTIONS { . = 0x400000; .text : { *(.text) } keepme : { KEEP(*(keepme)) } .data : { *(.data*) } }").unwrap();
+        std::fs::write(
+            &script,
+            "SECTIONS { . = 0x400000; .text : { *(.text) } keepme : { KEEP(*(keepme)) } .data : { *(.data*) } }",
+        )
+        .unwrap();
         let mut command = Command::new(bald_executable());
         command
             .env("BALD_CACHE", "off")
@@ -43,11 +47,7 @@ fn lld_nobits_never_evaluates_captured_data() {
     }
     for noload in ["", "(NOLOAD)"] {
         let mut t = TestDir::new();
-        t.compile(
-            "data.s",
-            ".text\n.globl _start\n_start: ret\n.section .noinit,\"aw\",@nobits\n.zero 4\n",
-            &[],
-        );
+        t.compile("data.s", ".text\n.globl _start\n_start: ret\n.section .noinit,\"aw\",@nobits\n.zero 4\n", &[]);
         let script = t.path("data.ld");
         std::fs::write(&script, format!("SECTIONS {{ . = 0x400000; .text : {{ *(.text) }} .noinit {noload} : {{ QUAD(DEFINED(_start) ? missing : .) *(.noinit) }} }}")).unwrap();
         let alias = t.path("ld.lld");

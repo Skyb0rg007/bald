@@ -43,41 +43,25 @@ impl Scope {
             scope.symbols.insert((flip.target_info >> 32) as usize);
         }
         if l.arch == bald_elf_types::Arch::Sparc64
-            && let Some(i) = object
-                .symbols
-                .iter()
-                .position(|s| object.sym_name(s) == b"__tls_get_addr")
+            && let Some(i) = object.symbols.iter().position(|s| object.sym_name(s) == b"__tls_get_addr")
         {
             scope.symbols.insert(i);
         }
         // PPC32 inline PLT arithmetic reads the object's .got2 placement.
-        if let Some(i) = object
-            .sections
-            .iter()
-            .position(|s| scope.needs.got && object.section_name(s) == b".got2")
-        {
-            scope
-                .sections
-                .insert(InputSectionId::from_usize_unchecked(file, i));
+        if let Some(i) = object.sections.iter().position(|s| scope.needs.got && object.section_name(s) == b".got2") {
+            scope.sections.insert(InputSectionId::from_usize_unchecked(file, i));
         }
         for &symbol in &scope.symbols {
             if let Some(section) = object.sym_real_section(symbol) {
-                scope
-                    .sections
-                    .insert(InputSectionId::from_usize_unchecked(file, section.index()));
+                scope.sections.insert(InputSectionId::from_usize_unchecked(file, section.index()));
             }
             if let Some(index) = symbol.checked_sub(object.first_global) {
                 let global = *r.file_globals.get(file)?.get(index)?;
                 scope.globals.insert(global.index());
                 if let Definition::Section(def) = r.globals.get(global.index())?.def
-                    && let Some(section) = l
-                        .files
-                        .get(def.file.index())?
-                        .sym_real_section(def.sym.index())
+                    && let Some(section) = l.files.get(def.file.index())?.sym_real_section(def.sym.index())
                 {
-                    scope
-                        .sections
-                        .insert(InputSectionId::new(def.file, section));
+                    scope.sections.insert(InputSectionId::new(def.file, section));
                 }
             }
         }
@@ -85,49 +69,31 @@ impl Scope {
     }
     /// Complete the general proof only after the caller rejects the simple
     /// relocation path, which does not consume metadata or output scopes.
-    pub fn complete(
-        &mut self,
-        l: RelocationLayout<'_, '_>,
-        r: &Resolution<'_>,
-        job: &Job,
-    ) -> Option<()> {
+    pub fn complete(&mut self, l: RelocationLayout<'_, '_>, r: &Resolution<'_>, job: &Job) -> Option<()> {
         let scope = self;
         let file = scope.file;
         let object = l.files.get(file)?;
         let mut special = Key::default();
         let merge_layout = bald_output_apply_merge::MergeLayout::new(&l, job, object, r);
-        let mut merge =
-            bald_output_apply_merge::MergeState::<false>::new(job, object, &merge_layout);
+        let mut merge = bald_output_apply_merge::MergeState::<false>::new(job, object, &merge_layout);
         for rela in object.relas_for(job.section.section().index()).ok()? {
             for off in [rela.r_offset, l.deletions.remap(job.section, rela.r_offset)] {
-                special.optional(l.veneer_route.get_at(job.addr.checked_add(off)?, || {
-                    job.output.start() as u64 + off
-                }));
+                special.optional(l.veneer_route.get_at(job.addr.checked_add(off)?, || job.output.start() as u64 + off));
             }
-            if l.deletions
-                .section(job.section)
-                .is_some_and(|d| d.erased(rela.r_offset))
-            {
+            if l.deletions.section(job.section).is_some_and(|d| d.erased(rela.r_offset)) {
                 continue;
             }
-            let (symbol, addend) = match l
-                .x86_jump_flips
-                .get(&job.section)
-                .filter(|f| f.offset == rela.r_offset)
-            {
+            let (symbol, addend) = match l.x86_jump_flips.get(&job.section).filter(|f| f.offset == rela.r_offset) {
                 Some(f) => ((f.target_info >> 32) as usize, f.target_addend),
                 None => (rela.sym() as usize, rela.r_addend),
             };
-            if *l.symbol_flags.get(file)?.get(symbol)? & bald_input_types::symbol_flags::MERGE != 0
-            {
+            if *l.symbol_flags.get(file)?.get(symbol)? & bald_input_types::symbol_flags::MERGE != 0 {
                 // The applier resolves S+A through one current fragment. Other
                 // fragments may move without changing this transformation.
                 special.word(rela.r_offset);
                 // SAFETY: only this original immutable context reaches the
                 // cache; the validated merge marker identifies a mapped symbol.
-                special.word(
-                    unsafe { merge.resolve(job, object, &merge_layout, symbol, addend) }.ok()?,
-                );
+                special.word(unsafe { merge.resolve(job, object, &merge_layout, symbol, addend) }.ok()?);
             }
         }
 
@@ -147,16 +113,12 @@ impl Scope {
                     bald_elf_ppc64::R_PPC64_GOT_DTPREL16_DS
                     | bald_elf_ppc64::R_PPC64_GOT_DTPREL16_LO_DS
                     | bald_elf_ppc64::R_PPC64_GOT_DTPREL16_HI
-                    | bald_elf_ppc64::R_PPC64_GOT_DTPREL16_HA => {
-                        l.got.dtpoff_offset(target, rela.r_addend).ok()
-                    }
+                    | bald_elf_ppc64::R_PPC64_GOT_DTPREL16_HA => l.got.dtpoff_offset(target, rela.r_addend).ok(),
                     bald_elf_ppc64::R_PPC64_GOT_TPREL16_DS
                     | bald_elf_ppc64::R_PPC64_GOT_TPREL16_LO_DS
                     | bald_elf_ppc64::R_PPC64_GOT_TPREL16_HI
                     | bald_elf_ppc64::R_PPC64_GOT_TPREL16_HA
-                    | bald_elf_ppc64::R_PPC64_GOT_TPREL_PCREL34 => {
-                        l.got.tpoff_offset(target, rela.r_addend).ok()
-                    }
+                    | bald_elf_ppc64::R_PPC64_GOT_TPREL_PCREL34 => l.got.tpoff_offset(target, rela.r_addend).ok(),
                     _ => l.got.address_offset(target, rela.r_addend).ok(),
                 };
                 special.word(rela.r_offset);
@@ -165,13 +127,10 @@ impl Scope {
             }
         }
 
-        if object.sections[job.section.section().index()].sh_flags & bald_elf_types::SHF_ALLOC == 0
-        {
+        if object.sections[job.section.section().index()].sh_flags & bald_elf_types::SHF_ALLOC == 0 {
             let twins = l.debug_twins.get_or_init(|| {
                 bald_comdat_twins::index::TwinIndex::new(l.files, l.lld, |f, s| {
-                    l.placements[f]
-                        .get(s)
-                        .is_none_or(|p| p.out_sec == bald_layout_placement::DROPPED)
+                    l.placements[f].get(s).is_none_or(|p| p.out_sec == bald_layout_placement::DROPPED)
                 })
             });
             let own: Vec<_> = scope.sections.iter().copied().collect();
@@ -198,19 +157,12 @@ impl Scope {
             )
             .with_files(l.files);
             for rela in object.relas_for(job.section.section().index()).ok()? {
-                if !matches!(
-                    rela.rtype(),
-                    bald_elf_ppc64::R_PPC64_REL24 | bald_elf_ppc64::R_PPC64_REL24_NOTOC
-                ) {
+                if !matches!(rela.rtype(), bald_elf_ppc64::R_PPC64_REL24 | bald_elf_ppc64::R_PPC64_REL24_NOTOC) {
                     continue;
                 }
                 // Match the call planner's actual cross-object descriptor read.
                 // Errors are deliberately re-evaluated by the current applier.
-                special.optional(
-                    calls
-                        .code_address(file, object, rela.sym() as usize, rela.r_addend)
-                        .ok()?,
-                );
+                special.optional(calls.code_address(file, object, rela.sym() as usize, rela.r_addend).ok()?);
             }
         }
         if l.arch.is_ppc64() {
@@ -221,10 +173,7 @@ impl Scope {
             }
         }
         for &section in &scope.sections {
-            let placement = l
-                .placements
-                .get(section.file().index())?
-                .get(section.section().index())?;
+            let placement = l.placements.get(section.file().index())?.get(section.section().index())?;
             if let Some(output) = placement.out_sec.output_section() {
                 scope.outputs.insert(output.index());
             }
@@ -233,11 +182,7 @@ impl Scope {
                 scope.outputs.insert(l.merge.get(map)?.outsec.index());
             }
         }
-        if let Some(output) = l
-            .dynamic
-            .and_then(|d| d.plt_sec)
-            .filter(|_| scope.needs.got)
-        {
+        if let Some(output) = l.dynamic.and_then(|d| d.plt_sec).filter(|_| scope.needs.got) {
             scope.outputs.insert(output.index());
         }
         let mut metadata = Key::default();
@@ -252,12 +197,7 @@ impl Scope {
             let symbol = object.symbols.get(index)?;
             metadata.word(index as u64);
             metadata.bytes(object.sym_name(symbol));
-            for word in [
-                symbol.st_value,
-                symbol.st_info as u64,
-                symbol.st_other as u64,
-                symbol.st_shndx as u64,
-            ] {
+            for word in [symbol.st_value, symbol.st_info as u64, symbol.st_other as u64, symbol.st_shndx as u64] {
                 metadata.word(word);
             }
             metadata.optional(object.sym_real_section(index).map(|s| s.index() as u64));
@@ -269,12 +209,7 @@ impl Scope {
             metadata.word(section.section().get() as u64);
             let section = object.sections.get(index)?;
             metadata.bytes(object.section_name(section));
-            for word in [
-                section.sh_type as u64,
-                section.sh_flags,
-                section.sh_size,
-                section.sh_addralign,
-            ] {
+            for word in [section.sh_type as u64, section.sh_flags, section.sh_size, section.sh_addralign] {
                 metadata.word(word);
             }
         }
@@ -290,11 +225,7 @@ impl Scope {
                         | (u64::from(definition.st_other) << 8)
                         | (u64::from(definition.st_shndx) << 16),
                 );
-                metadata.optional(
-                    object
-                        .sym_real_section(symbol.sym.index())
-                        .map(|s| s.index() as u64),
-                );
+                metadata.optional(object.sym_real_section(symbol.sym.index()).map(|s| s.index() as u64));
             }
         }
         scope.metadata = metadata.finish();

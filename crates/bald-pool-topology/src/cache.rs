@@ -11,16 +11,11 @@ pub fn shared_last_level_bytes() -> Option<usize> {
             Some(cpus) => cpus.to_vec(),
             None => {
                 let mask = crate::CpuMask::current()?;
-                (0..libc::CPU_SETSIZE as usize)
-                    .filter(|&cpu| mask.contains(cpu))
-                    .collect()
+                (0..libc::CPU_SETSIZE as usize).filter(|&cpu| mask.contains(cpu)).collect()
             }
         };
         let first = cpus.first()?;
-        read_shared_cache(
-            &std::path::PathBuf::from(format!("/sys/devices/system/cpu/cpu{first}/cache")),
-            &cpus,
-        )
+        read_shared_cache(&std::path::PathBuf::from(format!("/sys/devices/system/cpu/cpu{first}/cache")), &cpus)
     }
     #[cfg(not(target_os = "linux"))]
     {
@@ -47,17 +42,12 @@ fn read_shared_cache(root: &std::path::Path, cpus: &[usize]) -> Option<usize> {
         if !path.file_name()?.to_str()?.starts_with("index") {
             continue;
         }
-        let level = std::fs::read_to_string(path.join("level"))
-            .ok()?
-            .trim()
-            .parse()
-            .ok()?;
+        let level = std::fs::read_to_string(path.join("level")).ok()?.trim().parse().ok()?;
         if level < 3 || std::fs::read_to_string(path.join("type")).ok()?.trim() != "Unified" {
             continue;
         }
         let bytes = size_bytes(&std::fs::read_to_string(path.join("size")).ok()?)?;
-        let shared =
-            crate::parse_cpu_list(&std::fs::read_to_string(path.join("shared_cpu_list")).ok()?)?;
+        let shared = crate::parse_cpu_list(&std::fs::read_to_string(path.join("shared_cpu_list")).ok()?)?;
         if best.as_ref().is_some_and(|&(prior, ..)| prior == level) {
             return None;
         }
@@ -90,12 +80,7 @@ mod tests {
         std::fs::write(root.join("uevent"), "").unwrap();
         let cache = root.join("index3");
         std::fs::create_dir(&cache).unwrap();
-        for (name, value) in [
-            ("level", "3"),
-            ("type", "Unified"),
-            ("size", "16384K"),
-            ("shared_cpu_list", "0-7"),
-        ] {
+        for (name, value) in [("level", "3"), ("type", "Unified"), ("size", "16384K"), ("shared_cpu_list", "0-7")] {
             std::fs::write(cache.join(name), value).unwrap();
         }
         assert_eq!(read_shared_cache(root, &[0, 3, 7]), Some(16 << 20));

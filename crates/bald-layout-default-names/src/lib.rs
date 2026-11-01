@@ -213,23 +213,13 @@ impl LinkMode {
         }
     }
     pub fn shared(self) -> bool {
-        matches!(
-            self,
-            Self::GnuShared | Self::LldShared | Self::LldSharedNoMerge
-        )
+        matches!(self, Self::GnuShared | Self::LldShared | Self::LldSharedNoMerge)
     }
     pub fn relocatable(self) -> bool {
         matches!(self, Self::GnuRelocatable | Self::LldRelocatable)
     }
     pub fn lld(self) -> bool {
-        matches!(
-            self,
-            Self::Lld
-                | Self::LldRelocatable
-                | Self::LldShared
-                | Self::LldNoMerge
-                | Self::LldSharedNoMerge
-        )
+        matches!(self, Self::Lld | Self::LldRelocatable | Self::LldShared | Self::LldNoMerge | Self::LldSharedNoMerge)
     }
 }
 
@@ -404,19 +394,14 @@ pub fn gnu_extra_output_name(name: &[u8]) -> &[u8] {
 
 /// LLD legacy constructor list boundaries, using the input basename.
 pub fn lld_crt_rank(path: &str) -> u8 {
-    let path = path
-        .strip_suffix(')')
-        .and_then(|p| p.rsplit_once('(').map(|(_, member)| member))
-        .unwrap_or(path);
+    let path = path.strip_suffix(')').and_then(|p| p.rsplit_once('(').map(|(_, member)| member)).unwrap_or(path);
     let name = path.rsplit(['/', '\\']).next().unwrap_or(path);
     let Some(base) = name.strip_suffix(".o") else {
         return 1;
     };
     for (stem, rank) in [("crtbegin", 0), ("crtend", 2)] {
         if base.strip_prefix(stem).is_some_and(|tail| tail.len() <= 1)
-            || base
-                .strip_prefix("clang_rt.")
-                .is_some_and(|base| base.starts_with(stem))
+            || base.strip_prefix("clang_rt.").is_some_and(|base| base.starts_with(stem))
         {
             return rank;
         }
@@ -432,11 +417,7 @@ pub fn emulation_named(name: &[u8], machine: u16) -> bool {
             && (matches!(name, b".sdata2" | b".sbss2" | b".scommon" | b".dynsbss")
                 || section_prefix(name, b".sdata")
                 || section_prefix(name, b".sbss")
-                || [
-                    b".srodata".as_slice(),
-                    b".gnu.linkonce.s.",
-                    b".gnu.linkonce.sb.",
-                ]
-                .iter()
-                .any(|p| name.starts_with(p)))
+                || [b".srodata".as_slice(), b".gnu.linkonce.s.", b".gnu.linkonce.sb."]
+                    .iter()
+                    .any(|p| name.starts_with(p)))
 }

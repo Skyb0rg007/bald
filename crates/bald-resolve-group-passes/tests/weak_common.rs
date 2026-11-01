@@ -7,13 +7,7 @@ use bald_resolve_lazy_table::build_lazy_table;
 struct Input(&'static str, &'static [LazySym<'static>], bool);
 impl<'link> ExtractionInput<'link> for Input {
     fn extraction_view(&self) -> ExtractionView<'_, 'link> {
-        ExtractionView::Summary {
-            name: self.0,
-            data: &[],
-            syms: self.1,
-            meta: &[],
-            lazy: self.2,
-        }
+        ExtractionView::Summary { name: self.0, data: &[], syms: self.1, meta: &[], lazy: self.2 }
     }
     fn rank(&self) -> u32 {
         if self.2 { 4 } else { 2 }

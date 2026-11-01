@@ -23,15 +23,8 @@ impl Inputs for View {
 }
 fn sections(name: &[u8], body: bool) -> bald_script_sections::Sections {
     let expression = [b"chosen = DEFINED(\"".as_slice(), name, b"\") ? 3 : 1 / .;"].concat();
-    let text = if body {
-        [b"SECTIONS { .text : {".as_slice(), &expression, b"} }"].concat()
-    } else {
-        expression
-    };
-    bald_script_parse::parse_linking_bytes_for(&text, None, false, false)
-        .unwrap()
-        .sections
-        .unwrap()
+    let text = if body { [b"SECTIONS { .text : {".as_slice(), &expression, b"} }"].concat() } else { expression };
+    bald_script_parse::parse_linking_bytes_for(&text, None, false, false).unwrap().sections.unwrap()
 }
 fn fails(sections: &bald_script_sections::Sections, facts: Vec<Defined>) -> bool {
     bald_script_early::check(sections, false, &|a| !a.provide, Some(&View(facts))).is_err()
@@ -43,9 +36,7 @@ fn input_before_script_is_visible_and_later_input_is_not() {
             let sections = sections(name, body);
             for before in [false, true] {
                 let records = vec![(b"chosen".to_vec(), usize::from(before), false)];
-                let facts = observe_definitions(&sections, &records, &|query, boundary| {
-                    query == name && 0 < boundary
-                });
+                let facts = observe_definitions(&sections, &records, &|query, boundary| query == name && 0 < boundary);
                 assert_eq!(facts.len(), 1);
                 assert_eq!(facts[0].value, before);
                 assert_eq!(fails(&sections, facts), !before);
@@ -60,11 +51,8 @@ fn same_input_position_preserves_defsym_before_and_after_ties() {
         let option = (b"option".to_vec(), 0, false);
         let chosen = (b"chosen".to_vec(), 0, false);
         for before in [false, true] {
-            let records = if before {
-                vec![option.clone(), chosen.clone()]
-            } else {
-                vec![chosen.clone(), option.clone()]
-            };
+            let records =
+                if before { vec![option.clone(), chosen.clone()] } else { vec![chosen.clone(), option.clone()] };
             let facts = observe_definitions(&sections, &records, &|_, _| false);
             assert_eq!(facts[0].value, before);
             assert_eq!(fails(&sections, facts), !before);
@@ -95,14 +83,10 @@ fn retained_dso_position_cannot_be_revived_by_a_later_regular_provider() {
                 assert_eq!(fails(&sections, facts.clone()), !regular_before);
                 for position in [0, 1, 2] {
                     let retained = vec![(name.to_vec(), position)];
-                    let completed =
-                        bald_script_early::with_dso_definitions(Some(&facts), &retained);
+                    let completed = bald_script_early::with_dso_definitions(Some(&facts), &retained);
                     let visible = regular_before || position < 1;
                     assert_eq!(completed.is_some(), !regular_before && position < 1);
-                    assert_eq!(
-                        fails(&sections, completed.unwrap_or_else(|| facts.clone())),
-                        !visible
-                    );
+                    assert_eq!(fails(&sections, completed.unwrap_or_else(|| facts.clone())), !visible);
                 }
                 // Reusing the parsed script after discarding/restoring a DSO
                 // cannot alter the original per-link observations.

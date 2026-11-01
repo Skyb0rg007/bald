@@ -11,14 +11,10 @@ fn large_discarded_groups_preserve_debug_twins_without_blocking_the_writer_pool(
         return;
     }
     let mut t = TestDir::new();
-    let mut root = String::from(
-        ".text\n.globl _start\n_start: call f0\nmov %eax,%edi\nmov $60,%eax\nsyscall\n",
-    );
+    let mut root = String::from(".text\n.globl _start\n_start: call f0\nmov %eax,%edi\nmov $60,%eax\nsyscall\n");
     let mut groups = String::new();
     for index in 0..512 {
-        root.push_str(&format!(
-            ".section .debug_piece_{index},\"\",@progbits\n.quad 0\n"
-        ));
+        root.push_str(&format!(".section .debug_piece_{index},\"\",@progbits\n.quad 0\n"));
         groups.push_str(&format!(
             ".section .text.f{index},\"axG\",@progbits,f{index},comdat\n\
              .globl f{index}\nf{index}: .Lfn{index}: mov $42,%eax\nret\n\
@@ -60,10 +56,7 @@ fn large_discarded_groups_preserve_debug_twins_without_blocking_the_writer_pool(
             assert_eq!(Command::new(&image).status().unwrap().code(), Some(42));
             let bytes = std::fs::read(&image).unwrap();
             let view = Elf64View::parse(&bytes).unwrap();
-            let symtab = view
-                .sections()
-                .find(|section| view.section_name(*section) == Some(b".symtab"))
-                .unwrap();
+            let symtab = view.sections().find(|section| view.section_name(*section) == Some(b".symtab")).unwrap();
             let names = view.section(symtab.link() as usize).unwrap();
             let names = &bytes[names.file_range(bytes.len()).unwrap()];
             let symbols: HashMap<_, _> = bytes[symtab.file_range(bytes.len()).unwrap()]
@@ -74,16 +67,10 @@ fn large_discarded_groups_preserve_debug_twins_without_blocking_the_writer_pool(
                     let offset = u32::from_le_bytes(row[..4].try_into().unwrap()) as usize;
                     let name = &names[offset..];
                     let end = name.iter().position(|&byte| byte == 0).unwrap();
-                    (
-                        &name[..end],
-                        u64::from_le_bytes(row[8..16].try_into().unwrap()),
-                    )
+                    (&name[..end], u64::from_le_bytes(row[8..16].try_into().unwrap()))
                 })
                 .collect();
-            let refs = view
-                .sections()
-                .find(|section| view.section_name(*section) == Some(b".debug_refs"))
-                .unwrap();
+            let refs = view.sections().find(|section| view.section_name(*section) == Some(b".debug_refs")).unwrap();
             let refs = &bytes[refs.file_range(bytes.len()).unwrap()];
             assert_eq!(refs.len(), 32 * 512 * 16);
             for (index, pair) in refs.as_chunks::<16>().0.iter().enumerate() {

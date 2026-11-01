@@ -1,9 +1,8 @@
 //! A weak DSO definition supplies COMMON initialization only for copy sites.
 use anyhow::Result;
 use bald_elf_types::{
-    EM_X86_64, R_X86_64_8, R_X86_64_16, R_X86_64_32, R_X86_64_32S, R_X86_64_64, R_X86_64_GOTOFF64,
-    R_X86_64_GOTPC32, R_X86_64_GOTPC64, R_X86_64_PC8, R_X86_64_PC16, R_X86_64_PC32, R_X86_64_PC64,
-    SHF_ALLOC, SHF_EXCLUDE, SHF_WRITE,
+    EM_X86_64, R_X86_64_8, R_X86_64_16, R_X86_64_32, R_X86_64_32S, R_X86_64_64, R_X86_64_GOTOFF64, R_X86_64_GOTPC32,
+    R_X86_64_GOTPC64, R_X86_64_PC8, R_X86_64_PC16, R_X86_64_PC32, R_X86_64_PC64, SHF_ALLOC, SHF_EXCLUDE, SHF_WRITE,
 };
 use bald_input_types::{FileRef, GlobalId};
 use bald_resolve_types::Resolution;
@@ -24,10 +23,7 @@ pub fn needs_copy(
     if cache.is_none() {
         let mut direct = FxHashSet::default();
         for (fi, file) in files.iter().enumerate() {
-            if !resolution.file_globals[fi]
-                .iter()
-                .any(|id| is_candidate(*id))
-            {
+            if !resolution.file_globals[fi].iter().any(|id| is_candidate(*id)) {
                 continue;
             }
             for (si, section) in file.sections.iter().enumerate() {
@@ -50,8 +46,7 @@ pub fn needs_copy(
                             | R_X86_64_GOTOFF64
                             | R_X86_64_GOTPC32
                             | R_X86_64_GOTPC64
-                    ) || rela.rtype() == R_X86_64_64
-                        && section.sh_flags & SHF_WRITE == 0;
+                    ) || rela.rtype() == R_X86_64_64 && section.sh_flags & SHF_WRITE == 0;
                     if copy
                         && let Some(local) = (rela.sym() as usize).checked_sub(file.first_global)
                         && let Some(&target) = resolution.file_globals[fi].get(local)
@@ -81,11 +76,7 @@ pub fn after_gc(
     let mut candidates = None;
     let mut restored = FxHashSet::default();
     for event in &resolution.positional_history {
-        let PositionalHistory::CommonDefinition {
-            global,
-            copy_alignment,
-        } = *event
-        else {
+        let PositionalHistory::CommonDefinition { global, copy_alignment } = *event else {
             continue;
         };
         if copy_alignment == 0 {
@@ -98,10 +89,7 @@ pub fn after_gc(
         let Some(provider) = source.dso() else {
             continue;
         };
-        if !dsos[provider.index()]
-            .definition(symbol.name)
-            .is_some_and(|definition| definition.weak)
-        {
+        if !dsos[provider.index()].definition(symbol.name).is_some_and(|definition| definition.weak) {
             continue;
         }
         let candidates = candidates.get_or_insert_with(|| {
@@ -109,29 +97,18 @@ pub fn after_gc(
                 .positional_history
                 .iter()
                 .filter_map(|event| {
-                    if let PositionalHistory::CommonDefinition { global, .. } = *event {
-                        Some(global)
-                    } else {
-                        None
-                    }
+                    if let PositionalHistory::CommonDefinition { global, .. } = *event { Some(global) } else { None }
                 })
                 .collect::<FxHashSet<_>>()
         });
-        if needs_copy(&mut cache, files, resolution, global, discarded, |id| {
-            candidates.contains(&id)
-        })? {
+        if needs_copy(&mut cache, files, resolution, global, discarded, |id| candidates.contains(&id))? {
             continue;
         }
         let symbol = &mut resolution.globals[global.index()];
-        symbol.def = Definition::Common {
-            size,
-            align: 1u64 << (copy_alignment - 1),
-        };
+        symbol.def = Definition::Common { size, align: 1u64 << (copy_alignment - 1) };
         symbol.rank = RANK_COMMON;
         restored.insert(global);
     }
-    resolution
-        .strong_dynamic_references
-        .retain(|id| !restored.contains(id));
+    resolution.strong_dynamic_references.retain(|id| !restored.contains(id));
     Ok(())
 }

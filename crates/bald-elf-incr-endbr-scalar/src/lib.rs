@@ -12,9 +12,7 @@ use bald_relink_state_map::Tree;
 use writes::Writes;
 
 fn word(row: &[u8], at: usize) -> Option<u64> {
-    Some(u64::from_le_bytes(
-        row.get(at..at.checked_add(8)?)?.try_into().ok()?,
-    ))
+    Some(u64::from_le_bytes(row.get(at..at.checked_add(8)?)?.try_into().ok()?))
 }
 fn nonallocated(sections: &[bald_elf_abi::Shdr], offset: u64, width: u64) -> bool {
     let Some(end) = offset.checked_add(width) else {
@@ -39,37 +37,24 @@ fn nonallocated(sections: &[bald_elf_abi::Shdr], offset: u64, width: u64) -> boo
     covered
 }
 fn binding(member: &Member, index: u32) -> Option<u64> {
-    let at = member
-        .bindings
-        .binary_search_by_key(&index, |row| row.index)
-        .ok()?;
+    let at = member.bindings.binary_search_by_key(&index, |row| row.index).ok()?;
     Some(member.bindings[at].address)
 }
 fn target(sections: &[bald_elf_abi::Shdr], address: u64, tree: &Tree<'_>) -> Option<Targets> {
     for section in sections {
-        if section.sh_flags & bald_elf_types::SHF_EXECINSTR == 0
-            || section.sh_type == bald_elf_types::SHT_NOBITS
-        {
+        if section.sh_flags & bald_elf_types::SHF_EXECINSTR == 0 || section.sh_type == bald_elf_types::SHT_NOBITS {
             continue;
         }
         if address < section.sh_addr || address >= section.sh_addr.checked_add(section.sh_size)? {
             continue;
         }
         let offset = section.sh_offset.checked_add(address - section.sh_addr)?;
-        return Targets::from_slice(if tree.get(key(offset))?.is_some() {
-            std::slice::from_ref(&offset)
-        } else {
-            &[]
-        });
+        return Targets::from_slice(if tree.get(key(offset))?.is_some() { std::slice::from_ref(&offset) } else { &[] });
     }
     Targets::from_slice(&[])
 }
 fn overlaps(tree: &Tree<'_>, offset: u64, end: u64) -> Option<bool> {
-    Some(
-        !tree
-            .range(key(offset.saturating_sub(3)), key(end))?
-            .is_empty(),
-    )
+    Some(!tree.range(key(offset.saturating_sub(3)), key(end))?.is_empty())
 }
 
 pub struct Repair {
@@ -93,15 +78,7 @@ pub fn prepare(
     coordinate: (u32, u32, bool),
     rows: (&[u8], &[u8]),
 ) -> Option<Repair> {
-    let Context {
-        surviving,
-        loader,
-        allocated,
-        file,
-        image,
-        tree,
-        headers,
-    } = context;
+    let Context { surviving, loader, allocated, file, image, tree, headers } = context;
     let (section, ordinal, executable) = coordinate;
     let (old, new) = rows;
     if old.len() != 24 || new.len() != 24 || old[..8] != new[..8] {
@@ -126,33 +103,21 @@ pub fn prepare(
     };
     // Position-independent absolute pointers can have a separate dynamic
     // relocation addend. Do not change only the image field in that case.
-    let dynamic_absolute = matches!(
-        kind,
-        bald_elf_types::R_X86_64_64 | bald_elf_types::R_X86_64_32 | bald_elf_types::R_X86_64_32S
-    ) && headers.0.file_type != bald_elf_types::ET_EXEC;
+    let dynamic_absolute =
+        matches!(kind, bald_elf_types::R_X86_64_64 | bald_elf_types::R_X86_64_32 | bald_elf_types::R_X86_64_32S)
+            && headers.0.file_type != bald_elf_types::ET_EXEC;
     if dynamic_absolute
-        && (headers.0.file_type != bald_elf_types::ET_DYN
-            || allocated && kind != bald_elf_types::R_X86_64_64)
+        && (headers.0.file_type != bald_elf_types::ET_DYN || allocated && kind != bald_elf_types::R_X86_64_64)
     {
         return None;
     }
     let index = |row: &[u8]| Some(u32::from_le_bytes(row.get(12..16)?.try_into().ok()?));
     let old_address = binding(member, index(old)?)?;
     let address = binding(member, index(new)?)?;
-    let old_targets = if allocated {
-        target(&headers.1, old_address, tree)?
-    } else {
-        Targets::from_slice(&[])?
-    };
-    let targets = if allocated {
-        target(&headers.1, address, tree)?
-    } else {
-        Targets::from_slice(&[])?
-    };
+    let old_targets = if allocated { target(&headers.1, old_address, tree)? } else { Targets::from_slice(&[])? };
+    let targets = if allocated { target(&headers.1, address, tree)? } else { Targets::from_slice(&[])? };
     match reference {
-        Some(prior)
-            if !prior.plain || prior.executable != executable || prior.targets != old_targets =>
-        {
+        Some(prior) if !prior.plain || prior.executable != executable || prior.targets != old_targets => {
             return None;
         }
         None if !old_targets.is_empty() => return None,
@@ -202,11 +167,7 @@ pub fn prepare(
     let field = image.get(at..at.checked_add(width)?)?;
     if dynamic_absolute && allocated {
         let expected = old_address.wrapping_add_signed(addend(old)?).to_le_bytes();
-        if field
-            .iter()
-            .enumerate()
-            .any(|(index, byte)| surviving & (1 << index) != 0 && *byte != expected[index])
-        {
+        if field.iter().enumerate().any(|(index, byte)| surviving & (1 << index) != 0 && *byte != expected[index]) {
             return None;
         }
     }
@@ -218,9 +179,7 @@ pub fn prepare(
         Writes::Empty
     } else if surviving != full_mask {
         let place = headers.1.iter().find_map(|s| {
-            (s.sh_type != bald_elf_types::SHT_NOBITS
-                && offset >= s.sh_offset
-                && offset - s.sh_offset < s.sh_size)
+            (s.sh_type != bald_elf_types::SHT_NOBITS && offset >= s.sh_offset && offset - s.sh_offset < s.sh_size)
                 .then(|| s.sh_addr.checked_add(offset - s.sh_offset))
                 .flatten()
         })?;
@@ -230,12 +189,8 @@ pub fn prepare(
                 bald_elf_types::R_X86_64_64 => Some(value),
                 bald_elf_types::R_X86_64_PC64 => Some(value.wrapping_sub(place)),
                 bald_elf_types::R_X86_64_32 => Some(u64::from(u32::try_from(value).ok()?)),
-                bald_elf_types::R_X86_64_32S => {
-                    Some(u64::from(i32::try_from(value as i64).ok()? as u32))
-                }
-                _ => Some(u64::from(
-                    i32::try_from(value.wrapping_sub(place) as i64).ok()? as u32,
-                )),
+                bald_elf_types::R_X86_64_32S => Some(u64::from(i32::try_from(value as i64).ok()? as u32)),
+                _ => Some(u64::from(i32::try_from(value.wrapping_sub(place) as i64).ok()? as u32)),
             }
         };
         Writes::fragments(
@@ -251,8 +206,7 @@ pub fn prepare(
             let value = if kind == bald_elf_types::R_X86_64_32 {
                 u32::try_from(u64::from(stored).wrapping_add(delta as u64)).ok()?
             } else if kind == bald_elf_types::R_X86_64_32S {
-                i32::try_from((stored as i32 as i64 as u64).wrapping_add(delta as u64) as i64)
-                    .ok()? as u32
+                i32::try_from((stored as i32 as i64 as u64).wrapping_add(delta as u64) as i64).ok()? as u32
             } else {
                 i32::try_from(i128::from(stored as i32).checked_add(delta)?).ok()? as u32
             };
@@ -265,12 +219,7 @@ pub fn prepare(
             (value, value != stored)
         };
         if changed {
-            Writes::One(FieldWrite {
-                output_offset: offset,
-                value,
-                width: width as u8,
-                target: FieldTarget::Section,
-            })
+            Writes::One(FieldWrite { output_offset: offset, value, width: width as u8, target: FieldTarget::Section })
         } else {
             Writes::Empty
         }
@@ -315,8 +264,5 @@ pub fn threaded(reference: &Reference, row: &[u8], tree: &Tree<'_>) -> Option<()
         return None;
     }
     let offset = *reference.targets.iter().next()?;
-    bald_elf_incr_cet_state::Record::decode(&tree.get(key(offset))??)?
-        .current
-        .raw
-        .then_some(())
+    bald_elf_incr_cet_state::Record::decode(&tree.get(key(offset))??)?.current.raw.then_some(())
 }

@@ -24,8 +24,7 @@ fn an_output_that_may_not_be_reused_is_prepared_as_a_new_file() {
     // Abandoned, the preparation puts the old output back.
     let abandoned = OutputTransaction::default();
     abandoned.reuse_in_place_only_when_unused();
-    let prepared =
-        LayoutPrepopulate::start(abandoned.staging(), &path, (4 << 20, 4 << 20), 4, false).unwrap();
+    let prepared = LayoutPrepopulate::start(abandoned.staging(), &path, (4 << 20, 4 << 20), 4, false).unwrap();
     drop(prepared.expect("an existing output once got no preparation"));
     assert_eq!(fs::metadata(&path).unwrap().ino(), inode);
     assert_eq!(fs::read(&path).unwrap(), old);
@@ -34,9 +33,7 @@ fn an_output_that_may_not_be_reused_is_prepared_as_a_new_file() {
     let transaction = OutputTransaction::default();
     transaction.reuse_in_place_only_when_unused();
     let prepared =
-        LayoutPrepopulate::start(transaction.staging(), &path, (4 << 20, 4 << 20), 4, false)
-            .unwrap()
-            .unwrap();
+        LayoutPrepopulate::start(transaction.staging(), &path, (4 << 20, 4 << 20), 4, false).unwrap().unwrap();
     let (file, _, reused) = prepared.finish(&transaction).unwrap().unwrap();
     assert!(!reused);
     assert_ne!(file.metadata().unwrap().ino(), inode);

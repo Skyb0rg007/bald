@@ -8,11 +8,7 @@ fn validate(outputs: usize, order: &[u32], plans: &[u32]) -> anyhow::Result<()> 
     for _ in 0..outputs {
         sections.add_unique(b".payload", 2, 1);
     }
-    let order: Vec<_> = order
-        .iter()
-        .copied()
-        .map(OutputSectionId::from_u32)
-        .collect();
+    let order: Vec<_> = order.iter().copied().map(OutputSectionId::from_u32).collect();
     let plans: Vec<_> = plans
         .iter()
         .copied()
@@ -73,32 +69,12 @@ fn ordered_output_can_have_one_independent_replay_plan() {
 
 #[test]
 fn duplicate_order_and_duplicate_plan_have_distinct_diagnostics() {
-    assert!(
-        validate(2, &[1, 1], &[1])
-            .unwrap_err()
-            .to_string()
-            .contains("occurs twice in script order")
-    );
-    assert!(
-        validate(2, &[0, 1], &[1, 1])
-            .unwrap_err()
-            .to_string()
-            .contains("multiple script replay plans")
-    );
+    assert!(validate(2, &[1, 1], &[1]).unwrap_err().to_string().contains("occurs twice in script order"));
+    assert!(validate(2, &[0, 1], &[1, 1]).unwrap_err().to_string().contains("multiple script replay plans"));
 }
 
 #[test]
 fn order_and_plan_indices_are_checked_before_access() {
-    assert!(
-        validate(1, &[1], &[])
-            .unwrap_err()
-            .to_string()
-            .contains("order names missing output section 1")
-    );
-    assert!(
-        validate(1, &[0], &[1])
-            .unwrap_err()
-            .to_string()
-            .contains("plan names missing output section 1")
-    );
+    assert!(validate(1, &[1], &[]).unwrap_err().to_string().contains("order names missing output section 1"));
+    assert!(validate(1, &[0], &[1]).unwrap_err().to_string().contains("plan names missing output section 1"));
 }

@@ -5,11 +5,7 @@ fn cached_locale_requirements_follow_ingestion_and_append() {
     assert!(!script.needs_locale());
     script.append_text("W { global: f?; } V;").unwrap();
     assert_eq!(script.needs_locale(), cfg!(unix));
-    assert!(
-        !VersionScript::parse_with("V { global: f?; local: *; };", true)
-            .unwrap()
-            .needs_locale()
-    );
+    assert!(!VersionScript::parse_with("V { global: f?; local: *; };", true).unwrap().needs_locale());
     let mut list = DynamicList::default();
     list.add_str("prefix*");
     list.add_cpp_new();

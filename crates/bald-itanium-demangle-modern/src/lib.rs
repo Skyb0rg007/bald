@@ -12,11 +12,7 @@ use bald_itanium_demangle_print::Printer;
 /// dotted on. Each step is a substitution candidate.
 pub fn module_name(p: &mut Parser<'_>, mut module: Option<Id>) -> R<Option<Id>> {
     while p.check(b'W') {
-        let kind = if p.check(b'P') {
-            Kind::ModulePartition
-        } else {
-            Kind::ModuleName
-        };
+        let kind = if p.check(b'P') { Kind::ModulePartition } else { Kind::ModuleName };
         let name = p.source_name()?;
         let id = p.add(kind, module, Some(name));
         p.add_substitution(id);
@@ -52,17 +48,9 @@ pub fn unnamed(p: &mut Parser<'_>) -> R<Id> {
     if p.llvm && head.is_none() {
         p.context.levels.pop();
     }
-    let before = if p.llvm && p.check(b'Q') {
-        Some(constraint(p)?)
-    } else {
-        None
-    };
+    let before = if p.llvm && p.check(b'Q') { Some(constraint(p)?) } else { None };
     let mut params = p.parmlist()?;
-    let after = if p.llvm && p.check(b'Q') {
-        Some(constraint(p)?)
-    } else {
-        None
-    };
+    let after = if p.llvm && p.check(b'Q') { Some(constraint(p)?) } else { None };
     if p.llvm {
         p.context.levels.truncate(saved_levels);
         p.context.lambda = saved_lambda;
@@ -153,19 +141,11 @@ fn template_parm_inner(p: &mut Parser<'_>, register: bool) -> R<Option<Id>> {
         p.context.incomplete = hold;
         constraint?;
     }
-    let name = if p.llvm {
-        Some(p.context.synthetic(&mut p.tree, kind, register))
-    } else {
-        None
-    };
+    let name = if p.llvm { Some(p.context.synthetic(&mut p.tree, kind, register)) } else { None };
     let inner = match marker {
         b'n' => {
             let ty = p.ty()?;
-            Some(if let Some(name) = name {
-                p.add(Kind::TypedName, Some(name), Some(ty))
-            } else {
-                ty
-            })
+            Some(if let Some(name) = name { p.add(Kind::TypedName, Some(name), Some(ty)) } else { ty })
         }
         b't' => {
             let levels = p.context.levels.len();

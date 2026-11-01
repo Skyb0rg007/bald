@@ -39,12 +39,7 @@ impl Symbol {
         self
     }
     pub fn new(id: usize, index: usize, definition: bool) -> Self {
-        Self {
-            id: id as u32,
-            index: index as u32,
-            definition,
-            weak: false,
-        }
+        Self { id: id as u32, index: index as u32, definition, weak: false }
     }
 }
 
@@ -202,9 +197,7 @@ impl<const TRACE: bool> Replay<'_, TRACE> {
     fn begin_bitcode(&mut self, file: usize) {
         self.order.bitcode_parse.push(file);
         if TRACE {
-            self.order
-                .trace
-                .push(Trace::File(self.input.active.len() + file));
+            self.order.trace.push(Trace::File(self.input.active.len() + file));
         }
         self.stack.push((self.input.active.len() + file, 0));
     }
@@ -217,13 +210,7 @@ impl<const TRACE: bool> Replay<'_, TRACE> {
                 None => self.input.symbols.get(*file),
                 Some(bitcode) => self.input.bitcode.get(bitcode),
             };
-            let Some(&Symbol {
-                id,
-                index,
-                definition,
-                weak,
-            }) = symbols.get(*next)
-            else {
+            let Some(&Symbol { id, index, definition, weak }) = symbols.get(*next) else {
                 if TRACE {
                     self.order.trace.push(Trace::End(*file));
                 }
@@ -237,9 +224,7 @@ impl<const TRACE: bool> Replay<'_, TRACE> {
             *next += 1;
             let file = *file;
             if TRACE {
-                self.order
-                    .trace
-                    .push(Trace::Symbols(file, index as usize + 1));
+                self.order.trace.push(Trace::Symbols(file, index as usize + 1));
             }
             if definition {
                 let id = id as usize;
@@ -304,8 +289,7 @@ impl<const TRACE: bool> Replay<'_, TRACE> {
     fn offer(&mut self, member: usize) {
         self.offered = member + 1;
         if self.pending[member]
-            && let Some(&id) =
-                (self.input.definitions[member].iter()).find(|&&id| self.state[id] == UNDEFINED)
+            && let Some(&id) = (self.input.definitions[member].iter()).find(|&&id| self.state[id] == UNDEFINED)
         {
             self.extract(member, id);
             self.drain();
@@ -319,11 +303,7 @@ impl<const TRACE: bool> Replay<'_, TRACE> {
 }
 
 pub fn order(input: &Input<'_>) -> Order {
-    if input.trace {
-        order_impl::<true>(input)
-    } else {
-        order_impl::<false>(input)
-    }
+    if input.trace { order_impl::<true>(input) } else { order_impl::<false>(input) }
 }
 fn order_impl<const TRACE: bool>(input: &Input<'_>) -> Order {
     let objects = input.active.len();
@@ -358,19 +338,15 @@ fn order_impl<const TRACE: bool>(input: &Input<'_>) -> Order {
         // Lazy members, bitcode files and libraries before this object, in
         // their order.
         loop {
-            while let Some((_, names)) = libraries.next_if(|((objects, lazy, files), _)| {
-                *objects <= object && *lazy <= members && *files <= bitcode
-            }) {
+            while let Some((_, names)) = libraries
+                .next_if(|((objects, lazy, files), _)| *objects <= object && *lazy <= members && *files <= bitcode)
+            {
                 for &id in names {
                     replay.state[id] = DEFINED;
                 }
             }
-            let member = (members < input.positions.len() && input.positions[members] <= object)
-                .then_some(members);
-            let file = input
-                .bitcode_positions
-                .get(bitcode)
-                .filter(|&&(objects, _)| objects <= object);
+            let member = (members < input.positions.len() && input.positions[members] <= object).then_some(members);
+            let file = input.bitcode_positions.get(bitcode).filter(|&&(objects, _)| objects <= object);
             match (member, file) {
                 (Some(_), Some(&(_, lazy))) if lazy <= members => {}
                 (Some(member), _) => {
@@ -420,9 +396,7 @@ fn unreached(input: &Input<'_>, extracted: &[bool], state: &[u8]) -> Vec<usize> 
     use std::collections::HashMap;
     let objects = input.active.len();
     // Each loaded member's file: an object, or a bitcode file after them.
-    let file = |member: usize| {
-        (input.members[member]).or_else(|| input.bitcode_members[member].map(|f| objects + f))
-    };
+    let file = |member: usize| (input.members[member]).or_else(|| input.bitcode_members[member].map(|f| objects + f));
     let loaded = |member: usize| !extracted[member] && file(member).is_some();
     let mut unreached: Vec<bool> = (0..input.positions.len())
         .map(|m| loaded(m) && input.selected_for[m].is_some_and(|id| state[id] == DEFINED))
@@ -465,11 +439,7 @@ fn unreached(input: &Input<'_>, extracted: &[bool], state: &[u8]) -> Vec<usize> 
         }
         let mut gone: Vec<usize> = (0..unreached.len()).filter(|&m| unreached[m]).collect();
         while let Some(member) = gone.pop() {
-            for &id in file(member)
-                .and_then(|file| refers.get(&file))
-                .into_iter()
-                .flatten()
-            {
+            for &id in file(member).and_then(|file| refers.get(&file)).into_iter().flatten() {
                 let count = live.get_mut(&id).expect("counted referrer");
                 *count -= 1;
                 if *count == 0 && !pinned.contains(&id) {
@@ -541,12 +511,7 @@ mod tests {
         // Names: 0 a, 1 c, 2 d, 3 b. Object 0 defines a and needs c; member 0
         // (object 2) defines d; member 1 (object 3) defines c and needs d;
         // object 1 defines b and follows the archive.
-        let symbols = table(&[
-            &[(0, true), (1, false)],
-            &[(3, true)],
-            &[(2, true)],
-            &[(1, true), (2, false)],
-        ]);
+        let symbols = table(&[&[(0, true), (1, false)], &[(3, true)], &[(2, true)], &[(1, true), (2, false)]]);
         let definitions: [&[usize]; 2] = [&[2], &[1]];
         let input = Input {
             trace: false,
@@ -602,11 +567,7 @@ mod tests {
     fn members_another_member_supersedes_are_unreached() {
         // Names: 0 x, 1 y. Object 0 needs y, then x. Member 0 (object 1),
         // selected for x, defines x; member 1 (object 2) defines y and x.
-        let symbols = table(&[
-            &[(1, false), (0, false)],
-            &[(0, true)],
-            &[(1, true), (0, true)],
-        ]);
+        let symbols = table(&[&[(1, false), (0, false)], &[(0, true)], &[(1, true), (0, true)]]);
         let definitions: [&[usize]; 2] = [&[0], &[1, 0]];
         let input = Input {
             trace: false,

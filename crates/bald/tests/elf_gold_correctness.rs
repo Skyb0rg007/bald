@@ -18,11 +18,7 @@ fn gdb_index_preserves_lookup_when_only_some_units_have_pubnames() {
             "struct Indexed { int x; }; struct Indexed indexed;",
             &["-g", "-gdwarf-4", "-ggnu-pubnames"],
         );
-        t.compile(
-            "other.c",
-            "struct Other { long x; }; struct Other other;",
-            &["-g", "-gdwarf-4"],
-        );
+        t.compile("other.c", "struct Other { long x; }; struct Other other;", &["-g", "-gdwarf-4"]);
         if reverse {
             t.objects.reverse();
         }
@@ -32,14 +28,8 @@ fn gdb_index_preserves_lookup_when_only_some_units_have_pubnames() {
             vec!["-shared", "--gdb-index", "--debug-names"],
         ] {
             let (image, output) = t.link(&flags);
-            assert!(
-                output.status.success(),
-                "{}",
-                String::from_utf8_lossy(&output.stderr)
-            );
-            assert!(
-                String::from_utf8_lossy(&output.stderr).contains("omitting the incomplete index")
-            );
+            assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
+            assert!(String::from_utf8_lossy(&output.stderr).contains("omitting the incomplete index"));
             let headers = readelf_stdout(&["-SW"], &image);
             assert!(!headers.contains(" .gdb_index "), "{headers}");
             let info = readelf_stdout(&["--debug-dump=info"], &image);
@@ -70,10 +60,7 @@ fn split_stack_objects_are_rejected_only_when_selected() {
         &[],
     );
     let archive = t.path("libsplit.a");
-    output_ok(
-        Command::new("ar").arg("rcs").arg(&archive).arg(&split),
-        "create split archive",
-    );
+    output_ok(Command::new("ar").arg("rcs").arg(&archive).arg(&split), "create split archive");
     let ordinary = t.compile(
         "ordinary.s",
         ".text\n.globl _start\n_start: ret\n\
@@ -96,10 +83,7 @@ fn split_stack_objects_are_rejected_only_when_selected() {
                 .unwrap();
             assert!(!output.status.success());
             assert!(String::from_utf8_lossy(&output.stderr).contains("error[unsupported-feature]"));
-            assert!(
-                String::from_utf8_lossy(&output.stderr)
-                    .contains("split-stack objects are not supported")
-            );
+            assert!(String::from_utf8_lossy(&output.stderr).contains("split-stack objects are not supported"));
             assert!(!image.exists(), "unsupported link published an output");
         }
     }

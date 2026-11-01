@@ -17,9 +17,7 @@ fn discarded_object_comments_do_not_shift_prescanned_merge_tables() {
     let entry = ".text\n.globl _start\n_start: movzbl message(%rip),%edi\nsub $71,%edi\nmov $60,%eax\nsyscall\n.section .rodata.live,\"aMS\",@progbits,1\nmessage: .asciz \"live\"\n.section .note.GNU-stack,\"\",@progbits\n";
     let mut padded = entry.to_owned();
     for index in 0..8192 {
-        padded.push_str(&format!(
-            ".section .padding{index},\"e\",@progbits\n.byte 0\n"
-        ));
+        padded.push_str(&format!(".section .padding{index},\"e\",@progbits\n.byte 0\n"));
     }
     compile_asm(dir, "x86_64-linux-gnu", "small", entry);
     compile_asm(dir, "x86_64-linux-gnu", "large", &padded);
@@ -34,12 +32,7 @@ fn discarded_object_comments_do_not_shift_prescanned_merge_tables() {
                 if incremental {
                     cmd.arg("--incremental");
                 }
-                checked(cmd.args([
-                    "input.o",
-                    "dead.o",
-                    "-o",
-                    if cold { "fresh" } else { "out" },
-                ]))
+                checked(cmd.args(["input.o", "dead.o", "-o", if cold { "fresh" } else { "out" }]))
             };
             std::fs::copy(dir.join("small.o"), dir.join("input.o")).unwrap();
             link(true);
@@ -50,10 +43,7 @@ fn discarded_object_comments_do_not_shift_prescanned_merge_tables() {
             link(false);
             assert!(dir.join("cache").is_file());
             assert_eq!(expected, std::fs::read(dir.join("out")).unwrap());
-            assert_eq!(
-                Command::new(dir.join("out")).status().unwrap().code(),
-                Some(37)
-            );
+            assert_eq!(Command::new(dir.join("out")).status().unwrap().code(), Some(37));
             assert!(link(false).contains("null-link"));
         }
     }

@@ -34,17 +34,11 @@ fn original(bytes: &mut [u8], big_endian: bool, relocations: &mut [u64]) -> bool
     // Where each FDE moves, by its old offset (ascending: tables and their
     // FDEs are in section order).
     let moved = |offset: u64| {
-        let k = fdes
-            .partition_point(|fde| fde.at as u64 <= offset)
-            .checked_sub(1)?;
+        let k = fdes.partition_point(|fde| fde.at as u64 <= offset).checked_sub(1)?;
         let within = offset - fdes[k].at as u64;
         (within < FDE as u64).then_some((HEADER + k * FDE) as u64 + within)
     };
-    let Some(new_offsets) = relocations
-        .iter()
-        .map(|&r| moved(r))
-        .collect::<Option<Vec<_>>>()
-    else {
+    let Some(new_offsets) = relocations.iter().map(|&r| moved(r)).collect::<Option<Vec<_>>>() else {
         return false;
     };
     let fre_bytes: usize = fdes.iter().map(|fde| fde.fre_len).sum();
@@ -61,11 +55,7 @@ fn original(bytes: &mut [u8], big_endian: bool, relocations: &mut [u64]) -> bool
         let at = HEADER + k * FDE;
         merged[at..at + FDE].copy_from_slice(&bytes[fde.at..fde.at + FDE]);
         let offset = fre_at as u32;
-        let offset = if big_endian {
-            offset.to_be_bytes()
-        } else {
-            offset.to_le_bytes()
-        };
+        let offset = if big_endian { offset.to_be_bytes() } else { offset.to_le_bytes() };
         merged[at + 8..at + 12].copy_from_slice(&offset);
         let to = fre_start + fre_at;
         merged[to..to + fde.fre_len].copy_from_slice(&bytes[fde.fres..fde.fres + fde.fre_len]);
@@ -77,11 +67,7 @@ fn original(bytes: &mut [u8], big_endian: bool, relocations: &mut [u64]) -> bool
 }
 
 fn put32(bytes: &mut [u8], at: usize, value: u32, be: bool) {
-    bytes[at..at + 4].copy_from_slice(&if be {
-        value.to_be_bytes()
-    } else {
-        value.to_le_bytes()
-    });
+    bytes[at..at + 4].copy_from_slice(&if be { value.to_be_bytes() } else { value.to_le_bytes() });
 }
 
 fn input(count: usize, seed: usize, be: bool) -> Vec<u8> {
@@ -103,21 +89,12 @@ fn input(count: usize, seed: usize, be: bool) -> Vec<u8> {
             let offsets = (i + row) % 5;
             let info = (width_kind << 5) | (offsets << 1) | (row % 2);
             let start = fres.len();
-            fres.resize(
-                start + address_size + 1 + offsets * (1 << width_kind),
-                seed as u8,
-            );
+            fres.resize(start + address_size + 1 + offsets * (1 << width_kind), seed as u8);
             fres[start + address_size] = info as u8;
         }
         rows += num_rows;
     }
-    header(
-        &mut bytes,
-        be,
-        [3, 0, 0xf8],
-        seed.is_multiple_of(2),
-        [count as u32, rows as u32, fres.len() as u32],
-    );
+    header(&mut bytes, be, [3, 0, 0xf8], seed.is_multiple_of(2), [count as u32, rows as u32, fres.len() as u32]);
     bytes.extend(fres);
     bytes
 }
@@ -172,10 +149,7 @@ fn accumulation_matches_original_for_varied_tables_and_relocation_orders() {
         let actual = merge_relocatable(&mut bytes, be, &mut relocations);
         assert_eq!(actual, expected, "case {case}: status");
         assert_eq!(bytes, expected_bytes, "case {case}: bytes");
-        assert_eq!(
-            relocations, expected_relocs,
-            "case {case}: relocation order"
-        );
+        assert_eq!(relocations, expected_relocs, "case {case}: relocation order");
     }
 }
 
@@ -224,10 +198,7 @@ fn single_table_intervals_match_reference_with_headers_gaps_and_interior_offsets
                     let expected_status = original(&mut expected, be, &mut expected_offsets);
                     let mut actual = source.clone();
                     let mut actual_offsets = offsets;
-                    assert_eq!(
-                        merge_relocatable(&mut actual, be, &mut actual_offsets),
-                        expected_status
-                    );
+                    assert_eq!(merge_relocatable(&mut actual, be, &mut actual_offsets), expected_status);
                     assert_eq!(actual, expected);
                     assert_eq!(actual_offsets, expected_offsets);
                 }
@@ -266,10 +237,7 @@ fn every_truncated_tail_after_a_valid_table_is_atomic() {
             let before = bytes.clone();
             let mut offsets = [HEADER as u64, (prefix.len() + HEADER) as u64];
             let expected = offsets;
-            assert!(
-                !merge_relocatable(&mut bytes, be, &mut offsets),
-                "tail {end}"
-            );
+            assert!(!merge_relocatable(&mut bytes, be, &mut offsets), "tail {end}");
             assert_eq!(bytes, before);
             assert_eq!(offsets, expected);
         }

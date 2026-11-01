@@ -38,11 +38,7 @@ fn local_only_inputs_keep_null_reuse_and_rebuild_resized_bodies() {
                 ])
                 .output()
                 .unwrap();
-            assert!(
-                output.status.success(),
-                "{}",
-                String::from_utf8_lossy(&output.stderr)
-            );
+            assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
             String::from_utf8(output.stderr).unwrap()
         };
         std::fs::copy(dir.join("base.o"), dir.join("input.o")).unwrap();

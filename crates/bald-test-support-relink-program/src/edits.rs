@@ -61,9 +61,7 @@ impl Edit {
     /// something to toggle).
     pub fn random(rng: &mut Rng, link_edits: bool) -> Edit {
         let (a, b) = (rng.below(64), rng.below(64));
-        let weights = [
-            14, 8, 8, 3, 3, 3, 3, 3, 3, 4, 3, 3, 4, 2, 2, 2, 3, 2, 2, 3, 4, 4, 0, 0, 0, 0,
-        ];
+        let weights = [14, 8, 8, 3, 3, 3, 3, 3, 3, 4, 3, 3, 4, 2, 2, 2, 3, 2, 2, 3, 4, 4, 0, 0, 0, 0];
         let mut weights = weights.to_vec();
         if link_edits {
             weights[22..].copy_from_slice(&[6, 2, 2, 2]);
@@ -101,21 +99,12 @@ impl Edit {
 
 fn small_constant(rng: &mut Rng, old: u32) -> u32 {
     // Stay on the same side of 128 so an x86 immediate keeps its width.
-    if old < 128 {
-        rng.range(1, 127)
-    } else {
-        rng.range(128, 100_000)
-    }
+    if old < 128 { rng.range(1, 127) } else { rng.range(128, 100_000) }
 }
 
 /// Apply a model edit; returns what happened. Edits that act on files or
 /// on the link (and `Revert`) are the session's and return `None`.
-pub fn apply(
-    program: &mut Program,
-    edit: Edit,
-    rng: &mut Rng,
-    dialect: &Dialect,
-) -> Option<String> {
+pub fn apply(program: &mut Program, edit: Edit, rng: &mut Rng, dialect: &Dialect) -> Option<String> {
     let units = program.units.len();
     let unit = |i: usize| i % units;
     let text = match edit {
@@ -145,12 +134,7 @@ pub fn apply(
                     func.ops.remove(rng.below(func.ops.len()));
                 }
             }
-            format!(
-                "{} {} to {} ops",
-                if grow { "grow" } else { "shrink" },
-                func.name,
-                func.ops.len()
-            )
+            format!("{} {} to {} ops", if grow { "grow" } else { "shrink" }, func.name, func.ops.len())
         }
         Edit::DataValues(u, g) => {
             let unit = &mut program.units[unit(u)];
@@ -324,17 +308,11 @@ pub fn apply(
             } else {
                 unit.opt = rng.below(dialect.opt_levels.len());
             }
-            format!(
-                "unit {} {} sections={}",
-                unit.id, dialect.opt_levels[unit.opt], unit.sections
-            )
+            format!("unit {} {} sections={}", unit.id, dialect.opt_levels[unit.opt], unit.sections)
         }
-        Edit::Revert(_)
-        | Edit::Touch(_)
-        | Edit::LinkFlag(_)
-        | Edit::Order
-        | Edit::Script
-        | Edit::VersionScript => return None,
+        Edit::Revert(_) | Edit::Touch(_) | Edit::LinkFlag(_) | Edit::Order | Edit::Script | Edit::VersionScript => {
+            return None;
+        }
     };
     Some(text)
 }

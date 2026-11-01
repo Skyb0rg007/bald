@@ -12,16 +12,9 @@ fn closed_rows_track_imports_roots_targets_directives_and_corruption() {
     }
     let t = Md::new();
     std::fs::create_dir(t.path("fresh")).unwrap();
-    let unused = (0..6000)
-        .map(|i| format!("_unused_{i:05}"))
-        .collect::<Vec<_>>()
-        .join(", ");
+    let unused = (0..6000).map(|i| format!("_unused_{i:05}")).collect::<Vec<_>>().join(", ");
     let write_stub = |directive: bool, external: bool| {
-        let more = if directive {
-            ", '$ld$previous$/usr/lib/libprevious.dylib$$1$11.0$12.0$_api$'"
-        } else {
-            ""
-        };
+        let more = if directive { ", '$ld$previous$/usr/lib/libprevious.dylib$$1$11.0$12.0$_api$'" } else { "" };
         let reexport = if external {
             "reexported-libraries:\n  - targets: [ arm64-macos, x86_64-macos ]\n    libraries: [ '/usr/lib/libnested.dylib' ]\n"
         } else {
@@ -63,14 +56,7 @@ fn closed_rows_track_imports_roots_targets_directives_and_corruption() {
             .arg(t.path("sdk"))
             .arg("-o")
             .arg(t.path(if cold { "fresh/out" } else { "out" }))
-            .env(
-                "BALD_CACHE",
-                if cold {
-                    "0".into()
-                } else {
-                    t.path("cache").into_os_string()
-                },
-            )
+            .env("BALD_CACHE", if cold { "0".into() } else { t.path("cache").into_os_string() })
             .output()
             .unwrap();
         assert_success(&output, "resolved SDK link");
@@ -83,12 +69,15 @@ fn closed_rows_track_imports_roots_targets_directives_and_corruption() {
     };
     write_stub(false, false);
     let stage = |arch, count, name| {
-        let (target, call) = if arch == "arm64" {
-            ("arm64-apple-macos11", "b")
-        } else {
-            ("x86_64-apple-macos11", "jmp")
-        };
-        t.cc_for(target, "entry.s", &format!(".text\n.globl _call\n_call: {call} {name}\n.rept {count}\nnop\n.endr\n.subsections_via_symbols\n"))
+        let (target, call) =
+            if arch == "arm64" { ("arm64-apple-macos11", "b") } else { ("x86_64-apple-macos11", "jmp") };
+        t.cc_for(
+            target,
+            "entry.s",
+            &format!(
+                ".text\n.globl _call\n_call: {call} {name}\n.rept {count}\nnop\n.endr\n.subsections_via_symbols\n"
+            ),
+        )
     };
     let input = stage("arm64", 0, "_api");
     run(&input, "arm64", "11", &[], false);
@@ -101,10 +90,7 @@ fn closed_rows_track_imports_roots_targets_directives_and_corruption() {
         .unwrap()
         .map(|e| e.unwrap().path())
         .find(|p| {
-            p.file_name()
-                .unwrap()
-                .to_string_lossy()
-                .starts_with("cache.macho-tbd-")
+            p.file_name().unwrap().to_string_lossy().starts_with("cache.macho-tbd-")
                 && p.extension().is_none_or(|e| e != "resolved")
         })
         .unwrap();
@@ -131,16 +117,11 @@ fn closed_rows_track_imports_roots_targets_directives_and_corruption() {
         let path = t.path("stub.tbd");
         let metadata = std::fs::metadata(&path).unwrap();
         let file = std::fs::File::options().write(true).open(&path).unwrap();
-        file.set_modified(metadata.modified().unwrap() + std::time::Duration::from_secs(1))
-            .unwrap();
+        file.set_modified(metadata.modified().unwrap() + std::time::Duration::from_secs(1)).unwrap();
         let input = stage("arm64", 16, "_api");
         run(&input, "arm64", "11", &[], false);
         if std::fs::metadata(&path).unwrap().ctime_nsec() % 10_000_000 != 0 {
-            assert_eq!(
-                rows().len(),
-                before + 1,
-                "precise generation must key the row"
-            );
+            assert_eq!(rows().len(), before + 1, "precise generation must key the row");
         }
         compare(&input, "arm64", "11", &[]);
     }
@@ -154,25 +135,13 @@ fn closed_rows_track_imports_roots_targets_directives_and_corruption() {
         let before = rows().len();
         let input = stage(arch, 16, name);
         run(&input, arch, min, &extra, false);
-        assert_eq!(
-            rows().len(),
-            before + 1,
-            "symbol demand/target must change the key"
-        );
+        assert_eq!(rows().len(), before + 1, "symbol demand/target must change the key");
         compare(&input, arch, min, &extra);
     }
-    let previous_time = std::fs::metadata(t.path("stub.tbd"))
-        .unwrap()
-        .modified()
-        .unwrap();
+    let previous_time = std::fs::metadata(t.path("stub.tbd")).unwrap().modified().unwrap();
     write_stub(true, false);
     // Restoring mtime cannot make changed directives reuse the prior row.
-    std::fs::File::options()
-        .write(true)
-        .open(t.path("stub.tbd"))
-        .unwrap()
-        .set_modified(previous_time)
-        .unwrap();
+    std::fs::File::options().write(true).open(t.path("stub.tbd")).unwrap().set_modified(previous_time).unwrap();
     for min in ["11", "12"] {
         let input = stage("arm64", 0, "_api");
         run(&input, "arm64", min, &[], false);

@@ -16,18 +16,11 @@ impl Input {
             .archives
             .iter()
             .filter(|(path, _)| {
-                object
-                    .name
-                    .strip_prefix(path.as_str())
-                    .is_some_and(|tail| tail.starts_with('(') && tail.ends_with(')'))
+                object.name.strip_prefix(path.as_str()).is_some_and(|tail| tail.starts_with('(') && tail.ends_with(')'))
             })
             .max_by_key(|(path, _)| path.len())
             .map(|(path, _)| path.clone());
-        Some(Self {
-            name: object.name.clone(),
-            digest: object.digest,
-            archive,
-        })
+        Some(Self { name: object.name.clone(), digest: object.digest, archive })
     }
 }
 
@@ -58,17 +51,13 @@ impl Sources {
             bytes.as_ref().to_vec()
         } else if let Some(archive) = &input.archive {
             let actual = resolve(archive);
-            let name = input
-                .name
-                .get(archive.len() + 1..input.name.len() - 1)
-                .ok_or("invalid recorded member name")?;
+            let name = input.name.get(archive.len() + 1..input.name.len() - 1).ok_or("invalid recorded member name")?;
             if !self.directories.contains_key(&actual) {
                 let bytes = match changed.get(archive) {
                     Some(bytes) => bytes.as_ref(),
                     None => self.mapped(&actual)?,
                 };
-                let directory =
-                    directory(bytes).ok_or("the affected archive has malformed member headers")?;
+                let directory = directory(bytes).ok_or("the affected archive has malformed member headers")?;
                 self.directories.insert(actual.clone(), directory);
             }
             let entry = self
@@ -89,10 +78,8 @@ impl Sources {
                         .to_vec()
                 }
                 Entry::Thin(path) => {
-                    let path = std::path::Path::new(&actual)
-                        .parent()
-                        .unwrap_or_else(|| std::path::Path::new("."))
-                        .join(path);
+                    let path =
+                        std::path::Path::new(&actual).parent().unwrap_or_else(|| std::path::Path::new(".")).join(path);
                     std::fs::read(&path).map_err(|e| format!("{}: {e}", path.display()))?
                 }
             }
@@ -100,10 +87,7 @@ impl Sources {
             self.mapped(&resolve(&input.name))?.to_vec()
         };
         if bald_pe_write_plan::coff_bytes_digest(&bytes) != Some(input.digest) {
-            return Err(format!(
-                "{}: an affected unchanged user's contents changed",
-                input.name
-            ));
+            return Err(format!("{}: an affected unchanged user's contents changed", input.name));
         }
         Ok(bytes)
     }
@@ -128,8 +112,7 @@ fn directory(data: &[u8]) -> Option<BTreeMap<String, Option<Entry>>> {
         let meta = matches!(name, "/" | "/SYM64/" | "" | "/<ECSYMBOLS>/");
         let external = thin && !meta && name != "//";
         let size = bald_ar::decimal_field(header.size_field())?;
-        let body =
-            bald_ar::member_body(data, header.body_start(), if external { 0 } else { size })?;
+        let body = bald_ar::member_body(data, header.body_start(), if external { 0 } else { size })?;
         if name == "//" {
             names = body;
         } else if !meta {
@@ -141,23 +124,11 @@ fn directory(data: &[u8]) -> Option<BTreeMap<String, Option<Entry>>> {
             } else {
                 name.trim_end_matches('/')
             };
-            let stable = if external {
-                std::borrow::Cow::Borrowed(name)
-            } else {
-                bald_input_name::stable_input_name(name)
-            };
-            let entry = if external {
-                Entry::Thin(name.into())
-            } else {
-                Entry::Body {
-                    at: header.body_start(),
-                    len: size,
-                }
-            };
-            directory
-                .entry(stable.into_owned())
-                .and_modify(|e| *e = None)
-                .or_insert(Some(entry));
+            let stable =
+                if external { std::borrow::Cow::Borrowed(name) } else { bald_input_name::stable_input_name(name) };
+            let entry =
+                if external { Entry::Thin(name.into()) } else { Entry::Body { at: header.body_start(), len: size } };
+            directory.entry(stable.into_owned()).and_modify(|e| *e = None).or_insert(Some(entry));
         }
         at = bald_ar::next_member(header.body_start(), if external { 0 } else { size })?;
         if at > data.len() {

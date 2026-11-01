@@ -75,13 +75,7 @@ pub struct Drift {
 impl Drift {
     /// The margins for relaxation planned on `layout`.
     pub fn of(layout: &Layout<'_>, pinned: bool) -> Self {
-        Self::new(
-            &layout.sections.outsecs,
-            &layout.sections.order,
-            &layout.image.segments,
-            layout.image.page,
-            pinned,
-        )
+        Self::new(&layout.sections.outsecs, &layout.sections.order, &layout.image.segments, layout.image.page, pinned)
     }
 
     fn new(
@@ -104,19 +98,11 @@ impl Drift {
         let mut spans: Vec<(u64, u64, u32)> = outsecs
             .iter()
             .enumerate()
-            .filter(|(_, s)| {
-                s.flags & SHF_ALLOC != 0
-                    && s.size != 0
-                    && !(s.flags & SHF_TLS != 0 && s.is_nobits())
-            })
+            .filter(|(_, s)| s.flags & SHF_ALLOC != 0 && s.size != 0 && !(s.flags & SHF_TLS != 0 && s.is_nobits()))
             .map(|(i, s)| (s.addr, s.addr + s.size, i as u32))
             .collect();
         spans.sort_unstable();
-        let across = outsecs
-            .iter()
-            .filter(|s| s.flags & SHF_ALLOC != 0)
-            .map(|s| s.align)
-            .fold(page.max(1), u64::max);
+        let across = outsecs.iter().filter(|s| s.flags & SHF_ALLOC != 0).map(|s| s.align).fold(page.max(1), u64::max);
         let mut before = vec![0; outsecs.len()];
         let mut code = 0u64;
         for &id in order {
@@ -126,14 +112,7 @@ impl Drift {
                 code = code.saturating_add(section.size);
             }
         }
-        Self {
-            spans,
-            segment,
-            segment_align,
-            across,
-            pinned,
-            before,
-        }
+        Self { spans, segment, segment_align, across, pinned, before }
     }
 
     /// A fixed target stays put: only deletion before the call can change its distance.
@@ -233,9 +212,7 @@ pub fn tp_reachable(
     let Some(value) = values.get(i).and_then(|value| value.get(*flags.get(i)?)) else {
         return false;
     };
-    let tprel = (value as i64)
-        .wrapping_add(addend)
-        .wrapping_sub(tp_addr as i64);
+    let tprel = (value as i64).wrapping_add(addend).wrapping_sub(tp_addr as i64);
     (-2048..2048).contains(&tprel)
 }
 
@@ -267,17 +244,7 @@ mod tests {
     }
 
     fn segment(first: usize, last: usize) -> Segment {
-        Segment {
-            flags: 0,
-            first,
-            last,
-            vaddr: 0,
-            paddr: 0,
-            offset: 0,
-            filesz: 0,
-            memsz: 0,
-            align: 0,
-        }
+        Segment { flags: 0, first, last, vaddr: 0, paddr: 0, offset: 0, filesz: 0, memsz: 0, align: 0 }
     }
 
     #[test]

@@ -1,7 +1,6 @@
 use super::link_log;
 use bald_test_support_pe::pe::{
-    P, assert_runs_42, header_field, hex, lld_link, pe_command, pe_section, read_at_rva, read_u32,
-    run, run_err, tools,
+    P, assert_runs_42, header_field, hex, lld_link, pe_command, pe_section, read_at_rva, read_u32, run, run_err, tools,
 };
 use std::{path::Path, process::Command};
 
@@ -35,15 +34,7 @@ fn table(exe: &Path) -> (u64, Vec<[u32; 3]>) {
     let end = u64le(&data[8..]) - base;
     let bytes = read_at_rva(exe, start, (end - start) as usize);
     assert_eq!(&bytes[..12], &[0, 0, 0, 0, 0, 0, 0, 0, 1, 0, 0, 0]);
-    (
-        base,
-        bytes[12..]
-            .as_chunks::<12>()
-            .0
-            .iter()
-            .map(|b| [read_u32(b, 0), read_u32(b, 4), read_u32(b, 8)])
-            .collect(),
-    )
+    (base, bytes[12..].as_chunks::<12>().0.iter().map(|b| [read_u32(b, 0), read_u32(b, 4), read_u32(b, 8)]).collect())
 }
 
 #[test]
@@ -78,13 +69,7 @@ fn auto_import_table_preserves_addends_and_relative_bias() {
     assert_eq!(entries.len(), 2);
     let (data_rva, data) = pe_section(&exe, b".data");
     let slot = u64le(&data[32..]) - base;
-    assert_eq!(
-        entries,
-        vec![
-            [slot as u32, data_rva as u32 + 16, 64],
-            [slot as u32, data_rva as u32 + 24, 32],
-        ]
-    );
+    assert_eq!(entries, vec![[slot as u32, data_rva as u32 + 16, 64], [slot as u32, data_rva as u32 + 24, 32],]);
     // Independently apply the MinGW runtime's adjustment using a mock DLL address.
     let imported = base + 0x100000;
     let correction = imported - (base + slot);
@@ -94,53 +79,20 @@ fn auto_import_table_preserves_addends_and_relative_bias() {
         imported as i64 - (base + data_rva + 28) as i64
     );
     let reference = t.path("reference.exe");
-    run(lld_link("entry", &reference)
-        .args(["/lldmingw", "/opt:noref"])
-        .args([&obj, &lib]));
+    run(lld_link("entry", &reference).args(["/lldmingw", "/opt:noref"]).args([&obj, &lib]));
     let (_, expected) = table(&reference);
-    assert_eq!(
-        entries.iter().map(|e| e[2]).collect::<Vec<_>>(),
-        expected.iter().map(|e| e[2]).collect::<Vec<_>>()
-    );
+    assert_eq!(entries.iter().map(|e| e[2]).collect::<Vec<_>>(), expected.iter().map(|e| e[2]).collect::<Vec<_>>());
     let (rva, _) = pe_section(&reference, b".data");
-    assert_eq!(
-        expected
-            .iter()
-            .map(|e| u64::from(e[1]) - rva)
-            .collect::<Vec<_>>(),
-        vec![16, 24]
-    );
-    let disabled = run_err(&mut link(
-        &t,
-        &[&obj, &lib],
-        &["--disable-runtime-pseudo-reloc"],
-    ));
+    assert_eq!(expected.iter().map(|e| u64::from(e[1]) - rva).collect::<Vec<_>>(), vec![16, 24]);
+    let disabled = run_err(&mut link(&t, &[&obj, &lib], &["--disable-runtime-pseudo-reloc"]));
     assert!(disabled.contains("requires runtime pseudo-relocations"));
-    run(&mut link(
-        &t,
-        &[&obj, &lib],
-        &[
-            "--disable-runtime-pseudo-reloc",
-            "--enable-runtime-pseudo-reloc",
-        ],
-    ));
+    run(&mut link(&t, &[&obj, &lib], &["--disable-runtime-pseudo-reloc", "--enable-runtime-pseudo-reloc"]));
     // Version 2, in either spelling, is the format written; version 1 is
     // refused.
-    for v2 in [
-        "--enable-runtime-pseudo-reloc-v2",
-        "-enable-runtime-pseudo-reloc-v2",
-    ] {
-        run(&mut link(
-            &t,
-            &[&obj, &lib],
-            &["--disable-runtime-pseudo-reloc", v2],
-        ));
+    for v2 in ["--enable-runtime-pseudo-reloc-v2", "-enable-runtime-pseudo-reloc-v2"] {
+        run(&mut link(&t, &[&obj, &lib], &["--disable-runtime-pseudo-reloc", v2]));
     }
-    let v1 = run_err(&mut link(
-        &t,
-        &[&obj, &lib],
-        &["--enable-runtime-pseudo-reloc-v1"],
-    ));
+    let v1 = run_err(&mut link(&t, &[&obj, &lib], &["--enable-runtime-pseudo-reloc-v1"]));
     assert!(v1.contains("-v1 is not supported"), "{v1}");
     run_err(&mut link(&t, &[&obj, &lib], &["--disable-auto-import"]));
 }
@@ -180,18 +132,10 @@ fn auto_import_requires_runtime_only_for_live_fixups() {
         .quad values
     "#,
     );
-    run(&mut link(
-        &t,
-        &[&dead, &lib],
-        &["/opt:ref", "--disable-runtime-pseudo-reloc"],
-    ));
+    run(&mut link(&t, &[&dead, &lib], &["/opt:ref", "--disable-runtime-pseudo-reloc"]));
     // A real definition wins even when the import library appears first.
     let native = t.cc("native.c", "int values = 42;");
-    run(&mut link(
-        &t,
-        &[&lib, &obj, &native],
-        &["--disable-runtime-pseudo-reloc"],
-    ));
+    run(&mut link(&t, &[&lib, &obj, &native], &["--disable-runtime-pseudo-reloc"]));
 }
 
 #[test]
@@ -203,18 +147,8 @@ fn mingw_compiler_refptr_and_folded_sites_are_fixed_once() {
     let Some(lib) = t.import_lib("provider", &["values DATA"]) else {
         return;
     };
-    let a = t.cc_flags(
-        "x86_64-w64-windows-gnu",
-        "a.c",
-        "extern int values; int a(void) { return values; }",
-        &[],
-    );
-    let b = t.cc_flags(
-        "x86_64-w64-windows-gnu",
-        "b.c",
-        "extern int values; int b(void) { return values; }",
-        &[],
-    );
+    let a = t.cc_flags("x86_64-w64-windows-gnu", "a.c", "extern int values; int a(void) { return values; }", &[]);
+    let b = t.cc_flags("x86_64-w64-windows-gnu", "b.c", "extern int values; int b(void) { return values; }", &[]);
     let root = t.cc(
         "root.c",
         r"
@@ -225,21 +159,9 @@ fn mingw_compiler_refptr_and_folded_sites_are_fixed_once() {
         int entry(void) { _pei386_runtime_relocator(); return a() + b(); }
     ",
     );
-    run(&mut link(
-        &t,
-        &[&root, &a, &b, &lib],
-        &[
-            "/opt:icf",
-            "/include:_pei386_runtime_relocator",
-            "/include:bounds",
-        ],
-    ));
+    run(&mut link(&t, &[&root, &a, &b, &lib], &["/opt:icf", "/include:_pei386_runtime_relocator", "/include:bounds"]));
     let (_, entries) = table(&t.path("auto.exe"));
-    assert_eq!(
-        entries.len(),
-        1,
-        "shared .refptr must only be adjusted once"
-    );
+    assert_eq!(entries.len(), 1, "shared .refptr must only be adjusted once");
     assert_eq!(entries[0][2], 64);
 }
 
@@ -276,24 +198,13 @@ fn lazy_iat_provider_and_alias_chain_receive_runtime_fixups() {
     run(&mut link(
         &t,
         &[&root, &archive],
-        &[
-            "/alternatename:alias=middle",
-            "/alternatename:middle=values",
-            "/opt:ref",
-        ],
+        &["/alternatename:alias=middle", "/alternatename:middle=values", "/opt:ref"],
     ));
     let exe = t.path("auto.exe");
     let (base, entries) = table(&exe);
     assert_eq!(entries.len(), 1);
     let (data_rva, data) = pe_section(&exe, b".data");
-    assert_eq!(
-        entries[0],
-        [
-            (u64le(&data[16..]) - base - 8) as u32,
-            data_rva as u32 + 16,
-            64
-        ]
-    );
+    assert_eq!(entries[0], [(u64le(&data[16..]) - base - 8) as u32, data_rva as u32 + 16, 64]);
 }
 
 #[test]
@@ -305,18 +216,9 @@ fn auto_imported_data_runs_after_v2_runtime_fixup() {
     let Some(lib) = t.import_lib("provider", &["values DATA"]) else {
         return;
     };
-    let dll = t.cc(
-        "provider.c",
-        "__declspec(dllexport) int values[2] = {7, 42};",
-    );
+    let dll = t.cc("provider.c", "__declspec(dllexport) int values[2] = {7, 42};");
     run(Command::new(env!("CARGO_BIN_EXE_bald"))
-        .args([
-            "--no-fork",
-            "/machine:x64",
-            "/dll",
-            "/noentry",
-            "/nodefaultlib",
-        ])
+        .args(["--no-fork", "/machine:x64", "/dll", "/noentry", "/nodefaultlib"])
         .arg(format!("/out:{}", t.path("provider.dll").display()))
         .arg(&dll));
     // A minimal ABI-compatible runtime for writable ADDR64 fields. Production
@@ -348,9 +250,7 @@ fn auto_imported_data_runs_after_v2_runtime_fixup() {
     let cached = link_log(&mut incremental());
     assert!(cached.contains("null-link"), "{cached}");
     assert_runs_42(&exe);
-    let source = std::fs::read_to_string(t.path("runtime.c"))
-        .unwrap()
-        .replace("values + 1", "values + 0");
+    let source = std::fs::read_to_string(t.path("runtime.c")).unwrap().replace("values + 1", "values + 0");
     t.cc("runtime.c", &source);
     let log = link_log(&mut incremental());
     // The pseudo-relocation proof can patch this edit. Its result must be
@@ -405,10 +305,7 @@ fn arm64_auto_import_supports_pointer_fields_and_rejects_split_instructions() {
     ",
     );
     let rejected = run_err(&mut link(&t, &[&root, &split], &["/machine:arm64"]));
-    assert!(
-        rejected.contains("unsupported runtime pseudo-relocation"),
-        "{rejected}"
-    );
+    assert!(rejected.contains("unsupported runtime pseudo-relocation"), "{rejected}");
 }
 
 #[test]
@@ -428,11 +325,7 @@ fn explicit_imports_need_no_runtime_and_image_relative_auto_imports_are_rejected
         int entry(void) { return values + function(); }
     ",
     );
-    run(&mut link(
-        &t,
-        &[&direct, &lib],
-        &["--disable-runtime-pseudo-reloc"],
-    ));
+    run(&mut link(&t, &[&direct, &lib], &["--disable-runtime-pseudo-reloc"]));
     let bounds = t.cc(
         "bounds.s",
         r"
@@ -441,17 +334,9 @@ fn explicit_imports_need_no_runtime_and_image_relative_auto_imports_are_rejected
         .quad __RUNTIME_PSEUDO_RELOC_LIST_END__
     ",
     );
-    run(&mut link(
-        &t,
-        &[&direct, &bounds, &lib],
-        &["--disable-auto-import", "--disable-runtime-pseudo-reloc"],
-    ));
+    run(&mut link(&t, &[&direct, &bounds, &lib], &["--disable-auto-import", "--disable-runtime-pseudo-reloc"]));
     let (_, data) = pe_section(&t.path("auto.exe"), b".data");
-    assert_eq!(
-        u64le(&data),
-        u64le(&data[8..]),
-        "disabled auto-import still supplies empty CRT bounds"
-    );
+    assert_eq!(u64le(&data), u64le(&data[8..]), "disabled auto-import still supplies empty CRT bounds");
     let relative = t.cc(
         "relative.s",
         r"
@@ -464,10 +349,7 @@ fn explicit_imports_need_no_runtime_and_image_relative_auto_imports_are_rejected
     ",
     );
     let rejected = run_err(&mut link(&t, &[&relative, &lib], &[]));
-    assert!(
-        rejected.contains("unsupported runtime pseudo-relocation"),
-        "{rejected}"
-    );
+    assert!(rejected.contains("unsupported runtime pseudo-relocation"), "{rejected}");
 }
 
 #[test]

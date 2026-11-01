@@ -23,20 +23,14 @@ pub fn discarded<'link>(
         let mut recovered = Vec::new();
         for (section, header) in object.sections.iter().enumerate() {
             if (lld && header.sh_flags & SHF_ALLOC == 0)
-                || (!lld
-                    && bald_output_apply_routing::discarded::gnu_ignored(
-                        object.section_name(header),
-                    ))
+                || (!lld && bald_output_apply_routing::discarded::gnu_ignored(object.section_name(header)))
                 || header.sh_type == SHT_NOBITS
                 || header.sh_size == 0
             {
                 continue;
             }
             let id = InputSectionId::from_usize_unchecked(file, section);
-            let Some(output) = layout.sections.placements[file][section]
-                .out_sec
-                .output_section()
-            else {
+            let Some(output) = layout.sections.placements[file][section].out_sec.output_section() else {
                 continue;
             };
             let output = &layout.sections.outsecs[output.index()];
@@ -49,16 +43,9 @@ pub fn discarded<'link>(
             }
             for relocation in object.relas_for(section)? {
                 let symbol = relocation.sym() as usize;
-                if flags
-                    .get(symbol)
-                    .is_some_and(|flags| flags & DISCARDED != 0)
-                    && let Err(error) = bald_output_apply_routing::discarded_target(
-                        object,
-                        section,
-                        symbol,
-                        relocation.r_offset,
-                        false,
-                    )
+                if flags.get(symbol).is_some_and(|flags| flags & DISCARDED != 0)
+                    && let Err(error) =
+                        bald_output_apply_routing::discarded_target(object, section, symbol, relocation.r_offset, false)
                 {
                     if lld {
                         diagnostics.warn(format_args!("{error}"));
@@ -89,10 +76,7 @@ pub fn none(
     layout: &bald_output_apply_types::RelocationLayout<'_, '_>,
     (symbol, offset): (usize, u64),
 ) -> Result<()> {
-    if layout.symbol_flags[job.section.file().index()]
-        .get(symbol)
-        .is_some_and(|flags| flags & DISCARDED != 0)
-    {
+    if layout.symbol_flags[job.section.file().index()].get(symbol).is_some_and(|flags| flags & DISCARDED != 0) {
         bald_output_apply_routing::discarded::check(object, job, layout, symbol, offset)?;
     }
     Ok(())

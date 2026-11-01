@@ -38,42 +38,19 @@ fn c_bitcode_writer_does_not_preserve_a_thinlto_summary() -> anyhow::Result<()> 
         "LLVMCreateMemoryBufferWithMemoryRangeCopy",
         unsafe extern "C" fn(*const u8, usize, *const c_char) -> Handle
     );
-    let parse = symbol!(
-        &core,
-        "LLVMParseBitcodeInContext2",
-        unsafe extern "C" fn(Handle, Handle, *mut Handle) -> c_int
-    );
-    let write = symbol!(
-        &core,
-        "LLVMWriteBitcodeToMemoryBuffer",
-        unsafe extern "C" fn(Handle) -> Handle
-    );
-    let start = symbol!(
-        &core,
-        "LLVMGetBufferStart",
-        unsafe extern "C" fn(Handle) -> *const u8
-    );
-    let size = symbol!(
-        &core,
-        "LLVMGetBufferSize",
-        unsafe extern "C" fn(Handle) -> usize
-    );
+    let parse =
+        symbol!(&core, "LLVMParseBitcodeInContext2", unsafe extern "C" fn(Handle, Handle, *mut Handle) -> c_int);
+    let write = symbol!(&core, "LLVMWriteBitcodeToMemoryBuffer", unsafe extern "C" fn(Handle) -> Handle);
+    let start = symbol!(&core, "LLVMGetBufferStart", unsafe extern "C" fn(Handle) -> *const u8);
+    let size = symbol!(&core, "LLVMGetBufferSize", unsafe extern "C" fn(Handle) -> usize);
     let dispose_module = symbol!(&core, "LLVMDisposeModule", unsafe extern "C" fn(Handle));
-    let dispose_buffer = symbol!(
-        &core,
-        "LLVMDisposeMemoryBuffer",
-        unsafe extern "C" fn(Handle)
-    );
+    let dispose_buffer = symbol!(&core, "LLVMDisposeMemoryBuffer", unsafe extern "C" fn(Handle));
     let module = symbol!(
         &lto,
         "lto_module_create_in_local_context",
         unsafe extern "C" fn(*const u8, usize, *const c_char) -> Handle
     );
-    let thin = symbol!(
-        &lto,
-        "lto_module_is_thinlto",
-        unsafe extern "C" fn(Handle) -> bool
-    );
+    let thin = symbol!(&lto, "lto_module_is_thinlto", unsafe extern "C" fn(Handle) -> bool);
     let dispose = symbol!(&lto, "lto_module_dispose", unsafe extern "C" fn(Handle));
     // SAFETY: these are the public llvm-c signatures. Every handle is created
     // by this live runtime, used synchronously, and disposed before its owner.
@@ -89,10 +66,7 @@ fn c_bitcode_writer_does_not_preserve_a_thinlto_summary() -> anyhow::Result<()> 
         let roundtrip = module(start(rewritten), size(rewritten), c"roundtrip".as_ptr());
         assert!(!original.is_null() && !roundtrip.is_null());
         assert!(thin(original));
-        assert!(
-            !thin(roundtrip),
-            "revisit the C++ summary-writing requirement"
-        );
+        assert!(!thin(roundtrip), "revisit the C++ summary-writing requirement");
         dispose(roundtrip);
         dispose(original);
         dispose_buffer(rewritten);
@@ -110,9 +84,7 @@ fn runtime_symbol_c_api_is_not_a_target_aware_replacement() -> anyhow::Result<()
     };
     let session = Session::open(&toolchain.library).unwrap();
     let reader = Reader::open(&toolchain.helper, session.runtime()).unwrap();
-    let target = reader
-        .runtime_libcalls(b"wasm32-unknown-emscripten", &[])
-        .unwrap();
+    let target = reader.runtime_libcalls(b"wasm32-unknown-emscripten", &[]).unwrap();
     assert!(target.iter().any(|name| name == "memcpy"));
     // The C entry point has no triple argument. Compare its behavior with
     // this SDK's own unknown-target query rather than naming LLVM releases.
@@ -121,21 +93,9 @@ fn runtime_symbol_c_api_is_not_a_target_aware_replacement() -> anyhow::Result<()
     copied.sort();
     let _operation = bald_llvm_lto_core::runtime::operation().unwrap();
     let lto = DynamicLibrary::open(&toolchain.library).unwrap();
-    let create = symbol!(
-        &lto,
-        "lto_codegen_create",
-        unsafe extern "C" fn() -> *mut c_void
-    );
-    let dispose = symbol!(
-        &lto,
-        "lto_codegen_dispose",
-        unsafe extern "C" fn(*mut c_void)
-    );
-    let list = symbol!(
-        &lto,
-        "lto_runtime_lib_symbols_list",
-        unsafe extern "C" fn(*mut usize) -> *const *const c_char
-    );
+    let create = symbol!(&lto, "lto_codegen_create", unsafe extern "C" fn() -> *mut c_void);
+    let dispose = symbol!(&lto, "lto_codegen_dispose", unsafe extern "C" fn(*mut c_void));
+    let list = symbol!(&lto, "lto_runtime_lib_symbols_list", unsafe extern "C" fn(*mut usize) -> *const *const c_char);
     // SAFETY: initialize libLTO before its list query; returned strings remain
     // owned by this runtime. Copy them while the library is live.
     let mut public = unsafe {
@@ -158,22 +118,9 @@ fn runtime_symbol_c_api_is_not_a_target_aware_replacement() -> anyhow::Result<()
     public.sort();
     target.sort();
     unspecified.sort();
-    assert_eq!(
-        copied,
-        public
-            .iter()
-            .map(|name| name.as_bytes().to_vec())
-            .collect::<Vec<_>>()
-    );
+    assert_eq!(copied, public.iter().map(|name| name.as_bytes().to_vec()).collect::<Vec<_>>());
     let version = session.runtime().version();
-    eprintln!(
-        "{version}: C API {} names, Wasm-specific helper {}",
-        public.len(),
-        target.len()
-    );
-    assert_eq!(
-        public, unspecified,
-        "C API's unspecified-target query changed"
-    );
+    eprintln!("{version}: C API {} names, Wasm-specific helper {}", public.len(), target.len());
+    assert_eq!(public, unspecified, "C API's unspecified-target query changed");
     Ok(())
 }

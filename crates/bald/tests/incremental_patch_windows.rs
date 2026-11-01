@@ -47,15 +47,8 @@ fn compact(bytes: &mut Vec<u8>) {
 
 #[test]
 fn retained_windows_match_rela_and_crel_proofs_without_changing_fingerprints() {
-    use bald_input_fingerprint::{
-        fingerprint, fingerprint_for_cache, fingerprint_for_patch, relocation_windows,
-    };
-    for target in [
-        "x86_64-linux-gnu",
-        "aarch64-linux-gnu",
-        "riscv64-linux-gnu",
-        "powerpc64le-linux-gnu",
-    ] {
+    use bald_input_fingerprint::{fingerprint, fingerprint_for_cache, fingerprint_for_patch, relocation_windows};
+    for target in ["x86_64-linux-gnu", "aarch64-linux-gnu", "riscv64-linux-gnu", "powerpc64le-linux-gnu"] {
         let temp = tempfile::tempdir().unwrap();
         compile_asm(
             temp.path(),
@@ -79,29 +72,14 @@ fn retained_windows_match_rela_and_crel_proofs_without_changing_fingerprints() {
             let retained = patch.patch_windows.unwrap();
             assert_eq!(retained.len(), patch.secs.len());
             let mut relocated = 0;
-            for (i, ((sec, old), windows)) in patch
-                .secs
-                .iter()
-                .zip(&normal.secs)
-                .zip(&retained)
-                .enumerate()
-            {
+            for (i, ((sec, old), windows)) in patch.secs.iter().zip(&normal.secs).zip(&retained).enumerate() {
                 assert_eq!((sec.sechash, sec.winhash), (old.sechash, old.winhash));
                 if let Some(rela) = &sec.rela {
                     relocated += 1;
-                    let expected = relocation_windows(
-                        patch.arch,
-                        rela.bytes(&bytes).unwrap(),
-                        sec.body.len,
-                        sec.alloc,
-                    )
-                    .unwrap();
+                    let expected =
+                        relocation_windows(patch.arch, rela.bytes(&bytes).unwrap(), sec.body.len, sec.alloc).unwrap();
                     assert_eq!(
-                        windows
-                            .view()
-                            .iter()
-                            .map(|w| (w.start, w.end))
-                            .collect::<Vec<_>>(),
+                        windows.view().iter().map(|w| (w.start, w.end)).collect::<Vec<_>>(),
                         expected,
                         "{target}, crel={crel}, section={i}"
                     );
@@ -124,29 +102,15 @@ fn retained_windows_patch_sampled_edits_or_rebuild_then_rearm() {
 fn sampled_edits(input_count: usize, limit: usize) {
     let temp = tempfile::tempdir().unwrap();
     let dir = temp.path();
-    compile_asm(
-        dir,
-        "x86_64-linux-gnu",
-        "entry",
-        ".text\n.globl entry\nentry: ret\n",
-    );
+    compile_asm(dir, "x86_64-linux-gnu", "entry", ".text\n.globl entry\nentry: ret\n");
     for (name, value) in [("base", 1), ("body", 2), ("next", 3)] {
-        compile_asm(
-            dir,
-            "x86_64-linux-gnu",
-            name,
-            &format!(".data\n.quad entry\n.fill 16384,1,{value}\n"),
-        );
+        compile_asm(dir, "x86_64-linux-gnu", name, &format!(".data\n.quad entry\n.fill 16384,1,{value}\n"));
     }
     let inputs: Vec<_> = (0..input_count).map(|i| format!("input-{i}.o")).collect();
     fs::write(dir.join("inputs.rsp"), inputs.join("\n")).unwrap();
     let stage = |changed| {
         for (index, input) in inputs.iter().enumerate() {
-            fs::copy(
-                dir.join(if index < changed { "body.o" } else { "base.o" }),
-                dir.join(input),
-            )
-            .unwrap();
+            fs::copy(dir.join(if index < changed { "body.o" } else { "base.o" }), dir.join(input)).unwrap();
         }
     };
     let link = |cold| {
@@ -156,11 +120,7 @@ fn sampled_edits(input_count: usize, limit: usize) {
                 .env("BALD_CACHE", if cold { "0" } else { "cache" })
                 .args([
                     "--no-fork",
-                    if input_count == limit {
-                        "--threads=4"
-                    } else {
-                        "--threads=1"
-                    },
+                    if input_count == limit { "--threads=4" } else { "--threads=1" },
                     "--incremental",
                     "--stats",
                     "--build-id=none",
@@ -177,12 +137,7 @@ fn sampled_edits(input_count: usize, limit: usize) {
         // A new recording makes all changed timestamp candidates comparable.
         for path in fs::read_dir(dir).unwrap() {
             let path = path.unwrap().path();
-            if path
-                .file_name()
-                .unwrap()
-                .to_string_lossy()
-                .starts_with("cache")
-            {
+            if path.file_name().unwrap().to_string_lossy().starts_with("cache") {
                 fs::remove_file(path).unwrap();
             }
         }
@@ -200,11 +155,7 @@ fn sampled_edits(input_count: usize, limit: usize) {
         assert!(log.contains(expected), "count={count}: {log}");
         let output = fs::read(dir.join("out")).unwrap();
         link(true);
-        assert_eq!(
-            output,
-            fs::read(dir.join("fresh")).unwrap(),
-            "count={count}"
-        );
+        assert_eq!(output, fs::read(dir.join("fresh")).unwrap(), "count={count}");
         assert!(link(false).contains("null-link"), "count={count}");
         fs::copy(dir.join("next.o"), dir.join(inputs.last().unwrap())).unwrap();
         let local = link(false);

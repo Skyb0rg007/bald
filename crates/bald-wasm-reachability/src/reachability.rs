@@ -44,10 +44,7 @@ impl Marks {
         }
     }
     fn freeze(self) -> Reachable {
-        Reachable::from_bits(
-            self.rows,
-            self.bits.into_iter().map(AtomicU64::into_inner).collect(),
-        )
+        Reachable::from_bits(self.rows, self.bits.into_iter().map(AtomicU64::into_inner).collect())
     }
 }
 struct Graph<'a, 'input> {
@@ -66,9 +63,7 @@ struct Graph<'a, 'input> {
 impl Graph<'_, '_> {
     #[inline]
     fn enqueue(&self, r: Ref, found: &mut Vec<Ref>) {
-        let r = self
-            .cache
-            .resolve(r, || crate::link::resolve(self.objects, self.defs, r));
+        let r = self.cache.resolve(r, || crate::link::resolve(self.objects, self.defs, r));
         if self.symbols.mark(r) {
             let object = &self.objects[r.0];
             let symbol = &object.symbols[r.1];
@@ -128,8 +123,7 @@ impl Graph<'_, '_> {
                 &o.defined_globals[index]
             }
             4 => {
-                self.tags
-                    .mark((r.0, s.index as usize - o.tag_imports.len()));
+                self.tags.mark((r.0, s.index as usize - o.tag_imports.len()));
                 return Some(());
             }
             5 => return Some(()),
@@ -149,11 +143,7 @@ impl Drop for Job<'_> {
         self.0.fetch_sub(1, Ordering::Relaxed);
     }
 }
-fn chase<'sc, 'input: 'sc>(
-    scope: &rayon::Scope<'sc>,
-    graph: &'sc Graph<'sc, 'input>,
-    mut batch: Vec<Ref>,
-) {
+fn chase<'sc, 'input: 'sc>(scope: &rayon::Scope<'sc>, graph: &'sc Graph<'sc, 'input>, mut batch: Vec<Ref>) {
     let _job = Job(&graph.jobs);
     let mut found = Vec::new();
     loop {
@@ -174,11 +164,7 @@ fn chase<'sc, 'input: 'sc>(
             if jobs >= graph.job_limit {
                 break;
             }
-            if graph
-                .jobs
-                .compare_exchange(jobs, jobs + 1, Ordering::Relaxed, Ordering::Relaxed)
-                .is_err()
-            {
+            if graph.jobs.compare_exchange(jobs, jobs + 1, Ordering::Relaxed, Ordering::Relaxed).is_err() {
                 continue;
             }
             let tail = found.split_off(found.len() / 2);
@@ -234,9 +220,7 @@ pub fn mark(
         graph.enqueue(seed, &mut pending);
     }
     let batch_size = pending.len().div_ceil(graph.job_limit).max(1);
-    graph
-        .jobs
-        .store(pending.len().div_ceil(batch_size), Ordering::Relaxed);
+    graph.jobs.store(pending.len().div_ceil(batch_size), Ordering::Relaxed);
     pool.scope(|scope| {
         for seeds in pending.chunks(batch_size) {
             let batch = seeds.to_vec();
@@ -295,10 +279,7 @@ mod tests {
         let mut relocs = Vec::new();
         name(&mut relocs, "reloc.DATA");
         uint(&mut relocs, 0);
-        uint(
-            &mut relocs,
-            edges.iter().map(Vec::len).sum::<usize>() as u32,
-        );
+        uint(&mut relocs, edges.iter().map(Vec::len).sum::<usize>() as u32);
         for (index, edges) in edges.iter().enumerate() {
             for (offset, &target) in edges.iter().enumerate() {
                 relocs.push(5); // R_WASM_MEMORY_ADDR_I32
@@ -324,10 +305,7 @@ mod tests {
         let frozen = cache.freeze();
         let defs = Definitions::new();
         for threads in [1, 2, 8] {
-            let pool = rayon::ThreadPoolBuilder::new()
-                .num_threads(threads)
-                .build()
-                .unwrap();
+            let pool = rayon::ThreadPoolBuilder::new().num_threads(threads).build().unwrap();
             // Section names never keep a segment alive.
             let mut symbols = Reachable::new([5], true);
             let mut code = Reachable::new([0], true);
@@ -344,18 +322,9 @@ mod tests {
                 &mut BTreeSet::new(),
                 &mut BTreeSet::new()
             ));
-            assert_eq!(
-                symbols.into_sorted_positions(),
-                (0..4).map(|i| (0, i)).collect::<Vec<_>>()
-            );
-            assert_eq!(
-                data.into_sorted_positions(),
-                (0..4).map(|i| (0, i)).collect::<Vec<_>>()
-            );
-            objects[0].comdats.push(Comdat {
-                name: "discarded",
-                entries: vec![],
-            });
+            assert_eq!(symbols.into_sorted_positions(), (0..4).map(|i| (0, i)).collect::<Vec<_>>());
+            assert_eq!(data.into_sorted_positions(), (0..4).map(|i| (0, i)).collect::<Vec<_>>());
+            objects[0].comdats.push(Comdat { name: "discarded", entries: vec![] });
             objects[0].data[2].discarded = true;
             let mut symbols = Reachable::new([5], true);
             let mut code = Reachable::new([0], true);
@@ -385,11 +354,7 @@ mod tests {
         let edges: Vec<Vec<usize>> = (0..4096)
             .map(|i| {
                 let base = i / 2048 * 2048;
-                vec![
-                    base + (i + 1) % 2048,
-                    base + (i * 17 + 13) % 2048,
-                    base + (i * 3 + 7) % 2048,
-                ]
+                vec![base + (i + 1) % 2048, base + (i * 17 + 13) % 2048, base + (i * 3 + 7) % 2048]
             })
             .collect();
         let bytes = fixture(&edges);
@@ -401,10 +366,7 @@ mod tests {
         let frozen = cache.freeze();
         let defs = Definitions::new();
         for threads in [1, 2, 8] {
-            let pool = rayon::ThreadPoolBuilder::new()
-                .num_threads(threads)
-                .build()
-                .unwrap();
+            let pool = rayon::ThreadPoolBuilder::new().num_threads(threads).build().unwrap();
             for seeds in [vec![], vec![(0, 0)], vec![(0, 0), (0, 2048), (0, 0)]] {
                 let mut expected = BTreeSet::new();
                 let mut pending = seeds.clone();
@@ -435,10 +397,7 @@ mod tests {
                 assert_eq!(code.iter().count(), 0);
                 assert!(globals.is_empty() && tags.is_empty());
             }
-            objects[0].comdats.push(Comdat {
-                name: "discarded",
-                entries: vec![],
-            });
+            objects[0].comdats.push(Comdat { name: "discarded", entries: vec![] });
             objects[0].data[35].discarded = true;
             let mut symbols = Reachable::new([edges.len()], true);
             let mut code = Reachable::new([0], true);

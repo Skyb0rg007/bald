@@ -34,11 +34,7 @@ fn script_input_policy_fields_are_independent() {
     assert_eq!(policy.input_type(1), Some(7));
     assert_eq!(policy.subalign(), Some(4));
     policy.set_input_type(Some(6));
-    assert_eq!(
-        policy.input_type(1),
-        Some(1),
-        "uncoded types read as the output's"
-    );
+    assert_eq!(policy.input_type(1), Some(1), "uncoded types read as the output's");
     policy.set_input_type(None);
     assert_eq!(policy.input_type(1), None);
     policy.restart(false);

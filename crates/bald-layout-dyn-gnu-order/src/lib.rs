@@ -35,16 +35,7 @@ pub struct DynsymTables<'a> {
 /// Sorting hashes every name, so it leaves `hashes` filled for the hash
 /// tables' writer (the SysV hash only if `.hash` is emitted too).
 pub fn order(tables: DynsymTables<'_>, gnu_hash_emitted: bool, sysv_hash_emitted: bool) {
-    let DynsymTables {
-        dynstr,
-        dynsyms,
-        name_offsets,
-        hashes,
-        map,
-        aliases,
-        versym,
-        symoffset,
-    } = tables;
+    let DynsymTables { dynstr, dynsyms, name_offsets, hashes, map, aliases, versym, symoffset } = tables;
     let globals = dynsyms.len();
     for (position, alias) in aliases.iter_mut().enumerate() {
         alias.index = DynamicSymbolId::from_usize_unchecked(globals + 1 + position);
@@ -58,24 +49,14 @@ pub fn order(tables: DynsymTables<'_>, gnu_hash_emitted: bool, sysv_hash_emitted
     if hashes.is_empty() {
         let name_hashes = |offset: DynStringOffset| {
             let name = &dynstr[offset.index()..];
-            DynamicSymbolHash::from((
-                if sysv_hash_emitted {
-                    elf_hash_cstr(name)
-                } else {
-                    0
-                },
-                gnu_hash_cstr(name),
-            ))
+            DynamicSymbolHash::from((if sysv_hash_emitted { elf_hash_cstr(name) } else { 0 }, gnu_hash_cstr(name)))
         };
         *hashes = (name_offsets.par_iter().copied())
             .chain(aliases.par_iter().map(|alias| alias.name))
             .map(name_hashes)
             .collect();
     }
-    let buckets: Vec<u32> = hashes[first..first + hashed]
-        .par_iter()
-        .map(|hash| hash.gnu % shape.nbucket)
-        .collect();
+    let buckets: Vec<u32> = hashes[first..first + hashed].par_iter().map(|hash| hash.gnu % shape.nbucket).collect();
     if buckets.is_sorted() {
         return;
     }
@@ -141,11 +122,7 @@ fn permute<T: Copy + Send + Sync>(table: &mut Vec<T>, start: usize, entries: &[u
     old[..start]
         .par_iter()
         .copied()
-        .chain(
-            entries
-                .par_iter()
-                .map(|&position| old[start + position as usize]),
-        )
+        .chain(entries.par_iter().map(|&position| old[start + position as usize]))
         .chain(old[start + entries.len()..].par_iter().copied())
         .with_min_len(4096)
         .collect_into_vec(&mut new);
@@ -154,12 +131,7 @@ fn permute<T: Copy + Send + Sync>(table: &mut Vec<T>, start: usize, entries: &[u
 
 /// The global at hashed-tail `position` before the reorder, unless the
 /// position is a copy alias.
-fn old_global(
-    dynsyms: &[GlobalId],
-    first: usize,
-    tail_globals: usize,
-    position: u32,
-) -> Option<&GlobalId> {
+fn old_global(dynsyms: &[GlobalId], first: usize, tail_globals: usize, position: u32) -> Option<&GlobalId> {
     ((position as usize) < tail_globals).then(|| &dynsyms[first + position as usize])
 }
 
@@ -278,9 +250,7 @@ mod tests {
     fn exact_coarse_buckets_stay_stable_across_scatter_runs() {
         for buckets in [1u32, 2, 127, 255, 256, 257] {
             for count in [0usize, 1, 16383, 16384, 16385, 32769] {
-                let input: Vec<_> = (0..count)
-                    .map(|i| ((i * 7919 + i / 13) % buckets as usize) as u32)
-                    .collect();
+                let input: Vec<_> = (0..count).map(|i| ((i * 7919 + i / 13) % buckets as usize) as u32).collect();
                 let mut expected: Vec<_> = (0..count as u32).collect();
                 expected.sort_by_key(|&i| input[i as usize]);
                 assert_eq!(super::bucket_order(&input, buckets), expected);

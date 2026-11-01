@@ -63,8 +63,6 @@ fn main() {
                 old.push(run(false));
             }
         }
-        println!(
-            "{{\"case\":\"{name}\",\"groups\":{n},\"before_ns\":{old:?},\"after_ns\":{new:?}}}"
-        );
+        println!("{{\"case\":\"{name}\",\"groups\":{n},\"before_ns\":{old:?},\"after_ns\":{new:?}}}");
     }
 }

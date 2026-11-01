@@ -1,6 +1,5 @@
 use super::{
-    CommonState, ElfLayoutState, Input, InputKind, InputState, MachoArgs, PathBuf, Result, bail,
-    check_input_format,
+    CommonState, ElfLayoutState, Input, InputKind, InputState, MachoArgs, PathBuf, Result, bail, check_input_format,
 };
 use bald_args_state::{ParseAction, PrintRequest};
 pub(super) struct State<'state, 'arg> {
@@ -22,11 +21,7 @@ pub(super) fn handle<'arg, I: Iterator<Item = &'arg str>>(
     match arg {
         "-o" | "--output" => {
             let output = next("-o")?;
-            state.common.output = PathBuf::from(if output.is_empty() && state.common.lld {
-                "a.out"
-            } else {
-                output
-            });
+            state.common.output = PathBuf::from(if output.is_empty() && state.common.lld { "a.out" } else { output });
             state.common.output_explicit = !state.common.lld || !output.is_empty();
         }
         "-e" | "--entry" => {
@@ -55,10 +50,7 @@ pub(super) fn handle<'arg, I: Iterator<Item = &'arg str>>(
         }
         "-framework" | "-weak_framework" if macho => {
             let kind = InputKind::Framework(next(arg)?.to_string());
-            state.input.inputs.push(Input {
-                weak: arg == "-weak_framework",
-                ..state.input.input(kind, false)
-            });
+            state.input.inputs.push(Input { weak: arg == "-weak_framework", ..state.input.input(kind, false) });
         }
         "-b" | "--format" => set_input_format(&mut state, next(arg)?)?,
         // This exact ld64 option must precede the joined `-bFORMAT`
@@ -72,10 +64,9 @@ pub(super) fn handle<'arg, I: Iterator<Item = &'arg str>>(
         "-l" if state.macho.ld64_syntax => state.input.push(InputKind::Lib(String::new())),
         "-l" | "--library" => state.input.push(InputKind::Lib(next("-l")?.to_string())),
         "--stats" => state.common.stats = true,
-        "-s" if state.macho.ld64_syntax => state
-            .macho
-            .warnings
-            .push("Option `-s' is obsolete. Please modernize your usage.".into()),
+        "-s" if state.macho.ld64_syntax => {
+            state.macho.warnings.push("Option `-s' is obsolete. Please modernize your usage.".into())
+        }
         "-s" | "--strip-all" => {
             state.common.strip_all = true;
             bald_args_values::retain_mode(state.common, state.elf_link, false);
@@ -173,41 +164,24 @@ pub(super) fn handle<'arg, I: Iterator<Item = &'arg str>>(
         // A library whose absence at runtime is tolerated.
         "-weak_library" if macho => {
             let kind = InputKind::File(next("-weak_library")?.into());
-            state.input.inputs.push(Input {
-                weak: true,
-                ..state.input.input(kind, false)
-            });
+            state.input.inputs.push(Input { weak: true, ..state.input.input(kind, false) });
         }
         s if macho && s.starts_with("-weak-l") => {
             let kind = InputKind::Lib(s["-weak-l".len()..].to_string());
-            state.input.inputs.push(Input {
-                weak: true,
-                ..state.input.input(kind, false)
-            });
+            state.input.inputs.push(Input { weak: true, ..state.input.input(kind, false) });
         }
         // Deprecated in ld64, which links these as -l, a path and
         // -framework would, warning.
         "-lazy_library" if macho => {
-            state
-                .macho
-                .warnings
-                .push(format!("{arg} is deprecated, changing to regular link"));
+            state.macho.warnings.push(format!("{arg} is deprecated, changing to regular link"));
             state.input.push(InputKind::File(next(arg)?.into()));
         }
         "-lazy_framework" if macho => {
-            state
-                .macho
-                .warnings
-                .push(format!("{arg} is deprecated, changing to regular link"));
-            state
-                .input
-                .push(InputKind::Framework(next(arg)?.to_string()));
+            state.macho.warnings.push(format!("{arg} is deprecated, changing to regular link"));
+            state.input.push(InputKind::Framework(next(arg)?.to_string()));
         }
         s if macho && s.starts_with("-lazy-l") && s.len() > 7 => {
-            state
-                .macho
-                .warnings
-                .push("-lazy-l is deprecated, changing to regular link".into());
+            state.macho.warnings.push("-lazy-l is deprecated, changing to regular link".into());
             state.input.push(InputKind::Lib(s[7..].to_string()));
         }
         // Libraries the output keeps whatever -dead_strip_dylibs finds, or
@@ -259,14 +233,12 @@ pub(super) fn handle<'arg, I: Iterator<Item = &'arg str>>(
             bald_args_macho::for_filelist(spec, |path| {
                 // List-selected inputs fold into the relink argument identity.
                 let (bytes, kind) = match path {
-                    bald_args_macho::FilelistPath::Text(path) => (
-                        bald_args_values::fnv1a(path.as_bytes()),
-                        InputKind::File(path.into()),
-                    ),
-                    bald_args_macho::FilelistPath::Native(path) => (
-                        bald_args_values::fnv1a(path.as_os_str().as_encoded_bytes()),
-                        InputKind::NativeFile(path),
-                    ),
+                    bald_args_macho::FilelistPath::Text(path) => {
+                        (bald_args_values::fnv1a(path.as_bytes()), InputKind::File(path.into()))
+                    }
+                    bald_args_macho::FilelistPath::Native(path) => {
+                        (bald_args_values::fnv1a(path.as_os_str().as_encoded_bytes()), InputKind::NativeFile(path))
+                    }
                 };
                 let hash = &mut state.common.aux_hash;
                 *hash = hash.rotate_left(17) ^ bytes;
@@ -277,10 +249,7 @@ pub(super) fn handle<'arg, I: Iterator<Item = &'arg str>>(
         }
         "-force_load" if macho => {
             let kind = InputKind::File(next("-force_load")?.into());
-            state.input.inputs.push(Input {
-                whole_archive: true,
-                ..state.input.input(kind, false)
-            });
+            state.input.inputs.push(Input { whole_archive: true, ..state.input.input(kind, false) });
         }
         _ => return Ok(ParseAction::Unrecognized),
     }
@@ -291,35 +260,24 @@ fn thread_count(value: &str, decimal: bool) -> Result<usize> {
         .and_then(|n| usize::try_from(n).ok())
         .filter(|n| (1..=bald_pool_policy::MAX_THREADS).contains(n))
         .ok_or_else(|| {
-            anyhow::anyhow!(
-                "--threads: expected a count in 1..={}, got {value}",
-                bald_pool_policy::MAX_THREADS
-            )
+            anyhow::anyhow!("--threads: expected a count in 1..={}, got {value}", bald_pool_policy::MAX_THREADS)
         })
 }
 fn set_input_format(state: &mut State<'_, '_>, name: &str) -> Result<()> {
     state.input.binary_format = input_format_checked(name, state.common.lld)?;
-    state
-        .formats
-        .push((state.input.inputs.len(), state.input.binary_format));
+    state.formats.push((state.input.inputs.len(), state.input.binary_format));
     Ok(())
 }
 fn input_format_checked(name: &str, lld: bool) -> Result<bool> {
     if lld && !matches!(name, "elf" | "default" | "binary") {
         bail!("unknown input format: {name}");
     }
-    check_input_format(if lld && name == "elf" {
-        "default"
-    } else {
-        name
-    })
+    check_input_format(if lld && name == "elf" { "default" } else { name })
 }
 fn set_threads(common: &mut CommonState, value: &str) -> Result<()> {
     common.threads = Some(thread_count(value, common.llvm_grammar && !common.lld)?);
     common.invalid_thread_jobs = (common.lld
-        && bald_args_spelling::numbers::llvm_unsigned(value, 10)
-            .and_then(|n| u32::try_from(n).ok())
-            .is_none())
+        && bald_args_spelling::numbers::llvm_unsigned(value, 10).and_then(|n| u32::try_from(n).ok()).is_none())
     .then(|| value.to_owned());
     Ok(())
 }

@@ -22,9 +22,8 @@ pub fn key(l: RelocationLayout<'_, '_>, r: &Resolution<'_>, scope: &Scope) -> [u
     let mut k = Key::default();
     k.bytes(b"elf-relocation-state-v10");
     k.bytes(&scope.metadata);
-    let unallocated = l.files[scope.file].sections[scope.section.section().index()].sh_flags
-        & bald_elf_types::SHF_ALLOC
-        == 0;
+    let unallocated =
+        l.files[scope.file].sections[scope.section.section().index()].sh_flags & bald_elf_types::SHF_ALLOC == 0;
     if scope.needs.got {
         k.word(l.got_addr);
         k.word(l.got_base);
@@ -86,36 +85,26 @@ pub fn key(l: RelocationLayout<'_, '_>, r: &Resolution<'_>, scope: &Scope) -> [u
         k.optional(l.values[scope.file][i].get(l.symbol_flags[scope.file][i]));
         k.word(
             (l.symbol_flags[scope.file][i]
-                & (bald_input_types::symbol_flags::MERGE
-                    | bald_input_types::symbol_flags::RECOVER_DISCARDED)) as u64,
+                & (bald_input_types::symbol_flags::MERGE | bald_input_types::symbol_flags::RECOVER_DISCARDED))
+                as u64,
         );
         if i >= l.files[scope.file].first_global {
             k.word(r.file_globals[scope.file][i - l.files[scope.file].first_global].index() as u64);
         }
     }
-    if let Some(sites) = l
-        .dynamic
-        .as_ref()
-        .and_then(|dynamic| dynamic.recovered_direct)
-    {
+    if let Some(sites) = l.dynamic.as_ref().and_then(|dynamic| dynamic.recovered_direct) {
         k.hashed(sites.section(scope.section));
     }
     let targets: Vec<_> = scope
         .globals
         .iter()
         .map(|&g| GotTarget::Global(bald_input_types::GlobalId::from_usize_unchecked(g)))
-        .chain(
-            scope
-                .symbols
-                .iter()
-                .filter(|&&i| i < l.files[scope.file].first_global)
-                .map(|&i| {
-                    GotTarget::Local(
-                        bald_input_types::FileId::from_usize_unchecked(scope.file),
-                        bald_input_types::SymbolId::from_usize_unchecked(i),
-                    )
-                }),
-        )
+        .chain(scope.symbols.iter().filter(|&&i| i < l.files[scope.file].first_global).map(|&i| {
+            GotTarget::Local(
+                bald_input_types::FileId::from_usize_unchecked(scope.file),
+                bald_input_types::SymbolId::from_usize_unchecked(i),
+            )
+        }))
         .collect();
     if scope.needs.got {
         k.optional(l.got.get(&GotEntry::TlsLdIndex).copied());
@@ -136,12 +125,7 @@ pub fn key(l: RelocationLayout<'_, '_>, r: &Resolution<'_>, scope: &Scope) -> [u
     }
     k.word(l.dynamic.is_some() as u64);
     if let Some(d) = l.dynamic {
-        for n in [
-            d.shared as u64,
-            d.loader as u64,
-            d.plt_header_size,
-            d.plt_entry_size,
-        ] {
+        for n in [d.shared as u64, d.loader as u64, d.plt_header_size, d.plt_entry_size] {
             k.word(n);
         }
         k.optional(d.plt_sec.map(|s| s.index() as u64));
@@ -169,10 +153,7 @@ pub fn unapplied(k: &mut Key, l: RelocationLayout<'_, '_>, scope: &Scope) {
     k.word(l.unapplied.is_some() as u64);
     if let Some(u) = l.unapplied {
         k.word(u.relr as u64);
-        for site in u.abs64_sites[scope.file]
-            .iter()
-            .filter(|site| site.section() == scope.section.section())
-        {
+        for site in u.abs64_sites[scope.file].iter().filter(|site| site.section() == scope.section.section()) {
             k.word(site.relocation().index() as u64);
         }
         // Indices are u32. Terminate the run without scanning it twice.

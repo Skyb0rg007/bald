@@ -30,20 +30,10 @@ impl<'link> Cache<'link> {
     /// Enable by the caller's incremental option, independent of raw patch slots.
     /// Every key proves the complete transformed bytes and codec parameters.
     pub fn new(cache: CacheRead<'link>, stats: bool, kind: &'static str, enabled: bool) -> Self {
-        Self {
-            configuration: enabled.then_some((cache, kind)),
-            session: OnceLock::new(),
-            minimum: 8192,
-            stats,
-        }
+        Self { configuration: enabled.then_some((cache, kind)), session: OnceLock::new(), minimum: 8192, stats }
     }
     pub fn disabled() -> Self {
-        Self {
-            configuration: None,
-            session: OnceLock::new(),
-            minimum: 8192,
-            stats: false,
-        }
+        Self { configuration: None, session: OnceLock::new(), minimum: 8192, stats: false }
     }
     fn for_data(&self, data: &[u8]) -> Option<&Arc<Session>> {
         // At this size, recompression is cheaper than persistent cache I/O.
@@ -51,10 +41,7 @@ impl<'link> Cache<'link> {
             return None;
         }
         self.session
-            .get_or_init(|| {
-                self.configuration
-                    .and_then(|(cache, kind)| Session::open_proven(cache, kind))
-            })
+            .get_or_init(|| self.configuration.and_then(|(cache, kind)| Session::open_proven(cache, kind)))
             .as_ref()
     }
     pub fn zlib(&self, data: &[u8], level: u8) -> Vec<u8> {
@@ -65,11 +52,7 @@ impl<'link> Cache<'link> {
     }
     #[inline(never)]
     fn cached_zlib(data: &[u8], level: u8, session: &Session) -> Vec<u8> {
-        let shards = if data.is_empty() {
-            vec![data]
-        } else {
-            data.chunks(super::SHARD).collect()
-        };
+        let shards = if data.is_empty() { vec![data] } else { data.chunks(super::SHARD).collect() };
         let pieces: Vec<Piece> = shards
             .par_iter()
             .enumerate()
@@ -107,34 +90,20 @@ impl<'link> Cache<'link> {
     }
     #[inline(never)]
     fn cached_zstd(data: &[u8], session: &Session) -> Vec<u8> {
-        let shards = if data.is_empty() {
-            vec![data]
-        } else {
-            data.chunks(super::SHARD).collect()
-        };
+        let shards = if data.is_empty() { vec![data] } else { data.chunks(super::SHARD).collect() };
         if !session.warm {
             // Keep cold compression's allocation and instruction stream intact;
             // derive and publish cache records only after all frames are encoded.
-            let frames: Vec<Vec<u8>> = shards
-                .par_iter()
-                .map(|shard| super::compress_frame(shard))
-                .collect();
+            let frames: Vec<Vec<u8>> = shards.par_iter().map(|shard| super::compress_frame(shard)).collect();
             let out = frames.concat();
-            frames
-                .into_par_iter()
-                .zip(shards)
-                .for_each(|(frame, shard)| {
-                    Self::piece(session, Self::zstd_key(shard), shard, 1, || frame);
-                });
+            frames.into_par_iter().zip(shards).for_each(|(frame, shard)| {
+                Self::piece(session, Self::zstd_key(shard), shard, 1, || frame);
+            });
             return out;
         }
         let frames: Vec<Piece> = shards
             .par_iter()
-            .map(|shard| {
-                Self::piece(session, Self::zstd_key(shard), shard, 1, || {
-                    super::compress_frame(shard)
-                })
-            })
+            .map(|shard| Self::piece(session, Self::zstd_key(shard), shard, 1, || super::compress_frame(shard)))
             .collect();
         let mut out = Vec::with_capacity(frames.iter().map(|f| f.len()).sum());
         for frame in frames {
@@ -162,8 +131,7 @@ impl<'link> Cache<'link> {
         build: impl FnOnce() -> Vec<u8>,
     ) -> Piece {
         if let Some(bytes) = session.probe_plan("compression", key).filter(|bytes| {
-            bytes.len() >= minimum
-                && bytes.len() <= source.len().saturating_mul(2).saturating_add(4096)
+            bytes.len() >= minimum && bytes.len() <= source.len().saturating_mul(2).saturating_add(4096)
         }) {
             session.accept_plan("compression", key, bytes.clone());
             return Piece::Shared(bytes);

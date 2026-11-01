@@ -6,11 +6,7 @@ use std::process::Command;
 
 fn success(command: &mut Command) -> String {
     let output = command.output().unwrap();
-    assert!(
-        output.status.success(),
-        "{command:?}: {}",
-        String::from_utf8_lossy(&output.stderr)
-    );
+    assert!(output.status.success(), "{command:?}: {}", String::from_utf8_lossy(&output.stderr));
     String::from_utf8_lossy(&output.stdout).into_owned()
 }
 
@@ -20,7 +16,10 @@ fn library_warnings_follow_live_references_and_warning_controls() {
         return;
     }
     let t = Md::new();
-    let object = t.cc("main.c", "int used(void); int unused(void); int dead(void) { return unused(); } int main(void) { return used(); }");
+    let object = t.cc(
+        "main.c",
+        "int used(void); int unused(void); int dead(void) { return unused(); } int main(void) { return used(); }",
+    );
     let stub = |stem: &str| {
         let path = t.path(&format!("{stem}.tbd"));
         std::fs::write(&path, format!("--- !tapi-tbd-v3\narchs: [ arm64 ]\nplatform: macosx\ninstall-name: /example/lib{stem}.dylib\nexports:\n  - archs: [ arm64 ]\n    symbols: [ _{stem} ]\n...\n")).unwrap();
@@ -50,39 +49,25 @@ fn library_warnings_follow_live_references_and_warning_controls() {
         let stderr = String::from_utf8_lossy(&output.stderr).into_owned();
         (output.status.success(), stderr)
     };
-    let flags = [
-        "-dead_strip",
-        "-warn_unused_dylibs",
-        "-warn_duplicate_libraries",
-    ];
+    let flags = ["-dead_strip", "-warn_unused_dylibs", "-warn_duplicate_libraries"];
     // Repeat the same command: a cached output must not hide diagnostics.
     for _ in 0..2 {
         let (ok, stderr) = link(&flags);
         assert!(ok, "{stderr}");
         assert_eq!(stderr.matches("duplicate library:").count(), 2, "{stderr}");
-        assert!(
-            stderr.contains("unused dylib: /example/libunused.dylib"),
-            "{stderr}"
-        );
-        assert!(
-            !stderr.contains("unused dylib: /example/libused.dylib"),
-            "{stderr}"
-        );
+        assert!(stderr.contains("unused dylib: /example/libunused.dylib"), "{stderr}");
+        assert!(!stderr.contains("unused dylib: /example/libused.dylib"), "{stderr}");
         assert!(!stderr.contains("null-link"), "{stderr}");
     }
     let symbols = success(Command::new("llvm-nm").arg("-u").arg(t.path("out")));
-    assert!(
-        symbols.contains("_used") && !symbols.contains("_unused"),
-        "{symbols}"
-    );
+    assert!(symbols.contains("_used") && !symbols.contains("_unused"), "{symbols}");
     let (ok, stderr) = link(&["-warn_unused_dylibs"]);
     assert!(ok && !stderr.contains("unused dylib:"), "{stderr}");
     let (ok, stderr) = link(&[&flags[..], &["--fatal-warnings"]].concat());
     assert!(!ok && stderr.contains("warning:"), "{stderr}");
-    for disable in [
-        vec!["-no_warn_unused_dylibs", "-no_warn_duplicate_libraries"],
-        vec!["--no-warnings", "--fatal-warnings"],
-    ] {
+    for disable in
+        [vec!["-no_warn_unused_dylibs", "-no_warn_duplicate_libraries"], vec!["--no-warnings", "--fatal-warnings"]]
+    {
         let (ok, stderr) = link(&[&flags[..], &disable].concat());
         assert!(ok && !stderr.contains("warning:"), "{stderr}");
     }
@@ -103,15 +88,7 @@ fn ast_paths_match_reference_debug_map() {
         let out = t.path("out");
         success(
             Command::new(linker)
-                .args([
-                    "-arch",
-                    "arm64",
-                    "-platform_version",
-                    "macos",
-                    "11.0",
-                    "11.0",
-                    "-o",
-                ])
+                .args(["-arch", "arm64", "-platform_version", "macos", "11.0", "11.0", "-o"])
                 .arg(&out)
                 .arg(&object)
                 .arg("-add_ast_path")
@@ -123,19 +100,10 @@ fn ast_paths_match_reference_debug_map() {
                 .args(["-e", "_main"]),
         );
         let table = success(Command::new("dsymutil").arg("-s").arg(&out));
-        let rows: Vec<_> = table
-            .lines()
-            .filter(|line| line.contains("N_AST"))
-            .collect();
+        let rows: Vec<_> = table.lines().filter(|line| line.contains("N_AST")).collect();
         assert_eq!(rows.len(), 2, "{table}");
-        assert!(
-            rows[0].contains(first.to_str().unwrap()) && rows[1].contains(second.to_str().unwrap()),
-            "{table}"
-        );
-        assert!(
-            rows.iter().all(|line| line.contains("0000000000000000")),
-            "{table}"
-        );
+        assert!(rows[0].contains(first.to_str().unwrap()) && rows[1].contains(second.to_str().unwrap()), "{table}");
+        assert!(rows.iter().all(|line| line.contains("0000000000000000")), "{table}");
     }
 }
 
@@ -146,10 +114,7 @@ fn redirected_reexports_are_tracked_and_do_not_change_install_names() {
         return;
     }
     let t = Md::new();
-    let object = t.cc(
-        "main.c",
-        "int selected(void); int main(void) { return selected(); }",
-    );
+    let object = t.cc("main.c", "int selected(void); int main(void) { return selected(); }");
     let umbrella = t.path("umbrella.tbd");
     let replacement = t.path("replacement.tbd");
     let install = "/unavailable/libnested.dylib";
@@ -182,24 +147,14 @@ fn redirected_reexports_are_tracked_and_do_not_change_install_names() {
             .windows(replacement.as_os_str().as_encoded_bytes().len())
             .any(|window| window == replacement.as_os_str().as_encoded_bytes())
     );
-    let libraries = success(
-        Command::new("llvm-objdump")
-            .args(["--macho", "--dylibs-used"])
-            .arg(t.path("out")),
-    );
-    assert!(
-        libraries.contains("/example/libumbrella.dylib") && !libraries.contains("replacement.tbd"),
-        "{libraries}"
-    );
+    let libraries = success(Command::new("llvm-objdump").args(["--macho", "--dylibs-used"]).arg(t.path("out")));
+    assert!(libraries.contains("/example/libumbrella.dylib") && !libraries.contains("replacement.tbd"), "{libraries}");
     success(&mut command);
     success(&mut command);
     // A same-command relink must reread the selected replacement.
     std::fs::write(&replacement, stub("_different")).unwrap();
     let failed = command.output().unwrap();
-    assert!(
-        !failed.status.success(),
-        "stale replacement exports accepted"
-    );
+    assert!(!failed.status.success(), "stale replacement exports accepted");
     assert!(String::from_utf8_lossy(&failed.stderr).contains("selected"));
 }
 
@@ -214,20 +169,9 @@ fn retained_lto_object_supports_debugging_and_is_recreated() {
     let object = t.path("main.o");
     let retained = t.path("retained.o");
     std::fs::write(&source, "int main(void) { return 0; }").unwrap();
-    success(
-        Command::new("xcrun")
-            .args(["clang", "-flto", "-g", "-c"])
-            .arg(&source)
-            .arg("-o")
-            .arg(&object),
-    );
+    success(Command::new("xcrun").args(["clang", "-flto", "-g", "-c"]).arg(&source).arg("-o").arg(&object));
     let clang = success(Command::new("xcrun").args(["-f", "clang"]));
-    let lto = Path::new(clang.trim())
-        .parent()
-        .unwrap()
-        .parent()
-        .unwrap()
-        .join("lib/libLTO.dylib");
+    let lto = Path::new(clang.trim()).parent().unwrap().parent().unwrap().join("lib/libLTO.dylib");
     let mut command = bald_test_support_macho::macho::link_command();
     command.env("BALD_CACHE", t.path("cache"));
     command
@@ -241,30 +185,15 @@ fn retained_lto_object_supports_debugging_and_is_recreated() {
     for _ in 0..2 {
         success(&mut command);
         assert!(retained.exists());
-        let map = success(
-            Command::new("dsymutil")
-                .args(["--dump-debug-map"])
-                .arg(t.path("out")),
-        );
-        assert!(
-            map.contains(retained.to_str().unwrap()) && !map.contains("<lto>"),
-            "{map}"
-        );
-        success(
-            Command::new("dsymutil")
-                .arg(t.path("out"))
-                .arg("-o")
-                .arg(t.path("out.dSYM")),
-        );
+        let map = success(Command::new("dsymutil").args(["--dump-debug-map"]).arg(t.path("out")));
+        assert!(map.contains(retained.to_str().unwrap()) && !map.contains("<lto>"), "{map}");
+        success(Command::new("dsymutil").arg(t.path("out")).arg("-o").arg(t.path("out.dSYM")));
         std::fs::remove_file(&retained).unwrap();
     }
     std::fs::write(&retained, b"previous side output").unwrap();
     // Failure after code generation must roll back the requested side output.
-    let failed = command
-        .args(["-sectcreate", "__TEXT", "__probe"])
-        .arg(t.path("missing-section-data"))
-        .output()
-        .unwrap();
+    let failed =
+        command.args(["-sectcreate", "__TEXT", "__probe"]).arg(t.path("missing-section-data")).output().unwrap();
     assert!(!failed.status.success());
     assert_eq!(std::fs::read(&retained).unwrap(), b"previous side output");
 }
@@ -279,33 +208,17 @@ fn binary_reexport_override_matches_apple_linker() {
     let sdk = sdk_path().expect("macOS SDK");
     let nested = t.cc("nested.c", "int selected(void) { return 42; }");
     let umbrella = t.cc("umbrella.c", "int anchor(void) { return 0; }");
-    let main = t.cc(
-        "main.c",
-        "int selected(void); int main(void) { return selected(); }",
-    );
+    let main = t.cc("main.c", "int selected(void); int main(void) { return selected(); }");
     let install = "/unavailable/libnested.dylib";
     let nested_dylib = t.path("nested.dylib");
     let umbrella_dylib = t.path("umbrella.dylib");
     let replacement = t.path("relocated.dylib");
     let base = || {
         let mut command = Command::new(ld64());
-        command.args([
-            "-arch",
-            "arm64",
-            "-platform_version",
-            "macos",
-            "11.0",
-            "11.0",
-        ]);
+        command.args(["-arch", "arm64", "-platform_version", "macos", "11.0", "11.0"]);
         command
     };
-    success(
-        base()
-            .args(["-dylib", "-install_name", install])
-            .arg(nested)
-            .arg("-o")
-            .arg(&nested_dylib),
-    );
+    success(base().args(["-dylib", "-install_name", install]).arg(nested).arg("-o").arg(&nested_dylib));
     success(
         base()
             .args(["-dylib", "-install_name", "/example/umbrella.dylib"])
@@ -320,15 +233,7 @@ fn binary_reexport_override_matches_apple_linker() {
         let output = t.path("out");
         success(
             Command::new(linker)
-                .args([
-                    "-arch",
-                    "arm64",
-                    "-platform_version",
-                    "macos",
-                    "11.0",
-                    "11.0",
-                    "-syslibroot",
-                ])
+                .args(["-arch", "arm64", "-platform_version", "macos", "11.0", "11.0", "-syslibroot"])
                 .arg(&sdk)
                 .arg("-lSystem")
                 .arg(&main)
@@ -338,15 +243,8 @@ fn binary_reexport_override_matches_apple_linker() {
                 .arg("-o")
                 .arg(&output),
         );
-        let libs = success(
-            Command::new("llvm-objdump")
-                .args(["--macho", "--dylibs-used"])
-                .arg(&output),
-        );
-        assert!(
-            libs.contains("/example/umbrella.dylib") && !libs.contains("relocated.dylib"),
-            "{libs}"
-        );
+        let libs = success(Command::new("llvm-objdump").args(["--macho", "--dylibs-used"]).arg(&output));
+        assert!(libs.contains("/example/umbrella.dylib") && !libs.contains("relocated.dylib"), "{libs}");
     }
 }
 
@@ -361,9 +259,7 @@ fn dependency_info_preserves_native_bytes_for_inputs_and_output() {
     }
     let t = Md::new();
     let original = t.cc("main.c", "int main(void) { return 0; }");
-    let raw = t
-        .path("base")
-        .with_file_name(OsString::from_vec(b"a\xff.o".to_vec()));
+    let raw = t.path("base").with_file_name(OsString::from_vec(b"a\xff.o".to_vec()));
     let replacement = t.path("a\u{fffd}.o");
     std::fs::copy(&original, &raw).unwrap();
     let helper = t.cc("helper.c", "int helper(void) { return 7; }");
@@ -373,17 +269,7 @@ fn dependency_info_preserves_native_bytes_for_inputs_and_output() {
     for linker in [std::path::PathBuf::from(env!("CARGO_BIN_EXE_bald")), ld64()] {
         success(
             Command::new(&linker)
-                .args([
-                    "-arch",
-                    "arm64",
-                    "-platform_version",
-                    "macos",
-                    "11.0",
-                    "11.0",
-                    "-e",
-                    "_main",
-                    "-o",
-                ])
+                .args(["-arch", "arm64", "-platform_version", "macos", "11.0", "11.0", "-e", "_main", "-o"])
                 .arg(&out)
                 .arg(&raw)
                 .arg(&replacement)
@@ -392,23 +278,14 @@ fn dependency_info_preserves_native_bytes_for_inputs_and_output() {
                 .arg(&ledger),
         );
         let bytes = std::fs::read(&ledger).unwrap();
-        let records: Vec<_> = bytes
-            .split(|byte| *byte == 0)
-            .filter(|record| !record.is_empty())
-            .collect();
+        let records: Vec<_> = bytes.split(|byte| *byte == 0).filter(|record| !record.is_empty()).collect();
         for path in [&raw, &replacement] {
             let mut expected = vec![0x10];
             expected.extend_from_slice(path.as_os_str().as_encoded_bytes());
-            assert!(
-                records.contains(&expected.as_slice()),
-                "missing native input {path:?}"
-            );
+            assert!(records.contains(&expected.as_slice()), "missing native input {path:?}");
         }
         let mut expected = vec![0x40];
         expected.extend_from_slice(out.as_os_str().as_encoded_bytes());
-        assert!(
-            records.contains(&expected.as_slice()),
-            "missing native output"
-        );
+        assert!(records.contains(&expected.as_slice()), "missing native output");
     }
 }

@@ -18,12 +18,8 @@ fn main() {
                 let start = Instant::now();
                 for _ in 0..10_000 {
                     let mut reader = Reader::new(black_box(&bytes));
-                    let refs = if candidate == 0 {
-                        previous::read(&mut reader)
-                    } else {
-                        global::read(&mut reader)
-                    }
-                    .unwrap();
+                    let refs =
+                        if candidate == 0 { previous::read(&mut reader) } else { global::read(&mut reader) }.unwrap();
                     black_box((refs, reader.pos));
                 }
                 if round >= 4 {
@@ -31,10 +27,7 @@ fn main() {
                 }
             }
         }
-        println!(
-            "{name} ns_per_initializer previous={:?} current={:?}",
-            samples[0], samples[1]
-        );
+        println!("{name} ns_per_initializer previous={:?} current={:?}", samples[0], samples[1]);
         samples[0].sort_by(f64::total_cmp);
         samples[1].sort_by(f64::total_cmp);
         println!(

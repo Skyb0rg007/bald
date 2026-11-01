@@ -5,10 +5,7 @@ use bald_layout_merge_types::OutputSection;
 use bald_layout_placement::Placement;
 
 pub fn merge(files: &[FileRef], placements: &[&mut [Placement]], output: &mut [OutputSection]) {
-    if !files
-        .iter()
-        .find(|file| file.e_machine != 0)
-        .is_some_and(|file| matches!(file.e_machine, EM_ARM | EM_AARCH64))
+    if !files.iter().find(|file| file.e_machine != 0).is_some_and(|file| matches!(file.e_machine, EM_ARM | EM_AARCH64))
     {
         return;
     }

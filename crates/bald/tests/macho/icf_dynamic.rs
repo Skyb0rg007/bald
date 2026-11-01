@@ -4,14 +4,13 @@ use bald_test_support_macho::image::{
     LC_LOAD_DYLIB, LC_RPATH, dylib_commands, le32, load_commands, read_at_vmaddr, segments,
 };
 use bald_test_support_macho::macho::{
-    ARM64, Md, Sdk, can_execute_macho, exit_code, have_clangxx, have_tools, ld64, native_sdk, nm,
-    nm_with, objdump, run, sym_addr,
+    ARM64, Md, Sdk, can_execute_macho, exit_code, have_clangxx, have_tools, ld64, native_sdk, nm, nm_with, objdump,
+    run, sym_addr,
 };
 use std::collections::{HashMap, HashSet};
 use std::{path::Path, process::Command};
 
-const FOLDABLE_BODY: &str =
-    "(int x){ int a = x*7+3; for(int i=0;i<4;i++) a = a*31 ^ (a>>3); return a; }";
+const FOLDABLE_BODY: &str = "(int x){ int a = x*7+3; for(int i=0;i<4;i++) a = a*31 ^ (a>>3); return a; }";
 
 #[test]
 fn folded_functions_and_strings_keep_the_strictest_live_alignment() {
@@ -20,11 +19,7 @@ fn folded_functions_and_strings_keep_the_strictest_live_alignment() {
     }
     for arch in ["arm64", "x86_64"] {
         let t = Md::new();
-        let body = if arch == "arm64" {
-            "mov w0,#42\nret"
-        } else {
-            "mov $42,%eax\nret"
-        };
+        let body = if arch == "arm64" { "mov w0,#42\nret" } else { "mov $42,%eax\nret" };
         let low = t.compile(
             &["clang", "-target", &format!("{arch}-apple-macos11")],
             "low.s",
@@ -48,7 +43,9 @@ fn folded_functions_and_strings_keep_the_strictest_live_alignment() {
         let weak = t.compile(
             &["clang", "-target", &format!("{arch}-apple-macos11")],
             "discarded.s",
-            &format!(".text\n.globl _discarded\n.weak_definition _discarded\n_discarded:\n{body}\n.subsections_via_symbols\n"),
+            &format!(
+                ".text\n.globl _discarded\n.weak_definition _discarded\n_discarded:\n{body}\n.subsections_via_symbols\n"
+            ),
             &[],
         );
         let replacement = t.compile(
@@ -60,42 +57,23 @@ fn folded_functions_and_strings_keep_the_strictest_live_alignment() {
         for mode in ["--icf=none", "--icf=all", "-O1"] {
             for dead_strip in [false, true] {
                 for (reverse, coalesced) in [(false, false), (true, false), (false, true)] {
-                    let mut inputs = if reverse {
-                        vec![high.as_path(), low.as_path()]
-                    } else {
-                        vec![low.as_path(), high.as_path()]
-                    };
+                    let mut inputs =
+                        if reverse { vec![high.as_path(), low.as_path()] } else { vec![low.as_path(), high.as_path()] };
                     if coalesced {
                         // ICF's first representative is an overridden weak
                         // copy. Its live stand-in must inherit the alignment.
                         inputs.insert(0, weak.as_path());
                         inputs.push(replacement.as_path());
                     }
-                    let mut flags = vec![
-                        "-dylib",
-                        "--deduplicate-strings",
-                        mode,
-                        "-u",
-                        "_low",
-                        "-u",
-                        "_high",
-                    ];
+                    let mut flags = vec!["-dylib", "--deduplicate-strings", mode, "-u", "_low", "-u", "_high"];
                     if dead_strip {
                         flags.push("-dead_strip");
                     }
                     let image = t.link_ok(&inputs, &flags);
                     let high = sym_addr(&image, "_high");
                     let string = sym_addr(&image, "_highstr");
-                    assert_eq!(
-                        high % 64,
-                        0,
-                        "{arch}/{mode}/{dead_strip}: code alignment lost"
-                    );
-                    assert_eq!(
-                        string % 64,
-                        0,
-                        "{arch}/{mode}/{dead_strip}: string alignment lost"
-                    );
+                    assert_eq!(high % 64, 0, "{arch}/{mode}/{dead_strip}: code alignment lost");
+                    assert_eq!(string % 64, 0, "{arch}/{mode}/{dead_strip}: string alignment lost");
                     if mode != "--icf=none" {
                         assert_eq!(high, sym_addr(&image, "_low"), "functions did not fold");
                     }
@@ -149,21 +127,14 @@ fn icf_relocation_targets_follow_overridden_weak_definitions() {
             &[],
         );
         for threads in ["--threads=1", "--threads=4"] {
-            let image = t.link_ok(
-                &[&object, &override_object],
-                &["-dylib", "--icf=all", threads],
-            );
+            let image = t.link_ok(&[&object, &override_object], &["-dylib", "--icf=all", threads]);
             let weak = sym_addr(&image, "_caller_weak");
             let local = sym_addr(&image, "_caller_local");
-            assert_ne!(
-                weak, local,
-                "{arch}: callers of different final definitions folded"
-            );
+            assert_ne!(weak, local, "{arch}: callers of different final definitions folded");
             assert_eq!(weak, sym_addr(&image, "_clone"));
             let bytes = std::fs::read(&image).unwrap();
             for (caller, target) in [(weak, "_weak"), (local, "_local")] {
-                let code =
-                    read_at_vmaddr(&bytes, caller, if arch == "arm64" { 4 } else { 5 }).unwrap();
+                let code = read_at_vmaddr(&bytes, caller, if arch == "arm64" { 4 } else { 5 }).unwrap();
                 let actual = if arch == "arm64" {
                     let delta = i64::from((le32(&code, 0) << 6) as i32 >> 6) << 2;
                     caller.wrapping_add_signed(delta)
@@ -171,11 +142,7 @@ fn icf_relocation_targets_follow_overridden_weak_definitions() {
                     assert_eq!(code[0], 0xe9);
                     (caller + 5).wrapping_add_signed(i64::from(le32(&code, 1) as i32))
                 };
-                assert_eq!(
-                    actual,
-                    sym_addr(&image, target),
-                    "{arch}: wrong branch target"
-                );
+                assert_eq!(actual, sym_addr(&image, target), "{arch}: wrong branch target");
             }
         }
     }
@@ -189,8 +156,7 @@ fn icf_relocation_addends_are_constants_rather_than_atom_ids() {
     let t = Md::new();
     // Addends 1 and 2 happen to name the two identical leading code atoms
     // when misread as section ordinals. They must remain distinct values.
-    let mut source =
-        String::from(".text\n.globl _p,_q\n_p:\nmov w0,#11\nret\n_q:\nmov w0,#11\nret\n");
+    let mut source = String::from(".text\n.globl _p,_q\n_p:\nmov w0,#11\nret\n_q:\nmov w0,#11\nret\n");
     for (name, addend) in [("a", 1), ("b", 2), ("c", 1), ("d", 4097)] {
         source.push_str(&format!(
             ".globl _{name}\n_{name}:\nadrp x0,_data+({addend})@PAGE\n\
@@ -205,11 +171,7 @@ fn icf_relocation_addends_are_constants_rather_than_atom_ids() {
         assert_eq!(sym_addr(&image, "_a"), sym_addr(&image, "_c"));
         let data = sym_addr(&image, "_data");
         for (name, addend) in [("_a", 1), ("_b", 2), ("_c", 1), ("_d", 4097)] {
-            assert_eq!(
-                icf_address(&image, name),
-                data.wrapping_add_signed(addend),
-                "{name}"
-            );
+            assert_eq!(icf_address(&image, name), data.wrapping_add_signed(addend), "{name}");
         }
     }
 }
@@ -236,10 +198,7 @@ fn icf_relocation_absolute_symbols_compare_by_value() {
         .collect();
     for threads in ["--threads=1", "--threads=4"] {
         let image = t.link_ok(
-            &objects
-                .iter()
-                .map(|object| object.as_path())
-                .collect::<Vec<_>>(),
+            &objects.iter().map(|object| object.as_path()).collect::<Vec<_>>(),
             &["-dylib", "--icf=all", threads],
         );
         assert_eq!(sym_addr(&image, "_a"), sym_addr(&image, "_c"));
@@ -256,11 +215,7 @@ fn icf_relocation_targets_keep_flat_namespace_bindings_distinct() {
     }
     for arch in ["arm64", "x86_64"] {
         let t = Md::new();
-        let (body, branch) = if arch == "arm64" {
-            ("mov w0,#11\nret", "b")
-        } else {
-            ("mov $11,%eax\nret", "jmp")
-        };
+        let (body, branch) = if arch == "arm64" { ("mov w0,#11\nret", "b") } else { ("mov $11,%eax\nret", "jmp") };
         let object = t.compile(
             &["clang", "-target", &format!("{arch}-apple-macos11")],
             "flat.s",
@@ -275,18 +230,7 @@ fn icf_relocation_targets_keep_flat_namespace_bindings_distinct() {
         for mode in ["--icf=all", "-O1"] {
             let image = t.link_ok(
                 &[&object],
-                &[
-                    "-dylib",
-                    "-flat_namespace",
-                    mode,
-                    "-dead_strip",
-                    "-u",
-                    "_a",
-                    "-u",
-                    "_b",
-                    "-u",
-                    "_clone",
-                ],
+                &["-dylib", "-flat_namespace", mode, "-dead_strip", "-u", "_a", "-u", "_b", "-u", "_clone"],
             );
             let a = sym_addr(&image, "_a");
             let b = sym_addr(&image, "_b");
@@ -294,8 +238,7 @@ fn icf_relocation_targets_keep_flat_namespace_bindings_distinct() {
             assert_eq!(a, sym_addr(&image, "_clone"));
             let bytes = std::fs::read(&image).unwrap();
             let destination = |address| {
-                let code =
-                    read_at_vmaddr(&bytes, address, if arch == "arm64" { 4 } else { 5 }).unwrap();
+                let code = read_at_vmaddr(&bytes, address, if arch == "arm64" { 4 } else { 5 }).unwrap();
                 if arch == "arm64" {
                     address.wrapping_add_signed(i64::from((le32(&code, 0) << 6) as i32 >> 6) << 2)
                 } else {
@@ -303,11 +246,7 @@ fn icf_relocation_targets_keep_flat_namespace_bindings_distinct() {
                     (address + 5).wrapping_add_signed(i64::from(le32(&code, 1) as i32))
                 }
             };
-            assert_ne!(
-                destination(a),
-                destination(b),
-                "{arch}/{mode}: same dyld stub"
-            );
+            assert_ne!(destination(a), destination(b), "{arch}/{mode}: same dyld stub");
         }
     }
 }
@@ -351,42 +290,18 @@ fn icf_distinguishes_exception_types_and_folds_matching_handlers() {
         }
         let refs: Vec<_> = objects.iter().map(|object| object.as_path()).collect();
         for mode in ["--icf=all", "-O1"] {
-            let image = t.link_to_ok(
-                &format!("{mode}.dylib"),
-                &refs,
-                &icf_library_flags(arch, mode),
-            );
+            let image = t.link_to_ok(&format!("{mode}.dylib"), &refs, &icf_library_flags(arch, mode));
             let a = sym_addr(&image, "__Z1ai");
-            assert_ne!(
-                a,
-                sym_addr(&image, "__Z1bi"),
-                "{arch}/{mode}: distinct catch types folded"
-            );
-            assert_eq!(
-                a,
-                sym_addr(&image, "__Z1ci"),
-                "{arch}/{mode}: identical handlers did not fold"
-            );
+            assert_ne!(a, sym_addr(&image, "__Z1bi"), "{arch}/{mode}: distinct catch types folded");
+            assert_eq!(a, sym_addr(&image, "__Z1ci"), "{arch}/{mode}: identical handlers did not fold");
             // Anonymous-namespace types have the same symbol spelling in
             // separate objects, but distinct identities at runtime.
             let d = sym_addr(&image, "__Z1di");
-            assert_ne!(
-                d,
-                sym_addr(&image, "__Z1ei"),
-                "local type identities folded"
-            );
+            assert_ne!(d, sym_addr(&image, "__Z1ei"), "local type identities folded");
             assert_ne!(a, d, "external and local type identities folded");
             let fa = sym_addr(&image, "__Z2fai");
-            assert_eq!(
-                fa,
-                sym_addr(&image, "__Z2fci"),
-                "matching multi-type handlers did not fold"
-            );
-            assert_ne!(
-                fa,
-                sym_addr(&image, "__Z2fbi"),
-                "different multi-type handlers folded"
-            );
+            assert_eq!(fa, sym_addr(&image, "__Z2fci"), "matching multi-type handlers did not fold");
+            assert_ne!(fa, sym_addr(&image, "__Z2fbi"), "different multi-type handlers folded");
         }
         // Narrow deduplication keeps the LSDA section whole: compare each
         // function's record rather than including its siblings or position.
@@ -404,33 +319,13 @@ fn icf_distinguishes_exception_types_and_folds_matching_handlers() {
             &["-O2", "-fno-inline"],
         );
         for mode in ["--icf=all", "-O1"] {
-            let image = t.link_to_ok(
-                &format!("combined-{mode}.dylib"),
-                &[&combined],
-                &icf_library_flags(arch, mode),
-            );
+            let image = t.link_to_ok(&format!("combined-{mode}.dylib"), &[&combined], &icf_library_flags(arch, mode));
             let a = sym_addr(&image, "__Z1ai");
-            assert_ne!(
-                a,
-                sym_addr(&image, "__Z1bi"),
-                "{arch}/{mode}: combined catch types folded"
-            );
-            assert_eq!(
-                a,
-                sym_addr(&image, "__Z1ci"),
-                "{arch}/{mode}: combined matching handlers did not fold"
-            );
+            assert_ne!(a, sym_addr(&image, "__Z1bi"), "{arch}/{mode}: combined catch types folded");
+            assert_eq!(a, sym_addr(&image, "__Z1ci"), "{arch}/{mode}: combined matching handlers did not fold");
             let wa = sym_addr(&image, "__Z2wai");
-            assert_eq!(
-                wa,
-                sym_addr(&image, "__Z2wci"),
-                "matching wrapper targets did not fold"
-            );
-            assert_ne!(
-                wa,
-                sym_addr(&image, "__Z2wbi"),
-                "metadata split did not reach wrapper callers"
-            );
+            assert_eq!(wa, sym_addr(&image, "__Z2wci"), "matching wrapper targets did not fold");
+            assert_ne!(wa, sym_addr(&image, "__Z2wbi"), "metadata split did not reach wrapper callers");
         }
         if arch == "arm64" && can_execute_macho() {
             let Some(sdk) = Sdk::find() else { continue };
@@ -446,11 +341,7 @@ fn icf_distinguishes_exception_types_and_folds_matching_handlers() {
             );
             let inputs = [&refs[..], &[main.as_path()]].concat();
             let image = t.link_to_ok("handlers", &inputs, &sdk.with(&["--icf=all", "-lc++"]));
-            assert_eq!(
-                exit_code(&image),
-                Some(42),
-                "wrong catch clause after folding"
-            );
+            assert_eq!(exit_code(&image), Some(42), "wrong catch clause after folding");
         }
     }
 }
@@ -464,62 +355,29 @@ fn icf_distinguishes_personalities_and_unwind_encodings() {
     }
     for arch in ["arm64", "x86_64"] {
         let t = Md::new();
-        let mut assembly = String::from(
-            ".section __TEXT,__text,regular,pure_instructions\n.subsections_via_symbols\n",
-        );
+        let mut assembly = String::from(".section __TEXT,__text,regular,pure_instructions\n.subsections_via_symbols\n");
         for name in ["a", "b", "c", "d"] {
-            assembly.push_str(&format!(
-                ".globl _{name}\n.private_extern _{name}\n_{name}:\nret\n"
-            ));
+            assembly.push_str(&format!(".globl _{name}\n.private_extern _{name}\n_{name}:\nret\n"));
         }
         assembly.push_str(".section __LD,__compact_unwind,regular,debug\n.p2align 3\n");
         for (name, personality, encoding) in [
             ("a", "pa", 0x02000000),
             ("b", "pb", 0x02000000),
             ("c", "pa", 0x02000000),
-            (
-                "d",
-                "pa",
-                if arch == "arm64" {
-                    0x04000000
-                } else {
-                    0x01000000
-                },
-            ),
+            ("d", "pa", if arch == "arm64" { 0x04000000 } else { 0x01000000 }),
         ] {
             assembly.push_str(&format!(
                 ".quad _{name}\n.long {}\n.long {encoding}\n.quad _{personality}\n.quad 0\n",
                 if arch == "arm64" { 4 } else { 1 }
             ));
         }
-        let object = t.compile(
-            &["clang", "-target", &format!("{arch}-apple-macos11")],
-            "frames.s",
-            &assembly,
-            &[],
-        );
+        let object = t.compile(&["clang", "-target", &format!("{arch}-apple-macos11")], "frames.s", &assembly, &[]);
         for mode in ["--icf=all", "-O1"] {
-            let image = t.link_to_ok(
-                &format!("{mode}.dylib"),
-                &[&object],
-                &icf_library_flags(arch, mode),
-            );
+            let image = t.link_to_ok(&format!("{mode}.dylib"), &[&object], &icf_library_flags(arch, mode));
             let a = sym_addr(&image, "_a");
-            assert_eq!(
-                a,
-                sym_addr(&image, "_c"),
-                "{arch}/{mode}: matching frames did not fold"
-            );
-            assert_ne!(
-                a,
-                sym_addr(&image, "_b"),
-                "{arch}/{mode}: different personalities folded"
-            );
-            assert_ne!(
-                a,
-                sym_addr(&image, "_d"),
-                "{arch}/{mode}: different encodings folded"
-            );
+            assert_eq!(a, sym_addr(&image, "_c"), "{arch}/{mode}: matching frames did not fold");
+            assert_ne!(a, sym_addr(&image, "_b"), "{arch}/{mode}: different personalities folded");
+            assert_ne!(a, sym_addr(&image, "_d"), "{arch}/{mode}: different encodings folded");
         }
     }
 }
@@ -606,16 +464,8 @@ fn icf_preserves_exception_handling() {
            return c == 2 ? 42 : 2;\n\
          }\n",
     );
-    let exe = t.link_to_ok(
-        "icfeh.out",
-        &[&ea, &eb, &em],
-        &sdk.with(&["--icf=all", "-lc++"]),
-    );
-    assert_eq!(
-        exit_code(&exe),
-        Some(42),
-        "exceptions broke under --icf (134 = aborted, i.e. nothing caught)"
-    );
+    let exe = t.link_to_ok("icfeh.out", &[&ea, &eb, &em], &sdk.with(&["--icf=all", "-lc++"]));
+    assert_eq!(exit_code(&exe), Some(42), "exceptions broke under --icf (134 = aborted, i.e. nothing caught)");
 }
 
 /// `--icf=safe` folds what clang's `-faddrsig` tables leave out, as
@@ -641,10 +491,7 @@ fn icf_safe_folds_what_no_addrsig_table_observes() {
         ("x", 15, ""),
     ] {
         for side in ["a", "b"] {
-            src.push_str(&format!(
-                "{prefix}int {}",
-                body(&format!("{pair}{side}"), k)
-            ));
+            src.push_str(&format!("{prefix}int {}", body(&format!("{pair}{side}"), k)));
         }
     }
     src.push_str(
@@ -653,21 +500,9 @@ fn icf_safe_folds_what_no_addrsig_table_observes() {
     );
     let flags = ["-O1", "-fno-inline", "-faddrsig"];
     let with = t.cc_with("safe.c", &src, &flags);
-    let taker = t.cc_with(
-        "taker.c",
-        "int xa(int);\nint (*volatile px)(int) = xa;\n",
-        &flags,
-    );
+    let taker = t.cc_with("taker.c", "int xa(int);\nint (*volatile px)(int) = xa;\n", &flags);
     let without = t.cc_with("plain.c", &src, &["-O1", "-fno-inline"]);
-    let base = [
-        "-arch",
-        "arm64",
-        "-platform_version",
-        "macos",
-        "11.0",
-        "11.0",
-        "-dylib",
-    ];
+    let base = ["-arch", "arm64", "-platform_version", "macos", "11.0", "11.0", "-dylib"];
     let link = |name: &str, objs: &[&Path], safe: bool| {
         let mut flags = base.to_vec();
         if safe {
@@ -675,24 +510,14 @@ fn icf_safe_folds_what_no_addrsig_table_observes() {
         }
         t.link_to_ok(name, objs, &flags)
     };
-    let folded = |image: &Path, pair: &str| {
-        sym_addr(image, &format!("_{pair}a")) == sym_addr(image, &format!("_{pair}b"))
-    };
+    let folded =
+        |image: &Path, pair: &str| sym_addr(image, &format!("_{pair}a")) == sym_addr(image, &format!("_{pair}b"));
     let safe = link("safe.dylib", &[&with, &taker], true);
-    let expected = [
-        ("g", true),
-        ("h", true),
-        ("s", true),
-        ("t", false),
-        ("x", false),
-    ];
+    let expected = [("g", true), ("h", true), ("s", true), ("t", false), ("x", false)];
     for (pair, fold) in expected {
         assert_eq!(folded(&safe, pair), fold, "--icf=safe, _{pair}a/_{pair}b");
     }
-    assert!(
-        !objdump(&["-h"], &safe).contains("__llvm_addrsig"),
-        "the address-significance table must not be output"
-    );
+    assert!(!objdump(&["-h"], &safe).contains("__llvm_addrsig"), "the address-significance table must not be output");
     let plain = link("plain.dylib", &[&with, &taker], false);
     for (pair, _) in expected {
         assert!(!folded(&plain, pair), "no folding without --icf: _{pair}");
@@ -706,17 +531,9 @@ fn icf_safe_folds_what_no_addrsig_table_observes() {
         .args([&with, &taker])
         .output()
         .unwrap();
-    assert!(
-        out.status.success(),
-        "{}",
-        String::from_utf8_lossy(&out.stderr)
-    );
+    assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
     for (pair, fold) in expected {
-        assert_eq!(
-            folded(&reference, pair),
-            fold,
-            "ld64.lld --icf=safe, _{pair}"
-        );
+        assert_eq!(folded(&reference, pair), fold, "ld64.lld --icf=safe, _{pair}");
     }
     // Without a table: what deduplication folds, and exported code stays.
     let untabled = link("untabled.dylib", &[&without], true);
@@ -746,14 +563,7 @@ fn macho_symbol_table_is_not_thinner_than_ld64s() {
 
     let lld_out = t.path("syms.lld");
     let r = Command::new(ld64())
-        .args([
-            "-arch",
-            "arm64",
-            "-platform_version",
-            "macos",
-            "11.0",
-            "11.0",
-        ])
+        .args(["-arch", "arm64", "-platform_version", "macos", "11.0", "11.0"])
         .arg("-o")
         .arg(&lld_out)
         .arg(&o)
@@ -785,26 +595,14 @@ fn macho_symbol_table_is_not_thinner_than_ld64s() {
     };
     let ours = defined(&bald_out);
     let theirs = defined(&lld_out);
-    assert!(
-        !theirs.is_empty(),
-        "ld64.lld defined nothing — the comparison is vacuous"
-    );
+    assert!(!theirs.is_empty(), "ld64.lld defined nothing — the comparison is vacuous");
     let missing: Vec<&String> = theirs.iter().filter(|n| !ours.contains(n)).collect();
     assert!(
         missing.is_empty(),
         "bald's symbol table is missing what ld64 defines: {missing:?}\n  bald:   {ours:?}\n  ld64:   {theirs:?}"
     );
-    for want in [
-        "__mh_execute_header",
-        "_helper",
-        "_tbl0",
-        "_exported_fn",
-        "_main",
-    ] {
-        assert!(
-            ours.iter().any(|n| n == want),
-            "missing {want} from bald's symbol table: {ours:?}"
-        );
+    for want in ["__mh_execute_header", "_helper", "_tbl0", "_exported_fn", "_main"] {
+        assert!(ours.iter().any(|n| n == want), "missing {want} from bald's symbol table: {ours:?}");
     }
 }
 
@@ -827,11 +625,7 @@ fn dso_handle_is_synthesized_at_the_mach_header() {
            return a == b ? 42 : 1; }\n",
     );
     let exe = t.link_ok(&[&o], &sdk.libs());
-    assert_eq!(
-        exit_code(&exe),
-        Some(42),
-        "___dso_handle does not point at the mach header"
-    );
+    assert_eq!(exit_code(&exe), Some(42), "___dso_handle does not point at the mach header");
 }
 
 /// Thread-locals of mixed alignment leave padding between the thread-local
@@ -862,11 +656,7 @@ fn thread_locals_with_mixed_alignment_link_and_run() {
     );
     let exe = t.link_ok(&[&o], &sdk.libs());
     // 1-5 name the variable that read back wrong; 6 means two share an address.
-    assert_eq!(
-        exit_code(&exe),
-        Some(42),
-        "thread-locals read back wrong under a padded TLS layout"
-    );
+    assert_eq!(exit_code(&exe), Some(42), "thread-locals read back wrong under a padded TLS layout");
 }
 
 /// `-framework` resolves, and so does a class the framework re-exports:
@@ -902,15 +692,7 @@ int main(void) {
     // this Xcode cannot consume.
     let cc = Command::new("xcrun")
         .arg("clang")
-        .args([
-            "-target",
-            ARM64,
-            "-isysroot",
-            &sdk.path,
-            "-fobjc-arc",
-            "-O1",
-            "-c",
-        ])
+        .args(["-target", ARM64, "-isysroot", &sdk.path, "-fobjc-arc", "-O1", "-c"])
         .arg(&src)
         .arg("-o")
         .arg(&obj)
@@ -920,16 +702,7 @@ int main(void) {
         eprintln!("skipping: cannot compile Objective-C here");
         return;
     }
-    let exe = t.link_ok(
-        &[&obj],
-        &sdk.with(&[
-            "-syslibroot",
-            &sdk.path,
-            "-framework",
-            "Foundation",
-            "-lobjc",
-        ]),
-    );
+    let exe = t.link_ok(&[&obj], &sdk.with(&["-syslibroot", &sdk.path, "-framework", "Foundation", "-lobjc"]));
     let result = run(&exe);
     assert_eq!(
         result.status.code(),
@@ -959,11 +732,7 @@ fn common_symbol_referenced_through_the_got_gets_a_slot() {
         &flags,
     );
     let exe = t.link_ok(&[&a, &b], &sdk.libs());
-    assert_eq!(
-        exit_code(&exe),
-        Some(42),
-        "a common symbol reached through the GOT read its own contents as a pointer"
-    );
+    assert_eq!(exit_code(&exe), Some(42), "a common symbol reached through the GOT read its own contents as a pointer");
 }
 
 /// One LC_LOAD_DYLIB per install name, even when two search paths resolve
@@ -977,12 +746,7 @@ fn one_load_dylib_per_install_name() {
     let o = t.cc("dup.c", "int main(void){ return 42; }\n");
     let exe = t.link_ok(
         &[&o],
-        &[
-            &["-syslibroot", sdk.path.as_str()][..],
-            &sdk.libs(),
-            &["-lSystem", "-L", "/usr/lib"],
-        ]
-        .concat(),
+        &[&["-syslibroot", sdk.path.as_str()][..], &sdk.libs(), &["-lSystem", "-L", "/usr/lib"]].concat(),
     );
     assert_eq!(exit_code(&exe), Some(42));
 
@@ -994,11 +758,7 @@ fn one_load_dylib_per_install_name() {
     let mut uniq = names.clone();
     uniq.sort();
     uniq.dedup();
-    assert_eq!(
-        names.len(),
-        uniq.len(),
-        "duplicate LC_LOAD_DYLIB entries: {names:?}"
-    );
+    assert_eq!(names.len(), uniq.len(), "duplicate LC_LOAD_DYLIB entries: {names:?}");
 }
 
 /// `__bss` reads as zero at startup, in both fixup encodings. The bss is
@@ -1052,19 +812,10 @@ fn segment_file_ranges_follow_one_another() {
     let exe = t.link_ok(&[&o], &["-static", "-e", "__start"]);
 
     let segs = segments(&std::fs::read(&exe).unwrap());
-    let mapped: Vec<_> = segs
-        .iter()
-        .filter(|s| s.name != "__PAGEZERO" && s.vmsize > 0)
-        .collect();
-    assert!(
-        mapped.len() >= 2,
-        "expected several mapped segments, got {mapped:?}"
-    );
+    let mapped: Vec<_> = segs.iter().filter(|s| s.name != "__PAGEZERO" && s.vmsize > 0).collect();
+    assert!(mapped.len() >= 2, "expected several mapped segments, got {mapped:?}");
     let data = mapped.iter().find(|s| s.name == "__DATA").unwrap();
-    assert!(
-        data.filesize < 300_000,
-        "__DATA's bss takes file space: {data:?}"
-    );
+    assert!(data.filesize < 300_000, "__DATA's bss takes file space: {data:?}");
     for pair in mapped.windows(2) {
         let (before, after) = (pair[0], pair[1]);
         assert!(before.filesize <= before.vmsize, "{before:?}");
@@ -1110,32 +861,13 @@ fn rpath_is_emitted_and_dyld_finds_the_dylib() {
            try { lib_throw(1); } catch (const std::exception &) { c++; }\n\
            return c == 2 ? 42 : 1; }\n",
     );
-    let libs = [
-        &["-lc++"][..],
-        &sdk.libs(),
-        &["-syslibroot", sdk.path.as_str()],
-    ]
-    .concat();
+    let libs = [&["-lc++"][..], &sdk.libs(), &["-syslibroot", sdk.path.as_str()]].concat();
 
-    let dylib = t.link_to_ok(
-        "librp.dylib",
-        &[&lib],
-        &[
-            &["-dylib", "-install_name", "@rpath/librp.dylib"][..],
-            &libs,
-        ]
-        .concat(),
-    );
-    let exe = t.link_to_ok(
-        "rp.out",
-        &[&mainobj, &dylib],
-        &[&["-rpath", "@executable_path"][..], &libs].concat(),
-    );
+    let dylib =
+        t.link_to_ok("librp.dylib", &[&lib], &[&["-dylib", "-install_name", "@rpath/librp.dylib"][..], &libs].concat());
+    let exe = t.link_to_ok("rp.out", &[&mainobj, &dylib], &[&["-rpath", "@executable_path"][..], &libs].concat());
 
-    let rpaths = load_commands(&std::fs::read(&exe).unwrap())
-        .iter()
-        .filter(|c| c.cmd == LC_RPATH)
-        .count();
+    let rpaths = load_commands(&std::fs::read(&exe).unwrap()).iter().filter(|c| c.cmd == LC_RPATH).count();
     assert_eq!(rpaths, 1, "expected exactly one LC_RPATH, found {rpaths}");
 
     let result = run(&exe);
@@ -1159,16 +891,8 @@ fn icf_deep_local_chains_keep_distinct_leaves_and_fold_clones() {
     let mut source = String::new();
     for (prefix, leaf) in [('a', 1), ('b', 2), ('c', 1)] {
         for i in (0..depth).rev() {
-            let body = if i + 1 == depth {
-                leaf.to_string()
-            } else {
-                format!("{prefix}{}()", i + 1)
-            };
-            writeln!(
-                source,
-                "__attribute__((noinline)) int {prefix}{i}(void) {{ return {body}; }}"
-            )
-            .unwrap();
+            let body = if i + 1 == depth { leaf.to_string() } else { format!("{prefix}{}()", i + 1) };
+            writeln!(source, "__attribute__((noinline)) int {prefix}{i}(void) {{ return {body}; }}").unwrap();
         }
     }
     let object = t.cc("deep-icf.c", &source);
@@ -1197,16 +921,5 @@ fn icf_deep_local_chains_keep_distinct_leaves_and_fold_clones() {
 }
 
 fn icf_library_flags<'a>(arch: &'a str, mode: &'a str) -> [&'a str; 10] {
-    [
-        "-arch",
-        arch,
-        "-dylib",
-        "-platform_version",
-        "macos",
-        "11",
-        "11",
-        "-undefined",
-        "dynamic_lookup",
-        mode,
-    ]
+    ["-arch", arch, "-dylib", "-platform_version", "macos", "11", "11", "-undefined", "dynamic_lookup", mode]
 }

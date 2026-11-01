@@ -15,13 +15,7 @@ pub struct Record {
 }
 impl Record {
     pub fn offset(&self, input: usize) -> usize {
-        input
-            + self
-                .insertions
-                .iter()
-                .filter(|&&(at, _)| at <= input)
-                .map(|&(_, len)| len)
-                .sum::<usize>()
+        input + self.insertions.iter().filter(|&&(at, _)| at <= input).map(|&(_, len)| len).sum::<usize>()
     }
     pub fn relative(&self, input: usize) -> bool {
         self.fields.binary_search(&input).is_ok()
@@ -41,43 +35,33 @@ pub struct Plan {
 }
 impl Plan {
     pub fn record(&self, offset: u64) -> Option<&Record> {
-        self.records
-            .binary_search_by_key(&offset, |row| row.0)
-            .ok()
-            .map(|i| &self.records[i].1)
+        self.records.binary_search_by_key(&offset, |row| row.0).ok().map(|i| &self.records[i].1)
     }
 }
 fn leb(bytes: &[u8], at: &mut usize) -> Result<u64> {
     let mut value = 0u64;
     for shift in (0..70).step_by(7) {
-        let byte = *bytes.get(*at).ok_or_else(|| {
-            bald_error::implementation::missing("eh_frame: truncated augmentation")
-        })?;
+        let byte =
+            *bytes.get(*at).ok_or_else(|| bald_error::implementation::missing("eh_frame: truncated augmentation"))?;
         *at += 1;
-        let part = u64::from(byte & 127).checked_shl(shift).ok_or_else(|| {
-            bald_error::implementation::missing("eh_frame: augmentation LEB overflow")
-        })?;
+        let part = u64::from(byte & 127)
+            .checked_shl(shift)
+            .ok_or_else(|| bald_error::implementation::missing("eh_frame: augmentation LEB overflow"))?;
         if shift == 63 && byte & 126 != 0 {
-            return Err(bald_error::implementation::literal(
-                "eh_frame: augmentation LEB overflow",
-            ));
+            return Err(bald_error::implementation::literal("eh_frame: augmentation LEB overflow"));
         }
         value |= part;
         if byte & 128 == 0 {
             return Ok(value);
         }
     }
-    Err(bald_error::implementation::literal(
-        "eh_frame: augmentation LEB overflow",
-    ))
+    Err(bald_error::implementation::literal("eh_frame: augmentation LEB overflow"))
 }
 fn skip(bytes: &[u8], at: &mut usize, width: usize) -> Result<()> {
-    *at = at.checked_add(width).ok_or_else(|| {
-        bald_error::implementation::missing("eh_frame: augmentation offset overflow")
-    })?;
-    bytes
-        .get(..*at)
-        .ok_or_else(|| bald_error::implementation::missing("eh_frame: truncated augmentation"))?;
+    *at = at
+        .checked_add(width)
+        .ok_or_else(|| bald_error::implementation::missing("eh_frame: augmentation offset overflow"))?;
+    bytes.get(..*at).ok_or_else(|| bald_error::implementation::missing("eh_frame: truncated augmentation"))?;
     Ok(())
 }
 fn encoded(bytes: &[u8], at: &mut usize, encoding: u8, word: usize) -> Result<()> {
@@ -87,35 +71,25 @@ fn encoded(bytes: &[u8], at: &mut usize, encoding: u8, word: usize) -> Result<()
         3 | 11 => skip(bytes, at, 4),
         4 | 12 => skip(bytes, at, 8),
         1 | 9 => leb(bytes, at).map(drop),
-        _ => Err(bald_error::implementation::literal(
-            "eh_frame: unsupported augmentation encoding",
-        )),
+        _ => Err(bald_error::implementation::literal("eh_frame: unsupported augmentation encoding")),
     }
 }
 fn length(record: &mut Record, big: bool) -> Result<()> {
     let size = u32::try_from(record.bytes.len() - 4).map_err(|error| {
         bald_error::implementation::integer_context(error, "eh_frame: rewritten record exceeds u32")
     })?;
-    record.bytes[..4].copy_from_slice(&if big {
-        size.to_be_bytes()
-    } else {
-        size.to_le_bytes()
-    });
+    record.bytes[..4].copy_from_slice(&if big { size.to_be_bytes() } else { size.to_le_bytes() });
     Ok(())
 }
 /// Parse a validated CIE. Ordinary PC-relative encodings return without copying.
 pub fn cie(bytes: &[u8], word: usize, big: bool) -> Result<Option<Cie>> {
-    let version = *bytes
-        .get(8)
-        .ok_or_else(|| bald_error::implementation::missing("eh_frame: truncated CIE"))?;
+    let version = *bytes.get(8).ok_or_else(|| bald_error::implementation::missing("eh_frame: truncated CIE"))?;
     let end = 9 + bytes
         .get(9..)
         .ok_or_else(|| bald_error::implementation::missing("eh_frame: truncated CIE"))?
         .iter()
         .position(|&c| c == 0)
-        .ok_or_else(|| {
-            bald_error::implementation::missing("eh_frame: unterminated augmentation")
-        })?;
+        .ok_or_else(|| bald_error::implementation::missing("eh_frame: unterminated augmentation"))?;
     let augmentation = &bytes[9..end];
     let augmented = augmentation.first() == Some(&b'z');
     let mut at = end + 1;
@@ -129,14 +103,10 @@ pub fn cie(bytes: &[u8], word: usize, big: bool) -> Result<Option<Cie>> {
     let size_at = at;
     let data_end = if augmented {
         let size = usize::try_from(leb(bytes, &mut at)?).map_err(|error| {
-            bald_error::implementation::integer_context(
-                error,
-                "eh_frame: augmentation size overflow",
-            )
+            bald_error::implementation::integer_context(error, "eh_frame: augmentation size overflow")
         })?;
-        at.checked_add(size).ok_or_else(|| {
-            bald_error::implementation::missing("eh_frame: augmentation size overflow")
-        })?
+        at.checked_add(size)
+            .ok_or_else(|| bald_error::implementation::missing("eh_frame: augmentation size overflow"))?
     } else {
         bytes.len()
     };
@@ -147,16 +117,16 @@ pub fn cie(bytes: &[u8], word: usize, big: bool) -> Result<Option<Cie>> {
         match kind {
             b'R' => {
                 encoding_at = Some(at);
-                encoding = *bytes.get(at).ok_or_else(|| {
-                    bald_error::implementation::missing("eh_frame: truncated R augmentation")
-                })?;
+                encoding = *bytes
+                    .get(at)
+                    .ok_or_else(|| bald_error::implementation::missing("eh_frame: truncated R augmentation"))?;
                 skip(bytes, &mut at, 1)?;
             }
             b'L' => skip(bytes, &mut at, 1)?,
             b'P' => {
-                let enc = *bytes.get(at).ok_or_else(|| {
-                    bald_error::implementation::missing("eh_frame: truncated P augmentation")
-                })?;
+                let enc = *bytes
+                    .get(at)
+                    .ok_or_else(|| bald_error::implementation::missing("eh_frame: truncated P augmentation"))?;
                 at += 1;
                 encoded(bytes, &mut at, enc, word)?;
             }
@@ -169,9 +139,7 @@ pub fn cie(bytes: &[u8], word: usize, big: bool) -> Result<Option<Cie>> {
         }
     }
     if augmented && (at > data_end || data_end > bytes.len()) {
-        return Err(bald_error::implementation::literal(
-            "eh_frame: invalid augmentation bounds",
-        ));
+        return Err(bald_error::implementation::literal("eh_frame: invalid augmentation bounds"));
     }
     if encoding & 0x70 != 0 || encoding == 255 {
         return Ok(None);
@@ -194,13 +162,8 @@ pub fn cie(bytes: &[u8], word: usize, big: bool) -> Result<Option<Cie>> {
     } else {
         encoding | 0x10
     };
-    let mut record = Record {
-        width,
-        signed: relative & 8 != 0,
-        bytes: bytes.to_vec(),
-        insertions: Vec::new(),
-        fields: Vec::new(),
-    };
+    let mut record =
+        Record { width, signed: relative & 8 != 0, bytes: bytes.to_vec(), insertions: Vec::new(), fields: Vec::new() };
     let add_size = augmentation.is_empty();
     let cfi_at = if augmented { data_end } else { at };
     if let Some(encoding_at) = encoding_at {
@@ -247,34 +210,20 @@ pub fn cie(bytes: &[u8], word: usize, big: bool) -> Result<Option<Cie>> {
         record.bytes.push(0);
     }
     length(&mut record, big)?;
-    Ok(Some(Cie {
-        record,
-        encoding: relative,
-        augmented,
-        add_size,
-        width,
-    }))
+    Ok(Some(Cie { record, encoding: relative, augmented, add_size, width }))
 }
 pub fn fde(bytes: &[u8], cie: &Cie, big: bool) -> Result<Record> {
     let mut at = 8 + 2 * cie.width;
     if cie.augmented {
         let size = usize::try_from(leb(bytes, &mut at)?).map_err(|error| {
-            bald_error::implementation::integer_context(
-                error,
-                "eh_frame: FDE augmentation size overflow",
-            )
+            bald_error::implementation::integer_context(error, "eh_frame: FDE augmentation size overflow")
         })?;
         skip(bytes, &mut at, size)?;
     }
     let mut fields = vec![8];
     fields.extend(cfi::locations(bytes, at, cie.width)?);
-    let mut record = Record {
-        width: cie.width,
-        signed: cie.record.signed,
-        bytes: bytes.to_vec(),
-        insertions: Vec::new(),
-        fields,
-    };
+    let mut record =
+        Record { width: cie.width, signed: cie.record.signed, bytes: bytes.to_vec(), insertions: Vec::new(), fields };
     if cie.add_size {
         record.insertions.push((at, 1));
         record.bytes.insert(at, 0);
@@ -289,11 +238,7 @@ pub fn fde(bytes: &[u8], cie: &Cie, big: bool) -> Result<Record> {
 pub fn field(section: &[u8], offset: usize, word: usize, big: bool) -> Result<bool> {
     let read = |at: usize| -> Option<u32> {
         let raw: [u8; 4] = section.get(at..at + 4)?.try_into().ok()?;
-        Some(if big {
-            u32::from_be_bytes(raw)
-        } else {
-            u32::from_le_bytes(raw)
-        })
+        Some(if big { u32::from_be_bytes(raw) } else { u32::from_le_bytes(raw) })
     };
     let mut at = 0;
     while let Some(size) = read(at) {
@@ -303,21 +248,18 @@ pub fn field(section: &[u8], offset: usize, word: usize, big: bool) -> Result<bo
         let end = at
             .checked_add(4 + size as usize)
             .ok_or_else(|| bald_error::implementation::missing("eh_frame: record size overflow"))?;
-        let record = section
-            .get(at..end)
-            .ok_or_else(|| bald_error::implementation::missing("eh_frame: truncated record"))?;
+        let record =
+            section.get(at..end).ok_or_else(|| bald_error::implementation::missing("eh_frame: truncated record"))?;
         if offset >= at && offset < end {
-            let id = read(at + 4)
-                .ok_or_else(|| bald_error::implementation::missing("eh_frame: truncated CIE id"))?;
+            let id = read(at + 4).ok_or_else(|| bald_error::implementation::missing("eh_frame: truncated CIE id"))?;
             if id == 0 {
                 return Ok(cie(record, word, big)?.is_some_and(|c| c.record.relative(offset - at)));
             }
-            let parent = (at + 4).checked_sub(id as usize).ok_or_else(|| {
-                bald_error::implementation::missing("eh_frame: invalid CIE pointer")
-            })?;
-            let size = read(parent)
-                .ok_or_else(|| bald_error::implementation::missing("eh_frame: missing CIE"))?
-                as usize;
+            let parent = (at + 4)
+                .checked_sub(id as usize)
+                .ok_or_else(|| bald_error::implementation::missing("eh_frame: invalid CIE pointer"))?;
+            let size =
+                read(parent).ok_or_else(|| bald_error::implementation::missing("eh_frame: missing CIE"))? as usize;
             let parent = section
                 .get(parent..parent + 4 + size)
                 .ok_or_else(|| bald_error::implementation::missing("eh_frame: truncated CIE"))?;
@@ -336,11 +278,7 @@ pub fn field(section: &[u8], offset: usize, word: usize, big: bool) -> Result<bo
 pub fn fields(section: &[u8], word: usize, big: bool) -> Result<Vec<u64>> {
     let read = |at: usize| -> Option<u32> {
         let raw: [u8; 4] = section.get(at..at + 4)?.try_into().ok()?;
-        Some(if big {
-            u32::from_be_bytes(raw)
-        } else {
-            u32::from_le_bytes(raw)
-        })
+        Some(if big { u32::from_be_bytes(raw) } else { u32::from_le_bytes(raw) })
     };
     let mut cies = Vec::new();
     let mut fields = Vec::new();
@@ -352,21 +290,13 @@ pub fn fields(section: &[u8], word: usize, big: bool) -> Result<Vec<u64>> {
         let end = at
             .checked_add(size as usize + 4)
             .ok_or_else(|| bald_error::implementation::missing("EH record bounds overflow"))?;
-        let bytes = section
-            .get(at..end)
-            .ok_or_else(|| bald_error::implementation::missing("EH record exceeds section"))?;
-        let id = read(at + 4)
-            .ok_or_else(|| bald_error::implementation::missing("EH record lacks id"))?;
+        let bytes =
+            section.get(at..end).ok_or_else(|| bald_error::implementation::missing("EH record exceeds section"))?;
+        let id = read(at + 4).ok_or_else(|| bald_error::implementation::missing("EH record lacks id"))?;
         if id == 0 {
             let parsed = cie(bytes, word, big)?;
             if let Some(parsed) = &parsed {
-                fields.extend(
-                    parsed
-                        .record
-                        .fields
-                        .iter()
-                        .map(|&field| (at + field) as u64),
-                );
+                fields.extend(parsed.record.fields.iter().map(|&field| (at + field) as u64));
             }
             cies.push((at, parsed));
         } else {
@@ -376,12 +306,7 @@ pub fn fields(section: &[u8], word: usize, big: bool) -> Result<Vec<u64>> {
             if let Ok(index) = cies.binary_search_by_key(&parent, |row| row.0)
                 && let Some(parent) = &cies[index].1
             {
-                fields.extend(
-                    fde(bytes, parent, big)?
-                        .fields
-                        .iter()
-                        .map(|&field| (at + field) as u64),
-                );
+                fields.extend(fde(bytes, parent, big)?.fields.iter().map(|&field| (at + field) as u64));
             }
         }
         at = end;
@@ -394,12 +319,7 @@ mod tests {
     use super::{cie, fde, field};
     fn record(mut body: Vec<u8>, big: bool) -> Vec<u8> {
         let length = body.len() as u32;
-        let mut result = if big {
-            length.to_be_bytes()
-        } else {
-            length.to_le_bytes()
-        }
-        .to_vec();
+        let mut result = if big { length.to_be_bytes() } else { length.to_le_bytes() }.to_vec();
         result.append(&mut body);
         result
     }
@@ -443,19 +363,11 @@ mod tests {
                         ((at + 4) as u32).to_le_bytes()
                     });
                     let size = (input.len() - 4) as u32;
-                    input[..4].copy_from_slice(&if big {
-                        size.to_be_bytes()
-                    } else {
-                        size.to_le_bytes()
-                    });
+                    input[..4].copy_from_slice(&if big { size.to_be_bytes() } else { size.to_le_bytes() });
                     if explicit {
                         input.push(0);
                         let size = (input.len() - 4) as u32;
-                        input[..4].copy_from_slice(&if big {
-                            size.to_be_bytes()
-                        } else {
-                            size.to_le_bytes()
-                        });
+                        input[..4].copy_from_slice(&if big { size.to_be_bytes() } else { size.to_le_bytes() });
                     }
                     section.extend(input);
                     assert!(field(&section, at + 8, word, big).unwrap());
@@ -474,10 +386,7 @@ mod tests {
         let plan = cie(&old, 8, false).unwrap().unwrap();
         assert_eq!(&plan.record.bytes[9..13], b"zRS\0");
         assert_eq!(&plan.record.bytes[16..19], &[0x80, 1, 0x1c]);
-        assert_eq!(
-            &plan.record.bytes[plan.record.offset(old.len() - 2)..][..2],
-            &[0x0e, 8]
-        );
+        assert_eq!(&plan.record.bytes[plan.record.offset(old.len() - 2)..][..2], &[0x0e, 8]);
     }
     #[test]
     fn valid_overlong_augmentation_lengths_preserve_their_field_width() {
@@ -494,10 +403,7 @@ mod tests {
             prefix.extend_from_slice(&[0, 0x1c]);
             assert_eq!(&plan.record.bytes[16..16 + width + 1], prefix);
             assert!(plan.record.bytes.len() >= old.len());
-            assert_eq!(
-                &plan.record.bytes[plan.record.offset(old.len() - 2)..][..2],
-                &[0x0e, 8]
-            );
+            assert_eq!(&plan.record.bytes[plan.record.offset(old.len() - 2)..][..2], &[0x0e, 8]);
         }
     }
 

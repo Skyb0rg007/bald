@@ -60,21 +60,12 @@ pub(super) fn build(
         exports.len(),
         inputs.participating_naked.len(),
     ])?;
-    let undefined_tls =
-        |id: &GlobalId| bald_dso_selection_policy::unhashed_tls(&resolution.globals[id.index()]);
-    let unhashed_exports = if policy.shared || policy.lld {
-        0
-    } else {
-        exports.iter().filter(|id| undefined_tls(id)).count()
-    };
+    let undefined_tls = |id: &GlobalId| bald_dso_selection_policy::unhashed_tls(&resolution.globals[id.index()]);
+    let unhashed_exports =
+        if policy.shared || policy.lld { 0 } else { exports.iter().filter(|id| undefined_tls(id)).count() };
     let hashed = |id: &GlobalId| unhashed_exports == 0 || !undefined_tls(id);
     let canonical_dynsyms = canonical_imports.len() as u32;
-    let tls_exports = inputs
-        .exports
-        .iter()
-        .copied()
-        .filter(undefined_tls)
-        .take(unhashed_exports);
+    let tls_exports = inputs.exports.iter().copied().filter(undefined_tls).take(unhashed_exports);
     let mut order: Vec<GlobalId> = undefined_imports
         .iter()
         .copied()
@@ -91,11 +82,7 @@ pub(super) fn build(
         inputs.participating_naked
     };
     if policy.lld && !resolution.lld_symbol_ranks.is_empty() {
-        let start = if sysv_order {
-            0
-        } else {
-            undefined_imports.len()
-        };
+        let start = if sysv_order { 0 } else { undefined_imports.len() };
         // Dense insertion ranks permit a linear reorder even for huge export tables.
         let mut ranked = vec![None; resolution.lld_symbol_ranks.len()];
         let mut tail = Vec::new();
@@ -105,15 +92,12 @@ pub(super) fn build(
                 _ => tail.push(id),
             }
         }
-        for (destination, id) in order[start..]
-            .iter_mut()
-            .zip(ranked.into_iter().flatten().chain(tail))
-        {
+        for (destination, id) in order[start..].iter_mut().zip(ranked.into_iter().flatten().chain(tail)) {
             *destination = id;
         }
     }
-    let cached_hashes = bald_performance_policy::symbols::PRODUCTION
-        .cache_dynsym_hashes(inputs.copies.len(), exports.len());
+    let cached_hashes =
+        bald_performance_policy::symbols::PRODUCTION.cache_dynsym_hashes(inputs.copies.len(), exports.len());
     let mut symbols = BuiltSymbols {
         dynsyms: Vec::new(),
         hashes: Vec::new(),
@@ -130,11 +114,7 @@ pub(super) fn build(
             resolution,
             policy,
             inputs.explicit_versions,
-            if policy.lld {
-                0
-            } else {
-                exports.len() - unhashed_exports
-            },
+            if policy.lld { 0 } else { exports.len() - unhashed_exports },
             participating,
             order,
         )?;
@@ -161,35 +141,27 @@ fn build_large(
     order: Vec<GlobalId>,
 ) -> Result<()> {
     symbols.map.make_dense(resolution.globals.len());
-    let names: Vec<&[u8]> =
-        if (policy.shared || policy.export_dynamic) && explicit_versions.is_empty() {
-            let export_start = order.len() - export_count;
-            let (prefix, exports) = order.split_at(export_start);
-            prefix
-                .par_iter()
-                .map(|&global| split_symver(resolution.globals[global.index()].name).0)
-                .chain(exports.par_iter().map(|&global| {
-                    let name = resolution.globals[global.index()].name;
-                    debug_assert!(!name.contains(&b'@'));
-                    name
-                }))
-                .collect()
-        } else {
-            order
-                .par_iter()
-                .map(|&global| split_symver(resolution.globals[global.index()].name).0)
-                .collect()
-        };
+    let names: Vec<&[u8]> = if (policy.shared || policy.export_dynamic) && explicit_versions.is_empty() {
+        let export_start = order.len() - export_count;
+        let (prefix, exports) = order.split_at(export_start);
+        prefix
+            .par_iter()
+            .map(|&global| split_symver(resolution.globals[global.index()].name).0)
+            .chain(exports.par_iter().map(|&global| {
+                let name = resolution.globals[global.index()].name;
+                debug_assert!(!name.contains(&b'@'));
+                name
+            }))
+            .collect()
+    } else {
+        order.par_iter().map(|&global| split_symver(resolution.globals[global.index()].name).0).collect()
+    };
     crate::base::validate_dynstr_growth(
         symbols.dynstr.len(),
         names
             .iter()
             .map(|name| name.len())
-            .chain(participating.iter().map(|global| {
-                split_symver(resolution.globals[global.index()].name)
-                    .0
-                    .len()
-            })),
+            .chain(participating.iter().map(|global| split_symver(resolution.globals[global.index()].name).0.len())),
         "dynamic symbol",
     )?;
     let mut offsets = Vec::with_capacity(names.len());
@@ -205,37 +177,27 @@ fn build_large(
     const AHEAD: usize = 8;
     let mut hashes = UninitVec::<DynamicSymbolHash>::new(names.len());
     let hashes_out = hashes.writer();
-    names
-        .par_chunks(RUN)
-        .zip(offsets.par_chunks(RUN))
-        .enumerate()
-        .for_each(|(run, (names, offsets))| {
-            for (index, (&name, &offset)) in names.iter().zip(offsets).enumerate() {
-                if let Some(ahead) = names.get(index + AHEAD) {
-                    prefetch_read(*ahead);
-                }
-                // SAFETY: prefix sums give distinct reserved ranges; runs partition hash slots.
-                unsafe {
-                    let destination = (base as *mut u8).add(offset.index());
-                    std::ptr::copy_nonoverlapping(name.as_ptr(), destination, name.len());
-                    destination.add(name.len()).write(0);
-                    hashes_out.write(
-                        run * RUN + index,
-                        dynamic_symbol_hashes(name, policy.hash_style).into(),
-                    );
-                }
+    names.par_chunks(RUN).zip(offsets.par_chunks(RUN)).enumerate().for_each(|(run, (names, offsets))| {
+        for (index, (&name, &offset)) in names.iter().zip(offsets).enumerate() {
+            if let Some(ahead) = names.get(index + AHEAD) {
+                prefetch_read(*ahead);
             }
-        });
+            // SAFETY: prefix sums give distinct reserved ranges; runs partition hash slots.
+            unsafe {
+                let destination = (base as *mut u8).add(offset.index());
+                std::ptr::copy_nonoverlapping(name.as_ptr(), destination, name.len());
+                destination.add(name.len()).write(0);
+                hashes_out.write(run * RUN + index, dynamic_symbol_hashes(name, policy.hash_style).into());
+            }
+        }
+    });
     // SAFETY: every slot was written above.
     symbols.hashes = unsafe { hashes.assume_init() };
     // SAFETY: every byte of `start..next` was written above.
     unsafe { symbols.dynstr.set_len(next) };
     let first_index = symbols.dynsyms.len() as u32 + 1;
     for (index, &global) in order.iter().enumerate() {
-        symbols.map.insert(
-            global,
-            DynamicSymbolId::from_u32(first_index + index as u32),
-        );
+        symbols.map.insert(global, DynamicSymbolId::from_u32(first_index + index as u32));
     }
     symbols.dynsyms = order;
     symbols.name_offsets = offsets;
@@ -249,11 +211,7 @@ fn build_small(
 ) -> Result<()> {
     crate::base::validate_dynstr_growth(
         symbols.dynstr.len(),
-        order.iter().chain(participating).map(|global| {
-            split_symver(resolution.globals[global.index()].name)
-                .0
-                .len()
-        }),
+        order.iter().chain(participating).map(|global| split_symver(resolution.globals[global.index()].name).0.len()),
         "dynamic symbol",
     )?;
     symbols.dynsyms.reserve(order.len());
@@ -263,9 +221,7 @@ fn build_small(
         let index = symbols.dynsyms.len() as u32 + 1;
         symbols.map.insert(global, DynamicSymbolId::from_u32(index));
         symbols.dynsyms.push(global);
-        symbols
-            .name_offsets
-            .push(DynStringOffset::from_usize_unchecked(symbols.dynstr.len()));
+        symbols.name_offsets.push(DynStringOffset::from_usize_unchecked(symbols.dynstr.len()));
         let base = split_symver(resolution.globals[global.index()].name).0;
         symbols.dynstr.extend_from_slice(base);
         symbols.dynstr.push(0);
@@ -294,12 +250,8 @@ fn insert_participating(
         symbols.dynstr.extend_from_slice(name);
         symbols.dynstr.push(0);
     }
-    symbols
-        .dynsyms
-        .splice(insertion..insertion, participating.iter().copied());
-    symbols
-        .name_offsets
-        .splice(insertion..insertion, name_offsets);
+    symbols.dynsyms.splice(insertion..insertion, participating.iter().copied());
+    symbols.name_offsets.splice(insertion..insertion, name_offsets);
     if cached_hashes {
         symbols.hashes.splice(insertion..insertion, hashes);
     }
@@ -310,8 +262,6 @@ fn insert_participating(
         symbols.map.reserve(symbols.dynsyms.len());
     }
     for (index, &global) in symbols.dynsyms.iter().enumerate() {
-        symbols
-            .map
-            .insert(global, DynamicSymbolId::from_u32(index as u32 + 1));
+        symbols.map.insert(global, DynamicSymbolId::from_u32(index as u32 + 1));
     }
 }

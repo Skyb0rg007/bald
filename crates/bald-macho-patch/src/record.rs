@@ -4,18 +4,10 @@ use bald_macho_patch_snapshot::{image_uuid, path_beside};
 use std::path::{Path, PathBuf};
 
 /// Positions in the resolved input list, without retaining or cloning argv.
-pub fn direct_positions<'a>(
-    paths: &[PathBuf],
-    direct: impl Iterator<Item = &'a str>,
-) -> Vec<Option<usize>> {
-    let positions: rustc_hash::FxHashMap<_, _> = paths
-        .iter()
-        .enumerate()
-        .map(|(index, path)| (path.as_path(), index))
-        .collect();
-    direct
-        .map(|path| positions.get(Path::new(path)).copied())
-        .collect()
+pub fn direct_positions<'a>(paths: &[PathBuf], direct: impl Iterator<Item = &'a str>) -> Vec<Option<usize>> {
+    let positions: rustc_hash::FxHashMap<_, _> =
+        paths.iter().enumerate().map(|(index, path)| (path.as_path(), index)).collect();
+    direct.map(|path| positions.get(Path::new(path)).copied()).collect()
 }
 
 /// After a full link, record the snapshot a later link patches from. It
@@ -46,36 +38,25 @@ pub fn record_after_link<'link>(
                 }
                 let path = context.resolve(Path::new(&note.path));
                 std::fs::metadata(&path).is_ok_and(|metadata| {
-                    metadata.len() == note.size
-                        && bald_input_name::note_time(&metadata) == note.time
+                    metadata.len() == note.size && bald_input_name::note_time(&metadata) == note.time
                 }) || bald_input_cache_io::vanished(&path)
             })
         };
         // Build from the bytes read by this link, then check their original
         // identities before publication. One post-read check covers the
         // complete snapshot construction interval without a duplicate sweep.
-        let original: rustc_hash::FxHashMap<_, _> = notes
-            .iter()
-            .map(|note| (note.path.as_str(), note.data))
-            .collect();
-        let snapshot =
-            uuid.and_then(|uuid| snapshot(context, &inputs, &direct, &source, uuid, &original));
+        let original: rustc_hash::FxHashMap<_, _> = notes.iter().map(|note| (note.path.as_str(), note.data)).collect();
+        let snapshot = uuid.and_then(|uuid| snapshot(context, &inputs, &direct, &source, uuid, &original));
         // An incremental image's state, without which a later link cannot
         // re-place changed objects; a stale one names another UUID.
         let state = uuid.and_then(|uuid| bald_macho_incr_record::record(uuid, &source));
-        if !unchanged()
-            || uuid.is_none()
-            || read_head(&output).and_then(|head| image_uuid(&head)) != uuid
-        {
+        if !unchanged() || uuid.is_none() || read_head(&output).and_then(|head| image_uuid(&head)) != uuid {
             let _ = std::fs::remove_file(&snapshot_path);
             let _ = std::fs::remove_file(&state_path);
             bald_output_retain::forget(cache);
             return;
         }
-        if snapshot
-            .and_then(|snapshot| snapshot.save(&snapshot_path))
-            .is_none()
-        {
+        if snapshot.and_then(|snapshot| snapshot.save(&snapshot_path)).is_none() {
             let _ = std::fs::remove_file(&snapshot_path);
         }
         let saved = state.and_then(|state| state.save(&state_path));
@@ -106,71 +87,41 @@ fn snapshot<'link>(
     // they were not among the driver's explicit input paths.
     let mut archives: Vec<_> = original
         .iter()
-        .filter(|(_, data)| {
-            data.starts_with(bald_ar::ARCHIVE_MAGIC) || data.starts_with(bald_ar::THIN_MAGIC)
-        })
+        .filter(|(_, data)| data.starts_with(bald_ar::ARCHIVE_MAGIC) || data.starts_with(bald_ar::THIN_MAGIC))
         .map(|(&name, _)| Path::new(name))
         .collect();
     archives.sort_unstable();
-    for path in inputs
-        .iter()
-        .map(PathBuf::as_path)
-        .chain(archives)
-        .filter(|path| seen.insert(*path))
-    {
+    for path in inputs.iter().map(PathBuf::as_path).chain(archives).filter(|path| seen.insert(*path)) {
         let data = *original.get(path.to_str()?)?;
         if let Some(file) = input_bytes(context, path, data) {
             files.push(file);
         }
     }
-    let positions: rustc_hash::FxHashMap<_, _> = files
-        .iter()
-        .enumerate()
-        .map(|(index, file)| (file.path.as_str(), index))
-        .collect();
+    let positions: rustc_hash::FxHashMap<_, _> =
+        files.iter().enumerate().map(|(index, file)| (file.path.as_str(), index)).collect();
     let direct_files = direct
         .iter()
         .map(|position| Some(positions.get(inputs.get((*position)?)?.to_str()?).copied()))
         .collect::<Option<Vec<_>>>()?;
-    Some(record(
-        uuid,
-        context.cache_recorder().next_generation(),
-        direct_files,
-        &files,
-        source,
-    ))
+    Some(record(uuid, context.cache_recorder().next_generation(), direct_files, &files, source))
 }
 
 /// Parse original loose-object or archive bytes without reopening the path.
-fn input_bytes<'link>(
-    context: &InputContext<'link>,
-    path: &Path,
-    data: &'link [u8],
-) -> Option<InputFile<'link>> {
+fn input_bytes<'link>(context: &InputContext<'link>, path: &Path, data: &'link [u8]) -> Option<InputFile<'link>> {
     let name = path.to_str()?;
     if data.starts_with(&bald_macho_types::MH_MAGIC_64.to_le_bytes()) {
-        return Some(InputFile {
-            path: name.to_owned(),
-            data,
-            members: None,
-        });
+        return Some(InputFile { path: name.to_owned(), data, members: None });
     }
     let thin = data.starts_with(bald_ar::THIN_MAGIC);
     if !thin && !data.starts_with(bald_ar::ARCHIVE_MAGIC) {
         return None;
     }
     let name = context.storage().retain(name.to_owned()).as_str();
-    let members =
-        bald_input_archive::parse_archive_at_path(context, name, path, data, thin).ok()?;
+    let members = bald_input_archive::parse_archive_at_path(context, name, path, data, thin).ok()?;
     Some(InputFile {
         path: name.to_owned(),
         data,
-        members: Some(
-            members
-                .into_iter()
-                .map(|member| (member.name, member.data))
-                .collect(),
-        ),
+        members: Some(members.into_iter().map(|member| (member.name, member.data)).collect()),
     })
 }
 
@@ -178,11 +129,7 @@ fn input_bytes<'link>(
 pub(crate) fn read_head(output: &Path) -> Option<Vec<u8>> {
     use std::io::Read as _;
     let mut head = Vec::new();
-    std::fs::File::open(output)
-        .ok()?
-        .take(64 << 10)
-        .read_to_end(&mut head)
-        .ok()?;
+    std::fs::File::open(output).ok()?.take(64 << 10).read_to_end(&mut head).ok()?;
     Some(head)
 }
 

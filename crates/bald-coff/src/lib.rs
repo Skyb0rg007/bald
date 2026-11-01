@@ -4,9 +4,9 @@ use anyhow::{Context, Result, bail};
 use bald_binary_read::FixedRecord;
 use bald_coff_types::{
     FileHeader, IMAGE_FILE_MACHINE_AMD64, IMAGE_FILE_MACHINE_ARM64, IMAGE_FILE_MACHINE_I386,
-    IMAGE_FILE_MACHINE_UNKNOWN, IMAGE_SCN_CNT_UNINITIALIZED_DATA, IMAGE_SCN_LNK_REMOVE,
-    IMAGE_SYM_CLASS_EXTERNAL, IMAGE_SYM_CLASS_WEAK_EXTERNAL, ObjectHeader, Reloc, RelocationTable,
-    RelocationTableError, SYMBOL_SIZE, SectionHeader, Symbol, SymbolId, SymbolRecord,
+    IMAGE_FILE_MACHINE_UNKNOWN, IMAGE_SCN_CNT_UNINITIALIZED_DATA, IMAGE_SCN_LNK_REMOVE, IMAGE_SYM_CLASS_EXTERNAL,
+    IMAGE_SYM_CLASS_WEAK_EXTERNAL, ObjectHeader, Reloc, RelocationTable, RelocationTableError, SYMBOL_SIZE,
+    SectionHeader, Symbol, SymbolId, SymbolRecord,
 };
 use bald_error::implementation::integer_context as int_context;
 use bald_error::{ErrorKind, ResultExt as _};
@@ -75,8 +75,8 @@ impl<'a> CoffObject<'a> {
                 20,
             )
         } else {
-            let h: FileHeader = bald_binary_read::pod(data, 0)
-                .with_context(|| format!("{name}: too small for a COFF header"))?;
+            let h: FileHeader =
+                bald_binary_read::pod(data, 0).with_context(|| format!("{name}: too small for a COFF header"))?;
             let off = 20usize
                 .checked_add(h.size_of_optional_header as usize)
                 .context("COFF section-header offset overflow")?;
@@ -84,15 +84,9 @@ impl<'a> CoffObject<'a> {
         };
         if !matches!(
             header.machine,
-            IMAGE_FILE_MACHINE_UNKNOWN
-                | IMAGE_FILE_MACHINE_AMD64
-                | IMAGE_FILE_MACHINE_ARM64
-                | IMAGE_FILE_MACHINE_I386
+            IMAGE_FILE_MACHINE_UNKNOWN | IMAGE_FILE_MACHINE_AMD64 | IMAGE_FILE_MACHINE_ARM64 | IMAGE_FILE_MACHINE_I386
         ) {
-            return Err(bald_error::unsupported(format!(
-                "{name}: unsupported COFF machine {:#06x}",
-                header.machine
-            )));
+            return Err(bald_error::unsupported(format!("{name}: unsupported COFF machine {:#06x}", header.machine)));
         }
         // Section headers follow the (optional-header-less for objects) file
         // header immediately.
@@ -100,36 +94,23 @@ impl<'a> CoffObject<'a> {
         let Some(section_headers_end) =
             bald_binary_read::array_end(data, sec_off, nsec, std::mem::size_of::<SectionHeader>())
         else {
-            bail!(
-                "{name}: {} section headers at {sec_off:#x} exceed the {:#x}-byte object",
-                nsec,
-                data.len()
-            );
+            bail!("{name}: {} section headers at {sec_off:#x} exceed the {:#x}-byte object", nsec, data.len());
         };
         let mut sections = Vec::with_capacity(nsec);
         let mut relocations = Vec::with_capacity(nsec);
         for i in 0..nsec {
             let o = sec_off + i * 40;
-            let sh: SectionHeader = bald_binary_read::pod(data, o)
-                .with_context(|| format!("{name}: truncated section header {i}"))?;
+            let sh: SectionHeader =
+                bald_binary_read::pod(data, o).with_context(|| format!("{name}: truncated section header {i}"))?;
             // A section that claims raw data must have it in the file: layout
             // reserves size_of_raw_data whether the bytes exist or not.
             // Uninitialized (.bss-style) sections store nothing.
-            if sh.characteristics & IMAGE_SCN_CNT_UNINITIALIZED_DATA == 0
-                && sh.size_of_raw_data != 0
-            {
+            if sh.characteristics & IMAGE_SCN_CNT_UNINITIALIZED_DATA == 0 && sh.size_of_raw_data != 0 {
                 if sh.pointer_to_raw_data == 0 {
-                    bail!(
-                        "{name}: initialized section {i} has {} bytes but no raw-data pointer",
-                        sh.size_of_raw_data
-                    );
+                    bail!("{name}: initialized section {i} has {} bytes but no raw-data pointer", sh.size_of_raw_data);
                 }
-                if bald_binary_read::range_end(
-                    data,
-                    sh.pointer_to_raw_data as usize,
-                    sh.size_of_raw_data as usize,
-                )
-                .is_none()
+                if bald_binary_read::range_end(data, sh.pointer_to_raw_data as usize, sh.size_of_raw_data as usize)
+                    .is_none()
                 {
                     bail!(
                         "{name}: section {i} claims {} bytes of raw data at {:#x}, past the {:#x}-byte object",
@@ -177,28 +158,21 @@ impl<'a> CoffObject<'a> {
             bail!("{name}: invalid COFF symbol-table offset {symtab:#x}");
         }
         let Some(symbol_end) = bald_binary_read::array_end(data, symtab, nsym, symbol_size) else {
-            bail!(
-                "{name}: symbol table is out of bounds in the {:#x}-byte object",
-                data.len()
-            );
+            bail!("{name}: symbol table is out of bounds in the {:#x}-byte object", data.len());
         };
         let symbol_records = &data[symtab..symbol_end];
         let string_table_off = symbol_end;
         let has_long_section_name = sections.iter().any(|section| section.name[0] == b'/');
         let string_table_end = if nsym != 0 || symtab != 0 || has_long_section_name {
             let size = bald_binary_read::read_u32_le(data, string_table_off)
-                .with_context(|| format!("{name}: missing COFF string-table header"))?
-                as usize;
+                .with_context(|| format!("{name}: missing COFF string-table header"))? as usize;
             // cvtres emits zero for an empty string table. Long-name offsets
             // are still validated against the resulting empty range below.
             if size != 0 && size < 4 {
                 bail!("{name}: invalid COFF string-table size {size}");
             }
             let Some(end) = bald_binary_read::range_end(data, string_table_off, size) else {
-                bail!(
-                    "{name}: string table is out of bounds in the {:#x}-byte object",
-                    data.len()
-                );
+                bail!("{name}: string table is out of bounds in the {:#x}-byte object", data.len());
             };
             end
         } else {
@@ -206,8 +180,7 @@ impl<'a> CoffObject<'a> {
         };
         let last_string_nul = if string_table_end > string_table_off {
             let payload_start = string_table_off + 4;
-            memchr::memrchr(0, &data[payload_start..string_table_end])
-                .map(|relative| payload_start + relative)
+            memchr::memrchr(0, &data[payload_start..string_table_end]).map(|relative| payload_start + relative)
         } else {
             None
         };
@@ -216,8 +189,7 @@ impl<'a> CoffObject<'a> {
         let mut i = 0;
         while i < nsym {
             let mut sym = if bigobj {
-                let r = FixedRecord::<20>::at(symbol_records, i * symbol_size)
-                    .context("truncated bigobj symbol")?;
+                let r = FixedRecord::<20>::at(symbol_records, i * symbol_size).context("truncated bigobj symbol")?;
                 let mut name_raw = [0; 8];
                 name_raw.copy_from_slice(&r.bytes()[..8]);
                 Symbol {
@@ -231,21 +203,15 @@ impl<'a> CoffObject<'a> {
                 }
             } else {
                 SymbolRecord(
-                    FixedRecord::<SYMBOL_SIZE>::at(symbol_records, i * symbol_size)
-                        .context("truncated COFF symbol")?,
+                    FixedRecord::<SYMBOL_SIZE>::at(symbol_records, i * symbol_size).context("truncated COFF symbol")?,
                 )
                 .decode()
             };
             let naux = sym.aux_count as usize;
             if sym.section_number > 0 && sym.section_number as usize > nsec {
-                bail!(
-                    "{name}: symbol {i} names section {} but the object has {nsec}",
-                    sym.section_number
-                );
+                bail!("{name}: symbol {i} names section {} but the object has {nsec}", sym.section_number);
             }
-            let next = i
-                .checked_add(1 + naux)
-                .context("COFF auxiliary-symbol count overflow")?;
+            let next = i.checked_add(1 + naux).context("COFF auxiliary-symbol count overflow")?;
             if next > nsym {
                 bail!(
                     "{name}: symbol {i} has {naux} auxiliary records but only {} symbol-table slots remain",
@@ -285,28 +251,16 @@ impl<'a> CoffObject<'a> {
         for (i, section) in sections.iter().enumerate() {
             // `start == usize::MAX` marks a name inline in the header.
             let (section_name, cached) = if section.name[0] != b'/' {
-                let end = section
-                    .name
-                    .iter()
-                    .position(|&byte| byte == 0)
-                    .unwrap_or(section.name.len());
-                let cached = SectionName {
-                    start: usize::MAX,
-                    end,
-                };
+                let end = section.name.iter().position(|&byte| byte == 0).unwrap_or(section.name.len());
+                let cached = SectionName { start: usize::MAX, end };
                 (&section.name[..end], cached)
             } else {
                 let digits = &section.name[1..];
-                let end = digits
-                    .iter()
-                    .position(|&byte| byte == 0)
-                    .unwrap_or(digits.len());
-                let text = std::str::from_utf8(&digits[..end]).with_context(|| {
-                    format!("{name}: section {i} has a non-ASCII long-name offset")
-                })?;
-                let offset = long_name_offset(text).with_context(|| {
-                    format!("{name}: section {i} has invalid long-name offset `{text}`")
-                })?;
+                let end = digits.iter().position(|&byte| byte == 0).unwrap_or(digits.len());
+                let text = std::str::from_utf8(&digits[..end])
+                    .with_context(|| format!("{name}: section {i} has a non-ASCII long-name offset"))?;
+                let offset = long_name_offset(text)
+                    .with_context(|| format!("{name}: section {i} has invalid long-name offset `{text}`"))?;
                 validate_string_offset(
                     &name,
                     string_table_off,
@@ -319,10 +273,7 @@ impl<'a> CoffObject<'a> {
                 let start = string_table_off + offset;
                 let string = &data[start..string_table_end];
                 let end = memchr::memchr(0, string).expect("validated COFF section name");
-                let cached = SectionName {
-                    start,
-                    end: start + end,
-                };
+                let cached = SectionName { start, end: start + end };
                 (&string[..end], cached)
             };
             if section_name == b".drectve" {
@@ -333,8 +284,7 @@ impl<'a> CoffObject<'a> {
             droppable_sections.push(if section_is_droppable(section, section_name) {
                 // DWARF, which an image keeps only when asked (`keep_dwarf`).
                 1 + u8::from(
-                    section_name.starts_with(b".debug_")
-                        && section.characteristics & IMAGE_SCN_LNK_REMOVE == 0,
+                    section_name.starts_with(b".debug_") && section.characteristics & IMAGE_SCN_LNK_REMOVE == 0,
                 )
             } else {
                 0
@@ -365,8 +315,7 @@ impl<'a> CoffObject<'a> {
     pub fn symbol_name<'s>(&'s self, sym: &'s Symbol) -> &'s [u8] {
         let raw = &sym.name_raw;
         if let Some(off) = sym.long_name_offset() {
-            &self.data
-                [self.string_table_off + off..self.string_table_off + off + sym.name_len as usize]
+            &self.data[self.string_table_off + off..self.string_table_off + off + sym.name_len as usize]
         } else {
             &raw[..sym.name_len as usize]
         }
@@ -388,9 +337,7 @@ impl<'a> CoffObject<'a> {
             return None;
         }
         let aux = self.first_aux_record(index.index())?;
-        Some(SymbolId::from_u32(u32::from_le_bytes([
-            aux[0], aux[1], aux[2], aux[3],
-        ])))
+        Some(SymbolId::from_u32(u32::from_le_bytes([aux[0], aux[1], aux[2], aux[3]])))
     }
     #[inline(always)]
     pub fn weak_external(&self, index: SymbolId) -> Option<(SymbolId, u32)> {
@@ -415,8 +362,7 @@ impl<'a> CoffObject<'a> {
             return None;
         }
         let start = index.checked_add(1)?.checked_mul(self.symbol_size)?;
-        self.symbol_records
-            .get(start..start.checked_add(self.symbol_size)?)
+        self.symbol_records.get(start..start.checked_add(self.symbol_size)?)
     }
     pub fn defined_external_count(&self) -> usize {
         self.defined_external_count
@@ -440,11 +386,7 @@ impl<'a> CoffObject<'a> {
     #[inline]
     pub fn section_name_at(&self, index: usize) -> &[u8] {
         let name = self.section_names[index];
-        if name.start == usize::MAX {
-            &self.sections[index].name[..name.end]
-        } else {
-            &self.data[name.start..name.end]
-        }
+        if name.start == usize::MAX { &self.sections[index].name[..name.end] } else { &self.data[name.start..name.end] }
     }
     #[inline]
     pub fn is_droppable_section(&self, index: usize) -> bool {
@@ -479,20 +421,15 @@ impl<'a> CoffObject<'a> {
 
     /// COFF linker options in input order, with Windows quoting undone.
     pub fn directives(&self) -> impl ExactSizeIterator<Item = (&[u8], Option<&[u8]>)> + '_ {
-        (self.directives.iter())
-            .map(|directive| (&*directive.value.0, directive.value.1.as_deref()))
+        (self.directives.iter()).map(|directive| (&*directive.value.0, directive.value.1.as_deref()))
     }
 
     pub fn directive_sources(&self) -> impl Iterator<Item = &Directive<'a>> {
         self.directives.iter()
     }
     pub fn raw_directives(&self) -> impl Iterator<Item = &[u8]> {
-        self.raw_directives.iter(
-            self.sections
-                .iter()
-                .filter(|s| self.section_name(s) == b".drectve")
-                .map(|s| self.section_data(s)),
-        )
+        self.raw_directives
+            .iter(self.sections.iter().filter(|s| self.section_name(s) == b".drectve").map(|s| self.section_data(s)))
     }
     /// Windows exports remain supported under GNU links; native GNU exports
     /// use their DEF grammar and are processed after archive extraction.
@@ -507,9 +444,7 @@ impl<'a> CoffObject<'a> {
 
     /// Values of one MSVC linker option embedded in `.drectve` sections.
     pub fn directive_values<'s>(&'s self, option: &'s [u8]) -> impl Iterator<Item = &'s [u8]> + 's {
-        self.directives().filter_map(move |(name, value)| {
-            name.eq_ignore_ascii_case(option).then_some(value).flatten()
-        })
+        self.directives().filter_map(move |(name, value)| name.eq_ignore_ascii_case(option).then_some(value).flatten())
     }
 
     /// Iterate a section's already-validated relocation records without
@@ -523,10 +458,7 @@ impl<'a> CoffObject<'a> {
 /// IMAGE_SCN_LNK_INFO alone keeps a section, as lld-link and GNU ld do.
 fn section_is_droppable(section: &SectionHeader, name: &[u8]) -> bool {
     section.characteristics & IMAGE_SCN_LNK_REMOVE != 0
-        || matches!(
-            name,
-            b".gfids$y" | b".giats$y" | b".gljmp$y" | b".gehcont$y" | b".sxdata"
-        )
+        || matches!(name, b".gfids$y" | b".giats$y" | b".gljmp$y" | b".gehcont$y" | b".sxdata")
         || name == b".llvm_addrsig"
         || name == b".llvm.call-graph-profile"
         || name == b".debug"
@@ -536,26 +468,18 @@ fn section_is_droppable(section: &SectionHeader, name: &[u8]) -> bool {
 }
 
 fn section_bytes<'a>(data: &'a [u8], section: &SectionHeader) -> &'a [u8] {
-    if section.characteristics & IMAGE_SCN_CNT_UNINITIALIZED_DATA != 0
-        || section.pointer_to_raw_data == 0
-    {
+    if section.characteristics & IMAGE_SCN_CNT_UNINITIALIZED_DATA != 0 || section.pointer_to_raw_data == 0 {
         return &[];
     }
-    bald_binary_read::slice(
-        data,
-        section.pointer_to_raw_data as usize,
-        section.size_of_raw_data as usize,
-    )
-    .unwrap_or(&[])
+    bald_binary_read::slice(data, section.pointer_to_raw_data as usize, section.size_of_raw_data as usize)
+        .unwrap_or(&[])
 }
 
 /// Parse the global `/ALTERNATENAME:from=to` map from live COFF objects.
 /// Identical repetitions are harmless (common headers emit them in many
 /// translation units), while two different fallbacks for one name are a link
 /// error regardless of whether that name is ultimately referenced.
-pub fn alternate_names<'a>(
-    objects: impl IntoIterator<Item = &'a CoffObject<'a>>,
-) -> Result<Vec<(&'a [u8], &'a [u8])>> {
+pub fn alternate_names<'a>(objects: impl IntoIterator<Item = &'a CoffObject<'a>>) -> Result<Vec<(&'a [u8], &'a [u8])>> {
     let mut mappings = Vec::new();
     let mut by_source: HashMap<&[u8], &[u8]> = HashMap::new();
     for object in objects {
@@ -590,9 +514,7 @@ pub fn validate_fail_if_mismatch(objects: &[CoffObject<'_>]) -> Result<()> {
         for argument in object.directive_values(b"failifmismatch") {
             let (key, value) = key_value(object, "/FAILIFMISMATCH", argument)?;
             // Command-line options arrive as the "<command line>" object.
-            let name = Some(&*object.name)
-                .filter(|n| *n != "<command line>")
-                .unwrap_or("cmd-line");
+            let name = Some(&*object.name).filter(|n| *n != "<command line>").unwrap_or("cmd-line");
             if let Some((previous, source)) = required.get(key) {
                 if previous != value {
                     bail!(
@@ -611,20 +533,10 @@ pub fn validate_fail_if_mismatch(objects: &[CoffObject<'_>]) -> Result<()> {
 }
 
 /// Split a directive's `key=value` argument; both halves must be non-empty.
-fn key_value<'v>(
-    object: &CoffObject<'_>,
-    option: &str,
-    argument: &'v [u8],
-) -> Result<(&'v [u8], &'v [u8])> {
+fn key_value<'v>(object: &CoffObject<'_>, option: &str, argument: &'v [u8]) -> Result<(&'v [u8], &'v [u8])> {
     match argument.iter().position(|&byte| byte == b'=') {
-        Some(equal) if equal != 0 && equal + 1 != argument.len() => {
-            Ok((&argument[..equal], &argument[equal + 1..]))
-        }
-        _ => bail!(
-            "{}: {option} has invalid argument `{}`",
-            object.name,
-            String::from_utf8_lossy(argument)
-        ),
+        Some(equal) if equal != 0 && equal + 1 != argument.len() => Ok((&argument[..equal], &argument[equal + 1..])),
+        _ => bail!("{}: {option} has invalid argument `{}`", object.name, String::from_utf8_lossy(argument)),
     }
 }
 
@@ -640,9 +552,7 @@ fn validate_string_offset(
     if offset < 4 {
         bail!("{object}: {kind} {index} has invalid string-table offset {offset}");
     }
-    let start = table_start
-        .checked_add(offset)
-        .context("COFF string offset overflow")?;
+    let start = table_start.checked_add(offset).context("COFF string offset overflow")?;
     if start > table_end {
         bail!("{object}: {kind} {index} string-table offset {offset} is out of bounds");
     }
@@ -683,8 +593,7 @@ mod tests {
         Archive, IMPORT_NAME_EXPORTAS, IMPORT_NAME_UNDECORATE, IMPORT_TYPE_CODE, parse_short_import,
     };
     use bald_coff_types::{
-        IMAGE_COMDAT_SELECT_ANY, IMAGE_SCN_CNT_INITIALIZED_DATA, IMAGE_SCN_MEM_READ,
-        IMAGE_SYM_CLASS_STATIC,
+        IMAGE_COMDAT_SELECT_ANY, IMAGE_SCN_CNT_INITIALIZED_DATA, IMAGE_SCN_MEM_READ, IMAGE_SYM_CLASS_STATIC,
     };
 
     fn put16(bytes: &mut [u8], offset: usize, value: u16) {
@@ -739,8 +648,7 @@ mod tests {
         put16(&mut bytes, 4, 2);
         put16(&mut bytes, 6, IMAGE_FILE_MACHINE_AMD64);
         bytes[12..28].copy_from_slice(&[
-            0xc7, 0xa1, 0xba, 0xd1, 0xee, 0xba, 0xa9, 0x4b, 0xaf, 0x20, 0xfa, 0xf6, 0x6a, 0xa4,
-            0xdc, 0xb8,
+            0xc7, 0xa1, 0xba, 0xd1, 0xee, 0xba, 0xa9, 0x4b, 0xaf, 0x20, 0xfa, 0xf6, 0x6a, 0xa4, 0xdc, 0xb8,
         ]);
         put32(&mut bytes, 44, nsec as u32);
         put32(&mut bytes, 48, symtab as u32);
@@ -764,20 +672,11 @@ mod tests {
         assert_eq!(object.header.number_of_sections, 70000);
         assert_eq!(object.symbols[2].section_number, 70000);
         assert_eq!(object.first_aux_record(0).unwrap().len(), 20);
-        assert_eq!(
-            object.weak_fallback_index(SymbolId::from_u32(3)),
-            Some(SymbolId::from_u32(2))
-        );
-        assert_eq!(
-            object.symbol_name_at(SymbolId::from_u32(2)),
-            &long[..long.len() - 1]
-        );
+        assert_eq!(object.weak_fallback_index(SymbolId::from_u32(3)), Some(SymbolId::from_u32(2)));
+        assert_eq!(object.symbol_name_at(SymbolId::from_u32(2)), &long[..long.len() - 1]);
         assert_eq!(object.symbol_name_at(SymbolId::from_u32(3)), b"weak");
         let archive = archive_member("big.obj/", &bytes, bytes.len());
-        assert!(matches!(
-            Archive::parse(&archive).unwrap().members[0].1,
-            bald_coff_archive::Member::Coff(_)
-        ));
+        assert!(matches!(Archive::parse(&archive).unwrap().members[0].1, bald_coff_archive::Member::Coff(_)));
         for end in [28, 55, symtab, symtab + 99] {
             assert!(CoffObject::parse("truncated", &bytes[..end]).is_err());
         }
@@ -795,10 +694,7 @@ mod tests {
             put32(&mut bytes, 60, names.len() as u32);
             let object = CoffObject::parse("long.obj", &bytes).unwrap();
             assert_eq!(object.section_name_at(0), b".text$a_long_name");
-            assert_eq!(
-                object.section_name(&object.sections[0]),
-                b".text$a_long_name"
-            );
+            assert_eq!(object.section_name(&object.sections[0]), b".text$a_long_name");
         }
     }
 
@@ -807,10 +703,7 @@ mod tests {
         let mut bytes = object(60, 1, 0, 0);
         put32(&mut bytes, 20 + 24, 60);
         put16(&mut bytes, 20 + 32, 1);
-        let error = CoffObject::parse("bad.obj", &bytes)
-            .err()
-            .unwrap()
-            .to_string();
+        let error = CoffObject::parse("bad.obj", &bytes).err().unwrap().to_string();
         assert!(error.contains("relocation table"), "{error}");
     }
 
@@ -819,10 +712,7 @@ mod tests {
         let mut bytes = object(60, 1, 0, 0);
         put32(&mut bytes, 20 + 16, 4);
         put32(&mut bytes, 20 + 36, IMAGE_SCN_CNT_INITIALIZED_DATA);
-        let error = CoffObject::parse("bad.obj", &bytes)
-            .err()
-            .unwrap()
-            .to_string();
+        let error = CoffObject::parse("bad.obj", &bytes).err().unwrap().to_string();
         assert!(error.contains("no raw-data pointer"), "{error}");
     }
 
@@ -832,10 +722,7 @@ mod tests {
         bytes[20] = b'x';
         bytes[20 + 17] = 1;
         put32(&mut bytes, 38, 4);
-        let error = CoffObject::parse("bad.obj", &bytes)
-            .err()
-            .unwrap()
-            .to_string();
+        let error = CoffObject::parse("bad.obj", &bytes).err().unwrap().to_string();
         assert!(error.contains("auxiliary records"), "{error}");
     }
 
@@ -846,10 +733,7 @@ mod tests {
         CoffObject::parse("resource.obj", &bytes).unwrap();
         bytes[20] = 0;
         put32(&mut bytes, 24, 4);
-        let error = CoffObject::parse("bad.obj", &bytes)
-            .err()
-            .unwrap()
-            .to_string();
+        let error = CoffObject::parse("bad.obj", &bytes).err().unwrap().to_string();
         assert!(error.contains("string-table offset"), "{error}");
     }
 
@@ -872,10 +756,7 @@ mod tests {
                 })
                 .collect::<Vec<_>>()
         };
-        assert_eq!(
-            names,
-            [b"inline".as_slice(), b"eightchr", &long[..long.len() - 1]]
-        );
+        assert_eq!(names, [b"inline".as_slice(), b"eightchr", &long[..long.len() - 1]]);
     }
 
     #[test]
@@ -883,10 +764,7 @@ mod tests {
         let mut bytes = object(42, 0, 20, 1);
         put32(&mut bytes, 20 + 4, 99);
         put32(&mut bytes, 38, 4);
-        let error = CoffObject::parse("bad.obj", &bytes)
-            .err()
-            .unwrap()
-            .to_string();
+        let error = CoffObject::parse("bad.obj", &bytes).err().unwrap().to_string();
         assert!(error.contains("string-table offset"), "{error}");
     }
 
@@ -896,10 +774,7 @@ mod tests {
         put32(&mut bytes, 20 + 4, 6);
         put32(&mut bytes, 38, 7);
         bytes[42..45].copy_from_slice(b"a\0x");
-        let error = CoffObject::parse("bad.obj", &bytes)
-            .err()
-            .unwrap()
-            .to_string();
+        let error = CoffObject::parse("bad.obj", &bytes).err().unwrap().to_string();
         assert!(error.contains("not NUL-terminated"), "{error}");
     }
 
@@ -910,25 +785,13 @@ mod tests {
         bytes[20..28].copy_from_slice(b".drectve");
         put32(&mut bytes, 20 + 16, options.len() as u32);
         put32(&mut bytes, 20 + 20, 60);
-        put32(
-            &mut bytes,
-            20 + 36,
-            IMAGE_SCN_CNT_INITIALIZED_DATA | IMAGE_SCN_MEM_READ,
-        );
+        put32(&mut bytes, 20 + 36, IMAGE_SCN_CNT_INITIALIZED_DATA | IMAGE_SCN_MEM_READ);
         bytes[60..].copy_from_slice(options);
 
         let object = CoffObject::parse("directives.obj", &bytes).unwrap();
         assert_eq!(object.directives().len(), 2);
-        assert_eq!(
-            object.directive_values(b"include").collect::<Vec<_>>(),
-            [b"anchor".as_slice()]
-        );
-        assert_eq!(
-            object
-                .directive_values(b"failifmismatch")
-                .collect::<Vec<_>>(),
-            [b"kind=a value".as_slice()]
-        );
+        assert_eq!(object.directive_values(b"include").collect::<Vec<_>>(), [b"anchor".as_slice()]);
+        assert_eq!(object.directive_values(b"failifmismatch").collect::<Vec<_>>(), [b"kind=a value".as_slice()]);
     }
 
     #[test]
@@ -952,19 +815,10 @@ mod tests {
     #[test]
     fn derives_and_reads_short_import_export_names() {
         let undecorated = short_import(IMPORT_NAME_UNDECORATE, b"_decorated@16\0fixture.dll\0");
-        assert_eq!(
-            parse_short_import(&undecorated).unwrap().import_name,
-            "decorated"
-        );
+        assert_eq!(parse_short_import(&undecorated).unwrap().import_name, "decorated");
 
-        let export_as = short_import(
-            IMPORT_NAME_EXPORTAS,
-            b"public_symbol\0fixture.dll\0actual_export\0",
-        );
-        assert_eq!(
-            parse_short_import(&export_as).unwrap().import_name,
-            "actual_export"
-        );
+        let export_as = short_import(IMPORT_NAME_EXPORTAS, b"public_symbol\0fixture.dll\0actual_export\0");
+        assert_eq!(parse_short_import(&export_as).unwrap().import_name, "actual_export");
     }
 
     #[test]
@@ -973,9 +827,6 @@ mod tests {
         put16(&mut anonymous, 4, 1);
         let archive = archive_member("gl.obj/", &anonymous, anonymous.len());
         let parsed = Archive::parse(&archive).unwrap();
-        assert!(matches!(
-            parsed.members[0].1,
-            bald_coff_archive::Member::Coff(_)
-        ));
+        assert!(matches!(parsed.members[0].1, bald_coff_archive::Member::Coff(_)));
     }
 }

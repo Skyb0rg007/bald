@@ -11,10 +11,7 @@ pub fn parse<'a>(opts: &Options, name: String, bytes: &'a [u8]) -> Result<Object
 
 pub fn parsed(opts: &Options, object: &Object<'_>) {
     if opts.trace_symbols.is_empty() {
-        if opts.trace
-            && !object.name.starts_with("<linker-")
-            && !object.name.starts_with("<LTO object ")
-        {
+        if opts.trace && !object.name.starts_with("<linker-") && !object.name.starts_with("<LTO object ") {
             opts.trace_line(member(&object.name).into_owned());
         }
         return;
@@ -40,11 +37,7 @@ pub fn parsed(opts: &Options, object: &Object<'_>) {
             opts.trace_line(format!(
                 "{}: {} {}",
                 member(&object.name),
-                if symbol.undefined() {
-                    "reference to"
-                } else {
-                    "definition of"
-                },
+                if symbol.undefined() { "reference to" } else { "definition of" },
                 symbol.name
             ));
         }
@@ -59,11 +52,7 @@ fn parsed_single(opts: &Options, object: &Object<'_>, name: &str) {
             opts.trace_line(format!(
                 "{}: {} {}",
                 member(&object.name),
-                if symbol.undefined() {
-                    "reference to"
-                } else {
-                    "definition of"
-                },
+                if symbol.undefined() { "reference to" } else { "definition of" },
                 symbol.name
             ));
         }
@@ -74,12 +63,8 @@ pub fn extracted(opts: &Options, rows: &[(String, String, String)]) -> Result<()
     if let Some(path) = &opts.why_extract {
         let mut text = String::from("reference\textracted\tsymbol\n");
         for (reference, extracted, symbol) in rows {
-            let sources =
-                [reference, extracted].map(|source| bald_input_archive::display_name_parts(source));
-            let size = sources
-                .iter()
-                .map(|(prefix, suffix)| prefix.len() + suffix.len() + 1)
-                .sum::<usize>()
+            let sources = [reference, extracted].map(|source| bald_input_archive::display_name_parts(source));
+            let size = sources.iter().map(|(prefix, suffix)| prefix.len() + suffix.len() + 1).sum::<usize>()
                 + symbol.len()
                 + 1;
             text.reserve(size);
@@ -142,10 +127,7 @@ impl<'a> Referrers<'a> {
             // libLTO's (strong) undefined definitions.
             for (name, _) in symbols.iter().filter(|(_, f)| f & 0x700 == 0x400) {
                 let name = String::from_utf8_lossy(name).into_owned();
-                self.bitcode
-                    .entry(name)
-                    .or_default()
-                    .push((position, file.to_owned()));
+                self.bitcode.entry(name).or_default().push((position, file.to_owned()));
             }
         }
         self.scanned = objects.len();
@@ -161,10 +143,7 @@ impl<'a> Referrers<'a> {
             // wasm-ld handles -u first, then --export and --export-if-defined,
             // then the entry.
             None if opts.undefined.iter().any(|name| name == symbol) => "<internal>".into(),
-            None if (opts.exports.iter())
-                .chain(&opts.export_if_defined)
-                .any(|name| name == symbol) =>
-            {
+            None if (opts.exports.iter()).chain(&opts.export_if_defined).any(|name| name == symbol) => {
                 "--export".into()
             }
             None if opts.entry.as_deref() == Some(symbol) => "--entry".into(),
@@ -177,9 +156,7 @@ impl<'a> Referrers<'a> {
 fn write_report(path: &std::path::Path, text: &str) -> Result<()> {
     if path.as_os_str() == "-" {
         use std::io::Write;
-        std::io::stdout()
-            .lock()
-            .write_all(&bald_input_file_name::restore(text.as_bytes()))?;
+        std::io::stdout().lock().write_all(&bald_input_file_name::restore(text.as_bytes()))?;
     } else {
         std::fs::write(path, bald_input_file_name::restore(text.as_bytes()))?;
     }
@@ -199,44 +176,29 @@ pub fn garbage_collection(
         return;
     }
     for (oi, o) in objects.iter().enumerate().filter(|(i, _)| active[*i]) {
-        let mut functions =
-            crate::gc_names::Names::<0>::new(&o.symbols, o.imports.len(), o.code.len());
+        let mut functions = crate::gc_names::Names::<0>::new(&o.symbols, o.imports.len(), o.code.len());
         for ci in 0..o.code.len() {
             if !code.contains(&(oi, ci)) {
                 let name = functions.get(ci);
-                bald_wasm_options::trace::print_line(&format!(
-                    "removing unused section {}:({name})",
-                    member(&o.name)
-                ));
+                bald_wasm_options::trace::print_line(&format!("removing unused section {}:({name})", member(&o.name)));
             }
         }
         drop(functions);
         for (di, name) in o.data_names.iter().enumerate() {
             if !data.contains(&(oi, di)) {
-                bald_wasm_options::trace::print_line(&format!(
-                    "removing unused section {}:({name})",
-                    member(&o.name)
-                ));
+                bald_wasm_options::trace::print_line(&format!("removing unused section {}:({name})", member(&o.name)));
             }
         }
-        let mut global_names =
-            crate::gc_names::Names::<2>::new(&o.symbols, o.globals.len(), o.defined_globals.len());
+        let mut global_names = crate::gc_names::Names::<2>::new(&o.symbols, o.globals.len(), o.defined_globals.len());
         for gi in (0..o.defined_globals.len()).filter(|gi| !globals.contains(&(oi, *gi))) {
             let name = global_names.get(gi);
-            bald_wasm_options::trace::print_line(&format!(
-                "removing unused section {}:({name})",
-                member(&o.name)
-            ));
+            bald_wasm_options::trace::print_line(&format!("removing unused section {}:({name})", member(&o.name)));
         }
         drop(global_names);
-        let mut tag_names =
-            crate::gc_names::Names::<4>::new(&o.symbols, o.tag_imports.len(), o.tags.len());
+        let mut tag_names = crate::gc_names::Names::<4>::new(&o.symbols, o.tag_imports.len(), o.tags.len());
         for ti in (0..o.tags.len()).filter(|ti| !tags.contains(&(oi, *ti))) {
             let name = tag_names.get(ti);
-            bald_wasm_options::trace::print_line(&format!(
-                "removing unused section {}:({name})",
-                member(&o.name)
-            ));
+            bald_wasm_options::trace::print_line(&format!("removing unused section {}:({name})", member(&o.name)));
         }
     }
 }
@@ -270,18 +232,15 @@ pub fn synthetic_garbage_collection<'a>(
     if !call_ctors {
         collected.push("__wasm_call_ctors");
     }
-    let (tls_function, tls_globals) = collected_tls.split_at(usize::from(
-        collected_tls.first() == Some(&"__wasm_init_tls"),
-    ));
+    let (tls_function, tls_globals) =
+        collected_tls.split_at(usize::from(collected_tls.first() == Some(&"__wasm_init_tls")));
     collected.extend(tls_function);
     if !opts.pic() {
         // As in wasm-ld, a strong reference anywhere makes the symbol
         // strong, and it then has no weak stub to collect.
-        let strong: std::collections::HashSet<&str> =
-            undefined().filter(|s| !s.weak()).map(|s| s.name).collect();
-        let weak = undefined().filter(|s| {
-            s.kind == 0 && s.weak() && !stubbed.contains(s.name) && !strong.contains(s.name)
-        });
+        let strong: std::collections::HashSet<&str> = undefined().filter(|s| !s.weak()).map(|s| s.name).collect();
+        let weak =
+            undefined().filter(|s| s.kind == 0 && s.weak() && !stubbed.contains(s.name) && !strong.contains(s.name));
         for s in weak {
             if !provided(s.name) && !collected.contains(&s.name) {
                 collected.push(s.name);
@@ -292,10 +251,7 @@ pub fn synthetic_garbage_collection<'a>(
         }
     }
     collected.extend(tls_globals);
-    if !opts.multithreaded()
-        && !provided("__tls_base")
-        && undefined().any(|s| s.kind == 2 && s.name == "__tls_base")
-    {
+    if !opts.multithreaded() && !provided("__tls_base") && undefined().any(|s| s.kind == 2 && s.name == "__tls_base") {
         collected.push("__tls_base");
     }
     for name in collected {
@@ -305,11 +261,7 @@ pub fn synthetic_garbage_collection<'a>(
 
 pub enum Location {
     Function(u32),
-    Data {
-        segment: Option<u32>,
-        offset: u64,
-        address: u64,
-    },
+    Data { segment: Option<u32>, offset: u64, address: u64 },
     Index(u64),
 }
 pub struct MapSymbol {
@@ -340,12 +292,7 @@ impl MapSymbol {
 
     /// The row for symbol `si` of `object`. A data symbol lists its input
     /// segment and the output segment `data_output` names.
-    pub fn new<'o>(
-        object: &Object<'_>,
-        si: usize,
-        location: Location,
-        data_output: impl FnOnce() -> &'o str,
-    ) -> Self {
+    pub fn new<'o>(object: &Object<'_>, si: usize, location: Location, data_output: impl FnOnce() -> &'o str) -> Self {
         let s = &object.symbols[si];
         let data = s.kind == 1;
         let segment = s.index as usize;
@@ -355,35 +302,14 @@ impl MapSymbol {
             size: s.size,
             name: s.name.to_owned(),
             source: object.name.clone(),
-            input: if data {
-                object.data_names.get(segment).copied().unwrap_or(s.name)
-            } else {
-                s.name
-            }
-            .to_owned(),
-            input_size: if data {
-                object
-                    .data
-                    .get(segment)
-                    .map_or(s.size, |d| d.bytes.len() as u64)
-            } else {
-                s.size
-            },
+            input: if data { object.data_names.get(segment).copied().unwrap_or(s.name) } else { s.name }.to_owned(),
+            input_size: if data { object.data.get(segment).map_or(s.size, |d| d.bytes.len() as u64) } else { s.size },
             input_offset: if data { s.offset } else { 0 },
-            output: if data {
-                data_output().to_owned()
-            } else {
-                String::new()
-            },
+            output: if data { data_output().to_owned() } else { String::new() },
         }
     }
 }
-pub fn map(
-    opts: &Options,
-    bytes: &[u8],
-    imported_functions: u32,
-    symbols: Vec<MapSymbol>,
-) -> Result<()> {
+pub fn map(opts: &Options, bytes: &[u8], imported_functions: u32, symbols: Vec<MapSymbol>) -> Result<()> {
     use bald_wasm_binary::binary::Reader;
     use std::fmt::Write;
     if !opts.print_map && opts.map.is_none() {
@@ -425,11 +351,7 @@ pub fn map(
             13 => "TAG".into(),
             _ => format!("SECTION{id}"),
         };
-        writeln!(
-            text,
-            "       - {start:8x} {:8x} {label}",
-            reader.pos - start
-        )?;
+        writeln!(text, "       - {start:8x} {:8x} {label}", reader.pos - start)?;
         if id == 10 {
             for index in 0..body.u32()? {
                 let at = body.pos;
@@ -465,8 +387,7 @@ pub fn map(
                 let data = body.data_segment()?;
                 offsets.push((base + body.pos - data.len()) as u64);
             }
-            let mut groups =
-                std::collections::BTreeMap::<(Option<u32>, &str), Vec<&MapSymbol>>::new();
+            let mut groups = std::collections::BTreeMap::<(Option<u32>, &str), Vec<&MapSymbol>>::new();
             for row in &symbols {
                 if let Location::Data { segment, .. } = row.location {
                     groups.entry((segment, &row.output)).or_default().push(row);
@@ -476,9 +397,7 @@ pub fn map(
             groups.sort_by_key(|(_, rows)| {
                 rows.iter()
                     .filter_map(|s| match s.location {
-                        Location::Data { address, .. } => {
-                            Some(address.saturating_sub(s.input_offset))
-                        }
+                        Location::Data { address, .. } => Some(address.saturating_sub(s.input_offset)),
                         Location::Function(_) | Location::Index(_) => None,
                     })
                     .min()
@@ -490,36 +409,23 @@ pub fn map(
                     Location::Function(_) | Location::Index(_) => 0,
                 };
                 let offset = |s: &MapSymbol| match s.location {
-                    Location::Data {
-                        segment: Some(i),
-                        offset,
-                        ..
-                    } => offsets.get(i as usize).copied().unwrap_or(0) + offset,
+                    Location::Data { segment: Some(i), offset, .. } => {
+                        offsets.get(i as usize).copied().unwrap_or(0) + offset
+                    }
                     Location::Function(_) | Location::Data { .. } | Location::Index(_) => 0,
                 };
-                let begin = rows
-                    .iter()
-                    .map(|s| address(s).saturating_sub(s.input_offset))
-                    .min()
-                    .unwrap_or(0);
+                let begin = rows.iter().map(|s| address(s).saturating_sub(s.input_offset)).min().unwrap_or(0);
                 let end = rows
                     .iter()
                     .map(|s| address(s).saturating_sub(s.input_offset) + s.input_size)
                     .max()
                     .unwrap_or(begin);
-                let file = segment
-                    .and_then(|i| offsets.get(i as usize))
-                    .copied()
-                    .unwrap_or(0);
+                let file = segment.and_then(|i| offsets.get(i as usize)).copied().unwrap_or(0);
                 writeln!(text, "{begin:8x} {file:8x} {:8x} {name}", end - begin)?;
                 let mut inputs = std::collections::BTreeMap::new();
                 for row in rows {
                     inputs
-                        .entry((
-                            address(row).saturating_sub(row.input_offset),
-                            &row.source,
-                            &row.input,
-                        ))
+                        .entry((address(row).saturating_sub(row.input_offset), &row.source, &row.input))
                         .or_insert_with(Vec::new)
                         .push(row);
                 }
@@ -533,9 +439,7 @@ pub fn map(
                         member(source)
                     )?;
                     for row in rows {
-                        let Location::Data { address, .. } = row.location else {
-                            unreachable!()
-                        };
+                        let Location::Data { address, .. } = row.location else { unreachable!() };
                         let address = row.tls_offset.unwrap_or(address);
                         let file = offset(row);
                         writeln!(
@@ -567,9 +471,7 @@ pub fn map(
     }
     if opts.print_map {
         use std::io::Write;
-        std::io::stdout()
-            .lock()
-            .write_all(&bald_input_file_name::restore(text.as_bytes()))?;
+        std::io::stdout().lock().write_all(&bald_input_file_name::restore(text.as_bytes()))?;
     }
     if let Some(path) = &opts.map {
         write_report(path, &text)?;
@@ -586,24 +488,15 @@ pub fn archives(
     bitcode: &[Bitcode<'_, '_>],
     rows: &mut [(usize, (String, String, String))],
 ) {
-    let ranks: std::collections::HashMap<_, _> = order
-        .iter()
-        .enumerate()
-        .filter_map(|(rank, &(member, symbol))| symbol.map(|_| (member, rank)))
-        .collect();
+    let ranks: std::collections::HashMap<_, _> =
+        order.iter().enumerate().filter_map(|(rank, &(member, symbol))| symbol.map(|_| (member, rank))).collect();
     if opts.why_extract.is_none() {
         rows.sort_by_key(|(member, _)| ranks.get(member).copied().unwrap_or(usize::MAX));
     }
-    if !opts.trace && opts.trace_symbols.is_empty()
-        || opts
-            .input_trace
-            .as_ref()
-            .is_some_and(|trace| trace.replayed())
-    {
+    if !opts.trace && opts.trace_symbols.is_empty() || opts.input_trace.as_ref().is_some_and(|trace| trace.replayed()) {
         return;
     }
-    let native: std::collections::HashMap<_, _> =
-        objects.iter().map(|o| (o.name.as_str(), o)).collect();
+    let native: std::collections::HashMap<_, _> = objects.iter().map(|o| (o.name.as_str(), o)).collect();
     let ir: std::collections::HashMap<_, _> = bitcode.iter().copied().collect();
     for &(index, symbol) in order {
         if symbol.is_none() {
@@ -620,11 +513,7 @@ pub fn archives(
             for (symbol, flags) in *symbols {
                 let symbol = String::from_utf8_lossy(symbol);
                 if opts.trace_symbols.contains(symbol.as_ref()) {
-                    let kind = if matches!(flags & 0x700, 0x400 | 0x500) {
-                        "reference to"
-                    } else {
-                        "definition of"
-                    };
+                    let kind = if matches!(flags & 0x700, 0x400 | 0x500) { "reference to" } else { "definition of" };
                     opts.trace_line(format!("{}: {kind} {symbol}", member(name)));
                 }
             }
@@ -639,21 +528,13 @@ pub fn lazy(opts: &Options, input: &bald_wasm_archive::archive::Lazy<'_>) {
     if opts.trace_symbols.is_empty() {
         return;
     }
-    for name in input
-        .definitions()
-        .filter(|name| opts.trace_symbols.contains(*name))
-    {
+    for name in input.definitions().filter(|name| opts.trace_symbols.contains(*name)) {
         opts.trace_line(format!("{}: lazy definition of {name}", member(input.name)));
     }
 }
 
 /// Until replay succeeds, keep successful parses visible if a later one fails.
-pub fn record(
-    opts: &Options,
-    events: &mut Vec<(usize, Option<usize>)>,
-    member: usize,
-    symbol: Option<usize>,
-) {
+pub fn record(opts: &Options, events: &mut Vec<(usize, Option<usize>)>, member: usize, symbol: Option<usize>) {
     if opts.trace || !opts.trace_symbols.is_empty() {
         events.push((member, symbol));
     }

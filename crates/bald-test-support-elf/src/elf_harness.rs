@@ -41,12 +41,7 @@ pub fn driver(t: &TestDir, program: &str) -> Command {
 pub fn link_image(t: &TestDir, name: &str, args: &[&str], envs: &[(&str, &str)]) -> Vec<u8> {
     let image = t.path(name);
     output_ok(
-        Command::new(bald_executable())
-            .envs(envs.iter().copied())
-            .args(args)
-            .arg("-o")
-            .arg(&image)
-            .args(&t.objects),
+        Command::new(bald_executable()).envs(envs.iter().copied()).args(args).arg("-o").arg(&image).args(&t.objects),
         "bald",
     );
     std::fs::read(image).unwrap()
@@ -55,35 +50,19 @@ pub fn link_image(t: &TestDir, name: &str, args: &[&str], envs: &[(&str, &str)])
 /// Assert that a finished command succeeded, showing its stderr if not.
 #[track_caller]
 pub fn assert_success(out: &Output) {
-    assert!(
-        out.status.success(),
-        "{}",
-        String::from_utf8_lossy(&out.stderr)
-    );
+    assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
 }
 
 /// The standard output of `readelf <args> <image>`, which must succeed.
 #[track_caller]
 pub fn readelf_ok(args: &[&str], image: &Path) -> String {
-    let out = Command::new(readelf())
-        .args(args)
-        .arg(image)
-        .output()
-        .unwrap();
-    assert!(
-        out.status.success(),
-        "readelf {args:?} {}: {}",
-        image.display(),
-        String::from_utf8_lossy(&out.stderr)
-    );
+    let out = Command::new(readelf()).args(args).arg(image).output().unwrap();
+    assert!(out.status.success(), "readelf {args:?} {}: {}", image.display(), String::from_utf8_lossy(&out.stderr));
     String::from_utf8_lossy(&out.stdout).into_owned()
 }
 
 /// Give `path` an mtime in the future, so a same-second rewrite still reads
 /// as changed.
 pub fn touch_future(path: &Path) {
-    std::fs::File::open(path)
-        .unwrap()
-        .set_modified(SystemTime::now() + Duration::from_secs(2))
-        .unwrap();
+    std::fs::File::open(path).unwrap().set_modified(SystemTime::now() + Duration::from_secs(2)).unwrap();
 }

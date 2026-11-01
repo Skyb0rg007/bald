@@ -22,12 +22,7 @@ pub fn dedup_comdats<'link>(
 ) -> Result<Vec<Option<Vec<bool>>>> {
     // Plain-C links have no COMDAT groups; skip all three passes.
     if files.iter().all(|o| o.comdat_groups.is_empty()) {
-        let masks = dedup_linkonce(
-            storage,
-            files,
-            (0..files.len()).map(|_| None).collect(),
-            lld,
-        );
+        let masks = dedup_linkonce(storage, files, (0..files.len()).map(|_| None).collect(), lld);
         return Ok(drop_link_order_dependents(files, masks));
     }
 
@@ -46,10 +41,8 @@ pub fn dedup_comdats<'link>(
     // losers keep their content slice for the mask fill.
     let read_order = bald_resolve_load_order::group_files(files);
     let prefetch = prefetch_ahead();
-    let reordered_prefetch: Option<Vec<FileRef<'link>>> = read_order
-        .as_ref()
-        .filter(|_| prefetch)
-        .map(|order| order.iter().map(|&file| files[file]).collect());
+    let reordered_prefetch: Option<Vec<FileRef<'link>>> =
+        read_order.as_ref().filter(|_| prefetch).map(|order| order.iter().map(|&file| files[file]).collect());
     let prefetch_files = reordered_prefetch.as_deref().unwrap_or(files);
     let losers: Vec<Vec<LostGroup<'link>>> = (0..NSHARDS)
         .into_par_iter()
@@ -58,10 +51,7 @@ pub fn dedup_comdats<'link>(
             // signatures it can hold, and parse already recorded each file's
             // per-shard range. Sizing once avoids rehashing while the table
             // grows, otherwise the dominant cost here on a C++ link.
-            let cap: usize = files
-                .iter()
-                .map(|o| (o.comdat_offsets[sh + 1] - o.comdat_offsets[sh]) as usize)
-                .sum();
+            let cap: usize = files.iter().map(|o| (o.comdat_offsets[sh + 1] - o.comdat_offsets[sh]) as usize).sum();
             let mut table: hashbrown::HashTable<(u64, u32), ArenaAlloc> =
                 hashbrown::HashTable::with_capacity_in(cap, ArenaAlloc::new(storage));
             let mut lost = Vec::new();
@@ -85,10 +75,7 @@ pub fn dedup_comdats<'link>(
                         |e| e.0,
                     ) {
                         hashbrown::hash_table::Entry::Occupied(_) => {
-                            lost.push(LostGroup {
-                                file,
-                                members: g.members,
-                            });
+                            lost.push(LostGroup { file, members: g.members });
                         }
                         hashbrown::hash_table::Entry::Vacant(v) => {
                             v.insert((g.confirm, g.sig_len));
@@ -107,54 +94,43 @@ pub fn dedup_comdats<'link>(
     // losers are already in file order, so a file finds its own by binary
     // search instead of a serial regrouping pass. Member indices are
     // validated for losing groups only.
-    par_collect_ok(
-        files
-            .par_iter()
-            .enumerate()
-            .map(|(fi, obj)| -> Result<Option<Vec<bool>>> {
-                let file = FileId::from_usize_unchecked(fi);
-                let mut mask: Option<Vec<bool>> = None;
-                for shard in &losers {
-                    let start = shard.partition_point(|lost| lost.file < file);
-                    for lost in shard[start..].iter().take_while(|lost| lost.file == file) {
-                        let mask = mask.get_or_insert_with(|| vec![false; obj.sections.len()]);
-                        for &member in lost.members {
-                            let m = member.index();
-                            if m >= obj.sections.len() {
-                                bail!("{}: group member section index out of range", obj.name);
-                            }
-                            mask[m] = true;
-                        }
+    par_collect_ok(files.par_iter().enumerate().map(|(fi, obj)| -> Result<Option<Vec<bool>>> {
+        let file = FileId::from_usize_unchecked(fi);
+        let mut mask: Option<Vec<bool>> = None;
+        for shard in &losers {
+            let start = shard.partition_point(|lost| lost.file < file);
+            for lost in shard[start..].iter().take_while(|lost| lost.file == file) {
+                let mask = mask.get_or_insert_with(|| vec![false; obj.sections.len()]);
+                for &member in lost.members {
+                    let m = member.index();
+                    if m >= obj.sections.len() {
+                        bail!("{}: group member section index out of range", obj.name);
                     }
+                    mask[m] = true;
                 }
-                Ok(mask)
-            }),
-    )
+            }
+        }
+        Ok(mask)
+    }))
     .map(|masks| drop_link_order_dependents(files, dedup_linkonce(storage, files, masks, lld)))
 }
 
 /// A link-order section outside the group it describes (GCC <= 10's
 /// `__patchable_function_entries`) goes with the losing copy, as in ld.
 /// Only files that lost a section pay for the header walk.
-fn drop_link_order_dependents(
-    files: &[FileRef<'_>],
-    mut masks: Vec<Option<Vec<bool>>>,
-) -> Vec<Option<Vec<bool>>> {
-    masks
-        .par_iter_mut()
-        .zip(files.par_iter())
-        .for_each(|(mask, obj)| {
-            let Some(mask) = mask.as_mut().filter(|_| obj.may_have_link_order) else {
-                return;
-            };
-            for (si, shdr) in obj.sections.iter().enumerate() {
-                if shdr.sh_flags & bald_elf_types::SHF_LINK_ORDER != 0
-                    && mask.get(shdr.sh_link as usize).is_some_and(|&lost| lost)
-                {
-                    mask[si] = true;
-                }
+fn drop_link_order_dependents(files: &[FileRef<'_>], mut masks: Vec<Option<Vec<bool>>>) -> Vec<Option<Vec<bool>>> {
+    masks.par_iter_mut().zip(files.par_iter()).for_each(|(mask, obj)| {
+        let Some(mask) = mask.as_mut().filter(|_| obj.may_have_link_order) else {
+            return;
+        };
+        for (si, shdr) in obj.sections.iter().enumerate() {
+            if shdr.sh_flags & bald_elf_types::SHF_LINK_ORDER != 0
+                && mask.get(shdr.sh_link as usize).is_some_and(|&lost| lost)
+            {
+                mask[si] = true;
             }
-        });
+        }
+    });
     masks
 }
 
@@ -178,12 +154,7 @@ struct Lookahead<'a, 'link> {
 
 impl<'a, 'link> Lookahead<'a, 'link> {
     fn new(files: &'a [FileRef<'link>], shard: usize) -> Self {
-        let mut ahead = Self {
-            files,
-            shard,
-            file: usize::MAX,
-            rest: &[],
-        };
+        let mut ahead = Self { files, shard, file: usize::MAX, rest: &[] };
         for _ in 0..GROUP_AHEAD {
             ahead.step();
         }
@@ -229,10 +200,7 @@ impl<'a, 'link> Lookahead<'a, 'link> {
         }
         let offsets = obj.comdat_offsets;
         self.file = file;
-        self.rest = obj
-            .comdat_order
-            .get(offsets[sh] as usize..offsets[sh + 1] as usize)
-            .unwrap_or(&[]);
+        self.rest = obj.comdat_order.get(offsets[sh] as usize..offsets[sh + 1] as usize).unwrap_or(&[]);
         true
     }
 }
@@ -266,10 +234,7 @@ fn key_linkonce(storage: &LinkStorage, hits: &mut [LinkonceSection<'_>]) {
         let rest = &hit.name[LINKONCE.len()..];
         if let Some(dot) = rest.iter().position(|&b| b == b'.') {
             let name = &rest[dot + 1..];
-            hit.key = Some((
-                bald_resolve_types::name_confirm(storage.name_hash().keys(), name),
-                name.len() as u32,
-            ));
+            hit.key = Some((bald_resolve_types::name_confirm(storage.name_hash().keys(), name), name.len() as u32));
         }
     }
 }
@@ -308,8 +273,7 @@ fn dedup_linkonce<'link>(
                         && (!lld
                             || matches!(
                                 name,
-                                b".gnu.linkonce.t.__x86.get_pc_thunk.bx"
-                                    | b".gnu.linkonce.t.__i686.get_pc_thunk.bx"
+                                b".gnu.linkonce.t.__x86.get_pc_thunk.bx" | b".gnu.linkonce.t.__i686.get_pc_thunk.bx"
                             )))
                     .then_some(LinkonceSection {
                         section: SectionId::from_usize_unchecked(shndx),
@@ -321,24 +285,17 @@ fn dedup_linkonce<'link>(
             if !lld {
                 key_linkonce(storage, &mut hits);
             }
-            FileLinkonceSections {
-                file: FileId::from_usize_unchecked(fi),
-                sections: hits,
-            }
+            FileLinkonceSections { file: FileId::from_usize_unchecked(fi), sections: hits }
         })
         .collect();
-    let keys: FxHashSet<(u64, u32)> = (found.iter())
-        .flat_map(|f| f.sections.iter().filter_map(|hit| hit.key))
-        .collect();
+    let keys: FxHashSet<(u64, u32)> =
+        (found.iter()).flat_map(|f| f.sections.iter().filter_map(|hit| hit.key)).collect();
     // Few objects, few sections each: the first occurrence in command-line
     // order owns the name, exactly as with a group signature. A key's owner
     // is a linkonce section (true) or a group (false).
-    let mut seen: FxHashSet<&'link [u8]> = FxHashSet::with_capacity_and_hasher(
-        found.iter().map(|f| f.sections.len()).sum(),
-        Default::default(),
-    );
-    let mut owners: FxHashMap<(u64, u32), Owners> =
-        FxHashMap::with_capacity_and_hasher(keys.len(), Default::default());
+    let mut seen: FxHashSet<&'link [u8]> =
+        FxHashSet::with_capacity_and_hasher(found.iter().map(|f| f.sections.len()).sum(), Default::default());
+    let mut owners: FxHashMap<(u64, u32), Owners> = FxHashMap::with_capacity_and_hasher(keys.len(), Default::default());
     let mut symbol_sets = SymbolSets((0..files.len()).map(|_| None).collect());
     let read_order = bald_resolve_load_order::group_files(files);
     if let Some(order) = &read_order {
@@ -437,15 +394,8 @@ impl FileSymbols<'_> {
     }
 }
 impl<'a> SymbolSets<'a> {
-    fn matches(
-        &mut self,
-        files: &[FileRef<'a>],
-        left: (usize, SectionId),
-        right: (usize, SectionId),
-    ) -> bool {
-        if files[left.0].sections[left.1.index()].sh_type
-            != files[right.0].sections[right.1.index()].sh_type
-        {
+    fn matches(&mut self, files: &[FileRef<'a>], left: (usize, SectionId), right: (usize, SectionId)) -> bool {
+        if files[left.0].sections[left.1.index()].sh_type != files[right.0].sections[right.1.index()].sh_type {
             return false;
         }
         for key in [left, right] {
@@ -470,11 +420,6 @@ impl<'a> SymbolSets<'a> {
         }
         let left = self.0[left.0].as_ref().unwrap().section(left.1);
         !left.is_empty()
-            && left.iter().map(|(_, s)| s).eq(self.0[right.0]
-                .as_ref()
-                .unwrap()
-                .section(right.1)
-                .iter()
-                .map(|(_, s)| s))
+            && left.iter().map(|(_, s)| s).eq(self.0[right.0].as_ref().unwrap().section(right.1).iter().map(|(_, s)| s))
     }
 }

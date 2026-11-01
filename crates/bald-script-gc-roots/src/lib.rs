@@ -36,20 +36,12 @@ pub fn roots(
                 Command::Assign(a) => assignment_refs(a, resolution, &mut references),
                 Command::Assert(e, _) => e.value_refs(&mut references),
                 Command::Output(output) => {
-                    for e in output
-                        .addr
-                        .iter()
-                        .chain(&output.align)
-                        .chain(&output.subalign)
-                        .chain(&output.at)
-                    {
+                    for e in output.addr.iter().chain(&output.align).chain(&output.subalign).chain(&output.at) {
                         e.value_refs(&mut references);
                     }
                     for command in &output.body {
                         match command {
-                            SecCommand::Assign(a) => {
-                                assignment_refs(a, resolution, &mut references)
-                            }
+                            SecCommand::Assign(a) => assignment_refs(a, resolution, &mut references),
                             SecCommand::Data(d) => d.expr.value_refs(&mut references),
                             SecCommand::Input(_) | SecCommand::Fill(_) => {}
                         }
@@ -63,21 +55,11 @@ pub fn roots(
     if references.is_empty() {
         None
     } else {
-        Some(
-            undefined
-                .iter()
-                .cloned()
-                .chain(references.into_iter().map(Into::into))
-                .collect(),
-        )
+        Some(undefined.iter().cloned().chain(references.into_iter().map(Into::into)).collect())
     }
 }
 
-fn assignment_refs<'a>(
-    a: &'a bald_script_expr::Assign,
-    resolution: &Resolution<'_>,
-    out: &mut Vec<&'a [u8]>,
-) {
+fn assignment_refs<'a>(a: &'a bald_script_expr::Assign, resolution: &Resolution<'_>, out: &mut Vec<&'a [u8]>) {
     if !a.provide || resolution.active_provide(a.name.as_bytes()) {
         a.expr.value_refs(out);
     }
@@ -109,9 +91,7 @@ impl BaseEnv for AliasEnv<'_, '_> {
     }
     fn symbol(&self, name: &[u8]) -> Option<u64> {
         match self.resolution.lookup(name)?.def {
-            Definition::Section(symbol) => {
-                Some(self.files[symbol.file.index()].symbols[symbol.sym.index()].st_value)
-            }
+            Definition::Section(symbol) => Some(self.files[symbol.file.index()].symbols[symbol.sym.index()].st_value),
             Definition::Absolute { value, .. } => Some(value),
             Definition::LinkerDefined => self.alias(name).map(|(value, _)| value),
             Definition::Common { .. }
@@ -125,9 +105,7 @@ impl BaseEnv for AliasEnv<'_, '_> {
         let global = self.resolution.lookup(name)?;
         match global.def {
             Definition::Section(symbol)
-                if self.files[symbol.file.index()]
-                    .sym_real_section(symbol.sym.index())
-                    .is_some() =>
+                if self.files[symbol.file.index()].sym_real_section(symbol.sym.index()).is_some() =>
             {
                 Some(global.name.into())
             }
@@ -151,18 +129,9 @@ impl BaseEnv for AliasEnv<'_, '_> {
         let input = self.resolution.lookup(name).is_some_and(|global| {
             matches!(global.def, Definition::Section(_))
                 || matches!(global.def, Definition::LinkerDefined)
-                    && self
-                        .alias(name)
-                        .is_some_and(|(_, section)| matches!(section, SymbolSection::Input(_)))
+                    && self.alias(name).is_some_and(|(_, section)| matches!(section, SymbolSection::Input(_)))
         });
-        (
-            self.symbol_section(name),
-            if input {
-                SymbolOrigin::Input
-            } else {
-                SymbolOrigin::Ordinary
-            },
-        )
+        (self.symbol_section(name), if input { SymbolOrigin::Input } else { SymbolOrigin::Ordinary })
     }
     fn section(&self, _: &[u8]) -> Option<(u64, u64)> {
         Some((0, 0))
@@ -190,27 +159,15 @@ pub fn edges(
     };
     let assignments = script
         .effective_assignments()
-        .filter(|a| {
-            resolution
-                .lookup(&a.name)
-                .is_some_and(|g| matches!(g.def, Definition::LinkerDefined))
-        })
+        .filter(|a| resolution.lookup(&a.name).is_some_and(|g| matches!(g.def, Definition::LinkerDefined)))
         .map(|a| (a.name.as_bytes(), &a.expr))
         .collect();
-    let env = AliasEnv {
-        assignments,
-        resolution,
-        files,
-        memo: RefCell::default(),
-    };
+    let env = AliasEnv { assignments, resolution, files, memo: RefCell::default() };
     env.assignments
         .keys()
         .filter_map(|&name| {
-            let (
-                _,
-                SymbolSection::Section(SectionRef::Name(owner))
-                | SymbolSection::Input(SectionRef::Name(owner)),
-            ) = env.alias(name)?
+            let (_, SymbolSection::Section(SectionRef::Name(owner)) | SymbolSection::Input(SectionRef::Name(owner))) =
+                env.alias(name)?
             else {
                 return None;
             };
@@ -237,18 +194,10 @@ pub fn discarded_alias_values(
     for &index in &resolution.defsym_aliases {
         let global = &mut resolution.globals[index.index()];
         if let Definition::Section(reference) = global.def
-            && let Some(section) =
-                files[reference.file.index()].sym_real_section(reference.sym.index())
-            && discarded[reference.file.index()]
-                .as_ref()
-                .is_some_and(|bits| bits[section.index()])
+            && let Some(section) = files[reference.file.index()].sym_real_section(reference.sym.index())
+            && discarded[reference.file.index()].as_ref().is_some_and(|bits| bits[section.index()])
         {
-            global.def = Definition::Absolute {
-                value: 0,
-                size: 0,
-                sym_type: 0,
-                version_name: false,
-            };
+            global.def = Definition::Absolute { value: 0, size: 0, sym_type: 0, version_name: false };
         }
     }
 }
@@ -294,9 +243,7 @@ pub fn script_reads(sections: &Sections) -> ScriptReads<'_> {
                 for c in &os.body {
                     match c {
                         SecCommand::Assign(a) => assignment(sections.lld, a, &mut reads),
-                        SecCommand::Data(d) => {
-                            d.expr.extraction_refs(&mut reads.always, sections.lld)
-                        }
+                        SecCommand::Data(d) => d.expr.extraction_refs(&mut reads.always, sections.lld),
                         SecCommand::Input(_) | SecCommand::Fill(_) => {}
                     }
                 }

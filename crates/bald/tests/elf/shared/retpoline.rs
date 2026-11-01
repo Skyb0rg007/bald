@@ -20,9 +20,7 @@ const PINNED: &str = "SECTIONS {\n . = 0x1000;\n .interp : { *(.interp) }\n \
 /// The bytes of section `name` of `image`, located by `readelf -SW`.
 fn section_bytes(image: &Path, name: &str) -> Option<Vec<u8>> {
     let table = readelf_ok(&["-SW"], image);
-    let row = table
-        .lines()
-        .find(|line| line.contains(&format!(" {name} ")))?;
+    let row = table.lines().find(|line| line.contains(&format!(" {name} ")))?;
     let cols: Vec<&str> = row.split_once(']')?.1.split_whitespace().collect();
     let hex = |at: usize| usize::from_str_radix(cols[at], 16).unwrap();
     let file = std::fs::read(image).unwrap();
@@ -30,11 +28,7 @@ fn section_bytes(image: &Path, name: &str) -> Option<Vec<u8>> {
 }
 
 fn disassemble(image: &Path, section: &str) -> String {
-    let out = checked(
-        Command::new("objdump")
-            .args(["-d", "-j", section])
-            .arg(image),
-    );
+    let out = checked(Command::new("objdump").args(["-d", "-j", section]).arg(image));
     String::from_utf8_lossy(&out.stdout).into_owned()
 }
 
@@ -54,11 +48,7 @@ fn retpoline_plts_match_lld() {
         let calls = t.obj(&format!("calls{bits}.s"), CALLS, &[&flag]);
         let callees = t.obj(&format!("callees{bits}.s"), CALLEES, &[&flag]);
         let library = t.path(&format!("libcallees{bits}.so"));
-        let emulation = if bits == "32" {
-            "elf_i386"
-        } else {
-            "elf_x86_64"
-        };
+        let emulation = if bits == "32" { "elf_i386" } else { "elf_x86_64" };
         checked(
             reference_lld(Flavor::LdLld)
                 .args(["-m", emulation, "-shared", "-soname", "libcallees.so", "-o"])
@@ -76,42 +66,21 @@ fn retpoline_plts_match_lld() {
             for linker in [bald_executable(), reference_lld_path(Flavor::LdLld)] {
                 let image = t.path(&format!("out{bits}{kind}{now}{}", images.len()));
                 let mut command = Command::new(linker);
-                command.args([
-                    "-m",
-                    emulation,
-                    kind,
-                    "-z",
-                    "retpolineplt",
-                    "-e",
-                    "call_all",
-                ]);
+                command.args(["-m", emulation, kind, "-z", "retpolineplt", "-e", "call_all"]);
                 if now {
                     command.args(["-z", "now"]);
                 }
-                checked(
-                    command
-                        .arg("-T")
-                        .arg(&script)
-                        .arg("-o")
-                        .arg(&image)
-                        .arg(&calls)
-                        .arg(&library),
-                );
+                checked(command.arg("-T").arg(&script).arg("-o").arg(&image).arg(&calls).arg(&library));
                 images.push(image);
             }
             for section in [".plt", ".got.plt"] {
-                let [bald, lld] =
-                    [&images[0], &images[1]].map(|image| section_bytes(image, section));
+                let [bald, lld] = [&images[0], &images[1]].map(|image| section_bytes(image, section));
                 assert!(bald.is_some(), "{bits} {kind} now={now}: no {section}");
                 assert_eq!(bald, lld, "{bits} {kind} now={now}: {section}");
             }
             // lld's lazy header, or its `-z now` thunk, then three entries.
             let plt = section_bytes(&images[0], ".plt").unwrap();
-            let size = if bits == "64" && now {
-                32 + 3 * 16
-            } else {
-                48 + 3 * 32
-            };
+            let size = if bits == "64" && now { 32 + 3 * 16 } else { 48 + 3 * 32 };
             assert_eq!(plt.len(), size, "{bits} {kind} now={now}");
         }
     }
@@ -128,10 +97,7 @@ fn retpolineplt_refuses_forced_ibt_and_mark_plt() {
     let mut t = TestDir::new();
     t.compile("start.s", ".globl _start\n_start:\n ret\n", &[]);
     for other in ["force-ibt", "ibt", "mark-plt"] {
-        for args in [
-            ["-z", other, "-z", "retpolineplt"],
-            ["-z", "retpolineplt", "-z", other],
-        ] {
+        for args in [["-z", other, "-z", "retpolineplt"], ["-z", "retpolineplt", "-z", other]] {
             let (_, out) = t.link(&args);
             assert!(!out.status.success(), "{args:?}");
             let stderr = String::from_utf8_lossy(&out.stderr);
@@ -188,11 +154,7 @@ fn retpoline_plts_bind_lazily_and_run() {
         std::fs::write(&path, text).unwrap();
         path
     };
-    let (library, program, plugin) = (
-        source("lib.c", LIBRARY),
-        source("main.c", PROGRAM),
-        source("plugin.c", PLUGIN),
-    );
+    let (library, program, plugin) = (source("lib.c", LIBRARY), source("main.c", PROGRAM), source("plugin.c", PLUGIN));
     let rpath = format!("-Wl,-rpath,{dir}");
     for cet in ["-fcf-protection=none", "-fcf-protection=full"] {
         checked(
@@ -211,27 +173,22 @@ fn retpoline_plts_bind_lazily_and_run() {
         );
         let plt = disassemble(&plugin_so, ".plt");
         assert!(plt.contains("lfence") && !plt.contains("endbr64"), "{plt}");
-        for (pie, bind) in [
-            ("-pie", "-Wl,-z,lazy"),
-            ("-pie", "-Wl,-z,now"),
-            ("-no-pie", "-Wl,-z,lazy"),
-            ("-no-pie", "-Wl,-z,now"),
-        ] {
+        for (pie, bind) in
+            [("-pie", "-Wl,-z,lazy"), ("-pie", "-Wl,-z,now"), ("-no-pie", "-Wl,-z,lazy"), ("-no-pie", "-Wl,-z,now")]
+        {
             let exe = t.path("main");
             checked(
-                with_bald("cc", &t)
-                    .args([cet, pie, bind, "-Wl,-z,retpolineplt", "-o"])
-                    .arg(&exe)
-                    .arg(&program)
-                    .args(["-L", &dir, "-lretpoline", "-ldl", &rpath]),
+                with_bald("cc", &t).args([cet, pie, bind, "-Wl,-z,retpolineplt", "-o"]).arg(&exe).arg(&program).args([
+                    "-L",
+                    &dir,
+                    "-lretpoline",
+                    "-ldl",
+                    &rpath,
+                ]),
             );
             let out = checked(Command::new(&exe).arg(&plugin_so));
             // 2 + 4 + 103 + 104, then the plugin's 6 + 10 + 1005.
-            assert_eq!(
-                String::from_utf8_lossy(&out.stdout),
-                "1234\n",
-                "{cet} {pie} {bind}"
-            );
+            assert_eq!(String::from_utf8_lossy(&out.stdout), "1234\n", "{cet} {pie} {bind}");
             let plt = disassemble(&exe, ".plt");
             assert!(plt.contains("lfence") && !plt.contains("endbr64"), "{plt}");
             let iplt = disassemble(&exe, ".iplt");
@@ -242,11 +199,7 @@ fn retpoline_plts_bind_lazily_and_run() {
     if glibc_static_available() {
         let exe = t.path("static");
         checked(
-            with_bald("cc", &t)
-                .args(["-static", "-Wl,-z,retpolineplt", "-o"])
-                .arg(&exe)
-                .arg(&program)
-                .arg(&library),
+            with_bald("cc", &t).args(["-static", "-Wl,-z,retpolineplt", "-o"]).arg(&exe).arg(&program).arg(&library),
         );
         // glibc's own IFUNCs (memcpy, strlen, ...) go through `.iplt` too.
         assert_eq!(String::from_utf8_lossy(&run(&exe).stdout), "213\n");
@@ -281,23 +234,11 @@ fn i386_iplt_stubs_run_through_the_retpoline_thunk() {
         return;
     }
     let mut t = TestDir::new();
-    let flags = [
-        "-m32",
-        "-ffreestanding",
-        "-fno-pic",
-        "-fno-stack-protector",
-        "-O1",
-    ];
+    let flags = ["-m32", "-ffreestanding", "-fno-pic", "-fno-stack-protector", "-O1"];
     let src = t.path("free.c");
     std::fs::write(&src, FREESTANDING).unwrap();
     let object = t.path("free.o");
-    let compiled = Command::new("cc")
-        .args(flags)
-        .arg("-c")
-        .arg("-o")
-        .arg(&object)
-        .arg(&src)
-        .output();
+    let compiled = Command::new("cc").args(flags).arg("-c").arg("-o").arg(&object).arg(&src).output();
     if !compiled.is_ok_and(|out| out.status.success()) {
         eprintln!("skipping: cc cannot build i386 objects");
         return;

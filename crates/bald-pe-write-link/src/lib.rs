@@ -23,16 +23,7 @@ pub fn link_with_pdb_timed<'a>(
     timer: &mut bald_timing::Timer,
     image_writer: Option<(&ImageWriter<'_>, usize)>,
 ) -> Result<LinkOutput> {
-    link_output(
-        objects,
-        imports,
-        opts,
-        Some(timer),
-        None,
-        image_writer,
-        12,
-        0,
-    )
+    link_output(objects, imports, opts, Some(timer), None, image_writer, 12, 0)
 }
 /// Link while writing the PDB through a caller-owned output transaction.
 pub fn link_with_pdb_output_timed<'a>(
@@ -42,16 +33,7 @@ pub fn link_with_pdb_output_timed<'a>(
     timer: &mut bald_timing::Timer,
     writer: &mut bald_pdb_model::OutputWriter<'_>,
 ) -> Result<LinkOutput> {
-    link_output(
-        objects,
-        imports,
-        opts,
-        Some(timer),
-        Some(writer),
-        None,
-        12,
-        0,
-    )
+    link_output(objects, imports, opts, Some(timer), Some(writer), None, 12, 0)
 }
 /// Write bounded images and PDBs to distinct destinations; the caller writes larger images later.
 /// Both writers finish before return, including on failure, so rollback is safe.
@@ -64,21 +46,9 @@ pub fn link_with_outputs_timed<'a>(
     image_writer: &ImageWriter<'_>,
     max_image_bytes: usize,
 ) -> Result<LinkOutput> {
-    link_output(
-        objects,
-        imports,
-        opts,
-        Some(timer),
-        Some(pdb_writer),
-        Some((image_writer, max_image_bytes)),
-        12,
-        0,
-    )
+    link_output(objects, imports, opts, Some(timer), Some(pdb_writer), Some((image_writer, max_image_bytes)), 12, 0)
 }
-#[expect(
-    clippy::too_many_arguments,
-    reason = "bounded script layout convergence"
-)]
+#[expect(clippy::too_many_arguments, reason = "bounded script layout convergence")]
 fn link_output<'a>(
     objects: &'a [CoffObject<'a>],
     imports: &[ShortImport],
@@ -95,8 +65,7 @@ fn link_output<'a>(
         }
     };
     anyhow::ensure!(
-        !(opts.machine == bald_coff_types::IMAGE_FILE_MACHINE_ARM64
-            && (opts.fixed || !opts.dynamic_base)),
+        !(opts.machine == bald_coff_types::IMAGE_FILE_MACHINE_ARM64 && (opts.fixed || !opts.dynamic_base)),
         "/FIXED and /DYNAMICBASE:NO are not compatible with ARM64"
     );
     let prepare_options = PrepareOptions {
@@ -110,10 +79,7 @@ fn link_output<'a>(
         safe_seh: opts.safe_seh,
         duplicate_weak: opts.duplicate_weak,
         entry: &opts.entry,
-        slotted: opts
-            .incremental
-            .then_some(opts.incremental_inputs.as_ref())
-            .flatten(),
+        slotted: opts.incremental.then_some(opts.incremental_inputs.as_ref()).flatten(),
         gc_entry: opts.gc_sections.then_some(opts.entry.as_str()),
         icf: opts.icf,
         call_graph: bald_pe_section_plan::CallGraphOptions {
@@ -146,9 +112,7 @@ fn link_output<'a>(
             all_symbols: opts.export_all_symbols
                 || (opts.auto_export_all
                     && opts.exports.is_empty()
-                    && objects
-                        .iter()
-                        .all(|o| o.directive_values(b"export").next().is_none())),
+                    && objects.iter().all(|o| o.directive_values(b"export").next().is_none())),
             filter: bald_pe_auto_export::filter::AutoExportFilter {
                 raw_symbols: Some(&opts.excluded_raw_symbols),
                 lld: !opts.gnu_ld,
@@ -159,8 +123,7 @@ fn link_output<'a>(
                 modules: &opts.excluded_modules,
                 version_script: opts.version_script.as_ref(),
                 i386: if opts.gnu_ld {
-                    opts.leading_underscore
-                        .unwrap_or(opts.machine == bald_coff_types::IMAGE_FILE_MACHINE_I386)
+                    opts.leading_underscore.unwrap_or(opts.machine == bald_coff_types::IMAGE_FILE_MACHINE_I386)
                 } else {
                     opts.machine == bald_coff_types::IMAGE_FILE_MACHINE_I386
                 },
@@ -190,17 +153,13 @@ fn link_output<'a>(
     // result is consumed. Error selection still prefers section planning.
     let type_sources = if opts.pdb_path.is_some() && rayon::current_num_threads() > 1 {
         // Of the objects the PDB has modules for (`pdb_hidden_objects`).
-        let hidden =
-            bald_pe_write_types::pdb_hidden_objects(objects.iter().map(|o| o.name.as_str()));
+        let hidden = bald_pe_write_types::pdb_hidden_objects(objects.iter().map(|o| o.name.as_str()));
         metadata::type_sources(&objects[hidden..])?
     } else {
         Vec::new()
     };
-    let parallel_types = type_sources
-        .iter()
-        .map(|source| source.types.len())
-        .fold(0usize, usize::saturating_add)
-        >= 32 * 1024 * 1024;
+    let parallel_types =
+        type_sources.iter().map(|source| source.types.len()).fold(0usize, usize::saturating_add) >= 32 * 1024 * 1024;
     let (mut prepared, prepared_types) = if parallel_types {
         let (types, sections) = rayon::join(
             || {
@@ -214,10 +173,7 @@ fn link_output<'a>(
         );
         (sections?, Some(types?))
     } else {
-        (
-            prepare_timed(objects, imports, prepare_options, &mut phase)?,
-            None,
-        )
+        (prepare_timed(objects, imports, prepare_options, &mut phase)?, None)
     };
     phase("pe-sections");
     bald_pe_guid_policy::apply(prepared.debug_plan.as_mut(), opts);
@@ -226,17 +182,11 @@ fn link_output<'a>(
     let record_candidate = prepared.native_candidate(opts, objects);
     let pseudo_relocs = pseudo_reloc::reserve(objects, &mut prepared, opts, record_candidate)?;
     let record_candidate = record_candidate && !pseudo_relocs.loader();
-    let local_imports =
-        bald_pe_local_imports::reserve(objects, &mut prepared, imports, !opts.gnu_symbols)?;
+    let local_imports = bald_pe_local_imports::reserve(objects, &mut prepared, imports, !opts.gnu_symbols)?;
     if opts.incremental
         && let Some(slotted) = &opts.incremental_inputs
     {
-        bald_pe_incr_reserve::reserve(
-            objects,
-            &mut prepared,
-            slotted,
-            &opts.incremental_reserve_scales,
-        );
+        bald_pe_incr_reserve::reserve(objects, &mut prepared, slotted, &opts.incremental_reserve_scales);
     }
     bald_pe_directory_merge::apply(&mut prepared, &opts.section_layout)?;
     let scripted_reloc = bald_pe_script_synthetic::reloc_needed(opts);
@@ -247,20 +197,11 @@ fn link_output<'a>(
     if opts.gnu_ld {
         for section in &mut prepared.outsecs {
             let (set, clear) = match section.name.as_slice() {
-                b".text" => (
-                    0x60000020,
-                    if opts.writable_text || pseudo_relocs.loader() {
-                        0
-                    } else {
-                        0x80000000
-                    },
-                ),
+                b".text" => (0x60000020, if opts.writable_text || pseudo_relocs.loader() { 0 } else { 0x80000000 }),
                 b".data" => (0xc0000040, 0),
                 b".bss" => (0xc0000080, 0),
                 b".idata" | b".tls" => (0xc0000040, 0),
-                b".rdata" | b".edata" | b".pdata" | b".xdata" | b".rsrc" => {
-                    (0x40000040, 0x80000000)
-                }
+                b".rdata" | b".edata" | b".pdata" | b".xdata" | b".rsrc" => (0x40000040, 0x80000000),
                 b".reloc" => (0x42000040, 0x80000000),
                 b".arch" => (0x42400040, 0x80000000),
                 _ => (0, 0),
@@ -300,11 +241,7 @@ fn link_output<'a>(
     phase("pe-symbol-resolve");
     let pseudo_owned = pseudo_relocs.ownership(&symbols, opts.gnu_symbols);
     let mut ignored = Vec::new();
-    let local_warnings = if opts.ignore_local_imports {
-        &mut ignored
-    } else {
-        &mut warnings
-    };
+    let local_warnings = if opts.ignore_local_imports { &mut ignored } else { &mut warnings };
     local_imports.resolve(objects, &prepared, &mut symbols, local_warnings);
     bald_pe_unresolved::report(
         objects,
@@ -323,14 +260,7 @@ fn link_output<'a>(
     }
     phase("pe-symbols");
     let mut file = image::build(&prepared, &image_layout)?;
-    script::write(
-        &mut file,
-        objects,
-        &prepared,
-        opts,
-        &symbols,
-        image_layout.headers_size,
-    )?;
+    script::write(&mut file, objects, &prepared, opts, &symbols, image_layout.headers_size)?;
     bald_pe_directory_merge::zero_storage(&mut file, objects, &prepared)?;
     bald_pe_write_prepare::zero_code_storage(&mut file, objects, &prepared)?;
     let mut section_numbers = layout::section_numbers(&prepared)?;
@@ -365,12 +295,7 @@ fn link_output<'a>(
     phase("pe-image-relocate");
     let i386 = opts.machine == bald_coff_types::IMAGE_FILE_MACHINE_I386;
     let i386_base = i386.then_some(opts.image_base);
-    base_relocations.extend(image::write_imports(
-        &mut file,
-        &prepared,
-        &import_addresses,
-        i386_base,
-    )?);
+    base_relocations.extend(image::write_imports(&mut file, &prepared, &import_addresses, i386_base)?);
     base_relocations.extend(metadata::write_delay_imports(
         &mut file,
         &prepared,
@@ -378,13 +303,7 @@ fn link_output<'a>(
         &import_addresses,
         opts.image_base,
     )?);
-    base_relocations.extend(local_imports.write(
-        &mut file,
-        &prepared,
-        &symbols,
-        &import_addresses,
-        opts.image_base,
-    )?);
+    base_relocations.extend(local_imports.write(&mut file, &prepared, &symbols, &import_addresses, opts.image_base)?);
     if scripted_reloc {
         let actual = bald_pe_write_reloc::build_reloc(&base_relocations)?.len() as u64;
         if actual != reloc_size {
@@ -393,16 +312,7 @@ fn link_output<'a>(
             drop(file);
             drop(symbols);
             drop(prepared);
-            return link_output(
-                objects,
-                imports,
-                opts,
-                timer,
-                pdb_writer,
-                image_writer,
-                actual,
-                attempt + 1,
-            );
+            return link_output(objects, imports, opts, timer, pdb_writer, image_writer, actual, attempt + 1);
         }
     }
     let reloc_layout = bald_pe_debug_layout::finish(
@@ -428,11 +338,7 @@ fn link_output<'a>(
         &import_addresses,
         metadata::import_directories(&prepared, &import_addresses),
     )?;
-    let load_config = if opts.gnu_ld {
-        [0, 0]
-    } else {
-        security::load_config(&file, objects, &prepared, &symbols)?
-    };
+    let load_config = if opts.gnu_ld { [0, 0] } else { security::load_config(&file, objects, &prepared, &symbols)? };
     let export_directory = metadata::write_exports(
         &mut file,
         &prepared,
@@ -446,35 +352,20 @@ fn link_output<'a>(
         rvas.sort_unstable();
         rvas
     });
-    relocations::finish_absolute_sections(
-        &mut file,
-        &relocated.absolute_sections,
-        reloc_layout.directory[1] != 0,
-    );
+    relocations::finish_absolute_sections(&mut file, &relocated.absolute_sections, reloc_layout.directory[1] != 0);
     // The SECTION sentinel counts the image's sections, which a patch that adds `.reloc` or an output section would change even in objects it
     // leaves alone: an image with any relinks in full.
     let sentinels = !relocated.absolute_sections.is_empty();
-    let exception_directory =
-        metadata::exception_directory(&mut file, &prepared, opts.replan.as_deref())?;
+    let exception_directory = metadata::exception_directory(&mut file, &prepared, opts.replan.as_deref())?;
     section_attributes::apply(objects, &mut prepared.outsecs)?;
-    let (tls_directory, tls_alignments) =
-        metadata::tls(&mut file, objects, &prepared, &symbols, i386, record)?;
+    let (tls_directory, tls_alignments) = metadata::tls(&mut file, objects, &prepared, &symbols, i386, record)?;
     let entry_definition = symbols.definitions.get(opts.entry.as_bytes());
     let entry_rva = match entry_definition
         .map(|definition| definition.rva)
-        .or_else(|| {
-            relocations::entry_rva(
-                &opts.entry,
-                opts.image_base,
-                &prepared,
-                &symbols,
-                &import_addresses,
-            )
-        }) {
+        .or_else(|| relocations::entry_rva(&opts.entry, opts.image_base, &prepared, &symbols, &import_addresses))
+    {
         Some(rva) => rva,
-        None if opts.dll && opts.gnu_dll_only => {
-            layout::fallback_entry(&prepared, opts, &mut warnings)?
-        }
+        None if opts.dll && opts.gnu_dll_only => layout::fallback_entry(&prepared, opts, &mut warnings)?,
         None if opts.dll && !opts.require_entry => layout::numeric_entry(opts).unwrap_or(0),
         None if opts.dll => bail!("undefined symbol: {}", opts.entry),
         None => layout::fallback_entry(&prepared, opts, &mut warnings)?,
@@ -487,10 +378,7 @@ fn link_output<'a>(
     write_headers(
         &mut file,
         &HeaderInputs {
-            options: bald_pe_write_headers::header_options(
-                opts,
-                opts.no_seh || security.no_seh(load_config[0] != 0),
-            ),
+            options: bald_pe_write_headers::header_options(opts, opts.no_seh || security.no_seh(load_config[0] != 0)),
             dos_stub: opts.dos_stub.as_deref(),
             output_sections: &prepared.outsecs,
             section_order: &prepared.order,
@@ -501,27 +389,18 @@ fn link_output<'a>(
             reloc_size: reloc_layout.directory[1],
             import_dirs: import_directories,
             delay_dir: prepared.delay_layout.map_or([0, 0], |layout| {
-                [
-                    prepared.outsecs[layout.data.index()].rva,
-                    prepared.delay_plan.directory_size,
-                ]
+                [prepared.outsecs[layout.data.index()].rva, prepared.delay_plan.directory_size]
             }),
             exception_dir: exception_directory,
             export_dir: export_directory,
             tls_dir: tls_directory,
             load_config_dir: load_config,
-            resource_dir: prepared
-                .out_index
-                .get(b".rsrc".as_slice())
-                .map_or([0, 0], |id| {
-                    let section = &prepared.outsecs[id.index()];
-                    [section.rva, prepared.original_size(*id)]
-                }),
+            resource_dir: prepared.out_index.get(b".rsrc".as_slice()).map_or([0, 0], |id| {
+                let section = &prepared.outsecs[id.index()];
+                [section.rva, prepared.original_size(*id)]
+            }),
             debug_dir: prepared.debug_plan.as_ref().map_or([0, 0], |debug| {
-                [
-                    prepared.outsecs[debug.out.index()].rva + debug.directory_off,
-                    u64::from(debug.directory_size),
-                ]
+                [prepared.outsecs[debug.out.index()].rva + debug.directory_off, u64::from(debug.directory_size)]
             }),
         },
     )?;
@@ -551,23 +430,12 @@ fn link_output<'a>(
     );
     image::finish(&mut file, objects, opts, &prepared, &symbols, &mut warnings);
     phase("pe-image");
-    let (map, msvc_map) = bald_pe_map::maps(
-        objects,
-        imports,
-        &prepared,
-        &symbols,
-        &import_addresses,
-        opts,
-    );
+    let (map, msvc_map) = bald_pe_map::maps(objects, imports, &prepared, &symbols, &import_addresses, opts);
     if opts.map_names.is_some() {
         phase("pe-map");
     }
-    let image_writer = image_writer
-        .filter(|(_, maximum)| file.len() <= *maximum)
-        .map(|(writer, _)| writer);
-    let interiors = interiors
-        .map(bald_pe_incr_refs::InteriorTargets::into_targets)
-        .unwrap_or_default();
+    let image_writer = image_writer.filter(|(_, maximum)| file.len() <= *maximum).map(|(writer, _)| writer);
+    let interiors = interiors.map(bald_pe_incr_refs::InteriorTargets::into_targets).unwrap_or_default();
     let (pdb, recorded) = bald_execution::threads::scope(|scope| -> Result<_> {
         // The re-placing state needs the PDB only for its modules' type
         // states: record the rest while the PDB is written.
@@ -582,10 +450,7 @@ fn link_output<'a>(
                 let digests: Vec<[u8; 16]> = prepared.debug_plan.as_ref().map_or_else(
                     || {
                         use rayon::prelude::*;
-                        objects
-                            .par_iter()
-                            .map(bald_pe_write_plan::coff_content_digest)
-                            .collect()
+                        objects.par_iter().map(bald_pe_write_plan::coff_content_digest).collect()
                     },
                     |plan| plan.object_digests.clone(),
                 );
@@ -622,8 +487,7 @@ fn link_output<'a>(
                             .then_some(imports)
                             .filter(|_| opts.build_id_guid.is_none()),
                     });
-                    (prepared.local_weak.is_empty() || state.binding_root != [0; 16])
-                        .then_some(state)
+                    (prepared.local_weak.is_empty() || state.binding_root != [0; 16]).then_some(state)
                 };
                 (archives, state, digests)
             })
@@ -645,19 +509,12 @@ fn link_output<'a>(
             phase("pe-pdb");
             pdb
         };
-        let pdb = if let Some(writer) = image_writer {
-            alongside_image(|| writer(&file), build_pdb)?
-        } else {
-            build_pdb()?
-        };
+        let pdb =
+            if let Some(writer) = image_writer { alongside_image(|| writer(&file), build_pdb)? } else { build_pdb()? };
         if image_writer.is_some() {
             phase("pe-image-write-wait");
         }
-        let recorded = recorded.map(|handle| {
-            handle
-                .join()
-                .unwrap_or_else(|panic| std::panic::resume_unwind(panic))
-        });
+        let recorded = recorded.map(|handle| handle.join().unwrap_or_else(|panic| std::panic::resume_unwind(panic)));
         Ok((pdb, recorded))
     })?;
     // Protect the selected loader root's Size against data-only patches.
@@ -665,11 +522,7 @@ fn link_output<'a>(
         let section = &prepared.outsecs[def.out.index()];
         (section.file_off + def.rva - section.rva) as usize
     });
-    let pseudo_state = if recorded.is_some() {
-        pseudo_relocs.snapshot(&prepared, pseudo_owned)?
-    } else {
-        None
-    };
+    let pseudo_state = if recorded.is_some() { pseudo_relocs.snapshot(&prepared, pseudo_owned)? } else { None };
     // A section-backed private weak source gained native admission above.
     // If its election/placement forest cannot publish, retain the previous
     // full-link behavior rather than introducing an unproved legacy snapshot.
@@ -681,8 +534,7 @@ fn link_output<'a>(
             })
     });
     let incremental = recorded.map(|(archives, state, digests)| {
-        let fallback =
-            bald_pe_incr_record::fallback::inputs(objects, &prepared, opts, state.is_some());
+        let fallback = bald_pe_incr_record::fallback::inputs(objects, &prepared, opts, state.is_some());
         let image_digest = state.as_ref().map(|state| state.image_hash);
         rayon::join(
             || {
@@ -694,9 +546,7 @@ fn link_output<'a>(
                     protected,
                     &pdb.patches,
                     (
-                        if opts.machine == bald_coff_types::IMAGE_FILE_MACHINE_I386
-                            && file.len() <= 1 << 20
-                        {
+                        if opts.machine == bald_coff_types::IMAGE_FILE_MACHINE_I386 && file.len() <= 1 << 20 {
                             opts.incremental_inputs.as_ref()
                         } else {
                             fallback.as_ref().or(opts.incremental_inputs.as_ref())

@@ -36,15 +36,7 @@ impl<'a> Preview<'a> {
                 Some((range, id))
             }))
         });
-        Ok(Self {
-            index,
-            length,
-            image,
-            operations,
-            arch,
-            lld: plan.lld,
-            executable,
-        })
+        Ok(Self { index, length, image, operations, arch, lld: plan.lld, executable })
     }
 
     /// Read after original-byte repairs, copies, fills and relocation writes,
@@ -58,9 +50,7 @@ impl<'a> Preview<'a> {
             bytes[..part.len()].copy_from_slice(&self.image[part]);
         }
         let ids = match &self.index {
-            Some(index) => {
-                bald_range_index::Matches::Selected(index.overlapping(range.clone()).into_iter())
-            }
+            Some(index) => bald_range_index::Matches::Selected(index.overlapping(range.clone()).into_iter()),
             None => bald_range_index::Matches::All(0..self.operations.len()),
         };
         for id in ids {
@@ -89,20 +79,10 @@ impl<'a> Preview<'a> {
                         let mut at = output.start;
                         for window in windows.iter() {
                             let end = base + window.start;
-                            overlay(
-                                &range,
-                                &mut bytes,
-                                at..end,
-                                &patch.input()[at - output.start..end - output.start],
-                            );
+                            overlay(&range, &mut bytes, at..end, &patch.input()[at - output.start..end - output.start]);
                             at = base + window.end;
                         }
-                        overlay(
-                            &range,
-                            &mut bytes,
-                            at..output.end,
-                            &patch.input()[at - output.start..],
-                        );
+                        overlay(&range, &mut bytes, at..output.end, &patch.input()[at - output.start..]);
                     }
                     self.fill(&range, &mut bytes, patch.output().end()..patch.slot().end())?;
                 }
@@ -129,11 +109,7 @@ impl<'a> Preview<'a> {
             return Some(());
         };
         let destination = bytes.get_mut(part.start - range.start..part.end - range.start)?;
-        if self
-            .executable
-            .iter()
-            .any(|&(a, b)| a <= whole.start && whole.end <= b)
-        {
+        if self.executable.iter().any(|&(a, b)| a <= whole.start && whole.end <= b) {
             padding(self.arch, self.lld, destination, part.start, whole)?;
         } else {
             destination.fill(0);

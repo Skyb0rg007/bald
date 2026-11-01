@@ -6,11 +6,7 @@ use std::ops::ControlFlow;
 
 #[test]
 fn pauth_report_has_strict_lld_values_last_wins_and_target_policy() {
-    for (value, expected) in [
-        ("none", CetReport::None),
-        ("warning", CetReport::Warning),
-        ("error", CetReport::Error),
-    ] {
+    for (value, expected) in [("none", CetReport::None), ("warning", CetReport::Warning), ("error", CetReport::Error)] {
         let spelling = format!("pauth-report={value}");
         let ControlFlow::Continue(args) = parse_with_diagnostics_and_program(
             &Diagnostics::default(),
@@ -21,17 +17,9 @@ fn pauth_report_has_strict_lld_values_last_wins_and_target_policy() {
             panic!("expected link arguments")
         };
         assert_eq!(args.elf.linking.z_flags.cet.pauth_report, expected);
-        assert_eq!(
-            args.elf.linking.target_options.contains(&"pauth-report"),
-            expected != CetReport::None
-        );
+        assert_eq!(args.elf.linking.target_options.contains(&"pauth-report"), expected != CetReport::None);
     }
-    for value in [
-        "pauth-report",
-        "pauth-report=",
-        "pauth-report=yes",
-        "pauth-report=ERROR",
-    ] {
+    for value in ["pauth-report", "pauth-report=", "pauth-report=yes", "pauth-report=ERROR"] {
         let error = parse_with_diagnostics_and_program(
             &Diagnostics::default(),
             ["-z", value, "input.o"].into_iter(),

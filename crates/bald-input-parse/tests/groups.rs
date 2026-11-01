@@ -18,16 +18,15 @@ fn object(member: u32) -> Vec<u8> {
     bytes[58..60].copy_from_slice(&64u16.to_le_bytes());
     bytes[60..62].copy_from_slice(&4u16.to_le_bytes());
     bytes[62..64].copy_from_slice(&3u16.to_le_bytes());
-    let mut header =
-        |index: usize, kind: u32, (offset, size): (usize, usize), link, info, entsize| {
-            let at = SHOFF + index * 64;
-            bytes[at + 4..at + 8].copy_from_slice(&kind.to_le_bytes());
-            bytes[at + 24..at + 32].copy_from_slice(&(offset as u64).to_le_bytes());
-            bytes[at + 32..at + 40].copy_from_slice(&(size as u64).to_le_bytes());
-            bytes[at + 40..at + 44].copy_from_slice(&u32::to_le_bytes(link));
-            bytes[at + 44..at + 48].copy_from_slice(&u32::to_le_bytes(info));
-            bytes[at + 56..at + 64].copy_from_slice(&u64::to_le_bytes(entsize));
-        };
+    let mut header = |index: usize, kind: u32, (offset, size): (usize, usize), link, info, entsize| {
+        let at = SHOFF + index * 64;
+        bytes[at + 4..at + 8].copy_from_slice(&kind.to_le_bytes());
+        bytes[at + 24..at + 32].copy_from_slice(&(offset as u64).to_le_bytes());
+        bytes[at + 32..at + 40].copy_from_slice(&(size as u64).to_le_bytes());
+        bytes[at + 40..at + 44].copy_from_slice(&u32::to_le_bytes(link));
+        bytes[at + 44..at + 48].copy_from_slice(&u32::to_le_bytes(info));
+        bytes[at + 56..at + 64].copy_from_slice(&u64::to_le_bytes(entsize));
+    };
     header(1, 17, (GROUP, 8), 2, 1, 4);
     header(2, 2, (SYMTAB, 48), 3, 2, 24);
     header(3, 3, (STRTAB, 3), 0, 0, 0);
@@ -46,13 +45,9 @@ fn group_members_must_name_sections_of_the_object() {
     assert_eq!(parsed.comdat_groups.len(), 1);
     assert_eq!(parsed.comdat_groups[0].members[0].index(), 3);
     // Later passes index per-section tables by member: reject it here.
-    let error = parse_object(&storage, "missing.o", &missing)
-        .err()
-        .expect("a group naming a missing section was accepted");
-    assert!(
-        format!("{error:#}").contains("missing section"),
-        "{error:#}"
-    );
+    let error =
+        parse_object(&storage, "missing.o", &missing).err().expect("a group naming a missing section was accepted");
+    assert!(format!("{error:#}").contains("missing section"), "{error:#}");
 }
 
 #[test]
@@ -61,9 +56,7 @@ fn group_members_must_not_name_the_null_section() {
         let mut bytes = object(0);
         bytes[320..324].copy_from_slice(&flags.to_le_bytes());
         let storage = LinkStorage::new();
-        let error = parse_object(&storage, "null-member.o", &bytes)
-            .err()
-            .expect("null section group member accepted");
+        let error = parse_object(&storage, "null-member.o", &bytes).err().expect("null section group member accepted");
         assert!(format!("{error:#}").contains("missing section"));
     }
 }

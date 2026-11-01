@@ -7,12 +7,7 @@ fn small_absolute_words_keep_current_bindings_without_result_publication() {
     for (sites, mixed) in [(1, false), (4, false), (32, false), (1, true)] {
         let temp = tempfile::tempdir().unwrap();
         let dir = temp.path();
-        compile_asm(
-            dir,
-            "x86_64-linux-gnu",
-            "entry",
-            ".text\n.globl entry\nentry: ret\n",
-        );
+        compile_asm(dir, "x86_64-linux-gnu", "entry", ".text\n.globl entry\nentry: ret\n");
         let link = |cold| {
             checked(
                 Command::new(env!("CARGO_BIN_EXE_bald"))
@@ -97,10 +92,7 @@ fn sparse_history_and_body_edits_match_cold_without_result_publication() {
     for generation in 0..14 {
         stage((6 << 20) + generation * 16, generation + 1);
         let log = link(false);
-        assert!(
-            !log.contains("patch-link") && !log.contains("null-link"),
-            "{log}"
-        );
+        assert!(!log.contains("patch-link") && !log.contains("null-link"), "{log}");
     }
     assert!(!dir.join("cache.elf-reuse").exists());
     // Revisit an old structural generation without storing trivial work.
@@ -166,12 +158,7 @@ fn data_words_choose_direct_rebuild_across_types_and_densities() {
     ] {
         let temp = tempfile::tempdir().unwrap();
         let dir = temp.path();
-        compile_asm(
-            dir,
-            "x86_64-linux-gnu",
-            "entry",
-            ".text\n.globl entry\nentry: ret\n",
-        );
+        compile_asm(dir, "x86_64-linux-gnu", "entry", ".text\n.globl entry\nentry: ret\n");
         let link = |cold| {
             checked(
                 Command::new(env!("CARGO_BIN_EXE_bald"))
@@ -199,26 +186,15 @@ fn data_words_choose_direct_rebuild_across_types_and_densities() {
             )
         };
         for generation in 0..2 {
-            compile_asm(
-                dir,
-                "x86_64-linux-gnu",
-                "input",
-                &source(generation, generation + 3),
-            );
+            compile_asm(dir, "x86_64-linux-gnu", "input", &source(generation, generation + 3));
             let log = link(false);
-            assert!(
-                !log.contains("patch-link") && !log.contains("null-link"),
-                "{log}"
-            );
+            assert!(!log.contains("patch-link") && !log.contains("null-link"), "{log}");
             assert!(!dir.join("cache.elf-reuse").exists());
             assert!(link(false).contains("null-link"));
             if generation == 1 {
                 compile_asm(dir, "x86_64-linux-gnu", "input", &source(generation, 9));
                 let patch = link(false);
-                assert!(
-                    patch.contains("patch-link"),
-                    "sites={sites}, tail={tail}: {patch}"
-                );
+                assert!(patch.contains("patch-link"), "sites={sites}, tail={tail}: {patch}");
                 assert!(link(false).contains("null-link"));
             }
             let actual = std::fs::read(dir.join("out")).unwrap();

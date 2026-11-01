@@ -172,11 +172,7 @@ fn rebase_target_fits(target: u64, bits: u32) -> DiagnosticResult<()> {
 /// that matters: `next` is 11 bits rather than 12, `bind` moves to bit 62 to
 /// make room for `auth` at 63, and an authenticated slot spends its upper half
 /// on the key and discriminator instead of on the target or the addend.
-pub fn pack_arm64e(
-    kind: PreparedFixupKind,
-    auth: Option<Auth>,
-    next: u64,
-) -> DiagnosticResult<u64> {
+pub fn pack_arm64e(kind: PreparedFixupKind, auth: Option<Auth>, next: u64) -> DiagnosticResult<u64> {
     let tail = (next << 51) | ((matches!(kind, PreparedFixupKind::Bind { .. }) as u64) << 62);
     Ok(match (kind, auth) {
         // As above: arm64e keeps 43 low bits and the same top byte, at 43.
@@ -210,10 +206,7 @@ pub fn pack_arm64e(
 /// An authenticated arm64e slot's upper half: discriminator, address
 /// diversity, key, and the `auth` bit.
 fn auth_bits(au: Auth) -> u64 {
-    ((au.diversity as u64) << 32)
-        | ((au.addr_div as u64) << 48)
-        | ((au.key as u64 & 3) << 49)
-        | (1 << 63)
+    ((au.diversity as u64) << 32) | ((au.addr_div as u64) << 48) | ((au.key as u64 & 3) << 49) | (1 << 63)
 }
 
 pub fn inline_bind_addend_fits(arm64e: bool, auth: Option<Auth>, addend: i64) -> bool {
@@ -268,10 +261,7 @@ mod tests {
 
     #[test]
     fn arm64e_binds_carry_a_24_bit_ordinal() {
-        let bind = PreparedFixupKind::Bind {
-            record: ImportRecordId::new(0x12_3456),
-            addend: 0,
-        };
+        let bind = PreparedFixupKind::Bind { record: ImportRecordId::new(0x12_3456), addend: 0 };
         let auth = Some(Auth::default());
         assert_eq!(pack_arm64e(bind, None, 0).unwrap() & 0xFFFF_FFFF, 0x12_3456);
         assert_eq!(pack_arm64e(bind, auth, 0).unwrap() & 0xFFFF_FFFF, 0x12_3456);

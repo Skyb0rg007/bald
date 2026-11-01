@@ -19,10 +19,7 @@ pub fn check(
     policy: Policy<'_>,
 ) -> Result<()> {
     if names.is_empty()
-        || matches!(
-            policy.unresolved,
-            Unresolved::IgnoreAll | Unresolved::IgnoreInObjectFiles
-        )
+        || matches!(policy.unresolved, Unresolved::IgnoreAll | Unresolved::IgnoreInObjectFiles)
         || (policy.shared && !policy.no_undefined && policy.unresolved == Unresolved::Default)
     {
         return Ok(());
@@ -32,18 +29,12 @@ pub fn check(
         let Some(global) = resolution.lookup(name.as_bytes()) else {
             continue;
         };
-        if !matches!(
-            global.def,
-            Definition::WeakUndef | Definition::DeferredUndef
-        ) && !matches!(global.def, Definition::Dynamic { source, .. } if source == DynamicSource::UNRESOLVED)
+        if !matches!(global.def, Definition::WeakUndef | Definition::DeferredUndef)
+            && !matches!(global.def, Definition::Dynamic { source, .. } if source == DynamicSource::UNRESOLVED)
         {
             continue;
         }
-        if policy
-            .ignored
-            .iter()
-            .any(|ignored| ignored.as_bytes() == name.as_bytes())
-        {
+        if policy.ignored.iter().any(|ignored| ignored.as_bytes() == name.as_bytes()) {
             continue;
         }
         let source = files
@@ -67,9 +58,7 @@ pub fn check(
     errors.sort();
     errors.dedup();
     if !errors.is_empty() {
-        return Err(bald_error::implementation::message(
-            diagnostics.apply_error_limit(errors).join("\n"),
-        ));
+        return Err(bald_error::implementation::message(diagnostics.apply_error_limit(errors).join("\n")));
     }
     Ok(())
 }

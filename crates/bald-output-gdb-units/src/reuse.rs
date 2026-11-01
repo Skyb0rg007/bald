@@ -53,13 +53,8 @@ fn decode(bytes: &[u8], s: &DebugSections<'_>) -> Option<Vec<(u64, u64)>> {
 /// mapped there) or an all-ones tombstone, -1 or -2 at the unit's address
 /// width (a 32-bit field holds `-z dead-reloc-in-nonalloc`'s value narrowed).
 fn coalesce(mut ranges: Vec<(u64, u64)>, zero: bool, addr_size: u8) -> Vec<(u64, u64)> {
-    let ones = if addr_size == 4 {
-        u64::from(u32::MAX)
-    } else {
-        u64::MAX
-    };
-    ranges
-        .retain(|&(low, high)| (low != 0 || zero) && low != ones && low != ones - 1 && high > low);
+    let ones = if addr_size == 4 { u64::from(u32::MAX) } else { u64::MAX };
+    ranges.retain(|&(low, high)| (low != 0 || zero) && low != ones && low != ones - 1 && high > low);
     ranges.sort_unstable();
     let mut merged: Vec<(u64, u64)> = Vec::with_capacity(ranges.len());
     for (low, high) in ranges {
@@ -72,17 +67,9 @@ fn coalesce(mut ranges: Vec<(u64, u64)>, zero: bool, addr_size: u8) -> Vec<(u64,
 }
 /// Cached coordinates are CU-independent; the caller supplies its current CU
 /// table index. Only tables actually read by this unit join the manifest.
-pub fn ranges(
-    s: &DebugSections<'_>,
-    unit: &Unit,
-    reuse: Option<&Session>,
-) -> Result<Vec<(u64, u64)>> {
+pub fn ranges(s: &DebugSections<'_>, unit: &Unit, reuse: Option<&Session>) -> Result<Vec<(u64, u64)>> {
     let Some(session) = reuse else {
-        return Ok(coalesce(
-            super::unit_ranges(s, unit)?,
-            s.zero_is_mapped,
-            unit.addr_size,
-        ));
+        return Ok(coalesce(super::unit_ranges(s, unit)?, s.zero_is_mapped, unit.addr_size));
     };
     let mut key = Key::default();
     key.bytes(b"gdb-cu-ranges-v4");
@@ -119,21 +106,13 @@ pub fn ranges(
             spans.push((kind, at, len, present));
         }
     };
-    let ranges = coalesce(
-        decoded_ranges(s, unit, &mut trace)?,
-        s.zero_is_mapped,
-        unit.addr_size,
-    );
+    let ranges = coalesce(decoded_ranges(s, unit, &mut trace)?, s.zero_is_mapped, unit.addr_size);
     if let Some(bytes) = encode(s, dependencies, &ranges) {
         session.record(key, &bytes);
     }
     Ok(ranges)
 }
-fn encode(
-    s: &DebugSections<'_>,
-    mut spans: Vec<(u8, usize, usize, bool)>,
-    ranges: &[(u64, u64)],
-) -> Option<Vec<u8>> {
+fn encode(s: &DebugSections<'_>, mut spans: Vec<(u8, usize, usize, bool)>, ranges: &[(u64, u64)]) -> Option<Vec<u8>> {
     spans.sort_unstable();
     spans.dedup_by(|next, previous| {
         if next == previous {
@@ -163,11 +142,7 @@ fn encode(
     bytes.extend_from_slice(&count.to_le_bytes());
     bytes.extend_from_slice(&range_count.to_le_bytes());
     for (kind, at, len, present) in spans {
-        let digest = if present {
-            Some(digest(s, kind, at, len)?)
-        } else {
-            None
-        };
+        let digest = if present { Some(digest(s, kind, at, len)?) } else { None };
         bytes.push(kind);
         bytes.extend_from_slice(&(at as u64).to_le_bytes());
         bytes.extend_from_slice(&(len as u64).to_le_bytes());

@@ -28,22 +28,11 @@ pub fn refine<D: Iterator<Item = usize>>(
     }
     // Singleton classes cannot split. Their outgoing references cannot make
     // other partitions dependent on one another (notably a unique entry point).
-    let edges: Vec<Vec<usize>> = (0..n)
-        .map(|i| {
-            if counts[initial[i] as usize] > 1 {
-                dependencies(i).collect()
-            } else {
-                Vec::new()
-            }
-        })
-        .collect();
+    let edges: Vec<Vec<usize>> =
+        (0..n).map(|i| if counts[initial[i] as usize] > 1 { dependencies(i).collect() } else { Vec::new() }).collect();
     let mut parents: Vec<_> = (0..n).collect();
     for i in 0..n {
-        for j in edges[i]
-            .iter()
-            .copied()
-            .chain(std::iter::once(initial[i] as usize))
-        {
+        for j in edges[i].iter().copied().chain(std::iter::once(initial[i] as usize)) {
             let a = root(&mut parents, i);
             let b = root(&mut parents, j);
             parents[a] = b;
@@ -61,11 +50,8 @@ pub fn refine<D: Iterator<Item = usize>>(
             parents[node] = local;
         }
     }
-    let (signatures, _) = crate::partition(
-        n,
-        |i| hash(i, &initial),
-        |a, b| initial[a] == initial[b] && equal(a, b, &initial),
-    );
+    let (signatures, _) =
+        crate::partition(n, |i| hash(i, &initial), |a, b| initial[a] == initial[b] && equal(a, b, &initial));
     let mut proof_groups = Vec::new();
     let mut work = initial.clone();
     let mut reused = 0;
@@ -83,17 +69,14 @@ pub fn refine<D: Iterator<Item = usize>>(
             }
         }
         let key = key.finish();
-        let saved = session
-            .probe(key)
-            .and_then(|b| serde_json::from_slice::<Vec<u32>>(&b).ok())
-            .filter(|classes| {
-                classes.len() == members.len()
-                    && classes.iter().enumerate().all(|(i, &c)| {
-                        (c as usize) < members.len()
-                            && initial[members[i]] == initial[members[c as usize]]
-                            && classes[c as usize] == c
-                    })
-            });
+        let saved = session.probe(key).and_then(|b| serde_json::from_slice::<Vec<u32>>(&b).ok()).filter(|classes| {
+            classes.len() == members.len()
+                && classes.iter().enumerate().all(|(i, &c)| {
+                    (c as usize) < members.len()
+                        && initial[members[i]] == initial[members[c as usize]]
+                        && classes[c as usize] == c
+                })
+        });
         if saved.is_some() {
             reused += members.len();
             for &i in members {
@@ -109,10 +92,7 @@ pub fn refine<D: Iterator<Item = usize>>(
                 result[members[i]] = members[c as usize] as u32;
             }
         }
-        let classes: Vec<_> = members
-            .iter()
-            .map(|&i| parents[result[i] as usize] as u32)
-            .collect();
+        let classes: Vec<_> = members.iter().map(|&i| parents[result[i] as usize] as u32).collect();
         if let Ok(bytes) = serde_json::to_vec(&classes) {
             session.record(key, &bytes);
         }

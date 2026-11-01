@@ -61,10 +61,7 @@ impl<'a> Guard<'a> {
             return None;
         }
         let end = rva.checked_add(width)?;
-        let at = self
-            .slots
-            .partition_point(|row| row.0 <= rva)
-            .checked_sub(1)?;
+        let at = self.slots.partition_point(|row| row.0 <= rva).checked_sub(1)?;
         let (first, last) = self.slots[at];
         if end > last || !(rva - first).is_multiple_of(width) {
             return None;
@@ -83,23 +80,11 @@ impl<'a> Guard<'a> {
         Some(())
     }
     pub fn valid_indices(&self, objects: usize, outputs: usize) -> bool {
-        self.origins
-            .iter()
-            .flatten()
-            .all(|&(owner, _, out)| (owner as usize) < objects && (out as usize) < outputs)
-            && self
-                .cf_owners
-                .last()
-                .is_none_or(|&owner| (owner as usize) < objects)
-            && self
-                .pending
-                .values()
-                .all(|users| users.last().is_none_or(|&owner| (owner as usize) < objects))
+        self.origins.iter().flatten().all(|&(owner, _, out)| (owner as usize) < objects && (out as usize) < outputs)
+            && self.cf_owners.last().is_none_or(|&owner| (owner as usize) < objects)
+            && self.pending.values().all(|users| users.last().is_none_or(|&owner| (owner as usize) < objects))
             && self.owners.iter().enumerate().all(|(kind, owners)| {
-                owners
-                    .range(..u32::MAX)
-                    .next_back()
-                    .is_none_or(|(&owner, _)| (owner as usize) < objects)
+                owners.range(..u32::MAX).next_back().is_none_or(|(&owner, _)| (owner as usize) < objects)
                     && (kind == 0 || !owners.contains_key(&u32::MAX))
             })
     }
@@ -222,10 +207,7 @@ impl<'a> Guard<'a> {
         }
         let mut delay = Vec::new();
         for _ in 0..c.count(8)? {
-            let row = (
-                u32::from_le_bytes(c.array()?),
-                u32::from_le_bytes(c.array()?),
-            );
+            let row = (u32::from_le_bytes(c.array()?), u32::from_le_bytes(c.array()?));
             if row.0 == 0 || row.1 == 0 {
                 return None;
             }
@@ -243,10 +225,7 @@ impl<'a> Guard<'a> {
                 let hash = c.array()?;
                 let count = u32::from_le_bytes(c.array()?);
                 let data = Bytes::Borrowed(c.blob()?);
-                if owners[kind]
-                    .last_key_value()
-                    .is_some_and(|(&old, _)| old >= owner)
-                {
+                if owners[kind].last_key_value().is_some_and(|(&old, _)| old >= owner) {
                     return None;
                 }
                 owners[kind].insert(owner, Rows { hash, count, data });
@@ -254,10 +233,7 @@ impl<'a> Guard<'a> {
             for _ in 0..c.count(8)? {
                 let rva = u32::from_le_bytes(c.array()?);
                 let count = u32::from_le_bytes(c.array()?);
-                if counts[kind]
-                    .last_key_value()
-                    .is_some_and(|(&old, _)| old >= rva)
-                {
+                if counts[kind].last_key_value().is_some_and(|(&old, _)| old >= rva) {
                     return None;
                 }
                 counts[kind].insert(rva, count);

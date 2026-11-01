@@ -8,16 +8,14 @@ use bald_elf_abi::Rela;
 use bald_elf_arm::names::rtype_name;
 use bald_elf_arm::{R_ARM_ABS8, R_ARM_ABS16, R_ARM_THM_ALU_ABS_G0_NC, R_ARM_THM_ALU_ABS_G3_NC};
 use bald_elf_arm::{
-    R_ARM_ALU_PC_G0_NC, R_ARM_LDR_PC_G0, R_ARM_LDRS_PC_G2, R_ARM_THM_ALU_PREL_11_0, R_ARM_THM_PC8,
-    R_ARM_THM_PC12,
+    R_ARM_ALU_PC_G0_NC, R_ARM_LDR_PC_G0, R_ARM_LDRS_PC_G2, R_ARM_THM_ALU_PREL_11_0, R_ARM_THM_PC8, R_ARM_THM_PC12,
 };
 use bald_elf_arm::{
-    R_ARM_BASE_PREL, R_ARM_CALL, R_ARM_GOT_BREL, R_ARM_GOT_PREL, R_ARM_GOTOFF32, R_ARM_JUMP24,
-    R_ARM_MOVT_ABS, R_ARM_MOVT_PREL, R_ARM_MOVW_ABS_NC, R_ARM_MOVW_PREL_NC, R_ARM_NONE,
-    R_ARM_PLT32, R_ARM_PREL31, R_ARM_REL32, R_ARM_TARGET1, R_ARM_TARGET2, R_ARM_THM_CALL,
-    R_ARM_THM_JUMP8, R_ARM_THM_JUMP11, R_ARM_THM_JUMP19, R_ARM_THM_JUMP24, R_ARM_THM_MOVT_ABS,
-    R_ARM_THM_MOVT_PREL, R_ARM_THM_MOVW_ABS_NC, R_ARM_THM_MOVW_PREL_NC, R_ARM_THM_TLS_CALL,
-    R_ARM_TLS_CALL, R_ARM_TLS_GD32, R_ARM_TLS_GOTDESC, R_ARM_TLS_IE32, R_ARM_TLS_LDM32,
+    R_ARM_BASE_PREL, R_ARM_CALL, R_ARM_GOT_BREL, R_ARM_GOT_PREL, R_ARM_GOTOFF32, R_ARM_JUMP24, R_ARM_MOVT_ABS,
+    R_ARM_MOVT_PREL, R_ARM_MOVW_ABS_NC, R_ARM_MOVW_PREL_NC, R_ARM_NONE, R_ARM_PLT32, R_ARM_PREL31, R_ARM_REL32,
+    R_ARM_TARGET1, R_ARM_TARGET2, R_ARM_THM_CALL, R_ARM_THM_JUMP8, R_ARM_THM_JUMP11, R_ARM_THM_JUMP19,
+    R_ARM_THM_JUMP24, R_ARM_THM_MOVT_ABS, R_ARM_THM_MOVT_PREL, R_ARM_THM_MOVW_ABS_NC, R_ARM_THM_MOVW_PREL_NC,
+    R_ARM_THM_TLS_CALL, R_ARM_TLS_CALL, R_ARM_TLS_GD32, R_ARM_TLS_GOTDESC, R_ARM_TLS_IE32, R_ARM_TLS_LDM32,
     R_ARM_TLS_LDO32, R_ARM_TLS_LE32, R_ARM_V4BX,
 };
 use bald_elf_types::{R_ARM_ABS32, SHF_WRITE};
@@ -25,9 +23,7 @@ use bald_got_types::GotEntry;
 use bald_input_types::{FileId, ObjectFile};
 use bald_layout_placement::Placement;
 use bald_reloc_records::Relocations;
-use bald_reloc_scan::{
-    NarrowField, ScanInputs, ScanResult, check_narrow_field, pic_error, readonly_word_import,
-};
+use bald_reloc_scan::{NarrowField, ScanInputs, ScanResult, check_narrow_field, pic_error, readonly_word_import};
 use bald_reloc_scan_loop::demands::Demands;
 use bald_reloc_scan_loop::{EhField, FileCx, RelocScan, Site, scan_eh_frame, scan_file};
 
@@ -41,13 +37,7 @@ pub fn scan_file_arm(
     obj: &ObjectFile,
     placements: &[Placement],
 ) -> Result<ScanResult> {
-    scan_file(
-        &mut Arm { pie, options },
-        &context.common,
-        file_idx,
-        obj,
-        placements,
-    )
+    scan_file(&mut Arm { pie, options }, &context.common, file_idx, obj, placements)
 }
 
 /// Debug sections resolve to link-time values only; the writer refuses
@@ -86,13 +76,7 @@ impl RelocScan for Arm {
     }
 
     #[inline(always)]
-    fn scan(
-        &mut self,
-        rtype: u32,
-        s: &Site<'_>,
-        writable: &mut bool,
-        out: &mut Demands,
-    ) -> Result<usize> {
+    fn scan(&mut self, rtype: u32, s: &Site<'_>, writable: &mut bool, out: &mut Demands) -> Result<usize> {
         let shared = s.shared();
         if bald_elf_arm::static_base_relative(rtype) {
             if rtype == bald_elf_arm::R_ARM_SBREL32 && !s.cx.common.lld {

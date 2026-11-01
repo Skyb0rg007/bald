@@ -17,9 +17,7 @@ pub struct SkipAnyWhile<I, P> {
 
 impl<I: fmt::Debug, P> fmt::Debug for SkipAnyWhile<I, P> {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.debug_struct("SkipAnyWhile")
-            .field("base", &self.base)
-            .finish()
+        f.debug_struct("SkipAnyWhile").field("base", &self.base).finish()
     }
 }
 
@@ -41,11 +39,8 @@ where
     where
         C: UnindexedConsumer<Self::Item>,
     {
-        let consumer1 = SkipAnyWhileConsumer {
-            base: consumer,
-            predicate: &self.predicate,
-            skipping: &AtomicBool::new(true),
-        };
+        let consumer1 =
+            SkipAnyWhileConsumer { base: consumer, predicate: &self.predicate, skipping: &AtomicBool::new(true) };
         self.base.drive_unindexed(consumer1)
     }
 }
@@ -70,22 +65,11 @@ where
 
     fn split_at(self, index: usize) -> (Self, Self, Self::Reducer) {
         let (left, right, reducer) = self.base.split_at(index);
-        (
-            SkipAnyWhileConsumer { base: left, ..self },
-            SkipAnyWhileConsumer {
-                base: right,
-                ..self
-            },
-            reducer,
-        )
+        (SkipAnyWhileConsumer { base: left, ..self }, SkipAnyWhileConsumer { base: right, ..self }, reducer)
     }
 
     fn into_folder(self) -> Self::Folder {
-        SkipAnyWhileFolder {
-            base: self.base.into_folder(),
-            predicate: self.predicate,
-            skipping: self.skipping,
-        }
+        SkipAnyWhileFolder { base: self.base.into_folder(), predicate: self.predicate, skipping: self.skipping }
     }
 
     fn full(&self) -> bool {
@@ -99,10 +83,7 @@ where
     P: Fn(&T) -> bool + Sync,
 {
     fn split_off_left(&self) -> Self {
-        SkipAnyWhileConsumer {
-            base: self.base.split_off_left(),
-            ..*self
-        }
+        SkipAnyWhileConsumer { base: self.base.split_off_left(), ..*self }
     }
 
     fn to_reducer(&self) -> Self::Reducer {
@@ -145,10 +126,8 @@ where
     where
         I: IntoIterator<Item = T>,
     {
-        self.base = self.base.consume_iter(
-            iter.into_iter()
-                .skip_while(move |x| skip(x, self.skipping, self.predicate)),
-        );
+        self.base =
+            self.base.consume_iter(iter.into_iter().skip_while(move |x| skip(x, self.skipping, self.predicate)));
         self
     }
 

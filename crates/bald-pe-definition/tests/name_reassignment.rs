@@ -15,11 +15,7 @@ fn lld_replaces_or_clears_every_module_declaration() {
                 assert_eq!(def.library, second == "LIBRARY");
                 assert_eq!(
                     def.image_name(false, true).map(|s| s.to_string()),
-                    if name.is_empty() {
-                        None
-                    } else {
-                        Some(format!("{name}.dll"))
-                    }
+                    if name.is_empty() { None } else { Some(format!("{name}.dll")) }
                 );
                 assert_eq!(common::specs(&def.exports), ["foo"]);
             }
@@ -31,38 +27,26 @@ fn lld_separators_preserve_identity_bytes() {
     for edge in ["\u{a0}", "\u{2003}"] {
         let text = format!("EXPORTS\n{edge}pub{edge}=foo{edge}\n");
         let def = parse_module_definition("test.def", text.as_bytes(), false).unwrap();
-        assert_eq!(
-            common::specs(&def.exports),
-            [format!("{edge}pub{edge}=foo{edge}")]
-        );
+        assert_eq!(common::specs(&def.exports), [format!("{edge}pub{edge}=foo{edge}")]);
     }
     for sep in [" ", "\t", "\u{b}"] {
         let text = format!("EXPORTS\na{sep}b=foo\n");
         assert_eq!(
-            common::specs(
-                &parse_module_definition("test.def", text.as_bytes(), false)
-                    .unwrap()
-                    .exports
-            ),
+            common::specs(&parse_module_definition("test.def", text.as_bytes(), false).unwrap().exports),
             ["a", "b=foo"]
         );
     }
     for byte in ["\u{b}", "\u{c}"] {
         let text = format!("EXPORTS\n\"a{byte}b\"=foo\n");
         assert_eq!(
-            common::specs(
-                &parse_module_definition("test.def", text.as_bytes(), false)
-                    .unwrap()
-                    .exports
-            ),
+            common::specs(&parse_module_definition("test.def", text.as_bytes(), false).unwrap().exports),
             [format!("a{byte}b=foo")]
         );
     }
 }
 #[test]
 fn gnu_replaces_names_but_rejects_missing_operands() {
-    let def =
-        parse_module_definition("test.def", b"LIBRARY first\nLIBRARY second\n", true).unwrap();
+    let def = parse_module_definition("test.def", b"LIBRARY first\nLIBRARY second\n", true).unwrap();
     assert_eq!(def.name.as_ref().unwrap(), "second");
     for keyword in ["LIBRARY", "NAME"] {
         let text = format!("LIBRARY first\n{keyword}\nEXPORTS\nfoo\n");
@@ -72,16 +56,10 @@ fn gnu_replaces_names_but_rejects_missing_operands() {
 
 #[test]
 fn gnu_preserves_multiline_names_and_splits_vt_ff() {
-    let def = parse_module_definition(
-        "test.def",
-        "EXPORTS\n\"a\r\nb\"=foo\na\u{b}b=foo\na\u{c}b=foo\n".as_bytes(),
-        true,
-    )
-    .unwrap();
-    assert_eq!(
-        common::specs(&def.exports),
-        ["a\r\nb=foo", "a", "b=foo", "a", "b=foo"]
-    );
+    let def =
+        parse_module_definition("test.def", "EXPORTS\n\"a\r\nb\"=foo\na\u{b}b=foo\na\u{c}b=foo\n".as_bytes(), true)
+            .unwrap();
+    assert_eq!(common::specs(&def.exports), ["a\r\nb=foo", "a", "b=foo", "a", "b=foo"]);
 }
 
 #[test]

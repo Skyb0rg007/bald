@@ -29,20 +29,14 @@ fn members(data: &[u8]) -> Option<Vec<Member<'_>>> {
     let mut names = FxHashSet::default();
     let mut at = 8;
     while at < data.len() {
-        let member = bald_ar::Header::at(data, at)
-            .ok()?
-            .regular_member(data, &mut long)?;
+        let member = bald_ar::Header::at(data, at).ok()?.regular_member(data, &mut long)?;
         if let Some(name) = member.name {
             let name = std::str::from_utf8(name).ok()?;
             if !name.starts_with("__.SYMDEF") {
                 if name.is_empty() || !names.insert(name) {
                     return None;
                 }
-                result.push(Member {
-                    name,
-                    offset: member.offset,
-                    data: member.data,
-                });
+                result.push(Member { name, offset: member.offset, data: member.data });
             }
         }
         at = member.next;
@@ -52,33 +46,14 @@ fn members(data: &[u8]) -> Option<Vec<Member<'_>>> {
 
 /// A regular archive's members, metadata included: (name, bytes).
 pub fn regular_members(data: &[u8]) -> Option<Vec<(&str, &[u8])>> {
-    Some(
-        members(data)?
-            .into_iter()
-            .map(|m| (m.name, m.data))
-            .collect(),
-    )
+    Some(members(data)?.into_iter().map(|m| (m.name, m.data)).collect())
 }
 
 /// Whether member `key`'s bytes `data` are the ones the cache recorded: an
 /// in-place patch of it would change nothing.
-pub fn member_unchanged(
-    loaded: &Loaded<'_>,
-    output: &[u8],
-    c: &PatchCandidate<'_>,
-    key: &str,
-    data: &[u8],
-) -> bool {
-    object(
-        loaded,
-        output,
-        c,
-        data.to_vec().into(),
-        probe_hash(data),
-        None,
-        key,
-    )
-    .is_some_and(|file| file.drifted.is_empty())
+pub fn member_unchanged(loaded: &Loaded<'_>, output: &[u8], c: &PatchCandidate<'_>, key: &str, data: &[u8]) -> bool {
+    object(loaded, output, c, data.to_vec().into(), probe_hash(data), None, key)
+        .is_some_and(|file| file.drifted.is_empty())
 }
 
 /// An ordered membership proof, not a digest of member contents. The member
@@ -122,18 +97,13 @@ pub fn archive_records<'a>(notes: &'a [Note<'_>]) -> Vec<Record<'a>> {
         .iter()
         .filter(|note| {
             note.data.starts_with(bald_ar::THIN_MAGIC)
-                || members(note.data)
-                    .is_some_and(|members| members.iter().any(|m| m.data.starts_with(b"\x7fELF")))
+                || members(note.data).is_some_and(|members| members.iter().any(|m| m.data.starts_with(b"\x7fELF")))
         })
         .map(|note| Record {
             path: &note.path,
             size: note.size,
             mtime_ns: note.time.mtime_ns,
-            stamp: if note.racy {
-                !note.time.stamp
-            } else {
-                note.time.stamp
-            },
+            stamp: if note.racy { !note.time.stamp } else { note.time.stamp },
             nsyms: 0,
             first_global: 0,
             strtab_len: 0,
@@ -164,22 +134,15 @@ fn object(
     key: &str,
 ) -> Option<PatchFile> {
     let input_size = data.len() as u64;
-    let aarch64_be =
-        data.get(..6) == Some(b"\x7fELF\x02\x02") && data.get(18..20) == Some(&[0, 183]);
+    let aarch64_be = data.get(..6) == Some(b"\x7fELF\x02\x02") && data.get(18..20) == Some(&[0, 183]);
     let transcoded = bald_input_elf32::needs_transcoding(&data);
     let data = if transcoded {
         let storage = bald_input_storage::LinkStorage::new();
-        bald_input_elf32::transcode(&storage, key, &data)
-            .ok()?
-            .to_vec()
-            .into()
+        bald_input_elf32::transcode(&storage, key, &data).ok()?.to_vec().into()
     } else {
         data
     };
-    let entry = loaded
-        .index
-        .get(key.as_bytes())
-        .filter(|e| e.patch_intact())?;
+    let entry = loaded.index.get(key.as_bytes()).filter(|e| e.patch_intact())?;
     if transcoded || data.get(18..20) == Some(&21u16.to_le_bytes()) {
         let old = bald_input_cache_fingerprint::decode_patch_blob(entry.patch)?;
         let new = bald_input_fingerprint::fingerprint(&data)?;
@@ -197,8 +160,7 @@ fn object(
             && new.secs.iter().enumerate().any(|(i, s)| {
                 matches!(
                     old.check(bald_input_types::SectionId::from_usize_unchecked(i)),
-                    bald_input_fingerprint::SectionCheck::Hashed
-                        | bald_input_fingerprint::SectionCheck::Output
+                    bald_input_fingerprint::SectionCheck::Hashed | bald_input_fingerprint::SectionCheck::Output
                 ) && old.sizes.get(i).copied() != Some(s.body.len as u32)
             })
         {
@@ -232,16 +194,9 @@ fn object(
             }
         }
     }
-    let mut writes: Vec<(usize, Vec<u8>)> = file
-        .symsize_commits
-        .iter()
-        .map(|c| (c.cache_offset, c.size.to_le_bytes().to_vec()))
-        .collect();
-    writes.extend(
-        file.additional_checks
-            .iter()
-            .map(|(at, word)| (*at, word.to_le_bytes().to_vec())),
-    );
+    let mut writes: Vec<(usize, Vec<u8>)> =
+        file.symsize_commits.iter().map(|c| (c.cache_offset, c.size.to_le_bytes().to_vec())).collect();
+    writes.extend(file.additional_checks.iter().map(|(at, word)| (*at, word.to_le_bytes().to_vec())));
     for sec in &file.secs {
         if let Some(at) = sec.sechash_field_off {
             writes.push((at, sec.new_sechash.to_le_bytes().to_vec()));
@@ -249,12 +204,7 @@ fn object(
         if let Some(at) = sec.winhash_field_off {
             writes.push((at, sec.new_winhash.to_le_bytes().to_vec()));
         }
-        if let PatchMode::Resize {
-            snapshot_file_off,
-            new_rela,
-            ..
-        } = &sec.mode
-        {
+        if let PatchMode::Resize { snapshot_file_off, new_rela, .. } = &sec.mode {
             writes.push((*snapshot_file_off, new_rela.clone()));
         }
     }
@@ -262,11 +212,7 @@ fn object(
         // patch_intact above already verified every unchanged proof byte.
         entry.patch_check
     } else {
-        rewritten_blob_check(
-            entry.patch,
-            offset,
-            writes.iter().map(|(at, bytes)| (*at, bytes.as_slice())),
-        )?
+        rewritten_blob_check(entry.patch, offset, writes.iter().map(|(at, bytes)| (*at, bytes.as_slice())))?
     };
     Some(file)
 }
@@ -293,10 +239,7 @@ pub fn build(
     if c.renamed {
         return None;
     }
-    let archive = loaded
-        .index
-        .get(c.cache_path.as_bytes())
-        .filter(|e| e.patch_intact())?;
+    let archive = loaded.index.get(c.cache_path.as_bytes()).filter(|e| e.patch_intact())?;
     let keys = bald_elf_archive_units::RecordedKeys::new(loaded, c.cache_path);
     let recorded_key = |key: &str| keys.get(key);
     if archive.patch != archive_blob(c.cache_path, &data, |key| recorded_key(key).is_some())? {
@@ -337,10 +280,9 @@ pub fn build(
             output,
             c,
             match &shared {
-                Some(owner) => InputBytes::view(
-                    owner.clone(),
-                    member.offset..member.offset.checked_add(member.data.len())?,
-                )?,
+                Some(owner) => {
+                    InputBytes::view(owner.clone(), member.offset..member.offset.checked_add(member.data.len())?)?
+                }
                 None => member.data.to_vec().into(),
             },
             hash,
@@ -368,10 +310,9 @@ pub fn build(
         files.push(file);
     }
     let mut combined = files.pop()?;
-    combined.additional_checks.push((
-        CacheEntryRecord::patch_check_field_offset(combined.entry_mtime_off),
-        combined.new_patch_check,
-    ));
+    combined
+        .additional_checks
+        .push((CacheEntryRecord::patch_check_field_offset(combined.entry_mtime_off), combined.new_patch_check));
     for file in files {
         combined.branches_changed |= file.branches_changed;
         combined.protected_tails.extend(file.protected_tails);
@@ -380,10 +321,9 @@ pub fn build(
         combined.symbol_sizes_changed |= file.symbol_sizes_changed;
         combined.secs.extend(file.secs);
         combined.symsize_commits.extend(file.symsize_commits);
-        combined.additional_checks.push((
-            CacheEntryRecord::patch_check_field_offset(file.entry_mtime_off),
-            file.new_patch_check,
-        ));
+        combined
+            .additional_checks
+            .push((CacheEntryRecord::patch_check_field_offset(file.entry_mtime_off), file.new_patch_check));
     }
     combined.additional_checks.extend(key_checks);
     combined.key_renames = key_renames;
@@ -406,21 +346,14 @@ pub fn build(
 fn selection_hash(data: &[u8]) -> Option<u64> {
     use bald_elf_types::{ELFCLASS64, ELFDATA2MSB, SHN_ABS, SHN_COMMON, SHN_UNDEF, SHT_SYMTAB};
     let (header, sections) = bald_elf_image_headers::section_table(data).ok()?;
-    let (wide, big) = (
-        header.ident[4] == ELFCLASS64,
-        header.ident[5] == ELFDATA2MSB,
-    );
+    let (wide, big) = (header.ident[4] == ELFCLASS64, header.ident[5] == ELFDATA2MSB);
     let span = |offset: u64, size: u64| {
         let start = usize::try_from(offset).ok()?;
         data.get(start..start.checked_add(usize::try_from(size).ok()?)?)
     };
     let word = |bytes: &[u8]| {
         let bytes: [u8; 4] = bytes.try_into().ok()?;
-        Some(if big {
-            u32::from_be_bytes(bytes)
-        } else {
-            u32::from_le_bytes(bytes)
-        })
+        Some(if big { u32::from_be_bytes(bytes) } else { u32::from_le_bytes(bytes) })
     };
     let mut summary = Vec::new();
     for symtab in sections.iter().filter(|s| s.sh_type == SHT_SYMTAB) {
@@ -430,18 +363,13 @@ fn selection_hash(data: &[u8]) -> Option<u64> {
         let rows = span(symtab.sh_offset, symtab.sh_size)?.chunks_exact(width);
         for row in rows.skip(usize::try_from(symtab.sh_info).ok()?) {
             let index = row.get(info + 2..info + 4)?;
-            let index =
-                u16::from(index[usize::from(!big)]) << 8 | u16::from(index[usize::from(big)]);
+            let index = u16::from(index[usize::from(!big)]) << 8 | u16::from(index[usize::from(big)]);
             if index == SHN_UNDEF {
                 continue;
             }
             let name = strings.get(usize::try_from(word(&row[..4])?).ok()?..)?;
             summary.extend_from_slice(&name[..name.iter().position(|&b| b == 0)?]);
-            summary.extend([
-                0,
-                row[info],
-                u8::from(index == SHN_COMMON) | u8::from(index == SHN_ABS) << 1,
-            ]);
+            summary.extend([0, row[info], u8::from(index == SHN_COMMON) | u8::from(index == SHN_ABS) << 1]);
         }
     }
     Some(probe_hash(&summary))
@@ -452,18 +380,12 @@ fn selection_hash(data: &[u8]) -> Option<u64> {
 fn names_own_file(data: &[u8]) -> Option<bool> {
     let (header, sections) = bald_elf_image_headers::section_table(data).ok()?;
     let wide = header.ident[4] == bald_elf_types::ELFCLASS64;
-    let symtab = sections
-        .iter()
-        .find(|s| s.sh_type == bald_elf_types::SHT_SYMTAB)?;
+    let symtab = sections.iter().find(|s| s.sh_type == bald_elf_types::SHT_SYMTAB)?;
     let (width, info) = if wide { (24, 4) } else { (16, 12) };
     let start = usize::try_from(symtab.sh_offset).ok()?;
     let locals = usize::try_from(symtab.sh_info).ok()?;
     let table = data.get(start..start.checked_add(locals.checked_mul(width)?)?)?;
-    Some(
-        table
-            .chunks_exact(width)
-            .any(|row| row[info] & 0xf == bald_elf_types::STT_FILE),
-    )
+    Some(table.chunks_exact(width).any(|row| row[info] & 0xf == bald_elf_types::STT_FILE))
 }
 
 /// Selected members are parsed without a loose-file cache key. Give them
@@ -518,12 +440,8 @@ fn record_enabled_members<'a>(
         };
         let id = bald_input_cache_state::push_record(cache, record);
         // SAFETY: metadata teardown drops owned containers without reading borrowed input.
-        *file = unsafe {
-            storage.retain_borrowed(bald_input_types::ObjectFile {
-                cache_record: id,
-                ..(**file).clone()
-            })
-        };
+        *file =
+            unsafe { storage.retain_borrowed(bald_input_types::ObjectFile { cache_record: id, ..(**file).clone() }) };
     }
 }
 
@@ -561,13 +479,11 @@ impl<'a> ArchiveInputs<'a> {
         let start = record.data.as_ptr() as usize;
         let before = self.ranges.partition_point(|range| range.0 <= start);
         if let Some(&(_, end, note)) = before.checked_sub(1).and_then(|i| self.ranges.get(i))
-            && start
-                .checked_add(record.data.len())
-                .is_some_and(|last| last <= end)
+            && start.checked_add(record.data.len()).is_some_and(|last| last <= end)
         {
-            return if std::fs::metadata(&note.path).is_ok_and(|md| {
-                md.len() == note.size && bald_input_name::note_time(&md) == note.time
-            }) {
+            return if std::fs::metadata(&note.path)
+                .is_ok_and(|md| md.len() == note.size && bald_input_name::note_time(&md) == note.time)
+            {
                 record.data
             } else {
                 &[]
@@ -584,18 +500,14 @@ impl<'a> ArchiveInputs<'a> {
         }
         let note = self.sources.get(record.path).copied().or_else(|| {
             let mut matches = record.path.match_indices('(').filter_map(|(at, _)| {
-                self.sources
-                    .get(&record.path[..at])
-                    .copied()
-                    .filter(|n| n.data.starts_with(bald_ar::ARCHIVE_MAGIC))
+                self.sources.get(&record.path[..at]).copied().filter(|n| n.data.starts_with(bald_ar::ARCHIVE_MAGIC))
             });
             let found = matches.next()?;
             matches.next().is_none().then_some(found)
         });
         if let Some(note) = note
-            && !std::fs::metadata(&note.path).is_ok_and(|md| {
-                md.len() == note.size && bald_input_name::note_time(&md) == note.time
-            })
+            && !std::fs::metadata(&note.path)
+                .is_ok_and(|md| md.len() == note.size && bald_input_name::note_time(&md) == note.time)
         {
             return &[];
         }
@@ -608,8 +520,6 @@ impl<'a> ArchiveInputs<'a> {
         if self.recorded.len() != self.records {
             return None;
         }
-        archive_blob(record.path, self.stable_data(record), |key| {
-            self.recorded.contains(key)
-        })
+        archive_blob(record.path, self.stable_data(record), |key| self.recorded.contains(key))
     }
 }

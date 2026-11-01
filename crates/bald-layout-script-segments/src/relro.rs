@@ -14,14 +14,8 @@ use bald_layout_script_state::RelroBounds;
 pub fn lld_relro(o: &OutputSection, now: bool) -> bool {
     o.flags & SHF_WRITE != 0
         && (in_relro(o, now)
-            || matches!(
-                o.sh_type,
-                SHT_INIT_ARRAY | SHT_FINI_ARRAY | SHT_PREINIT_ARRAY
-            )
-            || matches!(
-                o.name.as_ref(),
-                b".ctors" | b".dtors" | b".jcr" | b".eh_frame"
-            ))
+            || matches!(o.sh_type, SHT_INIT_ARRAY | SHT_FINI_ARRAY | SHT_PREINIT_ARRAY)
+            || matches!(o.name.as_ref(), b".ctors" | b".dtors" | b".jcr" | b".eh_frame"))
 }
 
 /// The RELRO sections seen so far, in the order the segments take them.

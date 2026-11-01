@@ -49,23 +49,9 @@ pub enum ObjSym {
     Undefined(u64),
     Output(OutputSectionId, u64),
     Bound(bald_layout_script_bounds::Bound),
-    Common {
-        sec: OutputSectionId,
-        off: u64,
-        val: u64,
-    },
-    Sec {
-        sec: OutputSectionId,
-        off: u64,
-        input: InputSectionId,
-        val: u64,
-    },
-    Merged {
-        sec: OutputSectionId,
-        off: u64,
-        block: u32,
-        base: u64,
-    },
+    Common { sec: OutputSectionId, off: u64, val: u64 },
+    Sec { sec: OutputSectionId, off: u64, input: InputSectionId, val: u64 },
+    Merged { sec: OutputSectionId, off: u64, block: u32, base: u64 },
     DefinedOnly,
 }
 #[cfg(target_pointer_width = "64")]
@@ -100,11 +86,7 @@ pub fn add_common_symbols(
         .into_iter()
         .filter_map(|name| {
             let id = resolution.lookup_idx(name)?;
-            matches!(
-                resolution.globals[id.index()].def,
-                Definition::Common { .. }
-            )
-            .then_some((name, id))
+            matches!(resolution.globals[id.index()].def, Definition::Common { .. }).then_some((name, id))
         })
         .collect();
     if referenced.is_empty() {
@@ -118,10 +100,7 @@ pub fn add_common_symbols(
     }
 }
 /// Keep COMMON expression values in step with the preceding replay pass.
-pub fn refresh_common_symbols(
-    symbols: &mut FxHashMap<Vec<u8>, ObjSym>,
-    block: Option<(OutputSectionId, u64)>,
-) {
+pub fn refresh_common_symbols(symbols: &mut FxHashMap<Vec<u8>, ObjSym>, block: Option<(OutputSectionId, u64)>) {
     let Some((section, base)) = block else {
         return;
     };
@@ -136,15 +115,8 @@ pub fn refresh_common_symbols(
 /// Refresh offsets only for script-read section-relative symbols.
 pub fn refresh_objsyms(objsyms: &mut FxHashMap<Vec<u8>, ObjSym>, placements: &[&mut [Placement]]) {
     for sym in objsyms.values_mut() {
-        if let ObjSym::Sec {
-            sec,
-            off,
-            input,
-            val,
-        } = sym
-            && let Some(p) = placements
-                .get(input.file().index())
-                .and_then(|file| file.get(input.section().index()))
+        if let ObjSym::Sec { sec, off, input, val } = sym
+            && let Some(p) = placements.get(input.file().index()).and_then(|file| file.get(input.section().index()))
             && p.out_sec.output_section() == Some(*sec)
         {
             *off = p.offset + *val;
@@ -157,9 +129,7 @@ pub fn refresh_merged_symbols(symbols: &mut FxHashMap<Vec<u8>, ObjSym>, bases: &
         return;
     }
     for symbol in symbols.values_mut() {
-        if let ObjSym::Merged {
-            block, base, off, ..
-        } = symbol
+        if let ObjSym::Merged { block, base, off, .. } = symbol
             && let Some((_, next)) = bases.iter().find(|(id, _)| id == block)
         {
             *off = off.wrapping_sub(*base).wrapping_add(*next);
@@ -184,22 +154,13 @@ pub fn evaluate_memory_regions(
             Some(ObjSym::Abs(value)) => Some(*value),
             _ => None,
         },
-        &|name| {
-            symbols
-                .get(name)
-                .is_some_and(|symbol| !matches!(symbol, ObjSym::Undefined(_)))
-        },
+        &|name| symbols.get(name).is_some_and(|symbol| !matches!(symbol, ObjSym::Undefined(_))),
     )?;
     Ok(sections
         .regions()
         .iter()
         .zip(values)
-        .map(|(region, (origin, length))| Region {
-            name: region.name.clone(),
-            origin,
-            length,
-            cursor: origin,
-        })
+        .map(|(region, (origin, length))| Region { name: region.name.clone(), origin, length, cursor: origin })
         .collect())
 }
 impl LayoutEnv<'_> {
@@ -209,9 +170,7 @@ impl LayoutEnv<'_> {
         id: Option<AssignId>,
         expr: &bald_script_expr::Expr,
     ) {
-        let Some(id) =
-            id.filter(|&id| self.sc.lld && bald_script_type_choices::observes(self.sc, id, expr))
-        else {
+        let Some(id) = id.filter(|&id| self.sc.lld && bald_script_type_choices::observes(self.sc, id, expr)) else {
             return;
         };
         let rollback = self.effect_checkpoint();
@@ -224,17 +183,12 @@ impl LayoutEnv<'_> {
             seen.borrow_mut().truncate(len);
         }
         if let Ok(selected) = selected {
-            choices
-                .borrow_mut()
-                .get_or_insert_with(Default::default)
-                .insert(id, selected);
+            choices.borrow_mut().get_or_insert_with(Default::default).insert(id, selected);
         }
     }
     fn region_field(&self, name: &[u8], origin: bool) -> Option<u64> {
         if !self.sc.lld || self.empty.memory_cursor.is_some() {
-            return self
-                .region(name)
-                .map(|(start, length)| if origin { start } else { length });
+            return self.region(name).map(|(start, length)| if origin { start } else { length });
         }
         bald_script_memory::field_at(
             self.sc,
@@ -259,10 +213,7 @@ impl LayoutEnv<'_> {
                 self.sc.cli_defined.contains(self.sc.lld, name)
                     || self.body.contains_key(name)
                     || self.syms.contains_key(name)
-                    || self
-                        .objsyms
-                        .get(name)
-                        .is_some_and(|symbol| !matches!(symbol, ObjSym::Undefined(_)))
+                    || self.objsyms.get(name).is_some_and(|symbol| !matches!(symbol, ObjSym::Undefined(_)))
             },
         )
         .ok()
@@ -277,7 +228,9 @@ impl LayoutEnv<'_> {
     }
 }
 impl BaseEnv for LayoutEnv<'_> {
-    fn assignment_name(&self) -> Option<&[u8]> { self.assignment }
+    fn assignment_name(&self) -> Option<&[u8]> {
+        self.assignment
+    }
     fn lld(&self) -> bool {
         self.sc.lld
     }
@@ -288,8 +241,7 @@ impl BaseEnv for LayoutEnv<'_> {
         self.dot
     }
     fn dot_section(&self) -> Option<bald_script_env::SectionRef> {
-        self.dot_section
-            .map(|i| bald_script_env::SectionRef::Output(i as u32))
+        self.dot_section.map(|i| bald_script_env::SectionRef::Output(i as u32))
     }
     fn segment_start(&self, name: &str) -> Option<u64> {
         self.sc.overrides().segment(name)
@@ -311,9 +263,9 @@ impl BaseEnv for LayoutEnv<'_> {
         let section = self.dot_section();
         let offset = self.relocatable
             && self.sc.lld
-            && section.as_ref().is_some_and(|owner| {
-                bald_script_symbol_types::offsets::unplaced(owner, self.outsecs, self.placed)
-            });
+            && section
+                .as_ref()
+                .is_some_and(|owner| bald_script_symbol_types::offsets::unplaced(owner, self.outsecs, self.placed));
         (section, offset)
     }
     fn symbol(&self, name: &[u8]) -> Option<u64> {
@@ -326,21 +278,20 @@ impl BaseEnv for LayoutEnv<'_> {
             previous: self.previous.map(|symbols| symbols.values),
             assignment: self.assignment,
         }
-        .value(name, || {
-            self.objsyms
-                .get(name)
-                .and_then(|symbol| symbol.value(self.outsecs))
-        })
+        .value(name, || self.objsyms.get(name).and_then(|symbol| symbol.value(self.outsecs)))
     }
     fn defined(&self, name: &[u8]) -> bool {
         if self.sc.cli_defined.contains(self.sc.lld, name) {
             return true;
         }
-        if let Some(value) = self
-            .defined_at
-            .and_then(|(id, facts)| bald_script_early::observed_defined(facts, id, name))
+        if let Some(value) =
+            self.defined_at.and_then(|(id, facts)| bald_script_early::observed_defined(facts, id, name))
         {
-            return value || !self.sc.lld && (self.syms.contains_key(name) || self.body.contains_key(name) || self.objsyms.contains_key(name));
+            return value
+                || !self.sc.lld
+                    && (self.syms.contains_key(name)
+                        || self.body.contains_key(name)
+                        || self.objsyms.contains_key(name));
         }
         self.sc.cli_defined.contains(self.sc.lld, name)
             || self.body.contains_key(name)
@@ -357,28 +308,20 @@ impl BaseEnv for LayoutEnv<'_> {
         )
     }
     #[expect(clippy::wildcard_enum_match_arm)]
-    fn symbol_provenance(
-        &self,
-        name: &[u8],
-    ) -> (Option<SectionRef>, bald_script_env::SymbolOrigin) {
+    fn symbol_provenance(&self, name: &[u8]) -> (Option<SectionRef>, bald_script_env::SymbolOrigin) {
         use bald_script_env::SymbolOrigin;
         let relative = |section: &SymbolSection| match section {
             SymbolSection::Section(name) => (Some(name.clone()), SymbolOrigin::Ordinary),
             SymbolSection::Input(name) => (Some(name.clone()), SymbolOrigin::Input),
             SymbolSection::BodyDot(name) => (Some(name.clone()), SymbolOrigin::Dot),
-            SymbolSection::DotIn(name) if self.relocatable && self.sc.lld => {
-                (Some(name.clone()), SymbolOrigin::Offset)
-            }
+            SymbolSection::DotIn(name) if self.relocatable && self.sc.lld => (Some(name.clone()), SymbolOrigin::Offset),
             _ => (None, SymbolOrigin::Ordinary),
         };
         if let Some((_, section)) = self.body.get(name) {
             return relative(section);
         }
         if self.syms.contains_key(name) {
-            return self
-                .sym_sections
-                .get(name)
-                .map_or((None, SymbolOrigin::Ordinary), relative);
+            return self.sym_sections.get(name).map_or((None, SymbolOrigin::Ordinary), relative);
         }
         if self.assignment != Some(name)
             && let Some(section) = self.previous.and_then(|p| p.sections.get(name))
@@ -388,9 +331,7 @@ impl BaseEnv for LayoutEnv<'_> {
         if let Some(object) = self.objsyms.get(name) {
             let section = match object {
                 ObjSym::Abs(_) | ObjSym::DefinedOnly => None,
-                ObjSym::Bound(bound) => bound
-                    .section(self.outsecs)
-                    .map(|sec| SectionRef::Output(sec.index() as u32)),
+                ObjSym::Bound(bound) => bound.section(self.outsecs).map(|sec| SectionRef::Output(sec.index() as u32)),
                 ObjSym::Undefined(_) => Some(SectionRef::Undefined),
                 ObjSym::Sec { sec, .. }
                 | ObjSym::Common { sec, .. }
@@ -399,10 +340,7 @@ impl BaseEnv for LayoutEnv<'_> {
             };
             let origin = if matches!(
                 object,
-                ObjSym::Sec { .. }
-                    | ObjSym::Common { .. }
-                    | ObjSym::Merged { .. }
-                    | ObjSym::Undefined(_)
+                ObjSym::Sec { .. } | ObjSym::Common { .. } | ObjSym::Merged { .. } | ObjSym::Undefined(_)
             ) {
                 SymbolOrigin::Input
             } else {
@@ -410,9 +348,7 @@ impl BaseEnv for LayoutEnv<'_> {
             };
             return (section, origin);
         }
-        self.previous
-            .and_then(|p| p.sections.get(name))
-            .map_or((None, SymbolOrigin::Ordinary), relative)
+        self.previous.and_then(|p| p.sections.get(name)).map_or((None, SymbolOrigin::Ordinary), relative)
     }
     fn sane_expr(&self) -> bool {
         self.sc.sane_expr()
@@ -424,31 +360,23 @@ impl BaseEnv for LayoutEnv<'_> {
         self.outsecs
             .iter()
             .position(|output| output.script_name_primary && output.name.as_ref() == name)
-            .map_or_else(
-                || name.into(),
-                |index| bald_script_env::SectionRef::Output(index as u32),
-            )
+            .map_or_else(|| name.into(), |index| bald_script_env::SectionRef::Output(index as u32))
     }
     fn section_ref(&self, section: &bald_script_env::SectionRef) -> Option<(u64, u64)> {
         match section {
             bald_script_env::SectionRef::Undefined => Some((0, 0)),
-            bald_script_env::SectionRef::Name(name) => self
-                .empty
-                .listed
-                .get(name.as_bytes())
-                .map(|&(address, _)| (address, 0))
-                .or_else(|| self.section(name)),
-            bald_script_env::SectionRef::Output(index) => {
-                self.outsecs.get(*index as usize).map(|output| {
-                    if output.size != 0 {
-                        return (output.addr, output.size);
-                    }
-                    match self.empty.made_align(&output.name) {
-                        Some(align) => (output.addr.next_multiple_of(align), 0),
-                        _ => (output.addr, output.size),
-                    }
-                })
+            bald_script_env::SectionRef::Name(name) => {
+                self.empty.listed.get(name.as_bytes()).map(|&(address, _)| (address, 0)).or_else(|| self.section(name))
             }
+            bald_script_env::SectionRef::Output(index) => self.outsecs.get(*index as usize).map(|output| {
+                if output.size != 0 {
+                    return (output.addr, output.size);
+                }
+                match self.empty.made_align(&output.name) {
+                    Some(align) => (output.addr.next_multiple_of(align), 0),
+                    _ => (output.addr, output.size),
+                }
+            }),
         }
     }
     fn section(&self, name: &[u8]) -> Option<(u64, u64)> {
@@ -458,11 +386,7 @@ impl BaseEnv for LayoutEnv<'_> {
                 _ => (o.addr, o.size),
             })
             .or_else(|| self.empty.listed.get(name).map(|&(a, _)| (a, 0)))
-            .or_else(|| {
-                self.prev
-                    .get(name)
-                    .map(|section| (section.address, section.size))
-            })
+            .or_else(|| self.prev.get(name).map(|section| (section.address, section.size)))
             // First-pass forward reference: section_exists checked the name; measure next pass.
             .or(Some((0, 0)))
     }
@@ -478,9 +402,7 @@ impl BaseEnv for LayoutEnv<'_> {
             || self.empty.made_align(name).is_some()
     }
     fn section_has_at(&self, name: &[u8]) -> bool {
-        self.sc
-            .output(name)
-            .is_some_and(|output| output.at.is_some())
+        self.sc.output(name).is_some_and(|output| output.at.is_some())
     }
     fn section_vma_processed(&self, name: &[u8]) -> bool {
         self.placed_section(name).is_some() || self.empty.listed.contains_key(name)
@@ -490,9 +412,10 @@ impl BaseEnv for LayoutEnv<'_> {
             return self.section(name).map(|(address, _)| address);
         }
         if self.sc.lld
-            && self.outsecs.iter().any(|o| {
-                o.name.as_ref() == name && o.flags & bald_elf_types::SHF_TLS != 0 && o.is_nobits()
-            })
+            && self
+                .outsecs
+                .iter()
+                .any(|o| o.name.as_ref() == name && o.flags & bald_elf_types::SHF_TLS != 0 && o.is_nobits())
         {
             let has_load = if self.sc.phdrs().is_empty() {
                 false
@@ -500,19 +423,11 @@ impl BaseEnv for LayoutEnv<'_> {
                 let order: Vec<_> = (0..self.outsecs.len())
                     .map(bald_layout_merge_types::OutputSectionId::from_usize_unchecked)
                     .collect();
-                bald_layout_script_phdr_members::load_members_with_anchors(
-                    self.sc,
-                    self.outsecs,
-                    &order,
-                    &[],
-                )
-                .ok()
-                .is_some_and(|m| {
-                    self.outsecs
-                        .iter()
-                        .position(|o| o.name.as_ref() == name)
-                        .is_some_and(|i| m.owners[i].is_some())
-                })
+                bald_layout_script_phdr_members::load_members_with_anchors(self.sc, self.outsecs, &order, &[])
+                    .ok()
+                    .is_some_and(|m| {
+                        self.outsecs.iter().position(|o| o.name.as_ref() == name).is_some_and(|i| m.owners[i].is_some())
+                    })
             };
             if !has_load {
                 return self.section(name).map(|(address, _)| address);
@@ -520,11 +435,7 @@ impl BaseEnv for LayoutEnv<'_> {
         }
         self.placed_section(name)
             .map(|o| {
-                if self.relocatable && self.sc.default_precedes && o.script_index().is_none() {
-                    0
-                } else {
-                    o.lma.get()
-                }
+                if self.relocatable && self.sc.default_precedes && o.script_index().is_none() { 0 } else { o.lma.get() }
             })
             .or_else(|| self.empty.load_addresses.get(name).copied())
             .or_else(|| self.prev.get(name).map(|section| section.load_address))
@@ -554,16 +465,11 @@ impl BaseEnv for LayoutEnv<'_> {
             .iter()
             .find(|r| r.name == name)
             .map(|r| (r.origin, r.length))
-            .or_else(|| {
-                bald_script_decls::undeclared_region(name, self.sc.lld, &self.sc.lazy_warnings)
-            })
+            .or_else(|| bald_script_decls::undeclared_region(name, self.sc.lld, &self.sc.lazy_warnings))
     }
     fn section_align(&self, name: &[u8]) -> Option<u64> {
         if name == b"NEXT_SECTION" && !self.sc.lld {
-            return self
-                .empty
-                .next_section
-                .map(|index| self.outsecs[index].align);
+            return self.empty.next_section.map(|index| self.outsecs[index].align);
         }
         let made = self.empty.made_align(name);
         let defaults = self.sc.default_precedes || self.sc.insert().is_some();
@@ -574,17 +480,19 @@ impl BaseEnv for LayoutEnv<'_> {
             .or_else(|| self.empty.alignments.get(name).copied())
             .or(made)
             .or_else(|| {
-                bald_script_empty_policy::forward_alignment(self.sc, name, self, self.outsecs.iter().filter_map(|o| o.script_index()),
-                )})
-            // Listed but not reached yet: the next pass has it.
-            .or_else(|| {
-                self.sc
-                    .names()
-                    .any(|n| n == name)
-                    .then_some(u64::from(self.sc.lld))
+                bald_script_empty_policy::forward_alignment(
+                    self.sc,
+                    name,
+                    self,
+                    self.outsecs.iter().filter_map(|o| o.script_index()),
+                )
             })
+            // Listed but not reached yet: the next pass has it.
+            .or_else(|| self.sc.names().any(|n| n == name).then_some(u64::from(self.sc.lld)))
     }
-    fn note_headers_read(&self) { self.headers_used.set(true); }
+    fn note_headers_read(&self) {
+        self.headers_used.set(true);
+    }
     fn headers_size(&self) -> u64 {
         self.headers_size
     }
@@ -664,10 +572,7 @@ impl Replayed {
             if id.index() != within {
                 continue;
             }
-            let size = linker_made
-                .iter()
-                .find(|m| m.id == Some(id))
-                .map_or(0, |m| m.size);
+            let size = linker_made.iter().find(|m| m.id == Some(id)).map_or(0, |m| m.size);
             if size != 0 && size < outsecs[within].size {
                 let contents = (id, offset, offset + size);
                 combined.bases.linker_contents.push(contents);
@@ -735,15 +640,12 @@ pub struct PassInputs<'a> {
 /// Validate page size and section/command identities in anchors, order and plans.
 pub fn region_index(sections: &Sections, regions: &[Region], name: &[u8]) -> Result<usize> {
     let resolved = sections.region_of(name);
-    regions
-        .iter()
-        .position(|region| region.name == resolved)
-        .ok_or_else(|| {
-            bald_error::implementation::message(format!(
-                "linker script: no memory region `{}`",
-                String::from_utf8_lossy(name)
-            ))
-        })
+    regions.iter().position(|region| region.name == resolved).ok_or_else(|| {
+        bald_error::implementation::message(format!(
+            "linker script: no memory region `{}`",
+            String::from_utf8_lossy(name)
+        ))
+    })
 }
 /// Explicit >, or AT> supplying VMA without an address/>; excludes attribute picks.
 pub fn declared_region(
@@ -751,13 +653,9 @@ pub fn declared_region(
     regions: &[Region],
     output: &bald_script_sections::OutputSection,
 ) -> Result<Option<usize>> {
-    let load = output
-        .lma_region
-        .as_deref()
-        .filter(|_| !sections.lld && output.addr.is_none());
+    let load = output.lma_region.as_deref().filter(|_| !sections.lld && output.addr.is_none());
     let name = output.region.as_deref().or(load);
-    name.map(|name| region_index(sections, regions, name))
-        .transpose()
+    name.map(|name| region_index(sections, regions, name)).transpose()
 }
 /// Backend symbols follow their storage while a script's addresses converge.
 #[cold]
@@ -767,33 +665,21 @@ pub fn add_backend_symbols(
     dynamic: Option<OutputSectionId>,
     symbols: &mut FxHashMap<Vec<u8>, ObjSym>,
 ) {
-    for (name, section) in [
-        (b"_GLOBAL_OFFSET_TABLE_".as_slice(), got_base),
-        (b"_DYNAMIC".as_slice(), dynamic),
-    ] {
+    for (name, section) in [(b"_GLOBAL_OFFSET_TABLE_".as_slice(), got_base), (b"_DYNAMIC".as_slice(), dynamic)] {
         if let Some(section) = section
-            && resolution
-                .lookup(name)
-                .is_none_or(|global| matches!(global.def, Definition::LinkerDefined))
+            && resolution.lookup(name).is_none_or(|global| matches!(global.def, Definition::LinkerDefined))
         {
             symbols.insert(name.to_vec(), ObjSym::Output(section, 0));
         }
     }
 }
 impl PassInputs<'_> {
-    pub fn definition_facts(
-        &self,
-        id: Option<AssignId>,
-    ) -> Option<(AssignId, &[bald_script_early::Defined])> {
-        self.layout
-            .early_defined
-            .zip(id)
-            .map(|(facts, id)| (id, facts.as_slice()))
+    pub fn definition_facts(&self, id: Option<AssignId>) -> Option<(AssignId, &[bald_script_early::Defined])> {
+        self.layout.early_defined.zip(id).map(|(facts, id)| (id, facts.as_slice()))
     }
     #[inline]
     pub fn resumes_counter(&self, index: usize, outputs: &[OutputSection]) -> bool {
-        (outputs[index].flags & bald_elf_types::SHF_ALLOC == 0
-            || (!self.lld && outputs[index].inputs.binary_only()))
+        (outputs[index].flags & bald_elf_types::SHF_ALLOC == 0 || (!self.lld && outputs[index].inputs.binary_only()))
             && (self.lld || !outputs[index].allocated_script_inputs())
     }
     #[inline]
@@ -805,11 +691,7 @@ impl PassInputs<'_> {
                 self.layout.provided_symbols.contains(&assignment.id),
             )
     }
-    pub fn stripped_reference(
-        &self,
-        section: &SymbolSection,
-        outsecs: &[OutputSection],
-    ) -> Option<usize> {
+    pub fn stripped_reference(&self, section: &SymbolSection, outsecs: &[OutputSection]) -> Option<usize> {
         let reference = match section {
             SymbolSection::Section(reference)
             | SymbolSection::Input(reference)
@@ -819,9 +701,9 @@ impl PassInputs<'_> {
         };
         let index = match reference {
             bald_script_env::SectionRef::Output(index) => Some(*index as usize),
-            bald_script_env::SectionRef::Name(name) => outsecs.iter().position(|output| {
-                output.script_name_primary && output.name.as_ref() == name.as_bytes()
-            }),
+            bald_script_env::SectionRef::Name(name) => {
+                outsecs.iter().position(|output| output.script_name_primary && output.name.as_ref() == name.as_bytes())
+            }
             bald_script_env::SectionRef::Undefined => None,
         };
         index.filter(|&index| self.stripped_empty_section(index, &outsecs[index]))
@@ -848,11 +730,7 @@ impl PassInputs<'_> {
             && output.size == 0
             && output.backend_metadata.produced()
             && output.script_index().is_none()
-            && self
-                .layout
-                .always_made
-                .iter()
-                .any(|&(name, _)| name == output.name.as_ref())
+            && self.layout.always_made.iter().any(|&(name, _)| name == output.name.as_ref())
     }
     pub fn restore_empty_cursor(
         &self,
@@ -864,14 +742,11 @@ impl PassInputs<'_> {
             && self.can_strip_empty(output)
             && self.stripped_empty_plan(section, output, plan)
             && plan.is_none_or(|plan| {
-                    plan.items
-                        .iter()
-                        .all(|item| item.input_like() || matches!(item, bald_layout_script_types::ScriptItem::Symbol { id } if unused(*id)))
-                        || plan
-                            .items
-                            .iter()
-                            .all(|item| item.assignment_only_or_absent(self.linker_made))
-                })
+                plan.items.iter().all(|item| {
+                    item.input_like()
+                        || matches!(item, bald_layout_script_types::ScriptItem::Symbol { id } if unused(*id))
+                }) || plan.items.iter().all(|item| item.assignment_only_or_absent(self.linker_made))
+            })
     }
     pub fn empty_predecessor(
         &self,
@@ -883,29 +758,19 @@ impl PassInputs<'_> {
         let flags = outsecs[section].flags & (SHF_WRITE | SHF_EXECINSTR);
         previous.filter(|&index| outsecs[index].flags & (SHF_WRITE | SHF_EXECINSTR) == flags)
     }
-    pub fn resume_empty_output(
-        &self,
-        output: &OutputSection,
-        plan: Option<&ScriptSecPlan>,
-    ) -> bool {
+    pub fn resume_empty_output(&self, output: &OutputSection, plan: Option<&ScriptSecPlan>) -> bool {
         !self.lld
             && output.size == 0
             && !self.retained_empty_output(output)
             && plan.is_some_and(|p| {
-                p.items
-                    .iter()
-                    .all(|item| item.assignment_only_or_absent(self.linker_made))
-                    || p.items
-                        .iter()
-                        .all(bald_layout_script_types::ScriptItem::input_like)
+                p.items.iter().all(|item| item.assignment_only_or_absent(self.linker_made))
+                    || p.items.iter().all(bald_layout_script_types::ScriptItem::input_like)
             })
     }
     pub fn retained_empty_output(&self, output: &OutputSection) -> bool {
         output.size == 0
             && self.lld
-            && output
-                .script_index()
-                .is_some_and(|command| self.empty_retention.keeps(self.layout.sections, command))
+            && output.script_index().is_some_and(|command| self.empty_retention.keeps(self.layout.sections, command))
     }
     pub fn stripped_output(&self, section: usize, output: &OutputSection) -> bool {
         if self.relocatable
@@ -919,40 +784,30 @@ impl PassInputs<'_> {
         }
         self.stripped_empty_section(section, output)
             || output.size == 0
-                && bald_layout_script_types::output_description(self.layout.sections, output)
-                    .is_none_or(|description| {
+                && bald_layout_script_types::output_description(self.layout.sections, output).is_none_or(
+                    |description| {
                         description
                             .body
                             .iter()
                             .all(|c| matches!(c, bald_script_sections::SecCommand::Input(spec) if !spec.keep))
-                    })
+                    },
+                )
     }
     /// Empty inputs lose their headers unless KEEP (or, as in LLD, any input) retains them.
     pub fn stripped_empty_section(&self, section: usize, output: &OutputSection) -> bool {
         self.can_strip_empty(output)
-            && self.stripped_empty_plan(
-                section,
-                output,
-                self.plans
-                    .iter()
-                    .find(|plan| plan.out_sec.index() == section),
-            )
+            && self.stripped_empty_plan(section, output, self.plans.iter().find(|plan| plan.out_sec.index() == section))
     }
     fn can_strip_empty(&self, output: &OutputSection) -> bool {
         !(self.relocatable
             || output.size != 0
             || self.lld
                 && (output.inputs.any()
-                    || output.script_index().is_some_and(|command| {
-                        self.empty_retention.keeps(self.layout.sections, command)
-                    })))
+                    || output
+                        .script_index()
+                        .is_some_and(|command| self.empty_retention.keeps(self.layout.sections, command))))
     }
-    fn stripped_empty_plan(
-        &self,
-        section: usize,
-        output: &OutputSection,
-        plan: Option<&ScriptSecPlan>,
-    ) -> bool {
+    fn stripped_empty_plan(&self, section: usize, output: &OutputSection, plan: Option<&ScriptSecPlan>) -> bool {
         let Some(plan) = plan else {
             // An orphan: ld drops it, empty, without moving `.` for its alignment.
             let made = |input: &LinkerMade| input.id.is_some_and(|id| id.index() == section);
@@ -961,9 +816,7 @@ impl PassInputs<'_> {
         if plan.kept_inputs() {
             return false;
         }
-        let Some(description) =
-            bald_layout_script_types::output_description(self.layout.sections, output)
-        else {
+        let Some(description) = bald_layout_script_types::output_description(self.layout.sections, output) else {
             return false;
         };
         if self.lld && description.overlay_lead {
@@ -990,10 +843,6 @@ impl PassInputs<'_> {
 }
 impl PassInputs<'_> {
     pub fn gnu_relro_adjusted(&self) -> bool {
-        !self.lld
-            && matches!(
-                self.previous_relro_len,
-                Some(bald_script_relro_types::RelroAdjustment::Start(..))
-            )
+        !self.lld && matches!(self.previous_relro_len, Some(bald_script_relro_types::RelroAdjustment::Start(..)))
     }
 }

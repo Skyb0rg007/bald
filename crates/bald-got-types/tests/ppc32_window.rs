@@ -4,9 +4,7 @@ use bald_input_types::GlobalId;
 
 #[test]
 fn signed_window_remaps_dense_and_sparse_slots_without_splitting_tls() {
-    let keys: Vec<_> = (0..8190)
-        .map(|i| GotEntry::Addr(GotTarget::global(GlobalId::from_u32(i))))
-        .collect();
+    let keys: Vec<_> = (0..8190).map(|i| GotEntry::Addr(GotTarget::global(GlobalId::from_u32(i)))).collect();
     for dense in [false, true] {
         let mut got = GotTable::new(Arch::Ppc32);
         got.size = 4;

@@ -10,12 +10,10 @@ use bald_args_pe::PeArgs;
 use bald_args_pe_values::mingw::set_subsystem;
 use bald_args_script::{load_dynamic_list, load_version_script};
 use bald_args_state::{
-    CommonState, DiagnosticsState, ElfDynamicState, ElfLayoutState, ElfLinkState, InputState,
-    OptimizationState, ScriptState,
+    CommonState, DiagnosticsState, ElfDynamicState, ElfLayoutState, ElfLinkState, InputState, OptimizationState,
+    ScriptState,
 };
-use bald_args_values::{
-    check_oformat, fnv1a, parse_hash_style, parse_section_address, parse_u64, push_defsym,
-};
+use bald_args_values::{check_oformat, fnv1a, parse_hash_style, parse_section_address, parse_u64, push_defsym};
 use std::path::PathBuf;
 pub struct State<'state, 'arg> {
     pub input: &'state mut InputState<'arg>,
@@ -38,9 +36,7 @@ pub fn handle<'arg, I: Iterator<Item = &'arg str>>(
     match arg {
         "--split-stack-adjust-size" => {
             let value = bald_args_values::required_value(argv, arg)?;
-            value
-                .parse::<u64>()
-                .map_err(|_| anyhow::anyhow!("invalid split-stack adjustment: {value}"))?;
+            value.parse::<u64>().map_err(|_| anyhow::anyhow!("invalid split-stack adjustment: {value}"))?;
             return Ok(true);
         }
         // scripts that follow it.
@@ -60,12 +56,7 @@ pub fn handle<'arg, I: Iterator<Item = &'arg str>>(
             return Ok(true);
         }
         s if s.starts_with("--subsystem=") => {
-            set_subsystem(
-                diagnostics,
-                state.pe,
-                &s["--subsystem=".len()..],
-                state.common.lld,
-            )?;
+            set_subsystem(diagnostics, state.pe, &s["--subsystem=".len()..], state.common.lld)?;
             return Ok(true);
         }
         _ => {}
@@ -74,11 +65,7 @@ pub fn handle<'arg, I: Iterator<Item = &'arg str>>(
         diagnostics,
         arg,
         argv,
-        gold::State {
-            common: &mut *state.common,
-            elf_layout: &mut *state.elf_layout,
-            elf_link: &mut *state.elf_link,
-        },
+        gold::State { common: &mut *state.common, elf_layout: &mut *state.elf_layout, elf_link: &mut *state.elf_link },
     )? {
         return Ok(true);
     }

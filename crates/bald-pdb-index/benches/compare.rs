@@ -17,17 +17,11 @@ fn main() {
                 "mixed" => [0, 1, 6, 16, 24, 64, 256][i % 7],
                 _ => 128,
             };
-            let mut a: Vec<u8> = (0..len)
-                .map(|j| b'A' + ((i * 17 + j * 3) % 26) as u8)
-                .collect();
+            let mut a: Vec<u8> = (0..len).map(|j| b'A' + ((i * 17 + j * 3) % 26) as u8).collect();
             if case == "nonascii" {
                 a.fill(0xff);
             }
-            let mut b = if case == "nonascii" {
-                a.clone()
-            } else {
-                a.to_ascii_lowercase()
-            };
+            let mut b = if case == "nonascii" { a.clone() } else { a.to_ascii_lowercase() };
             if !b.is_empty() && case != "equal" {
                 let at = if case == "early" { 0 } else { len - 1 };
                 b[at] = b[at].wrapping_sub(1);
@@ -36,8 +30,7 @@ fn main() {
         })
         .collect();
     let fingerprint = pairs.iter().fold(0u64, |h, (a, b)| {
-        h.wrapping_mul(33)
-            .wrapping_add(compare(a, b, a.is_ascii() && b.is_ascii()) as i8 as u64)
+        h.wrapping_mul(33).wrapping_add(compare(a, b, a.is_ascii() && b.is_ascii()) as i8 as u64)
     });
     let ascii = case != "nonascii";
     let start = Instant::now();
@@ -46,8 +39,5 @@ fn main() {
             black_box(compare(black_box(a), black_box(b), black_box(ascii)));
         }
     }
-    println!(
-        "{{\"ns\":{},\"fingerprint\":{fingerprint}}}",
-        start.elapsed().as_nanos()
-    );
+    println!("{{\"ns\":{},\"fingerprint\":{fingerprint}}}", start.elapsed().as_nanos());
 }

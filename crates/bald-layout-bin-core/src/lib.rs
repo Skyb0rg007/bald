@@ -15,10 +15,7 @@ use bald_layout_placement::Deletions;
 pub enum MergePreparation<'a, 'link> {
     Deduplicated(Prescanned<'link>, Option<MergeGc<'a, 'link>>),
     Deferred,
-    Pipeline {
-        loaded_indices: &'a [usize],
-        scans: &'a bald_layout_bin_merge_scan::MergePipeline<'link>,
-    },
+    Pipeline { loaded_indices: &'a [usize], scans: &'a bald_layout_bin_merge_scan::MergePipeline<'link> },
     Skip,
 }
 #[derive(Clone, Copy)]
@@ -26,10 +23,7 @@ pub struct MergeGc<'a, 'link> {
     pub resolution: &'a bald_resolve_types::Resolution<'link>,
     pub merge_roots: Option<&'a [bald_gc_edges::merge::MergeRoot]>,
 }
-#[expect(
-    clippy::too_many_arguments,
-    reason = "the binning phase boundary has eight independent narrow inputs"
-)]
+#[expect(clippy::too_many_arguments, reason = "the binning phase boundary has eight independent narrow inputs")]
 pub fn bin_core<'link>(
     storage: &'link LinkStorage,
     cache: bald_input_cache_state::CacheRecorder<'link>,
@@ -45,12 +39,8 @@ pub fn bin_core<'link>(
         && !opts.mode.lld()
         && opts.script.is_none_or(|script| !script.owns_addresses())
     {
-        orphan_discard = bald_layout_orphan_diagnostics::default_discard(
-            files,
-            opts.mode.relocatable(),
-            discarded,
-            opts.script,
-        );
+        orphan_discard =
+            bald_layout_orphan_diagnostics::default_discard(files, opts.mode.relocatable(), discarded, opts.script);
         (orphan_discard.as_slice(), None, None)
     } else {
         (discarded, pre, prescanned)
@@ -68,10 +58,7 @@ pub fn bin_core<'link>(
     let total_sections: usize = files.iter().map(|object| object.sections.len()).sum();
     let parallel = bald_performance_policy::merge::PRODUCTION.parallel_bin(total_sections);
     let unique = opts.unique.is_some() || opts.orphan_policy.unique();
-    let mbind = !opts.mode.lld()
-        && files
-            .iter()
-            .any(|file| file.section_features.has_gnu_mbind());
+    let mbind = !opts.mode.lld() && files.iter().any(|file| file.section_features.has_gnu_mbind());
     let mut core = if !opts.mode.relocatable() && parallel && !unique && !mbind {
         match (prescanned, pre) {
             (Some(MergePreparation::Deduplicated(mut ps, Some(gc))), Some(pre)) => {
@@ -91,16 +78,7 @@ pub fn bin_core<'link>(
                 let (core, live) = rayon::join(
                     || {
                         let prescanned = Some(MergePreparation::Deferred);
-                        parallel::bin(
-                            storage,
-                            cache,
-                            files,
-                            discarded,
-                            opts,
-                            deletions,
-                            Some(&pre),
-                            prescanned,
-                        )
+                        parallel::bin(storage, cache, files, discarded, opts, deletions, Some(&pre), prescanned)
                     },
                     || gc_prescanned(&mut ps.dedup, context, &dropped),
                 );
@@ -110,70 +88,37 @@ pub fn bin_core<'link>(
                 if *inputs == ps.merge_inputs {
                     core.merge_gc = Some(live);
                 }
-                core.prescanned =
-                    Some(ps.reconcile(storage, cache, files, inputs, opts.naming())?);
+                core.prescanned = Some(ps.reconcile(storage, cache, files, inputs, opts.naming())?);
                 Ok(core)
             }
             (prescanned @ (None | Some(MergePreparation::Pipeline { .. })), Some(pre)) => {
                 let pipeline = match prescanned {
-                    Some(MergePreparation::Pipeline {
-                        loaded_indices,
-                        scans,
-                    }) => Some((loaded_indices, scans)),
+                    Some(MergePreparation::Pipeline { loaded_indices, scans }) => Some((loaded_indices, scans)),
                     _ => None,
                 };
                 let deferred = Some(MergePreparation::Deferred);
                 let (core, ps) = rayon::join(
-                    || {
-                        parallel::bin(
-                            storage,
-                            cache,
-                            files,
-                            discarded,
-                            opts,
-                            deletions,
-                            Some(&pre),
-                            deferred,
-                        )
-                    },
-                    || {
-                        bald_layout_bin_merge_dedup::prescan_merge_with(
-                            storage, cache, files, &pre, pipeline,
-                        )
-                    },
+                    || parallel::bin(storage, cache, files, discarded, opts, deletions, Some(&pre), deferred),
+                    || bald_layout_bin_merge_dedup::prescan_merge_with(storage, cache, files, &pre, pipeline),
                 );
                 let mut core = core?;
                 let ps = ps?;
                 let inputs = &core.merge_inputs;
-                core.prescanned =
-                    Some(ps.reconcile(storage, cache, files, inputs, opts.naming())?);
+                core.prescanned = Some(ps.reconcile(storage, cache, files, inputs, opts.naming())?);
                 Ok(core)
             }
-            (prescanned, pre) => parallel::bin(
-                storage,
-                cache,
-                files,
-                discarded,
-                opts,
-                deletions,
-                pre.as_ref(),
-                prescanned,
-            ),
+            (prescanned, pre) => {
+                parallel::bin(storage, cache, files, discarded, opts, deletions, pre.as_ref(), prescanned)
+            }
         }
     } else {
-        let mut core = if files
-            .last()
-            .is_some_and(|file| file.common_storage.is_some())
-        {
+        let mut core = if files.last().is_some_and(|file| file.common_storage.is_some()) {
             serial::bin::<true>(storage, files, discarded, opts, deletions)?
         } else {
             serial::bin::<false>(storage, files, discarded, opts, deletions)?
         };
         if let Some(MergePreparation::Deduplicated(ps, _)) = prescanned {
-            anyhow::ensure!(
-                core.merge_inputs == ps.merge_inputs,
-                "merge inputs changed after ICF"
-            );
+            anyhow::ensure!(core.merge_inputs == ps.merge_inputs, "merge inputs changed after ICF");
             core.prescanned = Some(ps.dedup);
         }
         Ok(core)

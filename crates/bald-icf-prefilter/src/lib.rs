@@ -50,8 +50,7 @@ pub fn retain(files: &[FileRef<'_>], per_file: &mut [Vec<SectionId>], arch: Arch
     }
     // Decode the architecture once per large pass. Unusual relocation kinds
     // still use the authoritative field decoder; fingerprints stay identical.
-    let widths: [usize; 2048] =
-        std::array::from_fn(|kind| bald_icf_relocations::field(arch, kind as u32).0);
+    let widths: [usize; 2048] = std::array::from_fn(|kind| bald_icf_relocations::field(arch, kind as u32).0);
     let mut starts = Vec::with_capacity(per_file.len());
     let mut total = 0;
     for sections in &*per_file {
@@ -65,9 +64,7 @@ pub fn retain(files: &[FileRef<'_>], per_file: &mut [Vec<SectionId>], arch: Arch
             .map(|(file, sections)| {
                 sections
                     .iter()
-                    .map(|&section| {
-                        InputSectionId::new(FileId::from_usize_unchecked(file), section)
-                    })
+                    .map(|&section| InputSectionId::new(FileId::from_usize_unchecked(file), section))
                     .collect()
             })
             .collect(),
@@ -89,17 +86,14 @@ pub fn retain(files: &[FileRef<'_>], per_file: &mut [Vec<SectionId>], arch: Arch
         })
         .collect();
     let keep = repeated(&hashes);
-    per_file
-        .par_iter_mut()
-        .zip(starts.par_iter())
-        .for_each(|(sections, &start)| {
-            let mut position = start;
-            sections.retain(|_| {
-                let keep = keep[position];
-                position += 1;
-                keep
-            });
+    per_file.par_iter_mut().zip(starts.par_iter()).for_each(|(sections, &start)| {
+        let mut position = start;
+        sections.retain(|_| {
+            let keep = keep[position];
+            position += 1;
+            keep
         });
+    });
     // Compact in the same file/section order as the retained candidate list.
     // Zero remains an unpriced entry and takes the original hashing path.
     let mut position = 0;
@@ -131,22 +125,13 @@ mod tests {
             Arch::Sh4,
             Arch::Arm,
         ] {
-            let widths: [usize; 2048] =
-                std::array::from_fn(|kind| bald_icf_relocations::field(arch, kind as u32).0);
+            let widths: [usize; 2048] = std::array::from_fn(|kind| bald_icf_relocations::field(arch, kind as u32).0);
             for kind in (0..2051).chain([u32::MAX]) {
                 // Include overlapping and decreasing sites. The prefilter's
                 // coarse byte masking must remain identical even there.
                 let records = [
-                    Rela {
-                        r_offset: 4,
-                        r_info: u64::from(kind),
-                        r_addend: 9,
-                    },
-                    Rela {
-                        r_offset: 2,
-                        r_info: u64::from(kind),
-                        r_addend: -1,
-                    },
+                    Rela { r_offset: 4, r_info: u64::from(kind), r_addend: 9 },
+                    Rela { r_offset: 2, r_info: u64::from(kind), r_addend: -1 },
                 ];
                 let relas = Relocations::Full(&records);
                 assert_eq!(
@@ -171,10 +156,7 @@ mod tests {
             expected[index] = true;
         }
         for threads in [1, 4, 16] {
-            let pool = rayon::ThreadPoolBuilder::new()
-                .num_threads(threads)
-                .build()
-                .unwrap();
+            let pool = rayon::ThreadPoolBuilder::new().num_threads(threads).build().unwrap();
             assert_eq!(pool.install(|| repeated(&hashes)), expected);
         }
     }
@@ -185,16 +167,8 @@ mod tests {
         let mut right = left;
         left[4..8].copy_from_slice(&0x9400_0000u32.to_le_bytes());
         right[4..8].copy_from_slice(&0x17ff_ffffu32.to_le_bytes());
-        let a = Rela {
-            r_offset: 4,
-            r_info: (17u64 << 32) | u64::from(R_AARCH64_CALL26),
-            r_addend: 0,
-        };
-        let b = Rela {
-            r_info: (29u64 << 32) | u64::from(R_AARCH64_CALL26),
-            r_addend: 91,
-            ..a
-        };
+        let a = Rela { r_offset: 4, r_info: (17u64 << 32) | u64::from(R_AARCH64_CALL26), r_addend: 0 };
+        let b = Rela { r_info: (29u64 << 32) | u64::from(R_AARCH64_CALL26), r_addend: 91, ..a };
         assert_eq!(
             fingerprint(Arch::Aarch64, &left, &Relocations::Full(&[a]), &[]),
             fingerprint(Arch::Aarch64, &right, &Relocations::Full(&[b]), &[])

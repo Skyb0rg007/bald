@@ -1,8 +1,6 @@
 //! Sparse-owner proofs of the relative order and alignment of private boundaries.
 use bald_coff::CoffObject;
-use bald_coff_types::{
-    IMAGE_SCN_CNT_CODE, IMAGE_SCN_CNT_UNINITIALIZED_DATA, align_of_characteristics,
-};
+use bald_coff_types::{IMAGE_SCN_CNT_CODE, IMAGE_SCN_CNT_UNINITIALIZED_DATA, align_of_characteristics};
 use bald_pe_comdat::Comdat;
 
 pub fn output_key(output: u32) -> u128 {
@@ -77,8 +75,7 @@ pub fn shape_selected(
         bald_cache_codec::write_blob(&mut bytes, name);
         bald_cache_codec::write_blob(&mut bytes, &key);
         bytes.extend_from_slice(&align_of_characteristics(header.characteristics).to_le_bytes());
-        let flags =
-            header.characteristics & (IMAGE_SCN_CNT_CODE | IMAGE_SCN_CNT_UNINITIALIZED_DATA);
+        let flags = header.characteristics & (IMAGE_SCN_CNT_CODE | IMAGE_SCN_CNT_UNINITIALIZED_DATA);
         bytes.extend_from_slice(&flags.to_le_bytes());
         let size = if flags & IMAGE_SCN_CNT_UNINITIALIZED_DATA != 0 {
             header.size_of_raw_data.max(header.virtual_size)
@@ -88,14 +85,9 @@ pub fn shape_selected(
         bytes.push(u8::from(size == 0));
         bytes.extend_from_slice(&(size % alignment).to_le_bytes());
         bytes.extend_from_slice(
-            &(bald_pe_write_plan::incremental_slot(object, si) % u64::from(alignment))
-                .to_le_bytes(),
+            &(bald_pe_write_plan::incremental_slot(object, si) % u64::from(alignment)).to_le_bytes(),
         );
         bytes.extend_from_slice(&object.hotpatch_padding.to_le_bytes());
     }
-    if bytes.is_empty() {
-        0
-    } else {
-        twox_hash::XxHash3_128::oneshot(&bytes)
-    }
+    if bytes.is_empty() { 0 } else { twox_hash::XxHash3_128::oneshot(&bytes) }
 }

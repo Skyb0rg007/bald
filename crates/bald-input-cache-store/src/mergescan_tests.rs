@@ -42,9 +42,6 @@ fn encoded_blob_records_the_offset_table_width() {
         plan.encode_into(&mut blob).unwrap();
         assert_eq!(u32::from_le_bytes(blob[0..4].try_into().unwrap()), 1);
         let flag = if hashed2 { MERGE_SCAN_HASHED2 } else { 0 };
-        assert_eq!(
-            u32::from_le_bytes(blob[4..8].try_into().unwrap()),
-            OFFSETS.len() as u32 | flag
-        );
+        assert_eq!(u32::from_le_bytes(blob[4..8].try_into().unwrap()), OFFSETS.len() as u32 | flag);
     }
 }

@@ -19,11 +19,8 @@ pub struct RetryOptions {
 
 #[inline]
 pub fn options(opts: &Options<'_>) -> RetryOptions {
-    let (errata, cortex_a8) = errata::requested(
-        opts.image.relocatable,
-        opts.target.errata,
-        opts.target.arm.fix_cortex_a8,
-    );
+    let (errata, cortex_a8) =
+        errata::requested(opts.image.relocatable, opts.target.errata, opts.target.arm.fix_cortex_a8);
     RetryOptions {
         arch: opts.target.arch,
         relax: opts.target.relax,
@@ -35,14 +32,9 @@ pub fn options(opts: &Options<'_>) -> RetryOptions {
             || opts.image.control.ldata_segment.is_some(),
         optimize_bb_jumps: opts.target.optimize_bb_jumps && !opts.image.relocatable,
         aarch64_branch_range: match opts.target.arch {
-            Arch::Arm | Arch::ArmBe => opts
-                .target
-                .aarch64_branch_range
-                .min(bald_elf_arm::branch::THUNK_RANGE),
+            Arch::Arm | Arch::ArmBe => opts.target.aarch64_branch_range.min(bald_elf_arm::branch::THUNK_RANGE),
             // A PowerPC `bl` reaches ±32 MiB.
-            Arch::Ppc32 | Arch::Ppc64 | Arch::Ppc64V1 | Arch::Ppc64Be => {
-                opts.target.aarch64_branch_range.min(1 << 25)
-            }
+            Arch::Ppc32 | Arch::Ppc64 | Arch::Ppc64V1 | Arch::Ppc64Be => opts.target.aarch64_branch_range.min(1 << 25),
             Arch::X86_64
             | Arch::Aarch64
             | Arch::Riscv64

@@ -27,11 +27,7 @@ struct OldSignature {
 }
 
 fn old_signature(file: &File, image: &OutputImage) -> Option<OldSignature> {
-    let blob = OutputImage::read_at(
-        file,
-        u64::from(image.signature.offset),
-        image.signature.size as usize,
-    )?;
+    let blob = OutputImage::read_at(file, u64::from(image.signature.offset), image.signature.size as usize)?;
     if u32_be(&blob, 0)? != 0xfade_0cc0 || u32_be(&blob, 12)? != 0 {
         return None;
     }
@@ -44,11 +40,7 @@ fn old_signature(file: &File, image: &OutputImage) -> Option<OldSignature> {
     let identifier = &identifier[..identifier.iter().position(|&byte| byte == 0)?];
     let hashes_at = u32_be(directory, 16)? as usize;
     let slots = u32_be(directory, 28)? as usize;
-    let hashes = directory
-        .get(hashes_at..hashes_at + slots * 32)?
-        .as_chunks::<32>()
-        .0
-        .to_vec();
+    let hashes = directory.get(hashes_at..hashes_at + slots * 32)?.as_chunks::<32>().0.to_vec();
     Some(OldSignature {
         identifier: String::from_utf8_lossy(identifier).into_owned(),
         exec_base: u64_be(directory, 64)?,
@@ -66,43 +58,21 @@ pub struct Signed {
 
 /// The new signature, with the commands that locate it and the image's new
 /// UUID already written to `overlay`.
-pub fn sign(
-    file: &File,
-    image: &OutputImage,
-    overlay: &mut Overlay<'_, '_>,
-    tail: &Tail,
-) -> Result<Signed, String> {
+pub fn sign(file: &File, image: &OutputImage, overlay: &mut Overlay<'_, '_>, tail: &Tail) -> Result<Signed, String> {
     let old = old_signature(file, image).ok_or("the image's signature is not one bald wrote")?;
     let code_limit = tail.code_limit;
     let slots = code_limit.div_ceil(PAGE) as usize;
-    let size = bald_macho_sign::signature_size(&old.identifier, slots)
-        .map_err(|error| error.to_string())?;
+    let size = bald_macho_sign::signature_size(&old.identifier, slots).map_err(|error| error.to_string())?;
     let end = code_limit + size as u64;
     // The commands first: they are on the pages the hashes cover.
     let write = |overlay: &mut Overlay<'_, '_>, at: usize, bytes: &[u8]| -> Result<(), String> {
-        overlay
-            .write(at as u64, bytes)
-            .ok_or_else(|| "a load command cannot be written".into())
+        overlay.write(at as u64, bytes).ok_or_else(|| "a load command cannot be written".into())
     };
-    write(
-        overlay,
-        image.signature.command + 8,
-        &(code_limit as u32).to_le_bytes(),
-    )?;
-    write(
-        overlay,
-        image.signature.command + 12,
-        &(size as u32).to_le_bytes(),
-    )?;
-    let linkedit = image
-        .segment("__LINKEDIT")
-        .ok_or("the image has no __LINKEDIT")?;
+    write(overlay, image.signature.command + 8, &(code_limit as u32).to_le_bytes())?;
+    write(overlay, image.signature.command + 12, &(size as u32).to_le_bytes())?;
+    let linkedit = image.segment("__LINKEDIT").ok_or("the image has no __LINKEDIT")?;
     let filesize = end - linkedit.fileoff;
-    write(
-        overlay,
-        linkedit.command + 32,
-        &filesize.next_multiple_of(image.arch.page()).to_le_bytes(),
-    )?;
+    write(overlay, linkedit.command + 32, &filesize.next_multiple_of(image.arch.page()).to_le_bytes())?;
     write(overlay, linkedit.command + 48, &filesize.to_le_bytes())?;
 
     // Page hashes with the UUID zero, from which the UUID derives.
@@ -110,9 +80,7 @@ pub fn sign(
     if (image.uuid_field as u64 + 16).div_ceil(PAGE) - 1 != uuid_page {
         return Err("the UUID straddles a page".into());
     }
-    overlay
-        .write(image.uuid_field as u64, &[0; 16])
-        .ok_or("the UUID cannot be written")?;
+    overlay.write(image.uuid_field as u64, &[0; 16]).ok_or("the UUID cannot be written")?;
     let page_bytes = |overlay: &mut Overlay<'_, '_>, index: u64| -> Option<Vec<u8>> {
         let start = index * PAGE;
         overlay.read(start, (code_limit - start).min(PAGE) as usize)
@@ -132,9 +100,7 @@ pub fn sign(
     // Changed pages and a shortened/extended final extent get new hashes;
     // all other slots keep the already verified predecessor's hashes.
     for &index in &fresh {
-        overlay
-            .read(index as u64 * PAGE, 1)
-            .ok_or("a page cannot be read")?;
+        overlay.read(index as u64 * PAGE, 1).ok_or("a page cannot be read")?;
     }
     let hash_pages = || {
         use rayon::prelude::*;
@@ -143,23 +109,13 @@ pub fn sign(
             .map(|&index| {
                 let start = index as u64 * PAGE;
                 let len = (code_limit - start).min(PAGE) as usize;
-                let page = overlay
-                    .page_bytes(index as u64)
-                    .ok_or("a page cannot be read")?;
-                Ok((
-                    index,
-                    bald_sha256::sha256(page.get(..len).ok_or("a page is short")?),
-                ))
+                let page = overlay.page_bytes(index as u64).ok_or("a page cannot be read")?;
+                Ok((index, bald_sha256::sha256(page.get(..len).ok_or("a page is short")?)))
             })
             .collect::<Result<Vec<_>, String>>()
     };
     let fresh = if fresh.len() as u64 * PAGE >= 1 << 20 {
-        bald_execution::threads::scope(|scope| {
-            scope
-                .spawn(hash_pages)
-                .join()
-                .expect("page hashing panicked")
-        })
+        bald_execution::threads::scope(|scope| scope.spawn(hash_pages).join().expect("page hashing panicked"))
     } else {
         hash_pages()
     }?;
@@ -167,11 +123,8 @@ pub fn sign(
         hashes[index] = hash;
     }
     let uuid = bald_macho_finish_emit::uuid_from_page_hashes(&hashes);
-    overlay
-        .write(image.uuid_field as u64, &uuid)
-        .ok_or("the UUID cannot be written")?;
-    hashes[uuid_page as usize] =
-        bald_sha256::sha256(&page_bytes(overlay, uuid_page).ok_or("a page cannot be read")?);
+    overlay.write(image.uuid_field as u64, &uuid).ok_or("the UUID cannot be written")?;
+    hashes[uuid_page as usize] = bald_sha256::sha256(&page_bytes(overlay, uuid_page).ok_or("a page cannot be read")?);
     let blob = bald_macho_sign::build_with_hashes(
         &old.identifier,
         end as usize,
@@ -185,10 +138,7 @@ pub fn sign(
     if blob.len() != size {
         return Err("the new signature is not the size planned".into());
     }
-    let zeros = if cfg!(target_os = "macos") {
-        bald_macho_sign::pages::zero_ranges(&hashes, code_limit)
-    } else {
-        Vec::new()
-    };
+    let zeros =
+        if cfg!(target_os = "macos") { bald_macho_sign::pages::zero_ranges(&hashes, code_limit) } else { Vec::new() };
     Ok(Signed { bytes: blob, zeros })
 }

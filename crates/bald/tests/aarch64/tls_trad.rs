@@ -67,11 +67,7 @@ int main(void) {
 const MAIN_OUT: &str = "ok=1 lt=101 mine=9 counter=1 lib=101\n";
 
 fn args<'a>(extra: &[&'a str]) -> Vec<&'a str> {
-    CFLAGS
-        .iter()
-        .copied()
-        .chain(extra.iter().copied())
-        .collect()
+    CFLAGS.iter().copied().chain(extra.iter().copied()).collect()
 }
 
 /// `name`'s dynamic relocations of thread-locals and calls to
@@ -107,10 +103,7 @@ fn trad_general_dynamic_runs_kept_and_relaxed() {
             "R_AARCH64_TLS_DTPREL64 lt",
         ]
     );
-    assert_eq!(
-        tls_relocations(&t, "libbald.so"),
-        tls_relocations(&t, "libgnu.so")
-    );
+    assert_eq!(tls_relocations(&t, "libbald.so"), tls_relocations(&t, "libgnu.so"));
 
     for lib in ["bald", "gnu"] {
         for (exe, mode) in [("pie", "-pie"), ("nopie", "-no-pie")] {
@@ -120,11 +113,7 @@ fn trad_general_dynamic_runs_kept_and_relaxed() {
             t.expect(&exe, MAIN_OUT);
             // The imported variable relaxes to initial-exec, the program's
             // own to local-exec; no call to __tls_get_addr is left.
-            assert_eq!(
-                tls_relocations(&t, &exe),
-                ["R_AARCH64_TLS_TPREL64 lt"],
-                "{exe}"
-            );
+            assert_eq!(tls_relocations(&t, &exe), ["R_AARCH64_TLS_TPREL64 lt"], "{exe}");
         }
     }
     // Everything local: local-exec throughout.
@@ -150,17 +139,13 @@ fn code(t: &Cross, exe: &str, func: &str) -> Vec<String> {
             let operands = fields.next().unwrap_or("");
             // Objdump omits #0 for unsigned-offset LDR. Its GOT displacement
             // still depends on layout; keep register-offset encodings checked.
-            let zero_offset_load = u32::from_str_radix(word, 16)
-                .is_ok_and(|encoding| encoding & 0xffff_fc00 == 0xf940_0000);
+            let zero_offset_load =
+                u32::from_str_radix(word, 16).is_ok_and(|encoding| encoding & 0xffff_fc00 == 0xf940_0000);
             let layout = zero_offset_load
                 || matches!(insn, "adrp" | "adr" | "bl" | "b")
                 || operands.contains('<')
                 || operands.contains('#') && !matches!(insn, "movz" | "movk" | "mov");
-            Some(if layout {
-                insn.to_string()
-            } else {
-                format!("{word} {insn}")
-            })
+            Some(if layout { insn.to_string() } else { format!("{word} {insn}") })
         })
         .collect();
     // What follows the final `ret` is the section's fill, not the
@@ -182,20 +167,13 @@ fn trad_relaxations_match_gnu_ld() {
     t.gnu(&args(&["-shared", "lib.o", "-o", "libl.so"]));
     for mode in ["-pie", "-no-pie", "-static"] {
         let (bald, gnu) = (format!("bald{mode}"), format!("gnu{mode}"));
-        let libs: &[&str] = if mode == "-static" {
-            &["lib.o"]
-        } else {
-            &["-L.", "-ll"]
-        };
+        let libs: &[&str] = if mode == "-static" { &["lib.o"] } else { &["-L.", "-ll"] };
         t.cc(&args(&[&[mode, "main.o", "-o", &bald], libs].concat()));
         t.gnu(&args(&[&[mode, "main.o", "-o", &gnu], libs].concat()));
         for func in ["main", "mine_addr", "bump", "body"] {
             let ours = code(&t, &bald, func);
             assert!(!ours.is_empty(), "no {func} in {bald}");
-            assert!(
-                ours.iter().any(|insn| insn.ends_with(" mrs")),
-                "{func} in {bald} kept a call: {ours:#?}"
-            );
+            assert!(ours.iter().any(|insn| insn.ends_with(" mrs")), "{func} in {bald} kept a call: {ours:#?}");
             assert_eq!(ours, code(&t, &gnu, func), "{func} {mode}");
         }
     }
@@ -277,24 +255,10 @@ fn trad_tiny_and_large_sequences_run() {
     // Kept, in a library that defines tv or imports it.
     t.cc(&args(&["-shared", "tv.o", "-o", "libtv.so"]));
     t.cc(&args(&["-shared", "seq.o", "tv.o", "-o", "libseq.so"]));
-    t.cc(&args(&[
-        "-shared",
-        "seq.o",
-        "-L.",
-        "-ltv",
-        "-o",
-        "libseqx.so",
-    ]));
+    t.cc(&args(&["-shared", "seq.o", "-L.", "-ltv", "-o", "libseqx.so"]));
     t.cc(&args(&["main.o", "-L.", "-lseq", "-o", "kept"]));
     t.expect("kept", want);
-    t.cc(&args(&[
-        "main.o",
-        "-L.",
-        "-lseqx",
-        "-ltv",
-        "-o",
-        "kept-import",
-    ]));
+    t.cc(&args(&["main.o", "-L.", "-lseqx", "-ltv", "-o", "kept-import"]));
     t.expect("kept-import", want);
     // Relaxed: initial-exec for the library's tv, local-exec for the
     // program's own.
@@ -302,18 +266,12 @@ fn trad_tiny_and_large_sequences_run() {
     t.expect("ie", want);
     t.cc(&args(&["main.o", "seq.o", "tv.o", "-o", "le"]));
     t.expect("le", want);
-    t.cc(&args(&[
-        "-static", "main.o", "seq.o", "tv.o", "-o", "static",
-    ]));
+    t.cc(&args(&["-static", "main.o", "seq.o", "tv.o", "-o", "static"]));
     t.expect("static", want);
 
     // GNU ld writes the same code, but for the large initial-exec rewrite,
     // whose `ldr x0, [gp, x0]` it encodes as a PC-relative literal load.
-    for (exe, extra) in [
-        ("le", &["tv.o"][..]),
-        ("ie", &["-L.", "-ltv"][..]),
-        ("static", &["-static", "tv.o"][..]),
-    ] {
+    for (exe, extra) in [("le", &["tv.o"][..]), ("ie", &["-L.", "-ltv"][..]), ("static", &["-static", "tv.o"][..])] {
         let gnu = format!("{exe}-gnu");
         t.gnu(&args(&[&["main.o", "seq.o", "-o", &gnu], extra].concat()));
         for func in ["tiny_addr", "large_addr", "small_addr"] {
@@ -340,11 +298,7 @@ fn trad_sequence_without_its_call_is_refused_in_an_executable() {
     );
     t.cc(&["-c", "bad.s"]);
     let err = t.fails(&["bad.o", "-o", "bad"]);
-    assert!(
-        err.contains("unrecognized TLSGD code sequence")
-            && err.contains("R_AARCH64_TLSGD_ADD_LO12_NC"),
-        "{err}"
-    );
+    assert!(err.contains("unrecognized TLSGD code sequence") && err.contains("R_AARCH64_TLSGD_ADD_LO12_NC"), "{err}");
     // A shared library keeps the sequence and needs no call to rewrite.
     t.cc(&["-shared", "bad.o", "-o", "libbad.so"]);
 }

@@ -31,19 +31,11 @@ fn numeric_reassignments_keep_last_full_value_and_fold_negative_literals() {
         ("other", Expr::Neg(Box::new(Expr::Num(1)))),
         ("target", Expr::Num((1 << 40) + 7)),
     ]);
-    assert_eq!(
-        numeric_assignments(&sections).unwrap(),
-        [("target".into(), (1 << 40) + 7), ("other".into(), u64::MAX)]
-    );
-    assert!(
-        numeric_assignments(&assignments(vec![("target", Expr::Sym("input".into()))])).is_none()
-    );
+    assert_eq!(numeric_assignments(&sections).unwrap(), [("target".into(), (1 << 40) + 7), ("other".into(), u64::MAX)]);
+    assert!(numeric_assignments(&assignments(vec![("target", Expr::Sym("input".into()))])).is_none());
 }
 #[test]
 fn ordinary_values_need_no_parallel_value_allocation() {
     assert!(wide_values(&[("low".into(), u32::MAX as u64)]).is_empty());
-    assert_eq!(
-        wide_values(&[("low".into(), 7), ("high".into(), u64::MAX)]),
-        [7, u64::MAX]
-    );
+    assert_eq!(wide_values(&[("low".into(), 7), ("high".into(), u64::MAX)]), [7, u64::MAX]);
 }

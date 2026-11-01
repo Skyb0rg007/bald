@@ -5,17 +5,11 @@ fn cost(ns: u64) -> Cost {
 }
 fn seal(bytes: &mut [u8]) {
     let at = bytes.len() - 8;
-    let check = bytes[..at].iter().fold(0xcbf29ce484222325u64, |h, b| {
-        (h ^ u64::from(*b)).wrapping_mul(0x100000001b3)
-    });
+    let check = bytes[..at].iter().fold(0xcbf29ce484222325u64, |h, b| (h ^ u64::from(*b)).wrapping_mul(0x100000001b3));
     bytes[at..].copy_from_slice(&check.to_le_bytes());
 }
 fn full_heavy() -> History {
-    let mut history = History {
-        executable: 7,
-        arguments: 9,
-        ..History::default()
-    };
+    let mut history = History { executable: 7, arguments: 9, ..History::default() };
     for _ in 0..32 {
         history.observe(WORK, cost(10_000_000), cost(4_000_000), false, false);
     }
@@ -87,16 +81,7 @@ fn early_patch_advice_requires_three_real_consistent_samples_in_both_resources()
         h.observe(WORK, cost(30_000_000), cost(0), true, false);
         assert!(!h.skip_pays(WORK, cost(100_000), 0));
     }
-    h.observe(
-        WORK,
-        Cost {
-            wall: 30_000_000,
-            cpu: 1_000_000,
-        },
-        cost(0),
-        true,
-        false,
-    );
+    h.observe(WORK, Cost { wall: 30_000_000, cpu: 1_000_000 }, cost(0), true, false);
     assert!(!h.skip_pays(WORK, cost(100_000), 0));
     for _ in 0..2 {
         h.observe(WORK, cost(30_000_000), cost(0), true, false);
@@ -153,20 +138,12 @@ fn early_cold_execution_preserves_its_cost_evidence_until_recovery() {
 
 #[test]
 fn early_patch_episodes_roundtrip_and_reset_on_full_cold_and_recovery() {
-    let mut h = History {
-        executable: 7,
-        arguments: 9,
-        ..History::default()
-    };
+    let mut h = History { executable: 7, arguments: 9, ..History::default() };
     h.observe(WORK, cost(10_000_000), cost(2_000_000), false, false);
     for _ in 0..3 {
         h.observe(WORK, cost(30_000_000), cost(0), true, false);
     }
-    assert!(
-        History::decode(&h.encode(), 7, 9)
-            .unwrap()
-            .skip_pays(WORK, cost(100_000), 0)
-    );
+    assert!(History::decode(&h.encode(), 7, 9).unwrap().skip_pays(WORK, cost(100_000), 0));
     let mut legacy = h.encode();
     legacy[..8].copy_from_slice(&0x324c4f50444c4142u64.to_le_bytes());
     seal(&mut legacy);
@@ -249,10 +226,7 @@ fn failed_probe_cost_and_cooldown_prevent_repeated_speculation() {
     }
     assert!(h.skip_pays(WORK, cost(0), 0));
     assert!(!h.skip_pays(WORK, h.probe_cost(WORK), 0));
-    assert_eq!(
-        History::decode(&h.encode(), 7, 9).unwrap().probe_cost(WORK),
-        cost(5_000_000)
-    );
+    assert_eq!(History::decode(&h.encode(), 7, 9).unwrap().probe_cost(WORK), cost(5_000_000));
 }
 
 #[test]
@@ -305,16 +279,7 @@ fn early_learning_charges_variation_cpu_probes_and_recovery() {
     assert!(!reusable.skip_pays(WORK, cost(100_000), WORK));
     let mut cpu_cheap = History::default();
     for _ in 0..3 {
-        cpu_cheap.observe(
-            WORK,
-            cost(10_000_000),
-            Cost {
-                wall: 50_000_000,
-                cpu: 1,
-            },
-            false,
-            false,
-        );
+        cpu_cheap.observe(WORK, cost(10_000_000), Cost { wall: 50_000_000, cpu: 1 }, false, false);
     }
     assert!(!cpu_cheap.skip_pays(WORK, cost(0), 0));
     // A slow execution or cheap refresh outlier widens the cost envelope.
@@ -335,11 +300,7 @@ fn early_learning_charges_variation_cpu_probes_and_recovery() {
 
 #[test]
 fn early_evidence_roundtrips_and_old_or_empty_evidence_cannot_route_early() {
-    let mut h = History {
-        executable: 7,
-        arguments: 9,
-        ..History::default()
-    };
+    let mut h = History { executable: 7, arguments: 9, ..History::default() };
     for _ in 0..3 {
         h.observe(WORK, cost(10_000_000), cost(50_000_000), false, false);
     }
@@ -352,11 +313,7 @@ fn early_evidence_roundtrips_and_old_or_empty_evidence_cannot_route_early() {
     // early cold execution. Advice remains scoped and safely defaults to full.
     bad[19 * 8..31 * 8].fill(0);
     seal(&mut bad);
-    assert!(
-        !History::decode(&bad, 7, 9)
-            .unwrap()
-            .skip_pays(WORK, cost(0), 0)
-    );
+    assert!(!History::decode(&bad, 7, 9).unwrap().skip_pays(WORK, cost(0), 0));
 }
 
 #[test]

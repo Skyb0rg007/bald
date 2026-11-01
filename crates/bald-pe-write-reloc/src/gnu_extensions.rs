@@ -3,16 +3,9 @@ use crate::RelocInput;
 use anyhow::{Context, Result, bail};
 
 /// Apply GNU x86 relocation types 0x0f--0x14. The PE driver has selected GNU.
-pub fn apply(
-    file: &mut [u8],
-    input: RelocInput,
-    bases: &mut Vec<(u64, u16)>,
-    fixed: bool,
-) -> Result<bool> {
-    if !matches!(
-        input.machine,
-        bald_coff_types::IMAGE_FILE_MACHINE_I386 | bald_coff_types::IMAGE_FILE_MACHINE_AMD64
-    ) || !(0x0f..=0x14).contains(&input.rtype)
+pub fn apply(file: &mut [u8], input: RelocInput, bases: &mut Vec<(u64, u16)>, fixed: bool) -> Result<bool> {
+    if !matches!(input.machine, bald_coff_types::IMAGE_FILE_MACHINE_I386 | bald_coff_types::IMAGE_FILE_MACHINE_AMD64)
+        || !(0x0f..=0x14).contains(&input.rtype)
     {
         return Ok(false);
     }
@@ -38,19 +31,11 @@ pub fn apply(
     let pc = input.rtype >= 0x12;
     // Both COFF x86 backends bias all PC-relative howtos by four,
     // including their byte/word forms. Gas supplies the field-width addend.
-    let delta = if pc {
-        target - i128::from(input.image_base) - i128::from(input.site_rva) - 4
-    } else {
-        target
-    };
+    let delta = if pc { target - i128::from(input.image_base) - i128::from(input.site_rva) - 4 } else { target };
     let value = delta + addend;
     let limit = 1i128 << if pc { bits - 1 } else { bits };
     if !(-limit..limit).contains(&value) || pc && !(-limit..limit).contains(&delta) {
-        bail!(
-            "GNU COFF relocation {:#x} truncated to fit {} bits",
-            input.rtype,
-            bits
-        );
+        bail!("GNU COFF relocation {:#x} truncated to fit {} bits", input.rtype, bits);
     }
     field.copy_from_slice(&(value as u64).to_le_bytes()[..width]);
     if !input.target_absolute && !pc {

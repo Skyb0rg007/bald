@@ -217,9 +217,7 @@ pub fn merge_eflags(flags: impl IntoIterator<Item = u32>) -> Result<u32, String>
         };
         let merged = runs_on.unwrap_or(u32::MAX) & set;
         if merged == 0 {
-            return Err(format!(
-                "SH processor variant {mach:#x} is incompatible with the other inputs"
-            ));
+            return Err(format!("SH processor variant {mach:#x} is incompatible with the other inputs"));
         }
         runs_on = Some(merged);
     }

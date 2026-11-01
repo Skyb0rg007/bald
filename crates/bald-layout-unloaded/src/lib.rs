@@ -31,21 +31,13 @@ pub fn room(size: u64) -> u64 {
 /// With `slack`, lay the non-allocated sections out again from where the
 /// first one starts, with room after each debug section. Returns the new end
 /// of the file's section data, given the old one.
-pub fn add_room(
-    slack: bool,
-    outsecs: &mut [OutputSection],
-    order: &[OutputSectionId],
-    end: u64,
-) -> u64 {
+pub fn add_room(slack: bool, outsecs: &mut [OutputSection], order: &[OutputSectionId], end: u64) -> u64 {
     if !slack {
         return end;
     }
     let unloaded = |section: &OutputSection| section.flags & SHF_ALLOC == 0;
-    let Some(start) = (order.iter())
-        .map(|&i| &outsecs[i])
-        .filter(|s| unloaded(s) && !s.is_nobits())
-        .map(|s| s.offset.get())
-        .min()
+    let Some(start) =
+        (order.iter()).map(|&i| &outsecs[i]).filter(|s| unloaded(s) && !s.is_nobits()).map(|s| s.offset.get()).min()
     else {
         return end;
     };

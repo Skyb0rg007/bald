@@ -5,28 +5,16 @@ use std::process::Command;
 
 fn link(dir: &Path, macho: bool, arm: bool, fresh: bool) -> String {
     let mut command = Command::new(env!("CARGO_BIN_EXE_bald"));
-    command
-        .current_dir(dir)
-        .args(["--no-fork", "--threads=1", "--incremental", "--stats", "-r"]);
+    command.current_dir(dir).args(["--no-fork", "--threads=1", "--incremental", "--stats", "-r"]);
     if macho {
         command.args(["-platform_version", "macos", "11", "11"]);
-        command.args([
-            "-arch",
-            if arm { "arm64" } else { "x86_64" },
-            "-no_uuid",
-            "-no_adhoc_codesign",
-        ]);
+        command.args(["-arch", if arm { "arm64" } else { "x86_64" }, "-no_uuid", "-no_adhoc_codesign"]);
     } else {
         command.arg("--build-id=none");
     }
     checked(
         command
-            .args([
-                "prefix.o",
-                "fixed.o",
-                "-o",
-                if fresh { "scratch/out" } else { "out" },
-            ])
+            .args(["prefix.o", "fixed.o", "-o", if fresh { "scratch/out" } else { "out" }])
             .env("BALD_CACHE", cache(dir, fresh)),
     )
 }
@@ -34,32 +22,20 @@ fn coordinate_proof(triple: &str, macho: bool, arm: bool) {
     let temp = tempfile::tempdir().unwrap();
     let dir = temp.path();
     std::fs::create_dir(dir.join("scratch")).unwrap();
-    let word = if triple.starts_with("i386") || triple.starts_with("powerpc-") {
-        "long"
-    } else {
-        "quad"
-    };
-    for (step, (prefix, within, addend)) in [(32, 16, 0), (16, 32, 0), (16, 32, 7), (32, 16, 0)]
-        .into_iter()
-        .enumerate()
+    let word = if triple.starts_with("i386") || triple.starts_with("powerpc-") { "long" } else { "quad" };
+    for (step, (prefix, within, addend)) in [(32, 16, 0), (16, 32, 0), (16, 32, 7), (32, 16, 0)].into_iter().enumerate()
     {
         compile(
             dir,
             triple,
             "prefix",
-            &format!(
-                ".data\n.globl {0}target\n{0}target: .long 7\n.space {prefix}\n",
-                if macho { "_" } else { "" }
-            ),
+            &format!(".data\n.globl {0}target\n{0}target: .long 7\n.space {prefix}\n", if macho { "_" } else { "" }),
         );
         compile(
             dir,
             triple,
             "fixed",
-            &format!(
-                ".data\n.space {within}\n.{word} {}target+{addend}\n",
-                if macho { "_" } else { "" }
-            ),
+            &format!(".data\n.space {within}\n.{word} {}target+{addend}\n", if macho { "_" } else { "" }),
         );
         let log = link(dir, macho, arm, false);
         // Extern Mach-O records do not consume the field's addend. ELF RELA
@@ -70,10 +46,7 @@ fn coordinate_proof(triple: &str, macho: bool, arm: bool) {
             assert_eq!(relocated(&log), 0, "changed addend must miss: {log}");
         }
         link(dir, macho, arm, true);
-        assert_eq!(
-            std::fs::read(dir.join("out")).unwrap(),
-            std::fs::read(dir.join("scratch/out")).unwrap()
-        );
+        assert_eq!(std::fs::read(dir.join("out")).unwrap(), std::fs::read(dir.join("scratch/out")).unwrap());
     }
     assert!(link(dir, macho, arm, false).contains("null-link:"));
 }
@@ -95,21 +68,12 @@ fn macho_arm_partial_records_ignore_rebased_input_offsets() {
 }
 
 fn field_proof(arm: bool, pcrel: bool) {
-    let triple = if arm {
-        "arm64-apple-macos11"
-    } else {
-        "x86_64-apple-macos11"
-    };
+    let triple = if arm { "arm64-apple-macos11" } else { "x86_64-apple-macos11" };
     let temp = tempfile::tempdir().unwrap();
     let dir = temp.path();
     std::fs::create_dir(dir.join("scratch")).unwrap();
     for (step, size) in [16, 48, 80, 16].into_iter().enumerate() {
-        compile(
-            dir,
-            triple,
-            "prefix",
-            &format!(".section __DATA,__prefix\n.space {}\n", 128 - size),
-        );
+        compile(dir, triple, "prefix", &format!(".section __DATA,__prefix\n.space {}\n", 128 - size));
         let source = if pcrel {
             format!(
                 ".section __DATA,__prefix\n.space {size}\n.section __TEXT,__refs,regular,pure_instructions\nleaq Ltarget(%rip), %rax\nret\n.data\nLtarget: .quad 7\n"
@@ -125,10 +89,7 @@ fn field_proof(arm: bool, pcrel: bool) {
             assert_eq!(relocated(&log), 1, "arm={arm}, pcrel={pcrel}: {log}");
         }
         link(dir, true, arm, true);
-        assert_eq!(
-            std::fs::read(dir.join("out")).unwrap(),
-            std::fs::read(dir.join("scratch/out")).unwrap()
-        );
+        assert_eq!(std::fs::read(dir.join("out")).unwrap(), std::fs::read(dir.join("scratch/out")).unwrap());
     }
 }
 #[test]
@@ -148,8 +109,7 @@ fn macho_relative_fields_follow_the_net_correction() {
 // their relocation references to vary physical coordinates without semantics.
 fn reindex_macho(path: &Path) {
     let mut bytes = std::fs::read(path).unwrap();
-    let word =
-        |bytes: &[u8], at| u32::from_le_bytes(bytes[at..at + 4].try_into().unwrap()) as usize;
+    let word = |bytes: &[u8], at| u32::from_le_bytes(bytes[at..at + 4].try_into().unwrap()) as usize;
     let mut at = 32;
     let mut symbols = None;
     let mut fields = Vec::new();
@@ -188,8 +148,7 @@ fn reindex_macho(path: &Path) {
         } else {
             symbol
         };
-        bytes[field..field + 4]
-            .copy_from_slice(&((info & 0xff00_0000) | mapped as u32).to_le_bytes());
+        bytes[field..field + 4].copy_from_slice(&((info & 0xff00_0000) | mapped as u32).to_le_bytes());
     }
     for i in 0..16 {
         bytes.swap(symbols + a * 16 + i, symbols + b * 16 + i);
@@ -197,15 +156,8 @@ fn reindex_macho(path: &Path) {
     std::fs::write(path, bytes).unwrap();
 }
 fn symbol_proof(macho: bool, arm: bool) {
-    let triple = if macho {
-        if arm {
-            "arm64-apple-macos11"
-        } else {
-            "x86_64-apple-macos11"
-        }
-    } else {
-        "x86_64-linux-gnu"
-    };
+    let triple =
+        if macho { if arm { "arm64-apple-macos11" } else { "x86_64-apple-macos11" } } else { "x86_64-linux-gnu" };
     let prefix = if macho { "_" } else { "" };
     let temp = tempfile::tempdir().unwrap();
     let dir = temp.path();
@@ -214,9 +166,7 @@ fn symbol_proof(macho: bool, arm: bool) {
         dir,
         triple,
         "prefix",
-        &format!(
-            ".data\n.globl {prefix}target,{prefix}spare\n{prefix}target: .quad 7\n{prefix}spare: .quad 9\n"
-        ),
+        &format!(".data\n.globl {prefix}target,{prefix}spare\n{prefix}target: .quad 7\n{prefix}spare: .quad 9\n"),
     );
     let mut previous = Vec::new();
     for (step, swapped) in [false, true, false, true].into_iter().enumerate() {
@@ -227,30 +177,19 @@ fn symbol_proof(macho: bool, arm: bool) {
         } else {
             ".globl _spare\n"
         };
-        compile(
-            dir,
-            triple,
-            "fixed",
-            &format!("{declarations}.data\n.quad {prefix}target\n"),
-        );
+        compile(dir, triple, "fixed", &format!("{declarations}.data\n.quad {prefix}target\n"));
         if macho && swapped {
             reindex_macho(&dir.join("fixed.o"));
         }
         let current = std::fs::read(dir.join("fixed.o")).unwrap();
-        assert_ne!(
-            previous, current,
-            "the physical symbol order must actually change"
-        );
+        assert_ne!(previous, current, "the physical symbol order must actually change");
         previous = current;
         let log = link(dir, macho, arm, false);
         if step > 0 {
             assert_eq!(relocated(&log), 1, "macho={macho}, arm={arm}: {log}");
         }
         link(dir, macho, arm, true);
-        assert_eq!(
-            std::fs::read(dir.join("out")).unwrap(),
-            std::fs::read(dir.join("scratch/out")).unwrap()
-        );
+        assert_eq!(std::fs::read(dir.join("out")).unwrap(), std::fs::read(dir.join("scratch/out")).unwrap());
     }
 }
 #[test]

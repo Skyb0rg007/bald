@@ -30,12 +30,7 @@ pub fn object_symbols(
                         .original_script_defs
                         .get(&id)
                         .copied()
-                        .or_else(|| {
-                            resolution
-                                .rejected_symbols
-                                .get(&id)
-                                .and_then(|original| original.original)
-                        })
+                        .or_else(|| resolution.rejected_symbols.get(&id).and_then(|original| original.original))
                 })
                 .unwrap_or(g.def);
             let value = match definition {
@@ -54,10 +49,7 @@ pub fn object_symbols(
                             let index = placement.merge_map().index();
                             let map = &merge[index];
                             let off = map.map_offset(symbol.st_value).ok()?;
-                            let block = blocks
-                                .iter()
-                                .enumerate()
-                                .find(|(_, b)| b.maps.contains(&index));
+                            let block = blocks.iter().enumerate().find(|(_, b)| b.maps.contains(&index));
                             return Some((
                                 name.to_vec(),
                                 ObjSym::Merged {

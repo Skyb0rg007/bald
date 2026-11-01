@@ -41,10 +41,7 @@ pub fn validate(files: &[FileRef<'_>], bin: &Bin<'_>, deletions: &Deletions) -> 
             let placement_end = add_u64(
                 placement.offset,
                 object.section_geometry(section_index).0
-                    - deletions.total(InputSectionId::from_usize_unchecked(
-                        file_index,
-                        section_index,
-                    )),
+                    - deletions.total(InputSectionId::from_usize_unchecked(file_index, section_index)),
                 "input-section placement",
             )?;
             if placement_end > output_section.size {
@@ -79,9 +76,8 @@ pub fn retained_globals(
     for (file, object) in files.iter().enumerate() {
         for group in &groups[file] {
             let symbol = object.sections[group.index()].sh_info as usize;
-            if let Some(global) = symbol
-                .checked_sub(object.first_global)
-                .and_then(|i| resolution.file_globals[file].get(i))
+            if let Some(global) =
+                symbol.checked_sub(object.first_global).and_then(|i| resolution.file_globals[file].get(i))
             {
                 keep[global.index()] = true;
             }
@@ -104,8 +100,7 @@ fn dedup_unordered<T: Copy + Ord + std::hash::Hash>(members: &mut Vec<T>) {
     if members.windows(2).all(|pair| pair[0] <= pair[1]) {
         members.dedup();
     } else {
-        let mut seen =
-            rustc_hash::FxHashSet::with_capacity_and_hasher(members.len(), Default::default());
+        let mut seen = rustc_hash::FxHashSet::with_capacity_and_hasher(members.len(), Default::default());
         members.retain(|&member| seen.insert(member));
     }
 }

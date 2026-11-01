@@ -32,15 +32,10 @@ fn ordinary_groups_survive_gc_and_partial_links_without_deduplication() {
     assert!(!groups.contains("COMDAT"), "{groups}");
     let sections = readelf_stdout(&["-SW"], &partial);
     for name in [".text.item", ".data.item"] {
-        let members: Vec<_> = sections
-            .lines()
-            .filter(|line| line.contains(name))
-            .collect();
+        let members: Vec<_> = sections.lines().filter(|line| line.contains(name)).collect();
         assert_eq!(members.len(), 2, "{sections}");
         assert!(
-            members.iter().all(|line| line
-                .split_whitespace()
-                .any(|flags| flags == "AXG" || flags == "WAG")),
+            members.iter().all(|line| line.split_whitespace().any(|flags| flags == "AXG" || flags == "WAG")),
             "{sections}"
         );
     }
@@ -52,19 +47,12 @@ fn ordinary_groups_survive_gc_and_partial_links_without_deduplication() {
     ] {
         let exe = t.path(name);
         output_ok(
-            Command::new(linker)
-                .args(["--gc-sections", "-u", "other"])
-                .args(inputs)
-                .arg("-o")
-                .arg(&exe),
+            Command::new(linker).args(["--gc-sections", "-u", "other"]).args(inputs).arg("-o").arg(&exe),
             "group link",
         );
         let symbols = readelf_stdout(&["-sW"], &exe);
         for symbol in ["data__start", "data_other"] {
-            assert!(
-                symbols.lines().any(|line| line.ends_with(symbol)),
-                "{name}: {symbols}"
-            );
+            assert!(symbols.lines().any(|line| line.ends_with(symbol)), "{name}: {symbols}");
         }
     }
 }
@@ -76,23 +64,12 @@ fn partial_links_preserve_section_symbol_signatures() {
         return;
     }
     let mut t = TestDir::new();
-    t.compile(
-        "group.s",
-        ".section .text.f,\"axG\",@progbits,.text.f,comdat\n.globl f\nf: ret\n",
-        &[],
-    );
+    t.compile("group.s", ".section .text.f,\"axG\",@progbits,.text.f,comdat\n.globl f\nf: ret\n", &[]);
     let partial = t.link_ok(&["-r"]);
     let groups = readelf_stdout(&["-gW"], &partial);
-    assert!(
-        groups.contains("COMDAT") && groups.contains(".text.f"),
-        "{groups}"
-    );
+    assert!(groups.contains("COMDAT") && groups.contains(".text.f"), "{groups}");
     output_ok(
-        Command::new("ld")
-            .arg("-r")
-            .arg(partial)
-            .arg("-o")
-            .arg(t.path("second.o")),
+        Command::new("ld").arg("-r").arg(partial).arg("-o").arg(t.path("second.o")),
         "GNU consumes section-signature group",
     );
 }
@@ -138,23 +115,11 @@ fn scripted_partial_links_keep_comdat_members_apart_as_gnu_ld_does() {
         };
         let groups = readelf_stdout(&["-gW"], &partial);
         if kept {
-            assert_eq!(
-                flags(".text").as_deref(),
-                Some("AX"),
-                "{linker:?}: {sections}"
-            );
-            assert_eq!(
-                flags(".text.inl").as_deref(),
-                Some("AXG"),
-                "{linker:?}: {sections}"
-            );
+            assert_eq!(flags(".text").as_deref(), Some("AX"), "{linker:?}: {sections}");
+            assert_eq!(flags(".text.inl").as_deref(), Some("AXG"), "{linker:?}: {sections}");
             assert!(groups.contains(".text.inl"), "{linker:?}: {groups}");
         } else {
-            assert_eq!(
-                flags(".text").as_deref(),
-                Some("AXG"),
-                "{linker:?}: {sections}"
-            );
+            assert_eq!(flags(".text").as_deref(), Some("AXG"), "{linker:?}: {sections}");
             assert_eq!(flags(".text.inl"), None, "{linker:?}: {sections}");
         }
     }
@@ -196,11 +161,7 @@ fn linkonce_sections_dedupe_against_single_member_comdat_groups() {
         for (inputs, code) in [([&group, &linkonce], 1), ([&linkonce, &group], 2)] {
             let exe = t.path("thunk");
             output_ok(
-                Command::new(&linker)
-                    .env("BALD_CACHE", "off")
-                    .args(inputs)
-                    .arg("-o")
-                    .arg(&exe),
+                Command::new(&linker).env("BALD_CACHE", "off").args(inputs).arg("-o").arg(&exe),
                 "linkonce against a group",
             );
             let status = Command::new(&exe).status().unwrap();

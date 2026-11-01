@@ -11,27 +11,22 @@ use bald_aarch64_encoding::{patch_adr, patch_field as patch};
 use bald_binary_write::write_u32_le as write32;
 use bald_elf_byteorder::{put16, put32, put64};
 use bald_elf_types::{
-    R_AARCH64_ABS16, R_AARCH64_ABS32, R_AARCH64_ABS64, R_AARCH64_ADD_ABS_LO12_NC,
-    R_AARCH64_ADR_GOT_PAGE, R_AARCH64_ADR_PREL_LO21, R_AARCH64_ADR_PREL_PG_HI21,
-    R_AARCH64_ADR_PREL_PG_HI21_NC, R_AARCH64_CALL26, R_AARCH64_CONDBR19, R_AARCH64_GOT_LD_PREL19,
-    R_AARCH64_GOTPCREL32, R_AARCH64_JUMP26, R_AARCH64_LD_PREL_LO19, R_AARCH64_LD64_GOT_LO12_NC,
-    R_AARCH64_LD64_GOTPAGE_LO15, R_AARCH64_LDST8_ABS_LO12_NC, R_AARCH64_LDST16_ABS_LO12_NC,
-    R_AARCH64_LDST32_ABS_LO12_NC, R_AARCH64_LDST64_ABS_LO12_NC, R_AARCH64_LDST128_ABS_LO12_NC,
-    R_AARCH64_MOVW_PREL_G0, R_AARCH64_MOVW_PREL_G0_NC, R_AARCH64_MOVW_PREL_G1,
-    R_AARCH64_MOVW_PREL_G1_NC, R_AARCH64_MOVW_PREL_G2, R_AARCH64_MOVW_PREL_G2_NC,
-    R_AARCH64_MOVW_PREL_G3, R_AARCH64_MOVW_SABS_G0, R_AARCH64_MOVW_SABS_G1, R_AARCH64_MOVW_SABS_G2,
-    R_AARCH64_MOVW_UABS_G0, R_AARCH64_MOVW_UABS_G0_NC, R_AARCH64_MOVW_UABS_G1,
-    R_AARCH64_MOVW_UABS_G1_NC, R_AARCH64_MOVW_UABS_G2, R_AARCH64_MOVW_UABS_G2_NC,
-    R_AARCH64_MOVW_UABS_G3, R_AARCH64_NONE, R_AARCH64_PLT32, R_AARCH64_PREL16, R_AARCH64_PREL32,
-    R_AARCH64_PREL64, R_AARCH64_TLSDESC_ADD_LO12, R_AARCH64_TLSDESC_ADR_PAGE21,
-    R_AARCH64_TLSDESC_CALL, R_AARCH64_TLSDESC_LD64_LO12, R_AARCH64_TLSIE_ADR_GOTTPREL_PAGE21,
-    R_AARCH64_TLSIE_LD_GOTTPREL_PREL19, R_AARCH64_TLSIE_LD64_GOTTPREL_LO12_NC,
-    R_AARCH64_TLSIE_MOVW_GOTTPREL_G0_NC, R_AARCH64_TLSIE_MOVW_GOTTPREL_G1,
-    R_AARCH64_TLSLE_ADD_TPREL_HI12, R_AARCH64_TLSLE_ADD_TPREL_LO12,
-    R_AARCH64_TLSLE_ADD_TPREL_LO12_NC, R_AARCH64_TLSLE_LDST8_TPREL_LO12,
-    R_AARCH64_TLSLE_LDST64_TPREL_LO12_NC, R_AARCH64_TLSLE_LDST128_TPREL_LO12,
-    R_AARCH64_TLSLE_LDST128_TPREL_LO12_NC, R_AARCH64_TLSLE_MOVW_TPREL_G0,
-    R_AARCH64_TLSLE_MOVW_TPREL_G0_NC, R_AARCH64_TLSLE_MOVW_TPREL_G1,
+    R_AARCH64_ABS16, R_AARCH64_ABS32, R_AARCH64_ABS64, R_AARCH64_ADD_ABS_LO12_NC, R_AARCH64_ADR_GOT_PAGE,
+    R_AARCH64_ADR_PREL_LO21, R_AARCH64_ADR_PREL_PG_HI21, R_AARCH64_ADR_PREL_PG_HI21_NC, R_AARCH64_CALL26,
+    R_AARCH64_CONDBR19, R_AARCH64_GOT_LD_PREL19, R_AARCH64_GOTPCREL32, R_AARCH64_JUMP26, R_AARCH64_LD_PREL_LO19,
+    R_AARCH64_LD64_GOT_LO12_NC, R_AARCH64_LD64_GOTPAGE_LO15, R_AARCH64_LDST8_ABS_LO12_NC, R_AARCH64_LDST16_ABS_LO12_NC,
+    R_AARCH64_LDST32_ABS_LO12_NC, R_AARCH64_LDST64_ABS_LO12_NC, R_AARCH64_LDST128_ABS_LO12_NC, R_AARCH64_MOVW_PREL_G0,
+    R_AARCH64_MOVW_PREL_G0_NC, R_AARCH64_MOVW_PREL_G1, R_AARCH64_MOVW_PREL_G1_NC, R_AARCH64_MOVW_PREL_G2,
+    R_AARCH64_MOVW_PREL_G2_NC, R_AARCH64_MOVW_PREL_G3, R_AARCH64_MOVW_SABS_G0, R_AARCH64_MOVW_SABS_G1,
+    R_AARCH64_MOVW_SABS_G2, R_AARCH64_MOVW_UABS_G0, R_AARCH64_MOVW_UABS_G0_NC, R_AARCH64_MOVW_UABS_G1,
+    R_AARCH64_MOVW_UABS_G1_NC, R_AARCH64_MOVW_UABS_G2, R_AARCH64_MOVW_UABS_G2_NC, R_AARCH64_MOVW_UABS_G3,
+    R_AARCH64_NONE, R_AARCH64_PLT32, R_AARCH64_PREL16, R_AARCH64_PREL32, R_AARCH64_PREL64, R_AARCH64_TLSDESC_ADD_LO12,
+    R_AARCH64_TLSDESC_ADR_PAGE21, R_AARCH64_TLSDESC_CALL, R_AARCH64_TLSDESC_LD64_LO12,
+    R_AARCH64_TLSIE_ADR_GOTTPREL_PAGE21, R_AARCH64_TLSIE_LD_GOTTPREL_PREL19, R_AARCH64_TLSIE_LD64_GOTTPREL_LO12_NC,
+    R_AARCH64_TLSIE_MOVW_GOTTPREL_G0_NC, R_AARCH64_TLSIE_MOVW_GOTTPREL_G1, R_AARCH64_TLSLE_ADD_TPREL_HI12,
+    R_AARCH64_TLSLE_ADD_TPREL_LO12, R_AARCH64_TLSLE_ADD_TPREL_LO12_NC, R_AARCH64_TLSLE_LDST8_TPREL_LO12,
+    R_AARCH64_TLSLE_LDST64_TPREL_LO12_NC, R_AARCH64_TLSLE_LDST128_TPREL_LO12, R_AARCH64_TLSLE_LDST128_TPREL_LO12_NC,
+    R_AARCH64_TLSLE_MOVW_TPREL_G0, R_AARCH64_TLSLE_MOVW_TPREL_G0_NC, R_AARCH64_TLSLE_MOVW_TPREL_G1,
     R_AARCH64_TLSLE_MOVW_TPREL_G1_NC, R_AARCH64_TLSLE_MOVW_TPREL_G2, R_AARCH64_TSTBR14,
 };
 use bald_output_apply_util::read32;
@@ -69,17 +64,9 @@ pub fn short_branch(
             "test-branch out of ±32KB range"
         }));
     }
-    let mask = if conditional {
-        0x00ff_ffe0
-    } else {
-        0x0007_ffe0
-    };
+    let mask = if conditional { 0x00ff_ffe0 } else { 0x0007_ffe0 };
     let instruction = read32(dst, off);
-    write32(
-        dst,
-        off,
-        (instruction & !mask) | ((displacement as u32) << 3 & mask),
-    );
+    write32(dst, off, (instruction & !mask) | ((displacement as u32) << 3 & mask));
     Ok(())
 }
 
@@ -98,14 +85,7 @@ fn signed_movw(insn: u32, v: i64, shift: u32, negative: bool) -> u32 {
 /// `off`. A checked form (`bits`) refuses a value outside ±2^`bits` and is
 /// signed (`signed_movw`; 64 checks nothing). GNU unchecked forms copy bits;
 /// LLVM selects MOVN using bit 16 of the shifted value, even for _NC forms.
-fn movw(
-    dst: &mut [u8],
-    off: usize,
-    v: i64,
-    shift: u32,
-    bits: Option<u32>,
-    lld: bool,
-) -> Option<()> {
+fn movw(dst: &mut [u8], off: usize, v: i64, shift: u32, bits: Option<u32>, lld: bool) -> Option<()> {
     let insn = read32(dst, off);
     let insn = match bits {
         Some(bits) if bits < 64 && !(-(1i64 << bits)..(1i64 << bits)).contains(&v) => return None,
@@ -138,11 +118,7 @@ fn load_slot(dst: &mut [u8], off: usize, slot: u64, err: &dyn Fn(&str) -> Error)
 /// A B/BL to an undefined weak symbol that no PLT entry stands in for
 /// becomes a NOP, as in GNU ld (AAELF64 lets the linker treat it as one, or
 /// as a branch to the next instruction, which is what lld writes).
-pub fn unresolved_weak_branch(
-    dst: &mut [u8],
-    off: usize,
-    err: &dyn Fn(&str) -> Error,
-) -> Result<()> {
+pub fn unresolved_weak_branch(dst: &mut [u8], off: usize, err: &dyn Fn(&str) -> Error) -> Result<()> {
     if off.checked_add(4).is_none_or(|end| end > dst.len()) {
         return Err(err("has out-of-bounds offset"));
     }
@@ -169,11 +145,7 @@ pub struct ApplyInput {
 
 /// Apply GNU's signed PREL range policy for callers without a driver mode.
 #[inline(always)]
-pub fn apply<const BE: bool>(
-    dst: &mut [u8],
-    input: ApplyInput,
-    err: &dyn Fn(&str) -> Error,
-) -> Result<()> {
+pub fn apply<const BE: bool>(dst: &mut [u8], input: ApplyInput, err: &dyn Fn(&str) -> Error) -> Result<()> {
     apply_with_mode::<BE>(dst, input, false, err)
 }
 
@@ -217,20 +189,14 @@ pub fn apply_with_mode<const BE: bool>(
         ) || (got_slot.is_some()
             && matches!(
                 rtype,
-                R_AARCH64_TLSDESC_ADR_PAGE21
-                    | R_AARCH64_TLSDESC_LD64_LO12
-                    | R_AARCH64_TLSDESC_ADD_LO12
+                R_AARCH64_TLSDESC_ADR_PAGE21 | R_AARCH64_TLSDESC_LD64_LO12 | R_AARCH64_TLSDESC_ADD_LO12
             )))
     {
         return Err(err("TLS symbol plus addend cannot be placed into the GOT"));
     }
     let sa = s.wrapping_add(a);
     let pg = |x: i64| x & !0xfff; // page base
-    let slot_or = |missing: &str| {
-        got_slot
-            .map(|slot| slot.wrapping_add_signed(a))
-            .ok_or_else(|| err(missing))
-    };
+    let slot_or = |missing: &str| got_slot.map(|slot| slot.wrapping_add_signed(a)).ok_or_else(|| err(missing));
 
     match rtype {
         R_AARCH64_ABS64 => put64::<BE>(&mut dst[off..], sa as u64),
@@ -346,13 +312,8 @@ pub fn apply_with_mode<const BE: bool>(
         }
         R_AARCH64_TLSIE_MOVW_GOTTPREL_G1 | R_AARCH64_TLSIE_MOVW_GOTTPREL_G0_NC => {
             let v = slot_or("has no GOT slot")?.wrapping_sub(got_addr) as i64;
-            let (shift, bits) = if rtype == R_AARCH64_TLSIE_MOVW_GOTTPREL_G1 {
-                (16, Some(32))
-            } else {
-                (0, None)
-            };
-            movw(dst, off, v, shift, bits, false)
-                .ok_or_else(|| err("GOT offset out of range for MOVW"))?;
+            let (shift, bits) = if rtype == R_AARCH64_TLSIE_MOVW_GOTTPREL_G1 { (16, Some(32)) } else { (0, None) };
+            movw(dst, off, v, shift, bits, false).ok_or_else(|| err("GOT offset out of range for MOVW"))?;
         }
         // TLS local-exec: TPREL(x) = x - TP is a link-time constant patched
         // into ADD immediates. HI12 carries bits 23:12, LO12(_NC) bits 11:0.
@@ -450,9 +411,7 @@ pub fn apply_with_mode<const BE: bool>(
                     write32(dst, off, 0xf280_0000 | (((v & 0xffff) as u32) << 5));
                 }
                 (true, None) => {
-                    return Err(bald_error::internal(
-                        err("internal error: kept TLSDESC without slot").to_string(),
-                    ));
+                    return Err(bald_error::internal(err("internal error: kept TLSDESC without slot").to_string()));
                 }
             }
         }
@@ -499,9 +458,7 @@ pub fn apply_with_mode<const BE: bool>(
             };
             let alignment = 1i64 << scale;
             if sa & (alignment - 1) != 0 {
-                return Err(err(&format!(
-                    "load/store address is not {alignment}-byte aligned"
-                )));
+                return Err(err(&format!("load/store address is not {alignment}-byte aligned")));
             }
             patch_at(dst, off, 10, 12, ((sa & 0xfff) >> scale) as u32);
         }
@@ -545,8 +502,7 @@ pub fn apply_with_mode<const BE: bool>(
         // Signed MOVW slices, of S + A or of S + A - P: a checked form (and
         // PREL_G3, whose top slice cannot overflow) writes MOVZ or MOVN by
         // the sign, a _NC form a MOVK's bits.
-        R_AARCH64_MOVW_SABS_G0..=R_AARCH64_MOVW_SABS_G2
-        | R_AARCH64_MOVW_PREL_G0..=R_AARCH64_MOVW_PREL_G3 => {
+        R_AARCH64_MOVW_SABS_G0..=R_AARCH64_MOVW_SABS_G2 | R_AARCH64_MOVW_PREL_G0..=R_AARCH64_MOVW_PREL_G3 => {
             let (v, (shift, bits)) = match rtype {
                 R_AARCH64_MOVW_SABS_G0 => (sa, (0, Some(16))),
                 R_AARCH64_MOVW_SABS_G1 => (sa, (16, Some(32))),
@@ -559,13 +515,10 @@ pub fn apply_with_mode<const BE: bool>(
                 R_AARCH64_MOVW_PREL_G2_NC => (sa.wrapping_sub(p), (32, None)),
                 _ => (sa.wrapping_sub(p), (48, if lld { None } else { Some(64) })),
             };
-            movw(dst, off, v, shift, bits, lld && shift != 48)
-                .ok_or_else(|| err("out of range for MOVW"))?;
+            movw(dst, off, v, shift, bits, lld && shift != 48).ok_or_else(|| err("out of range for MOVW"))?;
         }
         other => {
-            return Err(bald_error::unsupported(format!(
-                "unsupported aarch64 relocation R_AARCH64_<{other}>"
-            )));
+            return Err(bald_error::unsupported(format!("unsupported aarch64 relocation R_AARCH64_<{other}>")));
         }
     }
     Ok(())

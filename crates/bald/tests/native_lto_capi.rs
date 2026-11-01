@@ -12,23 +12,10 @@ fn success(command: &mut Command) -> String {
 }
 
 fn exported_code(image: &Path, name: &str, bin: &Path, size: usize) -> Vec<u8> {
-    let text = success(
-        Command::new(bin.join("llvm-readobj"))
-            .arg("--coff-exports")
-            .arg(image),
-    );
-    let block = text
-        .split("Export {")
-        .find(|block| {
-            block
-                .lines()
-                .any(|line| line.trim() == format!("Name: {name}"))
-        })
-        .unwrap();
-    let rva = block
-        .lines()
-        .find_map(|line| line.trim().strip_prefix("RVA: 0x"))
-        .unwrap();
+    let text = success(Command::new(bin.join("llvm-readobj")).arg("--coff-exports").arg(image));
+    let block =
+        text.split("Export {").find(|block| block.lines().any(|line| line.trim() == format!("Name: {name}"))).unwrap();
+    let rva = block.lines().find_map(|line| line.trim().strip_prefix("RVA: 0x")).unwrap();
     read_at_rva(image, u64::from_str_radix(rva, 16).unwrap(), size).to_vec()
 }
 
@@ -53,11 +40,7 @@ fn capi_optimizes_full_and_thin_lto_but_cannot_express_native_comdat_winners() {
     let compile = |name: &str, source: &str, mode: &str| {
         let input = path(&format!("{name}.ll"));
         let object = path(&format!("{name}.o"));
-        std::fs::write(
-            &input,
-            format!("target triple = \"x86_64-pc-windows-msvc\"\n{source}\n"),
-        )
-        .unwrap();
+        std::fs::write(&input, format!("target triple = \"x86_64-pc-windows-msvc\"\n{source}\n")).unwrap();
         success(
             Command::new(bin.join("clang"))
                 .args(["--target=x86_64-pc-windows-msvc", "-O2", mode, "-c"])
@@ -70,13 +53,7 @@ fn capi_optimizes_full_and_thin_lto_but_cannot_express_native_comdat_winners() {
     let link = |objects: &[std::path::PathBuf], output: &Path| {
         let mut command = Command::new(bald);
         command
-            .args([
-                "--no-fork",
-                "/dll",
-                "/noentry",
-                "/nodefaultlib",
-                "/export:answer",
-            ])
+            .args(["--no-fork", "/dll", "/noentry", "/nodefaultlib", "/export:answer"])
             .args(objects)
             .arg("-o")
             .arg(output);
@@ -88,15 +65,7 @@ fn capi_optimizes_full_and_thin_lto_but_cannot_express_native_comdat_winners() {
         let inputs: Vec<_> = bytes.iter().map(|b| NativeInput::new(b)).collect();
         let refs: Vec<_> = inputs.iter().collect();
         let generated = session
-            .native_link(
-                &refs,
-                CompileOptions {
-                    threads: 2,
-                    cache_dir: None,
-                    backend: &[],
-                    tuning: None,
-                },
-            )
+            .native_link(&refs, CompileOptions { threads: 2, cache_dir: None, backend: &[], tuning: None })
             .compile_liblto(preserve)
             .unwrap();
         generated
@@ -110,11 +79,7 @@ fn capi_optimizes_full_and_thin_lto_but_cannot_express_native_comdat_winners() {
             .collect::<Vec<_>>()
     };
     for mode in ["-flto=full", "-flto=thin"] {
-        let increment = compile(
-            "increment",
-            "define i32 @increment(i32 %x) { %r = add i32 %x, 1\nret i32 %r }",
-            mode,
-        );
+        let increment = compile("increment", "define i32 @increment(i32 %x) { %r = add i32 %x, 1\nret i32 %r }", mode);
         let answer = compile(
             "answer",
             "declare i32 @increment(i32)\ndefine i32 @answer() { %r = call i32 @increment(i32 41)\nret i32 %r }",
@@ -125,11 +90,7 @@ fn capi_optimizes_full_and_thin_lto_but_cannot_express_native_comdat_winners() {
         let generated = capi(&[increment.clone(), answer], &[b"answer"]);
         let image = path("basic.dll");
         success(&mut link(&generated, &image));
-        assert_eq!(
-            exported_code(&image, "answer", &bin, 6),
-            [0xb8, 42, 0, 0, 0, 0xc3],
-            "{mode}"
-        );
+        assert_eq!(exported_code(&image, "answer", &bin, 6), [0xb8, 42, 0, 0, 0, 0xc3], "{mode}");
 
         let group = compile(
             "group",
@@ -141,9 +102,7 @@ fn capi_optimizes_full_and_thin_lto_but_cannot_express_native_comdat_winners() {
             "declare i32 @group()\ndefine i32 @answer() { %r = call i32 @group()\nret i32 %r }",
             mode,
         );
-        let nops = std::iter::repeat_n("nop", 128)
-            .collect::<Vec<_>>()
-            .join("; ");
+        let nops = std::iter::repeat_n("nop", 128).collect::<Vec<_>>().join("; ");
         let native = compile(
             "native",
             &format!(
@@ -161,11 +120,7 @@ fn capi_optimizes_full_and_thin_lto_but_cannot_express_native_comdat_winners() {
         // This is evidence against using this C API as an unconditional PE
         // fallback, rather than an expected behavior for Bald's LTO driver.
         assert_eq!(exported_code(&image, "group", &bin, 1), [0x90], "{mode}");
-        assert_eq!(
-            exported_code(&image, "answer", &bin, 6),
-            [0xb8, 43, 0, 0, 0, 0xc3],
-            "{mode}"
-        );
+        assert_eq!(exported_code(&image, "answer", &bin, 6), [0xb8, 43, 0, 0, 0, 0xc3], "{mode}");
         let image = path("helper.dll");
         let mut objects = vec![native];
         objects.extend(ir);

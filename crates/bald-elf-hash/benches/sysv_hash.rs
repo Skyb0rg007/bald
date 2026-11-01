@@ -6,17 +6,10 @@ fn main() {
     let args: Vec<_> = std::env::args().filter(|arg| arg != "--bench").collect();
     let length: usize = args.get(1).map(|s| s.parse().unwrap()).unwrap_or(24);
     let iterations: usize = args.get(2).map(|s| s.parse().unwrap()).unwrap_or(1000);
-    let names: Vec<Vec<u8>> = (0..4096)
-        .map(|i| {
-            (0..length)
-                .map(|j| ((i * 73 + j * 19) % 255 + 1) as u8)
-                .collect()
-        })
-        .collect();
-    let fingerprint = names.iter().fold(0u64, |h, name| {
-        h.wrapping_mul(0x100000001b3)
-            .wrapping_add(u64::from(elf_hash(name)))
-    });
+    let names: Vec<Vec<u8>> =
+        (0..4096).map(|i| (0..length).map(|j| ((i * 73 + j * 19) % 255 + 1) as u8).collect()).collect();
+    let fingerprint =
+        names.iter().fold(0u64, |h, name| h.wrapping_mul(0x100000001b3).wrapping_add(u64::from(elf_hash(name))));
     for name in &names {
         black_box(elf_hash(black_box(name)));
     }

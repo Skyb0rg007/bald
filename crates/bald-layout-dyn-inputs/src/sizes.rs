@@ -20,10 +20,7 @@ pub fn settle(
     }
     let mut changed = false;
     for (&global, metadata) in &selection.effective_dynamic {
-        if metadata.source.dso().is_none()
-            && imports.0.contains_key(&global)
-            && imports.0[&global].size()
-        {
+        if metadata.source.dso().is_none() && imports.0.contains_key(&global) && imports.0[&global].size() {
             flags[global.index()] |= GF_STATIC_SIZE;
             changed = true;
         }
@@ -31,16 +28,12 @@ pub fn settle(
     if !changed {
         return Ok(());
     }
-    imports
-        .1
-        .retain(|g| flags[g.index()] & GF_STATIC_SIZE == 0 || !imports.0[g].size_only());
+    imports.1.retain(|g| flags[g.index()] & GF_STATIC_SIZE == 0 || !imports.0[g].size_only());
     for (file, sites) in sites.iter_mut().enumerate() {
         let object = files[file];
         let mut kept = Vec::with_capacity(sites.len());
         for &site in sites.iter() {
-            let relocation = object
-                .relas_for(site.section().index())?
-                .at(site.relocation().index());
+            let relocation = object.relas_for(site.section().index())?.at(site.relocation().index());
             let global = (relocation.sym() as usize)
                 .checked_sub(object.first_global)
                 .and_then(|i| resolution.file_globals[file].get(i));
@@ -70,16 +63,12 @@ pub fn local_definitions(
         let mut kept = 0;
         for i in 0..sites.len() {
             let site = sites[i];
-            let relocation = object
-                .relas_for(site.section().index())?
-                .at(site.relocation().index());
+            let relocation = object.relas_for(site.section().index())?.at(site.relocation().index());
             let local_size = bald_reloc::size_site(arch, relocation.rtype())
                 && (relocation.sym() as usize)
                     .checked_sub(object.first_global)
                     .and_then(|i| resolution.file_globals[file].get(i))
-                    .is_some_and(|global| {
-                        flags[global.index()] & bald_reloc_scan::GF_BASE_REL != 0
-                    });
+                    .is_some_and(|global| flags[global.index()] & bald_reloc_scan::GF_BASE_REL != 0);
             if !local_size {
                 sites[kept] = site;
                 kept += 1;

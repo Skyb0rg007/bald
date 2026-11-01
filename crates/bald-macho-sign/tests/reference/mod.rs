@@ -2,8 +2,8 @@
 use anyhow::{Context, Result, bail};
 use bald_macho_sign::{n_code_slots, signature_size};
 use bald_macho_types::{
-    CODEDIRECTORY_VERSION, CS_ADHOC, CS_EXECSEG_MAIN_BINARY, CS_HASHTYPE_SHA256, CS_LINKER_SIGNED,
-    CS_PAGE_SIZE_LOG2, CSMAGIC_CODEDIRECTORY, CSMAGIC_EMBEDDED_SIGNATURE, CSSLOT_CODEDIRECTORY,
+    CODEDIRECTORY_VERSION, CS_ADHOC, CS_EXECSEG_MAIN_BINARY, CS_HASHTYPE_SHA256, CS_LINKER_SIGNED, CS_PAGE_SIZE_LOG2,
+    CSMAGIC_CODEDIRECTORY, CSMAGIC_EMBEDDED_SIGNATURE, CSSLOT_CODEDIRECTORY,
 };
 const CD_HEADER: usize = 88;
 const SUPERBLOB_HEADER: usize = 12;
@@ -18,10 +18,8 @@ pub fn build_with_hashes(
     main_binary: bool,
     hashes: &[[u8; 32]],
 ) -> Result<Vec<u8>> {
-    let code_limit_u32 =
-        u32::try_from(code_limit).context("Mach-O CodeDirectory code limit exceeds 4 GiB")?;
-    let code_limit =
-        usize::try_from(code_limit).context("Mach-O CodeDirectory code limit exceeds usize")?;
+    let code_limit_u32 = u32::try_from(code_limit).context("Mach-O CodeDirectory code limit exceeds 4 GiB")?;
+    let code_limit = usize::try_from(code_limit).context("Mach-O CodeDirectory code limit exceeds usize")?;
     if code_limit > file_len {
         bail!("Mach-O CodeDirectory code limit {code_limit} exceeds the {file_len}-byte image");
     }
@@ -39,11 +37,7 @@ pub fn build_with_hashes(
     let cd_len_u32 = u32::try_from(cd_len).context("Mach-O CodeDirectory exceeds u32")?;
     let n_slots_u32 = u32::try_from(n_slots).context("Mach-O code-slot count exceeds u32")?;
     let flags = CS_ADHOC | CS_LINKER_SIGNED;
-    let exec_flags = if main_binary {
-        CS_EXECSEG_MAIN_BINARY
-    } else {
-        0
-    };
+    let exec_flags = if main_binary { CS_EXECSEG_MAIN_BINARY } else { 0 };
 
     cd.extend_from_slice(&CSMAGIC_CODEDIRECTORY.to_be_bytes());
     cd.extend_from_slice(&cd_len_u32.to_be_bytes());
@@ -70,10 +64,7 @@ pub fn build_with_hashes(
     cd.extend_from_slice(ident.as_bytes());
     cd.push(0);
     if hashes.len() != n_slots {
-        bail!(
-            "Mach-O CodeDirectory has {n_slots} code slots, but {} page hashes",
-            hashes.len()
-        );
+        bail!("Mach-O CodeDirectory has {n_slots} code slots, but {} page hashes", hashes.len());
     }
     for h in hashes {
         cd.extend_from_slice(h);
@@ -83,17 +74,11 @@ pub fn build_with_hashes(
     // --- SuperBlob wrapping the CodeDirectory. ---
     let mut sb = Vec::with_capacity(total);
     sb.extend_from_slice(&CSMAGIC_EMBEDDED_SIGNATURE.to_be_bytes());
-    sb.extend_from_slice(
-        &u32::try_from(total)
-            .context("Mach-O embedded signature exceeds u32")?
-            .to_be_bytes(),
-    );
+    sb.extend_from_slice(&u32::try_from(total).context("Mach-O embedded signature exceeds u32")?.to_be_bytes());
     sb.extend_from_slice(&1u32.to_be_bytes()); // one blob
     sb.extend_from_slice(&CSSLOT_CODEDIRECTORY.to_be_bytes());
     sb.extend_from_slice(
-        &u32::try_from(SUPERBLOB_HEADER + BLOB_INDEX)
-            .expect("fixed SuperBlob headers fit u32")
-            .to_be_bytes(),
+        &u32::try_from(SUPERBLOB_HEADER + BLOB_INDEX).expect("fixed SuperBlob headers fit u32").to_be_bytes(),
     );
     sb.extend_from_slice(&cd);
     debug_assert_eq!(sb.len(), total);

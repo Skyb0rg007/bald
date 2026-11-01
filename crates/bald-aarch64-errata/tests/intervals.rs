@@ -36,9 +36,7 @@ fn complete_windows_cannot_cross_code_data_boundaries() {
             scan_843419(&bytes, address, 0, end, |_, _| panic!("short window {end}"));
         }
         for boundary in 4..12 {
-            scan_843419(&bytes, address, boundary, 16, |_, _| {
-                panic!("borrowed a data word")
-            });
+            scan_843419(&bytes, address, boundary, 16, |_, _| panic!("borrowed a data word"));
         }
     }
 }

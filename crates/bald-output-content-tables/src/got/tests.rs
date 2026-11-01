@@ -3,10 +3,7 @@ use bald_got_types::{GotEntry, GotTarget};
 use bald_input_types::GlobalId;
 
 fn entry(global: u32, offset: u64) -> (GotEntry, u64) {
-    (
-        GotEntry::Addr(GotTarget::global(GlobalId::from_u32(global))),
-        offset,
-    )
+    (GotEntry::Addr(GotTarget::global(GlobalId::from_u32(global))), offset)
 }
 
 #[test]
@@ -23,18 +20,11 @@ fn fixed_words_preserve_prefix_and_full_tagged_pointer_bits() {
 
 #[test]
 fn rare_kinds_gaps_and_overlaps_retain_generic_writer() {
-    for entries in [
-        vec![entry(0, 0), (GotEntry::TlsLdIndex, 8)],
-        vec![entry(0, 0), entry(1, 16)],
-        vec![entry(0, 0), entry(1, 0)],
-    ] {
+    for entries in
+        [vec![entry(0, 0), (GotEntry::TlsLdIndex, 8)], vec![entry(0, 0), entry(1, 16)], vec![entry(0, 0), entry(1, 0)]]
+    {
         let mut output = [0xa5; 24];
-        assert!(
-            !write_globals(&mut output, &entries, |_| panic!(
-                "fallback must not resolve"
-            ))
-            .unwrap()
-        );
+        assert!(!write_globals(&mut output, &entries, |_| panic!("fallback must not resolve")).unwrap());
         assert_eq!(output, [0xa5; 24]);
     }
 }

@@ -29,8 +29,7 @@ pub const PRODUCTION: RoutingPolicy = RoutingPolicy {
 impl RoutingPolicy {
     #[inline]
     pub fn worker_limit(self, workload: Workload) -> Option<usize> {
-        self.heavy_ltrans(workload)
-            .then_some(self.maximum_heavy_workers)
+        self.heavy_ltrans(workload).then_some(self.maximum_heavy_workers)
     }
 
     #[inline]
@@ -45,8 +44,7 @@ impl RoutingPolicy {
 
     #[inline]
     pub fn heavy_ltrans(self, workload: Workload) -> bool {
-        workload.cpus > self.maximum_heavy_workers
-            && self.heavy_volume(workload.claimed_units, workload.claimed_bytes)
+        workload.cpus > self.maximum_heavy_workers && self.heavy_volume(workload.claimed_units, workload.claimed_bytes)
     }
 
     #[inline]
@@ -65,24 +63,13 @@ mod tests {
     use super::*;
 
     fn workload(cpus: usize, claimed_units: usize, claimed_bytes: usize) -> Workload {
-        Workload {
-            cpus,
-            claimed_units,
-            claimed_bytes,
-        }
+        Workload { cpus, claimed_units, claimed_bytes }
     }
 
     #[test]
     fn heavy_worker_limit_has_three_independent_edges() {
-        assert_eq!(
-            PRODUCTION.worker_limit(workload(49, 128, 128 << 20)),
-            Some(48)
-        );
-        for shape in [
-            workload(48, 128, 128 << 20),
-            workload(49, 127, 128 << 20),
-            workload(49, 128, (128 << 20) - 1),
-        ] {
+        assert_eq!(PRODUCTION.worker_limit(workload(49, 128, 128 << 20)), Some(48));
+        for shape in [workload(48, 128, 128 << 20), workload(49, 127, 128 << 20), workload(49, 128, (128 << 20) - 1)] {
             assert_eq!(PRODUCTION.worker_limit(shape), None);
         }
     }

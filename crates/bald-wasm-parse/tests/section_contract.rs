@@ -14,11 +14,7 @@ fn object(sections: &[(u8, &[u8])]) -> Vec<u8> {
 }
 fn reversed(first: u8, second: u8) {
     let body = |id| {
-        if id == 5 {
-            &b"\x01\x00\x00"[..]
-        } else {
-            &b"\x00"[..]
-        }
+        if id == 5 { &b"\x01\x00\x00"[..] } else { &b"\x00"[..] }
     };
     let bytes = object(&[(first, body(first)), (second, body(second))]);
     assert!(parse("bad.o".into(), &bytes).is_err());
@@ -68,14 +64,7 @@ fn data_before_code() {
 fn proposal_section_order_and_interleaved_custom_sections_are_valid() {
     let mut sections = Vec::new();
     for id in [1, 2, 3, 4, 5, 13, 6, 7, 9, 12, 10, 11] {
-        sections.push((
-            id,
-            if id == 5 {
-                &b"\x01\x00\x00"[..]
-            } else {
-                &b"\x00"[..]
-            },
-        ));
+        sections.push((id, if id == 5 { &b"\x01\x00\x00"[..] } else { &b"\x00"[..] }));
         sections.push((0, &[1, b'x'][..]));
     }
     assert!(parse("valid.o".into(), &object(&sections)).is_ok());
@@ -88,12 +77,7 @@ fn exported(index: u8, duplicate: bool) -> Vec<u8> {
         name(&mut exports, "foo");
         exports.extend_from_slice(&[0, 0]);
     }
-    object(&[
-        (1, &[1, 0x60, 0, 0]),
-        (3, &[1, 0]),
-        (7, &exports),
-        (10, &[1, 2, 0, 0x0b]),
-    ])
+    object(&[(1, &[1, 0x60, 0, 0]), (3, &[1, 0]), (7, &exports), (10, &[1, 2, 0, 0x0b])])
 }
 #[test]
 fn export_function_index_is_in_bounds() {
@@ -137,11 +121,7 @@ fn producer_fields_and_names_follow_the_object_contract() {
     ] {
         assert!(parse("bad.o".into(), &producer_object(&fields)).is_err());
     }
-    let fields = [
-        ("language", &["C", "Rust"][..]),
-        ("processed-by", &["C"][..]),
-        ("sdk", &["SDK"][..]),
-    ];
+    let fields = [("language", &["C", "Rust"][..]), ("processed-by", &["C"][..]), ("sdk", &["SDK"][..])];
     let bytes = producer_object(&fields);
     let parsed = parse("valid.o".into(), &bytes).unwrap();
     assert_eq!(parsed.producers.len(), 4);

@@ -30,9 +30,7 @@ fn order(image: &Path) -> Vec<String> {
 
 /// `a` and `b` each restricted to the types both have.
 fn common(a: &[String], b: &[String]) -> (Vec<String>, Vec<String>) {
-    let keep = |x: &[String], y: &[String]| -> Vec<String> {
-        x.iter().filter(|t| y.contains(t)).cloned().collect()
-    };
+    let keep = |x: &[String], y: &[String]| -> Vec<String> { x.iter().filter(|t| y.contains(t)).cloned().collect() };
     (keep(a, b), keep(b, a))
 }
 
@@ -48,19 +46,9 @@ fn tool_dir(t: &TestDir, name: &str, program: &Path) -> String {
 }
 
 fn gcc(gcc: &str, tools: &str, fuse: &str, args: &[&str], out: &Path) {
-    let output = Command::new(gcc)
-        .env("BALD_CACHE", "off")
-        .args([tools, fuse])
-        .args(args)
-        .arg("-o")
-        .arg(out)
-        .output()
-        .unwrap();
-    assert!(
-        output.status.success(),
-        "{tools} {fuse} {args:?}: {}",
-        String::from_utf8_lossy(&output.stderr)
-    );
+    let output =
+        Command::new(gcc).env("BALD_CACHE", "off").args([tools, fuse]).args(args).arg("-o").arg(out).output().unwrap();
+    assert!(output.status.success(), "{tools} {fuse} {args:?}: {}", String::from_utf8_lossy(&output.stderr));
 }
 
 #[test]
@@ -80,19 +68,12 @@ fn program_headers_follow_the_reference_order() {
     )
     .unwrap();
     let library = t.path("lib.c");
-    std::fs::write(
-        &library,
-        "__thread int lt = 1;\nint f(void) { return lt; }\n",
-    )
-    .unwrap();
+    std::fs::write(&library, "__thread int lt = 1;\nint f(void) { return lt; }\n").unwrap();
     let (program, library) = (program.to_str().unwrap(), library.to_str().unwrap());
     let gnu = which(gnu);
     let reference = [
         (tool_dir(&t, "gnu", &gnu), "-fuse-ld=bfd"),
-        (
-            tool_dir(&t, "lld", &reference_lld_path(Flavor::LdLld)),
-            "-fuse-ld=lld",
-        ),
+        (tool_dir(&t, "lld", &reference_lld_path(Flavor::LdLld)), "-fuse-ld=lld"),
     ];
     let ours = tool_dir(&t, "bald", &bald_executable());
     let configs: [&[&str]; 5] = [
@@ -117,17 +98,8 @@ fn program_headers_follow_the_reference_order() {
     let have = |tool: &str| Command::new(tool).arg("--version").output().is_ok();
     if have("riscv64-linux-gnu-gcc") && have("riscv64-linux-gnu-ld") {
         let riscv_gnu = tool_dir(&t, "riscv-gnu", &which("riscv64-linux-gnu-ld"));
-        let args = [
-            "-nostdlib",
-            "-shared",
-            "-fPIC",
-            "-ftls-model=initial-exec",
-            library,
-        ];
-        for (tools, fuse) in [
-            (riscv_gnu.as_str(), "-fuse-ld=bfd"),
-            (reference[1].0.as_str(), "-fuse-ld=lld"),
-        ] {
+        let args = ["-nostdlib", "-shared", "-fPIC", "-ftls-model=initial-exec", library];
+        for (tools, fuse) in [(riscv_gnu.as_str(), "-fuse-ld=bfd"), (reference[1].0.as_str(), "-fuse-ld=lld")] {
             let (theirs, mine) = (t.path("theirs"), t.path("ours"));
             gcc("riscv64-linux-gnu-gcc", tools, fuse, &args, &theirs);
             gcc("riscv64-linux-gnu-gcc", &ours, fuse, &args, &mine);
@@ -146,8 +118,7 @@ fn segments(image: &Path) -> Vec<(String, Vec<String>)> {
         (f.len() > 2 && f[1].starts_with("0x")).then(|| f[0].to_owned())
     });
     let mapping = text.split("Segment Sections...").nth(1).unwrap_or("");
-    let sections = (mapping.lines().skip(1))
-        .map(|line| line.split_whitespace().skip(1).map(str::to_owned).collect());
+    let sections = (mapping.lines().skip(1)).map(|line| line.split_whitespace().skip(1).map(str::to_owned).collect());
     types.zip(sections).collect()
 }
 
@@ -210,19 +181,12 @@ fn program_header_and_note_headers_match_the_reference() {
     )
     .unwrap();
     let extra_object = t.path("notes.o");
-    let built = Command::new("gcc")
-        .args(["-fcf-protection=full", "-c"])
-        .arg(&extra)
-        .arg("-o")
-        .arg(&extra_object)
-        .status();
+    let built =
+        Command::new("gcc").args(["-fcf-protection=full", "-c"]).arg(&extra).arg("-o").arg(&extra_object).status();
     assert!(built.unwrap().success());
     let extra_object = extra_object.to_str().unwrap();
-    let gnu_extras: [&[&str]; 3] = [
-        &[],
-        &[extra_object, r#"-Wl,--package-metadata={"a":1}"#],
-        &[extra_object, "-Wl,--build-id=none"],
-    ];
+    let gnu_extras: [&[&str]; 3] =
+        [&[], &[extra_object, r#"-Wl,--package-metadata={"a":1}"#], &[extra_object, "-Wl,--build-id=none"]];
     // (driver, its GNU ld, flags giving it a GNU property note, native,
     // whether that ld's script places notes as 2.44's does)
     let mut targets = vec![(
@@ -253,15 +217,10 @@ fn program_header_and_note_headers_match_the_reference() {
         notes.map(|(_, sections)| sections.clone()).collect()
     };
     for (cc, gnu, property, native, script_notes) in &targets {
-        for (tools, fuse) in [
-            (gnu.as_str(), "-fuse-ld=bfd"),
-            (lld.as_str(), "-fuse-ld=lld"),
-        ] {
+        for (tools, fuse) in [(gnu.as_str(), "-fuse-ld=bfd"), (lld.as_str(), "-fuse-ld=lld")] {
             let gnu = fuse.ends_with("bfd");
             let extras = &gnu_extras[..if *native && gnu { 3 } else { 1 }];
-            let runs = configs
-                .iter()
-                .flat_map(|c| extras.iter().map(move |e| (*c, *e)));
+            let runs = configs.iter().flat_map(|c| extras.iter().map(move |e| (*c, *e)));
             for (config, extra) in runs {
                 // This riscv64 glibc has no rcrt1.o.
                 if cc.starts_with("riscv") && config[0] == "-static-pie" {

@@ -34,16 +34,7 @@ impl Patcher<'_, '_> {
         debug: bool,
         place: u64,
     ) -> Result<(Vec<u8>, Vec<Reloc>)> {
-        let Self {
-            objects,
-            resolution,
-            symbol_ids,
-            type_maps,
-            got,
-            values,
-            code_locations,
-            ..
-        } = *self;
+        let Self { objects, resolution, symbol_ids, type_maps, got, values, code_locations, .. } = *self;
         let resolve = |r| resolution.resolve(objects, r);
         let mut edits: Vec<(Reloc, usize)> = objects[oi]
             .relocs(chunk)
@@ -87,9 +78,7 @@ impl Patcher<'_, '_> {
             }
         }
         edits.sort_by_key(|(r, _)| r.offset);
-        let key = self
-            .replan
-            .map(|_| self.reuse_key(oi, chunk, debug, place, &edits));
+        let key = self.replan.map(|_| self.reuse_key(oi, chunk, debug, place, &edits));
         if let Some((session, key)) = self.replan.zip(key)
             && let Some(payload) = session.probe(key)
             && let Some(result) = reuse::decode(&payload)
@@ -104,11 +93,7 @@ impl Patcher<'_, '_> {
             bytes.extend_from_slice(&chunk.bytes[previous..rel.offset]);
             let old_offset = rel.offset;
             rel.offset = bytes.len();
-            let r = if rel.kind == 6 {
-                None
-            } else {
-                Some(resolve((oi, rel.index())))
-            };
+            let r = if rel.kind == 6 { None } else { Some(resolve((oi, rel.index()))) };
             if r.is_some_and(|target| !symbol_ids.contains_key(&target)) {
                 ensure!(debug, "live relocation targets a discarded symbol");
                 let start = bytes.len();
@@ -122,11 +107,9 @@ impl Patcher<'_, '_> {
                 9 => {
                     let target = r.unwrap();
                     let section = objects[target.0].symbols[target.1].index as usize;
-                    rel.addend += *self
-                        .section_offsets
-                        .get(&(target.0, section))
-                        .context("missing partial section offset")?
-                        as i64;
+                    rel.addend +=
+                        *self.section_offsets.get(&(target.0, section)).context("missing partial section offset")?
+                            as i64;
                     Some(u64::from(rel.addend as u32))
                 }
                 8 | 22 => {
@@ -137,29 +120,17 @@ impl Patcher<'_, '_> {
                         0
                     } else {
                         let code = (target.0, symbol.index as usize - object.imports.len());
-                        let location = code_locations
-                            .get(&code)
-                            .context("missing partial function location")?;
-                        self.code_starts
-                            .get(&code)
-                            .copied()
-                            .unwrap_or(0)
-                            .wrapping_add_signed(if rel.addend < 0 {
-                                rel.addend
-                            } else {
-                                location.address(rel.addend)? as i64
-                            })
+                        let location = code_locations.get(&code).context("missing partial function location")?;
+                        self.code_starts.get(&code).copied().unwrap_or(0).wrapping_add_signed(if rel.addend < 0 {
+                            rel.addend
+                        } else {
+                            location.address(rel.addend)? as i64
+                        })
                     };
-                    Some(if rel.kind == 8 {
-                        value & u64::from(u32::MAX)
-                    } else {
-                        value
-                    })
+                    Some(if rel.kind == 8 { value & u64::from(u32::MAX) } else { value })
                 }
                 1 | 2 | 12 | 18 | 19 | 24 => {
-                    let function = values
-                        .get(&r.unwrap())
-                        .context("missing function relocation value")?;
+                    let function = values.get(&r.unwrap()).context("missing function relocation value")?;
                     Some(
                         self.table_indices
                             .get(u64::from(*function))
@@ -172,11 +143,9 @@ impl Patcher<'_, '_> {
                         .or_else(|| values.get(&r.unwrap()))
                         .context("missing global relocation value")?,
                 )),
-                0 | 10 | 20 | 26 => Some(u64::from(
-                    *values
-                        .get(&r.unwrap())
-                        .context("missing index relocation value")?,
-                )),
+                0 | 10 | 20 | 26 => {
+                    Some(u64::from(*values.get(&r.unwrap()).context("missing index relocation value")?))
+                }
                 3 | 4 | 5 | 11 | 14 | 15 | 16 | 17 | 21 | 23 | 25 | 27 => {
                     Some(self.address(r.unwrap(), &rel, place + old_offset as u64)?)
                 }
@@ -193,9 +162,7 @@ impl Patcher<'_, '_> {
             if let Some(r) = r {
                 if matches!(rel.kind, 8 | 22) {
                     let object = &objects[r.0];
-                    if let Some(ci) = object.symbols[r.1]
-                        .index
-                        .checked_sub(object.imports.len() as u32)
+                    if let Some(ci) = object.symbols[r.1].index.checked_sub(object.imports.len() as u32)
                         && let Some(location) = code_locations.get(&(r.0, ci as usize))
                     {
                         // Keep the addend relative to the relocated function.
@@ -233,27 +200,17 @@ impl Patcher<'_, '_> {
         } else if symbol.absolute() {
             symbol.offset
         } else if matches!(rel.kind, 21 | 25) {
-            *self
-                .segment_offsets
-                .get(&segment)
-                .context("TLS relocation against a discarded segment")? as u64
+            *self.segment_offsets.get(&segment).context("TLS relocation against a discarded segment")? as u64
                 + symbol.offset
         } else {
-            *self
-                .segment_addresses
-                .get(&segment)
-                .context("memory relocation against a discarded segment")?
+            *self.segment_addresses.get(&segment).context("memory relocation against a discarded segment")?
                 + symbol.offset
         };
         let mut value = value.wrapping_add_signed(rel.addend);
         if matches!(rel.kind, 23 | 27) {
             value = value.wrapping_sub(place);
         }
-        Ok(if rel.width() <= 5 {
-            value & u64::from(u32::MAX)
-        } else {
-            value
-        })
+        Ok(if rel.width() <= 5 { value & u64::from(u32::MAX) } else { value })
     }
 }
 
@@ -263,11 +220,7 @@ mod tests;
 // Sorted references can only repeat the previous reference's start. Search the
 // immutable original edit prefix once; appended synthetic edits need no search.
 #[inline(never)]
-fn ordered_global_edits(
-    object: &Object<'_>,
-    global: usize,
-    edits: &mut Vec<(Reloc, usize)>,
-) -> Result<()> {
+fn ordered_global_edits(object: &Object<'_>, global: usize, edits: &mut Vec<(Reloc, usize)>) -> Result<()> {
     let original = edits.len();
     let mut cursor = 0;
     let mut previous = None;
@@ -282,11 +235,8 @@ fn ordered_global_edits(
         if cursor < original && edits[cursor].0.offset == reference.start {
             continue;
         }
-        let index = if reference.kind == 6 {
-            reference.index as usize
-        } else {
-            object.initializer_symbol(reference)?
-        };
+        let index =
+            if reference.kind == 6 { reference.index as usize } else { object.initializer_symbol(reference)? };
         edits.push((
             Reloc {
                 kind: match reference.kind {

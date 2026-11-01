@@ -3,9 +3,7 @@
 //! lld-link 23 and GNU ld, and which DLL export a consumer then binds.
 
 use bald_test_support_lld::{Flavor, reference_lld};
-use bald_test_support_pe::pe::{
-    P, assert_ok, bald_as_lld_link, has, read_at_rva, readobj, run, stderr, tools,
-};
+use bald_test_support_pe::pe::{P, assert_ok, bald_as_lld_link, has, read_at_rva, readobj, run, stderr, tools};
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::Command;
@@ -23,20 +21,10 @@ struct Arch {
     prefix: &'static str,
 }
 
-const X64: Arch = Arch {
-    tag: "x64",
-    triple: "x86_64-pc-windows-msvc",
-    machine: "/machine:x64",
-    emulation: "i386pep",
-    prefix: "",
-};
-const X86: Arch = Arch {
-    tag: "x86",
-    triple: "i686-pc-windows-msvc",
-    machine: "/machine:x86",
-    emulation: "i386pe",
-    prefix: "_",
-};
+const X64: Arch =
+    Arch { tag: "x64", triple: "x86_64-pc-windows-msvc", machine: "/machine:x64", emulation: "i386pep", prefix: "" };
+const X86: Arch =
+    Arch { tag: "x86", triple: "i686-pc-windows-msvc", machine: "/machine:x86", emulation: "i386pe", prefix: "_" };
 const ARM64: Arch = Arch {
     tag: "arm64",
     triple: "aarch64-pc-windows-msvc",
@@ -49,10 +37,7 @@ fn assemble(t: &P, arch: Arch, name: &str, source: &str) -> PathBuf {
     let path = t.path(&format!("{name}_{}.s", arch.tag));
     fs::write(&path, source).unwrap();
     let object = path.with_extension("obj");
-    run(Command::new("llvm-mc")
-        .args(["-triple", arch.triple, "-filetype=obj", "-o"])
-        .arg(&object)
-        .arg(&path));
+    run(Command::new("llvm-mc").args(["-triple", arch.triple, "-filetype=obj", "-o"]).arg(&object).arg(&path));
     object
 }
 
@@ -83,9 +68,7 @@ fn library_object(t: &P, arch: Arch, directives: &str) -> PathBuf {
     }
     source.push_str(&format!("  .data\n  .globl {p}var\n{p}var:\n  .long 42\n"));
     if !directives.is_empty() {
-        source.push_str(&format!(
-            "  .section .drectve,\"yni\"\n  .ascii \" {directives}\"\n"
-        ));
+        source.push_str(&format!("  .section .drectve,\"yni\"\n  .ascii \" {directives}\"\n"));
     }
     assemble(t, arch, "library", &source)
 }
@@ -144,18 +127,10 @@ fn implib(library: &Path) -> Vec<String> {
     let mut rows = Vec::new();
     for member in readobj(&[], library).split("File: ").skip(1) {
         let field = |key: &str| {
-            member
-                .lines()
-                .find_map(|line| line.trim().strip_prefix(key))
-                .unwrap_or_default()
-                .trim()
-                .to_owned()
+            member.lines().find_map(|line| line.trim().strip_prefix(key)).unwrap_or_default().trim().to_owned()
         };
         if field("Format:").starts_with("COFF-import-file") {
-            let symbols: Vec<&str> = member
-                .lines()
-                .filter_map(|line| line.trim().strip_prefix("Symbol: "))
-                .collect();
+            let symbols: Vec<&str> = member.lines().filter_map(|line| line.trim().strip_prefix("Symbol: ")).collect();
             rows.push(format!(
                 "{} {} `{}` {}",
                 field("Type:"),
@@ -168,12 +143,8 @@ fn implib(library: &Path) -> Vec<String> {
     // Weak aliases, in member order: llvm-nm lists each member's symbols.
     let nm = run(Command::new("llvm-nm").arg(library));
     for member in nm.split("\n\n") {
-        let weak = member
-            .lines()
-            .find_map(|line| line.strip_prefix("00000000 W "));
-        let target = member
-            .lines()
-            .find_map(|line| line.trim().strip_prefix("U "));
+        let weak = member.lines().find_map(|line| line.strip_prefix("00000000 W "));
+        let target = member.lines().find_map(|line| line.trim().strip_prefix("U "));
         if let (Some(weak), Some(target)) = (weak, target) {
             rows.push(format!("alias {weak} -> {target}"));
         }
@@ -218,15 +189,10 @@ fn consumer(t: &P, arch: Arch, name: &str, calls: &[&str], slots: &[&str]) -> Pa
 fn bindings(t: &P, arch: Arch, consumer: &Path, library: &Path, dll: &Path) -> Vec<String> {
     let exe = consumer.with_extension("exe");
     let mut link = bald_as_lld_link(t.dir.path());
-    link.args([
-        "/entry:start",
-        "/subsystem:console",
-        "/nodefaultlib",
-        arch.machine,
-    ])
-    .arg(format!("/out:{}", exe.display()))
-    .arg(consumer)
-    .arg(library);
+    link.args(["/entry:start", "/subsystem:console", "/nodefaultlib", arch.machine])
+        .arg(format!("/out:{}", exe.display()))
+        .arg(consumer)
+        .arg(library);
     if arch.tag == "x86" {
         link.arg("/safeseh:no");
     }
@@ -239,11 +205,7 @@ fn bindings(t: &P, arch: Arch, consumer: &Path, library: &Path, dll: &Path) -> V
             .filter_map(|row| row.split_once(" -> "))
             .find(|(export, _)| {
                 let (export_name, ordinal) = export.rsplit_once('@').unwrap();
-                if name.is_empty() {
-                    ordinal == number
-                } else {
-                    export_name == name
-                }
+                if name.is_empty() { ordinal == number } else { export_name == name }
             })
             .map_or("unbound", |(_, label)| label)
             .to_owned()
@@ -256,11 +218,7 @@ fn bindings(t: &P, arch: Arch, consumer: &Path, library: &Path, dll: &Path) -> V
         // `name (hint)`, or ` (ordinal)` alone.
         let (name, number) = symbol.rsplit_once(" (").unwrap();
         let number = number.trim_end_matches(')');
-        let key = if name.is_empty() {
-            format!("@{number}")
-        } else {
-            name.to_owned()
-        };
+        let key = if name.is_empty() { format!("@{number}") } else { name.to_owned() };
         rows.push(format!("{key} -> {}", bound(name, number)));
     }
     rows.sort();
@@ -271,10 +229,7 @@ fn bindings(t: &P, arch: Arch, consumer: &Path, library: &Path, dll: &Path) -> V
 fn has_export(table: &[String], name: &str, label: &str) -> bool {
     table.iter().any(|row| {
         row.split_once(" -> ").is_some_and(|(export, target)| {
-            export
-                .rsplit_once('@')
-                .is_some_and(|(export, _)| export == name)
-                && target == label
+            export.rsplit_once('@').is_some_and(|(export, _)| export == name) && target == label
         })
     })
 }
@@ -290,20 +245,12 @@ fn lld_link_dll(
     extra: &[&str],
     bald: bool,
 ) -> (PathBuf, PathBuf) {
-    let dir = t.path(&format!(
-        "{tag}_{}_{}",
-        arch.tag,
-        if bald { "bald" } else { "lld" }
-    ));
+    let dir = t.path(&format!("{tag}_{}_{}", arch.tag, if bald { "bald" } else { "lld" }));
     fs::create_dir_all(&dir).unwrap();
     let def = dir.join("t.def");
     fs::write(&def, definition).unwrap();
     let (dll, lib) = (dir.join("t.dll"), dir.join("t.lib"));
-    let mut link = if bald {
-        bald_as_lld_link(t.dir.path())
-    } else {
-        reference_lld(Flavor::LldLink)
-    };
+    let mut link = if bald { bald_as_lld_link(t.dir.path()) } else { reference_lld(Flavor::LldLink) };
     link.args(["/dll", "/noentry", "/nodefaultlib", arch.machine])
         .arg(format!("/out:{}", dll.display()))
         .arg(format!("/implib:{}", lib.display()))
@@ -342,8 +289,8 @@ fn lld_link_import_names_match_lld_link() {
                       corge == \"_corge\"\n";
     for arch in [X64, X86, ARM64] {
         let object = library_object(&t, arch, "");
-        let [(bald_dll, bald_lib), (lld_dll, lld_lib)] = [true, false]
-            .map(|bald| lld_link_dll(&t, arch, "names", &object, definition, &[], bald));
+        let [(bald_dll, bald_lib), (lld_dll, lld_lib)] =
+            [true, false].map(|bald| lld_link_dll(&t, arch, "names", &object, definition, &[], bald));
         let table = exports(&bald_dll, arch);
         assert_eq!(table, exports(&lld_dll, arch), "{}", arch.tag);
         // The table keeps each export's own name.
@@ -351,27 +298,12 @@ fn lld_link_import_names_match_lld_link() {
         let members = implib(&bald_lib);
         assert_eq!(members, implib(&lld_lib), "{}", arch.tag);
         let imp = |name: &str| format!("__imp_{}", c(arch, name));
-        assert!(
-            members.contains(&format!("alias {} -> {}", c(arch, "foo"), c(arch, "bar"))),
-            "{members:?}"
-        );
-        assert!(
-            members.contains(&format!("alias {} -> {}", imp("vd"), imp("var"))),
-            "{members:?}"
-        );
+        assert!(members.contains(&format!("alias {} -> {}", c(arch, "foo"), c(arch, "bar"))), "{members:?}");
+        assert!(members.contains(&format!("alias {} -> {}", imp("vd"), imp("var"))), "{members:?}");
         assert!(members.iter().any(|m| m.contains("`quxx`")), "{members:?}");
-        assert!(
-            !members.iter().any(|m| m.contains(&c(arch, "np"))),
-            "{members:?}"
-        );
+        assert!(!members.iter().any(|m| m.contains(&c(arch, "np"))), "{members:?}");
         // A consumer of `foo` binds `bar`, as lld-link's import library says.
-        let user = consumer(
-            &t,
-            arch,
-            "names_user",
-            &["foo", "bar", "qux", "nn", "quux"],
-            &["vd", "foo"],
-        );
+        let user = consumer(&t, arch, "names_user", &["foo", "bar", "qux", "nn", "quux"], &["vd", "foo"]);
         for library in [&bald_lib, &lld_lib] {
             let bound = bindings(&t, arch, &user, library, &bald_dll);
             assert_eq!(
@@ -401,47 +333,24 @@ fn lld_link_exportas_matches_lld_link() {
                       fw=kernel32.Sleep EXPORTAS Snooze\n  corge == ignored EXPORTAS \"c g\"\n  \
                       cc=corge EXPORTAS DATA\n";
     for arch in [X64, X86, ARM64] {
-        let object = library_object(
-            &t,
-            arch,
-            &format!("/EXPORT:{},EXPORTAS,qx", c(arch, "quux")),
-        );
+        let object = library_object(&t, arch, &format!("/EXPORT:{},EXPORTAS,qx", c(arch, "quux")));
         let extra = ["/export:dd=bar,@3,EXPORTAS,d3"];
-        let [(bald_dll, bald_lib), (lld_dll, lld_lib)] = [true, false]
-            .map(|bald| lld_link_dll(&t, arch, "exportas", &object, definition, &extra, bald));
+        let [(bald_dll, bald_lib), (lld_dll, lld_lib)] =
+            [true, false].map(|bald| lld_link_dll(&t, arch, "exportas", &object, definition, &extra, bald));
         let table = exports(&bald_dll, arch);
         assert_eq!(table, exports(&lld_dll, arch), "{}", arch.tag);
-        for (name, label) in [
-            ("bar", "foo"),
-            ("b5", "qux"),
-            ("q2", "qux"),
-            ("", "baz"),
-            ("Snooze", "kernel32.Sleep"),
-            ("DATA", "corge"),
-        ] {
+        for (name, label) in
+            [("bar", "foo"), ("b5", "qux"), ("q2", "qux"), ("", "baz"), ("Snooze", "kernel32.Sleep"), ("DATA", "corge")]
+        {
             assert!(has_export(&table, name, label), "{name}: {table:?}");
         }
         assert!(!has_export(&table, "bar", "bar"), "{table:?}");
         let members = implib(&bald_lib);
         assert_eq!(members, implib(&lld_lib), "{}", arch.tag);
-        let user = consumer(
-            &t,
-            arch,
-            "exportas_user",
-            &["foo", "baz", "nn", "quux", "dd", "corge"],
-            &["var"],
-        );
+        let user = consumer(&t, arch, "exportas_user", &["foo", "baz", "nn", "quux", "dd", "corge"], &["var"]);
         assert_eq!(
             bindings(&t, arch, &user, &bald_lib, &bald_dll),
-            [
-                "@9 -> baz",
-                "b5 -> qux",
-                "bar -> foo",
-                "c g -> corge",
-                "d3 -> bar",
-                "qx -> quux",
-                "v2 -> var"
-            ],
+            ["@9 -> baz", "b5 -> qux", "bar -> foo", "c g -> corge", "d3 -> bar", "qx -> quux", "v2 -> var"],
             "{}",
             arch.tag
         );
@@ -450,9 +359,7 @@ fn lld_link_exportas_matches_lld_link() {
 
 /// A consumer that takes each `__imp_` slot `library` offers.
 fn slot_consumer(t: &P, arch: Arch, name: &str, library: &Path) -> PathBuf {
-    let nm = run(Command::new("llvm-nm")
-        .args(["--defined-only", "--format=just-symbols"])
-        .arg(library));
+    let nm = run(Command::new("llvm-nm").args(["--defined-only", "--format=just-symbols"]).arg(library));
     let mut slots: Vec<&str> = nm.lines().filter(|s| s.starts_with("__imp_")).collect();
     slots.sort_unstable();
     slots.dedup();
@@ -491,13 +398,7 @@ fn lld_link_renames_of_decorated_symbols_bind_their_exports() {
         return;
     }
     let t = P::new();
-    type Case<'a> = (
-        Arch,
-        &'a str,
-        &'a str,
-        &'a [&'a str],
-        &'a [(&'a str, &'a str)],
-    );
+    type Case<'a> = (Arch, &'a str, &'a str, &'a [&'a str], &'a [(&'a str, &'a str)]);
     let cases: [Case; 2] = [
         (
             X86,
@@ -521,62 +422,20 @@ fn lld_link_renames_of_decorated_symbols_bind_their_exports() {
             ],
             // lld-link 23's member, then Bald's.
             &[
-                (
-                    "code name `_baz` __imp__baz _baz",
-                    "code undecorate `baz` __imp__baz@4 _baz@4",
-                ),
-                (
-                    "code name `_b3` __imp__b3 _b3",
-                    "code undecorate `b3` __imp_@b3@8 @b3@8",
-                ),
-                (
-                    "code name `_b5` __imp__b5 _b5",
-                    "code undecorate `b5` __imp_b5@@8 b5@@8",
-                ),
-                (
-                    "code name `_b8` __imp__b8 _b8",
-                    "code undecorate `b8` __imp_?b8@@YAXXZ ?b8@@YAXXZ",
-                ),
-                (
-                    "data name `_b12` __imp__b12",
-                    "data undecorate `b12` __imp__b12@4",
-                ),
-                (
-                    "code name `_b13` __imp__b13 _b13",
-                    "code undecorate `b13` __imp__b13@4 _b13@4",
-                ),
-                (
-                    "code noprefix `b20@4` __imp__b20@4 _b20@4",
-                    "code name `_b20@4` __imp__b20@4 _b20@4",
-                ),
-                (
-                    "code undecorate `b21` __imp_@b21@8@4 @b21@8@4",
-                    "code name `@b21@8` __imp_@b21@8 @b21@8",
-                ),
-                (
-                    "code name `__b22` __imp___b22 __b22",
-                    "code noprefix `_b22` __imp___b22 __b22",
-                ),
-                (
-                    "code name `__b23` __imp___b23 __b23",
-                    "code undecorate `_b23` __imp_@_b23@8 @_b23@8",
-                ),
-                (
-                    "code name `_d2` __imp__d2 _d2",
-                    "code undecorate `d2` __imp__d2@4 _d2@4",
-                ),
-                (
-                    "code noprefix `d11@8` __imp_@d11@8 @d11@8",
-                    "code name `@d11@8` __imp_@d11@8 @d11@8",
-                ),
-                (
-                    "code name `_c1` __imp__c1 _c1",
-                    "code undecorate `c1` __imp__c1@4 _c1@4",
-                ),
-                (
-                    "data name `_c4` __imp__c4",
-                    "data undecorate `c4` __imp__c4@4",
-                ),
+                ("code name `_baz` __imp__baz _baz", "code undecorate `baz` __imp__baz@4 _baz@4"),
+                ("code name `_b3` __imp__b3 _b3", "code undecorate `b3` __imp_@b3@8 @b3@8"),
+                ("code name `_b5` __imp__b5 _b5", "code undecorate `b5` __imp_b5@@8 b5@@8"),
+                ("code name `_b8` __imp__b8 _b8", "code undecorate `b8` __imp_?b8@@YAXXZ ?b8@@YAXXZ"),
+                ("data name `_b12` __imp__b12", "data undecorate `b12` __imp__b12@4"),
+                ("code name `_b13` __imp__b13 _b13", "code undecorate `b13` __imp__b13@4 _b13@4"),
+                ("code noprefix `b20@4` __imp__b20@4 _b20@4", "code name `_b20@4` __imp__b20@4 _b20@4"),
+                ("code undecorate `b21` __imp_@b21@8@4 @b21@8@4", "code name `@b21@8` __imp_@b21@8 @b21@8"),
+                ("code name `__b22` __imp___b22 __b22", "code noprefix `_b22` __imp___b22 __b22"),
+                ("code name `__b23` __imp___b23 __b23", "code undecorate `_b23` __imp_@_b23@8 @_b23@8"),
+                ("code name `_d2` __imp__d2 _d2", "code undecorate `d2` __imp__d2@4 _d2@4"),
+                ("code noprefix `d11@8` __imp_@d11@8 @d11@8", "code name `@d11@8` __imp_@d11@8 @d11@8"),
+                ("code name `_c1` __imp__c1 _c1", "code undecorate `c1` __imp__c1@4 _c1@4"),
+                ("data name `_c4` __imp__c4", "data undecorate `c4` __imp__c4@4"),
                 (
                     "code noprefix `c6@@YAXXZ` __imp_?c6@@YAXXZ ?c6@@YAXXZ",
                     "code name `?c6@@YAXXZ` __imp_?c6@@YAXXZ ?c6@@YAXXZ",
@@ -594,17 +453,14 @@ fn lld_link_renames_of_decorated_symbols_bind_their_exports() {
                     "code undecorate `?b5` __imp_??b5@@YAXXZ@@YAXXZ ??b5@@YAXXZ@@YAXXZ",
                     "code name `?b5@@YAXXZ` __imp_?b5@@YAXXZ ?b5@@YAXXZ",
                 ),
-                (
-                    "code undecorate `b6` __imp_?b6@@8@@YAXXZ ?b6@@8@@YAXXZ",
-                    "code name `b6@@8` __imp_b6@@8 b6@@8",
-                ),
+                ("code undecorate `b6` __imp_?b6@@8@@YAXXZ ?b6@@8@@YAXXZ", "code name `b6@@8` __imp_b6@@8 b6@@8"),
             ],
         ),
     ];
     for (arch, definition, directives, extra, differences) in cases {
         let object = library_object(&t, arch, directives);
-        let [(bald_dll, bald_lib), (lld_dll, lld_lib)] = [true, false]
-            .map(|bald| lld_link_dll(&t, arch, "decorated", &object, definition, extra, bald));
+        let [(bald_dll, bald_lib), (lld_dll, lld_lib)] =
+            [true, false].map(|bald| lld_link_dll(&t, arch, "decorated", &object, definition, extra, bald));
         let table = exports(&bald_dll, arch);
         assert_eq!(table, exports(&lld_dll, arch), "{}", arch.tag);
         // Bald's members are lld-link's but for the ones that bind nothing.
@@ -707,10 +563,8 @@ fn lld_link_renames_of_decorated_symbols_bind_their_exports() {
             )
         };
         assert_eq!(bound(&bald_lib), bald, "{}", arch.tag);
-        let unbound: Vec<String> = bound(&lld_lib)
-            .into_iter()
-            .filter_map(|row| Some(row.strip_suffix(" -> unbound")?.to_owned()))
-            .collect();
+        let unbound: Vec<String> =
+            bound(&lld_lib).into_iter().filter_map(|row| Some(row.strip_suffix(" -> unbound")?.to_owned())).collect();
         assert_eq!(unbound, lld, "{} lld-link", arch.tag);
     }
 }
@@ -726,14 +580,11 @@ fn gnu_ld(arch: Arch) -> Option<Command> {
         return Some(Command::new(cross));
     }
     let emulations = Command::new("ld.bfd").arg("-V").output().ok()?;
-    String::from_utf8_lossy(&emulations.stdout)
-        .lines()
-        .any(|line| line.trim() == arch.emulation)
-        .then(|| {
-            let mut ld = Command::new("ld.bfd");
-            ld.args(["-m", arch.emulation]);
-            ld
-        })
+    String::from_utf8_lossy(&emulations.stdout).lines().any(|line| line.trim() == arch.emulation).then(|| {
+        let mut ld = Command::new("ld.bfd");
+        ld.args(["-m", arch.emulation]);
+        ld
+    })
 }
 
 /// GNU ld's `name == other` names the export `other` in the table, beside
@@ -762,18 +613,11 @@ fn gnu_style_double_equals_renames_the_export_as_gnu_ld_does() {
         if arch.tag == "x86" {
             definition.push_str("  std@4 == ss\n  @fast@8 == ff\n  sa=std@4 == sb\n");
         }
-        let flags: &[&[&str]] = if arch.tag == "x86" {
-            &[&[], &["--kill-at"], &["--add-stdcall-alias"]]
-        } else {
-            &[&[]]
-        };
+        let flags: &[&[&str]] =
+            if arch.tag == "x86" { &[&[], &["--kill-at"], &["--add-stdcall-alias"]] } else { &[&[]] };
         for (index, extra) in flags.iter().enumerate() {
             let link = |bald: bool| {
-                let dir = t.path(&format!(
-                    "gnu{index}_{}_{}",
-                    arch.tag,
-                    if bald { "bald" } else { "ld" }
-                ));
+                let dir = t.path(&format!("gnu{index}_{}_{}", arch.tag, if bald { "bald" } else { "ld" }));
                 fs::create_dir_all(&dir).unwrap();
                 let def = dir.join("t.def");
                 fs::write(&def, &definition).unwrap();
@@ -811,26 +655,10 @@ fn gnu_style_double_equals_renames_the_export_as_gnu_ld_does() {
             }
             // A consumer binds the same exports through either import
             // library. (Not `bar`, which GNU ld lists twice.)
-            let user = consumer(
-                &t,
-                arch,
-                &format!("gnu{index}_user"),
-                &["baz", "quux", "corge"],
-                &["var"],
-            );
+            let user = consumer(&t, arch, &format!("gnu{index}_user"), &["baz", "quux", "corge"], &["var"]);
             let bound = bindings(&t, arch, &user, &bald_lib, &bald_dll);
-            assert_eq!(
-                bound,
-                bindings(&t, arch, &user, &ld_lib, &ld_dll),
-                "{} {extra:?}",
-                arch.tag
-            );
-            assert_eq!(
-                bound,
-                ["@9 -> quux", "b7 -> baz", "corge -> corge", "vd -> var"],
-                "{} {extra:?}",
-                arch.tag
-            );
+            assert_eq!(bound, bindings(&t, arch, &user, &ld_lib, &ld_dll), "{} {extra:?}", arch.tag);
+            assert_eq!(bound, ["@9 -> quux", "b7 -> baz", "corge -> corge", "vd -> var"], "{} {extra:?}", arch.tag);
         }
     }
 }
@@ -863,25 +691,12 @@ fn gnu_style_fastcall_exports_follow_other_exports() {
         if linker != "ld" {
             command.args(["-m", X86.emulation]);
         }
-        command
-            .args(["--shared", "-e", "_foo", "-o"])
-            .arg(&dll)
-            .arg(&object)
-            .arg(&def);
+        command.args(["--shared", "-e", "_foo", "-o"]).arg(&dll).arg(&object).arg(&def);
         run(&mut command);
         Some(exports(&dll, X86))
     };
     let table = link("bald").unwrap();
-    assert_eq!(
-        table,
-        [
-            "@fast@8@3 -> fast",
-            "bar@4 -> bar",
-            "qux@5 -> qux",
-            "std@4@6 -> std",
-            "foo@7 -> foo"
-        ]
-    );
+    assert_eq!(table, ["@fast@8@3 -> fast", "bar@4 -> bar", "qux@5 -> qux", "std@4@6 -> std", "foo@7 -> foo"]);
     if let Some(ld) = link("ld") {
         assert_eq!(table, ld, "GNU ld");
     }
@@ -897,11 +712,7 @@ fn gnu_style_fastcall_exports_follow_other_exports() {
         rows.sort();
         rows
     };
-    assert_eq!(
-        unnumbered(link("ld.lld").unwrap()),
-        unnumbered(table),
-        "ld.lld"
-    );
+    assert_eq!(unnumbered(link("ld.lld").unwrap()), unnumbered(table), "ld.lld");
 }
 
 /// A `.def` change forces a full incremental relink: the new EXPORTAS
@@ -917,14 +728,7 @@ fn definition_changes_relink_in_full() {
     let link = |definition: &str| {
         fs::write(&def, definition).unwrap();
         let out = bald_as_lld_link(t.dir.path())
-            .args([
-                "/incremental",
-                "/dll",
-                "/noentry",
-                "/nodefaultlib",
-                "/machine:x64",
-                "--stats",
-            ])
+            .args(["/incremental", "/dll", "/noentry", "/nodefaultlib", "/machine:x64", "--stats"])
             .arg(format!("/out:{}", t.path("relink.dll").display()))
             .arg(format!("/implib:{}", t.path("relink.lib").display()))
             .arg(format!("/def:{}", def.display()))
@@ -937,23 +741,11 @@ fn definition_changes_relink_in_full() {
     };
     let first = "LIBRARY relink\nEXPORTS\n  foo EXPORTAS bar\n  baz == quxx\n";
     link(first);
-    assert!(
-        link(first).contains("null-link"),
-        "an unchanged relink is null"
-    );
+    assert!(link(first).contains("null-link"), "an unchanged relink is null");
     let changed = link("LIBRARY relink\nEXPORTS\n  foo EXPORTAS zed\n  baz == qux\n");
-    assert!(
-        !changed.contains("null-link") && !changed.contains("patch-link"),
-        "{changed}"
-    );
-    assert_eq!(
-        exports(&t.path("relink.dll"), X64),
-        ["baz@1 -> baz", "zed@2 -> foo"]
-    );
+    assert!(!changed.contains("null-link") && !changed.contains("patch-link"), "{changed}");
+    assert_eq!(exports(&t.path("relink.dll"), X64), ["baz@1 -> baz", "zed@2 -> foo"]);
     let members = implib(&t.path("relink.lib"));
     assert!(members.iter().any(|m| m.contains("`zed`")), "{members:?}");
-    assert!(
-        members.iter().any(|m| m.contains("export as `qux`")),
-        "{members:?}"
-    );
+    assert!(members.iter().any(|m| m.contains("export as `qux`")), "{members:?}");
 }

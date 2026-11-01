@@ -1,8 +1,6 @@
 use bald_args_elf::Bsymbolic;
 use bald_args_elf::ElfArgs;
-use bald_elf_types::{
-    EM_AARCH64, EM_RISCV, STB_GNU_UNIQUE, STB_WEAK, STT_FUNC, STT_GNU_IFUNC, STT_OBJECT, STT_TLS,
-};
+use bald_elf_types::{EM_AARCH64, EM_RISCV, STB_GNU_UNIQUE, STB_WEAK, STT_FUNC, STT_GNU_IFUNC, STT_OBJECT, STT_TLS};
 use bald_input_origin::archive_member_is_excluded;
 use bald_input_types::{FileRef, GlobalId};
 use bald_resolve_types::{Definition, Resolution};
@@ -50,8 +48,7 @@ impl<'a> BindingPolicy<'a> {
             if old == symbol.sym_type {
                 continue;
             }
-            let preemptible =
-                self.shared && self.preemptible_export(files, resolution, symbol.global, true);
+            let preemptible = self.shared && self.preemptible_export(files, resolution, symbol.global, true);
             if old == STT_TLS
                 || symbol.sym_type == STT_TLS
                 || !preemptible && (old == STT_GNU_IFUNC || symbol.sym_type == STT_GNU_IFUNC)
@@ -64,9 +61,9 @@ impl<'a> BindingPolicy<'a> {
             return false;
         }
         let current = std::mem::replace(&mut resolution.script_symbols, std::mem::take(before));
-        let affects_binding = changed.iter().any(|&(global, preemptible)| {
-            self.preemptible_export(files, resolution, global, true) != preemptible
-        });
+        let affects_binding = changed
+            .iter()
+            .any(|&(global, preemptible)| self.preemptible_export(files, resolution, global, true) != preemptible);
         *before = std::mem::replace(&mut resolution.script_symbols, current);
         affects_binding
     }
@@ -75,10 +72,7 @@ impl<'a> BindingPolicy<'a> {
             && (!(self.bsymbolic != Bsymbolic::Off || self.dynamic_list_symbolic)
                 || self.dynamic_list.is_some()
                 || self.dynamic_data
-                || matches!(
-                    self.bsymbolic,
-                    Bsymbolic::Functions | Bsymbolic::NonWeak | Bsymbolic::NonWeakFunctions
-                ))
+                || matches!(self.bsymbolic, Bsymbolic::Functions | Bsymbolic::NonWeak | Bsymbolic::NonWeakFunctions))
     }
     pub fn may_preempt_any(&self, files: &[FileRef]) -> bool {
         self.may_preempt() || (self.shared && !self.lld && files.iter().any(|f| f.name_flags.gnu()))
@@ -93,16 +87,11 @@ impl<'a> BindingPolicy<'a> {
     ) -> bool {
         let global = &resolution.globals[id.index()];
         // Protection applies to COMMON too, before storage is assigned.
-        if !self.lld
-            && matches!(global.def, Definition::LinkerDefined)
-            && resolution.start_stop_defined.contains(&id)
-        {
+        if !self.lld && matches!(global.def, Definition::LinkerDefined) && resolution.start_stop_defined.contains(&id) {
             return false;
         }
         let symbol = match global.def {
-            Definition::Section(reference) => {
-                Some(&files[reference.file.index()].symbols[reference.sym.index()])
-            }
+            Definition::Section(reference) => Some(&files[reference.file.index()].symbols[reference.sym.index()]),
             Definition::Common { .. }
             | Definition::LinkerDefined
             | Definition::Absolute { .. }
@@ -118,9 +107,7 @@ impl<'a> BindingPolicy<'a> {
         });
         let protected_address = matches!(sym_type, Some(STT_FUNC | STT_OBJECT))
             || sym_type == Some(STT_GNU_IFUNC)
-                && files
-                    .first()
-                    .is_some_and(|file| matches!(file.e_machine, EM_AARCH64 | EM_RISCV));
+                && files.first().is_some_and(|file| matches!(file.e_machine, EM_AARCH64 | EM_RISCV));
         if !self.lld
             && global.visibility() == 3
             && protected_address
@@ -134,14 +121,9 @@ impl<'a> BindingPolicy<'a> {
         }
         if self.lld && self.dynamic_list_symbolic {
             let is_data = sym_type.is_some_and(|kind| matches!(kind, STT_OBJECT | STT_TLS))
-                || matches!(
-                    global.def,
-                    Definition::Common { .. } | Definition::DiscardedCommon { .. }
-                );
+                || matches!(global.def, Definition::Common { .. } | Definition::DiscardedCommon { .. });
             return (self.dynamic_data && is_data)
-                || self
-                    .dynamic_list
-                    .is_some_and(|list| list.matches(global.name, is_data));
+                || self.dynamic_list.is_some_and(|list| list.matches(global.name, is_data));
         }
         // GNU leaves exported TLS and IFUNC lookup to the loader, including with a dynamic list; DT_SYMBOLIC supplies full symbolic binding.
         if !self.lld && sym_type.is_some_and(|kind| matches!(kind, STT_TLS | STT_GNU_IFUNC)) {
@@ -159,31 +141,23 @@ impl<'a> BindingPolicy<'a> {
                 return true;
             }
             if sym_type == Some(STT_GNU_IFUNC) {
-                return self
-                    .dynamic_list
-                    .is_some_and(|list| list.matches(global.name, false))
+                return self.dynamic_list.is_some_and(|list| list.matches(global.name, false))
                     || (self.bsymbolic == Bsymbolic::Off && !self.dynamic_list_symbolic);
             }
             // These GNU backends exempt only explicitly listed TLS, and --dynamic-list-data covers OBJECT rather than TLS here.
-            return self
-                .dynamic_list
-                .is_some_and(|list| list.matches(global.name, false))
+            return self.dynamic_list.is_some_and(|list| list.matches(global.name, false))
                 || (self.bsymbolic == Bsymbolic::Off && !self.dynamic_list_symbolic)
                 || symbol.is_some_and(|symbol| symbol.st_info >> 4 == STB_GNU_UNIQUE);
         }
-        if matches!(
-            self.bsymbolic,
-            Bsymbolic::Functions | Bsymbolic::NonWeakFunctions
-        ) && sym_type.is_some_and(|sym_type| {
-            sym_type == STT_TLS || (sym_type == STT_GNU_IFUNC && self.dynamic_list.is_none())
-        }) {
+        if matches!(self.bsymbolic, Bsymbolic::Functions | Bsymbolic::NonWeakFunctions)
+            && sym_type.is_some_and(|sym_type| {
+                sym_type == STT_TLS || (sym_type == STT_GNU_IFUNC && self.dynamic_list.is_none())
+            })
+        {
             return true;
         }
         if self.lld
-            && matches!(
-                self.bsymbolic,
-                Bsymbolic::Functions | Bsymbolic::NonWeakFunctions
-            )
+            && matches!(self.bsymbolic, Bsymbolic::Functions | Bsymbolic::NonWeakFunctions)
             && (matches!(global.def, Definition::LinkerDefined)
                 || resolution.defsym_aliases.binary_search(&id).is_ok()
                 || sym_type != Some(bald_elf_types::STT_FUNC))
@@ -191,22 +165,13 @@ impl<'a> BindingPolicy<'a> {
             return true;
         }
         let is_data = sym_type.is_some_and(|sym_type| matches!(sym_type, STT_OBJECT | STT_TLS))
-            || matches!(
-                global.def,
-                Definition::Common { .. } | Definition::DiscardedCommon { .. }
-            );
-        if (self.dynamic_data && is_data)
-            || self
-                .dynamic_list
-                .is_some_and(|list| list.matches(global.name, is_data))
-        {
+            || matches!(global.def, Definition::Common { .. } | Definition::DiscardedCommon { .. });
+        if (self.dynamic_data && is_data) || self.dynamic_list.is_some_and(|list| list.matches(global.name, is_data)) {
             return true;
         }
         // A --defsym alias of a weak body binds as GLOBAL.
-        if matches!(
-            self.bsymbolic,
-            Bsymbolic::NonWeak | Bsymbolic::NonWeakFunctions
-        ) && symbol.is_some_and(|symbol| global.defined_info(symbol.st_info) >> 4 == STB_WEAK)
+        if matches!(self.bsymbolic, Bsymbolic::NonWeak | Bsymbolic::NonWeakFunctions)
+            && symbol.is_some_and(|symbol| global.defined_info(symbol.st_info) >> 4 == STB_WEAK)
         {
             return true;
         }
@@ -216,12 +181,7 @@ impl<'a> BindingPolicy<'a> {
     /// Classify a resolved definition before the export table exists. ICF
     /// must compare loader-bound references by symbol, even when their local
     /// definitions happen to occupy the same address or fold into one class.
-    pub fn preemptible_definition(
-        &self,
-        files: &[FileRef],
-        resolution: &Resolution<'_>,
-        id: usize,
-    ) -> bool {
+    pub fn preemptible_definition(&self, files: &[FileRef], resolution: &Resolution<'_>, id: usize) -> bool {
         if !self.may_preempt() {
             return false;
         }
@@ -247,10 +207,8 @@ impl<'a> BindingPolicy<'a> {
         self.lld
             && matches!(global.def, Definition::LinkerDefined)
             && bald_resolve_types::start_stop_suffix(global.name).is_some()
-            || !self.version_script.is_some_and(|script| {
-                script
-                    .classify_global(&resolution.globals, id, global.name, false)
-                    .is_none()
-            })
+            || !self
+                .version_script
+                .is_some_and(|script| script.classify_global(&resolution.globals, id, global.name, false).is_none())
     }
 }

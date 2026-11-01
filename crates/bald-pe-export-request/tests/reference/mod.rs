@@ -5,10 +5,7 @@ use bald_pe_write_types::ExportRenames;
 use bstr::BString;
 
 pub fn parse_export(value: &[u8], source: &str) -> Result<ExportRequest> {
-    let spec_end = value
-        .iter()
-        .position(|&byte| byte == b',')
-        .unwrap_or(value.len());
+    let spec_end = value.iter().position(|&byte| byte == b',').unwrap_or(value.len());
     let spec = &value[..spec_end];
     let (name, target, aliased) = match spec.iter().position(|&byte| byte == b'=') {
         Some(equal) => (&spec[..equal], &spec[equal + 1..], true),
@@ -43,8 +40,7 @@ pub fn parse_export(value: &[u8], source: &str) -> Result<ExportRequest> {
         };
         rest = after;
         if option.eq_ignore_ascii_case(b"noname") {
-            bald_pe_export_request::noname_requires_ordinal(true, ordinal)
-                .with_context(|| source.to_owned())?;
+            bald_pe_export_request::noname_requires_ordinal(true, ordinal).with_context(|| source.to_owned())?;
             noname = true;
         } else if option.eq_ignore_ascii_case(b"data") {
             data = true;
@@ -62,8 +58,8 @@ pub fn parse_export(value: &[u8], source: &str) -> Result<ExportRequest> {
         } else if let Some(import) = option.strip_prefix(b"==").filter(|name| !name.is_empty()) {
             bail!("{source}: unsupported /EXPORT option `=={}`", text(import));
         } else if let Some(number) = option.strip_prefix(b"@") {
-            let text = std::str::from_utf8(number)
-                .with_context(|| format!("{source}: /EXPORT ordinal is not ASCII"))?;
+            let text =
+                std::str::from_utf8(number).with_context(|| format!("{source}: /EXPORT ordinal is not ASCII"))?;
             // lld-link reads the ordinal with LLVM's auto-sensed radix:
             // `@0x10` is 16 and `@010` is 8.
             let (radix, digits) = bald_args_spelling::auto_radix_digits(text);
@@ -77,10 +73,7 @@ pub fn parse_export(value: &[u8], source: &str) -> Result<ExportRequest> {
             // lld-link keeps the last of several.
             ordinal = Some(parsed);
         } else if !option.is_empty() {
-            return Err(bald_error::unsupported(format!(
-                "{source}: unsupported /EXPORT option `{}`",
-                text(option)
-            )));
+            return Err(bald_error::unsupported(format!("{source}: unsupported /EXPORT option `{}`", text(option))));
         }
     }
     Ok(ExportRequest {
@@ -92,12 +85,7 @@ pub fn parse_export(value: &[u8], source: &str) -> Result<ExportRequest> {
         data,
         private,
         constant,
-        renames: (export_as.is_some() || import_name.is_some()).then(|| {
-            Box::new(ExportRenames {
-                export_as,
-                import_name,
-                ..ExportRenames::default()
-            })
-        }),
+        renames: (export_as.is_some() || import_name.is_some())
+            .then(|| Box::new(ExportRenames { export_as, import_name, ..ExportRenames::default() })),
     })
 }

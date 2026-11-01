@@ -29,10 +29,7 @@ impl InputSectionRef {
 
     #[inline]
     pub const fn from_indices_unchecked(object: usize, section: usize) -> Self {
-        Self::new(
-            ObjectId::from_usize_unchecked(object),
-            InputSectionId::from_usize_unchecked(section),
-        )
+        Self::new(ObjectId::from_usize_unchecked(object), InputSectionId::from_usize_unchecked(section))
     }
 
     #[inline]
@@ -88,11 +85,7 @@ impl RangeThunk {
     #[inline]
     pub fn new(out: OutputSectionId, off: u64, addend: i32, write: bool) -> Self {
         debug_assert_eq!(addend & 3, 0);
-        Self {
-            out,
-            off,
-            addend_and_write: addend | i32::from(write),
-        }
+        Self { out, off, addend_and_write: addend | i32::from(write) }
     }
     #[inline]
     pub fn addend(self) -> i64 {
@@ -191,14 +184,12 @@ where
     if !i386 {
         return find(b"?", name, b"@@Y");
     }
-    find(b"", name, b"@")
-        .or_else(|| find(b"@", c_name, b"@"))
-        .or_else(|| {
-            if gnu {
-                return None;
-            }
-            find(b"", c_name, b"@@").or_else(|| find(b"?", c_name, b"@@Y"))
-        })
+    find(b"", name, b"@").or_else(|| find(b"@", c_name, b"@")).or_else(|| {
+        if gnu {
+            return None;
+        }
+        find(b"", c_name, b"@@").or_else(|| find(b"?", c_name, b"@@Y"))
+    })
 }
 
 /// Whether lld-link (not MinGW) takes an i386 export's name as a symbol
@@ -269,33 +260,19 @@ pub struct ExportSymbol {
 
 impl ExportSymbol {
     pub fn export_as(&self) -> Option<&BStr> {
-        self.renames
-            .as_ref()?
-            .export_as
-            .as_ref()
-            .map(|s| s.as_bstr())
+        self.renames.as_ref()?.export_as.as_ref().map(|s| s.as_bstr())
     }
 
     pub fn import_name(&self) -> Option<&BStr> {
-        self.renames
-            .as_ref()?
-            .import_name
-            .as_ref()
-            .map(|s| s.as_bstr())
+        self.renames.as_ref()?.import_name.as_ref().map(|s| s.as_bstr())
     }
 
     pub fn mangled_from(&self) -> Option<&BStr> {
-        self.renames
-            .as_ref()?
-            .mangled_from
-            .as_ref()
-            .map(|s| s.as_bstr())
+        self.renames.as_ref()?.mangled_from.as_ref().map(|s| s.as_bstr())
     }
 
     pub fn unprefixed(&self) -> bool {
-        self.renames
-            .as_ref()
-            .is_some_and(|renames| renames.unprefixed)
+        self.renames.as_ref().is_some_and(|renames| renames.unprefixed)
     }
 }
 
@@ -330,10 +307,7 @@ pub struct ExportRenames {
 /// for them, and object `i`'s module is the PDB's object module
 /// `i - pdb_hidden_objects(..)`.
 pub fn pdb_hidden_objects<'a>(names: impl IntoIterator<Item = &'a str>) -> usize {
-    names
-        .into_iter()
-        .take_while(|name| matches!(*name, "<command line>" | "<defsym>"))
-        .count()
+    names.into_iter().take_while(|name| matches!(*name, "<command line>" | "<defsym>")).count()
 }
 
 /// Whether lld-link's pdbMakeAbsolute() leaves `name` as it is: absolute in
@@ -343,11 +317,9 @@ pub fn is_absolute_pdb_path(name: &str) -> bool {
         return native::is_absolute(&bald_input_file_name::decode(name));
     }
     let bytes = name.as_bytes();
-    let windows_absolute = (bytes.len() > 2
-        && bytes[0].is_ascii_alphabetic()
-        && bytes[1] == b':'
-        && matches!(bytes[2], b'\\' | b'/'))
-        || name.starts_with("\\\\");
+    let windows_absolute =
+        (bytes.len() > 2 && bytes[0].is_ascii_alphabetic() && bytes[1] == b':' && matches!(bytes[2], b'\\' | b'/'))
+            || name.starts_with("\\\\");
     name.is_empty() || windows_absolute || name.starts_with('/')
 }
 
@@ -370,14 +342,9 @@ pub fn pdb_absolute_path(base: &str, path: &str) -> String {
     // in LLVM's root_name: keep both its separators.
     let is_separator = |b: u8| matches!(b, b'/' | b'\\');
     let bytes = joined.as_bytes();
-    let unc = bytes.len() > 2
-        && is_separator(bytes[0])
-        && is_separator(bytes[1])
-        && !is_separator(bytes[2]);
+    let unc = bytes.len() > 2 && is_separator(bytes[0]) && is_separator(bytes[1]) && !is_separator(bytes[2]);
     let (server, rest) = if unc {
-        let end = joined[2..]
-            .find(['/', '\\'])
-            .map_or(joined.len(), |i| i + 2);
+        let end = joined[2..].find(['/', '\\']).map_or(joined.len(), |i| i + 2);
         (&joined[2..end], &joined[end..])
     } else {
         ("", joined.as_str())
@@ -387,17 +354,9 @@ pub fn pdb_absolute_path(base: &str, path: &str) -> String {
         if part == "." || (part.is_empty() && !parts.is_empty()) {
             continue;
         }
-        if part == ".."
-            && parts
-                .last()
-                .is_some_and(|p| !matches!(*p, "" | "..") && !p.ends_with(':'))
-        {
+        if part == ".." && parts.last().is_some_and(|p| !matches!(*p, "" | "..") && !p.ends_with(':')) {
             parts.pop();
-        } else if part != ".."
-            || !parts
-                .last()
-                .is_some_and(|p| p.is_empty() || p.ends_with(':'))
-        {
+        } else if part != ".." || !parts.last().is_some_and(|p| p.is_empty() || p.ends_with(':')) {
             parts.push(part);
         }
     }
@@ -416,11 +375,7 @@ pub fn pdb_absolute_path(base: &str, path: &str) -> String {
 /// ones made absolute under `/PDBSOURCEPATH` (`source_path`) or else the
 /// working directory.
 pub fn absolute_sources(module: &mut bald_pdb_model::Module<'_>, source_path: Option<&str>) {
-    let cwd = || {
-        std::env::current_dir()
-            .ok()
-            .map(|d| bald_input_file_name::of_path(&d).into_owned())
-    };
+    let cwd = || std::env::current_dir().ok().map(|d| bald_input_file_name::of_path(&d).into_owned());
     if let Some(base) = source_path.map(str::to_owned).or_else(cwd) {
         let names = module.sources.iter_mut();
         for name in names.chain(module.checksum_names.iter_mut().map(|(_, name)| name)) {
@@ -441,24 +396,18 @@ pub fn name_as_full_link<'a>(
     absolute_sources(module, source_path);
     let absolute = |path: &str| match source_path {
         Some(base) => pdb_absolute_path(base, path),
-        None => std::path::absolute(bald_input_file_name::path(path).as_ref()).map_or_else(
-            |_| path.to_owned(),
-            |p| bald_input_file_name::of_path(&p).into_owned(),
-        ),
+        None => std::path::absolute(bald_input_file_name::path(path).as_ref())
+            .map_or_else(|_| path.to_owned(), |p| bald_input_file_name::of_path(&p).into_owned()),
     };
     let member = archives.into_iter().find_map(|archive| {
         let member = module.name.strip_prefix(archive)?.strip_prefix('(')?;
         Some((member.strip_suffix(')')?.to_owned(), absolute(archive)))
     });
-    module.dbi_name =
-        Some(member.unwrap_or_else(|| (absolute(&module.name), absolute(&module.name))));
+    module.dbi_name = Some(member.unwrap_or_else(|| (absolute(&module.name), absolute(&module.name))));
 }
 
 /// PDB command options with native argv transport consumed before persistence.
-pub fn pdb_command_line<'a>(
-    args: impl Iterator<Item = &'a str>,
-    keep: impl Fn(&&str) -> bool,
-) -> String {
+pub fn pdb_command_line<'a>(args: impl Iterator<Item = &'a str>, keep: impl Fn(&&str) -> bool) -> String {
     native::command_line(args, keep)
 }
 
@@ -477,14 +426,7 @@ pub fn full_path_rsp(paths: &[std::path::PathBuf]) -> Vec<u8> {
                 slashes += 1;
                 continue;
             }
-            out.extend(std::iter::repeat_n(
-                b'\\',
-                if byte == b'"' {
-                    slashes * 2 + 1
-                } else {
-                    slashes
-                },
-            ));
+            out.extend(std::iter::repeat_n(b'\\', if byte == b'"' { slashes * 2 + 1 } else { slashes }));
             slashes = 0;
             out.push(byte);
         }
@@ -506,10 +448,7 @@ mod tests {
         assert_eq!(path("C:\\src", "D:\\abs.c"), "D:\\abs.c");
         assert_eq!(path("C:\\src", "/abs.c"), "/abs.c");
         assert_eq!(path("build", "a.c"), "build\\a.c");
-        assert_eq!(
-            path("\\\\srv\\share", "sub/m.obj"),
-            "\\\\srv\\share\\sub\\m.obj"
-        );
+        assert_eq!(path("\\\\srv\\share", "sub/m.obj"), "\\\\srv\\share\\sub\\m.obj");
         assert_eq!(path("\\\\srv\\share", "../../../a.c"), "\\\\srv\\a.c");
         assert_eq!(path("//srv/share", "./m.c"), "//srv/share/m.c");
         assert_eq!(path("\\\\srv", ".."), "\\\\srv\\");
@@ -526,10 +465,7 @@ mod tests {
         assert_eq!(find("f", false, false), Some(b"?f@@YAXXZ".as_slice()));
         assert_eq!(find("f", false, true), None);
         let vectorcall: [&[u8]; 2] = [b"?v@@YAXXZ", b"v@@16"];
-        assert_eq!(
-            find_mangle("_v", true, false, vectorcall),
-            Some(b"v@@16".as_slice())
-        );
+        assert_eq!(find_mangle("_v", true, false, vectorcall), Some(b"v@@16".as_slice()));
         assert_eq!(find_mangle("_v", true, true, vectorcall), None);
     }
 

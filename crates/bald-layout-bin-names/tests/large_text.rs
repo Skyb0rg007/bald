@@ -5,12 +5,6 @@ fn lld_large_text_prefixes_and_gnu_control() {
         assert_eq!(orphan_output_name("a.o", name, false, true), b".ltext");
         assert_eq!(orphan_output_name("a.o", name, false, false), name);
     }
-    assert_eq!(
-        orphan_output_name("a.o", b".ltext.hot.foo", true, true),
-        b".ltext.hot"
-    );
-    assert_eq!(
-        orphan_output_name("a.o", b".ltextfoo", true, true),
-        b".ltextfoo"
-    );
+    assert_eq!(orphan_output_name("a.o", b".ltext.hot.foo", true, true), b".ltext.hot");
+    assert_eq!(orphan_output_name("a.o", b".ltextfoo", true, true), b".ltextfoo");
 }

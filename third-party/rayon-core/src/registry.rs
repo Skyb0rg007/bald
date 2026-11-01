@@ -3,10 +3,7 @@ use crate::latch::{AsCoreLatch, CoreLatch, Latch, LatchRef, LockLatch, OnceLatch
 use crate::sleep::Sleep;
 use crate::sync::Mutex;
 use crate::unwind;
-use crate::{
-    ErrorKind, ExitHandler, PanicHandler, StartHandler, ThreadPoolBuildError, ThreadPoolBuilder,
-    Yield,
-};
+use crate::{ErrorKind, ExitHandler, PanicHandler, StartHandler, ThreadPoolBuildError, ThreadPoolBuilder, Yield};
 use crossbeam_deque::{Injector, Steal, Stealer, Worker};
 use std::cell::Cell;
 use std::fmt;
@@ -190,9 +187,7 @@ fn set_global_registry<F>(registry: F) -> Result<&'static Arc<Registry>, ThreadP
 where
     F: FnOnce() -> Result<Arc<Registry>, ThreadPoolBuildError>,
 {
-    let mut result = Err(ThreadPoolBuildError::new(
-        ErrorKind::GlobalPoolAlreadyInitialized,
-    ));
+    let mut result = Err(ThreadPoolBuildError::new(ErrorKind::GlobalPoolAlreadyInitialized));
 
     THE_REGISTRY_SET.call_once(|| {
         result = registry().map(|registry: Arc<Registry>| {
@@ -238,9 +233,7 @@ impl<'a> Drop for Terminator<'a> {
 }
 
 impl Registry {
-    pub(super) fn new<S>(
-        mut builder: ThreadPoolBuilder<S>,
-    ) -> Result<Arc<Self>, ThreadPoolBuildError>
+    pub(super) fn new<S>(mut builder: ThreadPoolBuilder<S>) -> Result<Arc<Self>, ThreadPoolBuildError>
     where
         S: ThreadSpawn,
     {
@@ -251,11 +244,7 @@ impl Registry {
 
         let (workers, stealers): (Vec<_>, Vec<_>) = (0..n_threads)
             .map(|_| {
-                let worker = if breadth_first {
-                    Worker::new_fifo()
-                } else {
-                    Worker::new_lifo()
-                };
+                let worker = if breadth_first { Worker::new_fifo() } else { Worker::new_lifo() };
 
                 let stealer = worker.stealer();
                 (worker, stealer)
@@ -298,9 +287,7 @@ impl Registry {
 
             if index == 0 && builder.use_current_thread {
                 if !WorkerThread::current().is_null() {
-                    return Err(ThreadPoolBuildError::new(
-                        ErrorKind::CurrentThreadAlreadyInPool,
-                    ));
+                    return Err(ThreadPoolBuildError::new(ErrorKind::CurrentThreadAlreadyInPool));
                 }
                 // Rather than starting a new thread, we're just taking over the current thread
                 // *without* running the main loop, so we can still return from here.
@@ -328,11 +315,7 @@ impl Registry {
     pub(super) fn current() -> Arc<Registry> {
         unsafe {
             let worker_thread = WorkerThread::current();
-            let registry = if worker_thread.is_null() {
-                global_registry()
-            } else {
-                &(*worker_thread).registry
-            };
+            let registry = if worker_thread.is_null() { global_registry() } else { &(*worker_thread).registry };
             Arc::clone(registry)
         }
     }
@@ -367,9 +350,7 @@ impl Registry {
     pub(super) fn id(&self) -> RegistryId {
         // We can rely on `self` not to change since we only ever create
         // registries that are boxed up in an `Arc` (see `new()` above).
-        RegistryId {
-            addr: self as *const Self as usize,
-        }
+        RegistryId { addr: self as *const Self as usize }
     }
 
     pub(super) fn num_threads(&self) -> usize {
@@ -435,11 +416,7 @@ impl Registry {
         // drops) a `ThreadPool`; and, in that case, they cannot be
         // calling `inject()` later, since they dropped their
         // `ThreadPool`.
-        debug_assert_ne!(
-            self.terminate_count.load(Ordering::Acquire),
-            0,
-            "inject() sees state.terminate as true"
-        );
+        debug_assert_ne!(self.terminate_count.load(Ordering::Acquire), 0, "inject() sees state.terminate as true");
 
         let queue_was_empty = self.injected_jobs.is_empty();
 
@@ -636,12 +613,7 @@ struct ThreadInfo {
 
 impl ThreadInfo {
     fn new(stealer: Stealer<JobRef>) -> ThreadInfo {
-        ThreadInfo {
-            primed: LockLatch::new(),
-            stopped: LockLatch::new(),
-            terminate: OnceLatch::new(),
-            stealer,
-        }
+        ThreadInfo { primed: LockLatch::new(), stopped: LockLatch::new(), terminate: OnceLatch::new(), stealer }
     }
 }
 
@@ -821,9 +793,7 @@ impl WorkerThread {
                     // The job might have injected local work, so go back to the outer loop.
                     continue 'outer;
                 } else {
-                    self.registry
-                        .sleep
-                        .no_work_found::<false>(&mut idle_state, latch, || self.has_injected_job())
+                    self.registry.sleep.no_work_found::<false>(&mut idle_state, latch, || self.has_injected_job())
                 }
             }
 
@@ -857,11 +827,7 @@ impl WorkerThread {
                     self.execute(job);
                     continue 'outer;
                 } else {
-                    self.registry
-                        .sleep
-                        .no_work_found_wide::<false>(&mut idle_state, latch, || {
-                            self.has_injected_job()
-                        })
+                    self.registry.sleep.no_work_found_wide::<false>(&mut idle_state, latch, || self.has_injected_job())
                 }
             }
 
@@ -888,19 +854,13 @@ impl WorkerThread {
 
             let mut idle_state = self.registry.sleep.start_looking(self.index);
             while !latch.probe() {
-                let work = if SKIP_EMPTY {
-                    self.find_work_skip_empty()
-                } else {
-                    self.find_work()
-                };
+                let work = if SKIP_EMPTY { self.find_work_skip_empty() } else { self.find_work() };
                 if let Some(job) = work {
                     self.registry.sleep.work_found();
                     self.execute(job);
                     continue 'outer;
                 } else {
-                    self.registry
-                        .sleep
-                        .no_work_found_short(&mut idle_state, latch, || self.has_injected_job())
+                    self.registry.sleep.no_work_found_short(&mut idle_state, latch, || self.has_injected_job())
                 }
             }
 
@@ -932,9 +892,7 @@ impl WorkerThread {
                     continue 'outer;
                 } else {
                     backoff.spin();
-                    self.registry
-                        .sleep
-                        .no_work_found::<true>(&mut idle_state, latch, || self.has_injected_job())
+                    self.registry.sleep.no_work_found::<true>(&mut idle_state, latch, || self.has_injected_job())
                 }
             }
 
@@ -970,11 +928,7 @@ impl WorkerThread {
                     // dependent phases with bounded CPU backoff, retaining
                     // periodic yields and the existing sleep/wakeup protocol.
                     backoff.spin();
-                    self.registry
-                        .sleep
-                        .no_work_found_wide::<true>(&mut idle_state, latch, || {
-                            self.has_injected_job()
-                        })
+                    self.registry.sleep.no_work_found_wide::<true>(&mut idle_state, latch, || self.has_injected_job())
                 }
             }
 
@@ -1005,9 +959,7 @@ impl WorkerThread {
         // deques, and finally to injected jobs from the
         // outside. The idea is to finish what we started before
         // we take on something new.
-        self.take_local_job()
-            .or_else(|| self.steal::<false>())
-            .or_else(|| self.registry.pop_injected_job())
+        self.take_local_job().or_else(|| self.steal::<false>()).or_else(|| self.registry.pop_injected_job())
     }
 
     fn find_work_skip_empty(&self) -> Option<JobRef> {
@@ -1016,19 +968,12 @@ impl WorkerThread {
         // executed job returns to that outer loop. Remote broadcasts can
         // still arrive, so preserve their priority and retry handling.
         debug_assert!(self.local_deque_is_empty());
-        let broadcast = if self.stealer.is_empty() {
-            None
-        } else {
-            self.take_local_job()
-        };
+        let broadcast = if self.stealer.is_empty() { None } else { self.take_local_job() };
         broadcast.or_else(|| self.steal::<true>()).or_else(|| {
             // The injector exposes the same synchronized empty snapshot
             // used by the sleep protocol. A later push announces new work
             // there, just as after an unsuccessful steal.
-            self.registry
-                .has_injected_job()
-                .then(|| self.registry.pop_injected_job())
-                .flatten()
+            self.registry.has_injected_job().then(|| self.registry.pop_injected_job()).flatten()
         })
     }
 
@@ -1173,9 +1118,7 @@ impl XorShift64Star {
             seed = hasher.finish();
         }
 
-        XorShift64Star {
-            state: Cell::new(seed),
-        }
+        XorShift64Star { state: Cell::new(seed) }
     }
 
     fn next(&self) -> u64 {
@@ -1217,15 +1160,10 @@ mod victim_order_tests {
             let workers: Vec<_> = (0..width).collect();
             for owner in 0..width {
                 for start in 0..width {
-                    let actual: Vec<_> = super::rotated_without_self(&workers, owner, start)
-                        .into_iter()
-                        .flatten()
-                        .copied()
-                        .collect();
-                    let expected: Vec<_> = (0..width)
-                        .map(|offset| (start + offset) % width)
-                        .filter(|&worker| worker != owner)
-                        .collect();
+                    let actual: Vec<_> =
+                        super::rotated_without_self(&workers, owner, start).into_iter().flatten().copied().collect();
+                    let expected: Vec<_> =
+                        (0..width).map(|offset| (start + offset) % width).filter(|&worker| worker != owner).collect();
                     assert_eq!(actual, expected);
                 }
             }

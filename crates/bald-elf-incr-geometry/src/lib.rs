@@ -36,10 +36,7 @@ pub fn recorded<'a>(
     let mut keys = Vec::with_capacity(records.len());
     for (record, member) in records.iter().zip(members) {
         let key = cache.with_record_jobs((*record)?, |jobs| {
-            object(
-                jobs.iter()
-                    .map(|job| (job.section.index(), job.output_offset)),
-            )
+            object(jobs.iter().map(|job| (job.section.index(), job.output_offset)))
         })?;
         keys.push((member, key));
     }
@@ -54,12 +51,7 @@ pub struct Current {
 pub fn current(cache: CacheRead<'_>, path: &str, file: &PatchFile) -> Option<Current> {
     current_with_slots(cache, path, file, false)
 }
-pub fn current_with_slots(
-    cache: CacheRead<'_>,
-    path: &str,
-    file: &PatchFile,
-    collect_slots: bool,
-) -> Option<Current> {
+pub fn current_with_slots(cache: CacheRead<'_>, path: &str, file: &PatchFile, collect_slots: bool) -> Option<Current> {
     let loaded = cache.loaded()?;
     let mut positions = FxHashMap::default();
     let mut hashes = FxHashMap::default();
@@ -90,21 +82,10 @@ pub fn current_with_slots(
     let keys = positions
         .iter()
         .map(|(name, jobs)| {
-            (
-                name.as_str(),
-                object(
-                    jobs.iter()
-                        .map(|(section, &(offset, _))| (section.index(), offset)),
-                ),
-            )
+            (name.as_str(), object(jobs.iter().map(|(section, &(offset, _))| (section.index(), offset))))
         })
         .collect();
-    Some(Current {
-        key: group(keys),
-        members: positions,
-        hashes,
-        slots,
-    })
+    Some(Current { key: group(keys), members: positions, hashes, slots })
 }
 
 pub fn members(data: &[u8]) -> Option<rustc_hash::FxHashMap<&str, &[u8]>> {
@@ -112,9 +93,7 @@ pub fn members(data: &[u8]) -> Option<rustc_hash::FxHashMap<&str, &[u8]>> {
     let (mut at, mut long) = (8, &[][..]);
     let mut found = rustc_hash::FxHashMap::default();
     while at < data.len() {
-        let member = bald_ar::Header::at(data, at)
-            .ok()?
-            .regular_member(data, &mut long)?;
+        let member = bald_ar::Header::at(data, at).ok()?.regular_member(data, &mut long)?;
         if let Some(name) = member.name.filter(|name| !name.is_empty()) {
             let name = std::str::from_utf8(name).ok()?;
             if found.insert(name, member.data).is_some() {
@@ -126,9 +105,7 @@ pub fn members(data: &[u8]) -> Option<rustc_hash::FxHashMap<&str, &[u8]>> {
     Some(found)
 }
 
-fn padded_slots(
-    object: &bald_input_cache_fingerprint::PatchBlobView<'_>,
-) -> FxHashMap<SectionId, u64> {
+fn padded_slots(object: &bald_input_cache_fingerprint::PatchBlobView<'_>) -> FxHashMap<SectionId, u64> {
     object
         .jobs
         .iter()

@@ -13,11 +13,7 @@ pub struct View {
 /// A changed input's bytes: read into memory, or mapped.
 pub enum InputBytes {
     Read(Vec<u8>),
-    Mapped(
-        memmap2::Mmap,
-        Option<bald_input_name::NoteTime>,
-        Option<bald_input_probe_digests::Generation>,
-    ),
+    Mapped(memmap2::Mmap, Option<bald_input_name::NoteTime>, Option<bald_input_probe_digests::Generation>),
     View(View),
 }
 
@@ -57,30 +53,18 @@ impl InputBytes {
         // change to the file is a change to the link's inputs.
         let map = unsafe { memmap2::Mmap::map(&file) }.ok()?;
         let (metadata, after) = bald_input_cache_io::stat_file_with_metadata(&file)?;
-        if map.len() as u64 != before.size
-            || after != before
-            || bald_input_name::note_time(&metadata) != raw_time
-        {
+        if map.len() as u64 != before.size || after != before || bald_input_name::note_time(&metadata) != raw_time {
             return None;
         }
         // A raw timestamp can guard borrowed reads even when the cache stamp
         // is zeroed for recency. Coarse clocks cannot certify this interval.
-        let changed_ns = if cfg!(unix) {
-            bald_input_name::change_time_ns(&metadata)
-        } else {
-            raw_time.mtime_ns
-        };
+        let changed_ns = if cfg!(unix) { bald_input_name::change_time_ns(&metadata) } else { raw_time.mtime_ns };
         let recent = bald_input_name::changed_recently(&metadata);
-        let time = bald_input_name::NoteTime {
-            stamp: if recent { 0 } else { raw_time.stamp },
-            ..raw_time
-        };
+        let time = bald_input_name::NoteTime { stamp: if recent { 0 } else { raw_time.stamp }, ..raw_time };
         let read_time = (!recent
-            || bald_input_name::timestamp_tick(std::time::Duration::from_nanos(changed_ns))
-                .is_zero())
+            || bald_input_name::timestamp_tick(std::time::Duration::from_nanos(changed_ns)).is_zero())
         .then_some(raw_time);
-        let generation = generation
-            .filter(|g| Some(*g) == bald_input_probe_digests::Generation::opened(&metadata));
+        let generation = generation.filter(|g| Some(*g) == bald_input_probe_digests::Generation::opened(&metadata));
         Some((Self::Mapped(map, read_time, generation), Some(time)))
     }
 
@@ -95,14 +79,12 @@ impl InputBytes {
         if map {
             return Self::map(path, observed, limit);
         }
-        let observed = observed.or_else(|| {
-            bald_input_cache_io::stat_path(std::path::Path::new(path)).map(|(_, id)| id)
-        })?;
+        let observed =
+            observed.or_else(|| bald_input_cache_io::stat_path(std::path::Path::new(path)).map(|(_, id)| id))?;
         if observed.size > MAP_ABOVE_BYTES as u64 {
             Self::map(path, Some(observed), limit)
         } else {
-            let (data, time) =
-                bald_input_cache_io::read_stable_patch_candidate(path, observed, limit)?;
+            let (data, time) = bald_input_cache_io::read_stable_patch_candidate(path, observed, limit)?;
             Some((Self::Read(data), Some(time)))
         }
     }

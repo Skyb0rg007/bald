@@ -20,18 +20,12 @@ pub struct Table {
 }
 impl Table {
     pub fn end(self) -> Option<u32> {
-        self.rva
-            .checked_add(12)?
-            .checked_add(self.used.checked_mul(12)?)
+        self.rva.checked_add(12)?.checked_add(self.used.checked_mul(12)?)
     }
     fn valid(self) -> bool {
         self.used <= self.capacity
             && self.end().is_some()
-            && self
-                .rva
-                .checked_add(12)
-                .and_then(|start| start.checked_add(self.capacity.checked_mul(12)?))
-                .is_some()
+            && self.rva.checked_add(12).and_then(|start| start.checked_add(self.capacity.checked_mul(12)?)).is_some()
     }
 }
 
@@ -62,11 +56,7 @@ impl Site {
         }
     }
     fn decode(bytes: &[u8]) -> Option<Self> {
-        let key = |at| {
-            Some(u128::from_le_bytes(
-                bytes.get(at..at + 16)?.try_into().ok()?,
-            ))
-        };
+        let key = |at| Some(u128::from_le_bytes(bytes.get(at..at + 16)?.try_into().ok()?));
         let site = Self {
             import: key(0)?,
             source: key(16)?,
@@ -126,10 +116,8 @@ impl<'a> View<'a> {
         let (aliases, alias_end) = aliases::View::parse(bytes, end, word(bytes, 28)? as usize)?;
         let end = alias_end.checked_add(number(bytes, 88)?)?;
         let providers = providers::View::parse(bytes.get(alias_end..end)?)?;
-        if directory_checksum(
-            bytes,
-            end - providers.encoded().len() + providers.authenticated_len(),
-        )? != bytes.get(72..88)?
+        if directory_checksum(bytes, end - providers.encoded().len() + providers.authenticated_len())?
+            != bytes.get(72..88)?
         {
             return None;
         }
@@ -159,15 +147,7 @@ impl<'a> View<'a> {
         if next != bytes.len() || total != table.used {
             return None;
         }
-        Some(Self {
-            bytes,
-            table,
-            bounds,
-            owned,
-            owners,
-            aliases,
-            providers,
-        })
+        Some(Self { bytes, table, bounds, owned, owners, aliases, providers })
     }
     pub fn aliases(self) -> aliases::View<'a> {
         self.aliases
@@ -198,12 +178,9 @@ impl<'a> View<'a> {
         let encoded = aliases::encode(aliases)?;
         let provider_len = u64::try_from(providers.len()).ok()?;
         let directory = HEADER.checked_add(self.owners.checked_mul(DIRECTORY)?)?;
-        let previous = directory
-            .checked_add(self.aliases.encoded_len())?
-            .checked_add(self.providers.encoded().len())?;
-        let payload = directory
-            .checked_add(encoded.len())?
-            .checked_add(providers.len())?;
+        let previous =
+            directory.checked_add(self.aliases.encoded_len())?.checked_add(self.providers.encoded().len())?;
+        let payload = directory.checked_add(encoded.len())?.checked_add(providers.len())?;
         let rows = self.bytes.get(previous..)?;
         let mut out = Vec::with_capacity(payload.checked_add(rows.len())?);
         out.extend_from_slice(self.bytes.get(..directory)?);
@@ -211,9 +188,7 @@ impl<'a> View<'a> {
         out[88..96].copy_from_slice(&provider_len.to_le_bytes());
         out[28..32].copy_from_slice(&u32::try_from(aliases.len()).ok()?.to_le_bytes());
         for row in out[HEADER..].as_chunks_mut::<DIRECTORY>().0 {
-            let offset = number(row, 8)?
-                .checked_sub(previous)?
-                .checked_add(payload)?;
+            let offset = number(row, 8)?.checked_sub(previous)?.checked_add(payload)?;
             row[8..16].copy_from_slice(&(offset as u64).to_le_bytes());
         }
         out.extend_from_slice(&encoded);
@@ -235,9 +210,7 @@ impl<'a> View<'a> {
     }
     /// Absence means no sites; corrupt rows are distinct from absence.
     pub fn sites(self, owner: u32) -> Option<Vec<Site>> {
-        let rows = self.bytes[HEADER..HEADER + self.owners * DIRECTORY]
-            .as_chunks::<DIRECTORY>()
-            .0;
+        let rows = self.bytes[HEADER..HEADER + self.owners * DIRECTORY].as_chunks::<DIRECTORY>().0;
         let Ok(index) = rows.binary_search_by_key(&owner, |row| word(row, 0).unwrap()) else {
             return Some(Vec::new());
         };
@@ -248,27 +221,15 @@ impl<'a> View<'a> {
         if checksum(bytes) != row.get(24..40)? {
             return None;
         }
-        bytes
-            .as_chunks::<ROW>()
-            .0
-            .iter()
-            .map(|row| Site::decode(row))
-            .collect()
+        bytes.as_chunks::<ROW>().0.iter().map(|row| Site::decode(row)).collect()
     }
     pub fn valid_indices(self, objects: usize, outputs: usize) -> bool {
-        (self.table.output as usize) < outputs
-            && self
-                .owners()
-                .last()
-                .is_none_or(|owner| (owner as usize) < objects)
+        (self.table.output as usize) < outputs && self.owners().last().is_none_or(|owner| (owner as usize) < objects)
     }
     pub fn valid_extent(self, output_rva: u64, size: u64) -> bool {
         u64::from(self.table.rva)
             .checked_sub(output_rva)
-            .and_then(|at| {
-                at.checked_add(12)?
-                    .checked_add(u64::from(self.table.capacity).checked_mul(12)?)
-            })
+            .and_then(|at| at.checked_add(12)?.checked_add(u64::from(self.table.capacity).checked_mul(12)?))
             .is_some_and(|end| end <= size)
     }
     /// Replace only completed source owners, including explicit empty rows for
@@ -306,12 +267,7 @@ impl<'a> View<'a> {
 
 /// Preserve full-writer object/section/relocation order, including duplicate
 /// records. Neither sorting by RVA nor deduplicating changes runtime ordering.
-pub fn record(
-    table: Table,
-    bounds: [u128; 2],
-    owned: u8,
-    owners: &BTreeMap<u32, Vec<Site>>,
-) -> Option<Vec<u8>> {
+pub fn record(table: Table, bounds: [u128; 2], owned: u8, owners: &BTreeMap<u32, Vec<Site>>) -> Option<Vec<u8>> {
     record_with_aliases(table, bounds, owned, owners, &[])
 }
 pub fn record_with_aliases(
@@ -337,17 +293,13 @@ fn record_metadata(
         return None;
     }
     let nonempty: Vec<_> = owners.iter().filter(|(_, rows)| !rows.is_empty()).collect();
-    let total = nonempty.iter().try_fold(0u32, |n, (_, rows)| {
-        n.checked_add(u32::try_from(rows.len()).ok()?)
-    })?;
+    let total = nonempty.iter().try_fold(0u32, |n, (_, rows)| n.checked_add(u32::try_from(rows.len()).ok()?))?;
     if total != table.used {
         return None;
     }
     let directory_end = HEADER.checked_add(nonempty.len().checked_mul(DIRECTORY)?)?;
     let alias_bytes = aliases::encode(aliases)?;
-    let payload = directory_end
-        .checked_add(alias_bytes.len())?
-        .checked_add(providers.len())?;
+    let payload = directory_end.checked_add(alias_bytes.len())?.checked_add(providers.len())?;
     let size = payload.checked_add(usize::try_from(total).ok()?.checked_mul(ROW)?)?;
     let mut out = Vec::new();
     out.try_reserve_exact(size).ok()?;
@@ -355,12 +307,7 @@ fn record_metadata(
     out.extend_from_slice(&alias_bytes);
     out.extend_from_slice(providers);
     out[..8].copy_from_slice(MAGIC);
-    for (at, value) in [
-        (8, table.output),
-        (12, table.rva),
-        (16, table.used),
-        (20, table.capacity),
-    ] {
+    for (at, value) in [(8, table.output), (12, table.rva), (16, table.used), (20, table.capacity)] {
         out[at..at + 4].copy_from_slice(&value.to_le_bytes());
     }
     out[24..28].copy_from_slice(&u32::from(owned).to_le_bytes());
@@ -385,23 +332,16 @@ fn record_metadata(
         out[at + 16..at + 24].copy_from_slice(&((rows.len() * ROW) as u64).to_le_bytes());
         out[at + 24..at + 40].copy_from_slice(&hash);
     }
-    let hash = directory_checksum(
-        &out,
-        payload - providers.len() + providers::View::parse(providers)?.authenticated_len(),
-    )?;
+    let hash =
+        directory_checksum(&out, payload - providers.len() + providers::View::parse(providers)?.authenticated_len())?;
     out[72..88].copy_from_slice(&hash);
     Some(out)
 }
 fn word(data: &[u8], at: usize) -> Option<u32> {
-    Some(u32::from_le_bytes(
-        data.get(at..at.checked_add(4)?)?.try_into().ok()?,
-    ))
+    Some(u32::from_le_bytes(data.get(at..at.checked_add(4)?)?.try_into().ok()?))
 }
 fn number(data: &[u8], at: usize) -> Option<usize> {
-    usize::try_from(u64::from_le_bytes(
-        data.get(at..at.checked_add(8)?)?.try_into().ok()?,
-    ))
-    .ok()
+    usize::try_from(u64::from_le_bytes(data.get(at..at.checked_add(8)?)?.try_into().ok()?)).ok()
 }
 fn checksum(bytes: &[u8]) -> [u8; 16] {
     twox_hash::XxHash3_128::oneshot(bytes).to_le_bytes()

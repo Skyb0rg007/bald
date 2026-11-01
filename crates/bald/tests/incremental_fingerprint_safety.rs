@@ -11,11 +11,7 @@ const UNCACHED: &[(&str, &str)] = &[("BALD_CACHE", "0")];
 
 fn agrees_with_scratch(t: &TestDir, flags: &[&str], exit: Option<i32>) {
     let (image, output) = t.link(flags);
-    assert!(
-        output.status.success(),
-        "{}",
-        String::from_utf8_lossy(&output.stderr)
-    );
+    assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
     if let Some(exit) = exit {
         assert_eq!(run(&image).status.code(), Some(exit));
     }
@@ -66,11 +62,7 @@ fn paired_absolute_symbol_edits_relocate_other_objects() {
             if step != 0 {
                 t.objects.pop();
             }
-            let object = t.compile(
-                "defs.s",
-                &format!(".globl foo,bar\n.set foo,{}\n.set bar,{}\n", bit, bit + 1),
-                &[],
-            );
+            let object = t.compile("defs.s", &format!(".globl foo,bar\n.set foo,{}\n.set bar,{}\n", bit, bit + 1), &[]);
             if archive {
                 t.objects.pop();
                 t.archive("libdefs.a", &[&object], "rcs");
@@ -96,9 +88,7 @@ fn suffixed_eh_frame_edits_rebuild_unwind_records() {
                 ".text\n.globl _start\n_start:\n.cfi_startproc\n.cfi_def_cfa_offset {offset}\nmov $60,%eax; xor %edi,%edi; syscall\n.cfi_endproc\n"
             ), &[]);
             output_ok(
-                Command::new("objcopy")
-                    .args(["--rename-section", ".eh_frame=.eh_frame.foo"])
-                    .arg(object),
+                Command::new("objcopy").args(["--rename-section", ".eh_frame=.eh_frame.foo"]).arg(object),
                 "rename unwind section",
             );
             agrees_with_scratch(&t, flags, Some(0));
@@ -112,22 +102,13 @@ fn changed_gnu_warning_sections_report_current_messages() {
         return;
     }
     let source = |message, value| {
-        format!(
-            ".text\n.globl foo\nfoo: mov ${value},%eax; ret\n.section .gnu.warning.foo\n.asciz \"{message}\"\n"
-        )
+        format!(".text\n.globl foo\nfoo: mov ${value},%eax; ret\n.section .gnu.warning.foo\n.asciz \"{message}\"\n")
     };
     for incremental in [false, true] {
         let flags = if incremental { FLAGS } else { &FLAGS[..2] };
         let mut t = TestDir::new();
-        t.compile(
-            "start.s",
-            ".text\n.globl _start\n_start: call foo; mov $60,%eax; xor %edi,%edi; syscall\n",
-            &[],
-        );
-        for (step, message) in ["old warning", "new warning", "old warning"]
-            .into_iter()
-            .enumerate()
-        {
+        t.compile("start.s", ".text\n.globl _start\n_start: call foo; mov $60,%eax; xor %edi,%edi; syscall\n", &[]);
+        for (step, message) in ["old warning", "new warning", "old warning"].into_iter().enumerate() {
             if step != 0 {
                 t.objects.pop();
             }
@@ -136,19 +117,12 @@ fn changed_gnu_warning_sections_report_current_messages() {
             assert!(output.status.success());
             let stderr = String::from_utf8_lossy(&output.stderr);
             assert!(stderr.contains(message), "{stderr}");
-            let other = if message == "old warning" {
-                "new warning"
-            } else {
-                "old warning"
-            };
+            let other = if message == "old warning" { "new warning" } else { "old warning" };
             assert!(!stderr.contains(other), "{stderr}");
             agrees_with_scratch(&t, flags, Some(0));
             let (_, output) = t.link(flags);
             assert_verdict(&output, "null");
-            assert!(
-                String::from_utf8_lossy(&output.stderr).contains(message),
-                "unchanged relink lost its GNU warning"
-            );
+            assert!(String::from_utf8_lossy(&output.stderr).contains(message), "unchanged relink lost its GNU warning");
             t.objects.pop();
             t.compile("defs.s", &source(message, 1), &[]);
             let (_, output) = t.link(flags);
@@ -181,20 +155,12 @@ fn selecting_another_section_name_table_replans_the_output() {
         let alternate = (0..view.section_count())
             .find(|&i| view.section_name(view.section(i).unwrap()) == Some(b".alternate"))
             .unwrap();
-        let destination = view
-            .section(alternate)
-            .unwrap()
-            .file_range(bytes.len())
-            .unwrap()
-            .start;
+        let destination = view.section(alternate).unwrap().file_range(bytes.len()).unwrap().start;
         let table = u64::from_le_bytes(bytes[40..48].try_into().unwrap()) as usize;
         bytes[table + alternate * 64 + 4..table + alternate * 64 + 8]
             .copy_from_slice(&bald_elf_types::SHT_STRTAB.to_le_bytes());
         bytes[destination..destination + names.len()].copy_from_slice(&names);
-        let text = names
-            .windows(6)
-            .position(|name| name == b".text\0")
-            .unwrap();
+        let text = names.windows(6).position(|name| name == b".text\0").unwrap();
         bytes[destination + text..destination + text + 6].copy_from_slice(b".fini\0");
         std::fs::write(&object, &bytes).unwrap();
         agrees_with_scratch(&t, flags, Some(0));
@@ -239,19 +205,13 @@ fn oversized_changed_inputs_keep_full_link_fallback_and_current_code() {
     for exit in [7u8, 0, 9] {
         bytes[immediate] = exit;
         std::fs::write(&object, &bytes).unwrap();
-        std::fs::File::open(&object)
-            .unwrap()
-            .set_modified(mtime)
-            .unwrap();
+        std::fs::File::open(&object).unwrap().set_modified(mtime).unwrap();
         let (image, output) = t.link(&flags);
         assert_verdict(&output, "full");
         let stderr = String::from_utf8_lossy(&output.stderr);
         assert!(stderr.contains("candidate bytes exceeds"), "{stderr}");
         assert_eq!(run(&image).status.code(), Some(exit as i32));
-        assert_eq!(
-            std::fs::read(&image).unwrap(),
-            link_image(&t, "scratch", &flags, UNCACHED)
-        );
+        assert_eq!(std::fs::read(&image).unwrap(), link_image(&t, "scratch", &flags, UNCACHED));
     }
     // A settled full read restores stamp-based null linking as before.
     std::thread::sleep(std::time::Duration::from_millis(60));

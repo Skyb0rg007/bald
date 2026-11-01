@@ -1,18 +1,16 @@
 //! PE image and section header emission.
 
-use bald_coff_types::{
-    IMAGE_SCN_CNT_CODE, IMAGE_SCN_CNT_INITIALIZED_DATA, IMAGE_SCN_CNT_UNINITIALIZED_DATA,
-};
+use bald_coff_types::{IMAGE_SCN_CNT_CODE, IMAGE_SCN_CNT_INITIALIZED_DATA, IMAGE_SCN_CNT_UNINITIALIZED_DATA};
 use bald_error::{Diagnostic, ErrorKind};
 use bald_pe_write_plan::OutSec;
 use bald_pe_write_types::OutputSectionId;
 
 // DOS stub code and message; the "MZ" header is written separately.
 pub const DOS_STUB: &[u8] = &[
-    0x0e, 0x1f, 0xba, 0x0e, 0x00, 0xb4, 0x09, 0xcd, 0x21, 0xb8, 0x01, 0x4c, 0xcd, 0x21, b'T', b'h',
-    b'i', b's', b' ', b'p', b'r', b'o', b'g', b'r', b'a', b'm', b' ', b'c', b'a', b'n', b'n', b'o',
-    b't', b' ', b'b', b'e', b' ', b'r', b'u', b'n', b' ', b'i', b'n', b' ', b'D', b'O', b'S', b' ',
-    b'm', b'o', b'd', b'e', b'.', b'\r', b'\r', b'\n', b'$', 0, 0, 0, 0, 0, 0, 0,
+    0x0e, 0x1f, 0xba, 0x0e, 0x00, 0xb4, 0x09, 0xcd, 0x21, 0xb8, 0x01, 0x4c, 0xcd, 0x21, b'T', b'h', b'i', b's', b' ',
+    b'p', b'r', b'o', b'g', b'r', b'a', b'm', b' ', b'c', b'a', b'n', b'n', b'o', b't', b' ', b'b', b'e', b' ', b'r',
+    b'u', b'n', b' ', b'i', b'n', b' ', b'D', b'O', b'S', b' ', b'm', b'o', b'd', b'e', b'.', b'\r', b'\r', b'\n',
+    b'$', 0, 0, 0, 0, 0, 0, 0,
 ];
 
 pub struct HeaderInputs<'a> {
@@ -139,11 +137,8 @@ fn checked_align_up(value: u64, alignment: u64, field: &str) -> DiagnosticResult
     if alignment == 0 {
         return Err(invariant(format!("PE {field} alignment must be nonzero")));
     }
-    bald_arithmetic::checked_align_up(value, alignment).ok_or_else(|| {
-        invariant(format!(
-            "PE {field} value {value:#x} overflows while aligning"
-        ))
-    })
+    bald_arithmetic::checked_align_up(value, alignment)
+        .ok_or_else(|| invariant(format!("PE {field} value {value:#x} overflows while aligning")))
 }
 
 fn encoded_directory(directory: [u64; 2], name: &str) -> DiagnosticResult<[u32; 2]> {
@@ -151,18 +146,10 @@ fn encoded_directory(directory: [u64; 2], name: &str) -> DiagnosticResult<[u32; 
         return Ok([0, 0]);
     }
     Ok([
-        u32::try_from(directory[0]).map_err(|_| {
-            invariant(format!(
-                "PE {name} directory RVA value {:#x} exceeds u32",
-                directory[0]
-            ))
-        })?,
-        u32::try_from(directory[1]).map_err(|_| {
-            invariant(format!(
-                "PE {name} directory size value {:#x} exceeds u32",
-                directory[1]
-            ))
-        })?,
+        u32::try_from(directory[0])
+            .map_err(|_| invariant(format!("PE {name} directory RVA value {:#x} exceeds u32", directory[0])))?,
+        u32::try_from(directory[1])
+            .map_err(|_| invariant(format!("PE {name} directory size value {:#x} exceeds u32", directory[1])))?,
     ])
 }
 
@@ -198,8 +185,8 @@ fn write_headers_inner(file: &mut [u8], inputs: &HeaderInputs<'_>) -> Diagnostic
 
     let pe_off = pe_offset(dos_stub);
     let pe_offset = u32::try_from(pe_off).map_err(|_| invariant("PE header offset exceeds u32"))?;
-    let section_count = u16::try_from(order.len())
-        .map_err(|_| invariant(format!("PE section count {} exceeds u16", order.len())))?;
+    let section_count =
+        u16::try_from(order.len()).map_err(|_| invariant(format!("PE section count {} exceeds u16", order.len())))?;
     let coff = pe_off + 4;
     let opt = coff + 20;
     // A 32-bit x86 image's PE32 optional header: a 32-bit image base after
@@ -209,18 +196,10 @@ fn write_headers_inner(file: &mut [u8], inputs: &HeaderInputs<'_>) -> Diagnostic
     let wide = if pe32 { 0 } else { 16 };
     let required_size = opt
         .checked_add(240)
-        .and_then(|size| {
-            order
-                .len()
-                .checked_mul(40)
-                .and_then(|headers| size.checked_add(headers))
-        })
+        .and_then(|size| order.len().checked_mul(40).and_then(|headers| size.checked_add(headers)))
         .ok_or_else(|| invariant("PE header size overflows usize"))?;
     if file.len() < required_size {
-        return Err(invariant(format!(
-            "PE output is {} bytes, but its headers require {required_size}",
-            file.len()
-        )));
+        return Err(invariant(format!("PE output is {} bytes, but its headers require {required_size}", file.len())));
     }
 
     let encoded_entry_rva = u32_field(entry_rva, "entry RVA")?;
@@ -231,10 +210,7 @@ fn write_headers_inner(file: &mut [u8], inputs: &HeaderInputs<'_>) -> Diagnostic
     let encoded_iat = if import_dirs[1] == 0 {
         [0, 0]
     } else {
-        [
-            u32_field(import_dirs[2], "IAT directory RVA")?,
-            u32_field(import_dirs[3], "IAT directory size")?,
-        ]
+        [u32_field(import_dirs[2], "IAT directory RVA")?, u32_field(import_dirs[3], "IAT directory size")?]
     };
     let encoded_exception = encoded_directory(exception_dir, "exception")?;
     let encoded_export = encoded_directory(export_dir, "export")?;
@@ -273,23 +249,14 @@ fn write_headers_inner(file: &mut [u8], inputs: &HeaderInputs<'_>) -> Diagnostic
         } else {
             aligned_size
         };
-        *total = total
-            .checked_add(aggregate_size)
-            .ok_or_else(|| invariant("PE aggregate section size overflows u64"))?;
+        *total =
+            total.checked_add(aggregate_size).ok_or_else(|| invariant("PE aggregate section size overflows u64"))?;
         encoded_sections.push(EncodedSection {
             output_index: index,
             virtual_size: u32_field(os.size, "section virtual size")?,
             rva: u32_field(os.rva, "section RVA")?,
-            raw_size: if os.raw_size() != 0 {
-                u32_field(aligned_size, "section raw size")?
-            } else {
-                0
-            },
-            file_offset: if os.raw_size() != 0 {
-                u32_field(os.file_off, "section file offset")?
-            } else {
-                0
-            },
+            raw_size: if os.raw_size() != 0 { u32_field(aligned_size, "section raw size")? } else { 0 },
+            file_offset: if os.raw_size() != 0 { u32_field(os.file_off, "section file offset")? } else { 0 },
         });
     }
     let encoded_size_code = u32_field(size_code, "code size")?;
@@ -354,8 +321,8 @@ fn write_headers_inner(file: &mut [u8], inputs: &HeaderInputs<'_>) -> Diagnostic
             .iter()
             .find(|encoded| section_flags(&outsecs[encoded.output_index.index()]) & 0x20 == 0)
             .map_or(0, |encoded| encoded.rva);
-        let image_base = u32::try_from(opts.optional.image_base)
-            .map_err(|_| invariant("a 32-bit image's base exceeds u32"))?;
+        let image_base =
+            u32::try_from(opts.optional.image_base).map_err(|_| invariant("a 32-bit image's base exceeds u32"))?;
         put32(file, opt + 24, base_of_data);
         put32(file, opt + 28, image_base);
     } else {
@@ -380,24 +347,14 @@ fn write_headers_inner(file: &mut [u8], inputs: &HeaderInputs<'_>) -> Diagnostic
         file,
         opt + 70,
         opts.optional.dll_characteristics
-            | if opts.optional.high_entropy_va {
-                0x0020
-            } else {
-                0
-            }
-            | if opts.optional.dynamic_base {
-                0x0040
-            } else {
-                0
-            }
+            | if opts.optional.high_entropy_va { 0x0020 } else { 0 }
+            | if opts.optional.dynamic_base { 0x0040 } else { 0 }
             | if opts.optional.nx_compat { 0x0100 } else { 0 }
             | if opts.optional.guard_cf { 0x4000 } else { 0 },
     );
     if pe32 {
-        let narrow = |value: u64| {
-            u32::try_from(value)
-                .map_err(|_| invariant("a 32-bit image's stack or heap size exceeds u32"))
-        };
+        let narrow =
+            |value: u64| u32::try_from(value).map_err(|_| invariant("a 32-bit image's stack or heap size exceeds u32"));
         put32(file, opt + 72, narrow(opts.optional.stack_reserve)?);
         put32(file, opt + 76, narrow(opts.optional.stack_commit)?);
         put32(file, opt + 80, narrow(opts.optional.heap_reserve)?);
@@ -520,20 +477,15 @@ pub fn write_reproducible_timestamp(file: &mut [u8], debug_entries: &[usize]) {
     }
 }
 
-pub const MISSING_GUARD_CONFIG_WARNING: &str =
-    "Control Flow Guard is enabled but '_load_config_used' is missing";
+pub const MISSING_GUARD_CONFIG_WARNING: &str = "Control Flow Guard is enabled but '_load_config_used' is missing";
 
-pub const MISSING_LOAD_CONFIG_WARNING: &str =
-    "_load_config_used not found, /dependentloadflag will have no effect";
-pub const SMALL_LOAD_CONFIG_WARNING: &str =
-    "'_load_config_used' structure too small to include DependentLoadFlags";
+pub const MISSING_LOAD_CONFIG_WARNING: &str = "_load_config_used not found, /dependentloadflag will have no effect";
+pub const SMALL_LOAD_CONFIG_WARNING: &str = "'_load_config_used' structure too small to include DependentLoadFlags";
 
 pub fn dependent_load_warning(size: Option<u32>, pe32: bool) -> Option<String> {
     match size {
         None => Some(MISSING_LOAD_CONFIG_WARNING.into()),
-        Some(size) if size < if pe32 { 0x38 } else { 0x50 } => {
-            Some(SMALL_LOAD_CONFIG_WARNING.into())
-        }
+        Some(size) if size < if pe32 { 0x38 } else { 0x50 } => Some(SMALL_LOAD_CONFIG_WARNING.into()),
         Some(_) => None,
     }
 }
@@ -550,9 +502,7 @@ pub fn write_dependent_load_flags(
     let Some(at) = load_config else {
         return dependent_load_warning(None, pe32);
     };
-    let size = file
-        .get(at..at + 4)
-        .map_or(0, |size| u32::from_le_bytes(size.try_into().unwrap()));
+    let size = file.get(at..at + 4).map_or(0, |size| u32::from_le_bytes(size.try_into().unwrap()));
     let offset = if pe32 { 0x36 } else { 0x4e };
     match file.get_mut(at + offset..at + offset + 2) {
         Some(field) if size as usize >= offset + 2 => {
@@ -673,10 +623,7 @@ mod tests {
         assert_eq!(stored, sum + copy.len() as u32);
         // Re-running over the stored checksum gives the same value.
         write_checksum(&mut file);
-        assert_eq!(
-            u32::from_le_bytes(file[at..at + 4].try_into().unwrap()),
-            stored
-        );
+        assert_eq!(u32::from_le_bytes(file[at..at + 4].try_into().unwrap()), stored);
     }
 
     #[test]
@@ -721,15 +668,9 @@ mod tests {
             has_raw: true,
             initialized_size: None,
         }];
-        let error = write_headers(
-            &mut vec![0u8; 0x200],
-            &inputs(options, &oversized, &[OutputSectionId::default()]),
-        )
-        .unwrap_err();
-        assert!(
-            error.to_string().contains("section virtual size"),
-            "{error}"
-        );
+        let error = write_headers(&mut vec![0u8; 0x200], &inputs(options, &oversized, &[OutputSectionId::default()]))
+            .unwrap_err();
+        assert!(error.to_string().contains("section virtual size"), "{error}");
 
         let sections: Vec<OutSec> = (0..2)
             .map(|_| OutSec {
@@ -748,10 +689,7 @@ mod tests {
             &inputs(
                 options,
                 &sections,
-                &[
-                    OutputSectionId::from_usize_unchecked(0),
-                    OutputSectionId::from_usize_unchecked(1),
-                ],
+                &[OutputSectionId::from_usize_unchecked(0), OutputSectionId::from_usize_unchecked(1)],
             ),
         )
         .unwrap_err();

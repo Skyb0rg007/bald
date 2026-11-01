@@ -28,20 +28,14 @@ pub fn install_signals() -> Result<()> {
         action.sa_sigaction = interrupt as *const () as usize;
         libc::sigemptyset(&mut action.sa_mask);
         for signal in [libc::SIGINT, libc::SIGTERM] {
-            ensure!(
-                libc::sigaction(signal, &action, std::ptr::null_mut()) == 0,
-                "install signal handler"
-            );
+            ensure!(libc::sigaction(signal, &action, std::ptr::null_mut()) == 0, "install signal handler");
         }
     }
     Ok(())
 }
 
 pub fn check_interrupted() -> Result<()> {
-    ensure!(
-        !INTERRUPTED.load(Ordering::Relaxed),
-        "benchmark interrupted"
-    );
+    ensure!(!INTERRUPTED.load(Ordering::Relaxed), "benchmark interrupted");
     Ok(())
 }
 
@@ -49,11 +43,7 @@ fn pipe() -> Result<(OwnedFd, OwnedFd)> {
     let mut fds = [0; 2];
     // SAFETY: successful pipe returns two new descriptors, each owned once.
     unsafe {
-        ensure!(
-            libc::pipe(fds.as_mut_ptr()) == 0,
-            "pipe: {}",
-            std::io::Error::last_os_error()
-        );
+        ensure!(libc::pipe(fds.as_mut_ptr()) == 0, "pipe: {}", std::io::Error::last_os_error());
         Ok((OwnedFd::from_raw_fd(fds[0]), OwnedFd::from_raw_fd(fds[1])))
     }
 }
@@ -65,11 +55,7 @@ fn readable(fd: i32, deadline: Instant) -> Result<bool> {
         if left.is_zero() {
             return Ok(false);
         }
-        let mut poll = libc::pollfd {
-            fd,
-            events: libc::POLLIN,
-            revents: 0,
-        };
+        let mut poll = libc::pollfd { fd, events: libc::POLLIN, revents: 0 };
         let result = unsafe { libc::poll(&mut poll, 1, left.as_millis().clamp(1, 100) as i32) };
         if result > 0 {
             return Ok(true);
@@ -85,11 +71,7 @@ fn exit_event(pid: i32) -> Result<OwnedFd> {
     let fd = unsafe { libc::syscall(libc::SYS_pidfd_open, pid, 0) as i32 };
     #[cfg(target_os = "macos")]
     let fd = unsafe { libc::kqueue() };
-    ensure!(
-        fd >= 0,
-        "process exit event unavailable: {}",
-        std::io::Error::last_os_error()
-    );
+    ensure!(fd >= 0, "process exit event unavailable: {}", std::io::Error::last_os_error());
     let event = unsafe { OwnedFd::from_raw_fd(fd) };
     #[cfg(target_os = "macos")]
     {
@@ -183,14 +165,9 @@ pub fn run(
     timeout: Duration,
 ) -> Result<(f64, i32, String)> {
     check_interrupted()?;
-    ensure!(
-        !command.is_empty() && Path::new(&command[0]).is_absolute(),
-        "executable must be absolute"
-    );
-    let argv: Vec<CString> = command
-        .iter()
-        .map(|s| CString::new(s.as_bytes()))
-        .collect::<std::result::Result<_, _>>()?;
+    ensure!(!command.is_empty() && Path::new(&command[0]).is_absolute(), "executable must be absolute");
+    let argv: Vec<CString> =
+        command.iter().map(|s| CString::new(s.as_bytes())).collect::<std::result::Result<_, _>>()?;
     let mut args: Vec<_> = argv.iter().map(|s| s.as_ptr()).collect();
     args.push(std::ptr::null());
     let env: Vec<CString> = env
@@ -210,10 +187,7 @@ pub fn run(
     let null = File::options().write(true).open("/dev/null")?;
     let mut errors = tempfile::tempfile()?;
     #[cfg(target_os = "linux")]
-    ensure!(
-        unsafe { libc::prctl(libc::PR_SET_CHILD_SUBREAPER, 1, 0, 0, 0) } == 0,
-        "enable descendant reaping"
-    );
+    ensure!(unsafe { libc::prctl(libc::PR_SET_CHILD_SUBREAPER, 1, 0, 0, 0) } == 0, "enable descendant reaping");
     let pid = unsafe { libc::fork() };
     ensure!(pid >= 0, "fork: {}", std::io::Error::last_os_error());
     if pid == 0 {
@@ -246,27 +220,17 @@ pub fn run(
     let mut child = Child { pid, reaped: false };
     drop(ready_w);
     drop(go_r);
-    ensure!(
-        readable(ready_r.as_raw_fd(), Instant::now() + timeout)?,
-        "launcher setup timed out"
-    );
+    ensure!(readable(ready_r.as_raw_fd(), Instant::now() + timeout)?, "launcher setup timed out");
     let mut ready = 0_u8;
     ensure!(
-        unsafe { libc::read(ready_r.as_raw_fd(), (&raw mut ready).cast(), 1) } == 1
-            && ready == b'R',
+        unsafe { libc::read(ready_r.as_raw_fd(), (&raw mut ready).cast(), 1) } == 1 && ready == b'R',
         "launcher setup failed"
     );
     let event = exit_event(pid)?;
     let started = Instant::now();
     let go = b'G';
-    ensure!(
-        unsafe { libc::write(go_w.as_raw_fd(), (&raw const go).cast(), 1) } == 1,
-        "release child"
-    );
-    ensure!(
-        readable(event.as_raw_fd(), started + timeout)?,
-        "command timed out"
-    );
+    ensure!(unsafe { libc::write(go_w.as_raw_fd(), (&raw const go).cast(), 1) } == 1, "release child");
+    ensure!(readable(event.as_raw_fd(), started + timeout)?, "command timed out");
     // Status collection is not command execution. In particular, a delayed
     // reap must not inflate the measured interval after observing exit.
     let elapsed = started.elapsed().as_secs_f64() * 1000.0;
@@ -275,11 +239,7 @@ pub fn run(
     ensure!(waited == pid, "child exit status was unavailable");
     drain(pid, Duration::from_secs(30)).context("post-parent-exit drain")?;
     child.pid = 0;
-    let code = if libc::WIFEXITED(status) {
-        libc::WEXITSTATUS(status)
-    } else {
-        -libc::WTERMSIG(status)
-    };
+    let code = if libc::WIFEXITED(status) { libc::WEXITSTATUS(status) } else { -libc::WTERMSIG(status) };
     let size = errors.metadata()?.len();
     errors.seek(SeekFrom::Start(size.saturating_sub(4096)))?;
     let mut tail = Vec::new();
@@ -311,13 +271,9 @@ mod tests {
         assert!(ms > 0.0);
         assert_eq!(code, 7);
         assert!(diagnostic.contains("diagnostic"));
-        let (_, code, _) = run(
-            &["/no-such-bald-bench-program".into()],
-            Path::new("/"),
-            &BTreeMap::new(),
-            Duration::from_secs(5),
-        )
-        .unwrap();
+        let (_, code, _) =
+            run(&["/no-such-bald-bench-program".into()], Path::new("/"), &BTreeMap::new(), Duration::from_secs(5))
+                .unwrap();
         assert_eq!(code, 127);
     }
 
@@ -345,15 +301,8 @@ mod tests {
         let script = format!("echo $$ > {}; sleep 20", pid_file.display());
         let error = shell(&script, 0.1).unwrap_err();
         assert!(error.to_string().contains("timed out"));
-        let pid: i32 = std::fs::read_to_string(pid_file)
-            .unwrap()
-            .trim()
-            .parse()
-            .unwrap();
+        let pid: i32 = std::fs::read_to_string(pid_file).unwrap().trim().parse().unwrap();
         assert_eq!(unsafe { libc::kill(-pid, 0) }, -1);
-        assert_eq!(
-            std::io::Error::last_os_error().raw_os_error(),
-            Some(libc::ESRCH)
-        );
+        assert_eq!(std::io::Error::last_os_error().raw_os_error(), Some(libc::ESRCH));
     }
 }

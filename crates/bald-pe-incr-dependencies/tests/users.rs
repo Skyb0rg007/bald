@@ -3,10 +3,7 @@ use bald_pe_incr_dependencies::{encode, users};
 #[test]
 fn compressed_groups_preserve_roots_and_every_owner() {
     let objects: Vec<u32> = (0..7000).collect();
-    let bytes = encode(vec![
-        (17, false, objects.clone()),
-        (3, true, vec![41, 7, 41]),
-    ]);
+    let bytes = encode(vec![(17, false, objects.clone()), (3, true, vec![41, 7, 41])]);
     let group = users(&bytes, 17, 7000).unwrap();
     assert!(!group.rooted);
     assert_eq!(group.objects, objects);

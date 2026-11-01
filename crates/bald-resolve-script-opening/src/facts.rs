@@ -62,10 +62,7 @@ mod tests {
         assert_eq!(facts.get(&Key::Table(7)).unwrap().reference, Some(3));
         assert_eq!(facts.get(&Key::Table(7)).unwrap().definition, Some(9));
         assert_eq!(facts.get(&Key::Missing(7)).unwrap().weak_reference, Some(4));
-        assert_eq!(
-            facts.get(&Key::Table(11)).unwrap().external_reference,
-            Some(5)
-        );
+        assert_eq!(facts.get(&Key::Table(11)).unwrap().external_reference, Some(5));
         facts.get_mut(&Key::Table(7)).unwrap().reference = Some(1);
         assert_eq!(facts.ensure(Key::Table(7)).reference, Some(1));
         assert!(facts.get_mut(&Key::Missing(11)).is_none());

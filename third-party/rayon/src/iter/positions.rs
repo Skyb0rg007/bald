@@ -18,9 +18,7 @@ pub struct Positions<I, P> {
 
 impl<I: Debug, P> Debug for Positions<I, P> {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.debug_struct("Positions")
-            .field("base", &self.base)
-            .finish()
+        f.debug_struct("Positions").field("base", &self.base).finish()
     }
 }
 
@@ -58,11 +56,7 @@ struct PositionsConsumer<'p, C, P> {
 
 impl<'p, C, P> PositionsConsumer<'p, C, P> {
     fn new(base: C, predicate: &'p P, offset: usize) -> Self {
-        PositionsConsumer {
-            base,
-            predicate,
-            offset,
-        }
+        PositionsConsumer { base, predicate, offset }
     }
 }
 
@@ -85,11 +79,7 @@ where
     }
 
     fn into_folder(self) -> Self::Folder {
-        PositionsFolder {
-            base: self.base.into_folder(),
-            predicate: self.predicate,
-            offset: self.offset,
-        }
+        PositionsFolder { base: self.base.into_folder(), predicate: self.predicate, offset: self.offset }
     }
 
     fn full(&self) -> bool {

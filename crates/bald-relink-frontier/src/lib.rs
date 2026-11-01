@@ -22,24 +22,16 @@ fn bit(key: u128, at: u8) -> bool {
     key & (1u128 << (127 - at)) != 0
 }
 fn prefix(key: u128, at: u8) -> u128 {
-    if at == 0 {
-        0
-    } else {
-        key & (u128::MAX << (128 - at))
-    }
+    if at == 0 { 0 } else { key & (u128::MAX << (128 - at)) }
 }
 fn differing(a: u128, b: u128) -> Option<u8> {
-    u8::try_from((a ^ b).leading_zeros())
-        .ok()
-        .filter(|&n| n < 128)
+    u8::try_from((a ^ b).leading_zeros()).ok().filter(|&n| n < 128)
 }
 fn build(rows: &[(u128, Vec<u8>)], save: &mut impl FnMut(Vec<u8>) -> Id) -> Option<Id> {
     if rows.is_empty() {
         return Some(empty());
     }
-    let size = rows
-        .iter()
-        .try_fold(5usize, |n, (_, v)| n.checked_add(24)?.checked_add(v.len()))?;
+    let size = rows.iter().try_fold(5usize, |n, (_, v)| n.checked_add(24)?.checked_add(v.len()))?;
     if size <= PAGE || rows.len() == 1 {
         return Some(save(page(rows)?));
     }
@@ -71,12 +63,7 @@ impl<'a> Frontier<'a> {
         if root == [0; 16] {
             return None;
         }
-        let this = Self {
-            session,
-            root,
-            staged: BTreeMap::new(),
-            verified: RefCell::default(),
-        };
+        let this = Self { session, root, staged: BTreeMap::new(), verified: RefCell::default() };
         if root != empty() {
             Node::new(&this.load(root)?)?;
         }
@@ -92,12 +79,7 @@ impl<'a> Frontier<'a> {
         self.collect(self.root, None, &mut rows)?;
         Some(rows)
     }
-    fn collect(
-        &self,
-        root: Id,
-        previous: Option<u8>,
-        out: &mut Vec<(u128, Arc<[u8]>)>,
-    ) -> Option<()> {
+    fn collect(&self, root: Id, previous: Option<u8>, out: &mut Vec<(u128, Arc<[u8]>)>) -> Option<()> {
         if root == empty() {
             return Some(());
         }
@@ -111,9 +93,7 @@ impl<'a> Frontier<'a> {
                     out.push((key, Arc::from(value)));
                 }
             }
-            Node::Branch {
-                at, left, right, ..
-            } => {
+            Node::Branch { at, left, right, .. } => {
                 if previous.is_some_and(|old| old >= at) {
                     return None;
                 }
@@ -124,12 +104,7 @@ impl<'a> Frontier<'a> {
         Some(())
     }
     fn load(&self, key: Id) -> Option<Arc<[u8]>> {
-        if let Some(bytes) = self
-            .staged
-            .get(&key)
-            .cloned()
-            .or_else(|| self.verified.borrow().get(&key).cloned())
-        {
+        if let Some(bytes) = self.staged.get(&key).cloned().or_else(|| self.verified.borrow().get(&key).cloned()) {
             return Some(bytes);
         }
         let bytes = self.session.retained(key)?;
@@ -156,12 +131,7 @@ impl<'a> Frontier<'a> {
             let bytes = self.load(root)?;
             match Node::new(&bytes)? {
                 Node::Page(page) => return Some(page.get(key)?.map(Arc::from)),
-                Node::Branch {
-                    at,
-                    representative,
-                    left,
-                    right,
-                } => {
+                Node::Branch { at, representative, left, right } => {
                     if previous.is_some_and(|old| old >= at) {
                         return None;
                     }
@@ -217,9 +187,7 @@ impl<'a> Frontier<'a> {
             return None;
         }
         if root == empty() {
-            return value.map_or(Some(root), |v| {
-                Some(self.store(page(&[(key, v.to_vec())])?))
-            });
+            return value.map_or(Some(root), |v| Some(self.store(page(&[(key, v.to_vec())])?)));
         }
         let bytes = self.load(root)?;
         match Node::new(&bytes)? {
@@ -240,12 +208,7 @@ impl<'a> Frontier<'a> {
                 }
                 build(&rows, &mut |b| self.store(b))
             }
-            Node::Branch {
-                at,
-                representative,
-                mut left,
-                mut right,
-            } => {
+            Node::Branch { at, representative, mut left, mut right } => {
                 if prefix(key, at) != prefix(representative, at) {
                     let Some(value) = value else {
                         return Some(root);
@@ -255,11 +218,7 @@ impl<'a> Frontier<'a> {
                         return None;
                     }
                     let leaf = self.store(page(&[(key, value.to_vec())])?);
-                    let (left, right) = if bit(key, fork) {
-                        (root, leaf)
-                    } else {
-                        (leaf, root)
-                    };
+                    let (left, right) = if bit(key, fork) { (root, leaf) } else { (leaf, root) };
                     return Some(self.store(branch(fork, key, left, right)));
                 }
                 if bit(key, at) {

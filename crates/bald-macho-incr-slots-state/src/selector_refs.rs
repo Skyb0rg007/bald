@@ -11,15 +11,11 @@ impl SelectorRefs {
         let mut at = 0;
         while at < values.len() {
             let start = values[at];
-            let stride = values
-                .get(at + 1)
-                .and_then(|&next| u32::try_from(next - start).ok())
-                .unwrap_or(0);
+            let stride = values.get(at + 1).and_then(|&next| u32::try_from(next - start).ok()).unwrap_or(0);
             let mut count = 1;
             while count < u32::MAX as usize
                 && at + count < values.len()
-                && values.get(at + count).copied()
-                    == start.checked_add(count as u64 * u64::from(stride))
+                && values.get(at + count).copied() == start.checked_add(count as u64 * u64::from(stride))
             {
                 count += 1;
             }
@@ -50,10 +46,7 @@ impl SelectorRefs {
 pub fn valid(bytes: &[u8]) -> bool {
     bytes.as_chunks::<WIDTH>().0.iter().all(|row| {
         let (start, count, stride) = run(row);
-        count != 0
-            && start
-                .checked_add(u64::from(count - 1) * u64::from(stride))
-                .is_some()
+        count != 0 && start.checked_add(u64::from(count - 1) * u64::from(stride)).is_some()
     })
 }
 fn run(row: &[u8; WIDTH]) -> (u64, u32, u32) {

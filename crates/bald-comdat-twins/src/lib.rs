@@ -34,10 +34,7 @@ pub fn twins<'link>(
     dropped: impl Fn(usize, usize) -> bool + Sync,
 ) -> FxHashMap<InputSectionId, InputSectionId> {
     let mut found = FxHashMap::default();
-    if files
-        .iter()
-        .all(|obj| obj.comdat_groups.is_empty() && !obj.section_features.has_linkonce())
-    {
+    if files.iter().all(|obj| obj.comdat_groups.is_empty() && !obj.section_features.has_linkonce()) {
         return found;
     }
     // Few groups hold a wanted member. The scan is sequential: it runs
@@ -61,9 +58,7 @@ pub fn twins<'link>(
         let obj = files[fi];
         for &gi in groups {
             let group = &obj.comdat_groups[gi];
-            let &mut (kf, kept_members) = kept
-                .entry((group.confirm, group.sig_len))
-                .or_insert((fi, group.members));
+            let &mut (kf, kept_members) = kept.entry((group.confirm, group.sig_len)).or_insert((fi, group.members));
             if kf == fi {
                 continue;
             }
@@ -109,9 +104,7 @@ pub fn matching_symbols(a: FileRef<'_>, ai: usize, b: FileRef<'_>, bi: usize) ->
             .enumerate()
             .filter(|(i, sym)| {
                 sym.sym_type() != bald_elf_types::STT_SECTION
-                    && file
-                        .sym_real_section(*i)
-                        .is_some_and(|s| s.index() == section)
+                    && file.sym_real_section(*i).is_some_and(|s| s.index() == section)
             })
             .map(|(_, sym)| (file.sym_name(sym), sym.st_info, sym.st_other))
             .collect();

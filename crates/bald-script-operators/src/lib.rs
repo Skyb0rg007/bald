@@ -39,17 +39,7 @@ pub enum BinOp {
 impl BinOp {
     #[inline]
     pub fn is_comparison(self) -> bool {
-        matches!(
-            self,
-            Self::AndAnd
-                | Self::OrOr
-                | Self::Eq
-                | Self::Ne
-                | Self::Lt
-                | Self::Gt
-                | Self::Le
-                | Self::Ge
-        )
+        matches!(self, Self::AndAnd | Self::OrOr | Self::Eq | Self::Ne | Self::Lt | Self::Gt | Self::Le | Self::Ge)
     }
 }
 
@@ -103,11 +93,7 @@ pub fn data_segment_base(
     }
     // GNU rounds arbitrary page sizes arithmetically.
     let round = |value| {
-        if max.is_power_of_two() {
-            align_up(value, max)
-        } else {
-            align_n(value, max)
-        }
+        if max.is_power_of_two() { align_up(value, max) } else { align_n(value, max) }
     };
     match adjustment {
         Some(RelroAdjustment::Empty) => round(dot).wrapping_add(dot & (max - 1)),

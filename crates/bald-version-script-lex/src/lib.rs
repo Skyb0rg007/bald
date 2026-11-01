@@ -128,17 +128,11 @@ fn tokenize_inner<const IMPLICIT: bool>(b: &[u8], lld: bool) -> Result<Vec<Tok>,
                 }
                 i += 2;
             }
-            byte if !lld
-                && implicit::WORD[byte as usize] == 0
-                && !matches!(byte, b'{' | b'}' | b';' | b':' | b'"') =>
-            {
+            byte if !lld && implicit::WORD[byte as usize] == 0 && !matches!(byte, b'{' | b'}' | b';' | b':' | b'"') => {
                 if IMPLICIT {
                     return Err("invalid byte in assumed GNU version script");
                 }
-                eprintln!(
-                    "warning: ignoring invalid character in version script: {}",
-                    char::from(byte)
-                );
+                eprintln!("warning: ignoring invalid character in version script: {}", char::from(byte));
                 i += 1;
             }
             b'=' | b'+' | b'~' if !lld => {
@@ -216,8 +210,7 @@ fn tokenize_inner<const IMPLICIT: bool>(b: &[u8], lld: bool) -> Result<Vec<Tok>,
                         let len = if lld {
                             bald_llvm_glob::class_len(&b[i..]).ok().flatten()
                         } else {
-                            bald_symbol_pattern::character_class_len(&b[i..])
-                                .filter(|&len| gnu_colons(&b[i..i + len]))
+                            bald_symbol_pattern::character_class_len(&b[i..]).filter(|&len| gnu_colons(&b[i..i + len]))
                         };
                         if let Some(len) = len.filter(|&len| b[i..i + len].is_ascii()) {
                             i += len;
@@ -226,16 +219,10 @@ fn tokenize_inner<const IMPLICIT: bool>(b: &[u8], lld: bool) -> Result<Vec<Tok>,
                         // No repeated scans of an unmatched bracket's suffix.
                         scan_classes = false;
                     }
-                    if matches!(
-                        b[i],
-                        b'(' | b')' | b'<' | b'>' | b',' | b'=' | b'+' | b'&' | b'|' | b'%' | b'~'
-                    ) {
+                    if matches!(b[i], b'(' | b')' | b'<' | b'>' | b',' | b'=' | b'+' | b'&' | b'|' | b'%' | b'~') {
                         break;
                     }
-                    if matches!(
-                        b[i],
-                        b' ' | b'\t' | b'\r' | b'\n' | 0x0b | 0x0c | b'{' | b'}' | b';' | b'#'
-                    ) {
+                    if matches!(b[i], b' ' | b'\t' | b'\r' | b'\n' | 0x0b | 0x0c | b'{' | b'}' | b';' | b'#') {
                         break;
                     }
                     if !lld && b[i..].starts_with(b"/*") {

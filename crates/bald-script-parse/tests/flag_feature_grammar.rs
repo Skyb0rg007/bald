@@ -31,11 +31,7 @@ fn input_flag_conjunctions_require_operands_and_separators() {
         ] {
             assert!(flags(text, lld).is_err(), "{text}, lld={lld}");
         }
-        for text in [
-            "SHF_ALLOC & !SHF_WRITE",
-            "SHF_ALLOC&!SHF_WRITE",
-            "\"SHF_ALLOC\" & !SHF_WRITE",
-        ] {
+        for text in ["SHF_ALLOC & !SHF_WRITE", "SHF_ALLOC&!SHF_WRITE", "\"SHF_ALLOC\" & !SHF_WRITE"] {
             let (want, reject, warnings) = flags(text, lld).unwrap();
             assert_eq!((want, reject), (2, 1));
             assert!(warnings.is_empty());
@@ -99,12 +95,7 @@ fn gnu_unknowns_warn_and_can_never_match_even_when_negated() {
     ] {
         let (want, reject, warnings) = flags(text, false).unwrap();
         assert_ne!(want & reject, 0, "{text}");
-        assert!(
-            warnings
-                .iter()
-                .any(|warning| warning.contains("unrecognized INPUT_SECTION_FLAG")),
-            "{text}"
-        );
+        assert!(warnings.iter().any(|warning| warning.contains("unrecognized INPUT_SECTION_FLAG")), "{text}");
     }
     assert!(flags("SHF_COMPRESSED", true).unwrap().2.is_empty());
 }
@@ -120,34 +111,22 @@ fn gnu_features_use_ascii_case_and_all_ascii_separators() {
         "SANE_EXPR\x0bSANE_EXPR",
         "SANE_EXPR\x0cSANE_EXPR",
     ] {
-        let script = parse_linking_for(
-            &format!("LD_FEATURE(\"{text}\") SECTIONS {{ chosen = 1; }}"),
-            None,
-            false,
-            false,
-        )
-        .unwrap();
+        let script =
+            parse_linking_for(&format!("LD_FEATURE(\"{text}\") SECTIONS {{ chosen = 1; }}"), None, false, false)
+                .unwrap();
         assert!(script.sections.unwrap().sane_expr(), "{text:?}");
     }
     for text in ["", ", ,\t\n\r\x0b\x0c"] {
-        let script = parse_linking_for(
-            &format!("LD_FEATURE(\"{text}\") SECTIONS {{ chosen = 1; }}"),
-            None,
-            false,
-            false,
-        )
-        .unwrap();
+        let script =
+            parse_linking_for(&format!("LD_FEATURE(\"{text}\") SECTIONS {{ chosen = 1; }}"), None, false, false)
+                .unwrap();
         assert!(!script.sections.unwrap().sane_expr());
     }
     for text in ["UNKNOWN", "SANE_EXPR\u{a0}"] {
         assert!(parse_linking_for(&format!("LD_FEATURE(\"{text}\")"), None, false, false).is_err());
     }
-    let script = parse_linking_for(
-        "LD_FEATURE(\"sane_expr\") LD_FEATURE(\" \t\") SECTIONS { chosen = 1; }",
-        None,
-        false,
-        false,
-    )
-    .unwrap();
+    let script =
+        parse_linking_for("LD_FEATURE(\"sane_expr\") LD_FEATURE(\" \t\") SECTIONS { chosen = 1; }", None, false, false)
+            .unwrap();
     assert!(script.sections.unwrap().sane_expr());
 }

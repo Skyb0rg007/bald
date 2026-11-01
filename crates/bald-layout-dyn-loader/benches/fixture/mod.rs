@@ -12,9 +12,7 @@ pub struct Fixture {
 
 impl Fixture {
     pub fn synthetic(count: usize, shape: &str) -> Self {
-        let mut names: Vec<_> = (0..count)
-            .map(|i| format!("lib_{i:04x}.so").into_bytes())
-            .collect();
+        let mut names: Vec<_> = (0..count).map(|i| format!("lib_{i:04x}.so").into_bytes()).collect();
         if shape == "dups" {
             for i in count / 2..count {
                 names[i] = names[i - count / 2].clone();
@@ -85,20 +83,9 @@ impl Fixture {
             "aliases" if count > 1 => vec![ids[1], ids[0]],
             _ => ids.first().copied().into_iter().collect(),
         };
-        let identities = if shape == "aliases" {
-            (0..count)
-                .map(|i| DsoId::from_usize_unchecked(i / 2))
-                .collect()
-        } else {
-            ids
-        };
-        Self {
-            names,
-            references,
-            retained,
-            identities,
-            expected: None,
-        }
+        let identities =
+            if shape == "aliases" { (0..count).map(|i| DsoId::from_usize_unchecked(i / 2)).collect() } else { ids };
+        Self { names, references, retained, identities, expected: None }
     }
 
     pub fn replay(bytes: &[u8]) -> Self {
@@ -116,9 +103,7 @@ impl Fixture {
                 blob.to_vec()
             }
             fn ids(&mut self) -> Vec<DsoId> {
-                (0..self.word())
-                    .map(|_| DsoId::from_usize_unchecked(self.word()))
-                    .collect()
+                (0..self.word()).map(|_| DsoId::from_usize_unchecked(self.word())).collect()
             }
         }
         assert_eq!(&bytes[..4], b"DLQ1");
@@ -132,14 +117,7 @@ impl Fixture {
                 (0..input.word())
                     .map(|_| {
                         let needed = input.word() == 0;
-                        (
-                            if needed {
-                                DsoRefKind::Needed
-                            } else {
-                                DsoRefKind::Strong
-                            },
-                            input.blob(),
-                        )
+                        (if needed { DsoRefKind::Needed } else { DsoRefKind::Strong }, input.blob())
                     })
                     .collect(),
             );
@@ -148,13 +126,7 @@ impl Fixture {
         let identities = input.ids();
         let expected = Some(input.ids());
         assert!(input.0.is_empty());
-        Self {
-            names,
-            references,
-            retained,
-            identities,
-            expected,
-        }
+        Self { names, references, retained, identities, expected }
     }
 
     pub fn dsos<'a>(&'a self, storage: &'a LinkStorage, header: &'a [u8]) -> Vec<SharedObject<'a>> {
@@ -162,9 +134,7 @@ impl Fixture {
             .iter()
             .zip(&self.references)
             .map(|(name, references)| {
-                let mut dso =
-                    SharedObject::parse(storage, "fixture.so".into(), "fixture.so", header, false)
-                        .unwrap();
+                let mut dso = SharedObject::parse(storage, "fixture.so".into(), "fixture.so", header, false).unwrap();
                 dso.soname.clone_from(name);
                 dso.refs = references
                     .iter()

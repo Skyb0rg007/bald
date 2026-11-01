@@ -41,30 +41,21 @@ pub(super) fn grow(
         record.extend_from_slice(&(size as u32).to_le_bytes());
         record.extend_from_slice(&(page_size as u16).to_le_bytes());
         record.extend_from_slice(
-            &(if arm64e {
-                DYLD_CHAINED_PTR_ARM64E_USERLAND
-            } else {
-                DYLD_CHAINED_PTR_64_OFFSET
-            })
-            .to_le_bytes(),
+            &(if arm64e { DYLD_CHAINED_PTR_ARM64E_USERLAND } else { DYLD_CHAINED_PTR_64_OFFSET }).to_le_bytes(),
         );
         record.extend_from_slice(&offset.to_le_bytes());
         record.extend_from_slice(&0u32.to_le_bytes());
         record.extend_from_slice(&pages.to_le_bytes());
         record.resize(size, 0xff);
     } else {
-        at = starts
-            .checked_add(old)
-            .ok_or("chained segment offset overflows")?;
+        at = starts.checked_add(old).ok_or("chained segment offset overflows")?;
         let size = read_u32_le(blob, at).ok_or("bad chained segment size")? as usize;
         let old_pages = read_u16_le(blob, at + 20).ok_or("bad chained page count")?;
         if old_pages >= pages {
             return Ok(());
         }
         let added = pages - old_pages;
-        let old_end = at
-            .checked_add(size)
-            .ok_or("chained segment size overflows")?;
+        let old_end = at.checked_add(size).ok_or("chained segment size overflows")?;
         let array_end = at + 22 + usize::from(old_pages) * 2;
         end = infos
             .iter()
@@ -78,16 +69,13 @@ pub(super) fn grow(
             || old_end > end
             || end > imports
             || end - old_end >= 8
-            || blob
-                .get(old_end..end)
-                .is_none_or(|padding| padding.iter().any(|&byte| byte != 0))
+            || blob.get(old_end..end).is_none_or(|padding| padding.iter().any(|&byte| byte != 0))
         {
             return Err("chained segment padding or arrays are not canonical".into());
         }
         record.extend_from_slice(blob.get(at..at + 22).ok_or("bad chained segment")?);
         for page in 0..usize::from(old_pages) {
-            let mut value =
-                read_u16_le(blob, at + 22 + page * 2).ok_or("bad chained page start")?;
+            let mut value = read_u16_le(blob, at + 22 + page * 2).ok_or("bad chained page start")?;
             if value != DYLD_CHAINED_PTR_START_NONE && value & DYLD_CHAINED_PTR_START_MULTI != 0 {
                 let index = (value & !DYLD_CHAINED_PTR_START_MULTI)
                     .checked_add(added)
@@ -98,39 +86,23 @@ pub(super) fn grow(
             record.extend_from_slice(&value.to_le_bytes());
         }
         record.resize(record.len() + usize::from(added) * 2, 0xff);
-        record.extend_from_slice(
-            blob.get(array_end..old_end)
-                .ok_or("bad chained overflow array")?,
-        );
+        record.extend_from_slice(blob.get(array_end..old_end).ok_or("bad chained overflow array")?);
         let size = u32::try_from(record.len()).map_err(|_| "chained segment size exceeds u32")?;
         record[..4].copy_from_slice(&size.to_le_bytes());
         record[20..22].copy_from_slice(&pages.to_le_bytes());
     }
     record.resize(record.len().next_multiple_of(8), 0);
-    let delta = record
-        .len()
-        .checked_sub(end - at)
-        .ok_or("chained segment unexpectedly shrank")?;
-    let new_imports = u32::try_from(
-        imports
-            .checked_add(delta)
-            .ok_or("chained imports overflow")?,
-    )
-    .map_err(|_| "chained imports exceed u32")?;
-    let new_symbols = u32::try_from(
-        symbols
-            .checked_add(delta)
-            .ok_or("chained symbols overflow")?,
-    )
-    .map_err(|_| "chained symbols exceed u32")?;
+    let delta = record.len().checked_sub(end - at).ok_or("chained segment unexpectedly shrank")?;
+    let new_imports = u32::try_from(imports.checked_add(delta).ok_or("chained imports overflow")?)
+        .map_err(|_| "chained imports exceed u32")?;
+    let new_symbols = u32::try_from(symbols.checked_add(delta).ok_or("chained symbols overflow")?)
+        .map_err(|_| "chained symbols exceed u32")?;
     let mut pointers = Vec::with_capacity(count);
     for (index, &info) in infos.iter().enumerate() {
         let next = if index == root {
             at - starts
         } else if info != 0 && starts + info as usize >= end {
-            (info as usize)
-                .checked_add(delta)
-                .ok_or("chained segment index overflows")?
+            (info as usize).checked_add(delta).ok_or("chained segment index overflows")?
         } else {
             info as usize
         };

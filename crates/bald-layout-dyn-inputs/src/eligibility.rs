@@ -18,22 +18,18 @@ pub fn retain_local_targets(
     if sites.is_empty()
         || (object.lazy_relas.is_empty()
             && object.first_global <= sites.len() / 4
-            && object
-                .symbols
-                .get(..object.first_global)
-                .is_some_and(|locals| {
-                    locals.iter().enumerate().all(|(index, symbol)| {
-                        if symbol.st_shndx == SHN_XINDEX && index >= object.shndx_ext.len() {
-                            return false;
-                        }
-                        object.sym_real_section(index).is_none_or(|target| {
-                            placements.get(target.index()).is_some_and(|placement| {
-                                placement.out_sec != DROPPED
-                                    || folded.contains(&InputSectionId::new(file, target))
-                            })
+            && object.symbols.get(..object.first_global).is_some_and(|locals| {
+                locals.iter().enumerate().all(|(index, symbol)| {
+                    if symbol.st_shndx == SHN_XINDEX && index >= object.shndx_ext.len() {
+                        return false;
+                    }
+                    object.sym_real_section(index).is_none_or(|target| {
+                        placements.get(target.index()).is_some_and(|placement| {
+                            placement.out_sec != DROPPED || folded.contains(&InputSectionId::new(file, target))
                         })
                     })
-                }))
+                })
+            }))
     {
         return Ok(());
     }
@@ -46,15 +42,10 @@ pub fn retain_local_targets(
             section = site.section().index();
             relocations = Some(object.relas_for(section)?);
         }
-        let symbol = relocations
-            .as_ref()
-            .unwrap()
-            .at(site.relocation().index())
-            .sym() as usize;
+        let symbol = relocations.as_ref().unwrap().at(site.relocation().index()).sym() as usize;
         if symbol < object.first_global
             && object.sym_real_section(symbol).is_some_and(|target| {
-                placements[target.index()].out_sec == DROPPED
-                    && !folded.contains(&InputSectionId::new(file, target))
+                placements[target.index()].out_sec == DROPPED && !folded.contains(&InputSectionId::new(file, target))
             })
         {
             continue;

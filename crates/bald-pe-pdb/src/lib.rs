@@ -7,8 +7,7 @@
 use bald_error::implementation::integer_context as int_context;
 use bald_pdb_index::index;
 use bald_pdb_model::{
-    Contribution, Module, ModuleStream, OutputWriter, TypeSource, hash_string_v1, info_stream,
-    injected, push32,
+    Contribution, Module, ModuleStream, OutputWriter, TypeSource, hash_string_v1, info_stream, injected, push32,
 };
 use bald_pdb_msf::msf;
 use bald_pdb_sections::sections;
@@ -47,12 +46,7 @@ pub fn prepare_types_with_servers<'a>(
     inputs: &[([u8; 16], std::path::PathBuf)],
 ) -> Result<PreparedTypes<'a>> {
     Ok(PreparedTypes {
-        merged: types::merge_sources_with_servers_timed(
-            sources,
-            type_server_dir,
-            inputs,
-            &mut |_| {},
-        )?,
+        merged: types::merge_sources_with_servers_timed(sources, type_server_dir, inputs, &mut |_| {})?,
         type_server_inputs: inputs.to_vec(),
         sources: sources.to_vec(),
         type_server_dir: type_server_dir.map(std::path::Path::to_owned),
@@ -141,32 +135,18 @@ pub fn write_pdb_with_prepared_types_timed(
             prepared.type_server_dir.as_deref() == options.type_server_dir
                 && prepared.type_server_inputs == options.type_server_inputs
                 && prepared.sources.len() == modules.len()
-                && prepared
-                    .sources
-                    .iter()
-                    .zip(modules.iter())
-                    .all(|(source, module)| {
-                        source.name == module.name
-                            && source.types.len() == module.types.len()
-                            && std::ptr::eq(source.types.as_ptr(), module.types.as_ptr())
-                    }),
+                && prepared.sources.iter().zip(modules.iter()).all(|(source, module)| {
+                    source.name == module.name
+                        && source.types.len() == module.types.len()
+                        && std::ptr::eq(source.types.as_ptr(), module.types.as_ptr())
+                }),
             "prepared PDB types do not match the module inputs"
         );
         prepared.merged
     } else {
-        let sources: Vec<_> = modules
-            .iter()
-            .map(|module| TypeSource {
-                name: &module.name,
-                types: module.types,
-            })
-            .collect();
-        types::merge_sources_with_servers_timed(
-            &sources,
-            options.type_server_dir,
-            options.type_server_inputs,
-            phase,
-        )?
+        let sources: Vec<_> =
+            modules.iter().map(|module| TypeSource { name: &module.name, types: module.types }).collect();
+        types::merge_sources_with_servers_timed(&sources, options.type_server_dir, options.type_server_inputs, phase)?
     };
     // A module whose compiler PDB is missing, unreadable or of another
     // build keeps its public symbols and contributions, as in lld-link,
@@ -174,22 +154,16 @@ pub fn write_pdb_with_prepared_types_timed(
     let mut warnings = Vec::new();
     for (index, why) in &merged.unusable {
         let module = &mut modules[*index];
-        warnings.push(format!(
-            "cannot use debug info for `{}` [LNK4099]: {why}",
-            module.name
-        ));
+        warnings.push(format!("cannot use debug info for `{}` [LNK4099]: {why}", module.name));
         module.drop_debug_info();
     }
     let modules = &*modules;
-    let incremental = options.incremental_inputs.map_or_else(Vec::new, |inputs| {
-        bald_pdb_incremental_state::state::record(modules, &merged, inputs)
-    });
+    let incremental = options
+        .incremental_inputs
+        .map_or_else(Vec::new, |inputs| bald_pdb_incremental_state::state::record(modules, &merged, inputs));
     phase("pe-pdb-types");
-    let extra_names: Vec<String> = options
-        .injected_sources
-        .iter()
-        .flat_map(|(name, _)| [name.clone(), injected::virtual_name(name)])
-        .collect();
+    let extra_names: Vec<String> =
+        options.injected_sources.iter().flat_map(|(name, _)| [name.clone(), injected::virtual_name(name)]).collect();
     let (names_stream, name_ids) = build_names_with_extra(modules, &extra_names)?;
     phase("pe-pdb-names");
     let built: Vec<Result<ModuleStream>> = modules
@@ -241,21 +215,14 @@ pub fn write_pdb_with_prepared_types_timed(
         })
         .transpose()?;
     let no_types = bald_codeview_types::Map::embedded(Vec::new());
-    let placeholder = || {
-        Ok(ModuleStream {
-            bytes: vec![4, 0, 0, 0, 0, 0, 0, 0],
-            symbols_size: 4,
-            c13_size: 0,
-            globals: Vec::new(),
-        })
-    };
-    let synthetic_streams = import_modules
-        .iter()
-        .flat_map(|module| [None, Some(module)])
-        .chain(linker.as_ref().map(Some))
-        .map(|module| match module {
-            Some(module) => build_module_stream(module, &name_ids, &no_types, &merged.ids),
-            None => placeholder(),
+    let placeholder =
+        || Ok(ModuleStream { bytes: vec![4, 0, 0, 0, 0, 0, 0, 0], symbols_size: 4, c13_size: 0, globals: Vec::new() });
+    let synthetic_streams =
+        import_modules.iter().flat_map(|module| [None, Some(module)]).chain(linker.as_ref().map(Some)).map(|module| {
+            match module {
+                Some(module) => build_module_stream(module, &name_ids, &no_types, &merged.ids),
+                None => placeholder(),
+            }
         });
     let mut module_streams = Vec::with_capacity(built.len() + 1);
     let mut sym_sizes = Vec::with_capacity(built.len() + 1);
@@ -273,24 +240,12 @@ pub fn write_pdb_with_prepared_types_timed(
     // Fixed streams retain the conventional indices. Module streams begin at
     // seven, which keeps the named-stream map in stream 1 stable.
     let streamless = |i: usize| {
-        i >= modules.len()
-            && i < modules.len() + 2 * import_modules.len()
-            && (i - modules.len()).is_multiple_of(2)
+        i >= modules.len() && i < modules.len() + 2 * import_modules.len() && (i - modules.len()).is_multiple_of(2)
     };
     let stream_count = module_streams.len() - import_modules.len();
-    let hash_index = u16::try_from(7 + stream_count)
-        .map_err(|e| int_context(e, "too many PDB module streams"))?;
-    let id_hash_index = hash_index
-        .checked_add(1)
-        .context("too many PDB module streams")?;
-    let indexes = index::build(
-        modules,
-        options.publics,
-        &module_streams,
-        &sym_sizes,
-        &module_globals,
-        phase,
-    )?;
+    let hash_index = u16::try_from(7 + stream_count).map_err(|e| int_context(e, "too many PDB module streams"))?;
+    let id_hash_index = hash_index.checked_add(1).context("too many PDB module streams")?;
+    let indexes = index::build(modules, options.publics, &module_streams, &sym_sizes, &module_globals, phase)?;
     drop(module_globals);
     let mut reference_bytes = Vec::with_capacity(module_streams.len());
     for (stream, refs) in module_streams.iter_mut().zip(&indexes.module_refs) {
@@ -300,14 +255,8 @@ pub fn write_pdb_with_prepared_types_timed(
             "PDB module stream lacks its global-reference list"
         );
         stream.truncate(stream.len() - 4);
-        let size = refs
-            .len()
-            .checked_mul(4)
-            .context("PDB global references overflow")?;
-        push32(
-            stream,
-            u32::try_from(size).map_err(|e| int_context(e, "PDB global references overflow"))?,
-        );
+        let size = refs.len().checked_mul(4).context("PDB global references overflow")?;
+        push32(stream, u32::try_from(size).map_err(|e| int_context(e, "PDB global references overflow"))?);
         for &offset in refs {
             push32(stream, offset);
         }
@@ -325,14 +274,10 @@ pub fn write_pdb_with_prepared_types_timed(
                 .linker_contributions
                 .iter()
                 .filter(|_| linker.is_some())
-                .map(|c| Contribution {
-                    module: linker_index,
-                    ..*c
-                }),
+                .map(|c| Contribution { module: linker_index, ..*c }),
         )
         .collect();
-    let (section_contributions, order) =
-        sections::contributions(&all_contributions, &section_headers, module_count)?;
+    let (section_contributions, order) = sections::contributions(&all_contributions, &section_headers, module_count)?;
     drop(all_contributions);
     let section_map = sections::map(&section_headers)?;
     let (type_stream, type_hashes) = bald_codeview_types::stream(merged.types, hash_index)?;
@@ -366,28 +311,19 @@ pub fn write_pdb_with_prepared_types_timed(
     // program a /names ID.
     let mut frames = Vec::new();
     for (frame, program) in modules.iter().flat_map(|module| &module.frame_data) {
-        let id = name_ids
-            .get(program.as_str())
-            .context("FPO program not in /names")?;
+        let id = name_ids.get(program.as_str()).context("FPO program not in /names")?;
         let mut frame = *frame;
         frame[20..24].copy_from_slice(&id.to_le_bytes());
         frames.push(frame);
     }
     frames.sort_by_key(|frame| u32::from_le_bytes([frame[0], frame[1], frame[2], frame[3]]));
-    let new_fpo = (!frames.is_empty())
-        .then(|| u16::try_from(streams.len()))
-        .transpose()?;
+    let new_fpo = (!frames.is_empty()).then(|| u16::try_from(streams.len())).transpose()?;
     if new_fpo.is_some() {
         streams.push(frames.concat());
     }
     // And `.debug$F` FPO records, in input order.
-    let old_fpo: Vec<u8> = modules
-        .iter()
-        .flat_map(|module| module.old_fpo.iter().copied())
-        .collect();
-    let old_fpo_index = (!old_fpo.is_empty())
-        .then(|| u16::try_from(streams.len()))
-        .transpose()?;
+    let old_fpo: Vec<u8> = modules.iter().flat_map(|module| module.old_fpo.iter().copied()).collect();
+    let old_fpo_index = (!old_fpo.is_empty()).then(|| u16::try_from(streams.len())).transpose()?;
     if old_fpo_index.is_some() {
         streams.push(old_fpo);
     }
@@ -401,10 +337,7 @@ pub fn write_pdb_with_prepared_types_timed(
         .iter()
         .zip(options.imports)
         .flat_map(|(module, import)| {
-            [
-                (import.dll.clone(), import.library.clone()),
-                module.dbi_name.clone().unwrap_or_default(),
-            ]
+            [(import.dll.clone(), import.library.clone()), module.dbi_name.clone().unwrap_or_default()]
         })
         .collect();
     for (k, import) in options.imports.iter().enumerate() {
@@ -426,18 +359,14 @@ pub fn write_pdb_with_prepared_types_timed(
     }
     let dbi_modules: Vec<bald_pdb_dbi::DbiModule<'_>> = (0..module_count)
         .map(|i| {
-            let (module_name, obj_name, sources): (&str, &str, &[String]) =
-                if let Some(module) = modules.get(i) {
-                    let (m, o) = module
-                        .dbi_name
-                        .as_ref()
-                        .map_or((&module.name, &module.name), |(m, o)| (m, o));
-                    (m, o, &module.sources)
-                } else if let Some((m, o)) = names.get(i - modules.len()) {
-                    (m, o, &[])
-                } else {
-                    (bald_pdb_linker::NAME, "", &[])
-                };
+            let (module_name, obj_name, sources): (&str, &str, &[String]) = if let Some(module) = modules.get(i) {
+                let (m, o) = module.dbi_name.as_ref().map_or((&module.name, &module.name), |(m, o)| (m, o));
+                (m, o, &module.sources)
+            } else if let Some((m, o)) = names.get(i - modules.len()) {
+                (m, o, &[])
+            } else {
+                (bald_pdb_linker::NAME, "", &[])
+            };
             let streamless = stream_indexes[i].is_none();
             bald_pdb_dbi::DbiModule {
                 module_name,
@@ -474,45 +403,27 @@ pub fn write_pdb_with_prepared_types_timed(
     // link, even one that records no module's type map (precompiled types,
     // or no object recorded in detail): patches can still re-place them.
     let uses = options.incremental_inputs.is_some().then(|| {
-        let end = u32::from_le_bytes([
-            streams[2][12],
-            streams[2][13],
-            streams[2][14],
-            streams[2][15],
-        ]);
+        let end = u32::from_le_bytes([streams[2][12], streams[2][13], streams[2][14], streams[2][15]]);
         let types = bald_pdb_uses::uses::count_types(&merged.maps, (end - 0x1000) as usize);
         bald_pdb_uses::uses::encode(guid, &types, &indexes.module_refs)
     });
     phase("pe-pdb-uses");
     let mut named = injected::add(options.injected_sources, &name_ids, &mut streams)?;
     for (name, content) in options.named_streams {
-        anyhow::ensure!(
-            named.iter().all(|(existing, _)| existing != name),
-            "Stream already exists: {name}"
-        );
+        anyhow::ensure!(named.iter().all(|(existing, _)| existing != name), "Stream already exists: {name}");
         named.push((name.clone(), u32::try_from(streams.len())?));
         streams.push(content.clone());
     }
     streams[1] = info_stream(guid, &named)?;
     phase("pe-pdb-streams");
-    bald_pdb_msf_write::write::write_msf(
-        &streams,
-        options.page_size.map(|size| size as usize),
-        writer,
-    )?;
+    bald_pdb_msf_write::write::write_msf(&streams, options.page_size.map(|size| size as usize), writer)?;
     phase("pe-pdb-msf");
     drop(streams);
     phase("pe-pdb-free-streams");
     drop(merged.maps);
     drop(name_ids);
     phase("pe-pdb-free-maps");
-    Ok(Written {
-        incremental,
-        reference_bytes,
-        uses,
-        warnings,
-        crc_positions,
-    })
+    Ok(Written { incremental, reference_bytes, uses, warnings, crc_positions })
 }
 
 fn build_names_with_extra<'a>(
@@ -535,26 +446,18 @@ fn build_names_with_extra<'a>(
         if ids.contains_key(source.as_str()) {
             continue;
         }
-        let id = u32::try_from(buffer.len())
-            .map_err(|e| int_context(e, "PDB name table exceeds 4 GiB"))?;
+        let id = u32::try_from(buffer.len()).map_err(|e| int_context(e, "PDB name table exceeds 4 GiB"))?;
         ids.insert(source, id);
         buffer.extend_from_slice(&bald_input_file_name::restore(source.as_bytes()));
         buffer.push(0);
     }
-    let requested_capacity = ids
-        .len()
-        .checked_mul(2)
-        .context("PDB name-bucket count overflows usize")?
-        .max(1);
-    let capacity = requested_capacity
-        .checked_next_power_of_two()
-        .context("PDB name-bucket capacity overflows usize")?;
+    let requested_capacity = ids.len().checked_mul(2).context("PDB name-bucket count overflows usize")?.max(1);
+    let capacity =
+        requested_capacity.checked_next_power_of_two().context("PDB name-bucket capacity overflows usize")?;
     let mut buckets = vec![0u32; capacity];
     for (&name, &id) in &ids {
-        let mut i = usize::try_from(hash_string_v1(&bald_input_file_name::restore(
-            name.as_bytes(),
-        )))
-        .map_err(|e| int_context(e, "PDB name hash exceeds usize"))?
+        let mut i = usize::try_from(hash_string_v1(&bald_input_file_name::restore(name.as_bytes())))
+            .map_err(|e| int_context(e, "PDB name hash exceeds usize"))?
             & (capacity - 1);
         while buckets[i] != 0 {
             i = (i + 1) & (capacity - 1);
@@ -564,26 +467,16 @@ fn build_names_with_extra<'a>(
     let mut out = Vec::new();
     push32(&mut out, 0xeffe_effe);
     push32(&mut out, 1);
-    push32(
-        &mut out,
-        u32::try_from(buffer.len()).map_err(|e| int_context(e, "PDB name buffer exceeds 4 GiB"))?,
-    );
+    push32(&mut out, u32::try_from(buffer.len()).map_err(|e| int_context(e, "PDB name buffer exceeds 4 GiB"))?);
     out.extend_from_slice(&buffer);
-    push32(
-        &mut out,
-        u32::try_from(capacity).map_err(|e| int_context(e, "PDB name-bucket count exceeds u32"))?,
-    );
+    push32(&mut out, u32::try_from(capacity).map_err(|e| int_context(e, "PDB name-bucket count exceeds u32"))?);
     for bucket in buckets {
         push32(&mut out, bucket);
     }
     push32(
         &mut out,
-        u32::try_from(
-            ids.len()
-                .checked_add(1)
-                .context("PDB name count overflows usize")?,
-        )
-        .map_err(|e| int_context(e, "PDB name count exceeds u32"))?,
+        u32::try_from(ids.len().checked_add(1).context("PDB name count overflows usize")?)
+            .map_err(|e| int_context(e, "PDB name count exceeds u32"))?,
     ); // include the empty string
     Ok((out, ids))
 }
@@ -594,8 +487,7 @@ pub fn type_server_search_paths(
     module: &str,
     output_dir: Option<&std::path::Path>,
 ) -> anyhow::Result<Vec<std::path::PathBuf>> {
-    Ok(type_server::Dependency::parse(types)?
-        .map_or_else(Vec::new, |d| d.search_paths(module, output_dir)))
+    Ok(type_server::Dependency::parse(types)?.map_or_else(Vec::new, |d| d.search_paths(module, output_dir)))
 }
 
 /// Parser entry point used by the coverage-guided fuzz workspace.
@@ -642,9 +534,7 @@ pub fn fuzz_decoders(data: &[u8]) {
     exercise_msf(data);
 
     static MINIMAL: std::sync::OnceLock<Vec<u8>> = std::sync::OnceLock::new();
-    let mut mutated = MINIMAL
-        .get_or_init(|| build_pdb([0x5a; 16], 0x8664, &mut []).expect("empty PDB"))
-        .clone();
+    let mut mutated = MINIMAL.get_or_init(|| build_pdb([0x5a; 16], 0x8664, &mut []).expect("empty PDB")).clone();
     for mutation in data.as_chunks::<3>().0 {
         let offset = usize::from(u16::from_le_bytes([mutation[0], mutation[1]])) % mutated.len();
         mutated[offset] ^= mutation[2];
@@ -663,12 +553,7 @@ impl<'a> PatchReader<'a> {
     pub fn guid_offset(&self) -> Option<usize> {
         self.0.info_guid_offset()
     }
-    pub fn ranges_from_end(
-        &self,
-        stream: usize,
-        from_end: usize,
-        len: usize,
-    ) -> Option<Vec<(usize, usize)>> {
+    pub fn ranges_from_end(&self, stream: usize, from_end: usize, len: usize) -> Option<Vec<(usize, usize)>> {
         self.0.ranges_from_end(stream, from_end, len)
     }
 }
@@ -700,16 +585,8 @@ mod tests {
                 sources: vec![],
             })
             .collect();
-        let sources = [
-            TypeSource {
-                name: "first.obj",
-                types: &types,
-            },
-            TypeSource {
-                name: "second.obj",
-                types: &types,
-            },
-        ];
+        let sources =
+            [TypeSource { name: "first.obj", types: &types }, TypeSource { name: "second.obj", types: &types }];
         let write = |modules: &mut [Module<'_>], options: BuildOptions<'_>| {
             let mut bytes = Vec::new();
             write_pdb_with_prepared_types_timed(
@@ -743,10 +620,7 @@ mod tests {
         assert!(
             write(
                 &mut modules,
-                BuildOptions {
-                    type_server_dir: Some(std::path::Path::new("different")),
-                    ..BuildOptions::default()
-                }
+                BuildOptions { type_server_dir: Some(std::path::Path::new("different")), ..BuildOptions::default() }
             )
             .is_err()
         );
@@ -776,10 +650,7 @@ mod tests {
         for (i, expected) in stream.chunks(BLOCK).enumerate() {
             let block = dir(8 + 4 * i);
             assert!(!matches!(block % BLOCK, 1 | 2));
-            assert_eq!(
-                &pdb[block * BLOCK..block * BLOCK + expected.len()],
-                expected
-            );
+            assert_eq!(&pdb[block * BLOCK..block * BLOCK + expected.len()], expected);
         }
         // Read each FPM as a discontiguous bit stream, like an MSF reader.
         for slot in [1, 2] {
@@ -796,10 +667,7 @@ mod tests {
         let pdb = build_pdb([0x5a; 16], 0x8664, &mut []).expect("empty PDB");
         assert!(pdb.starts_with(b"Microsoft C/C++ MSF 7.00\r\n\x1aDS\0\0\0"));
         assert!(pdb.len().is_multiple_of(BLOCK));
-        assert_eq!(
-            u32::from_le_bytes(pdb[32..36].try_into().unwrap()),
-            u32::try_from(BLOCK).unwrap()
-        );
+        assert_eq!(u32::from_le_bytes(pdb[32..36].try_into().unwrap()), u32::try_from(BLOCK).unwrap());
     }
 
     #[test]
@@ -808,12 +676,7 @@ mod tests {
         let module = Module {
             name: "object.o".to_string(),
             dbi_name: None,
-            symbols: vec![PublicSymbol {
-                name: &name,
-                section: 1,
-                offset: 0,
-                function: true,
-            }],
+            symbols: vec![PublicSymbol { name: &name, section: 1, offset: 0, function: true }],
             types: &[],
             codeview_symbols: Vec::new(),
             symbol_names: Vec::new(),
@@ -852,10 +715,7 @@ mod tests {
             sources: vec!["source.c".to_string()],
         };
         let error = build_pdb([0; 16], 0x8664, &mut [module]).unwrap_err();
-        assert!(
-            format!("{error:#}").contains("bad checksum-name patch"),
-            "{error}"
-        );
+        assert!(format!("{error:#}").contains("bad checksum-name patch"), "{error}");
     }
 
     #[test]
@@ -876,9 +736,6 @@ mod tests {
             sources: vec!["source.c".to_string()],
         };
         let error = build_pdb([0; 16], 0x8664, &mut [module]).unwrap_err();
-        assert!(
-            format!("{error:#}").contains("bad checksum-name patch"),
-            "{error}"
-        );
+        assert!(format!("{error:#}").contains("bad checksum-name patch"), "{error}");
     }
 }

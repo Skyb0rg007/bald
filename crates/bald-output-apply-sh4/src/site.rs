@@ -16,9 +16,7 @@ pub fn apply_site<const BE: bool>(
     let layout = site.layout;
     let rtype = site.rela.rtype();
     let offset = site.rela.r_offset as usize;
-    let got_slot = got_slot_kind(rtype)
-        .map(|kind| site.got_slot(kind))
-        .transpose()?;
+    let got_slot = got_slot_kind(rtype).map(|kind| site.got_slot(kind)).transpose()?;
     apply::<BE>(
         dst,
         ApplyInput {

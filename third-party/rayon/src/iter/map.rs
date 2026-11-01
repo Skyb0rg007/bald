@@ -72,10 +72,7 @@ where
     where
         CB: ProducerCallback<Self::Item>,
     {
-        return self.base.with_producer(Callback {
-            callback,
-            map_op: self.map_op,
-        });
+        return self.base.with_producer(Callback { callback, map_op: self.map_op });
 
         struct Callback<CB, F> {
             callback: CB,
@@ -94,10 +91,7 @@ where
             where
                 P: Producer<Item = T>,
             {
-                let producer = MapProducer {
-                    base,
-                    map_op: &self.map_op,
-                };
+                let producer = MapProducer { base, map_op: &self.map_op };
                 self.callback.callback(producer)
             }
         }
@@ -133,26 +127,14 @@ where
 
     fn split_at(self, index: usize) -> (Self, Self) {
         let (left, right) = self.base.split_at(index);
-        (
-            MapProducer {
-                base: left,
-                map_op: self.map_op,
-            },
-            MapProducer {
-                base: right,
-                map_op: self.map_op,
-            },
-        )
+        (MapProducer { base: left, map_op: self.map_op }, MapProducer { base: right, map_op: self.map_op })
     }
 
     fn fold_with<G>(self, folder: G) -> G
     where
         G: Folder<Self::Item>,
     {
-        let folder1 = MapFolder {
-            base: folder,
-            map_op: self.map_op,
-        };
+        let folder1 = MapFolder { base: folder, map_op: self.map_op };
         self.base.fold_with(folder1).base
     }
 }
@@ -183,18 +165,11 @@ where
 
     fn split_at(self, index: usize) -> (Self, Self, Self::Reducer) {
         let (left, right, reducer) = self.base.split_at(index);
-        (
-            MapConsumer::new(left, self.map_op),
-            MapConsumer::new(right, self.map_op),
-            reducer,
-        )
+        (MapConsumer::new(left, self.map_op), MapConsumer::new(right, self.map_op), reducer)
     }
 
     fn into_folder(self) -> Self::Folder {
-        MapFolder {
-            base: self.base.into_folder(),
-            map_op: self.map_op,
-        }
+        MapFolder { base: self.base.into_folder(), map_op: self.map_op }
     }
 
     fn full(&self) -> bool {
@@ -231,10 +206,7 @@ where
 
     fn consume(self, item: T) -> Self {
         let mapped_item = (self.map_op)(item);
-        MapFolder {
-            base: self.base.consume(mapped_item),
-            map_op: self.map_op,
-        }
+        MapFolder { base: self.base.consume(mapped_item), map_op: self.map_op }
     }
 
     fn consume_iter<I>(mut self, iter: I) -> Self

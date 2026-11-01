@@ -41,9 +41,7 @@ mod tests {
 
     #[test]
     fn stored_bytes_and_flush_markers_match_miniz_with_existing_prefixes() {
-        for len in [
-            0, 1, 31744, 31745, 31746, 63489, 63490, 63491, 65535, 65536, 1048575, 1048576, 1048577,
-        ] {
+        for len in [0, 1, 31744, 31745, 31746, 63489, 63490, 63491, 65535, 65536, 1048575, 1048576, 1048577] {
             let mut state = 0x123456789abcdef0u64;
             let data: Vec<_> = (0..len)
                 .map(|_| {
@@ -58,11 +56,7 @@ mod tests {
                 let mut expected = actual.clone();
                 let flags = create_comp_flags_from_zip_params(0, -15, 0);
                 let mut compressor = CompressorOxide::new(flags);
-                let flush = if finish {
-                    TDEFLFlush::Finish
-                } else {
-                    TDEFLFlush::Sync
-                };
+                let flush = if finish { TDEFLFlush::Finish } else { TDEFLFlush::Sync };
                 let (_, consumed) = compress_to_output(&mut compressor, &data, flush, |bytes| {
                     expected.extend_from_slice(bytes);
                     true

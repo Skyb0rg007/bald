@@ -46,10 +46,7 @@ struct Class<'link> {
 /// link, which merges nothing, as in ld.
 pub struct Policy<'a, 'link> {
     pub script: Option<&'a bald_script_sections::Sections>,
-    pub gc: Option<(
-        &'a bald_resolve_types::Resolution<'link>,
-        &'a [bald_gc_edges::merge::MergeRoot],
-    )>,
+    pub gc: Option<(&'a bald_resolve_types::Resolution<'link>, &'a [bald_gc_edges::merge::MergeRoot])>,
 }
 pub fn plan<'link>(
     storage: &'link LinkStorage,
@@ -70,9 +67,7 @@ pub fn plan<'link>(
     if script.insert().is_none() {
         orphan_plans(files, outsecs, plans, placements);
     }
-    let mut live = gc
-        .map(|(resolution, roots)| live::Live::new(files, resolution, placements, roots))
-        .transpose()?;
+    let mut live = gc.map(|(resolution, roots)| live::Live::new(files, resolution, placements, roots)).transpose()?;
     if let Some(live) = &mut live {
         for plan in plans.iter() {
             for item in &plan.items {
@@ -80,11 +75,7 @@ pub fn plan<'link>(
                     let obj = files[section.file().index()];
                     let header = &obj.sections[section.section().index()];
                     if matches!(
-                        script.place(
-                            obj.origin.source(obj.name),
-                            obj.section_name(header),
-                            header.sh_flags
-                        ),
+                        script.place(obj.origin.source(obj.name), obj.section_name(header), header.sh_flags),
                         Some(bald_script_sections::Place::Into { keep: true, .. })
                     ) {
                         live.whole(*section);
@@ -103,10 +94,7 @@ pub fn plan<'link>(
         let mut gone = vec![false; plan.items.len()];
         let mut compact = false;
         for (index, item) in plan.items.iter().enumerate() {
-            let ScriptItem::Input {
-                section, advance, ..
-            } = *item
-            else {
+            let ScriptItem::Input { section, advance, .. } = *item else {
                 continue;
             };
             let obj = files[section.file().index()];
@@ -116,16 +104,11 @@ pub fn plan<'link>(
                 continue;
             }
             let data = obj.section_bytes(shndx)?;
-            if live
-                .as_ref()
-                .is_some_and(|live| !live.keeps(files, section, 0, data.len() as u64, script.lld))
-            {
+            if live.as_ref().is_some_and(|live| !live.keeps(files, section, 0, data.len() as u64, script.lld)) {
                 gone[index] = true;
                 compact = true;
-                placements[section.file().index()][shndx] = Placement {
-                    out_sec: bald_layout_placement::DROPPED,
-                    offset: 0,
-                };
+                placements[section.file().index()][shndx] =
+                    Placement { out_sec: bald_layout_placement::DROPPED, offset: 0 };
                 continue;
             }
             let align = obj.section_geometry(shndx).1;
@@ -135,11 +118,7 @@ pub fn plan<'link>(
             // must be a power of two wide, and the alignment must divide
             // wider entries.
             if advance != data.len() as u64
-                || !bald_merge_eligibility::is_mergeable(
-                    shdr,
-                    data,
-                    !obj.relas_for(shndx)?.is_empty(),
-                )
+                || !bald_merge_eligibility::is_mergeable(shdr, data, !obj.relas_for(shndx)?.is_empty())
                 || (entsize < align && (!entsize.is_power_of_two() || !strings))
                 || (entsize > align && !entsize.is_multiple_of(align))
             {
@@ -147,12 +126,7 @@ pub fn plan<'link>(
             }
             let key = (shdr.sh_flags & (SHF_MERGE | SHF_STRINGS), entsize, align);
             let class = *classes.entry(key).or_insert_with(|| {
-                found.push(Class {
-                    members: Vec::new(),
-                    entsize,
-                    align,
-                    strings,
-                });
+                found.push(Class { members: Vec::new(), entsize, align, strings });
                 found.len() - 1
             });
             found[class].members.push((index, section, data));
@@ -166,31 +140,20 @@ pub fn plan<'link>(
                 gone[other] = true;
                 compact = true;
             }
-            let (block, size) = merge(
-                storage,
-                plan.out_sec,
-                &class,
-                files,
-                live.as_ref(),
-                script.lld,
-            )?;
+            let (block, size) = merge(storage, plan.out_sec, &class, files, live.as_ref(), script.lld)?;
             for &(_, section, _) in &class.members {
                 let placement = placements
                     .get_mut(section.file().index())
                     .and_then(|file| file.get_mut(section.section().index()))
                     .internal_context("internal error: merged input section is missing")?;
-                *placement = Placement {
-                    out_sec: MERGE_SEC,
-                    offset: 0,
-                };
+                *placement = Placement { out_sec: MERGE_SEC, offset: 0 };
                 placement.set_merge_map(MergeMapId::from_usize_unchecked(next_map));
                 next_map += 1;
             }
             outsecs[plan.out_sec].inputs.add_merged();
             plan.address_sensitive = true;
             plan.items[item] = ScriptItem::Merged {
-                block: u32::try_from(blocks.len())
-                    .internal_context("internal error: too many merged blocks")?,
+                block: u32::try_from(blocks.len()).internal_context("internal error: too many merged blocks")?,
                 align: class.align,
                 size,
             };
@@ -269,8 +232,7 @@ fn orphan_plans(
                     section,
                     align,
                     advance: size,
-                    zero: obj.sections[section.section().index()].sh_type
-                        == bald_elf_types::SHT_NOBITS,
+                    zero: obj.sections[section.section().index()].sh_type == bald_elf_types::SHT_NOBITS,
                 }
             })
             .collect();
@@ -304,12 +266,7 @@ fn merge<'link>(
     live: Option<&live::Live>,
     lld: bool,
 ) -> Result<(PendingBlock<'link>, u64)> {
-    let live = live.filter(|live| {
-        class
-            .members
-            .iter()
-            .any(|&(_, section, _)| !live.whole_input(files, section, lld))
-    });
+    let live = live.filter(|live| class.members.iter().any(|&(_, section, _)| !live.whole_input(files, section, lld)));
     if live.is_some() {
         merge_filtered::<true>(storage, out_sec, class, files, live, lld)
     } else {
@@ -325,45 +282,19 @@ fn merge_filtered<'link, const GC: bool>(
     live: Option<&live::Live>,
     lld: bool,
 ) -> Result<(PendingBlock<'link>, u64)> {
-    let Class {
-        ref members,
-        entsize,
-        align,
-        strings,
-        ..
-    } = *class;
+    let Class { ref members, entsize, align, strings, .. } = *class;
     // ld pads the block as the inputs were padded, if every one was.
-    let padded = members
-        .iter()
-        .all(|&(_, _, data)| (data.len() as u64).is_multiple_of(align));
+    let padded = members.iter().all(|&(_, _, data)| (data.len() as u64).is_multiple_of(align));
     let inputs: Vec<&'link [u8]> = members.iter().map(|&(_, _, data)| data).collect();
     let found = dedup::find(&inputs, entsize, align, strings);
     let firsts: Vec<usize> = found.entries.iter().map(|d| d.first).collect();
-    let mut entries: Vec<Entry<'link>> = found
-        .entries
-        .into_iter()
-        .map(|d| Entry {
-            bytes: d.bytes,
-            align: d.align,
-            offset: 0,
-            tail_of: None,
-        })
-        .collect();
-    let mut kept = if GC {
-        vec![false; entries.len()]
-    } else {
-        Vec::new()
-    };
+    let mut entries: Vec<Entry<'link>> =
+        found.entries.into_iter().map(|d| Entry { bytes: d.bytes, align: d.align, offset: 0, tail_of: None }).collect();
+    let mut kept = if GC { vec![false; entries.len()] } else { Vec::new() };
     if GC && let Some(live) = live {
         for segment in &found.segments {
             for (&(offset, len), &entry) in segment.copies.iter().zip(&segment.entries) {
-                kept[entry as usize] |= live.keeps(
-                    files,
-                    members[segment.input].1,
-                    offset as u64,
-                    len as u64,
-                    lld,
-                );
+                kept[entry as usize] |= live.keeps(files, members[segment.input].1, offset as u64, len as u64, lld);
             }
         }
     }
@@ -371,11 +302,7 @@ fn merge_filtered<'link, const GC: bool>(
         merge_tails::<GC>(&mut entries, entsize, &kept);
     }
     let mut size = 0;
-    for (_, entry) in entries
-        .iter_mut()
-        .enumerate()
-        .filter(|(i, e)| (!GC || kept[*i]) && e.tail_of.is_none())
-    {
+    for (_, entry) in entries.iter_mut().enumerate().filter(|(i, e)| (!GC || kept[*i]) && e.tail_of.is_none()) {
         size = align_up(size, entry.align);
         entry.offset = size;
         size += entry.bytes.len() as u64;
@@ -384,17 +311,14 @@ fn merge_filtered<'link, const GC: bool>(
         if (!GC || kept[i])
             && let Some(whole) = entries[i].tail_of
         {
-            entries[i].offset = entries[whole].offset
-                + (entries[whole].bytes.len() - entries[i].bytes.len()) as u64;
+            entries[i].offset = entries[whole].offset + (entries[whole].bytes.len() - entries[i].bytes.len()) as u64;
         }
     }
     if padded {
         size = align_up(size, align);
     }
     if size > u64::from(u32::MAX) {
-        return Err(bald_error::unsupported(
-            "a script section's merged block is larger than 4 GiB",
-        ));
+        return Err(bald_error::unsupported("a script section's merged block is larger than 4 GiB"));
     }
     // A copy owns its entry's bytes if it is the entry's first copy and the
     // entry is no other's tail.
@@ -404,10 +328,8 @@ fn merge_filtered<'link, const GC: bool>(
     for segment in &found.segments {
         lens[segment.input] += segment.copies.len();
     }
-    let mut frags: Vec<&'link mut [MergeFrag]> = lens
-        .iter()
-        .map(|&len| storage.with_arena(|arena| arena.slice_zeroed(len)))
-        .collect();
+    let mut frags: Vec<&'link mut [MergeFrag]> =
+        lens.iter().map(|&len| storage.with_arena(|arena| arena.slice_zeroed(len))).collect();
     let mut pieces = Vec::with_capacity(found.segments.len());
     let mut rest: Vec<&mut [MergeFrag]> = frags.iter_mut().map(|f| &mut **f).collect();
     for segment in &found.segments {
@@ -432,25 +354,14 @@ fn merge_filtered<'link, const GC: bool>(
             };
         }
     });
-    let members = members
-        .iter()
-        .zip(frags)
-        .map(|(&(_, section, _), frags)| (section, frags))
-        .collect();
+    let members = members.iter().zip(frags).map(|(&(_, section, _), frags)| (section, frags)).collect();
     let writes = entries
         .iter()
         .enumerate()
         .filter(|(i, e)| (!GC || kept[*i]) && e.tail_of.is_none())
         .map(|(_, e)| MergeWrite::new(e.bytes, e.offset as u32))
         .collect();
-    Ok((
-        PendingBlock {
-            out_sec,
-            members,
-            writes,
-        },
-        size,
-    ))
+    Ok((PendingBlock { out_sec, members, writes }, size))
 }
 
 /// ld's `merge_strings`: sort the strings by their reversed text, and a
@@ -469,14 +380,8 @@ fn merge_tails<'link, const GC: bool>(entries: &mut [Entry<'link>], entsize: u64
         let (a, b) = (&entries[a], &entries[b]);
         let (ta, tb) = (text(a), text(b));
         let mask = a.align as usize - 1;
-        let by_alignment = if by_tail_alignment {
-            (ta.len() & mask).cmp(&(tb.len() & mask))
-        } else {
-            Ordering::Equal
-        };
-        by_alignment
-            .then_with(|| ta.iter().rev().cmp(tb.iter().rev()))
-            .then(ta.len().cmp(&tb.len()))
+        let by_alignment = if by_tail_alignment { (ta.len() & mask).cmp(&(tb.len() & mask)) } else { Ordering::Equal };
+        by_alignment.then_with(|| ta.iter().rev().cmp(tb.iter().rev())).then(ta.len().cmp(&tb.len()))
     });
     let mut whole = order[order.len() - 1];
     for &candidate in order[..order.len() - 1].iter().rev() {
@@ -513,8 +418,7 @@ pub fn finish<'link>(
             .map(|&(_, base)| base)
             .internal_context("internal error: a merged block was not replayed")?;
         let start = merge.len();
-        let shift = u32::try_from(base)
-            .internal_context("internal error: merged block offset overflows")?;
+        let shift = u32::try_from(base).internal_context("internal error: merged block offset overflows")?;
         for (section, frags) in block.members {
             for f in frags.iter_mut() {
                 f.out_off = f
@@ -528,22 +432,13 @@ pub fn finish<'link>(
         let group = match block.writes.first() {
             Some(first) if !merge_writes.is_empty() => {
                 let first = first.out_off;
-                let writes = block
-                    .writes
-                    .iter()
-                    .map(|w| shifted(*w, base))
-                    .collect::<Result<_>>()?;
+                let writes = block.writes.iter().map(|w| shifted(*w, base)).collect::<Result<_>>()?;
                 let size = outsecs[block.out_sec].size;
                 Some((merge_writes.push_group(block.out_sec, writes, size)?, first))
             }
             _ => None,
         };
-        done.push(ScriptMergeBlock {
-            out_sec: block.out_sec,
-            base,
-            maps: start..merge.len(),
-            group,
-        });
+        done.push(ScriptMergeBlock { out_sec: block.out_sec, base, maps: start..merge.len(), group });
     }
     Ok(done)
 }
@@ -558,21 +453,14 @@ pub fn rebase<'link>(
     merge_writes: &mut MergeWritePlan<'link>,
 ) -> Result<()> {
     for &(id, base) in bases {
-        let block = blocks
-            .get(id as usize)
-            .internal_context("internal error: a replay names a missing merged block")?;
+        let block =
+            blocks.get(id as usize).internal_context("internal error: a replay names a missing merged block")?;
         if base == block.base {
             continue;
         }
         for map in &mut merge[block.maps.clone()] {
-            let frags: Vec<MergeFrag> = map
-                .fragments()
-                .iter()
-                .map(|f| MergeFrag {
-                    out_off: f.out_off - block.base as u32,
-                    ..*f
-                })
-                .collect();
+            let frags: Vec<MergeFrag> =
+                map.fragments().iter().map(|f| MergeFrag { out_off: f.out_off - block.base as u32, ..*f }).collect();
             *map = rebased(storage, block.out_sec, frags, base)?;
         }
         if let Some((group, first)) = block.group {
@@ -590,13 +478,9 @@ fn rebased<'link>(
     mut frags: Vec<MergeFrag>,
     base: u64,
 ) -> Result<FragMap<'link>> {
-    let base =
-        u32::try_from(base).internal_context("internal error: merged block offset overflows")?;
+    let base = u32::try_from(base).internal_context("internal error: merged block offset overflows")?;
     for f in &mut frags {
-        f.out_off = f
-            .out_off
-            .checked_add(base)
-            .internal_context("internal error: merged fragment offset overflows")?;
+        f.out_off = f.out_off.checked_add(base).internal_context("internal error: merged fragment offset overflows")?;
     }
     let table = storage.with_arena(|arena| arena.copy_slice(&frags));
     Ok(FragMap::new(storage, out_sec, table, false))
@@ -613,17 +497,8 @@ fn shifted(mut write: MergeWrite<'_>, base: u64) -> Result<MergeWrite<'_>> {
 /// Placement readers may overlap only finish steps that preserve placement kinds.
 /// The iterator is lazy: ordinary links never inspect per-input flags here.
 #[inline]
-pub fn scan_order(
-    script: bool,
-    sframe: bool,
-    inputs: impl IntoIterator<Item = (u64, bool)>,
-) -> bald_join::Order {
-    if sframe
-        || script
-            && inputs
-                .into_iter()
-                .any(|(flags, placed)| placed && flags & SHF_MERGE != 0)
-    {
+pub fn scan_order(script: bool, sframe: bool, inputs: impl IntoIterator<Item = (u64, bool)>) -> bald_join::Order {
+    if sframe || script && inputs.into_iter().any(|(flags, placed)| placed && flags & SHF_MERGE != 0) {
         bald_join::Order::SecondThenFirst
     } else {
         bald_join::Order::Concurrent
@@ -636,32 +511,13 @@ mod scan_order_tests {
     #[test]
     fn placement_writers_choose_the_required_scan_order() {
         assert_eq!(
-            scan_order(
-                false,
-                false,
-                std::iter::from_fn(|| panic!("ordinary inputs scanned"))
-            ),
+            scan_order(false, false, std::iter::from_fn(|| panic!("ordinary inputs scanned"))),
             bald_join::Order::Concurrent
         );
-        assert_eq!(
-            scan_order(true, false, [(SHF_EXECINSTR, true)]),
-            bald_join::Order::Concurrent
-        );
-        assert_eq!(
-            scan_order(true, false, [(SHF_MERGE, false)]),
-            bald_join::Order::Concurrent
-        );
-        assert_eq!(
-            scan_order(false, false, [(SHF_MERGE, true)]),
-            bald_join::Order::Concurrent
-        );
-        assert_eq!(
-            scan_order(true, false, [(SHF_MERGE, true)]),
-            bald_join::Order::SecondThenFirst
-        );
-        assert_eq!(
-            scan_order(false, true, []),
-            bald_join::Order::SecondThenFirst
-        );
+        assert_eq!(scan_order(true, false, [(SHF_EXECINSTR, true)]), bald_join::Order::Concurrent);
+        assert_eq!(scan_order(true, false, [(SHF_MERGE, false)]), bald_join::Order::Concurrent);
+        assert_eq!(scan_order(false, false, [(SHF_MERGE, true)]), bald_join::Order::Concurrent);
+        assert_eq!(scan_order(true, false, [(SHF_MERGE, true)]), bald_join::Order::SecondThenFirst);
+        assert_eq!(scan_order(false, true, []), bald_join::Order::SecondThenFirst);
     }
 }

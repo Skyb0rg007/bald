@@ -19,11 +19,7 @@ fn main() {
     let iterations: usize = args.get(2).map(|s| s.parse().unwrap()).unwrap_or(20);
     let names: Vec<_> = (0..count)
         .map(|i| {
-            let mut name = if shape == "long" {
-                vec![b'X'; 240]
-            } else {
-                Vec::new()
-            };
+            let mut name = if shape == "long" { vec![b'X'; 240] } else { Vec::new() };
             name.extend_from_slice(format!("symbol_{:08x}", i * 7919).as_bytes());
             if shape == "mixed" && i % 7 == 0 {
                 name[0] = 0xff;
@@ -57,12 +53,7 @@ fn main() {
         .iter()
         .enumerate()
         .step_by(2)
-        .map(|(i, name)| PublicSymbol {
-            name,
-            section: 1,
-            offset: (i * 16 + 8) as u32,
-            function: false,
-        })
+        .map(|(i, name)| PublicSymbol { name, section: 1, offset: (i * 16 + 8) as u32, function: false })
         .collect();
     let run = || {
         let mut records = global.clone();
@@ -70,10 +61,7 @@ fn main() {
         (output, records)
     };
     let (output, records) = run();
-    let fingerprint = output
-        .iter()
-        .chain(&records)
-        .fold(0u64, |h, &b| h.wrapping_mul(31).wrapping_add(b.into()));
+    let fingerprint = output.iter().chain(&records).fold(0u64, |h, &b| h.wrapping_mul(31).wrapping_add(b.into()));
     let start = Instant::now();
     for _ in 0..iterations {
         black_box(run());

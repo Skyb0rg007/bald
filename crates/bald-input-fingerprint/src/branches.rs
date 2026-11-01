@@ -1,8 +1,6 @@
 //! The unconditional jump edges that can redirect another section's calls.
 use bald_elf_abi::Rela;
-use bald_elf_types::{
-    Arch, R_AARCH64_JUMP26, R_X86_64_PC32, R_X86_64_PLT32, SHF_EXECINSTR, SHF_WRITE,
-};
+use bald_elf_types::{Arch, R_AARCH64_JUMP26, R_X86_64_PC32, R_X86_64_PLT32, SHF_EXECINSTR, SHF_WRITE};
 
 pub fn extend(
     mut hash: u64,
@@ -12,17 +10,15 @@ pub fn extend(
     bytes: &[u8],
     relocations: impl Iterator<Item = Rela>,
 ) -> u64 {
-    if !matches!(arch, Arch::X86_64 | Arch::Aarch64)
-        || flags & (SHF_EXECINSTR | SHF_WRITE) != SHF_EXECINSTR
-    {
+    if !matches!(arch, Arch::X86_64 | Arch::Aarch64) || flags & (SHF_EXECINSTR | SHF_WRITE) != SHF_EXECINSTR {
         return hash;
     }
     for relocation in relocations {
         let at = usize::try_from(relocation.r_offset).ok();
         let jump = match (arch, relocation.rtype()) {
-            (Arch::X86_64, R_X86_64_PC32 | R_X86_64_PLT32) => at
-                .and_then(|at| at.checked_sub(1))
-                .is_some_and(|at| opcode(arch, bytes, at)),
+            (Arch::X86_64, R_X86_64_PC32 | R_X86_64_PLT32) => {
+                at.and_then(|at| at.checked_sub(1)).is_some_and(|at| opcode(arch, bytes, at))
+            }
             (Arch::Aarch64, R_AARCH64_JUMP26) => at.is_some_and(|at| opcode(arch, bytes, at)),
             _ => false,
         };
@@ -72,9 +68,9 @@ pub fn target(
 // AArch64 instructions are little endian even for big-endian data targets.
 fn opcode(arch: Arch, bytes: &[u8], at: usize) -> bool {
     if arch == Arch::Aarch64 {
-        return bytes.get(at..at.saturating_add(4)).is_some_and(|b| {
-            u32::from_le_bytes(b.try_into().unwrap()) & 0xfc00_0000 == 0x1400_0000
-        });
+        return bytes
+            .get(at..at.saturating_add(4))
+            .is_some_and(|b| u32::from_le_bytes(b.try_into().unwrap()) & 0xfc00_0000 == 0x1400_0000);
     }
     arch == Arch::X86_64 && bytes.get(at) == Some(&0xe9) && bytes.len().saturating_sub(at) >= 5
 }

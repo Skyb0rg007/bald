@@ -42,20 +42,13 @@ pub fn run() {
         .collect();
     let old = aliases(if mode == "grow" { 0 } else { names });
     let next = aliases(if mode == "shrink" { 0 } else { names });
-    let table = Table {
-        output: 3,
-        rva: 0x2000,
-        used: (count * width) as u32,
-        capacity: (count * width) as u32 + 4,
-    };
+    let table = Table { output: 3, rva: 0x2000, used: (count * width) as u32, capacity: (count * width) as u32 + 4 };
     let bytes = record_with_aliases(table, [7, 9], 127, &owners, &old).unwrap();
     let bytes = View::parse(&bytes)
         .unwrap()
         .rebind_providers(&old, std::iter::once((17, b"__imp_fixture".as_slice())))
         .unwrap();
-    let scopes =
-        bald_pe_incr_pseudo_scopes::record(count.max(1) as u32, BTreeMap::from([(0, vec![11])]))
-            .unwrap();
+    let scopes = bald_pe_incr_pseudo_scopes::record(count.max(1) as u32, BTreeMap::from([(0, vec![11])])).unwrap();
     let mut bytes = View::parse(&bytes).unwrap().rebind_scopes(&scopes).unwrap();
     if mode == "corrupt" {
         *bytes.last_mut().unwrap() ^= 1;

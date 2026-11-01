@@ -51,10 +51,7 @@ impl Candidate {
         let section = u128::from_le_bytes(bytes[42..58].try_into().ok()?);
         let source = match bytes[37] {
             0 if section == 0 => Source::Absolute(value),
-            1 => Source::Section {
-                section,
-                offset: value,
-            },
+            1 => Source::Section { section, offset: value },
             2 if section == 0 && value == 0 => Source::Undefined,
             _ => return None,
         };

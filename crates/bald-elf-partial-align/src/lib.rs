@@ -13,34 +13,21 @@ pub struct Padding {
     pub relocation: u32,
 }
 
-pub fn prepare(
-    files: &[FileRef],
-    bin: &mut Bin<'_>,
-    arch: Arch,
-    lld: bool,
-) -> Result<Vec<Padding>> {
+pub fn prepare(files: &[FileRef], bin: &mut Bin<'_>, arch: Arch, lld: bool) -> Result<Vec<Padding>> {
     if !lld || !(arch.is_riscv() || arch.is_loongarch()) {
         return Ok(Vec::new());
     }
     let riscv = arch.is_riscv();
-    let minimum = if riscv && files.iter().any(|f| f.e_flags & 1 != 0) {
-        2
-    } else {
-        4
-    };
+    let minimum = if riscv && files.iter().any(|f| f.e_flags & 1 != 0) { 2 } else { 4 };
     let (relax, align) = if riscv { (51, 43) } else { (100, 102) };
-    let effective: FxHashMap<_, _> = bin
-        .script_plans
-        .iter()
-        .flat_map(|plan| &plan.items)
-        .filter_map(|item| {
-            if let ScriptItem::Input { section, align, .. } = item {
-                Some((*section, *align))
-            } else {
-                None
-            }
-        })
-        .collect();
+    let effective: FxHashMap<_, _> =
+        bin.script_plans
+            .iter()
+            .flat_map(|plan| &plan.items)
+            .filter_map(|item| {
+                if let ScriptItem::Input { section, align, .. } = item { Some((*section, *align)) } else { None }
+            })
+            .collect();
     let mut members = vec![Vec::new(); bin.outsecs.secs.len()];
     for (file, placements) in bin.placements.iter().enumerate() {
         for (section, placement) in placements.iter().enumerate() {
@@ -62,11 +49,7 @@ pub fn prepare(
         for (_, file, section) in members {
             let object = files[file];
             let input = InputSectionId::from_usize_unchecked(file, section);
-            let alignment = effective
-                .get(&input)
-                .copied()
-                .unwrap_or(object.section_geometry(section).1)
-                .max(1);
+            let alignment = effective.get(&input).copied().unwrap_or(object.section_geometry(section).1).max(1);
             let relas = object.relas_for(section)?;
             let own_alignment = relas.iter().any(|r| r.rtype() == align && r.r_offset == 0);
             let padding = relaxable && alignment > minimum && !own_alignment;
@@ -77,9 +60,7 @@ pub fn prepare(
                     bytes,
                     relocation: align,
                 });
-                cursor
-                    .checked_add(bytes)
-                    .context("partial-link alignment padding overflows u64")?
+                cursor.checked_add(bytes).context("partial-link alignment padding overflows u64")?
             } else {
                 bald_arithmetic::checked_align_up_pow2(cursor, alignment)
                     .context("partial-link section alignment overflows u64")?
@@ -151,10 +132,7 @@ pub fn addresses(bin: &mut Bin<'_>, starts: &[(String, u64)], lld: bool) {
         return;
     }
     for section in &mut bin.outsecs.secs {
-        if let Some((_, address)) = starts
-            .iter()
-            .find(|(name, _)| name.as_bytes() == section.name.as_ref())
-        {
+        if let Some((_, address)) = starts.iter().find(|(name, _)| name.as_bytes() == section.name.as_ref()) {
             section.addr = *address;
         }
     }

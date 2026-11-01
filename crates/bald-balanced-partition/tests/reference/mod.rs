@@ -11,9 +11,7 @@ use rustc_hash::FxHashMap;
 /// and duplicate-free. The initial order supplies deterministic tie breaking.
 pub fn order(utilities: &[Vec<u32>]) -> Vec<usize> {
     debug_assert!(utilities.iter().all(|u| u.windows(2).all(|w| w[0] < w[1])));
-    let costs: Vec<f64> = (0..=utilities.len())
-        .map(|n| n as f64 * (n as f64 + 1.0).log2())
-        .collect();
+    let costs: Vec<f64> = (0..=utilities.len()).map(|n| n as f64 * (n as f64 + 1.0).log2()).collect();
     let mut nodes: Vec<_> = (0..utilities.len()).collect();
     bisect(&mut nodes, utilities, &costs);
     nodes
@@ -21,20 +19,11 @@ pub fn order(utilities: &[Vec<u32>]) -> Vec<usize> {
 
 fn gain(count: [usize; 2], side: usize, costs: &[f64]) -> f64 {
     let [left, right] = count;
-    let (from, to) = if side == 0 {
-        (left, right)
-    } else {
-        (right, left)
-    };
+    let (from, to) = if side == 0 { (left, right) } else { (right, left) };
     costs[from - 1] + costs[to + 1] - costs[from] - costs[to]
 }
 
-fn pair_gain(
-    left: &[u32],
-    right: &[u32],
-    counts: &FxHashMap<u32, [usize; 2]>,
-    costs: &[f64],
-) -> f64 {
+fn pair_gain(left: &[u32], right: &[u32], counts: &FxHashMap<u32, [usize; 2]>, costs: &[f64]) -> f64 {
     let (mut l, mut r, mut result) = (0, 0, 0.0);
     while l < left.len() || r < right.len() {
         if r == right.len() || (l < left.len() && left[l] < right[r]) {
@@ -64,10 +53,7 @@ fn bisect(nodes: &mut [usize], utilities: &[Vec<u32>], costs: &[f64]) {
             counts.entry(utility).or_default()[sides[i]] += 1;
         }
     }
-    let mut buckets = [
-        Vec::with_capacity(middle),
-        Vec::with_capacity(nodes.len() - middle),
-    ];
+    let mut buckets = [Vec::with_capacity(middle), Vec::with_capacity(nodes.len() - middle)];
     loop {
         for bucket in &mut buckets {
             bucket.clear();
@@ -82,23 +68,14 @@ fn bisect(nodes: &mut [usize], utilities: &[Vec<u32>], costs: &[f64]) {
             buckets[side].push((value, i));
         }
         for bucket in &mut buckets {
-            bucket
-                .sort_by(|&(a, i), &(b, j)| b.total_cmp(&a).then_with(|| nodes[i].cmp(&nodes[j])));
+            bucket.sort_by(|&(a, i), &(b, j)| b.total_cmp(&a).then_with(|| nodes[i].cmp(&nodes[j])));
         }
         let mut changed = false;
         let mut available: std::collections::BTreeSet<usize> = (0..buckets[1].len()).collect();
         for &(left_gain, left) in &buckets[0] {
-            let candidate = available
-                .iter()
-                .copied()
-                .take_while(|&slot| left_gain + buckets[1][slot].0 > 1e-9)
-                .find(|&slot| {
-                    pair_gain(
-                        &utilities[nodes[left]],
-                        &utilities[nodes[buckets[1][slot].1]],
-                        &counts,
-                        costs,
-                    ) > 1e-9
+            let candidate =
+                available.iter().copied().take_while(|&slot| left_gain + buckets[1][slot].0 > 1e-9).find(|&slot| {
+                    pair_gain(&utilities[nodes[left]], &utilities[nodes[buckets[1][slot].1]], &counts, costs) > 1e-9
                 });
             let Some(slot) = candidate else { continue };
             let right = buckets[1][slot].1;
@@ -123,10 +100,7 @@ fn bisect(nodes: &mut [usize], utilities: &[Vec<u32>], costs: &[f64]) {
     let first_side = sides[first];
     let mut result: Vec<_> = nodes.iter().copied().zip(sides).collect();
     result.sort_by_key(|&(node, side)| (side != first_side, node));
-    let split = result
-        .iter()
-        .take_while(|(_, side)| *side == first_side)
-        .count();
+    let split = result.iter().take_while(|(_, side)| *side == first_side).count();
     for (destination, (node, _)) in nodes.iter_mut().zip(result) {
         *destination = node;
     }

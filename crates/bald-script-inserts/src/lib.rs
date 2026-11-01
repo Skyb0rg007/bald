@@ -8,33 +8,17 @@ pub fn apply(sections: &mut Sections) -> Result<()> {
         return Ok(());
     }
     let inserts = std::mem::take(&mut sections.inserts);
-    let mut commands: Vec<_> = sections
-        .edit_commands(std::mem::take)
-        .into_iter()
-        .map(Some)
-        .collect();
+    let mut commands: Vec<_> = sections.edit_commands(std::mem::take).into_iter().map(Some).collect();
     let mut order: Vec<_> = (0..commands.len()).collect();
     for insert in &inserts {
         let range = insert.start..insert.end;
-        let group: Vec<_> = order
-            .iter()
-            .copied()
-            .filter(|index| range.contains(index))
-            .collect();
+        let group: Vec<_> = order.iter().copied().filter(|index| range.contains(index)).collect();
         order.retain(|index| !range.contains(index));
-        let base: Vec<_> = order
-            .iter()
-            .map(|&index| commands[index].as_ref().unwrap())
-            .collect();
+        let base: Vec<_> = order.iter().map(|&index| commands[index].as_ref().unwrap()).collect();
         let at = insert_position(&base, insert)?;
         order.splice(at..at, group);
     }
-    sections.replace_commands(
-        order
-            .into_iter()
-            .map(|index| commands[index].take().unwrap())
-            .collect(),
-    );
+    sections.replace_commands(order.into_iter().map(|index| commands[index].take().unwrap()).collect());
     Ok(())
 }
 /// Where GNU ld puts an INSERT's commands: after the named description, or
@@ -42,8 +26,7 @@ pub fn apply(sections: &mut Sections) -> Result<()> {
 /// but ahead of a `.` assignment, which positions what follows it.
 fn insert_position(commands: &[&Command], insert: &bald_script_decls::Insert) -> Result<usize> {
     let output = |command: &&Command| matches!(command, Command::Output(_) | Command::Discard(_));
-    let named =
-        |command: &&Command| matches!(command, Command::Output(os) if os.name == insert.section);
+    let named = |command: &&Command| matches!(command, Command::Output(os) if os.name == insert.section);
     if insert.section.is_empty() {
         return Ok(commands.len());
     }
@@ -104,29 +87,18 @@ pub fn has_body_alignment(sections: &Sections) -> bool {
 }
 
 pub fn needs_address_reflow(sections: &Sections) -> bool {
-    !sections.lld
-        && sections
-            .insert_groups()
-            .any(|(i, _)| !i.after && i.section.as_bytes() == b".text")
+    !sections.lld && sections.insert_groups().any(|(i, _)| !i.after && i.section.as_bytes() == b".text")
         || sections.has_output_addresses()
         || !sections.regions().is_empty()
         || !sections.lld
             && sections.insert().is_some()
-            && sections
-                .commands()
-                .iter()
-                .enumerate()
-                .any(|(index, command)| {
-                    matches!(command, Command::Assign(assign) if assign.is_dot())
-                        || matches!(command, Command::Output(_))
-                            && dot_owns_address(sections, index)
-                })
+            && sections.commands().iter().enumerate().any(|(index, command)| {
+                matches!(command, Command::Assign(assign) if assign.is_dot())
+                    || matches!(command, Command::Output(_)) && dot_owns_address(sections, index)
+            })
 }
 
 /// A replayed insertion-point address is a cursor hint, not an absolute segment base.
 pub fn relative_address(sections: &Sections, command: usize) -> bool {
-    !sections.command_owns_address(command)
-        && sections
-            .insert_groups()
-            .any(|(_, range)| range.contains(&command))
+    !sections.command_owns_address(command) && sections.insert_groups().any(|(_, range)| range.contains(&command))
 }

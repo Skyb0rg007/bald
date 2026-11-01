@@ -7,18 +7,8 @@ fn retained_gnu_errors_keep_their_severity_after_cache_replay() {
     let mut errors = Vec::new();
     report_duplicate(None, &mut errors, "strict duplicate".to_owned(), true);
     assert_eq!(errors, ["strict duplicate"]);
-    report_duplicate(
-        Some(&diagnostics),
-        &mut errors,
-        "GNU duplicate".to_owned(),
-        false,
-    );
-    report_duplicate(
-        Some(&diagnostics),
-        &mut errors,
-        "LLD duplicate".to_owned(),
-        true,
-    );
+    report_duplicate(Some(&diagnostics), &mut errors, "GNU duplicate".to_owned(), false);
+    report_duplicate(Some(&diagnostics), &mut errors, "LLD duplicate".to_owned(), true);
     assert_eq!(diagnostics.warnings(), 1);
     let cached = diagnostics.take_retained_warnings();
     assert_eq!(cached.len(), 2);

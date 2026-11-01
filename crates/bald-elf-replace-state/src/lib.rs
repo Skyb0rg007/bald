@@ -92,11 +92,7 @@ impl State {
     /// The end of the file data the segments and regions take.
     pub fn end(&self) -> u64 {
         let segments = [self.code, self.rodata, self.data].map(|a| a.offset + a.capacity);
-        (self.regions.iter())
-            .map(|r| r.offset + r.capacity)
-            .chain(segments)
-            .max()
-            .unwrap_or(0)
+        (self.regions.iter()).map(|r| r.offset + r.capacity).chain(segments).max().unwrap_or(0)
     }
 
     /// Room for `size` bytes of region `name`: where it is while it fits,
@@ -166,12 +162,7 @@ impl<'a> Reader<'a> {
         (count <= self.0.len() / 8).then_some(count)
     }
     fn area(&mut self) -> Option<Area> {
-        Some(Area {
-            vaddr: self.u64()?,
-            offset: self.u64()?,
-            used: self.u64()?,
-            capacity: self.u64()?,
-        })
+        Some(Area { vaddr: self.u64()?, offset: self.u64()?, used: self.u64()?, capacity: self.u64()? })
     }
 }
 
@@ -180,14 +171,7 @@ impl State {
         let mut w = Writer(MAGIC.to_vec());
         w.0.extend_from_slice(&self.generation);
         w.u64(self.output_size);
-        for area in [
-            self.code,
-            self.rodata,
-            self.data,
-            self.eh_frame,
-            self.eh_frame_hdr,
-            self.rela_dyn,
-        ] {
+        for area in [self.code, self.rodata, self.data, self.eh_frame, self.eh_frame_hdr, self.rela_dyn] {
             w.area(area);
         }
         for value in self.original_symbols {
@@ -288,11 +272,7 @@ impl State {
         for _ in 0..r.count()? {
             let key = String::from_utf8(r.bytes()?.to_vec()).ok()?;
             let hash = r.u64()?;
-            let mut object = Object {
-                key,
-                hash,
-                ..Object::default()
-            };
+            let mut object = Object { key, hash, ..Object::default() };
             for _ in 0..r.count()? {
                 object.ranges.push((r.u64()?, r.u64()?, r.u64()? != 0));
             }
@@ -348,12 +328,7 @@ mod tests {
             generation: [7; 16],
             output_size: 12345,
             original_symbols: [1, 2, 3, 4, 5],
-            code: Area {
-                vaddr: 0x10_0000,
-                offset: 0x2000,
-                used: 64,
-                capacity: 4096,
-            },
+            code: Area { vaddr: 0x10_0000, offset: 0x2000, used: 64, capacity: 4096 },
             regions: vec![Region {
                 name: b".symtab".to_vec(),
                 offset: 1,
@@ -368,12 +343,7 @@ mod tests {
                 ranges: vec![(0x1000, 16, true)],
                 tls: vec![(0x8000, 4)],
                 locals: vec![b"old_helper".to_vec()],
-                names: vec![Name {
-                    name: b"f".to_vec(),
-                    address: 0x1000,
-                    room: 16,
-                    function: true,
-                }],
+                names: vec![Name { name: b"f".to_vec(), address: 0x1000, room: 16, function: true }],
                 undefined: vec![b"archive_function".to_vec()],
                 debug: vec![(b".debug_info".to_vec(), 6, 7)],
                 present: Some(vec![(3, 0x9000)]),

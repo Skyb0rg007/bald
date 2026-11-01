@@ -23,9 +23,7 @@ pub fn gnu_hash(name: &[u8]) -> u32 {
         // modulo 2^32, including for non-ASCII symbol names.
         let first = u32::from(a) * 33 + u32::from(b);
         let second = u32::from(c) * 33 + u32::from(d);
-        h = h
-            .wrapping_mul(1_185_921)
-            .wrapping_add(first * 1_089 + second);
+        h = h.wrapping_mul(1_185_921).wrapping_add(first * 1_089 + second);
     }
     for &b in tail {
         h = h.wrapping_mul(33).wrapping_add(b as u32);
@@ -82,9 +80,7 @@ fn gnu_hash_blocks(mut h: u32, bytes: &[u8]) -> u32 {
         let [a, b, c, d] = *block;
         let first = u32::from(a) * 33 + u32::from(b);
         let second = u32::from(c) * 33 + u32::from(d);
-        h = h
-            .wrapping_mul(1_185_921)
-            .wrapping_add(first * 1_089 + second);
+        h = h.wrapping_mul(1_185_921).wrapping_add(first * 1_089 + second);
     }
     gnu_hash_tail(h, tail)
 }
@@ -123,17 +119,12 @@ impl GnuHashShape {
             let words = u64::from(symbols) * 12 / u64::from(word_bits);
             (words + 1).next_power_of_two().min(1 << 30) as u32
         };
-        Self {
-            nbucket: (symbols / 4).max(1),
-            mask_words,
-        }
+        Self { nbucket: (symbols / 4).max(1), mask_words }
     }
 
     /// The table's size in bytes, header to last chain word.
     pub fn table_size(self, symbols: u32, word_bytes: u64) -> u64 {
-        16 + word_bytes * u64::from(self.mask_words)
-            + 4 * u64::from(self.nbucket)
-            + 4 * u64::from(symbols)
+        16 + word_bytes * u64::from(self.mask_words) + 4 * u64::from(self.nbucket) + 4 * u64::from(symbols)
     }
 }
 
@@ -160,41 +151,11 @@ mod hash_tests {
     #[test]
     fn gnu_hash_shape_follows_lld() {
         use super::GnuHashShape;
-        assert_eq!(
-            GnuHashShape::new(0, 64),
-            GnuHashShape {
-                nbucket: 1,
-                mask_words: 1
-            }
-        );
-        assert_eq!(
-            GnuHashShape::new(3, 64),
-            GnuHashShape {
-                nbucket: 1,
-                mask_words: 1
-            }
-        );
-        assert_eq!(
-            GnuHashShape::new(6, 64),
-            GnuHashShape {
-                nbucket: 1,
-                mask_words: 2
-            }
-        );
-        assert_eq!(
-            GnuHashShape::new(20000, 64),
-            GnuHashShape {
-                nbucket: 5000,
-                mask_words: 4096
-            }
-        );
-        assert_eq!(
-            GnuHashShape::new(20000, 32),
-            GnuHashShape {
-                nbucket: 5000,
-                mask_words: 8192
-            }
-        );
+        assert_eq!(GnuHashShape::new(0, 64), GnuHashShape { nbucket: 1, mask_words: 1 });
+        assert_eq!(GnuHashShape::new(3, 64), GnuHashShape { nbucket: 1, mask_words: 1 });
+        assert_eq!(GnuHashShape::new(6, 64), GnuHashShape { nbucket: 1, mask_words: 2 });
+        assert_eq!(GnuHashShape::new(20000, 64), GnuHashShape { nbucket: 5000, mask_words: 4096 });
+        assert_eq!(GnuHashShape::new(20000, 32), GnuHashShape { nbucket: 5000, mask_words: 8192 });
     }
 
     #[test]
@@ -204,9 +165,7 @@ mod hash_tests {
             let mut expected = 5381u32;
             assert_eq!(super::gnu_hash(&[]), expected);
             for end in start..bytes.len() {
-                expected = expected
-                    .wrapping_mul(33)
-                    .wrapping_add(u32::from(bytes[end]));
+                expected = expected.wrapping_mul(33).wrapping_add(u32::from(bytes[end]));
                 assert_eq!(super::gnu_hash(&bytes[start..=end]), expected);
             }
         }

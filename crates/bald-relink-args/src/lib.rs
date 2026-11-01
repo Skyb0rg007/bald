@@ -76,20 +76,12 @@ pub fn exe_identity() -> Option<[u64; 3]> {
     #[cfg(unix)]
     {
         use std::os::unix::fs::MetadataExt;
-        Some([
-            metadata.size(),
-            metadata.mtime() as u64,
-            metadata.mtime_nsec() as u64,
-        ])
+        Some([metadata.size(), metadata.mtime() as u64, metadata.mtime_nsec() as u64])
     }
     #[cfg(windows)]
     {
         use std::os::windows::fs::MetadataExt;
-        Some([
-            metadata.file_size(),
-            metadata.last_write_time() * 100,
-            metadata.creation_time(),
-        ])
+        Some([metadata.file_size(), metadata.last_write_time() * 100, metadata.creation_time()])
     }
 }
 
@@ -102,22 +94,9 @@ pub fn exe_identity() -> Option<[u64; 3]> {
 /// from `SOURCE_DATE_EPOCH` or the clock, not the command line, and a relink
 /// keeps the old stamp, so a new one must miss (a clock stamp moves every
 /// second, so those links are in effect always full).
-pub fn native_relink_hashes(
-    hashes: ArgumentHashes,
-    coff: bool,
-    lib_env: bool,
-    timestamp: u32,
-) -> [u64; 3] {
-    let mut keys = [
-        hashes.strict,
-        if coff { hashes.stable } else { hashes.rename },
-        hashes.churn,
-    ];
-    let format = if coff {
-        "PE-relink-v1"
-    } else {
-        "MachO-relink-v1"
-    };
+pub fn native_relink_hashes(hashes: ArgumentHashes, coff: bool, lib_env: bool, timestamp: u32) -> [u64; 3] {
+    let mut keys = [hashes.strict, if coff { hashes.stable } else { hashes.rename }, hashes.churn];
+    let format = if coff { "PE-relink-v1" } else { "MachO-relink-v1" };
     for value in [
         Some(std::ffi::OsString::from(format)),
         std::env::var_os("PATH"),
@@ -126,10 +105,7 @@ pub fn native_relink_hashes(
         std::env::current_exe().ok().map(|p| p.into_os_string()),
         (coff && lib_env).then(|| std::env::var_os("LIB")).flatten(),
     ] {
-        for &b in value
-            .as_ref()
-            .map_or(&[][..], |value| value.as_encoded_bytes())
-        {
+        for &b in value.as_ref().map_or(&[][..], |value| value.as_encoded_bytes()) {
             keys.iter_mut().for_each(|key| hash_byte(key, b));
         }
         keys.iter_mut().for_each(|key| hash_byte(key, 0));
@@ -150,11 +126,7 @@ fn empty_rustc_search_dir(path: &str) -> Option<String> {
     if matches!(stable, std::borrow::Cow::Borrowed(_)) {
         return None;
     }
-    std::fs::read_dir(path)
-        .ok()?
-        .next()
-        .is_none()
-        .then(|| stable.into_owned())
+    std::fs::read_dir(path).ok()?.next().is_none().then(|| stable.into_owned())
 }
 
 /// Hash `argv` for the relink cache. `ignored_args` are original tokens the
@@ -184,34 +156,20 @@ pub fn argument_hashes<'a>(
     for a in argv {
         // The parser identifies actual output-independent option tokens.
         // An equal spelling used as an operand or after `--` stays hashed.
-        if ignored
-            .peek()
-            .is_some_and(|token| token.as_ptr() == a.as_ptr() && token.len() == a.len())
-        {
+        if ignored.peek().is_some_and(|token| token.as_ptr() == a.as_ptr() && token.len() == a.len()) {
             ignored.next();
             continue;
         }
-        let is_direct =
-            next_direct.is_some_and(|input| input.as_ptr() == a.as_ptr() && input.len() == a.len());
+        let is_direct = next_direct.is_some_and(|input| input.as_ptr() == a.as_ptr() && input.len() == a.len());
         if is_direct {
             next_direct = direct_inputs.next();
         }
-        let search = if after_search_flag {
-            Some(*a)
-        } else {
-            a.strip_prefix("-L").filter(|path| !path.is_empty())
-        };
+        let search = if after_search_flag { Some(*a) } else { a.strip_prefix("-L").filter(|path| !path.is_empty()) };
         after_search_flag = !is_direct && *a == "-L";
         let normalized = search
             .filter(|_| !is_direct)
             .and_then(empty_rustc_search_dir)
-            .map(|dir| {
-                if a.starts_with("-L") {
-                    format!("-L{dir}")
-                } else {
-                    dir
-                }
-            });
+            .map(|dir| if a.starts_with("-L") { format!("-L{dir}") } else { dir });
         let a: &str = normalized.as_deref().unwrap_or(a);
         if is_direct {
             hash_bytes(&mut strict, a.as_bytes());
@@ -226,17 +184,9 @@ pub fn argument_hashes<'a>(
         hash_byte(&mut strict, 0);
         hash_byte(&mut rename, 0);
         if stable_names {
-            let named = if is_direct {
-                bald_input_name::stable_input_name(a)
-            } else {
-                std::borrow::Cow::Borrowed(a)
-            };
+            let named = if is_direct { bald_input_name::stable_input_name(a) } else { std::borrow::Cow::Borrowed(a) };
             let skip_churn = is_direct && named.ends_with(".rcgu.o");
-            if !distinct_names
-                && !skip_churn
-                && named.len() == a.len()
-                && named.as_ptr() == a.as_ptr()
-            {
+            if !distinct_names && !skip_churn && named.len() == a.len() && named.as_ptr() == a.as_ptr() {
                 // Identical immutable slices and prefixes produce identical streams.
                 stable = strict;
                 churn = strict;
@@ -271,16 +221,8 @@ pub fn argument_hashes<'a>(
     // searches through $ORIGIN. Yesterday's manifest only proves those old
     // paths, even if every relative direct input has identical bytes here.
     let directory = std::env::current_dir().ok();
-    for &byte in directory
-        .as_ref()
-        .map_or(&[][..], |p| p.as_os_str().as_encoded_bytes())
-    {
-        for key in [
-            &mut hashes.strict,
-            &mut hashes.rename,
-            &mut hashes.stable,
-            &mut hashes.churn,
-        ] {
+    for &byte in directory.as_ref().map_or(&[][..], |p| p.as_os_str().as_encoded_bytes()) {
+        for key in [&mut hashes.strict, &mut hashes.rename, &mut hashes.stable, &mut hashes.churn] {
             hash_byte(key, byte);
         }
     }
@@ -288,12 +230,7 @@ pub fn argument_hashes<'a>(
     // under this process's mask. Startup already read and cached the mask.
     #[cfg(unix)]
     for byte in bald_output_stage::umask().to_le_bytes() {
-        for key in [
-            &mut hashes.strict,
-            &mut hashes.rename,
-            &mut hashes.stable,
-            &mut hashes.churn,
-        ] {
+        for key in [&mut hashes.strict, &mut hashes.rename, &mut hashes.stable, &mut hashes.churn] {
             hash_byte(key, byte);
         }
     }
@@ -312,14 +249,7 @@ mod tests {
         let a = ["-o", "out", "/t/deps/x.abc.rcgu.o", "--stats"];
         let b = ["-o", "out", "/t/deps/x.def.rcgu.o"];
         let hash = |argv: &[&str], stable| {
-            argument_hashes(
-                argv,
-                std::iter::once(argv[2]),
-                argv[3..].iter().copied(),
-                Some([1, 2, 3]),
-                7,
-                stable,
-            )
+            argument_hashes(argv, std::iter::once(argv[2]), argv[3..].iter().copied(), Some([1, 2, 3]), 7, stable)
         };
         let (ha, hb) = (hash(&a, true), hash(&b, true));
         assert_ne!(ha.strict, hb.strict);
@@ -341,9 +271,7 @@ mod tests {
             }
             path.to_str().unwrap().to_owned()
         };
-        let hash = |argv: &[&str]| {
-            argument_hashes(argv, std::iter::empty(), std::iter::empty(), None, 0, false)
-        };
+        let hash = |argv: &[&str]| argument_hashes(argv, std::iter::empty(), std::iter::empty(), None, 0, false);
         let (one, two) = (dir("rustcAbC123", false), dir("rustcXyZ789", false));
         let joined = |path: &str| hash(&["-o", "out", &format!("-L{path}")]);
         assert_eq!(joined(&one), joined(&two));
@@ -359,16 +287,7 @@ mod tests {
 
     #[test]
     fn statistics_requests_leave_the_identity_alone() {
-        let hash = |argv: &[&str]| {
-            argument_hashes(
-                argv,
-                std::iter::empty(),
-                argv[2..].iter().copied(),
-                None,
-                0,
-                false,
-            )
-        };
+        let hash = |argv: &[&str]| argument_hashes(argv, std::iter::empty(), argv[2..].iter().copied(), None, 0, false);
         let plain = hash(&["-o", "out"]);
         for stats in ["--stats", "-stats", "-print_statistics"] {
             assert_eq!(hash(&["-o", "out", stats]), plain, "{stats}");
@@ -377,16 +296,8 @@ mod tests {
 
     #[test]
     fn native_identities_follow_the_written_timestamp() {
-        let hashes = argument_hashes(
-            &["-o", "out.exe"],
-            std::iter::empty(),
-            std::iter::empty(),
-            None,
-            0,
-            true,
-        );
-        let [first, second] =
-            [100, 300].map(|stamp| native_relink_hashes(hashes, true, false, stamp));
+        let hashes = argument_hashes(&["-o", "out.exe"], std::iter::empty(), std::iter::empty(), None, 0, true);
+        let [first, second] = [100, 300].map(|stamp| native_relink_hashes(hashes, true, false, stamp));
         assert!((0..3).all(|key| first[key] != second[key]));
         assert_eq!(first, native_relink_hashes(hashes, true, false, 100));
     }

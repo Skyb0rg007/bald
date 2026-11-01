@@ -38,9 +38,7 @@ impl MergeRoot {
         }
     }
     pub fn needs_global_scan(&self) -> bool {
-        self.source_section.get() == u32::MAX
-            && self.offset == 0
-            && self.target_section.get() == u32::MAX
+        self.source_section.get() == u32::MAX && self.offset == 0 && self.target_section.get() == u32::MAX
     }
     pub fn is_whole(&self) -> bool {
         self.source_section.get() == u32::MAX && self.offset == 0 && !self.needs_global_scan()
@@ -50,11 +48,7 @@ impl MergeRoot {
             .then(|| GlobalId::from_u32(self.target_section.get()))
     }
     pub fn source(&self) -> SectionId {
-        if self.global_symbol().is_some() {
-            SectionId::from_u32(self.offset - 1)
-        } else {
-            self.source_section
-        }
+        if self.global_symbol().is_some() { SectionId::from_u32(self.offset - 1) } else { self.source_section }
     }
 }
 const _: [(); 16] = [(); std::mem::size_of::<MergeRoot>()];
@@ -75,10 +69,7 @@ mod tests {
         let fallback = MergeRoot::global_scan(source.file());
         assert!(fallback.needs_global_scan() && !fallback.is_whole());
         assert!(fallback.global_symbol().is_none());
-        let last = MergeRoot::global(
-            InputSectionId::from_u32(1, u32::MAX - 1),
-            GlobalId::from_u32(u32::MAX - 1),
-        );
+        let last = MergeRoot::global(InputSectionId::from_u32(1, u32::MAX - 1), GlobalId::from_u32(u32::MAX - 1));
         assert_eq!(last.source().get(), u32::MAX - 1);
         assert_eq!(last.global_symbol().unwrap().get(), u32::MAX - 1);
     }

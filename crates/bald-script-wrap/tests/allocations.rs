@@ -39,10 +39,7 @@ fn count(f: impl FnOnce()) -> (usize, usize) {
     ACTIVE.store(true, Ordering::Relaxed);
     f();
     ACTIVE.store(false, Ordering::Relaxed);
-    (
-        ALLOCS.load(Ordering::Relaxed),
-        REALLOCS.load(Ordering::Relaxed),
-    )
+    (ALLOCS.load(Ordering::Relaxed), REALLOCS.load(Ordering::Relaxed))
 }
 fn main() {
     // A standalone harness avoids counting test-runner allocations on other
@@ -72,8 +69,7 @@ fn main() {
         }
         let mut candidate = base.clone();
         let before = count(|| reference::rename_references(Some(&mut base), &mut [], &wrap));
-        let after =
-            count(|| bald_script_wrap::rename_references(Some(&mut candidate), &mut [], &wrap));
+        let after = count(|| bald_script_wrap::rename_references(Some(&mut candidate), &mut [], &wrap));
         assert!(before.0 > 4096);
         assert!(after.0 <= 2, "{shape}: {after:?}");
         assert_eq!(after.1, 0);
@@ -90,11 +86,7 @@ fn main() {
                 Command::Output(_) | Command::Discard(_) | Command::Assert(..) => None,
             })
             .collect();
-        let mut implicit = ImplicitScript {
-            assignments,
-            sections: Some(base),
-            ..Default::default()
-        };
+        let mut implicit = ImplicitScript { assignments, sections: Some(base), ..Default::default() };
         let mut implicit_candidate = ImplicitScript {
             assignments: implicit.assignments.clone(),
             sections: implicit.sections.clone(),
@@ -107,13 +99,7 @@ fn main() {
         assert_eq!(after.1, 0);
         assert_eq!(
             format!("{:?}", (&implicit.assignments, &implicit.sections)),
-            format!(
-                "{:?}",
-                (
-                    &implicit_candidate.assignments,
-                    &implicit_candidate.sections
-                )
-            )
+            format!("{:?}", (&implicit_candidate.assignments, &implicit_candidate.sections))
         );
         println!(
             "{{\"mode\":\"implicit\",\"shape\":\"{shape}\",\"before_alloc\":{},\"before_realloc\":{},\"after_alloc\":{},\"after_realloc\":{}}}",

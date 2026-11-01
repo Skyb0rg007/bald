@@ -31,10 +31,7 @@ pub fn put_importable(out: &mut Vec<u8>, importable: &bald_pe_write_plan::Import
     for spec in &importable.specs {
         blob(out, spec.dll.as_slice());
         put(out, usize::from(spec.name.is_some()));
-        blob(
-            out,
-            spec.name.as_ref().map_or(b"".as_slice(), |s| s.as_slice()),
-        );
+        blob(out, spec.name.as_ref().map_or(b"".as_slice(), |s| s.as_slice()));
         put(out, usize::from(spec.hint));
         blob(out, spec.library.as_bytes());
     }
@@ -52,12 +49,7 @@ pub fn read_importable(c: &mut Cursor<'_>) -> Option<bald_pe_write_plan::Importa
         let name = c.blob()?.into();
         let hint = u16::try_from(c.num()?).ok()?;
         let library = c.string()?;
-        Some(bald_pe_write_plan::ImportSpec {
-            dll,
-            name: named.then_some(name),
-            hint,
-            library,
-        })
+        Some(bald_pe_write_plan::ImportSpec { dll, name: named.then_some(name), hint, library })
     })?;
     let names = c.list(20, |c| {
         let key = u128::from_le_bytes(c.array::<16>()?);

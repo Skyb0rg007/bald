@@ -45,18 +45,12 @@ pub struct DsoShadows {
 impl DsoShadows {
     pub fn activate(&mut self, input: usize, entries: impl Iterator<Item = usize>) {
         for key in entries {
-            self.first
-                .entry(key)
-                .and_modify(|old| *old = (*old).min(input))
-                .or_insert(input);
+            self.first.entry(key).and_modify(|old| *old = (*old).min(input)).or_insert(input);
         }
     }
     pub fn activate_after_group(&mut self, boundary: usize, entries: impl Iterator<Item = usize>) {
         for key in entries {
-            self.after_group
-                .entry(key)
-                .and_modify(|old| *old = (*old).min(boundary))
-                .or_insert(boundary);
+            self.after_group.entry(key).and_modify(|old| *old = (*old).min(boundary)).or_insert(boundary);
         }
     }
     pub fn record_active(&mut self, input: usize) {
@@ -68,49 +62,30 @@ impl DsoShadows {
         self.active_inputs.contains(&input)
     }
     /// Preserve replay for compacted duplicate or version-alias providers.
-    pub fn conditional(
-        &mut self,
-        lazy: &LazyTable,
-        entry: EntryRef<'_>,
-        library: usize,
-        unaliased: bool,
-    ) {
+    pub fn conditional(&mut self, lazy: &LazyTable, entry: EntryRef<'_>, library: usize, unaliased: bool) {
         let unique = unaliased && !entry.dup() && !entry.multi();
-        let provider = self
-            .needed
-            .entry(entry.key())
-            .or_insert_with(|| ConditionalProvider {
-                libraries: Vec::new(),
-                unique_member: unique.then(|| entry.as_match(lazy).member),
-            });
+        let provider = self.needed.entry(entry.key()).or_insert_with(|| ConditionalProvider {
+            libraries: Vec::new(),
+            unique_member: unique.then(|| entry.as_match(lazy).member),
+        });
         if !unique {
             provider.unique_member = None;
         }
         provider.libraries.push(library);
     }
     pub fn selected_conditional_provider(&self, selected: &[bool]) -> bool {
-        self.needed
-            .values()
-            .any(|provider| match provider.unique_member {
-                None => true,
-                Some(member) => selected[member.index()] && !provider.libraries.is_empty(),
-            })
+        self.needed.values().any(|provider| match provider.unique_member {
+            None => true,
+            Some(member) => selected[member.index()] && !provider.libraries.is_empty(),
+        })
     }
     pub fn shared_before_member(&self, key: usize, member: usize) -> bool {
-        self.first
-            .get(&key)
-            .is_some_and(|&input| self.is_active(input))
+        self.first.get(&key).is_some_and(|&input| self.is_active(input))
             || self.after_group.get(&key).is_some_and(|&end| end < member)
     }
     pub fn regular_definition(&mut self, key: usize, position: usize) {
-        self.first
-            .entry(key)
-            .and_modify(|at| *at = (*at).min(position))
-            .or_insert(position);
-        self.regular
-            .entry(key)
-            .and_modify(|at| *at = (*at).min(position))
-            .or_insert(position);
+        self.first.entry(key).and_modify(|at| *at = (*at).min(position)).or_insert(position);
+        self.regular.entry(key).and_modify(|at| *at = (*at).min(position)).or_insert(position);
     }
     /// No input defines a name after its first provider.
     #[inline]
@@ -125,21 +100,14 @@ impl DsoShadows {
             return self.hides_regular(entry, file, order);
         }
         // `codegen` holds only `needed`'s entries.
-        if (self.first.is_empty() && self.needed.is_empty() && self.after_group.is_empty())
-            || entry.upgrade_common
-        {
+        if (self.first.is_empty() && self.needed.is_empty() && self.after_group.is_empty()) || entry.upgrade_common {
             return false;
         }
         let key = entry.entry.key();
-        if self
-            .after_group
-            .get(&key)
-            .is_some_and(|&boundary| file > boundary || entry.target() > boundary)
-        {
+        if self.after_group.get(&key).is_some_and(|&boundary| file > boundary || entry.target() > boundary) {
             return true;
         }
-        let added_by_codegen =
-            || self.lto_objects.contains(&file) && !self.lto_references.contains(&key);
+        let added_by_codegen = || self.lto_objects.contains(&file) && !self.lto_references.contains(&key);
         let hidden = match self.first.get(&key) {
             Some(&library) => read_first(order, library, entry, file) || added_by_codegen(),
             None => self.codegen.contains(&key) && added_by_codegen(),
@@ -152,8 +120,7 @@ impl DsoShadows {
                     .libraries
                     .iter()
                     .find(|&&library| {
-                        (self.is_active(library) && library < file)
-                            || conditional_first(order, library, entry, file)
+                        (self.is_active(library) && library < file) || conditional_first(order, library, entry, file)
                     })
                     .is_some_and(|&library| read_first(order, library, entry, file))
             })
@@ -165,18 +132,10 @@ impl DsoShadows {
         !self.needed.is_empty()
     }
 
-    pub fn conditional_for(
-        &self,
-        entry: &QueueEntry<'_>,
-        file: usize,
-        order: &ScanOrder,
-    ) -> Vec<usize> {
+    pub fn conditional_for(&self, entry: &QueueEntry<'_>, file: usize, order: &ScanOrder) -> Vec<usize> {
         if entry.local
             || entry.upgrade_common
-            || self
-                .first
-                .get(&entry.entry.key())
-                .is_some_and(|&definer| read_first(order, definer, entry, file))
+            || self.first.get(&entry.entry.key()).is_some_and(|&definer| read_first(order, definer, entry, file))
         {
             return Vec::new();
         }
@@ -199,13 +158,8 @@ impl DsoShadows {
     /// A command-line root cannot activate a conditional shared definition.
     /// Active shared providers and regular definitions retain ordinary order.
     pub fn hides_root(&self, entry: &QueueEntry<'_>, order: &ScanOrder) -> bool {
-        self.first
-            .get(&entry.entry.key())
-            .is_some_and(|&input| read_first(order, input, entry, 0))
-            || self
-                .after_group
-                .get(&entry.entry.key())
-                .is_some_and(|&boundary| entry.target() > boundary)
+        self.first.get(&entry.entry.key()).is_some_and(|&input| read_first(order, input, entry, 0))
+            || self.after_group.get(&entry.entry.key()).is_some_and(|&boundary| entry.target() > boundary)
     }
 
     /// Whether object `file`'s plain reference makes an --as-needed library
@@ -217,8 +171,7 @@ impl DsoShadows {
             && !entry.upgrade_common
             && (self.needed.get(&entry.entry.key())).is_some_and(|libraries| {
                 (libraries.libraries.iter().find(|&&library| {
-                    (self.is_active(library) && library < file)
-                        || conditional_first(order, library, entry, file)
+                    (self.is_active(library) && library < file) || conditional_first(order, library, entry, file)
                 }))
                 .is_some_and(|&library| read_first(order, library, entry, file))
             })
@@ -232,16 +185,13 @@ impl DsoShadows {
     pub fn grouped(&self, order: &ScanOrder) -> impl Iterator<Item = (usize, usize, bool)> {
         let any = self.first.iter().map(|(&key, &input)| (key, input, false));
         let regular = self.regular.iter().map(|(&key, &input)| (key, input, true));
-        any.chain(regular)
-            .filter(|&(_, input, _)| order.grouped(input))
+        any.chain(regular).filter(|&(_, input, _)| order.grouped(input))
     }
 
     /// Whether a non-default-visibility reference from input `file` binds to
     /// a later object.
     fn hides_regular(&self, entry: &QueueEntry<'_>, file: usize, order: &ScanOrder) -> bool {
-        self.regular
-            .get(&entry.entry.key())
-            .is_some_and(|&object| read_first(order, object, entry, file))
+        self.regular.get(&entry.entry.key()).is_some_and(|&object| read_first(order, object, entry, file))
     }
 }
 
@@ -252,20 +202,12 @@ impl DsoShadows {
 #[inline]
 fn read_first(order: &ScanOrder, definer: usize, entry: &QueueEntry<'_>, file: usize) -> bool {
     let member = entry.target();
-    definer < file
-        || order.backward(member, file)
-        || order.key(definer, file) < order.key(member, file)
+    definer < file || order.backward(member, file) || order.key(definer, file) < order.key(member, file)
 }
 
 // A DSO preceding its referrer inside a group is next read on the rescan.
 // It binds before a later group's/archive's provider, not before a member
 // reached during the current pass of its own group.
-fn conditional_first(
-    order: &ScanOrder,
-    library: usize,
-    entry: &QueueEntry<'_>,
-    file: usize,
-) -> bool {
-    library > file
-        || order.grouped(library) && order.key(library, file) < order.key(entry.target(), file)
+fn conditional_first(order: &ScanOrder, library: usize, entry: &QueueEntry<'_>, file: usize) -> bool {
+    library > file || order.grouped(library) && order.key(library, file) < order.key(entry.target(), file)
 }

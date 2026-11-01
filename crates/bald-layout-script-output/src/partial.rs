@@ -31,11 +31,7 @@ impl Env for Partial<'_> {
             Some((address, size)) => {
                 let offset = value.wrapping_sub(address);
                 // LLVM's -1 input offset denotes the typed section's end.
-                if origin != SymbolOrigin::Input && offset == u64::MAX {
-                    size
-                } else {
-                    offset
-                }
+                if origin != SymbolOrigin::Input && offset == u64::MAX { size } else { offset }
             }
             None => value,
         })
@@ -143,11 +139,7 @@ mod tests {
             let forward = match query {
                 // Partial-link byte expressions: LLD dialect, section VAs zero,
                 // section-relative symbols become offsets: deliberate overrides.
-                Query::Lld
-                | Query::Symbol
-                | Query::Section
-                | Query::SectionRef
-                | Query::SectionLma => false,
+                Query::Lld | Query::Symbol | Query::Section | Query::SectionRef | Query::SectionLma => false,
                 Query::Dot
                 | Query::SymbolSection
                 | Query::SaneExpr

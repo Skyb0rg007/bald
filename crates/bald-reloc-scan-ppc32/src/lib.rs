@@ -16,18 +16,16 @@ pub mod protected;
 use anyhow::Result;
 use bald_elf_abi::Rela;
 use bald_elf_ppc32::{
-    R_PPC_ADDR14, R_PPC_ADDR14_BRNTAKEN, R_PPC_ADDR14_BRTAKEN, R_PPC_ADDR16, R_PPC_ADDR16_HA,
-    R_PPC_ADDR16_HI, R_PPC_ADDR16_LO, R_PPC_ADDR24, R_PPC_ADDR30, R_PPC_ADDR32, R_PPC_DTPMOD32,
-    R_PPC_DTPREL16, R_PPC_DTPREL16_HA, R_PPC_DTPREL16_HI, R_PPC_DTPREL16_LO, R_PPC_DTPREL32,
-    R_PPC_GOT_TLSGD16, R_PPC_GOT_TLSGD16_HA, R_PPC_GOT_TLSGD16_HI, R_PPC_GOT_TLSGD16_LO,
-    R_PPC_GOT_TLSLD16, R_PPC_GOT_TLSLD16_HA, R_PPC_GOT_TLSLD16_HI, R_PPC_GOT_TLSLD16_LO,
-    R_PPC_GOT_TPREL16, R_PPC_GOT_TPREL16_HA, R_PPC_GOT_TPREL16_HI, R_PPC_GOT_TPREL16_LO,
-    R_PPC_GOT16, R_PPC_GOT16_HA, R_PPC_GOT16_HI, R_PPC_GOT16_LO, R_PPC_LOCAL24PC, R_PPC_NONE,
-    R_PPC_PLT16_HA, R_PPC_PLT16_HI, R_PPC_PLT16_LO, R_PPC_PLT32, R_PPC_PLTCALL, R_PPC_PLTREL24,
-    R_PPC_PLTREL32, R_PPC_PLTSEQ, R_PPC_REL14, R_PPC_REL14_BRNTAKEN, R_PPC_REL14_BRTAKEN,
-    R_PPC_REL16, R_PPC_REL16_HA, R_PPC_REL16_HI, R_PPC_REL16_LO, R_PPC_REL24, R_PPC_REL32,
-    R_PPC_TLS, R_PPC_TLSGD, R_PPC_TLSLD, R_PPC_TPREL16, R_PPC_TPREL16_HA, R_PPC_TPREL16_HI,
-    R_PPC_TPREL16_LO, R_PPC_TPREL32, R_PPC_UADDR16, R_PPC_UADDR32, rtype_name,
+    R_PPC_ADDR14, R_PPC_ADDR14_BRNTAKEN, R_PPC_ADDR14_BRTAKEN, R_PPC_ADDR16, R_PPC_ADDR16_HA, R_PPC_ADDR16_HI,
+    R_PPC_ADDR16_LO, R_PPC_ADDR24, R_PPC_ADDR30, R_PPC_ADDR32, R_PPC_DTPMOD32, R_PPC_DTPREL16, R_PPC_DTPREL16_HA,
+    R_PPC_DTPREL16_HI, R_PPC_DTPREL16_LO, R_PPC_DTPREL32, R_PPC_GOT_TLSGD16, R_PPC_GOT_TLSGD16_HA,
+    R_PPC_GOT_TLSGD16_HI, R_PPC_GOT_TLSGD16_LO, R_PPC_GOT_TLSLD16, R_PPC_GOT_TLSLD16_HA, R_PPC_GOT_TLSLD16_HI,
+    R_PPC_GOT_TLSLD16_LO, R_PPC_GOT_TPREL16, R_PPC_GOT_TPREL16_HA, R_PPC_GOT_TPREL16_HI, R_PPC_GOT_TPREL16_LO,
+    R_PPC_GOT16, R_PPC_GOT16_HA, R_PPC_GOT16_HI, R_PPC_GOT16_LO, R_PPC_LOCAL24PC, R_PPC_NONE, R_PPC_PLT16_HA,
+    R_PPC_PLT16_HI, R_PPC_PLT16_LO, R_PPC_PLT32, R_PPC_PLTCALL, R_PPC_PLTREL24, R_PPC_PLTREL32, R_PPC_PLTSEQ,
+    R_PPC_REL14, R_PPC_REL14_BRNTAKEN, R_PPC_REL14_BRTAKEN, R_PPC_REL16, R_PPC_REL16_HA, R_PPC_REL16_HI,
+    R_PPC_REL16_LO, R_PPC_REL24, R_PPC_REL32, R_PPC_TLS, R_PPC_TLSGD, R_PPC_TLSLD, R_PPC_TPREL16, R_PPC_TPREL16_HA,
+    R_PPC_TPREL16_HI, R_PPC_TPREL16_LO, R_PPC_TPREL32, R_PPC_UADDR16, R_PPC_UADDR32, rtype_name,
 };
 use bald_input_types::{FileId, ObjectFile};
 use bald_layout_placement::Placement;
@@ -52,13 +50,7 @@ pub fn scan_file_ppc32(
     placements: &[Placement],
 ) -> Result<ScanResult> {
     let pic = pie || context.common.shared;
-    scan_file(
-        &mut Ppc32 { pic },
-        &context.common,
-        file_idx,
-        obj,
-        placements,
-    )
+    scan_file(&mut Ppc32 { pic }, &context.common, file_idx, obj, placements)
 }
 
 /// Debug sections resolve to link-time values only; the writer refuses
@@ -80,11 +72,8 @@ impl RelocScan for Ppc32 {
     #[inline(always)]
     fn classify(&self, _: &FileCx<'_>, rela: &Rela, _: bool) -> Result<Option<u32>> {
         let rtype = rela.rtype();
-        Ok((!matches!(
-            rtype,
-            R_PPC_NONE | R_PPC_TLS | R_PPC_TLSGD | R_PPC_TLSLD | R_PPC_PLTSEQ | R_PPC_PLTCALL
-        ))
-        .then_some(rtype))
+        Ok((!matches!(rtype, R_PPC_NONE | R_PPC_TLS | R_PPC_TLSGD | R_PPC_TLSLD | R_PPC_PLTSEQ | R_PPC_PLTCALL))
+            .then_some(rtype))
     }
 
     /// The pointer-sized word (`.got2` entries, data): base-relative in a
@@ -133,9 +122,8 @@ impl RelocScan for Ppc32 {
                         "unsupported protected PPC32 address sequence"
                     );
                     out.got_address(s);
-                } else if let Some(global) = s
-                    .dso()
-                    .filter(|&global| bald_reloc_scan::nocopy_object_word(s.cx.common, global))
+                } else if let Some(global) =
+                    s.dso().filter(|&global| bald_reloc_scan::nocopy_object_word(s.cx.common, global))
                 {
                     out.loader_word(s, global);
                     out.import(global, ImportKind::TextWord);
@@ -144,22 +132,15 @@ impl RelocScan for Ppc32 {
                 }
             }
             // ADDR30 is (S + A - P) >> 2: PC-relative, like REL32.
-            R_PPC_REL14 | R_PPC_REL14_BRTAKEN | R_PPC_REL14_BRNTAKEN | R_PPC_REL16
-            | R_PPC_REL16_LO | R_PPC_REL16_HI | R_PPC_REL16_HA | R_PPC_REL32 | R_PPC_ADDR30 => {
-                if rtype == R_PPC_REL32
-                    && self.pic
-                    && !shared
-                    && !s.cx.common.lld
-                    && s.flags() & GF_UNDEFINED_WEAK != 0
+            R_PPC_REL14 | R_PPC_REL14_BRTAKEN | R_PPC_REL14_BRNTAKEN | R_PPC_REL16 | R_PPC_REL16_LO
+            | R_PPC_REL16_HI | R_PPC_REL16_HA | R_PPC_REL32 | R_PPC_ADDR30 => {
+                if rtype == R_PPC_REL32 && self.pic && !shared && !s.cx.common.lld && s.flags() & GF_UNDEFINED_WEAK != 0
                 {
                     if let Some(global) = s.interposable() {
                         out.loader_word(s, global);
                     }
                 } else if let Some(global) = s.pc_relative_dso(name)? {
-                    if matches!(
-                        s.rtype(),
-                        R_PPC_REL14 | R_PPC_REL14_BRTAKEN | R_PPC_REL14_BRNTAKEN
-                    ) {
+                    if matches!(s.rtype(), R_PPC_REL14 | R_PPC_REL14_BRTAKEN | R_PPC_REL14_BRNTAKEN) {
                         out.import(global, ImportKind::PltCall);
                     } else {
                         out.address_import(global);
@@ -177,11 +158,7 @@ impl RelocScan for Ppc32 {
                 let relaxed = s.cx.common.lld
                     && !shared
                     && gd_marker(s.relas, s.index).is_some_and(|marker| {
-                        s.cx.with_flag(
-                            s.cx.global(marker.sym() as usize),
-                            bald_reloc_scan::GF_INTERPOSABLE,
-                        )
-                        .is_none()
+                        s.cx.with_flag(s.cx.global(marker.sym() as usize), bald_reloc_scan::GF_INTERPOSABLE).is_none()
                     });
                 if !relaxed {
                     out.call(s);
@@ -202,28 +179,18 @@ impl RelocScan for Ppc32 {
             R_PPC_LOCAL24PC => out.import_if(s.dso(), ImportKind::Direct),
             // A GOT slot holding the address; mold resolves the inline-PLT
             // forms (`-mlongcall`, relative to r30) to the same slot.
-            R_PPC_GOT16 | R_PPC_GOT16_LO | R_PPC_GOT16_HI | R_PPC_GOT16_HA | R_PPC_PLT16_LO
-            | R_PPC_PLT16_HI | R_PPC_PLT16_HA | R_PPC_PLT32 => out.got_address(s),
-            R_PPC_GOT_TLSGD16 | R_PPC_GOT_TPREL16
-                if s.cx.common.lld && !shared && s.interposable().is_none() => {}
-            R_PPC_GOT_TLSGD16 | R_PPC_GOT_TLSGD16_LO | R_PPC_GOT_TLSGD16_HI
-            | R_PPC_GOT_TLSGD16_HA => out.tls_index(s),
-            R_PPC_GOT_TLSLD16 | R_PPC_GOT_TLSLD16_LO | R_PPC_GOT_TLSLD16_HI
-            | R_PPC_GOT_TLSLD16_HA => out.got.push(GotEntry::TlsLdIndex),
-            R_PPC_GOT_TPREL16 | R_PPC_GOT_TPREL16_LO | R_PPC_GOT_TPREL16_HI
-            | R_PPC_GOT_TPREL16_HA => out.tp_offset(s),
+            R_PPC_GOT16 | R_PPC_GOT16_LO | R_PPC_GOT16_HI | R_PPC_GOT16_HA | R_PPC_PLT16_LO | R_PPC_PLT16_HI
+            | R_PPC_PLT16_HA | R_PPC_PLT32 => out.got_address(s),
+            R_PPC_GOT_TLSGD16 | R_PPC_GOT_TPREL16 if s.cx.common.lld && !shared && s.interposable().is_none() => {}
+            R_PPC_GOT_TLSGD16 | R_PPC_GOT_TLSGD16_LO | R_PPC_GOT_TLSGD16_HI | R_PPC_GOT_TLSGD16_HA => out.tls_index(s),
+            R_PPC_GOT_TLSLD16 | R_PPC_GOT_TLSLD16_LO | R_PPC_GOT_TLSLD16_HI | R_PPC_GOT_TLSLD16_HA => {
+                out.got.push(GotEntry::TlsLdIndex)
+            }
+            R_PPC_GOT_TPREL16 | R_PPC_GOT_TPREL16_LO | R_PPC_GOT_TPREL16_HI | R_PPC_GOT_TPREL16_HA => out.tp_offset(s),
             R_PPC_TPREL16 | R_PPC_TPREL16_LO | R_PPC_TPREL16_HI | R_PPC_TPREL16_HA if shared => {
-                return Err(pic_error(
-                    name,
-                    obj,
-                    rtype,
-                    s.si(),
-                    "cannot be used in a shared library",
-                ));
+                return Err(pic_error(name, obj, rtype, s.si(), "cannot be used in a shared library"));
             }
-            R_PPC_TPREL16 | R_PPC_TPREL16_LO | R_PPC_TPREL16_HI | R_PPC_TPREL16_HA => {
-                s.local_exec(name)?
-            }
+            R_PPC_TPREL16 | R_PPC_TPREL16_LO | R_PPC_TPREL16_HI | R_PPC_TPREL16_HA => s.local_exec(name)?,
             R_PPC_DTPREL16 | R_PPC_DTPREL16_LO | R_PPC_DTPREL16_HI | R_PPC_DTPREL16_HA => {}
             R_PPC_DTPREL32 if s.cx.common.lld => {
                 s.module_tls_offset(|| name(rtype))?;
@@ -237,17 +204,13 @@ impl RelocScan for Ppc32 {
                 if let Some(global) = s.interposable() {
                     out.loader_word(s, global);
                 } else if shared {
-                    out.absolute
-                        .push(bald_input_types::SectionRelocationId::from_usize_unchecked(
-                            s.shndx, s.index,
-                        ));
+                    out.absolute.push(bald_input_types::SectionRelocationId::from_usize_unchecked(s.shndx, s.index));
                 }
             }
             // Words an executable fills itself, as GNU ld does: lld has no
             // such relocations.
             R_PPC_DTPMOD32 if !shared && !s.cx.common.lld => {
-                if s.interposable().is_some() && s.flags() & bald_reloc_scan::GF_UNDEFINED_WEAK == 0
-                {
+                if s.interposable().is_some() && s.flags() & bald_reloc_scan::GF_UNDEFINED_WEAK == 0 {
                     return Err(pic_error(
                         name,
                         obj,

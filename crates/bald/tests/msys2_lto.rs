@@ -30,19 +30,14 @@ fn msys2_sdk_embeds_a_helper_that_links_without_development_tools() {
     let sdk = Path::new(&sdk);
     let host = success(Command::new(sdk.join("bin/llvm-config.exe")).arg("--host-target"));
     assert!(String::from_utf8_lossy(&host.stdout).contains("windows-gnu"));
-    let bald = std::env::var_os("BALD_TEST_INSTALLED_BALD")
-        .unwrap_or_else(|| env!("CARGO_BIN_EXE_bald").into());
+    let bald = std::env::var_os("BALD_TEST_INSTALLED_BALD").unwrap_or_else(|| env!("CARGO_BIN_EXE_bald").into());
     let root = tempfile::tempdir().unwrap();
     let path = |name: &str| root.path().join(name);
     let runtime = path("runtime-only/bin");
     std::fs::create_dir_all(&runtime).unwrap();
     for entry in std::fs::read_dir(sdk.join("bin")).unwrap() {
         let entry = entry.unwrap();
-        if entry
-            .path()
-            .extension()
-            .is_some_and(|ext| ext.to_string_lossy().eq_ignore_ascii_case("dll"))
-        {
+        if entry.path().extension().is_some_and(|ext| ext.to_string_lossy().eq_ignore_ascii_case("dll")) {
             let destination = runtime.join(entry.file_name());
             if std::fs::hard_link(entry.path(), &destination).is_err() {
                 std::fs::copy(entry.path(), destination).unwrap();
@@ -53,16 +48,7 @@ fn msys2_sdk_embeds_a_helper_that_links_without_development_tools() {
     let source = path("answer.c");
     std::fs::write(&source, "int answer(void){return 42;}\n").unwrap();
     for (target, flags) in [
-        (
-            "x86_64-pc-windows-msvc",
-            &[
-                "/machine:x64",
-                "/dll",
-                "/noentry",
-                "/nodefaultlib",
-                "/export:answer",
-            ][..],
-        ),
+        ("x86_64-pc-windows-msvc", &["/machine:x64", "/dll", "/noentry", "/nodefaultlib", "/export:answer"][..]),
         ("wasm32", &["--wasm", "--no-entry", "--export=answer"][..]),
     ] {
         for mode in ["-flto=full", "-flto=thin"] {
@@ -76,11 +62,7 @@ fn msys2_sdk_embeds_a_helper_that_links_without_development_tools() {
                     .arg(&object),
             );
             for explicit in [false, true] {
-                let output = path(if target == "wasm32" {
-                    "answer.wasm"
-                } else {
-                    "answer.dll"
-                });
+                let output = path(if target == "wasm32" { "answer.wasm" } else { "answer.dll" });
                 let mut command = Command::new(&bald);
                 command
                     .env("PATH", "")
@@ -98,9 +80,7 @@ fn msys2_sdk_embeds_a_helper_that_links_without_development_tools() {
                     command.arg("--lto-library").arg(runtime.join("libLTO.dll"));
                 }
                 let result = success(&mut command);
-                assert!(
-                    !String::from_utf8_lossy(&result.stderr).contains("building the LTO helper")
-                );
+                assert!(!String::from_utf8_lossy(&result.stderr).contains("building the LTO helper"));
                 if target == "wasm32" {
                     assert!(std::fs::read(&output).unwrap().starts_with(b"\0asm"));
                 } else {

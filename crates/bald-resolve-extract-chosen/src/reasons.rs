@@ -26,19 +26,14 @@ impl Index {
         (read_at, lld, current): (usize, bool, usize),
     ) -> Option<Cause<'link>> {
         for (position, entry) in queue.iter().enumerate().skip(self.seen) {
-            self.members
-                .entry(entry.target())
-                .or_default()
-                .push(position);
+            self.members.entry(entry.target()).or_default().push(position);
         }
         self.seen = queue.len();
         let positions = self.members.get(&member)?;
         let mut ranks = FxHashMap::default();
         for (rank, (symbol, entry)) in symbols.0.iter().zip(symbols.2).enumerate() {
-            if matches!(
-                symbol,
-                LazySym::Def(_) | LazySym::StrongDef(_) | LazySym::Common(_)
-            ) && let Some(entry) = entry
+            if matches!(symbol, LazySym::Def(_) | LazySym::StrongDef(_) | LazySym::Common(_))
+                && let Some(entry) = entry
             {
                 ranks.entry(entry.key()).or_insert(rank);
             }
@@ -127,9 +122,7 @@ where
             }
             std::collections::hash_map::Entry::Vacant(first) => {
                 if members(member).is_some_and(|symbols| {
-                    symbols.0.iter().any(|symbol| {
-                        matches!(symbol, LazySym::StrongUndef(_) | LazySym::Common(_))
-                    })
+                    symbols.0.iter().any(|symbol| matches!(symbol, LazySym::StrongUndef(_) | LazySym::Common(_)))
                 }) {
                     return true;
                 }

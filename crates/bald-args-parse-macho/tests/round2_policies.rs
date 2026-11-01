@@ -10,11 +10,7 @@ fn parse(args: &[&str]) -> Result<MachoArgs, String> {
         bald_args_parse_macho::handle(
             arg,
             &mut argv,
-            bald_args_parse_macho::State {
-                common: &mut common,
-                elf_link: &mut elf_link,
-                macho: &mut macho,
-            },
+            bald_args_parse_macho::State { common: &mut common, elf_link: &mut elf_link, macho: &mut macho },
         )
         .map_err(|error| error.to_string())?;
     }
@@ -40,12 +36,7 @@ fn explicit_export_prohibition_retains_provenance() {
 fn invalid_patterns_fail_before_becoming_policy() {
     for flag in ["-exported_symbol", "-unexported_symbol"] {
         for pattern in ["_f[", "_f[]", "_f[z-a]"] {
-            assert!(
-                parse(&[flag, pattern])
-                    .err()
-                    .unwrap()
-                    .contains("invalid symbol-name pattern")
-            );
+            assert!(parse(&[flag, pattern]).err().unwrap().contains("invalid symbol-name pattern"));
         }
         for pattern in [r"_f\oo", "_f[[]", "_f[a-z]", "_f[!a]"] {
             parse(&[flag, pattern]).unwrap();
@@ -58,11 +49,7 @@ fn final_target_filter_retains_object_constraints_and_bytes() {
     let dir = std::env::temp_dir().join(format!("bald-round2-order-{}", std::process::id()));
     std::fs::create_dir_all(&dir).unwrap();
     let file = dir.join("order");
-    std::fs::write(
-        &file,
-        b"x86_64:lib.a(member.o):_local\xff\narm64:a.o:_wrong\n",
-    )
-    .unwrap();
+    std::fs::write(&file, b"x86_64:lib.a(member.o):_local\xff\narm64:a.o:_wrong\n").unwrap();
     let state = parse(&["-order_file", file.to_str().unwrap(), "-arch", "x86_64"]).unwrap();
     let names = state.order_for_arch("x86_64").unwrap();
     assert_eq!(names[0].as_bytes(), b"lib.a(member.o):_local\xff");

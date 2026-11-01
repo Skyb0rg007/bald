@@ -88,8 +88,6 @@ pub fn prepare<'a>(
         session.accept_plan("debug-index", key, bytes.clone());
         return Ok(Some(Payload::Retained(bytes, session, stats)));
     }
-    Ok(
-        bald_output_gdb_index::prepare_reusing(sections, pubs, hint, Some(&session))?
-            .map(|index| Payload::Record(index, session, key, stats)),
-    )
+    Ok(bald_output_gdb_index::prepare_reusing(sections, pubs, hint, Some(&session))?
+        .map(|index| Payload::Record(index, session, key, stats)))
 }

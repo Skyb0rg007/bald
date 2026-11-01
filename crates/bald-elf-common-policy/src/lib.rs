@@ -31,10 +31,7 @@ pub struct ArchiveVisibility<'a> {
 }
 impl<'a> ArchiveVisibility<'a> {
     pub fn new(libraries: &'a [String], lto_symbols: &'a FxHashSet<Vec<u8>>) -> Option<Self> {
-        (!libraries.is_empty() || !lto_symbols.is_empty()).then_some(Self {
-            libraries,
-            lto_symbols,
-        })
+        (!libraries.is_empty() || !lto_symbols.is_empty()).then_some(Self { libraries, lto_symbols })
     }
 }
 
@@ -51,27 +48,20 @@ pub fn hide_excluded(
     if libraries.is_empty() && lto_symbols.is_empty() {
         return;
     }
-    let common_owners = (lld && resolution.has_common)
-        .then(|| bald_layout_common_storage::owners(files, resolution));
+    let common_owners = (lld && resolution.has_common).then(|| bald_layout_common_storage::owners(files, resolution));
     for (index, file) in files.iter().enumerate() {
         if !archive_member_is_excluded(file.name, file.origin.archive_name_len(), libraries, lld) {
             continue;
         }
-        for (local, (symbol, &id)) in file.symbols[file.first_global..]
-            .iter()
-            .zip(resolution.file_globals[index].iter())
-            .enumerate()
+        for (local, (symbol, &id)) in
+            file.symbols[file.first_global..].iter().zip(resolution.file_globals[index].iter()).enumerate()
         {
             // GNU treats definitions discarded with their COMDAT as undefined:
             // they cannot constrain the winning object's exported visibility.
             if !lld
                 && file
                     .sym_real_section(file.first_global + local)
-                    .is_some_and(|section| {
-                        discarded[index]
-                            .as_ref()
-                            .is_some_and(|mask| mask[section.index()])
-                    })
+                    .is_some_and(|section| discarded[index].as_ref().is_some_and(|mask| mask[section.index()]))
             {
                 continue;
             }
@@ -130,32 +120,16 @@ pub fn collect(
     }
     let owners = bald_layout_common_storage::owners(files, resolution);
     let slot = |id: bald_input_types::GlobalId, owner: &bald_input_types::InputSymbolId| {
-        if roots.lld {
-            id.index()
-        } else {
-            owner.file.index()
-        }
+        if roots.lld { id.index() } else { owner.file.index() }
     };
-    let mut live = vec![
-        false;
-        if roots.lld {
-            resolution.globals.len()
-        } else {
-            files.len()
-        }
-    ];
+    let mut live = vec![false; if roots.lld { resolution.globals.len() } else { files.len() }];
     for (&id, owner) in &owners {
         let global = &resolution.globals[id.index()];
         let file = files[owner.file.index()];
-        let exported = (roots.keep_exported
-            || roots
-                .dynamic_list
-                .is_some_and(|list| list.matches(global.name, true)))
+        let exported = (roots.keep_exported || roots.dynamic_list.is_some_and(|list| list.matches(global.name, true)))
             && matches!(global.visibility(), 0 | 3)
             && roots.version_script.is_none_or(|script| {
-                script
-                    .classify_global(&resolution.globals, id.index(), global.name, true)
-                    .is_some()
+                script.classify_global(&resolution.globals, id.index(), global.name, true).is_some()
             });
         let kept = roots.script.is_some_and(|script| {
             let source = file.origin.source(file.name);
@@ -189,17 +163,11 @@ pub fn collect(
         return Ok(());
     }
     for (index, file) in files.iter().enumerate() {
-        if file.alloc_rela_count == 0
-            || !resolution.file_globals[index]
-                .iter()
-                .any(|id| owners.contains_key(id))
-        {
+        if file.alloc_rela_count == 0 || !resolution.file_globals[index].iter().any(|id| owners.contains_key(id)) {
             continue;
         }
         for (section, header) in file.sections.iter().enumerate() {
-            if header.sh_flags & SHF_ALLOC == 0
-                || discarded[index].as_ref().is_some_and(|mask| mask[section])
-            {
+            if header.sh_flags & SHF_ALLOC == 0 || discarded[index].as_ref().is_some_and(|mask| mask[section]) {
                 continue;
             }
             for relocation in file.relas_for(section)? {
@@ -223,10 +191,7 @@ pub fn collect(
 }
 
 /// GNU roots dynamic-list names only when a dynamic symbol table can exist.
-pub fn dynamic_list(
-    args: &bald_args_elf::ElfArgs,
-    has_dsos: bool,
-) -> Option<&bald_version_script::DynamicList> {
+pub fn dynamic_list(args: &bald_args_elf::ElfArgs, has_dsos: bool) -> Option<&bald_version_script::DynamicList> {
     args.dynamic.dynamic_list.as_ref().filter(|_| {
         args.linking.ld_lld
             || has_dsos

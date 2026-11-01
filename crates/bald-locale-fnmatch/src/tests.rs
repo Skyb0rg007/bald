@@ -6,8 +6,14 @@ fn locale_cache_refreshes_between_embedded_invocations_and_restores_the_thread()
     const CHILD: &str = "BALD_LOCALE_CACHE_TEST_CHILD";
     if std::env::var_os(CHILD).is_none() {
         let status = std::process::Command::new(std::env::current_exe().unwrap())
-            .args(["--exact", "tests::locale_cache_refreshes_between_embedded_invocations_and_restores_the_thread", "--test-threads=1"])
-            .env(CHILD, "1").status().unwrap();
+            .args([
+                "--exact",
+                "tests::locale_cache_refreshes_between_embedded_invocations_and_restores_the_thread",
+                "--test-threads=1",
+            ])
+            .env(CHILD, "1")
+            .status()
+            .unwrap();
         assert!(status.success());
         return;
     }
@@ -43,11 +49,7 @@ fn locale_cache_refreshes_between_embedded_invocations_and_restores_the_thread()
         drop(scope);
     }
     let available = unsafe {
-        (api.newlocale)(
-            libc::LC_CTYPE_MASK | libc::LC_COLLATE_MASK,
-            c"en_US.utf8".as_ptr(),
-            std::ptr::null_mut(),
-        )
+        (api.newlocale)(libc::LC_CTYPE_MASK | libc::LC_COLLATE_MASK, c"en_US.utf8".as_ptr(), std::ptr::null_mut())
     };
     if !available.is_null() {
         unsafe {

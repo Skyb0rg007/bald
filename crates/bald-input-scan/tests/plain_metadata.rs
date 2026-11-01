@@ -1,7 +1,5 @@
 //! Native-summary certificate bits remain independent of symbol semantics/cache wire bytes.
-use bald_input_cache_format::{
-    CacheEntryRecord, CacheHeader, CacheOutputIdentity, load, seal_notes,
-};
+use bald_input_cache_format::{CacheEntryRecord, CacheHeader, CacheOutputIdentity, load, seal_notes};
 use bald_input_name::NameHashContext;
 use bald_input_scan::scan_member_retained;
 use bald_input_storage::LinkStorage;
@@ -64,10 +62,7 @@ fn plain_certificate_is_an_independent_first_row_bit() {
     let storage = LinkStorage::new();
     let scan = scan_member_retained(&storage, "plain.o", &bytes).unwrap();
     assert!(matches!(scan.symbols, [LazySym::StrongDef(b"f")]));
-    assert_eq!(
-        scan.metadata[0].flags,
-        GsymMeta::NON_DATA_DEFINITION | GsymMeta::PLAIN_NATIVE_MEMBER
-    );
+    assert_eq!(scan.metadata[0].flags, GsymMeta::NON_DATA_DEFINITION | GsymMeta::PLAIN_NATIVE_MEMBER);
     assert_eq!(size_of::<GsymMeta>(), 24);
     let semantic = GsymMeta::DEFAULT_VERSION
         | GsymMeta::LOCAL_REFERENCE
@@ -83,21 +78,12 @@ fn only_the_first_of_multiple_global_rows_carries_the_certificate() {
     let mut bytes = object(b"f", 0x12, 1, b".text", 1, 6);
     let symtab_header = 64 + 3 * 64;
     let names_header = 64 + 4 * 64;
-    let table = u64::from_le_bytes(
-        bytes[symtab_header + 24..symtab_header + 32]
-            .try_into()
-            .unwrap(),
-    ) as usize;
-    let names = u64::from_le_bytes(
-        bytes[names_header + 24..names_header + 32]
-            .try_into()
-            .unwrap(),
-    ) as usize;
+    let table = u64::from_le_bytes(bytes[symtab_header + 24..symtab_header + 32].try_into().unwrap()) as usize;
+    let names = u64::from_le_bytes(bytes[names_header + 24..names_header + 32].try_into().unwrap()) as usize;
     let second = bytes[table + 24..table + 48].to_vec();
     bytes.splice(names..names, second);
     bytes[symtab_header + 32..symtab_header + 40].copy_from_slice(&72u64.to_le_bytes());
-    bytes[names_header + 24..names_header + 32]
-        .copy_from_slice(&((names + 24) as u64).to_le_bytes());
+    bytes[names_header + 24..names_header + 32].copy_from_slice(&((names + 24) as u64).to_le_bytes());
     let storage = LinkStorage::new();
     let scan = scan_member_retained(&storage, "two.o", &bytes).unwrap();
     assert_eq!(scan.metadata.len(), 2);
@@ -136,11 +122,7 @@ fn uncertain_symbol_and_container_facts_never_set_the_marker() {
         let bytes = object(name, info, shndx, section, kind, flags);
         let storage = LinkStorage::new();
         let scan = scan_member_retained(&storage, "uncertain.o", &bytes).unwrap();
-        assert_eq!(
-            scan.metadata[0].flags & GsymMeta::PLAIN_NATIVE_MEMBER,
-            0,
-            "{name:?} {info:x} {section:?}"
-        );
+        assert_eq!(scan.metadata[0].flags & GsymMeta::PLAIN_NATIVE_MEMBER, 0, "{name:?} {info:x} {section:?}");
         if name == b"f@@V" {
             assert_ne!(scan.metadata[0].flags & GsymMeta::DEFAULT_VERSION, 0);
         }
@@ -219,21 +201,13 @@ fn inspect(bytes: &[u8], check: impl FnOnce(&bald_input_cache_format::Loaded<'_>
 #[test]
 fn marked_and_older_unmarked_rows_round_trip_and_all_bits_are_sealed() {
     for flag in [0, 64, GsymMeta::PLAIN_NATIVE_MEMBER] {
-        let row = GsymMeta {
-            len: 1,
-            flags: flag | GsymMeta::NON_DATA_DEFINITION,
-            h: 7,
-            c: 11,
-        };
+        let row = GsymMeta { len: 1, flags: flag | GsymMeta::NON_DATA_DEFINITION, h: 7, c: 11 };
         let (bytes, at) = cache_image(row);
         inspect(&bytes, |loaded| {
             let entry = &loaded.index[b"x.o".as_slice()];
             assert!(entry.tables_intact(loaded.key_check));
             assert_eq!(entry.meta[0].flags, row.flags);
-            assert_eq!(
-                (entry.meta[0].len, entry.meta[0].h, entry.meta[0].c),
-                (1, 7, 11)
-            );
+            assert_eq!((entry.meta[0].len, entry.meta[0].h, entry.meta[0].c), (1, 7, 11));
         });
         let mut corrupt = bytes;
         corrupt[at + 4] ^= GsymMeta::PLAIN_NATIVE_MEMBER as u8;

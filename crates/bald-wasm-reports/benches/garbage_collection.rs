@@ -11,14 +11,8 @@ fn main() {
     let shape = args[2].as_str();
     let iterations: usize = args[3].parse().unwrap();
     let file_bytes = args.get(4).map(|path| std::fs::read(path).unwrap());
-    let names: Vec<_> = (0..count * 3 + 5)
-        .map(|i| format!("symbol_{i:08x}"))
-        .collect();
-    let import = Import {
-        module: "env",
-        name: "import",
-        ty: 0,
-    };
+    let names: Vec<_> = (0..count * 3 + 5).map(|i| format!("symbol_{i:08x}")).collect();
+    let import = Import { module: "env", name: "import", ty: 0 };
     let mut object = Object {
         name: "lib.a(member.o)".into(),
         imports: vec![import.clone(); 3],
@@ -38,26 +32,10 @@ fn main() {
             let name = &names[i + kind as usize / 2 * count];
             let index = (i + base) as u32;
             let flags = if kind != 0 && i % 7 == 0 { 0x10 } else { 0 };
-            object.symbols.push(Symbol {
-                kind,
-                flags,
-                index,
-                name,
-                offset: 0,
-                size: 0,
-                alignment: 0,
-            });
+            object.symbols.push(Symbol { kind, flags, index, name, offset: 0, size: 0, alignment: 0 });
             // Aliases must retain the first name. Undefined globals/tags must be skipped.
             if i % 7 == 0 {
-                object.symbols.push(Symbol {
-                    kind,
-                    flags: 0,
-                    index,
-                    name: "alias",
-                    offset: 0,
-                    size: 0,
-                    alignment: 0,
-                });
+                object.symbols.push(Symbol { kind, flags: 0, index, name: "alias", offset: 0, size: 0, alignment: 0 });
             }
         }
     }
@@ -72,16 +50,13 @@ fn main() {
         }
     }
     if let Some(bytes) = &file_bytes {
-        object =
-            bald_wasm_parse::parse::parse_for_link(&Options::default(), "clang.o".into(), bytes)
-                .unwrap();
+        object = bald_wasm_parse::parse::parse_for_link(&Options::default(), "clang.o".into(), bytes).unwrap();
     }
     let data_count = object.data_names.len();
     let fingerprint = object.symbols.iter().fold(0u64, |h, s| {
-        s.name.bytes().fold(
-            h.wrapping_add(u64::from(s.index) + u64::from(s.flags)),
-            |h, b| h.wrapping_mul(31).wrapping_add(u64::from(b)),
-        )
+        s.name.bytes().fold(h.wrapping_add(u64::from(s.index) + u64::from(s.flags)), |h, b| {
+            h.wrapping_mul(31).wrapping_add(u64::from(b))
+        })
     });
     let objects = [object];
     let mut code = Reachable::new([count], false);
@@ -106,11 +81,7 @@ fn main() {
     for i in 0..data_count {
         data.insert((0, i));
     }
-    let opts = Options {
-        gc: true,
-        print_gc: shape != "disabled",
-        ..Options::default()
-    };
+    let opts = Options { gc: true, print_gc: shape != "disabled", ..Options::default() };
     let start = Instant::now();
     for _ in 0..iterations {
         garbage_collection(
@@ -123,8 +94,5 @@ fn main() {
             &tags,
         );
     }
-    eprintln!(
-        "{{\"ns\":{},\"fingerprint\":{fingerprint}}}",
-        start.elapsed().as_nanos()
-    );
+    eprintln!("{{\"ns\":{},\"fingerprint\":{fingerprint}}}", start.elapsed().as_nanos());
 }

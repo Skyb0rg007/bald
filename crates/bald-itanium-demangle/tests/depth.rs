@@ -8,15 +8,8 @@ fn nested(depth: usize) -> Vec<u8> {
 fn deep_templates_match_libibertys_complete_spelling() {
     for depth in [120, 127, 128, 250, 500] {
         let expected = format!("B<{}int>{}::g()", "A<".repeat(depth), " >".repeat(depth));
-        assert_eq!(
-            demangle(&nested(depth)).as_deref(),
-            Some(expected.as_str()),
-            "depth {depth}"
-        );
-        assert!(
-            demangle_llvm(&nested(depth)).is_some(),
-            "LLVM depth {depth}"
-        );
+        assert_eq!(demangle(&nested(depth)).as_deref(), Some(expected.as_str()), "depth {depth}");
+        assert!(demangle_llvm(&nested(depth)).is_some(), "LLVM depth {depth}");
     }
 }
 

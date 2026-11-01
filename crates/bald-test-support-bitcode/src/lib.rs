@@ -9,10 +9,7 @@ pub struct Writer {
 impl Writer {
     /// A writer positioned after the `BC\xc0\xde` magic.
     pub fn bitcode() -> Self {
-        Self {
-            bytes: b"BC\xc0\xde".to_vec(),
-            bit: 32,
-        }
+        Self { bytes: b"BC\xc0\xde".to_vec(), bit: 32 }
     }
     pub fn bits(&mut self, value: u64, width: usize) {
         for i in 0..width {

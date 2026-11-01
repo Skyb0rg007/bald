@@ -18,10 +18,7 @@ pub fn update(
         let import = state.import_at(index);
         let users = i64::from(state.import_users(index)) + delta;
         if delta < 0 && users <= 0 {
-            return Err(format!(
-                "nothing uses {} any more, which the image imports",
-                import.name
-            ));
+            return Err(format!("nothing uses {} any more, which the image imports", import.name));
         }
         let before = i64::from(state.strong_import_users(index));
         let after = before + strong_delta;
@@ -36,29 +33,14 @@ pub fn update(
     if changes.is_empty() {
         return Ok(strengths);
     }
-    let flat: Vec<String> = changes
-        .iter()
-        .filter(|(import, _)| import.ordinal == -2)
-        .map(|(import, _)| import.name.to_owned())
-        .collect();
-    let providers = if flat.is_empty() {
-        FxHashMap::default()
-    } else {
-        super::providers(source.0, image, source.1, &flat)?
-    };
+    let flat: Vec<String> =
+        changes.iter().filter(|(import, _)| import.ordinal == -2).map(|(import, _)| import.name.to_owned()).collect();
+    let providers =
+        if flat.is_empty() { FxHashMap::default() } else { super::providers(source.0, image, source.1, &flat)? };
     for (import, declared_weak) in changes {
-        let ordinal = providers
-            .get(import.name)
-            .copied()
-            .unwrap_or(import.ordinal);
-        let command = image
-            .dylib_commands()
-            .find(|(index, _, _)| *index == ordinal)
-            .map(|(_, _, command)| command);
-        let forced = command == Some(0x8000_0018)
-            && !state
-                .optional_dylibs()
-                .any(|index| i64::from(index) == ordinal);
+        let ordinal = providers.get(import.name).copied().unwrap_or(import.ordinal);
+        let command = image.dylib_commands().find(|(index, _, _)| *index == ordinal).map(|(_, _, command)| command);
+        let forced = command == Some(0x8000_0018) && !state.optional_dylibs().any(|index| i64::from(index) == ordinal);
         let weak = declared_weak || forced;
         if no_weak_imports && weak {
             return Err("changed weak imports require validation of -no_weak_imports".into());

@@ -23,17 +23,11 @@ fn dependency_paths_roundtrip_through_gnu_make() {
     use std::process::Command;
 
     let make = std::env::var_os("MAKE").unwrap_or_else(|| {
-        if Command::new("gmake").arg("--version").output().is_ok() {
-            "gmake".into()
-        } else {
-            "make".into()
-        }
+        if Command::new("gmake").arg("--version").output().is_ok() { "gmake".into() } else { "make".into() }
     });
     let version = Command::new(&make).arg("--version").output().unwrap();
     if String::from_utf8_lossy(&version.stdout).starts_with("GNU Make 3.") {
-        eprintln!(
-            "skipping: GNU Make 3 does not unquote colons in prerequisites; install GNU Make 4 (gmake)"
-        );
+        eprintln!("skipping: GNU Make 3 does not unquote colons in prerequisites; install GNU Make 4 (gmake)");
         return;
     }
     let dir = tempfile::tempdir().unwrap();
@@ -62,11 +56,8 @@ fn dependency_paths_roundtrip_through_gnu_make() {
                 let output = dir.path().join(format!("out{output_name}"));
                 let depfile = dir.path().join("deps.mk");
                 let transaction = OutputTransaction::default();
-                let dependencies = if reverse {
-                    vec![auxiliary.clone(), input]
-                } else {
-                    vec![input, auxiliary.clone()]
-                };
+                let dependencies =
+                    if reverse { vec![auxiliary.clone(), input] } else { vec![input, auxiliary.clone()] };
                 write_dependency_file(&depfile, &output, &dependencies, &[], &transaction).unwrap();
                 transaction.commit().unwrap();
                 let result = Command::new(&make)
@@ -76,11 +67,7 @@ fn dependency_paths_roundtrip_through_gnu_make() {
                     .arg(&output)
                     .output()
                     .unwrap();
-                assert!(
-                    result.status.success(),
-                    "{name}: {}",
-                    String::from_utf8_lossy(&result.stderr)
-                );
+                assert!(result.status.success(), "{name}: {}", String::from_utf8_lossy(&result.stderr));
 
                 // A successful parse alone could hide a split prerequisite behind
                 // the depfile's empty fallback rules. Check the actual file identity.
@@ -89,9 +76,10 @@ fn dependency_paths_roundtrip_through_gnu_make() {
                 let stamp = |path: &std::path::Path, seconds| {
                     std::fs::File::open(path)
                         .unwrap()
-                        .set_times(std::fs::FileTimes::new().set_modified(
-                            std::time::UNIX_EPOCH + std::time::Duration::from_secs(seconds),
-                        ))
+                        .set_times(
+                            std::fs::FileTimes::new()
+                                .set_modified(std::time::UNIX_EPOCH + std::time::Duration::from_secs(seconds)),
+                        )
                         .unwrap();
                 };
                 stamp(&input, 1);
@@ -101,14 +89,8 @@ fn dependency_paths_roundtrip_through_gnu_make() {
                 let end_of_rule = text.find("\n\n").unwrap() + 1;
                 text.insert_str(end_of_rule, "\t@true\n");
                 std::fs::write(&depfile, text).unwrap();
-                let query = || {
-                    Command::new(&make)
-                        .args(["-rR", "-q", "-f"])
-                        .arg(&depfile)
-                        .arg(&output)
-                        .output()
-                        .unwrap()
-                };
+                let query =
+                    || Command::new(&make).args(["-rR", "-q", "-f"]).arg(&depfile).arg(&output).output().unwrap();
                 assert_eq!(query().status.code(), Some(0), "{name}: current output");
                 stamp(&input, 3);
                 assert_eq!(query().status.code(), Some(1), "{name}: changed input");

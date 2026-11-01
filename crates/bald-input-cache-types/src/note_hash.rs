@@ -15,28 +15,16 @@ impl<'notes, 'link> HashMemo<'notes, 'link> {
         Self {
             notes,
             limit,
-            index: notes
-                .iter()
-                .enumerate()
-                .map(|(i, n)| (n.path.as_str(), i))
-                .collect(),
+            index: notes.iter().enumerate().map(|(i, n)| (n.path.as_str(), i)).collect(),
             hashes: notes.iter().map(|_| AtomicU64::new(0)).collect(),
         }
     }
     pub fn source_size(&self, path: &str, fallback: u64) -> u64 {
-        self.index
-            .get(path)
-            .map_or(fallback, |&i| self.notes[i].size)
+        self.index.get(path).map_or(fallback, |&i| self.notes[i].size)
     }
     /// Only an exact raw view, matching initial time and absent digest qualify.
     /// Borrowed inputs need a final identity check; private bytes retain their generation.
-    pub fn prepare(
-        &self,
-        path: &str,
-        data: &[u8],
-        size: u64,
-        time: (u64, u32),
-    ) -> Option<(usize, u64)> {
+    pub fn prepare(&self, path: &str, data: &[u8], size: u64, time: (u64, u32)) -> Option<(usize, u64)> {
         let &i = self.index.get(path)?;
         let note = &self.notes[i];
         let verified = note.content_hash.verified_raw().filter(|_| note.stable);
@@ -67,9 +55,8 @@ impl<'notes, 'link> HashMemo<'notes, 'link> {
             self.hashes[i].store(hash, Ordering::Relaxed);
             return true;
         }
-        let record_matches = now.is_some_and(|n| {
-            n.mtime_ns == record.0 && (n.stamp == record.1 || n.stamp == !record.1)
-        });
+        let record_matches =
+            now.is_some_and(|n| n.mtime_ns == record.0 && (n.stamp == record.1 || n.stamp == !record.1));
         let note_matches = pending.is_some_and(|(i, _)| now == Some(self.notes[i].time));
         let gone = (!record_matches || (pending.is_some() && !note_matches)) && vanished();
         if let Some((i, hash)) = pending
@@ -79,23 +66,12 @@ impl<'notes, 'link> HashMemo<'notes, 'link> {
         }
         record_matches || gone
     }
-    pub fn get_or_else(
-        &self,
-        note: &Note<'_>,
-        current: impl FnOnce() -> bool,
-        fallback: impl FnOnce() -> u64,
-    ) -> u64 {
+    pub fn get_or_else(&self, note: &Note<'_>, current: impl FnOnce() -> bool, fallback: impl FnOnce() -> u64) -> u64 {
         let deferred = note.content_hash.is_some() && note.content_hash.plan().is_some();
-        let hash = note
-            .content_hash
-            .unwrap_or_else(|| self.cached(&note.path).unwrap_or_else(fallback));
+        let hash = note.content_hash.unwrap_or_else(|| self.cached(&note.path).unwrap_or_else(fallback));
         // A deferred mapped digest can read the body after the output writer.
         // Only a private generation may omit the final source identity check.
-        if hash != 0 && deferred && !note.stable && !current() {
-            0
-        } else {
-            hash
-        }
+        if hash != 0 && deferred && !note.stable && !current() { 0 } else { hash }
     }
     pub fn cached(&self, path: &str) -> Option<u64> {
         let hash = self.hashes[*self.index.get(path)?].load(Ordering::Relaxed);
@@ -125,10 +101,9 @@ mod tests {
         }
         bytes[20..24].copy_from_slice(&1u32.to_le_bytes());
         bytes[40..48].copy_from_slice(&(table as u64).to_le_bytes());
-        for (i, name, kind, flags, offset, len) in [
-            (1, 1u32, 1u32, 3u64, 64, size),
-            (2, 7, 3, 0, names_at, names.len()),
-        ] {
+        for (i, name, kind, flags, offset, len) in
+            [(1, 1u32, 1u32, 3u64, 64, size), (2, 7, 3, 0, names_at, names.len())]
+        {
             let at = table + i * 64;
             bytes[at..at + 4].copy_from_slice(&name.to_le_bytes());
             bytes[at + 4..at + 8].copy_from_slice(&kind.to_le_bytes());
@@ -140,8 +115,7 @@ mod tests {
         bytes[64..64 + size].fill(37);
         let hash = bald_input_fingerprint::probe_hash(&bytes);
         for racy in [false, true] {
-            let digest =
-                bald_input_copy_hash::Digest::new(&bytes, bytes.len() as u64, racy, None, true);
+            let digest = bald_input_copy_hash::Digest::new(&bytes, bytes.len() as u64, racy, None, true);
             let plans = bald_input_copy_hash::Plans::new(digest.plan().into_iter());
             let mut output = vec![0; size];
             assert!(plans.copy(&bytes[64..64 + size], &mut output));
@@ -149,10 +123,7 @@ mod tests {
             let note = Note {
                 path: "input.o".into(),
                 size: bytes.len() as u64,
-                time: NoteTime {
-                    mtime_ns: 2,
-                    stamp: 3,
-                },
+                time: NoteTime { mtime_ns: 2, stamp: 3 },
                 racy,
                 stable: false,
                 data: &bytes,
@@ -163,14 +134,8 @@ mod tests {
             let fallback = || panic!("the supplied digest bypasses hashing");
             assert_eq!(memo.get_or_else(&note, || false, fallback), 0);
             assert_eq!(memo.get_or_else(&note, || true, fallback), hash);
-            let private = Note {
-                stable: true,
-                ..note
-            };
-            assert_eq!(
-                memo.get_or_else(&private, || panic!("private generation"), fallback),
-                hash
-            );
+            let private = Note { stable: true, ..note };
+            assert_eq!(memo.get_or_else(&private, || panic!("private generation"), fallback), hash);
         }
     }
     #[test]
@@ -180,10 +145,7 @@ mod tests {
         let note = Note {
             path: "input.o".into(),
             size: bytes.len() as u64,
-            time: NoteTime {
-                mtime_ns: 2,
-                stamp: 3,
-            },
+            time: NoteTime { mtime_ns: 2, stamp: 3 },
             racy: false,
             stable: true,
             data: bytes,
@@ -191,28 +153,11 @@ mod tests {
         };
         let notes = [note.clone()];
         let memo = HashMemo::new(&notes, 64);
-        assert!(
-            memo.prepare("input.o", bytes, bytes.len() as u64, (2, 3))
-                .is_some()
-        );
-        let notes = [Note {
-            stable: false,
-            ..note.clone()
-        }];
-        assert!(
-            HashMemo::new(&notes, 64)
-                .prepare("input.o", bytes, bytes.len() as u64, (2, 3))
-                .is_none()
-        );
-        let notes = [Note {
-            content_hash: Digest::Known(1),
-            ..note
-        }];
-        assert!(
-            HashMemo::new(&notes, 64)
-                .prepare("input.o", bytes, bytes.len() as u64, (2, 3))
-                .is_none()
-        );
+        assert!(memo.prepare("input.o", bytes, bytes.len() as u64, (2, 3)).is_some());
+        let notes = [Note { stable: false, ..note.clone() }];
+        assert!(HashMemo::new(&notes, 64).prepare("input.o", bytes, bytes.len() as u64, (2, 3)).is_none());
+        let notes = [Note { content_hash: Digest::Known(1), ..note }];
+        assert!(HashMemo::new(&notes, 64).prepare("input.o", bytes, bytes.len() as u64, (2, 3)).is_none());
     }
     #[test]
     fn immutable_raw_views_keep_the_linked_generation_without_path_checks() {
@@ -220,10 +165,7 @@ mod tests {
         let note = Note {
             path: "input.o".into(),
             size: bytes.len() as u64,
-            time: NoteTime {
-                mtime_ns: 2,
-                stamp: 3,
-            },
+            time: NoteTime { mtime_ns: 2, stamp: 3 },
             racy: true,
             stable: true,
             data: bytes,
@@ -233,28 +175,13 @@ mod tests {
         let memo = HashMemo::new(&notes, 64);
         let pending = memo.prepare("input.o", bytes, bytes.len() as u64, (2, !3));
         assert!(memo.stable(pending));
-        assert!(memo.validate(pending, (2, !3), None, || panic!(
-            "no path observation required"
-        )));
-        assert_eq!(
-            memo.cached("input.o"),
-            Some(bald_input_fingerprint::probe_hash(bytes))
-        );
+        assert!(memo.validate(pending, (2, !3), None, || panic!("no path observation required")));
+        assert_eq!(memo.cached("input.o"), Some(bald_input_fingerprint::probe_hash(bytes)));
         let foreign = bytes.to_vec();
-        assert!(
-            memo.prepare("input.o", &foreign, bytes.len() as u64, (2, !3))
-                .is_none()
-        );
-        assert!(
-            memo.prepare("input.o", bytes, bytes.len() as u64, (3, !3))
-                .is_none()
-        );
+        assert!(memo.prepare("input.o", &foreign, bytes.len() as u64, (2, !3)).is_none());
+        assert!(memo.prepare("input.o", bytes, bytes.len() as u64, (3, !3)).is_none());
         let notes = [Note { size: 1, ..note }];
-        assert!(
-            HashMemo::new(&notes, 64)
-                .prepare("input.o", bytes, 1, (2, !3))
-                .is_none()
-        );
+        assert!(HashMemo::new(&notes, 64).prepare("input.o", bytes, 1, (2, !3)).is_none());
     }
     #[test]
     fn only_identical_source_views_and_a_successful_final_check_share_a_hash() {
@@ -262,10 +189,7 @@ mod tests {
         let notes = [Note {
             path: "input.o".into(),
             size: bytes.len() as u64,
-            time: NoteTime {
-                mtime_ns: 2,
-                stamp: 3,
-            },
+            time: NoteTime { mtime_ns: 2, stamp: 3 },
             racy: false,
             stable: false,
             data: bytes,
@@ -274,53 +198,18 @@ mod tests {
         let memo = HashMemo::new(&notes, 32);
         let pending = memo.prepare("input.o", bytes, bytes.len() as u64, (2, 3));
         assert!(pending.is_some());
-        assert!(!memo.validate(
-            pending,
-            (2, 3),
-            Some(NoteTime {
-                mtime_ns: 2,
-                stamp: 4
-            }),
-            || false
-        ));
+        assert!(!memo.validate(pending, (2, 3), Some(NoteTime { mtime_ns: 2, stamp: 4 }), || false));
         assert!(memo.cached("input.o").is_none());
-        assert!(memo.validate(
-            pending,
-            (2, 3),
-            Some(NoteTime {
-                mtime_ns: 2,
-                stamp: !3
-            }),
-            || false
-        ));
+        assert!(memo.validate(pending, (2, 3), Some(NoteTime { mtime_ns: 2, stamp: !3 }), || false));
         assert!(memo.cached("input.o").is_none());
         let foreign = bytes.to_vec();
-        assert!(
-            memo.prepare("input.o", &foreign, bytes.len() as u64, (2, 3))
-                .is_none()
-        );
-        assert!(
-            memo.prepare("input.o", bytes, bytes.len() as u64, (2, 4))
-                .is_none()
-        );
+        assert!(memo.prepare("input.o", &foreign, bytes.len() as u64, (2, 3)).is_none());
+        assert!(memo.prepare("input.o", bytes, bytes.len() as u64, (2, 4)).is_none());
         assert!(memo.prepare("input.o", bytes, 7, (2, 3)).is_none());
-        assert!(memo.validate(
-            pending,
-            (2, 3),
-            Some(NoteTime {
-                mtime_ns: 2,
-                stamp: 3
-            }),
-            || panic!("identity already verified")
-        ));
-        assert_eq!(
-            memo.cached("input.o"),
-            Some(bald_input_fingerprint::probe_hash(bytes))
-        );
-        assert!(
-            HashMemo::new(&notes, 1)
-                .prepare("input.o", bytes, bytes.len() as u64, (2, 3))
-                .is_none()
-        );
+        assert!(memo.validate(pending, (2, 3), Some(NoteTime { mtime_ns: 2, stamp: 3 }), || panic!(
+            "identity already verified"
+        )));
+        assert_eq!(memo.cached("input.o"), Some(bald_input_fingerprint::probe_hash(bytes)));
+        assert!(HashMemo::new(&notes, 1).prepare("input.o", bytes, bytes.len() as u64, (2, 3)).is_none());
     }
 }

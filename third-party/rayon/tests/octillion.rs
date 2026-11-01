@@ -18,19 +18,9 @@ fn octillion_flat() -> impl ParallelIterator<Item = u128> {
         .into_par_iter()
         .with_max_len(1_000)
         .map(|i| u64::from(i) * 1_000_000_000)
-        .flat_map(|i| {
-            (0u32..1_000_000_000)
-                .into_par_iter()
-                .with_max_len(1_000)
-                .map(move |j| i + u64::from(j))
-        })
+        .flat_map(|i| (0u32..1_000_000_000).into_par_iter().with_max_len(1_000).map(move |j| i + u64::from(j)))
         .map(|i| u128::from(i) * 1_000_000_000)
-        .flat_map(|i| {
-            (0u32..1_000_000_000)
-                .into_par_iter()
-                .with_max_len(1_000)
-                .map(move |j| i + u128::from(j))
-        })
+        .flat_map(|i| (0u32..1_000_000_000).into_par_iter().with_max_len(1_000).map(move |j| i + u128::from(j)))
 }
 
 // NOTE: `find_first` and `find_last` currently take too long on 32-bit targets,
@@ -68,14 +58,7 @@ fn two_threads<F: Send + FnOnce() -> R, R: Send>(f: F) -> R {
 }
 
 #[test]
-#[cfg_attr(
-    any(
-        not(target_pointer_width = "64"),
-        target_os = "emscripten",
-        target_family = "wasm"
-    ),
-    ignore
-)]
+#[cfg_attr(any(not(target_pointer_width = "64"), target_os = "emscripten", target_family = "wasm"), ignore)]
 fn find_last_octillion() {
     // It would be nice if `find_last` could prioritize the later splits,
     // basically flipping the `join` args, without needing indexed `rev`.
@@ -85,28 +68,14 @@ fn find_last_octillion() {
 }
 
 #[test]
-#[cfg_attr(
-    any(
-        not(target_pointer_width = "64"),
-        target_os = "emscripten",
-        target_family = "wasm"
-    ),
-    ignore
-)]
+#[cfg_attr(any(not(target_pointer_width = "64"), target_os = "emscripten", target_family = "wasm"), ignore)]
 fn find_last_octillion_inclusive() {
     let x = two_threads(|| octillion_inclusive().find_last(|_| true));
     assert_eq!(x, Some(OCTILLION));
 }
 
 #[test]
-#[cfg_attr(
-    any(
-        not(target_pointer_width = "64"),
-        target_os = "emscripten",
-        target_family = "wasm"
-    ),
-    ignore
-)]
+#[cfg_attr(any(not(target_pointer_width = "64"), target_os = "emscripten", target_family = "wasm"), ignore)]
 fn find_last_octillion_flat() {
     let x = two_threads(|| octillion_flat().find_last(|_| true));
     assert_eq!(x, Some(OCTILLION - 1));
@@ -129,22 +98,14 @@ fn find_any_octillion_flat() {
 #[test]
 #[cfg_attr(any(target_os = "emscripten", target_family = "wasm"), ignore)]
 fn filter_find_any_octillion() {
-    let x = two_threads(|| {
-        octillion()
-            .filter(|x| *x > OCTILLION / 2)
-            .find_any(|_| true)
-    });
+    let x = two_threads(|| octillion().filter(|x| *x > OCTILLION / 2).find_any(|_| true));
     assert!(x.is_some());
 }
 
 #[test]
 #[cfg_attr(any(target_os = "emscripten", target_family = "wasm"), ignore)]
 fn filter_find_any_octillion_flat() {
-    let x = two_threads(|| {
-        octillion_flat()
-            .filter(|x| *x > OCTILLION / 2)
-            .find_any(|_| true)
-    });
+    let x = two_threads(|| octillion_flat().filter(|x| *x > OCTILLION / 2).find_any(|_| true));
     assert!(x.is_some());
 }
 

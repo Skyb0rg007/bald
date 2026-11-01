@@ -17,13 +17,7 @@ pub struct UndefinedTypes {
 }
 impl UndefinedTypes {
     #[inline(always)]
-    pub fn observe(
-        &mut self,
-        lld: bool,
-        index: usize,
-        global: &mut Global<'_>,
-        declaration: Declaration,
-    ) {
+    pub fn observe(&mut self, lld: bool, index: usize, global: &mut Global<'_>, declaration: Declaration) {
         let had_strong = global.strong_ref.is_some();
         if !declaration.weak && !had_strong {
             global.strong_ref = Some(StrongReference::File(declaration.file));
@@ -41,11 +35,7 @@ impl UndefinedTypes {
             return;
         }
         let (word, mask) = (index / 64, 1u64 << (index % 64));
-        if self
-            .weak_untyped
-            .get(word)
-            .is_some_and(|seen| seen & mask != 0)
-        {
+        if self.weak_untyped.get(word).is_some_and(|seen| seen & mask != 0) {
             return;
         }
         global.undef_type = declaration.symbol_type;

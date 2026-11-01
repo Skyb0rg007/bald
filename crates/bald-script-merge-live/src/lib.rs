@@ -20,11 +20,7 @@ impl Live {
         roots: &[MergeRoot],
     ) -> anyhow::Result<Self> {
         let mut live = Self::default();
-        let dropped = |file: usize, section: usize| {
-            placements[file]
-                .get(section)
-                .is_none_or(|p| p.out_sec == DROPPED)
-        };
+        let dropped = |file: usize, section: usize| placements[file].get(section).is_none_or(|p| p.out_sec == DROPPED);
         for root in roots {
             if root.needs_global_scan() {
                 let fi = root.file.index();
@@ -38,8 +34,7 @@ impl Live {
                         if sym < obj.first_global {
                             continue;
                         }
-                        let Some(&id) = resolution.file_globals[fi].get(sym - obj.first_global)
-                        else {
+                        let Some(&id) = resolution.file_globals[fi].get(sym - obj.first_global) else {
                             continue;
                         };
                         let Definition::Section(target) = resolution.globals[id.index()].def else {
@@ -47,18 +42,13 @@ impl Live {
                         };
                         let owner = files[target.file.index()];
                         let symbol = &owner.symbols[target.sym.index()];
-                        let addend = if symbol.sym_type() == STT_SECTION {
-                            rela.r_addend as i128
-                        } else {
-                            0
-                        };
+                        let addend = if symbol.sym_type() == STT_SECTION { rela.r_addend as i128 } else { 0 };
                         live.symbol(files, target, addend);
                     }
                 }
             } else if root.is_whole() {
                 if !dropped(root.file.index(), root.target_section.index()) {
-                    live.whole
-                        .insert(InputSectionId::new(root.file, root.target_section));
+                    live.whole.insert(InputSectionId::new(root.file, root.target_section));
                 }
             } else if !dropped(root.file.index(), root.source().index()) {
                 if let Some(id) = root.global_symbol() {
@@ -84,10 +74,7 @@ impl Live {
         if let Some(section) = owner.sym_real_section(target.sym.index()) {
             let offset = owner.symbols[target.sym.index()].st_value as i128 + addend;
             if let Ok(offset) = u64::try_from(offset) {
-                self.offsets
-                    .entry(InputSectionId::new(target.file, section))
-                    .or_default()
-                    .push(offset);
+                self.offsets.entry(InputSectionId::new(target.file, section)).or_default().push(offset);
             }
         }
     }
@@ -99,28 +86,15 @@ impl Live {
         flags & SHF_ALLOC == 0
             || flags & (1 << 21) != 0
             || self.whole.contains(&section)
-            || !lld
-                && self
-                    .offsets
-                    .get(&section)
-                    .is_some_and(|offsets| !offsets.is_empty())
+            || !lld && self.offsets.get(&section).is_some_and(|offsets| !offsets.is_empty())
     }
-    pub fn keeps(
-        &self,
-        files: &[FileRef<'_>],
-        section: InputSectionId,
-        offset: u64,
-        len: u64,
-        lld: bool,
-    ) -> bool {
+    pub fn keeps(&self, files: &[FileRef<'_>], section: InputSectionId, offset: u64, len: u64, lld: bool) -> bool {
         let flags = files[section.file().index()].sections[section.section().index()].sh_flags;
         flags & SHF_ALLOC == 0
             || flags & (1 << 21) != 0
             || self.whole.contains(&section)
             || self.offsets.get(&section).is_some_and(|offsets| {
-                !lld || offsets
-                    .get(offsets.partition_point(|&at| at < offset))
-                    .is_some_and(|&at| at < offset + len)
+                !lld || offsets.get(offsets.partition_point(|&at| at < offset)).is_some_and(|&at| at < offset + len)
             })
     }
 }

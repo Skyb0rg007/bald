@@ -12,10 +12,7 @@ impl<'a> ParallelDrainRange<usize> for &'a mut String {
     type Item = char;
 
     fn par_drain<R: RangeBounds<usize>>(self, range: R) -> Self::Iter {
-        Drain {
-            range: simplify_range(range, self.len()),
-            string: self,
-        }
+        Drain { range: simplify_range(range, self.len()), string: self }
     }
 }
 
@@ -34,9 +31,7 @@ impl<'a> ParallelIterator for Drain<'a> {
     where
         C: UnindexedConsumer<Self::Item>,
     {
-        self.string[self.range.clone()]
-            .par_chars()
-            .drive_unindexed(consumer)
+        self.string[self.range.clone()].par_chars().drive_unindexed(consumer)
     }
 }
 

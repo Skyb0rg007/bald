@@ -85,11 +85,7 @@ impl ImplicitScript {
 pub fn parse(data: &[u8], load: Option<&IncludeLoader<'_>>) -> Result<Option<Script>> {
     parse_for(data, load, false)
 }
-pub fn parse_for(
-    data: &[u8],
-    load: Option<&IncludeLoader<'_>>,
-    lld: bool,
-) -> Result<Option<Script>> {
+pub fn parse_for(data: &[u8], load: Option<&IncludeLoader<'_>>, lld: bool) -> Result<Option<Script>> {
     parse_with_pages(data, load, lld, (None, None))
 }
 pub fn parse_with_pages(
@@ -128,11 +124,7 @@ pub fn parse_with_memory_and_dirs(
         lld,
         pages,
         0x1000,
-        bald_script_parse::Context {
-            memory,
-            search_dirs,
-            ..Default::default()
-        },
+        bald_script_parse::Context { memory, search_dirs, ..Default::default() },
     )
     .map_err(bald_error::Error::into_anyhow)?;
     if !lld && script.has_invalid_characters {
@@ -157,11 +149,8 @@ pub fn parse_with_memory_and_dirs(
 }
 
 pub fn directives(path: &str, script: &mut Script) -> Result<ImplicitScript> {
-    let assignments = (script.sections.as_ref()).map(|sections| {
-        sections
-            .only_assignments()
-            .map(|a| a.into_iter().cloned().collect())
-    });
+    let assignments = (script.sections.as_ref())
+        .map(|sections| sections.only_assignments().map(|a| a.into_iter().cloned().collect()));
     let (assignments, sections) = match assignments {
         None => (Vec::new(), None),
         Some(Some(assignments)) => (assignments, None),
@@ -183,10 +172,7 @@ pub fn directives(path: &str, script: &mut Script) -> Result<ImplicitScript> {
         output: script.output.take(),
         target_constraints: std::mem::take(&mut script.target_constraints),
         input_target: script.input_target,
-        output_format: script
-            .output_formats
-            .first()
-            .map(|event| (false, event.format.clone())),
+        output_format: script.output_formats.first().map(|event| (false, event.format.clone())),
         startup: script.startup.take(),
         version: std::mem::take(&mut script.version),
         implicit_version: script.implicit_version.take(),
@@ -240,28 +226,15 @@ impl CommandOrder {
     }
     pub fn for_mode(scripts: &mut [ImplicitScript], fragments: bool) -> Option<Self> {
         let first = scripts.first_mut()?;
-        if first.input_command_ends.is_empty()
-            || (!fragments && !first.assignments.iter().any(|a| a.provide))
-        {
+        if first.input_command_ends.is_empty() || (!fragments && !first.assignments.iter().any(|a| a.provide)) {
             return None;
         }
-        let commands = first
-            .command_fragment
-            .as_ref()
-            .map(|(_, commands)| commands.clone())
-            .unwrap_or_else(|| {
-                first.sections.as_ref().map_or_else(
-                    || {
-                        first
-                            .assignments
-                            .iter()
-                            .cloned()
-                            .map(Command::Assign)
-                            .collect()
-                    },
-                    |s| s.commands().to_vec(),
-                )
-            });
+        let commands = first.command_fragment.as_ref().map(|(_, commands)| commands.clone()).unwrap_or_else(|| {
+            first.sections.as_ref().map_or_else(
+                || first.assignments.iter().cloned().map(Command::Assign).collect(),
+                |s| s.commands().to_vec(),
+            )
+        });
         if commands.is_empty() {
             return None;
         }
@@ -284,11 +257,7 @@ impl CommandOrder {
             return;
         };
         let start = order.ends[input];
-        let end = order
-            .ends
-            .get(input + 1)
-            .copied()
-            .unwrap_or(order.commands.len());
+        let end = order.ends.get(input + 1).copied().unwrap_or(order.commands.len());
         if start < end {
             scripts.push(ImplicitScript {
                 path: order.path.clone(),
@@ -299,21 +268,12 @@ impl CommandOrder {
             });
         }
     }
-    pub fn load_after(
-        order: &Option<Self>,
-        input: usize,
-        units: usize,
-        scripts: &mut [ImplicitScript],
-    ) {
+    pub fn load_after(order: &Option<Self>, input: usize, units: usize, scripts: &mut [ImplicitScript]) {
         let Some(order) = order.as_ref().filter(|order| !order.fragments) else {
             return;
         };
         let start = order.ends[input];
-        let end = order
-            .ends
-            .get(input + 1)
-            .copied()
-            .unwrap_or(order.commands.len());
+        let end = order.ends.get(input + 1).copied().unwrap_or(order.commands.len());
         for command in &order.commands[start..end] {
             if let Command::Assign(assign) = command
                 && assign.provide
@@ -346,36 +306,26 @@ pub fn record_explicit(
         .rev()
         .find_map(|(_, event)| match event {
             CliScriptEvent::Script(end) | CliScriptEvent::DeferredScript(end) => Some(*end),
-            CliScriptEvent::Defsym(_) | CliScriptEvent::Absolute(_) | CliScriptEvent::Frozen(_) => {
-                None
-            }
+            CliScriptEvent::Defsym(_) | CliScriptEvent::Absolute(_) | CliScriptEvent::Frozen(_) => None,
         })
         .unwrap_or(0);
     if deferred && !boundaries.is_empty() {
         let end = sections.map_or(start, |s| s.commands().len());
-        order
-            .events
-            .push((position, CliScriptEvent::DeferredScript(end)));
+        order.events.push((position, CliScriptEvent::DeferredScript(end)));
         return;
     }
     for (input, &end) in boundaries.iter().enumerate() {
-        order
-            .events
-            .push((position + input, CliScriptEvent::Script(start + end)));
+        order.events.push((position + input, CliScriptEvent::Script(start + end)));
     }
     let end = sections.map_or(start, |s| s.commands().len());
-    order
-        .events
-        .push((position + boundaries.len(), CliScriptEvent::Script(end)));
+    order.events.push((position + boundaries.len(), CliScriptEvent::Script(end)));
 }
 
 #[cfg(test)]
 mod order_tests {
     #[test]
     fn ordinary_group_scripts_keep_the_no_directives_fast_path() {
-        let mut parsed = super::parse_for(b"GROUP(libx.so liby.so)", None, true)
-            .unwrap()
-            .unwrap();
+        let mut parsed = super::parse_for(b"GROUP(libx.so liby.so)", None, true).unwrap().unwrap();
         let mut scripts = vec![super::directives("libc.so", &mut parsed).unwrap()];
         assert!(super::CommandOrder::new(&mut scripts).is_none());
         assert!(!scripts[0].has_directives());
@@ -385,11 +335,7 @@ mod order_tests {
 /// Ordering-only fragments of an explicit script replayed as one input for its
 /// OUTPUT directives. Its real layout and options were already applied.
 pub fn applied_order(path: &str, script: &Script, position: usize) -> Vec<ImplicitScript> {
-    let Some(sections) = script
-        .sections
-        .as_ref()
-        .filter(|_| !script.input_command_ends.is_empty())
-    else {
+    let Some(sections) = script.sections.as_ref().filter(|_| !script.input_command_ends.is_empty()) else {
         return Vec::new();
     };
     if sections.commands().is_empty() {
@@ -414,11 +360,7 @@ pub fn ordered_directives(
     position: usize,
 ) -> Result<(Vec<ImplicitScript>, Option<CommandOrder>)> {
     let mut scripts = if applied {
-        if lld {
-            applied_order(path, script, position)
-        } else {
-            Vec::new()
-        }
+        if lld { applied_order(path, script, position) } else { Vec::new() }
     } else {
         vec![directives(path, script)?]
     };
@@ -430,15 +372,9 @@ pub fn ordered_directives(
 }
 
 /// OUTPUT is replayed after the INPUT entries that preceded it.
-pub fn push_output_directive(
-    scripts: &mut Vec<ImplicitScript>,
-    output: &mut Option<std::path::PathBuf>,
-) {
+pub fn push_output_directive(scripts: &mut Vec<ImplicitScript>, output: &mut Option<std::path::PathBuf>) {
     if let Some(output) = output.take() {
-        scripts.push(ImplicitScript {
-            output: Some(output),
-            ..Default::default()
-        });
+        scripts.push(ImplicitScript { output: Some(output), ..Default::default() });
     }
 }
 
@@ -472,15 +408,9 @@ pub fn push_format_events<I: Iterator<Item = bald_script_types::OutputFormatEven
     explicit: bool,
     scripts: &mut Vec<ImplicitScript>,
 ) {
-    while events
-        .peek()
-        .is_some_and(|event| event.before_input == before_input)
-    {
+    while events.peek().is_some_and(|event| event.before_input == before_input) {
         let event = events.next().unwrap();
-        scripts.push(ImplicitScript {
-            output_format: Some((explicit, event.format)),
-            ..Default::default()
-        });
+        scripts.push(ImplicitScript { output_format: Some((explicit, event.format)), ..Default::default() });
     }
 }
 
@@ -490,10 +420,7 @@ pub fn next_directive<I: Iterator<Item = bald_script_types::OutputFormatEvent>>(
     output: bool,
     output_after: usize,
 ) -> usize {
-    events
-        .peek()
-        .map_or(usize::MAX, |event| event.before_input)
-        .min(if output { output_after } else { usize::MAX })
+    events.peek().map_or(usize::MAX, |event| event.before_input).min(if output { output_after } else { usize::MAX })
 }
 
 #[cfg(test)]

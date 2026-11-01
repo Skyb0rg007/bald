@@ -36,10 +36,7 @@ fn fixture(count: usize, width: usize, shape: &str) -> (Vec<Object<'static>>, Ve
                     (prefix, name)
                 })
                 .collect();
-            Object {
-                features,
-                ..Object::default()
-            }
+            Object { features, ..Object::default() }
         })
         .collect();
     if shape == "reverse" {
@@ -48,9 +45,7 @@ fn fixture(count: usize, width: usize, shape: &str) -> (Vec<Object<'static>>, Ve
             o.features.reverse();
         }
     }
-    let active = (0..count)
-        .map(|i| shape != "inactive" && (shape != "partial" || i % 3 != 0))
-        .collect();
+    let active = (0..count).map(|i| shape != "inactive" && (shape != "partial" || i % 3 != 0)).collect();
     let mut opts = Options::default();
     match shape {
         "explicit" | "extra" | "denied" | "no-check" => {
@@ -98,21 +93,12 @@ fn main() {
     if let Some(path) = args.get(5) {
         std::fs::write(path, &check).unwrap();
     }
-    let fingerprint = check
-        .iter()
-        .fold(0u64, |h, &b| h.wrapping_mul(31).wrapping_add(u64::from(b)));
+    let fingerprint = check.iter().fold(0u64, |h, &b| h.wrapping_mul(31).wrapping_add(u64::from(b)));
     let mut ns = 0;
     for _ in 0..iterations {
         let start = Instant::now();
-        let _ = black_box(collect(
-            black_box(&opts),
-            black_box(&objects),
-            black_box(&active),
-        ));
+        let _ = black_box(collect(black_box(&opts), black_box(&objects), black_box(&active)));
         ns += start.elapsed().as_nanos();
     }
-    println!(
-        "{{\"ns\":{ns},\"bytes\":{},\"fingerprint\":{fingerprint}}}",
-        check.len()
-    );
+    println!("{{\"ns\":{ns},\"bytes\":{},\"fingerprint\":{fingerprint}}}", check.len());
 }

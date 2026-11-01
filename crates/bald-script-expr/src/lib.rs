@@ -34,9 +34,8 @@ pub enum Expr {
 }
 pub mod eval;
 pub fn eval(e: &Expr, env: &dyn Env) -> bald_error::Result<u64> {
-    eval::eval_absolute(e, env).map_err(|diagnostic| {
-        bald_error::categorize(bald_error::ErrorKind::MalformedInput, diagnostic)
-    })
+    eval::eval_absolute(e, env)
+        .map_err(|diagnostic| bald_error::categorize(bald_error::ErrorKind::MalformedInput, diagnostic))
 }
 #[expect(clippy::wildcard_enum_match_arm)]
 fn eval_segment(e: &Expr, env: &dyn Env) -> Result<u64, bald_error::Diagnostic> {
@@ -56,10 +55,7 @@ fn eval_segment(e: &Expr, env: &dyn Env) -> Result<u64, bald_error::Diagnostic> 
             base
         }
         Expr::DataSegmentRelroEnd(off, exp) => {
-            let (off, exp) = (
-                eval::eval_absolute(off, env)?,
-                eval::eval_absolute(exp, env)?,
-            );
+            let (off, exp) = (eval::eval_absolute(off, env)?, eval::eval_absolute(exp, env)?);
             if env.lld() {
                 // lld ignores both operands: `.` to the next maximum page,
                 // which its `.relro_padding` reaches first under -z relro.
@@ -71,10 +67,7 @@ fn eval_segment(e: &Expr, env: &dyn Env) -> Result<u64, bald_error::Diagnostic> 
             if !env.relro_enabled() {
                 return Ok(exp);
             }
-            if matches!(
-                env.relro_adjustment(),
-                Some(bald_script_relro_types::RelroAdjustment::Empty)
-            ) {
+            if matches!(env.relro_adjustment(), Some(bald_script_relro_types::RelroAdjustment::Empty)) {
                 env.note_relro_end(exp, exp, exp);
                 return Ok(exp);
             }
@@ -118,10 +111,7 @@ impl Expr {
             Expr::Chain(_, rest) => rest,
             _ => &[],
         };
-        a.into_iter()
-            .chain(b)
-            .chain(c)
-            .chain(rest.iter().map(|(_, e)| e))
+        a.into_iter().chain(b).chain(c).chain(rest.iter().map(|(_, e)| e))
     }
     /// Does this expression or any subexpression satisfy `pred`?
     pub fn any<'a>(&'a self, pred: &impl Fn(&'a Expr) -> bool) -> bool {
@@ -156,12 +146,9 @@ impl Expr {
     #[expect(clippy::wildcard_enum_match_arm)]
     pub fn is_place_relative(&self) -> bool {
         match self {
-            Expr::Dot
-            | Expr::Sym(_)
-            | Expr::Addr(_)
-            | Expr::LoadAddr(_)
-            | Expr::Defined(_)
-            | Expr::SizeOfHeaders => true,
+            Expr::Dot | Expr::Sym(_) | Expr::Addr(_) | Expr::LoadAddr(_) | Expr::Defined(_) | Expr::SizeOfHeaders => {
+                true
+            }
             // ABSOLUTE() is exactly the instruction to stop being relative.
             Expr::Absolute(_) => false,
             // `ALIGN(n)` with no value aligns the location counter.

@@ -22,9 +22,7 @@ use std::marker::PhantomData;
 /// assert_eq!(pi.count(), 10_000);
 /// ```
 pub fn empty<T: Send>() -> Empty<T> {
-    Empty {
-        marker: PhantomData,
-    }
+    Empty { marker: PhantomData }
 }
 
 /// Iterator adaptor for [the `empty()` function].
@@ -36,9 +34,7 @@ pub struct Empty<T> {
 
 impl<T> Clone for Empty<T> {
     fn clone(&self) -> Self {
-        Empty {
-            marker: PhantomData,
-        }
+        Empty { marker: PhantomData }
     }
 }
 

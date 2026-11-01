@@ -36,11 +36,7 @@ pub fn restream(
     let freed = Ranges::new(freed);
     let mut binds = Vec::with_capacity(old.len());
     for bind in old {
-        let at = image
-            .segments
-            .get(bind.seg.index())
-            .ok_or("a weak pointer names an unknown segment")?
-            .vmaddr
+        let at = image.segments.get(bind.seg.index()).ok_or("a weak pointer names an unknown segment")?.vmaddr
             + bind.seg_off;
         let imported = imported.contains(&(bind.seg, bind.seg_off));
         if !imported && old_atoms.contains(at) {
@@ -58,10 +54,7 @@ pub fn restream(
         });
     }
     for (at, fixup) in fixups {
-        let Fixup::Bind {
-            name, addend, auth, ..
-        } = fixup
-        else {
+        let Fixup::Bind { name, addend, auth, .. } = fixup else {
             continue;
         };
         if !weak_imports.contains(name) {
@@ -83,19 +76,12 @@ pub fn restream(
     }
     let binds_to_weak = !binds.is_empty();
     let definitions: Vec<_> = definitions.iter().map(Vec::as_slice).collect();
-    let bytes = bald_macho_dyld::encode_weak_bind(binds, &definitions)
-        .map_err(|error| error.to_string())?;
+    let bytes = bald_macho_dyld::encode_weak_bind(binds, &definitions).map_err(|error| error.to_string())?;
     Ok((bytes, binds_to_weak))
 }
 
-pub fn mark_header(
-    image: &OutputImage,
-    overlay: &mut Overlay<'_, '_>,
-    needed: bool,
-) -> Result<(), String> {
+pub fn mark_header(image: &OutputImage, overlay: &mut Overlay<'_, '_>, needed: bool) -> Result<(), String> {
     let mut flags = u32::from_le_bytes(image.head[24..28].try_into().unwrap());
     flags = (flags & !0x10000) | if needed { 0x10000 } else { 0 };
-    overlay
-        .write(24, &flags.to_le_bytes())
-        .ok_or_else(|| "the weak-binding header cannot be updated".into())
+    overlay.write(24, &flags.to_le_bytes()).ok_or_else(|| "the weak-binding header cannot be updated".into())
 }

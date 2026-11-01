@@ -53,11 +53,7 @@ pub fn compatible(left_flags: u64, left_type: u32, right_flags: u64, right_type:
 /// The common identical-type case needs only a masked flag comparison.
 #[inline(always)]
 pub fn same_class(a_flags: u64, a_type: u32, b_flags: u64, b_type: u32, lld: bool) -> bool {
-    if !lld
-        && (a_flags ^ b_flags)
-            & (bald_elf_types::SHF_ALLOC | bald_elf_types::SHF_EXCLUDE | 0x0100_0000)
-            != 0
-    {
+    if !lld && (a_flags ^ b_flags) & (bald_elf_types::SHF_ALLOC | bald_elf_types::SHF_EXCLUDE | 0x0100_0000) != 0 {
         return false;
     }
     a_type == b_type || same_payload_class(a_type, b_type, lld)
@@ -98,20 +94,14 @@ pub fn lld_inputless_header(
     let Some(command) = outputs[id].script_index() else {
         return;
     };
-    let Some(bald_script_sections::Command::Output(description)) = script.commands().get(command)
-    else {
+    let Some(bald_script_sections::Command::Output(description)) = script.commands().get(command) else {
         return;
     };
     if description.class_reference
         && let Some(header) = classes::header(script, description.name.as_bytes())
     {
         let output = &mut outputs[id];
-        output.flags = header.flags
-            & if description.readonly {
-                !SHF_WRITE
-            } else {
-                u64::MAX
-            };
+        output.flags = header.flags & if description.readonly { !SHF_WRITE } else { u64::MAX };
         if description.nonalloc {
             output.flags &= !SHF_ALLOC;
         }
@@ -123,28 +113,16 @@ pub fn lld_inputless_header(
         }
         return;
     }
-    let mask = SHF_ALLOC
-        | SHF_WRITE
-        | if description.class_reference {
-            SHF_EXECINSTR
-        } else {
-            0
-        };
+    let mask = SHF_ALLOC | SHF_WRITE | if description.class_reference { SHF_EXECINSTR } else { 0 };
     let flags = outputs
         .iter()
         .filter(|section| {
-            section.script_index().is_some_and(|index| index < command)
-                && (section.inputs.any() || section.size != 0)
+            section.script_index().is_some_and(|index| index < command) && (section.inputs.any() || section.size != 0)
         })
         .max_by_key(|section| section.script_index())
         .map_or(SHF_ALLOC, |section| section.flags & mask);
     let output = &mut outputs[id];
-    output.flags = flags
-        & if description.readonly {
-            !SHF_WRITE
-        } else {
-            u64::MAX
-        };
+    output.flags = flags & if description.readonly { !SHF_WRITE } else { u64::MAX };
     if description.nonalloc {
         output.flags &= !SHF_ALLOC;
     }

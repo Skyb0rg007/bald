@@ -8,8 +8,7 @@ use bald_input_name::NameHashKeys;
 use bald_input_storage::LinkStorage;
 use bald_input_types::GlobalId;
 use bald_resolve_types::{
-    Definition, Global, RANK_STRONG, RANK_UNDEF, Shard, intern_extra, lookup_gidx,
-    merge_visibility, start_stop_target,
+    Definition, Global, RANK_STRONG, RANK_UNDEF, Shard, intern_extra, lookup_gidx, merge_visibility, start_stop_target,
 };
 
 /// A definition borrowed from a `--just-symbols` ELF symbol table.
@@ -67,18 +66,8 @@ pub fn default_bounds<'link>(
 ) -> DefaultBounds {
     let mut names = vec![b"_edata".as_slice(), b"__bss_start", b"_end"];
     match machine {
-        183 => names.extend([
-            b"__bss_start__".as_slice(),
-            b"__bss_end__",
-            b"_bss_end__",
-            b"__end__",
-        ]),
-        243 => names.extend([
-            b"__DATA_BEGIN__".as_slice(),
-            b"__SDATA_BEGIN__",
-            b"__BSS_END__",
-            b"__global_pointer$",
-        ]),
+        183 => names.extend([b"__bss_start__".as_slice(), b"__bss_end__", b"_bss_end__", b"__end__"]),
+        243 => names.extend([b"__DATA_BEGIN__".as_slice(), b"__SDATA_BEGIN__", b"__BSS_END__", b"__global_pointer$"]),
         _ => {}
     }
     DefaultBounds(
@@ -117,11 +106,8 @@ fn alias_order(aliases: &[(String, String)]) -> (Vec<usize>, Vec<bool>) {
     }
     // Repeated assignments use the script evaluator before resolution, so
     // each alias has exactly one assignment on this direct route.
-    let by_name: FxHashMap<_, _> = aliases
-        .iter()
-        .enumerate()
-        .map(|(index, (name, _))| (name.as_str(), index))
-        .collect();
+    let by_name: FxHashMap<_, _> =
+        aliases.iter().enumerate().map(|(index, (name, _))| (name.as_str(), index)).collect();
     let mut first_use = FxHashMap::default();
     for (index, (_, target)) in aliases.iter().enumerate() {
         first_use.entry(target.as_str()).or_insert(index);
@@ -141,10 +127,8 @@ fn alias_order(aliases: &[(String, String)]) -> (Vec<usize>, Vec<bool>) {
                     cycle.sort_unstable();
                     // GNU can seed a cycle with zero only before a forward user
                     // outside that cycle has required its still-undefined value.
-                    let zeroable = cycle.len() > 1
-                        && cycle
-                            .iter()
-                            .all(|&item| first_use[aliases[item].0.as_str()] >= cycle[0]);
+                    let zeroable =
+                        cycle.len() > 1 && cycle.iter().all(|&item| first_use[aliases[item].0.as_str()] >= cycle[0]);
                     for &item in cycle.iter() {
                         gnu_zeroable[item] = zeroable;
                         state[item] = 2;
@@ -174,12 +158,7 @@ fn alias_order(aliases: &[(String, String)]) -> (Vec<usize>, Vec<bool>) {
 pub fn resolve_defsym_aliases<'link>(
     storage: &'link LinkStorage,
     name_hash_keys: &NameHashKeys,
-    DefsymAliases {
-        aliases,
-        relocatable,
-        allocate_common,
-        inherit_visibility,
-    }: DefsymAliases<'_>,
+    DefsymAliases { aliases, relocatable, allocate_common, inherit_visibility }: DefsymAliases<'_>,
     shards: &mut [Shard],
     globals: &mut Vec<Global<'link>>,
     start_stop_defined: &mut Vec<GlobalId>,
@@ -210,21 +189,14 @@ pub fn resolve_defsym_aliases<'link>(
                     continue;
                 };
                 if rank == RANK_UNDEF
-                    && (matches!(
-                        definition,
-                        Definition::WeakUndef | Definition::DeferredUndef
-                    ) || matches!(definition, Definition::Dynamic { source, .. }
+                    && (matches!(definition, Definition::WeakUndef | Definition::DeferredUndef)
+                        || matches!(definition, Definition::Dynamic { source, .. }
                     if source == bald_resolve_types::DynamicSource::UNRESOLVED))
                 {
                     if aliases.iter().any(|(assigned, _)| assigned == target)
                         && (!inherit_visibility || gnu_zeroable[index])
                     {
-                        definition = Definition::Absolute {
-                            value: 0,
-                            size: 0,
-                            sym_type: 0,
-                            version_name: false,
-                        };
+                        definition = Definition::Absolute { value: 0, size: 0, sym_type: 0, version_name: false };
                         value = bald_input_types::SymbolValue::resolved(0);
                         rank = RANK_STRONG;
                     } else {
@@ -244,8 +216,7 @@ pub fn resolve_defsym_aliases<'link>(
                 // worth that address then, as an alias of a symbol the
                 // linker makes is, rather than a second COMMON. Under `-r`
                 // that slot exists only with `-d`.
-                let common = (!relocatable || allocate_common)
-                    && matches!(definition, Definition::Common { .. });
+                let common = (!relocatable || allocate_common) && matches!(definition, Definition::Common { .. });
                 let name = arena.aligned_copy(alias.as_bytes());
                 let index = intern_extra(shards, globals, name_hash_keys, name);
                 alias_ids.push(index);
@@ -253,15 +224,8 @@ pub fn resolve_defsym_aliases<'link>(
                     linker_aliases.push((name, arena.aligned_copy(target.as_bytes())));
                 }
                 let global = &mut globals[index.index()];
-                global.def = if common || imported {
-                    Definition::LinkerDefined
-                } else {
-                    definition
-                };
-                if let Definition::Absolute {
-                    size, version_name, ..
-                } = &mut global.def
-                {
+                global.def = if common || imported { Definition::LinkerDefined } else { definition };
+                if let Definition::Absolute { size, version_name, .. } = &mut global.def {
                     // An alias inherits type and address, not the source's
                     // extent. Keep dynsym and symtab consistent.
                     *size = 0;
@@ -272,18 +236,14 @@ pub fn resolve_defsym_aliases<'link>(
                 if inherit_visibility {
                     global.visibility = merge_visibility(global.visibility(), visibility);
                 }
-                if matches!(definition, Definition::LinkerDefined)
-                    && start_stop_target(name).is_some()
-                {
+                if matches!(definition, Definition::LinkerDefined) && start_stop_target(name).is_some() {
                     start_stop_defined.push(index);
                 }
             }
             if unresolved.len() == previous_len {
                 for index in unresolved {
                     let (alias, target) = &aliases[index];
-                    errors.push(format!(
-                        "--defsym {alias}={target}: target symbol `{target}` is undefined or cyclic"
-                    ));
+                    errors.push(format!("--defsym {alias}={target}: target symbol `{target}` is undefined or cyclic"));
                 }
                 break;
             }
@@ -323,12 +283,7 @@ pub fn bind_just_symbol(
             )
         });
     }
-    global.def = Definition::Absolute {
-        value,
-        size: borrowed.size,
-        sym_type: borrowed.sym_type,
-        version_name: false,
-    };
+    global.def = Definition::Absolute { value, size: borrowed.size, sym_type: borrowed.sym_type, version_name: false };
     global.value = bald_input_types::SymbolValue::resolved(value);
     global.rank = RANK_STRONG;
     if borrowed.visibility != 0 {
@@ -362,10 +317,7 @@ pub fn version_nodes<'link>(
     shards: &mut [Shard],
     globals: &mut Vec<Global<'link>>,
     nodes: &[bald_version_script::VersionNode],
-    (files, duplicate_warnings): (
-        &[bald_input_types::FileRef<'link>],
-        Option<&bald_args_diagnostics::Diagnostics>,
-    ),
+    (files, duplicate_warnings): (&[bald_input_types::FileRef<'link>], Option<&bald_args_diagnostics::Diagnostics>),
     errors: &mut Vec<String>,
 ) {
     for node in nodes {
@@ -401,13 +353,10 @@ pub fn check_undefined_alias_target(
         return Ok(());
     }
     let weak_input = files.iter().enumerate().any(|(file, object)| {
-        resolution.file_globals[file]
-            .iter()
-            .enumerate()
-            .any(|(local, &index)| {
-                let symbol = &object.symbols[object.first_global + local];
-                index == id && symbol.is_undef() && symbol.st_info >> 4 == bald_elf_types::STB_WEAK
-            })
+        resolution.file_globals[file].iter().enumerate().any(|(local, &index)| {
+            let symbol = &object.symbols[object.first_global + local];
+            index == id && symbol.is_undef() && symbol.st_info >> 4 == bald_elf_types::STB_WEAK
+        })
     });
     if !lld || !weak_input {
         return Err(bald_error::implementation::message(format!(

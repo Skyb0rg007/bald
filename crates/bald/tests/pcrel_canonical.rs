@@ -13,10 +13,7 @@ struct Fixture {
 
 impl Fixture {
     fn new(target: &'static str) -> Option<Self> {
-        let fixture = Self {
-            dir: tempfile::tempdir().unwrap(),
-            target,
-        };
+        let fixture = Self { dir: tempfile::tempdir().unwrap(), target };
         let probe = fixture.compile("probe", ".text\n.long 0\n");
         if probe.is_ok_and(|out| out.status.success()) {
             Some(fixture)
@@ -60,11 +57,7 @@ impl Fixture {
             command.args([self.clang_target(), "-c".into()]);
             command
         };
-        compiler
-            .arg(file)
-            .arg("-o")
-            .arg(self.path(&format!("{name}.o")))
-            .output()
+        compiler.arg(file).arg("-o").arg(self.path(&format!("{name}.o"))).output()
     }
 
     fn clang_target(&self) -> String {
@@ -93,13 +86,8 @@ impl Fixture {
         if self.target == "sh4eb" {
             linker.arg("-EB");
         }
-        let out = linker
-            .args(["-shared", "-soname", "libprovider.so"])
-            .arg(object)
-            .arg("-o")
-            .arg(&library)
-            .output()
-            .unwrap();
+        let out =
+            linker.args(["-shared", "-soname", "libprovider.so"]).arg(object).arg("-o").arg(&library).output().unwrap();
         assert!(out.status.success(), "{out:?}");
         library
     }
@@ -127,37 +115,16 @@ impl Fixture {
     }
 }
 
-const TARGETS: &[&str] = &[
-    "i386",
-    "armv7",
-    "loongarch32",
-    "loongarch64",
-    "s390x",
-    "powerpc",
-    "sparc64",
-    "m68k",
-    "sh4",
-    "sh4eb",
-];
+const TARGETS: &[&str] =
+    &["i386", "armv7", "loongarch32", "loongarch64", "s390x", "powerpc", "sparc64", "m68k", "sh4", "sh4eb"];
 
 fn provider(target: &str, protected: bool) -> String {
-    let kind = if target == "armv7" {
-        "%function"
-    } else {
-        "@function"
-    };
-    format!(
-        ".text\n.globl func\n.type func,{kind}\n{}func:.long 0\n",
-        if protected { ".protected func\n" } else { "" }
-    )
+    let kind = if target == "armv7" { "%function" } else { "@function" };
+    format!(".text\n.globl func\n.type func,{kind}\n{}func:.long 0\n", if protected { ".protected func\n" } else { "" })
 }
 
 fn field(target: &str) -> &'static str {
-    if target.starts_with("loongarch") {
-        ".reloc .,R_LARCH_32_PCREL,func\n.long 0\n"
-    } else {
-        ".long func-.\n"
-    }
+    if target.starts_with("loongarch") { ".reloc .,R_LARCH_32_PCREL,func\n.long 0\n" } else { ".long func-.\n" }
 }
 
 #[test]
@@ -167,10 +134,7 @@ fn imported_relative_words_publish_a_canonical_address() {
             continue;
         };
         let library = t.library(&t.object("provider", &provider(target, false)));
-        let object = t.object(
-            "client",
-            &format!(".text\n.globl _start\n_start:\n{}", field(target)),
-        );
+        let object = t.object("client", &format!(".text\n.globl _start\n_start:\n{}", field(target)));
         for mode in ["--no-pie", "-pie"] {
             let out = t.link("exe", &object, &library, &[mode, "--no-dynamic-linker"]);
             if target == "i386" && mode == "-pie" {
@@ -216,10 +180,7 @@ fn protected_relative_addresses_keep_target_policy() {
             continue;
         };
         let library = t.library(&t.object("provider", &provider(target, true)));
-        let object = t.object(
-            "client",
-            &format!(".text\n.globl _start\n_start:\n{}", field(target)),
-        );
+        let object = t.object("client", &format!(".text\n.globl _start\n_start:\n{}", field(target)));
         for mode in ["--no-pie", "-pie"] {
             // GNU mode lets an i386 PIE's text relocation through by default.
             let flags: &[&str] = if target == "i386" && mode == "-pie" {
@@ -237,9 +198,7 @@ fn protected_relative_addresses_keep_target_policy() {
             if matches!(target, "m68k" | "sh4" | "sh4eb") {
                 // These targets follow GNU ld's existing warning policy.
                 assert!(out.status.success(), "{target} {mode}: {out:?}");
-                assert!(
-                    String::from_utf8_lossy(&out.stderr).contains("may break pointer equality")
-                );
+                assert!(String::from_utf8_lossy(&out.stderr).contains("may break pointer equality"));
                 continue;
             }
             assert!(!out.status.success(), "{target} {mode}: {out:?}");
@@ -257,14 +216,8 @@ fn protected_relative_addresses_keep_target_policy() {
 #[test]
 fn conditional_branches_keep_ordinary_plt_entries() {
     for (target, relocations) in [
-        (
-            "powerpc",
-            &["R_PPC_REL14", "R_PPC_REL14_BRTAKEN", "R_PPC_REL14_BRNTAKEN"][..],
-        ),
-        (
-            "sparc64",
-            &["R_SPARC_WDISP16", "R_SPARC_WDISP19", "R_SPARC_WDISP22"][..],
-        ),
+        ("powerpc", &["R_PPC_REL14", "R_PPC_REL14_BRTAKEN", "R_PPC_REL14_BRNTAKEN"][..]),
+        ("sparc64", &["R_SPARC_WDISP16", "R_SPARC_WDISP19", "R_SPARC_WDISP22"][..]),
     ] {
         let Some(t) = Fixture::new(target) else {
             continue;
@@ -272,38 +225,22 @@ fn conditional_branches_keep_ordinary_plt_entries() {
         for protected in [false, true] {
             let library = t.library(&t.object("provider", &provider(target, protected)));
             for relocation in relocations {
-                let instruction = if target == "powerpc" {
-                    "0x41820000"
-                } else {
-                    "0"
-                };
-                let object = t.object("client", &format!(
-                    ".text\n.globl _start\n_start:\n.reloc .,{relocation},func\n.long {instruction}\n"));
+                let instruction = if target == "powerpc" { "0x41820000" } else { "0" };
+                let object = t.object(
+                    "client",
+                    &format!(".text\n.globl _start\n_start:\n.reloc .,{relocation},func\n.long {instruction}\n"),
+                );
                 for mode in ["--no-pie", "-pie"] {
                     let out = t.link("exe", &object, &library, &[mode, "--no-dynamic-linker"]);
-                    assert!(
-                        out.status.success(),
-                        "{target} {relocation} {mode}: {out:?}"
-                    );
-                    assert_eq!(
-                        t.published_address("exe"),
-                        0,
-                        "{target} {relocation} {mode}"
-                    );
+                    assert!(out.status.success(), "{target} {relocation} {mode}: {out:?}");
+                    assert_eq!(t.published_address("exe"), 0, "{target} {relocation} {mode}");
                 }
             }
         }
     }
 }
 
-fn runtime(
-    target: &'static str,
-    client: &str,
-    qemu: &str,
-    loader: &str,
-    default_root: &str,
-    root_var: &str,
-) {
+fn runtime(target: &'static str, client: &str, qemu: &str, loader: &str, default_root: &str, root_var: &str) {
     let Some(t) = Fixture::new(target) else {
         return;
     };
@@ -312,11 +249,7 @@ fn runtime(
         t.library(&t.object("provider", include_str!("pcrel_canonical/provider-sh4.s")))
     } else {
         let source = t.path("provider.c");
-        std::fs::write(
-            &source,
-            "int func(void) { return 42; }\nvoid *address(void) { return func; }\n",
-        )
-        .unwrap();
+        std::fs::write(&source, "int func(void) { return 42; }\nvoid *address(void) { return func; }\n").unwrap();
         let out = Command::new("clang")
             .args([t.clang_target(), "-fPIC".into(), "-c".into()])
             .arg(source)
@@ -327,8 +260,7 @@ fn runtime(
         assert!(out.status.success(), "{out:?}");
         t.library(&t.path("provider.o"))
     };
-    let root =
-        std::env::var_os(root_var).map_or_else(|| PathBuf::from(default_root), PathBuf::from);
+    let root = std::env::var_os(root_var).map_or_else(|| PathBuf::from(default_root), PathBuf::from);
     for mode in ["--no-pie", "-pie"] {
         if target == "i386" && mode == "-pie" {
             continue; // Its PIC PLT requires the caller's EBX; canonical addresses are refused.
@@ -337,12 +269,7 @@ fn runtime(
             "exe",
             &object,
             &library,
-            &[
-                mode,
-                &format!("--dynamic-linker={loader}"),
-                "-rpath",
-                t.dir.path().to_str().unwrap(),
-            ],
+            &[mode, &format!("--dynamic-linker={loader}"), "-rpath", t.dir.path().to_str().unwrap()],
         );
         assert!(out.status.success(), "{target} {mode}: {out:?}");
         assert_ne!(t.published_address("exe"), 0);
@@ -356,17 +283,8 @@ fn runtime(
             if eager {
                 command.args(["-E", "LD_BIND_NOW=1"]);
             }
-            let out = command
-                .arg("-L")
-                .arg(&root)
-                .arg(t.path("exe"))
-                .output()
-                .unwrap();
-            assert_eq!(
-                out.status.code(),
-                Some(42),
-                "{target} {mode} eager={eager}: {out:?}"
-            );
+            let out = command.arg("-L").arg(&root).arg(t.path("exe")).output().unwrap();
+            assert_eq!(out.status.code(), Some(42), "{target} {mode} eager={eager}: {out:?}");
         }
     }
 }

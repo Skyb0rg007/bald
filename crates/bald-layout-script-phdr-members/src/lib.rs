@@ -7,11 +7,7 @@ use bald_script_sections::{Command, Sections};
 /// The output sections each `PHDRS` declaration holds, by index, in
 /// section order: those assigned to it (`:name`, or the previous section's
 /// assignment), less the empty ones, which ld strips.
-pub fn phdr_members(
-    sc: &Sections,
-    outsecs: &[OutputSection],
-    order: &[OutputSectionId],
-) -> Result<Vec<Vec<usize>>> {
+pub fn phdr_members(sc: &Sections, outsecs: &[OutputSection], order: &[OutputSectionId]) -> Result<Vec<Vec<usize>>> {
     phdr_members_with_anchors(sc, outsecs, order, &[])
 }
 
@@ -83,9 +79,7 @@ fn collect(
                 }
             }
             if !found && name != "NONE" {
-                return Err(bald_error::implementation::message(format!(
-                    "linker script: no PHDRS segment `{name}`"
-                )));
+                return Err(bald_error::implementation::message(format!("linker script: no PHDRS segment `{name}`")));
             }
         }
         Ok(Some(assigned))
@@ -96,9 +90,7 @@ fn collect(
         .enumerate()
         .find_map(|(index, command)| match command {
             Command::Output(os) if !sc.dropped(index) && !os.phdrs.is_empty() => Some(assigned(os)),
-            Command::Assign(_) | Command::Output(_) | Command::Discard(_) | Command::Assert(..) => {
-                None
-            }
+            Command::Assign(_) | Command::Output(_) | Command::Discard(_) | Command::Assert(..) => None,
         })
         .transpose()?
         .flatten()
@@ -154,9 +146,7 @@ fn collect(
             }
             None => {
                 if !sc.lld
-                    && let Some(anchor) = anchors
-                        .get(si)
-                        .and_then(|&anchor| usize::try_from(anchor).ok())
+                    && let Some(anchor) = anchors.get(si).and_then(|&anchor| usize::try_from(anchor).ok())
                 {
                     for command in read..=anchor.min(sc.commands().len().saturating_sub(1)) {
                         if let Some(Command::Output(output)) = sc.commands().get(command)
@@ -189,10 +179,7 @@ fn collect(
             // exports this exceeds the kernel's pathname limit and an otherwise
             // runnable image fails execve. Explicit :interp assignments remain
             // the script's responsibility.
-            if sc.phdrs()[d].p_type == PT_INTERP
-                && own.is_none()
-                && output.name.as_ref() != b".interp"
-            {
+            if sc.phdrs()[d].p_type == PT_INTERP && own.is_none() && output.name.as_ref() != b".interp" {
                 continue;
             }
             members[d].push(si);
@@ -205,20 +192,13 @@ fn collect(
 /// GNU groups orphan notes with the adjacent NOTE outputs. An orphan starts
 /// a new inheritance boundary, so inherited PROGBITS after that group are not
 /// part of its NOTE, while explicit user memberships retain their meaning.
-fn note_orphans(
-    sc: &Sections,
-    outputs: &[OutputSection],
-    order: &[OutputSectionId],
-    members: &mut [Vec<usize>],
-) {
+fn note_orphans(sc: &Sections, outputs: &[OutputSection], order: &[OutputSectionId], members: &mut [Vec<usize>]) {
     use bald_elf_types::{PT_NOTE, SHT_NOTE};
     if sc.lld
         || !sc.phdrs().iter().any(|decl| decl.p_type == PT_NOTE)
-        || !order.iter().any(|&id| {
-            outputs[id].sh_type == SHT_NOTE
-                && outputs[id].script_index().is_none()
-                && outputs[id].size != 0
-        })
+        || !order
+            .iter()
+            .any(|&id| outputs[id].sh_type == SHT_NOTE && outputs[id].script_index().is_none() && outputs[id].size != 0)
     {
         return;
     }
@@ -227,11 +207,7 @@ fn note_orphans(
         .map(|id| id.index())
         .filter(|&id| outputs[id].flags & SHF_ALLOC != 0 && outputs[id].size != 0)
         .collect();
-    for (index, _declaration) in sc
-        .phdrs()
-        .iter()
-        .enumerate()
-        .filter(|(_, declaration)| declaration.p_type == PT_NOTE)
+    for (index, _declaration) in sc.phdrs().iter().enumerate().filter(|(_, declaration)| declaration.p_type == PT_NOTE)
     {
         let mut at = 0;
         while at < allocated.len() {
@@ -253,13 +229,11 @@ fn note_orphans(
             let end = tail
                 .iter()
                 .position(|&id| {
-                    bald_layout_script_types::output_description(sc, &outputs[id])
-                        .is_some_and(|o| !o.phdrs.is_empty())
+                    bald_layout_script_types::output_description(sc, &outputs[id]).is_some_and(|o| !o.phdrs.is_empty())
                 })
                 .unwrap_or(tail.len());
             let following = &tail[..end];
-            members[index]
-                .retain(|&id| outputs[id].sh_type == SHT_NOTE || !following.contains(&id));
+            members[index].retain(|&id| outputs[id].sh_type == SHT_NOTE || !following.contains(&id));
             for &id in group {
                 if !members[index].contains(&id) {
                     members[index].push(id);
@@ -277,12 +251,7 @@ pub fn apply_note_types(
     order: &[OutputSectionId],
     anchors: &[i64],
 ) -> Result<()> {
-    if sc.lld
-        || !sc
-            .phdrs()
-            .iter()
-            .any(|decl| decl.p_type == bald_elf_types::PT_NOTE)
-    {
+    if sc.lld || !sc.phdrs().iter().any(|decl| decl.p_type == bald_elf_types::PT_NOTE) {
         return Ok(());
     }
     let members = phdr_members_with_anchors(sc, outputs, order, anchors)?;

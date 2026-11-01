@@ -85,12 +85,7 @@ pub fn finish(input: Finish<'_, '_>) -> Result<Linked> {
         synthetic_wrapper_ids,
     } = input;
     if !opts.relocatable && !opts.trace_symbols.is_empty() {
-        for name in [
-            Some("__wasm_call_ctors"),
-            (!opts.pic()).then(|| opts.stack_pointer_name()),
-        ]
-        .into_iter()
-        .flatten()
+        for name in [Some("__wasm_call_ctors"), (!opts.pic()).then(|| opts.stack_pointer_name())].into_iter().flatten()
         {
             if opts.trace_symbols.contains(name) {
                 opts.trace_line(format!("<internal>: definition of {name}"));
@@ -111,9 +106,8 @@ pub fn finish(input: Finish<'_, '_>) -> Result<Linked> {
                     && let Some(&index) = values.get(r)
                     && (index as usize) < imports.len()
                 {
-                    names[index as usize].get_or_insert(Cow::Borrowed(
-                        bald_wasm_wrap::wrap::output_name(opts, sym.name),
-                    ));
+                    names[index as usize]
+                        .get_or_insert(Cow::Borrowed(bald_wasm_wrap::wrap::output_name(opts, sym.name)));
                 }
             }
             for (name, (import, _)) in names.iter_mut().zip(&imports) {
@@ -122,10 +116,7 @@ pub fn finish(input: Finish<'_, '_>) -> Result<Linked> {
             let literal_functions = if let Some(pool) = archive_pool.as_deref().filter(|pool| {
                 functions.len() >= 4096
                     && pool.current_num_threads() > 1
-                    && functions
-                        .first()
-                        .zip(functions.last())
-                        .is_some_and(|(a, b)| a.0 != b.0)
+                    && functions.first().zip(functions.last()).is_some_and(|(a, b)| a.0 != b.0)
             }) {
                 crate::function_names::collect(
                     &mut names,
@@ -137,13 +128,7 @@ pub fn finish(input: Finish<'_, '_>) -> Result<Linked> {
                     pool,
                 )
             } else {
-                crate::function_names::collect_serial(
-                    &mut names,
-                    objects,
-                    &function_ids,
-                    &functions,
-                    opts.demangle,
-                )
+                crate::function_names::collect_serial(&mut names, objects, &function_ids, &functions, opts.demangle)
             };
             literal.extend(literal_functions.into_iter().map(|index| (1, index)));
             // --wrap gives the original definition the wrapper's symbol name
@@ -154,10 +139,7 @@ pub fn finish(input: Finish<'_, '_>) -> Result<Linked> {
                     for s in &object.symbols {
                         if s.kind == 0
                             && !s.undefined()
-                            && let Some(name) = s
-                                .name
-                                .strip_prefix("__real_")
-                                .filter(|name| opts.wrap.contains(*name))
+                            && let Some(name) = s.name.strip_prefix("__real_").filter(|name| opts.wrap.contains(*name))
                             && let Some(index) = (s.index as usize)
                                 .checked_sub(object.imports.len())
                                 .and_then(|ci| function_ids[oi].get(ci).copied().flatten())
@@ -205,8 +187,7 @@ pub fn finish(input: Finish<'_, '_>) -> Result<Linked> {
                 names[ctors_id as usize] = Some("__wasm_call_ctors".into());
             }
             for (&r, &index) in &wrapper_ids {
-                names[index as usize] =
-                    Some(format!("{}.command_export", objects[r.0].symbols[r.1].name).into());
+                names[index as usize] = Some(format!("{}.command_export", objects[r.0].symbols[r.1].name).into());
             }
             for (name, &index) in &synthetic_wrapper_ids {
                 names[index as usize] = Some(format!("{name}.command_export").into());
@@ -259,10 +240,7 @@ pub fn finish(input: Finish<'_, '_>) -> Result<Linked> {
                 if combined {
                     data_names[passive_data.len()] = Some(".data".into());
                 }
-                for segment in output_segments
-                    .iter()
-                    .filter(|s| templates && s.runtime.tls)
-                {
+                for segment in output_segments.iter().filter(|s| templates && s.runtime.tls) {
                     if let Some(index) = segment.runtime.index {
                         data_names[index as usize] = Some(segment.name.as_str().into());
                     }
@@ -320,33 +298,18 @@ pub fn finish(input: Finish<'_, '_>) -> Result<Linked> {
                     crate::reports::Location::Function(value as u32)
                 } else if s.kind == 1 {
                     let segment = segment_index.containing(value).map(|i| &output_segments[i]);
-                    let template =
-                        segment.is_some_and(|o| opts.cooperative_threading && o.runtime.tls);
+                    let template = segment.is_some_and(|o| opts.cooperative_threading && o.runtime.tls);
                     let (index, offset) = if opts.pic() && !opts.shared_memory && !template {
-                        (
-                            segment
-                                .filter(|s| s.runtime.index.is_some())
-                                .map(|_| passive_data.len() as u32),
-                            value,
-                        )
+                        (segment.filter(|s| s.runtime.index.is_some()).map(|_| passive_data.len() as u32), value)
                     } else {
-                        (
-                            segment.and_then(|o| o.runtime.index),
-                            segment.map_or(0, |o| value - o.runtime.address),
-                        )
+                        (segment.and_then(|o| o.runtime.index), segment.map_or(0, |o| value - o.runtime.address))
                     };
-                    crate::reports::Location::Data {
-                        segment: index,
-                        offset,
-                        address: value,
-                    }
+                    crate::reports::Location::Data { segment: index, offset, address: value }
                 } else {
                     crate::reports::Location::Index(value)
                 };
                 let mut row = crate::reports::MapSymbol::new(&objects[r.0], r.1, location, || {
-                    segment_index
-                        .containing(value)
-                        .map_or(".bss", |i| output_segments[i].name.as_str())
+                    segment_index.containing(value).map_or(".bss", |i| output_segments[i].name.as_str())
                 });
                 if s.kind == 1 && s.flags & 0x100 != 0 {
                     row.tls_offset = Some(value.wrapping_sub(tls_base));
@@ -360,25 +323,14 @@ pub fn finish(input: Finish<'_, '_>) -> Result<Linked> {
             })
             .collect();
         let mut internal = |name: String, index| {
-            rows.push(crate::reports::MapSymbol::internal(
-                name,
-                crate::reports::Location::Function(index),
-            ))
+            rows.push(crate::reports::MapSymbol::internal(name, crate::reports::Location::Function(index)))
         };
         for (emit, name, index) in [
             (emit_ctors, "__wasm_call_ctors", ctors_id),
             (emit_memory_init, "__wasm_init_memory", init_memory_id),
             (emit_data_relocs, "__wasm_apply_data_relocs", data_relocs_id),
-            (
-                emit_global_relocs,
-                "__wasm_apply_global_relocs",
-                global_relocs_id,
-            ),
-            (
-                emit_global_relocs && emit_memory_init,
-                "__wasm_start",
-                global_relocs_id + 1,
-            ),
+            (emit_global_relocs, "__wasm_apply_global_relocs", global_relocs_id),
+            (emit_global_relocs && emit_memory_init, "__wasm_start", global_relocs_id + 1),
         ] {
             if emit {
                 internal(name.into(), index);
@@ -389,19 +341,14 @@ pub fn finish(input: Finish<'_, '_>) -> Result<Linked> {
         }
         for (i, stub) in weak_functions.iter().enumerate() {
             let name = if stub.weak {
-                objects[stub.symbol.0].symbols[stub.symbol.1]
-                    .name
-                    .to_owned()
+                objects[stub.symbol.0].symbols[stub.symbol.1].name.to_owned()
             } else {
                 "undefined_stub".into()
             };
             internal(name, weak_start + i as u32);
         }
         for (&r, &index) in &wrapper_ids {
-            internal(
-                format!("{}.command_export", objects[r.0].symbols[r.1].name),
-                index,
-            );
+            internal(format!("{}.command_export", objects[r.0].symbols[r.1].name), index);
         }
         for (name, &index) in &synthetic_wrapper_ids {
             internal(format!("{name}.command_export"), index);
@@ -414,9 +361,5 @@ pub fn finish(input: Finish<'_, '_>) -> Result<Linked> {
         }
         crate::reports::map(opts, &output, imports.len() as u32, rows)?;
     }
-    Ok(Linked {
-        bytes: output,
-        staged,
-        placed: None,
-    })
+    Ok(Linked { bytes: output, staged, placed: None })
 }

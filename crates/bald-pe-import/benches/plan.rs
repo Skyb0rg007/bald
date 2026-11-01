@@ -17,11 +17,7 @@ fn main() {
             };
             Needed {
                 dll: format!("library_{dll:08x}.dll").into(),
-                symbol: format!(
-                    "__imp_symbol_{:08x}",
-                    if shape == "ties" { i % 31 } else { i }
-                )
-                .into(),
+                symbol: format!("__imp_symbol_{:08x}", if shape == "ties" { i % 31 } else { i }).into(),
                 name: if i % 7 == 0 {
                     String::new().into()
                 } else if shape == "long" {
@@ -36,15 +32,7 @@ fn main() {
         .collect();
     let fingerprint = if mode.starts_with("delay") {
         let p = delay::plan(&needed, mode == "delayarm64", mode == "delayi386").unwrap();
-        let out = delay::write(
-            &p,
-            (0x1000, 0x1000000),
-            0x2000000,
-            0x3000000,
-            0x10000000,
-            0x4000000,
-        )
-        .unwrap();
+        let out = delay::write(&p, (0x1000, 0x1000000), 0x2000000, 0x3000000, 0x10000000, 0x4000000).unwrap();
         let mut h = p.size ^ p.text_size ^ p.writable_size;
         for bytes in [&out.data, &out.writable, &out.text, &out.pdata, &out.xdata] {
             for &b in bytes {
@@ -58,9 +46,7 @@ fn main() {
         } else {
             plan(&needed, if mode == "normal32" { 4 } else { 8 }).unwrap()
         };
-        write(&p, 0x1000).unwrap().iter().fold(0u64, |h, &b| {
-            h.wrapping_mul(0x100000001b3).wrapping_add(u64::from(b))
-        })
+        write(&p, 0x1000).unwrap().iter().fold(0u64, |h, &b| h.wrapping_mul(0x100000001b3).wrapping_add(u64::from(b)))
     };
     let start = Instant::now();
     for _ in 0..iterations {
@@ -73,8 +59,5 @@ fn main() {
             black_box(plan(input, if mode == "normal32" { 4 } else { 8 }).unwrap());
         }
     }
-    println!(
-        "{{\"ns\":{},\"imports\":{count},\"fingerprint\":{fingerprint}}}",
-        start.elapsed().as_nanos()
-    );
+    println!("{{\"ns\":{},\"imports\":{count},\"fingerprint\":{fingerprint}}}", start.elapsed().as_nanos());
 }

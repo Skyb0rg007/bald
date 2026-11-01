@@ -24,9 +24,7 @@ pub fn roots<'link, T: ExtractionInput<'link>>(
     }
     let batch = (wrap.len() >= 4).then(|| bindings(files, wrap));
     for name in wrap {
-        let forced = undefined
-            .iter()
-            .any(|root| root.as_bytes() == name.as_bytes());
+        let forced = undefined.iter().any(|root| root.as_bytes() == name.as_bytes());
         let lazy = lazy(name.as_bytes());
         let force = if let Some(batch) = &batch {
             batch[name.as_bytes()].forces(lazy, forced)
@@ -60,11 +58,7 @@ impl BindingStats {
     }
     fn forces(&self, lazy: bool, forced: bool) -> bool {
         let regular = self.strong || self.weak;
-        let strong = if regular {
-            self.strong
-        } else {
-            self.dso_strong
-        };
+        let strong = if regular { self.strong } else { self.dso_strong };
         let weak = if regular { self.weak } else { self.dso_weak };
         self.definition
             .or_else(|| (!regular).then_some(self.dso).flatten())
@@ -76,24 +70,18 @@ fn bindings<'a, 'link, T: ExtractionInput<'link>>(
     files: &[T],
     names: &'a [String],
 ) -> rustc_hash::FxHashMap<&'a [u8], BindingStats> {
-    let mut result: rustc_hash::FxHashMap<_, _> = names
-        .iter()
-        .map(|name| (name.as_bytes(), BindingStats::default()))
-        .collect();
+    let mut result: rustc_hash::FxHashMap<_, _> =
+        names.iter().map(|name| (name.as_bytes(), BindingStats::default())).collect();
     for file in files {
         match file.extraction_view() {
             ExtractionView::Object(object) => {
                 for symbol in &object.symbols[object.first_global..] {
-                    if let Some(binding) =
-                        result.get_mut(symbol_name(object.sym_name(symbol), !symbol.is_undef()))
-                    {
+                    if let Some(binding) = result.get_mut(symbol_name(object.sym_name(symbol), !symbol.is_undef())) {
                         binding.note(!symbol.is_undef(), symbol.binding() != 2);
                     }
                 }
             }
-            ExtractionView::Summary {
-                syms, lazy: false, ..
-            } => {
+            ExtractionView::Summary { syms, lazy: false, .. } => {
                 for symbol in syms {
                     let (name, definition, strong) = match symbol {
                         LazySym::Def(name) => (*name, true, false),
@@ -125,12 +113,7 @@ fn bindings<'a, 'link, T: ExtractionInput<'link>>(
     result
 }
 
-pub fn forces_wrapper<'link, T: ExtractionInput<'link>>(
-    files: &[T],
-    name: &[u8],
-    lazy: bool,
-    forced: bool,
-) -> bool {
+pub fn forces_wrapper<'link, T: ExtractionInput<'link>>(files: &[T], name: &[u8], lazy: bool, forced: bool) -> bool {
     let (definition, strong, weak) = binding(files, name);
     definition.unwrap_or(strong || forced || lazy && !weak)
 }
@@ -140,12 +123,8 @@ pub fn real_root<'link, T: ExtractionInput<'link>>(files: &[T], name: &[u8]) -> 
     let (definition, strong, weak) = binding(files, name);
     definition.is_some() || strong || !weak
 }
-fn binding<'link, T: ExtractionInput<'link>>(
-    files: &[T],
-    name: &[u8],
-) -> (Option<bool>, bool, bool) {
-    let (mut definition, mut strong_reference, mut weak_reference, mut dso) =
-        (None, false, false, None);
+fn binding<'link, T: ExtractionInput<'link>>(files: &[T], name: &[u8]) -> (Option<bool>, bool, bool) {
+    let (mut definition, mut strong_reference, mut weak_reference, mut dso) = (None, false, false, None);
     let (mut dso_strong, mut dso_weak) = (false, false);
     for file in files {
         match file.extraction_view() {
@@ -163,9 +142,7 @@ fn binding<'link, T: ExtractionInput<'link>>(
                     }
                 }
             }
-            ExtractionView::Summary {
-                syms, lazy: false, ..
-            } => {
+            ExtractionView::Summary { syms, lazy: false, .. } => {
                 for symbol in syms {
                     match symbol {
                         LazySym::Def(original) if symbol_name(original, true) == name => {
@@ -176,9 +153,7 @@ fn binding<'link, T: ExtractionInput<'link>>(
                         {
                             definition = Some(true)
                         }
-                        LazySym::StrongUndef(original) if *original == name => {
-                            strong_reference = true
-                        }
+                        LazySym::StrongUndef(original) if *original == name => strong_reference = true,
                         LazySym::WeakUndef(original) if *original == name => weak_reference = true,
                         LazySym::Def(_)
                         | LazySym::StrongDef(_)
@@ -192,14 +167,8 @@ fn binding<'link, T: ExtractionInput<'link>>(
                 if let Some(symbol) = library.definition(name) {
                     dso.get_or_insert(!symbol.weak);
                 }
-                dso_weak |= library
-                    .refs
-                    .iter()
-                    .any(|r| r.name == name && r.kind == bald_dynamic::DsoRefKind::Weak);
-                dso_strong |= library
-                    .refs
-                    .iter()
-                    .any(|r| r.name == name && r.kind == bald_dynamic::DsoRefKind::Strong);
+                dso_weak |= library.refs.iter().any(|r| r.name == name && r.kind == bald_dynamic::DsoRefKind::Weak);
+                dso_strong |= library.refs.iter().any(|r| r.name == name && r.kind == bald_dynamic::DsoRefKind::Strong);
             }
             ExtractionView::Summary { lazy: true, .. } => {}
         }
@@ -207,11 +176,7 @@ fn binding<'link, T: ExtractionInput<'link>>(
     let regular = strong_reference || weak_reference;
     (
         definition.or_else(|| (!regular).then_some(dso).flatten()),
-        if regular {
-            strong_reference
-        } else {
-            dso_strong
-        },
+        if regular { strong_reference } else { dso_strong },
         if regular { weak_reference } else { dso_weak },
     )
 }
@@ -244,11 +209,8 @@ pub fn late_roots<'link, T: ExtractionInput<'link>>(
     if wrap.is_empty() {
         return Vec::new();
     }
-    let originals: rustc_hash::FxHashMap<_, _> = wrap
-        .iter()
-        .enumerate()
-        .map(|(i, name)| (name.as_bytes(), i))
-        .collect();
+    let originals: rustc_hash::FxHashMap<_, _> =
+        wrap.iter().enumerate().map(|(i, name)| (name.as_bytes(), i)).collect();
     let mut demanded = vec![false; wrap.len()];
     // Most wrapped links have no real-name reads. Do not inspect
     // providers or allocate real-name strings on that path.
@@ -319,9 +281,7 @@ pub fn late_roots<'link, T: ExtractionInput<'link>>(
             ExtractionView::Summary { syms, .. } => {
                 for symbol in syms {
                     match symbol {
-                        LazySym::Def(name) | LazySym::StrongDef(name) | LazySym::Common(name) => {
-                            define(name)
-                        }
+                        LazySym::Def(name) | LazySym::StrongDef(name) | LazySym::Common(name) => define(name),
                         LazySym::StrongUndef(_) | LazySym::WeakUndef(_) => {}
                     }
                 }
@@ -338,11 +298,7 @@ pub fn late_roots<'link, T: ExtractionInput<'link>>(
             return Vec::new();
         }
     }
-    wrap.iter()
-        .enumerate()
-        .filter(|(i, _)| demanded[*i])
-        .map(|(_, name)| name.as_str().into())
-        .collect()
+    wrap.iter().enumerate().filter(|(i, _)| demanded[*i]).map(|(_, name)| name.as_str().into()).collect()
 }
 
 /// Script reads only fetch names still undefined after the input scan.
@@ -382,11 +338,7 @@ pub fn unresolved_roots<'link, T: ExtractionInput<'link>>(
             }
         }
     }
-    names
-        .iter()
-        .filter(|n| pending.remove(n.as_bytes()))
-        .cloned()
-        .collect()
+    names.iter().filter(|n| pending.remove(n.as_bytes())).cloned().collect()
 }
 
 /// Treat extracted member summaries as regular definitions when measuring binding.
@@ -394,19 +346,9 @@ struct LiveInput<'a, T>(&'a T);
 impl<'link, T: ExtractionInput<'link>> ExtractionInput<'link> for LiveInput<'_, T> {
     fn extraction_view(&self) -> ExtractionView<'_, 'link> {
         match self.0.extraction_view() {
-            ExtractionView::Summary {
-                name,
-                data,
-                syms,
-                meta,
-                ..
-            } => ExtractionView::Summary {
-                name,
-                data,
-                syms,
-                meta,
-                lazy: false,
-            },
+            ExtractionView::Summary { name, data, syms, meta, .. } => {
+                ExtractionView::Summary { name, data, syms, meta, lazy: false }
+            }
             other => other,
         }
     }
@@ -420,12 +362,8 @@ impl RealRoots {
         wrap: &[String],
         lazy: impl Fn(&[u8]) -> bool,
     ) -> Vec<bald_script_name::Name> {
-        let selected: Vec<_> = files
-            .iter()
-            .zip(live)
-            .filter(|(_, live)| **live)
-            .map(|(file, _)| LiveInput(file))
-            .collect();
+        let selected: Vec<_> =
+            files.iter().zip(live).filter(|(_, live)| **live).map(|(file, _)| LiveInput(file)).collect();
         let mut roots = roots(&selected, undefined, wrap, lazy);
         roots.retain(|name| self.seeded.insert(name.clone()));
         roots
@@ -453,9 +391,5 @@ pub fn option_roots<'link, T: ExtractionInput<'link>>(
 
 // LLD inserts default-version definitions under their plain spelling.
 fn symbol_name(name: &[u8], definition: bool) -> &[u8] {
-    if definition && let Some(at) = name.windows(2).position(|w| w == b"@@") {
-        &name[..at]
-    } else {
-        name
-    }
+    if definition && let Some(at) = name.windows(2).position(|w| w == b"@@") { &name[..at] } else { name }
 }

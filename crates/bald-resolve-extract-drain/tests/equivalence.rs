@@ -13,10 +13,7 @@ struct Rng(u64);
 
 impl Rng {
     fn next(&mut self) -> u64 {
-        self.0 = self
-            .0
-            .wrapping_mul(6364136223846793005)
-            .wrapping_add(1442695040888963407);
+        self.0 = self.0.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407);
         self.0 >> 33
     }
 
@@ -48,17 +45,11 @@ fn scenario(seed: u64, members: usize, symbols: usize) -> (Vec<Member>, Vec<(usi
         member.dedup_by_key(|&mut (_, symbol)| symbol);
         out.push(member);
     }
-    let seeds = (0..6000)
-        .map(|_| (rng.below(symbols as u64) as usize, rng.below(3) == 0))
-        .collect();
+    let seeds = (0..6000).map(|_| (rng.below(symbols as u64) as usize, rng.below(3) == 0)).collect();
     (out, seeds)
 }
 
-fn run(
-    scenario: &(Vec<Member>, Vec<(usize, bool)>),
-    names: &[Vec<u8>],
-    threshold: usize,
-) -> Outcome {
+fn run(scenario: &(Vec<Member>, Vec<(usize, bool)>), names: &[Vec<u8>], threshold: usize) -> Outcome {
     run_mode(scenario, names, threshold, None, true)
 }
 
@@ -69,14 +60,7 @@ fn run_mode(
     omit_lld_causes: Option<bool>,
     command_line_causes: bool,
 ) -> Outcome {
-    run_referrers(
-        scenario,
-        names,
-        threshold,
-        omit_lld_causes,
-        command_line_causes,
-        None,
-    )
+    run_referrers(scenario, names, threshold, omit_lld_causes, command_line_causes, None)
 }
 
 fn run_referrers(
@@ -92,12 +76,7 @@ fn run_referrers(
     let (members, seeds) = scenario;
     let meta_of = |symbol: usize| {
         let name = &names[symbol];
-        GsymMeta {
-            len: name.len() as u32,
-            flags: 0,
-            h: name_hash(name),
-            c: name_confirm(keys, name),
-        }
+        GsymMeta { len: name.len() as u32, flags: 0, h: name_hash(name), c: name_confirm(keys, name) }
     };
     let syms: Vec<Vec<LazySym>> = members
         .iter()
@@ -113,10 +92,8 @@ fn run_referrers(
                 .collect()
         })
         .collect();
-    let metas: Vec<Vec<GsymMeta>> = members
-        .iter()
-        .map(|member| member.iter().map(|&(_, symbol)| meta_of(symbol)).collect())
-        .collect();
+    let metas: Vec<Vec<GsymMeta>> =
+        members.iter().map(|member| member.iter().map(|&(_, symbol)| meta_of(symbol)).collect()).collect();
     let input_members: Vec<MemberUnit> = syms
         .iter()
         .zip(&metas)
@@ -133,10 +110,7 @@ fn run_referrers(
         })
         .collect();
     let files: Vec<LoadedFile> = input_members.iter().map(LoadedFile::Lazy).collect();
-    let lazy_metadata: Vec<(&[GsymMeta], usize)> = metas
-        .iter()
-        .map(|meta| (meta.as_slice(), meta.len()))
-        .collect();
+    let lazy_metadata: Vec<(&[GsymMeta], usize)> = metas.iter().map(|meta| (meta.as_slice(), meta.len())).collect();
     let mut table: LazyTable = build_lazy_table(keys, &files, &lazy_metadata);
     if omit_lld_causes.is_some() {
         table.choose_as_lld();
@@ -145,17 +119,12 @@ fn run_referrers(
         let meta = meta_of(symbol);
         table.entry(meta.h, meta.c, meta.len as usize)
     };
-    let resolved: Vec<Vec<Option<EntryRef>>> = members
-        .iter()
-        .map(|member| member.iter().map(|&(_, symbol)| entry(symbol)).collect())
-        .collect();
+    let resolved: Vec<Vec<Option<EntryRef>>> =
+        members.iter().map(|member| member.iter().map(|&(_, symbol)| entry(symbol)).collect()).collect();
     let mut queue: Vec<QueueEntry> = seeds
         .iter()
         .filter_map(|&(symbol, after_provider)| {
-            entry(symbol).map(|entry| QueueEntry {
-                after_provider,
-                ..QueueEntry::new(&table, entry, false)
-            })
+            entry(symbol).map(|entry| QueueEntry { after_provider, ..QueueEntry::new(&table, entry, false) })
         })
         .collect();
     let mut causes: Vec<(&[u8], WhyReferrer)> = seeds
@@ -168,9 +137,7 @@ fn run_referrers(
                     if command_line_causes {
                         WhyReferrer::CommandLine
                     } else {
-                        WhyReferrer::File(FileId::from_usize_unchecked(
-                            referrers.map_or(0, |files| files[position]),
-                        ))
+                        WhyReferrer::File(FileId::from_usize_unchecked(referrers.map_or(0, |files| files[position])))
                     },
                 )
             })
@@ -178,13 +145,8 @@ fn run_referrers(
         .collect();
     let mut live = vec![false; members.len()];
     let mut order = Vec::new();
-    let member_symbols = |index: usize| {
-        Some((
-            syms[index].as_slice(),
-            metas[index].as_slice(),
-            resolved[index].as_slice(),
-        ))
-    };
+    let member_symbols =
+        |index: usize| Some((syms[index].as_slice(), metas[index].as_slice(), resolved[index].as_slice()));
     let mut chosen = Chosen::default();
     if let Some(omit) = omit_lld_causes {
         chosen.lld_order = true;
@@ -224,16 +186,11 @@ fn run_referrers(
 fn speculative_drains_match_the_serial_drain() {
     for seed in 0..40 {
         let symbols = 400 + (seed as usize % 7) * 150;
-        let names: Vec<Vec<u8>> = (0..symbols)
-            .map(|index| format!("symbol_{index}").into_bytes())
-            .collect();
+        let names: Vec<Vec<u8>> = (0..symbols).map(|index| format!("symbol_{index}").into_bytes()).collect();
         let scenario = scenario(seed, 300 + seed as usize * 13, symbols);
         let serial = run(&scenario, &names, usize::MAX);
         let speculative = run(&scenario, &names, 0);
-        assert!(
-            serial.1.len() > 10,
-            "seed {seed} extracts too little to test"
-        );
+        assert!(serial.1.len() > 10, "seed {seed} extracts too little to test");
         assert_eq!(serial, speculative, "seed {seed}");
     }
 }
@@ -241,25 +198,17 @@ fn speculative_drains_match_the_serial_drain() {
 #[test]
 fn earlier_member_reference_supplies_the_archive_map_reason_for_a_root() {
     let names = vec![b"f1".to_vec(), b"f2".to_vec(), b"f3".to_vec()];
-    let scenario = (
-        vec![vec![(2, 0), (0, 1)], vec![(2, 1), (2, 2)]],
-        vec![(0, false), (2, false)],
-    );
+    let scenario = (vec![vec![(2, 0), (0, 1)], vec![(2, 1), (2, 2)]], vec![(0, false), (2, false)]);
     let serial = run(&scenario, &names, usize::MAX);
     let threshold_zero = run(&scenario, &names, 0);
-    assert_eq!(
-        serial.1,
-        vec![(0, Some((0, None))), (1, Some((1, Some(0))))]
-    );
+    assert_eq!(serial.1, vec![(0, Some((0, None))), (1, Some((1, Some(0))))]);
     assert_eq!(serial, threshold_zero);
 }
 
 #[test]
 fn object_causes_keep_speculative_selection_order_and_reasons() {
     for seed in 0..40 {
-        let names: Vec<Vec<u8>> = (0..400)
-            .map(|i| format!("object_name_{i}").into_bytes())
-            .collect();
+        let names: Vec<Vec<u8>> = (0..400).map(|i| format!("object_name_{i}").into_bytes()).collect();
         let scenario = scenario(seed, 300, names.len());
         let serial = run_mode(&scenario, &names, usize::MAX, None, false);
         let speculative = run_mode(&scenario, &names, 0, None, false);
@@ -287,31 +236,19 @@ fn lld_cause_reporting_does_not_change_recursive_selection_or_order() {
 #[test]
 fn single_definition_generated_reference_retains_its_physical_referrer() {
     let names = vec![b"first".to_vec(), b"second".to_vec()];
-    let scenario = (
-        vec![vec![(2, 0), (0, 1)], vec![(2, 1)], vec![]],
-        vec![(0, false), (1, false)],
-    );
+    let scenario = (vec![vec![(2, 0), (0, 1)], vec![(2, 1)], vec![]], vec![(0, false), (1, false)]);
     let serial = run_referrers(&scenario, &names, usize::MAX, None, false, Some(&[2, 2]));
     let speculative = run_referrers(&scenario, &names, 0, None, false, Some(&[2, 2]));
-    assert_eq!(
-        serial.1,
-        vec![(0, Some((0, Some(2)))), (1, Some((1, Some(0))))]
-    );
+    assert_eq!(serial.1, vec![(0, Some((0, Some(2)))), (1, Some((1, Some(0))))]);
     assert_eq!(serial, speculative);
 }
 
 #[test]
 fn common_upgrade_supplies_the_archive_map_reason_before_an_existing_root() {
     let names = vec![b"first".to_vec(), b"common".to_vec(), b"root".to_vec()];
-    let scenario = (
-        vec![vec![(2, 0), (3, 1)], vec![(2, 1), (2, 2)]],
-        vec![(0, false), (2, false)],
-    );
+    let scenario = (vec![vec![(2, 0), (3, 1)], vec![(2, 1), (2, 2)]], vec![(0, false), (2, false)]);
     let serial = run(&scenario, &names, usize::MAX);
     let speculative = run(&scenario, &names, 0);
-    assert_eq!(
-        serial.1,
-        vec![(0, Some((0, None))), (1, Some((1, Some(0))))]
-    );
+    assert_eq!(serial.1, vec![(0, Some((0, None))), (1, Some((1, Some(0))))]);
     assert_eq!(serial, speculative);
 }

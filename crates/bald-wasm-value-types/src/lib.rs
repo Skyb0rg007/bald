@@ -58,10 +58,7 @@ fn read_long_heap(reader: &mut Reader<'_>, opcode: u8, first: u8) -> Result<u32>
     let end = reader.bytes.len().min(reader.pos.saturating_add(5));
     let mut heap = Reader::new(&reader.bytes[reader.pos..end]);
     let index = heap.i64()?;
-    ensure!(
-        (0..i64::from(MAX_TYPES)).contains(&index),
-        "invalid heap type index"
-    );
+    ensure!((0..i64::from(MAX_TYPES)).contains(&index), "invalid heap type index");
     reader.pos += heap.pos;
     Ok(u32::from(opcode) | (((index as u32) + 64) << 9))
 }
@@ -101,9 +98,6 @@ pub fn remap_value(ty: u32, map: &[u32]) -> Result<u32> {
 }
 
 pub fn validate_value(ty: u32, count: usize) -> Result<()> {
-    ensure!(
-        concrete(ty).is_none_or(|index| (index as usize) < count),
-        "invalid heap type index"
-    );
+    ensure!(concrete(ty).is_none_or(|index| (index as usize) < count), "invalid heap type index");
     Ok(())
 }

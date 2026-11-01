@@ -1,18 +1,15 @@
 mod created;
 use crate::common::Definition as CommonDefinition;
 use anyhow::{Context, Result};
-use bald_error::implementation::{
-    integer_context as int_context, integer_context_message as int_context_message,
-};
+use bald_error::implementation::{integer_context as int_context, integer_context_message as int_context_message};
 use rustc_hash::FxHashMap;
 
 use bald_macho_core::{Arch, OutSec, checked_align_up};
 use bald_macho_ids::OutputSectionId;
 use bald_macho_names::{NameId, NameTable};
 use bald_macho_types::{
-    S_ATTR_NO_DEAD_STRIP, S_ATTR_PURE_INSTRUCTIONS, S_ATTR_SOME_INSTRUCTIONS, S_CSTRING_LITERALS,
-    S_LITERAL_POINTERS, S_NON_LAZY_SYMBOL_POINTERS, S_REGULAR, S_SYMBOL_STUBS,
-    S_THREAD_LOCAL_VARIABLE_POINTERS, S_ZEROFILL,
+    S_ATTR_NO_DEAD_STRIP, S_ATTR_PURE_INSTRUCTIONS, S_ATTR_SOME_INSTRUCTIONS, S_CSTRING_LITERALS, S_LITERAL_POINTERS,
+    S_NON_LAZY_SYMBOL_POINTERS, S_REGULAR, S_SYMBOL_STUBS, S_THREAD_LOCAL_VARIABLE_POINTERS, S_ZEROFILL,
 };
 
 pub mod boundaries;
@@ -102,25 +99,16 @@ fn table_size(count: usize, entry_size: usize, name: &str) -> Result<u64> {
         int_context_message(conversion_error, format!("Mach-O {name} count exceeds u64"))
     })?;
     let entry_size = u64::try_from(entry_size).map_err(|conversion_error| {
-        int_context_message(
-            conversion_error,
-            format!("Mach-O {name} entry size exceeds u64"),
-        )
+        int_context_message(conversion_error, format!("Mach-O {name} entry size exceeds u64"))
     })?;
-    count
-        .checked_mul(entry_size)
-        .with_context(|| format!("Mach-O {name} size exceeds u64"))
+    count.checked_mul(entry_size).with_context(|| format!("Mach-O {name} size exceeds u64"))
 }
 
 fn validate_output_section_capacity(current: usize, requested: usize) -> Result<()> {
-    let maximum_additions = requested
-        .checked_add(9)
-        .context("Mach-O synthetic-section count overflows usize")?;
-    let final_section_bound = current
-        .checked_add(maximum_additions)
-        .context("Mach-O output-section count overflows usize")?;
-    u32::try_from(final_section_bound)
-        .map_err(|e| int_context(e, "Mach-O output-section count exceeds u32"))?;
+    let maximum_additions = requested.checked_add(9).context("Mach-O synthetic-section count overflows usize")?;
+    let final_section_bound =
+        current.checked_add(maximum_additions).context("Mach-O output-section count overflows usize")?;
+    u32::try_from(final_section_bound).map_err(|e| int_context(e, "Mach-O output-section count exceeds u32"))?;
     Ok(())
 }
 
@@ -160,16 +148,10 @@ pub fn add(request: SyntheticRequest<'_>) -> Result<SyntheticSections> {
     for (segment, name) in out_secs
         .iter()
         .map(|section| (section.segname.as_str(), section.sectname.as_str()))
-        .chain(
-            requested_sections
-                .iter()
-                .map(|(segment, name, _)| (segment.as_str(), name.as_str())),
-        )
+        .chain(requested_sections.iter().map(|(segment, name, _)| (segment.as_str(), name.as_str())))
     {
         let collision = match (segment, name) {
-            ("__DATA", "__got") => {
-                !got_names.is_empty() || !local_got_names.is_empty() || incremental
-            }
+            ("__DATA", "__got") => !got_names.is_empty() || !local_got_names.is_empty() || incremental,
             ("__DATA_CONST", "__got") => {
                 got_const && (!got_names.is_empty() || !local_got_names.is_empty() || incremental)
             }
@@ -196,8 +178,7 @@ pub fn add(request: SyntheticRequest<'_>) -> Result<SyntheticSections> {
             table_size(tlvp_names.len(), 8, "thread-pointer section")?,
         ),
     );
-    let unwind_size =
-        bald_macho_unwind::section_size(cu_entry_count, cu_lsda_count, personality_count)?;
+    let unwind_size = bald_macho_unwind::section_size(cu_entry_count, cu_lsda_count, personality_count)?;
     let unwind = add_section_if(
         out_secs,
         unwind_size > 0 && !no_unwind_info,
@@ -206,20 +187,14 @@ pub fn add(request: SyntheticRequest<'_>) -> Result<SyntheticSections> {
             "__unwind_info",
             S_REGULAR,
             2,
-            u64::try_from(unwind_size)
-                .map_err(|e| int_context(e, "Mach-O unwind section exceeds u64"))?,
+            u64::try_from(unwind_size).map_err(|e| int_context(e, "Mach-O unwind section exceeds u64"))?,
         ),
     );
     let objc_info = routing.synthetic("__DATA", "__objc_imageinfo");
     if !objc_stub_names.is_empty()
-        && !out_secs
-            .iter()
-            .any(|section| (section.segname.as_str(), section.sectname.as_str()) == objc_info)
+        && !out_secs.iter().any(|section| (section.segname.as_str(), section.sectname.as_str()) == objc_info)
     {
-        push_section(
-            out_secs,
-            section("__DATA", "__objc_imageinfo", S_REGULAR, 2, 8),
-        );
+        push_section(out_secs, section("__DATA", "__objc_imageinfo", S_REGULAR, 2, 8));
     }
     let objc_methname_size = objc_stub_names.iter().try_fold(0usize, |total, &name| {
         let selector = names[name]
@@ -234,76 +209,57 @@ pub fn add(request: SyntheticRequest<'_>) -> Result<SyntheticSections> {
         Arch::Arm64 => (OBJC_STUB_SIZE, 5),
         Arch::X86_64 => (OBJC_STUB_SIZE_X86_64, 0),
     };
-    let (
-        (objc_methname, objc_methname_base),
-        (objc_stubs, objc_stubs_base),
-        (objc_selrefs, objc_selrefs_base),
-    ) = if objc_stub_names.is_empty() {
-        ((None, 0), (None, 0), (None, 0))
-    } else {
-        (
-            append_objc(
-                out_secs,
-                &routing,
-                "__TEXT",
-                "__objc_methname",
-                S_CSTRING_LITERALS,
-                0,
-                u64::try_from(objc_methname_size).map_err(|error| {
-                    int_context(error, "Mach-O Objective-C method-name section exceeds u64")
-                })?,
-            )?,
-            append_objc(
-                out_secs,
-                &routing,
-                "__TEXT",
-                "__objc_stubs",
-                S_REGULAR | S_ATTR_PURE_INSTRUCTIONS | S_ATTR_SOME_INSTRUCTIONS,
-                objc_stub_align,
-                table_size(
-                    objc_stub_names.len(),
-                    objc_stub_size,
-                    "Objective-C stub section",
+    let ((objc_methname, objc_methname_base), (objc_stubs, objc_stubs_base), (objc_selrefs, objc_selrefs_base)) =
+        if objc_stub_names.is_empty() {
+            ((None, 0), (None, 0), (None, 0))
+        } else {
+            (
+                append_objc(
+                    out_secs,
+                    &routing,
+                    "__TEXT",
+                    "__objc_methname",
+                    S_CSTRING_LITERALS,
+                    0,
+                    u64::try_from(objc_methname_size)
+                        .map_err(|error| int_context(error, "Mach-O Objective-C method-name section exceeds u64"))?,
                 )?,
-            )?,
-            append_objc(
-                out_secs,
-                &routing,
-                "__DATA",
-                "__objc_selrefs",
-                S_LITERAL_POINTERS | S_ATTR_NO_DEAD_STRIP,
-                3,
-                table_size(
-                    objc_stub_names.len(),
-                    8,
-                    "Objective-C selector-reference section",
+                append_objc(
+                    out_secs,
+                    &routing,
+                    "__TEXT",
+                    "__objc_stubs",
+                    S_REGULAR | S_ATTR_PURE_INSTRUCTIONS | S_ATTR_SOME_INSTRUCTIONS,
+                    objc_stub_align,
+                    table_size(objc_stub_names.len(), objc_stub_size, "Objective-C stub section")?,
                 )?,
-            )?,
-        )
-    };
+                append_objc(
+                    out_secs,
+                    &routing,
+                    "__DATA",
+                    "__objc_selrefs",
+                    S_LITERAL_POINTERS | S_ATTR_NO_DEAD_STRIP,
+                    3,
+                    table_size(objc_stub_names.len(), 8, "Objective-C selector-reference section")?,
+                )?,
+            )
+        };
     let stubs = add_section_if(
         out_secs,
         !stub_names.is_empty() || incremental,
         OutSec {
-            reserved2: u32::try_from(stub_size)
-                .map_err(|e| int_context(e, "Mach-O stub size exceeds u32"))?,
+            reserved2: u32::try_from(stub_size).map_err(|e| int_context(e, "Mach-O stub size exceeds u32"))?,
             ..section(
                 "__TEXT",
                 "__stubs",
                 S_SYMBOL_STUBS | S_ATTR_PURE_INSTRUCTIONS | S_ATTR_SOME_INSTRUCTIONS,
                 2,
-                table_size(
-                    stub_names.len() + slot_reserve(incremental, stub_names.len()),
-                    stub_size,
-                    "stub section",
-                )?,
+                table_size(stub_names.len() + slot_reserve(incremental, stub_names.len()), stub_size, "stub section")?,
             )
         },
     );
-    let got_slots = got_names
-        .len()
-        .checked_add(local_got_names.len())
-        .context("Mach-O GOT slot count exceeds usize")?;
+    let got_slots =
+        got_names.len().checked_add(local_got_names.len()).context("Mach-O GOT slot count exceeds usize")?;
     let got = add_section_if(
         out_secs,
         got_slots != 0 || incremental,
@@ -312,11 +268,7 @@ pub fn add(request: SyntheticRequest<'_>) -> Result<SyntheticSections> {
             "__got",
             S_NON_LAZY_SYMBOL_POINTERS,
             3,
-            table_size(
-                got_slots + slot_reserve(incremental, got_slots),
-                8,
-                "GOT section",
-            )?,
+            table_size(got_slots + slot_reserve(incremental, got_slots), 8, "GOT section")?,
         ),
     );
     let (common, common_layout) = add_common(out_secs, commons, names, &routing)?;
@@ -324,12 +276,9 @@ pub fn add(request: SyntheticRequest<'_>) -> Result<SyntheticSections> {
         for id in [got, stubs, unwind, tlvp].into_iter().flatten() {
             let own = &out_secs[id.index()];
             anyhow::ensure!(
-                !out_secs
-                    .iter()
-                    .enumerate()
-                    .any(|(index, other)| index != id.index()
-                        && other.segname == own.segname
-                        && other.sectname == own.sectname),
+                !out_secs.iter().enumerate().any(|(index, other)| index != id.index()
+                    && other.segname == own.segname
+                    && other.sectname == own.sectname),
                 "input section conflicts with synthetic section {},{}",
                 own.segname,
                 own.sectname
@@ -363,11 +312,7 @@ pub fn add(request: SyntheticRequest<'_>) -> Result<SyntheticSections> {
     })
 }
 
-fn add_section_if(
-    out_secs: &mut Vec<OutSec>,
-    condition: bool,
-    section: OutSec,
-) -> Option<OutputSectionId> {
+fn add_section_if(out_secs: &mut Vec<OutSec>, condition: bool, section: OutSec) -> Option<OutputSectionId> {
     condition.then(|| push_section(out_secs, section))
 }
 
@@ -381,23 +326,15 @@ fn append_objc(
     size: u64,
 ) -> Result<(Option<OutputSectionId>, u64)> {
     let (segment, sectname) = routing.synthetic(segment, sectname);
-    if let Some(index) = out_secs
-        .iter()
-        .position(|item| item.segname == segment && item.sectname == sectname)
-    {
+    if let Some(index) = out_secs.iter().position(|item| item.segname == segment && item.sectname == sectname) {
         let base = out_secs[index].size;
-        out_secs[index].size = out_secs[index]
-            .size
-            .checked_add(size)
-            .context("Mach-O Objective-C synthetic section exceeds u64")?;
+        out_secs[index].size =
+            out_secs[index].size.checked_add(size).context("Mach-O Objective-C synthetic section exceeds u64")?;
         out_secs[index].flags |= flags;
         out_secs[index].align_pow2 = out_secs[index].align_pow2.max(align_pow2);
         return Ok((Some(OutputSectionId::from_usize_unchecked(index)), base));
     }
-    let id = push_section(
-        out_secs,
-        section(segment, sectname, flags, align_pow2, size),
-    );
+    let id = push_section(out_secs, section(segment, sectname, flags, align_pow2, size));
     Ok((Some(id), 0))
 }
 
@@ -412,54 +349,34 @@ fn add_common(
     }
     let mut ids: Vec<NameId> = commons.keys().copied().collect();
     ids.sort_by(|&left, &right| {
-        commons[&left]
-            .object
-            .cmp(&commons[&right].object)
-            .then_with(|| names[left].cmp(&names[right]))
+        commons[&left].object.cmp(&commons[&right].object).then_with(|| names[left].cmp(&names[right]))
     });
     let mut size = 0u64;
     let mut max_align = 3u32;
     let mut layout = Vec::with_capacity(ids.len());
     for name in ids {
-        let CommonDefinition {
-            size: symbol_size,
-            align: align_pow2,
-            private,
-            object,
-        } = commons[&name];
+        let CommonDefinition { size: symbol_size, align: align_pow2, private, object } = commons[&name];
         max_align = max_align.max(align_pow2);
-        let alignment = 1u64
-            .checked_shl(align_pow2)
-            .context("Mach-O common-symbol alignment exponent is too large")?;
+        let alignment = 1u64.checked_shl(align_pow2).context("Mach-O common-symbol alignment exponent is too large")?;
         size = checked_align_up(size, alignment, "common section size")?;
         layout.push((name, size, private, object));
-        size = size
-            .checked_add(symbol_size)
-            .context("Mach-O common section exceeds u64")?;
+        size = size.checked_add(symbol_size).context("Mach-O common section exceeds u64")?;
     }
     let (segment, name) = routing.synthetic("__DATA", "__common");
     // Inputs may bring a `__DATA,__common` of their own (Rust objects do):
     // the commons follow its contents in one section, as in ld64, so a lookup
     // by name sees them all.
-    if let Some(index) = out_secs
-        .iter()
-        .position(|out| out.segname == segment && out.sectname == name)
-    {
+    if let Some(index) = out_secs.iter().position(|out| out.segname == segment && out.sectname == name) {
         let existing = &mut out_secs[index];
         let base = checked_align_up(existing.size, 1 << max_align, "common section size")?;
-        existing.size = base
-            .checked_add(size)
-            .context("Mach-O common section exceeds u64")?;
+        existing.size = base.checked_add(size).context("Mach-O common section exceeds u64")?;
         existing.align_pow2 = existing.align_pow2.max(max_align);
         for (_, offset, _, _) in &mut layout {
             *offset += base;
         }
         return Ok((Some(OutputSectionId::from_usize_unchecked(index)), layout));
     }
-    let common = OutSec {
-        zerofill: true,
-        ..section(segment, name, S_ZEROFILL, max_align, size)
-    };
+    let common = OutSec { zerofill: true, ..section(segment, name, S_ZEROFILL, max_align, size) };
     Ok((Some(push_section(out_secs, common)), layout))
 }
 

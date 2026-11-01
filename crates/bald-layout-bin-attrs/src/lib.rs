@@ -4,10 +4,9 @@ pub mod object_attributes;
 use anyhow::{Context, Result};
 use bald_binary_write::write_uleb128 as push_uleb;
 use bald_elf_types::{
-    GNU_PROPERTY_UINT32_AND_HI, GNU_PROPERTY_UINT32_AND_LO, GNU_PROPERTY_UINT32_OR_HI,
-    GNU_PROPERTY_UINT32_OR_LO, GNU_PROPERTY_X86_AND_HI, GNU_PROPERTY_X86_AND_LO,
-    GNU_PROPERTY_X86_FEATURE_1_AND, GNU_PROPERTY_X86_OR_AND_HI, GNU_PROPERTY_X86_OR_AND_LO,
-    GNU_PROPERTY_X86_OR_HI, GNU_PROPERTY_X86_OR_LO,
+    GNU_PROPERTY_UINT32_AND_HI, GNU_PROPERTY_UINT32_AND_LO, GNU_PROPERTY_UINT32_OR_HI, GNU_PROPERTY_UINT32_OR_LO,
+    GNU_PROPERTY_X86_AND_HI, GNU_PROPERTY_X86_AND_LO, GNU_PROPERTY_X86_FEATURE_1_AND, GNU_PROPERTY_X86_OR_AND_HI,
+    GNU_PROPERTY_X86_OR_AND_LO, GNU_PROPERTY_X86_OR_HI, GNU_PROPERTY_X86_OR_LO,
 };
 use bald_input_types::{FileRef, InputSectionId};
 use std::collections::BTreeMap;
@@ -41,18 +40,14 @@ fn read_uleb(data: &[u8], pos: &mut usize, end: usize) -> Result<u64> {
 }
 fn parse_riscv_attributes(data: &[u8], big: bool, lld: bool) -> Result<ParsedRiscvAttributes> {
     if data.first() != Some(&b'A') {
-        return Err(bald_error::unsupported(
-            "unsupported RISC-V attributes format (expected version A)",
-        ));
+        return Err(bald_error::unsupported("unsupported RISC-V attributes format (expected version A)"));
     }
     let mut parsed = ParsedRiscvAttributes::default();
     let mut pos = 1usize;
     while pos < data.len() {
         let len = read_attr_u32(data, pos, big)? as usize;
         if len < 5 {
-            return Err(msg(format!(
-                "invalid RISC-V vendor attribute block length {len}"
-            )));
+            return Err(msg(format!("invalid RISC-V vendor attribute block length {len}")));
         }
         let end = pos
             .checked_add(len)
@@ -107,9 +102,7 @@ fn parse_riscv_attributes(data: &[u8], big: bool, lld: bool) -> Result<ParsedRis
                 if let Some(previous) = parsed.file.insert(tag, value.clone())
                     && previous != value
                 {
-                    return Err(msg(format!(
-                        "RISC-V attribute tag {tag} is defined more than once differently"
-                    )));
+                    return Err(msg(format!("RISC-V attribute tag {tag} is defined more than once differently")));
                 }
             }
             pos = subsection_end;
@@ -117,9 +110,7 @@ fn parse_riscv_attributes(data: &[u8], big: bool, lld: bool) -> Result<ParsedRis
         pos = end;
     }
     if !parsed.saw_riscv {
-        return Err(literal(
-            ".riscv.attributes has no mandatory riscv vendor subsection",
-        ));
+        return Err(literal(".riscv.attributes has no mandatory riscv vendor subsection"));
     }
     // A missing Tag_RISCV_stack_align imposes no constraint, as in GNU ld
     // and lld: RVE objects use 4 or 8, and a compiler can raise it to 32,
@@ -129,9 +120,7 @@ fn parse_riscv_attributes(data: &[u8], big: bool, lld: bool) -> Result<ParsedRis
 fn attr_integer(value: &RiscvAttributeValue, tag: u64) -> Result<u64> {
     match value {
         RiscvAttributeValue::Integer(value) => Ok(*value),
-        RiscvAttributeValue::String(_) => Err(msg(format!(
-            "RISC-V attribute tag {tag} has the wrong type"
-        ))),
+        RiscvAttributeValue::String(_) => Err(msg(format!("RISC-V attribute tag {tag} has the wrong type"))),
     }
 }
 #[derive(Clone, Eq, PartialEq, Ord, PartialOrd)]
@@ -150,22 +139,15 @@ struct ParsedArch {
 }
 fn parse_isa_version(text: &[u8]) -> Result<(String, IsaVersion)> {
     let text = std::str::from_utf8(text).context("RISC-V architecture attribute is not UTF-8")?;
-    let p = text
-        .rfind('p')
-        .ok_or_else(|| msg(format!("RISC-V extension {text} has no explicit version")))?;
-    let major_start = text[..p]
-        .rfind(|c: char| !c.is_ascii_digit())
-        .map_or(0, |i| i + 1);
+    let p = text.rfind('p').ok_or_else(|| msg(format!("RISC-V extension {text} has no explicit version")))?;
+    let major_start = text[..p].rfind(|c: char| !c.is_ascii_digit()).map_or(0, |i| i + 1);
     let name = &text[..major_start];
     if name.is_empty() || major_start == p || p + 1 == text.len() {
         return Err(msg(format!("malformed RISC-V extension {text}")));
     }
-    let major = text[major_start..p]
-        .parse()
-        .with_context(|| format!("malformed version in RISC-V extension {text}"))?;
-    let minor = text[p + 1..]
-        .parse()
-        .with_context(|| format!("malformed version in RISC-V extension {text}"))?;
+    let major =
+        text[major_start..p].parse().with_context(|| format!("malformed version in RISC-V extension {text}"))?;
+    let minor = text[p + 1..].parse().with_context(|| format!("malformed version in RISC-V extension {text}"))?;
     Ok((name.to_owned(), IsaVersion { major, minor }))
 }
 fn parse_arch_string(data: &[u8]) -> Result<ParsedArch> {
@@ -175,9 +157,7 @@ fn parse_arch_string(data: &[u8]) -> Result<ParsedArch> {
     } else if let Some(tail) = arch.strip_prefix("rv64") {
         ("rv64".to_owned(), tail)
     } else {
-        return Err(msg(format!(
-            "malformed RISC-V architecture attribute {arch}"
-        )));
+        return Err(msg(format!("malformed RISC-V architecture attribute {arch}")));
     };
     let mut extensions = BTreeMap::new();
     for (part_index, part) in tail.split('_').filter(|p| !p.is_empty()).enumerate() {
@@ -187,11 +167,8 @@ fn parse_arch_string(data: &[u8]) -> Result<ParsedArch> {
             // Only the first component can contain the compact sequence of
             // single-letter extensions. Multi-letter extensions are required
             // to be underscore-separated by the attributes ABI.
-            let name_end = if part_index == 0 || !matches!(bytes[pos], b'z' | b's' | b'x') {
-                pos + 1
-            } else {
-                bytes.len()
-            };
+            let name_end =
+                if part_index == 0 || !matches!(bytes[pos], b'z' | b's' | b'x') { pos + 1 } else { bytes.len() };
             let mut end = name_end;
             while end < bytes.len() && bytes[end].is_ascii_digit() {
                 end += 1;
@@ -202,9 +179,7 @@ fn parse_arch_string(data: &[u8]) -> Result<ParsedArch> {
                     end += 1;
                 }
             } else if name_end != bytes.len() {
-                return Err(msg(format!(
-                    "RISC-V extension in {arch} has no explicit version"
-                )));
+                return Err(msg(format!("RISC-V extension in {arch} has no explicit version")));
             }
             if name_end == bytes.len() {
                 end = bytes.len();
@@ -216,10 +191,7 @@ fn parse_arch_string(data: &[u8]) -> Result<ParsedArch> {
                 }
                 Entry::Occupied(e) if *e.get() == version => {}
                 Entry::Occupied(e) => {
-                    return Err(msg(format!(
-                        "RISC-V extension {} is listed with several versions",
-                        e.key()
-                    )));
+                    return Err(msg(format!("RISC-V extension {} is listed with several versions", e.key())));
                 }
             }
             pos = end;
@@ -231,37 +203,19 @@ fn parse_arch_string(data: &[u8]) -> Result<ParsedArch> {
         (Some(version), None) => BaseIsa::Integer(version),
         (None, Some(version)) => BaseIsa::Embedded(version),
         (None, None) => {
-            return Err(msg(format!(
-                "RISC-V architecture attribute {arch} has no I or E base ISA"
-            )));
+            return Err(msg(format!("RISC-V architecture attribute {arch} has no I or E base ISA")));
         }
         (Some(_), Some(_)) => {
-            return Err(msg(format!(
-                "RISC-V architecture attribute {arch} has both I and E bases"
-            )));
+            return Err(msg(format!("RISC-V architecture attribute {arch} has both I and E bases")));
         }
     };
-    Ok(ParsedArch {
-        xlen,
-        base,
-        extensions,
-    })
+    Ok(ParsedArch { xlen, base, extensions })
 }
 fn merge_arch_strings(left: &[u8], right: &[u8]) -> Result<Vec<u8>> {
-    let ParsedArch {
-        xlen,
-        base,
-        mut extensions,
-    } = parse_arch_string(left)?;
-    let ParsedArch {
-        xlen: right_xlen,
-        base: right_base,
-        extensions: right_extensions,
-    } = parse_arch_string(right)?;
+    let ParsedArch { xlen, base, mut extensions } = parse_arch_string(left)?;
+    let ParsedArch { xlen: right_xlen, base: right_base, extensions: right_extensions } = parse_arch_string(right)?;
     if xlen != right_xlen {
-        return Err(msg(format!(
-            "cannot merge {xlen} and {right_xlen} RISC-V architecture attributes"
-        )));
+        return Err(msg(format!("cannot merge {xlen} and {right_xlen} RISC-V architecture attributes")));
     }
     let (base, base_version) = match (base, right_base) {
         (BaseIsa::Integer(left), BaseIsa::Integer(right)) => ("i", left.max(right)),
@@ -278,16 +232,9 @@ fn merge_arch_strings(left: &[u8], right: &[u8]) -> Result<Vec<u8>> {
             })
             .or_insert(version);
     }
-    for (register_ext, inx_ext) in [
-        ("f", "zfinx"),
-        ("d", "zdinx"),
-        ("q", "zqinx"),
-        ("h", "zhinx"),
-    ] {
+    for (register_ext, inx_ext) in [("f", "zfinx"), ("d", "zdinx"), ("q", "zqinx"), ("h", "zhinx")] {
         if extensions.contains_key(register_ext) && extensions.contains_key(inx_ext) {
-            return Err(msg(format!(
-                "conflicting RISC-V extensions {register_ext} and {inx_ext}"
-            )));
+            return Err(msg(format!("conflicting RISC-V extensions {register_ext} and {inx_ext}")));
         }
     }
     Ok(format_arch(xlen, base, &base_version, extensions))
@@ -298,10 +245,7 @@ fn format_arch(
     base_version: &IsaVersion,
     extensions: BTreeMap<String, IsaVersion>,
 ) -> Vec<u8> {
-    output.push_str(&format!(
-        "{base}{}p{}",
-        base_version.major, base_version.minor
-    ));
+    output.push_str(&format!("{base}{}p{}", base_version.major, base_version.minor));
     // The canonical order, as GNU ld insists on reading it back: standard
     // single letters, then `z*` by their second letter's rank, then `s*`,
     // then `x*`, each class alphabetical within itself.
@@ -315,15 +259,9 @@ fn format_arch(
 /// ld.lld's output architecture string: the merged one, canonically ordered,
 /// with every extension LLVM 23 finds implied or combined.
 fn lld_output_arch(arch: &[u8]) -> Result<Vec<u8>> {
-    let ParsedArch {
-        xlen,
-        base,
-        extensions,
-    } = parse_arch_string(arch)?;
-    let mut all: BTreeMap<String, (u64, u64)> = extensions
-        .into_iter()
-        .map(|(name, version)| (name, (version.major, version.minor)))
-        .collect();
+    let ParsedArch { xlen, base, extensions } = parse_arch_string(arch)?;
+    let mut all: BTreeMap<String, (u64, u64)> =
+        extensions.into_iter().map(|(name, version)| (name, (version.major, version.minor))).collect();
     let (base, version) = match base {
         BaseIsa::Integer(version) => ("i", version),
         BaseIsa::Embedded(version) => ("e", version),
@@ -336,16 +274,8 @@ fn lld_output_arch(arch: &[u8]) -> Result<Vec<u8>> {
     // An implied `e` (from `xcheriot`) replaces an `i` base.
     let base = if all.contains_key("e") { "e" } else { base };
     let (major, minor) = all.remove(base).unwrap_or((version.major, version.minor));
-    let extensions = all
-        .into_iter()
-        .map(|(name, (major, minor))| (name, IsaVersion { major, minor }))
-        .collect();
-    Ok(format_arch(
-        xlen,
-        base,
-        &IsaVersion { major, minor },
-        extensions,
-    ))
+    let extensions = all.into_iter().map(|(name, (major, minor))| (name, IsaVersion { major, minor })).collect();
+    Ok(format_arch(xlen, base, &IsaVersion { major, minor }, extensions))
 }
 /// LLVM's (and GNU's) canonical rank of an extension other than the base.
 fn extension_rank(name: &str) -> u32 {
@@ -382,11 +312,7 @@ fn merge_arch_cached(cache: &mut Option<ArchMerge>, left: &[u8], right: &[u8]) -
         return Ok(previous.output.clone());
     }
     let output = merge_arch_strings(left, right)?;
-    *cache = Some(ArchMerge {
-        left: left.to_vec(),
-        right: right.to_vec(),
-        output: output.clone(),
-    });
+    *cache = Some(ArchMerge { left: left.to_vec(), right: right.to_vec(), output: output.clone() });
     Ok(output)
 }
 fn merge_riscv_attribute(
@@ -412,9 +338,7 @@ fn merge_riscv_attribute(
             }
             _ => return Err(literal("RISC-V architecture attribute has the wrong type")),
         },
-        6 => {
-            RiscvAttributeValue::Integer(attr_integer(&previous, tag)? | attr_integer(&value, tag)?)
-        }
+        6 => RiscvAttributeValue::Integer(attr_integer(&previous, tag)? | attr_integer(&value, tag)?),
         14 => {
             let a = attr_integer(&previous, tag)?;
             let b = attr_integer(&value, tag)?;
@@ -457,16 +381,9 @@ fn merge_riscv_attribute(
     merged.insert(tag, result);
     Ok(())
 }
-fn encode_riscv_attributes(
-    attributes: &BTreeMap<u64, RiscvAttributeValue>,
-    big: bool,
-) -> Result<Vec<u8>> {
+fn encode_riscv_attributes(attributes: &BTreeMap<u64, RiscvAttributeValue>, big: bool) -> Result<Vec<u8>> {
     let word = |v: u32| {
-        if big {
-            v.to_be_bytes()
-        } else {
-            v.to_le_bytes()
-        }
+        if big { v.to_be_bytes() } else { v.to_le_bytes() }
     };
     let mut payload = Vec::new();
     for (&tag, value) in attributes {
@@ -517,9 +434,7 @@ fn merge_priv_spec(
         for tag in TAGS {
             if let Some(value) = file.get(&tag) {
                 let value = attr_integer(value, tag)?;
-                let merged = attributes
-                    .entry(tag)
-                    .or_insert(RiscvAttributeValue::Integer(value));
+                let merged = attributes.entry(tag).or_insert(RiscvAttributeValue::Integer(value));
                 if *merged != RiscvAttributeValue::Integer(value) {
                     *merged = RiscvAttributeValue::Integer(0);
                 }
@@ -528,16 +443,10 @@ fn merge_priv_spec(
         return Ok(());
     }
     let read = |attrs: &BTreeMap<u64, RiscvAttributeValue>, tag| {
-        attrs
-            .get(&tag)
-            .map_or(Ok(0), |value| attr_integer(value, tag))
+        attrs.get(&tag).map_or(Ok(0), |value| attr_integer(value, tag))
     };
     let input = [read(file, 8)?, read(file, 10)?, read(file, 12)?];
-    let output = [
-        read(attributes, 8)?,
-        read(attributes, 10)?,
-        read(attributes, 12)?,
-    ];
+    let output = [read(attributes, 8)?, read(attributes, 10)?, read(attributes, 12)?];
     let take = match (priv_spec_rank(output), priv_spec_rank(input)) {
         (None, _) => true,
         (Some(out), Some(input)) => input > out,
@@ -559,9 +468,7 @@ pub fn merge_riscv_attributes(
     let mut attributes = BTreeMap::new();
     let mut arch_cache = None;
     // Length words are in the objects' order, which the target shares.
-    let big = inputs
-        .first()
-        .is_some_and(|section| files[section.file().index()].big_endian);
+    let big = inputs.first().is_some_and(|section| files[section.file().index()].big_endian);
     for &section in inputs {
         let obj = files[section.file().index()];
         let bytes = obj.section_bytes(section.section().index())?;
@@ -602,9 +509,7 @@ pub fn merge_riscv_attributes(
         *arch = lld_output_arch(arch).context("cannot merge .riscv.attributes")?;
     }
     // Neither linker writes a zero privileged-spec version tag.
-    attributes.retain(|tag, value| {
-        !matches!(tag, 8 | 10 | 12) || *value != RiscvAttributeValue::Integer(0)
-    });
+    attributes.retain(|tag, value| !matches!(tag, 8 | 10 | 12) || *value != RiscvAttributeValue::Integer(0));
     encode_riscv_attributes(&attributes, big)
 }
 /// AND-merged properties: guarantees that must hold for every input object
@@ -624,16 +529,10 @@ pub fn is_or_property(pr_type: u32) -> bool {
 /// OR_AND-merged properties (x86 ISA/feature used): the values accumulate,
 /// but, as GNU ld does, the property survives only if every input has it.
 pub fn is_or_and_property(pr_type: u32) -> bool {
-    pr_type == GNU_PROPERTY_X86_AND_LO
-        || (GNU_PROPERTY_X86_OR_AND_LO..=GNU_PROPERTY_X86_OR_AND_HI).contains(&pr_type)
+    pr_type == GNU_PROPERTY_X86_AND_LO || (GNU_PROPERTY_X86_OR_AND_LO..=GNU_PROPERTY_X86_OR_AND_HI).contains(&pr_type)
 }
 /// GNU ld raises the stack property when it already has a property note.
-pub fn stack_size(
-    properties: &mut Vec<bald_layout_records::GnuProperty>,
-    size: u64,
-    elf32: bool,
-    input_note: bool,
-) {
+pub fn stack_size(properties: &mut Vec<bald_layout_records::GnuProperty>, size: u64, elf32: bool, input_note: bool) {
     if size == 0 || properties.is_empty() && !input_note {
         return;
     }
@@ -657,9 +556,7 @@ pub fn stack_size(
 }
 #[cfg(test)]
 mod tests {
-    use super::{
-        RiscvAttributeValue, merge_arch_cached, merge_arch_strings, merge_priv_spec, read_uleb,
-    };
+    use super::{RiscvAttributeValue, merge_arch_cached, merge_arch_strings, merge_priv_spec, read_uleb};
     use std::collections::BTreeMap;
     #[test]
     fn foreign_vendor_blocks_are_dropped_even_when_they_conflict() {
@@ -668,19 +565,12 @@ mod tests {
             let mut bytes = base.clone();
             for value in [1, 2] {
                 let length = 10u32;
-                bytes.extend_from_slice(&if big {
-                    length.to_be_bytes()
-                } else {
-                    length.to_le_bytes()
-                });
+                bytes.extend_from_slice(&if big { length.to_be_bytes() } else { length.to_le_bytes() });
                 bytes.extend_from_slice(b"foo\0");
                 bytes.extend_from_slice(&[4, value]);
             }
             let parsed = super::parse_riscv_attributes(&bytes, big, false).unwrap();
-            assert_eq!(
-                super::encode_riscv_attributes(&parsed.file, big).unwrap(),
-                base
-            );
+            assert_eq!(super::encode_riscv_attributes(&parsed.file, big).unwrap(), base);
             bytes.pop();
             assert!(super::parse_riscv_attributes(&bytes, big, false).is_err());
         }
@@ -699,10 +589,8 @@ mod tests {
             ("rv64i2p1_m2p0_a2p1", "rv64i2p1_a2p1"),
         ] {
             assert_eq!(
-                merge_arch_cached(&mut cache, left.as_bytes(), right.as_bytes())
-                    .map_err(|error| error.to_string()),
-                merge_arch_strings(left.as_bytes(), right.as_bytes())
-                    .map_err(|error| error.to_string()),
+                merge_arch_cached(&mut cache, left.as_bytes(), right.as_bytes()).map_err(|error| error.to_string()),
+                merge_arch_strings(left.as_bytes(), right.as_bytes()).map_err(|error| error.to_string()),
             );
         }
     }
@@ -728,19 +616,13 @@ mod tests {
     }
     #[test]
     fn attribute_uleb_rejects_overflow_without_truncating_payload() {
-        for (last, expected) in [
-            (2, "RISC-V attribute ULEB128 value overflows u64"),
-            (0x80, "RISC-V attribute ULEB128 value is too long"),
-        ] {
+        for (last, expected) in
+            [(2, "RISC-V attribute ULEB128 value overflows u64"), (0x80, "RISC-V attribute ULEB128 value is too long")]
+        {
             let mut data = [0x80; 10];
             data[9] = last;
             let mut pos = 0;
-            assert_eq!(
-                read_uleb(&data, &mut pos, data.len())
-                    .unwrap_err()
-                    .to_string(),
-                expected
-            );
+            assert_eq!(read_uleb(&data, &mut pos, data.len()).unwrap_err().to_string(), expected);
             assert_eq!(pos, 10);
         }
         let mut data = [0xff; 10];
@@ -749,10 +631,7 @@ mod tests {
     }
     #[test]
     fn merges_typed_riscv_base_isa() {
-        assert_eq!(
-            merge_arch_strings(b"rv64i2p0_m2p0", b"rv64i2p1_a2p1").unwrap(),
-            b"rv64i2p1_m2p0_a2p1"
-        );
+        assert_eq!(merge_arch_strings(b"rv64i2p0_m2p0", b"rv64i2p1_a2p1").unwrap(), b"rv64i2p1_m2p0_a2p1");
     }
     #[test]
     fn merged_multi_letter_extensions_keep_canonical_order() {
@@ -784,12 +663,7 @@ mod tests {
     #[test]
     fn priv_spec_mismatch_keeps_newest_or_drops_conflicts() {
         let (v1_11, v1_12, v1_9_1) = ([1, 11, 0], [1, 12, 0], [1, 9, 1]);
-        for order in [
-            [v1_11, v1_12],
-            [v1_12, v1_11],
-            [v1_9_1, v1_12],
-            [v1_12, v1_9_1],
-        ] {
+        for order in [[v1_11, v1_12], [v1_12, v1_11], [v1_9_1, v1_12], [v1_12, v1_9_1]] {
             assert_eq!(merged_priv(&order, false), priv_attrs(v1_12));
         }
         assert_eq!(merged_priv(&[[0, 0, 0], v1_11], false), priv_attrs(v1_11));

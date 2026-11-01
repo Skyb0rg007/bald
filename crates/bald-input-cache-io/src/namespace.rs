@@ -8,10 +8,7 @@ use std::path::Path;
 /// The effective parent and basename must therefore join every proof identity.
 /// Failure disables caching; it must never authorize an unbound reuse proof.
 pub fn bind(path: &Path, arguments: ArgumentIdentity) -> Option<ArgumentIdentity> {
-    let parent = path
-        .parent()
-        .filter(|p| !p.as_os_str().is_empty())
-        .unwrap_or(Path::new("."));
+    let parent = path.parent().filter(|p| !p.as_os_str().is_empty()).unwrap_or(Path::new("."));
     let name = path.file_name()?.as_encoded_bytes();
     let mut namespace = 0xCBF2_9CE4_8422_2325;
     hash_bytes(&mut namespace, b"bald-cache-namespace-v1\0");
@@ -40,11 +37,7 @@ pub fn bind(path: &Path, arguments: ArgumentIdentity) -> Option<ArgumentIdentity
     Some(ArgumentIdentity::new(
         bind_key(arguments.args_hash()),
         bind_key(arguments.rename_args_hash()),
-        if arguments.churn_args_hash() == 0 {
-            0
-        } else {
-            bind_key(arguments.churn_args_hash())
-        },
+        if arguments.churn_args_hash() == 0 { 0 } else { bind_key(arguments.churn_args_hash()) },
     ))
 }
 
@@ -53,6 +46,5 @@ pub fn bind(path: &Path, arguments: ArgumentIdentity) -> Option<ArgumentIdentity
 pub fn snapshots_allowed(loaded: &Loaded<'_>, arguments: ArgumentIdentity) -> bool {
     loaded.index.len() >= 64
         && (loaded.args_hash == arguments.args_hash()
-            || (arguments.rename_args_hash() != 0
-                && loaded.rename_args_hash == arguments.rename_args_hash()))
+            || (arguments.rename_args_hash() != 0 && loaded.rename_args_hash == arguments.rename_args_hash()))
 }

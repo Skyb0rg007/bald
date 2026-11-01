@@ -29,31 +29,14 @@ impl FillEnv<'_> {
             }
             return Some(if origin { 0 } else { u64::MAX });
         }
-        let name = self
-            .aliases
-            .iter()
-            .find(|(alias, _)| alias == name)
-            .map_or(name, |(_, target)| target.as_bytes());
-        let (index, region) = self
-            .regions
-            .iter()
-            .enumerate()
-            .rev()
-            .find(|(_, region)| region.name == name)?;
+        let name = self.aliases.iter().find(|(alias, _)| alias == name).map_or(name, |(_, target)| target.as_bytes());
+        let (index, region) = self.regions.iter().enumerate().rev().find(|(_, region)| region.name == name)?;
         let key = (index, origin);
         if self.active.borrow().contains(&key) || self.active.borrow().len() >= REGION_QUERY_LIMIT {
             return None;
         }
         self.active.borrow_mut().push(key);
-        let value = bald_script_expr::eval(
-            if origin {
-                &region.origin
-            } else {
-                &region.length
-            },
-            self,
-        )
-        .ok();
+        let value = bald_script_expr::eval(if origin { &region.origin } else { &region.length }, self).ok();
         self.active.borrow_mut().pop();
         value
     }
@@ -84,11 +67,7 @@ impl BaseEnv for FillEnv<'_> {
         self.region(name, false)
     }
     fn max_page_size(&self) -> u64 {
-        if self.lld {
-            0
-        } else {
-            self.pages.0.unwrap_or(0)
-        }
+        if self.lld { 0 } else { self.pages.0.unwrap_or(0) }
     }
     fn common_page_size(&self) -> u64 {
         self.pages.1.unwrap_or(0)
@@ -113,11 +92,7 @@ fn validate_regions(e: &Expr, env: &FillEnv<'_>) -> bald_script_parse_state::Res
                 .find(|(alias, _)| alias == name)
                 .map_or(name.as_bytes(), |(_, target)| target.as_bytes());
             if !env.regions.iter().any(|region| region.name == name) {
-                return Err(format!(
-                    "memory region not defined: {}",
-                    String::from_utf8_lossy(name)
-                )
-                .into());
+                return Err(format!("memory region not defined: {}", String::from_utf8_lossy(name)).into());
             }
         }
         Expr::Neg(a)
@@ -161,13 +136,7 @@ fn prepare(e: &mut Expr, env: &FillEnv<'_>) -> bald_script_parse_state::Result<(
         Expr::Constant(ConstantKind::CommonPageSize) if lld => {
             return Err("unable to calculate page size".into());
         }
-        Expr::SizeOf(_)
-        | Expr::AlignOf(_)
-        | Expr::Addr(_)
-        | Expr::LoadAddr(_)
-        | Expr::SizeOfHeaders
-            if !lld =>
-        {
+        Expr::SizeOf(_) | Expr::AlignOf(_) | Expr::Addr(_) | Expr::LoadAddr(_) | Expr::SizeOfHeaders if !lld => {
             return Err("nonconstant expression for fill value".into());
         }
         Expr::Dot if lld => return Err("unable to get location counter value".into()),
@@ -176,8 +145,7 @@ fn prepare(e: &mut Expr, env: &FillEnv<'_>) -> bald_script_parse_state::Result<(
             prepare(first, env)?;
             prepare(second, env)?;
             if lld {
-                let value =
-                    bald_script_expr::eval(first, env).map_err(|error| error.to_string())?;
+                let value = bald_script_expr::eval(first, env).map_err(|error| error.to_string())?;
                 bald_script_expr::eval(second, env).map_err(|error| error.to_string())?;
                 *e = Expr::Num(value);
             }
@@ -214,12 +182,7 @@ fn prepare(e: &mut Expr, env: &FillEnv<'_>) -> bald_script_parse_state::Result<(
         }
         Expr::Cond(c, a, b) => {
             prepare(c, env)?;
-            let selected =
-                if bald_script_expr::eval(c, env).map_err(|error| error.to_string())? != 0 {
-                    a
-                } else {
-                    b
-                };
+            let selected = if bald_script_expr::eval(c, env).map_err(|error| error.to_string())? != 0 { a } else { b };
             prepare(selected, env)?;
             *e = *selected.clone();
         }
@@ -256,36 +219,17 @@ pub fn lexical(
     let literal = parser.pos;
     let text = &parser.src[literal..];
     if text.starts_with(b"0x") || text.starts_with(b"0X") {
-        let digits = text[2..]
-            .iter()
-            .take_while(|b| b.is_ascii_hexdigit())
-            .count();
+        let digits = text[2..].iter().take_while(|b| b.is_ascii_hexdigit()).count();
         parser.pos += 2 + digits;
         let closed = (0..open).all(|_| parser.eat(")"));
         parser.skip_ws();
-        let suffix = parser
-            .src
-            .get(parser.pos)
-            .is_some_and(|b| b.is_ascii_alphanumeric() || *b == b'_');
+        let suffix = parser.src.get(parser.pos).is_some_and(|b| b.is_ascii_alphanumeric() || *b == b'_');
         if !parser.st.lld
             && digits > 0
             && closed
             && !parser.src.get(parser.pos).is_some_and(|b| {
-                matches!(
-                    b,
-                    b'+' | b'-'
-                        | b'*'
-                        | b'/'
-                        | b'%'
-                        | b'<'
-                        | b'>'
-                        | b'&'
-                        | b'|'
-                        | b'^'
-                        | b'='
-                        | b'!'
-                ) && (*b != b'/'
-                    || !bald_script_parse_state::discard_trailer(&parser.src[parser.pos..]))
+                matches!(b, b'+' | b'-' | b'*' | b'/' | b'%' | b'<' | b'>' | b'&' | b'|' | b'^' | b'=' | b'!')
+                    && (*b != b'/' || !bald_script_parse_state::discard_trailer(&parser.src[parser.pos..]))
             })
             && parser.peek() != Some(b'?')
             && (!suffix || parser.pos > literal + 2 + digits)
@@ -296,13 +240,7 @@ pub fn lexical(
             if digits % 2 != 0 {
                 bytes.push(digit(hex[0]));
             }
-            bytes.extend(
-                hex[digits % 2..]
-                    .as_chunks::<2>()
-                    .0
-                    .iter()
-                    .map(|pair| digit(pair[0]) * 16 + digit(pair[1])),
-            );
+            bytes.extend(hex[digits % 2..].as_chunks::<2>().0.iter().map(|pair| digit(pair[0]) * 16 + digit(pair[1])));
             return Ok(Some(bald_script_sections::Fill { bytes }));
         }
     }
@@ -344,18 +282,9 @@ pub fn type_preview(
     aliases: &[(bald_script_name::Name, bald_script_name::Name)],
 ) -> bald_script_parse_state::Result<(u32, bool)> {
     if lld {
-        let env = FillEnv {
-            lld,
-            pages,
-            regions,
-            aliases,
-            active: RefCell::new(Vec::new()),
-            missing_regions: None,
-        };
+        let env = FillEnv { lld, pages, regions, aliases, active: RefCell::new(Vec::new()), missing_regions: None };
         let value = evaluate(expression.clone(), &env)?;
-        return u32::try_from(value)
-            .map(|value| (value, false))
-            .map_err(|_| "section TYPE exceeds u32".into());
+        return u32::try_from(value).map(|value| (value, false)).map_err(|_| "section TYPE exceeds u32".into());
     }
     let deferred = contains_late_values(expression);
     let env = TypeEnv {
@@ -364,19 +293,13 @@ pub fn type_preview(
         regions,
         aliases,
         pages: (
-            pages
-                .0
-                .unwrap_or(default_max.max(4096))
-                .max(pages.1.unwrap_or(4096)),
+            pages.0.unwrap_or(default_max.max(4096)).max(pages.1.unwrap_or(4096)),
             pages.1.unwrap_or(4096).min(pages.0.unwrap_or(u64::MAX)),
         ),
     };
     let value = bald_script_expr::eval(expression, &env)
         .map_err(|error| error.to_string().into())
-        .and_then(|value| {
-            u32::try_from(value)
-                .map_err(|_| bald_error::Diagnostic::from("section TYPE exceeds u32"))
-        });
+        .and_then(|value| u32::try_from(value).map_err(|_| bald_error::Diagnostic::from("section TYPE exceeds u32")));
     match value {
         Ok(value) => Ok((value, deferred)),
         Err(_) if deferred => Ok((0, true)),
@@ -404,9 +327,7 @@ fn contains_late_values(e: &Expr) -> bool {
         | Expr::DataSegmentAlign(a, b)
         | Expr::DataSegmentRelroEnd(a, b)
         | Expr::Align(Some(a), b) => contains_late_values(a) || contains_late_values(b),
-        Expr::Cond(c, a, b) => {
-            contains_late_values(c) || contains_late_values(a) || contains_late_values(b)
-        }
+        Expr::Cond(c, a, b) => contains_late_values(c) || contains_late_values(a) || contains_late_values(b),
         Expr::Chain(first, rest) => {
             contains_late_values(first) || rest.iter().any(|(_, child)| contains_late_values(child))
         }
@@ -454,31 +375,14 @@ impl BaseEnv for TypeEnv<'_> {
 }
 impl TypeEnv<'_> {
     fn region(&self, name: &[u8], origin: bool) -> Option<u64> {
-        let name = self
-            .aliases
-            .iter()
-            .find(|(alias, _)| alias == name)
-            .map_or(name, |(_, target)| target.as_bytes());
-        let (index, region) = self
-            .regions
-            .iter()
-            .enumerate()
-            .rev()
-            .find(|(_, region)| region.name == name)?;
+        let name = self.aliases.iter().find(|(alias, _)| alias == name).map_or(name, |(_, target)| target.as_bytes());
+        let (index, region) = self.regions.iter().enumerate().rev().find(|(_, region)| region.name == name)?;
         let key = (index, origin);
         if self.active.borrow().contains(&key) || self.active.borrow().len() >= REGION_QUERY_LIMIT {
             return None;
         }
         self.active.borrow_mut().push(key);
-        let value = bald_script_expr::eval(
-            if origin {
-                &region.origin
-            } else {
-                &region.length
-            },
-            self,
-        )
-        .ok();
+        let value = bald_script_expr::eval(if origin { &region.origin } else { &region.length }, self).ok();
         self.active.borrow_mut().pop();
         value
     }

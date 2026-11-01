@@ -16,9 +16,7 @@ pub fn handle(
     if !arg.starts_with(['/', '-']) || arg.starts_with("--") {
         return Ok(false);
     }
-    let (key, value) = arg[1..]
-        .split_once(':')
-        .map_or((&arg[1..], None), |(k, v)| (k, Some(v)));
+    let (key, value) = arg[1..].split_once(':').map_or((&arg[1..], None), |(k, v)| (k, Some(v)));
     if arg.starts_with('-')
         && value.is_none()
         && !program_is_lld_link
@@ -47,11 +45,8 @@ pub fn handle(
     if value == Some("") && bald_args_pe_compat::empty_joined(key, state) {
         return Ok(true);
     }
-    let required = || -> Result<&str> {
-        value
-            .filter(|s| !s.is_empty())
-            .ok_or_else(|| msg(format!("{arg} requires a value")))
-    };
+    let required =
+        || -> Result<&str> { value.filter(|s| !s.is_empty()).ok_or_else(|| msg(format!("{arg} requires a value"))) };
     let no_value = || -> Result<()> {
         if value.is_some() {
             return Err(msg(format!("unexpected value for {arg}")));
@@ -63,9 +58,7 @@ pub fn handle(
             bail!("lld-link /lib librarian mode is not supported; use llvm-lib");
         }
         "out" => {
-            state.common.output = value
-                .ok_or_else(|| msg(format!("{arg} requires a value")))?
-                .into();
+            state.common.output = value.ok_or_else(|| msg(format!("{arg} requires a value")))?.into();
             state.common.output_explicit = !state.common.output.as_os_str().is_empty();
         }
         "entry" => {
@@ -79,11 +72,7 @@ pub fn handle(
         "libpath" => state.input.lib_dirs.push(required()?.into()),
         "implib" => state.pe.out_implib = Some(required()?.into()),
         "pdb" => {
-            state.pe.pdb = Some(
-                value
-                    .ok_or_else(|| msg(format!("{arg} requires a value")))?
-                    .into(),
-            );
+            state.pe.pdb = Some(value.ok_or_else(|| msg(format!("{arg} requires a value")))?.into());
         }
         "mapinfo" if required()?.eq_ignore_ascii_case("exports") => state.pe.map_exports = true,
         "lldmap" | "map" => {
@@ -136,10 +125,7 @@ pub fn handle(
             state.pe.repro = false;
         }
         "include" | "alternatename" | "defaultlib" | "section" | "merge" | "failifmismatch" => {
-            state
-                .pe
-                .directives
-                .push(format!("/{}:{}", key.to_ascii_lowercase(), required()?));
+            state.pe.directives.push(format!("/{}:{}", key.to_ascii_lowercase(), required()?));
         }
         "nodefaultlib" | "disallowlib" => {
             if let Some(name) = value {
@@ -150,9 +136,9 @@ pub fn handle(
                 state.pe.no_default_libraries = true;
             }
         }
-        "debug" => bald_args_pe_values::debug(&mut state.pe, value, |message| {
-            diagnostics.warn(format_args!("{message}"))
-        })?,
+        "debug" => {
+            bald_args_pe_values::debug(&mut state.pe, value, |message| diagnostics.warn(format_args!("{message}")))?
+        }
         "wx" => state.common.fatal_warnings = boolean(value)?,
         "largeaddressaware" => state.pe.large_address_aware = Some(boolean(value)?),
         "cetcompat" => state.pe.cet_compat = boolean(value)?,
@@ -244,18 +230,12 @@ pub fn handle(
         "dynamicbase" => state.pe.dynamic_base = Some(boolean(value)?),
         "align" => {
             state.pe.note_section_alignment();
-            state.pe.section_alignment =
-                u32::try_from(bald_args_pe_values::numbers(required()?, false)?.0)?
+            state.pe.section_alignment = u32::try_from(bald_args_pe_values::numbers(required()?, false)?.0)?
         }
-        "filealign" => {
-            state.pe.file_alignment =
-                u32::try_from(bald_args_pe_values::numbers(required()?, false)?.0)?
+        "filealign" => state.pe.file_alignment = u32::try_from(bald_args_pe_values::numbers(required()?, false)?.0)?,
+        "call-graph-ordering-file" => {
+            bald_args_parse_c::optimization::call_graph_file(required()?, &mut state.common, &mut state.optimization)?
         }
-        "call-graph-ordering-file" => bald_args_parse_c::optimization::call_graph_file(
-            required()?,
-            &mut state.common,
-            &mut state.optimization,
-        )?,
         "call-graph-profile-sort" => {
             state.optimization.call_graph_profile_sort = if boolean(value)? {
                 bald_call_graph_types::CallGraphProfileSort::Hfsort

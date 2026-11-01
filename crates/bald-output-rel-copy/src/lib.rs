@@ -71,10 +71,7 @@ pub fn copy(
                 let content_end = add(
                     placement.offset,
                     u64::try_from(bytes.len()).map_err(|error| {
-                        bald_error::implementation::integer_context(
-                            error,
-                            "input section size exceeds u64",
-                        )
+                        bald_error::implementation::integer_context(error, "input section size exceeds u64")
                     })?,
                     "input-section placement",
                 )?;
@@ -86,17 +83,8 @@ pub fn copy(
                         output_section.size
                     )));
                 }
-                let destination_offset = add(
-                    section_offset,
-                    placement.offset,
-                    "input-section output offset",
-                )?;
-                let destination = output_range(
-                    out.len(),
-                    destination_offset,
-                    bytes.len(),
-                    "input-section contents",
-                )?;
+                let destination_offset = add(section_offset, placement.offset, "input-section output offset")?;
+                let destination = output_range(out.len(), destination_offset, bytes.len(), "input-section contents")?;
                 if output_section.flags & SHF_EXECINSTR != 0 {
                     code.push((output_index, placement.offset, content_end));
                 }
@@ -104,12 +92,7 @@ pub fn copy(
                     contents.push((output_index, destination.clone()));
                 }
                 out.copy(destination, &bytes, false);
-                if record
-                    && deletions.total(InputSectionId::from_usize_unchecked(
-                        file_index,
-                        section_index,
-                    )) == 0
-                {
+                if record && deletions.total(InputSectionId::from_usize_unchecked(file_index, section_index)) == 0 {
                     jobs.push(bald_input_cache_types::SectionCopyRecord::new(
                         SectionId::from_usize_unchecked(section_index),
                         destination_offset,
@@ -119,11 +102,7 @@ pub fn copy(
             }
             if is_unwind {
                 let (size, align) = object.section_geometry(section_index);
-                let size = size
-                    - deletions.total(InputSectionId::from_usize_unchecked(
-                        file_index,
-                        section_index,
-                    ));
+                let size = size - deletions.total(InputSectionId::from_usize_unchecked(file_index, section_index));
                 if size != 0 {
                     unwind.push(bald_output_rel_metadata::unwind::BridgeSpan {
                         section: output_index,
@@ -145,20 +124,12 @@ pub fn copy(
         let mut cursor = 0;
         for (index, (section, &offset)) in outsecs.iter().zip(offsets).enumerate() {
             if !section.is_nobits() {
-                let bounds = output_range(
-                    out.len(),
-                    offset,
-                    usize::try_from(section.size)?,
-                    "output section",
-                )?;
+                let bounds = output_range(out.len(), offset, usize::try_from(section.size)?, "output section")?;
                 let first = cursor;
                 while cursor < contents.len() && contents[cursor].0 == index {
                     cursor += 1;
                 }
-                out.gaps_sorted(
-                    bounds,
-                    contents[first..cursor].iter().map(|(_, span)| span.clone()),
-                )?;
+                out.gaps_sorted(bounds, contents[first..cursor].iter().map(|(_, span)| span.clone()))?;
             }
         }
     }

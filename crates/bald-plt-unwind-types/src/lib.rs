@@ -8,10 +8,7 @@ pub struct Hints {
     pub bias: bool,
 }
 impl Hints {
-    pub const NONE: Self = Self {
-        wide: false,
-        bias: false,
-    };
+    pub const NONE: Self = Self { wide: false, bias: false };
 }
 
 #[derive(Clone, Copy)]
@@ -48,16 +45,11 @@ impl Plan {
     /// Use final addresses, including script placement, without narrowing a
     /// choice once it has affected output geometry.
     pub fn hints(&self, eh: u64, pc: u64) -> Hints {
-        let place = eh
-            .wrapping_add(self.offset)
-            .wrapping_add(self.pc_offset() as u64);
+        let place = eh.wrapping_add(self.offset).wrapping_add(self.pc_offset() as u64);
         Hints {
             wide: self.wide
-                || self.x64
-                    && (i32::try_from(pc.wrapping_sub(place) as i64).is_err()
-                        || self.span > i32::MAX as u64),
-            bias: self.bias.is_some()
-                || pc.wrapping_add(u64::from(self.phase)) & u64::from(self.mask) != 0,
+                || self.x64 && (i32::try_from(pc.wrapping_sub(place) as i64).is_err() || self.span > i32::MAX as u64),
+            bias: self.bias.is_some() || pc.wrapping_add(u64::from(self.phase)) & u64::from(self.mask) != 0,
         }
     }
 }

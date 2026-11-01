@@ -1,8 +1,6 @@
 use bald_macho_ids::{AtomId, InputSectionId, ObjectId, SymbolId};
 use bald_macho_input::MachoObject;
-use bald_macho_types::{
-    ARM64_RELOC_SUBTRACTOR, CPU_TYPE_X86_64, RelocationInfo, X86_64_RELOC_SUBTRACTOR,
-};
+use bald_macho_types::{ARM64_RELOC_SUBTRACTOR, CPU_TYPE_X86_64, RelocationInfo, X86_64_RELOC_SUBTRACTOR};
 use rayon::prelude::*;
 
 pub mod implicit;
@@ -48,11 +46,7 @@ pub fn prune_eh_frame(objects: &mut [MachoObject], is_live: impl Fn(AtomId) -> b
         };
         let bytes = obj.section_bytes(&obj.sections[si]).to_vec();
         let relocs = std::mem::take(&mut obj.sections[si].relocs);
-        let subtractor = if obj.cputype == CPU_TYPE_X86_64 {
-            X86_64_RELOC_SUBTRACTOR
-        } else {
-            ARM64_RELOC_SUBTRACTOR
-        };
+        let subtractor = if obj.cputype == CPU_TYPE_X86_64 { X86_64_RELOC_SUBTRACTOR } else { ARM64_RELOC_SUBTRACTOR };
 
         // Entry boundaries, and for each whether it is a CIE.
         let mut entries: Vec<(usize, usize, bool)> = Vec::new();
@@ -273,17 +267,10 @@ pub fn prune_eh_frame(objects: &mut [MachoObject], is_live: impl Fn(AtomId) -> b
 /// GOT relocations address a pointer slot. The CIE must tell the unwinder to
 /// dereference that slot before calling the personality function.
 pub fn validate_personalities(object: &MachoObject<'_>) -> anyhow::Result<()> {
-    for section in object
-        .sections
-        .iter()
-        .filter(|s| s.sectname == "__eh_frame")
-    {
+    for section in object.sections.iter().filter(|s| s.sectname == "__eh_frame") {
         if !section.relocs.iter().any(|r| {
             if object.cputype == CPU_TYPE_X86_64 {
-                matches!(
-                    r.r_type(),
-                    bald_macho_types::X86_64_RELOC_GOT | bald_macho_types::X86_64_RELOC_GOT_LOAD
-                )
+                matches!(r.r_type(), bald_macho_types::X86_64_RELOC_GOT | bald_macho_types::X86_64_RELOC_GOT_LOAD)
             } else {
                 r.r_type() == bald_macho_types::ARM64_RELOC_POINTER_TO_GOT
             }
@@ -297,8 +284,7 @@ pub fn validate_personalities(object: &MachoObject<'_>) -> anyhow::Result<()> {
             if !record.is_cie() {
                 continue;
             }
-            let Some((at, encoding)) =
-                bald_macho_unwind::cie_encodings(record.body()).and_then(|e| e.personality)
+            let Some((at, encoding)) = bald_macho_unwind::cie_encodings(record.body()).and_then(|e| e.personality)
             else {
                 continue;
             };
@@ -309,18 +295,14 @@ pub fn validate_personalities(object: &MachoObject<'_>) -> anyhow::Result<()> {
                         && if object.cputype == CPU_TYPE_X86_64 {
                             matches!(
                                 r.r_type(),
-                                bald_macho_types::X86_64_RELOC_GOT
-                                    | bald_macho_types::X86_64_RELOC_GOT_LOAD
+                                bald_macho_types::X86_64_RELOC_GOT | bald_macho_types::X86_64_RELOC_GOT_LOAD
                             )
                         } else {
                             r.r_type() == bald_macho_types::ARM64_RELOC_POINTER_TO_GOT
                         }
                 })
             {
-                anyhow::bail!(
-                    "{}: unexpected personality encoding {encoding:#x}",
-                    object.name
-                );
+                anyhow::bail!("{}: unexpected personality encoding {encoding:#x}", object.name);
             }
         }
     }

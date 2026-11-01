@@ -32,31 +32,20 @@ pub(super) fn sections<'link>(
         && memchr::memmem::find(strings, b".gnu.warning.").is_some()
     {
         for header in headers {
-            let Some(symbol) = super::c_str(strings, header.sh_name as u64)
-                .and_then(|name| name.strip_prefix(b".gnu.warning."))
+            let Some(symbol) =
+                super::c_str(strings, header.sh_name as u64).and_then(|name| name.strip_prefix(b".gnu.warning."))
             else {
                 continue;
             };
             if header.sh_type != SHT_NOBITS {
-                let text = super::cast_slice(
-                    data,
-                    header.sh_offset,
-                    usize::try_from(header.sh_size)?,
-                    "GNU warning section",
-                )?;
+                let text =
+                    super::cast_slice(data, header.sh_offset, usize::try_from(header.sh_size)?, "GNU warning section")?;
                 warnings.push((symbol, text));
             }
         }
     }
     Ok(storage.with_arena(|arena| {
         let warnings = arena.copy_slice(&warnings);
-        &arena.slice(
-            1,
-            Sections {
-                headers,
-                warnings,
-                osabi: ehdr.e_ident[7],
-            },
-        )[0]
+        &arena.slice(1, Sections { headers, warnings, osabi: ehdr.e_ident[7] })[0]
     }))
 }

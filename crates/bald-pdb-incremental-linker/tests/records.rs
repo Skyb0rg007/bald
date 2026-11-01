@@ -17,25 +17,9 @@ fn section(number: u16, updated: bool) -> Vec<u8> {
     bytes[4..6].copy_from_slice(&number.to_le_bytes());
     bytes[6] = 12;
     let n = u32::from(number);
-    put32(
-        &mut bytes,
-        8,
-        if updated {
-            0x8000 + n * 0x1000
-        } else {
-            n * 0x1000
-        },
-    );
+    put32(&mut bytes, 8, if updated { 0x8000 + n * 0x1000 } else { n * 0x1000 });
     put32(&mut bytes, 12, if updated { 0x777 + n } else { 256 });
-    put32(
-        &mut bytes,
-        16,
-        if updated {
-            0x4000_0040 + n
-        } else {
-            0x6000_0020
-        },
-    );
+    put32(&mut bytes, 16, if updated { 0x4000_0040 + n } else { 0x6000_0020 });
     bytes[20..23].copy_from_slice(&[b'.', b's', b'0' + number as u8]);
     bytes
 }
@@ -100,19 +84,12 @@ fn edits_preserve_opaque_records_and_match_independent_wire_bytes() {
                     }
                     let span = |name: &[u8]| {
                         let matching: Vec<_> = groups.iter().filter(|g| g.name == name).collect();
-                        matching
-                            .iter()
-                            .map(|g| g.offset)
-                            .min()
-                            .zip(matching.iter().map(|g| g.offset + g.size).max())
+                        matching.iter().map(|g| g.offset).min().zip(matching.iter().map(|g| g.offset + g.size).max())
                     };
                     let old_end = if resized { 56 } else { 48 };
                     let end = span(b"g\xff").map_or(old_end, |(_, end)| end.max(old_end));
-                    let mut expected = vec![
-                        opaque.clone(),
-                        section(1, header_count != 0),
-                        group(1, b"g\xff", 16, end - 16),
-                    ];
+                    let mut expected =
+                        vec![opaque.clone(), section(1, header_count != 0), group(1, b"g\xff", 16, end - 16)];
                     if let Some((start, end)) = span(b"h") {
                         expected.push(group(1, b"h", start, end - start));
                     }
@@ -128,18 +105,11 @@ fn edits_preserve_opaque_records_and_match_independent_wire_bytes() {
                         }
                     }
                     let (expected, expected_size) = stream(&expected);
-                    let sizes = if resized {
-                        vec![(1, 32, 16, 24)]
-                    } else {
-                        vec![]
-                    };
+                    let sizes = if resized { vec![(1, 32, 16, 24)] } else { vec![] };
                     let result = linker_stream(
                         &old,
                         size,
-                        (header_count != 0).then_some(Sections {
-                            headers: &headers,
-                            names: &[],
-                        }),
+                        (header_count != 0).then_some(Sections { headers: &headers, names: &[] }),
                         &sizes,
                         &groups,
                     )
@@ -170,11 +140,6 @@ fn malformed_record_boundaries_retain_diagnostics() {
         (&[4, 0, 0, 0, 7, 0, 0, 0], 8, "truncated linker symbol"),
     ];
     for &(bytes, size, message) in cases {
-        assert_eq!(
-            linker_stream(bytes, size, None, &[], &[])
-                .unwrap_err()
-                .to_string(),
-            message
-        );
+        assert_eq!(linker_stream(bytes, size, None, &[], &[]).unwrap_err().to_string(), message);
     }
 }

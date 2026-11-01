@@ -27,11 +27,7 @@ fn repeated_reads_and_clones_reuse_selection_without_lookahead_scans() {
         let assignments = commands.iter().inspect(|_| visits.set(visits.get() + 1));
         let ids: Vec<_> = commands.effective(assignments).map(|a| a.id).collect();
         assert_eq!(ids, [AssignId::from_u32(1)]);
-        assert_eq!(
-            visits.get(),
-            2,
-            "cached reads visit the assignment stream once"
-        );
+        assert_eq!(visits.get(), 2, "cached reads visit the assignment stream once");
     }
 }
 
@@ -75,11 +71,7 @@ fn ordinary_streams_do_not_initialize_or_scan_the_cache() {
     let visits = Cell::new(0);
     let assignments = commands.iter().inspect(|_| visits.set(visits.get() + 1));
     assert_eq!(commands.effective(assignments).count(), 1);
-    assert_eq!(
-        visits.get(),
-        4,
-        "ordinary PROVIDE keeps its existing preceding scan"
-    );
+    assert_eq!(visits.get(), 4, "ordinary PROVIDE keeps its existing preceding scan");
 }
 
 #[test]
@@ -93,11 +85,7 @@ fn parser_seed_avoids_even_the_first_cold_lookahead() {
     let visits = Cell::new(0);
     let assignments = commands.iter().inspect(|_| visits.set(visits.get() + 1));
     assert_eq!(commands.effective(assignments).count(), 1);
-    assert_eq!(
-        visits.get(),
-        2,
-        "parser seed must avoid the initial AST rebuild"
-    );
+    assert_eq!(visits.get(), 2, "parser seed must avoid the initial AST rebuild");
     commands[0].overlay_boundary = false;
     assert_eq!(selected(&commands), [AssignId::from_u32(0)]);
 }
@@ -106,11 +94,7 @@ fn parser_seed_avoids_even_the_first_cold_lookahead() {
 fn seeds_preserve_all_explicit_positions_and_unrecognized_mutated_names() {
     for user in 0..=3 {
         for hidden in [false, true] {
-            let mut entries = vec![
-                assignment(0, true),
-                assignment(1, true),
-                assignment(2, true),
-            ];
+            let mut entries = vec![assignment(0, true), assignment(1, true), assignment(2, true)];
             let mut explicit = assignment(3, false);
             explicit.hidden = hidden;
             entries.insert(user, explicit);
@@ -118,9 +102,7 @@ fn seeds_preserve_all_explicit_positions_and_unrecognized_mutated_names() {
             for assignment in &entries {
                 parsed.observe(assignment);
             }
-            let expected: Vec<_> = bald_script_assignments::effective(entries.iter())
-                .map(|a| a.id)
-                .collect();
+            let expected: Vec<_> = bald_script_assignments::effective(entries.iter()).map(|a| a.id).collect();
             let mut commands: Commands<_> = entries.into();
             commands.seed(parsed);
             assert_eq!(selected(&commands), expected);

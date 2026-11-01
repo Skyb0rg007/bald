@@ -22,10 +22,7 @@ pub fn is_file(cache: CacheRecorder<'_>, path: &Path) -> bool {
 
 /// Record both present candidates and failed probes during tool discovery.
 /// Rejected tools are dependencies too: replacing one may make it compatible.
-pub fn record_file_probe(
-    context: &bald_input_load::InputContext<'_>,
-    path: &Path,
-) -> anyhow::Result<()> {
+pub fn record_file_probe(context: &bald_input_load::InputContext<'_>, path: &Path) -> anyhow::Result<()> {
     // A full link may change only its compiler, leaving parsed-object records
     // unchanged. Refresh the ledger rather than retaining the old tool proof.
     bald_input_cache_state::mark_cache_stale(context.cache_recorder());

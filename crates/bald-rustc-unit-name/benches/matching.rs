@@ -17,11 +17,7 @@ fn fixture(count: usize, shape: &str, current: bool) -> Vec<String> {
                 _ => index,
             };
             match shape {
-                "incremental"
-                | "incremental-duplicate"
-                | "incremental-single"
-                | "unicode"
-                | "long" => format!(
+                "incremental" | "incremental-duplicate" | "incremental-single" | "unicode" | "long" => format!(
                     "{}crate-{index:016x}.codegen{index:025x}.{}.rcgu.o",
                     if shape == "unicode" {
                         "编译单元/λ/".into()
@@ -45,20 +41,11 @@ fn fixture(count: usize, shape: &str, current: bool) -> Vec<String> {
 fn run(recorded: &[String], current: &[String], unknown_size: bool) -> Vec<Option<usize>> {
     if unknown_size {
         match_units(
-            black_box(recorded)
-                .iter()
-                .filter(|_| black_box(true))
-                .map(String::as_str),
-            black_box(current)
-                .iter()
-                .filter(|_| black_box(true))
-                .map(String::as_str),
+            black_box(recorded).iter().filter(|_| black_box(true)).map(String::as_str),
+            black_box(current).iter().filter(|_| black_box(true)).map(String::as_str),
         )
     } else {
-        match_units(
-            black_box(recorded).iter().map(String::as_str),
-            black_box(current).iter().map(String::as_str),
-        )
+        match_units(black_box(recorded).iter().map(String::as_str), black_box(current).iter().map(String::as_str))
     }
 }
 
@@ -80,16 +67,12 @@ fn main() {
     let current = fixture(count, shape, true);
     let output = run(&recorded, &current, unknown_size);
     if let Some(path) = args.get(5) {
-        let bytes: Vec<_> = output
-            .iter()
-            .flat_map(|value| value.map_or(u64::MAX, |v| v as u64).to_le_bytes())
-            .collect();
+        let bytes: Vec<_> =
+            output.iter().flat_map(|value| value.map_or(u64::MAX, |v| v as u64).to_le_bytes()).collect();
         std::fs::write(path, bytes).unwrap();
     }
-    let fingerprint = output.iter().fold(0u64, |h, value| {
-        h.wrapping_mul(31)
-            .wrapping_add(value.map_or(u64::MAX, |v| v as u64))
-    });
+    let fingerprint =
+        output.iter().fold(0u64, |h, value| h.wrapping_mul(31).wrapping_add(value.map_or(u64::MAX, |v| v as u64)));
     drop(output);
     let start = Instant::now();
     for _ in 0..iterations {
@@ -99,9 +82,5 @@ fn main() {
             black_box(run(&recorded, &current, unknown_size));
         }
     }
-    println!(
-        "{{\"ns\":{},\"count\":{},\"fingerprint\":{fingerprint}}}",
-        start.elapsed().as_nanos(),
-        current.len()
-    );
+    println!("{{\"ns\":{},\"count\":{},\"fingerprint\":{fingerprint}}}", start.elapsed().as_nanos(), current.len());
 }

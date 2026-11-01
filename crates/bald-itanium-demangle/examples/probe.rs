@@ -2,11 +2,7 @@ use std::io::BufRead;
 fn main() {
     let mut names: Vec<String> = std::env::args().skip(1).collect();
     if names.is_empty() {
-        names = std::io::stdin()
-            .lock()
-            .lines()
-            .map_while(Result::ok)
-            .collect();
+        names = std::io::stdin().lock().lines().map_while(Result::ok).collect();
     }
     for name in names {
         println!(

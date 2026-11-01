@@ -37,9 +37,7 @@ pub fn restart_on_conflict() -> bool {
     restart_for_host(bald_pool_topology::linux_hybrid_host(), || {
         let topology = bald_pool_topology::TopologySnapshot::current();
         EXTRACTION.restart_on_conflict(
-            topology
-                .logical_cpus()
-                .max(bald_pool_topology::inherited_cpus().map_or(0, <[usize]>::len)),
+            topology.logical_cpus().max(bald_pool_topology::inherited_cpus().map_or(0, <[usize]>::len)),
             topology.logical_per_core(),
             topology.performance_cores(),
         )
@@ -58,27 +56,17 @@ pub fn initial_choice<'link>(ld_lld: bool, compact: bool) -> Chosen<'link> {
     chosen
 }
 /// Seed regular owners and the visibility-aware shared COMMON providers.
-pub fn seed_definitions(
-    chosen: &mut Chosen<'_>,
-    file_seeds: &[FileSeed<'_, '_>],
-    shadows: &DsoShadows,
-) {
+pub fn seed_definitions(chosen: &mut Chosen<'_>, file_seeds: &[FileSeed<'_, '_>], shadows: &DsoShadows) {
     for (file, seed) in file_seeds.iter().enumerate() {
         for &entry in &seed.strong_shadows {
             if seed.dso {
-                chosen.shared_commons.define(
-                    entry.key(),
-                    file,
-                    seed.as_needed && !shadows.is_active(file),
-                );
+                chosen.shared_commons.define(entry.key(), file, seed.as_needed && !shadows.is_active(file));
             } else {
                 chosen.note_strong_definer(entry, file);
             }
         }
         if chosen.lld_watch {
-            chosen
-                .lld_shadowed
-                .extend(seed.shadows.iter().map(|entry| entry.key()));
+            chosen.lld_shadowed.extend(seed.shadows.iter().map(|entry| entry.key()));
         }
     }
 }
@@ -97,16 +85,8 @@ pub fn read_definitions<'table>(
                 input,
                 symbol: 0,
                 reference: false,
-                state: if seed.dso {
-                    entry.shared_state(lazy)
-                } else {
-                    entry.state(lazy)
-                },
-                value: if seed.dso && lazy.order().is_lld() {
-                    REAL_DEF
-                } else {
-                    WEAK_DEF
-                },
+                state: if seed.dso { entry.shared_state(lazy) } else { entry.state(lazy) },
+                value: if seed.dso && lazy.order().is_lld() { REAL_DEF } else { WEAK_DEF },
             });
         }
         if !seed.dso {
@@ -148,10 +128,7 @@ pub fn hold_as_needed_libraries<'a, 'link, 'table>(
         .enumerate()
         .filter(|(library, seed)| {
             seed.as_needed
-                && seed
-                    .queue
-                    .iter()
-                    .any(|entry| keeps_seed(lazy, entry) && !shadows.hides(entry, *library, order))
+                && seed.queue.iter().any(|entry| keeps_seed(lazy, entry) && !shadows.hides(entry, *library, order))
         })
         .map(|(library, seed)| HeldReferences { library, seed })
         .collect()
@@ -167,11 +144,7 @@ pub fn seed_command_line<'link>(
     // GNU does not apply --wrap to option-level -u names.
     for name in undefined {
         let name: &'link [u8] = storage.retain(name.clone().into_bytes());
-        let Some(entry) = worklist.lazy.entry(
-            name_hash(name),
-            name_confirm(name_hash_keys, name),
-            name.len(),
-        ) else {
+        let Some(entry) = worklist.lazy.entry(name_hash(name), name_confirm(name_hash_keys, name), name.len()) else {
             continue;
         };
         let mut queued = QueueEntry::new(worklist.lazy, entry, false);
@@ -198,18 +171,15 @@ pub fn drop_defined_command_line_seeds(
     let roots = &worklist.queue[..count];
     // Rare: a root an --as-needed library may define. Only then are the
     // objects' references searched for one that needs the library.
-    let candidates: Vec<usize> = (roots.iter())
-        .map(|entry| entry.entry.key())
-        .filter(|&key| shadows.as_needed_definer(key))
-        .collect();
+    let candidates: Vec<usize> =
+        (roots.iter()).map(|entry| entry.entry.key()).filter(|&key| shadows.as_needed_definer(key)).collect();
     let needed: Vec<usize> = if candidates.is_empty() {
         Vec::new()
     } else {
         (file_seeds.iter().enumerate())
             .flat_map(|(file, seed)| seed.queue.iter().map(move |entry| (file, entry)))
             .filter(|(file, entry)| {
-                candidates.contains(&entry.entry.key())
-                    && shadows.needed_by_object(entry, *file, lazy.order())
+                candidates.contains(&entry.entry.key()) && shadows.needed_by_object(entry, *file, lazy.order())
             })
             .map(|(_, entry)| entry.entry.key())
             .collect()
@@ -240,10 +210,7 @@ pub fn drop_defined_command_line_seeds(
 }
 
 fn seed_merge_is_parallel(file_seeds: &[FileSeed<'_, '_>]) -> bool {
-    let seeds: usize = file_seeds
-        .iter()
-        .map(|file| file.definitions.len() + file.queue.len())
-        .sum();
+    let seeds: usize = file_seeds.iter().map(|file| file.definitions.len() + file.queue.len()).sum();
     EXTRACTION.parallel_seed_merge(seeds)
 }
 
@@ -272,40 +239,28 @@ pub fn queue_file_seeds<'link, 'table>(
     causes: &mut Vec<Cause<'link>>,
 ) {
     let order = lazy.order();
-    let queued = file_seeds
-        .iter()
-        .map(|file| file.definitions.len() + file.queue.len())
-        .sum::<usize>();
-    let held_seeds = held
-        .iter()
-        .map(|library| library.seed.queue.len())
-        .sum::<usize>();
+    let queued = file_seeds.iter().map(|file| file.definitions.len() + file.queue.len()).sum::<usize>();
+    let held_seeds = held.iter().map(|library| library.seed.queue.len()).sum::<usize>();
     let parallel = EXTRACTION.parallel_seed_merge(queued - held_seeds);
     // Queue seeds remain in file/symbol order: each file filters its own
     // after every definition.
     let filter = |file_index: usize, file: &FileSeed<'link, 'table>| {
-        if held
-            .binary_search_by_key(&file_index, |library| library.library)
-            .is_ok()
-        {
+        if held.binary_search_by_key(&file_index, |library| library.library).is_ok() {
             return (Vec::new(), Vec::new());
         }
         let referrer = WhyReferrer::File(FileId::from_usize_unchecked(file_index));
         let mut entries = Vec::new();
         let mut file_causes = Vec::new();
         for (symbol_index, entry) in file.queue.iter().enumerate() {
-            let keep = keeps_seed(lazy, entry) && !shadows.hides(entry, file_index, order)
-                && !(file.dso && !order.is_lld()
-                    && !shadows.conditional_for(entry, file_index, order).is_empty());
+            let keep = keeps_seed(lazy, entry)
+                && !shadows.hides(entry, file_index, order)
+                && !(file.dso && !order.is_lld() && !shadows.conditional_for(entry, file_index, order).is_empty());
             if keep {
                 entries.push(*entry);
                 if want_why {
                     // Internal replay needs the file ID; names are retained
                     // only when --why-extract will actually report them.
-                    file_causes.push((
-                        file.names.get(symbol_index).copied().unwrap_or_default(),
-                        referrer,
-                    ));
+                    file_causes.push((file.names.get(symbol_index).copied().unwrap_or_default(), referrer));
                 }
             }
         }
@@ -319,11 +274,8 @@ pub fn queue_file_seeds<'link, 'table>(
         }
         return;
     }
-    let kept: Vec<(Vec<QueueEntry<'table>>, Vec<Cause<'link>>)> = file_seeds
-        .par_iter()
-        .enumerate()
-        .map(|(file_index, file)| filter(file_index, file))
-        .collect();
+    let kept: Vec<(Vec<QueueEntry<'table>>, Vec<Cause<'link>>)> =
+        file_seeds.par_iter().enumerate().map(|(file_index, file)| filter(file_index, file)).collect();
     let (entries, file_causes): (Vec<_>, Vec<_>) = kept.into_iter().unzip();
     queue.extend(bald_parallel_write::par_flatten(entries));
     causes.extend(bald_parallel_write::par_flatten(file_causes));
@@ -338,11 +290,7 @@ pub fn keeps_seed(lazy: &LazyTable, entry: &QueueEntry<'_>) -> bool {
         return entry.entry.regular_state(lazy) == NO_DEF;
     }
     let state = entry.entry.definition_state(lazy);
-    if entry.upgrade_common {
-        state != REAL_DEF
-    } else {
-        state == NO_DEF
-    }
+    if entry.upgrade_common { state != REAL_DEF } else { state == NO_DEF }
 }
 
 #[cfg(test)]

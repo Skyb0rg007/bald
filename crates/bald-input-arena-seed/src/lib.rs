@@ -23,30 +23,24 @@ pub fn riscv_arena_seed(
             // the estimate includes every input. Remove its nominal DSO
             // search allowance before sizing actual first-block storage.
             // Truncated estimates remain conservatively unadjusted.
-            let allowance =
-                if !POOL_POLICY.is_byte_large(bytes) && inputs.len() <= policy.max_stats() {
-                    inputs
-                        .iter()
-                        .filter(|input| {
-                            matches!(input.kind, InputKind::Lib(_) | InputKind::Framework(_))
-                                && !input.link_static
-                                && !input.whole_archive
-                        })
-                        .count() as u64
-                        * policy.nominal_library_bytes()
-                } else {
-                    0
-                };
+            let allowance = if !POOL_POLICY.is_byte_large(bytes) && inputs.len() <= policy.max_stats() {
+                inputs
+                    .iter()
+                    .filter(|input| {
+                        matches!(input.kind, InputKind::Lib(_) | InputKind::Framework(_))
+                            && !input.link_static
+                            && !input.whole_archive
+                    })
+                    .count() as u64
+                    * policy.nominal_library_bytes()
+            } else {
+                0
+            };
             let bytes = bytes.saturating_sub(allowance);
-            POOL_POLICY.is_small_link(bytes)
-                || bytes <= (workers as u64).saturating_mul(FIRST_BLOCK as u64)
+            POOL_POLICY.is_small_link(bytes) || bytes <= (workers as u64).saturating_mul(FIRST_BLOCK as u64)
         })
     {
-        bald_input_storage::CompactArenaSeed::reserve_with_block(
-            storage.clone(),
-            workers,
-            FIRST_BLOCK,
-        )
+        bald_input_storage::CompactArenaSeed::reserve_with_block(storage.clone(), workers, FIRST_BLOCK)
     } else {
         None
     }

@@ -5,11 +5,7 @@ fn input(shape: &str, length: usize, count: usize) -> Vec<u8> {
     let mut input = Vec::new();
     let name = vec![b'x'; length];
     for i in 0..count {
-        let shape = if shape == "mixed" {
-            ["plain", "quoted", "escaped", "doubled"][i % 4]
-        } else {
-            shape
-        };
+        let shape = if shape == "mixed" { ["plain", "quoted", "escaped", "doubled"][i % 4] } else { shape };
         match shape {
             "plain" => {
                 input.extend_from_slice(b" /EXPORT:");
@@ -74,12 +70,9 @@ fn main() {
     for (name, value) in &out {
         for field in std::iter::once(name).chain(value.iter()) {
             owned += usize::from(matches!(field, Cow::Owned(_)));
-            fingerprint = field.iter().fold(fingerprint, |hash, &byte| {
-                hash.wrapping_mul(31).wrapping_add(u64::from(byte))
-            });
-            fingerprint = fingerprint
-                .wrapping_mul(31)
-                .wrapping_add(field.len() as u64);
+            fingerprint =
+                field.iter().fold(fingerprint, |hash, &byte| hash.wrapping_mul(31).wrapping_add(u64::from(byte)));
+            fingerprint = fingerprint.wrapping_mul(31).wrapping_add(field.len() as u64);
         }
     }
     drop(out);

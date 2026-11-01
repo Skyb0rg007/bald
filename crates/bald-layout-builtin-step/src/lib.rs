@@ -90,11 +90,7 @@ pub fn place(s: Step<'_>, session: Option<&Session>) -> Option<()> {
     if s.magic == Magic::NMagic && !*s.wrote_writable && s.section.flags & SHF_WRITE != 0 {
         *s.wrote_writable = true;
         // GNU's unpaged data transition keeps dot's within-page offset.
-        let gap = if s.address.is_multiple_of(s.page) {
-            0
-        } else {
-            s.page
-        };
+        let gap = if s.address.is_multiple_of(s.page) { 0 } else { s.page };
         *s.offset = s.offset.checked_add(gap)?;
         *s.address = s.address.checked_add(gap)?;
     }
@@ -122,10 +118,10 @@ pub fn place(s: Step<'_>, session: Option<&Session>) -> Option<()> {
         if s.section.is_nobits() {
             s.section.offset = FileOffset::new(*s.offset);
         } else {
-            *s.offset = s.offset.checked_add(pad)?.max(
-                s.segment_offset
-                    .checked_add(s.address.checked_sub(s.segment_address)?)?,
-            );
+            *s.offset = s
+                .offset
+                .checked_add(pad)?
+                .max(s.segment_offset.checked_add(s.address.checked_sub(s.segment_address)?)?);
             s.section.offset = FileOffset::new(*s.offset);
             *s.offset = s.offset.checked_add(s.section.size)?;
         }
@@ -205,10 +201,7 @@ mod tests {
         };
         // `.dynamic` in one segment, `--section-start=.got=0x600000` in another.
         run(&mut [(section(0x20), true)], 0x403000);
-        run(
-            &mut [(section(0x10), true), (section(0x8), false)],
-            0x600000,
-        );
+        run(&mut [(section(0x10), true), (section(0x8), false)], 0x600000);
         assert_eq!((relro_start, relro_end), (Some(0x403000), 0x403020));
         // One run still ends on the page the next section starts on.
         let (mut relro_start, mut relro_end) = (None, 0);

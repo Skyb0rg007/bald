@@ -72,11 +72,7 @@ impl<'a> IndexedVisibility<'a> {
 }
 
 #[inline]
-pub fn is_exported(
-    name: &[u8],
-    exported: Option<&[BytePattern]>,
-    unexported: Option<&[BytePattern]>,
-) -> bool {
+pub fn is_exported(name: &[u8], exported: Option<&[BytePattern]>, unexported: Option<&[BytePattern]>) -> bool {
     unexported.is_none_or(|patterns| !matches_compiled_pattern(name, patterns))
         && exported.is_none_or(|patterns| matches_compiled_pattern(name, patterns))
 }
@@ -88,8 +84,7 @@ pub fn records<'a>(
     names: &'a NameTable<'_>,
     options: Visibility<'a>,
 ) -> impl Iterator<Item = (&'a Symbol, bool)> + 'a {
-    let policy =
-        IndexedVisibility::new(options.exported, options.unexported, options.local_symbols);
+    let policy = IndexedVisibility::new(options.exported, options.unexported, options.local_symbols);
     symbols.iter().filter_map(move |symbol| {
         let name = &names[symbol.name];
         let hidden = symbol.private || !policy.is_exported(name);
@@ -98,10 +93,7 @@ pub fn records<'a>(
         }
         let emit = !hidden
             || (!options.discard_locals
-                && policy
-                    .local
-                    .as_ref()
-                    .is_none_or(|(keep, patterns)| patterns.matches(name) == *keep));
+                && policy.local.as_ref().is_none_or(|(keep, patterns)| patterns.matches(name) == *keep));
         Some((symbol, emit))
     })
 }
@@ -112,11 +104,8 @@ pub fn hidden_aliases<'a>(
     names: &'a NameTable<'_>,
     aliases: &'a [(String, String)],
 ) -> FxHashSet<&'a [u8]> {
-    let mut hidden: FxHashSet<_> = symbols
-        .iter()
-        .filter(|symbol| symbol.private)
-        .map(|symbol| &names[symbol.name])
-        .collect();
+    let mut hidden: FxHashSet<_> =
+        symbols.iter().filter(|symbol| symbol.private).map(|symbol| &names[symbol.name]).collect();
     if !hidden.is_empty() {
         loop {
             let before = hidden.len();

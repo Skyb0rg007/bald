@@ -1,13 +1,7 @@
 use bald_pe_export::{Entry, plan, write};
 use rustc_hash::FxHashMap;
 fn entry(name: &str, ordinal: u16) -> Entry {
-    Entry {
-        name: name.into(),
-        target: None,
-        ordinal,
-        noname: false,
-        forwarder: None,
-    }
+    Entry { name: name.into(), target: None, ordinal, noname: false, forwarder: None }
 }
 #[test]
 fn nul_in_export_name() {

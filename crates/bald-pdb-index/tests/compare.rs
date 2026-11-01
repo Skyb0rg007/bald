@@ -3,13 +3,7 @@ use std::cmp::Ordering;
 
 fn reference(a: &[u8], b: &[u8], ascii: bool) -> Ordering {
     a.len().cmp(&b.len()).then_with(|| {
-        if ascii {
-            a.iter()
-                .map(u8::to_ascii_lowercase)
-                .cmp(b.iter().map(u8::to_ascii_lowercase))
-        } else {
-            a.cmp(b)
-        }
+        if ascii { a.iter().map(u8::to_ascii_lowercase).cmp(b.iter().map(u8::to_ascii_lowercase)) } else { a.cmp(b) }
     })
 }
 
@@ -25,11 +19,7 @@ fn folded_words_match_scalar_order_for_all_byte_values_and_positions() {
                 a[at] = x;
                 b[at] = y;
                 for ascii in [false, true] {
-                    assert_eq!(
-                        compare(&a, &b, ascii),
-                        reference(&a, &b, ascii),
-                        "{x} {y} {at}"
-                    );
+                    assert_eq!(compare(&a, &b, ascii), reference(&a, &b, ascii), "{x} {y} {at}");
                 }
             }
         }

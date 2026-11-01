@@ -145,10 +145,7 @@ pub fn field(rtype: u32) -> Option<Field> {
         R_ARM_MOVW_ABS_NC | R_ARM_MOVT_ABS | R_ARM_MOVW_PREL_NC | R_ARM_MOVT_PREL => Field::ArmMov,
         R_ARM_THM_CALL | R_ARM_THM_JUMP24 | R_ARM_THM_TLS_CALL => Field::ThumbBranch25,
         R_ARM_THM_JUMP19 => Field::ThumbBranch21,
-        R_ARM_THM_MOVW_ABS_NC
-        | R_ARM_THM_MOVT_ABS
-        | R_ARM_THM_MOVW_PREL_NC
-        | R_ARM_THM_MOVT_PREL => Field::ThumbMov,
+        R_ARM_THM_MOVW_ABS_NC | R_ARM_THM_MOVT_ABS | R_ARM_THM_MOVW_PREL_NC | R_ARM_THM_MOVT_PREL => Field::ThumbMov,
         R_ARM_THM_JUMP11 => Field::ThumbBranch12,
         R_ARM_THM_JUMP8 => Field::ThumbBranch9,
         R_ARM_THM_ALU_ABS_G0_NC..=R_ARM_THM_ALU_ABS_G3_NC => Field::ThumbImm8,
@@ -183,10 +180,8 @@ impl Field {
     }
     /// A 32-bit Thumb-2 instruction: two halfwords, not one word.
     pub const fn is_thumb32(self) -> bool {
-        matches!(
-            self,
-            Field::ThumbBranch25 | Field::ThumbBranch21 | Field::ThumbMov
-        ) || matches!(self, Field::Pc(pc) if pc.is_thumb32())
+        matches!(self, Field::ThumbBranch25 | Field::ThumbBranch21 | Field::ThumbMov)
+            || matches!(self, Field::Pc(pc) if pc.is_thumb32())
     }
 }
 
@@ -201,9 +196,7 @@ pub fn load<const BE: bool>(bytes: &[u8], field: Field) -> u32 {
         0 => 0,
         1 => u32::from(bytes[0]),
         2 => u32::from(get16::<BE>(bytes)),
-        _ if BE && field.is_thumb32() => {
-            u32::from(get16::<BE>(bytes)) | (u32::from(get16::<BE>(&bytes[2..])) << 16)
-        }
+        _ if BE && field.is_thumb32() => u32::from(get16::<BE>(bytes)) | (u32::from(get16::<BE>(&bytes[2..])) << 16),
         _ => get32::<BE>(bytes),
     }
 }
@@ -231,10 +224,7 @@ pub fn rel_addend<const BE: bool>(rtype: u32, content: &[u8], off: usize) -> i64
     let Some(field) = field(rtype) else {
         return 0;
     };
-    let Some(bytes) = off
-        .checked_add(field.width())
-        .and_then(|end| content.get(off..end))
-    else {
+    let Some(bytes) = off.checked_add(field.width()).and_then(|end| content.get(off..end)) else {
         return 0;
     };
     let word = load::<BE>(bytes, field);
@@ -277,10 +267,7 @@ pub fn icf_field(rtype: u32) -> (usize, u64) {
 /// and neither when no input made a claim — as GNU ld writes it. A
 /// big-endian link's shared libraries are BE8 images; its objects are BE32
 /// until the link makes them BE8, which the caller then says.
-pub fn merge_eflags<'a>(
-    inputs: impl IntoIterator<Item = (&'a str, u32)>,
-    big_endian: bool,
-) -> Result<u32> {
+pub fn merge_eflags<'a>(inputs: impl IntoIterator<Item = (&'a str, u32)>, big_endian: bool) -> Result<u32> {
     let mut float: Option<(&str, u32)> = None;
     for (name, flags) in inputs {
         if flags & EF_ARM_EABIMASK != EF_ARM_EABI_VER5 {
@@ -290,9 +277,7 @@ pub fn merge_eflags<'a>(
             )));
         }
         if flags & EF_ARM_BE8 != 0 && !big_endian {
-            return Err(bald_error::unsupported(format!(
-                "{name}: big-endian (BE8) ARM is not supported"
-            )));
+            return Err(bald_error::unsupported(format!("{name}: big-endian (BE8) ARM is not supported")));
         }
         let abi = flags & (EF_ARM_ABI_FLOAT_HARD | EF_ARM_ABI_FLOAT_SOFT);
         if abi == 0 {
@@ -315,11 +300,7 @@ pub fn merge_eflags<'a>(
 }
 
 fn float_name(abi: u32) -> &'static str {
-    if abi == EF_ARM_ABI_FLOAT_HARD {
-        "hard-float"
-    } else {
-        "soft-float"
-    }
+    if abi == EF_ARM_ABI_FLOAT_HARD { "hard-float" } else { "soft-float" }
 }
 
 /// Equivalent field codec for static-base relative relocations.

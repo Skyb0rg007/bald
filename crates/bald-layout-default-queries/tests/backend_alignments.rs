@@ -10,28 +10,16 @@ fn shared_backend_descriptions_keep_gnu_query_alignment() {
             (".gnu.version_d", arch.word_size()),
             (".gnu.version_r", arch.word_size()),
             (".plt.got", 8),
-            (
-                ".eh_frame",
-                if arch.is_aarch64() || arch.is_riscv() {
-                    0
-                } else {
-                    arch.word_size()
-                },
-            ),
+            (".eh_frame", if arch.is_aarch64() || arch.is_riscv() { 0 } else { arch.word_size() }),
         ] {
             if name == ".plt.got" && !matches!(arch, Arch::X86 | Arch::X86_64) {
                 continue;
             }
-            for (shared, addressed) in [(false, false), (false, true), (true, false), (true, true)]
-            {
+            for (shared, addressed) in [(false, false), (false, true), (true, false), (true, true)] {
                 let alignment = if shared { alignment } else { 0 };
                 let mut script = bald_script_parse::parse(&format!(
                     "qn = ALIGNOF({name}); {}",
-                    if addressed {
-                        format!("qa = ADDR({name});")
-                    } else {
-                        String::new()
-                    }
+                    if addressed { format!("qa = ADDR({name});") } else { String::new() }
                 ))
                 .unwrap()
                 .sections
@@ -50,11 +38,7 @@ fn shared_backend_descriptions_keep_gnu_query_alignment() {
                 let metadata = outputs.secs[id].backend_metadata;
                 assert_eq!(
                     metadata.description_alignment(),
-                    Some(if addressed {
-                        alignment.max(1)
-                    } else {
-                        alignment
-                    }),
+                    Some(if addressed { alignment.max(1) } else { alignment }),
                     "{arch:?} {name} shared={shared} addressed={addressed}"
                 );
                 assert!(!metadata.produced());

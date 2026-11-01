@@ -3,12 +3,8 @@ use bald_output_io::{OutputMode, OutputTransaction, write_file, write_pdb_artifa
 
 #[test]
 fn mapped_artifacts_are_readable_and_rollback_preserves_hardlink_peer() {
-    let nonce = std::time::SystemTime::UNIX_EPOCH
-        .elapsed()
-        .unwrap()
-        .as_nanos();
-    let directory =
-        std::env::temp_dir().join(format!("bald-pdb-map-{}-{nonce}", std::process::id()));
+    let nonce = std::time::SystemTime::UNIX_EPOCH.elapsed().unwrap().as_nanos();
+    let directory = std::env::temp_dir().join(format!("bald-pdb-map-{}-{nonce}", std::process::id()));
     std::fs::create_dir(&directory).unwrap();
     let peer = directory.join("peer.pdb");
     let output = directory.join("output.pdb");
@@ -22,10 +18,7 @@ fn mapped_artifacts_are_readable_and_rollback_preserves_hardlink_peer() {
     bytes[..magic.len()].copy_from_slice(magic);
     let transaction = OutputTransaction::default();
     assert!(
-        bald_output_windows_map::local_mapping(
-            &transaction.resolve(&output),
-            &std::fs::File::open(&output).unwrap()
-        ),
+        bald_output_windows_map::local_mapping(&transaction.resolve(&output), &std::fs::File::open(&output).unwrap()),
         "mapping regression requires local NTFS/ReFS temporary storage"
     );
     write_pdb_artifact(&output, bytes.len(), &transaction, &mut |out| {

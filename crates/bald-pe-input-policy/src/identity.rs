@@ -1,10 +1,7 @@
 //! Query only device/inode, avoiding conversion into full timestamp metadata.
 use std::path::Path;
 #[cfg(all(unix, target_pointer_width = "64"))]
-#[expect(
-    clippy::unnecessary_cast,
-    reason = "stat field widths differ by Unix target"
-)]
+#[expect(clippy::unnecessary_cast, reason = "stat field widths differ by Unix target")]
 pub(super) fn file_identity(path: &Path) -> Option<(u64, u64)> {
     use std::os::unix::ffi::OsStrExt;
     let bytes = path.as_os_str().as_bytes();

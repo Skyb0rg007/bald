@@ -8,19 +8,14 @@ use bald_test_support_lld::{Flavor, reference_lld_path};
 use std::path::Path;
 use std::process::Command;
 
-const GETTER: &str =
-    "extern __thread int hook __attribute__((weak)); int *get(void) { return &hook; }";
+const GETTER: &str = "extern __thread int hook __attribute__((weak)); int *get(void) { return &hook; }";
 
 fn provider(t: &TestDir) -> std::path::PathBuf {
     let source = t.path("provider.c");
     std::fs::write(&source, "__thread int hook = 42;").unwrap();
     let library = t.path("provider.so");
     output_ok(
-        Command::new("cc")
-            .args(["-shared", "-fPIC"])
-            .arg(&source)
-            .arg("-o")
-            .arg(&library),
+        Command::new("cc").args(["-shared", "-fPIC"]).arg(&source).arg("-o").arg(&library),
         "compile TLS provider",
     );
     library
@@ -28,14 +23,8 @@ fn provider(t: &TestDir) -> std::path::PathBuf {
 
 fn check_hook_record(image: &Path, kind: &str) {
     let records = readelf_stdout(&["-rW"], image);
-    let hook: Vec<_> = records
-        .lines()
-        .filter(|line| line.split_whitespace().nth(4) == Some("hook"))
-        .collect();
-    assert!(
-        hook.iter().any(|line| line.contains(kind)),
-        "missing symbolic {kind} record for weak TLS:\n{records}"
-    );
+    let hook: Vec<_> = records.lines().filter(|line| line.split_whitespace().nth(4) == Some("hook")).collect();
+    assert!(hook.iter().any(|line| line.contains(kind)), "missing symbolic {kind} record for weak TLS:\n{records}");
     // The loader must receive a zero addend, including on REL targets.
     for line in hook {
         if line.contains(" + ") {
@@ -98,12 +87,7 @@ int main(void) {
                     Command::new("cc")
                         .env("BALD_CACHE", "off")
                         .arg(format!("-B{}", driver.display()))
-                        .args([
-                            pie,
-                            "-Wl,--no-fork",
-                            "-Wl,-z,dynamic-undefined-weak",
-                            &format!("-Wl,{threads}"),
-                        ])
+                        .args([pie, "-Wl,--no-fork", "-Wl,-z,dynamic-undefined-weak", &format!("-Wl,{threads}")])
                         .arg(&main)
                         .arg(&getter)
                         .args(["-pthread", "-ldl", "-o"])
@@ -146,14 +130,7 @@ int main(int argc, char **argv) {
     )
     .unwrap();
     let loader = t.path("loader");
-    output_ok(
-        Command::new("cc")
-            .arg(&loader_source)
-            .arg("-ldl")
-            .arg("-o")
-            .arg(&loader),
-        "compile TLS consumer loader",
-    );
+    output_ok(Command::new("cc").arg(&loader_source).arg("-ldl").arg("-o").arg(&loader), "compile TLS consumer loader");
     for (name, options, record) in [
         ("gd", vec![], "DTPMOD64"),
         ("desc", vec!["-mtls-dialect=gnu2"], "TLSDESC"),
@@ -175,17 +152,11 @@ int main(int argc, char **argv) {
                 }
                 // The real resolver satisfies the GD call under report-all.
                 output_ok(
-                    command
-                        .arg(&object)
-                        .arg("/lib64/ld-linux-x86-64.so.2")
-                        .arg("-o")
-                        .arg(&consumer),
+                    command.arg(&object).arg("/lib64/ld-linux-x86-64.so.2").arg("-o").arg(&consumer),
                     &format!("link {linker:?}/{name}/report-all={report_all}"),
                 );
                 output_ok(
-                    Command::new(&loader)
-                        .arg(&consumer)
-                        .env("LD_PRELOAD", &library),
+                    Command::new(&loader).arg(&consumer).env("LD_PRELOAD", &library),
                     &format!("load {linker:?}/{name}/report-all={report_all}"),
                 );
                 check_hook_record(&consumer, record);
@@ -255,33 +226,17 @@ fn locally_resolved_weak_tls_does_not_gain_dynamic_records() {
     let mut t = TestDir::new();
     for hidden in [false, true] {
         for model in ["global-dynamic", "initial-exec"] {
-            let source = if hidden {
-                GETTER.replace("weak", "weak, visibility(\"hidden\")")
-            } else {
-                GETTER.to_string()
-            };
-            let object = t.obj(
-                "weak.c",
-                &source,
-                &["-O1", "-fPIC", &format!("-ftls-model={model}")],
-            );
+            let source =
+                if hidden { GETTER.replace("weak", "weak, visibility(\"hidden\")") } else { GETTER.to_string() };
+            let object = t.obj("weak.c", &source, &["-O1", "-fPIC", &format!("-ftls-model={model}")]);
             for loader in [false, true] {
                 let image = t.path("image");
                 let mut command = Command::new(bald_executable());
-                command
-                    .env("BALD_CACHE", "off")
-                    .args(["--no-fork", "-pie", "-e", "get"]);
+                command.env("BALD_CACHE", "off").args(["--no-fork", "-pie", "-e", "get"]);
                 if loader {
-                    command.args([
-                        "--dynamic-linker=/runtime/loader",
-                        "-z",
-                        "nodynamic-undefined-weak",
-                    ]);
+                    command.args(["--dynamic-linker=/runtime/loader", "-z", "nodynamic-undefined-weak"]);
                 }
-                output_ok(
-                    command.arg(&object).arg("-o").arg(&image),
-                    "link local weak TLS",
-                );
+                output_ok(command.arg(&object).arg("-o").arg(&image), "link local weak TLS");
                 let records = readelf_stdout(&["-rW"], &image);
                 assert!(!records.contains("hook"), "{records}");
             }
@@ -298,14 +253,8 @@ fn imported_tls_index_without_interpreter_keeps_both_records_and_the_plt() {
     let t = TestDir::new();
     let mut objects = Vec::new();
     for (name, source) in [
-        (
-            "provider",
-            "__thread int hook = 42; void *__tls_get_addr(void *p) { return p; }",
-        ),
-        (
-            "consumer",
-            "extern __thread int hook; int *get(void) { return &hook; }",
-        ),
+        ("provider", "__thread int hook = 42; void *__tls_get_addr(void *p) { return p; }"),
+        ("consumer", "extern __thread int hook; int *get(void) { return &hook; }"),
     ] {
         let path = t.path(&format!("{name}.c"));
         std::fs::write(&path, source).unwrap();
@@ -323,11 +272,7 @@ fn imported_tls_index_without_interpreter_keeps_both_records_and_the_plt() {
     let provider = t.path("provider.so");
     let reference = reference_lld_path(Flavor::LdLld);
     output_ok(
-        Command::new(&reference)
-            .arg("-shared")
-            .arg(&objects[0])
-            .arg("-o")
-            .arg(&provider),
+        Command::new(&reference).arg("-shared").arg(&objects[0]).arg("-o").arg(&provider),
         "link RISC-V provider",
     );
     for linker in [reference, bald_executable()] {
@@ -338,23 +283,10 @@ fn imported_tls_index_without_interpreter_keeps_both_records_and_the_plt() {
             if linker == bald_executable() {
                 command.arg("--no-fork");
             }
-            command.arg(if interpreter {
-                "--dynamic-linker=/runtime/loader"
-            } else {
-                "--no-dynamic-linker"
-            });
-            output_ok(
-                command
-                    .arg(&objects[1])
-                    .arg(&provider)
-                    .arg("-o")
-                    .arg(&image),
-                "link RISC-V imported tls_index",
-            );
+            command.arg(if interpreter { "--dynamic-linker=/runtime/loader" } else { "--no-dynamic-linker" });
+            output_ok(command.arg(&objects[1]).arg(&provider).arg("-o").arg(&image), "link RISC-V imported tls_index");
             let records = readelf_stdout(&["-rW"], &image);
-            let (dynamic, plt) = records
-                .split_once("Relocation section '.rela.plt'")
-                .unwrap();
+            let (dynamic, plt) = records.split_once("Relocation section '.rela.plt'").unwrap();
             assert!(dynamic.contains("R_RISCV_TLS_DTPMOD64"), "{records}");
             assert!(dynamic.contains("R_RISCV_TLS_DTPREL64"), "{records}");
             assert!(plt.contains("R_RISCV_JUMP_SLOT"), "{records}");

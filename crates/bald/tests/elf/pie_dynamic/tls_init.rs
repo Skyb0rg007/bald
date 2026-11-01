@@ -11,10 +11,8 @@ use std::{path::PathBuf, process::Command};
 
 #[test]
 fn retained_numbered_preinit_array_runs_before_main() {
-    if !bald_test_support_dynamic::prerequisites::runtime_host(
-        glibc_static_available,
-        "skipping: glibc not installed",
-    ) {
+    if !bald_test_support_dynamic::prerequisites::runtime_host(glibc_static_available, "skipping: glibc not installed")
+    {
         return;
     }
     let t = TestDir::new();
@@ -29,12 +27,7 @@ fn retained_numbered_preinit_array_runs_before_main() {
     let exe = t.path("preinit");
     output_ok(
         with_bald("gcc", &t)
-            .args([
-                "-pie",
-                "-ffunction-sections",
-                "-fdata-sections",
-                "-Wl,--gc-sections",
-            ])
+            .args(["-pie", "-ffunction-sections", "-fdata-sections", "-Wl,--gc-sections"])
             .arg(t.path("preinit.c"))
             .arg("-o")
             .arg(&exe),
@@ -50,10 +43,8 @@ fn retained_numbered_preinit_array_runs_before_main() {
 fn init_array_ordered_by_priority_across_objects() {
     // `.init_array.<N>` sections sort by priority across objects, with the
     // unprioritized `.init_array` last.
-    if !bald_test_support_dynamic::prerequisites::runtime_host(
-        glibc_static_available,
-        "skipping: glibc not installed",
-    ) {
+    if !bald_test_support_dynamic::prerequisites::runtime_host(glibc_static_available, "skipping: glibc not installed")
+    {
         return;
     }
     let t = TestDir::new();
@@ -79,26 +70,12 @@ int main(void){ puts("main"); return 0; }
     .unwrap();
     let obj = |n: &str| -> PathBuf {
         let o = t.path(n).with_extension("o");
-        output_ok(
-            Command::new("gcc")
-                .args(["-O2", "-c"])
-                .arg(t.path(n))
-                .arg("-o")
-                .arg(&o),
-            "gcc",
-        );
+        output_ok(Command::new("gcc").args(["-O2", "-c"]).arg(t.path(n)).arg("-o").arg(&o), "gcc");
         o
     };
     let (ao, bo) = (obj("a.c"), obj("b.c"));
     let exe = t.path("ctor.out");
-    output_ok(
-        with_bald("gcc", &t)
-            .args(["-no-pie", "-o"])
-            .arg(&exe)
-            .arg(&ao)
-            .arg(&bo),
-        "gcc",
-    );
+    output_ok(with_bald("gcc", &t).args(["-no-pie", "-o"]).arg(&exe).arg(&ao).arg(&bo), "gcc");
     let res = run(&exe);
     assert_eq!(
         String::from_utf8_lossy(&res.stdout),
@@ -111,10 +88,8 @@ int main(void){ puts("main"); return 0; }
 fn symver_defines_and_binds_multiple_versions() {
     // A library exports foo@LIBX_1.0 and foo@@LIBX_2.0 from `.symver`; an
     // unversioned client binds v2 and an explicit foo@LIBX_1.0 binds v1.
-    if !bald_test_support_dynamic::prerequisites::runtime_host(
-        glibc_static_available,
-        "skipping: glibc not installed",
-    ) {
+    if !bald_test_support_dynamic::prerequisites::runtime_host(glibc_static_available, "skipping: glibc not installed")
+    {
         return;
     }
     let t = TestDir::new();
@@ -140,30 +115,18 @@ int bar(void){ return 42; }
             .args(["-O2", "-fpic", "-shared", "-o"])
             .arg(&so)
             .arg(t.path("lib.c"))
-            .arg(format!(
-                "-Wl,--version-script,{}",
-                t.path("lib.map").display()
-            ))
+            .arg(format!("-Wl,--version-script,{}", t.path("lib.map").display()))
             .args(["-Wl,-soname,libx.so.1"]),
         "versioned .so link",
     );
     make_file_link(&so, t.path("libx.so")).unwrap();
 
     let ds = readelf_stdout(&["--dyn-syms", "-W"], &so);
-    assert!(
-        ds.contains("foo@LIBX_1.0"),
-        "missing non-default foo@LIBX_1.0:\n{ds}"
-    );
-    assert!(
-        ds.contains("foo@@LIBX_2.0"),
-        "missing default foo@@LIBX_2.0:\n{ds}"
-    );
+    assert!(ds.contains("foo@LIBX_1.0"), "missing non-default foo@LIBX_1.0:\n{ds}");
+    assert!(ds.contains("foo@@LIBX_2.0"), "missing default foo@@LIBX_2.0:\n{ds}");
     assert!(ds.contains("bar@@LIBX_1.0"), "missing bar@@LIBX_1.0:\n{ds}");
     let vv = readelf_stdout(&["-V"], &so);
-    assert!(
-        !vv.to_lowercase().contains("error"),
-        "readelf -V errors:\n{vv}"
-    );
+    assert!(!vv.to_lowercase().contains("error"), "readelf -V errors:\n{vv}");
 
     let ld = t.path("").display().to_string();
     let link_run = |cname: &str, csrc: &str, expect: i32| {
@@ -181,11 +144,7 @@ int bar(void){ return 42; }
         assert_eq!(run(&exe).status.code(), Some(expect), "{cname} wrong exit");
     };
     // Unversioned reference binds to the default (v2 -> 2).
-    link_run(
-        "dflt.c",
-        "extern int foo(void),bar(void);\nint main(void){return foo()+bar();}\n",
-        44,
-    );
+    link_run("dflt.c", "extern int foo(void),bar(void);\nint main(void){return foo()+bar();}\n", 44);
     // Explicit request for the old version reaches v1 -> 1.
     link_run(
         "old.c",
@@ -198,10 +157,8 @@ int bar(void){ return 42; }
 fn imported_tls_from_shared_library() {
     // The executable reaches a library's __thread variable through a
     // TPOFF64-filled GOT slot, sharing its writes and its address.
-    if !bald_test_support_dynamic::prerequisites::runtime_host(
-        glibc_static_available,
-        "skipping: glibc not installed",
-    ) {
+    if !bald_test_support_dynamic::prerequisites::runtime_host(glibc_static_available, "skipping: glibc not installed")
+    {
         return;
     }
     let t = TestDir::new();
@@ -216,13 +173,7 @@ int *lib_tls_addr(void) { return &lib_tls; }
     )
     .unwrap();
     let so = t.path("libtls.so");
-    output_ok(
-        Command::new("gcc")
-            .args(["-shared", "-fpic", "-o"])
-            .arg(&so)
-            .arg(&libsrc),
-        "gcc",
-    );
+    output_ok(Command::new("gcc").args(["-shared", "-fpic", "-o"]).arg(&so).arg(&libsrc), "gcc");
 
     let mainsrc = t.path("main.c");
     std::fs::write(
@@ -246,15 +197,7 @@ int main(void) {
     let dir = t.dir.path().to_str().unwrap();
     for extra in [&["-no-pie"][..], &[][..]] {
         let exe = t.path("m.out");
-        output_ok(
-            with_bald("gcc", &t)
-                .args(extra)
-                .arg("-o")
-                .arg(&exe)
-                .arg(&mainsrc)
-                .args(["-L", dir, "-ltls"]),
-            "gcc",
-        );
+        output_ok(with_bald("gcc", &t).args(extra).arg("-o").arg(&exe).arg(&mainsrc).args(["-L", dir, "-ltls"]), "gcc");
         let res = run_with_library_path(&exe, dir);
         assert_eq!(String::from_utf8_lossy(&res.stdout), "imported TLS = 8\n");
         assert_eq!(res.status.code(), Some(8), "extra={extra:?}");

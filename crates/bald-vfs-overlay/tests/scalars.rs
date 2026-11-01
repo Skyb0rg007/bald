@@ -10,10 +10,7 @@ fn scalar_paths_preserve_spelling_and_reject_collections() {
                 "version: 0\nroots: [{{type: directory, name: virt, contents: [{{type: file, name: {name_yaml}, external-contents: {name_yaml}}}]}}]"
             );
             let o = Overlay::parse(&text, Path::new("map.yaml")).unwrap();
-            assert_eq!(
-                o.resolve(&cwd.join("virt").join(name), |_| true),
-                cwd.join(name)
-            );
+            assert_eq!(o.resolve(&cwd.join("virt").join(name), |_| true), cwd.join(name));
         }
     }
     for bad in ["[]", "{}"] {
@@ -45,75 +42,32 @@ fn schema_converts_boolean_text_and_decimal_versions() {
         );
         let o = Overlay::parse(&text, Path::new("map.yaml")).unwrap();
         let input = Path::new("upper");
-        assert_eq!(
-            o.resolve(input, |_| true),
-            if sensitive {
-                input.to_owned()
-            } else {
-                cwd.join("real")
-            }
-        );
+        assert_eq!(o.resolve(input, |_| true), if sensitive { input.to_owned() } else { cwd.join("real") });
     }
     for version in ["0", "\"00\"", "\"-0\"", "\"0000\""] {
-        assert!(
-            Overlay::parse(
-                &format!("version: {version}\nroots: []"),
-                Path::new("map.yaml")
-            )
-            .is_ok()
-        );
+        assert!(Overlay::parse(&format!("version: {version}\nroots: []"), Path::new("map.yaml")).is_ok());
     }
-    for version in [
-        "0x0",
-        "0o0",
-        "\"+0\"",
-        "1",
-        "999999999999999999999999",
-        "[]",
-        "null",
-    ] {
-        assert!(
-            Overlay::parse(
-                &format!("version: {version}\nroots: []"),
-                Path::new("map.yaml")
-            )
-            .is_err()
-        );
+    for version in ["0x0", "0o0", "\"+0\"", "1", "999999999999999999999999", "[]", "null"] {
+        assert!(Overlay::parse(&format!("version: {version}\nroots: []"), Path::new("map.yaml")).is_err());
     }
     for policy in [
         "fallthrough: true\nredirecting-with: fallthrough",
         "redirecting-with: fallback\nfallthrough: false",
         "fallthrough: garbage\nredirecting-with: redirect-only",
     ] {
-        assert!(
-            Overlay::parse(
-                &format!("version: 0\n{policy}\nroots: []"),
-                Path::new("map.yaml")
-            )
-            .is_err()
-        );
+        assert!(Overlay::parse(&format!("version: 0\n{policy}\nroots: []"), Path::new("map.yaml")).is_err());
     }
     for bad in ["maybe", "2", "[]", "null"] {
         assert!(
-            Overlay::parse(
-                &format!("version: 0\ncase-sensitive: {bad}\nroots: []"),
-                Path::new("map.yaml")
-            )
-            .is_err()
+            Overlay::parse(&format!("version: 0\ncase-sensitive: {bad}\nroots: []"), Path::new("map.yaml")).is_err()
         );
     }
 }
 
 #[test]
 fn loader_does_not_publish_partial_or_duplicate_key_documents() {
-    for text in [
-        "version: 0\nversion: 0\nroots: []",
-        "version: 0\nroots: *missing",
-    ] {
-        assert!(
-            Overlay::parse(text, Path::new("map.yaml")).is_err(),
-            "{text}"
-        );
+    for text in ["version: 0\nversion: 0\nroots: []", "version: 0\nroots: *missing"] {
+        assert!(Overlay::parse(text, Path::new("map.yaml")).is_err(), "{text}");
     }
 }
 
@@ -121,10 +75,7 @@ fn loader_does_not_publish_partial_or_duplicate_key_documents() {
 fn first_document_only_and_directory_declarations() {
     for tail in ["---\nversion: 1", "---\n[", "...\n---\n{}"] {
         let text = format!("version: 0\nroots: []\n{tail}");
-        assert!(
-            Overlay::parse(&text, Path::new("map.yaml")).is_ok(),
-            "{text}"
-        );
+        assert!(Overlay::parse(&text, Path::new("map.yaml")).is_ok(), "{text}");
     }
     assert!(
         Overlay::parse(
@@ -133,7 +84,13 @@ fn first_document_only_and_directory_declarations() {
         )
         .is_ok()
     );
-    assert!(Overlay::parse("version: 0\nroots: [{type: directory, name: unused, external-contents: missing, contents: []}]", Path::new("map.yaml")).is_err());
+    assert!(
+        Overlay::parse(
+            "version: 0\nroots: [{type: directory, name: unused, external-contents: missing, contents: []}]",
+            Path::new("map.yaml")
+        )
+        .is_err()
+    );
     let cwd = std::env::current_dir().unwrap();
     for child in ["../virt/entry.obj", "/virt/entry.obj"] {
         let text = format!(
@@ -148,28 +105,17 @@ fn first_document_only_and_directory_declarations() {
 #[test]
 fn boolean_fields_select_actual_policies() {
     let cwd = std::env::current_dir().unwrap();
-    for (yes, no) in [
-        ("yes", "no"),
-        ("on", "off"),
-        ("1", "0"),
-        ("\"TRUE\"", "\"FALSE\""),
-    ] {
+    for (yes, no) in [("yes", "no"), ("on", "off"), ("1", "0"), ("\"TRUE\"", "\"FALSE\"")] {
         let text = format!(
             "version: 0\noverlay-relative: {yes}\nuse-external-names: {no}\nroots: [{{type: file, name: virt, external-contents: real, use-external-name: {yes}}}]"
         );
         let overlay = Overlay::parse(&text, &cwd.join("maps/map.yaml")).unwrap();
-        assert_eq!(
-            overlay.resolve(Path::new("virt"), |_| true),
-            cwd.join("maps/real")
-        );
+        assert_eq!(overlay.resolve(Path::new("virt"), |_| true), cwd.join("maps/real"));
         let text = format!(
             "version: 0\nuse-external-names: {no}\nroots: [{{type: file, name: virt, external-contents: real}}]"
         );
         let overlay = Overlay::parse(&text, Path::new("map.yaml")).unwrap();
-        assert_eq!(
-            overlay.resolve(Path::new("virt"), |_| true),
-            Path::new("virt")
-        );
+        assert_eq!(overlay.resolve(Path::new("virt"), |_| true), Path::new("virt"));
         for value in [yes, no] {
             let text = format!("version: 0\nfallthrough: {value}\nroots: []");
             assert!(Overlay::parse(&text, Path::new("map.yaml")).is_ok());
@@ -184,13 +130,9 @@ fn empty_wrappers_and_remaps_preserve_lookup_order() {
         "{type: directory, name: '', contents: [{type: file, name: x.obj, external-contents: real/x.obj}]}",
         "{type: directory-remap, name: '', external-contents: real}, {type: file, name: x.obj, external-contents: wrong.obj}",
     ] {
-        let text =
-            format!("version: 0\nroots: [{{type: directory, name: virt, contents: [{inner}]}}]");
+        let text = format!("version: 0\nroots: [{{type: directory, name: virt, contents: [{inner}]}}]");
         let o = Overlay::parse(&text, Path::new("map.yaml")).unwrap();
-        assert_eq!(
-            o.resolve(Path::new("virt/x.obj"), |_| true),
-            cwd.join("real/x.obj")
-        );
+        assert_eq!(o.resolve(Path::new("virt/x.obj"), |_| true), cwd.join("real/x.obj"));
     }
     assert!(
         Overlay::parse(

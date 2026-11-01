@@ -104,15 +104,9 @@ impl Snapshot {
                             .map(|member| {
                                 33 + member.name.len()
                                     + match &member.kind {
-                                        MemberKind::Unlinked { .. } => {
-                                            16 + member.providers.as_slice().len() * 8
-                                        }
+                                        MemberKind::Unlinked { .. } => 16 + member.providers.as_slice().len() * 8,
                                         MemberKind::Linked(object) => {
-                                            16 + object
-                                                .sections
-                                                .iter()
-                                                .map(|s| 32 + s.atoms.len() * 24)
-                                                .sum::<usize>()
+                                            16 + object.sections.iter().map(|s| 32 + s.atoms.len() * 24).sum::<usize>()
                                         }
                                     }
                             })
@@ -131,27 +125,20 @@ impl Snapshot {
         for file in &self.files {
             write_blob(&mut out, file.path.as_bytes());
             out.extend_from_slice(
-                [u64::from(file.archive), file.members.len() as u64]
-                    .map(u64::to_le_bytes)
-                    .as_flattened(),
+                [u64::from(file.archive), file.members.len() as u64].map(u64::to_le_bytes).as_flattened(),
             );
             for member in &file.members {
                 write_blob(&mut out, member.name.as_bytes());
                 let mut header = [0u8; 25];
                 header[..8].copy_from_slice(&member.content.to_le_bytes());
                 header[8..16].copy_from_slice(&member.loading.fingerprint.to_le_bytes());
-                header[16] =
-                    u8::from(member.loading.objc) | (u8::from(member.loading.autolink) << 1);
-                header[17..].copy_from_slice(
-                    &u64::from(matches!(member.kind, MemberKind::Linked(_))).to_le_bytes(),
-                );
+                header[16] = u8::from(member.loading.objc) | (u8::from(member.loading.autolink) << 1);
+                header[17..].copy_from_slice(&u64::from(matches!(member.kind, MemberKind::Linked(_))).to_le_bytes());
                 out.extend_from_slice(&header);
                 match &member.kind {
                     MemberKind::Unlinked { symbols } => {
                         out.extend_from_slice(
-                            [*symbols, member.providers.as_slice().len() as u64]
-                                .map(u64::to_le_bytes)
-                                .as_flattened(),
+                            [*symbols, member.providers.as_slice().len() as u64].map(u64::to_le_bytes).as_flattened(),
                         );
                         for &provider in member.providers.as_slice() {
                             write_u64(&mut out, provider);
@@ -159,9 +146,7 @@ impl Snapshot {
                     }
                     MemberKind::Linked(object) => {
                         out.extend_from_slice(
-                            [object.structure, object.sections.len() as u64]
-                                .map(u64::to_le_bytes)
-                                .as_flattened(),
+                            [object.structure, object.sections.len() as u64].map(u64::to_le_bytes).as_flattened(),
                         );
                         for section in &object.sections {
                             out.extend_from_slice(
@@ -176,9 +161,7 @@ impl Snapshot {
                             );
                             for atom in &section.atoms {
                                 out.extend_from_slice(
-                                    [atom.start, atom.size, atom.output]
-                                        .map(u64::to_le_bytes)
-                                        .as_flattened(),
+                                    [atom.start, atom.size, atom.output].map(u64::to_le_bytes).as_flattened(),
                                 );
                             }
                         }
@@ -212,11 +195,7 @@ impl Snapshot {
                 if flags > 3 {
                     return None;
                 }
-                let loading = loading::Loading {
-                    fingerprint,
-                    objc: flags & 1 != 0,
-                    autolink: flags & 2 != 0,
-                };
+                let loading = loading::Loading { fingerprint, objc: flags & 1 != 0, autolink: flags & 2 != 0 };
                 let mut providers = providers::Providers::default();
                 let kind = match input.word()? {
                     0 => {
@@ -237,46 +216,19 @@ impl Snapshot {
                             let windows = input.word()?;
                             let patchable = input.word()? != 0;
                             let atoms = input.list(24, |input| {
-                                Some(AtomRecord {
-                                    start: input.word()?,
-                                    size: input.word()?,
-                                    output: input.word()?,
-                                })
+                                Some(AtomRecord { start: input.word()?, size: input.word()?, output: input.word()? })
                             })?;
-                            Some(SectionRecord {
-                                content,
-                                windows,
-                                patchable,
-                                atoms,
-                            })
+                            Some(SectionRecord { content, windows, patchable, atoms })
                         })?;
-                        MemberKind::Linked(ObjectRecord {
-                            structure,
-                            sections,
-                        })
+                        MemberKind::Linked(ObjectRecord { structure, sections })
                     }
                     _ => return None,
                 };
-                Some(MemberRecord {
-                    name,
-                    content,
-                    loading,
-                    providers,
-                    kind,
-                })
+                Some(MemberRecord { name, content, loading, providers, kind })
             })?;
-            Some(FileRecord {
-                path,
-                archive,
-                members,
-            })
+            Some(FileRecord { path, archive, members })
         })?;
-        (input.is_done()
-            && direct_files
-                .iter()
-                .flatten()
-                .all(|&index| index < files.len()))
-        .then_some(Self {
+        (input.is_done() && direct_files.iter().flatten().all(|&index| index < files.len())).then_some(Self {
             uuid,
             generation,
             direct_files,
@@ -326,11 +278,7 @@ mod tests {
                                 content: 2,
                                 windows: 3,
                                 patchable: true,
-                                atoms: vec![AtomRecord {
-                                    start: 4,
-                                    size: 5,
-                                    output: 6,
-                                }],
+                                atoms: vec![AtomRecord { start: 4, size: 5, output: 6 }],
                             }],
                         }),
                     },

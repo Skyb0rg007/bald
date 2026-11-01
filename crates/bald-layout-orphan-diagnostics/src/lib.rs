@@ -16,18 +16,14 @@ pub struct Options {
     pub handling: OrphanHandling,
 }
 fn named(sc: &Sections, name: &[u8]) -> bool {
-    sc.commands().iter().enumerate().any(|(ci, cmd)| {
-        matches!(cmd, Command::Output(os) if os.name.as_bytes() == name) && !sc.dropped(ci)
-    }) || sc.claim_linker_made(name).is_some()
+    sc.commands()
+        .iter()
+        .enumerate()
+        .any(|(ci, cmd)| matches!(cmd, Command::Output(os) if os.name.as_bytes() == name) && !sc.dropped(ci))
+        || sc.claim_linker_made(name).is_some()
         || matches!(
             name,
-            b".rela.got"
-                | b".rel.got"
-                | b".plt.got"
-                | b".comment"
-                | b".symtab"
-                | b".strtab"
-                | b".shstrtab"
+            b".rela.got" | b".rel.got" | b".plt.got" | b".comment" | b".symtab" | b".strtab" | b".shstrtab"
         ) && sc
             .place(
                 sc.linker_file(),
@@ -49,10 +45,7 @@ pub fn report(
     fed: &[bool],
     opts: Options,
 ) -> anyhow::Result<()> {
-    if matches!(
-        opts.handling,
-        OrphanHandling::Place | OrphanHandling::Discard
-    ) {
+    if matches!(opts.handling, OrphanHandling::Place | OrphanHandling::Discard) {
         return Ok(());
     }
     let mut names: Vec<&[u8]> = outsecs
@@ -65,8 +58,7 @@ pub fn report(
             if opts.lld && o.flags & SHF_ALLOC == 0 && matches!(o.sh_type, SHT_REL | SHT_RELA) {
                 return false;
             }
-            fed.get(*i).copied().unwrap_or(false)
-                || o.size != 0 && (opts.lld || o.flags & SHF_ALLOC != 0)
+            fed.get(*i).copied().unwrap_or(false) || o.size != 0 && (opts.lld || o.flags & SHF_ALLOC != 0)
         })
         .map(|(_, o)| o.name.as_ref())
         .collect();
@@ -81,28 +73,17 @@ pub fn report(
     } else {
         // Empty backend inputs depend on the target and output kind.
         let x86 = matches!(opts.arch, Arch::X86 | Arch::X86_64);
-        let pic_only = matches!(
-            opts.arch,
-            Arch::Aarch64 | Arch::Aarch64Be | Arch::Riscv32 | Arch::Riscv64
-        );
+        let pic_only = matches!(opts.arch, Arch::Aarch64 | Arch::Aarch64Be | Arch::Riscv32 | Arch::Riscv64);
         if !pic_only || opts.pic {
             names.extend([b".got".as_slice(), b".got.plt"]);
-            names.push(if opts.arch.uses_rela() {
-                b".rela.got"
-            } else {
-                b".rel.got"
-            });
+            names.push(if opts.arch.uses_rela() { b".rela.got" } else { b".rel.got" });
         }
         if x86 && opts.pic {
             names.push(b".plt.got");
         }
         if !pic_only && (!x86 || !opts.pic) {
             names.extend([b".iplt".as_slice(), b".igot.plt"]);
-            names.push(if opts.arch.uses_rela() {
-                b".rela.iplt"
-            } else {
-                b".rel.iplt"
-            });
+            names.push(if opts.arch.uses_rela() { b".rela.iplt" } else { b".rel.iplt" });
         }
     }
     names.sort_unstable();
@@ -114,9 +95,7 @@ pub fn report(
         if fatal {
             eprintln!("bald: error: orphan section `{name}' is not named by the script");
         } else {
-            diagnostics.warn(format_args!(
-                "orphan section `{name}' is not named by the script"
-            ));
+            diagnostics.warn(format_args!("orphan section `{name}' is not named by the script"));
         }
     }
     if fatal && !names.is_empty() {
@@ -140,9 +119,7 @@ pub fn default_discard(
         .iter()
         .enumerate()
         .map(|(fi, file)| {
-            let mut mask = discarded[fi]
-                .clone()
-                .unwrap_or_else(|| vec![false; file.sections.len()]);
+            let mut mask = discarded[fi].clone().unwrap_or_else(|| vec![false; file.sections.len()]);
             for (index, section) in file.sections.iter().enumerate().skip(1) {
                 if !default_named(file.section_name(section), relocatable, file.e_machine)
                     && script.is_none_or(|script| {
@@ -178,10 +155,7 @@ pub fn report_default(
             count += 1;
             let name = String::from_utf8_lossy(file.section_name(section));
             if handling == OrphanHandling::Error {
-                eprintln!(
-                    "bald: error: unplaced orphan section `{name}' from `{}`",
-                    file.name
-                );
+                eprintln!("bald: error: unplaced orphan section `{name}' from `{}`", file.name);
             } else {
                 diagnostics.warn(format_args!("orphan section `{name}' from `{}`", file.name));
             }

@@ -4,51 +4,29 @@ use std::process::{Command, Output};
 use crate::elf_core::output_ok;
 
 /// clang's flags for a freestanding position-independent aarch64 object.
-pub const AARCH64_PIC: &[&str] = &[
-    "-target",
-    "aarch64-linux-gnu",
-    "-O1",
-    "-fpic",
-    "-ffreestanding",
-    "-fno-asynchronous-unwind-tables",
-];
+pub const AARCH64_PIC: &[&str] =
+    &["-target", "aarch64-linux-gnu", "-O1", "-fpic", "-ffreestanding", "-fno-asynchronous-unwind-tables"];
 
 /// Write `text` to `src` and compile it with `clang <flags> -c` to the object
 /// beside it.
 pub fn clang_object(src: &Path, text: &str, flags: &[&str]) -> PathBuf {
     std::fs::write(src, text).unwrap();
     let obj = src.with_extension("o");
-    output_ok(
-        Command::new("clang")
-            .args(flags)
-            .arg("-c")
-            .arg(src)
-            .arg("-o")
-            .arg(&obj),
-        "clang",
-    );
+    output_ok(Command::new("clang").args(flags).arg("-c").arg(src).arg("-o").arg(&obj), "clang");
     obj
 }
 
 /// Link `inputs` into `out` with `bald --no-fork <args>`, requiring success.
 pub fn bald_ok(out: &Path, args: &[&str], inputs: &[&Path]) -> Output {
     output_ok(
-        Command::new(crate::bald_executable())
-            .arg("--no-fork")
-            .args(args)
-            .arg("-o")
-            .arg(out)
-            .args(inputs),
+        Command::new(crate::bald_executable()).arg("--no-fork").args(args).arg("-o").arg(out).args(inputs),
         "bald",
     )
 }
 
 /// Does `program --version` run and succeed?
 pub fn available(program: &str) -> bool {
-    Command::new(program)
-        .arg("--version")
-        .output()
-        .is_ok_and(|output| output.status.success())
+    Command::new(program).arg("--version").output().is_ok_and(|output| output.status.success())
 }
 
 /// GNU `readelf`, or LLVM's drop-in when GNU binutils are absent.
@@ -107,9 +85,7 @@ pub fn read_at_va(exe: &Path, va: u64, len: usize) -> Vec<u8> {
     let text = readelf_stdout(&["-S", "-W"], exe);
     for line in text.lines() {
         let columns: Vec<&str> = line.split_whitespace().collect();
-        if let Some(kind) = columns
-            .iter()
-            .position(|column| column.starts_with("PROGBITS"))
+        if let Some(kind) = columns.iter().position(|column| column.starts_with("PROGBITS"))
             && let (Ok(address), Ok(offset), Ok(size)) = (
                 u64::from_str_radix(columns[kind + 1], 16),
                 u64::from_str_radix(columns[kind + 2], 16),
@@ -127,10 +103,6 @@ pub fn read_at_va(exe: &Path, va: u64, len: usize) -> Vec<u8> {
 }
 
 pub fn objdump_text(exe: &std::path::Path) -> String {
-    let output = std::process::Command::new("llvm-objdump")
-        .arg("-d")
-        .arg(exe)
-        .output()
-        .unwrap();
+    let output = std::process::Command::new("llvm-objdump").arg("-d").arg(exe).output().unwrap();
     String::from_utf8_lossy(&output.stdout).into_owned()
 }

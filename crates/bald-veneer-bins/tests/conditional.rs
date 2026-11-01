@@ -10,16 +10,8 @@ fn ppc64_conditional_reach_does_not_shorten_ordinary_branches() {
         target: 0x100000u64.wrapping_add_signed(distance),
         origin,
     };
-    for (distance, reachable) in [
-        (32764, true),
-        (32768, false),
-        (-32768, true),
-        (-32772, false),
-    ] {
-        assert_eq!(
-            call(distance, Origin::UNKNOWN_PPC64_SHORT).in_reach(1 << 25),
-            reachable
-        );
+    for (distance, reachable) in [(32764, true), (32768, false), (-32768, true), (-32772, false)] {
+        assert_eq!(call(distance, Origin::UNKNOWN_PPC64_SHORT).in_reach(1 << 25), reachable);
         assert!(call(distance, Origin::UNKNOWN).in_reach(1 << 25));
     }
     assert!(!call(4096, Origin::UNKNOWN_PPC64_SHORT).short_at_risk(false));
@@ -30,14 +22,8 @@ fn ppc64_conditional_reach_does_not_shorten_ordinary_branches() {
 
 #[test]
 fn near_filter_keeps_indices_and_retains_calls_at_risk() {
-    let mut walk = FileWalk {
-        count: 0,
-        far: Vec::new(),
-        out_of_range: false,
-        short: false,
-        exact: true,
-        outputs: Vec::new(),
-    };
+    let mut walk =
+        FileWalk { count: 0, far: Vec::new(), out_of_range: false, short: false, exact: true, outputs: Vec::new() };
     let call = |distance: u64, origin| Call {
         out_sec: OutputSectionId::from_u32(0),
         index: 0,
@@ -45,29 +31,14 @@ fn near_filter_keeps_indices_and_retains_calls_at_risk() {
         target: 0x100000 + distance,
         origin,
     };
-    walk.observe(
-        call(4096, Origin::UNKNOWN_PPC64_SHORT),
-        1 << 25,
-        1 << 24,
-        true,
-    );
+    walk.observe(call(4096, Origin::UNKNOWN_PPC64_SHORT), 1 << 25, 1 << 24, true);
     assert_eq!(walk.count, 1);
     assert!(walk.far.is_empty());
-    walk.observe(
-        call(32764, Origin::UNKNOWN_PPC64_SHORT),
-        1 << 25,
-        1 << 24,
-        true,
-    );
+    walk.observe(call(32764, Origin::UNKNOWN_PPC64_SHORT), 1 << 25, 1 << 24, true);
     assert_eq!(walk.far[0].index, 1);
     assert!(walk.short);
     assert!(!walk.out_of_range);
-    walk.observe(
-        call(65536, Origin::UNKNOWN_PPC64_SHORT),
-        1 << 25,
-        1 << 24,
-        true,
-    );
+    walk.observe(call(65536, Origin::UNKNOWN_PPC64_SHORT), 1 << 25, 1 << 24, true);
     assert_eq!(walk.far[1].index, 2);
     assert!(walk.out_of_range);
     walk.observe(call(100000, Origin::UNKNOWN), 1 << 25, 1 << 24, true);

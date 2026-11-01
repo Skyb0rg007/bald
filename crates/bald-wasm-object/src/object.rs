@@ -91,10 +91,7 @@ impl Reloc {
     pub fn write_value(&self, field: &mut [u8], value: u64) -> Result<()> {
         let width = self.width();
         ensure!(field.len() == width, "invalid relocation field width");
-        ensure!(
-            width > 5 || value <= u64::from(u32::MAX),
-            "32-bit relocation overflow"
-        );
+        ensure!(width > 5 || value <= u64::from(u32::MAX), "32-bit relocation overflow");
         if width == 4 {
             field.copy_from_slice(&(value as u32).to_le_bytes());
         } else if width == 8 {
@@ -144,15 +141,7 @@ pub struct Chunk<'a> {
 impl<'a> Chunk<'a> {
     /// A live, unaligned chunk without relocations or segment flags.
     pub fn new(bytes: &'a [u8], start: u32) -> Self {
-        Self {
-            bytes,
-            start,
-            alignment_and_flags: 0,
-            retain: false,
-            relocs: 0..0,
-            discarded: false,
-            tls: false,
-        }
+        Self { bytes, start, alignment_and_flags: 0, retain: false, relocs: 0..0, discarded: false, tls: false }
     }
 
     pub fn alignment(&self) -> u32 {
@@ -297,12 +286,10 @@ impl<'a> Object<'a> {
         });
     }
     pub fn runtime_elements(&self) -> impl Iterator<Item = (usize, &crate::elements::Element)> {
-        self.elements.iter().enumerate().filter_map(|(i, e)| {
-            self.runtime_element_segments
-                .then_some(e.as_ref())
-                .flatten()
-                .map(|e| (i, e))
-        })
+        self.elements
+            .iter()
+            .enumerate()
+            .filter_map(|(i, e)| self.runtime_element_segments.then_some(e.as_ref()).flatten().map(|e| (i, e)))
     }
     pub fn runtime_data(&self, index: usize) -> bool {
         self.runtime_data_segments[index]
@@ -310,11 +297,7 @@ impl<'a> Object<'a> {
     pub fn modern_types(&self) -> bool {
         self.type_info.modern
             || self.features.iter().any(|(prefix, name)| {
-                *prefix != b'-'
-                    && matches!(
-                        name.as_str(),
-                        "gc" | "typed-function-references" | "function-references"
-                    )
+                *prefix != b'-' && matches!(name.as_str(), "gc" | "typed-function-references" | "function-references")
             })
     }
     /// ref.func needs declarations even with only the reference-types feature,
@@ -361,10 +344,8 @@ impl<'a> Object<'a> {
 
     /// Explicit relocations own their operands; input bytes can be placeholders.
     pub fn global_symbol(&self, global: usize, reference: &GlobalRef) -> Result<usize> {
-        if let Some(rel) = self
-            .relocs(&self.defined_globals[global])
-            .iter()
-            .find(|rel| rel.offset == reference.start && rel.kind != 6)
+        if let Some(rel) =
+            self.relocs(&self.defined_globals[global]).iter().find(|rel| rel.offset == reference.start && rel.kind != 6)
         {
             return Ok(rel.index());
         }
@@ -406,26 +387,10 @@ impl<'a> Object<'a> {
         let index = index as usize;
         Some(match kind {
             0 => self.data.get(index)?.discarded,
-            1 => {
-                self.code
-                    .get(index.checked_sub(self.imports.len())?)?
-                    .discarded
-            }
-            2 => {
-                self.defined_globals
-                    .get(index.checked_sub(self.globals.len())?)?
-                    .discarded
-            }
-            3 => *self
-                .discarded_tags
-                .get(index.checked_sub(self.tag_imports.len())?)?,
-            _ => {
-                self.custom
-                    .iter()
-                    .find(|c| c.section == index)?
-                    .chunk
-                    .discarded
-            }
+            1 => self.code.get(index.checked_sub(self.imports.len())?)?.discarded,
+            2 => self.defined_globals.get(index.checked_sub(self.globals.len())?)?.discarded,
+            3 => *self.discarded_tags.get(index.checked_sub(self.tag_imports.len())?)?,
+            _ => self.custom.iter().find(|c| c.section == index)?.chunk.discarded,
         })
     }
 }

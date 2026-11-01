@@ -80,11 +80,7 @@ impl Sleep {
     pub(super) fn start_looking(&self, worker_index: usize) -> IdleState {
         self.counters.add_inactive_thread();
 
-        IdleState {
-            worker_index,
-            rounds: 0,
-            jobs_counter: JobsEventCounter::DUMMY,
-        }
+        IdleState { worker_index, rounds: 0, jobs_counter: JobsEventCounter::DUMMY }
     }
 
     #[inline]
@@ -145,12 +141,7 @@ impl Sleep {
             thread::yield_now();
         } else {
             debug_assert_eq!(idle_state.rounds, WIDE_ROUNDS_UNTIL_SLEEPY + 1);
-            self.sleep(
-                idle_state,
-                latch,
-                WIDE_ROUNDS_UNTIL_SLEEPY,
-                has_injected_jobs,
-            );
+            self.sleep(idle_state, latch, WIDE_ROUNDS_UNTIL_SLEEPY, has_injected_jobs);
         }
     }
 
@@ -173,20 +164,13 @@ impl Sleep {
             thread::yield_now();
         } else {
             debug_assert_eq!(idle_state.rounds, SHORT_ROUNDS_UNTIL_SLEEPY + 1);
-            self.sleep(
-                idle_state,
-                latch,
-                SHORT_ROUNDS_UNTIL_SLEEPY,
-                has_injected_jobs,
-            );
+            self.sleep(idle_state, latch, SHORT_ROUNDS_UNTIL_SLEEPY, has_injected_jobs);
         }
     }
 
     #[cold]
     fn announce_sleepy(&self) -> JobsEventCounter {
-        self.counters
-            .increment_jobs_event_counter_if(JobsEventCounter::is_active)
-            .jobs_counter()
+        self.counters.increment_jobs_event_counter_if(JobsEventCounter::is_active).jobs_counter()
     }
 
     #[cold]
@@ -319,9 +303,7 @@ impl Sleep {
         // Read the counters and -- if sleepy workers have announced themselves
         // -- announce that there is now work available. The final value of `counters`
         // with which we exit the loop thus corresponds to a state when
-        let counters = self
-            .counters
-            .increment_jobs_event_counter_if(JobsEventCounter::is_sleepy);
+        let counters = self.counters.increment_jobs_event_counter_if(JobsEventCounter::is_sleepy);
         let num_awake_but_idle = counters.awake_but_idle_threads();
         let num_sleepers = counters.sleeping_threads();
 
@@ -426,19 +408,13 @@ mod rearm_tests {
         // Model a job publication after announcing sleepiness, before the
         // worker registers as asleep. It must search and announce again.
         sleep.new_internal_jobs(1, false);
-        assert_ne!(
-            old_counter,
-            sleep.counters.load(Ordering::SeqCst).jobs_counter()
-        );
+        assert_ne!(old_counter, sleep.counters.load(Ordering::SeqCst).jobs_counter());
         step(&mut idle);
         assert_eq!(idle.rounds, rounds);
         step(&mut idle);
         assert_eq!(idle.rounds, rounds + 1);
         assert!(idle.jobs_counter.is_sleepy());
-        assert_eq!(
-            idle.jobs_counter,
-            sleep.counters.load(Ordering::SeqCst).jobs_counter()
-        );
+        assert_eq!(idle.jobs_counter, sleep.counters.load(Ordering::SeqCst).jobs_counter());
         sleep.work_found();
     }
 

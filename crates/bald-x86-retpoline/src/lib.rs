@@ -15,11 +15,7 @@ pub const IPLT_THUNK_SIZE: u64 = 32;
 
 /// The PLT's header and entry sizes.
 pub const fn plt_geometry(x86_64: bool, bind_now: bool) -> (u64, u64) {
-    if x86_64 && bind_now {
-        (32, 16)
-    } else {
-        (48, 32)
-    }
+    if x86_64 && bind_now { (32, 16) } else { (48, 32) }
 }
 
 fn put32(out: &mut [u8], at: usize, value: u64) {
@@ -80,11 +76,7 @@ pub fn write_x86_64_entry(out: &mut [u8], [plt, entry, slot]: [u64; 3], index: u
         put32(out, 8, plt.wrapping_sub(entry + 12));
         return;
     }
-    for (at, op, target) in [
-        (7, 0xe8, plt + 0x20),
-        (12, 0xe9, plt + 0x12),
-        (22, 0xe9, plt),
-    ] {
+    for (at, op, target) in [(7, 0xe8, plt + 0x20), (12, 0xe9, plt + 0x12), (22, 0xe9, plt)] {
         out[at] = op;
         put32(out, at + 1, target.wrapping_sub(entry + at as u64 + 5));
     }
@@ -132,11 +124,7 @@ pub fn write_i386_entry(out: &mut [u8], [plt, entry, slot]: [u64; 3], rel_offset
         6
     };
     let spin = 0x12 - u64::from(!pic);
-    for (at, op, target) in [
-        (load, 0xe8, plt + 0x20),
-        (load + 5, 0xe9, plt + spin),
-        (load + 15, 0xe9, plt),
-    ] {
+    for (at, op, target) in [(load, 0xe8, plt + 0x20), (load + 5, 0xe9, plt + spin), (load + 15, 0xe9, plt)] {
         out[at] = op;
         put32(out, at + 1, target.wrapping_sub(entry + at as u64 + 5));
     }
@@ -194,9 +182,7 @@ mod tests {
     use super::*;
 
     fn hex(text: &str) -> Vec<u8> {
-        (text.split_whitespace())
-            .map(|byte| u8::from_str_radix(byte, 16).unwrap())
-            .collect()
+        (text.split_whitespace()).map(|byte| u8::from_str_radix(byte, 16).unwrap()).collect()
     }
 
     // Each expectation is `llvm-objdump -d` of ld.lld 18's output.
@@ -240,10 +226,7 @@ mod tests {
             assert_eq!(0x1050 + load as i64 + 5 + i64::from(rel(load)), 0x1020);
             let spin = 0x1050 + load as i64 + 10 + i64::from(rel(load + 5));
             assert_eq!(spin, if pic { 0x1012 } else { 0x1011 });
-            assert_eq!(
-                0x1050 + load as i64 + 20 + i64::from(rel(load + 15)),
-                0x1000
-            );
+            assert_eq!(0x1050 + load as i64 + 20 + i64::from(rel(load + 15)), 0x1000);
             // The lazy slot is the push of the relocation offset.
             let push = i386_lazy_slot(0x1050, pic) - 0x1050;
             assert_eq!(out[push as usize..push as usize + 5], [0x68, 8, 0, 0, 0]);

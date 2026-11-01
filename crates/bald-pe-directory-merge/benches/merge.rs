@@ -73,16 +73,8 @@ fn fixture(count: usize, shape: &str) -> Prepared<'static> {
         "none" => vec![],
         "missing" => vec![(b"absent", b".rdata")],
         "single" => vec![(b".pdata", b".rdata")],
-        "chain" => vec![
-            (b".pdata", b"middle"),
-            (b"middle", b".rdata"),
-            (b".rdata", b".text"),
-        ],
-        "fan" => vec![
-            (b".pdata", b".text"),
-            (b"middle", b".text"),
-            (b".rdata", b".text"),
-        ],
+        "chain" => vec![(b".pdata", b"middle"), (b"middle", b".rdata"), (b".rdata", b".text")],
+        "fan" => vec![(b".pdata", b".text"), (b"middle", b".text"), (b".rdata", b".text")],
         _ => panic!("unknown shape"),
     };
     p.placements = (0..count.div_ceil(32))
@@ -113,15 +105,9 @@ fn main() {
         bald_pe_directory_merge::apply(black_box(&mut p), &[]).unwrap();
         elapsed += start.elapsed();
         fingerprint = p.placements.iter().flatten().fold(0u64, |h, v| {
-            h.wrapping_mul(31)
-                .wrapping_add(v.off)
-                .wrapping_mul(31)
-                .wrapping_add(v.out.index() as u64)
+            h.wrapping_mul(31).wrapping_add(v.off).wrapping_mul(31).wrapping_add(v.out.index() as u64)
         });
         black_box(&p);
     }
-    println!(
-        "{{\"ns\":{},\"fingerprint\":{fingerprint}}}",
-        elapsed.as_nanos()
-    );
+    println!("{{\"ns\":{},\"fingerprint\":{fingerprint}}}", elapsed.as_nanos());
 }

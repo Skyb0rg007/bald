@@ -29,19 +29,11 @@ pub struct ExportRequest {
 
 impl ExportRequest {
     pub fn export_as(&self) -> Option<&BStr> {
-        self.renames
-            .as_ref()?
-            .export_as
-            .as_ref()
-            .map(|s| s.as_bstr())
+        self.renames.as_ref()?.export_as.as_ref().map(|s| s.as_bstr())
     }
 
     pub fn import_name(&self) -> Option<&BStr> {
-        self.renames
-            .as_ref()?
-            .import_name
-            .as_ref()
-            .map(|s| s.as_bstr())
+        self.renames.as_ref()?.import_name.as_ref().map(|s| s.as_bstr())
     }
 
     /// The name the DLL export table lists.
@@ -86,8 +78,7 @@ pub fn parse_export(value: &[u8], source: &str) -> Result<ExportRequest> {
     // resume at its target rather than scanning the public name again.
     let (spec_end, equal) = match memchr::memchr2(b',', b'=', value) {
         Some(at) if value[at] == b'=' => {
-            let end =
-                memchr::memchr(b',', &value[at + 1..]).map_or(value.len(), |end| at + 1 + end);
+            let end = memchr::memchr(b',', &value[at + 1..]).map_or(value.len(), |end| at + 1 + end);
             (end, Some(at))
         }
         Some(at) => (at, None),
@@ -145,8 +136,8 @@ pub fn parse_export(value: &[u8], source: &str) -> Result<ExportRequest> {
         } else if let Some(import) = option.strip_prefix(b"==").filter(|name| !name.is_empty()) {
             bail!("{source}: unsupported /EXPORT option `=={}`", text(import));
         } else if let Some(number) = option.strip_prefix(b"@") {
-            let text = std::str::from_utf8(number)
-                .with_context(|| format!("{source}: /EXPORT ordinal is not ASCII"))?;
+            let text =
+                std::str::from_utf8(number).with_context(|| format!("{source}: /EXPORT ordinal is not ASCII"))?;
             // lld-link reads the ordinal with LLVM's auto-sensed radix:
             // `@0x10` is 16 and `@010` is 8.
             let (radix, digits) = bald_args_spelling::auto_radix_digits(text);
@@ -160,10 +151,7 @@ pub fn parse_export(value: &[u8], source: &str) -> Result<ExportRequest> {
             // lld-link keeps the last of several.
             ordinal = Some(parsed);
         } else if !option.is_empty() {
-            return Err(bald_error::unsupported(format!(
-                "{source}: unsupported /EXPORT option `{}`",
-                text(option)
-            )));
+            return Err(bald_error::unsupported(format!("{source}: unsupported /EXPORT option `{}`", text(option))));
         }
     }
     // Unaliased requests retain the same byte spelling in both fields.
@@ -178,13 +166,8 @@ pub fn parse_export(value: &[u8], source: &str) -> Result<ExportRequest> {
         data,
         private,
         constant,
-        renames: (export_as.is_some() || import_name.is_some()).then(|| {
-            Box::new(ExportRenames {
-                export_as,
-                import_name,
-                ..ExportRenames::default()
-            })
-        }),
+        renames: (export_as.is_some() || import_name.is_some())
+            .then(|| Box::new(ExportRenames { export_as, import_name, ..ExportRenames::default() })),
     })
 }
 
@@ -196,10 +179,7 @@ pub fn noname_requires_ordinal(noname: bool, ordinal: Option<u16>) -> Result<()>
     Ok(())
 }
 
-pub fn collect_exports(
-    objects: &[CoffObject],
-    explicit: &[ExportRequest],
-) -> Result<Vec<ExportRequest>> {
+pub fn collect_exports(objects: &[CoffObject], explicit: &[ExportRequest]) -> Result<Vec<ExportRequest>> {
     let mut out = Vec::new();
     for object in objects {
         for value in object.directive_values(b"export") {
@@ -229,10 +209,7 @@ mod tests {
         assert_eq!(request.target, "bar");
         assert_eq!(request.ordinal, Some(3));
         assert!(request.data);
-        assert_eq!(
-            request.export_as().map(|s| s.as_bytes()),
-            Some(b"baz@4".as_slice())
-        );
+        assert_eq!(request.export_as().map(|s| s.as_bytes()), Some(b"baz@4".as_slice()));
         assert_eq!(request.table_name(), "baz@4");
         for invalid in [&b"foo,EXPORTAS"[..], b"foo,EXPORTAS,", b"foo,EXPORTAS,a,b"] {
             let error = parse_export(invalid, "test").err().unwrap();
@@ -249,10 +226,7 @@ mod tests {
         let request = parse_export(b"foo,@1,@2", "test").unwrap();
         assert_eq!(request.ordinal, Some(2));
         for invalid in ["foo,@+3", "foo,@0x", "foo,@0x10000", "foo,@09"] {
-            assert!(
-                parse_export(invalid.as_bytes(), "test").is_err(),
-                "{invalid}"
-            );
+            assert!(parse_export(invalid.as_bytes(), "test").is_err(), "{invalid}");
         }
     }
 
@@ -260,10 +234,7 @@ mod tests {
     fn import_names_come_from_translated_definitions() {
         let request = parse_export(b"foo,@2,NONAME,EXPORTAS,baz", "test").unwrap();
         assert_eq!(request.import_name().map(|s| s.as_bytes()), None);
-        assert_eq!(
-            request.export_as().map(|s| s.as_bytes()),
-            Some(b"baz".as_slice())
-        );
+        assert_eq!(request.export_as().map(|s| s.as_bytes()), Some(b"baz".as_slice()));
         assert!(request.noname);
         let request = parse_export(b"foo", "test").unwrap();
         assert_eq!(request.table_name(), "foo");

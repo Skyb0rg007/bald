@@ -9,30 +9,18 @@ fn raw(bytes: &[u8]) -> OsString {
 #[test]
 fn native_inputs_and_literal_decoys_survive_utf8_handoffs() {
     let decoy = "--bald-internal-native-file=ff";
-    let args = transport(vec![
-        "-o".into(),
-        "out".into(),
-        raw(b"raw\xff.o"),
-        "--".into(),
-        decoy.into(),
-        raw(b"-raw\xc3.o"),
-    ])
-    .unwrap();
+    let args =
+        transport(vec!["-o".into(), "out".into(), raw(b"raw\xff.o"), "--".into(), decoy.into(), raw(b"-raw\xc3.o")])
+            .unwrap();
     // A loader's existing NUL-delimited UTF-8 snapshot preserves the canonical
     // typed stream; no raw path is mistaken for a string-only filename.
     let snapshot = args.join("\0");
     let mut argv: Vec<_> = snapshot.split('\0').collect();
     let mut parse = Parse::prepare(&mut argv);
-    assert_eq!(
-        parse.file(argv[2]).unwrap().unwrap().as_os_str().as_bytes(),
-        b"raw\xff.o"
-    );
+    assert_eq!(parse.file(argv[2]).unwrap().unwrap().as_os_str().as_bytes(), b"raw\xff.o");
     assert_eq!(argv[4], decoy);
     assert!(parse.file(argv[4]).unwrap().is_none());
-    assert_eq!(
-        parse.file(argv[5]).unwrap().unwrap().as_os_str().as_bytes(),
-        b"-raw\xc3.o"
-    );
+    assert_eq!(parse.file(argv[5]).unwrap().unwrap().as_os_str().as_bytes(), b"-raw\xc3.o");
     parse.finish().unwrap();
     assert!(std::str::from_utf8(OsStr::from_bytes(b"raw\xff.o").as_bytes()).is_err());
 }
@@ -65,11 +53,7 @@ fn response_lookalikes_restore_original_text_without_native_capability() {
 
 #[test]
 fn malformed_transport_rejects_nul_and_invalid_hex() {
-    for text in [
-        "--bald-internal-native-file=f",
-        "--bald-internal-native-file=gg",
-        "--bald-internal-native-file=00",
-    ] {
+    for text in ["--bald-internal-native-file=f", "--bald-internal-native-file=gg", "--bald-internal-native-file=00"] {
         let mut argv = vec![HEADER, text];
         let mut parse = Parse::prepare(&mut argv);
         assert!(parse.file(text).is_err());
@@ -90,10 +74,7 @@ fn native_path_options_keep_handoff_bytes_free_of_nuls() {
     let snapshot = args.join("\0");
     let mut argv: Vec<_> = snapshot.split('\0').collect();
     let mut parse = Parse::prepare(&mut argv);
-    for (at, expected) in [b"lib\xff".as_slice(), b"other\xc3", b"x\xff.lib"]
-        .into_iter()
-        .enumerate()
-    {
+    for (at, expected) in [b"lib\xff".as_slice(), b"other\xc3", b"x\xff.lib"].into_iter().enumerate() {
         let (kind, value) = parse.path_option(argv[at]).unwrap().unwrap();
         assert!(matches!(
             (at, kind),

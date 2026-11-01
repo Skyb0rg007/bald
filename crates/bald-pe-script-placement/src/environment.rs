@@ -21,13 +21,7 @@ pub struct Environment<'a, 'p> {
 impl BaseEnv for Environment<'_, '_> {
     fn defined(&self, name: &[u8]) -> bool {
         self.defined.contains(name)
-            || matches!(
-                name,
-                b"__image_base__"
-                    | b"__ImageBase"
-                    | b"__section_alignment__"
-                    | b"__file_alignment__"
-            )
+            || matches!(name, b"__image_base__" | b"__ImageBase" | b"__section_alignment__" | b"__file_alignment__")
     }
     fn dot(&self) -> u64 {
         self.dot
@@ -77,10 +71,7 @@ impl BaseEnv for Environment<'_, '_> {
         }
     }
     fn section_align(&self, name: &[u8]) -> Option<u64> {
-        self.prepared
-            .out_index
-            .get(name)
-            .map(|id| self.prepared.outsecs[id.index()].align)
+        self.prepared.out_index.get(name).map(|id| self.prepared.outsecs[id.index()].align)
     }
     fn headers_size(&self) -> u64 {
         self.headers

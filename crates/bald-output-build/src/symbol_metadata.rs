@@ -11,9 +11,7 @@ pub struct SymbolMetadata {
 
 pub fn symbol_metadata(symtab: &SymtabPlan<'_>, serial: bool) -> SymbolMetadata {
     let n_locals = symtab.local_chunks.iter().map(|chunk| chunk.len()).sum();
-    let local_size = |chunk: &bald_layout_types::SymChunk<'_>| {
-        chunk.iter().map(|(_, name)| name.len() + 1).sum()
-    };
+    let local_size = |chunk: &bald_layout_types::SymChunk<'_>| chunk.iter().map(|(_, name)| name.len() + 1).sum();
     let local_bytes = if serial {
         symtab.local_chunks.iter().map(local_size).collect()
     } else {
@@ -28,12 +26,7 @@ pub fn symbol_metadata(symtab: &SymtabPlan<'_>, serial: bool) -> SymbolMetadata 
         .par_chunks(global_chunk)
         .map(|chunk| chunk.iter().map(|(_, name)| name.len() + 1).sum())
         .collect();
-    SymbolMetadata {
-        n_locals,
-        local_bytes,
-        global_chunk,
-        global_bytes,
-    }
+    SymbolMetadata { n_locals, local_bytes, global_chunk, global_bytes }
 }
 
 /// Record the gathered input origins at their final static-symbol indices.
@@ -44,26 +37,16 @@ pub fn record_slots<'link>(
 ) {
     use bald_input_cache_types::SymbolSlot;
     use bald_input_types::{SymbolId, SymbolTableId};
-    let SymtabPlan {
-        local_chunks,
-        local_idxs,
-        global_origins,
-        ..
-    } = symtab;
+    let SymtabPlan { local_chunks, local_idxs, global_origins, .. } = symtab;
     let mut per_file: Vec<Vec<SymbolSlot<SymbolTableId>>> = vec![Vec::new(); files.len()];
     let mut entry = 1u32;
     for (fi, idxs) in local_idxs.iter().enumerate() {
         // --emit-relocs appends synthetic section symbols after the input files.
-        if files
-            .get(fi)
-            .is_some_and(|file| file.cache_record.is_some())
-        {
+        if files.get(fi).is_some_and(|file| file.cache_record.is_some()) {
             for (k, &in_idx) in idxs.iter().enumerate() {
                 // Index zero owns the synthesized FILE name for input renames.
-                per_file[fi].push(SymbolSlot::new(
-                    SymbolId::from_u32(in_idx),
-                    SymbolTableId::from_u32(entry + k as u32),
-                ));
+                per_file[fi]
+                    .push(SymbolSlot::new(SymbolId::from_u32(in_idx), SymbolTableId::from_u32(entry + k as u32)));
             }
             // Without origins (no --incremental), still place the FILE
             // name the link synthesized first in the chunk: rustc renames
@@ -71,17 +54,12 @@ pub fn record_slots<'link>(
             // rewrites that name.
             let object = files[fi];
             if idxs.is_empty()
-                && local_chunks[fi]
-                    .first()
-                    .is_some_and(|(symbol, _)| symbol.st_info == bald_elf_types::STT_FILE)
+                && local_chunks[fi].first().is_some_and(|(symbol, _)| symbol.st_info == bald_elf_types::STT_FILE)
                 && !object.symbols[..object.first_global.min(object.symbols.len())]
                     .iter()
                     .any(|symbol| symbol.sym_type() == bald_elf_types::STT_FILE)
             {
-                per_file[fi].push(SymbolSlot::new(
-                    SymbolId::from_u32(0),
-                    SymbolTableId::from_u32(entry),
-                ));
+                per_file[fi].push(SymbolSlot::new(SymbolId::from_u32(0), SymbolTableId::from_u32(entry)));
             }
         }
         entry += local_chunks[fi].len() as u32;
@@ -90,10 +68,7 @@ pub fn record_slots<'link>(
         if let Some(origin) = origin
             && files[origin.file.index()].cache_record.is_some()
         {
-            per_file[origin.file.index()].push(SymbolSlot::new(
-                origin.sym,
-                SymbolTableId::from_u32(entry + k as u32),
-            ));
+            per_file[origin.file.index()].push(SymbolSlot::new(origin.sym, SymbolTableId::from_u32(entry + k as u32)));
         }
     }
     for (fi, slots) in per_file.into_iter().enumerate() {

@@ -57,11 +57,7 @@ pub fn extend_far_targets(
         || layout.target.arch == Arch::X86_64 && layout.synthetic.got.no_relaxable_addresses
         || !long_image(layout, reach)
             && !(layout.target.arch == Arch::X86_64
-                && layout
-                    .symbols
-                    .symbol_flags
-                    .iter()
-                    .any(|flags| wide_addresses(flags)))
+                && layout.symbols.symbol_flags.iter().any(|flags| wide_addresses(flags)))
     {
         return Ok(false);
     }
@@ -82,9 +78,7 @@ pub fn extend_far_targets(
 fn wide_addresses(flags: &[u8]) -> bool {
     let (words, tail) = flags.as_chunks::<8>();
     let wide = bald_input_types::symbol_flags::WIDE_ADDRESS;
-    words
-        .iter()
-        .any(|word| u64::from_ne_bytes(*word) & u64::from_ne_bytes([wide; 8]) != 0)
+    words.iter().any(|word| u64::from_ne_bytes(*word) & u64::from_ne_bytes([wide; 8]) != 0)
         || tail.iter().any(|flag| flag & wide != 0)
 }
 
@@ -97,14 +91,10 @@ fn long_image(layout: &Layout, reach: i64) -> bool {
         .iter()
         .filter(|section| section.flags & SHF_ALLOC != 0 && section.size != 0)
         .fold((u64::MAX, 0u64), |(low, high), section| {
-            (
-                low.min(section.addr),
-                high.max(section.addr.saturating_add(section.size)),
-            )
+            (low.min(section.addr), high.max(section.addr.saturating_add(section.size)))
         });
     high.saturating_sub(low) >= (reach - MARGIN) as u64
-        || layout.target.arch == Arch::X86_64
-            && high >= bald_input_types::symbol_flags::SMALL_ADDRESS_LIMIT
+        || layout.target.arch == Arch::X86_64 && high >= bald_input_types::symbol_flags::SMALL_ADDRESS_LIMIT
 }
 
 fn file_far_targets(
@@ -117,11 +107,7 @@ fn file_far_targets(
 ) -> Result<Vec<GotTarget>> {
     let aarch64 = layout.target.arch != Arch::X86_64;
     let relaxable = |rtype| {
-        if aarch64 {
-            rtype == R_AARCH64_ADR_GOT_PAGE
-        } else {
-            gotpcrel(rtype)
-        }
+        if aarch64 { rtype == R_AARCH64_ADR_GOT_PAGE } else { gotpcrel(rtype) }
     };
     let got = &layout.synthetic.got;
     let mut far = Vec::new();
@@ -129,10 +115,7 @@ fn file_far_targets(
     let merge = &layout.symbols.symbol_flags[file];
     let globals = &resolution.file_globals[file];
     for (shndx, placement) in layout.sections.placements[file].iter().enumerate() {
-        if placement.out_sec == DROPPED
-            || placement.out_sec == MERGE_SEC
-            || placement.out_sec == EH_FRAME_SEC
-        {
+        if placement.out_sec == DROPPED || placement.out_sec == MERGE_SEC || placement.out_sec == EH_FRAME_SEC {
             continue;
         }
         let Some(out_sec) = placement.out_sec.output_section() else {
@@ -154,26 +137,19 @@ fn file_far_targets(
             let Some(symbol) = obj.symbols.get(sym) else {
                 continue;
             };
-            let gidx = sym
-                .checked_sub(obj.first_global)
-                .and_then(|index| globals.get(index).copied());
+            let gidx = sym.checked_sub(obj.first_global).and_then(|index| globals.get(index).copied());
             if sym >= obj.first_global && gidx.is_none() {
                 continue;
             }
             let target = target_of(
                 gidx,
-                InputSymbolId::new(
-                    FileId::from_usize_unchecked(file),
-                    SymbolId::from_usize_unchecked(sym),
-                ),
+                InputSymbolId::new(FileId::from_usize_unchecked(file), SymbolId::from_usize_unchecked(sym)),
             );
             // A merge-section symbol's address is its fragment's, which this
             // walk does not look up: give it the slot.
-            let value = (merge
-                .get(sym)
-                .is_some_and(|flags| flags & bald_input_types::symbol_flags::MERGE == 0))
-            .then(|| values.get(sym).and_then(|value| value.get(merge[sym])))
-            .flatten();
+            let value = (merge.get(sym).is_some_and(|flags| flags & bald_input_types::symbol_flags::MERGE == 0))
+                .then(|| values.get(sym).and_then(|value| value.get(merge[sym])))
+                .flatten();
             let place = base.wrapping_add(rela.r_offset) as i64;
             let in_reach = if aarch64 {
                 // The scan relaxed exactly the loads whose target it gave
@@ -217,8 +193,5 @@ fn file_far_targets(
 
 /// The GOT loads the scan may relax.
 fn gotpcrel(rtype: u32) -> bool {
-    matches!(
-        rtype,
-        R_X86_64_GOTPCREL | R_X86_64_GOTPCRELX | R_X86_64_REX_GOTPCRELX | R_X86_64_CODE_4_GOTPCRELX
-    )
+    matches!(rtype, R_X86_64_GOTPCREL | R_X86_64_GOTPCRELX | R_X86_64_REX_GOTPCRELX | R_X86_64_CODE_4_GOTPCRELX)
 }

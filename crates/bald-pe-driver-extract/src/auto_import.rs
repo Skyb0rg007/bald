@@ -25,8 +25,7 @@ impl Aliases {
             .iter()
             .flat_map(|o| {
                 o.symbols.iter().filter_map(|s| {
-                    (s.storage_class == IMAGE_SYM_CLASS_EXTERNAL
-                        && (s.section_number != 0 || s.value != 0))
+                    (s.storage_class == IMAGE_SYM_CLASS_EXTERNAL && (s.section_number != 0 || s.value != 0))
                         .then_some(o.symbol_name(s))
                 })
             })
@@ -36,9 +35,9 @@ impl Aliases {
             .iter()
             .map(|&(from, _)| from)
             .chain(objects.iter().flat_map(|o| {
-                o.symbols.iter().filter_map(|s| {
-                    (s.storage_class == IMAGE_SYM_CLASS_WEAK_EXTERNAL).then_some(o.symbol_name(s))
-                })
+                o.symbols
+                    .iter()
+                    .filter_map(|s| (s.storage_class == IMAGE_SYM_CLASS_WEAK_EXTERNAL).then_some(o.symbol_name(s)))
             }))
             .collect();
         // A CONST import's bare name is its slot, which needs no fixup.
@@ -57,9 +56,7 @@ impl Aliases {
             .iter()
             .flat_map(|o| {
                 o.symbols.iter().filter_map(|s| {
-                    (s.storage_class == IMAGE_SYM_CLASS_EXTERNAL
-                        && s.section_number == 0
-                        && s.value == 0)
+                    (s.storage_class == IMAGE_SYM_CLASS_EXTERNAL && s.section_number == 0 && s.value == 0)
                         .then_some(o.symbol_name(s))
                 })
             })
@@ -79,16 +76,14 @@ impl Aliases {
             // A name an archive defines, such as a CONST import's bare
             // name (its slot), loads rather than auto-imports, as in lld.
             let archived = |name: &[u8]| {
-                (cache.names.lookup(name))
-                    .is_some_and(|i| cache.definers.get(i).is_some_and(Option::is_some))
+                (cache.names.lookup(name)).is_some_and(|i| cache.definers.get(i).is_some_and(Option::is_some))
             };
             if archived(name) && !data_imports.contains(name) {
                 continue;
             }
             let indirect = [b"__imp_".as_slice(), name].concat();
-            let available = data_imports.contains(name)
-                || defined.contains(indirect.as_slice())
-                || archived(indirect.as_slice());
+            let available =
+                data_imports.contains(name) || defined.contains(indirect.as_slice()) || archived(indirect.as_slice());
             if !available {
                 continue;
             }
@@ -105,17 +100,13 @@ pub fn object(machine: u16, aliases: &[Alias]) -> Result<Vec<u8>> {
     let mut out = vec![0; 20];
     out[..2].copy_from_slice(&machine.to_le_bytes());
     out[8..12].copy_from_slice(&20u32.to_le_bytes());
-    let count = u32::try_from(aliases.len())?
-        .checked_mul(3)
-        .ok_or_else(|| anyhow::anyhow!("too many auto-import aliases"))?;
+    let count =
+        u32::try_from(aliases.len())?.checked_mul(3).ok_or_else(|| anyhow::anyhow!("too many auto-import aliases"))?;
     out[12..16].copy_from_slice(&count.to_le_bytes());
     let mut strings = vec![0; 4];
     for (index, (from, to)) in aliases.iter().enumerate() {
         for (name, weak) in [(to, false), (from, true)] {
-            ensure!(
-                !name.is_empty() && !name.contains(&0),
-                "invalid auto-import symbol"
-            );
+            ensure!(!name.is_empty() && !name.contains(&0), "invalid auto-import symbol");
             let mut record = [0; 18];
             if name.len() <= 8 {
                 record[..name.len()].copy_from_slice(name);
@@ -124,11 +115,7 @@ pub fn object(machine: u16, aliases: &[Alias]) -> Result<Vec<u8>> {
                 strings.extend_from_slice(name);
                 strings.push(0);
             }
-            record[16] = if weak {
-                IMAGE_SYM_CLASS_WEAK_EXTERNAL
-            } else {
-                IMAGE_SYM_CLASS_EXTERNAL
-            };
+            record[16] = if weak { IMAGE_SYM_CLASS_WEAK_EXTERNAL } else { IMAGE_SYM_CLASS_EXTERNAL };
             record[17] = u8::from(weak);
             out.extend_from_slice(&record);
         }
@@ -148,11 +135,7 @@ pub fn refptr_aliases(objects: &mut [coff::CoffObject<'_>], names: &[Vec<u8>]) -
     let imported: FxHashSet<_> = names.iter().map(Vec::as_slice).collect();
     let mut aliases = Vec::new();
     for object in objects {
-        let word = if object.header.machine == bald_coff_types::IMAGE_FILE_MACHINE_I386 {
-            4
-        } else {
-            8
-        };
+        let word = if object.header.machine == bald_coff_types::IMAGE_FILE_MACHINE_I386 { 4 } else { 8 };
         for section in 0..object.sections.len() {
             if object.sections[section].size_of_raw_data != word {
                 continue;

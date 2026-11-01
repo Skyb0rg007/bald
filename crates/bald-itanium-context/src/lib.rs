@@ -49,14 +49,7 @@ impl Context {
         }
         Some(())
     }
-    pub fn resolve(
-        &mut self,
-        tree: &mut Tree<'_>,
-        start: usize,
-        end: usize,
-        level: usize,
-        index: usize,
-    ) -> Option<Id> {
+    pub fn resolve(&mut self, tree: &mut Tree<'_>, start: usize, end: usize, level: usize, index: usize) -> Option<Id> {
         if self.incomplete {
             return Some(tree.name_from(start, end - start - 1));
         }

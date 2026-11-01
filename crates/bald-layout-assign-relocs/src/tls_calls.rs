@@ -5,11 +5,7 @@ use bald_elf_types::{
 };
 use bald_input_types::{ObjectFile, SymbolId};
 
-pub fn consumed(
-    obj: &ObjectFile<'_>,
-    previous: Option<bald_elf_abi::Rela>,
-    call: bald_elf_abi::Rela,
-) -> bool {
+pub fn consumed(obj: &ObjectFile<'_>, previous: Option<bald_elf_abi::Rela>, call: bald_elf_abi::Rela) -> bool {
     if !matches!(call.rtype(), R_AARCH64_CALL26 | R_AARCH64_JUMP26) {
         return false;
     }

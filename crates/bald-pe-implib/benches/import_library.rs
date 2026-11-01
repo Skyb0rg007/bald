@@ -14,11 +14,7 @@ fn main() {
             let name = if shape == "long" {
                 format!("{}function_{i:08x}", "Namespace".repeat(24))
             } else if shape == "aliases" {
-                format!(
-                    "function_{:08x}{}",
-                    i / 2,
-                    if i % 2 == 0 { "" } else { "@8" }
-                )
+                format!("function_{:08x}{}", i / 2, if i % 2 == 0 { "" } else { "@8" })
             } else {
                 format!("function_{i:08x}")
             };
@@ -64,9 +60,7 @@ fn main() {
     if let Some(path) = args.get(5) {
         std::fs::write(path, &archive).unwrap();
     }
-    let fingerprint = archive.iter().fold(0u64, |h, &b| {
-        h.wrapping_mul(0x100000001b3).wrapping_add(u64::from(b))
-    });
+    let fingerprint = archive.iter().fold(0u64, |h, &b| h.wrapping_mul(0x100000001b3).wrapping_add(u64::from(b)));
     let size = archive.len();
     drop(archive);
     let start = Instant::now();

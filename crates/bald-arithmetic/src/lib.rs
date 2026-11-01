@@ -78,10 +78,7 @@ mod tests {
         assert_eq!(checked_align_up(u64::MAX, u64::MAX), Some(u64::MAX));
         for value in 0..200 {
             for alignment in 1..40 {
-                assert_eq!(
-                    checked_align_up(value, alignment),
-                    Some(value.div_ceil(alignment) * alignment)
-                );
+                assert_eq!(checked_align_up(value, alignment), Some(value.div_ceil(alignment) * alignment));
             }
         }
     }

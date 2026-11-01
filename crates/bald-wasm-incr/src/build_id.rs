@@ -6,12 +6,7 @@ use bald_wasm_binary::build_id::BuildId;
 use std::fs::File;
 use std::io::{Read as _, Seek as _, SeekFrom};
 
-pub fn refresh(
-    id: &BuildId,
-    file: &mut File,
-    writes: &mut super::Writes,
-    output_size: u64,
-) -> Result<(), String> {
+pub fn refresh(id: &BuildId, file: &mut File, writes: &mut super::Writes, output_size: u64) -> Result<(), String> {
     let size = match id {
         BuildId::Fast => 16,
         BuildId::Sha1 => 20,
@@ -20,13 +15,8 @@ pub fn refresh(
     let mut section = Vec::new();
     id.append(&mut section).map_err(|e| e.to_string())?;
     let mut bytes = Vec::new();
-    file.seek(SeekFrom::Start(0))
-        .and_then(|_| file.read_to_end(&mut bytes))
-        .map_err(|e| e.to_string())?;
-    bytes.resize(
-        usize::try_from(output_size).map_err(|_| "output size overflow")?,
-        0,
-    );
+    file.seek(SeekFrom::Start(0)).and_then(|_| file.read_to_end(&mut bytes)).map_err(|e| e.to_string())?;
+    bytes.resize(usize::try_from(output_size).map_err(|_| "output size overflow")?, 0);
     for (at, data) in writes.iter() {
         let at = usize::try_from(*at).map_err(|_| "patch offset does not fit in memory")?;
         bytes
@@ -34,10 +24,7 @@ pub fn refresh(
             .ok_or("a patch lies outside the output")?
             .copy_from_slice(data);
     }
-    let start = bytes
-        .len()
-        .checked_sub(section.len())
-        .ok_or("missing build ID section")?;
+    let start = bytes.len().checked_sub(section.len()).ok_or("missing build ID section")?;
     let prefix = section.len() - size;
     if bytes.get(start..start + prefix) != Some(&section[..prefix]) {
         return Err("the output does not end in its recorded build ID section".into());
@@ -58,12 +45,7 @@ mod tests {
     #[test]
     fn refresh_matches_fresh_hashes_and_declines_incompatible_tails() {
         let path = std::env::temp_dir().join(format!("bald-build-id-{}", std::process::id()));
-        let mut file = std::fs::OpenOptions::new()
-            .read(true)
-            .write(true)
-            .create_new(true)
-            .open(&path)
-            .unwrap();
+        let mut file = std::fs::OpenOptions::new().read(true).write(true).create_new(true).open(&path).unwrap();
         for id in [BuildId::Fast, BuildId::Sha1] {
             let mut bytes = b"\0asm\x01\0\0\0original-body".to_vec();
             let body_len = bytes.len();

@@ -17,12 +17,7 @@ pub struct NameLookup<'link> {
 
 impl<'link> NameLookup<'link> {
     #[inline(always)]
-    pub fn intern(
-        &mut self,
-        names: &mut Vec<NameKey<'link>>,
-        name: &'link [u8],
-        rank: ContribRank,
-    ) -> usize {
+    pub fn intern(&mut self, names: &mut Vec<NameKey<'link>>, name: &'link [u8], rank: ContribRank) -> usize {
         let key = (name, rank);
         if let Some(hashed) = &mut self.hashed {
             if let Some(&index) = hashed.get(&key) {
@@ -38,22 +33,16 @@ impl<'link> NameLookup<'link> {
             hashed.insert(key, index);
             return index;
         }
-        if let Some(index) = names.iter().position(|candidate| {
-            (std::ptr::eq(candidate.0, name) || candidate.0 == name) && candidate.1 == rank
-        }) {
+        if let Some(index) = names
+            .iter()
+            .position(|candidate| (std::ptr::eq(candidate.0, name) || candidate.0 == name) && candidate.1 == rank)
+        {
             return index;
         }
         let index = names.len();
         names.push(key);
         if names.len() == HASHED_NAME_LOOKUP_THRESHOLD {
-            self.hashed = Some(
-                names
-                    .iter()
-                    .copied()
-                    .enumerate()
-                    .map(|(index, key)| (key, index))
-                    .collect(),
-            );
+            self.hashed = Some(names.iter().copied().enumerate().map(|(index, key)| (key, index)).collect());
         }
         index
     }
@@ -66,8 +55,7 @@ mod tests {
     fn distinct_names(count: usize) -> Vec<&'static [u8]> {
         (0..count)
             .map(|index| {
-                let name: &'static mut [u8] =
-                    Box::leak(format!(".custom.{index}").into_bytes().into_boxed_slice());
+                let name: &'static mut [u8] = Box::leak(format!(".custom.{index}").into_bytes().into_boxed_slice());
                 &*name
             })
             .collect()
@@ -79,17 +67,11 @@ mod tests {
         let mut entries = Vec::new();
         let mut lookup = NameLookup::default();
         for (index, &name) in names.iter().enumerate() {
-            assert_eq!(
-                lookup.intern(&mut entries, name, ContribRank::ORPHAN),
-                index
-            );
+            assert_eq!(lookup.intern(&mut entries, name, ContribRank::ORPHAN), index);
         }
         assert!(lookup.hashed.is_some());
         let equal_but_distinct: &'static [u8] = Box::leak(names[7].to_vec().into_boxed_slice());
-        assert_eq!(
-            lookup.intern(&mut entries, equal_but_distinct, ContribRank::ORPHAN),
-            7
-        );
+        assert_eq!(lookup.intern(&mut entries, equal_but_distinct, ContribRank::ORPHAN), 7);
         assert_eq!(entries.len(), names.len());
     }
 
@@ -99,28 +81,15 @@ mod tests {
         let mut entries = Vec::new();
         let mut lookup = NameLookup::default();
         for (index, &name) in names.iter().enumerate() {
-            let expected = if index <= PACKED_PLACE_MAX as usize {
-                index
-            } else {
-                PLACE_OVERFLOW as usize
-            };
-            assert_eq!(
-                lookup.intern(&mut entries, name, ContribRank::ORPHAN),
-                expected
-            );
+            let expected = if index <= PACKED_PLACE_MAX as usize { index } else { PLACE_OVERFLOW as usize };
+            assert_eq!(lookup.intern(&mut entries, name, ContribRank::ORPHAN), expected);
         }
         assert_eq!(entries.len(), PACKED_PLACE_MAX as usize + 1);
         for (index, &name) in names[..entries.len()].iter().enumerate().rev() {
-            assert_eq!(
-                lookup.intern(&mut entries, name, ContribRank::ORPHAN),
-                index
-            );
+            assert_eq!(lookup.intern(&mut entries, name, ContribRank::ORPHAN), index);
         }
         let rank = ContribRank::named(bald_script_sections::InputSpecId::from_u32(0)).unwrap();
-        assert_eq!(
-            lookup.intern(&mut entries, names[0], rank),
-            PLACE_OVERFLOW as usize
-        );
+        assert_eq!(lookup.intern(&mut entries, names[0], rank), PLACE_OVERFLOW as usize);
         assert_eq!(entries.len(), lookup.hashed.as_ref().unwrap().len());
     }
 }

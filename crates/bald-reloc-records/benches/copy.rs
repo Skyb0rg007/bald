@@ -17,39 +17,19 @@ fn main() {
             state ^= state >> 7;
             state ^= state << 17;
             Rela {
-                r_offset: if mode == "wide" {
-                    state
-                } else {
-                    u64::from(state as u32)
-                },
+                r_offset: if mode == "wide" { state } else { u64::from(state as u32) },
                 r_info: state.rotate_left(17),
-                r_addend: if mode == "wide" {
-                    state as i64
-                } else {
-                    i64::from(state as i32)
-                },
+                r_addend: if mode == "wide" { state as i64 } else { i64::from(state as i32) },
             }
         })
         .collect();
-    let compact: Vec<_> = if mode == "compact" {
-        full.iter()
-            .map(|&r| CompactRela::encode(r).unwrap())
-            .collect()
-    } else {
-        Vec::new()
-    };
-    let view = if mode == "compact" {
-        Relocations::Compact(&compact)
-    } else {
-        Relocations::Full(&full)
-    };
+    let compact: Vec<_> =
+        if mode == "compact" { full.iter().map(|&r| CompactRela::encode(r).unwrap()).collect() } else { Vec::new() };
+    let view = if mode == "compact" { Relocations::Compact(&compact) } else { Relocations::Full(&full) };
     let output = view.to_vec();
     assert_eq!(output.len(), full.len());
     for (a, b) in output.iter().zip(&full) {
-        assert_eq!(
-            (a.r_offset, a.r_info, a.r_addend),
-            (b.r_offset, b.r_info, b.r_addend)
-        );
+        assert_eq!((a.r_offset, a.r_info, a.r_addend), (b.r_offset, b.r_info, b.r_addend));
     }
     let fingerprint = output
         .iter()

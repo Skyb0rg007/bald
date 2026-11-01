@@ -66,11 +66,7 @@ fn all_orders_preserve_the_byte_union_across_early_and_late_backtracking() {
 #[test]
 fn increasing_relocation_offsets_do_not_imply_increasing_window_starts() {
     assert_eq!(
-        windows(&[
-            (32, R_X86_64_64, 0),
-            (36, R_X86_64_TLSGD, 0),
-            (128, R_X86_64_64, 0)
-        ]),
+        windows(&[(32, R_X86_64_64, 0), (36, R_X86_64_TLSGD, 0), (128, R_X86_64_64, 0)]),
         [(28, 52), (128, 136)]
     );
 }

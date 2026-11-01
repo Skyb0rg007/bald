@@ -20,10 +20,7 @@ pub fn activate(
     // once, but retains its key to continue allowing that symbol's import.
     while !stubs.is_empty() {
         let mut dependencies = Vec::new();
-        for &id in needed
-            .iter()
-            .chain(weak.iter().filter(|&&id| !native.is_defined(id)))
-        {
+        for &id in needed.iter().chain(weak.iter().filter(|&&id| !native.is_defined(id))) {
             let name = names.get(id);
             let name = name
                 .strip_prefix("__real_")
@@ -51,22 +48,13 @@ pub fn activate(
 }
 
 /// Stub spellings can name an explicit import field instead of its IR symbol.
-pub fn inherit(
-    stubs: &mut HashMap<String, Vec<String>>,
-    object: &bald_wasm_object::object::Object<'_>,
-) {
+pub fn inherit(stubs: &mut HashMap<String, Vec<String>>, object: &bald_wasm_object::object::Object<'_>) {
     if stubs.is_empty() {
         return;
     }
-    for symbol in object
-        .symbols
-        .iter()
-        .filter(|s| s.kind == 0 && s.undefined())
-    {
+    for symbol in object.symbols.iter().filter(|s| s.kind == 0 && s.undefined()) {
         if !stubs.contains_key(symbol.name)
-            && let Some(dependencies) = stubs
-                .get(object.imports[symbol.index as usize].name)
-                .cloned()
+            && let Some(dependencies) = stubs.get(object.imports[symbol.index as usize].name).cloned()
         {
             stubs.insert(symbol.name.to_owned(), dependencies);
         }
@@ -96,11 +84,7 @@ pub fn preserve_runtime(
 }
 
 /// COMDAT ownership is decided when a module joins, before following its refs.
-pub fn comdat_order(
-    lto: &bald_wasm_lto::lto::Lto<'_>,
-    order: &[usize],
-    first: &mut HashMap<String, Option<usize>>,
-) {
+pub fn comdat_order(lto: &bald_wasm_lto::lto::Lto<'_>, order: &[usize], first: &mut HashMap<String, Option<usize>>) {
     let inputs: Vec<_> = lto.input_symbols().collect();
     let mut seen = HashSet::new();
     for &input in order {

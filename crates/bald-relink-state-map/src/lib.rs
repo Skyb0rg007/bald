@@ -25,19 +25,13 @@ pub fn empty() -> Id {
     *EMPTY
 }
 fn word(bytes: &[u8], at: usize) -> Option<u128> {
-    Some(u128::from_le_bytes(
-        bytes.get(at..at.checked_add(16)?)?.try_into().ok()?,
-    ))
+    Some(u128::from_le_bytes(bytes.get(at..at.checked_add(16)?)?.try_into().ok()?))
 }
 fn side(key: u128, bit: u8) -> bool {
     key & (1u128 << (127 - bit)) != 0
 }
 fn prefix(key: u128, bit: u8) -> u128 {
-    if bit == 0 {
-        0
-    } else {
-        key & (u128::MAX << (128 - bit))
-    }
+    if bit == 0 { 0 } else { key & (u128::MAX << (128 - bit)) }
 }
 
 /// Full links publish a compact flat directory, without building a tree node
@@ -66,12 +60,7 @@ impl<'a> Tree<'a> {
         if root == [0; 16] {
             return None;
         }
-        let tree = Self {
-            session,
-            root,
-            staged: BTreeMap::new(),
-            verified: RefCell::default(),
-        };
+        let tree = Self { session, root, staged: BTreeMap::new(), verified: RefCell::default() };
         tree.roots()?;
         Some(tree)
     }
@@ -79,28 +68,16 @@ impl<'a> Tree<'a> {
         self.root
     }
     fn load(&self, key: Id) -> Option<Arc<[u8]>> {
-        if let Some(bytes) = self
-            .staged
-            .get(&key)
-            .cloned()
-            .or_else(|| self.verified.borrow().get(&key).map(|v| v.bytes.clone()))
+        if let Some(bytes) =
+            self.staged.get(&key).cloned().or_else(|| self.verified.borrow().get(&key).map(|v| v.bytes.clone()))
         {
             return Some(bytes);
         }
-        let bytes = self
-            .session
-            .retained(key)
-            .or_else(|| self.session.recorded(key))?;
+        let bytes = self.session.retained(key).or_else(|| self.session.recorded(key))?;
         if id(&bytes) != key {
             return None;
         }
-        self.verified.borrow_mut().insert(
-            key,
-            Verified {
-                bytes: bytes.clone(),
-                index: false,
-            },
-        );
+        self.verified.borrow_mut().insert(key, Verified { bytes: bytes.clone(), index: false });
         Some(bytes)
     }
 
@@ -142,9 +119,7 @@ impl<'a> Tree<'a> {
                 Branch::new(&bytes)?;
                 Some((self.root, empty()))
             }
-            2 if bytes.len() == 33 => {
-                Some((bytes[1..17].try_into().ok()?, bytes[17..].try_into().ok()?))
-            }
+            2 if bytes.len() == 33 => Some((bytes[1..17].try_into().ok()?, bytes[17..].try_into().ok()?)),
             _ => None,
         }
     }
@@ -157,12 +132,7 @@ impl<'a> Tree<'a> {
             let bytes = self.load(root)?;
             match Node::new(&bytes)? {
                 Node::Leaf { key: found, value } => return Some((found == key).then_some(value)),
-                Node::Branch {
-                    representative,
-                    bit,
-                    left,
-                    right,
-                } => {
+                Node::Branch { representative, bit, left, right } => {
                     if previous.is_some_and(|old| old >= bit) {
                         return None;
                     }
@@ -242,22 +212,13 @@ impl<'a> Tree<'a> {
         if divergent < boundary {
             let other = leaf(self);
             let bit = u8::try_from(divergent).ok()?;
-            let (left, right) = if side(key, bit) {
-                (root, other)
-            } else {
-                (other, root)
-            };
+            let (left, right) = if side(key, bit) { (root, other) } else { (other, root) };
             return Some(self.branch(representative, bit, left, right));
         }
         match node {
             Node::Leaf { key: found, .. } if found == key => Some(leaf(self)),
             Node::Leaf { .. } => None,
-            Node::Branch {
-                representative,
-                bit,
-                mut left,
-                mut right,
-            } => {
+            Node::Branch { representative, bit, mut left, mut right } => {
                 if side(key, bit) {
                     right = self.insert(right, key, value, depth + 1)?;
                 } else {
@@ -298,9 +259,7 @@ impl<'a> Tree<'a> {
             }
             if bytes.first() == Some(&6) {
                 let index = self.index(root, &bytes)?;
-                let at = index
-                    .0
-                    .partition_point(|row| pages::Index::entry(row).1 < key);
+                let at = index.0.partition_point(|row| pages::Index::entry(row).1 < key);
                 let Some(row) = index.0.get(at) else {
                     return Some(None);
                 };
@@ -312,9 +271,7 @@ impl<'a> Tree<'a> {
                 continue;
             }
             let branch = Branch::new(&bytes)?;
-            if lower.is_some_and(|bound| branch.pivot <= bound)
-                || upper.is_some_and(|bound| branch.pivot >= bound)
-            {
+            if lower.is_some_and(|bound| branch.pivot <= bound) || upper.is_some_and(|bound| branch.pivot >= bound) {
                 return None;
             }
             if key < branch.pivot {
@@ -344,9 +301,7 @@ impl<'a> Tree<'a> {
         let bytes = self.load(root)?;
         if bytes.first() == Some(&6) {
             let index = self.index(root, &bytes)?;
-            let first = index
-                .0
-                .partition_point(|row| pages::Index::entry(row).1 < low);
+            let first = index.0.partition_point(|row| pages::Index::entry(row).1 < low);
             for row in &index.0[first..] {
                 let (start, _, child) = pages::Index::entry(row);
                 if start >= high {
@@ -405,19 +360,9 @@ impl<'a> Tree<'a> {
                     }
                 }
             }
-            Node::Branch {
-                representative,
-                bit,
-                left,
-                right,
-            } => {
+            Node::Branch { representative, bit, left, right } => {
                 let start = prefix(representative, bit);
-                let end = start
-                    | if bit == 0 {
-                        u128::MAX
-                    } else {
-                        u128::MAX >> (bit)
-                    };
+                let end = start | if bit == 0 { u128::MAX } else { u128::MAX >> (bit) };
                 if start < high && low <= end {
                     self.range_delta(left, low, high, out, depth + 1)?;
                     self.range_delta(right, low, high, out, depth + 1)?;
@@ -429,27 +374,15 @@ impl<'a> Tree<'a> {
 }
 #[derive(Clone, Copy)]
 enum Node {
-    Leaf {
-        key: u128,
-        value: Option<Id>,
-    },
-    Branch {
-        representative: u128,
-        bit: u8,
-        left: Id,
-        right: Id,
-    },
+    Leaf { key: u128, value: Option<Id> },
+    Branch { representative: u128, bit: u8, left: Id, right: Id },
 }
 impl Node {
     fn new(bytes: &[u8]) -> Option<Self> {
         match bytes.first()? {
             3 if bytes.len() == 34 && bytes[1] <= 1 => Some(Self::Leaf {
                 key: word(bytes, 2)?,
-                value: if bytes[1] == 0 {
-                    None
-                } else {
-                    Some(bytes[18..].try_into().ok()?)
-                },
+                value: if bytes[1] == 0 { None } else { Some(bytes[18..].try_into().ok()?) },
             }),
             4 if bytes.len() == 50 && bytes[1] < 128 => Some(Self::Branch {
                 bit: bytes[1],

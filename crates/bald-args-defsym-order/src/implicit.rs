@@ -15,11 +15,7 @@ pub fn record_script_counts(state: &mut ElfDynamicState, default: bool) {
     state.defsyms_before_script = Some(if default {
         [usize::MAX; 3]
     } else {
-        [
-            state.defsyms.len(),
-            state.defsym_aliases.len(),
-            state.defsym_exprs.len(),
-        ]
+        [state.defsyms.len(), state.defsym_aliases.len(), state.defsym_exprs.len()]
     });
 }
 
@@ -69,9 +65,7 @@ fn unchanged_numeric(
     numbers: &[(String, u64)],
     scripts: &[ImplicitScript],
 ) -> bool {
-    let ([(position, CliScriptEvent::Absolute(index))], [script]) =
-        (order.events.as_slice(), scripts)
-    else {
+    let ([(position, CliScriptEvent::Absolute(index))], [script]) = (order.events.as_slice(), scripts) else {
         return false;
     };
     if order.original_sections.is_some()
@@ -92,9 +86,7 @@ fn unchanged_numeric(
         && !first.hidden
         && first.name.as_bytes() == name.as_bytes()
         && matches!(first.expr, Expr::Num(n) if n == *value)
-        && script.assignments[1..]
-            .iter()
-            .all(|assign| assign.name.as_bytes() != name.as_bytes())
+        && script.assignments[1..].iter().all(|assign| assign.name.as_bytes() != name.as_bytes())
 }
 
 pub struct OrderedCommands {
@@ -115,19 +107,12 @@ pub struct OrderedCommands {
 pub fn prepare(elf: &mut ElfArgs, scripts: &[ImplicitScript]) -> Result<Option<OrderedCommands>> {
     // GNU provider observations share this cold carrier but contain no CLI
     // events; they must never enter the LLD command-history reconstruction.
-    if elf
-        .script
-        .cli_script_order
-        .as_ref()
-        .is_some_and(|order| order.events.is_empty())
-    {
+    if elf.script.cli_script_order.as_ref().is_some_and(|order| order.events.is_empty()) {
         return Ok(None);
     }
     if elf.script.cli_script_order.is_none()
         && !elf.dynamic.defsyms.is_empty()
-        && scripts
-            .iter()
-            .any(|script| !script.assignments.is_empty() || script.sections.is_some())
+        && scripts.iter().any(|script| !script.assignments.is_empty() || script.sections.is_some())
     {
         bald_input_script::cli::start(&mut elf.script.cli_script_order, elf.dynamic.defsyms.len());
     }
@@ -137,18 +122,13 @@ pub fn prepare(elf: &mut ElfArgs, scripts: &[ImplicitScript]) -> Result<Option<O
     // Disjoint literal programs commute. Keep their original append route;
     // no expression or declaration can observe a different intermediate value.
     if order.original_sections.is_none()
-        && order
-            .events
-            .iter()
-            .all(|(_, event)| matches!(event, CliScriptEvent::Script(_)))
+        && order.events.iter().all(|(_, event)| matches!(event, CliScriptEvent::Script(_)))
         && !scripts.is_empty()
         && let Some(original) = elf.script.script_sections.as_deref()
         && original.regions().is_empty()
         && original.phdrs().is_empty()
         && scripts.iter().all(|script| {
-            script.sections.is_none()
-                && script.command_fragment.is_none()
-                && script.assignments.iter().all(literal)
+            script.sections.is_none() && script.command_fragment.is_none() && script.assignments.iter().all(literal)
         })
     {
         if let [script] = scripts
@@ -160,11 +140,8 @@ pub fn prepare(elf: &mut ElfArgs, scripts: &[ImplicitScript]) -> Result<Option<O
         {
             return Ok(None);
         }
-        let names: rustc_hash::FxHashSet<_> = scripts
-            .iter()
-            .flat_map(|script| &script.assignments)
-            .map(|assign| assign.name.as_bytes())
-            .collect();
+        let names: rustc_hash::FxHashSet<_> =
+            scripts.iter().flat_map(|script| &script.assignments).map(|assign| assign.name.as_bytes()).collect();
         if original.commands().iter().all(|command| {
             matches!(command, Command::Assign(assign)
             if literal(assign) && !names.contains(assign.name.as_bytes()))
@@ -176,16 +153,12 @@ pub fn prepare(elf: &mut ElfArgs, scripts: &[ImplicitScript]) -> Result<Option<O
     // Snapshot it only when input expansion actually discovers a positional
     // script, rather than cloning every ordinary explicit script at parse time.
     if order.original_sections.is_none()
-        && order.events.iter().any(|(_, event)| {
-            matches!(
-                event,
-                CliScriptEvent::Script(_) | CliScriptEvent::DeferredScript(_)
-            )
-        })
+        && order
+            .events
+            .iter()
+            .any(|(_, event)| matches!(event, CliScriptEvent::Script(_) | CliScriptEvent::DeferredScript(_)))
         && scripts.iter().any(|script| {
-            !script.assignments.is_empty()
-                || script.sections.is_some()
-                || script.command_fragment.is_some()
+            !script.assignments.is_empty() || script.sections.is_some() || script.command_fragment.is_some()
         })
     {
         order.original_sections = elf.script.script_sections.as_deref().cloned();
@@ -194,22 +167,15 @@ pub fn prepare(elf: &mut ElfArgs, scripts: &[ImplicitScript]) -> Result<Option<O
         return Ok(None);
     }
     if order.original_sections.is_none()
-        && !scripts.iter().any(|s| {
-            !s.assignments.is_empty() || s.sections.is_some() || s.command_fragment.is_some()
-        })
-        && !order
-            .events
-            .iter()
-            .any(|(_, event)| matches!(event, CliScriptEvent::Frozen(_)))
+        && !scripts.iter().any(|s| !s.assignments.is_empty() || s.sections.is_some() || s.command_fragment.is_some())
+        && !order.events.iter().any(|(_, event)| matches!(event, CliScriptEvent::Frozen(_)))
     {
         return Ok(None);
     }
     let numbers = std::mem::take(&mut elf.dynamic.defsyms);
     elf.dynamic.defsym_aliases.clear();
     elf.script.defsyms_only = order.original_sections.is_none();
-    if let (Some(original), Some(finalized)) =
-        (&mut order.original_sections, &elf.script.script_sections)
-    {
+    if let (Some(original), Some(finalized)) = (&mut order.original_sections, &elf.script.script_sections) {
         original.set_overrides(finalized.overrides().clone());
         original.set_common_page_size(finalized.common_page_size());
         original.z = finalized.z;
@@ -222,12 +188,7 @@ pub fn prepare(elf: &mut ElfArgs, scripts: &[ImplicitScript]) -> Result<Option<O
     let source = scripts.iter().position(|s| s.sections.is_some());
     let source_path = source.map(|index| scripts[index].path.as_str());
     let source_len = source.map_or_else(
-        || {
-            order
-                .original_sections
-                .as_ref()
-                .map_or(0, |s| s.commands().len())
-        },
+        || order.original_sections.as_ref().map_or(0, |s| s.commands().len()),
         |index| scripts[index].sections.as_ref().unwrap().commands().len(),
     );
     let mut ordered = OrderedCommands {
@@ -260,12 +221,10 @@ pub fn prepare(elf: &mut ElfArgs, scripts: &[ImplicitScript]) -> Result<Option<O
     // definitions retain their order against the script's trailing commands.
     let mut leading = Vec::new();
     if !elf.linking.ld_lld
-        && order.original_sections.as_ref().is_some_and(|sections| {
-            sections
-                .inserts
-                .iter()
-                .any(|insert| !insert.section.is_empty())
-        })
+        && order
+            .original_sections
+            .as_ref()
+            .is_some_and(|sections| sections.inserts.iter().any(|insert| !insert.section.is_empty()))
     {
         let mut seen_script = false;
         order.events.retain(|(_, event)| match event {
@@ -292,80 +251,50 @@ pub fn prepare(elf: &mut ElfArgs, scripts: &[ImplicitScript]) -> Result<Option<O
                 deferred.insert(*position, command_start..*end);
                 command_start = *end;
             }
-            CliScriptEvent::Defsym(_) | CliScriptEvent::Absolute(_) | CliScriptEvent::Frozen(_) => {
-            }
+            CliScriptEvent::Defsym(_) | CliScriptEvent::Absolute(_) | CliScriptEvent::Frozen(_) => {}
         }
     }
     let mut events = order.events.into_iter().peekable();
-    let original = order
-        .original_sections
-        .as_ref()
-        .map(|s| s.commands().as_slice())
-        .unwrap_or_default();
+    let original = order.original_sections.as_ref().map(|s| s.commands().as_slice()).unwrap_or_default();
     let mut start = 0;
     for event in leading {
         ordered.event(event, original, &numbers, &mut start, false, 0)?;
     }
     for (index, script) in scripts.iter().enumerate() {
-        while events
-            .peek()
-            .is_some_and(|(position, _)| *position <= script.position)
-        {
+        while events.peek().is_some_and(|(position, _)| *position <= script.position) {
             let (position, event) = events.next().unwrap();
-            ordered.event(
-                event,
-                original,
-                &numbers,
-                &mut start,
-                source.is_none(),
-                position,
-            )?;
+            ordered.event(event, original, &numbers, &mut start, source.is_none(), position)?;
         }
         if let Some((start, commands)) = &script.command_fragment {
             if script.applied_fragment {
                 let range = &deferred[&script.position];
                 let start = range.start + start;
-                ordered.extend(
-                    &original[start..start + commands.len()],
-                    source.is_none(),
-                    start,
-                    script.position,
-                );
+                ordered.extend(&original[start..start + commands.len()], source.is_none(), start, script.position);
                 continue;
             }
-            ordered.extend(
-                commands,
-                source_path == Some(script.path.as_str()),
-                *start,
-                script.position,
-            );
+            ordered.extend(commands, source_path == Some(script.path.as_str()), *start, script.position);
         } else if let Some(layout) = &script.sections {
-            if !ordered.lld && layout.insert().is_some_and(|i| i.section.is_empty()) && layout.names().next().is_none() && layout.regions().is_empty() && layout.phdrs().is_empty() {
+            if !ordered.lld
+                && layout.insert().is_some_and(|i| i.section.is_empty())
+                && layout.names().next().is_none()
+                && layout.regions().is_empty()
+                && layout.phdrs().is_empty()
+            {
                 ordered.cli_defined.commands(ordered.commands.len()..ordered.commands.len() + layout.commands().len());
             }
             ordered.extend(layout.commands(), source == Some(index), 0, script.position);
         } else {
-            if !ordered.lld { ordered.cli_defined.commands(ordered.commands.len()..ordered.commands.len() + script.assignments.len()); }
-            if let Some(positions) = &mut ordered.positions {
-                positions.extend(std::iter::repeat_n(
-                    script.position,
-                    script.assignments.len(),
-                ));
+            if !ordered.lld {
+                ordered.cli_defined.commands(ordered.commands.len()..ordered.commands.len() + script.assignments.len());
             }
-            ordered
-                .commands
-                .extend(script.assignments.iter().cloned().map(Command::Assign));
+            if let Some(positions) = &mut ordered.positions {
+                positions.extend(std::iter::repeat_n(script.position, script.assignments.len()));
+            }
+            ordered.commands.extend(script.assignments.iter().cloned().map(Command::Assign));
         }
     }
     for (position, event) in events {
-        ordered.event(
-            event,
-            original,
-            &numbers,
-            &mut start,
-            source.is_none(),
-            position,
-        )?;
+        ordered.event(event, original, &numbers, &mut start, source.is_none(), position)?;
     }
     ordered.extend(&original[start..], source.is_none(), start, usize::MAX);
     Ok(Some(ordered))
@@ -397,10 +326,7 @@ impl OrderedCommands {
         position: usize,
     ) -> Result<()> {
         if let Some(positions) = &mut self.positions
-            && matches!(
-                event,
-                CliScriptEvent::Absolute(_) | CliScriptEvent::Frozen(_) | CliScriptEvent::Defsym(_)
-            )
+            && matches!(event, CliScriptEvent::Absolute(_) | CliScriptEvent::Frozen(_) | CliScriptEvent::Defsym(_))
         {
             positions.push(position);
         }
@@ -475,12 +401,7 @@ pub fn finish(elf: &mut ElfArgs, ordered: Option<OrderedCommands>) {
         let mut sections = Sections::from_parsed(
             Vec::new(),
             Vec::new(),
-            vec![bald_script_decls::Insert {
-                start: 0,
-                after: true,
-                section: Default::default(),
-                end: 0,
-            }],
+            vec![bald_script_decls::Insert { start: 0, after: true, section: Default::default(), end: 0 }],
             Vec::new(),
             Vec::new(),
             Vec::new(),
@@ -544,12 +465,9 @@ pub fn finish(elf: &mut ElfArgs, ordered: Option<OrderedCommands>) {
         sections.cli_defined.set_positions(positions);
     }
     sections.lld = elf.linking.ld_lld;
-    elf.dynamic.defsyms.extend(
-        ordered
-            .gnu_bounds
-            .into_iter()
-            .filter(|(name, _)| sections.default_overrides(name.as_bytes())),
-    );
+    elf.dynamic
+        .defsyms
+        .extend(ordered.gnu_bounds.into_iter().filter(|(name, _)| sections.default_overrides(name.as_bytes())));
     if elf.linking.ld_lld {
         bald_script_wrap::roots::original_reads(
             Some(sections),
@@ -559,13 +477,10 @@ pub fn finish(elf: &mut ElfArgs, ordered: Option<OrderedCommands>) {
         );
     }
     bald_script_wrap::rename_references(Some(sections), &mut [], &elf.dynamic.wrap);
-    if let order @ (bald_args_elf::SectionOrder::SortByName
-    | bald_args_elf::SectionOrder::SortByAlignment) = &elf.layout.section_order
+    if let order @ (bald_args_elf::SectionOrder::SortByName | bald_args_elf::SectionOrder::SortByAlignment) =
+        &elf.layout.section_order
     {
-        bald_script_sort_section::apply(
-            sections,
-            *order == bald_args_elf::SectionOrder::SortByAlignment,
-        );
+        bald_script_sort_section::apply(sections, *order == bald_args_elf::SectionOrder::SortByAlignment);
     }
 }
 
@@ -573,8 +488,7 @@ fn literal(assign: &Assign) -> bool {
     !assign.is_dot() && !assign.provide && !assign.hidden && matches!(assign.expr, Expr::Num(_))
 }
 fn queries(sections: &Sections) -> bool {
-    sections.effective_assignments().any(|assign| {
-        !matches!(assign.expr, Expr::Num(_))
-            && assign.expr.any(&|expr| matches!(expr, Expr::Defined(_)))
-    })
+    sections
+        .effective_assignments()
+        .any(|assign| !matches!(assign.expr, Expr::Num(_)) && assign.expr.any(&|expr| matches!(expr, Expr::Defined(_))))
 }

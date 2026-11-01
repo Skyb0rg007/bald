@@ -17,8 +17,7 @@ pub struct Size {
 /// `dead` functions are referenced by nothing (GC drops them), and the
 /// tables hold absolute pointers (relative relocations in a PIE).
 pub fn c_unit(unit: usize, size: Size) -> String {
-    let mut s =
-        String::from("#ifdef NO_TLS\n#define DET_TLS\n#else\n#define DET_TLS __thread\n#endif\n");
+    let mut s = String::from("#ifdef NO_TLS\n#define DET_TLS\n#else\n#define DET_TLS __thread\n#endif\n");
     s += &format!("DET_TLS int u{unit}_tls = {unit};\nint u{unit}_counter = {unit};\n");
     s += &format!("static const char u{unit}_blob[] = \"unit {unit} blob\";\n");
     for f in 0..size.functions {
@@ -117,12 +116,7 @@ pub fn write(dir: &Path, size: Size, hosted: bool, cxx: bool) -> Vec<(PathBuf, b
 }
 
 /// Compile every source in parallel: C with `cc`, C++ with `cxx`.
-pub fn compile(
-    sources: &[(PathBuf, bool)],
-    cc: &[&str],
-    cxx: &[&str],
-    flags: &[&str],
-) -> Vec<PathBuf> {
+pub fn compile(sources: &[(PathBuf, bool)], cc: &[&str], cxx: &[&str], flags: &[&str]) -> Vec<PathBuf> {
     std::thread::scope(|scope| {
         let jobs: Vec<_> = sources
             .iter()
@@ -156,25 +150,14 @@ pub fn compile(
 /// The linker command a GCC driver would run for `args`, from `-###`, with
 /// the LTO plugin options dropped: bald runs the rest itself.
 pub fn driver_link_line(driver: &str, args: &[&str], dir: &Path) -> Vec<String> {
-    let out = Command::new(driver)
-        .arg("-###")
-        .args(args)
-        .current_dir(dir)
-        .output()
-        .unwrap();
-    assert!(
-        out.status.success(),
-        "{driver} -### {args:?}: {}",
-        String::from_utf8_lossy(&out.stderr)
-    );
+    let out = Command::new(driver).arg("-###").args(args).current_dir(dir).output().unwrap();
+    assert!(out.status.success(), "{driver} -### {args:?}: {}", String::from_utf8_lossy(&out.stderr));
     let text = String::from_utf8_lossy(&out.stderr);
     let line = text
         .lines()
         .filter(|line| line.starts_with(' '))
         .find(|line| {
-            split(line)
-                .first()
-                .is_some_and(|program| program.ends_with("collect2") || program.ends_with("ld"))
+            split(line).first().is_some_and(|program| program.ends_with("collect2") || program.ends_with("ld"))
         })
         .unwrap_or_else(|| panic!("{driver} -### printed no link line:\n{text}"));
     let mut words = split(line).into_iter().skip(1);
@@ -225,8 +208,5 @@ fn split(line: &str) -> Vec<String> {
 
 /// Does `program` run (`--version`)?
 pub fn have(program: &str) -> bool {
-    Command::new(program)
-        .arg("--version")
-        .output()
-        .is_ok_and(|out| out.status.success())
+    Command::new(program).arg("--version").output().is_ok_and(|out| out.status.success())
 }

@@ -34,9 +34,7 @@ fn check_values(count: usize) {
     for index in 0..count {
         writeln!(source, ".quad local{index}").unwrap();
     }
-    source.push_str(
-        ".quad absolute_zero,absolute_answer,missing\n.section .note.GNU-stack,\"\",@progbits\n",
-    );
+    source.push_str(".quad absolute_zero,absolute_answer,missing\n.section .note.GNU-stack,\"\",@progbits\n");
     let object = t.obj("locals.s", &source, &[]);
     let lld = t.path("ld.lld");
     std::os::unix::fs::symlink(bald_executable(), &lld).unwrap();
@@ -49,9 +47,7 @@ fn check_values(count: usize) {
                     std::fs::remove_file(&image).unwrap();
                 }
                 let mut command = Command::new(&driver);
-                command
-                    .env("BALD_CACHE", "off")
-                    .args(["--no-fork", "--build-id=none", threads]);
+                command.env("BALD_CACHE", "off").args(["--no-fork", "--build-id=none", threads]);
                 if discard {
                     command.arg("--discard-all");
                 }
@@ -59,11 +55,8 @@ fn check_values(count: usize) {
                 assert_eq!(Command::new(&image).status().unwrap().code(), Some(42));
                 let bytes = std::fs::read(&image).unwrap();
                 let view = Elf64View::parse(&bytes).unwrap();
-                let section = |name: &[u8]| {
-                    view.sections()
-                        .find(|section| view.section_name(*section) == Some(name))
-                        .unwrap()
-                };
+                let section =
+                    |name: &[u8]| view.sections().find(|section| view.section_name(*section) == Some(name)).unwrap();
                 let symbols = section(b".symtab");
                 let names = view.section(symbols.link() as usize).unwrap();
                 let names = &bytes[names.file_range(bytes.len()).unwrap()];
@@ -107,10 +100,7 @@ fn check_values(count: usize) {
                     let name = symbol_name(row);
                     if let Some(index) = name.strip_prefix(b"local") {
                         let index: u64 = std::str::from_utf8(index).unwrap().parse().unwrap();
-                        assert_eq!(
-                            u64::from_le_bytes(row[8..16].try_into().unwrap()),
-                            base + index
-                        );
+                        assert_eq!(u64::from_le_bytes(row[8..16].try_into().unwrap()), base + index);
                         locals += 1;
                     }
                 }

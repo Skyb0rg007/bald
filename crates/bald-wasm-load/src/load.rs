@@ -1,9 +1,7 @@
 use crate::Options;
 use anyhow::{Context, Result, ensure};
 use bald_wasm_incr_snapshot::record::{InputFile, InputKind};
-use bald_wasm_inputs::inputs::{
-    ArchivePool, EagerInputs, LazyInputs, PARSE_MIN_BYTES, parse_native_inputs,
-};
+use bald_wasm_inputs::inputs::{ArchivePool, EagerInputs, LazyInputs, PARSE_MIN_BYTES, parse_native_inputs};
 use hashbrown::HashMap;
 use std::borrow::Cow;
 
@@ -38,11 +36,7 @@ pub struct Loaded<'ctx, 'a> {
 }
 
 pub fn run<'ctx, 'a>(input: LoadedInputs<'ctx, 'a>) -> Result<Loaded<'ctx, 'a>> {
-    let LoadedInputs {
-        context,
-        opts,
-        storage,
-    } = input;
+    let LoadedInputs { context, opts, storage } = input;
     let mut objects = Vec::new();
     let mut eager = EagerInputs::default();
     let mut lazy = Vec::new();
@@ -128,16 +122,12 @@ pub fn run<'ctx, 'a>(input: LoadedInputs<'ctx, 'a>) -> Result<Loaded<'ctx, 'a>> 
                     symbol.trim_matches(' ').to_owned(),
                     // Empty leading/interior slots are mandatory dependencies;
                     // an empty list or one trailing delimiter adds no slot.
-                    deps.split_terminator(',')
-                        .map(|name| name.trim_matches(' '))
-                        .map(str::to_owned)
-                        .collect(),
+                    deps.split_terminator(',').map(|name| name.trim_matches(' ')).map(str::to_owned).collect(),
                 );
             }
             continue;
         }
-        let library = crate::dso::Library::parse(path, bytes)
-            .with_context(|| format!("reading {}", path.display()));
+        let library = crate::dso::Library::parse(path, bytes).with_context(|| format!("reading {}", path.display()));
         if !matches!(&library, Ok(None)) {
             flush!()?;
         }
@@ -158,9 +148,7 @@ pub fn run<'ctx, 'a>(input: LoadedInputs<'ctx, 'a>) -> Result<Loaded<'ctx, 'a>> 
             }
             library_paths.push(canonical);
             for name in library.exports.keys() {
-                shared_definitions
-                    .entry(name.clone())
-                    .or_insert(libraries.len());
+                shared_definitions.entry(name.clone()).or_insert(libraries.len());
             }
             libraries.push(library);
             library_positions.push((objects.len(), lazy.len(), bitcode_positions.len()));
@@ -171,11 +159,7 @@ pub fn run<'ctx, 'a>(input: LoadedInputs<'ctx, 'a>) -> Result<Loaded<'ctx, 'a>> 
             let imports = path.with_extension("imports");
             if imports.is_file() {
                 let bytes = bald_input_load::mmap_input(context, &imports)?;
-                for name in std::str::from_utf8(bytes)?
-                    .lines()
-                    .map(str::trim)
-                    .filter(|s| !s.is_empty())
-                {
+                for name in std::str::from_utf8(bytes)?.lines().map(str::trim).filter(|s| !s.is_empty()) {
                     stubs.entry(name.to_owned()).or_default();
                 }
             } else {
@@ -199,17 +183,13 @@ pub fn run<'ctx, 'a>(input: LoadedInputs<'ctx, 'a>) -> Result<Loaded<'ctx, 'a>> 
             }
             if archive_pool.is_none() && (archive_work >= PARSE_MIN_BYTES || eager.substantial()) {
                 let eager_bytes: usize = eager.0.iter().map(|(_, bytes)| bytes.len()).sum();
-                let pool_bytes = if eager.0.len() > 1 && eager_bytes >= PARSE_MIN_BYTES {
-                    eager_bytes
-                } else {
-                    archive_work
-                };
+                let pool_bytes =
+                    if eager.0.len() > 1 && eager_bytes >= PARSE_MIN_BYTES { eager_bytes } else { archive_work };
                 archive_pool = Some(
-                    ArchivePool::with_storage(opts, environment, pool_bytes, Some(storage), 0)
-                        .or_else(|error| {
-                            flush!()?;
-                            Err(error)
-                        })?,
+                    ArchivePool::with_storage(opts, environment, pool_bytes, Some(storage), 0).or_else(|error| {
+                        flush!()?;
+                        Err(error)
+                    })?,
                 );
             }
             let archive_name = storage.retain(bald_input_file_name::of_path(path).into_owned());
@@ -256,9 +236,7 @@ pub fn run<'ctx, 'a>(input: LoadedInputs<'ctx, 'a>) -> Result<Loaded<'ctx, 'a>> 
                 // Consecutive native archives share one metadata scan. Rust
                 // archives often have just one object, so per-archive joins
                 // leave the remaining workers idle. Selection stays ordered.
-                pending_lazy
-                    .0
-                    .extend(members.into_iter().map(|member| (member.name, member.data)));
+                pending_lazy.0.extend(members.into_iter().map(|member| (member.name, member.data)));
                 continue;
             }
             flush!()?;
@@ -271,11 +249,7 @@ pub fn run<'ctx, 'a>(input: LoadedInputs<'ctx, 'a>) -> Result<Loaded<'ctx, 'a>> 
                         bitcode_positions.push((objects.len(), lazy.len()));
                     } else {
                         let metadata = lto.metadata(member.data, opts)?;
-                        lazy.push(crate::archive::Lazy::bitcode(
-                            member.name,
-                            member.data,
-                            metadata,
-                        )?);
+                        lazy.push(crate::archive::Lazy::bitcode(member.name, member.data, metadata)?);
                         lazy_positions.push(objects.len());
                     }
                 } else if *whole {
@@ -285,9 +259,8 @@ pub fn run<'ctx, 'a>(input: LoadedInputs<'ctx, 'a>) -> Result<Loaded<'ctx, 'a>> 
                     }
                 } else {
                     lazy.push(
-                        crate::archive::Lazy::new(member.name, member.data).with_context(|| {
-                            bald_input_archive::display_name(member.name).into_owned()
-                        })?,
+                        crate::archive::Lazy::new(member.name, member.data)
+                            .with_context(|| bald_input_archive::display_name(member.name).into_owned())?,
                     );
                     lazy_positions.push(objects.len());
                 }
@@ -321,9 +294,7 @@ pub fn run<'ctx, 'a>(input: LoadedInputs<'ctx, 'a>) -> Result<Loaded<'ctx, 'a>> 
             if let Some(file) = files.last_mut() {
                 file.kind = InputKind::Object;
             }
-            eager
-                .0
-                .push((bald_input_file_name::of_path(path).into_owned(), bytes));
+            eager.0.push((bald_input_file_name::of_path(path).into_owned(), bytes));
             if opts.trace || opts.verbose {
                 objects.extend(eager.parse(opts, environment, &mut archive_pool)?);
             }
@@ -334,11 +305,7 @@ pub fn run<'ctx, 'a>(input: LoadedInputs<'ctx, 'a>) -> Result<Loaded<'ctx, 'a>> 
     // still benefits from the shared emission worker budget.
     // Price actual code bytes so a large data-only input stays on its cheap path.
     if archive_pool.is_none() && bald_pool::threads(environment, opts.threads) > 1 {
-        let code_bytes: usize = objects
-            .iter()
-            .flat_map(|object| &object.code)
-            .map(|code| code.bytes.len())
-            .sum();
+        let code_bytes: usize = objects.iter().flat_map(|object| &object.code).map(|code| code.bytes.len()).sum();
         if code_bytes as u64 >= 1024 * 1024 {
             archive_pool = Some(ArchivePool::new(opts, environment, code_bytes)?);
         }
@@ -349,9 +316,7 @@ pub fn run<'ctx, 'a>(input: LoadedInputs<'ctx, 'a>) -> Result<Loaded<'ctx, 'a>> 
                 if symbol.weak()
                     && !symbol.undefined()
                     && !symbol.local()
-                    && shared_definitions
-                        .get(symbol.name)
-                        .is_some_and(|&lib| oi >= library_positions[lib].0)
+                    && shared_definitions.get(symbol.name).is_some_and(|&lib| oi >= library_positions[lib].0)
                 {
                     object.shared_weak.push(si);
                 }

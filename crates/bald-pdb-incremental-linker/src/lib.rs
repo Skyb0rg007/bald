@@ -33,10 +33,7 @@ pub struct LinkerEdits {
 
 impl LinkerEdits {
     pub fn is_empty(&self) -> bool {
-        self.removed.is_empty()
-            && self.added.is_empty()
-            && self.groups.is_empty()
-            && self.thunks.is_empty()
+        self.removed.is_empty() && self.added.is_empty() && self.groups.is_empty() && self.thunks.is_empty()
     }
 }
 
@@ -45,19 +42,13 @@ const S_COFFGROUP: u16 = 0x1137;
 
 /// A module stream's symbol records, after its signature.
 fn records(stream: &[u8], symbols_size: usize) -> Result<Vec<&[u8]>> {
-    let symbols = stream
-        .get(4..symbols_size)
-        .context("truncated linker module")?;
+    let symbols = stream.get(4..symbols_size).context("truncated linker module")?;
     let mut out = Vec::new();
     let mut at = 0;
     while at < symbols.len() {
         let len = usize::from(u16_at(symbols, at)?) + 2;
         ensure!(len >= 4, "invalid linker symbol");
-        out.push(
-            symbols
-                .get(at..at + len)
-                .context("truncated linker symbol")?,
-        );
+        out.push(symbols.get(at..at + len).context("truncated linker symbol")?);
         at += len;
     }
     Ok(out)
@@ -72,13 +63,7 @@ fn group_of(record: &[u8]) -> Result<(u16, &[u8], u32, u32, u32)> {
     ensure!(record.len() >= 19, "truncated S_COFFGROUP");
     let name = &record[18..];
     let name = &name[..name.iter().position(|&b| b == 0).unwrap_or(name.len())];
-    Ok((
-        u16_at(record, 16)?,
-        name,
-        u32_at(record, 8)?,
-        u32_at(record, 12)?,
-        u32_at(record, 4)?,
-    ))
+    Ok((u16_at(record, 16)?, name, u32_at(record, 8)?, u32_at(record, 12)?, u32_at(record, 4)?))
 }
 
 /// The linker module stream with its `S_SECTION` records taken from
@@ -105,10 +90,7 @@ pub fn linker_stream(
             S_SECTION if headers.is_some() => {
                 let headers = headers.unwrap().headers;
                 let number = usize::from(u16_at(record, 4)?);
-                ensure!(
-                    number == seen + 1 && record.len() >= 20,
-                    "unexpected S_SECTION"
-                );
+                ensure!(number == seen + 1 && record.len() >= 20, "unexpected S_SECTION");
                 seen = number;
                 let Some(header) = headers.get((number - 1) * 40..number * 40) else {
                     continue;
@@ -143,18 +125,13 @@ pub fn linker_stream(
         }
     }
     if let Some(headers) = headers {
-        new.extend(
-            bald_pdb_incremental_edits::sections::added_sections(headers, seen)?
-                .into_iter()
-                .map(Cow::Owned),
-        );
+        new.extend(bald_pdb_incremental_edits::sections::added_sections(headers, seen)?.into_iter().map(Cow::Owned));
     }
     groups::merge(&mut new, groups)?;
     if new == old {
         return Ok(None);
     }
-    let capacity =
-        4 + new.iter().map(|record| record.len()).sum::<usize>() + stream.len() - symbols_size;
+    let capacity = 4 + new.iter().map(|record| record.len()).sum::<usize>() + stream.len() - symbols_size;
     let mut out = Vec::with_capacity(capacity);
     out.extend_from_slice(&stream[..4]);
     for record in &new {
@@ -200,10 +177,7 @@ pub fn append_thunks(
     thunks: &[ImportThunk],
 ) -> Result<(Vec<u8>, u32)> {
     let records = thunk_records(machine, dll, thunks, symbols_size)?;
-    let mut out = stream
-        .get(..symbols_size)
-        .context("truncated import module")?
-        .to_vec();
+    let mut out = stream.get(..symbols_size).context("truncated import module")?.to_vec();
     out.extend_from_slice(&records);
     let size = u32::try_from(out.len())?;
     out.extend_from_slice(&stream[symbols_size..]);
@@ -236,18 +210,14 @@ pub fn is_import(modules: &[(String, u16)], i: usize) -> bool {
     let (name, stream) = &modules[i];
     name.starts_with("Import:")
         || (*stream == u16::MAX
-            && modules
-                .get(i + 1)
-                .is_some_and(|next| next.0.strip_prefix("Import:") == Some(name.as_str())))
+            && modules.get(i + 1).is_some_and(|next| next.0.strip_prefix("Import:") == Some(name.as_str())))
 }
 
 /// The DBI indices of the object modules: all but import thunks' and a
 /// last `* Linker *`, in order.
 pub fn object_modules(dbi: &[u8]) -> Result<Vec<usize>> {
     let modules = modules(dbi)?;
-    let linker = modules
-        .last()
-        .is_some_and(|(name, _)| name == bald_pdb_linker::NAME);
+    let linker = modules.last().is_some_and(|(name, _)| name == bald_pdb_linker::NAME);
     let end = modules.len() - usize::from(linker);
     Ok((0..end).filter(|&i| !is_import(&modules, i)).collect())
 }
@@ -267,10 +237,7 @@ mod tests {
         let (new, size) = linker_stream(
             &old,
             size,
-            Some(bald_pdb_incremental_edits::sections::Sections {
-                headers: &headers,
-                names: &names,
-            }),
+            Some(bald_pdb_incremental_edits::sections::Sections { headers: &headers, names: &names }),
             &[],
             &[],
         )
@@ -296,13 +263,7 @@ mod tests {
     }
 
     fn group(section: u16, name: &[u8], offset: u32, size: u32) -> CoffGroup {
-        CoffGroup {
-            name: name.to_vec(),
-            section,
-            offset,
-            size,
-            characteristics: 0x6000_0020,
-        }
+        CoffGroup { name: name.to_vec(), section, offset, size, characteristics: 0x6000_0020 }
     }
 
     fn stream(records: &[Vec<u8>]) -> (Vec<u8>, usize) {
@@ -333,51 +294,29 @@ mod tests {
         bald_pdb_linker::group_record(&mut text, &group(1, b".text", 0, 0x40)).unwrap();
         let (old, size) = stream(&[section(1), text, section(2)]);
         // The last section of `.text` grows from 0x10 to 0x18 bytes.
-        let (new, new_size) = linker_stream(&old, size, None, &[(1, 0x30, 0x10, 0x18)], &[])
-            .unwrap()
-            .unwrap();
-        assert_eq!(
-            groups_of(&new, new_size as usize),
-            [(1, b".text".to_vec(), 0, 0x48)]
-        );
+        let (new, new_size) = linker_stream(&old, size, None, &[(1, 0x30, 0x10, 0x18)], &[]).unwrap().unwrap();
+        assert_eq!(groups_of(&new, new_size as usize), [(1, b".text".to_vec(), 0, 0x48)]);
         // One in the middle changes nothing.
-        assert!(
-            linker_stream(&old, size, None, &[(1, 0x10, 0x10, 0x18)], &[])
-                .unwrap()
-                .is_none()
-        );
+        assert!(linker_stream(&old, size, None, &[(1, 0x10, 0x10, 0x18)], &[]).unwrap().is_none());
         let (new, new_size) = linker_stream(
             &old,
             size,
             None,
             &[],
-            &[
-                group(1, b".text", 0x80, 8),
-                group(1, b".text$a", 0, 4),
-                group(2, b".b", 8, 8),
-            ],
+            &[group(1, b".text", 0x80, 8), group(1, b".text$a", 0, 4), group(2, b".b", 8, 8)],
         )
         .unwrap()
         .unwrap();
         assert_eq!(
             groups_of(&new, new_size as usize),
-            [
-                (1, b".text".to_vec(), 0, 0x88),
-                (1, b".text$a".to_vec(), 0, 4),
-                (2, b".b".to_vec(), 8, 8)
-            ]
+            [(1, b".text".to_vec(), 0, 0x88), (1, b".text$a".to_vec(), 0, 4), (2, b".b".to_vec(), 8, 8)]
         );
         assert!(new.ends_with(&[0; 4]));
     }
 
     #[test]
     fn appended_thunks_close_their_scopes_where_they_land() {
-        let thunk = ImportThunk {
-            name: "F".into(),
-            section: 1,
-            offset: 0x10,
-            size: 6,
-        };
+        let thunk = ImportThunk { name: "F".into(), section: 1, offset: 0x10, size: 6 };
         let (first, size) = import_stream(0x8664, "a.dll", std::slice::from_ref(&thunk)).unwrap();
         let (both, size) = append_thunks(&first, size as usize, 0x8664, "a.dll", &[thunk]).unwrap();
         let mut at = 4;

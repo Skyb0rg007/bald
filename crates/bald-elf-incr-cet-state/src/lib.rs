@@ -59,9 +59,7 @@ impl Record {
         }
         let count = u32::try_from(owners.len()).ok()?;
         let different = baseline != current;
-        let capacity = 14usize
-            .checked_add(usize::from(different) * 9)?
-            .checked_add(owners.len().checked_mul(4)?)?;
+        let capacity = 14usize.checked_add(usize::from(different) * 9)?.checked_add(owners.len().checked_mul(4)?)?;
         let mut bytes = Vec::with_capacity(capacity);
         current.append(&mut bytes);
         bytes.push(u8::from(different));
@@ -86,20 +84,11 @@ impl Record {
         if body.len() != count.checked_mul(4)? {
             return None;
         }
-        let owners: Vec<_> = body
-            .as_chunks::<4>()
-            .0
-            .iter()
-            .map(|v| u32::from_le_bytes(*v))
-            .collect();
+        let owners: Vec<_> = body.as_chunks::<4>().0.iter().map(|v| u32::from_le_bytes(*v)).collect();
         if owners.windows(2).any(|p| p[0] >= p[1]) {
             return None;
         }
-        Some(Self {
-            current,
-            baseline,
-            owners,
-        })
+        Some(Self { current, baseline, owners })
     }
 }
 pub struct Overrides<'a> {
@@ -109,10 +98,7 @@ pub struct Overrides<'a> {
 impl<'a> Overrides<'a> {
     pub fn open(session: &'a Session, main: &Tree<'_>) -> Option<Self> {
         let original = main.get(OVERRIDES_KEY)??.as_ref().try_into().ok()?;
-        Some(Self {
-            tree: Tree::new(session, original)?,
-            original,
-        })
+        Some(Self { tree: Tree::new(session, original)?, original })
     }
     /// Only changed target facts are read. The empty overlay proves all of an
     /// owner's cold snapshots current without opening its global target pages.

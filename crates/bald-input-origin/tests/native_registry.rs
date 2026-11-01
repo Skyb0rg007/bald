@@ -13,14 +13,7 @@ fn same_display_names_and_replacement_character_decoys_are_distinct() {
     assert_eq!(get(&second).unwrap().bytes, b"input-\xc3.o");
     assert!(get(&decoy).is_none());
     assert!(Origin::default().native(&first).is_none());
-    assert_eq!(
-        Origin::default()
-            .with_native(true)
-            .native(&first)
-            .unwrap()
-            .bytes,
-        b"input-\xff.o"
-    );
+    assert_eq!(Origin::default().with_native(true).native(&first).unwrap().bytes, b"input-\xff.o");
     drop(a);
     assert!(get(&first).is_none());
     assert!(get(&second).is_some());
@@ -40,14 +33,8 @@ fn snapshots_survive_cleanup_and_old_guards_do_not_erase_replacements() {
     assert!(Arc::ptr_eq(&get(&name).unwrap(), &current));
     drop(second);
     assert!(get(&name).is_none());
-    assert_eq!(
-        snapshot.parts(),
-        (b"lib\xff.a".as_slice(), Some(b"member.o".as_slice()))
-    );
-    assert_eq!(
-        current.parts(),
-        (b"lib\xc3.a".as_slice(), Some(b"member.o".as_slice()))
-    );
+    assert_eq!(snapshot.parts(), (b"lib\xff.a".as_slice(), Some(b"member.o".as_slice())));
+    assert_eq!(current.parts(), (b"lib\xc3.a".as_slice(), Some(b"member.o".as_slice())));
 }
 
 #[test]
@@ -58,8 +45,6 @@ fn native_load_order_keeps_extraction_identity_and_twelve_byte_origin() {
     assert_eq!((regular.load_order(), regular.extraction_order()), (7, 0));
     let member = Origin::default().with_load_order(8, true);
     assert_eq!((member.load_order(), member.extraction_order()), (8, 8));
-    let whole = Origin::default()
-        .with_archive_name_len(4)
-        .with_load_order(3, false);
+    let whole = Origin::default().with_archive_name_len(4).with_load_order(3, false);
     assert_eq!((whole.load_order(), whole.extraction_order()), (3, 0));
 }

@@ -21,11 +21,7 @@ fn word(out: &mut Vec<u8>, value: u32) {
     out.extend_from_slice(&value.to_le_bytes());
 }
 
-pub(super) fn merge(
-    objects: &[MachoObject<'_>],
-    place: &MachoPlacements,
-    out: &mut [OutSect],
-) -> Result<()> {
+pub(super) fn merge(objects: &[MachoObject<'_>], place: &MachoPlacements, out: &mut [OutSect]) -> Result<()> {
     for (output_index, output) in out.iter_mut().enumerate() {
         if output.segname != "__DWARF" || !output.sectname.starts_with("__apple_") {
             continue;
@@ -34,10 +30,7 @@ pub(super) fn merge(
         let mut header = None;
         for (oi, object) in objects.iter().enumerate() {
             for (si, section) in object.sections.iter().enumerate() {
-                if place
-                    .get(AtomId::from_indices_unchecked(oi, si))
-                    .is_none_or(|p| p.out_sec.index() != output_index)
-                {
+                if place.get(AtomId::from_indices_unchecked(oi, si)).is_none_or(|p| p.out_sec.index() != output_index) {
                     continue;
                 }
                 let source = object.section_bytes(section);
@@ -48,19 +41,11 @@ pub(super) fn merge(
                 let buckets = u32_at(source, 8)? as usize;
                 let hashes = u32_at(source, 12)? as usize;
                 let header_length = u32_at(source, 16)? as usize;
-                let data_header = source
-                    .get(20..20 + header_length)
-                    .context("truncated Apple accelerator header")?;
+                let data_header = source.get(20..20 + header_length).context("truncated Apple accelerator header")?;
                 let mut normalized = data_header.to_vec();
-                normalized
-                    .get_mut(..4)
-                    .context("missing Apple DIE base")?
-                    .fill(0);
+                normalized.get_mut(..4).context("missing Apple DIE base")?.fill(0);
                 if let Some(header) = &header {
-                    ensure!(
-                        header == &normalized,
-                        "incompatible Apple accelerator atom schemas"
-                    );
+                    ensure!(header == &normalized, "incompatible Apple accelerator atom schemas");
                 } else {
                     header = Some(normalized);
                 }
@@ -80,8 +65,7 @@ pub(super) fn merge(
                     .iter()
                     .find(|s| s.segname == "__DWARF" && s.sectname == "__debug_str")
                     .map_or(&[][..], |s| object.section_bytes(s));
-                let info_base =
-                    base(object, oi, "__debug_info", place) + u64::from(u32_at(data_header, 0)?);
+                let info_base = base(object, oi, "__debug_info", place) + u64::from(u32_at(data_header, 0)?);
                 let string_base = base(object, oi, "__debug_str", place);
                 for index in 0..hashes {
                     let hash = u32_at(source, hash_start + index * 4)?;
@@ -92,13 +76,10 @@ pub(super) fn merge(
                         if string == 0 {
                             break;
                         }
-                        let name = strings
-                            .get(string as usize..)
-                            .context("Apple accelerator string outside debug_str")?;
-                        let end = name
-                            .iter()
-                            .position(|&byte| byte == 0)
-                            .context("unterminated Apple accelerator name")?;
+                        let name =
+                            strings.get(string as usize..).context("Apple accelerator string outside debug_str")?;
+                        let end =
+                            name.iter().position(|&byte| byte == 0).context("unterminated Apple accelerator name")?;
                         let offset = u32::try_from(u64::from(string) + string_base)?;
                         let entry = names
                             .entry(hash)
@@ -109,11 +90,7 @@ pub(super) fn merge(
                         at += 4;
                         for _ in 0..count {
                             let mut record = source
-                                .get(
-                                    at..at
-                                        .checked_add(record_size)
-                                        .context("Apple record overflow")?,
-                                )
+                                .get(at..at.checked_add(record_size).context("Apple record overflow")?)
                                 .context("truncated Apple accelerator record")?
                                 .to_vec();
                             for &(atom, offset, size) in &atoms {
@@ -145,8 +122,7 @@ pub(super) fn merge(
         bytes.resize(offsets + names.len() * 4, 0);
         for (index, entries) in names.values().enumerate() {
             let offset = u32::try_from(bytes.len())?;
-            bytes[offsets + index * 4..offsets + index * 4 + 4]
-                .copy_from_slice(&offset.to_le_bytes());
+            bytes[offsets + index * 4..offsets + index * 4 + 4].copy_from_slice(&offset.to_le_bytes());
             for (string, records) in entries.values() {
                 word(&mut bytes, *string);
                 word(&mut bytes, u32::try_from(records.len())?);
@@ -156,10 +132,7 @@ pub(super) fn merge(
             }
             word(&mut bytes, 0);
         }
-        ensure!(
-            bytes.len() <= output.bytes.len(),
-            "merged Apple accelerator exceeds its reservation"
-        );
+        ensure!(bytes.len() <= output.bytes.len(), "merged Apple accelerator exceeds its reservation");
         output.bytes.fill(0);
         output.bytes[..bytes.len()].copy_from_slice(&bytes);
     }

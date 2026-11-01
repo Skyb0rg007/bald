@@ -21,10 +21,7 @@ fn ordinary_two_file_routes_keep_their_existing_width() {
     assert_eq!(
         PRODUCTION.single_workers(
             SinglePoolWorkload {
-                workload: Workload {
-                    command_inputs: 2,
-                    estimated_bytes: Some(2 << 20)
-                },
+                workload: Workload { command_inputs: 2, estimated_bytes: Some(2 << 20) },
                 two_direct_files: true,
                 small_dynamic_link: false,
             },

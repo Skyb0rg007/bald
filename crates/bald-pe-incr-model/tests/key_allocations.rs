@@ -56,12 +56,7 @@ fn counted<T>(make: impl FnOnce() -> T) -> (T, usize, usize, usize) {
     ACTIVE.store(true, Relaxed);
     let value = make();
     ACTIVE.store(false, Relaxed);
-    (
-        value,
-        ALLOCATIONS.load(Relaxed),
-        REALLOCATIONS.load(Relaxed),
-        REQUESTED.load(Relaxed),
-    )
+    (value, ALLOCATIONS.load(Relaxed), REALLOCATIONS.load(Relaxed), REQUESTED.load(Relaxed))
 }
 fn main() {
     // Standalone harness: fixture setup, comparison, printing and destruction
@@ -74,33 +69,26 @@ fn main() {
             data[20 + i * 40..26 + i * 40].copy_from_slice(b".rdata");
         }
         let object = CoffObject::parse("keys.obj", &data).unwrap();
-        for shape in [
-            "plain", "leaders", "star", "chain", "forward", "self", "cycle",
-        ] {
+        for shape in ["plain", "leaders", "star", "chain", "forward", "self", "cycle"] {
             let roles: Vec<_> = (0..count)
                 .map(|i| {
-                    let leader = Some(Comdat::Leader {
-                        key: b"entry",
-                        selection: IMAGE_COMDAT_SELECT_ANY,
-                    });
+                    let leader = Some(Comdat::Leader { key: b"entry", selection: IMAGE_COMDAT_SELECT_ANY });
                     match shape {
                         "plain" => None,
                         "leaders" => leader,
-                        "star" if i != 0 => Some(Comdat::Associative {
-                            parent: InputSectionId::from_usize_unchecked(0),
-                        }),
-                        "chain" if i != 0 => Some(Comdat::Associative {
-                            parent: InputSectionId::from_usize_unchecked(i - 1),
-                        }),
-                        "forward" if i + 1 < count => Some(Comdat::Associative {
-                            parent: InputSectionId::from_usize_unchecked(i + 1),
-                        }),
-                        "self" => Some(Comdat::Associative {
-                            parent: InputSectionId::from_usize_unchecked(i),
-                        }),
-                        "cycle" => Some(Comdat::Associative {
-                            parent: InputSectionId::from_usize_unchecked((i + 1) % count),
-                        }),
+                        "star" if i != 0 => {
+                            Some(Comdat::Associative { parent: InputSectionId::from_usize_unchecked(0) })
+                        }
+                        "chain" if i != 0 => {
+                            Some(Comdat::Associative { parent: InputSectionId::from_usize_unchecked(i - 1) })
+                        }
+                        "forward" if i + 1 < count => {
+                            Some(Comdat::Associative { parent: InputSectionId::from_usize_unchecked(i + 1) })
+                        }
+                        "self" => Some(Comdat::Associative { parent: InputSectionId::from_usize_unchecked(i) }),
+                        "cycle" => {
+                            Some(Comdat::Associative { parent: InputSectionId::from_usize_unchecked((i + 1) % count) })
+                        }
                         _ => leader,
                     }
                 })
@@ -109,17 +97,8 @@ fn main() {
             let (actual, aa, ar, ab) = counted(|| section_keys(&object, &roles));
             assert_eq!(actual, expected, "{shape}-{count}");
             assert_eq!(actual.capacity(), expected.capacity());
-            assert!(
-                actual
-                    .iter()
-                    .zip(&expected)
-                    .all(|(a, b)| a.capacity() == b.capacity()),
-                "{shape}-{count}"
-            );
-            assert!(
-                aa <= ba && ar <= br && ab <= bb,
-                "{shape}-{count}: ({ba},{br},{bb}) -> ({aa},{ar},{ab})"
-            );
+            assert!(actual.iter().zip(&expected).all(|(a, b)| a.capacity() == b.capacity()), "{shape}-{count}");
+            assert!(aa <= ba && ar <= br && ab <= bb, "{shape}-{count}: ({ba},{br},{bb}) -> ({aa},{ar},{ab})");
             if count >= 16 && shape != "leaders" {
                 assert!(aa < ba, "{shape}-{count}");
             }

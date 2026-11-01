@@ -9,27 +9,14 @@ fn object(edges: &[Vec<usize>]) -> Object<'static> {
         symbols: edges
             .iter()
             .enumerate()
-            .map(|(i, _)| Symbol {
-                kind: 2,
-                flags: 0,
-                index: i as u32,
-                offset: 0,
-                size: 0,
-                alignment: 0,
-                name: "g",
-            })
+            .map(|(i, _)| Symbol { kind: 2, flags: 0, index: i as u32, offset: 0, size: 0, alignment: 0, name: "g" })
             .collect(),
         global_refs: edges
             .iter()
             .map(|row| {
                 row.iter()
                     .enumerate()
-                    .map(|(i, &target)| GlobalRef {
-                        start: i,
-                        end: i + 1,
-                        kind: 2,
-                        index: target as u32,
-                    })
+                    .map(|(i, &target)| GlobalRef { start: i, end: i + 1, kind: 2, index: target as u32 })
                     .collect()
             })
             .collect(),
@@ -85,10 +72,7 @@ fn cycles_missing_globals_and_imports_preserve_diagnostics() {
     assert_eq!(error.to_string(), "cyclic global initializer in globals.o");
     let missing = object(&[vec![], vec![0]]);
     let error = order(&[missing], &mut vec![(0, 1)], |r| r).unwrap_err();
-    assert_eq!(
-        error.to_string(),
-        "global initializer references a discarded global"
-    );
+    assert_eq!(error.to_string(), "global initializer references a discarded global");
     let mut imported = object(&[vec![], vec![0]]);
     imported.symbols[0].flags = 0x10;
     let mut globals = vec![(0, 1)];
@@ -102,9 +86,6 @@ fn resolved_dependencies_cross_object_boundaries() {
     first.symbols[0].flags = 0x10;
     let second = object(&[vec![]]);
     let mut globals = vec![(0, 1), (1, 0)];
-    order(&[first, second], &mut globals, |r| {
-        if r == (0, 0) { (1, 0) } else { r }
-    })
-    .unwrap();
+    order(&[first, second], &mut globals, |r| if r == (0, 0) { (1, 0) } else { r }).unwrap();
     assert_eq!(globals, [(1, 0), (0, 1)]);
 }

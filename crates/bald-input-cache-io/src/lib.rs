@@ -1,8 +1,6 @@
 #[cfg(windows)]
 use bald_input_name::file_identity;
-use bald_input_name::{
-    MetadataIdentity, NoteTime, change_time_ns, changed_recently, metadata_identity, note_time,
-};
+use bald_input_name::{MetadataIdentity, NoteTime, change_time_ns, changed_recently, metadata_identity, note_time};
 
 pub mod namespace;
 pub mod output_digest;
@@ -77,10 +75,7 @@ fn statfs_moves(statfs: impl FnOnce(&mut libc::statfs) -> libc::c_int) -> bool {
         // APFS and HFS+ set a file's mtime when it is written, so only a
         // network or user-space filesystem can move it later.
         const LOCAL: [&[u8]; 2] = [b"apfs", b"hfs"];
-        let name: Vec<u8> = (stat.f_fstypename.iter())
-            .take_while(|&&byte| byte != 0)
-            .map(|&byte| byte as u8)
-            .collect();
+        let name: Vec<u8> = (stat.f_fstypename.iter()).take_while(|&&byte| byte != 0).map(|&byte| byte as u8).collect();
         !LOCAL.contains(&name.as_slice())
     }
 }
@@ -125,15 +120,8 @@ pub fn stat_file(file: &std::fs::File) -> Option<MetadataIdentity> {
 /// cache, has its fields elsewhere: writing the old offsets would corrupt it.
 /// The check is on the opened descriptor, so a later rename cannot redirect
 /// the writes.
-pub fn open_loaded_cache(
-    path: &std::path::Path,
-    loaded: MetadataIdentity,
-) -> Option<std::fs::File> {
-    let file = std::fs::OpenOptions::new()
-        .read(true)
-        .write(true)
-        .open(path)
-        .ok()?;
+pub fn open_loaded_cache(path: &std::path::Path, loaded: MetadataIdentity) -> Option<std::fs::File> {
+    let file = std::fs::OpenOptions::new().read(true).write(true).open(path).ok()?;
     let now = stat_file(&file)?;
     (now.device == loaded.device && now.inode == loaded.inode).then_some(file)
 }
@@ -145,19 +133,13 @@ pub fn open_loaded_cache(
 pub fn stat_file_timed(file: &std::fs::File) -> Option<(MetadataIdentity, NoteTime)> {
     let (metadata, identity) = stat_file_with_metadata(file)?;
     let time = note_time(&metadata);
-    let stamp = if changed_recently(&metadata) {
-        0
-    } else {
-        time.stamp
-    };
+    let stamp = if changed_recently(&metadata) { 0 } else { time.stamp };
     Some((identity, NoteTime { stamp, ..time }))
 }
 
 /// Strong handle identity and its original metadata from one stat. Callers
 /// can retain unsanitized times without adding a second filesystem query.
-pub fn stat_file_with_metadata(
-    file: &std::fs::File,
-) -> Option<(std::fs::Metadata, MetadataIdentity)> {
+pub fn stat_file_with_metadata(file: &std::fs::File) -> Option<(std::fs::Metadata, MetadataIdentity)> {
     let metadata = file.metadata().ok()?;
     #[cfg(unix)]
     let identity = stat_id(&metadata);
@@ -192,11 +174,7 @@ pub fn open_regular(path: &std::path::Path, write: bool) -> std::io::Result<std:
     #[cfg(unix)]
     std::os::unix::fs::OpenOptionsExt::custom_flags(&mut options, libc::O_NONBLOCK);
     let file = options.open(path)?;
-    if file.metadata()?.is_file() {
-        Ok(file)
-    } else {
-        Err(std::io::Error::other("not a regular file"))
-    }
+    if file.metadata()?.is_file() { Ok(file) } else { Err(std::io::Error::other("not a regular file")) }
 }
 
 /// [`open_regular`]'s file, read whole.
@@ -221,11 +199,7 @@ pub fn write_at(file: &std::fs::File, bytes: &[u8], offset: u64) -> std::io::Res
 }
 
 /// Fill `bytes` from `offset`, on every platform.
-pub fn read_exact_at(
-    file: &std::fs::File,
-    mut bytes: &mut [u8],
-    mut offset: u64,
-) -> std::io::Result<()> {
+pub fn read_exact_at(file: &std::fs::File, mut bytes: &mut [u8], mut offset: u64) -> std::io::Result<()> {
     while !bytes.is_empty() {
         #[cfg(unix)]
         let read = std::os::unix::fs::FileExt::read_at(file, bytes, offset);
@@ -245,11 +219,7 @@ pub fn read_exact_at(
 }
 
 /// Write all of `bytes` at `offset`, on every platform.
-pub fn write_all_at(
-    file: &std::fs::File,
-    mut bytes: &[u8],
-    mut offset: u64,
-) -> std::io::Result<()> {
+pub fn write_all_at(file: &std::fs::File, mut bytes: &[u8], mut offset: u64) -> std::io::Result<()> {
     while !bytes.is_empty() {
         match write_at(file, bytes, offset) {
             Ok(0) => return Err(std::io::ErrorKind::WriteZero.into()),
@@ -266,24 +236,15 @@ pub fn write_all_at(
 
 #[cfg(unix)]
 pub fn touch_modified(path: &std::path::Path) -> std::io::Result<()> {
-    let c_path = std::ffi::CString::new(path.as_os_str().as_encoded_bytes()).map_err(|_| {
-        std::io::Error::new(
-            std::io::ErrorKind::InvalidInput,
-            "output path contains an interior NUL",
-        )
-    })?;
+    let c_path = std::ffi::CString::new(path.as_os_str().as_encoded_bytes())
+        .map_err(|_| std::io::Error::new(std::io::ErrorKind::InvalidInput, "output path contains an interior NUL"))?;
     // UTIME_NOW uses the kernel's coarse filesystem clock on some systems.
     // An immediate same-length write can then retain exactly that timestamp
     // and pass the cached output proof. Explicit wall time preserves the
     // filesystem's nanosecond precision instead of its clock-tick precision.
-    let now = std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map_err(std::io::Error::other)?;
+    let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_err(std::io::Error::other)?;
     let times = [
-        libc::timespec {
-            tv_sec: 0,
-            tv_nsec: libc::UTIME_OMIT,
-        },
+        libc::timespec { tv_sec: 0, tv_nsec: libc::UTIME_OMIT },
         libc::timespec {
             tv_sec: now.as_secs().try_into().map_err(std::io::Error::other)?,
             tv_nsec: now.subsec_nanos().into(),
@@ -368,10 +329,7 @@ fn read_candidate_bytes(file: &mut std::fs::File, expected: usize) -> Option<Vec
 /// Open a patch candidate too large to read (the caller maps it), proving
 /// it is the file `before` describes, with the times to record for it:
 /// as `read_stable_patch_candidate`'s, a racy stat's carry no stamp.
-pub fn open_stable_patch_candidate(
-    path: &str,
-    before: MetadataIdentity,
-) -> Option<(std::fs::File, NoteTime)> {
+pub fn open_stable_patch_candidate(path: &str, before: MetadataIdentity) -> Option<(std::fs::File, NoteTime)> {
     let file = std::fs::File::open(path).ok()?;
     let (after, time) = stat_file_timed(&file)?;
     (before == after).then_some((file, time))
@@ -394,8 +352,7 @@ pub fn time_now(path: impl AsRef<std::path::Path>, size: u64) -> Option<NoteTime
 #[cfg(test)]
 mod stable_read_tests {
     use super::{
-        open_loaded_cache, open_stable_patch_candidate, read_stable_patch_candidate, stat_file,
-        touch_modified,
+        open_loaded_cache, open_stable_patch_candidate, read_stable_patch_candidate, stat_file, touch_modified,
     };
 
     #[test]
@@ -474,15 +431,9 @@ mod stable_read_tests {
         touch_modified(&path).unwrap();
         let stamped = std::fs::metadata(&path).unwrap().modified().unwrap();
         let end = std::time::SystemTime::now();
-        assert!(
-            stamped >= start && stamped <= end,
-            "stamp must use precise wall time"
-        );
+        assert!(stamped >= start && stamped <= end, "stamp must use precise wall time");
         std::fs::write(&path, b"bad!").unwrap();
-        assert_ne!(
-            std::fs::metadata(&path).unwrap().modified().unwrap(),
-            stamped
-        );
+        assert_ne!(std::fs::metadata(&path).unwrap().modified().unwrap(), stamped);
         std::fs::remove_file(path).unwrap();
     }
 
@@ -493,19 +444,12 @@ mod stable_read_tests {
             std::process::id(),
             std::thread::current().id()
         ));
-        assert_eq!(
-            touch_modified(&path).unwrap_err().kind(),
-            std::io::ErrorKind::NotFound
-        );
+        assert_eq!(touch_modified(&path).unwrap_err().kind(), std::io::ErrorKind::NotFound);
     }
 
     #[test]
     fn patch_candidate_read_rejects_a_replaced_file() {
-        let stem = format!(
-            "bald-stable-patch-read-{}-{:?}",
-            std::process::id(),
-            std::thread::current().id()
-        );
+        let stem = format!("bald-stable-patch-read-{}-{:?}", std::process::id(), std::thread::current().id());
         let path = std::env::temp_dir().join(&stem);
         let replacement = std::env::temp_dir().join(format!("{stem}-replacement"));
         std::fs::write(&path, b"old").unwrap();
@@ -561,10 +505,7 @@ mod regular_tests {
         assert_eq!(read_regular(&file).unwrap(), b"state");
         assert!(open_regular(&file, true).is_ok());
         let fifo = dir.join("fifo");
-        let made = std::process::Command::new("mkfifo")
-            .arg(&fifo)
-            .status()
-            .is_ok_and(|status| status.success());
+        let made = std::process::Command::new("mkfifo").arg(&fifo).status().is_ok_and(|status| status.success());
         if made {
             assert!(read_regular(&fifo).is_err());
             assert!(open_regular(&fifo, true).is_err());

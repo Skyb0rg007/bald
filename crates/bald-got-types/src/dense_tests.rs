@@ -3,9 +3,7 @@ use bald_elf_types::Arch;
 use bald_input_types::{FileId, GlobalId, SectionRelocationId, SymbolId};
 
 fn sample() -> Vec<GotEntry> {
-    (0..64)
-        .map(|i| GotEntry::Addr(GotTarget::global(GlobalId::from_u32(i))))
-        .collect()
+    (0..64).map(|i| GotEntry::Addr(GotTarget::global(GlobalId::from_u32(i)))).collect()
 }
 
 #[test]
@@ -28,19 +26,11 @@ fn dense_and_sparse_slots_agree_after_mixed_demands_and_prefixes() {
         GotEntry::TlsLdIndex,
         GotEntry::Addr(GotTarget::global(GlobalId::from_u32(100))),
     ];
-    for key in keys
-        .iter()
-        .chain(keys.iter().rev())
-        .chain(rare.iter())
-        .copied()
-    {
+    for key in keys.iter().chain(keys.iter().rev()).chain(rare.iter()).copied() {
         dense.add(key);
         sparse.add(key);
     }
-    let addended = GotEntry::AddrAt(
-        FileId::from_usize_unchecked(0),
-        SectionRelocationId::from_usize_unchecked(2, 3),
-    );
+    let addended = GotEntry::AddrAt(FileId::from_usize_unchecked(0), SectionRelocationId::from_usize_unchecked(2, 3));
     for table in [&mut dense, &mut sparse] {
         table.add_address_at(addended, global, 37);
         table.add_address_at(addended, global, 37);
@@ -53,14 +43,8 @@ fn dense_and_sparse_slots_agree_after_mixed_demands_and_prefixes() {
     for key in keys.iter().chain(rare.iter()).chain([addended].iter()) {
         assert_eq!(dense.get(key), sparse.get(key));
     }
-    assert_eq!(
-        dense.address_offset(global, 37).unwrap(),
-        sparse.address_offset(global, 37).unwrap()
-    );
-    assert_eq!(
-        dense.get(&GotEntry::Addr(GotTarget::global(GlobalId::from_u32(69)))),
-        None
-    );
+    assert_eq!(dense.address_offset(global, 37).unwrap(), sparse.address_offset(global, 37).unwrap());
+    assert_eq!(dense.get(&GotEntry::Addr(GotTarget::global(GlobalId::from_u32(69)))), None);
 }
 
 #[test]

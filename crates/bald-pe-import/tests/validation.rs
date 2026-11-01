@@ -24,9 +24,7 @@ fn rejects_short_buffers_and_overflowing_mixed_plans() {
     let error = write_into(&plan, 0, &mut []).unwrap_err();
     assert!(error.to_string().contains("buffer"), "{error}");
 
-    let error = plan_mixed(&imports(), u64::MAX, 0, 0, 8)
-        .err()
-        .expect("overflowing mixed plan should fail");
+    let error = plan_mixed(&imports(), u64::MAX, 0, 0, 8).err().expect("overflowing mixed plan should fail");
     assert!(error.to_string().contains("overflows u64"), "{error}");
 }
 

@@ -56,8 +56,7 @@ impl CallPlan {
     /// The key of the thunk this call takes if its target is out of reach.
     #[inline]
     pub fn thunk_key(self, notoc: bool) -> u64 {
-        self.forced
-            .unwrap_or((self.target & !3) | if notoc { THUNK_PCREL } else { THUNK_TOC })
+        self.forced.unwrap_or((self.target & !3) | if notoc { THUNK_PCREL } else { THUNK_TOC })
     }
 }
 
@@ -71,16 +70,14 @@ impl CallPlan {
 #[inline]
 pub fn thunk_slots(at: u64, key: u64, policy: bald_elf_ppc64::ThunkPolicy) -> u64 {
     let (target, kind) = thunk_parts(key);
-    let far = bald_elf_ppc64::thunk_is_far(at, target)
-        || !bald_elf_ppc64::fits_ha(target.wrapping_sub(policy.toc) as i64);
+    let far =
+        bald_elf_ppc64::thunk_is_far(at, target) || !bald_elf_ppc64::fits_ha(target.wrapping_sub(policy.toc) as i64);
     match kind {
         THUNK_SAVE_R2 if bald_elf_ppc64::save_r2_branch_reaches(at, target) => 1,
         THUNK_SAVE_R2 if far => 3,
         THUNK_SAVE_R2 => 1 + u64::from(!bald_elf_ppc64::save_r2_branch_reaches(at, target)),
         THUNK_PCREL if !policy.power10 => {
-            2 + u64::from(!bald_elf_ppc64::fits_ha(
-                target.wrapping_sub(at.wrapping_add(8)) as i64,
-            ))
+            2 + u64::from(!bald_elf_ppc64::fits_ha(target.wrapping_sub(at.wrapping_add(8)) as i64))
         }
         THUNK_PCREL => 1 + u64::from(at % 64 == 60),
         _ => 1 + u64::from(far),
@@ -97,8 +94,7 @@ pub fn thunk_slots(at: u64, key: u64, policy: bald_elf_ppc64::ThunkPolicy) -> u6
 #[inline]
 pub fn thunk_slots_bound(at: u64, key: u64, policy: bald_elf_ppc64::ThunkPolicy) -> u64 {
     let (target, kind) = thunk_parts(key);
-    let far = at.abs_diff(target) >= bald_elf_ppc64::FAR_THUNK / 2
-        || target.abs_diff(policy.toc) >= 1 << 30;
+    let far = at.abs_diff(target) >= bald_elf_ppc64::FAR_THUNK / 2 || target.abs_diff(policy.toc) >= 1 << 30;
     match kind {
         THUNK_SAVE_R2 if far => 3,
         THUNK_SAVE_R2 => 1 + u64::from(at.abs_diff(target) >= 1 << 23),
@@ -113,26 +109,14 @@ pub fn thunk_slots_bound(at: u64, key: u64, policy: bald_elf_ppc64::ThunkPolicy)
 pub fn plan_call(site: CallSite) -> Option<CallPlan> {
     if let Some((toc_stub, notoc_stub)) = site.stubs {
         return Some(if site.notoc {
-            CallPlan {
-                target: notoc_stub,
-                restore_r2: false,
-                forced: None,
-            }
+            CallPlan { target: notoc_stub, restore_r2: false, forced: None }
         } else {
-            CallPlan {
-                target: toc_stub,
-                restore_r2: true,
-                forced: None,
-            }
+            CallPlan { target: toc_stub, restore_r2: true, forced: None }
         });
     }
     let local = local_entry_offset(site.st_other)?;
     Some(if site.notoc && uses_toc(site.st_other) {
-        CallPlan {
-            target: site.value,
-            restore_r2: false,
-            forced: Some((site.value & !3) | THUNK_PCREL | THUNK_FORCED),
-        }
+        CallPlan { target: site.value, restore_r2: false, forced: Some((site.value & !3) | THUNK_PCREL | THUNK_FORCED) }
     } else if !site.notoc && !preserves_r2(site.st_other) {
         CallPlan {
             target: site.value,
@@ -140,10 +124,6 @@ pub fn plan_call(site: CallSite) -> Option<CallPlan> {
             forced: Some((site.value & !3) | THUNK_SAVE_R2 | THUNK_FORCED),
         }
     } else {
-        CallPlan {
-            target: site.value.wrapping_add(local),
-            restore_r2: false,
-            forced: None,
-        }
+        CallPlan { target: site.value.wrapping_add(local), restore_r2: false, forced: None }
     })
 }

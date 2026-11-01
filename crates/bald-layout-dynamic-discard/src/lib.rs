@@ -4,12 +4,9 @@ use bald_layout_types::DynamicLayout;
 use bald_script_sections::{Command, Place, Sections};
 
 pub fn apply(script: Option<&Sections>, outputs: &mut [OutputSection], layout: &mut DynamicLayout) {
-    let Some(script) = script.filter(|script| {
-        script
-            .commands()
-            .iter()
-            .any(|command| matches!(command, Command::Discard(_)))
-    }) else {
+    let Some(script) =
+        script.filter(|script| script.commands().iter().any(|command| matches!(command, Command::Discard(_))))
+    else {
         return;
     };
     let tables = [

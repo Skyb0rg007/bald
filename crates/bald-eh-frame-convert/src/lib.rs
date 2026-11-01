@@ -18,9 +18,7 @@ pub fn prepare(files: &[FileRef<'_>], eh: &mut EhFrames) -> Result<()> {
             .get(frag.in_off as usize..(frag.in_off + frag.len) as usize)
             .ok_or_else(|| missing("converted EH record exceeds input"))?;
         let record = match frag.kind {
-            FragKind::Cie {
-                relative_at: u32::MAX,
-            } => {
+            FragKind::Cie { relative_at: u32::MAX } => {
                 let parsed = cie(bytes, if object.elf32 { 4 } else { 8 }, object.big_endian)?
                     .ok_or_else(|| missing("absolute CIE has no conversion"))?;
                 let record = parsed.record.clone();
@@ -31,30 +29,21 @@ pub fn prepare(files: &[FileRef<'_>], eh: &mut EhFrames) -> Result<()> {
             FragKind::Fde { cie, .. } if cies.contains_key(&cie.index()) => {
                 let parent = &cies[&cie.index()];
                 let record = fde(bytes, parent, object.big_endian)?;
-                frag.kind = FragKind::Fde {
-                    cie,
-                    pc_enc: parent.encoding,
-                };
+                frag.kind = FragKind::Fde { cie, pc_enc: parent.encoding };
                 Some(record)
             }
             FragKind::Cie { .. } | FragKind::Fde { .. } => None,
         };
         frag.out_off = output;
         output = output
-            .checked_add(
-                record
-                    .as_ref()
-                    .map_or(u64::from(frag.len), |r| r.bytes.len() as u64),
-            )
+            .checked_add(record.as_ref().map_or(u64::from(frag.len), |r| r.bytes.len() as u64))
             .ok_or_else(|| missing("converted EH size overflows"))?;
         if let Some(record) = record {
             plan.records.push((frag.out_off, record));
         }
     }
     if !eh.frags.is_empty() {
-        eh.size = output
-            .checked_add(4)
-            .ok_or_else(|| missing("converted EH terminator overflows"))?;
+        eh.size = output.checked_add(4).ok_or_else(|| missing("converted EH terminator overflows"))?;
     }
     let proof = eh.header_proof.get_or_insert_with(Default::default);
     proof.exact = true;

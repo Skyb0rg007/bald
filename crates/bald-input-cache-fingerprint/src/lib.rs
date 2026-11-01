@@ -80,52 +80,29 @@ impl<'a> PatchBlobPlan<'a> {
         let nsyms = if incremental { fp.sym_sizes.len() } else { 0 };
         let eh = fp.eh.as_ref().filter(|_| incremental);
         let nfdes = eh.map_or(0, |value| value.fdes.len());
-        for count in [
-            nsec,
-            nsyms,
-            symtab_slots.len(),
-            dynsym_slots.len(),
-            nfdes,
-            jobs.len(),
-        ] {
+        for count in [nsec, nsyms, symtab_slots.len(), dynsym_slots.len(), nfdes, jobs.len()] {
             u32::try_from(count).ok()?;
         }
         let relocated = fp.secs.iter().filter(|section| section.relocated).count();
         // Only riscv64 blobs carry deletions; elsewhere a section that lost
         // bytes keeps its smaller job size, which no patch accepts.
-        let deletions = if fp.arch == Arch::Riscv64 {
-            deletions
-        } else {
-            &[]
-        };
+        let deletions = if fp.arch == Arch::Riscv64 { deletions } else { &[] };
         // No patch blob for other targets, so they always relink in full.
         // 32-bit ARM depends on that: its erratum stubs (the Cortex-A8 fix
         // is on by default for ARMv7-A) and CMSE veneers follow the code,
         // which a patch would rewrite without them.
-        if !matches!(
-            fp.arch,
-            Arch::X86_64 | Arch::Aarch64 | Arch::Riscv64 | Arch::X86 | Arch::Ppc64
-        ) || u32::try_from(deletions.len()).is_err()
+        if !matches!(fp.arch, Arch::X86_64 | Arch::Aarch64 | Arch::Riscv64 | Arch::X86 | Arch::Ppc64)
+            || u32::try_from(deletions.len()).is_err()
             || jobs.iter().any(|job| u32::try_from(job.size).is_err())
-            || fp
-                .symtab_idx
-                .is_some_and(|section| section.get() >= u32::from(u16::MAX))
-            || fp
-                .secs
-                .iter()
-                .any(|section| u32::try_from(section.body.len).is_err())
+            || fp.symtab_idx.is_some_and(|section| section.get() >= u32::from(u16::MAX))
+            || fp.secs.iter().any(|section| u32::try_from(section.body.len).is_err())
         {
             return None;
         }
 
         let mut snapshot_len = 0usize;
         if incremental {
-            for rela in fp
-                .secs
-                .iter()
-                .filter(|section| section.eligible)
-                .filter_map(|section| section.rela.as_ref())
-            {
+            for rela in fp.secs.iter().filter(|section| section.eligible).filter_map(|section| section.rela.as_ref()) {
                 let len = rela.bytes(data)?.len();
                 u32::try_from(len).ok()?;
                 snapshot_len = snapshot_len.checked_add(len.checked_next_multiple_of(8)?)?;
@@ -140,20 +117,9 @@ impl<'a> PatchBlobPlan<'a> {
         let mut cursor = PATCH_BLOB_HEADER_LEN;
         let flags = take(&mut cursor, nsec.checked_next_multiple_of(8)?)?;
         let u32_sections = nsec.checked_mul(4)?.checked_next_multiple_of(8)?;
-        let sized = fp
-            .secs
-            .iter()
-            .filter(|section| stores_size(section.check))
-            .count();
-        let sizes = take(
-            &mut cursor,
-            sized.checked_mul(4)?.checked_next_multiple_of(8)?,
-        )?;
-        let hashed = fp
-            .secs
-            .iter()
-            .filter(|section| section.check == SectionCheck::Hashed)
-            .count();
+        let sized = fp.secs.iter().filter(|section| stores_size(section.check)).count();
+        let sizes = take(&mut cursor, sized.checked_mul(4)?.checked_next_multiple_of(8)?)?;
+        let hashed = fp.secs.iter().filter(|section| section.check == SectionCheck::Hashed).count();
         let section_hashes = take(&mut cursor, hashed.checked_mul(8)?)?;
         let window_hashes = take(&mut cursor, relocated.checked_mul(8)?)?;
         // Snapshot locations exist only under --incremental; without it they
@@ -161,19 +127,13 @@ impl<'a> PatchBlobPlan<'a> {
         let snapshot_table = if incremental { u32_sections } else { 0 };
         let relocation_offsets = take(&mut cursor, snapshot_table)?;
         let relocation_lengths = take(&mut cursor, snapshot_table)?;
-        let symbol_sizes = take(
-            &mut cursor,
-            nsyms.checked_mul(4)?.checked_next_multiple_of(8)?,
-        )?;
+        let symbol_sizes = take(&mut cursor, nsyms.checked_mul(4)?.checked_next_multiple_of(8)?)?;
         let symtab_slots_offset = take(&mut cursor, symtab_slots.len().checked_mul(8)?)?;
         let dynsym_slots_offset = take(&mut cursor, dynsym_slots.len().checked_mul(8)?)?;
         let fdes = take(&mut cursor, nfdes.checked_mul(16)?)?;
         let jobs_offset = take(&mut cursor, jobs.len().checked_mul(16)?)?;
-        let deletion_table = if fp.arch == Arch::Riscv64 {
-            deletions.len().checked_mul(12)?.checked_add(8)?
-        } else {
-            0
-        };
+        let deletion_table =
+            if fp.arch == Arch::Riscv64 { deletions.len().checked_mul(12)?.checked_add(8)? } else { 0 };
         let deletions_offset = take(&mut cursor, deletion_table)?;
         cursor = cursor.checked_next_multiple_of(8)?;
         let snapshots = take(&mut cursor, snapshot_len)?;
@@ -269,9 +229,7 @@ impl<'a> PatchBlobPlan<'a> {
             if section.check == SectionCheck::Hashed {
                 write(
                     buf,
-                    self.layout
-                        .section_hashes
-                        .checked_add(hash_slot.checked_mul(8)?)?,
+                    self.layout.section_hashes.checked_add(hash_slot.checked_mul(8)?)?,
                     &section.sechash.to_le_bytes(),
                 )?;
                 hash_slot += 1;
@@ -279,38 +237,24 @@ impl<'a> PatchBlobPlan<'a> {
             if section.relocated {
                 write(
                     buf,
-                    self.layout
-                        .window_hashes
-                        .checked_add(window_slot.checked_mul(8)?)?,
+                    self.layout.window_hashes.checked_add(window_slot.checked_mul(8)?)?,
                     &section.winhash.to_le_bytes(),
                 )?;
                 window_slot += 1;
             }
         }
         for (i, &sz) in fp.sym_sizes.iter().take(nsyms).enumerate() {
-            write(
-                buf,
-                self.layout.symbol_sizes.checked_add(i.checked_mul(4)?)?,
-                &sz.to_le_bytes(),
-            )?;
+            write(buf, self.layout.symbol_sizes.checked_add(i.checked_mul(4)?)?, &sz.to_le_bytes())?;
         }
         for (i, &slot) in symtab_slots.iter().enumerate() {
             let offset = self.layout.symtab_slots.checked_add(i.checked_mul(8)?)?;
             write(buf, offset, &slot.input.get().to_le_bytes())?;
-            write(
-                buf,
-                offset.checked_add(4)?,
-                &slot.output.get().to_le_bytes(),
-            )?;
+            write(buf, offset.checked_add(4)?, &slot.output.get().to_le_bytes())?;
         }
         for (i, &slot) in dynsym_slots.iter().enumerate() {
             let offset = self.layout.dynsym_slots.checked_add(i.checked_mul(8)?)?;
             write(buf, offset, &slot.input.get().to_le_bytes())?;
-            write(
-                buf,
-                offset.checked_add(4)?,
-                &slot.output.get().to_le_bytes(),
-            )?;
+            write(buf, offset.checked_add(4)?, &slot.output.get().to_le_bytes())?;
         }
         if let Some(eh) = fp.eh.as_ref().filter(|_| incremental) {
             for (i, f) in eh.fdes.iter().enumerate() {
@@ -335,16 +279,8 @@ impl<'a> PatchBlobPlan<'a> {
             }
             let offset = self.layout.jobs.checked_add(i.checked_mul(16)?)?;
             write(buf, offset, &job.section.get().to_le_bytes())?;
-            write(
-                buf,
-                offset.checked_add(4)?,
-                &u32::try_from(job.size).ok()?.to_le_bytes(),
-            )?;
-            write(
-                buf,
-                offset.checked_add(8)?,
-                &job.output_offset.to_le_bytes(),
-            )?;
+            write(buf, offset.checked_add(4)?, &u32::try_from(job.size).ok()?.to_le_bytes())?;
+            write(buf, offset.checked_add(8)?, &job.output_offset.to_le_bytes())?;
         }
         if fp.arch == Arch::Riscv64 {
             let at = self.layout.deletions;
@@ -363,8 +299,7 @@ impl<'a> PatchBlobPlan<'a> {
                     let records = rela.bytes(data)?;
                     write(buf, snapshot_offset, records)?;
                     let here = snapshot_offset;
-                    snapshot_offset =
-                        snapshot_offset.checked_add(records.len().checked_next_multiple_of(8)?)?;
+                    snapshot_offset = snapshot_offset.checked_add(records.len().checked_next_multiple_of(8)?)?;
                     (here as u32, records.len() as u32)
                 }
                 _ => (0, 0),
@@ -372,20 +307,8 @@ impl<'a> PatchBlobPlan<'a> {
             if !incremental {
                 continue;
             }
-            write(
-                buf,
-                self.layout
-                    .relocation_offsets
-                    .checked_add(i.checked_mul(4)?)?,
-                &ro.to_le_bytes(),
-            )?;
-            write(
-                buf,
-                self.layout
-                    .relocation_lengths
-                    .checked_add(i.checked_mul(4)?)?,
-                &rl.to_le_bytes(),
-            )?;
+            write(buf, self.layout.relocation_offsets.checked_add(i.checked_mul(4)?)?, &ro.to_le_bytes())?;
+            write(buf, self.layout.relocation_lengths.checked_add(i.checked_mul(4)?)?, &rl.to_le_bytes())?;
         }
         if snapshot_offset != self.layout.proofs {
             return None;
@@ -468,8 +391,7 @@ pub struct PatchHashFieldOffsets {
 impl PatchBlobView<'_> {
     #[inline]
     pub fn symbol_size_field_offset(&self, symbol: SymbolId) -> Option<usize> {
-        (symbol.index() < self.sym_sizes.len())
-            .then(|| self.sym_size_off + symbol.index() * std::mem::size_of::<u32>())
+        (symbol.index() < self.sym_sizes.len()).then(|| self.sym_size_off + symbol.index() * std::mem::size_of::<u32>())
     }
 
     pub fn section_sizes_offset(&self) -> usize {
@@ -480,21 +402,15 @@ impl PatchBlobView<'_> {
         let index = section.index();
         let word = std::mem::size_of::<u64>();
         Some(PatchHashFieldOffsets {
-            section: (*self.sechash_slot.get(index)?)
-                .map(|slot| self.sechash_off + slot as usize * word),
-            relocation_window: (*self.window_slot.get(index)?)
-                .map(|slot| self.winhash_off + slot as usize * word),
+            section: (*self.sechash_slot.get(index)?).map(|slot| self.sechash_off + slot as usize * word),
+            relocation_window: (*self.window_slot.get(index)?).map(|slot| self.winhash_off + slot as usize * word),
         })
     }
 
     /// How a patch detects a change to the section.
     #[inline]
     pub fn check(&self, section: SectionId) -> SectionCheck {
-        match self
-            .flags
-            .get(section.index())
-            .map(|flag| flag & CHECK_BITS)
-        {
+        match self.flags.get(section.index()).map(|flag| flag & CHECK_BITS) {
             Some(8) => SectionCheck::Output,
             Some(16) => SectionCheck::Ignored,
             Some(32) => SectionCheck::Aggregate,
@@ -548,10 +464,7 @@ fn stored_slots(flags: &[u8], stores: impl Fn(u8) -> bool) -> Option<(Vec<Option
 /// A per-section u64 table stored only at `slots`, zero elsewhere.
 fn read_stored(blob: &[u8], off: usize, slots: &[Option<u32>], stored: usize) -> Option<Vec<u64>> {
     bald_binary_read::range_end(blob, off, stored.checked_mul(8)?)?;
-    slots
-        .iter()
-        .map(|slot| slot.map_or(Some(0), |slot| rd_u64(blob, off + slot as usize * 8)))
-        .collect()
+    slots.iter().map(|slot| slot.map_or(Some(0), |slot| rd_u64(blob, off + slot as usize * 8))).collect()
 }
 
 fn legacy_payload(blob: &[u8], sections: usize) -> Option<(&[u8], WindowProofs<'_>)> {
@@ -595,42 +508,28 @@ pub fn decode_patch_blob(blob: &[u8]) -> Option<PatchBlobView<'_>> {
     let snapshot_table_len = if header.incremental { u32_table_len } else { 0 };
     let rela_off_pos = off;
     fits(rela_off_pos, snapshot_table_len)?;
-    off = off
-        .checked_add(snapshot_table_len)?
-        .checked_next_multiple_of(8)?;
+    off = off.checked_add(snapshot_table_len)?.checked_next_multiple_of(8)?;
     let rela_len_pos = off;
     fits(rela_len_pos, snapshot_table_len)?;
-    off = off
-        .checked_add(snapshot_table_len)?
-        .checked_next_multiple_of(8)?;
+    off = off.checked_add(snapshot_table_len)?.checked_next_multiple_of(8)?;
     let nsyms = header.symbol_size_count;
     let sym_size_off = off;
     let sym_sizes_len = nsyms.checked_mul(4)?;
     fits(off, sym_sizes_len)?;
-    let sym_sizes: Vec<u32> = (0..nsyms)
-        .map(|i| rd_u32(blob, off + i * 4))
-        .collect::<Option<_>>()?;
-    off = off
-        .checked_add(sym_sizes_len)?
-        .checked_next_multiple_of(8)?;
+    let sym_sizes: Vec<u32> = (0..nsyms).map(|i| rd_u32(blob, off + i * 4)).collect::<Option<_>>()?;
+    off = off.checked_add(sym_sizes_len)?.checked_next_multiple_of(8)?;
     let nslots = header.symtab_slot_count;
     fits(off, nslots.checked_mul(8)?)?;
     let mut sym_slots = FxHashMap::default();
     for _ in 0..nslots {
-        sym_slots.insert(
-            SymbolId::from_u32(rd_u32(blob, off)?),
-            SymbolTableId::from_u32(rd_u32(blob, off + 4)?),
-        );
+        sym_slots.insert(SymbolId::from_u32(rd_u32(blob, off)?), SymbolTableId::from_u32(rd_u32(blob, off + 4)?));
         off += 8;
     }
     let ndynslots = header.dynsym_slot_count;
     fits(off, ndynslots.checked_mul(8)?)?;
     let mut dynsym_slots = FxHashMap::default();
     for _ in 0..ndynslots {
-        dynsym_slots.insert(
-            SymbolId::from_u32(rd_u32(blob, off)?),
-            DynamicSymbolId::from_u32(rd_u32(blob, off + 4)?),
-        );
+        dynsym_slots.insert(SymbolId::from_u32(rd_u32(blob, off)?), DynamicSymbolId::from_u32(rd_u32(blob, off + 4)?));
         off += 8;
     }
     let nfdes = header.fde_count;
@@ -655,10 +554,7 @@ pub fn decode_patch_blob(blob: &[u8]) -> Option<PatchBlobView<'_>> {
         if section.index() >= nsec {
             return None;
         }
-        jobs.insert(
-            section,
-            (rd_u64(blob, off + 8)?, u64::from(rd_u32(blob, off + 4)?)),
-        );
+        jobs.insert(section, (rd_u64(blob, off + 8)?, u64::from(rd_u32(blob, off + 4)?)));
         off += 16;
     }
     let mut deletions: FxHashMap<SectionId, Vec<(u32, u32)>> = FxHashMap::default();
@@ -671,11 +567,7 @@ pub fn decode_patch_blob(blob: &[u8]) -> Option<PatchBlobView<'_>> {
             let (start, len) = (rd_u32(blob, off + 4)?, rd_u32(blob, off + 8)?);
             let ranges = deletions.entry(section).or_default();
             // Sorted and disjoint, or the input-to-output map is not one.
-            if len == 0
-                || ranges
-                    .last()
-                    .is_some_and(|&(prev, plen)| u64::from(prev) + u64::from(plen) > start.into())
-            {
+            if len == 0 || ranges.last().is_some_and(|&(prev, plen)| u64::from(prev) + u64::from(plen) > start.into()) {
                 return None;
             }
             ranges.push((start, len));
@@ -684,18 +576,10 @@ pub fn decode_patch_blob(blob: &[u8]) -> Option<PatchBlobView<'_>> {
     }
     let snapshots = if header.incremental { nsec } else { 0 };
     let rela_snap: Vec<(u32, u32)> = (0..snapshots)
-        .map(|i| {
-            Some((
-                rd_u32(blob, rela_off_pos + i * 4)?,
-                rd_u32(blob, rela_len_pos + i * 4)?,
-            ))
-        })
+        .map(|i| Some((rd_u32(blob, rela_off_pos + i * 4)?, rd_u32(blob, rela_len_pos + i * 4)?)))
         .collect::<Option<_>>()?;
     for &(ro, rl) in &rela_snap {
-        if (ro as usize)
-            .checked_add(rl as usize)
-            .is_none_or(|e| e > blob.len())
-        {
+        if (ro as usize).checked_add(rl as usize).is_none_or(|e| e > blob.len()) {
             return None;
         }
     }

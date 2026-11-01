@@ -1,28 +1,23 @@
 //! Relocation windows shared by fingerprinting and byte-copy planning.
 use bald_binary_read::read_u64_le as rd_u64;
 use bald_elf_types::{
-    Arch, R_386_32, R_386_NONE, R_386_PC32, R_386_PLT32, R_AARCH64_ABS16, R_AARCH64_ABS32,
-    R_AARCH64_ABS64, R_AARCH64_NONE, R_AARCH64_PREL16, R_AARCH64_PREL32, R_AARCH64_PREL64,
-    R_RISCV_32, R_RISCV_32_PCREL, R_RISCV_64, R_RISCV_ADD8, R_RISCV_ADD16, R_RISCV_ADD32,
-    R_RISCV_ADD64, R_RISCV_ALIGN, R_RISCV_BRANCH, R_RISCV_CALL, R_RISCV_CALL_PLT, R_RISCV_GOT_HI20,
-    R_RISCV_HI20, R_RISCV_JAL, R_RISCV_LO12_I, R_RISCV_LO12_S, R_RISCV_NONE, R_RISCV_PCREL_HI20,
-    R_RISCV_PCREL_LO12_I, R_RISCV_PCREL_LO12_S, R_RISCV_RELAX, R_RISCV_RVC_BRANCH,
-    R_RISCV_RVC_JUMP, R_RISCV_SET_ULEB128, R_RISCV_SET6, R_RISCV_SET8, R_RISCV_SET16,
-    R_RISCV_SET32, R_RISCV_SUB_ULEB128, R_RISCV_SUB6, R_RISCV_SUB8, R_RISCV_SUB16, R_RISCV_SUB32,
-    R_RISCV_SUB64, R_RISCV_TLS_GD_HI20, R_RISCV_TLS_GOT_HI20, R_RISCV_TLSDESC_ADD_LO12,
-    R_RISCV_TLSDESC_CALL, R_RISCV_TLSDESC_HI20, R_RISCV_TLSDESC_LOAD_LO12, R_RISCV_TPREL_ADD,
-    R_RISCV_TPREL_HI20, R_RISCV_TPREL_LO12_I, R_RISCV_TPREL_LO12_S, R_X86_64_32, R_X86_64_32S,
-    R_X86_64_64, R_X86_64_DTPOFF32, R_X86_64_DTPOFF64, R_X86_64_NONE, R_X86_64_PC32, R_X86_64_PC64,
-    R_X86_64_SIZE32, R_X86_64_SIZE64,
+    Arch, R_386_32, R_386_NONE, R_386_PC32, R_386_PLT32, R_AARCH64_ABS16, R_AARCH64_ABS32, R_AARCH64_ABS64,
+    R_AARCH64_NONE, R_AARCH64_PREL16, R_AARCH64_PREL32, R_AARCH64_PREL64, R_RISCV_32, R_RISCV_32_PCREL, R_RISCV_64,
+    R_RISCV_ADD8, R_RISCV_ADD16, R_RISCV_ADD32, R_RISCV_ADD64, R_RISCV_ALIGN, R_RISCV_BRANCH, R_RISCV_CALL,
+    R_RISCV_CALL_PLT, R_RISCV_GOT_HI20, R_RISCV_HI20, R_RISCV_JAL, R_RISCV_LO12_I, R_RISCV_LO12_S, R_RISCV_NONE,
+    R_RISCV_PCREL_HI20, R_RISCV_PCREL_LO12_I, R_RISCV_PCREL_LO12_S, R_RISCV_RELAX, R_RISCV_RVC_BRANCH,
+    R_RISCV_RVC_JUMP, R_RISCV_SET_ULEB128, R_RISCV_SET6, R_RISCV_SET8, R_RISCV_SET16, R_RISCV_SET32,
+    R_RISCV_SUB_ULEB128, R_RISCV_SUB6, R_RISCV_SUB8, R_RISCV_SUB16, R_RISCV_SUB32, R_RISCV_SUB64, R_RISCV_TLS_GD_HI20,
+    R_RISCV_TLS_GOT_HI20, R_RISCV_TLSDESC_ADD_LO12, R_RISCV_TLSDESC_CALL, R_RISCV_TLSDESC_HI20,
+    R_RISCV_TLSDESC_LOAD_LO12, R_RISCV_TPREL_ADD, R_RISCV_TPREL_HI20, R_RISCV_TPREL_LO12_I, R_RISCV_TPREL_LO12_S,
+    R_X86_64_32, R_X86_64_32S, R_X86_64_64, R_X86_64_DTPOFF32, R_X86_64_DTPOFF64, R_X86_64_NONE, R_X86_64_PC32,
+    R_X86_64_PC64, R_X86_64_SIZE32, R_X86_64_SIZE64,
 };
 /// Window a relocation may have rewritten: relaxations touch a few bytes
 /// before the reloc (opcode/modrm rewrites reach back 4; TLS sequences 8
 /// is safe) and up to 16 after (12-byte TLS rewrite + trailing imm32).
 fn win_range(off: usize, len: usize) -> (usize, usize) {
-    (
-        off.saturating_sub(8).min(len),
-        (off.saturating_add(16)).min(len),
-    )
+    (off.saturating_sub(8).min(len), (off.saturating_add(16)).min(len))
 }
 
 /// Bytes a non-allocated section's relocation writes, or `None` for a type
@@ -35,19 +30,13 @@ fn field_width(arch: Arch, rtype: u32) -> Option<usize> {
         | (Arch::Riscv64, R_RISCV_NONE) => 0,
         // SET6/SUB6 rewrite the low six bits of a byte whose top two the
         // window then covers as input.
-        (
-            Arch::Riscv64,
-            R_RISCV_ADD8 | R_RISCV_SUB8 | R_RISCV_SET8 | R_RISCV_SET6 | R_RISCV_SUB6,
-        ) => 1,
+        (Arch::Riscv64, R_RISCV_ADD8 | R_RISCV_SUB8 | R_RISCV_SET8 | R_RISCV_SET6 | R_RISCV_SUB6) => 1,
         (Arch::Aarch64, R_AARCH64_ABS16 | R_AARCH64_PREL16)
         | (Arch::Riscv64, R_RISCV_ADD16 | R_RISCV_SUB16 | R_RISCV_SET16) => 2,
         (Arch::X86, R_386_32 | R_386_PC32 | R_386_PLT32)
         | (Arch::X86_64, R_X86_64_32 | R_X86_64_32S | R_X86_64_PC32 | R_X86_64_DTPOFF32)
         | (Arch::Aarch64, R_AARCH64_ABS32 | R_AARCH64_PREL32)
-        | (
-            Arch::Riscv64,
-            R_RISCV_32 | R_RISCV_32_PCREL | R_RISCV_ADD32 | R_RISCV_SUB32 | R_RISCV_SET32,
-        ) => 4,
+        | (Arch::Riscv64, R_RISCV_32 | R_RISCV_32_PCREL | R_RISCV_ADD32 | R_RISCV_SUB32 | R_RISCV_SET32) => 4,
         (Arch::X86_64, R_X86_64_64 | R_X86_64_PC64 | R_X86_64_DTPOFF64)
         | (Arch::Aarch64, R_AARCH64_ABS64 | R_AARCH64_PREL64)
         | (Arch::Riscv64, R_RISCV_64 | R_RISCV_ADD64 | R_RISCV_SUB64) => 8,
@@ -99,13 +88,7 @@ pub fn relocation_windows_tracking(
     let records = records.as_chunks::<24>().0;
     windows_of(
         arch,
-        records.iter().map(|record| {
-            Some((
-                rd_u64(record, 0)?,
-                rd_u64(record, 8)? as u32,
-                rd_u64(record, 16)?,
-            ))
-        }),
+        records.iter().map(|record| Some((rd_u64(record, 0)?, rd_u64(record, 8)? as u32, rd_u64(record, 16)?))),
         section_len,
         alloc,
         size_relocations,
@@ -191,19 +174,13 @@ fn windows_for<const X86_ALLOC: bool>(
         let width = if riscv_alloc {
             riscv_alloc_width(rtype)
         } else {
-            (!alloc || arch == Arch::X86)
-                .then(|| field_width(arch, rtype))
-                .flatten()
+            (!alloc || arch == Arch::X86).then(|| field_width(arch, rtype)).flatten()
         };
         push(match width {
             Some(0) => continue,
-            Some(10) if riscv_alloc && offset < section_len => {
-                (offset, offset.saturating_add(10).min(section_len))
-            }
+            Some(10) if riscv_alloc && offset < section_len => (offset, offset.saturating_add(10).min(section_len)),
             Some(width) => {
-                let end = offset
-                    .checked_add(width)
-                    .filter(|&end| end <= section_len)?;
+                let end = offset.checked_add(width).filter(|&end| end <= section_len)?;
                 (offset, end)
             }
             None => win_range(offset, section_len),

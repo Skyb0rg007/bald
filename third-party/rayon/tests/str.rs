@@ -12,10 +12,7 @@ fn seeded_rng() -> XorShiftRng {
 #[test]
 pub fn execute_strings() {
     let rng = seeded_rng();
-    let s: String = rng
-        .sample_iter::<char, _>(&StandardUniform)
-        .take(1024)
-        .collect();
+    let s: String = rng.sample_iter::<char, _>(&StandardUniform).take(1024).collect();
 
     let par_chars: String = s.par_chars().collect();
     assert_eq!(s, par_chars);

@@ -49,9 +49,7 @@ impl<'a> Cursor<'a> {
 pub fn decode(bytes: &[u8]) -> Result<Request<'_>> {
     let mut r = Cursor(bytes);
     ensure!(
-        r.take(8)
-            .context("unsupported LTO worker binary protocol")?
-            == MAGIC,
+        r.take(8).context("unsupported LTO worker binary protocol")? == MAGIC,
         "unsupported LTO worker binary protocol"
     );
     let mut settings = [0; 5];
@@ -85,10 +83,7 @@ pub fn decode(bytes: &[u8]) -> Result<Request<'_>> {
             list.push(r.bytes()?);
         }
     }
-    ensure!(
-        settings[0] & NATIVE != 0 || lists[1].is_empty(),
-        "unexpected native resolutions"
-    );
+    ensure!(settings[0] & NATIVE != 0 || lists[1].is_empty(), "unexpected native resolutions");
     let mut modules = Vec::new();
     for _ in 0..r.count(9)? {
         let identifier = r.bytes()?;
@@ -104,39 +99,23 @@ pub fn decode(bytes: &[u8]) -> Result<Request<'_>> {
                     let name = r.bytes()?;
                     let bits = r.byte()?;
                     ensure!(bits <= 31, "invalid LTO resolution bits");
-                    ensure!(
-                        names.insert(name, bits).is_none(),
-                        "duplicate LTO resolution name"
-                    );
+                    ensure!(names.insert(name, bits).is_none(), "duplicate LTO resolution name");
                 }
                 Symbols::Named(names)
             }
             _ => anyhow::bail!("invalid LTO resolution encoding"),
         };
-        modules.push(DecodedModule {
-            identifier,
-            symbols,
-        });
+        modules.push(DecodedModule { identifier, symbols });
     }
     let mut discarded_comdats = Vec::new();
-    let discarded_count = if settings[0] & DISCARDED_COMDATS == 0 {
-        0
-    } else {
-        r.count(8)?
-    };
+    let discarded_count = if settings[0] & DISCARDED_COMDATS == 0 { 0 } else { r.count(8)? };
     for _ in 0..discarded_count {
         let module = r.u32()? as usize;
         ensure!(module < modules.len(), "invalid discarded COMDAT module");
         discarded_comdats.push((module, r.bytes()?.to_vec()));
     }
     ensure!(r.0.is_empty(), "trailing LTO request bytes");
-    Ok(Request {
-        discarded_comdats,
-        settings,
-        strings,
-        lists,
-        modules,
-    })
+    Ok(Request { discarded_comdats, settings, strings, lists, modules })
 }
 
 impl Request<'_> {
@@ -151,10 +130,7 @@ impl Request<'_> {
                     path = [replacement, &path[old.len()..]].concat();
                 }
                 if !suffix.is_empty() {
-                    let split = suffix
-                        .iter()
-                        .position(|&b| b == b';')
-                        .unwrap_or(suffix.len());
+                    let split = suffix.iter().position(|&b| b == b';').unwrap_or(suffix.len());
                     let from = &suffix[..split];
                     let to = suffix.get(split + 1..).unwrap_or_default();
                     if path.ends_with(from) {

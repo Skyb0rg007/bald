@@ -10,35 +10,21 @@ use bald_macho_ids::{DylibOrdinal, InputSectionId, ObjectId, SymbolId};
 use bald_macho_input::MachoObject;
 use bald_macho_names::NameId;
 use bald_macho_types::{
-    LOH_ARM64_ADRP_ADD, LOH_ARM64_ADRP_ADD_LDR, LOH_ARM64_ADRP_ADD_STR, LOH_ARM64_ADRP_ADRP,
-    LOH_ARM64_ADRP_LDR, LOH_ARM64_ADRP_LDR_GOT, LOH_ARM64_ADRP_LDR_GOT_LDR,
-    LOH_ARM64_ADRP_LDR_GOT_STR, RelocationInfo,
+    LOH_ARM64_ADRP_ADD, LOH_ARM64_ADRP_ADD_LDR, LOH_ARM64_ADRP_ADD_STR, LOH_ARM64_ADRP_ADRP, LOH_ARM64_ADRP_LDR,
+    LOH_ARM64_ADRP_LDR_GOT, LOH_ARM64_ADRP_LDR_GOT_LDR, LOH_ARM64_ADRP_LDR_GOT_STR, RelocationInfo,
 };
 use bald_output_field::{Field, LeField};
 
-pub fn relocation_field<'a>(
-    out: &'a mut [u8],
-    offset: usize,
-    width: usize,
-    object_name: &str,
-) -> Result<LeField<'a>> {
+pub fn relocation_field<'a>(out: &'a mut [u8], offset: usize, width: usize, object_name: &str) -> Result<LeField<'a>> {
     LeField::at(out, offset, width).with_context(|| {
-        format!(
-            "{object_name}: relocation field at {offset:#x} (+{width} bytes) is outside the output"
-        )
+        format!("{object_name}: relocation field at {offset:#x} (+{width} bytes) is outside the output")
     })
 }
 
-pub fn relocation_field32<'a>(
-    out: &'a mut [u8],
-    offset: usize,
-    object_name: &str,
-) -> Result<Field<'a, 4>> {
+pub fn relocation_field32<'a>(out: &'a mut [u8], offset: usize, object_name: &str) -> Result<Field<'a, 4>> {
     let output_len = out.len();
     Field::at(out, offset).with_context(|| {
-        format!(
-            "{object_name}: relocation field at {offset:#x} (+4 bytes) is outside the {output_len:#x}-byte output"
-        )
+        format!("{object_name}: relocation field at {offset:#x} (+4 bytes) is outside the {output_len:#x}-byte output")
     })
 }
 
@@ -92,38 +78,24 @@ fn loh_location(
         return None;
     }
     let address_end = address.checked_add(4)?;
-    let at = code
-        .partition_point(|&(start, _, _)| start <= address)
-        .checked_sub(1)?;
+    let at = code.partition_point(|&(start, _, _)| start <= address).checked_sub(1)?;
     let &(start, end, si) = code.get(at)?;
     if address_end > end {
         return None;
     }
-    let placement = placements.get(bald_macho_ids::AtomId::new(
-        oi,
-        InputSectionId::from_usize_unchecked(si),
-    ))?;
+    let placement = placements.get(bald_macho_ids::AtomId::new(oi, InputSectionId::from_usize_unchecked(si)))?;
     let output = out_secs.get(placement.out_sec.index())?;
     if output.zerofill {
         return None;
     }
     let offset = address - start;
-    let field = u64::from(output.offset)
-        .checked_add(placement.offset)?
-        .checked_add(offset)?;
+    let field = u64::from(output.offset).checked_add(placement.offset)?.checked_add(offset)?;
     let field = usize::try_from(field).ok()?;
     if field.checked_add(4)? > out_len {
         return None;
     }
-    let pc = output
-        .addr
-        .checked_add(placement.offset)?
-        .checked_add(offset)?;
-    Some(HintLocation {
-        field,
-        pc,
-        section: InputSectionId::from_usize_unchecked(si),
-    })
+    let pc = output.addr.checked_add(placement.offset)?.checked_add(offset)?;
+    Some(HintLocation { field, pc, section: InputSectionId::from_usize_unchecked(si) })
 }
 
 fn adrp_page(instruction: u32, pc: u64) -> Option<u64> {
@@ -142,10 +114,7 @@ fn encode_adr(pc: u64, target: u64, register: u32) -> Option<u32> {
     if !(-(1i128 << 20)..(1i128 << 20)).contains(&displacement) {
         return None;
     }
-    Some(bald_aarch64_encoding::patch_adr(
-        0x1000_0000 | register,
-        displacement as i64,
-    ))
+    Some(bald_aarch64_encoding::patch_adr(0x1000_0000 | register, displacement as i64))
 }
 
 fn encode_adrp_add(pc: u64, target: u64, register: u32) -> Option<(u32, u32)> {
@@ -161,20 +130,12 @@ fn encode_adrp_add(pc: u64, target: u64, register: u32) -> Option<(u32, u32)> {
     Some((adrp, add))
 }
 
-fn output_location(
-    out_len: usize,
-    out_secs: &[OutSec],
-    address: u64,
-    width: u64,
-) -> Option<(usize, &OutSec)> {
+fn output_location(out_len: usize, out_secs: &[OutSec], address: u64, width: u64) -> Option<(usize, &OutSec)> {
     let address_end = address.checked_add(width)?;
     let section = out_secs.iter().find(|section| {
         !section.zerofill
             && address >= section.addr
-            && section
-                .addr
-                .checked_add(section.size)
-                .is_some_and(|section_end| address_end <= section_end)
+            && section.addr.checked_add(section.size).is_some_and(|section_end| address_end <= section_end)
     })?;
     let field = u64::from(section.offset).checked_add(address - section.addr)?;
     let field = usize::try_from(field).ok()?;
@@ -210,13 +171,7 @@ fn relax_adrp_add(out: &mut [u8], adrp_field: usize, adrp_pc: u64, add_field: us
     true
 }
 
-fn relax_adrp_adrp(
-    out: &mut [u8],
-    first_field: usize,
-    first_pc: u64,
-    second_field: usize,
-    second_pc: u64,
-) -> bool {
+fn relax_adrp_adrp(out: &mut [u8], first_field: usize, first_pc: u64, second_field: usize, second_pc: u64) -> bool {
     if second_field <= first_field {
         return false;
     }
@@ -225,9 +180,7 @@ fn relax_adrp_adrp(
     if first & 31 == 31 || first & 31 != second & 31 {
         return false;
     }
-    let (Some(first_page), Some(second_page)) =
-        (adrp_page(first, first_pc), adrp_page(second, second_pc))
-    else {
+    let (Some(first_page), Some(second_page)) = (adrp_page(first, first_pc), adrp_page(second, second_pc)) else {
         return false;
     };
     if first_page != second_page {
@@ -244,8 +197,7 @@ fn literal_load(instruction: u32, pc: u64, target: u64) -> Option<u32> {
         0xb980_0000 => (2, 0x9800_0000),
         _ => return None,
     };
-    let effective_target =
-        target.checked_add((((instruction >> 10) & 0xfff) as u64).checked_shl(scale)?)?;
+    let effective_target = target.checked_add((((instruction >> 10) & 0xfff) as u64).checked_shl(scale)?)?;
     let displacement = i128::from(effective_target) - i128::from(pc);
     if displacement & 3 != 0 || !(-(1i128 << 20)..(1i128 << 20)).contains(&displacement) {
         return None;
@@ -281,11 +233,7 @@ fn fold_pageoff_into_memory(instruction: u32, target: u64, is_load: bool) -> Opt
     }
     // Removing a nonzero ADD changes Xn's value. An integer store that also
     // reads Xn/Wn as data must keep it; SIMD registers have a separate bank.
-    if !is_load
-        && target & 0xfff != 0
-        && instruction & (1 << 26) == 0
-        && instruction & 31 == (instruction >> 5) & 31
-    {
+    if !is_load && target & 0xfff != 0 && instruction & (1 << 26) == 0 && instruction & 31 == (instruction >> 5) & 31 {
         return None;
     }
     let existing = u64::from((instruction >> 10) & 0xfff) << scale;
@@ -297,13 +245,7 @@ fn fold_pageoff_into_memory(instruction: u32, target: u64, is_load: bool) -> Opt
     Some((instruction & !(0xfff << 10)) | ((offset as u32 >> scale) << 10))
 }
 
-fn relax_adrp_ldr(
-    out: &mut [u8],
-    adrp_field: usize,
-    adrp_pc: u64,
-    load_field: usize,
-    load_pc: u64,
-) -> bool {
+fn relax_adrp_ldr(out: &mut [u8], adrp_field: usize, adrp_pc: u64, load_field: usize, load_pc: u64) -> bool {
     let adrp = read32(out, adrp_field);
     let load = read32(out, load_field);
     if adrp & 31 == 31 || (load >> 5) & 31 != adrp & 31 {
@@ -365,12 +307,10 @@ fn got_target(
     }
     let adrp_register = adrp & 31;
     let target_register = load & 31;
-    if adrp_register == 31 || target_register != adrp_register || (load >> 5) & 31 != adrp_register
-    {
+    if adrp_register == 31 || target_register != adrp_register || (load >> 5) & 31 != adrp_register {
         return None;
     }
-    let got_address =
-        adrp_page(adrp, adrp_pc)?.checked_add((((load >> 10) & 0xfff) as u64) << 3)?;
+    let got_address = adrp_page(adrp, adrp_pc)?.checked_add((((load >> 10) & 0xfff) as u64) << 3)?;
     // Only a slot dyld merely slides holds the load's result: an absolute
     // value stays put while the code moves, and dyld re-points a bound or
     // weak-bound slot at whichever definition wins.
@@ -396,17 +336,13 @@ fn relax_adrp_ldr_got(
 ) -> bool {
     let adrp = read32(out, adrp_field);
     let got_load = read32(out, got_load_field);
-    let Some((target_register, target)) =
-        got_target(out, out_secs, rebased_slots, adrp, adrp_pc, got_load)
-    else {
+    let Some((target_register, target)) = got_target(out, out_secs, rebased_slots, adrp, adrp_pc, got_load) else {
         return false;
     };
 
     if let Some(tail) = tail {
         let tail_instruction = read32(out, tail.field);
-        if tail_instruction & 0x3a00_0000 != 0x3800_0000
-            || (tail_instruction >> 5) & 31 != target_register
-        {
+        if tail_instruction & 0x3a00_0000 != 0x3800_0000 || (tail_instruction >> 5) & 31 != target_register {
             return false;
         }
         if tail.is_load
@@ -493,19 +429,12 @@ fn apply_object(
         .optimization_hints
         .iter()
         .filter(|hint| hint.kind != LOH_ARM64_ADRP_ADRP)
-        .chain(
-            object
-                .optimization_hints
-                .iter()
-                .filter(|hint| hint.kind == LOH_ARM64_ADRP_ADRP),
-        )
+        .chain(object.optimization_hints.iter().filter(|hint| hint.kind == LOH_ARM64_ADRP_ADRP))
     {
-        let Some(first) = loh_location(out.len(), out_secs, placements, &code, oi, hint.args[0])
-        else {
+        let Some(first) = loh_location(out.len(), out_secs, placements, &code, oi, hint.args[0]) else {
             continue;
         };
-        let Some(second) = loh_location(out.len(), out_secs, placements, &code, oi, hint.args[1])
-        else {
+        let Some(second) = loh_location(out.len(), out_secs, placements, &code, oi, hint.args[1]) else {
             continue;
         };
         if first.section != second.section || second.pc <= first.pc {
@@ -516,13 +445,9 @@ fn apply_object(
                 .filter(|third| third.section == first.section && third.pc > second.pc)
         };
         let changed = match hint.kind {
-            LOH_ARM64_ADRP_ADRP => {
-                relax_adrp_adrp(out, first.field, first.pc, second.field, second.pc)
-            }
+            LOH_ARM64_ADRP_ADRP => relax_adrp_adrp(out, first.field, first.pc, second.field, second.pc),
             LOH_ARM64_ADRP_ADD => relax_adrp_add(out, first.field, first.pc, second.field),
-            LOH_ARM64_ADRP_LDR => {
-                relax_adrp_ldr(out, first.field, first.pc, second.field, second.pc)
-            }
+            LOH_ARM64_ADRP_LDR => relax_adrp_ldr(out, first.field, first.pc, second.field, second.pc),
             LOH_ARM64_ADRP_ADD_LDR | LOH_ARM64_ADRP_ADD_STR => {
                 let Some(third) = third() else {
                     continue;
@@ -537,15 +462,9 @@ fn apply_object(
                     hint.kind == LOH_ARM64_ADRP_ADD_LDR,
                 )
             }
-            LOH_ARM64_ADRP_LDR_GOT => relax_adrp_ldr_got(
-                out,
-                out_secs,
-                rebased_slots,
-                first.field,
-                first.pc,
-                second.field,
-                None,
-            ),
+            LOH_ARM64_ADRP_LDR_GOT => {
+                relax_adrp_ldr_got(out, out_secs, rebased_slots, first.field, first.pc, second.field, None)
+            }
             LOH_ARM64_ADRP_LDR_GOT_LDR | LOH_ARM64_ADRP_LDR_GOT_STR => {
                 let Some(third) = third() else {
                     continue;
@@ -581,10 +500,7 @@ mod tests {
         let target = 0x1_0030_0abc;
         assert!(encode_adr(pc, target, 8).is_none());
         let (adrp, add) = encode_adrp_add(pc, target, 8).unwrap();
-        assert_eq!(
-            adrp_page(adrp, pc).unwrap() + u64::from((add >> 10) & 0xfff),
-            target
-        );
+        assert_eq!(adrp_page(adrp, pc).unwrap() + u64::from((add >> 10) & 0xfff), target);
         assert_eq!(adrp & 31, 8);
         assert_eq!((add >> 5) & 31, 8);
         assert_eq!(add & 31, 8);
@@ -604,9 +520,7 @@ mod tests {
     #[test]
     fn relocation_fields_reject_truncated_output() {
         let mut output = [0u8; 7];
-        let error = relocation_field(&mut output, 2, 8, "sample.o")
-            .err()
-            .unwrap();
+        let error = relocation_field(&mut output, 2, 8, "sample.o").err().unwrap();
         assert!(error.to_string().contains("outside the output"), "{error}");
     }
 }

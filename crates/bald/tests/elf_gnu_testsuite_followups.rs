@@ -11,23 +11,13 @@ use std::process::{Command, Output};
 fn assemble(t: &TestDir, name: &str, source: &str) -> PathBuf {
     std::fs::write(t.path(&format!("{name}.s")), source).unwrap();
     let object = t.path(&format!("{name}.o"));
-    let out = Command::new("as")
-        .arg(t.path(&format!("{name}.s")))
-        .arg("-o")
-        .arg(&object)
-        .output()
-        .unwrap();
+    let out = Command::new("as").arg(t.path(&format!("{name}.s"))).arg("-o").arg(&object).output().unwrap();
     assert!(out.status.success(), "{out:?}");
     object
 }
 
 fn link(linker: &Path, t: &TestDir, args: &[&str]) -> Output {
-    Command::new(linker)
-        .current_dir(t.dir.path())
-        .env("BALD_CACHE", "off")
-        .args(args)
-        .output()
-        .unwrap()
+    Command::new(linker).current_dir(t.dir.path()).env("BALD_CACHE", "off").args(args).output().unwrap()
 }
 
 fn linkers() -> [PathBuf; 2] {
@@ -46,11 +36,7 @@ fn named_scripts_are_found_in_earlier_search_directories() {
     let t = TestDir::new();
     let object = assemble(&t, "a", ".globl _start\n_start: ret\n.globl f\nf: ret\n");
     std::fs::create_dir(t.path("sub")).unwrap();
-    std::fs::write(
-        t.path("sub/s.t"),
-        "SECTIONS { .text 0x400000 : { *(.text) } }\n",
-    )
-    .unwrap();
+    std::fs::write(t.path("sub/s.t"), "SECTIONS { .text 0x400000 : { *(.text) } }\n").unwrap();
     std::fs::write(t.path("sub/v.map"), "{ global: f; local: *; };\n").unwrap();
     std::fs::write(t.path("sub/d.list"), "{ f; };\n").unwrap();
     let object = object.to_str().unwrap();
@@ -60,16 +46,7 @@ fn named_scripts_are_found_in_earlier_search_directories() {
         let out = link(
             &linker,
             &t,
-            &[
-                "-shared",
-                "-Lsub",
-                "--version-script",
-                "v.map",
-                "--dynamic-list=d.list",
-                object,
-                "-o",
-                "lib.so",
-            ],
+            &["-shared", "-Lsub", "--version-script", "v.map", "--dynamic-list=d.list", object, "-o", "lib.so"],
         );
         assert!(out.status.success(), "{linker:?}: {out:?}");
         let out = link(&linker, &t, &["-T", "s.t", "-Lsub", object, "-o", "late"]);
@@ -84,43 +61,19 @@ fn zlib_gabi_compresses_like_zlib() {
         return;
     }
     let t = TestDir::new();
-    let object = assemble(
-        &t,
-        "debug",
-        ".globl _start\n_start: ret\n.section .debug_info,\"\",@progbits\n.fill 4096,1,0x41\n",
-    );
+    let object =
+        assemble(&t, "debug", ".globl _start\n_start: ret\n.section .debug_info,\"\",@progbits\n.fill 4096,1,0x41\n");
     let object = object.to_str().unwrap();
     for mode in ["zlib", "zlib-gabi"] {
-        let out = link(
-            &bald_executable(),
-            &t,
-            &[
-                &format!("--compress-debug-sections={mode}"),
-                object,
-                "-o",
-                mode,
-            ],
-        );
+        let out = link(&bald_executable(), &t, &[&format!("--compress-debug-sections={mode}"), object, "-o", mode]);
         assert!(out.status.success(), "{mode}: {out:?}");
     }
     // name, type, address, offset, size, entsize, then the flags.
     let sections = readelf_stdout(&["-SW"], &t.path("zlib"));
-    let row = sections
-        .lines()
-        .find(|l| l.contains(".debug_info"))
-        .unwrap();
-    let flags = row
-        .split(']')
-        .nth(1)
-        .unwrap()
-        .split_whitespace()
-        .nth(6)
-        .unwrap();
+    let row = sections.lines().find(|l| l.contains(".debug_info")).unwrap();
+    let flags = row.split(']').nth(1).unwrap().split_whitespace().nth(6).unwrap();
     assert!(flags.contains('C'), "{row}");
-    assert_eq!(
-        std::fs::read(t.path("zlib")).unwrap(),
-        std::fs::read(t.path("zlib-gabi")).unwrap()
-    );
+    assert_eq!(std::fs::read(t.path("zlib")).unwrap(), std::fs::read(t.path("zlib-gabi")).unwrap());
 }
 
 /// A symbol whose section ends up empty and removed moves to a nearby
@@ -132,26 +85,14 @@ fn symbols_of_a_removed_lowest_section_stay_defined() {
         return;
     }
     let t = TestDir::new();
-    let object = assemble(
-        &t,
-        "empty",
-        ".text\n.globl _start\n_start:\n.data\n.quad 1\n",
-    );
+    let object = assemble(&t, "empty", ".text\n.globl _start\n_start:\n.data\n.quad 1\n");
     let object = object.to_str().unwrap();
     for linker in linkers() {
-        let out = link(
-            &linker,
-            &t,
-            &["--section-start=.data=0x900000", object, "-o", "exe"],
-        );
+        let out = link(&linker, &t, &["--section-start=.data=0x900000", object, "-o", "exe"]);
         assert!(out.status.success(), "{linker:?}: {out:?}");
         let symbols = readelf_stdout(&["-sW"], &t.path("exe"));
         let row = symbols.lines().find(|l| l.ends_with(" _start")).unwrap();
-        assert_ne!(
-            row.split_whitespace().nth(6),
-            Some("UND"),
-            "{linker:?}: {row}"
-        );
+        assert_ne!(row.split_whitespace().nth(6), Some("UND"), "{linker:?}: {row}");
     }
 }
 
@@ -176,10 +117,7 @@ fn hyphenated_names_assign_where_a_statement_starts() {
             let out = link(&linker, &t, &["-T", "s.t", object, "-o", "exe"]);
             assert!(out.status.success(), "{linker:?} {script}: {out:?}");
             let symbols = readelf_stdout(&["-sW"], &t.path("exe"));
-            let row = symbols
-                .lines()
-                .find(|l| l.ends_with(" a-b"))
-                .map(str::to_owned);
+            let row = symbols.lines().find(|l| l.ends_with(" a-b")).map(str::to_owned);
             values.push(row.map(|r| r.split_whitespace().nth(1).unwrap().to_string()));
         }
         assert!(values[0].is_some(), "{script}");
@@ -197,16 +135,9 @@ fn joined_short_depaudit_names_its_library() {
     let object = assemble(&t, "f", ".globl f\nf: ret\n");
     let object = object.to_str().unwrap();
     for linker in linkers() {
-        let out = link(
-            &linker,
-            &t,
-            &["-shared", "-Paudit.so", object, "-o", "lib.so"],
-        );
+        let out = link(&linker, &t, &["-shared", "-Paudit.so", object, "-o", "lib.so"]);
         assert!(out.status.success(), "{linker:?}: {out:?}");
         let dynamic = readelf_stdout(&["-dW"], &t.path("lib.so"));
-        assert!(
-            dynamic.contains("Dependency audit library: [audit.so]"),
-            "{linker:?}: {dynamic}"
-        );
+        assert!(dynamic.contains("Dependency audit library: [audit.so]"), "{linker:?}: {dynamic}");
     }
 }

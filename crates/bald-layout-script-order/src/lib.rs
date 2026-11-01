@@ -3,9 +3,7 @@
 use bald_layout_insert_contract as insert;
 pub mod unwind;
 use bald_elf_abi::Phdr;
-use bald_elf_types::{
-    Arch, PF_W, PF_X, SHF_ALLOC, SHF_EXECINSTR, SHF_TLS, SHF_WRITE, SHT_PROGBITS,
-};
+use bald_elf_types::{Arch, PF_W, PF_X, SHF_ALLOC, SHF_EXECINSTR, SHF_TLS, SHF_WRITE, SHT_PROGBITS};
 use bald_layout_merge_types::{OutputSection, OutputSectionId, segment_perm};
 use bald_layout_placement::{Placement, Segment};
 use bald_layout_script_state::Replayed;
@@ -38,11 +36,7 @@ pub struct Plan {
 impl Plan {
     /// Count requested and convergence padding slots beyond the real headers.
     pub fn spare_phdrs(&self, real_extras: u64) -> u64 {
-        if self.phdrs.is_some() {
-            0
-        } else {
-            self.phnum - self.segments.len() as u64 - real_extras
-        }
+        if self.phdrs.is_some() { 0 } else { self.phnum - self.segments.len() as u64 - real_extras }
     }
 }
 
@@ -65,13 +59,7 @@ pub struct OrderKey {
 
 impl OrderKey {
     fn new(non_alloc: u8, anchor: i64, orphan: u8, rank: u32, section: u32) -> Self {
-        Self {
-            non_alloc,
-            anchor,
-            orphan,
-            rank,
-            section,
-        }
+        Self { non_alloc, anchor, orphan, rank, section }
     }
 }
 
@@ -90,20 +78,13 @@ pub fn anchors(keys: &[OrderKey]) -> Vec<i64> {
 
 /// LLD -r walks script descriptions before appending input-order orphans.
 /// Their zero-based storage must not change a script's counter or dot owner.
-pub fn relocatable_order(
-    sc: &Sections,
-    outsecs: &[OutputSection],
-    order: &mut [OutputSectionId],
-) -> Vec<i64> {
+pub fn relocatable_order(sc: &Sections, outsecs: &[OutputSection], order: &mut [OutputSectionId]) -> Vec<i64> {
     order.sort_by_key(|section| {
         let command = outsecs[*section].script_index();
         (command.is_none(), command.unwrap_or(section.index()))
     });
     let last = sc.commands().len() as i64 - 1;
-    outsecs
-        .iter()
-        .map(|section| section.script_index().map_or(last, |index| index as i64))
-        .collect()
+    outsecs.iter().map(|section| section.script_index().map_or(last, |index| index as i64)).collect()
 }
 
 /// Which output sections received input sections.
@@ -112,11 +93,7 @@ pub fn fed_sections(outsecs: &[OutputSection], placements: &[&mut [Placement]]) 
     let mut fed: Vec<bool> = outsecs.iter().map(|o| o.inputs.merged()).collect();
     for file in placements {
         for p in file.iter() {
-            if let Some(slot) = p
-                .out_sec
-                .output_section()
-                .and_then(|s| fed.get_mut(s.index()))
-            {
+            if let Some(slot) = p.out_sec.output_section().and_then(|s| fed.get_mut(s.index())) {
                 *slot = true;
             }
         }
@@ -125,12 +102,7 @@ pub fn fed_sections(outsecs: &[OutputSection], placements: &[&mut [Placement]]) 
 }
 
 /// Resolve explicit input ownership before implicit same-name hosting.
-pub fn absorbed_into(
-    sc: &Sections,
-    outsecs: &[OutputSection],
-    fed: &[bool],
-    section: usize,
-) -> Option<usize> {
+pub fn absorbed_into(sc: &Sections, outsecs: &[OutputSection], fed: &[bool], section: usize) -> Option<usize> {
     let o = &outsecs[section];
     if let Some(host) = outsecs[section].combined_host() {
         return Some(host.index());
@@ -138,18 +110,24 @@ pub fn absorbed_into(
     if (sc.lld && !o.backend_metadata.produced()) || fed.get(section).copied().unwrap_or(false) {
         return None;
     }
-    if !sc.lld && !sc.default_precedes && sc.insert().is_none() && o.backend_metadata.produced()
+    if !sc.lld
+        && !sc.default_precedes
+        && sc.insert().is_none()
+        && o.backend_metadata.produced()
         && o.script_index().is_none()
-        && let Some(host) = outsecs
-            .iter()
-            .position(|host| host.name == o.name && host.script_index().is_some())
+        && let Some(host) = outsecs.iter().position(|host| host.name == o.name && host.script_index().is_some())
     {
         return Some(host);
     }
     if sc.lld && o.name.as_ref() == b".dynbss" && sc.place(sc.linker_file(), &o.name, o.flags).is_none() {
         return outsecs.iter().position(|x| x.name.as_ref() == b".bss" && x.script_index().is_some());
     }
-    let claim = sc.claim_linker_made(&o.name).or_else(|| sc.lld.then(|| sc.place(sc.linker_file(), &o.name, o.flags)).flatten().filter(|p| sc.insert().is_none() || matches!(p, bald_script_sections::Place::Into { name, .. } if *name == o.name.as_ref())));
+    let claim = sc.claim_linker_made(&o.name).or_else(|| {
+        sc.lld.then(|| sc.place(sc.linker_file(), &o.name, o.flags)).flatten().filter(|p| {
+            sc.insert().is_none()
+                || matches!(p, bald_script_sections::Place::Into { name, .. } if *name == o.name.as_ref())
+        })
+    });
     if sc.lld && claim.is_none() && !sc.default_precedes {
         return outsecs.iter().position(|x| x.name == o.name && x.script_index().is_some());
     }
@@ -163,20 +141,15 @@ pub fn absorbed_into(
 }
 
 /// Drop from `order` the linker-made sections that live inside a claimer.
-pub fn drop_absorbed(
-    sc: &Sections,
-    outsecs: &[OutputSection],
-    fed: &[bool],
-    order: &mut Vec<OutputSectionId>,
-) {
+pub fn drop_absorbed(sc: &Sections, outsecs: &[OutputSection], fed: &[bool], order: &mut Vec<OutputSectionId>) {
     order.retain(|s| {
-        ((sc.lld && !outsecs[*s].backend_metadata.produced()) || !sc.lld
-            && matches!(
-                outsecs[*s].sh_type,
-                bald_elf_types::SHT_REL | bald_elf_types::SHT_RELA | bald_elf_types::SHT_RELR
-            )
-            || sc.claim_linker_made(&outsecs[*s].name)
-                != Some(bald_script_sections::Place::Discard))
+        ((sc.lld && !outsecs[*s].backend_metadata.produced())
+            || !sc.lld
+                && matches!(
+                    outsecs[*s].sh_type,
+                    bald_elf_types::SHT_REL | bald_elf_types::SHT_RELA | bald_elf_types::SHT_RELR
+                )
+            || sc.claim_linker_made(&outsecs[*s].name) != Some(bald_script_sections::Place::Discard))
             && absorbed_into(sc, outsecs, fed, s.index()).is_none_or(|host| host == s.index())
     });
 }
@@ -212,34 +185,28 @@ pub fn order_keys(
         .iter()
         .enumerate()
         .filter_map(|(ci, cmd)| match cmd {
-            Command::Output(os) if !sc.dropped(ci) && !os.overwrite_orphan => {
-                Some((ci as i64, os.name.as_bytes()))
-            }
-            Command::Assign(_) | Command::Output(_) | Command::Discard(_) | Command::Assert(..) => {
-                None
+            Command::Output(os) if !sc.dropped(ci) && !os.overwrite_orphan => Some((ci as i64, os.name.as_bytes())),
+            Command::Assign(_) | Command::Output(_) | Command::Discard(_) | Command::Assert(..) => None,
+        })
+        .map(|(ci, name)| match by_command[ci as usize].map(|index| &outsecs[index]) {
+            Some(o) => ScriptSection {
+                command: ci,
+                rank: u32::from(o.rank),
+                permissions: o.perm(),
+                name,
+                nobits: o.is_nobits(),
+            },
+            None => {
+                let flags = flags_from_name(name);
+                ScriptSection {
+                    command: ci,
+                    rank: section_rank(name, flags, SHT_PROGBITS),
+                    permissions: segment_perm(flags),
+                    name,
+                    nobits: false,
+                }
             }
         })
-        .map(
-            |(ci, name)| match by_command[ci as usize].map(|index| &outsecs[index]) {
-                Some(o) => ScriptSection {
-                    command: ci,
-                    rank: u32::from(o.rank),
-                    permissions: o.perm(),
-                    name,
-                    nobits: o.is_nobits(),
-                },
-                None => {
-                    let flags = flags_from_name(name);
-                    ScriptSection {
-                        command: ci,
-                        rank: section_rank(name, flags, SHT_PROGBITS),
-                        permissions: segment_perm(flags),
-                        name,
-                        nobits: false,
-                    }
-                }
-            },
-        )
         .collect();
     by_command.fill(None);
     for (index, section) in script_secs.iter().enumerate() {
@@ -255,15 +222,12 @@ pub fn order_keys(
             // and so the empty ones lld keeps for their symbols (allocated
             // only once the walk gives them `lld_empty_header`'s flags).
             let nonalloc = o.flags & SHF_ALLOC == 0
-                && !o
-                    .script_index()
-                    .and_then(|index| sc.commands().get(index))
-                    .is_some_and(|command| {
-                        matches!(command, Command::Output(output)
+                && !o.script_index().and_then(|index| sc.commands().get(index)).is_some_and(|command| {
+                    matches!(command, Command::Output(output)
                     if !output.nonalloc && output.body.iter().any(|item|
                         matches!(item, bald_script_sections::SecCommand::Assign(a)
                             if a.is_dot() || lld && o.size == 0 && !a.provide)))
-                    });
+                });
             let nonalloc = nonalloc as u8;
             match o
                 .script_index()
@@ -271,17 +235,8 @@ pub fn order_keys(
                 .map(|index| &script_secs[index])
             {
                 Some(section) => OrderKey::new(nonalloc, section.command, 0, 0, oi),
-                None if !lld
-                    && sc.insert().is_none()
-                    && sc.overrides().section(&o.name).is_some() =>
-                {
-                    OrderKey::new(
-                        nonalloc,
-                        sc.commands().len() as i64 - 1,
-                        1,
-                        u32::from(o.rank),
-                        oi,
-                    )
+                None if !lld && sc.insert().is_none() && sc.overrides().section(&o.name).is_some() => {
+                    OrderKey::new(nonalloc, sc.commands().len() as i64 - 1, 1, u32::from(o.rank), oi)
                 }
                 None if let Some((anchor, position)) = placed[oi as usize] => {
                     OrderKey::new(nonalloc, anchor, 1, position, oi)
@@ -332,9 +287,7 @@ pub fn order_keys(
                     let contentful = !o.is_nobits();
                     let mut same = script_secs
                         .iter()
-                        .filter(|section| {
-                            section.permissions == perm && !(contentful && section.nobits)
-                        })
+                        .filter(|section| section.permissions == perm && !(contentful && section.nobits))
                         .peekable();
                     let first_of_class = same.peek().map(|section| section.command);
                     let after = match first_of_class {
@@ -355,11 +308,7 @@ pub fn order_keys(
                     // location counter has not reached the image yet there,
                     // so an orphan placed before it would land at whatever
                     // address the walk started from.
-                    let after = if script_secs.is_empty() {
-                        after
-                    } else {
-                        after.max(script_secs[0].command)
-                    };
+                    let after = if script_secs.is_empty() { after } else { after.max(script_secs[0].command) };
                     OrderKey::new(nonalloc, after, 1, u32::from(o.rank), oi)
                 }
             }
@@ -378,19 +327,12 @@ pub fn insert_order(
     order: &mut Vec<OutputSectionId>,
 ) -> anyhow::Result<()> {
     let group_order = insert::group_order(sc, arch)?;
-    let groups: Vec<_> = if group_order.len() > 1 {
-        sc.insert_groups().collect()
-    } else {
-        Vec::new()
-    };
+    let groups: Vec<_> = if group_order.len() > 1 { sc.insert_groups().collect() } else { Vec::new() };
     let names: Vec<&[u8]> = sc.names().collect();
     let trailing = sc.insert_trailing();
     let mut leading = Vec::new();
     order.retain(|&section| {
-        if outsecs[section]
-            .script_index()
-            .is_some_and(|ci| trailing.contains(&ci))
-        {
+        if outsecs[section].script_index().is_some_and(|ci| trailing.contains(&ci)) {
             leading.push(section);
             false
         } else {
@@ -399,19 +341,19 @@ pub fn insert_order(
     });
     order.splice(0..0, leading);
     for &group in group_order.iter() {
-        let (ins, commands) = if groups.is_empty() {
-            sc.insert_groups().next().unwrap()
-        } else {
-            groups[group].clone()
-        };
-        let (anchor, after) =
-            insert::effective_anchor(sc, ins.section.as_bytes(), ins.after, |ci| {
-                order
-                    .iter()
-                    .any(|section| outsecs[*section].script_index() == Some(ci))
-            });
-        if !sc.lld && anchor == b".got.plt" && sc.z.now
-            && !sc.commands().iter().enumerate().any(|(index, command)| !commands.contains(&index) && matches!(command, Command::Output(output) if output.name.as_bytes() == anchor)) {
+        let (ins, commands) =
+            if groups.is_empty() { sc.insert_groups().next().unwrap() } else { groups[group].clone() };
+        let (anchor, after) = insert::effective_anchor(sc, ins.section.as_bytes(), ins.after, |ci| {
+            order.iter().any(|section| outsecs[*section].script_index() == Some(ci))
+        });
+        if !sc.lld
+            && anchor == b".got.plt"
+            && sc.z.now
+            && !sc.commands().iter().enumerate().any(|(index, command)| {
+                !commands.contains(&index)
+                    && matches!(command, Command::Output(output) if output.name.as_bytes() == anchor)
+            })
+        {
             return Err(bald_error::implementation::literal(".got.plt not found for insert"));
         }
         let statement_rank = insert::anchor_order(
@@ -447,8 +389,7 @@ pub fn insert_order(
                 let output = &outsecs[*id];
                 output.name.as_ref() == anchor
                     && (!insert::duplicate_unwind(anchor)
-                        || insert::default_order(&output.name, output.flags, output.sh_type)
-                            == statement_rank)
+                        || insert::default_order(&output.name, output.flags, output.sh_type) == statement_rank)
             }) {
             let rank = statement_rank;
             order
@@ -484,40 +425,24 @@ pub fn insert_order(
         };
         // A default-script anchor may also be owned by this group. Replace its
         // position with the whole group in script order, for BEFORE and AFTER.
-        let own_anchor = outsecs[order[at].index()]
-            .script_index()
-            .filter(|index| commands.contains(index))
-            .map(|_| {
-                order[..at]
-                    .iter()
-                    .filter(|section| {
-                        !outsecs[**section]
-                            .script_index()
-                            .is_some_and(|index| commands.contains(&index))
-                    })
-                    .count()
-            });
+        let own_anchor = outsecs[order[at].index()].script_index().filter(|index| commands.contains(index)).map(|_| {
+            order[..at]
+                .iter()
+                .filter(|section| !outsecs[**section].script_index().is_some_and(|index| commands.contains(&index)))
+                .count()
+        });
         if own_anchor.is_some() {
             insert::validate(sc, arch, anchor, commands.clone())?;
         }
         let mut moved: Vec<OutputSectionId> = Vec::new();
-        for command in commands.filter(|&index| matches!(sc.commands()[index], Command::Output(_)))
-        {
-            if let Some(p) = order
-                .iter()
-                .position(|section| outsecs[*section].script_index() == Some(command))
-            {
+        for command in commands.filter(|&index| matches!(sc.commands()[index], Command::Output(_))) {
+            if let Some(p) = order.iter().position(|section| outsecs[*section].script_index() == Some(command)) {
                 moved.push(order.remove(p));
             }
         }
         // The anchor may have shifted while the script's own sections came out.
-        let at = own_anchor.unwrap_or_else(|| {
-            order
-                .iter()
-                .rposition(is_anchor)
-                .map(|p| if after { p + 1 } else { p })
-                .unwrap_or(at)
-        });
+        let at = own_anchor
+            .unwrap_or_else(|| order.iter().rposition(is_anchor).map(|p| if after { p + 1 } else { p }).unwrap_or(at));
         order.splice(at..at, moved);
     }
     Ok(())
@@ -564,10 +489,8 @@ pub fn owns_addresses(script: &Sections, outputs: &[OutputSection]) -> bool {
     if !script.default_precedes {
         return false;
     }
-    let cursor = script
-        .commands()
-        .iter()
-        .any(|command| matches!(command, Command::Assign(assignment) if assignment.is_dot()));
+    let cursor =
+        script.commands().iter().any(|command| matches!(command, Command::Assign(assignment) if assignment.is_dot()));
     let address = |command: usize| {
         script.command_owns_address(command)
             || matches!(&script.commands()[command], Command::Output(output)
@@ -575,15 +498,8 @@ pub fn owns_addresses(script: &Sections, outputs: &[OutputSection]) -> bool {
     };
     (cursor
         || script.has_output_addresses()
-        || script
-            .commands()
-            .iter()
-            .enumerate()
-            .any(|(command, _)| address(command)))
+        || script.commands().iter().enumerate().any(|(command, _)| address(command)))
         && outputs.iter().any(|output| {
-            output.flags & SHF_ALLOC != 0
-                && output
-                    .script_index()
-                    .is_some_and(|command| cursor || address(command))
+            output.flags & SHF_ALLOC != 0 && output.script_index().is_some_and(|command| cursor || address(command))
         })
 }

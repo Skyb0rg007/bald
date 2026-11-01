@@ -42,15 +42,9 @@ fn area_sections(image: &Image<'_>) -> [u32; 3] {
 /// The section index for a symbol at `address`.
 pub fn section_of<'a>(image: &'a Image<'_>, state: &'a State) -> impl Fn(u64) -> u32 + 'a {
     let areas = area_sections(image);
-    let original = image
-        .elf
-        .find(b".bald.eh_frame.orig")
-        .map(|i| (i as u32, image.elf.sections[i]))
-        .or_else(|| {
-            image
-                .elf
-                .find(b".eh_frame")
-                .map(|i| (image.elf.sections.len() as u32 + 3, image.elf.sections[i]))
+    let original =
+        image.elf.find(b".bald.eh_frame.orig").map(|i| (i as u32, image.elf.sections[i])).or_else(|| {
+            image.elf.find(b".eh_frame").map(|i| (image.elf.sections.len() as u32 + 3, image.elf.sections[i]))
         });
     move |address| {
         if let Some((index, section)) = original
@@ -67,8 +61,7 @@ pub fn section_of<'a>(image: &'a Image<'_>, state: &'a State) -> impl Fn(u64) ->
         (image.elf.sections.iter().enumerate())
             .find(|(_, s)| {
                 s.flags & SHF_ALLOC != 0
-                    && !(s.kind == bald_elf_types::SHT_NOBITS
-                        && s.flags & bald_elf_types::SHF_TLS != 0)
+                    && !(s.kind == bald_elf_types::SHT_NOBITS && s.flags & bald_elf_types::SHF_TLS != 0)
                     && s.addr <= address
                     && address < s.addr + s.size
             })
@@ -76,8 +69,7 @@ pub fn section_of<'a>(image: &'a Image<'_>, state: &'a State) -> impl Fn(u64) ->
                 image.elf.sections.iter().enumerate().rev().find(|(_, s)| {
                     s.flags & SHF_ALLOC != 0
                         && s.size != 0
-                        && !(s.kind == bald_elf_types::SHT_NOBITS
-                            && s.flags & bald_elf_types::SHF_TLS != 0)
+                        && !(s.kind == bald_elf_types::SHT_NOBITS && s.flags & bald_elf_types::SHF_TLS != 0)
                         && address == s.addr.saturating_add(s.size)
                 })
             })
@@ -155,10 +147,7 @@ pub fn rewrite(
         if let Some(index) = image.elf.find(b".eh_frame") {
             let name = names.len() as u32;
             names.extend_from_slice(b".bald.eh_frame.orig\0");
-            sections.push(Section {
-                name,
-                ..image.elf.sections[index]
-            });
+            sections.push(Section { name, ..image.elf.sections[index] });
         }
         let size = names.len() as u64;
         sections[shstrndx].offset = place(state, b".shstrtab", names, writes);
@@ -179,21 +168,13 @@ pub fn rewrite(
     }
     let shoff = place(state, b"section headers", table_bytes, writes);
     writes.put(40, shoff.to_le_bytes().to_vec());
-    let shnum = u16::try_from(count)
-        .ok()
-        .filter(|&n| n < SHN_LORESERVE)
-        .unwrap_or(0);
+    let shnum = u16::try_from(count).ok().filter(|&n| n < SHN_LORESERVE).unwrap_or(0);
     writes.put(60, shnum.to_le_bytes().to_vec());
     let build_id = image.elf.find(b".note.gnu.build-id").and_then(|i| {
         let note = sections[i];
-        let descsz =
-            bald_elf_replace_elf::u32_at(image.elf.data, usize::try_from(note.offset).ok()? + 4)?;
-        let namesz =
-            bald_elf_replace_elf::u32_at(image.elf.data, usize::try_from(note.offset).ok()?)?;
-        Some((
-            note.offset + 12 + u64::from(namesz.div_ceil(4) * 4),
-            descsz as usize,
-        ))
+        let descsz = bald_elf_replace_elf::u32_at(image.elf.data, usize::try_from(note.offset).ok()? + 4)?;
+        let namesz = bald_elf_replace_elf::u32_at(image.elf.data, usize::try_from(note.offset).ok()?)?;
+        Some((note.offset + 12 + u64::from(namesz.div_ceil(4) * 4), descsz as usize))
     });
     Ok(Headers { build_id })
 }

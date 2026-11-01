@@ -1,7 +1,5 @@
 //! Linker-script replay and rebuilt EH-frame data structures.
-use bald_elf_types::{
-    SHF_ALLOC, SHF_EXCLUDE, SHF_EXECINSTR, SHF_GROUP, SHF_TLS, SHF_WRITE, SHT_NOTE, SHT_PROGBITS,
-};
+use bald_elf_types::{SHF_ALLOC, SHF_EXCLUDE, SHF_EXECINSTR, SHF_GROUP, SHF_TLS, SHF_WRITE, SHT_NOTE, SHT_PROGBITS};
 use bald_gnu_section_policy::array_type;
 use bald_input_types::InputSectionId;
 use bald_layout_merge_types::{OutputSection, OutputSectionId};
@@ -28,11 +26,7 @@ pub struct ScriptDot {
 impl ScriptDot {
     #[inline]
     pub const fn new(assignment: AssignId, section: OutputSectionId, offset: u64) -> Self {
-        Self {
-            assignment,
-            section,
-            offset,
-        }
+        Self { assignment, section, offset }
     }
 }
 const _: [(); 16] = [(); std::mem::size_of::<ScriptDot>()];
@@ -47,19 +41,8 @@ pub struct ScriptDataSite {
 }
 impl ScriptDataSite {
     #[inline]
-    pub const fn new(
-        command: DataCommandId,
-        section: OutputSectionId,
-        offset: u64,
-        size: u8,
-    ) -> Self {
-        Self {
-            command,
-            value: None,
-            section,
-            offset,
-            size,
-        }
+    pub const fn new(command: DataCommandId, section: OutputSectionId, offset: u64, size: u8) -> Self {
+        Self { command, value: None, section, offset, size }
     }
 }
 /// Capacity and consumption of one linker-script `MEMORY` region.
@@ -71,15 +54,11 @@ pub struct MemoryRegionUsage {
     pub length: u64,
     pub used: u64,
 }
-const _: [(); std::mem::size_of::<(String, u64, u64, u64)>()] =
-    [(); std::mem::size_of::<MemoryRegionUsage>()];
+const _: [(); std::mem::size_of::<(String, u64, u64, u64)>()] = [(); std::mem::size_of::<MemoryRegionUsage>()];
 #[derive(Clone, Debug)]
 pub enum ScriptItem {
     /// Position of a section-class input selector, including empty later references.
-    ClassSlot {
-        rank: bald_script_sections::InputSpecId,
-        end: bool,
-    },
+    ClassSlot { rank: bald_script_sections::InputSpecId, end: bool },
     /// An input section: `advance` is its size plus any --incremental slack.
     Input {
         section: InputSectionId,
@@ -105,15 +84,9 @@ pub enum ScriptItem {
     /// A section the linker makes (`.got`, the build-id note) that a pattern here claims, as ld's patterns claim the sections of its own internal input: its bytes go here, at whatever size it has by then.
     Synthetic { name: &'static [u8] },
     /// Cold GNU dynamic-relocation input reservation, replaced after sizing.
-    RelocationSlot {
-        spec: bald_script_sections::InputSpecId,
-    },
+    RelocationSlot { spec: bald_script_sections::InputSpecId },
     /// Dynamic records owned by a source input, hosted in this script body.
-    DynamicRelocations {
-        section: OutputSectionId,
-        size: u64,
-        align: u64,
-    },
+    DynamicRelocations { section: OutputSectionId, size: u64, align: u64 },
     /// The deduplicated contents of the SHF_MERGE inputs of one class (flags, entry size and alignment) in this section, where the first of them stood: ld merges them into that one.
     Merged { block: u32, align: u64, size: u64 },
 }
@@ -162,10 +135,7 @@ impl ScriptOrderGroup {
 }
 impl ScriptItem {
     pub fn input_like(&self) -> bool {
-        matches!(
-            self,
-            Self::Input { .. } | Self::Synthetic { .. } | Self::DynamicRelocations { .. }
-        )
+        matches!(self, Self::Input { .. } | Self::Synthetic { .. } | Self::DynamicRelocations { .. })
     }
     /// Whether this item places nothing: a section of only such items
     /// is not allocated in ld unless they moved the location counter.
@@ -233,17 +203,24 @@ pub fn interpreter_section(
 ) -> Option<OutputSectionId> {
     let id = generated.or_else(|| names.get(b".interp".as_slice()).copied())?;
     let output = &sections[id.index()];
-    (output.flags & SHF_ALLOC != 0
-        && (output.size > 0 || plans.iter().any(|p| p.out_sec == id && p.has_input_bytes())))
-    .then_some(id)
+    (output.flags & SHF_ALLOC != 0 && (output.size > 0 || plans.iter().any(|p| p.out_sec == id && p.has_input_bytes())))
+        .then_some(id)
 }
 impl ScriptSecPlan {
     /// No input flags or emitted data give this description an allocation class.
     pub fn flagless(&self) -> bool {
-        self.items.iter().all(|item| matches!(item,
-            ScriptItem::ClassSlot { .. } | ScriptItem::Align(_) | ScriptItem::SetDot { .. }
-            | ScriptItem::Advance(_) | ScriptItem::Symbol { .. } | ScriptItem::Fill { .. }
-            | ScriptItem::RelocationSlot { .. }))
+        self.items.iter().all(|item| {
+            matches!(
+                item,
+                ScriptItem::ClassSlot { .. }
+                    | ScriptItem::Align(_)
+                    | ScriptItem::SetDot { .. }
+                    | ScriptItem::Advance(_)
+                    | ScriptItem::Symbol { .. }
+                    | ScriptItem::Fill { .. }
+                    | ScriptItem::RelocationSlot { .. }
+            )
+        })
     }
 
     /// Input bytes whose provisional output size is not assigned yet.
@@ -263,10 +240,9 @@ impl ScriptSecPlan {
                 | ScriptItem::Commons { align, .. }
                 | ScriptItem::Merged { align, .. }
                 | ScriptItem::DynamicRelocations { align, .. } => *align,
-                ScriptItem::Synthetic { name } => made
-                    .iter()
-                    .find(|input| input.name == *name)
-                    .map_or(1, |input| input.align),
+                ScriptItem::Synthetic { name } => {
+                    made.iter().find(|input| input.name == *name).map_or(1, |input| input.align)
+                }
                 ScriptItem::Align(_)
                 | ScriptItem::SetDot { .. }
                 | ScriptItem::Advance(_)
@@ -348,13 +324,7 @@ pub struct OutSecs {
 }
 impl OutSecs {
     /// Retain distinct descriptions and the primary name binding for expressions.
-    pub fn get_script_sec(
-        &mut self,
-        name: &[u8],
-        flags: u64,
-        sh_type: u32,
-        command: usize,
-    ) -> OutputSectionId {
+    pub fn get_script_sec(&mut self, name: &[u8], flags: u64, sh_type: u32, command: usize) -> OutputSectionId {
         if let Some(&index) = self.by_command.get(&command) {
             return index;
         }
@@ -385,14 +355,7 @@ impl OutSecs {
     pub fn add_unique(&mut self, name: &[u8], flags: u64, sh_type: u32) -> OutputSectionId {
         self.secs.push(empty_section(
             name,
-            flags
-                & (SHF_ALLOC
-                    | SHF_WRITE
-                    | SHF_EXECINSTR
-                    | SHF_TLS
-                    | SHF_EXCLUDE
-                    | 0x1000_0000
-                    | SHF_GROUP),
+            flags & (SHF_ALLOC | SHF_WRITE | SHF_EXECINSTR | SHF_TLS | SHF_EXCLUDE | 0x1000_0000 | SHF_GROUP),
             sh_type,
         ));
         self.secs.last_mut().unwrap().inputs.set_unique();
@@ -412,24 +375,15 @@ impl OutSecs {
         self.get_sec_for(name, flags, sh_type, false)
     }
     #[inline(always)]
-    pub fn get_sec_for(
-        &mut self,
-        name: &[u8],
-        flags: u64,
-        sh_type: u32,
-        lld: bool,
-    ) -> OutputSectionId {
-        if self.append_descriptions { return self.get_default_sec(name, flags, sh_type); }
+    pub fn get_sec_for(&mut self, name: &[u8], flags: u64, sh_type: u32, lld: bool) -> OutputSectionId {
+        if self.append_descriptions {
+            return self.get_default_sec(name, flags, sh_type);
+        }
         self.get_sec_impl(name, flags, sh_type, lld, false)
     }
     #[inline(always)]
     pub fn get_default_sec(&mut self, name: &[u8], flags: u64, sh_type: u32) -> OutputSectionId {
-        if self.append_descriptions
-            && self
-                .by_name
-                .get(name)
-                .is_some_and(|&i| self.secs[i].script_index().is_some())
-        {
+        if self.append_descriptions && self.by_name.get(name).is_some_and(|&i| self.secs[i].script_index().is_some()) {
             let old = self.by_name[name];
             self.secs[old].script_name_primary = false;
             let index = self.add_unique(name, flags, array_type(name, sh_type));
@@ -439,20 +393,9 @@ impl OutSecs {
         self.get_sec_impl(name, flags, sh_type, false, true)
     }
     #[inline(always)]
-    fn get_sec_impl(
-        &mut self,
-        name: &[u8],
-        flags: u64,
-        sh_type: u32,
-        lld: bool,
-        default: bool,
-    ) -> OutputSectionId {
+    fn get_sec_impl(&mut self, name: &[u8], flags: u64, sh_type: u32, lld: bool, default: bool) -> OutputSectionId {
         // Legacy .ctors folded into .init_array inherit its array type.
-        let sh_type = if lld {
-            sh_type
-        } else {
-            array_type(name, sh_type)
-        };
+        let sh_type = if lld { sh_type } else { array_type(name, sh_type) };
         // Ordinary tables favor read-only hits; wide tables amortize entries.
         if self.by_name.len() < 256
             && let Some(&index) = self.by_name.get(name)
@@ -460,18 +403,11 @@ impl OutSecs {
                 || if lld {
                     (self.secs[index].sh_type == SHT_NOTE) == (sh_type == SHT_NOTE)
                 } else {
-                    compatible(
-                        self.secs[index].flags,
-                        self.secs[index].sh_type,
-                        flags,
-                        sh_type,
-                    ) || default && bald_layout_section_init::default_statement(name)
+                    compatible(self.secs[index].flags, self.secs[index].sh_type, flags, sh_type)
+                        || default && bald_layout_section_init::default_statement(name)
                 })
         {
-            if lld
-                && self.secs[index].script_index().is_none()
-                && self.secs[index].sh_type != sh_type
-            {
+            if lld && self.secs[index].script_index().is_none() && self.secs[index].sh_type != sh_type {
                 self.secs[index].sh_type = SHT_PROGBITS;
             }
             return index;
@@ -482,13 +418,7 @@ impl OutSecs {
                 let index = OutputSectionId::from_usize_unchecked(self.secs.len());
                 self.secs.push(empty_section(
                     name,
-                    flags
-                        & (SHF_ALLOC
-                            | SHF_WRITE
-                            | SHF_EXECINSTR
-                            | SHF_TLS
-                            | SHF_EXCLUDE
-                            | 0x1000_0000),
+                    flags & (SHF_ALLOC | SHF_WRITE | SHF_EXECINSTR | SHF_TLS | SHF_EXCLUDE | 0x1000_0000),
                     sh_type,
                 ));
                 entry.insert(index);
@@ -498,12 +428,7 @@ impl OutSecs {
         if !lld
             && self.secs[index].script_index().is_none()
             && !(default && bald_layout_section_init::default_statement(name))
-            && !compatible(
-                self.secs[index].flags,
-                self.secs[index].sh_type,
-                flags,
-                sh_type,
-            )
+            && !compatible(self.secs[index].flags, self.secs[index].sh_type, flags, sh_type)
         {
             return self.orphan_class(name, flags, sh_type);
         }
@@ -528,15 +453,15 @@ impl OutSecs {
     }
     /// A separately aligned payload inside a scripted section of its name.
     pub fn get_payload_sec(&mut self, name: &[u8], flags: u64, sh_type: u32) -> OutputSectionId {
-        if self.append_descriptions { return self.get_default_sec(name, flags, sh_type); }
-        if self
-            .by_name
-            .get(name)
-            .is_some_and(|id| self.secs[*id].script_index().is_some())
-        {
-            if let Some(index) = self.secs.iter().position(|section| {
-                section.name.as_ref() == name && section.backend_metadata.produced()
-            }) {
+        if self.append_descriptions {
+            return self.get_default_sec(name, flags, sh_type);
+        }
+        if self.by_name.get(name).is_some_and(|id| self.secs[*id].script_index().is_some()) {
+            if let Some(index) = self
+                .secs
+                .iter()
+                .position(|section| section.name.as_ref() == name && section.backend_metadata.produced())
+            {
                 return OutputSectionId::from_usize_unchecked(index);
             }
             return self.add_unique(name, flags, sh_type);
@@ -588,32 +513,19 @@ pub struct EhFrames {
 const _: () = assert!(core::mem::size_of::<EhFrames>() <= 96);
 impl EhFrames {
     pub fn rewrite_record(&self, offset: u64) -> Option<&bald_eh_frame_rewrite::Record> {
-        self.header_proof
-            .as_ref()?
-            .rewrites
-            .as_ref()?
-            .record(offset)
+        self.header_proof.as_ref()?.rewrites.as_ref()?.record(offset)
     }
     pub fn output_len(&self, frag: &Frag) -> u64 {
-        self.rewrite_record(frag.out_off)
-            .map_or(u64::from(frag.len), |r| r.bytes.len() as u64)
+        self.rewrite_record(frag.out_off).map_or(u64::from(frag.len), |r| r.bytes.len() as u64)
     }
-    pub fn relocation_offset(
-        &self,
-        section: bald_input_types::InputSectionId,
-        offset: u64,
-    ) -> Option<u64> {
-        let end = self
-            .frags
-            .partition_point(|f| (f.section, u64::from(f.in_off)) <= (section, offset));
+    pub fn relocation_offset(&self, section: bald_input_types::InputSectionId, offset: u64) -> Option<u64> {
+        let end = self.frags.partition_point(|f| (f.section, u64::from(f.in_off)) <= (section, offset));
         let f = self.frags.get(end.checked_sub(1)?)?;
         (f.section == section && offset - u64::from(f.in_off) < u64::from(f.len)).then(|| {
             let input = offset - u64::from(f.in_off);
             self.base
                 + f.out_off
-                + self
-                    .rewrite_record(f.out_off)
-                    .map_or(input, |record| record.offset(input as usize) as u64)
+                + self.rewrite_record(f.out_off).map_or(input, |record| record.offset(input as usize) as u64)
         })
     }
 }
@@ -645,10 +557,7 @@ impl ScriptBindings {
         Self(bindings)
     }
     pub fn command(&self, spec: bald_script_sections::InputSpecId) -> Option<usize> {
-        self.0
-            .get(spec.get() as usize)
-            .copied()
-            .filter(|&command| command != usize::MAX)
+        self.0.get(spec.get() as usize).copied().filter(|&command| command != usize::MAX)
     }
 }
 /// The description belonging to this actual output section.
@@ -656,12 +565,11 @@ pub fn output_description<'a>(
     script: &'a bald_script_sections::Sections,
     output: &OutputSection,
 ) -> Option<&'a bald_script_sections::OutputSection> {
-    match output
-        .script_index()
-        .and_then(|index| script.commands().get(index))
-    {
+    match output.script_index().and_then(|index| script.commands().get(index)) {
         Some(bald_script_sections::Command::Output(description)) => Some(description),
-        _ if output.script_name_primary && !script.default_precedes && script.insert().is_none() => script.output(&output.name),
+        _ if output.script_name_primary && !script.default_precedes && script.insert().is_none() => {
+            script.output(&output.name)
+        }
         _ => None,
     }
 }
@@ -670,18 +578,12 @@ pub fn region_slot(region: Option<usize>) -> usize {
 }
 /// Metadata writers can emit their rebuilt payload at a script-selected offset.
 pub fn metadata_name(name: &[u8]) -> bool {
-    name.starts_with(b".note")
-        || matches!(
-            name,
-            b".riscv.attributes" | b".ARM.attributes" | b".gnu.attributes"
-        )
+    name.starts_with(b".note") || matches!(name, b".riscv.attributes" | b".ARM.attributes" | b".gnu.attributes")
 }
 /// GNU keeps natural alignment unless SUBALIGN raises it; LLD replaces it.
 #[inline]
 pub fn header_align(natural: u64, subalign: Option<u64>, lld: bool) -> u64 {
-    subalign
-        .unwrap_or(natural)
-        .max(if lld { 1 } else { natural.max(1) })
+    subalign.unwrap_or(natural).max(if lld { 1 } else { natural.max(1) })
 }
 /// Attributes become allocated when script commands add actual storage.
 #[cold]
@@ -709,10 +611,7 @@ pub fn update_attribute_flags(
                     flags |= input.flags;
                     payload += input.size;
                     if attribute_type.is_none()
-                        && matches!(
-                            *name,
-                            b".riscv.attributes" | b".ARM.attributes" | b".gnu.attributes"
-                        )
+                        && matches!(*name, b".riscv.attributes" | b".ARM.attributes" | b".gnu.attributes")
                     {
                         attribute_type = Some(if *name == b".gnu.attributes" {
                             0x6fff_fff5
@@ -755,11 +654,8 @@ pub fn update_attribute_flags(
     output.flags = flags;
     if let Some(description) = description {
         if description.noload {
-            output.sh_type = if flags & SHF_ALLOC == 0 {
-                bald_elf_types::SHT_PROGBITS
-            } else {
-                bald_elf_types::SHT_NOBITS
-            };
+            output.sh_type =
+                if flags & SHF_ALLOC == 0 { bald_elf_types::SHT_PROGBITS } else { bald_elf_types::SHT_NOBITS };
         } else if description.nonalloc {
             output.sh_type = attribute_type;
         }
@@ -790,33 +686,20 @@ pub fn update_output_size(
         ))
         && output.flags & SHF_ALLOC == 0
         && output_description(script, output).is_some_and(|description| description.nonalloc)
-        && plan
-            .items
-            .iter()
-            .any(|item| item.input_like() && !item.assignment_only_or_absent(made))
+        && plan.items.iter().any(|item| item.input_like() && !item.assignment_only_or_absent(made))
     {
         output.sh_type = nonallocated_output_type(&output.name);
     }
-    if plan.metadata_input_available()
-        && update_attribute_flags(plan, output, made, script, synthetic_padding)
-    {
+    if plan.metadata_input_available() && update_attribute_flags(plan, output, made, script, synthetic_padding) {
         return;
     }
-    if !plan
-        .items
-        .iter()
-        .all(|item| item.assignment_only_or_absent(made))
-    {
+    if !plan.items.iter().all(|item| item.assignment_only_or_absent(made)) {
         return;
     }
     let Some(description) = output_description(script, output) else {
         return;
     };
-    if !description
-        .body
-        .iter()
-        .any(|item| matches!(item, bald_script_sections::SecCommand::Assign(a) if a.is_dot()))
-    {
+    if !description.body.iter().any(|item| matches!(item, bald_script_sections::SecCommand::Assign(a) if a.is_dot())) {
         return;
     }
     // GNU's empty backend descriptions retain their name-derived contract
@@ -824,18 +707,11 @@ pub fn update_output_size(
     if size == 0
         && !relocatable
         && !description.nonalloc
-        && matches!(
-            output.name.as_ref(),
-            b".hash" | b".data.rel.ro" | b".tbss" | b".dynbss"
-        )
+        && matches!(output.name.as_ref(), b".hash" | b".data.rel.ro" | b".tbss" | b".dynbss")
     {
         output.flags = SHF_ALLOC
             | if description.readonly { 0 } else { SHF_WRITE }
-            | if output.name.as_ref() == b".tbss" {
-                SHF_TLS
-            } else {
-                0
-            };
+            | if output.name.as_ref() == b".tbss" { SHF_TLS } else { 0 };
         output.sh_type = description.sh_type.unwrap_or(match output.name.as_ref() {
             b".hash" => bald_elf_types::SHT_HASH,
             b".tbss" | b".dynbss" => bald_elf_types::SHT_NOBITS,
@@ -847,25 +723,12 @@ pub fn update_output_size(
         return;
     }
     output.flags = bald_elf_types::SHF_WRITE
-        | if !script.lld && output.name.as_ref() == b".tbss" {
-            SHF_TLS
-        } else {
-            0
-        }
-        | if size == 0 || description.nonalloc {
-            0
-        } else {
-            bald_elf_types::SHF_ALLOC
-        };
+        | if !script.lld && output.name.as_ref() == b".tbss" { SHF_TLS } else { 0 }
+        | if size == 0 || description.nonalloc { 0 } else { bald_elf_types::SHF_ALLOC };
     if size == 0 && !description.nonalloc {
         let named = bald_gnu_section_policy::name_flags(&output.name, script.lld, false);
         if named != 0 {
-            output.flags = named
-                & if description.readonly {
-                    !SHF_WRITE
-                } else {
-                    u64::MAX
-                };
+            output.flags = named & if description.readonly { !SHF_WRITE } else { u64::MAX };
         }
     }
     output.sh_type = if (relocatable || size == 0) && output.name.starts_with(b".note") {
@@ -878,16 +741,8 @@ pub fn update_output_size(
 }
 /// Partial script-only notes keep their name-derived type, including NOLOAD.
 #[cold]
-pub fn restore_script_only_note_type(
-    plan: &ScriptSecPlan,
-    output: &mut OutputSection,
-    made: &[LinkerMade],
-) -> bool {
-    if plan
-        .items
-        .iter()
-        .all(|item| item.assignment_only_or_absent(made) || matches!(item, ScriptItem::Data { .. }))
-    {
+pub fn restore_script_only_note_type(plan: &ScriptSecPlan, output: &mut OutputSection, made: &[LinkerMade]) -> bool {
+    if plan.items.iter().all(|item| item.assignment_only_or_absent(made) || matches!(item, ScriptItem::Data { .. })) {
         output.sh_type = bald_elf_types::SHT_NOTE;
         return true;
     }
@@ -910,14 +765,7 @@ pub fn nonallocated_output_type(name: &[u8]) -> u32 {
 }
 /// Rebuilt attributes have no allocation flags of their own; scripts add storage.
 pub fn backend_flags(name: &[u8], flags: u64) -> u64 {
-    if matches!(
-        name,
-        b".riscv.attributes" | b".ARM.attributes" | b".gnu.attributes"
-    ) {
-        0
-    } else {
-        flags
-    }
+    if matches!(name, b".riscv.attributes" | b".ARM.attributes" | b".gnu.attributes") { 0 } else { flags }
 }
 
 /// GNU partial links retain named array types and clear their NOLOAD bytes.
@@ -938,9 +786,10 @@ pub fn lld_empty_header(
 ) {
     let output = &outsecs[plan.out_sec];
     if output.backend_metadata.produced()
-        || plan.items.iter().any(|item| {
-            !item.assignment_only_or_absent(made) && !matches!(item, ScriptItem::Data { .. })
-        })
+        || plan
+            .items
+            .iter()
+            .any(|item| !item.assignment_only_or_absent(made) && !matches!(item, ScriptItem::Data { .. }))
     {
         return;
     }
@@ -961,12 +810,7 @@ pub fn lld_empty_header(
     let Some(description) = output_description(script, output) else {
         return;
     };
-    output.flags = flags
-        & if description.readonly {
-            !SHF_WRITE
-        } else {
-            u64::MAX
-        };
+    output.flags = flags & if description.readonly { !SHF_WRITE } else { u64::MAX };
     if description.nonalloc {
         output.flags &= !SHF_ALLOC;
     }
@@ -984,15 +828,7 @@ pub fn update_output(
     script: &bald_script_sections::Sections,
     synthetic_padding: u64,
 ) {
-    update_output_size(
-        plan,
-        &mut outsecs[plan.out_sec],
-        size,
-        made,
-        relocatable,
-        script,
-        synthetic_padding,
-    );
+    update_output_size(plan, &mut outsecs[plan.out_sec], size, made, relocatable, script, synthetic_padding);
     if lld {
         lld_empty_header(plan, outsecs, made, script);
     }

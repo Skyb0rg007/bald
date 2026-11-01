@@ -86,11 +86,7 @@ impl Segment {
             maxprot: self.maxprot,
             initprot: self.initprot,
             flags: self.flags,
-            members: self
-                .members
-                .into_iter()
-                .map(OutputSectionId::from_usize_unchecked)
-                .collect(),
+            members: self.members.into_iter().map(OutputSectionId::from_usize_unchecked).collect(),
         }
     }
 }
@@ -120,10 +116,7 @@ fn proof(r: &LayoutRequest<'_>) -> Option<[u8; 16]> {
     k.word(r.page);
     k.word(r.mode as u64);
     k.word(u64::from(
-        r.arch == Arch::Arm64
-            && r.objects
-                .iter()
-                .any(|object| object.cpusubtype & 0x00ff_ffff == CPU_SUBTYPE_ARM64E),
+        r.arch == Arch::Arm64 && r.objects.iter().any(|object| object.cpusubtype & 0x00ff_ffff == CPU_SUBTYPE_ARM64E),
     ));
     k.word(r.dylibs.len() as u64);
     for d in r.dylibs {
@@ -174,16 +167,8 @@ impl Plan {
             saved.apply(current);
         }
         Some(ImageLayout {
-            text_out: self
-                .text
-                .into_iter()
-                .map(OutputSectionId::from_usize_unchecked)
-                .collect(),
-            data_out: self
-                .data
-                .into_iter()
-                .map(OutputSectionId::from_usize_unchecked)
-                .collect(),
+            text_out: self.text.into_iter().map(OutputSectionId::from_usize_unchecked).collect(),
+            data_out: self.data.into_iter().map(OutputSectionId::from_usize_unchecked).collect(),
             install_name: self.install,
             sizeofcmds: self.commands,
             arm64e: self.arm64e,
@@ -193,11 +178,7 @@ impl Plan {
             data_vmaddr: self.data_vm,
             data_vmsize: self.data_size,
             data_fileoff: self.data_file,
-            data_segs: self
-                .segments
-                .into_iter()
-                .map(Segment::into_segment)
-                .collect(),
+            data_segs: self.segments.into_iter().map(Segment::into_segment).collect(),
             linkedit_fileoff: self.linkedit,
         })
     }
@@ -213,29 +194,9 @@ pub fn layout(r: LayoutRequest<'_>, session: Option<&Session>) -> anyhow::Result
         return Ok(result);
     }
     // Keep the borrowed geometry available after layout mutates it.
-    let LayoutRequest {
-        output,
-        options,
-        objects,
-        dylibs,
-        out_secs,
-        arch,
-        page,
-        mode,
-    } = r;
-    let result = super::layout_regions(
-        LayoutRequest {
-            output,
-            options,
-            objects,
-            dylibs,
-            out_secs,
-            arch,
-            page,
-            mode,
-        },
-        session,
-    )?;
+    let LayoutRequest { output, options, objects, dylibs, out_secs, arch, page, mode } = r;
+    let result =
+        super::layout_regions(LayoutRequest { output, options, objects, dylibs, out_secs, arch, page, mode }, session)?;
     if let Some((session, key)) = session.zip(key)
         && let Ok(bytes) = serde_json::to_vec(&Plan::of(&result, out_secs))
     {

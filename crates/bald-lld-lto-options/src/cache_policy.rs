@@ -21,11 +21,7 @@ fn llvm_integer(text: &str) -> Option<u64> {
 /// Validate entries from LLVM's `parseCachePruningPolicy`.
 /// Callers choose whether empty entries in their option spelling are ignored.
 pub fn check<'a>(entries: impl IntoIterator<Item = &'a str>) -> std::result::Result<(), String> {
-    let integer = |text: &str| {
-        llvm_integer(text)
-            .map(|_| ())
-            .ok_or(format!("'{text}' not an integer"))
-    };
+    let integer = |text: &str| llvm_integer(text).map(|_| ()).ok_or(format!("'{text}' not an integer"));
     for pair in entries {
         let (key, value) = pair.split_once('=').unwrap_or((pair, ""));
         match key {
@@ -47,11 +43,7 @@ pub fn check<'a>(entries: impl IntoIterator<Item = &'a str>) -> std::result::Res
                     return Err(format!("'{size}' must be between 0 and 100"));
                 }
             }
-            "cache_size_bytes" => integer(
-                value
-                    .strip_suffix(['k', 'K', 'm', 'M', 'g', 'G'])
-                    .unwrap_or(value),
-            )?,
+            "cache_size_bytes" => integer(value.strip_suffix(['k', 'K', 'm', 'M', 'g', 'G']).unwrap_or(value))?,
             "cache_size_files" => integer(value)?,
             _ => return Err(format!("Unknown key: '{key}'")),
         }
@@ -65,35 +57,13 @@ mod tests {
 
     #[test]
     fn integer_values_follow_llvm_radix_and_overflow_rules() {
-        for value in [
-            "0",
-            "017",
-            "0xFF",
-            "0Xff",
-            "0b11",
-            "0B11",
-            "0o17",
-            "18446744073709551615",
-        ] {
+        for value in ["0", "017", "0xFF", "0Xff", "0b11", "0B11", "0o17", "18446744073709551615"] {
             let entry = format!("cache_size_files={value}");
             assert!(check([entry.as_str()]).is_ok(), "{entry}");
         }
-        for value in [
-            "",
-            "0x",
-            "0b",
-            "08",
-            "-1",
-            "+1",
-            "1_0",
-            "18446744073709551616",
-            "é",
-        ] {
+        for value in ["", "0x", "0b", "08", "-1", "+1", "1_0", "18446744073709551616", "é"] {
             let entry = format!("cache_size_files={value}");
-            assert_eq!(
-                check([entry.as_str()]).unwrap_err(),
-                format!("'{value}' not an integer")
-            );
+            assert_eq!(check([entry.as_str()]).unwrap_err(), format!("'{value}' not an integer"));
         }
     }
 }

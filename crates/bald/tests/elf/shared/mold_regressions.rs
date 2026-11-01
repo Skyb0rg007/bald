@@ -12,10 +12,7 @@ fn undefined_references_in_discarded_sections_are_not_errors() {
     let (_, result) = t.link(&[]);
     assert!(!result.status.success());
     let stderr = String::from_utf8_lossy(&result.stderr);
-    assert!(
-        stderr.contains("missing") && stderr.contains("hidden_missing"),
-        "{stderr}"
-    );
+    assert!(stderr.contains("missing") && stderr.contains("hidden_missing"), "{stderr}");
     // -u roots the name without requiring a definition, as in ld, lld and
     // mold; --require-defined is the form that insists.
     t.link_ok(&["--gc-sections", "-u", "missing"]);
@@ -30,7 +27,11 @@ fn default_version_definition_binds_plain_and_explicit_references() {
     }
     let mut t = TestDir::new();
     t.compile("use.s", ".text\n.globl _start\n_start: call api\nmov %eax,%ebx\ncall explicit\nadd %ebx,%eax\nmov %eax,%edi\nmov $60,%eax\nsyscall\n.symver explicit,api@V1\n", &[]);
-    let provider = t.obj("provider.s", ".text\n.globl implementation\nimplementation: mov $7,%eax; ret\n.symver implementation,api@@V1\n", &[]);
+    let provider = t.obj(
+        "provider.s",
+        ".text\n.globl implementation\nimplementation: mov $7,%eax; ret\n.symver implementation,api@@V1\n",
+        &[],
+    );
     // Force extraction independently of the version alias, as in libnuma.
     t.archive("libprovider.a", &[&provider], "rcs");
     let exe = t.link_ok(&["-u", "implementation", "--gc-sections"]);
@@ -44,10 +45,7 @@ fn default_version_definition_binds_plain_and_explicit_references() {
     assert_eq!(
         symbols
             .lines()
-            .filter(|line| line
-                .split_whitespace()
-                .last()
-                .is_some_and(|name| name == "api" || name.starts_with("api@")))
+            .filter(|line| line.split_whitespace().last().is_some_and(|name| name == "api" || name.starts_with("api@")))
             .count(),
         1,
         "{symbols}"
@@ -70,21 +68,10 @@ fn dso_handle_fallback_is_local_and_does_not_override_crt() {
         .output()
         .unwrap();
     assert!(!gnu.status.success());
-    assert!(
-        String::from_utf8_lossy(&gnu.stderr).contains("__dso_handle"),
-        "{gnu:?}"
-    );
+    assert!(String::from_utf8_lossy(&gnu.stderr).contains("__dso_handle"), "{gnu:?}");
     output_ok(
         Command::new(personality_linker(&t, true))
-            .args([
-                "-shared",
-                "-z",
-                "defs",
-                "-z",
-                "combreloc",
-                "-z",
-                "nocopyreloc",
-            ])
+            .args(["-shared", "-z", "defs", "-z", "combreloc", "-z", "nocopyreloc"])
             .args(&t.objects)
             .arg("-o")
             .arg(&output),
@@ -92,21 +79,11 @@ fn dso_handle_fallback_is_local_and_does_not_override_crt() {
     );
     let exe = output;
     let symbols = readelf_ok(&["-sW"], &exe);
-    assert!(
-        symbols
-            .lines()
-            .any(|line| line.contains("__dso_handle") && !line.contains("UND")),
-        "{symbols}"
-    );
+    assert!(symbols.lines().any(|line| line.contains("__dso_handle") && !line.contains("UND")), "{symbols}");
     t.compile("crt.c", "void *__dso_handle = (void *)123;", &["-fPIC"]);
     let exe = t.link_ok(&["-shared", "-z", "defs"]);
     let symbols = readelf_ok(&["-sW"], &exe);
-    assert!(
-        symbols
-            .lines()
-            .any(|line| line.contains("__dso_handle") && line.contains("OBJECT")),
-        "{symbols}"
-    );
+    assert!(symbols.lines().any(|line| line.contains("__dso_handle") && line.contains("OBJECT")), "{symbols}");
 }
 
 #[test]
@@ -117,26 +94,12 @@ fn nocopyreloc_rejects_copy_but_accepts_got_imports() {
     let mut t = TestDir::new();
     let data = t.obj("data.c", "int external_data = 9;", &["-fPIC"]);
     let so = t.path("libdata.so");
-    output_ok(
-        Command::new(bald_executable())
-            .args(["-shared", "-o"])
-            .arg(&so)
-            .arg(data),
-        "bald",
-    );
+    output_ok(Command::new(bald_executable()).args(["-shared", "-o"]).arg(&so).arg(data), "bald");
     for (name, instruction, copy) in [
         ("direct.s", "mov external_data(%rip),%edi", true),
-        (
-            "got.s",
-            "mov external_data@GOTPCREL(%rip),%rax; mov (%rax),%edi",
-            false,
-        ),
+        ("got.s", "mov external_data@GOTPCREL(%rip),%rax; mov (%rax),%edi", false),
     ] {
-        let object = t.obj(
-            name,
-            &format!(".text\n.globl _start\n_start: {instruction}; mov $60,%eax; syscall\n"),
-            &[],
-        );
+        let object = t.obj(name, &format!(".text\n.globl _start\n_start: {instruction}; mov $60,%eax; syscall\n"), &[]);
         let output = t.path("copy-test");
         for prohibit in [false, true] {
             let mut link = Command::new(bald_executable());
@@ -145,17 +108,9 @@ fn nocopyreloc_rejects_copy_but_accepts_got_imports() {
                 link.args(["-z", "nocopyreloc"]);
             }
             let result = link.output().unwrap();
-            assert_eq!(
-                result.status.success(),
-                !(copy && prohibit),
-                "{}",
-                String::from_utf8_lossy(&result.stderr)
-            );
+            assert_eq!(result.status.success(), !(copy && prohibit), "{}", String::from_utf8_lossy(&result.stderr));
             if result.status.success() {
-                assert_eq!(
-                    readelf_ok(&["-rW"], &output).contains("R_X86_64_COPY"),
-                    copy
-                );
+                assert_eq!(readelf_ok(&["-rW"], &output).contains("R_X86_64_COPY"), copy);
             } else {
                 assert!(String::from_utf8_lossy(&result.stderr).contains("nocopyreloc"));
             }
@@ -183,27 +138,14 @@ fn shared_start_stop_exports_are_rebased_and_bind_locally() {
     }
     let main = t.obj("load-bounds.c", "#include <dlfcn.h>\nint main(int argc, char **argv) { (void)argc; void *h = dlopen(argv[1], RTLD_NOW); if (!h) return 1; int *start = dlsym(h, \"__start_items\"), *stop = dlsym(h, \"__stop_items\"); long (*count)(void) = dlsym(h, \"count\"); return !start || !stop || !count || stop-start != 1 || *start != 7 || count() != 1; }", &[]);
     let exe = t.path("load-bounds");
-    output_ok(
-        Command::new("gcc").arg(main).args(["-ldl", "-o"]).arg(&exe),
-        "gcc",
-    );
+    output_ok(Command::new("gcc").arg(main).args(["-ldl", "-o"]).arg(&exe), "gcc");
     let result = Command::new(exe).arg(so).output().unwrap();
-    assert_eq!(
-        result.status.code(),
-        Some(0),
-        "{}",
-        String::from_utf8_lossy(&result.stderr)
-    );
+    assert_eq!(result.status.code(), Some(0), "{}", String::from_utf8_lossy(&result.stderr));
     // TensorFlow localizes its registry boundaries with this same pattern.
     // GNU ld and Mold honor it; LLD 22 exports late-synthesized boundaries.
     let version = t.path("bounds.map");
     std::fs::write(&version, "V { global: count; local: *; };").unwrap();
-    let so = t.link_ok(&[
-        "-shared",
-        "--gc-sections",
-        "--version-script",
-        version.to_str().unwrap(),
-    ]);
+    let so = t.link_ok(&["-shared", "--gc-sections", "--version-script", version.to_str().unwrap()]);
     let symbols = readelf_ok(&["--dyn-syms"], &so);
     assert!(symbols.contains("count@@V"), "{symbols}");
     assert!(!symbols.contains("__start_items"), "{symbols}");
@@ -220,13 +162,9 @@ fn many_orphan_sections_copy_sparsely_and_deterministically() {
     for file in 0..96 {
         let mut source = String::new();
         for section in 0..128 {
-            source.push_str(&format!(
-                ".section orphan_{file}_{section},\"a\"\n.long {file}\n"
-            ));
+            source.push_str(&format!(".section orphan_{file}_{section},\"a\"\n.long {file}\n"));
         }
-        source.push_str(&format!(
-            ".globl marker_{file}\nmarker_{file}: .long {file}\n"
-        ));
+        source.push_str(&format!(".globl marker_{file}\nmarker_{file}: .long {file}\n"));
         t.compile(&format!("orphan-{file}.s"), &source, &[]);
         start.push_str(&format!("add marker_{file}(%rip),%edi\n"));
     }

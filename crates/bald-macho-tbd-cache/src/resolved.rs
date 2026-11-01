@@ -26,11 +26,7 @@ impl Ticket {
         let key = bald_sha256::sha256(request);
         let mut path = super::path(cache, &key).into_os_string();
         path.push(".resolved");
-        Some(Self {
-            path: path.into(),
-            key,
-            identity,
-        })
+        Some(Self { path: path.into(), key, identity })
     }
 
     pub fn load(&self, inputs: usize) -> Option<Rows> {
@@ -88,17 +84,11 @@ fn decode(bytes: &[u8], identity: u64, key: &[u8; 32], inputs: usize) -> Option<
     let redirected_inputs = indices()?;
     if dylibs.len() != inputs.checked_add(implicit_parents.len())?
         || reader.remaining_len() != 0
-        || dylibs
-            .iter()
-            .any(|d| !d.reexported.is_empty() || !d.inlined.is_empty())
+        || dylibs.iter().any(|d| !d.reexported.is_empty() || !d.inlined.is_empty())
     {
         return None;
     }
-    Some(Rows {
-        dylibs,
-        implicit_parents,
-        redirected_inputs,
-    })
+    Some(Rows { dylibs, implicit_parents, redirected_inputs })
 }
 
 #[cfg(test)]
@@ -117,10 +107,7 @@ mod tests {
                     thread_local_exports: vec![b"_tls".to_vec()],
                     ..MachoDylib::default()
                 },
-                MachoDylib {
-                    install_name: "/inner".into(),
-                    ..MachoDylib::default()
-                },
+                MachoDylib { install_name: "/inner".into(), ..MachoDylib::default() },
             ],
             implicit_parents: vec![0],
             redirected_inputs: vec![0],
@@ -129,10 +116,7 @@ mod tests {
         let parsed = decode(&bytes, 17, &[3; 32], 1).unwrap();
         assert_eq!(encode(&parsed, 17, &[3; 32]), bytes);
         assert_eq!(parsed.dylibs[0].weak_exports, rows.dylibs[0].weak_exports);
-        assert_eq!(
-            parsed.dylibs[0].thread_local_exports,
-            rows.dylibs[0].thread_local_exports
-        );
+        assert_eq!(parsed.dylibs[0].thread_local_exports, rows.dylibs[0].thread_local_exports);
         for end in 0..bytes.len() {
             assert!(decode(&bytes[..end], 17, &[3; 32], 1).is_none());
         }
@@ -141,12 +125,7 @@ mod tests {
             bad[index] ^= 1;
             assert!(decode(&bad, 17, &[3; 32], 1).is_none());
         }
-        for (identity, key, inputs) in [
-            (0, [3; 32], 1),
-            (18, [3; 32], 1),
-            (17, [4; 32], 1),
-            (17, [3; 32], 2),
-        ] {
+        for (identity, key, inputs) in [(0, [3; 32], 1), (18, [3; 32], 1), (17, [4; 32], 1), (17, [3; 32], 2)] {
             assert!(decode(&bytes, identity, &key, inputs).is_none());
         }
         let mut bad = rows;

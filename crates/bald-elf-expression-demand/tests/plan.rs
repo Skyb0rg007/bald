@@ -18,20 +18,9 @@ fn phdr_and_guarded_roots_follow_frontend_phase_without_unused_provides() {
         };
         args.elf.linking.ld_lld = lld;
         let text = "PHDRS { text PT_LOAD AT(physical) FLAGS(permission); } PROVIDE(unused = dormant); guarded = DEFINED(optional) ? optional : 0; SECTIONS { .text : { LONG(ordinary) } :text }";
-        args.elf.script.script_sections = Some(Arc::new(
-            bald_script_parse::parse_linking_for(text, None, false, lld)
-                .unwrap()
-                .sections
-                .unwrap(),
-        ));
-        let plan = bald_elf_expression_demand::plan(
-            &LinkArgs {
-                common: &args.common,
-                elf: &args.elf,
-            },
-            &[0],
-            1,
-        );
+        args.elf.script.script_sections =
+            Some(Arc::new(bald_script_parse::parse_linking_for(text, None, false, lld).unwrap().sections.unwrap()));
+        let plan = bald_elf_expression_demand::plan(&LinkArgs { common: &args.common, elf: &args.elf }, &[0], 1);
         let reads: Vec<_> = plan.reads.iter().map(|read| read.name.as_bytes()).collect();
         assert!(reads.contains(&b"ordinary".as_slice()));
         assert!(!reads.contains(&b"permission".as_slice()));

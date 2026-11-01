@@ -29,9 +29,6 @@ pub fn parse(parser: &mut Parser<'_>) -> Result<()> {
         };
         inputs.push(spec);
     }
-    parser
-        .st
-        .classes
-        .insert(name, bald_script_class_state::Class::new(inputs));
+    parser.st.classes.insert(name, bald_script_class_state::Class::new(inputs));
     Ok(())
 }

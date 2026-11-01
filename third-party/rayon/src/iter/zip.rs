@@ -60,10 +60,7 @@ where
     where
         CB: ProducerCallback<Self::Item>,
     {
-        return self.a.with_producer(CallbackA {
-            callback,
-            b: self.b,
-        });
+        return self.a.with_producer(CallbackA { callback, b: self.b });
 
         struct CallbackA<CB, B> {
             callback: CB,
@@ -81,10 +78,7 @@ where
             where
                 A: Producer<Item = ITEM>,
             {
-                self.b.with_producer(CallbackB {
-                    a_producer,
-                    callback: self.callback,
-                })
+                self.b.with_producer(CallbackB { a_producer, callback: self.callback })
             }
         }
 
@@ -104,10 +98,7 @@ where
             where
                 B: Producer<Item = ITEM>,
             {
-                self.callback.callback(ZipProducer {
-                    a: self.a_producer,
-                    b: b_producer,
-                })
+                self.callback.callback(ZipProducer { a: self.a_producer, b: b_producer })
             }
         }
     }
@@ -139,15 +130,6 @@ impl<A: Producer, B: Producer> Producer for ZipProducer<A, B> {
     fn split_at(self, index: usize) -> (Self, Self) {
         let (a_left, a_right) = self.a.split_at(index);
         let (b_left, b_right) = self.b.split_at(index);
-        (
-            ZipProducer {
-                a: a_left,
-                b: b_left,
-            },
-            ZipProducer {
-                a: a_right,
-                b: b_right,
-            },
-        )
+        (ZipProducer { a: a_left, b: b_left }, ZipProducer { a: a_right, b: b_right })
     }
 }

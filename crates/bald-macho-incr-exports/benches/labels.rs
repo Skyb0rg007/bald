@@ -54,11 +54,7 @@ fn main() {
         _ => panic!("unknown query"),
     };
     assert_eq!(flags(&trie, &name).unwrap(), expected);
-    let run = || {
-        flags(black_box(&trie), black_box(&name))
-            .unwrap()
-            .unwrap_or(16)
-    };
+    let run = || flags(black_box(&trie), black_box(&name)).unwrap().unwrap_or(16);
     for _ in 0..3 {
         black_box(run());
     }

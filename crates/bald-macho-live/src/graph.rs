@@ -23,8 +23,7 @@ impl Definitions {
         for _ in 0..aliases.len() {
             let mut changed = false;
             for (real, alias) in aliases {
-                if let (Some(real), Some(alias)) =
-                    (names.find(real.as_bytes()), names.find(alias.as_bytes()))
+                if let (Some(real), Some(alias)) = (names.find(real.as_bytes()), names.find(alias.as_bytes()))
                     && let Some(target) = self.targets[real.index()]
                     && self.targets[alias.index()] != Some(target)
                 {
@@ -77,9 +76,7 @@ impl Taken<'_> {
         use std::sync::atomic::Ordering::Relaxed;
         // As with atoms, a name already taken is only read.
         let first = self.taken.is_none_or(|taken| {
-            taken
-                .get(name)
-                .is_some_and(|taken| !taken.load(Relaxed) && !taken.swap(true, Relaxed))
+            taken.get(name).is_some_and(|taken| !taken.load(Relaxed) && !taken.swap(true, Relaxed))
         });
         if first && let Some(atoms) = self.definitions.get(name) {
             dependencies.extend_from_slice(atoms);
@@ -89,16 +86,10 @@ impl Taken<'_> {
 
 type Edges = RaggedTable<Vec<AtomId>>;
 
-pub fn definitions(
-    objects: &[MachoObject],
-    object_names: &ObjectNames,
-    names: &NameTable,
-) -> Definitions {
+pub fn definitions(objects: &[MachoObject], object_names: &ObjectNames, names: &NameTable) -> Definitions {
     // Name IDs are already contiguous within the link; indexing them directly
     // avoids hashing for every definition and every reached named relocation.
-    let mut definitions = Definitions {
-        targets: vec![None; names.len()],
-    };
+    let mut definitions = Definitions { targets: vec![None; names.len()] };
     for (object_index, object) in objects.iter().enumerate() {
         for (symbol_index, symbol) in object.symbols.iter().enumerate() {
             if symbol.is_stab() || !symbol.is_ext() || !symbol.is_defined_sect() {
@@ -134,10 +125,7 @@ pub fn add_objc_dispatcher(
     {
         for (oi, object) in objects.iter().enumerate() {
             for (si, symbol) in object.symbols.iter().enumerate() {
-                if symbol.is_undef()
-                    && !symbol.is_stab()
-                    && object.sym_name(symbol).starts_with(b"_objc_msgSend$")
-                {
+                if symbol.is_undef() && !symbol.is_stab() && object.sym_name(symbol).starts_with(b"_objc_msgSend$") {
                     let name = object_names.get(InputSymbolId::from_indices_unchecked(oi, si));
                     definitions.targets[name.index()].get_or_insert(target);
                 }
@@ -147,15 +135,9 @@ pub fn add_objc_dispatcher(
 }
 
 pub fn unwind_edges(objects: &[MachoObject]) -> crate::UnwindEdges {
-    let mut edges: Edges = RaggedTable::from_fn(
-        objects.iter().map(|object| object.sections.len()),
-        |_, _| Vec::new(),
-    );
+    let mut edges: Edges = RaggedTable::from_fn(objects.iter().map(|object| object.sections.len()), |_, _| Vec::new());
     let named = unwind::add_edges(objects, &mut edges);
-    crate::UnwindEdges {
-        local: edges,
-        named,
-    }
+    crate::UnwindEdges { local: edges, named }
 }
 
 /// Called once per reached atom. Named definition lists are consumed only
@@ -174,22 +156,10 @@ pub fn add_dependencies(
         // The table remains available for emission, but only live FDEs
         // reach its personality and LSDA references (see unwind edges).
         "__eh_frame" => {}
-        "__compact_unwind" => add_compact_unwind_dependencies(
-            object,
-            source.object(),
-            definitions,
-            object_names,
-            section,
-            dependencies,
-        ),
-        _ => add_section_dependencies(
-            object,
-            source.object(),
-            definitions,
-            object_names,
-            section,
-            dependencies,
-        ),
+        "__compact_unwind" => {
+            add_compact_unwind_dependencies(object, source.object(), definitions, object_names, section, dependencies)
+        }
+        _ => add_section_dependencies(object, source.object(), definitions, object_names, section, dependencies),
     }
 }
 
@@ -206,19 +176,9 @@ fn add_compact_unwind_dependencies(
         // it from the table would retain dead functions' LSDAs/personalities.
         if !(reloc.r_address as u64).is_multiple_of(32)
             && reloc.is_extern()
-            && object
-                .symbols
-                .get(reloc.symbolnum() as usize)
-                .is_some_and(|s| s.is_ext())
+            && object.symbols.get(reloc.symbolnum() as usize).is_some_and(|s| s.is_ext())
         {
-            add_named_target(
-                object,
-                object_id,
-                definitions,
-                object_names,
-                reloc,
-                dependencies,
-            );
+            add_named_target(object, object_id, definitions, object_names, reloc, dependencies);
         }
     }
 }
@@ -255,15 +215,10 @@ fn add_section_dependencies(
                 && section.index() < object.sections.len()
             {
                 dependencies.push(AtomId::new(object_index, section));
-                if (offset != 0
-                    || bald_macho_reloc_target::liveness::has_implicit_addend(
-                        arm64,
-                        reloc.r_type(),
-                    ))
+                if (offset != 0 || bald_macho_reloc_target::liveness::has_implicit_addend(arm64, reloc.r_type()))
                     && !symbol.is_ext()
-                    && let Some(target) = bald_macho_reloc_target::liveness::additional_target(
-                        object, source, index, offset,
-                    )
+                    && let Some(target) =
+                        bald_macho_reloc_target::liveness::additional_target(object, source, index, offset)
                 {
                     dependencies.push(AtomId::new(object_index, target));
                 }
@@ -314,9 +269,7 @@ mod tests {
 
     #[test]
     fn a_name_keeps_the_definition_resolution_chooses_and_is_taken_once() {
-        let mut definitions = Definitions {
-            targets: vec![None; 3],
-        };
+        let mut definitions = Definitions { targets: vec![None; 3] };
         let a = AtomId::from_indices_unchecked(0, 1);
         let b = AtomId::from_indices_unchecked(1, 0);
         let c = AtomId::from_indices_unchecked(2, 0);
@@ -333,22 +286,13 @@ mod tests {
         assert_eq!(definitions.get(0), Some([].as_slice()));
         assert_eq!(definitions.get(3), None);
 
-        let taken: Vec<_> = (0..3)
-            .map(|_| std::sync::atomic::AtomicBool::new(false))
-            .collect();
-        let taker = Taken {
-            definitions: &definitions,
-            taken: Some(&taken),
-        };
+        let taken: Vec<_> = (0..3).map(|_| std::sync::atomic::AtomicBool::new(false)).collect();
+        let taker = Taken { definitions: &definitions, taken: Some(&taken) };
         let mut dependencies = vec![b];
         for name in [0, 1, 1, 2, 2, 3] {
             taker.take_into(name, &mut dependencies);
         }
         assert_eq!(dependencies, [b, a, c]);
-        assert!(
-            taken
-                .iter()
-                .all(|taken| taken.load(std::sync::atomic::Ordering::Relaxed))
-        );
+        assert!(taken.iter().all(|taken| taken.load(std::sync::atomic::Ordering::Relaxed)));
     }
 }

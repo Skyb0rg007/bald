@@ -10,17 +10,11 @@ pub fn patch(
     changes: &ForeignChanges,
     state: &StateView<'_>,
 ) -> Option<Result<(), String>> {
-    if !changes
-        .files
-        .iter()
-        .any(|input| input.data.len() >= 1 << 20)
-    {
+    if !changes.files.iter().any(|input| input.data.len() >= 1 << 20) {
         return None;
     }
     let cache = request.cache.cache_path()?;
-    let plan =
-        bald_macho_patch_proof::prove(request.context, cache, request.output, changes, true, None)
-            .ok()?;
+    let plan = bald_macho_patch_proof::prove(request.context, cache, request.output, changes, true, None).ok()?;
     // Names and atom coordinates in the state stay identical only when the
     // ordinary proof preserved the complete input and output structure.
     if plan.renamed || plan.snapshot.uuid != state.uuid {
@@ -37,9 +31,7 @@ pub fn patch(
                 context.mac_cleanup_executor(),
                 || bald_output_retain::retain(&output, &cache),
                 || {
-                    if bald_atomic_write::replace_with(&state_path, |file| file.write_all(&next))
-                        .is_err()
-                    {
+                    if bald_atomic_write::replace_with(&state_path, |file| file.write_all(&next)).is_err() {
                         let _ = std::fs::remove_file(&state_path);
                     }
                 },

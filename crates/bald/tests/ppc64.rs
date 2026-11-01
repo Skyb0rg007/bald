@@ -17,8 +17,7 @@ use bald_test_support_base::elf_core::TestDir;
 use bald_test_support_base::elf_libc::bald_as_ld;
 use bald_test_support_base::elf_tools::readelf;
 use bald_test_support_dynamic::elf_cross_dynamic::{
-    cross_cxx_exceptions, cross_dso_polymorphism, interpose_intra_dso_call,
-    nopie_dynamic_lazy_binding,
+    cross_cxx_exceptions, cross_dso_polymorphism, interpose_intra_dso_call, nopie_dynamic_lazy_binding,
 };
 use bald_test_support_dynamic::preemption::{Reference, Target, check_preemptible_references};
 
@@ -53,14 +52,7 @@ fn setup() -> Option<Ppc> {
         .args(["-cpu", "help"])
         .output()
         .is_ok_and(|output| String::from_utf8_lossy(&output.stdout).contains("power10"));
-    Some(Ppc {
-        t,
-        bdir,
-        qemu,
-        sysroot,
-        power10,
-        env: Vec::new(),
-    })
+    Some(Ppc { t, bdir, qemu, sysroot, power10, env: Vec::new() })
 }
 
 impl Ppc {
@@ -73,18 +65,8 @@ impl Ppc {
     /// Compile `-O2` C or assembly to the object beside its source.
     fn object(&self, src: &Path, flags: &[&str]) -> PathBuf {
         let obj = src.with_extension("o");
-        let output = Command::new(GCC)
-            .args(["-O2", "-c", "-o"])
-            .arg(&obj)
-            .arg(src)
-            .args(flags)
-            .output()
-            .unwrap();
-        assert!(
-            output.status.success(),
-            "{}",
-            String::from_utf8_lossy(&output.stderr)
-        );
+        let output = Command::new(GCC).args(["-O2", "-c", "-o"]).arg(&obj).arg(src).args(flags).output().unwrap();
+        assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
         obj
     }
     /// Run bald itself.
@@ -107,14 +89,7 @@ impl Ppc {
         self.build_with(None, out, driver, args, inputs)
     }
 
-    fn build_with(
-        &self,
-        bdir: Option<&Path>,
-        out: &str,
-        driver: &str,
-        args: &[&str],
-        inputs: &[&Path],
-    ) -> PathBuf {
+    fn build_with(&self, bdir: Option<&Path>, out: &str, driver: &str, args: &[&str], inputs: &[&Path]) -> PathBuf {
         let exe = self.t.path(out);
         let mut command = Command::new(driver);
         if let Some(bdir) = bdir {
@@ -142,28 +117,17 @@ impl Ppc {
         if self.power10 {
             command.args(["-cpu", "power10"]);
         }
-        let output = command
-            .arg("-L")
-            .arg(&self.sysroot)
-            .env("LD_LIBRARY_PATH", self.t.dir.path())
-            .arg(exe)
-            .output()
-            .unwrap();
+        let output =
+            command.arg("-L").arg(&self.sysroot).env("LD_LIBRARY_PATH", self.t.dir.path()).arg(exe).output().unwrap();
         (
             output.status.code(),
-            String::from_utf8_lossy(&output.stdout).into_owned()
-                + &String::from_utf8_lossy(&output.stderr),
+            String::from_utf8_lossy(&output.stdout).into_owned() + &String::from_utf8_lossy(&output.stderr),
         )
     }
 
     fn expect(&self, exe: &Path, want: &str) {
         let (code, out) = self.run(exe);
-        assert_eq!(
-            (code, out.trim()),
-            (Some(0), want),
-            "{} under qemu",
-            exe.display()
-        );
+        assert_eq!((code, out.trim()), (Some(0), want), "{} under qemu", exe.display());
     }
 }
 
@@ -188,10 +152,7 @@ fn sections(path: &Path) -> Vec<(String, u64, u64)> {
 }
 
 fn section(path: &Path, name: &str) -> Option<(u64, u64)> {
-    sections(path)
-        .into_iter()
-        .find(|(n, _, _)| n == name)
-        .map(|(_, addr, size)| (addr, size))
+    sections(path).into_iter().find(|(n, _, _)| n == name).map(|(_, addr, size)| (addr, size))
 }
 
 /// The `readelf -S` flag letters of section `name`.
@@ -218,10 +179,7 @@ fn dynamic_relocations(path: &Path) -> Vec<(String, String)> {
         .filter_map(|line| {
             let fields: Vec<&str> = line.split_whitespace().collect();
             let kind = fields.get(2).filter(|k| k.starts_with("R_PPC64_"))?;
-            let symbol = fields
-                .get(4)
-                .filter(|s| !s.starts_with('+'))
-                .map_or("", |s| s.split('@').next().unwrap_or(s));
+            let symbol = fields.get(4).filter(|s| !s.starts_with('+')).map_or("", |s| s.split('@').next().unwrap_or(s));
             Some((kind.to_string(), symbol.to_string()))
         })
         .collect()
@@ -235,9 +193,7 @@ fn read_u64(path: &Path, addr: u64) -> u64 {
 fn symbol(path: &Path, name: &str) -> Option<u64> {
     tool(readelf(), &["-sW"], path).lines().find_map(|line| {
         let fields: Vec<&str> = line.split_whitespace().collect();
-        (fields.last() == Some(&name))
-            .then(|| u64::from_str_radix(fields.get(1)?, 16).ok())
-            .flatten()
+        (fields.last() == Some(&name)).then(|| u64::from_str_radix(fields.get(1)?, 16).ok()).flatten()
     })
 }
 
@@ -270,10 +226,7 @@ fn static_glibc_program_runs_and_keeps_the_toc_conventions() {
     let exe = p.build("hello_static", GCC, &["-O2", "-static"], &[&src]);
     p.expect(&exe, HELLO_OUT);
 
-    assert!(
-        tool(readelf(), &["-h"], &exe).contains("abiv2"),
-        "e_flags must say ELFv2"
-    );
+    assert!(tool(readelf(), &["-h"], &exe).contains("abiv2"), "e_flags must say ELFv2");
     let (got, _) = section(&exe, ".got").expect(".got");
     let toc = symbol(&exe, ".TOC.").expect(".TOC. in the symbol table");
     assert_eq!(toc, got + 0x8000, ".TOC. is .got + 0x8000");
@@ -283,9 +236,7 @@ fn static_glibc_program_runs_and_keeps_the_toc_conventions() {
     assert_eq!(names.get(at + 1).map(String::as_str), Some(".toc"));
     // `main` keeps its local-entry offset for debuggers and later links.
     assert!(
-        tool(readelf(), &["-sW"], &exe)
-            .lines()
-            .any(|line| line.ends_with(" main") && line.contains("localentry")),
+        tool(readelf(), &["-sW"], &exe).lines().any(|line| line.ends_with(" main") && line.contains("localentry")),
         "main's st_other local entry was dropped"
     );
 }
@@ -310,29 +261,17 @@ fn dynamic_executables_run_eagerly_and_lazily_bound() {
         let (plt, _) = section(&exe, ".glink").expect(".glink");
         let flags = section_flags(&exe, ".plt").expect(".plt");
         assert_eq!(flags, "WA", "{out}: .plt holds the slots");
-        assert_eq!(
-            dynamic_tag(&exe, "PPC64_GLINK"),
-            Some(plt + 28),
-            "{out}: DT_PPC64_GLINK"
-        );
+        assert_eq!(dynamic_tag(&exe, "PPC64_GLINK"), Some(plt + 28), "{out}: DT_PPC64_GLINK");
         assert_eq!(dynamic_tag(&exe, "PPC64_OPT"), Some(0), "{out}");
         let relocations = dynamic_relocations(&exe);
         assert!(
-            relocations
-                .iter()
-                .any(|(k, s)| k == "R_PPC64_JMP_SLOT"
-                    && matches!(s.as_str(), "printf" | "__printf_chk")),
+            relocations.iter().any(|(k, s)| k == "R_PPC64_JMP_SLOT" && matches!(s.as_str(), "printf" | "__printf_chk")),
             "{out}: {relocations:?}"
         );
         // A PLT stub is never an import's address: none is canonical.
         assert!(
-            !tool(readelf(), &["--dyn-syms", "-W"], &exe)
-                .lines()
-                .any(|line| line.contains(" UND ")
-                    && line
-                        .split_whitespace()
-                        .nth(1)
-                        .is_some_and(|v| v != "0000000000000000")),
+            !tool(readelf(), &["--dyn-syms", "-W"], &exe).lines().any(|line| line.contains(" UND ")
+                && line.split_whitespace().nth(1).is_some_and(|v| v != "0000000000000000")),
             "{out}: an import was given its PLT stub's address"
         );
     }
@@ -415,28 +354,15 @@ fn tls_models_run_in_libraries_and_are_rewritten_in_executables() {
     for (out, flags) in [
         ("tls_pie", &["-O2", "-ltls", "-lpthread"][..]),
         ("tls_pic", &["-O2", "-fPIC", "-ltls", "-lpthread"][..]),
-        (
-            "tls_nopie_lazy",
-            &["-O2", "-no-pie", "-Wl,-z,lazy", "-ltls", "-lpthread"][..],
-        ),
+        ("tls_nopie_lazy", &["-O2", "-no-pie", "-Wl,-z,lazy", "-ltls", "-lpthread"][..]),
     ] {
         let exe = p.build(out, GCC, flags, &[&main_src]);
         p.expect(&exe, TLS_OUT);
         // The imported variables are reached through initial-exec slots.
-        assert!(
-            dynamic_relocations(&exe)
-                .iter()
-                .any(|(k, s)| k == "R_PPC64_TPREL64" && s == "lib_tls"),
-            "{out}"
-        );
+        assert!(dynamic_relocations(&exe).iter().any(|(k, s)| k == "R_PPC64_TPREL64" && s == "lib_tls"), "{out}");
     }
 
-    let exe = p.build(
-        "tls_static",
-        GCC,
-        &["-O2", "-fPIC", "-static", "-lpthread"],
-        &[&main_src, &lib_src],
-    );
+    let exe = p.build("tls_static", GCC, &["-O2", "-fPIC", "-static", "-lpthread"], &[&main_src, &lib_src]);
     p.expect(&exe, TLS_OUT);
     let disassembly = tool("powerpc64le-linux-gnu-objdump", &["-d"], &exe);
     for function in ["<lib_get>:", "<lib_bump>:", "<thread>:"] {
@@ -447,14 +373,8 @@ fn tls_models_run_in_libraries_and_are_rewritten_in_executables() {
             .unwrap_or_default()
             .to_string();
         assert!(!body.is_empty(), "{function} not found");
-        assert!(
-            !body.contains("__tls_get_addr"),
-            "{function} still calls __tls_get_addr after relaxation:\n{body}"
-        );
-        assert!(
-            body.contains("r13"),
-            "{function} reaches no thread-local from r13:\n{body}"
-        );
+        assert!(!body.contains("__tls_get_addr"), "{function} still calls __tls_get_addr after relaxation:\n{body}");
+        assert!(body.contains("r13"), "{function} reaches no thread-local from r13:\n{body}");
     }
 }
 
@@ -482,20 +402,12 @@ fn tls_calls_through_an_inline_plt_are_rewritten_in_executables() {
         models.push(("p10", &["-fPIC", "-fno-plt", "-mcpu=power10"][..]));
     }
     for (model, flags) in models {
-        let src = p.write(
-            &format!("tlsplt_{model}.c"),
-            &std::fs::read_to_string(&tls).unwrap(),
-        );
+        let src = p.write(&format!("tlsplt_{model}.c"), &std::fs::read_to_string(&tls).unwrap());
         let obj = p.object(&src, flags);
         let relocations = tool("powerpc64le-linux-gnu-objdump", &["-r"], &obj);
         assert!(relocations.contains("R_PPC64_PLTCALL"), "{relocations}");
         for link in ["-static", "-pie"] {
-            let exe = p.build(
-                &format!("tlsplt_{model}{link}"),
-                GCC,
-                &[link],
-                &[&main, &obj],
-            );
+            let exe = p.build(&format!("tlsplt_{model}{link}"), GCC, &[link], &[&main, &obj]);
             p.expect(&exe, "7 3 4");
         }
     }
@@ -525,12 +437,8 @@ fn code_placed_below_the_image_loads_in_address_order() {
     let main = p.object(&main, &[]);
     let far = p.object(&far, &[]);
     for link in ["-no-pie", "-static"] {
-        let exe = p.build(
-            &format!("below{link}"),
-            GCC,
-            &[link, "-Wl,--section-start=.farcode=0x2000000"],
-            &[&main, &far],
-        );
+        let exe =
+            p.build(&format!("below{link}"), GCC, &[link, "-Wl,--section-start=.farcode=0x2000000"], &[&main, &far]);
         p.expect(&exe, "8 304");
         let headers = tool("powerpc64le-linux-gnu-readelf", &["-lW"], &exe);
         let loads: Vec<(u64, u64)> = headers
@@ -569,9 +477,7 @@ fn eh_frame_out_of_reach_is_a_range_error() {
     assert!(!out.status.success());
     assert!(
         stderr.contains("error[malformed-input]")
-            && stderr.contains(
-                "ehfar.o:(.eh_frame+0x1c): R_PPC64_REL32 against `.farcode` is out of range"
-            ),
+            && stderr.contains("ehfar.o:(.eh_frame+0x1c): R_PPC64_REL32 against `.farcode` is out of range"),
         "{stderr}"
     );
 }
@@ -624,10 +530,7 @@ int main(void) {
     );
     for (out, flags) in [
         ("savres", &["-Os", "-Wno-format-zero-length"][..]),
-        (
-            "savres_static",
-            &["-Os", "-static", "-Wno-format-zero-length"][..],
-        ),
+        ("savres_static", &["-Os", "-static", "-Wno-format-zero-length"][..]),
     ] {
         let exe = p.build(out, GCC, flags, &[&src]);
         p.expect(&exe, "savres -61238");
@@ -653,11 +556,7 @@ fn relocatable_output_links_again_with_bald_and_gnu_ld() {
     let b = p.object(&lib_src, &["-fPIC"]);
     let combined = p.t.path("combined.o");
     let output = p.bald(&["-r"], &combined, &[&a, &b]);
-    assert!(
-        output.status.success(),
-        "{}",
-        String::from_utf8_lossy(&output.stderr)
-    );
+    assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
     assert!(tool(readelf(), &["-h"], &combined).contains("abiv2"));
     let relocations = tool(readelf(), &["-rW"], &combined);
     for kind in ["R_PPC64_TLSGD", "R_PPC64_TLSLD", "R_PPC64_REL16_HA"] {
@@ -674,25 +573,12 @@ fn relocatable_output_links_again_with_bald_and_gnu_ld() {
 #[test]
 fn gc_sections_and_icf_keep_exceptions_working() {
     let Some(p) = setup() else { return };
-    let src = p.write(
-        "exc.cpp",
-        bald_test_support_dynamic::elf_cross_dynamic::EXC_CPP,
-    );
+    let src = p.write("exc.cpp", bald_test_support_dynamic::elf_cross_dynamic::EXC_CPP);
     for (out, flags) in [
-        (
-            "exc_gc",
-            &["-O2", "-ffunction-sections", "-Wl,--gc-sections"][..],
-        ),
+        ("exc_gc", &["-O2", "-ffunction-sections", "-Wl,--gc-sections"][..]),
         (
             "exc_gc_icf_static",
-            &[
-                "-O2",
-                "-static",
-                "-ffunction-sections",
-                "-fdata-sections",
-                "-Wl,--gc-sections",
-                "-Wl,--icf=all",
-            ][..],
+            &["-O2", "-static", "-ffunction-sections", "-fdata-sections", "-Wl,--gc-sections", "-Wl,--icf=all"][..],
         ),
     ] {
         let exe = p.build(out, GXX, flags, &[&src]);
@@ -738,10 +624,7 @@ fn dynamic_relocations_match_gnu_ld() {
     let Some(p) = setup() else { return };
     let lib_src = p.write("tlslib.c", TLS_LIB);
     let main_src = p.write("tlsmain.c", TLS_MAIN);
-    let exc = p.write(
-        "exc.cpp",
-        bald_test_support_dynamic::elf_cross_dynamic::EXC_CPP,
-    );
+    let exc = p.write("exc.cpp", bald_test_support_dynamic::elf_cross_dynamic::EXC_CPP);
     let symbolic = |path: &Path| -> Vec<(String, String)> {
         let mut relocations: Vec<(String, String)> = dynamic_relocations(path)
             .into_iter()
@@ -760,29 +643,16 @@ fn dynamic_relocations_match_gnu_ld() {
     let pairs = [
         (
             p.build("libtls.so", GCC, &["-O2", "-fPIC", "-shared"], &[&lib_src]),
-            p.build_gnu(
-                "libtls_ld.so",
-                GCC,
-                &["-O2", "-fPIC", "-shared"],
-                &[&lib_src],
-            ),
+            p.build_gnu("libtls_ld.so", GCC, &["-O2", "-fPIC", "-shared"], &[&lib_src]),
         ),
         (
             p.build("tls_pic", GCC, &["-O2", "-fPIC", "-ltls"], &[&main_src]),
             p.build_gnu("tls_pic_ld", GCC, &["-O2", "-fPIC", "-ltls"], &[&main_src]),
         ),
-        (
-            p.build("exc", GXX, &["-O2"], &[&exc]),
-            p.build_gnu("exc_ld", GXX, &["-O2"], &[&exc]),
-        ),
+        (p.build("exc", GXX, &["-O2"], &[&exc]), p.build_gnu("exc_ld", GXX, &["-O2"], &[&exc])),
     ];
     for (bald, gnu) in pairs {
-        assert_eq!(
-            symbolic(&bald),
-            symbolic(&gnu),
-            "{} differs from GNU ld's link",
-            bald.display()
-        );
+        assert_eq!(symbolic(&bald), symbolic(&gnu), "{} differs from GNU ld's link", bald.display());
     }
 }
 
@@ -799,11 +669,7 @@ fn elfv1_objects_are_refused() {
     std::fs::write(&obj, bytes).unwrap();
     let output = p.bald(&["-r"], &p.t.path("out.o"), &[&obj]);
     assert!(!output.status.success());
-    assert!(
-        String::from_utf8_lossy(&output.stderr).contains("ELFv1"),
-        "{}",
-        String::from_utf8_lossy(&output.stderr)
-    );
+    assert!(String::from_utf8_lossy(&output.stderr).contains("ELFv1"), "{}", String::from_utf8_lossy(&output.stderr));
 }
 
 /// Power10 code (`-mcpu=power10`) keeps no TOC pointer: its calls are
@@ -824,22 +690,12 @@ fn power10_programs_run_static_and_dynamic() {
     let main_src = p.write("tlsmain.c", TLS_MAIN);
     let ifunc = p.write("ifunc.c", IFUNC);
     let p10 = ["-O2", "-mcpu=power10"];
-    let exe = p.build(
-        "p10_static",
-        GCC,
-        &[&p10[..], &["-static"]].concat(),
-        &[&hello],
-    );
+    let exe = p.build("p10_static", GCC, &[&p10[..], &["-static"]].concat(), &[&hello]);
     p.expect(&exe, HELLO_OUT);
     let exe = p.build("p10_pie", GCC, &p10, &[&hello]);
     p.expect(&exe, HELLO_OUT);
     p.build("libtls.so", GCC, &["-O2", "-fPIC", "-shared"], &[&lib_src]);
-    let exe = p.build(
-        "p10_tls",
-        GCC,
-        &[&p10[..], &["-ltls", "-lpthread"]].concat(),
-        &[&main_src],
-    );
+    let exe = p.build("p10_tls", GCC, &[&p10[..], &["-ltls", "-lpthread"]].concat(), &[&main_src]);
     p.expect(&exe, TLS_OUT);
     let exe = p.build(
         "p10_tls_static",
@@ -848,10 +704,7 @@ fn power10_programs_run_static_and_dynamic() {
         &[&main_src, &lib_src],
     );
     p.expect(&exe, TLS_OUT);
-    for (out, flags) in [
-        ("p10_ifunc", &[][..]),
-        ("p10_ifunc_static", &["-static"][..]),
-    ] {
+    for (out, flags) in [("p10_ifunc", &[][..]), ("p10_ifunc_static", &["-static"][..])] {
         let exe = p.build(out, GCC, &[&p10[..], flags].concat(), &[&ifunc]);
         p.expect(&exe, "ifunc 41 41 41 1");
     }
@@ -868,8 +721,7 @@ fn power10_and_toc_code_interwork() {
         eprintln!("skipping: {} has no Power10 model", p.qemu);
         return;
     }
-    let compile =
-        |name: &str, source: &str, flags: &[&str]| p.object(&p.write(name, source), flags);
+    let compile = |name: &str, source: &str, flags: &[&str]| p.object(&p.write(name, source), flags);
     let p10 = compile(
         "p10part.c",
         r#"
@@ -919,9 +771,8 @@ fn power10_calls_through_the_plt_bind_to_the_global_entry() {
         eprintln!("skipping: {} has no Power10 model", p.qemu);
         return;
     }
-    let compile = |name: &str, source: &str, flags: &[&str]| {
-        p.object(&p.write(name, source), &[&["-fPIC"], flags].concat())
-    };
+    let compile =
+        |name: &str, source: &str, flags: &[&str]| p.object(&p.write(name, source), &[&["-fPIC"], flags].concat());
     let p10 = compile(
         "mt_p10.c",
         "int toc_export(int);\nint p10_entry(int x) { return toc_export(x) + 1; }\n",
@@ -961,8 +812,7 @@ fn power10_and_toc_code_interwork_across_forty_megabytes() {
         eprintln!("skipping: {} has no Power10 model", p.qemu);
         return;
     }
-    let compile =
-        |name: &str, source: &str, flags: &[&str]| p.object(&p.write(name, source), flags);
+    let compile = |name: &str, source: &str, flags: &[&str]| p.object(&p.write(name, source), flags);
     let p10 = compile(
         "p10far.c",
         r"
@@ -987,15 +837,8 @@ int main(void) {
 "#,
         &[],
     );
-    let filler = compile(
-        "filler.s",
-        "\t.section .text.filler,\"ax\",@progbits\n\t.space 40*1024*1024\n",
-        &[],
-    );
-    for (name, order) in [
-        ("toc_first", [&toc, &filler, &p10]),
-        ("p10_first", [&p10, &filler, &toc]),
-    ] {
+    let filler = compile("filler.s", "\t.section .text.filler,\"ax\",@progbits\n\t.space 40*1024*1024\n", &[]);
+    for (name, order) in [("toc_first", [&toc, &filler, &p10]), ("p10_first", [&p10, &filler, &toc])] {
         for (suffix, flags) in [("", &[][..]), ("_static", &["-static"][..])] {
             let inputs = order.map(|path| path.as_path());
             let exe = p.build(&format!("{name}{suffix}"), GCC, flags, &inputs);
@@ -1010,32 +853,18 @@ int main(void) {
 #[test]
 fn range_extension_thunks_bridge_far_calls() {
     let Some(mut p) = setup() else { return };
-    let exc = p.write(
-        "exc.cpp",
-        bald_test_support_dynamic::elf_cross_dynamic::EXC_CPP,
-    );
+    let exc = p.write("exc.cpp", bald_test_support_dynamic::elf_cross_dynamic::EXC_CPP);
     let hello = p.write("hello.c", HELLO);
     let plain = p.build("exc_near", GXX, &["-O2", "-static"], &[&exc]);
-    p.env = vec![(
-        "BALD_INTERNAL_TEST_AARCH64_BRANCH_RANGE",
-        (1 << 18).to_string(),
-    )];
+    p.env = vec![("BALD_INTERNAL_TEST_AARCH64_BRANCH_RANGE", (1 << 18).to_string())];
     let exe = p.build("exc_far", GXX, &["-O2", "-static"], &[&exc]);
     p.expect(&exe, "score=3");
     let text = |path: &Path| section(path, ".text").map(|(_, size)| size);
-    assert!(
-        text(&exe) > text(&plain),
-        "a 256 KiB branch range added no thunks to a static C++ program"
-    );
+    assert!(text(&exe) > text(&plain), "a 256 KiB branch range added no thunks to a static C++ program");
     let exe = p.build("hello_far", GCC, &["-O2"], &[&hello]);
     p.expect(&exe, HELLO_OUT);
     if p.power10 {
-        let exe = p.build(
-            "p10_far",
-            GCC,
-            &["-O2", "-mcpu=power10", "-static"],
-            &[&hello],
-        );
+        let exe = p.build("p10_far", GCC, &["-O2", "-mcpu=power10", "-static"], &[&hello]);
         p.expect(&exe, HELLO_OUT);
     }
 }
@@ -1051,19 +880,9 @@ fn static_pie_relocates_itself_and_emit_relocs_keeps_relocations() {
     let obj = p.object(&src, &["-fPIE", "-fno-stack-protector", "-nostdlib"]);
     let exe = p.t.path("spie");
     let output = p.bald(&["-static", "-pie", "--no-dynamic-linker"], &exe, &[&obj]);
-    assert!(
-        output.status.success(),
-        "{}",
-        String::from_utf8_lossy(&output.stderr)
-    );
+    assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
     assert!(tool(readelf(), &["-h"], &exe).contains("DYN (Position-Independent"));
-    assert!(
-        dynamic_relocations(&exe)
-            .iter()
-            .filter(|(kind, _)| kind == "R_PPC64_RELATIVE")
-            .count()
-            >= 2
-    );
+    assert!(dynamic_relocations(&exe).iter().filter(|(kind, _)| kind == "R_PPC64_RELATIVE").count() >= 2);
     p.expect(&exe, "static-pie ok");
 
     let hello = p.write("hello.c", HELLO);
@@ -1121,22 +940,10 @@ fn pc_relative_references_to_absolute_symbols_are_refused_in_pic_output() {
     let out = p.t.path("out");
     for (name, body, rtype) in [
         ("pcrel", "paddi 3, 0, abs1@pcrel, 1", "R_PPC64_PCREL34"),
-        (
-            "rel16",
-            "addis 3, 12, abs1-f@ha\naddi 3, 3, abs1-f@l",
-            "R_PPC64_REL16_HA",
-        ),
-        (
-            "toc",
-            "addis 3, 2, abs1@toc@ha\naddi 3, 3, abs1@toc@l",
-            "R_PPC64_TOC16_HA",
-        ),
+        ("rel16", "addis 3, 12, abs1-f@ha\naddi 3, 3, abs1-f@l", "R_PPC64_REL16_HA"),
+        ("toc", "addis 3, 2, abs1@toc@ha\naddi 3, 3, abs1@toc@l", "R_PPC64_TOC16_HA"),
         ("call", "bl abs1\nnop", "R_PPC64_REL24"),
-        (
-            "word",
-            ".reloc ., R_PPC64_REL32, abs1\n.long 0",
-            "R_PPC64_REL32",
-        ),
+        ("word", ".reloc ., R_PPC64_REL32, abs1\n.long 0", "R_PPC64_REL32"),
     ] {
         let obj = assemble(name, body);
         for kind in ["-pie", "-shared"] {
@@ -1149,28 +956,14 @@ fn pc_relative_references_to_absolute_symbols_are_refused_in_pic_output() {
             );
         }
         let fixed = p.bald(&["-e", "f"], &out, &[&obj]);
-        assert!(
-            fixed.status.success(),
-            "{}",
-            String::from_utf8_lossy(&fixed.stderr)
-        );
+        assert!(fixed.status.success(), "{}", String::from_utf8_lossy(&fixed.stderr));
     }
     let got = assemble("got", "pld 3, abs1@got@pcrel(0), 1");
-    let src = p.write(
-        "defsym.s",
-        ".abiversion 2\n.text\n.globl f\nf:\npaddi 3, 0, dabs@pcrel, 1\nblr\n",
-    );
+    let src = p.write("defsym.s", ".abiversion 2\n.text\n.globl f\nf:\npaddi 3, 0, dabs@pcrel, 1\nblr\n");
     let defsym = p.object(&src, &["-mcpu=power10"]);
-    for (args, obj) in [
-        (&["-pie"][..], &got),
-        (&["-pie", "--defsym=dabs=0x5000"], &defsym),
-    ] {
+    for (args, obj) in [(&["-pie"][..], &got), (&["-pie", "--defsym=dabs=0x5000"], &defsym)] {
         let linked = p.bald(&[&["-e", "f"][..], args].concat(), &out, &[obj]);
-        assert!(
-            linked.status.success(),
-            "{}",
-            String::from_utf8_lossy(&linked.stderr)
-        );
+        assert!(linked.status.success(), "{}", String::from_utf8_lossy(&linked.stderr));
     }
 }
 
@@ -1184,36 +977,15 @@ fn pc_relative_references_to_preemptible_symbols_are_refused_in_shared_libraries
         return;
     };
     let assemble = |src: &Path| p.object(src, &["-mcpu=power10"]);
-    let target = Target {
-        header: ".abiversion 2",
-        ret: "blr",
-        call: "bl fn\nnop",
-        assemble: &assemble,
-    };
+    let target = Target { header: ".abiversion 2", ret: "blr", call: "bl fn\nnop", assemble: &assemble };
     check_preemptible_references(
         p.t.dir.path(),
         &target,
         &[
-            Reference {
-                name: "pcrel",
-                body: "paddi 3, 0, SYM@pcrel, 1",
-                rtype: "R_PPC64_PCREL34",
-            },
-            Reference {
-                name: "rel16",
-                body: "addis 3, 12, SYM-f@ha\naddi 3, 3, SYM-f@l",
-                rtype: "R_PPC64_REL16_HA",
-            },
-            Reference {
-                name: "toc",
-                body: "addis 3, 2, SYM@toc@ha\naddi 3, 3, SYM@toc@l",
-                rtype: "R_PPC64_TOC16_HA",
-            },
-            Reference {
-                name: "word",
-                body: ".long SYM - .",
-                rtype: "R_PPC64_REL32",
-            },
+            Reference { name: "pcrel", body: "paddi 3, 0, SYM@pcrel, 1", rtype: "R_PPC64_PCREL34" },
+            Reference { name: "rel16", body: "addis 3, 12, SYM-f@ha\naddi 3, 3, SYM-f@l", rtype: "R_PPC64_REL16_HA" },
+            Reference { name: "toc", body: "addis 3, 2, SYM@toc@ha\naddi 3, 3, SYM@toc@l", rtype: "R_PPC64_TOC16_HA" },
+            Reference { name: "word", body: ".long SYM - .", rtype: "R_PPC64_REL32" },
         ],
     );
 }
@@ -1221,10 +993,8 @@ fn pc_relative_references_to_preemptible_symbols_are_refused_in_shared_libraries
 /// Link `body` as function `f` with bald, expecting it refused with a
 /// message naming `want`, or linked when `want` is empty.
 fn link_f(p: &Ppc, name: &str, body: &str, args: &[&str], want: &str) {
-    let src = p.write(
-        &format!("{name}.s"),
-        &format!(".abiversion 2\n.text\n.globl f\n.type f,@function\nf:\nblr\n{body}\n"),
-    );
+    let src =
+        p.write(&format!("{name}.s"), &format!(".abiversion 2\n.text\n.globl f\n.type f,@function\nf:\nblr\n{body}\n"));
     let obj = p.object(&src, &["-mcpu=power10"]);
     let out = p.t.path(&format!("{name}.out"));
     let output = p.bald(&[&["-e", "f"][..], args].concat(), &out, &[&obj]);
@@ -1232,10 +1002,7 @@ fn link_f(p: &Ppc, name: &str, body: &str, args: &[&str], want: &str) {
     if want.is_empty() {
         assert!(output.status.success(), "{name}: {stderr}");
     } else {
-        assert!(
-            !output.status.success() && stderr.contains(want),
-            "{name} {args:?}: want `{want}`: {stderr}"
-        );
+        assert!(!output.status.success() && stderr.contains(want), "{name} {args:?}: want `{want}`: {stderr}");
     }
 }
 
@@ -1254,12 +1021,7 @@ fn relocation_fields_that_overflow_are_refused() {
         ("hi", "lis 3, big@h", &[big], "R_PPC64_ADDR16_HI"),
         ("high", "lis 3, big@high\nlis 3, big@higha", &[big], ""),
         ("ha_top", "lis 3, big@ha", &["--defsym=big=0x7fff7fff"], ""),
-        (
-            "ha_carry",
-            "lis 3, big@ha",
-            &["--defsym=big=0x7fff8000"],
-            "R_PPC64_ADDR16_HA",
-        ),
+        ("ha_carry", "lis 3, big@ha", &["--defsym=big=0x7fff8000"], "R_PPC64_ADDR16_HA"),
         (
             "tprel",
             "addis 3, 13, t@tprel@ha\n\
@@ -1275,18 +1037,8 @@ fn relocation_fields_that_overflow_are_refused() {
             "R_PPC64_TOC16_HA",
         ),
         ("short", ".data\n.short big", &["--defsym=big=0xffff"], ""),
-        (
-            "short_neg",
-            ".data\n.short big",
-            &["--defsym=big=-0x8000"],
-            "",
-        ),
-        (
-            "short_over",
-            ".data\n.short big",
-            &["--defsym=big=0x10000"],
-            "R_PPC64_ADDR16",
-        ),
+        ("short_neg", ".data\n.short big", &["--defsym=big=-0x8000"], ""),
+        ("short_over", ".data\n.short big", &["--defsym=big=0x10000"], "R_PPC64_ADDR16"),
     ] {
         link_f(&p, name, body, args, want);
     }
@@ -1397,19 +1149,10 @@ fn thunks_reach_callees_beyond_two_gigabytes_of_the_toc() {
     for (name, entry) in [("toc", ""), ("save_r2", ".localentry far, 1")] {
         let obj = program(name, entry, "bl far\nnop", &[]);
         let (output, exe) = link(&obj, &near, name);
-        assert!(
-            output.status.success(),
-            "{}",
-            String::from_utf8_lossy(&output.stderr)
-        );
+        assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
         assert_eq!(p.run(&exe).0, Some(42), "{name}");
     }
-    let obj = program(
-        "pcrel",
-        ".localentry far, 1",
-        "bl far@notoc",
-        &["-mcpu=power10"],
-    );
+    let obj = program("pcrel", ".localentry far, 1", "bl far@notoc", &["-mcpu=power10"]);
     if p.power10 {
         let (output, exe) = link(&obj, &near, "pcrel");
         assert!(output.status.success());
@@ -1417,10 +1160,7 @@ fn thunks_reach_callees_beyond_two_gigabytes_of_the_toc() {
     }
     let (output, _) = link(&obj, &beyond, "pcrel_beyond");
     let stderr = String::from_utf8_lossy(&output.stderr);
-    assert!(
-        !output.status.success() && stderr.contains("34-bit PC-relative offset"),
-        "{stderr}"
-    );
+    assert!(!output.status.success() && stderr.contains("34-bit PC-relative offset"), "{stderr}");
 }
 
 /// A Power10 initial-exec access rewritten to local-exec: the `paddi`
@@ -1439,10 +1179,7 @@ fn power10_initial_exec_add_into_another_register_moves_the_address() {
          .text\n.globl get\n.type get,@function\nget:\n.localentry get,1\nli 4, 0\n\
          pld 9, y@got@tprel@pcrel\nadd 4, 9, y@tls@pcrel\nld 3, 0(4)\nblr\n",
     );
-    let main = p.write(
-        "main.c",
-        "long get(void);\nint main(void) { return get(); }\n",
-    );
+    let main = p.write("main.c", "long get(void);\nint main(void) { return get(); }\n");
     let exe = p.build("ie_mr", GCC, &["-O2", "-mcpu=power10"], &[&main, &get]);
     assert_eq!(p.run(&exe).0, Some(77));
 }
@@ -1474,13 +1211,7 @@ fn powerpc_options_are_accepted_or_refused_with_a_reason() {
     ] {
         link_f(&p, "opt", "bl ext\nnop", &["-shared", option], "");
     }
-    link_f(
-        &p,
-        "workaround",
-        "nop",
-        &["--ppc476-workaround"],
-        "not implemented",
-    );
+    link_f(&p, "workaround", "nop", &["--ppc476-workaround"], "not implemented");
     link_f(&p, "chain", "nop", &["--plt-static-chain"], "static chain");
 }
 
@@ -1491,9 +1222,7 @@ fn powerpc_options_are_accepted_or_refused_with_a_reason() {
 #[test]
 fn gnu_default_now_script_places_glink_and_plt() {
     let Some(p) = setup() else { return };
-    let script = Command::new(format!("{PREFIX}ld"))
-        .args(["--verbose", "-pie", "-z", "now"])
-        .output();
+    let script = Command::new(format!("{PREFIX}ld")).args(["--verbose", "-pie", "-z", "now"]).output();
     let Ok(script) = script else {
         eprintln!("skipping: no {PREFIX}ld");
         return;
@@ -1508,12 +1237,7 @@ fn gnu_default_now_script_places_glink_and_plt() {
     let lds = p.write("now.ld", &body.join("\n"));
     let src = p.write("hello.c", HELLO);
     let script_arg = format!("-Wl,-T,{}", lds.display());
-    let exe = p.build(
-        "hello_script",
-        GCC,
-        &["-O2", "-pie", "-Wl,-z,now", &script_arg],
-        &[&src],
-    );
+    let exe = p.build("hello_script", GCC, &["-O2", "-pie", "-Wl,-z,now", &script_arg], &[&src]);
     p.expect(&exe, HELLO_OUT);
     assert_eq!(section_flags(&exe, ".plt").as_deref(), Some("WA"));
     assert!(section(&exe, ".glink").is_none(), ".glink belongs in .text");
@@ -1530,9 +1254,6 @@ fn weak_hooks_in_toc_words_are_left_to_the_loader() {
     p.expect(&exe, HELLO_OUT);
     let records = dynamic_relocations(&exe);
     for hook in ["_ITM_deregisterTMCloneTable", "_ITM_registerTMCloneTable"] {
-        assert!(
-            records.contains(&("R_PPC64_ADDR64".to_string(), hook.to_string())),
-            "{hook}: {records:?}"
-        );
+        assert!(records.contains(&("R_PPC64_ADDR64".to_string(), hook.to_string())), "{hook}: {records:?}");
     }
 }

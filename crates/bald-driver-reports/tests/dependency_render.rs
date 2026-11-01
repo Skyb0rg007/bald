@@ -10,11 +10,7 @@ fn escaped(path: &Path, target: bool, final_input: bool) -> Vec<u8> {
     let path = path.as_os_str().as_bytes();
     let mut out = Vec::new();
     for (index, &c) in path.iter().enumerate() {
-        let slashes = path[..index]
-            .iter()
-            .rev()
-            .take_while(|&&b| b == b'\\')
-            .count();
+        let slashes = path[..index].iter().rev().take_while(|&&b| b == b'\\').count();
         if c == b'\t' && target {
             out.extend(std::iter::repeat_n(b'\\', slashes + 1));
             out.extend_from_slice(b"$(subst t,\t,t)");
@@ -29,10 +25,7 @@ fn escaped(path: &Path, target: bool, final_input: bool) -> Vec<u8> {
         out.push(c);
     }
     if !final_input {
-        out.extend(std::iter::repeat_n(
-            b'\\',
-            path.iter().rev().take_while(|&&b| b == b'\\').count(),
-        ));
+        out.extend(std::iter::repeat_n(b'\\', path.iter().rev().take_while(|&&b| b == b'\\').count()));
     }
     out
 }
@@ -70,9 +63,7 @@ fn check(path: &Path, output: &Path, deps: &[PathBuf], aux: &[PathBuf]) {
 fn reports_match_independent_escaping_and_stable_deduplication() {
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("report.mk");
-    let mut names: Vec<PathBuf> = (0..=127)
-        .map(|b| format!("directory/{}tail.o", char::from(b)).into())
-        .collect();
+    let mut names: Vec<PathBuf> = (0..=127).map(|b| format!("directory/{}tail.o", char::from(b)).into()).collect();
     names.extend(
         [
             "",
@@ -97,10 +88,7 @@ fn reports_match_independent_escaping_and_stable_deduplication() {
             seed = seed.wrapping_mul(6364136223846793005).wrapping_add(1);
             deps.push(names[(seed >> 32) as usize % names.len()].clone());
         }
-        let aux = [
-            names[(case + 3) % names.len()].clone(),
-            names[(case + 5) % names.len()].clone(),
-        ];
+        let aux = [names[(case + 3) % names.len()].clone(), names[(case + 5) % names.len()].clone()];
         check(&path, output, &deps, &aux);
         check(&path, output, &deps, &[]);
     }
@@ -124,11 +112,7 @@ fn invalid_utf8_paths_render_their_native_bytes_beside_lossy_decoys() {
     .collect();
     check(&path, Path::new("result"), &deps, &deps[..2]);
     let text = std::fs::read(&path).unwrap();
-    for name in [
-        b"input-\xff.o".as_slice(),
-        b"input-\xfe.o",
-        b"space\\ \xff.o",
-    ] {
+    for name in [b"input-\xff.o".as_slice(), b"input-\xfe.o", b"space\\ \xff.o"] {
         assert!(text.windows(name.len()).any(|w| w == name), "{name:?}");
     }
     let decoy = "input-\u{fffd}.o".as_bytes();

@@ -7,10 +7,7 @@ fn diagnostics_preserve_vtables_empty_packs_and_literal_fallbacks() {
         for (name, expected) in [
             ("_ZTVN4llvm4PassE", "vtable for llvm::Pass"),
             ("_ZTTN4llvm4PassE", "VTT for llvm::Pass"),
-            (
-                "_ZN4llvm15AnalysisManagerINS_6ModuleEJEE3fooEv",
-                "llvm::AnalysisManager<llvm::Module>::foo()",
-            ),
+            ("_ZN4llvm15AnalysisManagerINS_6ModuleEJEE3fooEv", "llvm::AnalysisManager<llvm::Module>::foo()"),
         ] {
             assert_eq!(symbol_name(name.as_bytes(), true, lld), expected);
             assert_eq!(symbol_name(name.as_bytes(), false, lld), name);

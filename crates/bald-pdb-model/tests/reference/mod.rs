@@ -23,10 +23,7 @@ pub fn add(
     let mut seen = FxHashSet::default();
     for (name, content) in sources {
         let virtual_name = virtual_name(name);
-        ensure!(
-            seen.insert(virtual_name.clone()),
-            "duplicate injected source: {name}"
-        );
+        ensure!(seen.insert(virtual_name.clone()), "duplicate injected source: {name}");
         let key = names[virtual_name.as_str()];
         let mut entry = vec![0; 40];
         put32(&mut entry, 0, 40);
@@ -45,10 +42,7 @@ pub fn add(
         put32(&mut entry, 20, 1);
         put32(&mut entry, 24, key);
         entries.push((u32::from(key as u16), key, entry));
-        named.push((
-            format!("/src/files/{virtual_name}"),
-            u32::try_from(streams.len())?,
-        ));
+        named.push((format!("/src/files/{virtual_name}"), u32::try_from(streams.len())?));
         streams.push(content.clone());
     }
     let mut header = vec![0; 64];
@@ -79,12 +73,7 @@ fn table(entries: &[(u32, u32, Vec<u8>)]) -> Result<Vec<u8>> {
     push32(&mut out, u32::try_from(capacity)?);
     push32(&mut out, u32::try_from(capacity.div_ceil(32))?);
     for word in buckets.chunks(32) {
-        push32(
-            &mut out,
-            word.iter()
-                .enumerate()
-                .fold(0, |bits, (i, b)| bits | (u32::from(b.is_some()) << i)),
-        );
+        push32(&mut out, word.iter().enumerate().fold(0, |bits, (i, b)| bits | (u32::from(b.is_some()) << i)));
     }
     push32(&mut out, 0); // no deleted buckets
     for index in buckets.into_iter().flatten() {
@@ -102,11 +91,7 @@ fn named_map(named: &[(String, u32)]) -> Result<Vec<u8>> {
         strings.extend_from_slice(name.as_bytes());
         strings.push(0);
         // Microsoft's named-stream table truncates to 16 bits before probing.
-        entries.push((
-            u32::from(hash_string_v1(name.as_bytes()) as u16),
-            offset,
-            stream.to_le_bytes().to_vec(),
-        ));
+        entries.push((u32::from(hash_string_v1(name.as_bytes()) as u16), offset, stream.to_le_bytes().to_vec()));
     }
     let mut out = Vec::new();
     push32(&mut out, u32::try_from(strings.len())?);

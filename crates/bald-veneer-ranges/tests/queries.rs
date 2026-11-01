@@ -34,11 +34,7 @@ fn constructor_queries_match_naive_counts_in_arbitrary_section_order() {
                 state ^= state << 13;
                 state ^= state >> 7;
                 state ^= state << 17;
-                section(
-                    state % 256,
-                    (state >> 8) % 64,
-                    if i % 7 == 0 { 0 } else { SHF_ALLOC },
-                )
+                section(state % 256, (state >> 8) % 64, if i % 7 == 0 { 0 } else { SHF_ALLOC })
             })
             .collect();
         sections.extend([
@@ -68,19 +64,12 @@ fn constructor_queries_match_naive_counts_in_arbitrary_section_order() {
                     u64::MAX,
                 ] {
                     let contains = |s: &OutputSection| {
-                        s.flags & SHF_ALLOC != 0
-                            && s.addr <= target
-                            && target < s.addr.saturating_add(s.size)
+                        s.flags & SHF_ALLOC != 0 && s.addr <= target && target < s.addr.saturating_add(s.size)
                     };
-                    let expected = (contains(source)
-                        && sections.iter().filter(|s| contains(s)).count() == 1)
+                    let expected = (contains(source) && sections.iter().filter(|s| contains(s)).count() == 1)
                         .then(|| target - source.addr);
                     assert_eq!(
-                        index.local_target_offset(
-                            OutputSectionId::from_usize_unchecked(i),
-                            source,
-                            target
-                        ),
+                        index.local_target_offset(OutputSectionId::from_usize_unchecked(i), source, target),
                         expected,
                         "count={count} source={i} target={target:#x}"
                     );

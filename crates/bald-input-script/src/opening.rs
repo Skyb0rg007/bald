@@ -53,10 +53,7 @@ pub struct Extraction {
 }
 
 pub fn record(slot: &mut Option<Box<crate::CliScriptOrder>>, script: &crate::ImplicitScript) {
-    let assigns = script
-        .assignments
-        .iter()
-        .chain(script.sections.iter().flat_map(crate::provide::assignments));
+    let assigns = script.assignments.iter().chain(script.sections.iter().flat_map(crate::provide::assignments));
     if script.assignments.is_empty() && script.sections.is_none() && script.externs.is_empty() {
         return;
     }
@@ -74,17 +71,12 @@ pub fn record(slot: &mut Option<Box<crate::CliScriptOrder>>, script: &crate::Imp
             group: script.scan_group.is_some(),
             deferred: script.sections.is_some(),
         });
-        records
-            .definitions
-            .push((assign.name.as_bytes().to_vec(), position, assign.provide));
+        records.definitions.push((assign.name.as_bytes().to_vec(), position, assign.provide));
     }
     for name in &script.externs {
         records.extern_positions.push(Position {
             index: records.externs.len(),
-            start: script
-                .scan_group
-                .as_ref()
-                .map_or(script.load_position, |g| g.start),
+            start: script.scan_group.as_ref().map_or(script.load_position, |g| g.start),
             order: 2 * script.position as u64 + 1,
             group: script.scan_group.is_some(),
             deferred: script.sections.is_some(),
@@ -99,14 +91,8 @@ pub fn gc_roots(
     order: &Option<Box<crate::CliScriptOrder>>,
     mut roots: Vec<bald_script_name::Name>,
     preserve_force: bool,
-) -> (
-    Vec<bald_script_name::Name>,
-    Option<Vec<bald_script_name::Name>>,
-) {
-    let externs = order
-        .as_ref()
-        .and_then(|o| o.opening.as_ref())
-        .map_or(&[][..], |o| o.externs.as_slice());
+) -> (Vec<bald_script_name::Name>, Option<Vec<bald_script_name::Name>>) {
+    let externs = order.as_ref().and_then(|o| o.opening.as_ref()).map_or(&[][..], |o| o.externs.as_slice());
     let force = (preserve_force || !externs.is_empty()).then(|| roots.clone());
     roots.extend(externs.iter().map(|(name, _)| name.clone()));
     (roots, force)

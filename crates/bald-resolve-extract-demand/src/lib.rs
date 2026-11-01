@@ -57,17 +57,9 @@ pub fn as_needed_libraries_demanded<'link, T: ExtractionInput<'link>>(
     demand.evaluate(libraries, Some(cache));
     if let Some(scan) = cache {
         // A library kept once stays kept: later questions see it as such.
-        scan.kept = demand
-            .known
-            .iter()
-            .filter(|&(_, &kept)| kept)
-            .map(|(&library, _)| library)
-            .collect();
+        scan.kept = demand.known.iter().filter(|&(_, &kept)| kept).map(|(&library, _)| library).collect();
     }
-    libraries
-        .iter()
-        .map(|library| demand.known.get(library).copied().unwrap_or(true))
-        .collect()
+    libraries.iter().map(|library| demand.known.get(library).copied().unwrap_or(true)).collect()
 }
 
 /// Reuse the filtered demand facts, but distinguish first-read activation
@@ -106,16 +98,9 @@ struct Interest {
 }
 
 impl Interest {
-    fn new<'link>(
-        name_hash_keys: &NameHashKeys,
-        libraries: &[&SharedObject<'link>],
-    ) -> (Self, Vec<Vec<usize>>) {
+    fn new<'link>(name_hash_keys: &NameHashKeys, libraries: &[&SharedObject<'link>]) -> (Self, Vec<Vec<usize>>) {
         let total: usize = libraries.iter().map(|dso| dso.defs.len()).sum();
-        let largest = libraries
-            .iter()
-            .map(|dso| dso.defs.len())
-            .max()
-            .unwrap_or(0);
+        let largest = libraries.iter().map(|dso| dso.defs.len()).max().unwrap_or(0);
         let parallel = preparation::selected(total, largest);
         let bits = (total * 16).next_power_of_two().max(64);
         let mut interest = Self {
@@ -128,12 +113,7 @@ impl Interest {
             interest.slots.reserve(largest);
             preparation::hashes(name_hash_keys, libraries)
                 .into_iter()
-                .map(|names| {
-                    names
-                        .into_iter()
-                        .map(|(hash, len)| interest.insert(hash, len))
-                        .collect()
-                })
+                .map(|names| names.into_iter().map(|(hash, len)| interest.insert(hash, len)).collect())
                 .collect()
         } else {
             libraries
@@ -159,9 +139,7 @@ impl Interest {
     #[inline(always)]
     fn may_contain(&self, confirm: u64) -> bool {
         let bit = confirm & self.mask;
-        self.bloom
-            .get((bit / 64) as usize)
-            .is_some_and(|word| word & (1 << (bit % 64)) != 0)
+        self.bloom.get((bit / 64) as usize).is_some_and(|word| word & (1 << (bit % 64)) != 0)
     }
 
     #[inline]
@@ -313,10 +291,7 @@ impl DemandScan {
         interest.renames = renames
             .iter()
             .map(|(from, to)| {
-                (
-                    (name_confirm(name_hash_keys, from), from.len()),
-                    (name_confirm(name_hash_keys, to), to.len()),
-                )
+                ((name_confirm(name_hash_keys, from), from.len()), (name_confirm(name_hash_keys, to), to.len()))
             })
             .collect();
         Some(Self {
@@ -343,12 +318,7 @@ impl DemandScan {
         scan_object(name_hash_keys, object, &self.interest, hits);
     }
 
-    pub fn note_summary(
-        &self,
-        syms: &[LazySym<'_>],
-        meta: &[GsymMeta],
-        hits: &mut Vec<(usize, DemandKind)>,
-    ) {
+    pub fn note_summary(&self, syms: &[LazySym<'_>], meta: &[GsymMeta], hits: &mut Vec<(usize, DemandKind)>) {
         scan_summary(syms, meta, &self.interest, hits);
     }
 
@@ -396,11 +366,7 @@ struct Demand<'a, T> {
 
 impl<'a, 'link: 'a, T: ExtractionInput<'link>> Demand<'a, T> {
     fn boundary(&self, library: usize) -> usize {
-        if self.rescan_groups {
-            group_limit(self.files, library)
-        } else {
-            library
-        }
+        if self.rescan_groups { group_limit(self.files, library) } else { library }
     }
     fn dso(&self, index: usize) -> Option<&'a SharedObject<'link>> {
         match self.files[index].extraction_view() {
@@ -438,18 +404,11 @@ impl<'a, 'link: 'a, T: ExtractionInput<'link>> Demand<'a, T> {
         let mut own = None;
         let cache = cache.unwrap_or(&mut own);
         match cache {
-            Some(scan)
-                if asked
-                    .iter()
-                    .all(|library| scan.position(*library).is_some()) =>
-            {
+            Some(scan) if asked.iter().all(|library| scan.position(*library).is_some()) => {
                 scan.update(self);
             }
             _ => {
-                let renames = cache
-                    .as_ref()
-                    .map(|scan| scan.interest.renames.clone())
-                    .unwrap_or_default();
+                let renames = cache.as_ref().map(|scan| scan.interest.renames.clone()).unwrap_or_default();
                 let scan = DemandScan::new(self, asked.clone(), &dsos, renames);
                 *cache = Some(scan);
             }
@@ -471,13 +430,7 @@ impl<'a, 'link: 'a, T: ExtractionInput<'link>> Demand<'a, T> {
                 let Some(position) = scan.position(library) else {
                     continue;
                 };
-                let demanded = self.demanded(
-                    &scan.interest,
-                    &scan.seen,
-                    library,
-                    dso,
-                    &scan.slots[position],
-                );
+                let demanded = self.demanded(&scan.interest, &scan.seen, library, dso, &scan.slots[position]);
                 if demanded {
                     self.known.insert(library, true);
                     changed = true;
@@ -491,12 +444,7 @@ impl<'a, 'link: 'a, T: ExtractionInput<'link>> Demand<'a, T> {
 
     /// Every live regular input before `limit` not scanned yet, by the
     /// names of interest it references strongly or defines.
-    fn hits(
-        &self,
-        interest: &Interest,
-        limit: usize,
-        scanned: &[bool],
-    ) -> Vec<Vec<(usize, DemandKind)>> {
+    fn hits(&self, interest: &Interest, limit: usize, scanned: &[bool]) -> Vec<Vec<(usize, DemandKind)>> {
         self.files[..limit]
             .par_iter()
             .zip(&self.live[..limit])
@@ -520,24 +468,18 @@ impl<'a, 'link: 'a, T: ExtractionInput<'link>> Demand<'a, T> {
     }
 
     /// The shared libraries before `library`.
-    fn shared_before(
-        &self,
-        library: usize,
-    ) -> impl Iterator<Item = (usize, &'a SharedObject<'link>)> {
+    fn shared_before(&self, library: usize) -> impl Iterator<Item = (usize, &'a SharedObject<'link>)> {
         let end = self.shared.partition_point(|&index| index < library);
         let files = self.files;
-        self.shared[..end]
-            .iter()
-            .filter_map(move |&index| match files[index].extraction_view() {
-                ExtractionView::Dso(dso) => Some((index, dso)),
-                ExtractionView::Object(_) | ExtractionView::Summary { .. } => None,
-            })
+        self.shared[..end].iter().filter_map(move |&index| match files[index].extraction_view() {
+            ExtractionView::Dso(dso) => Some((index, dso)),
+            ExtractionView::Object(_) | ExtractionView::Summary { .. } => None,
+        })
     }
 
     /// Whether a kept shared library before `library` defines `name`.
     fn shared_definition_before(&self, library: usize, name: &[u8]) -> bool {
-        self.shared_before(library)
-            .any(|(index, dso)| self.kept(index, dso) && dso.defs.contains_key(name))
+        self.shared_before(library).any(|(index, dso)| self.kept(index, dso) && dso.defs.contains_key(name))
     }
 
     fn demanded(
@@ -560,17 +502,10 @@ impl<'a, 'link: 'a, T: ExtractionInput<'link>> Demand<'a, T> {
             // while NOBITS/weak/TLS providers and hidden COMMONs do not.
             let common = seen.common[slot] < boundary
                 && dso.displaces_common(symbol)
-                && seen.strong_definition[slot]
-                    >= if seen.common[slot] < library {
-                        library
-                    } else {
-                        boundary
-                    }
+                && seen.strong_definition[slot] >= if seen.common[slot] < library { library } else { boundary }
                 && !self.shared_before(library).any(|(index, earlier)| {
                     self.kept(index, earlier)
-                        && earlier
-                            .definition(name)
-                            .is_some_and(|symbol| earlier.displaces_common(symbol))
+                        && earlier.definition(name).is_some_and(|symbol| earlier.displaces_common(symbol))
                 });
             reference || common
         });
@@ -578,12 +513,7 @@ impl<'a, 'link: 'a, T: ExtractionInput<'link>> Demand<'a, T> {
     }
 
     #[cold]
-    fn settled_at_group_end(
-        &mut self,
-        boundary: usize,
-        name: &[u8],
-        dso: &SharedObject<'_>,
-    ) -> bool {
+    fn settled_at_group_end(&mut self, boundary: usize, name: &[u8], dso: &SharedObject<'_>) -> bool {
         let files = self.files;
         let live = self.live;
         let definitions = self.group_definitions.entry(boundary).or_insert_with(|| {
@@ -612,10 +542,7 @@ impl<'a, 'link: 'a, T: ExtractionInput<'link>> Demand<'a, T> {
             }
             definitions
         });
-        definitions.contains(name)
-            || dso
-                .definition(name)
-                .is_none_or(|symbol| !dso.displaces_common(symbol))
+        definitions.contains(name) || dso.definition(name).is_none_or(|symbol| !dso.displaces_common(symbol))
     }
 
     /// Whether a kept shared library before `library` strongly references a
@@ -638,10 +565,7 @@ impl<'a, 'link: 'a, T: ExtractionInput<'link>> Demand<'a, T> {
             .filter(|(index, other)| {
                 *index != library
                     && !other.needed.contains(&soname)
-                    && other
-                        .refs
-                        .iter()
-                        .any(|reference| self.leaves(interest, seen, library, dso, reference))
+                    && other.refs.iter().any(|reference| self.leaves(interest, seen, library, dso, reference))
             })
             .collect();
         let unasked: Vec<usize> = referrers
@@ -672,10 +596,7 @@ impl<'a, 'link: 'a, T: ExtractionInput<'link>> Demand<'a, T> {
         reference.kind == DsoRefKind::Strong
             && dso.defs.contains_key(reference.name)
             && interest
-                .find(
-                    name_confirm(self.name_hash_keys, reference.name),
-                    reference.name.len(),
-                )
+                .find(name_confirm(self.name_hash_keys, reference.name), reference.name.len())
                 .is_none_or(|slot| seen.definition[slot] >= library)
     }
 }
@@ -697,11 +618,7 @@ fn scan_object(
             }
             DemandKind::Reference
         } else if symbol.is_common() {
-            if symbol.st_other & 3 != 0 {
-                DemandKind::StrongDefinition
-            } else {
-                DemandKind::Common
-            }
+            if symbol.st_other & 3 != 0 { DemandKind::StrongDefinition } else { DemandKind::Common }
         } else if symbol.binding() == STB_WEAK {
             DemandKind::WeakDefinition
         } else {
@@ -713,9 +630,7 @@ fn scan_object(
     if metadata.len() >= globals {
         for (offset, meta) in metadata[..globals].iter().enumerate() {
             let raw = (meta.c, meta.len as usize);
-            let (confirm, len) = if !interest.renames.is_empty()
-                && object.symbols[first_global + offset].is_undef()
-            {
+            let (confirm, len) = if !interest.renames.is_empty() && object.symbols[first_global + offset].is_undef() {
                 interest.renames.get(&raw).copied().unwrap_or(raw)
             } else {
                 raw
@@ -731,11 +646,7 @@ fn scan_object(
     for index in first_global..object.symbols.len() {
         let (name, _, confirm) = object.sym_name_hashed2_at(name_hash_keys, index);
         let (confirm, len) = if object.symbols[index].is_undef() {
-            interest
-                .renames
-                .get(&(confirm, name.len()))
-                .copied()
-                .unwrap_or((confirm, name.len()))
+            interest.renames.get(&(confirm, name.len())).copied().unwrap_or((confirm, name.len()))
         } else {
             (confirm, name.len())
         };
@@ -745,33 +656,21 @@ fn scan_object(
     }
 }
 
-fn scan_summary(
-    syms: &[LazySym<'_>],
-    meta: &[GsymMeta],
-    interest: &Interest,
-    hits: &mut Vec<(usize, DemandKind)>,
-) {
+fn scan_summary(syms: &[LazySym<'_>], meta: &[GsymMeta], interest: &Interest, hits: &mut Vec<(usize, DemandKind)>) {
     for (meta, symbol) in meta.iter().zip(syms) {
-        let (confirm, len) = if !interest.renames.is_empty()
-            && matches!(symbol, LazySym::StrongUndef(_) | LazySym::WeakUndef(_))
-        {
-            interest
-                .renames
-                .get(&(meta.c, meta.len as usize))
-                .copied()
-                .unwrap_or((meta.c, meta.len as usize))
-        } else {
-            (meta.c, meta.len as usize)
-        };
+        let (confirm, len) =
+            if !interest.renames.is_empty() && matches!(symbol, LazySym::StrongUndef(_) | LazySym::WeakUndef(_)) {
+                interest.renames.get(&(meta.c, meta.len as usize)).copied().unwrap_or((meta.c, meta.len as usize))
+            } else {
+                (meta.c, meta.len as usize)
+            };
         if !interest.may_contain(confirm) {
             continue;
         }
         let kind = match symbol {
             LazySym::StrongUndef(_) => DemandKind::Reference,
             LazySym::WeakUndef(_) => continue,
-            LazySym::Common(_) if meta.flags & GsymMeta::LOCAL_REFERENCE != 0 => {
-                DemandKind::StrongDefinition
-            }
+            LazySym::Common(_) if meta.flags & GsymMeta::LOCAL_REFERENCE != 0 => DemandKind::StrongDefinition,
             LazySym::Common(_) => DemandKind::Common,
             LazySym::Def(_) => DemandKind::WeakDefinition,
             LazySym::StrongDef(_) => DemandKind::StrongDefinition,

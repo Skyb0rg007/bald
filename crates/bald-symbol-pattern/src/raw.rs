@@ -11,10 +11,7 @@ impl RawPattern {
         if lld && !literal {
             bytes = bald_llvm_glob::normalize(&bytes)?.unwrap_or(bytes);
         }
-        let mut exact = literal
-            || !bytes
-                .iter()
-                .any(|b| matches!(b, b'*' | b'?' | b'[') || (!lld && *b == b'\\'));
+        let mut exact = literal || !bytes.iter().any(|b| matches!(b, b'*' | b'?' | b'[') || (!lld && *b == b'\\'));
         if !exact && !lld {
             let mut unescaped = Vec::with_capacity(bytes.len());
             let mut i = 0;
@@ -33,12 +30,7 @@ impl RawPattern {
             }
         }
         let display = String::from_utf8_lossy(&bytes).into_owned();
-        Ok(Self {
-            bytes,
-            exact,
-            lld,
-            display,
-        })
+        Ok(Self { bytes, exact, lld, display })
     }
     pub(super) fn needs_locale(&self) -> bool {
         !self.lld && !self.exact && crate::locale_syntax(&self.bytes)
@@ -47,11 +39,7 @@ impl RawPattern {
         if self.exact {
             self.bytes == name
         } else {
-            if self.lld {
-                crate::glob_match(&self.bytes, name)
-            } else {
-                crate::gnu_match(&self.bytes, name)
-            }
+            if self.lld { crate::glob_match(&self.bytes, name) } else { crate::gnu_match(&self.bytes, name) }
         }
     }
 }

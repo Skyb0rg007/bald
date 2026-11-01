@@ -12,12 +12,9 @@ use std::cell::{Cell, RefCell};
 #[expect(clippy::wildcard_enum_match_arm)]
 pub fn needs_check(expr: &Expr) -> bool {
     expr.any(&|node| match node {
-        Expr::Bin(BinOp::Div | BinOp::Mod, _, divisor) => {
-            !matches!(divisor.as_ref(), Expr::Num(value) if *value != 0)
-        }
+        Expr::Bin(BinOp::Div | BinOp::Mod, _, divisor) => !matches!(divisor.as_ref(), Expr::Num(value) if *value != 0),
         Expr::Chain(_, tail) => tail.iter().any(|(op, divisor)| {
-            matches!(op, BinOp::Div | BinOp::Mod)
-                && !matches!(divisor, Expr::Num(value) if *value != 0)
+            matches!(op, BinOp::Div | BinOp::Mod) && !matches!(divisor, Expr::Num(value) if *value != 0)
         }),
         _ => false,
     })
@@ -25,14 +22,13 @@ pub fn needs_check(expr: &Expr) -> bool {
 
 /// Ignore arithmetic whose divisors are already proven nonzero literals.
 pub fn script_needs_check(sections: &bald_script_sections::Sections) -> bool {
-    sections.commands().iter().any(|command| {
-        match command {
+    sections.commands().iter().any(|command| match command {
         Command::Assign(assignment) => needs_check(&assignment.expr),
-        Command::Output(output) => output.body.iter().any(|command| {
-            matches!(command, SecCommand::Assign(assignment) if needs_check(&assignment.expr))
-        }),
+        Command::Output(output) => output
+            .body
+            .iter()
+            .any(|command| matches!(command, SecCommand::Assign(assignment) if needs_check(&assignment.expr))),
         Command::Discard(_) | Command::Assert(..) => false,
-    }
     })
 }
 
@@ -72,11 +68,10 @@ pub fn check(
                     Command::Output(output) => (None, output.body.as_slice()),
                     Command::Discard(_) | Command::Assert(..) => (None, &[][..]),
                 };
-                top.into_iter()
-                    .chain(body.iter().filter_map(|command| match command {
-                        SecCommand::Assign(assignment) => Some((assignment, true)),
-                        SecCommand::Input(_) | SecCommand::Data(_) | SecCommand::Fill(_) => None,
-                    }))
+                top.into_iter().chain(body.iter().filter_map(|command| match command {
+                    SecCommand::Assign(assignment) => Some((assignment, true)),
+                    SecCommand::Input(_) | SecCommand::Data(_) | SecCommand::Fill(_) => None,
+                }))
             })
             .filter(|(assignment, _)| used(assignment) && (!assignment.provide || lld))
     };
@@ -112,8 +107,7 @@ pub fn check(
                     && !(lld && assignment.is_dot() && env.saw_place.get())
                     && !env.unavailable.get()
                     && env.unknown_sections.get() == 0
-                    && (diagnostic.contains("division by zero")
-                        || diagnostic.contains("modulo by zero"))
+                    && (diagnostic.contains("division by zero") || diagnostic.contains("modulo by zero"))
                 {
                     return Err(error.to_string().into());
                 }
@@ -161,14 +155,8 @@ impl BaseEnv for Early<'_> {
         0
     }
     fn symbol(&self, name: &[u8]) -> Option<u64> {
-        let prior = self.assignments[..self.cursor.get()]
-            .iter()
-            .rposition(|(assignment, _)| assignment.name == name);
-        let index = prior.or_else(|| {
-            self.assignments
-                .iter()
-                .position(|(assignment, _)| assignment.name == name)
-        });
+        let prior = self.assignments[..self.cursor.get()].iter().rposition(|(assignment, _)| assignment.name == name);
+        let index = prior.or_else(|| self.assignments.iter().position(|(assignment, _)| assignment.name == name));
         let Some(index) = index else {
             let inputs = self.inputs?;
             let value = inputs.symbol(name, self.assignments[self.cursor.get()].1)?;
@@ -178,11 +166,7 @@ impl BaseEnv for Early<'_> {
                 && !inputs.relocatable()
                 && let Some(section) = inputs.input_section(name)
             {
-                if self
-                    .first_input_section
-                    .get()
-                    .is_some_and(|first| first != section)
-                {
+                if self.first_input_section.get().is_some_and(|first| first != section) {
                     self.unavailable.set(true);
                 }
                 self.first_input_section.set(Some(section));
@@ -201,11 +185,7 @@ impl BaseEnv for Early<'_> {
         let value = self.evaluate(&self.assignments[index].0.expr).ok();
         let dependent = self.saw_place.replace(outer_place);
         self.saw_place.set(outer_place || dependent);
-        let value = if self.zero_symbols && dependent {
-            value.map(|_| 0)
-        } else {
-            value
-        };
+        let value = if self.zero_symbols && dependent { value.map(|_| 0) } else { value };
         self.cursor.set(cursor);
         self.stack.borrow_mut().pop();
         value
@@ -220,8 +200,7 @@ impl BaseEnv for Early<'_> {
     }
     fn section_identity(&self, name: &[u8]) -> SectionRef {
         if !self.lld {
-            self.unknown_sections
-                .set(self.unknown_sections.get().saturating_sub(1));
+            self.unknown_sections.set(self.unknown_sections.get().saturating_sub(1));
         }
         name.into()
     }
@@ -229,14 +208,7 @@ impl BaseEnv for Early<'_> {
         if !self.lld && !matches!(section, SectionRef::Undefined) {
             self.unavailable.set(true);
         }
-        Some((
-            if matches!(section, SectionRef::Undefined) {
-                0
-            } else {
-                self.section_address
-            },
-            0,
-        ))
+        Some((if matches!(section, SectionRef::Undefined) { 0 } else { self.section_address }, 0))
     }
     fn section_exists(&self, _name: &[u8]) -> bool {
         true
@@ -275,21 +247,17 @@ impl BaseEnv for Early<'_> {
         if self.sections.cli_defined.contains(self.sections.lld, name) {
             return true;
         }
-        if let Some(value) = self.inputs.and_then(|inputs| {
-            inputs.observed_defined(name, self.assignments[self.cursor.get()].0.id)
-        }) {
+        if let Some(value) =
+            self.inputs.and_then(|inputs| inputs.observed_defined(name, self.assignments[self.cursor.get()].0.id))
+        {
             return value;
         }
         if self.inputs.is_none() {
             self.unavailable.set(true);
         }
         self.sections.cli_defined.contains(self.lld, name)
-            || self.assignments[..self.cursor.get()]
-                .iter()
-                .any(|(assignment, _)| assignment.name == name)
-            || self.inputs.is_some_and(|inputs| {
-                inputs.defined_at(name, self.assignments[self.cursor.get()].0)
-            })
+            || self.assignments[..self.cursor.get()].iter().any(|(assignment, _)| assignment.name == name)
+            || self.inputs.is_some_and(|inputs| inputs.defined_at(name, self.assignments[self.cursor.get()].0))
     }
 }
 
@@ -346,9 +314,7 @@ pub fn observe_definitions(
     let mut positions = std::collections::HashMap::new();
     let mut next = vec![usize::MAX; definitions.len()];
     for (index, (name, _, provide)) in definitions.iter().enumerate().rev() {
-        let entry = positions
-            .entry(name.as_slice())
-            .or_insert((usize::MAX, usize::MAX));
+        let entry = positions.entry(name.as_slice()).or_insert((usize::MAX, usize::MAX));
         next[index] = entry.0;
         entry.0 = index;
         if !provide {
@@ -377,51 +343,31 @@ pub fn observe_definitions(
         names.sort_unstable();
         names.dedup();
         for name in names {
-            let value = positions.get(name.as_slice()).is_some_and(|&(_, first)| {
-                first != usize::MAX && (definitions[first].1, first) < (boundary, at)
-            }) || input(&name, boundary);
-            facts.push(Defined {
-                kind: FactKind::Defined,
-                boundary,
-                assignment: Some(assignment.id),
-                name,
-                value,
-            });
+            let value = positions
+                .get(name.as_slice())
+                .is_some_and(|&(_, first)| first != usize::MAX && (definitions[first].1, first) < (boundary, at))
+                || input(&name, boundary);
+            facts.push(Defined { kind: FactKind::Defined, boundary, assignment: Some(assignment.id), name, value });
         }
     }
-    facts.sort_unstable_by(|a, b| {
-        a.assignment
-            .cmp(&b.assignment)
-            .then_with(|| a.name.cmp(&b.name))
-    });
+    facts.sort_unstable_by(|a, b| a.assignment.cmp(&b.assignment).then_with(|| a.name.cmp(&b.name)));
     facts
 }
 
 pub fn needs_definitions(sections: &bald_script_sections::Sections) -> bool {
-    sections.effective_assignments().any(|assignment| {
-        assignment
-            .expr
-            .any(&|expr| matches!(expr, Expr::Defined(_)))
-    })
+    sections.effective_assignments().any(|assignment| assignment.expr.any(&|expr| matches!(expr, Expr::Defined(_))))
 }
 
 /// Supplement non-DSO observations using sorted retained provider positions.
 /// Clone only when a preceding retained DSO makes a previously false fact true.
 #[cold]
-pub fn with_dso_definitions(
-    facts: Option<&Vec<Defined>>,
-    definitions: &[(Vec<u8>, usize)],
-) -> Option<Vec<Defined>> {
+pub fn with_dso_definitions(facts: Option<&Vec<Defined>>, definitions: &[(Vec<u8>, usize)]) -> Option<Vec<Defined>> {
     if definitions.is_empty() {
         return None;
     }
     let facts = facts?;
     let mut completed: Option<Vec<Defined>> = None;
-    for (index, fact) in facts
-        .iter()
-        .enumerate()
-        .filter(|(_, fact)| fact.kind == FactKind::Defined && !fact.value)
-    {
+    for (index, fact) in facts.iter().enumerate().filter(|(_, fact)| fact.kind == FactKind::Defined && !fact.value) {
         if definitions
             .binary_search_by(|(name, _)| name.cmp(&fact.name))
             .is_ok_and(|at| definitions[at].1 < fact.boundary)
@@ -433,19 +379,12 @@ pub fn with_dso_definitions(
 }
 
 /// A preceding undefined input has already activated this user PROVIDE.
-pub fn input_provided(
-    facts: Option<&Vec<Defined>>,
-    assignment: bald_script_expr::AssignId,
-) -> bool {
+pub fn input_provided(facts: Option<&Vec<Defined>>, assignment: bald_script_expr::AssignId) -> bool {
     facts.is_some_and(|facts| {
-        let first = facts.partition_point(|fact| {
-            (fact.kind, fact.assignment) < (FactKind::Provide, Some(assignment))
-        });
+        let first = facts.partition_point(|fact| (fact.kind, fact.assignment) < (FactKind::Provide, Some(assignment)));
         facts[first..]
             .iter()
-            .take_while(|fact| {
-                fact.kind == FactKind::Provide && fact.assignment == Some(assignment)
-            })
+            .take_while(|fact| fact.kind == FactKind::Provide && fact.assignment == Some(assignment))
             .any(|fact| fact.value)
     })
 }
@@ -461,20 +400,12 @@ pub fn name_provided(facts: Option<&Vec<Defined>>, name: &[u8]) -> bool {
 }
 
 /// A deferred script observes a default definition that has already run.
-pub fn default_provided(
-    facts: Option<&Vec<Defined>>,
-    assignment: bald_script_expr::AssignId,
-) -> bool {
+pub fn default_provided(facts: Option<&Vec<Defined>>, assignment: bald_script_expr::AssignId) -> bool {
     facts.is_some_and(|facts| {
         let first = facts.partition_point(|fact| !matches!(fact.kind, FactKind::Default { .. }));
         facts[first..].iter().any(|fact| {
-            matches!(
-                fact.kind,
-                FactKind::Default {
-                    phase: DefaultPhase::After,
-                    ..
-                }
-            ) && fact.assignment == Some(assignment)
+            matches!(fact.kind, FactKind::Default { phase: DefaultPhase::After, .. })
+                && fact.assignment == Some(assignment)
                 && fact.value
         })
     })
@@ -482,10 +413,6 @@ pub fn default_provided(
 
 /// Final default nodes suppress a PROVIDE; an earlier input can activate a
 /// before-default node independently of the merged declaration summary.
-pub fn provide_used(
-    facts: Option<&Vec<Defined>>,
-    assignment: bald_script_expr::AssignId,
-    selected: bool,
-) -> bool {
+pub fn provide_used(facts: Option<&Vec<Defined>>, assignment: bald_script_expr::AssignId, selected: bool) -> bool {
     !default_provided(facts, assignment) && (selected || input_provided(facts, assignment))
 }

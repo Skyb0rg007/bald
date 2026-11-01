@@ -25,11 +25,7 @@ impl<'a> Symbols<'a> {
     pub fn replace_definition(&mut self, name: &'a [u8], definition: Def) {
         // A later synthetic override can invalidate an input winner. Keep the
         // original collector as the fallback instead of publishing stale publics.
-        if self
-            .definitions
-            .get(name)
-            .is_some_and(|old| old.source_object().is_some())
-        {
+        if self.definitions.get(name).is_some_and(|old| old.source_object().is_some()) {
             self.public_sources = None;
         }
         self.definitions.insert(name, definition);
@@ -66,9 +62,7 @@ pub fn resolve_with_synthetics<'a>(
     let pending: Vec<_> = objects
         .par_iter()
         .enumerate()
-        .map(|(index, object)| {
-            bald_pe_symbol_events::events(index, object, prepared, &options.command_absolute_values)
-        })
+        .map(|(index, object)| bald_pe_symbol_events::events(index, object, prepared, &options.command_absolute_values))
         .collect();
     let groups: Vec<Vec<_>> = pending
         .par_iter()
@@ -76,22 +70,15 @@ pub fn resolve_with_synthetics<'a>(
             events
                 .iter()
                 .filter_map(|event| {
-                    if let Definition::Input(name, definition, _) = event {
-                        Some((*name, *definition))
-                    } else {
-                        None
-                    }
+                    if let Definition::Input(name, definition, _) = event { Some((*name, *definition)) } else { None }
                 })
                 .collect()
         })
         .collect();
     let mut definitions = NameMap::from_groups(&groups, |_, _| {});
     drop(groups);
-    let collect_publics = !allow_multiple_definition
-        && prepared
-            .debug_plan
-            .as_ref()
-            .is_some_and(|debug| debug.has_pdb());
+    let collect_publics =
+        !allow_multiple_definition && prepared.debug_plan.as_ref().is_some_and(|debug| debug.has_pdb());
     let duplicates: Vec<_> = pending
         .par_iter()
         .enumerate()
@@ -103,9 +90,7 @@ pub fn resolve_with_synthetics<'a>(
             let duplicate = events.iter().enumerate().find_map(|(index, event)| {
                 match event {
                     Definition::Input(name, _, symbol_index) => {
-                        let first = definitions
-                            .get(name)
-                            .expect("every input definition was indexed");
+                        let first = definitions.get(name).expect("every input definition was indexed");
                         if !first.is_source(object_index, *symbol_index) {
                             return Some((index, first.source_object().unwrap()));
                         }
@@ -160,9 +145,7 @@ pub fn resolve_with_synthetics<'a>(
                                     command
                                         .symbols
                                         .iter()
-                                        .filter(|s| {
-                                            s.section_number == bald_coff_types::IMAGE_SYM_ABSOLUTE
-                                        })
+                                        .filter(|s| s.section_number == bald_coff_types::IMAGE_SYM_ABSOLUTE)
                                         .map(|s| command.symbol_name(s))
                                         .collect()
                                 })
@@ -239,17 +222,12 @@ pub fn resolve_with_synthetics<'a>(
         absolutes,
         definitions,
         local_rvas,
-        public_sources: collect_publics
-            .then(|| duplicates.into_iter().map(|(_, publics)| publics).collect()),
+        public_sources: collect_publics.then(|| duplicates.into_iter().map(|(_, publics)| publics).collect()),
         warnings,
     };
     if let Some(command) = command {
         let names: Vec<&[u8]> = if command.symbols.len() <= symbols.definitions.len() {
-            command
-                .symbols
-                .iter()
-                .map(|symbol| command.symbol_name(symbol))
-                .collect()
+            command.symbols.iter().map(|symbol| command.symbol_name(symbol)).collect()
         } else {
             symbols
                 .definitions
@@ -257,13 +235,7 @@ pub fn resolve_with_synthetics<'a>(
                 .filter_map(|(name, _)| {
                     (symbols.absolutes.contains_key(name)
                         && command_names
-                            .get_or_init(|| {
-                                command
-                                    .symbols
-                                    .iter()
-                                    .map(|s| command.symbol_name(s))
-                                    .collect()
-                            })
+                            .get_or_init(|| command.symbols.iter().map(|s| command.symbol_name(s)).collect())
                             .contains(name))
                     .then_some(name)
                 })
@@ -293,10 +265,7 @@ pub fn resolve_with_synthetics<'a>(
             && !prepared.forced_imports.contains(name)
             && !is_image_base_alias(name, prepared)
         {
-            let message = format!(
-                "undefined symbol `{}` forced by /INCLUDE",
-                String::from_utf8_lossy(name)
-            );
+            let message = format!("undefined symbol `{}` forced by /INCLUDE", String::from_utf8_lossy(name));
             if !options.force_unresolved {
                 bail!(message);
             }
@@ -314,10 +283,7 @@ fn is_image_base_alias<'a>(mut name: &'a [u8], prepared: &Prepared<'a>) -> bool 
         if name == b"__ImageBase" {
             return true;
         }
-        let Some(&next) = prepared
-            .coff_weak_by_source
-            .get(name)
-            .or_else(|| prepared.alternate_by_source.get(name))
+        let Some(&next) = prepared.coff_weak_by_source.get(name).or_else(|| prepared.alternate_by_source.get(name))
         else {
             break;
         };
@@ -326,21 +292,12 @@ fn is_image_base_alias<'a>(mut name: &'a [u8], prepared: &Prepared<'a>) -> bool 
     false
 }
 
-fn add_synthetic_definitions<'a>(
-    definitions: &mut NameMap<'a, Def>,
-    prepared: &Prepared<'a>,
-    mingw: bool,
-    gnu: bool,
-) {
+fn add_synthetic_definitions<'a>(definitions: &mut NameMap<'a, Def>, prepared: &Prepared<'a>, mingw: bool, gnu: bool) {
     // CRTs reference the bounds even when auto-import is disabled. LLD has
     // reserved an empty data home; GNU may alias the first section instead.
     // Preserve input-provided bounds for that GNU fallback.
     let bounds = mingw
-        .then(|| {
-            prepared
-                .runtime_pseudo_reloc
-                .or_else(|| prepared.order.first().map(|&out| (out, 0, 0)))
-        })
+        .then(|| prepared.runtime_pseudo_reloc.or_else(|| prepared.order.first().map(|&out| (out, 0, 0))))
         .flatten();
     if let Some((out, offset, size)) = bounds {
         let start = prepared.outsecs[out.index()].rva + offset;
@@ -348,14 +305,8 @@ fn add_synthetic_definitions<'a>(
         for (name, rva) in [
             (b"__RUNTIME_PSEUDO_RELOC_LIST__".as_slice(), start),
             (b"___RUNTIME_PSEUDO_RELOC_LIST__".as_slice(), start),
-            (
-                b"__RUNTIME_PSEUDO_RELOC_LIST_END__".as_slice(),
-                start + size,
-            ),
-            (
-                b"___RUNTIME_PSEUDO_RELOC_LIST_END__".as_slice(),
-                start + size,
-            ),
+            (b"__RUNTIME_PSEUDO_RELOC_LIST_END__".as_slice(), start + size),
+            (b"___RUNTIME_PSEUDO_RELOC_LIST_END__".as_slice(), start + size),
         ] {
             if !gnu && !prepared.i386 && name.starts_with(b"___") {
                 continue;
@@ -398,8 +349,7 @@ fn resolve_local_weak_aliases<'a>(
 ) {
     for alias in &prepared.local_weak {
         let name = alias.name;
-        if name == b"__ImageBase" || definitions.contains_key(name) || absolutes.contains_key(name)
-        {
+        if name == b"__ImageBase" || definitions.contains_key(name) || absolutes.contains_key(name) {
             continue;
         }
         let oi = alias.object;
@@ -471,14 +421,9 @@ pub fn resolve_absolute_aliases<'a>(
 ) {
     loop {
         let before = definitions.len() + absolutes.len();
-        let eligible = alternate
-            .iter()
-            .filter(|(name, _)| !coff_weak.contains_key(name));
+        let eligible = alternate.iter().filter(|(name, _)| !coff_weak.contains_key(name));
         for &(name, fallback) in weak.iter().chain(eligible) {
-            if name == b"__ImageBase"
-                || definitions.contains_key(name)
-                || absolutes.contains_key(name)
-            {
+            if name == b"__ImageBase" || definitions.contains_key(name) || absolutes.contains_key(name) {
                 continue;
             }
             if let Some(definition) = definitions.get(fallback).copied() {
@@ -494,25 +439,12 @@ pub fn resolve_absolute_aliases<'a>(
 }
 
 pub fn import_addresses(prepared: &Prepared<'_>) -> ImportAddresses {
-    let idata_rva = prepared
-        .idata_section
-        .map(|section| prepared.outsecs[section.id().index()].rva)
-        .unwrap_or(0);
-    let mut slots: FxHashMap<BString, u64> = prepared
-        .idata_plan
-        .slot_off
-        .iter()
-        .map(|(name, &offset)| (name.clone(), idata_rva + offset))
-        .collect();
+    let idata_rva = prepared.idata_section.map(|section| prepared.outsecs[section.id().index()].rva).unwrap_or(0);
+    let mut slots: FxHashMap<BString, u64> =
+        prepared.idata_plan.slot_off.iter().map(|(name, &offset)| (name.clone(), idata_rva + offset)).collect();
     if let Some(layout) = prepared.delay_layout {
         let rva = prepared.outsecs[layout.writable.index()].rva + layout.writable_off;
-        slots.extend(
-            prepared
-                .delay_plan
-                .slots
-                .iter()
-                .map(|(name, offset)| (name.clone(), rva + offset)),
-        );
+        slots.extend(prepared.delay_plan.slots.iter().map(|(name, offset)| (name.clone(), rva + offset)));
     }
     let thunks = prepared.text_idx.map_or_else(FxHashMap::default, |text| {
         prepared
@@ -522,16 +454,10 @@ pub fn import_addresses(prepared: &Prepared<'_>) -> ImportAddresses {
             .map(|(index, name)| {
                 (
                     name.clone(),
-                    prepared.outsecs[text.index()].rva
-                        + prepared.thunk_base
-                        + index as u64 * prepared.thunk_size,
+                    prepared.outsecs[text.index()].rva + prepared.thunk_base + index as u64 * prepared.thunk_size,
                 )
             })
             .collect()
     });
-    ImportAddresses {
-        idata_rva,
-        slots,
-        thunks,
-    }
+    ImportAddresses { idata_rva, slots, thunks }
 }

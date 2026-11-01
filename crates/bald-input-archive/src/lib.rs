@@ -79,15 +79,7 @@ pub fn parse_archive_at_path_with_stats<'link>(
     thin: bool,
     position: usize,
 ) -> Result<ExpandedArchive<'link>> {
-    parse_archive_impl::<false, true>(
-        context,
-        name,
-        data,
-        thin,
-        true,
-        true,
-        (Some(path), position),
-    )
+    parse_archive_impl::<false, true>(context, name, data, thin, true, true, (Some(path), position))
 }
 
 /// Include the member-header offset in each name. LLVM module identifiers and
@@ -126,16 +118,8 @@ pub fn parse_archive_with_unique_names_at_path<'link>(
     thin: bool,
     allow_parallel: bool,
 ) -> Result<Vec<Member<'link>>> {
-    parse_archive_impl::<true, true>(
-        context,
-        archive_name,
-        data,
-        thin,
-        allow_parallel,
-        false,
-        (Some(path), 0),
-    )
-    .map(|archive| archive.members)
+    parse_archive_impl::<true, true>(context, archive_name, data, thin, allow_parallel, false, (Some(path), 0))
+        .map(|archive| archive.members)
 }
 
 fn parse_archive_impl<'link, const UNIQUE_NAMES: bool, const LTO_IDENTIFIERS: bool>(
@@ -169,20 +153,14 @@ fn parse_archive_impl<'link, const UNIQUE_NAMES: bool, const LTO_IDENTIFIERS: bo
             // Remaining bytes belong to a member header, even if incomplete.
             Err(bald_ar::HeaderError::Truncated) if pos >= data.len() => break,
             Err(bald_ar::HeaderError::Truncated) => {
-                return Err(msg(format!(
-                    "{archive_name}: truncated member header at offset {pos}"
-                )));
+                return Err(msg(format!("{archive_name}: truncated member header at offset {pos}")));
             }
             Err(bald_ar::HeaderError::InvalidTrailer) => {
-                return Err(msg(format!(
-                    "{archive_name}: malformed member header at offset {pos}"
-                )));
+                return Err(msg(format!("{archive_name}: malformed member header at offset {pos}")));
             }
         };
         let Some(size) = dec_field(header.size_field()) else {
-            return Err(msg(format!(
-                "{archive_name}: bad member size at offset {pos}"
-            )));
+            return Err(msg(format!("{archive_name}: bad member size at offset {pos}")));
         };
         let name_field = header.name_field();
         let body_start = header.body_start();
@@ -202,15 +180,10 @@ fn parse_archive_impl<'link, const UNIQUE_NAMES: bool, const LTO_IDENTIFIERS: bo
         // BSD armap (what macOS `ar` writes): the name lives in the member
         // body under a "#1/<len>" header, so recognising it means peeking
         // there. Ignored for the same reason as the GNU one.
-        let bsd_name_len = name_field
-            .strip_prefix(b"#1/")
-            .and_then(dec_field)
-            .unwrap_or(0);
+        let bsd_name_len = name_field.strip_prefix(b"#1/").and_then(dec_field).unwrap_or(0);
         if bsd_name_len != 0 {
-            let head = body_start
-                .checked_add(bsd_name_len.min(size))
-                .and_then(|end| data.get(body_start..end))
-                .unwrap_or(&[]);
+            let head =
+                body_start.checked_add(bsd_name_len.min(size)).and_then(|end| data.get(body_start..end)).unwrap_or(&[]);
             if head.starts_with(b"__.SYMDEF") {
                 if context.storage().lld_input_validation() {
                     let body = member_body(data, body_start, size, archive_name)?;
@@ -238,41 +211,26 @@ fn parse_archive_impl<'link, const UNIQUE_NAMES: bool, const LTO_IDENTIFIERS: bo
         // Thin members carry no inline body, so the next header follows
         // immediately.
         pos = if thin {
-            align2(body_start)
-                .ok_or_else(|| msg(format!("{archive_name}: member offset overflow")))?
+            align2(body_start).ok_or_else(|| msg(format!("{archive_name}: member offset overflow")))?
         } else {
             next_inline_member(data, body_start, size, archive_name)?
         };
     }
 
-    let archive_path = thin.then(|| {
-        context.remap_path_at(
-            source_path.unwrap_or_else(|| Path::new(archive_name)),
-            position,
-        )
-    });
-    let archive_parent = archive_path
-        .as_deref()
-        .and_then(Path::parent)
-        .unwrap_or_else(|| Path::new("."));
-    let archive_bytes = source_path.map_or(archive_name.as_bytes(), |path| {
-        path.as_os_str().as_encoded_bytes()
-    });
+    let archive_path =
+        thin.then(|| context.remap_path_at(source_path.unwrap_or_else(|| Path::new(archive_name)), position));
+    let archive_parent = archive_path.as_deref().and_then(Path::parent).unwrap_or_else(|| Path::new("."));
+    let archive_bytes = source_path.map_or(archive_name.as_bytes(), |path| path.as_os_str().as_encoded_bytes());
     let native_archive = source_path.is_some_and(|path| path.to_str().is_none());
     let one = |&(pos, size): &(usize, usize)| -> Result<Member<'link>> {
         let hdr = &data[pos..pos + 60];
-        let body_start = pos
-            .checked_add(60)
-            .ok_or_else(|| msg(format!("{archive_name}: member offset overflow")))?;
+        let body_start = pos.checked_add(60).ok_or_else(|| msg(format!("{archive_name}: member offset overflow")))?;
         // BSD long names ("#1/<len>", written by macOS `ar`): the name is the
         // first <len> bytes of the BODY, NUL-padded, and those bytes are
         // counted in the member size — so the member's real contents start
         // after them. GNU archives keep names in the header or the "//" table
         // and set no prefix here.
-        let bsd_name_len = hdr[..16]
-            .strip_prefix(b"#1/")
-            .and_then(dec_field)
-            .unwrap_or(0);
+        let bsd_name_len = hdr[..16].strip_prefix(b"#1/").and_then(dec_field).unwrap_or(0);
         let raw_name = if bsd_name_len > 0 {
             let raw = member_body(data, body_start, bsd_name_len.min(size), archive_name)?;
             let end = raw.iter().position(|&b| b == 0).unwrap_or(raw.len());
@@ -292,28 +250,17 @@ fn parse_archive_impl<'link, const UNIQUE_NAMES: bool, const LTO_IDENTIFIERS: bo
             // relative to the archive's directory. mmap_input_meta so the
             // member lands in the null-link ledger — thin members are real
             // files that can change independently of the archive's header.
-            let member_path = archive_parent
-                .join(bald_script_text::native_path(raw_name).map_err(|e| anyhow!(e))?);
+            let member_path = archive_parent.join(bald_script_text::native_path(raw_name).map_err(|e| anyhow!(e))?);
             let data = match nested_origin(&hdr[..16]) {
-                Some(origin) => {
-                    nested_member(context, &member_path, origin, archive_name, position)?
-                }
+                Some(origin) => nested_member(context, &member_path, origin, archive_name, position)?,
                 None => {
-                    bald_input_load::mmap_archive_member(
-                        context,
-                        &member_path,
-                        Some(size),
-                        position,
-                    )
-                    .with_context(|| format!("{archive_name}: thin archive member"))?
-                    .0
+                    bald_input_load::mmap_archive_member(context, &member_path, Some(size), position)
+                        .with_context(|| format!("{archive_name}: thin archive member"))?
+                        .0
                 }
             };
             let name = if joined_thin_names {
-                Cow::Owned(
-                    bald_input_file_name::encode(member_path.as_os_str().as_encoded_bytes())
-                        .into_owned(),
-                )
+                Cow::Owned(bald_input_file_name::encode(member_path.as_os_str().as_encoded_bytes()).into_owned())
             } else {
                 name
             };
@@ -323,12 +270,7 @@ fn parse_archive_impl<'link, const UNIQUE_NAMES: bool, const LTO_IDENTIFIERS: bo
             // alignment); realignment happens in the parallel parse stage.
             (member_body(data, body_start, size, archive_name)?, name)
         };
-        let name = join_member_name(
-            context.storage(),
-            archive_name,
-            &name,
-            UNIQUE_NAMES.then_some(pos),
-        );
+        let name = join_member_name(context.storage(), archive_name, &name, UNIQUE_NAMES.then_some(pos));
         if native_member || native_archive {
             let member_bytes = if thin && joined_thin_names {
                 archive_parent
@@ -343,17 +285,13 @@ fn parse_archive_impl<'link, const UNIQUE_NAMES: bool, const LTO_IDENTIFIERS: bo
             bytes.push(b'(');
             bytes.extend_from_slice(&member_bytes);
             bytes.push(b')');
-            context
-                .storage()
-                .note_native_name(name, bytes, archive_bytes.len());
+            context.storage().note_native_name(name, bytes, archive_bytes.len());
         }
         if LTO_IDENTIFIERS
             && !UNIQUE_NAMES
             && (data.starts_with(b"BC\xc0\xde") || data.starts_with(&[0xde, 0xc0, 0x17, 0x0b]))
         {
-            context
-                .storage()
-                .note_lto_archive_member(name, archive_name.len(), pos);
+            context.storage().note_lto_archive_member(name, archive_name.len(), pos);
         }
         Ok(Member { name, data })
     };
@@ -369,22 +307,15 @@ fn parse_archive_impl<'link, const UNIQUE_NAMES: bool, const LTO_IDENTIFIERS: bo
         ArchiveParseRoute::ParallelCoarse => {
             bald_input_storage::par_collect_ok(spans.par_iter().with_min_len(8).map(one))?
         }
-        ArchiveParseRoute::Parallel => {
-            bald_input_storage::par_collect_ok(spans.par_iter().map(one))?
-        }
+        ArchiveParseRoute::Parallel => bald_input_storage::par_collect_ok(spans.par_iter().map(one))?,
         ArchiveParseRoute::Serial => spans.iter().map(one).collect::<Result<_>>()?,
     };
     let member_bytes = if thin {
-        members.iter().fold(0u64, |bytes, member| {
-            bytes.saturating_add(member.data.len() as u64)
-        })
+        members.iter().fold(0u64, |bytes, member| bytes.saturating_add(member.data.len() as u64))
     } else {
         inline_member_bytes
     };
-    Ok(ExpandedArchive {
-        members,
-        member_bytes,
-    })
+    Ok(ExpandedArchive { members, member_bytes })
 }
 
 /// A thin archive's reference to a member of a nested regular archive,
@@ -393,8 +324,7 @@ fn parse_archive_impl<'link, const UNIQUE_NAMES: bool, const LTO_IDENTIFIERS: bo
 fn nested_origin(field: &[u8]) -> Option<usize> {
     let rest = field.strip_prefix(b"/")?;
     let colon = rest.iter().position(|&b| b == b':')?;
-    (colon > 0 && rest[..colon].iter().all(u8::is_ascii_digit))
-        .then(|| dec_field(&rest[colon + 1..]))?
+    (colon > 0 && rest[..colon].iter().all(u8::is_ascii_digit)).then(|| dec_field(&rest[colon + 1..]))?
 }
 
 fn nested_member<'link>(
@@ -408,48 +338,25 @@ fn nested_member<'link>(
         .with_context(|| format!("{archive_name}: thin archive member"))?
         .0;
     if !nested.starts_with(ARCHIVE_MAGIC) {
-        return Err(msg(format!(
-            "{archive_name}: {}: only a regular archive's members can be nested",
-            path.display()
-        )));
+        return Err(msg(format!("{archive_name}: {}: only a regular archive's members can be nested", path.display())));
     }
     let header = bald_ar::Header::at(nested, origin)
         .ok()
         .filter(|_| origin >= ARCHIVE_MAGIC.len())
-        .ok_or_else(|| {
-            msg(format!(
-                "{archive_name}: no member of {} at {origin}",
-                path.display()
-            ))
-        })?;
+        .ok_or_else(|| msg(format!("{archive_name}: no member of {} at {origin}", path.display())))?;
     let Some(size) = dec_field(header.size_field()) else {
-        return Err(msg(format!(
-            "{}: bad member size at offset {origin}",
-            path.display()
-        )));
+        return Err(msg(format!("{}: bad member size at offset {origin}", path.display())));
     };
     member_body(nested, header.body_start(), size, archive_name)
 }
 
-fn member_body<'link>(
-    data: &'link [u8],
-    start: usize,
-    size: usize,
-    archive_name: &str,
-) -> Result<&'link [u8]> {
-    bald_ar::member_body(data, start, size)
-        .ok_or_else(|| msg(format!("{archive_name}: member data out of bounds")))
+fn member_body<'link>(data: &'link [u8], start: usize, size: usize, archive_name: &str) -> Result<&'link [u8]> {
+    bald_ar::member_body(data, start, size).ok_or_else(|| msg(format!("{archive_name}: member data out of bounds")))
 }
 
-fn next_inline_member(
-    data: &[u8],
-    body_start: usize,
-    size: usize,
-    archive_name: &str,
-) -> Result<usize> {
+fn next_inline_member(data: &[u8], body_start: usize, size: usize, archive_name: &str) -> Result<usize> {
     member_body(data, body_start, size, archive_name)?;
-    bald_ar::next_member(body_start, size)
-        .ok_or_else(|| msg(format!("{archive_name}: member offset overflow")))
+    bald_ar::next_member(body_start, size).ok_or_else(|| msg(format!("{archive_name}: member offset overflow")))
 }
 
 /// Build the `archive(member)` display name directly in one exactly-sized
@@ -488,11 +395,7 @@ fn join_member_name<'link>(
 /// other name is returned as is.
 pub fn display_name(name: &str) -> Cow<'_, str> {
     let (prefix, suffix) = display_name_parts(name);
-    if suffix.is_empty() {
-        Cow::Borrowed(prefix)
-    } else {
-        Cow::Owned([prefix, suffix].concat())
-    }
+    if suffix.is_empty() { Cow::Borrowed(prefix) } else { Cow::Owned([prefix, suffix].concat()) }
 }
 
 /// A port's public ThinLTO identifier, separate from the unique internal name.
@@ -554,9 +457,7 @@ fn field_str(bytes: &[u8]) -> Cow<'_, str> {
 
 #[cfg(test)]
 fn member_name<'a>(field: &'a [u8], long_names: &'a [u8]) -> Result<Cow<'a, str>> {
-    bald_ar::gnu_member_name(field, long_names)
-        .map(field_str)
-        .ok_or_else(|| anyhow!("bad long-name reference"))
+    bald_ar::gnu_member_name(field, long_names).map(field_str).ok_or_else(|| anyhow!("bad long-name reference"))
 }
 
 #[cfg(test)]
@@ -566,10 +467,7 @@ mod tests {
     #[test]
     fn member_identity_preserves_name_and_distinguishes_offsets() {
         let storage = LinkStorage::default();
-        assert_eq!(
-            join_member_name(&storage, "lib.a", "same.o", None),
-            "lib.a(same.o)"
-        );
+        assert_eq!(join_member_name(&storage, "lib.a", "same.o", None), "lib.a(same.o)");
         for offset in [0, 9, 10, 999, usize::MAX] {
             assert_eq!(
                 join_member_name(&storage, "lib.a", "日本.rmeta", Some(offset)),
@@ -590,14 +488,8 @@ mod tests {
     #[test]
     fn long_name_reference_ignores_what_follows_the_digits() {
         let names = b"init/main.o/\ninit/version.o/\n";
-        assert_eq!(
-            member_name(b"/0              ", names).unwrap(),
-            "init/main.o"
-        );
-        assert_eq!(
-            member_name(b"/13            /", names).unwrap(),
-            "init/version.o"
-        );
+        assert_eq!(member_name(b"/0              ", names).unwrap(), "init/main.o");
+        assert_eq!(member_name(b"/13            /", names).unwrap(), "init/version.o");
         // A reference past the end of the table is still an error.
         assert!(member_name(b"/9999           ", names).is_err());
     }

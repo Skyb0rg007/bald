@@ -44,12 +44,7 @@ pub struct Spec<'a> {
 impl Spec<'_> {
     /// Enabled catalog flags.
     pub fn flags<'c>(&self, catalog: &[&'c str]) -> Vec<&'c str> {
-        catalog
-            .iter()
-            .zip(&self.config.flags)
-            .filter(|(_, on)| **on)
-            .map(|(flag, _)| *flag)
-            .collect()
+        catalog.iter().zip(&self.config.flags).filter(|(_, on)| **on).map(|(flag, _)| *flag).collect()
     }
 
     /// Function names in the ordering file's order.
@@ -110,11 +105,7 @@ pub fn verdict(stderr: &str) -> &'static str {
     }
     if stderr.contains("patch-link") {
         // PE's re-placing patch reports its own phase when it succeeds.
-        if stderr.contains(" pe-replace:") {
-            "replace"
-        } else {
-            "patch"
-        }
+        if stderr.contains(" pe-replace:") { "replace" } else { "patch" }
     } else if stderr.contains("null-link") {
         "null"
     } else {
@@ -167,13 +158,7 @@ pub trait Format: Sync {
     fn setup(&self, _dir: &Path) -> Result<(), String> {
         Ok(())
     }
-    fn compare(
-        &self,
-        live: &Path,
-        scratch: &Path,
-        _verdicts: &[&str],
-        _spec: &Spec,
-    ) -> Result<Same, String> {
+    fn compare(&self, live: &Path, scratch: &Path, _verdicts: &[&str], _spec: &Spec) -> Result<Same, String> {
         bytes_equal(live, scratch).map(|()| Same::Bytes)
     }
     /// Run the program linked into `out`: its output, or why it failed.
@@ -189,11 +174,7 @@ pub fn bytes_equal(live: &Path, scratch: &Path) -> Result<(), String> {
     if a == b {
         return Ok(());
     }
-    let at = a
-        .iter()
-        .zip(&b)
-        .position(|(x, y)| x != y)
-        .unwrap_or(a.len().min(b.len()));
+    let at = a.iter().zip(&b).position(|(x, y)| x != y).unwrap_or(a.len().min(b.len()));
     Err(format!(
         "{} differs from the scratch link: {} vs {} bytes, first difference at {at:#x}",
         live.display(),
@@ -234,10 +215,7 @@ pub struct Session<'f> {
 
 impl<'f> Session<'f> {
     pub fn new(format: &'f dyn Format, seed: u64) -> Result<Self, String> {
-        let dir = tempfile::Builder::new()
-            .prefix("bald-relink-fuzz-")
-            .tempdir()
-            .map_err(|e| e.to_string())?;
+        let dir = tempfile::Builder::new().prefix("bald-relink-fuzz-").tempdir().map_err(|e| e.to_string())?;
         for sub in ["src", "obj", "in", "aux", "live", "scratch"] {
             std::fs::create_dir_all(dir.path().join(sub)).map_err(|e| e.to_string())?;
         }
@@ -245,11 +223,7 @@ impl<'f> Session<'f> {
         let mut rng = Rng::new(seed);
         let program = Program::generate(&mut rng, format.dialect());
         let config = LinkConfig {
-            flags: format
-                .link_flags()
-                .iter()
-                .map(|f| rng.chance(25) && allowed(f))
-                .collect(),
+            flags: format.link_flags().iter().map(|f| rng.chance(25) && allowed(f)).collect(),
             order: (format.has_order() && rng.chance(25)).then(|| rng.next_u64()),
             script: 0,
             version: 0,
@@ -276,13 +250,7 @@ impl<'f> Session<'f> {
         self.dir.path().join(name)
     }
 
-    fn compile(
-        &self,
-        name: &str,
-        source: &str,
-        flags: &[String],
-        object: &Path,
-    ) -> Result<(), String> {
+    fn compile(&self, name: &str, source: &str, flags: &[String], object: &Path) -> Result<(), String> {
         let path = self.path(&format!("src/{name}.c"));
         std::fs::write(&path, source).map_err(|e| e.to_string())?;
         let flags: Vec<&str> = flags.iter().map(String::as_str).collect();
@@ -317,21 +285,16 @@ impl<'f> Session<'f> {
             let source = self.program.unit_source(&unit, dialect);
             let mut flags = vec![dialect.opt_levels[unit.opt].to_owned()];
             if unit.sections {
-                flags.extend([
-                    "-ffunction-sections".to_owned(),
-                    "-fdata-sections".to_owned(),
-                ]);
+                flags.extend(["-ffunction-sections".to_owned(), "-fdata-sections".to_owned()]);
             }
             let in_place = self.path(&format!("obj/u{}.{suffix}", unit.id));
             let versions = self.versions.entry(unit.id).or_default();
-            let current = versions
-                .last()
-                .is_some_and(|v| v.source == source && v.flags == flags);
+            let current = versions.last().is_some_and(|v| v.source == source && v.flags == flags);
             if !current {
                 // Objects compiled in place have been overwritten since.
-                let reuse = versions.iter().rposition(|v| {
-                    v.source == source && v.flags == flags && unit.symlinked && v.path != in_place
-                });
+                let reuse = versions
+                    .iter()
+                    .rposition(|v| v.source == source && v.flags == flags && unit.symlinked && v.path != in_place);
                 if let Some(at) = reuse {
                     // Point the symlink back at an object built before.
                     let version = versions.remove(at);
@@ -347,12 +310,7 @@ impl<'f> Session<'f> {
                     self.compile(&format!("u{}", unit.id), &source, &flags, &path)?;
                     written.push(path.clone());
                     let versions = self.versions.get_mut(&unit.id).unwrap();
-                    versions.push(Version {
-                        unit: unit.clone(),
-                        source,
-                        flags,
-                        path,
-                    });
+                    versions.push(Version { unit: unit.clone(), source, flags, path });
                     if versions.len() > 6 {
                         versions.remove(0);
                     }
@@ -371,18 +329,11 @@ impl<'f> Session<'f> {
                 }
             }
         }
-        let members: Vec<PathBuf> = self
-            .program
-            .units
-            .iter()
-            .filter(|u| u.archived)
-            .map(|u| self.input(u))
-            .collect();
+        let members: Vec<PathBuf> = self.program.units.iter().filter(|u| u.archived).map(|u| self.input(u)).collect();
         let archive = self.path(&format!("obj/{}", self.format.archive_name()));
         let real = |p: &PathBuf| std::fs::canonicalize(p).ok();
         let stale = members != self.archive_members
-            || (written.iter().chain(&retargeted))
-                .any(|w| members.iter().any(|m| real(m) == real(w)));
+            || (written.iter().chain(&retargeted)).any(|w| members.iter().any(|m| real(m) == real(w)));
         if stale || (!members.is_empty() && !archive.exists()) {
             let _ = std::fs::remove_file(&archive);
             if !members.is_empty() {
@@ -420,8 +371,7 @@ impl<'f> Session<'f> {
                     let written = std::fs::canonicalize(&written).map_err(|e| e.to_string())?;
                     if let Some((_, mtime)) = before.iter().find(|(p, _)| *p == written) {
                         let file = std::fs::File::options().write(true).open(&written);
-                        file.and_then(|f| f.set_modified(*mtime))
-                            .map_err(|e| e.to_string())?;
+                        file.and_then(|f| f.set_modified(*mtime)).map_err(|e| e.to_string())?;
                     }
                 }
                 return Ok(format!("{text}, keeping the old mtime"));
@@ -463,26 +413,17 @@ impl<'f> Session<'f> {
                 format!("{} {}", catalog[at], self.config.flags[at])
             }
             Edit::Order => {
-                self.config.order =
-                    (self.format.has_order() && self.rng.chance(75)).then(|| self.rng.next_u64());
+                self.config.order = (self.format.has_order() && self.rng.chance(75)).then(|| self.rng.next_u64());
                 format!("order {:?}", self.config.order)
             }
             Edit::Script => {
                 let variants = self.format.script_variants();
-                self.config.script = if variants > 0 {
-                    self.rng.range(0, variants)
-                } else {
-                    0
-                };
+                self.config.script = if variants > 0 { self.rng.range(0, variants) } else { 0 };
                 format!("script {}", self.config.script)
             }
             Edit::VersionScript => {
                 let variants = self.format.version_variants();
-                self.config.version = if variants > 0 {
-                    self.rng.range(0, variants)
-                } else {
-                    0
-                };
+                self.config.version = if variants > 0 { self.rng.range(0, variants) } else { 0 };
                 format!("version script {}", self.config.version)
             }
             _ => unreachable!("model edits apply above"),
@@ -492,13 +433,7 @@ impl<'f> Session<'f> {
 
     /// Link live and scratch, and check them against each other.
     fn check(&mut self) -> Result<Option<String>, String> {
-        let objects: Vec<PathBuf> = self
-            .program
-            .units
-            .iter()
-            .filter(|u| !u.archived)
-            .map(|u| self.input(u))
-            .collect();
+        let objects: Vec<PathBuf> = self.program.units.iter().filter(|u| !u.archived).map(|u| self.input(u)).collect();
         let archive = self.path(&format!("obj/{}", self.format.archive_name()));
         let hub = self.path(&format!("obj/hub.{}", self.format.object_suffix()));
         let aux = self.path("aux");
@@ -517,10 +452,7 @@ impl<'f> Session<'f> {
         let notes = format!("live:\n{}\nscratch:\n{}", live.log, scratch.log);
         self.last_notes.clone_from(&notes);
         if live.ok != scratch.ok {
-            return Err(format!(
-                "live link ok={} but scratch ok={}\n{notes}",
-                live.ok, scratch.ok
-            ));
+            return Err(format!("live link ok={} but scratch ok={}\n{notes}", live.ok, scratch.ok));
         }
         if !live.ok {
             return Ok(Some(notes));
@@ -531,13 +463,8 @@ impl<'f> Session<'f> {
         let step = self.log.iter().rev().find(|l| l.starts_with("step"));
         crate::timing::record(&self.format.name(), self.seed, step, &live, &scratch);
         // Why each cached link fell back, for the edit log.
-        let reasons: Vec<&str> = live
-            .log
-            .lines()
-            .filter_map(|line| line.split("declined: ").nth(1))
-            .collect();
-        self.log
-            .push(format!("  live {:?} {reasons:?}", live.verdicts));
+        let reasons: Vec<&str> = live.log.lines().filter_map(|line| line.split("declined: ").nth(1)).collect();
+        self.log.push(format!("  live {:?} {reasons:?}", live.verdicts));
         // After a patch that matched only in behaviour, the live output
         // keeps differing in bytes until a full link replaces it.
         if live.verdicts.iter().all(|v| *v == "full") {
@@ -551,12 +478,7 @@ impl<'f> Session<'f> {
         for name in &live.outputs {
             let same = self
                 .format
-                .compare(
-                    &live_dir.join(name),
-                    &scratch_dir.join(name),
-                    &verdicts,
-                    &spec,
-                )
+                .compare(&live_dir.join(name), &scratch_dir.join(name), &verdicts, &spec)
                 .map_err(|e| format!("{e}\nverdicts {:?}\n{notes}", live.verdicts))?;
             behaviour |= matches!(same, Same::Behaviour);
         }
@@ -566,9 +488,7 @@ impl<'f> Session<'f> {
             Some(Ok(out)) if behaviour => match self.format.run(&scratch_dir) {
                 Some(Ok(want)) if want == out => {}
                 other => {
-                    return Err(format!(
-                        "the live program printed {out:?}, the scratch one {other:?}\n{notes}"
-                    ));
+                    return Err(format!("the live program printed {out:?}, the scratch one {other:?}\n{notes}"));
                 }
             },
             _ => {}
@@ -579,8 +499,7 @@ impl<'f> Session<'f> {
     /// Link, then apply `edits` one at a time and check after each.
     pub fn drive(&mut self, edits: impl IntoIterator<Item = Edit>) -> Result<(), String> {
         self.sync()?;
-        self.log
-            .push(format!("seed {} initial: {:#?}", self.seed, self.program));
+        self.log.push(format!("seed {} initial: {:#?}", self.seed, self.program));
         if let Some(notes) = self.check()? {
             return Err(format!("the initial program does not link\n{notes}"));
         }
@@ -602,9 +521,8 @@ impl<'f> Session<'f> {
 
     /// Apply `steps` random edits.
     pub fn fuzz(&mut self, steps: usize) -> Result<(), String> {
-        let link_edits = !self.format.link_flags().is_empty()
-            || self.format.has_order()
-            || self.format.script_variants() > 0;
+        let link_edits =
+            !self.format.link_flags().is_empty() || self.format.has_order() || self.format.script_variants() > 0;
         let mut rng = Rng::new(self.seed.wrapping_mul(31).wrapping_add(7));
         let skip = skipped();
         let edits: Vec<Edit> = (0..steps)
@@ -612,10 +530,7 @@ impl<'f> Session<'f> {
                 loop {
                     let edit = Edit::random(&mut rng, link_edits);
                     let name = format!("{edit:?}");
-                    if !skip
-                        .iter()
-                        .any(|s| name.split('(').next() == Some(s.as_str()))
-                    {
+                    if !skip.iter().any(|s| name.split('(').next() == Some(s.as_str())) {
                         break edit;
                     }
                 }
@@ -681,14 +596,9 @@ fn env_number(name: &str) -> Option<u64> {
 pub fn fuzz(format: &dyn Format, default_seeds: u64, default_steps: usize) {
     let long = env_number("BALD_RELINK_FUZZ_STEPS");
     let steps = long.map_or(default_steps, |s| s as usize);
-    let seeds = env_number("BALD_RELINK_FUZZ_SEEDS").unwrap_or(if long.is_some() {
-        1000
-    } else {
-        default_seeds
-    });
+    let seeds = env_number("BALD_RELINK_FUZZ_SEEDS").unwrap_or(if long.is_some() { 1000 } else { default_seeds });
     let first = env_number("BALD_RELINK_FUZZ_SEED").unwrap_or(1);
-    let deadline =
-        env_number("BALD_RELINK_FUZZ_SECONDS").map(|s| Instant::now() + Duration::from_secs(s));
+    let deadline = env_number("BALD_RELINK_FUZZ_SECONDS").map(|s| Instant::now() + Duration::from_secs(s));
     let jobs = env_number("BALD_RELINK_FUZZ_JOBS").unwrap_or(1).max(1);
     let keep = std::env::var_os("BALD_RELINK_FUZZ_KEEP").is_some();
     let next = std::sync::atomic::AtomicU64::new(first);
@@ -701,9 +611,7 @@ pub fn fuzz(format: &dyn Format, default_seeds: u64, default_steps: usize) {
                     if seed >= first + seeds || deadline.is_some_and(|d| Instant::now() > d) {
                         break;
                     }
-                    let outcome = Session::new(format, seed).and_then(|mut session| match session
-                        .fuzz(steps)
-                    {
+                    let outcome = Session::new(format, seed).and_then(|mut session| match session.fuzz(steps) {
                         Ok(()) if keep => {
                             let tally = session.tally.clone();
                             eprintln!("{}", session.preserve("none (BALD_RELINK_FUZZ_KEEP)"));
@@ -731,12 +639,7 @@ pub fn fuzz(format: &dyn Format, default_seeds: u64, default_steps: usize) {
     });
     let (tally, findings, ran) = results.into_inner().unwrap();
     eprintln!("{}: {ran} seeds x {steps} steps: {tally:?}", format.name());
-    assert!(
-        findings.is_empty(),
-        "{} relink findings:\n{}",
-        findings.len(),
-        findings.join("\n")
-    );
+    assert!(findings.is_empty(), "{} relink findings:\n{}", findings.len(), findings.join("\n"));
 }
 
 /// Run one fixed edit sequence on `seed`'s program.
